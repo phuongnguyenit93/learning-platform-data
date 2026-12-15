@@ -1,97 +1,97 @@
-# Benchmark bcrypt: đo chi phí xác minh mật khẩu trong hệ thống đăng nhập
+# Benchmarking bcrypt: Measuring Password Verification Cost in Login Systems
 
-## 1. Vì sao phải benchmark bcrypt?
+## 1. Why Benchmark bcrypt?
 
-**bcrypt** là thuật toán băm mật khẩu chuyên dụng (*password hashing*) có **work factor** — thường gọi là `cost` hoặc `rounds` — để tăng công sức cần thiết cho một lần tạo hoặc xác minh hash. Khi cơ sở dữ liệu mật khẩu bị đánh cắp, kẻ tấn công có thể thử đoán **ngoại tuyến** trên bản hash. Việc tăng cost khiến mỗi phép thử đắt hơn.
+**bcrypt** is a dedicated *password hashing* algorithm with a **work factor**—commonly called `cost` or `rounds`—to increase the effort required for each hash creation or verification. When a password database is stolen, attackers can run **offline** guessing against the hashes. Raising cost makes every guess more expensive.
 
-Đổi lại, ứng dụng cũng phải trả chi phí đó mỗi lần người dùng đăng nhập. Nếu cost thấp, khả năng chống dò ngoại tuyến yếu hơn; nếu cost quá cao, đăng nhập chậm, CPU quá tải và kẻ tấn công có thể lợi dụng nhiều yêu cầu sai để gây gián đoạn dịch vụ.
+In exchange, the application also pays that cost on every user login. If cost is too low, offline guessing resistance is weaker; if cost is too high, logins slow down, CPUs saturate, and attackers can exploit failed requests to disrupt service availability.
 
-**Benchmark bcrypt** là quá trình đo một cách lặp lại, có kiểm soát để trả lời:
+**Benchmarking bcrypt** is a repeatable, controlled measurement process to answer:
 
-1. Một lần tạo hash hoặc xác minh mật khẩu mất bao lâu ở từng cost?
-2. Độ trễ thay đổi thế nào khi nhiều người đăng nhập cùng lúc?
-3. Với số CPU và ngân sách tài nguyên hiện có, hệ thống xử lý được bao nhiêu lượt xác minh mỗi giây?
-4. Cost nào đáp ứng cả mục tiêu chống dò ngoại tuyến lẫn mục tiêu độ trễ và khả năng phục vụ?
-5. Khi tăng cost, làm thế nào xác minh được các hash cũ và nâng cấp dần?
+1. How long does a single hash creation or password verification take at each cost?
+2. How does latency change when many users log in concurrently?
+3. Given current CPUs and resource budgets, how many verifications per second can the system sustain?
+4. Which cost balances offline guessing resistance with latency and availability targets?
+5. When raising cost, how are older hashes verified and gradually upgraded?
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, benchmark là một phần của việc **lưu và xác minh mật khẩu an toàn**. Phải kết hợp kết quả đo với salt, chất lượng mật khẩu, bảo vệ đăng nhập và phương án nâng cấp hash; **không thể suy tính an toàn chỉ từ một số mili giây**.
+Within the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, benchmarking is part of **storing and verifying passwords securely**. Measurement results must be paired with salts, password quality, login protection, and hash-upgrade plans; **security cannot be inferred from a single millisecond number alone**.
 
-> **Mục tiêu bài học:** Thiết kế, thực hiện và diễn giải một benchmark bcrypt có thể lặp lại, đồng thời tránh những lỗi về đầu vào 72 byte, cách đọc cost, môi trường đo và tải đồng thời.
+> **Lesson goal:** Design, execute, and interpret a repeatable bcrypt benchmark while avoiding mistakes with the 72-byte input limit, cost interpretation, test environments, and concurrent load.
 
-## 2. Hiểu cost trước khi đo
+## 2. Understanding Cost Before Measuring
 
-bcrypt dựa trên cơ chế xử lý khóa tốn công và có tham số cost dạng số nguyên. Về nguyên tắc, khối lượng tính toán chính tăng xấp xỉ theo **lũy thừa của 2** khi tăng cost.
+bcrypt relies on an expensive key-setup mechanism and takes an integer cost parameter. In principle, the core computational workload scales roughly as a **power of 2** as cost increases.
 
 \[
 \text{Work}(c)\propto 2^c
 \]
 
-Do đó, tăng từ cost 11 lên 12 thường khiến thời gian tính bcrypt **xấp xỉ gấp đôi** nếu đo trên cùng phần cứng và điều kiện; tăng thêm hai mức có thể làm công việc tăng khoảng bốn lần. Đây là **xu hướng thuật toán**, không phải hằng số thời gian bảo đảm cho mọi thư viện hoặc mọi mức tải.
+Consequently, bumping cost from 11 to 12 typically **roughly doubles** bcrypt computation time under identical hardware and conditions; increasing by two steps roughly quadruples the work. This is an **algorithmic trend**, not a guaranteed timing constant across all libraries or load levels.
 
-| Cost minh họa | Khối lượng tương đối so với cost 10 | Điều cần hiểu |
+| Illustrative cost | Relative work vs. cost 10 | Key takeaway |
 | --- | ---: | --- |
-| 10 | 1× | Mốc để so sánh trong thí nghiệm |
-| 11 | ~2× | Thường gần gấp đôi công việc chính |
-| 12 | ~4× | Thường gần bốn lần cost 10 |
-| 13 | ~8× | Có thể ảnh hưởng rõ đến thông lượng đăng nhập |
+| 10 | 1× | Baseline for comparison in experiments |
+| 11 | ~2× | Typically nearly double the core work |
+| 12 | ~4× | Typically nearly four times cost 10 |
+| 13 | ~8× | Can noticeably impact login throughput |
 
-**Các cost trên chỉ là tập thử nghiệm, không phải mức khuyến nghị áp dụng mặc định.** Cần xem hướng dẫn bảo mật hiện hành và chính sách nội bộ để chọn dải cost ban đầu, sau đó đo trên hệ thống thực.
+**The costs above are purely an experimental test range, not default recommended settings.** Consult current security guidance and internal policies to select an initial cost range, then measure on real target infrastructure.
 
-bcrypt chủ yếu làm phép thử tốn **thời gian CPU**, không phải thuật toán *memory-hard* như Argon2id hay scrypt. Vì vậy, không thể so cost của bcrypt với số lượt, dung lượng bộ nhớ hoặc tham số song song của Argon2id bằng cách so các giá trị số.
+bcrypt primarily makes each guess spend **CPU time**, unlike *memory-hard* algorithms such as Argon2id or scrypt. Therefore, you cannot compare bcrypt's cost numerically against Argon2id's iterations, memory size, or parallelism parameters.
 
-## 3. Bản ghi bcrypt lưu gì?
+## 3. What Does a bcrypt Record Store?
 
-Thư viện bcrypt tạo salt ngẫu nhiên riêng cho từng password hash. Một bản ghi thường có cấu trúc như sau:
+The bcrypt library generates a unique random salt for every password hash. A record typically has the following structure:
 
 ~~~text
-$2b$12$<22-ky-tu-salt><31-ky-tu-hash>
+$2b$12$<22-char-salt><31-char-hash>
 ~~~
 
-Đây là **chuỗi cấu trúc minh họa**, chưa phải hash dùng được. Với định dạng bcrypt thông dụng, tổng độ dài biểu diễn là **60 ký tự ASCII**. Phần tiền tố chứa biến thể và cost; salt 128 bit được mã hóa theo bảng ký tự riêng của bcrypt và lưu chung với kết quả.
+This is an **illustrative structural string**, not a usable hash. In the standard bcrypt format, total length is **60 ASCII characters**. The prefix carries the variant and cost; the 128-bit salt is encoded using bcrypt's custom alphabet and stored alongside the output.
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `$2b$` | Biến thể/định dạng bcrypt thông dụng |
-| `12` | Cost được mã hóa trong bản ghi |
-| Salt | Giá trị ngẫu nhiên để cùng mật khẩu vẫn tạo ra các hash khác nhau |
-| Hash | Dữ liệu dùng để xác minh mật khẩu, không phải ciphertext có thể giải mã |
+| `$2b$` | Common bcrypt variant/format |
+| `12` | Cost encoded in the record |
+| Salt | Random value ensuring identical passwords produce distinct hashes |
+| Hash | Data used to verify the password, not ciphertext that can be decrypted |
 
-Khi đăng nhập, `bcrypt.checkpw(password_bytes, stored_hash)` lấy **cost và salt từ bản ghi đã lưu**. Không tự tạo salt mới để kiểm tra một hash cũ; cũng không dùng cost hiện hành để tạo hash mới rồi so sánh nguyên chuỗi với hash cũ.
+At login, `bcrypt.checkpw(password_bytes, stored_hash)` reads the **cost and salt from the stored record**. Never generate a new salt to check an old hash, and never hash with the current policy cost and compare strings against an old hash.
 
-Salt **không bí mật**; nó giúp chống tái sử dụng bảng tính trước như rainbow table. Work factor làm việc kiểm tra **mỗi ứng viên** tốn công hơn. Cả hai quan trọng nếu hash bị lộ.
+The salt is **not secret**; it prevents reusing precomputed tables such as rainbow tables. The work factor makes checking **each candidate** more expensive. Both matter if hashes leak.
 
-## 4. Xác định mục tiêu và môi trường benchmark
+## 4. Defining Benchmark Goals and Environment
 
-Trước khi chạy, thống nhất ngân sách độ trễ và tài nguyên của luồng xác thực. Ví dụ, một mục tiêu có thể là giữ p95 đăng nhập trong mức SLO của ứng dụng **khi tải cao điểm**, nhưng không có một con số p95 chung phù hợp mọi hệ thống.
+Before running tests, agree on latency and resource budgets for the authentication flow. For instance, a goal might be keeping login p95 within the application's SLO **at peak load**, though no universal p95 number fits every system.
 
-| Thành phần cần ghi | Nội dung nên lưu trong báo cáo |
+| Item to document | Details to record in the report |
 | --- | --- |
-| Phần cứng | Loại CPU, số lõi/vCPU, tần số, RAM; có giới hạn CPU của container/VM hay không |
-| Phần mềm | Hệ điều hành, phiên bản Python/runtime, phiên bản thư viện `bcrypt` |
-| Kiểu triển khai | Số worker, process/thread, tài nguyên dùng chung với dịch vụ khác |
-| Tập cost | Dải giá trị sẽ đo, vì sao chọn dải này |
-| Tải | Một lượt tuần tự, mức đồng thời đại diện, giờ cao điểm và tải tăng đột biến |
-| Chỉ số | p50/p95/p99, throughput, CPU, RSS/RAM, queue wait, timeout, lỗi |
-| Chính sách bảo mật | Chặn mật khẩu yếu, giới hạn tốc độ, MFA, yêu cầu nâng cấp hash cũ |
+| Hardware | CPU model, core/vCPU count, clock speed, RAM; whether container/VM CPU limits apply |
+| Software | OS, Python/runtime version, `bcrypt` library version |
+| Deployment topology | Worker/process/thread counts, shared resources with other services |
+| Cost set | Range of values tested and rationale for choosing them |
+| Load profile | Single sequential call, representative concurrency, peak load, and burst spikes |
+| Metrics | p50/p95/p99, throughput, CPU, RSS/RAM, queue wait, timeouts, errors |
+| Security policy | Weak-password blocking, rate limiting, MFA, legacy hash upgrade rules |
 
-Nên đo **hai lớp**:
+Measure at **two layers**:
 
-- **Microbenchmark KDF:** đo riêng `hashpw()` và `checkpw()` để thấy sự khác biệt giữa các cost.
-- **Benchmark luồng đăng nhập:** đo từ khi API nhận yêu cầu đến lúc phản hồi, gồm tra cứu tài khoản, kiểm tra trạng thái, KDF, MFA, phiên và hàng đợi.
+- **KDF microbenchmark:** measure `hashpw()` and `checkpw()` in isolation to observe differences across costs.
+- **Login-flow benchmark:** measure end-to-end from API request receipt to response, including account lookup, status checks, KDF, MFA, session creation, and queuing.
 
-Một microbenchmark nhanh **không chứng minh** dịch vụ có thể xử lý hàng nghìn đăng nhập đồng thời. Ngược lại, nếu chỉ đo API mà không đo riêng KDF, có thể khó biết độ trễ tăng do bcrypt hay do database/mạng.
+A fast microbenchmark **does not prove** the service can handle thousands of concurrent logins. Conversely, measuring only the full API makes it hard to tell whether latency spikes stem from bcrypt or from the database/network.
 
-## 5. Thực hành Python: benchmark bcrypt theo cost
+## 5. Python Practice: Benchmarking bcrypt by Cost
 
-Ví dụ sau dùng thư viện `bcrypt` của Python, mật khẩu thử **không có thật** và các cost 10, 11, 12 để học cách đo. Các cost được chọn để thử quan hệ tăng thời gian; **không phải ngưỡng bảo mật phổ quát**.
+The example below uses Python's `bcrypt` library, **synthetic** test passwords, and costs 10, 11, and 12 to demonstrate measurement techniques. These costs are chosen to illustrate timing growth; **they are not universal security thresholds**.
 
-Cài thư viện:
+Install the library:
 
 ~~~bash
 python -m pip install bcrypt
 ~~~
 
-Tạo script trong môi trường thử nghiệm của người học:
+Create the script in a learner test environment:
 
 ~~~python
 import math
@@ -101,7 +101,7 @@ import time
 import bcrypt
 
 
-# Dữ liệu giả để đo; không lấy mật khẩu người dùng từ production.
+# Synthetic benchmark data; never pull real user passwords from production.
 PASSWORD = b"benchmark-only-do-not-use-as-real-password"
 WRONG_PASSWORD = b"another-benchmark-password"
 COSTS = (10, 11, 12)
@@ -130,7 +130,7 @@ def summarize(samples):
 
 
 for cost in COSTS:
-    # Một bản ghi có cost này dùng cho các phép verify lặp lại.
+    # One record at this cost used for repeated verification checks.
     stored_hash = bcrypt.hashpw(
         PASSWORD, bcrypt.gensalt(rounds=cost)
     )
@@ -165,34 +165,34 @@ for cost in COSTS:
         print(f"  {operation}: {summarize(samples)}")
 ~~~
 
-Script có các điểm quan trọng:
+Key details in the script:
 
-1. **Tạo hash theo từng cost:** dùng `gensalt(rounds=cost)` rồi `hashpw()`; mỗi lần tạo hash trong vòng đo có salt mới.
-2. **Verify đúng và sai:** dùng cùng hash để kiểm tra cả mật khẩu đúng lẫn mật khẩu sai; hai loại yêu cầu đều phải thực hiện công việc xác minh.
-3. **Warm-up:** chạy vài lần trước đo để giảm ảnh hưởng khởi tạo ban đầu. Warm-up không thay cho kiểm soát môi trường.
-4. **Đồng hồ đo:** `time.perf_counter()` đo thời gian trôi qua, không phải CPU time.
-5. **Thống kê:** báo p50/p95, min/max thay vì chỉ một số trung bình.
-6. **Không log bí mật:** script chỉ in số đo; trên hệ thống thật không in mật khẩu hay giá trị hash của người dùng.
+1. **Hash creation per cost:** calls `gensalt(rounds=cost)` then `hashpw()`; each measured hash uses a fresh salt.
+2. **Verify valid and invalid:** checks both matching and non-matching passwords against the same hash; both paths must execute full verification work.
+3. **Warm-up:** runs a few calls before timing to reduce cold-start effects. Warm-ups do not replace controlled environments.
+4. **Clock:** `time.perf_counter()` measures elapsed wall-clock time, not CPU time.
+5. **Statistics:** reports p50/p95 and min/max instead of a bare average.
+6. **No secret logging:** prints timings only; in real systems, never print user passwords or hash values.
 
-Với **20 lượt đo**, p95 chỉ là một ước lượng thô; mẫu quá ít để tuyên bố p99 đáng tin. Hãy tăng số lượt trong môi trường đo nghiêm túc, chạy lại nhiều đợt và xem độ biến thiên. Không chạy phép thử nặng kéo dài trực tiếp trên máy chủ đang phục vụ người dùng khi chưa kiểm soát tải.
+With **20 repetitions**, p95 is only a rough estimate; the sample size is too small for reliable p99 claims. Increase sample counts in serious testing, run multiple rounds, and inspect variance. Never run sustained heavy benchmarks directly on a live production server without load isolation.
 
-### Kết quả mong đợi là gì?
+### What should you expect to see?
 
-Các giá trị dưới đây **hoàn toàn giả định**, chỉ minh họa cách đọc dữ liệu, **không phải benchmark đã thực hiện**:
+The numbers below are **purely hypothetical**, illustrating only how to read results, **not actual benchmark measurements**:
 
-| Cost | `hashpw` p50 giả định | `checkpw` p50 giả định | Xu hướng |
+| Cost | Hypothetical `hashpw` p50 | Hypothetical `checkpw` p50 | Trend |
 | --- | ---: | ---: | --- |
-| 10 | 65 ms | 64 ms | Mức gốc |
-| 11 | 129 ms | 128 ms | Khoảng gấp đôi |
-| 12 | 258 ms | 257 ms | Khoảng gấp bốn lần cost 10 |
+| 10 | 65 ms | 64 ms | Baseline |
+| 11 | 129 ms | 128 ms | Roughly double |
+| 12 | 258 ms | 257 ms | Roughly four times cost 10 |
 
-Hash và verify thường có chi phí bcrypt gần nhau vì cùng thực hiện khối công việc mật mã. Nhưng việc tạo salt, CPU scheduler, thư viện, tải và hệ điều hành có thể khiến số đo không trùng nhau. Thời gian **xác minh sai mật khẩu không thể coi là gần 0 ms**: bcrypt vẫn cần tính toán để quyết định không khớp.
+Hashing and verification normally have similar bcrypt cost because both execute the core cryptographic work. Salt generation, CPU scheduling, library overhead, load, and OS effects can cause slight differences. **Wrong-password verification must not be assumed to take ~0 ms**: bcrypt still runs the full computation to decide mismatch.
 
-## 6. Giới hạn 72 byte: điều bắt buộc kiểm soát trước benchmark
+## 6. The 72-Byte Limit: Must Be Controlled Before Benchmarking
 
-bcrypt có giới hạn lịch sử quan trọng: trong nhiều định dạng/triển khai, mật khẩu đầu vào **chỉ được xử lý tối đa 72 byte**. Một số phiên bản thư viện cũ **âm thầm cắt phần vượt 72 byte**; các phiên bản mới của thư viện Python `bcrypt` có thể **từ chối** đầu vào dài hơn bằng lỗi. Vì vậy phải xác nhận hành vi của **phiên bản thực sự đang dùng**, nhất là khi nâng cấp thư viện.
+bcrypt has an important historical limit: in many formats/implementations, password input is **processed up to at most 72 bytes**. Older library versions **silently truncate anything past 72 bytes**; newer versions of Python's `bcrypt` may **reject** longer inputs with an error. Always confirm the behavior of the **exact version in use**, especially during library upgrades.
 
-**72 byte không phải 72 ký tự.** Tiếng Việt và emoji thường chiếm nhiều byte khi mã hóa UTF-8:
+**72 bytes is not 72 characters.** Vietnamese text and emoji often take multiple bytes in UTF-8:
 
 ~~~python
 plain = "a" * 72
@@ -205,176 +205,176 @@ assert len(accented) == 40
 assert len(accented.encode("utf-8")) > 72
 ~~~
 
-Nếu benchmark bằng một chuỗi dài rồi thư viện **âm thầm cắt nó**, kết quả đo vẫn có thể trông hợp lý nhưng không phản ánh đúng đường xử lý mà ứng dụng muốn chấp nhận.
+If you benchmark with a long string and the library **silently truncates it**, measurements may look normal while failing to reflect the input path the application expects.
 
-Đối với hệ thống mới cần hỗ trợ mật khẩu/passphrase Unicode dài, thường thuận lợi hơn khi chọn **Argon2id**; có thể cân nhắc scrypt hay PBKDF2 tùy yêu cầu. Nếu phải giữ bcrypt, cần công bố rõ chính sách, xử lý byte nhất quán, **không tự cắt mật khẩu** và có kế hoạch chuyển đổi khỏi giới hạn bất tiện này. Không tự tiền xử lý bằng các công thức băm/ghép đơn giản rồi cho rằng đã giải quyết an toàn vấn đề.
+For new systems needing long Unicode passwords/passphrases, choosing **Argon2id** is usually preferable; scrypt or PBKDF2 can also be evaluated depending on requirements. If you must retain bcrypt, publish an explicit policy, handle bytes consistently, **never silently truncate passwords**, and plan a migration off this inconvenient restriction. Never improvise naive pre-hashing/concatenation formulas and assume the problem is safely solved.
 
-Đặc biệt khi di chuyển hệ thống bcrypt cũ có hành vi cắt 72 byte, hãy bảo toàn khả năng xác minh thông tin xác thực hiện hành trong giai đoạn chuyển đổi. **Thay đổi đột ngột quy tắc xử lý byte có thể khóa tài khoản hoặc thay đổi những mật khẩu được chấp nhận**.
+Especially when migrating a legacy bcrypt system that truncated at 72 bytes, preserve verification compatibility for existing credentials during the transition window. **Abruptly changing byte-handling rules can lock out accounts or alter which passwords are accepted.**
 
-## 7. Benchmark tải đồng thời và giới hạn CPU
+## 7. Concurrent Load Benchmarking and CPU Limits
 
-Microbenchmark thường đo một KDF chạy một lúc. Trong ứng dụng thực, nhiều người đăng nhập hoặc nhiều bot thử mật khẩu có thể kích hoạt các phép bcrypt cùng lúc.
+Microbenchmarks typically measure one KDF call at a time. In live applications, many users logging in or bots guessing passwords can trigger many bcrypt operations simultaneously.
 
 ~~~mermaid
 flowchart TD
-    A["Nhiều yêu cầu đăng nhập đến API"] --> B["Kiểm tra kích thước + rate limit"]
-    B --> E["Tra cứu/kiểm tra trạng thái credential"]
-    E --> C["Hàng đợi có giới hạn / cấp quyền chạy KDF"]
-    C --> D["Nhóm worker xác minh bcrypt"]
-    D --> F{"Đủ điều kiện xác thực?"}
-    F -->|"Có"| G["Kiểm tra MFA và cấp phiên"]
-    F -->|"Không"| H["Phản hồi lỗi chung"]
+    A["Burst of login requests hits API"] --> B["Size check + rate limit"]
+    B --> E["Credential lookup / status check"]
+    E --> C["Bounded queue / KDF execution permit"]
+    C --> D["bcrypt verification worker pool"]
+    D --> F{"Credentials valid?"}
+    F -->|"Yes"| G["Check MFA and issue session"]
+    F -->|"No"| H["Generic error response"]
 ~~~
 
-Sơ đồ là mô hình xử lý khái niệm: ứng dụng cần đọc hash và trạng thái trước khi xác minh; với tài khoản không tồn tại, có thể chọn đường dummy hash phù hợp. Mục tiêu là kiểm soát tốc độ và số phép tính đồng thời trước khi chạy KDF tốn công.
+This diagram shows a conceptual processing model: the application fetches the hash and account status before verifying; for non-existent accounts, a suitable dummy-hash path may be used. The objective is to bound request rate and concurrency before running expensive KDF work.
 
-Các phép tính cần quan sát:
+Metrics to observe:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 | --- | --- |
-| **Login requests/second** | Số yêu cầu tới hệ thống, gồm thành công và thất bại |
-| **Successful verifications/second** | Số phép xác minh hoàn tất trong một giây |
-| **Số KDF chạy đồng thời** | Số worker/process/thread đang thực hiện bcrypt |
-| **CPU utilization** | CPU thực sự bị tiêu thụ so với ngân sách vCPU/core |
-| **Queue wait time** | Yêu cầu chờ trước khi được chạy bcrypt |
-| **End-to-end p50/p95/p99** | Độ trễ người dùng, gồm cả DB, chờ, bcrypt, MFA và phản hồi |
-| **Timeout, rejected, throttled** | Tỷ lệ bị giới hạn hoặc từ chối khi quá tải |
+| **Login requests/second** | Incoming request rate, including both valid and invalid attempts |
+| **Successful verifications/second** | Verification completions per second |
+| **Concurrent KDF count** | Workers/processes/threads actively running bcrypt |
+| **CPU utilization** | Actual CPU consumed relative to vCPU/core budget |
+| **Queue wait time** | Time requests wait before starting bcrypt |
+| **End-to-end p50/p95/p99** | User-perceived latency, including DB, queuing, bcrypt, MFA, and response |
+| **Timeouts, rejected, throttled** | Share of requests limited or dropped under overload |
 
-Nếu một verify tốn **0,2 giây wall-clock khi chạy đơn lẻ**, không thể suy ngay rằng hệ thống chỉ xử lý 5 login/giây. Nhiều lõi có thể chạy nhiều KDF cùng lúc; ngược lại, tài nguyên tranh chấp, số worker và hàng đợi có thể khiến throughput thấp hơn kỳ vọng.
+If a single verification takes **0.2 seconds wall-clock sequentially**, you cannot automatically conclude the system tops out at 5 logins/second. Multiple cores can run KDFs in parallel; conversely, resource contention, worker counts, and queuing can reduce throughput below expectations.
 
-Với mô hình ổn định, **định luật Little** giúp liên hệ thông lượng, thời gian và số việc trung bình trong hệ thống:
+In steady state, **Little's Law** relates throughput, duration, and average in-flight work:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số công việc trung bình trong phạm vi đo, `λ` là thông lượng mỗi giây và `W` là thời gian trung bình mỗi công việc ở phạm vi đó. Đây là công cụ **ước lượng capacity**, không phải công thức cho ra số core cần thiết nếu chưa biết chi phí CPU và hành vi hàng đợi.
+Where `L` is the average number of tasks in the measured boundary, `λ` is throughput per second, and `W` is average time per task in that boundary. This is a **capacity estimation** tool, not a formula giving required core counts without knowing CPU cost and queuing behavior.
 
-### Cách thử tải tổng thể
+### End-to-end load testing procedure
 
-1. Chuẩn bị tài khoản thử và dữ liệu hash an toàn, có các cost mục tiêu.
-2. Đặt số worker, CPU limit và rate limit giống môi trường triển khai.
-3. Tăng tải theo các mức: tải thường, cao điểm, burst và vượt năng lực.
-4. Đo p95/p99, thông lượng **hoàn tất**, CPU, queue wait, timeout và số request bị giới hạn.
-5. Thử riêng tỷ lệ đăng nhập sai cao và các lần đăng nhập có **rehash** để biết giới hạn trong tình huống bất lợi.
-6. Giữ phần công việc không liên quan (DB, mạng, MFA giả lập) nhất quán giữa các lượt thử; tránh quy kết mọi độ trễ cho bcrypt.
+1. Prepare safe test accounts and hash fixtures at candidate costs.
+2. Match worker counts, CPU limits, and rate limits to the deployment environment.
+3. Ramp load across normal, peak, burst, and overload levels.
+4. Measure p95/p99, **completed** throughput, CPU, queue wait, timeouts, and throttled requests.
+5. Separately test high failed-login ratios and logins triggering **rehashing** to expose worst-case bounds.
+6. Keep unrelated work (DB, network, mocked MFA) constant across runs; avoid attributing all latency to bcrypt.
 
-Không chỉ tăng số thread rồi xem kết quả. Với runtime và thư viện cụ thể, cần xác minh mức song song thật; nhiều thread không đảm bảo nhiều phép tính CPU được xử lý hiệu quả trên nhiều lõi.
+Do not simply increase thread counts and guess. For your specific runtime and library, verify true parallelism; more threads do not guarantee CPU-bound work scales across cores effectively.
 
-## 8. Chọn cost dựa trên kết quả benchmark
+## 8. Selecting Cost Based on Benchmark Results
 
-Nên lựa chọn cost theo quy trình:
+Choose cost using a structured process:
 
-1. **Xác định mức bảo mật tối thiểu:** dựa trên hướng dẫn hiện hành, chính sách tổ chức và mức rủi ro; tuyệt đối không dùng cost chỉ vì một ví dụ có vẻ nhanh.
-2. **Đo các cost ứng viên:** giữ cố định dữ liệu, môi trường và phương pháp đo; ghi kết quả để so sánh.
-3. **Loại cấu hình không đáp ứng tải:** nếu p95/p99, CPU, hàng đợi hoặc lỗi vượt giới hạn, điều chỉnh năng lực hệ thống, số worker và cost.
-4. **Chọn cấu hình được phép:** cân bằng khả năng chống dò ngoại tuyến với ngân sách độ trễ, CPU và khả năng chống lạm dụng.
-5. **Lập kế hoạch nâng cấp:** lưu cost trong hash, kiểm tra khả năng xác minh hash cũ và theo dõi hiệu năng sau triển khai.
+1. **Define the minimum security floor:** based on current guidance, organizational policy, and risk level; never pick a cost merely because an example looks fast.
+2. **Benchmark candidate costs:** hold data, environment, and methodology constant; record comparable results.
+3. **Eliminate configurations that fail load goals:** if p95/p99, CPU, queues, or errors exceed budgets, adjust capacity, worker counts, and cost.
+4. **Pick an approved configuration:** balance offline guessing resistance against latency, CPU budget, and abuse resilience.
+5. **Plan upgrades:** store cost in each hash, verify legacy-hash compatibility, and monitor post-deployment performance.
 
-Mục tiêu nên nêu cụ thể như “ở tải cao điểm đại diện, độ trễ toàn tuyến phải nằm trong SLO và CPU còn biên an toàn”, thay vì “bcrypt chạy dưới 100 ms trên laptop”.
+Targets should be stated concretely—such as "at representative peak load, end-to-end latency stays within SLO with CPU headroom"—rather than "bcrypt runs under 100 ms on a laptop."
 
-### Ví dụ bảng tổng hợp quyết định
+### Example decision summary table
 
-| Cost | KDF p95 đo được | Login p95 dưới tải | CPU đỉnh | Quyết định |
+| Cost | Measured KDF p95 | Login p95 under load | Peak CPU | Decision |
 | --- | --- | --- | --- | --- |
-| A | Điền kết quả | Điền kết quả | Điền kết quả | Đối chiếu yêu cầu bảo mật |
-| B | Điền kết quả | Điền kết quả | Điền kết quả | Đối chiếu SLO |
-| C | Điền kết quả | Điền kết quả | Điền kết quả | Đối chiếu capacity |
+| A | Fill measured result | Fill measured result | Fill measured result | Check against security requirement |
+| B | Fill measured result | Fill measured result | Fill measured result | Check against SLO |
+| C | Fill measured result | Fill measured result | Fill measured result | Check against capacity |
 
-Bảng là mẫu điền kết quả, **không có số đo tự nhận là thực tế**. Sau khi xác định cost, phải giữ nhật ký quyết định: ngày đo, hạ tầng, phiên bản thư viện, số worker, cấu hình CPU/RAM, mức tải và nguyên nhân chọn.
+This table is a template for real measurements, **with no fabricated numbers claiming to be real**. Once cost is chosen, keep a decision log recording test date, infrastructure, library version, worker count, CPU/RAM limits, load profile, and rationale.
 
-## 9. Khi tăng cost: nâng cấp hash như thế nào?
+## 9. When Increasing Cost: How to Upgrade Hashes
 
-Một hash bcrypt đã lưu có cost riêng trong tiền tố. Nếu hệ thống đổi **cost chính sách** từ 11 lên 12, hash cũ vẫn xác minh theo cost 11 cho đến khi được **tạo lại từ mật khẩu người dùng**.
+Each stored bcrypt hash embeds its own cost in its prefix. If policy changes **target cost** from 11 to 12, old hashes continue verifying at cost 11 until **regenerated from the user's password**.
 
-Luồng nâng cấp an toàn:
+Safe upgrade flow:
 
-1. Nhận mật khẩu người dùng qua TLS, giới hạn tốc độ và kiểm tra trạng thái tài khoản.
-2. Gọi `bcrypt.checkpw(submitted_bytes, stored_hash)` với hash đang lưu.
-3. Chỉ khi xác minh **thành công**, kiểm tra cost/biến thể của hash so với chính sách được phê duyệt.
-4. Nếu cần nâng cấp và mật khẩu đáp ứng quy tắc xử lý hiện hành, tạo hash mới bằng `bcrypt.hashpw(submitted_bytes, bcrypt.gensalt(rounds=new_cost))`. Salt mới được sinh tự động.
-5. Ghi hash mới bằng cập nhật có điều kiện (kiểm tra phiên bản/hash cũ) để không ghi đè một lần đổi mật khẩu đồng thời.
-6. Giám sát tỷ lệ nâng cấp và độ trễ; đăng nhập có rehash có thể phải trả **cả chi phí verify cũ và hash mới**.
+1. Receive user password over TLS, enforce rate limits, and verify account status.
+2. Call `bcrypt.checkpw(submitted_bytes, stored_hash)` against the stored hash.
+3. Only when verification **succeeds**, compare the hash's cost/variant against approved policy.
+4. If an upgrade is needed and the password satisfies current processing rules, generate a new hash via `bcrypt.hashpw(submitted_bytes, bcrypt.gensalt(rounds=new_cost))`. A fresh salt is generated automatically.
+5. Write the new hash with a conditional update (checking version/old hash) so concurrent password changes are not overwritten.
+6. Monitor upgrade progress and latency; logins with rehashing pay **both old verification and new hashing costs**.
 
-**Không thể tính hash mới của cùng mật khẩu chỉ bằng cách thay số cost trong chuỗi cũ.** Không lưu mật khẩu plaintext để rehash hàng loạt. Với tài khoản lâu không đăng nhập, có thể yêu cầu đặt lại mật khẩu theo quy trình khôi phục an toàn.
+**You cannot compute a new hash for the same password simply by editing the cost digits in the old string.** Never store plaintext passwords for batch rehashing. For long-inactive accounts, require a password reset through a secure recovery flow.
 
-Nếu hệ thống cần di chuyển từ bcrypt sang Argon2id, có thể xác minh bcrypt cũ thành công rồi tạo hash Argon2id bằng **mật khẩu người dùng vừa nhập**, sau đó thay bản ghi và đánh dấu thuật toán. Với mật khẩu đã bị lộ, **rehash không vô hiệu hóa bí mật cũ**: cần yêu cầu đổi hoặc đặt lại mật khẩu và xử lý phiên có nguy cơ.
+If migrating from bcrypt to Argon2id, verify the legacy bcrypt hash first, then compute the Argon2id hash using the **just-entered password**, replace the record, and update the algorithm marker. If a password was compromised, **rehashing does not invalidate the old secret**: require a password change or reset and revoke risky sessions.
 
-### Kiểm soát việc hạ cost ngoài ý muốn
+### Preventing accidental cost downgrades
 
-Đừng tự động rehash mọi hash có cost **khác** cost hiện tại nếu điều đó có thể dẫn tới **hạ** cost. Thư viện hoặc cấu hình được triển khai mới có thể thay default; cần quản lý giá trị mục tiêu, biến thể và chính sách nâng cấp rõ ràng.
+Do not blindly rehash every hash whose cost **differs** from current config if that could cause a **downgrade**. Newly deployed libraries or config defaults can shift; manage target values, variants, and upgrade-only rules explicitly.
 
-## 10. Benchmark bcrypt khác gì benchmark Argon2id, scrypt và PBKDF2?
+## 10. How Benchmarking bcrypt Differs from Benchmarking Argon2id, scrypt, and PBKDF2
 
-| Thuật toán | Chi phí cốt lõi | Điều cần benchmark | Hạn chế/chú ý |
+| Algorithm | Core cost driver | What to benchmark | Limitations / notes |
 | --- | --- | --- | --- |
-| **bcrypt** | CPU, tham số `cost` tăng theo cấp số mũ | Thời gian hash/verify, CPU, throughput và độ trễ khi chạy đồng thời | Giới hạn đầu vào khoảng **72 byte**, tùy thư viện có thể cắt hoặc từ chối |
-| **Argon2id** | **Bộ nhớ**, số lượt và độ song song | p95/p99, RSS/RAM và áp lực bộ nhớ khi nhiều KDF cùng chạy | Thường ưu tiên cho hệ thống mới khi môi trường phù hợp |
-| **scrypt** | CPU và bộ nhớ, tham số `N, r, p` | RAM đỉnh, CPU, hàng đợi và thông lượng | Phải quản lý chặt ngân sách bộ nhớ |
-| **PBKDF2** | Nhiều vòng PRF/HMAC, chủ yếu CPU | Số vòng lặp, CPU và thời gian xác minh | Phù hợp các môi trường có ràng buộc tương thích/tiêu chuẩn |
+| **bcrypt** | CPU, exponential `cost` parameter | Hash/verify times, CPU, throughput, and latency under concurrency | ~**72-byte** input limit; may truncate or error depending on library |
+| **Argon2id** | **Memory**, iterations, and parallelism | p95/p99, RSS/RAM, and memory pressure across concurrent KDFs | Generally preferred for new systems when environment permits |
+| **scrypt** | CPU and memory, parameters `N, r, p` | Peak RAM, CPU, queuing, and throughput | Memory budget must be tightly managed |
+| **PBKDF2** | Repeated PRF/HMAC rounds, primarily CPU | Iteration count, CPU, and verification time | Fits environments with strict compatibility/compliance constraints |
 
-Không so sánh `bcrypt cost=12` với `Argon2id t=3` theo trị số. Khi đánh giá thay thế thuật toán, so sánh **bộ cấu hình hợp lệ về bảo mật**, sau đó đo chi phí CPU, RAM, độ trễ và hiệu năng **trên cùng hệ thống mục tiêu**.
+Never compare `bcrypt cost=12` directly against `Argon2id t=3` by numeric value. When evaluating an algorithm switch, compare **security-valid configurations** and measure CPU, RAM, latency, and throughput **on the same target system**.
 
-bcrypt không nhất thiết “không an toàn” chỉ vì đã tồn tại lâu: với salt và cost phù hợp, nó vẫn có thể bảo vệ mật khẩu tốt hơn rất nhiều so với SHA-256 trực tiếp. Tuy vậy, với dự án mới cần hỗ trợ mật khẩu/passphrase dài và khả năng chống dò đoán tận dụng bộ nhớ, **Argon2id thường đáng ưu tiên** khi có thư viện và hạ tầng hỗ trợ.
+bcrypt is not automatically "broken" just because it is older: with proper salts and cost, it protects passwords far better than direct SHA-256. However, for new projects needing long passphrases and memory-hard resistance against parallel offline cracking, **Argon2id is usually preferable** when library and infrastructure support exist.
 
-## 11. Bảo vệ luồng đăng nhập trước chi phí KDF
+## 11. Protecting the Login Flow Against KDF Cost
 
-Việc cố tình làm bcrypt tốn CPU tạo ra rủi ro ngược lại: bot có thể gửi nhiều yêu cầu sai, buộc server tính bcrypt rồi gây quá tải. Vì vậy, **benchmark không kết thúc ở việc chọn cost**.
+Making bcrypt CPU-expensive creates the inverse risk: bots can flood invalid attempts, forcing the server to compute bcrypt until overloaded. Therefore, **benchmarking does not end at picking a cost**.
 
-- **Kiểm soát trước KDF:** giới hạn kích thước request và mật khẩu, kiểm tra rate limit, phát hiện traffic bất thường.
-- **Giới hạn đồng thời:** dùng worker pool hoặc semaphore có giới hạn; tránh hàng đợi vô hạn và bảo vệ CPU cho các dịch vụ khác.
-- **Phản hồi thống nhất:** tránh để khác biệt mã lỗi hoặc thời gian phản hồi tiết lộ tài khoản có tồn tại; có thể dùng dummy hash với kiểm soát tải thích hợp.
-- **MFA và chống credential stuffing:** ngăn chiếm tài khoản bằng mật khẩu đã lộ; không thay cho bcrypt hay rate limit.
-- **Quản lý phiên:** thu hồi phiên/token khi đổi mật khẩu hoặc nghi ngờ xâm nhập; bcrypt không tự đăng xuất các phiên đã cấp.
-- **Quan sát vận hành:** theo dõi p95/p99, tỷ lệ đăng nhập lỗi, tần suất bị throttle, CPU, queue wait và tỷ lệ rehash.
+- **Pre-KDF controls:** enforce request and password size caps, rate limits, and anomaly detection.
+- **Concurrency bounds:** use a bounded worker pool or semaphore; avoid unbounded queues and protect CPU for other services.
+- **Uniform responses:** prevent error codes or timing differences from leaking account existence; dummy hashes may be used with proper load budgeting.
+- **MFA and credential-stuffing defenses:** stop account takeovers using leaked passwords; bcrypt and rate limits alone are insufficient.
+- **Session management:** revoke sessions/tokens on password change or suspected compromise; bcrypt does not log out existing sessions.
+- **Operational observability:** monitor p95/p99 latency, failed-login rates, throttle rates, CPU, queue wait, and rehash rates.
 
-**Dummy hash** cho tài khoản không tồn tại có thể làm các đường lỗi gần nhau hơn về thời gian, nhưng **cũng tốn CPU** và có thể trở thành điểm bị lạm dụng. Không để bot gửi username ngẫu nhiên làm máy chủ thực hiện bcrypt không giới hạn.
+A **dummy hash** for non-existent accounts helps equalize failure timings, yet **also consumes CPU** and can become an abuse vector. Never let bots sending random usernames force unbounded bcrypt computations.
 
-## 12. Sai lầm thường gặp khi benchmark bcrypt
+## 12. Common Pitfalls When Benchmarking bcrypt
 
-**“Cost 12 nghĩa là bcrypt mất 12 mili giây.”** Sai. Cost quyết định khối lượng công việc theo cấp số mũ; thời gian thực tế phải đo trên phần cứng.
+**"Cost 12 means bcrypt takes 12 milliseconds."** False. Cost scales workload exponentially; real duration must be measured on target hardware.
 
-**“Một lần verify mất 100 ms thì cứ 10 login/giây là tối đa.”** Không thể kết luận chỉ từ một phép đo. Số lõi, mức song song, CPU quota và hàng đợi đều ảnh hưởng thông lượng.
+**"If one verify takes 100 ms, the max is 10 logins/sec."** You cannot conclude that from a single sequential measurement. Core count, parallelism, CPU quotas, and queuing all shape throughput.
 
-**“Chỉ đo hash khi đăng ký là đủ.”** Chưa đủ. Đăng nhập gọi verify nhiều hơn, cần đo cả đúng/sai mật khẩu và trường hợp rehash.
+**"Benchmarking hash creation at signup is enough."** Not enough. Login calls verification far more often; measure valid/invalid passwords and rehashing as well.
 
-**“Verify sai sẽ nhanh hơn rất nhiều vì không tạo session.”** Sai với phần KDF: thư viện vẫn thực hiện công việc xác minh. Chi phí các bước khác có thể khác, cần đo riêng.
+**"Wrong-password verify is much faster because no session is created."** False for the KDF portion: the library still performs the full cryptographic check. Downstream steps differ and should be measured separately.
 
-**“Thay salt hoặc tăng cost đã lưu làm mật khẩu yếu thành mạnh.”** Không. Salt chống dùng chung bảng tính trước và cost tăng giá một lần thử; mật khẩu quá phổ biến vẫn dễ được đoán đầu tiên.
+**"Changing salt or bumping stored cost makes a weak password strong."** No. Salts prevent shared precomputation and cost raises per-guess price; common passwords are still guessed early.
 
-**“72 ký tự là giới hạn bcrypt.”** Không chính xác. Đó là **72 byte** ở nhiều triển khai; UTF-8 có thể dùng nhiều byte cho một ký tự.
+**"72 characters is the bcrypt limit."** Inaccurate. It is **72 bytes** in many implementations; UTF-8 characters can span multiple bytes.
 
-**“Thư viện mới chắc chắn tiếp tục cắt mật khẩu dài như thư viện cũ.”** Sai. Hành vi có thể chuyển sang từ chối; cần thử đường xử lý tương thích trước khi nâng cấp.
+**"A new library will definitely keep truncating long passwords like the old one."** False. Behavior can switch to throwing errors; test compatibility paths before upgrading.
 
-**“Đo p99 từ 10 lượt là đủ tin cậy.”** Sai. Phân vị đuôi cần mẫu lớn hơn và tải đại diện; một microbenchmark ngắn chỉ cho dấu hiệu ban đầu.
+**"10 samples are enough for reliable p99."** False. Tail percentiles require larger sample sizes and representative load; tiny microbenchmarks only give initial signals.
 
-**“Tăng cấu hình là mọi hash cũ lập tức mạnh hơn.”** Sai. Cost nằm trong từng bản ghi, cần chiến lược rehash an toàn.
+**"Updating config immediately strengthens all existing hashes."** False. Cost lives inside each record and requires a safe rehashing strategy.
 
-## 13. Checklist benchmark đưa vào thực tế
+## 13. Practical Benchmarking Checklist
 
-- [ ] Xác định mục tiêu bảo mật, SLO đăng nhập, lưu lượng cao điểm và ngân sách CPU/RAM trước khi đo.
-- [ ] Ghi rõ phần cứng, container quota, runtime và phiên bản thư viện bcrypt.
-- [ ] Chọn một dải cost thử hợp lý, không coi giá trị mẫu là tiêu chuẩn bắt buộc.
-- [ ] Dùng mật khẩu thử không nhạy cảm, có độ dài UTF-8 hợp lệ cho thư viện.
-- [ ] Đo `hashpw()`, `checkpw()` đúng, `checkpw()` sai và tình huống cần rehash.
-- [ ] Warm-up, lặp nhiều lượt, báo p50/p95 cùng độ biến thiên; đo p99 từ tập dữ liệu đủ lớn.
-- [ ] Thử toàn tuyến đăng nhập ở tải thường, burst và tải gần giới hạn, theo dõi queue/CPU.
-- [ ] Kiểm tra giới hạn **72 byte** và hành vi cắt/từ chối trên đúng phiên bản bcrypt đang dùng.
-- [ ] Áp dụng rate limit, giới hạn đồng thời và backpressure **trước** khi bcrypt tiêu tốn CPU lớn.
-- [ ] Xác minh bằng hash đã lưu, không sinh salt mới khi kiểm tra mật khẩu cũ.
-- [ ] Thiết kế rehash khi đăng nhập thành công, cập nhật có điều kiện và tránh hạ cost.
-- [ ] Có quy trình chuyển bcrypt sang Argon2id nếu cần hỗ trợ passphrase dài và cải thiện khả năng chống dò ngoại tuyến.
-- [ ] Không ghi mật khẩu thật, hash thật hoặc dữ liệu đăng nhập nhạy cảm vào báo cáo benchmark.
+- [ ] Defined security targets, login SLOs, peak traffic, and CPU/RAM budgets before measuring.
+- [ ] Documented hardware, container quotas, runtime, and bcrypt library version.
+- [ ] Selected a reasonable candidate cost range without treating sample numbers as mandatory standards.
+- [ ] Used non-sensitive test passwords within valid UTF-8 byte bounds for the library.
+- [ ] Measured `hashpw()`, valid `checkpw()`, invalid `checkpw()`, and rehash scenarios.
+- [ ] Included warm-ups, repeated trials, p50/p95 with variance, and large enough samples for p99.
+- [ ] Tested the full login pipeline under normal, burst, and near-limit loads, tracking queues and CPU.
+- [ ] Verified the **72-byte** limit and truncation/rejection behavior on the exact deployed bcrypt version.
+- [ ] Enforced rate limiting, concurrency caps, and backpressure **before** bcrypt consumes heavy CPU.
+- [ ] Verified against stored hashes rather than generating fresh salts during legacy checks.
+- [ ] Designed rehashing on successful login with conditional updates and downgrade prevention.
+- [ ] Planned a bcrypt-to-Argon2id migration path if long passphrases or stronger offline resistance are required.
+- [ ] Excluded real passwords, real hashes, and sensitive login data from benchmark reports.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **Tăng bcrypt cost từ 11 lên 12 thường có xu hướng gì?** Khối lượng tính toán chính gần gấp đôi khi môi trường không đổi; thời gian thực tế phải đo.
-2. **Vì sao phải đo cả xác minh mật khẩu sai?** Vì mọi phép verify vẫn tiêu tốn công KDF và có thể bị lợi dụng để gây quá tải.
-3. **Tại sao số đo trên laptop chưa đủ chọn cost production?** Vì CPU quota, mức đồng thời, tải, runtime và hàng đợi khác nhau.
-4. **bcrypt xử lý tối đa 72 ký tự hay 72 byte ở nhiều triển khai?** 72 **byte**; Unicode có thể chiếm nhiều byte mỗi ký tự.
-5. **Khi xác minh hash cost 10 trong khi cấu hình mới là cost 12, dùng cost nào?** Thư viện lấy cost 10 từ hash cũ; sau xác minh thành công có thể tạo hash mới cost 12.
-6. **Có thể nâng cost bằng cách sửa hai chữ số trong chuỗi hash không?** Không. Phải tính lại từ mật khẩu gốc đã được người dùng nhập và salt mới.
-7. **Vì sao cần giới hạn tốc độ trước bcrypt?** Để tránh tiêu tốn CPU lớn cho hàng loạt yêu cầu vượt hạn mức.
-8. **Một lần rehash có khiến mật khẩu từng bị lộ trở nên bí mật lại không?** Không. Nếu vẫn là cùng mật khẩu, phải thay hoặc thu hồi nó để vô hiệu hóa bí mật đã lộ.
+1. **What tends to happen when bcrypt cost increases from 11 to 12?** Core computational work roughly doubles when the environment stays fixed; actual duration must be measured.
+2. **Why benchmark invalid-password verification too?** Because every verification still pays the KDF cost and can be abused to cause overload.
+3. **Why are laptop timings insufficient for selecting production cost?** Because CPU quotas, concurrency, background load, runtime, and queuing differ.
+4. **Does bcrypt process up to 72 characters or 72 bytes in many implementations?** 72 **bytes**; Unicode characters can occupy multiple bytes each.
+5. **When verifying a cost-10 hash while new policy specifies cost 12, which cost is used?** The library reads cost 10 from the stored hash; after successful verification, a new hash can be generated at cost 12.
+6. **Can you raise cost by editing two digits in the hash string?** No. It must be recomputed from the user's verified password and a fresh salt.
+7. **Why enforce rate limiting before bcrypt?** To avoid burning heavy CPU on bursts of out-of-quota requests.
+8. **Does one rehash make a leaked password secret again?** No. If the underlying password is unchanged, it must be changed or revoked to invalidate the exposed secret.
 
-**Ghi nhớ:** Benchmark bcrypt là đo **chi phí KDF và toàn bộ đăng nhập trong điều kiện thực**, không chỉ chọn một con số cost. Cần hiểu tăng cost gần theo lũy thừa 2, đo phân vị độ trễ và tải đồng thời, kiểm tra giới hạn 72 byte, bảo vệ tài nguyên trước request xấu và nâng cấp hash có kiểm soát.
+**Remember:** Benchmarking bcrypt means measuring **both KDF expense and end-to-end login behavior under realistic conditions**, not merely picking a cost number. Understand exponential cost scaling, measure latency percentiles and concurrency, verify the 72-byte limit, guard resources against bad traffic, and upgrade hashes safely.

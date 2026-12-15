@@ -1,121 +1,121 @@
 # Replay detection state
 
-## 1. Vì sao chống replay cần nhớ điều đã xảy ra?
+## 1. Why does replay defense need to remember what happened?
 
-**Replay detection state** là trạng thái mà bên xác minh dùng để phân biệt một bằng chứng còn quyền sử dụng với bằng chứng đã được chấp nhận, thu hồi hoặc hết hiệu lực. Trong khôi phục tài khoản, trạng thái này ngăn một đường dẫn đặt lại mật khẩu, mã recovery hoặc phê duyệt bị dùng để tạo nhiều lần thay đổi quyền truy cập.
+**Replay detection state** is the state a verifier uses to distinguish proof that still has permission to be used from proof that has already been accepted, revoked, or invalidated. In account recovery, this state prevents a password reset link, recovery code, or approval from being used to make multiple access changes.
 
-Một token có chữ ký hợp lệ và chưa hết hạn chưa chắc còn được sử dụng. Ví dụ:
+A token with a valid signature that has not expired is not necessarily still usable. For example:
 
-1. Token T được phát hành lúc 09:00 và hết hạn lúc 09:10.
-2. Chủ tài khoản dùng T để đổi mật khẩu lúc 09:02.
-3. Một bản sao T được gửi lại lúc 09:03.
-4. Nếu máy chủ chỉ kiểm chữ ký và thời hạn, T vẫn vượt qua cả hai điều kiện.
+1. Token T is issued at 09:00 and expires at 09:10.
+2. The account owner uses T to change their password at 09:02.
+3. A copy of T is resubmitted at 09:03.
+4. If the server only checks signature and expiration, T still passes both checks.
 
-Thời hạn giới hạn **khoảng thời gian** có thể sử dụng. Trạng thái đã dùng giới hạn **số lần** bằng chứng có thể được chấp nhận. Hai cơ chế giải quyết hai vấn đề khác nhau.
+Expiration limits **the time window** during which it can be used. Consumed state limits **the number of times** the proof can be accepted. The two mechanisms solve different problems.
 
-NIST mô tả replay resistance là khả năng chống việc ghi lại rồi phát lại thông điệp xác thực; bảo vệ đường truyền không tự giải quyết mọi trường hợp bằng chứng bị lấy trước khi vào kênh bảo vệ. Xem [NIST — Replay Resistance](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#replay).
+NIST describes replay resistance as the ability to resist recording and replaying authentication messages; transport protection does not automatically cover every case where proof is captured before entering the protected channel. See [NIST — Replay Resistance](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#replay).
 
-Đối với đặt lại mật khẩu, OWASP yêu cầu token hoặc mã có thời hạn phù hợp và chỉ dùng một lần. Bài này triển khai ý tưởng đó thành một mô hình trạng thái phía máy chủ; các bảng và luồng bên dưới là thiết kế minh họa, không phải schema bắt buộc của OWASP. Xem [OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+For password resets, OWASP requires tokens or codes to have an appropriate expiration and be single-use. This lesson turns that idea into a server-side state model; the tables and flows below are illustrative designs, not mandatory OWASP schemas. See [OWASP — Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-## 2. Xác định chính xác thứ gì chỉ được dùng một lần
+## 2. Define precisely what may only be used once
 
-Trước khi chọn nơi lưu, cần xác định đơn vị mà hệ thống sẽ tiêu thụ:
+Before choosing where to store state, define the unit the system will consume:
 
-- Một token đặt lại mật khẩu.
-- Một mã recovery trong bộ mã dự phòng.
-- Một challenge xác nhận trên thiết bị tin cậy.
-- Một quyền đăng ký lại MFA.
-- Một quyền tạm để hoàn tất đăng ký passkey mới.
+- A password reset token.
+- A recovery code in a backup code set.
+- A confirmation challenge on a trusted device.
+- A privilege to re-enroll MFA.
+- A temporary privilege to complete registering a new passkey.
 
-Đừng dùng một cờ chung như account.recoveryUsed. Chủ tài khoản có thể thực hiện nhiều lần recovery hợp lệ trong vòng đời tài khoản; điều cần chặn là sử dụng lại **cùng quyền** cho một hoặc nhiều thao tác.
+Do not use a generic flag like `account.recoveryUsed`. An account owner may perform multiple legitimate recoveries over the lifetime of an account; what must be blocked is reusing **the same privilege** for one or more operations.
 
-Một định danh tiêu thụ cần nằm trong không gian rõ ràng:
+A consumption identifier needs a clear namespace:
 
 ~~~text
 tenant / issuer / purpose / tokenId
 ~~~
 
-Nếu nhiều tenant hoặc dịch vụ dùng chung kho trạng thái, tokenId trùng nhau không được làm các quyền khác nhau ghi đè hoặc vô hiệu hóa lẫn nhau. Nếu đã bảo đảm tokenId duy nhất toàn hệ thống, vẫn cần kiểm tra đúng issuer, tài khoản và purpose trước khi sử dụng.
+If multiple tenants or services share a state store, colliding `tokenId` values must not allow different privileges to overwrite or invalidate one another. Even if `tokenId` is guaranteed globally unique, issuer, account, and purpose must still be verified before use.
 
-Các ràng buộc thuộc máy chủ phải xác định:
+Server-side bindings must determine:
 
-| Ràng buộc | Câu hỏi được giải quyết |
+| Binding | Question resolved |
 | --- | --- |
-| accountId | Token áp dụng cho tài khoản nào? |
-| purpose | Được đặt mật khẩu hay được thay MFA? |
-| recoveryRequestId | Thuộc giao dịch recovery nào? |
-| changeSetDigest nếu cần | Tập thay đổi nào đã được phê duyệt? |
-| recoveryEpoch | Còn thuộc thế hệ recovery hiện hành không? |
-| expiresAt | Có còn trong thời gian chấp nhận không? |
+| accountId | Which account does the token apply to? |
+| purpose | Does it allow setting a password or replacing MFA? |
+| recoveryRequestId | Which recovery transaction does it belong to? |
+| changeSetDigest if needed | Which set of changes was approved? |
+| recoveryEpoch | Does it still belong to the current recovery generation? |
+| expiresAt | Is it still within the acceptance window? |
 
-Không cho client đổi accountId hoặc purpose sau khi kiểm tra token. Các trường client gửi chỉ là dữ liệu cần đối chiếu; bản ghi hoặc nội dung đã được xác minh mới là nguồn quyền.
+Do not let the client change `accountId` or `purpose` after checking the token. Fields sent by the client are merely data to match against; the verified record or verified content is the source of authority.
 
-### Định danh công khai không phải bí mật
+### Public identifiers are not secrets
 
-Biết tokenId không đồng nghĩa sở hữu token. Nếu token gồm phần định danh và phần bí mật, máy chủ phải kiểm tra phần bí mật trước khi tiêu thụ.
+Knowing `tokenId` does not mean possessing the token. If a token consists of an identifier part and a secret part, the server must verify the secret part before consumption.
 
-Nếu chỉ cần gửi tokenId để đánh dấu CONSUMED, người ngoài có thể đốt quyền recovery của chủ tài khoản mà không biết bí mật. Ngược lại, việc kiểm tra bí mật đúng rồi mới cập nhật trạng thái vẫn phải chống hai yêu cầu hợp lệ chạy đồng thời.
+If submitting only `tokenId` were enough to mark `CONSUMED`, an outsider could burn the account owner's recovery privilege without knowing the secret. Conversely, checking the secret first and then updating state still must defend against two valid requests running concurrently.
 
-Đối với token ngẫu nhiên có entropy cao, có thể lưu digest của token thay cho giá trị gốc. Mã ngắn như OTP cần thêm biện pháp chống dò và bảo vệ dữ liệu lưu; chỉ băm một mã sáu chữ số không làm không gian đoán trở nên lớn.
+For high-entropy random tokens, a digest of the token can be stored instead of the raw value. Short codes like OTPs require additional brute-force and storage protections; merely hashing a six-digit code does not make the guessing space large.
 
-## 3. Hai mô hình lưu trạng thái và ý nghĩa của việc không tìm thấy
+## 3. Two state-storage models and what "not found" means
 
-### Mô hình danh sách quyền đã phát hành
+### Issued-privilege list model
 
-Máy chủ lưu mọi token được phát hành. Chỉ token có bản ghi ISSUED, đúng ràng buộc và còn hạn mới được chấp nhận.
-
-~~~text
-Không có bản ghi -> từ chối
-Có bản ghi ISSUED hợp lệ -> thử tiêu thụ nguyên tử
-Có bản ghi CONSUMED hoặc REVOKED -> từ chối
-~~~
-
-Ưu điểm là có thể thu hồi từng token và kiểm soát trạng thái tập trung. Khi bản ghi bị xóa, token không tự trở thành hợp lệ.
-
-### Mô hình danh sách bằng chứng đã dùng
-
-Token có thể tự mang thông tin được ký. Máy chủ kiểm tính hợp lệ của token và tra danh sách token đã tiêu thụ.
+The server stores every issued token. Only a token with an `ISSUED` record, matching bindings, and valid expiration is accepted.
 
 ~~~text
-Token hợp lệ về mật mã và thời gian
-    + chưa xuất hiện trong danh sách đã dùng
-    + ghi nhận đã dùng thành công theo thao tác nguyên tử
-    -> mới được tiếp tục
+No record -> reject
+Valid ISSUED record -> attempt atomic consumption
+CONSUMED or REVOKED record -> reject
 ~~~
 
-Trong mô hình này, “không thấy bản ghi” có thể có nghĩa là chưa dùng, nhưng cũng có thể là dữ liệu đã bị xóa, bị mất hoặc chưa đồng bộ. Vì vậy độ bền và thời gian lưu danh sách đã dùng là một phần của điều kiện bảo mật.
+The advantage is per-token revocation and centralized state control. When a record is deleted, the token does not automatically become valid.
 
-Một trường jti trong JWT chỉ là định danh. Nó không tự lưu lịch sử sử dụng, không tự chống hai lần đổi mật khẩu và không tự phát hiện replay.
+### Used-proof list model
 
-| Tình huống | Danh sách quyền đã phát hành | Danh sách bằng chứng đã dùng |
+Tokens may carry signed information themselves. The server verifies token validity and checks a list of already-consumed tokens.
+
+~~~text
+Token cryptographically and temporally valid
+    + not present in used list
+    + atomically recorded as used successfully
+    -> only then proceed
+~~~
+
+In this model, "no record found" might mean unused, but it can also mean data was deleted, lost, or not yet synchronized. Therefore, durability and retention duration of the used list are part of the security condition.
+
+A `jti` field in a JWT is only an identifier. It does not automatically store usage history, prevent two password changes, or detect replay.
+
+| Scenario | Issued-privilege list | Used-proof list |
 | --- | --- | --- |
-| Không tìm thấy token | Từ chối | Chỉ có thể xem là chưa dùng sau khi xác minh token và tin cậy kho trạng thái |
-| Xóa bản ghi đã tiêu thụ | Có thể mất khả năng phân loại replay, nhưng không tạo quyền mới nếu thiếu là từ chối | Có thể mở lại token vẫn còn trong cửa sổ chấp nhận |
-| Kho trạng thái không truy cập được | Không đủ cơ sở cấp quyền | Không đủ cơ sở kết luận token chưa dùng |
-| Token chưa từng do hệ thống phát hành | Không có quyền tương ứng | Phải bị loại ở bước xác minh, trước khi tạo trạng thái |
+| Token not found | Reject | Can only be treated as unused after verifying token and trusting state store |
+| Consumed record deleted | May lose ability to classify replay, but grants no new privilege if missing means reject | Can reopen tokens still within the acceptance window |
+| State store unreachable | Insufficient basis to grant privilege | Insufficient basis to conclude token is unused |
+| Token never issued by system | No corresponding privilege | Must be rejected at verification step, before creating state |
 
-Bài này dùng mô hình danh sách quyền đã phát hành làm ví dụ chính.
+This lesson uses the issued-privilege list model as its primary example.
 
-## 4. Trạng thái phải chuyển một chiều
+## 4. State transitions must be one-way
 
-Một vòng đời tối thiểu:
+A minimal lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ISSUED
-    ISSUED --> CONSUMED: Bằng chứng đúng và thao tác được commit
-    ISSUED --> REVOKED: Hủy yêu cầu hoặc thay đổi chính sách
-    ISSUED --> EXPIRED: Hết thời gian chấp nhận
+    ISSUED --> CONSUMED: Valid proof and operation committed
+    ISSUED --> REVOKED: Request cancelled or policy changed
+    ISSUED --> EXPIRED: Acceptance window elapsed
     CONSUMED --> [*]
     REVOKED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Không chuyển CONSUMED trở lại ISSUED để xử lý việc người dùng mất kết nối. Nếu cần thử lại về mặt trải nghiệm, dùng kết quả của thao tác đã commit hoặc phát hành một quyền mới theo chính sách.
+Never transition `CONSUMED` back to `ISSUED` to handle a user losing connectivity. If a retry is needed for user experience, return the committed operation's outcome or issue a new privilege per policy.
 
-EXPIRED có thể là trạng thái được ghi xuống dữ liệu, hoặc được suy ra từ expiresAt. Dù tiến trình dọn dẹp chưa chạy, điều kiện expiresAt vẫn phải được kiểm tra khi tiêu thụ. Không được coi bản ghi còn mang chữ ISSUED là còn hạn.
+`EXPIRED` can be persisted as a state or derived from `expiresAt`. Even if cleanup jobs have not run, the `expiresAt` condition must still be checked at consumption. Never assume a record still bearing `ISSUED` is unexpired.
 
-Một bản ghi minh họa:
+An illustrative record:
 
 ~~~text
 tokenId
@@ -132,48 +132,48 @@ operationId
 version
 ~~~
 
-operationId xác định thao tác nghiệp vụ đã dùng token. Nó hỗ trợ điều tra và xử lý retry, nhưng biết operationId không được tự cấp quyền xem dữ liệu hoặc nhận session mới.
+`operationId` identifies the business operation that used the token. It aids investigation and retry handling, but knowing `operationId` must not itself grant permission to view data or obtain a new session.
 
-Nếu cần một giai đoạn PROCESSING cho tác vụ bất đồng bộ, phải định nghĩa chủ sở hữu, kết quả bền vững và cách tiếp tục. Không tự trả token về ISSUED chỉ vì hết lease: tác vụ cũ có thể đã tạo hiệu ứng ở dịch vụ khác.
+If a `PROCESSING` phase is needed for asynchronous work, owner, durable outcome, and continuation rules must be defined. Never automatically revert a token to `ISSUED` just because a lease expired: the old task may have already created effects in another service.
 
-## 5. Tiêu thụ nguyên tử thay cho “đọc rồi ghi”
+## 5. Atomic consumption instead of "read then write"
 
-Cách xử lý sau có race condition:
-
-~~~text
-Nếu token chưa dùng:
-    đổi mật khẩu
-    đánh dấu token đã dùng
-~~~
-
-Hai worker có thể cùng đọc trạng thái chưa dùng trước khi một worker ghi lại. Cả hai đều nghĩ mình được phép đổi mật khẩu.
-
-Ngay cả cách đảo thứ tự sau cũng chưa đủ:
+The following approach has a race condition:
 
 ~~~text
-đánh dấu token đã dùng
-gọi dịch vụ thay MFA
+If token unused:
+    change password
+    mark token used
 ~~~
 
-Nếu bước đầu thành công nhưng bước sau thất bại, người dùng mất token mà thao tác chưa hoàn tất. Nếu thay MFA xong nhưng ghi trạng thái thất bại, token có thể được dùng lại.
+Two workers can both read the unused state before either writes. Both think they are authorized to change the password.
 
-Trong một cơ sở dữ liệu có giao dịch, có thể đặt **tiêu thụ token và thay đổi nghiệp vụ cùng phạm vi commit**. Sau commit, cả quyền đã dùng và thay đổi tài khoản đều tồn tại; rollback thì cả hai không được xem là đã hoàn tất.
+Even reversing the order is not enough:
 
-### Ví dụ cập nhật có điều kiện
+~~~text
+mark token used
+call MFA-change service
+~~~
 
-SQL dưới đây minh họa PostgreSQL. Các tham số phải được bind; accountId, purpose và epoch không được tin từ request chưa xác minh.
+If the first step succeeds and the second fails, the user loses the token without the operation completing. If changing MFA finishes but writing state fails, the token can be reused.
+
+In a transactional database, **token consumption and business mutation can be placed inside the same commit scope**. After commit, both the consumed privilege and the account change exist; on rollback, neither is considered completed.
+
+### Conditional update example
+
+The SQL below illustrates PostgreSQL. Parameters must be bound; `accountId`, `purpose`, and `epoch` must not be trusted from unverified requests.
 
 ~~~sql
 BEGIN;
 
--- Khóa trạng thái tài khoản trước; các luồng cấp/hủy/tiêu thụ
--- cần tuân theo cùng quy ước khóa.
+-- Lock account state first; issuance/cancellation/consumption flows
+-- must follow the same locking convention.
 SELECT recovery_epoch
 FROM recovery_account_state
 WHERE account_id = :server_account_id
 FOR UPDATE;
 
--- :locked_epoch là giá trị server vừa đọc dưới khóa.
+-- :locked_epoch is the value the server just read under the lock.
 UPDATE recovery_token
 SET state = 'CONSUMED',
     consumed_at = clock_timestamp(),
@@ -188,24 +188,24 @@ WHERE token_id = :token_id
   AND expires_at > clock_timestamp()
 RETURNING account_id, recovery_request_id, operation_id;
 
--- Chỉ tiếp tục nếu đúng một hàng được cập nhật.
--- Áp dụng thay đổi tài khoản đã được kiểm tra trong cùng transaction.
--- Có thể ghi sự kiện outbox ở đây.
+-- Proceed only if exactly one row was updated.
+-- Apply the validated account change in the same transaction.
+-- An outbox event can be recorded here.
 
 COMMIT;
 ~~~
 
-tokenId hoặc tokenDigest cần ràng buộc duy nhất phù hợp để câu lệnh không thể tiêu thụ nhiều quyền ngoài ý muốn. Nếu không cập nhật được đúng một hàng, không chạy thao tác bảo vệ rồi mới phân loại lỗi sau.
+`tokenId` or `tokenDigest` needs an appropriate unique constraint so the statement cannot unintentionally consume multiple privileges. If it does not update exactly one row, do not run the protected operation and classify the error afterward.
 
-Trong PostgreSQL, RETURNING cung cấp dữ liệu của những hàng thực sự được cập nhật. Ở mức Read Committed, cập nhật cạnh tranh trên cùng hàng phải chờ và điều kiện WHERE được kiểm tra lại trên phiên bản hàng sau cập nhật của giao dịch trước. Những đặc tính này hỗ trợ mẫu cập nhật có điều kiện; chúng không tự giải quyết các điều kiện nghiệp vụ nằm ở hàng khác. Xem [PostgreSQL — UPDATE](https://www.postgresql.org/docs/current/sql-update.html) và [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
+In PostgreSQL, `RETURNING` provides data from the rows actually updated. Under Read Committed, concurrent updates on the same row must wait, and the `WHERE` condition is re-evaluated against the updated row version from the prior transaction. These properties support the conditional update pattern; they do not automatically resolve business conditions residing in other rows. See [PostgreSQL — UPDATE](https://www.postgresql.org/docs/current/sql-update.html) and [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
 
-Khóa trạng thái tài khoản trong ví dụ giúp điều phối việc tăng epoch với tiêu thụ token. Biện pháp chỉ có tác dụng nếu mọi đường cập nhật liên quan đều tuân thủ cùng giao thức. Đọc epoch từ cache rồi cập nhật token trong database không tạo ra cùng bảo đảm.
+Locking the account state in the example coordinates epoch increments with token consumption. This measure only works if all related update paths adhere to the same protocol. Reading the epoch from a cache and updating the token in the database does not provide the same guarantee.
 
-Thời gian phải được kiểm tra ở điểm quyết định có thẩm quyền. Với yêu cầu bị chờ khóa lâu, không chỉ dùng thời gian đã lấy từ lúc bắt đầu HTTP request để kết luận token còn hạn.
+Time must be checked at the authoritative decision point. For requests that wait long on locks, do not rely solely on a timestamp captured at the start of the HTTP request to conclude the token is still valid.
 
-## 6. Ranh giới giao dịch trong service
+## 6. Transaction boundaries in the service
 
-Mã Java giả định dưới đây mô tả trách nhiệm của service, không phải đoạn triển khai đầy đủ:
+The hypothetical Java code below illustrates service responsibilities, not a complete implementation:
 
 ~~~java
 RecoveryResult completeRecovery(
@@ -224,7 +224,7 @@ RecoveryResult completeRecovery(
         RecoveryAccount account =
             accounts.lockForRecovery(lookup.accountId());
 
-        // Lookup trước transaction không phải quyết định cấp quyền.
+        // Pre-transaction lookup is not an authorization decision.
         RecoveryToken token =
             tokens.lockCurrentVersion(lookup.tokenId());
 
@@ -238,7 +238,7 @@ RecoveryResult completeRecovery(
             token, account.recoveryEpoch(), operationId
         );
 
-        // Chỉ chứa thay đổi có thể commit cùng kho dữ liệu này.
+        // Include only changes that can commit with this data store.
         RecoveryResult result =
             accountChanges.apply(account, token, command);
 
@@ -248,182 +248,182 @@ RecoveryResult completeRecovery(
 }
 ~~~
 
-Phương thức consumeOnceOrThrow vẫn phải kiểm tra trạng thái và thời hạn ở thao tác ghi có thẩm quyền. Không chỉ dựa vào đối tượng token đã được nạp vào bộ nhớ.
+`consumeOnceOrThrow` must still verify state and expiration at the authoritative write operation, not rely solely on the token object already loaded in memory.
 
-Lớp transaction trong ví dụ phải rollback khi một bước kiểm tra hoặc thay đổi thất bại. Lời gọi một service từ xa không tự trở thành một phần của transaction chỉ vì nó nằm bên trong callback.
+The transaction layer in the example must roll back if any check or mutation fails. Calling a remote service does not automatically become part of the transaction merely because it sits inside the callback.
 
-Nếu việc thu hồi session hoặc thay MFA diễn ra ở dịch vụ khác, cần mô hình operation bền vững:
+If session revocation or MFA replacement happens in another service, a durable operation model is needed:
 
-1. Ghi nhận việc tiêu thụ và operation cần thực hiện trong cùng commit.
-2. Gửi công việc qua cơ chế có khả năng tiếp tục sau sự cố.
-3. Dịch vụ nhận lưu operationId cùng hiệu ứng nghiệp vụ theo cách nguyên tử hoặc tương đương.
-4. Gửi lại cùng operationId không tạo thêm lần thay đổi.
-5. Chỉ công bố hoàn tất khi những điều kiện bảo mật bắt buộc đã đạt.
+1. Record consumption and the pending operation in the same commit.
+2. Dispatch the work through a mechanism capable of resuming after failure.
+3. The receiving service persists `operationId` alongside the business effect atomically or equivalently.
+4. Resending the same `operationId` produces no additional mutation.
+5. Announce completion only once mandatory security conditions are met.
 
-Đây là sự phối hợp giữa trạng thái replay và idempotency ở phía nhận. Outbox giúp không mất ý định gửi sau commit, nhưng không tự làm hiệu ứng từ xa xảy ra đúng một lần.
+This coordinates replay state with receiver-side idempotency. An outbox prevents losing the intent to send after commit, but does not by itself make remote effects happen exactly once.
 
-## 7. Nhiều máy chủ phải có cùng quyết định
+## 7. Multiple servers must reach the same decision
 
-Giả sử instance A và B cùng xử lý token T:
+Suppose instances A and B both process token T:
 
 ~~~text
-A đọc: ISSUED
-B đọc: ISSUED
-A tiêu thụ và commit
-B cố tiêu thụ: điều kiện ISSUED không còn đúng
-B từ chối tạo thao tác mới
+A reads: ISSUED
+B reads: ISSUED
+A consumes and commits
+B tries to consume: ISSUED condition is no longer true
+B refuses to create a new operation
 ~~~
 
-Điểm quan trọng là A và B phải tranh chấp trên cùng trạng thái có thẩm quyền. Hai bản sao bộ nhớ riêng không tạo ra điểm quyết định chung.
+The key is that A and B must contend on the same authoritative state. Two separate in-memory copies do not create a shared decision point.
 
-| Nơi lưu hoặc cách đọc | Có thể dùng cho điều gì? | Giới hạn |
+| Storage location or read mode | What can it be used for? | Limitations |
 | --- | --- | --- |
-| Bộ nhớ trong một JVM | Tối ưu cục bộ, gom yêu cầu trùng | Restart hoặc instance khác không biết lịch sử |
-| Cache dùng chung | Giảm truy vấn, phân phối một số quyết định phụ | Không được mất dữ liệu quyết định rồi xem token là chưa dùng |
-| Database có ghi có điều kiện | Quyết định tiêu thụ và thay đổi cùng transaction | Cần độ bền, topology và xử lý failover phù hợp |
-| Read replica có thể trễ | Báo cáo và quan sát khi chấp nhận dữ liệu trễ | Không dùng trạng thái ISSUED cũ để cấp quyền |
-| Nhật ký audit | Điều tra và thống kê | Ghi log sau sự kiện không thay thế chặn tiêu thụ trùng |
+| In-memory within one JVM | Local optimization, coalescing duplicate requests | Restarts or other instances do not know the history |
+| Shared cache | Reducing queries, distributing secondary decisions | Must not lose decision data and treat token as unused |
+| Database with conditional writes | Consumption decision and mutation in the same transaction | Requires appropriate durability, topology, and failover handling |
+| Potentially lagging read replica | Reporting and observability when stale data is acceptable | Never use stale `ISSUED` state to grant privileges |
+| Audit logs | Investigation and statistics | Post-event logging does not replace blocking duplicate consumption |
 
-Một cập nhật nguyên tử chỉ giải quyết tranh chấp trong phạm vi mà nó thực sự bảo vệ. Nó không tự bảo đảm dữ liệu đã được ghi bền vững trên mọi bản sao, cũng không bảo đảm failover không mất lần tiêu thụ vừa xác nhận.
+An atomic update only resolves contention within the scope it actually protects. It does not automatically ensure data is durably replicated across all replicas, nor ensure failover does not lose a just-confirmed consumption.
 
-Trong triển khai nhiều vùng, chọn một điểm ghi có thẩm quyền cho mỗi token hoặc dùng kho dữ liệu có mức nhất quán đủ mạnh cho quyết định đó. Nếu hai vùng độc lập đều được phép kết luận “chưa dùng” khi mất liên lạc, một token có thể được chấp nhận ở cả hai.
+In multi-region deployments, pick one authoritative write point per token or use a data store with sufficiently strong consistency for that decision. If two independent regions are both allowed to conclude "unused" during a partition, a token can be accepted in both.
 
-Khi kho trạng thái không truy cập được, không chuyển sang chỉ kiểm chữ ký hoặc chỉ kiểm expiry để cho recovery tiếp tục. Trả lỗi tạm thời phù hợp và giữ nguyên quyền chưa được tiêu thụ nếu chưa có commit. Nếu kết quả commit chưa biết, phải tra operation có thẩm quyền trước khi quyết định thử lại.
+When the state store is unreachable, do not fall back to checking only signature or expiry to let recovery continue. Return an appropriate temporary error and keep the privilege unconsumed if no commit occurred. If commit outcome is unknown, query the authoritative operation before deciding to retry.
 
-### Vì sao mutex cục bộ không đủ?
+### Why local mutexes are insufficient
 
-synchronized hoặc khóa trong một process có thể tuần tự hóa các thread của process đó. Khi có hai instance, mỗi instance vẫn có khóa riêng.
+`synchronized` or an in-process lock can serialize threads within that process. With two instances, each instance still has its own separate lock.
 
-Khóa phân tán cũng không thay thế trạng thái tiêu thụ. Nếu khóa hết lease trong khi thao tác cũ còn chạy, một worker mới có thể tiếp tục. Quyền áp dụng thay đổi cuối cùng vẫn cần được bảo vệ bằng điều kiện nguyên tử, version hoặc cơ chế từ chối chủ sở hữu đã mất quyền.
+A distributed lock also does not replace consumption state. If a lock's lease expires while the old operation is still running, a new worker can proceed. Authority to apply the final mutation still needs protection via atomic conditions, versioning, or rejecting stale owners.
 
-## 8. Thời gian lưu khác với thời gian còn hiệu lực
+## 8. Retention time differs from validity time
 
-Có ba mốc thời gian riêng:
+There are three distinct timeframes:
 
-- **Hạn chấp nhận:** sau mốc này token không được dùng.
-- **Hạn giữ dữ liệu chống replay:** cần giữ đủ lâu để không mở lại quyền.
-- **Hạn giữ dữ liệu điều tra:** phụ thuộc nhu cầu vận hành và chính sách dữ liệu.
+- **Acceptance deadline:** after this point the token must not be used.
+- **Anti-replay data retention:** must be kept long enough not to reopen the privilege.
+- **Investigation data retention:** depends on operational needs and data policies.
 
-Trong mô hình danh sách bằng chứng đã dùng, có thể diễn đạt điều kiện dọn như sau:
-
-~~~text
-thời điểm xóa dấu đã dùng
-    > thời điểm muộn nhất mọi verifier còn có thể chấp nhận token
-      + biên an toàn vận hành đã xác định
-~~~
-
-Mốc chấp nhận phải bao gồm dung sai đồng hồ và mọi cửa sổ được hỗ trợ. Biên an toàn cần gắn với mô hình vận hành cụ thể; không dùng nó để che giấu việc verifier có thể kéo dài hiệu lực vô hạn.
-
-Ví dụ minh họa:
-
-- Token có expiresAt = 09:10:00.
-- Một verifier được phép dung sai thêm 30 giây.
-- Dấu đã dùng bị xóa lúc 09:10:00.
-- Lúc 09:10:10, bản sao token vẫn có thể qua kiểm thời gian nhưng không còn dấu đã dùng để chặn.
-
-Sai sót nằm ở việc dùng một mốc dọn ngắn hơn cửa sổ chấp nhận thực tế. TTL của dấu đã dùng không được mặc định bằng một khoảng ngắn tính từ thời điểm tiêu thụ nếu token còn có thể được chấp nhận lâu hơn.
-
-Trong mô hình danh sách quyền đã phát hành, thiếu bản ghi luôn bị từ chối nên xóa bản ghi đã dùng không tự làm token sống lại. Tuy nhiên hệ thống có thể mất khả năng phân biệt replay với token không xác định, và mất dữ liệu hỗ trợ retry. Cần cân nhắc riêng các nhu cầu đó.
-
-Không tạo lại bản ghi ISSUED từ cache cũ hoặc lịch sử phát hành chỉ vì bản ghi hiện tại không còn tồn tại. Việc tái dựng như vậy có thể đảo ngược ý nghĩa của thao tác xóa hoặc thu hồi.
-
-### Tránh TTL trượt cho quyền recovery
-
-Một yêu cầu xem trang, polling hoặc resend không được tự kéo dài thời hạn tiêu thụ. Nếu chính sách cho phát hành quyền mới, quyền mới phải có định danh riêng và quan hệ rõ với quyền cũ.
-
-Với mã ngắn có thể trùng giá trị ở các lần phát hành, trạng thái phải gắn với lần phát hành hoặc challenge tương ứng. Không dùng chuỗi ký tự của mã làm định danh toàn cục vĩnh viễn.
-
-## 9. Retry hợp lệ và replay có thể trông giống nhau
-
-Một người dùng có thể gửi lại request vì không thấy phản hồi:
+In the used-proof list model, the cleanup condition can be expressed as:
 
 ~~~text
-Client gửi yêu cầu
-Server tiêu thụ token, thay mật khẩu, commit
-Kết nối mất trước khi client nhận kết quả
-Client gửi lại cùng yêu cầu
+used-marker deletion time
+    > latest time any verifier could still accept the token
+      + defined operational safety margin
 ~~~
 
-Lần gửi thứ hai không được tạo lần đổi mật khẩu mới. Tuy nhiên không nhất thiết phải kết luận rằng người dùng có ý đồ xấu.
+The acceptance deadline must account for clock skew and any supported windows. The safety margin must tie to a concrete operational model; never use it to mask a verifier that can extend validity indefinitely.
 
-Có thể xử lý theo một trong hai cách đã được thiết kế rõ:
+Illustrative example:
 
-- Từ chối sử dụng token lần nữa và hướng dẫn người dùng đăng nhập bằng thông tin mới hoặc bắt đầu quy trình phù hợp.
-- Trả lại kết quả tối thiểu của operation đã hoàn tất nếu ngữ cảnh yêu cầu có quyền xem kết quả đó.
+- Token has `expiresAt = 09:10:00`.
+- A verifier allows an extra 30 seconds of skew.
+- The used marker is deleted at 09:10:00.
+- At 09:10:10, a copy of the token can still pass the time check, with no used marker left to block it.
 
-Idempotency key cần ràng buộc với tài khoản, thao tác và nội dung command. Dùng lại một key với mật khẩu đích hoặc tập thay đổi khác không được tự kế thừa kết quả cũ.
+The flaw is using a cleanup boundary shorter than the actual acceptance window. The TTL of a used marker must not default to a short interval from consumption time if the token can still be accepted later.
 
-Không trả session mới, recovery grant mới hoặc bí mật cũ cho bất kỳ ai chỉ biết một idempotency key hay token đã tiêu thụ. Một phản hồi “thao tác đã được xử lý” khác hoàn toàn với việc cấp lại quyền truy cập.
+In the issued-privilege list model, missing records are always rejected, so deleting a used record does not automatically revive the token. However, the system may lose the ability to distinguish replay from an unknown token, as well as data supporting retries. Those needs must be weighed separately.
 
-Đừng giải quyết sự cố bằng cách xóa CONSUMED rồi thử lại. Nếu commit thành công nhưng phản hồi mất, cách đó biến lỗi truyền thông thành khả năng thực hiện lại thao tác bảo mật.
+Never recreate an `ISSUED` record from a stale cache or issuance history just because the current record no longer exists. Such reconstruction could reverse the meaning of deletion or revocation.
 
-Cũng không dùng GET mở link làm thời điểm hoàn tất thay đổi nhạy cảm. Trình quét email, trình xem trước và prefetch có thể mở URL trước người dùng. Nếu luồng đổi token lấy một ngữ cảnh recovery tạm, bước trao đổi đó cũng cần tiêu thụ nguyên tử và quản lý quyền của ngữ cảnh mới; không chỉ bỏ kiểm tra one-time ở bước sau.
+### Avoid sliding TTLs for recovery privileges
 
-## 10. Thu hồi, phát hành lại và recovery epoch
+A page view, polling request, or resend must not automatically extend the consumption deadline. If policy allows issuing a new privilege, the new privilege must have its own identifier and clear relationship to the old one.
 
-Chỉ chặn sử dụng lại token T chưa xử lý hết những quyền khác đã phát hành cho cùng tài khoản.
+For short codes whose values can collide across issuances, state must bind to the corresponding issuance or challenge. Never use the code string itself as a permanent global identifier.
 
-Ví dụ, người dùng có T1 từ hôm trước và T2 vừa nhận. Sau khi hoàn tất bằng T2, hệ thống cần chính sách rõ về T1:
+## 9. Legitimate retries and replay can look alike
 
-- Giữ T1 hợp lệ đến hạn.
-- Thu hồi mọi token cùng purpose.
-- Thu hồi toàn bộ quyền recovery đang chờ của tài khoản.
+A user may resend a request because they saw no response:
 
-Trong các thao tác có nguy cơ chiếm đoạt, việc để lại những quyền cũ có thể tạo đường quay lại cho kẻ tấn công. Lựa chọn phải gắn với mô hình rủi ro, không chỉ thuận tiện cho database.
+~~~text
+Client sends request
+Server consumes token, changes password, commits
+Connection drops before client receives result
+Client resends the same request
+~~~
 
-**Recovery epoch** là một cách biểu diễn việc vô hiệu hóa theo thế hệ. Token lưu thế hệ khi được phát hành; máy chủ so sánh với thế hệ hiện hành khi tiêu thụ. Khi chính sách yêu cầu hủy toàn bộ quyền cũ, thế hệ được thay đổi.
+The second submission must not trigger another password change. Yet one must not automatically conclude the user had malicious intent.
 
-Điểm cần giữ:
+It can be handled in one of two explicitly designed ways:
 
-1. Phát hành, tăng epoch và tiêu thụ phải được điều phối trên trạng thái có thẩm quyền.
-2. Không lấy epoch do client tự gửi làm giá trị hiện hành.
-3. Tăng epoch không thay thế kiểm tra trạng thái one-time của từng token.
-4. Mọi endpoint dùng quyền recovery đều phải kiểm tra thế hệ, kể cả endpoint nội bộ và đường tiếp tục đăng ký MFA.
-5. Việc thu hồi authenticator hoặc session là quyết định riêng, không tự xảy ra chỉ vì token đã CONSUMED.
+- Reject reusing the token and guide the user to sign in with the new credentials or start an appropriate flow.
+- Return a minimal outcome of the completed operation if the request context is authorized to view that result.
 
-Nếu một yêu cầu mới làm vô hiệu mọi yêu cầu cũ ngay lập tức, kẻ ngoài có thể liên tục bấm “quên mật khẩu” để làm link của chủ tài khoản mất hiệu lực. Cần giới hạn lạm dụng và chọn thời điểm vô hiệu hóa có chủ đích; không mặc định mọi lần khởi tạo chưa xác minh đều được hủy quyền của người dùng.
+Idempotency keys must bind to the account, operation, and command payload. Reusing a key with a different target password or change set must not inherit the old result.
 
-### Khôi phục database có thể khôi phục cả quyền đã dùng
+Never return a new session, new recovery grant, or old secret to anyone who merely knows an idempotency key or consumed token. An "operation already processed" response is completely different from re-issuing access privileges.
 
-Backup có thể chứa T ở trạng thái ISSUED trong khi trước sự cố T đã được tiêu thụ. Restore backup làm lịch sử database lùi lại; một token cũ vẫn còn trong tay người dùng hoặc kẻ tấn công có thể trông như chưa dùng.
+Do not resolve failures by clearing `CONSUMED` and retrying. If commit succeeded but the response was lost, that turns a communication error into the ability to re-execute a security operation.
 
-Kế hoạch phục hồi cần vô hiệu hóa quyền recovery bị ảnh hưởng trước khi mở lại khả năng tiêu thụ. Với mô hình danh sách đã phát hành, có thể thu hồi những quyền còn hoạt động trong dữ liệu được phục hồi. Với token tự chứa, có thể cần đổi khóa hoặc thế hệ phát hành được quản lý đúng phạm vi.
+Also do not use a GET link-open as the moment sensitive changes complete. Email scanners, previews, and prefetchers can open URLs before the user. If the flow exchanges the token for a temporary recovery context, that exchange must also consume atomically and manage the privileges of the new context; do not simply omit one-time checks in the later step.
 
-Không chỉ tăng một bộ đếm từ snapshot cũ rồi giả định nó chưa từng được dùng trước sự cố. Một thế hệ đã tồn tại trong phần lịch sử bị mất có thể vô tình được tái sử dụng. Cơ chế vô hiệu hóa sau restore phải tránh trùng thế hệ cũ và được kiểm tra ở mọi bên xác minh liên quan.
+## 10. Revocation, re-issuance, and recovery epochs
 
-## 11. Quan sát replay mà không làm lộ bằng chứng
+Merely blocking reuse of token T does not address other privileges already issued for the same account.
 
-Phản hồi công khai thường không cần tiết lộ token đã dùng, bị thu hồi hay thuộc tài khoản nào. Thông điệp chung như “Yêu cầu không còn hợp lệ” có thể giảm khả năng dò trạng thái; thời gian phản hồi và khả năng truy vấn cũng cần được cân nhắc.
+For example, a user has T1 from yesterday and T2 just received. After completing with T2, the system needs a clear policy on T1:
 
-Nội bộ có thể phân biệt:
+- Keep T1 valid until expiration.
+- Revoke all tokens with the same purpose.
+- Revoke all pending recovery privileges for the account.
 
-| Kết quả nội bộ | Ý nghĩa vận hành |
+For operations with takeover risk, leaving old privileges active can give an attacker a way back in. The choice must align with the risk model, not merely database convenience.
+
+**Recovery epoch** is one way to represent generational invalidation. The token records the generation at issuance; the server compares it against the current generation at consumption. When policy requires cancelling all old privileges, the generation is changed.
+
+Points to maintain:
+
+1. Issuance, epoch increments, and consumption must be coordinated on authoritative state.
+2. Never take a client-supplied epoch as the current value.
+3. Incrementing the epoch does not replace per-token one-time state checks.
+4. Every endpoint using recovery privileges must check the generation, including internal endpoints and MFA enrollment continuation paths.
+5. Revoking authenticators or sessions is a separate decision, not an automatic side effect solely because a token became `CONSUMED`.
+
+If a new request immediately invalidates all old requests, an outsider could repeatedly click "forgot password" to void the account owner's links. Abuse limits and deliberate invalidation timing are required; do not default to letting unauthenticated initiations cancel the user's privileges.
+
+### Database restores can resurrect used privileges
+
+A backup may hold T in `ISSUED` state whereas before the incident T was already consumed. Restoring the backup rolls database history backward; an old token still held by a user or attacker can appear unused.
+
+Recovery plans must invalidate affected recovery privileges before reopening consumption. With an issued-privilege list model, active privileges in the restored data can be revoked. With self-contained tokens, key rotation or scoped issuance generations may be required.
+
+Do not merely increment a counter from an old snapshot and assume it was never used before the incident. A generation that already existed in the lost portion of history could accidentally be reused. Post-restore invalidation mechanisms must avoid colliding with old generations and be checked across all relevant verifiers.
+
+## 11. Observing replay without leaking proof
+
+Public responses generally do not need to reveal whether a token was used, revoked, or which account it belongs to. A generic message like "This request is no longer valid" can reduce state enumeration; response timing and queryability should also be considered.
+
+Internally, outcomes can be distinguished:
+
+| Internal outcome | Operational meaning |
 | --- | --- |
-| CONSUMED_SUCCESS | Lần tiêu thụ và operation đã commit |
-| ALREADY_CONSUMED | Có trạng thái đã dùng; không thực hiện thao tác mới |
-| EXPIRED | Ngoài cửa sổ chấp nhận |
-| REVOKED | Quyền đã bị thu hồi |
-| BINDING_MISMATCH | Không đúng purpose, giao dịch hoặc thế hệ |
-| INVALID_PROOF | Không có bằng chứng hợp lệ |
-| STATE_UNAVAILABLE | Chưa thể đưa ra quyết định có thẩm quyền |
-| OUTCOME_UNKNOWN | Chưa biết chắc giao dịch trước đã commit hay chưa |
+| `CONSUMED_SUCCESS` | Consumption and operation committed |
+| `ALREADY_CONSUMED` | Already-used state; no new operation executed |
+| `EXPIRED` | Outside acceptance window |
+| `REVOKED` | Privilege was revoked |
+| `BINDING_MISMATCH` | Wrong purpose, transaction, or generation |
+| `INVALID_PROOF` | No valid proof |
+| `STATE_UNAVAILABLE` | Unable to make an authoritative decision |
+| `OUTCOME_UNKNOWN` | Uncertain whether the prior transaction committed |
 
-Không suy luận ALREADY_CONSUMED chỉ từ một tokenId công khai nếu người gửi chưa chứng minh sở hữu bằng chứng. Chi tiết chẩn đoán không được biến thành API tra lịch sử token cho người ngoài.
+Do not infer `ALREADY_CONSUMED` from a public `tokenId` alone if the sender has not proven possession of the proof. Diagnostic details must not turn into a token-history lookup API for outsiders.
 
-Log nên dùng định danh nội bộ, mã kết quả, thời gian và operationId cần thiết. Không ghi raw token, OTP, URL chứa bí mật hoặc toàn bộ request body. Digest của mã ngắn cũng có thể hỗ trợ dò offline nếu bị lộ, nên không coi mọi giá trị đã băm là dữ liệu an toàn để xuất ra log.
+Logs should use internal identifiers, result codes, timestamps, and necessary `operationId`. Never log raw tokens, OTPs, URLs containing secrets, or full request bodies. Even digests of short codes can assist offline brute-forcing if leaked, so do not treat every hashed value as safe to write to logs.
 
-Một lần trùng có thể là retry hợp lệ. Nhiều lần trùng từ nhiều ngữ cảnh hoặc sau một thay đổi nhạy cảm đáng được theo dõi, nhưng không tự động khóa tài khoản chỉ dựa vào các request mà kẻ ngoài có thể tạo.
+A single duplicate may be a legitimate retry. Multiple duplicates across contexts or following a sensitive change warrant monitoring, but do not automatically lock accounts based solely on requests outsiders can generate.
 
-Ngân sách ghi log và tạo trạng thái lỗi cần có giới hạn. Không để người ngoài đưa vô hạn tokenId giả vào kho replay và làm đầy bộ nhớ hoặc dung lượng lưu.
+Logging budgets and error-state creation must be bounded. Do not let outsiders feed unlimited fake `tokenId` values into the replay store and exhaust memory or storage capacity.
 
-## 12. Áp dụng cho các kiểu khôi phục tài khoản
+## 12. Applying to account recovery types
 
-**Đặt lại mật khẩu:** token chỉ được tạo một operation đổi mật khẩu. Trạng thái tiêu thụ phải đi cùng thay đổi có thẩm quyền; việc cấp session sau đó cần chính sách riêng.
+**Password reset:** the token may produce only one password-change operation. Consumed state must accompany the authoritative mutation; issuing sessions afterward requires separate policy.
 
-**Thay MFA sau mất thiết bị:** ngoài trạng thái của token, cần ràng buộc với giao dịch đã được xác minh. Một quyền đặt lại mật khẩu không tự trở thành quyền xóa mọi phương thức MFA.
+**Replacing MFA after device loss:** beyond token state, bind to the verified transaction. A password reset privilege does not automatically become authority to delete all MFA methods.
 
-**Đăng ký passkey thay thế:** phê duyệt recovery và hoàn tất đăng ký khóa mới có thể là hai bước. Mỗi quyền một lần ở từng bước cần được quản lý, và khóa đích phải khớp với dữ liệu đã được cho phép. Không tái sử dụng một phê duyệt để đăng ký thêm nhiều khóa.
+**Enrolling a replacement passkey:** recovery approval and completing new key registration may be two steps. Single-use privileges at each step must be managed, and the target key must match the authorized data. Never reuse one approval to register multiple keys.
 
-**Dùng mã recovery dự phòng:** tiêu thụ đúng mã hoặc đúng bản ghi trong bộ mã. Không đánh dấu cả bộ đã dùng nếu chính sách cho phép từng mã độc lập, và không để một mã được dùng đồng thời ở hai instance.
+**Using backup recovery codes:** consume the exact code or exact record in the code set. Do not mark the entire set used if policy permits individual codes independently, and do not allow one code to be used concurrently across two instances.
 
-Quy tắc thiết kế xuyên suốt là: **mỗi quyền recovery có danh tính rõ ràng, được tiêu thụ tại một điểm quyết định chung, và không tạo lại hiệu ứng sau khi đã commit**. Hết hạn, thu hồi, retry, failover và restore đều phải giữ được ý nghĩa đó.
+The overarching design rule is: **every recovery privilege has a clear identity, is consumed at a shared decision point, and produces no repeated effects after commit**. Expiration, revocation, retries, failover, and restores must all preserve that meaning.

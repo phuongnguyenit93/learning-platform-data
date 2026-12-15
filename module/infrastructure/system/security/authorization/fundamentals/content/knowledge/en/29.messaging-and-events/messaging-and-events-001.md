@@ -1,6 +1,6 @@
-# Message producer identity: xác minh ai thực sự phát message và event
+# Message producer identity: verifying who actually publishes messages and events
 
-Trong một nền tảng hóa đơn nhiều tenant, An là nhân viên tenant A và có quyền yêu cầu xuất hóa đơn I-10. Sau khi An bấm **Export**, API lưu một job và phát message `invoice.export.requested` vào broker; worker nhận message và tạo file PDF. Một kẻ tấn công không có quyền xuất hóa đơn có thể thử gửi một message giả:
+In a multi-tenant invoicing platform, An is an employee of tenant A and has permission to request exporting invoice I-10. After An clicks **Export**, the API saves a job and publishes the message `invoice.export.requested` to the broker; a worker receives the message and generates a PDF file. An attacker without permission to export invoices might try to send a forged message:
 
 ```json
 {
@@ -12,34 +12,34 @@ Trong một nền tảng hóa đơn nhiều tenant, An là nhân viên tenant A 
 }
 ```
 
-Nếu worker chỉ nhìn `authorized: true` và `initiatedBy` trong payload rồi dùng service account có quyền database rộng để xuất I-99, việc phân quyền ở HTTP API đã bị **vượt qua qua đường message**.
+If the worker only looks at `authorized: true` and `initiatedBy` in the payload and uses a service account with broad database privileges to export I-99, authorization at the HTTP API has been **bypassed through the messaging path**.
 
-Vấn đề không dừng ở event giả. Ngay cả một message do service thật phát ra cũng có thể chứa `tenantId` sai, một lệnh đã hết hiệu lực, người khởi tạo bị thu hồi quyền, hoặc dữ liệu thay đổi sau khi được kiểm tra. Hệ thống cần biết **producer nào đã phát message**, **ai khởi tạo ý định nghiệp vụ**, và **quyền nào được phép dùng tại thời điểm consumer thực hiện**.
+The problem does not stop at forged events. Even a message published by a legitimate service can contain the wrong `tenantId`, an expired command, an initiator whose permissions were revoked, or data that changed after being checked. The system needs to know **which producer published the message**, **who initiated the business intent**, and **which permissions are allowed at the time the consumer executes**.
 
-**Message producer identity** là danh tính đã được xác thực và ràng buộc với **chủ thể kỹ thuật thực sự publish** một message hoặc event. Đây là điểm khởi đầu của việc xác minh **nguồn gốc (provenance)**, nhưng không tự chứng minh mọi claim trong payload là đúng hoặc mọi side effect của consumer đều được cho phép.
+**Message producer identity** is the authenticated identity bound to the **technical principal that actually publishes** a message or event. It is the starting point for verifying **provenance**, but it does not by itself prove that every claim in the payload is true or that every consumer side effect is allowed.
 
-Bài nằm trong chương **Message và event**, thuộc module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Người học áp dụng mô hình **subject–action–resource–context**, phân biệt authentication với authorization, kết hợp **RBAC, ABAC, object-level, tenant isolation**, thực thi tại server, quản trị chính sách, kiểm toán và kiểm thử lỗ hổng truy cập ở các luồng bất đồng bộ.
+This lesson belongs to the **Messaging and events** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Learners apply the **subject–action–resource–context** model, distinguish authentication from authorization, combine **RBAC, ABAC, object-level, and tenant isolation**, enforce at the server, manage policies, audit, and test access vulnerabilities in asynchronous flows.
 
-## 1. Producer là ai? Đừng nhầm với người tạo dữ liệu
+## 1. Who is the producer? Do not confuse them with the data creator
 
-Trong một hệ thống event-driven, có ít nhất bốn danh tính cần phân biệt:
+In an event-driven system, there are at least four identities to distinguish:
 
-| Danh tính | Vai trò | Ví dụ |
+| Identity | Role | Example |
 | --- | --- | --- |
-| **Authenticated producer principal** | Service/account thực sự kết nối và publish đến broker hoặc trusted ingress | `svc-invoice-outbox-relay` |
-| **Application event source / emitter** | Thành phần nghiệp vụ tạo nội dung sự kiện hoặc quyết định cần publish | `invoice-api` |
-| **Original initiator / business actor** | Người hoặc service đã khởi tạo thao tác nghiệp vụ trước đó | `user-an` |
-| **Consumer principal** | Worker/service đang đọc và xử lý message | `svc-invoice-export-worker` |
+| **Authenticated producer principal** | Service/account that actually connects and publishes to the broker or trusted ingress | `svc-invoice-outbox-relay` |
+| **Application event source / emitter** | Business component that creates the event content or decides what needs to be published | `invoice-api` |
+| **Original initiator / business actor** | User or service that previously initiated the business operation | `user-an` |
+| **Consumer principal** | Worker/service that is reading and processing the message | `svc-invoice-export-worker` |
 
-Có thể còn các danh tính khác:
+There may also be other identities:
 
-- **Delegator / represented subject:** người được service hoặc delegate hành động thay, nếu đã có delegation hợp lệ.
-- **Approver / checker:** người phê duyệt một hành động cần maker-checker.
-- **Resource owner:** chủ thể có quan hệ sở hữu hiện tại đối với đối tượng.
-- **Broker operator:** quản trị viên vận hành broker; không tự là actor khởi tạo mọi event.
-- **Retry/replay operator:** chủ thể yêu cầu phát lại sự kiện từ DLQ hoặc hệ lưu trữ.
+- **Delegator / represented subject:** the person on whose behalf a service or delegate acts, if a valid delegation exists.
+- **Approver / checker:** the person who approves an action requiring maker-checker control.
+- **Resource owner:** the principal that holds the current ownership relationship to the object.
+- **Broker operator:** the administrator operating the broker; not automatically the initiating actor of every event.
+- **Retry/replay operator:** the principal requesting to replay events from a DLQ or storage system.
 
-Với mô hình **transactional outbox**, database/API tạo bản ghi outbox, nhưng **relay** mới là producer thực sự kết nối tới broker. Do đó:
+With the **transactional outbox** pattern, the database/API creates the outbox record, but the **relay** is the actual producer connecting to the broker. Therefore:
 
 ```text
 An (user) -> Invoice API -> DB outbox -> Outbox Relay -> Broker
@@ -51,27 +51,27 @@ Broker -> Export Worker
        consumer principal
 ```
 
-Nếu audit chỉ ghi `actor=user-an`, sẽ không biết relay nào publish message. Nếu chỉ ghi `producer=outbox-relay`, sẽ không biết ai yêu cầu xuất hóa đơn. **Cả hai đều quan trọng, nhưng chứng minh những điều khác nhau.**
+If the audit log only records `actor=user-an`, it will not know which relay published the message. If it only records `producer=outbox-relay`, it will not know who requested the invoice export. **Both are important, but they prove different things.**
 
-### Phân biệt event và command
+### Distinguishing events from commands
 
-- **Event** mô tả một sự kiện đã xảy ra, ví dụ `invoice.approved` sau khi giao dịch approve đã commit.
-- **Command/message yêu cầu** đề nghị một hành động, ví dụ `invoice.export.requested` hoặc `payment.execute.requested`. Consumer **chưa được phép tự thực thi chỉ vì có message**.
-- **Notification** có thể chỉ báo thông tin; vẫn cần kiểm tra người nhận và dữ liệu trước khi gửi.
+- **Event** describes something that has already happened, such as `invoice.approved` after the approval transaction has committed.
+- **Command/request message** proposes an action, such as `invoice.export.requested` or `payment.execute.requested`. The consumer **is not allowed to execute solely because the message exists**.
+- **Notification** may merely report information; recipients and data still need to be checked before sending.
 
-Tên event không quyết định security semantics. Một string `user.admin.granted` giả cũng không biến một grant thành hợp lệ. Hãy định nghĩa **ai được phát loại message nào, từ nguồn nào, với phạm vi nào, và consumer được phép làm gì khi nhận**.
+An event name does not determine security semantics. A forged string `user.admin.granted` does not turn a grant into a valid one. Define **who is allowed to publish which message types, from which sources, with what scope, and what a consumer is allowed to do upon receipt**.
 
-## 2. Ba câu hỏi bắt buộc về producer identity
+## 2. Three mandatory questions about producer identity
 
-Khi nhận một message, hệ thống cần lần lượt trả lời:
+When receiving a message, the system needs to answer in order:
 
-1. **Ai publish?** Kết nối hoặc envelope có xác thực được service principal thực sự không?
-2. **Service đó được publish gì?** Principal được phép publish vào topic/queue/exchange, event type, tenant/resource scope nào?
-3. **Consumer có được thực hiện side effect này không?** Message gắn với resource thật, người khởi tạo, action, state và quyền tại mốc được quy định chưa?
+1. **Who published it?** Does the connection or envelope authenticate the actual service principal?
+2. **What is that service allowed to publish?** Which topic/queue/exchange, event type, and tenant/resource scope is the principal allowed to publish to?
+3. **Is the consumer allowed to perform this side effect?** Is the message bound to a real resource, initiator, action, state, and permissions at the specified point in time?
 
-Một câu trả lời đúng cho câu 1 **không tự là Permit** cho câu 2 hoặc 3.
+An affirmative answer to question 1 **is not automatically a Permit** for question 2 or 3.
 
-Ví dụ:
+For example:
 
 ```text
 Authentication:
@@ -79,41 +79,41 @@ Authentication:
 
 Publish authorization:
   canPublish(producer, topic=invoice-events, type=invoice.export.requested)
-  -> PERMIT nếu thuộc allowlist
+  -> PERMIT if in allowlist
 
 Business authorization:
   canExecuteExport(initiator=An, invoice=I-10/A, job=J-17, now)
-  -> PERMIT hoặc DENY theo policy và job state
+  -> PERMIT or DENY according to policy and job state
 ```
 
-Đặc biệt, producer có thể bị cấu hình quyền quá rộng hoặc bị xâm nhập. Một producer hợp lệ **cũng có thể tạo message sai**. Vì thế consumer không nên tin mọi field tự khai ngay cả khi service gửi là thành phần nội bộ.
+In particular, a producer may be misconfigured with overly broad permissions or compromised. A valid producer **can also generate incorrect messages**. Therefore, consumers should not trust self-asserted fields even when the sending service is an internal component.
 
-## 3. Khác biệt giữa authentication và authorization ở broker
+## 3. Difference between authentication and authorization at the broker
 
-Broker như Kafka, RabbitMQ hoặc một messaging platform có thể xác thực principal qua **mTLS, SASL hoặc cơ chế danh tính được hỗ trợ**. Sau authentication, ACL hoặc policy broker kiểm soát quyền publish/consume theo resource tương ứng.
+A broker such as Kafka, RabbitMQ, or a messaging platform can authenticate principals via **mTLS, SASL, or a supported identity mechanism**. After authentication, broker ACLs or policies control publish/consume permissions on the corresponding resources.
 
-### Hai lớp kiểm soát
+### Two layers of control
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Broker authentication** | Ai đang kết nối broker? | `svc-invoice-api-publisher` được xác minh |
-| **Broker authorization** | Principal này được publish/subscribe vào đâu? | Có quyền write `invoice.events` |
-| **Message provenance** | Event này thực sự bắt nguồn từ service/transaction nào? | `invoice-api` đã commit event outbox E-501 |
-| **Business authorization** | Action trong message được phép trên object nào? | An được request export I-10, worker còn được thực thi |
-| **Data authorization** | Consumer được đọc/trả những field nào? | Xuất PDF không chứa trường restricted trái quyền |
+| **Broker authentication** | Who is connecting to the broker? | `svc-invoice-api-publisher` is verified |
+| **Broker authorization** | Where is this principal allowed to publish/subscribe? | Has write permission on `invoice.events` |
+| **Message provenance** | Which service/transaction did this event actually originate from? | `invoice-api` committed outbox event E-501 |
+| **Business authorization** | Which action in the message is allowed on which object? | An is allowed to request exporting I-10, and the worker is still allowed to execute |
+| **Data authorization** | Which fields is the consumer allowed to read/return? | PDF export does not include restricted fields without authorization |
 
-**Quan trọng:** trong Kafka thông thường, consumer đọc một record **không tự nhận được một trường producer principal đã được broker chứng thực**. Broker xác thực producer trên kết nối, nhưng các **headers của record có thể do producer tự ghi**. Với các broker khác, cũng không nên giả định `X-Producer-Id` trong payload/header là danh tính có chứng cứ, nếu chưa xác định rõ cơ chế broker thực sự bảo vệ trường đó.
+**Important:** in standard Kafka, a consumer reading a record **does not automatically receive a broker-attested producer principal field**. The broker authenticates the producer on the connection, while **record headers can be written by the producer itself**. For other brokers as well, do not assume `X-Producer-Id` in the payload/header is attested identity unless you have verified that the broker mechanism actually protects that field.
 
-Để chứng minh nguồn gốc từng event, có thể cần:
+To prove the provenance of each event, you may need:
 
-- **Topic/queue có writer allowlist rất hẹp**, chỉ một dịch vụ tin cậy phát loại event đó.
-- **Trusted ingress/relay** xác thực producer và gắn provenance trong một envelope được bảo vệ.
-- **Message-level signature/MAC** hoặc chứng cứ tương đương gắn payload với service publisher được cấp key.
-- **Outbox origin** có kiểm soát từ DB giao dịch, event ID và dấu vết commit.
+- **A topic/queue with a very narrow writer allowlist**, where only a single trusted service publishes that event type.
+- **A trusted ingress/relay** that authenticates the producer and attaches provenance inside a protected envelope.
+- **A message-level signature/MAC** or equivalent proof binding the payload to a publisher service issued a key.
+- **Outbox origin** controlled via a transactional DB, event ID, and commit record.
 
-Mỗi cách có trust assumption riêng. Topic chỉ có một writer là một bảo đảm vận hành dựa trên cấu hình ACL, **không phải chữ ký cho từng bản tin**. Chữ ký từ service chứng minh service/key đã ký nội dung, **không chứng minh user con người tự ký phê duyệt** nếu workflow không có bằng chứng đó.
+Each approach has its own trust assumptions. A single-writer topic is an operational guarantee based on ACL configuration, **not a per-message signature**. A signature from a service proves that the service/key signed the content, **not that a human user personally signed an approval** if the workflow has no evidence of that.
 
-### Đừng tin producer name do client nhập
+### Do not trust client-supplied producer names
 
 ```json
 {
@@ -124,18 +124,18 @@ Mỗi cách có trust assumption riêng. Topic chỉ có một writer là một 
 }
 ```
 
-Các field trên **chỉ là lời khai** nếu được gửi qua kênh không bảo vệ hoặc service không được xác minh. Không dùng:
+The fields above **are only claims** if sent over an unprotected channel or by an unverified service. Do not use:
 
 ```ts
-// SAI: trường producer do người gửi chọn.
+// WRONG: the producer field is chosen by the sender.
 if (message.headers["x-producer"] === "trusted-payment-service") {
   await executePayment(message.data);
 }
 ```
 
-Đúng hơn: lấy danh tính producer từ **kênh hoặc envelope được xác thực**, so với registry producer được phép cho event type/topic đó, sau đó vẫn áp policy nghiệp vụ cho message.
+Better: extract the producer identity from an **authenticated channel or envelope**, compare it against the allowed producer registry for that event type/topic, and still enforce business policy on the message.
 
-## 4. Trust boundary đi qua các thành phần nào?
+## 4. Where do trust boundaries cross components?
 
 ```mermaid
 flowchart TD
@@ -153,20 +153,20 @@ flowchart TD
     DATA --> AUD
 ```
 
-Các ranh giới cần phân biệt:
+Boundaries to distinguish:
 
-1. **Client → API:** client không tự khai mình là admin, người duyệt hoặc producer.
-2. **API → outbox DB:** ứng dụng phải ghi `initiatedBy` từ principal đã xác thực và chỉ tạo event sau action hợp lệ.
-3. **Relay → broker:** relay dùng service identity riêng, có **quyền publish tối thiểu** vào topic được chỉ định.
-4. **Broker → consumer ingress:** consumer chỉ nhận sự kiện từ luồng có trust policy tương ứng; payload/header vẫn được validate.
-5. **Consumer → resource/side effect:** worker có service credential nhưng **không được bỏ authorization cho tenant/object/action**.
-6. **Worker → downstream systems:** file, email, webhook hoặc RPC đều cần scope và quyền, tránh confused deputy.
+1. **Client → API:** the client cannot self-declare as admin, approver, or producer.
+2. **API → outbox DB:** the application must record `initiatedBy` from the authenticated principal and only create an event after a valid action.
+3. **Relay → broker:** the relay uses its own service identity, with **least-privilege publish permission** to designated topics.
+4. **Broker → consumer ingress:** the consumer only accepts events from streams with a corresponding trust policy; payloads/headers are still validated.
+5. **Consumer → resource/side effect:** the worker holds a service credential but **must not skip tenant/object/action authorization**.
+6. **Worker → downstream systems:** files, emails, webhooks, or RPCs all require scope and permissions, avoiding confused deputy.
 
-Một event có thể vượt qua nhiều trust boundary khác nhau. **“Nội bộ” không có nghĩa “đáng tin toàn bộ”**; đặc biệt không dùng một superuser account cho tất cả producers/consumers.
+An event can cross multiple trust boundaries. **“Internal” does not mean “fully trusted”**; in particular, do not use a single superuser account for all producers and consumers.
 
-## 5. Thiết kế danh tính trong message envelope
+## 5. Designing identity in the message envelope
 
-Một envelope minh họa:
+An illustrative envelope:
 
 ```json
 {
@@ -189,32 +189,32 @@ Một envelope minh họa:
 }
 ```
 
-**Các field trong envelope là nội dung**, không phải bằng chứng tự xác minh. Độ tin cậy phải đến từ:
+**Fields in the envelope are content**, not self-verifying proof. Trust must come from:
 
-- Event được tạo từ **transaction/use case đáng tin** và không cho client sửa các field server-owned.
-- Relay producer được xác thực; topic/event-type policy hạn chế quyền phát.
-- Consumer xác minh nguồn (trusted ingress metadata, signed envelope hoặc cấu hình nguồn độc quyền) **trước khi tin producer claim**.
-- Resource, job, tenant, initiator và version được đối chiếu với **dữ liệu có thẩm quyền** trước side effect.
+- Events are created from a **trusted transaction/use case**, and clients are not allowed to modify server-owned fields.
+- The relay producer is authenticated; topic/event-type policies restrict publishing rights.
+- The consumer verifies the source (trusted ingress metadata, signed envelope, or exclusive source configuration) **before trusting producer claims**.
+- Resource, job, tenant, initiator, and version are cross-checked against **authoritative data** before side effects.
 
-| Field | Mục đích | Cạm bẫy |
+| Field | Purpose | Pitfall |
 | --- | --- | --- |
-| `eventId` | Correlation và dedup/idempotency | Không dùng làm chứng cứ quyền chỉ vì ID khó đoán |
-| `eventType` | Chọn handler/action được đăng ký | Không cho payload tự chọn method tùy ý |
-| `sourceService` | Nguồn nghiệp vụ dự kiến | String này chưa phải attestation |
-| `producerServiceId` | Technical publisher claim | Chỉ đáng tin sau khi bind với verified publisher |
-| `tenantId` | Scope được claim, phải đối chiếu | Không biến ID tenant trong payload thành trusted tenant |
-| `resourceId` | Selector cho object thật | ID bị tráo có thể dẫn tới BOLA |
-| `jobId` | Liên kết yêu cầu đã commit | Phải có job trong DB và đúng tenant/initiator |
-| `initiatedByPrincipalId` | Người tạo yêu cầu nghiệp vụ | Phải lấy từ API authentication, không từ request body |
-| `resourceVersion` | Hỗ trợ chống xử lý bản cũ | Không thay kiểm tra phiên bản thực |
-| `occurredAt` | Thứ tự/ngữ cảnh thời gian | Không tự xác minh giờ phát hay thời điểm đủ quyền |
-| `payload` | Dữ liệu cho use case | Validate schema, size, field allowlist và semantics |
+| `eventId` | Correlation and dedup/idempotency | Do not use as proof of permission merely because the ID is hard to guess |
+| `eventType` | Select registered handler/action | Do not let payload choose arbitrary methods |
+| `sourceService` | Intended business source | This string is not yet attestation |
+| `producerServiceId` | Technical publisher claim | Only trustworthy after binding to a verified publisher |
+| `tenantId` | Claimed scope, must be verified | Do not turn a payload tenant ID into a trusted tenant |
+| `resourceId` | Selector for the real object | A swapped ID can lead to BOLA |
+| `jobId` | Links to the committed request | Must exist in DB with matching tenant/initiator |
+| `initiatedByPrincipalId` | User who created the business request | Must come from API authentication, not the request body |
+| `resourceVersion` | Helps prevent stale processing | Does not replace actual version checking |
+| `occurredAt` | Ordering/temporal context | Does not prove publish time or permission validity time |
+| `payload` | Data for the use case | Validate schema, size, field allowlist, and semantics |
 
-**Không nên nhúng JWT truy cập của người dùng vào event**. Token có thể hết hạn hoặc bị rò; worker không cần mang một bearer credential rộng chỉ để biết `initiatedBy`. Dùng reference đến job/authorization record có scope hoặc credential delegated được thiết kế riêng khi thực sự cần.
+**Do not embed a user's access JWT inside an event**. Tokens can expire or leak; workers should not carry a broad bearer credential just to know `initiatedBy`. Use a reference to a scoped job/authorization record or a specifically designed delegated credential when truly needed.
 
-### Enrichment và event forwarding
+### Enrichment and event forwarding
 
-Một service khác có thể tiêu thụ `invoice.export.requested` rồi phát `export.render.queued`. Producer của event thứ hai là **service trung gian**, không phải producer ban đầu. Nếu cần chuỗi provenance, lưu:
+Another service may consume `invoice.export.requested` and emit `export.render.queued`. The producer of the second event is the **intermediary service**, not the original producer. If a provenance chain is needed, store:
 
 ```text
 currentProducer = svc-export-orchestrator
@@ -224,11 +224,11 @@ causationId = evt-501
 correlationId = req-907
 ```
 
-Không thay `currentProducer` bằng `initiatedBy` để log trông giống người dùng trực tiếp gửi event.
+Do not replace `currentProducer` with `initiatedBy` to make logs look as if the user sent the event directly.
 
-## 6. Producer identity, RBAC/ABAC và quyền publish
+## 6. Producer identity, RBAC/ABAC, and publish permissions
 
-Một policy publish nên xét:
+A publish policy should evaluate:
 
 ```text
 authorize(
@@ -239,38 +239,38 @@ authorize(
 )
 ```
 
-Ví dụ:
+For example:
 
-| Service principal | Topic / event type | Quyết định ví dụ |
+| Service principal | Topic / event type | Example decision |
 | --- | --- | --- |
 | `svc-invoice-outbox-relay` | `invoice.events` / `invoice.export.requested` | PERMIT |
-| `svc-invoice-outbox-relay` | `invoice.events` / `invoice.approved` | PERMIT **chỉ nếu workflow API phát event này sau commit approve** |
+| `svc-invoice-outbox-relay` | `invoice.events` / `invoice.approved` | PERMIT **only if the API workflow emits this event after approval commit** |
 | `svc-notification-worker` | `invoice.events` / `invoice.approved` | DENY |
-| `svc-notification-worker` | `notification.jobs` / `email.send.requested` | Có thể PERMIT theo scope |
+| `svc-notification-worker` | `notification.jobs` / `email.send.requested` | May PERMIT within scope |
 | `svc-export-worker` | `invoice.events` / `payment.executed` | DENY |
-| `anonymous-client` | Bất kỳ protected topic | DENY |
-| `svc-invoice-outbox-relay` ở staging | Topic production | DENY nếu environment tách biệt |
+| `anonymous-client` | Any protected topic | DENY |
+| `svc-invoice-outbox-relay` in staging | Production topic | DENY if environments are isolated |
 
-Hãy cấp quyền theo **least privilege**:
+Grant permissions according to **least privilege**:
 
-- Tài khoản publisher chỉ có **write** tới các topic/exchange cần thiết.
-- Consumer chỉ có **read/subscription** tới các stream cần.
-- Không chia sẻ một producer secret cho mọi service; rotate credential và quản lý key riêng từng environment.
-- Một ACL cho phép write cả topic vẫn chưa có granular event-type permission: cần **publisher API/ingress policy** để hạn chế type, hoặc tổ chức topic phù hợp.
-- Quyền admin cấu hình topic, policy, ACL không được gộp chung với quyền publish thông thường.
-- User có quyền `invoice.export` không tự có quyền `message.publish` vào broker.
+- Publisher accounts only have **write** access to the required topics/exchanges.
+- Consumers only have **read/subscription** access to the required streams.
+- Do not share a single producer secret across all services; rotate credentials and manage keys separately per environment.
+- An ACL allowing writes to an entire topic still lacks granular event-type permissions: a **publisher API/ingress policy** is needed to restrict types, or topics must be organized accordingly.
+- Admin permissions to configure topics, policies, and ACLs must not be combined with ordinary publish permissions.
+- A user with `invoice.export` permission does not automatically have `message.publish` permission on the broker.
 
-**Broker ACL là một lớp hạ tầng**, còn policy nghiệp vụ phải xét tenant, object, trạng thái, classification, amount và SoD.
+**Broker ACLs are an infrastructure layer**, while business policies must evaluate tenant, object, state, classification, amount, and SoD.
 
-### Topic name không phải authorization
+### Topic names are not authorization
 
-Một topic `tenant-A.events` hoặc partition key `A` không tự chứng minh event thuộc tenant A. Nếu producer có write access topic này mà ghi `tenantId=B`, consumer vẫn phải từ chối hoặc đối chiếu với DB.
+A topic named `tenant-A.events` or partition key `A` does not prove an event belongs to tenant A. If a producer has write access to this topic and writes `tenantId=B`, the consumer must still deny it or cross-check against the DB.
 
-Tương tự, Kafka partition/offset, RabbitMQ routing key hoặc message key **không phải security principal**. Chúng phục vụ định tuyến, thứ tự hoặc hiệu năng, trừ khi hệ thống xây một cơ chế bảo vệ riêng có chứng minh được scope.
+Similarly, Kafka partition/offset, RabbitMQ routing keys, or message keys **are not security principals**. They serve routing, ordering, or performance, unless the system builds a dedicated protection mechanism with verifiable scope.
 
-## 7. Nguồn gốc từ API đến outbox: đừng để client ghi claim
+## 7. Provenance from API to outbox: do not let the client write claims
 
-Mô hình đáng tin:
+A trustworthy model:
 
 ```mermaid
 sequenceDiagram
@@ -283,42 +283,42 @@ sequenceDiagram
     A->>API: POST /invoices/I-10/export
     API->>API: AuthN An, tenant, invoice, export policy
     alt DENY
-        API-->>A: 403 / không tạo job
+        API-->>A: 403 / do not create job
     else PERMIT
         API->>DB: TX: insert job J-17 + outbox E-501 + audit
         DB-->>API: COMMIT
         API-->>A: 202 Accepted, job J-17
         R->>DB: Read committed outbox E-501
         R->>B: Publish with service identity + narrow ACL
-        B-->>W: Deliver event (có thể lặp)
+        B-->>W: Deliver event (may duplicate)
         W->>DB: Validate job/tenant/invoice/initiator + use-time policy
         alt DENY / expired / stale
             W->>DB: Mark denied/cancelled + audit
         else PERMIT
-            W->>DB: Claim job theo version/idempotency
+            W->>DB: Claim job by version/idempotency
             W->>W: Generate authorized export
         end
     end
 ```
 
-Điều quan trọng là event **phát ra từ một record đã được commit** theo policy, không phải từ JSON tùy ý user đẩy trực tiếp tới broker.
+What matters is that the event **originates from a committed record** under policy, not from arbitrary JSON pushed directly by a user to the broker.
 
-### Vì sao transactional outbox hữu ích?
+### Why is transactional outbox useful?
 
-Nếu API thực hiện:
+If the API performs:
 
 ```text
-1. UPDATE invoice hoặc tạo export job trong DB
-2. publish broker trực tiếp
+1. UPDATE invoice or create export job in DB
+2. publish directly to broker
 ```
 
-có thể có trạng thái **DB đã commit nhưng publish lỗi**, hoặc publish thành công nhưng transaction DB rollback, khiến event không tương ứng với nghiệp vụ.
+it can reach a state where **the DB committed but publish failed**, or publish succeeded while the DB transaction rolled back, leaving an event that does not correspond to actual business state.
 
-**Transactional outbox** ghi dữ liệu nghiệp vụ và event cần phát **cùng một DB transaction**; relay publish sau commit. Tuy vậy outbox **không tự tạo exactly-once delivery giữa DB và broker**: relay có thể publish xong rồi crash trước khi đánh dấu đã gửi, làm broker nhận lại. Vì thế consumer cần **idempotency/dedup**.
+**Transactional outbox** writes the business data and the event to be published **in the same DB transaction**; the relay publishes after commit. However, outbox **does not automatically create exactly-once delivery between the DB and the broker**: the relay can publish and crash before marking the row as sent, causing the broker to receive it again. Therefore, consumers still need **idempotency/dedup**.
 
-### Dữ liệu outbox phải là server-owned
+### Outbox data must be server-owned
 
-Không nhận từ client:
+Do not accept from the client:
 
 ```json
 {
@@ -330,11 +330,11 @@ Không nhận từ client:
 }
 ```
 
-thay vào đó API tự gắn principal, action, nguồn dữ liệu và event type theo handler. Nếu tính năng cho user gửi nội dung tùy ý lên bus, phải thiết kế **ingestion API riêng**, schema và quyền publish; không map mọi field vào event nội bộ có thẩm quyền.
+instead, the API sets principal, action, data source, and event type according to the handler. If a feature allows users to submit arbitrary content onto a bus, a **separate ingestion API**, schema, and publish permissions must be designed; never map arbitrary fields into authoritative internal events.
 
-## 8. SQL schema: job, outbox và audit liên kết với tenant
+## 8. SQL schema: jobs, outbox, and audit linked to tenants
 
-Giả định hệ thống có:
+Assume the system has:
 
 ```text
 invoices(
@@ -358,7 +358,7 @@ processed_events(
 )
 ```
 
-Ví dụ DDL PostgreSQL rút gọn:
+Abbreviated PostgreSQL DDL example:
 
 ```sql
 CREATE TABLE invoices (
@@ -412,9 +412,9 @@ CREATE TABLE processed_events (
 );
 ```
 
-Đây là schema **minh họa**, không phải hướng dẫn lưu từng broker offset trong cùng DB. Unique key ở `processed_events` chỉ giúp deduplicate **trong phạm vi consumer đó**; hiệu ứng ngoài DB (email, object storage, payment) vẫn cần cơ chế idempotency hoặc hợp đồng thực thi riêng. Nếu hệ thống cần chống hai request khác `eventId` nhưng cùng job, phải có invariant theo **`jobId`/business operation** nữa.
+This is an **illustrative schema**, not a guide to storing every broker offset in the same DB. The unique key on `processed_events` only deduplicates **within that consumer's scope**; external effects outside the DB (email, object storage, payment) still require dedicated idempotency mechanisms or execution contracts. If the system must prevent two requests with different `eventId`s from acting on the same job, an invariant on **`jobId`/business operation** is also required.
 
-### Đọc job và invoice theo tenant
+### Reading jobs and invoices scoped by tenant
 
 ```sql
 SELECT
@@ -432,20 +432,20 @@ WHERE j.tenant_id = :trustedTenantId
   AND j.invoice_id = :invoiceId;
 ```
 
-`:trustedTenantId` **không phải giá trị được tin chỉ vì có trong payload**. Nó phải được đối chiếu trong quy trình xác minh event source/tenant hoặc từ job/resource canonical theo scope mà consumer được phép đọc. Với consumer đa tenant, có thể dùng tenant selector từ message để tra cứu an toàn bằng **tenant-scoped DB access**, nhưng không được biến selector đó thành permission.
+`:trustedTenantId` **is not a trusted value simply because it appears in the payload**. It must be verified in the event source/tenant verification flow or come from a canonical job/resource within the scope the consumer is permitted to read. For a multi-tenant consumer, a tenant selector from a message can be used safely to perform a lookup via **tenant-scoped DB access**, without turning that selector into a permission.
 
-Một consumer có service credential truy cập nhiều tenant vẫn cần policy và dữ liệu thật để tránh một event ở A bị dùng để đọc B. Khóa ghép và foreign key hạn chế lỗi nối nhầm giữa các tenant.
+A consumer whose service credential can access multiple tenants still needs policies and authoritative data to prevent an event in A from being used to read B. Composite keys and foreign keys reduce accidental cross-tenant joins.
 
-## 9. TypeScript: định nghĩa identity và policy producer
+## 9. TypeScript: defining producer identity and policy
 
-Ví dụ minh họa sử dụng các service principals:
+An illustrative example using service principals:
 
-- `svc-invoice-relay` được phát `invoice.export.requested` vào `invoice.export.commands`.
-- `svc-notifier` không được phát action này.
-- Consumer `svc-export-worker` nhận message và cần đối chiếu job thật.
-- Originating user có thể là An, nhưng **không trở thành authenticated producer**.
+- `svc-invoice-relay` is allowed to publish `invoice.export.requested` to `invoice.export.commands`.
+- `svc-notifier` is not allowed to publish this action.
+- Consumer `svc-export-worker` receives the message and must cross-check the real job.
+- The originating user may be An, but **does not become the authenticated producer**.
 
-### 9.1. Kiểu dữ liệu đã được xác minh
+### 9.1. Verified data types
 
 ```ts
 type EventType = "invoice.export.requested";
@@ -454,7 +454,7 @@ type Topic = "invoice.export.commands";
 type VerifiedServiceIdentity = {
   principalId: string;
   environment: "production" | "staging";
-  // Được rút ra từ mTLS/SASL/trusted ingress, không từ header payload.
+  // Derived from mTLS/SASL/trusted ingress, not from payload headers.
   authMethod: "mtls" | "sasl" | "trusted-ingress";
 };
 
@@ -462,7 +462,7 @@ type TrustedMessageProvenance = {
   producer: VerifiedServiceIdentity;
   topic: Topic;
   ingressVerified: boolean;
-  // Bảo đảm body được gắn với publisher theo hợp đồng trust.
+  // Ensures body is bound to the publisher per the trust contract.
   payloadIntegrityVerified: boolean;
 };
 
@@ -470,7 +470,7 @@ type ExportRequestedEnvelope = {
   schemaVersion: 1;
   eventId: string;
   eventType: EventType;
-  producerServiceId: string; // Claim phải khớp verified producer.
+  producerServiceId: string; // Claim must match verified producer.
   tenantId: string;
   invoiceId: string;
   jobId: string;
@@ -489,9 +489,9 @@ function denyPublish(reason: string): PublishDecision {
 }
 ```
 
-**Lưu ý thiết kế:** kiểu `TrustedMessageProvenance` là giá trị **do adapter ở trust boundary tạo ra**, không được deserialize từ message JSON. Một Kafka record đọc trực tiếp không tự cung cấp `producer` đã được broker chứng thực; nếu adapter chỉ copy `headers["producer"]` vào đây thì toàn bộ chứng cứ là giả.
+**Design note:** `TrustedMessageProvenance` is a value **constructed by the adapter at the trust boundary**, never deserialized from message JSON. A Kafka record read directly does not automatically provide a broker-attested `producer`; if an adapter simply copies `headers["producer"]` into this structure, all evidence is forged.
 
-### 9.2. PDP publish theo producer identity
+### 9.2. Publish PDP based on producer identity
 
 ```ts
 function authorizeProducer(input: {
@@ -521,29 +521,29 @@ function authorizeProducer(input: {
 }
 ```
 
-Đây là **policy minh họa cho một event type và một producer**, không phải giải pháp chứng minh nguồn gốc sẵn có. Trong hệ thống thật, nguồn publisher/event-type policy có thể lấy từ registry có phiên bản và áp tại ingress/publisher service. Consumer chỉ được tin provenance khi có **cơ chế chứng minh độc lập với payload**.
+This is an **illustrative policy for one event type and one producer**, not an out-of-the-box provenance solution. In a real system, publisher/event-type policies can come from a versioned registry and be enforced at the ingress/publisher service. Consumers may trust provenance only when there is **a verification mechanism independent of the payload**.
 
-**Dù `authorizeProducer` trả PERMIT, worker vẫn chưa được xuất hóa đơn**. Nó mới xác định nguồn sự kiện nằm trong allowlist, chưa xác minh nội dung, job hay quyền nghiệp vụ.
+**Even if `authorizeProducer` returns PERMIT, the worker is still not allowed to export the invoice**. It has only verified that the event source is on the allowlist, not the contents, job, or business permissions.
 
-### 9.3. Hai cách xây `TrustedMessageProvenance`
+### 9.3. Two ways to construct `TrustedMessageProvenance`
 
-- **Trusted ingress:** producer gửi tới ingress bằng mTLS/credential riêng; ingress kiểm tra ACL + schema rồi ký/bọc envelope và gắn authenticated producer identity. Consumer xác minh chữ ký/audience của ingress và các claim đã được ingress kiểm tra.
-- **Signed envelope trực tiếp:** producer ký toàn bộ canonical envelope (gồm tenant/event type/resource/action/id/time), consumer xác minh key theo producer registry, algorithm allowlist, signature và policy event-type. Key phải được quản lý, rotate và giới hạn theo environment.
+- **Trusted ingress:** the producer sends to an ingress using mTLS/dedicated credentials; the ingress checks ACLs + schema, then signs/wraps the envelope and attaches the authenticated producer identity. The consumer verifies the ingress signature/audience and the claims validated by the ingress.
+- **Direct signed envelope:** the producer signs the entire canonical envelope (including tenant/event type/resource/action/id/time), and the consumer verifies the key against a producer registry, algorithm allowlist, signature, and event-type policy. Keys must be managed, rotated, and scoped by environment.
 
-Không đưa ví dụ `verify = true` gán tay cho message không xác thực. Nếu chỉ có topic ACL với một publisher, consumer có thể dựa vào **trust contract của topic đó** nhưng phải thừa nhận không có attestation riêng cho từng record; mọi writer/administrator có khả năng inject là một phần mô hình đe dọa.
+Do not write examples that manually assign `verify = true` to unauthenticated messages. If relying solely on a topic ACL with a single publisher, the consumer can rely on **that topic's trust contract**, but must acknowledge that there is no per-record attestation; any writer or administrator capable of injecting messages is part of the threat model.
 
-Với signature:
+For signatures:
 
-- `kid` chỉ chọn key từ registry tin cậy, không cho payload dẫn tải key tùy ý.
-- Xác minh **algorithm allowlist** và binding đúng producer/audience/event type/tenant.
-- Chống sửa/tráo **toàn bộ field ảnh hưởng authorization**; không chỉ ký phần `payload`.
-- Timestamps, expiry và nonce/eventId cần policy chống replay phù hợp với tính chất message.
-- Event có thể cần replay hợp lệ nhiều ngày sau: **không áp TTL vài giây một cách mù quáng** vào domain event bền vững; dùng retention, epoch, idempotency và revalidation theo contract.
-- Signature từ service không bảo đảm dữ liệu nghiệp vụ đúng nếu service bị compromise; vẫn cần DB/policy checks.
+- `kid` must only select keys from a trusted registry; never allow the payload to drive arbitrary key loading.
+- Verify the **algorithm allowlist** and proper binding of producer/audience/event type/tenant.
+- Protect against tampering/swapping of **all authorization-affecting fields**; do not sign only the `payload` section.
+- Timestamps, expiry, and nonce/eventId need replay-protection policies tailored to message semantics.
+- Events may need legitimate replays days later: **do not blindly apply a multi-second TTL** to durable domain events; use retention, epochs, idempotency, and revalidation per contract.
+- A service signature does not guarantee business data accuracy if the service is compromised; DB/policy checks are still required.
 
-## 10. API producer: tạo event từ actor đã xác thực và transaction
+## 10. Producer API: creating events from an authenticated actor and transaction
 
-Giả sử endpoint:
+Suppose the endpoint is:
 
 ```http
 POST /tenants/A/invoices/I-10/export
@@ -553,9 +553,9 @@ Content-Type: application/json
 { "format": "pdf" }
 ```
 
-Client không được tự gửi `initiatedBy`, `producerServiceId`, `tenantId`, `approved` hay `eventType`. API phải tự đặt giá trị từ principal/route/resource thật.
+The client must not submit `initiatedBy`, `producerServiceId`, `tenantId`, `approved`, or `eventType`. The API must derive values from the real principal/route/resource.
 
-### 10.1. Policy request export
+### 10.1. Export request policy
 
 ```ts
 type VerifiedActor = {
@@ -603,16 +603,16 @@ function authorizeExportRequest(input: {
 }
 ```
 
-Ví dụ này chủ ý đơn giản hóa ACL, MFA, field-level và consent. Dữ liệu `purposeApproved` phải đến từ workflow/policy được xác minh, **không phải body `{ approved: true }`**. Với hóa đơn restricted, sản phẩm khác có thể cho export bằng một approval chuyên biệt; ở đây policy minh họa **Deny**.
+This example intentionally simplifies ACLs, MFA, field-level rules, and consent. `purposeApproved` must come from a verified workflow/policy, **not from `{ approved: true }` in the body**. For restricted invoices, another product might allow export under dedicated approval; here the sample policy returns **Deny**.
 
-### 10.2. PEP ghi job và outbox atomically
+### 10.2. PEP recording job and outbox atomically
 
 ```ts
 async function requestInvoiceExportEndpoint(request: Request) {
   const principal = await authenticate(request);
   if (!principal) return unauthorized();
 
-  // Chỉ allowlist các trường user được đặt.
+  // Only allowlist user-settable fields.
   const format = parseAllowedExportFormat(request.body);
   if (format !== "pdf") return badRequest();
 
@@ -664,7 +664,7 @@ async function requestInvoiceExportEndpoint(request: Request) {
         aggregateId: invoice.id,
         eventType: "invoice.export.requested",
         schemaVersion: 1,
-        // Server-owned fields; không copy raw request body.
+        // Server-owned fields; do not copy raw request body.
         payloadJson: {
           jobId,
           invoiceId: invoice.id,
@@ -687,23 +687,23 @@ async function requestInvoiceExportEndpoint(request: Request) {
     });
   } catch (error) {
     await reportFailureWithoutSensitivePayload(error);
-    return serviceUnavailable(); // Không khẳng định kết quả commit khi chưa xác minh.
+    return serviceUnavailable(); // Do not assert commit outcome when unverified.
   }
 }
 ```
 
-Đây là **pseudocode TypeScript**; các repository/helper không thuộc API chuẩn của một thư viện. Trong triển khai thật, nếu transaction commit thành công nhưng response mất, cần **idempotency key ràng actor/tenant/action/payload** để retry HTTP không tạo nhiều job. Cần phân biệt lỗi sau commit với lỗi trước commit, không tuyên bố chắc chắn “không tạo job” khi kết quả commit không xác định.
+This is **TypeScript pseudocode**; the repositories/helpers are not standard library APIs. In a real implementation, if the transaction commits successfully but the response is lost, an **idempotency key bound to actor/tenant/action/payload** is needed so HTTP retries do not create multiple jobs. Distinguish post-commit errors from pre-commit errors, and never definitively claim “no job created” when the commit outcome is unknown.
 
-**Đừng publish trực tiếp tới broker trước khi transaction commit** nếu consumer có thể chạy trên dữ liệu chưa tồn tại. Outbox bảo đảm event chỉ được phát từ record đã commit theo luồng này, còn consumer phải chống message lặp.
+**Do not publish directly to the broker before the transaction commits** if consumers might run against data that does not yet exist. Outbox ensures events are only emitted from committed records in this flow, while consumers must handle duplicate messages.
 
-## 11. Outbox relay: technical producer phải có service identity riêng
+## 11. Outbox relay: the technical producer must have its own service identity
 
-Relay dùng **credential của chính relay**, không mang access token của user An. Relay chỉ được đọc các bản ghi outbox hợp lệ và publish event type được cấu hình.
+The relay uses **its own credentials**, not user An's access token. The relay may only read valid outbox rows and publish configured event types.
 
 ```ts
 async function publishExportOutboxRow(row: CommittedOutboxRow) {
-  // Row đọc từ outbox DB với DB identity của relay, không phải
-  // HTTP JSON do client nhập vào publish API.
+  // Row read from outbox DB using relay's DB identity, not
+  // client-supplied HTTP JSON sent to a publish API.
   if (row.eventType !== "invoice.export.requested" ||
       row.schemaVersion !== 1 ||
       row.aggregateType !== "invoice") {
@@ -721,29 +721,29 @@ async function publishExportOutboxRow(row: CommittedOutboxRow) {
     value: signOrProtectEnvelopeWithServiceIdentity(event),
     eventId: event.eventId,
   });
-  // Chỉ đánh dấu published theo semantics sau broker ACK.
+  // Only mark published per semantics after broker ACK.
   await outbox.markPublishedConditionally(row.id);
 }
 ```
 
-**Key dùng để partition không phải authorization**. `brokerClient` phải được cấu hình mTLS/SASL/credential service với ACL tối thiểu; `signOrProtectEnvelopeWithServiceIdentity` là abstraction bảo vệ provenance, không có nghĩa chỉ “thêm trường producer ID”.
+**Partition keys are not authorization**. `brokerClient` must be configured with service mTLS/SASL/credentials and least-privilege ACLs; `signOrProtectEnvelopeWithServiceIdentity` is an abstraction for protecting provenance, not simply “adding a producer ID field.”
 
-Nếu relay publish thành công nhưng `markPublishedConditionally` lỗi, lần chạy sau có thể gửi lại. Consumer phải idempotent. Không xóa hoặc đánh dấu đã publish **trước** khi broker xác nhận theo contract.
+If the relay publishes successfully but `markPublishedConditionally` fails, the next run may re-send. Consumers must be idempotent. Do not delete or mark as published **before** the broker confirms per contract.
 
-### Khóa service và vận hành
+### Service keys and operations
 
-- Credential producer riêng cho mỗi service, environment, workload.
-- TLS/mTLS hoặc cơ chế broker hỗ trợ để xác thực peer và bảo vệ kênh.
-- ACL write chỉ topic cần, không grant quyền admin toàn broker.
-- Quản lý secret trong secret manager, rotate, không ghi ra log.
-- Khi service account bị compromise, revoke credential, kiểm tra message đã publish và đối soát state.
-- Giám sát topic ACL drift, producer principal lạ, volume bất thường và event schema không hợp lệ.
+- Separate producer credentials per service, environment, and workload.
+- TLS/mTLS or broker-supported mechanisms to authenticate peers and protect channels.
+- Write ACLs only for required topics; do not grant broker-wide admin privileges.
+- Manage secrets in a secret manager, rotate them, and do not log them.
+- When a service account is compromised, revoke credentials, inspect published messages, and reconcile state.
+- Monitor topic ACL drift, unknown producer principals, anomalous volume, and invalid event schemas.
 
-Producer vẫn là **service**, kể cả khi bản ghi outbox chứa `initiatedBy=user-an`.
+The producer remains the **service**, even when the outbox row contains `initiatedBy=user-an`.
 
-## 12. Consumer ingress: xác minh nguồn trước khi chạy handler
+## 12. Consumer ingress: verify source before running handlers
 
-Consumer thường nhận dữ liệu qua adapter:
+Consumers typically receive data through an adapter:
 
 ```ts
 async function onBrokerRecord(record: BrokerRecord) {
@@ -775,28 +775,28 @@ async function onBrokerRecord(record: BrokerRecord) {
 }
 ```
 
-**Không có thư viện `verifiedMessageIngress` mặc định được giả định ở đây**; đội triển khai phải tạo hoặc cấu hình một adapter **thật sự xác minh** nguồn bằng signed envelope, authenticated gateway hoặc trust policy broker cụ thể. Nếu chỉ dựng `verifiedProvenance` bằng cách copy từ JSON, ví dụ đã bị vô hiệu.
+**No default `verifiedMessageIngress` library is assumed here**; the implementation team must build or configure an adapter that **actually verifies** the source via a signed envelope, authenticated gateway, or specific broker trust policy. Simply constructing `verifiedProvenance` by copying from JSON invalidates the example.
 
-### Schema validation là cần nhưng chưa đủ
+### Schema validation is necessary but not sufficient
 
-Hãy validate:
+Validate:
 
-- Event type/version cho handler; không cho unknown type tự chạy.
-- IDs, tenant ID, tài nguyên và format có dạng hợp lệ, giới hạn độ dài.
-- Event size, số field, cấu trúc nested, kiểu dữ liệu và encoding.
-- Không có duplicate ambiguous fields, prototype pollution hay deserialization không an toàn.
-- Timestamp, version, job ID có hợp đồng semantics.
-- Không chạy code do payload mô tả, không chấp nhận callback URL tùy ý để tránh SSRF hoặc exfiltration nếu không có kiểm soát riêng.
+- Event type/version for the handler; do not let unknown types execute automatically.
+- IDs, tenant IDs, resources, and formats have valid shapes and length limits.
+- Event size, field counts, nested structures, data types, and encoding.
+- No ambiguous duplicate fields, prototype pollution, or unsafe deserialization.
+- Timestamps, versions, and job IDs follow semantic contracts.
+- Do not execute code described by the payload, and do not accept arbitrary callback URLs to avoid SSRF or exfiltration without separate controls.
 
-Một JSON đúng schema có thể vẫn chứa `tenantId=B`, `invoiceId=I-99` trái quyền. **Business authorization phải tiếp tục**.
+Schema-valid JSON may still contain unauthorized `tenantId=B`, `invoiceId=I-99`. **Business authorization must follow.**
 
-### Một lưu ý quan trọng về quyền tiêu thụ
+### An important note on consume permissions
 
-Consumer có quyền **read** từ topic không tự được phép đọc mọi dữ liệu và thực thi mọi side effect trong DB. Consumer service nên dùng database role tối thiểu, tenant scoping và action-specific PDP. Nếu một service có superuser DB quyền rộng để tiện xử lý, mỗi event giả hoặc sai scope càng nguy hiểm.
+A consumer having **read** permission on a topic is not automatically allowed to read all data and execute all side effects in the DB. Consumer services should use least-privilege database roles, tenant scoping, and action-specific PDPs. If a service holds broad DB superuser privileges for convenience, any forged or mis-scoped event becomes far more dangerous.
 
-## 13. Consumer PEP: đối chiếu job thực và quyền use-time
+## 13. Consumer PEP: cross-checking the real job and use-time permissions
 
-Đối với `invoice.export.requested`, consumer phải ràng message với **job đã được API tạo hợp lệ**:
+For `invoice.export.requested`, the consumer must bind the message to a **job legitimately created by the API**:
 
 ```text
 event.jobId = J-17
@@ -812,15 +812,15 @@ DB export_jobs(J-17, A, I-10, initiatedBy=An, invoiceVersion=8)
 DB invoices(I-10, tenant=A, current status/version/classification)
          |
          v
-Policy: action invoice.export còn được phép không?
+Policy: is action invoice.export still allowed?
          |
          v
-Claim job theo state/version; xuất dữ liệu đúng scope
+Claim job by state/version; export data within scope
 ```
 
-Một job ID có thể khó đoán nhưng **không là bearer permission**. Nếu event khai `initiatedBy=admin-B` trong khi job thật do An tạo, phải Deny/quarantine, không sửa người khởi tạo trong DB cho khớp event.
+A job ID may be hard to guess, but **it is not a bearer permission**. If an event claims `initiatedBy=admin-B` while the actual job was created by An, Deny/quarantine it—do not update the DB initiator to match the event.
 
-### 13.1. Hàm quyết định dựa trên dữ liệu tin cậy
+### 13.1. Decision function based on trusted data
 
 ```ts
 type ExportJob = {
@@ -889,11 +889,11 @@ function authorizeExportJob(input: {
 }
 ```
 
-Ở đây chọn **use-time authorization**: người khởi tạo phải còn quyền xuất lúc worker chuẩn bị thực thi. Một hệ thống khác có thể thiết kế **task-specific delegated grant** độc lập, có scope/hạn dùng/thu hồi rõ; nếu vậy policy phải dựa trên grant đó, không ngầm giữ Permit cũ từ thời enqueue.
+Here, **use-time authorization** is chosen: the initiator must still have export permission when the worker prepares to execute. Another system might design an independent **task-specific delegated grant** with explicit scope/expiry/revocation; if so, the policy must rely on that grant rather than implicitly retaining an old enqueue-time Permit.
 
-**Phân biệt trạng thái duplicate:** event lặp cho job `completed` không nhất thiết là tấn công, nhưng không được thực hiện export lần hai. Consumer cần xử lý idempotent: ACK/skip theo contract, audit duplicate, không ghi “authorization denied” như lỗi của user nếu chỉ là phát lại hợp lệ.
+**Distinguishing duplicate states:** a repeated event for a `completed` job is not necessarily an attack, but it must not execute the export a second time. The consumer must handle it idempotently: ACK/skip per contract, audit the duplicate, and avoid recording “authorization denied” as a user error if it is simply a legitimate redelivery.
 
-### 13.2. Consumer handler trong transaction
+### 13.2. Consumer handler inside a transaction
 
 ```ts
 async function handleExportRequestedUseCase(
@@ -904,14 +904,14 @@ async function handleExportRequestedUseCase(
     return rejectAndAudit("PRODUCER_NOT_ALLOWED");
   }
 
-  // Những biến selector lấy từ event vẫn phải kiểm tra với DB thật.
+  // Selector variables taken from the event must still be verified against the real DB.
   return db.transaction(async (tx) => {
     const job = await tx.exportJobs.findScopedForUpdate({
       tenantId: event.tenantId, jobId: event.jobId,
     });
     if (!job) return rejectAndAudit("JOB_NOT_FOUND");
 
-    // Consumer phải idempotent khi broker phát lại event.
+    // Consumer must be idempotent when the broker redelivers events.
     if (job.status === "completed" || job.status === "processing") {
       return { result: "ALREADY_HANDLED" };
     }
@@ -946,8 +946,8 @@ async function handleExportRequestedUseCase(
       return { result: "DENIED" };
     }
 
-    // Claim atomically; không thực hiện render/file I/O dài
-    // khi vẫn giữ transaction mở.
+    // Claim atomically; do not perform long rendering/file I/O
+    // while keeping the transaction open.
     const updated = await tx.exportJobs.claimConditionally({
       tenantId: job.tenantId,
       jobId: job.id,
@@ -977,147 +977,147 @@ async function handleExportRequestedUseCase(
 }
 ```
 
-Đây là **pseudocode**, không phải thiết kế xử lý lỗi hoàn chỉnh. `rejectAndAudit` không nên ghi dữ liệu bên ngoài transaction theo cách có thể gây kết quả commit sai, và phải phân biệt malformed/malicious event với job đã xử lý xong. Với đường Deny, nếu `markDeniedIfQueued` trả 0 vì conflict, cần xử lý lại/rollback phù hợp, không ghi kết quả sai.
+This is **pseudocode**, not a complete error-handling design. `rejectAndAudit` should not write data outside a transaction in a way that could misreport commit results, and it must distinguish malformed/malicious events from already-completed jobs. On the Deny path, if `markDeniedIfQueued` returns 0 due to a conflict, handle retries/rollbacks properly rather than recording false outcomes.
 
-**Ranh giới tiếp theo:** render worker nhận `insertScopedRenderTask` vẫn phải xác minh task token/lease, job state, tenant, version và chính sách use-time **trước khi truy cập file/dữ liệu nhạy cảm**, hoặc dùng một snapshot đã được phê duyệt và bảo vệ theo contract. Đừng coi `processing` là Permit vĩnh viễn, vì quyền có thể bị revoke trong lúc render. Với export dài, dùng checkpoint, scope-bound short-lived lease và kiểm tra trước khi phát URL/download thay vì giữ một database transaction mở hàng phút.
+**Next boundary:** the render worker receiving `insertScopedRenderTask` must still verify the task token/lease, job state, tenant, version, and use-time policy **before accessing sensitive files/data**, or use an approved snapshot protected per contract. Do not treat `processing` as a permanent Permit, because permissions can be revoked during rendering. For long-running exports, use checkpoints, scope-bound short-lived leases, and checks prior to issuing URLs/downloads instead of holding a database transaction open for minutes.
 
-### Nếu trạng thái không xác định?
+### What if the state is indeterminate?
 
-Khi membership store/DB/PDP lỗi, không gửi file. Phân biệt:
+When the membership store/DB/PDP fails, do not send files. Distinguish:
 
-- **PERMISSION_DENIED:** đủ thông tin và policy từ chối; ghi trạng thái/job phù hợp.
-- **TRANSIENT_UNAVAILABLE:** chưa thể xác minh; retry có giới hạn, không đánh dấu user vi phạm.
-- **MALFORMED/UNTRUSTED_EVENT:** cách ly/quarantine hoặc DLQ theo chính sách; không retry vô hạn.
-- **CONFLICT/DUPLICATE:** làm lại an toàn hoặc bỏ qua theo idempotency, không lặp side effect.
+- **PERMISSION_DENIED:** sufficient information and policy denies; record appropriate job/status state.
+- **TRANSIENT_UNAVAILABLE:** cannot verify yet; bounded retry, do not flag the user as violating policy.
+- **MALFORMED/UNTRUSTED_EVENT:** isolate/quarantine or DLQ per policy; do not retry infinitely.
+- **CONFLICT/DUPLICATE:** safely retry or skip per idempotency without repeating side effects.
 
-Không có nhánh nào nên biến lỗi xác minh thành `allow=true`.
+No branch should turn a verification error into `allow=true`.
 
-## 14. Event “đã xảy ra” và message “hãy làm”: khác điểm ủy quyền
+## 14. Events “that happened” and messages “to do”: different authorization points
 
-Ví dụ `invoice.approved` được phát **sau khi** `approve` commit. Nó là **sự kiện nghiệp vụ**; consumer có thể cập nhật read model hoặc gửi notification dựa trên một sự kiện có provenance hợp lệ.
+For example, `invoice.approved` is published **after** `approve` commits. It is a **business event**; consumers can update read models or send notifications based on an event with valid provenance.
 
-Ngược lại, `invoice.approve.requested` hoặc `payment.execute.requested` yêu cầu side effect nhạy cảm. Không nên thực hiện approve/transfer funds dựa vào event claim `actorRole=approver`. Phải có:
+Conversely, `invoice.approve.requested` or `payment.execute.requested` requests a sensitive side effect. Do not perform approve/transfer funds based on an event claiming `actorRole=approver`. There must be:
 
-- Actor/initiator đã xác thực ở nguồn.
-- Quyền approve/execute cho **invoice/payment cụ thể**, tenant, amount và trạng thái.
-- Maker-checker, approval revision và hạn mức khi cần.
-- Job/request record có bằng chứng commit/authorization đúng scope.
-- Idempotency để không chuyển tiền hai lần do at-least-once delivery.
+- Authenticated actor/initiator at the source.
+- Approve/execute permissions for the **specific invoice/payment**, tenant, amount, and state.
+- Maker-checker, approval revision, and limits when required.
+- A job/request record with properly scoped commit/authorization evidence.
+- Idempotency so funds are not transferred twice due to at-least-once delivery.
 
-Một consumer xử lý `invoice.approved` cũng phải phân biệt việc **tin một fact được service có thẩm quyền phát** với **thực hiện side effect mới đòi quyền riêng**, ví dụ tự cấp role quản trị hoặc thanh toán. Event nguồn đúng chưa tự cho phép mọi hành động phía sau.
+A consumer processing `invoice.approved` must also distinguish between **trusting a fact emitted by an authoritative service** and **executing a new side effect that requires its own permissions**, such as granting admin roles or making payments. A valid source event does not automatically authorize every subsequent action.
 
-### Event không được làm thay đổi chính sách bằng tên gọi
+### Events must not alter policies by name alone
 
-Nếu attacker phát `user.role.granted` trực tiếp, một consumer đồng bộ role mà tin payload có thể cấp admin. Consumer chỉ nên chấp nhận event từ **authoritative identity service**, đối chiếu grant record/version và policy cần thiết, không lấy string “granted” làm bằng chứng cấp quyền.
+If an attacker publishes `user.role.granted` directly, a role-sync consumer that trusts the payload could grant admin access. Consumers should only accept events from the **authoritative identity service**, cross-check grant records/versions and required policies, and never treat the string “granted” as proof of a grant.
 
-## 15. Multi-tenant và object-level authorization khi publish/consume
+## 15. Multi-tenant and object-level authorization during publish/consume
 
-Một producer chuyên xử lý tenant A có thể dùng credentials riêng theo tenant; hoặc một service đa tenant có một identity chung và scope được xác minh tại API. Dù mô hình nào, phải kiểm tra **tenant trong resource thật**.
+A producer dedicated to tenant A can use tenant-specific credentials; or a multi-tenant service has a shared identity and scope is verified at the API. Regardless of model, **tenant checks against the real resource** are mandatory.
 
-| Trường hợp | Quyết định an toàn |
+| Case | Safe decision |
 | --- | --- |
-| Event A/I-10 khớp job A/I-10 | Có thể tiếp tục đến PDP |
-| Event A/I-10 nhưng job DB thuộc B | DENY/quarantine |
-| Event A/I-10 nhưng invoice thật ở B | Không được xuất invoice B |
-| Event A/I-10, actor đã rời A | DENY theo use-time policy của ví dụ |
-| Event A/I-10, worker service có DB access toàn hệ thống | Vẫn phải giới hạn truy vấn và action |
-| Producer A phát vào topic B | Broker/topic ACL hoặc ingress policy DENY |
-| Tenant A/B cùng có invoice ID I-10 | Bắt buộc dùng `(tenant_id, invoice_id)` |
-| Event của A chứa `callbackUrl` tới domain lạ | Không gọi URL nếu không có allowlist/SSRF policy |
-| Event A được đưa sang B qua bridge | Revalidate provenance, scope, bridge identity và sharing policy |
-| Cross-tenant sharing là tính năng hợp lệ | Cần hợp đồng chia sẻ, consent, classification và audit riêng |
+| Event A/I-10 matches job A/I-10 | May proceed to PDP |
+| Event A/I-10 but DB job belongs to B | DENY/quarantine |
+| Event A/I-10 but real invoice is in B | Must not export invoice B |
+| Event A/I-10, actor has left A | DENY under the example's use-time policy |
+| Event A/I-10, worker service has system-wide DB access | Must still scope queries and actions |
+| Producer A publishes to topic B | Broker/topic ACL or ingress policy DENY |
+| Tenants A/B share invoice ID I-10 | Must use `(tenant_id, invoice_id)` |
+| Event of A contains `callbackUrl` to unknown domain | Do not call URL without allowlist/SSRF policy |
+| Event A forwarded to B via bridge | Revalidate provenance, scope, bridge identity, and sharing policy |
+| Cross-tenant sharing is a valid feature | Requires separate sharing contract, consent, classification, and audit |
 
-### Topic-per-tenant hay shared topic?
+### Topic-per-tenant or shared topic?
 
-- **Topic-per-tenant:** có thể hỗ trợ cô lập hạ tầng và ACL theo tenant, nhưng tăng số topic, cấu hình và vận hành. Vẫn cần kiểm tra `tenantId` ở event và DB.
-- **Shared topic:** dễ vận hành hơn, yêu cầu consumer xử lý tenant isolation rất chặt; broker ACL thường không biết object nào trong payload.
-- **Partition key theo tenant:** giúp phân phối/thứ tự tương đối, **không** cung cấp authorization.
-- **Consumer group:** kiểm soát subscription/offset, **không** quyết định user nào được xem invoice nào.
+- **Topic-per-tenant:** can support infrastructure isolation and per-tenant ACLs, but increases topic count, configuration, and operational overhead. Still requires checking `tenantId` in events and the DB.
+- **Shared topic:** easier to operate, requires very strict consumer tenant isolation; broker ACLs usually do not know which object is inside a payload.
+- **Partition key by tenant:** helps distribution/relative ordering, **does not** provide authorization.
+- **Consumer group:** controls subscription/offset, **does not** decide which user may view which invoice.
 
-Không có một lựa chọn topic layout nào thay thế được object-level/tenant-level checks trong use case.
+No topic layout choice replaces object-level/tenant-level checks in the use case.
 
-## 16. Replay, duplicate, ordering và idempotency
+## 16. Replay, duplicates, ordering, and idempotency
 
-Messaging systems thường có **at-least-once delivery** và message có thể đến lại khi consumer crash, timeout hoặc operator replay DLQ. Đừng gắn chính sách sai rằng “mọi eventId đã thấy lần hai đều là attacker”; cũng đừng xử lý side effect hai lần.
+Messaging systems usually provide **at-least-once delivery**, and messages can be redelivered on consumer crash, timeout, or operator DLQ replay. Do not apply a flawed policy that “every eventId seen a second time is an attacker”; also do not execute side effects twice.
 
-### Idempotency là kiểm soát nghiệp vụ, không chỉ chống replay
+### Idempotency is a business control, not just replay protection
 
-Ví dụ:
+For example:
 
 ```text
 E-501: invoice.export.requested, job J-17
-Lần 1: worker claim J-17 -> completed, file được tạo
-Lần 2: broker redeliver E-501
-=> trả ALREADY_HANDLED, không tạo file lần hai
+Attempt 1: worker claims J-17 -> completed, file created
+Attempt 2: broker redelivers E-501
+=> return ALREADY_HANDLED, do not create file a second time
 ```
 
-Có thể dùng:
+You can use:
 
-- Unique `(consumerName, eventId)` cùng transaction của side effect DB.
-- Invariant `jobId` và state machine `queued → processing → completed/denied`.
-- Idempotency key ở downstream (email, storage, payment) theo **business operation**, không chỉ broker event ID.
-- Conditional update theo tenant/job/version, không update chỉ theo ID.
-- Replay operator có scope, action và audit riêng.
+- Unique `(consumerName, eventId)` in the same transaction as the DB side effect.
+- `jobId` invariant and `queued → processing → completed/denied` state machine.
+- Downstream idempotency keys (email, storage, payment) keyed by **business operation**, not only broker event ID.
+- Conditional updates by tenant/job/version, not updating by ID alone.
+- Replay operators with dedicated scope, action, and audit.
 
-**Quan trọng:** một consumer có thể nhận hai event khác ID cho **cùng job**; unique eventId thôi chưa đủ. Ngược lại, một event có thể kích hoạt nhiều consumer; idempotency cần chia theo **consumer/side effect**.
+**Important:** a consumer may receive two events with different IDs for **the same job**; unique eventId alone is not enough. Conversely, one event may trigger multiple consumers; idempotency must be scoped by **consumer/side effect**.
 
-### Thứ tự và event cũ
+### Ordering and stale events
 
 ```text
-E-100: user An được cấp report.export
-E-101: quyền An bị revoke
-E-100 đến consumer sau E-101
+E-100: user An is granted report.export
+E-101: An's permission is revoked
+E-100 arrives at consumer after E-101
 ```
 
-Không được dùng thứ tự nhận như bằng chứng quyền hiện tại. Broker có thể chỉ bảo đảm ordering **trong một partition/key nhất định**, không xuyên các topic/consumer. Khi xử lý permission snapshots, cần version/authorization epoch, sequence hoặc kiểm tra nguồn sự thật hiện hành.
+Never use arrival order as proof of current permissions. Brokers may only guarantee ordering **within a specific partition/key**, not across topics/consumers. When processing permission snapshots, use version/authorization epochs, sequences, or current source-of-truth checks.
 
-Nếu event chứa `resourceVersion=8` mà DB đã sang version 9, policy phải quyết định Deny, reconcile hoặc xử lý lại từ snapshot đáng tin; không tự overwrite version mới.
+If an event carries `resourceVersion=8` while the DB is already at version 9, policy must decide to Deny, reconcile, or reprocess from a trusted snapshot; do not overwrite the newer version.
 
-### Signature và replay
+### Signatures and replay
 
-Một event có chữ ký hợp lệ vẫn có thể bị **phát lại**. Cần idempotency/nonce/sequence/expiry theo tính chất event. Với event bền vững được lưu trữ/replay hợp lệ, expiry của signature phải được thiết kế khác các lệnh nhạy cảm tức thời; không áp một TTL ngắn khiến replay nghiệp vụ hợp lệ không thể hoạt động rồi tắt xác minh trong lúc khẩn cấp.
+An event with a valid signature can still be **replayed**. Idempotency/nonces/sequences/expiry are needed according to event semantics. For durable events that are stored and legitimately replayed, signature expiry must be designed differently from immediate sensitive commands; do not impose a short TTL that breaks legitimate business replays and leads teams to disable verification in an emergency.
 
-## 17. Revoke producer, quyền nguồn và xử lý backlog
+## 17. Revoking producers, source permissions, and handling backlog
 
-Có **hai loại thu hồi** khác nhau:
+There are **two distinct kinds of revocation**:
 
-1. **Producer revocation:** service `svc-invoice-relay` bị thu hồi credential hoặc topic write ACL. Từ thời điểm hiệu lực, broker/ingress không được chấp nhận publish từ identity đó.
-2. **Business authorization revocation:** user An bị rút `invoice.export` hoặc grant trên I-10. Worker không được tiếp tục dựa vào quyền cũ nếu policy yêu cầu kiểm tra tại use-time.
+1. **Producer revocation:** service `svc-invoice-relay` has its credentials or topic write ACL revoked. From the effective time onward, the broker/ingress must reject publishes from that identity.
+2. **Business authorization revocation:** user An loses `invoice.export` or the grant on I-10. Workers must stop relying on the old permission if policy requires use-time checks.
 
-Một producer credential bị revoke không nhất thiết làm mọi event **đã được phát hợp lệ trong lịch sử** trở thành sai. Cần chính sách xử lý backlog: event nguồn hợp lệ trước mốc revoke, event bị nghi giả mạo trong cửa sổ compromise, và job có quyền hiện tại.
+Revoking a producer credential does not necessarily invalidate every event **legitimately published in the past**. A backlog-handling policy is needed for valid source events prior to revocation, suspected forged events in a compromise window, and jobs with current permissions.
 
-Ngược lại, nếu service producer bị compromise, có thể phải:
+Conversely, if a producer service is compromised, you may need to:
 
-- Dừng producer credential và writer ACL.
-- Quarantine các event trong khoảng nghi ngờ, không cho consumer tự replay.
-- Đối chiếu từng event với outbox/DB canonical và audit.
-- Rotate key, cập nhật trust registry và policy version.
-- Rà soát hậu quả đã thực thi và xử lý khắc phục theo quy trình.
+- Stop the producer credential and writer ACL.
+- Quarantine events within the suspected window so consumers do not auto-replay them.
+- Reconcile each event against canonical outbox/DB and audit records.
+- Rotate keys, update the trust registry and policy version.
+- Review already-executed consequences and remediate per procedure.
 
-### Cache và quyền sau revoke
+### Caching and permissions after revocation
 
-Một worker cache `actorCanExport(An,I-10)=true` từ lúc enqueue không được giữ vô thời hạn. Dùng TTL, invalidation, epoch, recheck hoặc task capability có thời hạn hợp đồng. Khi auth service lỗi, **không fallback** sang event claim `authorized=true`.
+A worker caching `actorCanExport(An,I-10)=true` from enqueue time must not retain it indefinitely. Use TTLs, invalidation, epochs, rechecks, or contract-bounded task capabilities. When the auth service fails, **never fall back** to the event claim `authorized=true`.
 
-## 18. DLQ, retry và bridge không được phá provenance
+## 18. DLQ, retries, and bridges must not break provenance
 
-**Dead Letter Queue (DLQ)** giúp xử lý bản tin lỗi, nhưng nếu hệ thống cho operator thay payload rồi phát lại dưới identity có đặc quyền, nó có thể trở thành đường bypass.
+**Dead Letter Queues (DLQs)** help handle failed messages, but if a system lets operators edit payloads and replay them under a privileged identity, it becomes a bypass path.
 
-| Luồng | Rủi ro | Kiểm soát |
+| Flow | Risk | Control |
 | --- | --- | --- |
-| Retry tự động | Chạy side effect lặp | Job state/idempotency |
-| DLQ replay | Replay operator sửa tenant/resource/initiator | Chữ ký/provenance và scope review |
-| Event bridge A → B | Metadata producer bị mất/ghi đè | Trust contract và verify lại |
-| Stream processor tạo event mới | Mạo nhận original publisher | Giữ current producer + causation/origin |
-| Migration/backfill | Phát event lịch sử như command live | Policy backfill riêng, dry-run, hạn mức |
-| Schema transformation | Rơi mất tenant/resourceVersion | Reject thiếu field critical |
-| Test publisher dùng topic production | Test message có side effect thật | Environment isolation và topic ACL |
-| Operator replay tất cả DLQ | Hàng loạt payment/export/email lặp | Quorum/approval, scope, audit, idempotency |
+| Automatic retry | Repeated side effects | Job state/idempotency |
+| DLQ replay | Replay operator modifies tenant/resource/initiator | Signature/provenance and scope review |
+| Event bridge A → B | Producer metadata lost/overwritten | Trust contract and re-verification |
+| Stream processor creating new event | Impersonating original publisher | Preserve current producer + causation/origin |
+| Migration/backfill | Emitting historical events as live commands | Dedicated backfill policy, dry-run, quotas |
+| Schema transformation | Dropping tenant/resourceVersion | Reject missing critical fields |
+| Test publisher using production topic | Test messages causing real side effects | Environment isolation and topic ACLs |
+| Operator replaying entire DLQ | Mass repeated payments/exports/emails | Quorum/approval, scope, audit, idempotency |
 
-Nếu replay từ DLQ với **event mới**, phải quyết định đây là **cùng business operation** hay một yêu cầu mới có authorization riêng; không tự reset `jobId` hoặc `eventId` để bypass dedup.
+If replaying from a DLQ with a **new event**, decide whether it represents **the same business operation** or a new request requiring its own authorization; do not reset `jobId` or `eventId` to bypass dedup.
 
-## 19. Audit producer và consumer: phải tách decision với outcome
+## 19. Auditing producers and consumers: separate decision from outcome
 
-Một record audit khi API tạo job:
+An audit record when the API creates a job:
 
 ```json
 {
@@ -1134,7 +1134,7 @@ Một record audit khi API tạo job:
 }
 ```
 
-Một record khi relay publish:
+A record when the relay publishes:
 
 ```json
 {
@@ -1149,7 +1149,7 @@ Một record khi relay publish:
 }
 ```
 
-Một record khi consumer xử lý:
+A record when the consumer processes:
 
 ```json
 {
@@ -1168,153 +1168,153 @@ Một record khi consumer xử lý:
 }
 ```
 
-**Không ghi producer đã được xác minh** chỉ bằng cách copy trường `producerPrincipalId` của payload. Trường `verifiedProducerPrincipalId` phải đến từ chứng cứ ingress/verification thực; nếu không có chứng cứ, ghi trạng thái **UNVERIFIED** và từ chối theo policy.
+**Do not record a verified producer** simply by copying the payload's `producerPrincipalId` field. `verifiedProducerPrincipalId` must come from actual ingress/verification evidence; if no evidence exists, record **UNVERIFIED** and deny per policy.
 
-### Những gì audit phải chứng minh
+### What audits must prove
 
-- Broker/ingress **xác thực principal publish** bằng cách nào, trong environment nào.
-- Producer được phép topic/event type đó theo policy version nào.
-- Ai là original initiator, service/emitter và relay; dữ liệu nào chỉ là claim.
-- Event ID, job ID, correlation/causation ID và tenant/resource đã xác minh.
-- Consumer đã thực thi action nào, trên resource/version nào.
-- Decision (Permit/Deny/Indeterminate) **khác** business outcome (queued/claimed/committed/failed).
-- Retry, duplicate, DLQ/replay hoặc event bị quarantine được xử lý thế nào.
-- Khi user/producer bị revoke, message đã xử lý theo contract nhất quán nào.
+- How the broker/ingress **authenticated the publishing principal** and in which environment.
+- Which policy version permitted the producer for that topic/event type.
+- Who the original initiator, emitter service, and relay were; which data was merely claimed.
+- Event ID, job ID, correlation/causation IDs, and verified tenant/resource.
+- Which action the consumer executed, on which resource/version.
+- Decision (Permit/Deny/Indeterminate) **distinct from** business outcome (queued/claimed/committed/failed).
+- How retries, duplicates, DLQ/replays, or quarantined events were handled.
+- When a user/producer was revoked, which consistent contract governed message handling.
 
-Không log access token, producer secret, chữ ký key material, cookie, full invoice, dữ liệu tài khoản ngân hàng hoặc payload nhạy cảm chỉ để debug. Audit cũng cần quyền đọc theo tenant và vai trò; metadata sự kiện có thể nhạy cảm dù không chứa body.
+Do not log access tokens, producer secrets, signing key material, cookies, full invoices, bank account data, or sensitive payloads just for debugging. Audit logs also require tenant- and role-scoped read permissions; event metadata can be sensitive even without the body.
 
-## 20. Các lỗ hổng thường gặp
+## 20. Common vulnerabilities
 
-| Lỗi | Tác động | Cách phòng ngừa |
+| Flaw | Impact | Prevention |
 | --- | --- | --- |
-| Dùng `message.producerId` tự khai | Attacker mạo danh service | Verified producer from channel/envelope |
-| Tin broker record header là authenticated principal | Header spoofing | Trusted ingress/signature/ACL trust contract |
-| Broker xác thực được thì tin mọi event payload | Service compromise/mis-scoped action | Schema + tenant/object/business PDP |
-| Mọi service dùng chung broker credential | Không truy được nguồn và khó revoke | Per-service credentials, least privilege |
-| Producer có wildcard write toàn broker | Event giả trên topic nhạy cảm | Narrow topic ACL và event-type ingress policy |
-| User role được map trực tiếp thành topic write | User bypass HTTP API | Publish chỉ qua server use case |
-| Client gửi `initiatedBy=admin` | Forged business actor | Actor từ authenticated principal và outbox |
-| Service relay dùng user bearer token dài hạn | Credential leak/stale audience | Dedicated producer identity |
-| Chỉ kiểm tra `tenantId` trong payload | Cross-tenant resource leak | Canonical job/resource DB + scoped query |
-| Topic-per-tenant được coi là đủ authz | Producer vẫn có thể ghi sai payload | Tenant binding ở consumer |
-| Event type do payload chọn gọi handler tùy ý | Gây side effect ngoài role | Event registry/allowlist |
-| `invoice.approved` được phát trước commit | Consumer tin fact chưa xảy ra | Transactional outbox |
-| Event có `authorized=true` | Worker bỏ PDP | Use-time policy/job evidence |
-| Consumer dùng service DB superuser mọi tenant | Confused deputy | Least privilege + service PEP |
-| Retry tạo hai payment/file/email | Duplicate side effects | Job-state + idempotency |
-| Chỉ dedup eventId, quên jobId | Hai event khác ID làm cùng tác vụ | Business-operation uniqueness |
-| Replay event cũ ghi đè state mới | Stale authorization/TOCTOU | Version/epoch/state checks |
-| ACL user revoke nhưng worker cache Permit | Quyền cũ tiếp tục hiệu lực | Recheck/fence/lease TTL |
-| Outbox consumer tin jobId bất kỳ | Job substitution | Bind event/tenant/job/initiator/resource |
-| DLQ replay không qua policy | Operator inject elevated command | Authz replay actor, provenance, audit |
-| Bridge thay producer thành identity gốc | Lịch sử sai, có thể tạo trust giả | Record current producer và origin riêng |
-| Chỉ audit original actor, quên producer | Không biết service nào phát | Audit multi-principal |
-| Broker/DB/PDP timeout thì cho chạy | Fail-open | Không xử lý side effect khi thiếu chứng cứ |
-| Signature chỉ ký payload, không ký tenant/action | Tráo security claims | Integrity toàn bộ authz-critical envelope |
-| Tin signed event là con người đã approve | Nhầm service attestation với human approval | Approval evidence/SoD riêng |
-| Message chứa raw JWT/PIN/secret | Rò credential trong queue/log/DLQ | Reference, scoped task grants, data minimization |
+| Using self-asserted `message.producerId` | Attacker impersonates a service | Verified producer from channel/envelope |
+| Trusting broker record header as authenticated principal | Header spoofing | Trusted ingress/signature/ACL trust contract |
+| Authenticated broker means trusting any event payload | Service compromise/mis-scoped action | Schema + tenant/object/business PDP |
+| All services share one broker credential | Cannot trace source and hard to revoke | Per-service credentials, least privilege |
+| Producer has wildcard write across broker | Forged events on sensitive topics | Narrow topic ACLs and event-type ingress policy |
+| User role mapped directly to topic write | User bypasses HTTP API | Publish only through server use cases |
+| Client sends `initiatedBy=admin` | Forged business actor | Actor from authenticated principal and outbox |
+| Service relay uses long-lived user bearer token | Credential leak/stale audience | Dedicated producer identity |
+| Checking only `tenantId` in payload | Cross-tenant resource leak | Canonical job/resource DB + scoped query |
+| Topic-per-tenant treated as sufficient authz | Producer can still write wrong payload | Tenant binding at consumer |
+| Payload event type selects arbitrary handler | Side effects outside role | Event registry/allowlist |
+| `invoice.approved` published before commit | Consumer trusts fact that never happened | Transactional outbox |
+| Event contains `authorized=true` | Worker skips PDP | Use-time policy/job evidence |
+| Consumer uses superuser DB across all tenants | Confused deputy | Least privilege + service PEP |
+| Retry creates two payments/files/emails | Duplicate side effects | Job-state + idempotency |
+| Deduping only eventId, forgetting jobId | Two different event IDs perform same task | Business-operation uniqueness |
+| Replaying old event overwrites newer state | Stale authorization/TOCTOU | Version/epoch/state checks |
+| User ACL revoked but worker caches Permit | Old permission stays effective | Recheck/fence/lease TTL |
+| Outbox consumer trusts arbitrary jobId | Job substitution | Bind event/tenant/job/initiator/resource |
+| DLQ replay bypasses policy | Operator injects elevated command | Authz replay actor, provenance, audit |
+| Bridge replaces producer with original identity | False history, can create false trust | Record current producer and origin separately |
+| Auditing only original actor, forgetting producer | Unknown which service published | Multi-principal audit |
+| Allowing execution on broker/DB/PDP timeout | Fail-open | Do not execute side effects without proof |
+| Signature covers payload only, not tenant/action | Security claims swapped | Integrity over entire authz-critical envelope |
+| Treating signed event as human approval | Confusing service attestation with human approval | Separate approval evidence/SoD |
+| Message contains raw JWT/PIN/secret | Credential leak in queue/logs/DLQ | References, scoped task grants, data minimization |
 
-## 21. Kiểm thử Message producer identity
+## 21. Testing Message producer identity
 
 Fixture:
 
 ```text
 Tenant A:
-  An: active member P-10, có invoice.export I-10
-  Bình: active viewer P-10, KHÔNG có invoice.export
-  Mai: former exporter, quyền đã bị revoke
+  An: active member P-10, has invoice.export I-10
+  Binh: active viewer P-10, NO invoice.export
+  Mai: former exporter, permission revoked
   I-10: tenant A/P-10, approved, internal, version 8
   I-20: tenant A/P-20, approved, internal, version 6
 Tenant B:
-  Hà: admin tenant B
-  I-10: tenant B/P-30, approved (ID hiển thị trùng A)
+  Ha: admin tenant B
+  I-10: tenant B/P-30, approved (display ID collides with A)
 
 Broker:
   svc-invoice-relay: write invoice.export.commands
-  svc-notifier: write notification.jobs, không write invoice.export.commands
-  svc-export-worker: read invoice.export.commands, không write invoice events
+  svc-notifier: write notification.jobs, no write invoice.export.commands
+  svc-export-worker: read invoice.export.commands, no write invoice events
 
 Job J-17:
   tenant=A, invoice=I-10, initiatedBy=An, version=8,
-  status=queued, chưa hết hạn
+  status=queued, not expired
 
 Event E-501:
   producer claim=svc-invoice-relay, tenant=A,
   invoice=I-10, job=J-17, initiatedBy=An, version=8
 ```
 
-| # | Tình huống | Kỳ vọng |
+| # | Scenario | Expected |
 | --- | --- | --- |
-| 1 | Producer relay được xác thực, topic/type đúng, job khớp | Qua producer policy, tiếp tục business PDP |
-| 2 | Anonymous producer publish protected topic | Broker/ingress DENY |
-| 3 | `svc-notifier` publish invoice export command | DENY dù payload khai relay |
-| 4 | Header `X-Producer=svc-invoice-relay` tự gửi | Không chứng minh producer |
-| 5 | Envelope claim producer khác verified principal | DENY/quarantine |
-| 6 | Producer staging phát topic production | DENY theo environment |
-| 7 | Producer hợp lệ gửi event type không cho phép | DENY |
-| 8 | Producer hợp lệ gửi invoice thuộc tenant B trái job A | DENY |
-| 9 | I-10/A và I-10/B trùng ID | Chỉ tra đúng tenant, không xuất B |
-| 10 | Event khai `initiatedBy=admin-B` nhưng job An | DENY |
-| 11 | Event khai `jobId=J-99` không tồn tại | Reject, không tạo job mới |
-| 12 | Event chứa `authorized=true` | Bỏ qua; vẫn dùng PDP |
-| 13 | User Bình không có export cố gọi API tạo job | DENY, không có outbox success |
-| 14 | User An đổi `producerServiceId` trong body | Reject field, không tăng quyền |
-| 15 | User An đổi `tenantId=B` trong body | Không ghi event B |
-| 16 | User An được export I-10/A | Tạo job+outbox cùng transaction |
-| 17 | Outbox insert bắt buộc thất bại | Rollback job và audit commit |
-| 18 | DB commit thành công, relay tạm không kết nối broker | Retry từ outbox, không mất intent |
-| 19 | Relay publish xong, lỗi markPublished | Có thể gửi lại; consumer idempotent |
-| 20 | Hai event ID khác nhau cho J-17 | Job xử lý tối đa một lần theo business key |
-| 21 | Redelivery E-501 sau completed | ACK/skip, không tạo file lần hai |
-| 22 | E-501 khi J-17 đang processing | Không start lại job |
-| 23 | Mai mất quyền export trước worker chạy | DENY theo use-time policy |
-| 24 | Initiator đã inactive/rời tenant A | DENY |
-| 25 | Invoice chuyển từ P-10 sang P-20 | Không dùng scope cũ |
-| 26 | Invoice version từ 8 thành 9 sau enqueue | Không xuất bản 9 bằng phép duyệt bản 8 |
-| 27 | Invoice bị cancel/deleted | DENY/không phát file |
-| 28 | Invoice classification chuyển restricted | DENY theo policy ví dụ |
-| 29 | Job đã hết hạn | Không dùng event cũ để xuất |
-| 30 | Event thiếu `initiatedBy` | Reject schema, không suy admin mặc định |
-| 31 | Event thiếu tenantId | Reject/không fallback sang default tenant |
-| 32 | JSON có field bất thường hoặc payload quá lớn | Validate/reject không crash |
-| 33 | Producer signature sai | Không chấp nhận provenance |
-| 34 | Signature từ key không có trong trusted registry | Reject, không tải key tùy ý |
-| 35 | Signature đúng nhưng event trỏ job khác | Business PDP DENY |
-| 36 | JWT của người dùng trong message hết hạn | Không dựa vào raw JWT làm policy evidence |
-| 37 | Producer credential đã revoke | Không publish tiếp sau mốc hiệu lực |
-| 38 | Event phát trước revoke producer nhưng backlog còn | Xử lý theo trust policy, không suy mặc định tất cả sai |
-| 39 | Producer compromised trong cửa sổ nghi vấn | Quarantine/reconcile với DB |
-| 40 | Broker không có producer principal metadata per record | Không dùng header tự khai làm verified |
-| 41 | Cross-tenant bridge làm mất tenant binding | DENY nếu không xác minh lại |
-| 42 | DLQ operator sửa `invoiceId` rồi replay | Không bỏ source integrity và job checks |
-| 43 | Replay command thanh toán đã completed | Không thi hành lần hai |
-| 44 | Event cũ đến sau quyền revoke event mới | Version/epoch chặn dùng quyền cũ |
-| 45 | Worker có DB superuser và event sai tenant | Service PDP/scoped query vẫn DENY |
-| 46 | Worker không xác minh resource parent/project | Negative test bắt BOLA |
-| 47 | Event hợp lệ nhưng event type là `user.role.granted` sai publisher | DENY; chỉ authoritative source |
-| 48 | Consumer thiếu quyền topic read | Broker không cho đọc |
-| 49 | Event của service thật nhưng không có matching outbox | Không mặc định Permit |
-| 50 | Trusted ingress timeout | Fail closed, không xử lý dữ liệu |
-| 51 | Membership service timeout | Không tự coi actor active |
-| 52 | PDP trả INDETERMINATE | Không tạo export |
-| 53 | Output file lưu với key của tenant khác | Storage scope check ngăn rò |
-| 54 | Signed URL được phát sau revocation | Kiểm tra lại quyền/lease trước cấp |
-| 55 | Audit chỉ ghi service, thiếu original actor | Test phát hiện thiếu provenance |
-| 56 | Audit chỉ ghi original actor, thiếu producer | Test phát hiện thiếu technical source |
-| 57 | Consumer ghi `COMPLETED` khi render thất bại | Audit/business outcome phải đúng |
-| 58 | Topic writer ACL bị thêm wildcard | Config test phát hiện mở rộng quyền |
-| 59 | Test publisher staging dùng production broker | Environment policy DENY |
-| 60 | Worker xử lý direct message từ public client | Broker/ingress/trust boundary phải chặn |
+| 1 | Authenticated relay producer, valid topic/type, matching job | Passes producer policy, proceeds to business PDP |
+| 2 | Anonymous producer publishes to protected topic | Broker/ingress DENY |
+| 3 | `svc-notifier` publishes invoice export command | DENY even if payload claims relay |
+| 4 | Self-sent header `X-Producer=svc-invoice-relay` | Does not prove producer |
+| 5 | Envelope claims different producer than verified principal | DENY/quarantine |
+| 6 | Staging producer publishes to production topic | DENY by environment |
+| 7 | Valid producer sends disallowed event type | DENY |
+| 8 | Valid producer sends invoice belonging to tenant B against job A | DENY |
+| 9 | Colliding IDs I-10/A and I-10/B | Looks up only matching tenant, does not export B |
+| 10 | Event claims `initiatedBy=admin-B` on An's job | DENY |
+| 11 | Event specifies non-existent `jobId=J-99` | Reject, do not create new job |
+| 12 | Event contains `authorized=true` | Ignored; still uses PDP |
+| 13 | User Binh without export tries API to create job | DENY, no outbox success |
+| 14 | User An modifies `producerServiceId` in body | Reject field, no privilege escalation |
+| 15 | User An sets `tenantId=B` in body | Does not record event B |
+| 16 | User An allowed to export I-10/A | Creates job+outbox in same transaction |
+| 17 | Forced outbox insert failure | Rolls back job and audit commit |
+| 18 | DB commits, relay temporarily disconnected from broker | Retries from outbox, no lost intent |
+| 19 | Relay publishes, markPublished fails | May resend; consumer is idempotent |
+| 20 | Two different event IDs for J-17 | Job processed at most once by business key |
+| 21 | Redelivery of E-501 after completed | ACK/skip, no second file created |
+| 22 | E-501 while J-17 is processing | Do not restart job |
+| 23 | Mai loses export permission before worker runs | DENY per use-time policy |
+| 24 | Initiator becomes inactive/leaves tenant A | DENY |
+| 25 | Invoice moves from P-10 to P-20 | Do not use old scope |
+| 26 | Invoice version changes from 8 to 9 after enqueue | Do not export v9 using v8 approval |
+| 27 | Invoice cancelled/deleted | DENY/do not release file |
+| 28 | Invoice classification changes to restricted | DENY per sample policy |
+| 29 | Job expired | Do not use old event to export |
+| 30 | Event missing `initiatedBy` | Reject schema, do not default to admin |
+| 31 | Event missing tenantId | Reject/do not fall back to default tenant |
+| 32 | JSON has abnormal fields or oversized payload | Validate/reject without crashing |
+| 33 | Invalid producer signature | Do not accept provenance |
+| 34 | Signature from key not in trusted registry | Reject, do not load arbitrary keys |
+| 35 | Valid signature but event points to different job | Business PDP DENY |
+| 36 | User's JWT inside message expired | Do not rely on raw JWT as policy evidence |
+| 37 | Producer credential revoked | Stop accepting publishes after effective time |
+| 38 | Event published before producer revocation still in backlog | Handle per trust policy, do not assume all invalid |
+| 39 | Producer compromised within suspect window | Quarantine/reconcile with DB |
+| 40 | Broker lacks per-record producer principal metadata | Do not treat self-declared header as verified |
+| 41 | Cross-tenant bridge loses tenant binding | DENY unless re-verified |
+| 42 | DLQ operator edits `invoiceId` and replays | Must not bypass source integrity and job checks |
+| 43 | Replay of already-completed payment command | Do not execute twice |
+| 44 | Old event arrives after newer revocation event | Version/epoch prevents using old permission |
+| 45 | Worker has DB superuser and event has wrong tenant | Service PDP/scoped query still DENYs |
+| 46 | Worker fails to verify parent/project resource | Negative test catches BOLA |
+| 47 | Valid event but type is `user.role.granted` from wrong publisher | DENY; authoritative source only |
+| 48 | Consumer lacks topic read permission | Broker denies reading |
+| 49 | Event from real service without matching outbox | Do not default to Permit |
+| 50 | Trusted ingress timeout | Fail closed, do not process data |
+| 51 | Membership service timeout | Do not assume actor active |
+| 52 | PDP returns INDETERMINATE | Do not create export |
+| 53 | Output file stored under another tenant's key | Storage scope check prevents leak |
+| 54 | Signed URL issued after revocation | Re-check permission/lease before issuing |
+| 55 | Audit logs only service, missing original actor | Test detects missing provenance |
+| 56 | Audit logs only original actor, missing producer | Test detects missing technical source |
+| 57 | Consumer records `COMPLETED` when render fails | Audit/business outcome must match reality |
+| 58 | Wildcard added to topic writer ACL | Config test detects permission expansion |
+| 59 | Staging test publisher uses production broker | Environment policy DENY |
+| 60 | Worker processes direct message from public client | Broker/ingress/trust boundary must block |
 
-### Pseudocode kiểm thử tích hợp
+### Integration test pseudocode
 
 ```ts
-test("không tin producer ID do client tự khai", async () => {
+test("do not trust client-supplied producer ID", async () => {
   const message = fakeRecord({
     topic: "invoice.export.commands",
     headers: { "x-producer": "svc-invoice-relay" },
     body: validLookingExportEvent("J-17"),
-    // Nguồn thực không có authenticated producer.
+    // Actual source has no authenticated producer.
     verifiedPeer: null,
   });
 
@@ -1324,7 +1324,7 @@ test("không tin producer ID do client tự khai", async () => {
   expect(await exports.fileExists("A", "J-17")).toBe(false);
 });
 
-test("event source hợp lệ không cho xuất invoice sai tenant",
+test("valid event source does not allow exporting wrong-tenant invoice",
   async () => {
     const event = signedByAuthorizedRelay({
       eventId: "E-evil", tenantId: "B",
@@ -1338,7 +1338,7 @@ test("event source hợp lệ không cho xuất invoice sai tenant",
   }
 );
 
-test("producer permission không thay business authorization",
+test("producer permission does not replace business authorization",
   async () => {
     await revokeExportPermission("user-an", "A", "I-10");
     const event = signedByAuthorizedRelay(
@@ -1352,7 +1352,7 @@ test("producer permission không thay business authorization",
   }
 );
 
-test("at-least-once delivery không tạo file hai lần", async () => {
+test("at-least-once delivery does not create file twice", async () => {
   const event = signedByAuthorizedRelay(
     validLookingExportEvent("J-17"),
   );
@@ -1363,7 +1363,7 @@ test("at-least-once delivery không tạo file hai lần", async () => {
   expect(await exports.successCount("A", "J-17")).toBe(1);
 });
 
-test("API bị DENY không tạo job và outbox event", async () => {
+test("DENIED API request does not create job or outbox event", async () => {
   const res = await api.post("/tenants/A/invoices/I-10/export")
     .asUser("user-binh")
     .withBody({ format: "pdf" });
@@ -1374,7 +1374,7 @@ test("API bị DENY không tạo job và outbox event", async () => {
     .toBe(0);
 });
 
-test("relay lỗi giữa ACK và mark published vẫn an toàn",
+test("relay failure between ACK and mark published remains safe",
   async () => {
     await outboxRelay.publishThenSimulateCrash("E-501");
     await outboxRelay.retry("E-501");
@@ -1385,11 +1385,11 @@ test("relay lỗi giữa ACK và mark published vẫn an toàn",
 );
 ```
 
-Đây là **pseudocode test**: `signedByAuthorizedRelay` phải mô phỏng/chạy cơ chế xác minh thực chứ không chỉ gán `verified=true`; test broker ACL, identity và network boundary cần môi trường integration có cấu hình broker đúng. Unit test hàm PDP đơn lẻ không phát hiện sai ACL hoặc header spoofing trên đường thật.
+This is **test pseudocode**: `signedByAuthorizedRelay` must simulate/execute real verification rather than just setting `verified=true`; testing broker ACLs, identities, and network boundaries requires an integration environment with properly configured brokers. Unit testing a standalone PDP function will not catch misconfigured ACLs or header spoofing on the real path.
 
-## 22. Bài tập: công ty nhiều tenant có sự kiện cấp role admin
+## 22. Exercise: multi-tenant company with admin role grant events
 
-Hệ thống:
+System:
 
 ```text
 Web -> Identity API -> Auth DB + outbox
@@ -1398,94 +1398,94 @@ Broker -> Role Projection Worker
        -> Audit Worker
 ```
 
-Chính sách:
+Policy:
 
-- `user.role.grant_admin` yêu cầu security admin có scope đúng tenant và **maker-checker** khi cấp role nhạy cảm.
-- Chỉ `identity-api` sau commit grant hợp lệ mới được phát `user.admin_role.granted`.
-- Relay publish bằng service identity `svc-identity-relay`; không mang token người yêu cầu.
-- Consumer role projection phải đối chiếu grant record, user đích, tenant, role và version.
-- Admin ở tenant A không được cấp role ở B, kể cả gửi event giả.
-- Broker/consumer phải xử lý redelivery, replay/DLQ và audit.
+- `user.role.grant_admin` requires a security admin scoped to the right tenant and **maker-checker** when granting sensitive roles.
+- Only `identity-api`, after committing a valid grant, may emit `user.admin_role.granted`.
+- The relay publishes using service identity `svc-identity-relay`; it does not carry the requester's token.
+- The role projection consumer must cross-check the grant record, target user, tenant, role, and version.
+- An admin in tenant A must not grant roles in B, even by sending forged events.
+- The broker/consumer must handle redelivery, replay/DLQ, and auditing.
 
 Fixture:
 
-| Đối tượng | Tình trạng |
+| Entity | Status |
 | --- | --- |
 | An | Security admin tenant A |
-| Bình | Người đề xuất cấp admin cho Mai/A |
-| Chi | Checker độc lập ở A |
-| Mai | Người nhận role admin của A |
-| Dũng | Security admin ở tenant B |
-| Grant G-10 | Mai/A được cấp role theo proposal có approval của Chi |
+| Binh | Proposer of admin grant for Mai/A |
+| Chi | Independent checker in A |
+| Mai | Recipient of admin role in A |
+| Dung | Security admin in tenant B |
+| Grant G-10 | Mai/A granted role per proposal approved by Chi |
 | Event E-10 | `user.admin_role.granted`, tenant A, grant G-10, publisher relay A |
-| Event E-20 | Claim cấp admin cho Dũng/B, không có grant DB hợp lệ |
-| `svc-identity-relay` | Topic writer hợp lệ |
-| `svc-notifier` | Không có quyền publish role grant event |
+| Event E-20 | Claims admin grant for Dung/B, no valid DB grant |
+| `svc-identity-relay` | Valid topic writer |
+| `svc-notifier` | No permission to publish role grant events |
 
-**Phân tích:**
+**Analysis:**
 
-| Tình huống | Kết quả gợi ý |
+| Scenario | Suggested outcome |
 | --- | --- |
-| E-10 từ publisher có chứng cứ, DB grant G-10 đúng revision | Có thể update projection nếu hợp đồng cho phép |
-| E-10 được phát lại sau khi projection đã cập nhật | Idempotent skip |
-| E-10 claim issuer là An nhưng event do notifier phát | Reject producer hoặc truy vấn nguồn; không tin issuer field |
-| E-20 không có grant record, dù signature của relay hợp lệ | Không cấp admin theo payload |
-| An/A gửi message claim `tenantId=B` | Deny cross-tenant theo nguồn quyền |
-| User Bình tự gửi event `user.admin_role.granted` lên broker | Broker/ingress DENY |
-| Grant G-10 bị revoke sau event E-10 nhưng E-10 đến muộn | Version/epoch không được khôi phục quyền đã revoke |
-| E-10 được replay từ DLQ bằng service khác | Cần xác minh replay actor và provenance/causation |
-| Relay credential bị xâm nhập | Revoke, quarantine event nghi vấn và reconcile DB |
-| Consumer không có quyền xem trường nhạy cảm của user Mai | Projection/field policy chỉ dùng dữ liệu được phép |
+| E-10 from attested publisher, DB grant G-10 matches revision | May update projection if contract allows |
+| E-10 replayed after projection already updated | Idempotent skip |
+| E-10 claims issuer An but event published by notifier | Reject producer or query source; do not trust issuer field |
+| E-20 has no grant record, even with valid relay signature | Do not grant admin from payload |
+| An/A sends message claiming `tenantId=B` | Cross-tenant deny per authority source |
+| User Binh directly sends `user.admin_role.granted` to broker | Broker/ingress DENY |
+| Grant G-10 revoked after E-10 but E-10 arrives late | Version/epoch must not restore revoked permission |
+| E-10 replayed from DLQ by another service | Must verify replay actor and provenance/causation |
+| Relay credential compromised | Revoke, quarantine suspect events, and reconcile DB |
+| Consumer lacks permission to read sensitive fields of Mai | Projection/field policy uses only authorized data |
 
-### Câu hỏi 1: Event do identity relay publish có phải là sự đồng ý của Mai?
+### Question 1: Is an event published by the identity relay proof of Mai's consent?
 
-**Không.** Relay có thể chứng minh mình là technical producer; consent/approval của Mai hoặc checker là **bằng chứng nghiệp vụ riêng**. Service signature không thay chữ ký hoặc quyết định của con người theo policy.
+**No.** The relay can prove it is the technical producer; Mai's consent or a checker's approval is **separate business evidence**. A service signature does not replace human signatures or decisions required by policy.
 
-### Câu hỏi 2: Vì sao không thể cho role worker xử lý event bằng superuser DB rồi bỏ PDP?
+### Question 2: Why can't the role worker process events with DB superuser and skip the PDP?
 
-Vì bất kỳ event giả, trùng, bị sửa hoặc sai tenant nào cũng có thể biến thành **thay đổi quyền thật**. Consumer cần đối chiếu **grant canonical**, actor/approval/scope/revision và trạng thái hiện hành trước khi update projection. Service account chỉ là phương tiện thực thi, không phải giấy phép tự cấp role.
+Because any forged, duplicate, tampered, or cross-tenant event could become a **real privilege change**. Consumers must verify the **canonical grant**, actor/approval/scope/revision, and current state before updating projections. A service account is only an execution mechanism, not a license to self-grant roles.
 
-### Bài thực hành thiết kế
+### Design practice
 
-Thiết kế bảng `admin_role_grants`, `outbox_events` và `processed_events` với các field tenant, resource, revision, issuer, maker/checker, producer/relay và outcome. Sau đó trả lời:
+Design the `admin_role_grants`, `outbox_events`, and `processed_events` tables with tenant, resource, revision, issuer, maker/checker, producer/relay, and outcome fields. Then answer:
 
-1. Danh tính nào được lấy từ authentication ở API, danh tính nào từ broker?
-2. Khi nào `issuedBy` khác `producerServiceId`?
-3. Làm sao bảo đảm một grant bị Deny không có event “role granted”?
-4. Làm sao kiểm tra event ID trùng nhưng grant đã bị revoke?
-5. Nếu producer signature hợp lệ mà grant DB không có, consumer làm gì?
-6. Tenant A và B có cùng `userId` thì dùng namespace/khóa ghép nào?
-7. Nếu relay publish thành công rồi crash, làm sao bảo đảm không cấp role hai lần?
-8. Những event nào cần audit và chúng chứng minh điều gì?
-9. Nếu chỉ dùng topic ACL, thiếu bằng chứng publisher per-event, trust assumption là gì?
-10. Làm sao test một message có header `producer=trusted` nhưng được gửi từ service chưa có quyền?
+1. Which identities come from API authentication, and which come from the broker?
+2. When does `issuedBy` differ from `producerServiceId`?
+3. How do you ensure a Denied grant never produces a “role granted” event?
+4. How do you check for a duplicate event ID when the grant has already been revoked?
+5. If the producer signature is valid but no DB grant exists, what does the consumer do?
+6. If tenants A and B share the same `userId`, which namespace/composite key is used?
+7. If the relay publishes successfully and then crashes, how do you guarantee the role is not granted twice?
+8. Which events require auditing, and what do they prove?
+9. If using only topic ACLs without per-event publisher proof, what is the trust assumption?
+10. How do you test a message carrying header `producer=trusted` sent from an unauthorized service?
 
-Một thiết kế tốt phải **ràng buộc danh tính nguồn đã xác minh, event type, tenant/object, nguồn quyền được commit và trạng thái hiện hành**, chứ không chỉ kiểm tra trường `producer` hoặc `authorized` trong JSON.
+A solid design must **bind verified source identity, event type, tenant/object, committed authority source, and current state**, rather than merely checking `producer` or `authorized` fields in JSON.
 
-## 23. Checklist áp dụng cho producer và consumer
+## 23. Checklist for producers and consumers
 
-- [ ] Mỗi publisher dùng service identity riêng, bảo vệ credential và rotate định kỳ.
-- [ ] Broker/ingress có authentication và **topic/queue write ACL tối thiểu**.
-- [ ] Consumer hiểu rõ mình có hay không có **producer provenance đã được chứng thực từng event**.
-- [ ] Header/body `producerId` chỉ được tin sau khi bind với verified publisher hoặc trusted ingress.
-- [ ] Event type/schema/version có registry và allowlist; unknown type không chạy handler tùy ý.
-- [ ] Original initiator được lấy từ request authentication, không từ client payload.
-- [ ] Action nghiệp vụ được authorize ở API trước khi tạo event/job.
-- [ ] Outbox và thay đổi business state được commit trong cùng transaction khi cần.
-- [ ] Relay publish sau commit và xử lý ACK/retry an toàn.
-- [ ] Consumer phân biệt event fact với command yêu cầu side effect.
-- [ ] Consumer đối chiếu job/grant/invoice thực theo **tenant và resource ID**.
-- [ ] Quyền source/user được kiểm tra theo hợp đồng grant-time hoặc use-time rõ ràng.
-- [ ] ACL, RBAC, ABAC, classification, maker-checker và object/field policy không bị bỏ qua.
-- [ ] Worker không coi queue payload hoặc service account quyền rộng là Permit.
-- [ ] Consumer idempotent theo **eventId lẫn business operation/jobId**.
-- [ ] Replay, out-of-order, resource version và revocation được giải quyết bằng state/version/epoch.
-- [ ] DLQ/replay/bridge có authz operator, provenance và audit riêng.
-- [ ] File/export/payment/email downstream không bị lặp hoặc vượt quyền.
-- [ ] Lỗi broker/IAM/PDP/DB không thành Allow; retry có giới hạn và phân loại lỗi.
-- [ ] Audit ghi technical producer, original actor, consumer, tenant/object và outcome.
-- [ ] Có negative/integration tests cho spoof producer, cross-tenant, wrong job, stale permission và duplicate.
+- [ ] Each publisher uses a dedicated service identity, protects credentials, and rotates periodically.
+- [ ] Broker/ingress enforces authentication and **least-privilege topic/queue write ACLs**.
+- [ ] Consumers know clearly whether they have **per-event attested producer provenance**.
+- [ ] Header/body `producerId` is trusted only after binding to a verified publisher or trusted ingress.
+- [ ] Event types/schemas/versions have a registry and allowlist; unknown types do not execute arbitrary handlers.
+- [ ] Original initiator comes from request authentication, not client payloads.
+- [ ] Business actions are authorized at the API before creating events/jobs.
+- [ ] Outbox and business state changes commit in the same transaction when required.
+- [ ] Relay publishes after commit and handles ACKs/retries safely.
+- [ ] Consumers distinguish factual events from commands requesting side effects.
+- [ ] Consumers cross-check real jobs/grants/invoices by **tenant and resource ID**.
+- [ ] Source/user permissions are checked per an explicit grant-time or use-time contract.
+- [ ] ACLs, RBAC, ABAC, classification, maker-checker, and object/field policies are not bypassed.
+- [ ] Workers do not treat queue payloads or broad service accounts as Permits.
+- [ ] Consumers are idempotent by **both eventId and business operation/jobId**.
+- [ ] Replays, out-of-order delivery, resource versions, and revocations are handled via state/version/epoch.
+- [ ] DLQ/replay/bridges have dedicated operator authz, provenance, and audit.
+- [ ] Downstream files/exports/payments/emails are not duplicated or over-privileged.
+- [ ] Broker/IAM/PDP/DB errors never become Allow; retries are bounded and error-classified.
+- [ ] Audits record technical producer, original actor, consumer, tenant/object, and outcome.
+- [ ] Negative/integration tests exist for producer spoofing, cross-tenant, wrong job, stale permissions, and duplicates.
 
-## Ghi nhớ
+## Key takeaways
 
-**Message producer identity** trả lời **service hoặc principal nào thực sự publish một message**, không đồng nghĩa với **user khởi tạo nghiệp vụ** và cũng không tự cấp quyền cho consumer. Cần xác thực producer ở broker/ingress, giới hạn topic/event type theo least privilege và chỉ tin provenance khi được ràng buộc với kênh hoặc envelope có chứng cứ; **header `producer` và payload `authorized=true` không phải bằng chứng**. Đối với mọi message có side effect, server phải kiểm tra **subject–action–resource–context**, tenant, object, grant/job, trạng thái và mốc quyền phù hợp; bảo vệ từ API transaction/outbox đến consumer PEP. Hãy thiết kế **idempotency, version/epoch, revocation, DLQ và audit** cho thực tế giao hàng lặp và bất đồng bộ. Khi không thể xác minh nguồn hoặc quyền thực thi, hệ thống phải **deny by default / fail closed**, không để một event giả hoặc cũ trở thành thao tác trái phép.
+**Message producer identity** answers **which service or principal actually published a message**; it is not synonymous with the **business initiating user** and does not automatically grant permissions to consumers. Producers must be authenticated at the broker/ingress, constrained by least-privilege topic/event-type rules, and provenance trusted only when bound to an attested channel or envelope; **`producer` headers and `authorized=true` payloads are not proof**. For every message with side effects, the server must verify **subject–action–resource–context**, tenant, object, grant/job, state, and the appropriate authorization point in time, protecting the flow from API transaction/outbox through the consumer PEP. Design **idempotency, version/epoch, revocation, DLQ, and audit** for the realities of duplicate delivery and asynchronous execution. When source or execution authority cannot be verified, the system must **deny by default / fail closed**, ensuring a forged or stale event never becomes an unauthorized operation.

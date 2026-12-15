@@ -1,58 +1,58 @@
-# Bản đồ khái niệm: tổng kết xác thực HTTP request bằng HMAC
+# Concept Map: Summary of HTTP Request Authentication with HMAC
 
-## 1. Cách đọc bản đồ khái niệm
+## 1. How to Read the Concept Map
 
-Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` hướng tới việc thiết kế xác thực HTTP request bằng **HMAC với shared secret**, dựng **canonical request** từ method, URI, signed headers và/hoặc body theo hợp đồng ký; xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt authentication với authorization.
+The `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module aims to design HTTP request authentication using **HMAC with a shared secret**, constructing a **canonical request** from the method, URI, signed headers, and/or body according to a signing contract; verifying the signature, preventing replay using timestamps/nonces, managing key rotation, testing proxies/gateways, and distinguishing authentication from authorization.
 
-Bài **Bản đồ khái niệm** thuộc chương **Tổng kết HMAC authentication** là bản tổng hợp các khái niệm và **quan hệ nhân–quả** của toàn hệ thống, không chỉ là danh sách thuật ngữ. Mỗi nhánh trả lời ba câu hỏi: *thành phần đó bảo vệ điều gì, nó phụ thuộc vào gì, và lỗi nào xuất hiện khi mối liên kết bị đứt?*
+The **Concept Map** lesson in the **HMAC Authentication Summary** chapter synthesizes the concepts and **causal relationships** of the entire system, rather than merely listing terminology. Each branch answers three questions: *what does that component protect, what does it depend on, and what failure occurs when the link breaks?*
 
-**Một mô hình tư duy ngắn gọn:**
+**A concise mental model:**
 
-> Authentication thành công khi server biết **ai đang dùng key hợp lệ**, chứng minh **chữ ký trên đúng bytes**, chứng minh **bằng chứng còn mới và chưa được sử dụng**, rồi gắn danh tính từ registry đáng tin vào request. Authorization là phép quyết định **danh tính đó được phép làm gì**.
+> Authentication succeeds when the server knows **who is using a valid key**, proves **the signature covers the exact bytes**, proves **the proof is fresh and has not been used**, and then binds the identity from a trusted registry to the request. Authorization is the decision of **what that identity is allowed to do**.
 
-Tuy nhiên, HMAC không mã hóa nội dung; TLS bảo vệ kênh truyền. HMAC với secret chung cũng không tự mang tính **non-repudiation** như chữ ký số khóa bất đối xứng: cả client lẫn server có secret đều có khả năng tạo MAC.
+However, HMAC does not encrypt the content; TLS protects the transport channel. HMAC with a shared secret also does not inherently provide **non-repudiation** like asymmetric digital signatures: both the client and the server possessing the secret are capable of generating the MAC.
 
-### Quy ước trên bản đồ
+### Map Conventions
 
-| Ký hiệu / mối liên kết | Cách hiểu |
+| Symbol / Link | Meaning |
 | --- | --- |
-| **A → B** | B phụ thuộc vào kết quả hoặc thông tin tin cậy từ A |
-| **A ≠ B** | Hai khái niệm thường bị nhầm nhưng giải quyết vấn đề khác nhau |
-| **A + B** | Cần kết hợp để đạt thuộc tính bảo mật |
-| **Candidate → Verified** | Dữ liệu client khai được kiểm chứng và gắn với principal |
-| **First-use** | Nonce được claim nguyên tử thành công |
-| **Fail closed** | Khi không xác minh đủ điều kiện thì không cấp authenticated principal |
-| **Trust boundary** | Nơi dữ liệu từ nguồn không đáng tin phải được kiểm soát, xác minh lại |
+| **A → B** | B depends on the result or trusted information from A |
+| **A ≠ B** | Two concepts that are often confused but solve different problems |
+| **A + B** | Must be combined to achieve the security property |
+| **Candidate → Verified** | Client-declared data is verified and bound to a principal |
+| **First-use** | Nonce is atomically claimed successfully |
+| **Fail closed** | When verification conditions cannot be fully satisfied, do not grant an authenticated principal |
+| **Trust boundary** | Where data from an untrusted source must be controlled and re-verified |
 
-Ví dụ ngắn: `keyId` từ HTTP request chỉ là **candidate selector**; client không được tin cậy chỉ vì khai một key ID có tồn tại. Chỉ khi server tra đúng credential, kiểm tra status/owner/suite và HMAC đúng dưới secret đó mới có bằng chứng xác thực. Sau đó còn timestamp, nonce và authorization.
+Brief example: `keyId` from an HTTP request is only a **candidate selector**; the client is not trusted simply by declaring an existing key ID. Authentication proof only exists when the server looks up the exact credential, checks its status/owner/suite, and verifies that the HMAC matches under that secret. Only then come timestamp, nonce, and authorization.
 
-## 2. Bản đồ tổng thể: từ bytes HTTP tới quyết định nghiệp vụ
+## 2. Overall Map: From HTTP Bytes to Business Decisions
 
 ~~~mermaid
 flowchart TD
-    C["Client / workload tin cậy"] --> K["Credential và shared secret"]
-    C --> R["HTTP request gốc"]
-    R --> CAN["Canonical request bytes theo version"]
+    C["Trusted client / workload"] --> K["Credential and shared secret"]
+    C --> R["Original HTTP request"]
+    R --> CAN["Versioned canonical request bytes"]
     K --> MAC["HMAC(secret, canonical bytes)"]
     CAN --> MAC
-    MAC --> SIG["Chữ ký HMAC / signature encoding"]
-    SIG --> WIRE["Signed HTTP request qua HTTPS"]
+    MAC --> SIG["HMAC signature / signature encoding"]
+    SIG --> WIRE["Signed HTTP request over HTTPS"]
     R --> WIRE
 
     WIRE --> GW["Gateway / reverse proxy"]
     GW --> PARSE["Bounded HTTP parser + trust boundary"]
     PARSE --> SELECT["Exact key ID + signing suite + policy"]
-    SELECT --> VERIFY["Dựng canonical bytes và verify MAC"]
-    VERIFY --> FRESH["Kiểm tra timestamp/freshness"]
+    SELECT --> VERIFY["Build canonical bytes and verify MAC"]
+    VERIFY --> FRESH["Check timestamp / freshness"]
     FRESH --> REPLAY["Atomic nonce claim / shared replay state"]
-    REPLAY --> PRINCIPAL["Authenticated principal từ registry"]
-    PRINCIPAL --> AUTHZ["Authorization tenant/action/resource"]
+    REPLAY --> PRINCIPAL["Authenticated principal from registry"]
+    PRINCIPAL --> AUTHZ["Authorization tenant / action / resource"]
     AUTHZ --> BIZ["Business execution + idempotency"]
     BIZ --> RESP["HTTP response"]
 
     REG["Credential lifecycle / vault / revocation"] --> SELECT
     CLOCK["Clock & window policy"] --> FRESH
-    STORE["Replay store nhất quán + TTL"] --> REPLAY
+    STORE["Consistent replay store + TTL"] --> REPLAY
     POLICY["Permission / delegation / resource ownership"] --> AUTHZ
     OBS["Audit / metrics / tests / incident runbooks"] -.-> VERIFY
     OBS -.-> REPLAY
@@ -60,11 +60,11 @@ flowchart TD
     OBS -.-> RESP
 ~~~
 
-Đây là **đường đi khái niệm**, không ép tất cả deployment phải đặt HMAC verifier ở backend: gateway có thể verify và gửi trusted assertion xuống backend. Điều bắt buộc là phải xác định **ai sở hữu quyết định authentication**, ai claim nonce, ai xác thực forwarded identity, và các thành phần ký/verify có cùng hiểu canonical bytes hay không.
+This is a **conceptual path**, not a mandate that all deployments must place the HMAC verifier at the backend: a gateway can verify and send a trusted assertion downstream to the backend. What is mandatory is defining **who owns the authentication decision**, who claims the nonce, who validates the forwarded identity, and whether the signing/verifying components share the same understanding of canonical bytes.
 
-### Một tập điều kiện logic
+### A Set of Logical Conditions
 
-Có thể hình dung một lần authentication được chấp nhận khi:
+An authentication attempt can be modeled as accepted when:
 
 \[
 A =
@@ -75,31 +75,31 @@ C_{\mathrm{active}}
 \land N_{\mathrm{firstUse}}
 \]
 
-Trong đó:
+Where:
 
-- `C_active`: credential hợp lệ, đúng client/owner/key version, chưa bị revoke.
-- `S_allowed`: signing suite/version được policy cho phép ở server/route/credential.
-- `M_valid`: MAC khớp trên canonical bytes do server dựng lại.
-- `T_valid`: signed timestamp nằm trong freshness window.
-- `N_firstUse`: atomic nonce claim trả FIRST_USE trong replay scope đã định nghĩa.
+- `C_active`: credential is valid, matches client/owner/key version, and has not been revoked.
+- `S_allowed`: signing suite/version is permitted by server/route/credential policy.
+- `M_valid`: MAC matches over the canonical bytes reconstructed by the server.
+- `T_valid`: signed timestamp falls within the freshness window.
+- `N_firstUse`: atomic nonce claim returns `FIRST_USE` within the defined replay scope.
 
-Nếu thiếu khả năng xác định một thành phần do dependency outage (ví dụ Redis timeout), server **không được tự gán TRUE**; phải fail closed. Ngay cả khi `A=true`, business vẫn cần:
+If the server cannot determine any component due to a dependency outage (for example, Redis timeout), it **must not default it to TRUE**; it must fail closed. Even when `A=true`, the business layer still requires:
 
 \[
 Execute = A \land Authorization(principal, action, resource)
 \]
 
-Business idempotency là một kiểm soát **bổ sung**, không nằm trong định nghĩa MAC validity hay nonce first-use.
+Business idempotency is an **additional** control, not part of the definition of MAC validity or nonce first-use.
 
-## 3. Ba câu hỏi không được gộp: bí mật, bằng chứng, quyền
+## 3. Three Questions That Must Not Be Conflated: Secret, Proof, Permission
 
-Một trong những mối quan hệ quan trọng nhất của bản đồ:
+One of the most important relationships on the map:
 
 ~~~mermaid
 flowchart LR
-    S["Secret K ở client/server"] --> P["Proof: HMAC trên request"]
-    P --> I["Authentication: principal đã kiểm chứng"]
-    I --> Z["Authorization: có grant không?"]
+    S["Secret K on client/server"] --> P["Proof: HMAC on request"]
+    P --> I["Authentication: verified principal"]
+    I --> Z["Authorization: is there a grant?"]
     Z --> E["Business intent & side effects"]
 
     T["Timestamp + nonce state"] --> I
@@ -108,69 +108,69 @@ flowchart LR
     D["Idempotency key + transaction"] --> E
 ~~~
 
-| Câu hỏi | Tầng quyết định | Phần dữ liệu quan trọng | Điều không được suy ra |
+| Question | Decision Layer | Critical Data | What Must Not Be Inferred |
 | --- | --- | --- | --- |
-| Ai có key này? | Credential provisioning/registry | Key ID, secret, client owner, trạng thái | Secret tồn tại ≠ request hợp lệ |
-| Request có thực sự được ký và chưa phát lại? | Authentication | Canonical bytes, MAC, signed timestamp, nonce claim | MAC đúng ≠ có quyền resource |
-| Chủ thể có quyền gọi API với dữ liệu này không? | Authorization | Principal, tenant grant, action, resource owner | Tenant header được ký ≠ tenant được grant |
-| Ý định nghiệp vụ đã được xử lý chưa? | Business idempotency | Idempotency key, payload binding, transaction state | Nonce mới ≠ ý định mới |
+| Who owns this key? | Credential provisioning/registry | Key ID, secret, client owner, status | Secret exists ≠ valid request |
+| Was the request actually signed and not replayed? | Authentication | Canonical bytes, MAC, signed timestamp, nonce claim | Valid MAC ≠ resource permission |
+| Does the principal have permission to call the API with this data? | Authorization | Principal, tenant grant, action, resource owner | Signed tenant header ≠ granted tenant |
+| Has the business intent already been processed? | Business idempotency | Idempotency key, payload binding, transaction state | Fresh nonce ≠ new intent |
 
-**Ví dụ:** `partner-a` có secret K4 của tenant-a. Client có thể tạo MAC hợp lệ cho request ghi `X-Tenant-Id: tenant-b`. Nếu tenant ID là signed field, HMAC chứng minh request **không bị sửa sau khi ký**, chứ không chứng minh `partner-a` được thao tác với tenant-b. Authorization phải kiểm tra grant trước khi xử lý.
+**Example:** `partner-a` has secret K4 belonging to tenant-a. The client can produce a valid MAC for a request declaring `X-Tenant-Id: tenant-b`. If the tenant ID is a signed field, HMAC proves the request **was not modified after signing**, not that `partner-a` is authorized to act on tenant-b. Authorization must check the grant before processing.
 
-Tương tự, một payment request có MAC đúng và nonce mới vẫn có thể mang cùng business idempotency key với một attempt đã thành công trước đó: authentication cho attempt mới pass, còn business layer quyết định trả cached result, conflict hoặc xử lý theo contract.
+Similarly, a payment request with a valid MAC and a fresh nonce can still carry the same business idempotency key as a previously succeeded attempt: authentication passes for the new attempt, while the business layer decides whether to return the cached result, reject as a conflict, or handle per contract.
 
-## 4. Nhánh mật mã: HMAC, hash, encoding và TLS liên quan thế nào?
+## 4. Cryptography Branch: How HMAC, Hashing, Encoding, and TLS Relate
 
-### Khái niệm lõi
+### Core Concepts
 
-HMAC là **message authentication code** dùng secret key `K`:
+HMAC is a **message authentication code** using secret key `K`:
 
 \[
 tag = \operatorname{HMAC}_{K}(\operatorname{canonicalize}(request))
 \]
 
-Một hệ thống thường dùng `HmacSHA256` với secret ngẫu nhiên mạnh. Nếu hợp đồng yêu cầu body hash, có thể tính:
+A system commonly uses `HmacSHA256` with a strong random secret. If the contract requires a body hash, it can compute:
 
 \[
 bodyDigest=\operatorname{SHA256}(rawBodyBytes)
 \]
 
-rồi đưa digest vào canonical request. Đây là **hai phép toán có mục đích khác nhau**:
+and place the digest into the canonical request. These are **two operations with different purposes**:
 
-- **SHA-256 body digest**: biểu diễn nội dung body trong chuỗi được ký; bản thân digest **không có secret**.
-- **HMAC-SHA256**: gắn secret vào MAC trên canonical request; chứng minh tính toàn vẹn và bằng chứng biết secret.
-- **Base64/hex**: chỉ là wire encoding của bytes, **không mã hóa bảo mật**.
-- **TLS/HTTPS**: bảo vệ kênh truyền, peer identity và dữ liệu trên đường đi; HMAC bảo vệ các **trường được ký** ở mức ứng dụng, nhưng không thay thế TLS.
+- **SHA-256 body digest**: represents the body content in the signed string; the digest itself **has no secret**.
+- **HMAC-SHA256**: binds the secret into the MAC over the canonical request; proves integrity and knowledge of the secret.
+- **Base64/hex**: merely wire encoding of bytes, **not security encryption**.
+- **TLS/HTTPS**: protects the transport channel, peer identity, and data in transit; HMAC protects the **signed fields** at the application level, but does not replace TLS.
 
-### Bản đồ phân biệt
+### Distinction Map
 
-| Thành phần | Bảo vệ | Không giải quyết |
+| Component | Protects | Does Not Solve |
 | --- | --- | --- |
-| SHA-256(body) | Tính toàn vẹn body khi **được HMAC ràng buộc** | Ai là client, secret, replay |
-| HMAC-SHA256 | Integrity/authenticity cho canonical bytes | Confidentiality, replay, tenant grant |
-| Base64(signature) | Truyền MAC bytes qua header | Encryption |
-| HTTPS/TLS | Confidentiality/integrity kênh truyền và xác thực server/peer tùy mode | Tự động kiểm tra nonce hoặc business idempotency |
-| CSPRNG | Sinh key và nonce có entropy cao | Atomic used-once state phía server |
-| Constant-time compare | Giảm timing leakage khi so MAC | Toàn HTTP stack constant-time |
-| KMS/HSM/secret manager | Quản lý/giới hạn truy cập key material | Canonicalization và authorization logic |
+| SHA-256(body) | Body integrity when **bound by HMAC** | Who the client is, secret, replay |
+| HMAC-SHA256 | Integrity/authenticity for canonical bytes | Confidentiality, replay, tenant grant |
+| Base64(signature) | Transmitting MAC bytes in an HTTP header | Encryption |
+| HTTPS/TLS | Transport confidentiality/integrity and server/peer authentication depending on mode | Automatic nonce checking or business idempotency |
+| CSPRNG | Generating keys and nonces with high entropy | Server-side atomic used-once state |
+| Constant-time compare | Reducing timing leakage when comparing MACs | Making the entire HTTP stack constant-time |
+| KMS/HSM/secret manager | Managing/restricting access to key material | Canonicalization and authorization logic |
 
-Một request có HMAC đúng vẫn có thể bị copy sau TLS termination trong gateway/log. Vì vậy **TLS + HMAC + timestamp/nonce** là các lớp bổ trợ, không thay thế nhau.
+A request with a valid HMAC can still be copied after TLS termination in a gateway or log. Therefore **TLS + HMAC + timestamp/nonce** are complementary layers, not substitutes for each other.
 
-### Những hiểu nhầm cần gạch bỏ
+### Misconceptions to Strike Out
 
-- “Dùng SHA-512 thì khỏi cần nonce”: sai; thuật toán MAC mạnh không chống phát lại.
-- “Digest body đã có, không cần ký digest”: sai; digest không có secret, attacker có thể thay body và tính digest mới.
-- “Base64 là mã hóa bí mật”: sai; decode được trực tiếp.
-- “Có HMAC nên có bằng chứng không thể chối bỏ”: sai với **shared secret**; cả hai phía đều biết secret.
-- “Secret phải là một chuỗi 64 ký tự”: sai; key là bytes, entropy và generation policy mới quan trọng.
+- "Using SHA-512 eliminates the need for a nonce": false; a strong MAC algorithm does not prevent replay.
+- "We already have a body digest, no need to sign the digest": false; a digest has no secret, so an attacker can alter the body and recompute a new digest.
+- "Base64 is secret encryption": false; it can be decoded directly.
+- "Having HMAC provides non-repudiation": false with a **shared secret**; both sides know the secret.
+- "The secret must be a 64-character string": false; keys are bytes, and entropy and generation policy are what matter.
 
-## 5. Nhánh canonicalization: ký cái gì và theo quy tắc nào?
+## 5. Canonicalization Branch: What Is Signed and Under Which Rules?
 
-Hai hệ thống có cùng secret và cùng thuật toán HMAC nhưng **canonicalize khác nhau** sẽ tính tag khác nhau. Đây là một nguyên nhân phổ biến của 401 khi đi qua SDK, gateway hoặc framework.
+Two systems with the same secret and the same HMAC algorithm that **canonicalize differently** will compute different tags. This is a common cause of 401 responses across SDKs, gateways, or frameworks.
 
 ~~~mermaid
 flowchart TD
-    R["Raw HTTP request tại trust boundary"] --> M["Method"]
+    R["Raw HTTP request at trust boundary"] --> M["Method"]
     R --> U["Request-target URI + query"]
     R --> H["Signed header names/values"]
     R --> B["Raw body bytes"]
@@ -178,16 +178,16 @@ flowchart TD
     M --> C["Versioned canonical encoder"]
     U --> C
     H --> C
-    B --> HASH["Body digest theo contract"]
+    B --> HASH["Body digest per contract"]
     HASH --> C
     F --> C
     C --> BYTES["Exact UTF-8 bytes / LF / escaping"]
     BYTES --> MAC["HMAC(secret, canonicalBytes)"]
 ~~~
 
-### Contract ví dụ
+### Example Contract
 
-Một profile tự thiết kế có thể quy định canonical text:
+A custom profile might specify the canonical text:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -202,29 +202,29 @@ partner-a-prod-k004
 <lowercase-sha256-hex-of-raw-body>
 ~~~
 
-Các dòng dùng **UTF-8, LF (0x0A), không có LF cuối** và giá trị body digest là **placeholder**, không phải vector đã tính MAC. Hợp đồng cụ thể của dự án có thể khác: không có một định dạng canonical HMAC duy nhất áp dụng cho mọi HTTP API.
+Lines use **UTF-8, LF (0x0A), no trailing LF**, and the body digest value is a **placeholder**, not a computed MAC vector. A project's specific contract may differ: there is no single HMAC canonical format applicable to every HTTP API.
 
-**Những thuộc tính phải chốt chính xác:**
+**Properties that must be locked down precisely:**
 
-| Thành phần | Câu hỏi bắt buộc |
+| Component | Mandatory Questions |
 | --- | --- |
-| Method | Uppercase? Lấy raw method ở điểm nào? |
-| Path | Ký external hay internal path sau proxy rewrite? |
-| Query | Giữ raw thứ tự hay sort? Duplicate params xử lý thế nào? |
-| Percent encoding | `%2F` và `%2f` có tương đương không theo contract? |
-| Header names | Lowercase trước ký? Chọn header nào? |
-| Header values | Trim OWS? Gộp duplicate? Từ chối ambiguous? |
-| Body | Ký compressed, decompressed hay raw bytes sau transfer decoding? |
-| Content-Type | Có ký media type và charset không? |
+| Method | Uppercase? At which point is the raw method taken? |
+| Path | Sign the external or internal path after proxy rewrite? |
+| Query | Preserve raw order or sort? How are duplicate params handled? |
+| Percent encoding | Are `%2F` and `%2f` equivalent per contract? |
+| Header names | Lowercase before signing? Which headers are included? |
+| Header values | Trim OWS? Merge duplicates? Reject ambiguous ones? |
+| Body | Sign compressed, decompressed, or raw bytes after transfer decoding? |
+| Content-Type | Are media type and charset signed? |
 | Timestamp | UTC format, precision, timezone, signed field? |
 | Nonce | Encoding, length, syntax, signed? |
-| Key ID/suite | Có đưa vào canonical bytes để chống confusion/downgrade không? |
-| Signature | Base64 padded, Base64url hay hex? Exact length? |
-| Version | Canonical contract nào của signing suite? |
+| Key ID/suite | Included in canonical bytes to prevent confusion/downgrade? |
+| Signature | Padded Base64, Base64url, or hex? Exact length? |
+| Version | Which canonical contract of the signing suite? |
 
-### Ranh giới JSON
+### JSON Boundary
 
-Hai JSON biểu diễn cùng object nhưng khác whitespace/property order có thể có **raw bytes khác nhau**:
+Two JSON payloads representing the same object with different whitespace or property order can have **different raw bytes**:
 
 ~~~json
 {"id":1,"amount":250000}
@@ -237,17 +237,17 @@ Hai JSON biểu diễn cùng object nhưng khác whitespace/property order có t
 }
 ~~~
 
-Nếu hợp đồng ký **raw body bytes**, hai payload này không có cùng digest. Đừng parse rồi serialize lại JSON để “sửa” signature mismatch, trừ khi protocol được **thiết kế và version hóa** để ký một JSON canonicalization chuẩn cụ thể.
+If the contract signs **raw body bytes**, these two payloads do not share the same digest. Do not parse and re-serialize JSON to "fix" a signature mismatch, unless the protocol is explicitly **designed and versioned** to sign a specific JSON canonicalization standard.
 
-### Header ambiguity
+### Header Ambiguity
 
-Nếu client gửi hai `X-Key-Id` hoặc `X-Timestamp`, proxy và app có thể chọn first/last khác nhau. Với security-critical signed headers, mặc định nên **reject duplicate/ambiguous input**, không thử nhiều cách diễn giải cho đến khi MAC pass.
+If a client sends two `X-Key-Id` or `X-Timestamp` headers, the proxy and application may choose first vs. last differently. For security-critical signed headers, the default should be to **reject duplicate/ambiguous input**, rather than trying multiple interpretations until the MAC passes.
 
-## 6. Nhánh credential: key ID, secret, principal và lifecycle
+## 6. Credential Branch: Key ID, Secret, Principal, and Lifecycle
 
 ~~~mermaid
 flowchart LR
-    ON["Onboarding được phê duyệt"] --> GEN["CSPRNG sinh secret K"]
+    ON["Approved onboarding"] --> GEN["CSPRNG generates secret K"]
     GEN --> VAULT["Vault/KMS/HSM"]
     GEN --> META["Credential registry"]
     META --> ID["keyId + credentialId + owner client/tenant"]
@@ -257,23 +257,23 @@ flowchart LR
     ID --> VERIFY
     STATE --> VERIFY
     SUITE --> VERIFY
-    VERIFY --> PR["Trusted principal sau MAC + replay"]
+    VERIFY --> PR["Trusted principal after MAC + replay"]
 ~~~
 
-### Các thực thể khác nhau
+### Distinct Entities
 
-| Thuật ngữ | Vai trò | Phân biệt quan trọng |
+| Term | Role | Critical Distinction |
 | --- | --- | --- |
-| `clientId` | ID application/đối tác | Chỉ là claim tới khi registry+MAC verify |
-| `keyId` | Chọn key/version | Thường không phải secret; không tự chứng minh identity |
-| `credentialId` | Record nội bộ | Namespace audit/replay từ server |
-| `secret` | Vật liệu HMAC | Bí mật ở cả client và server; không log |
-| `ownerTenant` | Chủ sở hữu key từ registry | Không lấy từ tenant header chưa được auth |
-| `signingSuite` | MAC+canonical version được phép | Runtime hỗ trợ ≠ credential được phép |
-| `principal` | Identity đã authenticated | Chỉ tạo sau MAC và anti-replay đạt |
-| `grants` | Quyền truy cập | Authorization quyết định riêng |
+| `clientId` | Application/partner ID | Merely a claim until verified by registry+MAC |
+| `keyId` | Selects key/version | Typically not a secret; does not prove identity on its own |
+| `credentialId` | Internal record | Server-side audit/replay namespace |
+| `secret` | HMAC key material | Secret held by both client and server; never logged |
+| `ownerTenant` | Key owner from registry | Never taken from an unauthenticated tenant header |
+| `signingSuite` | Allowed MAC+canonical version | Runtime support ≠ credential grant |
+| `principal` | Authenticated identity | Created only after MAC and anti-replay pass |
+| `grants` | Access permissions | Decided separately by authorization |
 
-### Lifecycle có trạng thái
+### Stateful Lifecycle
 
 ~~~text
 REQUESTED -> APPROVED -> GENERATED -> PENDING_DELIVERY
@@ -282,28 +282,28 @@ REQUESTED -> APPROVED -> GENERATED -> PENDING_DELIVERY
                                +-> EXPIRED ------+
 ~~~
 
-State machine chỉ là mô hình tham khảo; tên và transitions do sản phẩm định nghĩa. Một key `REVOKED` hoặc `EXPIRED` phải bị reject **dù MAC toán học đúng**. Rotation nên cấp **key ID/version mới**, có overlap được quản lý; không “ghi đè” secret K4 tại chỗ hoặc thử secret K3 fallback khi request khai K4.
+The state machine is only a reference model; names and transitions are product-defined. A `REVOKED` or `EXPIRED` key must be rejected **even if the MAC is mathematically valid**. Rotation should issue a **new key ID/version** with a managed overlap; never "overwrite" secret K4 in place or fall back to trying secret K3 when the request declares K4.
 
-### Cách cấp secret an toàn
+### How to Provision Secrets Safely
 
-- Secret được sinh bằng **CSPRNG**, ví dụ 32 byte ngẫu nhiên cho HMAC-SHA256 theo policy.
-- Mỗi credential/client/environment/suite có key material độc lập khi thích hợp.
-- Secret nằm trong vault/KMS/HSM, IAM least privilege, TLS in transit, audit truy cập.
-- Phân phối qua **one-time authenticated retrieval** hoặc secure provisioning, không gửi trong email/ticket/query URL.
-- Client chứng minh sở hữu key (PoP challenge) nếu quy trình yêu cầu; activation theo approval và policy.
-- Không đưa shared secret vào JavaScript public/browser/mobile bundle vì không bảo mật được bí mật chung trên public client.
-- Key leak → revoke/rotate; chỉ xóa khỏi Git/log không đủ.
+- Secrets are generated by a **CSPRNG**, e.g., 32 random bytes for HMAC-SHA256 per policy.
+- Each credential/client/environment/suite has independent key material when appropriate.
+- Secrets reside in a vault/KMS/HSM with least-privilege IAM, TLS in transit, and access auditing.
+- Distribute via **one-time authenticated retrieval** or secure provisioning, never sent via email, tickets, or query URLs.
+- Clients prove key possession (PoP challenge) if the workflow requires it; activation follows approval and policy.
+- Never embed shared secrets in public JavaScript, browser, or mobile bundles because shared secrets cannot be kept confidential on public clients.
+- Key leak → revoke/rotate; merely deleting from Git/logs is insufficient.
 
-## 7. Nhánh signing suite: algorithm agility là thay đổi có kiểm soát
+## 7. Signing Suite Branch: Algorithm Agility as Controlled Change
 
-Một `signing suite` nên bundle **primitive MAC, canonicalization, body digest, encoding và replay policy** thành một version đã kiểm thử. Ví dụ:
+A `signing suite` should bundle the **MAC primitive, canonicalization, body digest, encoding, and replay policy** into a tested version. For example:
 
-| Suite | MAC | Canonical contract | Key policy |
+| Suite | MAC | Canonical Contract | Key Policy |
 | --- | --- | --- | --- |
-| `hmac-v1-sha256` | `HmacSHA256` | `HMAC-REQUEST-V1` | K3/V1 enabled trong overlap |
-| `hmac-v2-sha512` | `HmacSHA512` | `HMAC-REQUEST-V2` | K4/V2 provisioned, route cho phép |
+| `hmac-v1-sha256` | `HmacSHA256` | `HMAC-REQUEST-V1` | K3/V1 enabled during overlap |
+| `hmac-v2-sha512` | `HmacSHA512` | `HMAC-REQUEST-V2` | K4/V2 provisioned, allowed by route |
 
-Server có thể có provider `HmacSHA512` nhưng credential K3 chưa provision key V2; vậy không được nhận V2 chỉ vì client khai V2.
+The server may have an `HmacSHA512` provider available, yet credential K3 has not provisioned a V2 key; thus V2 must not be accepted merely because the client declares V2.
 
 ~~~text
 effectiveAllowedSuites
@@ -314,116 +314,116 @@ effectiveAllowedSuites
   ∩ credentialGrant
 ~~~
 
-**Không tự fallback** từ V2 sang V1 khi MAC mismatch hoặc Redis lỗi. Nếu migration có giai đoạn dual acceptance, server chọn **một suite được ký, được policy cho phép cho credential**, không thử `old.verify || new.verify`.
+**Never automatically fall back** from V2 to V1 when a MAC mismatches or Redis errors. If a migration includes a dual-acceptance phase, the server selects **the single signed suite allowed by policy for that credential**, rather than trying `old.verify || new.verify`.
 
-### Lỗi downgrade trên bản đồ
+### Downgrade Bug on the Map
 
 ~~~mermaid
 flowchart TD
-    A["Client ký suite V2 / key K4"] --> B["Server chọn V2 theo allowlist"]
+    A["Client signs suite V2 / key K4"] --> B["Server selects V2 per allowlist"]
     B --> C{"V2 MAC/credential valid?"}
-    C -->|Có| D["Đi tới timestamp + nonce"]
-    C -->|Không| X["Reject, không fallback"]
-    C -. "SAI: thử V1/K3" .-> V["Downgrade / algorithm confusion"]
+    C -->|Yes| D["Proceed to timestamp + nonce"]
+    C -->|No| X["Reject, no fallback"]
+    C -. "WRONG: try V1/K3" .-> V["Downgrade / algorithm confusion"]
 ~~~
 
-Khi chuyển phiên bản canonicalization hoặc MAC, cần **golden vectors độc lập** và có thể cần **dual signatures** nếu muốn chạy shadow V2. Chữ ký V1 không tự chứng minh V2 valid khi bytes/key/algorithm khác nhau.
+When migrating canonicalization or MAC versions, **independent golden vectors** are required, and **dual signatures** may be needed if running a V2 shadow check. A V1 signature does not imply V2 validity when bytes, keys, or algorithms differ.
 
-## 8. Nhánh freshness: timestamp không thay nonce
+## 8. Freshness Branch: Timestamps Do Not Replace Nonces
 
-Một request có HMAC đúng nhưng được gửi lại vẫn có **cùng MAC đúng**. Muốn giới hạn replay, thường cần:
+A request with a valid HMAC that is sent again still has the **exact same valid MAC**. To bound replay, you typically need:
 
 \[
 Freshness = TimestampWithinWindow \land NonceFirstUse
 \]
 
-| Khái niệm | Trả lời | Thiếu gì nếu chỉ có một mình? |
+| Concept | Answers | What Is Missing If Used Alone? |
 | --- | --- | --- |
-| Timestamp được ký | Request còn trong khoảng thời gian chấp nhận không? | Không chứng minh chưa sử dụng trong window |
-| Nonce được ký | Bằng chứng mang định danh attempt nào? | Phải có store used-once |
-| Atomic nonce claim | Nonce còn mới trong scope đã định nghĩa không? | Phải có signed binding, expiry và consistency |
-| Replay TTL | Duy trì state đến khi signature hết hiệu lực? | Không chữa lỗi cross-node/failover |
-| Client retry | Một business intent có attempt mới không? | Cần nonce mới và idempotency key riêng |
+| Signed timestamp | Is the request within the accepted time window? | Does not prove it has not been used within the window |
+| Signed nonce | Which attempt identifier does this proof carry? | Requires a used-once store |
+| Atomic nonce claim | Is the nonce fresh within the defined scope? | Requires signed binding, expiry, and consistency |
+| Replay TTL | Retain state until the signature expires? | Does not fix cross-node/failover gaps |
+| Client retry | Does one business intent have a new attempt? | Needs a new nonce and a separate idempotency key |
 
-Một nonce random 128-bit khó bị **trùng do ngẫu nhiên**, nhưng exact replay tái dùng chính nonce N đã quan sát. Độ ngẫu nhiên của nonce **không làm server tự nhớ** đã thấy N.
+A random 128-bit nonce is unlikely to **collide by chance**, but an exact replay reuses the very same nonce N already observed. Nonce randomness **does not make the server automatically remember** having seen N.
 
-### Timestamp-only là anti-pattern
+### Timestamp-Only Is an Anti-Pattern
 
-Ví dụ window `±5 phút`: R1 ký tại 04:00 được chấp nhận, R2 copy y nguyên tại 04:01 vẫn trong cửa sổ. Nếu server chỉ check timestamp+HMAC, cả hai được authenticated.
+For example, with a `±5 minute` window: R1 signed at 04:00 is accepted, and an identical copy R2 sent at 04:01 is still within the window. If the server checks only timestamp+HMAC, both are authenticated.
 
-Nếu nonce không nằm trong canonical bytes, attacker có thể đổi `X-Nonce: N1` thành `N2` và giữ MAC cũ. Do đó **timestamp và nonce đều phải được ràng buộc vào chữ ký**.
+If the nonce is not included in the canonical bytes, an attacker can change `X-Nonce: N1` to `N2` and keep the old MAC. Therefore **both the timestamp and nonce must be bound into the signature**.
 
-### Thứ tự chặn nonce poisoning
+### Ordering That Prevents Nonce Poisoning
 
 ~~~mermaid
 flowchart TD
     R["Request"] --> P["Parse/limit"]
     P --> T["Validate timestamp format/window"]
     T --> C["Resolve exact credential + canonical bytes"]
-    C --> M{"MAC đúng?"}
-    M -->|Không| X["Reject; KHÔNG ghi nonce"]
-    M -->|Có| N["Atomic claim nonce"]
+    C --> M{"MAC valid?"}
+    M -->|No| X["Reject; DO NOT record nonce"]
+    M -->|Yes| N["Atomic claim nonce"]
     N -->|FIRST_USE| A["Authentication pass"]
     N -->|ALREADY_USED| B["Replay rejected"]
     N -->|UNKNOWN| U["Fail closed"]
 ~~~
 
-Nếu ghi nonce trước MAC, attacker không biết secret vẫn có thể chiếm nonce N của người hợp lệ (khi đoán/quan sát được), khiến request thật bị từ chối: **nonce poisoning**.
+If the nonce is recorded before MAC verification, an attacker without the secret can pre-occupy the legitimate client's nonce N (if guessed or observed), causing the genuine request to be rejected: **nonce poisoning**.
 
-## 9. Nhánh replay store: atomicity, scope, TTL và consistency
+## 9. Replay Store Branch: Atomicity, Scope, TTL, and Consistency
 
-**Replay store** là nguồn quyết định một nonce đã được dùng chưa. Một primitive thường thấy với Redis:
+The **replay store** is the authority deciding whether a nonce has already been used. A common Redis primitive is:
 
 ~~~redis
 SET hmac:nonce:<opaque-digest-of-scope-and-nonce> 1 NX PX 660000
 ~~~
 
-`SET NX PX` dùng một thao tác conditional insert với TTL, thay vì `GET` rồi `SET` tạo race condition. `660000` ms = 11 phút là **minh họa**, chỉ đúng nếu phù hợp acceptance window và margin của profile triển khai.
+`SET NX PX` uses a single conditional insert with TTL, instead of `GET` followed by `SET` which creates a race condition. `660000` ms = 11 minutes is **illustrative** and only valid if it matches the acceptance window and margin of the deployed profile.
 
-### Key scope
+### Key Scope
 
-Một replay key nên được ràng buộc vào **trusted identity** do registry cung cấp:
+A replay key should be bound to the **trusted identity** provided by the registry:
 
 ~~~text
 replayScope = credentialIdFromTrustedRegistry
 replayKey   = digest(encodeLengthPrefixed(scope, signedNonce))
 ~~~
 
-`digest` chỉ là cách encode opaque key, không phải thay cho MAC security. Dùng length-prefixed encoding để tránh tuple ambiguity. Các lựa chọn scope có trade-off:
+`digest` is merely an opaque key encoding, not a substitute for MAC security. Use length-prefixed encoding to avoid tuple ambiguity. Scope choices carry trade-offs:
 
-| Scope | Điều gì được chặn? | Cần đánh giá |
+| Scope | What Is Blocked? | Must Be Evaluated |
 | --- | --- | --- |
-| `credentialId + nonce` | Một nonce không dùng lại trên credential đó | Key rotation có namespace riêng |
-| `trustedClientId + nonce` | Có thể chặn xuyên key versions cùng client | Granularity, traffic, availability |
-| `credentialId + suiteId + nonce` | Chỉ trong cùng suite | Có thể mở replay xuyên suite |
-| `clientProvidedTenant + nonce` | Phụ thuộc claim chưa tin | Nguy cơ bypass nếu tenant đổi |
-| `IP + nonce` | Phụ thuộc IP/proxy | Không đại diện identity thật |
+| `credentialId + nonce` | A nonce cannot be reused on that credential | Key rotation gets its own namespace |
+| `trustedClientId + nonce` | Can block across key versions of the same client | Granularity, traffic, availability |
+| `credentialId + suiteId + nonce` | Only within the same suite | May allow cross-suite replay |
+| `clientProvidedTenant + nonce` | Depends on an untrusted claim | Risk of bypass if tenant changes |
+| `IP + nonce` | Depends on IP/proxy | Does not represent true identity |
 
-### TTL phải bao phủ cửa sổ còn hợp lệ
+### TTL Must Cover the Entire Validity Window
 
-Với timestamp window đối xứng `±W`, một request ký ở mép tương lai có thể còn hợp lệ gần **2W** sau lần claim đầu. Vì vậy, nếu TTL tính từ lúc claim, một cấu hình bảo thủ:
+With a symmetric timestamp window `±W`, a request signed at the future edge can remain valid for nearly **2W** after the first claim. Therefore, if TTL is measured from claim time, a conservative configuration is:
 
 \[
 TTL_{\mathrm{nonce}} \ge 2W+\epsilon
 \]
 
-với margin `ε` cho clock precision/skew và chính sách thực tế. Với `W=5 phút`, **11 phút** có thể là ví dụ. Nếu policy chỉ nhận timestamp quá khứ hoặc expiry gắn với signed time, cách tính khác; phải **chứng minh retention**, không sao chép 11 phút cho mọi sản phẩm.
+with margin `ε` for clock precision/skew and operational policy. With `W=5 minutes`, **11 minutes** can serve as an example. If policy accepts only past timestamps or binds expiry to the signed time, the calculation differs; you must **prove retention**, rather than copying 11 minutes blindly for every product.
 
-### Trạng thái claim và hệ quả
+### Claim States and Consequences
 
-| Outcome | Có chắc first-use? | Hành động |
+| Outcome | Is First-Use Guaranteed? | Action |
 | --- | --- | --- |
-| `FIRST_USE` | Có trong consistency model đã cam kết | Có thể tiếp tục principal/authz |
-| `ALREADY_USED` | Nonce đã được lưu | Reject authentication/replay |
-| `UNKNOWN` / timeout / lost ACK | **Không** | Fail closed, thường 503 |
-| Store down | Không thể xác minh | Fail closed; không local fallback |
-| Key evicted sớm | Replay state bị mất | Security incident/retention violation |
+| `FIRST_USE` | Yes within the committed consistency model | May proceed to principal/authz |
+| `ALREADY_USED` | Nonce was already stored | Reject authentication/replay |
+| `UNKNOWN` / timeout / lost ACK | **No** | Fail closed, typically 503 |
+| Store down | Cannot verify | Fail closed; no local fallback |
+| Key evicted early | Replay state lost | Security incident/retention violation |
 
-**Redis replication/failover và đa vùng** không tự bảo đảm global at-most-one claim chỉ vì có `SET NX` trên một primary. Cần thiết kế/kiểm thử consistency, loss-of-ACK, eviction, failover và region partitions theo security guarantee đã công bố.
+**Redis replication/failover and multi-region** setups do not automatically guarantee a global at-most-one claim simply because `SET NX` ran on a single primary. Consistency, loss-of-ACK, eviction, failover, and region partitions must be designed and tested against the stated security guarantee.
 
-## 10. Nhánh Spring Security: Authentication trước, Authorization sau
+## 10. Spring Security Branch: Authentication First, Authorization Second
 
-Spring Security cung cấp **authentication/authorization pipeline**, nhưng **không tự định nghĩa một giao thức HMAC request signing chung**. Ứng dụng phải xây filter/provider cho suite HMAC cụ thể, request canonicalizer, key registry và replay guard rồi tích hợp vào security chain.
+Spring Security provides an **authentication/authorization pipeline**, but **does not define a generic HMAC request signing protocol out of the box**. The application must build a filter/provider for the specific HMAC suite, request canonicalizer, key registry, and replay guard, and integrate them into the security chain.
 
 ~~~mermaid
 flowchart LR
@@ -436,56 +436,56 @@ flowchart LR
     Z --> H["Controller / handler"]
 ~~~
 
-### Spring MVC/Servlet
+### Spring MVC / Servlet
 
-| Lớp | Chức năng | Điều cần chú ý |
+| Class | Function | Points of Attention |
 | --- | --- | --- |
-| `OncePerRequestFilter` | Đọc envelope/HMAC headers/body theo route | Không đăng ký trùng, kiểm soát dispatch |
-| Bounded request wrapper | Giữ raw body bytes để verify và đọc tiếp | Không buffer vô hạn; downstream đọc đúng bytes |
-| `AuthenticationManager` | Điều phối AuthenticationProvider | Từ chối ngay khi proof không hợp lệ |
-| `AuthenticationProvider` | Lookup key, policy, MAC, timestamp, nonce | Không tự thử nhiều keys/algorithms |
-| `AuthenticationEntryPoint` | Trả lỗi authentication | 401 an toàn, HMAC challenge nếu API có định nghĩa |
-| `AccessDeniedHandler` | Trả lỗi authorization | 403/404 theo policy |
-| `SecurityContextHolder` | Lưu authenticated principal cho request | Không tin header client khai |
+| `OncePerRequestFilter` | Reads envelope/HMAC headers/body per route | Avoid double registration; control dispatch |
+| Bounded request wrapper | Preserves raw body bytes for verification and downstream reading | Do not buffer unboundedly; downstream must read exact bytes |
+| `AuthenticationManager` | Coordinates `AuthenticationProvider` | Reject immediately when proof is invalid |
+| `AuthenticationProvider` | Key lookup, policy, MAC, timestamp, nonce | Do not try multiple keys/algorithms |
+| `AuthenticationEntryPoint` | Returns authentication error | Safe 401, HMAC challenge if defined by API |
+| `AccessDeniedHandler` | Returns authorization error | 403/404 per policy |
+| `SecurityContextHolder` | Holds authenticated principal for the request | Do not trust client-declared headers |
 
-Nếu filter nằm **trước** `DispatcherServlet`, `@RestControllerAdvice` không mặc định bắt exception từ mọi filter. HMAC filter cần được đặt và kết nối với Spring Security failure handling đúng vị trí, hoặc tự chuyển exception tới entry point theo cấu hình.
+If the filter sits **before** `DispatcherServlet`, `@RestControllerAdvice` does not by default catch exceptions from every filter. The HMAC filter must be positioned and wired to Spring Security failure handling properly, or forward exceptions to the entry point as configured.
 
 ### Spring WebFlux
 
-| Lớp | Chức năng | Chú ý |
+| Class | Function | Attention |
 | --- | --- | --- |
-| `SecurityWebFilterChain` | Định tuyến reactive security | Match chính xác protected routes |
-| `ReactiveAuthenticationManager` | Verify HMAC bất đồng bộ | Không `block()` trên event loop |
+| `SecurityWebFilterChain` | Reactive security routing | Match protected routes accurately |
+| `ReactiveAuthenticationManager` | Verifies HMAC asynchronously | Never `block()` on the event loop |
 | `Flux<DataBuffer>` | Raw request body | Bounded capture, release/cancel, replay downstream |
-| Reactive Redis client | Atomic nonce claim | Compose vào chain, không `subscribe()` fire-and-forget |
-| `ServerAuthenticationEntryPoint` | Map authentication failure | Không biến Redis outage thành bad MAC |
-| `ReactiveSecurityContextHolder` | Request-scoped identity | Không rò context qua requests |
+| Reactive Redis client | Atomic nonce claim | Compose into chain, never fire-and-forget `subscribe()` |
+| `ServerAuthenticationEntryPoint` | Maps authentication failure | Do not turn a Redis outage into a bad MAC |
+| `ReactiveSecurityContextHolder` | Request-scoped identity | Never leak context across requests |
 
-Không có lý do gì để authentication đã pass trước khi nonce store xác nhận `FIRST_USE`. Một `Mono<Authentication>` không được emit principal khi claim trả `UNKNOWN`.
+There is no valid reason to consider authentication passed before the nonce store confirms `FIRST_USE`. A `Mono<Authentication>` must never emit a principal when the claim returns `UNKNOWN`.
 
-### Kiến trúc tích hợp khuyến nghị
+### Recommended Integration Architecture
 
-Nên tách **HTTP adapter**, **pure MAC verifier**, **credential policy**, **freshness validator**, **replay store** và **Spring Security adapter**. Cách này giúp kiểm thử từng nhánh bản đồ, giữ business controller không biết chi tiết MAC/HMAC.
+Separate the **HTTP adapter**, **pure MAC verifier**, **credential policy**, **freshness validator**, **replay store**, and **Spring Security adapter**. This enables testing each branch of the concept map independently and keeps business controllers unaware of MAC/HMAC details.
 
-## 11. Nhánh gateway/proxy: ai xác thực, ai chịu trách nhiệm nonce?
+## 11. Gateway/Proxy Branch: Who Authenticates, Who Owns the Nonce?
 
-Trong hệ thống thực, request hiếm khi đi thẳng từ client đến controller. Có thể có CDN, WAF, API gateway, ingress, reverse proxy và backend. Mỗi tầng có thể chuẩn hóa URI, signed headers, content encoding và trust context.
+In real systems, requests rarely go straight from client to controller. There may be a CDN, WAF, API gateway, ingress, reverse proxy, and backend. Each layer can normalize URIs, signed headers, content encoding, and trust context.
 
 ~~~mermaid
 flowchart LR
-    C["Client ký external request"] --> G["Gateway / TLS termination"]
-    G --> H["HMAC verification tại gateway hoặc backend"]
+    C["Client signs external request"] --> G["Gateway / TLS termination"]
+    G --> H["HMAC verification at gateway or backend"]
     H --> R[("Authoritative replay store")]
     H --> P["Trusted identity"]
     P --> B["Backend authorization"]
     B --> A["Application"]
 ~~~
 
-### Mô hình A: gateway verify HMAC
+### Model A: Gateway Verifies HMAC
 
-Gateway kiểm tra MAC, key state, timestamp và **claim nonce**. Backend không bắt buộc giữ raw client secret; nó nhận **trusted identity assertion** đã được bảo vệ bằng mTLS/workload identity hoặc chữ ký nội bộ có issuer, audience, expiration và request binding.
+The gateway verifies the MAC, key state, timestamp, and **claims the nonce**. The backend does not necessarily hold raw client secrets; it receives a **trusted identity assertion** protected by mTLS/workload identity or an internal signature with issuer, audience, expiration, and request binding.
 
-Bản đồ quan hệ:
+Relationship map:
 
 ~~~text
 Client HMAC proof
@@ -495,87 +495,87 @@ Client HMAC proof
     -> Business
 ~~~
 
-**Điều kiện:** client không thể tự gửi `X-Authenticated-Client` rồi backend tin. Gateway cần strip/reject forwarded identity headers từ Internet; backend chỉ chấp nhận assertion của trusted gateway. Nếu gateway đã claim client nonce, backend **không claim lại chính nonce** trên cùng replay key. Internal assertion có thể cần `jti`/anti-replay riêng.
+**Conditions:** clients must not be able to send `X-Authenticated-Client` themselves and have the backend trust it. The gateway must strip/reject forwarded identity headers from the Internet; the backend accepts assertions only from the trusted gateway. If the gateway already claimed the client nonce, the backend **must not claim the same nonce again** on the same replay key. The internal assertion may need its own `jti`/anti-replay mechanism.
 
-### Mô hình B: backend verify HMAC
+### Model B: Backend Verifies HMAC
 
-Gateway chỉ forward signed request đến backend; backend dùng secret từ vault/registry để verify. Khi đó:
+The gateway only forwards the signed request to the backend; the backend uses secrets from vault/registry to verify. In that case:
 
-- Canonical method/URI phải xác định từ **external** hay **internal** target.
-- Header normalization và duplicate signed headers phải thống nhất.
-- Body transformations (JSON rewrite, gzip decompress, transfer decoding) phải tuân đúng contract.
-- Direct backend bypass gateway không được làm mất security filter hoặc trust controls.
-- Multi-gateway traffic phải dùng replay authority nhất quán.
+- Canonical method/URI must be defined from the **external** or **internal** target.
+- Header normalization and duplicate signed headers must be consistent.
+- Body transformations (JSON rewrite, gzip decompression, transfer decoding) must strictly follow the contract.
+- Direct backend bypass around the gateway must not bypass security filters or trust controls.
+- Multi-gateway traffic must use a consistent replay authority.
 
-### Tình huống giải thích lỗi
+### Failure Explanation Scenario
 
 ~~~text
-Client ký:  POST /public/orders?currency=VND
-Gateway chuyển: POST /internal/orders?currency=VND
-Backend verify: /internal/orders?currency=VND
+Client signs:     POST /public/orders?currency=VND
+Gateway forwards: POST /internal/orders?currency=VND
+Backend verifies: /internal/orders?currency=VND
 ~~~
 
-Nếu hợp đồng yêu cầu ký **external target**, MAC mismatch là hợp lý: server đang dựng khác bytes. Cách sửa là định nghĩa/verifier tin external target qua một **trusted ingress mechanism**, không chọn bất kỳ `X-Original-URI` do Internet client khai hoặc “thử thêm path khác cho tới khi pass”.
+If the contract requires signing the **external target**, a MAC mismatch is expected: the server is building different bytes. The fix is to have the definition/verifier trust the external target via a **trusted ingress mechanism**, not by accepting any `X-Original-URI` sent by an Internet client or "trying other paths until one passes."
 
-## 12. Nhánh tenant: request được ký khác với request được cấp quyền
+## 12. Tenant Branch: A Signed Request Is Different From an Authorized Request
 
-**Authentication** trả lời “ai sở hữu credential đã ký request?”. **Authorization** trả lời “principal đó có được thao tác action/resource/tenant này không?”.
+**Authentication** answers "who owns the credential that signed the request?". **Authorization** answers "is that principal allowed to perform this action/resource/tenant operation?".
 
 ~~~mermaid
 flowchart TD
     H["Signed request: clientId=partner-a, tenant=b"] --> V["HMAC + timestamp + nonce"]
-    V --> I["Principal từ registry: partner-a, ownerTenant=a"]
-    I --> A{"Có grant tenant-b + action + resource?"}
-    A -->|Không| X["403/404 theo policy"]
-    A -->|Có| B["Business handler"]
+    V --> I["Principal from registry: partner-a, ownerTenant=a"]
+    I --> A{"Has grant tenant-b + action + resource?"}
+    A -->|No| X["403/404 per policy"]
+    A -->|Yes| B["Business handler"]
 ~~~
 
-Ngay cả khi `tenant=b` được HMAC ký, nó vẫn chỉ là **claim không bị sửa**. Server phải so claim với policy được cấp từ hệ thống đáng tin: scope, role, delegation và resource ownership. Không set `SecurityContext` tenant từ header trước khi authn và không suy quyền từ key ID string pattern.
+Even if `tenant=b` is signed by HMAC, it remains merely an **unmodified claim**. The server must check that claim against grants from a trusted system: scopes, roles, delegation, and resource ownership. Never set `SecurityContext` tenant from a header before authn, and never infer permissions from key ID string patterns.
 
-### Những cặp cần phân biệt
+### Pairs to Distinguish
 
-| Cặp khái niệm | Không đồng nghĩa vì |
+| Concept Pair | Not Equivalent Because |
 | --- | --- |
-| `keyId` ≠ `principal` | Key ID là lookup selector, principal chỉ tồn tại sau verify |
-| `clientId` ≠ `tenantGrant` | Một client có thể phục vụ nhiều tenant theo policy |
-| `signedTenant` ≠ `authorizedTenant` | Integrity của claim không cấp permission |
-| `role/authority` ≠ HMAC signature | Role xuất phát từ policy, không từ MAC bytes |
-| `403` ≠ `401` | 403 thường khi đã authenticated nhưng thiếu quyền |
-| `404` ≠ “không có quyền” trong mọi API | Có thể che resource existence theo policy |
+| `keyId` ≠ `principal` | Key ID is a lookup selector; principal exists only after verification |
+| `clientId` ≠ `tenantGrant` | One client can serve multiple tenants per policy |
+| `signedTenant` ≠ `authorizedTenant` | Claim integrity does not grant permission |
+| `role/authority` ≠ HMAC signature | Roles come from policy, not from MAC bytes |
+| `403` ≠ `401` | 403 typically applies when authenticated but lacking permission |
+| `404` ≠ "unauthorized" in every API | May be used to hide resource existence per policy |
 
-### Một kịch bản 4 request
+### A 4-Request Scenario
 
-1. **R1:** K4 ACTIVE, MAC đúng, N1 mới, tenant-a có grant → authentication và authorization pass.
-2. **R2:** R1 exact replay → authentication reject, dù tenant-a có grant.
-3. **R3:** K4 đúng, N3 mới, tenant-b không có grant → authentication pass, authorization deny 403/404.
-4. **R4:** Client đổi tenant-a→tenant-b giữ MAC cũ → MAC mismatch nếu tenant là signed field.
+1. **R1:** K4 ACTIVE, valid MAC, fresh N1, tenant-a has grant → authentication and authorization pass.
+2. **R2:** Exact replay of R1 → authentication rejects, even though tenant-a has grant.
+3. **R3:** K4 valid, fresh N3, tenant-b has no grant → authentication passes, authorization denies 403/404.
+4. **R4:** Client changes tenant-a→tenant-b keeping the old MAC → MAC mismatch if tenant is a signed field.
 
-Bốn kết quả khác nhau không thể được giải thích chỉ bằng việc “HMAC đã đúng hay chưa”.
+Four distinct outcomes cannot be explained merely by asking "whether the HMAC was valid."
 
-## 13. Nhánh HTTP error semantics: lỗi thuộc tầng nào?
+## 13. HTTP Error Semantics Branch: Which Layer Owns the Error?
 
-Chọn error semantics là một phần kiến trúc, không chỉ là làm đẹp JSON response.
+Choosing error semantics is an architectural decision, not just polishing JSON responses.
 
-| Tình huống | Tầng quyết định | Public HTTP gợi ý | Internal reason |
+| Scenario | Decision Layer | Suggested Public HTTP | Internal Reason |
 | --- | --- | --- | --- |
-| HTTP framing sai, signed header duplicate | Parsing/protocol | 400 | `MALFORMED_HMAC_ENVELOPE` |
-| Body quá giới hạn | Resource limit | 413 | `BODY_TOO_LARGE` |
-| Media type không hỗ trợ | API contract | 415 | `UNSUPPORTED_MEDIA_TYPE` |
-| Key không tồn tại hoặc revoked | Authentication | 401 chung | `KEY_NOT_FOUND` / `CREDENTIAL_REVOKED` |
-| Signature sai | Authentication | 401 chung | `SIGNATURE_MISMATCH` |
-| Timestamp ngoài window | Authentication/freshness | 401 chung | `TIMESTAMP_OUT_OF_WINDOW` |
-| Nonce đã dùng | Authentication/replay | 401 chung | `REPLAY_DETECTED` |
+| Malformed HTTP framing, duplicate signed header | Parsing/protocol | 400 | `MALFORMED_HMAC_ENVELOPE` |
+| Body exceeds limit | Resource limit | 413 | `BODY_TOO_LARGE` |
+| Unsupported media type | API contract | 415 | `UNSUPPORTED_MEDIA_TYPE` |
+| Key missing or revoked | Authentication | Generic 401 | `KEY_NOT_FOUND` / `CREDENTIAL_REVOKED` |
+| Invalid signature | Authentication | Generic 401 | `SIGNATURE_MISMATCH` |
+| Timestamp outside window | Authentication/freshness | Generic 401 | `TIMESTAMP_OUT_OF_WINDOW` |
+| Nonce already used | Authentication/replay | Generic 401 | `REPLAY_DETECTED` |
 | Redis/secret manager unknown/unavailable | Auth dependency | 503, fail closed | `AUTH_DEPENDENCY_UNAVAILABLE` |
-| Principal thiếu quyền tenant/action | Authorization | 403/404 theo policy | `ACCESS_DENIED` |
-| Cùng idempotency key, payload khác | Domain/business | 409 | `IDEMPOTENCY_CONFLICT` |
-| Quá rate/quota | Admission | 429 | `RATE_LIMIT_EXCEEDED` |
+| Principal lacks tenant/action permission | Authorization | 403/404 per policy | `ACCESS_DENIED` |
+| Same idempotency key, different payload | Domain/business | 409 | `IDEMPOTENCY_CONFLICT` |
+| Exceeded rate/quota | Admission | 429 | `RATE_LIMIT_EXCEEDED` |
 | Unexpected application bug | Runtime | 500 | `INTERNAL_ERROR` |
 
-Đây là **profile tham khảo**; 400/401 cho invalid envelope, 403/404 resource hiding, hoặc 5xx gateway có thể khác theo contract nhưng phải **nhất quán và bảo mật**.
+This is a **reference profile**; 400/401 for an invalid envelope, 403/404 for resource hiding, or gateway 5xx codes may vary by contract, but must remain **consistent and secure**.
 
-### Public vs internal reasons
+### Public vs. Internal Reasons
 
-Một public response 401 nên tránh xác nhận key ID tồn tại, secret đã revoke hoặc nonce đã dùng. Có thể trả:
+A public 401 response should avoid confirming whether a key ID exists, whether a secret was revoked, or whether a nonce was already used. It can return:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -592,25 +592,25 @@ WWW-Authenticate: HMAC realm="api"
 }
 ~~~
 
-Đây là **custom challenge profile minh họa**: chỉ dùng `WWW-Authenticate: HMAC realm="api"` khi ứng dụng **đã định nghĩa scheme này**. Spring Security không có một challenge HMAC chuẩn áp dụng cho mọi ứng dụng. `code` là field extension nếu dùng Problem Details (RFC 9457).
+This is an **illustrative custom challenge profile**: use `WWW-Authenticate: HMAC realm="api"` only when the application **has defined that scheme**. Spring Security does not have a single standard HMAC challenge applicable to every application. `code` is an extension field when using Problem Details (RFC 9457).
 
-### Ba lý do trông giống nhau, ba cách xử lý
+### Three Similar-Looking Reasons, Three Different Treatments
 
 ~~~text
-R1: signature mismatch       -> 401, client sửa signer/key.
-R2: nonce already used       -> 401, không replay; retry cần nonce mới.
-R3: Redis timeout / UNKNOWN  -> 503, fail closed, xử lý availability.
+R1: signature mismatch       -> 401, client fixes signer/key.
+R2: nonce already used       -> 401, do not replay; retry needs a fresh nonce.
+R3: Redis timeout / UNKNOWN  -> 503, fail closed, address availability.
 ~~~
 
-Không trả `409` cho authentication nonce replay; `409` thích hợp cho conflict ở **business idempotency** sau khi authentication đã pass. Không trả 401 cho Redis timeout rồi khiến client tự rotate key vô ích. Không biến 503 thành “accept anyway”.
+Do not return `409` for authentication nonce replay; `409` is appropriate for conflicts in **business idempotency** after authentication has passed. Do not return 401 for a Redis timeout and mislead the client into rotating keys needlessly. Never turn 503 into "accept anyway."
 
-### Oracle và timing
+### Oracles and Timing
 
-Response khác biệt giữa `unknown key` và `known key bad MAC` có thể tạo **credential enumeration oracle**. Public status/body/headers nên tối giản; internal logs lưu reason enum, không log raw key material, expected MAC, full signature hoặc canonical bytes. `MessageDigest.isEqual` hỗ trợ so MAC phù hợp, nhưng không bảo đảm **toàn HTTP pipeline** có thời gian xử lý constant-time.
+Distinct responses between `unknown key` and `known key bad MAC` can create a **credential enumeration oracle**. Public status/body/headers should be minimal; internal logs record reason enums, and never log raw key material, expected MAC, full signatures, or canonical bytes. `MessageDigest.isEqual` helps compare MACs appropriately, but does not make the **entire HTTP pipeline** constant-time.
 
-## 14. Nhánh retry: nonce chống replay khác idempotency nghiệp vụ
+## 14. Retry Branch: Anti-Replay Nonce Differs From Business Idempotency
 
-Một client có thể không nhận được response vì timeout dù server đã thực thi POST. Nếu client retry **nguyên chữ ký/nonce**, replay guard sẽ từ chối và đó là hành vi đúng.
+A client may fail to receive a response due to a timeout even though the server already executed the POST. If the client retries with **the exact same signature/nonce**, the replay guard will reject it, and that is the correct behavior.
 
 ~~~mermaid
 sequenceDiagram
@@ -630,25 +630,25 @@ sequenceDiagram
     B-->>C: Stored result, no duplicated intent
 ~~~
 
-### Khái niệm cần đặt cạnh nhau
+### Concepts to Place Side by Side
 
-| Khái niệm | Key được dùng | Mục đích |
+| Concept | Key Used | Purpose |
 | --- | --- | --- |
-| HTTP request nonce | Signed nonce + trusted credential/client scope | Chặn *same authentication evidence* dùng hai lần |
-| Business idempotency key | Principal/tenant/action/intent + request binding | Chặn *cùng business intent* tạo hai side effects |
-| Transaction ID | DB/outbox/payment transaction | Ghi nhận business state/atomicity |
-| Correlation ID | Tracing | Tìm log, không chặn replay |
-| Timestamp | Freshness | Giới hạn tuổi signature, không used-once |
+| HTTP request nonce | Signed nonce + trusted credential/client scope | Prevent *the same authentication evidence* from being used twice |
+| Business idempotency key | Principal/tenant/action/intent + request binding | Prevent *the same business intent* from creating two side effects |
+| Transaction ID | DB/outbox/payment transaction | Record business state/atomicity |
+| Correlation ID | Tracing | Log correlation, does not prevent replay |
+| Timestamp | Freshness | Bound signature age, not used-once |
 
-**Không dùng requestId/correlationId làm nonce mặc định** nếu không bảo đảm uniqueness/signed binding/lifecycle. Không dùng nonce HMAC làm idempotency key: mỗi retry bảo mật đúng **cần nonce mới**, trong khi business intent **cần idempotency key cũ**.
+**Do not use requestId/correlationId as a nonce by default** unless uniqueness, signed binding, and lifecycle are guaranteed. Never use the HMAC nonce as an idempotency key: a properly secured retry **requires a new nonce**, whereas the same business intent **requires the same idempotency key**.
 
-### Hậu quả khi claim nonce rồi lỗi 500
+### Consequences of Claiming the Nonce Before a 500 Error
 
-Khi nonce đã claim thành công nhưng controller/DB trả 500, server không nên xóa nonce để client có thể gửi lại cùng signed request. Side effect có thể đã xảy ra trước lỗi. Client ký attempt mới, giữ idempotency key nếu intent không đổi và sử dụng status lookup/reconciliation nếu cần.
+When a nonce has been successfully claimed but the controller/DB returns 500, the server should not delete the nonce so the client can resend the same signed request. A side effect might have already occurred before the failure. The client signs a new attempt, retains the idempotency key if the intent is unchanged, and uses status lookup/reconciliation if needed.
 
-## 15. Nhánh vận hành: cấp, rotate, revoke và quan sát credential
+## 15. Operations Branch: Provisioning, Rotating, Revoking, and Observing Credentials
 
-Một hệ thống HMAC không chỉ có code verifier. Nó còn có **provisioning workflow** và trách nhiệm bảo mật vận hành.
+An HMAC system is not just verifier code. It also encompasses a **provisioning workflow** and operational security responsibilities.
 
 ~~~mermaid
 flowchart TD
@@ -666,58 +666,58 @@ flowchart TD
     I --> X
 ~~~
 
-### Một runbook tối thiểu
+### A Minimal Runbook
 
-1. Xác minh danh tính đối tác/workload và quyền yêu cầu cấp key.
-2. Chốt environment, signing suite, allowed routes/audience và tenant grants.
-3. Sinh secret bằng CSPRNG/KMS, không dựa `UUID` hoặc timestamp như key material.
-4. Lưu secret tại secret manager có IAM/audit, metadata registry giữ key ID/reference và status.
-5. Phân phối qua kênh được xác thực, one-time retrieval hoặc phương án approved; không đưa secret vào ticket/chat/URL.
-6. Kích hoạt theo approval/PoP và `notBefore`/`notAfter` policy.
-7. Kiểm tra signed request **positive** và wrong-MAC/replay/tenant negative.
-8. Rotate bằng **key ID mới**, overlap có hạn rồi revoke key cũ.
-9. Khi leak secret: revoke ngay theo incident policy, invalidate caches, điều tra blast radius và provision khóa mới.
-10. Monitor credential/key state convergence qua gateway/region.
+1. Verify partner/workload identity and authority to request key issuance.
+2. Lock down environment, signing suite, allowed routes/audience, and tenant grants.
+3. Generate secret with CSPRNG/KMS; do not rely on `UUID` or timestamp as key material.
+4. Store secret in a secret manager with IAM/audit; metadata registry holds key ID/reference and status.
+5. Distribute via an authenticated channel, one-time retrieval, or approved method; never put secrets in tickets/chat/URLs.
+6. Activate per approval/PoP and `notBefore`/`notAfter` policy.
+7. Test signed requests: **positive** and wrong-MAC/replay/tenant negative cases.
+8. Rotate using a **new key ID**, bounded overlap, then revoke the old key.
+9. On secret leak: revoke immediately per incident policy, invalidate caches, investigate blast radius, and provision a new key.
+10. Monitor credential/key state convergence across gateways/regions.
 
-### Lỗi vận hành nguy hiểm
+### Dangerous Operational Mistakes
 
-- “Secret K3 bị lộ nhưng chỉ xóa commit”: chưa revoke key.
-- “K4 có MAC đúng nên K3 cũng nên được thử”: tạo key fallback/downgrade.
-- “K3 revoked nhưng một pod còn cache ACTIVE”: security incident cần kiểm tra freshness.
-- “Gateway A có V2, B chưa có nhưng quảng bá V2 toàn cục”: capability mismatch.
-- “Có Redis outage thì dùng local nonce HashSet”: fail-open so với global replay guarantee.
+- "Secret K3 leaked, so we just deleted the commit": the key has not been revoked.
+- "K4 had a valid MAC, so K3 should also be tried": introduces key fallback/downgrade.
+- "K3 is revoked, but one pod still caches ACTIVE": a security incident requiring freshness verification.
+- "Gateway A has V2, B does not, yet V2 is advertised globally": capability mismatch.
+- "On Redis outage, use a local nonce HashSet": fails open relative to the global replay guarantee.
 
-## 16. Nhánh monitoring: những tín hiệu nào chứng minh hệ thống hoạt động?
+## 16. Monitoring Branch: Which Signals Prove the System Works?
 
-Quan sát chỉ hữu ích khi gắn với **stage và mục tiêu** của bản đồ khái niệm.
+Observability is only useful when tied to the **stages and goals** of the concept map.
 
-| Câu hỏi vận hành | Tín hiệu / metric logic | Điều cần tránh |
+| Operational Question | Signal / Metric Logic | What to Avoid |
 | --- | --- | --- |
-| Client sai signature tăng? | `hmac_auth_attempts_total{reason="signature_mismatch"}` | Đoán nguyên nhân canonical cụ thể mà không có evidence |
-| Nonce được claim đúng? | `hmac_nonce_claims_total{outcome=...}` | Đếm 401 làm bằng chứng replay |
-| Redis/vault lỗi? | `hmac_auth_dependency_errors_total` | Map thành client invalid 401 |
-| Key revoked còn pass? | Revoked-key synthetic probes và audit decision | Chỉ tin rằng event revoke đã được gửi |
-| Gateway/region cùng policy? | Capability/policy revision theo region | Quảng bá suite chưa deploy đủ |
-| Có cross-tenant deny? | `hmac_authz_denied_total{reason=...}` | Log nguyên tenant ID vào Prometheus labels |
-| Body/HMAC tốn CPU? | Stage latency p95/p99, body-size distribution | Hash vô hạn trước size limit |
-| Có retry duplicate business? | Idempotency conflict + DB/outbox consistency | Dùng nonce metric thay business metric |
-| Error contract có lệch? | Public status/code by route/gateway | Dựa vào HTML upstream error khó parse |
+| Are client signature errors rising? | `hmac_auth_attempts_total{reason="signature_mismatch"}` | Guessing a specific canonical cause without evidence |
+| Are nonces being claimed properly? | `hmac_nonce_claims_total{outcome=...}` | Counting 401s as proof of replay defense |
+| Are Redis/vault errors happening? | `hmac_auth_dependency_errors_total` | Mapping them to client invalid 401 |
+| Can a revoked key still pass? | Revoked-key synthetic probes and audit decisions | Simply trusting that a revoke event was sent |
+| Do gateways/regions share policy? | Capability/policy revision per region | Advertising a suite not yet deployed everywhere |
+| Are cross-tenant denials occurring? | `hmac_authz_denied_total{reason=...}` | Logging raw tenant IDs into Prometheus labels |
+| Is body/HMAC CPU-heavy? | Stage latency p95/p99, body-size distribution | Hashing unbounded bodies before size limits |
+| Are business retries duplicating? | Idempotency conflicts + DB/outbox consistency | Using nonce metrics instead of business metrics |
+| Is the error contract drifting? | Public status/code by route/gateway | Relying on hard-to-parse upstream HTML errors |
 
-Metric labels nên giới hạn ở `route template`, `suite enum`, `result`, `reason enum` và region nhóm hữu hạn. **Không dùng** raw secret, key ID, client ID, tenant ID, nonce, full signature, raw URI/body hoặc request ID làm labels.
+Metric labels should be restricted to bounded sets like `route template`, `suite enum`, `result`, `reason enum`, and region. **Never use** raw secrets, key IDs, client IDs, tenant IDs, nonces, full signatures, raw URIs/bodies, or request IDs as labels.
 
-### Ba cảnh báo nhất thiết có runbook
+### Three Alerts That Must Have Runbooks
 
-- **Nonce UNKNOWN nhưng HTTP 2xx:** có thể fail-open, ưu tiên điều tra security boundary.
-- **Revoked credential vẫn authenticated:** cache/state propagation violation.
-- **Exact replay synthetic probe được accept hai lần:** broken replay guarantee; không chờ business double-charge mới xử lý.
+- **Nonce UNKNOWN yet HTTP 2xx:** potential fail-open; prioritize investigating the security boundary.
+- **Revoked credential still authenticated:** cache/state propagation violation.
+- **Exact replay synthetic probe accepted twice:** broken replay guarantee; do not wait for a business double-charge to act.
 
-### Logging và privacy
+### Logging and Privacy
 
-Để debug canonical mismatch, ghi stage, signing suite version, size/route template, correlation ID được kiểm soát và reason enum. Không in toàn bộ signed request/expected MAC/secret vào production logs: một bộ request headers+body+signature còn hạn có thể được sử dụng để replay.
+To debug canonical mismatches, log the stage, signing suite version, size/route template, controlled correlation ID, and reason enum. Never print the full signed request, expected MAC, or secret into production logs: a still-valid set of request headers+body+signature can be used to replay.
 
-## 17. Bản đồ kiểm thử: chứng minh từng liên kết thay vì chỉ HTTP 2xx
+## 17. Testing Map: Proving Every Link Instead of Only HTTP 2xx
 
-Một test **R1 hợp lệ** chứng minh rất ít nếu thiếu test phủ định. Bộ kiểm thử cần chứng minh các **đường liên kết**:
+A single **valid R1** test proves very little without negative tests. The test suite must prove the **causal links**:
 
 ~~~mermaid
 flowchart TD
@@ -731,56 +731,56 @@ flowchart TD
     H --> I["No unauthorized business side effect"]
 ~~~
 
-### Test pyramid
+### Test Pyramid
 
-| Tầng | Cần chứng minh | Ví dụ |
+| Layer | What Must Be Proven | Examples |
 | --- | --- | --- |
-| Unit cryptographic | MAC bytes đúng, encoding, fixed key | HMAC-SHA256 known-answer vector |
-| Canonical contract | Client/server cùng exact bytes | URI/query/header/body golden fixtures |
-| Policy unit | Key/suite/tenant được phép đúng | K4 active, K3 revoked, V2 not provisioned |
-| Replay unit | Wrong MAC không claim; R2 rejected | Fake atomic store + fixed Clock |
+| Cryptographic unit | Exact MAC bytes, encoding, fixed key | HMAC-SHA256 known-answer vector |
+| Canonical contract | Client/server produce exact same bytes | URI/query/header/body golden fixtures |
+| Policy unit | Key/suite/tenant permissions accurate | K4 active, K3 revoked, V2 not provisioned |
+| Replay unit | Bad MAC does not claim; R2 rejected | Fake atomic store + fixed Clock |
 | Redis integration | SET NX TTL + UNKNOWN fail closed | Real Redis test environment |
-| Spring MVC/WebFlux | Filter chain/context/body đúng | MockMvc, WebTestClient |
+| Spring MVC/WebFlux | Filter chain/context/body accurate | MockMvc, WebTestClient |
 | Gateway E2E | Raw target/trusted headers/proxy parity | External path, gzip, HTTP/2 |
-| Distributed | Single first-use trong phạm vi bảo vệ | Concurrent requests across pods/regions |
-| Failure injection | Vault/Redis timeout, lost ACK, failover | Không principal/business trên UNKNOWN |
+| Distributed | Single first-use across protected scope | Concurrent requests across pods/regions |
+| Failure injection | Vault/Redis timeout, lost ACK, failover | No principal/business on UNKNOWN |
 | Security regression | Key revoke, downgrade, authz, privacy | Revoke propagation/cross-tenant tests |
 
-### Positive control trước negative assertions
+### Positive Control Before Negative Assertions
 
-Nếu bạn chỉ gửi một request với signature sai và nhận 401, test đó vẫn pass khi filter **luôn trả 401**, hoặc khi key chưa được provision. Với replay:
+If you only send a request with a bad signature and receive 401, that test still passes when the filter **always returns 401**, or when the key has not been provisioned yet. For replay:
 
 ~~~text
-1. Provision test K4 ACTIVE, fixed Clock và golden signer độc lập.
-2. R1: signed request có nonce N1 mới, MAC đúng -> pass.
-3. R2: exact copy R1 trong window -> authentication reject.
-4. Assert R2 internal REPLAY_DETECTED, không business side effect thứ hai.
-5. R3: MAC sai, nonce N3 mới -> reject, store không claim N3.
-6. R4: MAC đúng, giữ N3 -> FIRST_USE; phát hiện nonce poisoning.
+1. Provision test K4 ACTIVE, fixed Clock, and an independent golden signer.
+2. R1: signed request with fresh nonce N1, valid MAC -> pass.
+3. R2: exact copy of R1 within window -> authentication reject.
+4. Assert R2 internal REPLAY_DETECTED, no second business side effect.
+5. R3: invalid MAC, fresh nonce N3 -> reject, store does not claim N3.
+6. R4: valid MAC, keep N3 -> FIRST_USE; detects nonce poisoning.
 ~~~
 
-Sau đó mới mở rộng sang multi-instance, cross-region, TTL boundary, gateway rewrite, Redis timeout và credential revocation. Trong test đa tenant, HMAC valid+nonce fresh nhưng tenant grant deny phải trả **authorization failure**, không phải authn failure.
+Only then expand to multi-instance, cross-region, TTL boundary, gateway rewrite, Redis timeout, and credential revocation tests. In multi-tenant tests, a valid HMAC + fresh nonce with a denied tenant grant must return an **authorization failure**, not an authn failure.
 
-## 18. Nhánh chọn kiến trúc: quyết định nào tác động nhiều nhánh nhất?
+## 18. Architecture Choice Branch: Which Decisions Impact the Most Branches?
 
-Một architecture review nên đặt các lựa chọn thành **decision records**:
+An architecture review should frame choices as **decision records**:
 
-| Quyết định | Option A | Option B | Điểm phải đánh giá |
+| Decision | Option A | Option B | Points to Evaluate |
 | --- | --- | --- | --- |
-| Verify HMAC tại đâu? | Gateway | Backend | Trust boundary, secrets, internal assertion |
-| Replay scope là gì? | Credential | Client principal | Key rotation/cross-key replay |
-| Nonce store nào? | Shared Redis | Strongly consistent service/DB | Atomicity, TTL, failover, p99 |
-| Canonical target ở đâu? | External path | Internal path | Proxy rewrite, signed metadata trust |
-| Body signing thế nào? | Raw-body digest | Versioned canonical structured body | Interoperability, streaming, security |
-| Suite migration thế nào? | Server-chosen allowlist | Dual-protocol phase | No downgrade, key grants, test vectors |
-| Secret storage thế nào? | Vault/KMS | HSM key handle | IAM, performance, operational burden |
-| Auth error public chi tiết mức nào? | Generic 401 | Detailed errors via authenticated management | Credential/nonce oracle, SDK support |
-| Retry side effect thế nào? | Idempotency key | Status lookup/reconciliation | Unknown outcome sau timeout |
-| Region replay guarantee? | Region-bound | Global | Routing, partition, consistency, availability |
+| Where is HMAC verified? | Gateway | Backend | Trust boundary, secrets, internal assertion |
+| What is the replay scope? | Credential | Client principal | Key rotation/cross-key replay |
+| Which nonce store? | Shared Redis | Strongly consistent service/DB | Atomicity, TTL, failover, p99 |
+| Where is canonical target taken? | External path | Internal path | Proxy rewrite, signed metadata trust |
+| How is the body signed? | Raw-body digest | Versioned canonical structured body | Interoperability, streaming, security |
+| How is suite migration done? | Server-chosen allowlist | Dual-protocol phase | No downgrade, key grants, test vectors |
+| How are secrets stored? | Vault/KMS | HSM key handle | IAM, performance, operational burden |
+| How detailed are public auth errors? | Generic 401 | Detailed errors via authenticated management | Credential/nonce oracle, SDK support |
+| How are retry side effects handled? | Idempotency key | Status lookup/reconciliation | Unknown outcome after timeout |
+| Regional replay guarantee? | Region-bound | Global | Routing, partition, consistency, availability |
 
-Không có một đáp án tối ưu cho mọi hệ thống. Nhưng các **thuộc tính bắt buộc** không nên thay đổi theo lựa chọn: no secret leak, exact key lookup, signed canonical fields, no nonce poisoning, fail closed, authorization độc lập và không thực thi business trước authentication.
+No single answer is optimal for every system. However, **mandatory invariants** must not change regardless of choice: no secret leaks, exact key lookup, signed canonical fields, no nonce poisoning, fail closed, independent authorization, and no business execution before authentication.
 
-### Một ADR dạng rút gọn
+### Abbreviated ADR Example
 
 ~~~text
 Decision: HMAC verification at API Gateway
@@ -796,11 +796,11 @@ Rollback: cannot restore revoked keys or fail-open nonce behavior
 Evidence: conformance vectors, concurrency and failover E2E
 ~~~
 
-Đây là **ví dụ ADR**, chưa đại diện deployment cụ thể. Nếu backend được phép nhận traffic trực tiếp ngoài gateway, cần bảo vệ bypass route hoặc chuyển HMAC verification về backend.
+This is an **example ADR**, not representative of a specific deployment. If the backend is allowed to receive direct traffic bypassing the gateway, bypass routes must be protected or HMAC verification moved to the backend.
 
-## 19. Mô hình mã: phần nào nên tách thành interface?
+## 19. Code Model: Which Parts Should Be Separated Into Interfaces?
 
-Để biến bản đồ thành code Java 17/Spring Security, tránh một `GodFilter` làm tất cả từ parse HTTP đến Redis, authority và business:
+To translate the concept map into Java 17 / Spring Security code, avoid a `GodFilter` that handles everything from HTTP parsing to Redis, authorities, and business logic:
 
 ~~~java
 import java.time.Instant;
@@ -861,9 +861,9 @@ interface AuthorizationPolicy {
 }
 ~~~
 
-`HttpRequestEvidence` là **abstraction dự án** đại diện method, raw target, bounded signed headers và raw body/digest đã lấy từ HTTP thật; không phải class chuẩn Java. `TrustedCredential.grants` chỉ là ví dụ data model. Không bao giờ cho client truyền thẳng `TrustedCredential` như nguồn tin cậy.
+`HttpRequestEvidence` is a **project abstraction** representing method, raw target, bounded signed headers, and raw body/digest extracted from the real HTTP request; it is not a standard Java class. `TrustedCredential.grants` is only an example data model. Never allow a client to pass `TrustedCredential` directly as a trusted source.
 
-### Luồng điều phối khái niệm
+### Conceptual Orchestration Flow
 
 ~~~text
 parseBoundedHttpRequest(request)
@@ -881,19 +881,19 @@ parseBoundedHttpRequest(request)
   -> execute business with idempotency
 ~~~
 
-### Những ràng buộc không thể bỏ
+### Non-Negotiable Constraints
 
-- MAC verifier chỉ dùng **một key được chọn bởi exact key ID** và một suite được policy cho phép.
-- Replay store chỉ được gọi **sau** MAC đúng.
-- Không dùng `boolean firstUse` nếu cần phân biệt timeout/UNKNOWN.
-- Bất kỳ store/dependency error nào phải được map có type, không nuốt thành success.
-- **Authentication result khác Authorization decision**.
-- Không dùng `HmacEnvelope` từ request để cấp principal khi không xác minh.
-- Key material qua vault/HSM abstraction; không log hoặc expose `secretBytes`.
+- The MAC verifier uses only **the single key selected by exact key ID** and a suite permitted by policy.
+- The replay store is called **only after** the MAC matches.
+- Do not use `boolean firstUse` if you need to distinguish timeout/`UNKNOWN`.
+- Any store/dependency error must be mapped with a typed outcome, never swallowed into success.
+- **Authentication result differs from Authorization decision**.
+- Do not use `HmacEnvelope` from the request to grant a principal without verification.
+- Key material goes through a vault/HSM abstraction; never log or expose `secretBytes`.
 
-## 20. Đi theo một request thật: từ HTTP đến quyết định cuối
+## 20. Tracing a Real Request: From HTTP to Final Decision
 
-Giả sử đối tác `partner-a` đã được cấp key `K4`, signing suite `HMAC-REQUEST-V1` và quyền tạo đơn hàng tenant-a.
+Suppose partner `partner-a` has been issued key `K4`, signing suite `HMAC-REQUEST-V1`, and permission to create orders for tenant-a.
 
 ~~~http
 POST /api/hmac/orders?currency=VND HTTP/1.1
@@ -911,67 +911,67 @@ Idempotency-Key: order-intent-401
 {"orderId":"o-401","amount":250000}
 ~~~
 
-Request trên là **minh họa**, không có MAC thực. Một signer/verifier đúng hợp đồng phải xác định `Idempotency-Key` và `X-Tenant-Id` có thuộc signed scope không; với API nghiệp vụ nhạy cảm, nên ràng buộc cả **business intent và tenant claim** vào chữ ký hoặc cơ chế bảo vệ tương đương đã được review.
+The request above is **illustrative** and has no real MAC. A contract-compliant signer/verifier must specify whether `Idempotency-Key` and `X-Tenant-Id` belong to the signed scope; for sensitive business APIs, bind both **business intent and tenant claim** into the signature or an equivalent reviewed protection mechanism.
 
-### Trace qua 12 checkpoint
+### Trace Through 12 Checkpoints
 
-| # | Checkpoint | Quyết định | Nếu sai |
+| # | Checkpoint | Decision | If Wrong |
 | --- | --- | --- | --- |
-| 1 | HTTPS ingress | Peer, route, framing hợp lệ | Chặn trước business |
-| 2 | Body/header limits | Không vượt kích thước/số lượng | 400/413 theo contract |
-| 3 | Strict HMAC envelope | Một key ID, suite, timestamp, nonce, signature | Từ chối ambiguous input |
-| 4 | Exact credential lookup | K4 ACTIVE, đúng owner/environment | Authentication failure chung |
-| 5 | Suite policy | Suite được server/route/K4 cho phép | Reject; không fallback |
-| 6 | Canonical request | Method, raw target, signed fields, body digest đúng | MAC mismatch |
-| 7 | HMAC verification | MAC khớp secret đúng key version | 401 chung |
-| 8 | Freshness | Signed timestamp còn trong window | 401 chung |
-| 9 | Replay authority | Atomic claim (trusted scope, N) FIRST_USE | 401 replay hoặc 503 UNKNOWN |
-| 10 | Principal | Lấy identity từ registry đáng tin | Không tạo nếu authn fail |
-| 11 | Authorization | Tenant-a + CREATE_ORDER được phép | 403/404 nếu deny |
-| 12 | Business | Intent từng xử lý chưa? | Result/idempotency conflict |
+| 1 | HTTPS ingress | Peer, route, framing valid | Block before business |
+| 2 | Body/header limits | Within size/count limits | 400/413 per contract |
+| 3 | Strict HMAC envelope | Single key ID, suite, timestamp, nonce, signature | Reject ambiguous input |
+| 4 | Exact credential lookup | K4 ACTIVE, matching owner/environment | Generic authentication failure |
+| 5 | Suite policy | Suite allowed by server/route/K4 | Reject; no fallback |
+| 6 | Canonical request | Method, raw target, signed fields, body digest match | MAC mismatch |
+| 7 | HMAC verification | MAC matches secret of exact key version | Generic 401 |
+| 8 | Freshness | Signed timestamp within window | Generic 401 |
+| 9 | Replay authority | Atomic claim (trusted scope, N) `FIRST_USE` | 401 replay or 503 `UNKNOWN` |
+| 10 | Principal | Identity fetched from trusted registry | Do not create if authn fails |
+| 11 | Authorization | Tenant-a + CREATE_ORDER allowed | 403/404 if denied |
+| 12 | Business | Has intent already been processed? | Result/idempotency conflict |
 
-R1 đi qua bước 9 bằng FIRST_USE; R2 copy nguyên method, target, signed headers, body, timestamp, nonce và signature **vẫn có MAC hợp lệ** nhưng bước 9 phải trả `ALREADY_USED`. R2 không được đi đến business. Nếu store trả `UNKNOWN`, server không biết nonce đã dùng hay chưa: **fail closed** thay vì gán FALSE/TRUE tùy ý.
+R1 passes step 9 with `FIRST_USE`; R2 copying the exact method, target, signed headers, body, timestamp, nonce, and signature **still has a valid MAC**, yet step 9 must return `ALREADY_USED`. R2 must never reach business execution. If the store returns `UNKNOWN`, the server does not know whether the nonce was used: **fail closed** instead of arbitrarily assigning FALSE/TRUE.
 
-### Bản đồ một request sai nhiều điều kiện
+### Map of a Request Failing Multiple Conditions
 
-Nếu body quá lớn, timestamp expired, MAC sai và requested tenant không được grant cùng lúc, server **không cần kiểm tra mọi lỗi rồi trả chi tiết đầu tiên**. Chặn theo ingress limits, grammar, credential/MAC, freshness/replay rồi authorization. Authn fail phải dừng, không được tới tenant/resource lookup hay nghiệp vụ.
+If the body is oversized, the timestamp is expired, the MAC is wrong, and the requested tenant is not granted at the same time, the server **does not need to evaluate every error and return the first detail**. Reject in order of ingress limits, grammar, credential/MAC, freshness/replay, and then authorization. An authn failure must stop immediately and never reach tenant/resource lookup or business execution.
 
-## 21. Bản đồ anti-pattern: liên kết nào bị đứt?
+## 21. Anti-Pattern Map: Which Link Broke?
 
-| Anti-pattern | Quan hệ bị thiếu/sai | Hậu quả |
+| Anti-Pattern | Missing/Broken Relationship | Consequence |
 | --- | --- | --- |
-| Chỉ ký body | Method/URI không ràng buộc trong HMAC | Thay endpoint/operation |
-| Tin canonical bytes client gửi | Server không tự dựng từ raw request | Chữ ký không ràng buộc HTTP thực |
-| Parse rồi serialize JSON khi ký raw bytes | Body digest drift | False 401 hoặc parser confusion |
-| `Mac.getInstance(userHeader)` | Suite thiếu allowlist | Algorithm confusion |
-| Thử tất cả secret tới khi khớp | Key ID không exact | Revoked/old key vẫn pass |
-| Key REVOKED nhưng MAC pass | State không được kiểm tra | Leaked key còn hiệu lực |
-| Timestamp-only | Thiếu used-once | Replay trong window |
-| Nonce không ký | Nonce không nằm trong MAC | Thay nonce để qua replay store |
-| Claim nonce trước MAC | Dữ liệu chưa xác thực được ghi | Nonce poisoning |
-| `GET nonce` rồi `SET nonce` | Thiếu atomic claim | Double-accept khi concurrency |
-| Local cache per pod | Replay authority không chia sẻ | Cross-node replay |
-| TTL ngắn hơn signature validity | Nonce state hết quá sớm | Replay trước khi signature hết hạn |
-| Redis timeout → success | Không chứng minh first-use | Fail-open |
-| Tin `X-Tenant-Id` là grant | Integrity bị nhầm với authorization | Cross-tenant exposure |
-| Gateway+backend claim client nonce | Hai chủ sở hữu state | False replay ngay trên R1 |
-| Client retry nguyên signature | Attempt dùng lại nonce | 401 liên tục hoặc bypass nếu không guard |
-| Shadow verifier cấp principal | Thêm acceptance path | Downgrade |
-| Log secret/full signed request | Bằng chứng có thể bị lộ | Compromise/replay |
-| Mọi exception → 401 | Outage bị coi bad credential | Che incident |
-| Business duplicate ignored vì idempotency | Nhầm intent với auth evidence | Replay vẫn tới controller |
+| Sign only the body | Method/URI not bound in HMAC | Endpoint/operation substitution |
+| Trust canonical bytes sent by client | Server does not rebuild from raw request | Signature is not bound to actual HTTP |
+| Parse then re-serialize JSON when signing raw bytes | Body digest drift | False 401 or parser confusion |
+| `Mac.getInstance(userHeader)` | Suite lacks allowlist | Algorithm confusion |
+| Try all secrets until one matches | Key ID not exact | Revoked/old key still passes |
+| Key REVOKED yet MAC passes | State not checked | Leaked key remains effective |
+| Timestamp-only | Missing used-once | Replay within window |
+| Unsigned nonce | Nonce not included in MAC | Swap nonce to bypass replay store |
+| Claim nonce before MAC | Unverified data recorded | Nonce poisoning |
+| `GET nonce` then `SET nonce` | Missing atomic claim | Double-accept under concurrency |
+| Local cache per pod | Replay authority not shared | Cross-node replay |
+| TTL shorter than signature validity | Nonce state expires too early | Replay before signature expires |
+| Redis timeout → success | First-use not proven | Fail-open |
+| Trust `X-Tenant-Id` as a grant | Integrity confused with authorization | Cross-tenant exposure |
+| Gateway + backend both claim client nonce | Two owners of state | False replay on R1 itself |
+| Client retries with exact same signature | Attempt reuses nonce | Continuous 401s or bypass if unguarded |
+| Shadow verifier grants principal | Extra acceptance path | Downgrade |
+| Log secrets / full signed requests | Proof can be exposed | Compromise/replay |
+| Map all exceptions → 401 | Outage treated as bad credential | Masks incident |
+| Business duplicate ignored via idempotency | Intent confused with auth evidence | Replay still reaches controller |
 
-**Cách dùng:** khi phát hiện lỗi, tìm **liên kết đã đứt** thay vì vá triệu chứng bằng cách bỏ ký một header, bật fallback key hay xóa nonce store.
+**How to use:** when a failure occurs, locate the **broken link** instead of patching symptoms by removing a header from signing, enabling key fallbacks, or wiping the nonce store.
 
-## 22. Bản đồ chẩn đoán theo status và tín hiệu nội bộ
+## 22. Diagnostic Map by Status and Internal Signals
 
 ~~~mermaid
 flowchart TD
     A["HTTP request failed"] --> B{"Public status?"}
     B -->|400/413/415| P["HTTP envelope, signed-header duplication, media/size"]
-    B -->|401| C{"Positive golden request cùng route có pass?"}
-    C -->|Không| D["Key ACTIVE? Signing suite? Canonical bytes? Clock?"]
-    C -->|Có| E["MAC mismatch / freshness / nonce state"]
+    B -->|401| C{"Does a positive golden request on same route pass?"}
+    C -->|No| D["Key ACTIVE? Signing suite? Canonical bytes? Clock?"]
+    C -->|Yes| E["MAC mismatch / freshness / nonce state"]
     B -->|403/404| F["Principal, tenant grants, resource authorization"]
     B -->|409| G["Business idempotency and payload binding"]
     B -->|429| H["Rate limiter + retry placement"]
@@ -981,24 +981,24 @@ flowchart TD
     J -->|SIGNATURE_MISMATCH| L["SDK/gateway canonical URI/header/body/key"]
 ~~~
 
-| Triệu chứng | Kiểm tra | Không nên làm |
+| Symptom | Check | What Not to Do |
 | --- | --- | --- |
-| Luôn 401 ngay sau cấp key | K4 ACTIVE, suite/route, signer golden vector | In secret ra logs |
-| 401 chỉ sau proxy rollout | External/internal target, query/body transform | Thử ngẫu nhiên nhiều canonical versions |
-| R1 pass, R2 401 | Replay claim ALREADY_USED | Xóa nonce cho “retry dễ” |
-| R1 và R2 cùng 401 | Positive control có pass không? | Coi đã chứng minh replay |
-| Redis timeout mà HTTP 2xx | Fail-open branch | Bỏ qua vì SLO |
-| Key revoked vẫn accepted | Policy/cache revision mọi region | Bật lại key |
-| HMAC valid, tenant-b data bị trả | Authorization và resource scoping | Đổi hash algorithm |
-| Nhiều payment rows | Idempotency/outbox và anti-replay | Chỉ dùng rate limiter |
-| WebFlux heap/direct memory tăng | Bounded DataBuffer capture/release | Buffer vô hạn để debug |
-| Lỗi chỉ với HTTP/2/gzip | Raw target/header/body bytes | Bỏ body khỏi MAC |
+| Always 401 right after key issuance | K4 ACTIVE, suite/route, signer golden vector | Print secrets to logs |
+| 401 only after proxy rollout | External/internal target, query/body transform | Randomly try multiple canonical versions |
+| R1 passes, R2 gets 401 | Replay claim `ALREADY_USED` | Delete nonce for "easier retries" |
+| Both R1 and R2 get 401 | Does the positive control pass? | Assume replay defense is proven |
+| Redis timeout yet HTTP 2xx | Fail-open branch | Ignore because of SLO |
+| Revoked key still accepted | Policy/cache revision across all regions | Re-enable the key |
+| HMAC valid, tenant-b data returned | Authorization and resource scoping | Change hash algorithm |
+| Multiple payment rows | Idempotency/outbox and anti-replay | Rely solely on a rate limiter |
+| WebFlux heap/direct memory growing | Bounded DataBuffer capture/release | Buffer unboundedly to debug |
+| Fails only on HTTP/2 or gzip | Raw target/header/body bytes | Remove body from MAC |
 
-Audit có thể ghi **route template**, stage, signing suite enum, trusted request correlation ID, credential policy revision với ACL và internal reason. Không đưa raw secret, MAC, signature, body, nonce, query chứa token hoặc key/tenant/client ID vào high-cardinality metric labels.
+Audits may log **route template**, stage, signing suite enum, trusted request correlation ID, credential policy revision with ACLs, and internal reason. Never put raw secrets, MACs, signatures, bodies, nonces, queries containing tokens, or key/tenant/client IDs into high-cardinality metric labels.
 
-## 23. Java 17: gắn công thức HMAC với một primitive helper
+## 23. Java 17: Tying the HMAC Formula to a Primitive Helper
 
-Đoạn code sau **chỉ** minh họa tính MAC, kiểm tra wire encoding và so MAC bytes; nó **không phải một bộ xác thực HTTP hoàn chỉnh**.
+The snippet below **only** illustrates MAC calculation, wire encoding validation, and MAC byte comparison; it is **not a complete HTTP authenticator**.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -1034,7 +1034,7 @@ final class HmacSha256Primitive {
         }
         if (supplied.length != 32) return false;
 
-        // Trong profile này: Base64 RFC4648 padded, canonical.
+        // In this profile: canonical padded RFC4648 Base64.
         if (!Base64.getEncoder().encodeToString(supplied)
                 .equals(receivedBase64)) {
             return false;
@@ -1046,26 +1046,26 @@ final class HmacSha256Primitive {
 }
 ~~~
 
-Điều kiện dùng helper đúng:
+Conditions for using this helper properly:
 
-- `serverCanonicalBytes` phải do server dựng từ HTTP request thật theo versioned contract, không tin một chuỗi canonical do client tự gửi.
-- `secret` lấy sau exact key ID lookup/credential state/suite policy, không log.
-- `Mac` mutable, không chia sẻ bừa instance qua threads.
-- Runtime/provider failure phải fail closed, không fallback weak algorithm.
-- Helper chưa làm timestamp, nonce, authorization, principal hay body size checks.
-- Với HSM non-exportable key, cần provider/key handle API thay vì ép xuất raw `byte[]`.
+- `serverCanonicalBytes` must be built by the server from the real HTTP request per versioned contract, never trusting a canonical string submitted by the client.
+- `secret` is obtained after exact key ID lookup / credential state / suite policy, and never logged.
+- `Mac` is mutable; do not share an instance across threads.
+- Runtime/provider failures must fail closed, never falling back to a weak algorithm.
+- The helper does not perform timestamp, nonce, authorization, principal, or body size checks.
+- For non-exportable HSM keys, use a provider/key-handle API instead of forcing raw `byte[]` export.
 
-### Known-answer vector công khai
+### Public Known-Answer Vector
 
-Với `key=20 bytes 0x0b` và message ASCII `Hi There`, expected HMAC-SHA256 hex:
+With `key=20 bytes 0x0b` and ASCII message `Hi There`, expected HMAC-SHA256 hex:
 
 ~~~text
 b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
 ~~~
 
-Đây là test **primitive**, không phải HTTP signed request vector. Contract HTTP phải có expected canonical UTF-8 bytes và MAC tính độc lập từ signer implementation khác.
+This is a **primitive** test, not an HTTP signed request vector. The HTTP contract must have expected canonical UTF-8 bytes and a MAC independently computed from another signer implementation.
 
-## 24. JUnit 5: kiểm tra từng mối liên kết một cách có chứng cứ
+## 24. JUnit 5: Testing Each Link With Evidence
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1115,196 +1115,196 @@ class HmacConceptMapTest {
 }
 ~~~
 
-Các tests trên chứng minh **primitive và bytes integrity**, chưa chứng minh replay hoặc quyền tenant. Để kiểm tra hai mối liên kết đó, dùng fake Clock + nonce store trong unit test, Redis thật trong integration test và Spring Security filter chain trong end-to-end test.
+The tests above prove **primitive and byte integrity**, not replay or tenant permissions. To verify those two links, use a fake `Clock` + nonce store in unit tests, real Redis in integration tests, and the Spring Security filter chain in end-to-end tests.
 
-### Bộ 3 kiểm thử không thể thiếu
+### Essential 3-Test Suite
 
 ~~~text
 POS-1:
-  K4 ACTIVE, MAC đúng, timestamp hợp lệ, nonce N1 mới.
-  -> FIRST_USE, authenticated principal từ registry.
+  K4 ACTIVE, valid MAC, valid timestamp, fresh nonce N1.
+  -> FIRST_USE, authenticated principal from registry.
 
 REPLAY-2:
-  Gửi lại nguyên POS-1 trong timestamp window.
-  -> ALREADY_USED, không business side effect lần hai.
+  Resend exact POS-1 within timestamp window.
+  -> ALREADY_USED, no second business side effect.
 
 POISON-3:
-  Gửi MAC sai với nonce N3 mới.
+  Send invalid MAC with fresh nonce N3.
   -> Authentication reject, nonce claim count = 0.
-  Sau đó gửi MAC đúng với N3.
-  -> FIRST_USE, không bị nonce poisoning.
+  Then send valid MAC with N3.
+  -> FIRST_USE, no nonce poisoning.
 ~~~
 
-Muốn chứng minh distributed protection, phải chạy 100 concurrent copies trên nhiều pods/gateways và fault injection Redis timeout/lost ACK/failover. Một fake `ConcurrentHashMap` trong cùng JVM không chứng minh multi-region consistency.
+To prove distributed protection, run 100 concurrent copies across multiple pods/gateways and inject faults for Redis timeout, lost ACK, and failover. A fake `ConcurrentHashMap` in the same JVM does not prove multi-region consistency.
 
-## 25. Ma trận 50 liên kết để ôn tập và kiểm thử
+## 25. 50-Link Matrix for Review and Testing
 
-| ID | Liên kết | Assertion |
+| ID | Link | Assertion |
 | --- | --- | --- |
-| MAP-01 | CSPRNG → secret | Key entropy/length policy đạt |
-| MAP-02 | Key ID → registry | Lookup exact credential |
-| MAP-03 | Registry → principal | Identity không từ header tự khai |
-| MAP-04 | Key state → authentication | REVOKED không pass dù MAC đúng |
-| MAP-05 | Credential → signing suite | Suite chưa grant bị reject |
-| MAP-06 | Runtime → capability | Provider có ≠ được policy allow |
-| MAP-07 | Method → MAC | Sửa method làm mismatch |
-| MAP-08 | URI/query → MAC | Sửa raw target làm mismatch |
-| MAP-09 | Signed headers → MAC | Tampering bị phát hiện |
-| MAP-10 | Raw body → digest | Byte change làm digest đổi |
-| MAP-11 | Digest → canonical | Body hash thực nằm trong signed bytes |
-| MAP-12 | Suite selector → MAC | Header tamper không downgrade |
-| MAP-13 | Key ID → MAC | Sửa K4→K3 không fallback |
-| MAP-14 | Timestamp → MAC | Sửa timestamp giữ MAC reject |
-| MAP-15 | Nonce → MAC | Sửa nonce giữ MAC reject |
+| MAP-01 | CSPRNG → secret | Key entropy/length policy met |
+| MAP-02 | Key ID → registry | Exact credential lookup |
+| MAP-03 | Registry → principal | Identity not taken from self-declared headers |
+| MAP-04 | Key state → authentication | REVOKED does not pass even with valid MAC |
+| MAP-05 | Credential → signing suite | Ungranted suite rejected |
+| MAP-06 | Runtime → capability | Provider present ≠ allowed by policy |
+| MAP-07 | Method → MAC | Changing method causes mismatch |
+| MAP-08 | URI/query → MAC | Changing raw target causes mismatch |
+| MAP-09 | Signed headers → MAC | Tampering detected |
+| MAP-10 | Raw body → digest | Byte change alters digest |
+| MAP-11 | Digest → canonical | Actual body hash included in signed bytes |
+| MAP-12 | Suite selector → MAC | Header tampering cannot downgrade |
+| MAP-13 | Key ID → MAC | Changing K4→K3 does not fall back |
+| MAP-14 | Timestamp → MAC | Changing timestamp keeping MAC rejects |
+| MAP-15 | Nonce → MAC | Changing nonce keeping MAC rejects |
 | MAP-16 | UTF-8/LF → canonical | Client/server golden bytes parity |
-| MAP-17 | JSON bytes → body digest | Whitespace đổi digest theo contract |
+| MAP-17 | JSON bytes → body digest | Whitespace changes digest per contract |
 | MAP-18 | Header duplicates → parser | Reject ambiguity |
-| MAP-19 | Body limit → parser | 413; không hash truncated |
+| MAP-19 | Body limit → parser | 413; never hash truncated body |
 | MAP-20 | Signature Base64 → MAC bytes | Reject malformed/wrong length |
-| MAP-21 | MAC compare → authn | Signature mismatch không principal |
-| MAP-22 | Clock → freshness | ±window boundaries đúng contract |
-| MAP-23 | Client nonce → attempt | Fresh nonce mỗi attempt |
+| MAP-21 | MAC compare → authn | Signature mismatch yields no principal |
+| MAP-22 | Clock → freshness | ±window boundaries match contract |
+| MAP-23 | Client nonce → attempt | Fresh nonce per attempt |
 | MAP-24 | Bad MAC → nonce store | Claim calls = 0 |
-| MAP-25 | First-use → authn | R1 claim đúng một lần |
-| MAP-26 | Same proof → replay | R2 reject trong window |
-| MAP-27 | Concurrent claims → atomicity | 100 copies chỉ 1 FIRST_USE |
-| MAP-28 | TTL → signature lifetime | Nonce record không expire sớm |
-| MAP-29 | Store outage → fail closed | UNKNOWN không thành success |
-| MAP-30 | Multiple pods → nonce authority | R2 qua node B vẫn reject |
-| MAP-31 | Regions → consistency | Đúng security guarantee đã công bố |
-| MAP-32 | Gateway → canonical target | External/internal contract đúng |
-| MAP-33 | Gateway → internal identity | Spoofed forwarded header không được tin |
-| MAP-34 | Backend ingress → trust | Không bypass gateway HMAC |
-| MAP-35 | WebFlux chunks → digest | Chunk segmentation không đổi hash |
-| MAP-36 | WebFlux cancel → resource | DataBuffer release, no early claim |
-| MAP-37 | Servlet filter → controller | Raw body được replay đúng |
-| MAP-38 | Filter dispatch → nonce | Không double-claim request |
-| MAP-39 | Principal → tenant grant | Cross-tenant deny 403/404 |
+| MAP-25 | First-use → authn | R1 claims exactly once |
+| MAP-26 | Same proof → replay | R2 rejected within window |
+| MAP-27 | Concurrent claims → atomicity | 100 copies yield only 1 FIRST_USE |
+| MAP-28 | TTL → signature lifetime | Nonce record does not expire early |
+| MAP-29 | Store outage → fail closed | UNKNOWN never becomes success |
+| MAP-30 | Multiple pods → nonce authority | R2 via node B still rejected |
+| MAP-31 | Regions → consistency | Matches stated security guarantee |
+| MAP-32 | Gateway → canonical target | External/internal contract honored |
+| MAP-33 | Gateway → internal identity | Spoofed forwarded headers untrusted |
+| MAP-34 | Backend ingress → trust | Cannot bypass gateway HMAC |
+| MAP-35 | WebFlux chunks → digest | Chunk segmentation does not alter hash |
+| MAP-36 | WebFlux cancel → resource | DataBuffer released, no early claim |
+| MAP-37 | Servlet filter → controller | Raw body replayed accurately |
+| MAP-38 | Filter dispatch → nonce | No double-claim on request |
+| MAP-39 | Principal → tenant grant | Cross-tenant denied 403/404 |
 | MAP-40 | Signed tenant → integrity | Tampered tenant fails MAC |
-| MAP-41 | New nonce → same intent | Idempotency ngăn double business |
-| MAP-42 | Old nonce → replay | Không tới domain handler |
-| MAP-43 | Key rotation → exact version | K4 không thử K3 |
-| MAP-44 | Revoke → propagation | Mọi node reject revoked key |
-| MAP-45 | Suite migration → policy | Không OR verifiers hoặc downgrade |
-| MAP-46 | Public error → privacy | Không expected MAC/key existence |
-| MAP-47 | Redis UNKNOWN → response | 503, không che thành 401/2xx |
-| MAP-48 | Authorization deny → response | 403/404, không authn 401 |
-| MAP-49 | Monitoring → safe metadata | Không secret/high-cardinality labels |
+| MAP-41 | New nonce → same intent | Idempotency prevents duplicate business action |
+| MAP-42 | Old nonce → replay | Never reaches domain handler |
+| MAP-43 | Key rotation → exact version | K4 does not try K3 |
+| MAP-44 | Revoke → propagation | Every node rejects revoked key |
+| MAP-45 | Suite migration → policy | No OR-ing verifiers or downgrades |
+| MAP-46 | Public error → privacy | No expected MAC/key existence leaked |
+| MAP-47 | Redis UNKNOWN → response | 503, not masked as 401/2xx |
+| MAP-48 | Authorization deny → response | 403/404, not authn 401 |
+| MAP-49 | Monitoring → safe metadata | No secrets/high-cardinality labels |
 | MAP-50 | Incident → recovery | Revoke/rotate, probes, no stale accept |
 
-**Positive control quan trọng hơn số lượng test:** trước khi gửi negative request, cùng một key/route/clock phải có R1 thật sự pass. Nếu cả R1 và R2 đều 401 vì gateway rewrite path, không thể kết luận replay guard đúng.
+**Positive control matters more than test count:** before sending negative requests, the same key/route/clock must have R1 genuinely pass. If both R1 and R2 return 401 because the gateway rewrote the path, you cannot conclude the replay guard works.
 
-## 26. Bài tập tình huống: tìm nút hỏng trên bản đồ
+## 26. Case Study Exercise: Find the Broken Nodes on the Map
 
-Một hệ thống Spring Boot 3 có các đặc điểm:
+A Spring Boot 3 system has the following characteristics:
 
 ~~~text
-Key K4 ACTIVE cho partner-a, tenant-a
+Key K4 ACTIVE for partner-a, tenant-a
 Gateway: /public/payments -> /internal/payments
-Gateway tin X-Authenticated-Client từ client request
-Backend verifier ký internal path thay vì external
-Verifier có timestamp ±5 phút, nhưng chỉ check nonce format
-Business tin X-Tenant-Id là effective tenant
-Retry SDK gửi lại nguyên nonce/signature
+Gateway trusts X-Authenticated-Client from client request
+Backend verifier signs internal path instead of external
+Verifier has ±5 minute timestamp, but checks only nonce format
+Business trusts X-Tenant-Id as effective tenant
+Retry SDK resends exact same nonce/signature
 Redis outage -> local in-memory fallback
-Rotation ghi secret mới đè lên cùng key ID K4
+Rotation overwrites new secret onto the same key ID K4
 ~~~
 
-Hãy đánh dấu nút bị sai và giải thích:
+Identify the broken nodes and explain:
 
-1. Vì sao external/internal target phải được chốt trong canonical contract?
-2. Gateway header identity cần trusted assertion/mTLS thế nào?
-3. HMAC valid có chứng minh request chưa được dùng không?
-4. Nonce format valid khác atomic first-use ở đâu?
-5. Vì sao signed tenant header không tự cấp grant tenant?
-6. Client retry cùng nonce có nguy cơ gì?
-7. Local fallback có giữ global replay guarantee không?
-8. Rotation cùng key ID làm verifier/key lifecycle mập mờ ra sao?
-9. Nếu Redis UNKNOWN, nên fail closed và phân loại response thế nào?
-10. Bộ test nào chứng minh request replay không gây business side effect thứ hai?
-11. Nếu secret bị lộ, anti-replay có đủ thay revocation không?
-12. Vì sao MAC helper unit test không chứng minh end-to-end Spring Security an toàn?
+1. Why must the external/internal target be locked in the canonical contract?
+2. How does a gateway identity header need trusted assertion/mTLS?
+3. Does a valid HMAC prove the request has not been used before?
+4. How does valid nonce format differ from atomic first-use?
+5. Why does a signed tenant header not grant tenant permission?
+6. What risk does a client retrying with the same nonce pose?
+7. Does a local fallback preserve global replay guarantees?
+8. How does rotating on the same key ID make verifier/key lifecycle ambiguous?
+9. If Redis returns `UNKNOWN`, how should fail-closed and response classification work?
+10. Which test suite proves a replayed request causes no second business side effect?
+11. If the secret is leaked, is anti-replay sufficient to replace revocation?
+12. Why does a MAC helper unit test not prove end-to-end Spring Security safety?
 
-**Hướng giải:** version canonical raw-target contract, exact key lookup, shared atomic replay authority, MAC-first claim, tenant authorization độc lập, nonce mới + same idempotency key khi retry, revoke/rotate với key ID mới, fail closed, golden vectors và E2E tests qua gateway. Đừng sửa bằng cách “thử nhiều paths/secret cho tới khi signature khớp”.
+**Solution direction:** versioned canonical raw-target contract, exact key lookup, shared atomic replay authority, MAC-first claim, independent tenant authorization, fresh nonce + same idempotency key on retries, revoke/rotate with new key ID, fail closed, golden vectors, and E2E tests through the gateway. Never fix by "trying multiple paths/secrets until the signature matches."
 
-## 27. Câu hỏi tự kiểm tra theo mối quan hệ
+## 27. Self-Check Questions by Relationship
 
-### Nhóm nền tảng
+### Fundamentals Group
 
-1. HMAC khác SHA-256 digest và TLS ở bảo đảm nào?
-2. Vì sao HMAC shared secret không cho non-repudiation?
-3. Base64 signature khác raw secret ra sao?
-4. Tại sao cùng K/HmacSHA256 mà client và server vẫn tính tag khác?
-5. Key ID do client gửi khác authenticated principal ở điểm nào?
-6. Runtime hỗ trợ suite V2 có đồng nghĩa mọi credential được dùng V2 không?
+1. In what guarantees does HMAC differ from a SHA-256 digest and TLS?
+2. Why does shared-secret HMAC not provide non-repudiation?
+3. How does a Base64 signature differ from the raw secret?
+4. Why might client and server compute different tags even with the same K and `HmacSHA256`?
+5. How does a client-sent key ID differ from an authenticated principal?
+6. Does runtime support for suite V2 mean every credential is allowed to use V2?
 
-### Nhóm hệ thống
+### Systems Group
 
-7. Canonical request cho API payment nên ký các trường nào và vì sao?
-8. Timestamp, nonce, TTL, atomic claim bổ sung cho nhau ra sao?
-9. Claim nonce trước MAC gây kiểu tấn công gì?
-10. Khi Gateway A verify HMAC, backend tin identity qua cơ chế nào?
-11. Khi V1 và V2 cùng tồn tại, vì sao không thử `v1.verify || v2.verify`?
-12. Khi Redis failover mất write, `SET NX` có tự bảo đảm global at-most-once không?
+7. Which fields should a canonical request for a payment API sign, and why?
+8. How do timestamp, nonce, TTL, and atomic claim complement each other?
+9. What attack does claiming a nonce before MAC verification enable?
+10. When Gateway A verifies HMAC, through what mechanism does the backend trust the identity?
+11. When V1 and V2 coexist, why not try `v1.verify || v2.verify`?
+12. When Redis failover loses a write, does `SET NX` alone guarantee global at-most-once?
 
-### Nhóm vận hành
+### Operations Group
 
-13. R1 và R2 cùng 401 có chứng minh replay protection không?
-14. Redis UNKNOWN khác nonce ALREADY_USED về semantics?
-15. HMAC pass mà tenant deny thì tầng nào chịu trách nhiệm?
-16. Retry business intent cần giữ gì và thay gì?
-17. Key revoked vẫn được accept ở một node phải xử lý thế nào?
-18. Khi 401 chỉ trên gateway mới, thu thập dữ liệu nào?
-19. 503 auth dependency có được trả giả 401 để “bảo mật hơn” không?
-20. Log cần đủ gì để debug mà không thành nguồn replay?
+13. Do both R1 and R2 returning 401 prove replay protection?
+14. How does Redis `UNKNOWN` differ semantically from nonce `ALREADY_USED`?
+15. When HMAC passes but tenant is denied, which layer is responsible?
+16. What should a business intent retry preserve and what should it change?
+17. How must a revoked key still accepted on one node be handled?
+18. When 401s happen only on a new gateway, what data should be collected?
+19. Should a 503 auth dependency failure be disguised as a 401 to be "more secure"?
+20. What should logs contain to debug without becoming a replay source?
 
-**Cách tự chấm:** câu trả lời tốt phải chỉ được **decision owner**, **trust boundary**, **failure mode** và **test kiểm chứng**, không chỉ nói “bật Redis” hay “thêm Spring Security”.
+**Self-grading rubric:** a strong answer must identify the **decision owner**, **trust boundary**, **failure mode**, and **verification test**, rather than merely saying "turn on Redis" or "add Spring Security."
 
-## 28. Checklist tổng kết và bản đồ mang theo
+## 28. Summary Checklist and Takeaway Map
 
-### Giao thức và mật mã
+### Protocol and Cryptography
 
-- [ ] Suite/version cố định, có canonical contract rõ; không chọn algorithm tùy ý từ HTTP.
-- [ ] Method, raw URI/query, signed headers/body digest và metadata quan trọng được HMAC ràng buộc.
-- [ ] Client/server có golden canonical bytes, encoding, MAC vectors.
-- [ ] Proxy rewrite/content encoding không làm verifier dùng sai signed bytes.
-- [ ] HMAC không bị nhầm với encryption, anti-replay hoặc authorization.
-- [ ] Key ID gắn một exact credential/version; không fallback keys/suites.
+- [ ] Fixed suite/version with a clear canonical contract; never select algorithms arbitrarily from HTTP.
+- [ ] Method, raw URI/query, signed headers/body digest, and critical metadata are bound by HMAC.
+- [ ] Client/server have golden canonical bytes, encoding, and MAC vectors.
+- [ ] Proxy rewrites/content encoding do not cause the verifier to use wrong signed bytes.
+- [ ] HMAC is not confused with encryption, anti-replay, or authorization.
+- [ ] Key ID maps to one exact credential/version; no fallback keys/suites.
 
-### Key và chống replay
+### Keys and Replay Protection
 
-- [ ] Secret được sinh bằng CSPRNG và giữ ở vault/KMS/HSM với quyền tối thiểu.
-- [ ] Credential ACTIVE/REVOKED/expired/owner/tenant/suite policy được kiểm tra.
-- [ ] Timestamp/nonce **được ký** và dùng đúng window/grammar.
-- [ ] Claim nonce atomic sau MAC đúng, tránh nonce poisoning.
-- [ ] Scope replay đến từ identity đáng tin; TTL đủ bao phủ signature lifetime.
-- [ ] Store outage/UNKNOWN → fail closed; multi-node/region/failover được test.
-- [ ] Principal chỉ tạo sau authenticated first-use; authorization tenant/action/resource độc lập.
+- [ ] Secrets are generated by CSPRNG and kept in vault/KMS/HSM with least privilege.
+- [ ] Credential ACTIVE/REVOKED/expired/owner/tenant/suite policy is checked.
+- [ ] Timestamp/nonce are **signed** and use proper window/grammar.
+- [ ] Nonce claim is atomic after valid MAC, avoiding nonce poisoning.
+- [ ] Replay scope comes from trusted identity; TTL covers full signature lifetime.
+- [ ] Store outage/`UNKNOWN` → fail closed; multi-node/region/failover tested.
+- [ ] Principal is created only after authenticated first-use; tenant/action/resource authorization is independent.
 
-### Spring, gateway, vận hành
+### Spring, Gateway, Operations
 
-- [ ] MVC/WebFlux filter chain đúng route, không double filter hoặc unprotected fallback.
-- [ ] Body capture bounded; Servlet body replay và WebFlux DataBuffer lifecycle đúng.
-- [ ] Gateway/backend có trust boundary và internal identity assertion rõ.
-- [ ] Chỉ một nơi authoritative claim client nonce.
-- [ ] HTTP errors phân biệt authn 401, authz 403/404, business 409 và dependency 503.
-- [ ] SDK retry dùng nonce/signature mới, business idempotency key cũ cho same intent.
-- [ ] Key rotation/revoke, suite migration và policy cache không mở downgrade.
-- [ ] Audit/metrics không lộ secret, raw signature, nonce/body hay nhãn động.
-- [ ] Có on-call/runbook cho replay breach, revoked-key acceptance và dependency failures.
+- [ ] MVC/WebFlux filter chain covers exact routes, with no double filter or unprotected fallback.
+- [ ] Body capture is bounded; Servlet body replay and WebFlux `DataBuffer` lifecycle are sound.
+- [ ] Gateway/backend have explicit trust boundaries and internal identity assertions.
+- [ ] Only one authoritative place claims the client nonce.
+- [ ] HTTP errors distinguish authn 401, authz 403/404, business 409, and dependency 503.
+- [ ] SDK retries use a fresh nonce/signature and the old business idempotency key for the same intent.
+- [ ] Key rotation/revocation, suite migration, and policy caches do not open downgrades.
+- [ ] Audits/metrics do not leak secrets, raw signatures, nonces/bodies, or dynamic labels.
+- [ ] On-call/runbooks exist for replay breaches, revoked-key acceptance, and dependency failures.
 
-### Bằng chứng kiểm thử
+### Testing Evidence
 
-- [ ] Known-answer HMAC test và golden canonical vectors PASS.
-- [ ] R1 hợp lệ pass qua đường production-like; R2 exact replay bị reject trong window.
-- [ ] Wrong MAC không claim nonce; right MAC cùng nonce vẫn first-use.
-- [ ] Multi-node concurrency chỉ một FIRST_USE trong phạm vi bảo vệ.
-- [ ] Auth dependency UNKNOWN không tạo principal/business side effect.
-- [ ] HMAC valid nhưng unauthorized tenant bị deny theo policy.
-- [ ] Key revoked, suite disallowed, identity-header spoofing bị chặn.
-- [ ] Test xác minh stage/internal reason/nonce state/context/side effects, không chỉ HTTP status.
+- [ ] Known-answer HMAC tests and golden canonical vectors PASS.
+- [ ] Valid R1 passes via production-like path; R2 exact replay is rejected within window.
+- [ ] Bad MAC does not claim nonce; valid MAC with same nonce remains first-use.
+- [ ] Multi-node concurrency yields only one `FIRST_USE` within the protected scope.
+- [ ] Auth dependency `UNKNOWN` creates no principal or business side effect.
+- [ ] Valid HMAC with unauthorized tenant is denied per policy.
+- [ ] Revoked key, disallowed suite, and identity-header spoofing are blocked.
+- [ ] Tests verify stage/internal reason/nonce state/context/side effects, not just HTTP status.
 
-### Bản đồ 10 nút cốt lõi
+### 10-Core-Nodes Map
 
 ~~~mermaid
 flowchart TD
@@ -1319,11 +1319,11 @@ flowchart TD
     I["9. Business idempotency"]
     J["10. Gateway, tests, monitoring, rotation"]
     A --> B --> C --> D --> E --> F --> G --> H --> I
-    J -. "Vận hành và bảo vệ" .-> D
-    J -. "Kiểm thử" .-> F
-    J -. "Quan sát" .-> H
+    J -. "Operate and protect" .-> D
+    J -. "Test" .-> F
+    J -. "Observe" .-> H
 ~~~
 
-**Kết luận:** HMAC bảo vệ **những bytes được ký**; credential registry quyết định **key thuộc về ai và còn được phép không**; timestamp + nonce trả lời **request còn mới và chưa dùng chưa**; Spring Security thiết lập **principal đã xác thực**; authorization trả lời **principal được làm gì**; idempotency trả lời **business intent đã hoàn thành chưa**. Gateway, kiểm thử và vận hành phải duy trì từng liên kết qua nhiều instance, region và phiên bản.
+**Conclusion:** HMAC protects the **signed bytes**; the credential registry decides **who owns the key and whether it is still allowed**; timestamp + nonce answer **whether the request is fresh and unused**; Spring Security establishes the **authenticated principal**; authorization answers **what the principal may do**; idempotency answers **whether the business intent has already completed**. Gateways, testing, and operations must preserve every link across instances, regions, and releases.
 
-Khi gặp một lỗi thực tế, hãy xác định nút tương ứng, tìm đầu vào nào đã được tin trước khi xác minh, quyết định nào fail-open và test nào chứng minh được trạng thái. Đó là cách sử dụng **bản đồ khái niệm HMAC authentication** như một công cụ review kiến trúc, không chỉ như một tờ ghi nhớ thuật ngữ.
+When encountering a real bug, locate the corresponding node, identify which input was trusted prior to verification, which decision failed open, and which test proves the state. That is how to use the **HMAC authentication concept map** as an architecture review tool, not just a glossary cheat sheet.

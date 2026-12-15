@@ -1,78 +1,78 @@
 # Authorization cache
 
-## 1. Cache quyết định quyền là một phần của cơ chế bảo mật
+## 1. Caching permission decisions is part of the security mechanism
 
-Authorization cache là bộ nhớ đệm cho kết quả hoặc dữ liệu phục vụ quyết định phân quyền. Mục tiêu thường là giảm độ trễ, giảm tải cho bộ đánh giá chính sách và hạn chế việc đọc lặp lại vai trò, quan hệ hoặc thuộc tính tài nguyên.
+An authorization cache stores results or data used to evaluate authorization decisions. Its goal is typically reducing latency, lowering load on policy evaluation engines, and avoiding repeated reads of roles, relationships, or resource attributes.
 
-Ví dụ, API hỏi người dùng Minh có được đọc tài liệu D trong tenant A hay không. Nếu câu trả lời vừa được tính và các điều kiện còn hiệu lực, hệ thống có thể tái sử dụng kết quả thay vì đánh giá lại toàn bộ.
+For example, an API checks whether user Minh may read document D in tenant A. If the answer was just computed and conditions remain valid, the system can reuse the result instead of re-evaluating everything.
 
-Tuy nhiên, quyền có thể thay đổi trong thời gian cache tồn tại:
+However, permissions can change while cached entries live:
 
-- Minh bị xóa khỏi nhóm có quyền đọc.
-- D được chuyển sang phạm vi hạn chế.
-- Quản trị viên thay chính sách hoặc thêm lệnh chặn.
-- Phiên bị thu hồi, quyền ủy quyền hết hạn.
-- Lần xác thực mạnh không còn đủ mới cho hành động nhạy cảm.
+- Minh is removed from the group holding read access.
+- D is moved to a restricted scope.
+- An admin modifies policy or adds a block rule.
+- A session is revoked or delegated rights expire.
+- Strong authentication is no longer fresh enough for a sensitive action.
 
-Vì vậy, yêu cầu “cache quyền trong 5 phút” chưa đủ để thiết kế an toàn. Cần nói rõ cache cái gì, khóa chứa những đầu vào nào, kết quả được dùng đến khi nào, thay đổi nào làm mất hiệu lực và hệ thống phản ứng ra sao khi không xác định được độ mới.
+Thus, a requirement saying “cache permissions for 5 minutes” is insufficient for secure design. Clarify what is cached, which inputs keys hold, how long results are usable, which changes invalidate them, and how the system responds when freshness cannot be verified.
 
-Trong chương **Yêu cầu authorization**, bài này hướng đến việc chuyển các rủi ro của cache thành yêu cầu cụ thể, đo được và kiểm chứng được; liên kết chúng với kiến trúc, logging, thu hồi và tiêu chí kiểm thử trong vòng đời phát triển.
+In the **Authorization requirements** chapter, this lesson turns caching risks into concrete, measurable, and verifiable requirements—linking them to architecture, logging, revocation, and test criteria across the lifecycle.
 
-## 2. Xác định chính xác đối tượng được cache
+## 2. Identifying exactly what is cached
 
-Không phải mọi loại cache liên quan người dùng đều có cùng ý nghĩa.
+Not every user-related cache carries the same semantics.
 
-| Loại cache | Dữ liệu thường lưu | Rủi ro chính |
+| Cache type | Typical stored data | Primary risk |
 |---|---|---|
-| Cache quyết định | Cho phép/từ chối hành động của chủ thể trên tài nguyên | Tái sử dụng kết quả sai phạm vi hoặc đã cũ |
-| Cache vai trò/quyền được cấp | Vai trò, tập quyền hoặc membership | Tiếp tục dùng quyền đã bị thu hồi |
-| Cache quan hệ | Nhóm, sở hữu, chia sẻ, parent trong ReBAC | Quan hệ cũ tạo ra quyền suy diễn không còn hợp lệ |
-| Cache thuộc tính | Tenant tài nguyên, trạng thái, mức nhạy cảm | Đánh giá đúng công thức nhưng bằng dữ liệu lỗi thời |
-| Cache chính sách | Phiên bản quy tắc hoặc chương trình đánh giá | Tiếp tục áp dụng policy cũ |
-| Cache trạng thái phiên/token | Hiệu lực phiên, kết quả kiểm tra token | Không phát hiện phiên hoặc token bị thu hồi |
-| Cache phản hồi nghiệp vụ | Nội dung tài liệu, hồ sơ, file xuất | Trả dữ liệu cho người không còn được phép dù quyết định cache đã bị xóa |
+| Decision cache | Allow/deny for subject action on resource | Reusing outcomes out of scope or stale |
+| Role/grant cache | Roles, permission sets, or memberships | Continuing to use revoked permissions |
+| Relationship cache | Groups, ownership, shares, parents in ReBAC | Stale relations produce no-longer-valid derived permissions |
+| Attribute cache | Resource tenant, state, sensitivity level | Right formula evaluated over stale data |
+| Policy cache | Rule versions or evaluator bundles | Continuing to apply old policies |
+| Session/token state cache | Session validity, token check outcomes | Missing revoked sessions or tokens |
+| Business response cache | Document contents, records, export files | Serving data to users no longer allowed even after decision caches clear |
 
-Một kết quả quyết định có thể mới được tạo từ dữ liệu thuộc tính đã cũ. Xóa cache quyết định nhưng giữ cache membership cũ có thể tạo ngay một kết quả ALLOW cũ với thời hạn mới.
+A newly computed decision can still stem from stale attribute data. Clearing decision caches while keeping stale membership caches can immediately produce a stale ALLOW with a brand-new expiration.
 
-Tương tự, vô hiệu hóa cache quyền không tự làm mất hiệu lực URL tải file, bản phản hồi trong CDN hoặc phiên đang được xử lý. Đặc tả phải theo toàn bộ đường cung cấp dữ liệu.
+Similarly, invalidating permission caches does not automatically invalidate file download URLs, CDN responses, or in-flight sessions. Specifications must follow the entire data-delivery path.
 
-## 3. Xác định hợp đồng an toàn trước mục tiêu hiệu năng
+## 3. Defining the safety contract before performance targets
 
-### 3.1. Ba câu hỏi nền tảng
+### 3.1. Three foundational questions
 
-Trước khi chọn TTL, cần trả lời:
+Before picking a TTL, answer:
 
-1. **Phạm vi tương đương:** hai yêu cầu nào thực sự được dùng chung một quyết định?
-2. **Độ mới:** thay đổi quyền hoặc dữ liệu được phép chưa phản ánh trong bao lâu?
-3. **Điểm thực thi:** kiểm tra phải còn đúng tại lúc đọc, lúc ghi, lúc phát lệnh hay trong cả một luồng dài?
+1. **Equivalence scope:** which two requests may genuinely share one decision?
+2. **Freshness:** how long may permission or data changes go unreflected?
+3. **Enforcement point:** must checks remain true at read time, write time, command dispatch, or throughout a long stream?
 
-TTL, hay time to live, là thời gian tồn tại của mục cache. Nó là một công cụ thực thi giới hạn độ cũ, không tự định nghĩa hợp đồng thu hồi của hệ thống.
+TTL (time to live) is an entry lifespan. It is an enforcement tool for staleness bounds, not by itself the system's revocation contract.
 
-### 3.2. Phân nhóm hành động theo rủi ro
+### 3.2. Grouping actions by risk
 
-Ví dụ cho một nền tảng quản lý tài liệu nhiều tổ chức:
+Example for a multi-organization document management platform:
 
-| Hành động | Chính sách cache mẫu | Điều kiện bổ sung |
+| Action | Sample cache policy | Additional conditions |
 |---|---|---|
-| Xem metadata thông thường | Cho phép tái sử dụng quyết định trong giới hạn độ cũ đã thống nhất | Vẫn xác thực yêu cầu và kiểm tra đúng tài nguyên/tenant |
-| Đọc nội dung hạn chế | Cần mốc quyền đủ mới cho phiên bản dữ liệu | Không đọc nội dung mới bằng quyền trước thay đổi phạm vi |
-| Xuất dữ liệu hàng loạt | Kiểm tra quyền khi nhận việc, trước truy vấn và trước tải | Quyền riêng và bằng chứng xác thực đủ mới |
-| Cấp quyền quản trị | Không tái sử dụng quyết định ALLOW qua các yêu cầu trong ví dụ này | Kiểm tra điều kiện hiện hành tại điểm ghi |
-| Thanh toán hoặc xác nhận một lần | Không coi ALLOW được cache là bằng chứng đã tiêu thụ quyền một lần | Vẫn cần kiểm tra và tiêu thụ nguyên tử |
+| View routine metadata | Reuse decisions within agreed staleness limits | Still authenticate requests and verify resource/tenant |
+| Read restricted content | Require sufficiently fresh permission mark for data version | Do not read new content using pre-scope-change permissions |
+| Bulk data export | Check permissions at job intake, before querying, and before download | Dedicated permission and sufficiently fresh auth evidence |
+| Admin permission grant | Do not reuse ALLOW decisions across requests in this example | Check current conditions at write point |
+| Payment or single-use confirmation | Do not treat cached ALLOW as proof of single-use consumption | Still requires atomic check and consumption |
 
-Đây là lựa chọn minh họa, không phải quy định chung cho mọi sản phẩm. Tắt cache quyết định của một hành động cũng chưa đủ nếu bộ đánh giá vẫn đọc thuộc tính quá cũ.
+These are illustrative choices, not universal product rules. Disabling decision caches for an action is also insufficient if the evaluator still reads overly stale attributes.
 
-### 3.3. Cách viết yêu cầu có thể nghiệm thu
+### 3.3. Writing verifiable requirements
 
-> Với các API đọc thuộc phạm vi, hệ thống chỉ tái sử dụng quyết định cho cùng chủ thể, tenant, hành động, tài nguyên và ngữ cảnh ảnh hưởng đến quyền. Không được dùng quyết định quá hạn hoặc không đáp ứng mốc quyền tối thiểu. Quan hệ bị thu hồi không được tiếp tục tạo quyền sau tối đa 60 giây từ lúc lệnh thu hồi được ghi nhận thành công tại nguồn có thẩm quyền.
+> For in-scope read APIs, the system may reuse decisions only for the same subject, tenant, action, resource, and permission-affecting context. Expired decisions or those failing minimum permission marks must not be used. Revoked relationships must stop generating permissions within at most 60 seconds after the revocation command is successfully committed at the authoritative source.
 
-Yêu cầu này cần được chi tiết hóa bằng nguồn dữ liệu, điểm kiểm soát, ngân sách độ trễ và bằng chứng kiểm thử. Con số 60 giây trong bài là tham số giả định.
+This requirement must be detailed with data sources, checkpoints, latency budgets, and test evidence. Sixty seconds in this lesson is a hypothetical parameter.
 
-## 4. Thiết kế khóa cache theo ý nghĩa quyết định
+## 4. Designing cache keys around decision semantics
 
-### 4.1. Những đầu vào có thể làm thay đổi quyền
+### 4.1. Inputs that can alter permissions
 
-Một khóa khái niệm:
+A conceptual key:
 
 ```text
 key = hash(canonical(
@@ -89,46 +89,46 @@ key = hash(canonical(
 ))
 ```
 
-Không phải hệ thống nào cũng dùng toàn bộ trường này dưới dạng khóa. Một số thuộc tính có thể được kiểm tra khi đọc entry hoặc được quản lý bằng cơ chế version. Điều bắt buộc là không cho hai ngữ cảnh có kết quả khác nhau dùng nhầm cùng kết quả.
+Not every system puts all fields directly in the key. Some attributes can be checked upon reading entries or managed via version mechanisms. What is mandatory is preventing two contexts with different outcomes from colliding onto the same result.
 
-| Thành phần | Vì sao cần xét? | Lỗi nếu thiếu |
+| Component | Why evaluate it? | Flaw if missing |
 |---|---|---|
-| Chủ thể ổn định | Phân biệt người dùng và danh tính dịch vụ | Người B nhận quyết định của A |
-| Tenant | Cùng ID hoặc role có thể tồn tại ở nhiều tổ chức | Vượt ranh giới tổ chức |
-| Hành động | Read, edit, share và export có ý nghĩa khác nhau | Quyền đọc bị dùng để sửa/xuất |
-| Kiểu và ID tài nguyên | Hai kiểu có thể có cùng ID cục bộ | Quyền tài liệu bị dùng cho hồ sơ khác |
-| Ngữ cảnh ủy quyền | Dịch vụ có thể thực hiện thay những người khác nhau | Dùng quyền rộng của dịch vụ thay người yêu cầu |
-| Policy/version quyền | Quy tắc hoặc quan hệ có thể thay đổi | Quyết định cũ sống qua một lần thu hồi |
-| Mức và thời điểm xác thực | Hành động có thể yêu cầu MFA gần đây | Kết quả trước đó bỏ qua step-up |
-| Ngữ cảnh ảnh hưởng quyền | Phân công, mục đích, trạng thái hoặc thời hạn | Tái sử dụng ngoài điều kiện đã được đánh giá |
+| Stable subject | Distinguish users and service identities | User B receives A's decision |
+| Tenant | Same IDs or roles can exist across organizations | Cross-organization bypass |
+| Action | Read, edit, share, and export mean different things | Read permissions used to edit/export |
+| Resource type and ID | Two types may share identical local IDs | Document permissions applied to other records |
+| Delegation context | Services may act on behalf of different users | Broad service rights substitute for requester |
+| Policy/permission version | Rules or relationships can change | Stale decision survives revocation |
+| Auth strength and time | Actions may require recent MFA | Earlier result skips step-up |
+| Decision-affecting context | Assignments, purpose, state, or expiration | Reused outside evaluated conditions |
 
-Không đưa mọi header vào khóa một cách máy móc. Cần liệt kê những thuộc tính thực sự quyết định quyền, xác định nguồn tin cậy và kiểm thử tác động của chúng.
+Do not blindly stuff every header into keys. Inventory attributes that genuinely decide permissions, define trusted sources, and test their effects.
 
-### 4.2. Thuộc tính phải đến từ nguồn tin cậy
+### 4.2. Attributes must come from trusted sources
 
-Không được dùng role, tenant, mức xác thực hoặc phiên bản quyền do khách tự khai làm căn cứ tin cậy.
+Never use client-declared roles, tenants, auth levels, or permission versions as trusted bases.
 
-Ví dụ, token có thể chứa số phiên bản quyền tại lúc phát hành. Chữ ký hợp lệ chứng minh claim do bên phát hành đưa ra; nó không chứng minh đây vẫn là phiên bản hiện hành sau khi người dùng bị thu hồi quyền. Muốn dùng version để phát hiện thay đổi, cần có cách đối chiếu với trạng thái đủ mới từ nguồn có thẩm quyền.
+For instance, tokens can carry permission version numbers at issuance time. A valid signature proves the issuer stated that claim; it does not prove that version remains current after permissions were revoked. To use versions for change detection, cross-check against sufficiently fresh authoritative state.
 
-Tenant trong URL có thể là tham chiếu người dùng yêu cầu truy cập. Máy chủ còn phải kiểm tra tư cách thành viên và tenant thật của tài nguyên.
+Tenant in a URL can represent the scope the user requests to access. The server must still verify membership and the resource's real tenant.
 
-### 4.3. Chuẩn hóa khóa và tách không gian
+### 4.3. Key canonicalization and namespace isolation
 
-Chuẩn hóa phải bảo toàn ý nghĩa:
+Canonicalization must preserve semantics:
 
-- Phân biệt trường vắng mặt với giá trị cụ thể nếu chính sách phân biệt chúng.
-- Không nhập nhằng số, chuỗi, chữ hoa/thường hoặc ký tự phân cách.
-- Nếu một tập được coi là không có thứ tự, chuẩn hóa thứ tự trước khi băm.
-- Tách môi trường, dịch vụ, loại quyết định và phiên bản định dạng entry.
-- Không trộn ID cục bộ của các tenant hoặc loại tài nguyên.
+- Distinguish absent fields from specific values if policy distinguishes them.
+- Avoid ambiguity across numbers, strings, case sensitivity, or delimiters.
+- If a set is unordered, canonicalize order before hashing.
+- Separate environments, services, decision types, and entry format versions.
+- Never collide local IDs across tenants or resource types.
 
-Ghép chuỗi tùy ý như `user + ":" + action + ":" + id` có thể gây va chạm ngữ nghĩa nếu thành phần được phép chứa cùng ký tự phân cách. Dùng cấu trúc tuần tự hóa có định nghĩa rõ.
+Arbitrary string concatenation like `user + ":" + action + ":" + id` can cause semantic collisions if components may contain delimiters. Use well-defined serialization structures.
 
-Băm khóa không phải mã hóa dữ liệu. Không đưa bearer token hoặc thông tin nhạy cảm không cần thiết vào khóa, log hoặc nhãn metric chỉ vì đã băm một phần.
+Key hashing is not data encryption. Do not embed bearer tokens or unnecessary sensitive data in keys, logs, or metric labels just because part of it was hashed.
 
-## 5. Entry phải chứa điều kiện hiệu lực, không chỉ ALLOW
+## 5. Entries must hold validity conditions, not just ALLOW
 
-Một cấu trúc khái niệm:
+A conceptual structure:
 
 ```text
 AuthorizationCacheEntry:
@@ -143,35 +143,35 @@ AuthorizationCacheEntry:
     trustedIssuerOrIntegrityMetadata
 ```
 
-Trong đó:
+Where:
 
-- **effect:** kết quả như ALLOW hoặc DENY; một số hệ thống có kết quả yêu cầu điều kiện bổ sung.
-- **usableUntil:** thời điểm cuối được phép tái sử dụng theo chính sách.
-- **sourceFreshnessBounds:** giới hạn độ mới của dữ liệu nguồn được sử dụng.
-- **obligations:** nghĩa vụ mà điểm thực thi phải thực hiện.
-- **version:** thông tin để phát hiện policy, quan hệ hoặc định dạng đã thay đổi.
+- **effect:** outcome such as ALLOW or DENY; some systems have outcomes requiring extra conditions.
+- **usableUntil:** final timestamp permitted for reuse per policy.
+- **sourceFreshnessBounds:** staleness limits of source data used.
+- **obligations:** obligations the enforcement point must execute.
+- **version:** info to detect policy, relationship, or format changes.
 
-Một entry đọc được thành công vẫn có thể không dùng được vì sai version, không đủ mới, thiếu trường hoặc không thực thi được nghĩa vụ. Cache hit ở tầng lưu trữ không đồng nghĩa cache hit hợp lệ về mặt bảo mật.
+An entry read successfully from storage can still be unusable due to wrong version, insufficient freshness, missing fields, or unexecutable obligations. A storage-layer cache hit does not equal a security-valid cache hit.
 
-### 5.1. Nghĩa vụ phải chạy cả khi cache hit
+### 5.1. Obligations must run on cache hits too
 
-Ví dụ ALLOW đi kèm:
+Suppose ALLOW comes with:
 
-- Chỉ trả một số trường.
-- Ghi audit cho mỗi lần xuất dữ liệu.
-- Yêu cầu xác thực gần đây.
-- Giới hạn phạm vi truy vấn.
-- Thực hiện kiểm tra hạn mức hoặc tiêu thụ xác nhận một lần.
+- Returning only specific fields.
+- Logging audits for every data export.
+- Requiring recent authentication.
+- Scoping queries.
+- Checking quotas or consuming single-use confirmations.
 
-Nếu chỉ làm các bước này khi cache miss, đường cache hit trở thành đường bỏ kiểm soát.
+Running these steps only on cache misses turns cache hits into control bypasses.
 
-Không cache việc “còn một lượt” rồi cho nhiều yêu cầu cùng dùng lượt đó. Quyết định được phép thử hành động và việc tiêu thụ quota, phê duyệt hoặc token một lần là các thao tác khác nhau; phần tiêu thụ vẫn cần cơ chế nguyên tử.
+Never cache “one use remaining” and let concurrent requests share that turn. Being permitted to attempt an action and atomically consuming quota, approvals, or one-time tokens are separate operations; consumption still needs atomic mechanisms.
 
-### 5.2. Thời hạn phụ thuộc ngữ cảnh
+### 5.2. Lifetimes depend on context
 
-Ví dụ người dùng có bằng chứng MFA đã 4 phút 50 giây; tác vụ yêu cầu không quá 5 phút. Quyết định không được tái sử dụng thêm 60 giây chỉ vì TTL chung là 60 giây.
+Suppose a user's MFA evidence is 4 minutes 50 seconds old; the task requires no older than 5 minutes. Decisions must not be reused for another 60 seconds just because a global TTL is 60 seconds.
 
-Một công thức khái niệm:
+A conceptual formula:
 
 ```text
 usableUntil = minimum(
@@ -184,32 +184,32 @@ usableUntil = minimum(
 )
 ```
 
-Chỉ đưa những hạn có liên quan vào công thức. Nếu một điều kiện động không thể được ràng buộc an toàn bằng khóa hoặc thời hạn, hãy kiểm tra lại điều kiện đó tại mỗi lần sử dụng hoặc không cache kết quả tương ứng.
+Include only relevant limits in the formula. If a dynamic condition cannot be bound safely via keys or deadlines, re-check that condition on every use or do not cache corresponding results.
 
-Thời hạn cache không được làm cho token hoặc phiên hết hiệu lực trở lại có hiệu lực. Mỗi yêu cầu vẫn phải đi qua cơ chế xác thực và hiệu lực phiên theo hợp đồng của hệ thống.
+Cache lifetimes must never resurrect expired tokens or sessions. Every request still passes authentication and session validity mechanisms per system contract.
 
-## 6. TTL không tự bảo đảm thời hạn thu hồi
+## 6. TTL alone does not guarantee revocation deadlines
 
-### 6.1. Độ cũ có thể đi qua nhiều tầng
+### 6.1. Staleness can traverse multiple tiers
 
-Xét luồng:
+Consider the flow:
 
 ```text
-Nguồn quan hệ
-    -> bản sao quan hệ
-    -> cache thuộc tính
-    -> cache quyết định dùng chung
-    -> cache cục bộ trong tiến trình
-    -> điểm thực thi
+Relationship source
+    -> relationship replica
+    -> attribute cache
+    -> shared decision cache
+    -> in-process local cache
+    -> enforcement point
 ```
 
-Sau khi nguồn thu hồi một membership, bản sao cũ có thể vẫn trả “còn là thành viên”. Bộ đánh giá tạo một ALLOW mới từ dữ liệu đó. Sau đó cache cục bộ lại sao chép ALLOW và tự bắt đầu một TTL mới.
+After the source revokes membership, a stale replica may still return “still a member.” The evaluator builds a fresh ALLOW from that data. Then a local cache copies ALLOW and starts a brand-new TTL.
 
-Nếu mỗi tầng cấp lại toàn bộ thời gian sống mà không xét tuổi và hạn của nguồn, quyền cũ có thể tồn tại lâu hơn TTL được công bố.
+If each tier grants a full lifespan without tracking source age and deadlines, stale permissions can survive far longer than the published TTL.
 
-### 6.2. Ngân sách độ cũ từ đầu đến cuối
+### 6.2. End-to-end staleness budget
 
-Một mô hình bảo thủ cho một đường thực thi:
+A conservative model for one execution path:
 
 ```text
 B_total =
@@ -219,207 +219,207 @@ B_total =
     + B_enforcement_delay
 ```
 
-Yêu cầu là `B_total <= R`, với R là giới hạn thu hồi của hành động đó.
+Requirement is `B_total <= R`, where R is that action's revocation limit.
 
-Công thức chỉ hữu ích nếu từng thành phần có giới hạn thực sự và mọi tầng trung gian được tính đúng. Nếu nhiều cache kéo dài tuổi độc lập, phải đưa phần kéo dài đó vào ngân sách; không giả định chúng tự nằm trong cùng một TTL.
+This formula helps only if each component has real bounds and every intermediate tier is accounted for properly. If multiple caches extend lifetimes independently, add that extension to the budget rather than assuming they fit inside one shared TTL.
 
-Ví dụ giả định cho R = 60 giây:
+Hypothetical example for R = 60 seconds:
 
-| Thành phần | Giới hạn mẫu |
+| Component | Sample limit |
 |---|---:|
-| Dữ liệu quan hệ/thuộc tính có thể chậm sau nguồn | 20 giây |
-| Tái sử dụng quyết định tính từ thời điểm đánh giá | 25 giây |
-| Bất định thời gian đã được kiểm soát | 2 giây |
-| Từ kiểm tra đến điểm thực thi có bảo vệ | 5 giây |
-| Tổng ngân sách | 52 giây |
+| Relationship/attribute data lagging source | 20 seconds |
+| Decision reuse measured from evaluation time | 25 seconds |
+| Controlled clock uncertainty | 2 seconds |
+| From check to protected enforcement point | 5 seconds |
+| Total budget | 52 seconds |
 
-Ví dụ chỉ có ý nghĩa khi cache cục bộ và cache dùng chung giữ nguyên hạn tối đa của cùng quyết định, không tự cấp thêm TTL mới; và không có nguồn hoặc hàng đợi nào chưa được tính vào 20 giây.
+This example works only when local and shared caches keep the original maximum deadline of the same decision without minting fresh TTLs, and no unaccounted source or queue sits outside the 20 seconds.
 
-Nếu yêu cầu chạy lâu rồi mới gây tác dụng, giới hạn 5 giây không tự tồn tại. Cần kiểm tra lại ở điểm phù hợp hoặc thiết kế điều kiện giao dịch để đáp ứng cam kết.
+If requests run long before taking effect, the 5-second bound does not hold automatically. Re-check at suitable points or design transactional conditions to meet commitments.
 
-### 6.3. Sao chép không được làm trẻ entry
+### 6.3. Copying must not make entries younger
 
-Khi copy L2 sang L1:
+When copying L2 to L1:
 
-- Giữ giới hạn hiệu lực gốc hoặc tính thời gian còn lại.
-- Không đổi `evaluatedAt` thành thời điểm copy.
-- Không coi việc đọc từ cache là bằng chứng nguồn mới.
-- Không gia hạn ALLOW chỉ vì có nhiều người sử dụng.
+- Preserve the original validity deadline or compute remaining time.
+- Never overwrite `evaluatedAt` with copy time.
+- Never treat reading from cache as fresh source evidence.
+- Never extend ALLOW merely because many users hit it.
 
-Sliding expiration có thể hữu ích với dữ liệu thông thường nhưng nguy hiểm nếu mọi lần hit lại kéo dài quyền đã thu hồi. Nếu dùng cơ chế này, vẫn phải có một hạn an toàn tuyệt đối không được kéo dài.
+Sliding expiration can help general data yet is dangerous if repeated hits keep extending revoked permissions. If used, enforce a non-extendable absolute safety deadline.
 
-Khi làm mới quyết định, dữ liệu nguồn cũng phải đáp ứng độ mới. Đánh giá lại cùng membership lỗi thời không phải một lần làm mới hợp lệ cho cam kết thu hồi.
+When refreshing decisions, source data must also meet freshness. Re-evaluating identical stale membership is not a valid refresh for revocation commitments.
 
-### 6.4. Thời gian và ranh giới hết hạn
+### 6.4. Time and expiration boundaries
 
-Đặc tả phải nêu rõ tại `now == usableUntil` entry đã không còn được dùng.
+Specifications must state that at `now == usableUntil`, the entry is no longer usable.
 
-Trong một tiến trình, đo khoảng thời gian bằng đồng hồ đơn điệu có thể tránh việc chỉnh lùi đồng hồ làm tăng tuổi thọ. Khi truyền thời hạn giữa các máy, cần quy tắc về đồng bộ và bất định thời gian. Không thể so trực tiếp các giá trị đồng hồ đơn điệu của hai máy như cùng một mốc.
+Within one process, measuring durations via monotonic clocks prevents backward clock adjustments from extending lifespans. When passing deadlines across machines, define synchronization and clock-uncertainty rules. Monotonic clock values from two machines cannot be compared directly as a shared timestamp.
 
-Sau khởi động lại hoặc khi không thể xác định entry còn hạn một cách tin cậy, không được tự cấp lại thời gian sống đầy đủ. Có thể bỏ entry và đánh giá lại theo đường đủ mới.
+After restarts or when entry validity cannot be confirmed reliably, never grant a fresh full lifespan automatically. Discard the entry and re-evaluate along a sufficiently fresh path.
 
-## 7. Vô hiệu hóa cache và cuộc đua với đánh giá đang chạy
+## 7. Cache invalidation and races with in-flight evaluations
 
-### 7.1. Invalidation theo sự kiện
+### 7.1. Event-driven invalidation
 
-Khi quan hệ hoặc policy thay đổi, nguồn có thể phát sự kiện vô hiệu hóa. Yêu cầu cần xác định:
+When relationships or policies change, sources can emit invalidation events. Requirements must specify:
 
-- Thay đổi nào phát sự kiện.
-- Những cache và điểm thực thi nào phải nhận.
-- Độ trễ tối đa.
-- Cách xử lý sự kiện trùng, sai thứ tự hoặc bị mất.
-- Cách phục hồi sau mất kết nối.
-- Cách biết consumer đã theo kịp mốc bắt buộc.
+- Which changes emit events.
+- Which caches and enforcement points must receive them.
+- Maximum latency.
+- Handling duplicate, out-of-order, or lost events.
+- Recovery after disconnections.
+- How to know consumers caught up to mandatory marks.
 
-Sự kiện cần được phát bền vững theo cơ chế phối hợp với cập nhật nguồn, chẳng hạn outbox phù hợp. Chỉ “publish sau khi lưu” mà không xử lý trường hợp tiến trình chết giữa hai bước sẽ tạo khoảng mất sự kiện.
+Events must publish durably in coordination with source updates, such as an appropriate outbox. Merely “publish after save” without handling process crashes between steps creates dropped events.
 
-TTL có thể là giới hạn dự phòng khi invalidation thất bại, nhưng TTL dự phòng và độ cũ nguồn vẫn phải nằm trong ngân sách thu hồi.
+TTLs can act as fallback limits when invalidation fails, yet fallback TTLs and source staleness must still fit inside the revocation budget.
 
-### 7.2. Xóa cache có thể bị kết quả cũ ghi trở lại
+### 7.2. Cache deletion can be overwritten by stale results
 
-Trình tự nguy hiểm:
+Dangerous sequence:
 
 ```text
-1. Request A đọc membership cũ và bắt đầu đánh giá.
-2. Membership bị thu hồi.
-3. Sự kiện xóa entry khỏi cache.
-4. Request A hoàn tất ALLOW từ dữ liệu cũ.
-5. Request A ghi ALLOW trở lại với TTL mới.
+1. Request A reads stale membership and begins evaluation.
+2. Membership is revoked.
+3. Event deletes entry from cache.
+4. Request A finishes ALLOW from stale data.
+5. Request A writes ALLOW back with a fresh TTL.
 ```
 
-Yêu cầu “xóa cache khi thu hồi” không xử lý đủ trường hợp này.
+Requiring “clear cache on revocation” fails to handle this scenario.
 
-Có thể dùng revision, generation hoặc cơ chế fencing để ngăn kết quả cũ được công bố cho thế hệ mới. Fencing ở đây là việc kiểm tra mốc hợp lệ để chặn kết quả đã lỗi thời ghi trở lại.
+Use revisions, generations, or fencing mechanisms to stop stale outcomes from publishing into newer generations. Here, fencing means checking validity marks to block outdated results from writing back.
 
-Ví dụ:
+Example:
 
-> Mọi kết quả đánh giá phải mang phiên bản dữ liệu/quyền đã sử dụng. Cache không được công bố hoặc sử dụng kết quả thuộc thế hệ trước sau khi điểm thực thi đã ghi nhận thế hệ mới bắt buộc.
+> Every evaluation result must carry the data/permission version used. Caches must not publish or use outcomes from an earlier generation once the enforcement point has observed a required newer generation.
 
-Cơ chế phiên bản cũng có giới hạn: nếu “phiên bản hiện hành” được đọc từ chính một cache quá cũ, nó không tự chứng minh đủ mới. Nguồn version, cách lan truyền và giới hạn độ trễ phải có hợp đồng.
+Versioning has limits too: if “current version” is read from an overly stale cache itself, it does not prove freshness. Version provenance, propagation, and latency limits require contracts.
 
-### 7.3. Không làm sống lại phiên bản cũ khi sự kiện sai thứ tự
+### 7.3. Never resurrect older versions on out-of-order events
 
-Nếu sự kiện revision 12 đến trước revision 11, consumer không được đưa trạng thái trở lại 11. Retry phải idempotent và cập nhật version phải đơn điệu trong miền phiên bản đã định nghĩa.
+If event revision 12 arrives before revision 11, consumers must not roll state back to 11. Retries must be idempotent and version updates monotonic within the defined version domain.
 
-Không so sánh các version không cùng nguồn như thể chúng là một số thứ tự toàn cục. Một hệ thống có thể cần nhiều mốc cho policy, tenant, chủ thể và tài nguyên.
+Never compare versions from distinct sources as if they formed one global sequence. A system may require separate marks for policy, tenant, subject, and resource.
 
-Khi thay định dạng hoặc policy, cần namespace/version rõ để entry cũ không được diễn giải theo ngữ nghĩa mới.
+When changing formats or policies, use clear namespaces/versions so old entries are never interpreted under new semantics.
 
-## 8. Cache ALLOW, cache DENY và xử lý sự cố
+## 8. Caching ALLOW, caching DENY, and outage handling
 
-### 8.1. Kết quả cho phép và từ chối có rủi ro khác nhau
+### 8.1. Allow and deny outcomes carry different risks
 
-- **ALLOW cũ** có thể tiếp tục cung cấp quyền đã bị thu hồi.
-- **DENY cũ** có thể trì hoãn quyền mới, gây gián đoạn và làm người dùng tưởng quyền chưa được cấp.
-- **Lỗi đánh giá** không phải một kết quả DENY nghiệp vụ ổn định.
+- **Stale ALLOW** can continue supplying revoked permissions.
+- **Stale DENY** can delay new permissions, causing outages and leading users to think permissions weren't granted.
+- **Evaluation errors** are not stable business DENY outcomes.
 
-Có thể dùng TTL khác nhau cho ALLOW và DENY theo rủi ro. Ví dụ ALLOW được tái sử dụng tối đa 25 giây còn DENY tối đa 5 giây, với điều kiện cả hai tuân thủ version và nguồn dữ liệu của chính sách mẫu.
+Different TTLs can be chosen for ALLOW and DENY based on risk. For instance, reuse ALLOW up to 25 seconds and DENY up to 5 seconds, provided both respect versions and data sources of the sample policy.
 
-Giới hạn 5 giây cho DENY không tự chứng minh quyền mới xuất hiện trong 5 giây nếu nguồn cấp quyền hoặc chỉ mục còn chậm. Cam kết cấp quyền mới phải tính toàn bộ chuỗi tương tự thu hồi.
+A 5-second DENY limit does not prove new permissions appear in 5 seconds if provisioning sources or indexes lag. Commitments for new-grant latency must measure the entire chain similarly to revocation.
 
-Không cache một timeout dưới dạng “người này không bao giờ có quyền”. Nếu cần giảm tải khi dependency lỗi, trạng thái lỗi và thời hạn phục hồi phải được quản lý riêng, không đánh đồng với quyết định chính sách.
+Never cache a timeout as “this user never has permission.” If load shedding is needed during dependency failures, manage error states and recovery windows separately rather than conflating them with policy decisions.
 
-### 8.2. Cache hỏng có thể đi theo đường đánh giá gốc
+### 8.2. Failing caches can fall back to the authoritative evaluation path
 
-Nếu cache không khả dụng nhưng nguồn phân quyền gốc còn hoạt động, hệ thống có thể đánh giá trực tiếp với giới hạn tải phù hợp.
+If caches are unavailable while authoritative authorization sources remain healthy, systems can evaluate directly with suitable load limits.
 
-Cần phân biệt:
+Distinguish:
 
-1. Cache miss bình thường.
-2. Cache trả entry không hợp lệ.
-3. Cache không đọc được.
-4. Bộ đánh giá hoặc nguồn thuộc tính không khả dụng.
-5. Không thể xác minh độ mới bắt buộc.
+1. Normal cache miss.
+2. Cache returns invalid entry.
+3. Cache unreadable.
+4. Evaluator or attribute source unavailable.
+5. Cannot verify required freshness.
 
-Ba trường hợp đầu có thể đi theo đường gốc nếu đường đó đáp ứng cùng hợp đồng an toàn. Hai trường hợp sau không được tự chuyển thành ALLOW.
+The first three can take the primary path if that path meets identical safety contracts. The last two must never turn into ALLOW automatically.
 
-### 8.3. Không kéo dài ALLOW vô hạn khi dependency lỗi
+### 8.3. Never extend ALLOW indefinitely when dependencies fail
 
-Cơ chế stale-while-revalidate cho phép dùng dữ liệu cũ trong lúc làm mới có thể phù hợp với một số dữ liệu thông thường. Với phân quyền, phải phân biệt:
+Stale-while-revalidate allows using old data during refresh for some routine data. For authorization, separate:
 
-- Mốc cần làm mới để giữ hiệu năng và giảm tuổi dữ liệu.
-- Hạn an toàn cuối cùng `usableUntil`.
+- Soft refresh marks to preserve performance and keep data young.
+- Final safety deadline `usableUntil`.
 
-Có thể làm mới nền trong khoảng đã được chấp nhận, nhưng không dùng ALLOW sau hạn an toàn chỉ vì dependency đang lỗi. Nếu nghiệp vụ chấp nhận một cửa sổ cũ bổ sung, cửa sổ đó phải được đưa vào hợp đồng thu hồi ngay từ đầu, không phát sinh âm thầm trong sự cố.
+Background refreshes can occur within acceptable bounds, yet never serve ALLOW past `usableUntil` merely because dependencies failed. If business needs accept an extra staleness window, incorporate that window into the revocation contract upfront rather than introducing it silently during incidents.
 
-Truy cập khẩn cấp, nếu có, cần danh tính, phạm vi, thời hạn và audit riêng. Nó không phải nhánh tự động “cache và PDP đều lỗi thì cho qua”.
+Emergency access, if present, needs its own identity, scope, duration, and audit. It is never an automatic “if both cache and PDP fail, allow” branch.
 
-PDP là Policy Decision Point, thành phần đánh giá chính sách. PEP là Policy Enforcement Point, thành phần thực thi kết quả như API, worker hoặc dịch vụ tải file.
+PDP is Policy Decision Point, the policy-evaluating component. PEP is Policy Enforcement Point, the outcome-enforcing component such as API, worker, or file download service.
 
-### 8.4. Cache stampede không được làm mất kiểm soát
+### 8.4. Cache stampedes must not compromise controls
 
-Khi nhiều entry cùng hết hạn, nhiều yêu cầu có thể đồng thời đánh giá lại và làm quá tải nguồn. Có thể dùng:
+When many entries expire together, concurrent requests can re-evaluate simultaneously and overload sources. Approaches include:
 
-- Gộp yêu cầu trùng khóa trong một khoảng ngắn.
-- Giới hạn số đánh giá đồng thời.
-- Phân tán thời điểm làm mới trong phạm vi không vượt hạn an toàn.
-- Làm mới sớm hoặc giới hạn tải có kiểm soát.
+- Coalescing identical-key requests briefly.
+- Limiting concurrent evaluations.
+- Jittering refresh times within safety limits.
+- Early refresh or controlled load shedding.
 
-Nếu gộp yêu cầu, khóa gộp phải có cùng phạm vi bảo mật như quyết định. Không dùng một kết quả đang tính cho người A để trả người B chỉ vì cùng tài nguyên.
+When coalescing requests, coalescing keys must match decision security scope. Never return a result computed for A to B merely because it is the same resource.
 
-Hết thời gian chờ khóa hoặc không còn ngân sách đánh giá phải dẫn đến phản hồi có kiểm soát, không trở thành lý do bỏ kiểm tra quyền. Jitter chỉ được rút ngắn hoặc nằm trong giới hạn thời gian đã được cấp, không tự tăng hạn an toàn tối đa.
+Lock wait timeouts or exhausted evaluation budgets must yield controlled responses, never reasons to skip permission checks. Jitter may only shorten or stay within granted time limits, never expand maximum safety deadlines.
 
-## 9. Bảo vệ cache khỏi giả mạo và đầu độc
+## 9. Protecting caches from tampering and poisoning
 
-Cache quyền có thể trở thành điểm cấp quyền nếu kẻ tấn công ghi được ALLOW hoặc làm sai khóa.
+Authorization caches become permission-granting points if attackers can write ALLOW or manipulate keys.
 
-Yêu cầu bảo vệ nên bao gồm:
+Protective requirements should include:
 
-- Chỉ dịch vụ được ủy quyền được ghi loại entry tương ứng.
-- Danh tính và quyền truy cập kho cache được giới hạn theo nhiệm vụ.
-- Bảo vệ kênh truyền và dữ liệu lưu theo mức nhạy cảm.
-- Tách namespace giữa môi trường, dịch vụ và phiên bản.
-- Kiểm tra cấu trúc, version, hạn và nguồn entry.
-- Không tin một entry chỉ vì đọc được từ mạng nội bộ.
-- Không nhận cache key hoàn chỉnh hoặc nội dung entry do khách cung cấp như dữ liệu có thẩm quyền.
-- Không để endpoint debug ghi/xóa/tải toàn bộ quyết định cho người không có quyền.
+- Only authorized services may write corresponding entry types.
+- Cache store identities and access rights restricted by duty.
+- Protect channels and stored data per sensitivity level.
+- Isolate namespaces across environments, services, and versions.
+- Validate entry structure, versions, expirations, and provenance.
+- Never trust entries merely because they came from an internal network.
+- Never accept complete cache keys or entry contents from clients as authoritative data.
+- Never expose debug endpoints letting unauthorized users write/delete/dump all decisions.
 
-Tùy ranh giới tin cậy, có thể cần cơ chế kiểm chứng toàn vẹn như MAC hoặc chữ ký ngoài kiểm soát truy cập kho. Điều này không thay kiểm tra hạn, version hoặc thu hồi.
+Depending on trust boundaries, integrity checks like MACs or signatures may be needed beyond store access controls. This does not replace expiration, version, or revocation checks.
 
-Entry bị hỏng hoặc không xác minh được có thể được bỏ và đi theo đường đánh giá gốc hợp lệ. Không “sửa” một entry thiếu điều kiện bằng cách giữ effect ALLOW rồi bỏ các trường không hiểu.
+Corrupt or unverifiable entries can be discarded and fall back to valid primary evaluation paths. Never “repair” an incomplete entry by keeping effect ALLOW while dropping unrecognized fields.
 
-Cache miss, thời gian phản hồi và metric cũng có thể tiết lộ người dùng hoặc tài nguyên nào tồn tại. API công khai cần hạn chế tiết lộ và không đưa danh sách khóa vào thông báo lỗi.
+Cache misses, response timings, and metrics can also expose which users or resources exist. Public APIs must limit disclosure and omit key lists from error messages.
 
-## 10. Không bỏ sót cache phản hồi, file và luồng dài
+## 10. Do not overlook response caches, files, and long-lived streams
 
-### 10.1. Cache quyền và cache nội dung cần phối hợp
+### 10.1. Permission caches and content caches must coordinate
 
-Một chuỗi nguy hiểm:
+A dangerous chain:
 
-1. API kiểm tra quyền và tạo phản hồi chứa dữ liệu riêng tư.
-2. Reverse proxy cache phản hồi theo URL.
-3. Người khác gọi cùng URL.
-4. Proxy trả nội dung mà không chạy lại kiểm tra quyền.
+1. API checks permissions and builds a response containing private data.
+2. Reverse proxy caches response by URL.
+3. Someone else calls the same URL.
+4. Proxy serves cached content without re-running permission checks.
 
-Ngay cả khi cache quyết định được thiết kế đúng, hệ thống vẫn lộ dữ liệu.
+Even with a well-designed decision cache, the system still leaks data.
 
-Đặc tả cần quy định endpoint nào được cache phản hồi, phạm vi chia sẻ và nơi thực thi quyền trên mỗi lần phục vụ. Nếu không có thiết kế cache dùng chung an toàn, phản hồi nhạy cảm phải có chỉ dẫn lưu trữ phù hợp và cấu hình proxy/CDN không tái sử dụng trái phạm vi.
+Specifications must state which endpoints allow response caching, sharing scopes, and where permissions run per delivery. Without safe shared-cache design, sensitive responses need appropriate caching directives and proxy/CDN configs preventing out-of-scope reuse.
 
-Chỉ thêm một header hoặc đưa Authorization vào Vary không tự chứng minh toàn bộ luồng an toàn. Cần xét cấu hình thực tế, cookie, tenant, cơ chế chuẩn hóa khóa và quyền đã bị thu hồi.
+Adding one header or putting `Authorization` in `Vary` does not prove the whole flow is safe. Inspect actual configurations, cookies, tenants, key normalization, and revoked permissions.
 
-### 10.2. Không cấp khả năng truy cập sống lâu hơn hợp đồng
+### 10.2. Never issue capabilities outliving the contract
 
-Sau một cache hit ALLOW, API có thể cấp URL tải hoặc token tác vụ. Nếu mỗi lần như vậy lại cấp 1 giờ truy cập, entry chỉ còn hợp lệ 2 giây vẫn có thể tạo tác dụng kéo dài 1 giờ.
+After an ALLOW cache hit, an API might issue a download URL or task token. If every issuance grants 1 hour of access, an entry with only 2 seconds of validity left can create a 1-hour effect.
 
-Yêu cầu phải giới hạn artifact được cấp theo hợp đồng riêng có kiểm tra thu hồi, hoặc theo thời hạn còn lại phù hợp của bằng chứng đã dùng. Không để một quyết định ngắn hạn tạo ra khả năng truy cập dài hạn không được kiểm soát.
+Requirements must limit issued artifacts under a separate revocation-checked contract, or bind them to remaining lifetime of underlying evidence. Never let short-lived decisions mint long-lived uncontrolled capabilities.
 
-Tương tự, tác vụ nền phải kiểm tra lại quyền tại các điểm đã quy định, không coi ALLOW khi xếp hàng là giấy phép vĩnh viễn cho toàn bộ quá trình.
+Likewise, background tasks must re-check permissions at specified points rather than treating queue-time ALLOW as a perpetual license.
 
-### 10.3. Định nghĩa phạm vi thu hồi cho streaming
+### 10.3. Defining revocation scope for streaming
 
-Với WebSocket, tải file dài hoặc stream sự kiện, cần nói rõ:
+For WebSockets, long file downloads, or event streams, state clearly:
 
-- Chỉ kiểm tra khi mở kết nối hay kiểm tra lại định kỳ.
-- Thu hồi có làm ngừng gửi dữ liệu mới không.
-- Khoảng tối đa từ thu hồi đến lần kiểm tra hoặc ngắt.
-- Cách phân quyền từng kênh, tài nguyên hoặc thông điệp.
-- Điều gì xảy ra khi dependency không đáp ứng độ mới.
+- Whether checks run only at connection open or periodically.
+- Whether revocation stops sending new data.
+- Maximum window from revocation to next check or disconnect.
+- How individual channels, resources, or messages are authorized.
+- What happens when dependencies fail freshness checks.
 
-Hệ thống không thể lấy lại dữ liệu đã được gửi và lưu ở thiết bị người dùng. Cam kết thu hồi cần tập trung vào khả năng tiếp tục truy cập hoặc nhận dữ liệu mới, với điểm bắt đầu và giới hạn đo rõ ràng.
+Systems cannot claw back data already transmitted and saved on user devices. Revocation commitments should focus on continued access or receiving new data, with clear start marks and measurement bounds.
 
-## 11. Minh họa luồng thực thi có cache
+## 11. Illustrating a cached execution flow
 
-Đoạn mã giả dưới đây dùng cho một API đọc được phép cache theo chính sách. Nó minh họa các điều kiện, không cung cấp một triển khai nhất quán phân tán hoàn chỉnh.
+The pseudocode below suits a read API permitted to cache under policy. It illustrates required conditions rather than providing a complete distributed consistency implementation.
 
 ```text
 function authorizeAndRead(request):
@@ -456,7 +456,7 @@ function authorizeAndRead(request):
             return controlledServiceFailure()
 
         entry = deriveBoundedEntry(result, requirements)
-        # Phải ngăn kết quả của thế hệ cũ ghi đè sau invalidation.
+        # Must prevent stale-generation results overwriting post-invalidation.
         publishOnlyUnderValidGeneration(cacheKey, entry, currentBounds)
 
         if not isReusable(entry, context, currentBounds, serverNow()):
@@ -472,122 +472,122 @@ function authorizeAndRead(request):
     return readDataConsistentWithAuthorization(metadata, entry)
 ```
 
-Các hàm về version, freshness và generation phải có hợp đồng thực sự. Một lần CAS trên cache cục bộ không tự ngăn được việc nguồn đã thu hồi nhưng sự kiện chưa đến. Khi không có kiểm tra tức thời, giới hạn độ trễ đó phải nằm trong ngân sách được chấp nhận.
+Version, freshness, and generation functions need real contracts. A local-cache CAS alone does not stop stale results when the source already revoked permissions before events arrived. Without instant checks, that propagation delay must fit inside accepted budgets.
 
-Quyền phải còn phù hợp ở điểm thực thi dữ liệu. Nếu metadata hoặc điều kiện nhạy cảm thay đổi sau kiểm tra, cần kiểm tra phiên bản hoặc đánh giá lại theo thiết kế. Không dùng mã giả để suy ra rằng kiểm tra rồi đọc ở bất kỳ khoảng cách thời gian nào cũng an toàn.
+Permissions must remain valid at data execution points. If metadata or sensitive conditions change after checking, verify versions or re-evaluate per design. Never use pseudocode to argue that checking then reading at arbitrary gaps is always safe.
 
-## 12. Bộ yêu cầu mẫu có thể nghiệm thu
+## 12. Sample verifiable requirements set
 
-Bộ dưới đây dành cho nền tảng tài liệu giả định. TTL và ngưỡng đo là ví dụ cần điều chỉnh theo rủi ro, kiến trúc và tải thực tế.
+This set targets a hypothetical document platform. TTLs and measurement thresholds are examples needing adjustment to real risks, architecture, and load.
 
-| ID | Yêu cầu | Tiêu chí kiểm chứng |
+| ID | Requirement | Verification criteria |
 |---|---|---|
-| AC-01 | Quyết định chỉ được dùng lại cho cùng chủ thể, tenant, hành động, kiểu/ID tài nguyên và ngữ cảnh ảnh hưởng quyền | Cùng user/resource nhưng khác tenant, action hoặc người được đại diện không dùng nhầm entry |
-| AC-02 | Mọi đầu vào quyết định phải có nguồn tin cậy; version từ khách hoặc token cũ không tự đại diện trạng thái hiện hành | Sửa role, tenant, auth_time hoặc revision tự khai không tạo quyền |
-| AC-03 | ALLOW của nhóm API đọc mẫu được tái sử dụng tối đa 25 giây từ đánh giá và không vượt hạn của các điều kiện phụ thuộc | MFA chỉ còn 10 giây độ mới thì entry không dùng được sau 10 giây |
-| AC-04 | Tại thời điểm bằng usableUntil, entry không được tái sử dụng; copy giữa L2/L1 không kéo dài hạn | Hit liên tục, copy qua tầng hoặc restart không làm trẻ quyết định |
-| AC-05 | Quan hệ thu hồi không tiếp tục tạo quyền sau tối đa 60 giây từ khi nguồn có thẩm quyền ghi nhận thành công | Đo toàn chuỗi gồm nguồn cũ, cache, replica, worker, file và điểm thực thi |
-| AC-06 | Invalidation phải xử lý được sự kiện trùng/sai thứ tự và có cơ chế phục hồi khi mất sự kiện | Revision 12 rồi 11 không đưa trạng thái về cũ; mất sự kiện không vượt thời hạn thu hồi |
-| AC-07 | Kết quả đánh giá đang chạy bằng thế hệ cũ không được làm sống lại quyền quá hợp đồng sau invalidation | Tạm dừng evaluator trước ghi cache, thu hồi, rồi cho ghi tiếp vẫn không vượt cam kết |
-| AC-08 | Entry sai cấu trúc, nguồn, toàn vẹn, policy version hoặc nghĩa vụ không được dùng như ALLOW | Chèn entry lỗi hoặc policy cũ không trả dữ liệu nhạy cảm |
-| AC-09 | Cache không khả dụng được đi đường đánh giá gốc khi đường đó đáp ứng cùng yêu cầu; thiếu nguồn đủ mới thì không cấp quyền | Tắt cache còn PDP tốt vẫn xử lý hợp lệ; PDP/nguồn lỗi không cho qua |
-| AC-10 | Không dùng ALLOW sau hạn an toàn khi làm mới nền hoặc dependency lỗi | stale-while-revalidate và chế độ sự cố không kéo dài usableUntil |
-| AC-11 | Nghĩa vụ ghi audit, lọc trường và kiểm tra phạm vi phải được thực hiện trên mọi cache hit | Hai lần dùng cùng ALLOW đều có audit cần thiết và chỉ nhận trường được phép |
-| AC-12 | Quota, xác nhận hoặc quyền dùng một lần phải được tiêu thụ nguyên tử riêng, không được tái sử dụng từ cache | Hai yêu cầu cùng hit không cùng dùng được một lượt còn lại |
-| AC-13 | DENY của nhóm API mẫu được tái sử dụng tối đa 5 giây; timeout không được lưu như DENY nghiệp vụ bền vững | Quyền mới được đánh giá lại theo hợp đồng; sự cố không tạo từ chối kéo dài ngoài chính sách |
-| AC-14 | Tác vụ cấp quyền quản trị mẫu không dùng ALLOW giữa các yêu cầu và phải kiểm tra điều kiện hiện hành tại điểm ghi | Quyền nguồn bị thay trước commit không bị bỏ qua do cache |
-| AC-15 | Phản hồi, URL tải, token tác vụ và stream không được vượt hợp đồng truy cập chỉ vì đã có cache hit | Nội dung/đường tải không tiếp tục dùng quyền cũ ngoài giới hạn đã quy định |
-| AC-16 | Metrics/log phải phân biệt hit hợp lệ, entry cũ, invalidation, lỗi và không ghi token hoặc dữ liệu nhạy cảm ngoài chính sách | Điều tra được một quyết định cũ được dùng ở đâu mà không cần lộ bí mật |
-| AC-17 | Gộp yêu cầu và giới hạn tải không được trộn chủ thể/ngữ cảnh hoặc bỏ kiểm tra khi hết ngân sách | Stampede, timeout khóa và quá tải không tạo ALLOW ngoài quyền |
+| AC-01 | Decisions may be reused only for identical subject, tenant, action, resource type/ID, and permission-affecting context | Identical user/resource with different tenant, action, or represented user cannot share entries |
+| AC-02 | All decision inputs require trusted sources; client versions or stale tokens do not self-assert current state | Altering self-declared roles, tenant, `auth_time`, or revision grants no permissions |
+| AC-03 | ALLOW for sample read APIs is reusable up to 25 seconds from evaluation and never beyond underlying condition bounds | With only 10 seconds MFA freshness left, entry cannot be used past 10 seconds |
+| AC-04 | At time equal to `usableUntil`, entries are unusable; copying between L2/L1 never extends expiration | Continuous hits, cross-tier copies, or restarts never make decisions younger |
+| AC-05 | Revoked relationships must stop generating permissions within at most 60 seconds from successful commit at authoritative source | Measure entire chain: stale source, caches, replicas, workers, files, and enforcement points |
+| AC-06 | Invalidation handles duplicate/out-of-order events and recovers from dropped events | Revision 12 then 11 never regresses state; dropped events do not breach revocation deadlines |
+| AC-07 | In-flight stale-generation evaluations must not resurrect permissions past contract post-invalidation | Pause evaluator before cache write, revoke, resume write; still stays within commitment |
+| AC-08 | Entries failing structure, provenance, integrity, policy version, or obligations never act as ALLOW | Injecting corrupt entries or old policies returns no sensitive data |
+| AC-09 | Unreachable caches may fall back to primary evaluation when meeting identical requirements; lacking fresh sources grants nothing | Disable cache with healthy PDP still works validly; failing PDP/source lets nothing pass |
+| AC-10 | Never use ALLOW past safety deadline during background refreshes or dependency failures | `stale-while-revalidate` and outage modes never extend `usableUntil` |
+| AC-11 | Audit logging, field filtering, and scope checks must run on every cache hit | Two uses of the same ALLOW both log required audits and return only permitted fields |
+| AC-12 | Quotas, confirmations, or single-use rights must consume atomically separately, never reused from cache | Two concurrent hitting requests cannot both spend one remaining use |
+| AC-13 | DENY for sample APIs is reusable up to 5 seconds; timeouts must not store as durable business DENY | Newly granted rights re-evaluate per contract; outages cause no prolonged policy-external denials |
+| AC-14 | Sample admin permission-grant tasks never reuse ALLOW across requests and verify current conditions at write point | Source rights altered before commit are not bypassed via cache |
+| AC-15 | Responses, download URLs, task tokens, and streams must not outlive access contracts merely due to cache hits | Contents/download paths stop using stale rights within defined limits |
+| AC-16 | Metrics/logs distinguish valid hits, stale entries, invalidations, and errors without logging tokens or out-of-policy sensitive data | Can trace where a stale decision was used without exposing secrets |
+| AC-17 | Request coalescing and load limits must not mix subjects/contexts or skip checks when budgets exhaust | Stampedes, lock timeouts, and overload create no out-of-permission ALLOW |
 
-AC-05 đo việc ngừng sử dụng nguồn quyền bị thu hồi. Nếu người dùng còn đường cấp quyền khác hợp lệ, họ có thể vẫn được phép. Muốn nghiệm thu “mất mọi quyền”, dữ liệu kiểm thử phải loại bỏ các đường còn lại hoặc áp dụng lệnh chặn theo chính sách.
+AC-05 measures ceasing use of the revoked permission source. If a user holds another valid granting path, they may still be allowed. To verify “losing all access,” test data must remove remaining paths or apply a policy block.
 
-AC-13 không cam kết quyền mới xuất hiện sau đúng 5 giây chỉ từ TTL DENY. Cần thêm giới hạn độ trễ cấp quyền từ nguồn đến nơi thực thi nếu sản phẩm có cam kết đó.
+AC-13 does not promise new permissions appear within 5 seconds solely from DENY TTL. Add provisioning-to-enforcement latency bounds if the product commits to them.
 
-AC-14 cũng yêu cầu xem xét cache thuộc tính và tính đồng thời, không chỉ tắt một lời gọi cache quyết định.
+AC-14 also requires addressing attribute caches and concurrency, not merely disabling one decision-cache lookup.
 
-## 13. Truy vết rủi ro với kiến trúc và kiểm thử
+## 13. Tracing risks to architecture and tests
 
-| Rủi ro | Yêu cầu chính | Thành phần thực thi | Kiểm thử đại diện |
+| Risk | Key requirements | Enforcement components | Representative test |
 |---|---|---|---|
-| Dùng nhầm quyền của người/tenant khác | AC-01, AC-02 | Tạo context, chuẩn hóa khóa, PEP | Đổi tenant/action/subject với cùng ID tài nguyên |
-| Quyền cũ tồn tại quá lâu | AC-03, AC-04, AC-05 | Nguồn thuộc tính, L1/L2, TTL | Thu hồi ngay sau khi cache được nạp, đọc sát ranh giới |
-| Sự kiện thu hồi không đến | AC-05, AC-06 | Outbox, consumer, phục hồi version | Mất kết nối, mất/trùng/sai thứ tự sự kiện |
-| Đánh giá cũ ghi sau invalidation | AC-07 | Evaluator, publication, generation | Điều khiển thứ tự đọc–thu hồi–ghi cache |
-| Entry bị giả hoặc đầu độc | AC-08 | Kho cache, kiểm chứng entry | Chèn ALLOW giả, sai schema hoặc policy |
-| Sự cố trở thành đường vượt quyền | AC-09, AC-10 | Fallback, circuit/load control | Tắt cache/PDP/nguồn và thử entry đã quá hạn |
-| Bỏ nghĩa vụ khi hit | AC-11, AC-12 | PEP, audit, kiểm soát quota | Cache hit lặp lại và yêu cầu đồng thời |
-| Gián đoạn do DENY cũ | AC-13 | Negative cache, cấp quyền | Cấp quyền sau DENY và đo thời gian phục hồi |
-| Hành động nhạy cảm dùng quyền cũ | AC-14 | Dịch vụ quản trị, điểm commit | Đổi quyền cạnh tranh với thao tác ghi |
-| Nội dung/file bypass cache quyền | AC-15 | Proxy/CDN, file, worker, stream | Quyền mất nhưng URL/kết nối vẫn tồn tại |
-| Không điều tra được độ cũ | AC-16 | Logging, metrics, version trace | Truy một quyết định qua nguồn và các tầng |
-| Quá tải làm mất ranh giới | AC-17 | Gộp yêu cầu, giới hạn đánh giá | Nhiều người dùng gọi cùng tài nguyên khi cache lạnh |
+| Using wrong user/tenant permissions | AC-01, AC-02 | Context builder, key canonicalization, PEP | Swap tenant/action/subject on same resource ID |
+| Stale permissions survive too long | AC-03, AC-04, AC-05 | Attribute sources, L1/L2, TTLs | Revoke right after warming cache, read near boundaries |
+| Revocation events fail to arrive | AC-05, AC-06 | Outbox, consumers, version recovery | Disconnections, dropped/duplicate/out-of-order events |
+| Stale evaluation writes post-invalidation | AC-07 | Evaluator, publication, generation fencing | Control read–revoke–cache-write ordering |
+| Forged or poisoned entries | AC-08 | Cache store, entry verification | Inject fake ALLOW, bad schema, or old policy |
+| Outages become bypass paths | AC-09, AC-10 | Fallbacks, circuit/load controls | Disable cache/PDP/source and test expired entries |
+| Skipping obligations on hits | AC-11, AC-12 | PEP, auditing, quota controls | Repeated cache hits and concurrent requests |
+| Outage from stale DENY | AC-13 | Negative caching, provisioning | Grant after DENY and measure recovery time |
+| Sensitive actions use stale rights | AC-14 | Admin services, commit points | Concurrent permission changes alongside writes |
+| Content/files bypass permission caches | AC-15 | Proxies/CDNs, files, workers, streams | Permissions lost while URLs/connections persist |
+| Cannot investigate staleness | AC-16 | Logging, metrics, version traces | Trace one decision across sources and tiers |
+| Overload breaks boundaries | AC-17 | Request coalescing, evaluation limits | Multiple users hit same resource on cold cache |
 
-Ma trận cho thấy tối ưu cache liên quan nhiều thành phần ngoài kho cache. Một yêu cầu không có điểm thực thi hoặc một tầng chưa được đo là khoảng trống cần làm rõ trước nghiệm thu.
+The matrix shows cache optimization spans many components beyond the cache store. A requirement without an enforcement point or an unmeasured tier is a gap to resolve before acceptance.
 
-## 14. Kế hoạch kiểm thử có chủ đích
+## 14. Purposeful test plan
 
-### 14.1. Chuẩn bị dữ liệu và khả năng điều khiển thời gian
+### 14.1. Preparing data and time control
 
-Một bộ dữ liệu hữu ích gồm:
+A useful dataset includes:
 
-- Hai tenant có tài nguyên trùng ID cục bộ.
-- Hai người dùng cùng role nhưng khác quyền đối tượng.
-- Một người có nhiều đường được cấp quyền.
-- Một dịch vụ thực hiện thay hai người dùng khác nhau.
-- Chính sách có read, edit, export và điều kiện MFA gần đây.
-- L1, L2 và một nguồn thuộc tính có thể tạo độ trễ.
-- Một tác vụ chờ, một file tải và một stream đang mở.
-- Khả năng chủ động trì hoãn evaluator, consumer và dependency.
+- Two tenants with colliding local resource IDs.
+- Two users holding the same role yet different object permissions.
+- One person with multiple permission-granting paths.
+- One service acting on behalf of two different users.
+- Policies featuring read, edit, export, and recent MFA conditions.
+- L1, L2, and an attribute source capable of simulated delay.
+- One queued task, one download file, and one open stream.
+- Ability to deliberately pause evaluators, consumers, and dependencies.
 
-Kiểm thử thời gian nên dùng mốc có kiểm soát khi có thể. Chỉ chờ ngẫu nhiên vài giây rồi thử lại thường không chứng minh được hành vi ranh giới hoặc cuộc đua.
+Time tests should use controllable clocks whenever possible. Randomly waiting a few seconds and retrying fails to prove boundary behavior or race handling.
 
-### 14.2. Các tình huống cần bao phủ
+### 14.2. Scenarios to cover
 
-| Tình huống | Cách kiểm thử | Kết quả mong đợi |
+| Scenario | How to test | Expected outcome |
 |---|---|---|
-| Hit hợp lệ | Lặp cùng yêu cầu trong hạn, không đổi điều kiện | Có thể dùng cache nhưng vẫn thực hiện nghĩa vụ |
-| Khác hành động | Dùng cache read rồi gọi edit/export | Không dùng nhầm ALLOW |
-| Khác tenant/chủ thể | Giữ resource ID, đổi người hoặc tenant | Không rò dữ liệu giữa phạm vi |
-| Khác ủy quyền | Dịch vụ gọi thay A rồi thay B | Quyền của A không chuyển cho B |
-| Hạn chứng thực gần hết | MFA còn 10 giây, TTL chung 25 giây | Entry chỉ dùng trong giới hạn MFA |
-| Đúng lúc hết hạn | Gọi ngay trước, đúng và sau usableUntil | Tại hạn không tái sử dụng entry |
-| Sao chép cache | Nạp L1 từ L2 ngay trước hạn | Hạn gốc không được kéo dài |
-| Sliding expiration | Hit liên tục sau thu hồi | Không duy trì ALLOW vô hạn |
-| Nguồn cũ | Xóa decision cache nhưng giữ membership cũ | Không vượt ngân sách độ cũ đã đặc tả |
-| Thu hồi nhiều đường | Xóa một quan hệ rồi xóa toàn bộ nguồn quyền | Phân biệt quyền còn hợp lệ và quyền đã hết |
-| Mất invalidation | Chặn sự kiện đến một nút | Nút đó vẫn dừng dùng quyền cũ trước giới hạn |
-| Sai thứ tự | Gửi revision mới rồi cũ | Không lùi trạng thái/version |
-| Ghi kết quả muộn | Giữ evaluator cũ, thu hồi, xử lý invalidation rồi cho ghi tiếp | Không làm sống lại quyền ngoài hợp đồng |
-| Giả version | Gửi revision cũ/mới tùy ý từ khách | Không làm giảm mốc bắt buộc hoặc tạo quyền |
-| Cache lỗi | Làm kho cache timeout | Chỉ fallback sang đường gốc an toàn |
-| Nguồn lỗi | Cho entry quá hạn rồi tắt nguồn | Không dùng lại ALLOW quá hạn |
-| Nghĩa vụ | Hai cache hit cho cùng hành động có audit/filter | Cả hai đều được ghi nhận/lọc đúng |
-| Quyền một lần | Hai yêu cầu đồng thời cùng hit ALLOW | Chỉ một lần tiêu thụ được phép |
-| Stampede | Nhiều yêu cầu cùng hết hạn | Không trộn context và không bỏ quyền khi quá tải |
-| Cache phản hồi | A mở URL rồi B mở cùng URL | B không nhận nội dung riêng của A |
-| Artifact dài hạn | Cấp URL khi ALLOW sắp hết | URL không phá cam kết thu hồi |
-| Stream/tác vụ | Thu hồi khi đang mở hoặc chờ thực thi | Dừng cấp dữ liệu mới theo mốc đã quy định |
-| Restart/đồng hồ | Khởi động lại hoặc điều chỉnh thời gian có kiểm soát | Không gia hạn quyết định ngoài chính sách |
+| Valid hit | Repeat identical request within limit, unchanged conditions | Can use cache while still fulfilling obligations |
+| Different action | Cache read then call edit/export | Never misuses ALLOW |
+| Different tenant/subject | Keep resource ID, swap user or tenant | Zero cross-scope data leakage |
+| Different delegation | Service calls on behalf of A then B | A's permissions do not transfer to B |
+| Near auth expiry | MFA has 10s left, global TTL is 25s | Entry usable only within MFA bound |
+| Exact expiration | Call just before, at, and after `usableUntil` | At exact limit, entry is not reused |
+| Cache copy | Populate L1 from L2 right before expiration | Original deadline is not extended |
+| Sliding expiration | Continuous hits post-revocation | Does not keep ALLOW alive indefinitely |
+| Stale source | Clear decision cache while keeping stale membership | Stays within specified staleness budget |
+| Multi-path revocation | Remove one relation then all permission sources | Distinguishes still-valid vs. fully revoked rights |
+| Dropped invalidation | Block event delivery to one node | Node still stops using old rights before limit |
+| Out-of-order | Send newer revision then older revision | Does not regress state/version |
+| Late write | Pause stale evaluator, revoke, process invalidation, resume write | Does not resurrect permissions outside contract |
+| Spoofed version | Client sends arbitrary old/new revisions | Does not lower required marks or grant permissions |
+| Cache error | Induce cache store timeout | Falls back only to safe primary path |
+| Source error | Let entry expire then disable source | Never reuses expired ALLOW |
+| Obligations | Two cache hits for action with audit/filter | Both properly logged/filtered |
+| Single-use permission | Two concurrent requests hit ALLOW | Only one consumption permitted |
+| Stampede | Many requests expire together | No mixed contexts and no skipped checks under overload |
+| Response cache | A opens URL then B opens same URL | B receives no private content belonging to A |
+| Long-lived artifacts | Issue URL as ALLOW nears expiry | URL does not break revocation commitments |
+| Streams/tasks | Revoke while open or queued | Stops delivering new data per defined mark |
+| Restarts/clocks | Controlled restarts or clock adjustments | Never extends decisions outside policy |
 
-### 14.3. Bằng chứng nghiệm thu
+### 14.3. Acceptance evidence
 
-Cần đối chiếu:
+Reconcile:
 
-- Thời điểm nguồn chấp nhận thay đổi.
-- Version hoặc revision trước/sau.
-- Thời điểm đánh giá và nguồn dữ liệu đã dùng.
-- usableUntil ban đầu và sau khi copy.
-- Cache layer, hit/miss và lý do bỏ entry.
-- Quyết định tại PEP và tác dụng dữ liệu thực sự.
-- Điểm cuối cùng còn sử dụng quyền cũ.
-- Audit và trạng thái token/file/tác vụ liên quan.
+- Timestamp when source accepted change.
+- Before/after versions or revisions.
+- Evaluation timestamp and data sources used.
+- Initial `usableUntil` and post-copy `usableUntil`.
+- Cache tiers, hits/misses, and entry eviction reasons.
+- Decisions at PEP and actual data side effects.
+- Last point in time still using stale permissions.
+- Audits and states of related tokens/files/tasks.
 
-Không chỉ dựa vào tỷ lệ hit cao hoặc vài phản hồi 403. Phải chứng minh không có nội dung, thông điệp, file hoặc tác dụng ghi trái phép được tạo ra sau giới hạn.
+Never rely solely on high hit rates or a few `403` responses. Prove zero unauthorized contents, messages, files, or write effects occurred past limits.
 
-## 15. Quan sát vận hành và quản lý thay đổi
+## 15. Operational observability and change management
 
-### 15.1. Sự kiện cần phân biệt
+### 15.1. Events to distinguish
 
 ```text
 authz.cache.valid_hit
@@ -602,60 +602,60 @@ authz.cache.fallback_evaluation
 authz.evaluation.indeterminate
 ```
 
-Có thể lấy mẫu các sự kiện lưu lượng lớn theo chính sách, nhưng audit bắt buộc của hành động nhạy cảm không được biến mất chỉ vì lấy mẫu cache log.
+High-volume events can be sampled per policy, yet mandatory audits for sensitive actions must never disappear because of cache-log sampling.
 
-Trường hữu ích gồm định danh tương quan, tầng cache, hành động, policy version, revision, tuổi entry, hạn và reason code. Không ghi raw token, toàn bộ thuộc tính nhạy cảm hoặc payload tài liệu. Nhãn metric không nên chứa từng user ID/resource ID nếu làm lộ dữ liệu hoặc tạo số lượng chuỗi đo không kiểm soát.
+Useful fields include correlation ID, cache tier, action, policy version, revision, entry age, deadline, and reason code. Do not log raw tokens, entire sensitive attribute sets, or document payloads. Metric labels should omit per-user/per-resource IDs if doing so leaks data or creates unbounded cardinality.
 
-### 15.2. Chỉ số cần có định nghĩa
+### 15.2. Metrics requiring definitions
 
-| Chỉ số | Định nghĩa mẫu | Cách diễn giải |
+| Metric | Sample definition | Interpretation |
 |---|---|---|
-| Tỷ lệ hit hợp lệ | Số lần tái sử dụng entry đạt mọi điều kiện / tổng số yêu cầu thuộc nhóm được cache | Khác tỷ lệ đọc thấy key trong kho |
-| Tuổi quyết định khi dùng | Thời điểm sử dụng trừ evaluatedAt, theo quy tắc thời gian đã định | Không thay thế tuổi của dữ liệu nguồn |
-| Độ trễ invalidation | Từ nguồn ghi nhận đến consumer áp dụng | Cần theo từng tầng/vùng quan trọng |
-| Độ trễ thu hồi thực tế | Từ nguồn ghi nhận đến mọi PEP trong phạm vi ngừng dùng nguồn quyền cũ | Đo kết quả bảo mật, không chỉ đường sự kiện |
-| Kết quả cũ bị chặn | Số lần từ chối publication/use vì generation cũ | Phát hiện cuộc đua và độ trễ evaluator |
-| Tỷ lệ fallback | Yêu cầu đi đường đánh giá gốc do cache lỗi / tổng yêu cầu tương ứng | Theo dõi tải và khả năng phục hồi |
-| Tỷ lệ chưa xác định | INDETERMINATE / tổng đánh giá | Phân biệt với DENY hợp lệ |
-| Vi phạm hạn an toàn | Số lần tái sử dụng sau usableUntil | Mục tiêu của chính sách mẫu là 0 |
+| Valid hit ratio | Reuses meeting all conditions / total cache-eligible requests | Differs from finding a key in the store |
+| Decision age at use | Usage timestamp minus `evaluatedAt`, per time rules | Does not replace source data age |
+| Invalidation lag | From source commit to consumer application | Track per critical tier/region |
+| Actual revocation latency | From source commit to all in-scope PEPs ceasing stale source use | Measures security result, not just event pipeline |
+| Stale results blocked | Publication/use rejections due to old generation | Detects races and evaluator lag |
+| Fallback rate | Requests taking primary path due to cache failure / eligible total | Monitors load and resilience |
+| Indeterminate rate | INDETERMINATE / total evaluations | Distinguishes from valid DENY |
+| Safety deadline breaches | Reuses past `usableUntil` | Sample policy target is 0 |
 
-Ví dụ yêu cầu hiệu năng có thể là p95 kiểm tra quyền từ PEP không quá 40 ms dưới tải 300 yêu cầu/giây trong môi trường, kích thước dữ liệu và tỷ lệ cache hit được mô tả. Đo thêm cache lạnh và dependency chậm để hiểu đường fallback.
+For example, a performance requirement might be p95 PEP check under 40 ms at 300 requests/second in a described environment, dataset size, and hit rate. Also measure cold caches and slow dependencies to understand fallback paths.
 
-Tỷ lệ hit thấp có thể là tối ưu hóa chưa hiệu quả, nhưng tỷ lệ hit quá cao cũng không chứng minh an toàn: khóa quá rộng hoặc entry được kéo dài sai cũng có thể tạo số đo đẹp.
+Low hit rates can signal poor optimization, yet excessively high hit rates do not prove safety: overly broad keys or wrongly extended entries can also paint pretty numbers.
 
-### 15.3. Thay đổi TTL, khóa hoặc policy là thay đổi bảo mật
+### 15.3. Changing TTLs, keys, or policies is a security change
 
-Khi thay TTL, cần tính lại ngân sách thu hồi. Khi đổi khóa, phải xem có entry cũ bị dùng dưới nghĩa mới không. Khi đổi policy hoặc schema entry, cần version và kế hoạch loại bỏ dữ liệu không tương thích.
+When changing TTLs, recalculate revocation budgets. When changing keys, verify old entries are not reused under new meanings. When changing policies or entry schemas, require versioning and plans to purge incompatible data.
 
-Quay lại phiên bản phần mềm không được làm sống lại cache hoặc quyền đã thu hồi. Thao tác rollback cần giữ nguyên các ràng buộc về trạng thái quyền hiện hành, không chỉ đưa ứng dụng về một bản chạy được.
+Software rollbacks must not resurrect caches or revoked permissions. Rollback operations must uphold current permission-state constraints rather than merely reverting to runnable binaries.
 
-## 16. Những đặc tả cần làm rõ
+## 16. Specifications needing clarification
 
-| Cách viết chưa đủ | Khoảng trống | Cách viết cụ thể hơn |
+| Insufficient phrasing | Gap | More concrete phrasing |
 |---|---|---|
-| “Cache quyền 1 phút” | Không rõ nguồn cũ, tầng cache và thời điểm tính | Nêu đối tượng cache, evaluatedAt, hạn, độ mới nguồn và ngân sách thu hồi |
-| “Key theo user và role” | Bỏ tài nguyên, hành động, tenant và ngữ cảnh | Liệt kê đầu vào ảnh hưởng quyết định và cách chuẩn hóa |
-| “Có sự kiện là thu hồi ngay” | Sự kiện có thể mất, chậm hoặc bị ghi đè bởi evaluator cũ | Nêu độ trễ, phục hồi, fencing và TTL dự phòng |
-| “Cache hit thì bỏ qua kiểm tra” | Bỏ phiên, nghĩa vụ và thời hạn động | Nêu điều kiện entry được tái sử dụng và việc vẫn phải làm mỗi lần |
-| “PDP lỗi thì dùng kết quả gần nhất” | Không có giới hạn cũ cuối cùng | Chỉ dùng trong usableUntil đã được chấp nhận |
-| “Xóa cache là xong” | Nguồn thuộc tính, phản hồi và URL vẫn có thể cũ | Theo toàn bộ đường quyết định và cung cấp dữ liệu |
-| “Version trong JWT là version hiện tại” | Token chỉ phản ánh thời điểm phát hành | Có cách đối chiếu nguồn đủ mới hoặc giới hạn độ cũ rõ |
-| “Hit rate đạt 95% nên an toàn” | Chỉ là chỉ số hiệu năng | Nghiệm thu khóa, thu hồi, nghĩa vụ và tác dụng thực tế |
+| “Cache permissions 1 minute” | Unclear stale sources, tiers, and start point | Name cached object, `evaluatedAt`, deadline, source freshness, and revocation budget |
+| “Key by user and role” | Omits resource, action, tenant, and context | List decision-affecting inputs and canonicalization |
+| “Events revoke immediately” | Events can drop, lag, or be overwritten by stale evaluators | State lag, recovery, fencing, and fallback TTLs |
+| “Cache hit skips checks” | Skips sessions, obligations, and dynamic deadlines | State reuse conditions and checks still required every time |
+| “On PDP error use latest result” | No final staleness bound | Use only within accepted `usableUntil` |
+| “Clearing cache is enough” | Attribute sources, responses, and URLs can stay stale | Follow entire decision and data-delivery chain |
+| “Version in JWT is current version” | Tokens reflect issuance time only | Cross-check sufficiently fresh source or bound staleness clearly |
+| “95% hit rate means secure” | Performance metric only | Verify keys, revocation, obligations, and actual side effects |
 
-## 17. Bài tập áp dụng
+## 17. Applied exercise
 
-Một dịch vụ lưu ALLOW trong Redis 5 phút và sao chép vào cache cục bộ thêm 5 phút từ mỗi lần đọc. Bộ đánh giá lấy membership từ một cache riêng có TTL 10 phút. Khi người dùng rời nhóm, hệ thống gửi một sự kiện xóa key theo user ID. API tải file cấp URL có hiệu lực 1 giờ. Sản phẩm yêu cầu quyền bị thu hồi trong 60 giây.
+A service stores ALLOW in Redis for 5 minutes and copies it into local cache for another 5 minutes upon each read. The evaluator fetches membership from a separate cache with a 10-minute TTL. When a user leaves a group, the system sends a key-delete event by user ID. The file download API issues URLs valid for 1 hour. The product requires permissions revoked within 60 seconds.
 
-Hãy tạo đặc tả cải tiến:
+Create an improved specification:
 
-1. Liệt kê mọi nơi có thể giữ hoặc tạo lại quyền cũ.
-2. Xác định khóa quyết định và đầu vào tin cậy cần thiết.
-3. Phân bổ ngân sách độ cũ từ nguồn đến điểm thực thi.
-4. Quy định usableUntil và cách copy giữa các tầng.
-5. Thiết kế yêu cầu chống kết quả cũ ghi lại sau invalidation.
-6. Nêu hành vi khi cache lỗi, membership lỗi và mất sự kiện.
-7. Liên kết URL tải, worker và stream với cùng cam kết thu hồi.
-8. Viết các ca kiểm thử ranh giới, cuộc đua, khác tenant và nghĩa vụ trên cache hit.
-9. Lập ma trận rủi ro, ID yêu cầu, nơi thực thi và bằng chứng nghiệm thu.
+1. List every place capable of holding or regenerating stale permissions.
+2. Define decision keys and required trusted inputs.
+3. Allocate staleness budgets from source to enforcement point.
+4. Specify `usableUntil` and cross-tier copying rules.
+5. Design requirements preventing stale outcomes writing back post-invalidation.
+6. State behavior when caches fail, membership fails, and events drop.
+7. Bind download URLs, workers, and streams to identical revocation commitments.
+8. Write boundary, race, cross-tenant, and cache-hit obligation test cases.
+9. Build a matrix of risks, requirement IDs, enforcement sites, and acceptance evidence.
 
-Một phương án đạt yêu cầu phải chứng minh thời hạn 60 giây cho toàn bộ đường truy cập. Chỉ giảm TTL Redis xuống 60 giây chưa đủ khi membership, cache cục bộ hoặc URL tải vẫn giữ khả năng truy cập lâu hơn.
+A satisfactory solution proves the 60-second limit across all access paths. Lowering Redis TTL to 60 seconds alone fails when membership, local caches, or download URLs still retain access longer.

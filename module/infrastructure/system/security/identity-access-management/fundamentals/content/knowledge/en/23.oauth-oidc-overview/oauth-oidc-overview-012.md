@@ -1,8 +1,8 @@
 # Claim
 
-## 1. Claim là một phát biểu cần được đặt trong ngữ cảnh tin cậy
+## 1. A Claim Is a Statement Placed in a Trust Context
 
-Trong IAM, **claim** là một phát biểu về một chủ thể hoặc một ngữ cảnh bảo mật. Claim thường được biểu diễn bằng cặp **tên và giá trị**, chẳng hạn:
+In IAM, a **claim** is a statement about a subject or a security context. A claim is commonly represented as a **name-and-value** pair, such as:
 
 ```json
 {
@@ -12,17 +12,17 @@ Trong IAM, **claim** là một phát biểu về một chủ thể hoặc một 
 }
 ```
 
-Trong ví dụ, `sub`, `name`, `email_verified` là tên claim; các chuỗi và giá trị boolean tương ứng là giá trị claim. Cả tập hợp các phát biểu được gọi là **claim set**.
+In the example, `sub`, `name`, and `email_verified` are claim names; the corresponding strings and boolean value are claim values. The entire set of statements is called a **claim set**.
 
-Ý nghĩa của một claim không chỉ nằm ở tên và giá trị. Bên sử dụng còn phải biết **ai phát hành, phát biểu dành cho ai, khi nào nó có hiệu lực và có thể dùng nó cho quyết định nào**.
+A claim's meaning does not lie solely in its name and value. The consumer must also know **who issued it, whom the statement is intended for, when it is valid, and which decisions it may inform**.
 
-Ví dụ, một request do trình duyệt gửi lên có trường `"role": "admin"` không chứng minh người gửi là quản trị viên. Một token có chữ ký hợp lệ cũng chỉ giúp xác nhận nguồn phát hành và tính toàn vẹn theo cơ chế được kiểm tra; ứng dụng vẫn phải đánh giá nguồn đó có thẩm quyền đưa ra phát biểu đang được sử dụng hay không.
+For example, a browser-submitted request containing `"role": "admin"` does not prove the sender is an administrator. A token with a valid signature also only confirms the issuer and integrity under the verified mechanism; the application must still evaluate whether that source has authority to make the statement being used.
 
-Claim là khái niệm về thông tin được khẳng định. JWT là một cách biểu diễn và bảo vệ claim set; không phải mọi claim trong hệ thống danh tính đều bắt buộc nằm trong JWT. Xem [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519.html).
+A claim is a concept about asserted information. JWT is one way to represent and protect a claim set; not every claim in an identity system must reside inside a JWT. See [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519.html).
 
-## 2. Đọc một claim set qua ví dụ
+## 2. Reading a Claim Set Through an Example
 
-Giả sử cổng học tập dùng OIDC để đăng nhập. Một payload ID token đã được giải mã có thể có dạng sau:
+Suppose a learning portal uses OIDC to sign in. A decoded ID token payload might look like this:
 
 ```json
 {
@@ -40,47 +40,47 @@ Giả sử cổng học tập dùng OIDC để đăng nhập. Một payload ID t
 }
 ```
 
-Đây là dữ liệu minh họa, không phải token sử dụng được: nó không chứa đầy đủ cấu trúc bảo vệ mật mã và các mốc thời gian là giá trị cố định để giải thích bài học. Việc đọc được JSON chưa xác nhận bất cứ thông tin nào bên trong là đáng tin.
+This is illustrative data, not a usable token: it lacks the full cryptographic protection structure and timestamps are fixed values to explain the lesson. Being able to read JSON does not confirm any information inside is trustworthy.
 
-Có thể đặt các câu hỏi sau khi đọc ví dụ:
+The following questions can be asked when reading the example:
 
-| Nhóm thông tin | Claim trong ví dụ | Câu hỏi cần trả lời |
+| Information group | Claim in the example | Question to answer |
 | --- | --- | --- |
-| Nguồn phát hành | `iss` | Hệ thống nào đang đưa ra phát biểu? |
-| Chủ thể | `sub` | Phát biểu này liên quan đến danh tính nào trong hệ thống phát hành? |
-| Bên nhận | `aud` | Token có được phát hành cho ứng dụng đang xử lý nó không? |
-| Thời gian token | `iat`, `exp` | Token được phát hành lúc nào và còn trong thời gian được chấp nhận không? |
-| Giao dịch đăng nhập | `nonce` | Kết quả có tương ứng với lần đăng nhập mà ứng dụng đã bắt đầu không? |
-| Hồ sơ | `name`, `email`, `email_verified` | Có thể dùng thông tin nào để hiển thị hoặc phục vụ một quy trình liên quan? |
-| Bối cảnh xác thực | `auth_time`, `amr` | Người dùng đã xác thực lúc nào và bằng những phương thức nào? |
+| Issuer | `iss` | Which system is making the statement? |
+| Subject | `sub` | Which identity in the issuing system does this statement relate to? |
+| Recipient | `aud` | Was the token issued for the application currently processing it? |
+| Token time | `iat`, `exp` | When was the token issued and is it still within its accepted lifetime? |
+| Sign-in transaction | `nonce` | Does the result match the sign-in attempt initiated by the application? |
+| Profile | `name`, `email`, `email_verified` | Which information can be used for display or a related workflow? |
+| Authentication context | `auth_time`, `amr` | When did the user authenticate and by which methods? |
 
-Trong ví dụ này, `exp - iat = 300` giây, tức khoảng thời gian từ lúc phát hành đến hết hạn là năm phút. `auth_time` sớm hơn `iat`, minh họa rằng thời điểm phát hành token không nhất thiết là thời điểm người dùng vừa xác thực lại.
+In this example, `exp - iat = 300` seconds, meaning the span from issuance to expiration is five minutes. `auth_time` is earlier than `iat`, illustrating that token issuance time is not necessarily when the user just re-authenticated.
 
-Một cách dùng đúng cho giao diện là hiển thị tên Lan sau khi quá trình đăng nhập được xác minh. Một cách dùng sai là nhìn thấy `email_verified: true` rồi tự cấp quyền sửa học phí. Hai quyết định đó cần những loại bằng chứng khác nhau.
+A proper UI use is displaying Lan's name after the login flow is verified. An improper use is seeing `email_verified: true` and granting tuition-editing rights. Those two decisions require different kinds of evidence.
 
-## 3. Tên chuẩn và claim riêng của hệ thống
+## 3. Standard Names and System-Specific Claims
 
-### 3.1. Một số claim JWT thường gặp
+### 3.1. Some Common JWT Claims
 
-| Claim | Ý nghĩa cơ bản |
+| Claim | Basic meaning |
 | --- | --- |
-| `iss` | Nguồn phát hành token |
-| `sub` | Chủ thể của token |
-| `aud` | Một hoặc nhiều bên nhận dự kiến |
-| `exp` | Mốc hết hạn; token không được tiếp tục chấp nhận từ mốc này, xét dung sai đồng hồ được cấu hình |
-| `nbf` | Mốc sớm nhất token bắt đầu được chấp nhận |
-| `iat` | Thời điểm phát hành |
-| `jti` | Định danh của JWT |
+| `iss` | Token issuer |
+| `sub` | Token subject |
+| `aud` | One or more intended recipients |
+| `exp` | Expiration time; the token must no longer be accepted from this point on, accounting for configured clock skew |
+| `nbf` | Earliest time at which the token begins to be accepted |
+| `iat` | Issuance time |
+| `jti` | Identifier of the JWT |
 
-Các mốc `exp`, `nbf`, `iat` dùng NumericDate, tính theo giây từ Unix epoch. Khi làm việc với Java, phải chú ý khác biệt giữa số giây và số mili giây; không đưa giá trị giây trực tiếp vào một API mong đợi mili giây.
+`exp`, `nbf`, and `iat` use NumericDate, measured in seconds since the Unix epoch. When working in Java, pay attention to the difference between seconds and milliseconds; do not pass a seconds value directly into an API expecting milliseconds.
 
-RFC JWT cơ sở không yêu cầu mọi token phải có tất cả các claim trên. Giao thức hoặc profile sử dụng JWT quy định thêm các claim bắt buộc và quy tắc kiểm tra tương ứng. Xem [RFC 7519, mục 4 — JWT Claims](https://www.rfc-editor.org/rfc/rfc7519.html#section-4).
+The base JWT RFC does not require every token to include all the claims above. Protocols or profiles using JWT specify additional required claims and corresponding validation rules. See [RFC 7519, Section 4 — JWT Claims](https://www.rfc-editor.org/rfc/rfc7519.html#section-4).
 
-Ví dụ, không thể suy ra rằng ID token được phép thiếu `sub` chỉ vì claim đó là tùy chọn trong JWT cơ sở. Hợp đồng của loại token cụ thể mới là căn cứ để xác định hợp lệ.
+For example, one cannot infer that an ID token is allowed to omit `sub` merely because that claim is optional in base JWT. The contract of the specific token type is the basis for determining validity.
 
-### 3.2. Claim nghiệp vụ phải có hợp đồng rõ ràng
+### 3.2. Business Claims Must Have a Clear Contract
 
-Giả sử cổng học tập cần biết đơn vị công tác của giảng viên. Nhóm thiết kế có thể thống nhất claim riêng như:
+Suppose the learning portal needs to know an instructor's department. The design team can agree on a custom claim such as:
 
 ```json
 {
@@ -88,88 +88,88 @@ Giả sử cổng học tập cần biết đơn vị công tác của giảng v
 }
 ```
 
-Tên có namespace giúp giảm nguy cơ hai bên dùng cùng một tên nhưng hiểu khác nhau. Namespace dạng URL là tên định danh, không phải chỉ dẫn bắt buộc ứng dụng phải gọi HTTP đến URL đó.
+Namespaced names reduce the risk of two parties using the same name with different meanings. A URL-shaped namespace is an identifier name, not an instruction forcing the application to make an HTTP call to that URL.
 
-Tên claim JWT có thể thuộc nhóm đã đăng ký, tên công khai chống trùng lặp hoặc tên riêng do các bên thỏa thuận. Từ **private** trong “private claim name” nói về cách thỏa thuận tên, không hứa rằng giá trị được mã hóa hay giữ bí mật.
+JWT claim names can belong to registered, collision-resistant public, or private names agreed upon by parties. The word **private** in "private claim name" refers to how the name is agreed upon, not a promise that the value is encrypted or kept confidential.
 
-Với claim đơn vị công tác của ví dụ, cần thống nhất tối thiểu:
+For the example's department claim, at minimum agree on:
 
-- Nguồn nào có quyền xác định đơn vị: hồ sơ nhân sự, quản trị viên hay người dùng tự khai?
-- Giá trị là một chuỗi hay một danh sách? `training` có cùng nghĩa giữa các tổ chức không?
-- Claim được phát hành cho ứng dụng nào và dùng vào việc gì?
-- Khi chuyển đơn vị, dữ liệu cũ được cập nhật hoặc hết hiệu lực như thế nào?
+- Which source has authority to determine department: HR records, an administrator, or user self-declaration?
+- Is the value a string or a list? Does `training` mean the same thing across organizations?
+- Which applications is the claim issued to and what is it used for?
+- When transferring departments, how is old data updated or invalidated?
 
-Đặt tên rõ ràng là bước đầu. Quản trị nguồn dữ liệu và ý nghĩa của claim mới giúp ứng dụng sử dụng nó nhất quán.
+Clear naming is the first step. Governing the data source and claim semantics enables the application to use it consistently.
 
-## 4. Claim xuất hiện ở đâu trong OAuth và OIDC?
+## 4. Where Do Claims Appear in OAuth and OIDC?
 
-| Nơi chứa hoặc cung cấp thông tin | Mục đích | Bên sử dụng chính |
+| Container or provider of information | Purpose | Primary consumer |
 | --- | --- | --- |
-| OIDC ID token | Truyền thông tin về kết quả xác thực người dùng | OIDC client, còn gọi là relying party |
-| OIDC UserInfo response | Cung cấp các claim về người dùng theo quyền truy cập được cho phép | OIDC client |
-| OAuth access token có định dạng JWT | Mang thông tin mà API cần để xác minh và thực thi quyền theo profile | Resource server |
-| Metadata liên quan access token không tự mô tả | Cung cấp thông tin cần thiết qua cơ chế mà hệ thống đã thống nhất, chẳng hạn introspection | Resource server |
+| OIDC ID token | Conveys information about user authentication outcome | OIDC client, also called relying party |
+| OIDC UserInfo response | Provides claims about the user within permitted access rights | OIDC client |
+| JWT-formatted OAuth access token | Carries information the API needs to verify and enforce permissions per profile | Resource server |
+| Metadata associated with non-self-describing access token | Provides needed info via an agreed system mechanism, such as introspection | Resource server |
 
-**Không dùng ID token thay access token để gọi API.** Một ID token hợp lệ cho `learning-web` không mặc nhiên là bằng chứng cấp quyền hợp lệ cho `course-api`.
+**Do not use an ID token in place of an access token to call an API.** A valid ID token for `learning-web` is not implicitly valid authorization evidence for `course-api`.
 
-OAuth không bắt buộc access token phải là JWT. Nếu access token không tự mô tả, client không được cố giải mã nó như JWT rồi suy luận quyền. Ngay cả khi access token là JWT, client nên xử lý nó theo hợp đồng được công bố thay vì phụ thuộc tùy tiện vào payload nội bộ. [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html) định nghĩa một profile cụ thể, không biến mọi access token OAuth thành JWT.
+OAuth does not mandate access tokens to be JWTs. If an access token is non-self-describing, the client must not try to decode it as a JWT and infer permissions. Even when an access token is a JWT, the client should handle it per the published contract rather than arbitrarily depending on its internal payload. [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html) defines one specific profile; it does not turn every OAuth access token into a JWT.
 
-Với OIDC, các scope như `profile` và `email` là cách yêu cầu các nhóm thông tin người dùng. Việc yêu cầu không bảo đảm mọi claim đều có sẵn hoặc đều nằm trong ID token; ứng dụng phải xử lý dữ liệu thực tế được trả về. Khi sử dụng UserInfo, phải kiểm tra `sub` tương ứng với chủ thể trong ID token đã được xác minh. Xem [OpenID Connect Core — Claims](https://openid.net/specs/openid-connect-core-1_0.html#Claims).
+With OIDC, scopes like `profile` and `email` are ways to request groups of user information. Requesting does not guarantee all claims are available or present in the ID token; the application must handle the actual returned data. When using UserInfo, verify `sub` matches the subject in the verified ID token. See [OpenID Connect Core — Claims](https://openid.net/specs/openid-connect-core-1_0.html#Claims).
 
-## 5. Từ claim nhận được đến claim có thể sử dụng
+## 5. From Received Claims to Usable Claims
 
-Một quy trình khái niệm khi xử lý JWT ở backend gồm các lớp kiểm tra sau:
+A conceptual pipeline for processing JWTs on a backend comprises these validation layers:
 
 ```mermaid
 flowchart TD
-    A[Nhận token từ request hoặc kết quả đăng nhập] --> B[Xác định loại token và hợp đồng cần áp dụng]
-    B --> C[Kiểm tra bảo vệ mật mã bằng cấu hình tin cậy]
-    C --> D[Kiểm tra issuer, audience, thời gian và ràng buộc giao thức]
-    D --> E[Kiểm tra claim bắt buộc, kiểu dữ liệu và nguồn có thẩm quyền]
-    E --> F[Tạo ngữ cảnh danh tính đã được xác minh]
-    F --> G[Áp dụng chính sách trên hành động và tài nguyên]
+    A[Receive token from request or login result] --> B[Identify token type and applicable contract]
+    B --> C[Verify cryptographic protection with trusted config]
+    C --> D[Verify issuer, audience, time, and protocol bindings]
+    D --> E[Verify required claims, data types, and authoritative source]
+    E --> F[Build verified identity context]
+    F --> G[Apply policy on actions and resources]
 ```
 
-Nếu một điều kiện bắt buộc không đạt, luồng xử lý phải từ chối kết quả đó thay vì đi tiếp với giả định thuận lợi. Sơ đồ là cách tổ chức trách nhiệm, không phải một thuật toán xác minh mật mã để tự viết lại.
+If a mandatory condition fails, the processing flow must reject the result rather than continuing with optimistic assumptions. The diagram organizes responsibilities, not a cryptographic verification algorithm to rewrite yourself.
 
-Các nguyên tắc cần giữ khi lựa chọn thư viện và cấu hình:
+Principles to preserve when choosing libraries and configurations:
 
-- Chỉ chấp nhận thuật toán và khóa phù hợp với cấu hình tin cậy, không để dữ liệu do bên gửi cung cấp tự quyết định toàn bộ chính sách xác minh.
-- Đối chiếu issuer và audience theo hợp đồng. Chữ ký đúng nhưng token dành cho ứng dụng khác vẫn không đáp ứng điều kiện sử dụng.
-- Kiểm tra các ràng buộc thời gian; dung sai đồng hồ phải nhỏ và có chủ đích, không phải cách bỏ qua token hết hạn.
-- Tách quy tắc xử lý các loại token để tránh nhầm ID token với access token.
-- Chỉ đưa các claim đã được kiểm tra vào ngữ cảnh phục vụ quyết định bảo mật.
+- Accept only algorithms and keys matching trusted configuration; do not let sender-supplied data dictate the entire verification policy.
+- Match issuer and audience per contract. A valid signature on a token intended for another application still fails usage conditions.
+- Check time constraints; clock skew allowance must be small and intentional, not a way to bypass expired tokens.
+- Separate processing rules across token types to avoid confusing ID tokens with access tokens.
+- Place only verified claims into the context used for security decisions.
 
-Các hướng dẫn này phù hợp với [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
+This guidance aligns with [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
 
-Trong OIDC, cần áp dụng đầy đủ quy tắc của luồng đang dùng. Chẳng hạn, nếu đã gửi `nonce` khi bắt đầu đăng nhập thì phải kiểm tra giá trị tương ứng trong kết quả; với các trường hợp nhiều audience, còn có những kiểm tra liên quan được profile quy định. Không coi danh sách trên là thay thế cho bộ kiểm tra giao thức của thư viện.
+In OIDC, apply the full rules of the flow in use. For instance, if `nonce` was sent when initiating sign-in, verify the corresponding value in the result; for multi-audience cases, there are also related checks specified by the profile. Do not treat the list above as a substitute for a library's protocol validator.
 
-### Chữ ký không chứng minh mọi dữ liệu đều đúng nghiệp vụ
+### Signatures Do Not Prove Every Value Is Business-Accurate
 
-Giả sử người dùng được tự sửa trường hồ sơ “chức danh”. Issuer đưa giá trị đó vào token và ký token đúng cách. Điều này không biến trường tự khai thành bằng chứng đủ để cấp đặc quyền quản trị.
+Suppose users may edit their own "job title" profile field. The issuer places that value into the token and signs the token properly. This does not turn a self-declared field into sufficient evidence for granting administrative privileges.
 
-Trong thiết kế cổng học tập, nhóm triển khai nên phân biệt:
+In the learning portal design, the implementation team should distinguish:
 
-| Claim của ví dụ | Nguồn dữ liệu | Cách dùng phù hợp |
+| Claim in the example | Data source | Appropriate usage |
 | --- | --- | --- |
-| Tên hiển thị | Hồ sơ người dùng được phép sửa | Hiển thị trên giao diện, đồng thời xử lý an toàn khi render |
-| Đơn vị được đồng bộ từ hệ thống nhân sự | Nguồn quản lý tổ chức có thẩm quyền | Một đầu vào cho chính sách đã thống nhất |
-| Vai trò quản trị khóa học | Quy trình cấp quyền có kiểm soát | Đánh giá quyền theo vai trò và phạm vi khóa học |
+| Display name | User profile permitted to be edited | Display in UI, while rendering safely |
+| Department synced from HR system | Authoritative organizational management source | One input to an agreed policy |
+| Course admin role | Controlled permission-granting process | Evaluate permissions by role and course scope |
 
-Hệ thống ký token cũng cần giới hạn việc ứng dụng khách tự yêu cầu hoặc tự chèn giá trị vào các claim có ảnh hưởng đến đặc quyền.
+The token-signing system also needs to restrict client applications from requesting or injecting values into claims that affect privileges.
 
-## 6. Claim, scope, role và attribute liên quan thế nào?
+## 6. How Are Claim, Scope, Role, and Attribute Related?
 
-| Khái niệm | Vai trò | Ví dụ trong cổng học tập |
+| Concept | Role | Example in the learning portal |
 | --- | --- | --- |
-| Claim | Phát biểu được truyền đến bên sử dụng | `"department": "training"` theo hợp đồng riêng |
-| Attribute | Thuộc tính của chủ thể, tài nguyên hoặc môi trường | Đơn vị công tác trong hồ sơ nhân sự |
-| Scope | Phạm vi truy cập ứng dụng yêu cầu hoặc được cấp | `courses.read` |
-| Role | Vai trò được ánh xạ đến các quyền theo chính sách | `course-editor` |
+| Claim | Statement transmitted to a consumer | `"department": "training"` under a custom contract |
+| Attribute | Property of a subject, resource, or environment | Department in HR records |
+| Scope | Access extent requested by or granted to an application | `courses.read` |
+| Role | Role mapped to permissions under policy | `course-editor` |
 
-Một attribute có thể được đưa vào token dưới dạng claim. Thông tin scope và role cũng có thể được biểu diễn bằng claim trong một profile access token. Vì vậy, các khái niệm này có liên hệ nhưng không đồng nghĩa.
+An attribute can be carried inside a token as a claim. Scope and role information can also be represented by claims in an access token profile. Therefore, these concepts are related but not synonymous.
 
-Ví dụ, một access token JWT của hệ thống minh họa có thể mang đoạn thông tin:
+For example, a JWT access token in the illustrative system might carry a snippet like:
 
 ```json
 {
@@ -180,73 +180,73 @@ Ví dụ, một access token JWT của hệ thống minh họa có thể mang đ
 }
 ```
 
-Đoạn này chỉ trích một phần payload để minh họa dữ liệu nghiệp vụ, không phải một token hoàn chỉnh hoặc claim set tối thiểu theo RFC 9068. Tên scope, tên role và claim tenant thuộc hợp đồng của ví dụ.
+This snippet extracts only part of a payload to illustrate business data, not a complete token or minimal claim set under RFC 9068. Scope names, role names, and the tenant claim belong to the example's contract.
 
-RFC 9068 đề cập các claim `roles`, `groups`, `entitlements`, nhưng không định nghĩa một bộ tên vai trò áp dụng chung cho mọi hệ thống. Giá trị `course-editor` chỉ có ý nghĩa khi issuer và API đã thống nhất nó đại diện cho quyền nào. Xem [RFC 9068, mục 2.2.3.1](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.2.3.1).
+RFC 9068 mentions `roles`, `groups`, and `entitlements` claims, yet does not define a universal set of role names for all systems. The value `course-editor` only has meaning once the issuer and API agree on which permissions it represents. See [RFC 9068, Section 2.2.3.1](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.2.3.1).
 
-Trong thiết kế này, Course API có thể yêu cầu đồng thời scope cập nhật, vai trò phù hợp và khóa học thuộc đúng tenant. Việc có role không tự bỏ qua những giới hạn còn lại.
+In this design, Course API can require simultaneously an update scope, an appropriate role, and that the course belongs to the right tenant. Having the role does not bypass the remaining constraints.
 
-## 7. Dùng claim để liên kết danh tính một cách ổn định
+## 7. Using Claims to Link Identity Stably
 
-Trong OIDC, ứng dụng dùng cặp **`iss` và `sub`** làm căn cứ định danh ổn định cho người dùng từ issuer tương ứng. Không dùng tên hiển thị hoặc email như một khóa ổn định được bảo đảm bởi OIDC. Ngoài ra, pairwise subject có thể khiến cùng một người nhận các giá trị `sub` khác nhau ở những nhóm client khác nhau. Xem [OpenID Connect Core, mục 5.7 — Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+In OIDC, applications use the **`iss` and `sub`** pair as the stable identifier basis for a user from the corresponding issuer. Do not use display name or email as a stable key guaranteed by OIDC. Moreover, pairwise subjects can cause the same person to receive different `sub` values across different client groups. See [OpenID Connect Core, Section 5.7 — Claim Stability and Uniqueness](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Ví dụ:
+Example:
 
 ```text
 Issuer A: sub = user-101
 Issuer B: sub = user-101
 ```
 
-Hai chuỗi `sub` giống nhau không chứng minh đây là cùng một người. Ứng dụng cần giữ ngữ cảnh nguồn phát hành thay vì gộp hai tài khoản theo chuỗi ID trùng nhau.
+Two identical `sub` strings do not prove this is the same person. The application must preserve issuer context rather than merging two accounts by matching ID strings.
 
-Tương tự, khi Lan đổi email, các khóa học và lịch sử học không nên tự biến mất chỉ vì trường email đã đổi. Với hệ thống minh họa, hồ sơ nội bộ có thể dùng một ID riêng và liên kết đến cặp issuer/subject đã được xác minh.
+Similarly, when Lan changes her email, her courses and learning history should not vanish merely because the email field changed. In the illustrative system, the internal profile can use its own ID and link to the verified issuer/subject pair.
 
-`email_verified: true` nói về việc issuer đã xác minh sự kiểm soát địa chỉ tại thời điểm thực hiện xác minh, theo cơ chế của issuer. Nó không tự chứng minh quyền quản trị, tư cách nhân viên hiện tại hay quyền sở hữu một tài khoản khác cùng email. Không tự động liên kết tài khoản nhạy cảm chỉ bằng phép so sánh email; cần một quy trình liên kết có bằng chứng phù hợp.
+`email_verified: true` states that the issuer verified control of the address at verification time, per the issuer's mechanism. It does not by itself prove administrative privilege, current employee status, or ownership of another account with the same email. Do not auto-link sensitive accounts purely by email comparison; a linking flow with appropriate evidence is required.
 
-## 8. Claim về xác thực và claim về đặc quyền
+## 8. Authentication Claims and Privilege Claims
 
-Một số claim mô tả **cách hoặc thời điểm xác thực**, thay vì quyền thao tác dữ liệu:
+Some claims describe **how or when authentication occurred**, rather than permission to manipulate data:
 
-- `auth_time`: thời điểm xảy ra việc xác thực người dùng, khác với thời điểm token được phát hành.
-- `amr`: các phương thức đã dùng trong xác thực, theo ngữ nghĩa được các bên hiểu thống nhất.
-- `acr`: lớp ngữ cảnh xác thực, cần đối chiếu với chính sách và định nghĩa của hệ thống phát hành.
+- `auth_time`: when user authentication occurred, distinct from token issuance time.
+- `amr`: methods used in authentication, with semantics agreed upon by participating parties.
+- `acr`: authentication context class, to be checked against policy and the issuing system's definitions.
 
-Ví dụ, RFC 8176 định nghĩa giá trị `pwd` cho mật khẩu và `otp` cho mật khẩu dùng một lần trong `amr`. Xem [RFC 8176 — Authentication Method Reference Values](https://www.rfc-editor.org/rfc/rfc8176.html).
+For example, RFC 8176 defines `pwd` for password and `otp` for one-time password in `amr`. See [RFC 8176 — Authentication Method Reference Values](https://www.rfc-editor.org/rfc/rfc8176.html).
 
-Ứng dụng không nên chỉ thấy một chuỗi có vẻ liên quan MFA rồi tự suy ra người dùng có quyền quản trị. Ngay cả khi bối cảnh xác thực đáp ứng yêu cầu, quyền trên hành động vẫn phải được kiểm tra riêng.
+Applications should not see a string that looks MFA-related and automatically conclude the user has admin rights. Even when authentication context satisfies requirements, permissions on the action must still be checked separately.
 
-Giả sử xuất báo cáo kết quả học tập cần quyền quản lý lớp và xác thực đủ mới. Nhóm thiết kế có thể đặt hai điều kiện độc lập:
+Suppose exporting learning results requires class management permission and sufficiently fresh authentication. The design team can set two independent conditions:
 
 ```text
-1. Người thực hiện có quyền xuất báo cáo cho lớp đang được yêu cầu.
-2. Bối cảnh và độ mới của xác thực đáp ứng chính sách cho hành động đó.
+1. The actor has permission to export reports for the requested class.
+2. Authentication context and freshness satisfy policy for that action.
 ```
 
-Nếu điều kiện thứ nhất thiếu, yêu cầu xác thực lại không tự cấp thêm quyền. Nếu điều kiện thứ hai thiếu, có quyền quản lý lớp cũng chưa đủ để hoàn tất hành động theo chính sách này.
+If the first condition is missing, requiring re-authentication does not grant extra permissions. If the second condition is missing, having class management permission is still insufficient to complete the action under this policy.
 
-## 9. Claim có thể đúng lúc cấp nhưng đã cũ khi sử dụng
+## 9. Claims May Be Accurate at Issuance Yet Stale at Use
 
-Token chứa dữ liệu được phát hành ở một thời điểm. Tùy kiến trúc, nó không tự cập nhật khi hồ sơ hoặc quyền trong hệ thống nguồn thay đổi.
+Tokens contain data issued at a point in time. Depending on architecture, they do not automatically update when profiles or permissions change in the source system.
 
-Xét một tình huống giả định với JWT access token mà API chỉ xác minh cục bộ:
+Consider a hypothetical scenario with a JWT access token that an API only verifies locally:
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 | --- | --- |
-| 09:00 | Cấp token cho Lan, role `course-editor`, hết hạn lúc 09:10 |
-| 09:03 | Quản trị viên gỡ role biên tập khóa học của Lan |
-| 09:04 | Lan gửi lại token đã nhận lúc 09:00 |
+| 09:00 | Token issued for Lan, role `course-editor`, expires at 09:10 |
+| 09:03 | Administrator removes Lan's course-editing role |
+| 09:04 | Lan submits the token received at 09:00 again |
 
-Nếu API chỉ kiểm tra chữ ký, thời hạn và role bên trong token, nó có thể vẫn nhìn thấy role cũ. Việc gỡ role trong cơ sở dữ liệu không sửa được payload của token đã phát hành.
+If the API only checks the signature, expiration, and role inside the token, it may still see the old role. Removing the role in the database does not alter the payload of an already-issued token.
 
-Nhóm thiết kế phải quyết định mức độ chấp nhận độ trễ này. Những lựa chọn có thể xem xét gồm thời hạn token ngắn, kiểm tra trạng thái/quyền hiện tại cho thao tác nhạy cảm, hoặc cơ chế thu hồi được hệ thống hỗ trợ. Mỗi lựa chọn ảnh hưởng hiệu năng, khả năng hoạt động khi dịch vụ danh tính gián đoạn và độ nhanh của việc thu hồi quyền.
+The design team must decide how much of this lag is acceptable. Options to consider include short token lifetimes, checking current status/permissions for sensitive operations, or revocation mechanisms supported by the system. Each option affects performance, availability when the identity service is disrupted, and how quickly permission revocation takes effect.
 
-`jti` có thể giúp định danh token để xây dựng cơ chế theo dõi. Chỉ thêm `jti` vào payload không tự tạo ra danh sách thu hồi hoặc khả năng chống phát lại; cần có nơi lưu trạng thái và logic thực thi tương ứng.
+`jti` can help identify a token to build tracking mechanisms. Simply adding `jti` to the payload does not automatically create a revocation list or replay protection; corresponding state storage and enforcement logic are needed.
 
-Đối với danh tính workload, vấn đề tương tự xảy ra khi quyền dịch vụ bị giảm hoặc credential bị nghi lộ. Cần xem xét vòng đời cả credential lẫn các token còn tồn tại, thay vì chỉ thay một trường trong hồ sơ ứng dụng.
+For workload identities, the same issue occurs when service permissions are reduced or credentials are suspected compromised. Lifecycle must be considered for both credentials and existing tokens, rather than changing just one field in an application record.
 
-## 10. Kiểu dữ liệu và dữ liệu thiếu là một phần của hợp đồng
+## 10. Data Types and Missing Data Are Part of the Contract
 
-Hai giá trị dưới đây không tương đương trong JSON:
+The following two values are not equivalent in JSON:
 
 ```json
 {"email_verified": true}
@@ -256,55 +256,55 @@ Hai giá trị dưới đây không tương đương trong JSON:
 {"email_verified": "true"}
 ```
 
-Trường thứ nhất là boolean; trường thứ hai là chuỗi. Tương tự, `"roles": ["course-editor"]` khác `"roles": "course-editor"`. Không ép kiểu tùy tiện chỉ để làm cho quyết định cấp quyền đi tiếp.
+The first field is a boolean; the second is a string. Likewise, `"roles": ["course-editor"]` differs from `"roles": "course-editor"`. Do not coerce types arbitrarily just to let authorization decisions pass.
 
-Với một claim có ảnh hưởng đến quyền, hợp đồng nên xác định:
+For a claim affecting permissions, the contract should specify:
 
-| Thuộc tính hợp đồng | Ví dụ quyết định cho Course API |
+| Contract property | Example decision for Course API |
 | --- | --- |
-| Tên và kiểu dữ liệu | Claim tenant là chuỗi, role là tập giá trị theo schema đã thống nhất |
-| Tính bắt buộc | Thao tác quản trị theo tenant yêu cầu có tenant hợp lệ |
-| Nguồn có thẩm quyền | Chỉ dùng claim từ issuer đã được chấp nhận cho tenant đó |
-| Ngữ nghĩa | `course-editor` cho phép biên tập trong phạm vi cụ thể, không phải toàn hệ thống |
-| Khi thiếu hoặc sai kiểu | Từ chối quyết định đặc quyền tương ứng, không mặc định thành quản trị viên |
-| Khi thay đổi schema | Triển khai có kiểm soát giữa bên phát hành và các bên sử dụng |
+| Name and data type | Tenant claim is a string, role is a set of values per agreed schema |
+| Requiredness | Tenant-scoped admin operations require a valid tenant |
+| Authoritative source | Only use claims from an issuer accepted for that tenant |
+| Semantics | `course-editor` permits editing within a specific scope, not system-wide |
+| When missing or wrong type | Deny the corresponding privilege decision; do not default to admin |
+| When schema changes | Controlled rollout between issuer and consumers |
 
-Thiếu claim, claim có giá trị `null` và claim có danh sách rỗng có thể biểu thị những trạng thái khác nhau. Cách xử lý phải được định nghĩa; không coi cả ba là một lời cho phép ngầm.
+A missing claim, a claim with `null`, and a claim with an empty list may represent different states. Handling must be defined; do not treat all three as implicit permission.
 
-Nếu chỉ thiếu tên hiển thị, giao diện có thể dùng một nhãn thay thế phù hợp. Nếu thiếu thông tin bắt buộc để xác định tenant, API không nên lấy tenant từ một tham số do người gọi tùy chọn rồi coi nó là tương đương bằng chứng đã xác minh.
+If only the display name is missing, the UI can use an appropriate fallback label. If mandatory information to identify a tenant is missing, the API should not take the tenant from an optional caller parameter and treat it as equivalent to verified evidence.
 
-## 11. Giảm dữ liệu nhạy cảm trong claim
+## 11. Minimizing Sensitive Data in Claims
 
-JWT được ký không mặc nhiên được mã hóa. Với dạng JWS thông dụng, người giữ token thường đọc được payload. Tên claim dài, namespace riêng hay Base64url không tạo ra bảo mật nội dung.
+Signed JWTs are not encrypted by default. With common JWS formats, anyone holding the token can usually read the payload. Long claim names, custom namespaces, or Base64url do not create content confidentiality.
 
-Vì vậy, trong hệ thống học tập minh họa:
+Therefore, in the illustrative learning system:
 
-- Course API không cần nhận ngày sinh hoặc địa chỉ nhà chỉ để kiểm tra quyền cập nhật khóa học.
-- Không đưa mật khẩu, khóa API hay credential của workload vào claim.
-- Không ghi toàn bộ token vào log hỗ trợ. Chỉ ghi thông tin kiểm toán cần thiết theo chính sách, chẳng hạn hành động, kết quả và định danh đã được xử lý phù hợp.
-- Claim hồ sơ hiển thị trên trang web vẫn cần được render an toàn. Nguồn có chữ ký không có nghĩa mọi chuỗi bên trong đều an toàn để chèn trực tiếp thành HTML.
+- Course API does not need date of birth or home address just to check course-update permissions.
+- Do not put passwords, API keys, or workload credentials into claims.
+- Do not log full tokens in support logs. Log only audit info required by policy, such as action, outcome, and appropriately handled identifiers.
+- Profile claims displayed on web pages still need safe rendering. A signed source does not mean every string inside is safe to insert directly as HTML.
 
-Giảm claim còn giúp tránh việc một token dùng cho quá nhiều mục đích. Một API càng nhận nhiều dữ liệu không cần thiết thì ảnh hưởng khi token hoặc log bị lộ càng khó kiểm soát.
+Minimizing claims also helps prevent one token from serving too many purposes. The more unnecessary data an API receives, the harder the blast radius is to control if tokens or logs leak.
 
-## 12. Vận dụng: ba quyết định với cùng một người dùng
+## 12. Applying It: Three Decisions for the Same User
 
-Giả sử Lan đã đăng nhập và cần sử dụng ba tính năng của cổng học tập:
+Suppose Lan has signed in and needs to use three features of the learning portal:
 
-| Tính năng | Bằng chứng cần xem xét trong thiết kế ví dụ | Điều không được suy diễn |
+| Feature | Evidence to inspect in the example design | What must not be inferred |
 | --- | --- | --- |
-| Hiển thị lời chào | Kết quả đăng nhập đã xác minh và claim tên nếu có | Có tên hiển thị không có nghĩa có quyền quản trị |
-| Cập nhật nội dung khóa học | Access token hợp lệ cho Course API, quyền cập nhật, role/phạm vi và quan hệ với khóa học | ID token cho web không thay thế quyền truy cập API |
-| Xuất báo cáo nhạy cảm | Quyền trên lớp học cùng yêu cầu bối cảnh, độ mới xác thực và trạng thái hiện tại theo chính sách | `email_verified` không thay thế quyền và yêu cầu xác thực |
+| Display greeting | Verified login result and name claim if present | Having a display name does not mean having admin rights |
+| Update course content | Valid access token for Course API, update scope, role/extent, and relationship to course | Web ID token does not replace API access permissions |
+| Export sensitive report | Permissions on the class along with context, authentication freshness, and current status per policy | `email_verified` does not replace permissions or authentication requirements |
 
-Một quy tắc cho thao tác cập nhật khóa học có thể được mô tả như sau:
+A rule for updating a course can be described as follows:
 
 ```text
-Chấp nhận khi:
-  access token đã được xác minh theo profile của Course API
-  VÀ phạm vi truy cập cho phép cập nhật khóa học
-  VÀ chủ thể có quyền trên khóa học đang yêu cầu
-  VÀ tenant của tài nguyên phù hợp với phạm vi đã được cho phép
-  VÀ các ràng buộc chính sách hiện tại đều đạt
+Accept when:
+  access token is verified per Course API profile
+  AND access extent permits updating courses
+  AND subject has permissions on the requested course
+  AND resource tenant matches the permitted scope
+  AND all current policy constraints are met
 ```
 
-Đây là chính sách minh họa của ứng dụng, không phải thuật toán chuẩn do JWT hoặc OAuth tự cung cấp. Claim là dữ liệu đầu vào cho quyết định. Để quyết định đúng, ứng dụng phải kết hợp ngữ nghĩa của claim, nguồn có thẩm quyền, mục đích sử dụng, thời điểm và tài nguyên cụ thể.
+This is an illustrative application policy, not a standard algorithm provided automatically by JWT or OAuth. Claims are inputs to decisions. To decide accurately, the application must combine claim semantics, authoritative source, intended usage, timing, and the specific resource.

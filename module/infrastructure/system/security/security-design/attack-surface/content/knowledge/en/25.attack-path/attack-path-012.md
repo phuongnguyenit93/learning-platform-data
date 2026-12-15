@@ -1,69 +1,69 @@
 # Path mitigation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích path mitigation và phân biệt giảm thiểu attack path với việc sửa một vulnerability đơn lẻ.
-- Phân tích attack graph để xác định node, edge, precondition, target và đường thay thế.
-- Ưu tiên breakpoint có thể cắt nhiều path hoặc giảm quyền và blast radius.
-- Chọn preventive, containment, detective, response và resilience control phù hợp.
-- Áp dụng least privilege, segmentation, egress control, isolation và data protection để hạn chế khả năng di chuyển của attacker.
-- Thiết kế compensating control khi chưa thể sửa root cause.
-- Đánh giá residual risk, control dependency và common-mode failure.
-- Lập kế hoạch rollout, kiểm thử hiệu quả và theo dõi control drift.
-- Đo lường mức giảm exposure, reachability, privilege và thời gian phát hiện.
-- Duy trì mitigation trong suốt vòng đời hệ thống và cập nhật khi attack path thay đổi.
+- Explain path mitigation and distinguish mitigating an attack path from fixing a single vulnerability.
+- Analyze attack graphs to identify nodes, edges, preconditions, targets, and alternative routes.
+- Prioritize breakpoints capable of severing multiple paths or reducing privileges and blast radius.
+- Select appropriate preventive, containment, detective, response, and resilience controls.
+- Apply least privilege, segmentation, egress control, isolation, and data protection to constrain attacker movement.
+- Design compensating controls when root causes cannot yet be fixed.
+- Evaluate residual risk, control dependencies, and common-mode failures.
+- Plan rollouts, test effectiveness, and monitor control drift.
+- Measure reductions in exposure, reachability, privilege, and detection time.
+- Maintain mitigations throughout the system lifecycle and update them when attack paths change.
 
-## 1. Path mitigation là gì?
+## 1. What is path mitigation?
 
-**Path mitigation** là tập hợp biện pháp làm giảm khả năng attacker đi từ điểm khởi đầu tới mục tiêu thông qua một attack path. Biện pháp có thể loại bỏ một weakness, chặn một transition, thu hẹp quyền, cô lập tài sản, tăng khả năng phát hiện hoặc giảm hậu quả khi một bước vẫn xảy ra.
+**Path mitigation** is the set of measures that reduces an attacker's ability to progress from a starting point to a target along an attack path. Measures may eliminate a weakness, block a transition, narrow permissions, isolate assets, improve detection, or lower consequences if a step still occurs.
 
-Một attack path thường đi qua nhiều asset và trust boundary. Vì vậy, mitigation cần nhìn vào toàn chuỗi. Ví dụ, nếu một public endpoint có thể gọi internal service bằng workload identity quá rộng, chỉ vá endpoint có thể chưa đủ nếu còn route khác hoặc credential đã bị lộ. Có thể cần đồng thời giới hạn destination, chặn egress, thu hẹp identity, kiểm tra authorization tại service đích và giám sát truy cập storage.
+An attack path typically spans multiple assets and trust boundaries. Consequently, mitigation must address the entire chain. For instance, if a public endpoint can invoke an internal service using an overly broad workload identity, patching the endpoint alone may not suffice if another route exists or credentials were already exposed. You may simultaneously need to restrict destinations, block egress, narrow the identity, enforce authorization at the target service, and monitor storage access.
 
-Path mitigation thuộc phạm vi **attack path** vì mục tiêu là giảm khả năng hoàn thành đường tấn công và tác động cuối cùng. Một biện pháp được coi là hiệu quả khi nó thay đổi điều kiện thực tế của path, được kiểm chứng và tiếp tục có hiệu lực sau thay đổi hệ thống.
+Path mitigation belongs to the **attack path** domain because the goal is to reduce the feasibility of completing the attack path and its ultimate impact. A measure is considered effective when it changes the actual conditions of the path, is verified, and remains enforced after system changes.
 
-### 1.1. Mitigation khác remediation
+### 1.1. Mitigation vs. remediation
 
-- **Remediation:** loại bỏ nguyên nhân gốc hoặc sửa weakness, chẳng hạn cập nhật thư viện dễ tổn thương hay sửa authorization logic.
-- **Mitigation:** giảm khả năng khai thác hoặc tác động trong khi root cause chưa được xử lý đầy đủ, chẳng hạn giới hạn network route hoặc tắt feature.
-- **Containment:** giới hạn phạm vi ảnh hưởng khi đã có dấu hiệu compromise.
-- **Detection:** phát hiện hành vi hoặc điều kiện cho thấy path đang được sử dụng.
-- **Recovery:** đưa hệ thống về trạng thái tin cậy sau sự cố.
+- **Remediation:** eliminating the root cause or fixing a weakness, such as upgrading a vulnerable library or fixing authorization logic.
+- **Mitigation:** reducing exploitability or impact while the root cause is not yet fully resolved, such as restricting network routes or disabling a feature.
+- **Containment:** limiting blast radius when signs of compromise already exist.
+- **Detection:** spotting behaviors or conditions indicating a path is being exercised.
+- **Recovery:** returning systems to a trusted state after an incident.
 
-Remediation thường là mục tiêu dài hạn. Mitigation có thể là bước tạm thời, lớp bảo vệ bổ sung hoặc biện pháp lâu dài để giảm blast radius.
+Remediation is typically the long-term objective. Mitigation can serve as a temporary step, an added defensive layer, or a durable control reducing blast radius.
 
-### 1.2. Mitigation không chỉ là thêm một sản phẩm bảo mật
+### 1.2. Mitigation is not just adding a security product
 
-Firewall, WAF, EDR, CSPM hoặc SIEM chỉ có ích khi được cấu hình đúng cho edge cần bảo vệ. Path mitigation bắt đầu từ việc hiểu attacker cần điều kiện nào, sau đó chọn control có thể thay đổi điều kiện đó và kiểm tra kết quả.
+A firewall, WAF, EDR, CSPM, or SIEM is useful only when configured specifically for the edges requiring protection. Path mitigation starts by understanding which conditions an attacker needs, selecting controls that alter those conditions, and verifying the outcome.
 
-### 1.3. Mục tiêu của mitigation
+### 1.3. Goals of mitigation
 
-- Làm entry point khó tiếp cận hoặc ít chức năng hơn.
-- Ngăn transition qua trust boundary.
-- Giảm quyền của principal hoặc workload.
-- Bảo vệ target ngay cả khi bước trước bị vượt qua.
-- Phát hiện path sớm hơn và phản ứng nhanh hơn.
-- Giảm số asset, tenant và dữ liệu có thể bị ảnh hưởng.
-- Duy trì kiểm soát khi cấu hình, identity hoặc deployment thay đổi.
+- Make entry points harder to reach or less functional.
+- Prevent transitions across trust boundaries.
+- Reduce privileges of principals or workloads.
+- Protect targets even when earlier steps are bypassed.
+- Detect paths earlier and respond faster.
+- Shrink the number of assets, tenants, and data reachable.
+- Sustain controls as configurations, identities, and deployments evolve.
 
-## 2. Từ attack path tới kế hoạch mitigation
+## 2. From attack path to mitigation plan
 
-Trước khi chọn biện pháp, cần có mô hình path đủ rõ để biết điều gì phải thay đổi.
+Before choosing measures, establish a clear enough model of the path to know what must change.
 
-### 2.1. Thành phần cần mô tả
+### 2.1. Components to describe
 
-- Entry condition và attacker capability.
-- Node weakness, asset và principal.
-- Edge/transition giữa các node.
-- Trust boundary và quyền thay đổi tại mỗi bước.
-- Preconditions cần đồng thời tồn tại.
-- Target, data classification và business impact.
-- Control hiện tại và evidence về hiệu lực.
-- Alternative path và dependency chung.
-- Owner, remediation deadline và residual risk.
+- Entry conditions and attacker capabilities.
+- Weakness, asset, and principal nodes.
+- Edges/transitions between nodes.
+- Trust boundaries and privilege changes at each step.
+- Preconditions that must hold simultaneously.
+- Target, data classification, and business impact.
+- Current controls and evidence of effectiveness.
+- Alternative paths and shared dependencies.
+- Owner, remediation deadline, and residual risk.
 
-### 2.2. Mẫu attack path
+### 2.2. Attack path pattern
 
 ~~~text
 External request
@@ -83,506 +83,506 @@ Sensitive data store
 Data disclosure
 ~~~
 
-Mitigation có thể đặt tại public application, network boundary, service identity, data store hoặc monitoring. Không nên mặc định chỉ có một điểm sửa duy nhất.
+Mitigations can be placed at the public application, network boundary, service identity, data store, or monitoring. Do not assume there is only one place to fix.
 
-### 2.3. Xác định phạm vi
+### 2.3. Defining scope
 
-Ghi rõ environment, tenant, region, version, route, principal và resource. Một mitigation áp dụng ở staging không chứng minh production đã được bảo vệ. Một rule cho một subnet không tự động bảo vệ workload ở subnet hoặc account khác.
+Explicitly record environment, tenant, region, version, route, principal, and resource. A mitigation applied in staging does not prove production is protected. A rule for one subnet does not automatically protect workloads in other subnets or accounts.
 
-### 2.4. Baseline trước khi sửa
+### 2.4. Baseline before changing
 
-Lưu cấu hình, permission, route, test result, telemetry và graph trước mitigation. Baseline giúp xác minh điều gì đã thay đổi và phát hiện việc control bị rollback hoặc drift.
+Save pre-mitigation configurations, permissions, routes, test results, telemetry, and graphs. Baselines help verify what changed and detect if controls are rolled back or drift.
 
-## 3. Phân loại mitigation control
+## 3. Classification of mitigation controls
 
-Một kế hoạch tốt thường kết hợp nhiều loại control.
+A strong plan combines multiple control types.
 
-| Loại control | Mục đích | Ví dụ |
+| Control type | Purpose | Examples |
 |---|---|---|
-| Preventive | Ngăn bước tấn công xảy ra | Authorization, validation, segmentation |
-| Containment | Giới hạn phạm vi khi có compromise | Isolate workload, revoke token |
-| Detective | Phát hiện transition bất thường | Identity/network/data access alert |
-| Response | Dừng path và xử lý hậu quả | Disable route, quarantine data |
-| Recovery/resilience | Khôi phục trạng thái tin cậy | Rebuild, restore, rotate secrets |
-| Governance | Duy trì control theo thời gian | Owner, approval, expiry, review |
+| Preventive | Prevent an attack step from occurring | Authorization, validation, segmentation |
+| Containment | Limit scope during compromise | Isolate workload, revoke tokens |
+| Detective | Detect anomalous transitions | Identity/network/data access alerts |
+| Response | Halt paths and handle fallout | Disable routes, quarantine data |
+| Recovery/resilience | Restore trusted state | Rebuild, restore, rotate secrets |
+| Governance | Sustain controls over time | Owners, approvals, expiries, reviews |
 
-### 3.1. Preventive control
+### 3.1. Preventive controls
 
-Đây thường là lớp ưu tiên vì nó ngăn attacker thực hiện bước tiếp theo. Cần đặt control tại đúng boundary và kiểm tra fail-closed behavior.
+These are typically prioritized because they stop the attacker from taking the next step. Place controls at the right boundaries and verify fail-closed behavior.
 
-### 3.2. Detective control
+### 3.2. Detective controls
 
-Detection không ngăn được mọi bước đầu tiên nhưng giúp giảm dwell time. Cần có telemetry đủ để liên kết actor, workload, request, resource và outcome.
+Detection cannot block every initial step, yet shortens dwell time. Ensure telemetry is sufficient to correlate actor, workload, request, resource, and outcome.
 
-### 3.3. Containment và response
+### 3.3. Containment and response
 
-Khi path đã bắt đầu, tổ chức cần khả năng cô lập asset, thu hồi credential, chặn egress và bảo toàn evidence. Những thao tác này cần được chuẩn bị trước qua runbook và quyền vận hành rõ.
+Once a path begins, organizations must be able to isolate assets, revoke credentials, block egress, and preserve evidence. Prepare these actions beforehand with clear runbooks and operational authorities.
 
 ### 3.4. Resilience
 
-Resilience giúp duy trì dịch vụ và phục hồi sau khi một control bị vượt qua. Backup, immutable artifact, restore test và credential rotation là các phần của khả năng phục hồi, không thay thế prevention.
+Resilience preserves service continuity and enables recovery after a control is bypassed. Backups, immutable artifacts, restore tests, and credential rotation belong to resilience—they do not replace prevention.
 
-## 4. Xác định breakpoint và cut set
+## 4. Identifying breakpoints and cut sets
 
-Breakpoint là node hoặc edge mà khi được kiểm soát, path không còn đi tới target theo điều kiện đã mô hình hóa. Một cut set là tập control hoặc edge mà khi bị loại bỏ sẽ cắt các đường dẫn cần xem xét.
+A breakpoint is a node or edge that, once controlled, stops the path from reaching the target under modeled conditions. A cut set is a collection of controls or edges whose removal severs the paths under consideration.
 
-### 4.1. Single breakpoint
+### 4.1. Single breakpoints
 
-Nếu mọi path tới target đều đi qua một service identity, thu hẹp quyền của identity đó có thể giảm nhiều path cùng lúc. Nhưng cần xác minh không tồn tại identity hoặc route thay thế.
+If every path to a target passes through one service identity, narrowing that identity's permissions can mitigate multiple paths simultaneously. Still, verify that no alternative identities or routes exist.
 
-### 4.2. Multiple breakpoint
+### 4.2. Multiple breakpoints
 
-Một chain có thể có nhiều đường OR. Ví dụ target có thể bị truy cập qua API, queue worker hoặc admin tool. Khi đó cần nhiều breakpoint hoặc một control đặt tại destination để bảo vệ mọi đường.
+A chain may contain multiple OR branches. For example, a target may be reachable via an API, queue worker, or admin tool. This requires multiple breakpoints or a control placed at the destination protecting all incoming paths.
 
-### 4.3. Chọn breakpoint
+### 4.3. Selecting breakpoints
 
-Đánh giá:
+Evaluate:
 
-- Số lượng path bị ảnh hưởng.
-- Mức độ chắc chắn của control.
-- Khả năng triển khai và rollback.
-- Ảnh hưởng nghiệp vụ.
-- Dependency và common-mode failure.
-- Khả năng kiểm chứng.
-- Residual risk sau khi áp dụng.
+- Number of affected paths.
+- Control certainty.
+- Ease of deployment and rollback.
+- Business impact.
+- Dependencies and common-mode failures.
+- Verifiability.
+- Residual risk after application.
 
-### 4.4. Không chỉ chọn điểm dễ sửa
+### 4.4. Do not pick only the easiest fix
 
-Một rule đơn giản có thể ít tác động nhưng không làm giảm đáng kể rủi ro nếu attacker có đường thay thế. Ưu tiên control giảm được reachability hoặc privilege tới target, ngay cả khi cần phối hợp nhiều team.
+A simple rule may have low friction yet barely lower risk if attackers have alternative routes. Prioritize controls that shrink reachability or privileges to the target, even when cross-team coordination is required.
 
-## 5. Ưu tiên mitigation theo rủi ro
+## 5. Risk-based mitigation prioritization
 
-Không phải path nào cũng cần cùng tốc độ và mức đầu tư.
+Not all paths require the same speed and investment.
 
-### 5.1. Yếu tố ưu tiên
+### 5.1. Prioritization factors
 
-- Entry có public exposure hay cần account hợp lệ.
-- Exploit hoặc abuse đã được quan sát hay chưa.
-- Có bao nhiêu precondition cần đồng thời tồn tại.
-- Principal có quyền gì sau mỗi transition.
-- Target chứa dữ liệu hoặc chức năng quan trọng tới đâu.
-- Có bao nhiêu tenant, account và region bị ảnh hưởng.
-- Control hiện tại có evidence hoạt động không.
-- Có đường thay thế hoặc common-mode dependency không.
-- Thời gian cần để triển khai mitigation và sửa root cause.
+- Whether the entry has public exposure or requires a valid account.
+- Whether exploits or abuse have been observed.
+- How many preconditions must exist simultaneously.
+- What privileges the principal gains after each transition.
+- How critical the target's data or capability is.
+- How many tenants, accounts, and regions are affected.
+- Whether existing controls have operational evidence.
+- Whether alternative paths or common-mode dependencies exist.
+- Time needed to deploy mitigations and fix root causes.
 
-### 5.2. Bảng ưu tiên tham khảo
+### 5.2. Reference priority table
 
-| Mức | Tình huống | Hướng xử lý |
+| Level | Situation | Handling direction |
 |---|---|---|
-| Khẩn cấp | Path có thể dẫn tới control plane hoặc dữ liệu nhạy cảm, exploit đang diễn ra | Cô lập/chặn ngay, revoke credential, incident response |
-| Cao | Public entry, privilege rộng và target quan trọng | Mitigation ngắn hạn, owner và deadline cụ thể |
-| Trung bình | Path cần nhiều điều kiện hoặc có control đáng tin cậy | Tăng kiểm soát, lên lịch remediation và theo dõi |
-| Theo dõi | Path chưa được chứng minh hoặc target có exposure thấp | Thu thập evidence, xử lý uncertainty và review lại |
+| Urgent | Path can reach control plane or sensitive data with active exploitation | Isolate/block immediately, revoke credentials, incident response |
+| High | Public entry, broad privileges, and critical target | Short-term mitigation, explicit owner and deadline |
+| Medium | Path requires multiple conditions or has reliable controls | Strengthen controls, schedule remediation, and monitor |
+| Monitor | Path unproven or target has low exposure | Gather evidence, resolve uncertainty, and re-review |
 
-Bảng là hướng dẫn. Risk policy, legal requirement và incident evidence của tổ chức quyết định SLA cụ thể.
+This table is guidance. Organizational risk policies, legal obligations, and incident evidence determine exact SLAs.
 
-### 5.3. Không cộng điểm cơ học
+### 5.3. Do not mechanically add scores
 
-Không cộng CVSS của nhiều weakness để ra một score path. Dùng CVSS, EPSS, KEV, exposure và business impact như tín hiệu đầu vào, sau đó mô tả quan hệ nhân quả và giả định.
+Do not sum CVSS scores of multiple weaknesses into a single path score. Use CVSS, EPSS, KEV, exposure, and business impact as input signals, then describe causality and assumptions.
 
-### 5.4. Owner và deadline
+### 5.4. Owners and deadlines
 
-Mỗi mitigation cần một owner có quyền thay đổi control, một risk owner chấp nhận residual risk và deadline. Nếu nhiều team cùng sở hữu node/edge, chỉ định người điều phối end-to-end.
+Every mitigation requires an owner authorized to change the control, a risk owner accepting residual risk, and a deadline. When multiple teams own nodes/edges, assign an end-to-end coordinator.
 
-## 6. Giảm exposure tại entry point
+## 6. Reducing entry point exposure
 
-Giảm khả năng attacker tiếp cận path là một breakpoint quan trọng.
+Lowering an attacker's ability to reach a path is a key breakpoint.
 
-### 6.1. Thu hẹp public surface
+### 6.1. Shrinking the public surface
 
-- Tắt route, port, listener và feature không cần.
-- Đặt management endpoint sau private gateway hoặc trusted access path.
-- Giới hạn method, content type và operation.
-- Xác thực mạnh cho API và webhook.
-- Loại bỏ debug endpoint và test interface khỏi production.
-- Giảm thông tin lộ trong error và banner.
+- Disable unnecessary routes, ports, listeners, and features.
+- Place management endpoints behind private gateways or trusted access paths.
+- Restrict allowed methods, content types, and operations.
+- Enforce strong authentication on APIs and webhooks.
+- Remove debug endpoints and test interfaces from production.
+- Minimize information disclosed in errors and banners.
 
-### 6.2. Input control
+### 6.2. Input controls
 
-Dùng schema validation, allowlist, canonicalization và business validation phía server. Đặt size, depth, timeout và rate limit phù hợp. Kiểm tra dữ liệu ở sink theo context; validation tại gateway không thay thế consumer validation.
+Enforce server-side schema validation, allowlists, canonicalization, and business validation. Set appropriate size, depth, timeout, and rate limits. Validate data at sinks in context; gateway validation does not replace consumer validation.
 
 ### 6.3. Abuse protection
 
-Rate limit theo principal, tenant, action và resource. Dùng quota, concurrency limit và idempotency cho batch hoặc operation có side effect. Tránh chỉ dựa vào IP nếu nhiều user dùng chung proxy.
+Rate-limit by principal, tenant, action, and resource. Use quotas, concurrency limits, and idempotency for batches or side-effecting operations. Avoid relying solely on IP if many users share proxies.
 
-### 6.4. Khi không thể tắt entry point
+### 6.4. When an entry point cannot be shut down
 
-Giới hạn route theo network, identity, scope, feature flag và thời gian. Có alert cho usage bất thường và kế hoạch loại bỏ entry khi chức năng không còn cần.
+Constrain routes by network, identity, scope, feature flags, and timeframes. Add alerts for anomalous usage and plan deprecation once the feature is no longer needed.
 
-## 7. Identity và least privilege
+## 7. Identity and least privilege
 
-Giảm quyền hiệu lực thường làm giảm đáng kể tác động của một path.
+Reducing effective privileges typically lowers a path's impact substantially.
 
-### 7.1. Workload identity riêng
+### 7.1. Dedicated workload identities
 
-Tách identity theo service, environment và job type. Không dùng shared administrator credential hoặc role tổng quát cho mọi workload.
+Separate identities by service, environment, and job type. Never share administrator credentials or catch-all roles across workloads.
 
-### 7.2. Scope theo resource và action
+### 7.2. Resource- and action-level scoping
 
-Giới hạn read, write, export, decrypt, assume-role và administer riêng biệt. Dùng resource-level policy, tenant scope và condition theo môi trường.
+Separate read, write, export, decrypt, assume-role, and administer permissions. Apply resource-level policies, tenant scopes, and environment conditions.
 
-### 7.3. Token lifetime và audience
+### 7.3. Token lifetime and audience
 
-Dùng token ngắn hạn, audience cụ thể và issuer được xác minh. Không chuyển tiếp token nguyên bản tới mọi downstream. Khi cần delegated access, giới hạn scope và giữ actor context.
+Use short-lived tokens, specific audiences, and verified issuers. Never forward raw tokens to every downstream service. When delegated access is needed, constrain scope and preserve actor context.
 
 ### 7.4. Credential hygiene
 
-Không để secret trong source, log, image, environment hoặc file tạm ngoài policy. Dùng secret manager, rotation và revoke. Khi có dấu hiệu lộ credential, xác định mọi consumer và session liên quan.
+Never store secrets in source code, logs, images, environments, or temporary files outside policy. Use secret managers, rotation, and revocation. When credential exposure is suspected, identify all affected consumers and sessions.
 
-### 7.5. Revalidate ở destination
+### 7.5. Revalidating at the destination
 
-Destination phải kiểm tra principal, action và resource. Không chỉ tin rằng source đã authorize. Policy có thể thay đổi giữa lúc job được tạo và lúc worker thực thi.
+The destination must check principal, action, and resource. Do not blindly trust that the source already authorized the request. Policies may change between job submission and worker execution.
 
-## 8. Segmentation và egress control
+## 8. Segmentation and egress control
 
-Network control có thể cắt các edge giữa public, application, data và management zone.
+Network controls can sever edges among public, application, data, and management zones.
 
-### 8.1. Segmentation theo chức năng
+### 8.1. Functional segmentation
 
-Tách ingress, application, data, build, management và integration zone. Chỉ mở kết nối cần thiết theo source, destination, protocol và port.
+Separate ingress, application, data, build, management, and integration zones. Open only required connections by source, destination, protocol, and port.
 
-### 8.2. Egress allowlist
+### 8.2. Egress allowlists
 
-Hạn chế outbound destination theo service. Chặn metadata endpoint, control plane hoặc private range không cần thiết. Kiểm tra DNS, redirect, proxy và alternate interface.
+Restrict outbound destinations per service. Block metadata endpoints, control planes, or unnecessary private ranges. Inspect DNS, redirects, proxies, and alternate interfaces.
 
-### 8.3. East-west policy
+### 8.3. East-west policies
 
-Service-to-service traffic cần authentication và authorization, kể cả trong cluster/VPC. Dùng mTLS hoặc workload identity khi phù hợp và áp dụng policy theo workload.
+Service-to-service traffic requires authentication and authorization, even inside a cluster/VPC. Use mTLS or workload identities where appropriate and enforce policies per workload.
 
-### 8.4. Private endpoint
+### 8.4. Private endpoints
 
-Dùng private endpoint/private link khi giảm được exposure và có ownership rõ. Kiểm tra route, DNS và resource policy để không tạo đường truy cập rộng ngoài dự kiến.
+Use private endpoints/private links when they lower exposure and ownership is clear. Check routes, DNS, and resource policies so no unintended broad access path is introduced.
 
-### 8.5. Xác minh đường thay thế
+### 8.5. Verifying alternative routes
 
-Sau khi thêm firewall hoặc egress rule, kiểm tra proxy, NAT, peering, service mesh, legacy subnet và secondary interface. Một rule chặn một route không chứng minh toàn bộ path đã bị cắt.
+After adding firewall or egress rules, check proxies, NATs, peering, service meshes, legacy subnets, and secondary interfaces. A rule blocking one route does not prove the entire path is severed.
 
-## 9. Bảo vệ data flow và trust boundary
+## 9. Protecting data flows and trust boundaries
 
-Dữ liệu có thể tiếp tục đi qua nhiều service sau khi entry point được bảo vệ.
+Data can continue traveling through multiple services even after an entry point is hardened.
 
-### 9.1. Giữ provenance
+### 9.1. Preserving provenance
 
-Ghi source, producer identity, event ID, tenant context, schema version và transformation. Metadata quan trọng cần được tạo bởi thành phần tin cậy hoặc được bảo vệ integrity.
+Record source, producer identity, event ID, tenant context, schema version, and transformations. Critical metadata must be generated by trusted components or integrity-protected.
 
-### 9.2. Authorization xuyên boundary
+### 9.2. Authorization across boundaries
 
-Kiểm tra quyền ở source và destination. Không để service trung gian dùng quyền rộng thay caller. Tenant context phải được xác minh bằng identity hoặc mapping server-side.
+Enforce authorization at source and destination. Do not let intermediate services exercise broad permissions on behalf of callers. Verify tenant context via server-side identity or mapping.
 
 ### 9.3. Data minimization
 
-Chỉ truyền field cần thiết. Mask/tokenize dữ liệu khi destination không cần giá trị gốc. Không export toàn bộ record chỉ vì endpoint hỗ trợ.
+Transmit only necessary fields. Mask/tokenize data when destinations do not require raw values. Do not export full records merely because an endpoint supports it.
 
-### 9.4. Integrity và replay
+### 9.4. Integrity and replay protection
 
-Dùng signature/MAC hoặc cơ chế integrity phù hợp. Áp dụng event ID, nonce, timestamp và idempotency để hạn chế replay và duplicate. Không giả định broker delivery guarantee bảo đảm exactly-once end-to-end.
+Use signatures/MACs or appropriate integrity mechanisms. Apply event IDs, nonces, timestamps, and idempotency to curb replay and duplicates. Do not assume broker delivery guarantees ensure end-to-end exactly-once semantics.
 
-### 9.5. Bảo vệ sink
+### 9.5. Protecting sinks
 
-Parameterized query, path containment, output encoding, SSRF egress policy và parser isolation cần đặt tại nơi dữ liệu được sử dụng. Không coi việc dữ liệu đã qua gateway là đủ.
+Parameterized queries, path containment, output encoding, SSRF egress policies, and parser isolation must sit where data is consumed. Do not assume passing through a gateway suffices.
 
-## 10. Cô lập workload và giảm blast radius
+## 10. Isolating workloads and reducing blast radius
 
-Khi một node bị compromise, isolation giúp attacker không dùng workload đó làm bàn đạp.
+When one node is compromised, isolation prevents the attacker from using that workload as a springboard.
 
 ### 10.1. Runtime isolation
 
-- Chạy non-root khi phù hợp.
-- Giới hạn CPU, memory, process và filesystem.
-- Drop capability không cần.
-- Tránh privileged mode và host socket.
-- Dùng image/artifact đã xác minh.
-- Tách worker xử lý input không tin cậy khỏi service có quyền cao.
+- Run as non-root when appropriate.
+- Cap CPU, memory, processes, and filesystem access.
+- Drop unnecessary capabilities.
+- Avoid privileged mode and host sockets.
+- Run verified images/artifacts.
+- Isolate workers processing untrusted inputs from high-privilege services.
 
 ### 10.2. Network isolation
 
-Hạn chế workload chỉ kết nối tới downstream cần thiết. Không cho parser hoặc import worker truy cập management network nếu không cần.
+Restrict workloads to connecting only to required downstream targets. Prevent parsers or import workers from reaching management networks unnecessarily.
 
 ### 10.3. Data isolation
 
-Tách tenant, storage prefix, key và access policy. Tránh shared worker identity có thể đọc mọi tenant. Kiểm tra cả cache, temporary file và backup.
+Isolate tenants, storage prefixes, keys, and access policies. Avoid shared worker identities able to read all tenants. Inspect caches, temporary files, and backups as well.
 
-### 10.4. Failure domain
+### 10.4. Failure domains
 
-Một workload hoặc control plane bị compromise không nên ảnh hưởng toàn bộ cluster/account. Tách admin plane, signing key, backup và recovery credential theo failure domain.
+A single compromised workload or control plane should not impact the entire cluster/account. Separate admin planes, signing keys, backups, and recovery credentials across failure domains.
 
-## 11. Bảo vệ control plane và cloud permission
+## 11. Protecting control planes and cloud permissions
 
-Control plane thường có quyền thay đổi resource, identity và network policy.
+Control planes typically hold power to alter resources, identities, and network policies.
 
 ### 11.1. Management access
 
-Đặt management API sau private access path, MFA/step-up và role riêng. Tắt route quản trị không cần thiết và giới hạn nguồn truy cập.
+Place management APIs behind private access paths, MFA/step-up, and dedicated roles. Disable unneeded management routes and restrict allowed sources.
 
-### 11.2. Cloud role
+### 11.2. Cloud roles
 
-Giảm quyền theo resource, action và condition. Tránh wildcard resource/action nếu không có lý do được phê duyệt. Tách role đọc, ghi, deploy và security administration.
+Narrow permissions by resource, action, and condition. Avoid wildcard resources/actions without approved justification. Separate read, write, deploy, and security administration roles.
 
-### 11.3. Trust relationship
+### 11.3. Trust relationships
 
-Kiểm tra role assumption, federation, service principal và cross-account trust. Giới hạn subject, audience, external ID hoặc condition tương ứng với nền tảng.
+Inspect role assumptions, federation, service principals, and cross-account trusts. Restrict subject, audience, external ID, or platform-appropriate conditions.
 
 ### 11.4. Change protection
 
-Các thay đổi IAM, network, key và policy cần approval, audit và drift detection. Dùng policy-as-code và protected deployment pipeline khi phù hợp.
+Changes to IAM, networks, keys, and policies require approvals, auditing, and drift detection. Use policy-as-code and protected deployment pipelines where appropriate.
 
 ### 11.5. Emergency access
 
-Break-glass cần identity riêng, MFA, expiry, scope hẹp, alert và post-review. Không để emergency role trở thành credential vận hành thường xuyên.
+Break-glass requires separate identities, MFA, expiration, narrow scope, alerts, and post-use reviews. Never let emergency roles turn into everyday operational credentials.
 
-## 12. Bảo vệ secret, key và session
+## 12. Protecting secrets, keys, and sessions
 
-Secret thường là mắt xích giúp attacker chuyển từ một asset sang identity khác.
+Secrets are often the links allowing attackers to pivot from one asset to another identity.
 
 ### 12.1. Secret storage
 
-Dùng secret manager hoặc KMS phù hợp. Hạn chế ai có thể đọc secret và từ workload nào. Không đặt secret trong image, repository, ticket hoặc log.
+Use appropriate secret managers or KMS. Restrict who can read secrets and from which workloads. Never put secrets into images, repositories, tickets, or logs.
 
 ### 12.2. Key separation
 
-Tách key theo môi trường, tenant và mục đích khi phù hợp. Giới hạn quyền decrypt và audit decrypt event. Key signing hoặc root trust cần failure domain riêng.
+Separate keys by environment, tenant, and purpose when appropriate. Restrict decrypt permissions and audit decrypt events. Signing keys or roots of trust require dedicated failure domains.
 
-### 12.3. Rotation và revocation
+### 12.3. Rotation and revocation
 
-Có quy trình rotate key/token và xác định consumer. Revoke token cũ, session và credential bị ảnh hưởng. Xác minh cache hoặc replica không còn chấp nhận credential cũ.
+Maintain key/token rotation procedures and consumer inventories. Revoke affected old tokens, sessions, and credentials. Verify caches or replicas no longer accept revoked credentials.
 
 ### 12.4. Session protection
 
-MFA, session lifetime, reauthentication và device/context signal có thể giảm nguy cơ sử dụng session bị đánh cắp. Không để session admin tồn tại lâu hơn nhu cầu.
+MFA, session lifetimes, reauthentication, and device/context signals reduce stolen session risks. Do not allow admin sessions to persist longer than needed.
 
 ### 12.5. Credential exposure response
 
-Khi phát hiện secret bị lộ, xác định scope, principal, permission và thời gian có thể bị truy cập. Rotate/revoke trước khi chỉ xóa file hoặc log chứa secret.
+When a secret leaks, determine scope, principals, permissions, and exposure window. Rotate/revoke before merely deleting files or logs containing the secret.
 
-## 13. Mitigation cho vulnerability và dependency chain
+## 13. Mitigation for vulnerability and dependency chains
 
-Một attack path có thể bắt đầu từ component dễ tổn thương rồi chuyển sang quyền hoặc tài sản khác.
+An attack path can begin at a vulnerable component and move to other privileges or assets.
 
-### 13.1. Patch và upgrade
+### 13.1. Patching and upgrading
 
-Ưu tiên phiên bản đã vá, rebuild artifact và redeploy. Xác minh image digest hoặc package thực tế đang chạy đã được thay thế.
+Prioritize patched versions, rebuild artifacts, and redeploy. Verify running image digests or packages have actually been replaced.
 
-### 13.2. Temporary mitigation
+### 13.2. Temporary mitigations
 
-Nếu chưa thể vá, có thể tắt feature, hạn chế input, giới hạn route, isolate process hoặc block network path. Ghi rõ điều kiện mitigation bao phủ và phần còn lại.
+If patching isn't immediately possible, disable features, constrain inputs, restrict routes, isolate processes, or block network paths. Document what the mitigation covers and what remains exposed.
 
 ### 13.3. Dependency isolation
 
-Tách parser, plugin hoặc native component dễ tổn thương vào worker có quyền tối thiểu. Giới hạn file, network và secret mà process có thể truy cập.
+Isolate vulnerable parsers, plugins, or native components into minimally privileged workers. Restrict files, networks, and secrets accessible to the process.
 
 ### 13.4. Vulnerability intelligence
 
-Theo dõi CVE, vendor advisory, KEV và exploit evidence. Khi exploit status thay đổi, đánh giá lại path và deadline. Không chỉ dựa vào điểm CVSS của node.
+Track CVEs, vendor advisories, KEVs, and exploit evidence. When exploit status changes, re-evaluate paths and deadlines. Do not rely solely on a node's CVSS score.
 
-### 13.5. Verify runtime
+### 13.5. Verifying runtime
 
-Scan source hoặc build artifact chưa đủ. Đối chiếu digest và runtime inventory để chắc chắn deployment thực sự chạy bản đã sửa.
+Scanning source code or build artifacts is insufficient. Reconcile digests and runtime inventories to verify deployments actually run the fixed release.
 
-## 14. Detective control và correlation
+## 14. Detective controls and correlation
 
-Detection cần nhận ra nhiều sự kiện riêng lẻ đang tạo thành một chuỗi.
+Detection must recognize when multiple individual events are forming a chain.
 
-### 14.1. Telemetry tối thiểu
+### 14.1. Minimum telemetry
 
-- Actor và workload identity.
-- Request, trace, job và correlation ID.
-- Source/destination asset.
-- Action, resource, tenant và result.
-- Network egress và DNS destination.
-- Token exchange, assume-role và secret access.
-- Data export, decrypt và permission change.
-- Configuration change và control decision.
+- Actor and workload identities.
+- Request, trace, job, and correlation IDs.
+- Source/destination assets.
+- Action, resource, tenant, and result.
+- Network egress and DNS destinations.
+- Token exchanges, role assumptions, and secret accesses.
+- Data exports, decryptions, and permission changes.
+- Configuration changes and control decisions.
 
-### 14.2. Behavioral baseline
+### 14.2. Behavioral baselines
 
-Xây baseline theo service, principal, tenant và thời gian. Một service thường chỉ đọc một bucket nhưng đột nhiên truy cập nhiều bucket có thể là dấu hiệu chain đang tiến triển.
+Establish baselines by service, principal, tenant, and time. A service that normally reads one bucket suddenly accessing many buckets can signal an advancing chain.
 
-### 14.3. Alert theo transition
+### 14.3. Transition-based alerts
 
-Alert khi có privilege change, network pivot, cross-tenant access, unusual data export hoặc chuỗi denied request tiếp theo là thành công. Correlate sự kiện xuyên service thay vì chỉ alert từng event.
+Alert on privilege changes, network pivots, cross-tenant accesses, unusual data exports, or sequences of denied requests followed by a success. Correlate events across services instead of alerting solely on individual events.
 
-### 14.4. Detection không thay prevention
+### 14.4. Detection does not replace prevention
 
-Một alert tốt có thể giúp phát hiện sớm nhưng không bảo đảm ngăn side effect. Với action nguy hiểm, cần preventive control và fail-closed behavior.
+Good alerts help catch issues early, yet do not guarantee preventing side effects. For dangerous actions, pair with preventive controls and fail-closed behavior.
 
-## 15. Containment và response readiness
+## 15. Containment and response readiness
 
-Mitigation cần chuẩn bị cách dừng chain nếu prevention thất bại.
+Mitigations must prepare ways to halt chains if prevention fails.
 
-### 15.1. Containment action
+### 15.1. Containment actions
 
-- Disable route hoặc feature.
-- Revoke token, session và workload credential.
-- Block egress hoặc isolate workload.
-- Tắt queue consumer hoặc pause job.
-- Quarantine file, message hoặc dataset.
-- Thu hẹp IAM/resource policy.
-- Disable trust relationship hoặc integration.
+- Disable routes or features.
+- Revoke tokens, sessions, and workload credentials.
+- Block egress or isolate workloads.
+- Disable queue consumers or pause jobs.
+- Quarantine files, messages, or datasets.
+- Narrow IAM/resource policies.
+- Disable trust relationships or integrations.
 
-### 15.2. Quyền và approval
+### 15.2. Authority and approvals
 
-Xác định ai có quyền thực hiện từng hành động, điều kiện khẩn cấp và cách audit. Không để incident responder cần chờ nhiều ngày mới có thể revoke credential bị compromise.
+Define who holds authority to execute each action, emergency conditions, and auditing. Do not force incident responders to wait days to revoke a compromised credential.
 
 ### 15.3. Evidence preservation
 
-Giữ log, trace, snapshot, image digest, policy version và audit trail. Không xóa queue hoặc artifact trước khi lưu evidence cần thiết.
+Preserve logs, traces, snapshots, image digests, policy versions, and audit trails. Never purge queues or artifacts before capturing necessary evidence.
 
 ### 15.4. Recovery
 
-Rebuild từ source đáng tin, rotate credential, restore dữ liệu, xác minh policy và kiểm tra alternative path. Chỉ mở lại route khi control đã được test.
+Rebuild from trusted sources, rotate credentials, restore data, verify policies, and check alternative paths. Reopen routes only after controls are tested.
 
-## 16. Compensating control và residual risk
+## 16. Compensating controls and residual risk
 
-Khi root cause chưa thể sửa ngay, compensating control giúp giảm rủi ro tạm thời.
+When root causes cannot be fixed immediately, compensating controls temporarily reduce risk.
 
-### 16.1. Yêu cầu của compensating control
+### 16.1. Requirements for compensating controls
 
-- Giảm một precondition hoặc edge cụ thể.
-- Có evidence cho thấy control hoạt động.
-- Có owner vận hành và giám sát.
-- Không phụ thuộc cùng failure mode với control bị thiếu.
-- Có scope, environment và thời hạn rõ.
-- Có kế hoạch remediation lâu dài.
+- Reduce a specific precondition or edge.
+- Backed by evidence showing the control works.
+- Have an operational owner and monitoring.
+- Do not share the same failure mode as the missing control.
+- Have explicit scope, environment, and expiration.
+- Paired with a long-term remediation plan.
 
-### 16.2. Ví dụ
+### 16.2. Example
 
-Nếu chưa thể nâng parser dễ tổn thương, có thể tạm tắt format không cần, giới hạn uploader, quarantine file, chạy parser trong sandbox không có egress và giới hạn CPU/memory. Các biện pháp này giảm khả năng và tác động nhưng không loại bỏ lỗi trong parser.
+If a vulnerable parser cannot yet be upgraded, you can temporarily disable unneeded formats, restrict uploaders, quarantine files, run the parser in a sandbox with no egress, and cap CPU/memory. These measures reduce likelihood and impact without eliminating the bug inside the parser.
 
-### 16.3. Exception
+### 16.3. Exceptions
 
-Exception cần risk owner, approver, rationale, evidence, compensating control, expiry và review date. Exception cho một service hoặc image digest không tự áp dụng cho mọi deployment.
+Exceptions require a risk owner, approver, rationale, evidence, compensating controls, expiration, and review date. An exception for one service or image digest does not automatically apply to all deployments.
 
 ### 16.4. Residual risk
 
-Ghi rõ path nào còn khả thi, điều kiện nào vẫn tồn tại, tác động còn lại và thời điểm đánh giá lại. Không đánh dấu risk closed chỉ vì một control mới đã được bật.
+Clearly record which paths remain feasible, which conditions persist, remaining impact, and when to re-evaluate. Never mark risk closed merely because a new control was turned on.
 
-## 17. Control dependency và common-mode failure
+## 17. Control dependencies and common-mode failures
 
-Nhiều lớp mitigation có thể dựa vào cùng một nền tảng. Nếu dependency chung thất bại, nhiều control có thể mất tác dụng cùng lúc.
+Multiple mitigation layers may rely on the same underlying platform. If the shared dependency fails, multiple controls can lose effectiveness at once.
 
-### 17.1. Ví dụ common-mode
+### 17.1. Common-mode examples
 
-- Gateway và application cùng tin một identity provider bị compromise.
-- Firewall và service mesh policy cùng phụ thuộc một control plane.
-- Nhiều workload dùng chung service account.
-- Log và alert cùng phụ thuộc một pipeline có quyền sửa/xóa.
-- Nhiều region dùng chung signing key hoặc recovery credential.
+- Gateway and application both trust a compromised identity provider.
+- Firewall and service mesh policies depend on one control plane.
+- Multiple workloads share one service account.
+- Logs and alerts depend on a single pipeline with edit/delete permissions.
+- Multiple regions share signing keys or recovery credentials.
 
-### 17.2. Đánh giá độc lập
+### 17.2. Evaluating independence
 
-Xác định failure domain, quyền quản trị và nguồn evidence của từng control. Dùng control độc lập ở boundary quan trọng khi phù hợp.
+Determine failure domains, administrative privileges, and evidence sources for each control. Place independent controls at critical boundaries where appropriate.
 
 ### 17.3. Fallback behavior
 
-Khi policy service, identity provider hoặc logging pipeline unavailable, xác định hành vi. Với action đặc quyền hoặc dữ liệu nhạy cảm, ưu tiên fail closed hoặc pending thay vì cho phép mặc định.
+Define behavior when policy services, identity providers, or logging pipelines are unavailable. For privileged actions or sensitive data, prefer failing closed or holding pending rather than allowing by default.
 
-### 17.4. Kiểm tra control drift
+### 17.4. Checking control drift
 
-Theo dõi thay đổi rule, role, exception, route và feature flag. Kiểm tra periodic để bảo đảm mitigation không bị vô hiệu hóa bởi thay đổi ngoài quy trình.
+Monitor changes to rules, roles, exceptions, routes, and feature flags. Periodically verify mitigations have not been disabled by out-of-band changes.
 
-## 18. Rollout và quản lý thay đổi
+## 18. Rollout and change management
 
-Mitigation có thể gây gián đoạn nếu không đánh giá dependency và hành vi hợp lệ.
+Mitigations can cause disruptions if dependencies and legitimate traffic are not assessed.
 
-### 18.1. Lập kế hoạch rollout
+### 18.1. Planning rollouts
 
-- Xác định owner và service consumer.
-- Ghi baseline và expected behavior.
-- Chọn test environment và canary scope.
-- Xác định metric success/failure.
-- Chuẩn bị rollback và incident contact.
-- Xác định thời điểm và change window.
+- Identify owners and service consumers.
+- Record baseline and expected behavior.
+- Choose test environments and canary scopes.
+- Define success/failure metrics.
+- Prepare rollback plans and incident contacts.
+- Choose timing and change windows.
 
-### 18.2. Canary và staged rollout
+### 18.2. Canary and staged rollouts
 
-Triển khai control theo nhóm nhỏ khi có thể. Quan sát denied request, error rate, latency và business workflow. Mở rộng khi kết quả phù hợp.
+Roll out controls to small cohorts when feasible. Watch denied requests, error rates, latency, and business workflows. Expand once results are clean.
 
-### 18.3. Rollback có kiểm soát
+### 18.3. Controlled rollback
 
-Rollback không được vô tình mở lại attack path. Nếu cần tạm rollback, giới hạn thời gian, scope và compensating control; có approval và alert.
+Rollbacks must not inadvertently reopen attack paths. If a temporary rollback is needed, constrain duration, scope, and compensating controls, with approval and alerting.
 
-### 18.4. Change record
+### 18.4. Change records
 
-Ghi control version, policy diff, approver, timestamp, test result và asset bị ảnh hưởng. Liên kết change với chain ID để phục vụ retest.
+Record control version, policy diff, approver, timestamp, test results, and affected assets. Link changes to chain IDs to support retesting.
 
-## 19. Đo lường hiệu quả mitigation
+## 19. Measuring mitigation effectiveness
 
-Một control được cấu hình không đồng nghĩa path đã được giảm.
+A configured control does not mean the path has been reduced.
 
-### 19.1. Chỉ số kỹ thuật
+### 19.1. Technical metrics
 
-- Số path còn reachable tới target.
-- Số edge đã bị cắt hoặc giới hạn.
-- Số principal có quyền rộng được thu hẹp.
-- Số route/port/destination không cần đã đóng.
-- Số asset và tenant trong blast radius.
-- Coverage của log, trace và alert.
-- Thời gian phát hiện và revoke credential.
-- Tỷ lệ workload đã chạy artifact được vá.
+- Number of paths still reachable to targets.
+- Number of edges severed or constrained.
+- Number of broad-privilege principals narrowed.
+- Number of unnecessary routes/ports/destinations closed.
+- Number of assets and tenants in the blast radius.
+- Coverage of logs, traces, and alerts.
+- Time to detect and revoke credentials.
+- Percentage of workloads running patched artifacts.
 
-### 19.2. Chỉ số vận hành
+### 19.2. Operational metrics
 
-- Thời gian từ finding tới mitigation.
-- Thời gian từ mitigation tới remediation.
-- Exception còn hiệu lực và exception quá hạn.
-- Tỷ lệ mitigation được retest đúng hạn.
-- Số lần control bị drift hoặc rollback.
-- Tác động tới availability và lỗi nghiệp vụ.
+- Time from finding to mitigation.
+- Time from mitigation to remediation.
+- Active exceptions and overdue exceptions.
+- Percentage of mitigations retested on schedule.
+- Number of control drifts or rollbacks.
+- Impact on availability and business errors.
 
 ### 19.3. Evidence-based closure
 
-Đóng mitigation task khi có test result, policy/configuration evidence, runtime verification và owner confirmation phù hợp. PR đã merge hoặc rule đã tạo chưa đủ để chứng minh control có hiệu lực.
+Close mitigation tasks only with appropriate test results, policy/configuration evidence, runtime verification, and owner confirmation. A merged PR or created rule is not enough to prove a control is effective.
 
-### 19.4. Reassess theo thời gian
+### 19.4. Reassessing over time
 
-Reassess khi asset, identity, route, data flow, vulnerability intelligence hoặc threat landscape thay đổi. Attack graph phải phản ánh trạng thái hiện tại.
+Reassess when assets, identities, routes, data flows, vulnerability intelligence, or the threat landscape change. Attack graphs must reflect current state.
 
-## 20. Kiểm thử path mitigation có phạm vi
+## 20. Scoped testing of path mitigations
 
-Kiểm thử cần xác định chain, breakpoint, asset, identity, environment, target và giới hạn tác động. Dùng account/resource thử nghiệm; không di chuyển ngang hoặc truy cập dữ liệu thật ngoài phạm vi phê duyệt.
+Testing must define chain, breakpoint, assets, identities, environments, targets, and impact limits. Use test accounts/resources; do not move laterally or access real data outside approved scope.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Case to verify | Expected result |
 |---|---|---|
-| Entry | Gọi route đã giới hạn từ nguồn ngoài scope | Bị từ chối |
-| Identity | Workload dùng token sai audience | Destination từ chối |
-| Privilege | Service account chỉ có scope cần thiết | Không truy cập resource ngoài scope |
-| Network | Egress tới destination không được phép | Bị chặn và ghi nhận |
-| Segmentation | Workload thử kết nối zone khác | Chỉ flow được phép hoạt động |
-| Data | Tenant context thay đổi qua intermediary | Destination từ chối |
-| Parser | Input thử nghiệm bất thường | Sandbox/limit giữ an toàn |
-| Secret | Credential thử nghiệm bị revoke | Consumer không còn chấp nhận |
-| Alternative path | Gọi qua alias, proxy hoặc legacy route | Không bypass control |
-| Detection | Tạo chuỗi event thử nghiệm | Alert/correlation hoạt động |
-| Containment | Isolate workload test | Các kết nối ngoài scope bị chặn |
-| Recovery | Deploy artifact đã vá | Runtime digest được xác minh |
-| Drift | Thay policy ngoài baseline | Drift detection cảnh báo |
-| Availability | Control được bật trong canary | Business flow hợp lệ vẫn hoạt động |
+| Entry | Calling restricted route from out-of-scope source | Denied |
+| Identity | Workload uses token with wrong audience | Destination rejects |
+| Privilege | Service account has only required scope | Cannot access out-of-scope resources |
+| Network | Egress to unauthorized destination | Blocked and logged |
+| Segmentation | Workload tries connecting to another zone | Only allowed flows work |
+| Data | Tenant context altered through intermediary | Destination rejects |
+| Parser | Malformed test input | Sandbox/limits preserve safety |
+| Secret | Test credential revoked | Consumer no longer accepts it |
+| Alternative path | Calling via alias, proxy, or legacy route | Control not bypassed |
+| Detection | Generating synthetic test event sequence | Alerts/correlation fire |
+| Containment | Isolating test workload | Out-of-scope connections blocked |
+| Recovery | Deploying patched artifact | Runtime digest verified |
+| Drift | Changing policy outside baseline | Drift detection alerts |
+| Availability | Control enabled in canary | Legitimate business flows succeed |
 
-### 20.1. Retest sau remediation
+### 20.1. Retesting after remediation
 
-- Kiểm tra path ban đầu không còn reachable.
-- Tìm alternative path và shared credential.
-- Xác minh target policy không còn quyền dư.
-- Kiểm tra log/alert và response action.
-- Xác minh mitigation tồn tại ở mọi environment liên quan.
-- Ghi residual risk và ngày review tiếp theo.
+- Verify the original path is no longer reachable.
+- Search for alternative paths and shared credentials.
+- Verify target policies retain no excess permissions.
+- Check logs/alerts and response actions.
+- Verify mitigations exist in all relevant environments.
+- Record residual risk and next review date.
 
-### 20.2. Khi nào cần kiểm thử lại?
+### 20.2. When is retesting needed?
 
-Khi thay route, role, service account, network, parser, dependency, storage policy, gateway, feature flag, cloud account, tenant model hoặc incident response workflow.
+When changing routes, roles, service accounts, networks, parsers, dependencies, storage policies, gateways, feature flags, cloud accounts, tenant models, or incident response workflows.
 
-## 21. Ví dụ: giảm thiểu chain từ public API tới storage
+## 21. Example: mitigating a chain from public API to storage
 
-Một ứng dụng cung cấp chức năng fetch URL. Workload có quyền đọc object storage để lấy tài liệu nội bộ.
+An application provides a URL-fetch feature. The workload has permission to read object storage to retrieve internal documents.
 
-### 21.1. Path ban đầu
+### 21.1. Initial path
 
 ~~~text
 Public API
    |
    v
-URL fetch không giới hạn destination
+URL fetch without destination limits
    |
    v
 Internal metadata/network
@@ -591,75 +591,74 @@ Internal metadata/network
 Workload credential
    |
    v
-IAM role quá rộng
+Overly broad IAM role
    |
    v
 Sensitive storage
 ~~~
 
-### 21.2. Mitigation theo lớp
+### 21.2. Layered mitigations
 
-1. Allowlist destination, scheme và port; kiểm tra redirect và DNS resolution.
-2. Chặn workload truy cập metadata endpoint nếu không cần.
-3. Cấp workload identity riêng với scope hẹp.
-4. Giới hạn IAM theo bucket, prefix và action.
-5. Tách storage nhạy cảm khỏi network zone của application.
-6. Yêu cầu authorization ở storage/data service.
-7. Correlate API request, egress, identity và data access.
-8. Tạo alert khi workload truy cập destination hoặc object ngoài baseline.
+1. Allowlist destination, scheme, and port; inspect redirects and DNS resolution.
+2. Block workload access to the metadata endpoint if unneeded.
+3. Issue a dedicated workload identity with narrow scope.
+4. Restrict IAM by bucket, prefix, and action.
+5. Separate sensitive storage from the application's network zone.
+6. Enforce authorization at the storage/data service.
+7. Correlate API requests, egress, identity, and data access.
+8. Alert when workloads access destinations or objects outside baseline.
 
-### 21.3. Xác minh
+### 21.3. Verification
 
-Dùng test destination và test identity. Kiểm tra endpoint không fetch host ngoài allowlist, workload không truy cập metadata ngoài policy, role không đọc object ngoài scope và storage audit ghi đúng principal. Kiểm tra proxy hoặc worker thay thế không tạo path khác.
+Use test destinations and test identities. Verify the endpoint does not fetch hosts outside the allowlist, the workload cannot reach metadata outside policy, the role cannot read out-of-scope objects, and storage audits log the correct principal. Check that proxies or alternative workers do not create another path.
 
 ### 21.4. Residual risk
 
-Nếu ứng dụng vẫn cần fetch nội dung bên ngoài, rủi ro từ DNS rebinding, redirect hoặc parser vẫn cần được theo dõi. Mitigation giảm path đã mô hình hóa nhưng không chứng minh mọi URL hoặc mọi lỗi parser đều an toàn.
+If the application must still fetch external content, risks from DNS rebinding, redirects, or parsers still require ongoing monitoring. Mitigations reduce the modeled path yet do not prove every URL or parser bug is safe.
 
-## 22. Sai lầm thường gặp
+## 22. Common mistakes
 
-- **Chỉ sửa node đầu tiên:** attacker có thể dùng route hoặc credential khác.
-- **Chỉ thêm WAF:** không xử lý quyền rộng hoặc network pivot phía sau.
-- **Chỉ thêm firewall:** không ngăn confused deputy hoặc authorization sai trong service.
-- **Dùng một service account chung:** một workload bị compromise có thể ảnh hưởng nhiều hệ thống.
-- **Không xác minh alternative path:** path vẫn tồn tại qua proxy, legacy API hoặc queue.
-- **Coi mitigation là remediation:** root cause và vulnerability có thể vẫn còn.
-- **Không có expiry cho control tạm thời:** exception và rule khẩn cấp tồn tại vô thời hạn.
-- **Không đo hiệu quả:** không biết reachability hoặc blast radius có giảm không.
-- **Dựa vào cấu hình mà không test:** policy có thể không được áp dụng ở runtime.
-- **Bỏ qua common-mode failure:** nhiều lớp control có thể cùng phụ thuộc một identity/control plane.
-- **Không giữ evidence:** khó chứng minh mitigation có hiệu lực và khó điều tra.
-- **Rollback mở lại path:** thay đổi vận hành có thể vô tình phục hồi đường tấn công.
-- **Không cập nhật attack graph:** assessment nhanh chóng lỗi thời.
-- **Đóng task khi PR merge:** artifact hoặc workload production có thể vẫn chưa cập nhật.
+- **Fixing only the first node:** attackers can use alternative routes or credentials.
+- **Adding only a WAF:** does not address broad permissions or downstream network pivots.
+- **Adding only a firewall:** does not stop confused deputies or broken in-service authorization.
+- **Sharing one service account:** one compromised workload affects multiple systems.
+- **Failing to verify alternative paths:** paths survive via proxies, legacy APIs, or queues.
+- **Treating mitigation as remediation:** root causes and vulnerabilities may remain.
+- **No expirations on temporary controls:** exceptions and emergency rules persist indefinitely.
+- **Not measuring effectiveness:** unknown whether reachability or blast radius decreased.
+- **Relying on configs without testing:** policies may not be enforced at runtime.
+- **Ignoring common-mode failures:** multiple control layers may depend on one identity/control plane.
+- **Failing to keep evidence:** hard to prove mitigation effectiveness or investigate incidents.
+- **Rollbacks reopening paths:** operational changes can accidentally restore attack paths.
+- **Not updating attack graphs:** assessments rapidly go stale.
+- **Closing tasks on PR merge:** production artifacts or workloads may still run old builds.
 
-## 23. Checklist rà soát Path mitigation
+## 23. Path mitigation review checklist
 
-- [ ] Attack path có entry, node, edge, precondition, target và impact rõ.
-- [ ] Evidence và confidence của từng edge được ghi.
-- [ ] Alternative path và AND/OR condition được xem xét.
-- [ ] Breakpoint được chọn dựa trên path coverage và blast radius.
-- [ ] Mitigation được phân loại preventive, detective, containment, response hoặc resilience.
-- [ ] Entry point được thu hẹp theo route, method, identity và rate.
-- [ ] Workload identity, token scope, audience và lifetime được giới hạn.
-- [ ] Authorization kiểm tra action/resource/tenant ở destination.
-- [ ] Network segmentation và egress allowlist được xác minh.
-- [ ] Parser, worker và workload được cô lập với resource limit.
-- [ ] Secret, key, session và credential có rotation/revocation plan.
-- [ ] Data flow có provenance, minimization, encryption và integrity.
-- [ ] Backup, cache, queue và temporary copy được bảo vệ.
-- [ ] Control dependency và common-mode failure được đánh giá.
-- [ ] Compensating control có owner, evidence, scope và expiry.
-- [ ] Residual risk được ghi và risk owner chấp nhận.
-- [ ] Rollout có canary, metric, rollback và change record.
-- [ ] Detection liên kết identity, network, request và data access.
-- [ ] Runbook có revoke, isolate, block, preserve evidence và recover.
-- [ ] Kiểm thử breakpoint và alternative path trong phạm vi được phép.
-- [ ] Runtime artifact/configuration được xác minh sau remediation.
-- [ ] Mitigation được retest sau thay đổi và theo lịch.
-- [ ] Attack graph, owner, deadline và evidence được cập nhật.
+- [ ] Attack paths clearly record entry, nodes, edges, preconditions, target, and impact.
+- [ ] Evidence and confidence are documented for every edge.
+- [ ] Alternative paths and AND/OR conditions have been considered.
+- [ ] Breakpoints are selected based on path coverage and blast radius.
+- [ ] Mitigations are classified as preventive, detective, containment, response, or resilience.
+- [ ] Entry points are constrained by route, method, identity, and rate.
+- [ ] Workload identities, token scopes, audiences, and lifetimes are restricted.
+- [ ] Authorization checks action/resource/tenant at destinations.
+- [ ] Network segmentation and egress allowlists are verified.
+- [ ] Parsers, workers, and workloads are isolated with resource limits.
+- [ ] Secrets, keys, sessions, and credentials have rotation/revocation plans.
+- [ ] Data flows have provenance, minimization, encryption, and integrity.
+- [ ] Backups, caches, queues, and temporary copies are protected.
+- [ ] Control dependencies and common-mode failures are evaluated.
+- [ ] Compensating controls have owners, evidence, scopes, and expiries.
+- [ ] Residual risk is documented and accepted by the risk owner.
+- [ ] Rollouts include canaries, metrics, rollbacks, and change records.
+- [ ] Detection correlates identity, network, requests, and data access.
+- [ ] Runbooks cover revoke, isolate, block, preserve evidence, and recover.
+- [ ] Breakpoints and alternative paths are tested within approved scope.
+- [ ] Runtime artifacts/configurations are verified post-remediation.
+- [ ] Mitigations are retested after changes and on schedule.
+- [ ] Attack graphs, owners, deadlines, and evidence are updated.
 
-## Kết luận
+## Conclusion
 
-Path mitigation làm giảm khả năng attacker hoàn thành một đường tấn công bằng cách cắt transition, thu hẹp quyền, cô lập tài sản, bảo vệ target và tăng khả năng phát hiện/ứng phó. Lựa chọn control cần dựa trên attack graph, precondition, alternative path, blast radius và evidence, không dựa riêng vào mức severity của từng finding. Mitigation tạm thời phải có owner, scope, compensating control và expiry; remediation lâu dài cần được theo dõi tới khi artifact và runtime thực sự được cập nhật. Sau rollout, kiểm thử breakpoint, tìm đường thay thế, đo residual risk và theo dõi drift để bảo đảm path vẫn bị kiểm soát khi hệ thống thay đổi.
-
+Path mitigation reduces an attacker's ability to complete an attack path by severing transitions, narrowing permissions, isolating assets, protecting targets, and improving detection/response. Control selection must rest on attack graphs, preconditions, alternative paths, blast radius, and evidence rather than individual finding severity alone. Temporary mitigations require owners, scopes, compensating controls, and expiries; long-term remediation must be tracked until runtime artifacts and configurations are actually updated. Post-rollout, test breakpoints, search for alternative paths, measure residual risk, and monitor drift to ensure paths stay controlled as systems change.

@@ -1,280 +1,280 @@
-# Signal và noise trong detection engineering
+# Signal and Noise in Detection Engineering
 
-## 1. Vì sao detection cần phân biệt signal và noise?
+## 1. Why Must Detection Distinguish Signal from Noise?
 
-Một hệ thống giám sát có thể tạo hàng nghìn cảnh báo mỗi ngày mà vẫn bỏ qua một hành vi xâm nhập quan trọng. Ngược lại, một hệ thống chỉ tạo vài cảnh báo cũng chưa chắc tốt nếu nó đã lọc mất các hành vi cần phát hiện. Vấn đề trọng tâm của **detection engineering** là tạo ra cảnh báo **đúng, đủ, kịp thời và có thể hành động** từ dữ liệu quan sát có giới hạn.
+A monitoring system can generate thousands of alerts per day and still miss a critical intrusion. Conversely, a system generating only a few alerts is not necessarily good if it filtered out the behaviors that must be detected. The central challenge of **detection engineering** is producing **accurate, complete, timely, and actionable** alerts from limited observational data.
 
-Trong chương **Detection engineering** của module **SECURITY_SECURITY_ASSURANCE**, bài **Signal và noise** giải thích cách đánh giá chất lượng tín hiệu bảo mật dựa trên rủi ro, các security controls, kiểm thử, audit và bằng chứng vận hành. Mục tiêu của security assurance là có cơ sở kiểm chứng rằng khả năng phát hiện đang hoạt động trong phạm vi đã công bố, có người xử lý sai lệch và được cải tiến liên tục trong phát triển lẫn vận hành.
+In the **Detection engineering** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the **Signal and noise** lesson explains how to evaluate security signal quality based on risk, security controls, testing, auditing, and operational evidence. The objective of security assurance is to have a verifiable basis that detection capabilities operate within their declared scope, deviations have assigned owners, and capabilities improve continuously across development and operations.
 
-Hãy hình dung một quy tắc phát hiện “đăng nhập thất bại từ cùng IP vào nhiều tài khoản”:
+Consider a rule detecting "failed logins from the same IP into multiple accounts":
 
-- Máy chủ NAT của doanh nghiệp khiến nhiều người dùng hợp lệ có cùng IP. Khi hệ thống xác thực gặp lỗi, quy tắc tạo hàng trăm cảnh báo không cần thiết.
-- Kẻ tấn công phân tán yêu cầu trên nhiều IP, mỗi IP chỉ thử vài tài khoản. Quy tắc cũ có thể không tạo cảnh báo nào.
-- Nếu nhóm vận hành tắt hẳn quy tắc để “dọn dashboard”, lượng cảnh báo giảm nhưng rủi ro chưa được xử lý.
+- A corporate NAT gateway causes many legitimate users to share the same IP. When the authentication system glitches, the rule produces hundreds of unnecessary alerts.
+- An attacker distributes requests across many IPs, trying only a few accounts per IP. The old rule may produce zero alerts.
+- If operations turns off the rule entirely to "clean up the dashboard," alert volume drops yet the risk remains unaddressed.
 
-Một thay đổi tốt phải trả lời **cảnh báo nào được giảm, bằng điều kiện gì, tín hiệu xấu nào vẫn đi qua và điều đó được kiểm chứng ra sao**.
+A sound change must answer **which alerts were reduced, under what conditions, which malicious signals still pass through, and how that is verified**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt telemetry, event, signal, detection, alert, incident và noise theo mục đích điều tra.
-2. Dùng precision, recall, false-positive rate và các chỉ số vận hành đúng mẫu số, hiểu giới hạn của ground truth.
-3. Giải thích vì sao tỷ lệ tấn công nền thấp khiến quy tắc có vẻ “rất chính xác” vẫn tạo nhiều cảnh báo sai.
-4. Áp dụng enrichment, correlation, baseline, threshold, aggregation, deduplication và suppression có kiểm soát.
-5. Xây dựng test case có tín hiệu dương và âm, đo tác động của việc tuning và lưu được bằng chứng assurance.
+1. Distinguish telemetry, events, signals, detections, alerts, incidents, and noise by investigative purpose.
+2. Apply precision, recall, false-positive rate, and operational metrics with proper denominators, understanding ground-truth limits.
+3. Explain why a low base rate of attacks causes seemingly "very accurate" rules to still emit many false alerts.
+4. Apply enrichment, correlation, baselines, thresholds, aggregation, deduplication, and controlled suppression.
+5. Build test cases with positive and negative signals, measure tuning impact, and preserve assurance evidence.
 
-## 2. Định nghĩa theo chuỗi xử lý
+## 2. Definitions Along the Processing Pipeline
 
 ```mermaid
 flowchart LR
-    T["Telemetry từ ứng dụng, IdP, cloud..."] --> Q["Kiểm tra chất lượng và chuẩn hóa"]
+    T["Telemetry from apps, IdP, cloud..."] --> Q["Quality checks and normalization"]
     Q --> D["Detection rule / correlation"]
     D --> A["Alert"]
-    A --> R["Triage và điều tra"]
-    R --> I["Incident hoặc benign/không đủ bằng chứng"]
-    R --> F["Nhãn phản hồi và tuning"]
+    A --> R["Triage and investigation"]
+    R --> I["Incident or benign/insufficient evidence"]
+    R --> F["Feedback labels and tuning"]
     F -.-> D
-    Q --> H["Giám sát mất nguồn / data quality"]
+    Q --> H["Source loss / data quality monitoring"]
 ```
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Telemetry** | Dữ liệu thu thập từ các thành phần của hệ thống | Authentication log, audit event, endpoint process event |
-| **Event** | Bản ghi một hành động/trạng thái tại một thời điểm | `authn.login` có `outcome=deny` |
-| **Signal** | Bằng chứng có giá trị cho một giả thuyết hoặc use case phát hiện | Nhiều tài khoản bị thử từ một nguồn trong cửa sổ ngắn |
-| **Noise** | Dữ liệu/cảnh báo không giúp phân biệt hoặc hành động với use case đang xét | Các job kiểm thử hợp lệ liên tục phát sinh cảnh báo giống tấn công |
-| **Detection** | Logic đánh giá event và ngữ cảnh để nhận diện điều kiện nghi vấn | Rule phát hiện cấp quyền quản trị ngoài quy trình |
-| **Alert** | Thông báo/case ứng viên cần xác minh theo chính sách | “Cấp quyền đặc quyền không thấy phê duyệt liên quan” |
-| **Incident** | Tình huống đã được đánh giá là sự cố theo tiêu chí của tổ chức | Tài khoản bị chiếm đoạt dẫn tới nâng quyền trái phép |
+| **Telemetry** | Data collected from system components | Authentication logs, audit events, endpoint process events |
+| **Event** | A record of an action/state at a point in time | `authn.login` with `outcome=deny` |
+| **Signal** | Meaningful evidence for a hypothesis or detection use case | Multiple accounts targeted from one source in a short window |
+| **Noise** | Data/alerts that do not help distinguish or act on the use case in question | Legitimate test jobs repeatedly generating attack-like alerts |
+| **Detection** | Logic evaluating events and context to identify suspicious conditions | Rule detecting out-of-process admin role assignment |
+| **Alert** | Notification/candidate case requiring verification per policy | "Privileged role assignment lacking related approval" |
+| **Incident** | Situation assessed as an incident under organizational criteria | Compromised account leading to unauthorized privilege escalation |
 
-**Signal không đồng nghĩa “đã có tấn công”**. Một event có thể là tín hiệu nghi vấn tốt nhưng cuối cùng có nguyên nhân hợp lệ. **Noise cũng không phải tính chất cố định của một bản ghi**: 500 lỗi xác thực có thể là nhiễu khi IdP đang sự cố, nhưng trở thành tín hiệu quan trọng khi chúng nhắm vào tài khoản đặc quyền từ nguồn lạ.
+**Signal does not equal "attack confirmed."** An event may be a good suspicious signal yet ultimately have a legitimate cause. **Nor is noise an intrinsic property of a record**: 500 authentication failures may be noise during an IdP outage, yet become a vital signal when targeting privileged accounts from an unfamiliar source.
 
-Hai lớp nhiễu cần phân biệt:
+Two classes of noise must be separated:
 
-- **Data noise:** event trùng, thiếu trường, sai giờ, sai schema, dữ liệu debug thừa, nguồn không đáng tin. Nó làm cho rule khó đánh giá và khó điều tra.
-- **Alert noise:** rule kích hoạt quá thường xuyên trên hành vi hợp lệ, nhóm sự kiện không hiệu quả hoặc thiếu ngữ cảnh khiến analyst phải mở nhiều case không có giá trị.
+- **Data noise:** duplicate events, missing fields, wrong timestamps, broken schemas, excess debug data, untrusted sources. This makes rules hard to evaluate and hard to investigate.
+- **Alert noise:** rules firing too often on legitimate behavior, ineffective event grouping, or missing context forcing analysts to open low-value cases.
 
-Cũng cần phân biệt **missing signal**: không nhận được event quan trọng, quy tắc không chạy hoặc kết quả bị suppress. Dashboard ít alert có thể là kết quả của chất lượng tốt, nhưng cũng có thể là biểu hiện mất giám sát.
+Also distinguish **missing signal**: critical events not received, rules failing to run, or results suppressed. A quiet dashboard may reflect high quality, or it may indicate loss of visibility.
 
-## 3. Signal có giá trị nhờ điều gì?
+## 3. What Makes a Signal Valuable?
 
-Một tín hiệu tốt trả lời rõ một **giả thuyết tấn công**, gắn với tài sản và có dữ liệu để xác minh. Đánh giá theo các chiều sau:
+A good signal clearly answers an **attack hypothesis**, links to an asset, and carries verifiable data. Evaluate along these dimensions:
 
-| Chiều chất lượng | Câu hỏi đánh giá | Cách kiểm chứng |
+| Quality Dimension | Evaluation Question | How to Verify |
 | --- | --- | --- |
-| **Relevance** | Event có liên quan rủi ro, threat behavior hoặc control cụ thể? | Liên kết threat scenario → detection use case → trường dữ liệu |
-| **Fidelity** | Event diễn tả đúng sự kiện và danh tính? | Đối chiếu audit event với hành động và kết quả thực tế |
-| **Completeness** | Phạm vi nguồn quan trọng có đủ? | Đối soát source coverage, missing fields, event counts |
-| **Freshness** | Tín hiệu đến đủ sớm để phản ứng? | Đo trễ giữa `event_time`, `ingested_at` và `alert_time` |
-| **Context** | Có biết actor, target, quyền, tài sản, change ticket? | Kiểm tra trường bắt buộc và enrichment |
-| **Trustworthiness** | Ai có thể giả, sửa hoặc ngắt nguồn? | Xác thực nguồn, audit cấu hình pipeline, đối chiếu độc lập |
-| **Discriminative power** | Có phân biệt được hành vi độc hại với hoạt động thường gặp? | Replay dữ liệu đã gắn nhãn dương và âm |
-| **Actionability** | Analyst có đủ thông tin để ra quyết định tiếp theo? | Diễn tập triage với runbook và đo kết quả |
+| **Relevance** | Does the event relate to a specific risk, threat behavior, or control? | Trace threat scenario → detection use case → data fields |
+| **Fidelity** | Does the event accurately represent the action and identity? | Reconcile audit event against actual action and outcome |
+| **Completeness** | Is coverage across critical sources sufficient? | Check source coverage, missing fields, event counts |
+| **Freshness** | Does the signal arrive early enough to respond? | Measure lag between `event_time`, `ingested_at`, and `alert_time` |
+| **Context** | Are actor, target, privilege, asset, and change ticket known? | Check required fields and enrichment |
+| **Trustworthiness** | Who can spoof, alter, or disable the source? | Authenticate sources, audit pipeline config, cross-check independently |
+| **Discriminative power** | Does it separate malicious behavior from normal activity? | Replay labeled positive and negative datasets |
+| **Actionability** | Does the analyst have enough info to make the next decision? | Run triage drills with runbooks and measure outcomes |
 
-**Nguồn dữ liệu là giới hạn trên của detection**. Không có event thay đổi IAM thì rule phát hiện cấp quyền bất thường dựa trên IAM audit không thể hoạt động, dù truy vấn SIEM viết rất tốt. Mất nguồn cũng cần có signal riêng: heartbeat, last-seen, số event kỳ vọng, ingest error, queue lag và schema rejection.
+**Data sources are the upper bound of detection.** Without IAM change events, an IAM-audit-based privilege detection rule cannot work, no matter how well the SIEM query is written. Source loss also needs its own signals: heartbeats, last-seen timestamps, expected event counts, ingest errors, queue lag, and schema rejections.
 
-Ví dụ: một nguồn identity provider có `actor`, `target`, `outcome`, `event_time` đáng tin cậy tạo cơ sở tốt cho rule phân quyền. Nếu chỉ có HTTP status 200 từ gateway, ta chưa thể kết luận một quyền đã được cấp thành công.
+For example: an identity provider source with reliable `actor`, `target`, `outcome`, and `event_time` provides a solid foundation for authorization rules. If you only have HTTP status 200 from a gateway, you cannot conclude a privilege was successfully granted.
 
-### Từ rủi ro tới tín hiệu
+### From Risk to Signal
 
 ```
-Rủi ro: tài khoản đặc quyền bị lạm dụng
+Risk: privileged account abuse
     ↓
-Giả thuyết: có cấp role admin bất thường
+Hypothesis: unusual admin role assignment occurs
     ↓
-Control: xác thực mạnh, policy, phê duyệt
+Control: strong auth, policy, approval
     ↓
-Tín hiệu: role_grant + actor + subject + thời gian + approval/change
+Signal: role_grant + actor + subject + time + approval/change
     ↓
-Detection: phân biệt ca hợp lệ và bất thường
+Detection: distinguish legitimate vs. anomalous cases
     ↓
-Alert → triage → incident/benign → bằng chứng
+Alert → triage → incident/benign → evidence
 ```
 
-“Có thêm dữ liệu” không tự động tăng chất lượng. Các trường không liên quan có thể tăng chi phí lưu trữ, lộ dữ liệu nhạy cảm và gây khó cho analyst. Chọn dữ liệu theo **câu hỏi điều tra**, quản lý truy cập và thời gian giữ theo chính sách.
+"More data" does not automatically raise quality. Irrelevant fields can raise storage costs, expose sensitive data, and confuse analysts. Select data by **investigative questions**, manage access, and enforce retention per policy.
 
-## 4. False positive, false negative và ma trận nhầm lẫn
+## 4. False Positives, False Negatives, and the Confusion Matrix
 
-Để đánh giá rule, cần định nghĩa trước **đơn vị đánh giá**: một event, một phiên, một tài khoản trong 24 giờ, hay một tình huống tấn công? Các chỉ số không thể so sánh nếu thay đổi đơn vị và cửa sổ thời gian.
+To evaluate a rule, first define the **unit of evaluation**: one event, one session, one account over 24 hours, or one attack scenario? Metrics cannot be compared if units and time windows shift.
 
-Giả sử mỗi đơn vị đã được gắn nhãn từ nguồn ground truth có thể kiểm chứng:
+Assume each unit is labeled from a verifiable ground-truth source:
 
-| | Thực tế có hành vi cần phát hiện | Thực tế không có hành vi đó |
+| | Target Behavior Actually Present | Target Behavior Actually Absent |
 | --- | --- | --- |
-| **Rule tạo alert** | **TP (true positive):** phát hiện đúng | **FP (false positive):** báo động không đúng mục tiêu |
-| **Rule không tạo alert** | **FN (false negative):** bỏ sót | **TN (true negative):** không báo động đúng |
+| **Rule emits alert** | **TP (true positive):** accurate detection | **FP (false positive):** alert not matching target |
+| **Rule emits no alert** | **FN (false negative):** missed detection | **TN (true negative):** accurate non-alert |
 
-Các chỉ số thường dùng:
+Common metrics:
 
 \[
 \text{Precision}=\frac{TP}{TP+FP}
 \]
 
-Tỷ lệ alert dương tính thật trong các alert được đánh giá. Precision thấp thường làm tăng công triage, nhưng cần xem thêm độ nghiêm trọng và khả năng hành động.
+The fraction of evaluated alerts that are true positives. Low precision typically increases triage effort, though severity and actionability also matter.
 
 \[
 \text{Recall}=\frac{TP}{TP+FN}
 \]
 
-Tỷ lệ tình huống cần phát hiện đã được rule nhận diện. Recall chỉ có ý nghĩa khi **biết được** tập tình huống dương tính, ví dụ qua bộ test gắn nhãn hoặc diễn tập có kiểm soát.
+The fraction of target situations recognized by the rule. Recall is meaningful only when the positive set is **known**, such as via labeled test suites or controlled exercises.
 
 \[
 \text{False positive rate}=\frac{FP}{FP+TN}, \quad
 \text{False negative rate}=\frac{FN}{TP+FN}
 \]
 
-**False-positive rate (FPR) khác với tỷ lệ alert sai** \(FP/(TP+FP)\). Nhầm hai mẫu số này có thể tạo ra kết luận rất sai.
+**False-positive rate (FPR) differs from false discovery rate** \(FP/(TP+FP)\). Confusing these two denominators can produce deeply misleading conclusions.
 
-### 4.1. Ví dụ tỷ lệ nền thấp
+### 4.1. Low Base-Rate Example
 
-Giả sử một bộ kiểm thử **có ground truth đầy đủ** chứa 10.000 tình huống độc lập, trong đó 20 tình huống là hành vi độc hại. Một rule cho kết quả:
+Suppose a test suite **with complete ground truth** contains 10,000 independent situations, 20 of which are malicious behavior. A rule yields:
 
-| Kết quả | Số tình huống |
+| Outcome | Situations |
 | --- | ---: |
 | TP | 15 |
 | FN | 5 |
 | FP | 85 |
-| TN | 9.895 |
-| **Tổng** | **10.000** |
+| TN | 9,895 |
+| **Total** | **10,000** |
 
-Khi đó:
+Then:
 
-- **Precision = 15 / 100 = 15%**: trong 100 cảnh báo, chỉ 15 trường hợp là dương tính thật.
-- **Recall = 15 / 20 = 75%**: bỏ sót 5 trong 20 tình huống cần phát hiện.
-- **FPR = 85 / 9.980 ≈ 0,85%**: tỷ lệ báo nhầm trên tập âm tính có vẻ thấp.
-- **Accuracy = (15 + 9.895) / 10.000 = 99,1%**: nghe rất cao nhưng che khuất việc 85% alert là FP.
+- **Precision = 15 / 100 = 15%**: out of 100 alerts, only 15 are true positives.
+- **Recall = 15 / 20 = 75%**: 5 of 20 target situations were missed.
+- **FPR = 85 / 9,980 ≈ 0.85%**: the false-alarm rate over negatives looks low.
+- **Accuracy = (15 + 9,895) / 10,000 = 99.1%**: sounds high, yet masks that 85% of alerts are FPs.
 
-Đây là **base-rate effect**: khi hành vi độc hại rất hiếm, chỉ một tỷ lệ FP nhỏ trên lượng lớn hành vi hợp lệ cũng có thể tạo ra nhiều cảnh báo sai. Vì vậy, không dùng mỗi “accuracy cao” hay “FPR thấp” để đánh giá hiệu quả SOC.
+This is the **base-rate effect**: when malicious behavior is rare, even a tiny FPR across massive legitimate volume generates many false alerts. Therefore, never rely solely on "high accuracy" or "low FPR" to evaluate SOC effectiveness.
 
-Trong thực tế, tổ chức thường **không biết toàn bộ FN và TN của production** vì không thể xác nhận mọi hành vi không bị alert. Tỷ lệ “true positive trong alert đã triage” chỉ ước lượng precision trên **tập đã kiểm tra**. Những alert chưa phân loại, thiếu nhãn, lựa chọn mẫu thiên lệch hoặc nhiều alert gắn với cùng một incident cần được tách rõ trong báo cáo. Không biến “không tìm thấy tấn công” thành nhãn TN mặc định.
+In practice, organizations typically **do not know all production FNs and TNs** because every non-alerting activity cannot be confirmed. The "true positive rate among triaged alerts" only estimates precision over the **reviewed subset**. Unclassified alerts, missing labels, biased sampling, or multiple alerts tied to one incident must be separated in reports. Never turn "found no attack" into a default TN label.
 
-### 4.2. Nên ưu tiên precision hay recall?
+### 4.2. Should You Prioritize Precision or Recall?
 
-Không có một ngưỡng chung cho mọi hệ thống:
+No single threshold fits all systems:
 
-| Bối cảnh | Cân nhắc |
+| Context | Consideration |
 | --- | --- |
-| Phát hiện sử dụng trái phép tài khoản quản trị cao cấp | Chi phí FN có thể rất lớn; ưu tiên độ bao phủ và escalation kịp thời |
-| Cảnh báo quét internet lặp lại bị WAF chặn | Khối lượng FP/alert trùng có thể lớn; aggregation và đánh giá tác động quan trọng |
-| Hệ thống tự động khóa tài khoản sau alert | FP có thể gây ngừng dịch vụ; cần độ tin cậy cao, safety checks và con người duyệt khi phù hợp |
-| Cảnh báo phục vụ hunt chủ động | Có thể chấp nhận tín hiệu yếu hơn nếu quy trình điều tra và nguồn lực phù hợp |
-| Sự kiện thay đổi control bảo mật cốt lõi | Có thể cần ghi nhận mọi thay đổi, còn chỉ một phần tạo alert tùy rủi ro |
+| Detecting unauthorized use of high-tier admin accounts | Cost of FN can be huge; prioritize coverage and timely escalation |
+| Repeated internet scanning alerts blocked by WAF | FP/duplicate volume can be large; aggregation and impact assessment matter |
+| Automated account locking upon alert | FPs can cause outages; require high confidence, safety checks, and human review where appropriate |
+| Alerts feeding proactive hunting | Weaker signals may be acceptable if investigation workflow and capacity match |
+| Core security control change events | May need to log all changes while alerting only on a subset by risk |
 
-Một rule có thể có precision thấp nhưng vẫn hữu ích nếu bắt được hành vi tác động nghiêm trọng và được phân phối tới hàng đợi triage phù hợp. Ngược lại, precision cao không hữu ích nếu rule chỉ phát hiện các trường hợp hiển nhiên và bỏ qua phần lớn đường tấn công.
+A low-precision rule can still be valuable if it catches severe-impact behavior and routes to the right triage queue. Conversely, high precision is unhelpful if the rule catches only obvious cases while missing most attack paths.
 
-## 5. Vì sao noise xuất hiện?
+## 5. Why Does Noise Appear?
 
-Nguồn noise và cách giải quyết phải dựa trên **nguyên nhân**:
+Noise sources and solutions must match the **root cause**:
 
-| Nguyên nhân | Biểu hiện | Biện pháp nên xem xét |
+| Root Cause | Symptom | Measures to Consider |
 | --- | --- | --- |
-| Tín hiệu quá rộng | Mọi lần đăng nhập thất bại đều báo nguy cơ account takeover | Kết hợp tần suất, số account, rủi ro actor, bối cảnh phiên |
-| Quy tắc không hiểu hoạt động hợp lệ | Backup định kỳ bị coi là data exfiltration | Enrichment với job identity, lịch hoạt động, phạm vi dữ liệu |
-| Dữ liệu trùng hoặc retry | Cùng một event tạo nhiều alert | Khử trùng event, gộp các occurrence theo khóa có thời hạn |
-| Thiếu trường | Không có target/approval nên rule suy đoán “trái phép” | Cải thiện schema/source; xử lý nhãn “unknown” riêng |
-| Sai timestamp | Event xuất hiện ngoài cửa sổ detection | Đồng bộ giờ, event-time window, late-arrival strategy |
-| NAT, proxy, VPN, shared accounts | Nhiều user có cùng IP hoặc một actor bị gán sai | Kết hợp identity, device/workload, session, source confidence |
-| Thay đổi ứng dụng hoặc mùa vụ | Quy tắc hoạt động tốt tháng trước nhưng nay ồn | Baseline theo phân khúc, phân tích drift, review định kỳ |
-| Threat intelligence quá rộng/cũ | IOC hết hiệu lực gây nhiều hit không liên quan | TTL, độ tin cậy nguồn, nhiều điều kiện xác nhận |
-| Quy tắc trùng nhau | Một hoạt động tạo hàng chục alert giống nhau | Correlation, phân mức rule, case grouping |
+| Overly broad signal | Every failed login alerts on account takeover risk | Combine frequency, account count, actor risk, session context |
+| Rule ignores legitimate operations | Scheduled backups flagged as data exfiltration | Enrich with job identity, schedule, data scope |
+| Duplicate or retried data | Same event generates multiple alerts | Deduplicate events, group occurrences by time-bound keys |
+| Missing fields | Missing target/approval causes rule to infer "unauthorized" | Fix schema/source; handle "unknown" label separately |
+| Wrong timestamps | Event falls outside detection window | Clock sync, event-time windows, late-arrival strategy |
+| NAT, proxy, VPN, shared accounts | Many users share one IP or an actor is misattributed | Combine identity, device/workload, session, source confidence |
+| App changes or seasonality | Rule worked last month but is noisy now | Segment baselines, analyze drift, periodic review |
+| Broad/stale threat intelligence | Expired IOCs trigger irrelevant hits | TTL, source confidence, multiple corroborating conditions |
+| Overlapping rules | One activity spawns dozens of identical alerts | Correlation, rule tiering, case grouping |
 
-Không nên tự động đưa nguồn phát noisy vào allowlist vĩnh viễn. Máy chủ quản trị, tài khoản dịch vụ, IP VPN hay công cụ bảo trì cũng có thể bị xâm nhập. Nếu tạo ngoại lệ, phải ghi **lý do nghiệp vụ, chủ sở hữu, phạm vi, thời hạn và phép thử regression**.
+Never permanently allowlist a noisy source automatically. Jump hosts, service accounts, VPN IPs, or maintenance tools can be compromised too. If creating an exception, record **business rationale, owner, scope, expiry, and regression checks**.
 
-### Noise gây thiệt hại ở đâu?
+### Where Does Noise Cause Damage?
 
-Noise không chỉ làm dashboard xấu. Nó tăng thời gian mở alert, khiến analyst thiếu ngữ cảnh, bỏ lỡ sự kiện quan trọng giữa hàng đợi dài, tạo động lực tắt rule và làm giảm độ tin cậy đối với chương trình detection. Tuy nhiên, **giảm số alert không đồng nghĩa giảm rủi ro**; chỉ số giảm alert cần đi cùng đo coverage và false negative có kiểm soát.
+Noise does more than clutter dashboards. It increases time-to-open, starves analysts of context, buries critical events in long queues, incentivizes disabling rules, and erodes trust in the detection program. However, **fewer alerts do not equal lower risk**; alert reduction must pair with controlled coverage and false-negative measurement.
 
-## 6. Các kỹ thuật nâng signal-to-noise ratio
+## 6. Techniques to Improve Signal-to-Noise Ratio
 
-Trước mỗi thay đổi, hãy lưu baseline, giả thuyết cải thiện và bộ test thể hiện cả **đường tấn công cần bắt** lẫn **hoạt động hợp lệ không nên tạo alert**.
+Before every change, record a baseline, an improvement hypothesis, and a test suite covering both **attack paths to catch** and **legitimate activity that should not alert**.
 
-### 6.1. Enrichment: bổ sung ngữ cảnh đáng tin
+### 6.1. Enrichment: Adding Trustworthy Context
 
-Thay vì cảnh báo “user đăng nhập ngoài giờ”, có thể bổ sung:
+Instead of alerting on "user logged in after hours," enrich with:
 
-- Tài khoản có thuộc nhóm quản trị hoặc tài khoản dịch vụ không?
-- Sự kiện đến từ thiết bị đã được quản lý, địa điểm quen thuộc, mạng doanh nghiệp hay workload được phê duyệt?
-- Có change ticket hoặc maintenance window tương ứng không?
-- Sau đăng nhập có tải bí mật, đổi quyền, vô hiệu logging hoặc export dữ liệu không?
-- Tín hiệu danh tính và endpoint có đáng tin, đủ mới và liên kết đúng actor không?
+- Does the account belong to an admin group or service account?
+- Did the event come from a managed device, familiar location, corporate network, or approved workload?
+- Is there a matching change ticket or maintenance window?
+- After login, were secrets fetched, permissions changed, logging disabled, or data exported?
+- Are identity and endpoint signals trustworthy, fresh enough, and tied to the right actor?
 
-Enrichment phải có **nguồn gốc và thời điểm hiệu lực**. Gắn trạng thái thiết bị hiện tại vào một event xảy ra tháng trước có thể tạo kết luận sai nếu thiết bị đã thay đổi. Khi không thể enrich, thể hiện “unknown” thay vì tự xem là an toàn hoặc độc hại.
+Enrichment must track **provenance and validity time**. Attaching today's device posture to an event from last month can yield false conclusions if the device changed. When enrichment fails, show "unknown" rather than defaulting to safe or malicious.
 
-### 6.2. Correlation: kết hợp bằng chứng theo một giả thuyết
+### 6.2. Correlation: Combining Evidence Under a Hypothesis
 
-Một lần `login_failure` yếu; chuỗi “nhiều tài khoản bị thử → một lần đăng nhập thành công từ nguồn liên quan → ngay sau đó có thay đổi vai trò” có thể mạnh hơn.
+A single `login_failure` is weak; the sequence "multiple accounts targeted → one successful login from a related source → immediate role change" is much stronger.
 
-Khi correlation, phải chọn:
+When correlating, choose:
 
-1. **Entity key**: user, service account, source fingerprint, device, tenant hoặc resource.
-2. **Temporal window**: cửa sổ theo event time và độ trễ cho phép.
-3. **Ordering**: có cần thứ tự sự kiện hay chỉ cần đồng xuất hiện?
-4. **Minimum evidence**: trường nào bắt buộc, hành động nào đủ độc lập?
-5. **Missing source behavior**: thiếu một nguồn sẽ làm rule suy giảm/không thể đánh giá hay cần alert data-quality riêng?
+1. **Entity key**: user, service account, source fingerprint, device, tenant, or resource.
+2. **Temporal window**: window by event time and allowed lateness.
+3. **Ordering**: is event order required, or is co-occurrence enough?
+4. **Minimum evidence**: which fields are mandatory, and which actions are sufficiently independent?
+5. **Missing source behavior**: does losing one source degrade/invalidate the rule or trigger a separate data-quality alert?
 
-Không nên cộng nhiều tín hiệu phụ thuộc như thể chúng độc lập: ba bản sao của cùng log không phải ba bằng chứng khác nhau.
+Do not sum dependent signals as if they were independent: three copies of the same log are not three distinct pieces of evidence.
 
-### 6.3. Threshold và baseline
+### 6.3. Thresholds and Baselines
 
-**Threshold tĩnh** như “trên N lần thất bại trong 5 phút” đơn giản, dễ giải thích, nhưng có thể quá nhạy với nhóm hoạt động bình thường hoặc quá yếu trước tấn công phân tán. **Baseline** từ lịch sử có thể phù hợp hơn khi được phân theo nhóm tương đồng: tài khoản đặc quyền/nhân viên/service account; giờ làm việc; khu vực; dịch vụ; tenant.
+**Static thresholds** like "more than N failures in 5 minutes" are simple and explainable, yet may be too sensitive for busy normal groups or too weak against distributed attacks. **Historical baselines** can fit better when segmented by peer group: privileged/employee/service accounts; working hours; region; service; tenant.
 
-Một baseline tốt cần đủ dữ liệu đại diện, kiểm soát mùa vụ và thay đổi hệ thống, tránh **học cả traffic độc hại thành bình thường**. Ghi rõ thời gian huấn luyện, biến đầu vào, phân khúc, điều kiện thiếu dữ liệu và lịch review. Mọi threshold là tham số tổ chức lựa chọn và hiệu chỉnh từ bằng chứng; không có con số ma thuật áp dụng cho mọi môi trường.
+A good baseline needs representative data, seasonality and system-change controls, and protection against **learning malicious traffic as normal**. Document training window, input variables, segmentation, missing-data handling, and review schedule. Every threshold is an organizational parameter tuned with evidence—no magic number applies to all environments.
 
-### 6.4. Aggregation, deduplication và rate limiting
+### 6.4. Aggregation, Deduplication, and Rate Limiting
 
-| Kỹ thuật | Mục đích | Rủi ro khi dùng sai |
+| Technique | Purpose | Risk When Misused |
 | --- | --- | --- |
-| Deduplication | Một `event_id` hoặc duplicate kỹ thuật chỉ xử lý một lần | Nhầm các lần tấn công riêng thành một |
-| Aggregation | Gộp nhiều event liên quan thành một cảnh báo giàu ngữ cảnh | Mất chi tiết thời gian, actor hoặc diễn biến |
-| Grouping | Gom alert theo incident/entity/chiến dịch | Gộp hai incident khác nhau hoặc hai tenant không liên quan |
-| Rate limiting | Giới hạn số thông báo tới on-call | Có thể che mất cường độ tăng đột biến |
-| Suppression | Tạm không thông báo cho ngữ cảnh có căn cứ | Có thể che hành vi thực sự độc hại từ nguồn được miễn trừ |
+| Deduplication | Process an `event_id` or technical duplicate only once | Merging distinct attacks into one |
+| Aggregation | Merge related events into one context-rich alert | Losing timing, actor, or progression details |
+| Grouping | Group alerts by incident/entity/campaign | Merging two separate incidents or unrelated tenants |
+| Rate limiting | Cap notifications sent to on-call | Masking sudden volume spikes |
+| Suppression | Temporarily withhold notifications in justified contexts | Hiding genuinely malicious activity from exempted sources |
 
-Ví dụ, với 500 lần bị từ chối trên cùng tài khoản trong 5 phút, thay vì gửi 500 notification, tạo **một alert tổng hợp** với `count=500`, khoảng thời gian, danh sách nguồn và link tới event gốc. **Giữ nguyên dữ liệu gốc theo chính sách**, không biến aggregation thành xóa bằng chứng.
+For example, with 500 denials on the same account in 5 minutes, instead of sending 500 notifications, create **one aggregated alert** with `count=500`, time range, source list, and links to source events. **Preserve raw data per policy**; do not turn aggregation into evidence deletion.
 
-### 6.5. Suppression/allowlist có điều kiện
+### 6.5. Conditional Suppression and Allowlists
 
-Suppression là quyết định rủi ro, cần có:
+Suppression is a risk decision requiring:
 
-- Rule và phiên bản chịu tác động; đối tượng được miễn trừ cụ thể.
-- Lý do, evidence hợp lệ (ví dụ job được phê duyệt), người phê duyệt và owner.
-- Thời hạn hết hiệu lực, lịch xem lại và điều kiện thu hồi.
-- Metric về số alert bị suppress và chỉ báo bất thường trong nhóm miễn trừ.
-- Kiểm thử rằng các tình huống tấn công quan trọng vẫn được phát hiện.
+- Affected rule and version; specific exempted entities.
+- Rationale, valid evidence (e.g., approved job), approver, and owner.
+- Expiration date, review schedule, and revocation conditions.
+- Metrics on suppressed alert counts and anomaly indicators within exempted groups.
+- Tests verifying critical attack scenarios are still detected.
 
-Ví dụ hợp lý: bỏ **thông báo trùng** cho một job backup đã xác minh trong cửa sổ bảo trì, nhưng vẫn giữ event, đo khối lượng thay đổi và cảnh báo nếu phạm vi vượt cấu hình được duyệt. Ví dụ nguy hiểm: `ignore all events from admin subnet`; subnet này là mục tiêu có giá trị cao.
+Reasonable example: suppress **duplicate notifications** for a verified backup job during a maintenance window, while retaining events, measuring volume shifts, and alerting if scope exceeds approved configuration. Dangerous example: `ignore all events from admin subnet`; that subnet is a high-value target.
 
-### 6.6. Severity, confidence và actionability
+### 6.6. Severity, Confidence, and Actionability
 
-**Severity** biểu thị tác động tiềm tàng nếu giả thuyết đúng; **confidence** thể hiện độ tin cậy của bằng chứng. Một trường hợp có thể severity cao nhưng confidence thấp. Đừng dùng mức độ “high” như lời khẳng định sự cố đã được xác minh.
+**Severity** represents potential impact if the hypothesis is true; **confidence** reflects evidence strength. A case can have high severity yet low confidence. Never use "high" severity as an assertion of a confirmed incident.
 
-Alert có thể hành động nên có: giả thuyết/rule, actor và target, thời điểm, dữ liệu gốc/đường dẫn truy vấn, vì sao kích hoạt, yếu tố tăng/giảm độ tin cậy, hành động triage đề xuất, owner và quy trình escalation.
+An actionable alert should include: hypothesis/rule, actor and target, timestamp, raw data/query path, trigger reason, factors raising/lowering confidence, recommended triage actions, owner, and escalation workflow.
 
-## 7. Ví dụ kỹ thuật: password spraying
+## 7. Technical Example: Password Spraying
 
-### 7.1. Mô hình tấn công và nhiễu
+### 7.1. Attack and Noise Model
 
-**Giả thuyết:** một nguồn hoặc nhóm nguồn cố đăng nhập vào nhiều tài khoản trong thời gian ngắn với số lần thử thấp trên từng tài khoản để tránh khóa mật khẩu.
+**Hypothesis:** a source or group of sources attempts to log into many accounts in a short window with few attempts per account to evade password lockout.
 
-**Nguồn:** sự kiện xác thực của IdP/gateway, có `event_time`, `source`, `claimed_identifier`, `outcome`, `auth_method`, `tenant`, `request_id` và `event_id`. `claimed_identifier` khi đăng nhập thất bại có thể chưa phải danh tính được xác thực; cần giảm dữ liệu hoặc pseudonymization theo chính sách.
+**Source:** IdP/gateway authentication events with `event_time`, `source`, `claimed_identifier`, `outcome`, `auth_method`, `tenant`, `request_id`, and `event_id`. On failed logins, `claimed_identifier` may not be a verified identity; apply data minimization or pseudonymization per policy.
 
-**Nguồn nhiễu:**
+**Noise sources:**
 
-- NAT của văn phòng với nhiều user bị lỗi xác thực đồng loạt.
-- Bài kiểm thử auth được phê duyệt hoặc chiến dịch migration.
-- Lỗi cấu hình client liên tục thử credentials cũ.
-- Proxy che giấu IP gốc; cùng nguồn không nhất thiết cùng đối tượng điều khiển.
+- Office NAT with many users failing authentication simultaneously.
+- Approved auth testing or migration campaigns.
+- Misconfigured client repeatedly retrying old credentials.
+- Proxies hiding original IPs; shared source does not guarantee the same operator.
 
-**Nguồn false negative:**
+**False-negative sources:**
 
-- Attacker dùng botnet, phân tán IP và thử chậm.
-- Chỉ thu được một phần log hoặc trường `claimed_identifier` bị thiếu.
-- Threshold quá cao, cửa sổ ngắn hoặc suppression phạm vi quá rộng.
+- Attacker uses a botnet, distributes IPs, and probes slowly.
+- Partial log collection or missing `claimed_identifier` field.
+- Threshold too high, window too short, or overly broad suppression.
 
-### 7.2. Rule minh họa
+### 7.2. Illustrative Rule
 
-Cú pháp dưới đây là **giả mã truy vấn**, không phải câu lệnh chạy nguyên vẹn trên một SIEM cụ thể. Các biến `ACCOUNT_THRESHOLD`, `ATTEMPT_THRESHOLD`, `WINDOW` phải được tuning bằng dữ liệu và test của môi trường:
+The syntax below is **query pseudocode**, not an exact statement for a specific SIEM. `ACCOUNT_THRESHOLD`, `ATTEMPT_THRESHOLD`, and `WINDOW` must be tuned using environment data and tests:
 
 ```text
 FROM idp_auth_events
@@ -300,46 +300,46 @@ EMIT alert(
 )
 ```
 
-`normalized_source_key` không nhất thiết là IP thô: có thể cần tính toán có kiểm soát từ proxy chain đáng tin, device/session hoặc lớp thông tin mạng. Trong môi trường NAT, phải bổ sung bối cảnh để phân biệt nguồn hợp lệ. Với tấn công phân tán, cần một **rule khác** tương quan qua tenant/tài khoản, thiết bị lạ và outcome; cố nhét mọi kiểu tấn công vào cùng threshold IP có thể làm cả precision và recall tệ hơn.
+`normalized_source_key` need not be a raw IP: it may be derived carefully from a trusted proxy chain, device/session, or network layer. In NAT environments, add context to separate legitimate sources. For distributed attacks, build a **separate rule** correlating across tenants/accounts, unfamiliar devices, and outcomes; cramming every attack pattern into one IP threshold can worsen both precision and recall.
 
-### 7.3. Bộ tình huống kiểm chứng
+### 7.3. Verification Scenario Suite
 
-| Mã | Dữ liệu đầu vào | Kỳ vọng |
+| Code | Input Data | Expected |
 | --- | --- | --- |
-| PS-01 | Một nguồn thử nhiều tài khoản vượt ngưỡng đã duyệt | Một alert có đủ account count, cửa sổ và event gốc |
-| PS-02 | Một người nhập sai mật khẩu vài lần, dưới ngưỡng | Không tạo alert spraying theo rule này |
-| PS-03 | Nhiều user từ NAT doanh nghiệp khi IdP lỗi | Cần triage/baseline phù hợp, không xem tất cả là attack |
-| PS-04 | Nhiều nguồn phối hợp thử mỗi nguồn dưới ngưỡng | Test chỉ ra blind spot của rule theo IP; rule bổ sung phải xử lý |
-| PS-05 | Collector trễ vượt cửa sổ nhưng event-time còn hợp lệ | Áp dụng chính sách late arrival, không âm thầm mất detection |
-| PS-06 | Hai bản copy của cùng `event_id` | Không đếm thành hai lần thử riêng biệt |
-| PS-07 | Suppression maintenance hợp lệ nhưng lưu lượng đổi bất thường | Vẫn giữ event và có cơ chế nhìn thấy biến động nằm ngoài phạm vi miễn trừ |
-| PS-08 | Nguồn IdP dừng phát log | Có cảnh báo sức khỏe dữ liệu, không kết luận “hết tấn công” |
+| PS-01 | One source targets accounts exceeding approved threshold | One alert with account count, window, and source events |
+| PS-02 | One user mistypes password a few times, below threshold | No spraying alert from this rule |
+| PS-03 | Many users behind corporate NAT during IdP glitch | Appropriate triage/baseline; do not label all as attacks |
+| PS-04 | Coordinated sources each staying below per-source threshold | Test exposes IP-rule blind spot; complementary rule handles it |
+| PS-05 | Collector delayed past window, yet event-time still valid | Apply late-arrival policy, no silent detection loss |
+| PS-06 | Two copies of the same `event_id` | Not counted as two distinct attempts |
+| PS-07 | Legitimate maintenance suppression active while traffic shifts abnormally | Events still retained, visibility into out-of-scope deviations |
+| PS-08 | IdP source stops emitting logs | Data-health alert emitted; do not conclude "attacks stopped" |
 
-Điều chỉnh rule dựa trên cùng một bộ trường hợp dương/âm và kiểm tra **sai khác trước/sau**, tránh báo thành công chỉ nhờ alert volume giảm.
+Tune rules against the same positive/negative suite and inspect **before/after diffs**, avoiding declaring success solely from reduced alert volume.
 
-## 8. Ví dụ assurance: cấp quyền quản trị bất thường
+## 8. Assurance Example: Anomalous Admin Privilege Assignment
 
-Với module SECURITY_SECURITY_ASSURANCE, giả sử control quy định một thay đổi role `admin` phải có actor hợp lệ, xác thực đủ mạnh và approval còn hiệu lực.
+For the SECURITY_SECURITY_ASSURANCE module, suppose a control requires `admin` role changes to have a valid actor, strong authentication, and an active approval.
 
-**Mục tiêu detection:** phát hiện những thay đổi đặc quyền không phù hợp chính sách để xác minh và phản ứng. Một sự kiện `role_grant=success` tự nó chưa đủ là tấn công; nếu có phê duyệt hợp lệ và change window đúng, alert có thể không cần thiết.
+**Detection objective:** detect privilege changes violating policy for verification and response. A `role_grant=success` event alone does not confirm an attack; with valid approval and a proper change window, an alert may be unnecessary.
 
-| Trường/nguồn | Dùng để làm gì | Trường hợp không tin cậy |
+| Field/Source | Purpose | Untrusted Condition |
 | --- | --- | --- |
-| IAM control-plane audit | Xác nhận role và actor thực hiện thay đổi | Nguồn không bao phủ toàn bộ tenant/account |
-| Approval system | Xác minh chính sách phê duyệt | Approval ID thiếu, hết hạn hoặc không cùng resource |
-| Authentication assurance | Xác minh MFA, loại phiên và mức tin cậy | Không có dữ liệu MFA tại thời điểm hành động |
-| Change management | Lịch thay đổi được phép và phạm vi công việc | Ticket không bao gồm role/target hoặc đã hết hiệu lực |
-| Logging health | Tình trạng ingest và schema | Nguồn ngừng hoặc mất một phần event |
+| IAM control-plane audit | Confirm role and actor executing change | Source misses some tenants/accounts |
+| Approval system | Verify approval policy | Approval ID missing, expired, or wrong resource |
+| Authentication assurance | Verify MFA, session type, and trust level | Missing MFA data at action time |
+| Change management | Permitted schedule and scope of work | Ticket omits role/target or expired |
+| Logging health | Ingest and schema status | Source stopped or dropping events |
 
-Thiết kế rule theo các tầng:
+Layer the rule design:
 
-1. **Tầng dữ liệu:** xác định role đã đổi thực sự và actor/target không bị giả mạo.
-2. **Tầng ngữ cảnh:** join approval theo `tenant`, `target`, role, actor và hiệu lực thời gian; không chỉ kiểm tra “có ticket”.
-3. **Tầng quyết định:** thay đổi đặc quyền không có approval hợp lệ → alert mức ưu tiên phù hợp; thiếu dữ liệu approval → trạng thái `unknown`, yêu cầu xác minh và kiểm tra nguồn.
-4. **Tầng ứng phó:** truy vấn quyền hiện tại, xác nhận yêu cầu nghiệp vụ, xác minh tài khoản và thực hiện runbook theo mức độ.
-5. **Tầng assurance:** phát lại ca có/không approval, ca approval sai target, ca lỗi nguồn; lưu dấu rule version, event IDs và kết quả.
+1. **Data layer:** verify the role actually changed and actor/target are unspoofed.
+2. **Context layer:** join approval on `tenant`, `target`, role, actor, and time validity; do not merely check "ticket exists."
+3. **Decision layer:** privileged change lacking valid approval → appropriate-priority alert; missing approval data → `unknown` status requiring verification and source check.
+4. **Response layer:** query current privileges, confirm business request, verify account, and execute runbook per severity.
+5. **Assurance layer:** replay approved/unapproved cases, wrong-target approvals, and source failures; store rule version, event IDs, and results.
 
-Dưới đây là **đặc tả minh họa**, không phải chuẩn cấu hình của một sản phẩm:
+Below is an **illustrative specification**, not a vendor configuration standard:
 
 ```yaml
 id: DET-IAM-003
@@ -370,125 +370,125 @@ evidence:
   - triage_decisions
 ```
 
-**Một false positive có thể chấp nhận được khi có bảo trì hợp lệ**; sau khi analyst kết luận, cập nhật bối cảnh rule hoặc cách xác minh approval. Nhưng nếu allowlist toàn bộ tài khoản quản trị, rule sẽ không còn bảo vệ chính đối tượng nhạy cảm nhất. Khi giảm alert, cần phát lại cả trường hợp **hợp lệ có approval** và **độc hại không approval**.
+**A false positive during legitimate maintenance can be acceptable**; once analysts confirm it, refine rule context or approval matching. However, allowlisting all admin accounts strips protection from the highest-sensitivity targets. When cutting alerts, replay both **legitimate approved** and **malicious unapproved** cases.
 
-## 9. Tuning theo vòng lặp có kiểm soát
+## 9. Controlled Iterative Tuning
 
-Một vòng tuning đáng tin cậy nên được thực hiện như một thay đổi có thể review:
+A reliable tuning loop should run as a reviewable change:
 
 ```mermaid
 flowchart TD
-    A["Use case + rủi ro + kỳ vọng coverage"] --> B["Baseline có cửa sổ đo và nhãn"]
-    B --> C["Phân tích alert và nguyên nhân nhiễu"]
-    C --> D["Đề xuất threshold, context, grouping..."]
-    D --> E["Replay test dương, âm và trường hợp thiếu dữ liệu"]
-    E --> F{"Có đạt tiêu chí và giữ coverage thiết yếu?"}
-    F -- "Không" --> C
-    F -- "Có" --> G["Rollout có theo dõi và rollback"]
-    G --> H["Review drift, analyst feedback, sự cố"]
+    A["Use case + risk + coverage expectations"] --> B["Baseline with measurement window and labels"]
+    B --> C["Analyze alerts and noise root causes"]
+    C --> D["Propose thresholds, context, grouping..."]
+    D --> E["Replay positive, negative, and missing-data tests"]
+    E --> F{"Criteria met and essential coverage preserved?"}
+    F -- "No" --> C
+    F -- "Yes" --> G["Monitored rollout with rollback"]
+    G --> H["Review drift, analyst feedback, incidents"]
     H --> B
 ```
 
-### Bước 1 — Định nghĩa mục tiêu có thể kiểm chứng
+### Step 1 — Define Verifiable Objectives
 
-Ví dụ:
+Example:
 
-> Với những thay đổi quyền quản trị không có phê duyệt hợp lệ trong tenant production, rule phải tạo alert có liên kết tới actor, target, thời gian, event và runbook trong giới hạn trễ đã phê duyệt.
+> For admin privilege changes lacking valid approval in production tenants, the rule must generate an alert linked to actor, target, timestamp, event, and runbook within the approved latency bound.
 
-Cần mô tả phạm vi, threat scenario, yêu cầu dữ liệu, giới hạn hệ thống và mức độ phản ứng. Tránh mục tiêu mơ hồ như “giảm 70% alert”.
+Specify scope, threat scenario, data requirements, system limits, and response level. Avoid vague goals like "cut alerts by 70%."
 
-### Bước 2 — Đo baseline theo rule và nhóm nguồn
+### Step 2 — Measure Baseline by Rule and Source Group
 
-Thu thập trong khoảng đại diện:
+Collect across a representative window:
 
-- Alert count, unique entities, số incident/case và phân bố theo giờ/ngày.
-- Tỷ lệ alert đã triage, nhãn TP/FP/unknown và lý do FP; không loại nhãn unknown khỏi báo cáo một cách vô hình.
-- Thời gian từ event → ingest → alert → mở case → quyết định; phân vị p50/p95 nếu hữu ích.
-- Độ đầy đủ và freshness của nguồn; tỷ lệ thiếu trường và reject schema.
-- Các điểm mù đã biết và bộ tình huống tấn công mà rule dự kiến bao phủ.
+- Alert count, unique entities, incident/case counts, and hourly/daily distributions.
+- Triaged alert rate, TP/FP/unknown labels, and FP reasons; never silently exclude unknown labels from reports.
+- Time from event → ingest → alert → case opened → decision; p50/p95 percentiles where useful.
+- Source completeness and freshness; missing-field and schema-rejection rates.
+- Known blind spots and attack scenarios the rule is expected to cover.
 
-Một đợt tăng FP ngắn do thay đổi hạ tầng không nên mặc định thành baseline lâu dài.
+A brief FP spike from infrastructure changes should not become a permanent baseline.
 
-### Bước 3 — Xác định root cause
+### Step 3 — Identify Root Cause
 
-Phân loại FP có tính tái lập: authorized admin task, scheduled automation, NAT, duplicate, incomplete enrichment, badly scoped threshold, late data, misclassified outcome. Không dùng nhãn “false positive” để thay thế điều tra; nếu chỉ chưa đủ bằng chứng, ghi `inconclusive`.
+Categorize recurring FPs: authorized admin task, scheduled automation, NAT, duplicate, incomplete enrichment, badly scoped threshold, late data, misclassified outcome. Never use the "false positive" label as a shortcut past investigation; if evidence is simply insufficient, mark `inconclusive`.
 
-Đối với FN, dùng threat emulation, replay, purple-team exercise, sự cố đã xác minh và post-incident review. Nếu chưa thử được tình huống, ghi **coverage chưa được kiểm chứng**.
+For FNs, use threat emulation, replay, purple-team exercises, confirmed incidents, and post-incident reviews. If a scenario has not been tested, state **unverified coverage**.
 
-### Bước 4 — Thay đổi nhỏ và so sánh
+### Step 4 — Small Changes and Comparison
 
-Một thay đổi ví dụ:
+Example change:
 
-- Trước: alert với mọi `iam.role_grant`.
-- Sau: enrich approval theo đúng actor/target/role/time, chuyển các ca có phê duyệt hợp lệ sang bản ghi theo dõi; tạo alert ưu tiên cao cho ca không có phê duyệt; trạng thái thiếu nguồn được chuyển tới luồng kiểm tra riêng.
+- Before: alert on every `iam.role_grant`.
+- After: enrich approval across exact actor/target/role/time, route validly approved cases to an audit trail record; generate high-priority alerts for unapproved cases; route missing-source states to a dedicated check workflow.
 
-Sau thay đổi, so sánh **cùng tập dữ liệu và cùng đơn vị đánh giá**. Nếu thay đồng thời threshold, identity parsing và suppression thì khó xác định điều gì gây cải thiện hoặc suy giảm. Ghi phiên bản rule và tập dữ liệu replay.
+After changing, compare on **the same dataset and evaluation unit**. Changing thresholds, identity parsing, and suppression simultaneously makes it hard to isolate what helped or hurt. Record rule version and replay dataset.
 
-### Bước 5 — Triển khai và quan sát
+### Step 5 — Deploy and Observe
 
-Dùng dry-run/shadow mode hoặc canary khi phù hợp, so sánh rule cũ/mới trước khi chuyển hoàn toàn. Ghi rõ tiêu chí rollback: mất trường trọng yếu, số cảnh báo tăng bất thường, missed-positive trong test, hoặc độ trễ vượt ngưỡng. Khi dữ liệu hoặc sản phẩm thay đổi, diễn tập lại các tình huống đã từng bị bỏ sót.
+Use dry-run/shadow mode or canaries where appropriate, comparing old vs. new rules before full cutover. Define rollback criteria: loss of key fields, anomalous alert spikes, test missed-positives, or exceeded latency. When data or products change, re-exercise previously missed scenarios.
 
-## 10. Bộ chỉ số chất lượng detection và những bẫy đo lường
+## 10. Detection Quality Metrics and Measurement Traps
 
-Một dashboard hữu ích kết hợp chất lượng detection, khả năng triage và sức khỏe dữ liệu:
+A useful dashboard combines detection quality, triage capability, and data health:
 
-| Nhóm | Chỉ số | Diễn giải và giới hạn |
+| Category | Metric | Interpretation and Limitations |
 | --- | --- | --- |
-| Chất lượng cảnh báo | TP/FP/unknown trên tập đã triage | Phải ghi tỷ lệ được review và cách xác minh nhãn |
-| Chất lượng cảnh báo | Precision trên tập đã gắn nhãn | Không đại diện toàn bộ production nếu nhãn thiên lệch |
-| Bao phủ | Recall trên bộ threat emulation/replay có nhãn | Chỉ áp dụng cho tập kịch bản đã thử |
-| Hoạt động | Alert volume theo rule, nguồn, entity, severity | Volume giảm không tự chứng minh chất lượng tăng |
-| Hoạt động | Alert-to-case và số alert/case | Phụ thuộc chính sách grouping và triage |
-| Tốc độ | Detection latency, time-to-triage, time-to-decision | Tính từ các mốc rõ ràng; tránh trộn event-time với ingest-time |
-| Hàng đợi | Backlog, tuổi alert chưa triage, phân bố ưu tiên | Phản ánh tải công việc và nguy cơ chậm xử lý |
-| Dữ liệu | Coverage, last-seen, freshness, missing fields | Giảm alert có thể là kết quả của đứt nguồn |
-| Vận hành rule | Số rule không có owner, không được test/review, quá hạn suppression | Đo khả năng bảo trì và giám sát governance |
-| Tính hữu ích | Tỷ lệ alert có đầy đủ runbook/context và kết luận | Đánh giá khả năng hành động chứ không chỉ số lượng |
+| Alert quality | TP/FP/unknown on triaged set | Must record review rate and label verification method |
+| Alert quality | Precision on labeled set | Does not represent all of production if labels are biased |
+| Coverage | Recall on labeled threat emulation/replay suite | Applies only to tested scenario set |
+| Operations | Alert volume by rule, source, entity, severity | Dropping volume does not self-prove rising quality |
+| Operations | Alert-to-case and alerts/case | Depends on grouping and triage policy |
+| Speed | Detection latency, time-to-triage, time-to-decision | Measure between clear milestones; avoid mixing event-time and ingest-time |
+| Queue | Backlog, untriaged alert age, priority distribution | Reflects workload and risk of delayed handling |
+| Data | Coverage, last-seen, freshness, missing fields | Alert drops may result from broken sources |
+| Rule ops | Rules without owners, untested/unreviewed rules, expired suppressions | Measures maintainability and governance |
+| Usefulness | % of alerts with full runbook/context and disposition | Evaluates actionability rather than raw counts |
 
-**Ví dụ cách ghi metric chính xác:**
+**Example of accurate metric reporting:**
 
-> Trong 14 ngày, rule tạo 240 alert; analyst đã phân loại 180, gồm 30 confirmed TP, 120 confirmed FP và 30 inconclusive. Tỷ lệ TP trên nhóm có nhãn kết luận là 30/(30+120)=20%; còn 60 alert chưa phân loại. Chưa có đủ dữ liệu để kết luận recall production.
+> Over 14 days, the rule generated 240 alerts; analysts classified 180, comprising 30 confirmed TPs, 120 confirmed FPs, and 30 inconclusive. The TP rate among conclusively labeled cases is 30/(30+120)=20%; 60 alerts remain unclassified. Data is insufficient to conclude production recall.
 
-Điểm quan trọng là nói rõ **phạm vi, thời kỳ, đơn vị, số chưa phân loại và cách lấy nhãn**. Có thể dùng sampling để đánh giá khối lượng lớn, nhưng phải ghi phương pháp chọn mẫu và độ bất định; đừng chỉ chọn case nghiêm trọng rồi gọi đó là precision toàn bộ.
+The key is stating **scope, period, unit, unclassified count, and labeling method**. Sampling can evaluate large volumes, provided sampling method and uncertainty are reported; never pick only severe cases and call that overall precision.
 
-### Metric nào dễ bị “làm đẹp”?
+### Which Metrics Are Easily "Gamed"?
 
-- **Ít alert hơn:** có thể do suppress tràn lan, mất nguồn hoặc rule bị tắt.
-- **Nhiều confirmed incident hơn:** có thể do chiến dịch tấn công tăng, không hẳn do rule tốt hơn.
-- **Mean time to detect thấp:** có thể chỉ đo alert đến sớm, bỏ qua những cuộc tấn công không bị phát hiện.
-- **Tỷ lệ đóng case nhanh:** có thể do đóng tự động mà chưa đủ điều tra.
-- **Accuracy cao:** có thể chỉ phản ánh số lượng âm tính áp đảo.
+- **Fewer alerts:** could stem from aggressive suppression, dead sources, or disabled rules.
+- **More confirmed incidents:** could stem from increased attacker activity rather than better rules.
+- **Lower Mean Time to Detect:** may measure only early alerts while ignoring undetected attacks.
+- **Faster case closure rate:** could reflect automated closing without proper investigation.
+- **High accuracy:** may reflect only overwhelming negative counts.
 
-Dùng nhiều chiều đo và đọc cả ca **đã bắt được** lẫn ca **còn bỏ sót trong thử nghiệm**.
+Use multiple measurement dimensions and inspect both **caught** cases and **missed test cases**.
 
-## 11. Xác minh qua test, audit và bằng chứng
+## 11. Verification via Tests, Audits, and Evidence
 
-Detection quality phải liên kết với chương trình security assurance. Một claim như “rule giảm nhiễu nhưng vẫn phát hiện lạm dụng đặc quyền” cần bằng chứng trước/sau, tập dương tính và âm tính, quan sát runtime và hồ sơ thay đổi.
+Detection quality must tie into the security assurance program. A claim like "the rule reduced noise while still catching privilege abuse" requires before/after evidence, positive and negative suites, runtime observations, and change records.
 
-### 11.1. Ma trận kiểm chứng
+### 11.1. Verification Matrix
 
-| Kiểm tra | Mục đích | Bằng chứng |
+| Check | Purpose | Evidence |
 | --- | --- | --- |
-| Source/data-quality test | Event bắt buộc đến đủ, đúng schema, đúng thời gian | Sample ID, ingest metrics, kiểm tra trường |
-| Known-positive replay | Rule phát hiện các chuỗi tấn công nằm trong phạm vi | Tập event gắn nhãn, rule version, alert tương ứng |
-| Known-negative replay | Rule không ồn với hoạt động hợp lệ phổ biến | Dữ liệu âm tính, kết quả trước/sau tuning |
-| Evasion/edge-case test | Tìm điểm mù theo nguồn phân tán, chậm, spoofed/late data | Kịch bản, kết quả, limitation đã ghi |
-| Suppression regression | Ngoại lệ không che tình huống xấu trong cùng phạm vi | Test dương đi qua ngoại lệ và audit cấu hình |
-| Queue/collector fault test | Không lặng lẽ đánh mất alert do log thiếu/trễ | Metric backlog, data-health alert, recovery record |
-| Triage drill | Analyst có đủ ngữ cảnh và thực hiện được runbook | Case mẫu, timeline và quyết định triage |
-| Production health check | Rule được bật, còn nhận nguồn và tạo output đúng | Config snapshot, last-seen, test canary an toàn |
+| Source/data-quality test | Mandatory events arrive completely, valid schema, on time | Sample IDs, ingest metrics, field checks |
+| Known-positive replay | Rule catches in-scope attack chains | Labeled event suite, rule version, matching alerts |
+| Known-negative replay | Rule stays quiet on common legitimate activity | Negative data, before/after tuning comparison |
+| Evasion/edge-case test | Expose blind spots from distributed, slow, spoofed/late data | Scenarios, results, documented limitations |
+| Suppression regression | Exceptions do not hide bad situations in same scope | Positive tests bypassing exception and config audit |
+| Queue/collector fault test | Alerts are not silently dropped due to missing/late logs | Backlog metrics, data-health alerts, recovery records |
+| Triage drill | Analysts have sufficient context and can execute runbook | Sample cases, timeline, and triage decisions |
+| Production health check | Rule enabled, receiving sources, producing expected output | Config snapshot, last-seen, safe test canary |
 
-Chọn điều kiện test dựa trên độ nghiêm trọng của threat scenario. Không cần test mọi tích hợp bằng cùng độ sâu, nhưng các use case trọng yếu phải có đủ dữ liệu để xác nhận **coverage tối thiểu**.
+Select test conditions based on threat scenario severity. Not every integration needs identical depth, yet critical use cases must have enough data to confirm **minimum coverage**.
 
-### 11.2. Ground truth và giới hạn kết luận
+### 11.2. Ground Truth and Limits of Conclusions
 
-Khi label TP/FP/FN, cần ghi nguồn gốc: kết quả investigation, threat emulation, đánh giá của chuyên gia, ticket thay đổi, hoặc tín hiệu đối chứng độc lập. Một nhãn “benign” do analyst đóng nhanh không mặc nhiên chắc chắn là âm tính thật. Một tình huống chỉ được xác minh một phần cần trạng thái `inconclusive`.
+When labeling TP/FP/FN, record provenance: investigation outcome, threat emulation, expert review, change ticket, or independent corroboration. A quick "benign" closure by an analyst is not automatically a true negative. Partially verified situations require `inconclusive` status.
 
-Không khẳng định “recall 100%” chỉ vì tất cả năm test đều pass. Kết luận đúng là **100% trong năm trường hợp đã kiểm thử** theo môi trường, phiên bản và dữ liệu tương ứng; vẫn còn tình huống khác, dữ liệu chưa có hoặc kỹ thuật né tránh chưa được đánh giá.
+Never claim "100% recall" just because all five tests passed. The accurate conclusion is **100% across the five tested cases** for that environment, version, and data; other scenarios, unseen data, or unassessed evasion techniques remain.
 
-### 11.3. Hồ sơ evidence tối thiểu
+### 11.3. Minimum Evidence Record
 
-Một lần tuning có thể lưu theo cấu trúc:
+A tuning iteration can be stored as:
 
 ```yaml
 change_id: DET-TUNE-2026-014
@@ -520,57 +520,57 @@ rollback:
   trigger: "Loss of required coverage or unexpected alert behavior"
 ```
 
-Đây là **mẫu cấu trúc ghi bằng chứng**: các giá trị chưa kiểm thử được giữ dưới dạng yêu cầu ghi nhận, tuyệt đối không coi là kết quả PASS. Tùy tổ chức, liên kết thêm test-run ID, commit hash, cấu hình SIEM, sample đã làm sạch, ngày giờ và người xác nhận.
+This is an **evidence record template**: untested fields remain placeholders requiring actual logging—never treat them as PASS results. Organizationally, also link test-run ID, commit hash, SIEM config, sanitized samples, timestamps, and reviewer sign-off.
 
-## 12. Quy trình triage tạo phản hồi hữu ích
+## 12. Triage Workflows Generating Useful Feedback
 
-Detection engineering cần vòng phản hồi từ SOC và đội vận hành. Khi một alert đến, analyst nên có luồng tối thiểu:
+Detection engineering needs a feedback loop from the SOC and operations. When an alert arrives, analysts should follow a minimum flow:
 
-1. **Xác nhận nguồn và độ tin cậy:** event còn đầy đủ, đúng thời gian, enrichment còn hiệu lực?
-2. **Đọc giả thuyết và bằng chứng:** rule phát hiện điều gì, actor/target là ai, scope ra sao?
-3. **Đối chiếu hoạt động hợp lệ:** change ticket, automation, business workflow, lịch bảo trì và người chịu trách nhiệm.
-4. **Điều tra tương quan:** có thêm hành vi xác thực, phân quyền, thay đổi dữ liệu hoặc endpoint liên quan?
-5. **Kết luận có trạng thái rõ:** confirmed malicious, confirmed benign, inconclusive hoặc duplicate, với lý do và evidence link.
-6. **Tạo feedback:** lỗi schema, thiếu ngữ cảnh, trùng alert, threshold kém, hoặc threat scenario chưa được coverage.
+1. **Confirm source and trustworthiness:** are events complete, accurately timed, and enrichments valid?
+2. **Read hypothesis and evidence:** what did the rule detect, who are actor/target, what is the scope?
+3. **Cross-check legitimate activity:** change tickets, automation, business workflows, maintenance schedules, and responsible owners.
+4. **Correlated investigation:** any additional authentication, authorization, data changes, or endpoint actions?
+5. **Explicit status conclusion:** confirmed malicious, confirmed benign, inconclusive, or duplicate, with rationale and evidence links.
+6. **Generate feedback:** schema bugs, missing context, duplicate alerts, poor thresholds, or uncovered threat scenarios.
 
-Từng loại feedback dẫn đến hành động khác nhau. Duplicate đòi hỏi grouping; authorized maintenance cần enrichment; lỗ hổng telemetry cần sửa nguồn; chưa phát hiện hành vi xấu cần detection bổ sung. Việc phân loại chính xác quan trọng hơn việc đơn thuần chọn “false positive” cho mọi alert không mở incident.
+Each feedback type leads to a different action. Duplicates demand grouping; authorized maintenance needs enrichment; telemetry gaps require source fixes; missed bad behaviors require additional detections. Accurate categorization matters more than simply clicking "false positive" on every alert that does not become an incident.
 
-Định kỳ kiểm tra sự thay đổi của môi trường: ứng dụng mới, proxy mới, role mới, đặc tính traffic mới, adversary behavior mới và sự cố gần đây. Cập nhật rule, baseline, suppression expiry và test set. Mỗi rule nên có owner, version, documented scope, query, data dependency, runbook, lịch review và kênh báo lỗi.
+Periodically check environmental shifts: new apps, new proxies, new roles, new traffic patterns, new adversary behaviors, and recent incidents. Update rules, baselines, suppression expiries, and test suites. Each rule needs an owner, version, documented scope, query, data dependencies, runbook, review schedule, and bug-report channel.
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to Avoid
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ tối ưu số lượng alert | Mất tín hiệu rủi ro cao | Đo coverage, replay test dương/âm |
-| Coi mọi alert không thành incident là FP | Ground truth sai, precision sai | Ghi nhãn kèm lý do và trạng thái inconclusive |
-| Nhầm FPR với tỷ lệ alert sai | Hiểu sai hiệu quả khi base rate thấp | Công bố công thức và mẫu số |
-| Tính recall trên tất cả production khi không biết FN | Kết luận quá mức | Ghi rõ recall chỉ trên tập gắn nhãn |
-| Suppress toàn bộ tài khoản/subnet tin cậy | Che hành vi attacker đã chiếm account | Ngoại lệ giới hạn scope và có expiry/test |
-| Enrich bằng dữ liệu hiện tại cho sự kiện cũ | Suy diễn sai context lịch sử | Dùng snapshot hoặc as-of join |
-| Dùng một threshold cho mọi nhóm | Báo nhầm nhóm đông và bỏ sót nhóm khác | Phân khúc và quản lý baseline |
-| Chỉ test positive, không test benign | Rule có recall test tốt nhưng ồn | Negative replay và review FP reason |
-| Gộp alert nhưng làm mất event gốc | Khó tái dựng incident | Giữ evidence links và count |
-| Không theo dõi data freshness | Không biết rule bị mù | Health detection riêng cho nguồn/pipeline |
-| Đổi rule không lưu version/approval | Không truy nguyên kết quả | Evidence, review, rollback criteria |
-| Dùng score/confidence làm kết luận cuối | Analyst bỏ qua điều tra cần thiết | Tách signal, risk prioritization và kết luận sự cố |
+| Optimizing only alert count | Loss of high-risk signals | Measure coverage, replay positive/negative tests |
+| Treating every non-incident alert as FP | Corrupted ground truth and precision | Label with reasons and inconclusive status |
+| Confusing FPR with false alert rate | Misreading effectiveness at low base rates | Publish formulas and denominators |
+| Computing recall over all production without FN | Overstated conclusions | State recall strictly over labeled test set |
+| Suppressing entire trusted accounts/subnets | Hides attacker activity on compromised accounts | Scoped exceptions with expiry and tests |
+| Enriching old events with current data | Wrong historical context inference | Use snapshots or as-of joins |
+| One threshold for all peer groups | False alerts on busy groups, misses on quiet ones | Segment and manage baselines |
+| Testing only positives, no benign cases | High test recall yet noisy in production | Negative replay and FP root-cause review |
+| Aggregating alerts while dropping source events | Hard to reconstruct incidents | Keep evidence links and counts |
+| Ignoring data freshness | Unnoticed blind rules | Separate health detections for sources/pipelines |
+| Editing rules without versions/approvals | Untraceable outcomes | Evidence, reviews, rollback criteria |
+| Using score/confidence as final verdict | Analysts skip needed investigation | Separate signal, risk prioritization, and incident conclusion |
 
-## 14. Bài tập thực hành
+## 14. Practical Exercise
 
-Bạn là detection engineer của một nền tảng nhiều tenant. Trong một tuần, rule phát hiện **thay đổi quyền đặc quyền** tạo 300 alert. Trong số 200 alert đã được phân loại, có 40 ca được xác minh là hành vi cần phát hiện, 130 ca là hoạt động hợp lệ và 30 ca chưa đủ bằng chứng; 100 alert còn chưa review. Đội SOC muốn giảm alert vì quá tải. Một số ca hợp lệ đến từ job tự động định kỳ; một số ca không có approval ID vì nguồn approval bị lỗi.
+You are a detection engineer for a multi-tenant platform. Over one week, a rule detecting **privileged permission changes** generates 300 alerts. Out of 200 triaged alerts, 40 are verified target behaviors, 130 are legitimate activities, and 30 lack sufficient evidence; 100 alerts remain unreviewed. The SOC wants to cut alerts due to overload. Some legitimate cases come from scheduled automation jobs; others lack approval IDs because the approval source failed.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tính precision **trên các alert có nhãn kết luận**; ghi rõ mẫu số và vì sao chưa thể suy ra precision cho toàn bộ 300 alert.
-2. Đề xuất hai cách giảm noise có giới hạn rõ ràng mà vẫn quan sát được thay đổi đặc quyền từ job tự động.
-3. Xác định telemetry bắt buộc để phân biệt ca có approval, ca không approval và ca không xác định vì nguồn lỗi.
-4. Thiết kế ít nhất ba **positive test**: cấp quyền không phê duyệt, phê duyệt sai target, và lạm dụng tài khoản automation; cùng ba **negative test** cho hoạt động hợp lệ.
-5. Đề xuất metric và rollback trigger sau khi rollout rule mới; chỉ ra cách phát hiện “ít alert vì mất nguồn”.
-6. Viết một assurance claim ngắn và liệt kê evidence đủ để reviewer khác lặp lại phép kiểm chứng.
+1. Calculate precision **on conclusively labeled alerts**; state the denominator and why precision cannot yet be inferred for all 300 alerts.
+2. Propose two narrowly bounded noise-reduction approaches while keeping visibility into privileged changes from automation jobs.
+3. Define mandatory telemetry to distinguish approved cases, unapproved cases, and unknown cases caused by source failure.
+4. Design at least three **positive tests** (unapproved grant, wrong-target approval, and automation account abuse) plus three **negative tests** for legitimate activity.
+5. Propose metrics and rollback triggers after deploying the new rule; explain how to detect "fewer alerts from source loss."
+6. Write a brief assurance claim and list sufficient evidence for another reviewer to repeat the verification.
 
-**Gợi ý tính toán:** Trong 200 alert đã phân loại, chỉ 170 có nhãn TP hoặc FP kết luận. Precision trên tập này là \(40/(40+130)\approx23,5\%\). Ba mươi ca inconclusive và 100 ca chưa review không được tự gán thành FP; cũng chưa có dữ liệu về FN nên không thể tính recall production.
+**Calculation hint:** out of 200 triaged alerts, only 170 have conclusive TP or FP labels. Precision on this subset is \(40/(40+130)\approx23.5\%\). The 30 inconclusive and 100 unreviewed alerts must not be defaulted to FP; nor is FN data available to calculate production recall.
 
-**Tiêu chí hoàn thành:** người review nhìn vào rule specification, tập test, dashboard và hồ sơ tuning có thể giải thích loại nhiễu nào đã giảm, tín hiệu quan trọng nào vẫn được phát hiện, phần nào chưa được kiểm chứng và ai chịu trách nhiệm xử lý sai lệch.
+**Completion criteria:** a reviewer inspecting the rule specification, test suite, dashboard, and tuning record can explain which noise was reduced, which critical signals are still caught, what remains unverified, and who owns fixing deviations.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Signal-to-noise ratio cao chỉ có ý nghĩa khi phạm vi phát hiện quan trọng vẫn được bảo vệ.** Một chương trình detection engineering có trách nhiệm luôn gắn rule với rủi ro và giả thuyết, đo lường trên mẫu số rõ ràng, bổ sung ngữ cảnh đáng tin, quản lý ngoại lệ, kiểm thử cả positive lẫn negative và giám sát sức khỏe dữ liệu. Trong **security assurance liên tục**, mỗi quyết định tuning phải để lại bằng chứng có thể xem lại về lợi ích, điểm mù, phiên bản quy tắc và kết quả xác minh.
+**A high signal-to-noise ratio matters only when critical detection coverage remains protected.** A responsible detection engineering program always ties rules to risks and hypotheses, measures against explicit denominators, adds trustworthy context, governs exceptions, tests both positive and negative cases, and monitors data health. In **continuous security assurance**, every tuning decision must leave reviewable evidence of benefits, blind spots, rule versions, and verification results.

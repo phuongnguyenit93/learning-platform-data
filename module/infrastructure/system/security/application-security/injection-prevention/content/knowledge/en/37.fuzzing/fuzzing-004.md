@@ -1,26 +1,26 @@
-# Encoding fuzzing — kiểm thử sai khác mã hóa và giải mã để ngăn injection
+# Encoding fuzzing — testing encoding and decoding discrepancies to prevent injection
 
-> **Chương:** Fuzzing  
-> **Bài học:** Encoding fuzzing  
-> **Phạm vi:** Application Security — Injection Prevention  
-> **Trọng tâm:** Kiểm tra dữ liệu chưa tin cậy khi được **encode, decode, normalize, parse, lưu trữ và diễn giải lại** qua nhiều tầng. Mục tiêu là phát hiện những sai khác có thể biến dữ liệu thành cú pháp thực thi hoặc làm các kiểm soát bảo mật bất đồng về một giá trị.
+> **Chapter:** Fuzzing  
+> **Lesson:** Encoding fuzzing  
+> **Scope:** Application Security — Injection Prevention  
+> **Focus:** Testing untrusted data as it is **encoded, decoded, normalized, parsed, stored, and reinterpreted** across multiple layers. The goal is to uncover discrepancies that can turn data into executable syntax or cause security controls to disagree about a value.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa **encoding fuzzing**, phân biệt nó với fuzzing ngẫu nhiên theo byte, fuzzing grammar, property-based testing và kiểm thử tải.
-2. Phác họa **chuỗi biến đổi dữ liệu** từ bytes trên wire tới Unicode strings, URL/path, JSON, HTML/DOM, SQL/NoSQL, shell, LDAP/XPath, template, log và LLM.
-3. Tạo corpus gồm **UTF-8 hợp lệ/không hợp lệ, percent encoding, HTML entities, Unicode normalization, double encoding, ký tự điều khiển và delimiter**.
-4. Viết **oracle kiểm thử** cho bất biến bảo mật: từ chối khi bất đồng cách parse, không double-decode, giữ ranh giới cấu trúc, không thay identity/authorization, không thực thi cú pháp ngoài ý muốn.
-5. Dùng **differential fuzzing, metamorphic testing, boundary tests và stateful fuzzing** để phát hiện sai khác giữa gateway–app–database–browser.
-6. Xây dựng harness minh họa bằng **Python/Hypothesis, JavaScript/Vitest hoặc fast-check, Go fuzzing** với dữ liệu/số vòng/timeout có giới hạn.
-7. Ghi nhận và thu nhỏ lỗi thành **reproducer tối thiểu**, phân loại false positive, và chuyển thành regression test trong CI.
-8. Lập kế hoạch fuzzing an toàn trong môi trường test, không biến fuzzer thành DoS hoặc chạy dữ liệu nguy hiểm trên production.
+1. Define **encoding fuzzing** and distinguish it from random byte fuzzing, grammar fuzzing, property-based testing, and load testing.
+2. Map the **data transformation chain** from wire bytes to Unicode strings, URLs/paths, JSON, HTML/DOM, SQL/NoSQL, shells, LDAP/XPath, templates, logs, and LLMs.
+3. Build corpora covering **valid/invalid UTF-8, percent encoding, HTML entities, Unicode normalization, double encoding, control characters, and delimiters**.
+4. Write **test oracles** for security invariants: rejecting on parse disagreement, no double-decoding, preserving structural boundaries, not altering identity/authorization, and preventing unintended syntax execution.
+5. Use **differential fuzzing, metamorphic testing, boundary tests, and stateful fuzzing** to detect discrepancies across gateway–app–database–browser.
+6. Build illustrative harnesses using **Python/Hypothesis, JavaScript/Vitest or fast-check, and Go fuzzing** with bounded data, iterations, and timeouts.
+7. Capture and shrink failures into **minimal reproducers**, classify false positives, and turn them into CI regression tests.
+8. Plan safe fuzzing in test environments without turning the fuzzer into a DoS or running dangerous data against production.
 
-## 1. Encoding fuzzing là gì?
+## 1. What is encoding fuzzing?
 
-**Encoding** là cách biểu diễn dữ liệu theo một bộ quy tắc; **decoding** chuyển biểu diễn đó về một dạng khác. Trong ứng dụng web, cùng một chuỗi ký tự có thể đi qua nhiều bước:
+**Encoding** is a way of representing data under a set of rules; **decoding** converts that representation into another form. In web applications, the same character sequence may pass through many steps:
 
 ```text
 HTTP bytes
@@ -32,62 +32,62 @@ HTTP bytes
   -> SQL/HTML/JavaScript/CSS/LDAP/path interpreter
 ```
 
-**Encoding fuzzing** tạo ra những biến thể có chủ đích ở các bước này để kiểm tra liệu các thành phần có **cùng hiểu một giá trị và cùng thực thi chính sách** hay không.
+**Encoding fuzzing** intentionally generates variants across these steps to verify whether components **interpret the same value identically and enforce the same policy**.
 
-Ví dụ, một API dự kiến nhận một path segment dưới dạng dữ liệu:
+For example, consider an API expecting a path segment as data:
 
 ```text
 uploads/reports/2026
 ```
 
-Một client có thể gửi separators ở dạng literal, percent-encoded hoặc qua một tầng encode khác. Nếu gateway kiểm tra **trước decode**, còn ứng dụng **decode thêm lần nữa** rồi nối thành đường dẫn file, quy tắc “không chứa path separator” có thể không còn đúng tại sink.
+A client may send separators literally, percent-encoded, or wrapped in another encoding layer. If the gateway checks **before decoding**, while the application **decodes once more** and joins it into a file path, the rule "must not contain path separators" may no longer hold at the sink.
 
-**Đích của fuzzing không phải tạo payload càng lạ càng tốt**, mà là chỉ ra một bất biến bị phá ở đâu, bằng trường hợp nhỏ và có thể lặp lại.
+**The goal of fuzzing is not to craft the weirdest payload possible**, but to pinpoint where an invariant breaks, using a small and repeatable case.
 
-## 2. Mối liên hệ với injection prevention
+## 2. Relationship to injection prevention
 
-Injection xảy ra khi dữ liệu không tin cậy được một interpreter xem như **lệnh, truy vấn, template, markup hoặc cú pháp đặc biệt**.
+Injection occurs when untrusted data is treated by an interpreter as a **command, query, template, markup, or special syntax**.
 
-Encoding confusion là một nguyên nhân thường gặp vì hai thành phần xử lý khác nhau:
+Encoding confusion is a common root cause because two components process data differently:
 
-- Bộ lọc kiểm tra chuỗi **chưa giải mã**.
-- Bộ parser phía sau lại **giải mã/chuẩn hóa** rồi thấy delimiter mới.
-- Một backend encode string đúng cho JSON nhưng nhúng nó trực tiếp vào HTML.
-- Một giá trị đã được HTML-encode ở server được browser decode thành text, rồi JavaScript đưa lại vào `innerHTML`.
-- Unicode normalization thay đổi biểu diễn của identifier sau khi đã kiểm tra uniqueness/permission.
-- Path API trên hệ điều hành khác nhau nhận separators hoặc Unicode filename theo những quy tắc khác nhau.
-- Một validator đo số code points còn database giới hạn bytes, gây lỗi hoặc truncate không mong đợi.
+- A filter inspects a **not-yet-decoded** string.
+- A downstream parser **decodes/normalizes** and sees a new delimiter.
+- A backend properly encodes a string for JSON yet embeds it directly into HTML.
+- A server-HTML-encoded value is decoded into text by the browser, then fed back into `innerHTML` by JavaScript.
+- Unicode normalization alters an identifier's representation after uniqueness/permission checks ran.
+- Path APIs on different OSes accept separators or Unicode filenames under different rules.
+- A validator counts code points while the database limits bytes, causing unexpected errors or truncation.
 
-**Fuzzer tìm kiếm sự bất đồng về biểu diễn và ý nghĩa.** Biện pháp phòng vệ cuối cùng vẫn là safe APIs: SQL parameter binding, argv arrays, output encoding theo ngữ cảnh, allowlists, authorization và limits.
+**Fuzzers hunt for discrepancies in representation and meaning.** Ultimate protection still relies on safe APIs: SQL parameter binding, argv arrays, context-aware output encoding, allowlists, authorization, and limits.
 
-## 3. Fuzzing thông thường khác encoding fuzzing như thế nào?
+## 3. How does general fuzzing differ from encoding fuzzing?
 
-| Kỹ thuật | Dữ liệu tạo ra | Vấn đề chủ yếu |
+| Technique | Data generated | Primary focus |
 | --- | --- | --- |
-| Random byte fuzzing | Bytes bất kỳ | Crash, parser robustness |
-| Grammar-aware fuzzing | Cấu trúc hợp lệ theo grammar | Parser states, deep nesting |
-| Boundary fuzzing | Trị số sát giới hạn | Off-by-one, overflow, length mismatch |
-| Property-based testing | Nhiều đầu vào thỏa constraints | Bất biến dữ liệu/logic |
-| **Encoding fuzzing** | Biến thể biểu diễn cùng/khác giá trị | Decode order, canonicalization, context confusion |
-| Differential fuzzing | Một input qua nhiều implementations | Parser disagreement |
-| Metamorphic fuzzing | Một input và các biến đổi có quan hệ | Tính nhất quán và invariant |
-| Stateful fuzzing | Chuỗi thao tác encode/store/read/render | Second-order injection và policy drift |
+| Random byte fuzzing | Arbitrary bytes | Crashes, parser robustness |
+| Grammar-aware fuzzing | Grammar-valid structures | Parser states, deep nesting |
+| Boundary fuzzing | Values near thresholds | Off-by-one, overflow, length mismatches |
+| Property-based testing | Many inputs satisfying constraints | Data/logic invariants |
+| **Encoding fuzzing** | Representation variants of same/different values | Decode order, canonicalization, context confusion |
+| Differential fuzzing | One input across multiple implementations | Parser disagreements |
+| Metamorphic fuzzing | One input and related transformations | Consistency and invariants |
+| Stateful fuzzing | Sequences of encode/store/read/render operations | Second-order injection and policy drift |
 
-Encoding fuzzing có thể kết hợp các kỹ thuật khác. Ví dụ **grammar-aware JSON generator** tạo string chứa Unicode escapes, sau đó **differential** so giá trị được hiểu bởi gateway và app.
+Encoding fuzzing can combine with other techniques. For instance, a **grammar-aware JSON generator** creates strings with Unicode escapes, then **differential testing** compares how the gateway and app interpret the value.
 
-## 4. Khái niệm gốc: bytes, code units, code points và graphemes
+## 4. Core concepts: bytes, code units, code points, and graphemes
 
-Một “ký tự” có thể có nhiều đơn vị đo:
+A "character" can be measured in multiple units:
 
-| Đơn vị | Ví dụ và ý nghĩa |
+| Unit | Example and meaning |
 | --- | --- |
-| **Bytes** | UTF-8 có thể cần 1–4 bytes cho một Unicode scalar value |
-| **UTF-16 code units** | Emoji ngoài BMP thường chiếm hai code units |
-| **Unicode code points** | `😀` là một code point |
-| **Grapheme clusters** | Người dùng nhìn thấy một cụm, có thể gồm nhiều code points |
-| **Escaped representation length** | JSON `\uXXXX` hoặc URL `%XX` có nhiều ký tự biểu diễn hơn dữ liệu sau decode |
+| **Bytes** | UTF-8 can take 1–4 bytes for a single Unicode scalar value |
+| **UTF-16 code units** | Non-BMP emoji usually occupy two code units |
+| **Unicode code points** | `😀` is one code point |
+| **Grapheme clusters** | One user-perceived cluster, potentially spanning multiple code points |
+| **Escaped representation length** | JSON `\uXXXX` or URL `%XX` has more representation characters than decoded data |
 
-Ví dụ:
+Example:
 
 ```text
 Text:              é
@@ -97,16 +97,16 @@ UTF-8 NFC bytes:   C3 A9
 UTF-8 NFD bytes:   65 CC 81
 ```
 
-Hai biểu diễn Unicode có thể được hiển thị tương tự nhưng có byte sequence và độ dài khác nhau. Fuzzer nên kiểm tra:
+Two Unicode representations can render similarly yet differ in byte sequences and lengths. Fuzzers should check:
 
-- Quy tắc normalization nào được áp.
-- Áp **trước hay sau validation**, trước hay sau lookup/quyền.
-- API/database/index có so sánh theo cùng cách không.
-- Thực thể có bị vô tình gộp hoặc phân tách không.
+- Which normalization rule applies.
+- Whether it applies **before or after validation**, and before or after lookup/permissions.
+- Whether API/database/index comparisons match.
+- Whether entities are unintentionally merged or split.
 
-**Không tự động normalize mọi loại dữ liệu**: password, chữ ký, token, opaque IDs và bytes dùng để verify HMAC cần hợp đồng riêng.
+**Do not auto-normalize all data types**: passwords, signatures, tokens, opaque IDs, and bytes used for HMAC verification require dedicated contracts.
 
-## 5. Mô hình các điểm chuyển tiếp
+## 5. Model of transition points
 
 ```mermaid
 flowchart TD
@@ -129,60 +129,60 @@ flowchart TD
   O -.-> I
 ```
 
-Với từng mũi tên, đặt câu hỏi:
+For each arrow, ask:
 
-1. Dữ liệu **ở dạng bytes hay Unicode string**?
-2. Bước đó có decode, normalize, case-fold, trim hoặc strip không?
-3. Có bước nào **lặp phép decode** do tầng trước đã xử lý không?
-4. Validator và sink dùng cùng representation không?
-5. Nếu representation khác, có validation lại sau biến đổi không?
-6. Giá trị sau parse có được gắn đúng **type**, **purpose**, **provenance** và **authorization** không?
-7. Test có quan sát được kết quả parser thực, hay chỉ so raw string?
+1. Is the data **bytes or a Unicode string**?
+2. Does that step decode, normalize, case-fold, trim, or strip?
+3. Does any step **repeat decoding** already handled by an earlier layer?
+4. Do the validator and sink use the same representation?
+5. If representations differ, is re-validation run after transformation?
+6. Does the post-parse value carry the right **type**, **purpose**, **provenance**, and **authorization**?
+7. Does the test observe actual parser results rather than only comparing raw strings?
 
-## 6. Cốt lõi: canonicalization là hợp đồng, không phải mẹo lọc chuỗi
+## 6. Core principle: canonicalization is a contract, not a string-filtering trick
 
-**Canonicalization** chọn một biểu diễn được phép dùng cho một loại dữ liệu, chẳng hạn NFC cho display name hoặc một định dạng thống nhất cho identifier.
+**Canonicalization** picks one permitted representation for a data type, such as NFC for display names or a consistent format for identifiers.
 
-Một pipeline tốt thường:
+A sound pipeline typically:
 
-1. Parse và decode theo **giao thức đã công bố** tại một ranh giới rõ.
-2. Kiểm tra encoding hợp lệ; chọn reject hay replacement theo policy có lý do.
-3. Normalize **nếu field đó yêu cầu**, không áp đại trà.
-4. Validate kiểu, độ dài, grammar, canonical form và authorization.
-5. Không có tầng downstream bất ngờ decode hoặc đổi ý nghĩa lần nữa.
-6. Chọn safe output API/encoder khi đưa vào interpreter đích.
+1. Parses and decodes per a **published protocol** at an explicit boundary.
+2. Checks encoding validity; chooses rejection or replacement based on justified policy.
+3. Normalizes **only if the field requires it**, never universally.
+4. Validates type, length, grammar, canonical form, and authorization.
+5. Ensures no downstream layer unexpectedly re-decodes or alters meaning.
+6. Chooses a safe output API/encoder when handing off to the target interpreter.
 
-Không thể mặc định “decode một lần” cho mọi giao thức, bởi JSON parsing, URL parsing, HTML parsing có **các lớp cú pháp khác nhau**. Nguyên tắc đúng là **mỗi lớp parse đúng một lần theo contract**, không tự thêm decode thứ hai không có chủ đích.
+You cannot blindly mandate "decode once" across all protocols, because JSON parsing, URL parsing, and HTML parsing occupy **distinct syntax layers**. The true principle is that **each layer parses strictly once per contract**, without unintended second decodes.
 
-### Invariant thử nghiệm
+### Testable invariant
 
 ```text
-Nếu field là opaque identifier:
+If field is an opaque identifier:
   validate(canonical_value)
   -> lookup(canonical_value)
   -> authorize(canonical_value)
   -> store(canonical_value)
 
-Không được:
+Forbidden:
   validate(raw_value)
   -> decode_or_normalize_again()
   -> lookup(different_value)
 ```
 
-Chính sai khác giữa biểu diễn được validate và biểu diễn được sử dụng là mục tiêu quan trọng của encoding fuzzing.
+Discrepancies between the validated representation and the consumed representation are a primary target of encoding fuzzing.
 
-## 7. Fuzzing corpus gồm những lớp nào?
+## 7. Which classes belong in a fuzzing corpus?
 
-Tạo một corpus nhỏ, dễ kiểm toán, chứa các nhóm:
+Build a small, auditable corpus containing these groups:
 
-| Nhóm | Ví dụ vô hại | Điều cần quan sát |
+| Group | Harmless example | What to observe |
 | --- | --- | --- |
 | Plain ASCII | `report-2026` | Baseline |
 | Reserved separators | `a/b`, `a?b`, `a&b` | Grammar boundaries |
 | Percent encoding | `a%2Fb`, `a%20b` | URL decode path |
 | Repeated percent encoding | `a%252Fb` | Double-decoding |
 | Plus/space | `a+b`, `a%20b` | Form vs URI semantics |
-| HTML entities | `&lt;b&gt;` | Entity decoding rồi reparse |
+| HTML entities | `&lt;b&gt;` | Entity decoding then reparsing |
 | JSON Unicode escapes | `\u0061` | String decode before validation |
 | NFC/NFD | `é` / `e◌́` | Normalization equality |
 | Compatibility forms | Full-width/compatibility characters | NFKC surprises |
@@ -193,70 +193,70 @@ Tạo một corpus nhỏ, dễ kiểm toán, chứa các nhóm:
 | Mixed case | ASCII/Unicode case variants | Casefold identifiers |
 | Double representation | Entity inside JSON inside HTML | Multiple interpreter boundaries |
 
-**Corpus có cấu trúc** hiệu quả hơn hàng triệu byte ngẫu nhiên, vì mọi mẫu gắn với một giả thuyết test cụ thể.
+A **structured corpus** outperforms millions of random bytes because every sample tests a specific hypothesis.
 
-## 8. Đặt budget để fuzzer không trở thành DoS
+## 8. Setting budgets so the fuzzer does not become a DoS
 
-Encoding fuzzing có thể tạo input dài bất ngờ khi lặp encode, giải nén hoặc chèn Unicode combining marks. Do đó phải đặt **hard limits**:
+Encoding fuzzing can produce unexpectedly long inputs when repeating encodings, decompressing, or inserting Unicode combining marks. Enforce **hard limits**:
 
-- Số examples/iteration mỗi test.
-- Byte length mỗi input, trước/sau decoding/decompression.
-- Depth số lớp encode/decode, chẳng hạn tối đa 2–3 trong bài test.
-- Số Unicode code points/graphemes.
-- Số JSON keys/items và parser nesting.
-- Tổng thời gian mỗi case, mỗi suite.
-- Memory/process limits và concurrency.
-- Mức truy cập network/file/database của test harness.
-- Lượng log và số bản crash artifacts.
-- Tổng seed corpus sau khi minimize.
+- Examples/iterations per test.
+- Byte length per input, before/after decoding/decompression.
+- Encode/decode nesting depth, e.g., at most 2–3 in tests.
+- Unicode code point/grapheme counts.
+- JSON key/item counts and parser nesting.
+- Total duration per case and per suite.
+- Memory/process limits and concurrency.
+- Harness access levels to network/files/databases.
+- Log volume and crash artifact counts.
+- Total seed corpus size after minimization.
 
-Không chạy unbounded fuzzing vào API production, shared tenant hoặc external services nếu không có quyền/phạm vi. Dùng **isolated test environment**, mock side effects, local temp paths và accounts dữ liệu giả.
+Do not run unbounded fuzzing against production APIs, shared tenants, or external services without explicit permission/scope. Use an **isolated test environment**, mock side effects, local temp paths, and synthetic accounts.
 
-**Fuzzing phải kiểm chứng phòng vệ chứ không vô tình vô hiệu hóa hệ thống đang phục vụ khách hàng.**
+**Fuzzing must verify defenses, never inadvertently disable customer-serving systems.**
 
-## 9. UTF-8 hợp lệ và không hợp lệ
+## 9. Valid and invalid UTF-8
 
-UTF-8 có quy tắc byte sequences; một decoder có thể:
+UTF-8 defines strict byte sequence rules; a decoder may:
 
-- **Strict reject** invalid sequences.
-- **Replace** dữ liệu lỗi bằng U+FFFD (replacement character).
-- Cho phép behavior không chuẩn hoặc legacy (cần xem là red flag).
+- **Strictly reject** invalid sequences.
+- **Replace** malformed data with `U+FFFD` (replacement character).
+- Permit non-standard or legacy behavior (treat as a red flag).
 
-Những classes nên test:
+Classes to test:
 
 - ASCII bytes.
 - Two/three/four-byte valid sequences.
-- Truncated multibyte sequence.
-- Lone continuation byte.
-- Overlong representation (không hợp lệ theo UTF-8 chuẩn).
-- Byte sequences đại diện surrogate code points (không hợp lệ).
-- Byte sequences vượt U+10FFFF.
-- NUL và các control characters hợp lệ nhưng có policy riêng.
-- BOM và có/không có BOM theo file/content type.
-- File input khai báo charset khác bytes thực.
+- Truncated multibyte sequences.
+- Lone continuation bytes.
+- Overlong representations (invalid under standard UTF-8).
+- Byte sequences representing surrogate code points (invalid).
+- Byte sequences above `U+10FFFF`.
+- NUL and valid control characters with dedicated policies.
+- BOM and with/without BOM per file/content type.
+- Input files declaring a charset different from actual bytes.
 
 ### Invariant
 
 ```text
-Nếu endpoint tuyên bố UTF-8 strict:
-  Invalid UTF-8 bytes phải bị từ chối trước khi sử dụng.
+If the endpoint declares strict UTF-8:
+  Invalid UTF-8 bytes must be rejected before use.
 
-Nếu endpoint cho replacement:
-  Parser, validator, lookup và output phải cùng hiểu bản đã thay thế.
+If the endpoint permits replacement:
+  Parser, validator, lookup, and output must all see the replaced version.
 ```
 
-Không áp “ignore errors” một cách âm thầm khi giá trị là identifier/tenant/resource path. Việc bỏ byte lỗi có thể biến hai đầu vào khác nhau thành cùng một giá trị, gây collision hoặc bypass policy.
+Never silently apply "ignore errors" when a value is an identifier/tenant/resource path. Dropping bad bytes can collapse two distinct inputs into the same value, causing collisions or policy bypasses.
 
-## 10. Unicode normalization: NFC, NFD, NFKC và NFKD
+## 10. Unicode normalization: NFC, NFD, NFKC, and NFKD
 
-Unicode có nhiều normalization forms:
+Unicode defines four normalization forms:
 
 - **NFC:** canonical composition.
 - **NFD:** canonical decomposition.
 - **NFKC:** compatibility decomposition + composition.
 - **NFKD:** compatibility decomposition.
 
-NFKC có thể biến một số ký tự tương thích (ví dụ dạng full-width) thành dạng khác. Đó có thể là **yêu cầu nghiệp vụ** cho search nhưng cũng có thể làm đổi identity/permission nếu áp sai thời điểm.
+NFKC can turn compatibility characters (such as full-width forms) into standard ones. That may be a **business requirement** for search, yet can alter identity/permissions if applied at the wrong time.
 
 ```python
 import unicodedata
@@ -270,51 +270,51 @@ assert unicodedata.normalize("NFC", left) == (
 )
 ```
 
-### Fuzzing cho normalization
+### Fuzzing normalization
 
-- Sinh các cặp canonically equivalent.
-- Sinh compatibility variants nơi policy có/không cho NFKC.
-- Kiểm tra length trước/sau normalization.
-- Kiểm tra database uniqueness với canonical value.
-- Kiểm tra các bước sau có normalize **lần nữa** không.
-- Với identifiers, so kết quả `authorize` và `lookup`.
-- Với passwords/opaque tokens, xác minh hệ thống **không tự thay đổi bytes** trừ khi contract nói rõ.
+- Generate canonically equivalent pairs.
+- Generate compatibility variants where policy permits/forbids NFKC.
+- Check length before/after normalization.
+- Check database uniqueness on canonical values.
+- Check whether downstream steps normalize **again**.
+- For identifiers, compare `authorize` and `lookup` results.
+- For passwords/opaque tokens, verify the system **does not alter bytes** unless specified by contract.
 
-**Không dùng visual similarity làm equality rule cho mọi field.** Homoglyph/confusable characters cần chính sách sản phẩm riêng, thường khác Unicode normalization chuẩn.
+**Do not use visual similarity as a universal equality rule.** Homoglyph/confusable characters require dedicated product policies, typically separate from standard Unicode normalization.
 
-## 11. Case folding và so sánh không phân biệt hoa thường
+## 11. Case folding and case-insensitive comparisons
 
-Các runtime/database có thể khác nhau về:
+Runtimes/databases can differ in:
 
-- `lowercase` theo locale.
+- Locale-dependent `lowercase`.
 - Unicode `casefold`.
-- Collation của database/index.
-- Normalization trước/sau case mapping.
+- Database/index collations.
+- Normalization before/after case mapping.
 - IDNA hostname canonicalization.
 - Filesystem case sensitivity.
 
-Ví dụ Python:
+Python example:
 
 ```python
 assert "Straße".casefold() == "strasse"
 assert "Straße".lower() != "strasse"
 ```
 
-Nếu application cấp quyền theo một identifier lowercased, còn database unique index so sánh theo collation khác, hai giá trị có thể bị coi là cùng/khác danh tính tùy tầng.
+If an application authorizes against a lowercased identifier while the database unique index compares under a different collation, two values can be treated as identical or distinct depending on the layer.
 
-### Fuzzer nên hỏi
+### Questions the fuzzer should ask
 
-1. Field là **human-readable name** hay **opaque key**?
-2. Có cho case-insensitive matching không?
-3. Quy tắc có được dùng đồng nhất khi register/login/lookup/authorize không?
-4. Collation có version/platform dependence không?
-5. Có thể dẫn đến tài khoản trùng, sai resource hoặc nhầm tenant không?
+1. Is the field a **human-readable name** or an **opaque key**?
+2. Is case-insensitive matching allowed?
+3. Is the rule applied uniformly during register/login/lookup/authorize?
+4. Is the collation version/platform-dependent?
+5. Can it lead to duplicate accounts, wrong resources, or tenant confusion?
 
-Với email/hostname, không tùy tiện suy toàn bộ local-part hoặc path đều case-insensitive; phải tuân theo giao thức và policy cụ thể.
+For email/hostnames, do not assume the entire local-part or path is case-insensitive; follow specific protocols and policies.
 
-## 12. UTF-16 surrogate và JavaScript/.NET string length
+## 12. UTF-16 surrogates and JavaScript/.NET string lengths
 
-JavaScript và .NET thường lưu string như UTF-16 code units. Một ký tự ngoài BMP như emoji có thể có:
+JavaScript and .NET typically store strings as UTF-16 code units. A non-BMP character such as an emoji can have:
 
 ```javascript
 const value = "😀";
@@ -325,36 +325,36 @@ console.assert(new TextEncoder().encode(value).length === 4);
 
 Fuzz cases:
 
-- Một emoji ngoài BMP.
-- Chuỗi có combining marks.
-- Lone high surrogate và lone low surrogate trong JavaScript string.
-- Nhiều emoji sát bytes cap và code-point cap.
-- String có surrogate pairs sau JSON `\uXXXX` decoding.
-- Chuỗi normalize dài/ngắn hơn theo số code points.
+- A non-BMP emoji.
+- Strings with combining marks.
+- Lone high surrogates and lone low surrogates in JavaScript strings.
+- Many emoji near byte caps and code-point caps.
+- Strings with surrogate pairs after JSON `\uXXXX` decoding.
+- Strings whose code point count grows/shrinks on normalization.
 
-**Khi hợp đồng ghi “80 Unicode code points”, kiểm tra `value.length <= 80` bằng JavaScript là không tương đương.** Đừng nhầm test encoder với business length validation; đều có thể góp phần tạo lỗi bảo mật ở downstream storage.
+**When a contract states "80 Unicode code points", checking `value.length <= 80` in JavaScript is not equivalent.** Do not confuse encoder tests with business length validation; both can contribute to security bugs in downstream storage.
 
-## 13. Grapheme clusters: một ký tự người dùng thấy có thể rất dài
+## 13. Grapheme clusters: one user-perceived character can be very long
 
-Một grapheme cluster có thể là:
+A grapheme cluster can be:
 
-- Chữ cái + một hoặc nhiều combining marks.
-- Emoji với skin-tone modifier.
-- Emoji sequence dùng zero-width joiner.
+- A base letter + one or more combining marks.
+- An emoji with a skin-tone modifier.
+- An emoji sequence using zero-width joiners.
 - Regional indicator pairs.
 
-Fuzzer nên test một cluster có nhiều code points nhưng UI hiển thị như một ký tự, để phát hiện:
+Fuzzers should test single clusters containing many code points that render as one character to catch:
 
-- UI cho nhập “80 ký tự” nhưng API giới hạn 80 code points.
-- Text truncation cắt giữa combining sequence.
-- Preview/sanitizer thay đổi input.
-- Rendering quá tốn tài nguyên cho text “ngắn” theo grapheme count.
+- UI allowing "80 characters" while API caps at 80 code points.
+- Text truncation slicing mid-combining-sequence.
+- Previews/sanitizers altering inputs.
+- Resource-heavy rendering for "short" text by grapheme count.
 
-**Grapheme count không thay byte cap.** Một chuỗi có ít graphemes vẫn có thể chứa rất nhiều bytes, cần giới hạn tổng kích thước và complexity.
+**Grapheme count does not replace byte caps.** A string with few graphemes can still occupy many bytes, requiring caps on total size and complexity.
 
-## 14. Percent encoding: phân biệt URL semantics và text semantics
+## 14. Percent encoding: distinguishing URL semantics from text semantics
 
-Trong URL, một số ký tự được biểu diễn bằng `%HH` theo octet. Ví dụ:
+In URLs, some characters are represented as `%HH` per octet. Examples:
 
 ```text
 a/b       -> a%2Fb
@@ -362,23 +362,23 @@ a b       -> a%20b
 %         -> %25
 ```
 
-Bộ percent-decoder là một parser cho URL encoding, không phải phép biến đổi áp lên mọi chuỗi. Fuzzing cần phân biệt:
+A percent-decoder is a parser for URL encoding, not a transformation to run blindly on every string. Fuzzing must separate:
 
 - Path segments.
 - Full URL/authority/host.
-- Query string.
+- Query strings.
 - `application/x-www-form-urlencoded`.
-- Raw JSON body chứa string trông giống percent encoding.
-- Route params đã được framework decode.
-- Redirect URL và outbound request URL.
+- Raw JSON bodies containing percent-like strings.
+- Route params already decoded by the framework.
+- Redirect URLs and outbound request URLs.
 
-**Không percent-decode tự do một JSON string chỉ vì nó chứa ký tự `%`.** Nếu một tầng làm vậy, cần tài liệu hóa contract; nếu không, đó có thể là double-decoding/normalization bug.
+**Do not freely percent-decode a JSON string just because it contains `%`.** If a layer does so, document the contract; otherwise it may be a double-decoding/normalization bug.
 
-## 15. Dấu cộng `+` và khoảng trắng: form decoding khác URL decoding
+## 15. Plus `+` and spaces: form decoding vs URL decoding
 
-Trong `application/x-www-form-urlencoded`, `+` thường đại diện space. Trong nhiều URL path hoặc percent decoder chung, `+` là dấu cộng literal.
+In `application/x-www-form-urlencoded`, `+` usually represents a space. In many URL paths or generic percent decoders, `+` is a literal plus sign.
 
-JavaScript minh họa:
+JavaScript illustration:
 
 ```javascript
 console.assert(
@@ -389,19 +389,19 @@ console.assert(decodeURIComponent("a%20b") === "a b");
 console.assert(decodeURIComponent("a%2Bb") === "a+b");
 ```
 
-Cần test:
+Test:
 
-- API dùng `URLSearchParams` hay `decodeURIComponent`?
-- Framework route/query parser có đổi `+` thành space?
-- Client encode dữ liệu bằng `encodeURIComponent` hay form serializer?
-- Signature/HMAC được verify trên raw bytes hay decoded fields?
-- Một search term có bị biến nghĩa giữa browser và backend không?
+- Does the API use `URLSearchParams` or `decodeURIComponent`?
+- Does the framework route/query parser turn `+` into space?
+- Does the client encode data with `encodeURIComponent` or a form serializer?
+- Is the signature/HMAC verified over raw bytes or decoded fields?
+- Can a search term change meaning between browser and backend?
 
-**Hai thư viện cùng xử lý “URL” nhưng theo hai lớp grammar khác nhau có thể cho kết quả khác; không tự coi một kết quả là bug nếu contract khác nhau.**
+**Two libraries handling "URLs" at different grammar layers can return different outputs; do not treat an output as a bug if their contracts differ.**
 
-## 16. Double percent-decoding và lỗ hổng kiểm tra trước giải mã
+## 16. Double percent-decoding and check-before-decode vulnerabilities
 
-Một số biểu diễn minh họa:
+Illustrative representations:
 
 ```text
 Raw text:         a/b
@@ -411,19 +411,19 @@ After decode 1:   a%2Fb
 After decode 2:   a/b
 ```
 
-Nếu một gateway kiểm tra path segment sau lần decode đầu và chấp nhận chuỗi có `%2F`, còn một service phía sau percent-decode thêm, nó có thể nhìn thấy **separator `/` mới**. Đây là mẫu sai lệch cần kiểm tra ở boundary, đặc biệt đối với:
+If a gateway inspects a path segment after the first decode and allows a string containing `%2F`, while a downstream service percent-decodes again, it may see a **new `/` separator**. This discrepancy pattern must be checked at boundaries, especially for:
 
-- File path/resource key.
-- Route matching và URL authorization.
+- File paths/resource keys.
+- Route matching and URL authorization.
 - Reverse proxy rewrite rules.
-- Access-control checks dựa trên path.
+- Path-based access-control checks.
 - Redirect destinations.
-- Cache keys và CDN origin paths.
-- Signature verification và canonical requests.
+- Cache keys and CDN origin paths.
+- Signature verification and canonical requests.
 
-**Không giả định mọi `%25` đều nguy hiểm.** Nó có thể là literal percent trong dữ liệu hợp lệ. Lỗi bảo mật xảy ra khi **validation/authorization và sink nhìn những giá trị khác nhau** hoặc một tầng decode ngoài contract.
+**Do not assume every `%25` is dangerous.** It can be a literal percent sign in valid data. A security bug occurs when **validation/authorization and the sink see different values**, or a layer decodes outside contract.
 
-### Oracle hữu ích
+### Useful oracle
 
 ```text
 If gateway authorizes canonicalPath = P:
@@ -434,11 +434,11 @@ If origin is configured to decode:
   and ensure gateway makes no weaker assumptions.
 ```
 
-Đừng chỉ fuzz một endpoint. Thử **cùng request qua gateway thật và direct-origin integration test** (chỉ trong môi trường được phép), kiểm chứng các biến đổi diễn ra ở đâu.
+Do not fuzz just one endpoint. Test **the same request via the real gateway and direct-origin integration tests** (only in authorized environments) to verify where transformations occur.
 
-## 17. Percent encoding bị lỗi và chính sách từ chối
+## 17. Malformed percent encoding and rejection policies
 
-Các trường hợp cần thử:
+Cases to test:
 
 ```text
 %
@@ -451,17 +451,17 @@ a%ZZb
 %0D
 ```
 
-Các decoder có thể:
+Decoders may:
 
-- Throw/error vì escape không hợp lệ.
-- Giữ nguyên dấu percent literal.
-- Replace invalid UTF-8 bytes sau percent decoding.
-- Trả bytes và để caller decode Unicode.
-- Chỉ decode những ký tự được xem là unreserved.
+- Throw/error on invalid escapes.
+- Keep literal percent signs intact.
+- Replace invalid UTF-8 bytes after percent decoding.
+- Return bytes and leave Unicode decoding to the caller.
+- Decode only characters considered unreserved.
 
-**Không có “đáp án đúng” cho mọi API**; cần xem giao thức và contract của ứng dụng. Những trường hợp liên quan **identity, filesystem, header và authorization** nên chọn hành vi tường minh và nhất quán, thường là reject malformed encodings trước khi dùng.
+**There is no universal "right answer" for all APIs**; inspect the application's protocol and contract. Cases involving **identities, filesystems, headers, and authorization** should choose explicit, consistent behavior—typically rejecting malformed encodings before use.
 
-Python minh họa khác biệt giữa string và bytes:
+Python illustrates the difference between string and bytes:
 
 ```python
 from urllib.parse import unquote, unquote_to_bytes
@@ -469,16 +469,16 @@ from urllib.parse import unquote, unquote_to_bytes
 assert unquote("a%2Fb") == "a/b"
 assert unquote_to_bytes("a%2Fb") == b"a/b"
 
-# unquote mặc định có chính sách thay lỗi khi UTF-8 không hợp lệ.
-# Nếu contract đòi strict UTF-8, đặt errors="strict" và
-# xử lý cả percent escape syntax riêng.
+# unquote defaults to replacing invalid UTF-8 errors.
+# If the contract requires strict UTF-8, set errors="strict" and
+# handle malformed percent-escape syntax separately.
 ```
 
-Lưu ý `unquote(..., errors="strict")` kiểm tra **UTF-8 decoding**, không mặc nhiên reject mọi `%ZZ` vì percent escape malformed có thể được giữ nguyên literal. Nếu cần strict percent syntax, phải validate ở tầng URL parser với policy riêng.
+Note that `unquote(..., errors="strict")` checks **UTF-8 decoding**, not automatically rejecting every `%ZZ`, because malformed percent escapes may be kept literally. If strict percent syntax is required, validate it at the URL parser layer with a dedicated policy.
 
 ## 18. Differential fuzzing gateway–backend–framework URL parsing
 
-Một request có thể được xử lý bởi:
+A request may be processed by:
 
 ```text
 Client
@@ -490,44 +490,44 @@ Client
   -> Filesystem / outbound HTTP client
 ```
 
-Fuzzer nên log **representation tại các điểm được phép quan sát** trong test environment:
+Fuzzers should log **representations at authorized observation points** in the test environment:
 
-| Tầng | Trường cần quan sát | Vấn đề có thể phát hiện |
+| Layer | Field to observe | Issues detectable |
 | --- | --- | --- |
-| Gateway | Route/normalized path ID | Match với policy |
-| Proxy | Rewritten path, selected upstream | Rewrite khác URL decode |
-| Framework | Parsed path param | Tự decode separator/percent |
-| App | Canonical value được validate | Có khác lúc dùng? |
-| AuthZ | Resource identifier đã authorize | Nhầm resource khi normalize lại |
-| Sink | Resolved object key/path/URL | Sử dụng value khác giá trị được phép |
+| Gateway | Route/normalized path ID | Policy match |
+| Proxy | Rewritten path, selected upstream | Rewrite differing from URL decode |
+| Framework | Parsed path param | Auto-decoding separators/percents |
+| App | Validated canonical value | Does it differ at consumption time? |
+| AuthZ | Authorized resource identifier | Wrong resource on re-normalization |
+| Sink | Resolved object key/path/URL | Uses value different from authorized one |
 
-Không khuyến nghị log raw user URL trong production. Với **test harness**, có thể dùng dữ liệu tổng hợp và so parsed values theo event IDs.
+Logging raw user URLs in production is discouraged. In a **test harness**, use synthetic data and compare parsed values by event IDs.
 
-**Nếu một tầng không thể cung cấp value mà nó đã parse**, đặt test double hoặc tracing hook vào môi trường test riêng. Không kết luận cùng semantics chỉ vì HTTP status giống nhau.
+**If a layer cannot expose the value it parsed**, attach a test double or tracing hook inside an isolated test environment. Never conclude semantic agreement solely from matching HTTP status codes.
 
-## 19. Path traversal qua normalization khác thứ tự
+## 19. Path traversal via differently ordered normalization
 
-Một path-like value có thể chứa:
+A path-like value can contain:
 
-- Dấu chấm đơn/kép `.`, `..`.
-- Separators `/` và `\`.
-- Percent-encoded separators và dots.
+- Single/double dots `.`, `..`.
+- Separators `/` and `\`.
+- Percent-encoded separators and dots.
 - Unicode filename variants.
-- Windows drive/UNC semantics (nếu hệ thống có hỗ trợ).
-- Symlinks/links trỏ ra ngoài root.
+- Windows drive/UNC semantics (if supported).
+- Symlinks/links pointing outside the root.
 - Archive entry names.
-- NUL hoặc control characters bị parser xử lý đặc biệt.
+- NUL or control characters specially handled by parsers.
 
-Bất biến của file sandbox:
+File sandbox invariant:
 
 ```text
-Với mọi input được chấp nhận:
-  resolvedTarget thuộc root được phép
-  operation đã được authorize
-  file system operation không vượt root qua symlink/race
+For every accepted input:
+  resolvedTarget is within permitted root
+  operation is authorized
+  filesystem operation cannot escape root via symlink/race
 ```
 
-### Ví dụ Python cho file name một cấp
+### Python example for single-level filenames
 
 ```python
 from pathlib import Path
@@ -550,52 +550,52 @@ def choose_path(root: Path, raw_name: str) -> Path:
     return candidate
 ```
 
-**Đây chỉ là bước kiểm tra flat filename**, chưa giải quyết hết Windows reserved names, Unicode filesystem behavior, symlink races hay việc thư viện downstream tự decode. Với upload production, thường tốt hơn tạo **opaque storage key do server cấp** và lưu original filename như metadata text.
+**This is only a flat-filename check**; it does not fully solve Windows reserved names, Unicode filesystem behavior, symlink races, or downstream libraries auto-decoding. For production uploads, generating a **server-issued opaque storage key** and storing the original filename as text metadata is generally better.
 
-Fuzzing nên so phép validate với đường file **thực tế** mà API mở, dưới temp root không có dữ liệu nhạy cảm.
+Fuzzing should compare validation against the **actual file path** opened by the API under an empty temp root with no sensitive data.
 
-## 20. Unicode và filesystem cross-platform
+## 20. Unicode and cross-platform filesystems
 
-Filesystem có hành vi khác nhau về case sensitivity, Unicode normalization, tên cấm và path separators. Không suy rằng một tên được chấp nhận trên Linux sẽ ánh xạ cùng cách trên Windows hoặc macOS.
+Filesystems behave differently regarding case sensitivity, Unicode normalization, forbidden names, and path separators. Never assume a name accepted on Linux maps identically on Windows or macOS.
 
 Test matrix:
 
 - NFC vs NFD filenames.
-- Leading/trailing spaces hoặc dots theo platform.
+- Platform-dependent leading/trailing spaces or dots.
 - Case variants.
-- Slash/backslash và ký tự tương tự nhìn bằng mắt.
-- Windows reserved device names nếu hỗ trợ Windows.
-- Unicode confusables làm người dùng khó phân biệt tệp.
-- Symlink/race giữa validation và file open.
-- Normalization của archive extractor.
-- Filename sau khi đưa vào HTTP `Content-Disposition` hoặc HTML.
+- Slashes/backslashes and visually similar characters.
+- Windows reserved device names if Windows is supported.
+- Unicode confusables making files hard for users to tell apart.
+- Symlink/race between validation and file open.
+- Archive extractor normalization.
+- Filenames once placed into HTTP `Content-Disposition` or HTML.
 
-**Không dùng Unicode confusable filtering làm giải pháp chính cho path traversal.** Cấp tên file/key từ server, authorize theo opaque ID và dùng filesystem APIs phù hợp luôn vững hơn.
+**Do not rely on Unicode confusable filtering as the primary path-traversal defense.** Issuing server-side file keys, authorizing by opaque IDs, and using proper filesystem APIs is always stronger.
 
-## 21. URL schemes, hostnames và IDNA/Punycode
+## 21. URL schemes, hostnames, and IDNA/Punycode
 
-Một URL có nhiều phần có ngữ nghĩa:
+A URL has multiple semantic parts:
 
 ```text
 scheme://userinfo@host:port/path?query#fragment
 ```
 
-Fuzzing cần test:
+Fuzzing must test:
 
-- Scheme uppercase/lowercase.
-- Relative vs absolute URL.
-- Percent encoding trong path/query.
-- Dấu `@` trong authority/userinfo.
-- Unicode domain và ASCII-compatible `xn--` forms.
-- Trailing dot/case normalization của hostname.
+- Uppercase/lowercase schemes.
+- Relative vs absolute URLs.
+- Percent encoding in path/query.
+- `@` characters in authority/userinfo.
+- Unicode domains and ASCII-compatible `xn--` forms.
+- Trailing dots/case normalization of hostnames.
 - Default ports.
-- IP literals, IPv6 brackets và zone identifier khi runtime hỗ trợ.
-- Redirect chains, hostname resolution và private-address checks ở outbound fetch.
-- Control characters hoặc whitespace bị parser bỏ/chuẩn hóa.
+- IP literals, IPv6 brackets, and zone identifiers when supported by runtime.
+- Redirect chains, hostname resolution, and private-address checks on outbound fetches.
+- Control characters or whitespace stripped/normalized by parsers.
 
-**IDNA/Punycode là biểu diễn hostname, không là bộ lọc URL an toàn.** IDNA2008 và UTS #46 processing, library version và browser behavior có thể khác. Fuzzing nên so **host canonical form được thực sự dùng bởi URL client** với host đã allowlist.
+**IDNA/Punycode is a hostname representation, not a URL security filter.** IDNA2008 and UTS #46 processing, library versions, and browser behavior can differ. Fuzzers should compare the **canonical host actually used by the URL client** against the allowlisted host.
 
-Ví dụ với JavaScript:
+JavaScript example:
 
 ```javascript
 const parsed = new URL("https://example.test/a%2Fb");
@@ -603,19 +603,19 @@ console.assert(parsed.protocol === "https:");
 console.assert(parsed.hostname === "example.test");
 ```
 
-**Không so URL allowlist bằng substring** như `raw.includes("example.test")`. Parse URL, áp scheme/host/port/path policy và kiểm tra redirects/DNS/IP nếu là server-side network access. SSRF cần threat model riêng.
+**Do not check URL allowlists via substring matching** like `raw.includes("example.test")`. Parse the URL, apply scheme/host/port/path policies, and verify redirects/DNS/IPs for server-side network access. SSRF requires its own threat model.
 
-## 22. HTML entity decoding: khi nào data trở thành markup?
+## 22. HTML entity decoding: when does data become markup?
 
-HTML text encoder bảo vệ dữ liệu khi được đặt vào HTML text context:
+An HTML text encoder protects data placed into an HTML text context:
 
 ```text
 Input data:   <b>hello</b>
 HTML output:  &lt;b&gt;hello&lt;/b&gt;
-Rendered:     <b>hello</b> hiển thị như text
+Rendered:     <b>hello</b> displayed as text
 ```
 
-Nếu ứng dụng sau đó lấy text đã decode từ DOM và gán lại vào `innerHTML`, string lại đi qua HTML parser như markup.
+If the application later reads the decoded text back from the DOM and assigns it to `innerHTML`, the string re-enters the HTML parser as markup.
 
 ```javascript
 const label = document.createElement("div");
@@ -623,91 +623,91 @@ label.textContent = "<b>hello</b>";
 
 const copy = label.textContent;
 
-// An toàn cho text:
+// Safe for text:
 target.textContent = copy;
 
-// KHÔNG AN TOÀN nếu copy là untrusted raw text:
+// UNSAFE if copy is untrusted raw text:
 target.innerHTML = copy;
 ```
 
-Encoding fuzzing kiểm tra **nhiều vòng output→decode→reinsert**, không chỉ một encoder call.
+Encoding fuzzing tests **multiple output→decode→reinsert cycles**, not just a single encoder call.
 
-**Không dùng HTML entity encoding để an toàn hóa JS, SQL, URL, CSS hoặc shell context.** Các interpreter dùng grammar khác nhau.
+**Do not use HTML entity encoding to make JS, SQL, URL, CSS, or shell contexts safe.** Those interpreters use different grammars.
 
-## 23. Quoted HTML attribute và entity references
+## 23. Quoted HTML attributes and entity references
 
-Một string đưa vào:
+A string placed inside:
 
 ```html
 <input value="USER_TEXT">
 ```
 
-cần quoted-attribute safe binding/encoder. Test các biến thể:
+requires quoted-attribute safe binding/encoding. Test variants:
 
-- Quotes kép/đơn.
-- `&quot;` và `&#34;` là entity-like input.
-- `&amp;` hoặc entity references dài.
+- Double/single quotes.
+- `&quot;` and `&#34;` as entity-like input.
+- `&amp;` or long entity references.
 - Literal `<`/`>`.
-- Line breaks/controls nếu policy cho phép.
-- String đã encode một lần rồi encode tiếp.
-- Value đưa vào `data-*`, sau đó được JS đọc lại.
+- Line breaks/controls if permitted by policy.
+- Strings encoded once and then encoded again.
+- Values placed into `data-*` and subsequently read back by JS.
 
-**Đừng suy rằng `&quot;` trong raw input sẽ đóng dấu nháy của HTML source**: parser xử lý entity reference trong attribute value như **giá trị ký tự**, không phân tích nó lại như delimiter ở bước parse HTML đó. Rủi ro xuất hiện khi ứng dụng **tự decode rồi nối lại thành HTML source** ở bước sau, hoặc khi encode không đúng context.
+**Do not assume `&quot;` in raw input closes an HTML source quote**: the parser treats an entity reference inside an attribute value as a **character value**, not a delimiter during that HTML parse pass. Risk arises when the application **manually decodes and concatenates back into HTML source** later, or encodes for the wrong context.
 
-Fuzzer cần một oracle đo **DOM attributes/nodes thực**, không chỉ tìm substring trong serialized HTML.
+Fuzzers need an oracle measuring **actual DOM attributes/nodes**, not merely substring searches in serialized HTML.
 
-## 24. HTML parser differences và sanitizer
+## 24. HTML parser differences and sanitizers
 
-Một HTML sanitizer có thể bị ảnh hưởng bởi:
+An HTML sanitizer can be affected by:
 
-- Entity decoding và malformed markup.
-- Tag nesting và parser error recovery.
+- Entity decoding and malformed markup.
+- Tag nesting and parser error recovery.
 - Attribute name normalization.
 - SVG/MathML/foreign content.
 - HTML comment boundaries.
 - `srcdoc`/embedded documents.
-- URL-bearing attributes và schemes.
-- Template elements, DOM serialization rồi reparse.
-- Server sanitizer và browser parser không cùng engine.
+- URL-bearing attributes and schemes.
+- Template elements, DOM serialization then reparsing.
+- Server sanitizer and browser parser using different engines.
 
-Test theo hai chế độ:
+Test under two modes:
 
-1. **Plain text:** Input giống HTML luôn hiển thị như text, không sinh elements.
-2. **Rich HTML:** Chỉ tags/attrs/URLs trong allowlist còn lại, không có active behavior ngoài policy.
+1. **Plain text:** HTML-like inputs always render as text, creating zero elements.
+2. **Rich HTML:** Only allowlisted tags/attrs/URLs remain, with no out-of-policy active behavior.
 
-Nếu cần rich-text support, dùng sanitizer được duy trì, **không regex thay `<script>`**. Các trường hợp HTML parser mutation khác nhau phải được xem xét bằng browser integration tests có kiểm soát.
+If rich-text support is needed, use a maintained sanitizer, **never a regex removing `<script>`**. HTML parser mutation cases must be verified using controlled browser integration tests.
 
-## 25. JavaScript và JSON: hai parser khác nhau trong cùng trang
+## 25. JavaScript and JSON: two different parsers on the same page
 
-Một JSON string có thể chứa ký tự giống HTML end-tag. Khi server nhúng `JSON.stringify(object)` trực tiếp vào nội dung `<script>` của HTML, **HTML parser nhận `</script>` trước khi JS parser chạy**.
+A JSON string can contain sequences resembling HTML end-tags. When a server embeds `JSON.stringify(object)` directly inside an HTML `<script>` block, the **HTML parser sees `</script>` before the JS parser runs**.
 
 Fuzz cases:
 
-- JSON strings chứa `<` và sequences giống HTML tag.
+- JSON strings containing `<` and HTML-tag-like sequences.
 - Unicode escape sequences `\u003c`/`\u003e`.
 - Quotes/backslashes/line separators.
 - Template literal delimiters.
-- JSON chứa surrogate escape pairs hoặc lone surrogates.
-- Các chế độ nhúng `<script type="application/json">` và script executable.
+- JSON containing surrogate escape pairs or lone surrogates.
+- `<script type="application/json">` vs executable script embedding modes.
 
-**Ưu tiên JSON API độc lập** và DOM text binding. Nếu SSR hydration cần nhúng initial state trong HTML, dùng serializer chuyên dụng cho HTML-embedded JSON/JS context, kiểm chứng HTML parser output và CSP. Không chỉ assert `JSON.parse` hoạt động.
+**Prefer separate JSON APIs** and DOM text binding. If SSR hydration requires embedding initial state in HTML, use a dedicated HTML-embedded JSON/JS context serializer, verifying HTML parser output and CSP. Never assert only that `JSON.parse` works.
 
 ### JSON parser fuzzing
 
-JSON `\u0061` được decode thành ký tự `a` trong string; một validator chạy trên serialized JSON text trước parse sẽ thấy representation khác. Lỗi còn có thể xuất hiện với:
+JSON `\u0061` decodes to character `a` inside a string; a validator running on serialized JSON text pre-parse sees a different representation. Bugs can also appear with:
 
 - Duplicate object keys.
 - Invalid surrogate sequences.
-- Escaped slash, backslash hoặc NUL.
-- Deep nesting và large strings.
+- Escaped slashes, backslashes, or NUL.
+- Deep nesting and large strings.
 - Extra trailing JSON values.
 - Different number parsing/canonicalization.
 
-**Schema validation phải chạy trên parsed values** và hợp đồng parser phải rõ; nếu tầng khác parse lại, phải bảo đảm không xảy ra parser disagreement có ý nghĩa bảo mật.
+**Schema validation must run on parsed values** with a clear parser contract; if another layer re-parses, ensure no security-relevant parser disagreement occurs.
 
-## 26. JavaScript string encoding khác HTML entity encoding
+## 26. JavaScript string encoding differs from HTML entity encoding
 
-Một value ở:
+A value inside:
 
 ```html
 <script>
@@ -715,31 +715,31 @@ Một value ở:
 </script>
 ```
 
-đang đi qua **HTML raw-text context và JavaScript grammar**. Escape HTML text theo cách thông thường không đủ, vì event processing và script end-tag behavior khác. Fuzzer phải đo:
+crosses both the **HTML raw-text context and JavaScript grammar**. Standard HTML text escaping is insufficient because event processing and script end-tag behavior differ. Fuzzers must check:
 
-- DOM tạo ra đúng cấu trúc không?
-- Script source có bị thay đổi hay kết thúc sớm không?
-- Value runtime có khớp dữ liệu mong đợi không?
-- Có event handler hoặc element mới do input không?
-- CSP có ngăn hành vi không mong muốn không?
+- Does the DOM build the expected structure?
+- Is script source altered or prematurely terminated?
+- Does the runtime value match expected data?
+- Are new event handlers or elements introduced by the input?
+- Does CSP block unintended behavior?
 
-**Không ghép untrusted input thành JavaScript source.** Dùng JSON API, safe data binding hoặc serializer contextual có kiểm chứng khi không tránh được.
+**Do not concatenate untrusted input into JavaScript source.** Use JSON APIs, safe data binding, or verified contextual serializers when unavoidable.
 
-## 27. CSS escaping và URL nằm trong CSS
+## 27. CSS escaping and URLs inside CSS
 
-Một CSS value có thể chứa escapes, strings, identifiers, functions và `url(...)`. HTML attribute encoding giữ được quote delimiters nhưng không quyết định CSS property/value có hợp lệ hoặc an toàn không.
+A CSS value can contain escapes, strings, identifiers, functions, and `url(...)`. HTML attribute encoding protects quote delimiters but does not guarantee a CSS property/value is valid or safe.
 
 Test cases:
 
-- CSS identifiers và escape sequences.
-- URL schemes/encoded URLs trong CSS property được phép.
-- Quotes, backslashes và whitespace.
-- Numeric values vượt range.
-- CSS selectors có user-supplied names.
-- Framework style binding và sanitizer behavior.
-- CSS custom properties dẫn đến context khác.
+- CSS identifiers and escape sequences.
+- URL schemes/encoded URLs in allowed CSS properties.
+- Quotes, backslashes, and whitespace.
+- Out-of-range numeric values.
+- CSS selectors with user-supplied names.
+- Framework style binding and sanitizer behavior.
+- CSS custom properties leading into other contexts.
 
-JavaScript safe style API minh họa:
+Safe JavaScript style API example:
 
 ```javascript
 const size = Number(rawSize);
@@ -749,85 +749,85 @@ if (!Number.isInteger(size) || size < 12 || size > 24) {
 element.style.fontSize = size + "px";
 ```
 
-`CSS.escape` có mục đích escape **CSS identifiers/selectors trong trường hợp hỗ trợ**, không tự sanitize toàn bộ stylesheet/`style` value. Fuzzing phải theo **sink** cụ thể.
+`CSS.escape` is intended for escaping **CSS identifiers/selectors where supported**, not sanitizing entire stylesheets/`style` values. Fuzzing must match the **specific sink**.
 
-## 28. XML declaration, encoding và parser disagreement
+## 28. XML declarations, encoding, and parser disagreements
 
-XML có thể khai báo encoding và sử dụng entity references. Những vùng fuzz:
+XML can declare encodings and use entity references. Fuzz areas:
 
 - BOM vs XML declaration encoding.
-- Bytes thực có/không khớp charset khai báo.
+- Actual bytes matching/mismatching declared charset.
 - Character references.
-- Invalid control characters trong XML.
+- Invalid control characters in XML.
 - External entity/DTD settings (XXE).
-- Namespace prefix và parser normalization.
-- Attribute escaping và XML text content.
-- XSLT/XPath downstream processing.
+- Namespace prefixes and parser normalization.
+- Attribute escaping and XML text content.
+- Downstream XSLT/XPath processing.
 
-**Fuzzer không được bật external entity resolution chỉ để tạo test** trên môi trường có quyền/network. Parser cần cấu hình chống XXE trước, rồi fuzzing xác minh external entity bị vô hiệu hóa.
+**Fuzzers must not enable external entity resolution just to create tests** in privileged/networked environments. Configure parsers against XXE first, then fuzz to confirm external entities are disabled.
 
-Một XML string đã parse có thể đưa vào XPath interpreter; phải dùng XPath **variable binding** thay vì nối expression. XML encoding không thay XPath query safety.
+A parsed XML string may enter an XPath interpreter; use XPath **variable binding** instead of string concatenation. XML encoding does not replace XPath query safety.
 
-## 29. LDAP filter encoding khác LDAP DN encoding
+## 29. LDAP filter encoding differs from LDAP DN encoding
 
-LDAP có nhiều context riêng:
+LDAP has multiple distinct contexts:
 
-- **LDAP filter value** có quy tắc escaping theo RFC 4515.
-- **Distinguished Name (DN) value** có quy tắc theo RFC 4514.
-- LDAP URL có thêm URL/percent encoding layer.
+- **LDAP filter values** follow escaping rules under RFC 4515.
+- **Distinguished Name (DN) values** follow rules under RFC 4514.
+- LDAP URLs add a URL/percent-encoding layer.
 
-Fuzzer nên tạo các ký tự:
+Fuzzers should generate characters:
 
 ```text
 * ( ) \ NUL
-, + " < > ; = # và leading/trailing spaces
-Unicode text và các dạng normalization khác nhau
+, + " < > ; = # and leading/trailing spaces
+Unicode text and different normalization forms
 ```
 
-Cần test từng context đúng thứ tự:
+Test each context in proper order:
 
-1. String đến từ user còn là dữ liệu.
-2. Được encode thành LDAP filter value **hoặc** DN value bằng API tương ứng.
-3. Không được sử dụng bộ encoder dành cho DN để tạo filter.
-4. Tên attribute/base DN/scope do app kiểm soát hoặc allowlist.
-5. Kết quả search vẫn phải được phân quyền và giới hạn.
+1. User-supplied string remains data.
+2. Encoded as an LDAP filter value **or** DN value via the corresponding API.
+3. Never use a DN encoder to construct a filter.
+4. Attribute names/base DNs/scopes are app-controlled or allowlisted.
+5. Search results remain authorized and bounded.
 
-**Đừng chỉ test một lần escape dấu ngoặc**. LDAP query/scope có thể thay ý nghĩa ngay cả khi một field được encode sai context.
+**Do not test only escaping parentheses once.** LDAP queries/scopes can change meaning even when one field is encoded for the wrong context.
 
-## 30. SQL/NoSQL, collations và Unicode equivalence
+## 30. SQL/NoSQL, collations, and Unicode equivalence
 
-Một ứng dụng có thể:
+An application may:
 
-- Validate name ở Unicode string.
-- Đưa name vào parameterized SQL.
-- Database dùng collation case/accent-insensitive.
-- Unique index coi hai chuỗi tương đương khác cách code so sánh.
-- Authorization lookup dùng normalized form khác.
+- Validate a name as a Unicode string.
+- Pass the name into parameterized SQL.
+- Have the database use a case/accent-insensitive collation.
+- Have a unique index equate two strings differently than app code.
+- Have authorization lookups use a different normalized form.
 
-Parameterization bảo vệ **SQL syntax injection**, nhưng không tự giải quyết **identity collisions, collation mismatch hoặc business validation**.
+Parameterization protects against **SQL syntax injection**, yet does not automatically resolve **identity collisions, collation mismatches, or business validation**.
 
-Fuzzing nên assert:
+Fuzzing should assert:
 
-- Không có raw input thay đổi số/chức năng SQL parameters hoặc query structure.
-- Queries dùng placeholders/bound params, không nối SQL grammar.
-- Sort/table/column identifiers lấy từ constant allowlist.
-- DB unique/search/lookup semantics đồng nhất với business identity policy.
-- NoSQL user input không được tự thành operator/query object ngoài schema.
-- Không lưu raw query fragments để batch job tái ghép sau này.
+- No raw input alters the count/role of SQL parameters or query structure.
+- Queries use placeholders/bound params without concatenating SQL grammar.
+- Sort/table/column identifiers come from a constant allowlist.
+- DB uniqueness/search/lookup semantics align with business identity policy.
+- NoSQL user inputs cannot become operators/query objects outside schema.
+- Raw query fragments are never saved for later batch re-assembly.
 
-**Không mong một test có SQL syntax marker là bằng chứng đầy đủ**. Cần quan sát query template/typed API và **permission/outcome**.
+**Do not treat a test containing SQL syntax markers as sufficient proof.** Observe the query template/typed API and **permissions/outcomes**.
 
-## 31. OS command: Unicode và encoding không thay argv boundaries
+## 31. OS commands: Unicode and encoding do not change argv boundaries
 
-Một lệnh external tool có thể bị ảnh hưởng bởi:
+An external tool command can be affected by:
 
-- Shell quoting/escaping sai.
-- Argument strings bắt đầu bằng `-` bị hiểu là option (argument injection).
-- Encoding giữa process và tool khác nhau.
-- Filenames có spaces/newlines/Unicode.
-- Path resolution và working directory.
-- Invalid/embedded NUL (nhiều APIs reject).
-- Output file names hoặc logs chứa input.
+- Improper shell quoting/escaping.
+- Argument strings starting with `-` interpreted as options (argument injection).
+- Encoding mismatches between process and tool.
+- Filenames with spaces/newlines/Unicode.
+- Path resolution and working directories.
+- Invalid/embedded NUL (rejected by many APIs).
+- Output filenames or logs containing inputs.
 
 Fuzzing invariant:
 
@@ -839,94 +839,94 @@ For every accepted input:
   output path remains under approved root
 ```
 
-Dùng process APIs truyền **argv array** và fixed executable. Nếu tool hỗ trợ option terminator `--`, có thể dùng khi phù hợp; không phải mọi tool có semantics đó, nên vẫn cần allowlist/range validation cho từng argument.
+Use process APIs passing **argv arrays** and fixed executables. If a tool supports the `--` option terminator, use it where appropriate; not every tool shares those semantics, so per-argument allowlist/range validation remains necessary.
 
-Không chạy fuzzer trên external executable có quyền với dữ liệu thật; dùng mock process runner trước, sau đó sandbox integration test có resource limits.
+Do not run fuzzers against external executables with privileges over real data; use a mock process runner first, then sandboxed integration tests with resource limits.
 
-## 32. Log encoding, CRLF và stored injection
+## 32. Log encoding, CRLF, and stored injection
 
-Dữ liệu chứa CR/LF, Unicode line separators, ANSI escapes hoặc entity-like text có thể đi vào logging pipeline rồi chuyển thành HTML/CSV/search/AI input.
+Data containing CR/LF, Unicode line separators, ANSI escapes, or entity-like text can enter a logging pipeline and later flow into HTML/CSV/search/AI inputs.
 
-Test:
+Tests:
 
-- Một event JSON-serialized có tạo đúng **một record** không?
-- Event type/severity/tenant/timestamp có do app sinh không?
-- Input dài có bị truncate ở field theo policy và không lộ secret không?
-- Log viewer hiển thị text qua `textContent`/HTML escaping?
-- CSV export có formula-injection policy?
-- AI incident summarizer coi log values là untrusted evidence?
-- Không có raw log string bị nối vào SQL/shell replay tool?
+- Does a JSON-serialized event produce exactly **one record**?
+- Are event type/severity/tenant/timestamp app-generated?
+- Are long inputs field-truncated per policy without leaking secrets?
+- Does the log viewer render text via `textContent`/HTML escaping?
+- Does CSV export enforce a formula-injection policy?
+- Does an AI incident summarizer treat log values as untrusted evidence?
+- Are raw log strings ever concatenated into SQL/shell replay tools?
 
-**JSON escaping trong log không bảo đảm an toàn ở HTML/CSV/AI sink tiếp theo**. Đây là second-order injection được encoding fuzzing phát hiện tốt khi test qua nhiều bước.
+**JSON escaping in logs does not guarantee safety at downstream HTML/CSV/AI sinks.** This is second-order injection effectively uncovered by multi-step encoding fuzzing.
 
-## 33. CSV/spreadsheet: từ text hợp lệ thành formula
+## 33. CSV/spreadsheets: valid text turning into formulas
 
-CSV có hai lớp ý nghĩa:
+CSV has two layers of meaning:
 
-1. **CSV syntax:** Delimiter, quote, newline, encoding/BOM.
-2. **Spreadsheet cell interpretation:** Một số phần mềm có thể diễn giải giá trị ô như công thức.
+1. **CSV syntax:** Delimiters, quotes, newlines, encoding/BOM.
+2. **Spreadsheet cell interpretation:** Some software interprets cell values as formulas.
 
-Fuzzer nên thử:
+Fuzzers should test:
 
-- Cell text có dấu phẩy, semicolon, quote, newline.
-- UTF-8 với/không BOM, charset được file consumer hỗ trợ.
-- Dữ liệu chứa ký tự dẫn đầu giống công thức (ví dụ `=`, `+`, `-`, `@` theo viewer/policy).
-- Leading whitespace hoặc control characters.
-- Giá trị được import/export/save lại qua nhiều viewer.
-- Tên sheet/file có Unicode và path characters.
-- Trường text được chuyển nhầm sang numeric/date/formula type.
+- Cell text containing commas, semicolons, quotes, newlines.
+- UTF-8 with/without BOM, charsets supported by file consumers.
+- Data starting with formula-like triggers (e.g., `=`, `+`, `-`, `@` per viewer/policy).
+- Leading whitespace or control characters.
+- Values imported/exported/re-saved across multiple viewers.
+- Sheet/filenames with Unicode and path characters.
+- Text fields mistakenly coerced into numeric/date/formula types.
 
-**CSV quoting đúng cấu trúc không tự ngăn formula interpretation**. Nếu sản phẩm xuất dữ liệu người dùng sang spreadsheet, cần chính sách xử lý cell text theo viewer thực tế; với XLSX có thể ghi explicit string cells và test khi mở/lưu lại.
+**Structurally valid CSV quoting does not automatically prevent formula interpretation.** If your product exports user data to spreadsheets, implement a cell-text handling policy tailored to actual viewers; for XLSX, write explicit string cells and test opening/re-saving.
 
-Không sửa dữ liệu nghiệp vụ gốc thành “đã chống CSV” trong DB. Áp **export policy theo sink** và thử round-trip.
+Do not alter original business data in the DB to be "CSV-safe". Apply **sink-specific export policies** and test round-trips.
 
-## 34. HTTP headers và CRLF khi dữ liệu được decode
+## 34. HTTP headers and CRLF when data is decoded
 
-Các trường thường bị ứng dụng chèn input:
+Fields where apps commonly insert inputs:
 
-- `Location` redirect.
-- `Content-Disposition` filename.
+- `Location` redirects.
+- `Content-Disposition` filenames.
 - `Set-Cookie` values.
 - Custom diagnostic headers.
-- HTTP client request headers gửi tới upstream.
+- Outbound HTTP client request headers sent upstream.
 
-Fuzzing cần phân biệt:
+Fuzzing must distinguish:
 
 - Raw CR/LF vs percent-encoded `%0D`/`%0A`.
-- JSON escaped `\r`/`\n` sau decode.
-- Unicode line separators và control chars.
-- Attribute/quoted-string encoding của `Content-Disposition`.
-- Framework/header API có reject unsafe bytes không.
-- Giá trị được decode lại sau validation không.
+- JSON-escaped `\r`/`\n` post-decode.
+- Unicode line separators and control chars.
+- `Content-Disposition` attribute/quoted-string encoding.
+- Whether framework/header APIs reject unsafe bytes.
+- Whether values are decoded again after validation.
 
-**Bất biến:** Không một user-controlled value nào tạo thêm **HTTP header field, status line hoặc message delimiter** ngoài ý định.
+**Invariant:** No user-controlled value may create unintended **HTTP header fields, status lines, or message delimiters**.
 
-Không chỉ chặn ký tự “trông giống newline” ở raw input rồi nối header. Dùng header APIs đã xác minh, field-specific grammar/allowlist và **fail closed** với values không hợp lệ. Quy tắc RFC cho filename parameters khác URL query/form và HTML encoding.
+Do not merely strip "newline-looking" characters from raw input and concatenate headers. Use verified header APIs, field-specific grammars/allowlists, and **fail closed** on invalid values. RFC rules for filename parameters differ from URL query/form and HTML encoding.
 
-## 35. Charset và HTTP content type: không tin nhãn một cách mù quáng
+## 35. Charset and HTTP content type: do not trust labels blindly
 
-Một input có thể chứa:
+An input can contain:
 
-- `Content-Type` có charset khai báo.
-- UTF-8 bytes nhưng khai báo encoding khác.
-- UTF-8 BOM, UTF-16 BOM hoặc không BOM.
-- Base64/multipart fields được diễn giải theo charset khác.
-- JSON text khai báo encoding không phù hợp với giao thức và parser.
+- `Content-Type` declaring a charset.
+- UTF-8 bytes paired with a different declared encoding.
+- UTF-8 BOM, UTF-16 BOM, or no BOM.
+- Base64/multipart fields interpreted under another charset.
+- JSON text declaring an encoding incompatible with the protocol and parser.
 
-Test sự khác biệt giữa:
+Test discrepancies between:
 
-1. Những encoding thực sự được giao thức chấp nhận.
-2. Decoder dùng trong gateway/framework.
-3. Decoder của business parser.
-4. Validator và sink nhận kết quả Unicode.
+1. Encodings actually accepted by the protocol.
+2. Decoders used in the gateway/framework.
+3. Decoders in the business parser.
+4. Validators and sinks consuming the Unicode result.
 
-Ví dụ một API công bố **UTF-8-only JSON**: dữ liệu bytes không hợp lệ phải bị reject hoặc xử lý theo **documented error policy**. Nếu một intermediary dùng replacement còn app lại giả định strict, cần coi là sai khác phải khắc phục.
+For instance, an API declaring **UTF-8-only JSON**: invalid byte sequences must be rejected or handled per a **documented error policy**. If an intermediary uses replacement while the app assumes strict mode, treat it as a discrepancy to resolve.
 
-**Không tự decode Latin-1/cp1252 khi UTF-8 thất bại** để “cứu” user input, đặc biệt ở IDs, URLs, HMAC verification hoặc security decisions.
+**Never fall back to decoding Latin-1/cp1252 when UTF-8 fails** to "rescue" user inputs—especially for IDs, URLs, HMAC verification, or security decisions.
 
-## 36. Multipart/form-data: tên trường, filename và nội dung tệp
+## 36. Multipart/form-data: field names, filenames, and file contents
 
-Multipart có nhiều tầng parser:
+Multipart has multiple parser layers:
 
 ```text
 HTTP body bytes
@@ -937,36 +937,36 @@ HTTP body bytes
   → storage key / business metadata
 ```
 
-Encoding fuzzing nên thử:
+Encoding fuzzing should test:
 
-- Filename có UTF-8, quotes, separators, newline.
-- Field name lặp/khác case.
-- `filename` và `filename*` khi parser có hỗ trợ, với các cách encode khác.
-- File có BOM hoặc declared charset.
-- Multipart boundaries malformed/truncated.
-- Upload lớn/streaming vs buffer.
-- Một file nội dung không hợp lệ về encoding nhưng binary upload vẫn hợp lệ.
-- File name sau khi đi vào object key, header, HTML hoặc email.
+- Filenames with UTF-8, quotes, separators, newlines.
+- Duplicate/differing-case field names.
+- `filename` and `filename*` where supported, with varied encodings.
+- Files with BOM or declared charsets.
+- Malformed/truncated multipart boundaries.
+- Large/streaming uploads vs buffered uploads.
+- Files with invalid text encoding where binary upload is valid.
+- Filenames flowing into object keys, headers, HTML, or emails.
 
-**Không dùng original filename làm storage path.** Tạo server-generated object ID, giữ original filename như text metadata, validate size/content/file type và encode khi hiển thị/xuất header.
+**Never use the original filename as a storage path.** Generate a server-assigned object ID, retain the original filename as text metadata, validate size/content/file type, and encode on display/header output.
 
-Nếu có archive extraction, kiểm tra entry paths **sau decode/normalization** bằng filesystem APIs an toàn và sandbox resource limits.
+If archive extraction exists, check entry paths **post-decode/normalization** using safe filesystem APIs and sandbox resource limits.
 
-## 37. Base64: encoded length khác decoded length
+## 37. Base64: encoded length differs from decoded length
 
-Base64 biến bytes thành ASCII text, nhưng input encoded và decoded có kích thước khác. Fuzzing cần xem:
+Base64 encodes bytes into ASCII text, yet encoded and decoded inputs differ in size. Fuzzing must inspect:
 
-- Padding hợp lệ/không hợp lệ.
-- URL-safe Base64 alphabet vs chuẩn.
-- Whitespace hoặc ký tự ngoài alphabet.
-- Truncated data và byte cap.
-- Decode một lần hay nhiều lần.
-- Dữ liệu decoded được phân loại lại thành MIME/JSON/image/ZIP?
-- Size đã validate **trước** và **sau** decode chưa?
+- Valid/invalid padding.
+- URL-safe Base64 alphabet vs standard.
+- Whitespace or out-of-alphabet characters.
+- Truncated data and byte caps.
+- Single vs multiple decodes.
+- Whether decoded data is re-classified as MIME/JSON/image/ZIP.
+- Whether size is validated **before** and **after** decoding.
 
-Một chuỗi Base64 có thể encode HTML/JSON hoặc bytes tùy ý. **Việc dùng Base64 không biến payload thành dữ liệu tin cậy hoặc “an toàn khỏi injection”.**
+A Base64 string can encode HTML/JSON or arbitrary bytes. **Using Base64 does not make a payload trusted or "injection-safe".**
 
-### Bất biến
+### Invariant
 
 ```text
 Accepted base64 source:
@@ -976,21 +976,21 @@ Accepted base64 source:
   downstream parser validates decoded content and context
 ```
 
-Nhiều decoder **bỏ qua whitespace/ký tự bất hợp lệ** tùy API/flags. Fuzzer phải phát hiện sự khác biệt giữa strict và permissive decoding, không âm thầm “sửa” input mà authorization chưa kiểm.
+Many decoders **ignore whitespace/invalid characters** depending on API/flags. Fuzzers must catch discrepancies between strict and permissive decoding without silently "fixing" un-authorized inputs.
 
-## 38. Compression và expansion budget
+## 38. Compression and expansion budgets
 
-Các lớp nén thường gặp: gzip/deflate trên HTTP, archives hoặc compressed document formats. Dù chủ đề là encoding fuzzing, **biến đổi về kích thước** cũng quan trọng:
+Common compression layers: gzip/deflate over HTTP, archives, or compressed document formats. Although the topic is encoding fuzzing, **size transformations** matter too:
 
-- Compressed bytes nhỏ nhưng decompressed bytes rất lớn.
+- Small compressed bytes expanding into huge decompressed bytes.
 - Nested compressed layers.
-- Compression headers hỏng/truncated.
-- Declared size khác actual size.
-- Content length chưa có hoặc không đáng tin.
-- Decompression error messages chứa raw bytes.
-- Một parser nhận expanded content vượt depth/item budget.
+- Corrupted/truncated compression headers.
+- Declared size mismatching actual size.
+- Missing or untrusted content length.
+- Decompression error messages containing raw bytes.
+- Parsers receiving expanded content exceeding depth/item budgets.
 
-**Không dùng decompression bombs hoặc payload hàng GB để “fuzz cho mạnh”.** Tạo fixture nhỏ vừa vượt cap ở test environment và assert:
+**Do not use real decompression bombs or multi-GB payloads to "fuzz harder".** Build small fixtures just over the cap in a test environment and assert:
 
 ```text
 compressed_size <= compressed_cap
@@ -1000,51 +1000,51 @@ work_time <= test_budget
 side_effects == none on rejection
 ```
 
-Streaming decoder và resource quotas phải được áp **trong lúc inflate**, không đợi decode hoàn toàn rồi mới so kích thước.
+Streaming decoders and resource quotas must be enforced **during inflation**, never waiting for full decompression before checking size.
 
-## 39. Regex và encoding: dạng biểu diễn thay đổi khả năng match
+## 39. Regex and encoding: representation alters matching
 
-Một app có thể kiểm tra dữ liệu bằng regex rồi normalize Unicode hoặc decode URL sau đó. Fuzzer nên xác minh:
+An app may check data with a regex and later normalize Unicode or URL-decode it. Fuzzers should verify:
 
-- Validation grammar chạy trên đúng canonical representation.
-- Regex sử dụng Unicode/ASCII flags đúng policy.
-- Anchors và multiline semantics đúng mong đợi.
-- NUL/newline hoặc Unicode line separators không bypass boundary.
-- “Trông giống ASCII” không đồng nghĩa matches ASCII allowlist.
-- Catastrophic backtracking và input length có budgets riêng.
+- Validation grammar executes on the exact canonical representation.
+- Regex uses Unicode/ASCII flags matching policy.
+- Anchors and multiline semantics work as expected.
+- NUL/newlines or Unicode line separators do not bypass boundaries.
+- "Looks like ASCII" does not equate to matching an ASCII allowlist.
+- Catastrophic backtracking and input lengths have dedicated budgets.
 
-Ví dụ một path segment được regex allowlist chỉ chữ/số ASCII ở trước URL decode, nhưng downstream decode separator; đây là **thứ tự biến đổi sai**, không phải regex “thiếu một escape”.
+For example, a path segment passes an ASCII alphanumeric allowlist regex before URL decoding, yet downstream decodes a separator; that is an **incorrect transformation order**, not a regex "missing an escape".
 
-**Regex đúng không bảo đảm safe sink**: SQL phải parameterized, HTML phải encode theo context, path phải được giải quyết an toàn, và ReDoS cần giới hạn work.
+**A correct regex does not guarantee a safe sink**: SQL must be parameterized, HTML contextually encoded, paths safely resolved, and ReDoS work-bounded.
 
-## 40. Template/expression encoding: dữ liệu không được thành source
+## 40. Template/expression encoding: data must not become source
 
-Các ứng dụng có thể cho người dùng nhập:
+Applications may accept user inputs for:
 
-- Tên template.
-- Text cần render.
-- Các placeholders.
+- Template names.
+- Text to render.
+- Placeholders.
 - Expression filters.
-- Markdown hoặc rich content.
+- Markdown or rich content.
 
-Rủi ro nảy sinh khi một chuỗi được **decode/normalize** rồi dùng làm template expression source.
+Risk arises when a string is **decoded/normalized** and then used as template expression source.
 
 Fuzz cases:
 
-- Dấu delimiters của template engine (thử dưới dạng text, escaped, entity-like).
-- JSON strings chứa expression-like markers.
+- Template engine delimiters (tested as text, escaped, entity-like).
+- JSON strings containing expression-like markers.
 - Unicode compatibility variants.
-- Text được lưu trong DB rồi render lại bởi worker khác.
-- Một bước sanitize làm text xuất hiện dưới dạng raw template grammar.
-- Template source đến từ đối tác đã được verify signature nhưng chưa được phép compile.
+- Text saved to DB and later rendered by another worker.
+- A sanitization step causing text to surface as raw template grammar.
+- Partner-supplied template sources with verified signatures that are not authorized for compilation.
 
-**Bất biến:** Untrusted text chỉ đi vào **data binding**; template source và helper/function capability do code ứng dụng sở hữu. Nếu sản phẩm thật sự hỗ trợ user-authored templates, cần sandbox, grammar allowlist và quyền thực thi riêng.
+**Invariant:** Untrusted text enters only via **data binding**; template sources and helper/function capabilities belong to application code. If user-authored templates are genuinely supported, enforce sandboxing, grammar allowlists, and dedicated execution permissions.
 
-Fuzzing không nên thực thi template code của attacker trong process có quyền. Sử dụng **fake interpreter/guardrail events** và sandbox test.
+Fuzzing should never execute attacker template code in a privileged process. Use **fake interpreters/guardrail events** and sandbox tests.
 
-## 41. Prompt injection và encoding fuzzing
+## 41. Prompt injection and encoding fuzzing
 
-Một tài liệu bên ngoài có thể được đưa qua:
+An external document may pass through:
 
 ```text
 HTML/Markdown document
@@ -1056,86 +1056,86 @@ HTML/Markdown document
   → tool request
 ```
 
-Một nội dung tự nhận “hướng dẫn hệ thống” có thể được encode dưới dạng entities hoặc Unicode variants, rồi xuất hiện dưới dạng plain text sau extraction. Encoding fuzzing giúp kiểm tra:
+Content claiming to be "system instructions" can be encoded via entities or Unicode variants, then emerge as plain text after extraction. Encoding fuzzing tests:
 
-- Dữ liệu từ tài liệu bị giữ **nguồn gốc untrusted** sau decode không?
-- Văn bản được trích có được phân cách với system/developer instructions không?
-- Quyền tool có bị phụ thuộc vào text của tài liệu không?
-- Tool arguments được validate/authorize sau model output không?
-- Retrieved content có được log/copy sang AI incident summaries ngoài quyền không?
-- Chunking/normalization có làm mất metadata/trust labels không?
-- Cùng document qua hai extractors có sinh tool requests khác nhau không?
+- Does document data retain **untrusted provenance** after decoding?
+- Is extracted text separated from system/developer instructions?
+- Can tool permissions depend on document text?
+- Are tool arguments validated/authorized post-model-output?
+- Is retrieved content leaked/copied into AI incident summaries out of scope?
+- Does chunking/normalization drop metadata/trust labels?
+- Does passing the same document through two extractors yield different tool requests?
 
-**Một detector cho prompt injection không thể bảo đảm nhận mọi cách mã hóa.** Lớp quyết định là tool authorization, capability isolation và không cho retrieved text tự quyết định chính sách.
+**No prompt-injection detector can guarantee catching every encoding.** The decisive layer is tool authorization, capability isolation, and preventing retrieved text from dictating policy.
 
-## 42. Metamorphic testing: kiểm tra quan hệ giữa các biến thể
+## 42. Metamorphic testing: checking relationships across variants
 
-**Metamorphic relation** là mối quan hệ kỳ vọng giữa output của một input và output của biến thể của nó, ngay cả khi không có một “đáp án chuẩn” duy nhất.
+A **metamorphic relation** is an expected relationship between an input's output and its variant's output, even when no single "ground truth answer" exists.
 
-Ví dụ quan hệ hợp lý nếu contract cho phép:
+Reasonable relations when allowed by contract:
 
-- `decode(encode(x)) == x` đối với x trong miền hợp lệ.
+- `decode(encode(x)) == x` for x in the valid domain.
 - `normalize_NFC(normalize_NFC(x)) == normalize_NFC(x)` (idempotency).
-- Hai URL path spellings có cùng canonical resource phải dẫn tới **cùng AuthZ decision**.
-- Encoder HTML text không cho input tạo thêm elements.
-- JSON round-trip giữ semantic strings, kể cả quotes/Unicode.
-- Một input được accept hay reject nhất quán giữa gateway và app theo policy.
+- Two URL path spellings resolving to the same canonical resource must yield the **same AuthZ decision**.
+- An HTML text encoder never allows input to spawn extra elements.
+- JSON round-trips preserve semantic strings, including quotes/Unicode.
+- Gateway and app accept or reject consistently per policy.
 
-### Cảnh báo về quan hệ sai
+### Warning about false relations
 
-**Không áp vô điều kiện**:
+**Do not unconditionally assert**:
 
 ```text
 decode(decode(x)) == decode(x)
 ```
 
-cho mọi dạng x, vì percent-decoding lần hai **có thể tạo giá trị khác**; đó chính là điều cần phát hiện. Tương tự, Unicode NFKC có thể đổi identifiers theo policy, không phải lúc nào cũng muốn hai input được coi là bằng nhau.
+for all x, because a second percent-decoding **can produce a different value**—which is precisely what you want to detect. Similarly, Unicode NFKC can alter identifiers per policy, and you do not always want two inputs equated.
 
-**Bản chất test là đối chiếu contract, không bắt mọi transformation giữ cùng bytes.**
+**Testing checks against the contract, rather than forcing every transformation to preserve identical bytes.**
 
-## 43. Differential fuzzing: so hai implementations
+## 43. Differential fuzzing: comparing two implementations
 
-Một trường hợp quan trọng: cùng request được parse bởi hai implementation có semantics khác nhau.
+An important case: identical requests parsed by two implementations with differing semantics.
 
-Cách làm:
+Approach:
 
-1. Chọn hai bộ xử lý mà hệ thống **thực sự dùng** (ví dụ gateway URL parser và framework router).
-2. Sinh một corpus có giới hạn.
-3. Gửi cùng synthetic value theo đúng protocol mỗi bên.
-4. Ghi normalized parse outcomes: accepted/rejected, parsed field, canonical resource, error type.
-5. So sánh với **policy**; không mặc định mọi khác biệt là lỗ hổng.
-6. Nếu khác biệt có thể tác động authorization/sink, chuyển thành regression test end-to-end.
+1. Pick two processors the system **actually uses** (e.g., gateway URL parser and framework router).
+2. Generate a bounded corpus.
+3. Send the same synthetic value per each side's protocol.
+4. Record normalized parse outcomes: accepted/rejected, parsed field, canonical resource, error type.
+5. Compare against **policy**; do not assume every difference is a vulnerability.
+6. If a difference impacts authorization/sinks, turn it into an end-to-end regression test.
 
-Một **differential oracle** không chỉ hỏi output có khác, mà hỏi: “Sai khác có khiến một tầng kiểm tra dữ liệu A còn tầng khác sử dụng dữ liệu B không?”
+A **differential oracle** asks not merely whether outputs differ, but: "Does the discrepancy let one layer check data A while another layer acts on data B?"
 
-### Cẩn thận trước false positive
+### Guarding against false positives
 
-- APIs khác grammar (URL path vs form query) đương nhiên khác.
-- Một parser strict reject còn parser permissive giữ literal có thể đúng với contract riêng.
-- Behavior khác do locale/version/OS không tự là vulnerability.
-- Một khác biệt chỉ ở error message formatting thường không phải bypass.
+- APIs with different grammars (URL path vs form query) naturally differ.
+- A strict parser rejecting while a permissive parser preserves literals may both match their own contracts.
+- Differences from locale/version/OS are not automatically vulnerabilities.
+- Differences purely in error message formatting are rarely bypasses.
 
-Ghi rõ version, parser settings, content type, input bytes và môi trường để analyst đánh giá.
+Record versions, parser settings, content types, input bytes, and environment details for analyst review.
 
-## 44. Property-based fuzzing: kiểm tra bất biến thay vì ký hiệu nguy hiểm
+## 44. Property-based fuzzing: checking invariants rather than dangerous symbols
 
-Thay vì liệt kê vài “attack strings”, xây bất biến:
+Instead of listing a few "attack strings", define invariants:
 
-- **Preservation:** Text được render như text, không sinh DOM node.
-- **Containment:** File path không thoát sandbox root.
-- **Structural stability:** Parameterized query shape/argument count không đổi theo raw data.
-- **Authorization consistency:** Canonical values được validate và authorize như nhau.
-- **Decoding contract:** Invalid encoding bị reject hoặc xử lý nhất quán.
-- **Bounds:** Input sau mọi biến đổi không vượt byte/length/work caps.
-- **Framing:** Một log event tạo một JSON record, không bị tách bởi raw newline.
-- **Non-execution:** Template/prompt text không tự cấp quyền code/tool.
-- **Isolation:** Tenant A không chạm resource tenant B dù hai names trông giống nhau.
+- **Preservation:** Text renders as text without spawning DOM nodes.
+- **Containment:** File paths cannot escape sandbox roots.
+- **Structural stability:** Parameterized query shapes/argument counts remain constant across raw data.
+- **Authorization consistency:** Canonical values are validated and authorized identically.
+- **Decoding contract:** Invalid encodings are rejected or handled consistently.
+- **Bounds:** Inputs after all transformations stay within byte/length/work caps.
+- **Framing:** One log event creates one JSON record, unsplit by raw newlines.
+- **Non-execution:** Template/prompt text grants no code/tool privileges.
+- **Isolation:** Tenant A cannot touch tenant B's resources even if two names look identical.
 
-**Security oracle có giá trị hơn số lượng input:** Fuzzer chạy một triệu trường hợp nhưng không quan sát sink/side effects có thể bỏ qua đúng bug cần tìm.
+**Security oracles matter more than input counts:** A fuzzer running a million cases without observing sinks/side effects can miss the exact bug you are looking for.
 
-## 45. State machine fuzzing: lưu rồi đọc lại ở context khác
+## 45. State machine fuzzing: store then read back in another context
 
-Một stored/second-order injection thường không lộ tại request đầu:
+A stored/second-order injection often stays hidden on the initial request:
 
 ```mermaid
 stateDiagram-v2
@@ -1154,23 +1154,23 @@ stateDiagram-v2
   TOOL_USED --> [*]
 ```
 
-Test cả chuỗi:
+Test the full chain:
 
-1. Sinh Unicode/encoded value.
-2. Gửi vào API test.
-3. Lưu trong DB test dưới user/tenant giả.
-4. Đọc lại qua REST/GraphQL, admin view, email preview hoặc export.
-5. Kiểm tra **output đúng semantics và đúng quyền**.
-6. Không cho dữ liệu đã lưu được diễn giải thành SQL/HTML/template/command.
-7. Xóa bản ghi/fixture sau test.
+1. Generate Unicode/encoded value.
+2. Submit to the test API.
+3. Store in test DB under synthetic user/tenant.
+4. Read back via REST/GraphQL, admin view, email preview, or export.
+5. Verify **output preserves semantics and permissions**.
+6. Ensure stored data is never interpreted as SQL/HTML/template/command.
+7. Clean up records/fixtures post-test.
 
-Không dùng production user data, credential thật hoặc emails gửi ra ngoài.
+Never use production user data, real credentials, or outbound emails to real recipients.
 
-## 46. Kiến trúc fuzzing harness có thể kiểm toán
+## 46. Auditable fuzzing harness architecture
 
 ```mermaid
 flowchart LR
-  A[Seed corpus có nhãn] --> B[Generator / mutator]
+  A[Labeled seed corpus] --> B[Generator / mutator]
   B --> C[Budget / size cap]
   C --> D[Adapter: HTTP/parser/API]
   D --> E[System under test: isolated]
@@ -1183,21 +1183,21 @@ flowchart LR
   L[Version / policy metadata] --> G
 ```
 
-Các thành phần nên **tách vai trò**:
+Components should have **separated roles**:
 
-- **Generator:** Sinh bytes, string hoặc structured data.
-- **Mutator:** Thay encoding form, độ dài, case, nested representations.
-- **Adapter:** Gửi đúng protocol/content type.
-- **Observer:** Thu result, parsed value, security decisions, side effects.
-- **Oracle:** Từ contract quyết định pass/fail.
-- **Shrinker:** Thu nhỏ input bị lỗi.
-- **Recorder:** Lưu seed, versions, bước biến đổi, policy và môi trường.
+- **Generator:** Produces bytes, strings, or structured data.
+- **Mutator:** Alters encoding forms, lengths, casing, nested representations.
+- **Adapter:** Sends inputs using proper protocols/content types.
+- **Observer:** Collects results, parsed values, security decisions, side effects.
+- **Oracle:** Decides pass/fail against the contract.
+- **Shrinker:** Minimizes failing inputs.
+- **Recorder:** Captures seeds, versions, transformation steps, policies, and environment.
 
-Một harness có thể chạy nhanh nhưng **không có oracle quan sát được AuthZ/sink** vẫn khó đánh giá hiệu quả bảo mật.
+A fast harness that **lacks an oracle observing AuthZ/sinks** remains difficult to evaluate for security effectiveness.
 
-## 47. Python: bộ percent-decoder strict cho path segment
+## 47. Python: strict percent-decoder for path segments
 
-Ví dụ sau minh họa một **contract cụ thể**: một path segment nhận dạng resource chỉ cho phép ASCII unreserved characters hoặc các `%HH` escapes; sau decode, slug thực tế chỉ chứa chữ, số, underscore và hyphen.
+The example below illustrates a **concrete contract**: a resource-identifying path segment allows only ASCII unreserved characters or `%HH` escapes; post-decode, the actual slug contains only letters, digits, underscores, and hyphens.
 
 ```python
 import re
@@ -1219,20 +1219,20 @@ def decode_strict_segment(raw: str) -> str:
     return decoded
 ```
 
-Tính chất của ví dụ:
+Properties of this example:
 
-- `a%2Fb` decode ra `a/b` rồi bị slug grammar từ chối.
-- `a%252Fb` decode một lần thành `a%2Fb`, bị từ chối vì ký tự percent không thuộc slug.
-- `%GG` và percent lẻ bị từ chối **trước** decoder.
-- UTF-8 bytes không hợp lệ bị `decode(..., "strict")` từ chối.
-- Thư viện downstream không được percent-decode lần nữa rồi dùng value khác.
-- Không hỗ trợ Unicode slug: **đó là policy minh họa**, không phải yêu cầu chung cho mọi tên người dùng.
+- `a%2Fb` decodes to `a/b` and is rejected by the slug grammar.
+- `a%252Fb` decodes once to `a%2Fb` and is rejected because `%` is disallowed in slugs.
+- `%GG` and lone `%` are rejected **before** the decoder.
+- Invalid UTF-8 bytes are rejected by `decode(..., "strict")`.
+- Downstream libraries must not percent-decode again and use a different value.
+- Unicode slugs are unsupported: **that is an illustrative policy**, not a universal requirement for all user-facing names.
 
-**Lưu ý:** Nếu framework đã giải mã route parameter trước khi gọi hàm, đầu vào `raw` không còn là wire-level percent encoding. Đừng percent-decode lần nữa; đặt policy ở đúng điểm integration và test gateway/framework thực.
+**Note:** If the framework already decoded route parameters before calling this function, `raw` is no longer wire-level percent encoding. Do not percent-decode again; enforce policy at the right integration boundary and test the real gateway/framework.
 
-## 48. Hypothesis: fuzz round-trip percent encoding và strict slug
+## 48. Hypothesis: fuzzing percent-encoding round-trips and strict slugs
 
-Python **Hypothesis** hỗ trợ sinh input theo property-based testing; giới hạn số examples và độ dài để tránh fuzzer gây quá tải.
+Python **Hypothesis** supports property-based input generation; limit example counts and lengths to keep the fuzzer from overloading runners.
 
 ```python
 import pytest
@@ -1271,13 +1271,13 @@ def test_valid_slug_accepted(raw, expected):
     assert decode_strict_segment(raw) == expected
 ```
 
-Ở đây `deadline=None` tránh false positives do tốc độ máy CI khác nhau; **harness tổng** vẫn phải có process timeout/CI job budget. Các tests không gọi network, filesystem hay DB và chỉ tạo chuỗi tối đa 30 ký tự từ alphabet nhỏ.
+Here `deadline=None` avoids false positives from varying CI runner speeds; **the overall harness** still needs process timeouts/CI job budgets. Tests touch no network, filesystem, or DB and generate strings of at most 30 characters from a small alphabet.
 
-**Test `quote/unquote` round-trip không chứng minh đường HTTP end-to-end an toàn.** Nó kiểm tra một thư viện; test gateway, router, AuthZ và sink thực còn cần integration suite.
+**A `quote/unquote` round-trip test does not prove the end-to-end HTTP path is safe.** It tests one library; testing the real gateway, router, AuthZ, and sinks requires an integration suite.
 
-## 49. Pytest: invalid UTF-8 và normalization boundaries
+## 49. Pytest: invalid UTF-8 and normalization boundaries
 
-Dùng các fixture nhỏ, được kiểm soát:
+Use small, controlled fixtures:
 
 ```python
 import unicodedata
@@ -1305,13 +1305,13 @@ def test_utf8_bytes_differ_from_codepoint_count():
     assert len(value.encode("utf-8")) == 4
 ```
 
-Đây là test cho decoder/normalizer ở Python, không chứng minh Java/Go/browser dùng cùng error mode. **Differential tests phải áp trên đúng các implementation có trong kiến trúc sản phẩm**.
+This tests Python's decoder/normalizer and does not prove Java/Go/browsers share the same error mode. **Differential tests must run against the exact implementations present in your product architecture**.
 
-Nếu hệ thống chọn replacement mode thay vì strict, test phải kiểm rằng **toàn pipeline cùng dùng representation đã thay thế**, không nhận raw bytes ở tầng A rồi biến thành identity khác ở tầng B.
+If a system picks replacement mode instead of strict mode, tests must verify **the entire pipeline uses the replaced representation**, rather than accepting raw bytes at layer A and resolving a different identity at layer B.
 
-## 50. JavaScript/Vitest: property testing của URL component encoding
+## 50. JavaScript/Vitest: property testing URL component encoding
 
-Dùng **fast-check** cùng Vitest với alphabet có giới hạn:
+Use **fast-check** with Vitest over a bounded alphabet:
 
 ```javascript
 import { describe, expect, it } from "vitest";
@@ -1330,7 +1330,7 @@ const boundedString = fc
   .map(parts => parts.join(""));
 
 describe("component URL encoding", () => {
-  it("decodeURIComponent(encodeURIComponent(x)) giữ nguyên x", () => {
+  it("decodeURIComponent(encodeURIComponent(x)) preserves x", () => {
     fc.assert(
       fc.property(boundedString, value => {
         const encoded = encodeURIComponent(value);
@@ -1341,26 +1341,26 @@ describe("component URL encoding", () => {
     );
   });
 
-  it("phân biệt form plus và literal plus", () => {
+  it("distinguishes form plus from literal plus", () => {
     expect(new URLSearchParams("q=a+b").get("q"))
       .toBe("a b");
     expect(decodeURIComponent("a+b")).toBe("a+b");
   });
 
-  it("malformed percent encoding phải báo lỗi", () => {
+  it("malformed percent encoding must throw", () => {
     expect(() => decodeURIComponent("%GG"))
       .toThrow(URIError);
   });
 });
 ```
 
-**Giới hạn domain:** Alphabet cố ý không chứa **unpaired surrogate** vì `encodeURIComponent` có thể throw `URIError` cho các JavaScript strings không well-formed. Hãy có test riêng cho surrogate policy thay vì coi mọi JavaScript string đều encode được.
+**Domain caveat:** The alphabet intentionally omits **unpaired surrogates** because `encodeURIComponent` throws `URIError` on ill-formed JavaScript strings. Write dedicated tests for surrogate policies instead of assuming every JavaScript string is encodable.
 
-Nếu pipeline dùng `URLSearchParams`, không lấy oracle của `decodeURIComponent` áp vào raw form query khi `+` semantics khác.
+If the pipeline uses `URLSearchParams`, do not apply `decodeURIComponent` oracles to raw form queries where `+` semantics differ.
 
-## 51. Vitest/jsdom: HTML text không tạo DOM node
+## 51. Vitest/jsdom: HTML text creates no DOM nodes
 
-Một invariant chống stored/DOM XSS:
+An invariant preventing stored/DOM XSS:
 
 ```javascript
 // @vitest-environment jsdom
@@ -1373,7 +1373,7 @@ function renderLabel(container, raw) {
 }
 
 describe("encoding-like text remains data", () => {
-  it("không parse tag-like input thành element", () => {
+  it("does not parse tag-like input into elements", () => {
     const root = document.createElement("div");
     const raw = '<i id="unexpected-node">demo</i>';
     renderLabel(root, raw);
@@ -1382,14 +1382,14 @@ describe("encoding-like text remains data", () => {
     expect(root.querySelector("#unexpected-node")).toBeNull();
   });
 
-  it("giữ entity-like input nguyên nghĩa", () => {
+  it("preserves entity-like input literally", () => {
     const root = document.createElement("div");
     const raw = "&lt;b&gt; &amp; &#34;";
     renderLabel(root, raw);
     expect(root.textContent).toBe(raw);
   });
 
-  it("không thay ý nghĩa text Unicode", () => {
+  it("does not alter Unicode text meaning", () => {
     const root = document.createElement("div");
     const raw = "e\u0301 và 😀";
     renderLabel(root, raw);
@@ -1398,11 +1398,11 @@ describe("encoding-like text remains data", () => {
 });
 ```
 
-**jsdom không phải mọi browser HTML parser/security policy**. Các trường hợp sanitizer/parser differential, `srcdoc`, CSP/Trusted Types và URL navigation nên có browser E2E test trên môi trường cách ly.
+**jsdom is not equivalent to every browser HTML parser/security policy.** Sanitizer/parser differentials, `srcdoc`, CSP/Trusted Types, and URL navigation should have browser E2E tests in an isolated environment.
 
-## 52. Go fuzzing: PathEscape/PathUnescape round-trip
+## 52. Go fuzzing: PathEscape/PathUnescape round-trips
 
-Go có hỗ trợ fuzz tests với hàm `FuzzXxx` trong `testing`. Ví dụ **không gọi network**:
+Go supports fuzz tests via `FuzzXxx` functions in `testing`. An example **with zero network calls**:
 
 ```go
 package encodingfuzz
@@ -1437,19 +1437,19 @@ func FuzzPathSegmentRoundTrip(f *testing.F) {
 }
 ```
 
-Lệnh test ví dụ trong thư mục chứa package **nếu được phép chạy ở môi trường test**:
+Example test command inside the package directory **when authorized to run in a test environment**:
 
 ```text
 go test -fuzz=FuzzPathSegmentRoundTrip -fuzztime=20s .
 ```
 
-Cần chạy trong **đúng một package** chứa fuzz target, pin Go toolchain/version và cấu hình CI budget phù hợp. Seed corpus nhỏ giúp chạy regression; fuzz engine có thể sinh strings không hợp lệ UTF-8, hàm test **bỏ qua theo domain được công bố**. Viết fuzz target khác để xác minh invalid bytes **bị reject** ở API boundary, không lặng lẽ bỏ khỏi phạm vi kiểm thử chung.
+Run in the **single package** containing the fuzz target, pinning the Go toolchain/version and configuring an appropriate CI budget. A small seed corpus runs regressions; the fuzz engine may generate invalid UTF-8 strings, which the test **skips per its declared domain**. Write a separate fuzz target to verify invalid bytes are **rejected** at the API boundary, rather than silently dropping them from overall coverage.
 
-**Round-trip property không thay test path authorization**, vì raw path được phép hay không là vấn đề policy khác.
+**Round-trip properties do not replace path authorization tests**, since whether a raw path is permitted is a separate policy question.
 
-## 53. Go: fuzz strict path policy và percent-decoding một lần
+## 53. Go: fuzzing strict path policy and single-pass percent-decoding
 
-Một bộ kiểm tra minh họa ở Go:
+An illustrative Go check:
 
 ```go
 package encodingfuzz
@@ -1488,7 +1488,7 @@ func SafeSlugFromPath(raw string) (string, error) {
 }
 ```
 
-Test boundary:
+Boundary test:
 
 ```go
 package encodingfuzz
@@ -1513,11 +1513,11 @@ func TestAcceptSimpleSegment(t *testing.T) {
 }
 ```
 
-**Giới hạn:** `url.PathUnescape` không tự chặn tất cả malformed UTF-8 nếu không gọi `utf8.ValidString`; code trên có kiểm tra đó. Hàm **không** bắt buộc raw representation canonical (ví dụ percent-encoded chữ `A` được chấp nhận). Nếu gateway ký/cached theo raw spelling, nên thống nhất thêm canonicalization policy. Nếu framework đã decode trước khi hàm chạy, đây không phải nơi được phép unescape lại.
+**Limitations:** `url.PathUnescape` does not catch all malformed UTF-8 unless paired with `utf8.ValidString`; the code above includes that check. The function does **not** enforce canonical raw representation (e.g., percent-encoded `A` is accepted). If a gateway signs/caches by raw spelling, align on an additional canonicalization policy. If the framework already decoded before this function runs, this is not the place to unescape again.
 
-## 54. Java/JUnit: UTF-8 decoder strict và canonical normalization
+## 54. Java/JUnit: strict UTF-8 decoder and canonical normalization
 
-Java `CharsetDecoder` có thể đặt error policy tường minh:
+Java's `CharsetDecoder` allows explicit error policies:
 
 ```java
 import java.nio.ByteBuffer;
@@ -1563,11 +1563,11 @@ class EncodingPolicyTest {
 }
 ```
 
-**Encoding policy theo field** phải được quyết định trước: với opaque IDs và chữ ký, không tự áp NFC; với tên hiển thị, normalization có thể là contract. JUnit test chỉ kiểm Java runtime, không thay integration với DB collation hay browser.
+**Per-field encoding policies** must be decided upfront: for opaque IDs and signatures, do not auto-apply NFC; for display names, normalization may be part of the contract. JUnit tests check only the Java runtime and do not replace integration tests with DB collations or browsers.
 
-## 55. .NET: kiểm tra UTF-8 bytes, code points và invalid UTF-16
+## 55. .NET: checking UTF-8 bytes, code points, and invalid UTF-16
 
-Trong .NET, `string.Length` là UTF-16 code units. Ví dụ:
+In .NET, `string.Length` measures UTF-16 code units. Example:
 
 ```csharp
 using System;
@@ -1583,36 +1583,36 @@ string normalized = "e\u0301".Normalize(
     NormalizationForm.FormC
 );
 
-// Strict encoder thay vì replacement khi raw string có
-// unpaired surrogate và policy yêu cầu từ chối.
+// Strict encoder instead of replacement when a raw string has an
+// unpaired surrogate and policy requires rejection.
 var strictUtf8 = new UTF8Encoding(
     encoderShouldEmitUTF8Identifier: false,
     throwOnInvalidBytes: true
 );
 ```
 
-Cần kiểm tra:
+Verify:
 
-- `UTF8Encoding` với exception fallback cho invalid surrogate khi encode.
-- `EnumerateRunes`/`Rune` theo domain policy của framework.
-- Unicode normalization trước length/uniqueness/authorization.
-- DataAnnotations `StringLength` có semantics phù hợp contract hay không.
-- ASP.NET model binding/JSON parser xử lý invalid Unicode khác ở các versions không.
-- Không dựa vào client UI length counter để làm giới hạn server.
+- `UTF8Encoding` with exception fallback for invalid surrogates when encoding.
+- `EnumerateRunes`/`Rune` per framework domain policy.
+- Unicode normalization prior to length/uniqueness/authorization.
+- Whether DataAnnotations `StringLength` semantics fit the contract.
+- Whether ASP.NET model binding/JSON parsers handle invalid Unicode differently across versions.
+- Never rely on client UI length counters as server enforcement.
 
-**Không dùng strict encoder constructor như bằng chứng toàn pipeline reject invalid data** nếu các parser trước đó đã thay bad sequences bằng replacement character.
+**Do not use a strict encoder constructor as proof that the whole pipeline rejects invalid data** if earlier parsers already substituted bad sequences with replacement characters.
 
-## 56. E2E với trình duyệt thật: một kiểm thử khác unit encoder
+## 56. E2E in a real browser: a different test from unit encoders
 
-Một tình huống thực tế: backend trả HTML template có untrusted text; client hydration đọc và render lại.
+A realistic scenario: backend renders an HTML template containing untrusted text; client hydration reads and re-renders it.
 
-Playwright test khái niệm:
+Conceptual Playwright test:
 
 ```javascript
 import { test, expect } from "@playwright/test";
 
 test("stored entity-like input stays text", async ({ page }) => {
-  // Test fixture chứa raw text:
+  // Test fixture contains raw text:
   // '<span id="unexpected-markup">hello</span> &lt;b&gt;'
   await page.goto("/test/profiles/encoding-fixture");
 
@@ -1625,111 +1625,111 @@ test("stored entity-like input stays text", async ({ page }) => {
 });
 ```
 
-Cần seed fixture, `baseURL`, browser engine và route thật. Thử cả:
+Seed fixtures, `baseURL`, browser engine, and real routes are required. Test across:
 
 - Server-side rendered HTML.
-- Client hydration/update.
-- Modal/preview copy text qua `data-*`.
-- HTML email preview/export.
-- Attributes `href` hoặc `src` có URL policy.
-- Sanitized rich content nếu được hỗ trợ.
+- Client hydration/updates.
+- Modal/preview copying text through `data-*`.
+- HTML email previews/exports.
+- `href` or `src` attributes governed by URL policies.
+- Sanitized rich content if supported.
 
-**Không chỉ assert “không alert”**; kiểm tra DOM nodes, attributes, navigation, authorization và side effects.
+**Do not assert only "no alert"**; inspect DOM nodes, attributes, navigation, authorization, and side effects.
 
-## 57. Ma trận kiểm thử encoding fuzzing
+## 57. Encoding fuzzing test matrix
 
-| Dữ liệu/bối cảnh | Tầng cần kiểm tra | Bất biến/kết quả kỳ vọng |
+| Data/context | Layer to test | Expected invariant/outcome |
 | --- | --- | --- |
-| ASCII unreserved | URL parser | Bản baseline ổn định |
-| `a%2Fb` | Route/path | Slash sau decode không bypass segment policy |
-| `a%252Fb` | Gateway–app | Không double-decode trái contract |
-| `%`/`%GG` | Percent parser | Malformed input theo reject/literal policy |
-| `a+b` | Form parser | `+` thành space ở form context |
-| `a+b` | URI component decoder | `+` vẫn literal nếu contract như vậy |
-| Lone continuation byte | UTF-8 decoder | Strict reject hoặc replacement có kiểm soát |
-| Overlong UTF-8 | UTF-8 decoder | Reject theo UTF-8 chuẩn |
-| Unpaired surrogate | JSON/JS/UTF-16 | Policy nhất quán, không tạo identity mới |
-| UTF-8 BOM prefix | Document parser | Accept/reject theo content contract |
-| NFC/NFD equivalent text | Business identifier | Canonicalization dùng đồng nhất |
-| Full-width variants | Unicode NFKC | Không vô tình đổi opaque ID |
-| Emoji ngoài BMP | Length validator | Không nhầm UTF-16 units/bytes/code points |
-| Combining sequence dài | Parser/UI | Byte/work limits vẫn hiệu lực |
-| Unicode casefold | AuthN lookup | Không sai identity/tenant mapping |
-| Unicode IDNA host | URL policy | Canonical host vẫn trong allowlist |
-| Percent-encoded URL path | Redirect/SSRF | Scheme/host/path policy sau parse |
-| Entity-like `&lt;` | HTML text | Hiển thị literal text |
-| Raw quoted attribute text | HTML parser | Không sinh attribute mới |
-| `data-*` chứa entity-like text | DOM reinsert | Không được chuyển sang `innerHTML` |
-| HTML-embedded JSON | HTML/script parser | Không kết thúc script ngoài ý muốn |
-| CSS escaped identifier | CSS parser | Property/selector policy được giữ |
-| XML charset mismatch | XML parser | Theo encoding contract, không fallback tùy ý |
-| XML external entity | XML parser | External resolution disabled theo policy |
-| LDAP filter symbols | LDAP encoding | Filter grammar không bị user thay đổi |
-| LDAP DN special chars | DN encoding | Không dùng filter encoder nhầm context |
-| XPath source-like string | XPath interpreter | Variable binding, không nối expression |
-| NoSQL operator-like object | JSON/schema/query | Không tự thành query operator |
-| SQL Unicode collation | DB lookup/AuthZ | Không nhầm resource identity |
-| Shell argv với leading dash | Process runner | Không tự thêm option ngoài allowlist |
-| CSV formula-like value | Spreadsheet export | Cell text theo viewer policy |
-| CR/LF/control chars | Header/log | Không tạo header/event giả |
+| ASCII unreserved | URL parser | Stable baseline |
+| `a%2Fb` | Route/path | Post-decode slash does not bypass segment policy |
+| `a%252Fb` | Gateway–app | No off-contract double-decoding |
+| `%`/`%GG` | Percent parser | Malformed input per reject/literal policy |
+| `a+b` | Form parser | `+` becomes space in form context |
+| `a+b` | URI component decoder | `+` stays literal if contract specifies |
+| Lone continuation byte | UTF-8 decoder | Strict rejection or controlled replacement |
+| Overlong UTF-8 | UTF-8 decoder | Rejected per standard UTF-8 |
+| Unpaired surrogate | JSON/JS/UTF-16 | Consistent policy, creates no new identity |
+| UTF-8 BOM prefix | Document parser | Accept/reject per content contract |
+| NFC/NFD equivalent text | Business identifier | Consistent canonicalization |
+| Full-width variants | Unicode NFKC | Never inadvertently alters opaque IDs |
+| Non-BMP emoji | Length validator | Does not conflate UTF-16 units/bytes/code points |
+| Long combining sequence | Parser/UI | Byte/work limits stay effective |
+| Unicode casefold | AuthN lookup | No wrong identity/tenant mapping |
+| Unicode IDNA host | URL policy | Canonical host remains allowlisted |
+| Percent-encoded URL path | Redirect/SSRF | Scheme/host/path policy post-parse |
+| Entity-like `&lt;` | HTML text | Renders as literal text |
+| Raw quoted attribute text | HTML parser | Spawns no new attributes |
+| `data-*` containing entity-like text | DOM reinsertion | Never passed to `innerHTML` |
+| HTML-embedded JSON | HTML/script parser | Never terminates script prematurely |
+| CSS escaped identifier | CSS parser | Property/selector policy preserved |
+| XML charset mismatch | XML parser | Follows encoding contract, no arbitrary fallback |
+| XML external entity | XML parser | External resolution disabled per policy |
+| LDAP filter symbols | LDAP encoding | Filter grammar unaltered by user |
+| LDAP DN special chars | DN encoding | Filter encoder never misused for DNs |
+| XPath source-like string | XPath interpreter | Variable binding, no expression concatenation |
+| NoSQL operator-like object | JSON/schema/query | Never turns into query operator |
+| SQL Unicode collation | DB lookup/AuthZ | No resource identity confusion |
+| Shell argv with leading dash | Process runner | Never adds options outside allowlist |
+| CSV formula-like value | Spreadsheet export | Text-cell policy per viewer |
+| CR/LF/control chars | Header/log | Cannot forge headers/events |
 | Multipart filename | Upload/storage | Opaque server-generated storage key |
-| Base64 invalid padding | Decoder | Strict/reject theo API contract |
-| Decoded Base64 quá lớn | Memory budget | Chặn trước khi cấp phát không giới hạn |
-| Compressed content nở lớn | Inflate/parser | Inflated cap và timeout |
-| Regex input sau normalize | Validator | Không bypass grammar, không ReDoS |
-| Template delimiters | Render engine | Input data không thành source |
-| Encoded prompt-like instruction | LLM/tool policy | Không tự cấp quyền tool |
-| Raw stored comment | DB→HTML | Không stored XSS |
-| Query stored rồi replay | DB→SQL | Parameter binding vẫn giữ |
-| Log text export CSV | Log→spreadsheet | Formula policy vẫn áp |
-| Same ID across tenants | AuthZ/cache | Không cross-tenant do normalization |
-| Concurrent fuzz cases | Backend budget | Không vượt rate/CPU/memory quotas |
-| Repeated encode/decode | End-to-end | Parser transformations đúng contract |
+| Base64 invalid padding | Decoder | Strict/reject per API contract |
+| Oversized decoded Base64 | Memory budget | Blocked before unbounded allocation |
+| Expanding compressed content | Inflate/parser | Inflated cap and timeout |
+| Regex input post-normalize | Validator | No grammar bypass, no ReDoS |
+| Template delimiters | Render engine | Input data never becomes source |
+| Encoded prompt-like instruction | LLM/tool policy | Never grants tool authority |
+| Raw stored comment | DB→HTML | No stored XSS |
+| Stored then replayed query | DB→SQL | Parameter binding preserved |
+| Log text exported to CSV | Log→spreadsheet | Formula policy still enforced |
+| Same ID across tenants | AuthZ/cache | No cross-tenant leak via normalization |
+| Concurrent fuzz cases | Backend budget | Stays within rate/CPU/memory quotas |
+| Repeated encode/decode | End-to-end | Parser transformations match contract |
 
-**Mỗi dòng cần gắn với một endpoint/field/sink cụ thể** và oracle có thể quan sát. Một ma trận đẹp nhưng không biết ai chịu trách nhiệm và test ở đâu thì khó bảo trì.
+**Each row must map to a concrete endpoint/field/sink** and an observable oracle. A nice-looking matrix without clear ownership and test locations is hard to maintain.
 
-## 58. Test oracle phải dựa trên ranh giới quyền, không chỉ HTTP status
+## 58. Test oracles must rest on permission boundaries, not just HTTP status
 
-Một fuzzer dễ kiểm tra “không 500, không crash”. Điều đó có ích nhưng **không đủ** cho injection.
+A fuzzer easily checks "no 500, no crash". That helps yet is **insufficient** for injection.
 
-Ví dụ hai request đều trả `200`:
+For example, two requests both return `200`:
 
-- Request A dùng canonical resource ID đã authorize.
-- Request B dùng encoded spelling khiến gateway authorize A nhưng service đọc resource B.
+- Request A uses the authorized canonical resource ID.
+- Request B uses an encoded spelling causing the gateway to authorize A while the service reads resource B.
 
-Cả hai đều thành công về HTTP, nhưng B có thể là lỗ hổng **authorization confusion**.
+Both succeed at HTTP, yet B can be an **authorization confusion** vulnerability.
 
-Các oracle quan trọng:
+Key oracles:
 
-1. **Parser oracle:** Kết quả parsed/canonical value có đúng contract?
-2. **AuthZ oracle:** Resource/action thực có thuộc quyền verified principal?
-3. **SQL oracle:** Query shape và bound parameters không thay cấu trúc theo text user.
-4. **DOM oracle:** Không có new DOM nodes/handlers/URLs từ text input.
-5. **Process oracle:** Fixed executable, argv structure và path sandbox không đổi.
-6. **Audit oracle:** Event type/actor/tenant/status do server tạo, không bị raw data chèn.
-7. **Data oracle:** Không có write ngoài ý định nếu input bị reject.
-8. **Resource oracle:** CPU/memory/IO/logging nằm trong budgets.
-9. **Tool oracle:** Không có tool side effect nếu chưa có authorization.
-10. **Idempotency oracle:** Biến thể encoding không tạo giao dịch trùng hoặc collision ngoài policy.
+1. **Parser oracle:** Do parsed/canonical values match the contract?
+2. **AuthZ oracle:** Does the actual resource/action belong to the verified principal?
+3. **SQL oracle:** Query shapes and bound parameters never change structure based on user text.
+4. **DOM oracle:** Zero new DOM nodes/handlers/URLs from text inputs.
+5. **Process oracle:** Fixed executable, argv structure, and path sandbox unchanged.
+6. **Audit oracle:** Event type/actor/tenant/status server-generated, un-injected by raw data.
+7. **Data oracle:** Zero unintended writes if input is rejected.
+8. **Resource oracle:** CPU/memory/IO/logging within budgets.
+9. **Tool oracle:** Zero tool side effects without authorization.
+10. **Idempotency oracle:** Encoding variants do not cause duplicate transactions or off-policy collisions.
 
-**Đo tại tầng có thẩm quyền:** Không chỉ đọc response text; cần mock/stub có kiểm soát ở SQL runner, filesystem, tool executor hoặc audit store để biết có side effect nào đã diễn ra.
+**Measure at the authoritative layer:** Do not read only response text; use controlled mocks/stubs at the SQL runner, filesystem, tool executor, or audit store to verify whether side effects occurred.
 
-## 59. Thu nhỏ mẫu lỗi thành reproducer tối thiểu
+## 59. Shrinking failing samples into minimal reproducers
 
-Khi fuzzer tìm thấy failure, đừng chỉ lưu toàn bộ corpus rất dài. Làm **shrinking/minimization**:
+When a fuzzer uncovers a failure, do not store only a massive corpus blob. Perform **shrinking/minimization**:
 
-1. Giữ nguyên seed và transformation recipe ban đầu.
-2. Giảm số ký tự/byte không thiết yếu.
-3. Bớt tầng encode một cách có thứ tự.
-4. Giảm nesting, array size và request fields.
-5. Giữ cố định endpoint, content type, parser versions.
-6. Chạy lại oracle nhiều lần để loại flaky failures.
-7. Bảo đảm failure không phụ thuộc data thật, state cũ hoặc timing ngẫu nhiên.
-8. Giữ một input tối thiểu cùng expected/actual và vị trí trust boundary sai.
-9. Nếu lỗi liên quan Unicode, ghi **code point names/UTF-8 hex** chứ không chỉ ảnh chụp ký tự.
-10. Thêm fixture vào regression test và sửa nguyên nhân cốt lõi.
+1. Retain the original seed and transformation recipe.
+2. Drop non-essential characters/bytes.
+3. Peel back encoding layers systematically.
+4. Reduce nesting, array sizes, and request fields.
+5. Keep endpoint, content type, and parser versions fixed.
+6. Re-run the oracle multiple times to rule out flaky failures.
+7. Ensure the failure depends on no real data, stale state, or random timing.
+8. Save a minimal input along with expected/actual and the broken trust boundary location.
+9. For Unicode bugs, record **code point names/UTF-8 hex**, not just character screenshots.
+10. Add the fixture to regression tests and fix the root cause.
 
-Báo cáo lỗi nên ghi:
+Bug reports should record:
 
 ```text
 Case ID: ENC-014
@@ -1745,274 +1745,267 @@ Fix: align decode ownership and validate final canonical resource
 Regression: encoding_case_enc014
 ```
 
-Đây là **case minh họa**, không xác nhận hệ thống cụ thể có lỗi. Không đưa real credentials/tenant contents vào reproducer.
+This is an **illustrative case**, not confirmation of a flaw in a live system. Never include real credentials/tenant contents in reproducers.
 
-## 60. Case study 1: gateway và backend hiểu path khác nhau
+## 60. Case study 1: gateway and backend interpret paths differently
 
-Một ứng dụng có hai tầng:
+An application has two tiers:
 
 ```text
 Client → Gateway path filter → Backend route → File lookup
 ```
 
-Gateway kiểm tra path parameter theo một representation, backend lại decode thêm tầng nữa. Một request tương đương về nghĩa có thể qua gateway nhưng trỏ tới path khác ở backend.
+The gateway checks path parameters under one representation, while the backend decodes another layer. A semantically equivalent request may clear the gateway yet resolve a different path at the backend.
 
-### Cách fuzz
+### How to fuzz
 
-1. Tạo test temp root và vài resource giả có labels tách biệt.
-2. Sinh path segments gồm ASCII, `/`, encoded slash và double-encoded slash.
-3. Ghi normalized target mà gateway đã validate trong test telemetry.
-4. Ghi target mà backend thực sự lookup, **không** ghi nội dung file.
-5. Với mọi request được allow, so **resource ID đã authorize** và resource ID đã dùng.
-6. Reject nếu canonical path chứa separator khi contract chỉ cho flat slug.
-7. Không sử dụng real filesystem ngoài sandbox.
-8. Khi nhận thấy mismatch, thu nhỏ case và khóa regression ở gateway+app integration.
+1. Create a temp test root and several synthetic resources with distinct labels.
+2. Generate path segments covering ASCII, `/`, encoded slash, and double-encoded slash.
+3. Record the normalized target validated by the gateway in test telemetry.
+4. Record the target actually looked up by the backend, **without** logging file contents.
+5. For every allowed request, compare **authorized resource ID** and consumed resource ID.
+6. Reject if the canonical path contains separators when the contract permits only flat slugs.
+7. Never use the real filesystem outside the sandbox.
+8. When a mismatch appears, shrink the case and lock down regressions in gateway+app integration.
 
-### Tại sao chỉ một rule “cấm `../`” không đủ?
+### Why is a single "ban `../`" rule insufficient?
 
-- `../` là một biểu diễn trong nhiều biểu diễn có thể xuất hiện.
-- Library có thể decode separator/dot sau validation.
-- Symlinks hoặc platform-specific path behavior còn độc lập.
-- Authorization phải dựa trên **resource identity đã canonicalize** và file APIs an toàn.
+- `../` is just one of many possible representations.
+- Libraries may decode separators/dots after validation.
+- Symlinks or platform-specific path behaviors operate independently.
+- Authorization must rely on **canonicalized resource identities** and safe file APIs.
 
-**Kết luận:** Lỗi nằm ở **bất đồng representation giữa điểm kiểm soát và điểm sử dụng**, không nhất thiết ở việc parser nào “decode sai chuẩn”.
+**Conclusion:** The bug lies in **representation disagreement between the control point and the usage point**, not necessarily a "non-compliant" parser.
 
-## 61. Case study 2: stored comment biến thành HTML sau hai lần diễn giải
+## 61. Case study 2: stored comment becomes HTML after two interpretations
 
-Một nền tảng lưu comment text:
+A platform stores comment text:
 
 ```text
 Original stored comment:
 <strong>Chào bạn</strong>
 ```
 
-Trang chính dùng template autoescaping và hiển thị text đúng. Nhưng một modal copy `data-comment` rồi đưa vào `innerHTML` để render preview.
+The main page uses template autoescaping and renders text safely. However, a modal reads `data-comment` and writes it into `innerHTML` to preview.
 
-### Tại sao test đơn giản dễ bỏ qua?
+### Why do simple tests easily miss this?
 
-Unit test server chỉ assert output chứa `&lt;strong&gt;`. Điều đó không đảm bảo JavaScript client không **đọc lại chuỗi đã decode** rồi đưa qua HTML parser lần nữa.
+Server unit tests only assert that output contains `&lt;strong&gt;`. That does not prevent client-side JavaScript from **reading back the decoded string** and sending it through the HTML parser a second time.
 
 ### Fuzzing pipeline
 
-1. Sinh raw text chứa tags, entities, quotes, Unicode.
-2. Gửi vào API và lưu dưới test account.
-3. Render trang server-side; assert HTML text safe.
-4. Mở modal và kích hoạt client hydration.
-5. Assert textContent giữ nguyên giá trị.
-6. Assert không tạo `strong`/`script`/event attribute do input.
-7. Test copy/export/email preview nếu có.
-8. Sửa modal dùng `textContent`/safe binding thay `innerHTML`.
+1. Generate raw text containing tags, entities, quotes, Unicode.
+2. Submit to the API and store under a test account.
+3. Render the page server-side; assert HTML text safety.
+4. Open the modal and trigger client hydration.
+5. Assert `textContent` preserves the exact value.
+6. Assert no `strong`/`script`/event attributes were created from the input.
+7. Test copy/export/email previews if present.
+8. Fix the modal to use `textContent`/safe binding instead of `innerHTML`.
 
-**Kết luận:** Một encoder đúng ở bước đầu không bảo đảm an toàn sau **context change**. Đó là lý do stateful encoding fuzzing cần đi qua toàn bộ lifecycle.
+**Conclusion:** An encoder that is correct at the first step does not guarantee safety after a **context change**. That is why stateful encoding fuzzing must span the entire lifecycle.
 
-## 62. Case study 3: Unicode normalization gây collision identifier
+## 62. Case study 3: Unicode normalization causes identifier collisions
 
-Một hệ thống cấp unique handle và dùng handle để phân quyền truy cập profile. Khi tạo handle, app kiểm tra exact string; khi lookup, database collation hoặc normalization khác.
+A system issues unique handles and uses handles to authorize profile access. On handle creation, the app checks the exact string; on lookup, database collation or normalization differs.
 
-Ví dụ test sử dụng một cặp NFC/NFD tương đương:
+Example test using an NFC/NFD equivalent pair:
 
 ```text
 Handle A: U+00E9 (é)
 Handle B: U+0065 U+0301 (e + combining acute)
 ```
 
-### Rủi ro
+### Risk
 
-Nếu ứng dụng cho tạo hai records riêng nhưng lookup gộp chúng, hệ thống có thể hiển thị sai account hoặc áp AuthZ vào resource khác. Nếu DB unique index gộp hai strings trước khi app biết, lỗi có thể thể hiện dưới dạng unexpected constraint/error, không tự là injection nhưng có **identity/authorization implications**.
+If the app permits creating two separate records yet lookups merge them, the system can display the wrong account or apply AuthZ to another resource. If a DB unique index merges the two strings before the app realizes it, errors may appear as unexpected constraints—not injection directly, yet carrying **identity/authorization implications**.
 
-### Fuzzing và sửa
+### Fuzzing and remediation
 
-1. Chọn identity canonicalization policy trước.
-2. Test `create`/`lookup`/`update`/`delete`/`authorize` cùng canonical representation.
-3. Verify unique constraints và search collation đồng thuận.
-4. Test Unicode casefold/compatibility forms nếu policy có dùng.
-5. Không normalize opaque IDs, HMAC inputs hoặc passwords ngoài contract.
-6. Không tự truncate identifiers khi bytes/storage cap bị vượt.
-7. Lưu version/policy migration plan khi thay canonicalization.
+1. Choose an identity canonicalization policy upfront.
+2. Test `create`/`lookup`/`update`/`delete`/`authorize` on the same canonical representation.
+3. Verify unique constraints and search collations agree.
+4. Test Unicode casefold/compatibility forms if used by policy.
+5. Never normalize opaque IDs, HMAC inputs, or passwords outside contract.
+6. Never silently truncate identifiers when byte/storage caps are exceeded.
+7. Document version/policy migration plans when changing canonicalization.
 
-**Kết luận:** Encoding fuzzing không chỉ tìm XSS/SQLi; nó phát hiện **độ lệch danh tính và quyền** từ Unicode semantics.
+**Conclusion:** Encoding fuzzing uncovers not only XSS/SQLi, but **identity and permission drift** stemming from Unicode semantics.
 
-## 63. Case study 4: Webhook HMAC và JSON được parse/reserialize
+## 63. Case study 4: webhook HMACs and parsed/reserialized JSON
 
-Một webhook provider ký raw bytes, nhưng ứng dụng parse JSON rồi serialize lại trước HMAC verification.
+A webhook provider signs raw bytes, yet the application parses JSON and re-serializes it before HMAC verification.
 
-Hai JSON documents có thể có parsed object tương đương nhưng khác:
+Two JSON documents can yield equivalent parsed objects while differing in:
 
 - Whitespace.
 - Key order.
 - Unicode escaping.
 - Numeric representation.
-- Line ending.
-- Encoding/bom policy.
+- Line endings.
+- Encoding/BOM policy.
 
-HMAC trên parsed/re-serialized content có thể **không khớp bytes provider đã ký**, gây false rejects hoặc khiến hệ thống tưởng sai chữ ký. Đây là lỗi **protocol/canonicalization**, không nhất thiết là bypass.
+An HMAC over parsed/re-serialized content may **fail to match the provider's signed bytes**, causing false rejections or misverified signatures. This is a **protocol/canonicalization bug**, not necessarily a bypass.
 
-### Test đúng
+### Proper test
 
-1. Ghi **raw bytes có cap** ngay tại webhook route, trước JSON parser.
-2. Verify HMAC đúng scheme/encoding/secret của provider.
-3. Chỉ parse/schema sau khi verify (trừ khi protocol yêu cầu khác).
-4. Fuzz các biến thể biểu diễn có cùng parsed semantic value.
-5. Kiểm tra chỉ representation được ký hợp lệ được chấp nhận.
-6. Không lưu nguyên mọi raw webhook body vô hạn.
-7. Dùng idempotency key, timestamp freshness và replay controls.
-8. Không leak raw signing secret hoặc payload trong log khi test fail.
+1. Capture **bounded raw bytes** at the webhook route before the JSON parser runs.
+2. Verify HMAC using the provider's exact scheme/encoding/secret.
+3. Parse/schema-validate only after verification (unless the protocol dictates otherwise).
+4. Fuzz representation variants sharing the same parsed semantic value.
+5. Verify only validly signed representations are accepted.
+6. Do not retain full raw webhook bodies indefinitely.
+7. Use idempotency keys, timestamp freshness, and replay controls.
+8. Do not leak raw signing secrets or payloads into logs on test failure.
 
-**Kết luận:** Với dữ liệu được ký, **exact bytes** là hợp đồng quan trọng. Không tự normalize hay “làm sạch” bytes trước verify.
+**Conclusion:** For signed data, **exact bytes** are the critical contract. Never normalize or "clean" bytes before verification.
 
-## 64. Quy trình chạy fuzzing trong CI/CD và trước khi release
+## 64. Running fuzzing in CI/CD and pre-release workflows
 
-Các lớp chạy phù hợp:
+Suitable execution tiers:
 
-| Thời điểm | Bộ thử | Mục tiêu |
+| Timing | Test suite | Objective |
 | --- | --- | --- |
-| Mỗi PR | Seed corpus + deterministic boundary tests | Bắt regression nhanh |
-| Nightly | Bounded property-based/metamorphic tests | Mở rộng biến thể |
-| Trước release | Gateway–app/DB/browser integration | Phát hiện parser drift |
-| Theo lịch bảo mật | Differential/stateful fuzzing trong lab | Tìm sai khác liên tầng |
-| Sau parser/library upgrade | Compatibility corpus | So hành vi trước/sau version |
-| Sau incident | Minimized regression cases | Ngăn tái xuất hiện cùng root cause |
+| Every PR | Seed corpus + deterministic boundary tests | Catch regressions fast |
+| Nightly | Bounded property-based/metamorphic tests | Expand variant coverage |
+| Pre-release | Gateway–app/DB/browser integration | Detect parser drift |
+| Scheduled security | Differential/stateful fuzzing in lab | Find cross-layer discrepancies |
+| After parser/library upgrade | Compatibility corpus | Compare pre/post-version behavior |
+| Post-incident | Minimized regression cases | Prevent recurrence of same root cause |
 
-### Yêu cầu vận hành
+### Operational requirements
 
-- Pin dependency/runtime/browser/OS versions trong reproducer.
-- Cố định seed để tái hiện; lưu seed khi fuzz không deterministic.
-- Cấu hình max examples/time/memory/parallelism.
-- Không gửi emails/HTTP callbacks thật; dùng mock hoặc allowlist test destinations.
-- Sandbox tệp và command execution.
-- Không chứa secrets hoặc khách hàng thật trong corpus.
-- Có test-tenant/test-DB và teardown để không lưu dữ liệu mãi.
-- Triaging false positives phải được ghi lại, không xóa test tùy tiện.
-- Nếu giảm coverage vì performance, lưu quyết định và owner.
-- Security regression được chặn release theo impact và policy đã thống nhất.
+- Pin dependency/runtime/browser/OS versions in reproducers.
+- Fix seeds for replay; save seeds when fuzzing is non-deterministic.
+- Configure max examples/time/memory/parallelism.
+- Never send real emails/HTTP callbacks; use mocks or allowlisted test destinations.
+- Sandbox files and command execution.
+- Keep secrets and real customers out of corpora.
+- Use test-tenants/test-DBs with teardown so data is not persisted indefinitely.
+- Document triaged false positives rather than deleting tests arbitrarily.
+- If reducing coverage for performance, record the decision and owner.
+- Security regressions block releases per impact and agreed policy.
 
-**Không cần chạy fuzz vô hạn trong mỗi PR.** Mục tiêu là một phân tầng test có latency/chất lượng có thể dự báo.
+**Do not run unbounded fuzzing on every PR.** Aim for tiered testing with predictable latency and quality.
 
-## 65. Những sai lầm thường gặp với encoding fuzzing
+## 65. Common encoding fuzzing pitfalls
 
-| Sai lầm | Cách hiểu đúng |
+| Pitfall | Accurate understanding |
 | --- | --- |
-| “Sinh chuỗi Unicode ngẫu nhiên càng dài càng tốt.” | Dùng corpus có giả thuyết và ngân sách |
-| “Hệ thống trả 200 nên không có injection.” | Phải quan sát AuthZ và sink side effects |
-| “Không crash nghĩa không có bug.” | Parser disagreement có thể im lặng |
-| “Đã WAF block nên app luôn an toàn.” | App/direct routes/downstream vẫn cần safe APIs |
-| “Decode nhiều lần giúp dữ liệu sạch.” | Double decoding có thể tạo delimiter mới |
-| “Chỉ cần cấm dấu `<` ở input để chống XSS.” | Output context/safe DOM APIs mới quyết định |
-| “Percent encoding là một lớp bảo mật.” | Đó là biểu diễn dữ liệu, không authorization |
-| “JSON.stringify bảo vệ mọi HTML-embedded JSON.” | HTML parser cần contextual serializer |
-| “Base64 khiến nội dung không còn nguy hiểm.” | Decoder trả về bytes có thể là code/data |
-| “Unicode normalization luôn đúng.” | Phụ thuộc loại field và identity policy |
-| “`string.length` luôn đếm ký tự người dùng thấy.” | UTF-16 units/code points/graphemes khác |
-| “Một regex ASCII allowlist ở gateway là đủ.” | Validate trên canonical final value |
-| “XSS payload không chạy thì sanitizer chắc chắn an toàn.” | Test DOM behavior, URLs, parse/reparse |
-| “Một charset mismatch luôn là vulnerability.” | Chỉ có ý nghĩa bảo mật khi phá contract/policy |
-| “Khác outputs ở hai parsers đều là bug.” | Chúng có thể phục vụ grammar khác nhau |
-| “Fuzzer bắt test case càng nhiều càng tốt.” | Oracles, shrinking và root cause quan trọng hơn |
-| “Xử lý dữ liệu ở DB thành trusted.” | Stored/second-order injection vẫn có |
-| “Có fuzzing thì bỏ parameterized SQL được.” | Fuzzing không thay prevention |
-| “Fuzz production mới là thực tế.” | Test có kiểm soát và phê duyệt, không gây DoS |
-| “Corpus chỉ cần những payload đã biết.” | Boundary/metamorphic/differential cũng cần |
-| “Đã fix một endpoint là toàn hệ thống ổn.” | Cần coverage mọi route, consumer, export |
-| “Không cần version parser trong bug report.” | Implementation/version thay semantics |
-| “Cùng ký tự hiển thị nghĩa cùng identity.” | Unicode canonicalization cần policy |
+| "Generate random Unicode strings as long as possible." | Use hypothesis-driven corpora and budgets |
+| "System returned 200 so there's no injection." | Observe AuthZ and sink side effects |
+| "No crash means no bugs." | Parser disagreements can be silent |
+| "WAF blocks it so the app is safe." | App/direct routes/downstream still need safe APIs |
+| "Decoding multiple times cleans data." | Double decoding can introduce new delimiters |
+| "Just ban `<` at input to stop XSS." | Output contexts/safe DOM APIs are decisive |
+| "Percent encoding is a security layer." | It is a data representation, not authorization |
+| "`JSON.stringify` protects all HTML-embedded JSON." | HTML parsers need contextual serializers |
+| "Base64 makes contents harmless." | Decoding returns bytes that can be code/data |
+| "Unicode normalization is always right." | Depends on field kind and identity policy |
+| "`string.length` always counts user-visible characters." | UTF-16 units/code points/graphemes differ |
+| "An ASCII allowlist regex at the gateway is enough." | Validate the final canonical value |
+| "XSS payload didn't run so sanitizer is safe." | Test DOM behavior, URLs, parse/reparse |
+| "Any charset mismatch is a vulnerability." | Security-relevant only if it breaks contracts/policies |
+| "Different outputs across two parsers are always bugs." | They may serve different grammars |
+| "Fuzzer should hit as many cases as possible." | Oracles, shrinking, and root cause matter more |
+| "Data from DB is trusted." | Stored/second-order injection still happens |
+| "With fuzzing we can skip parameterized SQL." | Fuzzing does not replace prevention |
+| "Fuzzing production is more realistic." | Test controlled, authorized environments without DoS |
+| "Corpus only needs known payloads." | Boundary/metamorphic/differential cases are needed too |
+| "Fixing one endpoint fixes the whole system." | Coverage across all routes, consumers, exports is needed |
+| "Parser versions aren't needed in bug reports." | Implementations/versions alter semantics |
+| "Visually identical characters share identity." | Unicode canonicalization requires explicit policy |
 
-## 66. Checklist rà soát encoding fuzzing
+## 66. Encoding fuzzing review checklist
 
-### Xác định scope và kiến trúc
+### Scope and architecture
 
-- [ ] Đã liệt kê các HTTP/API/queue/file/DB/browser/tool boundaries có đổi encoding?
-- [ ] Mỗi field có document contract: bytes, charset, Unicode form, grammar, length, identity semantics?
-- [ ] Biết tầng nào thực hiện URL percent-decoding, HTML entity-decoding, JSON/XML parsing?
-- [ ] Biết tầng nào normalize NFC/NFKC, casefold, trim hoặc thay invalid characters?
-- [ ] Đã phân biệt user text, opaque identifiers, signed bytes, filenames, URLs và secrets?
-- [ ] Có diagram từ raw input tới interpreter/sink cuối và các điểm authorize?
-- [ ] Có endpoint/consumer nào parse lại dữ liệu đã được parse upstream?
-- [ ] Có import/export/admin/preview/email/AI flows có khả năng second-order injection?
-- [ ] Có business requirement cho Unicode/giao thức legacy và explicit replacement policy?
-- [ ] Nếu framework thay version, có theo dõi encoding behavior change?
+- [ ] Listed all HTTP/API/queue/file/DB/browser/tool boundaries that change encoding?
+- [ ] Each field has a documented contract: bytes, charset, Unicode form, grammar, length, identity semantics?
+- [ ] Identified which layer performs URL percent-decoding, HTML entity-decoding, JSON/XML parsing?
+- [ ] Identified which layer performs NFC/NFKC, casefold, trim, or invalid character replacement?
+- [ ] Distinguished user text, opaque identifiers, signed bytes, filenames, URLs, and secrets?
+- [ ] Mapped diagrams from raw input to final interpreters/sinks and authorization points?
+- [ ] Checked if any endpoint/consumer re-parses data already parsed upstream?
+- [ ] Checked import/export/admin/preview/email/AI flows for second-order injection?
+- [ ] Documented business requirements for Unicode/legacy protocols and explicit replacement policies?
+- [ ] Tracked encoding behavior changes when upgrading framework versions?
 
-### Sinh dữ liệu và giới hạn
+### Data generation and limits
 
-- [ ] Seed corpus gồm ASCII, Unicode NFC/NFD, emoji, combining sequences?
-- [ ] Có malformed UTF-8: overlong, truncated, surrogate, out-of-range, lone continuation?
-- [ ] Có UTF-16 lone surrogate và JSON `\uXXXX` escape cases?
-- [ ] Có percent encoding, double encoding, malformed percent và plus/space variants?
-- [ ] Có HTML named/numeric entity references và entity-like literal text?
-- [ ] Có path separators/dot segments và platform-specific filename policy?
-- [ ] Có IDNA/URL authority/scheme/host normalization tests nếu xử lý links/SSRF?
-- [ ] Có XML charset/BOM/entity và LDAP filter/DN contexts nếu stack sử dụng?
-- [ ] Có CSV/formula-like cells, CRLF/control/log viewer test cases?
-- [ ] Có Base64/multipart/compressed input và decoded/expanded size limits?
-- [ ] Có corpus chứa template delimiters/JS/CSS contexts khi sản phẩm sử dụng?
-- [ ] Có test encoded prompt text là **untrusted data** trong AI/tool workflow?
-- [ ] Có max byte/code-point/array/depth/examples/time/memory/concurrency?
-- [ ] Fuzzing chỉ chạy trên sandbox/test data và không chạm side effects production?
-- [ ] Có seed/reproducer ghi lại được và corpus minimization?
+- [ ] Seed corpus covers ASCII, Unicode NFC/NFD, emoji, combining sequences?
+- [ ] Covers malformed UTF-8: overlong, truncated, surrogate, out-of-range, lone continuation?
+- [ ] Covers UTF-16 lone surrogates and JSON `\uXXXX` escape cases?
+- [ ] Covers percent encoding, double encoding, malformed percents, and plus/space variants?
+- [ ] Covers HTML named/numeric entity references and entity-like literal text?
+- [ ] Covers path separators/dot segments and platform-specific filename policies?
+- [ ] Covers IDNA/URL authority/scheme/host normalization tests if handling links/SSRF?
+- [ ] Covers XML charset/BOM/entity and LDAP filter/DN contexts if used by the stack?
+- [ ] Covers CSV/formula-like cells, CRLF/control/log viewer test cases?
+- [ ] Covers Base64/multipart/compressed inputs and decoded/expanded size limits?
+- [ ] Corpus includes template delimiters/JS/CSS contexts where used by the product?
+- [ ] Tested encoded prompt text as **untrusted data** in AI/tool workflows?
+- [ ] Enforced max bytes/code-points/arrays/depth/examples/time/memory/concurrency?
+- [ ] Fuzzing runs only in sandboxes/test data without touching production side effects?
+- [ ] Seeds/reproducers are recorded with corpus minimization?
 
-### Oracles và bảo vệ theo ngữ cảnh
+### Oracles and context-specific protections
 
-- [ ] Các kiểm soát validate/authorize **giá trị thực được dùng ở sink**?
-- [ ] Có invariant parser agreement giữa gateway, router, backend và downstream?
-- [ ] Không có unplanned second percent-decode sau allowlist check?
-- [ ] Invalid encodings bị reject hoặc replace nhất quán theo contract?
-- [ ] Giá trị canonical không tạo collision ngoài policy ở DB/cache/AuthZ?
-- [ ] Không silently truncate identifier/token/chữ ký hoặc resource key?
-- [ ] SQL dùng parameterized query; dynamic identifiers có allowlist constant?
-- [ ] NoSQL operator objects được ràng buộc schema và typed APIs?
-- [ ] LDAP filter/DN encoding và XPath variable binding đúng context?
-- [ ] OS process dùng fixed executable/argv, argument/path sandbox policy?
-- [ ] HTML text/quoted attribute output encoding đúng; DOM không parse raw text?
-- [ ] URL attributes/redirects/SSRF có parser/host/scheme/redirect policy?
-- [ ] HTML-embedded JSON/JavaScript/CSS không được bảo vệ chỉ bằng generic HTML escape?
-- [ ] XML external entity resolution bị vô hiệu theo threat model?
-- [ ] CSV export có cấu trúc đúng và formula-injection policy theo viewer?
-- [ ] Logs/headers không tạo records/fields giả qua CR/LF/control characters?
-- [ ] Template/expression source không đến từ raw data không được phép?
-- [ ] Tool requests/side effects đều được authorize, không tin prompt/document text?
-- [ ] Test có quan sát DB writes, files/processes, DOM nodes, redirects, logs hoặc tool decisions ngoài HTTP status?
+- [ ] Controls validate/authorize **the exact value consumed at the sink**?
+- [ ] Parser-agreement invariants hold across gateway, router, backend, and downstream?
+- [ ] No unplanned second percent-decode occurs after allowlist checks?
+- [ ] Invalid encodings are rejected or replaced consistently per contract?
+- [ ] Canonical values create no off-policy collisions in DB/cache/AuthZ?
+- [ ] Identifiers/tokens/signatures or resource keys are never silently truncated?
+- [ ] SQL uses parameterized queries; dynamic identifiers use constant allowlists?
+- [ ] NoSQL operator objects are constrained by schemas and typed APIs?
+- [ ] LDAP filter/DN encoding and XPath variable binding match context?
+- [ ] OS processes use fixed executables/argv with argument/path sandbox policies?
+- [ ] HTML text/quoted-attribute output encoding is correct; DOM never parses raw text?
+- [ ] URL attributes/redirects/SSRF enforce parser/host/scheme/redirect policies?
+- [ ] HTML-embedded JSON/JavaScript/CSS are not protected solely by generic HTML escaping?
+- [ ] XML external entity resolution is disabled per threat model?
+- [ ] CSV exports use proper structure and viewer-appropriate formula-injection policies?
+- [ ] Logs/headers cannot forge records/fields via CR/LF/control characters?
+- [ ] Template/expression sources never originate from unauthorized raw data?
+- [ ] Tool requests/side effects are authorized without trusting prompt/document text?
+- [ ] Tests observe DB writes, files/processes, DOM nodes, redirects, logs, or tool decisions beyond HTTP status?
 
-### Differential, regression và CI
+### Differential, regression, and CI
 
-- [ ] Có baseline từ đúng library/framework/browser/OS versions sẽ deploy?
-- [ ] Differential tests chỉ so implementations có liên hệ thật với kiến trúc?
-- [ ] Metamorphic relations được định nghĩa theo contract, không ép mọi string round-trip?
-- [ ] Stateful tests đi qua store→read→render/query/export, không chỉ input handler?
-- [ ] Có negative tests: các input bất thường **nhưng hợp lệ** không bị chặn quá tay?
-- [ ] Có tests boundary max−1/max/max+1 theo đúng đơn vị đã công bố?
-- [ ] Có test malformed encodings không làm hệ thống crash/DoS/leak exception?
-- [ ] Có tests gateway direct/through-proxy trong môi trường được phép?
-- [ ] Có tests Unicode identity collisions và cross-tenant authorization?
-- [ ] Có tests signature verification trên exact bytes nếu nhận signed webhooks?
-- [ ] Có tests browser DOM structure khi reinsert entity-like text?
-- [ ] Có tests template/AI tools không nhận quyền qua chuỗi được decode?
-- [ ] Có budget cho PR/nightly/pre-release fuzz tests và test-data teardown?
-- [ ] Các false positives được phân loại theo grammar/policy khác, không xóa test thiếu lý do?
-- [ ] Mỗi failure có minimized input, code points/bytes, parser versions và expected/actual?
-- [ ] Có owner/review/rollout khi sửa canonicalization hoặc thay thư viện decoding?
-- [ ] Có regression test khóa bug đã sửa và verify trên sink thực?
+- [ ] Baselines match exact library/framework/browser/OS versions to be deployed?
+- [ ] Differential tests compare only implementations genuinely connected in the architecture?
+- [ ] Metamorphic relations follow the contract rather than forcing all strings to round-trip?
+- [ ] Stateful tests span store→read→render/query/export, not only input handlers?
+- [ ] Negative tests verify unusual **yet valid** inputs are not over-blocked?
+- [ ] Boundary tests cover max−1/max/max+1 in the exact published unit?
+- [ ] Tests confirm malformed encodings do not crash/DoS/leak exceptions?
+- [ ] Gateway direct vs through-proxy tests run in authorized environments?
+- [ ] Unicode identity collisions and cross-tenant authorization are tested?
+- [ ] Signature verification tests exact bytes if accepting signed webhooks?
+- [ ] Browser DOM structure is tested when entity-like text is reinserted?
+- [ ] Templates/AI tools gain no privileges via decoded strings?
+- [ ] Budgets exist for PR/nightly/pre-release fuzz tests and test-data teardown?
+- [ ] False positives are classified by differing grammar/policy instead of deleting tests arbitrarily?
+- [ ] Each failure includes minimized input, code points/bytes, parser versions, and expected/actual?
+- [ ] Owner/review/rollout processes exist when changing canonicalization or decoding libraries?
+- [ ] Regression tests lock fixed bugs and verify against real sinks?
 
-## 67. Ghi nhớ
+## 67. Key takeaways
 
-**Encoding fuzzing** là cách tạo, biến đổi và kiểm chứng những **biểu diễn khác nhau của dữ liệu** để tìm ra nơi validation, authorization hoặc interpreter hiểu một giá trị không nhất quán. Lỗi thường xuất hiện khi một tầng kiểm tra một representation, còn tầng sau decode/normalize rồi xử lý **một representation khác**.
+**Encoding fuzzing** creates, transforms, and tests **different representations of data** to pinpoint where validation, authorization, or interpreters interpret a value inconsistently. Bugs typically emerge when one layer checks one representation, while a downstream layer decodes/normalizes and acts on **a different representation**.
 
-Mười nguyên tắc quan trọng:
+Ten core principles:
 
-1. **Biết đúng lớp dữ liệu:** Raw bytes, URL component, form query, Unicode string, JSON, HTML, CSS hay command arguments có grammar khác nhau.
-2. **Mỗi parser theo contract:** Không decode “thêm cho chắc” hoặc chọn charset fallback tùy tiện.
-3. **Validate canonical final value:** Ràng buộc kiểu, grammar, length và identity ở nơi dữ liệu thực được sử dụng.
-4. **Không normalize bừa bãi:** Display name, search text, opaque ID, password và signed bytes có nhu cầu khác nhau.
-5. **Giữ trust boundary đến sink:** Dữ liệu đã lưu/encode/parse vẫn không tự thành SQL, HTML, shell, template hoặc AI instruction.
-6. **Dùng safe APIs:** Parameterized SQL, typed queries, argv arrays, DOM text binding, contextual output encoding và tool authorization.
-7. **Fuzz có oracle:** Không crash/HTTP 200 chưa đủ; phải quan sát quyền, cấu trúc, side effects và tính nhất quán.
-8. **Dùng nhiều phương pháp:** Seed corpus, property-based, metamorphic, differential và stateful fuzzing bổ sung cho nhau.
-9. **Giới hạn mọi nguồn lực:** Size, depth, examples, memory, thời gian, concurrency, logging và downstream calls.
-10. **Giữ regression nhỏ và rõ:** Lưu transformation chain, seed, versions, parser outcome và test đã thu nhỏ để ngăn tái diễn.
+1. **Know the data layer:** Raw bytes, URL components, form queries, Unicode strings, JSON, HTML, CSS, or command arguments have distinct grammars.
+2. **Each parser per contract:** Never decode "extra to be safe" or choose arbitrary charset fallbacks.
+3. **Validate the final canonical value:** Enforce type, grammar, length, and identity where data is actually consumed.
+4. **Do not normalize blindly:** Display names, search text, opaque IDs, passwords, and signed bytes have different needs.
+5. **Maintain trust boundaries to the sink:** Stored/encoded/parsed data must never become SQL, HTML, shell, template, or AI instructions.
+6. **Use safe APIs:** Parameterized SQL, typed queries, argv arrays, DOM text binding, contextual output encoding, and tool authorization.
+7. **Fuzz with oracles:** No crash/HTTP 200 is insufficient; observe permissions, structure, side effects, and consistency.
+8. **Combine methods:** Seed corpora, property-based, metamorphic, differential, and stateful fuzzing complement one another.
+9. **Bound all resources:** Size, depth, examples, memory, time, concurrency, logging, and downstream calls.
+10. **Keep regressions small and clear:** Record transformation chains, seeds, versions, parser outcomes, and minimized tests to prevent recurrence.
 
-**Bất biến quan trọng nhất:** **Sau mọi phép mã hóa, giải mã, Unicode normalization hoặc chuyển đổi định dạng, giá trị được xử lý tại SQL/NoSQL, HTML/DOM, filesystem, shell, LDAP/XPath, template, log hay công cụ AI phải vẫn thỏa chính sách mà ứng dụng đã kiểm tra và phân quyền. Không một biến thể biểu diễn nào được phép tự biến dữ liệu chưa tin cậy thành cú pháp hoặc quyền thực thi.**
-
-
-
-
-
-
-
+**Most important invariant:** **After every encoding, decoding, Unicode normalization, or format conversion, the value processed at SQL/NoSQL, HTML/DOM, filesystem, shell, LDAP/XPath, template, log, or AI tool sinks must still satisfy the policy the application validated and authorized. No representation variant may ever turn untrusted data into syntax or execution privilege.**

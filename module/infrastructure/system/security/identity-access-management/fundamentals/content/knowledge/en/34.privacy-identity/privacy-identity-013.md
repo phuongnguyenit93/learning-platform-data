@@ -1,329 +1,329 @@
-# Privacy audit: kiểm toán quyền riêng tư trong hệ thống IAM
+# Privacy Audit: Auditing Privacy in IAM Systems
 
-## 1. Privacy audit cần trả lời điều gì?
+## 1. What Must a Privacy Audit Answer?
 
-Privacy audit là hoạt động đánh giá có hệ thống, dựa trên tiêu chí và bằng chứng, để xác định dữ liệu được thu thập, sử dụng, chia sẻ, bảo vệ và kết thúc vòng đời có phù hợp với phạm vi đã xác lập hay không.
+A privacy audit is a systematic, criteria- and evidence-based evaluation to determine whether data collection, use, sharing, protection, and end-of-lifecycle handling align with established scope.
 
-Trong IAM, dữ liệu không chỉ là hồ sơ người dùng. Nó còn có thể gồm thuộc tính, membership, thông tin liên hệ khôi phục, chứng cứ xác minh danh tính, sự kiện đăng nhập, dấu hiệu thiết bị, phiên và các liên kết giữa tài khoản.
+In IAM, data is not limited to user profiles. It can also include attributes, memberships, recovery contact info, identity proofing evidence, login events, device signals, sessions, and links between accounts.
 
-Một hệ thống có xác thực mạnh vẫn có thể trả thừa thuộc tính cho ứng dụng. Một kho dữ liệu được mã hóa vẫn có thể lưu chứng cứ quá lâu. Một tài khoản hỗ trợ có quyền hợp lệ vẫn có thể truy cập nhiều dữ liệu hơn công việc yêu cầu.
+A system with strong authentication can still return excess attributes to applications. An encrypted data store can still retain evidence too long. A support account with valid permissions can still access more data than the job requires.
 
-Vì vậy, privacy audit cần đi xa hơn câu hỏi “dữ liệu có được bảo vệ khỏi người ngoài không?”. Nó còn xem xét mục đích sử dụng, lượng dữ liệu, bên nhận, người được xem và vòng đời thực tế.
+Therefore, a privacy audit must go beyond "is data protected from outsiders?" It also examines usage purpose, data volume, recipients, authorized viewers, and actual lifecycle.
 
-Bài học sử dụng tình huống công ty An Bình có SSO, quản lý vòng đời tài khoản, hỗ trợ khôi phục và tích hợp dịch vụ xác minh danh tính. Những ví dụ và phát hiện dưới đây là tình huống minh họa cho phương pháp kiểm toán.
+This lesson uses the scenario of An Binh company, which operates SSO, account lifecycle management, recovery support, and an integrated identity verification service. The examples and findings below illustrate audit methodology.
 
-## 2. Phân biệt kiểm toán với log và các hoạt động liên quan
+## 2. Distinguishing Auditing from Logging and Related Activities
 
-| Hoạt động | Trọng tâm | Giới hạn nếu chỉ làm riêng hoạt động đó |
+| Activity | Primary Focus | Limitation If Done Alone |
 | --- | --- | --- |
-| Thu thập audit log | Ghi nhận sự kiện để có thể đối chiếu | Có log không chứng minh luồng xử lý phù hợp |
-| Access review | Xem quyền được cấp có còn cần thiết không | Có thể chưa kiểm tra dữ liệu thực sự được trả hoặc lưu |
-| Kiểm tra bảo mật | Đánh giá khả năng ngăn truy cập, thay đổi hoặc lạm dụng | Có thể chưa xét mục đích và dữ liệu thu thập thừa |
-| Privacy audit | Đối chiếu việc xử lý dữ liệu với tiêu chí riêng tư và phạm vi đã xác lập | Cần bằng chứng thực tế, không chỉ tài liệu mô tả |
-| Theo dõi vận hành | Nhận biết lỗi, tải và tình trạng hệ thống | Hệ thống hoạt động tốt vẫn có thể chia sẻ dữ liệu quá rộng |
+| Collecting audit logs | Recording events for traceability | Having logs does not prove processing flows are appropriate |
+| Access review | Reviewing whether granted permissions remain necessary | May miss inspecting what data is actually returned or stored |
+| Security testing | Assessing ability to prevent unauthorized access, alteration, or abuse | May miss examining purpose and excess data collection |
+| Privacy audit | Checking data processing against privacy criteria and established scope | Requires real evidence, not just descriptive documentation |
+| Operational monitoring | Detecting errors, load, and system health | A healthy system can still share data too broadly |
 
-Một sự kiện ghi “nhân viên A đã xem hồ sơ” giúp xác định hành động. Privacy audit còn cần hỏi việc xem đó có thuộc công việc được giao không, có cần toàn bộ hồ sơ không và các bản sao sau đó được kiểm soát ra sao.
+An event recording "staff A viewed profile" helps identify an action. A privacy audit also asks whether that view belonged to an assigned task, whether the full profile was needed, and how subsequent copies were controlled.
 
-Cũng không đồng nhất privacy audit với việc tìm một danh sách lỗi cố định. Tiêu chí cần phù hợp với mục đích, kiến trúc và loại dữ liệu của hệ thống đang được xem xét.
+Also avoid equating a privacy audit with checking off a fixed bug list. Criteria must fit the purpose, architecture, and data types of the system under review.
 
-Kết luận phải nói rõ phạm vi và thời điểm. Kiểm tra một số ứng dụng hoặc một số luồng không đủ để tuyên bố toàn bộ hệ thống không có vấn đề riêng tư.
+Conclusions must state scope and timeframe explicitly. Inspecting a few applications or flows is insufficient to declare the entire system free of privacy issues.
 
-## 3. Xác lập phạm vi và tiêu chí trước khi thu thập bằng chứng
+## 3. Establishing Scope and Criteria Before Collecting Evidence
 
-Một phạm vi kiểm toán có ích cần nêu rõ:
+A useful audit scope should specify:
 
-- Hệ thống, môi trường và khoảng thời gian được đánh giá.
-- Nhóm chủ thể và loại dữ liệu liên quan.
-- Các luồng xử lý sẽ được xem xét.
-- Bên nhận và hệ thống phụ thuộc nằm trong phạm vi.
-- Tiêu chí đối chiếu và phiên bản tài liệu áp dụng.
-- Quyền truy cập, cách lấy mẫu và giới hạn thao tác của người kiểm toán.
-- Đầu ra và người chịu trách nhiệm xử lý phát hiện.
+- Systems, environments, and timeframe under evaluation.
+- Subject populations and relevant data categories.
+- Processing flows to be reviewed.
+- In-scope recipients and dependent systems.
+- Reference criteria and applicable document versions.
+- Auditor access permissions, sampling approach, and operational limits.
+- Outputs and owners accountable for remediating findings.
 
-Ví dụ, An Bình có thể chọn phạm vi “thuộc tính phát hành qua SSO và các luồng xuất dữ liệu của bộ phận hỗ trợ”, thay vì ghi chung “kiểm toán IAM”.
+For example, An Binh can choose the scope "attributes released via SSO and data export flows of the support department," rather than writing vaguely "IAM audit."
 
-Tiêu chí nên đủ cụ thể để đối chiếu:
+Criteria should be specific enough to check against:
 
-| Tiêu chí quá rộng | Tiêu chí có thể kiểm tra |
+| Overly Broad Criterion | Verifiable Criterion |
 | --- | --- |
-| Chỉ chia sẻ dữ liệu cần thiết | Mỗi client chỉ nhận tập thuộc tính đã xác định cho luồng tương ứng |
-| Chỉ người được phép mới xem dữ liệu | Vai trò hỗ trợ chỉ xem trường và tài khoản thuộc phạm vi vụ việc |
-| Không giữ dữ liệu quá lâu | Từng loại dữ liệu đi theo lịch và điều kiện kết thúc đã được xác lập |
-| Kiểm soát bên thứ ba | Tập dữ liệu truyền, bên nhận và việc lưu giữ có thể được đối chiếu |
-| Có khả năng kiểm toán | Những thao tác nhạy cảm có bằng chứng phù hợp để truy lại |
+| Share only necessary data | Each client receives only the attribute set defined for its corresponding flow |
+| Only authorized people view data | Support roles view only fields and accounts within case scope |
+| Do not keep data too long | Each data category follows an established schedule and end condition |
+| Third-party controls | Transmitted dataset, recipients, and retention can be reconciled |
+| Auditability | Sensitive operations have adequate evidence to trace back |
 
-Tiêu chí có thể lấy từ thiết kế được phê duyệt, chính sách dữ liệu, hợp đồng tích hợp hoặc yêu cầu quản trị áp dụng cho phạm vi. Cần chỉ rõ nguồn và không âm thầm thay đổi tiêu chí trong lúc đánh giá.
+Criteria can come from approved designs, data policies, integration contracts, or governance requirements applicable to the scope. Identify sources explicitly and do not silently alter criteria mid-evaluation.
 
-Nếu chưa có mô tả mục đích hoặc lịch lưu giữ, đó là khoảng trống cần ghi nhận. Không tự sáng tác một giá trị rồi coi hệ thống đạt hoặc không đạt theo giá trị đó.
+If purpose descriptions or retention schedules do not yet exist, record that as a gap. Do not invent a threshold on the spot and mark the system passing or failing against it.
 
-## 4. Lập bản đồ dữ liệu thực tế
+## 4. Mapping Actual Data Flows
 
-Một sơ đồ kiểm toán cần theo dữ liệu từ nguồn tới các bản sao và bên nhận:
+An audit diagram should follow data from sources through copies and recipients:
 
 ~~~mermaid
 flowchart LR
-    A[Nguồn danh tính] --> B[Directory và nhà cung cấp danh tính]
-    B --> C[Ứng dụng và API]
-    B --> D[Khôi phục và xác minh danh tính]
-    B --> E[Log và telemetry]
-    C --> F[Cache và dữ liệu ứng dụng]
-    D --> G[Nhà cung cấp hoặc bộ phận hỗ trợ]
-    E --> H[Điều tra và phân tích]
-    F --> I[File xuất và backup]
+    A[Identity Source] --> B[Directory and Identity Provider]
+    B --> C[Applications and APIs]
+    B --> D[Recovery and Identity Proofing]
+    B --> E[Logs and Telemetry]
+    C --> F[Caches and Application Data]
+    D --> G[Providers or Support Department]
+    E --> H[Investigation and Analytics]
+    F --> I[Exports and Backups]
 ~~~
 
-Sơ đồ là điểm bắt đầu để tìm bằng chứng, không phải bằng chứng rằng mọi luồng đều đã được kiểm soát.
+The diagram is a starting point to look for evidence, not proof that every flow is already controlled.
 
-Với mỗi đường đi, ghi nhận loại dữ liệu, mục đích, bên gửi, bên nhận, quyền truy cập và vòng đời. Sau đó đối chiếu với cấu hình, mã xử lý hoặc quan sát được phép để tìm các đường không nằm trong tài liệu.
+For each path, record data type, purpose, sender, recipient, access permissions, and lifecycle. Then cross-check against configurations, processing code, or permitted observations to uncover undocumented paths.
 
-Những vị trí dễ bị bỏ sót gồm:
+Easily overlooked places include:
 
-- File xuất từ màn hình quản trị hoặc công cụ hỗ trợ.
-- Log chứa toàn bộ request, response hoặc token.
-- Cache và kết quả tìm kiếm được lưu lâu hơn dự kiến.
-- Văn bản OCR, ảnh tạm và dữ liệu dẫn xuất từ proofing.
-- Môi trường thử nghiệm dùng bản sao dữ liệu thật.
-- Kho phân tích và công cụ chẩn đoán.
-- Hàng đợi lỗi hoặc dữ liệu phát lại.
-- Backup và bản sao do bên cung cấp giữ.
+- Export files from admin screens or support tools.
+- Logs containing full requests, responses, or tokens.
+- Caches and search results retained longer than intended.
+- OCR text, temporary photos, and derived data from proofing.
+- Test environments using copies of real data.
+- Analytics stores and diagnostic tools.
+- Dead-letter queues or replayed data.
+- Backups and copies retained by providers.
 
-Danh tính workload cũng cần nằm trong bản đồ. Dịch vụ tự động có thể được cấp quyền đọc hồ sơ con người, xuất danh sách hoặc chuyển dữ liệu tới một hệ thống khác.
+Workload identities belong on the map too. Automated services may hold permissions to read human profiles, export lists, or transfer data to another system.
 
-Không chỉ kiểm kê tài khoản người dùng rồi bỏ qua quyền của connector, pipeline và tài khoản dịch vụ.
+Do not inventory only human user accounts while overlooking connector, pipeline, and service account permissions.
 
-## 5. Chọn bằng chứng và kiểm soát chất lượng của bằng chứng
+## 5. Selecting Evidence and Controlling Evidence Quality
 
-Privacy audit thường cần kết hợp nhiều loại bằng chứng:
+Privacy audits usually require combining multiple evidence types:
 
-| Loại bằng chứng | Có thể chứng minh điều gì? | Giới hạn |
+| Evidence Type | What Can It Prove? | Limitations |
 | --- | --- | --- |
-| Tài liệu mục đích và luồng dữ liệu | Phạm vi dự kiến và trách nhiệm | Có thể khác với triển khai hiện tại |
-| Cấu hình IAM và ứng dụng | Quyền, mapping, bộ lọc, lịch lưu giữ | Không chứng minh mọi lần thực thi đều đúng |
-| Mẫu response hoặc claim được kiểm soát | Dữ liệu thực tế được trả trong tình huống thử | Chỉ đại diện cho tình huống và phiên bản đã thử |
-| Audit event và bản ghi vận hành | Hành động đã xảy ra trong phạm vi được ghi | Có thể thiếu, trùng hoặc không đủ ngữ cảnh |
-| Báo cáo xử lý vòng đời | Những tác vụ đã thực hiện và lỗi | Một báo cáo thành công chưa chứng minh mọi bản sao đã kết thúc |
-| Phỏng vấn người vận hành | Hiểu quy trình và ngoại lệ | Cần đối chiếu với nguồn độc lập khi có thể |
+| Purpose and data-flow documentation | Intended scope and responsibilities | May differ from current implementation |
+| IAM and application configs | Permissions, mappings, filters, retention schedules | Does not prove every runtime execution conforms |
+| Controlled response or claim samples | Actual data returned in test scenarios | Represents only tested scenarios and versions |
+| Audit events and operational records | Actions that occurred within logged scope | May be missing, duplicated, or lack context |
+| Lifecycle execution reports | Tasks executed and errors | A success report does not prove all copies ended |
+| Operator interviews | Understanding of processes and exceptions | Corroborate with independent sources when possible |
 
-Bằng chứng cần có nguồn, thời điểm, phạm vi và mối liên hệ với tiêu chí. Ảnh chụp một màn hình không ghi môi trường hoặc phiên bản sẽ khó dùng để xác nhận trạng thái.
+Evidence needs a source, timestamp, scope, and link to criteria. A screenshot missing environment or version details is hard to use to confirm state.
 
-Cũng cần biết dữ liệu đã bị lọc, lấy mẫu hoặc tổng hợp như thế nào. Không tìm thấy một sự kiện trong log không tự chứng minh sự kiện đó chưa từng xảy ra.
+Also understand how data was filtered, sampled, or aggregated. Not finding an event in logs does not by itself prove the event never happened.
 
-Nếu hai nguồn mâu thuẫn, ghi rõ mâu thuẫn và điều tra theo phạm vi được phép. Không chọn nguồn thuận lợi hơn chỉ để kết luận đạt.
+If two sources conflict, document the conflict and investigate within authorized scope. Do not cherry-pick the favorable source just to conclude pass.
 
-Bằng chứng của một kiểm soát nên phản ánh cả trường hợp được phép và trường hợp bị giới hạn. Ví dụ, việc người hỗ trợ xem được phần hồ sơ cần thiết chưa chứng minh họ không thể gọi API để lấy thêm trường.
+Evidence for a control should cover both allowed cases and restricted cases. For example, proving support staff can view needed profile fields does not prove they cannot call an API to fetch extra fields.
 
-## 6. Lấy mẫu theo rủi ro và nói rõ giới hạn
+## 6. Risk-Based Sampling and Stating Limits Clearly
 
-Không phải đợt kiểm toán nào cũng có thể kiểm tra mọi bản ghi và mọi giao dịch. Lấy mẫu giúp sử dụng nguồn lực, nhưng phải công bố cách chọn và giới hạn suy rộng.
+Not every audit can inspect every record and every transaction. Sampling optimizes resources, yet selection methods and generalization limits must be disclosed.
 
-Có thể ưu tiên những luồng có:
+Prioritize flows featuring:
 
-- Dữ liệu nhạy cảm hoặc chứng cứ danh tính.
-- Quyền xem chi tiết, tải xuống hoặc xuất hàng loạt.
-- Nhiều bên nhận hoặc khả năng chuyển tiếp.
-- Thay đổi gần đây về schema, claim hoặc tích hợp.
-- Ngoại lệ lưu giữ hoặc truy cập đặc quyền.
-- Lịch sử lỗi hoặc khoảng trống bằng chứng.
+- Sensitive data or identity proofing evidence.
+- Detailed view, download, or bulk export permissions.
+- Multiple recipients or forwarding capability.
+- Recent changes to schemas, claims, or integrations.
+- Retention exceptions or privileged access.
+- Error histories or evidence gaps.
 
-Mẫu theo rủi ro không phải mẫu ngẫu nhiên đại diện cho toàn hệ thống. Nếu chọn ba client có khả năng nhận nhiều thuộc tính nhất, kết quả không cho biết tỷ lệ lỗi của mọi client hoặc mọi người dùng.
+Risk-based samples are not random samples representing the whole system. Picking the three clients likely to receive the most attributes does not reveal the defect rate across all clients or all users.
 
-Nên tách các loại bao phủ: đã kiểm tra cấu hình bao nhiêu tích hợp, đã thử luồng bao nhiêu và đã đối chiếu sự kiện trong khoảng nào.
+Separate coverage types: how many integrations had configs reviewed, how many had flows tested, and what timeframe of events was reconciled.
 
-Ví dụ:
+Example:
 
 ~~~text
-Phạm vi cấu hình: 8 client SSO được xem xét.
+Configuration scope: 8 SSO clients reviewed.
 
-Phạm vi thực thi: 3 client được thử bằng tài khoản tổng hợp,
-gồm 2 client có mapping cần kiểm tra sâu.
+Execution scope: 3 clients tested with synthetic accounts,
+including 2 clients with mappings needing deep inspection.
 
-Giới hạn: chưa thử mọi tổ hợp vai trò, tenant và trạng thái tài khoản.
+Limitations: not all combinations of roles, tenants, and account states were tested.
 ~~~
 
-Không chuyển mô tả trên thành tuyên bố “đã kiểm tra toàn bộ dữ liệu SSO”.
+Do not turn that description into a claim of "audited all SSO data."
 
-Khi phát hiện vấn đề có thể lặp ở nhiều nơi, mở rộng phạm vi kiểm tra một cách có chủ đích và ghi lại thay đổi. Không cần tải thêm hồ sơ thật nếu có thể xác nhận cơ chế bằng cấu hình và dữ liệu tổng hợp.
+When uncovering an issue likely repeated elsewhere, expand inspection scope deliberately and record the change. There is no need to pull additional real profiles if mechanisms can be confirmed using configuration and synthetic data.
 
-## 7. Kiểm tra mục đích, lượng dữ liệu và thuộc tính được chia sẻ
+## 7. Auditing Purpose, Data Volume, and Shared Attributes
 
-Với mỗi trường hoặc nhóm dữ liệu, cần đối chiếu nhu cầu đã xác định với việc thu thập và sử dụng thực tế.
+For each field or data group, compare defined needs against actual collection and usage.
 
-Một số câu hỏi:
+Questions include:
 
-| Điểm kiểm tra | Câu hỏi bằng chứng |
+| Checkpoint | Evidence Question |
 | --- | --- |
-| Mục đích | Có xác định được dữ liệu đang phục vụ luồng nào không? |
-| Giảm thiểu | Những trường thực tế nhận có cần cho luồng đó không? |
-| Bên nhận | Client hoặc dịch vụ nào nhận dữ liệu? |
-| Chuyển tiếp | Dữ liệu có được sao chép sang nơi khác không? |
-| Thay đổi | Schema hoặc mapper mới có làm mở rộng dữ liệu trả về không? |
+| Purpose | Can you identify which flow the data serves? |
+| Minimization | Are the fields actually received necessary for that flow? |
+| Recipients | Which clients or services receive the data? |
+| Forwarding | Is data copied elsewhere? |
+| Changes | Did new schemas or mappers expand returned data? |
 
-Trong SSO, cần xem mapping theo client và dữ liệu thực tế được phát hành. Một scope có tên hợp lý không chứng minh token hoặc API response chỉ chứa dữ liệu cần thiết.
+In SSO, inspect per-client mappings and actually issued data. A reasonable-sounding scope name does not prove tokens or API responses contain only needed data.
 
-Token được ký cũng không tự làm nội dung trở nên bí mật với bên nhận. Nếu thuộc tính không cần thiết đã được đưa vào token, việc kiểm tra chữ ký đúng không giải quyết vấn đề chia sẻ thừa.
+Signed tokens also do not make contents confidential to recipients. If unneeded attributes are placed inside tokens, valid signature verification does not resolve excess sharing.
 
-Ở API, không chỉ nhìn giao diện. Giao diện có thể che số điện thoại nhưng response vẫn trả giá trị đầy đủ. Kiểm toán cần đối chiếu quyền và bộ lọc dữ liệu ở phía thực thi.
+For APIs, do not look only at the UI. A UI might mask phone numbers while responses still return full values. Audits must check permissions and data filters at the enforcement layer.
 
-Một thay đổi mục đích như dùng log xác thực để phân tích hiệu suất cá nhân cần được nhận diện rõ. Không coi dữ liệu có sẵn trong hệ thống là bằng chứng rằng mọi hoạt động tái sử dụng đều đã được xác lập.
+A purpose change—such as using authentication logs to analyze individual performance—must be explicitly identified. Do not treat data availability in the system as proof that every reuse activity has been established.
 
-## 8. Kiểm tra người được xem và phạm vi công việc
+## 8. Auditing Who Can View Data and Job Scope
 
-Quyền đọc dữ liệu cần được đối chiếu với nhiệm vụ, phạm vi và bối cảnh.
+Data read permissions must be checked against duties, scope, and context.
 
-Các nhóm thường cần xem xét gồm:
+Groups commonly needing review include:
 
-- Nhân viên hỗ trợ tài khoản.
-- Người vận hành IAM.
-- Người đánh giá chứng cứ danh tính.
-- Nhóm điều tra bảo mật.
-- Người quản trị dữ liệu và hệ thống quan sát.
-- Workload có quyền truy vấn hoặc xuất dữ liệu.
+- Account support staff.
+- IAM operators.
+- Identity evidence reviewers.
+- Security investigation teams.
+- Data and observability system administrators.
+- Workloads with query or export permissions.
 
-RBAC có thể giới hạn vai trò, nhưng một vai trò rộng vẫn có thể đọc nhiều tài khoản hoặc nhiều trường hơn nhu cầu. Cần xem thêm phạm vi tenant, vụ việc, tập dữ liệu hoặc điều kiện truy cập tương ứng.
+RBAC can restrict roles, yet a broad role may still read more accounts or more fields than needed. Also check tenant, case, dataset scopes, or corresponding access conditions.
 
-Kiểm tra nên bao gồm các thao tác ít xuất hiện trên giao diện chính: tải file, xuất CSV, gọi endpoint phụ, xem log chi tiết và dùng tài khoản dịch vụ.
+Checks should cover actions less visible in main UIs: file downloads, CSV exports, auxiliary endpoints, detailed log views, and service account usage.
 
-Với quyền tạm thời hoặc đặc quyền, cần đối chiếu thời điểm cấp, lý do, thời hạn và bằng chứng kết thúc. Việc có một quy trình xin quyền không chứng minh quyền đã hết hiệu lực đúng lúc.
+For temporary or privileged access, reconcile grant timestamp, rationale, expiration, and termination evidence. Having a request workflow does not prove access expired on time.
 
-Nếu tổ chức có quyền khẩn cấp, kiểm toán cần xem cách sử dụng được ghi nhận và đánh giá lại. Không mặc định bỏ mọi giới hạn dữ liệu chỉ vì thao tác được gắn nhãn khẩn cấp.
+If the organization uses emergency access, audits must examine how usage is recorded and reviewed. Do not assume all data boundaries drop simply because an action is labeled emergency.
 
-Người kiểm toán cũng cần quyền vừa đủ. Không dùng tài khoản quản trị toàn hệ thống cho mọi bước chỉ để thuận tiện lấy bằng chứng.
+Auditors also need just-enough permissions. Do not use a system-wide superuser account for every step merely for convenience in gathering evidence.
 
-## 9. Kiểm tra lưu giữ, xóa và các bản sao
+## 9. Auditing Retention, Deletion, and Copies
 
-Một lịch lưu giữ được viết trong tài liệu cần được đối chiếu với dữ liệu và tác vụ thực tế.
+A documented retention schedule must be checked against actual data and jobs.
 
-Có thể kiểm tra:
+Inspect:
 
-| Nội dung | Bằng chứng cần tìm |
+| Area | Evidence to Look For |
 | --- | --- |
-| Điều kiện bắt đầu và kết thúc thời hạn | Mốc thời gian và logic tính hạn |
-| Tác vụ xử lý | Lịch chạy, phạm vi và kết quả |
-| Dữ liệu quá hạn | Mẫu tổng hợp hoặc dữ liệu tổng hợp có trạng thái đã biết |
-| Lỗi và retry | Bản ghi không xử lý được và trách nhiệm tiếp nhận |
-| Ngoại lệ | Phạm vi, người phê duyệt và điều kiện xem xét lại |
-| Bản sao | Cache, queue, file xuất, dữ liệu bên nhận và backup |
-| Phục hồi | Cách áp dụng giới hạn hiện hành khi dữ liệu cũ được khôi phục |
+| Start and end conditions of duration | Timestamps and expiration calculation logic |
+| Processing jobs | Run schedules, scope, and outcomes |
+| Overdue data | Aggregated samples or synthetic data with known state |
+| Errors and retries | Unprocessed records and handoff accountability |
+| Exceptions | Scope, approver, and review conditions |
+| Copies | Caches, queues, export files, recipient data, and backups |
+| Restoration | How current limits are applied when old data is restored |
 
-Không có dữ liệu trong kết quả tìm kiếm không đủ chứng minh dữ liệu đã bị xóa ở mọi nơi. Nó có thể chỉ bị ẩn, bị lọc hoặc chuyển sang vùng khác.
+Absence of data in search results does not prove data was deleted everywhere. It may only be hidden, filtered, or moved to another zone.
 
-Cũng không đánh đồng việc vô hiệu hóa tài khoản với việc kết thúc lưu giữ hồ sơ và chứng cứ liên quan. Đây là các hoạt động có thể cần điều kiện và bằng chứng riêng.
+Also do not equate disabling an account with ending retention of related profiles and evidence. These are activities that may require separate conditions and evidence.
 
-Đợt kiểm toán không nên xóa dữ liệu production để chứng minh chức năng xóa hoạt động, nếu thao tác đó không nằm trong phạm vi được phép. Có thể dùng dữ liệu tổng hợp trong môi trường kiểm soát hoặc đối chiếu bằng chứng tác vụ đã được thực hiện.
+An audit should not delete production data just to prove deletion works if doing so lies outside authorized scope. Use synthetic data in controlled environments or reconcile evidence from already-executed tasks.
 
-Đối với backup, cần hiểu những bản sao nào còn tồn tại, ai truy cập được và khi phục hồi thì các thay đổi vòng đời đã áp dụng được xử lý ra sao. Không tuyên bố xóa toàn bộ chỉ từ việc xóa bản ghi ở kho chính.
+For backups, understand which copies remain, who can access them, and how lifecycle changes are handled upon restore. Never declare full deletion based solely on deleting records from the primary store.
 
-## 10. Kiểm tra tích hợp và bên nhận dữ liệu
+## 10. Auditing Integrations and Data Recipients
 
-Một tích hợp cần được đánh giá theo dữ liệu thực tế đi qua ranh giới, không chỉ tên dịch vụ.
+An integration must be evaluated by the actual data crossing the boundary, not merely the service name.
 
-Với nhà cung cấp xác minh danh tính, cần xác định dữ liệu đầu vào, dữ liệu dẫn xuất, người đánh giá thủ công, thời gian tồn tại và những hoạt động sử dụng tiếp theo được cho phép.
+For identity proofing providers, identify input data, derived data, manual reviewers, lifetimes, and permitted subsequent uses.
 
-Với dịch vụ gửi thông báo, cần xem nó có nhận đúng địa chỉ và nội dung cần thiết hay nhận cả hồ sơ.
+For notification services, check whether they receive only needed addresses and content or entire profiles.
 
-Với kho phân tích, cần kiểm tra liệu định danh hoặc tổ hợp thuộc tính còn cho phép liên kết với cá nhân không. Đổi tên cột hoặc băm một giá trị dễ đoán không tự chứng minh dữ liệu đã vô danh.
+For analytics stores, check whether identifiers or attribute combinations still allow linking to individuals. Renaming columns or hashing guessable values does not prove data is anonymous.
 
-Các nội dung cần đối chiếu gồm:
+Items to reconcile include:
 
-- Danh mục bên nhận hiện tại với cấu hình tích hợp.
-- Tập trường dự kiến với payload thực tế trong phạm vi thử.
-- Quyền truy cập và khả năng chuyển tiếp.
-- Việc lưu giữ, kết thúc và xử lý bản sao.
-- Những thay đổi về mục đích hoặc chức năng.
-- Bằng chứng xử lý khi tích hợp kết thúc.
+- Current recipient inventory against integration configurations.
+- Intended field sets against actual payloads within test scope.
+- Access permissions and forwarding capability.
+- Retention, termination, and copy handling.
+- Changes in purpose or features.
+- Handling evidence when an integration terminates.
 
-Nếu thiếu khả năng xác minh một phần ở bên nhận, cần nêu rõ giới hạn bằng chứng. Không biến một câu trả lời chung của nhà cung cấp thành xác nhận kỹ thuật cho mọi luồng.
+If verification capability for part of a recipient is lacking, state the evidence limitation clearly. Do not turn a vendor's generic statement into technical verification across all flows.
 
-## 11. Không để đợt kiểm toán tạo thêm rủi ro riêng tư
+## 11. Preventing the Audit Itself from Creating New Privacy Risk
 
-Bản thân quá trình thu thập bằng chứng có thể tạo ra một kho dữ liệu mới.
+Evidence gathering can itself create a new data repository.
 
-Những sai sót thường gặp gồm chụp toàn bộ hồ sơ, lưu nguyên token, xuất log chứa định danh hoặc đính kèm ảnh giấy tờ vào báo cáo có nhiều người đọc.
+Common pitfalls include screenshotting full profiles, saving raw tokens, exporting logs with identifiers, or attaching document photos to widely read reports.
 
-Nên ưu tiên:
+Prefer:
 
-- Tài khoản và dữ liệu tổng hợp khi kiểm tra chức năng.
-- Tên trường, cấu hình và kết quả đã giảm thông tin khi đủ chứng minh.
-- Tham chiếu tới bằng chứng hạn chế quyền thay vì nhúng dữ liệu gốc.
-- Che thông tin không liên quan trước khi chia sẻ.
-- Phân quyền và vòng đời riêng cho bộ bằng chứng.
-- Ghi nhận nguồn và phương pháp để vẫn có thể xác minh.
+- Synthetic accounts and data when testing features.
+- Field names, configurations, and redacted results when sufficient as proof.
+- References to restricted-access evidence rather than embedding raw data.
+- Masking unrelated information before sharing.
+- Dedicated permissions and lifecycles for evidence repositories.
+- Recording sources and methods so findings remain verifiable.
 
-Che dữ liệu không được làm mất nội dung cần chứng minh. Ví dụ, để chứng minh một claim thừa xuất hiện, có thể giữ tên claim và một giá trị tổng hợp trong ca thử, thay vì chụp giá trị thật của người dùng.
+Masking must not erase what needs proving. For example, to prove an extra claim appears, keep the claim name and a synthetic value in a test case rather than capturing a real user's value.
 
-Tham chiếu hoặc mã giả vẫn có thể cho phép liên kết với cá nhân nếu còn bảng ánh xạ hoặc nguồn bổ sung. Cần bảo vệ chúng theo bối cảnh sử dụng thực tế.
+References or pseudonyms can still permit linking to individuals if mapping tables or auxiliary sources exist. Protect them according to actual usage context.
 
-Báo cáo phổ biến rộng có thể chỉ chứa phát hiện, tác động và tham chiếu. Bằng chứng chi tiết được giữ ở nơi có quyền hạn chế hơn.
+Broadly distributed reports can contain only findings, impact, and references. Detailed evidence resides in more restricted storage.
 
-## 12. Viết phát hiện có thể hành động
+## 12. Writing Actionable Findings
 
-Một phát hiện cần giúp người nhận hiểu tiêu chí, thực trạng, bằng chứng và thay đổi cần thực hiện.
+A finding should help recipients understand the criterion, current state, evidence, and required change.
 
-Cấu trúc minh họa:
+An illustrative structure:
 
 ~~~yaml
 findingId: PRIV-IAM-004
-scope: Claim phát hành cho hai client SSO trong phạm vi đánh giá
-criterion: Client chỉ nhận thuộc tính cần cho luồng đã xác định
-observedCondition: Mapper phát hành thêm thuộc tính hồ sơ nội bộ
+scope: Claims issued to two SSO clients within assessment scope
+criterion: Clients receive only attributes needed for defined flows
+observedCondition: Mapper releases extra internal profile attributes
 evidenceReferences:
   - config-review-reference
   - synthetic-flow-observation-reference
-impact: Bên nhận tiếp cận dữ liệu không cần cho chức năng được xem xét
+impact: Recipient accesses data unneeded for the reviewed feature
 owner: identity_integration_team
-remediation: Chuyển sang tập thuộc tính được chọn theo từng client
-verification: Kiểm tra lại cấu hình và cả luồng được phép lẫn bị giới hạn
+remediation: Switch to explicit per-client attribute allowlists
+verification: Re-check config and both allowed and restricted flows
 status: open
 ~~~
 
-Đây là mẫu báo cáo, không phải kết quả kiểm toán một hệ thống đang chạy.
+This is a report template, not audit results from a running system.
 
-Mức ưu tiên cần xét độ nhạy cảm, số bên nhận, phạm vi tiếp xúc, khả năng xuất hoặc liên kết dữ liệu và hiệu quả kiểm soát hiện có. Không gán mức độ chỉ từ tên trường.
+Prioritization must consider sensitivity, recipient count, exposure scope, export or linkability potential, and effectiveness of existing controls. Do not assign severity solely from a field name.
 
-Cũng cần phân biệt phát hiện đã có bằng chứng với khả năng chưa được xác nhận. “Không có bằng chứng tác vụ kết thúc dữ liệu đã chạy” khác với “đã xác nhận dữ liệu quá hạn còn tồn tại”.
+Also distinguish confirmed findings from unverified possibilities. "No evidence that data-termination jobs ran" differs from "confirmed overdue data still exists."
 
-Nguyên nhân có thể là mapper dùng chung quá rộng, quyền mặc định không được thu hẹp, không có chủ sở hữu vòng đời hoặc quy trình thay đổi chưa kiểm tra tác động dữ liệu. Nêu nguyên nhân giúp tránh chỉ sửa một bản ghi rồi để cơ chế tiếp tục tạo lỗi.
+Root causes may be overly broad shared mappers, unnarrowed default permissions, missing lifecycle owners, or change processes lacking data-impact reviews. Stating root causes avoids fixing one record while leaving the mechanism generating errors.
 
-## 13. Ví dụ kiểm toán tại An Bình
+## 13. Audit Example at An Binh
 
-Nhóm kiểm toán xem cấu hình của tám client SSO và chọn ba client để thử bằng dữ liệu tổng hợp, trong đó có hai client sử dụng mapper cần kiểm tra sâu.
+The audit team reviewed configurations of eight SSO clients and picked three clients for synthetic-data testing, including two clients using mappers needing deep inspection.
 
-Tài liệu của hai client này chỉ yêu cầu định danh nội bộ và tên hiển thị. Cấu hình mapper lại phát hành thêm chức danh và mã người quản lý. Ca thử tổng hợp xác nhận các trường bổ sung xuất hiện trong thông tin bên nhận có thể đọc.
+Documentation for those two clients requested only internal identifier and display name. Mapper configs, however, also released job title and manager ID. Synthetic test cases confirmed the extra fields appeared in data readable by recipients.
 
-Bằng chứng cho phép kết luận hai cấu hình trong phạm vi có chia sẻ thuộc tính ngoài tập đã xác định. Nó chưa cho phép kết luận mọi tài khoản thực tế đều đã truyền các trường đó trong mọi thời điểm lịch sử.
+Evidence supports concluding the two in-scope configurations shared attributes beyond the defined set. It does not prove every real account transmitted those fields at every historical moment.
 
-Nhóm ghi rõ phạm vi và giới hạn, rồi giao chủ sở hữu tích hợp xử lý mapper.
+The team documented exact scope and limitations, then assigned the integration owner to remediate the mappers.
 
-| Giai đoạn | Việc thực hiện |
+| Phase | Action Executed |
 | --- | --- |
-| Phát hiện | Đối chiếu tập thuộc tính dự kiến với cấu hình và ca thử |
-| Đánh giá tác động | Xác định bên nhận, mức nhạy cảm và khả năng dữ liệu đã được lưu |
-| Khắc phục | Giới hạn mapping theo từng client và xem xét các bản sao liên quan |
-| Kiểm tra lại | Thử đúng luồng, kiểm tra trường cần thiết còn có và trường thừa không còn |
-| Mở rộng hợp lý | Xem những client khác dùng cùng cơ chế mapper |
-| Đóng phát hiện | Lưu bằng chứng xác nhận và ghi rõ phần còn giới hạn |
+| Discovery | Reconciled intended attribute set against configs and test cases |
+| Impact assessment | Identified recipients, sensitivity, and likelihood data was stored |
+| Remediation | Restricted mappings per client and reviewed related copies |
+| Re-testing | Tested exact flows, verifying needed fields remain and excess fields are gone |
+| Reasonable expansion | Checked other clients using the same mapper mechanism |
+| Closure | Saved verification evidence and noted remaining limitations |
 
-Chỉ che trường trên giao diện ứng dụng không đủ khắc phục, vì dữ liệu vẫn có thể nằm trong token hoặc response.
+Masking fields only in the application UI is insufficient remediation because data may still sit in tokens or responses.
 
-Tương tự, sửa mapper không tự chứng minh dữ liệu đã được lưu ở bên nhận trước đó cũng được xử lý xong. Phần này cần được theo dõi theo đường đi và vòng đời liên quan.
+Similarly, fixing mappers does not prove data previously stored at recipients was handled. That portion must be tracked along the relevant data paths and lifecycles.
 
-## 14. Xác nhận khắc phục và duy trì kiểm soát
+## 14. Confirming Remediation and Maintaining Controls
 
-Một ticket được đánh dấu hoàn tất là bằng chứng về trạng thái công việc, chưa phải bằng chứng kiểm soát đã hoạt động.
+A ticket marked done is evidence of task status, not proof a control is operating.
 
-Kiểm tra lại cần đối chiếu với tiêu chí ban đầu và nguyên nhân:
+Re-verification must check against initial criteria and root cause:
 
-- Cấu hình đúng đã được áp dụng ở môi trường và client cần thiết chưa.
-- Luồng thực thi có phản ánh cấu hình mới không.
-- Chức năng cần thiết có còn hoạt động không.
-- Những đường truy cập khác có tiếp tục trả dữ liệu thừa không.
-- Bản sao hoặc tác động đã phát sinh được xử lý tới đâu.
-- Cơ chế dùng chung có còn tạo lại vấn đề ở nơi khác không.
+- Has the right config been applied to required environments and clients?
+- Do runtime flows reflect the new config?
+- Do necessary features still function?
+- Do other access paths continue returning excess data?
+- How far have generated copies or impacts been handled?
+- Can shared mechanisms recreate the issue elsewhere?
 
-Nếu khắc phục một phần, trạng thái cần phản ánh đúng phần còn lại. Không đóng toàn bộ chỉ vì một bước đã xong.
+If remediation is partial, status must reflect what remains. Never close everything simply because one step finished.
 
-Sau kiểm toán, có thể đưa những kiểm tra phù hợp vào quy trình thay đổi: so sánh tập claim, kiểm tra response không trả thừa trường, theo dõi quyền xuất dữ liệu và quan sát vòng đời dữ liệu.
+Post-audit, incorporate suitable checks into change workflows: diffing claim sets, verifying responses do not return excess fields, monitoring data export permissions, and observing data lifecycles.
 
-Các tín hiệu theo dõi cần có giới hạn riêng tư tương ứng. Không thu thêm hồ sơ chi tiết chỉ để chứng minh hệ thống đang giảm dữ liệu.
+Monitoring signals themselves need corresponding privacy boundaries. Do not collect extra detailed profiles just to prove the system is reducing data.
 
-Một kết luận kiểm toán tốt nêu rõ phạm vi đã xem, bằng chứng hỗ trợ, phát hiện còn mở và điều chưa xác minh được. Trong IAM, giá trị của privacy audit nằm ở việc làm rõ dữ liệu danh tính thực sự đi đâu, ai dùng nó và những giới hạn đã xác lập có được thực thi trên đường sử dụng thực tế hay không.
+A sound audit conclusion clearly states scope reviewed, supporting evidence, open findings, and what could not be verified. In IAM, the value of a privacy audit lies in clarifying where identity data actually goes, who uses it, and whether established boundaries are enforced along real usage paths.

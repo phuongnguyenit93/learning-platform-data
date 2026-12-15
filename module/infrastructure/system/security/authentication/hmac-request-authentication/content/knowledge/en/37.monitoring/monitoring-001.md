@@ -1,98 +1,98 @@
-# Metric request hợp lệ trong hệ thống xác thực HTTP bằng HMAC
+# Valid Request Metrics in HMAC HTTP Authentication Systems
 
-## 1. Vì sao phải định nghĩa “request hợp lệ” trước khi đo?
+## 1. Why Must "Valid Request" Be Defined Before Measuring?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, HTTP client ký **canonical request** bằng shared secret. Canonical request có thể gồm method, URI, signed headers và digest của body theo hợp đồng. Server kiểm tra đúng key ID/secret, trạng thái credential, timestamp, nonce chống replay rồi tạo danh tính đã xác thực. Một yêu cầu đã xác thực sau đó vẫn phải đi qua **authorization** trước khi truy cập tenant, resource hoặc thực hiện nghiệp vụ.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, an HTTP client signs a **canonical request** using a shared secret. Depending on the contract, the canonical request may include the method, URI, signed headers, and body digest. The server verifies the key ID/secret, credential state, timestamp, and anti-replay nonce, and then creates an authenticated identity. An authenticated request must still pass through **authorization** before accessing a tenant, resource, or performing business logic.
 
-Đề bài **Metric request hợp lệ** trong chương **Monitoring** đặt câu hỏi: khi dashboard báo “98% request hợp lệ”, **98% của tập nào, tại bước nào và có đảm bảo điều gì?**
+The topic **Valid Request Metrics** in the **Monitoring** chapter poses the question: when a dashboard reports "98% valid requests," **98% of which set, at which step, and what does it guarantee?**
 
-Có nhiều cách hiểu dễ nhầm:
+There are many easily misunderstood interpretations:
 
-- HTTP trả `200 OK` chưa chắc HMAC được kiểm tra; endpoint có thể bị cấu hình bypass.
-- HTTP trả `403 Forbidden` có thể là **HMAC hợp lệ** nhưng thiếu quyền tenant.
-- HTTP trả `400 Bad Request` có thể là **HMAC hợp lệ** nhưng JSON/validation sai sau xác thực.
-- HTTP trả `401 Unauthorized` có thể do HMAC sai, key bị REVOKED, timestamp quá hạn hoặc nonce đã dùng.
-- HTTP trả `503 Service Unavailable` có thể do secret manager hoặc replay store hỏng, nên verifier **không thể kết luận** HMAC hợp lệ hay không.
-- Gateway có thể trả `413`, `429` hoặc `502` **trước khi** request đến ứng dụng, nên metric của backend không phản ánh toàn bộ lưu lượng.
+- An HTTP `200 OK` response does not guarantee that HMAC was checked; an endpoint might be configured with a bypass.
+- An HTTP `403 Forbidden` response may be a **valid HMAC** that lacks tenant permissions.
+- An HTTP `400 Bad Request` response may be a **valid HMAC** that failed JSON/validation after authentication.
+- An HTTP `401 Unauthorized` response may be due to an invalid HMAC, a `REVOKED` key, an expired timestamp, or a reused nonce.
+- An HTTP `503 Service Unavailable` response may be due to a secret manager or replay store outage, meaning the verifier **cannot conclude** whether the HMAC is valid or not.
+- A gateway may return `413`, `429`, or `502` **before** the request reaches the application, so backend metrics do not reflect total traffic.
 
-Do đó, cần **định nghĩa ngữ nghĩa của metric trước, sau đó mới cài instrumentation**. Một metric không có ranh giới đo rõ ràng dễ tạo dashboard đẹp nhưng che khuất lỗi bảo mật.
+Therefore, it is necessary to **define the metric semantics first, and then add instrumentation**. A metric without clear measurement boundaries easily produces pretty dashboards while masking security flaws.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể thiết kế metric HMAC có nghĩa, đặt điểm đo chính xác trong Spring Security, triển khai bằng Micrometer, quan sát bằng Prometheus, tính tỷ lệ request hợp lệ, xây dashboard/cảnh báo và kiểm thử để bảo đảm metric không bị đếm trùng, nhầm lỗi hạ tầng với request giả hoặc làm lộ thông tin credential.
+After this lesson, learners will be able to design meaningful HMAC metrics, place measurement points accurately in Spring Security, implement them using Micrometer, observe them with Prometheus, calculate valid request rates, build dashboards/alerts, and write tests to ensure metrics are not double-counted, do not confuse infrastructure errors with forged requests, and do not leak credential information.
 
-## 2. Định nghĩa chuẩn: request HMAC hợp lệ là gì?
+## 2. Standard Definition: What Is a Valid HMAC Request?
 
-Trong bài này, một **request HMAC hợp lệ** là request đã vượt qua toàn bộ các điều kiện authentication bắt buộc của hợp đồng ký:
+In this lesson, a **valid HMAC request** is a request that has passed all mandatory authentication conditions of the signing contract:
 
-1. Đã được đưa vào **HMAC authentication chain** đúng endpoint/route.
-2. Header/key ID, timestamp, nonce và các thành phần cần ký được parse theo format không mơ hồ; body nằm trong giới hạn hỗ trợ.
-3. Registry tìm được **đúng credential version** và chứng minh credential, client (và trạng thái tenant liên quan) còn được phép xác thực theo chính sách.
-4. Verifier dựng đúng **canonical bytes** từ request thực tế, dùng đúng shared secret và xác nhận HMAC bằng phép so sánh phù hợp về timing.
-5. Timestamp nằm trong cửa sổ thời gian được chấp nhận.
-6. Nonce được **claim nguyên tử thành công** trong miền chống replay theo scope đã xác định; request không bị phát lại.
-7. Authenticator có thể tạo **principal tin cậy**. Điểm đo `valid` nằm ngay sau bước này và trước authorization.
+1. Entered the **HMAC authentication chain** for the correct endpoint/route.
+2. Header/key ID, timestamp, nonce, and components to be signed are parsed in an unambiguous format; the body is within supported limits.
+3. The registry locates the **exact credential version** and verifies that the credential, client (and related tenant state) are still permitted to authenticate under policy.
+4. The verifier constructs the exact **canonical bytes** from the actual request, uses the right shared secret, and verifies the HMAC with a timing-safe comparison.
+5. The timestamp falls within the accepted time window.
+6. The nonce is **atomically claimed successfully** in the anti-replay domain for the defined scope; the request is not replayed.
+7. The authenticator can create a **trusted principal**. The `valid` measurement point sits right after this step and before authorization.
 
-Ta ký hiệu:
+We denote:
 
 \[
 V(r)=H(r)\land C(r)\land T(r)\land N(r)
 \]
 
-Trong đó:
+Where:
 
-- `H(r)`: HMAC hợp lệ trên canonical request.
-- `C(r)`: credential/client và các ràng buộc authentication đủ điều kiện.
-- `T(r)`: timestamp hợp lệ.
-- `N(r)`: nonce được chấp nhận lần đầu bằng thao tác nguyên tử.
+- `H(r)`: valid HMAC over the canonical request.
+- `C(r)`: credential/client and authentication constraints are eligible.
+- `T(r)`: valid timestamp.
+- `N(r)`: nonce accepted for the first time via an atomic operation.
 
-Để đơn giản, định dạng request và giới hạn đã được kiểm tra trước các điều kiện trên.
+For simplicity, request formatting and limits are checked prior to the conditions above.
 
-**`V(r)=true` không hàm ý authorization allowed hoặc business success.** Ví dụ client `partner-a` ký đúng một request tới `tenant-b`, nonce mới, nhưng không có delegated grant. Request được ghi nhận là **HMAC valid**, sau đó bị **authorization denied**. Đây không phải mâu thuẫn.
+**`V(r)=true` does not imply authorization allowed or business success.** For example, client `partner-a` properly signs a request to `tenant-b` with a fresh nonce, but lacks a delegated grant. The request is recorded as **HMAC valid**, and then **authorization denied**. This is not a contradiction.
 
-### Ranh giới trạng thái
+### State Boundaries
 
-| Điểm trong pipeline | Metric/kết luận | Có thể gọi là “HMAC valid”? |
+| Point in Pipeline | Metric / Conclusion | Can It Be Called "HMAC valid"? |
 | --- | --- | --- |
-| Gateway nhận TCP/HTTP request | Request received | Chưa |
-| Header có `X-Signature` | Signature provided | Chưa |
-| Tra đúng key và MAC khớp | Signature verified | Chưa đủ nếu chưa kiểm tra timestamp/nonce/state |
-| Timestamp hợp lệ | Freshness passed | Chưa đủ |
-| Nonce claim thành công và credential ACTIVE | **Authentication valid** | **Có** |
-| Authorization theo tenant/action/resource thành công | Authorization allowed | HMAC đã valid, thêm quyền |
-| Controller trả 2xx | Business/API success | Không thay thế chứng cứ HMAC |
-| DB transaction commit | Business effect committed | Không thay thế các bước bảo mật |
+| Gateway receives TCP/HTTP request | Request received | Not yet |
+| Header contains `X-Signature` | Signature provided | Not yet |
+| Key looked up and MAC matches | Signature verified | Not enough if timestamp/nonce/state not checked |
+| Valid timestamp | Freshness passed | Not enough |
+| Nonce claimed successfully and credential ACTIVE | **Authentication valid** | **Yes** |
+| Tenant/action/resource authorization succeeds | Authorization allowed | HMAC is already valid, plus permission |
+| Controller returns 2xx | Business/API success | Does not substitute for HMAC evidence |
+| DB transaction commits | Business effect committed | Does not substitute for security steps |
 
-Không đặt tên metric `hmac_valid_requests` cho việc **chỉ khớp chữ ký** nếu replay hoặc key state còn chưa kiểm tra.
+Do not name a metric `hmac_valid_requests` for **merely matching a signature** if replay or key state has not yet been checked.
 
-## 3. Xác định đơn vị đếm: một authentication attempt
+## 3. Defining the Unit of Count: One Authentication Attempt
 
-Một `authentication attempt` được tính **một lần** khi request đi vào ranh giới HMAC authentication thuộc phạm vi giám sát, kể cả khi bị từ chối vì thiếu header hoặc chữ ký. Chỉ những route **bắt buộc xác thực HMAC** mới nằm trong tập đó.
+An `authentication attempt` is counted **once** when a request enters the monitored HMAC authentication boundary, even if rejected due to a missing header or signature. Only routes that **require HMAC authentication** belong in that set.
 
-Ví dụ phạm vi:
+Example scope:
 
 ~~~text
 /api/hmac/payments/**  → route=payments
 /api/hmac/orders/**    → route=orders
 /api/hmac/webhooks/**  → route=webhooks
-các route khác        → không thuộc HMAC attempt metric
+other routes           → not part of HMAC attempt metric
 ~~~
 
-Không lấy chuỗi URI đầy đủ làm nhãn metric. Cả `/api/hmac/payments/1` và `/api/hmac/payments/999999` phải cùng đi vào bucket `payments` nếu cùng chính sách.
+Do not use the full URI string as a metric label. Both `/api/hmac/payments/1` and `/api/hmac/payments/999999` must fall into the `payments` bucket if they share the same policy.
 
-**Quy tắc đếm một lần:**
+**Count-once rules:**
 
-- Có một sự kiện terminal outcome cho mỗi attempt ở **điểm quyết định authentication cuối cùng**.
-- Request đầu tiên vượt HMAC/replay → ghi `valid` **một lần**.
-- Request bị replay → ghi `invalid` **một lần**, **không** đồng thời ghi `valid` vì HMAC cryptographic vẫn đúng.
-- Lỗi secret manager/nonce store không biết kết quả → ghi `unavailable` hoặc `error`, **không đoán** `valid/invalid`.
-- Body quá giới hạn và chưa thể hoàn tất xác thực → có thể ghi `not_evaluated` nếu request đã vào boundary; không ép nó là signature invalid.
-- Các request bị ingress/gateway chặn **trước boundary** không xuất hiện trong counter ứng dụng này. Chúng thuộc metric của gateway.
-- Nếu filter bị chạy hai lần trên cùng HTTP request, đó là lỗi cấu hình; cần phát hiện và sửa, không tự nhận số lần gọi filter là số lượng request thật.
+- Emit one terminal outcome event per attempt at the **final authentication decision point**.
+- First request passing HMAC/replay → record `valid` **once**.
+- Replayed request → record `invalid` **once**, **do not** also record `valid` just because the cryptographic HMAC was correct.
+- Secret manager/nonce store errors where outcome is unknown → record `unavailable` or `error`, **do not guess** `valid/invalid`.
+- Body exceeding limits before verification completes → may record `not_evaluated` if the request already entered the boundary; do not force it to be signature invalid.
+- Requests blocked by ingress/gateway **before the boundary** do not appear in this application counter. They belong in gateway metrics.
+- If a filter runs twice on the same HTTP request, that is a configuration bug; detect and fix it rather than treating filter invocation count as actual request count.
 
-### Ví dụ minh họa
+### Illustrative Example
 
-`partner-a` gửi request HMAC hợp lệ, được principal A nhưng thiếu quyền tenant B:
+`partner-a` sends a valid HMAC request, receives principal A, but lacks tenant B permission:
 
 ~~~text
 hmac.authentication.attempts{result="valid"}       +1
@@ -100,107 +100,107 @@ hmac.authorization.decisions{decision="deny"}      +1
 http.server.requests{status="403"}                 +1
 ~~~
 
-Nếu dashboard chỉ nhìn 403, nó sẽ kết luận “request không hợp lệ” dù **authentication thực tế thành công**. Vì vậy, ít nhất phải quan sát **authentication, authorization và HTTP outcome ở các metric tách biệt**.
+If a dashboard only looks at 403, it will conclude "invalid requests" even though **authentication actually succeeded**. Therefore, at a minimum, **authentication, authorization, and HTTP outcomes must be observed in separate metrics**.
 
-## 4. Phân loại outcome chính xác
+## 4. Accurate Outcome Classification
 
-Một contract metric có thể quy định giá trị nhãn `result` hữu hạn:
+A metric contract can define a finite set of values for the `result` label:
 
-| `result` | Điều kiện | Có tính là request hợp lệ không? |
+| `result` | Condition | Counted as a Valid Request? |
 | --- | --- | --- |
-| `valid` | Credential, HMAC, timestamp và nonce đều thành công | **Có** |
-| `invalid` | Bằng chứng/credential bị từ chối chắc chắn | Không |
-| `not_evaluated` | Body quá lớn hoặc request bị loại trước khi đủ bằng chứng để xác minh | Không kết luận |
-| `unavailable` | Phụ trợ xác thực bắt buộc không khả dụng hoặc kết quả không xác định | Không kết luận |
-| `error` | Lỗi nội bộ ngoài dự kiến trong đường xác thực | Không kết luận |
+| `valid` | Credential, HMAC, timestamp, and nonce all succeed | **Yes** |
+| `invalid` | Evidence/credential definitively rejected | No |
+| `not_evaluated` | Body too large or request rejected before enough evidence to verify | Inconclusive |
+| `unavailable` | Mandatory authentication dependency unavailable or outcome indeterminate | Inconclusive |
+| `error` | Unexpected internal error on the authentication path | Inconclusive |
 
-`reason` là một nhãn **giá trị cố định** để phân tích nội bộ:
+`reason` is a **fixed-value** label for internal breakdown:
 
-| `result` | `reason` ví dụ | Giải thích |
+| `result` | Example `reason` | Explanation |
 | --- | --- | --- |
-| valid | `none` | Toàn bộ authentication conditions pass |
-| invalid | `malformed` | Header/nonce/key ID sai cú pháp, trùng hoặc không chuẩn |
-| invalid | `credential` | Key không tồn tại/expired/revoked, client disabled |
-| invalid | `signature` | HMAC không khớp |
-| invalid | `timestamp` | Signed timestamp ngoài cửa sổ |
-| invalid | `replay` | Nonce đã được claim |
-| not_evaluated | `body_limit` | Không kiểm tra chữ ký vì request body vượt ngưỡng |
-| unavailable | `dependency` | Registry, secret manager, replay store mất khả dụng |
-| error | `internal` | Lỗi logic/lỗi bất ngờ của verifier |
+| valid | `none` | All authentication conditions passed |
+| invalid | `malformed` | Header/nonce/key ID syntax invalid, duplicate, or non-standard |
+| invalid | `credential` | Key non-existent/expired/revoked, client disabled |
+| invalid | `signature` | HMAC mismatch |
+| invalid | `timestamp` | Signed timestamp outside window |
+| invalid | `replay` | Nonce already claimed |
+| not_evaluated | `body_limit` | Signature not checked because request body exceeded threshold |
+| unavailable | `dependency` | Registry, secret manager, or replay store unavailable |
+| error | `internal` | Verifier logic bug or unexpected error |
 
-Không dùng `exception.getMessage()` làm `reason`: message có thể chứa key ID, nguyên nhân chi tiết không ổn định, URI hoặc secret. Lý do nội bộ có thể chi tiết hơn ở **security audit**, nhưng metric chỉ nên dùng tập nhãn giới hạn.
+Do not use `exception.getMessage()` as `reason`: the message may contain a key ID, unstable detailed causes, URI, or secret. Internal reasons can be more detailed in **security audits**, whereas metrics should only use a bounded label set.
 
-### “Valid” khác “safe”, “authorized” và “processed”
+### "Valid" Differs from "Safe," "Authorized," and "Processed"
 
-- `valid` chứng minh bằng chứng HMAC **được chấp nhận** trong lần gửi hiện tại.
-- `authorized` chứng minh principal có quyền với tenant/action/resource theo policy hiện hành.
-- `2xx` chứng minh HTTP handler đã trả response thành công theo API.
-- `business_committed` có thể cần event/audit transaction riêng.
+- `valid` proves that HMAC evidence was **accepted** for the current submission.
+- `authorized` proves that the principal has permission for the tenant/action/resource under current policy.
+- `2xx` proves that the HTTP handler returned a successful API response.
+- `business_committed` may require a separate event/audit transaction.
 
-Bốn khái niệm **không nên gộp** thành một counter tên `success`.
+These four concepts **should not be collapsed** into a single counter named `success`.
 
-## 5. Thiết kế metric contract cho Micrometer/Prometheus
+## 5. Designing the Metric Contract for Micrometer/Prometheus
 
-Một tập instrument gọn, đủ để trả lời phần lớn câu hỏi vận hành:
+A concise set of instruments sufficient to answer most operational questions:
 
-| Logical metric | Loại | Labels có kiểm soát | Ý nghĩa |
+| Logical Metric | Type | Controlled Labels | Meaning |
 | --- | --- | --- | --- |
-| `hmac.authentication.attempts` | Counter | `route`, `result`, `reason`, `contract` | Mỗi HMAC attempt kết thúc bằng một outcome |
-| `hmac.authentication.duration` | Timer | `route`, `result` | Thời gian xác thực từ lúc bắt đầu adapter đến quyết định terminal |
-| `hmac.authorization.decisions` | Counter | `route`, `decision` | Policy allow/deny **sau** khi có principal |
-| `hmac.authentication.inflight` | LongTaskTimer hoặc gauge có kiểm soát | `route` | Các attempt đang xử lý |
-| `hmac.replay.store.operations` | Counter | `operation`, `outcome` | Claim nonce thành công, duplicate, timeout, unknown |
-| `hmac.credential.lookup.duration` | Timer | `result` loại hữu hạn | Chi phí tìm trạng thái/secret |
-| `hmac.credential.revocation.propagation` | Timer/histogram tổng hợp | `region` được quản lý | Độ trễ phát tán revoke tới verifier |
-| `hmac.gateway.canonical.mismatch` | Counter | `route`, `gateway` hữu hạn | Mismatch trên test/probe đã xác minh nguyên nhân |
+| `hmac.authentication.attempts` | Counter | `route`, `result`, `reason`, `contract` | Each HMAC attempt finishes with one outcome |
+| `hmac.authentication.duration` | Timer | `route`, `result` | Authentication time from adapter start to terminal decision |
+| `hmac.authorization.decisions` | Counter | `route`, `decision` | Policy allow/deny **after** principal is established |
+| `hmac.authentication.inflight` | LongTaskTimer or controlled gauge | `route` | In-flight attempts being processed |
+| `hmac.replay.store.operations` | Counter | `operation`, `outcome` | Nonce claim succeeded, duplicate, timeout, unknown |
+| `hmac.credential.lookup.duration` | Timer | finite `result` type | Cost of looking up state/secret |
+| `hmac.credential.revocation.propagation` | Composite Timer/histogram | managed `region` | Revocation propagation delay to verifiers |
+| `hmac.gateway.canonical.mismatch` | Counter | `route`, finite `gateway` | Mismatch on verified-cause tests/probes |
 
-**Tên metric ở bảng là tên logic Micrometer**. Prometheus thường hiển thị counter dưới dạng `hmac_authentication_attempts_total` và Timer thành `hmac_authentication_duration_seconds_count`, `_sum`, có thể có `_bucket` nếu cấu hình histogram. Cần kiểm tra **tên thực tế từ exporter/phiên bản thư viện** thay vì đoán tên chính xác trên mọi deployment.
+**Metric names in the table are Micrometer logical names.** Prometheus typically exposes counters as `hmac_authentication_attempts_total` and Timers as `hmac_authentication_duration_seconds_count`, `_sum`, and possibly `_bucket` if histograms are configured. Check the **actual names from the exporter/library version** instead of guessing exact names across every deployment.
 
-### Chọn contract version
+### Choosing Contract Version
 
-Nếu signer và verifier có `HMAC-REQUEST-V1` và `V2`, `contract` có thể là `v1` hoặc `v2` **sau khi server đã parse và kiểm soát allowlist**. Không lấy bất kỳ chuỗi tự do nào từ `X-Signing-Version` rồi dùng ngay làm label; kẻ tấn công có thể tạo hàng triệu giá trị khác nhau.
+If signer and verifier have `HMAC-REQUEST-V1` and `V2`, `contract` can be `v1` or `v2` **after the server parses and checks an allowlist**. Do not take any arbitrary string from `X-Signing-Version` and use it directly as a label; an attacker could generate millions of distinct values.
 
-Version contract giúp phân biệt lỗi canonicalization trong rollout. Để tránh metric cardinality tăng vô hạn, chỉ giữ một tập version nhỏ đang được hỗ trợ, và dùng `unknown` cho đầu vào ngoài danh sách.
+Contract version helps isolate canonicalization errors during rollouts. To prevent unbounded metric cardinality, keep only a small set of actively supported versions, and use `unknown` for out-of-list inputs.
 
-## 6. Đặt điểm ghi metric ở đâu trong Spring Security?
+## 6. Where to Place Metric Recording Points in Spring Security?
 
-Một ứng dụng Spring MVC dùng `SecurityFilterChain`/HMAC `OncePerRequestFilter`, `AuthenticationManager` và `AuthenticationProvider` có thể đặt instrumentation:
+A Spring MVC application using `SecurityFilterChain`/HMAC `OncePerRequestFilter`, `AuthenticationManager`, and `AuthenticationProvider` can place instrumentation as follows:
 
 ~~~mermaid
 flowchart TD
     A["HTTP request"] --> B["SecurityFilterChain match HMAC route"]
-    B --> C["Bắt đầu HMAC attempt timer"]
+    B --> C["Start HMAC attempt timer"]
     C --> D["Parse + bounded body + canonical request"]
     D --> E["AuthenticationManager / HMAC provider"]
     E --> F["Credential state + HMAC + timestamp"]
     F --> G["Atomic nonce claim"]
-    G --> H{"Quyết định HMAC authentication?"}
-    H -->|Valid| I["Record result=valid một lần"]
-    H -->|Invalid| J["Record result=invalid một lần"]
-    H -->|Unknown dependency| K["Record result=unavailable một lần"]
+    G --> H{"HMAC authentication decision?"}
+    H -->|Valid| I["Record result=valid once"]
+    H -->|Invalid| J["Record result=invalid once"]
+    H -->|Unknown dependency| K["Record result=unavailable once"]
     I --> L["SecurityContext principal"]
     L --> M["AuthorizationManager"]
     M --> N["Controller/service + HTTP result"]
 ~~~
 
-**Vị trí lý tưởng:** ngay tại thành phần **sở hữu kết luận cuối cùng** của HMAC authentication. Không đo “valid” khi mới có `MessageDigest.isEqual() == true` nhưng chưa claim nonce.
+**Ideal location:** directly at the component that **owns the final conclusion** of HMAC authentication. Do not record "valid" when `MessageDigest.isEqual() == true` is checked before claiming the nonce.
 
-Có hai phương án instrumentation:
+There are two instrumentation approaches:
 
-1. **Decorator quanh authentication service/manager:** một component nhận request evidence, chạy đầy đủ credential/MAC/timestamp/nonce rồi trả kết quả hoặc typed failure. Decorator đo thời gian, phân loại và ghi **một terminal outcome**.
-2. **Custom filter có một nhánh quyết định duy nhất:** adapter parse request, gọi manager, catch lỗi của **riêng khối authentication**, ghi outcome rồi mới truyền xuống `chain.doFilter`.
+1. **Decorator around the authentication service/manager:** one component receives request evidence, runs full credential/MAC/timestamp/nonce checks, and returns a result or typed failure. The decorator measures duration, classifies, and records **one terminal outcome**.
+2. **Custom filter with a single decision branch:** the adapter parses the request, invokes the manager, catches errors from **only the authentication block**, records the outcome, and then passes down `chain.doFilter`.
 
-Đừng ghi `valid` cả trong provider, manager, filter và controller: cùng request sẽ thành bốn lần. Với endpoint có nhiều authentication provider, phải xác định đúng provider/challenge nào chịu trách nhiệm và tránh đếm các “thử provider” nội bộ như request độc lập.
+Do not record `valid` in the provider, manager, filter, and controller all at once: the same request would be counted four times. For endpoints with multiple authentication providers, identify the exact provider/challenge responsible and avoid counting internal "provider trials" as independent requests.
 
-### Chú ý ngoại lệ đi từ downstream
+### Watch Out for Downstream Exceptions
 
-Không đặt logic ghi metric ở `finally` bao quanh toàn bộ `chain.doFilter` rồi đổi outcome từ `valid` thành `error` khi controller ném lỗi. Authentication đã hoàn tất **trước** controller; lỗi nghiệp vụ phải thuộc metric HTTP/business khác.
+Do not place metric recording logic in a `finally` block wrapping the entire `chain.doFilter` and then change the outcome from `valid` to `error` when a controller throws an exception. Authentication already completed **before** the controller; business errors belong to separate HTTP/business metrics.
 
-Nếu một custom filter nằm trước `ExceptionTranslationFilter`, exception authentication ném ngay trong filter có thể cần được nó tự chuyển tới `AuthenticationEntryPoint`. Instrumentation phải ghi kết quả trước/đồng thời bước này, nhưng response không được chạy qua controller sau khi authentication thất bại.
+If a custom filter sits before `ExceptionTranslationFilter`, authentication exceptions thrown directly inside the filter may need to be forwarded by it to `AuthenticationEntryPoint`. Instrumentation must record the result before/alongside this step, and the response must not run through the controller after authentication fails.
 
-## 7. Ví dụ Java 17: Micrometer đếm HMAC authentication attempt
+## 7. Java 17 Example: Micrometer Counting HMAC Authentication Attempts
 
-Đoạn sau là một implementation mẫu cho ứng dụng dùng **Micrometer**, áp giá trị label bằng enum phía server. Nó **không đọc bất kỳ secret hoặc dữ liệu nhạy cảm** nào làm tag.
+The following is a sample implementation for an application using **Micrometer**, enforcing label values via server-side enums. It **does not read any secret or sensitive data** as tags.
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -227,8 +227,8 @@ enum HmacRouteGroup {
         return tag;
     }
 
-    // Nhóm route do server kiểm soát.
-    // Không dùng nguyên URI, resourceId, clientId làm label.
+    // Server-controlled route group.
+    // Do not use raw URI, resourceId, or clientId as labels.
     static HmacRouteGroup fromTrustedRoute(String routePattern) {
         return switch (routePattern) {
             case "hmac-payments" -> PAYMENTS;
@@ -280,7 +280,7 @@ public final class HmacAuthenticationMetrics {
             String contractVersion,
             long elapsedNanos) {
 
-        // Đây là allowlist, không lấy header nguyên văn.
+        // This is an allowlist, not the verbatim header.
         String contract =
             "v1".equals(contractVersion) ? "v1"
             : "v2".equals(contractVersion) ? "v2"
@@ -311,13 +311,13 @@ public final class HmacAuthenticationMetrics {
 }
 ~~~
 
-Giá trị route truyền vào `fromTrustedRoute` phải là **một route ID đã xác định từ cấu hình/matcher server**, không phải URL hoặc header do client trực tiếp gửi. Tham số `contractVersion` trong ví dụ vẫn là `String`, nhưng đã được chuẩn hóa qua allowlist trước khi dùng làm nhãn.
+The route value passed into `fromTrustedRoute` must be **a route ID determined from server configuration/matcher**, not a URL or header directly sent by the client. The `contractVersion` parameter in the example is still a `String`, but it is normalized through an allowlist before being used as a label.
 
-Micrometer cache meters đã đăng ký theo tên + tags. Tuy vậy, đăng ký bằng builder ở mỗi request vẫn có overhead; nếu throughput cao, có thể tạo trước các meters theo tập enum/route/contract cố định hoặc dùng `MeterProvider`/cache có kích thước giới hạn được kiểm thử. Không cache tự do theo key ID/nonce/URI.
+Micrometer caches registered meters by name + tags. Nevertheless, registering via builders on every request still carries overhead; under high throughput, you can pre-create meters for the fixed enum/route/contract set or use a `MeterProvider`/tested bounded-size cache. Never cache arbitrarily by key ID, nonce, or URI.
 
-### Khi nào gọi record?
+### When to Call record?
 
-Mẫu tích hợp tách riêng nhánh quyết định:
+An integration pattern isolating the decision branch:
 
 ~~~java
 long started = System.nanoTime();
@@ -325,8 +325,8 @@ HmacAttemptOutcome outcome = HmacAttemptOutcome.INTERNAL_ERROR;
 Authentication authenticated = null;
 
 try {
-    // parseProof phải dùng method/URI/header/body thực tế;
-    // manager phải verify key, MAC, timestamp và claim nonce.
+    // parseProof must use actual method/URI/header/body;
+    // manager must verify key, MAC, timestamp, and claim nonce.
     var proof = parseProof(request);
     authenticated = authenticationManager.authenticate(proof);
     if (authenticated == null || !authenticated.isAuthenticated()) {
@@ -354,30 +354,30 @@ try {
         System.nanoTime() - started);
 }
 
-// Chỉ sau đây mới gắn SecurityContext và gọi chain.doFilter.
-// Authorization/HTTP response không đổi outcome đã ghi.
+// Only after this point set SecurityContext and call chain.doFilter.
+// Authorization/HTTP response does not alter the recorded outcome.
 ~~~
 
-Đây là **pseudocode Java bên trong authentication adapter**, không biên dịch độc lập: các exception và `parseProof` là thành phần dự án cần định nghĩa. Các exception chuyên biệt ở ví dụ nhằm tạo classification *phía server*. Thực tế có thể dùng một `HmacFailureReason` enum/typed result, rồi chuyển ra public `BadCredentialsException` hoặc exception an toàn; không dựa vào chuỗi exception message.
+This is **Java pseudocode inside an authentication adapter** and does not compile standalone: the exceptions and `parseProof` are project-defined components. The specialized exceptions in the example create *server-side* classification. In practice, you can use an `HmacFailureReason` enum/typed result, and then translate to a public `BadCredentialsException` or safe exception; do not rely on exception message strings.
 
-Nếu `parseProof` có thể trả `BODY_TOO_LARGE` hoặc `TIMESTAMP_REJECTED`, phải mở rộng catch/typed result đúng nhánh. Nếu một exception bất ngờ xảy ra, `INTERNAL_ERROR` được ghi một lần và pipeline phải fail closed; không tiếp tục nghiệp vụ.
+If `parseProof` can return `BODY_TOO_LARGE` or `TIMESTAMP_REJECTED`, expand the catch/typed result branches accordingly. If an unexpected exception occurs, `INTERNAL_ERROR` is recorded once and the pipeline must fail closed; do not continue business processing.
 
-**Điểm dễ sai:** trong `finally`, `metrics.record` không được là nơi làm hỏng xác thực nếu metrics registry/exporter gặp vấn đề. Các registry in-memory thường an toàn khi ghi, nhưng custom meter handler có thể ném lỗi; cần thiết kế quan sát sao cho **không biến lỗi telemetry thành bypass bảo mật** hoặc che nguyên nhân thật, và kiểm thử lỗi exporter.
+**Common pitfall:** inside `finally`, `metrics.record` must not break authentication if the metrics registry/exporter runs into issues. In-memory registries are generally safe to write to, but custom meter handlers can throw exceptions; design observability so that **telemetry errors never turn into security bypasses** or mask the true cause, and test exporter failures.
 
-## 8. Đo thời gian chính xác: không trộn thời gian nghiệp vụ
+## 8. Accurate Duration Measurement: Do Not Mix Business Time
 
-`hmac.authentication.duration` được tính từ lúc bước authentication bắt đầu đến khi có **quyết định terminal**, bao gồm:
+`hmac.authentication.duration` is measured from when the authentication step begins until a **terminal decision** is reached, including:
 
-- Parse header/canonical request ở adapter.
-- Hash body bytes (nếu hợp đồng ký body).
-- Tra credential và secret, kiểm tra trạng thái key/client.
-- Tính HMAC/so sánh signature.
-- Kiểm tra timestamp và atomic nonce claim.
-- Hoàn tất tạo principal hoặc kết luận lỗi.
+- Parsing headers/canonical request in the adapter.
+- Hashing body bytes (if the contract signs the body).
+- Looking up credential and secret, checking key/client state.
+- Computing HMAC / comparing signature.
+- Checking timestamp and atomic nonce claim.
+- Completing principal creation or failure conclusion.
 
-Không đưa controller, truy vấn DB nghiệp vụ, gọi payment provider hoặc serialize HTTP response vào Timer này. Những bước đó thuộc `http.server.requests` và metric nghiệp vụ khác.
+Do not include controller execution, business DB queries, payment provider calls, or HTTP response serialization in this Timer. Those steps belong to `http.server.requests` and separate business metrics.
 
-Các điểm đo phụ giúp tìm bottleneck:
+Secondary measurement points help pinpoint bottlenecks:
 
 ~~~text
 HTTP server duration
@@ -390,11 +390,11 @@ HTTP server duration
   └─ Business/controller duration
 ~~~
 
-Đây là **sơ đồ phân tích latency**, không phải tổng cộng bắt buộc: nhiều bước có thể chạy song song, dùng cache hoặc được ghi nhận ở các điểm khác nhau. Đừng cộng tất cả timer như một phép toán luôn đúng.
+This is a **latency breakdown diagram**, not a mandatory additive sum: multiple steps may run in parallel, use caches, or be recorded at different points. Do not add all timers together as an always-valid arithmetic identity.
 
-### Histogram thay vì percentile theo mỗi instance
+### Histogram Instead of Per-Instance Percentiles
 
-Với Prometheus, histogram buckets giúp tổng hợp latency qua nhiều instance:
+With Prometheus, histogram buckets allow aggregating latency across multiple instances:
 
 ~~~promql
 histogram_quantile(
@@ -405,13 +405,13 @@ histogram_quantile(
 )
 ~~~
 
-Query chỉ hợp lệ khi exporter thực sự phát metric bucket với tên trên và nhãn `le`. Nếu ứng dụng không bật histogram hoặc exporter dùng tên khác, phải đối chiếu `/actuator/prometheus`. Tránh lấy trung bình p95 từ từng instance rồi coi đó là p95 toàn cụm.
+The query is only valid when the exporter actually emits bucket metrics with the name above and the `le` label. If the application does not enable histograms or the exporter uses another name, cross-check `/actuator/prometheus`. Avoid averaging per-instance p95 values and treating that as cluster-wide p95.
 
-Các SLO buckets `5ms`, `20ms`, `100ms`, `500ms` trong code chỉ là ví dụ cần điều chỉnh theo latency thực và budget của các dependency.
+The SLO buckets `5ms`, `20ms`, `100ms`, and `500ms` in the code are only examples that need adjustment based on real latency and dependency budgets.
 
-## 9. Tính tỷ lệ request HMAC hợp lệ
+## 9. Calculating the Valid HMAC Request Rate
 
-Định nghĩa tại thời điểm/sổ quan sát:
+Defined over an observation window/timestamp:
 
 \[
 \operatorname{validRate} =
@@ -420,28 +420,28 @@ Các SLO buckets `5ms`, `20ms`, `100ms`, `500ms` trong code chỉ là ví dụ c
 \times 100\%
 \]
 
-Với hợp đồng bài này, **`not_evaluated`, `unavailable`, `error` không nằm trong mẫu số** của tỷ lệ này vì chưa có kết luận đúng/sai đáng tin. Tên dashboard cần nói rõ: *HMAC validity among conclusively evaluated attempts*. Không được diễn giải nó thành availability hoặc success rate của API.
+Under this lesson's contract, **`not_evaluated`, `unavailable`, and `error` are excluded from the denominator** of this rate because there is no reliable true/false conclusion yet. The dashboard title should state clearly: *HMAC validity among conclusively evaluated attempts*. Do not interpret it as API availability or success rate.
 
-Ví dụ trong 5 phút:
+Example over 5 minutes:
 
-| Outcome | Số request |
+| Outcome | Request Count |
 | --- | ---: |
-| valid | 9.200 |
+| valid | 9,200 |
 | invalid | 300 |
 | not_evaluated | 100 |
 | unavailable | 350 |
 | error | 50 |
-| **Tổng** | **10.000** |
+| **Total** | **10,000** |
 
-Khi đó:
+Then:
 
 \[
 \operatorname{validRate}
 = \frac{9200}{9200+300}\times 100\%
-\approx 96{,}84\%
+\approx 96.84\%
 \]
 
-Nhưng **500 request** (350 unavailable, 50 error và 100 not_evaluated) không thể được dùng để kết luận HMAC hợp lệ hay không. Báo thêm hai tỷ lệ:
+However, **500 requests** (350 unavailable, 50 error, and 100 not_evaluated) cannot be used to conclude whether HMAC was valid or not. Report two additional rates:
 
 \[
 \operatorname{evaluatedCoverage} =
@@ -455,11 +455,11 @@ Nhưng **500 request** (350 unavailable, 50 error và 100 not_evaluated) không 
 {N_{\text{attempts}}}\times100\%=96\%
 \]
 
-Công thức availability ở đây là **định nghĩa vận hành minh họa**: nó đo tỷ lệ attempt không kết thúc bằng lỗi hạ tầng/verifier. Một API có thể chọn phân loại body quá lớn, client disconnect và lỗi gateway riêng; không sử dụng con số này thay SLO chung nếu chưa chốt phạm vi.
+This availability formula is an **illustrative operational definition**: it measures the proportion of attempts not ending in an infrastructure/verifier error. An API may choose to classify oversized bodies, client disconnects, and gateway errors separately; do not use this figure in place of a general SLO without finalizing scope.
 
-### PromQL mẫu
+### Sample PromQL
 
-Tỷ lệ HMAC valid trên những attempt có kết luận:
+Valid HMAC rate among conclusively evaluated attempts:
 
 ~~~promql
 sum(rate(hmac_authentication_attempts_total{result="valid"}[5m]))
@@ -470,7 +470,7 @@ clamp_min(
 )
 ~~~
 
-Tỷ lệ phân tích theo nhóm route:
+Rate broken down by route group:
 
 ~~~promql
 sum by (route) (
@@ -485,9 +485,9 @@ clamp_min(
 )
 ~~~
 
-Nhân `100` nếu dashboard muốn hiển thị phần trăm thay vì 0–1. Các ví dụ này giả định Prometheus exporter dùng tên counter như trên. `clamp_min` chỉ tránh chia cho 0; **khi lưu lượng bằng 0, tỷ lệ không có ý nghĩa**. Dashboard nên hiển thị N/A hoặc dùng điều kiện traffic tối thiểu, không coi “0/0 được clamp” là bằng chứng hệ thống bị lỗi.
+Multiply by `100` if the dashboard should show percentages instead of 0–1. These examples assume the Prometheus exporter uses the counter names above. `clamp_min` only prevents division by zero; **when traffic is 0, the rate has no meaning**. Dashboards should display N/A or apply a minimum traffic condition, rather than treating "0/0 clamped" as proof that the system is failing.
 
-Tỷ lệ lỗi phụ trợ:
+Dependency error rate:
 
 ~~~promql
 sum(rate(hmac_authentication_attempts_total{
@@ -500,21 +500,21 @@ clamp_min(
 )
 ~~~
 
-Một query tính theo `sum(rate(...))` cần thêm ràng buộc `job`, `environment` hoặc `cluster` từ cấu hình Prometheus khi nhiều môi trường được scrape chung, tránh vô tình gộp staging/production.
+Queries using `sum(rate(...))` must include `job`, `environment`, or `cluster` filters from the Prometheus configuration when multiple environments are scraped together, avoiding accidental mixing of staging and production.
 
-## 10. Đếm đúng trong môi trường gateway và nhiều instance
+## 10. Counting Accurately Across Gateways and Multiple Instances
 
-Giả sử client đi qua **gateway A → Spring Boot service B**. Nếu A và B đều ghi `hmac.authentication.attempts_total` vào một metric chung, biểu đồ tổng có thể đếm **hai lần**.
+Suppose a client goes through **gateway A → Spring Boot service B**. If both A and B record `hmac.authentication.attempts_total` into a shared metric, aggregate charts may count **twice**.
 
-Cần đặt **measurement authority**:
+Establish a **measurement authority**:
 
-- **Gateway xác minh HMAC:** gateway ghi metric HMAC authentication. Backend ghi metric `gateway_assertion.verification` hoặc authorization nội bộ; không coi mỗi assertion là một HMAC client attempt mới.
-- **Backend xác minh HMAC:** backend ghi metric HMAC authentication. Gateway ghi request ingress/proxy metrics, không tự tuyên bố HMAC valid nếu chỉ forward.
-- **Cả hai cùng verify:** cần định nghĩa metric tách theo `verification_layer` hoặc tên metric khác nhau. Dashboard “số client HMAC requests hợp lệ” chỉ dùng **một lớp được chỉ định**, không cộng cả hai.
+- **Gateway verifies HMAC:** gateway records HMAC authentication metrics. Backend records `gateway_assertion.verification` or internal authorization metrics; do not treat each assertion as a new client HMAC attempt.
+- **Backend verifies HMAC:** backend records HMAC authentication metrics. Gateway records ingress/proxy request metrics and does not claim HMAC valid when merely forwarding.
+- **Both verify:** define metrics separated by `verification_layer` or different metric names. A dashboard for "valid client HMAC requests" uses only **one designated layer**, never summing both.
 
-Không suy ra “số request unique” bằng cách `sum` counter từ mọi hop mà không xác định đơn vị và đường đi.
+Do not deduce "unique requests" by `sum`-ming counters across every hop without defining the unit and path.
 
-### Ví dụ kiến trúc
+### Architecture Example
 
 ~~~mermaid
 flowchart LR
@@ -531,91 +531,91 @@ flowchart LR
     S -.-> B["Service/authorization metrics"]
 ~~~
 
-Nếu một request được gateway retry nội bộ, cần ghi rõ metric đang đếm **attempt xác thực tại verifier** hay **unique client request**. Một nonce replay bị chặn ở lần retry sẽ làm tăng `invalid{reason="replay"}`; điều đó phản ánh hành vi thực tế nhưng không nhất thiết có attacker. Cần correlation với retry của gateway và sự cố mạng.
+If a request is internally retried by a gateway, clearly document whether the metric counts **verification attempts at the verifier** or **unique client requests**. A nonce replay blocked on retry increments `invalid{reason="replay"}`; that reflects actual behavior but does not necessarily imply an attacker. Correlate with gateway retries and network incidents.
 
-### Load balancing và aggregation
+### Load Balancing and Aggregation
 
-Prometheus counter là **cumulative theo process**, vì vậy dùng `rate()` hoặc `increase()` khi tổng hợp. Không lấy giá trị counter thô cộng qua các instance có uptime khác nhau rồi coi là tổng request trong một cửa sổ. Lưu ý counter reset khi restart và các metric series bị mất khi pod rời cluster.
+Prometheus counters are **cumulative per process**, so use `rate()` or `increase()` when aggregating. Do not sum raw counter values across instances with different uptimes and treat the result as total requests in a window. Note counter resets on restarts and missing series when pods leave the cluster.
 
-## 11. Monitoring chống replay và timestamp
+## 11. Monitoring Anti-Replay and Timestamp
 
-Replay là một **nhánh invalid** quan trọng nhưng không nên đánh đồng với chữ ký sai:
+Replay is an important **`invalid` branch**, though it should not be equated with a bad signature:
 
-| Tín hiệu | Diễn giải có thể |
+| Signal | Possible Interpretation |
 | --- | --- |
-| `invalid{reason="signature"}` tăng | Client dùng secret sai, canonicalization drift, proxy rewrite, tấn công đoán chữ ký |
-| `invalid{reason="timestamp"}` tăng | Client clock skew, timestamp format sai, delay gateway hoặc replay cũ |
-| `invalid{reason="replay"}` tăng | Request bị phát lại, client retry cùng nonce, filter double-run, nonce generator lỗi |
-| `unavailable{reason="dependency"}` tăng | Replay store/registry/vault không thể xác nhận request |
-| `valid` giảm và `replay` tăng cùng lúc | Có thể gateway đang retry mù hoặc filter chạy hai lần |
+| `invalid{reason="signature"}` rises | Client using wrong secret, canonicalization drift, proxy rewrite, signature guessing attack |
+| `invalid{reason="timestamp"}` rises | Client clock skew, invalid timestamp format, gateway delay, or stale replay |
+| `invalid{reason="replay"}` rises | Replayed request, client retrying same nonce, filter double-run, buggy nonce generator |
+| `unavailable{reason="dependency"}` rises | Replay store/registry/vault unable to verify request |
+| `valid` drops and `replay` rises simultaneously | Gateway may be blindly retrying or filter is running twice |
 
-Timestamp phải nằm trong canonical request được ký; nonce cũng phải nằm trong dữ liệu ký. Replay store phải claim bằng thao tác **atomic insert-if-absent** sau khi HMAC hợp lệ và dùng chung giữa các verifier cần bảo vệ cùng credential.
+The timestamp must be part of the signed canonical request; the nonce must also be included in signed data. The replay store must claim via an **atomic insert-if-absent** operation after HMAC passes and be shared across verifiers protecting the same credential.
 
-### TTL phải phù hợp cửa sổ timestamp
+### TTL Must Match the Timestamp Window
 
-Nếu cửa sổ là `±W`, TTL cố định của replay record nên bao phủ toàn bộ thời gian chữ ký còn được chấp nhận, ví dụ ít nhất `2W + margin` với thời điểm claim tại biên tương lai. Nếu TTL quá ngắn, có thể xảy ra **request HMAC cũ được chấp nhận lại** sau khi nonce record biến mất. Metric `replay` thấp không chứng minh an toàn nếu Redis đã evict hoặc TTL sai.
+If the window is `±W`, the fixed TTL of a replay record should cover the entire duration a signature remains acceptable—for example, at least `2W + margin` when claimed at the future edge. If TTL is too short, **an old HMAC request may be accepted again** after the nonce record disappears. A low `replay` metric does not prove safety if Redis has evicted keys or TTL is misconfigured.
 
-Cần monitor:
+Monitor:
 
-- Latency thao tác atomic claim.
-- Timeout và kết quả claim không xác định.
-- Eviction, memory pressure, replication/failover và TTL policy.
-- Thời gian và trạng thái clock sync của gateway/verifier.
-- Cửa sổ timestamp rejection theo route/region/contract version.
-- Test probe định kỳ chứng minh **một nonce chỉ được chấp nhận một lần** trên các verifier được phép.
+- Atomic claim operation latency.
+- Timeouts and indeterminate claim results.
+- Eviction, memory pressure, replication/failover, and TTL policy.
+- Gateway/verifier clock sync status and time drift.
+- Timestamp rejection windows by route/region/contract version.
+- Periodic test probes proving **a nonce is accepted only once** across authorized verifiers.
 
-Không ghi toàn bộ nonce trong metric label. Nếu cần điều tra một trường hợp cụ thể, dùng audit bảo mật với định danh được hash/giới hạn quyền đọc.
+Do not record full nonces in metric labels. If a specific case requires investigation, use security audits with hashed/access-controlled identifiers.
 
-## 12. Monitoring key rotation và thu hồi credential
+## 12. Monitoring Key Rotation and Credential Revocation
 
-Key rotation cho phép nhiều key version `ACTIVE` trong một cửa sổ chuyển tiếp, nhưng mỗi request phải được xác minh bằng **secret đúng key ID**. Khi key `K3` bị `REVOKED`, chữ ký được tính bằng secret K3 vẫn phải bị từ chối.
+Key rotation allows multiple `ACTIVE` key versions during a transition window, but every request must be verified using the **secret for its exact key ID**. When key `K3` is `REVOKED`, signatures computed with K3's secret must still be rejected.
 
-Đối với monitoring, phân biệt:
+For monitoring, distinguish:
 
-- **Migration progress:** bao nhiêu request hợp lệ tiếp tục dùng version cũ so với mới?
-- **Revocation enforcement:** mọi verifier đã biết trạng thái `REVOKED` hay chưa?
-- **Operational impact:** tỷ lệ `invalid{reason="credential"}` tăng sau deployment/rotation có do client chưa được cập nhật không?
-- **Security incident:** key đã REVOKED có còn request được accept ở gateway nào không?
+- **Migration progress:** how many valid requests continue using old versus new versions?
+- **Revocation enforcement:** do all verifiers already know the `REVOKED` status?
+- **Operational impact:** is a rise in `invalid{reason="credential"}` after deployment/rotation caused by un-updated clients?
+- **Security incident:** are requests signed with a REVOKED key still being accepted at any gateway?
 
-Không sử dụng `key_id`, `client_id` hoặc `tenant_id` làm label không giới hạn của counter. Nếu cần đo tiến độ migration theo nhóm, dùng **nhãn version hữu hạn** như `generation="legacy|current"`, chỉ sau khi server mapping từ registry. Với từng client cụ thể, sử dụng audit dữ liệu có quyền truy cập và retention phù hợp, hoặc hệ thống phân tích offline thay vì metric cardinality cao.
+Do not use `key_id`, `client_id`, or `tenant_id` as unbounded counter labels. To measure migration progress by cohort, use a **finite version label** such as `generation="legacy|current"`, only after server-side mapping from the registry. For specific clients, use audit logs with appropriate access controls and retention, or offline analytics instead of high-cardinality metrics.
 
-### Độ trễ propagate revoke
+### Revocation Propagation Latency
 
-Một SLO có thể yêu cầu: “mọi verifier ngừng chấp nhận credential K3 sau thời điểm revoke theo hạn mức nhất định”. Đo và kiểm thử:
+An SLO may require: "all verifiers stop accepting credential K3 within a set deadline after revocation." Measure and test:
 
-1. Thời điểm trạng thái REVOKED commit tại source of truth.
-2. Thời điểm từng gateway/verifier nhận revision mới.
-3. Thời điểm verifier **thực sự áp trạng thái mới** vào quyết định authentication.
-4. Các test có chữ ký hợp lệ của K3 sau revoke đều bị từ chối theo thời hạn cam kết.
+1. Time when `REVOKED` state commits at the source of truth.
+2. Time when each gateway/verifier receives the new revision.
+3. Time when the verifier **actually applies the new state** to authentication decisions.
+4. Tests with valid K3 signatures after revocation are all rejected within the committed deadline.
 
-Metric event arrival không tự chứng minh verifier đã áp đúng revision; cần probe hoặc audit trên quyết định xác thực thực tế. Event bất đồng bộ + TTL không thể được gọi là “thu hồi tức thời” nếu vẫn tồn tại cửa sổ stale.
+Event arrival metrics alone do not prove the verifier has applied the right revision; use probes or audits against actual authentication decisions. Asynchronous events + TTL cannot be called "instant revocation" if a stale window still exists.
 
-Nếu registry/secret manager không thể chứng minh state đủ mới, **fail closed** và ghi `unavailable` thay vì lặng lẽ chấp nhận credential dựa trên cache không đủ tin cậy.
+If the registry/secret manager cannot prove state freshness, **fail closed** and record `unavailable` rather than silently accepting credentials from an insufficiently trusted cache.
 
-## 13. Quan sát lỗi canonical request qua proxy/gateway
+## 13. Observing Canonical Request Errors Across Proxies/Gateways
 
-Một tỷ lệ `invalid{reason="signature"}` tăng đột biến sau khi bật reverse proxy hoặc đổi ingress có thể là **canonicalization drift**. Không kết luận ngay secret bị lộ hoặc bị brute force.
+A sudden spike in `invalid{reason="signature"}` after enabling a reverse proxy or changing ingress may be **canonicalization drift**. Do not immediately conclude secret compromise or brute force.
 
-Các yếu tố thường khác nhau giữa client/gateway/backend:
+Common elements that diverge between client/gateway/backend:
 
-| Trường | Nguyên nhân mismatch |
+| Field | Cause of Mismatch |
 | --- | --- |
-| Method | HTTP method bị rewrite hoặc method override ngoài hợp đồng |
-| URI | External path khác internal route |
-| Query | Thứ tự parameter, duplicate query, percent-encoding, `+` và `%20` |
+| Method | HTTP method rewritten or overridden outside contract |
+| URI | External path differs from internal route |
+| Query | Parameter ordering, duplicate query params, percent-encoding, `+` vs `%20` |
 | Host/scheme | `Host`, `Forwarded`, TLS termination |
-| Header | Case, whitespace, duplicate value, proxy thêm/xóa |
-| Body | JSON whitespace, charset, content encoding, compression, line ending |
-| Timestamp/nonce | Proxy làm mất/thay đổi signed header |
-| Key ID | Rotation/lookup key version không thống nhất |
+| Header | Case, whitespace, duplicate values, proxy additions/removals |
+| Body | JSON whitespace, charset, content encoding, compression, line endings |
+| Timestamp/nonce | Proxy drops or alters signed headers |
+| Key ID | Inconsistent key version rotation/lookup |
 
-Hãy giữ **hợp đồng ký có version** và dùng test vector chuẩn để so sánh client ↔ gateway ↔ backend. Không log raw canonical request hoặc body production vì có thể chứa dữ liệu nhạy cảm. Có thể log `contract_version`, `route_group`, `proxy_revision`, lỗi thuộc **nhóm thành phần** và correlation ID được quản lý.
+Maintain a **versioned signing contract** and use standard test vectors to compare client ↔ gateway ↔ backend. Do not log raw canonical requests or production bodies as they may contain sensitive data. You can log `contract_version`, `route_group`, `proxy_revision`, the failing **component group**, and a managed correlation ID.
 
-Một biểu đồ hữu ích là so sánh `invalid{reason="signature"}` theo route, contract, region/gateway **có danh sách hữu hạn** trước và sau deploy. Không lấy toàn bộ raw URL, user-agent hoặc IP từng request làm labels.
+A useful chart compares `invalid{reason="signature"}` by route, contract, and a **finite list** of regions/gateways before and after deploy. Do not use full raw URLs, user-agents, or per-request IPs as labels.
 
-## 14. Phân biệt public error, metric nội bộ và security audit
+## 14. Distinguishing Public Errors, Internal Metrics, and Security Audits
 
-Một API HMAC có thể trả cùng một lỗi công khai:
+An HMAC API may return the same public error:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -633,113 +633,113 @@ WWW-Authenticate: HMAC realm="api"
 }
 ~~~
 
-Trong ví dụ này, `HMAC realm="api"` là challenge **theo scheme riêng đã được API định nghĩa**, không phải challenge HMAC mặc định của Spring Security. Cấu trúc problem JSON minh họa theo RFC 9457 với `code` và `requestId` là extension fields.
+In this example, `HMAC realm="api"` is a challenge **using a custom scheme defined by the API**, not a default Spring Security HMAC challenge. The problem JSON structure follows RFC 9457 with `code` and `requestId` as extension fields.
 
-Một `401` chung có thể che các nguyên nhân chi tiết như key ID không tồn tại, signature sai, key revoked hoặc nonce reused để giảm **credential enumeration oracle**. Nội bộ vẫn cần phân loại `reason` cho metrics và audit.
+A generic `401` can mask detailed causes such as nonexistent key ID, wrong signature, revoked key, or reused nonce to mitigate a **credential enumeration oracle**. Internally, `reason` must still be classified for metrics and audits.
 
-### Ba kênh thông tin có mức nhạy cảm khác nhau
+### Three Information Channels with Different Sensitivity Levels
 
-| Kênh | Mục tiêu | Được chứa gì? |
+| Channel | Purpose | Allowed Contents |
 | --- | --- | --- |
-| Public HTTP response | Cho client biết request không được chấp nhận | Status, public code chung, requestId đã chuẩn hóa |
-| Metrics | Xu hướng, alert, dashboard | Các nhãn **hữu hạn**, không có định danh per request |
-| Security audit/traces | Điều tra sự cố | Reason code chi tiết, reference có kiểm soát, correlation ID; không có secret |
+| Public HTTP response | Inform client request was not accepted | Status, generic public code, normalized requestId |
+| Metrics | Trends, alerts, dashboards | **Finite** labels, no per-request identifiers |
+| Security audit/traces | Incident investigation | Detailed reason codes, controlled references, correlation ID; no secrets |
 
-Không log shared secret, chữ ký HMAC nguyên vẹn, full canonical string chứa body nhạy cảm, header xác thực hoặc raw payload nhạy cảm. Hash của body có entropy thấp cũng có thể giúp suy đoán dữ liệu; tránh coi digest là không nhạy cảm trong mọi trường hợp.
+Do not log shared secrets, intact HMAC signatures, full canonical strings containing sensitive bodies, authentication headers, or raw sensitive payloads. Even a hash of a low-entropy body can allow guessing data; avoid treating digests as non-sensitive in all cases.
 
-**Sampling:** có thể sampling một phần traces của request hợp lệ để giảm chi phí, nhưng không nên phụ thuộc vào sampled tracing để đếm chính xác request. Counter phải được ghi trên mỗi attempt nằm trong scope, còn tracing phục vụ điều tra. Audit bảo mật có thể cần retention/chính sách sampling khác nhau theo yêu cầu rủi ro.
+**Sampling:** you may sample a fraction of traces for valid requests to reduce overhead, but do not rely on sampled tracing for accurate request counts. Counters must be recorded on every in-scope attempt, while tracing serves investigation. Security audits may require different retention/sampling policies based on risk requirements.
 
-## 15. Chống cardinality explosion và rò rỉ nhãn
+## 15. Preventing Cardinality Explosion and Label Leakage
 
-Prometheus tạo một time series mới cho **mỗi tổ hợp label values**. Nếu gắn `client_id`, `tenant_id`, `key_id`, `nonce`, `request_id` hoặc nguyên URL vào counter, số series có thể tăng không giới hạn.
+Prometheus creates a new time series for **each combination of label values**. If you attach `client_id`, `tenant_id`, `key_id`, `nonce`, `request_id`, or the full URL to a counter, the number of series can grow without bound.
 
-Ví dụ:
+Example:
 
 ~~~text
-10.000 clients × 500 tenants × 4 outcomes × 6 routes
-= 120.000.000 label combinations (về lý thuyết)
+10,000 clients × 500 tenants × 4 outcomes × 6 routes
+= 120,000,000 label combinations (in theory)
 ~~~
 
-Trong thực tế không phải mọi tổ hợp đều tồn tại, nhưng bề mặt tạo series rất lớn. Kẻ tấn công còn có thể gửi header tùy ý để tạo label mới nếu instrumentation dùng thẳng input.
+In practice not every combination exists, yet the series creation surface is huge. Attackers can also send arbitrary headers to create new labels if instrumentation uses raw input directly.
 
-### Quy tắc thiết kế labels
+### Label Design Rules
 
-**Nên dùng (được quản lý):**
+**Recommended (managed):**
 
 - `route`: `payments|orders|webhooks|other`.
 - `result`: `valid|invalid|not_evaluated|unavailable|error`.
 - `reason`: `none|signature|credential|timestamp|replay|malformed|body_limit|dependency|internal`.
 - `contract`: `v1|v2|unknown`.
-- `region`/`cluster`/`gateway_group`: từ deployment config có danh sách giới hạn.
+- `region`/`cluster`/`gateway_group`: from deployment config with a bounded list.
 
-**Không dùng làm metric labels:**
+**Do NOT use as metric labels:**
 
-- `X-Key-Id`, `X-Client-Id`, `X-Tenant-Id`, `X-Nonce` từ request.
-- Full URL/path chứa resource ID hoặc email.
-- Chữ ký, token, body hash, raw canonical request.
-- `exception.getMessage()`, arbitrary header values, user-agent nguyên bản.
-- IP address từng client, request ID/trace ID.
+- `X-Key-Id`, `X-Client-Id`, `X-Tenant-Id`, `X-Nonce` from requests.
+- Full URL/path containing resource IDs or emails.
+- Signatures, tokens, body hashes, raw canonical requests.
+- `exception.getMessage()`, arbitrary header values, raw user-agents.
+- Per-client IP addresses, request IDs/trace IDs.
 
-Với cardinality hữu hạn, kiểm toán số series thực được scrape sau mỗi lần bổ sung nhãn mới. Alert khi số series tăng đột biến hoặc exporter bắt đầu bị nghẽn.
+With bounded cardinality, audit actual scraped series counts after every new label addition. Alert if series counts spike abnormally or the exporter starts lagging.
 
-### Histogram và nhãn
+### Histograms and Labels
 
-Histogram có nhiều bucket, mỗi tổ hợp labels nhân thêm nhiều series `_bucket`. Do đó, với Timer nên dùng **ít nhãn hơn counter**; ví dụ code chỉ dùng `route` và `result`, không thêm `reason`/contract vào histogram latency.
+Histograms have many buckets, so every label combination multiplies into many `_bucket` series. Therefore, Timers should use **fewer labels than counters**; for instance, the code only uses `route` and `result`, omitting `reason`/contract from latency histograms.
 
-## 16. Dashboard: nhìn một hệ thống HMAC hoàn chỉnh
+## 16. Dashboards: Viewing a Complete HMAC System
 
-Một dashboard production hữu ích nên có các nhóm thông tin cùng thời gian quan sát (ví dụ 5 phút và xu hướng 24 giờ):
+A useful production dashboard should group information across matching observation windows (e.g., 5-minute and 24-hour trends):
 
-### A. Authentication volume và chất lượng
+### A. Authentication Volume and Quality
 
-- Tổng số authentication attempts/giây.
-- Valid/invalid/not_evaluated/unavailable/error theo route.
-- Tỷ lệ `valid/(valid+invalid)` và **coverage**.
-- Tỷ lệ invalid theo reason cố định.
-- So sánh cùng thời điểm tuần trước hoặc giai đoạn trước deploy.
+- Total authentication attempts/second.
+- Valid/invalid/not_evaluated/unavailable/error by route.
+- `valid/(valid+invalid)` ratio and **coverage**.
+- Invalid rate by fixed reason.
+- Comparison against the same time last week or pre-deploy period.
 
-### B. HMAC security posture
+### B. HMAC Security Posture
 
 - Replay rejection rate.
-- Timestamp rejection rate và clock skew.
+- Timestamp rejection rate and clock skew.
 - Credential invalid/revoked trends.
-- Key rotation progress theo nhóm `legacy/current`.
-- Số probe key-revoked được từ chối đúng sau source update.
+- Key rotation progress by `legacy/current` cohort.
+- Count of key-revoked probes properly rejected after source update.
 
-### C. Tính sẵn sàng
+### C. Availability
 
-- `unavailable` và `error` trong authentication attempts.
-- Nonce store latency, timeout, eviction, failover.
-- Credential registry/secret manager latency và lỗi.
-- Tỷ lệ request bị gateway trả 413/429/502, đối chiếu với backend metrics.
+- `unavailable` and `error` among authentication attempts.
+- Nonce store latency, timeouts, evictions, failovers.
+- Credential registry/secret manager latency and errors.
+- Rate of requests returning 413/429/502 at the gateway, correlated with backend metrics.
 
-### D. Latency và quyền
+### D. Latency and Permissions
 
-- HMAC authentication p50/p95/p99 hoặc histogram.
-- HTTP server p95/p99 theo route; không nhầm với HMAC latency.
-- Authorization allow/deny sau authentication.
-- 401/403/429/503 theo tầng gateway/service.
-- Business success/error hoặc payment idempotency conflict ở dashboard nghiệp vụ riêng.
+- HMAC authentication p50/p95/p99 or histogram.
+- HTTP server p95/p99 by route; do not confuse with HMAC latency.
+- Authorization allow/deny after authentication.
+- 401/403/429/503 by gateway/service layer.
+- Business success/error or payment idempotency conflicts on a separate business dashboard.
 
-**Không đặt “HMAC valid = 98%” làm chỉ số duy nhất.** Một tấn công tạo nhiều request HMAC sai có thể làm valid ratio giảm dù hệ thống **đang chặn đúng**. Ngược lại, tỷ lệ valid cao có thể che việc HMAC filter không được áp trên một route nguy hiểm. Cần dùng kết hợp coverage, probe chain, error/latency và policy checks.
+**Do not make "HMAC valid = 98%" the sole metric.** An attack generating many invalid HMAC requests can drive down the valid ratio even while the system is **blocking properly**. Conversely, a high valid rate can hide that the HMAC filter is not applied on a sensitive route. Use a combination of coverage, chain probes, error/latency metrics, and policy checks.
 
-## 17. Cảnh báo: chọn điều kiện hành động được
+## 17. Alerting: Choosing Actionable Conditions
 
-Đây là các ví dụ alert **để tùy chỉnh theo baseline và SLO**, không phải ngưỡng chuẩn chung:
+These are example alerts **to be customized per baseline and SLO**, not universal thresholds:
 
-| Alert | Tín hiệu | Hành động điều tra |
+| Alert | Signal | Investigation Action |
 | --- | --- | --- |
-| Authentication dependency unavailable | `result="unavailable"` tăng có ý nghĩa | Kiểm tra vault/registry/nonce store, fail closed |
-| Replay spike | `reason="replay"` tăng so với baseline, đủ volume | Xem retry, client signer, filter double registration |
-| Signature mismatch spike | `reason="signature"` tăng sau deploy | Kiểm tra canonical contract, proxy rewrite, key migration |
-| Timestamp rejection spike | `reason="timestamp"` tăng | Clock sync, proxy delay, client SDK |
-| HMAC p95 latency regression | Histogram p95 vượt SLO | Credential lookup, HMAC body buffering, nonce store |
-| Revoked key accepted | Probe/audit thấy request bằng key revoked được chấp nhận | **Bảo mật nghiêm trọng**, kiểm tra stale cache/gateway |
-| HMAC metrics silent | Không còn attempt metric dù ingress traffic còn | Kiểm tra filter chain, scrape/exporter, route bypass |
-| Cardinality growth | Series count tăng bất thường | Kiểm tra label lấy từ raw input |
-| Authorization denied spike | HMAC valid nhưng policy deny tăng | Tenant grants, resource owner, thay đổi policy |
+| Authentication dependency unavailable | Significant rise in `result="unavailable"` | Check vault/registry/nonce store, verify fail closed |
+| Replay spike | `reason="replay"` rises vs baseline with sufficient volume | Check retries, client signer, filter double registration |
+| Signature mismatch spike | `reason="signature"` rises after deploy | Check canonical contract, proxy rewrite, key migration |
+| Timestamp rejection spike | `reason="timestamp"` rises | Check clock sync, proxy delay, client SDK |
+| HMAC p95 latency regression | Histogram p95 exceeds SLO | Check credential lookup, HMAC body buffering, nonce store |
+| Revoked key accepted | Probe/audit sees request with revoked key accepted | **Critical security incident**, check stale cache/gateway |
+| HMAC metrics silent | Attempt metrics disappear despite ongoing ingress traffic | Check filter chain, scrape/exporter, route bypass |
+| Cardinality growth | Series count increases abnormally | Check labels sourced from raw input |
+| Authorization denied spike | HMAC valid but policy deny rises | Check tenant grants, resource owners, policy changes |
 
-### Một ví dụ PromQL alert theo số lượng
+### Sample Count-Based PromQL Alert
 
 ~~~promql
 sum(
@@ -749,9 +749,9 @@ sum(
 ) > 10
 ~~~
 
-Ngưỡng 10 attempt/5 phút chỉ để minh họa. Với một API ít lưu lượng, 1 lần unavailable có thể rất quan trọng; với API nhiều triệu request, 10 lần có thể chưa đáng báo động. Nên phối hợp **số lượng tối thiểu + tỷ lệ + độ dài cửa sổ** theo đặc tính lưu lượng.
+The threshold of 10 attempts/5 minutes is illustrative only. On a low-traffic API, 1 unavailable event can be critical; on a multi-million-request API, 10 may not warrant paging. Combine **minimum count + ratio + window duration** according to traffic characteristics.
 
-Ví dụ cảnh báo lỗi signature theo route:
+Sample signature error alert by route:
 
 ~~~promql
 sum by (route) (
@@ -770,37 +770,37 @@ clamp_min(
 ) > 0.10
 ~~~
 
-`0.10` là **10%**. Cần thêm điều kiện lưu lượng đủ lớn và so với baseline; không tự gửi security incident chỉ vì một client mới ký sai 1–2 request.
+`0.10` is **10%**. Add a sufficient traffic volume gate and compare against baseline; do not trigger a security incident simply because a new client mis-signed 1–2 requests.
 
-### Theo dõi vắng mặt dữ liệu
+### Monitoring Missing Data
 
-Nếu HMAC attempt metric biến mất, tỷ lệ valid/invalid có thể không được tính — **không** được mặc định hiểu là hệ thống 100% hợp lệ. Quan sát thêm:
+If the HMAC attempt metric disappears, the valid/invalid ratio cannot be calculated—**never** assume by default that the system is 100% valid. Also monitor:
 
-- Scrape `up` và freshness của sample.
-- Counter HTTP ingress cho route bắt buộc HMAC.
-- Filter chain matcher/registration trong deployment.
-- Synthetics gửi request sai chữ ký phải bị từ chối.
-- Synthetics gửi một request hợp lệ (với test credential và môi trường bảo vệ) phải được đo đúng một lần.
+- Scrape `up` and sample freshness.
+- HTTP ingress counters for HMAC-required routes.
+- Filter chain matcher/registration across deployments.
+- Synthetics sending invalid-signature requests must be rejected.
+- Synthetics sending a valid request (using test credentials in a protected environment) must be measured exactly once.
 
-## 18. Synthetic probes và kiểm tra không bypass
+## 18. Synthetic Probes and Bypass Verification
 
-**Metric chỉ đo những bước thật sự được instrument.** Nếu một route vô tình không đi qua HMAC filter, metric auth ở route đó có thể hoàn toàn im lặng trong khi HTTP handler vẫn xử lý request.
+**Metrics only measure steps that are actually instrumented.** If a route accidentally bypasses the HMAC filter, auth metrics on that route may be completely silent while the HTTP handler still processes requests.
 
-Do đó, bổ sung kiểm tra chủ động (*synthetic security probes*) trong môi trường được cấp phép:
+Therefore, add active checks (*synthetic security probes*) in authorized environments:
 
-1. Gửi request thiếu HMAC header tới endpoint bắt buộc → kỳ vọng 401, controller không chạy.
-2. Gửi request key/test credential có chữ ký sai → kỳ vọng 401, metric invalid tăng.
-3. Gửi request HMAC hợp lệ với nonce mới → metric valid tăng **đúng một**, nếu policy cho phép thực hiện một thao tác không có side effect hoặc dùng sandbox fixture.
-4. Gửi lại cùng request/nonce → bị chặn replay, không có side effect.
-5. Gửi một HMAC hợp lệ nhưng thiếu quyền tenant/resource → authentication valid và authorization deny, không rò dữ liệu.
-6. Thử cùng test qua nhiều gateway/region để chứng minh nonce store và canonicalization nhất quán.
-7. Thu hồi credential test rồi kiểm tra mọi verifier từ chối theo thời hạn cam kết.
+1. Send a request missing HMAC headers to a required endpoint → expect 401, controller does not run.
+2. Send a request with a test key/credential and bad signature → expect 401, invalid metric increments.
+3. Send a valid HMAC request with a fresh nonce → valid metric increments **by exactly one**, using a non-side-effecting operation or sandbox fixture if permitted by policy.
+4. Resend the same request/nonce → blocked as replay, no side effects.
+5. Send a valid HMAC request lacking tenant/resource permissions → authentication valid and authorization denied, no data leaked.
+6. Run the same test across multiple gateways/regions to prove nonce store and canonicalization consistency.
+7. Revoke the test credential and verify all verifiers reject within the committed SLA.
 
-**Không sử dụng key thật hoặc endpoint tạo payment sản xuất để làm probe tự động không kiểm soát.** Dùng tài khoản/credential thử nghiệm, route sandbox hoặc operation an toàn được định nghĩa trước. Những thao tác giám sát này vẫn phải tuân thủ authorization và rate limit phù hợp.
+**Do not use real production keys or production payment-creating endpoints for uncontrolled automated probes.** Use test accounts/credentials, sandbox routes, or predefined safe operations. These monitoring actions must still obey appropriate authorization and rate limits.
 
-## 19. Kiểm thử Micrometer metric: đơn vị đếm và nhãn
+## 19. Testing Micrometer Metrics: Unit Counts and Labels
 
-Một unit test với `SimpleMeterRegistry` có thể chứng minh counter tăng đúng một lần, phân loại replay và tránh nhầm `valid` với `unavailable`.
+A unit test with `SimpleMeterRegistry` can prove that counters increment exactly once, classify replay, and avoid confusing `valid` with `unavailable`.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -879,32 +879,32 @@ class HmacAuthenticationMetricsTest {
 }
 ~~~
 
-Đoạn test dùng Micrometer và JUnit Jupiter. `registry.find(...).tag(...).timers()` truy vấn các Timer cùng tên và route nhưng có nhãn `result` khác nhau; khi nâng cấp Micrometer, cần kiểm tra hành vi tìm meter theo phiên bản thực tế trong dự án.
+This test uses Micrometer and JUnit Jupiter. `registry.find(...).tag(...).timers()` queries Timers sharing the same name and route but differing `result` labels; when upgrading Micrometer, verify meter-lookup behavior against the project's actual version.
 
-### Những trường hợp unit/integration quan trọng khác
+### Other Important Unit/Integration Test Cases
 
-- 100 lần record `valid` cho 100 attempts → counter đúng 100, không phụ thuộc response HTTP.
-- 1 request bị HMAC sai → invalid một lần, không ghi thêm valid.
-- 1 request HMAC đúng nhưng 403 do tenant policy → valid một lần, authorization deny một lần.
-- 1 request HMAC đúng nhưng controller trả 500 → valid một lần, HTTP 500 metric riêng.
-- 1 request HMAC đúng nhưng nonce duplicate → invalid/replay một lần.
-- Replay store timeout → unavailable một lần, **không** invalid và không valid.
-- Body quá lớn trước verify → not_evaluated nếu đã vào boundary, HTTP 413 riêng.
-- Sai header version tùy ý → `contract="unknown"`, không sinh label mới.
-- URI có hàng nghìn resource IDs → không sinh hàng nghìn `route` labels.
-- MeterRegistry lỗi → không làm request chưa được xác thực đi tiếp và không che lỗi security.
-- Filter chạy lại ở `ERROR`/async dispatch → không tạo attempt trùng.
-- HMAC filter không chạy ở route protected → synthetic probe phát hiện bypass.
+- 100 `valid` records for 100 attempts → counter is exactly 100, independent of HTTP response.
+- 1 request with wrong HMAC → invalid once, no extra valid recorded.
+- 1 request with valid HMAC but 403 from tenant policy → valid once, authorization deny once.
+- 1 request with valid HMAC where controller returns 500 → valid once, HTTP 500 metric recorded separately.
+- 1 request with valid HMAC and duplicate nonce → invalid/replay once.
+- Replay store timeout → unavailable once, **not** invalid and not valid.
+- Body too large before verification → not_evaluated if already inside boundary, separate HTTP 413.
+- Arbitrary malformed version header → `contract="unknown"`, no new label created.
+- URIs with thousands of resource IDs → do not generate thousands of `route` labels.
+- `MeterRegistry` failure → does not allow unauthenticated request to proceed and does not mask security errors.
+- Filter re-runs on `ERROR`/async dispatch → does not create duplicate attempts.
+- HMAC filter skipped on a protected route → synthetic probe detects bypass.
 
-### Kiểm thử với MockMvc và gateway
+### Testing with MockMvc and Gateway
 
-Với `MockMvc` có Spring Security chain thực, dùng **signer độc lập** với verifier. Chụp giá trị meter trước/sau mỗi request trong `SimpleMeterRegistry` rồi assert chênh lệch. Dùng `Clock` cố định, nonce store có test fixture và secret test. Không chỉ mock `AuthenticationManager` trả authenticated cho mọi request rồi coi đó là kiểm thử HMAC thật.
+With `MockMvc` running the real Spring Security chain, use an **independent signer** separate from the verifier. Snapshot meter values before/after each request in `SimpleMeterRegistry` and assert a delta. Use a fixed `Clock`, test nonce store fixtures, and test secrets. Do not simply mock `AuthenticationManager` to return authenticated for every request and treat that as real HMAC testing.
 
-Chạy thêm E2E qua đúng gateway/proxy production topology để xác minh phép đếm không bị double qua các hop, không mất metric khi gateway rewrite path và nonce replay giữa nhiều instance được phát hiện.
+Also run E2E tests through the actual production-like gateway/proxy topology to verify no double counting across hops, no lost metrics when the gateway rewrites paths, and cross-instance nonce replay detection.
 
-## 20. Bài tập tình huống: dashboard báo “99% request hợp lệ”
+## 20. Case Study Exercise: Dashboard Reports "99% Valid Requests"
 
-Một đội vận hành báo cáo:
+An operations team reports:
 
 ~~~text
 hmac_valid_requests_total = 9900
@@ -912,53 +912,53 @@ http_requests_total = 10000
 valid_request_rate = 99%
 ~~~
 
-Tuy nhiên trong một giờ, thực tế có các sự kiện:
+However, within one hour, the following events actually occurred:
 
-- 500 request bị gateway từ chối `413` trước khi đến backend.
-- 300 request có chữ ký HMAC sai.
-- 200 request HMAC đúng nhưng nonce bị replay.
-- 150 request HMAC đúng nhưng thiếu quyền tenant.
-- 100 request verifier không thể truy cập Redis nonce store.
-- 20 request được xử lý bởi một route mới **không đi qua HMAC filter** vì matcher cấu hình sai.
-- 50 request HMAC đúng nhưng controller trả lỗi JSON validation.
+- 500 requests rejected by the gateway with `413` before reaching the backend.
+- 300 requests with invalid HMAC signatures.
+- 200 requests with valid HMACs but replayed nonces.
+- 150 requests with valid HMACs but missing tenant permissions.
+- 100 requests where the verifier could not reach the Redis nonce store.
+- 20 requests handled by a new route **bypassing the HMAC filter** due to a misconfigured matcher.
+- 50 requests with valid HMACs where the controller returned JSON validation errors.
 
-Hãy giải thích:
+Explain:
 
-1. Vì sao lấy `http_requests_total` làm mẫu số của `hmac_valid_requests_total` có thể sai phạm vi?
-2. 150 request bị 403 có được tính HMAC valid không? Tại sao?
-3. 50 request JSON validation sai có thể vẫn là HMAC valid không?
-4. 100 request Redis store unavailable thuộc `invalid` hay `unavailable`?
-5. 500 request bị gateway 413 có được tính vào counter auth backend không?
-6. Một request replay có MAC khớp nên ghi `valid` hay `invalid` theo contract bài này?
-7. Làm sao phát hiện 20 request bypass HMAC filter khi metrics auth không ghi?
-8. Vì sao không dùng `X-Client-Id` hoặc `X-Nonce` làm label trên Prometheus?
-9. Nếu gateway và backend cùng ghi counter tên `hmac_valid_requests_total`, việc `sum` làm sai thế nào?
-10. Cần dashboard/cảnh báo nào để phân biệt tấn công, cấu hình proxy lệch và lỗi secret/replay store?
+1. Why can using `http_requests_total` as the denominator for `hmac_valid_requests_total` be a scope error?
+2. Should the 150 requests receiving 403 be counted as HMAC valid? Why?
+3. Can the 50 requests with JSON validation errors still be HMAC valid?
+4. Do the 100 requests when the Redis store is unavailable belong to `invalid` or `unavailable`?
+5. Should the 500 requests rejected with 413 by the gateway be counted in the backend auth counter?
+6. Should a replayed request with a matching MAC be recorded as `valid` or `invalid` under this lesson's contract?
+7. How can the 20 requests bypassing the HMAC filter be detected when auth metrics do not record them?
+8. Why should `X-Client-Id` or `X-Nonce` not be used as Prometheus labels?
+9. If both gateway and backend increment a counter named `hmac_valid_requests_total`, how does `sum` distort the data?
+10. What dashboards/alerts are needed to distinguish an attack, proxy configuration drift, and secret/replay store outages?
 
-**Định hướng:** chốt attempt boundary và kết luận cuối của authentication; phân loại `valid/invalid/not_evaluated/unavailable/error` trước khi tính tỷ lệ. 403 và JSON validation có thể nằm sau HMAC valid. Gateway 413 và đường bypass cần đo/kiểm thử riêng. Nonce replay là authentication invalid theo hợp đồng này, không phải MAC invalid về mặt mật mã. Cardinality phải hữu hạn; đo một request ở một measurement authority và dùng probe để phát hiện đường thiếu filter.
+**Guidance:** lock down the attempt boundary and final authentication conclusion; classify `valid/invalid/not_evaluated/unavailable/error` before computing ratios. 403 and JSON validation can occur after HMAC valid. Gateway 413s and bypass paths require separate measurement/testing. Nonce replay is authentication `invalid` under this contract, not cryptographically MAC invalid. Cardinality must be finite; measure a request at a single measurement authority and use probes to detect missing-filter paths.
 
-## 21. Checklist đưa metric request hợp lệ vào production
+## 21. Production Readiness Checklist for Valid Request Metrics
 
-- Có định nghĩa bằng văn bản về **HMAC-valid**: đúng credential/key state, canonical signature, timestamp và nonce claim; **không đồng nghĩa** HTTP 2xx/authorization.
-- Có định nghĩa **attempt boundary** theo route và tầng đo; mỗi attempt kết thúc bằng đúng một outcome terminal.
-- Outcomes có tập giá trị cố định; phân biệt `valid`, `invalid`, `not_evaluated`, `unavailable`, `error`.
-- `reason` chỉ đến từ enum server-side, không lấy exception message hoặc header nguyên văn.
-- Counter HMAC nằm ở đúng verifier authority; gateway/backend không cùng đếm một request vào cùng tổng.
-- Authentication metrics được ghi trước controller, không đổi vì authorization/DB/HTTP error.
-- Metric latency đo **riêng thời gian authentication**, không lẫn business processing.
-- Prometheus exporter/tên counter/timer/histogram đã được xác nhận từ dữ liệu thực; query có namespace environment/cluster đúng.
-- Dashboard có valid ratio **và** evaluated coverage; khoảng không có traffic hiển thị N/A.
-- Label cardinality thấp: route group, result, reason, contract version, region có kiểm soát.
-- Không có key ID, client ID, tenant ID, nonce, IP, signature, URL động hoặc request ID trong metric labels.
-- Tracing/audit có correlation ID và retention/access control thích hợp, không log secret/body nhạy cảm.
-- Replay store latency, error, eviction, TTL và failover được quan sát; không coi unavailable là invalid.
-- Key rotation theo phiên bản được giám sát bằng nhãn hữu hạn; revocation enforcement có test và alert.
-- Signature mismatch theo gateway/contract được quan sát để nhận diện canonicalization drift.
-- Cảnh báo có lưu lượng tối thiểu và baseline; phân biệt lượng request giả tăng với verifier gặp lỗi.
-- Có synthetic probes kiểm tra route bắt buộc HMAC không bị bypass, nonce replay bị chặn và key revoked thật sự bị từ chối.
-- Unit tests kiểm tra **không double count** và classification; integration tests chạy credential, signer và nonce store thật.
-- Gateway E2E tests kiểm tra ingress chặn trước backend, route rewrite, multi-instance replay và metric duplication.
-- Hệ thống **fail closed** khi thiếu bằng chứng xác thực; không được dùng telemetry failure để nới chính sách.
-- Chỉ số “request hợp lệ” được đặt cạnh authorization-denied và HTTP/transaction results để tránh kết luận sai về quyền và nghiệp vụ.
+- Documented definition of **HMAC-valid**: valid credential/key state, canonical signature, timestamp, and nonce claim; **not synonymous with** HTTP 2xx/authorization.
+- Defined **attempt boundary** by route and measurement layer; each attempt ends in exactly one terminal outcome.
+- Outcomes have a fixed value set; distinguish `valid`, `invalid`, `not_evaluated`, `unavailable`, and `error`.
+- `reason` comes solely from a server-side enum, never from exception messages or verbatim headers.
+- HMAC counters sit at the authoritative verifier; gateway and backend do not both count the same request into one total.
+- Authentication metrics are recorded before the controller and do not change due to authorization/DB/HTTP errors.
+- Latency metric measures **authentication duration alone**, unmixed with business processing.
+- Prometheus exporter/counter/timer/histogram names are verified from real output; queries scope `environment`/`cluster` properly.
+- Dashboard includes valid ratio **and** evaluated coverage; zero-traffic periods display N/A.
+- Low label cardinality: controlled route group, result, reason, contract version, and region.
+- No key ID, client ID, tenant ID, nonce, IP, signature, dynamic URL, or request ID in metric labels.
+- Tracing/audits include correlation IDs and proper retention/access controls without logging sensitive secrets/bodies.
+- Replay store latency, errors, eviction, TTL, and failover are observed; `unavailable` is never treated as `invalid`.
+- Key rotation by version is monitored with finite labels; revocation enforcement has tests and alerts.
+- Signature mismatches by gateway/contract are observed to detect canonicalization drift.
+- Alerts include minimum traffic gates and baselines; distinguish increased spoofed requests from verifier failures.
+- Synthetic probes verify HMAC-required routes are not bypassed, nonce replays are blocked, and revoked keys are genuinely rejected.
+- Unit tests verify **no double counting** and classification; integration tests run real credentials, signers, and nonce stores.
+- Gateway E2E tests verify edge blocking before backend, route rewrites, multi-instance replay, and metric duplication.
+- System **fails closed** when authentication evidence is missing; telemetry failures must never relax security policy.
+- "Valid requests" sits alongside authorization-denied and HTTP/transaction results to avoid wrong conclusions about permissions and business outcomes.
 
-**Metric request hợp lệ chỉ hữu ích khi nó ghi nhận đúng một kết luận HMAC authentication ở đúng ranh giới tin cậy.** Hãy đo sau khi kiểm tra credential, chữ ký, timestamp và nonce, trước authorization; phân biệt lỗi client với lỗi hạ tầng và request chưa được đánh giá; giữ labels hữu hạn; kiểm chứng qua gateway và nhiều instance. Khi đó, dashboard không chỉ cho biết “bao nhiêu request hợp lệ”, mà còn giúp phát hiện lỗi ký request, replay, key rotation, thiếu quyền và sự cố vận hành mà không hy sinh an toàn dữ liệu.
+**Valid request metrics are only useful when they record exactly one HMAC authentication conclusion at the right trust boundary.** Measure after verifying credentials, signature, timestamp, and nonce, and before authorization; separate client errors from infrastructure failures and unevaluated requests; keep labels finite; and verify across gateways and multiple instances. Then dashboards not only tell you "how many requests were valid," but also help detect signing errors, replays, key rotation issues, missing permissions, and operational incidents without sacrificing data safety.

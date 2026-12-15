@@ -1,50 +1,50 @@
-# Identity-aware proxy: kiểm soát truy cập ứng dụng theo danh tính trong Zero Trust Network Access
+# Identity-Aware Proxy: Identity-Based Application Access Control in Zero Trust Network Access
 
-Một nhân viên làm việc từ xa cần mở trang quản trị nội bộ, một kỹ sư hỗ trợ cần truy cập API vận hành và một đối tác chỉ được xem báo cáo của riêng mình. Cách triển khai truyền thống có thể cấp VPN rồi cho người dùng đi vào cả một dải mạng nội bộ. Khi đó, dù ứng dụng có thêm login, **bề mặt mạng được mở cho thiết bị sau VPN có thể rộng hơn quyền mà công việc thực sự yêu cầu**. Nếu thông tin đăng nhập bị đánh cắp hoặc máy khách bị xâm nhập, khả năng dò tìm dịch vụ và di chuyển ngang trong mạng trở thành vấn đề.
+A remote employee needs to open an internal admin portal, a support engineer needs access to an operations API, and a partner should only view their own reports. Traditional deployments often provide a VPN that lets users reach an entire internal network range. Even if the application has a separate login page, **the network surface exposed to a device behind the VPN can be far broader than what the job actually requires**. If credentials are stolen or the client machine is compromised, service discovery and lateral movement across the network become serious risks.
 
-**Identity-aware proxy (IAP)** là một **điểm trung gian kiểm soát truy cập** được đặt trên đường vào tài nguyên; nó quyết định có chấp nhận kết nối hoặc request hay không dựa trên **danh tính đã xác thực, tài nguyên được yêu cầu và các điều kiện chính sách** như nhóm/quyền, tình trạng thiết bị, mức xác thực hoặc ngữ cảnh rủi ro nếu có nguồn tín hiệu đáng tin. Sau khi cho phép, proxy **chuyển tiếp chỉ tới ứng dụng/đích được cấp quyền**, thay vì mặc nhiên cấp quyền đi lại trong cả một mạng.
+An **Identity-Aware Proxy (IAP)** is an **intermediary access control point** placed in front of a resource; it decides whether to allow a connection or request based on **authenticated identity, the requested resource, and policy conditions** such as group/role permissions, device posture, authentication assurance, or risk context from trusted signal sources. Once permitted, the proxy **forwards traffic solely to the authorized application/destination**, rather than granting blanket reachability across an entire network.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, chủ đề này nằm trong chương **Zero Trust Network Access** và kết nối trực tiếp với phân đoạn mạng, firewall, VPN, TLS/mTLS, PKI, DNS, IDS/IPS, Kubernetes/cloud networking, xác thực kết nối và giám sát xâm nhập. Đối tượng nghiên cứu là **identity-aware proxy như một điểm thực thi chính sách của kiến trúc Zero Trust**, không phải mọi reverse proxy hoặc một trang đăng nhập SSO đều tự trở thành ZTNA.
+Within the **SECURITY_NETWORK_SECURITY** module, this topic belongs to the **Zero Trust Network Access** chapter and connects directly to network segmentation, firewalls, VPNs, TLS/mTLS, PKI, DNS, IDS/IPS, Kubernetes/cloud networking, connection authentication, and intrusion monitoring. The focus here is the **identity-aware proxy as a policy enforcement point within a Zero Trust architecture**—not every reverse proxy or SSO login page automatically constitutes ZTNA.
 
-> **Thông điệp trung tâm:** “Đăng nhập thành công” không đồng nghĩa “được truy cập mọi ứng dụng”. IAP phải xác minh **đúng principal, đúng ứng dụng/đường dẫn/hành động, đúng điều kiện ngữ cảnh tại thời điểm quyết định**, và hạ tầng phải ngăn **đường đi vòng tới origin**. Quyết định ALLOW tại proxy không thay authorization ở backend theo **user, tenant và dữ liệu cụ thể**.
+> **Core takeaway:** “Successful login” does not mean “access to every application”. An IAP must verify **the right principal, the right application/path/action, and the right contextual conditions at decision time**, while infrastructure must block **bypass paths directly to the origin**. An ALLOW decision at the proxy never replaces backend authorization by **user, tenant, and specific data object**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích mục đích của **Identity-aware proxy** và mối liên hệ với các nguyên tắc **Zero Trust Network Access (ZTNA)**.
-2. Phân biệt IAP với **VPN cấp quyền mạng, reverse proxy thuần túy, SSO portal, WAF, API gateway, service mesh và firewall**.
-3. Mô tả các vai trò **Policy Enforcement Point (PEP), Policy Decision Point (PDP), Policy Information Point (PIP), identity provider (IdP)** và ứng dụng được bảo vệ.
-4. Phân tích hành trình **client → proxy → IdP/policy → ứng dụng**, bao gồm định danh, xác thực, điều kiện thiết bị và quyết định truy cập.
-5. Hiểu các thành phần của **OIDC/OAuth 2.0**, token validation, cookie/session, MFA và các sai sót phổ biến như **nhầm ID token với access token**, thiếu kiểm tra audience/issuer hoặc tin header tự do.
-6. Thiết kế policy **least privilege** theo principal, resource, action và context, đồng thời xử lý các trường hợp **DENY/UNKNOWN** rõ ràng.
-7. Ngăn truy cập thẳng tới **origin/backend** qua IP, DNS, LoadBalancer, NodePort, VPN hoặc peering khiến IAP bị bypass.
-8. Đánh giá TLS/mTLS ở từng hop, reverse proxy identity headers, delegated authorization và bảo vệ credentials.
-9. Xem xét các giao thức **HTTP, gRPC, WebSocket, SSH/TCP** và giới hạn khi áp identity-aware policy.
-10. Thiết kế HA/fail-closed, observability, quyền riêng tư, incident runbook và **ma trận kiểm thử tích cực/tiêu cực**.
+1. Explain the purpose of an **Identity-Aware Proxy** and its relationship to **Zero Trust Network Access (ZTNA)** principles.
+2. Distinguish an IAP from a **network-level VPN, plain reverse proxy, SSO portal, WAF, API gateway, service mesh, and firewall**.
+3. Describe the roles of the **Policy Enforcement Point (PEP), Policy Decision Point (PDP), Policy Information Point (PIP), identity provider (IdP)**, and protected applications.
+4. Trace the **client → proxy → IdP/policy → application** request flow, including identification, authentication, device conditions, and access decisions.
+5. Understand **OIDC/OAuth 2.0** components, token validation, cookies/sessions, MFA, and common mistakes such as **confusing ID tokens with access tokens**, omitting audience/issuer validation, or trusting arbitrary headers.
+6. Design **least-privilege** policies by principal, resource, action, and context while handling **DENY/UNKNOWN** states explicitly.
+7. Prevent direct access to **origins/backends** via IPs, alternate DNS, LoadBalancers, NodePorts, VPNs, or peering that bypasses the IAP.
+8. Evaluate per-hop TLS/mTLS, reverse-proxy identity headers, delegated authorization, and credential protection.
+9. Assess protocols (**HTTP, gRPC, WebSocket, SSH/TCP**) and limitations when applying identity-aware policies.
+10. Design HA/fail-closed behavior, observability, privacy safeguards, incident runbooks, and **positive/negative test matrices**.
 
-## 2. Zero Trust không đồng nghĩa “không tin ai”
+## 2. Zero Trust Does Not Mean “Trust Nobody”
 
-Zero Trust là cách thiết kế trong đó **vị trí mạng nội bộ không được xem là bằng chứng đủ để cấp quyền**. Tổ chức phải xác định người dùng/workload/thiết bị, chỉ cấp quyền cần thiết và liên tục quản trị rủi ro theo **policy**. Mức độ kiểm tra lại có thể khác nhau tùy request, thời hạn phiên và khả năng sản phẩm; **không có nghĩa thực hiện MFA trên từng gói tin**.
+Zero Trust is a design approach in which **internal network location is never treated as sufficient proof to grant access**. Organizations must identify users/workloads/devices, grant only required permissions, and continuously manage risk under **policy**. Re-evaluation frequency varies by request, session lifetime, and product capabilities; **it does not mean running MFA on every packet**.
 
-### Ba quan điểm nền tảng
+### Three Foundational Perspectives
 
-- **Verify explicitly:** dùng bằng chứng danh tính và ngữ cảnh có nguồn gốc đáng tin, không tin vì thiết bị nằm trong subnet công ty.
-- **Least-privilege access:** cấp quyền tới ứng dụng và hành động cụ thể, trong khoảng thời gian/điều kiện phù hợp, tránh mở cả mạng.
-- **Assume breach:** hệ thống phải chịu được khả năng một credential, endpoint hoặc thành phần nội bộ bị xâm nhập; hạn chế lateral movement và tăng khả năng phát hiện.
+- **Verify explicitly:** rely on identity and context evidence from trusted sources, never trusting a device simply because it sits in a corporate subnet.
+- **Least-privilege access:** grant access to specific applications and actions under appropriate conditions and time windows, avoiding network-wide exposure.
+- **Assume breach:** design systems to withstand compromised credentials, endpoints, or internal components; constrain lateral movement and maximize visibility.
 
-### IAP phục vụ phần nào?
+### Which Part Does an IAP Serve?
 
-IAP chủ yếu nằm ở **điểm truy cập ứng dụng/tài nguyên**, nơi có thể buộc xác thực và ra quyết định trước khi lưu lượng chạm backend. Zero Trust rộng hơn IAP: nó còn gồm **asset inventory, device security, microsegmentation, workload identity, mã hóa, data protection, monitoring, IAM lifecycle** và điều tra sự cố.
+An IAP primarily sits at the **application/resource access edge**, enforcing authentication and policy decisions before traffic touches the backend. Zero Trust extends well beyond an IAP: it also covers **asset inventory, device security, microsegmentation, workload identity, encryption, data protection, monitoring, IAM lifecycle**, and incident investigation.
 
-**IAP là thành phần của kiến trúc Zero Trust, không phải bằng chứng tổ chức đã hoàn tất Zero Trust** chỉ vì một ứng dụng có URL đăng nhập qua proxy.
+**An IAP is one component of a Zero Trust architecture, not proof that an organization has achieved Zero Trust** merely because an app uses an SSO proxy URL.
 
-## 3. Từ cấp quyền mạng sang cấp quyền ứng dụng
+## 3. From Network-Level Access to Application-Level Access
 
-Hãy xét hai mô hình truy cập khác nhau.
+Compare two distinct access models.
 
 ~~~text
-MÔ HÌNH VPN CẤP MẠNG
+NETWORK-LEVEL VPN MODEL
 
 Remote laptop
       |
@@ -57,12 +57,12 @@ Remote laptop
    +---- Admin :22
    +---- Other reachable services
 
-Hiệu lực truy cập thực tế còn phụ thuộc firewall,
-ACL và authentication của từng dịch vụ.
+Actual effective access still depends on firewalls,
+ACLs, and each service's own authentication.
 ~~~
 
 ~~~text
-MÔ HÌNH IDENTITY-AWARE APPLICATION ACCESS
+IDENTITY-AWARE APPLICATION ACCESS MODEL
 
 Remote laptop
       |
@@ -76,41 +76,41 @@ Remote laptop
    App A / authorized route
 
   App B, Admin SSH, database:
-    không tự reachable chỉ vì đã vào App A.
+    not reachable simply by accessing App A.
 ~~~
 
-**VPN không mặc nhiên kém an toàn**, vì VPN có thể được kết hợp với firewall, identity-based ACL, posture checks và các chính sách truy cập hẹp. Điểm khác biệt trong thiết kế là **đối tượng quyền chính**: IAP hướng tới ứng dụng/tài nguyên cụ thể; VPN cơ bản thường cung cấp một khả năng kết nối mạng rồi cần thêm chính sách để giới hạn.
+**VPNs are not inherently insecure**, as they can be paired with firewalls, identity-based ACLs, posture checks, and narrow access rules. The architectural difference lies in the **primary access target**: an IAP targets specific applications/resources, whereas a basic VPN provides network reachability that requires additional layers to constrain.
 
-### Không đồng nhất đường đi với quyền truy cập
+### Do Not Equate Reachability with Authorization
 
-| Câu hỏi | Kiểm soát thích hợp |
+| Question | Appropriate Control |
 |---|---|
-| Thiết bị có route tới IP không? | VPN/route table/cloud firewall |
-| Client có thể gửi gói tới origin không? | SG/NACL/firewall/NetworkPolicy |
-| Người dùng là ai? | IdP, MFA, credential/device binding |
-| Phiên có quyền mở ứng dụng không? | IAP policy tại PEP/PDP |
-| API method hoặc dữ liệu cụ thể có được phép không? | API/application authorization |
-| Truy cập có phù hợp posture/risk hiện tại không? | Device trust/conditional access với tín hiệu được kiểm chứng |
+| Does the device have a route to the IP? | VPN/route tables/cloud firewalls |
+| Can the client send packets to the origin? | SG/NACL/firewall/NetworkPolicy |
+| Who is the user? | IdP, MFA, credential/device binding |
+| Is the session allowed to open the application? | IAP policy at PEP/PDP |
+| Is the specific API method or data object allowed? | API/application authorization |
+| Does access fit current posture/risk? | Device trust/conditional access with verified signals |
 
-## 4. Identity-aware proxy khác các thành phần lân cận
+## 4. How an Identity-Aware Proxy Differs from Adjacent Components
 
-| Thành phần | Vai trò thường gặp | Không nên suy diễn |
+| Component | Common Role | What Not to Assume |
 |---|---|---|
-| **Reverse proxy** | Terminate/forward HTTP/TLS, load balancing, routing | Không nhất thiết có xác thực và access policy |
-| **SSO portal** | Đăng nhập một lần, liên kết các ứng dụng | Chưa chắc chặn truy cập trực tiếp tới backend |
-| **Identity-aware proxy** | Enforce quyết định truy cập ở proxy theo identity/context | Không tự bảo đảm backend object authorization |
-| **ZTNA connector/broker** | Tạo đường private tới ứng dụng cho client đã được cấp quyền | Không phải mọi sản phẩm hỗ trợ mọi giao thức |
-| **VPN** | Tạo tunnel giữa client và mạng/đầu cuối | Không mặc nhiên giới hạn tới một application |
-| **WAF** | Phân tích/giới hạn traffic HTTP theo quy tắc ứng dụng | Không thay IAM/SSO/object-level auth |
-| **API gateway** | API routing, auth, quotas, transformations | Chỉ thực thi user policy nếu cấu hình và bảo vệ đường bypass |
-| **Firewall/NetworkPolicy** | Chặn/cho gói theo mạng, port, workload | Không tự hiểu token/nhóm/user và resource |
-| **Service mesh mTLS** | Xác thực workload và mã hóa giữa proxies/workloads | Workload identity không đồng nghĩa end-user quyền |
+| **Reverse proxy** | Terminate/forward HTTP/TLS, load balancing, routing | Does not necessarily provide authN or access policy |
+| **SSO portal** | Single sign-on, links to applications | May not block direct backend access |
+| **Identity-aware proxy** | Enforces proxy access decisions by identity/context | Does not guarantee backend object authorization |
+| **ZTNA connector/broker** | Establishes private paths to apps for authorized clients | Not every product supports every protocol |
+| **VPN** | Creates a tunnel between client and network/endpoint | Does not inherently scope down to a single app |
+| **WAF** | Inspects/filters HTTP traffic via application rules | Does not replace IAM/SSO/object-level auth |
+| **API gateway** | API routing, auth, quotas, transformations | Enforces user policy only if configured and protected from bypasses |
+| **Firewall/NetworkPolicy** | Allows/blocks packets by network, port, workload | Cannot natively inspect tokens, groups, or app resources |
+| **Service mesh mTLS** | Workload authentication and encryption between proxies/workloads | Workload identity does not equal end-user permissions |
 
-Một sản phẩm thực tế có thể kết hợp **nhiều chức năng trong cùng hệ thống**. Không phân loại bảo mật chỉ theo tên thương mại: cần xác định **enforcement point, identity proof, policy scope và đường truy cập ngoài thiết kế**.
+Real products may bundle **several of these functions together**. Never classify security solely by marketing names: identify the **enforcement point, identity proof, policy scope, and out-of-band access paths**.
 
-## 5. Các thành phần PEP, PDP, PIP và IdP
+## 5. PEP, PDP, PIP, and IdP Components
 
-Một kiến trúc IAP điển hình gồm:
+A typical IAP architecture consists of:
 
 ~~~text
                   Identity Provider (IdP)
@@ -129,29 +129,29 @@ Client -> [IAP / PEP] ---+---> [PDP / Policy Engine]
        App / API / service
 ~~~
 
-Đây là **sơ đồ logic**, không phải yêu cầu mọi sản phẩm phải có 4 server vật lý khác nhau. Các chức năng PEP, PDP và PIP có thể chạy cùng service, được phân tán hoặc là dịch vụ managed cloud.
+This is a **logical diagram**, not a mandate that every deployment run four separate physical servers. PEP, PDP, and PIP functions may run inside one service, be distributed, or operate as managed cloud services.
 
-### Định nghĩa nhiệm vụ
+### Role Definitions
 
-| Thành phần | Trách nhiệm | Rủi ro nếu sai |
+| Component | Responsibility | Risk If Misconfigured |
 |---|---|---|
-| **Client/User** | Yêu cầu truy cập và cung cấp bằng chứng xác thực | Credential compromise, session hijack |
-| **IdP** | Xác thực principal; cấp token/claims theo cơ chế | Mis-issued token, stale group, MFA bypass |
-| **PEP** | Chặn request, xác định context, áp kết quả ALLOW/DENY | Bypass origin, header spoofing, fail-open |
-| **PDP** | Tính quyết định dựa trên policy và context | Over-broad policy, decision cache sai |
-| **PIP** | Cung cấp tín hiệu như nhóm, device posture, resource sensitivity | Tín hiệu cũ, không đáng tin hoặc giả mạo |
-| **Origin app** | Tiếp nhận request sau policy; tự kiểm tra quyền nghiệp vụ | Trust proxy sai, IDOR/BOLA, tenant leak |
-| **Audit/monitoring** | Ghi quyết định và phát hiện bất thường | Ghi token/PII hoặc thiếu bằng chứng |
+| **Client/User** | Requests access and supplies auth evidence | Credential compromise, session hijack |
+| **IdP** | Authenticates principal; issues tokens/claims | Mis-issued tokens, stale groups, MFA bypass |
+| **PEP** | Intercepts requests, resolves context, enforces ALLOW/DENY | Origin bypass, header spoofing, fail-open |
+| **PDP** | Computes decisions from policy and context | Overly broad policy, faulty decision caching |
+| **PIP** | Supplies signals (groups, device posture, resource sensitivity) | Stale, untrusted, or forged signals |
+| **Origin app** | Receives post-policy requests; verifies business permissions | Blindly trusting proxy, IDOR/BOLA, tenant leaks |
+| **Audit/monitoring** | Records decisions and detects anomalies | Logging tokens/PII or missing evidence |
 
-**PEP là điểm thực thi**: khi PDP báo DENY hoặc không trả lời theo chính sách fail-closed, PEP phải không chuyển tiếp request được yêu cầu bảo vệ. Không được cho phép truy cập trực tiếp origin nếu đã trông đợi PEP thực thi policy.
+**The PEP is the enforcement point**: when the PDP returns DENY or fails to respond under a fail-closed policy, the PEP must not forward protected requests. Direct access to the origin must be blocked whenever you rely on the PEP to enforce policy.
 
-## 6. Ví dụ kiến trúc IAP bảo vệ ứng dụng nội bộ
+## 6. Example IAP Architecture Protecting Internal Applications
 
-Giả sử công ty có ba dịch vụ:
+Suppose a company operates three internal services:
 
-- **hr-web**: nhân viên được xem dữ liệu của chính mình.
-- **finance-admin**: chỉ một nhóm nhỏ được quản trị tài chính.
-- **metrics**: chỉ đội vận hành/collector được phép xem.
+- **hr-web**: employees may view their own records.
+- **finance-admin**: only a small group administers finance operations.
+- **metrics**: only operations/collectors may view telemetry.
 
 ~~~text
                           Remote employee
@@ -175,79 +175,79 @@ Giả sử công ty có ba dịch vụ:
            to arbitrary Internet or VPN clients.
 ~~~
 
-### Ma trận quyền tối thiểu
+### Least-Privilege Matrix
 
 | Principal | hr-web | finance-admin | metrics |
 |---|---|---|---|
-| Nhân viên thông thường | ALLOW ứng dụng; app giới hạn hồ sơ cá nhân | DENY | DENY |
-| Finance admin đủ điều kiện | ALLOW theo ứng dụng | ALLOW khi đáp ứng MFA/device/risk policy | DENY trừ khi có quyền khác |
-| Operator | ALLOW nếu có tư cách nhân viên | DENY trừ khi được cấp | ALLOW theo role/policy |
-| Đối tác bên ngoài | Chỉ những route được ký hợp đồng | DENY | DENY |
-| Tài khoản không xác thực | Chuyển tới login hoặc DENY theo policy | DENY | DENY |
+| Regular employee | App ALLOW; app limits to own profile | DENY | DENY |
+| Eligible finance admin | App ALLOW | ALLOW when MFA/device/risk policies pass | DENY unless separately granted |
+| Operator | ALLOW if employee status applies | DENY unless granted | ALLOW per role/policy |
+| External partner | Contractually approved routes only | DENY | DENY |
+| Unauthenticated account | Redirect to login or DENY per policy | DENY | DENY |
 
-**Nhóm “finance-admin” không có nghĩa được xem mọi báo cáo, mọi tenant.** Sau khi IAP cho vào ứng dụng, backend vẫn phải kiểm tra **operation và resource owner**.
+**Being in “finance-admin” does not mean viewing all reports across all tenants.** Even after the IAP allows entry into the app, the backend must still check **operations and resource ownership**.
 
-## 7. Hành trình một request được phép
+## 7. Journey of an Allowed Request
 
 ~~~text
 (1) User -> IAP GET https://finance.example.test/
          |
-(2) IAP chưa có session hợp lệ
+(2) IAP has no valid session
          |
-(3) Redirect tới IdP/authorization endpoint
+(3) Redirect to IdP / authorization endpoint
          |
-(4) User xác thực, MFA khi policy yêu cầu
+(4) User authenticates + MFA if required by policy
          |
-(5) IdP trả authorization response về callback đã đăng ký
+(5) IdP returns authorization response to registered callback
          |
-(6) IAP kiểm tra state, token, issuer, audience, nonce
-    và liên hệ identity với session theo flow đang dùng
+(6) IAP verifies state, token, issuer, audience, nonce
+    and binds identity to session per active flow
          |
-(7) PEP yêu cầu quyết định PDP:
+(7) PEP requests PDP decision:
     principal + resource + action + posture + context
          |
-    DENY ----------------------> Không forward tới origin
+    DENY ----------------------> Do not forward to origin
          |
     ALLOW
          |
-(8) IAP chuyển tiếp theo route đã duyệt tới finance origin
+(8) IAP forwards along approved route to finance origin
          |
-(9) App kiểm tra user/tenant/object authorization
+(9) App verifies user/tenant/object authorization
          |
-(10) Response trả về qua IAP, có audit và giới hạn session
+(10) Response returns via IAP with audit logging and session limits
 ~~~
 
-**Không phải tất cả request đều redirect lại IdP**. Một session hợp lệ có thể được sử dụng trong một khoảng thời gian theo policy; việc **đánh giá lại** có thể thực hiện mỗi request, theo TTL, sau sự kiện thay đổi posture hoặc trên những hành động nhạy cảm. Khi đánh giá kiến trúc phải biết **lúc nào policy thực sự được tính lại**, không mặc định có kiểm tra liên tục ở mọi lớp.
+**Not every request redirects back to the IdP**. Valid sessions can persist within policy-defined intervals; **re-evaluation** can run per request, on TTL expiration, upon posture-change events, or on sensitive operations. When reviewing an architecture, verify **when policy actually re-computes**, never assuming continuous checks happen automatically at every layer.
 
-### Quan hệ giữa login, admission và application auth
+### Relationship Between Login, Admission, and Application Auth
 
-1. **Authentication:** principal đã được xác thực phù hợp.
-2. **IAP authorization:** principal có được vào application/route với context hiện tại?
-3. **Application authorization:** principal có quyền làm hành động cụ thể trên object/tenant?
-4. **Session lifecycle:** quyền có còn hợp lệ khi nhóm, thiết bị hoặc rủi ro thay đổi?
+1. **Authentication:** principal is properly authenticated.
+2. **IAP authorization:** is the principal permitted to access this app/route under current context?
+3. **Application authorization:** is the principal permitted to perform this specific action on this object/tenant?
+4. **Session lifecycle:** do permissions remain valid as groups, devices, or risk shift?
 
-## 8. OIDC, OAuth 2.0 và giao thức xác thực liên quan
+## 8. OIDC, OAuth 2.0, and Related Authentication Protocols
 
-IAP dùng nhiều phương thức nhận diện; với trình duyệt và ứng dụng hiện đại, **OpenID Connect (OIDC)** trên nền OAuth 2.0 là lựa chọn thường gặp. Cần phân biệt mục đích:
+IAPs support varied authentication methods; for browsers and modern apps, **OpenID Connect (OIDC)** atop OAuth 2.0 is common. Distinguish their purposes:
 
-- **OAuth 2.0:** framework ủy quyền để cấp **access token** tới resource/API theo cơ chế.
-- **OIDC:** lớp **xác thực** bổ sung identity information, đặc biệt **ID token** cho relying party.
-- **SAML 2.0:** một mô hình SSO liên kết danh tính khác, phổ biến trong nhiều môi trường doanh nghiệp.
-- **LDAP/Kerberos:** có thể là nguồn định danh hoặc phương thức chứng thực trong kiến trúc phù hợp, nhưng không tự tạo một IAP.
+- **OAuth 2.0:** authorization framework issuing **access tokens** to resources/APIs per defined flows.
+- **OIDC:** an **authentication** layer adding identity claims—specifically the **ID token**—for relying parties.
+- **SAML 2.0:** another federated SSO protocol widespread in enterprise environments.
+- **LDAP/Kerberos:** can act as identity stores or authentication mechanisms in fitting architectures, yet neither creates an IAP by itself.
 
-### Phân biệt ba credential/token phổ biến
+### Distinguishing Three Common Credentials/Tokens
 
-| Đối tượng | Mục đích | Cảnh báo |
+| Artifact | Purpose | Warning |
 |---|---|---|
-| **ID token** | Chứng minh sự kiện xác thực cho OIDC client được định danh | Không tự dùng như access token cho mọi backend API |
-| **Access token** | Cấp quyền gọi resource server theo audience/scope/policy | Resource server phải xác minh token đúng cho chính mình |
-| **Proxy session cookie** | Duy trì session tại IAP/browser theo TTL/chính sách | Không được biến cookie thành quyền vĩnh viễn |
+| **ID token** | Proves an authentication event to a named OIDC client | Never use blindly as an access token for backend APIs |
+| **Access token** | Grants permission to call resource servers per audience/scope/policy | Resource servers must verify the token targets them specifically |
+| **Proxy session cookie** | Maintains IAP/browser session per TTL/policy | Never turn cookies into permanent entitlements |
 
-Một số sản phẩm có cách đóng gói session/token khác nhau. **Không suy một JWT có trường email thì là token đáng tin**; cần kiểm tra signature, issuer, audience và các điều kiện bổ sung.
+Products package sessions and tokens differently. **Never assume a JWT containing an email field is trustworthy**; validate signature, issuer, audience, and applicable policy constraints.
 
-## 9. Authorization Code Flow, PKCE và redirect an toàn
+## 9. Authorization Code Flow, PKCE, and Secure Redirects
 
-Với browser-based IAP dùng OIDC, **Authorization Code Flow** kèm **PKCE** là một mô hình phổ biến để giảm nguy cơ mã authorization code bị đổi chủ hoặc dùng ngoài luồng hợp lệ.
+For browser-based IAPs using OIDC, the **Authorization Code Flow** with **PKCE** helps reduce authorization code interception or out-of-flow misuse.
 
 ~~~text
 Browser         IAP / OIDC Client               IdP
@@ -269,39 +269,39 @@ Browser         IAP / OIDC Client               IdP
   |<-- secured session |                         |
 ~~~
 
-### Các kiểm tra tối thiểu
+### Minimum Validation Checks
 
-1. **redirect_uri** phải khớp giá trị đã đăng ký, tránh open redirect hoặc code exfiltration.
-2. **state** gắn yêu cầu xác thực với browser session và hỗ trợ bảo vệ CSRF/login CSRF.
-3. **nonce** được dùng và xác minh theo ngữ nghĩa OIDC flow/token để ngăn replay/substitution liên quan.
-4. **PKCE code_verifier/challenge** phải được tạo/kiểm tra đúng flow, không dùng giá trị cố định.
-5. Bảo vệ **client secret** nếu có và dùng client authentication phù hợp; PKCE không thay xác thực client khi client thuộc loại confidential.
-6. Kiểm tra **issuer, signing keys, ID token audience, timestamps** và những điều kiện OIDC áp dụng.
-7. Không trả **access token hoặc session cookie** qua query string, log, referer hay HTML không cần thiết.
-8. Có session fixation protection và logout/revocation design.
+1. **redirect_uri** must match pre-registered values to block open redirects or code exfiltration.
+2. **state** binds the auth request to the browser session and helps defend against CSRF/login CSRF.
+3. **nonce** is generated and validated per OIDC flow/token semantics to prevent replay/substitution.
+4. **PKCE code_verifier/challenge** must be freshly generated and verified per flow—never hardcoded.
+5. Protect **client secrets** when applicable and enforce proper client authentication; PKCE does not replace client auth for confidential clients.
+6. Validate **issuer, signing keys, ID token audience, timestamps**, and required OIDC claims.
+7. Never expose **access tokens or session cookies** in query strings, logs, referer headers, or unnecessary HTML.
+8. Implement session fixation defenses and proper logout/revocation handling.
 
-**PKCE không thay MFA, không thay quyền truy cập tài nguyên và không giải quyết origin bypass.** Nó chỉ giải quyết một nhóm rủi ro trong authorization code flow.
+**PKCE does not replace MFA, enforce resource authorization, or prevent origin bypasses.** It addresses a specific threat class within the authorization code flow.
 
-## 10. Xác minh token: token hợp lệ là đúng token cho ai?
+## 10. Token Verification: Valid Token for Whom?
 
-Nếu IAP hoặc backend nhận JWT/OIDC claims, xác minh chữ ký chỉ là một điều kiện.
+When an IAP or backend validates JWT/OIDC claims, signature verification alone is only one prerequisite.
 
-### Checklist JWT validation
+### JWT Validation Checklist
 
-| Kiểm tra | Vì sao quan trọng |
+| Check | Why It Matters |
 |---|---|
-| **Token type/purpose** | Không dùng ID token làm access token hoặc ngược lại |
-| **Issuer (iss)** | Chỉ nhận đúng IdP/issuer theo trust policy |
-| **Audience (aud)** | Token phải được cấp cho IAP/resource phù hợp, không reuse từ ứng dụng khác |
-| **Signature/key (JWKS)** | Xác minh với khóa đáng tin gắn issuer; không tự tin header jku/kid tùy ý |
-| **Algorithm allowlist** | Không chấp nhận downgrade/algorithm confusion |
-| **Expiry (exp) / not-before (nbf)** | Giới hạn thời gian; clock skew có kiểm soát |
-| **Subject (sub)** | Danh tính ổn định theo issuer, không dựa duy nhất vào email display |
-| **Authorized party / nonce / auth_time** | Kiểm tra khi OIDC client/flow và policy yêu cầu |
-| **Groups/roles/scopes** | Claims phải đúng nguồn, đúng audience và freshness policy |
-| **Revocation/session status** | Token còn hiệu lực theo cơ chế revoke/refresh được hệ thống hỗ trợ |
+| **Token type/purpose** | Never accept ID tokens as access tokens or vice versa |
+| **Issuer (iss)** | Trust only the designated IdP/issuer per trust policy |
+| **Audience (aud)** | Token must be issued for this IAP/resource, not replayed from another app |
+| **Signature/key (JWKS)** | Verify using trusted keys pinned to issuer; never blindly fetch arbitrary `jku`/`kid` URLs |
+| **Algorithm allowlist** | Prevent algorithm downgrade or algorithm confusion attacks |
+| **Expiry (exp) / not-before (nbf)** | Enforce bounded validity with controlled clock skew |
+| **Subject (sub)** | Stable identifier scoped to issuer; avoid relying solely on mutable display emails |
+| **Authorized party / nonce / auth_time** | Validate when required by OIDC client/flow and policy |
+| **Groups/roles/scopes** | Claims must originate from trusted issuers with right audience and freshness |
+| **Revocation/session status** | Ensure token remains valid under supported revocation/refresh mechanisms |
 
-### Ví dụ claim set giả lập
+### Synthetic Claim Set Example
 
 ~~~json
 {
@@ -315,57 +315,57 @@ Nếu IAP hoặc backend nhận JWT/OIDC claims, xác minh chữ ký chỉ là m
 }
 ~~~
 
-Đây là **JSON mô phỏng**, không phải JWT đã được ký, không có giá trị đăng nhập. **amr/groups** không phải mọi IdP đều phát giống nhau hoặc luôn đủ để chứng minh **mức xác thực gần đây**; phải hiểu hợp đồng claim, thời điểm kiểm tra và cách quản lý nhóm.
+This is **synthetic JSON**, not a signed JWT, and holds no login validity. **amr/groups** vary across IdPs and do not automatically prove **recent authentication assurance**; understand exact claim contracts, check timing, and group lifecycle management.
 
-### Opaque tokens và introspection
+### Opaque Tokens and Introspection
 
-Không phải access token nào cũng là JWT tự chứa. **Opaque token** có thể đòi kiểm tra ở authorization server/token introspection endpoint. Lựa chọn giữa validation cục bộ, introspection, cache và token exchange phải cân bằng **độ mới quyền, độ trễ, độ sẵn sàng IdP và bảo vệ dữ liệu**; không cho token tùy ý qua chỉ vì IdP timeout.
+Not every access token is a self-contained JWT. **Opaque tokens** require validation against the authorization server or token introspection endpoint. Balancing local validation, introspection, caching, and token exchange trades off **permission freshness, latency, IdP availability, and data protection**; never let arbitrary tokens pass simply because the IdP timed out.
 
-## 11. MFA, step-up authentication và quyền nhạy cảm
+## 11. MFA, Step-Up Authentication, and Sensitive Actions
 
-Với một app công khai chỉ đọc, mức xác thực có thể khác với quyền **phê duyệt chuyển tiền, tạo admin API key hoặc xem hồ sơ nhân sự nhạy cảm**.
+A public read-only portal requires different authentication assurance than **approving wire transfers, generating admin API keys, or viewing sensitive HR records**.
 
-### Chính sách mẫu theo độ nhạy
+### Sample Sensitivity-Tiered Policy
 
-| Resource/action | Yêu cầu minh họa |
+| Resource/action | Illustrative Requirement |
 |---|---|
-| **hr-web: xem hồ sơ bản thân** | Login đã xác thực và session còn hiệu lực |
-| **finance-report: đọc báo cáo theo vai trò** | Nhóm finance được duyệt, device posture theo policy |
-| **finance-admin: thay cấu hình thanh toán** | Nhóm admin + MFA/step-up gần đây + thiết bị đáp ứng policy |
-| **production-support: vào console** | Just-in-time approval, session giới hạn và audit |
-| **unknown actor: mọi route nhạy cảm** | DENY, không chuyển tới backend |
+| **hr-web: view own profile** | Authenticated login and valid session |
+| **finance-report: role-based read** | Approved finance group + policy-compliant device posture |
+| **finance-admin: modify payment settings** | Admin group + recent MFA/step-up + compliant device |
+| **production-support: console access** | Just-in-Time approval, bounded session, and full audit |
+| **unknown actor: any sensitive route** | DENY; never forward to backend |
 
-**MFA/step-up** bổ sung bằng chứng xác thực mạnh hơn theo rủi ro, nhưng **không tự chứng minh thiết bị lành mạnh hoặc user có quyền với object cụ thể**. Một phiên từng hoàn tất MFA có thể bị đánh cắp, hoặc người dùng bị dụ chấp nhận yêu cầu MFA. Với quyền rất nhạy cảm, cân nhắc **phishing-resistant authentication**, bảo vệ session và giới hạn thời gian theo policy.
+**MFA/step-up** provides stronger authentication evidence proportional to risk, yet **does not prove a healthy device or object-specific authorization**. Even MFA-verified sessions can be hijacked, or users tricked via prompt bombing. For highly sensitive privileges, prefer **phishing-resistant authentication**, session protection, and strict lifetimes.
 
-### Bắt buộc xác thực lại khi nào?
+### When Should Re-Authentication Be Triggered?
 
-- Vào route có độ nhạy cao hơn.
-- Device posture chuyển từ compliant sang unknown/noncompliant.
-- Có tín hiệu credential compromise hoặc hành vi rủi ro bất thường.
-- Quyền hoặc nhóm bị thu hồi.
-- Session vượt thời hạn tuyệt đối hoặc thời gian không hoạt động.
+- Navigating to a higher-sensitivity route.
+- Device posture shifting from compliant to unknown/noncompliant.
+- Signals indicating credential compromise or anomalous risk behavior.
+- Group memberships or entitlements being revoked.
+- Exceeding absolute or idle session timeouts.
 
-**Không tự đặt cùng một chu kỳ re-auth cho mọi tổ chức.** Phải dựa trên risk model, usability, khả năng thu thập tín hiệu và hợp đồng SLA.
+**Avoid copying one re-auth cadence across every organization.** Base intervals on your risk model, usability impact, telemetry capabilities, and SLAs.
 
-## 12. Device posture: thiết bị nào được coi là đáp ứng chính sách?
+## 12. Device Posture: Which Devices Satisfy Policy?
 
-Nguyên tắc truy cập dựa trên danh tính thường kết hợp trạng thái thiết bị (*device posture*), ví dụ thiết bị có được quản lý, mã hóa, bật kiểm soát endpoint hoặc cập nhật phiên bản tối thiểu hay không.
+Identity-based access commonly integrates *device posture*—checking whether an endpoint is managed, encrypted, protected by active endpoint agents, and patched to a minimum baseline.
 
-### Tín hiệu có thể dùng
+### Usable Signals
 
-| Tín hiệu | Có thể hỗ trợ quyết định gì? | Điểm cần kiểm chứng |
+| Signal | Decision It Supports | What to Verify |
 |---|---|---|
-| **Managed/enrolled device** | Thiết bị được đăng ký trong hệ thống quản lý | Chứng cứ enrollment có được bảo vệ/thu hồi đúng? |
-| **OS security update** | Còn hỗ trợ và đáp ứng bản vá tối thiểu | Dữ liệu kiểm kê có cập nhật và khớp máy không? |
-| **Disk encryption** | Giảm nguy cơ lộ dữ liệu khi mất máy | Trạng thái đến từ nguồn quản trị đáng tin? |
-| **Endpoint protection/EDR** | Đánh giá kiểm soát đầu cuối đang hoạt động | Không coi “agent running” là luôn sạch malware |
-| **Device certificate** | Ràng buộc thiết bị theo credential được cấp | Issuance, expiry, revocation và key protection |
-| **Browser/agent attestation** | Xác nhận môi trường trình duyệt/agent theo khả năng | Phụ thuộc sản phẩm và chống giả mạo tín hiệu |
-| **Risk/event state** | Thắt quyền sau tín hiệu nghi xâm nhập | Độ trễ cập nhật, false positives và cơ chế khôi phục |
+| **Managed/enrolled device** | Confirms enrollment in management platform | Are enrollment records protected and revocable? |
+| **OS security update** | Meets supported OS/patch floor | Is inventory current and accurately matched to the machine? |
+| **Disk encryption** | Mitigates data exposure upon hardware loss | Does status come from a trusted management source? |
+| **Endpoint protection/EDR** | Confirms active endpoint controls | Never equate “agent running” with guaranteed malware-free |
+| **Device certificate** | Binds machine identity to an issued credential | Issuance, expiry, revocation, and private key protection |
+| **Browser/agent attestation** | Verifies browser/agent runtime environment | Product capabilities and anti-tampering guarantees |
+| **Risk/event state** | Tightens access upon compromise indicators | Update lag, false positives, recovery procedures |
 
-**User identity và device identity là hai khái niệm khác nhau.** Đăng nhập bằng user có MFA không chứng minh thiết bị an toàn; thiết bị compliant cũng không tự cấp quyền của người dùng hiện tại.
+**User identity and device identity are distinct concepts.** A user passing MFA does not prove a safe device; a compliant device likewise grants zero user permissions on its own.
 
-### Không tin header do client tự khai
+### Never Trust Self-Asserted Client Headers
 
 ~~~text
 Untrusted client claims:
@@ -376,43 +376,43 @@ unless a trusted system verifies and binds
 the evidence to the current device/session.
 ~~~
 
-Nếu một client có thể tự gửi “compliant=true” qua header hay JSON không có attestation, điều kiện posture không còn ý nghĩa bảo mật. Tín hiệu cần có **nguồn tin cậy, tính mới, xác thực và mối liên hệ với session/device**.
+If a client can send “compliant=true” via headers or JSON without attestation, posture controls lose all security value. Signals need **trusted provenance, freshness, verification, and binding to the active device/session**.
 
-### Khi posture chưa xác định
+### When Posture Is Unknown
 
-Một hệ thống an toàn phân biệt **COMPLIANT, NONCOMPLIANT và UNKNOWN/STALE**, không quy mọi UNKNOWN thành ALLOW. Với ứng dụng nhạy cảm, policy có thể **DENY hoặc yêu cầu xác minh lại**; với ứng dụng ít nhạy cảm, có thể cho degraded/read-only mode nếu được phê duyệt. Quyết định phải có owner và audit.
+A secure system distinguishes **COMPLIANT, NONCOMPLIANT, and UNKNOWN/STALE**, never defaulting UNKNOWN to ALLOW. For sensitive apps, policy should **DENY or require re-verification**; for low-sensitivity apps, approved degraded/read-only modes may apply with clear ownership and auditing.
 
-## 13. Ngữ cảnh truy cập và các tín hiệu rủi ro
+## 13. Access Context and Risk Signals
 
-Identity-aware proxy có thể cân nhắc thêm **nguồn mạng, thời gian, session age, mức xác thực, vị trí địa lý ước lượng, threat intelligence và hành vi bất thường**. Tuy nhiên, các tín hiệu này có **độ tin cậy và tác động quyền riêng tư khác nhau**.
+An identity-aware proxy can incorporate **network origin, time, session age, auth strength, approximate geolocation, threat intelligence, and behavioral anomalies**. However, these signals vary widely in **reliability and privacy sensitivity**.
 
-| Context | Dùng hợp lý | Không nên suy |
+| Context | Appropriate Use | What Not to Infer |
 |---|---|---|
-| **Source IP / ASN** | Điều kiện rủi ro bổ sung, giới hạn region/corporate egress | IP là danh tính người dùng bền vững |
-| **Geolocation** | Cảnh báo bất thường, step-up nếu policy cho phép | IP location luôn chính xác hoặc không dùng VPN |
-| **Time of day** | JIT window hoặc ca hỗ trợ | Giờ lạ luôn là tấn công |
-| **Authentication age** | Quyết định cần step-up hay re-auth | Có MFA một lần là đủ mãi mãi |
-| **Role/group** | Phân nhóm truy cập theo owner duyệt | Nhóm nào cũng có quyền mọi object |
-| **Device health** | Giảm rủi ro endpoint nhiễm mã độc | Agent báo xanh nghĩa không thể bị xâm nhập |
-| **Risk score** | Tăng xác thực hoặc từ chối theo ngưỡng đã hiệu chuẩn | Điểm số là bằng chứng pháp lý/định danh tuyệt đối |
+| **Source IP / ASN** | Supporting risk signal, region/corporate egress bounds | IP as a durable user identity |
+| **Geolocation** | Anomaly alerting, step-up if policy permits | IP location always exact or free of VPN shifting |
+| **Time of day** | JIT schedules or on-call shifts | Off-hours access always equals an attack |
+| **Authentication age** | Triggering step-up or re-authentication | One past MFA lasts indefinitely |
+| **Role/group** | Owner-approved access grouping | Any group unlocks every object |
+| **Device health** | Reducing malware-compromised endpoint risk | Green agent status means unhackable |
+| **Risk score** | Escalating auth or blocking above calibrated thresholds | Score equals legal or cryptographic identity proof |
 
-**Tín hiệu động không đồng nghĩa được phép suy đoán nhạy cảm về người dùng.** Chỉ thu thập dữ liệu cần thiết, công khai mục đích, giới hạn retention và xử lý false positives/appeal theo quy định tổ chức.
+**Dynamic signals do not justify invasive user profiling.** Collect only what is necessary, disclose purposes clearly, cap retention, and establish appeals/false-positive handling.
 
-### “Continuous verification” nên hiểu thực tế thế nào?
+### How to Understand “Continuous Verification” Practically
 
-Có nhiều mức:
+It spans multiple tiers:
 
-1. Kiểm tra ở **bước login và tạo session**.
-2. Kiểm tra **mỗi request/đường route** bằng policy và context cache.
-3. Kiểm tra theo **TTL của session/policy/device claim**.
-4. **Event-driven re-evaluation** khi IdP thu hồi quyền, EDR báo thiết bị không compliant hoặc risk engine phát hiện sự kiện.
-5. Với long-lived connections, có cơ chế **re-auth/reconnect/terminate** khi điều kiện đổi.
+1. Checks at **login and session establishment**.
+2. Checks **per request/route** using policies and context caches.
+3. Checks governed by **session/policy/device claim TTLs**.
+4. **Event-driven re-evaluation** when IdP revokes rights, EDR marks devices noncompliant, or risk engines alert.
+5. For long-lived connections, mechanisms to **re-authenticate, reconnect, or terminate** when conditions shift.
 
-**Không hứa “thu hồi quyền tức thì” nếu sản phẩm chỉ kiểm tra mỗi 30 phút hoặc chỉ khi user đăng nhập lại**. Phải đo **revocation latency** từ sự kiện đến khi PEP chặn truy cập.
+**Never promise “instant revocation” if the product polls every 30 minutes or only checks at re-login.** Measure actual **revocation latency** from event generation to PEP blocking.
 
-## 14. Policy least privilege: principal, resource, action, context
+## 14. Least-Privilege Policy: Principal, Resource, Action, Context
 
-Một quyết định IAP nên dựa trên ít nhất bốn thành phần:
+An IAP decision should consider at least four dimensions:
 
 ~~~text
 ACCESS REQUEST =
@@ -424,22 +424,22 @@ ACCESS REQUEST =
 DECISION = ALLOW | DENY | REQUIRE_STEP_UP | UNKNOWN
 ~~~
 
-Đây là **mô hình logic**, không phải output cố định của sản phẩm. Thực tế PDP có thể trả **Permit/Deny/Indeterminate/NotApplicable** hoặc danh mục khác; thiết kế phải quy định **cách PEP xử lý từng trạng thái**.
+This is a **logical model**, not a fixed vendor output. Real PDPs may return **Permit/Deny/Indeterminate/NotApplicable** or similar values; designs must specify **how the PEP handles every state**.
 
-### Chính sách dạng bảng
+### Tabular Policy Example
 
 | Principal | Resource | Action | Context | Decision |
 |---|---|---|---|---|
-| Employee thuộc HR | hr-web | Đọc hồ sơ bản thân | Session hợp lệ | IAP ALLOW; app kiểm tra owner |
-| Finance admin | finance-admin | Mở console | MFA gần đây, thiết bị compliant | ALLOW |
-| Finance admin | finance-admin | Mở console | Posture UNKNOWN | STEP_UP/DENY theo policy |
-| Contractor | finance-admin | Mở console | Bất kỳ | DENY |
-| Operator JIT | production-support | Truy cập hỗ trợ | Approval còn hiệu lực | ALLOW trong window |
-| Workload chưa có identity | internal-api | Invoke | Không xác định principal | DENY |
+| HR Employee | hr-web | Read own profile | Valid session | IAP ALLOW; app checks owner |
+| Finance admin | finance-admin | Open console | Recent MFA, compliant device | ALLOW |
+| Finance admin | finance-admin | Open console | Posture UNKNOWN | STEP_UP/DENY per policy |
+| Contractor | finance-admin | Open console | Any | DENY |
+| JIT Operator | production-support | Support access | Active approval | ALLOW within window |
+| Unidentified workload | internal-api | Invoke | Unverified principal | DENY |
 
-**Một quyết định được tính tại proxy không thay được RBAC/ABAC ở backend** nếu IAP không quan sát payload hoặc quyền theo object. Đặt policy theo ứng dụng, API route và action ở những điểm hiểu được ngữ cảnh; giữ **object-level authorization** tại service.
+**A proxy decision never replaces backend RBAC/ABAC** whenever the IAP lacks payload visibility or object permissions. Place app, API route, and action rules where context is visible, and retain **object-level authorization** inside the service.
 
-### Ví dụ pseudocode định nghĩa policy, không phụ thuộc vendor
+### Vendor-Neutral Policy Pseudocode Example
 
 ~~~text
 function decide(request, identity, posture, entitlements):
@@ -466,30 +466,30 @@ function decide(request, identity, posture, entitlements):
     return ALLOW("explicit_grant")
 ~~~
 
-**Mã minh họa không có xử lý đầy đủ** về concurrency, policy version, token verification, audit, risk engine, timeout hay race khi quyền bị thu hồi. Production cần policy engine có kiểm thử, chủ sở hữu và quy trình rollback.
+**This illustration omits full handling** of concurrency, policy versioning, token verification, audits, risk engines, timeouts, or revocation races. Production demands tested policy engines with defined owners and rollback procedures.
 
-## 15. Default deny và trạng thái Indeterminate/UNKNOWN
+## 15. Default Deny and Indeterminate/UNKNOWN States
 
-Khi không thể xác minh danh tính, lấy dữ liệu nhóm hoặc kiểm tra policy, **“không có quyết định” không phải ALLOW**.
+When identity cannot be verified, group memberships fail to load, or policy checks error out, **“no decision” is never ALLOW**.
 
-| Trạng thái | Cách xử lý phù hợp ở tài nguyên nhạy cảm |
+| State | Appropriate Action for Sensitive Resources |
 |---|---|
 | **No matching permission** | DENY |
-| **Authentication failed** | DENY hoặc chuyển sang login flow hợp lệ |
-| **Token signature/issuer/audience invalid** | DENY, không chuyển tiếp |
-| **Required posture unknown** | DENY/step-up theo policy |
-| **PDP timeout/error** | Fail closed, không forward |
-| **IdP unavailable nhưng session đã xác minh còn hiệu lực** | Quyết định theo TTL và rủi ro đã phê duyệt; không tự gia hạn vô hạn |
-| **Policy cache stale/expired** | Revalidate hoặc DENY theo hợp đồng |
-| **Backend origin unavailable** | Trả lỗi availability; không mở direct origin bypass |
+| **Authentication failed** | DENY or redirect into valid login flow |
+| **Token signature/issuer/audience invalid** | DENY; never forward |
+| **Required posture unknown** | DENY/step-up per policy |
+| **PDP timeout/error** | Fail closed; never forward |
+| **IdP unavailable while verified session stays valid** | Handle per approved TTL and risk bounds; never extend infinitely |
+| **Policy cache stale/expired** | Revalidate or DENY per contract |
+| **Backend origin unavailable** | Return availability error; never open direct origin bypass |
 
-### Fail closed không đồng nghĩa “trả HTTP 403 cho mọi lỗi”
+### Fail Closed Does Not Mean “Return HTTP 403 for Everything”
 
-Khi **chưa đăng nhập**, proxy có thể redirect sang IdP hoặc trả **401** cho API client. Khi **đã xác thực nhưng thiếu quyền**, **403** thường phù hợp. Khi dependency của proxy không khỏe, **503** hoặc thông báo sự cố có thể phù hợp mà **không chuyển tiếp tới backend**. HTTP status phụ thuộc contract và giao thức; điều quan trọng là **không cấp quyền trái chính sách**.
+For **unauthenticated** users, proxies may redirect to the IdP or return **401** to API clients. For **authenticated users lacking authorization**, **403** usually fits. When proxy dependencies fail, **503** or maintenance notices may be appropriate without **forwarding to the backend**. HTTP status codes depend on API contracts; what matters is **never granting access outside policy**.
 
-### Caching decisions có giới hạn
+### Bounded Decision Caching
 
-Một PDP remote với mỗi request có thể tốn latency; proxy đôi khi dùng cache. Cache chỉ an toàn khi key và TTL bao phủ những thuộc tính quyết định, ví dụ:
+Calling a remote PDP per request adds latency, so proxies frequently cache decisions. Caching is safe only when keys and TTLs incorporate all decision attributes, e.g.:
 
 ~~~text
 cache_key:
@@ -504,42 +504,42 @@ cache_entry:
   ALLOW/DENY + expiry + policy origin
 ~~~
 
-Không cache một quyết định **“user được vào HR”** để dùng cho **finance-admin**, hay cache quyền của **tenant A** cho **tenant B**. Khi có revocation, yêu cầu **invalidate hoặc TTL đủ ngắn** theo độ nhạy, đồng thời đo độ trễ thay đổi quyền.
+Never reuse a cached **“user allowed into HR”** entry for **finance-admin**, nor share **tenant A's** cached permission with **tenant B**. Upon revocation, require **invalidation or sufficiently short TTLs** matching data sensitivity, and measure propagation lag.
 
-## 16. Session management: cookie không phải token bất tử
+## 16. Session Management: Cookies Are Not Immortal Tokens
 
-Sau OIDC login, IAP có thể tạo **session cookie** chứa session ID tham chiếu ở server hoặc một phần state đã ký/mã hóa theo thiết kế. Bảo vệ cookie và lifecycle là điều kiện không thể bỏ qua.
+After OIDC login, an IAP typically mints a **session cookie** holding a server-side session reference or signed/encrypted state. Protecting cookie attributes and session lifecycles is mandatory.
 
-### Thực hành quan trọng
+### Key Controls
 
-| Kiểm soát | Mục đích |
+| Control | Purpose |
 |---|---|
-| **Secure cookie** | Chỉ gửi qua HTTPS theo semantics browser |
-| **HttpOnly** | Giảm khả năng JavaScript truy cập trực tiếp cookie |
-| **SameSite phù hợp** | Giảm một số nguy cơ CSRF trong các request cross-site |
-| **Host-only / Domain hạn chế** | Tránh chia sẻ cookie sang subdomain không cần |
-| **Narrow Path khi phù hợp** | Hạn phạm vi browser gửi cookie theo route |
-| **Session rotation on login** | Giảm nguy cơ session fixation |
-| **Idle + absolute timeout** | Không để phiên sống vô hạn |
-| **Logout/revocation** | Chấm dứt hoặc làm mất hiệu lực phiên theo cơ chế |
-| **CSRF protections** | Bảo vệ các thao tác thay đổi trạng thái |
-| **Binding/replay defenses** | Giảm rủi ro cookie/token bị sao chép nếu công nghệ hỗ trợ |
+| **Secure cookie** | Transmitted only over HTTPS per browser semantics |
+| **HttpOnly** | Reduces risk of direct cookie theft via JavaScript |
+| **Appropriate SameSite** | Mitigates certain cross-site CSRF classes |
+| **Host-only / restricted Domain** | Prevents leaking cookies to unrelated subdomains |
+| **Narrow Path where suitable** | Constrains routes along which browsers attach cookies |
+| **Session rotation on login** | Mitigates session fixation |
+| **Idle + absolute timeouts** | Prevents sessions living forever |
+| **Logout/revocation** | Ends or invalidates sessions per architecture |
+| **CSRF defenses** | Protects state-changing endpoints |
+| **Binding/replay defenses** | Limits stolen cookie/token replay where supported |
 
-**SameSite không tự thay CSRF token/Origin checks cho mọi ứng dụng**, và HttpOnly không khắc phục XSS ở backend. Không lưu cookie, refresh token hoặc bearer token trong URL/log.
+**SameSite does not replace CSRF tokens or Origin checks across all apps**, and HttpOnly does not cure backend XSS. Never place cookies, refresh tokens, or bearer tokens inside URLs or logs.
 
-### SSO session và app session
+### SSO Sessions and App Sessions
 
-Một người dùng có thể có **IdP session**, **IAP session** và **backend application session** cùng lúc. Logout ở một lớp chưa chắc revoke tất cả các lớp còn lại ngay. Cần xác định:
+A single user may hold an **IdP session**, an **IAP session**, and a **backend application session** simultaneously. Logging out of one layer does not automatically revoke all others immediately. Verify:
 
-1. Khi IdP thu hồi tài khoản, IAP nhận sự kiện hay đợi token/session hết hạn?
-2. Khi IAP deny, backend session cookie cũ còn dùng được qua đường bypass không?
-3. Session cố định ở browser hay được gắn với thiết bị/credential phù hợp?
-4. Khi chuyển tenant hoặc nâng quyền, có rotate/re-authorize và chống session confusion không?
-5. Có ngăn **open redirect** để không chuyển session/login artifacts tới domain ngoài ý định không?
+1. When the IdP disables an account, does the IAP receive events or wait for token/session expiry?
+2. When the IAP denies access, can an old backend session cookie still work via a bypass path?
+3. Are sessions tied to browsers or bound to appropriate devices/credentials?
+4. On tenant switches or privilege elevation, do sessions rotate/re-authorize cleanly without confusion?
+5. Are **open redirects** blocked so login/session artifacts cannot leak to unintended domains?
 
-## 17. Header identity: nguồn tin có thể bị giả mạo
+## 17. Identity Headers: Easily Spoofed Trust Sources
 
-Một reverse proxy/IAP có thể chuyển **danh tính đã xác minh** tới backend qua header chuyên dụng, ví dụ **X-Authenticated-User** hoặc identity token do proxy ký. **Header HTTP bản thân không phải bằng chứng danh tính**: client cũng có thể tự gửi header cùng tên nếu proxy không xóa/ghi đè trước khi forward.
+A reverse proxy/IAP often passes **verified identity** upstream via headers such as **X-Authenticated-User** or signed proxy identity tokens. **HTTP headers themselves are not proof of identity**: clients can inject identical header names if proxies fail to strip/overwrite them.
 
 ~~~text
 Untrusted request:
@@ -558,19 +558,19 @@ Safe boundary requires:
   5. Origin checks resource-level authorization.
 ~~~
 
-### Nguyên tắc xử lý header
+### Header Handling Rules
 
-- Không tin **X-Forwarded-User**, **X-Forwarded-Email**, **X-Forwarded-Groups**, **X-Forwarded-For** hoặc các header tùy biến nếu có thể đi thẳng từ client.
-- Proxy phải **xóa mọi bản do client tự gửi** trước khi ghi giá trị đã xác thực; phải tính duplicate header/canonicalization và các trường hợp khác nhau về chữ hoa/chữ thường.
-- Nếu dùng **signed identity assertion**, backend xác minh issuer, signature, audience, expiry, replay constraints và binding với route/resource.
-- Nếu dùng **mTLS proxy → origin**, backend xác minh đúng proxy/service identity thay vì tin mọi client trong subnet.
-- Với chuỗi nhiều proxy, cần xác định **proxy nào cuối cùng có quyền đặt header**, và chỉ tin X-Forwarded-* từ trust boundary đã cấu hình.
+- Never trust **X-Forwarded-User**, **X-Forwarded-Email**, **X-Forwarded-Groups**, **X-Forwarded-For**, or custom headers if reachable directly from clients.
+- Proxies must **strip all client-supplied copies** before inserting verified values; account for duplicate headers, canonicalization, and case sensitivity.
+- When using **signed identity assertions**, backends must validate issuer, signature, audience, expiry, replay defenses, and route/resource binding.
+- When using **proxy → origin mTLS**, backends must verify the exact proxy/service identity rather than trusting any IP in the subnet.
+- Across multi-proxy chains, identify **which final proxy is authorized to assert headers** and trust `X-Forwarded-*` solely across configured trust boundaries.
 
-**Không lấy email trong header làm khóa phân quyền duy nhất**: email có thể đổi, trùng ngữ cảnh hoặc không định danh ổn định giữa các IdP. Dùng principal định danh ổn định theo issuer, kết hợp tenant/realm khi cần.
+**Never use email headers as the sole authorization key**: emails change, collide across contexts, or vary across IdPs. Use stable issuer-scoped principals paired with tenant/realm identifiers.
 
-## 18. Backend origin bypass: kiểm soát quan trọng nhất
+## 18. Backend Origin Bypasses: The Most Critical Control
 
-Nếu backend vẫn truy cập được trực tiếp qua **public IP, DNS khác, LoadBalancer, NodePort, VPN, peering hoặc port mở trên host**, attacker/caller có thể bỏ qua proxy và đến ứng dụng mà không qua IAP policy.
+If a backend remains directly reachable via a **public IP, alternate DNS name, LoadBalancer, NodePort, VPN, VPC peering, or open host port**, callers can skip the proxy entirely and evade IAP policy.
 
 ~~~text
 Expected:
@@ -583,27 +583,27 @@ Bypass:
   Legacy LB --------------------> App admin port
 ~~~
 
-### Nguyên tắc bảo vệ origin
+### Origin Protection Principles
 
-1. Origin chỉ nhận từ **IAP/proxy hoặc trusted connector** trên đường đã duyệt; không public trực tiếp nếu không có yêu cầu riêng.
-2. Áp **cloud security group/firewall/NACL/NetworkPolicy** ở đúng subnet/Pod/instance.
-3. Xóa/restrict **legacy ingress, management listener, NodePort, LoadBalancer, DNS route** không còn cần thiết. Với Kubernetes **hostNetwork**, Pod dùng mạng node nên phải kiểm soát **node IP, host firewall và cloud security group**, không giả định mọi NetworkPolicy dành cho Pod thông thường sẽ bao phủ đường này.
-4. Dùng **TLS/mTLS từ proxy tới origin**, kiểm tra danh tính máy chủ và caller.
-5. Backend không được tin **identity headers không có nguồn xác thực**, ngay cả khi traffic đi từ IP private.
-6. Kiểm tra **IPv4 và IPv6**, vùng HA/DR và các đường private connectivity.
-7. Với trường hợp backend bắt buộc phải cho các caller nội bộ khác vào, mỗi đường đó cần **policy tương đương**, không mặc nhiên exempt khỏi bảo mật.
+1. Accept traffic at the origin solely from the **IAP/proxy or trusted connector** over approved paths; prohibit public exposure unless explicitly required.
+2. Enforce **cloud security groups/firewalls/NACLs/NetworkPolicies** on the exact subnets, Pods, or instances.
+3. Remove or restrict unnecessary **legacy ingresses, admin listeners, NodePorts, LoadBalancers, and DNS routes**. With Kubernetes **hostNetwork**, Pods share node networking and need **node IP, host firewall, and cloud security group controls**, rather than assuming Pod-level NetworkPolicy covers them.
+4. Enforce **TLS/mTLS from proxy to origin**, validating server and caller identities.
+5. Backends must never trust **unauthenticated identity headers**, even from private IPs.
+6. Verify **both IPv4 and IPv6**, HA/DR zones, and private interconnect paths.
+7. Where internal callers genuinely must reach the backend separately, enforce **equivalent policy controls** rather than silently exempting them.
 
-### Vì sao chỉ “xóa DNS record” chưa đủ?
+### Why “Deleting the DNS Record” Is Insufficient
 
-Một IP hoặc hostname cũ có thể còn trong cache, tài liệu, cấu hình hoặc log. Ngay cả khi không còn DNS, **route và firewall vẫn có thể cho gói tới origin qua IP**. Cần đóng đường truy cập ở **network boundary và backend trust verification**; DNS chỉ là cơ chế tìm tên.
+Old IPs or hostnames linger in caches, docs, configs, and logs. Even without DNS, **routing and firewalls may still forward packets straight to the origin IP**. Close access at the **network boundary and backend trust layer**; DNS is merely name resolution.
 
-### Origin isolation và health checks
+### Origin Isolation and Health Checks
 
-Load balancer/proxy cần health checks và đôi khi quản lý certificate. Phải cho phép **đúng nguồn và port cần thiết**, không mở all-sources để “đảm bảo health”. Kiểm tra health không thay mTLS/service authorization cho traffic người dùng.
+Load balancers and proxies need health probes and sometimes certificate checks. Allow **only exact probe sources and ports**, rather than opening `0.0.0.0/0` “to keep health green”. Health probes do not replace mTLS or service authorization on user traffic.
 
-## 19. Private connector, outbound tunnel và brokered access
+## 19. Private Connectors, Outbound Tunnels, and Brokered Access
 
-Nhiều hệ thống ZTNA/IAP tránh mở một cổng inbound public trên origin bằng cách chạy **connector trong mạng private**, tạo kết nối **outbound đã được xác thực** tới control/data plane/broker của dịch vụ truy cập.
+Many ZTNA/IAP platforms avoid exposing inbound public ports on origins by running a **connector inside the private network** that initiates an **authenticated outbound connection** to the service's control/data plane/broker.
 
 ~~~text
 Remote user ---- HTTPS ----> ZTNA / IAP edge
@@ -619,20 +619,20 @@ Remote user ---- HTTPS ----> ZTNA / IAP edge
                        (no public inbound)
 ~~~
 
-### Những điều cần hiểu
+### Key Operational Realities
 
-- Connector outbound **giảm nhu cầu public inbound**, nhưng không tự chặn mọi private lateral path tới origin.
-- Connector cần **identity, key lifecycle, least-privilege outbound access, patching và monitoring**.
-- Nếu connector có thể truy cập nhiều subnets/ports, compromise của connector có **blast radius** lớn; giới hạn đường đích theo policy.
-- Cần xác minh **routing/broker mapping** để request được phép cho App A không được tái sử dụng để đi tới App B hoặc metadata service.
-- Tách **control plane outage** khỏi **data plane tunnel health**; không đồng nhất tunnel UP với app/user authorization.
-- Với nhà cung cấp ZTNA cloud, cần đánh giá **địa điểm xử lý dữ liệu, lưu logs, trust model và rủi ro phụ thuộc provider**.
+- Outbound connectors **reduce public inbound exposure**, yet do not automatically stop private lateral paths to origins.
+- Connectors require **identity, key lifecycle management, least-privilege outbound access, patching, and monitoring**.
+- If a connector can reach broad subnets/ports, compromising it yields a wide **blast radius**; restrict reachable destinations by policy.
+- Verify **routing/broker mappings** so access granted for App A cannot pivot to App B or cloud metadata services.
+- Separate **control-plane outages** from **data-plane tunnel health**; never equate tunnel UP with user/app authorization.
+- With cloud ZTNA vendors, assess **data processing locations, log storage, trust models, and vendor dependency risks**.
 
-**Outbound connector không phải bảo đảm “Zero Trust tự động”**. Nó chỉ là một phương án nối đường; identity, policy enforcement, backend protection và audit vẫn phải được thiết kế.
+**An outbound connector does not deliver “automatic Zero Trust”**. It is purely a transport topology; identity, policy enforcement, backend hardening, and auditing remain mandatory.
 
-## 20. TLS/mTLS qua IAP: bảo vệ từng hop
+## 20. TLS/mTLS Across the IAP: Protecting Every Hop
 
-Trong nhiều hệ thống, IAP terminate TLS từ browser rồi tạo một kết nối mới tới origin.
+In many deployments, the IAP terminates browser TLS and initiates a fresh connection to the origin.
 
 ~~~text
 User browser
@@ -648,29 +648,29 @@ Protected app
   App authorization
 ~~~
 
-**TLS Hop A và Hop B là hai kết nối khác nhau** nếu proxy terminate/tái mã hóa. Mã hóa browser → IAP không chứng minh proxy → origin được mã hóa; proxy có thể xem nội dung HTTP sau giải mã và thường phải bảo vệ dữ liệu nhạy cảm trong memory/logs.
+**TLS Hop A and Hop B are separate connections** when proxies terminate and re-encrypt. Encryption from browser → IAP does not prove proxy → origin is encrypted; terminating proxies see plaintext HTTP in memory and must protect sensitive payloads from leaks in memory or logs.
 
-### Câu hỏi bảo mật
+### Per-Hop Verification Questions
 
-| Hop | Điều cần xác minh |
+| Hop | What to Verify |
 |---|---|
-| **Browser → IAP** | Server certificate, hostname, TLS version, HSTS/cookie policy phù hợp |
-| **IAP ↔ IdP** | TLS, OIDC issuer/redirect, token verification và secret handling |
-| **IAP ↔ PDP/PIP** | Identity của policy service, TLS/mTLS, timeout/fail closed |
-| **IAP → Origin** | Origin certificate/SAN, mTLS proxy identity nếu cần, private routing |
-| **Origin → các backend khác** | Service-to-service auth/mTLS và authorization riêng |
+| **Browser → IAP** | Server cert, hostname, TLS version, HSTS/cookie security flags |
+| **IAP ↔ IdP** | TLS, OIDC issuer/redirect validation, token checks, secret safety |
+| **IAP ↔ PDP/PIP** | Policy service identity, TLS/mTLS, timeouts/fail-closed behavior |
+| **IAP → Origin** | Origin cert/SAN, mTLS proxy identity where needed, private routing |
+| **Origin → downstream backends** | Separate service-to-service auth/mTLS and authorization |
 
-Không tắt **TLS certificate verification** để tránh lỗi kết nối hoặc dùng HTTP cleartext qua nhiều vùng mạng mà không có threat model và kiểm soát tương đương được duyệt.
+Never disable **TLS certificate verification** to silence errors or run cleartext HTTP across segments without an approved threat model and compensating controls.
 
-### TLS passthrough giới hạn khả năng ra quyết định
+### TLS Passthrough Limits Policy Visibility
 
-Nếu IAP chỉ **passthrough TLS** mà không giải mã HTTP, nó có thể không nhìn **URL path, method, cookie/session hoặc JSON claims** để áp L7 policy; sản phẩm có thể yêu cầu client agent, pre-auth tunnel hoặc cơ chế khác. Không tuyên bố một TCP proxy passthrough có thể tự áp chính sách object-level HTTP như một reverse proxy giải mã request.
+If an IAP merely performs **TLS passthrough** without decrypting HTTP, it cannot inspect **URL paths, HTTP methods, cookies/sessions, or JSON claims** for L7 policy enforcement; platforms may require client agents, pre-auth tunnels, or alternative designs. Never claim a passthrough TCP proxy enforces object-level HTTP rules like a decrypting reverse proxy.
 
-## 21. Ứng dụng cần kiểm tra quyền độc lập với IAP
+## 21. Applications Must Verify Authorization Independently of the IAP
 
-IAP trả lời câu hỏi **“principal này được đi vào ứng dụng hoặc route nào?”**. Backend phải tiếp tục trả lời **“principal này được làm gì đối với đối tượng dữ liệu cụ thể?”**
+The IAP answers **“which application or route may this principal enter?”** The backend must still answer **“what may this principal do to this specific data object?”**
 
-### Ví dụ IDOR/BOLA sau khi IAP ALLOW
+### IDOR/BOLA Example After IAP ALLOW
 
 ~~~text
 User A: tenant = A, role = employee
@@ -688,43 +688,43 @@ Correct app:
   -> DENY unless explicitly authorized
 ~~~
 
-Một user hợp lệ có thể cố gọi API không được phép hoặc lợi dụng lỗi backend. IAP không tự hiểu quan hệ ownership nếu không có ngữ cảnh nghiệp vụ hoặc policy phù hợp. Kể cả IAP có route-level authorization, backend vẫn cần **server-side authorization theo object**.
+An otherwise legitimate user may invoke unauthorized endpoints or exploit backend logic flaws. An IAP cannot infer ownership relationships without business context or integration. Even with route-level IAP rules, backends need **server-side object-level authorization**.
 
-### End-user identity khác service identity
+### End-User Identity Differs from Service Identity
 
-Nếu IAP/gateway dùng mTLS để gọi backend, backend thấy **IAP workload identity** của kết nối. Nó vẫn cần **user identity được truyền an toàn, được xác minh và ràng buộc với request** để ra quyết định tenant. Đừng gán mọi request qua gateway thành **superuser** chỉ vì gateway có certificate tin cậy.
+If an IAP/gateway calls backends over mTLS, the backend observes the **IAP workload identity** on the transport socket. It still needs **securely propagated, verifiable user identity bound to the request** for tenant decisions. Never treat gateway requests as **superuser** merely because the gateway holds a trusted certificate.
 
-### Quyền theo action, không chỉ theo URL
+### Action-Level, Not Only URL-Level, Permissions
 
-| Tầng | Quyết định mẫu |
+| Layer | Sample Decision |
 |---|---|
-| **IAP app-level** | User được vào finance portal |
-| **IAP route-level** | User được gọi GET /reports, không POST /admin |
-| **App API-level** | Finance user được tạo report nhưng không thay quyền |
-| **Object-level** | User chỉ xem report được chia sẻ cho đúng tenant |
-| **Data-level** | Database role chỉ đọc bảng/record đúng phạm vi |
+| **IAP app-level** | User may enter finance portal |
+| **IAP route-level** | User may call GET /reports, not POST /admin |
+| **App API-level** | Finance user can generate reports but not change roles |
+| **Object-level** | User views only reports shared with their tenant |
+| **Data-level** | Database role reads only permitted tables/rows |
 
-**Không bao giờ tin client chỉ vì request đã đi qua proxy**; cần ràng buộc danh tính và quyền tại đúng tài nguyên.
+**Never trust clients solely because traffic traversed the proxy**; bind identity and permissions directly at the resource.
 
-## 22. IAP cho trình duyệt, mobile, CLI và machine-to-machine
+## 22. IAP for Browsers, Mobile, CLI, and Machine-to-Machine Clients
 
-Một cổng truy cập được thiết kế cho trình duyệt và OIDC redirect có thể không phù hợp với **CLI automation, service account, webhook, gRPC client hoặc mobile app**. Thiết kế phải phân loại **principal và luồng giao thức**.
+An edge designed for browsers and OIDC redirects may fail **CLI automation, service accounts, webhooks, gRPC clients, or mobile apps**. Designs must classify **principal types and protocol flows**.
 
-| Loại client | Phương pháp thường cân nhắc | Rủi ro cần xét |
+| Client Type | Typical Mechanisms | Risks to Evaluate |
 |---|---|---|
-| **Browser** | OIDC Authorization Code + PKCE, cookie session | CSRF, XSS, session theft, redirect URI |
-| **Native/mobile app** | OIDC/OAuth với system browser/PKCE theo platform | Token storage, deep-link interception, device binding |
-| **CLI tương tác** | Browser login hoặc device authorization flow nếu sản phẩm hỗ trợ | Phishing, token cache, shared terminal |
+| **Browser** | OIDC Authorization Code + PKCE, cookie sessions | CSRF, XSS, session theft, redirect URIs |
+| **Native/mobile app** | OIDC/OAuth via system browser + PKCE per platform | Token storage, deep-link interception, device binding |
+| **Interactive CLI** | Browser login or device authorization flow where supported | Phishing, local token cache, shared terminals |
 | **Service-to-service** | Workload identity, OAuth client credentials, mTLS, token exchange | Long-lived secrets, wrong audience, broad roles |
-| **Webhook từ đối tác** | Signed payload, mTLS/token theo hợp đồng | Replay, spoofed source IP, signature validation |
-| **SSH/RDP client** | Brokered/session gateway hoặc client agent hỗ trợ protocol | Direct origin path, recorded session, user mapping |
-| **Legacy TCP client** | Application-aware tunnel hoặc connector được thiết kế | Tầng proxy không nhìn operation/tenant |
+| **Partner webhooks** | Signed payloads, mTLS/tokens per contract | Replay, spoofed source IPs, signature validation |
+| **SSH/RDP clients** | Brokered/session gateways or protocol-aware client agents | Direct origin paths, session recording, user mapping |
+| **Legacy TCP clients** | Application-aware tunnels or dedicated connectors | Proxy layer blind to app operations/tenants |
 
-### Tránh biến user credential thành máy chủ chung
+### Avoid Using Human Credentials for Shared Automation
 
-Một job tự động không nên dùng cookie SSO của nhân viên hoặc mật khẩu cá nhân lưu trong CI chỉ để đi qua proxy. Cần **machine identity riêng**, có owner, thời hạn, scope và audit, với cơ chế rotation phù hợp. Nếu job phải hành động thay người dùng, thiết kế **delegation/on-behalf-of/token exchange** theo contract thay vì cố gắng giả mạo user header.
+Automated jobs must never stash employee SSO cookies or personal passwords in CI just to cross a proxy. Provision dedicated **machine identities** with owners, expiration, narrow scopes, auditing, and rotation. When jobs act for humans, use proper **delegation/on-behalf-of/token exchange** flows rather than forging user headers.
 
-### Audience và confused deputy
+### Audience and Confused Deputy
 
 ~~~text
 Token issued for: reporting-api
@@ -738,20 +738,20 @@ Safe finance-admin:
   and verifies caller is entitled to finance-admin.
 ~~~
 
-**Chữ ký IdP hợp lệ không đủ để dùng token tại mọi resource server**. Mỗi ứng dụng/proxy phải xác minh token được phát hành **đúng cho nó hoặc cho mục đích được chấp thuận**.
+**A valid IdP signature does not make a token valid at every resource server.** Each app and proxy must confirm the token was issued **specifically for it or for an approved delegated purpose**.
 
-## 23. gRPC, WebSocket và long-lived sessions
+## 23. gRPC, WebSocket, and Long-Lived Sessions
 
-IAP có thể xử lý nhiều giao thức ứng dụng, nhưng hành vi xác thực/ủy quyền với **kết nối dài** khác request HTTP ngắn.
+IAPs support multiple protocols, yet authentication/authorization behavior for **long-lived connections** differs significantly from short HTTP requests.
 
-### HTTP và gRPC
+### HTTP and gRPC
 
-- **HTTP:** proxy có thể kiểm tra từng request/method/path nếu terminate/parse HTTP.
-- **HTTP/2/gRPC unary:** proxy L7 có thể đọc service/method và headers, nhưng cần hiểu **grpc-status trong trailers**, không chỉ HTTP/2 status.
-- **gRPC streaming:** một kết nối/stream có thể truyền nhiều thông điệp dài; không tự re-authorize từng message nếu proxy không hiểu payload hoặc chính sách không yêu cầu.
-- **Client-side retries:** nếu session hết hạn, client không nên retry vô hạn hoặc gửi lại thao tác không idempotent.
+- **HTTP:** proxies can inspect each request/method/path when terminating/parsing HTTP.
+- **HTTP/2/gRPC unary:** L7 proxies read services/methods and headers, though they must inspect **`grpc-status` in trailers**, not only HTTP/2 status codes.
+- **gRPC streaming:** a single connection/stream carries many messages over time; proxies will not re-authorize individual messages unless payload-aware and configured to do so.
+- **Client-side retries:** upon session expiration, clients must avoid infinite retries or replaying non-idempotent mutations.
 
-### WebSocket và streaming
+### WebSocket and Streaming
 
 ~~~text
 Browser -> IAP HTTP Upgrade / WebSocket handshake
@@ -763,22 +763,22 @@ Browser -> IAP HTTP Upgrade / WebSocket handshake
         data frames...
 ~~~
 
-**Kiểm tra lúc handshake không mặc nhiên thu hồi một WebSocket đang mở khi quyền bị gỡ**. Nếu hệ thống yêu cầu revocation nhanh, cần cơ chế **connection termination, session refresh, maximum connection age hoặc kiểm tra theo sự kiện**.
+**Checking only at handshake time does not automatically drop an open WebSocket when permissions are revoked.** Rapid revocation requires **connection termination, session refresh, max connection age, or event-driven checks**.
 
-### Bốn câu hỏi khi chọn sản phẩm
+### Four Questions When Selecting a Product
 
-1. IAP có hỗ trợ **WebSocket/gRPC streaming** với TLS/HTTP semantics phù hợp không?
-2. Policy được đánh giá **mỗi request, mỗi stream hay chỉ lúc mở TCP connection**?
-3. Khi user bị revoke, **connection đang mở** có bị cắt hoặc buộc xác thực lại không?
-4. Authenticated principal có được truyền **an toàn và đúng scope** qua các message không?
+1. Does the IAP handle **WebSocket/gRPC streaming** with compliant TLS/HTTP semantics?
+2. Is policy evaluated **per request, per stream, or only at TCP connect**?
+3. When a user is revoked, are **open connections** terminated or forced to re-authenticate?
+4. Is the authenticated principal propagated **safely and with exact scope** across messages?
 
-**Không gọi một TCP tunnel là “L7 identity-aware filtering” chỉ vì kết nối khởi tạo dùng SSO**; chính sách thực tế có thể chỉ kiểm tra ở thời điểm cấp tunnel.
+**Never call a raw TCP tunnel “L7 identity-aware filtering” merely because tunnel setup required SSO**; policy checks might happen solely when opening the tunnel.
 
-## 24. SSH, RDP và truy cập quản trị phi HTTP
+## 24. SSH, RDP, and Non-HTTP Administrative Access
 
-Với SSH/RDP/database clients, IAP kiểu reverse proxy HTTP thuần túy không xử lý trực tiếp toàn bộ giao thức. Một giải pháp ZTNA có thể dùng **broker/gateway, short-lived certificates, client agent, PAM/JIT access hoặc giao thức proxy đặc thù**.
+Pure HTTP reverse-proxy IAPs cannot handle native SSH, RDP, or database clients directly. ZTNA solutions typically rely on **brokers/gateways, short-lived certificates, client agents, PAM/JIT workflows, or protocol-specific proxies**.
 
-### Ví dụ quản trị máy chủ
+### Server Administration Flow Example
 
 ~~~text
 Engineer workstation
@@ -799,33 +799,33 @@ Engineer workstation
   Approved server :22
 ~~~
 
-### Điều không được bỏ qua
+### Essentials That Must Not Be Skipped
 
-- **SSH host key verification** phải đúng; broker không thay xác minh host identity.
-- Người dùng được vào một máy không tự có **root/sudo** hoặc quyền xem secret.
-- Privileged sessions có thể yêu cầu **approval, recording, command restriction, expiry** theo pháp lý và policy.
-- Không dùng credential dùng chung giữa mọi kỹ sư; cần attribution tới người dùng thực.
-- Ngăn **direct SSH/RDP via VPN/management subnet** nếu tổ chức yêu cầu mọi truy cập qua broker.
-- Khi tunnel đang hoạt động mà JIT permission hết hạn, phải biết **cơ chế đóng/kiểm tra lại session**.
+- Enforce **SSH host key verification**; brokers do not replace host identity checks.
+- Access to a host must not imply **root/sudo** or access to local secrets.
+- Privileged sessions may require **approvals, recording, command filtering, and expiry** per compliance and policy.
+- Prohibit shared credentials across engineers; preserve individual attribution.
+- Block **direct SSH/RDP via VPN or management subnets** if all access must traverse the broker.
+- Know **how open tunnels close or recheck** when JIT permissions expire mid-session.
 
-**Tên “identity-aware proxy” có thể là sản phẩm cụ thể hoặc thuật ngữ kiến trúc**, nhưng phải đánh giá hỗ trợ thật cho từng protocol, chứ không assume mọi IAP bảo vệ được SSH/UDP/RDP.
+**“Identity-aware proxy” can refer to a specific product or architectural pattern**, yet actual protocol coverage—SSH, UDP, RDP—must be verified rather than assumed.
 
-## 25. DNS, SNI, Host header và định tuyến đến đúng origin
+## 25. DNS, SNI, Host Headers, and Accurate Origin Routing
 
-Một IAP thường dùng **hostname/path/virtual host** để chọn ứng dụng. Nếu chọn upstream hoặc policy sai, có thể làm traffic tới tài nguyên ngoài ý định.
+IAPs typically use **hostnames, paths, or virtual hosts** to select target applications. Misaligned upstream selection or policy routing can expose unintended resources.
 
-### Những điểm phải kiểm soát
+### Attributes to Control
 
-| Thuộc tính | Vai trò | Rủi ro nếu sai |
+| Attribute | Role | Risk If Misconfigured |
 |---|---|---|
-| **DNS** | Client tìm tên IAP; proxy tìm origin | DNS rebinding/split-horizon/route sai, origin bypass |
-| **SNI** | Client chỉ định tên server TLS trong handshake | SNI không phải bằng chứng user identity |
-| **Host / :authority** | HTTP virtual host/request routing | Host confusion, wrong tenant/app policy |
-| **URL path** | Route hoặc operation yêu cầu | Encoding/normalization mismatch với backend |
-| **Forwarded headers** | Ghi nhận client/proxy context khi có trust | Header spoofing, IP identity confusion |
-| **Upstream target** | Đích private được proxy forward | SSRF-like routing, proxy-to-metadata access |
+| **DNS** | Client locates IAP; proxy locates origin | DNS rebinding, split-horizon confusion, origin bypass |
+| **SNI** | Client advertises TLS server name during handshake | SNI is not proof of user identity |
+| **Host / :authority** | HTTP virtual host/request routing | Host confusion, wrong tenant/app policy applied |
+| **URL path** | Target route or operation | Encoding/normalization mismatch with backend |
+| **Forwarded headers** | Records client/proxy context across trusted hops | Header spoofing, IP identity confusion |
+| **Upstream target** | Private target forwarded by proxy | SSRF-style routing, proxy reaching metadata endpoints |
 
-### Rủi ro policy không khớp routing
+### Policy vs. Routing Mismatch Risk
 
 ~~~text
 Request:
@@ -839,15 +839,15 @@ If policy checks A while backend routes B,
 a method/path boundary may be bypassed.
 ~~~
 
-Ví dụ cho thấy cần **canonicalization nhất quán** và test các biến thể path, encoding, case sensitivity và HTTP method, chứ không phải hướng dẫn thử lỗi trên hệ thống ngoài phạm vi.
+This underscores the need for **consistent canonicalization** and testing path encodings, case sensitivity, and HTTP methods in authorized labs—not instructions for probing out-of-scope systems.
 
-**Không cho client tự chỉ định arbitrary upstream URL/IP** trong một proxy đáng lẽ chỉ phục vụ danh mục ứng dụng được duyệt. Nếu proxy có tính năng forward tới dynamic target, cần strict allowlist, bảo vệ metadata/link-local/private ranges và phân tách quyền.
+**Never let clients pick arbitrary upstream URLs/IPs** on a proxy intended solely for an approved app catalog. Where dynamic forwarding exists, enforce strict allowlists, block metadata/link-local/private ranges, and isolate privileges.
 
-## 26. Multi-tenant applications và phân quyền theo dữ liệu
+## 26. Multi-Tenant Applications and Data-Scoped Authorization
 
-Một IAP dùng chung cho nhiều tenant có thể cấp quyền vào **cùng application hostname**, nhưng không biết người dùng thuộc tenant nào nếu thông tin không được xác minh và truyền an toàn.
+A shared multi-tenant IAP can grant access to the **same application hostname**, yet remains blind to which tenant a user belongs to unless verified and securely passed along.
 
-### Các lớp tenant context
+### Layers of Tenant Context
 
 ~~~text
 Authentication:
@@ -867,69 +867,69 @@ Database:
   tenant-aware query / row-level control
 ~~~
 
-### Những lỗi thường gặp
+### Common Mistakes
 
-- Dùng **email domain** làm bằng chứng tenant mà không có mapping được quản trị.
-- Tin **tenant_id** client gửi trong header/query mà không ràng buộc với principal.
-- Cache policy ALLOW theo **user** nhưng bỏ **tenant/resource**, dẫn đến cross-tenant cache.
-- Một IdP multi-tenant phát token với **iss/tenant khác** nhưng backend chỉ kiểm chữ ký bằng cùng một key.
-- Dùng chung **origin identity header** cho nhiều upstream nhưng không có audience binding.
-- IAP ALLOW trên dashboard che việc application đã có **BOLA/IDOR**.
+- Using **email domain** alone as tenant proof without managed mappings.
+- Trusting client-supplied **`tenant_id`** headers/query params unbound to the verified principal.
+- Keying ALLOW caches on **user** while omitting **tenant/resource**, causing cross-tenant cache bleed.
+- Allowing a multi-tenant IdP to mint tokens with varying **iss/tenants** while the backend checks signatures against one shared key without tenant checks.
+- Reusing a shared **origin identity header** across upstreams without audience binding.
+- Letting green IAP ALLOW dashboards hide **BOLA/IDOR** vulnerabilities inside apps.
 
-**Tài nguyên nhạy cảm cần policy theo object và tenant tại backend**, bất kể proxy được quản trị tốt đến đâu.
+**Sensitive resources demand object- and tenant-level checks at the backend**, regardless of proxy sophistication.
 
-## 27. Break-glass và truy cập khẩn cấp
+## 27. Break-Glass and Emergency Access
 
-Khi IdP hoặc IAP gặp sự cố, cần phương án khôi phục dịch vụ vận hành, nhưng **không biến “emergency access” thành một bypass không kiểm toán**.
+When an IdP or IAP suffers an outage, operations still require recovery paths—without turning “emergency access” into an **unaudited permanent bypass**.
 
-### Thiết kế break-glass
+### Break-Glass Design
 
-1. Định nghĩa **tài nguyên tối thiểu** cần tiếp cận khi hệ thống identity mất sẵn sàng.
-2. Dùng **tài khoản/cơ chế đặc biệt được bảo vệ** với kiểm soát đa người, lưu ký và xác thực mạnh phù hợp.
-3. Giới hạn nguồn, thời hạn, hành động và đường mạng; không mở toàn bộ application origins ra Internet.
-4. Bắt buộc **incident ticket, approval, audit và hậu kiểm**.
-5. Có cách thu hồi khẩn cấp ngay khi IdP/IAP phục hồi.
-6. Diễn tập định kỳ trong phạm vi an toàn để bảo đảm vẫn dùng được nhưng không bị lạm dụng.
+1. Identify the **minimal set of critical resources** needed during identity outages.
+2. Maintain **dedicated protected break-glass accounts/mechanisms** with multi-person custody and strong auth.
+3. Constrain source networks, durations, actions, and paths; never open origins broadly to the Internet.
+4. Require **incident tickets, approvals, full auditing, and post-use reviews**.
+5. Provide rapid revocation once IdP/IAP health returns.
+6. Run periodic safe drills so break-glass works reliably without abuse.
 
-**Không lưu mật khẩu break-glass trong wiki công khai, ứng dụng chat hoặc các log mà không giới hạn quyền**. Với tổ chức có yêu cầu chứng cứ nghiêm ngặt, thiết kế **dual control, PAM và session recording** theo tiêu chuẩn nội bộ.
+**Never store break-glass credentials in public wikis, chat channels, or unrestricted logs.** High-assurance environments should enforce **dual control, PAM, and session recording** per internal standards.
 
-## 28. High availability và fail-safe behavior
+## 28. High Availability and Fail-Safe Behavior
 
-IAP trở thành **điểm bắt buộc** trên đường vào nhiều ứng dụng; nếu mọi truy cập phụ thuộc một instance/proxy hoặc một IdP vùng duy nhất, sự cố có thể ảnh hưởng lớn.
+Because the IAP sits inline before many applications, single-instance proxies or single-region IdPs create severe blast radii.
 
-### Các failure domains
+### Failure Domains
 
-| Thành phần lỗi | Tác động | Kiểm soát dự phòng |
+| Failing Component | Impact | Redundancy / Mitigation |
 |---|---|---|
-| **IAP proxy instance** | Không tiếp nhận/forward request | Replicas, LBs, health checks, autoscaling có giới hạn |
-| **IdP authorization/token endpoint** | Login mới/refresh thất bại | IdP HA, policy cache có TTL, kiểm thử outage |
-| **PDP/PIP** | Không đánh giá permission hoặc posture | HA, bounded timeout, fail closed |
-| **Origin backend** | IAP đã ALLOW nhưng app unavailable | App HA, timeout/circuit breaker |
-| **Connector/private tunnel** | Không tới được private origin | Redundant connectors, path monitoring |
-| **Certificate/secret rotation** | TLS session/new handshake lỗi | Certificate expiry alerts, trust rollout |
-| **Policy distribution** | Proxies dùng rules khác nhau | Config version monitoring, canary, rollback |
-| **DNS/route/SG** | Client không đến proxy hoặc proxy không đến origin | Dual-path testing, route/flow telemetry |
+| **IAP proxy instance** | Cannot accept/forward traffic | Replicas, LBs, health checks, bounded autoscaling |
+| **IdP authorization/token endpoint** | New logins/refreshes fail | IdP HA, bounded-TTL policy caching, outage drills |
+| **PDP/PIP** | Cannot evaluate permissions or posture | HA, bounded timeouts, fail closed |
+| **Origin backend** | IAP allows yet app fails | App HA, timeouts/circuit breakers |
+| **Connector/private tunnel** | Private origin unreachable | Redundant connectors, path health checks |
+| **Certificate/secret rotation** | TLS sessions or handshakes fail | Expiry alerting, staged trust rollouts |
+| **Policy distribution** | Proxies enforce inconsistent rules | Config version tracking, canaries, rollback |
+| **DNS/route/SG** | Clients miss proxy or proxy misses origin | Dual-path testing, route/flow telemetry |
 
-### IAP outage không phải lý do cho phép direct origin
+### An IAP Outage Does Not Justify Direct Origin Exposure
 
-Nếu identity decision service không phản hồi, một thiết kế nhạy cảm nên **không forward request không được xác thực/ủy quyền**. Có thể phục vụ request đã có session còn hiệu lực theo **TTL đã phê duyệt**, nhưng không gia hạn quyền vô hạn hoặc biến mọi auth error thành ALLOW.
+If the identity decision service stops responding, sensitive designs must **refuse unauthenticated/unauthorized forwarding**. Active valid sessions may continue only up to **approved TTL bounds**, never extending indefinitely or turning auth failures into ALLOW.
 
-### Load, rate limiting và DoS
+### Load, Rate Limiting, and DoS Considerations
 
-- Giới hạn **request rate và số lần login/refresh** để tránh khuếch đại tải IdP.
-- Bảo vệ PDP/PIP bằng **timeouts, bulkhead, circuit breaker có fail-closed semantics**.
-- Rate limit theo **principal/session/tenant**, không chỉ IP NAT chung.
-- Giới hạn **long-lived tunnels và concurrent sessions**.
-- Theo dõi p95/p99 latency do auth, policy và origin.
-- Phân biệt **HTTP 429/quota** với **policy DENY** và **origin 503**.
+- Cap **request rates and login/refresh loops** to avoid amplifying IdP load.
+- Protect PDPs/PIPs with **timeouts, bulkheads, and fail-closed circuit breakers**.
+- Rate-limit by **principal/session/tenant**, not solely shared NAT IPs.
+- Bound **long-lived tunnels and concurrent sessions**.
+- Monitor p95/p99 latency split across auth, policy, and origin.
+- Distinguish **HTTP 429/quotas** from **policy DENY** and **origin 503**.
 
-**IAP không thay anti-DDoS/WAF**. Khi các gói volumetric chưa đến PEP, cần edge/network capacity và dịch vụ phòng vệ phù hợp.
+**An IAP is not full anti-DDoS/WAF protection.** Volumetric traffic arriving before the PEP still requires edge capacity and dedicated mitigation services.
 
-## 29. Quản lý thay đổi chính sách và tránh privilege drift
+## 29. Policy Change Management and Preventing Privilege Drift
 
-Một tài khoản mới được thêm vào nhóm **finance-admin**, một app đổi URL/path, một proxy thêm route hoặc một connector mở subnet mới đều có thể làm **effective access** rộng hơn.
+Adding a user to **finance-admin**, changing an app URL/path, adding proxy routes, or exposing a new connector subnet can silently widen **effective access**.
 
-### Policy lifecycle
+### Policy Lifecycle
 
 ~~~text
 Business owner identifies access need
@@ -951,42 +951,42 @@ Business owner identifies access need
        Review / revoke / audit
 ~~~
 
-### Những trường nên quản trị
+### Fields Worth Governing
 
-| Trường | Ý nghĩa |
+| Field | Purpose |
 |---|---|
-| **Policy ID/version** | Truy xuất quyết định nào tạo ALLOW/DENY |
-| **Resource owner** | Ai phê duyệt người dùng/nhóm được vào |
-| **Principal/role source** | IdP/groups/trust domain có authority nào |
-| **Allowed app/actions** | Phạm vi quyền tường minh |
-| **Required auth/device context** | Điều kiện MFA, posture, risk |
-| **Grant expiry** | Tránh giữ quyền tạm vĩnh viễn |
-| **Exception record** | Ngoại lệ legacy/break-glass có owner và TTL |
-| **Expected denial tests** | Bằng chứng quyền ngoài phạm vi bị chặn |
-| **Origin topology** | Route/SG/connector cho backend |
+| **Policy ID/version** | Traces exactly which rule produced ALLOW/DENY |
+| **Resource owner** | Who approves user/group admission |
+| **Principal/role source** | Which IdP/groups/trust domain holds authority |
+| **Allowed app/actions** | Explicit entitlement boundaries |
+| **Required auth/device context** | MFA, posture, and risk conditions |
+| **Grant expiry** | Prevents temporary permissions turning permanent |
+| **Exception record** | Legacy/break-glass exceptions with owner and TTL |
+| **Expected denial tests** | Proof that out-of-scope access stays blocked |
+| **Origin topology** | Routes/SGs/connectors protecting the backend |
 
-**Policy as Code đúng cú pháp không đồng nghĩa thực thi đúng**. Cần kiểm tra policy hiện hành trên proxy, nguồn entitlement, route thực tế và bảo vệ origin, không chỉ CI linter.
+**Syntactically valid Policy-as-Code does not guarantee correct enforcement.** Inspect active proxy policies, entitlement feeds, real network paths, and origin lockdowns—not merely CI linters.
 
-## 30. Chỉ số quan sát và quyết định truy cập
+## 30. Observability Metrics and Access Decision Logs
 
-Mỗi request qua IAP có thể được phân loại theo **xác thực, policy, context, origin và kết quả ứng dụng**. Nếu chỉ ghi “403 count” sẽ khó biết đó là lỗi cấu hình hay truy cập trái quyền bị chặn đúng.
+Every request crossing an IAP should be classifiable by **authentication, policy, context, origin, and app outcome**. Logging only “403 count” hides whether you have a misconfiguration or blocked intrusion.
 
-| Metric/event | Ý nghĩa |
+| Metric/Event | Meaning |
 |---|---|
-| **Authenticated principal rate** | Tỷ lệ request/session có identity hợp lệ |
-| **Policy ALLOW/DENY by app/action** | Quyền được cấp/thực thi theo resource |
-| **Unknown/Indeterminate count** | Nơi PDP/PIP/identity không đủ bằng chứng |
-| **MFA/step-up challenge rate** | Tần suất xác thực bổ sung, ảnh hưởng trải nghiệm |
-| **Device posture failures/stale** | Thiết bị bị chặn, nguồn signals có bị lỗi không |
-| **Session age and revocation latency** | Quyền bị rút mất bao lâu để PEP chặn |
-| **Denied direct-to-origin attempts** | Dấu hiệu bypass test hoặc truy cập ngoài quyền |
-| **PDP latency/timeouts/cache hit rate** | Hiệu năng và độ mới quyết định |
-| **IdP errors/failed callbacks** | Login failure, OIDC issues hoặc attack signals |
-| **Origin response errors** | Backend 401/403/5xx/timeout, tách với proxy deny |
-| **Access by source/zone/tenant** | Bất thường theo hành vi và mức ảnh hưởng |
-| **TLS/certificate health** | Trust/rotation trên các hop liên quan |
+| **Authenticated principal rate** | Share of requests/sessions holding valid identity |
+| **Policy ALLOW/DENY by app/action** | Access granted/blocked per resource |
+| **Unknown/Indeterminate count** | Cases where PDP/PIP/identity lacked sufficient evidence |
+| **MFA/step-up challenge rate** | Extra auth frequency and UX friction |
+| **Device posture failures/stale** | Blocked endpoints or faulty posture feeds |
+| **Session age and revocation latency** | Time from entitlement revocation to PEP block |
+| **Denied direct-to-origin attempts** | Indicators of bypass probes or misrouted calls |
+| **PDP latency/timeouts/cache hit rate** | Decision performance and freshness |
+| **IdP errors/failed callbacks** | Login failures, OIDC errors, or attack signals |
+| **Origin response errors** | Backend 401/403/5xx/timeouts separated from proxy denies |
+| **Access by source/zone/tenant** | Behavioral anomalies and blast-radius scoping |
+| **TLS/certificate health** | Trust/rotation status across hops |
 
-### Mẫu log đã che dữ liệu
+### Sample Redacted Log Entry
 
 ~~~text
 timestamp=2026-11-28T14:00:00+07:00
@@ -1012,19 +1012,19 @@ session_cookie=[NOT_LOGGED]
 device_identifier=[REDACTED]
 ~~~
 
-Đây là **log giả lập**, không phải format của một nhà cung cấp. Không ghi full tokens/cookies/PII, dữ liệu sinh trắc học hoặc fingerprint thiết bị không cần thiết; bảo vệ access logs bằng **RBAC, retention, masking và audit**, đặc biệt khi chứa principal/tenant/nhóm quyền.
+This is a **synthetic log format**, not vendor-specific. Never log raw tokens/cookies/PII, biometrics, or unnecessary device fingerprints; protect access logs with **RBAC, retention, masking, and auditing**, especially when recording principals, tenants, and groups.
 
-### Đo đúng tỷ lệ bảo vệ
+### Measuring Real Coverage
 
-Một dashboard “100% request qua IAP được xác thực” không chứng minh toàn bộ truy cập app đều qua IAP. Cần có **tập origin interfaces và routes** để xác minh không còn đường direct access hoặc traffic bypass ngoài mẫu đo.
+A dashboard showing “100% of IAP requests authenticated” does not prove all app access flows through the IAP. Track the **complete inventory of origin interfaces and routes** to confirm zero direct-access or unmeasured bypass traffic exists.
 
-**Coverage = phạm vi được bảo vệ trên mọi đường thực**, không chỉ tổng số request đã được proxy nhìn thấy.
+**Coverage = proportion of real access paths protected**, not just requests observed by the proxy.
 
-## 31. Case study 1: origin public khiến người dùng bypass IAP
+## 31. Case Study 1: Public Origin Exposes Direct IAP Bypass
 
-**Bối cảnh giả định:** Đội vận hành đặt IAP trước **hr-web**, dùng OIDC và MFA. Trên URL chính, người chưa login sẽ bị redirect. Nhưng ứng dụng còn một **public LoadBalancer IP** từng dùng trước khi triển khai IAP; backend nhận request trực tiếp và tin header **X-Authenticated-User**.
+**Hypothetical scenario:** Operations places an IAP with OIDC and MFA in front of **hr-web**. The primary URL redirects unauthenticated users properly. Yet a **legacy public LoadBalancer IP** from pre-IAP days remains active; the backend serves direct traffic and trusts **X-Authenticated-User**.
 
-### Bằng chứng giả lập
+### Simulated Evidence
 
 ~~~text
 Expected path:
@@ -1040,28 +1040,28 @@ App authorization:
   trusts X-Authenticated-User from arbitrary HTTP clients
 ~~~
 
-### Phân tích
+### Analysis
 
-1. IAP có thể **xác thực và áp chính sách đúng** trên đường chính.
-2. Backend **vẫn có đường không qua PEP**, nên kiểm soát bị mất hiệu lực trên đường phụ.
-3. Tin identity header không có xác thực cho phép request tự khai danh tính.
-4. Metrics tại IAP có thể không thấy request trên đường legacy, tạo cảm giác coverage đầy đủ giả.
+1. The IAP **authenticates and enforces policies accurately** on the primary URL.
+2. The backend **still retains a non-PEP path**, invalidating controls along that side path.
+3. Trusting unverified identity headers lets callers self-assert any identity.
+4. IAP metrics never see legacy traffic, creating a false illusion of full coverage.
 
-### Cách sửa theo lớp
+### Layered Remediation
 
-- Kiểm kê **mọi public/private endpoint** trỏ tới ứng dụng, gồm DNS cũ, LB, node, VPN và IPv6.
-- Hạn origin ingress chỉ từ **IAP/connector identity hoặc mạng proxy đã duyệt**; thu hồi legacy route qua change control.
-- Bảo vệ hop proxy→origin bằng **mTLS/signed assertion**, chuẩn hóa và ghi đè identity headers.
-- Backend xác thực assertion và kiểm tra quyền đối với user/tenant/object.
-- Test từ một nguồn không đi qua IAP: **direct origin DENY**; qua IAP với user có quyền: **ALLOW**; user thiếu quyền: **DENY**.
+- Inventory **all public/private endpoints** reaching the app, including old DNS records, LBs, node ports, VPNs, and IPv6.
+- Restrict origin ingress strictly to **approved IAP/connector identities or proxy networks**; decommission legacy routes under change control.
+- Secure proxy → origin hops with **mTLS/signed assertions** and strip/overwrite identity headers.
+- Require the backend to verify assertions and enforce user/tenant/object permissions.
+- Test from a non-IAP source: **direct origin DENY**; through IAP as entitled user: **ALLOW**; unentitled user: **DENY**.
 
-**Bài học:** Một IAP được cấu hình tốt vẫn bị vô hiệu nếu ứng dụng có **đường bypass** hoặc backend chấp nhận danh tính do client tự khai.
+**Lesson:** Even a well-configured IAP fails if the application retains **bypass paths** or accepts unauthenticated client identity headers.
 
-## 32. Case study 2: token đúng chữ ký nhưng sai audience
+## 32. Case Study 2: Valid Token Signature, Wrong Audience
 
-**Bối cảnh giả định:** Công ty dùng chung IdP cho **reporting-api** và **finance-admin**. Một nhóm phát triển chỉ kiểm chữ ký/JWKS, expiry và email, không kiểm **aud** cho finance-admin. Một client có token hợp lệ được cấp cho reporting API mang tới finance proxy.
+**Hypothetical scenario:** A company shares one IdP between **reporting-api** and **finance-admin**. One team validates signatures/JWKS, expiry, and email while skipping **aud** checks on finance-admin. A client presents a valid token minted for reporting API to the finance proxy.
 
-### Mô hình lỗi
+### Failure Model
 
 ~~~text
 Token:
@@ -1081,23 +1081,23 @@ Correct validator:
    -> DENY or use approved token exchange"
 ~~~
 
-**Không phải một token được ký bởi IdP tin cậy là “vé toàn hệ thống”.** Trong OAuth/OIDC, audience và scope/purpose giới hạn token được sử dụng ở đâu. IAP có thể dùng **ID token cho session của chính mình** và **access token có audience đúng** khi chuyển tiếp tới API; không hoán đổi tùy tiện.
+**A token signed by a trusted IdP is not a “master pass”.** In OAuth/OIDC, audience and scope/purpose constrain where a token may be used. An IAP uses **ID tokens for its own session** and **properly targeted access tokens** upstream—never swapping them arbitrarily.
 
-### Khắc phục
+### Remediation
 
-1. Xác định **token type** mà mỗi thành phần phải nhận.
-2. Xác minh **iss, aud, signature, algorithm, exp, nbf và authorization claims** đúng contract.
-3. Nếu cần gọi API B từ API A, dùng **delegation/token exchange** được phê duyệt để cấp token có audience của B.
-4. Thêm test **wrong audience**, **wrong issuer**, **expired**, **wrong token type** và **valid token/no authorization**.
-5. Không lưu token thật vào ticket/test report.
+1. Define the exact **token type** each component accepts.
+2. Validate **iss, aud, signature, algorithm, exp, nbf, and authorization claims** per contract.
+3. When API A must call API B, use approved **delegation/token exchange** to obtain a B-scoped token.
+4. Add tests for **wrong audience**, **wrong issuer**, **expired**, **wrong token type**, and **valid token without authorization**.
+5. Keep real tokens out of tickets and test reports.
 
-**Bài học:** Authentication token verification phải gắn với **resource và purpose cụ thể**, không phải chỉ “đã có chữ ký hợp lệ”.
+**Lesson:** Token verification must bind to the **specific resource and purpose**, never stopping at “valid cryptographic signature”.
 
-## 33. Case study 3: thiết bị mất tuân thủ nhưng session vẫn giữ quyền
+## 33. Case Study 3: Device Turns Noncompliant While Session Keeps Access
 
-**Bối cảnh giả định:** Finance-admin chỉ cho truy cập từ thiết bị có EDR và mã hóa ổ đĩa. IAP kiểm tra posture **một lần khi login**; một phiên được cấp sống 12 giờ. Sau đó EDR báo thiết bị mất tuân thủ nhưng IAP không nhận sự kiện và session vẫn ALLOW các request nhạy cảm.
+**Hypothetical scenario:** Finance-admin requires managed devices with EDR and disk encryption. The IAP checks posture **once at login**, issuing a 12-hour session. Later, EDR marks the laptop noncompliant, yet the IAP receives no signal and continues allowing sensitive requests.
 
-### Timeline giả lập
+### Synthetic Timeline
 
 ~~~text
 08:00  User authenticated + MFA.
@@ -1108,30 +1108,30 @@ Correct validator:
 12:00  User can access finance-admin without fresh posture.
 ~~~
 
-### Những điều cần đo
+### What to Measure
 
-- Nguồn posture có gửi **event hoặc version changes** tới PDP/IAP không?
-- Session hoặc policy cache có **TTL** bao lâu?
-- Có **step-up/re-auth/terminate active connection** khi posture thay đổi không?
-- Những route nào được coi là high-risk và yêu cầu đánh giá lại?
-- Thiết bị **UNKNOWN** do nguồn telemetry lỗi được xử lý thế nào?
+- Does the posture source emit **events or version changes** to the PDP/IAP?
+- How long are session and policy cache **TTLs**?
+- Does a posture shift trigger **step-up, re-auth, or active connection termination**?
+- Which high-risk routes force immediate re-evaluation?
+- How are **UNKNOWN** devices handled during telemetry outages?
 
-### Thiết kế phục hồi
+### Recovery Architecture
 
-1. Xác định **maximum acceptable revocation latency** cho finance-admin.
-2. Dùng **event-driven invalidation** hoặc TTL policy ngắn hơn theo thiết kế.
-3. Khi posture không đạt, chặn action nhạy cảm, có thể chuyển sang read-only hoặc DENY theo risk policy.
-4. Báo trạng thái rõ ràng cho user và có quy trình khắc phục compliant device.
-5. Kiểm thử bằng tín hiệu giả lập trong lab, không tự can thiệp EDR/endpoint thật.
-6. Audit những action xảy ra **sau thời điểm posture thay đổi**.
+1. Set a **maximum acceptable revocation latency** for finance-admin.
+2. Use **event-driven invalidation** or shorter policy TTLs per design.
+3. When posture fails, block sensitive actions, optionally downgrading to read-only or DENY per risk policy.
+4. Show clear status to users alongside remediation instructions.
+5. Test using synthetic signals in the lab without tampering with live EDR/endpoints.
+6. Audit any actions completed **after posture changed**.
 
-**Bài học:** “Continuous evaluation” cần có **độ mới dữ liệu và cơ chế thu hồi quyền đo được**; login MFA thành công trước đó không bảo đảm quyền nên tồn tại vô hạn.
+**Lesson:** “Continuous evaluation” requires **verifiable data freshness and measurable revocation mechanisms**; prior MFA success does not justify unbounded access.
 
-## 34. Case study 4: IAP cho HTTP nhưng bỏ sót WebSocket admin channel
+## 34. Case Study 4: IAP Protects HTTP Yet Misses WebSocket Admin Channel
 
-**Bối cảnh giả định:** Portal quản trị có route HTTPS qua IAP và dùng **WebSocket** cho tác vụ real-time. Reverse proxy bảo vệ GET /admin bằng OIDC nhưng bỏ qua policy trên endpoint **/ws/admin** hoặc chỉ kiểm tra khi kết nối được mở, không cắt connection khi session bị revoke.
+**Hypothetical scenario:** An admin portal routes HTTPS through an IAP and uses **WebSockets** for real-time operations. The reverse proxy enforces OIDC on `GET /admin` yet skips policy on **`/ws/admin`** or checks only at connection open without terminating the socket on revocation.
 
-### Hai kiểu sai
+### Two Failure Modes
 
 ~~~text
 Case A: Unprotected route
@@ -1144,50 +1144,50 @@ Case B: Stale long-lived session
   Existing WS continues until disconnected
 ~~~
 
-### Cách khắc phục
+### Remediation
 
-- Inventory **mọi protocol, route và upgrade path**, không chỉ các URL được browser hiển thị.
-- Buộc authentication và authorization tại **WebSocket handshake**; ứng dụng kiểm tra quyền từng command/message nhạy cảm khi cần.
-- Giới hạn **connection lifetime, idle timeout, concurrency** và có cách terminate khi session bị revoke.
-- Không tin cookie/session như quyền cho **mọi loại lệnh** được gửi trong stream.
-- Kiểm thử **direct origin**, client không có session, client có session nhưng thiếu role và client bị revoke khi connection đang mở.
+- Inventory **all protocols, routes, and upgrade paths**, not merely visible browser URLs.
+- Enforce authentication and authorization at **WebSocket handshake**, plus per-message authorization at the app for sensitive commands.
+- Enforce **connection lifetimes, idle timeouts, concurrency limits**, and revocation teardown.
+- Never treat an initial session cookie as authorization for **every command** sent down a stream.
+- Test **direct origin**, unauthenticated clients, authenticated unentitled roles, and mid-stream revocation.
 
-**Bài học:** Một proxy hiểu HTTP nhưng không bảo vệ upgrade/stream có thể tạo lỗ hổng, ngay cả khi trang admin yêu cầu MFA.
+**Lesson:** An HTTP-aware proxy that overlooks upgrades or streams creates security gaps even when the admin page enforces MFA.
 
-## 35. Case study 5: nhóm IdP thay đổi nhưng policy cache giữ quyền cũ
+## 35. Case Study 5: IdP Group Changes While Policy Cache Preserves Old Rights
 
-**Bối cảnh giả định:** Nhân viên rời phòng tài chính. IdP thu hồi group **finance-admin**, nhưng IAP cache quyết định ALLOW theo subject trong 24 giờ và không có invalidation. Người dùng vẫn còn session hoạt động trên portal.
+**Hypothetical scenario:** An employee transfers out of Finance. The IdP removes **finance-admin**, yet the IAP caches ALLOW decisions per subject for 24 hours without invalidation, leaving an open portal session active.
 
-### Sai ở đâu?
+### Where It Failed
 
-- Group membership đã thay đổi nhưng **entitlement freshness** không được quản trị.
-- Cache key/TTL không gắn đủ **policy version, group version hoặc revocation event**.
-- IAP chỉ đánh giá lần đầu truy cập mà không giới hạn session.
-- Không có alert cho sự lệch giữa IdP group state và effective access.
+- Group membership changed without managing **entitlement freshness**.
+- Cache keys/TTLs omitted **policy versions, group versions, or revocation events**.
+- The IAP checked only initial access without session limits.
+- No alert flagged divergence between IdP groups and effective permissions.
 
-### Khắc phục
+### Remediation
 
-1. Xác định SLO thu hồi quyền với finance-admin.
-2. Điều chỉnh **cache TTL/invalidation** theo mức nhạy cảm, không tái sử dụng ALLOW khi context hết hạn.
-3. Hỗ trợ **session revocation** hoặc giới hạn thời gian phiên đã được cấp.
-4. Kiểm tra phiên đang mở, browser mới, API token cũ và tài khoản truy cập qua mobile/CLI.
-5. Kết hợp owner review của entitlement và access logs sau sự kiện thu hồi.
+1. Define an access revocation SLO for finance-admin.
+2. Tune **cache TTLs/invalidation** by sensitivity, preventing reuse of expired-context ALLOW entries.
+3. Implement **session revocation** or tighter session lifetimes.
+4. Test open browser sessions, new browsers, old API tokens, and mobile/CLI paths.
+5. Pair owner entitlement reviews with post-revocation access log audits.
 
-**Bài học:** **Danh tính được xác thực** và **quyền hiện hành** là hai dữ kiện khác nhau. Một token/session còn hợp lệ về mặt thời gian không có nghĩa mọi role từng có vẫn được cấp.
+**Lesson:** **Authenticated identity** and **current authorization** are separate facts. An unexpired token/session does not mean former roles still apply.
 
-## 36. Runbook: phân loại lỗi login, policy deny và origin unavailable
+## 36. Runbook: Triaging Login Errors, Policy Denies, and Unavailable Origins
 
-Khi user báo “không truy cập được ứng dụng”, đừng bắt đầu bằng việc **tắt MFA, bỏ authorization hoặc public origin**. Mỗi lớp có nguyên nhân và owner khác nhau.
+When users report “cannot open app”, never start by **disabling MFA, dropping authorization, or exposing the origin publicly**. Each layer has its own root cause and owner.
 
-### Giai đoạn 1 — Thu bối cảnh
+### Phase 1 — Gather Context
 
-1. Thời điểm, ứng dụng, route, source network, user/tenant ID đã pseudonymize và request ID.
-2. Client loại nào: browser, CLI, mobile, service-to-service, SSH broker?
-3. Kết quả là **DNS failure, TCP timeout, TLS alert, login redirect loop, 401, 403, 429 hay 503**?
-4. Thiết bị có compliant và IdP có trả **đúng issuer/audience/auth strength** không?
-5. Gần đây có đổi **IdP/JWKS, group, device posture, policy, certificate, route/SG, connector, origin release** không?
+1. Timestamp, app, route, source network, pseudonymized user/tenant ID, and request ID.
+2. Client type: browser, CLI, mobile, service-to-service, SSH broker?
+3. Observed failure: **DNS failure, TCP timeout, TLS alert, redirect loop, 401, 403, 429, or 503**?
+4. Is the device compliant and did the IdP return the **expected issuer/audience/auth strength**?
+5. Any recent edits to **IdP/JWKS, groups, device posture, policies, certificates, routes/SGs, connectors, or origin releases**?
 
-### Giai đoạn 2 — Tách tầng
+### Phase 2 — Isolate the Layer
 
 ~~~text
 User cannot access protected application
@@ -1212,37 +1212,37 @@ User cannot access protected application
                                   origin/TLS      HTTP/gRPC
 ~~~
 
-### Giai đoạn 3 — Kiểm tra bằng chứng
+### Phase 3 — Check Evidence
 
-| Triệu chứng | Nơi điều tra trước | Không nên vội làm |
+| Symptom | Check First | Avoid Rushing Into |
 |---|---|---|
-| **Redirect loop** | Cookies, redirect_uri, session state, OIDC callback | Disable cookie security vô điều kiện |
-| **State/nonce mismatch** | Session handling, multi-replica state, proxy cookie | Bỏ state/nonce validation |
-| **Invalid issuer/audience** | IdP config, token type, clock/JWKS | Cho mọi issuer/audience |
-| **Device posture denied** | PIP freshness, device management, risk policy | Gán posture compliant thủ công |
-| **PDP timeout** | Policy service HA, network/TLS, cache TTL | Fail-open app nhạy cảm |
-| **Proxy ALLOW, origin 503** | Connector, DNS, SG, route, origin readiness | Quy lỗi cho identity |
-| **Proxy ALLOW, app 403** | Backend user/tenant/resource policy | Mở rộng IAP role |
-| **Direct origin reachable** | LB/SG/NACL/NodePort/NetworkPolicy | Tin login portal đã bảo vệ đủ |
-| **WS/gRPC token expiry** | Stream lifetime, refresh/re-auth semantics | Retry vô hạn hoặc bỏ token verification |
+| **Redirect loop** | Cookies, `redirect_uri`, session state, OIDC callback | Unconditionally weakening cookie flags |
+| **State/nonce mismatch** | Session store, multi-replica sync, proxy cookies | Disabling `state`/`nonce` checks |
+| **Invalid issuer/audience** | IdP config, token type, clock/JWKS | Allowing wildcard issuers/audiences |
+| **Device posture denied** | PIP freshness, MDM enrollment, risk policy | Manually overriding posture to compliant |
+| **PDP timeout** | Policy engine HA, network/TLS, cache TTL | Failing open on sensitive apps |
+| **Proxy ALLOW, origin 503** | Connectors, DNS, SGs, routes, origin health | Blaming identity services |
+| **Proxy ALLOW, app 403** | Backend user/tenant/object policy | Widening IAP roles |
+| **Direct origin reachable** | LB/SG/NACL/NodePort/NetworkPolicy | Assuming login portal protects origin |
+| **WS/gRPC token expiry** | Stream lifetimes, refresh/re-auth rules | Infinite retries or skipping token checks |
 
-### Giai đoạn 4 — Khôi phục có kiểm soát
+### Phase 4 — Controlled Recovery
 
-- Ưu tiên **sửa nguyên nhân gốc** ở IdP, cookie/OIDC, policy, network hoặc backend.
-- Có **change ticket, owner, blast radius, rollback** và giám sát negative tests.
-- Nếu cần quyền khẩn, dùng **break-glass đã định nghĩa**, không dùng public-origin workaround.
-- Nếu nghi token/session bị lộ, **revoke và điều tra**, không chỉ tăng session TTL.
-- Khi backend bị lỗi, IAP có thể trả 503 theo policy mà vẫn bảo vệ origin; đừng chuyển tiếp không kiểm soát.
+- Fix the **root cause** at IdP, cookie/OIDC handling, policy, network, or backend.
+- Use **change tickets, owners, blast-radius analysis, rollback**, and negative test monitoring.
+- Use **defined break-glass procedures** for urgent access—never public-origin workarounds.
+- For suspected token/session theft, **revoke and investigate** rather than extending TTLs.
+- When backends fail, the IAP can return 503 safely while still shielding origins—never bypass checks.
 
-### Giai đoạn 5 — Nghiệm thu
+### Phase 5 — Closure Verification
 
-Một incident chưa thể đóng chỉ vì **một user đã login lại được**. Phải kiểm tra **principal có quyền ALLOW, principal ngoài quyền DENY, posture không đạt bị chặn, ứng dụng backend bảo vệ object/tenant, origin không bypass và logs ghi đủ quyết định**. Nếu lỗi liên quan token hoặc CA, cần kiểm tra rotation/refresh và các vùng HA.
+Do not close an incident merely because **one user logged back in**. Verify **entitled principals get ALLOW, unentitled principals get DENY, bad posture is blocked, backends enforce object/tenant checks, origins stay isolated, and logs capture decisions**. If keys or CAs changed, validate rotation/refresh across HA regions.
 
-## 37. Lab an toàn: kiểm tra thiết kế IAP bằng policy và read-only probes
+## 37. Safe Lab: Checking IAP Designs via Policy Review and Read-Only Probes
 
-Lab sử dụng **địa chỉ ví dụ thuộc .test** hoặc endpoint staging đã được tổ chức cho phép. Không tạo tài khoản ngoài quyền, không thử bypass trên hệ thống không thuộc phạm vi và không xuất token/cookie thật ra console logs.
+The lab uses **`.test` example domains** or authorized staging endpoints. Never create unauthorized accounts, test bypasses outside scope, or print real tokens/cookies to console logs.
 
-### 37.1. Chuẩn bị
+### 37.1. Setup
 
 ~~~text
 Protected applications:
@@ -1264,35 +1264,35 @@ Test source networks:
   approved lab probe testing direct-origin DENY
 ~~~
 
-### 37.2. Bài tập giấy: suy quyết định policy
+### 37.2. Paper Exercise: Derive Policy Decisions
 
-| Test | Principal | Tài nguyên | Context | Quyết định kỳ vọng |
+| Test | Principal | Resource | Context | Expected Decision |
 |---|---|---|---|---|
-| L1 | employee-test | hr-web | Session hợp lệ | ALLOW ở IAP, app còn kiểm tra dữ liệu |
-| L2 | employee-test | finance-admin | Không thuộc role | DENY |
-| L3 | finance-test | finance-admin | MFA mới, posture compliant | ALLOW |
-| L4 | finance-test | finance-admin | Posture noncompliant | DENY/STEP_UP theo policy |
-| L5 | contractor-test | finance-admin | Bất kỳ | DENY |
-| L6 | Anonymous | hr-web | Không có session | Login flow hoặc 401, không forward |
-| L7 | finance-test | origin IP trực tiếp | Bỏ qua IAP | DENY tại network/origin trust boundary |
-| L8 | finance-test | report thuộc tenant khác | IAP ALLOW | App DENY |
+| L1 | employee-test | hr-web | Valid session | ALLOW at IAP; app checks data ownership |
+| L2 | employee-test | finance-admin | Missing role | DENY |
+| L3 | finance-test | finance-admin | Fresh MFA, compliant posture | ALLOW |
+| L4 | finance-test | finance-admin | Noncompliant posture | DENY/STEP_UP per policy |
+| L5 | contractor-test | finance-admin | Any | DENY |
+| L6 | Anonymous | hr-web | No session | Login redirect or 401; never forward |
+| L7 | finance-test | direct origin IP | Bypasses IAP | DENY at network/origin boundary |
+| L8 | finance-test | other tenant's report | IAP ALLOW | App DENY |
 
-### 37.3. Kiểm tra HTTPS endpoint staging được phép
+### 37.3. Checking Authorized Staging HTTPS Endpoints
 
 ~~~bash
-# Chỉ một HEAD request tới hostname staging được phê duyệt.
-# Không dùng -k/--insecure để bỏ qua certificate validation.
+# Single HEAD request against an approved staging hostname.
+# Never pass -k/--insecure to skip certificate validation.
 curl --head --silent --show-error \
   --connect-timeout 3 --max-time 8 \
   https://hr.example.test/
 ~~~
 
-Kết quả có thể là redirect **302/303** tới IdP, **401/403**, hoặc status khác theo thiết kế. **Không có một HTTP status duy nhất chứng minh IAP được cấu hình đúng**. Nếu có redirect, chỉ quan sát vị trí/host được phép; **không tự theo mọi Location** vì có thể đến dịch vụ ngoài phạm vi lab.
+Output may show a **302/303** redirect to the IdP, **401/403**, or another designed status. **No single HTTP status code proves proper IAP configuration.** Observe redirect destinations without automatically following arbitrary `Location` targets outside lab scope.
 
-### 37.4. Quan sát certificate public tại edge
+### 37.4. Inspecting Edge Certificates
 
 ~~~bash
-# Chỉ dùng hostname thuộc phạm vi test có quyền.
+# Run solely against authorized test hostnames.
 openssl s_client \
   -connect hr.example.test:443 \
   -servername hr.example.test \
@@ -1301,21 +1301,21 @@ openssl s_client \
   -brief
 ~~~
 
-Lệnh trên chỉ hỗ trợ đánh giá **TLS server identity tới IAP edge**, không kiểm chứng token, MFA, PDP, origin route, mTLS proxy→origin hoặc application authorization. Không dùng nó như bằng chứng toàn bộ ZTNA đã PASS.
+This inspects **edge TLS server identity only**, verifying neither tokens, MFA, PDPs, origin routes, proxy → origin mTLS, nor app authorization. Never use it as sole proof that ZTNA passed.
 
-### 37.5. Kiểm chứng đường origin trong lab
+### 37.5. Verifying Origin Isolation in the Lab
 
-Thay vì quét public IP, dùng một **approved synthetic probe** từ đúng nguồn được cấp phép để kiểm tra **direct origin DENY**. Chủ hệ thống cung cấp FQDN/IP lab đã duyệt. Ghi lại:
+Rather than scanning public IPs, run an **approved synthetic probe** from an authorized source to verify **direct origin DENY**. The system owner supplies the approved lab FQDN/IP. Record:
 
-- Source network/identity của probe.
-- Destination origin IP/hostname/port **chính xác**.
-- Route và SG/NetworkPolicy áp dụng.
-- Kết quả TCP/TLS/application.
-- Bằng chứng DENY từ firewall/proxy/origin theo khả năng.
+- Source network/identity of the probe.
+- Exact destination origin IP/hostname/port.
+- Applicable routes and SGs/NetworkPolicies.
+- Observed TCP/TLS/application outcomes.
+- Available firewall/proxy/origin DENY evidence.
 
-**Đừng coi timeout là chứng cứ duy nhất của IAP isolation**: route sai hoặc origin ngừng chạy cũng tạo timeout. Test cần **positive path qua IAP** hoạt động, negative path bị chặn tại ranh giới phù hợp và origin đang khỏe.
+**Never treat a timeout as sole proof of IAP isolation**: misrouting or a stopped origin also times out. Confirm **positive traffic through the IAP** succeeds while negative traffic fails at the boundary against a healthy origin.
 
-### 37.6. Phiếu nghiệm thu
+### 37.6. Acceptance Form
 
 ~~~text
 Lab ID:                IAP-ZTNA-001
@@ -1341,165 +1341,164 @@ Verdict:               [PASS/FAIL/INCONCLUSIVE]
 Owner/change record:   [team and reference]
 ~~~
 
-**INCONCLUSIVE** phù hợp khi không xác minh được một đường direct origin, chưa biết token audience hoặc không quan sát được PDP decision; không được chuyển thành PASS chỉ để kết thúc lab.
+**INCONCLUSIVE** applies whenever a direct origin path went unverified, token audiences remained unknown, or PDP decisions went unobserved—never mark PASS just to wrap up a lab.
 
-## 38. Ma trận kiểm thử Identity-aware proxy và ZTNA
+## 38. Identity-Aware Proxy and ZTNA Testing Matrix
 
-Ma trận này yêu cầu **đường hợp lệ hoạt động** và **đường không được phép bị chặn**, đồng thời phân biệt lỗi identity/policy với lỗi DNS, TLS, mạng và ứng dụng. Chỉ thực hiện phép thử được chủ dịch vụ phê duyệt, ưu tiên tài khoản giả lập và dữ liệu không nhạy cảm trong lab.
+This matrix validates that **authorized paths work** while **unauthorized paths fail**, separating identity/policy errors from DNS, TLS, network, and app issues. Execute only owner-approved tests with synthetic accounts and non-sensitive lab data.
 
-| Test ID | Tình huống | Kỳ vọng |
+| Test ID | Scenario | Expected Result |
 |---|---|---|
-| **IAP-01** | User chưa login mở ứng dụng được bảo vệ | Redirect tới login hợp lệ hoặc 401, không forward tới origin |
-| **IAP-02** | User có session hợp lệ vào app được quyền | IAP ALLOW và app xử lý thành công theo quyền |
-| **IAP-03** | User được xác thực nhưng không thuộc nhóm app | Policy DENY |
-| **IAP-04** | User thuộc nhóm nhưng thiếu điều kiện MFA | Step-up hoặc DENY theo policy |
-| **IAP-05** | User thuộc nhóm, posture noncompliant | DENY hoặc degraded mode đã duyệt |
-| **IAP-06** | Posture UNKNOWN/STALE tới ứng dụng nhạy cảm | Không được tự ALLOW |
-| **IAP-07** | IdP trả response với state sai | Callback bị từ chối |
-| **IAP-08** | OIDC ID token có nonce sai khi flow yêu cầu | Token/session bị từ chối |
-| **IAP-09** | Authorization code flow thiếu hoặc sai PKCE verifier | Không cấp session hợp lệ |
-| **IAP-10** | redirect_uri không khớp giá trị được đăng ký | Không redirect/đổi code ngoài policy |
-| **IAP-11** | Token ký bởi issuer khác | DENY |
-| **IAP-12** | Token sai audience | DENY, không cấp quyền vì chữ ký hợp lệ |
-| **IAP-13** | ID token bị dùng như access token cho API | Từ chối token sai mục đích |
-| **IAP-14** | JWT dùng thuật toán không được cho phép | DENY theo algorithm allowlist |
-| **IAP-15** | Token hết hạn/chưa có hiệu lực | DENY hoặc refresh theo flow an toàn |
-| **IAP-16** | Token JWKS được xoay khóa hợp lệ | Validator cập nhật trust có kiểm soát |
-| **IAP-17** | Opaque token không introspect được | Fail closed theo chính sách |
-| **IAP-18** | Nhóm tài khoản bị thu hồi | Quyền IAP bị thu hồi trong SLO quy định |
-| **IAP-19** | Session quá hạn idle/absolute | Phải xác thực lại theo policy |
-| **IAP-20** | Session bị revoke trong khi WebSocket đang mở | Connection bị ngắt/kiểm soát lại trong SLO |
-| **IAP-21** | Cookie không có Secure/HttpOnly theo chuẩn áp dụng | Cấu hình bị policy lint bắt |
-| **IAP-22** | Request thay đổi trạng thái từ cross-site | CSRF/Origin policy bảo vệ |
-| **IAP-23** | Client tự gửi X-Authenticated-User | IAP xóa/ghi đè, backend không tin giá trị giả |
-| **IAP-24** | Header duplicated/case variant ở ingress | Không thay đổi principal hoặc bypass policy |
-| **IAP-25** | Truy cập origin trực tiếp qua public IPv4 | DENY tại network/origin boundary |
-| **IAP-26** | Truy cập origin qua IPv6 public ngoài ý định | DENY theo chính sách tương đương |
-| **IAP-27** | Origin reachable qua VPN/peering cũ | Chặn/điều kiện tương đương, không bypass IAP |
-| **IAP-28** | Kubernetes NodePort/Pod IP direct route | Không tạo đường bỏ qua authn/authz |
-| **IAP-29** | Connector private tunnel tới đúng app | ALLOW chỉ resource và port được duyệt |
-| **IAP-30** | Connector cố tới subnet/port ngoài inventory | DENY bởi network/connector policy |
-| **IAP-31** | Proxy→origin mTLS sai SAN/trust | Kết nối bị từ chối; không tắt verify |
-| **IAP-32** | Browser→IAP TLS hợp lệ nhưng origin TLS sai | Không coi TLS edge là đã bảo vệ mọi hop |
-| **IAP-33** | HTTP Host/SNI/path không khớp route | Không chuyển tới upstream ngoài danh mục |
-| **IAP-34** | Request path có encoded/canonicalized variant | PEP và backend không bất đồng quyền |
-| **IAP-35** | gRPC client có bearer token đúng audience | Authn/authz và grpc-status được đo đúng |
-| **IAP-36** | gRPC streaming dài sau quyền bị thu hồi | Re-evaluation/termination theo chính sách |
-| **IAP-37** | WebSocket upgrade route không có policy | Phát hiện và chặn đường ngoài quyền |
-| **IAP-38** | SSH broker cấp quyền JIT ngắn hạn | Truy cập đúng máy, quyền và thời hạn |
-| **IAP-39** | SSH direct origin không qua broker | DENY hoặc policy tương đương |
-| **IAP-40** | Service job dùng cookie user trong CI | Policy phát hiện yêu cầu machine identity riêng |
-| **IAP-41** | Backend nhận request user tenant A tới object B | App object-level DENY dù IAP ALLOW |
-| **IAP-42** | PDP không phản hồi/timeout | PEP fail closed, không forward tới origin |
-| **IAP-43** | Policy cache còn ALLOW sau revoke | Invalidation/TTL trong SLO, không quyền tồn tại quá hạn |
-| **IAP-44** | IdP tạm không sẵn sàng | Login mới fail safe; session cũ theo TTL đã duyệt |
-| **IAP-45** | IAP instance lỗi ở một vùng | HA giữ dịch vụ và chính sách bảo mật |
-| **IAP-46** | Origin lỗi 503 sau IAP ALLOW | Không nhầm với policy DENY; runbook đúng owner |
-| **IAP-47** | MFA push/account risk bị nghi compromise | Session containment/re-auth đúng policy |
-| **IAP-48** | Break-glass được kích hoạt có phép | Có owner, TTL, audit và tự thu hồi |
-| **IAP-49** | Log/test chứa cookie/token giả | Credential không được lưu/hiển thị |
-| **IAP-50** | Sau policy deployment ở HA regions | Positive/negative tests, policy version và origin isolation đúng |
+| **IAP-01** | Unauthenticated user opens protected app | Valid login redirect or 401; never forwarded to origin |
+| **IAP-02** | Entitled user with valid session accesses app | IAP ALLOW and app processes per permissions |
+| **IAP-03** | Authenticated user lacks app group | Policy DENY |
+| **IAP-04** | User in group lacks MFA requirement | Step-up or DENY per policy |
+| **IAP-05** | User in group with noncompliant posture | DENY or approved degraded mode |
+| **IAP-06** | Posture UNKNOWN/STALE on sensitive app | Never implicitly allowed |
+| **IAP-07** | IdP callback carries wrong `state` | Callback rejected |
+| **IAP-08** | OIDC ID token has wrong `nonce` when required | Token/session rejected |
+| **IAP-09** | Auth code flow misses or fails PKCE verifier | No valid session minted |
+| **IAP-10** | `redirect_uri` mismatches registered target | No out-of-policy redirect or code exchange |
+| **IAP-11** | Token signed by untrusted/different issuer | DENY |
+| **IAP-12** | Token has wrong audience | DENY despite valid signature |
+| **IAP-13** | ID token submitted as API access token | Rejected for wrong token purpose |
+| **IAP-14** | JWT signed with disallowed algorithm | DENY per algorithm allowlist |
+| **IAP-15** | Expired or not-yet-valid token | DENY or safe refresh per flow |
+| **IAP-16** | Valid JWKS key rotation | Validator updates trust cleanly |
+| **IAP-17** | Opaque token introspection fails | Fail closed per policy |
+| **IAP-18** | Account group revoked | IAP rights revoked within SLO |
+| **IAP-19** | Session exceeds idle/absolute timeout | Re-authentication required per policy |
+| **IAP-20** | Session revoked while WebSocket is open | Connection terminated/rechecked within SLO |
+| **IAP-21** | Cookie lacks required Secure/HttpOnly attributes | Caught by policy linting |
+| **IAP-22** | State-changing cross-site request | Blocked by CSRF/Origin protections |
+| **IAP-23** | Client sends forged `X-Authenticated-User` | IAP strips/overwrites; backend rejects spoofing |
+| **IAP-24** | Duplicate/mixed-case headers at ingress | Cannot alter principal or bypass policy |
+| **IAP-25** | Direct origin access over public IPv4 | DENY at network/origin boundary |
+| **IAP-26** | Unintended public IPv6 origin access | DENY under equivalent policy |
+| **IAP-27** | Origin reachable via legacy VPN/peering | Blocked or equivalently enforced; no IAP bypass |
+| **IAP-28** | Direct Kubernetes NodePort/Pod IP route | Cannot bypass authN/authZ |
+| **IAP-29** | Connector private tunnel reaches approved app | ALLOW strictly target resource and port |
+| **IAP-30** | Connector attempts unlisted subnet/port | DENY by network/connector policy |
+| **IAP-31** | Proxy → origin mTLS has wrong SAN/trust | Connection rejected without disabling verification |
+| **IAP-32** | Browser → IAP TLS valid while origin TLS broken | Edge TLS never treated as covering all hops |
+| **IAP-33** | Mismatched HTTP Host/SNI/path | Never routed to unlisted upstream |
+| **IAP-34** | Path contains encoded/canonicalized variants | PEP and backend stay aligned on permissions |
+| **IAP-35** | gRPC client holds valid audience bearer token | AuthN/authZ and `grpc-status` verified properly |
+| **IAP-36** | Long-lived gRPC stream after entitlement revocation | Re-evaluated or terminated per policy |
+| **IAP-37** | Unprotected WebSocket upgrade route | Detected and blocked outside policy |
+| **IAP-38** | SSH broker grants short-lived JIT session | Scoped strictly to host, rights, and window |
+| **IAP-39** | Direct SSH to origin bypassing broker | DENY or equivalent enforcement |
+| **IAP-40** | CI job uses human user cookie | Policy requires dedicated machine identity |
+| **IAP-41** | Tenant A user requests Tenant B object via backend | App object-level DENY despite IAP ALLOW |
+| **IAP-42** | PDP unresponsive / times out | PEP fails closed; never forwards to origin |
+| **IAP-43** | Cached ALLOW survives post-revocation | Invalidation/TTL honors SLO without stale leaks |
+| **IAP-44** | Temporary IdP outage | New logins fail safe; active sessions follow approved TTLs |
+| **IAP-45** | Single-region IAP instance failure | HA preserves availability and security policy |
+| **IAP-46** | Origin returns 503 after IAP ALLOW | Not confused with policy DENY; routed to app owner |
+| **IAP-47** | Suspected MFA push/account risk compromise | Session contained/re-authenticated per policy |
+| **IAP-48** | Authorized break-glass activation | Owner-tracked, TTL-bounded, audited, auto-revoked |
+| **IAP-49** | Logs/test output with synthetic token/cookie | Credentials redacted/omitted cleanly |
+| **IAP-50** | Post-policy rollout across HA regions | Positive/negative tests, policy versions, origin lockdown verified |
 
-### Kết luận kiểm thử
+### Testing Verdicts
 
-- **PASS:** có bằng chứng cho đúng principal/resource/context; IAP xử lý ALLOW/DENY phù hợp, backend/route/TLS được xác minh theo phạm vi.
-- **FAIL:** đã chứng minh một caller trái quyền vào được ứng dụng hoặc dữ liệu, một đường direct origin bypass, hoặc caller hợp lệ bị từ chối ngoài policy.
-- **INCONCLUSIVE:** thiếu identity/token validation evidence, không biết enforcement point, nguồn test sai, không quan sát được policy/route hoặc kết quả bị che bởi outage.
-- **NOT_APPLICABLE:** một tính năng không được triển khai (ví dụ không có WebSocket/SSH/IPv6), có ghi lý do và người xác nhận.
+- **PASS:** evidenced for exact principal/resource/context; IAP handles ALLOW/DENY properly with backend/route/TLS verified within scope.
+- **FAIL:** an unauthorized caller enters an app/data, a direct origin bypass succeeds, or an authorized caller is wrongly denied.
+- **INCONCLUSIVE:** missing identity/token proof, unknown enforcement point, invalid test source, unobservable policies/routes, or masked by an outage.
+- **NOT_APPLICABLE:** feature unimplemented (e.g., no WebSocket/SSH/IPv6), with recorded justification and reviewer.
 
-**Không tuyên bố IAP “an toàn” dựa duy nhất trên test user hợp lệ có thể mở ứng dụng.** Các negative tests là bằng chứng thiết yếu của least privilege.
+**Never declare an IAP “secure” based solely on a happy-path login test.** Negative and bypass tests provide essential proof of least privilege.
 
-## 39. Những hiểu nhầm và lỗi thiết kế phổ biến
+## 39. Common Misconceptions and Design Pitfalls
 
-| Nhận định sai | Vì sao sai | Cách làm phù hợp |
+| Flawed Claim | Why It Is Wrong | Sound Approach |
 |---|---|---|
-| “Zero Trust nghĩa không tin bất kỳ người nào” | Zero Trust dựa vào kiểm chứng và policy, không phải chặn mọi truy cập | Verify explicitly, least privilege |
-| “Đã cài IAP là hoàn thành Zero Trust” | Còn workload identity, data, network, device security | Defense-in-depth |
-| “VPN luôn không an toàn” | VPN có thể áp IAM/segmentation rất hẹp | So sánh policy scope và hiệu lực thật |
-| “Ở trong văn phòng là trusted” | Network location không chứng minh danh tính | Identity/context evaluation |
-| “Reverse proxy có TLS là identity-aware proxy” | Chưa có xác thực, policy PEP/PDP | Xác định enforcement và identity |
-| “Có SSO portal nghĩa không thể bypass ứng dụng” | Origin có thể mở trực tiếp | Origin network isolation |
-| “MFA xong một lần là quyền vĩnh viễn” | Session bị lộ, posture/role thay đổi | Session expiry, re-auth, event revocation |
-| “Thiết bị compliant nghĩa không thể nhiễm mã độc” | Tín hiệu posture có giới hạn | Layered endpoint detection |
-| “Client gửi X-Device-Compliant=true là đủ” | Header có thể tự tạo | Trusted, bound device attestation |
-| “Token ký bởi IdP thì dùng được ở mọi app” | Audience/type/purpose khác nhau | iss/aud/expiry/signature validation |
-| “ID token là access token dùng cho API” | Mục đích và audience khác | Dùng credential đúng contract |
-| “Email là unique stable identity toàn công ty” | Email thay đổi, nhiều issuers/tenants | issuer + stable subject |
-| “JWT signed là mọi group claim hiện tại” | Token/cache có TTL và stale entitlement | Freshness/revocation management |
-| “Không cần state nếu có PKCE” | Hai cơ chế bảo vệ rủi ro khác nhau | State/nonce/PKCE theo OIDC flow |
-| “SameSite cookie loại hết CSRF” | Không bảo vệ mọi thiết kế/đường | CSRF token/Origin khi cần |
-| “IdP logout tự logout mọi app ngay” | Nhiều session/caches có vòng đời riêng | End-to-end logout design |
-| “Một policy ALLOW cho app tức được đọc mọi object” | App còn tenant/user resource ownership | Object-level authorization |
-| “Header X-Authenticated-User là bằng chứng danh tính” | Client có thể giả mạo | Strip/overwrite hoặc signed assertion |
-| “X-Forwarded-For luôn là IP user thật” | Proxy chain và spoofing | Trusted proxy chain parsing |
-| “Origin không có DNS nghĩa không truy cập được” | Direct IP/legacy LB/VPN còn route | Chặn tại firewall/SG/origin |
-| “Chỉ kiểm tra IPv4 là đủ” | IPv6 có thể có đường khác | Dual-stack negative tests |
-| “Connector outbound thì không cần firewall” | Connector có quyền tới origin, lateral risk | Least-privilege connector access |
-| “TLS ở edge bảo vệ hết backend” | TLS có thể terminate ở proxy | Verify từng hop |
-| “mTLS proxy→origin tự xác thực end-user” | Proxy identity khác user identity | User assertion và app auth |
-| “L7 policy được thực thi cả trong TLS passthrough” | Proxy có thể không thấy HTTP payload | Kiểm tra enforcement point |
-| “WebSocket được xác thực lúc bắt đầu là mãi an toàn” | Quyền có thể revoke trong phiên dài | Max age/revalidation/termination |
-| “SSH broker có quyền root tự động” | SSH authentication và host authorization riêng | PAM/JIT and host controls |
-| “PDP lỗi thì cho phép để giữ uptime” | Availability failure biến thành security bypass | Fail closed and HA |
-| “Cache key chỉ cần user ID” | Tài nguyên, tenant, action và context khác nhau | Context-bound decisions/cache |
-| “Một 403 chứng minh hacker bị chặn bởi IAP” | 403 có thể từ backend hoặc policy khác | Log decision source |
-| “Không có IAP log là không có bypass” | Traffic direct origin không đi qua IAP | Origin/flow telemetry |
-| “Mở all-sources vào origin giúp health checks khỏe” | Mở rộng bề mặt tấn công | Allow verified proxy/health sources |
-| “Policy IaC đúng là production chắc chắn an toàn” | Runtime route/cache/config drift | Runtime attestation/tests |
-| “Thay role trong IdP sẽ revoke tức thì” | Token/session/cache có TTL | Measure revocation latency |
-| “Bỏ MFA giúp sửa lỗi đăng nhập” | Phá an ninh, che root cause | Điều tra OIDC/cookies/policy |
-| “IAP là WAF/DDoS shield đầy đủ” | Chức năng khác nhau | Edge anti-DDoS/WAF và rate controls |
-| “Chỉ test ALLOW là đủ nghiệm thu” | Không biết đường trái quyền có mở không | ALLOW + DENY + bypass tests |
+| “Zero Trust means trusting nobody ever” | Zero Trust verifies explicitly under policy rather than blocking all work | Verify explicitly, least privilege |
+| “Deploying an IAP completes Zero Trust” | Still need workload identity, data, network, and device security | Defense-in-depth |
+| “VPNs are always insecure” | VPNs can enforce narrow IAM and segmentation | Compare policy scope and real enforcement |
+| “Being inside the office means trusted” | Network location does not prove identity | Identity/context evaluation |
+| “A TLS reverse proxy is an IAP” | Lacks authN and PEP/PDP enforcement | Verify policy enforcement and identity |
+| “An SSO portal stops app bypasses” | Origins can remain directly exposed | Isolate origin networks |
+| “One MFA lasts forever” | Sessions leak; posture and roles shift | Session expiry, re-auth, event revocation |
+| “Compliant devices cannot get malware” | Posture signals have visibility limits | Layered endpoint detection |
+| “Client header X-Device-Compliant=true suffices” | Easily spoofed by clients | Trusted, bound device attestation |
+| “Any IdP-signed token works on any app” | Audience, type, and purpose differ | Validate `iss`/`aud`/expiry/signature |
+| “ID tokens are API access tokens” | Different OIDC contracts and audiences | Issue scoped access tokens |
+| “Email is a stable global identity” | Emails change and collide across issuers | Use issuer + stable subject |
+| “Signed JWT means groups are current” | Tokens/caches carry TTLs and stale grants | Manage freshness and revocation |
+| “PKCE makes state unnecessary” | Each mitigates distinct threats | Use `state`/`nonce`/PKCE per OIDC flow |
+| “SameSite eliminates all CSRF” | Does not cover all patterns/deployments | Pair with CSRF tokens/Origin checks |
+| “IdP logout instantly logs out all apps” | Apps/caches run separate session lifecycles | Design end-to-end logout |
+| “X-Authenticated-User proves identity” | Clients can inject raw headers | Strip/overwrite or verify signed assertions |
+| “X-Forwarded-For always shows real client IP” | Proxy chains and spoofing distort it | Parse trusted proxy chains only |
+| “No origin DNS means unreachable” | Direct IPs/legacy LBs/VPNs stay routable | Block at firewalls/SGs/origin |
+| “Checking IPv4 alone suffices” | IPv6 offers separate paths | Dual-stack negative testing |
+| “Outbound connectors need no firewalls” | Compromised connectors carry lateral reach | Least-privilege connector access |
+| “Edge TLS protects the backend” | Proxies terminate and re-encrypt TLS | Verify every hop |
+| “Proxy → origin mTLS authenticates end users” | Proxy identity differs from user identity | Propagate verified user assertions + app auth |
+| “TLS passthrough enforces L7 policies” | Proxy cannot see HTTP payloads | Check actual PEP visibility |
+| “WebSockets authenticated once stay safe forever” | Access may be revoked mid-stream | Max age, revalidation, teardown |
+| “SSH brokers automatically give root” | AuthN and host authZ remain separate | PAM/JIT and host-level controls |
+| “Fail open on PDP outage for uptime” | Availability fault becomes security bypass | Fail closed with HA design |
+| “Cache keys need only user ID” | Resources, tenants, actions, and context differ | Bind cache keys to full context |
+| “A 403 proves the IAP blocked an attacker” | Could originate from backend or another policy | Log `decision_source` clearly |
+| “Zero IAP logs means zero bypasses” | Direct origin traffic bypasses IAP entirely | Monitor origin and flow telemetry |
+| “Allow all sources to origin for health checks” | Widens attack surface unnecessarily | Allow verified proxy/health sources only |
+| “Clean IaC policy means production is safe” | Runtime routes, caches, and configs drift | Verify runtime state and live tests |
+| “Changing IdP roles revokes instantly” | Tokens, sessions, and caches hold TTLs | Measure end-to-end revocation latency |
+| “Disable MFA to fix login issues” | Destroys security and hides root cause | Debug OIDC/cookies/policy properly |
+| “An IAP replaces WAF and DDoS mitigation” | Distinct security layers | Retain edge WAF, DDoS, and rate limits |
+| “Testing ALLOW alone proves acceptance” | Leaves bypass and unauthorized paths untested | Run ALLOW + DENY + bypass tests |
 
-## 40. Câu hỏi tự kiểm tra
+## 40. Self-Check Questions
 
-1. Identity-aware proxy giải quyết vấn đề gì mà mô hình VPN mở dải mạng chưa chắc giải quyết?
-2. Vì sao IAP là thành phần của Zero Trust nhưng không đại diện cho toàn bộ kiến trúc Zero Trust?
-3. Phân biệt **PEP, PDP, PIP, IdP** theo nhiệm vụ và loại quyết định.
-4. Principal được mạng cho phép tới IP có đồng nghĩa được vào ứng dụng không? Vì sao?
-5. IAP khác reverse proxy, API gateway, WAF và service mesh mTLS như thế nào?
-6. Một request IAP cho phép gồm những bước từ browser đến backend?
-7. OAuth 2.0 khác OIDC về mục đích gì? Access token khác ID token?
-8. Vì sao cần kiểm tra **issuer và audience** chứ không chỉ JWT signature?
-9. Những điều kiện nào cần xác minh trong Authorization Code Flow với **PKCE, state và nonce**?
-10. Khi IdP dùng opaque access token, kiểm tra token khác JWT thế nào?
-11. Vì sao không nên xác định principal dựa duy nhất vào email?
-12. MFA khác device posture ra sao và vì sao hai điều kiện cần được tách biệt?
-13. Có thể tin **X-Device-Compliant: true** từ browser không? Vì sao?
-14. Context **UNKNOWN** nên được xử lý thế nào ở finance-admin?
-15. “Continuous access evaluation” cần những cơ chế nào để không chỉ là khẩu hiệu?
-16. Vì sao policy cache keyed chỉ bằng user ID có thể gây cross-tenant privilege leak?
-17. Cần những thuộc tính nào cho policy **subject, resource, action, context**?
-18. Fail closed khi PDP timeout nghĩa là gì? Nó khác trả 503 như thế nào?
-19. Session cookie cần những thuộc tính/giới hạn thời gian nào?
-20. Vì sao logout ở IdP chưa chắc đã revoke ngay backend session?
-21. Vì sao backend không được tin header **X-Authenticated-User** nếu client có thể tự gửi?
-22. Nếu proxy có mTLS với backend, vì sao backend vẫn cần end-user authorization?
-23. Nêu ít nhất bốn đường có thể **bypass IAP** để truy cập origin.
-24. Vì sao chỉ xóa DNS record của origin không đủ để ngăn direct access?
-25. Private connector outbound giảm loại bề mặt nào, và vẫn còn rủi ro gì?
-26. Khi TLS terminate ở IAP, cần xác minh những TLS hops nào?
-27. Một TCP proxy passthrough có thể áp mọi HTTP method-level policy không? Vì sao?
-28. IAP có thể hỗ trợ gRPC/WebSocket khác HTTP request ngắn như thế nào?
-29. Nếu user bị revoke khi WebSocket vẫn mở, proxy cần làm gì để đáp ứng SLO revocation?
-30. Với SSH/RDP, những điểm khác của broker-based ZTNA so với HTTP reverse proxy là gì?
-31. Vì sao user được vào finance portal chưa chắc được xem báo cáo tenant B?
-32. Trong case study origin public, lỗi ở proxy hay ở ranh giới backend?
-33. Trong case study wrong audience, vì sao chữ ký đúng vẫn phải DENY?
-34. Trong case study posture stale, cần đo những loại TTL/latency nào?
-35. Những trường telemetry nào giúp phân biệt **login failure, policy deny, origin 503 và app 403**?
-36. Vì sao một bản ghi IAP ALLOW không tự chứng minh truy cập data hợp lệ?
-37. Khi IdP hoặc PDP không khỏe, làm sao giữ availability mà không biến thành fail-open?
-38. Break-glass có những yêu cầu owner/TTL/audit nào?
-39. Hãy thiết kế test matrix cho employee, finance-admin và contractor với compliant/noncompliant devices.
-40. Sau khi áp IAP, cần những bằng chứng nào để kết luận **không còn direct origin bypass**?
+1. What problem does an Identity-Aware Proxy solve that a broad-subnet VPN model may leave open?
+2. Why is an IAP only one component of Zero Trust rather than the entire Zero Trust architecture?
+3. Distinguish **PEP, PDP, PIP, and IdP** by responsibility and decision role.
+4. Does network reachability to a server's IP equate to application access? Why or why not?
+5. How does an IAP differ from a plain reverse proxy, API gateway, WAF, and service mesh mTLS?
+6. Trace the steps of an IAP-authorized request from browser to backend.
+7. How does OAuth 2.0 differ from OIDC in purpose, and how do access tokens differ from ID tokens?
+8. Why validate **issuer and audience** instead of JWT signature alone?
+9. What checks are required in Authorization Code Flow with **PKCE, state, and nonce**?
+10. How does opaque access token verification differ from local JWT validation?
+11. Why should principals never be identified solely by email?
+12. How does MFA differ from device posture, and why must both be tracked independently?
+13. Can a browser-sent **`X-Device-Compliant: true`** header be trusted? Why or why not?
+14. How should **UNKNOWN** device context be treated for `finance-admin`?
+15. Which technical mechanisms prevent “continuous access evaluation” from being mere buzzwords?
+16. Why can keying policy caches solely by user ID trigger cross-tenant leaks?
+17. Which attributes belong in **subject, resource, action, and context** policies?
+18. What does failing closed on PDP timeout mean, and how does it relate to returning 503?
+19. Which security flags and lifetime limits must session cookies enforce?
+20. Why does logging out of an IdP not guarantee immediate backend session termination?
+21. Why must backends distrust **`X-Authenticated-User`** if clients can inject it directly?
+22. When a proxy speaks mTLS to a backend, why does the backend still need end-user authorization?
+23. Name at least four paths that can **bypass an IAP** straight to an origin.
+24. Why is deleting an origin's DNS record insufficient to stop direct access?
+25. Which attack surface does an outbound private connector shrink, and what risks remain?
+26. When TLS terminates at an IAP, which TLS hops require verification?
+27. Can a passthrough TCP proxy enforce HTTP method-level rules? Why or why not?
+28. How do gRPC and WebSocket behavior differ from short HTTP requests under an IAP?
+29. If a user is revoked while a WebSocket remains open, what must the proxy do to meet revocation SLOs?
+30. How does broker-based ZTNA for SSH/RDP differ from an HTTP reverse proxy?
+31. Why can a user allowed into the finance portal still be denied viewing Tenant B's reports?
+32. In the public-origin case study, was the flaw at the proxy or the backend boundary?
+33. In the wrong-audience case study, why must a validly signed token receive DENY?
+34. In the stale-posture case study, which TTLs and latencies must be measured?
+35. Which telemetry fields separate **login failures, policy denies, origin 503s, and app 403s**?
+36. Why does an IAP ALLOW log entry fail to prove authorized data access on its own?
+37. How do you preserve availability during IdP or PDP faults without turning into fail-open?
+38. What owner, TTL, and audit controls govern break-glass access?
+39. Sketch a test matrix covering employees, `finance-admin`, and contractors across compliant/noncompliant devices.
+40. After rolling out an IAP, what evidence proves **zero direct origin bypasses** remain?
 
-## 41. Ghi nhớ trọng tâm
+## 41. Key Takeaways
 
-**Identity-aware proxy là điểm thực thi chính sách truy cập theo danh tính và ngữ cảnh trước khi cho request tới ứng dụng được bảo vệ.** Trong kiến trúc **Zero Trust Network Access**, IAP có thể thay việc cấp quyền mạng rộng bằng **truy cập theo từng ứng dụng, resource hoặc action**. Mô hình gồm **IdP để xác thực, PEP để thực thi, PDP để quyết định, PIP để cung cấp context**, kèm session management, audit và backend authorization.
+**An Identity-Aware Proxy is an access-control enforcement point evaluating identity and context before forwarding requests to protected applications.** Within a **Zero Trust Network Access** architecture, an IAP can replace broad network trust with **per-application, per-resource, or per-action access**. Its architecture pairs **an IdP for authentication, a PEP for enforcement, a PDP for decisions, and PIPs for context**, alongside session governance, auditing, and backend authorization.
 
-Thiết kế an toàn phải phân biệt **xác thực, IAP authorization và object-level application authorization**. Với OIDC/OAuth, xác minh đúng **issuer, audience, chữ ký, token type, expiry, state/nonce/PKCE**; với session/cookie, có TTL, chống CSRF, logout và revocation; với posture, dùng **tín hiệu đáng tin và đủ mới**, không tin header client tự khai. Quyền có thể yêu cầu MFA/step-up theo độ nhạy, nhưng chính sách không được xem **một lần login thành công** là quyền truy cập vô thời hạn.
+Sound design separates **authentication, IAP authorization, and object-level application authorization**. With OIDC/OAuth, validate **issuer, audience, signature, token type, expiry, state, nonce, and PKCE**; for sessions/cookies, enforce TTLs, CSRF protections, logout, and revocation; for posture, use **trusted, fresh signals** rather than self-asserted client headers. Sensitive operations warrant MFA/step-up, yet **a single successful login never equals indefinite authorization**.
 
-**Điều kiện quyết định là toàn bộ đường truy cập tới origin phải được bảo vệ**, không chỉ URL chính qua proxy. Cần khóa **public/private direct paths, legacy LoadBalancer, VPN/peering, Kubernetes Pod/NodePort và IPv6**, bảo vệ hop proxy→origin bằng TLS/mTLS và không tin identity header chưa xác thực. Chú ý **HTTP/gRPC/WebSocket/SSH**, các session kéo dài, quyền machine-to-machine, multi-tenant, connector blast radius và sự khác biệt giữa proxy identity với user identity.
+**Crucially, every path reaching the origin must be protected**, not solely the primary proxy URL. Lock down **public/private direct paths, legacy LoadBalancers, VPN/peering routes, Kubernetes Pods/NodePorts, and IPv6**, protect proxy → origin hops with TLS/mTLS, and distrust unverified identity headers. Pay close attention to **HTTP/gRPC/WebSocket/SSH**, long-lived connections, machine-to-machine permissions, multi-tenancy, connector blast radii, and the distinction between proxy identity and user identity.
 
-Nghiệm thu phải ghép **policy version, token/session/device evidence, proxy ALLOW/DENY, origin isolation, TLS từng hop, application tenant authorization, revocation latency và logs bảo vệ quyền riêng tư**. Phép thử đúng phải chứng minh **người đủ quyền vào được đúng ứng dụng, người hoặc thiết bị không đủ điều kiện bị từ chối, resource trái quyền không bị lộ và không có đường bypass**. **IAP không thay firewall, mTLS, WAF, endpoint security hoặc application authorization; nó làm những lớp đó phối hợp theo danh tính và nguyên tắc ít đặc quyền.**
+Acceptance testing must tie together **policy versions, token/session/device evidence, proxy ALLOW/DENY outcomes, origin isolation, per-hop TLS, backend tenant authorization, revocation latency, and privacy-preserving logs**. Valid tests prove **entitled principals enter the right apps, unentitled principals or noncompliant devices are denied, unauthorized resources stay protected, and no bypass paths exist**. **An IAP does not replace firewalls, mTLS, WAFs, endpoint security, or application authorization—it coordinates those layers around identity and least privilege.**

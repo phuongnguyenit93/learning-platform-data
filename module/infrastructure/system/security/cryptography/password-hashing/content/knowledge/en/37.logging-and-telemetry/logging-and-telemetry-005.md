@@ -1,16 +1,16 @@
-# Trace context: theo dõi luồng xác thực mà không làm lộ bí mật
+# Trace Context: Tracking Authentication Flows Without Exposing Secrets
 
-Một lần đăng nhập có thể đi qua API gateway, dịch vụ xác thực, database, secret manager, thư viện Argon2id, MFA và dịch vụ tạo session. Khi người dùng báo đăng nhập lúc được lúc không, đội vận hành cần biết **request đã đi qua đâu, bước nào chậm hoặc lỗi, và các thành phần có cùng xử lý một yêu cầu hay không**. Trace context giúp liên kết các span trong một trace phân tán để trả lời những câu hỏi đó.
+A single login can traverse an API gateway, authentication service, database, secret manager, Argon2id library, MFA, and session issuance service. When users report intermittent login failures, operations teams need to know **where the request traveled, which step was slow or failed, and whether the components processed the same request**. Trace context connects spans within a distributed trace to answer those questions.
 
-Tuy nhiên, luồng password hashing xử lý dữ liệu nhạy cảm: **mật khẩu ứng viên, password verifier, salt, pepper, reset token, session token và thông tin tài khoản**. Nếu đưa chúng vào trace attributes, baggage, header được thu thập, exception hoặc log liên kết, một hệ thống quan sát có thể trở thành bản sao của kho credential.
+However, password-hashing flows handle sensitive data: **candidate passwords, password verifiers, salts, peppers, reset tokens, session tokens, and account information**. Placing them into trace attributes, baggage, captured headers, exceptions, or correlated logs can turn an observability platform into a duplicate credential store.
 
-Trong module **Security Cryptography Password Hashing**, mục tiêu là lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa, so sánh Argon2id, bcrypt, scrypt, PBKDF2, điều chỉnh chi phí và bảo vệ luồng đăng nhập. Bài **“Trace context”** thuộc chương **Log và telemetry**: thiết kế ngữ cảnh truy vết để quan sát đường đi của xác thực, đồng thời giữ bí mật và giới hạn thông tin được truyền qua các hệ thống.
+In the **Security Cryptography Password Hashing** module, the goal is storing and verifying passwords safely against offline guessing, distinguishing password hashing from encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, tuning costs, and securing login flows. The lesson **"Trace Context"** belongs to the **Logging and Telemetry** chapter: designing trace context to observe authentication paths while preserving secrecy and bounding what propagates across systems.
 
-Nguyên tắc trung tâm: **trace context là metadata để liên kết hoạt động phân tán, không phải nơi truyền credential hoặc quyết định quyền truy cập**. Chỉ truyền các trường trace chuẩn và metadata đã được cho phép; không gắn password, token, pepper, verifier hoặc dữ liệu cá nhân vào context.
+Core principle: **trace context is metadata for correlating distributed activity, not a vehicle for transmitting credentials or making access-control decisions**. Propagate only standard trace fields and approved metadata; never attach passwords, tokens, peppers, verifiers, or personal data to the context.
 
-## 1. Trace context giải quyết vấn đề gì?
+## 1. What Problem Does Trace Context Solve?
 
-Một trace mô tả hành trình của một thao tác qua nhiều thành phần. Mỗi đơn vị công việc trong trace là một **span**, có thể có span cha/con hoặc liên kết với span khác.
+A trace describes the journey of an operation across multiple components. Each unit of work in a trace is a **span**, which may have parent/child relationships or links to other spans.
 
 ```mermaid
 flowchart TD
@@ -29,211 +29,211 @@ flowchart TD
     F -. trace context .-> G
 ```
 
-Nếu không có trace context, mỗi service có thể ghi log riêng và đội vận hành phải ghép bằng timestamp, request ID hoặc phỏng đoán. Với trace context, các span có thể cùng mang **trace ID** để công cụ tracing hiển thị một hành trình thống nhất.
+Without trace context, each service logs independently and operations must piece events together using timestamps, request IDs, or guesswork. With trace context, spans share a **trace ID** so tracing tools render a unified end-to-end journey.
 
-Trace có thể giúp trả lời:
+Traces help answer:
 
-- API gateway nhận request lúc nào và chuyển đến auth service ra sao?
-- Database lookup mất bao lâu?
-- Password KDF verify chiếm bao nhiêu thời gian?
-- Request bị chậm ở Argon2id, queue, database, secret manager hay MFA?
-- Một lỗi AUTH_UNAVAILABLE xuất hiện ở service nào?
-- Rehash-on-login có làm tăng latency hay memory pressure không?
-- Một job bất đồng bộ được phát sinh từ thao tác xác thực nào?
+- When did the API gateway receive the request and how did it forward it to the auth service?
+- How long did the database lookup take?
+- How much time did password KDF verification consume?
+- Was the request slowed down in Argon2id, a queue, the database, the secret manager, or MFA?
+- In which service did an `AUTH_UNAVAILABLE` error originate?
+- Did rehash-on-login increase latency or memory pressure?
+- Which authentication action spawned a given asynchronous job?
 
-Trace **không tự trả lời** người dùng có quyền truy cập tài khoản hay không, password đúng hay sai, và **không phải nhật ký kiểm toán đầy đủ**. Quyết định xác thực vẫn thuộc logic của dịch vụ.
+A trace **does not itself answer** whether a user is authorized to access an account or whether a password matched, and **is not a complete audit log**. Authentication decisions still belong strictly to service logic.
 
-## 2. Phân biệt trace context, request ID và credential context
+## 2. Distinguishing Trace Context, Request ID, and Credential Context
 
-Ba khái niệm này thường bị trộn lẫn:
+These three concepts are often conflated:
 
-| Khái niệm | Mục đích | Ví dụ | Có chứa bí mật không? |
+| Concept | Purpose | Examples | Contains Secrets? |
 | --- | --- | --- | --- |
-| **Trace context** | Liên kết span xuyên nhiều service | trace ID, parent span ID, trace flags | Không nên; chỉ là metadata truy vết |
-| **Request/correlation ID** | Nhận diện một request hoặc sự kiện trong log | ID ngẫu nhiên do gateway tạo | Không; không dùng làm token truy cập |
-| **Credential/authentication context** | Trạng thái nghiệp vụ của bước xác thực | account, MFA state, password candidate, session | Có thể nhạy cảm; không đưa vào trace context |
+| **Trace context** | Links spans across services | trace ID, parent span ID, trace flags | Should not; tracing metadata only |
+| **Request/correlation ID** | Identifies a request or event in logs | Gateway-generated random ID | No; never use as an access token |
+| **Credential/authentication context** | Business state of an authentication step | account, MFA state, candidate password, session | May be sensitive; never place in trace context |
 
-Một request ID thường hữu ích để tìm log, nhưng không nhất thiết thể hiện quan hệ cha/con giữa các service. Một trace có thể có nhiều span, retry hoặc nhánh song song. Ngược lại, một job bất đồng bộ có thể có trace link hoặc context được truyền từ message đã nhận.
+A request ID is useful for finding logs, yet does not necessarily express parent/child relationships across services. A trace can contain multiple spans, retries, or parallel branches. Conversely, an asynchronous job can carry a span link or context propagated from a received message.
 
-**Không dùng trace ID làm session ID, reset token, password reset code hoặc bằng chứng người dùng đã xác thực.** Trace ID không được thiết kế làm bí mật xác thực; client có thể tự gửi hoặc sửa header truy vết.
+**Never use a trace ID as a session ID, reset token, password reset code, or proof that a user authenticated.** Trace IDs are not designed as authentication secrets; clients can supply or modify tracing headers.
 
-## 3. W3C Trace Context: traceparent, tracestate và baggage
+## 3. W3C Trace Context: `traceparent`, `tracestate`, and Baggage
 
-Chuẩn W3C Trace Context định nghĩa các header phổ biến để truyền ngữ cảnh truy vết qua HTTP.
+The W3C Trace Context specification defines standard headers for propagating tracing context over HTTP.
 
-### traceparent
+### `traceparent`
 
-Với version 00, một header có dạng:
+For version `00`, a header looks like:
 
 ```text
 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Version | 00 | Phiên bản định dạng |
-| Trace ID | 4bf92f3577b34da6a3ce929d0e0e4736 | 16 byte biểu diễn bằng 32 ký tự hex, dùng chung trong trace |
-| Parent ID | 00f067aa0ba902b7 | 8 byte biểu diễn bằng 16 ký tự hex, định danh span cha |
-| Trace flags | 01 | Các cờ truy vết; bit sampled thường được biểu diễn trong byte này |
+| Version | 00 | Format version |
+| Trace ID | 4bf92f3577b34da6a3ce929d0e0e4736 | 16 bytes encoded as 32 hex characters, shared across the trace |
+| Parent ID | 00f067aa0ba902b7 | 8 bytes encoded as 16 hex characters, identifying the parent span |
+| Trace flags | 01 | Tracing flags; the `sampled` bit is carried in this byte |
 
-Với version 00, định dạng thường dài **55 ký tự**. Trace ID và parent ID toàn số 0 là giá trị không hợp lệ theo quy tắc của phiên bản này. Các version khác có thể có quy tắc mở rộng riêng; không nên tự parse một header tương lai bằng cách giả định mọi version đều giống 00.
+In version `00`, the format is **55 characters** long. All-zero trace IDs and parent IDs are invalid under this version's rules. Other versions may introduce extended rules; do not parse future headers by assuming every version matches `00`.
 
-**Trace ID không phải hash mật khẩu, không phải nonce của password KDF và không phải secret.** Nó chỉ giúp hệ thống quan sát nhóm các span thuộc cùng một trace.
+**A trace ID is not a password hash, not a password KDF nonce, and not a secret.** It merely allows observability systems to group spans belonging to the same trace.
 
-### tracestate
+### `tracestate`
 
-tracestate cho phép vendor hoặc hệ thống tracing truyền state riêng theo quy tắc chuẩn. Không nên dùng nó để chứa:
+`tracestate` lets vendors or tracing systems carry vendor-specific state under standard rules. It should never hold:
 
-- email, username hoặc account ID;
-- mật khẩu, password verifier hoặc salt;
-- pepper, API key, reset token, session cookie;
-- kết quả MFA chi tiết hoặc dữ liệu cá nhân;
-- chuỗi SQL, request body hoặc thông tin nội bộ không cần thiết.
+- emails, usernames, or account IDs;
+- passwords, password verifiers, or salts;
+- peppers, API keys, reset tokens, or session cookies;
+- detailed MFA outcomes or personal data;
+- SQL strings, request bodies, or unnecessary internal details.
 
-Một giá trị tracestate có thể được chuyển qua nhiều service và nhiều nền tảng quan sát. Coi nó là **metadata có thể được lưu, sao chép và chia sẻ**.
+A `tracestate` value may traverse multiple services and observability platforms. Treat it as **metadata that can be stored, copied, and shared**.
 
 ### Baggage
 
-W3C Baggage là cơ chế truyền các cặp key-value bổ sung cùng trace context, ví dụ một nhóm triển khai hoặc phân loại dịch vụ đã được cho phép. Baggage **không tự động là nơi an toàn để truyền dữ liệu nghiệp vụ**.
+W3C Baggage propagates additional key-value pairs alongside trace context, such as an approved deployment group or service classification. Baggage **is not automatically a safe place to carry business data**.
 
-Trong luồng xác thực, lựa chọn mặc định nên là **không truyền baggage** hoặc chỉ dùng một allowlist nhỏ, có giới hạn kích thước và giá trị. Không đặt user.email, account.id, password, token, pepper, auth.header hoặc thông tin MFA vào baggage. Một service downstream có thể tự động ghi baggage vào span hoặc log, khiến dữ liệu đi xa hơn dự kiến.
+In authentication flows, the default should be **no baggage** or a small allowlist with bounded sizes and values. Never place `user.email`, `account.id`, passwords, tokens, peppers, `auth.header`, or MFA data into baggage. A downstream service may automatically attach baggage to spans or logs, spreading data farther than intended.
 
-## 4. Trace context không phải ranh giới tin cậy
+## 4. Trace Context Is Not a Trust Boundary
 
-Header traceparent và tracestate từ request bên ngoài có thể do client tự tạo. Một kẻ tấn công có thể gửi:
+External `traceparent` and `tracestate` headers can be forged by clients. An attacker can send:
 
-- trace ID tự chọn để gây nhiễu việc điều tra;
-- trace flags yêu cầu sampled nhằm tăng lượng telemetry được ghi;
-- tracestate dài hoặc sai format để thử parser;
-- baggage chứa PII, token hoặc chuỗi rất dài;
-- các header lặp, không hợp lệ hoặc không nhất quán.
+- chosen trace IDs to disrupt investigations;
+- trace flags requesting `sampled` to inflate telemetry volume;
+- oversized or malformed `tracestate` to probe parsers;
+- baggage containing PII, tokens, or huge strings;
+- duplicate, invalid, or inconsistent headers.
 
-**Không dùng trace context để xác minh danh tính, phân quyền, chống CSRF hoặc chứng minh request đến từ một service đáng tin.** Xác thực service phải dùng TLS/mTLS, workload identity, credential và policy tương ứng.
+**Never use trace context for identity verification, authorization, CSRF defense, or proving a request came from a trusted service.** Service authentication must rely on TLS/mTLS, workload identity, credentials, and corresponding policies.
 
-### Chính sách tại ingress
+### Ingress Policy
 
-Một API public có thể chọn một trong hai cách tùy mô hình tracing:
+Depending on its tracing model, a public API can choose one of two approaches:
 
-1. **Tiếp tục trace context hợp lệ từ client** để giữ khả năng theo dõi xuyên hệ thống, nhưng không tin trace flags/baggage từ client một cách mù quáng; áp dụng sampling và allowlist cục bộ.
-2. **Tạo trace mới tại ranh giới tin cậy** nếu cần cô lập trace nội bộ khỏi context bên ngoài, hoặc nếu client không thuộc hệ sinh thái tracing được tin cậy.
+1. **Continue valid trace context from the client** to preserve end-to-end visibility, while never blindly trusting client trace flags or baggage; enforce local sampling and allowlists.
+2. **Start a fresh trace at the trust boundary** when internal traces must be isolated from external context, or when clients are outside the trusted tracing ecosystem.
 
-Đây là quyết định vận hành; không có một cách bắt buộc cho mọi sản phẩm. Dù chọn cách nào, **trace context không được cấp thêm quyền hoặc làm thay đổi kết quả xác thực**.
+This is an operational decision; no single approach fits every product. Either way, **trace context must never grant extra permissions or alter authentication outcomes**.
 
-### Kiểm soát đầu vào
+### Input Controls
 
-- Giới hạn số lượng và tổng kích thước header.
-- Dùng thư viện propagation chuẩn thay vì tự tách chuỗi bằng dấu gạch ngang.
-- Bỏ qua hoặc tạo context mới khi header sai định dạng theo policy.
-- Không tự động copy toàn bộ baggage từ client vào downstream.
-- Chọn sampler ở phía dịch vụ/collector; không cho một client ép mọi request thành sampled.
-- Giới hạn tốc độ và số span/trace để giảm nguy cơ telemetry flooding.
+- Bound header count and total size.
+- Use a standard propagation library rather than splitting strings on hyphens manually.
+- Ignore or create a new context when headers are malformed per policy.
+- Never automatically copy all client baggage downstream.
+- Choose samplers at the service/collector side; never let a client force every request to be sampled.
+- Enforce rate limits and span/trace caps to mitigate telemetry flooding.
 
-## 5. Mô hình span cho một luồng password hashing
+## 5. Span Model for a Password-Hashing Flow
 
-Một trace có thể được chia thành các span ngắn, tên rõ và không chứa thông tin tài khoản:
+A trace can be divided into short, clearly named spans free of account details:
 
-| Span name | Phạm vi | Thuộc tính an toàn có thể cân nhắc |
+| Span Name | Scope | Safe Attributes to Consider |
 | --- | --- | --- |
-| http.server /login | Nhận và xử lý request | HTTP method, route template, status code |
-| auth.credential.lookup | Đọc credential row | Kết quả tổng quát, thời gian DB |
-| auth.password.verify | Chạy password KDF | Scheme bucket, kết quả tổng quát, thời gian |
-| auth.password.rehash | Tạo verifier mới sau verify đúng | Rehash attempted/succeeded, policy version |
-| auth.mfa.challenge | Khởi tạo/xác minh bước MFA | Loại bước tổng quát, kết quả enum |
-| auth.session.issue | Tạo session sau khi đủ yếu tố | Thành công/thất bại, thời gian |
-| http.server response | Trả kết quả | HTTP status code, route template |
+| `http.server /login` | Receive and handle request | HTTP method, route template, status code |
+| `auth.credential.lookup` | Read credential row | Coarse outcome, DB duration |
+| `auth.password.verify` | Execute password KDF | Scheme bucket, coarse outcome, duration |
+| `auth.password.rehash` | Create new verifier after valid verify | Rehash attempted/succeeded, policy version |
+| `auth.mfa.challenge` | Initiate/verify MFA step | Generic step type, enum outcome |
+| `auth.session.issue` | Create session after all factors pass | Success/failure, duration |
+| `http.server response` | Return response | HTTP status code, route template |
 
-Không nên tạo span name theo email, username, account ID hoặc giá trị password. Tên span phải **ổn định, có cardinality thấp**; nếu mỗi người dùng tạo một tên span khác nhau, trace backend có thể tăng kích thước và chi phí lưu trữ nhanh chóng.
+Never name spans after emails, usernames, account IDs, or password values. Span names must be **stable and low-cardinality**; if every user produces a unique span name, trace backends can rapidly balloon in size and storage cost.
 
-### Thuộc tính nên tránh
+### Attributes to Avoid
 
-| Không ghi vào span/log/baggage | Lý do |
+| Never Record in Spans/Logs/Baggage | Rationale |
 | --- | --- |
-| password, password_candidate, new_password | Mật khẩu bản rõ |
-| password_hash, verifier, digest | Dữ liệu xác thực nhạy cảm, có thể bị dò đoán offline |
-| salt | Không nhất thiết là bí mật nhưng không cần đưa vào telemetry; tránh lộ verifier metadata quá mức |
-| pepper, pepper_key, secret_manager_value | Khóa bí mật |
-| Authorization, Cookie, Set-Cookie | Bearer token/session có thể dùng để chiếm phiên |
-| reset_token, mfa_secret, otp | Bí mật xác thực và khôi phục |
-| email, phone, username, account_id | PII hoặc định danh có cardinality cao |
-| Request body đăng nhập | Có thể chứa toàn bộ mật khẩu và dữ liệu cá nhân |
-| SQL parameter values | Có thể chứa credential, email hoặc token |
-| Exception string chưa lọc | Thư viện/middleware có thể đưa input hoặc biến vào thông báo |
+| `password`, `password_candidate`, `new_password` | Plaintext passwords |
+| `password_hash`, `verifier`, `digest` | Sensitive auth material vulnerable to offline guessing |
+| `salt` | Not strictly secret, yet unnecessary in telemetry; avoids overexposing verifier metadata |
+| `pepper`, `pepper_key`, `secret_manager_value` | Secret keys |
+| `Authorization`, `Cookie`, `Set-Cookie` | Bearer/session tokens allowing session hijacking |
+| `reset_token`, `mfa_secret`, `otp` | Authentication and recovery secrets |
+| `email`, `phone`, `username`, `account_id` | PII or high-cardinality identifiers |
+| Login request body | May contain the entire password and personal data |
+| SQL parameter values | May contain credentials, emails, or tokens |
+| Unfiltered exception strings | Libraries/middleware may embed input or variables in messages |
 
-**Không dựa vào việc dashboard chỉ hiển thị một số field để coi dữ liệu khác an toàn.** Collector, exporter, storage hoặc crash reporting có thể giữ attributes chưa được dashboard chọn hiển thị.
+**Never assume other data is safe merely because the dashboard displays only selected fields.** Collectors, exporters, storage backends, or crash reporters may retain attributes the dashboard does not render.
 
-## 6. Thuộc tính an toàn và cardinality thấp
+## 6. Safe, Low-Cardinality Attributes
 
-Để chẩn đoán hệ thống password hashing, có thể ghi metadata tổng quát nếu nó thực sự giúp vận hành:
+To diagnose a password-hashing system, you can record coarse metadata when it genuinely aids operations:
 
-| Attribute ví dụ | Giá trị hợp lệ minh họa | Lưu ý |
+| Example Attribute | Illustrative Valid Values | Notes |
 | --- | --- | --- |
-| auth.method | password | Enum cố định |
-| password.hash.scheme | argon2id, bcrypt, scrypt, pbkdf2 | Không ghi encoded verifier |
-| password.verify.result | match, mismatch, unavailable | Không ghi password candidate |
-| password.rehash.attempted | true / false | Boolean |
-| password.rehash.result | success, skipped, conflict, unavailable | Enum cố định |
-| auth.mfa.required | true / false | Không ghi mã OTP hoặc seed |
-| auth.mfa.result | success, failure, unavailable | Không ghi factor secret |
-| auth.failure.class | credential_mismatch, rate_limited, dependency_unavailable | Nhóm lỗi tổng quát |
-| kdf.policy.version | v2, v3 | Chỉ khi không làm lộ cấu hình nhạy cảm theo policy |
+| `auth.method` | `password` | Fixed enum |
+| `password.hash.scheme` | `argon2id`, `bcrypt`, `scrypt`, `pbkdf2` | Never log the encoded verifier |
+| `password.verify.result` | `match`, `mismatch`, `unavailable` | Never log candidate password |
+| `password.rehash.attempted` | `true` / `false` | Boolean |
+| `password.rehash.result` | `success`, `skipped`, `conflict`, `unavailable` | Fixed enum |
+| `auth.mfa.required` | `true` / `false` | Never log OTP codes or seeds |
+| `auth.mfa.result` | `success`, `failure`, `unavailable` | Never log factor secrets |
+| `auth.failure.class` | `credential_mismatch`, `rate_limited`, `dependency_unavailable` | Coarse failure categories |
+| `kdf.policy.version` | `v2`, `v3` | Only when policy does not treat it as sensitive internal config |
 
-Work factor có thể hữu ích để điều tra một lần nâng tham số, nhưng cân nhắc **bucket hoặc policy version** thay vì ghi mọi tổ hợp tham số lên mọi span. Nếu tổ chức xem cost là thông tin cấu hình nội bộ, chỉ lưu trong telemetry được giới hạn quyền.
+Work factors can help investigate parameter upgrades, yet consider **buckets or policy versions** instead of recording every parameter tuple on every span. If your organization classifies cost as sensitive internal configuration, restrict it to permission-bounded telemetry.
 
-**Không dùng giá trị động có hàng triệu khả năng làm metric label**. Ví dụ account_id, trace_id, email và request ID không phù hợp làm label Prometheus; trace ID có thể xuất hiện ở span context nhưng không nên biến thành chiều metric có cardinality cao.
+**Never use dynamic values with millions of possibilities as metric labels.** For example, `account_id`, `trace_id`, `email`, and `request_id` are unsuitable as Prometheus labels; trace IDs belong in span contexts, not high-cardinality metric dimensions.
 
-## 7. Kết hợp trace, log, metric và audit event
+## 7. Combining Traces, Logs, Metrics, and Audit Events
 
-Trace context giúp liên kết các loại telemetry, nhưng mỗi loại có mục tiêu riêng:
+Trace context connects telemetry types, yet each serves a distinct purpose:
 
-| Loại dữ liệu | Dùng để | Ví dụ trong password hashing |
+| Data Type | Used For | Password-Hashing Examples |
 | --- | --- | --- |
-| **Trace** | Theo dõi một request qua nhiều service | Thời gian DB lookup, KDF verify, MFA |
-| **Log** | Ghi sự kiện hoặc lỗi có ngữ cảnh | password_verify_unavailable, rehash_cas_conflict |
-| **Metric** | Đo xu hướng tổng hợp | KDF latency p95, active KDF, 429/503 |
-| **Audit event** | Ghi hành động bảo mật có ý nghĩa | Mật khẩu đã được đổi, MFA factor đã được reset, session bị thu hồi |
+| **Trace** | Following one request across services | DB lookup time, KDF verify, MFA |
+| **Log** | Recording contextual events or errors | `password_verify_unavailable`, `rehash_cas_conflict` |
+| **Metric** | Measuring aggregate trends | KDF p95 latency, active KDFs, 429/503 |
+| **Audit event** | Recording meaningful security actions | Password changed, MFA factor reset, session revoked |
 
-**Trace không thay audit log.** Sampling có thể loại bỏ trace; span có thể bị mất do exporter lỗi hoặc retention ngắn. Các sự kiện bảo mật cần bảo đảm tính bền vững, quyền truy cập và retention theo policy riêng.
+**Traces do not replace audit logs.** Sampling can drop traces; spans can be lost to exporter errors or short retention. Security events require guaranteed durability, access controls, and retention governed by dedicated policy.
 
-### Liên kết log với trace
+### Correlating Logs with Traces
 
-Log có thể ghi:
+Logs may include:
 
-- trace_id và span_id do OpenTelemetry context cung cấp;
-- service name, environment và deployment version;
-- mã lỗi tổng quát;
-- route template hoặc operation name;
-- duration và policy version nếu được phép.
+- `trace_id` and `span_id` provided by the OpenTelemetry context;
+- service name, environment, and deployment version;
+- generic error code;
+- route template or operation name;
+- duration and policy version if permitted.
 
-Không cần ghi lại toàn bộ request headers, request body, credential row hoặc exception locals chỉ để có thêm context. Trace ID trong log **chỉ là khóa tương quan**, không phải bí mật hay quyền truy cập trace.
+There is no need to re-log full request headers, request bodies, credential rows, or exception locals just to add context. A trace ID inside a log is **only a correlation key**, not a secret or authorization to view traces.
 
-### Audit event nên có gì?
+### What Should Audit Events Contain?
 
-Ví dụ một sự kiện đổi mật khẩu có thể lưu **account reference nội bộ theo chính sách audit**, actor, thời điểm, kết quả, source service và event ID; không lưu password cũ/mới, verifier, pepper hoặc reset token. Audit storage có thể cần integrity protection và retention riêng; trace chỉ giúp điều tra luồng thực hiện.
+For example, a password-change event may store a **policy-compliant internal account reference**, actor, timestamp, outcome, source service, and event ID—never old/new passwords, verifiers, peppers, or reset tokens. Audit storage may require integrity protection and separate retention; traces only aid execution-path debugging.
 
-## 8. Sampling: không để tracing trở thành công cụ gây quá tải
+## 8. Sampling: Do Not Let Tracing Overload the System
 
-Sampling quyết định trace/span nào được giữ lại. Có thể có:
+Sampling decides which traces/spans are retained. Strategies include:
 
-- **Head sampling**: quyết định sớm ở đầu trace.
-- **Parent-based sampling**: cân nhắc quyết định sampling của span cha.
-- **Tail sampling**: collector quyết định sau khi có thêm thông tin từ trace.
-- **Error/latency-aware sampling**: ưu tiên giữ trace lỗi hoặc chậm nếu cấu hình hỗ trợ.
+- **Head sampling**: decided early at the start of a trace.
+- **Parent-based sampling**: respects the parent span's sampling decision.
+- **Tail sampling**: decided at the collector after seeing more trace details.
+- **Error/latency-aware sampling**: prioritizes keeping error or slow traces where supported.
 
-Trong auth service, không nhất thiết phải giữ mọi lần login thành công. Một policy có thể lấy mẫu tỷ lệ nhỏ của request bình thường và tăng ưu tiên trace lỗi/latency cao. Nhưng **không được dựa vào trace sampling để lưu sự kiện audit**.
+In an auth service, there is no need to keep every successful login. A policy can sample a small fraction of normal requests while prioritizing error or high-latency traces. However, **never rely on trace sampling to preserve audit events**.
 
-### Remote sampled flag không phải chỉ thị bắt buộc
+### The Remote `sampled` Flag Is Not a Mandatory Directive
 
-Client gửi traceparent với sampled bit không có nghĩa service phải thu thập toàn bộ span. Một nguồn bên ngoài có thể cố ép tăng lượng telemetry. Dùng sampler và quota ở ranh giới tin cậy, giới hạn ingest và không để một header bên ngoài làm tăng chi phí vô hạn.
+A client sending `traceparent` with the `sampled` bit set does not obligate the service to collect every span. An external actor could attempt to inflate telemetry volume. Enforce samplers and quotas at the trust boundary, cap ingestion, and never let an external header drive unbounded costs.
 
-Tail sampling cũng tiêu tốn bộ nhớ và cần giữ trace fragments trước khi quyết định. Nếu dùng, cần đặt giới hạn queue, memory, thời gian giữ và fallback khi collector quá tải.
+Tail sampling also consumes memory by buffering trace fragments prior to decision. If used, set queue, memory, hold-time, and overload fallback limits.
 
-## 9. Propagation qua HTTP
+## 9. Propagation Over HTTP
 
-Với HTTP, service gửi request downstream thường dùng OpenTelemetry propagator để inject context vào header; service nhận dùng propagator để extract và tạo span con.
+Over HTTP, services issuing downstream requests typically use an OpenTelemetry propagator to inject context into headers; receiving services use a propagator to extract it and create child spans.
 
-Luồng minh họa:
+Illustrative flow:
 
 ```mermaid
 sequenceDiagram
@@ -243,20 +243,20 @@ sequenceDiagram
     participant D as Credential DB
     participant K as KDF Library
     C->>G: POST login (TLS)
-    Note over G: Tạo hoặc tiếp nhận trace theo ingress policy
-    G->>A: HTTP + traceparent/tracestate đã kiểm soát
+    Note over G: Create or continue trace per ingress policy
+    G->>A: HTTP + controlled traceparent/tracestate
     A->>D: Lookup credential
-    Note over A,D: Trace context được propagate; không truyền password vào trace
+    Note over A,D: Trace context propagates; password never enters trace
     A->>K: verify(candidate, stored_verifier)
-    Note over A,K: Password chỉ đi vào API KDF, không vào attributes
+    Note over A,K: Password goes only to KDF API, never to attributes
     K-->>A: match / mismatch / error
-    A-->>G: Kết quả xác thực tổng quát
+    A-->>G: Generic authentication outcome
     G-->>C: HTTP response
 ```
 
-### Python: inject và extract trace context
+### Python: Injecting and Extracting Trace Context
 
-Ví dụ sử dụng OpenTelemetry API. Tên module/package có thể cần cài đặt và cấu hình SDK/exporter theo ứng dụng.
+Example using the OpenTelemetry API. Module/package names may require installing and configuring an SDK/exporter per your application.
 
 ```python
 from opentelemetry import trace
@@ -266,18 +266,18 @@ tracer = trace.get_tracer("auth-service")
 
 
 def call_profile_service(http_client, url):
-    # Inject context của span hiện tại vào carrier HTTP.
+    # Inject the current span's context into the HTTP carrier.
     headers = {}
     inject(headers)
 
-    # Chỉ gửi header truy vết và các header HTTP cần thiết.
-    # Không thêm password, verifier, pepper hoặc token vào baggage.
+    # Send only tracing headers and required HTTP headers.
+    # Never add passwords, verifiers, peppers, or tokens to baggage.
     return http_client.get(url, headers=headers, timeout=2.0)
 
 
 def handle_incoming_request(headers, request_metadata):
-    # Extract W3C context qua propagator đã cấu hình.
-    # headers cần là carrier đã được giới hạn/kiểm tra ở ingress.
+    # Extract W3C context via the configured propagator.
+    # headers should be a carrier bounded/validated at ingress.
     parent_context = extract(headers)
 
     with tracer.start_as_current_span(
@@ -286,19 +286,19 @@ def handle_incoming_request(headers, request_metadata):
     ) as span:
         span.set_attribute("auth.method", "password")
         span.set_attribute("http.route", "/login")
-        # Chỉ metadata không nhạy cảm; không ghi request body.
+        # Non-sensitive metadata only; never record request body.
         return process_login(request_metadata)
 ```
 
-Trong ví dụ, request_metadata phải là dữ liệu đã được lọc và không chứa mật khẩu bản rõ. **Không truyền toàn bộ request object vào span attributes hoặc baggage**. extract() chỉ khôi phục ngữ cảnh tracing; nó không xác minh caller hay làm request đáng tin hơn.
+In this example, `request_metadata` must already be filtered and contain no plaintext password. **Never pass the full request object into span attributes or baggage.** `extract()` only restores tracing context; it does not authenticate the caller or make the request more trustworthy.
 
-## 10. Propagation qua queue và background worker
+## 10. Propagation Through Queues and Background Workers
 
-Một số hệ thống tạo job sau login, ví dụ gửi thông báo bảo mật hoặc cập nhật metric tổng hợp. Trace context có thể được truyền qua message header để worker nối trace.
+Some systems enqueue jobs after login, such as sending security alerts or updating aggregate metrics. Trace context can travel in message headers so workers connect the trace.
 
-**Không đưa mật khẩu vào queue để rehash sau**. Password rehash phải diễn ra khi mật khẩu ứng viên còn trong luồng xác minh được bảo vệ, hoặc dùng quy trình reset để người dùng đặt bí mật mới. Queue chỉ nên mang metadata công việc cần thiết, không chứa plaintext password.
+**Never place passwords into a queue to rehash later.** Password rehashing must occur while the verified candidate password is still inside the protected verification flow, or use a reset workflow where the user sets a new secret. Queues should carry only necessary job metadata, never plaintext passwords.
 
-### Python: truyền context trong message headers
+### Python: Propagating Context in Message Headers
 
 ```python
 from opentelemetry import trace
@@ -311,8 +311,8 @@ def publish_security_notice(producer, event_id: str):
     headers = {}
     inject(headers)
 
-    # Payload chỉ chứa ID sự kiện nội bộ; không chứa password,
-    # session token, reset token hoặc password verifier.
+    # Payload holds only an internal event ID; never passwords,
+    # session tokens, reset tokens, or password verifiers.
     producer.send(
         topic="security-notices",
         value={"event_id": event_id},
@@ -329,28 +329,28 @@ def consume_security_notice(message):
         context=parent_context,
     ) as span:
         span.set_attribute("messaging.operation", "process")
-        # event_id được xử lý theo policy; không đưa PII/secret
-        # vào span nếu không thực sự cần thiết.
+        # event_id is handled per policy; avoid placing PII/secrets
+        # on spans unless strictly necessary.
         handle_notice(message.value)
 ```
 
-### Những điểm cần kiểm tra
+### Items to Verify
 
-- Broker có giữ nguyên header hay đổi kiểu byte/string không?
-- Header được giới hạn kích thước và validate trước khi extract không?
-- Message có thể được phát lại hoặc do nguồn không tin cậy tạo không?
-- Retry tạo span con mới hay dùng span link theo kiến trúc?
-- Trace context có bị giữ lâu hơn retention của job không?
-- Baggage có bị tự động copy sang log worker không?
-- Job có vô tình chứa password hoặc token trong payload, DLQ hay retry store không?
+- Does the broker preserve headers intact or alter byte/string types?
+- Are headers size-bounded and validated prior to `extract()`?
+- Can messages be replayed or produced by untrusted sources?
+- Should retries create child spans or use span links under your architecture?
+- Is trace context retained longer than the job's retention window?
+- Does baggage get copied automatically into worker logs?
+- Could jobs inadvertently carry passwords or tokens in payloads, DLQs, or retry stores?
 
-Với batch xử lý nhiều message có nhiều trace cha, **span links** có thể phù hợp hơn ép tất cả vào một quan hệ cha/con giả tạo. Chọn cách biểu diễn theo ngữ nghĩa thực tế của công việc.
+For batch jobs processing messages from multiple parent traces, **span links** may fit better than forcing an artificial single parent/child hierarchy. Choose the representation matching the actual semantics of the work.
 
-## 11. OpenTelemetry: đặt span quanh KDF mà không ghi input
+## 11. OpenTelemetry: Wrapping KDFs in Spans Without Recording Input
 
-Một span có thể đo thời gian chạy password KDF và ghi kết quả theo enum. Nó không cần biết mật khẩu là gì.
+A span can measure password KDF execution time and record an enum outcome without knowing what the password is.
 
-Ví dụ:
+Example:
 
 ```python
 from enum import Enum
@@ -373,14 +373,14 @@ class VerifyResult(str, Enum):
 
 tracer = trace.get_tracer("password-verification")
 hasher = PasswordHasher(
-    memory_cost=65536,  # KiB: ví dụ cần benchmark
+    memory_cost=65536,  # KiB: example requiring benchmarking
     time_cost=3,
     parallelism=1,
 )
 
 
 def verify_with_trace(candidate: str, stored_verifier: str) -> VerifyResult:
-    # Không đặt candidate hoặc stored_verifier vào span.
+    # Never put candidate or stored_verifier onto the span.
     with tracer.start_as_current_span("auth.password.verify") as span:
         span.set_attribute("auth.method", "password")
         span.set_attribute("password.hash.scheme", "argon2id")
@@ -391,7 +391,7 @@ def verify_with_trace(candidate: str, stored_verifier: str) -> VerifyResult:
             span.set_attribute("password.verify.result", "mismatch")
             return VerifyResult.MISMATCH
         except (InvalidHashError, VerificationError, ValueError, MemoryError):
-            # Không record exception text/locals vì có thể chứa input.
+            # Do not record exception text/locals as they may hold input.
             span.set_attribute("password.verify.result", "unavailable")
             span.set_attribute("error.type", "KDF_OR_FORMAT_FAILURE")
             span.set_status(Status(StatusCode.ERROR))
@@ -404,47 +404,47 @@ def verify_with_trace(candidate: str, stored_verifier: str) -> VerifyResult:
         return VerifyResult.MATCH if matched else VerifyResult.MISMATCH
 ```
 
-### Lưu ý về ví dụ
+### Notes on the Example
 
-- stored_verifier phải được validate theo allowlist và giới hạn cost **trước khi gọi KDF**; ví dụ tập trung minh họa trace.
-- Giá trị 64 MiB và 3 passes chỉ là cấu hình ví dụ, không phải khuyến nghị phổ quát.
-- VerifyResult.MATCH chỉ là bước password; **chưa có nghĩa MFA đã xong hoặc session được cấp**.
-- Không dùng record_exception(exc) một cách máy móc nếu exception có thể chứa nội dung input, SQL parameter hoặc secret. Có thể ghi **mã lỗi đã phân loại** và stack trace đã được kiểm soát ở kênh phù hợp.
-- Tắt hoặc cấu hình lại instrumentation tự động nếu nó capture local variables, request body hoặc headers nhạy cảm.
+- `stored_verifier` must be validated against an allowlist and cost bounds **before calling the KDF**; this example focuses on tracing.
+- 64 MiB and 3 passes are illustrative settings only, not universal recommendations.
+- `VerifyResult.MATCH` covers only the password step; **it does not mean MFA is complete or a session has been issued**.
+- Do not call `record_exception(exc)` mechanically if exceptions can contain input values, SQL parameters, or secrets. You can record a **classified error code** and controlled stack traces in an appropriate channel.
+- Disable or reconfigure auto-instrumentation if it captures local variables, request bodies, or sensitive headers.
 
-## 12. Auto-instrumentation: tiện lợi nhưng cần review
+## 12. Auto-Instrumentation: Convenient, Yet Needs Review
 
-OpenTelemetry auto-instrumentation có thể tự tạo span cho HTTP framework, database client, message broker và runtime. Điều đó giúp giảm code thủ công, nhưng cũng có thể tự thu thập metadata mà nhóm ứng dụng không chủ ý đưa vào trace.
+OpenTelemetry auto-instrumentation automatically generates spans for HTTP frameworks, database clients, message brokers, and runtimes. That cuts boilerplate, yet can silently capture metadata the app team never intended to trace.
 
-| Instrumentation | Dữ liệu có thể bị thu thập | Cấu hình cần review |
+| Instrumentation | Data Potentially Collected | Configuration to Review |
 | --- | --- | --- |
-| HTTP server/client | URL, header, route, status, đôi khi request/response attributes | Chỉ capture header allowlist; loại Authorization, Cookie, Set-Cookie; không capture body đăng nhập |
-| Database client | SQL statement, query parameters, connection attributes | Không ghi parameter values chứa email, token hoặc credential; dùng statement đã tham số hóa |
-| Exception/error | Exception message, stack trace, local variables tùy agent | Không đính kèm locals/request body; phân loại lỗi trước khi export |
-| Messaging | Topic, key, headers, payload metadata | Không capture message body chứa secret; kiểm tra baggage propagation |
-| Runtime/profiler | Heap, thread, memory snapshot | Hạn chế snapshot đầy đủ; bảo vệ core/heap dump riêng |
-| Framework auth | User ID, principal, session state tùy plugin | Tắt user context tự động hoặc chỉ dùng ID đã được phê duyệt |
+| HTTP server/client | URL, headers, route, status, sometimes request/response attributes | Allowlist captured headers; exclude `Authorization`, `Cookie`, `Set-Cookie`; disable login body capture |
+| Database client | SQL statement, query parameters, connection attributes | Never record parameter values holding emails, tokens, or credentials; use parameterized statements |
+| Exception/error | Exception message, stack trace, local variables depending on agent | Do not attach locals/request bodies; classify errors before export |
+| Messaging | Topic, key, headers, payload metadata | Never capture secret-bearing message bodies; audit baggage propagation |
+| Runtime/profiler | Heap, threads, memory snapshots | Restrict full snapshots; protect core/heap dumps separately |
+| Framework auth | User ID, principal, session state depending on plugin | Disable automatic user context or allow only approved IDs |
 
-**Redaction ở collector là lớp bổ sung**, không phải lý do để ứng dụng gửi toàn bộ bí mật lên collector. Ưu tiên không thu thập từ đầu và áp dụng filter ở SDK/collector như lớp phòng vệ bổ sung.
+**Redaction at the collector is a backup layer**, not an excuse for applications to ship secrets to the collector. Prioritize avoiding collection at the source, then apply SDK/collector filters as additional defense.
 
-### Header capture allowlist
+### Header Capture Allowlist
 
-Nếu một service cần ghi header để điều tra, chỉ chọn những header vô hại đã được phê duyệt, ví dụ một mã phiên bản client không định danh. Không capture theo kiểu mọi header trừ vài cái đã biết, vì sau này có thể xuất hiện header mới chứa credential.
+If a service needs headers for diagnostics, select only approved harmless headers—such as an anonymous client-version header. Never capture "all headers except a few known ones," because new credential-bearing headers may appear later.
 
-Các header phải được coi là nhạy cảm gồm:
+Headers that must be treated as sensitive include:
 
-- Authorization
-- Cookie
-- Set-Cookie
-- Header nội bộ mang API key hoặc service token
-- Header tùy biến có thể mang reset/MFA/session token
-- traceparent/tracestate cần xử lý theo chính sách propagation, không phải credential; vẫn tránh ghi chúng vào metric labels
+- `Authorization`
+- `Cookie`
+- `Set-Cookie`
+- Internal headers carrying API keys or service tokens
+- Custom headers that may carry reset, MFA, or session tokens
+- `traceparent`/`tracestate` must follow propagation policy rather than being treated as credentials; still avoid placing them in metric labels
 
-## 13. SQL tracing và credential lookup
+## 13. SQL Tracing and Credential Lookup
 
-Span database giúp đo latency lookup và connection pool, nhưng **không cần ghi toàn bộ query parameters** để xác định một câu truy vấn chậm.
+Database spans measure lookup latency and connection-pool waits, yet **do not need full query parameters** to pinpoint a slow query.
 
-Ví dụ truy vấn an toàn về cấu trúc:
+Structurally safe query example:
 
 ```sql
 SELECT password_verifier, credential_version
@@ -452,110 +452,110 @@ FROM local_password_credentials
 WHERE account_id = :account_id;
 ```
 
-Tên bảng/cột và cấu trúc truy vấn có thể được tracing ghi nếu policy cho phép; **giá trị account_id không cần xuất hiện trong span**. password_verifier cũng không nên được gắn vào span result hoặc query event.
+Table/column names and query structure may be traced if policy allows; **the `account_id` value need not appear in the span**. `password_verifier` must likewise never be attached to span results or query events.
 
-### Vì sao không ghi verifier vào trace?
+### Why Keep Verifiers Out of Traces?
 
-Password verifier không phải plaintext, nhưng là **dữ liệu xác thực nhạy cảm**. Nếu database dump và trace cùng bị lấy, trace có thể làm tăng khả năng xác định verifier theo account hoặc tiết lộ thuật toán/cost. Salt không cần giữ bí mật để password hashing an toàn, nhưng không có lý do đưa nó vào telemetry. Pepper là secret và phải được giữ ngoài cả trace lẫn log.
+A password verifier is not plaintext, yet it is **sensitive authentication data**. If both a database dump and traces are compromised, traces can help link verifiers to accounts or expose algorithms and costs. Salts need not be kept secret for password hashing to work, yet there is no reason to put them into telemetry. Peppers are secrets and must stay out of both traces and logs.
 
-Nếu cần biết vì sao một record lỗi, có thể ghi:
+To diagnose why a record failed, you can record:
 
-- Scheme bucket đã được allowlist;
+- allowlisted scheme bucket;
 - policy version;
-- lỗi format theo enum;
-- byte length của encoded verifier theo bucket nếu thật sự cần;
-- request/trace ID ngẫu nhiên để liên kết với log an toàn.
+- enum format error;
+- bucketed byte length of the encoded verifier if genuinely needed;
+- random request/trace ID linking to secure logs.
 
-Không ghi giá trị verifier đầy đủ, salt, pepper hoặc account email.
+Never record full verifier values, salts, peppers, or account emails.
 
-## 14. Bảo vệ sampling, cardinality và chi phí telemetry
+## 14. Protecting Sampling, Cardinality, and Telemetry Costs
 
-KDF đã tiêu tốn CPU/RAM. Tracing quá chi tiết có thể tạo thêm overhead trong lúc hệ thống đang chịu tải đăng nhập cao.
+KDFs already consume CPU and RAM. Overly granular tracing adds extra overhead during peak login load.
 
-### Các rủi ro
+### Risks
 
-- **Span quá nhiều:** mỗi bước nhỏ tạo span riêng, làm tăng exporter/collector throughput.
-- **Attribute cardinality cao:** account ID, email, request ID làm tăng index và storage.
-- **Baggage lớn:** mỗi downstream request mang thêm header, làm tăng kích thước mạng và parser overhead.
-- **Remote sampling abuse:** client yêu cầu sampled cho mọi request.
-- **Tail sampling pressure:** collector giữ nhiều trace fragments, tăng RAM.
-- **Exception capture:** lỗi hàng loạt có thể tạo lượng lớn stack traces và metadata.
+- **Too many spans:** creating a span for every tiny function inflates exporter/collector throughput.
+- **High attribute cardinality:** account IDs, emails, and request IDs bloat indexes and storage.
+- **Bloated baggage:** every downstream request carries extra headers, increasing network size and parser overhead.
+- **Remote sampling abuse:** clients requesting `sampled` on every request.
+- **Tail sampling pressure:** collectors buffering excessive trace fragments increase RAM usage.
+- **Exception capture:** mass failures generate large volumes of stack traces and metadata.
 
-### Biện pháp
+### Mitigations
 
-1. Đặt span ở **ranh giới nghiệp vụ có ích**, không instrument mọi hàm nhỏ trong password KDF.
-2. Dùng enum, boolean, route template và policy version thay cho dữ liệu động.
-3. Giới hạn baggage count, value length và tổng header bytes.
-4. Áp dụng sampler và quota tại ranh giới tin cậy; không tin remote sampled flag vô điều kiện.
-5. Dùng sampling theo lỗi/latency có giới hạn nếu collector hỗ trợ.
-6. Cấu hình exporter batch, queue và timeout phù hợp; khi collector lỗi, auth service không được treo đăng nhập vô hạn.
-7. Đo overhead tracing và so sánh với tracing tắt trong môi trường tải đại diện.
+1. Place spans at **meaningful business boundaries**, not around every minor helper inside the password KDF.
+2. Use enums, booleans, route templates, and policy versions instead of dynamic values.
+3. Cap baggage entry count, value length, and total header bytes.
+4. Enforce samplers and quotas at trust boundaries; never blindly honor remote `sampled` flags.
+5. Use bounded error/latency sampling where the collector supports it.
+6. Size exporter batches, queues, and timeouts properly; when the collector fails, the auth service must never hang logins indefinitely.
+7. Benchmark tracing overhead against tracing-off under representative load.
 
-**Không được giảm work factor Argon2id chỉ để bù overhead telemetry** mà chưa có đánh giá bảo mật. Trước hết giảm số span/attribute, sửa sampling và điều chỉnh collector.
+**Never lower Argon2id work factors merely to offset telemetry overhead** without a security review. Reduce span/attribute volume, fix sampling, and tune the collector first.
 
-## 15. Trace context và lỗi trong luồng đăng nhập
+## 15. Trace Context and Failures in the Login Flow
 
-Một trace hữu ích phải phân biệt được các loại kết quả:
+A useful trace must distinguish failure types:
 
-| Kết quả nội bộ | Ý nghĩa | Gợi ý telemetry |
+| Internal Outcome | Meaning | Telemetry Hint |
 | --- | --- | --- |
-| PASSWORD_MISMATCH | Candidate không khớp verifier hợp lệ | password.verify.result=mismatch |
-| HASH_FORMAT_INVALID | Record không parse được hoặc scheme không hỗ trợ | error.type=HASH_FORMAT_INVALID |
-| KDF_RESOURCE_UNAVAILABLE | Không đủ RAM/CPU hoặc KDF lỗi | error.type=KDF_RESOURCE_UNAVAILABLE |
-| PEPPER_UNAVAILABLE | Không truy cập được khóa pepper cần thiết | error.type=PEPPER_UNAVAILABLE |
-| RATE_LIMITED | Request không được phép chạy KDF do quota | auth.failure.class=rate_limited |
-| MFA_REQUIRED | Password đúng, còn bước MFA | auth.mfa.required=true |
-| CREDENTIAL_VERSION_STALE | Record đổi trong lúc rehash/login | auth.credential_update=conflict |
-| SESSION_ISSUE_FAILED | Password/MFA đúng nhưng tạo session lỗi | auth.session.result=unavailable |
+| `PASSWORD_MISMATCH` | Candidate did not match valid verifier | `password.verify.result=mismatch` |
+| `HASH_FORMAT_INVALID` | Record unparseable or unsupported scheme | `error.type=HASH_FORMAT_INVALID` |
+| `KDF_RESOURCE_UNAVAILABLE` | Insufficient RAM/CPU or KDF failure | `error.type=KDF_RESOURCE_UNAVAILABLE` |
+| `PEPPER_UNAVAILABLE` | Required pepper key inaccessible | `error.type=PEPPER_UNAVAILABLE` |
+| `RATE_LIMITED` | Request blocked from KDF by quota | `auth.failure.class=rate_limited` |
+| `MFA_REQUIRED` | Password matched; MFA step remains | `auth.mfa.required=true` |
+| `CREDENTIAL_VERSION_STALE` | Record changed during rehash/login | `auth.credential_update=conflict` |
+| `SESSION_ISSUE_FAILED` | Password/MFA passed, session creation failed | `auth.session.result=unavailable` |
 
-**Không gộp mọi lỗi thành mismatch.** Nếu KDF không chạy được hoặc pepper unavailable, hệ thống không thể kết luận mật khẩu sai. Trace giúp đội vận hành tìm nguyên nhân; response công khai vẫn phải được thiết kế để không tiết lộ account tồn tại.
+**Never collapse all failures into mismatch.** If the KDF cannot run or the pepper is unavailable, the system cannot conclude the password was wrong. Traces help operations locate root causes; public responses must still be designed to prevent account enumeration.
 
-### Exception handling
+### Exception Hygiene
 
-- Ghi mã lỗi tổng quát, không ghi raw password hay token.
-- Tránh tự động capture exception locals.
-- Không thêm nội dung request vào exception message.
-- Không đính kèm full verifier hoặc query parameter values.
-- Tách mismatch khỏi unavailable trong metric và trace.
-- Không tạo span name theo exception message hoặc input.
+- Record generic error codes, never raw passwords or tokens.
+- Avoid automatic capture of exception locals.
+- Never embed request content into exception messages.
+- Never attach full verifiers or query parameter values.
+- Separate `mismatch` from `unavailable` in metrics and traces.
+- Never name spans after exception messages or user input.
 
-## 16. Trace trong rehash-on-login
+## 16. Tracing Rehash-on-Login
 
-Khi mật khẩu cũ được xác minh đúng và verifier cần nâng cấp, trace có thể biểu diễn các bước:
+When an old password verifies successfully and the verifier needs upgrading, traces can represent the steps:
 
 ```mermaid
 flowchart TD
     A[auth.password.verify] --> B{Match?}
-    B -->|Không| C[auth result mismatch]
-    B -->|Có| D{Rehash được policy cho phép?}
-    D -->|Không| E[MFA / session policy]
-    D -->|Có| F[auth.password.rehash]
+    B -->|No| C[auth result mismatch]
+    B -->|Yes| D{Rehash allowed by policy?}
+    D -->|No| E[MFA / session policy]
+    D -->|Yes| F[auth.password.rehash]
     F --> G[DB CAS update]
     G --> H{CAS success?}
-    H -->|Có| E
-    H -->|Không| I[credential version stale]
-    I --> J[Re-read/reverify theo policy]
+    H -->|Yes| E
+    H -->|No| I[credential version stale]
+    I --> J[Re-read/reverify per policy]
 ```
 
-Span attributes an toàn có thể gồm:
+Safe span attributes can include:
 
-- password.rehash.attempted=true
-- password.rehash.result=success|skipped|conflict|unavailable
-- password.hash.scheme=argon2id
-- kdf.policy.version=v3
-- db.operation=credential.cas_update
+- `password.rehash.attempted=true`
+- `password.rehash.result=success|skipped|conflict|unavailable`
+- `password.hash.scheme=argon2id`
+- `kdf.policy.version=v3`
+- `db.operation=credential.cas_update`
 
-Không cần ghi password ứng viên, hash cũ/mới, salt, pepper hoặc account ID. Nếu cần phân tích nhóm tài khoản đang dùng hash cũ, dùng **metric tổng hợp theo scheme/policy version**, không tạo một span riêng cho từng account có chứa danh tính.
+There is no need to record candidate passwords, old/new hashes, salts, peppers, or account IDs. To analyze cohorts still on older hashes, use **aggregate metrics by scheme/policy version**, not per-account spans carrying identity.
 
-### Rehash và rollback
+### Rehashes and Rollbacks
 
-Khi write policy bị rollback, trace nên thể hiện **policy version đã chọn** và kết quả rehash. check_needs_rehash báo khác cấu hình không đồng nghĩa phải downgrade; không để trace instrumentation hoặc middleware tự gọi rehash theo mọi khác biệt.
+When a write policy is rolled back, traces should reflect the **selected policy version** and rehash outcome. `check_needs_rehash` reporting a config difference does not automatically justify downgrading; never let trace instrumentation or middleware trigger rehashes on arbitrary mismatches.
 
-Việc tạo verifier mới cần **password đã verify đúng**, CAS credential version và bảo toàn MFA. Trace chỉ quan sát tiến trình; nó không thay đổi policy hoặc tự sửa verifier.
+Generating a new verifier requires a **verified password**, credential-version CAS, and intact MFA checks. Tracing only observes progress; it never alters policy or modifies verifiers.
 
-## 17. Logging an toàn: correlation mà không copy secret
+## 17. Safe Logging: Correlation Without Copying Secrets
 
-Một log event phù hợp có thể trông như:
+A compliant log event might look like:
 
 ```json
 {
@@ -571,26 +571,26 @@ Một log event phù hợp có thể trông như:
 }
 ```
 
-Đây là **ví dụ log tổng hợp**. Không đưa email, username, password, verifier hoặc token vào event. Nếu cần account reference cho audit, dùng hệ thống audit riêng với access control và retention phù hợp, không biến mọi trace thành dữ liệu định danh.
+This is an **illustrative aggregate log example**. Omit emails, usernames, passwords, verifiers, and tokens. If an account reference is needed for auditing, use a dedicated audit system with proper access control and retention rather than turning every trace into identifying data.
 
-### Redaction phải diễn ra trước export
+### Redaction Must Happen Before Export
 
-Một số agent tự động gắn HTTP headers, SQL parameters hoặc exception data. Nếu chỉ ẩn field trong giao diện, dữ liệu vẫn có thể đã được gửi tới collector. Cấu hình cần kiểm tra:
+Some agents automatically attach HTTP headers, SQL parameters, or exception data. Hiding a field only in the UI still allows data to reach the collector. Settings to inspect include:
 
 - SDK instrumentation;
-- exporter;
+- exporters;
 - collector processors;
 - backend ingestion;
-- retention và quyền truy cập;
-- backup và bản sao dữ liệu telemetry.
+- retention and access controls;
+- backups and telemetry copies.
 
-Ưu tiên **không thu thập secret ở SDK**, rồi mới thêm redaction ở collector/backend. Test bằng giá trị giả có thể nhận diện rõ để xác nhận không xuất hiện ở bất kỳ tầng nào.
+Prioritize **non-collection of secrets in the SDK**, followed by redaction at the collector and backend. Test with easily identifiable synthetic values to verify they appear at no layer.
 
-## 18. Trace context có thể bị dùng làm kênh rò rỉ không?
+## 18. Can Trace Context Be Used as a Leak Channel?
 
-Có. Trace context tự nó không chứa bí mật, nhưng **baggage và custom attributes** có thể bị lạm dụng để mang dữ liệu nhạy cảm.
+Yes. Trace context itself carries no secrets, yet **baggage and custom attributes** can be misused to carry sensitive data.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```text
 baggage: user.email=alice@example.test,
@@ -598,189 +598,189 @@ baggage: user.email=alice@example.test,
          reset_token=...
 ```
 
-Ví dụ này cho thấy một lỗi nghiêm trọng: các service downstream có thể propagate baggage và hệ thống telemetry có thể lưu lại nó. Không nên dùng baggage để mang thông tin đăng nhập hoặc trạng thái bảo mật chi tiết.
+This illustrates a severe flaw: downstream services may propagate baggage and telemetry platforms may store it. Never use baggage to carry login credentials or detailed security state.
 
-### Header injection và log injection
+### Header Injection and Log Injection
 
-Header ngoài có thể chứa ký tự bất thường hoặc giá trị rất dài. Dùng parser chuẩn và xử lý theo policy; khi log, **không ghép trực tiếp chuỗi header thô** vào một dòng log không escape. Nếu cần log trạng thái propagation, chỉ ghi:
+External headers can contain unusual characters or extreme lengths. Use standard parsers and enforce policy; when logging, **never concatenate raw header strings directly** onto unescaped log lines. When logging propagation status, record only:
 
-- header có hợp lệ hay không;
-- trace context có được tiếp tục hay tạo mới;
-- lý do reject theo enum;
-- service/route đã xử lý.
+- whether the header was valid;
+- whether trace context was continued or freshly created;
+- enum rejection reason;
+- handling service/route.
 
-Không ghi toàn bộ tracestate/baggage từ client vào log công khai.
+Never dump raw client `tracestate`/`baggage` into general logs.
 
-### Cross-tenant và topology disclosure
+### Cross-Tenant and Topology Disclosure
 
-Trace ID không cấp quyền, nhưng trace backend có thể tiết lộ **service topology, tên component, thời gian xử lý và hành vi hệ thống**. Phân quyền xem trace theo môi trường/tenant, bảo vệ endpoint truy vấn và tránh gửi trace production tới workspace dùng chung không phù hợp.
+A trace ID grants no authorization, yet trace backends can reveal **service topology, component names, latencies, and system behavior**. Restrict trace viewing by environment and tenant, protect query endpoints, and avoid sending production traces to inappropriate shared workspaces.
 
-## 19. Quyền truy cập và retention của trace backend
+## 19. Access Controls and Retention for Trace Backends
 
-Telemetry có thể chứa thông tin vận hành nhạy cảm ngay cả khi không chứa password. Hệ thống tracing cần:
+Telemetry can expose sensitive operational information even without passwords. Tracing backends require:
 
-- IAM/SSO và role riêng cho người xem, quản trị và export;
-- tách production khỏi development/staging;
-- giới hạn quyền tìm kiếm theo tenant/service khi có nhiều khách hàng;
-- audit thao tác truy cập và export nếu nền tảng hỗ trợ;
-- retention theo mục đích vận hành, không lưu vô hạn;
-- mã hóa đường truyền và lưu trữ theo policy;
-- backup, replication và xóa dữ liệu theo cùng chính sách;
-- không cấp public link hoặc chia sẻ trace chứa dữ liệu nhạy cảm qua ticket/chat.
+- IAM/SSO and separate roles for viewers, administrators, and exporters;
+- separation between production and development/staging;
+- query scoping by tenant/service in multi-tenant setups;
+- auditing of queries and exports where supported;
+- operationally justified retention rather than infinite storage;
+- encryption in transit and at rest per policy;
+- aligned backup, replication, and deletion policies;
+- no public links or sharing sensitive traces in tickets/chat.
 
-**Trace ID không phải bí mật**, nhưng quyền xem trace vẫn cần bảo vệ vì trace có thể tiết lộ topology, lỗi, trạng thái account và metadata vận hành.
+**Trace IDs are not secrets**, yet access to traces still requires protection because traces reveal topology, errors, account states, and operational metadata.
 
-## 20. Kiểm thử propagation và redaction
+## 20. Testing Propagation and Redaction
 
-Một kế hoạch kiểm thử nên chứng minh cả **trace nối đúng** và **secret không bị truyền**.
+A test plan should prove both that **traces link properly** and that **secrets never propagate**.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| HTTP request hợp lệ có traceparent | Downstream tạo span thuộc trace phù hợp theo policy |
-| Không có traceparent | Ingress tạo trace mới |
-| traceparent sai format hoặc all-zero ID | Bị bỏ qua/tạo context mới, không crash |
-| Version header không được hỗ trợ | Xử lý theo chuẩn/policy, không tự parse sai |
-| Remote sampled bit được bật | Sampler cục bộ vẫn áp dụng quota/policy |
-| Baggage có password giả | Không được propagate hoặc export |
-| Baggage quá dài/nhiều key | Bị giới hạn/từ chối theo policy |
-| Authorization/Cookie header | Không xuất hiện trong span/log |
-| Request body login có password giả | Không xuất hiện trong trace, log hoặc APM |
-| SQL query credential lookup | Không capture parameter values hoặc verifier result |
-| KDF mismatch | Ghi enum mismatch, không ghi candidate |
-| KDF resource error | Ghi unavailable, không tính thành password mismatch |
-| Rehash thành công | Ghi policy version và kết quả tổng quát, không ghi hash mới |
-| CAS conflict | Ghi conflict, không cấp session dựa trên credential stale |
-| Queue message | Trace context được truyền, payload không chứa password/token |
-| Retry/dead-letter queue | Không lưu secret trong payload, header hoặc error dump |
-| Collector không khả dụng | Auth request không bị treo vô hạn hoặc fail-open |
-| Trace sampling cao bất thường | Ingest quota giới hạn được tải |
-| Log correlation | Trace ID/span ID có thể liên kết log, không có PII/secret |
-| Audit event | Vẫn tồn tại theo policy dù trace bị sampling/drop |
-| Kiểm tra export/backup | Không phát hiện credential trong bản sao telemetry |
+| Valid HTTP request with `traceparent` | Downstream creates spans in the expected trace per policy |
+| Missing `traceparent` | Ingress starts a new trace |
+| Malformed `traceparent` or all-zero ID | Ignored/new context created without crashing |
+| Unsupported header version | Handled per spec/policy without misparsing |
+| Remote `sampled` bit enabled | Local sampler still enforces quotas/policy |
+| Baggage carrying synthetic password | Neither propagated nor exported |
+| Oversized baggage / too many keys | Bounded/rejected per policy |
+| `Authorization`/`Cookie` headers | Absent from spans and logs |
+| Login request body with synthetic password | Absent from traces, logs, and APM |
+| SQL credential lookup query | Parameter values and verifier results not captured |
+| KDF mismatch | Enum `mismatch` logged; candidate omitted |
+| KDF resource error | `unavailable` logged; not counted as password mismatch |
+| Successful rehash | Policy version and coarse result logged; new hash omitted |
+| CAS conflict | `conflict` logged; no session issued from stale credentials |
+| Queue message | Trace context propagates; payload holds no password/token |
+| Retry/dead-letter queue | No secrets in payload, headers, or error dumps |
+| Collector unavailable | Auth requests neither hang indefinitely nor fail-open |
+| Abnormally high trace sampling | Ingest quotas bound total load |
+| Log correlation | Trace/span IDs link logs with zero PII/secrets |
+| Audit event | Still persisted per policy even if trace is sampled out/dropped |
+| Export/backup check | No credentials found in telemetry copies |
 
-### Dùng canary secret giả
+### Using Synthetic Canary Secrets
 
-Trong staging, có thể tạo giá trị nhận diện như TRACE_REDACTION_TEST_PASSWORD_DO_NOT_USE và token giả. Gửi qua đường test có kiểm soát, sau đó kiểm tra:
+In staging, create recognizable values such as `TRACE_REDACTION_TEST_PASSWORD_DO_NOT_USE` and synthetic tokens. Send them through controlled test paths and inspect:
 
-1. SDK span attributes và events;
+1. SDK span attributes and events;
 2. HTTP auto-instrumentation;
 3. database spans;
-4. collector/exporter;
-5. log sink và crash reporting;
-6. trace backend, query/export và backup test.
+4. collectors/exporters;
+5. log sinks and crash reports;
+6. trace backends, query/export outputs, and test backups.
 
-Giá trị giả phải **không được dùng làm credential thật**. Khi test xong, xóa fixture và kết quả theo quy trình. Không bao giờ cố kiểm thử redaction bằng mật khẩu production.
+Synthetic values must **never be usable as real credentials**. After testing, clean up fixtures and results per procedure. Never test redaction with production passwords.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Đưa password vào baggage để service sau dùng | Secret lan truyền qua nhiều service và telemetry | Không truyền password; xác thực trong service sở hữu luồng |
-| Ghi encoded verifier vào span | Tạo thêm bản sao dữ liệu có thể dò đoán offline | Chỉ ghi scheme/policy bucket nếu cần |
-| Capture toàn bộ HTTP request body | Lộ password, reset data và PII | Tắt body capture trên auth endpoint |
-| Capture Authorization và cookie | Có thể lộ bearer/session token | Header allowlist, redact ở SDK |
-| Dùng trace ID làm session token | Nhầm metadata truy vết với credential | Dùng session token CSPRNG và cơ chế session riêng |
-| Tin sampled flag từ client | Attacker có thể tăng telemetry load | Sampling policy/quota tại ingress |
-| Copy toàn bộ baggage downstream | Baggage không đáng tin đi xa khỏi ranh giới | Allowlist, size cap, bỏ baggage không cần thiết |
-| Gắn email/account ID vào span name | Cardinality tăng và lộ danh tính | Span name ổn định, ID để ở audit store nếu cần |
-| Gộp KDF unavailable thành password sai | Khóa nhầm account, che lỗi hạ tầng | Phân loại mismatch và unavailable |
-| Dùng trace thay audit log | Sampling/retention làm mất sự kiện bảo mật | Audit event riêng, bền vững và có kiểm soát |
-| Ghi exception đầy đủ mà không review | Exception có thể chứa input/locals | Error enum và stack trace đã kiểm soát |
-| Chỉ redaction tại dashboard | Dữ liệu đã vào collector/backend | Không thu thập ở SDK, filter trước export |
-| Ghi SQL parameter values | Lộ account, token hoặc verifier | Tắt capture parameter hoặc dùng query metadata |
-| Không giới hạn baggage/header | Header bloat, parser abuse và ingest overload | Size/count limits và validation |
-| Trace exporter chậm làm treo login | Observability gây ảnh hưởng auth availability | Bounded queue, timeout, non-blocking export |
-| Giảm Argon2id cost để bù overhead tracing | Yếu đi khả năng chống dò đoán offline | Giảm instrumentation/sampling overhead, không hạ cost tùy tiện |
-| Dùng trace context để tin service downstream | Header không xác thực caller | mTLS/workload identity và authorization riêng |
-| Gửi trace production tới workspace chung | Mở rộng người có thể xem topology/metadata | Tách tenant/environment, IAM và retention |
+| Putting passwords in baggage for downstream use | Secrets spread across services and telemetry | Never propagate passwords; verify within owning service |
+| Recording encoded verifiers on spans | Creates extra copies vulnerable to offline guessing | Record only scheme/policy buckets if needed |
+| Capturing full HTTP request bodies | Exposes passwords, reset data, and PII | Disable body capture on auth endpoints |
+| Capturing `Authorization` and cookies | Leaks bearer/session tokens | Allowlist headers; redact in SDK |
+| Using trace IDs as session tokens | Confuses tracing metadata with credentials | Use CSPRNG session tokens and dedicated session handling |
+| Trusting client `sampled` flags | Attackers can inflate telemetry load | Enforce sampling policies/quotas at ingress |
+| Copying all baggage downstream | Untrusted baggage travels outside boundaries | Allowlist, cap sizes, drop unneeded baggage |
+| Embedding email/account IDs in span names | Explodes cardinality and exposes identity | Keep span names stable; store IDs in audit stores if needed |
+| Collapsing KDF unavailable into wrong password | Wrongfully locks accounts and hides outages | Separate `mismatch` from `unavailable` |
+| Replacing audit logs with traces | Sampling/retention drops security events | Maintain separate durable, controlled audit events |
+| Logging full exceptions without review | Exceptions may hold inputs/locals | Emit error enums and controlled stack traces |
+| Redacting only in the dashboard UI | Data already entered collectors/backends | Avoid SDK collection; filter before export |
+| Recording SQL parameter values | Leaks accounts, tokens, or verifiers | Disable parameter capture or log query metadata only |
+| Leaving baggage/header sizes unbounded | Header bloat, parser abuse, ingest overload | Enforce size/count caps and validation |
+| Slow trace exporters stalling logins | Observability degrades auth availability | Use bounded queues, timeouts, non-blocking export |
+| Lowering Argon2id cost to offset tracing overhead | Weakens offline guessing resistance | Trim instrumentation/sampling overhead; never drop cost arbitrarily |
+| Using trace context to trust downstream callers | Headers do not authenticate callers | Use mTLS/workload identity and explicit authorization |
+| Sending production traces to shared workspaces | Broadens who can inspect topology/metadata | Separate tenants/environments, IAM, and retention |
 
-## 22. Tình huống tự đánh giá
+## 22. Self-Assessment Scenarios
 
-### Tình huống A — Đưa password vào baggage
+### Scenario A — Putting Passwords into Baggage
 
-Một nhóm muốn downstream worker xác minh lại password nên đưa password vào W3C baggage để tự động propagate.
+A team wants a downstream worker to re-verify passwords, so it puts the password into W3C baggage for automatic propagation.
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** What is wrong here?
 
-**Gợi ý trả lời:** Baggage có thể được copy qua nhiều service, span và log. Không truyền plaintext password trong trace context hoặc queue. Password verify phải diễn ra trong luồng request được bảo vệ; nếu cần rehash, dùng candidate đã verify ngay trong service.
+**Suggested Answer:** Baggage can be copied across multiple services, spans, and logs. Never pass plaintext passwords in trace context or queues. Password verification must stay within the protected request path; if rehashing is needed, use the verified candidate directly inside that service.
 
-### Tình huống B — Trace ID làm session token
+### Scenario B — Trace ID as Session Token
 
-Frontend nhận trace ID từ response rồi gửi lại trong header ở request tiếp theo. Backend dùng ID đó để tìm session.
+The frontend reads the trace ID from a response and sends it back in a header on the next request. The backend looks up the session using that ID.
 
-**Câu hỏi:** Vì sao không an toàn?
+**Question:** Why is this unsafe?
 
-**Gợi ý trả lời:** Trace ID không phải bí mật xác thực và client có thể tự chọn/sửa. Session cần token ngẫu nhiên, entropy cao, cookie/header bảo vệ, expiration, rotation và revocation riêng.
+**Suggested Answer:** A trace ID is not an authentication secret, and clients can choose or alter it. Sessions require high-entropy random tokens, protected cookies/headers, expiration, rotation, and dedicated revocation.
 
-### Tình huống C — Remote sampled bit
+### Scenario C — Remote `sampled` Bit
 
-Một bot gửi hàng triệu login request với traceparent có sampled flag bật. Collector bắt đầu nhận lượng span tăng đột biến.
+A bot sends millions of login requests with `traceparent` having the `sampled` flag set. The collector suddenly experiences a spike in spans.
 
-**Câu hỏi:** Cần kiểm soát gì?
+**Question:** What controls are needed?
 
-**Gợi ý trả lời:** Sampler và quota tại ingress/SDK/collector, giới hạn request rate, không tin sampled bit bên ngoài vô điều kiện; tracing không được làm auth service quá tải.
+**Suggested Answer:** Enforce samplers and quotas at ingress/SDK/collector, enforce request rate limits, and never unconditionally honor external `sampled` bits; tracing must not overload the auth service.
 
-### Tình huống D — APM capture request body
+### Scenario D — APM Captures Request Bodies
 
-Dashboard không hiển thị password nhưng kiểm tra export cho thấy SDK đã gửi body đăng nhập tới collector.
+The dashboard hides passwords, yet an export inspection shows the SDK shipped login bodies to the collector.
 
-**Câu hỏi:** Chỉ ẩn field trên dashboard có đủ không?
+**Question:** Is hiding fields on the dashboard enough?
 
-**Gợi ý trả lời:** Không. Dữ liệu đã được thu thập và lưu ở backend. Tắt body capture/redact ở SDK trước export, rà collector, storage, backup và retention.
+**Suggested Answer:** No. The data was already collected and stored in the backend. Disable body capture/redact in the SDK before export, and audit collectors, storage, backups, and retention.
 
-### Tình huống E — KDF lỗi được ghi như password sai
+### Scenario E — KDF Failures Logged as Wrong Passwords
 
-Trace cho thấy 503 do thiếu RAM chạy Argon2id nhưng log nghiệp vụ ghi invalid_password, làm tài khoản bị lock.
+Traces show 503s caused by insufficient RAM for Argon2id, yet business logs record `invalid_password`, locking user accounts.
 
-**Câu hỏi:** Phải tách những kết quả nào?
+**Question:** Which outcomes must be separated?
 
-**Gợi ý trả lời:** Mismatch chỉ khi verify chạy đúng và candidate không khớp; unavailable khi KDF/DB/pepper/resource lỗi. Không tăng failure counter password khi không thể xác minh.
+**Suggested Answer:** `mismatch` applies only when verification runs properly and the candidate fails to match; `unavailable` covers KDF/DB/pepper/resource failures. Never increment password failure counters when verification could not run.
 
-### Tình huống F — Trace thay audit
+### Scenario F — Traces Replacing Audits
 
-Nhóm chỉ dùng sampled trace để ghi nhận sự kiện đổi password và thu hồi session.
+A team relies solely on sampled traces to record password changes and session revocations.
 
-**Câu hỏi:** Thiếu gì?
+**Question:** What is missing?
 
-**Gợi ý trả lời:** Trace có thể bị drop hoặc hết retention; cần audit event riêng, bền vững, có quyền truy cập, integrity và retention theo policy. Trace chỉ giúp liên kết thao tác.
+**Suggested Answer:** Traces can be dropped or age out of retention; dedicated durable audit events with access control, integrity, and policy-driven retention are required. Traces only link operations.
 
-### Tình huống G — SQL span lộ verifier
+### Scenario G — SQL Span Exposes Verifiers
 
-Instrumentation tự capture query result và ghi password_verifier vào span để debug lỗi database.
+Auto-instrumentation captures query results and writes `password_verifier` onto spans to debug DB issues.
 
-**Câu hỏi:** Có thể giữ lại vì verifier không phải plaintext không?
+**Question:** Can we keep it because verifiers are not plaintext?
 
-**Gợi ý trả lời:** Không. Verifier vẫn là dữ liệu xác thực nhạy cảm và có thể bị dò đoán offline. Chỉ ghi scheme, policy version, lỗi phân loại và timing; tắt result/parameter capture.
+**Suggested Answer:** No. Verifiers are still sensitive authentication data vulnerable to offline guessing. Log only scheme, policy version, classified errors, and timing; disable result and parameter capture.
 
-### Tình huống H — Baggage từ tenant khác
+### Scenario H — Baggage from Another Tenant
 
-Message queue nhận baggage tenant từ producer bên ngoài và worker dùng nó để chọn tenant database.
+A message queue receives a tenant baggage value from an external producer and the worker uses it to pick the tenant database.
 
-**Câu hỏi:** Có thể tin baggage không?
+**Question:** Can baggage be trusted?
 
-**Gợi ý trả lời:** Không. Baggage là metadata propagation, không phải identity hay authorization. Tenant phải được xác thực từ message contract/workload identity và policy riêng; baggage chỉ có thể là metadata quan sát sau khi đã kiểm tra.
+**Suggested Answer:** No. Baggage is propagation metadata, not identity or authorization. Tenants must be verified via message contracts/workload identity and explicit policy; baggage can only serve as observational metadata after verification.
 
-## 23. Checklist triển khai Trace context cho dịch vụ xác thực
+## 23. Checklist for Implementing Trace Context in Auth Services
 
-1. **Mục đích rõ:** dùng trace để liên kết span và đo latency; không dùng làm credential, session hay bằng chứng phân quyền.
-2. **Propagation chuẩn:** dùng W3C Trace Context/OpenTelemetry propagator được duy trì, không tự parse header.
-3. **Ingress trust policy:** quyết định tiếp tục hay tạo trace mới; không tin remote sampling/baggage mù quáng.
-4. **Giới hạn đầu vào:** header size/count, baggage key/value và parser failure.
-5. **Baggage mặc định tối thiểu:** allowlist; không email, account ID, password, verifier, pepper, token hay MFA secret.
-6. **Span name ổn định:** không nhúng PII hoặc ID động; cardinality thấp.
-7. **Attributes an toàn:** enum, scheme, policy version và kết quả tổng quát nếu cần.
-8. **Không capture body:** tắt request/response body trên login/reset/MFA endpoints.
-9. **Header allowlist:** loại Authorization, Cookie, Set-Cookie và header mang credential.
-10. **Database instrumentation:** không capture SQL parameter values, verifier result hoặc pepper.
-11. **Exception hygiene:** không ghi locals/input/raw exception message chưa review.
-12. **KDF timing:** span riêng cho verify/rehash; không log password hoặc full PHC string.
-13. **Kết quả chính xác:** mismatch khác unavailable, rate-limited, stale và MFA pending.
-14. **Async propagation:** truyền trace headers trong queue, payload không chứa plaintext password.
-15. **Sampling và quota:** local policy, bounded exporter/collector, chống trace flooding.
-16. **Không thay audit:** sự kiện bảo mật quan trọng có audit store riêng.
-17. **Bảo vệ backend:** IAM, tách environment/tenant, retention, encryption và audit export.
-18. **Kiểm thử redaction:** canary secrets giả xuyên SDK, collector, backend, logs và backup.
-19. **Đo overhead:** latency, CPU, memory, queue và ingest khi auth load tăng.
-20. **Fail safely:** collector down không làm auth treo vô hạn hoặc bỏ verify/MFA.
+1. **Clear purpose:** use traces to link spans and measure latency; never as credentials, sessions, or authorization proof.
+2. **Standard propagation:** use maintained W3C Trace Context/OpenTelemetry propagators; never hand-parse headers.
+3. **Ingress trust policy:** decide whether to continue or start fresh traces; never blindly trust remote sampling or baggage.
+4. **Input bounds:** cap header sizes/counts, baggage keys/values, and handle parser failures safely.
+5. **Minimal default baggage:** allowlist only; never emails, account IDs, passwords, verifiers, peppers, tokens, or MFA secrets.
+6. **Stable span names:** never embed PII or dynamic IDs; keep cardinality low.
+7. **Safe attributes:** enums, schemes, policy versions, and coarse outcomes when needed.
+8. **No body capture:** disable request/response body capture on login, reset, and MFA endpoints.
+9. **Header allowlist:** exclude `Authorization`, `Cookie`, `Set-Cookie`, and credential-bearing headers.
+10. **Database instrumentation:** never capture SQL parameter values, verifier results, or peppers.
+11. **Exception hygiene:** never record unreviewed locals, inputs, or raw exception messages.
+12. **KDF timing:** separate spans for verify/rehash; never log passwords or full PHC strings.
+13. **Accurate outcomes:** distinguish mismatch from unavailable, rate-limited, stale, and MFA pending.
+14. **Async propagation:** propagate trace headers through queues without putting plaintext passwords in payloads.
+15. **Sampling and quotas:** local policies, bounded exporters/collectors, trace-flooding protection.
+16. **Never replace audits:** store critical security events in a separate audit store.
+17. **Backend security:** IAM, environment/tenant isolation, retention, encryption, and export auditing.
+18. **Redaction testing:** test synthetic canary secrets end-to-end across SDKs, collectors, backends, logs, and backups.
+19. **Measure overhead:** track latency, CPU, memory, queues, and ingest under rising auth load.
+20. **Fail safely:** collector outages must neither hang auth indefinitely nor skip verify/MFA.
 
-**Trace context giúp quan sát một luồng xác thực xuyên nhiều thành phần, nhưng không cần biết bí mật nào đã được nhập.** Hãy truyền trace ID/span ID theo chuẩn, đặt span quanh database lookup, password KDF, rehash và MFA, ghi kết quả bằng enum có cardinality thấp, giới hạn baggage và tin cậy header theo ranh giới hệ thống. Khi kết hợp **không thu thập credential ở SDK, redaction trước export, audit log riêng, sampling có quota và kiểm thử canary secret**, đội vận hành có thể điều tra latency/lỗi mà không biến telemetry thành một kho password verifier hoặc token thứ hai.
+**Trace context makes authentication flows observable across multiple components without needing to know what secrets were entered.** Propagate standard trace IDs and span IDs, wrap database lookups, password KDFs, rehashes, and MFA in spans, record outcomes with low-cardinality enums, restrict baggage, and enforce header trust at system boundaries. By combining **no credential collection in SDKs, pre-export redaction, dedicated audit logs, quota-bounded sampling, and synthetic canary testing**, operations teams can diagnose latency and errors without turning telemetry into a second store of password verifiers or tokens.

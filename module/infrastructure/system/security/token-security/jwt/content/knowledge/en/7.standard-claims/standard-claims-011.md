@@ -1,10 +1,10 @@
-# Phân biệt claim chuẩn của JWT với claim riêng của từng giao thức
+# Distinguishing Standard JWT Claims from Protocol-Specific Claims
 
-## 1. JWT là định dạng chứa claims, không tự định nghĩa toàn bộ ý nghĩa của chúng
+## 1. JWT Is a Claim Container Format—It Does Not Define All Claim Meanings
 
-JSON Web Token (JWT) là một định dạng biểu diễn claims dưới dạng JSON và bảo vệ chúng bằng cơ chế như chữ ký/MAC của JWS hoặc mã hóa của JWE. JWT cung cấp cấu trúc để mang thông tin; **ý nghĩa cụ thể của từng claim còn phụ thuộc vào chuẩn JWT, giao thức hoặc profile đang sử dụng và hợp đồng giữa bên phát hành với bên nhận**.
+A JSON Web Token (JWT) is a format for representing claims as JSON and protecting them via mechanisms such as a JWS signature/MAC or JWE encryption. JWT provides the structure for carrying information; **the exact semantics of each claim also depend on the JWT specification, the protocol or profile in use, and the contract between issuer and recipient**.
 
-Ví dụ, hai token đều có thể chứa:
+For example, two tokens might both contain:
 
 ```json
 {
@@ -13,43 +13,43 @@ Ví dụ, hai token đều có thể chứa:
 }
 ```
 
-Nhưng nếu một hệ thống định nghĩa `role` là quyền quản trị toàn bộ tổ chức, còn hệ thống khác định nghĩa nó là quyền quản trị một dự án, cùng một tên claim không có nghĩa hai giá trị mang cùng phạm vi quyền. Bên nhận không được tự suy diễn ý nghĩa chỉ từ tên claim.
+Yet if one system defines `role` as organization-wide admin rights while another defines it as admin rights for a single project, having the same claim name does not mean the two values carry the same privilege scope. The recipient must never infer meaning solely from a claim's name.
 
-Khi đọc một JWT, cần xác định ba lớp thông tin:
+When reading a JWT, identify three layers of information:
 
-1. **Claim được định nghĩa bởi JWT:** ý nghĩa chung trong chuẩn JWT, ví dụ `iss`, `sub`, `aud`, `exp`.
-2. **Claim được định nghĩa bởi giao thức/profile:** ý nghĩa được quy định trong một chuẩn sử dụng JWT, ví dụ `auth_time` trong OpenID Connect hoặc `client_id` trong JWT access token profile.
-3. **Claim riêng của ứng dụng/tích hợp:** ý nghĩa do các bên thống nhất, ví dụ `tenant_id`, `roles`, `department`.
+1. **JWT-defined claims:** general meaning in the JWT standard, such as `iss`, `sub`, `aud`, `exp`.
+2. **Protocol/profile-defined claims:** meaning governed by a specification built on JWT, such as `auth_time` in OpenID Connect or `client_id` in the JWT access token profile.
+3. **Application/integration-specific claims:** meaning agreed upon by integrating parties, such as `tenant_id`, `roles`, `department`.
 
-Các lớp này có thể cùng xuất hiện trong một payload. Điều quan trọng là biết chuẩn nào chịu trách nhiệm định nghĩa ý nghĩa và quy tắc xác minh cho từng claim.
+All three layers can coexist in a single payload. What matters is knowing which specification defines the meaning and verification rules for each claim.
 
-## 2. Các nhóm tên claim trong RFC 7519
+## 2. Claim Name Categories in RFC 7519
 
-[RFC 7519, mục 4](https://www.rfc-editor.org/rfc/rfc7519#section-4) chia claim name thành ba nhóm: registered claim names, public claim names và private claim names.
+[RFC 7519, Section 4](https://www.rfc-editor.org/rfc/rfc7519#section-4) divides claim names into three classes: registered claim names, public claim names, and private claim names.
 
 ### Registered Claim Names
 
-Đây là các tên claim được định nghĩa trong chuẩn JWT hoặc được đăng ký trong hệ thống đăng ký claim tương ứng. Những tên cốt lõi được RFC 7519 định nghĩa gồm:
+These are claim names defined in the JWT specification or registered in the corresponding claim registry. The core names defined by RFC 7519 are:
 
-| Claim | Ý nghĩa tổng quát |
+| Claim | General meaning |
 | --- | --- |
-| `iss` | Issuer – bên phát hành JWT |
-| `sub` | Subject – chủ thể mà JWT nói đến |
-| `aud` | Audience – đối tượng nhận dự kiến |
-| `exp` | Expiration Time – thời điểm hết hạn |
-| `nbf` | Not Before – thời điểm bắt đầu có hiệu lực |
-| `iat` | Issued At – thời điểm phát hành |
-| `jti` | JWT ID – định danh JWT cụ thể |
+| `iss` | Issuer – principal that issued the JWT |
+| `sub` | Subject – principal the JWT refers to |
+| `aud` | Audience – intended recipients |
+| `exp` | Expiration Time – time when the token expires |
+| `nbf` | Not Before – time when the token becomes valid |
+| `iat` | Issued At – time when the token was issued |
+| `jti` | JWT ID – unique identifier for the specific JWT |
 
-Các claim này có ý nghĩa chung được chuẩn hóa để nhiều hệ thống có thể hiểu thống nhất. Tuy nhiên, **registered không đồng nghĩa với bắt buộc**. Ở cấp JWT tổng quát, RFC 7519 xem các claim này là tùy chọn; một profile hoặc ứng dụng có thể yêu cầu một hay nhiều claim phải có mặt.
+These claims have standardized general meanings so diverse systems can interpret them uniformly. However, **registered does not mean mandatory**. At the generic JWT level, RFC 7519 treats these claims as optional; a profile or application may require one or more of them to be present.
 
-Ví dụ, một JWT tối giản vẫn có thể không chứa `iat` hoặc `jti` nếu profile mà nó tuân theo không yêu cầu. Ngược lại, một profile access token cụ thể có thể yêu cầu các claim này.
+For instance, a minimal JWT might omit `iat` or `jti` if the profile it follows does not require them. Conversely, a specific access token profile may mandate them.
 
 ### Public Claim Names
 
-Public claim names là tên được sử dụng công khai và cần được đặt theo cách giảm nguy cơ xung đột. RFC 7519 khuyến nghị dùng tên có tính **collision-resistant**, chẳng hạn tên gắn với namespace do tổ chức kiểm soát hoặc URI mà tổ chức sở hữu.
+Public claim names are used publicly and must be chosen to minimize collision risk. RFC 7519 recommends **collision-resistant** names, such as names tied to an organization-controlled namespace or a URI owned by the organization.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -58,13 +58,13 @@ Ví dụ minh họa:
 }
 ```
 
-Tên dạng URI ở đây giúp tránh đụng tên với claim do tổ chức khác định nghĩa. Nó không có nghĩa bên nhận được phép tự truy cập URI đó hoặc tin claim chỉ vì chuỗi trông giống URL.
+The URI-shaped name here avoids colliding with claims defined by other organizations. It does not mean the recipient is permitted to fetch that URI or trust the claim simply because the string resembles a URL.
 
 ### Private Claim Names
 
-Private claim names là tên do các bên phát hành và nhận thống nhất để trao đổi dữ liệu riêng. Chúng không có cơ chế namespace chống xung đột như public claim names.
+Private claim names are agreed upon between producer and consumer to exchange private data. They have no built-in collision-resistant namespace like public claim names.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -74,67 +74,67 @@ Ví dụ:
 }
 ```
 
-Các tên như `tenant_id`, `roles`, `department` chỉ có ý nghĩa theo hợp đồng của hệ thống phát hành và nhận. Nếu nhiều tổ chức hoặc nhiều giao thức cùng dùng một tên cho ý nghĩa khác nhau, có thể xảy ra xung đột hoặc hiểu nhầm.
+Names like `tenant_id`, `roles`, and `department` have meaning only under the producer/consumer contract. If multiple organizations or protocols use the same name for different semantics, collisions or misinterpretation can occur.
 
-| Nhóm tên | Ai xác định ý nghĩa? | Mục tiêu chính | Ví dụ |
+| Name class | Who defines the meaning? | Primary goal | Example |
 | --- | --- | --- | --- |
-| Registered | Chuẩn JWT hoặc đặc tả đã đăng ký | Có ý nghĩa chuẩn hóa | `iss`, `sub`, `aud`, `exp` |
-| Public | Tổ chức/chuẩn công khai có namespace chống xung đột | Tránh đụng tên giữa các bên | `https://claims.example.com/tenant_id` |
-| Private | Các bên tích hợp thống nhất | Trao đổi dữ liệu riêng | `tenant_id`, `roles` |
+| Registered | JWT spec or registered specification | Standardized semantics | `iss`, `sub`, `aud`, `exp` |
+| Public | Organization/public spec with collision-resistant namespace | Avoid name collisions across parties | `https://claims.example.com/tenant_id` |
+| Private | Integrating parties by agreement | Exchange private data | `tenant_id`, `roles` |
 
-## 3. Phân biệt “registered claim” với “claim của giao thức”
+## 3. Distinguishing "Registered Claim" from "Protocol-Defined Claim"
 
-Hai khái niệm này không phải lúc nào cũng loại trừ nhau.
+These two concepts are not always mutually exclusive.
 
-- **Registered claim** nói về trạng thái tên claim được chuẩn hóa/đăng ký và định nghĩa trong hệ sinh thái JWT.
-- **Protocol-defined claim** nói về nơi quy định ý nghĩa và cách dùng claim trong một giao thức cụ thể.
+- **Registered claim** refers to the claim name's standardized/registered status and definition in the JWT ecosystem.
+- **Protocol-defined claim** refers to where the claim's semantics and usage rules are specified for a particular protocol.
 
-Một claim có thể được định nghĩa bởi giao thức và đồng thời có tên trong IANA JWT Claims Registry. Việc một tên xuất hiện trong registry không có nghĩa mọi loại JWT đều phải chứa claim đó hoặc áp dụng cùng một quy tắc nghiệp vụ.
+A claim can be defined by a protocol and simultaneously listed in the IANA JWT Claims Registry. Appearing in the registry does not mean every type of JWT must carry that claim or enforce the same business rule.
 
-Ví dụ, OpenID Connect định nghĩa `auth_time` cho ID Token. Một hệ thống chỉ xử lý JWT access token theo profile khác không được tự hiểu `auth_time` như một điều kiện chung bắt buộc của mọi JWT. Ngược lại, một client OpenID Connect phải tuân thủ cách diễn giải `auth_time` trong OpenID Connect khi claim này được yêu cầu.
+For example, OpenID Connect defines `auth_time` for ID Tokens. A system processing only JWT access tokens under a different profile must not treat `auth_time` as a universal mandatory condition for all JWTs. Conversely, an OpenID Connect client must follow OpenID Connect's interpretation of `auth_time` when that claim is requested.
 
-Do đó, khi gặp claim chưa quen, hãy hỏi:
+Therefore, when encountering an unfamiliar claim, ask:
 
-1. Tên claim có được JWT core định nghĩa không?
-2. Tên claim có được đăng ký trong IANA JWT Claims Registry không, và registry dẫn tới đặc tả nào?
-3. Giao thức/profile hiện tại có định nghĩa claim này không?
-4. Claim là bắt buộc, tùy chọn hay chỉ bắt buộc trong một điều kiện cụ thể?
-5. Bên nhận cần xác minh giá trị bằng quy tắc nào?
+1. Is the claim name defined by core JWT?
+2. Is the claim name registered in the IANA JWT Claims Registry, and which specification does the registry reference?
+3. Does the current protocol/profile define this claim?
+4. Is the claim mandatory, optional, or conditionally mandatory?
+5. By what rules must the recipient validate its value?
 
-Không phân loại claim chỉ bằng cách nhìn tên hoặc đoán rằng nó “trông có vẻ chuẩn”.
+Never classify a claim merely by eyeballing its name or guessing that it "looks standard."
 
-## 4. Claim chuẩn của JWT không đồng nghĩa với claim bắt buộc
+## 4. Standard JWT Claims Are Not Synonymous with Mandatory Claims
 
-RFC 7519 định nghĩa ý nghĩa của các registered claims nhưng không bắt buộc mọi JWT phải chứa tất cả chúng. Tính bắt buộc được quyết định bởi profile, giao thức hoặc hợp đồng triển khai.
+RFC 7519 defines the semantics of registered claims without requiring every JWT to carry all of them. Whether a claim is mandatory is decided by the profile, protocol, or deployment contract.
 
-Ví dụ:
+Examples:
 
-| Bối cảnh | Quy tắc về claim |
+| Context | Claim rules |
 | --- | --- |
-| JWT tổng quát theo RFC 7519 | `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` đều là claim tùy chọn ở cấp định dạng tổng quát |
-| JWT access token theo RFC 9068 | Profile yêu cầu một tập claim cụ thể, bao gồm `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti` |
-| OpenID Connect ID Token | Bắt buộc có `iss`, `sub`, `aud`, `exp`, `iat`; một số claim khác được yêu cầu theo điều kiện của giao thức |
-| JWT nội bộ của ứng dụng | Yêu cầu phụ thuộc hợp đồng và chính sách của hệ thống |
+| Generic JWT per RFC 7519 | `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` are all optional at the generic format level |
+| JWT access token per RFC 9068 | Profile mandates a specific claim set, including `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti` |
+| OpenID Connect ID Token | Mandatory `iss`, `sub`, `aud`, `exp`, `iat`; several other claims are conditionally required by the protocol |
+| Application-internal JWT | Requirements depend on system contract and policy |
 
-Một validator không nên áp dụng một danh sách claim cố định cho mọi JWT. Trước hết phải biết token thuộc loại nào, được phát hành theo profile nào và tài nguyên nào sẽ nhận token.
+A validator must not apply one fixed claim checklist to every JWT. It must first know which token type, which profile, and which receiving resource the token belongs to.
 
-## 5. Ví dụ: claim trong JWT access token theo OAuth 2.0
+## 5. Example: Claims in OAuth 2.0 JWT Access Tokens
 
-[RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) quy định một profile để biểu diễn OAuth 2.0 access token bằng JWT. Profile này sử dụng các claim JWT cốt lõi và bổ sung quy tắc cho ngữ cảnh access token.
+[RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068) defines a profile for representing OAuth 2.0 access tokens as JWTs. This profile uses core JWT claims and adds rules for the access token context.
 
-Các claim bắt buộc trong profile bao gồm:
+Mandatory claims in the profile include:
 
-| Claim | Vai trò trong profile access token |
+| Claim | Role in the access token profile |
 | --- | --- |
-| `iss` | Authorization server phát hành token |
-| `exp` | Thời điểm access token hết hạn |
-| `aud` | Resource server hoặc tài nguyên dự kiến nhận token |
-| `sub` | Chủ thể của access token |
-| `client_id` | Client đã yêu cầu token |
-| `iat` | Thời điểm token được phát hành |
-| `jti` | Định danh access token |
+| `iss` | Authorization server that issued the token |
+| `exp` | Expiration time of the access token |
+| `aud` | Intended resource server or resource |
+| `sub` | Subject of the access token |
+| `client_id` | Client that requested the token |
+| `iat` | Time when the token was issued |
+| `jti` | Access token identifier |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -149,44 +149,44 @@ Ví dụ minh họa:
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `iss`, `sub`, `aud`, `iat`, `exp`, `jti` là các registered claims JWT cốt lõi.
-- `client_id` được profile access token quy định để xác định OAuth client.
-- `scope` biểu diễn phạm vi quyền theo cách profile và authorization server thống nhất; nó không phải một trong bảy registered claims cốt lõi của RFC 7519.
+- `iss`, `sub`, `aud`, `iat`, `exp`, `jti` are core JWT registered claims.
+- `client_id` is specified by the access token profile to identify the OAuth client.
+- `scope` represents permission scopes as agreed by the profile and authorization server; it is not one of the seven core registered claims of RFC 7519.
 
-Profile còn quy định cách nhận diện loại token qua JOSE header `typ`, thường dùng giá trị `at+jwt` hoặc media type tương ứng theo RFC 9068. `typ` nằm trong header, không phải payload claim.
+The profile also specifies identifying the token type via the JOSE header `typ`, typically using `at+jwt` or the corresponding media type per RFC 9068. `typ` sits in the header, not in payload claims.
 
-### Vì sao không thể chỉ kiểm tra chữ ký?
+### Why Checking Only the Signature Is Not Enough
 
-Một JWT có chữ ký hợp lệ vẫn có thể không phải access token dành cho API hiện tại. Resource server cần xác minh đúng issuer, audience, loại token, thời hạn và các claim bắt buộc theo RFC 9068. Một ID Token của OpenID Connect hoặc JWT nội bộ khác không được chấp nhận làm access token chỉ vì cùng được ký bởi một hệ thống tin cậy.
+A JWT with a valid signature might still not be an access token intended for the current API. The resource server must verify the right issuer, audience, token type, lifetime, and mandatory claims per RFC 9068. An OpenID Connect ID Token or another internal JWT must not be accepted as an access token merely because it was signed by a trusted system.
 
-## 6. Ví dụ: claim trong OpenID Connect ID Token
+## 6. Example: Claims in OpenID Connect ID Tokens
 
-OpenID Connect (OIDC) là một giao thức xác thực xây dựng trên OAuth 2.0. ID Token là JWT chứa các claims về sự kiện xác thực và chủ thể được xác thực.
+OpenID Connect (OIDC) is an authentication protocol built on OAuth 2.0. An ID Token is a JWT containing claims about the authentication event and the authenticated subject.
 
-Theo [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html#IDToken), các claim bắt buộc của ID Token gồm:
+Per [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html#IDToken), mandatory ID Token claims include:
 
-| Claim | Ý nghĩa trong ID Token |
+| Claim | Meaning in an ID Token |
 | --- | --- |
-| `iss` | OpenID Provider phát hành ID Token |
-| `sub` | Subject Identifier của người dùng |
-| `aud` | Client ID của bên nhận dự kiến; có thể có nhiều audience theo quy tắc OIDC |
-| `exp` | Thời điểm ID Token hết hạn |
-| `iat` | Thời điểm ID Token được phát hành |
+| `iss` | OpenID Provider issuing the ID Token |
+| `sub` | Subject Identifier of the user |
+| `aud` | Client ID of the intended recipient; may have multiple audiences per OIDC rules |
+| `exp` | Expiration time of the ID Token |
+| `iat` | Time when the ID Token was issued |
 
-Các claim khác có thể được yêu cầu tùy điều kiện:
+Other claims may be required conditionally:
 
-| Claim | Ý nghĩa | Khi nào cần chú ý? |
+| Claim | Meaning | When to pay attention |
 | --- | --- | --- |
-| `auth_time` | Thời điểm người dùng thực sự được xác thực | Phải có khi request dùng `max_age`; client xác minh độ mới của lần xác thực |
-| `nonce` | Giá trị liên kết ID Token với Authentication Request | Nếu request gửi `nonce`, ID Token phải trả lại giá trị phù hợp để client đối chiếu |
-| `acr` | Authentication Context Class Reference | Diễn tả ngữ cảnh/phương pháp mức xác thực theo quy ước OIDC/OP |
-| `amr` | Authentication Methods References | Mô tả các phương thức xác thực đã dùng |
-| `azp` | Authorized party | Dùng trong các trường hợp OIDC quy định, đặc biệt khi có nhiều audience |
-| `at_hash` | Hash của access token liên quan | Được xác minh trong các luồng OIDC áp dụng |
+| `auth_time` | Time when the user actually authenticated | Required when the request uses `max_age`; client verifies authentication freshness |
+| `nonce` | Value binding the ID Token to the Authentication Request | If the request sent `nonce`, the ID Token must return the matching value for client verification |
+| `acr` | Authentication Context Class Reference | Expresses authentication context/assurance level per OIDC/OP convention |
+| `amr` | Authentication Methods References | Describes authentication methods used |
+| `azp` | Authorized party | Used in OIDC-specified scenarios, especially with multiple audiences |
+| `at_hash` | Hash of the associated access token | Verified in applicable OIDC flows |
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -202,26 +202,26 @@ Ví dụ minh họa:
 }
 ```
 
-`auth_time` không giống `iat`: ID Token có thể được phát hành sau lần xác thực người dùng. Nếu client yêu cầu xác thực mới bằng `max_age`, chỉ kiểm tra `iat` không đủ để chứng minh người dùng vừa xác thực.
+`auth_time` is not the same as `iat`: an ID Token can be issued after user authentication occurred. If the client requests recent authentication via `max_age`, checking `iat` alone is insufficient to prove the user just authenticated.
 
-Các claim OIDC không phải là yêu cầu chung cho mọi JWT. Một resource server chỉ xử lý access token không được mặc định yêu cầu `nonce` hoặc `auth_time` theo quy tắc ID Token.
+OIDC claims are not universal requirements for all JWTs. A resource server handling only access tokens must not require `nonce` or `auth_time` by ID Token rules by default.
 
-## 7. Ví dụ: claim trong DPoP proof JWT
+## 7. Example: Claims in DPoP Proof JWTs
 
-Demonstrating Proof of Possession (DPoP), được định nghĩa trong [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449), dùng một JWT proof để chứng minh client đang sở hữu khóa riêng tương ứng với khóa công khai được khai báo trong proof.
+Demonstrating Proof of Possession (DPoP), defined in [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449), uses a proof JWT to demonstrate that the client holds the private key corresponding to the public key declared in the proof.
 
-DPoP proof là một loại JWT có quy tắc riêng. Các claim quan trọng gồm:
+A DPoP proof is a distinct kind of JWT with its own rules. Key claims include:
 
-| Claim | Vai trò trong DPoP proof |
+| Claim | Role in a DPoP proof |
 | --- | --- |
-| `jti` | Định danh duy nhất của proof; hỗ trợ phát hiện proof bị phát lại |
-| `htm` | HTTP method của request được proof ràng buộc |
-| `htu` | HTTP URI của request được proof ràng buộc theo quy tắc DPoP |
-| `iat` | Thời điểm tạo proof |
-| `ath` | Hash access token, được yêu cầu khi proof gửi cùng access token đến resource server |
-| `nonce` | Challenge do authorization server hoặc resource server cung cấp trong các trường hợp áp dụng |
+| `jti` | Unique identifier of the proof; supports detecting replayed proofs |
+| `htm` | HTTP method of the request to which the proof is bound |
+| `htu` | HTTP URI of the request to which the proof is bound per DPoP rules |
+| `iat` | Time when the proof was created |
+| `ath` | Access token hash, required when the proof accompanies an access token to a resource server |
+| `nonce` | Challenge supplied by the authorization server or resource server when applicable |
 
-Ví dụ rút gọn:
+Compact example:
 
 ```json
 {
@@ -234,26 +234,26 @@ Ví dụ rút gọn:
 }
 ```
 
-DPoP còn quy định JOSE header của proof, bao gồm `typ: dpop+jwt`, thuật toán bất đối xứng được hỗ trợ và thông tin khóa công khai phù hợp. Đây là header parameters, không phải payload claims.
+DPoP also specifies the proof's JOSE header, including `typ: dpop+jwt`, supported asymmetric algorithms, and appropriate public-key information. Those are header parameters, not payload claims.
 
-Điểm quan trọng: `jti` trong một DPoP proof nhận diện proof cụ thể, trong khi `jti` trong access token nhận diện access token. Một access token có thể được dùng qua nhiều request, còn proof cần được tạo và xác minh theo quy tắc riêng cho từng request. Không áp dụng chính sách one-time-use của proof lên access token chỉ vì cả hai đều có claim `jti`.
+Key point: `jti` in a DPoP proof identifies that specific proof, whereas `jti` in an access token identifies the access token. An access token may be reused across multiple requests, whereas proofs must be generated and verified per-request under their own rules. Do not apply a proof's one-time-use policy to an access token simply because both carry a `jti` claim.
 
-## 8. Claim chuẩn, claim mở rộng và claim riêng của ứng dụng
+## 8. Standard Claims, Extension Claims, and Application-Specific Claims
 
-Không phải mọi claim không nằm trong bảy claim cốt lõi đều là claim tự tạo tùy ý. Có thể phân biệt theo nguồn định nghĩa:
+Not every claim outside the core seven is an ad-hoc custom claim. They can be distinguished by defining authority:
 
-| Ví dụ | Nguồn định nghĩa | Phạm vi sử dụng |
+| Example | Defining authority | Scope of use |
 | --- | --- | --- |
-| `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` | RFC 7519 | JWT tổng quát |
-| `client_id`, `scope` trong JWT access token | RFC 9068/profile OAuth | JWT access token theo profile |
-| `auth_time`, `nonce`, `acr`, `amr`, `azp` | OpenID Connect Core | OIDC ID Token và luồng xác thực OIDC tương ứng |
-| `htm`, `htu`, `ath` trong proof | RFC 9449 | DPoP proof JWT |
-| `cnf` | RFC 7800 và các profile sử dụng confirmation claim | Ràng buộc token với khóa hoặc thông tin xác nhận |
-| `roles`, `groups`, `tenant_id`, `department` | Hợp đồng ứng dụng hoặc profile riêng | Chỉ các bên đã thống nhất mới diễn giải |
+| `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` | RFC 7519 | Generic JWT |
+| `client_id`, `scope` in JWT access tokens | RFC 9068 / OAuth profiles | Profile-compliant JWT access tokens |
+| `auth_time`, `nonce`, `acr`, `amr`, `azp` | OpenID Connect Core | OIDC ID Tokens and corresponding OIDC auth flows |
+| `htm`, `htu`, `ath` in proofs | RFC 9449 | DPoP proof JWTs |
+| `cnf` | RFC 7800 and profiles using confirmation claims | Binding tokens to keys or confirmation data |
+| `roles`, `groups`, `tenant_id`, `department` | Application contract or custom profile | Interpreted only by agreeing parties |
 
-Một claim mở rộng có thể được chuẩn hóa trong một RFC hoặc giao thức mà không trở thành yêu cầu chung của mọi JWT. Ví dụ, `auth_time` có ý nghĩa rõ trong OIDC; một hệ thống không dùng OIDC không được tự gán cho nó cùng ngữ nghĩa nếu không có hợp đồng tương ứng.
+An extension claim can be standardized in an RFC or protocol without becoming a universal requirement for every JWT. For instance, `auth_time` has clear semantics in OIDC; a non-OIDC system must not ascribe the same semantics to it without a corresponding contract.
 
-### Ví dụ claim `roles`
+### Example: The `roles` Claim
 
 Payload:
 
@@ -264,20 +264,20 @@ Payload:
 }
 ```
 
-Tên `roles` tự nó không xác định:
+The name `roles` does not on its own specify:
 
-- `admin` quản trị toàn hệ thống hay chỉ một tenant.
-- Role được kế thừa hay gán trực tiếp.
-- Role có hiệu lực trên mọi API hay chỉ một tài nguyên.
-- Bên nhận phải kết hợp role với `aud`, `scope` hoặc policy nào.
+- Whether `admin` administers the whole system or only a single tenant.
+- Whether roles are inherited or directly assigned.
+- Whether roles apply across all APIs or only a single resource.
+- How the recipient must combine roles with `aud`, `scope`, or policies.
 
-Các bên phải định nghĩa schema, kiểu dữ liệu, phạm vi, cách cập nhật và cách xử lý khi claim thiếu hoặc không hợp lệ. Nếu claim có ý nghĩa bảo mật, cần xác minh nó từ issuer tin cậy và ràng buộc với đúng loại token/audience.
+Parties must define schema, data types, scoping, update rules, and handling when claims are missing or invalid. If a claim carries security impact, verify it comes from a trusted issuer and is bound to the right token type and audience.
 
-## 9. Phân biệt payload claims với JOSE header parameters
+## 9. Distinguishing Payload Claims from JOSE Header Parameters
 
-JWT được bảo vệ bằng JOSE có header riêng và payload chứa claims. Một số tên nhìn giống thông tin của token nhưng nằm ở header, không phải payload.
+JOSE-protected JWTs have a separate header and a payload carrying claims. Several fields look like token metadata yet reside in the header rather than the payload.
 
-Ví dụ JWS:
+JWS header example:
 
 ```json
 {
@@ -287,67 +287,67 @@ Ví dụ JWS:
 }
 ```
 
-Đây là JOSE header:
+These are JOSE header parameters:
 
-| Header parameter | Mục đích |
+| Header parameter | Purpose |
 | --- | --- |
-| `alg` | Thuật toán bảo vệ mật mã được khai báo trong header; verifier vẫn phải áp dụng allowlist thuật toán riêng |
-| `typ` | Loại nội dung/token theo ngữ cảnh JOSE/profile, ví dụ `at+jwt` hoặc `dpop+jwt` |
-| `kid` | Gợi ý định danh khóa để lựa chọn khóa trong tập khóa tin cậy |
+| `alg` | Cryptographic protection algorithm declared in the header; the verifier must still enforce its own algorithm allowlist |
+| `typ` | Content/token type in the JOSE/profile context, such as `at+jwt` or `dpop+jwt` |
+| `kid` | Key-identifier hint for selecting a key from the trusted key set |
 
-Chúng không phải payload claims. Ngược lại, `iss`, `sub`, `aud`, `exp`, `iat`, `jti` thường nằm trong payload claims.
+They are not payload claims. Conversely, `iss`, `sub`, `aud`, `exp`, `iat`, and `jti` normally live in payload claims.
 
-Không nhầm `typ` với claim `type` do ứng dụng tự định nghĩa. `typ` là JOSE header parameter; `type` trong payload chỉ có ý nghĩa nếu một profile hoặc ứng dụng quy định.
+Do not confuse `typ` with an application-defined payload claim `type`. `typ` is a JOSE header parameter; `type` in the payload has meaning only if defined by a profile or application.
 
-Header cũng không tự tạo ra niềm tin. Không chọn thuật toán hoặc nguồn khóa tùy ý chỉ vì token tự khai báo `alg`, `kid`, `jku` hay `x5u`; xác minh theo cấu hình và chính sách tin cậy của verifier.
+Headers also do not establish trust by themselves. Never select arbitrary algorithms or key sources just because a token declares `alg`, `kid`, `jku`, or `x5u`; verify against the verifier's trust configuration and policy.
 
-## 10. Cách xác định claim nào cần được kiểm tra
+## 10. How to Determine Which Claims Must Be Checked
 
-Một validator nên bắt đầu từ loại token và tài nguyên nhận, không bắt đầu bằng việc chấp nhận mọi JWT có chữ ký hợp lệ.
+A validator should start from the token type and receiving resource—not by accepting any JWT with a valid signature.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. **Xác định token type/profile:** access token theo RFC 9068, OIDC ID Token, DPoP proof hay JWT nội bộ.
-2. **Xác định issuer và đối tượng nhận kỳ vọng:** cấu hình tin cậy phải đến từ hệ thống quản trị, không lấy từ claim chưa xác minh để tự tạo trust.
-3. **Xác minh bảo vệ mật mã:** kiểm tra chữ ký/MAC hoặc JWE theo thuật toán và khóa được phép.
-4. **Kiểm tra các claim bắt buộc của profile:** không dùng một danh sách chung cho tất cả loại JWT.
-5. **Kiểm tra kiểu và ngữ nghĩa:** `aud` có thể là chuỗi hoặc mảng theo JWT; `scope` có định dạng theo profile; `roles` phải theo schema ứng dụng.
-6. **Kiểm tra ngữ cảnh:** token có dành cho API/client hiện tại không, token có đúng loại và đúng mục đích không.
-7. **Xử lý claim không biết:** bỏ qua hay từ chối theo profile/hợp đồng; không tự cấp quyền dựa trên claim chưa hiểu.
-8. **Áp dụng authorization:** claims đã xác minh là đầu vào cho quyết định quyền, không tự thay thế chính sách kiểm soát truy cập.
+1. **Identify the token type/profile:** RFC 9068 access token, OIDC ID Token, DPoP proof, or internal JWT.
+2. **Determine the expected issuer and recipient:** trust configuration must come from administrative config, never from unverified claims self-establishing trust.
+3. **Verify cryptographic protection:** verify the signature/MAC or JWE using allowed algorithms and keys.
+4. **Validate profile-mandated claims:** never apply one generic checklist to all JWT types.
+5. **Validate types and semantics:** `aud` may be a string or array under JWT; `scope` follows profile format; `roles` must follow application schema.
+6. **Validate context:** is the token meant for the current API/client, and is it the right type and purpose?
+7. **Handle unknown claims:** ignore or reject per profile/contract; never grant permissions from unrecognized claims.
+8. **Enforce authorization:** verified claims are inputs to access decisions, not replacements for access control policies.
 
-### Ví dụ ma trận validator
+### Example Validator Matrix
 
-| Loại token | Kiểm tra cốt lõi | Claim/đặc điểm đặc thù cần xem xét |
+| Token type | Core checks | Specific claims/attributes to inspect |
 | --- | --- | --- |
-| JWT tổng quát của ứng dụng | Issuer, chữ ký, thời gian, audience theo hợp đồng | Claim riêng do ứng dụng định nghĩa |
-| OAuth JWT access token | Profile RFC 9068, issuer, audience, thời hạn, token type | `client_id`, `jti`, `scope`, `cnf` nếu có |
-| OIDC ID Token | OIDC Core, issuer, audience/client ID, thời gian, chữ ký | `nonce`, `auth_time`, `azp`, `acr`, `amr` theo điều kiện |
-| DPoP proof JWT | RFC 9449, proof signature/key, method, URI, thời gian | `jti`, `htm`, `htu`, `ath`, `nonce` theo trường hợp |
+| Generic application JWT | Issuer, signature, timestamps, audience per contract | Application-defined custom claims |
+| OAuth JWT access token | RFC 9068 profile, issuer, audience, lifetime, token type | `client_id`, `jti`, `scope`, `cnf` if present |
+| OIDC ID Token | OIDC Core, issuer, audience/client ID, timestamps, signature | `nonce`, `auth_time`, `azp`, `acr`, `amr` conditionally |
+| DPoP proof JWT | RFC 9449, proof signature/key, method, URI, timestamp | `jti`, `htm`, `htu`, `ath`, `nonce` as applicable |
 
-## 11. Cách thiết kế claim riêng an toàn
+## 11. Designing Custom Claims Safely
 
-Khi ứng dụng cần thêm thông tin ngoài claim đã được chuẩn hóa, cần thiết kế hợp đồng rõ ràng.
+When an application needs information beyond standardized claims, design an explicit contract.
 
-### Chọn tên có namespace
+### Choose Namespaced Names
 
-- Với claim công khai hoặc cần chia sẻ giữa nhiều tổ chức, ưu tiên tên collision-resistant theo hướng dẫn RFC 7519.
-- Với claim private, chỉ dùng khi các bên kiểm soát và thống nhất hợp đồng; tránh trùng với tên chuẩn hoặc tên của giao thức khác.
-- Không tái sử dụng tên claim chuẩn để gán ý nghĩa khác.
+- For public claims or claims shared across organizations, prefer collision-resistant names per RFC 7519 guidance.
+- For private claims, use them only when parties control and agree on the contract; avoid colliding with standard or other-protocol names.
+- Never repurpose standard claim names with different meanings.
 
-### Định nghĩa schema và ngữ nghĩa
+### Define Schema and Semantics
 
-Với mỗi claim riêng, cần xác định:
+For each custom claim, specify:
 
-- Kiểu dữ liệu: string, number, boolean, array hoặc object.
-- Ý nghĩa và đơn vị của giá trị.
-- Phạm vi: subject, tenant, client, resource hay toàn hệ thống.
-- Nguồn dữ liệu và bên có quyền phát hành.
-- Claim bắt buộc hay tùy chọn trong từng token profile.
-- Quy tắc xác minh, giá trị hợp lệ và hành vi khi thiếu/sai kiểu.
-- Phiên bản schema và cách tương thích khi thay đổi.
+- Data type: string, number, boolean, array, or object.
+- Value semantics and units.
+- Scope: subject, tenant, client, resource, or system-wide.
+- Data source and who is authorized to issue it.
+- Whether the claim is mandatory or optional in each token profile.
+- Validation rules, allowed values, and behavior when missing or mistyped.
+- Schema versioning and backward compatibility rules.
 
-Ví dụ một hợp đồng claim:
+Example claim contract:
 
 ```json
 {
@@ -357,100 +357,100 @@ Ví dụ một hợp đồng claim:
 }
 ```
 
-Hợp đồng cần định nghĩa rõ `tenant_id` thuộc issuer nào, role có phạm vi tenant hay toàn cục, và `permissions_version` được dùng ra sao. Không suy diễn quyền chỉ từ tên trường.
+The contract must state clearly which issuer owns `tenant_id`, whether roles are tenant-scoped or global, and how `permissions_version` is used. Never infer privileges from field names alone.
 
-### Không đưa dữ liệu nhạy cảm không cần thiết
+### Omit Unnecessary Sensitive Data
 
-Payload JWS thường có thể đọc được bởi bất kỳ ai có token; Base64URL không phải mã hóa bí mật. Chỉ đưa các claims cần thiết cho bên nhận và tránh đưa mật khẩu, khóa bí mật, dữ liệu cá nhân quá mức hoặc thông tin không cần thiết. Nếu cần bảo mật nội dung, phải dùng cơ chế mã hóa phù hợp và vẫn đánh giá rủi ro lưu trữ/truyền token.
+JWS payloads can typically be read by anyone holding the token; Base64URL is not confidential encryption. Include only claims needed by the recipient and avoid putting passwords, secret keys, excessive personal data, or unnecessary details in tokens. If content confidentiality is needed, use appropriate encryption while still evaluating token storage and transmission risks.
 
-## 12. Xử lý claim không biết hoặc không hỗ trợ
+## 12. Handling Unknown or Unsupported Claims
 
-Một JWT có thể chứa claim mở rộng mà verifier chưa biết. Hành vi đúng phụ thuộc vào giao thức và vai trò của claim đó.
+A JWT may contain extension claims unfamiliar to the verifier. Proper behavior depends on the protocol and the claim's role.
 
-- Nếu claim chỉ mang thông tin bổ sung không ảnh hưởng quyết định bảo mật, verifier có thể bỏ qua theo hợp đồng/profile.
-- Nếu claim là bắt buộc theo profile, thiếu claim phải bị từ chối.
-- Nếu hệ thống cần claim để xác định tenant, audience, quyền hoặc ràng buộc khóa mà không hiểu được claim, không được tiếp tục xử lý như thể điều kiện đã đạt.
-- Nếu hai bên dùng cùng tên claim nhưng khác schema/ý nghĩa, cần versioning hoặc namespace để tránh diễn giải nhầm.
-- Không tự coi claim không biết là quyền bổ sung, cũng không tự ánh xạ một giá trị lạ sang role quen thuộc.
+- If the claim carries supplemental info with no security impact, the verifier may ignore it per contract/profile.
+- If the claim is mandatory per the profile, its absence must cause rejection.
+- If the system relies on a claim to determine tenant, audience, permissions, or key binding yet cannot understand it, never continue as if the check passed.
+- If two parties use the same claim name with different schemas/semantics, use versioning or namespacing to avoid misinterpretation.
+- Never treat unknown claims as extra privileges, and never map unfamiliar values onto familiar roles.
 
-JWT không có một cơ chế payload claim tổng quát khiến mọi claim lạ tự động trở thành “critical”. Vì vậy, profile phải định nghĩa rõ claim nào là thiết yếu và verifier phải biết cách xử lý khi không hỗ trợ chúng. Cơ chế `crit` của JOSE áp dụng cho header parameters theo quy tắc JOSE, không phải một cách đánh dấu tùy ý cho mọi payload claim.
+JWT has no generic payload-claim mechanism that automatically marks arbitrary unknown claims as "critical." Profiles must therefore explicitly state which claims are essential, and verifiers must know how to handle unsupported ones. JOSE's `crit` mechanism applies to header parameters per JOSE rules, not as an arbitrary marker for payload claims.
 
-## 13. Ngăn nhầm lẫn giữa các loại JWT
+## 13. Preventing Confusion Among JWT Types
 
-Một hệ thống có thể dùng nhiều loại JWT: access token, ID Token, DPoP proof, assertion nội bộ hoặc token trao đổi giữa dịch vụ. Tất cả có thể dùng chung cấu trúc JWT và một số claim tên giống nhau, nhưng mục đích khác nhau.
+A system may use several JWT types: access tokens, ID Tokens, DPoP proofs, internal assertions, or service-to-service exchange tokens. All can share the JWT structure and overlapping claim names while serving different purposes.
 
-Rủi ro xuất hiện khi verifier chỉ kiểm tra chữ ký rồi dùng một JWT cho sai ngữ cảnh. Ví dụ:
+Risk arises when a verifier checks only the signature and then uses a JWT in the wrong context. Examples:
 
-- API nhận ID Token như access token.
-- Client dùng access token như bằng chứng đăng nhập người dùng.
-- Resource server nhận DPoP proof như access token.
-- JWT của một issuer hoặc audience được dùng tại tài nguyên khác.
+- An API accepts an ID Token as an access token.
+- A client treats an access token as proof of user login.
+- A resource server accepts a DPoP proof as an access token.
+- A JWT from one issuer or audience is accepted at a different resource.
 
-Các biện pháp:
+Mitigations:
 
-1. Dùng profile rõ ràng cho từng loại token.
-2. Kiểm tra `typ` ở JOSE header khi profile yêu cầu.
-3. Ràng buộc issuer, audience và tập khóa với đúng loại token.
-4. Xác minh các claim bắt buộc và điều kiện riêng của profile.
-5. Không tái sử dụng một validator lỏng cho tất cả JWT chỉ vì chúng có chung định dạng.
-6. Nếu dùng cùng issuer cho nhiều loại token, vẫn phải phân biệt token type, audience và ngữ nghĩa claims.
+1. Define clear profiles for each token type.
+2. Validate `typ` in the JOSE header when required by the profile.
+3. Bind issuer, audience, and key sets to the specific token type.
+4. Validate profile-mandated claims and specific conditions.
+5. Never reuse one permissive validator across all JWTs just because they share the same format.
+6. If the same issuer mints multiple token types, still separate token type, audience, and claim semantics.
 
-Đây là một phần của nguyên tắc **explicit typing** và phân tách ngữ cảnh token trong [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725).
+This reflects the **explicit typing** and token-context isolation principles in [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725).
 
-## 14. Ví dụ tổng hợp: cùng một claim name nhưng khác bối cảnh
+## 14. Summary Comparison: Same Claim Name, Different Contexts
 
-| Claim | Trong JWT tổng quát | Trong giao thức/profile | Điều verifier cần làm |
+| Claim | In generic JWT | In a protocol/profile | What the verifier must do |
 | --- | --- | --- | --- |
-| `sub` | Chủ thể của JWT | OIDC: subject identifier của người dùng; RFC 9068: subject của access token | Diễn giải trong phạm vi issuer và profile |
-| `aud` | Đối tượng nhận dự kiến | OIDC ID Token: client; access token: resource server/API | So khớp với đúng loại recipient của token |
-| `iat` | Thời điểm phát hành | OIDC ID Token/access token: thời điểm phát hành token tương ứng | Không nhầm với thời điểm người dùng đăng nhập (`auth_time`) |
-| `jti` | ID của JWT | Access token: ID của token; DPoP: ID của proof | Áp dụng replay/revocation theo đúng đối tượng |
-| `nonce` | Không phải một trong bảy registered claims cốt lõi của RFC 7519 | OIDC: liên kết ID Token với Authentication Request; DPoP: challenge theo giao thức | Kiểm tra theo giao thức và đúng luồng |
-| `scope` | Không phải claim cốt lõi của RFC 7519 | OAuth JWT access token: phạm vi quyền được biểu diễn theo profile | Không coi scope là audience hoặc tự động cấp quyền ngoài policy |
-| `roles` | Không có ngữ nghĩa chung được RFC 7519 định nghĩa | Thường do ứng dụng/nhà cung cấp định nghĩa | Kiểm tra schema, issuer, phạm vi và mapping đã thống nhất |
+| `sub` | Subject of the JWT | OIDC: user subject identifier; RFC 9068: access token subject | Interpret within the issuer and profile scope |
+| `aud` | Intended recipient | OIDC ID Token: client; access token: resource server/API | Match against the token's right recipient type |
+| `iat` | Issuance time | OIDC ID Token/access token: issuance time of that specific token | Do not confuse with user authentication time (`auth_time`) |
+| `jti` | JWT ID | Access token: token ID; DPoP: proof ID | Enforce replay/revocation against the right object |
+| `nonce` | Not one of RFC 7519's seven core registered claims | OIDC: binds ID Token to Authentication Request; DPoP: protocol challenge | Validate per protocol and exact flow |
+| `scope` | Not a core RFC 7519 claim | OAuth JWT access token: permission scopes per profile | Do not treat scope as audience or grant access outside policy |
+| `roles` | No universal semantics defined by RFC 7519 | Typically defined by application/provider | Validate agreed schema, issuer, scope, and mapping |
 
-Điểm quan trọng là không diễn giải claim độc lập khỏi token type. Cùng tên `sub` hoặc `aud` có thể xuất hiện trong nhiều loại token nhưng bên nhận kỳ vọng khác nhau.
+Crucially, never interpret claims independently of token type. Identical names like `sub` or `aud` can appear across multiple token types while recipients hold different expectations.
 
-## 15. Checklist khi tích hợp một loại JWT mới
+## 15. Checklist When Integrating a New JWT Type
 
-Trước khi chấp nhận JWT từ một issuer hoặc giao thức mới, hãy xác định:
+Before accepting JWTs from a new issuer or protocol, establish:
 
-| Câu hỏi | Điều cần làm rõ |
+| Question | What must be clarified |
 | --- | --- |
-| Token thuộc loại nào? | Access token, ID Token, DPoP proof hay JWT riêng |
-| Đặc tả nào định nghĩa token? | RFC, OIDC Core, profile hoặc hợp đồng ứng dụng |
-| Issuer nào được tin cậy? | Giá trị `iss` kỳ vọng và nguồn khóa tin cậy |
-| Audience nào được chấp nhận? | Định danh resource server hoặc client theo profile |
-| Claim nào bắt buộc? | Danh sách claim, kiểu dữ liệu và điều kiện bắt buộc |
-| Claim nào chỉ tùy chọn? | Hành vi khi thiếu claim và khi có giá trị không hỗ trợ |
-| Claim nào là protocol-specific? | Quy tắc ngữ nghĩa và validation theo giao thức |
-| Claim riêng có namespace không? | Tránh xung đột tên và định nghĩa schema |
-| Header parameters nào cần kiểm tra? | `typ`, `alg`, `kid` và quy tắc JOSE liên quan |
-| Unknown claims được xử lý thế nào? | Bỏ qua hay từ chối theo profile và vai trò bảo mật |
-| Quyền được quyết định ra sao? | Ánh xạ claims sang authorization policy đã định nghĩa |
-| Token có thể bị nhầm với loại khác không? | Kiểm tra explicit typing, issuer, audience và mục đích |
+| What type of token is it? | Access token, ID Token, DPoP proof, or custom JWT |
+| Which specification defines it? | RFC, OIDC Core, profile, or application contract |
+| Which issuer is trusted? | Expected `iss` value and trusted key source |
+| Which audience is accepted? | Resource server or client identifier per profile |
+| Which claims are mandatory? | Claim list, data types, and requirement conditions |
+| Which claims are optional? | Behavior when absent or carrying unsupported values |
+| Which claims are protocol-specific? | Semantic and validation rules per protocol |
+| Are custom claims namespaced? | Avoid name collisions and define schema |
+| Which header parameters must be checked? | `typ`, `alg`, `kid`, and relevant JOSE rules |
+| How are unknown claims handled? | Ignore or reject per profile and security role |
+| How are permissions decided? | Map claims to defined authorization policy |
+| Could this token be confused with another type? | Check explicit typing, issuer, audience, and purpose |
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Key Principles to Remember
 
-1. JWT là định dạng chứa claims; không phải mọi claim đều được định nghĩa bởi RFC 7519.
-2. RFC 7519 phân biệt registered, public và private claim names.
-3. Bảy registered claims cốt lõi là `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`; chúng tùy chọn trong JWT tổng quát trừ khi profile yêu cầu.
-4. “Registered claim” và “protocol-defined claim” mô tả hai khía cạnh khác nhau; một claim giao thức có thể đồng thời được đăng ký.
-5. OAuth JWT access token, OIDC ID Token và DPoP proof có tập claim và quy tắc riêng; không dùng chung một validator lỏng.
-6. JOSE header parameters như `alg`, `typ`, `kid` không phải payload claims.
-7. Claim riêng cần namespace, schema, ý nghĩa, kiểu dữ liệu và chính sách xác minh rõ ràng.
-8. Không suy diễn ý nghĩa hoặc quyền chỉ từ tên claim; cùng tên có thể có phạm vi khác nhau giữa các profile.
-9. Xử lý claim lạ theo giao thức; claim thiết yếu không hiểu được phải dẫn đến từ chối thay vì bỏ qua.
-10. Xác minh bảo vệ mật mã, issuer, audience, token type và các claim bắt buộc trước khi sử dụng claims cho authorization.
+1. JWT is a claim container format; not every claim is defined by RFC 7519.
+2. RFC 7519 distinguishes registered, public, and private claim names.
+3. The seven core registered claims are `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`; they are optional in generic JWTs unless required by a profile.
+4. "Registered claim" and "protocol-defined claim" describe two different dimensions; a protocol claim can also be registered.
+5. OAuth JWT access tokens, OIDC ID Tokens, and DPoP proofs each have distinct claim sets and rules; do not share one permissive validator.
+6. JOSE header parameters such as `alg`, `typ`, and `kid` are not payload claims.
+7. Custom claims need clear namespacing, schema, semantics, data types, and validation policies.
+8. Never infer meaning or privileges from claim names alone; identical names can carry different scopes across profiles.
+9. Handle unknown claims per protocol; essential claims that are not understood must trigger rejection rather than being ignored.
+10. Verify cryptographic protection, issuer, audience, token type, and mandatory claims before using claims for authorization.
 
-### Tài liệu chuẩn tham khảo
+### Standard References
 
-- [RFC 7519 — JSON Web Token (JWT), mục 4 và 10.1](https://www.rfc-editor.org/rfc/rfc7519): registered, public, private claim names và đăng ký claim.
-- [IANA — JSON Web Token Claims Registry](https://www.iana.org/assignments/jwt/jwt.xhtml#claims): danh mục tên claim đã đăng ký và đặc tả tham chiếu.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): claim và quy tắc riêng của JWT access token.
-- [OpenID Connect Core 1.0, mục 2 và 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDToken): ID Token và các claim xác thực OIDC.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): claim và header của DPoP proof JWT.
-- [RFC 7800 — Proof-of-Possession Key Semantics for JSON Web Tokens](https://www.rfc-editor.org/rfc/rfc7800): confirmation claim `cnf` và ràng buộc token với khóa.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): explicit typing, phân tách ngữ cảnh và thực hành xác minh JWT.
+- [RFC 7519 — JSON Web Token (JWT), Sections 4 and 10.1](https://www.rfc-editor.org/rfc/rfc7519): registered, public, private claim names, and claim registration.
+- [IANA — JSON Web Token Claims Registry](https://www.iana.org/assignments/jwt/jwt.xhtml#claims): catalog of registered claim names and referencing specifications.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): claims and rules specific to JWT access tokens.
+- [OpenID Connect Core 1.0, Sections 2 and 3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#IDToken): ID Tokens and OIDC authentication claims.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): claims and headers of DPoP proof JWTs.
+- [RFC 7800 — Proof-of-Possession Key Semantics for JSON Web Tokens](https://www.rfc-editor.org/rfc/rfc7800): confirmation claim `cnf` and binding tokens to keys.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): explicit typing, context isolation, and JWT verification best practices.
 
-**Kết luận:** Claim chuẩn của JWT cung cấp ngữ nghĩa chung cho định dạng token; claim của giao thức/profile bổ sung ý nghĩa và điều kiện sử dụng trong một luồng cụ thể; claim riêng của ứng dụng cần hợp đồng rõ ràng để tránh xung đột và hiểu nhầm. Luôn xác định loại token và đặc tả áp dụng trước khi quyết định claim nào bắt buộc, cách xác minh và cách dùng chúng cho authorization.
+**Conclusion:** Standard JWT claims provide common semantics for the token format; protocol/profile claims add flow-specific meanings and usage constraints; application-specific claims require explicit contracts to avoid collisions and misinterpretation. Always establish the token type and applicable specification before deciding which claims are mandatory, how to verify them, and how to use them for authorization.

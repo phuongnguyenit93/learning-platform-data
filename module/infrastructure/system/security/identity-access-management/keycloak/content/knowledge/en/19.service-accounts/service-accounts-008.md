@@ -1,316 +1,316 @@
-# Thay secret, vô hiệu hóa client và thu hồi khả năng cấp token
+# Rotating Secrets, Disabling Clients, and Revoking Token Issuance
 
-Một service account có thể tiếp tục xin access token miễn là client còn được phép sử dụng grant và phương thức xác thực của nó còn hợp lệ. Vì vậy, vòng đời danh tính máy phải bao gồm thay credential, chặn khả năng cấp token mới và xử lý quyền truy cập đã được cấp trước đó.
+A service account can keep requesting access tokens as long as the client is permitted to use the grant and its authentication method remains valid. Therefore, the machine identity lifecycle must cover rotating credentials, blocking new token issuance, and handling previously issued access.
 
-Ba thao tác này không có cùng tác động. Thay client secret làm thay đổi thông tin xác thực của client; vô hiệu hóa client chặn hoạt động theo trạng thái client; còn access token đã phát hành có thể tiếp tục được API chấp nhận đến khi hết hạn hoặc đến khi một cơ chế kiểm tra/thu hồi phù hợp có hiệu lực.
+These three actions do not have the same effect. Rotating a client secret changes the client's authentication material; disabling a client blocks activity based on client state; while already-issued access tokens may continue to be accepted by APIs until they expire or until an appropriate verification/revocation mechanism takes effect.
 
-Bài học này tập trung vào Client Credentials Flow trong Keycloak, với các quy trình dùng được cho dịch vụ và tác vụ nền độc lập với ngôn ngữ triển khai.
+This lesson focuses on the Client Credentials Flow in Keycloak, with procedures applicable to services and background jobs independent of implementation language.
 
-## 1. Tách ba lớp cần thu hồi
+## 1. Separating Three Layers of Revocation
 
 ```mermaid
 flowchart LR
-    C[Credential của workload] -->|Xác thực client| K[Keycloak token endpoint]
-    K -->|Cấp token mới| T[Access token đã phát hành]
-    T -->|Bearer token| A[API kiểm tra và thực thi quyền]
+    C[Workload credentials] -->|Client authentication| K[Keycloak token endpoint]
+    K -->|Issue new tokens| T[Issued access tokens]
+    T -->|Bearer token| A[API verifies and enforces permissions]
 ```
 
-| Lớp | Ví dụ thay đổi | Mục tiêu |
+| Layer | Example Change | Goal |
 |---|---|---|
-| Credential | Thay secret, ngừng chấp nhận secret cũ | Bên giữ credential cũ không còn xác thực được |
-| Khả năng cấp token | Disable client, tắt service account capability theo phạm vi cần chặn | Không cấp token mới cho luồng bị thu hồi |
-| Khả năng dùng token | Thời hạn, kiểm tra trạng thái hoặc cơ chế thu hồi tại API/hạ tầng | Ngừng truy cập bằng token đã có |
+| Credential | Rotate secret, stop accepting old secret | Parties holding the old credential can no longer authenticate |
+| Issuance capability | Disable client, turn off service account capability within scope to block | Stop issuing new tokens for the revoked flow |
+| Token usability | Lifetime, status checks, or revocation mechanisms at API/infrastructure | Stop access using existing tokens |
 
-Một quy trình hoàn tất phải chỉ rõ lớp nào đã được xử lý. Câu “đã rotate secret” không đủ để khẳng định rằng mọi token cũ đã mất hiệu lực.
+A complete procedure must state which layer was addressed. Saying "we rotated the secret" is not enough to claim all old tokens are invalidated.
 
-## 2. Client secret không phải khóa ký access token
+## 2. Client Secret Is Not the Access Token Signing Key
 
-Client secret dùng để client chứng minh danh tính với Keycloak theo phương thức xác thực được cấu hình. Access token JWT thường được Keycloak ký bằng khóa ký của realm theo cấu hình phát hành token.
+A client secret is used by the client to prove its identity to Keycloak under the configured authentication method. JWT access tokens are typically signed by Keycloak using the realm's signing key per token issuance configuration.
 
-Do đó:
+Therefore:
 
-- Thay secret của một client không làm chữ ký trên token đã phát hành tự sai.
-- API không cần dùng client secret của workload để xác minh JWT do Keycloak phát hành.
-- Xoay khóa ký realm là một thay đổi khác, có phạm vi ảnh hưởng có thể rộng hơn nhiều client.
-- Không xoay khóa ký của cả realm như biện pháp mặc định cho sự cố lộ một client secret.
+- Changing one client's secret does not invalidate signatures on already-issued tokens.
+- APIs do not need the workload's client secret to verify JWTs issued by Keycloak.
+- Rotating the realm signing key is a different change with a blast radius that can affect many clients.
+- Do not rotate the entire realm's signing key as the default response to a single leaked client secret.
 
-Cũng cần xác định client có phương thức xác thực nào khác được chấp nhận không. Nếu tích hợp dùng JWT ký bởi client, chứng thư hoặc cơ chế khác, thay một secret không nhất thiết thu hồi những đường xác thực đó.
+Also determine whether the client accepts any other authentication methods. If the integration allows client-signed JWTs, certificates, or another mechanism, changing one secret does not necessarily revoke those authentication paths.
 
-## 3. Chọn thao tác theo mục tiêu
+## 3. Choosing Actions Based on the Goal
 
-| Mục tiêu | Hành động cần đánh giá | Điểm cần xác minh |
+| Goal | Action to Evaluate | What to Verify |
 |---|---|---|
-| Thay credential định kỳ, giữ workload hoạt động | Xoay secret có kế hoạch | Hỗ trợ song song secret, phân phối đến mọi instance, ngừng dùng secret cũ |
-| Secret bị lộ | Ngừng tin credential bị lộ, có thể disable client trước theo tình huống | Token đã cấp và các phương thức xác thực khác |
-| Ngừng toàn bộ hoạt động client | Vô hiệu hóa client | Không cấp token mới trên các đường liên quan; token cũ xử lý riêng |
-| Chỉ dừng client credentials | Tắt capability service account phù hợp | Các luồng khác có còn cần được phép không |
-| Giảm quyền nghiệp vụ | Thu hồi role/scope ở đúng nguồn | Token mới thay đổi; token cũ có thể vẫn chứa quyền cũ |
-| Kết thúc vòng đời danh tính máy | Disable, thu hồi quyền/credential, xử lý dữ liệu rồi mới đánh giá xóa | Audit, phụ thuộc và khả năng khôi phục |
+| Routine credential rotation keeping workload running | Planned secret rotation | Dual-secret support, rollout to all instances, retiring old secret |
+| Compromised secret | Stop trusting exposed credential; consider disabling client first per situation | Already-issued tokens and other authentication methods |
+| Stop all client activity | Disable client | No new tokens issued on relevant paths; old tokens handled separately |
+| Stop only client credentials | Turn off relevant service account capability | Should other flows still be permitted? |
+| Reduce business permissions | Revoke roles/scopes at the proper source | New tokens change; old tokens may still carry old permissions |
+| End machine identity lifecycle | Disable, revoke permissions/credentials, handle data before evaluating deletion | Audit, dependencies, and recoverability |
 
-Không dùng xóa client làm bước thử đầu tiên cho một sự cố có thể xử lý bằng trạng thái vô hiệu hóa. Xóa có thể ảnh hưởng service account, role mappings, liên kết và khả năng đối soát.
+Do not use client deletion as the first step for an incident that can be handled with disabled status. Deletion can affect the service account, role mappings, associations, and audit reconciliation.
 
-## 4. Chuẩn bị trước khi thay secret
+## 4. Preparing Before Rotating a Secret
 
-Ví dụ client:
+Example client:
 
 ```text
 Realm: automation
 Client ID: inventory-sync-worker
-Workload: ba instance tác vụ đồng bộ
+Workload: three sync job instances
 Audience: inventory-api
 Role: stock-read
-Nơi cấp credential: kho bí mật của triển khai
+Credential source: deployment secret vault
 ```
 
-Trước khi thay, cần biết:
+Before changing it, know:
 
-1. Client đang dùng phương thức xác thực nào.
-2. Credential hiện được cấp đến những instance, pipeline hoặc tác vụ theo lịch nào.
-3. Workload đọc credential khi khởi động, đọc theo phiên bản hay tự nạp lại.
-4. Keycloak có hỗ trợ khoảng chấp nhận đồng thời secret cũ/mới theo cấu hình hiện tại không.
-5. Access token có thời hạn bao lâu và workload cache token như thế nào.
-6. Nếu chuyển đổi thất bại, điều kiện khôi phục nào còn được phép.
+1. Which authentication method the client uses.
+2. Which instances, pipelines, or scheduled jobs receive the credential.
+3. Whether workloads read credentials at startup, by version, or hot-reload them.
+4. Whether Keycloak supports overlapping acceptance of old/new secrets under the current configuration.
+5. How long access tokens live and how workloads cache tokens.
+6. If the cutover fails, which recovery conditions are still permitted.
 
-Một tác vụ chỉ chạy vào cuối tháng có thể không báo lỗi ngay sau khi secret đổi. Kiểm kê phải bao gồm cả workload ít hoạt động, không chỉ những instance đang phát sinh request.
+A job that runs only at month-end might not report errors immediately after a secret changes. Inventories must include rarely active workloads, not just instances currently generating requests.
 
-Nên nhận diện credential bằng mã phiên bản của kho bí mật hoặc bản ghi quản lý được phép, không đưa giá trị secret vào tên deployment, ticket hoặc log.
+Identify credentials by secret-vault version ID or authorized management record IDs; never put secret values into deployment names, tickets, or logs.
 
-## 5. Xoay secret không gián đoạn cần khả năng chuyển tiếp thực sự
+## 5. Zero-Downtime Secret Rotation Requires True Overlap Capability
 
-Có hai mô hình chính.
+There are two main models.
 
-### 5.1. Hệ thống hỗ trợ chấp nhận đồng thời secret cũ và mới
+### 5.1. System Supports Simultaneous Acceptance of Old and New Secrets
 
-Một số triển khai Keycloak có khả năng xoay secret thông qua cơ chế/policy và cấu hình liên quan. Cần xác minh chính xác phiên bản, giới hạn thời gian và cách kết thúc secret cũ.
+Some Keycloak deployments support secret rotation through relevant mechanisms/policies and configuration. Verify the exact version, time limits, and how the old secret is retired.
 
-Mô hình mong muốn:
+Desired model:
 
 ```text
-Giai đoạn A:
-  Keycloak chấp nhận OLD.
-  Tất cả workload dùng OLD.
+Phase A:
+  Keycloak accepts OLD.
+  All workloads use OLD.
 
-Giai đoạn B:
-  Keycloak chấp nhận OLD và NEW theo cơ chế được hỗ trợ.
-  Triển khai NEW đến các workload.
+Phase B:
+  Keycloak accepts OLD and NEW per supported mechanism.
+  Roll out NEW to workloads.
 
-Giai đoạn C:
-  Tất cả workload đã chứng minh dùng NEW thành công.
-  Keycloak ngừng chấp nhận OLD.
+Phase C:
+  All workloads have proven successful use of NEW.
+  Keycloak stops accepting OLD.
 
-Giai đoạn D:
-  Kiểm thử OLD thất bại, NEW thành công.
+Phase D:
+  Test that OLD fails and NEW succeeds.
 ```
 
-Không giả định nút **Regenerate** luôn giữ secret trước đó hoạt động trong một khoảng thời gian. Ngữ nghĩa của thao tác phải được kiểm chứng trên cấu hình triển khai thực tế trước khi dựa vào nó cho một rolling update.
+Do not assume a **Regenerate** button always keeps the previous secret working for a grace period. The exact semantics of the action must be verified on the live deployment configuration before relying on it for a rolling update.
 
-### 5.2. Hệ thống chỉ chấp nhận một secret
+### 5.2. System Accepts Only One Secret
 
-Nếu tạo secret mới làm secret cũ mất hiệu lực ngay, không thể có khoảng song song chỉ bằng cách kéo dài lịch triển khai workload.
+If generating a new secret immediately invalidates the old one, an overlap window cannot be achieved simply by stretching the workload deployment schedule.
 
-Cần chọn một phương án phù hợp, chẳng hạn:
+Choose an appropriate approach, such as:
 
-- Cửa sổ bảo trì/chuyển đổi đã phối hợp.
-- Tính năng chuyển tiếp được phiên bản và sản phẩm hỗ trợ.
-- Một mô hình thay thế được thiết kế riêng và kiểm chứng đầy đủ.
+- A coordinated maintenance/cutover window.
+- Transition features supported by the version and product.
+- An alternative model designed specifically and thoroughly verified.
 
-Tạo một client mới có thể là một phương án di chuyển trong một số hệ thống, nhưng nó thay đổi danh tính máy, audit, role, audience và chính sách liên quan. Không coi đó là cách thay secret tương đương mà không đánh giá các hệ quả.
+Creating a new client can be a migration option in some systems, yet it changes the machine identity, audits, roles, audience, and related policies. Do not treat it as equivalent to rotating a secret without assessing those consequences.
 
-## 6. Runbook thay secret định kỳ
+## 6. Runbook for Routine Secret Rotation
 
-### Bước 1: chốt phạm vi và điều kiện thành công
+### Step 1: Lock Down Scope and Success Criteria
 
-Ghi lại client, chủ sở hữu, workload, nơi cấp credential và các API liên quan. Điều kiện thành công tối thiểu gồm:
+Record the client, owner, workloads, credential storage, and related APIs. Minimum success criteria include:
 
 ```text
-NEW xin được token.
-Token NEW có đúng audience và quyền.
-API cho phép thao tác cần thiết, từ chối thao tác ngoài quyền.
-Mọi instance/tác vụ cần hoạt động đã nhận NEW.
-OLD không còn xin được token sau thời điểm thu hồi.
+NEW obtains tokens.
+NEW tokens have the right audience and permissions.
+API allows required operations and rejects unauthorized ones.
+All active instances/jobs have received NEW.
+OLD can no longer obtain tokens after revocation time.
 ```
 
-### Bước 2: chuẩn bị secret mới qua cơ chế được hỗ trợ
+### Step 2: Prepare the New Secret via Supported Mechanism
 
-Tạo credential mới trong đúng client hoặc thực hiện quy trình xoay đã cấu hình. Chuyển secret mới trực tiếp vào hệ thống quản lý bí mật được sử dụng, tránh sao chép qua tài liệu chia sẻ hoặc dòng lệnh được ghi lịch sử.
+Generate the new credential in the right client or execute the configured rotation flow. Transfer the new secret directly into the secret management system in use, avoiding shared documents or command lines saved in history.
 
-Không đồng thời thay nhiều quyền và mapper không liên quan nếu mục tiêu chỉ là xoay credential. Giữ thay đổi gọn giúp xác định nguyên nhân khi có lỗi.
+Do not simultaneously change unrelated permissions and mappers when the sole goal is credential rotation. Keeping changes focused helps isolate causes when failures occur.
 
-### Bước 3: triển khai đến workload
+### Step 3: Roll Out to Workloads
 
-Cập nhật tham chiếu phiên bản secret, nạp lại hoặc khởi động lại theo cơ chế đã biết. Với nhiều instance, thực hiện theo đợt và quan sát kết quả.
+Update secret version references, reload, or restart according to known mechanisms. With multiple instances, roll out in batches and observe results.
 
-Không dùng “deployment đã thành công” làm bằng chứng duy nhất. Workload có thể vẫn đang sử dụng token cũ trong cache và chưa thật sự dùng NEW để xin token.
+Do not use "deployment succeeded" as sole evidence. Workloads may still be using cached old tokens and not yet actually requesting tokens with NEW.
 
-### Bước 4: buộc kiểm chứng đường xin token mới theo cách được kiểm soát
+### Step 4: Force Controlled Verification of the New Token Path
 
-Thực hiện một lần lấy token bằng NEW trong mỗi nhóm instance/đường triển khai cần xác minh, hoặc dùng một cơ chế canary phù hợp. Không in token hoặc secret ra log.
+Trigger one token fetch using NEW in each instance group/deployment path to verify, or use an appropriate canary mechanism. Do not print tokens or secrets to logs.
 
-Kiểm tra cả API, vì một token được cấp thành công có thể vẫn thiếu audience hoặc role do cấu hình khác.
+Check the API as well, since a successfully issued token might still lack audience or roles due to other settings.
 
-### Bước 5: ngừng chấp nhận OLD
+### Step 5: Stop Accepting OLD
 
-Khi đủ bằng chứng, kết thúc khoảng chuyển tiếp theo cơ chế được hỗ trợ. Nếu secret cũ có thời điểm hết hạn tự động, vẫn cần quan sát rằng điều kiện này thực sự có hiệu lực.
+Once sufficient evidence is collected, end the transition window via the supported mechanism. Even if the old secret has an automatic expiration timestamp, observe that the restriction actually takes effect.
 
-### Bước 6: kiểm thử âm tính và dọn cấu hình
+### Step 6: Negative Testing and Config Cleanup
 
-Xác nhận yêu cầu xác thực bằng OLD không nhận được token, còn NEW tiếp tục hoạt động. Dọn tham chiếu secret cũ theo chính sách lưu giữ và cập nhật tài liệu quản lý.
+Confirm authentication requests using OLD fail to obtain tokens while NEW continues working. Clean up old secret references per retention policy and update governance records without storing secret values.
 
-Một bài kiểm tra âm tính có kiểm soát là bằng chứng quan trọng; chỉ thấy NEW hoạt động chưa chứng minh OLD đã bị thu hồi.
+A controlled negative test is crucial evidence; seeing NEW work alone does not prove OLD has been revoked.
 
-## 7. Vô hiệu hóa client để chặn cấp token
+## 7. Disabling a Client to Block Token Issuance
 
-Trong realm và client đúng, trạng thái **Enabled** cho phép quản trị khả năng hoạt động của client. Tắt trạng thái này là một biện pháp trực tiếp khi cần ngừng hoạt động client theo thiết kế.
+Within the right realm and client, the **Enabled** status governs client operational capability. Disabling this state is a direct measure when a client needs to be halted as designed.
 
-Trước khi thao tác, xác nhận đúng danh tính client. Tên hiển thị có thể không duy nhất hoặc không trùng Client ID. Với API quản trị, nhiều endpoint sử dụng định danh nội bộ của client thay vì chuỗi Client ID; cần tránh nhầm hai giá trị này.
+Before acting, confirm the exact client identity. Display names may not be unique or match the Client ID. With admin APIs, many endpoints use the client's internal ID rather than the Client ID string; avoid confusing those two values.
 
-Sau khi vô hiệu hóa, kiểm chứng:
+After disabling, verify:
 
-- Yêu cầu `client_credentials` không còn được cấp token.
-- Các phương thức xác thực client và luồng cấp token liên quan không tạo đường tiếp tục hoạt động ngoài dự kiến.
-- Workload xử lý lỗi rõ ràng, không lặp request vô hạn.
-- Những ứng dụng/phụ thuộc dùng chung client đã được nhận diện.
+- `client_credentials` requests no longer receive tokens.
+- Related client authentication methods and issuance flows leave no unintended bypass paths.
+- Workloads handle errors cleanly without infinite request loops.
+- Applications/dependencies sharing the client have been identified.
 
-Việc dùng một client riêng cho mỗi workload làm thao tác này có phạm vi rõ hơn. Nếu nhiều hệ thống dùng chung secret/client, disable một client có thể làm ngừng nhiều tác vụ cùng lúc.
+Using a separate client per workload gives this action a cleaner blast radius. If multiple systems share a secret/client, disabling one client can halt several jobs simultaneously.
 
-## 8. Tắt service account capability và giảm quyền là các lựa chọn khác
+## 8. Disabling Service Account Capability and Reducing Permissions Are Other Options
 
-Nếu mục tiêu chỉ là không cho client dùng Client Credentials Flow, có thể đánh giá tắt capability service account theo cấu hình hỗ trợ.
+If the goal is solely to stop a client from using the Client Credentials Flow, evaluate disabling the service account capability per supported configuration.
 
-Tuy nhiên:
+However:
 
-- Client có thể còn các capability/luồng khác đang được bật.
-- Tắt một capability không thay thế thu hồi credential nếu credential đã lộ.
-- Token đã phát hành không tự bị sửa.
-- Cần kiểm chứng kết quả tại token endpoint thay vì chỉ nhìn trạng thái giao diện.
+- The client may still have other capabilities/flows enabled.
+- Disabling a capability does not replace credential revocation if credentials were exposed.
+- Already-issued tokens are not modified.
+- Outcomes must be verified at the token endpoint rather than only inspecting UI toggles.
 
-Tương tự, thu hồi role của service account chủ yếu ảnh hưởng quyền trong token phát hành mới. Nếu token JWT cũ vẫn chứa role và API chỉ xác minh cục bộ, quyền đó có thể còn được sử dụng trong thời hạn token.
+Similarly, revoking service account roles primarily affects permissions in newly issued tokens. If old JWT tokens still contain the roles and APIs verify only locally, those permissions may remain usable for the token's lifetime.
 
-Lựa chọn thao tác phải bám mục tiêu: ngừng cấp token, giảm quyền hay ngừng tiếp nhận token cũ.
+Choose actions aligned with the objective: stopping new issuance, reducing permissions, or stopping acceptance of old tokens.
 
-## 9. Token đã phát hành cần được xử lý riêng
+## 9. Already-Issued Tokens Must Be Handled Separately
 
-Một access token JWT có thể được API xác minh bằng khóa công khai mà không gọi lại Keycloak ở mỗi request. Trong mô hình đó, API có thể tiếp tục chấp nhận token còn hợp lệ sau khi:
+A JWT access token can be verified by APIs using a public key without calling back to Keycloak on every request. In that model, APIs can continue accepting valid unexpired tokens after:
 
-- Client secret đã bị thay.
-- Client đã bị disable.
-- Role service account đã bị gỡ tại Keycloak.
+- The client secret has been rotated.
+- The client has been disabled.
+- Service account roles have been removed in Keycloak.
 
-Điều này phụ thuộc cơ chế xác minh và chính sách của API; không nên hứa hiệu lực tức thời chỉ từ một thao tác quản trị client.
+This depends on the API's verification mechanism and policy; never promise immediate effect from a single client admin action alone.
 
-### Các hướng kiểm soát cần đánh giá
+### Controls to Evaluate
 
-| Cơ chế | Vai trò | Điều cần kiểm chứng |
+| Mechanism | Role | What to Verify |
 |---|---|---|
-| Access token có thời hạn phù hợp | Giới hạn thời gian token có thể được dùng | Thời hạn thực tế, clock skew và mọi nơi tiếp nhận |
-| Introspection/kiểm tra trạng thái phù hợp | Có thể giúp API dựa trên trạng thái được kiểm tra | Trạng thái nào được phản ánh, cache, độ trễ và hành vi khi lỗi |
-| Cơ chế thu hồi/deny theo danh tính hoặc token tại hạ tầng | Chặn theo chính sách vận hành đã triển khai | Phạm vi, tiêu chí khớp và tính nhất quán |
-| Chính sách not-before nếu được tích hợp đúng | Có thể loại các token phát hành trước mốc theo thiết kế | API có thực sự đọc/thực thi chính sách đó không |
-| Thu hồi phiên/refresh token nếu mô hình có sử dụng | Chặn khả năng tiếp tục lấy token từ trạng thái liên quan | Loại phiên/token thực tế và hành vi của token endpoint |
+| Appropriate access token lifetime | Caps how long tokens can be used | Actual lifetime, clock skew, and all acceptors |
+| Appropriate introspection/status check | Can allow APIs to act on checked state | Which state is reflected, caching, latency, and failure behavior |
+| Identity or token-level revocation/deny list at infrastructure | Blocks per deployed operational policy | Scope, matching criteria, and consistency |
+| Not-before policies if properly integrated | Can reject tokens issued before a cutoff per design | Does the API actually read/enforce that policy? |
+| Session/refresh token revocation if used by the model | Blocks continued token acquisition from related state | Actual session/token types and token endpoint behavior |
 
-Không mặc định một nút logout hoặc chính sách not-before sẽ tự có hiệu lực với mọi API JWT tùy biến. Phải biết cơ chế mà API thực sự sử dụng.
+Do not assume a logout button or not-before policy takes effect automatically across all custom JWT APIs. You must know the exact mechanism the API uses.
 
-Client Credentials Flow thường không cần refresh token theo mô hình đơn giản. Nếu triển khai đã bật các khả năng refresh hoặc tạo trạng thái phiên liên quan, chúng phải được đưa vào kiểm kê thu hồi thay vì bị bỏ qua vì “service account không có người dùng”.
+The Client Credentials Flow typically does not need refresh tokens in simple models. If a deployment enables refresh capabilities or creates related session state, include them in the revocation inventory rather than ignoring them because "service accounts have no user".
 
-## 10. Đo thời gian ngừng truy cập đúng cách
+## 10. Measuring Time to Access Termination Properly
 
-Một quy trình có thể ghi các mốc:
-
-```text
-T0: bắt đầu thao tác thu hồi tại Keycloak
-T1: mọi đường cấp token cần chặn đã từ chối yêu cầu mới
-T2: thời điểm token cuối cùng có thể đã được phát hành trước khi chặn có hiệu lực
-T3: mọi API không còn chấp nhận token thuộc phạm vi bị thu hồi
-```
-
-Không coi T0 và T1 chắc chắn trùng nhau trong một triển khai nhiều nút hoặc khi có request đang xử lý. Cần tính đến các yêu cầu in-flight và quan sát nhất quán qua đường truy cập thực tế.
-
-Nếu chỉ dựa vào hết hạn JWT, một mô hình ước lượng giới hạn là:
+A procedure can record timestamps:
 
 ```text
-Thời điểm ngừng được chấp nhận
-  phụ thuộc token cuối cùng đã cấp
-  + thời hạn tối đa liên quan
-  + độ lệch thời gian được phép và chính sách xác minh thực tế.
+T0: revocation action begins in Keycloak
+T1: all blocked token issuance paths reject new requests
+T2: latest time a token could have been issued before the block took effect
+T3: all APIs stop accepting tokens within the revoked scope
 ```
 
-Đây không phải cam kết tự động; phải kiểm tra thời hạn và bộ xác minh của các API. Nếu yêu cầu thu hồi nhanh hơn giới hạn đó, cần một cơ chế chặn/kiểm tra trạng thái đáp ứng yêu cầu.
+Do not assume T0 and T1 are necessarily identical in a multi-node deployment or when requests are in flight. Account for in-flight requests and observe consistency across live access paths.
 
-## 11. Runbook khi nghi ngờ lộ secret
+If relying solely on JWT expiration, a bounding estimation model is:
 
-Khác với xoay định kỳ, trường hợp lộ secret không nên kéo dài chấp nhận OLD chỉ để chuyển đổi thuận tiện.
+```text
+Time acceptance stops
+  depends on last issued token
+  + relevant maximum lifetime
+  + allowed clock skew and actual verification policy.
+```
 
-Một quy trình mẫu:
+This is not an automatic guarantee; verify lifetimes and verifiers across APIs. If revocation must happen faster than that bound, a blocking/status-check mechanism meeting the requirement is necessary.
 
-1. **Xác định phạm vi.** Đúng client, realm, các workload dùng chung, quyền và API mà token có thể truy cập.
-2. **Chặn khả năng tiếp tục cấp token.** Disable client hoặc ngừng chấp nhận credential bị lộ bằng đường đã kiểm chứng, tùy mục tiêu và yêu cầu khẩn cấp.
-3. **Đánh giá token đã cấp.** Xác định khoảng thời gian, audience, quyền và cơ chế API để ngừng tiếp nhận nếu cần.
-4. **Thay credential qua kênh được bảo vệ.** Không phân phối NEW qua chính nơi được cho là đã làm lộ OLD.
-5. **Sửa nguồn rò rỉ.** Mã nguồn, pipeline, log, image, biến cấu hình hoặc hệ thống phân phối bí mật.
-6. **Khôi phục có kiểm soát.** Chỉ bật lại client/luồng cần thiết sau khi NEW đã được cấp đúng và rủi ro được xử lý.
-7. **Lưu bằng chứng và rà soát hoạt động.** Đối chiếu cấp token và hành động API, không chỉ số lần đăng nhập thất bại.
+## 11. Runbook for Suspected Secret Exposure
 
-Không dùng credential bị nghi ngờ đã lộ làm phương án rollback để giữ dịch vụ hoạt động. Cần lựa chọn ứng cứu phù hợp với phạm vi sự cố và yêu cầu dịch vụ.
+Unlike routine rotation, secret exposure should not prolong acceptance of OLD merely for convenient cutover.
 
-## 12. Rollback cho lần thay định kỳ
+A sample procedure:
 
-Khôi phục có thể được phép khi không có dấu hiệu compromise và OLD vẫn được bảo vệ, còn được phép sử dụng theo chính sách. Nhưng cần xác định trước:
+1. **Determine scope.** Exact client, realm, sharing workloads, permissions, and APIs reachable by tokens.
+2. **Block continued token issuance.** Disable the client or stop accepting the exposed credential via a verified path, depending on goals and urgency.
+3. **Evaluate issued tokens.** Identify time window, audience, permissions, and API mechanisms to stop acceptance if necessary.
+4. **Replace credential over a protected channel.** Never distribute NEW through the same path suspected of leaking OLD.
+5. **Fix the leak source.** Source code, pipeline, logs, images, config variables, or secret distribution system.
+6. **Controlled restoration.** Re-enable only required client/flows after NEW is properly provisioned and the risk is addressed.
+7. **Preserve evidence and review activity.** Cross-check token issuances and API actions, not just failed logins.
 
-- OLD còn được Keycloak chấp nhận không.
-- Secret cũ có còn trong kho được quản lý và có thể phân phối an toàn không.
-- Mọi instance có thể quay về đồng nhất không.
-- Có chính sách ngăn kích hoạt lại credential đã bị thu hồi không.
+Never use a suspected-compromised credential as a rollback option to keep a service running. Select mitigations appropriate for incident scope and service requirements.
 
-Không mặc định có thể nhập lại secret cũ hoặc kéo dài thời hạn của nó theo mọi cơ chế xoay. Nếu sản phẩm không hỗ trợ, phương án khôi phục có thể là phát hành credential khác và triển khai lại.
+## 12. Rollback for Routine Rotation
 
-Rollback phải có điều kiện dừng. Lặp thay secret nhiều lần mà không biết instance nào đang dùng phiên bản nào làm tăng lỗi và kéo dài nguy cơ giữ credential không cần thiết.
+Rollback may be permissible when there are no signs of compromise and OLD remains protected and still allowed by policy. First establish:
 
-## 13. Ma trận kiểm chứng
+- Is OLD still accepted by Keycloak?
+- Does the old secret still reside in the managed vault and can it be distributed safely?
+- Can all instances roll back uniformly?
+- Is there a policy preventing re-activation of revoked credentials?
 
-Bảng dưới là kế hoạch kiểm thử, không phải kết quả đã chạy:
+Do not assume you can always re-enter an old secret or extend its lifetime under every rotation mechanism. If the product does not support it, recovery may mean issuing another credential and redeploying.
 
-| Trường hợp | Kết quả cần xác nhận |
+Rollback must have stop conditions. Repeatedly rotating secrets without knowing which instance runs which version increases errors and prolongs retention of unnecessary credentials.
+
+## 13. Verification Matrix
+
+The table below is a test plan, not executed test results:
+
+| Case | Outcome to Verify |
 |---|---|
-| NEW đúng và client được bật | Xin được token với audience/quyền dự kiến |
-| OLD sau khi kết thúc chuyển tiếp | Không xin được token |
-| Secret sai | Không cấp token |
-| Client bị disable | Không cấp token mới qua luồng cần chặn |
-| Service account capability bị tắt | Client credentials không tiếp tục hoạt động ngoài dự kiến |
-| Một instance còn OLD | Giám sát phát hiện và không kết luận rollout hoàn tất |
-| Workload còn token cache | Phân biệt gọi API thành công với xác thực bằng NEW thành công |
-| Token cũ sau thay secret | Quan sát theo cơ chế xác minh; không mặc định bị vô hiệu hóa |
-| Token cũ sau disable client | Quan sát tại API và đo thời điểm ngừng được chấp nhận |
-| Role bị thu hồi | Token mới mất quyền, token cũ được xử lý theo chính sách |
-| Phương thức xác thực khác còn bật | Không để sót đường cấp token trong phạm vi phải thu hồi |
-| Khôi phục client | Chỉ các luồng, role và credential đã được duyệt hoạt động |
+| Valid NEW and client enabled | Token obtained with expected audience/permissions |
+| OLD after transition ends | Fails to obtain token |
+| Wrong secret | No token issued |
+| Client disabled | No new tokens issued through blocked flows |
+| Service account capability turned off | Client credentials stops working without unexpected paths |
+| One instance still holds OLD | Monitoring detects it; rollout is not marked complete |
+| Workload still holds cached token | Distinguish successful API calls from successful auth with NEW |
+| Old token after secret change | Observed per verification mechanism; not assumed invalidated |
+| Old token after disabling client | Observed at API and time to stop acceptance measured |
+| Role revoked | New tokens lose permission; old tokens handled per policy |
+| Another auth method still enabled | No token-issuance path left open within revoked scope |
+| Client restored | Only approved flows, roles, and credentials work |
 
-Kiểm tra âm tính nên có giới hạn, tránh làm workload retry liên tục hoặc tạo nhiễu audit không cần thiết. Không ghi giá trị secret hay access token vào bằng chứng kiểm thử.
+Negative tests should be bounded to avoid causing continuous workload retries or unnecessary audit noise. Do not record secret values or access tokens in test evidence.
 
-## 14. Quan sát và bằng chứng vận hành
+## 14. Operational Observability and Evidence
 
-Các thông tin hữu ích có thể gồm:
+Useful details may include:
 
-- Realm và Client ID/định danh nội bộ đúng đối tượng.
-- Phiên bản credential trong kho bí mật, không phải giá trị credential.
-- Thời điểm thay đổi và người/quy trình thực hiện.
-- Workload/instance đã nạp phiên bản mới.
-- Kết quả lấy token và loại lỗi được phân loại.
-- Audience, quyền và mã tương quan theo phạm vi logging được phép.
-- Mốc chặn cấp token mới và mốc API ngừng chấp nhận truy cập.
+- Exact realm and Client ID / internal identifier.
+- Credential version in the secret vault, not the credential value.
+- Timestamp of change and actor/process performing it.
+- Workloads/instances that have loaded the new version.
+- Token retrieval results and categorized error types.
+- Audience, permissions, and correlation IDs within permitted logging scope.
+- Timestamp when new token issuance stopped and timestamp when API stopped accepting access.
 
-Một response lỗi xác thực có thể do client sai, credential sai, client disabled hoặc phương thức không phù hợp. Không suy luận nguyên nhân chỉ từ một thông báo chung; dùng cấu hình và log được kiểm soát để đối chiếu.
+An authentication error response may come from wrong client, wrong credentials, disabled client, or mismatched method. Do not infer cause solely from a generic message; cross-check using controlled configuration and logs.
 
-Một quy trình tốt có bằng chứng tích cực và tiêu cực: NEW hoạt động đúng quyền, OLD không còn cấp được token, và token đã phát hành được xử lý theo thời hạn thu hồi đã đặt ra.
+A solid procedure produces positive and negative evidence: NEW operates with proper permissions, OLD can no longer obtain tokens, and already-issued tokens are handled within the defined revocation timeframe.
 
-## 15. Kết thúc vòng đời client
+## 15. Decommissioning a Client
 
-Khi workload ngừng sử dụng, nên xử lý như vòng đời một danh tính máy:
+When a workload is retired, handle it as a machine identity lifecycle:
 
-1. Xác nhận không còn phụ thuộc đang hoạt động hoặc tác vụ ít chạy.
-2. Vô hiệu hóa client theo kế hoạch.
-3. Ngừng cấp/phân phối credential và thu hồi quyền cần thiết.
-4. Xử lý token và truy cập còn tồn tại theo yêu cầu.
-5. Lưu audit và dữ liệu cấu hình cần giữ theo chính sách.
-6. Chỉ đánh giá xóa client sau khi đã hiểu tác động tới service account và các liên kết.
+1. Confirm no active dependencies or infrequent jobs remain.
+2. Disable the client as planned.
+3. Stop provisioning/distributing credentials and revoke needed permissions.
+4. Handle remaining tokens and access as required.
+5. Preserve audits and required configuration records per policy.
+6. Evaluate deleting the client only after understanding impacts on the service account and associations.
 
-Thay secret, disable client và thu hồi token là ba công cụ có phạm vi khác nhau. Thiết kế vòng đời service account cần phối hợp chúng để vừa chặn được khả năng cấp token mới, vừa biết chính xác truy cập bằng token cũ sẽ kết thúc khi nào.
+Rotating secrets, disabling clients, and revoking tokens are three tools with distinct scopes. Service account lifecycle design must coordinate them to both block new token issuance and know precisely when access via old tokens ends.

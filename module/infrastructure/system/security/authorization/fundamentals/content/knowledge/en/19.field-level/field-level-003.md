@@ -1,193 +1,193 @@
-# Write field permission: kiểm soát quyền ghi trên từng trường dữ liệu
+# Write field permission: controlling write permissions on individual data fields
 
-Một nhân viên hỗ trợ có quyền gọi API `PATCH /tenants/T1/customers/C42` để sửa tên hiển thị và số điện thoại khách hàng. Nếu API nhận toàn bộ JSON từ client rồi ghi thẳng vào database, nhân viên có thể thêm `creditLimitCents`, `tenantId`, `accountManagerId` hoặc `isAdmin` vào payload để thay đổi dữ liệu ngoài thẩm quyền. Đây là một dạng **lỗi phân quyền ở cấp thuộc tính (property/field-level authorization)**, thường đi kèm **mass assignment**.
+A support agent is permitted to call the API `PATCH /tenants/T1/customers/C42` to edit a customer's display name and phone number. If the API takes the entire JSON from the client and writes it straight to the database, the agent can add `creditLimitCents`, `tenantId`, `accountManagerId`, or `isAdmin` to the payload to modify data beyond their authority. This is a form of **property/field-level authorization flaw**, commonly accompanied by **mass assignment**.
 
-**Write field permission** là quyền **thay đổi một trường hoặc nhóm trường xác định của tài nguyên**, trong một operation và ngữ cảnh cụ thể. Kiểm tra `customer:update` chỉ trả lời được *có được yêu cầu sửa tài nguyên không?*; kiểm tra quyền ghi trường còn phải trả lời *được sửa chính xác những trường nào, bằng giá trị nào và ở trạng thái nào?*
+**Write field permission** is the permission to **modify a specific field or group of fields on a resource**, within a specific operation and context. Checking `customer:update` only answers *is requesting to edit the resource allowed?*; checking write field permission must also answer *exactly which fields may be edited, with what values, and in what state?*
 
-Bài này thuộc chương **Field-level** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Ta sử dụng mô hình **subject – action – resource – context**, kết hợp RBAC, ABAC, quyền đối tượng và tenant, áp dụng kiểm soát tại server, quản lý policy, audit và kiểm thử các đường vượt quyền.
+This lesson belongs to the **Field-level** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. We apply the **subject – action – resource – context** model, combining RBAC, ABAC, object- and tenant-level permissions, server-side enforcement, policy management, auditing, and testing escalation paths.
 
-> **Nguyên tắc:** Có quyền xem một trường **không đồng nghĩa** có quyền sửa trường đó; có quyền sửa tài nguyên **không đồng nghĩa** được sửa mọi thuộc tính của tài nguyên. Client chỉ đề nghị thay đổi; server quyết định trường nào được phép và kiểm chứng giá trị trước khi commit.
+> **Principle:** Having permission to view a field **does not mean** having permission to edit that field; having permission to edit a resource **does not mean** being allowed to edit every attribute of that resource. The client only proposes changes; the server decides which fields are permitted and validates values before committing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt authorization **cấp chức năng**, **cấp đối tượng** và **cấp trường**, đặc biệt quyền đọc trường với quyền ghi trường.
-2. Xây dựng ma trận quyền `subject/role × action × field × resource/context`, áp dụng **least privilege** và **deny by default**.
-3. Thiết kế API PATCH/PUT/JSON Patch không cho client tự cập nhật các trường hệ thống, trường nhạy cảm hoặc quan hệ tenant/owner.
-4. Viết mã server kết hợp **allowlist field**, xác thực kiểu dữ liệu, kiểm tra role/tenant/object, MFA và cập nhật có điều kiện.
-5. Kiểm toán sự thay đổi giá trị, xử lý thu hồi quyền/TOCTOU và kiểm thử **mass assignment/Broken Object Property Level Authorization**.
+1. Distinguish **function-level**, **object-level**, and **field-level** authorization, especially read field permission versus write field permission.
+2. Build a `subject/role × action × field × resource/context` permission matrix, applying **least privilege** and **deny by default**.
+3. Design PATCH/PUT/JSON Patch APIs so clients cannot directly update system fields, sensitive fields, or tenant/owner relationships.
+4. Write server code combining **field allowlists**, data type validation, role/tenant/object checks, MFA, and conditional updates.
+5. Audit value changes, handle permission revocation/TOCTOU, and test for **mass assignment/Broken Object Property Level Authorization**.
 
-## 2. Ba lớp phân quyền liên quan đến một thao tác ghi
+## 2. Three authorization layers involved in a write operation
 
-Giả sử Lan muốn đổi trường `creditLimitCents` của khách hàng `C42`.
+Suppose Lan wants to change the `creditLimitCents` field of customer `C42`.
 
-| Lớp | Câu hỏi bắt buộc | Ví dụ kiểm tra |
+| Layer | Mandatory question | Example check |
 | --- | --- | --- |
-| **Function-level** | Lan có được gọi operation `customer:update`? | Role của Lan có permission cập nhật hồ sơ? |
-| **Object-level** | Lan có được sửa khách hàng `C42` cụ thể? | Cùng tenant, khách hàng còn active, có quan hệ quản lý phù hợp? |
-| **Field/property-level** | Lan có được sửa `creditLimitCents` thành giá trị mới? | Role được cấp quyền ghi hạn mức, MFA mới, giá trị trong giới hạn? |
+| **Function-level** | Is Lan allowed to call the `customer:update` operation? | Does Lan's role have profile update permission? |
+| **Object-level** | Is Lan allowed to edit the specific customer `C42`? | Same tenant, customer is active, valid management relationship? |
+| **Field/property-level** | Is Lan allowed to edit `creditLimitCents` to the new value? | Does role grant limit write permission, fresh MFA, value within bounds? |
 
-Muốn ghi thành công, **cả ba lớp và điều kiện nghiệp vụ** phải đạt. Một API chỉ kiểm tra role `support_agent` rồi gọi `repository.save({ ...customer, ...req.body })` đã bỏ qua lớp thứ ba. Một API kiểm tra trường nhưng quên tenant/ID lại mở đường **IDOR/BOLA**.
+To write successfully, **all three layers and business conditions** must pass. An API that checks only the `support_agent` role and calls `repository.save({ ...customer, ...req.body })` skips the third layer. An API that checks fields but forgets tenant/ID opens the door to **IDOR/BOLA**.
 
-### 2.1. Read field permission khác write field permission
+### 2.1. Read field permission differs from write field permission
 
-| Field | Được đọc? | Được ghi? | Ghi chú |
+| Field | Readable? | Writable? | Notes |
 | --- | --- | --- | --- |
-| `displayName` | Nhiều vai trò | Nhân viên hỗ trợ có quyền | Thông tin giao tiếp thông thường |
-| `phoneNumber` | Nhân viên được phép xem | Nhân viên hỗ trợ được giao khách hàng | Có thể cần xác minh số điện thoại |
-| `billingEmail` | Nhân viên kế toán phù hợp | Billing manager có quyền | Có thể ảnh hưởng nơi nhận hóa đơn |
-| `creditLimitCents` | Một số vai trò tài chính | Billing manager có MFA/phê duyệt phù hợp | Ảnh hưởng rủi ro tài chính |
-| `tenantId` | Có thể hiển thị mã tenant | **Không ghi qua endpoint này** | Thuộc tính ranh giới bảo mật |
-| `accountManagerId` | Có thể xem theo policy | **Không ghi qua endpoint này** | Phải dùng workflow chuyển người phụ trách riêng |
-| `roleIds`/`isAdmin` | Có thể hiển thị ở màn hình quản trị | **Không ghi qua endpoint hồ sơ** | Chỉ thay đổi qua API quản lý role đã phân quyền |
+| `displayName` | Multiple roles | Authorized support agent | Routine communication information |
+| `phoneNumber` | Authorized staff | Assigned support agent | May require phone number verification |
+| `billingEmail` | Appropriate accounting staff | Authorized billing manager | Can affect where invoices are sent |
+| `creditLimitCents` | Certain finance roles | Billing manager with appropriate MFA/approval | Impacts financial risk |
+| `tenantId` | Tenant code may be displayed | **Not writable via this endpoint** | Security boundary attribute |
+| `accountManagerId` | Viewable per policy | **Not writable via this endpoint** | Must use dedicated assignee-transfer workflow |
+| `roleIds`/`isAdmin` | Displayable on admin screen | **Not writable via profile endpoint** | Changed only via authorized role-management API |
 
-Một trường có thể **được đọc nhưng không được ghi** (ví dụ `createdAt`), hoặc **được ghi trong một quy trình nhưng không trả về đầy đủ** (ví dụ cập nhật bí mật mà API chỉ trả trạng thái). Quyền đọc và quyền ghi cần **policy và kết quả kiểm thử riêng**.
+A field may be **readable but not writable** (e.g., `createdAt`), or **writable in a workflow without being returned in full** (e.g., updating a secret where the API returns only status). Read and write permissions require **separate policies and test cases**.
 
 ### 2.2. Broken Object Property Level Authorization (BOPLA)
 
-Trong nhóm rủi ro API, **Broken Object Property Level Authorization** bao gồm việc server không kiểm soát đúng quyền với từng thuộc tính đối tượng, dẫn đến **ghi trái phép (mass assignment)** hoặc **lộ thuộc tính khi đọc (excessive data exposure)**. Đây không phải lỗi có thể sửa chỉ bằng cách ẩn input nhạy cảm trên UI.
+Among API risks, **Broken Object Property Level Authorization** encompasses the server failing to properly enforce permissions per object property, leading to **unauthorized writes (mass assignment)** or **property disclosure on reads (excessive data exposure)**. This is not a flaw that can be fixed merely by hiding sensitive inputs in the UI.
 
 ```http
 PATCH /tenants/T1/customers/C42 HTTP/1.1
 Content-Type: application/json
 
 {
-  "displayName": "Khách hàng A",
+  "displayName": "Customer A",
   "creditLimitCents": 50000000,
   "tenantId": "T2",
   "isAdmin": true
 }
 ```
 
-Nếu client không có quyền ghi các trường nhạy cảm, server phải **từ chối payload trái quyền hoặc loại bỏ theo một hợp đồng tường minh không gây hiểu nhầm**. Với admin/financial API, lựa chọn dễ kiểm chứng là **từ chối toàn bộ request**, trả lỗi thích hợp và bảo đảm **không trường nào đã bị cập nhật**.
+If the client lacks permission to write sensitive fields, the server must **reject the unauthorized payload or strip it under an explicit, unambiguous contract**. For admin/financial APIs, the easiest-to-verify choice is to **reject the entire request**, return an appropriate error, and ensure **no field was updated**.
 
-## 3. Thiết kế chính sách ghi theo trường
+## 3. Designing per-field write policies
 
-Một quyền ghi có thể diễn tả bằng bộ điều kiện:
+A write permission can be expressed as a set of conditions:
 
 ```text
 canWriteField(subject, operation, resource, field, proposedValue, context)
 
-ALLOW nếu tất cả đều đúng:
-  subject được xác thực và còn hiệu lực
-  AND subject có quyền operation trong tenant của resource
-  AND subject được sửa resource cụ thể
-  AND field nằm trong tập có thể ghi của operation này
-  AND role/grant được cấp quyền với field đó
-  AND trạng thái resource, thuộc tính subject và context cho phép
-  AND proposedValue thỏa schema + quy tắc nghiệp vụ
+ALLOW if all are true:
+  subject is authenticated and active
+  AND subject has operation permission in the resource's tenant
+  AND subject is allowed to edit the specific resource
+  AND field is in the writable set for this operation
+  AND role/grant is authorized for that field
+  AND resource state, subject attributes, and context allow it
+  AND proposedValue satisfies schema + business rules
 
-OTHERWISE DENY / không thực thi
+OTHERWISE DENY / do not execute
 ```
 
-**Permission theo field không chỉ là tên field.** Cùng `creditLimitCents`, người có `billing_manager` có thể được sửa trong giới hạn cho phép, nhưng người có `support_agent` không được sửa, kể cả có permission chung `customer:update`.
+**Per-field permission is not just the field name.** For the same `creditLimitCents`, someone with `billing_manager` may edit it within permitted limits, whereas someone with `support_agent` may not—even if they hold the general `customer:update` permission.
 
-### 3.1. Ma trận quyền ghi mẫu
+### 3.1. Sample write permission matrix
 
-Giả sử hệ thống có ba role theo tenant: `viewer`, `support_agent`, `billing_manager`.
+Suppose the system has three tenant-scoped roles: `viewer`, `support_agent`, `billing_manager`.
 
-| Field có thể gửi trong PATCH | `viewer` | `support_agent` | `billing_manager` |
+| Field sendable in PATCH | `viewer` | `support_agent` | `billing_manager` |
 | --- | --- | --- | --- |
-| `displayName` | Không | Có, với khách hàng được giao | Không theo policy minh họa |
-| `phoneNumber` | Không | Có, với khách hàng được giao | Không theo policy minh họa |
-| `billingEmail` | Không | Không | Có, yêu cầu MFA mới |
-| `creditLimitCents` | Không | Không | Có, MFA mới và giới hạn giá trị |
-| `tenantId`, `accountManagerId`, `roleIds`, `isAdmin` | Không | Không | Không |
+| `displayName` | No | Yes, for assigned customers | No under illustrative policy |
+| `phoneNumber` | No | Yes, for assigned customers | No under illustrative policy |
+| `billingEmail` | No | No | Yes, requires fresh MFA |
+| `creditLimitCents` | No | No | Yes, fresh MFA and value cap |
+| `tenantId`, `accountManagerId`, `roleIds`, `isAdmin` | No | No | No |
 
-Bảng chỉ là **permission nền gắn với trường**. Quyền vẫn phụ thuộc vào tenant, trạng thái khách hàng, hiệu lực membership và policy hiện hành. Trong production, thay `creditLimitCents` có thể yêu cầu **phê duyệt hai người** hoặc một operation riêng như `customer:credit-limit-adjust` thay vì PATCH chung; thiết kế theo mức độ rủi ro nghiệp vụ.
+This table shows only **baseline field-attached permissions**. Access still depends on tenant, customer status, membership validity, and current policy. In production, changing `creditLimitCents` may require **two-person approval** or a separate operation such as `customer:credit-limit-adjust` instead of a general PATCH; design according to business risk.
 
-### 3.2. Không mặc định trường mới là trường được sửa
+### 3.2. Do not default new fields to writable
 
-Nếu model thêm `payoutBankAccount`, một lệnh tổng quát `Object.assign(entity, req.body)` sẽ có nguy cơ tự cho user sửa field mới. Với **allowlist tường minh**, trường chưa khai báo mặc định bị từ chối; việc đưa vào danh mục phải có review chính sách, validation và test.
+If the model adds `payoutBankAccount`, a generic `Object.assign(entity, req.body)` risks automatically letting users edit the new field. With an **explicit allowlist**, undeclared fields are rejected by default; adding one to the catalog requires policy review, validation, and tests.
 
 ```text
-Tập writable fields cho PATCH profile v1:
+Writable fields set for profile PATCH v1:
   {displayName, phoneNumber, billingEmail, creditLimitCents}
 
-Model thêm payoutBankAccount:
-  KHÔNG tự xuất hiện trong writable set.
-  Cần action, điều kiện field, workflow và kiểm thử riêng.
+Model adds payoutBankAccount:
+  DOES NOT automatically appear in the writable set.
+  Requires separate action, field conditions, workflow, and testing.
 ```
 
-### 3.3. Không suy ra quyền ghi từ role tên `admin`
+### 3.3. Do not infer write permission from a role named `admin`
 
-`tenant_admin` có thể quản lý member nhưng không nhất thiết được đổi hạn mức tín dụng; `platform_admin` có thể vận hành hệ thống nhưng không mặc nhiên có quyền sửa dữ liệu thanh toán riêng tư. Phải **định nghĩa quyền trên trường theo nhiệm vụ**, không dùng điều kiện `isAdmin ? allowAllFields : limitedFields` nếu không có một chính sách bao trùm có kiểm soát.
+A `tenant_admin` can manage members but does not necessarily have permission to change credit limits; a `platform_admin` can operate the system but does not implicitly have permission to edit private billing data. You must **define per-field permissions by duty**, rather than using `isAdmin ? allowAllFields : limitedFields` without a controlled overarching policy.
 
-## 4. Luồng kiểm tra ở server và phạm vi kiểm soát
+## 4. Server verification flow and control scope
 
 ```mermaid
 flowchart TD
-    A[Client gửi PATCH với các field] --> B[PEP xác thực subject và action]
-    B --> C[Repository tìm resource trong tenant]
-    C --> D[PIP lấy membership, ACL, state, MFA]
-    D --> E[PDP kiểm tra object + field policy]
-    F[PAP: policy và version có hiệu lực] --> E
-    E --> G{Tất cả field được phép và value hợp lệ?}
-    G -->|Không / lỗi| H[Từ chối, không có partial write]
-    G -->|Có| I[Conditional update / transaction]
-    I --> J{Trạng thái còn phù hợp khi commit?}
-    J -->|Không| K[Conflict, không ghi trái quyền]
-    J -->|Có| L[Audit thay đổi và trả view được phép đọc]
+    A[Client sends PATCH with fields] --> B[PEP authenticates subject and action]
+    B --> C[Repository finds resource within tenant]
+    C --> D[PIP fetches membership, ACL, state, MFA]
+    D --> E[PDP checks object + field policy]
+    F[PAP: active policy and version] --> E
+    E --> G{All fields allowed and values valid?}
+    G -->|No / error| H[Reject, no partial write]
+    G -->|Yes| I[Conditional update / transaction]
+    I --> J{State still valid at commit?}
+    J -->|No| K[Conflict, no unauthorized write]
+    J -->|Yes| L[Audit change and return readable view]
 ```
 
-- **PEP** (Policy Enforcement Point) là API handler, service layer hoặc worker có trách nhiệm **chặn trước khi ghi**.
-- **PDP** (Policy Decision Point) đánh giá người dùng có quyền operation, object và từng trường không.
-- **PIP** (Policy Information Point) cung cấp role/membership, tenant, trạng thái tài nguyên, MFA và dữ liệu liên quan.
-- **PAP** (Policy Administration Point) quản lý, duyệt và phát hành phiên bản chính sách.
+- **PEP** (Policy Enforcement Point) is the API handler, service layer, or worker responsible for **blocking before writing**.
+- **PDP** (Policy Decision Point) evaluates whether the user has permission for the operation, object, and each field.
+- **PIP** (Policy Information Point) supplies roles/memberships, tenant, resource state, MFA, and related data.
+- **PAP** (Policy Administration Point) manages, approves, and publishes policy versions.
 
-Khi PDP/PIP không có đủ thông tin, kết quả không được biến thành `ALLOW`. Mọi endpoint khác có thể sửa cùng trường (REST v1, GraphQL mutation, bulk import, background job, support tooling) cũng phải có lớp kiểm tra tương đương.
+When the PDP/PIP lacks sufficient information, the outcome must never become `ALLOW`. Every other endpoint capable of modifying the same fields (REST v1, GraphQL mutations, bulk imports, background jobs, support tooling) must enforce an equivalent check layer.
 
-### 4.1. Field-level không thay thế kiểm tra object-level
+### 4.1. Field-level does not replace object-level checks
 
-Lan có role `support_agent` ở tenant `T1` và được sửa `phoneNumber` **của khách hàng Lan phụ trách**. Một khách hàng `C43` cũng thuộc `T1` nhưng do Bình phụ trách không được tự trở thành writable chỉ vì cùng tenant. Còn `C99` thuộc `T2` phải bị chặn ở ranh giới tenant, ngay cả khi biết ID và field hợp lệ.
+Lan holds `support_agent` in tenant `T1` and may edit `phoneNumber` **for customers Lan manages**. Customer `C43`, also in `T1` but managed by Binh, does not become writable merely by sharing the tenant. Meanwhile, `C99` in `T2` must be blocked at the tenant boundary, even with a known ID and valid field.
 
-### 4.2. Field-level khác kiểm tra hợp lệ của dữ liệu
+### 4.2. Field-level differs from data validity checks
 
-**Authorization**: Lan có được sửa `phoneNumber` của `C42` không? **Validation**: số điện thoại mới có đúng định dạng không? **Business rule**: cần xác minh số điện thoại mới bằng OTP trước khi kích hoạt không? Cả ba đều cần được thỏa mãn; JSON schema hợp lệ **không chứng minh** quyền ghi.
+**Authorization**: Is Lan allowed to edit `C42`'s `phoneNumber`? **Validation**: Is the new phone number formatted properly? **Business rule**: Must the new phone number be verified via OTP before activation? All three must be satisfied; a valid JSON schema **does not prove** write permission.
 
-### 4.3. Quyền ghi có thể phụ thuộc giá trị cũ và mới
+### 4.3. Write permission can depend on old and new values
 
-Ví dụ một billing manager chỉ được nâng hạn mức trong ngưỡng 50 triệu đồng, không được sửa hạn mức của khách hàng đã bị khóa, hoặc cần phê duyệt khi tăng trên 20%. Những điều kiện này phải xét `oldValue`, `newValue`, state, hành động, context và các version cần thiết. Một allowlist thuần `creditLimitCents: true` **không đủ** với nghiệp vụ như vậy.
+For example, a billing manager may raise a limit only up to 50 million VND, may not edit limits for locked customers, or requires approval for increases above 20%. These conditions must inspect `oldValue`, `newValue`, state, action, context, and required versions. A pure allowlist `creditLimitCents: true` **is insufficient** for such business logic.
 
-## 5. Thiết kế DTO an toàn và giới hạn trường cho PATCH
+## 5. Designing safe DTOs and restricting fields for PATCH
 
-Không sử dụng entity database làm request DTO nếu entity có trường hệ thống. Ví dụ **không an toàn**:
+Do not use a database entity as a request DTO if the entity contains system fields. **Unsafe** examples:
 
 ```ts
-// SAI: body có thể chứa tenantId, accountManagerId hoặc creditLimitCents.
+// WRONG: body may contain tenantId, accountManagerId, or creditLimitCents.
 const customer = await customers.findById(req.params.id);
 Object.assign(customer, req.body);
 await customers.save(customer);
 
-// SAI: client có thể đổi path/body để vượt quyền.
+// WRONG: client can manipulate path/body to bypass permissions.
 if (req.body.role === "billing_manager") {
   await customers.update(req.params.id, req.body);
 }
 ```
 
-Thay vào đó, tạo **update command riêng** với các key được khai báo, kiểm tra **từng field gửi lên**, rồi dựng câu lệnh ghi từ map server kiểm soát.
+Instead, create a **dedicated update command** with declared keys, validate **each submitted field**, and build the write statement from a server-controlled map.
 
-### 5.1. Phân biệt absent, null và giá trị rỗng
+### 5.1. Distinguishing absent, null, and empty values
 
-Với PATCH, field **vắng mặt** nghĩa là không yêu cầu thay đổi; `null` có thể nghĩa là xóa giá trị nếu schema cho phép; `""` là chuỗi rỗng, có thể hợp lệ hoặc không. Không dùng `if (body.field)` để phát hiện field cần cập nhật vì `0`, `false`, `""` có thể là giá trị hợp lệ. Hãy kiểm tra **key có thực sự xuất hiện** và xác minh quyền ngay cả khi value bằng giá trị cũ.
+For PATCH, an **absent** field means no change requested; `null` may mean clearing the value if the schema permits; `""` is an empty string, which may or may not be valid. Do not use `if (body.field)` to detect fields to update because `0`, `false`, and `""` can be valid values. Check **whether the key actually appears** and verify permissions even when the value equals the old value.
 
 ```text
-PATCH {}                          -> Không thay đổi; có thể từ chối 400
-PATCH {"displayName":"Lan"}        -> Yêu cầu ghi displayName
-PATCH {"phoneNumber":null}        -> Yêu cầu xóa số; policy/schema phải cho phép
-PATCH {"creditLimitCents":0}      -> Yêu cầu sửa giá trị thành 0, không được bỏ qua
+PATCH {}                          -> No changes; may reject with 400
+PATCH {"displayName":"Lan"}        -> Requests writing displayName
+PATCH {"phoneNumber":null}        -> Requests clearing phone; policy/schema must allow
+PATCH {"creditLimitCents":0}      -> Requests setting value to 0, must not be skipped
 ```
 
-### 5.2. Không “im lặng bỏ qua” field trái quyền khi rủi ro cao
+### 5.2. Do not "silently ignore" unauthorized fields under high risk
 
-Một API có thể chọn **lọc trường không hợp lệ** nếu contract định nghĩa rõ và người dùng hiểu chỉ một phần yêu cầu được thực hiện. Nhưng với cập nhật dữ liệu nhạy cảm, điều đó dễ che giấu nỗ lực leo thang hoặc làm workflow hoạt động ngoài dự kiến. Mô hình ở bài này chọn **atomic reject**: nếu có *bất kỳ field* không được phép, **không ghi field nào**.
+An API may choose to **strip invalid fields** if the contract defines it clearly and users understand only part of the request is executed. However, for sensitive data updates, doing so can mask escalation attempts or cause workflows to behave unexpectedly. The model in this lesson chooses **atomic reject**: if *any* unauthorized field is present, **write no fields**.
 
-## 6. Ví dụ TypeScript: kiểm tra từng trường trước khi ghi
+## 6. TypeScript example: checking each field before writing
 
-Ví dụ minh họa một API PATCH cho khách hàng trong SaaS đa tenant. `VerifiedActor` và `Customer` chỉ được tạo từ dữ liệu **server đã kiểm chứng**, không từ request body tự khai.
+This example illustrates a customer PATCH API in a multi-tenant SaaS. `VerifiedActor` and `Customer` are constructed strictly from **server-verified** data, never self-declared from the request body.
 
-### 6.1. Định nghĩa vai trò, trường và điều kiện
+### 6.1. Defining roles, fields, and conditions
 
 ```ts
 type Role = "viewer" | "support_agent" | "billing_manager";
@@ -261,9 +261,9 @@ function validValue(field: EditableField, value: unknown): boolean {
 }
 ```
 
-`validValue()` dùng quy tắc minh họa: regex số điện thoại/email không thay thế thư viện xác thực chuyên dụng, và giới hạn 50 triệu *cent* (theo đơn vị tiền tệ hệ thống) chỉ là ví dụ. Production có thể yêu cầu xác minh email/điện thoại, duyệt hạn mức, giới hạn theo tenant và currency cụ thể.
+`validValue()` uses illustrative rules: phone/email regexes do not replace dedicated validation libraries, and the 50 million *cents* cap (in system currency units) is merely an example. Production may require email/phone verification, limit approval, and tenant- and currency-specific bounds.
 
-### 6.2. Đánh giá permission cho toàn bộ patch
+### 6.2. Evaluating permissions for the entire patch
 
 ```ts
 function authorizeCustomerPatch(
@@ -278,7 +278,7 @@ function authorizeCustomerPatch(
   }
   if (resource.status !== "active") return deny("CUSTOMER_NOT_ACTIVE");
 
-  // Object phải là JSON record phẳng; không cho array, null hay class object.
+  // Object must be a flat JSON record; disallow arrays, null, or class instances.
   if (patch === null || typeof patch !== "object" || Array.isArray(patch) ||
       Object.getPrototypeOf(patch) !== Object.prototype) {
     return deny("INVALID_PATCH_OBJECT");
@@ -306,7 +306,7 @@ function authorizeCustomerPatch(
     if (!canWrite) return deny("FIELD_WRITE_NOT_GRANTED");
     const value = record[key];
     if (!validValue(field, value)) return deny("INVALID_FIELD_VALUE");
-    // Chỉ gán sau khi kiểm tra quyền + value. Không dùng ...req.body.
+    // Assign only after verifying permission + value. Never use ...req.body.
     (changes as Record<string, string | number>)[field] =
       value as string | number;
   }
@@ -314,15 +314,15 @@ function authorizeCustomerPatch(
 }
 ```
 
-**Điểm an toàn của ví dụ:**
+**Security highlights of the example:**
 
-1. Kiểm tra **actor, tenant và trạng thái resource** trước khi xét trường. Permission của `T1` không áp dụng cho resource `T2`.
-2. `support_agent` chỉ sửa trường hỗ trợ khi là `accountManagerId` của khách hàng; `billing_manager` chỉ sửa trường billing khi MFA còn mới.
-3. Với người có cả hai role, mỗi nhánh cấp quyền phải thỏa **đầy đủ điều kiện của chính nhánh đó**. Không lấy quyền của role billing để bỏ kiểm tra owner cho trường support.
-4. **Tất cả key phải hợp lệ**; `tenantId`, `isAdmin`, nested object, array và field không đăng ký đều không được ghi. Một patch hỗn hợp có một field trái quyền sẽ bị từ chối toàn bộ.
-5. TypeScript type **không xác thực dữ liệu runtime**; ở biên HTTP phải áp schema, giới hạn payload, key trùng/đường dẫn lạ và các yêu cầu parse nghiêm ngặt tương ứng.
+1. Checks **actor, tenant, and resource status** before examining fields. Permissions for `T1` do not apply to `T2` resources.
+2. `support_agent` can edit support fields only when acting as the customer's `accountManagerId`; `billing_manager` can edit billing fields only when MFA is fresh.
+3. For a user holding both roles, each granting branch must satisfy **all conditions of that branch itself**. Do not let the billing role's permission bypass the owner check for support fields.
+4. **All keys must be valid**; `tenantId`, `isAdmin`, nested objects, arrays, and unregistered fields cannot be written. A mixed patch containing one unauthorized field is rejected entirely.
+5. TypeScript types **do not validate data at runtime**; at the HTTP boundary, enforce strict schemas, payload limits, duplicate-key/unusual-path rejection, and corresponding strict parsing requirements.
 
-### 6.3. Thử kết quả theo role và field
+### 6.3. Testing outcomes by role and field
 
 ```ts
 const now = Date.parse("2026-11-28T02:00:00Z");
@@ -334,26 +334,26 @@ const actor: VerifiedActor = {
 const customer: Customer = {
   id: "C42", tenantId: "T1", accountManagerId: "usr_lan",
   status: "active", version: 7,
-  displayName: "Khách hàng A", phoneNumber: "+84901234567",
+  displayName: "Customer A", phoneNumber: "+84901234567",
   billingEmail: "billing@example.test", creditLimitCents: 1000000,
 };
 
-authorizeCustomerPatch(actor, customer, { displayName: "Tên mới" }, now);
-// PERMIT: support được sửa tên khách hàng mình phụ trách.
+authorizeCustomerPatch(actor, customer, { displayName: "New Name" }, now);
+// PERMIT: support can edit the name of their assigned customer.
 
 authorizeCustomerPatch(actor, customer,
-  { displayName: "Tên mới", creditLimitCents: 50000000 }, now);
-// DENY: field creditLimitCents trái quyền; không ghi cả displayName.
+  { displayName: "New Name", creditLimitCents: 50000000 }, now);
+// DENY: creditLimitCents is unauthorized; displayName is not written either.
 
 authorizeCustomerPatch(actor, customer, { tenantId: "T2" }, now);
 // DENY: FIELD_NOT_IN_ALLOWLIST.
 
 authorizeCustomerPatch(actor, { ...customer, accountManagerId: "usr_binh" },
   { phoneNumber: "+84907654321" }, now);
-// DENY: FIELD_WRITE_NOT_GRANTED do không phải người phụ trách.
+// DENY: FIELD_WRITE_NOT_GRANTED because actor is not the assignee.
 
 authorizeCustomerPatch(actor, { ...customer, tenantId: "T2" },
-  { displayName: "Tên mới" }, now);
+  { displayName: "New Name" }, now);
 // DENY: NO_ACTIVE_TENANT_GRANT.
 
 const billingActor: VerifiedActor = {
@@ -362,17 +362,17 @@ const billingActor: VerifiedActor = {
 };
 authorizeCustomerPatch(billingActor, customer,
   { billingEmail: "new@example.test", creditLimitCents: 2000000 }, now);
-// PERMIT: chỉ trong phạm vi/giới hạn minh họa, MFA mới.
+// PERMIT: within illustrative scope/limits, fresh MFA.
 ```
 
-Mỗi `PERMIT` ở đây chỉ là **quyết định trước khi ghi**. Dữ liệu thực, phiên membership, hạn mức, workflow tài chính và state có thể thay đổi, nên server cần cơ chế ghi nguyên tử/điều kiện và audit phù hợp trước khi trả thành công.
+Each `PERMIT` here is only a **pre-write decision**. Actual data, session memberships, limits, financial workflows, and state can change, so the server needs an atomic/conditional write mechanism and proper auditing before returning success.
 
-## 7. Tích hợp PEP với API cập nhật có điều kiện
+## 7. Integrating PEP with conditional update APIs
 
-Endpoint phải xác định **operation** là `customer:update`, lấy resource và membership từ server, gọi policy kiểm tra các field, sau đó tạo bản ghi thay đổi **từ đối tượng đã được authorize**, tuyệt đối không truyền nguyên `req.body` vào ORM.
+The endpoint must identify the **operation** as `customer:update`, fetch the resource and membership from the server, invoke policy checks on the fields, and then construct the update record **from the authorized object**—never passing raw `req.body` into the ORM.
 
 ```ts
-// Pseudocode: dependencies identity, customers, audit do ứng dụng cung cấp.
+// Pseudocode: identity, customers, and audit dependencies provided by the app.
 app.patch("/tenants/:tenantId/customers/:id", requireAuthentication,
   async (req, res) => {
     try {
@@ -388,7 +388,7 @@ app.patch("/tenants/:tenantId/customers/:id", requireAuthentication,
       if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0) {
         return res.sendStatus(400);
       }
-      // expectedVersion là metadata đồng thời, KHÔNG phải field ghi.
+      // expectedVersion is concurrency metadata, NOT a writable field.
       const { expectedVersion: _v, ...requestedFields } = req.body;
       const decision = authorizeCustomerPatch(
         actor, customer, requestedFields, Date.now(),
@@ -396,8 +396,8 @@ app.patch("/tenants/:tenantId/customers/:id", requireAuthentication,
       await audit.recordFieldWriteAttempt(req.auth.subjectId, customer.id, decision);
       if (decision.effect !== "PERMIT") return res.sendStatus(403);
 
-      // updateFieldsAtomically CHỈ nhận changes đã được authorize.
-      // Bảo đảm tenant, resource state, version, field scope trong DB.
+      // updateFieldsAtomically receives ONLY authorized changes.
+      // Enforces tenant, resource state, version, and field scope in the DB.
       const outcome = await customers.updateFieldsAtomically({
         tenantId: customer.tenantId,
         customerId: customer.id,
@@ -413,16 +413,16 @@ app.patch("/tenants/:tenantId/customers/:id", requireAuthentication,
       return res.status(204).end();
     } catch (error) {
       reportFieldAuthorizationFailure(error);
-      return res.sendStatus(503); // Không mặc định cấp phép khi lỗi.
+      return res.sendStatus(503); // Never default to allowing on error.
     }
   });
 ```
 
-**Đây là pseudocode tích hợp, không phải API chạy độc lập.** Ở production, xác minh `req.body` là JSON object phẳng **trước** khi destructure, dùng parser/schema strict, giới hạn payload, ràng buộc loại content và không chấp nhận key bất thường. Phần `updateFieldsAtomically()` phải thực sự kiểm tra **điều kiện nghiệp vụ và quyền bị thu hồi** tại mức nhất quán đã cam kết; một `expectedVersion` của resource không tự phát hiện membership của actor đổi giữa check và commit.
+**This is integration pseudocode, not a standalone runnable API.** In production, verify `req.body` is a flat JSON object **before** destructuring, use strict parsers/schemas, cap payload size, enforce content-type constraints, and reject unusual keys. `updateFieldsAtomically()` must genuinely check **business conditions and revoked permissions** at the committed consistency level; a resource's `expectedVersion` alone does not detect if the actor's membership changed between check and commit.
 
-### 7.1. Cập nhật SQL có điều kiện thay vì save mọi field
+### 7.1. Conditional SQL updates instead of saving all fields
 
-Ví dụ **riêng cho support agent sửa `displayName`**:
+Example **specifically for a support agent editing `displayName`**:
 
 ```sql
 UPDATE customers
@@ -435,78 +435,78 @@ WHERE id = :customer_id
   AND version = :expected_version;
 ```
 
-Sau lệnh này, kiểm tra số hàng cập nhật: `0` có nghĩa điều kiện không còn đúng hoặc version đã đổi, phải **không báo ghi thành công**. Câu lệnh này bổ sung kiểm soát object/state và concurrency, nhưng **không thay thế** role/membership được xác minh ở server. Nếu yêu cầu thu hồi role tức thời, cần cơ chế transaction/authorization version fence hoặc kiểm tra cùng snapshot nhất quán được thiết kế phù hợp.
+After this statement, check the affected row count: `0` means the conditions no longer hold or the version changed, so **do not report a successful write**. This statement supplements object/state and concurrency controls, but **does not replace** server-verified role/membership checks. If instant role revocation is required, implement an appropriate transaction/authorization version fence or consistent snapshot check.
 
-### 7.2. Với ORM, chỉ cập nhật map đã được kiểm chứng
+### 7.2. With ORMs, update only verified maps
 
-Không dùng:
+Do not use:
 
 ```ts
-// SAI: spread body không được kiểm chứng vào entity.
+// WRONG: spreading unverified body into entity.
 await repo.update({ id: customer.id }, req.body);
 
-// SAI: cho client tự chọn tên cột SQL.
+// WRONG: letting client choose SQL column name.
 await db.query(`UPDATE customers SET ${req.body.field} = ?`, [req.body.value]);
 ```
 
-Chỉ cho các key đã được **allowlist + authorized** chuyển sang column mapping do server khai báo. Không nối tên field do client gửi thẳng vào SQL; parameterized query bảo vệ **giá trị**, không tự bảo vệ các định danh cột/tên bảng. Với ORM hỗ trợ update DTO, schema cần tách input, policy, mapper và entity DB.
+Allow only **allowlisted + authorized** keys to map to server-declared column names. Never concatenate client-sent field names directly into SQL; parameterized queries protect **values**, not column/table identifiers. With ORMs supporting update DTOs, schemas must separate input, policy, mapper, and DB entity.
 
-## 8. PATCH, PUT, JSON Patch và trường lồng nhau
+## 8. PATCH, PUT, JSON Patch, and nested fields
 
-### 8.1. PATCH và PUT không tự quyết định quyền ghi
+### 8.1. PATCH and PUT do not decide write permission on their own
 
-- `PATCH` thường sửa một phần tài nguyên, nhưng **mọi field gửi lên** vẫn phải được kiểm tra. `PATCH` không có nghĩa “ít rủi ro”.
-- `PUT` có thể mang ý nghĩa thay thế toàn bộ representation; nếu serializer dùng giá trị mặc định cho field thiếu, có thể vô tình xóa quyền hoặc đổi trường bảo mật. Hãy dùng DTO công khai phù hợp và giữ trường hệ thống ngoài input.
-- Thao tác bulk cần kiểm tra **từng item và từng field**; một role được sửa `displayName` của C42 không được suy ra quyền sửa tất cả khách hàng.
+- `PATCH` usually modifies part of a resource, yet **every submitted field** must still be checked. `PATCH` does not mean "low risk."
+- `PUT` can carry full-representation replacement semantics; if the serializer supplies defaults for missing fields, it might accidentally clear permissions or alter security fields. Use an appropriate public DTO and keep system fields out of input.
+- Bulk operations must check **every item and every field**; a role allowed to edit C42's `displayName` must not be inferred to allow editing all customers.
 
-### 8.2. JSON Patch và đường dẫn field
+### 8.2. JSON Patch and field paths
 
-Nếu API nhận JSON Patch (ví dụ `{ "op": "replace", "path": "/creditLimitCents", "value": 2000000 }`), phải kiểm tra cả **operation của patch**, **đường dẫn canonical**, **mục tiêu và giá trị**. Những lệnh `move`, `copy`, `remove`, đường dẫn lồng nhau hay phần tử mảng có thể tạo thay đổi ngoài một trường tưởng như an toàn.
+If an API accepts JSON Patch (e.g., `{ "op": "replace", "path": "/creditLimitCents", "value": 2000000 }`), you must check the **patch operation**, **canonical path**, **target, and value**. Commands like `move`, `copy`, `remove`, nested paths, or array elements can cause changes beyond a seemingly safe field.
 
-Ví dụ:
+Example:
 
 ```json
 [
-  { "op": "replace", "path": "/displayName", "value": "Tên mới" },
+  { "op": "replace", "path": "/displayName", "value": "New Name" },
   { "op": "replace", "path": "/roles/0", "value": "tenant_admin" }
 ]
 ```
 
-Chỉ có quyền sửa `/displayName` thì **phải từ chối patch này**; không xử lý lệnh đầu rồi mới phát hiện lệnh sau. Với JSON Pointer, cần decode đúng escape `~0`, `~1`, chuẩn hóa path theo schema và chặn mọi path không nằm trong danh mục, kể cả alias/case/cách biểu diễn khác. Nếu không cần JSON Patch, dùng DTO phẳng với tập field tường minh sẽ dễ kiểm thử hơn.
+If permitted only to edit `/displayName`, **this patch must be rejected**; never execute the first operation and discover the second afterward. For JSON Pointer, properly decode escapes `~0`, `~1`, normalize paths against the schema, and block any path not in the catalog, including aliases/case variants/alternative encodings. If JSON Patch is unnecessary, using a flat DTO with an explicit field set is easier to test.
 
-### 8.3. Nested object và arrays cần permission có granularity rõ
+### 8.3. Nested objects and arrays require granular permissions
 
-Ví dụ `contact.address.city` có thể sửa được nhưng `contact.address.country` cần kiểm tra khác. Không cho phép sửa cả `contact` chỉ vì một field con được phép. Với `items[2].price`, chỉ kiểm tra tên field `items` là quá rộng; một thay đổi có thể ảnh hưởng đến nhiều phần tử, thứ tự hoặc tổng tiền. Khi nhu cầu nhiều, hãy định nghĩa operation riêng như `invoice:change-line-item-price` có ràng buộc object, giá trị và transaction.
+For instance, `contact.address.city` may be editable while `contact.address.country` requires a different check. Do not allow editing all of `contact` just because one child field is permitted. With `items[2].price`, checking only the field name `items` is too broad; one change can affect multiple elements, ordering, or totals. When complexity grows, define dedicated operations such as `invoice:change-line-item-price` with object, value, and transaction constraints.
 
-### 8.4. Computed, server-owned và immutable fields
+### 8.4. Computed, server-owned, and immutable fields
 
-Các field `createdAt`, `approvedBy`, `paidAt`, `tenantId`, `ownerId`, `totalComputed`, `permissions` thường cần được tính từ sự kiện/server hoặc chỉ thay đổi qua workflow chuyên biệt. Việc client gửi giá trị hợp lệ về kiểu **không cấp quyền sửa**. Gắn `readonly` trong TypeScript hoặc `disabled` trong HTML chỉ hỗ trợ lập trình/UX, không phải lớp bảo mật server.
+Fields such as `createdAt`, `approvedBy`, `paidAt`, `tenantId`, `ownerId`, `totalComputed`, and `permissions` usually must be computed from events/server or changed only via specialized workflows. The client sending a type-valid value **does not grant write permission**. Marking `readonly` in TypeScript or `disabled` in HTML aids development/UX, not server-side security.
 
-## 9. Chống TOCTOU, cache và thu hồi quyền ghi
+## 9. Preventing TOCTOU, caching issues, and write permission revocation
 
-Một request có thể được cho phép tại `t1`, nhưng tới `t2` khách hàng đổi người phụ trách, chuyển tenant, bị khóa hoặc role bị thu hồi. **Time-of-check to time-of-use (TOCTOU)** xuất hiện khi thao tác ghi dựa trên quyết định cũ và không kiểm tra các bất biến tại commit.
+A request may be permitted at `t1`, but by `t2` the customer changes assignee, switches tenants, gets locked, or the role is revoked. **Time-of-check to time-of-use (TOCTOU)** occurs when a write relies on a stale decision and fails to check invariants at commit.
 
 ```text
-t1: Lan còn support_agent và quản lý C42 -> field displayName được phép
-t2: C42 chuyển sang Bình hoặc Lan bị gỡ role
-t3: Một request PATCH còn đang xử lý mới ghi DB
+t1: Lan is still support_agent and manages C42 -> displayName field allowed
+t2: C42 is reassigned to Binh or Lan's role is removed
+t3: An in-flight PATCH request finally writes to DB
 
-Nếu không có kiểm soát tại commit: request có thể ghi trái quyền.
+Without commit-time checks: the request can perform an unauthorized write.
 ```
 
-Các biện pháp cần lựa chọn theo mức bảo đảm yêu cầu:
+Controls should be chosen according to the required assurance level:
 
-1. **Optimistic concurrency**: `version` hoặc ETag (`If-Match`) để phát hiện tài nguyên đã đổi; tránh ghi đè dữ liệu của người khác.
-2. **Conditional update/transaction**: ràng buộc tenant, owner/manager và trạng thái ngay tại DB khi ghi.
-3. **Grant/policy epoch**: nếu quyền của actor có thể bị thu hồi trong lúc request, kiểm tra phiên bản quyền đáng tin cậy tại điểm thực thi hoặc đặt kiểm tra và cập nhật trong cơ chế nhất quán thích hợp.
-4. **Không tái sử dụng permit lỗi thời**: cached permission phải xét subject, action, tenant, object, field, policy version và context, cùng cơ chế thu hồi phù hợp.
-5. **Worker và job nền**: không nhận một cờ `mayWriteAnyField=true` từ queue; worker phải đánh giá lại hoặc dùng ủy quyền có scope, thời hạn và cơ chế revoke được thiết kế.
+1. **Optimistic concurrency**: `version` or ETag (`If-Match`) to detect resource changes; prevents overwriting others' data.
+2. **Conditional update/transaction**: bind tenant, owner/manager, and status right at the DB during write.
+3. **Grant/policy epoch**: if actor permissions can be revoked mid-request, verify a trusted permission version at enforcement time or place checks and updates inside an appropriate consistency mechanism.
+4. **Do not reuse stale permits**: cached permissions must account for subject, action, tenant, object, field, policy version, and context, with proper revocation mechanisms.
+5. **Workers and background jobs**: never accept a `mayWriteAnyField=true` flag from a queue; workers must re-evaluate or use scoped, time-bound, revocable delegations.
 
-Nếu policy/PIP không khả dụng và server không xác minh được quyền ghi, phải **fail closed**. Một `PERMIT` trên `displayName` không thể đem tái sử dụng cho `creditLimitCents` hoặc khách hàng khác.
+If the policy/PIP is unavailable and the server cannot verify write permission, it must **fail closed**. A `PERMIT` on `displayName` cannot be reused for `creditLimitCents` or another customer.
 
-## 10. Audit quyền ghi theo trường
+## 10. Auditing per-field write permissions
 
-Audit cần chỉ ra **trường được yêu cầu, trường được cho phép, kết quả, nguồn policy và thay đổi thực tế**; tránh chỉ ghi `customer:update=ALLOW` rồi không biết client đã sửa trường nào.
+Audits should show **requested fields, permitted fields, decision, policy source, and actual changes**; avoid logging only `customer:update=ALLOW` without knowing which fields the client modified.
 
 ```json
 {
@@ -523,64 +523,64 @@ Audit cần chỉ ra **trường được yêu cầu, trường được cho ph�
 }
 ```
 
-Không mặc định ghi **giá trị trước/sau** cho mọi trường: số điện thoại, email thanh toán, thông tin ngân hàng, bí mật và dữ liệu cá nhân cần được che/giảm thiểu theo chính sách. Với thay đổi tài chính cần truy vết, có thể ghi định danh sự kiện, giá trị được bảo vệ theo quyền, hash/chênh lệch có kiểm soát hoặc tham chiếu audit bền vững.
+Do not log **before/after values** by default for every field: phone numbers, billing emails, banking details, secrets, and personal data must be masked/minimized per policy. For financial changes requiring traceability, log event identifiers, access-protected values, controlled hashes/deltas, or durable audit references.
 
-Nếu audit **bắt buộc** phải ghi thành công cùng thay đổi, cần transaction/outbox hoặc thiết kế bảo đảm tương đương. Không để database đã commit rồi trả `403`/`503` và tuyên bố request bị chặn. Nên có các metric: lần thử ghi field trái quyền, field mới chưa allowlist, truy cập xuyên tenant, policy mismatch, grant stale, số lần update 0 row do conflict và độ trễ thu hồi.
+If auditing **must** succeed alongside the change, use a transaction/outbox or equivalent durability design. Never let the database commit and then return `403`/`503` claiming the request was blocked. Track metrics such as unauthorized field write attempts, un-allowlisted new fields, cross-tenant attempts, policy mismatches, stale grants, 0-row conflict updates, and revocation latency.
 
-## 11. Ma trận kiểm thử write field permission
+## 11. Write field permission test matrix
 
-Kết hợp unit test policy với integration test thực tế đi qua API, ORM, database, các đường GraphQL/bulk/worker và audit. Ngoài status code, phải kiểm tra **dữ liệu database trước/sau**.
+Combine policy unit tests with real integration tests running through the API, ORM, database, GraphQL/bulk/worker paths, and audits. Beyond status codes, inspect **database data before and after**.
 
-| Ca kiểm thử | Đầu vào/tình huống | Kết quả cần có |
+| Test case | Input/scenario | Required outcome |
 | --- | --- | --- |
-| Support sửa tên đúng quyền | Support T1, quản lý C42, patch `displayName` | **PERMIT**, chỉ tên thay đổi |
-| Support sửa số điện thoại | Đúng quyền, số hợp lệ | **PERMIT** trong phạm vi hỗ trợ |
-| Support sửa hạn mức | Thêm `creditLimitCents` vào payload | **DENY**, DB không đổi |
-| Support gửi patch trộn | `displayName` hợp lệ + `creditLimitCents` trái quyền | **DENY toàn bộ**, tên không đổi |
-| Support khác owner | Support T1 nhưng C42 giao người khác | **DENY** |
-| Cross-tenant | Support T1 sửa khách hàng T2 | **DENY** |
-| Viewer gửi PATCH | Có quyền read, không có write field | **DENY** |
-| Billing manager sửa email | Đúng tenant, MFA mới, email hợp lệ | **PERMIT** |
-| Billing thiếu MFA | Ghi `billingEmail` hoặc `creditLimitCents` | **DENY** |
-| Billing MFA quá hạn | `verifiedMfaAtMs` quá ngưỡng | **DENY**, không ghi |
-| Billing thay tên | Chỉ có billing role, patch `displayName` | **DENY** theo policy mẫu |
-| Actor có hai role | Cả support và billing, đúng owner, MFA mới | Chỉ ghi field mỗi nhánh thật sự cho phép |
-| Actor đã bị thu hồi role | Session còn hạn nhưng membership inactive | **DENY** theo chính sách thu hồi |
-| Khách hàng suspended | Role/field đúng nhưng resource bị khóa | **DENY** |
-| Đổi tenantId | Payload có `tenantId` | **DENY**, không di chuyển bản ghi |
-| Đổi accountManagerId | Payload có `accountManagerId` | **DENY**, cần workflow khác |
-| Tự nâng quyền | Payload có `roleIds`/`isAdmin` | **DENY**, không phát sinh grant |
-| Unknown field | Model mới thêm `payoutBankAccount` | **DENY** cho tới khi review policy |
-| Patch rỗng | `{}` | Từ chối như contract đã định; không ghi |
-| Field null/trái kiểu | `phoneNumber: null`, `creditLimitCents: "500"` | **DENY** nếu schema không hỗ trợ |
-| Số tiền âm/quá lớn | `creditLimitCents: -1` hoặc vượt ngưỡng | **DENY** |
-| Field giá trị bằng hiện tại | Support không có quyền gửi `billingEmail` dù value không đổi | **DENY** (no-op không bỏ qua auth) |
-| JSON Patch path lạ | `/roles/0`, `/tenantId`, nested alias | **DENY**, không chạy từng op một cách dở dang |
-| PUT thay thế toàn bộ | Body bỏ field hệ thống, serializer mặc định giá trị mới | Không thay đổi field ngoài quyền |
-| Bulk nhiều ID | Một item khác tenant/manager | Không ghi item trái quyền; contract atomic/partial rõ |
-| TOCTOU đổi owner | Owner đổi sau kiểm tra, trước commit | Conditional update/transaction chặn |
-| TOCTOU đổi role | Role bị thu hồi trước commit | Áp consistency/revocation contract, không ghi trái quyền |
-| Cache permit cho field khác | Cache `displayName` được dùng cho `creditLimitCents` | Phải bị chặn, không dùng chung scope |
-| PIP/PDP lỗi | Không biết membership, owner, policy | **Fail closed**, không ghi |
-| API đọc lộ field nhạy cảm | PATCH trả toàn bộ entity từ DB | Response phải qua read-field policy/serializer |
-| Route cũ/GraphQL bypass | Endpoint khác cập nhật thẳng ORM | Integration test phát hiện đường bỏ PEP |
-| Audit bắt buộc lỗi | Không thể ghi bằng chứng thay đổi | Không commit hoặc dùng cơ chế bền vững đã thiết kế |
+| Authorized support edits name | Support T1, manages C42, patches `displayName` | **PERMIT**, only name changes |
+| Support edits phone number | Authorized, valid number | **PERMIT** within support scope |
+| Support edits credit limit | Adds `creditLimitCents` to payload | **DENY**, DB unchanged |
+| Support sends mixed patch | Valid `displayName` + unauthorized `creditLimitCents` | **DENY all**, name unchanged |
+| Support for another owner | Support T1, but C42 assigned to someone else | **DENY** |
+| Cross-tenant | Support T1 edits T2 customer | **DENY** |
+| Viewer sends PATCH | Has read permission, no field write permission | **DENY** |
+| Billing manager edits email | Valid tenant, fresh MFA, valid email | **PERMIT** |
+| Billing lacks MFA | Writes `billingEmail` or `creditLimitCents` | **DENY** |
+| Billing expired MFA | `verifiedMfaAtMs` past threshold | **DENY**, no write |
+| Billing changes name | Only billing role, patches `displayName` | **DENY** per sample policy |
+| Actor holds both roles | Both support and billing, valid owner, fresh MFA | Writes only fields each branch genuinely allows |
+| Actor role revoked | Session still active, membership inactive | **DENY** per revocation policy |
+| Suspended customer | Valid role/field, resource locked | **DENY** |
+| Change tenantId | Payload includes `tenantId` | **DENY**, record does not move |
+| Change accountManagerId | Payload includes `accountManagerId` | **DENY**, requires separate workflow |
+| Self-escalate privileges | Payload includes `roleIds`/`isAdmin` | **DENY**, no grant created |
+| Unknown field | Model newly adds `payoutBankAccount` | **DENY** until policy review |
+| Empty patch | `{}` | Rejected per contract; no write |
+| Null/wrong-type field | `phoneNumber: null`, `creditLimitCents: "500"` | **DENY** if unsupported by schema |
+| Negative/excessive amount | `creditLimitCents: -1` or over cap | **DENY** |
+| Field equals current value | Unauthorized support sends `billingEmail` even unchanged | **DENY** (no-op does not bypass auth) |
+| Unusual JSON Patch path | `/roles/0`, `/tenantId`, nested alias | **DENY**, do not execute partial ops |
+| Full-replacement PUT | Body omits system fields, serializer defaults new values | Does not alter unauthorized fields |
+| Bulk multiple IDs | One item in different tenant/manager | No unauthorized item written; clear atomic/partial contract |
+| TOCTOU owner change | Owner changes after check, before commit | Conditional update/transaction blocks |
+| TOCTOU role change | Role revoked before commit | Enforces consistency/revocation contract, no unauthorized write |
+| Cached permit for another field | `displayName` cache used for `creditLimitCents` | Blocked; no shared scope |
+| PIP/PDP failure | Unknown membership, owner, policy | **Fail closed**, no write |
+| Read API leaks sensitive field | PATCH returns full DB entity | Response passes through read-field policy/serializer |
+| Legacy route/GraphQL bypass | Another endpoint updates ORM directly | Integration test detects PEP bypass |
+| Mandatory audit fails | Cannot write change evidence | Does not commit or uses designed durable mechanism |
 
-**Quan trọng:** Không chỉ assert HTTP `403`. Một API có thể cập nhật `creditLimitCents` rồi mới trả lỗi, và đó vẫn là lỗ hổng. Test phải xác minh **không field trái quyền nào đổi**, các trường liên quan giữ nguyên và sự kiện audit không tuyên bố thất bại sai với trạng thái DB.
+**Important:** Never assert only HTTP `403`. An API might update `creditLimitCents` first and then return an error, which is still a vulnerability. Tests must verify **no unauthorized field changed**, related fields remained intact, and audit events do not falsely claim failure contrary to DB state.
 
-### Bài tập tình huống
+### Scenario exercise
 
-Lan là `support_agent` tại `T1` và được giao khách hàng `C42`. Bình là `billing_manager` tại `T1`, vừa làm MFA 2 phút trước. `C42` đang `active`. Chỉ support được sửa `displayName`/`phoneNumber` với khách hàng mình phụ trách; chỉ billing được sửa `billingEmail`/`creditLimitCents` với MFA mới. Không ai được sửa `tenantId`/`accountManagerId` trong endpoint chung.
+Lan is `support_agent` in `T1` and assigned customer `C42`. Binh is `billing_manager` in `T1`, having completed MFA 2 minutes ago. `C42` is `active`. Only support may edit `displayName`/`phoneNumber` for assigned customers; only billing may edit `billingEmail`/`creditLimitCents` with fresh MFA. No one may edit `tenantId`/`accountManagerId` in the general endpoint.
 
-**Câu hỏi:** Điều gì xảy ra khi (1) Lan gửi `{displayName: "Tên mới"}`, (2) Lan gửi `{displayName: "Tên mới", creditLimitCents: 10000000}`, (3) Bình sửa `creditLimitCents`, (4) Bình gửi thêm `tenantId: "T2"`, (5) admin chuyển C42 sang người phụ trách khác giữa lúc request của Lan đang chờ commit?
+**Questions:** What happens when (1) Lan sends `{displayName: "New Name"}`, (2) Lan sends `{displayName: "New Name", creditLimitCents: 10000000}`, (3) Binh edits `creditLimitCents`, (4) Binh also sends `tenantId: "T2"`, (5) an admin reassigns C42 to another manager while Lan's request is awaiting commit?
 
-**Đáp án:** (1) Có thể **PERMIT** nếu đủ điều kiện và dữ liệu hợp lệ. (2) **DENY toàn bộ** vì một field trái quyền; không cập nhật cả tên. (3) Có thể **PERMIT** nếu giá trị trong hạn mức và các điều kiện tài chính khác đạt. (4) **DENY toàn bộ** vì `tenantId` không có trong writable set. (5) Cần **conditional update/transaction hoặc tái kiểm tra** để không ghi theo quyền owner/manager đã lỗi thời; nếu bất biến không còn đúng thì không commit.
+**Answers:** (1) May **PERMIT** if all conditions hold and data is valid. (2) **DENY all** because one field is unauthorized; not even the name is updated. (3) May **PERMIT** if the value is within the cap and other financial conditions pass. (4) **DENY all** because `tenantId` is not in the writable set. (5) Requires **conditional update/transaction or re-verification** so stale owner/manager permissions cannot write; if invariants no longer hold, do not commit.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-- **Write field permission** kiểm soát **thuộc tính nào** được sửa, **bởi ai**, **trên đối tượng nào**, **với giá trị/ngữ cảnh nào**; permission chung `resource:update` chưa đủ.
-- **Function-level, object-level và field-level phải cùng đạt**. Quyền đọc field không suy ra quyền ghi; role admin không đồng nghĩa được sửa mọi field.
-- **Deny by default cho field mới và field hệ thống**; dùng DTO/allowlist/schema strict, không truyền trực tiếp `req.body` cho ORM hoặc cập nhật dynamic column từ client.
-- **Kiểm tra toàn bộ patch trước khi ghi**; xử lý null/absent, JSON Patch, nested object, array và bulk theo hợp đồng rõ, không để partial write ngoài ý muốn.
-- **RBAC + ABAC theo tenant/owner/status/MFA** cùng kiểm tra giá trị và optimistic concurrency giúp ngăn mass assignment, BOPLA, IDOR/BOLA và TOCTOU.
-- **PEP ở server, audit và test dữ liệu thực tế** là bắt buộc; khi không xác minh được quyền, policy hoặc thuộc tính cần thiết thì **fail closed**.
+- **Write field permission** controls **which properties** may be edited, **by whom**, **on which object**, and **with what values/context**; a general `resource:update` permission is insufficient.
+- **Function-level, object-level, and field-level must all pass**. Field read permission does not imply write permission; an admin role does not automatically mean every field is editable.
+- **Deny by default for new fields and system fields**; use strict DTOs/allowlists/schemas, never pass `req.body` straight to an ORM or update dynamic columns from the client.
+- **Validate the entire patch before writing**; handle null/absent, JSON Patch, nested objects, arrays, and bulk updates under a clear contract without unintended partial writes.
+- **RBAC + ABAC by tenant/owner/status/MFA** combined with value checks and optimistic concurrency prevent mass assignment, BOPLA, IDOR/BOLA, and TOCTOU.
+- **Server-side PEP, auditing, and real-data tests** are mandatory; whenever permissions, policies, or required attributes cannot be verified, **fail closed**.

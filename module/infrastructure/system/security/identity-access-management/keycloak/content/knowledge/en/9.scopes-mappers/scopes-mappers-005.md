@@ -1,77 +1,77 @@
-# Ánh xạ role, group và thuộc tính người dùng
+# Mapping roles, groups, and user attributes
 
-Protocol mapper là cầu nối giữa mô hình dữ liệu trong Keycloak và hợp đồng dữ liệu mà ứng dụng nhận được. Một người dùng có role, tham gia group hoặc có thuộc tính hồ sơ không có nghĩa mọi thông tin đó tự động xuất hiện trong mọi token.
+Protocol mappers are the bridge between Keycloak's internal data model and the data contract an application receives. A user having roles, belonging to groups, or holding profile attributes does not mean all of that information automatically appears in every token.
 
-Ánh xạ đúng cần trả lời bốn câu hỏi: dữ liệu lấy từ đâu, ai có quyền thay đổi dữ liệu đó, nó được biểu diễn bằng claim nào và ứng dụng được phép dùng claim ấy để quyết định điều gì.
+Proper mapping answers four questions: where data comes from, who has permission to change it, which claim represents it, and what decisions the application is allowed to make from that claim.
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mapper đầu ra với thao tác cấp role, thêm group và đồng bộ dữ liệu đầu vào.
-- Chọn mapper phù hợp cho realm role, client role, group membership và thuộc tính người dùng.
-- Thiết kế tên claim, kiểu dữ liệu và tính đa trị nhất quán.
-- Kiểm soát nguồn ghi cho những thuộc tính ảnh hưởng quyền.
-- Kiểm tra mapper trong client scope, loại token và ngữ cảnh người dùng hoặc service account.
-- Nhận diện rủi ro từ claim trùng tên, dữ liệu tenant tự khai báo và token đã phát hành trước khi quyền thay đổi.
+- Distinguish output mappers from role assignment, group membership changes, and inbound data synchronization.
+- Select appropriate mappers for realm roles, client roles, group memberships, and user attributes.
+- Design consistent claim names, data types, and multiplicity.
+- Control write sources for attributes that affect authorization.
+- Verify mappers across client scopes, token types, and user or service account contexts.
+- Identify risks from colliding claim names, self-declared tenant data, and tokens issued before permissions changed.
 
-Các ví dụ tập trung vào OIDC và JWT trong Keycloak, không phụ thuộc ngôn ngữ hay framework của ứng dụng. Với SAML, dữ liệu được ánh xạ thành attribute và thành phần assertion theo mapper tương ứng; không áp dụng nguyên cấu trúc JSON trong bài cho SAML.
+Examples focus on OIDC and JWTs in Keycloak, independent of application language or framework. For SAML, data is mapped into attributes and assertion elements via corresponding mappers; do not apply the JSON structures in this lesson directly to SAML.
 
-## 2. Phân biệt dữ liệu nguồn và dữ liệu đầu ra
+## 2. Distinguishing source data from output data
 
-Một luồng dữ liệu có thể gồm:
+A data flow can consist of:
 
 ```text
-Nguồn có thẩm quyền
-  -> người dùng, role, group và thuộc tính trong Keycloak
-  -> client scope và điều kiện áp dụng
+Authoritative source
+  -> users, roles, groups, and attributes in Keycloak
+  -> client scopes and applicability conditions
   -> protocol mapper
-  -> claim trong token hoặc đầu ra được chọn
-  -> ứng dụng xác minh và diễn giải
+  -> claim in token or selected output
+  -> application verification and interpretation
 ```
 
-Các thao tác ở những lớp khác nhau:
+Operations occur at distinct layers:
 
-| Thao tác | Ví dụ | Tác động chính |
+| Operation | Example | Primary impact |
 |---|---|---|
-| Cấp quyền | Gán `orders-api:order-reader` | Thay đổi role có hiệu lực của chủ thể |
-| Quản lý membership | Thêm vào `/departments/finance` | Thay đổi quan hệ group và quyền liên quan |
-| Quản lý hồ sơ | Cập nhật `employeeId` | Thay đổi dữ liệu người dùng |
-| Đồng bộ đầu vào | Mapper từ IdP ngoài hoặc nguồn federation | Đưa dữ liệu vào mô hình danh tính theo cấu hình |
-| Ánh xạ đầu ra | User Attribute Mapper tạo `employee_id` | Biểu diễn dữ liệu trong kết quả giao thức |
+| Granting permissions | Assigning `orders-api:order-reader` | Changes subject's effective roles |
+| Managing membership | Adding to `/departments/finance` | Changes group relationships and associated permissions |
+| Managing profile | Updating `employeeId` | Changes user data |
+| Inbound synchronization | Mapper from external IdP or federation source | Brings data into the identity model per configuration |
+| Output mapping | User Attribute Mapper creating `employee_id` | Represents data in protocol outputs |
 
-Các protocol mapper đầu ra được đề cập trong bài không thay thế thao tác gán role hoặc thêm group. Việc đưa một chuỗi vào claim tên `roles` không tự làm chuỗi đó trở thành một role đã được quản lý đúng trong Keycloak.
+The output protocol mappers covered in this lesson do not replace assigning roles or adding groups. Putting a string into a claim named `roles` does not turn that string into a properly managed Keycloak role.
 
-Cũng cần phân biệt protocol mapper với identity provider mapper. Một bên phục vụ dữ liệu gửi từ Keycloak tới client; bên còn lại có thể tham gia tiếp nhận hoặc liên kết dữ liệu từ nhà cung cấp danh tính vào Keycloak.
+Also distinguish protocol mappers from identity provider mappers. One serves data sent from Keycloak to clients; the other can participate in ingesting or linking data from an external identity provider into Keycloak.
 
-## 3. Hợp đồng claim phải được định nghĩa trước
+## 3. Claim contracts must be defined upfront
 
-Giả sử API cần nhận:
+Suppose an API needs to receive:
 
 ```text
-Danh tính: issuer và subject theo hợp đồng OIDC
-Quyền đọc đơn hàng: client role của orders-api
-Group phục vụ trải nghiệm: đường dẫn group được chấp nhận
-Mã nhân viên: chuỗi có thể có số 0 ở đầu
-Tenant membership: chỉ từ nguồn quản lý có thẩm quyền, nếu thực sự cần trong token
+Identity: issuer and subject per OIDC contract
+Order reading permission: client role of orders-api
+Groups for UX: accepted group paths
+Employee ID: string that may have leading zeros
+Tenant membership: only from an authoritative management source, if truly needed in token
 ```
 
-Một bảng hợp đồng minh họa:
+An illustrative contract table:
 
-| Claim | Nguồn | Kiểu | Ứng dụng dùng để làm gì? |
+| Claim | Source | Type | What does the application use it for? |
 |---|---|---|---|
-| `resource_access.orders-api.roles` | Client role có hiệu lực và phạm vi cho phép | Mảng chuỗi | Kiểm tra quyền hành động |
-| `groups` | Membership được mapper chọn | Mảng chuỗi đường dẫn | Hiển thị hoặc chính sách đã thống nhất |
-| `employee_id` | Thuộc tính `employeeId` được bảo vệ quyền ghi | Chuỗi | Tham chiếu nghiệp vụ theo quy tắc liên kết |
-| `tenant_ids` | Membership do hệ thống có thẩm quyền quản lý | Mảng chuỗi | Một đầu vào của kiểm tra phạm vi tenant |
+| `resource_access.orders-api.roles` | Effective client roles within allowed scope | String array | Action authorization checks |
+| `groups` | Memberships selected by mapper | Array of path strings | Display or agreed policies |
+| `employee_id` | Write-protected `employeeId` attribute | String | Business reference per linking rules |
+| `tenant_ids` | Membership managed by authoritative system | String array | One input to tenant scope checks |
 
-Tên claim không tự xác định độ tin cậy. Claim `tenant_ids` lấy từ thuộc tính người dùng tự sửa không tương đương với claim cùng tên lấy từ hệ thống quản trị membership.
+A claim name does not determine trustworthiness. A `tenant_ids` claim drawn from a user-editable attribute is not equivalent to a claim with the same name drawn from a governed membership system.
 
-Ưu tiên không ghi đè các claim giao thức như `iss`, `sub`, `aud`, `exp` bằng thuộc tính hồ sơ tùy ý. Nếu cần thay đổi audience hoặc cơ chế định danh, dùng cấu hình chuyên biệt và đánh giá như một thay đổi hợp đồng bảo mật.
+Prefer not overwriting protocol claims such as `iss`, `sub`, `aud`, `exp` with arbitrary profile attributes. If audience or identification behavior needs adjustment, use dedicated configuration and review it as a security contract change.
 
-## 4. Ánh xạ realm role
+## 4. Mapping realm roles
 
-Realm role được định nghĩa ở cấp realm. Với mapper role tương ứng, cấu trúc thường gặp là:
+Realm roles are defined at the realm level. With standard role mappers, a common structure is:
 
 ```json
 {
@@ -81,26 +81,26 @@ Realm role được định nghĩa ở cấp realm. Với mapper role tương �
 }
 ```
 
-Những role này phải có hiệu lực đối với chủ thể, và việc xuất hiện trong token phụ thuộc phạm vi role cùng cấu hình mapper liên quan.
+These roles must be effective for the subject, and their appearance in tokens depends on role scope and associated mapper configuration.
 
-Nguồn role có thể gồm:
+Role sources can include:
 
-- Phép gán trực tiếp.
-- Role nhận qua group.
-- Role thành phần của composite.
-- Ánh xạ hoặc đồng bộ được cấu hình từ nguồn danh tính.
+- Direct assignment.
+- Roles received through groups.
+- Member roles of composites.
+- Configured mapping or synchronization from an identity source.
 
-Không kết luận role không tồn tại chỉ vì nó không được gán trực tiếp. Cũng không kết luận role chắc chắn xuất hiện trong mọi token chỉ vì nó có hiệu lực trong Keycloak.
+Do not conclude a role does not exist merely because it is not directly assigned. Equally, do not conclude a role definitely appears in every token merely because it is effective in Keycloak.
 
-### Giữ ý nghĩa role ở cấp realm rõ ràng
+### Keep realm-level role semantics clear
 
-Realm role `employee` có thể là một phân loại được nhiều ứng dụng sử dụng. Nó không tự có nghĩa người dùng được đọc mọi dữ liệu nội bộ.
+A realm role `employee` can be a classification used across many applications. It does not automatically mean the user can read all internal data.
 
-Nếu API diễn giải `employee` thành quyền truy cập, chính sách đó phải được xác định cụ thể. Mapper chỉ chuyển thông tin, không tự đưa ra toàn bộ quyết định nghiệp vụ.
+If an API interprets `employee` as access permission, that policy must be explicitly defined. Mappers only transport information; they do not make the full business decision.
 
-## 5. Ánh xạ client role và giữ đúng namespace
+## 5. Mapping client roles and preserving namespaces
 
-Client role thuộc về một client cụ thể trong realm. Cấu trúc claim thường gặp:
+Client roles belong to a specific client within the realm. Common claim structure:
 
 ```json
 {
@@ -115,9 +115,9 @@ Client role thuộc về một client cụ thể trong realm. Cấu trúc claim 
 }
 ```
 
-Trong ví dụ, quyền của `orders-api` và `billing-api` nằm trong hai namespace khác nhau. API đơn hàng không được coi một role dưới `billing-api` là quyền của mình chỉ vì tên role có vẻ tương tự.
+In this example, permissions for `orders-api` and `billing-api` sit in two separate namespaces. The orders API must not treat a role under `billing-api` as its own permission merely because the role name looks similar.
 
-### Hai role trùng tên vẫn có thể khác nhau
+### Two identically named roles can still differ
 
 ```json
 {
@@ -128,7 +128,7 @@ Trong ví dụ, quyền của `orders-api` và `billing-api` nằm trong hai nam
 }
 ```
 
-Nếu một mapper tùy biến gom thành:
+If a custom mapper flattens them into:
 
 ```json
 {
@@ -136,25 +136,25 @@ Nếu một mapper tùy biến gom thành:
 }
 ```
 
-thông tin client sở hữu role đã bị mất. Muốn dùng một cấu trúc phẳng, cần quy tắc namespace rõ ràng, chẳng hạn những tên không mơ hồ được thỏa thuận với ứng dụng. Không chỉ gộp rồi để mỗi API tự đoán.
+the information about which client owns the role is lost. To use a flat structure, establish clear namespacing rules—such as unambiguous names agreed upon with applications—rather than merging and leaving each API to guess.
 
-### Mapper, role scope và audience là các lớp riêng
+### Mappers, role scope, and audience are separate layers
 
-Để một client role xuất hiện và được API sử dụng đúng, cần kiểm tra:
+For a client role to appear and be properly consumed by an API, check:
 
-1. Chủ thể có role có hiệu lực.
-2. Role nằm trong phạm vi được phép của ngữ cảnh client khi giới hạn scope áp dụng.
-3. Mapper tạo claim ở đúng loại đầu ra.
-4. Token có audience phù hợp với API.
-5. API đọc đúng namespace và kiểm tra tài nguyên.
+1. The subject holds the effective role.
+2. The role is within the permitted scope of the client context when scope limits apply.
+3. The mapper creates the claim in the right output type.
+4. The token has an audience matching the API.
+5. The API reads the right namespace and checks resource conditions.
 
-Có role trong payload không thay thế kiểm tra audience. Chữ ký hợp lệ cũng không có nghĩa token dành cho mọi API.
+Having a role in the payload does not replace audience verification. A valid signature also does not mean a token is intended for every API.
 
-## 6. Ánh xạ group membership
+## 6. Mapping group membership
 
-Group Membership Mapper có thể biểu diễn group của người dùng trong một claim, thường dưới dạng mảng chuỗi.
+A Group Membership Mapper can represent a user's groups in a claim, typically as an array of strings.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -165,18 +165,18 @@ Ví dụ:
 }
 ```
 
-Một lựa chọn quan trọng là sử dụng đường dẫn đầy đủ hay chỉ tên group.
+A key choice is whether to emit the full path or only the group name.
 
-### Vì sao đường dẫn đầy đủ hữu ích?
+### Why full paths are useful
 
-Giả sử có:
+Suppose you have:
 
 ```text
 /departments/finance/reviewers
 /departments/legal/reviewers
 ```
 
-Nếu chỉ phát:
+If only short names are emitted:
 
 ```json
 {
@@ -184,23 +184,23 @@ Nếu chỉ phát:
 }
 ```
 
-ứng dụng không phân biệt được người rà soát tài chính với người rà soát pháp lý. Full path giữ thêm ngữ cảnh tổ chức, nhưng đồng thời cũng làm lộ cấu trúc group mà ứng dụng có thể không cần biết.
+the application cannot distinguish finance reviewers from legal reviewers. Full paths preserve organizational context, though they also expose group structure that applications might not need to know.
 
-### Đường dẫn không phải định danh bất biến
+### Paths are not immutable identifiers
 
-Đổi tên hoặc chuyển group sang cha khác có thể thay đổi đường dẫn được phát. Nếu ứng dụng kiểm tra chuỗi đường dẫn, thao tác tổ chức lại group trở thành thay đổi hợp đồng với ứng dụng.
+Renaming a group or moving it under a different parent changes the emitted path. If an application checks path strings, reorganizing groups becomes a contract change for applications.
 
-Không giả định đường dẫn chứa group cha đồng nghĩa claim cũng có một phần tử riêng cho group cha. Cần kiểm tra chính xác danh sách mà mapper phát ra và cách ứng dụng diễn giải nó.
+Do not assume a path containing a parent group means the claim also includes a separate array element for that parent group. Verify the exact list emitted by the mapper and how the application interprets it.
 
-### Group claim không đồng nghĩa toàn bộ quyền được kế thừa
+### A group claim does not equate to all inherited permissions
 
-Người dùng có thể nhận role từ group và composite. Mapper group thể hiện membership theo cấu hình; mapper role thể hiện role theo cơ chế khác.
+Users can receive roles from groups and composites. Group mappers emit memberships per configuration; role mappers emit roles through a separate mechanism.
 
-Một API cần quyền `invoice-approver` thường nên kiểm tra hợp đồng quyền đó, thay vì suy từ tên một phòng ban nếu đây không phải chính sách đã được lựa chọn rõ ràng.
+An API needing `invoice-approver` permission should normally check that permission contract directly, rather than inferring it from a department name unless that is an explicitly chosen policy.
 
-## 7. Ví dụ cấu hình Group Membership Mapper
+## 7. Example Group Membership Mapper configuration
 
-Một protocol mapper minh họa trong representation cấu hình Keycloak:
+An illustrative protocol mapper in Keycloak configuration representation:
 
 ```json
 {
@@ -217,19 +217,19 @@ Một protocol mapper minh họa trong representation cấu hình Keycloak:
 }
 ```
 
-Đây là trích đoạn mapper, không phải toàn bộ client hoặc client scope. Kiểm tra schema và các tùy chọn được phiên bản đang dùng hỗ trợ trước khi áp dụng bằng công cụ quản trị.
+This is a mapper snippet, not a complete client or client scope. Verify schema and options supported by your running version before applying via administrative tools.
 
-Trong ví dụ, dữ liệu được yêu cầu đưa vào access token, không đưa vào ID token hoặc UserInfo bằng các cờ đó. Nếu ứng dụng chỉ cần group cho giao diện, cần cân nhắc đầu ra thực sự cần thiết thay vì phát ở mọi nơi.
+In this example, data is requested for the access token, not for ID token or UserInfo via those flags. If the application only needs groups for UI display, consider which output is genuinely needed rather than emitting everywhere.
 
-### Full Scope Allowed không phải bộ lọc group
+### Full Scope Allowed is not a group filter
 
-Tắt Full Scope Allowed không tự loại các group không liên quan khỏi mapper group. Đây là cơ chế giới hạn role, không phải một bộ lọc chung cho mọi claim.
+Disabling Full Scope Allowed does not automatically remove unrelated groups from a group mapper. It is a role-limiting mechanism, not a general filter for every claim.
 
-Nếu cần chỉ phát một phần membership, phải dùng thiết kế mapper hoặc nguồn dữ liệu được hỗ trợ và kiểm tra phù hợp. Không mặc định mapper group sẽ chỉ đưa các group có role nằm trong role scope.
+If only a subset of memberships should be emitted, use supported mapper designs or data sources and test appropriately. Do not assume a group mapper only includes groups whose roles fall inside the role scope.
 
-## 8. Ánh xạ thuộc tính người dùng
+## 8. Mapping user attributes
 
-Thuộc tính tùy chỉnh thường được quản lý dưới dạng một hoặc nhiều giá trị. Một representation minh họa:
+Custom attributes are typically managed as single or multiple values. An illustrative representation:
 
 ```json
 {
@@ -241,7 +241,7 @@ Thuộc tính tùy chỉnh thường được quản lý dưới dạng một ho
 }
 ```
 
-Ứng dụng có thể cần claim:
+The application may expect claims:
 
 ```json
 {
@@ -251,25 +251,25 @@ Thuộc tính tùy chỉnh thường được quản lý dưới dạng một ho
 }
 ```
 
-Các quyết định cần có:
+Decisions needed:
 
-| Thiết lập | Câu hỏi |
+| Setting | Question |
 |---|---|
-| Thuộc tính nguồn | Mapper đọc đúng tên và đúng loại dữ liệu trong Keycloak chưa? |
-| Tên claim | Ứng dụng mong claim tên gì? Có trùng claim khác không? |
-| Kiểu JSON | Chuỗi, số, boolean hay cấu trúc khác? |
-| Đa trị | Dù chỉ có một giá trị, ứng dụng có cần mảng không? |
-| Đầu ra | Access token, ID token hay UserInfo? |
-| Scope áp dụng | Dữ liệu được phát mặc định hay theo yêu cầu? |
-| Quyền ghi | Ai có thể thay đổi dữ liệu nguồn? |
+| Source attribute | Does the mapper read the exact name and data type in Keycloak? |
+| Claim name | What claim name does the app expect? Does it collide with another claim? |
+| JSON type | String, number, boolean, or another structure? |
+| Multivalued | Even with one value, does the application require an array? |
+| Output | Access token, ID token, or UserInfo? |
+| Applicable scope | Is data issued by default or on request? |
+| Write permissions | Who can alter the source data? |
 
-### User Property và User Attribute không phải cùng nguồn
+### User Properties and User Attributes are not the same source
 
-Những trường như username, email hoặc một số thuộc tính cơ bản của mô hình người dùng có mapper chuyên biệt hoặc cơ chế property tương ứng. Thuộc tính tùy chỉnh như `employeeId` thường được đọc bằng User Attribute Mapper.
+Fields like username, email, or certain basic user-model fields have specialized mappers or property mechanisms. Custom attributes like `employeeId` are usually read with a User Attribute Mapper.
 
-Không giả định một khóa trong bản đồ attributes có cùng ý nghĩa với trường gốc của người dùng. Cần chọn đúng nguồn để tránh phát email hoặc trạng thái xác minh sai.
+Do not assume a key in the attributes map carries the same meaning as a built-in user field. Choose the right source to avoid emitting incorrect emails or verification states.
 
-## 9. Ví dụ User Attribute Mapper
+## 9. Example User Attribute Mapper
 
 ```json
 {
@@ -288,30 +288,30 @@ Không giả định một khóa trong bản đồ attributes có cùng ý nghĩ
 }
 ```
 
-Đây là mapper minh họa cho một mã nhân viên được giữ dưới dạng chuỗi. Việc chọn chuỗi bảo toàn số 0 ở đầu và tránh coi mã nghiệp vụ là một đại lượng số học.
+This illustrative mapper preserves an employee ID as a string. Choosing string retains leading zeros and avoids treating a business identifier as an arithmetic quantity.
 
-Không dùng đoạn cấu hình để suy rằng `employeeId` tự có thẩm quyền. Nguồn tạo và quyền sửa thuộc tính vẫn phải được thiết kế riêng.
+Do not infer from this config snippet that `employeeId` is authoritative by itself. Creation sources and edit permissions still require separate design.
 
-### Thuộc tính đa trị
+### Multivalued attributes
 
-Với `tenantIds`, nếu hợp đồng yêu cầu mảng, bật cấu hình đa trị phù hợp và kiểm tra kết quả khi có:
+For `tenantIds`, if the contract requires an array, enable the appropriate multivalued setting and test outcomes for:
 
-- Không có giá trị.
-- Một giá trị.
-- Nhiều giá trị.
-- Giá trị trùng hoặc không hợp lệ trong nguồn.
+- Zero values.
+- One value.
+- Multiple values.
+- Duplicate or invalid values in the source.
 
-Không để cùng một claim lúc là chuỗi, lúc là mảng chỉ vì số phần tử thay đổi. Ứng dụng nên xác thực schema và từ chối dữ liệu sai hợp đồng trong những quyết định nhạy cảm.
+Do not let the same claim be a string sometimes and an array other times merely because the element count changes. Applications should validate schemas and reject out-of-contract data in sensitive decisions.
 
-### Kiểu boolean và số cần được kiểm tra
+### Booleans and numbers must be verified
 
-Chuỗi `"false"` khác giá trị JSON `false`. Một ứng dụng chỉ kiểm tra claim có tồn tại hoặc chuyển chuỗi không rỗng thành đúng có thể cấp quyền ngoài ý muốn.
+The string `"false"` differs from the JSON boolean `false`. An application that only checks claim presence or coerces non-empty strings to true may grant permissions unintentionally.
 
-Tương tự, một mã như `000042` không nên đổi thành số `42` nếu ý nghĩa nghiệp vụ cần giữ nguyên biểu diễn. Không dùng một phép chuyển kiểu để thay thế validation dữ liệu nguồn.
+Similarly, an identifier like `000042` should not become the number `42` if business semantics require preserving its representation. Do not use type conversion as a substitute for validating source data.
 
-## 10. Quyền ghi thuộc tính quan trọng hơn tên claim
+## 10. Attribute write permissions matter more than claim names
 
-Giả sử mapper tạo:
+Suppose mappers produce:
 
 ```json
 {
@@ -320,84 +320,84 @@ Giả sử mapper tạo:
 }
 ```
 
-Nếu người dùng tự sửa `tenantIds` và `isTenantAdmin` trong hồ sơ, họ có thể ảnh hưởng trực tiếp đến claim mà API tin cậy.
+If users can edit `tenantIds` and `isTenantAdmin` themselves in their profile, they can directly influence claims trusted by the API.
 
-Token có chữ ký chỉ chứng minh nội dung được Keycloak phát hành theo cơ chế tin cậy. Nó không tự chứng minh mọi giá trị nguồn đã được một bên có thẩm quyền xác nhận.
+A signed token only proves the content was issued by Keycloak through a trusted mechanism. It does not automatically prove every source value was verified by an authoritative party.
 
-### Phân loại nguồn ghi
+### Classifying write sources
 
-| Dữ liệu | Nguồn ghi có thể phù hợp |
+| Data | Potentially appropriate write source |
 |---|---|
-| Tên hiển thị, ngôn ngữ giao diện | Người dùng trong phạm vi validation |
-| Mã nhân viên, đơn vị được xác nhận | Hệ thống nhân sự hoặc dịch vụ provisioning có quyền |
-| Membership tenant | Hệ thống quản trị tenant hoặc quy trình lời mời được xác minh |
-| Quyền quản trị | Cơ chế cấp quyền được bảo vệ và phê duyệt |
-| Thông tin tự khai báo | Lưu riêng và không dùng trực tiếp làm bằng chứng đặc quyền |
+| Display name, UI language | User within validation limits |
+| Employee ID, verified unit | HR system or authorized provisioning service |
+| Tenant membership | Tenant management system or verified invitation workflow |
+| Administrative privileges | Protected and approved authorization mechanism |
+| Self-declared info | Stored separately and not used directly as privilege evidence |
 
-Cấu hình User Profile cần thể hiện quyền xem, sửa và validation phù hợp. Đồng thời kiểm tra các đường Admin REST, federation và broker có thể ghi dữ liệu, không chỉ biểu mẫu người dùng tự phục vụ.
+User Profile configuration must reflect appropriate view, edit, and validation rules. Also inspect Admin REST paths, federation, and brokers that can write data—not just user self-service forms.
 
-### Nguồn bên ngoài cũng cần phân quyền theo trường
+### External sources also require per-field authorization
 
-Một IdP đối tác được tin cậy để xác thực người dùng chưa chắc được tin cậy để khẳng định người đó là quản trị viên tenant nội bộ.
+A partner IdP trusted to authenticate users is not necessarily trusted to assert that a user is an internal tenant administrator.
 
-Mapper đầu vào phải có quy tắc riêng cho mỗi loại dữ liệu. Không truyền thẳng một thuộc tính từ đối tác sang claim quyền chỉ vì cả hai cùng tên `role`.
+Inbound mappers must have distinct rules per data category. Do not pass an attribute from a partner straight into a permission claim merely because both share the name `role`.
 
-## 11. Tránh claim trùng tên và cấu trúc mơ hồ
+## 11. Avoiding colliding claim names and ambiguous structures
 
-Hai mapper cùng ghi một claim có thể tạo kết quả phụ thuộc cấu hình hoặc hành vi mapper, khiến ứng dụng không còn một hợp đồng rõ ràng.
+Two mappers writing to the same claim can produce behavior dependent on configuration or mapper execution, leaving the application without a clear contract.
 
-Ví dụ:
+For example:
 
 ```text
 Mapper A:
-  realm roles -> claim roles
+  realm roles -> roles claim
 
 Mapper B:
-  thuộc tính tự khai báo roles -> claim roles
+  self-declared attribute roles -> roles claim
 ```
 
-Một claim lúc chứa role được quản lý, lúc chứa dữ liệu hồ sơ là một thiết kế không nên chấp nhận.
+A claim that sometimes holds managed roles and sometimes holds profile data is an unacceptable design.
 
-### Quy tắc thực tế
+### Practical rules
 
-- Mỗi claim có một nguồn và chủ sở hữu rõ ràng.
-- Không dùng một tên cho cả dữ liệu mô tả và dữ liệu cấp quyền.
-- Không dựa vào thứ tự mapper để quyết định giá trị nào thắng.
-- Với claim lồng nhau, thống nhất schema thay vì để các mapper tự tạo những cấu trúc có thể xung đột.
-- Không ghi đè claim giao thức bằng dữ liệu tùy ý.
+- Every claim has one clear source and owner.
+- Do not use one name for both descriptive data and authorization data.
+- Do not rely on mapper order to determine which value wins.
+- For nested claims, standardize schemas instead of letting mappers create potentially conflicting structures.
+- Do not overwrite protocol claims with arbitrary data.
 
-Nếu cần đổi schema, xem đó là thay đổi hợp đồng với các ứng dụng nhận token. Không âm thầm chuyển `groups` từ mảng sang một chuỗi phân tách bằng dấu phẩy.
+If a schema change is needed, treat it as a contract change with token-consuming applications. Do not silently change `groups` from an array to a comma-separated string.
 
-## 12. Vị trí mapper và phạm vi áp dụng
+## 12. Mapper placement and applicability scope
 
-Mapper có thể được quản lý qua client scope dùng chung hoặc cấu hình riêng của client theo cơ chế phiên bản đang dùng.
+Mappers can be managed via shared client scopes or client-specific configuration per the version's mechanisms.
 
 ```text
-Client scope dùng chung
-  -> mapper employee_id
-  -> liên kết với ứng dụng A
-  -> liên kết với ứng dụng B
+Shared client scope
+  -> employee_id mapper
+  -> linked to application A
+  -> linked to application B
 ```
 
-Sửa mapper dùng chung có thể thay đổi dữ liệu của cả A và B. Cần tìm những client đang liên kết trước khi sửa.
+Editing a shared mapper can alter data for both A and B. Find all linked clients before making edits.
 
-### Default và optional
+### Default and optional
 
-- Default client scope có thể áp dụng mà client không gửi riêng tên scope trong yêu cầu.
-- Optional client scope thường cần được yêu cầu và chấp nhận theo cấu hình OIDC tương ứng.
-- Điều kiện sử dụng client scope, role scope và consent nếu áp dụng vẫn cần được kiểm tra.
+- Default client scopes can apply without the client explicitly sending the scope name in the request.
+- Optional client scopes usually need to be requested and accepted per corresponding OIDC configuration.
+- Client scope usage conditions, role scopes, and consent (if applicable) must still be verified.
 
-Không phải mọi mapper đều nên nằm trong scope mặc định. Dữ liệu ít dùng hoặc nhạy cảm nên được cấp theo hợp đồng tối thiểu phù hợp, thay vì luôn phát cho mọi phiên.
+Not every mapper belongs in a default scope. Rarely used or sensitive data should be issued under an appropriate minimal contract rather than emitted in every session.
 
-### Loại đầu ra
+### Output types
 
-Cần kiểm tra mapper được bật cho access token, ID token hay UserInfo. Ứng dụng đang đọc access token sẽ không tự thấy một claim chỉ được cấu hình cho UserInfo.
+Check whether the mapper is enabled for access token, ID token, or UserInfo. An application reading the access token will not automatically see a claim configured only for UserInfo.
 
-Ngược lại, phát claim ở tất cả đầu ra chỉ để tránh phân biệt có thể làm dữ liệu lan rộng không cần thiết.
+Conversely, emitting claims across all outputs just to avoid choosing can cause data to spread unnecessarily.
 
-## 13. Ví dụ payload tổng hợp và cách đọc
+## 13. Combined payload example and how to read it
 
-Giả sử các mapper và phạm vi cho phép tạo access token minh họa:
+Suppose mappers and allowed scopes produce an illustrative access token:
 
 ```json
 {
@@ -418,165 +418,165 @@ Giả sử các mapper và phạm vi cho phép tạo access token minh họa:
 }
 ```
 
-Ứng dụng cần diễn giải theo hợp đồng:
+The application should interpret it per contract:
 
-| Dữ liệu | Kết luận có thể rút ra | Kết luận không tự có |
+| Data | Valid conclusion | Conclusion not automatically implied |
 |---|---|---|
-| `employee` | Chủ thể có role realm tương ứng trong token này | Được làm mọi việc của nhân viên |
-| `order-reader` dưới `orders-api` | Có quyền hành động đọc theo chính sách API | Đọc được mọi đơn hàng của mọi tenant |
-| Group vận hành | Membership được mapper biểu diễn | Có mọi quyền của bất kỳ group tên gần giống |
-| `employee_id` | Mã nghiệp vụ theo nguồn được cấu hình | Là khóa duy nhất toàn cầu không bao giờ thay đổi |
-| `tenant_ids` | Một đầu vào membership nếu nguồn có thẩm quyền | Tài nguyên nào cũng thuộc tenant-a hoặc mọi hành động đều được phép |
+| `employee` | Subject holds the corresponding realm role in this token | Permitted to perform all employee actions |
+| `order-reader` under `orders-api` | Has read action permission per API policy | Permitted to read all orders of every tenant |
+| Operations group | Membership represented by mapper | Holds all permissions of any similarly named group |
+| `employee_id` | Business code per configured source | Globally unique key that never changes |
+| `tenant_ids` | One membership input if source is authoritative | Any resource belongs to tenant-a or every action is allowed |
 
-API phải xác minh token trước khi sử dụng claim, bao gồm issuer, audience và những điều kiện liên quan. Giải mã JSON để quan sát không phải xác minh.
+The API must verify the token before using claims, including issuer, audience, and relevant conditions. Decoding JSON for inspection is not verification.
 
-Danh tính nên được liên kết bằng cơ chế ổn định theo hợp đồng, thường dựa vào issuer và subject trong OIDC, có xem xét cấu hình subject thực tế. Không dùng tên hiển thị hoặc email làm khóa bất biến chỉ vì chúng dễ đọc.
+Identities should be linked using stable mechanisms per contract, typically based on issuer and subject in OIDC while accounting for actual subject configuration. Do not use display names or emails as immutable keys simply because they are human-readable.
 
-## 14. Không đưa toàn bộ mô hình tổ chức vào token
+## 14. Do not place the entire organizational model into tokens
 
-Một người dùng có thể thuộc nhiều group, giữ nhiều role hoặc có membership ở hàng trăm tenant. Phát toàn bộ dữ liệu có thể làm token lớn, tiết lộ cấu trúc tổ chức và tạo chi phí ở các proxy hoặc ứng dụng nhận token.
+A user may belong to many groups, hold many roles, or have memberships across hundreds of tenants. Emitting everything bloats tokens, exposes organizational structure, and creates overhead in proxies or token-consuming applications.
 
-Hãy hỏi từng claim có cần cho client và API nhận token không. Một API chỉ cần quyền đọc đơn hàng không nhất thiết cần biết các group tuyển dụng, mã phòng ban cũ hoặc role ở hệ thống tài chính.
+Ask whether each claim is needed by the client and receiving API. An API that only needs order-read permission does not necessarily need hiring groups, legacy department codes, or finance system roles.
 
-Nếu membership lớn hoặc thay đổi nhanh, có thể cần tra cứu tại một dịch vụ có thẩm quyền hoặc mô hình quyền khác phù hợp kiến trúc, thay vì cố nhét mọi dữ liệu vào một JWT dài hạn.
+If memberships are large or change rapidly, consider querying an authoritative service or another architecture-appropriate authorization model instead of cramming everything into a long-lived JWT.
 
-### JWT ký không đồng nghĩa nội dung bí mật
+### Signed JWTs do not mean confidential contents
 
-Payload JWT thông thường có thể được bên giữ token đọc. Chữ ký bảo vệ tính toàn vẹn, không tự mã hóa dữ liệu.
+Standard JWT payloads can be read by any party holding the token. Signatures protect integrity; they do not automatically encrypt data.
 
-Không đưa mật khẩu, token khác, mã OTP, dữ liệu cá nhân không cần thiết hoặc lý do kỷ luật vào claim. Cũng không ghi token thật vào repository hoặc công cụ giải mã công khai.
+Do not place passwords, other tokens, OTP codes, unnecessary personal data, or disciplinary notes in claims. Also do not store real tokens in repositories or paste them into public decoders.
 
-## 15. Quy trình cấu hình có thể kiểm tra
+## 15. Verifiable configuration workflow
 
-### Bước 1: chốt schema với ứng dụng
+### Step 1: Lock down the schema with applications
 
-Ghi tên claim, kiểu, trường hợp thiếu dữ liệu, nguồn ghi và mục đích sử dụng. Xác định rõ claim nào ảnh hưởng quyết định quyền.
+Document claim name, type, missing-data handling, write source, and intended purpose. Clearly identify which claims affect authorization decisions.
 
-### Bước 2: chuẩn bị dữ liệu thử nghiệm
+### Step 2: Prepare test data
 
-Tạo những người dùng có role, group và thuộc tính khác nhau. Dùng dữ liệu giả, tránh phải lưu token chứa hồ sơ thật vào bằng chứng thử nghiệm.
+Create users with differing roles, groups, and attributes. Use synthetic data to avoid storing real profile tokens in test evidence.
 
-### Bước 3: chọn mapper và nơi quản lý
+### Step 3: Choose mappers and placement
 
-Dùng mapper realm role, client role, group membership, user property hoặc user attribute phù hợp. Chọn client scope dùng chung hoặc cấu hình riêng theo phạm vi cần thiết.
+Use appropriate realm role, client role, group membership, user property, or user attribute mappers. Choose shared client scopes or client-specific configuration per required scope.
 
-### Bước 4: giới hạn phạm vi và đầu ra
+### Step 4: Restrict scope and outputs
 
-Kiểm tra liên kết default/optional, role scope mappings, Full Scope Allowed, mapper audience và loại token. Không coi một mapper đơn lẻ là toàn bộ cấu hình token.
+Check default/optional links, role scope mappings, Full Scope Allowed, audience mappers, and token types. Do not treat a single mapper as the entire token configuration.
 
-### Bước 5: lấy token mới
+### Step 5: Obtain a fresh token
 
-Dùng đúng luồng thực tế của client, đúng chủ thể và đúng scope. Với service account, kiểm tra dữ liệu của danh tính dịch vụ thay vì mong nó có toàn bộ hồ sơ của một nhân viên.
+Use the client's real flow, the right subject, and the right scopes. For service accounts, inspect the service identity's data instead of expecting a full employee profile.
 
-### Bước 6: kiểm tra schema và hành vi
+### Step 6: Verify schema and behavior
 
-Xác minh claim có đúng kiểu, đúng namespace và chỉ có dữ liệu được phép. Sau đó thử API với trường hợp được phép và bị từ chối, gồm tenant khác và tài nguyên không thuộc quyền sở hữu.
+Verify claims have the right type, right namespace, and only permitted data. Then test the API with both allowed and denied cases, including different tenants and unowned resources.
 
-### Bước 7: đọc lại cấu hình hiệu lực
+### Step 7: Read back effective configuration
 
-Nếu cấu hình được tạo bằng Admin REST hoặc công cụ import, kiểm tra mapper thực tế sau áp dụng. Không chỉ nhìn payload đầu vào rồi kết luận máy chủ đã sử dụng đúng mọi trường.
+If configuration was created via Admin REST or import tools, inspect the actual mapper after application. Do not look only at the input payload and conclude the server applied every field as intended.
 
-## 16. Ma trận kiểm tra nên có
+## 16. Recommended test matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Role gán trực tiếp | Claim role đúng phạm vi và namespace |
-| Role qua group | Không bỏ sót nguồn quyền gián tiếp |
-| Role qua composite | Mở rộng quyền theo thiết kế, scope không vô tình quá rộng |
-| Hai client có role trùng tên | API không nhận nhầm namespace |
-| Hai group trùng tên ở nhánh khác nhau | Full path hoặc quy tắc định danh phân biệt đúng |
-| Thuộc tính một giá trị | Claim có kiểu đúng hợp đồng |
-| Thuộc tính đa trị có một phần tử | Vẫn là mảng nếu schema yêu cầu mảng |
-| Thuộc tính không tồn tại | Không có giá trị mặc định làm tăng quyền |
-| Chuỗi `false` và boolean `false` | Ứng dụng không nhầm kiểu để cho phép |
-| Người dùng thử sửa thuộc tính đặc quyền | Không có đường ghi ngoài thẩm quyền |
-| Optional scope không được yêu cầu | Không tự phát dữ liệu theo giả định sai |
-| Mapper chỉ bật cho UserInfo | Không kỳ vọng claim trong loại token khác |
-| Service account | Claim và role phù hợp danh tính dịch vụ |
-| Token cũ sau thu hồi role | Hiểu độ trễ tại API và cơ chế xử lý |
+| Directly assigned role | Role claim has right scope and namespace |
+| Role via group | Indirect permission sources not missed |
+| Role via composite | Expands per design; scope not unintentionally too broad |
+| Two clients with identically named roles | API does not confuse namespaces |
+| Two identically named groups in different branches | Full path or naming rule distinguishes them accurately |
+| Single-valued attribute | Claim type matches contract |
+| Multivalued attribute with one element | Remains an array if schema requires array |
+| Absent attribute | No default value elevates permissions |
+| String `false` vs. boolean `false` | Application does not confuse types to grant access |
+| User attempts to edit privileged attribute | No unauthorized write paths exist |
+| Optional scope not requested | Does not emit data based on false assumptions |
+| Mapper enabled only for UserInfo | Not expected in other token types |
+| Service account | Claims and roles match service identity |
+| Old token after role revocation | API latency and handling mechanisms understood |
 
-Kiểm tra quyền không nên chỉ dùng một tài khoản quản trị có nhiều role sẵn. Tài khoản tối thiểu giúp thấy rõ mapper hoặc nguồn quyền nào đang tạo kết quả.
+Authorization testing should not rely solely on an admin account loaded with roles. Minimal accounts make clear which mapper or permission source is producing the result.
 
-## 17. Chẩn đoán claim bị thiếu hoặc sai
+## 17. Diagnosing missing or incorrect claims
 
-### Claim bị thiếu
+### Missing claim
 
-Kiểm tra lần lượt:
+Check sequentially:
 
-1. Đang xem đúng token hoặc đầu ra chưa?
-2. Token có được phát hành sau thay đổi không?
-3. Mapper nằm ở đâu và có hiệu lực với client này không?
-4. Scope đã được liên kết và áp dụng đúng không?
-5. Dữ liệu nguồn có tồn tại, đúng tên và đúng kiểu không?
-6. Nếu là role, role có hiệu lực và được phép trong phạm vi token không?
-7. Nếu là group, đang quan sát membership thực tế hay chỉ suy từ role kế thừa?
-8. Có chính sách hoặc chế độ phát token nào thay đổi dữ liệu đầu ra không?
+1. Are you looking at the right token or output?
+2. Was the token issued after the change?
+3. Where does the mapper live and is it effective for this client?
+4. Was the scope linked and applied properly?
+5. Does the source data exist with the exact name and type?
+6. If it is a role, is the role effective and allowed within token scope?
+7. If it is a group, are you observing actual membership or only inferring from inherited roles?
+8. Is any policy or token issuance mode altering output data?
 
-### Claim sai hoặc quá rộng
+### Incorrect or overly broad claim
 
-Tìm mapper trùng tên claim, client scope mặc định ngoài dự kiến, nguồn broker/federation ghi dữ liệu, thuộc tính người dùng tự sửa và cấu hình Full Scope Allowed hoặc composite role rộng.
+Look for mappers with colliding claim names, unexpected default client scopes, broker/federation sources writing data, user-editable attributes, and broad Full Scope Allowed or composite role settings.
 
-Không sửa bằng cách gom mọi role/group/attribute vào cùng một claim để ứng dụng “đọc đâu cũng thấy”. Cách đó làm mất ngữ nghĩa và tăng nguy cơ diễn giải sai quyền.
+Do not fix issues by dumping all roles/groups/attributes into one claim so the app "finds it anywhere." That destroys semantics and increases the risk of misinterpreting permissions.
 
-## 18. Thay đổi dữ liệu và thu hồi quyền
+## 18. Data changes and permission revocation
 
-Đổi role, membership hoặc thuộc tính trong Keycloak không sửa trực tiếp payload JWT đã phát hành.
+Changing roles, memberships, or attributes in Keycloak does not directly modify payloads of already issued JWTs.
 
-Ví dụ:
+For example:
 
 ```text
-09:00  Token có tenant_ids = [tenant-a].
-09:05  Membership tenant-a bị thu hồi tại nguồn.
-09:06  API vẫn nhận token cũ.
+09:00  Token has tenant_ids = [tenant-a].
+09:05  Membership for tenant-a is revoked at the source.
+09:06  API still receives the old token.
 ```
 
-Nếu API chỉ xác minh cục bộ chữ ký và thời hạn, dữ liệu cũ có thể tiếp tục được sử dụng trong thời gian token còn hiệu lực. Chính sách cần tính đến độ trễ này, nhất là với quyền đặc biệt hoặc membership thay đổi nhanh.
+If the API only validates signature and expiration locally, old data can continue to be accepted for the token's remaining lifetime. Policies must account for this window, especially for privileged permissions or rapidly changing memberships.
 
-Cần kiểm tra token mới, refresh, phiên, cơ chế thu hồi và khả năng tra cứu trạng thái tại nơi thực thi quyền theo kiến trúc. Không coi việc claim đã biến mất khỏi token mới là bằng chứng mọi token cũ đã ngừng hiệu lực.
+Test new tokens, refreshes, sessions, revocation mechanisms, and state-lookup capabilities at enforcement points per architecture. Do not treat a claim disappearing from new tokens as proof all old tokens have ceased to be valid.
 
-Nếu thay đổi tên hoặc kiểu claim, có thể cần giai đoạn chuyển tiếp có thời hạn. Không cho ứng dụng chấp nhận quá nhiều biến thể vô thời hạn vì sẽ khó biết nguồn nào đang có thẩm quyền.
+If changing claim names or types, a time-bounded transition period may be needed. Do not let applications accept multiple variants indefinitely, as it becomes hard to know which source is authoritative.
 
-## 19. Quản trị mapper dùng chung
+## 19. Governing shared mappers
 
-Một thay đổi mapper có thể ảnh hưởng nhiều ứng dụng mà không thay đổi role của bất kỳ người dùng nào. Ví dụ, chuyển `tenant_ids` sang kiểu chuỗi thay vì mảng có thể làm các API diễn giải khác nhau.
+A mapper change can impact multiple applications without modifying any user's roles. For example, changing `tenant_ids` to a string instead of an array can cause APIs to interpret it differently.
 
-Mỗi mapper hoặc client scope dùng chung cần có:
+Each shared mapper or client scope should have:
 
-- Chủ sở hữu hợp đồng dữ liệu.
-- Danh sách client và đầu ra phụ thuộc.
-- Nguồn dữ liệu cùng quyền ghi.
-- Schema đã thống nhất.
-- Kiểm tra trường hợp thiếu, một và nhiều giá trị.
-- Quy trình thay đổi, quay lại và xử lý token cũ.
+- A data contract owner.
+- A list of dependent clients and outputs.
+- Data sources along with write permissions.
+- An agreed schema.
+- Tests for missing, single, and multiple values.
+- Change, rollback, and old-token handling procedures.
 
-Cấu hình tự động, template và thay đổi trên Admin Console phải nhất quán với nguồn quản trị chính thức. Bằng chứng nên ghi cấu hình cùng kết quả đã che dữ liệu nhạy cảm, không lưu credential hoặc token thật để tiện đối chiếu.
+Automation, templates, and Admin Console changes must remain consistent with the official governance source. Evidence should capture masked configurations and results without storing real credentials or tokens for convenience.
 
-## 20. Sai lầm thường gặp
+## 20. Common mistakes
 
-| Sai lầm | Cách điều chỉnh |
+| Mistake | Correction |
 |---|---|
-| Có role trong Keycloak thì mọi token đều có | Kiểm tra scope, mapper và loại đầu ra |
-| Role trùng tên ở hai client là cùng quyền | Giữ namespace client và kiểm tra đúng claim |
-| Group path là định danh không bao giờ đổi | Quản lý thay đổi cấu trúc group như thay đổi hợp đồng |
-| Full Scope Allowed lọc cả group và thuộc tính | Kiểm soát từng mapper và nguồn dữ liệu riêng |
-| Thuộc tính tự khai báo có chữ ký nên đủ tin cậy | Bảo vệ quyền ghi và xác nhận nguồn có thẩm quyền |
-| Một giá trị thì đổi mảng thành chuỗi | Giữ schema ổn định và kiểm tra kiểu |
-| Chuỗi `false` được coi như boolean an toàn | Phân biệt kiểu JSON và xác thực dữ liệu |
-| Nhiều mapper cùng ghi claim để dự phòng | Dùng một nguồn rõ ràng, không dựa vào thứ tự ghi đè |
-| Claim tenant tự giải quyết phân tách dữ liệu | API kiểm tra tenant của tài nguyên và quyền hành động |
-| Gỡ mapper là dữ liệu đã phát biến mất | Xử lý token cũ và bản sao tại ứng dụng riêng |
+| Having a role in Keycloak means every token has it | Check scopes, mappers, and output types |
+| Identically named roles on two clients are the same permission | Preserve client namespace and check the right claim |
+| Group paths are immutable identifiers | Manage group structure changes like contract changes |
+| Full Scope Allowed filters groups and attributes too | Control individual mappers and data sources separately |
+| Self-declared attribute has a signature so it is trustworthy | Protect write permissions and verify authoritative sources |
+| Single value turns an array into a string | Keep schemas stable and validate types |
+| String `false` treated as safe boolean | Distinguish JSON types and validate data |
+| Multiple mappers writing one claim as fallback | Use one clear source; do not rely on override order |
+| Tenant claim solves data isolation by itself | API checks resource tenant and action permissions |
+| Removing a mapper erases previously issued data | Handle old tokens and application copies separately |
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-assessment questions
 
-1. Protocol mapper đầu ra khác với phép gán role và identity provider mapper ở điểm nào?
-2. Vì sao nên giữ client ID trong namespace của client role?
-3. Full path giúp giải quyết vấn đề gì khi nhiều group cùng tên?
-4. Nếu đổi tên group, những ứng dụng nào có thể bị ảnh hưởng dù role không đổi?
-5. Tại sao mã nhân viên có thể cần kiểu chuỗi thay vì số?
-6. Một claim `tenant_ids` cần những điều kiện gì để trở thành đầu vào đáng tin cậy cho phân quyền?
-7. Tắt Full Scope Allowed có tự giới hạn claim group không?
-8. Khi một mapper chỉ áp dụng cho UserInfo, phải kiểm tra dữ liệu ở đâu?
-9. API cần làm gì ngoài việc nhìn thấy `order-reader` trong payload?
-10. Vì sao thay đổi mapper dùng chung cần kiểm tra token cũ và tất cả client liên kết?
+1. How do output protocol mappers differ from role assignments and identity provider mappers?
+2. Why should client IDs be preserved in client role namespaces?
+3. What problem do full paths solve when multiple groups share the same name?
+4. If a group is renamed, which applications might be affected even though roles did not change?
+5. Why might an employee ID need string type instead of number?
+6. What conditions must a `tenant_ids` claim satisfy to become a reliable input for authorization?
+7. Does disabling Full Scope Allowed automatically limit group claims?
+8. When a mapper applies only to UserInfo, where must the data be inspected?
+9. What must an API do besides seeing `order-reader` in the payload?
+10. Why does editing a shared mapper require checking old tokens and all linked clients?
 
-Ánh xạ tốt giữ nguyên ý nghĩa và phạm vi tin cậy của dữ liệu từ nguồn đến ứng dụng. Role cần namespace rõ ràng, group cần cách định danh được thống nhất, thuộc tính cần kiểu ổn định và quyền ghi đúng thẩm quyền. Sau khi phát claim, ứng dụng vẫn phải xác minh token và thực thi quyền trên tài nguyên cụ thể.
+Good mapping preserves the meaning and trust boundaries of data from source to application. Roles need clear namespaces, groups need agreed identification rules, attributes need stable types and authoritative write permissions. After claims are emitted, applications must still verify tokens and enforce permissions on specific resources.

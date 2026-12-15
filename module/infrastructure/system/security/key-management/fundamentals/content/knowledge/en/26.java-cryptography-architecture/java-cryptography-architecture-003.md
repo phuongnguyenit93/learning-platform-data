@@ -1,30 +1,30 @@
 # SecureRandom
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `SecureRandom` trong Java Cryptography Architecture (JCA) và phân biệt nó với `Random` hoặc `ThreadLocalRandom`.
-- Hiểu mối quan hệ giữa entropy, seed, cryptographically secure pseudorandom number generator (CSPRNG) và DRBG.
-- Chọn và cấu hình `SecureRandom` theo provider, algorithm và yêu cầu triển khai.
-- Dùng `nextBytes` để sinh key material, nonce, salt và token với độ dài phù hợp.
-- Tránh các lỗi phổ biến như seed bằng timestamp, gọi `setSeed` với dữ liệu dễ đoán hoặc dùng random thông thường cho bí mật.
-- Tích hợp `SecureRandom` với `KeyGenerator`, `KeyPairGenerator`, AES-GCM và quy trình quản lý khóa.
-- Đánh giá tác động của môi trường production như container, VM snapshot, entropy starvation, concurrency và yêu cầu FIPS.
+- Explain the role of `SecureRandom` in the Java Cryptography Architecture (JCA) and distinguish it from `Random` or `ThreadLocalRandom`.
+- Understand the relationship between entropy, seeds, a cryptographically secure pseudorandom number generator (CSPRNG), and a DRBG.
+- Select and configure `SecureRandom` based on provider, algorithm, and deployment requirements.
+- Use `nextBytes` to generate key material, nonces, salts, and tokens of appropriate lengths.
+- Avoid common mistakes such as seeding with a timestamp, calling `setSeed` with predictable data, or using regular random generators for secrets.
+- Integrate `SecureRandom` with `KeyGenerator`, `KeyPairGenerator`, AES-GCM, and key management workflows.
+- Assess production environment impacts such as containers, VM snapshots, entropy starvation, concurrency, and FIPS requirements.
 
-## 1. SecureRandom là gì?
+## 1. What is SecureRandom?
 
-`java.security.SecureRandom` là API JCA cung cấp bộ sinh số giả ngẫu nhiên an toàn về mặt mật mã. Ứng dụng dùng nó để tạo các giá trị khó dự đoán, ví dụ key material, nonce, salt, challenge, session identifier hoặc token có tính bí mật.
+`java.security.SecureRandom` is the JCA API providing a cryptographically secure pseudorandom number generator. Applications use it to generate unpredictable values such as key material, nonces, salts, challenges, session identifiers, or confidential tokens.
 
-SecureRandom thường được gọi là CSPRNG. Nó tạo đầu ra bằng một thuật toán xác định dựa trên trạng thái bí mật bên trong, nhưng trạng thái đó được khởi tạo và duy trì bằng entropy đủ mạnh. Người không biết trạng thái nội bộ và không kiểm soát được nguồn entropy không thể dự đoán đầu ra tiếp theo với xác suất thực tế.
+SecureRandom is commonly called a CSPRNG. It produces output via a deterministic algorithm based on a secret internal state, where that state is initialized and maintained using sufficiently strong entropy. Anyone who does not know the internal state and does not control the entropy source cannot predict subsequent outputs with practical probability.
 
-Điều này khác với việc tạo số ngẫu nhiên để mô phỏng hoặc chia tải. `java.util.Random` và `ThreadLocalRandom` được tối ưu cho mục đích thông thường; chúng không được thiết kế để bảo vệ bí mật. Không dùng chúng để tạo AES key, password reset token, nonce bảo mật hoặc session token.
+This differs from generating random numbers for simulations or load distribution. `java.util.Random` and `ThreadLocalRandom` are optimized for general-purpose use; they are not designed to protect secrets. Do not use them to generate AES keys, password reset tokens, security nonces, or session tokens.
 
-Trong quản lý khóa, SecureRandom là một thành phần nền tảng: khóa đối xứng, cặp khóa bất đối xứng và nhiều giá trị mật mã khác cần được sinh từ nguồn ngẫu nhiên an toàn. Một thuật toán mã hóa mạnh vẫn có thể thất bại nếu key hoặc nonce được tạo từ nguồn dễ đoán.
+In key management, SecureRandom is a foundational component: symmetric keys, asymmetric key pairs, and many other cryptographic values must be generated from a secure random source. Even a strong encryption algorithm can fail if keys or nonces are generated from a predictable source.
 
-## 2. SecureRandom nằm ở đâu trong JCA?
+## 2. Where Does SecureRandom Fit in JCA?
 
-JCA cung cấp API thống nhất và provider có thể cung cấp implementation. `SecureRandom` là lớp API phía ứng dụng; phần thực thi thuật toán được cung cấp thông qua `SecureRandomSpi` của provider.
+JCA provides a unified API while providers supply the implementations. `SecureRandom` is the application-facing API class; algorithm execution is provided through the provider's `SecureRandomSpi`.
 
 ```mermaid
 flowchart TD
@@ -36,38 +36,38 @@ flowchart TD
     OS --> ENTROPY[Platform entropy sources]
 ```
 
-Provider có thể triển khai DRBG, lấy seed từ nguồn ngẫu nhiên của hệ điều hành hoặc kết hợp các cơ chế phù hợp. API giúp ứng dụng không phải tự xây dựng thuật toán CSPRNG.
+Providers may implement a DRBG, obtain seeds from the operating system's random source, or combine appropriate mechanisms. The API frees applications from building custom CSPRNG algorithms.
 
-Một số API quan trọng:
+Key APIs:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `SecureRandom()` | Tạo instance theo lựa chọn mặc định của runtime/provider |
-| `SecureRandom(byte[] seed)` | Tạo instance rồi nạp seed do caller cung cấp; cần hiểu rõ semantics và chất lượng seed |
-| `getInstance(algorithm)` | Chọn algorithm cụ thể được provider hỗ trợ |
-| `getInstance(algorithm, provider)` | Chọn algorithm và provider cụ thể |
-| `getInstanceStrong()` | Chọn implementation được cấu hình là strong theo security property của runtime |
-| `nextBytes(byte[])` | Điền byte ngẫu nhiên vào buffer |
-| `generateSeed(int)` | Yêu cầu provider tạo byte seed để dùng cho mục đích seeding khác |
-| `setSeed(...)` | Bổ sung seed vào trạng thái generator theo semantics của implementation |
-| `reseed(...)` | Yêu cầu reseed khi implementation hỗ trợ |
-| `getAlgorithm()` / `getProvider()` | Kiểm tra algorithm và provider đang dùng |
+| `SecureRandom()` | Creates an instance using the runtime/provider default choice |
+| `SecureRandom(byte[] seed)` | Creates an instance and loads a caller-supplied seed; requires clear understanding of semantics and seed quality |
+| `getInstance(algorithm)` | Selects a specific algorithm supported by a provider |
+| `getInstance(algorithm, provider)` | Selects a specific algorithm and provider |
+| `getInstanceStrong()` | Selects the implementation configured as strong by the runtime's security property |
+| `nextBytes(byte[])` | Fills a buffer with random bytes |
+| `generateSeed(int)` | Requests the provider to generate seed bytes for other seeding purposes |
+| `setSeed(...)` | Supplements seed material into the generator state per implementation semantics |
+| `reseed(...)` | Requests reseeding when supported by the implementation |
+| `getAlgorithm()` / `getProvider()` | Inspects the algorithm and provider in use |
 
-## 3. Random, ThreadLocalRandom và SecureRandom
+## 3. Random, ThreadLocalRandom, and SecureRandom
 
-| Đặc điểm | `Random` | `ThreadLocalRandom` | `SecureRandom` |
+| Characteristic | `Random` | `ThreadLocalRandom` | `SecureRandom` |
 |---|---|---|---|
-| Mục đích | Số giả ngẫu nhiên thông thường | Số giả ngẫu nhiên hiệu năng cao theo thread | Số giả ngẫu nhiên an toàn về mật mã |
-| Chống dự đoán | Không | Không | Được thiết kế để chống dự đoán khi provider và entropy được cấu hình đúng |
-| Seed | Caller có thể đặt seed | Runtime quản lý trạng thái theo thread | Provider quản lý seed và trạng thái; caller không nên tự seed bằng dữ liệu yếu |
-| Dùng cho key/token | Không | Không | Có |
-| Chi phí | Thấp | Thấp | Có thể cao hơn tùy provider và nguồn entropy |
+| Purpose | General pseudorandom numbers | High-performance per-thread pseudorandom numbers | Cryptographically secure pseudorandom numbers |
+| Unpredictability | No | No | Designed to resist prediction when provider and entropy are properly configured |
+| Seed | Caller can set seed | Runtime manages per-thread state | Provider manages seed and state; callers should not self-seed with weak data |
+| Suitable for keys/tokens | No | No | Yes |
+| Cost | Low | Low | Can be higher depending on provider and entropy source |
 
-Không dùng `new Random()`, `Math.random()` hoặc `ThreadLocalRandom.current()` để sinh key, IV/nonce bảo mật, token khôi phục mật khẩu hoặc challenge xác thực. Nếu cần số ngẫu nhiên không bí mật cho thuật toán mô phỏng, các API thông thường có thể phù hợp hơn.
+Do not use `new Random()`, `Math.random()`, or `ThreadLocalRandom.current()` to generate keys, security IVs/nonces, password recovery tokens, or authentication challenges. If non-secret random numbers are needed for simulation algorithms, general-purpose APIs may be more suitable.
 
-## 4. Entropy, seed và đầu ra giả ngẫu nhiên
+## 4. Entropy, Seed, and Pseudorandom Output
 
-Entropy mô tả mức độ bất định của một nguồn dữ liệu. Seed là dữ liệu khởi tạo trạng thái của generator. Một CSPRNG có thể tạo ra rất nhiều byte từ một lượng entropy ban đầu, nhưng khả năng chống dự đoán phụ thuộc vào chất lượng seed, thuật toán và cách reseed.
+Entropy describes the uncertainty of a data source. A seed is the data used to initialize a generator's state. A CSPRNG can produce a large volume of bytes from an initial amount of entropy, but resistance to prediction depends on seed quality, the algorithm, and reseeding behavior.
 
 ```text
 Entropy source
@@ -83,35 +83,35 @@ SecureRandom / DRBG state
       +---- reseed() <------ fresh seed material
 ```
 
-Byte đầu ra của SecureRandom không phải là entropy mới độc lập cho từng byte. DRBG dùng trạng thái bên trong để mở rộng seed thành chuỗi đầu ra dài. Đây là cách thiết kế bình thường của CSPRNG.
+Each output byte of SecureRandom does not represent fresh independent entropy. A DRBG uses internal state to stretch a seed into a long output stream. This is normal CSPRNG design.
 
-Ứng dụng không nên tự đo entropy của timestamp, process ID, MAC address hoặc counter rồi coi chúng là seed đủ mạnh. Nguồn entropy, cách kết hợp và kiểm tra sức khỏe nguồn entropy thuộc trách nhiệm của nền tảng và provider.
+Applications should not estimate the entropy of timestamps, process IDs, MAC addresses, or counters and treat them as sufficiently strong seeds. Entropy sources, mixing, and entropy source health checks are the responsibility of the platform and provider.
 
-## 5. DRBG là gì?
+## 5. What is a DRBG?
 
-Deterministic Random Bit Generator (DRBG) là bộ sinh bit giả ngẫu nhiên có trạng thái, được khởi tạo từ seed và có thể reseed bằng entropy mới. Một số thiết kế DRBG được mô tả trong NIST SP 800-90A, chẳng hạn Hash_DRBG, HMAC_DRBG và CTR_DRBG.
+A Deterministic Random Bit Generator (DRBG) is a stateful pseudorandom bit generator initialized from a seed and capable of reseeding with fresh entropy. Several DRBG designs are specified in NIST SP 800-90A, such as Hash_DRBG, HMAC_DRBG, and CTR_DRBG.
 
-DRBG có thể cung cấp:
+A DRBG can provide:
 
-- **Instantiation:** khởi tạo generator với seed, nonce và personalization input theo thiết kế.
-- **Generate:** tạo các bit/byte đầu ra từ trạng thái hiện tại.
-- **Reseed:** cập nhật trạng thái bằng entropy mới.
-- **Prediction resistance:** trong cấu hình hỗ trợ, yêu cầu entropy mới trước khi tạo đầu ra theo semantics của DRBG.
-- **Uninstantiate:** loại bỏ trạng thái khi generator kết thúc vòng đời.
+- **Instantiation:** initializing the generator with a seed, nonce, and personalization input per the design.
+- **Generate:** producing output bits/bytes from the current state.
+- **Reseed:** updating the state with fresh entropy.
+- **Prediction resistance:** in supported configurations, requesting fresh entropy before generating output according to DRBG semantics.
+- **Uninstantiate:** clearing state when the generator ends its lifecycle.
 
-Tên algorithm hoặc việc có chữ DRBG không tự chứng minh implementation đã được kiểm định theo một chương trình compliance cụ thể. Nếu hệ thống có yêu cầu FIPS, phải chọn đúng provider/module đã được validation và cấu hình đúng security boundary.
+An algorithm name or the word DRBG does not by itself prove an implementation has been validated under a specific compliance program. If a system has FIPS requirements, select a validated provider/module and configure the proper security boundary.
 
-## 6. Nguồn entropy của hệ điều hành
+## 6. Operating System Entropy Sources
 
-Các hệ điều hành hiện đại cung cấp giao diện random của kernel. Kernel tổng hợp entropy từ nhiều nguồn nền tảng và cung cấp dữ liệu cho user space. Provider Java có thể dùng các giao diện này trực tiếp hoặc dùng chúng để seed DRBG.
+Modern operating systems expose kernel random interfaces. The kernel aggregates entropy from multiple platform sources and serves data to user space. Java providers can use these interfaces directly or use them to seed a DRBG.
 
-Không nên tự thu thập mouse movement, thời điểm request, số lần context switch hoặc dữ liệu ứng dụng rồi trộn bằng một hash tự viết để thay nguồn entropy hệ điều hành. Việc ước lượng entropy và bảo đảm không có bias là vấn đề chuyên môn của nền tảng mật mã.
+Do not attempt to collect mouse movements, request timestamps, context switch counts, or application data and mix them with a custom hash to replace OS entropy sources. Estimating entropy and ensuring absence of bias is specialized cryptographic engineering.
 
-Trên một số nền tảng, các nguồn random có thể có hành vi blocking khác nhau. Ví dụ, implementation có thể đợi kernel có đủ entropy trong một số tình huống khởi động sớm. Hành vi cụ thể phụ thuộc OS, JDK, provider và cấu hình.
+On some platforms, random sources can have different blocking behaviors. For example, an implementation may wait for the kernel to accumulate sufficient entropy during early boot scenarios. Exact behavior depends on the OS, JDK, provider, and configuration.
 
-## 7. Khởi tạo SecureRandom mặc định
+## 7. Default SecureRandom Initialization
 
-Trong đa số ứng dụng Java, cách đơn giản là:
+In most Java applications, the straightforward approach is:
 
 ```java
 SecureRandom secureRandom = new SecureRandom();
@@ -119,51 +119,51 @@ byte[] randomBytes = new byte[32];
 secureRandom.nextBytes(randomBytes);
 ```
 
-Constructor mặc định để runtime/provider chọn implementation phù hợp. Cách này tránh hardcode một algorithm hoặc provider không tương thích với môi trường triển khai.
+The default constructor lets the runtime/provider choose a suitable implementation. This avoids hardcoding an algorithm or provider that may be incompatible with the deployment environment.
 
-Provider chịu trách nhiệm khởi tạo và seed generator theo implementation. Ứng dụng không cần gọi `setSeed(System.currentTimeMillis())` hoặc tự tạo seed từ các giá trị dễ đoán. Trên một số implementation, gọi `setSeed` trước lần tự seed đầu tiên còn có thể làm thay đổi đường khởi tạo; vì vậy, không tự seed nếu không có yêu cầu chuyên biệt và nguồn entropy thực sự đủ mạnh.
+The provider is responsible for initializing and seeding the generator per its implementation. Applications do not need to call `setSeed(System.currentTimeMillis())` or manually construct seeds from predictable values. In some implementations, calling `setSeed` before the first self-seeding can alter the initialization path; therefore, do not self-seed unless there is a specialized requirement and a genuinely strong entropy source.
 
-## 8. Chọn algorithm cụ thể bằng getInstance
+## 8. Selecting a Specific Algorithm with getInstance
 
-Khi cần kiểm soát algorithm, dùng `getInstance`:
+When algorithm control is needed, use `getInstance`:
 
 ```java
 SecureRandom secureRandom = SecureRandom.getInstance("DRBG");
 ```
 
-Hoặc chọn provider cụ thể:
+Or select a specific provider:
 
 ```java
 SecureRandom secureRandom = SecureRandom.getInstance("DRBG", "SUN");
 ```
 
-Tên provider ở ví dụ phụ thuộc JDK và môi trường. Không giả định mọi runtime đều có provider tên `SUN` hoặc hỗ trợ algorithm `DRBG`. Nếu yêu cầu triển khai phụ thuộc provider cụ thể, cần kiểm tra cấu hình trên tất cả môi trường và xử lý `NoSuchAlgorithmException` hoặc `NoSuchProviderException`.
+The provider name in the example depends on the JDK and environment. Do not assume every runtime has a provider named `SUN` or supports the `DRBG` algorithm. If deployment requirements depend on a specific provider, verify configuration across all environments and handle `NoSuchAlgorithmException` or `NoSuchProviderException`.
 
-Không nên hardcode algorithm cũ chỉ vì nó hoạt động trên một máy phát triển. Hãy chọn theo security policy, JDK baseline, provider được hỗ trợ và yêu cầu interoperability.
+Do not hardcode an old algorithm merely because it works on a development machine. Choose based on security policy, JDK baseline, supported providers, and interoperability requirements.
 
-## 9. getInstanceStrong có ý nghĩa gì?
+## 9. What Does getInstanceStrong Mean?
 
-`SecureRandom.getInstanceStrong()` yêu cầu runtime chọn một implementation được chỉ định là strong trong security property `securerandom.strongAlgorithms`.
+`SecureRandom.getInstanceStrong()` asks the runtime to select an implementation designated as strong in the `securerandom.strongAlgorithms` security property.
 
 ```java
 SecureRandom strongRandom = SecureRandom.getInstanceStrong();
 ```
 
-Tên gọi `strong` không có nghĩa đây luôn là lựa chọn tốt nhất cho mọi request. Implementation được cấu hình có thể chặn khi chờ entropy hoặc có chi phí khởi tạo cao hơn. Nếu gọi trong đường xử lý request, ứng dụng có thể gặp latency hoặc thread bị block.
+The label `strong` does not mean it is always the best choice for every request. The configured implementation may block waiting for entropy or incur higher initialization overhead. If called on a request-handling path, the application may experience latency spikes or blocked threads.
 
-Trước khi dùng `getInstanceStrong`, cần:
+Before using `getInstanceStrong`, you should:
 
-- Xem security property đang được cấu hình trong runtime.
-- Kiểm tra algorithm và provider thực tế.
-- Đo thời gian khởi tạo và `nextBytes` trong môi trường production tương đương.
-- Kiểm tra hành vi khi entropy nguồn hệ điều hành thấp.
-- Tránh tạo mới instance strong cho từng request nếu không cần.
+- Inspect the security property configured in the runtime.
+- Check the actual algorithm and provider.
+- Measure initialization and `nextBytes` latency in a production-equivalent environment.
+- Verify behavior when OS entropy is low.
+- Avoid instantiating a new strong instance per request unnecessarily.
 
-`getInstanceStrong()` cũng không tự chứng minh provider đáp ứng FIPS. Compliance phụ thuộc module, phiên bản, cấu hình và boundary đã được validation.
+`getInstanceStrong()` also does not by itself prove the provider satisfies FIPS. Compliance depends on the validated module, version, configuration, and boundary.
 
-## 10. DRBG parameters trong Java 17
+## 10. DRBG Parameters in Java 17
 
-Java hỗ trợ API `DrbgParameters` để yêu cầu cấu hình instantiation cho DRBG khi provider có hỗ trợ.
+Java supports the `DrbgParameters` API to request DRBG instantiation settings when supported by the provider.
 
 ```java
 SecureRandom drbg = SecureRandom.getInstance(
@@ -177,68 +177,68 @@ byte[] output = new byte[32];
 drbg.nextBytes(output);
 ```
 
-Ví dụ yêu cầu security strength 256 bit và capability reseed. Provider có thể từ chối nếu không hỗ trợ algorithm, strength hoặc capability đó. Không được bắt lỗi rồi âm thầm chuyển sang `Random` hoặc một generator yếu hơn.
+This example requests 256-bit security strength and reseed capability. A provider may reject the request if it does not support that algorithm, strength, or capability. Do not catch the error and silently fall back to `Random` or a weaker generator.
 
-Personalization string nếu được dùng nên là dữ liệu công khai, có mục đích phân biệt instance hoặc domain. Nó không phải password, không thay entropy và không cần chứa secret.
+If a personalization string is used, it should be public data intended to distinguish instances or domains. It is not a password, does not replace entropy, and does not need to contain secrets.
 
-## 11. nextBytes là API chính để sinh byte
+## 11. nextBytes Is the Primary API for Generating Bytes
 
-`nextBytes(byte[])` điền dữ liệu ngẫu nhiên vào buffer do caller cấp.
+`nextBytes(byte[])` fills a caller-provided buffer with random data.
 
 ```java
 byte[] tokenBytes = new byte[32];
 secureRandom.nextBytes(tokenBytes);
 ```
 
-Độ dài buffer quyết định số byte được yêu cầu. Với token bí mật 32 byte, không gian giá trị lý thuyết là (2^{256}) nếu generator hoạt động đúng và đầu ra không bị rò rỉ.
+The buffer length determines how many bytes are requested. With a 32-byte secret token, the theoretical value space is $2^{256}$ if the generator operates properly and outputs are not leaked.
 
-Sau khi sinh, ứng dụng cần bảo vệ dữ liệu đầu ra giống như một secret. Không log token, không đưa vào URL nếu có thể tránh, không lưu trong analytics và không ghi vào exception. Nếu token dùng để xác thực, nên lưu hash hoặc verifier khi mô hình giao thức cho phép, thay vì lưu plaintext token.
+After generation, the application must protect the output like a secret. Do not log tokens, put them in URLs if avoidable, store them in analytics, or include them in exceptions. If a token is used for authentication, store a hash or verifier when the protocol model allows, rather than storing plaintext tokens.
 
-## 12. generateSeed khác nextBytes
+## 12. How generateSeed Differs from nextBytes
 
-`generateSeed(numBytes)` yêu cầu provider tạo dữ liệu seed. API này chủ yếu hữu ích khi một ứng dụng cần seed cho một generator khác.
+`generateSeed(numBytes)` asks the provider to generate seed data. This API is primarily useful when an application needs to seed another generator.
 
 ```java
 byte[] seedMaterial = secureRandom.generateSeed(32);
 ```
 
-Không cần gọi `generateSeed` trước mỗi lần `nextBytes`. SecureRandom đã quản lý seed và trạng thái nội bộ. Để tạo key hoặc token, dùng API sinh key chuyên dụng hoặc `nextBytes` theo thiết kế.
+There is no need to call `generateSeed` before every `nextBytes` call. SecureRandom already manages its internal seed and state. To generate keys or tokens, use dedicated key generation APIs or `nextBytes` as designed.
 
-Không dùng `generateSeed` như một cách né tránh cấu hình provider, cũng không giả định số byte trả về tương đương chính xác số bit entropy độc lập.
+Do not use `generateSeed` as a workaround to bypass provider configuration, nor assume the number of returned bytes equals the exact number of independent bits of entropy.
 
-## 13. setSeed: API dễ bị dùng sai
+## 13. setSeed: An API Easily Misused
 
-`setSeed` bổ sung dữ liệu vào trạng thái generator theo semantics của implementation. Nó không phải API để reset generator thành một trạng thái bảo mật mới bằng một giá trị tùy ý.
+`setSeed` supplements data into the generator's state according to implementation semantics. It is not an API to reset a generator into a fresh secure state using an arbitrary value.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 secureRandom.setSeed(System.currentTimeMillis());
 ```
 
-Timestamp có ít entropy và dễ ước lượng. Các giá trị như process ID, counter, hostname, username hoặc UUID do caller tạo cũng không tự trở thành entropy đủ mạnh.
+A timestamp has low entropy and is easy to estimate. Values such as process ID, counters, hostnames, usernames, or caller-generated UUIDs likewise do not automatically provide sufficient entropy.
 
-Các nguyên tắc:
+Guidelines:
 
-- Thông thường không cần gọi `setSeed` trong ứng dụng.
-- Không gọi `setSeed` bằng timestamp hoặc dữ liệu có thể dự đoán.
-- Không nghĩ rằng seed dài về số byte đồng nghĩa có nhiều entropy.
-- Không dùng seed cố định để làm kết quả có thể lặp lại trong production.
-- Nếu cần reseed, dùng cơ chế reseed được provider hỗ trợ hoặc để provider tự quản lý theo policy.
+- Normally, applications do not need to call `setSeed`.
+- Do not call `setSeed` with timestamps or predictable data.
+- Do not assume a seed that is long in byte count contains high entropy.
+- Do not use a fixed seed to make outputs reproducible in production.
+- If reseeding is needed, use a provider-supported reseed mechanism or let the provider manage it per policy.
 
-Một seed có 32 byte toàn số 0 vẫn có thể có entropy bằng 0. Độ dài không thay thế chất lượng nguồn.
+A 32-byte seed of all zeros can still have zero entropy. Length does not substitute for source quality.
 
-## 14. Reseed và prediction resistance
+## 14. Reseeding and Prediction Resistance
 
-Reseed cập nhật trạng thái generator bằng seed material mới. Provider có thể reseed theo chu kỳ, theo số lượng request hoặc theo điều kiện nội bộ. Một số API và DRBG capability cho phép ứng dụng yêu cầu reseed.
+Reseeding updates the generator state with fresh seed material. A provider may reseed periodically, after a number of requests, or under internal conditions. Some APIs and DRBG capabilities allow the application to request reseeding.
 
-Prediction resistance là thuộc tính nâng cao: generator cố gắng lấy entropy mới theo yêu cầu trước khi trả đầu ra. Nó có thể tăng chi phí và phụ thuộc nguồn entropy sẵn có. Không bật hoặc yêu cầu prediction resistance cho mọi thao tác nếu threat model không cần.
+Prediction resistance is an advanced property: the generator attempts to obtain fresh entropy on demand before returning output. It can increase cost and depend on available entropy sources. Do not enable or demand prediction resistance for every operation unless the threat model requires it.
 
-Ứng dụng không nên tự đặt lịch reseed dựa trên một con số tùy tiện mà không hiểu provider. Hãy dùng default của provider được đánh giá, hoặc cấu hình cụ thể theo tài liệu và policy của implementation.
+Applications should not schedule reseeds based on an arbitrary count without understanding the provider. Use the evaluated provider's defaults, or configure specifically according to implementation documentation and policy.
 
-## 15. Sinh AES key bằng KeyGenerator
+## 15. Generating AES Keys with KeyGenerator
 
-Khi sinh symmetric key, ưu tiên API `KeyGenerator` thay vì tự tạo byte rồi tự bọc thành `SecretKeySpec` trong mọi trường hợp.
+When generating symmetric keys, prefer the `KeyGenerator` API rather than manually generating bytes and wrapping them in `SecretKeySpec` in every case.
 
 ```java
 SecureRandom secureRandom = new SecureRandom();
@@ -247,13 +247,13 @@ generator.init(256, secureRandom);
 SecretKey aesKey = generator.generateKey();
 ```
 
-`KeyGenerator` tạo key theo thuật toán và provider. Truyền SecureRandom giúp ứng dụng chỉ rõ nguồn ngẫu nhiên được dùng cho quá trình sinh key. Provider của KeyGenerator cũng có thể có cơ chế riêng; cần bảo đảm cấu hình provider tương thích với yêu cầu của hệ thống.
+`KeyGenerator` creates keys according to the algorithm and provider. Passing SecureRandom allows the application to explicitly specify the random source used during key generation. The KeyGenerator's provider may also have its own mechanisms; ensure the provider configuration aligns with system requirements.
 
-Không in `aesKey.getEncoded()` ra console hoặc log. Nếu key phải non-exportable, dùng provider HSM/KMS và tránh yêu cầu raw bytes.
+Do not print `aesKey.getEncoded()` to the console or logs. If keys must be non-exportable, use an HSM/KMS provider and avoid requesting raw bytes.
 
-## 16. Sinh cặp khóa bất đối xứng
+## 16. Generating Asymmetric Key Pairs
 
-`KeyPairGenerator` cũng có thể nhận SecureRandom:
+`KeyPairGenerator` can also accept SecureRandom:
 
 ```java
 SecureRandom secureRandom = new SecureRandom();
@@ -262,50 +262,50 @@ generator.initialize(3072, secureRandom);
 KeyPair keyPair = generator.generateKeyPair();
 ```
 
-Kích thước key và thuật toán phải theo security baseline hiện hành, policy của hệ thống và khả năng tương thích. Không lấy ví dụ key size làm khuyến nghị cố định cho mọi giao thức; một số hệ thống có thể dùng EC hoặc thuật toán khác theo chuẩn triển khai.
+Key sizes and algorithms must follow current security baselines, system policies, and compatibility requirements. Do not treat example key sizes as fixed recommendations for every protocol; some systems may use EC or other algorithms per deployment standards.
 
-Với private key của CA, signing service hoặc production identity, nên tạo trong HSM hoặc thiết bị phù hợp khi yêu cầu non-exportability. SecureRandom là nguồn ngẫu nhiên, không thay thế ranh giới bảo vệ private key.
+For private keys of a CA, signing service, or production identity, generate them inside an HSM or suitable device when non-exportability is required. SecureRandom is a source of randomness, not a replacement for a private key protection boundary.
 
-## 17. Sinh nonce và IV cho AES-GCM
+## 17. Generating Nonces and IVs for AES-GCM
 
-Nonce/IV cần đáp ứng yêu cầu của mode mã hóa. Với AES-GCM, nonce 96 bit thường được dùng. Điều kiện quan trọng là không tái sử dụng nonce với cùng một key.
+Nonces/IVs must satisfy the requirements of the encryption mode. For AES-GCM, a 96-bit nonce is commonly used. The critical requirement is never reusing a nonce with the same key.
 
 ```java
 byte[] nonce = new byte[12];
 secureRandom.nextBytes(nonce);
 ```
 
-Random nonce không tự bảo đảm không trùng tuyệt đối. Với số lượng encryption lớn dưới cùng một key, xác suất va chạm tăng theo birthday bound. Hệ thống cần giới hạn số lần dùng key hoặc dùng nonce construction có tính duy nhất, chẳng hạn counter được quản lý an toàn theo key và phân vùng workload.
+Random nonces do not strictly guarantee zero collisions. With a large number of encryptions under the same key, collision probability grows according to the birthday bound. Systems must enforce per-key usage limits or use a nonce construction that guarantees uniqueness, such as a securely managed per-key counter combined with workload partitioning.
 
-Nonce thường không cần giữ bí mật và phải được lưu cùng ciphertext để decrypt. Tuy nhiên, phải bảo đảm nonce không bị sửa sai và được gắn đúng ciphertext/tag. Không dùng lại nonce chỉ vì dữ liệu plaintext giống nhau.
+Nonces generally do not need to be kept secret and must be stored alongside the ciphertext for decryption. However, ensure nonces cannot be tampered with and remain bound to the correct ciphertext/tag. Never reuse a nonce just because the plaintext is identical.
 
-## 18. Sinh salt, challenge và token
+## 18. Generating Salts, Challenges, and Tokens
 
-SecureRandom cũng phù hợp để sinh:
+SecureRandom is also suitable for generating:
 
-- Salt ngẫu nhiên cho password hashing. Salt thường công khai nhưng phải duy nhất hoặc đủ ngẫu nhiên theo thiết kế.
-- Challenge nonce trong giao thức xác thực để chống replay.
-- Reset token, invitation token hoặc API credential có tính bí mật.
-- Session identifier nếu giao thức yêu cầu entropy cao và token khó đoán.
-- Randomized padding hoặc tham số ngẫu nhiên theo yêu cầu của thuật toán mật mã.
+- Random salts for password hashing. Salts are typically public but must be unique or sufficiently random per design.
+- Challenge nonces in authentication protocols to prevent replay.
+- Secret reset tokens, invitation tokens, or API credentials.
+- Session identifiers when the protocol requires high entropy and unpredictable tokens.
+- Randomized padding or random parameters as required by cryptographic algorithms.
 
-Không dùng một giá trị ngẫu nhiên cho nhiều mục đích nếu điều đó làm lẫn lộn domain hoặc lifecycle. Token phải có độ dài đủ, có expiry, scope và cơ chế revoke. SecureRandom chỉ tạo tính khó đoán; ứng dụng vẫn phải quản lý authorization và replay.
+Do not reuse a single random value across multiple purposes if doing so blurs domains or lifecycles. Tokens must have sufficient length, expiration, scope, and revocation mechanisms. SecureRandom only provides unpredictability; the application must still enforce authorization and replay protection.
 
-## 19. Độ dài đầu ra và entropy hiệu dụng
+## 19. Output Length and Effective Entropy
 
-Nếu tạo token 16 byte, không gian tối đa lý thuyết là 128 bit; 32 byte là 256 bit. Nhưng entropy thực tế không thể vượt quá entropy trạng thái generator và có thể bị giới hạn bởi cách ứng dụng xử lý hoặc lưu token.
+If a 16-byte token is generated, the theoretical maximum space is 128 bits; 32 bytes is 256 bits. However, effective entropy cannot exceed the generator state's entropy and can be further limited by how the application processes or stores the token.
 
-Một số lưu ý:
+Notes:
 
-- Độ dài phải dựa trên threat model, tuổi thọ token và số lượng token được phát hành.
-- Mã hóa Base64/hex chỉ đổi cách biểu diễn, không tăng entropy.
-- Cắt ngắn digest làm giảm không gian giá trị.
-- Nếu token bị log, gửi qua referrer hoặc lưu trong analytics, entropy cao không cứu được tính bí mật.
-- Không tự tạo token bằng cách hash timestamp cộng counter rồi cho rằng SHA-256 làm nó khó đoán.
+- Length should be based on the threat model, token lifetime, and volume of issued tokens.
+- Base64/hex encoding only changes representation; it does not increase entropy.
+- Truncating a digest reduces the value space.
+- If a token is logged, leaked via referrer headers, or stored in analytics, high entropy cannot save its confidentiality.
+- Do not generate tokens by hashing a timestamp plus a counter and assuming SHA-256 makes them unpredictable.
 
-## 20. Thread safety và chia sẻ instance
+## 20. Thread Safety and Sharing Instances
 
-`SecureRandom` được thiết kế để an toàn khi dùng từ nhiều thread. Một instance có thể được chia sẻ trong ứng dụng hoặc được inject qua dependency injection.
+`SecureRandom` is designed to be safe for use from multiple threads. A single instance can be shared across the application or injected via dependency injection.
 
 ```java
 final class TokenGenerator {
@@ -323,74 +323,74 @@ final class TokenGenerator {
 }
 ```
 
-Không cần tạo một SecureRandom mới cho mỗi request. Việc tạo instance liên tục có thể gây chi phí khởi tạo, seed và contention tùy provider. Nếu có vấn đề hiệu năng, hãy đo đạc và xem xét provider hoặc kiến trúc trước khi tự chia generator theo thread.
+There is no need to create a new SecureRandom for every request. Repeated instantiation can incur initialization overhead, seeding costs, and contention depending on the provider. If performance issues arise, measure and evaluate the provider or architecture before manually partitioning generators per thread.
 
-Không chuyển sang `ThreadLocalRandom` để giải quyết contention cho token hoặc key. Tối ưu hiệu năng không được làm suy yếu yêu cầu bảo mật.
+Do not switch to `ThreadLocalRandom` to resolve contention for tokens or keys. Performance optimizations must not weaken security requirements.
 
-## 21. Chọn provider và kiểm tra runtime
+## 21. Choosing a Provider and Inspecting the Runtime
 
-JCA provider quyết định implementation cụ thể. Trong môi trường khác nhau, cùng đoạn code có thể dùng algorithm/provider khác nhau nếu constructor mặc định được chọn theo cấu hình runtime.
+The JCA provider determines the concrete implementation. Across different environments, the same code may use different algorithms/providers if the default constructor selects according to runtime configuration.
 
-Có thể ghi nhận metadata không nhạy cảm để kiểm toán:
+Non-sensitive metadata can be recorded for auditing:
 
 ```java
 System.out.println("SecureRandom algorithm: " + secureRandom.getAlgorithm());
 System.out.println("SecureRandom provider: " + secureRandom.getProvider().getName());
 ```
 
-Thông tin này có ích khi chẩn đoán sự khác biệt giữa local, test, container và production. Không ghi seed hoặc output random vào log.
+This information helps diagnose differences across local, test, container, and production environments. Do not log seeds or random outputs.
 
-Khi yêu cầu algorithm/provider cụ thể, cấu hình phải được quản lý tập trung và kiểm thử trên mọi JDK được hỗ trợ. Thêm provider mới hoặc đổi thứ tự provider có thể thay đổi implementation được chọn.
+When a specific algorithm/provider is required, configuration must be centrally managed and tested across all supported JDKs. Adding new providers or changing provider order can change the selected implementation.
 
-## 22. getInstanceStrong và nguy cơ blocking
+## 22. getInstanceStrong and Blocking Risks
 
-Một số strong implementation có thể phụ thuộc vào nguồn entropy có hành vi blocking. Nếu gọi khi hệ điều hành mới khởi động, trong container khởi tạo đồng loạt hoặc khi nguồn entropy bị hạn chế, ứng dụng có thể thấy thời gian chờ bất thường.
+Some strong implementations may depend on blocking entropy sources. When called during early OS boot, simultaneous container startups, or constrained entropy conditions, applications may experience unexpected wait times.
 
-Không giải quyết vấn đề bằng cách seed thủ công từ timestamp hoặc hạ cấp sang `Random`. Thay vào đó:
+Do not resolve the issue by manually seeding from a timestamp or downgrading to `Random`. Instead:
 
-1. Xác định algorithm/provider thực tế.
-2. Đo khởi tạo và tạo byte trong môi trường tương đương production.
-3. Kiểm tra entropy availability trên OS/VM/container.
-4. Khởi tạo generator ở thời điểm phù hợp nếu cần tránh latency trên request path.
-5. Dùng implementation được phê duyệt và có fallback policy rõ ràng.
+1. Identify the actual algorithm/provider.
+2. Measure initialization and byte generation in a production-equivalent environment.
+3. Check entropy availability on the OS/VM/container.
+4. Initialize the generator at an appropriate lifecycle stage if latency on the request path must be avoided.
+5. Use an approved implementation with an explicit fallback policy.
 
-Nếu không thể khởi tạo SecureRandom an toàn, hệ thống nên fail startup hoặc báo lỗi theo policy. Không tự động chuyển sang nguồn ngẫu nhiên không an toàn.
+If SecureRandom cannot be initialized safely, the system should fail startup or report an error per policy. Never silently switch to an insecure random source.
 
-## 23. Container, VM snapshot và clone trạng thái
+## 23. Containers, VM Snapshots, and State Cloning
 
-Môi trường ảo hóa có thể tạo nhiều instance từ cùng image hoặc snapshot. Nếu một snapshot chứa trạng thái generator đã được khởi tạo, việc clone/restore thiếu reseed có thể tạo rủi ro các instance sinh chuỗi giống nhau hoặc có quan hệ dễ dự đoán, tùy provider và cách nền tảng phục hồi entropy.
+Virtualized environments can spin up multiple instances from the same image or snapshot. If a snapshot contains an already-initialized generator state, cloning/restoring without reseeding can risk instances producing identical or predictably correlated sequences, depending on the provider and how the platform restores entropy.
 
-Thực hành vận hành:
+Operational practices:
 
-- Không đóng gói seed hoặc trạng thái SecureRandom vào image.
-- Tránh snapshot một JVM đang chạy rồi nhân bản nhiều instance nếu chưa xác minh hành vi RNG.
-- Dùng OS/JDK/provider hiện đại có hỗ trợ an toàn cho môi trường ảo hóa.
-- Sau restore/clone, tuân theo hướng dẫn reseed của nền tảng và provider.
-- Kiểm thử uniqueness của output giữa các instance như một kiểm tra phát hiện lỗi, nhưng không coi test đó là bằng chứng mật mã đầy đủ.
-- Theo dõi entropy và lỗi provider khi autoscaling hoặc khởi động hàng loạt.
+- Do not bake seeds or SecureRandom state into images.
+- Avoid snapshotting a running JVM and cloning multiple instances without verifying RNG behavior.
+- Use modern OS/JDK/providers with safe support for virtualized environments.
+- After restore/clone, follow platform and provider reseeding guidance.
+- Test output uniqueness across instances as a sanity check, without treating that test as complete cryptographic proof.
+- Monitor entropy and provider errors during autoscaling or mass startups.
 
-Không tự xây cơ chế entropy riêng cho container. Cần dựa trên nguồn random của kernel và implementation Java đã được hỗ trợ.
+Do not build custom entropy mechanisms for containers. Rely on kernel random sources and supported Java implementations.
 
-## 24. Bảo vệ seed và trạng thái generator
+## 24. Protecting Seeds and Generator State
 
-Seed và trạng thái nội bộ của CSPRNG là dữ liệu nhạy cảm. Nếu attacker lấy được toàn bộ trạng thái generator tại một thời điểm, khả năng dự đoán đầu ra trước hoặc sau thời điểm đó phụ thuộc thuật toán, reseed và prediction resistance.
+A CSPRNG's seed and internal state are sensitive data. If an attacker obtains the full generator state at a point in time, the ability to predict outputs before or after that point depends on the algorithm, reseeding, and prediction resistance.
 
-Vì vậy:
+Therefore:
 
-- Không log seed, state hoặc raw entropy.
-- Không serialize SecureRandom object để chia sẻ qua file hoặc message.
-- Không cache seed trong database hoặc configuration repository.
-- Không expose trạng thái generator qua debug endpoint.
-- Giới hạn heap dump, core dump và quyền attach debugger trong môi trường nhạy cảm.
-- Để provider quản lý state lifecycle và reseed.
+- Do not log seeds, state, or raw entropy.
+- Do not serialize SecureRandom objects to share via files or messages.
+- Do not cache seeds in databases or configuration repositories.
+- Do not expose generator state via debug endpoints.
+- Restrict heap dumps, core dumps, and debugger attachment permissions in sensitive environments.
+- Let the provider manage state lifecycle and reseeding.
 
-Không nên coi `SecureRandom` object là một credential có thể lưu lâu dài rồi restore ở nhiều node. Mỗi runtime cần khởi tạo state theo cơ chế được provider hỗ trợ.
+Do not treat a `SecureRandom` object as a long-lived credential to be persisted and restored across multiple nodes. Each runtime should initialize state through provider-supported mechanisms.
 
-## 25. Kiểm thử mà không làm yếu production
+## 25. Testing Without Weakening Production
 
-Kiểm thử cần lặp lại được nhưng không được khiến production dùng seed cố định. Có thể inject một abstraction hoặc `SecureRandom` riêng trong test để kiểm tra logic xử lý buffer, encoding, độ dài và lỗi.
+Tests must be repeatable without causing production to use a fixed seed. You can inject an abstraction or a dedicated `SecureRandom` in tests to verify buffer handling, encoding, length, and error logic.
 
-Ví dụ thiết kế:
+Design example:
 
 ```java
 interface RandomBytes {
@@ -411,61 +411,61 @@ final class SecureRandomBytes implements RandomBytes {
 }
 ```
 
-Trong test, có thể dùng implementation giả định trước đầu ra để kiểm tra code nghiệp vụ. Production phải inject SecureRandom thật từ provider được phê duyệt. Không dùng `setSeed(new byte[]{...})` cố định trong cấu hình production để làm test dễ lặp lại.
+In tests, a predetermined fake implementation can be used to verify business logic. Production must inject a real SecureRandom from an approved provider. Do not use a fixed `setSeed(new byte[]{...})` in production configuration to make tests repeatable.
 
-Các kiểm tra thống kê như phân bố byte, uniqueness hoặc entropy estimation có thể phát hiện lỗi hiển nhiên, nhưng không chứng minh generator an toàn về mật mã. Đánh giá CSPRNG cần xem thuật toán, seed source, implementation và validation.
+Statistical checks such as byte distribution, uniqueness, or entropy estimation can catch obvious bugs, but they do not prove a generator is cryptographically secure. Evaluating a CSPRNG requires examining its algorithm, seed source, implementation, and validation.
 
-## 26. Compliance và FIPS
+## 26. Compliance and FIPS
 
-Một số môi trường yêu cầu FIPS 140-3 hoặc tiêu chuẩn tương đương. Khi đó, việc dùng class `SecureRandom` hoặc algorithm tên `DRBG` không tự động đáp ứng compliance.
+Some environments require FIPS 140-3 or equivalent standards. In such cases, merely using the `SecureRandom` class or an algorithm named `DRBG` does not automatically satisfy compliance.
 
-Phải xác minh:
+You must verify:
 
-- Provider/module cụ thể có certificate validation còn hiệu lực cho phạm vi triển khai không.
-- Phiên bản JDK, provider, native library và HSM có nằm trong cấu hình đã được validation không.
-- DRBG và entropy source được cấu hình theo security policy của module.
-- Các API seed/reseed có được phép theo policy không.
-- Key generation và random generation có thực sự chạy trong cryptographic boundary yêu cầu không.
-- Cấu hình production không bị thay đổi ngoài quy trình kiểm soát.
+- The specific provider/module holds a valid validation certificate for the deployment scope.
+- The JDK version, provider, native library, and HSM fall within the validated configuration.
+- The DRBG and entropy source are configured according to the module's security policy.
+- Seed/reseed APIs are permitted under policy.
+- Key generation and random generation actually execute inside the required cryptographic boundary.
+- Production configuration cannot be altered outside change control.
 
-Không quảng cáo hệ thống “FIPS compliant” chỉ vì code gọi `getInstanceStrong()` hoặc `getInstance("DRBG")`. Compliance là thuộc tính của toàn bộ module, cấu hình, môi trường và quy trình được đánh giá.
+Do not advertise a system as "FIPS compliant" merely because code calls `getInstanceStrong()` or `getInstance("DRBG")`. Compliance is a property of the entire evaluated module, configuration, environment, and operational process.
 
-## 27. SecureRandom trong kiến trúc quản lý khóa
+## 27. SecureRandom in Key Management Architecture
 
-SecureRandom là nguồn đầu vào cho nhiều thao tác trong vòng đời khóa:
+SecureRandom serves as an input source for many operations across the key lifecycle:
 
-| Giai đoạn | Vai trò của SecureRandom |
+| Stage | Role of SecureRandom |
 |---|---|
-| Tạo DEK | Cung cấp randomness cho KeyGenerator hoặc provider |
-| Tạo key pair | Cung cấp randomness cho KeyPairGenerator |
-| Mã hóa dữ liệu | Sinh nonce/IV khi mode yêu cầu |
-| Password storage | Sinh salt ngẫu nhiên cho password hashing |
-| Authentication | Sinh challenge và token khó đoán |
-| Rotation | Hỗ trợ tạo key material mới độc lập với key cũ |
-| Recovery | Sinh token hoặc nonce cho giao thức recovery nếu cần |
+| DEK creation | Supplies randomness to KeyGenerator or provider |
+| Key pair creation | Supplies randomness to KeyPairGenerator |
+| Data encryption | Generates nonces/IVs when required by mode |
+| Password storage | Generates random salts for password hashing |
+| Authentication | Generates unpredictable challenges and tokens |
+| Rotation | Supports creating fresh key material independent of old keys |
+| Recovery | Generates tokens or nonces for recovery protocols if needed |
 
-SecureRandom không quản lý key lifecycle, access policy, backup hay destruction. Sau khi sinh key, ứng dụng vẫn cần lưu trong KeyStore/HSM/KMS, giới hạn quyền, gắn metadata, rotation và kiểm toán.
+SecureRandom does not manage key lifecycle, access policy, backup, or destruction. After generating a key, the application must still store it in KeyStore/HSM/KMS, restrict access, attach metadata, rotate, and audit.
 
-Nếu KMS tạo data key từ xa, KMS chịu trách nhiệm randomness bên trong boundary của nó. Ứng dụng không cần tự sinh một key rồi gửi lên KMS trừ khi kiến trúc BYOK/import yêu cầu rõ.
+If a KMS generates data keys remotely, the KMS is responsible for randomness inside its boundary. Applications do not need to generate a key locally and upload it to KMS unless a BYOK/import architecture explicitly requires it.
 
-## 28. Các lỗi thường gặp
+## 28. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng `Random` để sinh token | Đầu ra có thể dự đoán | Dùng SecureRandom |
-| Seed bằng timestamp | Trạng thái ban đầu có entropy thấp | Để provider tự seed từ nguồn phù hợp |
-| Gọi `setSeed` bằng counter | Có thể làm suy yếu quá trình seed | Không tự seed bằng dữ liệu yếu |
-| Dùng một nonce GCM lặp lại với cùng key | Có thể phá vỡ bảo mật GCM | Đảm bảo uniqueness theo key và giới hạn usage |
-| Tạo SecureRandom mỗi request | Tăng chi phí và có thể gây latency | Tái sử dụng instance an toàn theo thread |
-| Gọi `getInstanceStrong` trên request path mà chưa đo | Có thể blocking | Đánh giá provider và khởi tạo có kiểm soát |
-| Dùng seed cố định trong production | Đầu ra lặp lại/dễ dự đoán | Chỉ dùng deterministic fake trong test |
-| Dùng `generateSeed` thay `nextBytes` mọi lúc | Nhầm lẫn vai trò API | Dùng API đúng mục đích |
-| In token/key bytes ra log | Làm lộ bí mật | Chỉ log metadata không nhạy cảm |
-| Coi DRBG là mặc nhiên FIPS | Tuyên bố compliance sai | Xác minh module và cấu hình validation |
+| Using `Random` to generate tokens | Outputs can be predicted | Use SecureRandom |
+| Seeding with a timestamp | Initial state has low entropy | Let the provider self-seed from an appropriate source |
+| Calling `setSeed` with a counter | May weaken the seeding process | Do not self-seed with weak data |
+| Reusing a GCM nonce with the same key | Can break GCM security | Ensure per-key uniqueness and enforce usage limits |
+| Creating SecureRandom per request | Increases overhead and potential latency | Reuse a thread-safe instance |
+| Calling `getInstanceStrong` on the request path without measuring | May block | Evaluate provider and initialize in a controlled manner |
+| Using a fixed seed in production | Repeated/predictable outputs | Use deterministic fakes only in tests |
+| Using `generateSeed` instead of `nextBytes` everywhere | Confuses API roles | Use each API for its intended purpose |
+| Printing token/key bytes to logs | Leaks secrets | Log only non-sensitive metadata |
+| Assuming DRBG is inherently FIPS | False compliance claims | Verify validated module and configuration |
 
-## 29. Ví dụ Java 17: sinh AES key, nonce và token
+## 29. Java 17 Example: Generating an AES Key, Nonce, and Token
 
-Ví dụ sau dùng một SecureRandom được tạo từ provider mặc định. Nó truyền generator vào `KeyGenerator`, sinh nonce 12 byte và tạo token ngẫu nhiên 32 byte. Chương trình chỉ in metadata, không in key hoặc token.
+The following example uses a SecureRandom created from the default provider. It passes the generator to `KeyGenerator`, generates a 12-byte nonce, and creates a 32-byte random token. The program prints only metadata, never the key or token.
 
 ```java
 import java.security.SecureRandom;
@@ -503,132 +503,132 @@ public final class SecureRandomDemo {
 }
 ```
 
-Lưu ý khi chuyển sang production:
+Notes when moving to production:
 
-- Key phải được lưu trong KeyStore/HSM/KMS theo policy; không in `getEncoded()`.
-- Nonce GCM phải duy nhất với cùng key. Nếu workload lớn, dùng bộ đếm hoặc cấu trúc nonce được quản lý an toàn thay vì chỉ dựa vào random 96 bit.
-- Reset token cần expiry, scope, one-time use và lưu verifier/hash nếu mô hình cho phép.
-- Việc ghi đè array chỉ là biện pháp giảm thời gian tồn tại của buffer tạm; JVM/provider có thể có bản sao khác.
-- Nếu cần provider hoặc DRBG cụ thể, cấu hình và kiểm thử riêng thay vì dựa vào mặc định không được ghi nhận.
+- Keys must be stored in KeyStore/HSM/KMS per policy; do not print `getEncoded()`.
+- GCM nonces must be unique per key. For high-volume workloads, use a counter or safely managed nonce structure rather than relying solely on 96-bit random values.
+- Reset tokens need expiration, scope, one-time use, and verifier/hash storage when the model allows.
+- Overwriting arrays only reduces the lifetime of temporary buffers; the JVM/provider may retain other copies.
+- If a specific provider or DRBG is required, configure and test explicitly instead of relying on undocumented defaults.
 
-## 30. Quy trình vận hành SecureRandom trong production
+## 30. Production Operations Workflow for SecureRandom
 
-Một quy trình triển khai có thể gồm:
+A deployment workflow may include:
 
-1. **Xác định use case:** key, nonce, salt, challenge hay token; xác định độ dài và lifetime.
-2. **Chọn nguồn:** dùng provider/JDK được phê duyệt và entropy source của nền tảng.
-3. **Cấu hình:** quyết định default provider, DRBG parameters hoặc strong algorithm nếu cần.
-4. **Khởi tạo:** tạo instance ở lifecycle phù hợp, tránh tạo mới cho từng request.
-5. **Sinh dữ liệu:** dùng `nextBytes` hoặc KeyGenerator/KeyPairGenerator với SecureRandom.
-6. **Bảo vệ đầu ra:** không log, không serialize tùy tiện, lưu key trong boundary phù hợp.
-7. **Theo dõi:** ghi nhận provider/algorithm, lỗi, latency và sự kiện cấu hình không nhạy cảm.
-8. **Kiểm thử môi trường:** startup sớm, container, VM clone, autoscaling, concurrency và entropy availability.
-9. **Rà soát định kỳ:** cập nhật JDK/provider, kiểm tra compliance và thay đổi security property.
+1. **Identify use case:** key, nonce, salt, challenge, or token; determine length and lifetime.
+2. **Choose source:** use an approved provider/JDK and platform entropy source.
+3. **Configure:** decide on default provider, DRBG parameters, or strong algorithm if needed.
+4. **Initialize:** instantiate at the appropriate lifecycle stage, avoiding per-request instantiation.
+5. **Generate data:** use `nextBytes` or KeyGenerator/KeyPairGenerator with SecureRandom.
+6. **Protect output:** do not log, do not serialize arbitrarily, and store keys within appropriate boundaries.
+7. **Monitor:** record non-sensitive provider/algorithm details, errors, latency, and configuration events.
+8. **Test environment:** early startup, containers, VM cloning, autoscaling, concurrency, and entropy availability.
+9. **Review periodically:** update JDK/providers, verify compliance, and review security property changes.
 
-Nếu SecureRandom không thể khởi tạo hoặc provider báo lỗi, xử lý như lỗi bảo mật/vận hành. Không tự hạ cấp sang PRNG thông thường.
+If SecureRandom fails to initialize or the provider reports an error, treat it as a security/operational failure. Never silently downgrade to a general-purpose PRNG.
 
-## 31. Checklist triển khai
+## 31. Implementation Checklist
 
-- [ ] Dùng `SecureRandom` cho key material, nonce, salt và token bí mật.
-- [ ] Không dùng `Random`, `ThreadLocalRandom` hoặc `Math.random()` cho mục đích mật mã.
-- [ ] Không seed bằng timestamp, counter, process ID hoặc dữ liệu dễ đoán.
-- [ ] Hiểu provider/algorithm đang được runtime lựa chọn.
-- [ ] Đã đánh giá `getInstanceStrong()` và nguy cơ blocking trước khi dùng.
-- [ ] Nếu dùng DRBG parameters, provider hỗ trợ strength/capability đã yêu cầu.
-- [ ] `KeyGenerator` và `KeyPairGenerator` nhận SecureRandom phù hợp.
-- [ ] Nonce GCM duy nhất với từng key và có usage limit.
-- [ ] Token có entropy, expiry, scope và replay protection phù hợp.
-- [ ] Không log seed, trạng thái generator, key bytes hoặc token.
-- [ ] Instance được tái sử dụng theo cách an toàn cho concurrency.
-- [ ] Container/VM snapshot và restore được đánh giá.
-- [ ] Test dùng fake generator riêng; production không dùng seed cố định.
-- [ ] Yêu cầu FIPS được xác minh ở cấp provider/module/configuration.
-- [ ] Có giám sát latency, provider error và thay đổi cấu hình RNG.
+- [ ] Use `SecureRandom` for key material, nonces, salts, and secret tokens.
+- [ ] Do not use `Random`, `ThreadLocalRandom`, or `Math.random()` for cryptographic purposes.
+- [ ] Do not seed with timestamps, counters, process IDs, or predictable data.
+- [ ] Understand the provider/algorithm selected by the runtime.
+- [ ] Evaluate `getInstanceStrong()` and blocking risks before use.
+- [ ] If using DRBG parameters, verify the provider supports the requested strength/capability.
+- [ ] Pass an appropriate SecureRandom to `KeyGenerator` and `KeyPairGenerator`.
+- [ ] Ensure GCM nonces are unique per key and enforce usage limits.
+- [ ] Ensure tokens have appropriate entropy, expiration, scope, and replay protection.
+- [ ] Do not log seeds, generator state, key bytes, or tokens.
+- [ ] Reuse instances in a concurrency-safe manner.
+- [ ] Assess container/VM snapshot and restore behavior.
+- [ ] Use separate fake generators in tests; never use fixed seeds in production.
+- [ ] Verify FIPS requirements at the provider/module/configuration level.
+- [ ] Monitor latency, provider errors, and RNG configuration changes.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-**1. SecureRandom dùng để làm gì?**
+**1. What is SecureRandom used for?**
 
-Nó tạo byte giả ngẫu nhiên an toàn về mật mã cho key, nonce, salt, challenge và token.
+It generates cryptographically secure pseudorandom bytes for keys, nonces, salts, challenges, and tokens.
 
-**2. SecureRandom khác Random thế nào?**
+**2. How does SecureRandom differ from Random?**
 
-SecureRandom được thiết kế để chống dự đoán trong khi Random phục vụ mục đích giả ngẫu nhiên thông thường và không phù hợp cho bí mật.
+SecureRandom is designed to resist prediction, whereas Random serves general pseudorandom purposes and is unsuitable for secrets.
 
-**3. DRBG là gì?**
+**3. What is a DRBG?**
 
-DRBG là bộ sinh bit giả ngẫu nhiên có trạng thái, được khởi tạo từ seed và có thể reseed bằng entropy mới.
+A DRBG is a stateful pseudorandom bit generator initialized from a seed and capable of reseeding with fresh entropy.
 
-**4. Entropy và seed khác nhau thế nào?**
+**4. How do entropy and seed differ?**
 
-Entropy mô tả mức bất định của nguồn; seed là dữ liệu được dùng để khởi tạo trạng thái generator.
+Entropy describes the uncertainty of a source; a seed is the data used to initialize the generator's state.
 
-**5. Vì sao không seed bằng timestamp?**
+**5. Why should you not seed with a timestamp?**
 
-Timestamp dễ ước lượng và có entropy thấp, làm trạng thái ban đầu dễ dự đoán.
+Timestamps are easy to estimate and have low entropy, making the initial state predictable.
 
-**6. `setSeed` có phải reset generator an toàn không?**
+**6. Is `setSeed` a secure way to reset a generator?**
 
-Không. Nó bổ sung seed theo semantics provider và có thể làm thay đổi quá trình auto-seeding nếu gọi quá sớm.
+No. It supplements seed material according to provider semantics and can alter the auto-seeding process if called too early.
 
-**7. `nextBytes` khác `generateSeed` thế nào?**
+**7. How does `nextBytes` differ from `generateSeed`?**
 
-`nextBytes` tạo đầu ra cho ứng dụng; `generateSeed` yêu cầu seed material để dùng cho generator khác.
+`nextBytes` produces output for the application; `generateSeed` requests seed material to use for another generator.
 
-**8. `getInstanceStrong()` có luôn nhanh và không block không?**
+**8. Is `getInstanceStrong()` always fast and non-blocking?**
 
-Không. Implementation được cấu hình strong có thể chờ entropy hoặc có chi phí cao tùy runtime và nền tảng.
+No. Strong-configured implementations may wait for entropy or incur high cost depending on the runtime and platform.
 
-**9. DRBG có mặc nhiên đạt FIPS không?**
+**9. Is DRBG inherently FIPS compliant?**
 
-Không. Phải xác minh provider/module, phiên bản, cấu hình và cryptographic boundary đã được validation.
+No. You must verify the validated provider/module, version, configuration, and cryptographic boundary.
 
-**10. Vì sao cần truyền SecureRandom vào KeyGenerator?**
+**10. Why pass SecureRandom to KeyGenerator?**
 
-Để chỉ rõ nguồn ngẫu nhiên dùng trong quá trình sinh key và kiểm soát cấu hình JCA theo yêu cầu.
+To explicitly specify the randomness source used during key generation and control JCA configuration per requirements.
 
-**11. Nonce AES-GCM có cần bí mật không?**
+**11. Does an AES-GCM nonce need to be secret?**
 
-Thông thường không, nhưng phải duy nhất với cùng key và được lưu đúng cùng ciphertext.
+Usually not, but it must be unique per key and stored accurately with the ciphertext.
 
-**12. Random nonce 96 bit có bảo đảm không trùng không?**
+**12. Does a 96-bit random nonce guarantee no collisions?**
 
-Không tuyệt đối. Xác suất va chạm tăng theo số lần sử dụng; cần usage limit hoặc nonce construction duy nhất.
+Not absolutely. Collision probability grows with usage count; usage limits or a unique nonce construction are needed.
 
-**13. Vì sao không tạo SecureRandom cho từng request?**
+**13. Why should you not create SecureRandom per request?**
 
-Khởi tạo có thể tốn chi phí hoặc cần seed; instance được thiết kế để dùng an toàn đa luồng.
+Initialization can be costly or require seeding; instances are designed for thread-safe reuse.
 
-**14. Có thể dùng ThreadLocalRandom để tránh contention không?**
+**14. Can ThreadLocalRandom be used to avoid contention?**
 
-Không cho key/token. Hãy tối ưu provider hoặc cách chia sẻ SecureRandom mà không hạ cấp bảo mật.
+Not for keys/tokens. Optimize the provider or how SecureRandom is shared without downgrading security.
 
-**15. Có nên log token để debug không?**
+**15. Should tokens be logged for debugging?**
 
-Không. Token là bí mật; chỉ log metadata không nhạy cảm hoặc mã định danh sự kiện.
+No. Tokens are secrets; log only non-sensitive metadata or event identifiers.
 
-**16. Snapshot VM có thể ảnh hưởng RNG thế nào?**
+**16. How can VM snapshots affect an RNG?**
 
-Clone trạng thái generator có thể tạo ra trạng thái tương quan hoặc đầu ra lặp nếu nền tảng/provider không reseed đúng sau restore.
+Cloning generator state can produce correlated states or repeated outputs if the platform/provider does not properly reseed after restore.
 
-**17. `SecureRandom.getAlgorithm()` và `getProvider()` giúp gì?**
+**17. What do `SecureRandom.getAlgorithm()` and `getProvider()` help with?**
 
-Chúng giúp quan sát implementation thực tế để chẩn đoán khác biệt môi trường và kiểm toán cấu hình.
+They help observe the actual implementation to diagnose environment differences and audit configurations.
 
-**18. Có nên tự thu thập entropy từ mouse hoặc timestamp trong ứng dụng server không?**
+**18. Should a server application collect entropy from mouse movements or timestamps?**
 
-Không. Nên dùng nguồn entropy và provider của nền tảng đã được đánh giá.
+No. Use evaluated platform entropy sources and providers.
 
-**19. SecureRandom có thay thế HSM/KMS không?**
+**19. Does SecureRandom replace an HSM/KMS?**
 
-Không. Nó tạo randomness; HSM/KMS quản lý và bảo vệ key material cùng quyền sử dụng.
+No. It generates randomness; HSM/KMS manages and protects key material and usage permissions.
 
-**20. Nếu SecureRandom lỗi, có nên fallback sang Random không?**
+**20. If SecureRandom fails, should you fall back to Random?**
 
-Không. Phải báo lỗi hoặc dừng theo policy; fallback yếu có thể làm lộ key và token.
+No. Report an error or halt per policy; weak fallbacks can compromise keys and tokens.
 
-## 33. Kết luận
+## 33. Conclusion
 
-`SecureRandom` là nguồn sinh byte an toàn về mật mã trong JCA và là nền tảng cho việc tạo key, nonce, salt, challenge và token. Chất lượng của nó phụ thuộc provider, thuật toán, entropy, seed lifecycle và cấu hình runtime. Ứng dụng nên để provider quản lý seed, tránh `setSeed` với dữ liệu dễ đoán, dùng API sinh key chuyên dụng và bảo vệ đầu ra như tài sản nhạy cảm.
+`SecureRandom` is the cryptographically secure byte generator in JCA and the foundation for creating keys, nonces, salts, challenges, and tokens. Its quality depends on the provider, algorithm, entropy, seed lifecycle, and runtime configuration. Applications should let the provider manage seeding, avoid `setSeed` with predictable data, use dedicated key generation APIs, and protect outputs as sensitive assets.
 
-Trong production, cần kiểm tra algorithm/provider thực tế, đo hành vi blocking, xử lý container và VM restore, bảo đảm nonce uniqueness, tách test randomness khỏi production và xác minh compliance ở cấp cryptographic module. SecureRandom tạo ra randomness; quy trình KeyStore, HSM/KMS, access control, backup, rotation và destruction mới hoàn thiện vòng đời bảo vệ khóa.
+In production, verify the actual algorithm/provider, measure blocking behavior, handle container and VM restores, enforce nonce uniqueness, separate test randomness from production, and verify compliance at the cryptographic module level. SecureRandom produces randomness; KeyStore, HSM/KMS, access control, backup, rotation, and destruction processes complete the key protection lifecycle.

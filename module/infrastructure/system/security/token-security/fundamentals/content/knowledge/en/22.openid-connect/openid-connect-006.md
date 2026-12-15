@@ -1,44 +1,44 @@
-# Authentication request trong OpenID Connect
+# Authentication request in OpenID Connect
 
-Một ứng dụng web có nút **«Đăng nhập bằng tài khoản tổ chức»**. Khi người dùng bấm nút, ứng dụng không nên nhận mật khẩu rồi tự xác thực thay nhà cung cấp danh tính. Thay vào đó, ứng dụng chuyển trình duyệt đến **OpenID Provider (OP)** bằng một **OpenID Connect Authentication Request**. Request này cho OP biết *ứng dụng nào đang yêu cầu đăng nhập, cần xác thực người dùng ở mức nào, sẽ trả kết quả về đâu và phản hồi nào thuộc đúng phiên đã khởi tạo*.
+A web application has a **"Sign in with organization account"** button. When the user clicks it, the application should not collect a password and authenticate on the identity provider's behalf. Instead, it redirects the browser to the **OpenID Provider (OP)** using an **OpenID Connect Authentication Request**. This request tells the OP *which application is requesting sign-in, at what level the user needs to be authenticated, where to return the result, and which response belongs to the exact initiated session*.
 
-Ví dụ, `shop-web` mở một URL tại `https://login.example.test/authorize` với `scope=openid`, `response_type=code`, `client_id=shop-web`, `redirect_uri`, `state`, `nonce` và PKCE `code_challenge`. Nếu thành công, OP chuyển về một **authorization code** để backend/client đổi lấy **ID token** và các token khác theo chính sách. Nếu người dùng hủy, phiên hết hạn hoặc request sai, OP trả **lỗi thích hợp** chứ không tạo một phiên đăng nhập giả.
+For instance, `shop-web` opens a URL at `https://login.example.test/authorize` with `scope=openid`, `response_type=code`, `client_id=shop-web`, `redirect_uri`, `state`, `nonce`, and PKCE `code_challenge`. If successful, the OP returns an **authorization code** for the backend/client to exchange for an **ID token** and other tokens per policy. If the user cancels, the session expires, or the request is invalid, the OP returns an **appropriate error** rather than creating a fake login session.
 
-Trong chương **OpenID Connect** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài này tập trung vào việc **xây dựng, gửi, kiểm tra và xử lý Authentication Request** trong mô hình tin cậy OAuth 2.0/OIDC. Kiến thức liên quan gồm JWT và opaque token, access token và refresh token, token claims, issuer, audience, scope, kiểm tra, lưu trữ, thu hồi và phòng chống đánh cắp/phát lại.
+In the **OpenID Connect** chapter of module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, this lesson focuses on **constructing, sending, validating, and handling Authentication Requests** within the OAuth 2.0/OIDC trust model. Related topics include JWT and opaque tokens, access tokens and refresh tokens, token claims, issuer, audience, scope, validation, storage, revocation, and preventing theft/replay.
 
-> **Điểm cốt lõi:** **Authentication Request là lời đề nghị xác thực**, không phải bằng chứng người dùng đã đăng nhập. Chỉ sau khi RP kiểm tra authorization response, đổi code đúng cách và **xác minh ID token** theo OIDC, RP mới có thể thiết lập phiên đăng nhập. Access token dành cho API phải được kiểm riêng tại resource server.
+> **Core point:** **An Authentication Request is a request for authentication**, not proof that the user has logged in. Only after the RP validates the authorization response, exchanges the code properly, and **verifies the ID token** per OIDC may the RP establish a login session. Access tokens meant for APIs must be verified separately at the resource server.
 
-## 1. Bối cảnh: OIDC bổ sung gì cho OAuth 2.0?
+## 1. Context: what does OIDC add to OAuth 2.0?
 
-OAuth 2.0 chủ yếu là framework **ủy quyền truy cập tài nguyên**. OpenID Connect (OIDC) xây trên OAuth 2.0 để cung cấp tầng **xác thực danh tính**: client có thể biết OP đã xác thực một End-User, khi nào và theo phương thức/độ bảo đảm nào trong phạm vi các claims được cung cấp.
+OAuth 2.0 is primarily a **resource access authorization** framework. OpenID Connect (OIDC) builds on OAuth 2.0 to provide an **identity authentication** layer: the client learns that the OP authenticated an End-User, when, and under which method/assurance level within the released claims.
 
-| Khái niệm | Vai trò trong OIDC/OAuth | Ví dụ |
+| Concept | Role in OIDC/OAuth | Example |
 | --- | --- | --- |
-| **End-User** | Người dùng đang được xác thực tại OP | `user-123` |
-| **Relying Party (RP)** | OAuth client dùng kết quả xác thực từ OP | `shop-web` |
-| **OpenID Provider (OP)** | Authorization server hỗ trợ OIDC, xác thực user và phát ID token | `https://login.example.test` |
-| **Authorization endpoint** | Nơi browser được chuyển đến để bắt đầu Authentication Request | `/authorize` |
-| **Token endpoint** | Nơi client đổi authorization code lấy token | `/token` |
-| **UserInfo endpoint** | Endpoint tùy luồng/phạm vi để lấy claims bổ sung về user | `/userinfo` |
-| **Resource server (RS)** | API nhận access token theo audience/scope | `orders-api` |
+| **End-User** | User being authenticated at the OP | `user-123` |
+| **Relying Party (RP)** | OAuth client consuming the authentication result from the OP | `shop-web` |
+| **OpenID Provider (OP)** | Authorization server supporting OIDC, authenticating users and issuing ID tokens | `https://login.example.test` |
+| **Authorization endpoint** | Where the browser is redirected to start an Authentication Request | `/authorize` |
+| **Token endpoint** | Where the client exchanges an authorization code for tokens | `/token` |
+| **UserInfo endpoint** | Flow/scope-dependent endpoint to fetch additional user claims | `/userinfo` |
+| **Resource server (RS)** | API accepting access tokens per audience/scope | `orders-api` |
 
-Trong OIDC, RP thường dùng **ID token**, là một JWT chứa claims mô tả sự kiện xác thực và subject. **ID token không phải access token** và thường có `aud` là **`client_id` của RP**; còn access token dành cho RS/API phải có audience và quyền thích hợp theo hợp đồng của AS/RS.
+In OIDC, the RP typically uses an **ID token**, a JWT carrying claims describing the authentication event and subject. **An ID token is not an access token** and usually sets `aud` to the **RP's `client_id`**; whereas an access token intended for an RS/API must carry the right audience and permissions per the AS/RS contract.
 
-### 1.1. Authentication Request khác Authorization Request thuần OAuth ở đâu?
+### 1.1. How does an Authentication Request differ from a plain OAuth Authorization Request?
 
-Về đường truyền, cả hai thường bắt đầu bằng redirect đến **authorization endpoint**. Nhưng với OIDC, request phải chứa **`openid` trong `scope`** để yêu cầu xử lý theo OIDC, đồng thời có thể chứa các tham số dành riêng cho xác thực như:
+On the wire, both usually begin with a redirect to the **authorization endpoint**. For OIDC, however, the request must include **`openid` in `scope`** to request OIDC processing, and may include authentication-specific parameters such as:
 
-- `nonce` để liên kết ID token với yêu cầu ban đầu.
-- `prompt` để yêu cầu/giới hạn tương tác login, consent hoặc chọn tài khoản.
-- `max_age` để giới hạn độ cũ của lần xác thực.
-- `acr_values` để gợi ý/đề nghị authentication context class.
-- `login_hint`, `id_token_hint`, `claims` và các tùy chọn về giao diện.
+- `nonce` to bind the ID token to the initial request.
+- `prompt` to require/limit interactive login, consent, or account selection.
+- `max_age` to bound the age of the last authentication.
+- `acr_values` to suggest/request an authentication context class.
+- `login_hint`, `id_token_hint`, `claims`, and UI options.
 
-**`scope=openid` không trao quyền API nghiệp vụ.** Nó yêu cầu OIDC Authentication Request và cho phép RP nhận ID token theo flow tương ứng. Scope `profile`/`email` yêu cầu claims danh tính ở mức OP hỗ trợ/cho phép; scope `orders:read` chỉ có ý nghĩa API nếu AS/RS định nghĩa và cấp theo policy.
+**`scope=openid` does not grant business API permissions.** It requests an OIDC Authentication Request and enables the RP to receive an ID token per the corresponding flow. Scopes `profile`/`email` request identity claims to the extent supported/allowed by the OP; scopes like `orders:read` carry API meaning only if defined and granted by AS/RS policy.
 
-## 2. Authentication Request được gửi ở đâu?
+## 2. Where is the Authentication Request sent?
 
-Trong **OIDC Authorization Code Flow**, RP tạo một authorization transaction, rồi đưa browser sang authorization endpoint đã được cấu hình/discover từ OP đáng tin:
+In **OIDC Authorization Code Flow**, the RP creates an authorization transaction, then redirects the browser to the authorization endpoint configured/discovered from a trusted OP:
 
 ```mermaid
 sequenceDiagram
@@ -48,74 +48,74 @@ sequenceDiagram
     participant OP as OpenID Provider
     participant API as Resource Server
 
-    U->>RP: Chọn Đăng nhập
-    RP->>RP: Tạo state, nonce, PKCE verifier/challenge
-    RP-->>B: 302 đến OP /authorize (Authentication Request)
+    U->>RP: Select Sign in
+    RP->>RP: Generate state, nonce, PKCE verifier/challenge
+    RP-->>B: 302 to OP /authorize (Authentication Request)
     B->>OP: response_type=code, scope=openid, client_id, redirect_uri...
-    OP->>OP: Kiểm client, redirect URI, request, login, policy
-    OP->>U: Đăng nhập/consent khi cần
-    alt Thành công
+    OP->>OP: Verify client, redirect URI, request, login, policy
+    OP->>U: Sign-in/consent when needed
+    alt Success
         OP-->>B: Redirect callback?code=...&state=...
         B->>RP: Authorization response
-        RP->>RP: Kiểm state và issuer response theo profile
-        RP->>OP: POST /token: code + code_verifier + client auth nếu cần
-        OP-->>RP: ID token + access token (và refresh tùy chính sách)
-        RP->>RP: Verify ID token: iss, aud, exp, nonce nếu đã gửi...
-        RP-->>U: Thiết lập phiên đăng nhập hợp lệ
-        RP->>API: Gọi API với access token đúng audience/scope nếu cần
-    else Không được cấp hoặc có lỗi
-        OP-->>B: Error response tới redirect URI hợp lệ
+        RP->>RP: Check state and issuer response per profile
+        RP->>OP: POST /token: code + code_verifier + client auth if needed
+        OP-->>RP: ID token + access token (and refresh per policy)
+        RP->>RP: Verify ID token: iss, aud, exp, nonce if sent...
+        RP-->>U: Establish valid login session
+        RP->>API: Call API with right-audience/scope access token if needed
+    else Denied or error
+        OP-->>B: Error response to valid redirect URI
         B->>RP: error + state
-        RP->>RP: Kiểm correlation và xử lý lỗi; không gọi /token
+        RP->>RP: Check correlation and handle error; do not call /token
     end
 ```
 
-**Authorization code đi qua browser; ID token và access token trong code flow thường được nhận tại token endpoint.** Browser callback chứa code chưa đủ để biết user là ai. Chính RP phải đổi code và kiểm ID token; RS kiểm access token độc lập.
+**The authorization code travels via the browser; the ID token and access token in code flow are typically received at the token endpoint.** A browser callback containing a code is insufficient to know who the user is. The RP itself must exchange the code and verify the ID token; the RS checks access tokens independently.
 
-### 2.1. RP là public hay confidential client?
+### 2.1. Is the RP a public or confidential client?
 
-Một **server-side web app/BFF** có thể là **confidential client** nếu bảo vệ được credential cho token endpoint. Một **SPA hoặc mobile/native app** thông thường là **public client** và không thể giữ `client_secret` nhúng trong JavaScript/binary một cách bí mật.
+A **server-side web app/BFF** can be a **confidential client** if it can protect credentials for the token endpoint. An **SPA or mobile/native app** is typically a **public client** and cannot safely keep a `client_secret` embedded in JavaScript/binaries.
 
-Trong cả hai trường hợp, Authorization Code Flow + **PKCE** là lựa chọn phù hợp với bảo vệ hiện đại. Confidential client còn phải xác thực tại token endpoint nếu registration yêu cầu. **`client_id` được gửi công khai trong request**, không phải secret; việc biết `client_id` không chứng minh caller là ứng dụng chính thức.
+In both cases, Authorization Code Flow + **PKCE** is the right choice for modern protection. Confidential clients must also authenticate at the token endpoint if registration requires it. **`client_id` is sent publicly in the request**, not as a secret; knowing `client_id` does not prove the caller is the legitimate application.
 
-## 3. Tham số quan trọng của OIDC Authentication Request
+## 3. Key parameters of an OIDC Authentication Request
 
-Một request chuẩn có các tham số kế thừa OAuth 2.0 và mở rộng OIDC.
+A standard request combines inherited OAuth 2.0 parameters with OIDC extensions.
 
-| Tham số | Mức yêu cầu trong ngữ cảnh code flow | Ý nghĩa | Lưu ý bảo mật |
+| Parameter | Requirement level in code flow | Meaning | Security note |
 | --- | --- | --- | --- |
-| `scope` | **Bắt buộc**, chứa `openid` | Kích hoạt OIDC; có thể kèm `profile`/`email` hoặc scope API | Không tự suy ra quyền API từ scope được xin |
-| `response_type` | **Bắt buộc** | Với code flow là `code` | Không fallback implicit/hybrid khi không có policy |
-| `client_id` | **Bắt buộc** | Xác định RP registration tại OP | Là public identifier, không là bằng chứng xác thực |
-| `redirect_uri` | **Bắt buộc trong OIDC Authentication Request** | Đích OP gửi authorization response về | Phải khớp URI được đăng ký theo profile |
-| `state` | Tùy chọn theo cú pháp OIDC nhưng **rất nên dùng** | Gắn response với transaction/session, chống login CSRF/mix-up | CSPRNG, session-bound, one-time, không lộ token |
-| `nonce` | **Tùy chọn trong code flow**; bắt buộc ở các flow OIDC trả ID token trực tiếp qua authorization endpoint theo profile | Gắn ID token với Authentication Request, chống replay/injection | Nếu đã gửi thì OP phản ánh vào ID token và RP phải đối chiếu |
-| `response_mode` | Tùy chọn | Định dạng/cách gửi authorization response | Phải tương thích flow và cấu hình RP |
-| `display` | Tùy chọn | Gợi ý cách hiển thị UI, như `page`/`popup` | Không là cơ chế bảo mật |
-| `prompt` | Tùy chọn | Yêu cầu tương tác hoặc không tương tác | `none` không được kết hợp giá trị prompt khác |
-| `max_age` | Tùy chọn | Số giây tối đa kể từ lần xác thực gần nhất | OP phải xét auth freshness; ID token phải có `auth_time` khi dùng |
-| `ui_locales` | Tùy chọn | Ngôn ngữ UI OP ưa thích theo BCP 47 | Chỉ là preference; không tin để phân quyền |
-| `id_token_hint` | Tùy chọn | ID token đã phát trước đó làm gợi ý cho OP | Không tự là bằng chứng user vừa xác thực |
-| `login_hint` | Tùy chọn | Gợi ý tài khoản/định danh muốn đăng nhập | Có thể chứa PII, không chứng minh danh tính |
-| `acr_values` | Tùy chọn | Authentication Context Class Reference ưa thích | RP cần kiểm `acr` thực tế, không coi request là đáp ứng |
-| `claims` | Tùy chọn, khi OP hỗ trợ | Xin thêm claims ở ID token/UserInfo, có thể đánh dấu `essential` | Không phải mọi claim xin đều bảo đảm được cấp |
-| `claims_locales` | Tùy chọn | Ngôn ngữ ưu tiên cho claim text | Không quyết định quyền |
+| `scope` | **Required**, contains `openid` | Activates OIDC; may include `profile`/`email` or API scopes | Never infer API permissions from requested scopes |
+| `response_type` | **Required** | For code flow, `code` | Never fall back to implicit/hybrid without policy |
+| `client_id` | **Required** | Identifies RP registration at OP | Public identifier, not proof of authentication |
+| `redirect_uri` | **Required in OIDC Authentication Request** | Target where OP returns authorization response | Must match registered URI per profile |
+| `state` | Optional in OIDC syntax yet **strongly recommended** | Binds response to transaction/session, prevents login CSRF/mix-up | CSPRNG, session-bound, one-time, no token leaks |
+| `nonce` | **Optional in code flow**; required in OIDC flows returning ID token directly from authorization endpoint per profile | Binds ID token to Authentication Request, prevents replay/injection | If sent, OP reflects it in ID token and RP must match it |
+| `response_mode` | Optional | Format/delivery mechanism for authorization response | Must be compatible with flow and RP config |
+| `display` | Optional | UI presentation hint, e.g. `page`/`popup` | Not a security mechanism |
+| `prompt` | Optional | Requires interaction or non-interaction | `none` must not be combined with other prompt values |
+| `max_age` | Optional | Maximum seconds since last active authentication | OP must enforce auth freshness; ID token must carry `auth_time` when used |
+| `ui_locales` | Optional | Preferred OP UI languages per BCP 47 | Preference only; never trust for authorization |
+| `id_token_hint` | Optional | Previously issued ID token as hint to OP | Not proof the user just authenticated |
+| `login_hint` | Optional | Hint of account/identifier attempting sign-in | May contain PII, proves no identity |
+| `acr_values` | Optional | Preferred Authentication Context Class References | RP must verify actual `acr`, not treat request as fulfilled |
+| `claims` | Optional, when supported by OP | Requests extra claims in ID token/UserInfo, optionally `essential` | Not every requested claim is guaranteed |
+| `claims_locales` | Optional | Preferred languages for claim text | Does not decide permissions |
 
-Những tham số `request` hoặc `request_uri` có thể được sử dụng với **Request Object (JAR)** hoặc **Pushed Authorization Requests (PAR)** theo profile. Chúng **không được mặc nhiên chấp nhận như đường dẫn tự do tới JSON** do attacker chỉ định.
+Parameters `request` or `request_uri` can be used with **Request Objects (JAR)** or **Pushed Authorization Requests (PAR)** per profile. They **must never be blindly accepted as arbitrary paths to attacker-specified JSON**.
 
-### 3.1. Mục tiêu học tập: hiểu các nhóm tham số
+### 3.1. Learning objective: understanding parameter groups
 
-- **Định danh và định tuyến:** `client_id`, `redirect_uri`, `response_type`, `scope`.
-- **Liên kết và chống giả mạo luồng:** `state`, `nonce`, PKCE `code_challenge`/`code_challenge_method`.
-- **Yêu cầu trải nghiệm/xác thực:** `prompt`, `max_age`, `acr_values`, `login_hint`, `display`.
-- **Yêu cầu claims:** `claims`, `claims_locales`, `ui_locales`.
-- **Bảo vệ nội dung request:** Request Object, PAR, metadata/registration.
+- **Identification and routing:** `client_id`, `redirect_uri`, `response_type`, `scope`.
+- **Flow binding and anti-tampering:** `state`, `nonce`, PKCE `code_challenge`/`code_challenge_method`.
+- **Experience/authentication requirements:** `prompt`, `max_age`, `acr_values`, `login_hint`, `display`.
+- **Claim requests:** `claims`, `claims_locales`, `ui_locales`.
+- **Protecting request contents:** Request Object, PAR, metadata/registration.
 
-Đừng biến tất cả tham số thành tùy chọn «cho OP tự đoán». Một Authentication Request an toàn có cấu hình rõ **issuer, endpoint, client registration, redirect URI, flow, scope, state và PKCE**.
+Do not treat every parameter as optional "for the OP to guess". A secure Authentication Request explicitly defines **issuer, endpoints, client registration, redirect URI, flow, scope, state, and PKCE**.
 
-## 4. Ví dụ Authentication Request với Authorization Code + PKCE
+## 4. Example Authentication Request with Authorization Code + PKCE
 
-Giả sử:
+Assume:
 
 ```text
 Issuer/OP:      https://login.example.test
@@ -126,9 +126,9 @@ Response type:  code
 PKCE method:    S256
 ```
 
-RP tạo giá trị ngẫu nhiên cho `state`/`nonce` và tạo PKCE `code_verifier`, sau đó tính `code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))` không padding theo RFC 7636.
+The RP generates random values for `state`/`nonce` and a PKCE `code_verifier`, then computes `code_challenge = BASE64URL(SHA256(ASCII(code_verifier)))` without padding per RFC 7636.
 
-HTTP redirect minh họa (URL nhiều dòng cho dễ đọc, **không copy nguyên dòng xuống HTTP request**):
+Illustrative HTTP redirect (URL wrapped across lines for readability; **do not copy line breaks literally into an HTTP request**):
 
 ```http
 HTTP/1.1 302 Found
@@ -136,47 +136,47 @@ Location: https://login.example.test/authorize?response_type=code&client_id=shop
 Cache-Control: no-store
 ```
 
-Trong request này:
+In this request:
 
-1. `response_type=code` yêu cầu **authorization code**, không yêu cầu OP trả access token thẳng về browser.
-2. `scope` chứa `openid`, nên đây là **OIDC Authentication Request**.
-3. `client_id` xác định registration mà OP kiểm tra, không là secret.
-4. `redirect_uri` phải so khớp registration, không lấy từ query do người dùng nhập.
-5. `state` liên kết callback với authorization transaction hiện tại.
-6. `nonce`, nếu RP đã gửi, phải được đối chiếu với claim `nonce` trong ID token theo OIDC.
-7. `code_challenge` chống kẻ đánh cắp authorization code đem đổi token mà không có `code_verifier`.
+1. `response_type=code` requests an **authorization code**, not returning an access token straight to the browser.
+2. `scope` contains `openid`, making this an **OIDC Authentication Request**.
+3. `client_id` identifies the registration checked by the OP, not a secret.
+4. `redirect_uri` must match registration, never taken from user-supplied query inputs.
+5. `state` links the callback to the current authorization transaction.
+6. `nonce`, if sent by the RP, must be matched against the `nonce` claim in the ID token per OIDC.
+7. `code_challenge` stops a thief who steals the authorization code from exchanging it without `code_verifier`.
 
-**Không gửi `code_verifier` trong authorization URL.** Client giữ nó cho bước `POST /token`. Không đưa password, refresh token, client secret hoặc ID token đang hoạt động vào URL để «giúp OP đăng nhập nhanh».
+**Never send `code_verifier` in the authorization URL.** The client keeps it for `POST /token`. Never place passwords, refresh tokens, client secrets, or active ID tokens into URLs to "help the OP sign in faster".
 
-### 4.1. `scope` có phải luôn `openid profile email`?
+### 4.1. Must `scope` always be `openid profile email`?
 
-Không. Chỉ **`openid`** là điều kiện thiết yếu để nhận OIDC semantics. Các scope bổ sung tùy nhu cầu:
+No. Only **`openid`** is essential to get OIDC semantics. Additional scopes depend on need:
 
-| Scope ví dụ | Yêu cầu về thông tin/quyền | Điều không được suy diễn |
+| Example scope | Requested info/permission | What must not be inferred |
 | --- | --- | --- |
-| `openid` | Xác thực danh tính và nhận ID token theo flow | Không có quyền đọc API đơn hàng |
-| `profile` | Nhóm claims profile chuẩn nếu OP cấp | Không bảo đảm mọi claim profile đều hiện diện |
-| `email` | Claims email/email_verified khi được cấp | Email không phải identifier ổn định thay `iss+sub` |
-| `phone` | Claims số điện thoại khi được cấp | Không bảo đảm phone đã xác minh |
-| `address` | Claim địa chỉ khi được cấp | Không bảo đảm dữ liệu đủ mới hoặc đủ tin |
-| `offline_access` | Yêu cầu khả năng truy cập offline theo chính sách OP | Không bảo đảm có refresh token |
-| `orders:read` | Scope API riêng của hệ thống, nếu AS định nghĩa | Không tự cấp quyền với mọi đơn hàng |
+| `openid` | Identity authentication and ID token per flow | Grants no permission to read orders API |
+| `profile` | Standard profile claims if OP releases them | Does not guarantee all profile claims are present |
+| `email` | Email/email_verified claims when granted | Email is not a stable identifier replacing `iss+sub` |
+| `phone` | Phone number claims when granted | Does not guarantee phone is verified |
+| `address` | Address claim when granted | Does not guarantee data is fresh or trustworthy |
+| `offline_access` | Requests offline access per OP policy | Does not guarantee a refresh token |
+| `orders:read` | System-specific API scope, if defined by AS | Does not automatically grant access to all orders |
 
-**Scope xin là yêu cầu, scope được cấp mới là thực tế.** Với API, RS vẫn phải xác minh access token có `aud` của mình và scope/quyền trên tài nguyên.
+**Requested scope is an ask; granted scope is reality.** For APIs, the RS still verifies the access token has its `aud` and resource scopes/permissions.
 
-## 5. `state`: gắn authorization response với đúng phiên
+## 5. `state`: binding the authorization response to the right session
 
-Một callback hợp lệ về hình thức có thể chứa:
+A syntactically valid callback might look like:
 
 ```text
 https://app.example.test/oidc/callback?code=abc...&state=s91...
 ```
 
-Nhưng nếu RP không biết request đó thuộc **phiên browser nào** hoặc **AS nào đã chọn**, kẻ tấn công có thể thử gắn authorization response của một phiên khác vào session nạn nhân (*login CSRF*, *session swapping* hoặc *response injection*).
+Yet if the RP does not know **which browser session** or **which selected AS** that request belongs to, an attacker can attempt to inject another session's authorization response into the victim's session (*login CSRF*, *session swapping*, or *response injection*).
 
-### 5.1. Cách dùng `state` đúng
+### 5.1. Using `state` properly
 
-RP nên lưu một authorization transaction:
+The RP should store an authorization transaction:
 
 ```text
 OIDCTransaction {
@@ -195,41 +195,41 @@ OIDCTransaction {
 }
 ```
 
-**`state` cần giá trị khó đoán do CSPRNG tạo**, có thời hạn ngắn, ràng buộc với user agent/session và chỉ xử lý một lần. Khi callback:
+**`state` needs an unpredictable CSPRNG value**, short lifetime, user-agent/session binding, and single-use handling. On callback:
 
-1. Lấy **duy nhất một** `state` từ response; từ chối duplicate/ambiguous.
-2. Đối chiếu chính xác với transaction còn hiệu lực của browser/session tương ứng.
-3. Kiểm đúng **issuer/OP** mà transaction được tạo cho.
-4. Đánh dấu transaction đã dùng bằng thao tác nguyên tử khi xử lý theo policy.
-5. Nếu success: chỉ khi correlation đạt mới đổi code; nếu error: xử lý lỗi an toàn nhưng **không tạo phiên đăng nhập**.
+1. Extract **exactly one** `state` from the response; reject duplicate/ambiguous parameters.
+2. Match exactly against an active transaction for the corresponding browser/session.
+3. Verify the **issuer/OP** that the transaction was created for.
+4. Atomically mark the transaction consumed when processing per policy.
+5. On success: exchange the code only after correlation passes; on error: handle safely without **creating a login session**.
 
-**Không dùng `state` như secret lâu dài để truy cập API.** Tránh chứa access token, refresh token, mật khẩu hoặc dữ liệu cá nhân plaintext trong state. Query callback có thể bị log hoặc truyền qua `Referer` nếu ứng dụng không kiểm soát.
+**Never use `state` as a long-lived API secret.** Avoid placing access tokens, refresh tokens, passwords, or plaintext PII inside state. Callback queries can be logged or leaked via `Referer` if uncontrolled.
 
-### 5.2. PKCE có thay thế `state` được không?
+### 5.2. Can PKCE replace `state`?
 
-PKCE chủ yếu ràng buộc **authorization code** với client đã tạo code challenge. Trong một số profile/triển khai có thể dùng các biện pháp kết hợp để giảm tấn công CSRF, nhưng đối với ứng dụng OIDC có nhiều phiên và nhiều OP, **dùng state được ràng buộc phiên là lựa chọn rõ ràng, dễ kiểm chứng**. Không bỏ state chỉ vì «đã dùng PKCE» mà chưa chứng minh cách ràng buộc response với session/issuer theo threat model.
+PKCE primarily binds the **authorization code** to the client that created the code challenge. Some profiles/implementations combine measures to mitigate CSRF, yet for OIDC applications with multiple sessions and multiple OPs, **using session-bound state is clear and easy to verify**. Never drop state merely because "we already use PKCE" without proving how responses bind to sessions/issuers under your threat model.
 
-### 5.3. Kiểm cả error callback
+### 5.3. Validate error callbacks too
 
-Một callback chứa `error=access_denied` cũng là **front-channel input**. Nếu attacker tự mở URL:
+A callback with `error=access_denied` is still **front-channel input**. If an attacker opens:
 
 ```text
 /oidc/callback?error=access_denied&state=fake
 ```
 
-RP không được coi đây là kết quả thật của phiên rồi tự xóa tài khoản/đăng xuất user. **Xác minh state/correlation trước khi hành động**, không chỉ ở nhánh có code.
+The RP must not treat this as a genuine session event and delete accounts or log users out. **Verify state/correlation before acting**, not only on the code branch.
 
-## 6. `nonce`: liên kết ID token với Authentication Request
+## 6. `nonce`: linking the ID token to the Authentication Request
 
-`nonce` là giá trị do RP tạo để ràng buộc ID token với một lần Authentication Request, giúp hạn chế replay/token injection. Với **Authorization Code Flow thuần**, nonce **không bắt buộc theo cú pháp OIDC Core** nhưng nên dùng khi phù hợp. Với các flow OIDC trả **ID token trực tiếp ở authorization endpoint** (implicit/hybrid theo profile), `nonce` là yêu cầu bắt buộc.
+`nonce` is an RP-generated value binding an ID token to a specific Authentication Request, limiting replay/token injection. In **plain Authorization Code Flow**, nonce is **optional in OIDC Core syntax** yet recommended when appropriate. In OIDC flows returning **an ID token directly from the authorization endpoint** (implicit/hybrid per profile), `nonce` is mandatory.
 
-Khi RP gửi:
+When the RP sends:
 
 ```text
 nonce=rp-generated-random-nonce
 ```
 
-và OP trả ID token có:
+and the OP returns an ID token with:
 
 ```json
 {
@@ -242,33 +242,33 @@ và OP trả ID token có:
 }
 ```
 
-RP phải **xác minh claim `nonce` khớp giá trị của transaction**, bên cạnh chữ ký, issuer, audience, expiry và những điều kiện profile khác. Nếu nonce bị thiếu/sai khi RP đã gửi, không được tự bỏ kiểm.
+The RP must **verify the `nonce` claim matches the transaction's value**, alongside signature, issuer, audience, expiry, and profile conditions. If nonce is missing/wrong when sent by the RP, never skip the check.
 
-| Cơ chế | Bảo vệ chính | Bước kiểm tra | Không thay thế |
+| Mechanism | Primary protection | Verification step | Does not replace |
 | --- | --- | --- | --- |
-| `state` | Correlation authorization response với phiên đã khởi tạo | Front-channel callback | Xác minh ID token, quyền API |
-| `nonce` | Correlation ID token với Authentication Request | ID token validation | `state`/PKCE trong mọi threat model |
-| **PKCE** | Chứng minh bên đổi authorization code giữ `code_verifier` | Token endpoint | Token validation và chính sách login |
-| **Client authentication** | Xác thực confidential client tại AS/token endpoint | Token request | Quyền người dùng hay quyền API |
+| `state` | Correlates authorization response with initiated session | Front-channel callback | ID token verification, API permissions |
+| `nonce` | Correlates ID token with Authentication Request | ID token validation | `state`/PKCE in all threat models |
+| **PKCE** | Proves party exchanging code holds `code_verifier` | Token endpoint | Token validation and login policy |
+| **Client authentication** | Authenticates confidential client at AS/token endpoint | Token request | User permissions or API permissions |
 
-**Cần phân biệt:** một ID token có `nonce` đúng nhưng `aud` sai vẫn bị từ chối. Một authorization callback có `state` đúng nhưng code bị kẻ khác đánh cắp vẫn cần PKCE/token endpoint checks. Các lớp này bổ sung, không hòa làm một.
+**Distinguish clearly:** an ID token with a matching `nonce` yet wrong `aud` is still rejected. An authorization callback with matching `state` whose code was stolen still relies on PKCE/token endpoint checks. These layers complement rather than merge into one.
 
-## 7. `prompt`: yêu cầu tương tác và giới hạn tương tác
+## 7. `prompt`: requesting or restricting interaction
 
-OIDC Core định nghĩa các giá trị `prompt` thường gặp:
+OIDC Core defines common `prompt` values:
 
-| Giá trị | Mục tiêu | Điểm cần hiểu |
+| Value | Goal | Key point |
 | --- | --- | --- |
-| `none` | OP **không được hiển thị UI tương tác** cho user | Nếu không hoàn tất im lặng, phải trả lỗi OIDC thích hợp |
-| `login` | Yêu cầu OP xác thực lại user | Không tự chứng minh đã dùng MFA; kiểm kết quả xác thực thực |
-| `consent` | Yêu cầu OP trình bày consent khi thích hợp | Consent theo chính sách OP; không tự cấp thêm quyền |
-| `select_account` | Yêu cầu OP cho user chọn tài khoản | Không phải cơ chế xác minh danh tính độc lập |
+| `none` | OP **must not show interactive UI** to the user | If silent completion fails, must return an appropriate OIDC error |
+| `login` | Requests OP to re-authenticate user | Does not prove MFA was used; verify actual authentication result |
+| `consent` | Requests OP to present consent when applicable | Consent follows OP policy; does not self-grant extra permissions |
+| `select_account` | Requests OP to let user pick an account | Not an independent identity verification mechanism |
 
-`prompt` có thể là danh sách giá trị cách nhau bởi khoảng trắng trong những trường hợp hỗ trợ. Nhưng **`none` không được đi cùng giá trị khác**; ví dụ `prompt=none login` là request mâu thuẫn.
+`prompt` can be a space-delimited list where supported. However, **`none` must not appear with other values**; for example, `prompt=none login` is a contradictory request.
 
 ### 7.1. `prompt=none`
 
-Client muốn kiểm tra đăng nhập mà không làm user thấy màn hình:
+The client wants to check login without showing a screen to the user:
 
 ```text
 response_type=code
@@ -278,28 +278,28 @@ state=<correlation>
 nonce=<nonce>
 ```
 
-Nếu OP không có phiên đăng nhập đủ điều kiện, hoặc cần consent/account selection, OP không thể âm thầm hoàn tất và có thể trả:
+If the OP has no eligible login session, or needs consent/account selection, it cannot finish silently and may return:
 
-- `login_required`: cần đăng nhập/xác thực lại.
-- `consent_required`: phải xin consent.
-- `account_selection_required`: cần user chọn tài khoản.
-- `interaction_required`: cần tương tác khác.
+- `login_required`: login/reauthentication required.
+- `consent_required`: consent must be obtained.
+- `account_selection_required`: user must select an account.
+- `interaction_required`: other interaction needed.
 
-RP phải kiểm correlation rồi **dừng thử silent** hoặc đưa người dùng vào interactive flow hợp lệ. Không tự lặp `prompt=none` vô hạn, không giả định error có nghĩa user đã logout trên mọi thiết bị.
+The RP must check correlation and **stop silent retries** or guide the user into a valid interactive flow. Never loop `prompt=none` infinitely, and never assume an error means the user logged out on all devices.
 
-**Giới hạn hiện đại:** silent login qua iframe/cross-site cookie có thể không hoạt động do browser chặn third-party cookies hoặc chính sách privacy. `prompt=none` không ép browser gửi cookie. Nên thiết kế fallback theo OP và trình duyệt thực tế, không bỏ bảo mật SameSite/CSRF để chữa lỗi.
+**Modern limitation:** silent login via iframes/cross-site cookies can fail because browsers block third-party cookies or enforce privacy partitioning. `prompt=none` does not force browsers to send cookies. Design fallbacks around real OPs and browsers rather than stripping SameSite/CSRF protections to work around failures.
 
-### 7.2. `prompt=login` có thay xác thực mạnh không?
+### 7.2. Does `prompt=login` replace strong authentication?
 
-Nó yêu cầu OP thực hiện login lại theo ngữ nghĩa profile, nhưng **không đảm bảo riêng lẻ** mức bảo đảm đủ cho chuyển tiền hay thay đổi thông tin đặc biệt nhạy cảm. Với nghiệp vụ cần step-up, RP phải xét **`auth_time`, `acr`, `amr`**, chính sách OP và kết quả hiện tại.
+It asks the OP to perform re-login per profile semantics, **but does not guarantee** sufficient assurance for wire transfers or highly sensitive edits. For flows needing step-up, the RP must inspect **`auth_time`, `acr`, `amr`**, OP policy, and the current outcome.
 
-### 7.3. `prompt=consent` khác `scope`
+### 7.3. `prompt=consent` differs from `scope`
 
-`prompt=consent` là yêu cầu về **tương tác UI/cấp quyền**, không phải một scope. Nếu RP xin `orders:read`, OP vẫn quyết định có cho phép scope đó theo client registration, user/grant và resource policy. Không hiển thị consent hoặc user chọn Allow không tự vượt giới hạn API.
+`prompt=consent` requests **UI interaction/permission prompting**, not a scope. If the RP asks for `orders:read`, the OP still decides whether to allow that scope per client registration, user/grant, and resource policy. Hiding consent or the user clicking Allow never bypasses API boundaries.
 
-## 8. `max_age` và `auth_time`: độ mới của xác thực
+## 8. `max_age` and `auth_time`: authentication freshness
 
-**`max_age`** biểu diễn **số giây tối đa kể từ khi người dùng được OP xác thực tích cực gần nhất** mà RP chấp nhận. Ví dụ một trang thông tin chung có thể chấp nhận phiên từ nhiều giờ trước, trong khi thay đổi phương thức thanh toán có thể cần xác thực mới.
+**`max_age`** expresses the **maximum number of seconds since the user last actively authenticated at the OP** that the RP accepts. For instance, a general info page might accept a session from hours ago, whereas changing payment methods may require fresh authentication.
 
 Authentication Request:
 
@@ -307,9 +307,9 @@ Authentication Request:
 max_age=300
 ```
 
-Ý nghĩa: RP không muốn dựa vào lần active authentication **cũ hơn 300 giây**. Khi `max_age` được yêu cầu, **ID token phải chứa `auth_time`** theo OIDC Core. RP cần so với thời điểm hiện tại, xét clock skew hợp lý và policy rủi ro.
+Meaning: the RP does not want to rely on an active authentication **older than 300 seconds**. When `max_age` is requested, **the ID token must contain `auth_time`** per OIDC Core. The RP compares against current time, factoring in bounded clock skew and risk policy.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -323,18 +323,18 @@ Ví dụ:
 }
 ```
 
-Nếu RP nhận token tại thời điểm `1893456000` và `auth_time=1893455940`, lần xác thực active gần nhất cách 60 giây; điều kiện `max_age=300` có thể đạt nếu các điều kiện khác cũng đạt.
+If the RP receives the token at `1893456000` with `auth_time=1893455940`, the last active authentication was 60 seconds ago; `max_age=300` can pass if all other checks pass.
 
 ### 8.1. `max_age=0`
 
-OIDC định nghĩa `max_age=0` tương ứng yêu cầu xác thực lại, có ý nghĩa tương đương `prompt=login` ở góc độ yêu cầu OP. Ưu điểm của `max_age` là nó còn dẫn đến **claim `auth_time` để RP kiểm chứng độ mới**, thay vì tin hoàn toàn vào việc đã gửi một request parameter.
+OIDC defines `max_age=0` as requiring reauthentication, equivalent in effect to `prompt=login` from the OP request perspective. `max_age`'s advantage is that it also yields the **`auth_time` claim for the RP to verify freshness**, instead of blindly trusting that sending a request parameter worked.
 
-**Không dùng `iat` thay `auth_time`.** `iat` là thời điểm ID token được phát hành; một OP có thể cấp token mới dựa trên phiên đăng nhập cũ. Một token mới không chứng minh user vừa xác thực lại.
+**Never use `iat` instead of `auth_time`.** `iat` is ID token issuance time; an OP can mint a new token from an old login session. A freshly minted token does not prove the user just reauthenticated.
 
-### 8.2. Kiểm tra freshness tại RP
+### 8.2. Checking freshness at the RP
 
 ```text
-requiredMaxAge = 300 giây
+requiredMaxAge = 300 seconds
 now = RP.currentTime()
 authTime = verifiedIdToken.auth_time
 
@@ -345,27 +345,27 @@ if now - authTime > requiredMaxAge + allowedClockTolerance:
     reject or require step-up/re-authentication
 ```
 
-Phép tính là pseudocode; chính sách cần xét thời điểm xác thực, thời điểm nhận token, clock skew và yêu cầu bảo mật của tác vụ. **Không chấp nhận auth_time trong tương lai bất thường** hoặc một token có chữ ký/issuer sai chỉ vì con số thời gian thỏa.
+This calculation is pseudocode; real policy accounts for authentication timestamp, token receipt time, clock skew, and operation security requirements. **Never accept an anomalously future `auth_time`** or a token with a bad signature/issuer simply because numeric timestamps fit.
 
-## 9. `acr_values`, `acr` và `amr`: mức/method xác thực
+## 9. `acr_values`, `acr`, and `amr`: authentication level and methods
 
-Ba khái niệm dễ nhầm:
+Three easily confused concepts:
 
-| Thành phần | Nằm ở đâu? | Ý nghĩa |
+| Component | Where found? | Meaning |
 | --- | --- | --- |
-| `acr_values` | Authentication Request | Danh sách Authentication Context Class Reference **ưu tiên**, theo thứ tự ưa thích |
-| `acr` | ID token | Authentication Context Class Reference thực tế OP báo cho lần xác thực |
-| `amr` | ID token | Authentication Methods References: các phương thức liên quan đến xác thực, ví dụ mật khẩu hoặc OTP theo từ điển/provider |
+| `acr_values` | Authentication Request | List of **preferred** Authentication Context Class References, in preference order |
+| `acr` | ID token | Actual Authentication Context Class Reference reported by OP for the event |
+| `amr` | ID token | Authentication Methods References: methods used in authentication, e.g., password or OTP per registry/provider |
 
-Ví dụ request:
+Example request:
 
 ```text
 acr_values=urn:example:loa:high urn:example:loa:medium
 ```
 
-Đây là **giá trị minh họa do hệ thống định nghĩa**, không phải các mức chuẩn có sẵn cho mọi OP. OP có thể xem như **ưu tiên**, không phải cam kết sẽ cấp đúng giá trị đầu. Với tác vụ cần mức bảo đảm bắt buộc, RP phải kiểm **`acr` trong ID token** hoặc dùng profile/`claims` với yêu cầu được OP hỗ trợ; nếu không đạt, từ chối tác vụ hoặc yêu cầu step-up.
+These are **system-defined illustrative values**, not universal built-in levels across all OPs. The OP treats them as **preferences**, not a promise to satisfy the first value. For actions requiring mandatory assurance, the RP must verify **`acr` in the ID token** or use profiles/`claims` supported by the OP; if unsatisfied, deny the action or trigger step-up.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -379,47 +379,47 @@ Ví dụ:
 }
 ```
 
-**Không đồng nhất `amr` chứa `otp` với mức `acr` cao trong mọi tổ chức.** Mức bảo đảm phụ thuộc registration của OP, ngữ nghĩa phương thức và policy. Nếu RP cần xác thực mạnh, nó phải biết OP đã định nghĩa `acr`/`amr` như thế nào.
+**Do not equate `amr` containing `otp` with high `acr` across every organization.** Assurance level depends on OP registration, method semantics, and policy. If an RP needs strong authentication, it must know how its OP defines `acr`/`amr`.
 
-### 9.1. `acr_values` có làm tăng quyền API không?
+### 9.1. Does `acr_values` increase API permissions?
 
-Không. Authentication assurance và authorization là hai lớp:
+No. Authentication assurance and authorization are two separate layers:
 
 ```text
-User đã xác thực đủ mạnh?        -> OP, acr/amr/auth_time
-Token có quyền gọi API?          -> AS/RS, aud/scope/permissions
-User được thao tác trên object?   -> RS, owner/tenant/business rules
+Did user authenticate strongly enough? -> OP, acr/amr/auth_time
+Does token have API permission?         -> AS/RS, aud/scope/permissions
+May user act on this object?           -> RS, owner/tenant/business rules
 ```
 
-Ngay cả nếu ID token có `acr=high`, RP vẫn không được biến nó thành access token `aud=payments-api` với scope `payments:refund`. API phải kiểm access token và chính sách tài nguyên riêng.
+Even if the ID token carries `acr=high`, the RP still cannot turn it into an access token with `aud=payments-api` and scope `payments:refund`. The API must verify its access token and resource policies independently.
 
-## 10. `login_hint`, `id_token_hint` và trải nghiệm chọn tài khoản
+## 10. `login_hint`, `id_token_hint`, and account-selection experience
 
 ### 10.1. `login_hint`
 
-`login_hint` có thể chứa email, số điện thoại hoặc định danh mà OP dùng để gợi ý tài khoản. Nó chỉ nhằm **giảm thao tác nhập liệu**:
+`login_hint` can carry an email, phone number, or identifier for the OP to pre-fill or suggest an account. It exists solely to **reduce typing**:
 
 ```text
 login_hint=user%40example.test
 ```
 
-**Không xem `login_hint` như bằng chứng user sở hữu email đó.** Attacker có thể sửa URL và gửi login_hint của người khác. OP phải thực hiện authentication/authorization bình thường.
+**Never treat `login_hint` as proof the user owns that email.** An attacker can edit the URL and send someone else's `login_hint`. The OP must execute normal authentication/authorization.
 
-Vì URL có thể bị ghi log, truy vết hoặc history, **hạn chế đưa PII vào query**. Có thể dùng PAR/JAR hoặc cơ chế đăng nhập tương ứng để giảm exposure theo threat model.
+Because URLs can enter logs, traces, or history, **limit PII in query strings**. Consider PAR/JAR or suitable login flows to reduce exposure per your threat model.
 
 ### 10.2. `id_token_hint`
 
-RP có thể gửi ID token đã được OP phát trước đó để **gợi ý phiên/subject** khi yêu cầu xác thực mới, nhất là các flow OIDC chuyên biệt. OP cần xử lý theo spec/profile và chính sách, không coi giá trị bất kỳ do browser gửi là quyền đăng nhập mới.
+An RP may send a previously OP-issued ID token to **hint the session/subject** when requesting new authentication, particularly in specialized OIDC flows. The OP handles it per spec/profile and policy, never treating arbitrary browser-submitted values as new login authority.
 
-Đừng dùng `id_token_hint` như access token, refresh token hoặc phương tiện bỏ qua authentication. Nếu token đã hết hạn, bị sửa hoặc sai issuer/audience, OP phải xử lý theo profile, không «tin luôn vì nó trông giống JWT».
+Never use `id_token_hint` as an access token, refresh token, or bypass for authentication. If the token is expired, tampered with, or has wrong issuer/audience, the OP must follow profile rules rather than "trusting it because it looks like a JWT".
 
-### 10.3. `display` và `ui_locales`
+### 10.3. `display` and `ui_locales`
 
-`display=page`, `display=popup` hoặc các mode đã định nghĩa có thể giúp OP chọn giao diện phù hợp. `ui_locales=vi en` ưu tiên tiếng Việt rồi tiếng Anh theo cú pháp địa phương hóa. Cả hai **không ảnh hưởng** bản chất authentication, consent, grant hoặc token validation.
+`display=page`, `display=popup`, or defined modes help the OP pick an appropriate UI. `ui_locales=vi en` prefers Vietnamese then English per localization syntax. Neither **alters** authentication, consent, grants, or token validation.
 
-## 11. `claims` parameter: yêu cầu thông tin chi tiết
+## 11. `claims` parameter: requesting granular information
 
-Khi OP hỗ trợ `claims`, RP có thể yêu cầu claims cụ thể trong ID token hoặc UserInfo. Ví dụ JSON **minh họa trước khi URL-encode**:
+When the OP supports `claims`, the RP can request specific claims in the ID token or UserInfo. Illustrative JSON **before URL-encoding**:
 
 ```json
 {
@@ -437,29 +437,29 @@ Khi OP hỗ trợ `claims`, RP có thể yêu cầu claims cụ thể trong ID t
 }
 ```
 
-Các tham số `essential` có ý nghĩa đặc biệt trong OIDC claims request, nhưng **client vẫn phải xác minh response thực tế**. Không tự giả định OP chắc chắn trả claim hoặc đúng giá trị chỉ vì RP đã ghi `essential: true`. Một số OP có thể không hỗ trợ claims parameter hoặc không thể đáp ứng yêu cầu; behavior còn phụ thuộc spec/profile và policy. Với tác vụ bắt buộc độ bảo đảm cao, RP phải **fail closed** khi thiếu claim cần thiết.
+`essential` parameters carry special meaning in OIDC claims requests, yet **the client must still verify the actual response**. Never assume the OP will definitely return the claim or exact value just because the RP wrote `essential: true`. Some OPs may not support the claims parameter or cannot satisfy it; behavior follows spec/profile and policy. For operations requiring strict assurance, the RP must **fail closed** when required claims are missing.
 
-### 11.1. ID token claims và UserInfo claims khác vai trò
+### 11.1. ID token claims vs UserInfo claims
 
-ID token là bằng chứng xác thực được OP ký/theo profile và RP xác minh. UserInfo endpoint trả claims bổ sung, thường được gọi bằng **access token phù hợp UserInfo**; RP phải kiểm `sub` trong UserInfo response **khớp chính xác `sub` từ ID token đã xác minh**, tránh kết hợp dữ liệu của hai người khác nhau.
+The ID token is authentication proof signed/protected by the OP and verified by the RP. The UserInfo endpoint returns extra claims, usually called with a **UserInfo-appropriate access token**; the RP must check that `sub` in the UserInfo response **matches `sub` from the verified ID token exactly**, preventing data from two different people from mixing.
 
-**Không lấy email làm khóa định danh chính.** Email có thể thay đổi, chưa xác minh hoặc bị tái sử dụng. Với OIDC, định danh đáng tin cho một subject trong phạm vi issuer thường là **cặp `(iss, sub)`**, còn kiểu subject public/pairwise phụ thuộc OP registration và chính sách.
+**Never use email as the primary identity key.** Emails can change, be unverified, or be reused. In OIDC, the trustworthy identifier for a subject under an issuer is the **`(iss, sub)` pair**, while public/pairwise subject type depends on OP registration and policy.
 
-### 11.2. Khi nào không nên dùng `claims`?
+### 11.2. When should you avoid `claims`?
 
-Nếu ứng dụng chỉ cần đăng nhập thông thường, `scope=openid` và những claims thiết yếu theo profile có thể đủ. Xin quá nhiều thông tin cá nhân làm tăng rủi ro privacy, consent và lưu trữ. **Data minimization** áp dụng cho cả first-party lẫn third-party RP.
+If the app only needs standard sign-in, `scope=openid` and essential profile claims may suffice. Asking for excessive personal data increases privacy, consent, and storage risks. **Data minimization** applies to first-party and third-party RPs alike.
 
-## 12. OIDC Discovery và đăng ký client trước khi tạo request
+## 12. OIDC Discovery and client registration before building requests
 
-Một RP tốt không hardcode ngẫu nhiên các URL nhận được từ browser. OP thường công bố **OpenID Provider Configuration** qua OIDC Discovery.
+A well-built RP does not hardcode arbitrary URLs received from the browser. OPs typically publish **OpenID Provider Configuration** via OIDC Discovery.
 
-Ví dụ địa chỉ metadata có dạng:
+Example metadata address:
 
 ```text
 https://login.example.test/.well-known/openid-configuration
 ```
 
-Metadata **minh họa rút gọn**:
+Illustrative **abbreviated** metadata:
 
 ```json
 {
@@ -474,25 +474,25 @@ Metadata **minh họa rút gọn**:
 }
 ```
 
-Đây là ví dụ không đầy đủ metadata của một OP thực. RP phải chọn OP từ **issuer được cấu hình hoặc được chọn tin cậy**, rồi kiểm metadata đúng issuer và yêu cầu HTTPS/JWKS/algorithm allowlist; không lấy `issuer`, `jwks_uri` hoặc token endpoint từ một query callback không tin cậy.
+This is an incomplete example of real OP metadata. The RP must select the OP from a **configured or reliably selected trusted issuer**, verify metadata matches the issuer, and enforce HTTPS/JWKS/algorithm allowlists; never read `issuer`, `jwks_uri`, or token endpoint from an untrusted callback query.
 
-### 12.1. Client registration chứa những gì?
+### 12.1. What does client registration contain?
 
-| Metadata đăng ký | Chức năng | Liên hệ Authentication Request |
+| Registration metadata | Function | Relation to Authentication Request |
 | --- | --- | --- |
-| `client_id` | Định danh RP | Được đưa vào request |
-| `redirect_uris` | Các callback hợp lệ | `redirect_uri` phải match |
-| `response_types` | Các response type được phép | Ví dụ chỉ `code` |
-| `grant_types` | Các grant client có thể sử dụng | `authorization_code` cho code flow |
-| `token_endpoint_auth_method` | Cách confidential client chứng minh danh tính | Không gửi client secret trong auth request |
-| `application_type` / subject type | Ứng dụng web/native, public/pairwise subject theo profile | Ảnh hưởng redirect và cách dùng `sub` |
-| Scope/resource policy | Tập quyền được phép | Không cấp tự động mọi scope client yêu cầu |
+| `client_id` | RP identifier | Included in the request |
+| `redirect_uris` | Valid callbacks | `redirect_uri` must match |
+| `response_types` | Allowed response types | E.g., `code` only |
+| `grant_types` | Grants client may use | `authorization_code` for code flow |
+| `token_endpoint_auth_method` | How confidential client proves identity | Never send client secret in auth request |
+| `application_type` / subject type | Web/native app, public/pairwise subject per profile | Affects redirects and `sub` usage |
+| Scope/resource policy | Permitted permissions | Does not auto-grant every scope client requests |
 
-**First-party không đồng nghĩa confidential.** Một SPA chính thức vẫn là public; một backend đối tác có thể là confidential. Cả hai cần đúng registration, redirect URI và token/audience policy.
+**First-party does not mean confidential.** An official SPA is still public; a partner backend can be confidential. Both need accurate registration, redirect URIs, and token/audience policies.
 
 ### 12.2. Exact redirect URI matching
 
-Với RP web:
+For a web RP:
 
 ```text
 Registered:
@@ -508,21 +508,21 @@ Reject:
   https://app.example.test/oidc/callback/another
 ```
 
-OP phải áp dụng registration/profile, không dùng so sánh prefix hoặc wildcard host. Native apps có ngoại lệ cụ thể cho loopback port theo RFC 8252; **không biến ngoại lệ đó thành quy tắc cho web callback**.
+The OP must enforce registration/profile rules, avoiding prefix matching or wildcard hosts. Native apps have specific loopback port exceptions per RFC 8252; **never turn those exceptions into rules for web callbacks**.
 
-**Khi `client_id` hoặc `redirect_uri` không hợp lệ, OP không được redirect browser đến URI không đáng tin chỉ để báo lỗi.** Với request hợp lệ về client/redirect nhưng người dùng từ chối hoặc scope sai, OP có thể trả error response về URI đã xác minh.
+**When `client_id` or `redirect_uri` is invalid, the OP must not redirect the browser to an untrusted URI just to report an error.** When client/redirect are valid yet the user declines or scope is invalid, the OP can return an error response to the verified URI.
 
-## 13. Bảo vệ Authentication Request bằng PAR, JAR và các profile khác
+## 13. Protecting Authentication Requests with PAR, JAR, and other profiles
 
-### 13.1. Rủi ro khi truyền mọi tham số qua URL
+### 13.1. Risks of passing all parameters via URL
 
-Authorization URL có thể xuất hiện trong browser history, access logs, analytics hoặc referer nếu ứng dụng không bảo vệ. Một attacker cũng có thể cố sửa tham số khi request đi qua user agent, ví dụ `scope`, `prompt` hoặc `login_hint`.
+Authorization URLs can appear in browser history, access logs, analytics, or referers unless protected. An attacker can also try modifying parameters as the request passes through the user-agent, such as `scope`, `prompt`, or `login_hint`.
 
-**TLS bảo vệ đường truyền**, nhưng không loại bỏ khả năng người dùng/các script và thành phần không tin cậy nhìn thấy/sửa URL ở ranh giới client-side. AS phải kiểm request params theo registration và policy, **không tin query chỉ vì được gửi qua HTTPS**.
+**TLS protects transit**, yet does not stop users or untrusted client-side scripts/components from viewing or tampering with URLs. The AS must validate request parameters against registration and policy, **never trusting query params merely because they arrived over HTTPS**.
 
 ### 13.2. Pushed Authorization Requests (PAR, RFC 9126)
 
-Với **PAR**, client gửi authorization parameters tới **PAR endpoint** của AS qua back-channel được bảo vệ; AS trả một `request_uri` handle ngắn hạn. Browser chỉ cần được chuyển đến authorization endpoint với `client_id` và `request_uri` phù hợp.
+With **PAR**, the client sends authorization parameters to the AS's **PAR endpoint** over a protected back-channel; the AS returns a short-lived `request_uri` handle. The browser only needs to navigate to the authorization endpoint with `client_id` and `request_uri`.
 
 ```mermaid
 sequenceDiagram
@@ -530,59 +530,59 @@ sequenceDiagram
     participant OP as OP / Authorization Server
     participant B as Browser
 
-    RP->>OP: POST PAR endpoint với Authentication Request parameters
-    OP->>OP: Kiểm client, redirect_uri, request policy
+    RP->>OP: POST PAR endpoint with Authentication Request parameters
+    OP->>OP: Verify client, redirect_uri, request policy
     OP-->>RP: request_uri handle + expires_in
     RP-->>B: Redirect /authorize?client_id=...&request_uri=...
-    B->>OP: Authorization request tham chiếu request_uri
-    OP->>OP: Resolve request_uri đúng client, hạn và policy
-    OP-->>B: Login/consent, rồi callback code hoặc error
+    B->>OP: Authorization request referencing request_uri
+    OP->>OP: Resolve request_uri matching client, expiry, and policy
+    OP-->>B: Login/consent, then callback code or error
 ```
 
-PAR giúp giảm tham số nhạy cảm xuất hiện trên browser URL và hạn chế một số dạng tampering, **nhưng không thay thế** state, nonce, PKCE, redirect registration, client/grant policy hoặc ID token validation. `request_uri` là handle có hạn, không nên được RP tái sử dụng bừa bãi.
+PAR reduces sensitive parameters in browser URLs and limits certain tampering vectors, **yet does not replace** state, nonce, PKCE, redirect registration, client/grant policy, or ID token validation. `request_uri` is an expiring handle and should not be reused arbitrarily by the RP.
 
 ### 13.3. JWT-Secured Authorization Request (JAR, RFC 9101)
 
-**JAR** cho phép đóng gói các tham số authorization vào một **Request Object JWT** được bảo vệ tính toàn vẹn theo profile. Điều này giúp OP biết tham số request có bị sửa hay không và từ RP nào nếu chữ ký được xác minh.
+**JAR** packages authorization parameters into a **Request Object JWT** integrity-protected per profile. This lets the OP confirm whether parameters were altered and which RP sent them when signatures are verified.
 
-Nhưng:
+However:
 
-- Request Object JWT **không phải ID token** và không phải OAuth access token.
-- OP phải xác minh issuer/audience, chữ ký/thuật toán, thời hạn và client binding theo profile.
-- Không tự tin key URL do client gửi trong JWT header; dùng trust anchors/registration.
-- Một Request Object đã hợp lệ về chữ ký vẫn có thể **không được phép** xin scope hay redirect URI đó.
+- A Request Object JWT **is not an ID token** and not an OAuth access token.
+- The OP must verify issuer/audience, signature/algorithm, lifetime, and client binding per profile.
+- Never trust key URLs supplied by the client inside the JWT header; use trust anchors/registration.
+- Even a validly signed Request Object might **not be permitted** to request that scope or redirect URI.
 
-PAR và JAR có thể được kết hợp hoặc bắt buộc trong các security profile (ví dụ profile có yêu cầu độ bảo đảm cao). **Không tự cho rằng mọi OP đều hỗ trợ chúng**; kiểm discovery/registration và contract của AS.
+PAR and JAR can be combined or mandated in high-assurance security profiles. **Do not assume every OP supports them**; check AS discovery/registration and contracts.
 
-### 13.4. Response Mode và JARM
+### 13.4. Response Mode and JARM
 
-`response_mode` quyết định cách gửi authorization response, trong đó:
+`response_mode` decides how the authorization response is delivered, including:
 
-- **Query GET** là lựa chọn thông thường của code flow.
-- **Form POST** theo mở rộng được hỗ trợ gửi response qua form về callback.
-- **JARM (RFC 9102)** là profile response được bảo vệ bằng JWT khi AS/client hỗ trợ, không phải tính năng mặc định của mọi Authentication Request.
+- **Query GET**: normal choice for code flow.
+- **Form POST**: extension delivering the response via an HTML form POST to the callback.
+- **JARM (RFC 9102)**: JWT-protected response profile when supported by AS/client, not a default feature of every Authentication Request.
 
-Nếu callback dùng cross-site `form_post`, cookie RP `SameSite=Lax` thường **không đi kèm cross-site POST**; phải thiết kế session correlation/CSRF phù hợp. **Không bỏ kiểm state** để khắc phục cookie thiếu.
+If the callback uses cross-site `form_post`, RP cookies with `SameSite=Lax` generally **are not sent on cross-site POSTs**; design session correlation/CSRF accordingly. **Never drop state checks** to work around missing cookies.
 
-## 14. Java pseudocode: RP xây dựng Authentication Request
+## 14. Java pseudocode: RP building an Authentication Request
 
-Mã dưới là **pseudocode gần Java**, không dùng API cụ thể của Spring Security hay một OIDC SDK. Mục tiêu thể hiện **nguồn dữ liệu đáng tin** và việc lưu authorization transaction. Trong ứng dụng thực, ưu tiên OIDC client library đã kiểm thử.
+Below is **Java-like pseudocode**, not using Spring Security or a specific OIDC SDK API. Its goal is to highlight **trusted data sources** and authorization transaction persistence. In real applications, prefer a vetted OIDC client library.
 
 ```java
 URI beginOidcLogin(BrowserSession session) {
-    // 1. Đọc từ cấu hình / discovery đã xác minh.
+    // 1. Read from verified configuration / discovery.
     OpenIdProvider op = providers.requireTrustedIssuer(
         "https://login.example.test"
     );
     RegisteredOidcClient client = clients.requireRegistered("shop-web");
 
-    // 2. Tạo random state/nonce và PKCE verifier cho MỘT flow.
+    // 2. Generate random state/nonce and PKCE verifier for ONE flow.
     String state = secureRandom.urlSafeRandom(32);
     String nonce = secureRandom.urlSafeRandom(32);
     String codeVerifier = pkce.createVerifier();
     String codeChallenge = pkce.s256Challenge(codeVerifier);
 
-    // 3. Lưu context trước khi chuyển browser sang OP.
+    // 3. Persist context before redirecting browser to OP.
     OidcTransaction tx = new OidcTransaction(
         session.binding(),
         hash(state),
@@ -595,7 +595,7 @@ URI beginOidcLogin(BrowserSession session) {
     );
     transactions.save(tx);
 
-    // 4. Chỉ build URL từ endpoint/redirect đã được cấu hình.
+    // 4. Build URL only from configured endpoint/redirect.
     return uriBuilder.fromTrusted(op.authorizationEndpoint())
         .queryParam("response_type", "code")
         .queryParam("client_id", client.clientId())
@@ -609,32 +609,32 @@ URI beginOidcLogin(BrowserSession session) {
 }
 ```
 
-### 14.1. Điều kiện bắt buộc khi triển khai
+### 14.1. Mandatory implementation conditions
 
-- `providers.requireTrustedIssuer` không khám phá issuer tùy ý do browser yêu cầu; dùng allowlist/selection logic bảo vệ khỏi SSRF/metadata poisoning.
-- `secureRandom.urlSafeRandom(32)` có nghĩa lấy **32 byte ngẫu nhiên đủ mạnh**, mã hóa an toàn cho URL; không dùng timestamp/Math.random/username làm state/nonce.
-- `hash(state)` chỉ là cách lưu state để so khớp mà không cần giữ plaintext; cần so sánh chính xác và chống đoán.
-- Transaction phải gắn đúng user agent/browser session và sống đủ ngắn; cleanup sau success/error/expiry.
-- `client.redirectUri()` đến từ registration, không từ query `next=...` hoặc header Host không tin cậy.
-- `buildWithCorrectEncoding` biểu diễn URI builder chuẩn, không nối chuỗi mơ hồ hoặc double-encode.
-- Với PAR/JAR, phần request construction thay đổi theo profile nhưng **state, nonce, client/redirect binding và PKCE vẫn cần**.
+- `providers.requireTrustedIssuer` must not discover arbitrary browser-requested issuers; use allowlist/selection logic defending against SSRF/metadata poisoning.
+- `secureRandom.urlSafeRandom(32)` means drawing **32 strong random bytes** encoded safely for URLs; never use timestamps/Math.random/usernames as state/nonce.
+- `hash(state)` is one way to store state for matching without retaining plaintext; enforce exact comparison and anti-guessing.
+- Transactions must bind to the exact user-agent/browser session and remain short-lived; clean up on success/error/expiry.
+- `client.redirectUri()` comes from registration, never from query `next=...` or an untrusted Host header.
+- `buildWithCorrectEncoding` represents a standard URI builder avoiding ambiguous concatenation or double-encoding.
+- With PAR/JAR, request construction changes per profile yet **state, nonce, client/redirect binding, and PKCE remain essential**.
 
-### 14.2. Vì sao không lấy toàn bộ URL từ frontend?
+### 14.2. Why not take the full URL from the frontend?
 
-Một thiết kế sai:
+A flawed design:
 
 ```java
-// SAI: request từ browser quyết định OP và redirect.
+// WRONG: browser request decides OP and redirect.
 String issuer = request.query("issuer");
 String redirectUri = request.query("redirect_uri");
 return redirect(issuer + "/authorize?redirect_uri=" + redirectUri);
 ```
 
-Attacker có thể hướng user tới OP giả, callback khác hoặc URL có thông số nguy hiểm. Nếu sản phẩm thực sự cho người dùng chọn tổ chức IdP, cần quy trình discovery và trust bootstrap được kiểm soát, issuer binding và kiểm tra redirect chính xác — không chấp nhận URL bất kỳ.
+An attacker can send users to a fake OP, another callback, or URLs with dangerous parameters. If a product genuinely lets users pick an organization IdP, use a controlled discovery and trust-bootstrap process, issuer binding, and exact redirect validation—never accept arbitrary URLs.
 
-## 15. Java pseudocode: nhận callback và xác minh ID token
+## 15. Java pseudocode: handling the callback and verifying the ID token
 
-Sau khi OP gửi authorization response, RP phải phân biệt success/error:
+After the OP returns an authorization response, the RP must distinguish success/error:
 
 ```java
 LoginResult oidcCallback(CallbackRequest callback) {
@@ -650,8 +650,8 @@ LoginResult oidcCallback(CallbackRequest callback) {
         throw invalidCallback("Unknown or expired transaction");
     }
 
-    // Nếu profile yêu cầu issuer identification (RFC 9207),
-    // verify callback iss trước khi dùng code/token endpoint.
+    // If profile requires issuer identification (RFC 9207),
+    // verify callback iss before using code/token endpoint.
     issuerBinding.requireExpectedIfConfigured(
         callback.optionalSingle("iss"), tx.expectedIssuer()
     );
@@ -662,7 +662,7 @@ LoginResult oidcCallback(CallbackRequest callback) {
         throw invalidCallback("Expected exactly one of error or code");
     }
 
-    // Không cho hai callback đồng thời sử dụng cùng transaction.
+    // Prevent two concurrent callbacks from using the same transaction.
     transactions.consumeOnce(tx.id());
 
     if (hasError) {
@@ -679,8 +679,8 @@ LoginResult oidcCallback(CallbackRequest callback) {
         tx.codeVerifier()
     );
 
-    // Validator phải dùng issuer/JWKS/alg allowlist tin cậy,
-    // kiểm signature, iss, aud, exp, iat và nonce đã gửi.
+    // Validator must use trusted issuer/JWKS/alg allowlist,
+    // verify signature, iss, aud, exp, iat, and sent nonce.
     VerifiedIdToken idToken = idTokenVerifier.verify(
         response.idToken(),
         tx.expectedIssuer(),
@@ -693,8 +693,8 @@ LoginResult oidcCallback(CallbackRequest callback) {
         );
     }
 
-    // Identity trong session đến từ ID token đã xác minh,
-    // không từ code, URL hay email do client tự khai.
+    // Session identity comes from verified ID token,
+    // never from code, URL, or client-asserted email.
     UserIdentity identity = new UserIdentity(
         idToken.issuer(),
         idToken.subject()
@@ -703,24 +703,24 @@ LoginResult oidcCallback(CallbackRequest callback) {
 }
 ```
 
-Mã này chỉ minh họa **thứ tự kiểm tra**:
+This snippet illustrates **verification order** only:
 
-1. Một authorization response hợp lệ cho code flow phải có **đúng một đường success/code hoặc error** theo contract, không cùng lúc.
-2. `state` ràng buộc với session và transaction được kiểm trước khi xử lý lỗi hoặc gửi code tới token endpoint.
-3. Nếu hỗ trợ/đòi hỏi issuer identification, phải so `iss` với **OP đã chọn lúc khởi tạo**; không dùng callback `iss` để tự chọn endpoint mới.
-4. Code chỉ được đổi **một lần**, dùng `code_verifier` của chính transaction và client authentication nếu confidential.
-5. RP kiểm ID token theo OIDC Core: chữ ký, issuer, audience, expiry, issued-at/nonce và những claim/ràng buộc khác theo profile. Với ID token nhiều audience, cân nhắc `azp` theo quy tắc OIDC.
-6. `auth_time` phải được kiểm nếu RP đã yêu cầu `max_age` hoặc profile cần freshness.
-7. Nếu cần UserInfo, phải kiểm `sub` của UserInfo **bằng** `sub` ID token.
-8. Không đồng nhất «login thành công» với «được phép gọi mọi API»: access token và resource authorization độc lập.
+1. A valid authorization response for code flow must have **exactly one success/code or error path** per contract, never both at once.
+2. Session-bound `state` and transaction are checked before handling errors or sending code to the token endpoint.
+3. If issuer identification is supported/required, `iss` must be compared against the **OP chosen at initiation**; never use callback `iss` to select a new endpoint.
+4. Code is exchanged **once**, using the exact transaction's `code_verifier` and client authentication if confidential.
+5. RP validates the ID token per OIDC Core: signature, issuer, audience, expiry, issued-at/nonce, and other profile claims/constraints. For multi-audience ID tokens, check `azp` per OIDC rules.
+6. `auth_time` must be verified if the RP requested `max_age` or the profile requires freshness.
+7. If UserInfo is needed, UserInfo `sub` must **equal** ID token `sub`.
+8. Never equate "login succeeded" with "allowed to call every API": access tokens and resource authorization remain independent.
 
-**Không copy pseudocode như implementation production.** Phần xử lý SSL/TLS, redirect/HTTP parsing, retry, token response caching, client assertion, key rotation, replay và session fixation cần thư viện/profile bảo mật cụ thể.
+**Do not copy pseudocode as a production implementation.** SSL/TLS handling, redirect/HTTP parsing, retries, token response caching, client assertions, key rotation, replay, and session fixation require concrete security libraries/profiles.
 
-## 16. Xác minh ID token: điều gì chứng minh người dùng đã đăng nhập?
+## 16. Verifying the ID token: what proves the user logged in?
 
-Một ID token là JWT do OP phát theo OIDC; **nội dung JSON khi decode Base64URL không tự đáng tin**. RP phải dùng validator phù hợp với **issuer và client registration**.
+An ID token is a JWT issued by an OP per OIDC; **JSON contents from Base64URL decoding are not inherently trustworthy**. The RP must use a validator aligned with the **issuer and client registration**.
 
-### 16.1. Ví dụ ID token payload rút gọn
+### 16.1. Abbreviated ID token payload example
 
 ```json
 {
@@ -736,23 +736,23 @@ Một ID token là JWT do OP phát theo OIDC; **nội dung JSON khi decode Base6
 }
 ```
 
-Đây **chỉ là payload minh họa**, chưa có JOSE header/signature. Ý nghĩa:
+This is **an illustrative payload only**, without JOSE header/signature. Meaning:
 
-| Claim | Bên phải kiểm / sử dụng | Lỗi thường gặp |
+| Claim | Who must check / use | Common mistake |
 | --- | --- | --- |
-| `iss` | RP so khớp issuer chính xác đã chọn | Chấp nhận ID token từ OP khác vì cùng tên user |
-| `sub` | RP dùng cùng issuer làm khóa identity | Dùng email làm subject thay thế |
-| `aud` | RP xác minh chứa `client_id` | Dùng ID token cấp cho client khác |
-| `exp` | RP từ chối token hết hạn | Tạo session từ token expired |
-| `iat` | RP kiểm issued-at phù hợp profile và tính hợp lý | Nhầm `iat` với lần xác thực mới |
-| `nonce` | RP kiểm nếu request đã gửi nonce | Replay ID token cũ/sai flow |
-| `auth_time` | RP kiểm khi `max_age` yêu cầu | Không xác minh độ mới login |
-| `acr`/`amr` | RP đánh giá assurance theo policy nếu cần | Suy MFA/high assurance chỉ từ request `acr_values` |
-| `azp` | RP áp dụng quy tắc OIDC khi có nhiều audience/ủy quyền bên trình token | Bỏ kiểm authorized party khi profile yêu cầu |
+| `iss` | RP matches exact chosen issuer | Accepting ID token from another OP due to matching user name |
+| `sub` | RP uses together with issuer as identity key | Substituting email as subject |
+| `aud` | RP verifies inclusion of `client_id` | Using an ID token issued for another client |
+| `exp` | RP rejects expired tokens | Creating session from expired token |
+| `iat` | RP checks issued-at against profile and plausibility | Confusing `iat` with recent authentication |
+| `nonce` | RP checks if request sent nonce | Replaying old/wrong-flow ID token |
+| `auth_time` | RP checks when `max_age` requires | Skipping login freshness verification |
+| `acr`/`amr` | RP evaluates assurance per policy if needed | Inferring MFA/high assurance from `acr_values` request alone |
+| `azp` | RP applies OIDC rules when multi-audience/authorized party applies | Skipping authorized party check when profile requires |
 
-### 16.2. `iss` khác `aud`
+### 16.2. `iss` differs from `aud`
 
-Một token:
+A token:
 
 ```json
 {
@@ -762,11 +762,11 @@ Một token:
 }
 ```
 
-dù được OP đáng tin ký, vẫn **không phải ID token dành cho `shop-web`**. `iss` chỉ biết ai phát hành; `aud` biết RP nào được phép tiếp nhận. Không chỉ kiểm signature và `sub`.
+even when signed by a trusted OP, is still **not an ID token intended for `shop-web`**. `iss` tells who issued it; `aud` tells which RP may accept it. Never check only signature and `sub`.
 
-### 16.3. ID token không thay access token
+### 16.3. ID token does not replace access token
 
-Khi gọi `orders-api`:
+When calling `orders-api`:
 
 ```http
 GET /orders HTTP/1.1
@@ -774,27 +774,27 @@ Host: api.example.test
 Authorization: Bearer <access-token-for-orders-api>
 ```
 
-**Không** đặt ID token `aud=shop-web` vào header `Authorization` gửi tới RS. Với access token JWT, RS kiểm signature, issuer, `aud=orders-api`, scope và expiry; với opaque token, RS dùng introspection/hợp đồng tương đương. Sau đó vẫn phải kiểm **owner, tenant, role và trạng thái tài nguyên**.
+**Never** place an ID token `aud=shop-web` in the `Authorization` header sent to an RS. For JWT access tokens, the RS validates signature, issuer, `aud=orders-api`, scope, and expiry; for opaque tokens, the RS uses introspection/equivalent contract. Afterward, it must still check **owner, tenant, role, and resource state**.
 
-## 17. Trả lỗi khi Authentication Request không hoàn tất
+## 17. Returning errors when an Authentication Request does not complete
 
-Các mã lỗi ở authorization endpoint có thể bao gồm:
+Authorization endpoint error codes can include:
 
-| Lỗi | Ngữ cảnh điển hình | Client xử lý |
+| Error | Typical context | Client handling |
 | --- | --- | --- |
-| `invalid_request` | Request thiếu/sai tham số, response mode/claims không hợp lệ | Dừng/sửa cấu hình; không tạo login giả |
-| `unauthorized_client` | Client không được phép dùng flow | Kiểm registration/grant |
-| `invalid_scope` | Scope không được hỗ trợ/cho phép | Xin đúng scope, không tự nới quyền |
-| `access_denied` | User hoặc OP từ chối | Tôn trọng từ chối, không tự retry vô hạn |
-| `login_required` | `prompt=none` không thể hoàn tất khi user chưa đăng nhập | Chuyển sang interactive flow nếu user muốn |
-| `consent_required` | OP cần consent nhưng không thể làm âm thầm | Hiển thị flow phù hợp |
-| `account_selection_required` | Cần user chọn account | Bắt đầu luồng tương tác nếu phù hợp |
-| `interaction_required` | Cần tương tác khác | Không lặp silent login |
-| `server_error` / `temporarily_unavailable` | OP lỗi/tạm quá tải | UI thông báo và retry có giới hạn |
+| `invalid_request` | Missing/malformed parameter, invalid response mode/claims | Stop/fix configuration; never fake login |
+| `unauthorized_client` | Client not permitted for flow | Check registration/grant |
+| `invalid_scope` | Scope unsupported/disallowed | Request valid scopes, never self-broaden |
+| `access_denied` | User or OP declined | Respect denial, never retry infinitely |
+| `login_required` | `prompt=none` cannot complete while user is logged out | Switch to interactive flow if user wishes |
+| `consent_required` | OP needs consent yet cannot obtain silently | Show appropriate flow |
+| `account_selection_required` | User must select account | Start interactive flow if appropriate |
+| `interaction_required` | Other interaction needed | Do not loop silent login |
+| `server_error` / `temporarily_unavailable` | OP failure/temporary overload | Inform UI and apply bounded retries |
 
-Với request có **client và redirect URI hợp lệ**, OP có thể trả error redirect tới callback kèm `error` và `state` nếu đã gửi. Nhưng nếu **`client_id` không hợp lệ hoặc `redirect_uri` không được xác minh**, OP **không được redirect tới URI chưa đáng tin** chỉ để báo lỗi. Có thể hiển thị trang lỗi ngay tại origin của OP.
+For requests with a **valid client and redirect URI**, the OP can redirect an error to the callback with `error` and `state` if sent. However, if **`client_id` is invalid or `redirect_uri` is unverified**, the OP **must not redirect to an untrusted URI** just to show an error. It may render an error page on the OP's own origin.
 
-### 17.1. Ví dụ callback lỗi
+### 17.1. Example error callback
 
 ```http
 HTTP/1.1 302 Found
@@ -802,11 +802,11 @@ Location: https://app.example.test/oidc/callback?error=login_required&state=<ori
 Cache-Control: no-store
 ```
 
-Đây là **OIDC authorization error response**, không phải JSON error của token endpoint. RP xác minh state/issuer correlation trước khi quyết định UI. Một HTTP `302` không có nghĩa đăng nhập đã thành công.
+This is an **OIDC authorization error response**, not a JSON error from the token endpoint. The RP verifies state/issuer correlation before deciding UI. An HTTP `302` does not mean login succeeded.
 
-### 17.2. Token endpoint errors là chuyện khác
+### 17.2. Token endpoint errors are different
 
-Sau callback có code, nếu RP gửi `code_verifier` sai hoặc code đã dùng/hết hạn, token endpoint có thể trả:
+After a callback with code, if the RP sends the wrong `code_verifier` or an already-used/expired code, the token endpoint may return:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -817,49 +817,49 @@ Pragma: no-cache
 {"error":"invalid_grant"}
 ```
 
-**`invalid_grant` tại token endpoint không phải authorization endpoint error redirect.** Nếu confidential client authentication thất bại, có thể nhận `invalid_client` theo OAuth. Không hồi phục bằng cách bỏ PKCE, lấy token từ URL hoặc tin một ID token cũ chưa được đối chiếu.
+**`invalid_grant` at the token endpoint is not an authorization endpoint error redirect.** If confidential client authentication fails, `invalid_client` may be returned per OAuth. Never recover by dropping PKCE, reading tokens from URLs, or trusting an unverified old ID token.
 
-## 18. Threat model và những lỗi Authentication Request điển hình
+## 18. Threat model and typical Authentication Request flaws
 
-### 18.1. Login CSRF và session swapping
+### 18.1. Login CSRF and session swapping
 
-Attacker cố làm nạn nhân sử dụng callback `code`/`state` thuộc transaction khác. Nếu RP không kiểm state và session binding, nó có thể tạo phiên cho tài khoản không đúng ý user. Phải kiểm **correlation trước token exchange** và áp dụng cookie/session chống fixation.
+An attacker tricks the victim into submitting a callback `code`/`state` from another transaction. If the RP skips state and session binding, it may create a session for an unintended account. Check **correlation before token exchange** and apply anti-fixation cookie/session controls.
 
-### 18.2. Authorization code interception và injection
+### 18.2. Authorization code interception and injection
 
-Authorization code là credential tạm; bị lộ qua callback/open redirect/log hoặc intercepted native redirect có thể bị kẻ tấn công thử đổi token. **PKCE `S256`** khiến attacker thiếu `code_verifier` không đổi được code theo binding đã thiết lập. AS cần dùng code ngắn hạn, một lần và gắn client/redirect URI.
+An authorization code is a temporary credential; leaking it via browser history, open redirects, logs, or intercepted native redirects allows an attacker to attempt token exchange. **PKCE `S256`** ensures an attacker lacking `code_verifier` cannot exchange the code under the established binding. The AS must keep codes short-lived, single-use, and bound to client/redirect URI.
 
-### 18.3. Mix-up giữa nhiều OP
+### 18.3. Mix-up across multiple OPs
 
-Ứng dụng hỗ trợ login bằng OP A hoặc OP B. Nếu callback chỉ có code và RP tự đoán AS theo input attacker, RP có thể gửi code đến token endpoint sai. Lưu `expected_issuer` theo transaction, áp dụng issuer identification RFC 9207 khi thích hợp và luôn gọi endpoint đã cấu hình đáng tin.
+An app supports login via OP A or OP B. If callbacks carry only a code and the RP guesses the AS from attacker input, the RP might send the code to the wrong token endpoint. Store `expected_issuer` per transaction, apply RFC 9207 issuer identification where appropriate, and always call trusted configured endpoints.
 
-### 18.4. ID token substitution và cross-JWT confusion
+### 18.4. ID token substitution and cross-JWT confusion
 
-Một JWT được ký bởi OP có thể là **ID token cho client khác** hoặc **access token cho API khác**. RP phải kiểm type/profile, issuer, audience và claims đúng vai trò. Không dùng validator «JWT signature valid» chung cho mọi token.
+A JWT signed by the OP might be an **ID token for another client** or an **access token for another API**. The RP must verify token type/profile, issuer, audience, and role-appropriate claims. Never use a generic "JWT signature valid" validator for all tokens.
 
 ### 18.5. Redirect URI/open redirect
 
-Nếu OP chấp nhận `redirect_uri=https://evil.example.net` do query, code có thể đi tới attacker. Ngay cả khi URI đã được đăng ký, nếu callback RP tự redirect `?next=https://evil...` và làm lộ `code`/`state`, vẫn có đường tấn công. **So khớp URI chính xác và khóa việc chuyển tiếp bí mật**.
+If the OP accepts `redirect_uri=https://evil.example.net` from query parameters, codes can flow to the attacker. Even with registered URIs, if the RP callback freely redirects via `?next=https://evil...` and leaks `code`/`state`, an attack path remains. **Exact URI matching and locking down secret forwarding** are mandatory.
 
 ### 18.6. Prompt/assurance downgrade
 
-RP yêu cầu `acr_values=high` nhưng không kiểm `acr` thực tế, hoặc yêu cầu `max_age=0` nhưng chỉ nhìn `iat`. Người dùng có thể đi qua tác vụ nhạy cảm với mức xác thực thấp. **RP phải kiểm outcome**, không chỉ các tham số đã gửi.
+The RP requests `acr_values=high` yet fails to verify the actual `acr`, or requests `max_age=0` yet checks only `iat`. A user could pass sensitive operations with low assurance. **The RP must check outcomes**, not just parameters sent.
 
 ### 18.7. Claim/user identity spoofing
 
-`login_hint=user@example.test` hoặc profile email hiển thị trong UI không phải proof. RP không được gán account nội bộ chỉ từ `email` chưa xác minh hoặc đầu vào từ browser. Ưu tiên mapping **`iss+sub`**, có quy trình account linking an toàn và kiểm email_verified khi dùng email cho quyết định phù hợp.
+`login_hint=user@example.test` or a profile email displayed in UI is not proof. The RP must not bind internal accounts solely from unverified `email` or browser input. Prefer **`iss+sub`** mapping, a secure account-linking process, and checking `email_verified` when using email for appropriate decisions.
 
 ### 18.8. SameSite/cookie correlation
 
-Cookie session `HttpOnly; Secure; SameSite=Lax` là lựa chọn phổ biến cho RP web, nhưng callback GET từ OP có hành vi cross-site khác callback `form_post`. SameSite không thay CSRF/state; subdomain same-site có thể vẫn gửi cookie. Chống XSS riêng, không cho script truy cập refresh token nếu kiến trúc có thể giữ server-side.
+An `HttpOnly; Secure; SameSite=Lax` session cookie is common for web RPs, yet GET callbacks from an OP behave differently cross-site than `form_post` callbacks. SameSite does not replace CSRF/state; same-site subdomains may still transmit cookies. Mitigate XSS independently and avoid exposing refresh tokens to scripts if they can remain server-side.
 
-### 18.9. Phát lại ID token và refresh token
+### 18.9. Replaying ID tokens and refresh tokens
 
-Một ID token cũ có thể vẫn có chữ ký đúng nhưng không thuộc Authentication Request mới; dùng `nonce`/session correlation và expiry. Refresh token bị đánh cắp có thể dùng xin access token nếu chưa bị chặn; áp dụng client binding, rotation/sender constraint, absolute/idle expiry và revocation theo chính sách AS.
+An old ID token may still carry a valid signature yet not belong to the new Authentication Request; enforce `nonce`/session correlation and expiry. A stolen refresh token can mint access tokens unless blocked; enforce client binding, rotation/sender constraints, absolute/idle expiry, and revocation per AS policy.
 
-## 19. Case study: đăng nhập trang quản trị và yêu cầu step-up
+## 19. Case study: admin portal login and step-up requirements
 
-Một nền tảng thương mại có:
+An e-commerce platform has:
 
 ```text
 OP / Issuer:       https://login.shop.example.test
@@ -869,9 +869,9 @@ Callback:          https://admin.shop.example.test/oidc/callback
 RS:                orders-api, payments-api
 ```
 
-### 19.1. Đăng nhập thông thường
+### 19.1. Normal login
 
-RP gửi:
+RP sends:
 
 ```text
 response_type=code
@@ -884,11 +884,11 @@ code_challenge=<s256>
 code_challenge_method=S256
 ```
 
-OP xác thực user, trả code. RP kiểm state và issuer, đổi code, xác minh ID token có `iss` đúng, `aud=shop-admin`, `nonce` khớp và còn hạn. Từ đó RP tạo session web **cho đúng cặp issuer/subject**. Việc user đăng nhập không tự cho phép hoàn tiền.
+OP authenticates the user and returns a code. RP validates state and issuer, exchanges the code, and verifies the ID token has matching `iss`, `aud=shop-admin`, matching `nonce`, and valid expiry. RP then creates a web session **for that exact issuer/subject pair**. Logging in does not automatically permit issuing refunds.
 
-### 19.2. Quản trị viên muốn hoàn tiền
+### 19.2. Admin wants to issue a refund
 
-Ứng dụng cần một lần xác thực mới với assurance cao hơn. RP có thể khởi tạo Authentication Request mới với:
+The application requires fresh authentication with higher assurance. RP initiates a new Authentication Request with:
 
 ```text
 max_age=300
@@ -896,124 +896,124 @@ acr_values=urn:example:loa:high
 prompt=login
 ```
 
-Đây là **yêu cầu** tới OP. Khi nhận ID token, RP phải kiểm `auth_time` không quá cũ và `acr` thực tế thuộc mức được policy cho phép. Nếu không đạt, RP từ chối thao tác hoặc yêu cầu step-up đúng cách.
+This is a **request** to the OP. Upon receiving the ID token, the RP must verify `auth_time` is recent enough and actual `acr` is within policy-permitted levels. If unsatisfied, RP denies the action or requires proper step-up.
 
-Ngay cả khi đạt authentication freshness, backend vẫn cần **access token đúng `aud=payments-api` và scope hoàn tiền hợp lệ**, kiểm role, hạn mức, tenant và phê duyệt nghiệp vụ.
+Even when authentication freshness passes, the backend still needs an **access token with `aud=payments-api` and valid refund scope**, checking role, limits, tenant, and business approvals.
 
-### 19.3. Mở liên kết đăng nhập với `prompt=none`
+### 19.3. Opening login link with `prompt=none`
 
-Nếu user hết session ở OP nhưng RP thử `prompt=none`, OP có thể trả `login_required`. RP không lặp redirect liên tục. Thay vào đó, RP hiển thị nút đăng nhập tương tác; không tự suy user đã mất mọi session API cũ, cũng không đổi `login_hint` thành bằng chứng user.
+If the user's OP session expired yet RP tries `prompt=none`, OP may return `login_required`. RP must not redirect in an infinite loop. Instead, RP shows an interactive sign-in button; it must not assume the user lost all old API sessions, nor turn `login_hint` into proof of user identity.
 
-### 19.4. Callback bị tráo
+### 19.4. Tampered callback
 
-Attacker gửi `/oidc/callback?code=fake&state=unknown` cho browser. RP không tìm được transaction gắn session và từ chối **trước khi** gọi token endpoint. Đây là lý do phải lưu `state` và issuer tại RP, không tin query callback như chứng nhận của OP.
+An attacker sends `/oidc/callback?code=fake&state=unknown` to the browser. RP finds no session-bound transaction and rejects **before** calling the token endpoint. This is why `state` and issuer must be stored at the RP rather than trusting callback query parameters as OP certification.
 
-## 20. Ma trận kiểm thử Authentication Request
+## 20. Authentication Request test matrix
 
-| Ca kiểm thử | Tình huống/đầu vào | Kết quả mong đợi |
+| Test case | Scenario/input | Expected outcome |
 | --- | --- | --- |
-| Code flow hợp lệ | `response_type=code`, `scope=openid`, client/redirect đúng | OP nhận request và xử lý theo login/policy |
-| Thiếu `openid` | Scope chỉ `profile email` | Không coi là OIDC Authentication Request |
-| Thiếu `client_id` | Không xác định RP | OP không redirect tới URI chưa đáng tin |
-| `client_id` không đăng ký | Client giả | Không cho authorization và không dùng redirect URI tự khai |
-| `redirect_uri` host ngoài | Trỏ tới attacker | Không redirect lỗi/code tới URI đó |
-| Redirect gần giống | `app.example.test.evil.net` | Từ chối exact-match |
-| Response type không được phép | Client chỉ code nhưng xin implicit/hybrid | Từ chối theo authorization policy |
-| Scope vượt registration | Xin scope admin không được phép | OP/AS không cấp ngoài policy |
-| `client_id` công khai | Attacker copy ID của RP | Không tự xác thực client/đăng nhập |
-| PKCE challenge sai | Không đúng S256 format | Request bị từ chối theo policy |
-| PKCE verifier sai tại /token | Code hợp lệ nhưng verifier khác | Token endpoint trả lỗi, thường `invalid_grant` |
-| `state` bị sửa | Response có state khác transaction | RP từ chối |
-| `state` bị phát lại | Transaction đã tiêu thụ | RP từ chối |
-| `state` thuộc browser khác | Callback gửi sang phiên B | RP từ chối |
-| `nonce` không khớp | ID token nonce khác request | RP từ chối ID token |
-| Thiếu `nonce` sau khi đã gửi | ID token không có nonce | RP từ chối theo contract |
-| Code flow không gửi `nonce` | Theo OIDC Core nonce tùy chọn | Không coi là thiếu bắt buộc; vẫn phải có các biện pháp correlation khác |
-| `prompt=none` không có session | OP cần login UI | Trả `login_required`/mã OIDC thích hợp |
-| `prompt=none consent` | Request mâu thuẫn | OP từ chối `invalid_request` hoặc lỗi phù hợp |
-| `prompt=login` | Đã có SSO cookie | OP thực hiện yêu cầu xác thực lại theo profile |
-| `max_age=300` | `auth_time` cũ 600 giây | RP yêu cầu re-auth/từ chối freshness |
-| `max_age` có nhưng thiếu `auth_time` | ID token thiếu claim bắt buộc | RP từ chối |
-| `iat` mới, `auth_time` cũ | OP phát token mới từ session cũ | Không coi `iat` là auth freshness |
-| `acr_values=high`, kết quả `acr=low` | OP không đáp ứng mức yêu cầu | RP không cho thao tác cần assurance cao |
-| `login_hint` là email người khác | Attacker sửa query | OP không coi như đã xác thực |
-| `id_token_hint` không tin | JWT tự tạo/sai issuer | Không dùng để bypass login |
-| `claims` yêu cầu `acr` essential | OP không trả claim đủ điều kiện | RP fail closed nếu nghiệp vụ bắt buộc |
-| Claim email thiếu/không verified | RP muốn account linking | Không gắn tài khoản dựa trên suy đoán |
-| UserInfo `sub` khác ID token `sub` | Claims thuộc user khác | RP từ chối kết hợp kết quả |
-| ID token signature sai | JWT bị sửa | RP từ chối |
-| ID token issuer sai | OP B token vào OP A transaction | RP từ chối |
-| ID token audience sai | `aud=another-client` | RP từ chối |
-| ID token hết hạn | `now >= exp` | RP từ chối |
-| ID token có nhiều `aud` | Thiếu/`azp` không phù hợp profile | RP áp dụng đầy đủ OIDC validation |
-| RFC 9207 callback issuer sai | `iss` response khác expected issuer | RP từ chối mix-up |
-| Callback có code và error | Response mơ hồ | RP từ chối |
-| Error callback `state` giả | User mở URL lỗi do attacker cung cấp | RP không làm thay đổi session trái phép |
-| Token endpoint authentication sai | Confidential client dùng secret sai | Không phát token; lỗi `invalid_client` |
-| OP discovery issuer không khớp | Metadata chứa issuer lạ | RP không tin metadata |
-| JWKS header trỏ URL attacker | JWT có `jku` lạ | Validator không tải key tùy ý |
-| PAR request_uri sai client | Client B dùng handle của client A | OP từ chối theo PAR/profile |
-| JAR chữ ký sai | Request Object bị sửa | OP từ chối |
-| JAR hợp lệ nhưng scope sai | Request Object đã ký xin scope vượt quyền | OP vẫn từ chối policy |
-| Form POST callback, cookie Lax thiếu | Cross-site POST | RP không bỏ state; thiết kế correlation phù hợp |
-| Access token dùng ở sai API | `aud=orders-api` sang payments | RS từ chối |
-| ID token làm Bearer API | `aud=shop-web` tại orders-api | RS từ chối type/audience |
-| Refresh token bị revoke/rotate | Token cũ bị trình lại | AS từ chối theo lifecycle policy |
-| Thông tin nhạy cảm trong query/log | Raw code, state, login hint PII | Giảm thiểu, redact, kiểm Referrer-Policy |
+| Valid code flow | `response_type=code`, `scope=openid`, valid client/redirect | OP accepts request and processes per login/policy |
+| Missing `openid` | Scope only `profile email` | Not treated as an OIDC Authentication Request |
+| Missing `client_id` | RP unidentified | OP does not redirect to untrusted URI |
+| Unregistered `client_id` | Fake client | Disallow authorization and ignore self-asserted redirect URI |
+| External `redirect_uri` host | Points to attacker | Do not redirect error/code to that URI |
+| Lookalike redirect | `app.example.test.evil.net` | Reject exact-match |
+| Disallowed response type | Client registered code-only requests implicit/hybrid | Reject per authorization policy |
+| Scope exceeds registration | Requests unauthorized admin scope | OP/AS does not grant beyond policy |
+| Public `client_id` | Attacker copies RP's ID | Does not authenticate client/login on its own |
+| Invalid PKCE challenge | Not valid S256 format | Request rejected per policy |
+| Wrong PKCE verifier at /token | Valid code yet different verifier | Token endpoint returns error, typically `invalid_grant` |
+| Altered `state` | Response carries state differing from transaction | RP rejects |
+| Replayed `state` | Transaction already consumed | RP rejects |
+| `state` from another browser | Callback submitted to session B | RP rejects |
+| Mismatched `nonce` | ID token nonce differs from request | RP rejects ID token |
+| Missing `nonce` after sending | ID token lacks nonce | RP rejects per contract |
+| Code flow without sending `nonce` | Per OIDC Core nonce is optional | Not treated as missing-required; other correlation checks still needed |
+| `prompt=none` without session | OP requires login UI | Returns `login_required`/appropriate OIDC code |
+| `prompt=none consent` | Contradictory request | OP rejects `invalid_request` or appropriate error |
+| `prompt=login` | SSO cookie already exists | OP performs requested re-authentication per profile |
+| `max_age=300` | `auth_time` 600 seconds old | RP requires re-auth/rejects freshness |
+| `max_age` sent yet `auth_time` missing | ID token omits mandatory claim | RP rejects |
+| Fresh `iat`, stale `auth_time` | OP mints new token from old session | Do not treat `iat` as auth freshness |
+| `acr_values=high`, result `acr=low` | OP did not meet requested level | RP denies high-assurance action |
+| `login_hint` is someone else's email | Attacker modifies query | OP does not treat as authenticated |
+| Untrusted `id_token_hint` | Self-signed JWT/wrong issuer | Never use to bypass login |
+| `claims` marks `acr` essential | OP omits sufficient claim | RP fails closed if business requires |
+| Missing/unverified email claim | RP attempts account linking | Do not attach account on guesswork |
+| UserInfo `sub` differs from ID token `sub` | Claims belong to another user | RP refuses to combine results |
+| Wrong ID token signature | Tampered JWT | RP rejects |
+| Wrong ID token issuer | OP B token in OP A transaction | RP rejects |
+| Wrong ID token audience | `aud=another-client` | RP rejects |
+| Expired ID token | `now >= exp` | RP rejects |
+| Multi-`aud` ID token | Missing/invalid `azp` per profile | RP runs full OIDC validation |
+| Wrong RFC 9207 callback issuer | Response `iss` differs from expected issuer | RP rejects mix-up |
+| Callback with both code and error | Ambiguous response | RP rejects |
+| Error callback with fake `state` | User opens attacker-supplied error URL | RP does not alter session unlawfully |
+| Wrong token endpoint auth | Confidential client uses wrong secret | Do not issue tokens; `invalid_client` error |
+| OP discovery issuer mismatch | Metadata contains wrong issuer | RP rejects metadata |
+| JWKS header points to attacker URL | JWT has rogue `jku` | Validator never fetches arbitrary keys |
+| PAR `request_uri` wrong client | Client B uses Client A's handle | OP rejects per PAR/profile |
+| Invalid JAR signature | Tampered Request Object | OP rejects |
+| Valid JAR yet unauthorized scope | Signed Request Object asks excessive scope | OP still denies per policy |
+| Form POST callback, missing Lax cookie | Cross-site POST | RP never drops state; design correlation properly |
+| Access token used at wrong API | `aud=orders-api` sent to payments | RS rejects |
+| ID token as API Bearer | `aud=shop-web` at orders-api | RS rejects type/audience |
+| Revoked/rotated refresh token | Old token re-presented | AS rejects per lifecycle policy |
+| Sensitive info in query/logs | Raw code, state, login hint PII | Minimize, redact, verify Referrer-Policy |
 
-**Kiểm thử end-to-end quan trọng hơn chỉ unit test URL builder.** Cần thử browser redirect, callback GET và form POST nếu dùng, proxy/CDN, OP discovery, clock skew, nhiều OP và các loại client. Test chữ ký với JWT thực sự được ký bằng khóa kiểm thử; **decode payload không thay cryptographic validation**.
+**End-to-end testing matters more than unit-testing URL builders alone.** Test browser redirects, GET and form POST callbacks if used, proxies/CDNs, OP discovery, clock skew, multiple OPs, and client types. Test signatures with JWTs genuinely signed by test keys; **decoding payloads does not replace cryptographic validation**.
 
-## 21. Anti-pattern và cách tránh
+## 21. Anti-patterns and how to avoid them
 
-| Sai lầm | Rủi ro | Thiết kế đúng |
+| Mistake | Risk | Proper design |
 | --- | --- | --- |
-| Không gửi `openid` nhưng kỳ vọng ID token | Nhầm OAuth authorization request thành OIDC | Dùng `scope=openid` và profile OIDC phù hợp |
-| Dùng `response_type=token` cho login mới | Token ở front-channel, thiếu bảo vệ hiện đại | Ưu tiên authorization code + PKCE |
-| Lấy `redirect_uri` từ query chưa tin | Open redirect/code leakage | Registered redirect URI exact-match |
-| Dùng `client_id` như secret | Bất kỳ ai cũng copy được | Xác thực confidential client ở token endpoint; public dùng PKCE |
-| Đưa `client_secret`/`code_verifier` lên authorization URL | Lộ credential | Giữ secret/server-side và verifier cho /token |
-| `state` bằng user ID/timestamp | Dễ đoán, login CSRF | CSPRNG, session-bound, one-time |
-| Không kiểm state khi nhận `error` | URL attacker có thể gây session disruption | Kiểm correlation ở cả success/error |
-| ID token nonce sai vẫn tạo phiên | Token injection/replay | So nonce khi đã gửi |
-| Có PKCE nên bỏ toàn bộ correlation | Mix-up/session swapping | State/issuer binding theo threat model |
-| Tin `prompt=login` là MFA thành công | Assurance downgrade | Kiểm `acr`/`amr`/`auth_time` |
-| Dùng `iat` thay `auth_time` | Không biết lần user đăng nhập lại | Kiểm auth_time khi max_age yêu cầu |
-| `acr_values` chứa high nên cho hoàn tiền | Request không chứng minh outcome | Kiểm `acr` và policy ở RP |
-| `login_hint` là bằng chứng email | Account takeover/linking nhầm | Chỉ hint, kiểm verified identity |
-| Dùng email làm ID duy nhất | Email đổi/tái sử dụng | Khóa identity bằng `iss+sub` |
-| Bỏ kiểm `sub` UserInfo | Trộn claims của user khác | Yêu cầu UserInfo sub khớp ID token |
-| Tin JWT chỉ vì signature hợp lệ | Token sai issuer/audience/type | Validator OIDC đầy đủ |
-| Đưa ID token tới API | Sai token purpose/audience | Access token RS xác minh độc lập |
-| Chọn OP/token endpoint từ callback | OAuth mix-up/credential leak | Pin issuer/metadata theo transaction |
-| Silent login iframe loop vô hạn | UX hỏng khi third-party cookies bị chặn | Fallback interactive flow có kiểm soát |
-| PAR/JAR dùng để bỏ state, nonce, PKCE | Chống tampering không thay flow correlation | Defense in depth |
-| Truy vấn `claims` quá rộng | Thu thập dữ liệu cá nhân không cần thiết | Data minimization và consent phù hợp |
-| Refresh token giữ trong localStorage không xét XSS | Token có thể bị đọc bởi script độc hại | BFF/server-side storage hoặc threat model rõ |
-| Logout UI = revoke mọi token | Bản sao token có thể vẫn hợp lệ | AS revoke/rotation/session policy tách biệt |
+| Omitting `openid` while expecting ID token | Confuses OAuth authorization with OIDC | Send `scope=openid` and appropriate OIDC profile |
+| Using `response_type=token` for new logins | Token on front-channel, lacks modern protection | Prefer authorization code + PKCE |
+| Taking `redirect_uri` from untrusted query | Open redirect/code leakage | Registered redirect URI exact-match |
+| Treating `client_id` as secret | Anyone can copy it | Authenticate confidential client at token endpoint; public uses PKCE |
+| Putting `client_secret`/`code_verifier` in auth URL | Credential leakage | Keep secret server-side and verifier for /token |
+| `state` using user ID/timestamp | Predictable, login CSRF | CSPRNG, session-bound, one-time |
+| Skipping state check on `error` | Attacker URL can disrupt session | Check correlation on both success and error |
+| Creating session despite wrong ID token nonce | Token injection/replay | Match nonce when sent |
+| Dropping all correlation because PKCE is enabled | Mix-up/session swapping | State/issuer binding per threat model |
+| Trusting `prompt=login` as MFA success | Assurance downgrade | Check `acr`/`amr`/`auth_time` |
+| Using `iat` instead of `auth_time` | Unknown when user last logged in | Verify auth_time when max_age requested |
+| Granting refund because `acr_values` has high | Request does not prove outcome | Verify `acr` and policy at RP |
+| Treating `login_hint` as proof of email | Account takeover/wrong linking | Hint only; verify identity properly |
+| Using email as unique ID | Email changes/gets reused | Key identity by `iss+sub` |
+| Skipping UserInfo `sub` check | Mixes another user's claims | Require UserInfo sub to match ID token |
+| Trusting JWT just for valid signature | Token has wrong issuer/audience/type | Full OIDC validator |
+| Sending ID token to API | Wrong token purpose/audience | RS validates access token independently |
+| Picking OP/token endpoint from callback | OAuth mix-up/credential leak | Pin issuer/metadata per transaction |
+| Infinite silent login iframe loop | Broken UX when third-party cookies blocked | Controlled interactive flow fallback |
+| Using PAR/JAR to drop state, nonce, PKCE | Anti-tampering does not replace flow correlation | Defense in depth |
+| Overly broad `claims` query | Unnecessary personal data collection | Data minimization and proper consent |
+| Keeping refresh tokens in localStorage ignoring XSS | Malicious scripts can read token | BFF/server-side storage or explicit threat model |
+| UI logout = all tokens revoked | Copied tokens may remain valid | Separate AS revocation/rotation/session policies |
 
-## 22. Checklist triển khai production
+## 22. Production deployment checklist
 
-1. **OP selection:** issuer và metadata được thiết lập từ nguồn đáng tin; kiểm `issuer` chính xác, authorization/token/JWKS endpoint và thuật toán theo allowlist?
-2. **Client registration:** `client_id`, redirect URI, response type, grant, auth method, public/confidential classification phù hợp? Không đưa secret vào browser URL?
-3. **Flow:** sử dụng code + PKCE `S256`; không fallback implicit/password chỉ vì một số client cấu hình lỗi?
-4. **OIDC marker:** `scope` luôn chứa `openid` khi cần authentication; các scope khác theo quyền/consent tối thiểu?
-5. **State/nonce:** sinh ngẫu nhiên đủ entropy, session-bound, có expiry; lưu transaction và kiểm/consume trên success/error?
-6. **Redirect URI:** exact-match theo profile; OP không redirect đến URI chưa được xác minh; RP không mở redirect thứ hai làm lộ code/state?
-7. **Prompt/freshness:** xử lý `prompt=none` và lỗi OIDC đúng; nếu yêu cầu `max_age`, xác minh `auth_time` và clock skew?
-8. **Assurance:** `acr_values` chỉ là yêu cầu; đánh giá `acr`/`amr` thực tế và step-up policy trước hành động nhạy cảm?
-9. **Claims:** `claims`/`profile`/`email` theo data minimization; UserInfo `sub` phải khớp ID token `sub`; không tin `login_hint` như credential?
-10. **PAR/JAR/response mode:** khi áp dụng, kiểm request object/handle đúng client và hạn; xử lý callback form_post/SameSite mà không bỏ correlation?
-11. **Callback:** reject duplicate/ambiguous params, sai state/issuer, code+error cùng lúc, callback replay; chỉ gọi /token trên success?
-12. **Token response:** code single-use, PKCE verifier đúng, confidential client auth đúng; ID token validator kiểm signature/issuer/audience/expiry/nonce/azp theo profile?
-13. **API boundary:** RS kiểm access token JWT/opaque theo issuer/audience/scope/type/expiry và quyền owner/tenant; không nhận ID token?
-14. **Token lifecycle:** refresh token storage, client binding, rotation/sender constraint, absolute/idle expiry và revocation theo policy? Không đồng nhất hết session với revoke tất cả API tokens?
-15. **Frontend security:** cookie `Secure; HttpOnly; SameSite` phù hợp, CSRF protection, chống XSS, Referrer-Policy, URL cleanup và không log raw token?
-16. **Audit và test:** theo dõi error rates, issuer mix-up, token validation failures, replay; kiểm positive/negative tests trên browser/OP/RS thật?
+1. **OP selection:** Are issuer and metadata established from trusted sources; exact `issuer` verified; authorization/token/JWKS endpoints and algorithms allowlisted?
+2. **Client registration:** Are `client_id`, redirect URI, response type, grant, auth method, and public/confidential status aligned? Are secrets excluded from browser URLs?
+3. **Flow:** Using code + PKCE `S256`; never falling back to implicit/password just because some client was misconfigured?
+4. **OIDC marker:** Does `scope` always contain `openid` for authentication; other scopes minimized per permission/consent?
+5. **State/nonce:** Generated randomly with ample entropy, session-bound, expiring; transactions stored and checked/consumed on success/error?
+6. **Redirect URI:** Exact-match per profile; OP never redirects to unverified URIs; RP avoids secondary open redirects leaking code/state?
+7. **Prompt/freshness:** Handle `prompt=none` and OIDC errors cleanly; if `max_age` requested, verify `auth_time` and clock skew?
+8. **Assurance:** `acr_values` is only a request; evaluate actual `acr`/`amr` and step-up policy before sensitive actions?
+9. **Claims:** `claims`/`profile`/`email` follow data minimization; UserInfo `sub` matches ID token `sub`; never trust `login_hint` as credential?
+10. **PAR/JAR/response mode:** When used, verify request object/handle client binding and expiry; handle form_post/SameSite callbacks without dropping correlation?
+11. **Callback:** Reject duplicate/ambiguous params, wrong state/issuer, simultaneous code+error, and callback replay; call /token only on success?
+12. **Token response:** Single-use code, valid PKCE verifier, valid confidential client auth; ID token validator verifies signature/issuer/audience/expiry/nonce/azp per profile?
+13. **API boundary:** RS verifies JWT/opaque access token for issuer/audience/scope/type/expiry and owner/tenant permissions; rejects ID tokens?
+14. **Token lifecycle:** Refresh token storage, client binding, rotation/sender constraints, absolute/idle expiry, and revocation per policy? Never equate session expiry with all API tokens revoked?
+15. **Frontend security:** Proper `Secure; HttpOnly; SameSite` cookies, CSRF protection, XSS defenses, Referrer-Policy, URL cleanup, and no raw token logging?
+16. **Audit and tests:** Monitor error rates, issuer mix-up, token validation failures, and replays; execute positive/negative tests across real browser/OP/RS?
 
-## Tổng kết
+## Summary
 
-**OIDC Authentication Request** là request từ **Relying Party** tới **OpenID Provider** tại authorization endpoint để yêu cầu đăng nhập và claims theo chính sách. Cốt lõi trong Authorization Code Flow là `scope=openid`, `response_type=code`, `client_id`, `redirect_uri`, **`state` và PKCE để bảo vệ luồng**, cùng `nonce` khi dùng để liên kết ID token với request. Các tùy chọn như `prompt`, `max_age`, `acr_values`, `claims` và `login_hint` tác động cách OP thực hiện xác thực và trả claims, nhưng **không tự chứng minh user đã xác thực hoặc được cấp quyền API**.
+An **OIDC Authentication Request** is a request from a **Relying Party** to an **OpenID Provider** at the authorization endpoint requesting sign-in and claims per policy. At the core of Authorization Code Flow are `scope=openid`, `response_type=code`, `client_id`, `redirect_uri`, **`state` and PKCE to protect the flow**, plus `nonce` when used to bind the ID token to the request. Options like `prompt`, `max_age`, `acr_values`, `claims`, and `login_hint` influence how the OP authenticates and releases claims, yet **never prove the user has authenticated or been granted API permissions**.
 
-Sau callback, RP phải kiểm **state/issuer**, đổi code với `code_verifier` và client authentication khi cần, rồi xác minh ID token bằng **chữ ký, issuer, audience, expiry, nonce, auth_time/assurance** theo profile. Access token/refresh token có **mục đích, audience, lifetime và chính sách bảo vệ riêng**; RS không được nhận ID token thay access token. **Một Authentication Request tốt không chỉ có URL đúng cú pháp — nó bảo vệ toàn bộ ranh giới từ browser, OP, RP đến resource server.**
+After the callback, the RP must verify **state/issuer**, exchange the code with `code_verifier` and client authentication if needed, and then validate the ID token for **signature, issuer, audience, expiry, nonce, and auth_time/assurance** per profile. Access tokens and refresh tokens have **their own purpose, audience, lifetime, and protection policies**; an RS must never accept an ID token in place of an access token. **A solid Authentication Request is not merely a syntactically valid URL—it protects every boundary across the browser, OP, RP, and resource server.**
 
-**Tài liệu tham khảo:** OpenID Connect Core 1.0 (Authentication Request, Authentication Response, ID Token Validation, Standard Claims, UserInfo, Prompt và max_age); OpenID Connect Discovery 1.0; OpenID Connect Dynamic Client Registration 1.0; RFC 6749 (OAuth 2.0); RFC 7636 (PKCE); RFC 9700 (OAuth 2.0 Security Best Current Practice); RFC 9207 (Authorization Server Issuer Identification); RFC 9126 (Pushed Authorization Requests/PAR); RFC 9101 (JWT-Secured Authorization Request/JAR); RFC 9102 (JWT-Secured Authorization Response Mode/JARM); RFC 8252 (OAuth for Native Apps); RFC 8707 (Resource Indicators); RFC 9068 (JWT Access Token Profile); RFC 7662 (Introspection); RFC 7009 (Revocation); RFC 8705 (mTLS); RFC 9449 (DPoP); RFC 7519 (JWT).
+**References:** OpenID Connect Core 1.0 (Authentication Request, Authentication Response, ID Token Validation, Standard Claims, UserInfo, Prompt, and max_age); OpenID Connect Discovery 1.0; OpenID Connect Dynamic Client Registration 1.0; RFC 6749 (OAuth 2.0); RFC 7636 (PKCE); RFC 9700 (OAuth 2.0 Security Best Current Practice); RFC 9207 (Authorization Server Issuer Identification); RFC 9126 (Pushed Authorization Requests/PAR); RFC 9101 (JWT-Secured Authorization Request/JAR); RFC 9102 (JWT-Secured Authorization Response Mode/JARM); RFC 8252 (OAuth for Native Apps); RFC 8707 (Resource Indicators); RFC 9068 (JWT Access Token Profile); RFC 7662 (Introspection); RFC 7009 (Revocation); RFC 8705 (mTLS); RFC 9449 (DPoP); RFC 7519 (JWT).

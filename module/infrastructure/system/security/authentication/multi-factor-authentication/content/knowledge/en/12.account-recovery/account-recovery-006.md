@@ -1,189 +1,189 @@
-# Thông báo khôi phục, thu hồi yếu tố cũ và vô hiệu hóa phiên liên quan
+# Recovery Notifications, Old Factor Revocation, and Related Session Invalidation
 
-Một người bị mất điện thoại chứa ứng dụng tạo mã TOTP. Sau khi xác minh danh tính qua quy trình khôi phục tài khoản, họ đăng ký một authenticator mới. Giao diện báo **“Khôi phục thành công”**. Nhưng nếu ứng dụng vẫn chấp nhận mã từ seed cũ, hoặc những phiên đăng nhập trên điện thoại bị mất vẫn còn hiệu lực, thì khôi phục chưa thực sự cắt quyền truy cập của thiết bị cũ. Trái lại, nếu người yêu cầu khôi phục là kẻ tấn công, việc thay yếu tố và đóng hết phiên của nạn nhân có thể trở thành cách **chiếm tài khoản và loại chủ sở hữu ra ngoài**.
+A person loses their phone containing a TOTP authenticator app. After verifying their identity through the account recovery process, they enroll a new authenticator. The UI displays **“Recovery successful.”** However, if the app still accepts codes from the old seed, or login sessions on the lost phone remain valid, recovery has not truly severed the old device's access. Conversely, if the person requesting recovery is an attacker, replacing factors and terminating all the victim's sessions can become a way to **take over the account and lock out the rightful owner**.
 
-Vì vậy, **khôi phục quyền truy cập (account recovery)** không kết thúc ở việc cấp một phương thức đăng nhập mới. Một quy trình đáng tin cậy phải phối hợp ba nhóm kiểm soát:
+Therefore, **account recovery** does not end with issuing a new sign-in method. A trustworthy process must coordinate three control groups:
 
-1. **Thông báo khôi phục** đến các kênh đủ tin cậy để chủ tài khoản nhận biết và phản ứng nếu không tự yêu cầu.
-2. **Thu hồi yếu tố cũ** đã mất, bị nghi sao chép, bị thay thế hoặc không còn được tin cậy.
-3. **Vô hiệu hóa các phiên và thông tin cấp quyền liên quan** để phương thức cũ hoặc phiên bị chiếm không tiếp tục duy trì quyền truy cập.
+1. **Recovery notifications** to sufficiently trusted channels so the account owner becomes aware and can react if they did not initiate it.
+2. **Old factor revocation** for factors that are lost, suspected copied, replaced, or no longer trusted.
+3. **Invalidation of related sessions and authorization artifacts** so old methods or hijacked sessions cannot maintain ongoing access.
 
-Bài thuộc chương **Khôi phục quyền truy cập** của module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**, nhằm **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Đây là kiến thức **bảo mật tổng quát**, không phụ thuộc ngôn ngữ lập trình, ứng dụng hoặc nhà cung cấp hệ thống định danh cụ thể.
+This lesson belongs to the **Access Recovery** chapter of module **SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION**, aiming to **understand the nature of multi-factor authentication and related factors**. This is **general security knowledge**, independent of specific programming languages, applications, or identity providers.
 
-**Mục tiêu học tập:** sau bài này, người học có thể thiết kế thứ tự khôi phục an toàn; phân biệt thông báo với chứng minh danh tính; xác định đúng phạm vi thu hồi authenticator, mã khôi phục, phiên và token; xử lý các tình huống phiên phân tán và liên kết SSO; cũng như kiểm thử kết quả thu hồi thay vì chỉ tin thông báo thành công.
+**Learning objectives:** after this lesson, learners can design a safe recovery sequence; distinguish notifications from identity proofing; scope revocation accurately across authenticators, recovery codes, sessions, and tokens; handle distributed sessions and SSO federation; and test revocation outcomes rather than merely trusting success messages.
 
-## 1. Ba khái niệm dễ bị nhầm khi khôi phục
+## 1. Three Concepts Easily Confused During Recovery
 
-| Khái niệm | Tác động chính | Không tự làm được điều gì? |
+| Concept | Primary effect | What does it NOT do automatically? |
 | --- | --- | --- |
-| **Khôi phục tài khoản** | Xác minh quyền sở hữu và thiết lập lại khả năng truy cập hợp lệ | Không mặc nhiên thu hồi mọi seed, passkey, session hay token cũ |
-| **Thu hồi yếu tố (factor revocation)** | Không còn chấp nhận authenticator/secret cụ thể để xác thực tương lai | Không tự đóng phiên đã đăng nhập bằng yếu tố đó |
-| **Vô hiệu hóa phiên (session invalidation)** | Làm cookie/session/token liên quan mất khả năng truy cập theo chính sách | Không tự ngăn authenticator cũ tạo lượt đăng nhập mới nếu nó vẫn active |
-| **Thông báo bảo mật** | Giúp chủ tài khoản phát hiện thay đổi và yêu cầu hỗ trợ | Không phải bằng chứng người nhận đã đồng ý, cũng không phải biện pháp thu hồi |
+| **Account recovery** | Verifies ownership and re-establishes valid access | Does not inherently revoke all old seeds, passkeys, sessions, or tokens |
+| **Factor revocation** | Stops accepting a specific authenticator/secret for future auth | Does not automatically terminate sessions already signed in with that factor |
+| **Session invalidation** | Causes related cookies/sessions/tokens to lose access per policy | Does not automatically stop an old authenticator from creating new logins if still active |
+| **Security notification** | Helps the account owner detect changes and request support | Neither proves recipient consent nor serves as a revocation action |
 
-Ví dụ: một người xóa TOTP của điện thoại cũ. Server từ chối mọi OTP mới tính bằng seed đó, nhưng một cookie phiên đã được cấp trước đây có thể **vẫn được chấp nhận**. Đây là trạng thái **factor đã thu hồi, phiên chưa thu hồi**.
+Example: someone removes their old phone's TOTP. The server rejects any new OTPs computed from that seed, yet a previously issued session cookie may **still be accepted**. That is a state of **factor revoked, session unrevoked**.
 
-Ngược lại, đăng xuất toàn bộ thiết bị có thể chặn phiên hiện tại nhưng **không vô hiệu seed cũ**. Người giữ seed và có điều kiện xác thực khác vẫn có thể tạo phiên mới.
+Conversely, signing out all devices may block active sessions yet **fail to invalidate the old seed**. Anyone holding the seed and satisfying other login conditions can create new sessions.
 
-**Bài học cốt lõi:** phải kiểm tra **cả khả năng xác thực tiếp theo và những quyền truy cập đã được cấp**.
+**Core lesson:** verify **both future authentication capability and already-granted access rights**.
 
-## 2. Mô hình đe dọa: mất thiết bị khác với mất quyền kiểm soát tài khoản
+## 2. Threat Model: Device Loss Differs from Loss of Account Control
 
-Trước khi quyết định thu hồi, cần đánh giá tình trạng thực tế. Không nên coi mọi yêu cầu “quên MFA” có cùng mức rủi ro.
+Before deciding revocation scope, assess the actual situation. Do not assign the same risk level to every “forgot MFA” request.
 
-| Tình huống | Giả định rủi ro | Hướng đánh giá |
+| Scenario | Risk assumption | Assessment direction |
 | --- | --- | --- |
-| **Điện thoại hỏng, không truy cập được** | Có thể chỉ mất tính sẵn sàng của authenticator | Xác minh recovery, thay yếu tố; đánh giá phiên theo chính sách |
-| **Điện thoại thất lạc không rõ ai giữ** | Thiết bị và phiên trên thiết bị có thể bị truy cập | Thu hồi authenticator bị mất và phiên thiết bị liên quan; cân nhắc phạm vi rộng hơn |
-| **Nghi seed TOTP hoặc recovery code bị sao chép** | Kẻ khác có thể tạo OTP hoặc dùng mã dự phòng | Thu hồi secret/mã cũ, rà soát phiên và thay đổi sau đăng nhập |
-| **Tài khoản email khôi phục bị chiếm** | Kênh thông báo và recovery có thể bị attacker đọc/điều khiển | Không dựa duy nhất vào email đó để xác minh hoặc thông báo |
-| **Kẻ tấn công đã đăng nhập, thêm passkey riêng** | Có persistence qua authenticator và phiên mới | Điều tra toàn bộ yếu tố mới, phiên, token và thay đổi bảo mật |
-| **Người dùng tự thay phương thức theo kế hoạch** | Thường không có dấu hiệu xâm nhập | Thực hiện có kiểm soát, bảo vệ yếu tố cũ trong thời gian chuyển tiếp phù hợp |
-| **Recovery do hỗ trợ thủ công** | Nguy cơ social engineering và vượt chính sách MFA | Kiểm danh tính độc lập, phân quyền hỗ trợ, phê duyệt và audit |
+| **Phone broken, inaccessible** | May only be a loss of authenticator availability | Verify recovery, replace factor; evaluate sessions per policy |
+| **Phone misplaced, holder unknown** | Device and sessions on device could be accessed | Revoke lost authenticator and device-linked sessions; consider broader scope |
+| **Suspected copied TOTP seed or recovery code** | Others could generate OTPs or use backup codes | Revoke old secrets/codes, inspect sessions and post-login changes |
+| **Recovery email compromised** | Notification and recovery channels readable/controlled by attacker | Never rely solely on that email to verify or notify |
+| **Attacker signed in, added rogue passkey** | Persistence exists via new authenticator and sessions | Investigate all new factors, sessions, tokens, and security changes |
+| **User intentionally swapping methods** | Usually shows no signs of intrusion | Execute with controls, protect old factor during appropriate transition window |
+| **Manual support-assisted recovery** | Risk of social engineering and bypassing MFA policy | Independent identity checks, support RBAC, approvals, and audit |
 
-Các tài sản cần bảo vệ không chỉ là màn hình đăng nhập: **authenticator đã đăng ký, seed TOTP/HOTP, số điện thoại/email xác thực, recovery codes, cookie phiên, access/refresh tokens, OAuth grants, thiết bị đáng tin và quyền quản trị**.
+Assets to protect extend beyond the login screen: **registered authenticators, TOTP/HOTP seeds, verification phone numbers/emails, recovery codes, session cookies, access/refresh tokens, OAuth grants, trusted devices, and admin permissions**.
 
-Đặc biệt, một kẻ tấn công có thể **khởi tạo yêu cầu recovery giả** để kích hoạt thông báo, đánh lừa bộ phận hỗ trợ hoặc ép nạn nhân cung cấp mã. Bởi vậy, thông báo phải rõ về trạng thái yêu cầu và hướng dẫn an toàn, nhưng **không thay thế việc xác minh quyền thực hiện recovery**.
+Specifically, an attacker might **initiate fake recovery requests** to trigger notifications, deceive support, or pressure the victim into handing over codes. Thus notifications must clearly state request status and safe guidance, while **never replacing verification of authority to perform recovery**.
 
-## 3. Luồng trạng thái khôi phục an toàn
+## 3. Secure Recovery State Flow
 
-Một quy trình tốt có trạng thái riêng cho **yêu cầu khôi phục**, thay vì chuyển trực tiếp từ “nhận được form” sang “đã thay MFA”.
+A sound workflow maintains dedicated state for the **recovery request**, rather than jumping straight from “form submitted” to “MFA replaced.”
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu recovery] --> B[Đánh giá chính sách, danh tính và rủi ro]
-    B --> C{Đủ bằng chứng và được phép?}
-    C -- Không --> D[Từ chối / xác minh bổ sung / hỗ trợ]
-    C -- Có --> E[Recovery pending, thông báo kênh đã tin]
-    E --> F{Chống gian lận hoặc thời gian chờ cần thiết?}
-    F -- Có --> G[Review / hạn chế quyền theo chính sách]
-    F -- Không --> H[Chấp thuận thay đổi]
+    A[Recovery request] --> B[Evaluate policy, identity, and risk]
+    B --> C{Sufficient evidence and permitted?}
+    C -- No --> D[Deny / extra verification / support]
+    C -- Yes --> E[Recovery pending, notify trusted channels]
+    E --> F{Anti-fraud or waiting period needed?}
+    F -- Yes --> G[Review / restrict privileges per policy]
+    F -- No --> H[Approve change]
     G --> H
-    H --> I[Thu hồi yếu tố cũ bị ảnh hưởng]
-    I --> J[Vô hiệu phiên/token liên quan]
-    J --> K[Đăng ký yếu tố mới và xác minh]
-    K --> L[Phiên mới có quyền phù hợp]
-    L --> M[Thông báo kết quả, audit, giám sát]
+    H --> I[Revoke affected old factors]
+    I --> J[Invalidate related sessions/tokens]
+    J --> K[Enroll and verify new factor]
+    K --> L[New session with appropriate privileges]
+    L --> M[Notify outcome, audit, monitor]
 ~~~
 
-Sơ đồ thể hiện **thứ tự kiểm soát logic**, không phải thứ tự bắt buộc của mọi giao dịch kỹ thuật. Một số hệ thống đăng ký yếu tố mới trong trạng thái hạn chế rồi **commit việc thay thế và thu hồi cũ** theo một quá trình được kiểm soát. Điều không được phép là **cấp quyền đầy đủ cho yếu tố mới trong khi yếu tố cũ bị nghi chiếm vẫn có quyền không kiểm soát**, hoặc phát thông báo thành công khi thu hồi thực tế chưa có hiệu lực.
+The diagram depicts **logical control ordering**, not a mandatory order for every technical transaction. Some systems enroll the new factor in a restricted state and then **commit the replacement and old revocation** through a controlled flow. What is unacceptable is **granting full privileges to the new factor while a suspected compromised old factor retains uncontrolled power**, or issuing success alerts when revocation has not actually taken effect.
 
-### Những điều kiện quan trọng
+### Critical Conditions
 
-- **Yêu cầu đang chờ** có ID, tài khoản, mục đích, thời hạn và trạng thái; không được dùng lại tùy tiện.
-- **Bằng chứng phục hồi** được xác minh theo chính sách, không chỉ xác thực quyền sở hữu email/số mới do người yêu cầu tự nhập.
-- **Chỉ bên được phép** chuyển trạng thái pending → approved/committed.
-- **Thông báo trước và sau** có nội dung, kênh và thời điểm phù hợp.
-- **Thu hồi và cấp mới** phải có cơ chế xử lý lỗi/partial completion rõ.
-- **Phiên recovery hạn chế** không được tự trở thành phiên toàn quyền chỉ vì tạo được authenticator mới.
+- **Pending requests** have an ID, account, purpose, expiration, and state; never arbitrarily reusable.
+- **Recovery evidence** is verified per policy, not merely checking control of a new email/number entered by the requester.
+- **Only authorized components** transition pending → approved/committed.
+- **Pre- and post-notifications** have appropriate content, channels, and timing.
+- **Revocation and re-issuance** handle errors/partial completion explicitly.
+- **Restricted recovery sessions** must never turn into full-privilege sessions just by creating a new authenticator.
 
-## 4. Thông báo khôi phục: phát hiện, không phải cấp phép
+## 4. Recovery Notifications: Detection, Not Authorization
 
-Thông báo là một lớp **phát hiện và phản ứng**. Nó giúp chủ tài khoản nhận ra yêu cầu hoặc thay đổi trái phép, kể cả khi họ không còn truy cập được authenticator chính.
+Notifications are a **detection and response** layer. They help owners recognize unauthorized requests or changes, even without access to their primary authenticator.
 
-Nên phân biệt ít nhất ba loại sự kiện:
+Distinguish at least three event stages:
 
-| Thời điểm | Mục đích thông báo | Lưu ý |
+| Timing | Notification purpose | Notes |
 | --- | --- | --- |
-| **Khi yêu cầu recovery được mở** | Cảnh báo có người đang tìm cách khôi phục | Không tuyên bố đã đổi yếu tố nếu chưa thực hiện |
-| **Khi thay đổi được chấp thuận hoặc bắt đầu có hiệu lực** | Cho biết những yếu tố/phiên sẽ bị ảnh hưởng | Nêu rõ hướng phản ứng an toàn |
-| **Khi hoàn tất hoặc bị hủy** | Giúp đối soát trạng thái cuối | Không gửi seed, OTP, recovery code hoặc token |
+| **When recovery request opens** | Warn that someone is attempting recovery | Do not claim factors changed before execution |
+| **When change is approved or takes effect** | Indicate which factors/sessions will be affected | Clearly state safe reaction steps |
+| **When completed or cancelled** | Enable reconciliation of final state | Never include seeds, OTPs, recovery codes, or tokens |
 
-Không phải mọi hệ thống đều cần gửi cả ba thông báo tới mọi kênh. Tần suất và nội dung cần cân nhắc **độ nhạy thao tác, tránh spam, khả năng liên hệ và quyền riêng tư**.
+Not every system needs all three alerts across every channel. Frequency and content should weigh **action sensitivity, anti-spam, reachability, and privacy**.
 
-### Thông báo không được tự chứng minh quyền sở hữu
+### Notifications Cannot Prove Ownership by Themselves
 
-Nếu attacker kiểm soát email khôi phục, họ cũng có thể **đọc, xóa hoặc trả lời thông báo**. Vì vậy:
+If an attacker controls the recovery email, they can **read, delete, or reply to alerts**. Thus:
 
-- Việc email gửi thành công **không chứng minh chủ tài khoản đã nhận**.
-- Việc có người bấm một liên kết trong email **không mặc nhiên chứng minh danh tính**, đặc biệt khi kênh đã bị nghi chiếm.
-- Việc không có phản đối trong một khoảng thời gian **không tự biến yêu cầu rủi ro cao thành hợp lệ**.
-- Thông báo tới **chính địa chỉ vừa đổi** không thay thế việc cảnh báo qua **kênh cũ còn tin cậy**.
-- Với recovery rủi ro cao, có thể cần **điều kiện xác minh độc lập, thời gian chờ hoặc phê duyệt tăng cường**.
+- Successful email delivery **does not prove the account owner received it**.
+- Someone clicking a link in an email **does not inherently prove identity**, especially if the channel is suspected compromised.
+- Silence over a period **does not turn a high-risk request into a valid one**.
+- Notifying **solely the newly changed address** does not replace alerting via **still-trusted old channels**.
+- High-risk recovery may require **independent verification, waiting periods, or enhanced approval**.
 
-**Tách hai câu hỏi:** *Ai được quyền thực hiện recovery?* và *Ai cần biết recovery đã xảy ra?*
+**Separate two questions:** *Who is authorized to execute recovery?* and *Who needs to know recovery happened?*
 
-## 5. Chọn kênh thông báo và nội dung phù hợp
+## 5. Choosing Appropriate Notification Channels and Content
 
-Các kênh có thể gồm email cũ đã xác minh, ứng dụng/thiết bị đã đăng ký, thông báo bảo mật nội bộ, số điện thoại liên hệ hoặc kênh hỗ trợ doanh nghiệp đã được xác thực. Mỗi kênh có rủi ro riêng.
+Channels may include pre-verified old emails, registered apps/devices, internal security notices, contact phone numbers, or verified enterprise support contacts. Each carries its own risks.
 
-| Kênh | Lợi ích | Giới hạn |
+| Channel | Benefits | Limitations |
 | --- | --- | --- |
-| **Email cũ** | Chủ tài khoản có thể thấy thay đổi kênh recovery | Email có thể bị chiếm hoặc đã mất quyền truy cập |
-| **Thông báo trong phiên/ứng dụng** | Hiển thị bối cảnh và lịch sử bảo mật | Phiên hiện tại có thể bị chiếm hoặc sẽ bị thu hồi |
-| **Thiết bị xác thực còn tin cậy** | Có thể liên hệ kênh độc lập | Thiết bị đã mất hoặc thông báo có thể bị giả |
-| **SMS đến số cũ** | Dễ tiếp cận một số nhóm người dùng | SIM swap, chuyển số và lộ nội dung trên thiết bị |
-| **Hỗ trợ/đầu mối tổ chức** | Có cơ chế xác minh và escalation | Nhân viên có thể bị social engineering nếu quy trình yếu |
+| **Old email** | Owner can spot recovery channel changes | Email may be hijacked or inaccessible |
+| **In-session / in-app alerts** | Displays context and security history | Current session could be hijacked or about to be revoked |
+| **Remaining trusted authenticator device** | Can reach an independent channel | Device lost or alerts could be spoofed |
+| **SMS to old number** | Accessible to some user groups | SIM swap, porting, and lock-screen exposure |
+| **Support / organizational contact** | Supports escalation and verification | Staff vulnerable to social engineering if process is weak |
 
-**Nguyên tắc ưu tiên:** dùng những kênh **đã được xác lập trước yêu cầu recovery** và còn có căn cứ tin cậy; không chỉ dùng một kênh mới do người yêu cầu cung cấp.
+**Priority rule:** use channels **established prior to the recovery request** with reasonable trust; never rely solely on a new channel provided by the requester.
 
-### Thông báo nên nói gì?
+### What Should Notifications Say?
 
-- **Loại sự kiện:** yêu cầu khôi phục, xóa authenticator, thay email, đăng xuất phiên hay hoàn tất khôi phục.
-- **Thời điểm** và ứng dụng/tài khoản liên quan, với dữ liệu cá nhân được hạn chế phù hợp.
-- **Trạng thái thực:** đang chờ, đã được chấp thuận, đã hoàn tất hoặc bị từ chối.
-- **Tác động:** yếu tố nào bị thay thế (mô tả không nhạy cảm), những thiết bị/phiên nào có thể phải đăng nhập lại.
-- **Nếu không phải bạn:** hướng dẫn tự truy cập ứng dụng/trang chính thức hoặc đầu mối hỗ trợ được xác minh.
-- **Không bao giờ yêu cầu:** đọc OTP, gửi QR/seed, recovery code, mật khẩu hoặc xác nhận push do người khác khởi tạo.
+- **Event type:** recovery requested, authenticator removed, email changed, sessions signed out, or recovery finished.
+- **Timestamp** and affected app/account, appropriately minimizing personal data.
+- **Actual status:** pending, approved, completed, or denied.
+- **Impact:** which factor was replaced (non-sensitive description), which devices/sessions might require re-login.
+- **If not you:** instruct users to open the official app/site themselves or contact verified support channels.
+- **Never request:** reading OTPs, sending QRs/seeds, recovery codes, passwords, or approving push prompts initiated by others.
 
-Tránh đưa **liên kết chứa token nhạy cảm** hoặc dữ liệu đủ để tiếp quản tài khoản vào thông báo. Nếu cần liên kết đến trang trạng thái, nên yêu cầu xác thực thích hợp trước khi cho phép thay đổi bảo mật; có thể hướng dẫn người dùng **tự mở ứng dụng/trang đã biết** thay vì tin đường dẫn trong thông điệp bất ngờ.
+Avoid putting **links containing sensitive tokens** or takeover-capable data inside notifications. Status-page links should require appropriate authentication before security changes; guide users to **open known apps/sites directly** rather than trusting links in unexpected messages.
 
-## 6. Tránh lộ thông tin và tạo công cụ quấy rối qua recovery
+## 6. Avoiding Information Leaks and Harassment via Recovery
 
-Thông báo recovery có thể bị lạm dụng nếu người không xác thực được tài khoản cũng có thể kích hoạt hàng loạt yêu cầu.
+Recovery alerts can be abused if unauthenticated parties can trigger them in bulk.
 
-### Ba nguy cơ
+### Three Risks
 
-1. **Account enumeration:** thông báo khác biệt quá rõ có thể giúp đoán tài khoản có tồn tại hay không.
-2. **Notification bombing:** gửi lặp SMS/email/push khiến chủ tài khoản mệt mỏi, mất cảnh giác hoặc khó phân biệt cảnh báo thật.
-3. **Social engineering:** attacker gọi giả danh hỗ trợ, lấy chính thông báo recovery làm bằng chứng “hệ thống đang gặp lỗi”.
+1. **Account enumeration:** overly distinct responses reveal whether an account exists.
+2. **Notification bombing:** flooding SMS/email/push fatigues owners, numbs vigilance, or obscures genuine alerts.
+3. **Social engineering:** attackers impersonate support and cite the recovery alert itself as proof that “the system is malfunctioning.”
 
-### Các kiểm soát
+### Controls
 
-- Đối với giao diện chưa xác thực, dùng **phản hồi không tiết lộ sự tồn tại tài khoản** khi thích hợp.
-- Giới hạn yêu cầu theo tài khoản/nguồn/hành vi, có chống tự động hóa và giám sát.
-- Gộp hoặc giới hạn thông báo giống nhau mà **không bỏ những cảnh báo quan trọng về thay đổi đã có hiệu lực**.
-- Có cách **từ chối/báo cáo yêu cầu trái phép**, nhưng nút đó không được tự trở thành một kênh chiếm tài khoản.
-- Không đưa OTP, đường reset có quyền quá rộng hoặc thông tin định danh dư thừa vào email/SMS.
-- Không để hỗ trợ dùng một “mã sự cố” từ email như bằng chứng sở hữu tài khoản nếu mã đó không được thiết kế cho việc xác minh.
+- On unauthenticated interfaces, use **responses that do not disclose account existence** where appropriate.
+- Rate limit requests by account/source/behavior with anti-automation and monitoring.
+- Coalesce or throttle identical notices without **suppressing critical alerts for active changes**.
+- Provide a way to **reject/report unauthorized requests**, ensuring that button cannot itself become an account-takeover vector.
+- Omit OTPs, overly privileged reset links, or excess PII from emails/SMS.
+- Do not let support accept an “incident code” from an email as ownership proof if that code was not designed for verification.
 
-**Giảm spam không có nghĩa được tắt cảnh báo về một thay đổi bảo mật quan trọng.** Cần thiết kế phân loại ưu tiên và giới hạn gửi một cách có trách nhiệm.
+**Curbing spam does not mean disabling alerts for critical security changes.** Design prioritization and responsible delivery throttling.
 
-## 7. Thu hồi yếu tố: cần biết chính xác đang thu hồi gì
+## 7. Factor Revocation: Know Exactly What You Are Revoking
 
-Một tài khoản có thể đăng ký **nhiều authenticator độc lập**. Khi thu hồi, hệ thống phải định danh đúng yếu tố và loại bí mật/cơ chế tương ứng.
+An account can hold **multiple independent authenticators**. When revoking, identify the exact factor and its underlying secret/mechanism.
 
-| Phương thức | Đối tượng cần thu hồi | Kiểm tra sau thu hồi |
+| Method | Object to revoke | Post-revocation verification |
 | --- | --- | --- |
-| **TOTP/HOTP** | Shared secret/seed và trạng thái factor | OTP mới tính bằng seed cũ không còn được chấp nhận |
-| **Khóa FIDO/WebAuthn/passkey** | Credential ID/public key registration tại RP | Assertion ký bằng credential đã thu hồi bị từ chối |
-| **Push MFA** | Thiết bị/ứng dụng đăng ký và khóa hoặc kênh ràng buộc | Thiết bị cũ không phê duyệt được challenge mới |
-| **SMS OTP** | Số/kênh nhận mã đã đăng ký cho mục đích MFA | Mã không còn được gửi/nhận để xác thực qua số cũ |
-| **Email OTP/recovery** | Kênh email hoặc quyền dùng email đó cho xác minh/khôi phục | Email cũ không tiếp tục là đường recovery nếu bị thu hồi |
-| **Recovery codes** | Bộ mã hoặc từng mã dự phòng chưa dùng | Mã cũ không thể dùng lại; bộ mới được cấp an toàn |
-| **Authenticator dự phòng** | Từng thiết bị/credential theo danh sách đăng ký | Chỉ những yếu tố cần thu hồi bị vô hiệu |
+| **TOTP/HOTP** | Shared secret/seed and factor state | New OTPs computed with old seed are rejected |
+| **FIDO/WebAuthn/passkey** | Credential ID/public key registration at RP | Assertions signed with revoked credential are rejected |
+| **Push MFA** | Registered device/app and binding key or channel | Old device cannot approve new challenges |
+| **SMS OTP** | Registered phone number/channel for MFA | Codes no longer delivered/accepted via old number |
+| **Email OTP/recovery** | Email channel or recovery/verification authority | Old email ceases acting as recovery path if revoked |
+| **Recovery codes** | Unused backup code batch or individual codes | Old codes unusable; new batch issued safely |
+| **Backup authenticators** | Individual devices/credentials in enrollment list | Only targeted factors invalidated |
 
-**Thu hồi passkey tại RP** là xóa/vô hiệu **đăng ký credential của dịch vụ**, không mặc nhiên xóa bản passkey trên mọi thiết bị đồng bộ của người dùng. Người dùng có thể vẫn nhìn thấy mục passkey trong trình quản lý, nhưng **RP phải từ chối chữ ký của credential đã revoked**.
+**Revoking a passkey at the RP** deletes/disables **the service's credential registration**—it does not automatically wipe synced passkey entries across user devices. Users may still see the passkey entry in their manager, yet **the RP must reject signatures from revoked credentials**.
 
-**Thu hồi TOTP seed** không có nghĩa chờ mã OTP hiện tại hết hạn. Seed cũ vẫn sinh mã tương lai cho đến khi verifier ngừng chấp nhận nó.
+**Revoking a TOTP seed** does not mean waiting for the current OTP window to expire. The old seed keeps generating future codes until the verifier stops accepting it.
 
-### Không xóa nhầm toàn bộ phương thức tốt
+### Do Not Accidentally Wipe Good Methods
 
-Nếu người dùng chỉ mất một khóa bảo mật nhưng vẫn giữ khóa dự phòng, chính sách có thể thu hồi **riêng credential của khóa mất** mà không bắt họ thay mọi khóa còn tin cậy. Ngược lại, nếu có dấu hiệu attacker thêm nhiều credential trái phép hoặc toàn tài khoản đã bị chiếm, cần xem xét thu hồi **tất cả yếu tố không thể xác minh nguồn gốc tin cậy** và yêu cầu đăng ký lại có kiểm soát.
+If a user merely lost one security key while retaining a backup key, policy may revoke **only the lost key's credential** without forcing replacement of trusted keys. Conversely, if signs show an attacker added rogue credentials or compromised the entire account, consider revoking **all factors whose trusted origin cannot be verified** and requiring controlled re-enrollment.
 
-## 8. Thu hồi phải có hiệu lực ở phía verifier
+## 8. Revocation Must Take Effect at the Verifier
 
-Một trạng thái giao diện **“Đã xóa phương thức MFA”** không đủ để chứng minh thực sự thu hồi.
+A UI banner saying **“MFA method removed”** does not prove real revocation.
 
-Các thuộc tính cần có:
+Required properties:
 
-1. Mỗi yếu tố có **định danh và trạng thái** riêng: pending, active, revoked, replaced hoặc tương đương.
-2. Verifier kiểm **trạng thái hiện tại** trước khi chấp nhận OTP, assertion hoặc push response.
-3. Những **challenge đang chờ** gắn với yếu tố bị thu hồi cũng được hủy hoặc bị từ chối.
-4. Thao tác thu hồi được xử lý **nhất quán** qua các node, cache và hệ thống vệ tinh.
-5. Việc **khôi phục database từ bản backup cũ** không được vô tình kích hoạt lại yếu tố đã revoked.
-6. Việc đăng ký yếu tố mới có **xác minh và binding** phù hợp, không tái sử dụng seed bị nghi lộ.
-7. Sự kiện thu hồi có audit, nhưng không ghi seed, OTP, khóa riêng hoặc recovery code.
+1. Each factor has a distinct **identifier and state**: pending, active, revoked, replaced, or equivalent.
+2. Verifiers check **current state** before accepting OTPs, assertions, or push responses.
+3. **Pending challenges** tied to a revoked factor are also cancelled or rejected.
+4. Revocation propagates **consistently** across nodes, caches, and satellite systems.
+5. **Restoring a database from an old backup** must never resurrect revoked factors.
+6. Enrolling new factors requires proper **verification and binding**, never reusing suspected exposed seeds.
+7. Revocation events are audited without logging seeds, OTPs, private keys, or recovery codes.
 
 ~~~text
 factor_id: factor-EXAMPLE-04
@@ -192,437 +192,437 @@ account_id: account-EXAMPLE
 state: active
 revoked_at: null
 
-Sau quyết định thu hồi:
+After revocation decision:
 state: revoked
-revoked_at: <mốc thời gian>
+revoked_at: <timestamp>
 reason: recovery_lost_device
 
-Bất kỳ lần xác minh sau đó:
+Any subsequent verification:
   require state == active
-  nếu khác active -> reject
+  if not active -> reject
 ~~~
 
-Ví dụ chỉ minh họa **trạng thái nghiệp vụ**, không phải cấu trúc lưu trữ bắt buộc hay cú pháp của một hệ thống cụ thể.
+This example illustrates **business state** only, not a mandatory storage schema or system syntax.
 
-### Điều cần lưu ý khi đổi đồng thời
+### Concurrency Considerations
 
-Nếu một request OTP bắt đầu kiểm ngay lúc một phiên thu hồi yếu tố được commit, hệ thống cần quy định **điểm có hiệu lực** và cách xử lý cạnh tranh. Những hành động nhạy cảm phải **kiểm lại assurance/quyền trước khi thực thi**, để challenge đã kiểm tra một phần không tiếp tục cho quyền vượt quá chính sách.
+If an OTP check begins right as a factor revocation commits, the system must define the **effective cutoff point** and handle contention. Sensitive actions must **re-check assurance/permissions prior to execution** so a partially verified challenge never grants privileges violating policy.
 
-## 9. Thu hồi yếu tố cũ không tự đóng phiên đang hoạt động
+## 9. Revoking Old Factors Does Not Automatically Close Active Sessions
 
-Sau khi một người đăng nhập bằng MFA, dịch vụ thường cấp **cookie phiên hoặc token**. Những bằng chứng này có thể tiếp tục hoạt động mà không yêu cầu OTP cho mỗi request.
+After MFA login, services typically issue **session cookies or tokens**. Those artifacts often remain valid without re-prompting OTP on every request.
 
-Giả sử điện thoại bị mất chứa:
+Suppose a lost phone holds:
 
-- Một ứng dụng TOTP.
-- Một ứng dụng dịch vụ đã đăng nhập.
-- Một hoặc nhiều **refresh token** còn hiệu lực.
+- A TOTP app.
+- A logged-in service app.
+- One or more valid **refresh tokens**.
 
-Khi chỉ thu hồi seed TOTP, người giữ điện thoại có thể **không cần nhập OTP mới** để tiếp tục dùng phiên đã có. Chính vì thế, quy trình recovery phải quyết định riêng **phiên và token nào cần bị vô hiệu hóa**.
+If only the TOTP seed is revoked, someone holding the phone **needs no new OTP** to keep using the existing session. Therefore, recovery workflows must separately decide **which sessions and tokens to invalidate**.
 
-### Các lớp cần phân biệt
+### Layers to Distinguish
 
-| Đối tượng | Ví dụ | Ý nghĩa của thu hồi |
+| Object | Example | Meaning of revocation |
 | --- | --- | --- |
-| **Server-side session ID** | Cookie opaque trỏ đến session store | Session bị đánh dấu revoked hoặc xóa hiệu lực ở server |
-| **Cookie browser** | Cookie mang session ID | Xóa cookie trên browser hiện tại giúp UX, **không thay việc thu hồi server-side** |
-| **Access token** | Token API ngắn hạn hoặc JWT | Cần cơ chế hết hạn/thu hồi/kiểm phiên tương ứng |
-| **Refresh token** | Token dùng cấp access token mới | Phải vô hiệu hóa các refresh token liên quan, có thể cả token family |
-| **Phiên trên thiết bị** | App mobile, desktop, browser khác | Cần tìm những phiên liên quan tới thiết bị hoặc sự cố |
-| **OAuth grant** | Ủy quyền cho ứng dụng bên thứ ba | Không tự mất hiệu lực khi đổi TOTP; đánh giá có cần thu hồi riêng |
-| **Remembered/trusted device** | Cơ chế ghi nhớ thiết bị hoặc miễn hỏi lại MFA | Xóa trust nếu thiết bị mất hoặc bị nghi chiếm |
+| **Server-side session ID** | Opaque cookie pointing to session store | Session marked revoked or purged server-side |
+| **Browser cookie** | Cookie carrying session ID | Clearing cookies in the current browser helps UX, **does not replace server-side revocation** |
+| **Access token** | Short-lived API token or JWT | Needs corresponding expiration/revocation/session check |
+| **Refresh token** | Token used to mint new access tokens | Must invalidate related refresh tokens, potentially entire token families |
+| **Device sessions** | Mobile, desktop apps, other browsers | Locate sessions linked to the device or incident |
+| **OAuth grants** | Third-party app authorizations | Do not auto-expire on TOTP change; evaluate separate revocation |
+| **Remembered/trusted devices** | Device memory or MFA suppression grants | Clear trust if device is lost or suspected compromised |
 
-**Không nhầm cookie bị xóa trong một tab với mọi phiên toàn hệ thống đã bị thu hồi.** Trách nhiệm thu hồi nằm ở phía dịch vụ hoặc authorization/session server có quyền quyết định token còn hợp lệ.
+**Do not confuse clearing a cookie in one tab with revoking all sessions system-wide.** Revocation authority lies with the service or authorization/session server governing token validity.
 
-## 10. Xác định phạm vi “phiên liên quan”
+## 10. Scoping “Related Sessions”
 
-Không phải mọi sự cố đều cần xóa toàn bộ phiên, nhưng **không được thu hồi quá hẹp** khi tài khoản thực sự có dấu hiệu bị chiếm.
+Not every incident demands wiping every session, yet **never scope too narrowly** when real takeover indicators exist.
 
-| Trường hợp | Phạm vi tối thiểu cần đánh giá | Có thể mở rộng khi nào? |
+| Case | Minimum scope to evaluate | When to expand? |
 | --- | --- | --- |
-| **Mất điện thoại chỉ chứa authenticator** | Credential trên điện thoại, phiên của thiết bị nếu có | Khi không chắc thiết bị có phiên/secret khác |
-| **Mất điện thoại có ứng dụng đang đăng nhập** | Phiên/token trên thiết bị và authenticator bị mất | Nếu có dấu hiệu đăng nhập lạ, token bị sao chép hoặc thay đổi bảo mật |
-| **Nghi TOTP seed bị lộ** | Seed, challenge đang chờ, phiên có nguồn gốc/hoạt động đáng ngờ | Nếu không thể phân biệt phiên hợp lệ và trái phép |
-| **Recovery do chủ tài khoản yêu cầu, không có dấu hiệu xâm nhập** | Những phiên/phương thức bị chính sách thay thế | Nếu chính sách ngành hoặc mức quyền yêu cầu tái xác thực toàn bộ |
-| **Bằng chứng tài khoản đã bị chiếm** | Toàn bộ phiên người dùng, refresh tokens, credential trái phép và grants liên quan | Có thể mở rộng tới ứng dụng liên kết và tài khoản khác bị ảnh hưởng |
-| **Thay chính sách đặc quyền hoặc revoke admin** | Phiên/token mang đặc quyền bị thu hồi | Nếu phát hiện cấp quyền rộng, token khác hoặc service identities liên quan |
+| **Lost phone holding only authenticator** | Credentials on phone, device sessions if any | When unsure if device holds other sessions/secrets |
+| **Lost phone with logged-in apps** | Sessions/tokens on device and lost authenticator | Signs of unfamiliar logins, copied tokens, or security changes |
+| **Suspected TOTP seed leak** | Seed, pending challenges, suspiciously sourced/active sessions | When unable to separate valid from rogue sessions |
+| **Owner-requested recovery, no intrusion signs** | Sessions/methods replaced per policy | If industry policy or privilege tier demands full reauth |
+| **Evidence of account takeover** | All user sessions, refresh tokens, rogue credentials, and grants | Expand to federated apps and other affected accounts |
+| **Privileged policy change or admin revocation** | Privileged sessions/tokens revoked | If broad grants, extra tokens, or related service identities found |
 
-**Phạm vi dựa trên bằng chứng rủi ro.** Với sự cố nghi chiếm tài khoản nặng, **đăng xuất tất cả phiên và thu hồi token liên quan** thường phù hợp. Với một thay đổi có kiểm soát không có dấu hiệu xâm nhập, có thể giữ những phiên còn tin cậy theo chính sách.
+**Risk-evidence-driven scoping:** for severe takeover suspicions, **signing out all sessions and revoking related tokens** is usually warranted. For controlled swaps lacking intrusion signs, trusted sessions may remain per policy.
 
-Điểm bắt buộc là phải nêu rõ **phiên nào được giữ, phiên nào bị đóng, vì sao**, không đơn giản coi mọi trường hợp “đổi MFA” là hành động giống nhau.
+Crucially, specify **which sessions stay, which close, and why**, rather than treating every “MFA change” identically.
 
-## 11. Thiết kế vô hiệu hóa phiên và token
+## 11. Designing Session and Token Invalidation
 
-### Phiên server-side
+### Server-Side Sessions
 
-Với cookie chứa ID ngẫu nhiên tham chiếu tới session store, dịch vụ có thể:
+With cookies holding random IDs pointing to a session store, services can:
 
-1. Xác định các session thuộc tài khoản/thiết bị hoặc sự kiện cần thu hồi.
-2. Đánh dấu **revoked** hoặc xóa hiệu lực của session IDs.
-3. Bảo đảm mọi request tiếp theo **kiểm trạng thái hiện tại**, không chỉ tin cookie.
-4. Đóng quyền step-up/assurance gắn với phiên bị thu hồi.
-5. Phát hành phiên mới sau recovery bằng **session ID mới**, mức bảo đảm và thời hạn phù hợp.
+1. Identify sessions belonging to the target account/device or event.
+2. Mark session IDs **revoked** or delete validity.
+3. Ensure every subsequent request **checks current state**, not trusting cookies alone.
+4. Close step-up/assurance elevations bound to revoked sessions.
+5. Issue fresh post-recovery sessions with a **new session ID**, proper assurance level, and lifetime.
 
-### Access token tự chứa
+### Self-Contained Access Tokens
 
-Nếu API chấp nhận JWT **không tra trạng thái server**, token cũ đã phát hành có thể còn hiệu lực tới khi hết hạn, dù tài khoản vừa recovery.
+If APIs accept JWTs **without server-side state lookup**, old tokens remain valid until expiration even after recovery.
 
-Các phương án cần đánh giá:
+Options to assess:
 
-- **Access token có thời hạn ngắn**; hiểu rõ cửa sổ phơi nhiễm còn lại.
-- **Introspection** hoặc kiểm trạng thái khi chính sách yêu cầu thu hồi gần thời gian thực.
-- **Denylist** theo token ID hoặc **session/account version** được resource server kiểm.
-- Thu hồi **refresh token/token family**, không để tiếp tục cấp access token mới.
-- Chặn hoặc hạn chế các API nhạy cảm theo trạng thái sự cố/recovery.
+- **Short-lived access tokens**; understand remaining exposure windows.
+- **Introspection** or state checks when near-real-time revocation is mandated.
+- **Denylists** by token ID or **session/account version** verified by resource servers.
+- Revoking **refresh tokens/token families** to halt minting new access tokens.
+- Blocking or throttling sensitive APIs based on incident/recovery state.
 
-**Không thể hứa “thu hồi tức thì” khi resource server vẫn chấp nhận một JWT offline chưa hết hạn mà không kiểm bất kỳ trạng thái thu hồi nào.** Thiết kế phải nói rõ độ trễ thu hồi chấp nhận được và cơ chế để đạt mục tiêu đó.
+**Never promise “instant revocation” while resource servers accept unexpired offline JWTs without checking revocation state.** Designs must state acceptable revocation latency and mechanisms achieving it.
 
-### Token và phiên khác
+### Other Tokens and Sessions
 
-Ngoài cookie đăng nhập, hệ thống có thể có:
+Beyond login cookies, systems may hold:
 
-- OAuth access/refresh tokens của ứng dụng bên thứ ba.
-- Token mobile hoặc desktop lâu hạn.
-- Session của ứng dụng khác cùng tổ chức.
-- API tokens do người dùng tạo, có quyền rộng.
-- Các remembered-device grants và step-up permissions.
+- Third-party OAuth access/refresh tokens.
+- Long-lived mobile or desktop tokens.
+- Sessions in sister applications within the organization.
+- Broadly scoped user-generated API tokens.
+- Remembered-device grants and step-up permissions.
 
-Không cần thu hồi **mọi service account của tổ chức** chỉ vì một người dùng mất điện thoại. Nhưng phải rà soát **các quyền đã được cấp dưới danh tính hoặc phiên bị ảnh hưởng**. Với sự cố quyền cao, phạm vi điều tra có thể rộng hơn tài khoản người dùng ban đầu.
+You need not revoke **every organizational service account** just because one user lost a phone. Yet inspect **grants issued under the affected identity or session**. For high-privilege incidents, investigation scope may widen beyond the initial account.
 
-## 12. Recovery trong SSO/federation: IdP khác RP
+## 12. Recovery in SSO/Federation: IdP Differs from RP
 
-Trong hệ thống đăng nhập tập trung, **Identity Provider (IdP)** xác thực người dùng, còn mỗi **Relying Party/Service Provider (RP/SP)** có thể tạo **phiên ứng dụng riêng**.
+In centralized sign-in, the **Identity Provider (IdP)** authenticates users while each **Relying Party/Service Provider (RP/SP)** may maintain **its own app session**.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> I[IdP: tài khoản và MFA]
-    I --> A[Ứng dụng A / phiên A]
-    I --> B[Ứng dụng B / phiên B]
-    I --> C[Ứng dụng C / phiên C]
-    I --> R[Recovery: thu hồi yếu tố]
-    R -.->|Cần cơ chế phối hợp| A
-    R -.->|Cần cơ chế phối hợp| B
-    R -.->|Cần cơ chế phối hợp| C
+    U[User] --> I[IdP: account and MFA]
+    I --> A[App A / session A]
+    I --> B[App B / session B]
+    I --> C[App C / session C]
+    I --> R[Recovery: factor revocation]
+    R -.->|Coordination needed| A
+    R -.->|Coordination needed| B
+    R -.->|Coordination needed| C
 ~~~
 
-Khi thu hồi một authenticator tại IdP:
+When revoking an authenticator at the IdP:
 
-- IdP có thể ngừng chấp nhận authenticator cũ cho **lần đăng nhập mới**.
-- Phiên hiện tại của IdP có thể bị thu hồi theo chính sách.
-- Các RP có thể **vẫn còn cookie phiên riêng** hoặc access token đã cấp trước đó.
-- Không được giả định rằng đổi MFA tại IdP **tự động** đăng xuất người dùng khỏi mọi ứng dụng.
+- The IdP stops accepting the old authenticator for **new sign-ins**.
+- Current IdP sessions can be revoked per policy.
+- RPs may **still retain local session cookies** or previously issued access tokens.
+- Never assume changing MFA at the IdP **automatically** signs users out of every app.
 
-### Kiểm soát liên kết phù hợp
+### Appropriate Federated Controls
 
-- Xác định các ứng dụng nào cần biết sự kiện **recovery, credential revoked, session revoked hoặc account compromised**.
-- Dùng cơ chế federation/logout/event phù hợp mà các bên **thực sự hỗ trợ và kiểm chứng**.
-- Với **OpenID Connect**, có thể xem xét các cơ chế như **back-channel logout** hoặc những phương thức quản lý phiên/sự kiện tương thích.
-- Với **SAML**, xem xét khả năng **Single Logout** và trạng thái phiên SP; không mặc định mọi SP triển khai đầy đủ.
-- Với OAuth, kiểm soát hiệu lực token và **token revocation** phù hợp kiến trúc.
-- Mỗi RP vẫn phải tự **thu hồi hoặc kiểm lại phiên của chính mình**, đặc biệt với tài nguyên nhạy cảm.
+- Identify which apps must learn of **recovery, credential revoked, session revoked, or account compromised** events.
+- Use supported, verified federation/logout/event mechanisms.
+- With **OpenID Connect**, evaluate mechanisms like **back-channel logout** or compatible session/event methods.
+- With **SAML**, evaluate **Single Logout** and SP session state; do not assume all SPs implement it fully.
+- With OAuth, control token lifetimes and **token revocation** matching architecture.
+- Each RP must still **revoke or re-verify its own sessions**, especially for sensitive resources.
 
-**Đừng nhầm “người dùng phải MFA lại tại IdP” với “mọi phiên RP cũ đã bị vô hiệu hóa”.** Hai kết quả này phải được kiểm thử riêng.
+**Do not confuse “user must redo MFA at IdP” with “all old RP sessions are invalidated.”** Test both outcomes independently.
 
-## 13. Recovery session phải bị giới hạn quyền
+## 13. Recovery Sessions Must Be Scope-Restricted
 
-Để người dùng đang mất authenticator có thể thiết lập lại yếu tố, hệ thống thường cần một **phiên khôi phục tạm**. Phiên này có thể đã qua một số bước xác minh, nhưng **không nên tự đồng nhất với phiên đăng nhập toàn quyền**.
+To let a user missing authenticators reconfigure factors, systems often need a **temporary recovery session**. This session passed some checks, yet **must not equate to a full login session**.
 
-| Khả năng | Trong recovery session |
+| Capability | Inside recovery session |
 | --- | --- |
-| Xem trạng thái yêu cầu khôi phục của chính mình | Có thể cho phép sau xác minh phù hợp |
-| Đăng ký authenticator thay thế trong luồng đã duyệt | Cho phép theo phạm vi kiểm soát |
-| Xem dữ liệu nhạy cảm toàn tài khoản | Không mặc nhiên |
-| Xuất dữ liệu, chuyển tiền, cấp vai trò | Không cho phép chỉ vì có recovery session |
-| Tạo API token quyền rộng | Không mặc nhiên |
-| Xem hoặc xuất seed/QR cũ | Không |
-| Vô hiệu cơ chế giám sát và thông báo | Không |
+| View own recovery request status | Permitted after appropriate verification |
+| Register replacement authenticator in approved flow | Permitted within controlled scope |
+| View sensitive full-account data | Not by default |
+| Export data, transfer funds, grant roles | Disallowed solely on recovery session |
+| Mint broad API tokens | Not by default |
+| View or export old seeds/QRs | No |
+| Disable monitoring and alerts | No |
 
-Khi khôi phục thành công:
+Upon successful recovery:
 
-1. Xác minh **authenticator mới thực sự được đăng ký và kiểm tra**, không chỉ nhận yêu cầu.
-2. Cắt quyền của authenticator/secret cũ cần thu hồi.
-3. Vô hiệu các phiên/token liên quan.
-4. Cấp **session ID mới** với mức xác thực phù hợp; có thể cần xác thực lại hoàn chỉnh trước thao tác rủi ro cao.
-5. Vô hiệu **challenge, liên kết và recovery session** tạm đã tiêu thụ.
-6. Gửi thông báo hoàn tất và lưu audit.
+1. Verify **the new authenticator is genuinely enrolled and tested**, not merely requested.
+2. Cut privileges of old authenticators/secrets slated for revocation.
+3. Invalidate related sessions/tokens.
+4. Issue a **new session ID** matching actual assurance; require full reauth before high-risk actions if needed.
+5. Invalidate consumed temporary **challenges, links, and recovery sessions**.
+6. Send completion notices and record audits.
 
-Nếu chỉ dùng email khôi phục để tạo yếu tố mới, **không được tự suy luận** mức bảo đảm của phiên mới tương đương một lần phishing-resistant MFA. Phải kiểm đúng chính sách bảo đảm và phương thức thực sự đã sử dụng.
+If recovery used only email to create a new factor, **never infer** the new session equals phishing-resistant MFA. Enforce actual assurance policy matching the method used.
 
-## 14. Phòng tránh lỗi đồng thời và trạng thái thu hồi không nhất quán
+## 14. Preventing Concurrency Bugs and Inconsistent Revocation State
 
-Trong một hệ thống phân tán, recovery có thể tác động đến nhiều kho và dịch vụ. Có những lỗi khó phát hiện:
+In distributed systems, recovery touches multiple stores and services. Subtle bugs occur:
 
-- Yếu tố TOTP đã revoked ở database chính nhưng một verifier khác còn cache **active**.
-- Một challenge OTP/push được phát trước thu hồi, sau đó được chấp nhận khi yếu tố đã revoked.
-- Session ID đã bị thu hồi nhưng một node API còn cache phiên có quyền.
-- Refresh token bị thu hồi nhưng access token còn dùng được theo thiết kế.
-- Hai yêu cầu recovery đồng thời thêm hai authenticator mới.
-- Retry sau lỗi mạng tạo lại factor hoặc gửi thông báo “hoàn tất” nhiều lần.
-- Backup cũ được restore làm yếu tố/session bị thu hồi **sống lại**.
+- TOTP factor revoked in primary DB while another verifier caches **active**.
+- OTP/push challenge issued pre-revocation, then accepted post-revocation.
+- Session ID revoked while an API node caches privileged session state.
+- Refresh token revoked while access token works by design.
+- Two concurrent recovery requests add two new authenticators.
+- Network retry duplicates factor creation or sends multiple “completed” alerts.
+- Restoring an old backup **resurrects** revoked factors/sessions.
 
-### Những thuộc tính cần thiết
+### Necessary Properties
 
-**Một điểm có hiệu lực rõ ràng:** biết từ thời điểm nào yếu tố hoặc phiên phải bị từ chối. Các hệ thống phải có cách đồng bộ trạng thái hoặc kiểm nguồn tin cậy phù hợp với độ trễ thu hồi cho phép.
+**Clear effective cutoff:** know exactly when factors or sessions must be rejected. Systems need state synchronization or authoritative lookups matching allowable revocation latency.
 
-**Chuyển trạng thái nguyên tử tại phạm vi có thể:** thao tác duyệt và thu hồi trong cùng kho phải tránh race. Với nhiều dịch vụ không có transaction chung, cần quy trình **có bước, giám sát, retry an toàn và xử lý từng phần**.
+**Atomic state transitions where possible:** approvals and revocations in the same store must avoid races. Across multiple services lacking shared transactions, build **stepped workflows, monitoring, safe retries, and partial-failure handling**.
 
-**Idempotency:** gửi lặp cùng yêu cầu recovery không được thêm liên tục authenticator mới hoặc làm lại thao tác gây nguy hiểm.
+**Idempotency:** repeating the same recovery request must never repeatedly add authenticators or re-run dangerous actions.
 
-**Recheck trước hành động nhạy cảm:** nếu một bước xác thực đã được kiểm trước thu hồi, hệ thống vẫn phải kiểm trạng thái phiên/yếu tố theo chính sách trước khi commit giao dịch.
+**Pre-sensitive-action recheck:** if auth passed prior to revocation, re-verify session/factor state per policy before committing transactions.
 
-**Restore an toàn:** khôi phục dữ liệu không được vô tình đảo ngược quyết định thu hồi; cần reconcile các sự kiện bảo mật hoặc một nguồn trạng thái có độ tin cậy phù hợp.
+**Safe restores:** data restores must never accidentally reverse revocations; reconcile security events or consult an authoritative state log.
 
-### Khi thu hồi không thành công một phần
+### Partial Revocation Failures
 
-Không nên gửi thông báo **“đã an toàn hoàn toàn”** nếu việc vô hiệu session/token quan trọng chưa hoàn tất. Cần hiển thị **trạng thái đang xử lý**, tiếp tục retry có kiểm soát, hạn chế chức năng nhạy cảm và chuyển sự cố tới đội vận hành khi cần.
+Do not send **“completely secure”** notices if critical session/token invalidation failed. Display **in-progress state**, retry safely, restrict sensitive features, and escalate to ops when needed.
 
-## 15. Thứ tự thay thế yếu tố và cắt phiên theo mức rủi ro
+## 15. Ordering Factor Replacement and Session Termination by Risk
 
-Có một khác biệt vận hành đáng kể:
+There is a major operational distinction:
 
-- **Thiết bị mất nhưng chưa có dấu hiệu xâm nhập:** ưu tiên không làm người dùng mất lối vào cuối cùng; có thể thiết lập phương thức thay thế trong **recovery session được kiểm soát**, sau đó thu hồi yếu tố cũ và phiên liên quan trước khi cấp quyền đầy đủ.
-- **Nghi tài khoản đang bị chiếm hoặc seed/phiên đã lộ:** nên **hạn chế/thu hồi các quyền nguy hiểm sớm**, sau đó mới cho thiết lập authenticator mới qua quy trình phục hồi đủ mạnh.
+- **Device lost, no intrusion signs:** avoid locking the user out of their last path; enroll the replacement in a **controlled recovery session**, then revoke old factors and related sessions before granting full access.
+- **Suspected takeover or exposed seed/session:** **restrict/revoke dangerous access early**, then allow enrolling new authenticators through a sufficiently strong recovery workflow.
 
-Không có một thứ tự tuyệt đối cho mọi hệ thống. Nhưng quy trình phải có **điều kiện kiểm soát không thể bỏ qua**:
+No single ordering fits all systems, yet every workflow needs **non-negotiable invariants**:
 
-1. Attacker không thể sử dụng **factor cũ bị thu hồi** để đăng nhập lại.
-2. Phiên/token được xác định là rủi ro không còn cấp quyền theo chính sách.
-3. Factor mới chỉ được kích hoạt sau **xác minh quyền đăng ký**.
-4. Không có khoảng thời gian mà **factor cũ không còn tin cậy** và **phiên mới của attacker** được coi là hợp lệ chỉ vì quá trình chuyển đổi.
-5. Nếu bị gián đoạn, hệ thống có trạng thái an toàn và cách phục hồi hợp lệ, không tự **bỏ MFA để hoàn tất**.
+1. Attackers cannot use the **revoked old factor** to sign back in.
+2. Risk-identified sessions/tokens cease granting access per policy.
+3. New factors activate only after **enrollment authority verification**.
+4. No window exists where **untrusted old factors** and **attacker sessions** stay valid merely due to transition mechanics.
+5. On interruption, the system lands in a safe recoverable state without **dropping MFA to finish**.
 
-### Tránh “cửa sổ song song” thiếu kiểm soát
+### Avoid Uncontrolled “Parallel Windows”
 
-Một số hệ thống cho tồn tại đồng thời yếu tố mới và cũ để tránh khóa tài khoản. Điều này có thể hợp lý khi **thay thế có kiểm soát, yếu tố cũ còn tin cậy**, nhưng không phù hợp khi **yếu tố cũ đã bị mất hoặc bị nghi sao chép**. Phải quy định rõ **khi nào chỉ chấp nhận mới, khi nào cũ bị vô hiệu**.
+Some systems allow old and new factors to coexist to prevent lockouts. Reasonable during **planned replacement of a trusted old factor**, inappropriate when **the old factor is lost or suspected copied**. Specify explicitly **when only new is accepted and when old becomes invalid**.
 
-## 16. Nhân viên hỗ trợ và quy trình khôi phục thủ công
+## 16. Support Staff and Manual Recovery Workflows
 
-Khi người dùng không còn bất kỳ authenticator nào, hỗ trợ thủ công có thể là con đường cần thiết. Đây cũng là mục tiêu **social engineering** thường gặp.
+When users have no authenticators left, manual support may be unavoidable—and a prime **social engineering** target.
 
-### Những quyền hỗ trợ nên và không nên có
+### What Support Should and Should Not Do
 
-| Hoạt động | Chính sách định hướng |
+| Activity | Policy direction |
 | --- | --- |
-| Xem metadata: yếu tố active/revoked, thời điểm thay đổi | Chỉ vai trò được cấp và theo nhu cầu |
-| Hướng dẫn người dùng tự khởi tạo recovery | Được phép, qua quy trình chính thức |
-| Yêu cầu người dùng đọc OTP, gửi recovery code/QR seed | **Không** |
-| Tự xem/xuất TOTP seed hoặc private key | **Không** |
-| Tự tắt MFA chỉ sau câu hỏi thông tin công khai | **Không** |
-| Đề nghị khóa tạm khi có dấu hiệu chiếm tài khoản | Có thể trong giới hạn chính sách/kiểm toán |
-| Phê duyệt recovery rủi ro cao | Cần xác minh độc lập, phân quyền và có thể **dual control** |
-| Thu hồi phiên/token khi xác nhận sự cố | Qua quyền và công cụ được kiểm soát, có audit |
+| View metadata: active/revoked factors, timestamps | Permitted roles and need-to-know only |
+| Guide user to self-initiate recovery | Permitted via official workflows |
+| Ask user to read OTPs, send recovery codes/QR seeds | **No** |
+| View/export TOTP seeds or private keys | **No** |
+| Disable MFA after public-info questions | **No** |
+| Recommend temporary lock on takeover signs | Allowed within policy/audit bounds |
+| Approve high-risk recovery | Independent verification, RBAC, potential **dual control** |
+| Revoke sessions/tokens upon confirmed incident | Via controlled tools/rights, audited |
 
-### Khi người yêu cầu tự xưng là chủ tài khoản
+### When a Requester Claims Ownership
 
-Không dùng chỉ **ngày sinh, tên trường học, thông tin hồ sơ công khai hoặc mã OTP do người gọi đưa** làm bằng chứng đủ mạnh. Cần áp dụng phương pháp xác minh đã được tổ chức đánh giá theo mức rủi ro, tránh tiết lộ trạng thái tài khoản cho người chưa được xác minh.
+Never treat **birth date, school name, public profile facts, or caller-supplied OTPs** as strong proof. Apply organization-vetted, risk-matched verification while avoiding leaking account states to unverified callers.
 
-Nhân viên hỗ trợ không nên có một **“nút khôi phục toàn quyền”** không yêu cầu xác minh/quy trình phê duyệt, vì nó sẽ trở thành con đường bypass MFA.
+Support staff must lack an unverified **“full recovery button”** bypassing vetting/approvals, lest it become an MFA bypass.
 
-## 17. Giám sát và kiểm toán: chứng minh đã thu hồi thật
+## 17. Monitoring and Auditing: Proving Actual Revocation
 
-Một sự kiện recovery không nên chỉ có log **“request processed”**. Đội vận hành cần biết **thay đổi nào có hiệu lực**, trên những tài nguyên nào và còn bước nào đang chờ.
+A recovery log should not read merely **“request processed.”** Operations must know **which changes took effect**, on which resources, and what remains pending.
 
-| Nhóm trường audit | Mục đích |
+| Audit field group | Purpose |
 | --- | --- |
-| **recovery_request_id** | Ghép các bước của cùng yêu cầu |
-| **account/principal** | Xác định tài khoản liên quan |
-| **initiator và approval role** | Phân biệt người dùng tự phục hồi với hỗ trợ |
-| **risk/reason category** | Mất thiết bị, nghi lộ seed, sự cố tài khoản |
-| **factor IDs và trạng thái** | Biết yếu tố nào bị revoked/replaced |
-| **Session/token scope** | Biết thiết bị, phiên, token family hoặc grant nào bị ảnh hưởng |
-| **thời điểm có hiệu lực** | Kiểm tra trễ propagation hoặc request cạnh tranh |
-| **notification channel/result** | Chứng minh hệ thống đã cố gửi cảnh báo tới kênh nào |
+| **recovery_request_id** | Correlate steps of the same request |
+| **account/principal** | Identify affected account |
+| **initiator and approval role** | Distinguish self-recovery from support-assisted |
+| **risk/reason category** | Lost device, suspected seed leak, account incident |
+| **factor IDs and states** | Track which factors were revoked/replaced |
+| **Session/token scope** | Know affected devices, sessions, token families, or grants |
+| **effective timestamp** | Check propagation lag or concurrent races |
+| **notification channel/result** | Prove which channels the system attempted to alert |
 | **recovery outcome** | Pending, rejected, partial, completed |
-| **follow-up action** | Thu hồi bổ sung, điều tra hoặc hỗ trợ thủ công |
+| **follow-up action** | Extra revocation, investigation, or manual support |
 
-**Không ghi OTP, password, TOTP seed, QR cấp phát, recovery code, session cookie, raw access/refresh token hoặc private key**. Những trường như factor ID, token family ID và request ID chỉ dùng cho correlation/điều tra; phải được quản lý để **không biến chính chúng thành credential**.
+**Never log OTPs, passwords, TOTP seeds, provisioning QRs, recovery codes, session cookies, raw access/refresh tokens, or private keys.** Correlation fields like factor ID, token family ID, and request ID must be safeguarded so **they do not themselves become credentials**.
 
-### Tín hiệu cảnh báo đáng chú ý
+### Notable Alert Signals
 
-- Recovery bắt đầu ngay sau đăng nhập từ thiết bị/vị trí bất thường.
-- Thay email/số khôi phục rồi lập tức xóa MFA cũ.
-- Thêm authenticator mới và cấp API token quyền cao trong thời gian ngắn.
-- Request xác thực bằng **factor đã revoked**.
-- Refresh token từ **thiết bị bị báo mất** tiếp tục được sử dụng.
-- Một RP vẫn chấp nhận session khi IdP đã phát sự kiện thu hồi tương ứng.
-- Số yêu cầu recovery/tin nhắn bất thường tăng đột biến.
-- Nhiều tài khoản được hỗ trợ bởi cùng một nhân viên theo mẫu bất thường.
-- Trạng thái audit nói **completed** nhưng hệ thống phụ còn **active**.
+- Recovery initiated right after login from unusual device/location.
+- Changing recovery email/phone then immediately removing old MFA.
+- Adding a new authenticator and minting high-privilege API tokens within a short span.
+- Authentication attempts using a **revoked factor**.
+- Refresh tokens from a **reported-lost device** continuing to be used.
+- An RP still honoring sessions after the IdP emitted corresponding revocation events.
+- Spikes in recovery requests/messages.
+- One support agent handling multiple accounts in an anomalous pattern.
+- Audit status saying **completed** while secondary systems still show **active**.
 
-Cảnh báo là tín hiệu **cần đối chiếu ngữ cảnh**, không tự chứng minh gian lận. Nhưng một yếu tố đã revoked vẫn xác thực thành công là lỗi nghiêm trọng cần ưu tiên xử lý.
+Alerts require **contextual evaluation**, not automatic fraud verdicts. However, a revoked factor succeeding at authentication is a severe bug requiring priority remediation.
 
-## 18. Tình huống thực tế
+## 18. Real-World Scenarios
 
-### Tình huống A — Mất điện thoại, còn khóa bảo mật dự phòng
+### Scenario A — Lost Phone, Backup Security Key Remains
 
-Người dùng mất điện thoại có TOTP nhưng vẫn có khóa FIDO dự phòng đã đăng ký. Không có dấu hiệu tài khoản bị chiếm.
+User loses TOTP phone yet holds a registered backup FIDO key. No signs of takeover.
 
-**Hướng xử lý:** dùng khóa dự phòng theo chính sách để xác minh recovery, thu hồi seed TOTP của điện thoại cũ, đánh giá phiên của thiết bị bị mất, đăng ký phương thức mới và gửi thông báo tới các kênh còn tin cậy. Không mặc định phải xóa khóa dự phòng còn an toàn.
+**Handling:** use backup key per policy to verify recovery, revoke old phone's TOTP seed, review lost device's sessions, enroll new method, and notify trusted channels. No need to automatically wipe the still-safe backup key.
 
-### Tình huống B — Seed TOTP bị gửi trong ticket
+### Scenario B — TOTP Seed Sent in Support Ticket
 
-Người dùng chụp QR cấu hình TOTP đang active và gửi vào hệ thống hỗ trợ nhiều người có quyền xem.
+User screenshots active TOTP setup QR and submits it into a ticket system readable by many staff.
 
-**Hướng xử lý:** seed có nguy cơ bị sao chép lâu dài. Hạn chế việc phát tán, **thu hồi seed cũ**, tạo seed mới qua luồng an toàn và rà soát phiên/tài khoản có dấu hiệu bị lạm dụng. Chờ mã sáu chữ số hiện tại hết hạn là không đủ.
+**Handling:** seed risks long-term copying. Restrict exposure, **revoke old seed**, generate new seed securely, and audit sessions/account for abuse. Waiting for the current six-digit code to expire is insufficient.
 
-### Tình huống C — Khôi phục qua email đã bị attacker kiểm soát
+### Scenario C — Recovery via Attacker-Controlled Email
 
-Kẻ tấn công nắm email khôi phục và đề nghị thay MFA.
+Attacker owns recovery email and requests MFA replacement.
 
-**Hướng xử lý:** email là kênh có nguy cơ bị chiếm, không phải bằng chứng độc lập đủ mạnh. Cần xác minh khác phù hợp và thông báo qua kênh có căn cứ tin cậy, không coi người bấm liên kết email chắc chắn là chủ tài khoản.
+**Handling:** email is at risk of compromise, not strong independent proof. Require appropriate alternative checks and notify trusted channels, never assuming email link clickers are owners.
 
-### Tình huống D — Xóa TOTP nhưng phiên điện thoại vẫn sống
+### Scenario D — TOTP Deleted Yet Phone Session Stays Alive
 
-Server từ chối OTP của điện thoại đã mất, nhưng ứng dụng trên điện thoại vẫn có refresh token còn hiệu lực.
+Server rejects OTPs from lost phone, yet mobile app holds valid refresh tokens.
 
-**Hướng xử lý:** thu hồi **token/phiên liên quan tới thiết bị**, không chỉ factor. Nếu token đã cấp access token tự chứa, phải xử lý cửa sổ hiệu lực còn lại theo chính sách và khả năng resource server kiểm trạng thái.
+**Handling:** revoke **device-linked tokens/sessions**, not just the factor. If self-contained access tokens exist, manage remaining validity windows per policy and resource-server state checking.
 
-### Tình huống E — Đã thu hồi ở IdP nhưng vẫn truy cập được ứng dụng
+### Scenario E — Revoked at IdP Yet App Remains Accessible
 
-IdP xóa authenticator và đóng phiên IdP, nhưng ứng dụng tài chính RP vẫn có cookie riêng.
+IdP deletes authenticator and kills IdP session, yet finance RP app retains its own cookie.
 
-**Hướng xử lý:** cần cơ chế phối hợp thu hồi phiên RP và kiểm thử từng ứng dụng. Không suy ra rằng thao tác tại IdP đã làm mọi ứng dụng liên kết đăng xuất ngay.
+**Handling:** implement coordinated RP session revocation and test each app. Never infer IdP actions immediately log out every linked app.
 
-### Tình huống F — Attacker đăng ký thêm passkey trước recovery
+### Scenario F — Attacker Registered Rogue Passkey Prior to Recovery
 
-Chủ tài khoản dùng quy trình recovery để lấy lại quyền truy cập, nhưng trong danh sách có một passkey lạ được đăng ký trước đó.
+Owner recovers access yet sees an unfamiliar passkey registered earlier.
 
-**Hướng xử lý:** không chỉ thêm passkey mới của chủ tài khoản. Phải rà soát/thu hồi credential lạ, phiên/token và những thay đổi recovery/ủy quyền do attacker có thể đã tạo; cân nhắc điều tra toàn tài khoản.
+**Handling:** do not just add the owner's new passkey. Audit/revoke rogue credentials, sessions/tokens, and recovery/delegation changes made by the attacker; consider full account investigation.
 
-### Tình huống G — Hai yêu cầu recovery đồng thời
+### Scenario G — Two Concurrent Recovery Requests
 
-Người dùng mở hai tab, một tab tạo factor mới, tab kia thực hiện hủy yêu cầu. Hai thao tác đến server gần như cùng lúc.
+User opens two tabs: one creates a new factor, the other cancels the request. Both hit the server nearly simultaneously.
 
-**Hướng xử lý:** cần kiểm trạng thái/phiên bản và thao tác cập nhật nguyên tử. Không để factor vừa bị hủy vừa được active hoặc có hai recovery sessions toàn quyền từ cùng challenge.
+**Handling:** enforce state/version checks and atomic updates. Never allow a cancelled factor to become active or two full recovery sessions from one challenge.
 
-### Tình huống H — Mất điện thoại nhưng không còn kênh cũ
+### Scenario H — Lost Phone and No Old Channels Remain
 
-Người dùng không thể truy cập email cũ, số cũ và authenticator. Họ cần hỗ trợ để phục hồi.
+User lost access to old email, phone number, and authenticator, needing support recovery.
 
-**Hướng xử lý:** áp dụng recovery thủ công đã định nghĩa với xác minh tương xứng, giới hạn quyền, audit và có thể có thời gian chờ/dual approval. Không tự bỏ MFA hoặc coi việc kiểm soát **email mới** là bằng chứng đủ mạnh.
+**Handling:** apply defined manual recovery with commensurate verification, restricted rights, audit, and potential cooling-off/dual approval. Never strip MFA or treat control of a **new email** as strong proof.
 
-## 19. Ma trận kiểm thử thông báo, thu hồi và phiên
+## 19. Test Matrix for Notifications, Revocation, and Sessions
 
-Chỉ dùng tài khoản, authenticator và môi trường **được cấp quyền**. Mục tiêu là chứng minh **hiệu lực thu hồi** chứ không phải thu thập bí mật của người dùng.
+Use only **authorized test accounts, authenticators, and environments**. The goal is proving **revocation effectiveness**, not harvesting user secrets.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected result |
 | --- | --- |
-| Bắt đầu recovery hợp lệ | Tạo request pending đúng tài khoản, mục đích và TTL |
-| Request recovery của người không được xác minh | Không được tự thay MFA hay cấp phiên toàn quyền |
-| Thông báo trước recovery | Nêu trạng thái **đang chờ**, không khẳng định hoàn tất |
-| Thông báo sau khi hoàn tất | Nêu thay đổi thực tế, không lộ mã/seed/token |
-| Đổi email recovery | Thông báo kênh cũ còn tin cậy theo policy, không chỉ kênh mới |
-| Kênh email đã bị nghi chiếm | Không xem thao tác trong email là bằng chứng đủ mạnh |
-| OTP tạo bằng seed TOTP đã revoked | Verifier từ chối |
-| Assertion từ passkey đã revoked | RP từ chối credential |
-| Push response từ thiết bị đã thu hồi | Từ chối, kể cả challenge đã phát trước đó |
-| Recovery code đã dùng/thu hồi | Không được tái sử dụng |
-| Pending MFA challenge của yếu tố cũ | Bị hủy hoặc từ chối sau điểm thu hồi |
-| Cookie phiên của thiết bị bị mất | Không còn truy cập theo phạm vi revoke |
-| Refresh token bị revoke | Không thể cấp access token mới |
-| JWT cũ còn hạn | Được xử lý theo chính sách hết hạn/trạng thái thu hồi; không hứa thu hồi tức thì khi không có cơ chế |
-| Grant ứng dụng bên thứ ba bị xác định là rủi ro | Thu hồi theo chính sách và xác minh hiệu lực |
-| Phiên recovery chưa đủ bảo đảm | Không được xuất dữ liệu, chuyển tiền hoặc tạo token cao quyền |
-| Hai request recovery chạy đồng thời | Không kích hoạt hai yêu cầu trái trạng thái |
-| Retry sau lỗi mạng | Idempotent; không thêm yếu tố ngoài dự kiến |
-| Restore backup trước khi thu hồi | Không tái kích hoạt yếu tố/phiên đã revoked |
-| RP vẫn có phiên riêng sau revoke tại IdP | Phát hiện và xử lý theo hợp đồng liên kết/logout |
-| Log chứa OTP, recovery code, cookie hoặc secret | Test bảo mật FAIL |
-| Thông báo gửi thất bại nhưng thay đổi đã hiệu lực | Có trạng thái/alert/retry rõ, không báo thành công hoàn chỉnh sai thực tế |
-| Phiên đã bị revoke nhưng yêu cầu đang chạy hoàn tất thao tác nhạy cảm | Cần kiểm lại quyền/trạng thái; không cho vượt chính sách |
+| Valid recovery start | Pending request created with exact account, purpose, and TTL |
+| Unverified user recovery request | Cannot arbitrarily change MFA or grant full session |
+| Pre-recovery alert | States **pending** status, does not claim completion |
+| Post-completion alert | States actual changes, leaks no codes/seeds/tokens |
+| Recovery email changed | Alerts still-trusted old channel per policy, not solely new channel |
+| Suspected compromised email channel | Email click not treated as strong sufficient proof |
+| OTP generated from revoked TOTP seed | Rejected by verifier |
+| Assertion from revoked passkey | RP rejects credential |
+| Push response from revoked device | Rejected, even for previously issued challenges |
+| Used/revoked recovery code | Cannot be reused |
+| Pending MFA challenge of old factor | Cancelled or rejected past revocation point |
+| Session cookie from lost device | No longer grants access within revocation scope |
+| Revoked refresh token | Cannot mint new access tokens |
+| Unexpired old JWT | Handled per expiry/revocation-state policy; never promise instant revocation without mechanism |
+| Risky third-party app grant | Revoked per policy and effectiveness verified |
+| Low-assurance recovery session | Blocked from exporting data, transferring funds, or creating privileged tokens |
+| Two concurrent recovery requests | Cannot trigger conflicting stateful requests |
+| Network-error retry | Idempotent; does not enroll unexpected extra factors |
+| Restore pre-revocation backup | Does not resurrect revoked factors/sessions |
+| RP retains separate session post-IdP revoke | Detected and handled per federation/logout contract |
+| Log contains OTP, recovery code, cookie, or secret | Security test FAILS |
+| Alert delivery fails while change took effect | Clear status/alert/retry handling, never falsely reports clean success |
+| Revoked session has in-flight sensitive request | Rechecks permission/state; blocks policy bypass |
 
-### Kết quả cần chứng minh bằng kiểm thử
+### Outcomes Tests Must Prove
 
-**Không đủ** nếu UI hiện chữ **“Đã xóa yếu tố”** hoặc **“Đã đăng xuất mọi thiết bị”**. Cần chứng minh:
+**It is insufficient** if the UI says **“Factor removed”** or **“Signed out all devices.”** Prove that:
 
-1. Verifier **từ chối yếu tố cũ**.
-2. Endpoint bảo vệ **từ chối phiên/token liên quan**.
-3. Không có đường recovery/fallback vẫn cấp quyền bằng yếu tố đã thu hồi.
-4. Các hệ thống phụ và RP chịu ảnh hưởng **đạt chính sách thu hồi**.
-5. Thông báo phản ánh **trạng thái thật** và không chứa bí mật.
-6. Xử lý lỗi, retry, backup và yêu cầu đồng thời **không đảo ngược thu hồi**.
+1. Verifiers **reject the old factor**.
+2. Protected endpoints **reject related sessions/tokens**.
+3. No recovery/fallback path grants access via revoked factors.
+4. Affected subsystems and RPs **enforce revocation policy**.
+5. Notifications reflect **actual state** without secrets.
+6. Error handling, retries, backups, and concurrent requests **never undo revocation**.
 
-## 20. Bài tập tự đánh giá
+## 20. Self-Assessment Exercises
 
-**Bài 1.** Phân biệt hậu quả của việc **thu hồi seed TOTP** với **thu hồi cookie phiên** trên một điện thoại đã bị mất. Vì sao phải xét cả hai?
+**Exercise 1.** Distinguish the impact of **revoking a TOTP seed** from **revoking session cookies** on a lost phone. Why address both?
 
-**Bài 2.** Người dùng nhận email “Đã đổi MFA” nhưng không tự thực hiện. Hãy mô tả những thao tác an toàn cần làm và lý do **không trả lời email bằng cách gửi OTP**.
+**Exercise 2.** A user receives “MFA changed” without initiating it. Describe safe actions to take and why **not to reply to the email with an OTP**.
 
-**Bài 3.** Một khôi phục được xác minh chỉ qua địa chỉ email mới do người yêu cầu cung cấp. Lỗ hổng tin cậy nằm ở đâu?
+**Exercise 3.** A recovery was verified solely via a new email supplied by the requester. Where lies the trust flaw?
 
-**Bài 4.** Một passkey đã bị xóa khỏi danh sách đăng ký ở RP nhưng vẫn còn thấy trong kho passkey trên thiết bị. Liệu nó còn phải được RP chấp nhận không? Vì sao?
+**Exercise 4.** A passkey was removed from the RP's registry yet still appears in the device's passkey store. Should the RP still accept it? Why?
 
-**Bài 5.** Một JWT access token cũ được API kiểm hoàn toàn offline và còn hạn. Nếu hệ thống hứa thu hồi tức thì sau recovery, cần có điều kiện kỹ thuật nào?
+**Exercise 5.** An old JWT access token is checked completely offline by APIs and remains unexpired. What technical conditions are needed if the system promises instant post-recovery revocation?
 
-**Bài 6.** IdP đã revoke MFA và phiên IdP, nhưng một RP vẫn giữ phiên web riêng. Bên nào phải quản lý phiên RP và có thể cần cơ chế phối hợp nào?
+**Exercise 6.** The IdP revoked MFA and the IdP session, yet an RP retains its own web session. Who manages the RP session and what coordination mechanisms might be needed?
 
-**Bài 7.** Hãy chọn phạm vi thu hồi thích hợp cho hai trường hợp: (a) thay điện thoại theo kế hoạch; (b) bằng chứng attacker đã thêm passkey lạ và xuất dữ liệu.
+**Exercise 7.** Choose appropriate revocation scopes for two scenarios: (a) planned phone replacement; (b) evidence an attacker added a rogue passkey and exported data.
 
-**Bài 8.** Vì sao không nên đánh dấu **completed** khi session revocation còn lỗi ở một hệ thống quan trọng? Cách báo trạng thái đúng là gì?
+**Exercise 8.** Why avoid marking **completed** while session revocation fails on a critical system? What is the right status reporting?
 
-**Bài 9.** Thiết kế một thông báo khôi phục nêu rõ loại sự kiện, thời điểm và cách báo “Không phải tôi” nhưng không có OTP, token hoặc liên kết tự cấp quyền.
+**Exercise 9.** Draft a recovery alert stating event type, timestamp, and how to report “Not me,” without OTPs, tokens, or auto-granting links.
 
-**Bài 10.** Một đội hỗ trợ có thể xem metadata factor nhưng người gọi yêu cầu gửi seed TOTP “để xác minh”. Đội hỗ trợ nên phản hồi và xử lý thế nào?
+**Exercise 10.** Support staff can inspect factor metadata, and a caller asks them to send the TOTP seed “to verify.” How should support respond and act?
 
-**Bài 11.** Khi hai yêu cầu recovery sử dụng cùng một challenge, cần kiểm những trạng thái và điều kiện nguyên tử nào?
+**Exercise 11.** When two recovery requests use the same challenge, what state checks and atomic conditions are needed?
 
-**Bài 12.** Lập một ma trận kiểm thử cho **factor revoked, phiên thiết bị mất, refresh token, pending challenge, recovery code, thông báo email cũ và phiên SSO tại RP**.
+**Exercise 12.** Build a test matrix covering **revoked factor, lost device session, refresh token, pending challenge, recovery code, old email alert, and RP SSO session**.
 
-### Những kết luận cần đạt
+### Key Conclusions to Reach
 
-- Thông báo **giúp phát hiện**, không tự chứng minh người nhận là chủ tài khoản.
-- Yếu tố bị thu hồi không thể dùng để xác thực tiếp; nhưng **phiên đã cấp cần xử lý riêng**.
-- Thu hồi tại IdP **không tự động bảo đảm** mọi RP đã đóng session riêng.
-- Phạm vi thu hồi phải **phù hợp bằng chứng rủi ro**, có thể từ thiết bị cụ thể tới toàn tài khoản.
-- **Recovery session** là quyền hạn chế, không phải phiên truy cập toàn quyền.
-- Kiểm thử phải chứng minh **verifier/API thực sự từ chối** chứ không chỉ kiểm trạng thái giao diện.
+- Notifications **aid detection**, never proving the recipient is the account owner.
+- Revoked factors cannot authenticate further; **already-issued sessions require separate handling**.
+- IdP revocation **does not automatically guarantee** every RP closed its own sessions.
+- Revocation scope must **match risk evidence**, ranging from a single device to the whole account.
+- **Recovery sessions** are restricted privileges, not full-access sessions.
+- Testing must prove **verifiers/APIs actually reject**, not just inspect UI state.
 
-## 21. Checklist nghiệm thu quy trình khôi phục
+## 21. Recovery Acceptance Checklist
 
-- [ ] Có phân loại **mất thiết bị, mất seed, email bị chiếm, tài khoản bị chiếm và thay thế tự nguyện**.
-- [ ] Recovery yêu cầu bằng chứng danh tính phù hợp mức rủi ro; không chỉ dựa thông tin công khai.
-- [ ] Yêu cầu khôi phục có ID, TTL, trạng thái và cơ chế chống dùng lại.
-- [ ] Kênh thông báo được lựa chọn theo mức tin cậy **trước recovery**, không chỉ kênh mới.
-- [ ] Thông báo nêu đúng trạng thái đang chờ/hoàn tất và cách phản ứng khi không phải người dùng.
-- [ ] Không sử dụng link/cú nhấp thông báo như bằng chứng sở hữu vượt chính sách.
-- [ ] Có rate limiting và giám sát chống notification bombing/account enumeration.
-- [ ] Authenticator cũ có định danh rõ và trạng thái **revoked** thực sự được verifier kiểm.
-- [ ] TOTP seed cũ, passkey credential, thiết bị push, số/email MFA và recovery codes bị thu hồi đúng phạm vi.
-- [ ] Challenge MFA đang chờ của yếu tố bị thu hồi không tiếp tục được sử dụng.
-- [ ] Session ID, access/refresh tokens, remembered devices và OAuth grants được đánh giá riêng.
-- [ ] Với JWT tự chứa, đã nêu rõ độ trễ revoke và cách resource server biết token bị thu hồi.
-- [ ] Có chính sách scope: thiết bị cụ thể, nhóm phiên hoặc toàn tài khoản theo rủi ro.
-- [ ] Phiên RP/SP trong SSO được xử lý qua cơ chế phối hợp được hỗ trợ, không giả định IdP đóng hết.
-- [ ] Recovery session giới hạn quyền và bị tiêu thụ trước khi cấp phiên đầy đủ.
-- [ ] Factor mới chỉ active sau khi người yêu cầu có quyền đăng ký và xác minh thành công.
-- [ ] Có kiểm soát concurrent requests, idempotency, cache propagation và phục hồi lỗi một phần.
-- [ ] Restore từ backup không làm sống lại factor/session đã revoked.
-- [ ] Hỗ trợ thủ công có phân quyền, audit, chống social engineering và bước phê duyệt thích hợp.
-- [ ] Không ghi OTP, seed, QR, mã khôi phục, session cookie hoặc bearer token vào log/ticket.
-- [ ] Có audit thể hiện factor nào, phiên nào, hệ thống nào đã được thu hồi và từ lúc nào.
-- [ ] Kiểm thử đã xác nhận đăng nhập bằng yếu tố cũ **thất bại**, request bằng phiên cũ **bị từ chối**.
-- [ ] Thông báo **completed** chỉ được phát khi trạng thái hoàn tất thực sự theo tiêu chí đã định.
-- [ ] Có quy trình phát hiện yêu cầu recovery trái phép, hỗ trợ khôi phục quyền và ứng phó sự cố.
+- [ ] Distinguishes **lost device, lost seed, compromised email, compromised account, and voluntary swap**.
+- [ ] Recovery requires risk-matched identity evidence; never relies solely on public info.
+- [ ] Recovery requests carry IDs, TTLs, states, and anti-reuse mechanisms.
+- [ ] Notification channels are chosen by **pre-recovery** trust, not solely new channels.
+- [ ] Notifications reflect actual pending/completed states and how to react if unauthorized.
+- [ ] Never treats notification links/clicks as ownership proof overriding policy.
+- [ ] Rate limiting and monitoring prevent notification bombing/account enumeration.
+- [ ] Old authenticators have clear IDs and **revoked** state enforced by verifiers.
+- [ ] Old TOTP seeds, passkey credentials, push devices, MFA numbers/emails, and recovery codes are properly scoped for revocation.
+- [ ] Pending MFA challenges for revoked factors cannot continue to be used.
+- [ ] Session IDs, access/refresh tokens, remembered devices, and OAuth grants are evaluated separately.
+- [ ] For self-contained JWTs, revocation latency and how resource servers learn revocation status are explicit.
+- [ ] Scope policy exists: specific device, session group, or whole account by risk.
+- [ ] SSO RP/SP sessions handled via supported coordination mechanisms, never assuming IdP closes everything.
+- [ ] Recovery sessions are scope-limited and consumed before issuing full sessions.
+- [ ] New factors activate only after authorized enrollment and successful verification.
+- [ ] Protections cover concurrent requests, idempotency, cache propagation, and partial-failure recovery.
+- [ ] Restoring from backups never resurrects revoked factors/sessions.
+- [ ] Manual support enforces RBAC, audits, anti-social-engineering, and appropriate approvals.
+- [ ] Never logs OTPs, seeds, QRs, recovery codes, session cookies, or bearer tokens in logs/tickets.
+- [ ] Audits show which factors, sessions, and systems were revoked and as of when.
+- [ ] Tests confirmed old-factor logins **fail** and old-session requests **are rejected**.
+- [ ] **Completed** notifications fire only when actual completion criteria are satisfied.
+- [ ] Workflows exist to detect unauthorized recovery requests, restore owner access, and respond to incidents.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Khôi phục quyền truy cập an toàn không phải chỉ là “đăng ký MFA mới”.** Nó cần quản lý cùng lúc ba kết quả:
+**Secure access recovery is more than just “enrolling new MFA.”** It requires managing three outcomes simultaneously:
 
-- **Thông báo:** chủ tài khoản biết có yêu cầu/thay đổi, có kênh phản ứng nếu không tự thực hiện, nhưng thông báo không được coi là xác minh danh tính.
-- **Thu hồi yếu tố cũ:** verifier ngừng chấp nhận authenticator, seed hoặc phương thức đã mất tin cậy, kể cả challenge chưa hoàn tất.
-- **Vô hiệu phiên liên quan:** những cookie, token, thiết bị và phiên ứng dụng có khả năng duy trì quyền truy cập trái phép phải mất hiệu lực theo chính sách.
+- **Notifications:** owners learn of requests/changes with a response path if unauthorized, without treating alerts as identity proofing.
+- **Old factor revocation:** verifiers stop accepting untrusted authenticators, seeds, or methods, including unfinished challenges.
+- **Related session invalidation:** cookies, tokens, devices, and app sessions able to sustain unauthorized access expire or revoke per policy.
 
-Với sự cố mất thiết bị đơn lẻ, có thể khoanh vùng một số yếu tố/phiên. Với dấu hiệu chiếm tài khoản, cần sẵn sàng **mở rộng phạm vi thu hồi**, kiểm tra credential lạ, OAuth grants và phiên trong hệ thống liên kết. Một quy trình còn phải **xử lý lỗi phân tán, retry, sao lưu, khôi phục thủ công và trạng thái thông báo** để không vô tình khôi phục lại quyền của kẻ tấn công.
+For isolated device loss, target specific factors/sessions. For takeover signs, be ready to **expand revocation scope**, inspect rogue credentials, OAuth grants, and federated sessions. Workflows must also handle **distributed failures, retries, backups, manual recovery, and notification states** to avoid inadvertently restoring attacker access.
 
-**Thông điệp cốt lõi:** *Thành công của recovery phải được đo bằng quyền truy cập cũ đã bị cắt đúng phạm vi và chủ tài khoản đã có lại phương thức an toàn — không chỉ bằng việc nút “Khôi phục” đã chạy xong.*
+**Core message:** *Recovery success is measured by old access properly severed within scope and the rightful owner holding secure methods again—not simply by a “Recover” button finishing.*
 
-### Tài liệu định hướng
+### Guiding References
 
-- **NIST Digital Identity Guidelines (SP 800-63B):** authenticator lifecycle, recovery, session management và mức bảo đảm.
-- **OWASP Multifactor Authentication Cheat Sheet:** recovery, thay đổi yếu tố và phòng tránh bypass MFA.
-- **OWASP Authentication Cheat Sheet và Session Management Cheat Sheet:** tái xác thực, phiên, thu hồi và xử lý sự cố.
-- **OAuth 2.0 Token Revocation (RFC 7009):** cơ chế thu hồi token tại authorization server.
-- **OpenID Connect Back-Channel Logout / các cơ chế logout được hỗ trợ:** phối hợp đóng phiên trong liên kết định danh.
-- **W3C WebAuthn và FIDO Alliance:** quản lý vòng đời credential, bảo vệ enrollment và xác minh authenticator.
+- **NIST Digital Identity Guidelines (SP 800-63B):** authenticator lifecycle, recovery, session management, and assurance levels.
+- **OWASP Multifactor Authentication Cheat Sheet:** recovery, factor changes, and preventing MFA bypass.
+- **OWASP Authentication Cheat Sheet and Session Management Cheat Sheet:** reauthentication, sessions, revocation, and incident response.
+- **OAuth 2.0 Token Revocation (RFC 7009):** token revocation mechanisms at authorization servers.
+- **OpenID Connect Back-Channel Logout / supported logout mechanisms:** coordinated session closure in identity federation.
+- **W3C WebAuthn and FIDO Alliance:** credential lifecycle management, enrollment protection, and authenticator verification.
 
-Khi triển khai hệ thống cụ thể, cần đối chiếu **phiên bản tiêu chuẩn hiện hành, chính sách tổ chức, khả năng của IdP/RP và yêu cầu pháp lý liên quan**. Những sơ đồ, bảng chính sách và tình huống trên là nội dung đào tạo, không phải một quy trình máy móc áp dụng nguyên vẹn cho mọi dịch vụ.
+In concrete implementations, check **current standard editions, organizational policy, IdP/RP capabilities, and legal obligations**. These diagrams, policy tables, and scenarios are training content, not rigid boilerplate to copy blindly to every service.

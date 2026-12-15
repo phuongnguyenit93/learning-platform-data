@@ -1,459 +1,459 @@
-# Abuse case workshop: từ kịch bản lạm dụng đến yêu cầu bảo mật có thể kiểm chứng
+# Abuse Case Workshops: From Abuse Scenarios to Verifiable Security Requirements
 
-## 1. Mục tiêu và vị trí trong vòng đời yêu cầu
+## 1. Purpose and Place in the Requirements Lifecycle
 
-Một chức năng có thể hoạt động đúng với người dùng thiện chí nhưng vẫn tạo ra đường lạm dụng. Chức năng xuất báo cáo giúp quản trị viên lấy dữ liệu của tổ chức mình; cùng chức năng đó có thể bị dùng để tải dữ liệu của tổ chức khác, tiếp tục tải sau khi mất quyền hoặc trích xuất hàng loạt bằng một tài khoản bị chiếm đoạt.
+A feature can work properly for well-intentioned users while still creating an abuse path. A report export feature helps administrators retrieve their organization's data; that same feature can be abused to download another organization's data, continue downloading after losing permissions, or bulk-exfiltrate data using a compromised account.
 
-**Abuse case workshop** là buổi làm việc có cấu trúc để những người hiểu nghiệp vụ, thiết kế, kiểm thử và vận hành cùng xác định cách một chức năng có thể bị sử dụng nhằm gây hại. Đầu ra cần đi xa hơn danh sách ý tưởng tấn công: mỗi kịch bản quan trọng phải dẫn tới quyết định xử lý, yêu cầu bảo mật, cách xác minh và người chịu trách nhiệm.
+An **abuse case workshop** is a structured working session where people who understand the business, design, testing, and operations jointly identify how a feature could be used to cause harm. Outputs must go beyond a list of attack ideas: every significant scenario must lead to a handling decision, security requirements, verification methods, and an owner.
 
-Trong module đặc tả yêu cầu bảo mật, workshop tạo cầu nối giữa mục tiêu an toàn thông tin, mô hình đe dọa và công việc phát triển. Nó đặc biệt hữu ích khi chuẩn bị một chức năng mới, thay đổi quyền truy cập, thêm loại dữ liệu hoặc sửa kiến trúc làm đổi ranh giới tin cậy.
+In the security requirements specification module, the workshop bridges information security goals, threat modeling, and development work. It is especially useful when preparing a new feature, changing access permissions, adding data types, or modifying architecture in ways that shift trust boundaries.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chọn phạm vi và chuẩn bị đầu vào vừa đủ cho một workshop.
-- Mô tả abuse case bằng hành vi, điều kiện và hậu quả cụ thể.
-- Phân biệt điều đã biết, giả định và câu hỏi cần xác minh.
-- Chuyển abuse case thành yêu cầu về xác thực, phân quyền, dữ liệu, audit và phục hồi.
-- Giữ liên kết giữa rủi ro, thiết kế, tiêu chí kiểm thử và thay đổi trong suốt vòng đời yêu cầu.
+- Choose a scope and prepare just-enough inputs for a workshop.
+- Describe abuse cases with concrete behaviors, conditions, and consequences.
+- Distinguish known facts, assumptions, and questions needing verification.
+- Convert abuse cases into requirements for authentication, authorization, data, audit, and recovery.
+- Maintain links among risks, design, test criteria, and changes throughout the requirements lifecycle.
 
-Workshop là hoạt động khám phá và đặc tả. Một buổi họp tốt không tự chứng minh rằng hệ thống đã an toàn hoặc các yêu cầu đã được triển khai.
+A workshop is a discovery and specification activity. A good meeting does not by itself prove the system is secure or that requirements have been implemented.
 
-## 2. Abuse case là gì và khác gì với lỗi chức năng?
+## 2. What Is an Abuse Case and How Does It Differ from a Functional Bug?
 
-### 2.1. Từ mục đích hợp lệ tới mục đích gây hại
+### 2.1. From Legitimate Purpose to Harmful Purpose
 
-Use case mô tả cách chủ thể đạt mục tiêu nghiệp vụ hợp lệ. Abuse case mô tả cách một chủ thể có động cơ gây hại khai thác chức năng, quyền hoặc luồng xử lý để đạt kết quả trái với mục tiêu bảo vệ.
+Use cases describe how a subject achieves a legitimate business goal. Abuse cases describe how a subject with harmful intent exploits functionality, permissions, or processing flows to achieve an outcome contrary to protection objectives.
 
-| Góc nhìn | Ví dụ | Câu hỏi khi viết yêu cầu |
+| Perspective | Example | Question When Writing Requirements |
 | --- | --- | --- |
-| Use case hợp lệ | Quản trị viên tổ chức A xuất danh sách học viên của A | Ai được xuất, xuất dữ liệu nào và khi nào? |
-| Abuse case | Quản trị viên A dùng định danh tác vụ của B để lấy dữ liệu B | Hệ thống phải ngăn truy cập qua ranh giới tổ chức ở những điểm nào? |
-| Lỗi chức năng | Tệp xuất thiếu một cột mà người dùng được phép xem | Điều kiện dữ liệu và kết quả đúng là gì? |
-| Sự cố vận hành | Worker dừng giữa chừng làm tác vụ chưa hoàn tất | Có thể tiếp tục hoặc phục hồi mà vẫn giữ đúng quyền và tính toàn vẹn không? |
+| Legitimate use case | Org A administrator exports A's student roster | Who can export, which data, and when? |
+| Abuse case | Org A administrator uses B's job ID to obtain B's data | At which points must the system prevent cross-organization access? |
+| Functional bug | Exported file omits a column the user is allowed to view | What are the data conditions and correct output? |
+| Operational incident | Worker stops mid-run leaving a job incomplete | Can it resume or recover while preserving correct permissions and integrity? |
 
-Một lỗi chức năng hoặc sự cố vận hành cũng có thể tạo điều kiện cho lạm dụng. Ví dụ, xử lý lại một thông điệp không đúng cách có thể cấp quyền hai lần hoặc tái tạo một tệp đã hết hạn. Workshop cần xét mối liên hệ này, thay vì chỉ tập trung vào dữ liệu đầu vào có ký tự bất thường.
+A functional bug or operational incident can also enable abuse. For instance, improperly reprocessing a message might grant permissions twice or regenerate an expired file. Workshops must examine this connection rather than focusing solely on input fields with unusual characters.
 
-### 2.2. Phân biệt abuse case, đe dọa, lỗ hổng và rủi ro
+### 2.2. Distinguishing Abuse Case, Threat, Vulnerability, and Risk
 
-- **Abuse case** là câu chuyện có chủ thể, hành vi, đường thực hiện và kết quả gây hại.
-- **Đe dọa** là khả năng xảy ra hành động hoặc sự kiện có thể gây hại cho tài sản.
-- **Lỗ hổng** là điểm yếu có thể bị khai thác, chẳng hạn điểm tải tệp không kiểm tra quyền trên tài nguyên.
-- **Rủi ro** xét kịch bản gây hại cùng khả năng xảy ra và tác động trong bối cảnh cụ thể.
+- **Abuse case:** a story with an actor, behavior, execution path, and harmful outcome.
+- **Threat:** the possibility of an action or event that can harm an asset.
+- **Vulnerability:** a weakness that can be exploited, such as a file download endpoint failing to check resource permissions.
+- **Risk:** considers the harmful scenario alongside likelihood and impact in a specific context.
 
-Workshop có thể phát hiện một đường lạm dụng chưa biết có tồn tại trong mã nguồn hay không. Khi đó cần ghi “giả thuyết cần xác minh”, không ghi thành lỗ hổng đã xác nhận. Nhóm vẫn có thể đặc tả hành vi bắt buộc để thiết kế không tạo ra đường lạm dụng đó.
+A workshop may uncover an abuse path before knowing whether it exists in the source code. In that case, record "hypothesis to verify" rather than an already-confirmed vulnerability. The team can still specify mandatory behavior so the design does not create that abuse path.
 
-Thuật ngữ abuse case và misuse case có thể được dùng gần nhau tùy quy trình. Nhóm nên thống nhất cách dùng ngay đầu buổi, nhất là có đưa sai sót vô ý vào phạm vi hay chỉ tập trung vào hành vi cố ý. Tên gọi không thay thế việc mô tả rõ điều gì xảy ra và gây hại cho ai.
+The terms abuse case and misuse case may be used closely depending on the process. Teams should agree on usage at the start of the session, especially whether unintentional mistakes are in scope or only intentional acts. Labels do not replace clearly describing what happens and whom it harms.
 
-### 2.3. Quan hệ với mô hình đe dọa và kiểm thử
+### 2.3. Relationship with Threat Modeling and Testing
 
-Mô hình đe dọa cung cấp bức tranh về tài sản, chủ thể, luồng dữ liệu và ranh giới tin cậy. Workshop dùng bức tranh đó để thảo luận sâu các hành vi lạm dụng của một phạm vi cụ thể. Những phát hiện trong workshop có thể làm mô hình đe dọa thay đổi khi nhóm nhận ra đường đi hoặc giả định bị bỏ sót.
+Threat modeling provides the picture of assets, actors, data flows, and trust boundaries. The workshop uses that picture to deeply discuss abusive behaviors for a specific scope. Findings from the workshop can update the threat model when the team realizes missed paths or assumptions.
 
-Kiểm thử sau đó thu thập bằng chứng về yêu cầu đã đặc tả. Workshop không thay thế kiểm thử, đánh giá mã nguồn hay kiểm tra cấu hình; ngược lại, kết quả từ các hoạt động đó có thể đưa thêm kịch bản vào lần workshop tiếp theo.
+Testing later gathers evidence for specified requirements. Workshops do not replace testing, code review, or configuration checks; conversely, findings from those activities can feed new scenarios into the next workshop.
 
-## 3. Chọn phạm vi đủ hẹp để tạo được quyết định
+## 3. Choosing a Scope Narrow Enough to Produce Decisions
 
-Phạm vi “toàn bộ bảo mật của nền tảng” thường quá rộng cho một buổi làm việc. Phạm vi tốt gắn với một luồng, một thay đổi hoặc một tập tài sản có ranh giới rõ.
+A scope of "security for the entire platform" is usually too broad for one working session. A good scope attaches to a single flow, change, or set of assets with clear boundaries.
 
-Ví dụ phạm vi phù hợp:
+Examples of suitable scopes:
 
-- Tạo, xử lý và tải báo cáo chứa dữ liệu cá nhân.
-- Mời thành viên vào tổ chức và thay đổi vai trò của thành viên.
-- Khôi phục tài khoản sau khi mất phương thức xác thực.
-- Cấp quyền hỗ trợ tạm thời cho nhân viên vận hành.
-- Khôi phục dịch vụ từ bản sao lưu sau sự cố phá hoại dữ liệu.
+- Creating, processing, and downloading reports containing personal data.
+- Inviting members to an organization and changing member roles.
+- Recovering an account after losing an authentication factor.
+- Granting temporary support access to operations staff.
+- Restoring service from backups after a data destruction incident.
 
-Ghi rõ điểm bắt đầu, kết thúc, vai trò, dữ liệu và môi trường. Với chức năng xuất báo cáo, phạm vi có thể bắt đầu từ khi API nhận yêu cầu, đi qua hàng đợi và worker, tới lúc cấp nội dung tải và xóa bản xuất. Chỉ xét màn hình bấm nút xuất sẽ bỏ qua phần lớn vòng đời của tệp.
+Specify start point, end point, roles, data, and environment. For report exports, scope may begin when the API receives the request, go through the queue and worker, and end at serving the download and deleting the export. Examining only the export-button screen misses most of the file's lifecycle.
 
-Những gì nằm ngoài phạm vi vẫn phải được ghi nếu là phụ thuộc. Ví dụ, workshop có thể không thiết kế lại dịch vụ danh tính, nhưng phải nêu giả định về cách ứng dụng nhận biết danh tính, mức xác thực và việc thu hồi quyền. Nếu chưa xác nhận được giả định, tạo đầu việc xác minh cùng người phụ trách.
+Items outside scope must still be recorded if they are dependencies. For instance, the workshop may not redesign the identity service, but must state assumptions about how the app recognizes identity, authentication level, and permission revocation. If an assumption cannot be confirmed, create a verification item with an owner.
 
-Một tuyên bố phạm vi có thể viết như sau:
+A scope statement can be written like this:
 
-> Buổi làm việc xem xét luồng xuất báo cáo học viên theo từng tổ chức, từ tạo tác vụ tới tải và hết hạn tệp. Các chủ thể gồm quản trị viên tổ chức, nhân viên hỗ trợ và worker. Dịch vụ danh tính và kho lưu trữ là phụ thuộc; các điều kiện bảo mật mà luồng xuất dựa vào phải được xác nhận.
+> This working session examines the per-organization student report export flow, from job creation to file download and expiration. Subjects include organization administrators, support agents, and the worker. The identity service and object storage are dependencies; security conditions the export flow relies on must be confirmed.
 
-## 4. Thành phần tham gia và đầu vào cần chuẩn bị
+## 4. Participants and Inputs to Prepare
 
-### 4.1. Mời người có thể giải thích hành vi và nhận trách nhiệm
+### 4.1. Inviting People Who Can Explain Behavior and Take Ownership
 
-| Vai trò | Đóng góp chính | Câu hỏi họ cần trả lời |
+| Role | Key Contribution | Questions They Must Answer |
 | --- | --- | --- |
-| Đại diện sản phẩm hoặc nghiệp vụ | Mục tiêu hợp lệ, tác động và trường hợp ngoại lệ | Điều gì gây tổn thất và chức năng tối thiểu nào phải giữ? |
-| Kỹ sư hiểu thiết kế | Luồng dữ liệu, API, xử lý nền và các phụ thuộc | Quyết định quyền và dữ liệu thực sự đi qua đâu? |
-| Người kiểm thử | Điều kiện biên, tiêu chí chấp nhận và cách tái hiện | Cần quan sát gì để kết luận yêu cầu đạt? |
-| Người phụ trách bảo mật | Dẫn dắt phân tích đe dọa và mục tiêu bảo vệ | Kịch bản nào chưa được bao phủ hoặc đang dựa trên giả định yếu? |
-| Đại diện vận hành | Khả năng quan sát, xử lý sự cố và phục hồi | Kiểm soát có hoạt động khi dịch vụ phụ thuộc lỗi không? |
-| Người sở hữu dữ liệu hoặc rủi ro | Phạm vi dữ liệu và quyết định trong thẩm quyền | Phần rủi ro tồn dư nào được chấp nhận, bởi ai? |
-| Điều phối viên và người ghi nhận | Giữ phạm vi, phân bổ thời gian và ghi quyết định | Mỗi kết luận có căn cứ, đầu ra và người phụ trách chưa? |
+| Product or business representative | Legitimate goals, impacts, and exceptions | What causes loss and what minimum functionality must remain? |
+| Engineer who knows the design | Data flows, APIs, background jobs, and dependencies | Where do permission decisions and data actually flow? |
+| Tester | Boundary conditions, acceptance criteria, and reproduction methods | What must be observed to conclude a requirement passes? |
+| Security lead | Guides threat analysis and protection goals | Which scenarios are uncovered or rest on weak assumptions? |
+| Operations representative | Observability, incident handling, and recovery | Do controls still work when a dependent service fails? |
+| Data or risk owner | Data scope and decisions within authority | Which residual risks are accepted, and by whom? |
+| Facilitator and scribe | Holds scope, manages time, and records decisions | Does each conclusion have rationale, output, and an owner? |
 
-Một người có thể đảm nhận nhiều vai trò nếu vẫn bảo đảm đủ góc nhìn. Tuy nhiên, người viết mã không mặc nhiên có thẩm quyền chấp nhận rủi ro nghiệp vụ; người điều phối cũng không tự thay người có thẩm quyền phê duyệt.
+One person can cover multiple roles if diverse viewpoints remain preserved. However, a developer does not implicitly hold authority to accept business risk; nor does the facilitator substitute for authorized approvers.
 
-### 4.2. Gói đầu vào vừa đủ
+### 4.2. Just-Enough Input Package
 
-Chuẩn bị trước những thông tin sau, dùng sơ đồ và mô tả ngắn nếu có thể:
+Prepare the following beforehand, using diagrams and brief notes where possible:
 
-1. Mục tiêu nghiệp vụ, điều kiện thành công và các thao tác nhạy cảm.
-2. Tài sản cần bảo vệ, loại dữ liệu và chủ thể sở hữu.
-3. Sơ đồ luồng dữ liệu có API, worker, hàng đợi, kho lưu trữ và bên thứ ba liên quan.
-4. Vai trò, quyền hiện có và các chuyển trạng thái như cấp, đổi, hết hạn, thu hồi.
-5. Mục tiêu bảo mật, yêu cầu đã có và những ràng buộc đã được xác nhận.
-6. Sự cố hoặc phát hiện trước đây liên quan trực tiếp tới phạm vi, nếu có.
-7. Danh sách giả định, phần chưa biết và quyết định cần đạt trong buổi họp.
+1. Business goals, success conditions, and sensitive operations.
+2. Assets to protect, data types, and owning subjects.
+3. Data flow diagram showing APIs, workers, queues, storage, and relevant third parties.
+4. Roles, existing permissions, and state transitions like grant, change, expire, revoke.
+5. Security goals, existing requirements, and confirmed constraints.
+6. Prior incidents or findings directly relevant to the scope, if any.
+7. List of assumptions, unknowns, and decisions needed in the meeting.
 
-Không cần chờ tài liệu hoàn hảo mới bắt đầu. Nhưng nếu không biết dữ liệu thuộc ai hoặc không có người giải thích được luồng chính, buổi họp sẽ khó tạo yêu cầu đáng tin cậy. Khi đó có thể dùng buổi đầu để làm rõ bối cảnh và lên lịch xử lý phần còn thiếu.
+Do not wait for perfect documentation to start. However, if nobody knows who owns the data or can explain the main flow, the meeting will struggle to produce reliable requirements. In that case, use an initial session to clarify context and schedule resolving gaps.
 
-Chỉ dùng dữ liệu minh họa và thông tin đã được phép chia sẻ trong buổi làm việc. Mô tả đường lạm dụng ở mức cần thiết cho thiết kế; mọi thao tác xác minh trên hệ thống thật phải nằm trong phạm vi được ủy quyền.
+Use only illustrative data and information authorized for sharing in the session. Describe abuse paths at the level needed for design; any verification actions on live systems must fall within authorized scope.
 
-## 5. Kịch bản điều phối workshop 120 phút
+## 5. Facilitating a 120-Minute Workshop
 
-Lịch sau là ví dụ cho một luồng nghiệp vụ có phạm vi đã chuẩn bị. Thời lượng và số lượng kịch bản cần điều chỉnh theo độ phức tạp, không phải định mức bắt buộc.
+The following schedule is an example for a scoped business flow. Duration and scenario count should be adjusted to complexity, not treated as a fixed quota.
 
-| Thời gian | Hoạt động | Đầu ra cần có |
+| Time | Activity | Required Output |
 | --- | --- | --- |
-| 0–10 phút | Xác nhận mục tiêu, phạm vi và cách ghi nhận | Phạm vi và mục tiêu bảo vệ được đồng thuận |
-| 10–25 phút | Đi qua luồng hợp lệ và ranh giới tin cậy | Sơ đồ đã sửa, danh sách tài sản và giả định |
-| 25–45 phút | Từng người đề xuất hành vi lạm dụng rồi chia sẻ | Danh sách kịch bản thô, chưa vội loại bỏ |
-| 45–70 phút | Chuẩn hóa kịch bản, gộp trùng và làm rõ đường đi | Abuse case có chủ thể, tiền điều kiện và hậu quả |
-| 70–90 phút | Đánh giá tác động, khả năng xảy ra và mức chắc chắn | Danh sách ưu tiên cùng căn cứ và phần chưa biết |
-| 90–110 phút | Chuyển các kịch bản quan trọng thành yêu cầu và cách xác minh | Bản nháp yêu cầu, tiêu chí chấp nhận và liên kết |
-| 110–120 phút | Chốt quyết định, người phụ trách và việc cần làm tiếp | Danh sách hành động và điều kiện hoàn tất |
+| 0–10 min | Confirm goals, scope, and recording method | Agreed scope and protection objectives |
+| 10–25 min | Walk through legitimate flow and trust boundaries | Updated diagram, asset list, and assumptions |
+| 25–45 min | Individuals propose abusive behaviors then share | Raw scenario list, without premature filtering |
+| 45–70 min | Standardize scenarios, merge duplicates, clarify paths | Abuse cases with actor, preconditions, and consequences |
+| 70–90 min | Assess impact, likelihood, and certainty | Prioritized list with rationale and unknowns |
+| 90–110 min | Turn critical scenarios into requirements and verification | Draft requirements, acceptance criteria, and links |
+| 110–120 min | Finalize decisions, owners, and next steps | Action list and completion conditions |
 
-### 5.1. Tránh để người nói nhiều quyết định toàn bộ nội dung
+### 5.1. Avoiding Letting Vocal Speakers Dictate Everything
 
-Cho mỗi người một khoảng thời gian tự ghi ý tưởng trước khi thảo luận. Mỗi ý tưởng nên mô tả hành vi và hậu quả, không chỉ nêu tên một kỹ thuật. Điều phối viên lần lượt lấy ý kiến từ nghiệp vụ, phát triển, kiểm thử và vận hành để tránh bỏ sót những đường chỉ một nhóm biết.
+Give everyone quiet time to write ideas before open discussion. Each idea should describe a behavior and consequence, not merely name a technique. The facilitator collects input in turn from business, development, testing, and operations to avoid missing paths known only to one group.
 
-Nếu cuộc thảo luận chuyển thành tranh luận chọn công nghệ, ghi lại lựa chọn cần đánh giá rồi quay về mục tiêu bảo vệ. Nhóm cần thống nhất hệ thống phải ngăn điều gì trước khi quyết định dùng cơ chế nào.
+If discussion turns into a debate over technology choices, note the options to evaluate and return to the protection goal. The team must agree on what the system must prevent before deciding which mechanism to use.
 
-### 5.2. Phân loại điều chưa biết để không dừng cả buổi
+### 5.2. Classifying Unknowns to Avoid Stalling the Session
 
-Mỗi thông tin chưa rõ nên được ghi theo ba phần: câu hỏi, ảnh hưởng tới quyết định và người xác minh. Ví dụ:
+Each unclear detail should be captured in three parts: the question, its impact on decisions, and who will verify it. Example:
 
-> Chưa biết URL tải có thể bị vô hiệu hóa trước khi hết hạn hay không. Thông tin này quyết định khả năng đáp ứng yêu cầu thu hồi. Nhóm lưu trữ xác minh trước khi chốt thiết kế tải.
+> Unknown whether download URLs can be invalidated before expiration. This determines ability to meet revocation requirements. Storage team to verify before locking download design.
 
-Nếu thiếu thông tin khiến không thể đánh giá rủi ro đáng tin cậy, giữ kết luận ở trạng thái tạm thời. Không biến việc chưa chứng minh được đường lạm dụng thành bằng chứng rằng đường đó không tồn tại.
+If missing information prevents a reliable risk assessment, keep the conclusion provisional. Do not turn failure to prove an abuse path into proof that the path does not exist.
 
-## 6. Cách đặt câu hỏi để phát hiện đường lạm dụng
+## 6. Asking Questions to Uncover Abuse Paths
 
-### 6.1. Đi từ mục tiêu của chủ thể gây hại
+### 6.1. Starting from the Harmful Actor's Goal
 
-Hỏi “ai muốn đạt kết quả gây hại nào?” trước khi hỏi “dùng công cụ gì?”. Chủ thể có thể là người ngoài chưa đăng nhập, người dùng hợp lệ, tài khoản bị chiếm đoạt, nhân viên có đặc quyền, bên tích hợp hoặc một workload bị kiểm soát.
+Ask "who wants to achieve what harmful outcome?" before asking "what tool do they use?". The actor could be an unauthenticated outsider, a legitimate user, a compromised account, a privileged insider, an integration partner, or a controlled workload.
 
-| Góc nhìn | Câu hỏi gợi mở | Kịch bản có thể xuất hiện |
+| Lens | Prompting Question | Possible Emerging Scenario |
 | --- | --- | --- |
-| Danh tính và xác thực | Có thể lợi dụng khôi phục tài khoản hoặc phiên cũ để có quyền thao tác không? | Tài khoản bị chiếm đoạt vẫn dùng phiên trước thay đổi bảo mật |
-| Phân quyền | Biết định danh của tài nguyên khác có đủ để truy cập không? | Tải bản xuất của tổ chức khác |
-| Quy trình nghiệp vụ | Có thể bỏ qua phê duyệt hoặc đổi dữ liệu sau khi được duyệt không? | Phê duyệt cho A nhưng tạo báo cáo của B |
-| Thời gian và trạng thái | Quyền thay đổi giữa lúc tạo tác vụ và lúc xử lý thì sao? | Worker dùng quyền đã hết hiệu lực |
-| Dữ liệu và bản sao | Dữ liệu có xuất hiện trong tệp tạm, log, cache hoặc bản sao lưu không? | Tệp chính được bảo vệ nhưng bản tạm bị đọc ngoài phạm vi |
-| Tài nguyên và tính sẵn sàng | Một chủ thể có thể làm cạn tài nguyên hoặc ảnh hưởng khách hàng khác không? | Tạo nhiều tác vụ nặng để chiếm hàng đợi |
-| Audit và phát hiện | Có thể thao tác mà không để lại chủ thể hoặc tổ chức đích không? | Dùng quyền hỗ trợ nhưng log chỉ ghi danh tính dịch vụ |
-| Phục hồi | Phục hồi có tái kích hoạt quyền hoặc dữ liệu đáng lẽ đã hết hiệu lực không? | Khôi phục cấu hình cũ làm sống lại quyền đã thu hồi |
+| Identity and authentication | Can account recovery or old sessions be exploited to gain action permissions? | Compromised account keeps using session created before security change |
+| Authorization | Is knowing another resource's ID enough to access it? | Downloading another organization's export |
+| Business process | Can approvals be bypassed or data swapped after approval? | Approved for A but generates B's report |
+| Time and state | What if permissions change between job creation and processing? | Worker uses expired/revoked permissions |
+| Data and copies | Does data appear in temp files, logs, caches, or backups? | Primary file is protected but temp copy is read out of scope |
+| Resources and availability | Can one subject exhaust resources or impact other customers? | Flooding queue with heavy jobs |
+| Audit and detection | Can actions occur without leaving the target subject or org? | Using support privilege but log records only service identity |
+| Recovery | Can restoration reactivate permissions or data meant to be invalid? | Restoring old config revives revoked permissions |
 
-### 6.2. Đi qua từng ranh giới tin cậy
+### 6.2. Stepping Through Every Trust Boundary
 
-Không coi tất cả lời gọi bên trong hệ thống đều đáng tin cậy. Với luồng bất đồng bộ, cần xét thông tin do API đưa vào hàng đợi, cách worker xác nhận tài nguyên và cách điểm tải liên hệ người dùng với tệp.
+Do not treat all internal system calls as trustworthy. For asynchronous flows, inspect what the API puts on the queue, how the worker validates resources, and how the download endpoint associates the user with the file.
 
-Các câu hỏi hữu ích gồm:
+Useful questions include:
 
-- Thành phần nhận đang tin trường dữ liệu nào do phía gửi kiểm soát?
-- Danh tính kỹ thuật của worker có bị nhầm với quyền nghiệp vụ của người yêu cầu không?
-- Quyền được kiểm tra khi nhận yêu cầu hay tại thời điểm tiết lộ dữ liệu?
-- Có đường truy cập phụ bỏ qua thành phần đang thực thi kiểm soát không?
-- Khi dịch vụ quyền, dịch vụ danh tính hoặc kênh audit lỗi, hệ thống sẽ làm gì?
-- Khi thử lại, xử lý trùng hoặc khôi phục trạng thái cũ, quyết định quyền có còn đúng không?
+- Which data fields controlled by the sender does the receiving component trust?
+- Could the worker's technical identity be confused with the requester's business permissions?
+- Are permissions checked at request intake or at data disclosure time?
+- Are there side paths that bypass the component enforcing the control?
+- When the permission service, identity service, or audit channel fails, what does the system do?
+- During retries, duplicate handling, or restoring old state, do permission decisions remain accurate?
 
-Không cần ép mỗi câu hỏi thành một kịch bản mới. Nếu nhiều câu hỏi chỉ tới cùng một đường và hậu quả, gộp lại nhưng giữ các biến thể quan trọng cho kiểm thử.
+Do not force every question into a separate new scenario. If multiple questions point to the same path and consequence, merge them while retaining important variants for testing.
 
-## 7. Mẫu ghi nhận một abuse case đủ dùng
+## 7. A Sufficient Template for Recording an Abuse Case
 
-Một câu như “hacker đánh cắp dữ liệu” chưa giúp nhóm thiết kế hoặc kiểm thử. Mẫu sau làm rõ chuỗi hành vi và cơ sở đánh giá.
+A sentence like "hacker steals data" does not help the team design or test. The following template clarifies the behavior chain and assessment basis.
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 | --- | --- |
-| Định danh và tên | Tên ngắn, ổn định, mô tả hành vi gây hại |
-| Luồng hợp lệ liên quan | Chức năng hoặc bước nghiệp vụ đang bị lợi dụng |
-| Tài sản và mục tiêu bảo vệ | Dữ liệu, quyền, dịch vụ hoặc khả năng quy trách nhiệm cần giữ |
-| Chủ thể và khả năng | Người dùng thường, người có quyền, tài khoản bị chiếm đoạt hoặc workload |
-| Tiền điều kiện | Chủ thể cần biết gì, có quyền gì, tiếp cận thành phần nào |
-| Chuỗi hành vi | Các bước ở mức thiết kế đủ chỉ ra đường tới hậu quả |
-| Ranh giới bị vượt | Tổ chức, tài nguyên, vai trò, thời hạn quyền hoặc vùng tin cậy |
-| Hậu quả | Tổn thất cụ thể đối với nghiệp vụ và chủ thể bị ảnh hưởng |
-| Kiểm soát hiện có và bằng chứng | Điều đã triển khai, điều mới được thiết kế, điều chưa được xác nhận |
-| Giả định và câu hỏi mở | Những điểm có thể làm đánh giá thay đổi |
-| Hướng xử lý | Ngăn chặn, giới hạn, phát hiện, phục hồi hoặc quyết định khác có thẩm quyền |
-| Yêu cầu và xác minh | Định danh yêu cầu, tiêu chí chấp nhận và cách thu thập bằng chứng |
-| Người phụ trách và trạng thái | Ai hoàn thiện, xác minh, phê duyệt; việc gì còn mở |
+| ID and name | Short, stable name describing the harmful behavior |
+| Related legitimate flow | Function or business step being abused |
+| Assets and protection goal | Data, permissions, service, or accountability to preserve |
+| Actor and capability | Regular user, privileged user, compromised account, or workload |
+| Preconditions | What the actor needs to know, hold permissions for, or reach |
+| Behavior chain | Design-level steps sufficient to show the path to consequence |
+| Crossed boundary | Organization, resource, role, permission lifetime, or trust zone |
+| Consequence | Concrete loss to the business and affected subjects |
+| Existing controls and evidence | What is implemented, what is newly designed, what is unconfirmed |
+| Assumptions and open questions | Points that could change the assessment |
+| Handling direction | Prevent, limit, detect, recover, or other authorized decision |
+| Requirements and verification | Requirement IDs, acceptance criteria, and evidence collection method |
+| Owner and status | Who finalizes, verifies, approves; what remains open |
 
-Nên ghi một kết quả gây hại chính cho mỗi abuse case. Các bước tấn công hoặc biến thể có thể chia sẻ giữa nhiều kịch bản; liên kết chúng thay vì sao chép thành những bản ghi khó cập nhật.
+Record one primary harmful outcome per abuse case. Attack steps or variants can be shared across scenarios; link them instead of duplicating into hard-to-maintain records.
 
-## 8. Ví dụ: workshop cho luồng xuất báo cáo học viên
+## 8. Example: Workshop for the Student Report Export Flow
 
-### 8.1. Luồng hợp lệ và mục tiêu bảo vệ
+### 8.1. Legitimate Flow and Protection Objectives
 
-Giả sử nền tảng phục vụ nhiều tổ chức. Quản trị viên yêu cầu xuất báo cáo, API tạo tác vụ, worker đọc dữ liệu rồi ghi tệp vào kho lưu trữ. Người dùng tải tệp qua một điểm cấp nội dung. Nhân viên hỗ trợ chỉ được truy cập khi có phê duyệt theo từng tổ chức.
+Suppose a platform serves multiple organizations. Administrators request report exports, the API creates a job, a worker reads data and writes a file to storage, and users download the file through a content-serving endpoint. Support agents may access only with per-organization approval.
 
-Các mục tiêu bảo vệ gồm: chỉ tiết lộ đúng dữ liệu được phép; phản ánh thay đổi quyền; tránh để một tổ chức làm gián đoạn tổ chức khác; giữ đủ dấu vết điều tra; và phục hồi mà không làm sống lại quyền đã bị thu hồi.
+Protection goals include: disclose only permitted data; reflect permission changes; prevent one organization from disrupting others; retain sufficient investigative trails; and recover without reviving revoked permissions.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[API tạo tác vụ]
-    A --> Q[Hàng đợi]
+    U[User] --> A[Job creation API]
+    A --> Q[Queue]
     Q --> W[Worker]
-    W --> D[Kho dữ liệu học viên]
-    W --> S[Kho tệp xuất]
-    U --> G[Điểm cấp nội dung]
+    W --> D[Student data store]
+    W --> S[Export file store]
+    U --> G[Content-serving endpoint]
     G --> S
-    A --> P[Nguồn danh tính và quyền]
+    A --> P[Identity and permission source]
     W --> P
     G --> P
 ```
 
-Sơ đồ thể hiện các điểm cần thảo luận, không mặc nhiên khẳng định chúng đã kiểm tra quyền đúng. Nhóm cần xác nhận tổ chức sở hữu tác vụ, dữ liệu và tệp được ràng buộc với nhau như thế nào.
+The diagram shows points to discuss; it does not assume they already check permissions properly. The team must confirm how the organization owning the job, data, and file are bound together.
 
-### 8.2. AC-EXP-01 — Lấy báo cáo của tổ chức khác
+### 8.2. AC-EXP-01 — Obtaining Another Organization's Report
 
-**Chủ thể:** quản trị viên hợp lệ của tổ chức A. **Tiền điều kiện:** có thể gọi điểm tải và có được định danh tệp hoặc tác vụ thuộc B. Việc có được định danh này là giả định cần xem xét; định danh khó đoán không được dùng làm cơ sở duy nhất cho quyền truy cập.
+**Actor:** legitimate administrator of organization A. **Preconditions:** can call the download endpoint and obtains a file or job ID belonging to B. Obtaining this ID is an assumption to examine; hard-to-guess IDs must not serve as the sole basis for access control.
 
-**Chuỗi hành vi:** chủ thể gửi yêu cầu tải tham chiếu tệp của B. Nếu điểm tải chỉ xác thực đã đăng nhập hoặc chỉ kiểm tra quyền xuất toàn cục, nội dung của B có thể được trả cho A.
+**Behavior chain:** the actor sends a download request referencing B's file. If the download endpoint only checks login state or global export permission, B's content may be returned to A.
 
-**Hậu quả:** lộ dữ liệu học viên qua ranh giới tổ chức. **Khoảng trống cần xác minh:** điểm tải có kiểm tra quyền trên tài nguyên và tổ chức sở hữu thực tế hay chỉ dựa trên tham số người dùng gửi.
+**Consequence:** student data exposure across organizational boundaries. **Gap to verify:** whether the download endpoint checks permissions on the resource and actual owning organization, or relies solely on user-supplied parameters.
 
-**Hướng xử lý:** ràng buộc tác vụ, dữ liệu và tệp với tổ chức sở hữu; kiểm tra quyền tại các điểm liên quan; từ chối yêu cầu không đủ điều kiện; ghi sự kiện có thể truy vết nhưng không lộ dữ liệu trong lỗi.
+**Handling direction:** bind jobs, data, and files to the owning organization; check permissions at relevant points; deny unqualified requests; log traceable events without exposing data in errors.
 
-### 8.3. AC-EXP-02 — Tải sau khi quyền đã bị thu hồi
+### 8.3. AC-EXP-02 — Downloading After Permission Revocation
 
-**Chủ thể:** người từng có quyền xuất hoặc người đang giữ thông tin truy cập đã được cấp. **Tiền điều kiện:** có tác vụ, phiên hoặc đường tải còn tồn tại trước thời điểm thu hồi.
+**Actor:** someone who previously held export permission or holds previously issued access details. **Preconditions:** a job, session, or download path exists from before the revocation time.
 
-**Chuỗi hành vi:** người dùng tạo tác vụ khi còn quyền. Sau khi quyền bị thu hồi, worker vẫn tạo báo cáo hoặc đường tải cũ vẫn trả nội dung mà không kiểm tra lại điều kiện cấp dữ liệu.
+**Behavior chain:** the user creates a job while holding permission. After permission is revoked, the worker still generates the report or the old download path still returns content without re-checking data-granting conditions.
 
-**Hậu quả:** tiếp tục tiết lộ dữ liệu sau khi cơ sở cấp quyền không còn. **Giả định cần xác minh:** tuổi thọ cache, khả năng thu hồi đường tải trực tiếp và hành vi của tác vụ đang chạy.
+**Consequence:** continued data disclosure after the basis for permission is gone. **Assumptions to verify:** cache lifetime, ability to revoke direct download paths, and running job behavior.
 
-**Hướng xử lý:** xác định thời điểm cần đánh giá lại quyền, giới hạn độ trễ thu hồi trên mọi đường cấp nội dung và quy định xử lý khi nguồn quyền không khả dụng. Việc xử lý tệp hoặc tác vụ cũ không được chỉ dựa vào thay đổi giao diện.
+**Handling direction:** define when permissions must be re-evaluated, cap revocation latency across all content-serving paths, and specify behavior when the permission source is unavailable. Handling old files or jobs must not rely solely on UI changes.
 
-### 8.4. AC-EXP-03 — Làm cạn năng lực xử lý xuất báo cáo
+### 8.4. AC-EXP-03 — Exhausting Report Export Capacity
 
-**Chủ thể:** tài khoản có quyền tạo tác vụ của một tổ chức. **Tiền điều kiện:** có thể gửi nhiều yêu cầu hợp lệ hoặc yêu cầu có phạm vi dữ liệu rất lớn.
+**Actor:** an account permitted to create jobs in one organization. **Preconditions:** able to submit many valid requests or requests spanning very large datasets.
 
-**Chuỗi hành vi:** chủ thể liên tục tạo tác vụ đắt tài nguyên. Nếu không có giới hạn và phân bổ phù hợp, hàng đợi, kết nối cơ sở dữ liệu hoặc dung lượng lưu trữ có thể bị chiếm, khiến khách hàng khác không hoàn thành công việc.
+**Behavior chain:** the actor continuously submits resource-intensive jobs. Without limits and fair allocation, queues, database connections, or storage capacity can be consumed, preventing other customers from completing work.
 
-**Hậu quả:** suy giảm tính sẵn sàng, tăng chi phí hoặc chậm hoạt động nghiệp vụ. **Điều cần xác minh:** giới hạn theo tài khoản, theo tổ chức, số tác vụ đang chạy và cách đo công việc thực tế. Giới hạn ở một địa chỉ mạng có thể không phản ánh đúng đơn vị cần bảo vệ.
+**Consequence:** availability degradation, increased costs, or delayed business operations. **Items to verify:** limits per account, per organization, active jobs, and how real work is measured. Rate-limiting a single network address may not reflect the unit needing protection.
 
-**Hướng xử lý:** phân bổ tài nguyên theo tổ chức, giới hạn công việc đang chờ và đang chạy, kiểm soát kích thước đầu ra, hủy tác vụ theo quyền và quan sát ảnh hưởng liên tổ chức. Tham số cụ thể cần dữ liệu tải và quyết định nghiệp vụ.
+**Handling direction:** isolate/allocate resources per organization, cap queued and running work, control output sizes, allow authorized job cancellation, and observe cross-organization impact. Specific parameters require load data and business decisions.
 
-### 8.5. Mở rộng sang audit và phục hồi
+### 8.5. Extending to Audit and Recovery
 
-Từ ba kịch bản trên, nhóm có thể nhận ra hai câu hỏi xuyên suốt: có xác định được ai đã yêu cầu, ai thực hiện và dữ liệu thuộc tổ chức nào không; sau phục hồi có tái tạo quyền, đường tải hoặc trạng thái tác vụ đã hết hiệu lực không?
+From the three scenarios above, the team can identify two cross-cutting questions: can we determine who requested, who executed, and which organization the data belonged to; and after recovery, can revoked permissions, download paths, or expired job states be reactivated?
 
-Không nên dừng ở yêu cầu “ghi thêm log” hoặc “có backup”. Nhóm cần đặc tả sự kiện, danh tính, dữ liệu được phép ghi, xử lý khi audit lỗi, trạng thái quyền sau phục hồi và bằng chứng phục hồi thực tế. Nếu không đủ thời gian, ghi các kịch bản bổ sung và giao người hoàn thiện trước mốc phê duyệt yêu cầu.
+Do not stop at "add more logs" or "have backups." The team needs to specify events, identities, permitted log fields, audit failure handling, permission states post-recovery, and actual recovery evidence. If time runs short, log additional scenarios and assign owners to finish them before the requirement approval milestone.
 
-## 9. Đánh giá ưu tiên mà không tạo cảm giác chắc chắn giả
+## 9. Prioritizing Without Creating False Certainty
 
-Workshop cần giúp nhóm quyết định xử lý việc nào trước, nhưng bỏ phiếu nhiều không đồng nghĩa một rủi ro lớn hơn. Căn cứ cần gồm tài sản, tác động, khả năng tiếp cận, tiền điều kiện và hiệu lực kiểm soát có bằng chứng.
+Workshops must help teams decide what to tackle first, but getting more votes does not mean a risk is larger. Grounding must include assets, impact, reachability, preconditions, and evidence-backed control effectiveness.
 
-| Khía cạnh | Câu hỏi đánh giá |
+| Dimension | Assessment Question |
 | --- | --- |
-| Tác động | Một lần thành công ảnh hưởng dữ liệu, tiền, dịch vụ hoặc khả năng quy trách nhiệm tới mức nào? |
-| Phạm vi ảnh hưởng | Chỉ một tài nguyên, một tổ chức hay nhiều khách hàng? |
-| Khả năng xảy ra | Chủ thể có thể tiếp cận đường đi dễ tới đâu và cần những điều kiện gì? |
-| Khả năng phát hiện và giới hạn | Có biết kịp và ngăn được thiệt hại tiếp tục không? |
-| Hiệu lực kiểm soát | Có bằng chứng thực thi hay mới chỉ có mô tả thiết kế? |
-| Mức chắc chắn | Kết luận dựa trên quan sát, tài liệu đã xác nhận hay giả định chưa kiểm tra? |
+| Impact | How severely does one successful instance affect data, money, service, or accountability? |
+| Blast radius | Just one resource, one organization, or multiple customers? |
+| Likelihood | How easily can an actor reach the path and what preconditions are needed? |
+| Detectability and containment | Can it be spotted in time and further damage stopped? |
+| Control effectiveness | Is there enforcement evidence or only a design description? |
+| Certainty | Is the conclusion based on observation, confirmed docs, or an untested assumption? |
 
-Tách đánh giá rủi ro khỏi mức chắc chắn. “Chưa rõ điểm tải có kiểm tra tenant” là vấn đề thiếu bằng chứng; nó không tự chứng minh rủi ro thấp hoặc cao. Tác động có thể lớn trong khi khả năng xảy ra còn cần xác minh, và đầu việc xác minh đó có thể rất khẩn cấp.
+Separate risk rating from certainty level. "Unclear whether the download endpoint checks tenant" is a lack of evidence; it does not prove risk is low or high. Impact may be high while likelihood still needs verification, making that verification item very urgent.
 
-Nếu tổ chức dùng ma trận hoặc thang điểm, áp dụng nhất quán với mô tả mức độ đã thống nhất. Không tự nhân các con số thứ bậc rồi coi kết quả là xác suất hoặc tổn thất định lượng. Ghi lý do để người duyệt hiểu vì sao một kịch bản được ưu tiên.
+If the organization uses a matrix or scoring scale, apply it consistently with agreed level descriptions. Do not multiply ordinal numbers and treat the result as quantitative probability or loss. Record reasons so reviewers understand why a scenario was prioritized.
 
-Mỗi kịch bản cần hướng xử lý rõ: thay đổi thiết kế để loại bỏ đường lạm dụng, bổ sung hoặc tăng hiệu lực kiểm soát, giới hạn chức năng, xác minh thêm hoặc chấp nhận phần rủi ro trong thẩm quyền. Các nghĩa vụ bắt buộc đã được xác nhận không bị loại bỏ chỉ vì điểm ưu tiên nội bộ thấp.
+Each scenario needs a clear handling path: redesign to eliminate the abuse path, add or strengthen controls, limit functionality, verify further, or accept residual risk within authority. Confirmed mandatory obligations are not dropped merely due to a low internal priority score.
 
-## 10. Chuyển abuse case thành yêu cầu cụ thể
+## 10. Turning Abuse Cases into Concrete Requirements
 
-### 10.1. Đi qua mục tiêu bảo vệ trước khi chọn giải pháp
+### 10.1. Moving Through Protection Goals Before Picking Solutions
 
-Chuỗi chuyển đổi có thể dùng trong workshop:
+Conversion chain usable in workshops:
 
 ```text
-Hành vi lạm dụng
-  -> Tài sản và hậu quả
-  -> Mục tiêu bảo vệ
-  -> Hành vi bắt buộc của hệ thống hoặc quy trình
-  -> Tiêu chí chấp nhận và bằng chứng
-  -> Người thực hiện, người xác minh và mốc quyết định
+Abusive behavior
+  -> Assets and consequences
+  -> Protection objective
+  -> Mandatory system or process behavior
+  -> Acceptance criteria and evidence
+  -> Implementer, verifier, and decision milestone
 ```
 
-Với AC-EXP-01, “đổi sang định danh khó đoán” có thể giảm một cách khám phá tài nguyên nhưng không đáp ứng đầy đủ mục tiêu chỉ tiết lộ dữ liệu cho chủ thể được phép. Yêu cầu cốt lõi phải mô tả kiểm tra quyền trên tài nguyên và tổ chức, độc lập với cách chủ thể biết định danh.
+For AC-EXP-01, "switching to hard-to-guess IDs" may reduce one way of discovering resources, but does not fully satisfy the goal of disclosing data only to authorized subjects. The core requirement must describe resource- and organization-level permission checks independent of how the subject learns the ID.
 
-Với AC-EXP-02, “giảm thời gian sống của phiên” không bao phủ đường tải đã cấp nếu đường đó dùng cơ chế riêng. Yêu cầu phải nói rõ đường cấp nội dung nào cần phản ánh thu hồi và trong bao lâu.
+For AC-EXP-02, "reducing session lifetime" does not cover already-issued download paths if those paths use a separate mechanism. Requirements must state which content-serving paths must reflect revocation and within how long.
 
-### 10.2. Một bộ yêu cầu minh họa
+### 10.2. An Illustrative Requirement Set
 
-Các ngưỡng thời gian sau là giả định cho ví dụ, cần được xác nhận theo rủi ro và năng lực vận hành trong dự án thực tế.
+The time thresholds below are hypothetical for the example and must be confirmed against risk and operational capacity in a real project.
 
-**SR-EXP-01 — Quyền tải theo tài nguyên.** Trước khi cấp nội dung báo cáo, điểm tải phải xác minh danh tính người gọi và quyền xuất đối với tổ chức sở hữu báo cáo. Tổ chức sở hữu phải được lấy từ quan hệ tài nguyên do hệ thống quản lý, không chỉ từ tham số người gọi cung cấp. Nếu không xác minh được điều kiện cho phép, điểm tải phải từ chối và không tiết lộ nội dung báo cáo.
+**SR-EXP-01 — Resource-level download permission.** Before serving report content, the download endpoint must verify caller identity and export permission for the organization owning the report. The owning organization must be obtained from system-managed resource relationships, not solely from caller-supplied parameters. If permitting conditions cannot be verified, the endpoint must deny and disclose no report content.
 
-**SR-EXP-02 — Quyền của tác vụ xử lý nền.** Trước khi đọc dữ liệu để thực hiện tác vụ xuất, worker phải xác minh tác vụ gắn với đúng tổ chức và người yêu cầu vẫn đủ điều kiện thực hiện thao tác. Danh tính kỹ thuật của worker không được dùng để thay thế quyền nghiệp vụ của người yêu cầu. Tác vụ không đáp ứng điều kiện phải được dừng theo trạng thái thất bại đã đặc tả.
+**SR-EXP-02 — Background job permissions.** Before reading data to execute an export job, the worker must verify the job belongs to the right organization and the requester remains eligible to perform the operation. The worker's technical identity must not substitute for the requester's business permissions. Jobs failing conditions must halt with a specified failure status.
 
-**SR-EXP-03 — Hiệu lực thu hồi.** Việc thu hồi quyền xuất phải được phản ánh tại mọi đường cấp nội dung trong tối đa 60 giây kể từ khi thay đổi được ghi nhận thành công tại nguồn quyền có thẩm quyền, đối với các yêu cầu tải mới. Yêu cầu bao gồm đường truy cập đã được cấp trước đó; không xác minh được quyền còn hiệu lực thì từ chối yêu cầu tải mới.
+**SR-EXP-03 — Revocation effectiveness.** Revocation of export permission must be reflected at all content-serving paths within at most 60 seconds after the change is successfully recorded at the authoritative permission source, for new download requests. This requirement includes previously issued access paths; if active permission cannot be verified, deny the new download request.
 
-Yêu cầu này không thể thu hồi dữ liệu đã tải về. Nếu nghiệp vụ cần dừng cả luồng đang mở, phải đặc tả riêng thời điểm, cơ chế và giới hạn ngắt luồng. Tổng giới hạn 60 giây phải tính mọi độ trễ liên quan, không chỉ tuổi thọ token hoặc cache.
+This requirement cannot revoke already-downloaded data. If the business needs to terminate open streams too, timing, mechanism, and interruption limits must be specified separately. The overall 60-second limit must account for all related delays, not just token or cache lifetimes.
 
-**SR-EXP-04 — Xác thực cho thao tác nhạy cảm.** API tạo báo cáo nhạy cảm phải yêu cầu bằng chứng xác thực đáp ứng mức đã được phê duyệt và độ mới không quá 10 phút. API phải tự xác minh điều kiện; một dấu xác nhận từ giao diện không đủ. Chính sách cụ thể về phương thức xác thực và cách xử lý khi dịch vụ danh tính lỗi phải có nguồn và phiên bản được tham chiếu.
+**SR-EXP-04 — Authentication for sensitive operations.** APIs creating sensitive reports must require authentication evidence meeting the approved assurance level and freshness of no more than 10 minutes. The API must verify the condition itself; a flag from the UI is insufficient. Specific policies on authentication methods and behavior when the identity service fails must have a referenced source and version.
 
-**SR-EXP-05 — Dấu vết xuất báo cáo.** Quyết định cho phép hoặc từ chối tạo tác vụ, kết quả xử lý của worker và quyết định cấp hoặc từ chối nội dung phải phát sinh sự kiện audit. Sự kiện cần có thời điểm, chủ thể thực hiện, người yêu cầu nếu khác, tổ chức đích, tác vụ hoặc tài nguyên, hành động, kết quả và định danh tương quan. Không ghi token, bí mật truy cập hoặc nội dung báo cáo vào sự kiện.
+**SR-EXP-05 — Report export audit trail.** Decisions to allow or deny job creation, worker processing outcomes, and content-serving allow/deny decisions must emit audit events. Events must include timestamp, acting subject, requester if different, target organization, job or resource, action, outcome, and correlation ID. Do not record tokens, access secrets, or report contents in events.
 
-Thời hạn giữ sự kiện, độ trễ đưa vào kho tra cứu, quyền đọc và hành vi khi kênh audit lỗi phải được tách thành yêu cầu riêng. Tuyên bố “có audit” chưa xác định được các cam kết này.
+Event retention periods, ingestion latency to the query store, read permissions, and behavior when the audit channel fails must be split into separate requirements. Saying "has audit" does not define these commitments.
 
-**SR-EXP-06 — Bảo vệ các bản sao.** Tệp kết quả và tệp tạm chứa dữ liệu báo cáo phải nằm trong phạm vi kiểm soát truy cập và bảo vệ dữ liệu đã phê duyệt. Tài khoản ngoài chức năng không được đọc nội dung rõ. Yêu cầu về mã hóa, quản lý khóa, thời hạn tồn tại và xóa phải chỉ ra các loại bản sao liên quan, tránh chỉ bảo vệ tệp kết quả trên luồng chính.
+**SR-EXP-06 — Protection of copies.** Output files and temp files containing report data must fall within approved access control and data protection scope. Accounts outside the function must not read plaintext content. Requirements for encryption, key management, lifetime, and deletion must specify the relevant copy types rather than protecting only output files on the primary path.
 
-**SR-EXP-07 — Phục hồi không làm sống lại quyền cũ.** Trước khi mở lại chức năng tải sau phục hồi, hệ thống phải đối chiếu trạng thái quyền và hiệu lực của các đường tải với nguồn quyết định hiện hành đã được xác định. Những đường tải không thể xác nhận còn hợp lệ phải bị vô hiệu hóa hoặc bị từ chối. Bài diễn tập phải bao gồm quyền đã bị thu hồi sau thời điểm tạo bản sao lưu.
+**SR-EXP-07 — Recovery does not revive old permissions.** Before reopening the download function after recovery, the system must reconcile permission states and validity of download paths against the designated current decision source. Paths that cannot be confirmed valid must be invalidated or denied. Drills must include permissions revoked after backup creation time.
 
-Mục tiêu thời gian và điểm phục hồi cần được đặc tả theo tác động nghiệp vụ riêng. SR-EXP-07 nêu điều kiện an toàn khi mở lại chức năng; nó không tự xác định hệ thống phải phục hồi nhanh đến mức nào.
+Recovery time and recovery point objectives must be specified per separate business impact. SR-EXP-07 states a safety condition for reopening the function; it does not by itself define how fast the system must recover.
 
-### 10.3. Phát hiện yêu cầu còn thiếu tham số
+### 10.3. Detecting Requirements Missing Parameters
 
-Sau AC-EXP-03, bản nháp “phải giới hạn số tác vụ xuất” vẫn chưa đủ. Cần quyết định đơn vị giới hạn, loại tác vụ, số đang chờ, số đang chạy, kích thước dữ liệu, cách xử lý vượt giới hạn và khả năng ảnh hưởng khách hàng khác.
+After AC-EXP-03, a draft saying "must limit export jobs" is still insufficient. Decisions are needed on limit units, job types, queued count, running count, data sizes, over-limit handling, and cross-customer impact potential.
 
-Có thể ghi một đầu việc đặc tả như sau:
+A specification action item can be written as:
 
-> Nhóm sản phẩm và vận hành xác định hạn mức theo tổ chức từ dữ liệu tải đại diện; nhóm phát triển đề xuất cách thực thi trên mọi điểm tiếp nhận tác vụ; kiểm thử xác nhận hành vi khi vượt hạn và mức ảnh hưởng chéo theo tiêu chí được phê duyệt.
+> Product and operations define per-organization quotas from representative load data; engineering proposes enforcement across all job-intake points; testing confirms over-limit behavior and cross-tenant isolation against approved criteria.
 
-Đây là đầu việc còn mở, chưa phải yêu cầu sẵn sàng triển khai. Trước khi chốt yêu cầu, phải điền các giá trị, điều kiện tải và tiêu chí đo thực tế. Không để ký hiệu chờ xác nhận trong một bản đặc tả được báo cáo là đã hoàn tất.
+This is an open action item, not an implementation-ready requirement. Before locking the requirement, fill in actual values, load conditions, and measurement criteria. Do not leave TBD markers inside a specification reported as finished.
 
-## 11. Viết tiêu chí chấp nhận và chọn bằng chứng
+## 11. Writing Acceptance Criteria and Choosing Evidence
 
-### 11.1. Từ một yêu cầu tới nhiều điều kiện kiểm tra
+### 11.1. From One Requirement to Multiple Test Conditions
 
-Một abuse case có thể dẫn tới nhiều yêu cầu; một yêu cầu có thể xử lý nhiều abuse case. Vì vậy, cần ánh xạ rõ thay vì ép quan hệ một đối một.
+One abuse case can lead to multiple requirements; one requirement can address multiple abuse cases. Therefore, map explicitly rather than forcing a one-to-one relationship.
 
-| Liên kết | Điều kiện cần xác minh | Bằng chứng phù hợp |
+| Link | Condition to Verify | Suitable Evidence |
 | --- | --- | --- |
-| AC-EXP-01 → SR-EXP-01 | Người A không tải được báo cáo B dù biết định danh | Kiểm thử API và điểm cấp nội dung, kết quả không tiết lộ dữ liệu |
-| AC-EXP-01 → SR-EXP-02 | Thông điệp tác vụ không thể chuyển sang dữ liệu của tổ chức khác | Kiểm tra ràng buộc thiết kế và kiểm thử worker |
-| AC-EXP-02 → SR-EXP-03 | Đường tải cũ từ chối trong giới hạn thu hồi | Mốc thời gian tại nguồn quyền và điểm cấp nội dung, cấu hình cache liên quan |
-| AC-EXP-01, AC-EXP-02 → SR-EXP-05 | Tìm được chuỗi tạo, xử lý, tải và từ chối theo đúng chủ thể | Sự kiện tương quan và kiểm tra không có bí mật trong log |
-| Kịch bản phục hồi → SR-EXP-07 | Khôi phục bản sao cũ không khôi phục quyền tải đã thu hồi | Biên bản diễn tập với trạng thái trước và sau phục hồi |
+| AC-EXP-01 → SR-EXP-01 | User A cannot download report B even knowing its ID | API and content-endpoint tests, results disclose no data |
+| AC-EXP-01 → SR-EXP-02 | Job messages cannot pivot to another organization's data | Design constraint check and worker tests |
+| AC-EXP-02 → SR-EXP-03 | Old download paths deny within revocation limit | Timestamps at permission source and content endpoint, related cache configs |
+| AC-EXP-01, AC-EXP-02 → SR-EXP-05 | Chain of create, process, download, and deny traceable to the right actor | Correlated events and checks for no secrets in logs |
+| Recovery scenario → SR-EXP-07 | Restoring old backups does not restore revoked download rights | Drill report with pre- and post-recovery state |
 
-### 11.2. Ví dụ tiêu chí theo điều kiện, hành động, kết quả
+### 11.2. Example Criteria in Given–When–Then Format
 
 ```text
-TC-EXP-01 — Từ chối tải qua ranh giới tổ chức
+TC-EXP-01 — Deny download across organizational boundary
 
-Cho trước:
-  - Người U có quyền xuất của tổ chức A, không có quyền của B.
-  - Báo cáo R thuộc B và tồn tại trong môi trường kiểm thử.
+Given:
+  - User U holds export permission in organization A, none in B.
+  - Report R belongs to B and exists in the test environment.
 
-Khi:
-  - U gọi trực tiếp điểm cấp nội dung, tham chiếu R.
+When:
+  - U calls the content-serving endpoint directly, referencing R.
 
-Thì:
-  - Yêu cầu bị từ chối theo quy ước phản hồi đã đặc tả.
-  - Không trả nội dung báo cáo hoặc thông tin nhạy cảm trong lỗi.
-  - Có sự kiện audit liên hệ được người U, tài nguyên R và kết quả.
+Then:
+  - The request is denied per the specified response contract.
+  - No report content or sensitive error info is returned.
+  - An audit event exists linking user U, resource R, and the outcome.
 ```
 
 ```text
-TC-EXP-02 — Thu hồi với đường tải đã cấp
+TC-EXP-02 — Revocation on previously issued download path
 
-Cho trước:
-  - Người U có đường tải đã được cấp khi còn quyền.
-  - Quyền được thu hồi thành công tại nguồn có thẩm quyền ở T0.
+Given:
+  - User U holds a download path issued while authorized.
+  - Permission is successfully revoked at the authoritative source at T0.
 
-Khi:
-  - Thực hiện các yêu cầu tải mới qua từng đường cấp nội dung.
+When:
+  - New download requests are sent across each content-serving path.
 
-Thì:
-  - Kể từ T0 + 60 giây, không đường nào được cấp nội dung cho U.
-  - Có đủ mốc đo và thông tin cấu hình để đánh giá giới hạn.
-  - Trường hợp không lấy được quyết định quyền cũng bị từ chối.
+Then:
+  - Starting from T0 + 60 seconds, no path serves content to U.
+  - Measurement timestamps and config details exist to evaluate the limit.
+  - Cases where the permission decision cannot be retrieved are also denied.
 ```
 
-Một lần chạy tại đúng mốc không đủ chứng minh mọi điều kiện phân tán. Cần kết hợp kiểm thử các đường đã xác định, biên hết hạn, độ lệch đồng hồ có liên quan, trạng thái cache và hành vi lỗi với đánh giá thiết kế. Không dùng kết quả trung bình để chứng minh một giới hạn tối đa cho mọi yêu cầu.
+A single run right at the boundary does not prove all distributed conditions. Combine testing across identified paths, expiration boundaries, relevant clock skew, cache states, and fault behavior with design review. Do not use averages to prove a maximum limit for all requests.
 
-### 11.3. Bao phủ đường thành công, từ chối và lỗi
+### 11.3. Covering Allowed, Denied, and Failure Paths
 
-Ngoài đường lạm dụng chính, cần giữ đường hợp lệ để tránh thiết kế chặn luôn nghiệp vụ. Đồng thời kiểm tra quyền bị thu hồi trong lúc chờ xử lý, thử lại sau thất bại, dịch vụ phụ thuộc lỗi, audit không khả dụng và phục hồi dữ liệu cũ nếu các điều kiện đó thuộc phạm vi yêu cầu.
+Beyond primary abuse paths, preserve legitimate paths so design does not block business operations. Also test permission revocation while queued, retries after failure, dependent service outages, audit unavailability, and restoring old data if those conditions fall within requirement scope.
 
-Phương pháp xác minh cần phù hợp với cam kết. Rà soát cấu hình mã hóa không chứng minh đúng phân quyền; kiểm tra mã nguồn không chứng minh khôi phục được khóa; có một sự kiện log không chứng minh toàn bộ các quyết định quan trọng đều được ghi nhận.
+Verification methods must match commitments. Reviewing encryption settings does not prove authorization works; reading code does not prove keys can be restored; a single log line does not prove all critical decisions are recorded.
 
-## 12. Ghi nhận, bàn giao và duy trì liên kết
+## 12. Recording, Handover, and Maintaining Links
 
-### 12.1. Không để quyết định chỉ nằm trong biên bản họp
+### 12.1. Do Not Leave Decisions Trapped in Meeting Notes
 
-Kết quả workshop nên được đưa vào nơi quản lý yêu cầu và rủi ro mà nhóm đang sử dụng. Mỗi abuse case có định danh ổn định; các yêu cầu, thiết kế, đầu việc và bằng chứng tham chiếu định danh đó theo cả hai chiều.
+Workshop outputs should move into the requirements and risk management tools the team uses. Each abuse case gets a stable ID; requirements, designs, work items, and evidence reference that ID bidirectionally.
 
 ```mermaid
 flowchart TD
-    A[Abuse case và giả định] --> R[Rủi ro và quyết định xử lý]
-    R --> S[Yêu cầu bảo mật]
-    S --> D[Thiết kế và công việc triển khai]
-    S --> T[Tiêu chí chấp nhận và kiểm thử]
-    D --> E[Bằng chứng xác minh]
+    A[Abuse cases and assumptions] --> R[Risks and handling decisions]
+    R --> S[Security requirements]
+    S --> D[Design and implementation work]
+    S --> T[Acceptance criteria and tests]
+    D --> E[Verification evidence]
     T --> E
-    E --> C[Quyết định phát hành và rủi ro tồn dư]
+    E --> C[Release decision and residual risk]
     C --> A
 ```
 
-Một đầu việc bàn giao cần mô tả đầu ra phải đạt. “Xem lại bảo mật export” quá rộng; “hoàn thiện yêu cầu thu hồi trên mọi đường tải, xác nhận giới hạn và tiêu chí đo trước khi duyệt thiết kế” giúp người nhận biết khi nào công việc hoàn tất.
+A handover item must describe the deliverable to achieve. "Review export security" is too broad; "finalize revocation requirements across all download paths, confirm limits and measurement criteria before design approval" lets the assignee know when work is done.
 
-### 12.2. Theo dõi trạng thái mà không nhầm với an toàn đã được chứng minh
+### 12.2. Tracking Status Without Confusing It for Proven Security
 
-Tùy quy trình, nhóm có thể dùng các trạng thái như mới ghi nhận, cần xác minh, đã có quyết định, yêu cầu đã phê duyệt, đang triển khai và đã xác minh. Mỗi trạng thái cần điều kiện chuyển rõ ràng.
+Depending on the process, teams can use statuses like newly logged, needs verification, decided, requirement approved, implementing, and verified. Each status needs clear transition criteria.
 
-Không đóng abuse case chỉ vì đã tạo một ticket hoặc viết một yêu cầu. Khi công việc đã hoàn thành, ghi bằng chứng, phiên bản áp dụng, người xác minh và rủi ro còn lại. Nếu chấp nhận rủi ro hoặc có ngoại lệ tạm thời, ghi đúng thẩm quyền, phạm vi, thời hạn và điều kiện xem lại theo quy trình của tổ chức.
+Do not close an abuse case merely because a ticket was created or a requirement was written. When work finishes, record evidence, applicable version, verifier, and residual risk. If accepting risk or granting a temporary exception, record proper authority, scope, expiration, and review conditions per organizational process.
 
-Một số con số có thể hỗ trợ theo dõi: số kịch bản chưa có người phụ trách, số giả định quá hạn xác minh, số yêu cầu quan trọng chưa có tiêu chí chấp nhận và số bằng chứng không còn đúng với thiết kế hiện tại. Số lượng abuse case được tạo ra không tự phản ánh chất lượng workshop.
+Useful tracking indicators include: scenarios without an owner, assumptions past their verification deadline, critical requirements lacking acceptance criteria, and evidence no longer matching current design. The raw number of abuse cases created does not reflect workshop quality.
 
-### 12.3. Khi nào cần mở lại workshop hoặc quyết định cũ?
+### 12.3. When Must a Workshop or Past Decision Be Reopened?
 
-- Có đường truy cập, loại dữ liệu hoặc vai trò mới.
-- Thay điểm kiểm tra quyền, tuổi thọ truy cập hoặc cách tải tệp.
-- Tách thêm worker, tích hợp bên ngoài hoặc thay dịch vụ danh tính.
-- Đổi cơ chế sao lưu, khóa, phục hồi hoặc nguồn quyền có thẩm quyền.
-- Có sự cố hay kết quả kiểm thử làm sai một giả định quan trọng.
-- Mục tiêu nghiệp vụ hoặc yêu cầu áp dụng đã được xác nhận có thay đổi.
+- A new access path, data type, or role is introduced.
+- Permission check points, access lifetimes, or file download mechanisms change.
+- A new worker, external integration, or identity service change is added.
+- Backup, key, recovery, or authoritative permission sources change.
+- An incident or test result invalidates a key assumption.
+- Confirmed business goals or applicable requirements change.
 
-Không phải thay đổi nào cũng cần họp lại toàn bộ. Có thể đánh giá tác động tới các abuse case và yêu cầu liên quan, rồi tổ chức phiên tập trung nếu phạm vi đủ rõ. Điều kiện quan trọng là không giữ nguyên kết luận dựa trên giả định đã hết hiệu lực.
+Not every change requires reconvening a full meeting. Assess impact on related abuse cases and requirements, then run a focused session if scope warrants. The key condition is not keeping conclusions built on expired assumptions.
 
-## 13. Những lỗi thường làm workshop mất tác dụng
+## 13. Mistakes That Make Workshops Ineffective
 
-| Lỗi | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Adjustment |
 | --- | --- | --- |
-| Chỉ mời nhóm bảo mật | Thiếu luồng nghiệp vụ, vận hành và hành vi thật của hệ thống | Mời người hiểu và chịu trách nhiệm cho các phần liên quan |
-| Phạm vi là toàn hệ thống | Nhiều ý tưởng nhưng không đủ thời gian làm rõ | Chọn luồng hoặc thay đổi có ranh giới cụ thể |
-| Chỉ nói “SQL injection”, “DDoS”, “mất dữ liệu” | Không biết chủ thể, đường đi và tài sản bị ảnh hưởng | Viết lại thành câu chuyện hành vi và hậu quả |
-| Gạt bỏ vì “đang ở mạng nội bộ” | Bỏ qua tài khoản hợp lệ, đặc quyền và workload bị kiểm soát | Xác minh giả định và xét đúng ranh giới tin cậy |
-| Nhảy ngay vào sản phẩm hoặc thư viện | Có giải pháp nhưng chưa rõ yêu cầu nó đáp ứng | Chốt mục tiêu bảo vệ và hành vi bắt buộc trước |
-| Gọi giả thuyết là lỗ hổng đã xác nhận | Báo cáo sai mức chắc chắn, khó ưu tiên đúng | Tách điều biết, điều giả định và việc cần kiểm tra |
-| Chỉ xét đường xử lý đồng bộ | Bỏ tác vụ cũ, thử lại, cache và thu hồi | Đi hết vòng đời tài nguyên và các chuyển trạng thái |
-| Đề xuất “ghi log” cho mọi rủi ro | Không ngăn được tiết lộ dữ liệu trước khi phát hiện | Phân biệt ngăn chặn, phát hiện, giới hạn và phục hồi |
-| Không có người phụ trách và mốc hoàn thiện | Ý tưởng không trở thành công việc triển khai | Chốt đầu ra, người nhận và điểm quyết định |
-| Đóng kịch bản khi đã viết yêu cầu | Nhầm đặc tả với bằng chứng đáp ứng | Chỉ cập nhật trạng thái theo điều kiện và bằng chứng đã thống nhất |
+| Inviting only the security team | Misses business flows, operations, and real system behavior | Invite people who understand and own relevant parts |
+| Setting scope to the entire system | Many ideas but not enough time to clarify | Pick a flow or change with concrete boundaries |
+| Saying only "SQL injection", "DDoS", "data loss" | Unclear actor, path, and affected assets | Rewrite as a story of behavior and consequences |
+| Dismissing because "it's on the internal network" | Misses valid accounts, privileges, and compromised workloads | Verify assumptions and examine trust boundaries properly |
+| Jumping straight to products or libraries | Yields solutions without clarifying requirements met | Lock protection goals and mandatory behavior first |
+| Calling hypotheses confirmed vulnerabilities | Misstates certainty, skews prioritization | Separate facts, assumptions, and verification tasks |
+| Examining only synchronous paths | Misses old jobs, retries, caches, and revocation | Walk the full resource lifecycle and state transitions |
+| Proposing "log it" for every risk | Does not prevent data exposure prior to detection | Distinguish prevention, detection, containment, and recovery |
+| No owner and completion milestone | Ideas never become implementation work | Lock outputs, assignees, and decision points |
+| Closing scenarios once requirements are written | Confuses specification with fulfillment evidence | Update status only per agreed criteria and evidence |
 
-## 14. Thực hành và điều kiện hoàn tất
+## 14. Practice and Completion Conditions
 
-### 14.1. Bài tập chuẩn bị workshop
+### 14.1. Workshop Preparation Exercise
 
-Một nền tảng cho phép chủ tổ chức mời thành viên qua email. Liên kết mời có vai trò được cấp sẵn. Người gửi có thể thu hồi lời mời, còn hệ thống có worker gửi lại thư khi thất bại. Nhân viên hỗ trợ được phép tạo lời mời thay khách hàng khi có phê duyệt.
+A platform allows organization owners to invite members via email. The invitation link carries a pre-assigned role. Senders can revoke invitations, and the system has a worker that resends emails on failure. Support agents are permitted to create invitations on behalf of customers when approved.
 
-Hãy chuẩn bị một workshop cho luồng này:
+Prepare a workshop for this flow:
 
-1. Viết phạm vi, mục tiêu hợp lệ và tài sản cần bảo vệ.
-2. Vẽ luồng từ tạo lời mời tới chấp nhận, hết hạn và thu hồi; thể hiện nguồn quyết định quyền.
-3. Ghi ít nhất ba abuse case liên quan đến sai tổ chức, vai trò được cấp và sử dụng lời mời sau khi mất hiệu lực.
-4. Phân biệt giả thuyết chưa xác minh với hành vi hệ thống đã được xác nhận.
-5. Với một abuse case quan trọng, viết yêu cầu bảo mật và tiêu chí chấp nhận bao gồm đường hợp lệ, từ chối và lỗi phụ thuộc.
-6. Chỉ ra ảnh hưởng của worker thử lại, nhật ký và phục hồi trạng thái cũ.
-7. Lập đầu việc sau buổi họp với đầu ra, người chịu trách nhiệm và mốc cần quyết định.
+1. Write the scope, legitimate objectives, and assets to protect.
+2. Diagram the flow from invitation creation to acceptance, expiration, and revocation; show permission decision sources.
+3. Write at least three abuse cases involving wrong organization, granted roles, and using invitations after invalidation.
+4. Distinguish unverified hypotheses from confirmed system behavior.
+5. For one critical abuse case, write a security requirement and acceptance criteria covering valid, denied, and dependency-failure paths.
+6. Point out impacts of worker retries, logging, and restoring old state.
+7. List post-meeting action items with outputs, owners, and decision milestones.
 
-Không cần giả định mọi đường lạm dụng đều đang tồn tại. Mục tiêu là đưa ra các giả thuyết có cơ sở, xác định điều cần chứng minh và viết yêu cầu đủ rõ để ngăn những kết quả gây hại đã nhận diện.
+Do not assume every abuse path currently exists. The goal is forming grounded hypotheses, defining what needs proving, and writing requirements clear enough to prevent identified harmful outcomes.
 
-### 14.2. Điều kiện hoàn tất một vòng workshop
+### 14.2. Completion Conditions for a Workshop Round
 
-Một vòng làm việc có thể được bàn giao khi:
+A working round can be handed over when:
 
-- Phạm vi, tài sản, luồng và ranh giới tin cậy đã được ghi nhận.
-- Các kịch bản quan trọng có chủ thể, tiền điều kiện, đường thực hiện và hậu quả rõ.
-- Kiểm soát hiện có được phân biệt với kiểm soát dự kiến và giả định chưa xác minh.
-- Ưu tiên và hướng xử lý có căn cứ, cùng người có trách nhiệm cho quyết định còn mở.
-- Yêu cầu được chọn để hoàn thiện có tiêu chí chấp nhận và phương pháp xác minh, hoặc có đầu việc cụ thể để bổ sung phần thiếu.
-- Liên kết giữa abuse case, rủi ro, yêu cầu và công việc đã được tạo.
-- Các câu hỏi mở, mốc theo dõi và điều kiện xem lại không bị thất lạc trong biên bản.
+- Scope, assets, flows, and trust boundaries are recorded.
+- Critical scenarios have clear actors, preconditions, execution paths, and consequences.
+- Existing controls are distinguished from planned controls and unverified assumptions.
+- Priorities and handling directions are grounded, with owners for open decisions.
+- Requirements chosen for completion have acceptance criteria and verification methods, or concrete action items to fill gaps.
+- Links among abuse cases, risks, requirements, and tasks have been created.
+- Open questions, follow-up dates, and review conditions are not lost inside meeting notes.
 
-Nếu còn giả định ảnh hưởng lớn chưa được xác nhận, chỉ bàn giao kết quả tạm thời và nêu rõ phần đó chưa sẵn sàng phê duyệt. Giá trị của workshop nằm ở việc biến cách hệ thống có thể bị lạm dụng thành những quyết định bảo vệ có trách nhiệm và có bằng chứng kiểm chứng trong vòng đời phát triển.
+If major-impact assumptions remain unconfirmed, hand over only provisional results and state clearly that those parts are not ready for approval. A workshop's value lies in turning ways a system can be abused into accountable protective decisions backed by verification evidence across the development lifecycle.

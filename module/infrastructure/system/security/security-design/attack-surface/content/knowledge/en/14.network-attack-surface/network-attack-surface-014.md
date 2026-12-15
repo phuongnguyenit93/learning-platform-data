@@ -1,22 +1,22 @@
-# Egress path
+# Egress Path
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giải thích egress path là gì và vì sao kết nối đi ra cũng là một phần quan trọng của bề mặt tấn công mạng; lập bản đồ luồng outbound từ workload đến DNS, proxy, firewall, NAT và đích; đánh giá rủi ro từ SSRF, truy cập cloud metadata, rò rỉ dữ liệu và kênh điều khiển trái phép; đồng thời thiết kế chính sách egress theo danh tính, đích đến, giao thức và mục đích nghiệp vụ. Bạn cũng sẽ biết cách kiểm soát egress trong cloud, container và Kubernetes, theo dõi thay đổi, điều tra kết nối bất thường và kiểm thử trong phạm vi được phê duyệt.
+After this lesson, you will be able to explain what an egress path is and why outbound connections form a critical part of the network attack surface; map outbound flows from workloads through DNS, proxies, firewalls, NAT, and destinations; assess risks from SSRF, cloud metadata access, data leakage, and unauthorized command channels; and design egress policies around identity, destination, protocol, and business purpose. You will also know how to govern egress in cloud, container, and Kubernetes environments, track changes, investigate anomalous connections, and test within approved scope.
 
-## 1. Egress path là gì?
+## 1. What is an egress path?
 
-**Egress path** là đường đi mà một hệ thống, ứng dụng, máy chủ, container hoặc workload sử dụng để thiết lập kết nối ra khỏi ranh giới mạng hoặc môi trường quản lý của nó. Kết nối có thể đi đến dịch vụ nội bộ ở mạng khác, dịch vụ cloud, API của đối tác, nhà cung cấp SaaS, repository phần mềm hoặc Internet.
+An **egress path** is the network route a system, application, server, container, or workload uses to establish outbound connections beyond its network boundary or managed environment. Connections may target internal services in other networks, cloud services, partner APIs, SaaS providers, software repositories, or the Internet.
 
-Egress không chỉ là một rule firewall. Một luồng outbound thường đi qua nhiều thành phần:
+Egress is not a single firewall rule. An outbound flow typically traverses multiple components:
 
-- Ứng dụng hoặc tiến trình khởi tạo kết nối.
-- DNS resolver hoặc cơ chế phân giải tên.
-- Routing table, subnet và network interface.
-- Network firewall, security group, network ACL hoặc policy của host.
-- NAT gateway, egress gateway hoặc forward proxy.
-- TLS inspection, service mesh hoặc thiết bị bảo vệ mạng nếu có.
-- Đích đến, ví dụ API, database, object storage, SaaS hoặc endpoint công khai.
+- The application or process initiating the connection.
+- A DNS resolver or name-resolution mechanism.
+- Routing tables, subnets, and network interfaces.
+- Network firewalls, security groups, network ACLs, or host policies.
+- NAT gateways, egress gateways, or forward proxies.
+- TLS inspection, service meshes, or network security appliances if present.
+- The destination, such as an API, database, object store, SaaS, or public endpoint.
 
 ```mermaid
 flowchart LR
@@ -30,523 +30,523 @@ flowchart LR
     H --> I[Response path]
 ```
 
-Một workload có thể có nhiều đường egress: kết nối trực tiếp qua NAT, qua proxy, qua service mesh, qua private endpoint hoặc qua một gateway dùng chung. Một số đường chỉ xuất hiện khi ứng dụng chuyển sang fallback, khi proxy không khả dụng hoặc khi DNS trả về địa chỉ khác.
+A single workload may have multiple egress paths: direct via NAT, through a proxy, through a service mesh, via a private endpoint, or across a shared gateway. Alternate paths may appear only when an application falls back, when a proxy becomes unavailable, or when DNS returns different addresses.
 
-Egress path là một phần của attack surface vì kết nối outbound có thể làm lộ dữ liệu, truy cập tài nguyên nội bộ ngoài dự kiến, tải mã hoặc cấu hình không đáng tin, hoặc cho phép một tiến trình bị xâm nhập liên lạc với hạ tầng bên ngoài.
+Egress paths belong to the attack surface because outbound connections can exfiltrate data, reach unintended internal resources, download untrusted code or configurations, or allow a compromised process to communicate with external infrastructure.
 
-## 2. Vì sao cần kiểm soát kết nối outbound?
+## 2. Why must outbound connections be controlled?
 
-Nhiều tổ chức tập trung vào inbound firewall để ngăn kết nối từ bên ngoài vào. Tuy nhiên, một ứng dụng bị khai thác có thể sử dụng quyền mạng sẵn có của workload để kết nối đến đích khác. Nếu outbound được mở rộng, sự cố tại một dịch vụ có thể trở thành đường đi đến hệ thống khác hoặc kênh đưa dữ liệu ra ngoài.
+Many organizations focus on inbound firewalls to block external connections coming in. Yet an exploited application can leverage the workload's existing network privileges to initiate connections outward. When outbound access is unconstrained, a flaw in one service can become a stepping stone to other systems or a data exfiltration channel.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- **Server-side request forgery (SSRF):** ứng dụng bị dụ gửi request đến địa chỉ nội bộ, metadata service hoặc control plane.
-- **Data exfiltration:** dữ liệu nhạy cảm bị gửi đến dịch vụ, domain hoặc IP không được phê duyệt.
-- **Command-and-control traffic:** tiến trình bị xâm nhập thiết lập kết nối outbound đến hạ tầng điều khiển bên ngoài.
-- **Dependency compromise:** workload tải package, image, script hoặc cấu hình từ nguồn không đáng tin.
-- **Credential exposure:** token hoặc header nội bộ bị gửi nhầm đến destination hoặc redirect khác.
-- **Lateral movement:** một workload có thể kết nối đến database, admin API hoặc service khác ngoài nhu cầu.
-- **Policy bypass:** ứng dụng bỏ qua proxy hoặc egress gateway thông qua route trực tiếp, IPv6, DNS-over-HTTPS hoặc protocol khác.
-- **Resource abuse:** tiến trình tạo nhiều kết nối, truyền dữ liệu lớn hoặc retry liên tục làm tăng chi phí và ảnh hưởng dịch vụ.
+- **Server-side request forgery (SSRF):** an application is tricked into sending requests to internal addresses, metadata services, or control planes.
+- **Data exfiltration:** sensitive data is transmitted to unapproved services, domains, or IPs.
+- **Command-and-control traffic:** a compromised process establishes outbound connections to external control infrastructure.
+- **Dependency compromise:** a workload pulls packages, images, scripts, or configurations from untrusted sources.
+- **Credential exposure:** internal tokens or headers are accidentally sent to wrong destinations or redirects.
+- **Lateral movement:** a workload connects to databases, admin APIs, or unrelated services beyond its needs.
+- **Policy bypass:** an application bypasses proxies or egress gateways via direct routes, IPv6, DNS-over-HTTPS, or alternate protocols.
+- **Resource abuse:** a process opens excessive connections, transfers large volumes, or retries continuously, driving up cost and degrading availability.
 
-Kiểm soát egress giúp giới hạn tác động sau khi một workload bị xâm nhập, giảm khả năng truy cập ngoài phạm vi và làm cho luồng dữ liệu có thể quan sát, giải thích và kiểm toán.
+Controlling egress limits blast radius after workload compromise, prevents out-of-scope reachability, and keeps data flows observable, explainable, and auditable.
 
 ## 3. Egress path inventory
 
-Để kiểm soát outbound, trước tiên cần biết workload nào được phép kết nối đến đâu, qua giao thức nào, vì mục đích gì và ai chịu trách nhiệm.
+To govern outbound traffic, first document which workloads may connect where, over which protocols, for what purpose, and who owns the flow.
 
-Một bản ghi egress nên có:
+An egress record should capture:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Flow ID | Định danh ổn định của luồng outbound |
-| Source workload | Service, pod, VM, function hoặc tiến trình khởi tạo |
-| Source identity | Service account, workload identity hoặc principal |
-| Source network | VPC/VNet, subnet, namespace, cluster và môi trường |
-| Destination | FQDN, IP/CIDR, private endpoint hoặc service reference |
-| Port/protocol | TCP, UDP, HTTPS, DNS, database protocol hoặc protocol khác |
-| Purpose | API call, telemetry, package retrieval, webhook hoặc update |
-| Path | Direct, proxy, egress gateway, NAT hoặc private link |
-| Data classification | Loại dữ liệu có thể được gửi đi |
-| Authentication | mTLS, OAuth token, API key hoặc workload identity |
-| Policy | Allowlist, firewall rule, proxy policy và quota |
-| Owner | Nhóm chịu trách nhiệm source và destination |
-| Evidence/last verified | Nguồn phát hiện, log và thời điểm xác minh |
+| Flow ID | Stable identifier for the outbound flow |
+| Source workload | Initiating service, pod, VM, function, or process |
+| Source identity | Service account, workload identity, or principal |
+| Source network | VPC/VNet, subnet, namespace, cluster, and environment |
+| Destination | FQDN, IP/CIDR, private endpoint, or service reference |
+| Port/protocol | TCP, UDP, HTTPS, DNS, database protocol, or other protocol |
+| Purpose | API call, telemetry, package retrieval, webhook, or updates |
+| Path | Direct, proxy, egress gateway, NAT, or private link |
+| Data classification | Types of data permitted to leave |
+| Authentication | mTLS, OAuth token, API key, or workload identity |
+| Policy | Allowlists, firewall rules, proxy policies, and quotas |
+| Owner | Responsible teams for source and destination |
+| Evidence/last verified | Discovery source, logs, and verification timestamp |
 
-Ví dụ các luồng cần kiểm kê:
+Examples of flows to inventory:
 
-- API backend gọi payment provider qua HTTPS.
-- Worker gửi webhook đến endpoint do tenant cấu hình.
-- Container tải package từ registry trong quá trình build hoặc runtime.
-- Workload gửi log và metric đến telemetry collector.
-- Service gọi cloud object storage qua private endpoint.
-- Pod truy vấn DNS resolver và gọi service trong namespace khác.
-- Máy chủ cập nhật hệ điều hành qua repository được quản lý.
+- API backend calling a payment provider over HTTPS.
+- Worker delivering webhooks to tenant-configured endpoints.
+- Containers pulling packages from registries during build or runtime.
+- Workloads shipping logs and metrics to telemetry collectors.
+- Services calling cloud object storage over private endpoints.
+- Pods querying DNS resolvers and calling services in other namespaces.
+- Servers fetching OS patches from managed repositories.
 
-Không nên dùng một rule “allow Internet” cho cả nhóm workload chỉ vì tất cả cần cập nhật hoặc gọi API. Tách luồng theo chức năng, owner và mức độ nhạy cảm để có thể cấp quyền vừa đủ.
+Avoid a blanket "allow Internet" rule for a group of workloads simply because all require updates or API calls. Separate flows by function, owner, and sensitivity to grant only necessary permissions.
 
-## 4. Xác định ranh giới và đường đi thực tế
+## 4. Mapping boundaries and actual paths
 
-Sơ đồ mạng logic không phải lúc nào cũng phản ánh đường đi thực tế. Một request có thể được chuyển hướng qua proxy theo biến môi trường, route table, service mesh hoặc cấu hình của thư viện. Một số tiến trình con có thể không kế thừa proxy config; một số ứng dụng có thể dùng DNS resolver riêng.
+Logical network diagrams do not always match real packet paths. Requests can be steered through proxies by environment variables, route tables, service meshes, or library settings. Child processes may ignore proxy configs; some applications use embedded DNS resolvers.
 
-Khi lập bản đồ, hãy xác định:
+When mapping, determine:
 
-- Workload nào khởi tạo kết nối và bằng user/service identity nào?
-- DNS được phân giải ở đâu và resolver nào được tin cậy?
-- Destination được xác định bằng hostname, IP, service discovery hay cấu hình tenant?
-- Kết nối có đi qua proxy hoặc egress gateway bắt buộc không?
-- Có đường direct egress hoặc IPv6 riêng không?
-- NAT, firewall và security group nào áp dụng?
-- Có private endpoint hoặc peering route cho dịch vụ cloud không?
-- Response có thể quay lại qua đường khác hoặc qua proxy khác không?
-- Khi proxy hoặc resolver lỗi, ứng dụng có fallback sang direct connection không?
-- Có sidecar, agent hoặc SDK tự tạo kết nối ngoài luồng chính không?
+- Which workload initiates the connection and under which user/service identity?
+- Where is DNS resolved and which resolvers are trusted?
+- Is the destination specified by hostname, IP, service discovery, or tenant configuration?
+- Must connections traverse a mandatory proxy or egress gateway?
+- Are there direct egress routes or separate IPv6 paths?
+- Which NATs, firewalls, and security groups apply?
+- Do private endpoints or peering routes exist for cloud services?
+- Can responses return via a different path or proxy?
+- If the proxy or resolver fails, does the application fall back to direct connections?
+- Do sidecars, agents, or SDKs open connections outside the primary path?
 
-### 4.1. Direct egress và centralized egress
+### 4.1. Direct egress vs. centralized egress
 
-Với direct egress, mỗi subnet hoặc workload có thể ra ngoài qua NAT hoặc internet gateway. Cách này đơn giản nhưng khó áp dụng chính sách theo hostname, principal và mục đích nếu không có lớp kiểm soát bổ sung.
+With direct egress, individual subnets or workloads exit through NAT or Internet gateways. While simple, enforcing policies by hostname, principal, and purpose is difficult without added control layers.
 
-Centralized egress đưa outbound qua proxy, firewall hoặc egress gateway tập trung. Cách này giúp thống nhất policy, logging và kiểm soát destination, nhưng cần thiết kế availability, capacity, routing và xử lý lỗi. Nếu gateway là điểm nghẽn hoặc có fail-open path, chính sách có thể bị bỏ qua khi sự cố xảy ra.
+Centralized egress channels outbound traffic through dedicated proxies, firewalls, or egress gateways. This unifies policy, logging, and destination filtering, but demands careful design for availability, capacity, routing, and failure handling. If the gateway bottlenecks or fails open, policies can be bypassed during outages.
 
-Không phải mọi luồng đều cần đi qua Internet gateway. Với dịch vụ cloud hỗ trợ private endpoint, private link hoặc service endpoint, có thể giữ traffic trong mạng riêng và giới hạn route công khai.
+Not every flow needs an Internet gateway. For cloud services supporting private endpoints, private links, or service endpoints, keep traffic on private networks and restrict public routes.
 
-### 4.2. DNS là một phần của egress control
+### 4.2. DNS as part of egress control
 
-Hostname được phân giải thành IP trước khi kết nối. Một allowlist theo hostname có thể không đủ nếu ứng dụng phân giải DNS ở một thời điểm rồi kết nối đến IP khác, theo redirect hoặc qua DNS rebinding.
+Hostnames resolve to IP addresses before connections open. Hostname allowlists alone can fail if an application resolves DNS at one moment and later connects to another IP via redirects or DNS rebinding.
 
-Hãy xác định resolver, split-horizon DNS, DNS forwarding, cache TTL và cách proxy thực hiện resolution. Nếu policy dựa trên FQDN, cần hiểu nơi policy được áp dụng: tại resolver, proxy, firewall hỗ trợ FQDN hay ứng dụng. Kiểm tra IP sau khi phân giải và trước khi kết nối khi threat model yêu cầu.
+Identify resolvers, split-horizon DNS, DNS forwarding, cache TTLs, and how proxies perform resolution. When enforcing FQDN policies, know where enforcement occurs: at the resolver, proxy, FQDN-aware firewall, or application. Validate IPs post-resolution and prior to connecting whenever required by the threat model.
 
-Không dùng một lần kiểm tra hostname lúc lưu cấu hình làm bảo đảm vĩnh viễn. DNS record có thể thay đổi sau đó; cần kiểm soát ở thời điểm sử dụng và giới hạn network egress ở lớp hạ tầng.
+Never treat a one-time hostname check at configuration save time as permanent assurance. DNS records change; enforce validation at connection time and back it up with infrastructure network controls.
 
-## 5. Destination allowlist và nguyên tắc least privilege
+## 5. Destination allowlists and least privilege
 
-Egress policy tốt chỉ cho phép destination và protocol cần thiết cho nhiệm vụ của workload. Policy có thể dựa trên:
+Effective egress policies permit only destinations and protocols necessary for the workload's function. Policies can evaluate:
 
-- FQDN hoặc domain đã được phê duyệt.
-- IP/CIDR hoặc private endpoint.
-- Port và protocol.
-- Workload identity, namespace hoặc service account.
-- Môi trường, tenant và mục đích nghiệp vụ.
-- Proxy route hoặc egress gateway cụ thể.
-- Thời hạn và owner của ngoại lệ.
+- Approved FQDNs or domains.
+- IPs/CIDRs or private endpoints.
+- Ports and protocols.
+- Workload identities, namespaces, or service accounts.
+- Environments, tenants, and business purposes.
+- Specific proxy routes or egress gateways.
+- Exception expirations and owners.
 
-Ưu tiên destination cụ thể và ổn định. Tránh allow toàn bộ `0.0.0.0/0`, `::/0`, mọi port hoặc mọi protocol nếu workload chỉ cần một vài dịch vụ. Nếu nhà cung cấp sử dụng IP động, cân nhắc FQDN-aware proxy, private connectivity hoặc danh sách prefix chính thức được cập nhật tự động và có kiểm soát.
+Prefer specific, stable destinations. Avoid allowing `0.0.0.0/0`, `::/0`, all ports, or all protocols when a workload needs only a few services. For providers using dynamic IPs, consider FQDN-aware proxies, private connectivity, or official prefix feeds updated automatically under control.
 
-### 5.1. Domain allowlist
+### 5.1. Domain allowlists
 
-Domain allowlist cần xác định chính xác domain gốc, subdomain, wildcard và redirect behavior. Cho phép `*.example.com` có thể mở rộng đến nhiều subdomain do các nhóm khác nhau quản lý. Cần kiểm tra domain ownership và phân loại subdomain có thể được tenant hoặc nhà cung cấp bên thứ ba tạo.
+Domain allowlists must precisely specify root domains, subdomains, wildcards, and redirect handling. Allowing `*.example.com` can span numerous subdomains managed by unrelated teams. Verify domain ownership and distinguish subdomains creatable by tenants or third-party providers.
 
-Không chỉ so khớp chuỗi bằng `endsWith` hoặc `contains`. Parse hostname theo quy tắc URL, chuẩn hóa chữ hoa/thường và dấu chấm cuối, xử lý IDN/Punycode, rồi so sánh theo ranh giới label. Ví dụ `trusted.example.evil.test` không thuộc `trusted.example`.
+Never match domains using simple `endsWith` or `contains` string checks. Parse hostnames with standard URL parsers, normalize casing and trailing dots, handle IDN/Punycode, and compare label boundaries. For instance, `trusted.example.evil.test` does not belong to `trusted.example`.
 
-### 5.2. IP/CIDR allowlist
+### 5.2. IP/CIDR allowlists
 
-IP allowlist có thể phù hợp với dịch vụ có dải địa chỉ ổn định. Cần tính cả IPv4 và IPv6, địa chỉ public/private, NAT và thay đổi prefix của nhà cung cấp. Tránh chỉ bảo vệ IPv4 trong khi workload có route IPv6 ra ngoài.
+IP allowlists suit services with stable ranges. Account for both IPv4 and IPv6, public/private ranges, NAT, and provider prefix shifts. Avoid securing IPv4 only while workloads possess outbound IPv6 routes.
 
-Danh sách IP cần có owner, nguồn cập nhật và thời điểm hết hiệu lực. Dải IP rộng có thể bao gồm nhiều dịch vụ không liên quan; cần xác minh phạm vi thực tế trước khi cho phép.
+IP lists require owners, update sources, and expiration dates. Broad ranges may encompass unrelated services; verify actual scope before permitting.
 
-### 5.3. Policy theo workload identity
+### 5.3. Workload-identity-based policies
 
-Hai workload trong cùng subnet không nhất thiết cần cùng quyền outbound. Có thể áp dụng policy theo service account, pod label được kiểm soát, workload identity hoặc principal ở proxy. Điều này giảm phạm vi ảnh hưởng khi một workload bị chiếm quyền.
+Two workloads sharing a subnet do not necessarily require identical outbound access. Enforce policies by service account, controlled pod labels, workload identity, or proxy principal. This shrinks blast radius if a single workload is compromised.
 
-Không dựa hoàn toàn vào label do người dùng hoặc pipeline không tin cậy có thể tự đặt. Cần bảo vệ quyền sửa manifest, namespace, service account và policy binding.
+Never rely on labels modifiable by users or untrusted pipelines. Protect permissions to edit manifests, namespaces, service accounts, and policy bindings.
 
-## 6. Proxy và egress gateway
+## 6. Proxies and egress gateways
 
-Forward proxy hoặc egress gateway có thể thực thi chính sách destination, xác thực workload, giới hạn request và ghi log. Nó cũng có thể hỗ trợ TLS inspection theo chính sách và yêu cầu pháp lý, nhưng inspection cần cân nhắc quyền riêng tư, certificate pinning và dữ liệu nhạy cảm.
+Forward proxies or egress gateways enforce destination policies, authenticate workloads, rate-limit requests, and capture logs. They can also support TLS inspection per policy and legal requirements, though inspection requires weighing privacy, certificate pinning, and sensitive data exposure.
 
-Các kiểm soát cần có:
+Required controls:
 
-- Chỉ workload được phép mới có thể sử dụng proxy.
-- Proxy xác thực principal hoặc nhận identity assertion từ lớp đáng tin cậy.
-- Policy áp dụng theo FQDN, port, protocol, category và workload.
-- Chặn CONNECT hoặc tunnel đến destination/port không được phép.
-- Giới hạn request size, response size, timeout, connection count và bandwidth.
-- Ghi log source identity, destination, protocol, byte count, policy result và correlation ID.
-- Bảo vệ proxy management API và policy store.
-- Có HA, capacity planning và quy trình xử lý khi proxy không khả dụng.
-- Không cho phép fallback direct egress ngoài policy.
+- Allow only authorized workloads to use the proxy.
+- Authenticate principals or consume identity assertions from trusted layers.
+- Enforce policies by FQDN, port, protocol, category, and workload.
+- Block CONNECT or tunneling to unauthorized destinations/ports.
+- Enforce request size, response size, timeout, connection count, and bandwidth limits.
+- Log source identity, destination, protocol, byte counts, policy outcome, and correlation IDs.
+- Protect proxy management APIs and policy stores.
+- Ensure HA, capacity planning, and defined handling when proxies fail.
+- Prevent out-of-policy fallback to direct egress.
 
 ### 6.1. Proxy environment variables
 
-Nhiều công cụ sử dụng `HTTP_PROXY`, `HTTPS_PROXY` và `NO_PROXY` hoặc biến tương đương. Cần xác định tiến trình nào đọc các biến này và giá trị được cung cấp từ đâu. Nếu attacker có thể sửa proxy setting, họ có thể chuyển traffic qua máy chủ do họ kiểm soát hoặc bỏ qua proxy bằng `NO_PROXY`.
+Many tools honor `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` or equivalents. Identify which processes read these variables and where values originate. If attackers can alter proxy settings, they can divert traffic through attacker-controlled servers or bypass proxies using `NO_PROXY`.
 
-Không đặt credential proxy trong biến hoặc command line nếu có nguy cơ bị lộ qua process listing, log hoặc crash dump. Dùng cơ chế secret phù hợp và giới hạn quyền đọc.
+Never place proxy credentials in environment variables or command lines if exposed via process listings, logs, or crash dumps. Use proper secret mechanisms with restricted read access.
 
-### 6.2. TLS inspection và certificate pinning
+### 6.2. TLS inspection and certificate pinning
 
-TLS inspection có thể cho proxy quan sát nội dung sau khi giải mã, nhưng làm thay đổi mô hình trust và tạo điểm có thể truy cập dữ liệu nhạy cảm. Cần có CA inspection được quản lý, giới hạn loại traffic, bảo vệ private key và xác định ngoại lệ cho dịch vụ yêu cầu end-to-end TLS.
+TLS inspection lets proxies examine decrypted traffic, yet alters trust models and creates points capable of reading sensitive data. Maintain managed inspection CAs, scope intercepted traffic categories, safeguard private keys, and define exclusions for services requiring end-to-end TLS.
 
-Certificate pinning ở client có thể làm proxy inspection thất bại hoặc khiến kết nối bị chặn. Không nên vô hiệu hóa kiểm tra chứng thư để khắc phục nhanh; cần thiết kế policy và trust path phù hợp.
+Client certificate pinning can break proxy inspection or cause connection rejections. Never disable certificate validation as a quick fix; design policies and trust paths properly.
 
-## 7. SSRF và outbound request do ứng dụng tạo
+## 7. SSRF and application-initiated outbound requests
 
-Server-side request forgery xảy ra khi ứng dụng gửi request đến destination mà attacker có thể tác động, thường thông qua URL, hostname, webhook, import URL, image fetch hoặc callback. Tác động phụ thuộc quyền mạng của server.
+Server-side request forgery occurs when an application sends requests to destinations influenced by an attacker—often via URLs, hostnames, webhooks, URL imports, image fetchers, or callbacks. Impact depends on the server's network privileges.
 
-SSRF có thể cho phép truy cập:
+SSRF can enable access to:
 
-- Loopback hoặc service chỉ lắng nghe trên localhost.
-- Mạng private, subnet nội bộ hoặc service management.
-- Cloud metadata endpoint cung cấp thông tin workload hoặc credential.
-- Control plane, admin API, database hoặc dashboard nội bộ.
-- Dịch vụ của tenant khác hoặc endpoint của nhà cung cấp.
-- Destination công khai dùng để đưa dữ liệu ra ngoài hoặc gây tải.
+- Loopback or services listening strictly on localhost.
+- Private networks, internal subnets, or management services.
+- Cloud metadata endpoints exposing workload info or credentials.
+- Control planes, admin APIs, databases, or internal dashboards.
+- Cross-tenant services or provider endpoints.
+- Public destinations used for data exfiltration or resource exhaustion.
 
-### 7.1. Bảo vệ tại ứng dụng
+### 7.1. Application-layer defenses
 
-Nếu nghiệp vụ cần URL do người dùng cung cấp:
+When business logic requires user-supplied URLs:
 
-- Chỉ cho phép scheme cần thiết, thường là HTTPS.
-- Parse URL bằng thư viện chuẩn; từ chối URL không hợp lệ hoặc có userinfo không cần thiết.
-- Áp dụng allowlist hostname hoặc destination đã được xác minh.
-- Resolve DNS và kiểm tra mọi địa chỉ trả về theo policy; tính cả IPv4 và IPv6.
-- Chặn loopback, link-local, private, multicast, unspecified và metadata ranges theo threat model.
-- Kiểm tra lại đích sau redirect hoặc tắt redirect nếu không cần.
-- Không gửi credential, cookie hoặc header nội bộ sang destination khác.
-- Giới hạn port, timeout, số redirect, response size và content type.
-- Dùng egress proxy/network policy như lớp kiểm soát độc lập.
+- Allow only needed schemes, typically HTTPS.
+- Parse URLs with standard libraries; reject malformed URLs or unnecessary `userinfo`.
+- Enforce verified hostname or destination allowlists.
+- Resolve DNS and inspect every returned IP against policies across both IPv4 and IPv6.
+- Block loopback, link-local, private, multicast, unspecified, and metadata ranges per threat model.
+- Re-validate destinations after redirects, or disable redirects when unneeded.
+- Never forward internal credentials, cookies, or auth headers to external destinations.
+- Cap ports, timeouts, redirect counts, response sizes, and content types.
+- Pair with egress proxies/network policies as an independent enforcement layer.
 
-Chỉ kiểm tra chuỗi URL lúc người dùng lưu cấu hình là chưa đủ. DNS có thể đổi, redirect có thể trỏ đến host khác và địa chỉ có thể được biểu diễn theo nhiều dạng. Cần xác minh ở thời điểm kết nối.
+Checking a URL string only when a user saves configuration is insufficient. DNS records shift, redirects point to new hosts, and IP addresses take alternate forms. Validate at connection time.
 
-### 7.2. Cloud metadata endpoint
+### 7.2. Cloud metadata endpoints
 
-Cloud metadata service có thể cung cấp thông tin instance, identity hoặc credential cho workload. Nếu ứng dụng có SSRF và metadata endpoint có thể truy cập từ workload, attacker có thể tìm cách lấy dữ liệu nhạy cảm hoặc credential theo quyền của instance.
+Cloud metadata services provide instance, identity, and credential data to workloads. If an app suffers SSRF and can reach metadata endpoints, attackers may extract sensitive metadata or credentials matching the instance role.
 
-Biện pháp bảo vệ gồm:
+Controls include:
 
-- Dùng metadata service phiên bản/bảo vệ mới nhất do cloud provider hỗ trợ, ví dụ yêu cầu session token hoặc cơ chế tương đương.
-- Giới hạn quyền instance/workload role theo least privilege.
-- Chặn truy cập metadata từ workload không cần dùng nó bằng host firewall, network policy hoặc proxy policy phù hợp.
-- Không cấp credential dài hạn hoặc quyền quản trị rộng cho instance profile.
-- Tránh cho ứng dụng fetch URL tùy ý từ server có thể truy cập metadata.
-- Theo dõi truy cập metadata bất thường và hành vi sử dụng credential sau đó.
+- Enforce the latest hardened metadata service version supported by the cloud provider, such as requiring session tokens or equivalent protections.
+- Apply least privilege to instance/workload IAM roles.
+- Block metadata access from workloads that do not require it via host firewalls, network policies, or proxy policies.
+- Avoid issuing long-lived credentials or broad admin rights to instance profiles.
+- Avoid letting URL-fetching apps run on servers holding sensitive metadata access.
+- Monitor anomalous metadata queries and subsequent credential usage.
 
-Không nên dựa duy nhất vào việc chặn một địa chỉ IPv4 metadata. Cần kiểm tra cả cơ chế metadata của nền tảng, IPv6 nếu có, route thực tế và khả năng truy cập từ namespace/container.
+Do not rely solely on blocking a single IPv4 metadata address. Inspect platform-specific metadata mechanisms, IPv6 paths if present, live routes, and reachability from namespaces/containers.
 
-## 8. Egress và nguy cơ rò rỉ dữ liệu
+## 8. Egress and data leakage risks
 
-Outbound là đường dữ liệu rời khỏi hệ thống. Một workload có thể gửi dữ liệu qua HTTPS, DNS, email, object storage, webhook, telemetry hoặc dịch vụ được phép nhưng bị lạm dụng.
+Outbound paths are where data leaves the system. A workload can transmit data over HTTPS, DNS, email, object storage, webhooks, telemetry, or abused legitimate services.
 
-Để giảm rủi ro exfiltration:
+To reduce exfiltration risk:
 
-- Phân loại dữ liệu và xác định service nào có quyền gửi từng loại dữ liệu.
-- Giới hạn destination theo mục đích và owner.
-- Dùng workload identity và credential scope hẹp.
-- Áp dụng DLP hoặc kiểm tra dữ liệu tại điểm phù hợp với yêu cầu tổ chức.
-- Giới hạn lượng dữ liệu, tốc độ, số kết nối và loại file khi cần.
-- Giám sát destination mới, volume bất thường và pattern truyền dữ liệu khác baseline.
-- Không gửi secret hoặc dữ liệu nhạy cảm vào telemetry, error tracking hoặc webhook nếu không cần.
-- Kiểm tra redirect và third-party SDK để tránh chuyển dữ liệu ngoài dự kiến.
+- Classify data and define which services are authorized to transmit each data class.
+- Restrict destinations by purpose and owner.
+- Enforce workload identities and narrowly scoped credentials.
+- Apply DLP or data inspection at appropriate points per organizational requirements.
+- Cap data volume, transfer rates, connection counts, and file types where needed.
+- Monitor new destinations, volume spikes, and transfer patterns diverging from baseline.
+- Never ship secrets or sensitive data to telemetry, error tracking, or webhooks unnecessarily.
+- Audit redirects and third-party SDKs to prevent unexpected data transmission.
 
-Không phải mọi traffic lớn hoặc destination mới đều là exfiltration. Cần đối chiếu owner, deployment, change record và hành vi nghiệp vụ trước khi kết luận. DLP và network telemetry bổ sung cho nhau; mã hóa TLS khiến việc kiểm tra payload ở mạng có giới hạn nếu không có điểm kiểm soát phù hợp.
+Not every large transfer or new destination indicates exfiltration. Cross-check owners, deployments, change records, and business behavior before concluding. DLP and network telemetry complement each other; TLS limits payload inspection without authorized inspection points.
 
-## 9. Kênh điều khiển và kết nối bất thường
+## 9. Command channels and anomalous connections
 
-Một tiến trình bị xâm nhập có thể cố thiết lập kết nối định kỳ đến destination bên ngoài để nhận lệnh hoặc gửi trạng thái. Không nên dựa vào việc “chỉ cho phép HTTPS” để kết luận traffic outbound an toàn: nhiều giao thức ứng dụng có thể chạy qua TLS.
+A compromised process may establish periodic outbound connections to external destinations to fetch commands or report status. Never assume "HTTPS-only" means outbound traffic is safe: diverse application protocols tunnel over TLS.
 
-Các tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Kết nối định kỳ đến domain hoặc IP mới, không có owner.
-- Destination có tuổi domain mới, reputation bất thường hoặc thay đổi DNS đột ngột.
-- Workload kết nối đến nhiều ASN/quốc gia không phù hợp chức năng.
-- DNS query có pattern hoặc volume khác baseline.
-- Kết nối đến port hiếm, protocol không được khai báo hoặc tunnel bất thường.
-- Process vốn không cần Internet lại tạo outbound connection.
-- Lượng upload tăng mạnh hoặc tỷ lệ upload/download thay đổi bất thường.
-- Retry hoặc beacon pattern lặp lại sau khoảng thời gian đều đặn.
+- Periodic connections to new, ownerless domains or IPs.
+- Destinations with newly registered domains, anomalous reputation, or sudden DNS shifts.
+- Workloads connecting to ASNs or countries misaligned with their function.
+- DNS query patterns or volumes diverging from baseline.
+- Connections to rare ports, undeclared protocols, or unusual tunnels.
+- Processes that never need Internet access initiating outbound connections.
+- Sharp increases in upload volume or shifts in upload/download ratios.
+- Repeated retry or beacon patterns at regular intervals.
 
-Các tín hiệu này là đầu mối điều tra, không tự chứng minh compromise. Hãy liên kết network flow với process, pod, service account, image digest, deployment và change record để xác định nguồn.
+These signals are investigative leads rather than standalone proof of compromise. Correlate network flows with processes, pods, service accounts, image digests, deployments, and change records to trace origins.
 
-## 10. DNS egress và các đường bypass
+## 10. DNS egress and bypass paths
 
-DNS vừa là dịch vụ thiết yếu vừa là một kênh có thể bị lạm dụng. Nếu workload được phép truy vấn resolver tùy ý, nó có thể bỏ qua DNS policy tập trung hoặc dùng DNS tunneling để trao đổi dữ liệu.
+DNS is both essential infrastructure and an abusable channel. If workloads can query arbitrary resolvers, they can bypass centralized DNS policies or use DNS tunneling to move data.
 
-Kiểm soát:
+Controls:
 
-- Chỉ cho phép workload truy vấn resolver được phê duyệt.
-- Giới hạn DNS outbound TCP/UDP 53 theo kiến trúc; quản lý DoT/DoH nếu tổ chức cần kiểm soát resolver.
-- Theo dõi domain mới, NXDOMAIN, query volume, độ dài label và entropy bất thường.
-- Bảo vệ DNS forwarding, resolver config và quyền thay đổi zone.
-- Áp dụng DNS filtering theo threat intelligence và policy đã review.
-- Kiểm tra ứng dụng không dùng resolver hardcoded hoặc DoH riêng để bypass policy ngoài dự kiến.
+- Allow workloads to query only approved resolvers.
+- Restrict outbound UDP/TCP 53 per architecture; govern DoT/DoH if centralized resolver control is required.
+- Monitor newly observed domains, NXDOMAIN spikes, query volumes, label lengths, and high entropy.
+- Protect DNS forwarding, resolver configs, and zone-editing permissions.
+- Apply DNS filtering backed by reviewed policies and threat intelligence.
+- Verify applications do not use hardcoded resolvers or private DoH to bypass policy unexpectedly.
 
-Không chặn DoH/DoT một cách mù quáng nếu ứng dụng hoặc hệ điều hành cần chúng theo policy. Hãy xác định resolver được phép, phương thức mã hóa, logging và tác động đến privacy trước khi triển khai.
+Do not block DoH/DoT blindly if OS or application policies require them. Define approved resolvers, encryption methods, logging, and privacy impacts prior to rollout.
 
-## 11. Egress trong cloud
+## 11. Egress in the cloud
 
-Cloud network có nhiều thành phần điều khiển outbound: route table, internet gateway, NAT gateway, firewall, security group, network ACL, private endpoint và service endpoint. Một cấu hình sai ở một lớp có thể mở đường đi ngoài dự kiến.
+Cloud networks control outbound traffic across many layers: route tables, Internet gateways, NAT gateways, firewalls, security groups, network ACLs, private endpoints, and service endpoints. A single misconfigured layer can open unintended paths.
 
-### 11.1. VPC/VNet và subnet
+### 11.1. VPCs/VNets and subnets
 
-Xác định subnet public/private, default route, NAT, internet gateway và route propagation. Workload không cần inbound public vẫn có thể có outbound Internet qua NAT. “Private subnet” không tự động có nghĩa không thể truy cập Internet.
+Identify public/private subnets, default routes, NATs, Internet gateways, and route propagation. Workloads lacking public inbound access can still reach the Internet outbound through NAT. "Private subnet" does not automatically mean zero Internet reachability.
 
-### 11.2. Security group và network ACL
+### 11.2. Security groups and network ACLs
 
-Security group thường có stateful behavior và áp dụng cho network interface hoặc workload theo cloud provider; network ACL có thể stateless và áp dụng ở subnet. Cần hiểu thứ tự và phạm vi thực tế của từng lớp. Không giả định một rule ở security group bảo vệ mọi đường đi nếu route hoặc policy khác cho phép traffic.
+Security groups typically act statefully on network interfaces or workloads depending on the provider; network ACLs often act statelessly at subnets. Understand the actual evaluation order and scope of each layer. Never assume a security group rule protects every path if other routes or policies allow traffic.
 
-### 11.3. NAT gateway
+### 11.3. NAT gateways
 
-NAT cho phép workload private khởi tạo kết nối đến đích bên ngoài mà không cần địa chỉ public trực tiếp. NAT không tự thực thi allowlist theo hostname và không thay thế egress firewall. Cần theo dõi flow log, quota, route và destination.
+NAT lets private workloads initiate external connections without holding direct public IPs. NAT does not enforce hostname allowlists and does not replace egress firewalls. Monitor flow logs, quotas, routes, and destinations.
 
-### 11.4. Private endpoint và service endpoint
+### 11.4. Private endpoints and service endpoints
 
-Private endpoint có thể giữ traffic đến dịch vụ cloud trong mạng riêng. Cần giới hạn principal, subnet và DNS mapping; nếu endpoint tồn tại nhưng policy dịch vụ cho phép public access, dữ liệu vẫn có thể bị truy cập qua đường khác. Kiểm tra cả network path lẫn resource policy.
+Private endpoints keep traffic to cloud services off the public Internet. Restrict principals, subnets, and DNS mappings; if an endpoint exists while the service's resource policy still permits public access, data remains reachable via alternate paths. Inspect both network paths and resource policies.
 
-### 11.5. Cloud firewall và centralized inspection
+### 11.5. Cloud firewalls and centralized inspection
 
-Firewall tập trung có thể áp dụng FQDN, application protocol và threat policy. Cần kiểm tra HA, route symmetry, logging, TLS inspection và hành vi khi firewall không khả dụng. Tránh fail-open ngoài ý muốn.
+Centralized firewalls can enforce FQDN, application protocol, and threat policies. Verify HA, route symmetry, logging, TLS inspection, and failure behavior. Prevent unintended fail-open states.
 
-## 12. Egress trong container và Kubernetes
+## 12. Egress in containers and Kubernetes
 
-Container và pod có thể có outbound qua node, CNI, NAT, service mesh hoặc egress gateway. Network policy chỉ có hiệu lực nếu CNI hỗ trợ và policy được áp dụng đúng namespace/pod.
+Containers and pods reach outbound networks via nodes, CNIs, NAT, service meshes, or egress gateways. Network policies work only when the CNI supports them and policies target the exact namespaces and pods.
 
 ### 12.1. Kubernetes NetworkPolicy
 
-Có thể dùng default-deny egress rồi mở các luồng DNS, service nội bộ và destination cần thiết. Cần nhớ:
+Use default-deny egress and open only required DNS, internal service, and external destination flows. Keep in mind:
 
-- NetworkPolicy thường áp dụng theo pod/namespace selector và port/protocol, không phải lúc nào cũng hỗ trợ FQDN allowlist.
-- DNS cần được cho phép đến resolver được chỉ định; nếu không, ứng dụng có thể lỗi hoặc tìm đường resolver khác.
-- Host network, node-level process và traffic từ node có thể nằm ngoài phạm vi policy pod thông thường.
-- CNI implementation quyết định hành vi thực tế; cần kiểm tra và test trên nền tảng đang dùng.
-- Policy chồng lấn cần được hiểu đúng theo semantics của CNI.
+- `NetworkPolicy` typically filters by pod/namespace selectors and port/protocol, not universally supporting FQDN allowlists.
+- DNS must be permitted to the designated resolver; otherwise apps fail or seek alternate resolvers.
+- Host networking, node-level processes, and node-originated traffic may sit outside standard pod policies.
+- Exact CNI implementation dictates real behavior; inspect and test on your target platform.
+- Overlapping policies combine per CNI semantics.
 
-### 12.2. Egress gateway và service mesh
+### 12.2. Egress gateways and service meshes
 
-Service mesh có thể định tuyến outbound qua egress gateway để áp dụng identity, TLS và logging. Cần xác minh pod không thể đi thẳng ra ngoài bằng route khác, sidecar không bị bypass và policy gateway khớp với service identity.
+Service meshes can route outbound traffic through egress gateways to enforce identity, TLS, and logging. Verify pods cannot bypass gateways directly, sidecars cannot be skipped, and gateway policies align with service identities.
 
-Nếu dùng FQDN-based service entry, cần kiểm tra DNS refresh, IP rotation, SNI và redirect. Một service entry không nên tự động trở thành quyền kết nối đến mọi IP mà hostname có thể phân giải nếu policy cần chặn private hoặc link-local ranges.
+When using FQDN-based service entries, verify DNS refreshes, IP rotation, SNI, and redirects. A service entry should never implicitly authorize connections to private or link-local ranges if hostnames resolve to forbidden IPs.
 
-### 12.3. Image pull và package retrieval
+### 12.3. Image pulls and package retrieval
 
-Image pull thường do node hoặc runtime thực hiện, không nhất thiết đi theo egress policy của pod. Tách luồng registry access khỏi runtime egress, dùng registry mirror/private registry khi phù hợp, pin image digest và kiểm tra nguồn artifact. Không cấp cho mọi workload quyền kết nối tới mọi package repository.
+Image pulls are normally executed by nodes or runtimes and may not follow pod egress policies. Separate registry access paths from runtime egress, use managed mirrors/private registries where suitable, pin image digests, and validate artifact provenance. Do not grant all workloads open access to arbitrary package repositories.
 
-## 13. Egress của CI/CD và software supply chain
+## 13. Egress for CI/CD and the software supply chain
 
-Build agent và deployment pipeline thường cần truy cập source control, package registry, artifact store, container registry, cloud API và signing service. Nếu runner có outbound rộng, một build bị xâm nhập có thể đưa source, secret hoặc artifact ra ngoài.
+Build agents and deployment pipelines routinely contact source control, package registries, artifact stores, container registries, cloud APIs, and signing services. Broad runner outbound access lets a compromised build exfiltrate source code, secrets, or artifacts.
 
-Kiểm soát:
+Controls:
 
-- Tách runner theo mức độ tin cậy và dự án; không dùng chung runner đặc quyền cho code không tin cậy.
-- Allowlist SCM, package registry, artifact store và cloud endpoint cần thiết.
-- Dùng token ngắn hạn, scope hẹp và workload identity.
-- Pin dependency, verify checksum/signature và ưu tiên registry mirror được quản lý.
-- Không cho build script tùy ý truy cập metadata service hoặc management network.
-- Tách egress của job pull request không tin cậy khỏi job phát hành production.
-- Ghi log destination, principal, job ID và artifact reference.
-- Kiểm tra package manager, plugin và script lifecycle có tạo outbound không khai báo.
+- Segregate runners by trust level and project; never run untrusted code on privileged shared runners.
+- Allowlist required SCM, package registries, artifact stores, and cloud endpoints.
+- Use short-lived, narrowly scoped tokens and workload identities.
+- Pin dependencies, verify checksums/signatures, and prefer managed registry mirrors.
+- Block arbitrary build scripts from accessing metadata services or management networks.
+- Separate egress of untrusted pull-request jobs from production release jobs.
+- Log destinations, principals, job IDs, and artifact references.
+- Audit package managers, plugins, and lifecycle scripts for undeclared outbound connections.
 
-## 14. Egress và webhook/integration do tenant cấu hình
+## 14. Egress and tenant-configured webhooks/integrations
 
-Webhook và integration là luồng outbound quan trọng trong SaaS. Tenant có thể nhập URL để nhận sự kiện, nhưng worker gửi request thường có quyền mạng lớn hơn trình duyệt của tenant.
+Webhooks and integrations are major outbound paths in SaaS platforms. Tenants supply URLs to receive events, yet the sending workers normally possess deeper network access than a tenant's browser.
 
-Thiết kế an toàn:
+Secure design:
 
-- Người cấu hình phải có quyền quản lý integration của đúng tenant.
-- Xác minh destination và mục đích trước khi kích hoạt.
-- Chỉ cho phép HTTPS và port theo policy.
-- Chặn loopback, private, link-local, metadata và destination nội bộ ngoài allowlist.
-- Resolve DNS và kiểm tra đích tại thời điểm gửi; kiểm tra lại sau redirect hoặc tắt redirect.
-- Không gửi cookie, authorization header nội bộ hoặc secret không thuộc integration.
-- Dùng signing secret riêng cho tenant và quản lý rotation.
-- Giới hạn timeout, response size, retry, concurrency và số lần giao lại.
-- Có thể pause/revoke integration và audit mọi thay đổi.
+- Callers configuring webhooks must hold integration permissions for that exact tenant.
+- Verify destinations and intent prior to activation.
+- Allow only HTTPS and policy-approved ports.
+- Block loopback, private, link-local, metadata, and internal destinations outside allowlists.
+- Resolve DNS and validate destinations at delivery time; re-validate after redirects or disable redirects.
+- Never forward internal cookies, auth headers, or unrelated secrets.
+- Issue per-tenant signing secrets and manage rotation.
+- Cap timeouts, response sizes, retries, concurrency, and delivery attempts.
+- Support pausing/revoking integrations and audit all changes.
 
-Không dùng URL webhook làm bằng chứng rằng tenant có quyền trên host đích. Nếu nghiệp vụ yêu cầu callback đến domain của tenant, cần quy trình domain verification phù hợp và vẫn áp dụng kiểm tra network destination tại thời điểm gửi.
+Never treat a webhook URL as proof that a tenant owns the target host. When callbacks target tenant domains, require domain verification while still enforcing connection-time network destination checks.
 
-## 15. Bảo vệ credential và identity khi outbound
+## 15. Protecting credentials and identity on outbound connections
 
-Kết nối outbound thường mang credential như OAuth access token, API key, client certificate hoặc cloud workload identity. Credential cần được gắn với đúng destination và quyền cần thiết.
+Outbound requests frequently carry OAuth access tokens, API keys, client certificates, or cloud workload identities. Bind credentials strictly to intended destinations and required scopes.
 
-Nguyên tắc:
+Principles:
 
-- Không gửi credential cho host khác chỉ vì có redirect.
-- Giới hạn token theo audience, scope, thời hạn và resource server.
-- Dùng mTLS hoặc workload identity khi phù hợp thay cho secret dài hạn.
-- Không đặt credential trong URL query string.
-- Không log Authorization header, cookie, private key hoặc query chứa secret.
-- Xoay vòng credential và thu hồi khi destination hoặc owner thay đổi.
-- Phân biệt credential của ứng dụng với credential của proxy hoặc service mesh.
-- Kiểm tra TLS certificate và hostname của destination; không tắt verification để vượt lỗi.
+- Never transmit credentials to a different host following a redirect.
+- Scope tokens by audience, scope, lifetime, and resource server.
+- Prefer mTLS or workload identities over long-lived secrets where supported.
+- Never place credentials in URL query strings.
+- Never log `Authorization` headers, cookies, private keys, or secret-bearing query parameters.
+- Rotate credentials and revoke them when destinations or owners change.
+- Distinguish application credentials from proxy or service mesh credentials.
+- Validate destination TLS certificates and hostnames; never disable verification to bypass errors.
 
-Nếu proxy thực hiện TLS termination hoặc inspection, cần xác định proxy có nhìn thấy credential nào và ai có thể truy cập log hoặc nội dung đã giải mã. Bảo vệ proxy như một hệ thống xử lý dữ liệu nhạy cảm.
+If a proxy performs TLS termination or inspection, identify which credentials it sees and who can access logs or decrypted traffic. Protect such proxies as sensitive-data-handling systems.
 
-## 16. Kiểm soát tài nguyên và giới hạn outbound
+## 16. Resource controls and outbound limits
 
-Outbound không chỉ là vấn đề destination. Một workload có thể kết nối đúng host nhưng tạo quá nhiều request, mở quá nhiều socket hoặc gửi/nhận payload lớn.
+Outbound governance goes beyond destinations. A workload connecting to a legitimate host can still flood requests, exhaust sockets, or send/receive massive payloads.
 
-Áp dụng giới hạn phù hợp:
+Enforce suitable limits:
 
-- Connection timeout, request timeout và overall deadline.
-- Số kết nối đồng thời và connection pool size.
-- Rate limit theo workload, tenant, destination và API credential.
-- Giới hạn upload/download size và response body.
-- Retry có backoff, jitter và maximum attempts.
-- Circuit breaker và backpressure khi destination lỗi.
-- Quota theo chi phí dịch vụ và dung lượng truyền.
-- Hủy request khi job hoặc caller đã bị hủy.
+- Connection timeouts, request timeouts, and overall deadlines.
+- Concurrent connection caps and connection pool sizes.
+- Rate limits by workload, tenant, destination, and API credential.
+- Upload/download size and response body caps.
+- Retries with exponential backoff, jitter, and max-attempt caps.
+- Circuit breakers and backpressure when destinations fail.
+- Service cost and transfer volume quotas.
+- Request cancellation when jobs or callers abort.
 
-Retry không kiểm soát có thể khuếch đại sự cố của đối tác hoặc làm cạn tài nguyên nội bộ. Đặt giới hạn và quan sát lỗi theo destination để tránh retry storm.
+Unbounded retries can amplify partner outages or exhaust internal resources. Cap retries and monitor per-destination errors to prevent retry storms.
 
-## 17. Monitoring và network telemetry
+## 17. Monitoring and network telemetry
 
-Để phát hiện egress bất thường, cần kết hợp nhiều lớp telemetry:
+Detecting anomalous egress requires combining multiple telemetry layers:
 
-- VPC/VNet flow logs hoặc network flow records.
-- Firewall, proxy, NAT và egress gateway logs.
-- DNS query logs và resolver telemetry.
-- Endpoint detection hoặc process-to-network telemetry.
+- VPC/VNet flow logs or network flow records.
+- Firewall, proxy, NAT, and egress gateway logs.
+- DNS query logs and resolver telemetry.
+- Endpoint detection or process-to-network telemetry.
 - Kubernetes/CNI network policy logs.
-- Service mesh access logs và workload identity.
-- Cloud audit log cho route, firewall, security group và endpoint changes.
-- Application logs có destination reference, request ID và kết quả, đã loại bỏ secret.
+- Service mesh access logs and workload identities.
+- Cloud audit logs for route, firewall, security group, and endpoint edits.
+- Application logs recording destination references, request IDs, and outcomes with secrets stripped.
 
-Các trường hữu ích gồm source workload, principal, namespace, pod/VM ID, source IP/port, destination FQDN/IP/port, protocol, bytes sent/received, action, policy ID, timestamp, process hoặc job reference và deployment version.
+Useful fields include source workload, principal, namespace, pod/VM ID, source IP/port, destination FQDN/IP/port, protocol, bytes sent/received, action, policy ID, timestamp, process or job reference, and deployment version.
 
-### 17.1. Baseline và anomaly detection
+### 17.1. Baselines and anomaly detection
 
-Thiết lập baseline theo workload: destination thường dùng, port, thời gian, volume, tần suất và tỷ lệ upload/download. Cảnh báo khi workload tạo kết nối mới, kết nối đến destination không có owner, volume tăng đột biến hoặc DNS pattern bất thường.
+Establish per-workload baselines: usual destinations, ports, timing, volumes, frequencies, and upload/download ratios. Alert when workloads initiate connections to new or ownerless destinations, spike in volume, or emit unusual DNS patterns.
 
-Baseline cần được cập nhật qua change management. Không tự động coi mọi destination mới là độc hại; xác minh release, dependency update, thay đổi nhà cung cấp và maintenance window trước khi kết luận.
+Update baselines via change management. Do not treat every new destination as malicious; check releases, dependency updates, vendor changes, and maintenance windows before concluding.
 
-### 17.2. Bảo vệ log
+### 17.2. Protecting logs
 
-Log egress có thể tiết lộ hostname nội bộ, IP, tenant, endpoint và metadata người dùng. Giới hạn quyền truy cập, retention và nội dung log theo mục đích. Không lưu URL query, body, authorization header hoặc token nguyên dạng nếu có thể chứa dữ liệu nhạy cảm.
+Egress logs can reveal internal hostnames, IPs, tenants, endpoints, and user metadata. Restrict read access, retention, and logged content to match operational needs. Avoid storing raw query strings, bodies, `Authorization` headers, or tokens if sensitive data may appear.
 
-## 18. Ứng phó sự cố egress
+## 18. Egress incident response
 
-Khi phát hiện outbound bất thường, cần xác định nguồn và giới hạn đường đi mà không làm mất bằng chứng quan trọng.
+When anomalous outbound traffic appears, trace its source and constrain the path without destroying critical evidence.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác định source workload, principal, process, deployment, destination và khoảng thời gian.
-2. Đối chiếu egress inventory, change record và owner để phân biệt traffic hợp lệ với bất thường.
-3. Đánh giá dữ liệu có thể đã gửi đi, credential có thể đã được sử dụng và tài nguyên nội bộ có thể đã bị truy cập.
-4. Cô lập workload hoặc chặn destination theo quy trình ứng phó; cân nhắc ảnh hưởng dịch vụ.
-5. Thu hồi credential, token hoặc certificate có nguy cơ bị lộ.
-6. Bảo toàn flow log, DNS, proxy, endpoint và cloud audit log.
-7. Xác minh không có đường egress bypass qua IPv6, direct route, proxy khác hoặc protocol khác.
-8. Khôi phục theo image/config đã xác minh và kiểm tra lại egress policy.
-9. Cập nhật inventory, detection rule, owner và bài học sau sự cố.
+1. Identify source workload, principal, process, deployment, destination, and timeframe.
+2. Check egress inventory, change records, and owners to distinguish legitimate traffic from anomalies.
+3. Assess which data may have exited, which credentials may have been exposed, and which internal resources were reached.
+4. Isolate the workload or block the destination per response procedures while weighing service impact.
+5. Revoke potentially exposed credentials, tokens, or certificates.
+6. Preserve flow, DNS, proxy, endpoint, and cloud audit logs.
+7. Verify no alternate egress bypass exists via IPv6, direct routes, alternate proxies, or other protocols.
+8. Recover from verified images/configs and re-verify egress policies.
+9. Update inventories, detection rules, owners, and post-incident lessons.
 
-Nếu nghi ngờ exfiltration, phối hợp incident response, privacy và data owner để xác định dữ liệu, người nhận và nghĩa vụ thông báo. Không xóa log hoặc tắt telemetry trước khi bảo toàn bằng chứng theo quy trình.
+If exfiltration is suspected, coordinate with incident response, privacy, and data owners to determine affected data, recipients, and notification duties. Never wipe logs or disable telemetry before securing evidence per procedure.
 
-## 19. Kiểm thử egress path có kiểm soát
+## 19. Controlled egress path testing
 
-Kiểm thử cần xác định rõ source workload, network, destination, protocol, thời gian, tài khoản thử nghiệm và giới hạn traffic. Không quét Internet, gửi dữ liệu nhạy cảm ra ngoài hoặc thử truy cập metadata/control plane production nếu chưa có ủy quyền và môi trường kiểm thử phù hợp.
+Testing must explicitly specify source workloads, networks, destinations, protocols, timeframes, test accounts, and traffic limits. Never scan the Internet, exfiltrate real sensitive data, or probe production metadata/control planes without authorization and isolated test environments.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. **Xác nhận scope:** ghi source, destination allowlist, subnet/namespace, proxy, firewall và môi trường.
-2. **Thu thập cấu hình:** đọc route, security group, network ACL, NAT, proxy, DNS và NetworkPolicy.
-3. **Xác minh đường đi:** dùng flow log hoặc trace để xác nhận request thực tế đi qua lớp kiểm soát dự kiến.
-4. **Kiểm tra allow case:** xác nhận workload gọi được destination cần thiết qua đúng proxy/private endpoint.
-5. **Kiểm tra deny case:** dùng destination thử nghiệm được kiểm soát để xác nhận host/port/protocol không được phép bị chặn.
-6. **Kiểm tra DNS:** xác minh resolver được dùng, xử lý IPv4/IPv6 và hành vi khi DNS record thay đổi theo test plan.
-7. **Kiểm tra proxy failure:** xác minh khi proxy lỗi, workload không tự fallback sang direct egress ngoài policy.
-8. **Review SSRF defense:** dùng mock destination trong staging để kiểm tra URL validation, redirect, DNS resolution và metadata blocking.
-9. **Kiểm tra cloud/container:** xác minh network policy, host route, node egress và private endpoint theo nền tảng.
-10. **Kiểm tra telemetry:** xác nhận allow/deny event có source identity, destination và policy ID.
-11. **Retest:** kiểm tra lại sau thay đổi và xác nhận không có đường bypass mới.
+1. **Confirm scope:** record sources, destination allowlists, subnets/namespaces, proxies, firewalls, and environments.
+2. **Collect configs:** inspect routes, security groups, network ACLs, NATs, proxies, DNS, and `NetworkPolicy` resources.
+3. **Verify path:** use flow logs or traces to confirm requests traverse intended enforcement layers.
+4. **Test allow cases:** confirm workloads reach required destinations via designated proxies/private endpoints.
+5. **Test deny cases:** use controlled test destinations to confirm disallowed hosts/ports/protocols are blocked.
+6. **Test DNS:** verify active resolvers, IPv4/IPv6 handling, and DNS-change behavior per test plan.
+7. **Test proxy failure:** confirm workloads do not fall back to out-of-policy direct egress when proxies fail.
+8. **Review SSRF defenses:** use mock destinations in staging to verify URL validation, redirects, DNS resolution, and metadata blocking.
+9. **Check cloud/containers:** verify platform network policies, host routes, node egress, and private endpoints.
+10. **Check telemetry:** confirm allow/deny events capture source identity, destination, and policy ID.
+11. **Retest:** verify after changes that no new bypass paths appeared.
 
-Ưu tiên review cấu hình, test harness, mock endpoint và staging network. Không cần gửi request đến địa chỉ metadata thật hoặc thử truy cập tài nguyên không thuộc scope để chứng minh policy. Với kiểm tra deny, dùng endpoint thử nghiệm do tổ chức kiểm soát và không tạo tải gây ảnh hưởng dịch vụ.
+Prefer configuration reviews, test harnesses, mock endpoints, and staging networks. Do not call real production metadata addresses or out-of-scope resources to prove policy enforcement. For deny tests, target organization-controlled test endpoints without generating disruptive load.
 
-## 20. Ghi nhận phát hiện và ưu tiên xử lý
+## 20. Documenting findings and prioritizing remediation
 
-Một finding egress cần nêu source workload, principal, destination, protocol/port, đường đi, policy áp dụng, bằng chứng và tác động. Không đưa token hoặc payload nhạy cảm vào báo cáo.
+An egress finding should document source workload, principal, destination, protocol/port, path, applied policy, evidence, and impact. Never place live tokens or sensitive payloads in reports.
 
-| Phát hiện | Tác động có thể có | Hướng xử lý |
+| Finding | Potential impact | Remediation |
 |---|---|---|
-| Workload có direct Internet egress ngoài policy | SSRF, exfiltration hoặc C2 bypass | Default-deny và bắt buộc proxy/egress gateway |
-| Allowlist domain dùng wildcard quá rộng | Kết nối đến subdomain ngoài kiểm soát | Thu hẹp domain và xác minh ownership |
-| SSRF không kiểm tra DNS/redirect | Truy cập private hoặc metadata endpoint | Validate tại thời điểm kết nối và chặn network layer |
-| Metadata service truy cập từ workload không cần thiết | Rò rỉ credential/identity | Chặn route, giảm IAM role và dùng metadata protection |
-| Proxy failure cho phép direct fallback | Bỏ qua logging và destination policy | Fail closed hoặc route dự phòng có cùng policy |
-| IPv6 không có egress control | Bypass rule IPv4 | Inventory và áp dụng policy IPv6 tương đương |
-| CI runner outbound quá rộng | Exfiltrate source/secret hoặc tải dependency độc hại | Tách runner và allowlist registry/service |
-| Tenant webhook không kiểm tra destination | SSRF hoặc gửi dữ liệu ngoài dự kiến | Domain verification, DNS/redirect validation và egress policy |
-| Không có flow/DNS log | Khó phát hiện và điều tra | Bật telemetry tối thiểu và gán owner |
+| Workload has out-of-policy direct Internet egress | SSRF, exfiltration, or C2 bypass | Default-deny and enforce proxy/egress gateway |
+| Domain allowlist uses overly broad wildcards | Connections to uncontrolled subdomains | Narrow domains and verify ownership |
+| SSRF lacks DNS/redirect validation | Access to private or metadata endpoints | Validate at connection time and block at network layer |
+| Metadata service reachable by unneeded workloads | Credential/identity leakage | Block routes, narrow IAM roles, and enforce metadata protections |
+| Proxy failure allows direct fallback | Bypasses logging and destination policies | Fail closed or route via policy-enforcing backup |
+| IPv6 lacks egress controls | Bypass of IPv4 rules | Inventory and enforce equivalent IPv6 policies |
+| Overbroad CI runner outbound access | Source/secret exfiltration or malicious dependency pulls | Isolate runners and allowlist registries/services |
+| Tenant webhooks lack destination checks | SSRF or unintended data transmission | Domain verification, DNS/redirect validation, and egress policies |
+| Missing flow/DNS logs | Hinders detection and investigations | Enable baseline telemetry and assign owners |
 
-Ưu tiên theo quyền của workload, dữ liệu có thể gửi, khả năng tiếp cận metadata/control plane, phạm vi mạng và khả năng bypass. Một workload có quyền đọc dữ liệu nhạy cảm nhưng outbound mở rộng có thể tạo rủi ro lớn ngay cả khi inbound được bảo vệ tốt.
+Prioritize by workload privileges, accessible data, metadata/control-plane reachability, network scope, and bypass ease. A workload able to read sensitive data while holding unconstrained outbound access presents major risk even when inbound access is tightly locked down.
 
-## 21. Ví dụ: egress policy cho nền tảng SaaS
+## 21. Example: egress policy for a SaaS platform
 
-Giả sử nền tảng SaaS có ba loại workload: API backend, document worker và CI runner.
+Consider a SaaS platform with three workload classes: API backend, document worker, and CI runner.
 
-| Workload | Outbound cần thiết | Kiểm soát đề xuất |
+| Workload | Required outbound | Recommended controls |
 |---|---|---|
-| API backend | Payment API, identity provider, internal services | FQDN allowlist qua egress proxy; private path đến dịch vụ nội bộ; token audience hẹp |
-| Document worker | Object storage, malware scanner, conversion service | Không có direct Internet chung; private endpoint; sandbox và quota |
-| CI runner | Source control, package registry, artifact store | Runner riêng theo trust level; allowlist; token ngắn hạn; pin artifact |
+| API backend | Payment API, identity provider, internal services | FQDN allowlist via egress proxy; private paths to internal services; narrow token audiences |
+| Document worker | Object storage, malware scanner, conversion service | No general direct Internet; private endpoints; sandboxing and quotas |
+| CI runner | Source control, package registries, artifact stores | Dedicated runners by trust tier; allowlists; short-lived tokens; artifact pinning |
 
-Một tenant có thể cấu hình webhook cho API backend. Server kiểm tra quyền quản lý integration, xác minh domain và lưu cấu hình có version. Khi worker gửi sự kiện, proxy kiểm tra destination theo policy, DNS được resolve lại theo thời điểm sử dụng, redirect bị tắt hoặc kiểm tra lại, và header nội bộ không được chuyển tiếp. Flow log ghi tenant reference, workload identity và destination đã chuẩn hóa.
+Tenants can configure webhooks in the API backend. The server verifies integration permissions, validates domain control, and stores versioned configs. When workers dispatch events, the proxy checks destinations against policy, resolves DNS fresh at delivery time, disables or re-validates redirects, and strips internal headers. Flow logs record tenant reference, workload identity, and normalized destinations.
 
-Trong review, nhóm phát hiện document worker có IPv6 route trực tiếp dù IPv4 đi qua proxy. Họ đưa IPv6 vào inventory, áp dụng policy tương đương và kiểm tra bằng endpoint thử nghiệm. Nhóm cũng xác minh proxy không khả dụng thì worker không tự chuyển sang đường Internet trực tiếp. Sau thay đổi, họ đối chiếu flow log, DNS log và application telemetry để xác nhận mọi luồng cần thiết vẫn hoạt động.
+During review, the team discovers document workers hold a direct IPv6 route even though IPv4 routes through the proxy. They add IPv6 to the inventory, enforce equivalent policies, and validate using test endpoints. They also confirm that proxy unavailability does not cause workers to fall back to direct Internet paths. Post-change, they cross-check flow logs, DNS logs, and application telemetry to confirm every required flow continues operating.
 
-## 22. Theo dõi thay đổi egress path
+## 22. Monitoring egress path changes
 
-Egress surface thay đổi khi thêm service, dependency, cloud resource, SaaS integration, DNS record, proxy, route hoặc network policy. Mọi thay đổi cần có owner và lý do.
+The egress surface shifts whenever adding services, dependencies, cloud resources, SaaS integrations, DNS records, proxies, routes, or network policies. Every change requires an owner and justification.
 
-Nên theo dõi:
+Monitor:
 
-- Destination, port hoặc protocol mới.
-- Workload mới có direct egress hoặc public IP.
-- Route table, NAT, firewall, security group hoặc NetworkPolicy thay đổi.
-- DNS resolver, forwarding rule, DoH/DoT hoặc domain allowlist thay đổi.
-- Proxy bypass, `NO_PROXY` hoặc fallback behavior thay đổi.
-- Tenant webhook, callback hoặc integration endpoint mới.
-- IAM/workload role được cấp thêm quyền truy cập cloud service.
-- Private endpoint, peering hoặc service mesh egress route mới.
-- CI runner hoặc package registry thay đổi.
-- Egress volume, destination pattern hoặc DNS behavior khác baseline.
+- New destinations, ports, or protocols.
+- New workloads gaining direct egress or public IPs.
+- Route table, NAT, firewall, security group, or `NetworkPolicy` edits.
+- Changes to DNS resolvers, forwarding rules, DoH/DoT, or domain allowlists.
+- Changes to proxy bypasses, `NO_PROXY`, or fallback behaviors.
+- New tenant webhooks, callbacks, or integration endpoints.
+- IAM/workload roles granted additional cloud service permissions.
+- New private endpoints, peering links, or service mesh egress routes.
+- Changes to CI runners or package registries.
+- Egress volumes, destination patterns, or DNS behaviors diverging from baseline.
 
-Có thể đưa egress policy và cloud network diff vào CI/CD hoặc policy-as-code. Thay đổi mở rộng destination hoặc bỏ qua proxy cần review bổ sung. Với ngoại lệ khẩn cấp, đặt thời hạn, owner và tự động cảnh báo trước khi hết hạn.
+Integrate egress policies and cloud network diffs into CI/CD or policy-as-code. Changes expanding destinations or bypassing proxies warrant extra review. For emergency exceptions, assign expirations, owners, and pre-expiry alerts.
 
-Chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ workload có egress inventory và owner.
-- Số workload có direct Internet egress ngoài baseline.
-- Số destination không có owner hoặc purpose.
-- Số rule `0.0.0.0/0` hoặc `::/0` chưa có justification.
-- Tỷ lệ outbound đi qua proxy/egress gateway theo policy.
-- Số lần proxy bypass hoặc deny event bất thường.
-- Số request bị chặn do SSRF/destination policy.
-- Số truy cập metadata từ workload không cần thiết.
-- Độ trễ phát hiện và xử lý egress anomaly.
+- Percentage of workloads with egress inventories and owners.
+- Count of workloads holding out-of-baseline direct Internet egress.
+- Count of destinations lacking owners or purposes.
+- Count of `0.0.0.0/0` or `::/0` rules lacking justification.
+- Percentage of outbound traffic traversing policy-enforcing proxies/egress gateways.
+- Count of proxy bypasses or anomalous deny events.
+- Count of requests blocked by SSRF/destination policies.
+- Count of metadata accesses from unneeded workloads.
+- Time to detect and remediate egress anomalies.
 
-## 23. Những hiểu lầm thường gặp
+## 23. Common misconceptions
 
-- **“Private subnet không có Internet egress.”** Private subnet có thể đi ra Internet qua NAT hoặc proxy.
-- **“Chỉ cần firewall inbound.”** Workload bị xâm nhập vẫn có thể dùng outbound để truy cập nội bộ hoặc gửi dữ liệu ra ngoài.
-- **“Chỉ cho phép HTTPS là đủ.”** HTTPS có thể mang API, tunnel hoặc dữ liệu exfiltration; cần kiểm soát identity, destination và hành vi.
-- **“Allowlist hostname lúc lưu cấu hình là đủ.”** DNS và redirect có thể thay đổi; cần kiểm tra tại thời điểm kết nối.
-- **“Proxy luôn được sử dụng nếu có biến môi trường.”** Tiến trình có thể bỏ qua proxy hoặc dùng đường direct/IPv6 khác.
-- **“NAT gateway là egress firewall.”** NAT chuyển đổi địa chỉ; nó không tự áp dụng allowlist theo mục đích hoặc hostname.
-- **“mTLS nghĩa là outbound an toàn.”** mTLS xác thực hai phía nhưng không quyết định dữ liệu nào được gửi và quyền ứng dụng.
-- **“Chặn metadata IPv4 là đủ.”** Cần kiểm tra cơ chế metadata và mọi đường IPv4/IPv6 theo nền tảng.
-- **“NetworkPolicy Kubernetes luôn chặn mọi đường egress.”** Host network, node traffic và khả năng CNI có thể nằm ngoài policy pod thông thường.
-- **“Traffic đến domain quen thuộc luôn hợp lệ.”** Domain có thể bị chiếm, thay đổi DNS hoặc phục vụ nhiều tenant; cần theo dõi và xác minh.
+- **"Private subnets have no Internet egress."** Private subnets can exit to the Internet via NAT or proxies.
+- **"Only inbound firewalls matter."** Compromised workloads can still leverage outbound paths to reach internal targets or exfiltrate data.
+- **"Allowing HTTPS only is enough."** HTTPS can carry APIs, tunnels, or exfiltrated data; enforce identity, destination, and behavioral controls.
+- **"Allowlisting hostnames at config save time is sufficient."** DNS and redirects shift; validate at connection time.
+- **"Proxies are always used if environment variables are set."** Processes can ignore proxy settings or take direct/IPv6 paths.
+- **"A NAT gateway is an egress firewall."** NAT translates addresses; it does not enforce hostname or purpose allowlists.
+- **"mTLS means outbound is safe."** mTLS authenticates peers but does not govern what data exits or application permissions.
+- **"Blocking the IPv4 metadata address is sufficient."** Check platform metadata mechanisms and all IPv4/IPv6 paths.
+- **"Kubernetes `NetworkPolicy` always blocks every egress path."** Host networking, node traffic, and CNI capabilities can sit outside pod policies.
+- **"Traffic to familiar domains is always legitimate."** Domains can be hijacked, re-pointed in DNS, or host multi-tenant services; monitor and verify.
 
-## 24. Checklist egress path review
+## 24. Egress path review checklist
 
-- [ ] Đã lập inventory source workload, principal, destination, port, protocol và purpose chưa?
-- [ ] Đã xác định DNS resolver, route, firewall, NAT, proxy và egress gateway thực tế chưa?
-- [ ] Workload có default-deny hoặc least-privilege egress phù hợp không?
-- [ ] Allowlist FQDN/IP có chính xác, có owner và xử lý wildcard/IPv6 không?
-- [ ] DNS resolution, redirect và DNS rebinding có được kiểm soát ở thời điểm kết nối không?
-- [ ] SSRF defense có chặn loopback, private, link-local, metadata và control plane không?
-- [ ] Cloud metadata access có bị giới hạn và workload IAM role có least privilege không?
-- [ ] Proxy failure có thể làm workload fallback sang direct egress không?
-- [ ] `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` và resolver config có được bảo vệ không?
-- [ ] TLS, destination identity và credential forwarding có được xác minh không?
-- [ ] Dữ liệu nhạy cảm outbound có policy, DLP hoặc telemetry phù hợp không?
-- [ ] Cloud route, NAT, security group, private endpoint và firewall có được review không?
-- [ ] Kubernetes NetworkPolicy/CNI, host network và service mesh egress đã được xác minh chưa?
-- [ ] CI/CD runner và package retrieval có egress scope riêng không?
-- [ ] Webhook/tenant integration có domain verification, redirect control và quota không?
-- [ ] Connection timeout, retry, bandwidth và concurrency có giới hạn không?
-- [ ] Flow log, DNS log, proxy log và process-to-network telemetry có owner không?
-- [ ] Kiểm thử allow/deny, proxy failure và bypass dùng môi trường/đích thử nghiệm được phê duyệt chưa?
-- [ ] Thay đổi egress policy có version, approval, expiry và rollback không?
+- [ ] Are source workloads, principals, destinations, ports, protocols, and purposes inventoried?
+- [ ] Are actual DNS resolvers, routes, firewalls, NATs, proxies, and egress gateways mapped?
+- [ ] Do workloads enforce appropriate default-deny or least-privilege egress?
+- [ ] Are FQDN/IP allowlists precise, owned, and handling wildcards/IPv6?
+- [ ] Are DNS resolution, redirects, and DNS rebinding controlled at connection time?
+- [ ] Do SSRF defenses block loopback, private, link-local, metadata, and control planes?
+- [ ] Is cloud metadata access restricted and do workload IAM roles follow least privilege?
+- [ ] Can proxy failures cause workloads to fall back to direct egress?
+- [ ] Are `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, and resolver configs protected?
+- [ ] Are TLS, destination identities, and credential forwarding verified?
+- [ ] Are sensitive outbound data flows governed by policies, DLP, or suitable telemetry?
+- [ ] Have cloud routes, NATs, security groups, private endpoints, and firewalls been reviewed?
+- [ ] Have Kubernetes `NetworkPolicy`/CNI, host networking, and service mesh egress been verified?
+- [ ] Do CI/CD runners and package retrievals enforce dedicated egress scopes?
+- [ ] Do tenant webhooks/integrations enforce domain verification, redirect controls, and quotas?
+- [ ] Are connection timeouts, retries, bandwidth, and concurrency capped?
+- [ ] Do flow logs, DNS logs, proxy logs, and process-to-network telemetry have owners?
+- [ ] Does testing of allow/deny, proxy failure, and bypasses use approved test environments/targets?
+- [ ] Do egress policy changes enforce versioning, approvals, expirations, and rollbacks?
 
-## Kết luận
+## Conclusion
 
-Egress path xác định workload có thể kết nối đến đâu, qua giao thức nào và dữ liệu nào có thể rời khỏi hệ thống. Khi lập inventory theo source identity và destination, áp dụng allowlist cùng default-deny, kiểm soát DNS/proxy/redirect, giảm quyền truy cập metadata, cách ly workload, bảo vệ credential và giám sát flow thực tế, đội ngũ có thể giảm nguy cơ SSRF, data exfiltration, command-channel traffic và di chuyển ngang qua các kết nối outbound.
+Egress paths define where workloads can connect, over which protocols, and what data can exit the system. By inventorying flows by source identity and destination, pairing allowlists with default deny, governing DNS/proxies/redirects, restricting metadata access, isolating workloads, protecting credentials, and monitoring live flows, teams mitigate SSRF, data exfiltration, command-channel traffic, and lateral movement across outbound connections.

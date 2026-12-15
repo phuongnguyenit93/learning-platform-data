@@ -1,55 +1,55 @@
-# CSRF token for recovery — Token chống CSRF trong khôi phục tài khoản
+# CSRF token for recovery — Anti-CSRF tokens in account recovery
 
-## 1. Vì sao luồng recovery vẫn có thể bị CSRF?
+## 1. Why can recovery flows still be vulnerable to CSRF?
 
-Người dùng mất mật khẩu có thể chưa đăng nhập, nhưng trình duyệt vẫn có một phiên tạm để tiếp tục khôi phục. Nếu phiên đó được nhận diện bằng cookie, trình duyệt có thể tự gửi cookie khi thực hiện request tới dịch vụ recovery. Một trang bên ngoài có thể cố khiến trình duyệt gửi một hành động mà người dùng không chủ đích thực hiện.
+A user who lost their password may not be logged in yet, but their browser may still hold a temporary session to continue recovery. If that session is identified by a cookie, the browser can automatically attach the cookie when sending requests to the recovery service. An external page could try to make the browser submit an action the user did not intend to perform.
 
-Ví dụ giả định: người dùng đã vượt qua bước xác minh và đang có phiên được phép đặt lại mật khẩu. Endpoint nhận mật khẩu mới chỉ dựa vào cookie recovery, không có cơ chế chống request giả mạo phù hợp. Một trang do kẻ tấn công kiểm soát có thể tìm cách gửi mật khẩu do họ lựa chọn tới endpoint đó. Cuộc tấn công có thành công hay không còn phụ thuộc cơ chế cookie, phương thức, định dạng request và các kiểm soát server đang áp dụng.
+Hypothetical example: a user has passed a verification step and holds a session permitted to reset their password. The endpoint accepting the new password relies solely on the recovery cookie without an appropriate anti-forgery defense. A page controlled by an attacker could attempt to submit a password of their choice to that endpoint. Whether the attack succeeds depends on the cookie policy, HTTP method, request format, and the server-side controls in place.
 
-CSRF không yêu cầu kẻ tấn công đọc được response. Chỉ cần server chấp nhận một thay đổi trái ý muốn đã có thể gây hại. Trong khôi phục tài khoản, thay đổi đó có thể là đặt mật khẩu, hủy một yêu cầu, xác nhận thay MFA hoặc đăng ký lại phương thức xác thực.
+CSRF does not require the attacker to read the response. Having the server accept an unwanted state change is enough to cause harm. In account recovery, that change could be setting a password, canceling a request, confirming an MFA replacement, or registering a new authentication method.
 
-Token chống CSRF bổ sung một giá trị mà trang hợp lệ nhận được và chủ động gửi lại. Cookie tự động đi kèm request không đủ để đáp ứng điều kiện này.
+An anti-CSRF token adds a value that a legitimate page receives and actively submits back. A cookie automatically attached to a request is not enough to satisfy this condition.
 
-## 2. Phân biệt ba loại giá trị thường bị gọi chung là token
+## 2. Distinguishing three values commonly called "tokens"
 
-| Giá trị | Mục đích | Nó không chứng minh điều gì? |
+| Value | Purpose | What it does not prove |
 | --- | --- | --- |
-| Recovery token | Chứng minh quyền tiếp cận một bước khôi phục, chẳng hạn liên kết email | Không tự chứng minh mọi request tiếp theo là hành động có chủ đích |
-| Credential của phiên recovery | Cho server tìm ngữ cảnh và quyền hạn tạm thời | Nếu gửi tự động bằng cookie, nó không tự chống CSRF |
-| CSRF token | Giúp server từ chối request giả mạo thiếu giá trị gắn với ngữ cảnh hợp lệ | Không chứng minh người gọi là chủ tài khoản hoặc được quyền xóa MFA |
+| Recovery token | Proves access to a recovery step, such as an email link | Does not automatically prove every subsequent request is an intentional action |
+| Recovery session credential | Lets the server locate temporary context and permissions | If sent automatically via cookie, does not itself prevent CSRF |
+| CSRF token | Helps the server reject forged requests missing a value bound to a valid context | Does not prove the caller is the account owner or authorized to remove MFA |
 
-Một CSRF token hợp lệ trong phiên A không được dùng để thay đổi tài khoản của phiên B. Ngược lại, có CSRF token của một phiên chưa xác minh cũng không tạo ra quyền đặt lại mật khẩu.
+A valid CSRF token in session A must never be used to modify the account of session B. Conversely, having a CSRF token for an unverified session does not grant permission to reset a password.
 
-Không mặc định rằng mọi token recovery đều thiếu khả năng chống CSRF. Nếu một hành động luôn yêu cầu một bí mật không được trình duyệt tự gửi, không bị lộ cho origin ngoài và được ràng buộc đúng hành động, đặc tính đó có thể góp phần ngăn request giả mạo. Tuy nhiên, sau khi hệ thống đổi bí mật ấy lấy cookie recovery, cần xét lại từng endpoint theo credential mà nó thực sự chấp nhận.
+Do not assume every recovery token lacks CSRF protection. If an action always requires a secret that is never automatically sent by the browser, is not exposed to external origins, and is properly bound to the action, that property can help prevent forged requests. However, once the system exchanges that secret for a recovery cookie, each endpoint must be re-evaluated based on the credentials it actually accepts.
 
-## 3. Chọn phạm vi bảo vệ theo hành động
+## 3. Choosing protection scope by action
 
-Một chính sách minh họa có thể phân loại các bước như sau:
+An illustrative policy might classify steps as follows:
 
-| Bước | Vai trò của kiểm soát CSRF |
+| Step | Role of CSRF controls |
 | --- | --- |
-| Mở trang hướng dẫn bằng GET | Không thực hiện thay đổi credential chỉ vì trang được mở |
-| Gửi yêu cầu khôi phục ban đầu | Xét ngữ cảnh trình duyệt và nguy cơ lạm dụng; chưa đăng nhập không phải lý do tự động miễn mọi bảo vệ |
-| Đổi token liên kết lấy phiên recovery | Bảo vệ việc gắn hoặc thay ngữ cảnh trong trình duyệt theo thiết kế bootstrap |
-| Gửi mã xác minh bổ sung bằng phiên cookie | Kiểm tra token CSRF của đúng phiên và quyền truy cập challenge |
-| Đặt lại mật khẩu, thay MFA hoặc phương thức xác thực | Kiểm tra CSRF trước tác động nghiệp vụ và kiểm tra đầy đủ quyền recovery |
-| Hủy một yêu cầu khôi phục | Cần quyền hủy và chống request giả mạo phù hợp |
+| Opening an instruction page via GET | Must not modify credentials merely because the page was opened |
+| Submitting an initial recovery request | Consider browser context and abuse risk; not being logged in is not a reason to automatically exempt all protection |
+| Exchanging a link token for a recovery session | Protect attaching or replacing browser context according to the bootstrap design |
+| Submitting additional verification codes using a cookie session | Verify the CSRF token of that exact session and challenge access rights |
+| Resetting a password, replacing MFA, or changing auth methods | Verify CSRF before business impact and check full recovery authorization |
+| Canceling a recovery request | Requires cancellation authorization and appropriate anti-forgery protection |
 
-Token CSRF không thay thế rate limiting, chống gửi email hàng loạt hoặc giới hạn thử OTP. Một chương trình tự động có thể tự mở phiên của nó rồi lấy CSRF token hợp lệ. Bảo vệ chống CSRF và bảo vệ chống lạm dụng giải quyết những điều kiện khác nhau.
+A CSRF token does not replace rate limiting, bulk email prevention, or OTP attempt limits. An automated program can open its own session and obtain a valid CSRF token. CSRF protection and abuse protection address different conditions.
 
-## 4. Synchronizer token gắn với phiên recovery
+## 4. Synchronizer token bound to the recovery session
 
-Với ứng dụng lưu trạng thái phía server, một lựa chọn là synchronizer token: server tạo giá trị bí mật, lưu trong phiên, cấp cho trang hợp lệ và so sánh với giá trị được gửi lại. Token cần khó đoán và riêng cho phiên; thiếu hoặc không khớp thì từ chối request được bảo vệ. [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#synchronizer-token-pattern).
+For applications maintaining server-side state, one option is a synchronizer token: the server generates a secret value, stores it in the session, issues it to a legitimate page, and compares it against the submitted value. The token should be unpredictable and unique to the session; if missing or mismatched, reject the protected request. [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#synchronizer-token-pattern).
 
-Một thiết kế cho recovery có thể thực hiện:
+A recovery design might operate as follows:
 
-1. Server tạo hoặc tìm context tạm thời theo cơ chế quản lý phiên của hệ thống.
-2. Server sinh CSRF token bằng bộ sinh số ngẫu nhiên mật mã và giữ giá trị mong đợi trong context đó.
-3. Trang recovery nhận token qua HTML hoặc response được phép đọc; response chứa bí mật không được chia sẻ qua cache chung.
-4. Khi người dùng xác nhận, client chủ động gửi token trong body form hoặc header đã quy định.
-5. Server tải giá trị mong đợi từ chính context đang xử lý, xác minh token rồi kiểm tra quyền recovery và thực hiện hành động nếu đủ điều kiện.
+1. The server creates or looks up a temporary context using the system's session management mechanism.
+2. The server generates a CSRF token with a cryptographic random number generator and stores the expected value in that context.
+3. The recovery page receives the token through HTML or an allowed readable response; responses containing secrets must not be shared through public caches.
+4. When the user confirms, the client actively sends the token in the designated form body or header.
+5. The server loads the expected value from the exact context being processed, verifies the token, then checks recovery permissions and performs the action if eligible.
 
-Quan hệ cần giữ rõ là:
+The relationship to preserve clearly is:
 
 ```text
 session credential -> recovery context -> expected CSRF token
@@ -57,47 +57,47 @@ session credential -> recovery context -> expected CSRF token
                            +-> request + account + purpose + allowed actions
 ```
 
-Giá trị mong đợi không được lấy từ một field khác của cùng request rồi đem so sánh với nhau. Hai chuỗi bằng nhau do client tự cung cấp không tạo ra liên kết với phiên phía server.
+The expected value must never be taken from another field in the same request and compared against itself. Two matching strings supplied by the client create no binding to a server-side session.
 
-Việc lấy CSRF token trong phiên do kẻ tấn công tự tạo cũng không giúp họ giả mạo phiên của nạn nhân: hai context phải có giá trị và ràng buộc riêng. Nếu toàn ứng dụng dùng một token cố định, sự phân biệt này bị mất.
+Obtaining a CSRF token in a session created by the attacker themselves also does not help them forge the victim's session: the two contexts must have separate values and bindings. If the entire application uses a single static token, this separation is lost.
 
-## 5. Đưa token vào form và request JavaScript
+## 5. Embedding the token in forms and JavaScript requests
 
-### Form do server render
+### Server-rendered form
 
-Ví dụ template minh họa:
+Illustrative template example:
 
 ```html
 <form method="post" action="/recovery/password">
   <input type="hidden" name="_csrf" value="{{csrfToken}}">
   <label>
-    Mật khẩu mới
+    New password
     <input type="password" name="newPassword"
            autocomplete="new-password" required>
   </label>
-  <button type="submit">Xác nhận mật khẩu mới</button>
+  <button type="submit">Confirm new password</button>
 </form>
 ```
 
-`{{csrfToken}}` là placeholder được server thay bằng giá trị thực của phiên, có mã hóa thuộc tính HTML phù hợp. Nó không phải một giá trị cố định để đưa vào mọi form.
+`{{csrfToken}}` is a placeholder replaced by the server with the session's actual value, with proper HTML attribute encoding. It is not a fixed value inserted into every form.
 
-Trường hidden chỉ là cách vận chuyển. Server phải đọc và xác minh nó. Việc trình duyệt gửi field tên `_csrf` không có ý nghĩa nếu backend chỉ kiểm tra field có tồn tại hoặc chấp nhận một chuỗi tùy ý.
+The hidden field is only a transport mechanism. The server must read and validate it. Having the browser send a field named `_csrf` means nothing if the backend only checks that the field is present or accepts an arbitrary string.
 
-### Request JavaScript tới endpoint cố định
+### JavaScript request to a fixed endpoint
 
-Server có thể render token vào một vị trí trên trang:
+The server can render the token into a location on the page:
 
 ```html
 <meta name="csrf-token" content="{{csrfToken}}">
 ```
 
-Ví dụ hàm gửi dữ liệu từ form:
+Example function submitting data from a form:
 
 ```javascript
 async function submitRecoveryPassword(form) {
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
   if (!csrf) {
-    throw new Error("Không có thông tin xác nhận của phiên.");
+    throw new Error("Session confirmation information is missing.");
   }
 
   return fetch("/recovery/password", {
@@ -114,13 +114,13 @@ async function submitRecoveryPassword(form) {
 }
 ```
 
-Đây là ví dụ cho endpoint cùng origin. Client chỉ gắn token vào đích đã biết; không lấy URL từ query rồi gửi token tới đó. Một interceptor tự thêm CSRF token vào mọi request có thể làm bí mật đi sang dịch vụ bên ngoài.
+This is an example for a same-origin endpoint. The client only attaches the token to a known target; do not read a URL from a query parameter and send the token there. An interceptor that automatically adds a CSRF token to every request can leak the secret to external services.
 
-Tên header, field và định dạng token phải khớp cơ chế server. Cách nhận token bằng JSON, form field hay header không thay đổi yêu cầu ràng buộc đúng phiên. Không đặt token CSRF vào query string hoặc liên kết gửi email chỉ để thuận tiện cho frontend.
+Header names, field names, and token format must match the server mechanism. Receiving the token via JSON, form field, or header does not change the requirement to bind it to the right session. Do not put the CSRF token in query strings or email links merely for frontend convenience.
 
-## 6. Ví dụ Java về sinh và so sánh giá trị
+## 6. Java example for generating and comparing values
 
-Lớp sau chỉ minh họa thao tác với token ngẫu nhiên trong một thiết kế tự quản lý. Khi framework đã có cơ chế CSRF phù hợp, tích hợp cơ chế đó giúp tránh duy trì thêm một giao thức song song.
+The following class only illustrates handling random tokens in a self-managed design. When the framework already provides an appropriate CSRF mechanism, integrating it avoids maintaining a parallel protocol.
 
 ```java
 import java.security.MessageDigest;
@@ -164,92 +164,92 @@ public final class RecoveryCsrfValues {
 }
 ```
 
-32 byte ngẫu nhiên được mã hóa Base64URL không padding thành 43 ký tự. Kích thước này là lựa chọn của ví dụ, không phải giá trị duy nhất hợp lệ cho mọi cơ chế CSRF. Giới hạn chiều dài và xử lý lỗi giải mã giúp đầu vào sai định dạng bị từ chối rõ ràng.
+32 random bytes are Base64URL-encoded without padding into 43 characters. This size is a choice of the example, not the only valid value for every CSRF mechanism. Length checks and decoding error handling ensure malformed inputs are cleanly rejected.
 
-`MessageDigest.isEqual` được dùng để so sánh mảng byte. Tài liệu Java mô tả việc triển khai kiểm tra toàn bộ byte của đối số thứ nhất trong các điều kiện được nêu, thay vì tự viết vòng lặp dừng ngay khi gặp byte khác. [Java MessageDigest.isEqual](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html#isEqual(byte%5B%5D,byte%5B%5D)).
+`MessageDigest.isEqual` is used to compare byte arrays. The Java documentation describes the implementation checking every byte of the first argument under the stated conditions, rather than writing a custom loop that stops immediately upon finding a differing byte. [Java MessageDigest.isEqual](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html#isEqual(byte%5B%5D,byte%5B%5D)).
 
-Quan trọng hơn cách so sánh là nguồn của `expected`: nó phải được tải từ context hợp lệ phía server. Lớp trên không quản lý cookie, lưu phiên, thời hạn, quyền đặt mật khẩu hay tiêu thụ quyền recovery. Không gọi `create()` ngay lúc nhận POST rồi coi một giá trị mới sinh là token mong đợi của form cũ.
+More important than the comparison method is the source of `expected`: it must be loaded from a valid server-side context. The class above does not manage cookies, session storage, expiration, password-reset authorization, or recovery permission consumption. Never call `create()` upon receiving a POST and treat a newly generated value as the expected token for an older form.
 
-## 7. Khởi tạo phiên và thay đổi ranh giới tin cậy
+## 7. Session initialization and trust boundary transitions
 
-Luồng recovery có thể bắt đầu trước khi người dùng chứng minh danh tính. Vì vậy, có thể cần một pre-session để bảo vệ form khởi tạo hoặc thao tác đổi token liên kết sang context recovery. CSRF token của pre-session phục vụ việc xác nhận request trong context đó; nó chưa cấp quyền thay đổi tài khoản.
+A recovery flow may start before the user proves their identity. Therefore, a pre-session may be needed to protect the initialization form or the operation that exchanges a link token for a recovery context. The pre-session's CSRF token serves to confirm requests within that context; it does not yet grant permission to modify the account.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```text
-GET trang bắt đầu
-  -> tạo pre-session và cấp CSRF token ban đầu
-POST đổi bằng chứng mở đầu
-  -> kiểm tra pre-session, CSRF và recovery token
-  -> thay context phiên theo chính sách chống fixation
-  -> cấp CSRF token cho context recovery mới
-POST đặt lại mật khẩu
-  -> kiểm tra CSRF của context mới và quyền đặt mật khẩu
-  -> cam kết thay đổi, tiêu thụ quyền và kết thúc context
+GET start page
+  -> create pre-session and issue initial CSRF token
+POST exchange opening evidence
+  -> validate pre-session, CSRF, and recovery token
+  -> replace session context under anti-fixation policy
+  -> issue CSRF token for the new recovery context
+POST reset password
+  -> validate CSRF of the new context and password-reset authorization
+  -> commit change, consume permission, and close context
 ```
 
-Việc thay context phải làm mất hiệu lực credential cũ theo thiết kế, thay vì chỉ đổi một cờ `verified=true` trên một phiên có thể đã bị cố định trước đó. Nếu kết thúc recovery rồi chuyển sang đăng nhập thông thường, phiên đăng nhập cần được thiết lập qua cơ chế của hệ thống; không tự nâng một cookie recovery thành quyền truy cập đầy đủ.
+Replacing the context must invalidate the old credential by design, rather than merely flipping a `verified=true` flag on a session that may have been fixed earlier. If recovery ends and transitions into a normal login, the login session must be established through the system's login mechanism; never automatically promote a recovery cookie into full access rights.
 
-Khi chuyển tài khoản đích, mục đích hoặc mức quyền, cần xác định CSRF token cũ còn được chấp nhận trong context nào. Không giữ một token xuyên qua mọi luồng chỉ để nhiều tab không báo lỗi. Server phải duy trì sự nhất quán giữa token, context và recovery request đang có hiệu lực.
+When switching target account, purpose, or privilege level, define which contexts still accept an older CSRF token. Do not keep one token across every flow simply to stop multiple tabs from showing errors. The server must maintain consistency between the token, context, and currently valid recovery request.
 
-## 8. Tích hợp với Spring Security
+## 8. Integration with Spring Security
 
-Spring Security có cơ chế CSRF cho các phương thức không an toàn và mặc định có repository lưu token trong HTTP session. Bộ lọc xử lý trường hợp token thiếu hoặc không hợp lệ trước khi request đi tiếp. [Tài liệu Spring Security về CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
+Spring Security provides CSRF protection for unsafe methods and defaults to a repository storing tokens in the HTTP session. Its filter handles missing or invalid tokens before the request proceeds. [Spring Security documentation on CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html).
 
-Đối với recovery, quyền truy cập công khai và bảo vệ CSRF là hai cấu hình cần hiểu riêng. Cho phép người chưa đăng nhập mở trang hoặc gọi endpoint khởi tạo không tự dẫn tới việc phải tắt CSRF cho toàn bộ `/recovery/**`.
+For recovery, public access and CSRF protection are two configurations to understand separately. Allowing unauthenticated users to open pages or invoke initialization endpoints does not automatically require disabling CSRF across all of `/recovery/**`.
 
-Một số điểm cần xác định trong kiến trúc ứng dụng:
+Key points to verify in the application architecture:
 
-- Context recovery có dùng cùng `HttpSession` mà repository CSRF đang dùng hay không?
-- Form và frontend đang nhận đúng giá trị do cơ chế framework cung cấp hay một token tự tạo khác?
-- Khi ứng dụng thay hoặc hủy phiên, frontend có nhận token của context mới không?
-- Chuỗi filter thực sự áp dụng cho endpoint cuối có giữ bảo vệ CSRF không?
+- Does the recovery context use the same `HttpSession` that the CSRF repository uses?
+- Are forms and the frontend receiving the exact value provided by the framework mechanism or another custom token?
+- When the application replaces or invalidates a session, does the frontend receive the new context's token?
+- Does the filter chain actually applied to the final endpoint preserve CSRF protection?
 
-Token framework đưa ra cho client có thể qua cơ chế xử lý hoặc che giá trị của framework. Không dùng lớp `RecoveryCsrfValues` để tự so sánh một token framework theo định dạng giả định. Một ứng dụng cần chọn và tích hợp rõ một cơ chế, không trộn giá trị từ nhiều repository rồi tìm cách bỏ qua lỗi không khớp.
+A framework token sent to the client may go through the framework's masking or encoding mechanism. Do not use `RecoveryCsrfValues` to manually compare a framework token against an assumed format. An application should choose and integrate one mechanism cleanly, rather than mixing values from multiple repositories and trying to bypass mismatch errors.
 
-## 9. Vòng đời token và xử lý lỗi
+## 9. Token lifecycle and error handling
 
-CSRF token có thể được giữ theo phiên hoặc được thiết kế theo từng request. Với recovery có nhiều tab và nhiều bước, token dùng một lần cho mọi lần submit tạo ra các tình huống cần xử lý: tab cũ giữ token đã thay, nút Back quay về form cũ hoặc request trước đã tới server nhưng response bị mất.
+CSRF tokens can be scoped per session or designed per request. In multi-tab, multi-step recovery, single-use tokens for every submit create scenarios that must be handled: an old tab holds a replaced token, the Back button returns to an older form, or a previous request reached the server while its response was lost.
 
-Cần phân biệt ba loại dùng một lần:
+Three kinds of single-use semantics must be distinguished:
 
-| Giá trị | Ý nghĩa của việc dùng một lần |
+| Value | Meaning of single-use |
 | --- | --- |
-| CSRF token theo request | Một lựa chọn của cơ chế chống request giả mạo |
-| Recovery token hoặc quyền recovery | Giới hạn số lần một bằng chứng hoặc quyền được dùng |
-| Idempotency key của thao tác | Giúp nhận diện lệnh lặp do retry theo hợp đồng ứng dụng |
+| Per-request CSRF token | One design choice of the anti-forgery mechanism |
+| Recovery token or recovery permission | Limits how many times a piece of evidence or grant can be used |
+| Operation idempotency key | Helps recognize retried commands according to the application contract |
 
-CSRF token hợp lệ không khiến một quyền đã tiêu thụ được dùng lại. Ngược lại, dùng token CSRF theo phiên không có nghĩa được đổi mật khẩu nhiều lần bằng cùng quyền recovery. Giới hạn một lần của hành động phải do nghiệp vụ thực thi nguyên tử.
+A valid CSRF token does not allow an already consumed grant to be reused. Conversely, using a per-session CSRF token does not mean passwords can be changed multiple times using the same recovery grant. The single-use limit of an action must be enforced atomically by business logic.
 
-Khi CSRF token thiếu hoặc sai, server nên từ chối trước tác động nghiệp vụ. Không đổi mật khẩu, không đánh dấu challenge thành công và không tự tiếp tục chỉ vì cookie recovery còn hợp lệ. Phản hồi có thể hướng người dùng tải lại bước phù hợp mà không tiết lộ token mong đợi.
+When a CSRF token is missing or wrong, the server should reject the request before any business impact. Do not change the password, do not mark a challenge as passed, and do not proceed simply because the recovery cookie is still valid. The response may guide the user to reload the appropriate step without disclosing the expected token.
 
-Nếu context recovery đã hết hạn, lấy một CSRF token mới không được làm sống lại bằng chứng hoặc quyền đã hết hạn. Nếu token cũ vì thay phiên, frontend cần đồng bộ theo context mới; server không tắt kiểm tra để form cũ tiếp tục chạy.
+If the recovery context has expired, obtaining a fresh CSRF token must not revive expired evidence or permissions. If a token is stale due to session rotation, the frontend must synchronize with the new context; the server must not disable validation so old forms can keep submitting.
 
-Không tự thu hồi mọi recovery request của một tài khoản chỉ vì nhận một request sai CSRF từ bên ngoài. Một phản ứng như vậy có thể biến request giả mạo thành cách gây gián đoạn khôi phục. Audit và giới hạn lạm dụng cần phản ánh đúng sự kiện, không trao thêm khả năng gây tác động cho người gửi.
+Do not automatically revoke all recovery requests for an account solely upon receiving a single invalid-CSRF request from outside. Such a reaction can turn forged requests into a way to disrupt legitimate recovery. Auditing and abuse limits should reflect the actual event without giving the sender extra disruptive power.
 
-## 10. Các lớp bổ sung và giới hạn của token
+## 10. Additional layers and token limitations
 
-`SameSite`, kiểm tra `Origin` hoặc Fetch Metadata có thể bổ sung bảo vệ theo kiến trúc trình duyệt. Không suy rằng subdomain cùng tổ chức luôn đáng tin, hoặc chỉ cần CORS không cho đọc response là endpoint đã an toàn trước mọi request giả mạo.
+`SameSite`, `Origin` validation, or Fetch Metadata can add protection at the browser architecture level. Do not assume subdomains in the same organization are always trustworthy, or that CORS blocking response reads alone makes an endpoint safe against every forged request.
 
-Nếu API chỉ chấp nhận bearer credential do ứng dụng chủ động gắn và không dùng credential tự động của trình duyệt, cần đánh giá theo mô hình đó. Nếu cùng endpoint vẫn chấp nhận cookie như phương án thay thế, nhánh cookie vẫn phải có chính sách CSRF thích hợp. Thông báo “API dùng JWT” chưa cho biết JWT được gửi chủ động trong header hay tự động trong cookie.
+If an API only accepts bearer credentials actively attached by the application and uses no browser auto-sent credentials, evaluate it under that model. If the same endpoint also accepts cookies as a fallback, that cookie branch still requires an appropriate CSRF policy. Saying "the API uses JWT" does not indicate whether the JWT is sent actively in a header or automatically in a cookie.
 
-Nếu không lưu synchronizer token phía server, có thể dùng một cơ chế signed double-submit có ràng buộc với phiên. Chỉ so sánh cookie và header do client đưa tới mà không bảo vệ tính toàn vẹn và liên kết context là một thiết kế khác, có rủi ro khác. Không đưa raw session ID vào token đọc được chỉ để tạo liên kết; chữ ký hoặc HMAC cũng không làm nội dung tự trở nên bí mật.
+If not storing synchronizer tokens on the server, a signed double-submit mechanism bound to the session can be used. Simply comparing a cookie and a header supplied by the client without integrity protection and context binding is a different design with different risks. Do not place raw session IDs inside a readable token merely to create a link; a signature or HMAC does not make the content itself secret.
 
-XSS trên origin recovery có thể đọc token được cấp cho trang hoặc gửi request từ chính ngữ cảnh đó. Token CSRF không thay thế mã hóa đầu ra, giới hạn script và bảo vệ origin. Tương tự, token không ngăn clickjacking tự nó; việc bảo vệ trang khỏi bị nhúng cần cơ chế riêng.
+XSS on the recovery origin can read tokens issued to the page or send requests from that exact context. A CSRF token does not replace output encoding, script restrictions, and origin protection. Likewise, tokens do not prevent clickjacking on their own; protecting pages from embedding requires a separate mechanism.
 
-Token phải được loại khỏi log body, log header, báo lỗi và dữ liệu phân tích. Khi cần đối chiếu sự kiện, dùng ID nội bộ phù hợp, không dùng token chống CSRF làm mã theo dõi được chia sẻ rộng rãi.
+Tokens must be excluded from body logs, header logs, error reports, and analytics data. When event correlation is needed, use an appropriate internal ID rather than using an anti-CSRF token as a widely shared tracking identifier.
 
-## 11. Những cách triển khai dễ tạo cảm giác đã được bảo vệ
+## 11. Implementations that create a false sense of protection
 
-| Cách triển khai | Vấn đề |
+| Implementation | Issue |
 | --- | --- |
-| Form có hidden field nhưng server không kiểm tra | Request giả mạo vẫn có thể được xử lý |
-| Mọi phiên dùng một token cố định | Người ngoài có thể lấy giá trị rồi dùng cho phiên khác |
-| Chỉ yêu cầu cookie CSRF có tồn tại | Cookie vẫn là dữ liệu có thể được gửi tự động |
-| Lấy cả `expected` và `submitted` từ request | Không có giá trị tin cậy gắn với phiên |
-| Bỏ kiểm tra khi thiếu header để hỗ trợ client cũ | Tạo đường bỏ qua cơ chế bảo vệ |
-| Tắt CSRF cho toàn bộ recovery vì chưa đăng nhập | Bỏ sót các bước đang có quyền tạm thời bằng cookie |
-| CSRF hợp lệ thì cho đổi mọi tài khoản | Thiếu kiểm tra đối tượng, mục đích và quyền recovery |
-| Refresh CSRF đồng thời gia hạn quyền đã hết hạn | Vòng đời của hai loại token bị dùng lẫn |
+| Form has a hidden field but the server does not check it | Forged requests can still be processed |
+| Every session uses one static token | An outsider can obtain the value and use it against another session |
+| Only requiring that a CSRF cookie exists | A cookie is still data that can be sent automatically |
+| Taking both `expected` and `submitted` from the request | No trusted value bound to the session |
+| Skipping validation when a header is missing to support legacy clients | Creates a bypass path around the protection |
+| Disabling CSRF for all of recovery because the user is not logged in | Misses steps holding temporary cookie-backed permissions |
+| Valid CSRF allows changing any account | Missing target object, purpose, and recovery permission checks |
+| Refreshing CSRF also extends expired permissions | Lifecycles of the two token types are conflated |
 
-Trong luồng recovery dùng phiên cookie, CSRF token cần được cấp cho đúng context, gửi lại có chủ đích và kiểm tra trước khi hành động được thực hiện. Quyền thay đổi tài khoản vẫn phải được xác minh riêng, có phạm vi và vòng đời phù hợp với mật khẩu, MFA hoặc phương thức xác thực đang được khôi phục.
+In cookie-session recovery flows, the CSRF token must be issued to the right context, actively submitted back, and verified before the action executes. Account modification authority must still be verified separately, with scope and lifecycle aligned to the password, MFA, or authentication method being recovered.

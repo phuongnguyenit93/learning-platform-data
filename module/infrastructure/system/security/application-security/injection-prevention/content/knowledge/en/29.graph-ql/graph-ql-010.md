@@ -1,10 +1,10 @@
-# GraphQL error masking: che chi tiết lỗi nội bộ mà vẫn giữ hợp đồng phản hồi
+# GraphQL Error Masking: Hiding Internal Error Details While Preserving Response Contracts
 
-## 1. GraphQL error masking là gì?
+## 1. What Is GraphQL Error Masking?
 
-**GraphQL error masking** là kỹ thuật kiểm soát thông tin lỗi mà GraphQL server trả về cho client: chỉ công bố **mã và thông điệp an toàn, có chủ đích**, đồng thời giữ chi tiết kỹ thuật như stack trace, câu truy vấn database, đường dẫn file, phản hồi từ service nội bộ và nguyên nhân sâu trong **hệ thống quan sát nội bộ**.
+**GraphQL error masking** is the practice of controlling error information returned by a GraphQL server to clients: exposing only **safe, intentional codes and messages**, while keeping technical details—such as stack traces, database queries, file paths, internal service responses, and root causes—inside **internal observability systems**.
 
-Một GraphQL resolver có thể gặp lỗi khi đọc báo cáo:
+A GraphQL resolver might fail while reading a report:
 
 ~~~graphql
 query ReportScreen($id: ID!) {
@@ -15,7 +15,7 @@ query ReportScreen($id: ID!) {
 }
 ~~~
 
-Backend sử dụng database, storage và các dịch vụ khác. Nếu một thao tác thất bại, ứng dụng **không nên** trả nguyên lỗi như:
+The backend uses databases, storage, and other services. If an operation fails, the application **must not** return raw errors like:
 
 ~~~json
 {
@@ -32,9 +32,9 @@ Backend sử dụng database, storage và các dịch vụ khác. Nếu một th
 }
 ~~~
 
-Đây là **phản hồi giả định để minh họa rò rỉ**, không phải format mặc định của mọi thư viện. Vấn đề không nằm ở từ “database” mà ở việc **client không cần và thường không được phép biết** hostname nội bộ, truy vấn, token hoặc stack trace.
+This is a **hypothetical response illustrating a leak**, not the default format of every library. The problem is not the word "database," but that **clients do not need and are typically not permitted to know** internal hostnames, queries, tokens, or stack traces.
 
-Phản hồi public có thể giới hạn ở:
+Public responses can be restricted to:
 
 ~~~json
 {
@@ -43,7 +43,7 @@ Phản hồi public có thể giới hạn ở:
   },
   "errors": [
     {
-      "message": "Không thể xử lý yêu cầu.",
+      "message": "Unable to process request.",
       "path": ["report"],
       "extensions": {
         "code": "INTERNAL_SERVER_ERROR",
@@ -54,28 +54,28 @@ Phản hồi public có thể giới hạn ở:
 }
 ~~~
 
-Ví dụ trên giả định field `report` nullable. Với field hoặc ancestor **non-null**, việc lan truyền null có thể làm cấu trúc `data` khác; error masking **không được tự ý sửa null propagation** để tạo một phản hồi trông thành công.
+This example assumes `report` is nullable. For **non-null** fields or ancestors, null propagation alters the `data` shape; error masking **must never alter null propagation** to fabricate a response that looks successful.
 
-Bài **“GraphQL error masking”** thuộc chương **“GraphQL”** trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module nghiên cứu injection khi dữ liệu không tin cậy bị diễn giải thành câu lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Với GraphQL, masking bảo vệ **ranh giới thông tin backend → phản hồi cho caller**, bên cạnh các lớp quan trọng khác như validation, authorization, query cost và parameter binding.
+The lesson **"GraphQL error masking"** belongs to the **"GraphQL"** chapter in the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module studies injection vulnerabilities where untrusted data is interpreted as commands, queries, or execution syntax—including SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection—alongside parameterization, output encoding, testing, and context-aware defenses. In GraphQL, masking protects the **backend → caller response boundary**, alongside critical layers like validation, authorization, query cost, and parameter binding.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cấu trúc lỗi GraphQL và phân biệt **request errors** với **field/execution errors**.
-2. Xác định dữ liệu nội bộ không được đưa vào `message`, `extensions`, stack trace hoặc metadata khác.
-3. Thiết kế policy **allowlist lỗi công khai** thay vì dựa trên chuỗi exception tùy ý.
-4. Mask lỗi ở **đúng biên trả kết quả**, gồm parser/validator/resolver, gateway và upstream services.
-5. Giữ ngữ nghĩa `data`, `errors`, `path` và **null bubbling**.
-6. Biết những giới hạn của `formatError`, debug flags, introspection restriction và HTTP status.
-7. Kết hợp masking với **authorization nhiều tenant**, structured logging, request correlation và tracing an toàn.
-8. Viết test để xác minh lỗi nội bộ không bị rò rỉ nhưng client vẫn nhận được thông tin đủ xử lý.
+1. Explain GraphQL error structures and distinguish **request errors** from **field/execution errors**.
+2. Identify internal data that must never appear in `message`, `extensions`, stack traces, or other metadata.
+3. Design a **public error allowlist** policy rather than relying on arbitrary exception strings.
+4. Mask errors at the **right output boundaries**, covering parser/validator/resolvers, gateways, and upstream services.
+5. Preserve `data`, `errors`, `path`, and **null bubbling** semantics.
+6. Understand the limits of `formatError`, debug flags, introspection restrictions, and HTTP status codes.
+7. Combine masking with **multi-tenant authorization**, structured logging, request correlation, and safe tracing.
+8. Write tests verifying internal details do not leak while clients still receive actionable error info.
 
-## 2. GraphQL lỗi khác một API REST đơn giản ở đâu?
+## 2. How Do GraphQL Errors Differ from a Simple REST API?
 
-Trong GraphQL, client mô tả **selection set** và server thực thi một hoặc nhiều fields qua resolvers. Một operation có thể thành công ở vài fields và lỗi ở những fields khác.
+In GraphQL, the client specifies a **selection set**, and the server executes one or more fields via resolvers. A single operation can succeed on some fields while failing on others.
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~graphql
 query Dashboard($id: ID!) {
@@ -88,7 +88,7 @@ query Dashboard($id: ID!) {
 }
 ~~~
 
-Nếu `viewer` thành công nhưng `report` thất bại, phản hồi có thể chứa **cả `data` và `errors`**:
+If `viewer` succeeds while `report` fails, the response can contain **both `data` and `errors`**:
 
 ~~~json
 {
@@ -100,7 +100,7 @@ Nếu `viewer` thành công nhưng `report` thất bại, phản hồi có thể
   },
   "errors": [
     {
-      "message": "Không thể truy xuất báo cáo.",
+      "message": "Unable to retrieve report.",
       "path": ["report"],
       "extensions": {
         "code": "REPORT_UNAVAILABLE"
@@ -110,67 +110,67 @@ Nếu `viewer` thành công nhưng `report` thất bại, phản hồi có thể
 }
 ~~~
 
-GraphQL clients phải xem **cả dữ liệu và lỗi**, không mặc định rằng HTTP 200 có nghĩa mọi fields đã thành công.
+GraphQL clients must inspect **both data and errors**, never assuming HTTP 200 means every field succeeded.
 
-### 2.1. Các thành phần lỗi GraphQL
+### 2.1. GraphQL error components
 
-Trong một response GraphQL thông thường, mỗi error có thể mang:
+In a typical GraphQL response, each error object can carry:
 
-| Thuộc tính | Vai trò | Cần lưu ý bảo mật |
+| Property | Role | Security considerations |
 | --- | --- | --- |
-| `message` | Diễn giải lỗi bằng text | Không echo raw exception, SQL, secrets hoặc existence info nhạy cảm |
-| `locations` | Vị trí trong GraphQL document nếu xác định được | Có thể phù hợp để debug; không thay thông tin xác thực |
-| `path` | Response path của field xảy ra execution error | Có thể chứa alias do client đặt và chỉ số list; nên giới hạn kích thước |
-| `extensions` | Metadata do implementation/application bổ sung | Không phải vùng để dump exception object, stack hoặc internal context |
-| `data` | Kết quả operation, có thể partial/null | Authorization và null bubbling quyết định dữ liệu; masking không tự sửa |
+| `message` | Text explanation of error | Never echo raw exceptions, SQL, secrets, or sensitive existence info |
+| `locations` | Position in GraphQL document if identifiable | May aid debugging; never replaces authentication info |
+| `path` | Response path of field where execution error occurred | May contain client-chosen aliases and list indexes; bound its size |
+| `extensions` | Implementation/application metadata | Not a place to dump exception objects, stacks, or internal context |
+| `data` | Operation result, potentially partial/null | Authorization and null bubbling determine data; masking does not fix it |
 
-Theo GraphQL semantics, `message` là thuộc tính bắt buộc của **mỗi error object**. `locations`, `path` và `extensions` có điều kiện hoặc tùy chọn tùy loại lỗi. Những mã như `BAD_USER_INPUT`, `FORBIDDEN` hoặc `INTERNAL_SERVER_ERROR` trong `extensions.code` là **quy ước phổ biến của framework/ứng dụng**, không phải một enum mã lỗi duy nhất được GraphQL specification áp cho mọi triển khai.
+Per GraphQL semantics, `message` is required on **every error object**. `locations`, `path`, and `extensions` are conditional or optional depending on error type. Codes like `BAD_USER_INPUT`, `FORBIDDEN`, or `INTERNAL_SERVER_ERROR` inside `extensions.code` are **common framework/application conventions**, not a single mandatory error enum enforced by the GraphQL spec across all implementations.
 
-### 2.2. Ba giai đoạn phát sinh lỗi
+### 2.2. Three stages where errors arise
 
-1. **Parse/syntax error:** document GraphQL không đúng cú pháp.
-2. **Validation/request error:** document không hợp schema, thiếu variable bắt buộc, variable coercion sai hoặc request không thể thực thi.
-3. **Execution/field error:** resolver, data source, authorization, timeout hoặc business operation thất bại khi thực thi field.
+1. **Parse/syntax error:** GraphQL document is syntactically malformed.
+2. **Validation/request error:** document violates schema, lacks required variables, fails variable coercion, or cannot execute.
+3. **Execution/field error:** resolver, data source, authorization, timeout, or business operation fails while resolving a field.
 
-Một policy mask cần bao quát **tất cả ba**, không chỉ exceptions bị ném trong resolvers.
+A masking policy must cover **all three**, not only exceptions thrown inside resolvers.
 
-## 3. Threat model: những nguồn có thể làm lộ thông tin
+## 3. Threat Model: Potential Information Leak Sources
 
-Một lỗi có thể chứa thông tin đến từ:
+An error can carry information originating from:
 
-- **Database:** SQL/NoSQL query, table/column names, connection strings, hostnames.
-- **File system:** internal absolute paths, tên file tạm, stack locations.
-- **Upstream API:** raw JSON body, bearer tokens, URL nội bộ, HTTP response headers.
-- **Authentication:** thông tin user tồn tại hay không, chi tiết phiên/token.
-- **Authorization:** ID/tenant của resource không được phép xem.
-- **Application runtime:** stack trace, module/class names, dependency versions.
-- **GraphQL schema:** tên fields, types, directives, argument suggestions hoặc introspection details.
-- **User-controlled input:** alias, variable values, input text hoặc exception message do plugin/service phụ thuộc tạo ra.
-- **Observability:** trace IDs, span attributes và debug metadata.
+- **Database:** SQL/NoSQL queries, table/column names, connection strings, hostnames.
+- **Filesystem:** internal absolute paths, temporary filenames, stack locations.
+- **Upstream APIs:** raw JSON bodies, bearer tokens, internal URLs, HTTP response headers.
+- **Authentication:** whether a user exists, session/token details.
+- **Authorization:** IDs/tenants of unauthorized resources.
+- **Application runtime:** stack traces, module/class names, dependency versions.
+- **GraphQL schema:** field/type/directive names, argument suggestions, or introspection details.
+- **User-controlled input:** aliases, variable values, input text, or exception messages produced by dependent plugins/services.
+- **Observability:** trace IDs, span attributes, and debug metadata.
 
-GraphQL server có thể cố ý công bố schema cho client. **Schema visibility là quyết định sản phẩm**, nhưng không đồng nghĩa việc công bố database topology hoặc stack trace là chấp nhận được.
+A GraphQL server may intentionally expose its schema to clients. **Schema visibility is a product decision**, which does not make exposing database topology or stack traces acceptable.
 
-### 3.1. Các hậu quả thường gặp
+### 3.1. Common consequences
 
-| Rủi ro | Ví dụ | Tại sao cần masking? |
+| Risk | Example | Why masking is needed |
 | --- | --- | --- |
-| Information disclosure | Hostname DB, nội dung query | Giảm thông tin hữu ích cho dò hệ thống |
-| Secret leakage | Token trong upstream error | Ngăn credentials rời trust boundary |
-| Account enumeration | “Email này tồn tại nhưng sai mật khẩu” | Không cho lỗi tiết lộ trạng thái account ngoài policy |
-| Resource enumeration | Khác biệt lỗi giữa ID không tồn tại và ID tenant khác | Giảm khả năng suy đoán ownership |
-| Schema enumeration | Validation error gợi ý field nội bộ | Hạn chế metadata nếu schema access bị giới hạn |
-| Cross-tenant leakage | Lỗi nhắc tới tên/ID tenant khác | Không công bố resource metadata ngoài quyền |
-| Log/HTML injection thứ cấp | Error message được ghi/hiển thị raw | Cần encoding ở sink mới, không chỉ mask |
-| Operational instability | Error payload quá lớn | Giới hạn số lượng/kích thước lỗi |
+| Information disclosure | DB hostname, query text | Reduces reconnaissance info for probing the system |
+| Secret leakage | Token inside upstream error | Prevents credentials from crossing the trust boundary |
+| Account enumeration | "Email exists but password wrong" | Stops errors from revealing account status outside policy |
+| Resource enumeration | Error differs between nonexistent ID and another tenant's ID | Reduces ability to infer ownership |
+| Schema enumeration | Validation error suggests internal field | Limits metadata when schema access is restricted |
+| Cross-tenant leakage | Error mentions another tenant's name/ID | Avoids exposing unauthorized resource metadata |
+| Secondary log/HTML injection | Error message logged/rendered raw | Requires encoding at the new sink, not masking alone |
+| Operational instability | Oversized error payloads | Bound error count and payload size |
 
-**Masking chỉ giảm thông tin lỗi.** Nếu một resolver trả nhầm dữ liệu bí mật trong `data`, che `errors` không giải quyết được lỗ hổng đó.
+**Masking only limits error info.** If a resolver accidentally returns secret data in `data`, hiding `errors` does not fix that flaw.
 
-## 4. Trust boundary trong pipeline GraphQL
+## 4. Trust Boundary in the GraphQL Pipeline
 
 ~~~mermaid
 flowchart TD
     A["HTTP / WebSocket / SSE request"] --> B["Authentication + request limits"]
-    B --> C["Parse và validate GraphQL operation"]
+    B --> C["Parse and validate GraphQL operation"]
     C -->|Request error| M["Public error policy"]
     C --> D["Complexity/depth + ACL checks"]
     D --> E["Resolvers"]
@@ -182,60 +182,60 @@ flowchart TD
     G --> H["Mask / normalize public errors"]
     H --> I["GraphQL transport response"]
     H -.-> J["Structured internal logs/traces<br/>access-controlled, redacted"]
-    K["Raw exceptions / stacks / tokens"] -. "Không trả cho client" .-> I
+    K["Raw exceptions / stacks / tokens"] -. "Never sent to client" .-> I
 ~~~
 
-Điểm cần bảo vệ là **ngay trước khi lỗi được xuất ra cho caller**, nhưng không chỉ một chỗ trong code:
+The boundary to guard sits **right before errors leave for the caller**, yet not in only one place in code:
 
-- Lỗi parse/validation có thể xuất hiện **trước resolver**.
-- Lỗi resolver có thể là `GraphQLError` hoặc lỗi runtime thông thường.
-- Federation/gateway có thể nhận `errors` từ một subgraph.
-- Subscription hoặc incremental transport có thể gửi lỗi **trong nhiều payloads**, không chỉ một HTTP body.
-- Một proxy/application wrapper có thể thêm thông tin debug **sau bước mask** nếu cấu hình sai.
+- Parse/validation errors occur **before resolvers**.
+- Resolver errors can be `GraphQLError` or ordinary runtime errors.
+- Federation/gateways can receive `errors` from subgraphs.
+- Subscriptions or incremental transports can emit errors **across multiple payloads**, not one HTTP body.
+- A proxy or application wrapper may inject debug info **after masking** if misconfigured.
 
-Do đó, phải xác định **mọi đường ra công khai** của lỗi.
+Identify **every public error emission path**.
 
-## 5. Error masking không phải xóa hết errors
+## 5. Error Masking Does Not Mean Deleting All `errors`
 
-Một cách “chữa” sai là xóa `errors` rồi chỉ trả `data`:
+A broken "fix" is deleting `errors` and returning only `data`:
 
 ~~~javascript
-// ANTI-PATTERN: âm thầm biến lỗi thành success giả.
+// ANTI-PATTERN: silently turns errors into fake success.
 delete executionResult.errors;
 ~~~
 
-Hậu quả:
+Consequences:
 
-- Client không biết field nào thất bại.
-- UX có thể coi dữ liệu null là “không có báo cáo” thay vì service lỗi.
-- Monitoring phía client mất tín hiệu.
-- Mutation có thể dẫn đến retry sai hoặc duplicate side effects.
-- Một số GraphQL clients phụ thuộc vào `errors.path` để xử lý dữ liệu partial.
+- Clients cannot tell which field failed.
+- UX may treat null data as "no report exists" instead of a service error.
+- Client-side monitoring loses error signals.
+- Mutations may trigger erroneous retries or duplicate side effects.
+- Some GraphQL clients rely on `errors.path` to handle partial data.
 
-**Masking nên giữ sự kiện lỗi và phân loại hữu ích**, chỉ giảm những thông tin không phù hợp với audience công khai.
+**Masking should preserve error occurrence and useful categorization**, stripping only details inappropriate for the public audience.
 
-### 5.1. Phân biệt lỗi nội bộ và lỗi nghiệp vụ công khai
+### 5.1. Distinguishing internal errors from public business errors
 
-Một phân loại ví dụ:
+Illustrative classification:
 
-| Loại | Thông điệp public minh họa | Mã public |
+| Category | Illustrative public message | Public code |
 | --- | --- | --- |
-| Input không hợp lệ do client | “Dữ liệu đầu vào không hợp lệ.” | `BAD_USER_INPUT` |
-| Chưa đăng nhập | “Yêu cầu xác thực.” | `UNAUTHENTICATED` |
-| Không có quyền thao tác | “Không được phép thực hiện thao tác.” | `FORBIDDEN` |
-| Không tìm thấy hoặc không được phép biết sự tồn tại | “Không tìm thấy tài nguyên.” | `NOT_FOUND` |
-| Rate/query budget exceeded | “Yêu cầu vượt giới hạn cho phép.” | `RESOURCE_LIMIT` |
-| Service nội bộ lỗi | “Không thể xử lý yêu cầu.” | `INTERNAL_SERVER_ERROR` |
-| Upstream tạm thời không khả dụng | “Dịch vụ tạm thời không khả dụng.” | `SERVICE_UNAVAILABLE` |
+| Invalid client input | "Invalid input data." | `BAD_USER_INPUT` |
+| Unauthenticated | "Authentication required." | `UNAUTHENTICATED` |
+| Unauthorized action | "Operation not permitted." | `FORBIDDEN` |
+| Not found or existence hidden | "Resource not found." | `NOT_FOUND` |
+| Rate/query budget exceeded | "Request exceeds allowed limits." | `RESOURCE_LIMIT` |
+| Internal service error | "Unable to process request." | `INTERNAL_SERVER_ERROR` |
+| Upstream temporarily unavailable | "Service temporarily unavailable." | `SERVICE_UNAVAILABLE` |
 
-Đây là **quy ước minh họa, không phải mã chuẩn bắt buộc**. Phân loại chỉ công khai các trạng thái có ý nghĩa với client. Không tự map mọi error từ upstream vào mã public vì upstream có thể kiểm soát message hoặc code không đáng tin.
+These are **illustrative conventions, not mandatory standard codes**. Classify only states meaningful to clients. Never automatically pass upstream error codes/messages straight to public codes, as upstreams may contain untrusted or sensitive messages.
 
-## 6. Tại sao không trả nguyên error.message?
+## 6. Why Never Return Raw `error.message`?
 
-Một resolver có thể viết:
+A resolver might write:
 
 ~~~javascript
-// ANTI-PATTERN: lỗi từ data source được gửi thẳng.
+// ANTI-PATTERN: data source error forwarded directly.
 async function report(parent, args, ctx) {
   try {
     return await ctx.db.getReport(args.id);
@@ -245,9 +245,9 @@ async function report(parent, args, ctx) {
 }
 ~~~
 
-`err.message` có thể thay đổi theo dependency, chứa query params hoặc secret. Khi GraphQL serializer đưa message vào `errors[].message`, nó trở thành **public API surface**.
+`err.message` can change across dependency versions or contain query parameters or secrets. Once the GraphQL serializer puts that message in `errors[].message`, it becomes **public API surface**.
 
-Một cách tốt hơn:
+Better approach:
 
 ~~~javascript
 async function report(parent, args, ctx) {
@@ -258,7 +258,7 @@ async function report(parent, args, ctx) {
       event: "report_lookup_failed",
       requestId: ctx.requestId,
       errorCategory: "DATA_SOURCE_FAILURE",
-      // Không đưa raw query, token hay body vào fields public.
+      // Do not put raw queries, tokens, or bodies into public fields.
     });
 
     throw new Error("Internal report lookup failure");
@@ -266,24 +266,24 @@ async function report(parent, args, ctx) {
 }
 ~~~
 
-Vẫn phải có **centralized mask**: một thông điệp hardcoded nội bộ ở resolver có thể không còn an toàn nếu sau này code thay đổi. Mask tại biên GraphQL là một defense-in-depth, không thay kiểm soát dữ liệu trước khi log.
+A **centralized mask** is still needed: an internally hardcoded message in a resolver could become unsafe after future edits. Masking at the GraphQL boundary is defense-in-depth, not a substitute for controlling data before logging.
 
-### 6.1. Không map bằng chuỗi lỗi
+### 6.1. Do not classify by matching error message strings
 
-Sai:
+Wrong:
 
 ~~~javascript
-// ANTI-PATTERN: library error text không phải hợp đồng bảo mật.
+// ANTI-PATTERN: library error text is not a security contract.
 if (error.message.includes("permission")) {
   return { message: "FORBIDDEN" };
 }
 ~~~
 
-Một message do dependency hoặc attacker ảnh hưởng có thể chứa từ `permission`, dẫn đến phân loại sai. Hãy dùng **typed domain errors** hoặc explicit server-owned status codes được xác thực nguồn.
+A dependency message or attacker-influenced input could include the word `permission`, causing misclassification. Use **typed domain errors** or explicit server-owned status codes from verified sources.
 
-## 7. Thiết kế allowlist public errors
+## 7. Designing a Public Error Allowlist
 
-Mẫu tốt là định nghĩa **tập lỗi được phép công bố**:
+A sound pattern defines the **set of publishable errors**:
 
 ~~~text
 INTERNAL DOMAIN ERROR
@@ -298,33 +298,33 @@ INTERNAL DOMAIN ERROR
           -> Generic message + INTERNAL_SERVER_ERROR
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-1. **Public error codes** được định nghĩa trong code và có danh sách hữu hạn.
-2. **Public messages** thường là literal, không được xây từ raw exception.
-3. **Developer/private details** chỉ có ở log/trace nội bộ sau redaction.
-4. **Unknown exception class/code** luôn fall back sang generic error.
-5. Các trường như `requestId` phải được backend tạo hoặc xác minh.
-6. Có giới hạn độ dài `path`, số errors và kích thước payload nếu workflow cần.
-7. Không đưa raw stack/cause/SQL/query text vào `extensions`.
-8. Chính sách áp cả ở HTTP và các GraphQL transports khác.
+1. **Public error codes** are code-defined from a finite list.
+2. **Public messages** are typically literals, never built from raw exceptions.
+3. **Developer/private details** reside only in redacted internal logs/traces.
+4. **Unknown exception classes/codes** always fall back to a generic error.
+5. Fields like `requestId` must be backend-generated or verified.
+6. Bound `path` length, error count, and payload size if workflows need limits.
+7. Never put raw stack, cause, SQL, or query text into `extensions`.
+8. Apply the policy across HTTP and all other GraphQL transports.
 
-### 7.1. Vì sao “allowlist public” tốt hơn denylist?
+### 7.1. Why is a "public allowlist" better than a denylist?
 
-Denylist phải biết trước những chuỗi nhạy cảm có thể xuất hiện. Khi thư viện đổi message, thêm field hoặc chuyển exception format, denylist có thể bị bỏ qua. Allowlist trả **chỉ những dữ liệu do ứng dụng chủ ý xây dựng**, giảm phụ thuộc vào format nội bộ của dependencies.
+Denylists must anticipate every sensitive string in advance. Whenever libraries change messages, add fields, or shift exception formats, denylists fail. Allowlists emit **only data intentionally constructed by the application**, decoupling public output from dependency internals.
 
-## 8. GraphQL.js: tự xây bộ mask kết quả
+## 8. GraphQL.js: Building a Result Masker
 
-Đây là một ví dụ độc lập ở **tầng response boundary**, sử dụng GraphQL.js. Nó minh họa cách chỉ công bố các lỗi nghiệp vụ được cho phép, còn mọi lỗi khác đều trở thành generic error.
+Here is a self-contained example at the **response boundary** using GraphQL.js. It illustrates publishing only approved domain errors while turning everything else into a generic error.
 
 ~~~javascript
 import { buildSchema, graphql } from "graphql";
 
-// Các message và code là hằng số phía server.
+// Messages and codes are server-side constants.
 const PUBLIC_ERRORS = Object.freeze({
-  BAD_USER_INPUT: "Dữ liệu đầu vào không hợp lệ.",
-  NOT_FOUND: "Không tìm thấy tài nguyên.",
-  FORBIDDEN: "Không được phép thực hiện thao tác.",
+  BAD_USER_INPUT: "Invalid input data.",
+  NOT_FOUND: "Resource not found.",
+  FORBIDDEN: "Operation not permitted.",
 });
 
 class PublicDomainError extends Error {
@@ -360,9 +360,9 @@ function maskOneError(error, requestId) {
 
   const message = recognized
     ? PUBLIC_ERRORS[code]
-    : "Không thể xử lý yêu cầu.";
+    : "Unable to process request.";
 
-  // Không sao chép error.extensions, originalError, stack hay cause.
+  // Never copy error.extensions, originalError, stack, or cause.
   const sanitized = {
     message,
     extensions: {
@@ -380,8 +380,8 @@ function maskOneError(error, requestId) {
 function maskExecutionResult(result, requestId) {
   const publicResult = {};
 
-  // Giữ nguyên data key nếu engine đã cung cấp.
-  // "data": null và không có "data" là hai trạng thái khác nhau.
+  // Preserve data key if provided by the engine.
+  // "data": null and missing "data" are distinct states.
   if (Object.prototype.hasOwnProperty.call(result, "data")) {
     publicResult.data = result.data;
   }
@@ -408,7 +408,7 @@ const rootValue = {
 
     const record = await context.repository.findReport(id);
 
-    // Không tiết lộ resource có thuộc tenant khác hay không.
+    // Do not reveal whether the resource belongs to another tenant.
     if (!record || record.tenantId !== context.actor.tenantId) {
       throw new PublicDomainError("NOT_FOUND");
     }
@@ -422,8 +422,8 @@ export async function executeGraphQL(
   variableValues,
   context
 ) {
-  // context.actor, context.requestId và repository phải
-  // được backend tạo/xác minh, không nhận từ raw request JSON.
+  // context.actor, context.requestId, and repository must be
+  // server-created/verified, never taken from raw request JSON.
   const result = await graphql({
     schema,
     source,
@@ -436,46 +436,46 @@ export async function executeGraphQL(
 }
 ~~~
 
-### 8.1. Điều gì được bảo vệ?
+### 8.1. What is protected?
 
-- `PublicDomainError` là **loại lỗi do server kiểm soát**, không phải string code do client chọn.
-- `PUBLIC_ERRORS` là **allowlist exact keys**.
-- Lỗi syntax/validation hoặc lỗi runtime không thuộc loại này nhận thông báo generic.
-- Không sao chép raw `error.extensions` hoặc `originalError` ra response.
-- `data` giữ nguyên trạng thái do GraphQL engine tạo, kể cả `null`.
-- `path` chỉ được trả nếu có cấu trúc và kích thước phù hợp; nếu policy cần, có thể bỏ hoàn toàn.
-- Resolver xác minh resource theo tenant trước khi trả data.
+- `PublicDomainError` is a **server-controlled error class**, not a client-chosen string code.
+- `PUBLIC_ERRORS` is an **allowlist of exact keys**.
+- Syntax/validation errors or non-allowlisted runtime errors receive a generic message.
+- Raw `error.extensions` and `originalError` are never copied to responses.
+- `data` retains the engine's exact state, including `null`.
+- `path` is returned only when structurally valid and bounded; policy may drop it altogether if needed.
+- The resolver verifies tenant ownership before returning data.
 
-### 8.2. Những gì ví dụ chưa giải quyết
+### 8.2. What this example intentionally does not solve
 
-Đoạn code trên là ví dụ **masking**, không phải HTTP server hoàn chỉnh:
+This is a **masking** example, not a complete HTTP server:
 
-- Chưa thực hiện authentication, CSRF/security headers, rate limits hoặc query cost limits.
-- Chưa ràng buộc max operation bytes, variable sizes, query depth/complexity và số lượng errors.
-- Chưa xử lý GraphQL streaming/subscriptions.
-- Chưa đặt HTTP status/content type theo transport contract.
-- Chưa giới hạn số lượng lỗi GraphQL hoặc JSON result bytes.
-- Chưa triển khai structured log/trace nội bộ cho lỗi với redaction.
-- `safeResponsePath` chỉ giới hạn path; không phải authorization check.
-- Chưa xác minh role đối với `report` hoặc pagination; code chỉ minh họa tenant ownership.
+- Lacks authentication, CSRF/security headers, rate limits, and query cost limits.
+- Lacks bounds on max operation bytes, variable sizes, query depth/complexity, and error count.
+- Lacks GraphQL streaming/subscriptions.
+- Lacks HTTP status/content-type handling per transport contract.
+- Lacks bounds on GraphQL error counts or JSON result bytes.
+- Lacks internal structured logging/tracing with redaction.
+- `safeResponsePath` only bounds path shape; it is not an authorization check.
+- Lacks role checks on `report` or pagination; code only illustrates tenant ownership.
 
-### 8.3. Parse/validation errors bị generic có đánh đổi gì?
+### 8.3. Trade-off of generic parse/validation errors
 
-Một truy vấn sai tên field cũng nhận `"Không thể xử lý yêu cầu."`. Điều này giảm schema hints, nhưng làm developer experience kém hơn. Có thể chọn chính sách cho phép **một tập thông báo validation đã được xem xét** đối với authenticated developer clients hoặc dev environment. Không đưa thông báo nội bộ vào production chỉ vì muốn tiện debug.
+Even a misspelled field name returns `"Unable to process request."`. That reduces schema hints, at the cost of developer experience. A policy may permit **a reviewed subset of validation messages** for authenticated developer clients or dev environments. Never enable internal messages in production just for debugging convenience.
 
-## 9. Apollo Server: formatError là điểm mở rộng phổ biến
+## 9. Apollo Server: `formatError` as a Common Extension Point
 
-Trong Apollo Server (ví dụ các phiên bản sử dụng package `@apollo/server`), có thể dùng callback `formatError` để điều chỉnh response error. Khi lỗi đến từ resolver, Apollo có helper `unwrapResolverError` trong API phù hợp để kiểm tra lỗi gốc.
+In Apollo Server (e.g., versions using `@apollo/server`), the `formatError` callback lets you transform response errors. For resolver errors, Apollo provides `unwrapResolverError` in the corresponding API to inspect the underlying error.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~javascript
 import { ApolloServer } from "@apollo/server";
 import { unwrapResolverError } from "@apollo/server/errors";
 
 const PUBLIC_MESSAGES = Object.freeze({
-  BAD_USER_INPUT: "Dữ liệu đầu vào không hợp lệ.",
-  FORBIDDEN: "Không được phép thực hiện thao tác.",
+  BAD_USER_INPUT: "Invalid input data.",
+  FORBIDDEN: "Operation not permitted.",
 });
 
 class PublicDomainError extends Error {
@@ -504,9 +504,9 @@ const server = new ApolloServer({
     return {
       message: trustedCode
         ? PUBLIC_MESSAGES[trustedCode]
-        : "Không thể xử lý yêu cầu.",
-      // Path có thể được giữ hoặc loại tùy policy;
-      // đây là path đã được GraphQL formatter cung cấp.
+        : "Unable to process request.",
+      // Path can be kept or stripped per policy;
+      // this path comes from GraphQL's formatter.
       ...(formattedError.path
         ? { path: formattedError.path }
         : {}),
@@ -518,12 +518,12 @@ const server = new ApolloServer({
 });
 ~~~
 
-`typeDefs` và `resolvers` là cấu hình ứng dụng phải cung cấp. Ví dụ tập trung vào **không sao chép chi tiết lỗi ra public extensions**; cần kiểm tra chữ ký API theo **đúng phiên bản Apollo Server đang sử dụng**, test plugin integration và chính sách path trong hệ thống thật.
+`typeDefs` and `resolvers` must be provided by your application. The example focuses on **never copying raw error details into public extensions**; verify the exact API signature for your **deployed Apollo Server version**, test plugin integration, and enforce your path policy in the real system.
 
-### 9.1. Điều nên tránh với formatError
+### 9.1. What to avoid in `formatError`
 
 ~~~javascript
-// ANTI-PATTERN: trả lại extensions thô từ framework/upstream.
+// ANTI-PATTERN: forwarding raw framework/upstream extensions.
 return {
   ...formattedError,
   extensions: {
@@ -533,25 +533,25 @@ return {
 };
 ~~~
 
-`formattedError.extensions` có thể đã chứa metadata framework/dependency mà bạn không muốn công bố; `rawError` có thể mang stack hoặc original cause. **Không dùng spread tùy tiện** làm chính sách bảo mật.
+`formattedError.extensions` may already hold framework or dependency metadata you must not expose; `rawError` can carry stacks or original causes. **Never use arbitrary object spreading** as a security policy.
 
 ### 9.2. Debug/stacktrace configuration
 
-Frameworks có thể thay đổi hành vi hiển thị stacktrace giữa development/production và qua cờ cấu hình. Cần:
+Frameworks may toggle stacktrace output between development and production or via config flags. Always:
 
-- Kiểm tra production env/settings, **không mặc định NODE_ENV luôn đúng**.
-- Không công bố debug plugin hoặc exception extensions ngoài policy.
-- Test từ **HTTP entrypoint thật**, không chỉ unit test của mapper.
-- Kiểm tra logging/tracing plugin và reverse proxy có bổ sung thông tin lỗi sau masking không.
-- Pin/version-test các thư viện và xác định behavior khi upgrade.
+- Verify production env/settings; **never assume `NODE_ENV` is always set accurately**.
+- Keep debug plugins and exception extensions disabled per policy.
+- Test through the **real HTTP entrypoint**, not only unit tests on the mapper.
+- Verify logging/tracing plugins and reverse proxies do not inject error info after masking.
+- Pin/version-test libraries and check behavior on upgrades.
 
-### 9.3. Public domain error không có nghĩa public arbitrary message
+### 9.3. A public domain error should not carry arbitrary public messages
 
-Ngay cả `PublicDomainError` cũng nên mang **mã ổn định** thay vì message do client gửi. Code ví dụ cố ý sử dụng fixed message map, không trả `original.message`.
+Even `PublicDomainError` should carry a **stable code** rather than a message derived from client input. Our snippet intentionally uses a fixed message map instead of returning `original.message`.
 
-## 10. Mask lỗi parse, validation và variable coercion
+## 10. Masking Parse, Validation, and Variable Coercion Errors
 
-Một số GraphQL lỗi xảy ra **trước khi resolver được gọi**:
+Some GraphQL errors occur **before any resolver is called**:
 
 ~~~graphql
 query {
@@ -561,7 +561,7 @@ query {
 }
 ~~~
 
-Hoặc client gửi field không tồn tại:
+Or a client queries a nonexistent field:
 
 ~~~graphql
 query {
@@ -571,52 +571,52 @@ query {
 }
 ~~~
 
-Một GraphQL implementation có thể trả thông báo parser hoặc validation chi tiết, có khi kèm **gợi ý tên field/type gần đúng**. Những thông báo đó có ích cho developer nhưng có thể làm lộ thêm schema information khi endpoint dự kiến hạn chế metadata.
+A GraphQL engine can return detailed parser or validation messages, sometimes including **close field/type name suggestions**. Those hints help developers yet can leak extra schema information when an endpoint restricts metadata.
 
-### 10.1. Tại sao resolver-level catch không đủ?
+### 10.1. Why resolver-level `try/catch` is not enough
 
-Nếu chỉ bọc try/catch trong `report` resolver, lỗi syntax và validation đã được xử lý ở GraphQL parser/validator và **không đi qua code resolver**. Cần masking tại **execution-result boundary** hoặc hook/framework error formatting bao trùm cả pipeline.
+Wrapping only the `report` resolver in `try/catch` misses syntax and validation errors handled by the GraphQL parser/validator, which **never enter resolver code**. Masking must live at the **execution-result boundary** or in framework error-formatting hooks covering the entire pipeline.
 
-### 10.2. Policy có thể khác theo audience
+### 10.2. Policies can vary by audience
 
-| Audience | Policy minh họa |
+| Audience | Illustrative policy |
 | --- | --- |
-| Anonymous public endpoint | Thông báo generic cho lỗi syntax/schema ngoài một tập code ổn định |
-| Authenticated regular client | Một số lỗi input có message cố định theo contract |
-| Internal developer sandbox | Có thể mở thêm thông tin schema/validation theo quyền và môi trường |
-| Administrator production | Xem chi tiết qua observability riêng, không qua public GraphQL error |
-| Automated service client | Mã lỗi ổn định + correlation ID, không cần stack/query text |
+| Anonymous public endpoint | Generic message for syntax/schema errors outside a stable code set |
+| Authenticated regular client | Fixed messages for select input errors per contract |
+| Internal developer sandbox | Expanded schema/validation info based on permissions and environment |
+| Production administrator | View details in dedicated observability, not public GraphQL errors |
+| Automated service client | Stable error code + correlation ID, no stacks or query text |
 
-**Không dùng tên header `X-Debug: true` do client tự gửi để bật stack trace.** Nếu cần dev diagnostics, sử dụng kênh riêng có xác thực/phân quyền và logging nội bộ.
+**Never trust a client-sent `X-Debug: true` header to enable stack traces.** When developer diagnostics are needed, use authenticated/authorized internal channels and internal logging.
 
-### 10.3. Masking không thay request validation
+### 10.3. Masking does not replace request validation
 
-Một query sai cần bị từ chối đúng, không được thử tự sửa tên field hoặc mở rộng schema vì muốn “giúp client”. Che thông báo lỗi không làm query được phép thực thi. Cần áp parser/validation đúng spec và limits trước execution.
+Malformed queries must be rejected cleanly—never try to auto-correct field names or loosen the schema to "help clients." Hiding error text does not make a query valid to run. Enforce spec-compliant parsing/validation and limits before execution.
 
-## 11. Error masking và schema introspection
+## 11. Error Masking and Schema Introspection
 
-GraphQL hỗ trợ introspection để client/dev tools khám phá schema. Một hệ thống có thể cho phép hoặc hạn chế introspection tùy mô hình sản phẩm.
+GraphQL supports introspection for clients and dev tools to explore the schema. A system can enable or restrict introspection per product design.
 
-Điều cần phân biệt:
+Keep distinct:
 
-1. **Schema introspection policy:** ai được hỏi schema có types/fields nào?
-2. **Validation error policy:** có trả suggestions và type names khi query sai?
-3. **Resolver error policy:** có trả stack/DB details khi field thất bại?
-4. **Authorization:** caller có được truy cập dữ liệu và thực thi mutations không?
+1. **Schema introspection policy:** who may query which types/fields exist?
+2. **Validation error policy:** emit suggestions and type names on bad queries?
+3. **Resolver error policy:** hide stacks/DB details when a field fails?
+4. **Authorization:** is the caller permitted to read data and run mutations?
 
-**Tắt introspection không phải cơ chế authorization.** Nếu field tồn tại và resolver không kiểm quyền, attacker vẫn có thể gọi field đó nếu biết tên hoặc đoán được.
+**Disabling introspection is not an authorization control.** If a field exists and the resolver lacks permission checks, attackers can still call it once they know or guess the name.
 
-### 11.1. Tránh schema enumeration qua lỗi
+### 11.1. Avoiding schema enumeration through errors
 
-Nếu endpoint chủ trương không công bố schema cho anonymous callers, validation errors dạng `"Did you mean secretAdminField?"` có thể tiết lộ metadata trái policy. Thay bằng thông báo công khai chung hoặc subset validation info đã duyệt, đồng thời vẫn cần **query validation** đầy đủ.
+When an endpoint intentionally avoids publishing its schema to anonymous callers, validation errors like `"Did you mean secretAdminField?"` leak metadata against policy. Replace with generic public messages or an approved subset of validation details while keeping full **query validation** active.
 
-### 11.2. Không mask quá mức để che một schema sai
+### 11.2. Do not over-mask to cover up a flawed schema
 
-Nếu một field nội bộ không được phép xuất hiện trong API công khai, việc chỉ ẩn thông báo lỗi **không loại field khỏi schema**. Cần thiết kế schema exposure và resolver auth đúng.
+If an internal field must not appear on a public API, hiding error messages **does not remove the field from the schema**. Fix schema exposure and resolver authorization properly.
 
-## 12. Authorization errors: cẩn trọng với resource existence
+## 12. Authorization Errors: Beware Resource Existence Oracles
 
-Giả sử một tenant A gọi:
+Suppose Tenant A sends:
 
 ~~~graphql
 query {
@@ -627,42 +627,42 @@ query {
 }
 ~~~
 
-Nếu server trả:
+If the server responds:
 
 ~~~text
 Report exists but belongs to tenant B.
 ~~~
 
-thì thông báo đã tiết lộ **sự tồn tại và chủ sở hữu** của tài nguyên ngoài quyền.
+the message leaks **both existence and ownership** of an unauthorized resource.
 
-Một policy có thể dùng chung thông báo:
+A policy can return the same message:
 
 ~~~text
-Không tìm thấy tài nguyên.
+Resource not found.
 ~~~
 
-cho cả **không tồn tại** và **không được phép biết sự tồn tại**, tùy threat model. Trong log nội bộ, server vẫn có thể phân loại nguyên nhân để điều tra nếu phù hợp privacy policy.
+for both **nonexistent** and **not permitted to know it exists**, depending on your threat model. Internally, logs can still record the exact cause for investigations where privacy policy permits.
 
-### 12.1. Phân biệt authentication và authorization
+### 12.1. Distinguishing authentication and authorization
 
-- Chưa có phiên xác thực: `UNAUTHENTICATED`.
-- Có phiên nhưng không được dùng operation: `FORBIDDEN`.
-- Resource ID có thể lộ sự tồn tại: `NOT_FOUND` hoặc thông báo hợp nhất.
-- Có quyền operation nhưng data source lỗi: `INTERNAL_SERVER_ERROR`.
+- Unauthenticated session: `UNAUTHENTICATED`.
+- Authenticated session, disallowed operation: `FORBIDDEN`.
+- Resource ID that could leak existence: `NOT_FOUND` or unified message.
+- Authorized operation, data-source failure: `INTERNAL_SERVER_ERROR`.
 
-Không có một mapping phù hợp cho mọi API: quan trọng là **trạng thái public không làm lộ thông tin mà actor không được phép biết**.
+No single mapping fits every API; what matters is **public status never leaks info the actor is not permitted to know**.
 
-### 12.2. Masking phải đồng nhất với data
+### 12.2. Masking must align with `data`
 
-Dù lỗi public nói `NOT_FOUND`, resolver vẫn không được trả metadata của object tenant khác trong `data` hoặc trong sibling fields. Không sao chép exception data vào GraphQL extensions.
+Even if the public error says `NOT_FOUND`, the resolver must never emit metadata of another tenant's object in `data` or sibling fields, and never copy exception data into GraphQL `extensions`.
 
-### 12.3. Timing và side channels
+### 12.3. Timing and side channels
 
-Gộp thông báo error không tự loại mọi kênh suy đoán: khác biệt thời gian xử lý, response size, cache status hoặc error path vẫn có thể tiết lộ thông tin. Cần đánh giá theo mức rủi ro và quyền. Không khẳng định “message giống nhau” là bảo đảm chống enumeration tuyệt đối.
+Unifying error messages does not eliminate all inference channels: differences in processing time, response size, cache status, or error paths can still leak info. Assess according to risk and permissions. Never claim "identical messages" guarantee complete anti-enumeration protection.
 
-## 13. Partial data và null bubbling
+## 13. Partial Data and Null Bubbling
 
-GraphQL có cơ chế xử lý null theo schema:
+GraphQL defines null handling via the schema:
 
 ~~~graphql
 type Query {
@@ -680,29 +680,29 @@ type Viewer {
 }
 ~~~
 
-Nếu `report` nullable bị lỗi, `data.report` có thể là `null` trong khi `viewer` vẫn có dữ liệu. Nếu một field `Non-Null` bị lỗi hoặc trả null không hợp lệ, GraphQL executor có thể **lan truyền null lên parent** cho đến khi gặp một field nullable; đôi khi `data` ở top-level thành `null`.
+If nullable `report` errors, `data.report` becomes `null` while `viewer` still returns data. If a `Non-Null` field fails or returns null illegally, the GraphQL executor **propagates null up to the parent** until reaching a nullable field, sometimes turning top-level `data` into `null`.
 
-### 13.1. Mask error không sửa non-null violation
+### 13.1. Error masking must not break non-null semantics
 
-Nếu chỉ thay `errors[].message` nhưng **tự ý tạo default data giả** để tránh null bubbling, ứng dụng có thể làm sai business semantics.
+Replacing `errors[].message` while **fabricating fake default data** to prevent null bubbling corrupts business semantics.
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~javascript
-// Không nên tự thêm dữ liệu giả chỉ để trông thành công.
+// Do not fabricate fake data just to appear successful.
 result.data.report = {
   id: requestedId,
   title: "Unknown"
 };
 ~~~
 
-Nếu report là tài nguyên không có quyền hoặc service lỗi, tạo object giả có thể khiến client sử dụng dữ liệu không đáng tin.
+If `report` is unauthorized or the service failed, inventing an object can feed untrusted data into client logic.
 
-### 13.2. Giữ `data` và `errors` đúng nguyên nhân
+### 13.2. Keep `data` and `errors` faithful to the cause
 
-Bộ mask nên thay các **error objects**, không xóa error/không tự chế data. Một client xử lý partial data cần biết field nào có lỗi thông qua `path` hoặc error code đã duyệt.
+Maskers should transform **error objects**, never delete errors or invent data. Clients handling partial data rely on `path` and approved error codes to tell which field failed.
 
-### 13.3. Path chứa alias do client chọn
+### 13.3. `path` contains client-chosen aliases
 
 Query:
 
@@ -714,13 +714,13 @@ query {
 }
 ~~~
 
-Error path có thể là `["customAlias"]` thay vì `["report"]`. Alias là **thành phần do client quyết định**. Không ghi raw path vào log key/metric label với kích thước không giới hạn; nếu trả cho client, xác định policy về độ dài và format. Nếu cần path để render partial results, hãy **preserve bounded path**, không dùng path như chứng cứ quyền.
+The error path can be `["customAlias"]` instead of `["report"]`. Aliases are **client-controlled**. Never use raw paths as unbounded log keys or metric labels; when returning them to clients, bound length and format. When `path` is needed to render partial results, **preserve bounded paths**, never treating `path` as proof of permissions.
 
-## 14. Extensions: metadata không được dùng làm exception dump
+## 14. Extensions: Metadata Must Not Become an Exception Dump
 
-GraphQL `extensions` là vị trí thuận tiện cho machine-readable error metadata. Tuy nhiên nó có thể trở thành một kênh rò rỉ nếu code tùy tiện copy object.
+GraphQL `extensions` is convenient for machine-readable error metadata, yet turns into a leak channel if code copies objects blindly.
 
-Không nên:
+Avoid:
 
 ~~~json
 {
@@ -739,13 +739,13 @@ Không nên:
 }
 ~~~
 
-Nên:
+Prefer:
 
 ~~~json
 {
   "errors": [
     {
-      "message": "Không thể xử lý yêu cầu.",
+      "message": "Unable to process request.",
       "extensions": {
         "code": "INTERNAL_SERVER_ERROR",
         "requestId": "req_abc123"
@@ -755,35 +755,35 @@ Nên:
 }
 ~~~
 
-### 14.1. Metadata public nên ít và ổn định
+### 14.1. Keep public metadata minimal and stable
 
-Có thể cân nhắc:
+Consider:
 
-- `code`: một mã từ allowlist.
-- `requestId`: correlation ID do server tạo/xác thực.
-- `retryable`: Boolean do server xác định cho một số lỗi retry an toàn.
-- `retryAfterSeconds`: giá trị bounded nếu policy/throttling quy định.
-- `field`: tên field nghiệp vụ cố định, không nhận raw user text nếu không cần.
+- `code`: a code from the allowlist.
+- `requestId`: server-generated/verified correlation ID.
+- `retryable`: server-determined Boolean for safe retries.
+- `retryAfterSeconds`: bounded value per throttling policy.
+- `field`: fixed business field name, avoiding raw user text unless needed.
 
-Không công bố:
+Never expose:
 
-- `stack`, `cause`, `exception`, runtime classpath.
-- SQL query, connection string, token, cookie, raw headers.
-- Full GraphQL variables có secret/PII.
-- Nội dung lỗi gốc từ microservices không kiểm soát.
-- Internal security decision details như tenant owner của resource bị từ chối.
+- `stack`, `cause`, `exception`, runtime classpaths.
+- SQL queries, connection strings, tokens, cookies, raw headers.
+- Full GraphQL variables containing secrets/PII.
+- Raw error contents from uncontrolled microservices.
+- Internal security decisions such as the tenant owner of a denied resource.
 
-### 14.2. GraphQL extensions.code không phải standard authorization oracle
+### 14.2. `extensions.code` is not a standard authorization oracle
 
-Các GraphQL client/frameworks có thể dùng code theo convention khác nhau. Không xây security logic chỉ dựa vào một code do **client hoặc subgraph không đáng tin** gửi; server có quyền thực thi phải tự kiểm authorization.
+GraphQL clients and frameworks use varying code conventions. Never build security decisions solely from codes emitted by **untrusted clients or subgraphs**; the executing server must check authorization itself.
 
-## 15. Request ID: tra cứu nội bộ mà không rò stack
+## 15. Request IDs: Internal Lookup Without Leaking Stacks
 
-Một mã tương quan giúp support/incident responders tìm log chi tiết mà không cần gửi stack trace cho client:
+A correlation ID lets support and incident responders locate detailed logs without sending stack traces to clients:
 
 ~~~json
 {
-  "message": "Không thể xử lý yêu cầu.",
+  "message": "Unable to process request.",
   "extensions": {
     "code": "INTERNAL_SERVER_ERROR",
     "requestId": "req_abc123"
@@ -791,27 +791,27 @@ Một mã tương quan giúp support/incident responders tìm log chi tiết mà
 }
 ~~~
 
-### 15.1. Nguồn request ID
+### 15.1. Request ID provenance
 
-- Ưu tiên server/gateway trusted tạo ID.
-- Nếu chấp nhận một header correlation từ client, **validate schema và độ dài**, phân biệt nó với internal trusted trace ID.
-- Không coi request ID là authorization token.
-- Không đưa raw user-provided ID làm dynamic metric label.
-- Không chèn request ID chưa validate vào HTTP header hoặc plaintext log.
+- Prefer server/gateway-generated IDs.
+- If accepting a client correlation header, **validate schema and length**, and distinguish it from the internal trusted trace ID.
+- Never treat request IDs as authorization tokens.
+- Never use raw user-supplied IDs as dynamic metric labels.
+- Never insert unvalidated request IDs into HTTP headers or plaintext logs.
 
-### 15.2. Không gắn PII vào ID
+### 15.2. Never embed PII in IDs
 
-Tránh ID chứa email, tên người dùng, access token hoặc tenant secret. Correlation ID thường nên là giá trị opaque có kiểm soát kích thước, không tiết lộ cấu trúc nội bộ ngoài cần thiết.
+Avoid IDs containing emails, usernames, access tokens, or tenant secrets. Correlation IDs should be opaque, length-bounded values revealing no unnecessary internal structure.
 
 ### 15.3. Support workflow
 
-Client cung cấp `requestId` cho support → support có quyền tra cứu **log/trace private** → hệ thống kiểm tra scope/role trước khi hiển thị stack/diagnostic. Public API không cung cấp endpoint “gửi requestId để lấy full stack trace” cho mọi người.
+Client shares `requestId` with support → authorized support looks up **private logs/traces** → system verifies scope/role before showing stacks/diagnostics. Public APIs must never expose an unauthenticated "send requestId to fetch full stack trace" endpoint.
 
-## 16. Structured logging: lỗi chi tiết ở đúng nơi
+## 16. Structured Logging: Detailed Errors in the Right Place
 
-Masking không có nghĩa bỏ mọi thông tin vận hành. Kỹ sư cần xác định nguyên nhân để sửa lỗi, nhưng **log là một sink riêng và có dữ liệu nhạy cảm riêng**.
+Masking does not mean discarding operational telemetry. Engineers need root causes to fix bugs, yet **logs are a separate sink with their own sensitive-data concerns**.
 
-Ví dụ log event nội bộ:
+Internal log event example:
 
 ~~~json
 {
@@ -826,28 +826,28 @@ Ví dụ log event nội bộ:
 }
 ~~~
 
-Log này là **minh họa**, không phải sự kiện thực. Những nguyên tắc nên áp:
+This log is **illustrative**, not a live event. Principles to apply:
 
-1. Tên field cố định và structured serializer.
-2. Chỉ ghi nguyên nhân đủ dùng và có kiểm soát redaction.
-3. Hạn chế log full query/variables; có thể chứa credentials/PII.
-4. Không tạo metric label từ user alias, query text hoặc input raw.
-5. Giới hạn exception stack và stack frames.
-6. Thiết lập RBAC/retention cho log storage.
-7. Không để người dùng/tenant khác tra cứu log chi tiết ngoài quyền.
-8. Ghi `requestId` để nối public error với private diagnostics.
+1. Fixed field names and structured serializers.
+2. Log sufficient diagnostic cause with controlled redaction.
+3. Avoid logging full queries/variables that can carry credentials/PII.
+4. Never build metric labels from user aliases, query text, or raw inputs.
+5. Bound exception stacks and frame counts.
+6. Enforce RBAC and retention on log storage.
+7. Prevent users/tenants from querying detailed logs outside their scope.
+8. Include `requestId` to link public errors to private diagnostics.
 
-### 16.1. Vì sao không log mọi GraphQL variables?
+### 16.1. Why not log all GraphQL variables?
 
-GraphQL mutations thường nhận passwords, tokens, PII hoặc payment metadata qua variables. Raw variable logging có thể lộ thông tin dù error masking hoạt động đúng. Nếu cần quan sát request shape, ghi **operation type, persisted-operation ID, variables keys được allowlist và kích thước**, không ghi toàn bộ values.
+GraphQL mutations often pass passwords, tokens, PII, or payment metadata in variables. Logging raw variables leaks secrets even when error masking works. To observe request shape, log **operation type, persisted-operation ID, allowlisted variable keys, and sizes**—never all values.
 
 ### 16.2. Log injection
 
-Một message từ downstream có thể chứa newline hoặc terminal control characters. Log phải được serialize bằng JSON/logfmt serializer theo đúng grammar; **không nối raw `error.message` vào dòng text log**. Masking public response không thay log field encoding.
+Downstream error messages may contain newlines or terminal control characters. Serialize logs using JSON/logfmt serializers matching log grammar; **never concatenate raw `error.message` into plaintext log lines**. Masking public responses does not replace log field encoding.
 
-## 17. Tracing và observability: tránh lộ thông tin qua span attributes
+## 17. Tracing and Observability: Avoid Leaking Sensitive Data in Span Attributes
 
-Một APM/tracing tool có thể tự thu thập exception:
+APM/tracing tools can auto-capture exceptions:
 
 ~~~text
 exception.type
@@ -859,163 +859,163 @@ graphql.operation.name
 graphql.variables
 ~~~
 
-Các fields trên có thể chứa secrets hoặc data user, tùy SDK/instrumentation.
+These fields can capture secrets or user data depending on SDK instrumentation.
 
-### 17.1. Hai policy khác nhau
+### 17.1. Two distinct policies
 
-- **Public response policy:** cực kỳ hạn chế; code + message cố định + correlation ID.
-- **Internal trace policy:** đủ chẩn đoán, nhưng redacted, có retention và access control.
+- **Public response policy:** strictly minimal—code + fixed message + correlation ID.
+- **Internal trace policy:** sufficient for diagnostics, redacted, retention-bound, and access-controlled.
 
-Không cho phép debug toggles của SDK làm stack xuất hiện trong GraphQL `extensions` trên production. Cấu hình tracing phải được review cùng với HTTP response formatter.
+Never let SDK debug toggles leak stacks into GraphQL `extensions` in production. Review tracing configs alongside HTTP response formatters.
 
-### 17.2. Operation name do client cung cấp
+### 17.2. Client-supplied operation names
 
-GraphQL `operationName` có thể do client chọn. Nếu dùng làm metric label, cần hạn chế cardinality, kiểm tra định dạng và dùng allowlist/persisted operation IDs khi thích hợp. Một operation name tự khai không đáng tin để xác định security principal.
+GraphQL `operationName` can be chosen by the client. When used as a metric label, bound cardinality, validate format, and prefer allowlists or persisted operation IDs. A self-declared operation name is never trustworthy for identifying a security principal.
 
-## 18. Federation/gateway: subgraph errors phải qua trust boundary
+## 18. Federation/Gateway: Subgraph Errors Must Cross a Trust Boundary
 
-Trong GraphQL federation, gateway có thể ghép dữ liệu từ nhiều **subgraphs**. Mỗi subgraph có thể trả `errors` với `message`, `path`, `locations` và `extensions`.
+In GraphQL federation, a gateway aggregates data from multiple **subgraphs**. Each subgraph can emit `errors` with `message`, `path`, `locations`, and `extensions`.
 
-Một sai lầm:
+Mistake:
 
 ~~~javascript
-// ANTI-PATTERN: gateway copy upstream errors nguyên vẹn.
+// ANTI-PATTERN: gateway copies upstream errors verbatim.
 response.errors.push(...subgraphResponse.errors);
 ~~~
 
-Subgraph có thể chứa:
+Subgraphs may expose:
 
-- Internal service names và URLs.
+- Internal service names and URLs.
 - SQL/ORM errors.
-- Stack trace từ framework khác.
-- Extensions code được định nghĩa không thống nhất.
-- Metadata tenant hoặc arguments nhạy cảm.
-- Upstream correlation IDs không phù hợp công bố.
+- Stack traces from another framework.
+- Inconsistently defined extension codes.
+- Tenant metadata or sensitive arguments.
+- Upstream correlation IDs inappropriate for public release.
 
-### 18.1. Mask ở từng lớp
+### 18.1. Mask at each layer
 
-1. **Subgraph:** giảm thông tin nhạy cảm ngay khi trả ra khỏi service boundary.
-2. **Gateway:** áp thêm public error policy thống nhất và không blindly forward.
-3. **Client-facing edge:** không thêm debug data sau masking.
-4. **Logs/traces:** có correlation giữa gateway và subgraphs, nhưng chỉ user/role được phép xem nội bộ.
+1. **Subgraph:** strip sensitive details before leaving the service boundary.
+2. **Gateway:** enforce a unified public error policy and never forward blindly.
+3. **Client-facing edge:** never append debug data after masking.
+4. **Logs/traces:** correlate gateway and subgraphs internally, restricted to authorized users/roles.
 
-Không nhất thiết phải mask subgraph nội bộ y hệt gateway nếu chúng giao tiếp trusted, nhưng **gateway vẫn là ranh giới public cuối**.
+Internal subgraphs communicating over trusted channels need not mask identically to the gateway, yet **the gateway remains the final public boundary**.
 
-### 18.2. Không tin upstream extensions.code như quyền quyết định
+### 18.2. Never trust upstream `extensions.code` as authorization
 
-Một subgraph có thể trả `FORBIDDEN` hoặc `NOT_FOUND`, nhưng gateway cần policy phân loại đáng tin theo service contract, không cho arbitrary upstream text/code lựa chọn public semantics không kiểm chứng.
+A subgraph might emit `FORBIDDEN` or `NOT_FOUND`, yet the gateway needs an authoritative classification policy per service contract rather than letting arbitrary upstream text/codes dictate unverified public semantics.
 
-### 18.3. Giữ path/location khi phù hợp
+### 18.3. Preserve `path`/`locations` where appropriate
 
-Gateway có thể remap error path theo selection set client. Khi cần giữ path để client xử lý partial data, giới hạn và kiểm tra format; không leak internal federation service paths hoặc subgraph routing details qua extensions.
+Gateways can remap error paths to the client selection set. When keeping `path` for partial data, validate format and bound size; never leak internal federation service paths or subgraph routing details in extensions.
 
-## 19. GraphQL subscriptions và incremental responses
+## 19. GraphQL Subscriptions and Incremental Responses
 
-GraphQL không phải lúc nào cũng trả **một JSON response duy nhất**. Có thể có:
+GraphQL does not always emit **one single JSON response**. Transports include:
 
-- Subscription over WebSocket.
+- Subscriptions over WebSockets.
 - GraphQL over Server-Sent Events (SSE).
-- Incremental delivery với defer/stream trong những implementations hỗ trợ.
-- Long-running operations, streaming hoặc live queries.
+- Incremental delivery with `@defer`/`@stream` where supported.
+- Long-running operations, streaming, or live queries.
 
-Khi trả dữ liệu theo **nhiều payloads**, một lỗi có thể phát sinh **sau khi HTTP headers đã được gửi**. Chỉ mask ở đoạn code `res.json(finalResult)` có thể bỏ sót các error chunks về sau.
+When sending **multiple payloads**, an error can occur **after HTTP headers are sent**. Masking only at `res.json(finalResult)` misses subsequent error chunks.
 
-### 19.1. Chính sách cần áp cho mỗi payload
+### 19.1. Policy for every payload
 
-- Mỗi error object/patch đều đi qua sanitizer.
-- Không đưa upstream raw error vào WebSocket close reason hoặc SSE comment.
-- Không log secret payload raw để “debug stream”.
-- Có cách báo kết thúc operation hoặc lỗi terminal theo transport contract.
-- Áp authentication, authorization và rate limits khi subscription còn sống.
-- Đóng/cleanup resources khi client disconnect.
+- Pass every error object/patch through the sanitizer.
+- Never put raw upstream errors into WebSocket close reasons or SSE comments.
+- Never log raw secret payloads just to "debug streams."
+- Provide a transport-compliant way to signal operation termination or terminal errors.
+- Enforce authentication, authorization, and rate limits while subscriptions stay open.
+- Clean up and close resources on client disconnect.
 
-**Đừng giả định HTTP status có thể sửa sau khi stream đã bắt đầu.** Error semantics phải được thiết kế theo đúng transport.
+**Never assume HTTP status can change once streaming begins.** Design error semantics for each transport.
 
-## 20. HTTP status code và GraphQL errors
+## 20. HTTP Status Codes and GraphQL Errors
 
-Một lỗi GraphQL **không tương đương** với việc HTTP request thất bại ở transport layer.
+A GraphQL error **does not equal** an HTTP transport-layer failure.
 
-Ví dụ thường gặp:
+Common cases:
 
-- Request malformed, JSON body không hợp lệ hoặc content type không được hỗ trợ: có thể là **HTTP 4xx**.
-- GraphQL document syntax/validation failure: mã transport phụ thuộc GraphQL-over-HTTP media type và server contract.
-- Resolver field error với một `data` response: thường vẫn là HTTP 200 cùng `errors`.
-- Authentication ở HTTP middleware có thể trả 401/403 trước GraphQL execution.
-- Upstream/proxy outage có thể trả 502/503/504 ngoài định dạng GraphQL JSON.
+- Malformed HTTP request, invalid JSON body, or unsupported content type: typically **HTTP 4xx**.
+- GraphQL document syntax/validation error: transport status depends on the GraphQL-over-HTTP media type and server contract.
+- Resolver field error alongside partial `data`: commonly HTTP 200 with `errors`.
+- Authentication failure in HTTP middleware: may return 401/403 before GraphQL execution.
+- Upstream/proxy outage: may return non-GraphQL 502/503/504 outside GraphQL JSON.
 
-### 20.1. Không gắn cứng “mọi GraphQL error phải HTTP 500”
+### 20.1. Do not hardcode "every GraphQL error must return HTTP 500"
 
-Nếu `report` bị business error nhưng query có partial data, HTTP 500 cho toàn request có thể không phù hợp với transport contract/client behavior. Ngược lại, không nên ép mọi invalid HTTP request thành 200 nếu server/network requirements quy định 4xx.
+If `report` hits a business error while the query returns partial data, HTTP 500 for the whole response can break transport contracts and client behavior. Conversely, do not force invalid HTTP requests to return 200 when server/network specs require 4xx.
 
-### 20.2. Content-Type và transport spec
+### 20.2. `Content-Type` and transport specs
 
-Một số GraphQL-over-HTTP deployments hỗ trợ `application/graphql-response+json`; cách chọn HTTP status cho request errors có thể khác cách triển khai cũ dùng `application/json`. Cần kiểm tra version của transport spec, negotiation và client library.
+Some GraphQL-over-HTTP deployments support `application/graphql-response+json`, where HTTP status selection for request errors differs from legacy `application/json`. Verify your transport spec version, negotiation, and client library behavior.
 
-**Masking là policy của GraphQL error objects**, còn HTTP status là quyết định của **transport/protocol contract**. Hai cơ chế cần nhất quán nhưng không thay thế nhau.
+**Masking governs GraphQL error objects**, whereas HTTP status is a **transport/protocol contract** decision. Keep them consistent without conflating them.
 
-## 21. Error codes cho retry và idempotency
+## 21. Error Codes for Retries and Idempotency
 
-Không phải lỗi nào cũng nên retry:
+Not every error is safe to retry:
 
-| Lỗi public | Retry tự động? | Ghi chú |
+| Public error | Auto-retry? | Notes |
 | --- | --- | --- |
-| `BAD_USER_INPUT` | Không, trừ khi input đổi | Client cần sửa input |
-| `UNAUTHENTICATED` | Có thể sau khi refresh/auth flow | Không retry vô hạn |
-| `FORBIDDEN` | Không | Quyền không thay đổi chỉ bằng retry |
-| `NOT_FOUND` | Tùy nghiệp vụ | Không tự suy resource sẽ xuất hiện |
-| `RESOURCE_LIMIT` | Có thể sau backoff/quota reset | Dùng policy và `retryAfter` an toàn |
-| `SERVICE_UNAVAILABLE` | Có thể với backoff | Chỉ nếu operation idempotent hoặc có idempotency key |
-| `INTERNAL_SERVER_ERROR` | Không mặc định | Có thể mutation đã có side effects trước khi lỗi |
+| `BAD_USER_INPUT` | No, unless input changes | Client must fix input |
+| `UNAUTHENTICATED` | Possible after token refresh/auth flow | Never retry infinitely |
+| `FORBIDDEN` | No | Permissions do not change via retries |
+| `NOT_FOUND` | Business-dependent | Do not assume resource will appear |
+| `RESOURCE_LIMIT` | Possible after backoff/quota reset | Use safe `retryAfter` policy |
+| `SERVICE_UNAVAILABLE` | Possible with backoff | Only if operation is idempotent or uses an idempotency key |
+| `INTERNAL_SERVER_ERROR` | Not by default | Mutation may have caused side effects before failing |
 
-### 21.1. Mutation có side effects: cẩn trọng
+### 21.1. Mutations with side effects: proceed with caution
 
-Nếu `createPayment` ghi database thành công rồi lỗi khi xây response, client thấy generic error. Nếu retry không có idempotency, có thể tạo giao dịch trùng. **Masking không xác nhận mutation rollback**.
+If `createPayment` writes to the database and then fails building the response, the client receives a generic error. Retrying without idempotency creates duplicate transactions. **Masking does not imply mutation rollback.**
 
-Public errors nên mô tả khả năng retry chỉ khi backend có semantics rõ; không để client suy `INTERNAL_SERVER_ERROR` luôn là “chưa thực hiện”.
+Public errors should advertise retryability only when backend semantics guarantee it; never let clients assume `INTERNAL_SERVER_ERROR` means "nothing happened."
 
-### 21.2. Đừng công bố error details làm “retry hint”
+### 21.2. Never expose internal error details as a "retry hint"
 
-Không trả raw transaction ID, SQL deadlock details hoặc upstream token để giải thích retry. Nếu muốn công bố khả năng retry, dùng Boolean/code ổn định và bounded delay được backend quyết định.
+Never return raw transaction IDs, SQL deadlock details, or upstream tokens to explain retries. To signal retryability, use a Boolean/stable code and server-determined bounded delay.
 
-## 22. Security errors và user enumeration
+## 22. Security Errors and User Enumeration
 
-Hai thông điệp sau có thể lộ trạng thái nhạy cảm:
-
-~~~text
-Email có trong hệ thống nhưng mật khẩu sai.
-Không tìm thấy tài khoản cho email này.
-~~~
-
-Trong authentication, password reset hoặc invite flows, cần thiết kế public messages theo policy chống enumeration:
+These two messages leak sensitive state:
 
 ~~~text
-Nếu thông tin hợp lệ, hướng dẫn tiếp theo sẽ được gửi.
+Email exists in the system, but the password is wrong.
+No account found for this email.
 ~~~
 
-Tùy tính năng, thậm chí việc GraphQL `extensions.code` phân biệt `USER_NOT_FOUND` với `WRONG_PASSWORD` cũng là kênh lộ tương tự message.
+In authentication, password-reset, or invite flows, design public messages under an anti-enumeration policy:
 
-### 22.1. Mask cả code, không chỉ message
+~~~text
+If the information is valid, next instructions will be sent.
+~~~
 
-Một phản hồi có message chung nhưng code khác nhau:
+Depending on the feature, even differing GraphQL `extensions.code` values like `USER_NOT_FOUND` versus `WRONG_PASSWORD` leak just as much as `message`.
+
+### 22.1. Mask codes too, not just messages
+
+A response with a generic message yet distinct codes:
 
 ~~~json
 {
-  "message": "Không thể xác thực.",
+  "message": "Authentication failed.",
   "extensions": {
     "code": "EMAIL_EXISTS"
   }
 }
 ~~~
 
-vẫn tiết lộ điều muốn ẩn. Do đó cần review **toàn bộ cấu trúc public error**, kể cả HTTP status, error code, path, response size và timing.
+still leaks what you wanted to hide. Audit **the entire public error shape**, including HTTP status, error code, path, response size, and timing.
 
-### 22.2. Rate limit và audit
+### 22.2. Rate limits and auditing
 
-Chống enumeration cần thêm rate limiting, anti-automation, abuse monitoring và quy trình xác thực phù hợp. Error masking không thay những biện pháp đó.
+Preventing enumeration also needs rate limiting, anti-automation, abuse monitoring, and proper auth flows. Error masking does not replace those controls.
 
-## 23. GraphQL error masking không chữa injection ở resolver
+## 23. GraphQL Error Masking Does Not Fix Injection in Resolvers
 
-Một ứng dụng có thể nhận GraphQL variable:
+An application may accept a GraphQL variable:
 
 ~~~graphql
 query Search($term: String!) {
@@ -1026,33 +1026,33 @@ query Search($term: String!) {
 }
 ~~~
 
-Nếu resolver tự nối `term` vào SQL:
+If the resolver concatenates `term` into SQL:
 
 ~~~python
-# ANTI-PATTERN: GraphQL variable vẫn là untrusted data.
+# ANTI-PATTERN: GraphQL variables remain untrusted data.
 sql = "SELECT id, title FROM reports WHERE title LIKE '%" + term + "%'"
 ~~~
 
-thì **SQL injection** vẫn có thể xảy ra dù toàn bộ errors được mask thành `INTERNAL_SERVER_ERROR`. Lỗi chỉ bị ẩn, lỗ hổng thực thi query vẫn tồn tại.
+then **SQL injection** still exists even if every error is masked to `INTERNAL_SERVER_ERROR`. Only the error text is hidden; the query-execution vulnerability remains.
 
-### 23.1. Bảo vệ theo sink
+### 23.1. Sink-specific defenses
 
-- SQL/NoSQL: parameterized queries/typed query builders.
-- OS command: API trực tiếp hoặc argv, không shell interpolation.
-- Template: trusted template source, untrusted variables chỉ là data.
-- HTML: contextual output encoding và safe DOM APIs.
-- URL/path: canonicalization, allowlist, authorization và filesystem-safe APIs.
-- Regex: literal escaping và resource limits.
-- GraphQL: field/argument schema validation, resolvers authorization, query cost controls.
-- **GraphQL errors:** public allowlist, sanitization, tracing/logging policy.
+- SQL/NoSQL: parameterized queries and typed query builders.
+- OS commands: direct APIs or argv arrays, never shell interpolation.
+- Templates: trusted template sources, untrusted variables strictly as data.
+- HTML: contextual output encoding and safe DOM APIs.
+- URLs/paths: canonicalization, allowlists, authorization, and filesystem-safe APIs.
+- Regexes: literal escaping and resource limits.
+- GraphQL: field/argument schema validation, resolver authorization, query cost controls.
+- **GraphQL errors:** public allowlists, sanitization, tracing/logging policies.
 
-Masking là **một lớp thông tin**, không phải một substitute cho bảo vệ logic sâu hơn.
+Masking is **an information-boundary layer**, not a substitute for deeper security controls.
 
-## 24. Query complexity, depth và batching
+## 24. Query Complexity, Depth, and Batching
 
-Một attacker có thể gửi query GraphQL có nhiều nested fields, aliases hoặc nhiều operations để làm tốn tài nguyên.
+An attacker can submit GraphQL queries with many nested fields, aliases, or batched operations to exhaust resources.
 
-Ví dụ minh họa query có hai aliases:
+Illustrative query with two aliases:
 
 ~~~graphql
 query {
@@ -1061,30 +1061,30 @@ query {
 }
 ~~~
 
-Lỗi tại cả hai fields có thể tạo nhiều error objects. Trong những query lớn, số lượng errors và error payloads có thể tăng đáng kể.
+Errors on both fields produce multiple error objects. In huge queries, error counts and error payloads can grow dramatically.
 
-### 24.1. Resource controls bổ sung
+### 24.1. Complementary resource controls
 
-- Giới hạn request body/variables bytes.
-- Query depth và complexity/cost budget.
-- Max aliases, selections, directives hoặc field counts theo nhu cầu.
-- Resolver batching/caching với DataLoader đúng scope.
-- Pagination limits và query/DB timeouts có cancellation.
-- Subscription concurrency và event rate.
-- Max public error count/bytes **theo contract**, không tự làm mất thông tin âm thầm.
-- Rate limit/circuit breakers per actor/tenant.
+- Cap request body and variable bytes.
+- Enforce query depth and complexity/cost budgets.
+- Cap aliases, selections, directives, and field counts as needed.
+- Batch/cache resolvers with properly scoped DataLoaders.
+- Enforce pagination limits and query/DB timeouts with cancellation.
+- Bound subscription concurrency and event rates.
+- Cap max public error count/bytes **per contract**, without silently masking failures into fake success.
+- Apply rate limits and circuit breakers per actor/tenant.
 
-### 24.2. Vì sao error masking không thay complexity limits?
+### 24.2. Why error masking does not replace complexity limits
 
-Ngay cả nếu chỉ trả một generic message, server có thể đã thực thi hàng nghìn resolvers và đụng database nhiều lần. DoS xảy ra **trước** response masking.
+Even when returning a single generic message, the server may have already executed thousands of resolvers and hit the database repeatedly. DoS occurs **before** response masking.
 
-### 24.3. Lỗi quá nhiều phải xử lý thế nào?
+### 24.3. Handling too many errors
 
-Nếu hệ thống đặt trần error count, cần có policy rõ để client biết kết quả không đầy đủ; không được xóa phần lớn lỗi rồi giả thành success. Với request bị từ chối do query budget, có thể trả **một lỗi có mã `RESOURCE_LIMIT`** trước execution.
+If a system caps error counts, define a clear policy signaling incomplete results; never drop most errors and pretend the request succeeded. For requests rejected by query budgets, emit **one error with code `RESOURCE_LIMIT`** before execution.
 
-## 25. Sự khác nhau giữa public GraphQL error và private exception
+## 25. Difference Between Public GraphQL Errors and Private Exceptions
 
-Một cách tổ chức code:
+Code organization pattern:
 
 ~~~text
 Domain / infrastructure exception
@@ -1106,27 +1106,27 @@ Domain / infrastructure exception
     message + approved extensions + optional path
 ~~~
 
-### 25.1. Exception gốc không phải hợp đồng API
+### 25.1. Raw exceptions are not an API contract
 
-Các thư viện database, cloud SDK và framework có thể đổi message/stack tùy version. Không dùng chúng như public API. Định nghĩa mã lỗi theo **business semantics do server kiểm soát**.
+Database drivers, cloud SDKs, and frameworks change messages and stacks across versions. Never expose them as public APIs. Define error codes around **server-controlled business semantics**.
 
-### 25.2. Giữ cause chain nội bộ theo chính sách
+### 25.2. Keep cause chains internal per policy
 
-Một số ngôn ngữ hỗ trợ `cause`. Nó hữu ích cho logs/traces nội bộ, nhưng không tự gửi `cause` hoặc `stack` vào `errors[].extensions`. Khi log cần redaction, thậm chí một nested cause cũng có thể chứa secret.
+Some languages provide `cause` chains. They help internal logs/traces, but never put `cause` or `stack` into `errors[].extensions`. Apply redaction when logging because even nested causes can hold secrets.
 
-### 25.3. Không tạo public error từ raw upstream JSON
+### 25.3. Never build public errors from raw upstream JSON
 
-Một upstream service có thể trả:
+An upstream service might return:
 
 ~~~json
 {"error":{"message":"Internal DB URL ...","code":"FORBIDDEN"}}
 ~~~
 
-Không nên chỉ copy `message` và `code` ra GraphQL. Hãy map **upstream response status/contract** sang lỗi nội bộ được xác minh, rồi đến public allowlist. Cần phân biệt upstream nào trusted và dữ liệu có thể bị attacker ảnh hưởng.
+Do not copy `message` and `code` directly into GraphQL. Map **verified upstream statuses/contracts** to internal errors and then through the public allowlist. Distinguish trusted upstreams from data an attacker could influence.
 
-## 26. Case study: dashboard báo cáo cho nhiều tenant
+## 26. Case Study: Multi-Tenant Reporting Dashboard
 
-Một nền tảng cho tenant A và B xem báo cáo. GraphQL schema:
+A platform lets tenants A and B view reports. GraphQL schema:
 
 ~~~graphql
 type Query {
@@ -1140,7 +1140,7 @@ type Report {
 }
 ~~~
 
-### 26.1. Thiết kế có vấn đề
+### 26.1. Flawed design
 
 ~~~javascript
 async function report(_, { id }, ctx) {
@@ -1158,17 +1158,17 @@ async function report(_, { id }, ctx) {
 }
 ~~~
 
-Những vấn đề:
+Flaws:
 
-1. DB error message và query có thể đi thẳng tới client.
-2. `err.code` từ thư viện bị dùng như public code không qua policy.
-3. Không có check actor có quyền xem report của tenant nào.
-4. `downloadUrl` có thể là signed URL nhạy cảm nếu trả sai actor.
-5. GraphQL formatter có thể thêm stack/exception metadata nếu debug configuration sai.
-6. Mutation hoặc report generation tương tự có thể đã có side effects trước khi error.
-7. Error masking ở gateway khác có thể không áp cho subscriptions/streaming.
+1. DB error messages and SQL queries go straight to clients.
+2. Library `err.code` becomes a public code without policy filtering.
+3. No check verifying which tenant's report the actor may view.
+4. `downloadUrl` may expose a sensitive signed URL to the wrong actor.
+5. GraphQL formatters may add stack/exception metadata if debug flags are misconfigured.
+6. Similar mutations or report jobs may cause side effects before erroring.
+7. Gateway error masking might miss subscriptions/streaming.
 
-### 26.2. Thiết kế tốt hơn
+### 26.2. Better design
 
 Resolver:
 
@@ -1178,7 +1178,7 @@ async function report(_, { id }, ctx) {
     throw new PublicDomainError("BAD_USER_INPUT");
   }
 
-  // Repo tự scope theo actor. Không truy vấn global rồi trả metadata.
+  // Repo scopes by actor itself. Never query globally then leak metadata.
   const record = await ctx.repository.findAuthorizedReport(
     ctx.actor,
     id
@@ -1191,39 +1191,39 @@ async function report(_, { id }, ctx) {
   return {
     id: record.id,
     title: record.title,
-    // download URL được cấp theo quyền tại resolver riêng.
+    // downloadUrl issued under permissions in a dedicated resolver.
   };
 }
 ~~~
 
 Server:
 
-- Authenticate và tạo trusted actor context.
-- Validate variables và query budget.
-- Resolver dùng authorization-aware repository.
-- Generic error được central mask, không copy raw exceptions.
-- Log internal failures với `requestId`, redaction và quyền.
-- Client chỉ nhận thông điệp/code cố định.
-- Artifact download endpoint tiếp tục xác minh quyền.
+- Authenticate and build a trusted actor context.
+- Validate variables and query budgets.
+- Resolvers call authorization-aware repositories.
+- Generic errors go through a central mask without copying raw exceptions.
+- Log internal failures with `requestId`, redaction, and access control.
+- Clients receive only fixed codes and messages.
+- Artifact download endpoints re-verify permissions independently.
 
-`PublicDomainError` và `ctx.repository.findAuthorizedReport` trong ví dụ là **interfaces của ứng dụng**, không phải hàm GraphQL built-in. Sự an toàn phụ thuộc vào implementation quyền cụ thể và khả năng chống race/caching.
+`PublicDomainError` and `ctx.repository.findAuthorizedReport` are **application interfaces**, not GraphQL built-ins. Real safety depends on the concrete authorization implementation, race protection, and caching isolation.
 
-### 26.3. Tiêu chí chấp nhận
+### 26.3. Acceptance criteria
 
-- Không có stack/SQL/connection string/token trong `errors`.
-- User thuộc tenant A không biết tên/ID private report của tenant B qua `data` hoặc `errors`.
-- Lỗi resource ngoài quyền có public message phù hợp chống enumeration.
-- Lỗi DB và lỗi upstream đều có generic public message.
-- Request ID public kết nối được với private log mà không cấp quyền truy cập log.
-- Partial data và null bubbling tuân theo schema.
-- HTTP/client xử lý errors kể cả khi có `data`.
-- Gateway/subgraph không reintroduce debug fields.
-- Test được cả parse, validation, execution, subscription nếu hỗ trợ.
-- Query cost và rate limits không phụ thuộc vào masking.
+- Zero stacks, SQL, connection strings, or tokens in `errors`.
+- Tenant A users cannot learn private report names or IDs of Tenant B via `data` or `errors`.
+- Unauthorized resource errors emit an anti-enumeration public message.
+- DB and upstream failures emit a generic public message.
+- Public `requestId` links to private logs without granting log access.
+- Partial data and null bubbling follow the schema.
+- HTTP/clients inspect `errors` even when `data` is present.
+- Gateways/subgraphs never reintroduce debug fields.
+- Tested across parse, validation, execution, and subscriptions if supported.
+- Query cost and rate limits operate independently of masking.
 
-## 27. Unit test: không rò lỗi nội bộ
+## 27. Unit Tests: No Internal Error Leaks
 
-Ví dụ Node.js `node:test` kiểm tra mapper ở mục 8:
+Node.js `node:test` example testing the mapper from Section 8:
 
 ~~~javascript
 import test from "node:test";
@@ -1242,7 +1242,7 @@ test("unknown error becomes generic", () => {
 
   const safe = maskOneError(raw, "req_test123");
 
-  assert.equal(safe.message, "Không thể xử lý yêu cầu.");
+  assert.equal(safe.message, "Unable to process request.");
   assert.equal(
     safe.extensions.code,
     "INTERNAL_SERVER_ERROR"
@@ -1266,7 +1266,7 @@ test("known domain error uses fixed message", () => {
   const safe = maskOneError(raw, "req_test123");
 
   assert.equal(safe.extensions.code, "NOT_FOUND");
-  assert.equal(safe.message, "Không tìm thấy tài nguyên.");
+  assert.equal(safe.message, "Resource not found.");
   assert.equal(
     JSON.stringify(safe).includes("Sensitive original"),
     false
@@ -1294,21 +1294,21 @@ test("unsafe or oversized path is dropped", () => {
 });
 ~~~
 
-Các đoạn test giả định đã import `maskOneError`/`PublicDomainError` từ module ví dụ. **Chúng chỉ là minh họa kiến thức, không phải test đã chạy trong nhiệm vụ viết bài.**
+These tests assume `maskOneError` and `PublicDomainError` are imported from the example module. **They are conceptual illustrations, not tests executed during authoring.**
 
-### 27.1. Test không có raw extensions
+### 27.1. Testing absence of raw extensions
 
-Một kiểm tra quan trọng là **không dùng spread** raw GraphQLError metadata. Thêm một field bí mật giả vào `extensions` trong test; assert output không chứa nó.
+A vital check is confirming **raw `GraphQLError` metadata is never spread**. Inject a fake secret field into `extensions` in a test and assert the output omits it.
 
-### 27.2. Test public code không bị user chọn
+### 27.2. Testing that users cannot choose public codes
 
-Nếu backend có một field user-controlled giống `code`, phải chứng minh nó không được dùng làm public `extensions.code`. Một exception hoặc raw upstream response có `code="FORBIDDEN"` chưa chắc là một lỗi quyền thực; chỉ classifier được tin cậy quyết định.
+If any user-controlled field resembles `code`, prove it cannot set the public `extensions.code`. An exception or raw upstream payload carrying `code="FORBIDDEN"` is not necessarily a real authorization failure; only a trusted classifier decides.
 
-## 28. Integration test với GraphQL execution thực
+## 28. Integration Tests with Real GraphQL Execution
 
-Unit test mapper chưa đủ nếu route HTTP còn trả `error.stack` ở một tầng khác. Cần integration test qua GraphQL API hoặc GraphQL.js execution boundary.
+Unit-testing a mapper is insufficient if an HTTP route returns `error.stack` at another layer. Write integration tests through the GraphQL API or GraphQL.js execution boundary.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 import test from "node:test";
@@ -1359,52 +1359,52 @@ test("validation errors are also masked", async () => {
 });
 ~~~
 
-`result.data.report` là `null` vì schema minh họa định nghĩa `report` nullable. Nếu field là `String!`, null bubbling có thể làm `data` thay đổi; test phải theo schema thực.
+`result.data.report` is `null` because the sample schema makes `report` nullable. For a `String!` field, null bubbling alters `data`; match tests to your real schema.
 
-### 28.1. Kiểm tra cả response body và headers
+### 28.1. Inspect both response bodies and headers
 
-Một route có thể mask JSON body nhưng vẫn đưa raw exception vào custom HTTP header, log gửi ngược hoặc proxy error page. Integration test nên kiểm tra **HTTP status, content type, headers, JSON body và CORS/error middleware**.
+A route might mask the JSON body while stuffing raw exceptions into custom HTTP headers, reverse-transmitted logs, or proxy error pages. Integration tests should verify **HTTP status, content type, headers, JSON body, and CORS/error middleware**.
 
-### 28.2. Không gửi raw exception trong WebSocket close reason
+### 28.2. Never emit raw exceptions in WebSocket close reasons
 
-Nếu triển khai GraphQL subscriptions, test thêm error payload qua transport. Không dựa vào integration test HTTP query duy nhất để khẳng định mọi đường lỗi đều được che.
+When using GraphQL subscriptions, test error payloads across that transport too. Never rely solely on HTTP query integration tests to claim all error paths are masked.
 
-## 29. Ma trận kiểm thử GraphQL error masking
+## 29. GraphQL Error Masking Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| GraphQL syntax invalid | Error public bounded, không lộ parser internals ngoài policy |
-| Unknown field/type | Không lộ gợi ý schema nếu schema discovery bị giới hạn |
-| Variable coercion invalid | Public validation code phù hợp, không echo secret variable |
-| Resolver ném Error thường | Generic message/code |
-| Resolver ném PublicDomainError hợp lệ | Fixed public message, known code |
-| Resolver ném public code không thuộc allowlist | Generic error |
-| Error có `extensions.stacktrace` | Không xuất hiện public |
-| Error có SQL/DB host/secret | Không xuất hiện public |
-| Upstream trả raw body có token | Không copy vào public extensions |
-| Error path có alias dài | Được giới hạn hoặc bỏ theo policy |
-| Partial data | Giữ field data hợp lệ và errors |
-| Non-null field failure | Giữ null propagation đúng schema |
-| Nhiều errors | Số lượng/kích thước theo contract, không giả thành success |
-| Authentication missing | Public state đúng, không lộ session internals |
-| Cross-tenant report ID | Không tiết lộ resource metadata ngoài quyền |
-| Account enumeration | Messages/codes không phân biệt ngoài policy |
-| Gateway/subgraph error | Public gateway mask, không lộ subgraph internals |
-| WebSocket subscription error | Error payload/close reason không có private cause |
-| SSE/incremental error | Mọi chunks được mask |
-| Production debug setting | Stacktrace và developer diagnostics không xuất hiện |
-| HTTP transport error | Status/content type đúng contract |
-| Trace/log events | Có correlation, redaction, role-based access |
-| Query complexity exceeded | Reject sớm, không để resolver tiêu tải lớn |
-| Mutation failed after side effect | Retry policy/idempotency được kiểm thử |
-| Library upgrade | Regression error serializer và plugins |
-| Client UI | Không render error message raw thành HTML/JS |
-| Multi-tenant log access | Tenant khác không xem private diagnostics |
-| Persisted queries | Unknown operation ID xử lý công khai có kiểm soát |
+| Invalid GraphQL syntax | Bounded public error; no parser internals leaked beyond policy |
+| Unknown field/type | No schema hints leaked if discovery is restricted |
+| Invalid variable coercion | Appropriate public validation code; secret variables not echoed |
+| Resolver throws generic `Error` | Generic message and code |
+| Resolver throws valid `PublicDomainError` | Fixed public message and known code |
+| Resolver throws unallowlisted code | Generic error |
+| Error carries `extensions.stacktrace` | Stripped from public output |
+| Error carries SQL/DB host/secret | Stripped from public output |
+| Upstream returns raw body with token | Never copied into public extensions |
+| Error path has long alias | Bounded or dropped per policy |
+| Partial data | Preserves valid field data and errors |
+| Non-null field failure | Preserves schema-compliant null propagation |
+| Many errors | Count/size obeys contract; never fakes success |
+| Missing authentication | Correct public state; no session internals leaked |
+| Cross-tenant report ID | Leaks zero unauthorized resource metadata |
+| Account enumeration | Messages/codes indistinguishable per policy |
+| Gateway/subgraph error | Public gateway mask hides subgraph internals |
+| WebSocket subscription error | Payloads/close reasons carry no private causes |
+| SSE/incremental error | Every chunk masked |
+| Production debug settings | Stack traces and dev diagnostics suppressed |
+| HTTP transport error | Status/content type match contract |
+| Trace/log events | Correlated, redacted, role-restricted |
+| Query complexity exceeded | Early rejection without heavy resolver load |
+| Mutation fails after side effect | Retry policy and idempotency tested |
+| Library upgrade | Error serializer and plugin regressions checked |
+| Client UI | Never renders raw error messages as HTML/JS |
+| Multi-tenant log access | Other tenants cannot read private diagnostics |
+| Persisted queries | Unknown operation IDs handled cleanly in public output |
 
-## 30. Error masking ở client và giao diện người dùng
+## 30. Error Masking on the Client and UI
 
-Client cũng cần xử lý errors có trách nhiệm:
+Clients must handle errors responsibly too:
 
 ~~~javascript
 function renderGraphQLError(container, error) {
@@ -1412,29 +1412,29 @@ function renderGraphQLError(container, error) {
 
   const displayText =
     code === "BAD_USER_INPUT"
-      ? "Vui lòng kiểm tra dữ liệu đã nhập."
-      : "Có lỗi xảy ra. Vui lòng thử lại.";
+      ? "Please check the entered data."
+      : "An error occurred. Please try again.";
 
-  // Không chèn error.message vào HTML source.
+  // Never insert error.message into HTML source.
   container.textContent = displayText;
 }
 ~~~
 
-### 30.1. Client không thể là nơi duy nhất mask lỗi
+### 30.1. The client cannot be the only place masking errors
 
-Nếu server trả stack trace rồi client UI chỉ hiển thị generic message, dữ liệu **đã rời server** và vẫn nằm trong network response/devtools. Vì vậy masking phải ở **server boundary**, không chỉ ở frontend.
+If the server returns a stack trace and the UI displays a generic string, the sensitive data **already left the server** and sits in network responses and devtools. Masking must happen at the **server boundary**, not only in the frontend.
 
-### 30.2. Không dùng innerHTML với raw error
+### 30.2. Never pass raw errors to `innerHTML`
 
-Một thông báo lỗi có thể chứa dữ liệu người dùng, đặc biệt nếu server hoặc upstream echo input. Khi UI render text, dùng safe text binding/`textContent`. Nếu cần liên kết tới trang trợ giúp, URL được chọn từ mapping do code kiểm soát, không lấy raw URL trong error extensions.
+Error messages can hold user-controlled text, especially if servers or upstreams echo input. When rendering text in the UI, use safe text binding/`textContent`. If linking to a help page, select the URL from a code-controlled map rather than reading a raw URL from error extensions.
 
-### 30.3. UX có thể cho phép copy request ID
+### 30.3. UX can let users copy `requestId`
 
-Cho phép client hiển thị `requestId` được server tạo/xác minh và copy cho support. Không biến request ID thành endpoint cho phép đọc private log/stack khi không xác thực.
+Let clients display and copy a server-generated/verified `requestId` for support. Never turn `requestId` into an unauthenticated endpoint exposing private logs or stacks.
 
-## 31. Phân loại lỗi trong mutation nhạy cảm
+## 31. Classifying Errors in Sensitive Mutations
 
-Một GraphQL mutation có thể thay đổi dữ liệu quan trọng:
+A GraphQL mutation can alter critical state:
 
 ~~~graphql
 mutation CreateExport($id: ID!) {
@@ -1445,185 +1445,185 @@ mutation CreateExport($id: ID!) {
 }
 ~~~
 
-Giả sử backend:
+Suppose the backend:
 
-1. Ghi một export job thành công.
-2. Service queue trả timeout.
-3. Resolver ném exception.
-4. Mask trả generic error.
+1. Successfully writes an export job.
+2. Queue service times out.
+3. Resolver throws an exception.
+4. Masker returns a generic error.
 
-Client có thể không biết job đã được tạo. Nếu retry không có idempotency, có thể tạo hai jobs. Vì vậy:
+The client cannot tell whether the job was created. Retrying without idempotency creates two jobs. Therefore:
 
-- Domain model cần **idempotency key** hoặc dedup logic nếu operation dễ bị retry.
-- Kiểm tra trạng thái transaction/queue consistency.
-- Public code không hứa “chưa có side effects” khi chưa chắc chắn.
-- Dùng mutation result/status querying theo quyền actor khi phù hợp.
-- Không gửi raw queue exception chỉ để giải thích trạng thái.
+- Domain models need **idempotency keys** or deduplication when operations are retryable.
+- Verify transaction/queue consistency.
+- Public docs/codes must not promise "no side effects occurred" unless guaranteed.
+- Provide authorized status-querying alongside mutation results where appropriate.
+- Never return raw queue exceptions just to explain state.
 
-Masking bảo vệ private diagnostics, **không thể thay transactional correctness**.
+Masking protects private diagnostics, **not transactional correctness**.
 
-## 32. Error masking và persisted operations
+## 32. Error Masking and Persisted Operations
 
-Một hệ thống có thể dùng **persisted queries/allowlisted operations** để giới hạn những truy vấn client được phép gửi. Điều này có thể giúp giảm bề mặt schema exploration và query-cost abuse.
+Systems can use **persisted queries/allowlisted operations** to limit which queries clients may submit, shrinking schema exploration and query-cost abuse.
 
-Tuy nhiên:
+Still:
 
-- Operation allowlist không thay authorization ở resolver.
-- Unknown persisted-operation ID cần public error có kiểm soát.
-- Không công bố toàn bộ danh sách operations qua error.
-- Hash/operation IDs do client gửi phải được validate, không dùng làm raw log labels.
-- Nếu còn endpoint cho arbitrary operations, policy vẫn phải áp.
-- Lỗi từ resolver của persisted query vẫn cần mask.
+- Operation allowlists do not replace resolver authorization.
+- Unknown persisted-operation IDs need controlled public errors.
+- Never dump the full operation list inside an error.
+- Validate client-sent hashes/operation IDs; never use them as raw log labels.
+- If an endpoint still accepts arbitrary operations, enforce policy there too.
+- Errors from persisted-query resolvers still need masking.
 
-### 32.1. Không coi operation hash là secret capability
+### 32.1. Never treat an operation hash as a secret capability
 
-Hash của query thường dùng để định danh operation; không mặc định nó là chứng cứ actor được phép truy cập dữ liệu. Authentication và tenant/resource authorization vẫn bắt buộc.
+Query hashes identify operations; never assume a hash proves the actor is authorized to read data. Authentication and tenant/resource authorization remain mandatory.
 
-## 33. Những ngộ nhận thường gặp
+## 33. Common Misconceptions
 
-**“GraphQL errors chỉ xuất hiện khi HTTP status là 500.”** Không. Resolver errors có thể nằm trong một response có `data` partial và HTTP 200.
+**"GraphQL errors only happen when HTTP status is 500."** No. Resolver errors can appear in responses with partial `data` and HTTP 200.
 
-**“Chỉ cần catch trong mọi resolver là đủ.”** Không. Parser/validation errors, gateway/subgraph, subscription errors và framework plugins vẫn có đường ra khác.
+**"Wrapping every resolver in `try/catch` is enough."** No. Parser/validation errors, gateway/subgraph errors, subscription errors, and framework plugins take other paths.
 
-**“Chỉ cần xóa `errors` thì hết leak.”** Không. Client mất tín hiệu lỗi và có thể hiểu sai partial/null data.
+**"Deleting `errors` eliminates leaks."** No. Clients lose failure signals and misinterpret partial or null data.
 
-**“Đã bật production mode thì không cần test.”** Không. Config/plugin/version có thể vẫn lộ stack hoặc extensions; phải kiểm chứng trên runtime thật.
+**"Turning on production mode removes the need to test."** No. Configs, plugins, or versions can still leak stacks or extensions; verify against the real runtime.
 
-**“`extensions` không phải message nên có thể bỏ stack vào.”** Sai. Nó là dữ liệu client đọc được.
+**"`extensions` isn't `message`, so stacks can go there."** False. Clients read `extensions` too.
 
-**“Exception message của database đã được thư viện sanitize.”** Không có bảo đảm rằng message được thiết kế để công bố cho caller công khai.
+**"Database driver exception messages are already sanitized."** There is no guarantee driver messages are safe for public callers.
 
-**“Chỉ cần thay `message` bằng generic là đủ.”** Không nếu `extensions`, error codes, path, response headers hoặc data vẫn tiết lộ thông tin.
+**"Replacing `message` with a generic string is enough."** Not if `extensions`, error codes, paths, response headers, or `data` still leak sensitive details.
 
-**“Cứ trả `FORBIDDEN` cho resource không thuộc tenant là an toàn.”** Có thể lộ existence; cần chọn public classification theo threat model.
+**"Returning `FORBIDDEN` for cross-tenant resources is always safe."** It can leak existence; choose public classifications per your threat model.
 
-**“Tắt introspection là authorization.”** Không. Resolver/resource ACL vẫn phải thực thi độc lập.
+**"Disabling introspection is authorization."** No. Resolver and resource ACLs must still run independently.
 
-**“Mask lỗi SQL nghĩa là SQL injection được sửa.”** Không. Parameter binding và query construction vẫn phải được kiểm tra.
+**"Masking SQL errors fixes SQL injection."** No. Parameter binding and query construction must still be verified.
 
-**“Mọi error code trong extensions đều là GraphQL standard.”** Không. Mã và semantics thường thuộc framework/ứng dụng.
+**"All error codes in `extensions` are GraphQL standards."** No. Codes and semantics are framework- or application-defined.
 
-**“Apollo formatError luôn xử lý mọi lỗi ngoài GraphQL.”** Không. HTTP middleware, proxy-generated errors và streaming paths có thể nằm ngoài callback.
+**"Apollo `formatError` catches all errors outside GraphQL."** No. HTTP middleware, proxy-generated errors, and streaming paths can bypass it.
 
-**“Đã mask ở subgraph thì gateway khỏi cần.”** Không nên mặc định. Gateway là public boundary và có thể thêm/biến đổi metadata.
+**"Masking at the subgraph means the gateway needs none."** Do not assume that. The gateway is the public boundary and may add or transform metadata.
 
-**“Request ID có thể nhận tùy ý từ client.”** Không. Giá trị phải do server tạo hoặc được xác minh, giới hạn kích thước và không làm log/header injection.
+**"Request IDs can be taken arbitrarily from clients."** No. Values must be server-generated or validated, length-capped, and safe against log/header injection.
 
-**“Log lỗi đầy đủ luôn an toàn vì ở nội bộ.”** Không. Log chứa PII/secrets và có rủi ro log injection, quyền truy cập và retention.
+**"Logging full errors is always safe because logs are internal."** No. Logs hold PII/secrets and carry log-injection, access-control, and retention risks.
 
-**“Client chỉ hiển thị generic text nên server có thể trả stack.”** Không. Network response vẫn chứa dữ liệu.
+**"The client displays generic text anyway, so the server can send stacks."** No. Network payloads still expose the data.
 
-**“GraphQL `data=null` là giống không có `data` field.”** Không. Request error và execution result có ngữ nghĩa khác nhau; masking không được phá.
+**"GraphQL `data: null` is identical to omitting `data`."** No. Request errors and execution results carry distinct semantics that masking must not break.
 
-**“Masking càng ít lỗi càng an toàn.”** Nếu xóa lỗi làm hỏng contract và tạo success giả, đó là một lỗi nghiệp vụ mới.
+**"Returning fewer errors is always safer."** Dropping errors breaks contracts and creates fake successes—introducing new business bugs.
 
-**“Public error retryable nghĩa là mutation chắc chắn chưa chạy.”** Không. Cần idempotency/transaction semantics.
+**"A retryable public error guarantees the mutation didn't run."** No. Enforce idempotency and transaction semantics.
 
-**“GraphQL chỉ có HTTP JSON.”** Không. Subscriptions/incremental delivery có thể có lỗi qua WebSocket/SSE/streaming.
+**"GraphQL is HTTP JSON only."** No. Subscriptions and incremental delivery emit errors over WebSockets, SSE, and streaming.
 
-## 34. Checklist code review — GraphQL error masking
+## 34. Code Review Checklist — GraphQL Error Masking
 
-1. Server đang dùng GraphQL engine/framework/transport phiên bản nào?
-2. Có xác định **mọi public error emission paths**: parse, validate, execute, gateway, subscriptions?
-3. `message` public được tạo từ fixed allowlist hay copy raw exception?
-4. Có chặn stack, cause, DB query, connection string, hostname, token và source paths khỏi response?
-5. Có kiểm soát toàn bộ `extensions`, không spread raw error metadata?
-6. Public error code có do backend classifier xác định, không nhận trực tiếp từ upstream/client?
-7. Unknown exceptions/codes có fallback generic nhất quán?
-8. Có phân biệt trusted domain error với arbitrary `GraphQLError` do library/plugin ném?
-9. Client errors được chọn thông điệp phù hợp, không echo secrets/PII?
-10. Unknown field validation suggestions có phù hợp schema discovery policy?
-11. Introspection controls có được tách khỏi authorization không?
-12. Có kiểm resolver, object, field và tenant/resource ACL độc lập với masking?
-13. Not found/forbidden có tránh resource/account enumeration khi cần?
-14. `data` và `errors` có được giữ theo GraphQL execution semantics?
-15. Nullable/non-null fields có null bubbling đúng, không chế data giả?
-16. `path`/`locations` có chính sách giữ/bỏ và giới hạn kích thước?
-17. Alias/path và operationName do client chọn có bị đưa vào logs/metrics labels tự do không?
-18. `requestId` có trusted source, schema, không chứa PII hoặc secret?
-19. Có structured logging/trace private với redaction và access control?
-20. Có giới hạn query text/variables logging, kể cả password/token?
-21. Gateway có mask subgraph errors và tránh forward raw `extensions`?
-22. Có kiểm WebSocket close reasons, SSE/incremental payload errors?
-23. HTTP status/content type có đúng GraphQL transport contract và media type?
-24. Query depth/complexity, alias counts, request size, rate và error size có giới hạn?
-25. Resolver SQL/NoSQL/shell/template/URL có phòng injection độc lập?
-26. Mutations có idempotency/retry policy khi lỗi sau side effects?
-27. Lỗi `SERVICE_UNAVAILABLE`/`RESOURCE_LIMIT` có retry semantics do server quyết định?
-28. Client UI có safe text rendering, không dùng raw `innerHTML`?
-29. Có tests unknown error, known error, raw extensions, parse/validation, null bubbling và partial data?
-30. Có integration tests qua route thật, gateway và transports được hỗ trợ?
-31. Có kiểm production debug settings và plugin behavior sau upgrade?
-32. Có tài liệu error code contract dành cho clients và kế hoạch deprecation/migration?
-33. Có audit cho security-sensitive failures nhưng không lộ tenant metadata vào client?
-34. Có incident support workflow bằng request ID, không mở public diagnostics endpoint?
+1. Which exact GraphQL engine, framework, and transport versions does the server run?
+2. Are **all public error emission paths** mapped: parse, validate, execute, gateway, subscriptions?
+3. Are public `message` strings taken from a fixed allowlist rather than raw exceptions?
+4. Are stacks, causes, DB queries, connection strings, hostnames, tokens, and source paths blocked from responses?
+5. Are `extensions` strictly controlled without spreading raw error metadata?
+6. Are public error codes chosen by a backend classifier rather than forwarded straight from upstreams or clients?
+7. Do unknown exceptions/codes fall back consistently to a generic error?
+8. Are trusted domain errors distinguished from arbitrary `GraphQLError` instances thrown by libraries/plugins?
+9. Do client-facing input errors use safe messages without echoing secrets or PII?
+10. Do unknown-field validation suggestions align with your schema-discovery policy?
+11. Are introspection controls kept separate from authorization?
+12. Are resolver, object, field, and tenant/resource ACLs verified independently of masking?
+13. Do not-found/forbidden responses avoid resource/account enumeration where required?
+14. Are `data` and `errors` preserved per GraphQL execution semantics?
+15. Do nullable/non-null fields bubble nulls accurately without inventing dummy data?
+16. Do `path` and `locations` obey retention and size-bounding policies?
+17. Are client-chosen aliases, paths, and `operationName` kept out of free-form log/metric labels?
+18. Does `requestId` have a trusted source and schema without containing PII or secrets?
+19. Are private structured logs/traces redacted and access-controlled?
+20. Is logging of query text and variables restricted, especially passwords and tokens?
+21. Does the gateway mask subgraph errors and avoid forwarding raw `extensions`?
+22. Are WebSocket close reasons and SSE/incremental payload errors checked?
+23. Do HTTP status codes and content types match the GraphQL transport contract and media type?
+24. Are query depth, complexity, alias counts, request sizes, rates, and error sizes bounded?
+25. Do SQL, NoSQL, shell, template, and URL sinks in resolvers have independent injection defenses?
+26. Do mutations enforce idempotency and retry policies when errors follow side effects?
+27. Are `SERVICE_UNAVAILABLE` and `RESOURCE_LIMIT` retry semantics server-determined?
+28. Does the client UI render errors safely as text rather than raw `innerHTML`?
+29. Do tests cover unknown errors, known errors, raw extensions, parse/validation, null bubbling, and partial data?
+30. Do integration tests exercise real routes, gateways, and supported transports?
+31. Are production debug flags and plugin behaviors re-tested after upgrades?
+32. Is the error code contract documented for clients with a deprecation/migration plan?
+33. Are security-sensitive failures audited without leaking tenant metadata to clients?
+34. Is there an incident support workflow using request IDs without public diagnostics endpoints?
 
-## 35. Bài tập thực hành
+## 35. Hands-On Exercises
 
-### Bài 1 — Phân loại errors
+### Exercise 1 — Classifying errors
 
-Một response chứa một lỗi SQL trong `message` và `extensions.exception.stacktrace`.
+A response includes a SQL error inside `message` and `extensions.exception.stacktrace`.
 
-**Yêu cầu:** xác định thông tin cần che, thiết kế public error với code `INTERNAL_SERVER_ERROR` và request ID, nêu nơi lưu chi tiết gốc an toàn.
+**Task:** identify what must be masked, design a public error with code `INTERNAL_SERVER_ERROR` and a request ID, and state where original details should be stored safely.
 
-### Bài 2 — Request error vs execution error
+### Exercise 2 — Request errors vs. execution errors
 
-Một query sai tên field, một query khác parse đúng nhưng resolver ném exception.
+One query misspells a field name; another parses cleanly yet its resolver throws an exception.
 
-**Yêu cầu:** phân biệt thời điểm phát sinh, vì sao resolver-level try/catch không đủ và cách kiểm tra formatError/result sanitizer cho cả hai.
+**Task:** distinguish when each occurs, explain why resolver-level `try/catch` is insufficient, and show how to test `formatError`/result sanitizers for both.
 
-### Bài 3 — Partial data
+### Exercise 3 — Partial data
 
-Query có `viewer` và `report`, trong đó `report` nullable gặp lỗi.
+A query requests `viewer` and `report`, where nullable `report` fails.
 
-**Yêu cầu:** tạo phản hồi có viewer data hợp lệ, report null và một error được mask; giải thích vì sao không nên xóa errors.
+**Task:** produce a response with valid `viewer` data, `report: null`, and one masked error; explain why `errors` must not be deleted.
 
-### Bài 4 — Null bubbling
+### Exercise 4 — Null bubbling
 
-Schema có `viewer: Viewer!` và `displayName: String!`. Resolver `displayName` lỗi.
+The schema defines `viewer: Viewer!` and `displayName: String!`. The `displayName` resolver fails.
 
-**Yêu cầu:** mô tả null propagation tới nullable boundary hoặc top-level data; nêu vì sao mask không được điền giả `displayName`.
+**Task:** trace null propagation up to the nullable boundary or top-level `data`; explain why a masker must never fill in a fake `displayName`.
 
-### Bài 5 — Account enumeration
+### Exercise 5 — Account enumeration
 
-Mutation đăng ký email trả `EMAIL_ALREADY_EXISTS` hoặc `EMAIL_NOT_FOUND` tùy input, dù message chung.
+An email registration mutation returns `EMAIL_ALREADY_EXISTS` or `EMAIL_NOT_FOUND` depending on input, even with a generic message.
 
-**Yêu cầu:** thiết kế public code/message policy tránh lộ thông tin và rate limiting/abuse monitoring độc lập.
+**Task:** design an anti-enumeration public code/message policy paired with independent rate limiting and abuse monitoring.
 
-### Bài 6 — Apollo extension leakage
+### Exercise 6 — Apollo extension leakage
 
-Một `formatError` callback thay `message` bằng generic nhưng giữ nguyên `...formattedError.extensions`.
+A `formatError` callback replaces `message` with a generic string yet preserves `...formattedError.extensions`.
 
-**Yêu cầu:** sửa theo allowlist approved extensions; test `stacktrace`/`dbHost` bị loại.
+**Task:** fix it with an allowlist of approved extensions; test that `stacktrace` and `dbHost` are stripped.
 
-### Bài 7 — Federation
+### Exercise 7 — Federation
 
-Gateway nhận raw errors từ subgraph, với `extensions.serviceName` và `extensions.sql`.
+A gateway receives raw subgraph errors carrying `extensions.serviceName` and `extensions.sql`.
 
-**Yêu cầu:** thiết kế policy mask ở subgraph/gateway, log correlation và test không lộ topology.
+**Task:** design masking policies at subgraph and gateway, log correlation, and tests verifying topology does not leak.
 
-### Bài 8 — GraphQL mutation idempotency
+### Exercise 8 — GraphQL mutation idempotency
 
-Mutation tạo job thành công nhưng phản hồi lỗi do queue timeout.
+A mutation creates a job successfully, then fails with a queue timeout.
 
-**Yêu cầu:** xác định vì sao generic error không chứng minh chưa có side effects; đề xuất idempotency key, status query và retry policy.
+**Task:** explain why a generic error does not prove zero side effects occurred; propose an idempotency key, status query, and retry policy.
 
-### Bài 9 — Multi-tenant report
+### Exercise 9 — Multi-tenant reports
 
-Tenant A yêu cầu ID của tenant B; server trả “Tài nguyên thuộc tenant B”.
+Tenant A requests Tenant B's ID; the server responds "Resource belongs to tenant B."
 
-**Yêu cầu:** sửa resolver authorization và error classification để hạn chế resource enumeration, đồng thời không tiết lộ dữ liệu qua sibling fields.
+**Task:** fix resolver authorization and error classification to curb resource enumeration while leaking nothing via sibling fields.
 
-### Bài 10 — GraphQL subscription
+### Exercise 10 — GraphQL subscriptions
 
-Một subscription gửi event thành công nhiều lần, sau đó một upstream resolver ném lỗi có stack.
+A subscription emits several events successfully, then an upstream resolver throws an error carrying a stack trace.
 
-**Yêu cầu:** mô tả masking cho từng payload/close reason, quyền/cleanup và cách giữ correlation ID.
+**Task:** describe masking per payload and close reason, permission/cleanup handling, and preserving correlation IDs.
 
-## 36. Tổng kết
+## 36. Summary
 
-**GraphQL error masking** kiểm soát **những gì client được biết khi một operation thất bại**, không phải tìm cách biến lỗi thành thành công. Một thiết kế tốt giữ đúng GraphQL semantics: lỗi parse/validation và execution, `data` có thể partial/null, `errors` với thông điệp cần thiết và `path` khi phù hợp. Trong khi đó, stack trace, SQL/DB details, internal hostnames, access tokens, nguyên nhân sâu và metadata tenant nhạy cảm **không rời khỏi hệ thống quan sát nội bộ được bảo vệ**.
+**GraphQL error masking** controls **what clients learn when an operation fails**, rather than disguising failures as successes. Sound designs preserve GraphQL semantics: parse/validation and execution errors, partial or null `data`, necessary `errors` messages, and `path` where appropriate. Meanwhile, stack traces, SQL/DB details, internal hostnames, access tokens, deep causes, and sensitive tenant metadata **never leave protected internal observability systems**.
 
-Trọng tâm là **allowlist public error codes/messages**, một lớp mask tại **mọi đường xuất lỗi** gồm parser, validators, resolvers, gateways và streaming; request ID tin cậy cho việc tra cứu; structured logging/tracing có redaction và quyền. Đừng sao chép raw `extensions` hoặc dựa vào string matching của exception, và đừng xem một framework production flag là bằng chứng bảo mật khi chưa test.
+Focus on **allowlisting public error codes and messages**, placing a masking layer across **all error emission paths** (parsers, validators, resolvers, gateways, streaming), issuing trusted request IDs for lookups, and enforcing redacted, access-controlled structured logging/tracing. Never copy raw `extensions` or match exception strings, and never treat a production flag as proof of safety without testing.
 
-Cuối cùng, **masking không thay các lớp bảo vệ khác**: resolver authorization theo actor/tenant, parameterized SQL/NoSQL, input validation, query complexity/rate limits, idempotent mutations và encoding riêng ở HTML/CSV/log sinks. Nguyên tắc xuyên suốt module phòng chống injection là **giữ dữ liệu ngoài khỏi quyền quyết định cú pháp hoặc đặc quyền của các interpreter**, đồng thời chỉ công bố thông tin phù hợp với người nhận ở mỗi ranh giới tin cậy.
+Finally, **masking does not replace other security layers**: actor/tenant resolver authorization, parameterized SQL/NoSQL, input validation, query complexity/rate limits, idempotent mutations, and sink-specific encoding for HTML/CSV/logs. Across the injection prevention module, the core principle holds: **keep external data from dictating interpreter syntax or privileges**, while disclosing only audience-appropriate information at every trust boundary.

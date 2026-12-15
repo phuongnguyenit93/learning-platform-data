@@ -1,59 +1,59 @@
-# One-time code — Mã xác thực dùng một lần
+# One-time code — Single-use verification codes
 
-> **Chương:** Passwordless  
-> **Chủ đề:** One-time code  
-> **Phạm vi:** Security Authentication Fundamentals — sử dụng mã dùng một lần trong luồng đăng nhập không mật khẩu, xác minh bổ sung, liên kết kênh nhận mã, chống phishing/replay và bảo vệ vòng đời tài khoản.
+> **Chapter:** Passwordless  
+> **Topic:** One-time code  
+> **Scope:** Security Authentication Fundamentals — using single-use codes in passwordless login flows, additional verification, delivery channel binding, phishing/replay protection, and account lifecycle security.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **one-time code (OTC/OTP)** là gì và phân biệt mã do máy chủ phát hành với mã được tạo từ secret dùng chung.
-2. Mô tả HOTP, TOTP, mã qua SMS/email và các luồng passwordless bằng mã.
-3. Thiết kế vòng đời mã: tạo, ràng buộc mục đích, phân phối, xác minh, giới hạn thử, tiêu thụ một lần và hết hạn.
-4. Nhận diện rủi ro của mã ngắn như phishing, replay, brute force, SIM swap, chiếm hộp thư, enumeration và race condition.
-5. Lựa chọn cách dùng one-time code phù hợp với mức assurance và biết khi nào nên ưu tiên passkey/WebAuthn.
+1. Explain what a **one-time code (OTC/OTP)** is and distinguish server-issued codes from codes derived from a shared secret.
+2. Describe HOTP, TOTP, SMS/email codes, and code-based passwordless flows.
+3. Design the code lifecycle: generation, purpose binding, delivery, verification, attempt limits, single-use consumption, and expiration.
+4. Identify risks of short codes such as phishing, replay, brute force, SIM swap, mailbox compromise, enumeration, and race conditions.
+5. Choose one-time code usage appropriate to assurance needs and recognize when passkey/WebAuthn should be preferred.
 
-## 1. One-time code là gì?
+## 1. What is a one-time code?
 
-**One-time code** là một giá trị xác minh chỉ được chấp nhận trong một phạm vi sử dụng đã định và không được phép tái sử dụng sau khi đã tiêu thụ thành công. Người dùng thường nhập một chuỗi số ngắn, ví dụ 6 chữ số, để chứng minh họ đang kiểm soát một authenticator hoặc một kênh nhận mã đã đăng ký.
+A **one-time code** is a verification value accepted only within a defined usage scope and prohibited from reuse after successful consumption. Users typically enter a short numeric string, such as 6 digits, to prove they control an authenticator or a registered delivery channel.
 
-Từ **OTP (one-time password)** thường được dùng cho mã xác thực dùng một lần. Trong thực tế, có nhiều cơ chế khác nhau cùng tạo ra một mã trông giống nhau:
+The term **OTP (one-time password)** is commonly used for single-use verification codes. In practice, distinct mechanisms produce similar-looking codes:
 
-- **HOTP:** mã được tính từ secret và bộ đếm tăng dần.
-- **TOTP:** mã được tính từ secret và bước thời gian hiện tại.
-- **Server-generated code:** máy chủ sinh ngẫu nhiên, lưu trạng thái xác minh và gửi mã qua SMS, email hoặc một kênh khác.
-- **Push/approval code:** một thử thách hoặc mã gắn với yêu cầu cụ thể, được xác nhận qua ứng dụng đã đăng ký.
+- **HOTP:** code computed from a secret and an incrementing counter.
+- **TOTP:** code computed from a secret and the current time step.
+- **Server-generated code:** the server randomly generates a value, stores verification state, and sends it over SMS, email, or another channel.
+- **Push/approval code:** a challenge or code tied to a specific request, confirmed via a registered app.
 
-Các cơ chế này **không có cùng đặc tính bảo mật**. Chúng khác nhau về nơi giữ secret, cách đồng bộ, cách chống replay và độ tin cậy của kênh truyền.
+These mechanisms **do not share the same security properties**. They differ in where secrets reside, synchronization requirements, replay defenses, and transport channel reliability.
 
-### Mã dùng một lần trả lời câu hỏi nào?
+### What question does a one-time code answer?
 
-Mã có thể hỗ trợ xác minh rằng người yêu cầu:
+A code can help verify that the requester:
 
-- kiểm soát thiết bị/app đã đăng ký secret TOTP/HOTP;
-- nhận được tin nhắn hoặc email gửi tới kênh đã đăng ký;
-- truy cập được một thiết bị hoặc ứng dụng đã được liên kết với tài khoản;
-- đang hoàn tất một giao dịch xác minh cụ thể còn hiệu lực.
+- controls the device/app holding a registered TOTP/HOTP secret;
+- received a message or email sent to a registered channel;
+- has access to a device or app linked to the account;
+- is completing a specific active verification transaction.
 
-Mã **không tự chứng minh** người nhập là chủ thể ngoài đời thực, không bảo đảm kênh nhận mã chưa bị chiếm, không cấp quyền cho mọi hành động và không chống phishing chỉ vì nó hết hạn nhanh.
+A code **does not by itself prove** the person typing it is a real-world legal subject, does not guarantee the delivery channel is uncompromised, does not authorize all actions, and does not become phishing-resistant merely because it expires quickly.
 
-## 2. Phân biệt các loại one-time code
+## 2. Distinguishing types of one-time codes
 
-| Loại mã | Nơi tạo | Nguồn tin cậy chính | Đặc điểm và giới hạn |
+| Code type | Where generated | Primary trust anchor | Characteristics and limits |
 | --- | --- | --- | --- |
-| **HOTP** | Authenticator và verifier cùng tính toán | Secret chia sẻ và counter | Không phụ thuộc đồng hồ; cần đồng bộ counter và chống chấp nhận lại |
-| **TOTP** | Authenticator và verifier cùng tính toán | Secret chia sẻ và thời gian | Thuận tiện khi offline; có cửa sổ thời gian và nguy cơ phishing/replay trong cửa sổ |
-| **SMS OTP** | Máy chủ | Máy chủ sinh mã và số điện thoại/kênh viễn thông | Dễ triển khai; có SIM swap, chuyển hướng tin nhắn, phishing và phụ thuộc mạng |
-| **Email code** | Máy chủ | Máy chủ sinh mã và hộp thư | Dễ tiếp cận; phụ thuộc bảo mật email, forwarding, session email và phishing |
-| **Recovery code** | Máy chủ lúc thiết lập hoặc đổi phương thức | Secret dự phòng được cấp và lưu bởi người dùng | Thường dùng ít lần hoặc một lần; cần bảo vệ như credential có giá trị cao |
-| **Magic link** | Máy chủ | Token ngẫu nhiên trong URL và hộp thư/kênh nhận | Là bearer token; người giữ link có thể hoàn tất đăng nhập nếu chưa bị ràng buộc thêm |
+| **HOTP** | Computed identically by authenticator and verifier | Shared secret and counter | Clock-independent; requires counter synchronization and replay prevention |
+| **TOTP** | Computed identically by authenticator and verifier | Shared secret and time | Convenient offline; has a validity window with phishing/replay risk inside that window |
+| **SMS OTP** | Server | Server-generated code and phone number/telecom channel | Easy to deploy; exposed to SIM swap, message interception, phishing, and carrier availability |
+| **Email code** | Server | Server-generated code and mailbox | Accessible; depends on email security, forwarding, email sessions, and phishing resistance |
+| **Recovery code** | Server during setup or method changes | Backup secret issued to and stored by the user | Typically few-time or single-use; must be protected like a high-value credential |
+| **Magic link** | Server | Random token in URL and mailbox/receiving channel | A bearer token; whoever holds the link can complete sign-in unless further bound |
 
-Tên gọi “OTP” không nên làm mờ cách xác minh. Ví dụ, mã TOTP do app tạo không cần tin nhắn từ máy chủ, trong khi mã SMS thường là giá trị ngẫu nhiên do máy chủ phát hành. Một magic link không phải chuỗi số ngắn nhưng vẫn có thể là **bằng chứng dùng một lần**.
+The label "OTP" should not obscure how verification works. For instance, an app-generated TOTP needs no server message, whereas an SMS code is typically a server-issued random value. A magic link is not a short digit string yet can still serve as **single-use proof**.
 
-## 3. HOTP: mã dựa trên bộ đếm
+## 3. HOTP: counter-based codes
 
-**HOTP (HMAC-based One-Time Password)** dùng secret chia sẻ giữa authenticator và verifier cùng với một bộ đếm. Về khái quát, thuật toán tạo mã bằng HMAC, sau đó rút gọn kết quả thành số có số chữ số đã cấu hình.
+**HOTP (HMAC-based One-Time Password)** uses a shared secret between authenticator and verifier together with a counter. Conceptually, the algorithm computes an HMAC and dynamically truncates the result to a configured number of digits.
 
 `````````
 HOTP(secret, counter):
@@ -62,45 +62,45 @@ HOTP(secret, counter):
     return binary_code mod 10^digits
 `````````
 
-Authenticator tăng counter khi tạo mã. Verifier cần tìm mã trong một **look-ahead window** có giới hạn để xử lý trường hợp người dùng bấm tạo mã nhiều lần hoặc hai bên lệch counter.
+The authenticator increments the counter whenever it generates a code. The verifier searches within a bounded **look-ahead window** to handle cases where a user generates multiple unused codes or counters drift.
 
-### Ưu điểm
+### Advantages
 
-- Không cần đồng hồ chính xác hoặc kết nối mạng tại thời điểm tạo mã.
-- Phù hợp với một số token phần cứng hoặc thiết bị tạo mã độc lập.
+- Requires neither an accurate clock nor network connectivity when generating codes.
+- Fits certain hardware tokens or standalone code-generating devices.
 
-### Rủi ro và vận hành
+### Risks and operations
 
-- Nếu verifier chấp nhận counter đã dùng, cùng mã có thể bị replay.
-- Nếu look-ahead window quá rộng, kẻ tấn công có nhiều cơ hội đoán hơn.
-- Nếu counter lệch, người dùng có thể bị từ chối; cần cơ chế đồng bộ có giới hạn.
-- Secret phải được bảo vệ, vì người có secret và counter có thể tạo mã hợp lệ.
+- If the verifier accepts an already-used counter, the same code can be replayed.
+- If the look-ahead window is too wide, attackers gain more guessing opportunities.
+- If counters drift too far, legitimate users get rejected; bounded resynchronization is needed.
+- The secret must be protected, since anyone holding the secret and counter can generate valid codes.
 
-Khi xác minh thành công, verifier cần cập nhật counter đã chấp nhận **một cách nguyên tử**. Hai request đồng thời không được cùng tiêu thụ một counter.
+Upon successful verification, the verifier must update the accepted counter **atomically**. Two concurrent requests must never consume the same counter.
 
-## 4. TOTP: mã dựa trên thời gian
+## 4. TOTP: time-based codes
 
-**TOTP (Time-based One-Time Password)** là HOTP dùng một giá trị thời gian được chia thành các bước cố định thay cho counter do người dùng tăng. Authenticator và verifier cần có cùng secret, cùng thuật toán, số chữ số và tham số bước thời gian.
+**TOTP (Time-based One-Time Password)** is HOTP using a time value divided into fixed steps instead of a user-incremented counter. Authenticator and verifier must share the same secret, algorithm, digit count, and time-step parameters.
 
-Khái quát:
+Overview:
 
 `````````
 time_counter = floor((current_unix_time - T0) / time_step)
 code = HOTP(shared_secret, time_counter)
 `````````
 
-Một số ứng dụng phổ biến dùng bước thời gian 30 giây, nhưng đó là cấu hình thường gặp chứ không phải quy tắc duy nhất. Mã có thể được chấp nhận trong cửa sổ gồm bước hiện tại và một số bước lân cận để bù lệch đồng hồ.
+Many common apps use a 30-second time step, though that is a frequent configuration rather than a universal rule. Codes may be accepted across a window covering the current step and adjacent steps to tolerate clock drift.
 
-### Luồng xác minh TOTP
+### TOTP verification flow
 
-1. Khi enrollment, máy chủ tạo secret ngẫu nhiên có độ mạnh phù hợp và cung cấp qua một kênh đăng ký an toàn.
-2. Người dùng quét QR hoặc nhập secret vào authenticator app.
-3. Máy chủ lưu secret trong kho được bảo vệ; không lưu mã TOTP hiện tại như thể nó là password hash.
-4. Khi đăng nhập, máy chủ xác định tài khoản và lấy secret đúng của authenticator đã đăng ký.
-5. Verifier tính các mã trong cửa sổ thời gian cho phép và so sánh với mã người dùng gửi.
-6. Nếu hợp lệ, máy chủ kiểm tra mã/bước thời gian đã được chấp nhận trước đó chưa, ghi nhận tiêu thụ nguyên tử và cập nhật giao dịch xác thực.
+1. At enrollment, the server generates a sufficiently strong random secret and delivers it over a secure enrollment channel.
+2. The user scans a QR code or enters the secret into an authenticator app.
+3. The server stores the secret in protected storage; do not store current TOTP outputs as if they were password hashes.
+4. At sign-in, the server identifies the account and retrieves the secret for the registered authenticator.
+5. The verifier computes codes within the allowed time window and compares against the submitted code.
+6. If valid, the server checks whether that code/time step was previously accepted, records atomic consumption, and updates the authentication transaction.
 
-### Ví dụ pseudocode
+### Pseudocode example
 
 `````````
 verifyTotp(account, submittedCode, transaction):
@@ -126,29 +126,29 @@ verifyTotp(account, submittedCode, transaction):
     return FACTOR_VERIFIED
 `````````
 
-Đây là mã giả; thư viện TOTP nên được chọn và kiểm thử thay vì tự viết thuật toán mật mã. Trong hệ thống phân tán, thao tác đánh dấu step đã dùng cần có tính nguyên tử hoặc cơ chế đồng bộ tương đương để tránh hai node chấp nhận cùng mã.
+This is pseudocode; choose and test an established TOTP library rather than writing cryptographic algorithms yourself. In distributed systems, marking a step consumed must be atomic or equivalently synchronized so two nodes do not accept the same code.
 
-### Vì sao TOTP vẫn có thể bị phishing?
+### Why can TOTP still be phished?
 
-Người dùng có thể bị dụ nhập mã TOTP vào website giả. Kẻ tấn công chuyển tiếp mã ngay lập tức tới website thật trước khi mã hết hạn. Vì vậy:
+Users can be tricked into typing a TOTP code into a spoofed website. Attackers immediately relay the code to the real website before it expires. Thus:
 
-- TOTP có thể chống một số hình thức đánh cắp mật khẩu đơn thuần;
-- TOTP có thể giúp giảm rủi ro so với chỉ mật khẩu;
-- TOTP **không ràng buộc bằng chứng với origin của website** như WebAuthn;
-- hạn dùng ngắn không tự biến TOTP thành phishing-resistant.
+- TOTP helps mitigate basic password-only theft;
+- TOTP reduces risk compared to passwords alone;
+- TOTP **does not bind proof to the website's origin** the way WebAuthn does;
+- short expiration does not automatically make TOTP phishing-resistant.
 
-## 5. Mã do máy chủ tạo: SMS và email
+## 5. Server-generated codes: SMS and email
 
-Với SMS OTP hoặc email code, máy chủ tạo một giá trị ngẫu nhiên, gắn với tài khoản và mục đích, sau đó gửi qua kênh đã đăng ký.
+With SMS OTPs or email codes, the server generates a random value, binds it to the account and purpose, and sends it over a registered channel.
 
-### Vòng đời mã
+### Code lifecycle
 
-1. Người dùng yêu cầu đăng nhập hoặc xác minh một hành động.
-2. Máy chủ tạo challenge ID và mã ngẫu nhiên bằng **cryptographically secure random number generator (CSPRNG)**.
-3. Mã được liên kết với account, purpose, transaction, thời điểm hết hạn và số lần thử tối đa.
-4. Máy chủ gửi mã qua kênh đã đăng ký, không dùng địa chỉ/số điện thoại tùy ý do client vừa nhập làm bằng chứng sở hữu.
-5. Người dùng nhập mã; verifier kiểm tra đúng giao dịch, còn hạn, chưa dùng, chưa vượt số lần thử và mã khớp.
-6. Nếu thành công, mã được tiêu thụ nguyên tử và giao dịch chuyển sang trạng thái đã xác minh.
+1. The user requests sign-in or verification of an action.
+2. The server generates a challenge ID and random code using a **cryptographically secure random number generator (CSPRNG)**.
+3. The code is bound to account, purpose, transaction, expiration timestamp, and max attempts.
+4. The server sends the code to a registered channel—never treat an arbitrary client-entered address/phone number as proof of ownership.
+5. The user enters the code; the verifier checks matching transaction, expiration, unused status, attempt limit, and code match.
+6. On success, the code is consumed atomically and the transaction moves to verified.
 
 ### Pseudocode
 
@@ -190,298 +190,298 @@ verifyServerCode(account, challengeId, submittedCode, purpose):
     return FACTOR_VERIFIED
 `````````
 
-Đây là pseudocode khái niệm. Với mã ngắn chỉ có một triệu khả năng nếu dùng 6 chữ số, một hash thông thường không tự bảo vệ được dữ liệu khi database bị lộ và attacker có thể thử offline. Cần cân nhắc HMAC/pepper được giữ ngoài database, TTL ngắn, giới hạn thử chặt và bảo vệ secret của dịch vụ. Không log mã ở bất kỳ bước nào.
+This is conceptual pseudocode. For a short 6-digit code with only one million possibilities, a plain unsalted hash will not protect stored data if the database is leaked and an attacker tests offline. Consider HMAC/pepper kept outside the database, short TTLs, strict attempt limits, and protecting service secrets. Never log codes at any step.
 
-### SMS OTP: những giới hạn cần biết
+### SMS OTP: known limitations
 
-- **SIM swap/port-out:** Kẻ tấn công chiếm quyền số điện thoại bằng cách thao túng nhà mạng hoặc quy trình chuyển mạng.
-- **SMS forwarding/interception:** Tin nhắn có thể bị chuyển tiếp, đọc trên thiết bị bị chiếm hoặc lộ qua bản sao lưu.
-- **Phishing/AiTM:** Người dùng nhập mã vào trang giả, kẻ tấn công chuyển tiếp ngay.
-- **SS7/telecom weaknesses:** Hạ tầng viễn thông và định tuyến tin nhắn có những rủi ro ngoài quyền kiểm soát ứng dụng.
-- **Delivery failure:** Mất sóng, roaming, chậm tin nhắn hoặc số điện thoại thay đổi.
+- **SIM swap/port-out:** Attackers seize control of a phone number by manipulating carriers or number-porting workflows.
+- **SMS forwarding/interception:** Messages can be forwarded, read on a compromised device, or exposed via backups.
+- **Phishing/AiTM:** Users enter codes on spoofed pages and attackers relay them immediately.
+- **SS7/telecom weaknesses:** Telecom routing and signaling infrastructure carry risks outside application control.
+- **Delivery failure:** Dead zones, roaming, delayed messages, or changed phone numbers.
 
-SMS có thể hữu ích như phương thức dự phòng hoặc trong môi trường có ràng buộc thiết bị hạn chế, nhưng không nên được coi là lựa chọn mạnh nhất cho tài khoản quản trị hoặc hành động rủi ro cao.
+SMS can be useful as a fallback or in constrained device environments, but should not be treated as the strongest option for administrative accounts or high-risk actions.
 
-### Email code: những giới hạn cần biết
+### Email codes: known limitations
 
-- Email account có thể đã bị chiếm, mật khẩu dùng lại hoặc session email bị đánh cắp.
-- Hộp thư có thể tự động forward mã tới nơi khác.
-- Link/mã trong email có thể bị lộ qua thiết bị, extension, notification preview hoặc hệ thống phân tích.
-- Nếu email vừa được thay đổi bằng một luồng yếu, nó không nên lập tức trở thành kênh recovery đáng tin.
+- The email account may already be compromised via password reuse or stolen email sessions.
+- The mailbox may auto-forward codes elsewhere.
+- Links/codes in emails can leak through devices, browser extensions, notification previews, or analytics.
+- If an email was recently changed via a weak flow, it should not immediately serve as a trusted recovery channel.
 
-Email code chứng minh khả năng truy cập hộp thư tại thời điểm đó theo mô hình hệ thống, **không tự chứng minh danh tính pháp lý** và không nên thay thế các biện pháp mạnh hơn cho thao tác nhạy cảm.
+An email code proves mailbox access at that moment under the system's model; it **does not by itself prove legal identity** and should not replace stronger controls for sensitive operations.
 
-## 6. Passwordless bằng one-time code
+## 6. Passwordless sign-in with one-time codes
 
-**Passwordless** nghĩa là người dùng không phải cung cấp mật khẩu trong luồng đăng nhập đó. Mã một lần có thể được dùng để hoàn tất đăng nhập nếu kênh nhận mã đã được đăng ký và verifier kiểm tra đúng quy trình.
+**Passwordless** means the user does not have to supply a password during that login flow. A one-time code can complete login if the receiving channel is already registered and the verifier enforces proper validation.
 
-Ví dụ: Người dùng nhập email, máy chủ gửi mã vào hộp thư đã xác minh, người dùng nhập mã và nhận session. Cách này giảm việc tạo và nhớ password, nhưng mức assurance phụ thuộc **bảo mật của hộp thư, quy trình enrollment, mã và session**.
+For example, the user enters an email, the server sends a code to the verified mailbox, and the user enters the code to receive a session. This reduces password creation and memorization, but assurance depends on **mailbox security, enrollment flows, code protections, and session management**.
 
 ### Email one-time code flow
 
 `````````
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant A as Authentication service
     participant DB as Account / challenge store
     participant M as Email provider
-    U->>B: Nhập email
-    B->>A: Yêu cầu gửi mã
-    A->>DB: Kiểm tra account, trạng thái và rate limit
-    A->>DB: Tạo challenge gắn account + purpose + TTL
-    A->>M: Gửi mã tới email đã đăng ký
-    M-->>U: Email chứa mã
-    U->>B: Nhập mã
-    B->>A: Gửi challenge ID và mã
-    A->>DB: Kiểm tra mã, hạn dùng, số lần thử và consumed
-    A->>DB: Tiêu thụ challenge một lần
-    A->>DB: Kiểm tra account vẫn ACTIVE
-    A-->>B: Tạo cookie phiên an toàn
+    U->>B: Enter email
+    B->>A: Request code
+    A->>DB: Check account, status, and rate limits
+    A->>DB: Create challenge bound to account + purpose + TTL
+    A->>M: Send code to registered email
+    M-->>U: Email containing code
+    U->>B: Enter code
+    B->>A: Submit challenge ID and code
+    A->>DB: Verify code, expiry, attempt count, and consumed status
+    A->>DB: Consume challenge once
+    A->>DB: Verify account is still ACTIVE
+    A-->>B: Create secure session cookie
 `````````
 
-### Điều kiện cần ràng buộc
+### Required bindings and conditions
 
-- Mã gắn với **một tài khoản và một mục đích cụ thể**, ví dụ login, verify email, đổi recovery address hoặc xác nhận hành động.
-- Challenge ID phải khó đoán và không thể dùng để suy ra mã.
-- Mã có TTL ngắn phù hợp, số lần thử tối đa, giới hạn gửi lại và chống gửi spam.
-- Resend phải tạo challenge mới hoặc thay thế challenge cũ theo quy tắc rõ; không để nhiều mã cùng có hiệu lực vô hạn.
-- Thành công phải **tiêu thụ một lần** và không thể hoàn tất hai session từ cùng challenge.
-- Sau khi xác minh, máy chủ kiểm tra trạng thái account, risk policy và chỉ phát session nếu điều kiện đầy đủ.
-- Không cho phép đổi email nhận mã rồi dùng mã vừa gửi để chứng minh email mới đã được liên kết an toàn.
+- Bind the code to **one account and one specific purpose**, such as login, email verification, recovery address change, or action confirmation.
+- Challenge IDs must be unpredictable and must not reveal or derive the code.
+- Enforce an appropriate short TTL, maximum attempts, resend limits, and spam protection.
+- Resending must create a fresh challenge or replace the prior challenge under clear rules; never leave unlimited codes active simultaneously.
+- Success must perform **single-use consumption** and never mint two sessions from the same challenge.
+- After verification, the server checks account status and risk policy, issuing a session only if all conditions pass.
+- Never allow changing a delivery email and immediately using the code sent there as proof that the new email is securely linked.
 
-### Magic link khác mã nhập tay ở đâu?
+### How do magic links differ from manually entered codes?
 
-Magic link chứa token trong URL. Khi người dùng bấm link, browser gửi token đến server. Token là **bearer credential**: người giữ được token có thể sử dụng nếu nó chưa hết hạn/chưa bị tiêu thụ. Một số hệ thống dùng cơ chế prefetch của email scanner hoặc link preview, có thể vô tình mở link trước người dùng.
+A magic link embeds a token in a URL. When clicked, the browser sends the token to the server. The token is a **bearer credential**: anyone holding it can use it while unexpired/unconsumed. Some systems run email-scanner prefetching or link previews that may accidentally open the link before the user does.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Token đủ ngẫu nhiên, ngắn hạn, một lần và gắn đúng account/purpose.
-- Cân nhắc bước xác nhận bổ sung trên trang đích, tránh tiêu thụ token chỉ bởi một GET request tự động.
-- Không để token xuất hiện trong analytics, referrer, log truy cập hoặc trang bên thứ ba.
-- Dùng HTTPS, hạn chế script/third-party resource trên trang xử lý token và đặt chính sách referrer phù hợp.
-- Sau khi hoàn tất, tạo session mới và làm sạch URL khỏi token.
+- Make tokens sufficiently random, short-lived, single-use, and bound to the right account/purpose.
+- Consider an extra confirmation step on the landing page to avoid consuming tokens on an automated GET request.
+- Keep tokens out of analytics, referrers, access logs, or third-party pages.
+- Use HTTPS, restrict scripts/third-party resources on token-handling pages, and set an appropriate referrer policy.
+- Upon completion, create a fresh session and scrub the token from the URL.
 
-## 7. Chống brute force, replay và lạm dụng gửi mã
+## 7. Preventing brute force, replay, and code-sending abuse
 
-Mã ngắn có không gian đoán hữu hạn. Với mã 6 chữ số, có 1.000.000 giá trị có thể; nếu attacker có thể thử nhiều lần hoặc yêu cầu mã liên tục, rủi ro tăng nhanh.
+Short codes have a small guessing space. With 6 digits, there are only 1,000,000 possible values; if an attacker can submit many guesses or repeatedly request fresh codes, risk climbs quickly.
 
-### Các lớp giới hạn
+### Layers of limits
 
-| Kiểm soát | Mục đích | Lưu ý |
+| Control | Purpose | Notes |
 | --- | --- | --- |
-| **Per-challenge attempt limit** | Giới hạn số lần đoán cho một mã | Không reset chỉ bằng cách reload trang |
-| **Per-account throttling** | Hạn chế thử liên tục vào một tài khoản | Tránh khóa vĩnh viễn dễ bị DoS |
-| **Per-IP/device/risk throttling** | Phát hiện phân tán và tự động hóa | Không phụ thuộc duy nhất IP vì NAT/VPN/mobile |
-| **Send rate limit** | Ngăn SMS/email bombing và tiêu tốn chi phí | Giới hạn resend và số kênh |
-| **Challenge expiration** | Thu hẹp thời gian mã có thể bị lạm dụng | TTL ngắn nhưng đủ cho trải nghiệm và độ trễ |
-| **Single-use consumption** | Chặn replay sau thành công | Cần atomic update/transaction |
-| **Purpose binding** | Chặn mã login dùng cho hành động khác | Mỗi action có challenge/transaction riêng |
-| **Risk-based step-up** | Tăng bảo vệ khi có tín hiệu bất thường | Không dùng risk score không giải thích được làm lý do duy nhất |
+| **Per-challenge attempt limit** | Caps guesses against a single code | Never reset simply by reloading the page |
+| **Per-account throttling** | Limits repeated attempts against an account | Avoid permanent lockouts easy to abuse for DoS |
+| **Per-IP/device/risk throttling** | Detects distributed and automated attacks | Never rely solely on IP due to NAT/VPN/mobile |
+| **Send rate limit** | Prevents SMS/email bombing and cost exhaustion | Limit resends and active channels |
+| **Challenge expiration** | Shrinks the window where a code can be abused | Short TTL yet tolerant of UX and delivery lag |
+| **Single-use consumption** | Blocks replay after success | Requires atomic update/transaction |
+| **Purpose binding** | Stops login codes from authorizing other actions | Distinct challenge/transaction per action |
+| **Risk-based step-up** | Adds protection on anomalous signals | Never rely on an unexplainable risk score as the sole justification |
 
-### Replay và race condition
+### Replay and race conditions
 
-Một lỗi phổ biến là:
+A common bug looks like this:
 
-1. Request A đọc challenge thấy chưa tiêu thụ.
-2. Request B cũng đọc cùng trạng thái.
-3. Cả hai cùng xác minh mã đúng.
-4. Cả hai cùng tạo session trước khi trạng thái consumed được lưu.
+1. Request A reads the challenge and sees it unconsumed.
+2. Request B reads the same state.
+3. Both verify the code as valid.
+4. Both create sessions before the consumed flag is saved.
 
-Giải pháp là kiểm tra và tiêu thụ challenge trong một transaction hoặc compare-and-swap nguyên tử, bảo đảm **chỉ một request chuyển được trạng thái PENDING → CONSUMED**. Các request tiếp theo nhận kết quả replay/đã dùng.
+The fix is checking and consuming the challenge inside an atomic transaction or compare-and-swap, ensuring **only one request can transition `PENDING -> CONSUMED`**. Subsequent requests receive a replay/already-used rejection.
 
-### Không chỉ giới hạn nhập mã
+### Don't limit only code entry
 
-Kẻ tấn công có thể lạm dụng endpoint gửi mã để:
+Attackers can abuse code-sending endpoints to:
 
-- Gửi hàng nghìn tin nhắn hoặc email làm phiền nạn nhân.
-- Làm cạn ngân sách SMS provider.
-- Dò xem email/số điện thoại có tài khoản hay không.
-- Gây lockout hoặc làm nhiễu tín hiệu bảo mật.
+- Flood victims with thousands of SMS messages or emails.
+- Exhaust SMS provider budgets.
+- Probe whether an email or phone number has an account.
+- Trigger lockouts or pollute security telemetry.
 
-Vì vậy, rate limit phải áp dụng cả **issue, resend và verify**, có giám sát chi phí và phản hồi nhất quán để tránh account enumeration.
+Therefore, rate limits must cover **issue, resend, and verify**, paired with cost monitoring and consistent responses to prevent account enumeration.
 
-## 8. One-time code và phishing resistance
+## 8. One-time codes and phishing resistance
 
-One-time code thông thường là **phishing-vulnerable**: người dùng có thể bị dụ nhập mã vào website giả. Attacker có thể chuyển tiếp mã đến website thật trước khi mã hết hạn, sau đó lấy session hoặc hoàn tất đăng nhập.
+Standard one-time codes are **phishing-vulnerable**: users can be tricked into typing codes into spoofed sites. Attackers can relay codes to the real site before expiration, then capture the session or complete sign-in.
 
-| Phương thức | Chống phishing ở mức giao thức? | Lý do |
+| Method | Protocol-level phishing resistance? | Reason |
 | --- | --- | --- |
-| Password + SMS OTP | Không | Credential/mã có thể được chuyển tiếp |
-| Password + TOTP | Không | Mã TOTP không gắn với origin của website |
-| Email code / magic link | Không mặc định | Token/mã có thể bị chuyển tiếp hoặc chiếm qua hộp thư |
-| Push approval chung | Không mặc định | Người dùng có thể phê duyệt nhầm yêu cầu do attacker tạo |
-| Passkey/WebAuthn đúng cấu hình | Có khả năng chống phishing mạnh | Assertion gắn với RP ID/origin và challenge |
+| Password + SMS OTP | No | Credentials/codes can be relayed |
+| Password + TOTP | No | TOTP codes are not bound to the website's origin |
+| Email code / magic link | Not by default | Tokens/codes can be relayed or seized via the mailbox |
+| Generic push approval | Not by default | Users may accidentally approve attacker-triggered requests |
+| Properly configured passkey/WebAuthn | Strong phishing resistance | Assertions bind to RP ID/origin and challenge |
 
-Đối với tài khoản quản trị, hệ thống tài chính hoặc hành động nhạy cảm, nên ưu tiên phương thức chống phishing như passkey/WebAuthn hoặc security key đáp ứng yêu cầu. Nếu phải dùng OTP làm dự phòng, cần giới hạn chức năng, giám sát rủi ro và tránh tuyên bố rằng phương thức này chống phishing.
+For administrative accounts, financial systems, or sensitive operations, prefer phishing-resistant methods like passkeys/WebAuthn or compliant security keys. When OTP must remain as a fallback, restrict privileged capabilities, monitor risk, and never claim the method is phishing-resistant.
 
-**Number matching** trong push MFA giúp người dùng đối chiếu yêu cầu đang hiển thị, giảm phê duyệt nhầm; nhưng không tự biến mọi push flow thành giao thức chống phishing. **Transaction signing** hoặc cơ chế ràng buộc ý định giao dịch có thể cần thiết cho các thao tác giá trị cao.
+**Number matching** in push MFA helps users match the displayed prompt to their login screen, reducing accidental approvals; however, it does not turn every push flow into a phishing-resistant protocol. **Transaction signing** or explicit intent-binding mechanisms may be required for high-value operations.
 
-## 9. Enrollment, thay đổi kênh và khôi phục
+## 9. Enrollment, channel changes, and recovery
 
-One-time code chỉ đáng tin khi **kênh hoặc authenticator đã được liên kết an toàn** với tài khoản.
+A one-time code is only as trustworthy as **how securely the channel or authenticator was linked** to the account.
 
-### Enrollment TOTP
+### TOTP enrollment
 
-1. Yêu cầu người dùng xác thực bằng phương thức hiện có hoặc quy trình tạo tài khoản đáng tin.
-2. Tạo secret ngẫu nhiên đủ mạnh và hiển thị QR/secret trong phiên enrollment được bảo vệ.
-3. Yêu cầu người dùng nhập mã TOTP đầu tiên để chứng minh đã thiết lập đúng authenticator.
-4. Chỉ sau khi mã hợp lệ mới đánh dấu authenticator active.
-5. Thông báo việc thêm authenticator; cung cấp quy trình quản lý và thu hồi.
+1. Require the user to authenticate with an existing method or a trusted account-creation flow.
+2. Generate a sufficiently strong random secret and display the QR/secret inside a protected enrollment session.
+3. Require the user to submit their first TOTP code to prove the authenticator is configured properly.
+4. Mark the authenticator active only after the code validates.
+5. Send a notification about the new authenticator; provide management and revocation controls.
 
-Secret TOTP là **shared secret**: server cần dùng nó để xác minh mã. Vì vậy phải bảo vệ trong kho secret, hạn chế truy cập, mã hóa khi lưu và không đưa vào log. QR enrollment cũng chứa secret, nên không gửi qua analytics, screenshot service hoặc kênh không tin cậy.
+TOTP secrets are **shared secrets**: the server needs them to verify codes. Store them in protected secret storage, restrict access, encrypt at rest, and never log them. Enrollment QR payloads also contain the secret, so keep them out of analytics, screenshot services, or untrusted channels.
 
-### Đổi số điện thoại/email
+### Changing phone numbers/emails
 
-Không nên chỉ yêu cầu mã gửi tới **địa chỉ/số mới do người dùng vừa nhập** rồi coi đó là bằng chứng đủ để thay kênh. Một luồng an toàn hơn:
+Never rely solely on sending a code to the **newly entered address/number** as sufficient proof to swap channels. A safer flow:
 
-- Xác minh quyền kiểm soát tài khoản bằng phương thức hiện có hoặc step-up phù hợp.
-- Xác minh kênh mới và gắn nó với đúng account.
-- Thông báo qua kênh cũ hoặc kênh độc lập khi phù hợp.
-- Có thời gian chờ/kiểm tra rủi ro cho thay đổi nhạy cảm nếu chính sách yêu cầu.
-- Thu hồi kênh cũ khi thay đổi đã được xác nhận và cập nhật audit.
+- Verify account control using an existing method or appropriate step-up.
+- Verify the new channel and bind it to the right account.
+- Notify the old channel or an independent channel where appropriate.
+- Apply waiting periods/risk checks for sensitive changes if policy requires.
+- Revoke the old channel once the change is confirmed and record an audit log.
 
-### Recovery code
+### Recovery codes
 
-Recovery code thường được tạo một lần và cung cấp cho người dùng lưu ở nơi an toàn. Mỗi mã cần:
+Recovery codes are typically generated once and given to the user for safekeeping. Each code must:
 
-- Đủ ngẫu nhiên và khó đoán;
-- Gắn với đúng tài khoản và mục đích recovery;
-- Có thể dùng một lần, được tiêu thụ nguyên tử;
-- Được lưu ở server dưới dạng verifier bảo vệ phù hợp;
-- Có thể thu hồi/tạo lại một bộ mới sau khi dùng;
-- Không hiển thị lại toàn bộ sau lần cấp đầu và không ghi log.
+- Be sufficiently random and unpredictable;
+- Bind to the specific account and recovery purpose;
+- Be single-use and consumed atomically;
+- Be stored server-side as an appropriately protected verifier;
+- Be revocable/regenerable as a new set after use;
+- Never be displayed in full again after initial issuance and never logged.
 
-Recovery code là **credential dự phòng**. Nếu bị lộ, attacker có thể chiếm tài khoản; do đó cần thông báo khi sử dụng, theo dõi bất thường và khuyến nghị thay bộ mã sau sự kiện.
+Recovery codes are **backup credentials**. If leaked, attackers can take over the account; therefore send alerts when used, monitor anomalies, and recommend rotating the code set afterward.
 
-### Tài khoản bị disable
+### Disabled accounts
 
-Mã đúng không được tự động vượt qua trạng thái tài khoản. Verifier phải kiểm tra trạng thái hiện hành trước khi phát session/token. Password reset, email code, SMS OTP hay recovery code không tự chuyển DISABLED thành ACTIVE; kích hoạt lại cần một quyết định có thẩm quyền riêng.
+A valid code must never bypass account status. Verifiers must check current account state before issuing sessions/tokens. Password resets, email codes, SMS OTPs, or recovery codes must not automatically flip `DISABLED` to `ACTIVE`; reactivation requires a separate authorized decision.
 
-## 10. Quản lý session sau khi mã hợp lệ
+## 10. Managing sessions after a valid code
 
-Xác minh one-time code thành công chỉ là một sự kiện authentication. Ứng dụng thường tạo **session cookie** hoặc phát token cho những request tiếp theo.
+Verifying a one-time code is strictly an authentication event. The application usually sets a **session cookie** or issues tokens for subsequent requests.
 
-Với web session:
+For web sessions:
 
-- Session ID phải ngẫu nhiên, khó đoán và được tạo mới sau khi xác thực thành công.
-- Cookie thường cần Secure, HttpOnly, SameSite phù hợp và phạm vi Domain/Path hẹp.
-- Có idle timeout và absolute timeout phù hợp với mức rủi ro.
-- Có khả năng thu hồi khi logout, đổi credential, mất thiết bị, account disable hoặc phát hiện session compromise.
-- Chống CSRF nếu cookie được trình duyệt tự động gửi; SameSite giúp giảm một số tình huống nhưng không thay thế mọi kiểm soát.
+- Session IDs must be random, unpredictable, and regenerated after successful authentication.
+- Cookies typically need `Secure`, `HttpOnly`, appropriate `SameSite`, and narrow `Domain`/`Path` scope.
+- Enforce idle and absolute timeouts aligned with risk.
+- Support revocation on logout, credential changes, lost devices, account disablement, or suspected session compromise.
+- Enforce CSRF protection when cookies are auto-sent by browsers; `SameSite` helps in some scenarios but does not replace all controls.
 
-Với access token:
+For access tokens:
 
-- Giới hạn audience, scope và thời hạn.
-- Không để bearer token trong URL hoặc log.
-- Có chiến lược refresh rotation/revocation phù hợp.
-- API kiểm tra chữ ký, issuer, audience, thời hạn, trạng thái tài khoản và quyền theo tài nguyên.
+- Constrain audience, scope, and lifetime.
+- Never place bearer tokens in URLs or logs.
+- Use appropriate refresh rotation/revocation strategies.
+- APIs must verify signature, issuer, audience, expiration, account status, and per-resource permissions.
 
-**Không gửi mã OTP trong mỗi API request.** Mã dùng một lần chỉ phục vụ giao dịch xác thực/step-up; session/token được phát hành sau đó có vòng đời và cơ chế bảo vệ riêng.
+**Do not send OTP codes with every API request.** One-time codes serve only the authentication/step-up transaction; downstream sessions/tokens have their own lifecycle and protections.
 
-## 11. Thiết kế thông báo và xử lý lỗi
+## 11. Designing messages and error handling
 
-| Tình huống | Phản hồi người dùng | Xử lý phía server |
+| Scenario | User-facing response | Server-side handling |
 | --- | --- | --- |
-| Mã sai | “Mã không hợp lệ hoặc đã hết hạn” | Tăng attempt counter, áp rate limit |
-| Mã hết hạn | “Vui lòng yêu cầu mã mới” | Đánh dấu challenge expired |
-| Mã đã dùng | Có thể trả thông báo chung | Ghi nhận replay/consumed và từ chối |
-| Gửi mã quá thường xuyên | “Vui lòng chờ trước khi yêu cầu mã khác” | Áp send throttle và giám sát abuse |
-| Kênh không còn hợp lệ | Hướng dẫn recovery theo chính sách | Không tiết lộ quá nhiều về account/channel |
-| Tài khoản disabled | Thông báo theo policy | Không cấp session, không tự kích hoạt |
-| Provider SMS/email lỗi | “Không thể gửi mã lúc này” | Retry có giới hạn, theo dõi delivery và chi phí |
-| Verifier/database lỗi | “Không thể xác minh lúc này” | Không cho qua mặc định; log lỗi vận hành |
+| Wrong code | "Invalid or expired code" | Increment attempt counter, enforce rate limit |
+| Expired code | "Please request a new code" | Mark challenge expired |
+| Reused code | May return generic message | Record replay/consumed attempt and reject |
+| Requests too frequent | "Please wait before requesting another code" | Enforce send throttle and monitor abuse |
+| Channel no longer valid | Direct to recovery per policy | Avoid revealing excessive account/channel details |
+| Disabled account | Message per policy | Do not issue session, do not auto-reactivate |
+| SMS/email provider error | "Unable to send code right now" | Bounded retry, monitor delivery and cost |
+| Verifier/database error | "Unable to verify right now" | Fail closed (do not allow by default); log operational error |
 
-Thông báo không nên cho attacker biết chính xác một email/số điện thoại có tồn tại trong hệ thống. Tuy nhiên, sau khi người dùng đã xác thực đủ quyền, sản phẩm có thể hiển thị hướng dẫn hỗ trợ chi tiết hơn theo chính sách.
+Messages must not reveal to attackers whether a specific email or phone number exists in the system. However, once a user has authenticated with sufficient authority, the product may show more detailed support guidance per policy.
 
-## 12. Tình huống thiết kế: đăng nhập passwordless cho cổng nhân viên
+## 12. Design scenario: passwordless login for an employee portal
 
-Một doanh nghiệp triển khai cổng nhân viên với hai lựa chọn: email one-time code và passkey. Nhân viên mới được mời qua email; nhân viên hiện hữu có thể thêm passkey từ trang bảo mật. Hệ thống có thao tác nhạy cảm như thay đổi tài khoản nhận lương.
+An enterprise deploys an employee portal with two options: email one-time codes and passkeys. New hires are invited via email; existing employees can add passkeys from their security settings. The system includes sensitive operations such as changing payroll bank accounts.
 
-### Yêu cầu
+### Requirements
 
-- Không dùng mật khẩu truyền thống trong luồng login mặc định.
-- Mã email phải gắn với tài khoản đã được mời và mục đích login.
-- Không cho phép một mã được dùng hai lần hoặc tạo nhiều session khi request song song.
-- Thay đổi thông tin nhận lương phải có xác thực tăng cường và kiểm tra quyền nghiệp vụ.
-- Người dùng mất email phải có quy trình recovery được phê duyệt.
+- No traditional passwords in the default login flow.
+- Email codes must bind to the invited account and the login purpose.
+- Never allow a code to be used twice or mint multiple sessions on parallel requests.
+- Changing payroll details requires strengthened authentication and business authorization checks.
+- Users who lose email access must have an approved recovery workflow.
 
-### Luồng đề xuất
+### Proposed flow
 
-1. Người dùng nhập identifier; hệ thống phản hồi nhất quán để hạn chế account enumeration.
-2. Nếu account đã có passkey, ưu tiên WebAuthn và tạo challenge mới.
-3. Nếu dùng email code, server tạo challenge ngẫu nhiên, ràng buộc account/purpose, TTL và attempt limit; gửi đến email đã xác minh.
-4. Khi nhập mã, server xác minh, tiêu thụ challenge nguyên tử và kiểm tra account vẫn active.
-5. Chỉ sau khi hoàn tất verification mới tạo session cookie an toàn.
-6. Với thay đổi tài khoản nhận lương, yêu cầu step-up bằng passkey hoặc phương thức được chính sách chấp nhận; OTP email thông thường có thể không đủ.
-7. Nếu email bị mất, quy trình recovery xác minh người yêu cầu theo mức rủi ro và thông báo thay đổi qua kênh độc lập.
+1. The user enters an identifier; the system responds consistently to limit account enumeration.
+2. If the account already has a passkey, prefer WebAuthn and issue a fresh challenge.
+3. If using an email code, the server creates a random challenge bound to account/purpose, TTL, and attempt limit, sending it to the verified email.
+4. When the code is entered, the server validates it, consumes the challenge atomically, and checks that the account remains active.
+5. Only after verification succeeds does it create a secure session cookie.
+6. For changing payroll bank accounts, require step-up via passkey or another policy-approved method; standard email OTP may be insufficient.
+7. If email access is lost, recovery verifies the requester commensurate with risk and notifies via an independent channel.
 
-### Các chỉ số cần theo dõi
+### Metrics to monitor
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Code issue rate / resend rate | Có bị lạm dụng gửi mã hoặc gửi spam không |
-| Code verification success/failure | Tỷ lệ hoàn tất, sai mã, hết hạn và lỗi kỹ thuật |
-| Replay rejection count | Có request cố sử dụng lại challenge không |
-| Delivery latency/failure | Email provider có gửi kịp và ổn định không |
-| Recovery completion and abuse | Người dùng hợp lệ có khôi phục được không, có đường bypass không |
-| Passwordless method mix | Bao nhiêu login dùng passkey, bao nhiêu dùng email code |
-| Sensitive action step-up coverage | Hành động nhạy cảm nào đã có bằng chứng đủ mạnh |
+| Code issue rate / resend rate | Indicates code-sending abuse or spam |
+| Code verification success/failure | Tracks completion, wrong codes, expirations, and technical errors |
+| Replay rejection count | Shows requests attempting to reuse challenges |
+| Delivery latency/failure | Tracks email provider speed and reliability |
+| Recovery completion and abuse | Checks whether valid users can recover and whether bypasses exist |
+| Passwordless method mix | Share of logins using passkeys vs. email codes |
+| Sensitive action step-up coverage | Which sensitive actions have sufficiently strong evidence |
 
-Tỷ lệ hoàn tất cao không tự chứng minh an toàn. Nếu email code được sử dụng cho toàn bộ thao tác quản trị, hệ thống có thể thuận tiện nhưng assurance không đáp ứng mục tiêu chống phishing.
+High completion rates alone do not prove security. If email codes are used for every administrative operation, the system may be convenient yet fall short of phishing-resistant assurance goals.
 
-## 13. Bộ kiểm thử chấp nhận
+## 13. Acceptance test suite
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | How to test | Expected result |
 | --- | --- | --- |
-| **Mã hợp lệ** | Nhập đúng mã trong TTL và đúng purpose | Xác minh thành công, challenge bị tiêu thụ |
-| **Mã sai** | Thử giá trị khác | Từ chối và tăng attempt count |
-| **Mã hết hạn** | Nộp sau TTL | Từ chối |
-| **Mã dùng lại** | Gửi lại mã đã thành công | Từ chối replay |
-| **Hai request đồng thời** | Cùng gửi một mã hợp lệ | Chỉ một request tiêu thụ thành công |
-| **Sai tài khoản** | Dùng mã của account A cho B | Từ chối |
-| **Sai mục đích** | Dùng mã login cho đổi email | Từ chối |
-| **Resend** | Yêu cầu mã mới rồi thử mã cũ | Theo policy, mã cũ bị vô hiệu hóa hoặc có trạng thái rõ ràng |
-| **Brute force** | Thử quá số lần | Rate limit/chặn theo thời gian |
-| **SMS/email bombing** | Gửi liên tục yêu cầu mã | Send rate limit và cảnh báo |
-| **Account enumeration** | So sánh phản hồi identifier có/không tồn tại | Không rò rỉ rõ ràng qua nội dung hoặc thời gian |
-| **Phishing simulation** | Nhập mã vào trang giả và chuyển tiếp | Xác định giới hạn phishing của phương thức; không tuyên bố OTP chống phishing |
-| **TOTP clock drift** | Authenticator lệch thời gian trong giới hạn | Hành vi theo cửa sổ đã cấu hình |
-| **TOTP replay** | Gửi lại cùng mã/bước thời gian | Từ chối theo chính sách chống dùng lại |
-| **Recovery code reuse** | Dùng lại mã recovery đã tiêu thụ | Từ chối |
-| **Account disabled** | Nhập mã đúng cho account disabled | Không cấp session/token |
-| **Provider outage** | Làm SMS/email provider lỗi | Không bỏ qua verification; phản hồi và retry có giới hạn |
-| **Session after OTP** | Xác minh mã rồi kiểm tra cookie/session | Session mới, cookie an toàn, có TTL và thu hồi |
+| **Valid code** | Enter correct code within TTL and matching purpose | Verification succeeds; challenge is consumed |
+| **Wrong code** | Submit another value | Rejected and attempt count increments |
+| **Expired code** | Submit after TTL | Rejected |
+| **Reused code** | Resubmit a previously succeeded code | Rejected as replay |
+| **Two concurrent requests** | Submit the same valid code simultaneously | Only one request consumes successfully |
+| **Wrong account** | Use account A's code for B | Rejected |
+| **Wrong purpose** | Use login code for email change | Rejected |
+| **Resend** | Request a new code then try the old code | Per policy, old code is invalidated or state is clearly handled |
+| **Brute force** | Exceed attempt limit | Rate-limited/blocked temporarily |
+| **SMS/email bombing** | Send continuous code requests | Send rate limit triggers and alerts |
+| **Account enumeration** | Compare responses for existing vs. non-existing identifiers | No obvious leak via content or timing |
+| **Phishing simulation** | Enter code on spoofed page and relay | Clarifies method's phishing limit; never claim OTP is phishing-resistant |
+| **TOTP clock drift** | Skew authenticator clock within bounds | Behaves per configured window |
+| **TOTP replay** | Resubmit same code/time step | Rejected per anti-reuse policy |
+| **Recovery code reuse** | Reuse a consumed recovery code | Rejected |
+| **Account disabled** | Submit valid code for disabled account | No session/token issued |
+| **Provider outage** | Simulate SMS/email provider failure | Never bypass verification; bounded error and retry |
+| **Session after OTP** | Verify code then inspect cookie/session | Fresh session, secure cookies, TTL, and revocation |
 
-Kiểm thử phải diễn ra trên môi trường và tài khoản được phép. Các tình huống concurrency, replay và rate limit cần kiểm tra ở phía server, không chỉ thao tác thủ công qua giao diện.
+Testing must run in authorized environments with authorized accounts. Concurrency, replay, and rate-limit scenarios must be tested server-side, not just manually through the UI.
 
-## 14. Checklist triển khai one-time code
+## 14. One-time code implementation checklist
 
-- **Mục đích:** Mã dùng cho login, MFA, verify channel, recovery hay transaction confirmation? Có ràng buộc riêng từng purpose không?
-- **Nguồn tạo:** HOTP/TOTP hay mã server-generated? Secret và CSPRNG có được bảo vệ không?
-- **Enrollment:** Kênh nhận mã hoặc authenticator đã được liên kết với account bằng cách đáng tin chưa?
-- **Ràng buộc:** Mã gắn đúng account, transaction, purpose và challenge ID không?
-- **TTL và số lần thử:** Có thời hạn, giới hạn thử, giới hạn resend và chống enumeration không?
-- **Single-use:** Tiêu thụ mã có nguyên tử và chống race/replay không?
-- **Kênh truyền:** SMS/email có được đánh giá rủi ro SIM swap, mailbox compromise, forwarding và phishing không?
-- **Phishing resistance:** Phương thức có bị chuyển tiếp không? Hành động nhạy cảm có nên dùng passkey/WebAuthn thay thế không?
-- **Session/token:** Chỉ phát session sau verification đầy đủ? Có cookie/token bảo vệ, TTL, revocation và authorization riêng không?
-- **Recovery:** Recovery code và đổi kênh có assurance phù hợp, thông báo và audit không?
-- **Account lifecycle:** Account disabled hoặc credential revoked có bị từ chối không?
-- **Telemetry:** Có ghi kết quả và reason code mà không lưu OTP, secret, link hoặc token thô không?
+- **Purpose:** Is the code for login, MFA, channel verification, recovery, or transaction confirmation? Is each purpose strictly bound?
+- **Generation source:** HOTP/TOTP or server-generated? Are secrets and CSPRNG protected?
+- **Enrollment:** Was the receiving channel or authenticator linked to the account in a trustworthy manner?
+- **Binding:** Does the code bind tightly to account, transaction, purpose, and challenge ID?
+- **TTL and attempts:** Are expiration, attempt caps, resend caps, and anti-enumeration enforced?
+- **Single-use:** Is consumption atomic and resistant to races/replay?
+- **Delivery channel:** Have SMS/email risks—SIM swap, mailbox compromise, forwarding, and phishing—been assessed?
+- **Phishing resistance:** Can the method be relayed? Should sensitive actions require passkey/WebAuthn instead?
+- **Session/token:** Are sessions issued only after full verification, with protected cookies/tokens, TTL, revocation, and separate authorization?
+- **Recovery:** Do recovery codes and channel changes have appropriate assurance, notifications, and audits?
+- **Account lifecycle:** Are disabled accounts and revoked credentials rejected?
+- **Telemetry:** Are outcomes and reason codes logged without storing raw OTPs, secrets, links, or tokens?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. HOTP khác TOTP ở đầu vào thay đổi theo counter hay thời gian như thế nào?
-2. Tại sao một mã TOTP còn trong cửa sổ 30 giây vẫn có thể bị replay?
-3. Với mã do server gửi qua email, những thuộc tính nào phải gắn vào challenge để tránh dùng sai tài khoản hoặc sai mục đích?
-4. Vì sao SMS OTP không được coi là phương thức chống phishing?
-5. Nếu hai request đồng thời cùng nộp mã đúng, hệ thống cần bảo đảm điều gì ở thao tác consume?
-6. Tại sao magic link cần cân nhắc email scanner hoặc link preview tự mở URL?
-7. Một tài khoản đã bị disable nhưng người dùng nhập recovery code đúng. Hệ thống có nên tạo session không?
-8. Khi nào nên ưu tiên passkey/WebAuthn thay cho one-time code?
+1. How does HOTP differ from TOTP in terms of counter-driven vs. time-driven inputs?
+2. Why can a TOTP code still within its 30-second window be replayed?
+3. For server-sent email codes, which attributes must bind to the challenge to prevent cross-account or cross-purpose misuse?
+4. Why is SMS OTP not considered a phishing-resistant method?
+5. If two concurrent requests submit the exact right code, what must the system guarantee during consumption?
+6. Why must magic links account for email scanners or link previews automatically opening URLs?
+7. An account is disabled, yet the user enters a valid recovery code. Should the system create a session?
+8. When should passkey/WebAuthn be preferred over one-time codes?
 
-## Kết luận
+## Conclusion
 
-**One-time code là một cách xác minh hữu ích, nhưng mức bảo vệ phụ thuộc vào cách tạo mã, ràng buộc với tài khoản và mục đích, kênh phân phối, thời hạn, giới hạn thử và cơ chế tiêu thụ một lần.** HOTP, TOTP, SMS/email code và magic link có các mô hình tin cậy khác nhau; không nên gộp chúng thành một mức assurance. Mã ngắn có thể bị đoán, phát lại hoặc chuyển tiếp qua phishing, nên phải có kiểm soát server-side, chống race condition, bảo vệ session/token và recovery. Với tài khoản hoặc hành động cần chống phishing mạnh, **passkey/WebAuthn thường là lựa chọn phù hợp hơn** khi thiết bị và quy trình hỗ trợ đáp ứng yêu cầu.
+**One-time codes are a useful verification mechanism, but their protection depends on code generation, account and purpose binding, delivery channel, lifetime, attempt limits, and single-use consumption.** HOTP, TOTP, SMS/email codes, and magic links carry different trust models and must not be lumped into a single assurance tier. Short codes can be guessed, replayed, or relayed through phishing, requiring server-side controls, race-condition defenses, session/token protection, and strong recovery. For accounts or actions demanding strong phishing resistance, **passkey/WebAuthn is generally the better choice** when devices and supporting workflows meet requirements.

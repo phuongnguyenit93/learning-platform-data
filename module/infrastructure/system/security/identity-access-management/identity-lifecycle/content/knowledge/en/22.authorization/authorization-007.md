@@ -1,18 +1,18 @@
-# Context trong Authorization: Quyết định quyền dựa trên ngữ cảnh và vòng đời danh tính
+# Context in Authorization: Access Decisions Based on Context and Identity Lifecycle
 
-Một nhân viên đăng nhập thành công qua Single Sign-On (SSO) và có vai trò `report-reader`. Hệ thống báo cáo vẫn phải trả lời: người đó được đọc **báo cáo của phòng ban nào**, trên **môi trường nào**, vào **thời điểm nào**, bằng **phiên xác thực nào**, và liệu quyền đó có còn hợp lệ sau khi người này chuyển công tác hay nghỉ việc?
+An employee logs in successfully via Single Sign-On (SSO) and holds the `report-reader` role. The reporting system still needs to answer: **which department's reports** may that person read, in **which environment**, at **what time**, through **which authentication session**, and whether that permission remains valid after the person transfers roles or leaves the company?
 
-Nếu ứng dụng chỉ kiểm tra “đã đăng nhập” hoặc chỉ nhìn tên role, nó có thể cho phép người dùng truy cập dữ liệu của phòng ban cũ. Nếu ứng dụng tin một header `X-Department` do trình duyệt tự gửi, kẻ tấn công có thể giả mạo phòng ban để mở rộng quyền. Những tình huống này cho thấy **authorization (phân quyền)** cần một bộ **context (ngữ cảnh)** được xây dựng, xác minh và cập nhật đúng.
+If an application only checks "is signed in" or looks solely at role names, it may let users access a former department's data. If the application trusts an `X-Department` header sent by the browser, an attacker can forge a department to expand privileges. These cases show why **authorization** requires an **authorization context** that is properly constructed, verified, and updated.
 
-Trong **Identity and Access Management (IAM)**, **authorization context** là tập thông tin có liên quan và đủ tin cậy để hệ thống đánh giá **ai (subject)** muốn **làm gì (action)** trên **tài nguyên nào (resource)** trong **điều kiện nào (environment/session/relationship)**, dưới **chính sách nào (policy)**. Context giúp chuyển từ quyết định quyền cứng, chỉ dựa trên role, sang quyết định phù hợp với trạng thái công việc và điều kiện tại thời điểm yêu cầu.
+In **Identity and Access Management (IAM)**, the **authorization context** is the set of relevant, sufficiently trustworthy facts enabling the system to evaluate **who (subject)** wants to **do what (action)** on **which resource (resource)** under **what conditions (environment/session/relationship)** governed by **which policy (policy)**. Context shifts authorization from rigid, role-only rules to decisions aligned with job state and point-in-time conditions.
 
-Bài học thuộc chương **Authorization** của mô-đun **Identity Lifecycle**, gắn trực tiếp với **Joiner–Mover–Leaver (JML)**: từ xác minh, tạo account và cấp quyền ban đầu, tới thay đổi vai trò, rà soát và thu hồi quyền. Nội dung liên hệ **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và cách giảm **quyền truy cập tồn dư (residual access)**.
+This lesson is part of the **Authorization** chapter of the **Identity Lifecycle** module, tying directly into **Joiner–Mover–Leaver (JML)**: from verification, account creation, and initial provisioning to role changes, reviews, and revocation. It connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and mitigating **residual access**.
 
-> **Nguyên tắc cốt lõi:** Context không phải dữ liệu tùy ý do người gọi khai báo. Mỗi thuộc tính ảnh hưởng đến quyền phải có **nguồn tin cậy, phạm vi, độ mới và cách xác minh** phù hợp với rủi ro của hành động.
+> **Core Principle:** Context is not arbitrary data asserted by the caller. Every attribute affecting permissions must have a **trusted source, scope, freshness, and verification method** matching the action's risk.
 
-## 1. Context trong Authorization là gì?
+## 1. What Is Context in Authorization?
 
-Một quyết định authorization có thể biểu diễn ở mức khái niệm:
+Conceptually, an authorization decision can be represented as:
 
 ```text
 Decision = Evaluate(
@@ -26,151 +26,151 @@ Decision = Evaluate(
 )
 ```
 
-Ví dụ:
+Example:
 
-- **Subject:** nhân viên `person-1045`, đang ACTIVE, phòng ban Finance.
+- **Subject:** employee `person-1045`, ACTIVE, Finance department.
 - **Action:** `invoice.approve`.
-- **Resource:** hóa đơn `invoice-0071` thuộc đơn vị Finance, trị giá lớn.
-- **Environment:** thời điểm hiện tại, môi trường production.
-- **Session:** người dùng đã MFA, nhưng lần xác thực đủ mạnh đã quá thời hạn policy cho phép.
-- **Relationship:** người dùng không phải người đã tạo hóa đơn.
-- **Policy:** chỉ approver Finance được duyệt hóa đơn phù hợp hạn mức, không tự duyệt chứng từ mình tạo và phải đáp ứng step-up.
+- **Resource:** invoice `invoice-0071` in Finance, high value.
+- **Environment:** current timestamp, production environment.
+- **Session:** user completed MFA, yet the strong authentication occurred past the policy's freshness window.
+- **Relationship:** user is not the invoice creator.
+- **Policy:** only Finance approvers may approve invoices within their limit, cannot self-approve documents they created, and must satisfy step-up.
 
-Hệ thống có thể **DENY** hoặc yêu cầu **STEP_UP** dù người dùng đã có role `finance-approver`. Quyết định đúng phụ thuộc ngữ cảnh đang có hiệu lực, không chỉ việc một group tồn tại trong directory.
+The system can return **DENY** or require **STEP_UP** even when the user holds the `finance-approver` role. The right decision depends on active context, not merely group membership in a directory.
 
-### 1.1. Phân biệt authentication, authorization và context
+### 1.1. Distinguishing Authentication, Authorization, and Context
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| **Identity proofing** | Danh tính đã được xác minh và liên kết với chủ thể phù hợp chưa? | HR hoặc quy trình định danh xác minh nhân viên mới. |
-| **Authentication** | Bên đang truy cập có chứng minh quyền kiểm soát authenticator của identity không? | Đăng nhập qua IdP với mật khẩu/passkey và MFA. |
-| **Authorization** | Subject đã xác thực hoặc workload được phép làm hành động này trên resource không? | Có được xuất dữ liệu Finance hay không? |
-| **Authorization context** | Những sự kiện/thuộc tính nào ảnh hưởng đến quyết định ngay lúc này? | Department, owner, tenant, assurance, thời hạn, trạng thái JML. |
-| **Provisioning** | Account/role/thuộc tính có được tạo, sửa, thu hồi trên hệ thống đích? | SCIM cập nhật User hoặc Group. |
-| **Audit** | Vì sao hệ thống cho phép/từ chối và có thể kiểm chứng không? | Decision log ghi policy version, nguồn thuộc tính và kết quả. |
+| **Identity proofing** | Has the identity been verified and linked to the right subject? | HR or identity proofing verifies a new hire. |
+| **Authentication** | Has the accessing party proved control of the identity's authenticator? | Signing in via IdP with password/passkey and MFA. |
+| **Authorization** | Is the authenticated subject or workload permitted to perform this action on the resource? | Whether Finance data export is permitted. |
+| **Authorization context** | Which facts/attributes affect the decision right now? | Department, owner, tenant, assurance, expiry, JML state. |
+| **Provisioning** | Were accounts/roles/attributes created, updated, or revoked in target systems? | SCIM updating a User or Group. |
+| **Audit** | Why did the system allow/deny, and is it verifiable? | Decision log recording policy version, attribute sources, and outcome. |
 
-**Authentication thành công không đồng nghĩa authorization thành công.** Tương tự, việc SCIM cập nhật một thuộc tính thành công chưa chứng minh resource server đang sử dụng thuộc tính mới nhất.
+**Successful authentication does not mean successful authorization.** Likewise, a successful SCIM attribute update does not prove the resource server is using the latest attribute.
 
-### 1.2. Context khác role như thế nào?
+### 1.2. How Context Differs from Role
 
-Role thể hiện một nhóm trách nhiệm hoặc quyền theo **Role-Based Access Control (RBAC)**. Context cung cấp các dữ kiện bổ sung để giới hạn hoặc quyết định hiệu lực của role:
+A role represents a set of duties or rights under **Role-Based Access Control (RBAC)**. Context supplies extra facts that constrain or determine whether a role applies:
 
 ```text
-User có role: project-editor
+User holds role: project-editor
 Request: PATCH /projects/P-101
 
-Điều kiện cần xét:
-  - P-101 thuộc tenant của user?
-  - User còn thuộc dự án P-101?
-  - Account còn ACTIVE?
-  - Resource có đang ở trạng thái LOCKED?
-  - Phiên đã đáp ứng yêu cầu xác thực cho thay đổi này?
+Conditions to evaluate:
+  - Does P-101 belong to the user's tenant?
+  - Is the user still assigned to project P-101?
+  - Is the account still ACTIVE?
+  - Is the resource in LOCKED state?
+  - Does the session meet authentication requirements for this change?
 ```
 
-Có role hợp lệ nhưng không thỏa một điều kiện bắt buộc vẫn có thể phải bị từ chối. Context khiến “có role” không bị nhầm thành “được làm mọi thứ trong mọi hoàn cảnh”.
+Holding a valid role while failing one mandatory condition can still require denial. Context prevents "has role" from being mistaken for "allowed everything under all circumstances."
 
-## 2. Sáu nhóm dữ liệu ngữ cảnh cần phân biệt
+## 2. Six Context Data Groups to Distinguish
 
-### 2.1. Subject context — ai đang thực hiện?
+### 2.1. Subject Context — Who Is Acting?
 
-**Subject** là thực thể yêu cầu truy cập: người dùng, dịch vụ, workload hoặc principal được ủy quyền.
+**Subject** is the entity requesting access: a user, service, workload, or delegated principal.
 
-Dữ liệu có thể gồm:
+Data may include:
 
-- Định danh ổn định `subjectId`, loại subject (human/service).
-- Trạng thái vòng đời `ACTIVE`, `SUSPENDED`, `TERMINATED`.
-- Phòng ban, vị trí công việc, đơn vị, người quản lý hoặc sponsor.
-- Role, group, entitlement hoặc quyền được phê duyệt.
-- Tenant, tổ chức, phạm vi trách nhiệm.
-- Điều kiện hợp đồng, thời điểm hết hạn hoặc quyền đang có hiệu lực.
-- Mối liên hệ với một workload hoặc ứng dụng.
-- Các thuộc tính bảo đảm danh tính đã được xác minh theo chính sách.
+- Stable `subjectId`, subject type (human/service).
+- Lifecycle status: `ACTIVE`, `SUSPENDED`, `TERMINATED`.
+- Department, job title, unit, manager, or sponsor.
+- Roles, groups, entitlements, or approved privileges.
+- Tenant, organization, scope of responsibility.
+- Contract terms, expiration dates, or active grants.
+- Association with a workload or application.
+- Identity assurance attributes verified per policy.
 
-Không phải hệ thống nào cũng cần tất cả thuộc tính này. **Thu thập tối thiểu** dữ liệu thực sự cần cho policy giúp hạn chế rò rỉ thông tin nhân sự.
+Not every system needs all these attributes. **Minimal collection** of facts actually needed for policies reduces HR data exposure.
 
-### 2.2. Action context — định làm gì?
+### 2.2. Action Context — What Is Requested?
 
-**Action** cần được biểu diễn đủ cụ thể, ví dụ:
+**Actions** should be represented specifically, for example:
 
-| Action | Mức ảnh hưởng tương đối | Vì sao cần ngữ cảnh? |
+| Action | Relative Impact | Why Context Matters |
 |---|---|---|
-| `document.read` | Có thể thấp hoặc cao tùy dữ liệu. | Tenant, owner, classification. |
-| `report.export` | Có thể cao vì xuất hàng loạt. | Scope, hạn mức, DLP, thời gian. |
-| `invoice.approve` | Nhạy cảm nghiệp vụ. | Hạn mức, người tạo, SoD. |
-| `user.role.grant` | Đặc quyền IAM. | Role đích, resource scope, phê duyệt. |
-| `secret.read` | Nhạy cảm cao. | Workload, mục đích, assurance, policy. |
-| `production.deploy` | Ảnh hưởng hệ thống. | Môi trường, trạng thái thay đổi, JIT. |
+| `document.read` | Can be low or high depending on data. | Tenant, owner, classification. |
+| `report.export` | Often high due to bulk export. | Scope, limits, DLP, time. |
+| `invoice.approve` | Business-sensitive. | Limits, creator, SoD. |
+| `user.role.grant` | IAM-privileged. | Target role, resource scope, approval. |
+| `secret.read` | Highly sensitive. | Workload, purpose, assurance, policy. |
+| `production.deploy` | System-impacting. | Environment, change state, JIT. |
 
-Không nên gom mọi hành động vào một cờ `isAuthenticated`. API thực hiện hành động phải xác định **operation** một cách đáng tin từ route, phương thức và tài nguyên được xử lý.
+Do not collapse all operations into an `isAuthenticated` flag. The API executing an action must reliably determine the **operation** from the route, method, and targeted resource.
 
-### 2.3. Resource context — tài nguyên nào?
+### 2.3. Resource Context — Which Resource?
 
-Resource có thể chứa:
+Resource context may contain:
 
-- ID, loại tài nguyên và đường dẫn/cấp phân cấp.
-- **Tenant** hoặc tổ chức sở hữu.
-- **Owner** hoặc nhóm phụ trách.
-- Phân loại dữ liệu, môi trường `production`/`test`.
-- Department/project/region gắn với resource.
-- Trạng thái nghiệp vụ: draft, approved, archived, locked.
-- Thuộc tính nhạy cảm: mức tiền, tác động, quy định lưu giữ.
-- Quan hệ cha–con hoặc phạm vi được ủy quyền.
+- ID, resource type, and path/hierarchy.
+- Owning **tenant** or organization.
+- **Owner** or responsible team.
+- Data classification, environment `production`/`test`.
+- Department/project/region tied to the resource.
+- Business state: draft, approved, archived, locked.
+- Sensitive attributes: monetary amount, impact, retention rules.
+- Parent–child relationships or delegated scopes.
 
-Điểm quan trọng: **resource attributes phải đọc từ hệ thống quản lý resource hoặc nguồn được phê duyệt**, không tin `ownerId` hay `tenantId` do client tùy ý gửi.
+Crucial point: **resource attributes must be read from the resource-managing system or approved source**, never trusting client-supplied `ownerId` or `tenantId`.
 
-### 2.4. Environment context — điều kiện bên ngoài
+### 2.4. Environment Context — External Conditions
 
-Context môi trường có thể gồm:
+Environmental context can include:
 
-- Thời gian hiện tại và khoảng thời gian quyền có hiệu lực.
-- Địa chỉ mạng hoặc vùng mạng đã được xác định qua hạ tầng tin cậy.
-- Môi trường ứng dụng: staging/production.
-- Mức rủi ro phiên hoặc yêu cầu theo hệ thống phát hiện.
-- Trạng thái thay đổi hệ thống, maintenance window, incident mode.
-- Kênh truy cập: browser, CLI, API, workload.
-- Trạng thái bảo vệ thiết bị được lấy từ nguồn quản trị thiết bị.
+- Current time and active permission windows.
+- Network address or zone determined via trusted infrastructure.
+- Application environment: staging/production.
+- Session risk level or detection-system requirements.
+- System change state, maintenance windows, incident mode.
+- Access channel: browser, CLI, API, workload.
+- Device posture obtained from an authoritative device-management source.
 
-**IP, vị trí hoặc thiết bị không phải bằng chứng danh tính độc lập đủ mạnh.** Một IP có thể thuộc NAT/VPN/shared network; một header phía client có thể bị giả mạo. Dùng context môi trường cần đánh giá nguồn gốc và các giới hạn này.
+**IP, location, or device alone are not strong standalone identity proof.** An IP may belong to NAT/VPN/shared networks; client headers can be forged. Using environmental context requires assessing provenance and limitations.
 
-### 2.5. Session context — xác thực được thực hiện thế nào?
+### 2.5. Session Context — How Was Authentication Performed?
 
-Session context có thể chứa:
+Session context can contain:
 
-- ID phiên hoặc tham chiếu an toàn đến phiên.
-- Thời điểm xác thực gần nhất, thời gian sống phiên.
-- Phương thức và mức bảo đảm xác thực do IdP cam kết.
-- MFA/step-up đã được hoàn thành trong phạm vi policy nào.
-- Trạng thái session bị revoke, session version hoặc risk marker.
-- Issuer/client/audience/tenant đã xác minh.
+- Session ID or secure session reference.
+- Latest authentication timestamp, session lifetime.
+- Authentication method and assurance level asserted by the IdP.
+- Which policy scope MFA/step-up was completed for.
+- Session revocation status, session version, or risk markers.
+- Verified issuer/client/audience/tenant.
 
-**MFA đã hoàn thành tại một thời điểm** không đồng nghĩa phiên mãi đủ điều kiện duyệt giao dịch nhạy cảm. Policy có thể cần authentication freshness hoặc step-up cho từng nhóm action.
+**MFA completed at one point in time** does not mean the session remains eligible forever to approve sensitive transactions. Policies may require authentication freshness or per-action-tier step-up.
 
-### 2.6. Relationship và governance context
+### 2.6. Relationship and Governance Context
 
-Các quan hệ và quy tắc quản trị không phải lúc nào cũng biểu diễn tốt bằng một role:
+Relationships and governance rules cannot always be cleanly captured by a single role:
 
-- User là thành viên dự án chứa resource hay không?
-- User có phải người tạo chứng từ không?
-- Người duyệt có độc lập với người đề nghị không (**Separation of Duties — SoD**)?
-- Quyền được ủy quyền bởi ai, trong thời gian nào?
-- Có phê duyệt còn hạn, ticket hoặc thay đổi được phép không?
-- Subject là service account nào và workload/owner hợp lệ không?
-- Có ngoại lệ rủi ro được chấp thuận và chưa hết hạn không?
+- Is the user a member of the project containing the resource?
+- Is the user the creator of the record?
+- Is the approver independent from the requester (**Separation of Duties — SoD**)?
+- Who delegated the right, and for what time window?
+- Is there an unexpired approval, ticket, or permitted change?
+- Which service account is the subject, and are workload/owner valid?
+- Is there an approved, unexpired risk exception?
 
-Tập dữ liệu này cho phép hệ thống kiểm soát các quy tắc phức tạp hơn “role A được hành động B”.
+This dataset lets systems enforce rules richer than "role A may perform action B."
 
-## 3. Kiến trúc dùng context để ra quyết định
+## 3. Architecture Using Context for Decisions
 
-Trong các kiến trúc quản lý chính sách, có thể phân tách:
+In policy-management architectures, responsibilities can separate into:
 
-- **Policy Enforcement Point (PEP):** nơi chặn hoặc thực thi kết quả; thường nằm ở API/controller/gateway/resource.
-- **Policy Decision Point (PDP):** nơi đánh giá chính sách và trả quyết định.
-- **Policy Information Point (PIP):** nguồn cung cấp thuộc tính, quan hệ, trạng thái hoặc sự kiện phục vụ quyết định.
-- **Policy Administration Point (PAP):** nơi quản lý, phê duyệt, phiên bản hóa và phát hành policy.
+- **Policy Enforcement Point (PEP):** blocks requests or enforces outcomes; typically in the API/controller/gateway/resource.
+- **Policy Decision Point (PDP):** evaluates policies and returns decisions.
+- **Policy Information Point (PIP):** supplies attributes, relationships, states, or events for decisions.
+- **Policy Administration Point (PAP):** manages, approves, versions, and publishes policies.
 
-Đây là các **vai trò logic**. Một sản phẩm có thể gộp hoặc phân tán chúng giữa nhiều thành phần.
+These are **logical roles**. A product may combine or distribute them across components.
 
-### 3.1. Luồng quyết định
+### 3.1. Decision Flow
 
 ```mermaid
 sequenceDiagram
@@ -180,39 +180,39 @@ sequenceDiagram
     participant PDP as Policy Decision Point
     participant AUD as Audit
 
-    C->>PEP: Yêu cầu action trên resource
-    PEP->>PEP: Xác thực / kiểm token và xác định principal
-    PEP->>PIP: Lấy account, resource, relation, session context
-    PIP-->>PEP: Thuộc tính + nguồn + thời điểm
+    C->>PEP: Request action on resource
+    PEP->>PEP: Authenticate / verify token and identify principal
+    PEP->>PIP: Fetch account, resource, relation, session context
+    PIP-->>PEP: Attributes + source + timestamp
     PEP->>PDP: subject + action + resource + context
-    PDP->>PDP: Đánh giá policy version hiện hành
+    PDP->>PDP: Evaluate active policy version
     PDP-->>PEP: ALLOW / DENY / INDETERMINATE / obligations
-    alt ALLOW và thỏa nghĩa vụ
-        PEP->>PEP: Xác minh phạm vi và thực thi action
-    else DENY hoặc chưa đủ điều kiện
-        PEP-->>C: Từ chối / yêu cầu step-up
+    alt ALLOW and obligations satisfied
+        PEP->>PEP: Verify scope and execute action
+    else DENY or unmet conditions
+        PEP-->>C: Deny / require step-up
     end
-    PEP->>AUD: Decision ID, outcome, bằng chứng đã giảm dữ liệu
+    PEP->>AUD: Decision ID, outcome, minimized evidence
 ```
 
-**PDP không tự bảo vệ tài nguyên nếu PEP bỏ qua quyết định.** Ví dụ kiểm tra quyền ở giao diện web nhưng API backend không kiểm thì người dùng vẫn có thể gọi API trực tiếp.
+**A PDP does not protect resources if the PEP ignores its decision.** For instance, checking permissions in the web UI while the backend API skips checks still lets users call the API directly.
 
-### 3.2. PEP cần thực thi tại điểm nào?
+### 3.2. Where Must the PEP Enforce?
 
-| Điểm thực thi | Có thể bảo vệ | Giới hạn |
+| Enforcement Point | Can Protect | Limitations |
 |---|---|---|
-| UI/frontend | Ẩn nút, điều hướng hợp lý. | Không phải security boundary; client có thể bỏ qua. |
-| API gateway | Kiểm token, tenant, scope sơ bộ, rate limit. | Thường thiếu dữ liệu chi tiết của từng resource. |
-| Backend controller/service | Action/resource/subject của nghiệp vụ. | Cần tích hợp chính sách và kiểm soát đầy đủ. |
-| Data access layer | Lọc bản ghi theo tenant/owner/ABAC. | Không thay thế kiểm hành động nghiệp vụ. |
-| Database row-level security | Cô lập dữ liệu theo policy thích hợp. | Phụ thuộc cách app truyền identity/context đáng tin. |
-| Secrets manager/cloud IAM | Quyền trực tiếp trên tài nguyên nền tảng. | Có policy và principal riêng, cần reconciliation. |
+| UI/frontend | Hide buttons, guide navigation. | Not a security boundary; clients can bypass it. |
+| API gateway | Validate tokens, tenant, coarse scopes, rate limits. | Often lacks per-resource granular details. |
+| Backend controller/service | Business actions/resources/subjects. | Requires full policy integration and coverage. |
+| Data access layer | Filter records by tenant/owner/ABAC. | Does not replace business-action checks. |
+| Database row-level security | Isolate data under suitable policies. | Depends on app passing trusted identity/context. |
+| Secrets manager/cloud IAM | Direct permissions on platform resources. | Has separate policies and principals; needs reconciliation. |
 
-Bảo vệ nhiều lớp có thể hữu ích, nhưng **mỗi lớp phải hiểu trách nhiệm**; không thể dựa vào việc frontend giấu nút “Delete” để bảo đảm backend không cho xóa.
+Layered defense is valuable, yet **each layer must know its responsibility**; never rely on hiding a "Delete" button in the frontend to ensure the backend blocks deletion.
 
-## 4. Một authorization context hợp lệ nên có cấu trúc nào?
+## 4. How Should a Valid Authorization Context Be Structured?
 
-Một request context mẫu:
+Sample request context:
 
 ```json
 {
@@ -253,60 +253,60 @@ Một request context mẫu:
 }
 ```
 
-Tất cả tên và giá trị là **dữ liệu minh họa**. Số tiền, hạn mức và assurance label không phải thông số bắt buộc; policy thật phải có định nghĩa, đơn vị và nguồn rõ ràng.
+All names and values are **illustrative data**. Amounts, limits, and assurance labels are not mandatory parameters; real policies require explicit definitions, units, and sources.
 
-### 4.1. Context phải kèm provenance và freshness
+### 4.1. Context Must Carry Provenance and Freshness
 
-Trong ứng dụng thực, các thuộc tính không nên xuất hiện như một “túi JSON” không rõ xuất xứ. Với từng trường quan trọng cần biết:
+In real applications, attributes should not appear as an unattributed "bag of JSON." For each critical field, know:
 
-| Thuộc tính | Nguồn hợp lý | Cần kiểm chứng |
+| Attribute | Reasonable Source | Must Verify |
 |---|---|---|
-| `subject.id` | Principal từ token/session **đã xác minh**, mapping IAM. | Issuer, subject ID, tenant, liên kết account. |
-| `subject.lifecycleState` | IAM/HRIS hoặc directory có nguồn chuẩn. | Mốc hiệu lực và độ mới. |
-| `subject.roles` | IAM/IGA, IdP hoặc target role registry theo kiến trúc. | Nguồn cấp, quyền trực tiếp, cache và revocation. |
-| `resource.tenantId` | Database/resource catalog server-side. | Không tin query/body từ client. |
-| `resource.createdBy` | Dữ liệu nghiệp vụ có kiểm soát. | Bất biến hoặc audit của thao tác thay đổi. |
-| `session.assuranceLevel` | IdP/OP và security session manager. | Giá trị đã ký/được xác minh, ngữ nghĩa theo hợp đồng. |
-| `environment.requestTime` | Đồng hồ server/hạ tầng tin cậy. | Đồng bộ thời gian, timezone phù hợp. |
-| `riskScore` nếu có | Dịch vụ risk engine được phê duyệt. | Độ mới, độ tin cậy và cách xử lý thiếu dữ liệu. |
+| `subject.id` | Principal from **verified** token/session, IAM mapping. | Issuer, subject ID, tenant, account link. |
+| `subject.lifecycleState` | IAM/HRIS or authoritative directory. | Effective date and freshness. |
+| `subject.roles` | IAM/IGA, IdP, or target role registry per architecture. | Grant source, direct rights, caches, and revocation. |
+| `resource.tenantId` | Server-side database/resource catalog. | Never trust client query/body. |
+| `resource.createdBy` | Controlled business data. | Immutability or mutation audits. |
+| `session.assuranceLevel` | IdP/OP and security session manager. | Signed/verified value, contract semantics. |
+| `environment.requestTime` | Trusted server/infrastructure clock. | Clock sync, appropriate timezone. |
+| `riskScore` if present | Approved risk engine service. | Freshness, confidence, and missing-data handling. |
 
-Khi dữ liệu quan trọng **thiếu, không xác minh được hoặc quá cũ**, PDP không nên tự suy ra giá trị giúp cho phép hành động nhạy cảm.
+When critical data is **missing, unverified, or stale**, the PDP must not invent permissive values that allow sensitive actions.
 
-### 4.2. Context bên ngoài và context đã chuẩn hóa
+### 4.2. External Input vs. Normalized Context
 
-Nên phân biệt:
+Distinguish:
 
-1. **Raw input:** route, token, header, body, network metadata.
-2. **Verified input:** principal và claim đã xác minh, giá trị từ server/gateway tin cậy.
-3. **Canonical authorization context:** đối tượng chuẩn hóa mà policy dùng.
-4. **Decision evidence:** những dữ kiện và policy version được lưu để kiểm toán.
+1. **Raw input:** route, token, headers, body, network metadata.
+2. **Verified input:** verified principal and claims, values from trusted server/gateway.
+3. **Canonical authorization context:** normalized object consumed by policy.
+4. **Decision evidence:** facts and policy version saved for auditing.
 
-Ví dụ client gửi `department=FINANCE` trong HTTP body. Đây là **dữ liệu yêu cầu**, không phải bằng chứng subject thuộc Finance. Backend phải lấy department từ nguồn đã phê duyệt hoặc principal claims đáp ứng chính sách kiểm độ mới.
+For example, the client sends `department=FINANCE` in the HTTP body. That is **request data**, not proof the subject belongs to Finance. The backend must retrieve department from an approved source or principal claims meeting freshness policies.
 
-## 5. Quyết định authorization không chỉ là một Boolean
+## 5. Authorization Decisions Are Not Just a Boolean
 
-Một policy engine có thể có các kết quả logic:
+A policy engine may yield logical outcomes:
 
-- **ALLOW/PERMIT:** yêu cầu được cho phép trong phạm vi điều kiện đã đánh giá.
-- **DENY:** một điều kiện cấm hoặc thiếu quyền đã được xác định.
-- **NOT_APPLICABLE:** policy đang xét không áp dụng cho request này.
-- **INDETERMINATE:** không đủ dữ kiện hoặc gặp lỗi không thể đưa ra quyết định tin cậy.
+- **ALLOW/PERMIT:** request permitted within evaluated conditions.
+- **DENY:** a prohibiting condition or missing permission was identified.
+- **NOT_APPLICABLE:** the evaluated policy does not apply to this request.
+- **INDETERMINATE:** insufficient facts or error prevents a trustworthy decision.
 
-Nhãn và mô hình chính xác tùy công cụ. **PEP phải có quy tắc xử lý mặc định rõ ràng**, thường không được cấp quyền khi không có policy cho phép hoặc khi không thể xác minh dữ kiện bắt buộc.
+Exact labels and models vary by tool. **The PEP must have explicit default handling**, normally refusing access when no allowing policy exists or mandatory facts cannot be verified.
 
-### 5.1. Nghĩa vụ và lời khuyên kèm quyết định
+### 5.1. Obligations and Advice Accompanying Decisions
 
-Ngoài ALLOW/DENY, policy có thể yêu cầu những **obligation** trước khi thực hiện action:
+Beyond ALLOW/DENY, policies can require **obligations** before executing the action:
 
-- Bắt buộc **step-up authentication**.
-- Yêu cầu phê duyệt độc lập.
-- Giới hạn dữ liệu trả về hoặc áp dụng masking.
-- Giới hạn số bản ghi có thể export.
-- Ghi audit ở mức cao hơn.
-- Yêu cầu quyền JIT còn hiệu lực.
-- Yêu cầu một điều kiện resource được kiểm tra lại trước khi ghi.
+- Mandatory **step-up authentication**.
+- Independent approval required.
+- Restricting returned fields or applying masking.
+- Capping exportable record counts.
+- Elevated audit logging.
+- Active JIT privilege required.
+- Rechecking a resource condition before writing.
 
-Ví dụ:
+Example:
 
 ```text
 decision = CONDITIONAL_ALLOW
@@ -315,25 +315,25 @@ obligations = [
   "RECORD_APPROVAL_AUDIT"
 ]
 
-PEP chỉ thực thi action sau khi tất cả
-nghĩa vụ bắt buộc được thỏa và xác minh.
+PEP executes action only after all
+mandatory obligations are satisfied and verified.
 ```
 
-Đây là mô hình minh họa, không phải mọi policy engine đều có trạng thái `CONDITIONAL_ALLOW`. Nếu sản phẩm không hỗ trợ obligations như một kết quả độc lập, ứng dụng có thể biểu diễn bằng trạng thái cần step-up rồi đánh giá lại.
+This is an illustrative model; not every policy engine has a `CONDITIONAL_ALLOW` state. If a product does not support obligations as a standalone outcome, the app can model a step-up-required state and re-evaluate.
 
-### 5.2. Ví dụ hai lần đánh giá
+### 5.2. Two-Pass Evaluation Examples
 
-| Trường hợp | Subject có role phù hợp? | Session đáp ứng policy? | Quan hệ resource phù hợp? | Kết quả |
+| Case | Subject has right role? | Session meets policy? | Resource relationship matches? | Outcome |
 |---|---|---|---|---|
-| A | Có | Có | Có | ALLOW nếu các điều kiện khác đều đạt. |
-| B | Có | Không, cần MFA mới hơn | Có | Yêu cầu STEP_UP hoặc DENY. |
-| C | Có | Có | Không, khác tenant | DENY. |
-| D | Không | Có | Có | DENY. |
-| E | Có | Không rõ phiên có bị revoke? | Có | Không cấp quyền nhạy cảm khi thiếu bằng chứng bắt buộc. |
+| A | Yes | Yes | Yes | ALLOW if other conditions pass. |
+| B | Yes | No, needs fresher MFA | Yes | Require STEP_UP or DENY. |
+| C | Yes | Yes | No, different tenant | DENY. |
+| D | No | Yes | Yes | DENY. |
+| E | Yes | Unknown if session revoked? | Yes | Do not grant sensitive access without mandatory proof. |
 
-## 6. RBAC: role là một phần của context
+## 6. RBAC: Roles as Part of Context
 
-Trong **Role-Based Access Control (RBAC)**, role thường gắn với một tập permission:
+In **Role-Based Access Control (RBAC)**, roles typically bundle a set of permissions:
 
 ```text
 role project-reader:
@@ -349,20 +349,20 @@ role project-admin:
   projects.manage-members
 ```
 
-Một cách kiểm đơn giản:
+Simple check pattern:
 
 ```text
-ALLOW khi:
-    subject.roles chứa role được cấp permission action
-    AND account đủ điều kiện sử dụng
-    AND resource thuộc scope được phép
+ALLOW when:
+    subject.roles contains a role granted the action permission
+    AND account is eligible for use
+    AND resource is within permitted scope
 ```
 
-Điều kiện “account đủ điều kiện” và “scope được phép” có thể được mô hình hóa ở nhiều lớp. Nếu chỉ kiểm `project-admin` mà không kiểm tenant hoặc project, một role cấp cho project A có thể bị dùng với project B.
+"Account is eligible" and "within permitted scope" can be modeled across layers. Checking only `project-admin` without checking tenant or project allows a role granted for project A to be used on project B.
 
-### 6.1. Scope của role có ý nghĩa thế nào?
+### 6.1. What Does Role Scope Mean?
 
-Một assignment nên có:
+An assignment should specify:
 
 ```yaml
 subjectId: person-1045
@@ -374,187 +374,187 @@ validFrom: "2026-11-01T09:00:00+07:00"
 validUntil: "2026-12-01T17:00:00+07:00"
 ```
 
-Ví dụ trên là **dữ liệu IAM minh họa**. Quyền hợp lệ trong một scope không tự mở rộng sang resource khác. Chính sách và bộ kiểm phải xử lý cả trường hợp scope hết hạn hoặc account bị thu hồi trước `validUntil`.
+The above is **illustrative IAM data**. Permissions valid within one scope do not automatically extend to other resources. Policies and enforcers must also handle scope expiration or account revocation prior to `validUntil`.
 
-### 6.2. Vai trò hiệu lực có thể đến từ nhiều nguồn
+### 6.2. Effective Roles Can Come from Multiple Sources
 
-- Role gán trực tiếp tại ứng dụng.
-- Nhóm IdP/directory, gồm nhóm lồng nhau.
-- Role cấp theo tổ chức hoặc dự án.
-- Role eligible/active qua PAM/PIM.
-- Quyền ủy quyền có thời hạn.
-- Policy cloud IAM hoặc database riêng.
+- Roles assigned directly inside the application.
+- IdP/directory groups, including nested groups.
+- Org-scoped or project-scoped roles.
+- Eligible/active roles via PAM/PIM.
+- Time-bound delegated rights.
+- Separate cloud IAM or database policies.
 
-Khi subject Mover, gỡ một nhóm trong directory **không chứng minh** mọi role hiệu lực đã được gỡ. Context cần tính hoặc tham chiếu đúng **effective entitlements**, đồng thời có cơ chế readback/reconciliation tại các target.
+When a subject goes through Mover, removing a directory group **does not prove** all effective roles are gone. Context must compute or reference **effective entitlements**, paired with target readback/reconciliation.
 
-## 7. ABAC: context là nền tảng của chính sách
+## 7. ABAC: Context as the Foundation of Policy
 
-**Attribute-Based Access Control (ABAC)** đánh giá thuộc tính của subject, resource, action và environment. Context khiến một permission trở thành quyết định có điều kiện thay vì cấp rộng cho một vai trò.
+**Attribute-Based Access Control (ABAC)** evaluates attributes of subject, resource, action, and environment. Context turns a static permission into a conditional decision rather than a blanket role grant.
 
-Ví dụ chính sách:
+Policy example:
 
 ```text
-ALLOW document.read nếu:
+ALLOW document.read if:
   subject.lifecycleState == ACTIVE
   AND subject.tenantId == resource.tenantId
   AND subject.department == resource.department
-  AND resource.classification không vượt clearance được cấp
-  AND request nằm trong phạm vi policy hiện hành
+  AND resource.classification does not exceed granted clearance
+  AND request falls within active policy scope
 ```
 
-Đây là **pseudocode**, không phải cú pháp của một công cụ ABAC cụ thể. Trong triển khai phải xác định rõ quan hệ giữa clearance/classification và cách diễn giải điều kiện thiếu dữ liệu.
+This is **pseudocode**, not syntax for a specific ABAC tool. Implementations must define the clearance/classification ordering and how missing data is interpreted.
 
-### 7.1. Một ví dụ ma trận ABAC
+### 7.1. Sample ABAC Matrix
 
-| Subject | Resource | Context | Quyết định mong đợi |
+| Subject | Resource | Context | Expected Decision |
 |---|---|---|---|
-| Nhân viên Finance, ACTIVE | Báo cáo Finance cùng tenant | Session hợp lệ | ALLOW nếu đủ permission. |
-| Nhân viên Finance, ACTIVE | Báo cáo HR cùng tenant | Khác department, không có ngoại lệ | DENY. |
-| Nhân viên Finance, TERMINATED | Báo cáo Finance | Vẫn giữ session cũ | DENY theo policy Leaver. |
-| Contractor còn hạn | Báo cáo được sponsor phê duyệt | Đúng project và tenant | ALLOW trong scope hợp lệ. |
-| Contractor hết hạn | Cùng báo cáo | Contract expiry đã có hiệu lực | DENY. |
-| Administrator có role cao | Dữ liệu thuộc tenant khác | Không có quyền liên tenant | DENY. |
+| Finance employee, ACTIVE | Finance report in same tenant | Valid session | ALLOW if sufficient permissions. |
+| Finance employee, ACTIVE | HR report in same tenant | Different department, no exception | DENY. |
+| Finance employee, TERMINATED | Finance report | Still holds old session | DENY per Leaver policy. |
+| Unexpired contractor | Sponsor-approved report | Matching project and tenant | ALLOW within valid scope. |
+| Expired contractor | Same report | Contract expiry reached | DENY. |
+| High-role administrator | Data in another tenant | No cross-tenant permission | DENY. |
 
-**Role cao không tự phủ quyết ranh giới tenant hay điều kiện lifecycle**. Ngoại lệ nếu được phép phải có policy và thẩm quyền rõ, không phải bỏ qua kiểm tra.
+**High roles do not override tenant boundaries or lifecycle conditions.** Exceptions, if permitted, require explicit policies and authority rather than skipping checks.
 
-### 7.2. ABAC và độ mới thuộc tính
+### 7.2. ABAC and Attribute Freshness
 
-Một nhân viên chuyển phòng ban lúc 09:00, IdP đã cập nhật `department=FINANCE`. Nhưng phiên ứng dụng từ 08:50 vẫn lưu `department=SUPPORT`.
+An employee transfers departments at 09:00, and the IdP updates `department=FINANCE`. Yet an application session from 08:50 still stores `department=SUPPORT`.
 
-Nếu resource chỉ dựa vào thuộc tính cached trong session, user có thể tiếp tục thấy dữ liệu Support. Vì thế:
+If the resource relies only on session-cached attributes, the user can keep seeing Support data. Therefore:
 
-- Xác định thuộc tính nào là **security-sensitive**.
-- Đặt thời gian sử dụng tối đa/TTL hoặc invalidation khi thuộc tính thay đổi.
-- Đánh giá lại quyền sau các sự kiện Mover/Leaver.
-- Đọc trạng thái từ authority hoặc phiên bản cache đủ mới với action nhạy cảm.
-- Thử cả tình huống ALLOW và DENY bằng quyền thực tế.
+- Identify which attributes are **security-sensitive**.
+- Set maximum lifetime/TTL or event-driven invalidation when attributes change.
+- Re-evaluate permissions after Mover/Leaver events.
+- Read status from the authority or sufficiently fresh cache versions for sensitive actions.
+- Test both ALLOW and DENY scenarios using actual permissions.
 
-## 8. Quan hệ và phân quyền dựa trên mối quan hệ
+## 8. Relationships and Relationship-Based Authorization
 
-Không phải mọi quyền đều phụ thuộc vào department/role. Một số policy là **relationship-based**, thường được nhắc dưới tên ReBAC khi kiến trúc biểu diễn quyền bằng quan hệ giữa subject và resource.
+Not every permission depends on department/role. Some policies are **relationship-based**, often called ReBAC when an architecture expresses permissions as links between subjects and resources.
 
-Ví dụ:
+Example:
 
 ```text
 User -> member of -> Project
 Project -> owns -> Document
 
-Có thể đọc Document nếu:
-  User là thành viên hợp lệ của Project
-  AND Document thuộc Project
-  AND User có permission documents.read
+Can read Document if:
+  User is a valid member of Project
+  AND Document belongs to Project
+  AND User holds permission documents.read
 ```
 
-Quan hệ cũng cần **nguồn, phạm vi và vòng đời**:
+Relationships also need **provenance, scope, and lifecycles**:
 
-- Ai có quyền thêm user vào project?
-- Membership kết thúc khi nào?
-- Project chuyển owner hoặc tenant thì quyền cũ ra sao?
-- Một tài liệu được chia sẻ qua link có tạo quyền mới không?
-- Có nhóm lồng nhau hoặc quan hệ được ủy quyền không?
+- Who is allowed to add users to a project?
+- When does membership end?
+- What happens to old access if a project changes owner or tenant?
+- Does sharing a document via link create a new grant?
+- Are there nested groups or delegated relationships?
 
-### 8.1. SoD là một dạng context quan hệ nghiệp vụ
+### 8.1. SoD as a Business Relationship Context
 
-Trong duyệt thanh toán:
+In payment approvals:
 
 ```text
-DENY invoice.approve khi:
+DENY invoice.approve when:
   subject.id == invoice.createdBy
 ```
 
-Đây là quy tắc **không tự phê duyệt chứng từ do mình tạo**. Nếu hệ thống chỉ kiểm vai trò `approver`, nó có thể bỏ qua một xung đột Separation of Duties (SoD) quan trọng.
+This is the rule **never self-approve a record you created**. If the system checks only the `approver` role, it can miss an essential Separation of Duties (SoD) conflict.
 
-Policy cần biết account thực sự tạo chứng từ và xử lý trường hợp dữ liệu này không còn tin cậy hoặc bị sửa. Với giao dịch nhạy cảm, nên ghi bằng chứng người đề nghị/phê duyệt, không chỉ quyết định Boolean.
+Policies must know which account actually created the record and handle cases where that field is untrusted or tampered with. For sensitive transactions, record evidence of both requester and approver, not just a Boolean decision.
 
-## 9. Context môi trường: thời gian, mạng, thiết bị và rủi ro
+## 9. Environmental Context: Time, Network, Device, and Risk
 
-### 9.1. Thời gian hiệu lực
+### 9.1. Validity Windows
 
-Một quyền tạm thời có thể chỉ hợp lệ:
+A temporary permission may be valid only when:
 
 ```text
 validFrom <= requestTime < validUntil
 ```
 
-Cần lưu ý:
+Keep in mind:
 
-- Dùng thời gian server tin cậy, không dùng đồng hồ máy khách để quyết định.
-- Chuẩn hóa timezone và cách so sánh thời điểm tuyệt đối.
-- Định nghĩa biên thời gian rõ ràng, tránh một phút chênh lệch.
-- Xử lý trường hợp quyền bị thu hồi **trước khi tới ngày hết hạn**.
-- Đối với JIT, bảo đảm phiên/quyền active không vượt khoảng hiệu lực chính sách.
+- Use a trusted server clock, never client clocks for decisions.
+- Normalize timezones and absolute timestamp comparisons.
+- Define clear boundaries to avoid off-by-one-minute gaps.
+- Handle permissions revoked **before the expiration date**.
+- For JIT, ensure active sessions/rights never outlive the policy window.
 
-### 9.2. Mạng và IP
+### 9.2. Network and IP
 
-Một rule ví dụ: chỉ cho phép thao tác quản trị từ mạng đã được phê duyệt. Nhưng:
+An example rule: allow admin operations only from approved networks. However:
 
-- IP có thể là IP gateway/NAT/VPN, không đại diện duy nhất cho người dùng.
-- `X-Forwarded-For` chỉ đáng tin nếu được xử lý bởi **reverse proxy/gateway được tin cậy**, loại bỏ header client tự giả.
-- Chính sách “nằm trong office IP” không thay thế MFA và xác thực account.
-- Network location là **tín hiệu context**, không phải chứng cứ danh tính tuyệt đối.
+- IPs may belong to gateways/NAT/VPNs rather than uniquely identifying a user.
+- `X-Forwarded-For` is trustworthy only if set/sanitized by a **trusted reverse proxy/gateway**, stripping client-forged headers.
+- An "inside office IP" policy does not replace MFA and account authentication.
+- Network location is a **context signal**, not absolute identity proof.
 
-### 9.3. Device posture
+### 9.3. Device Posture
 
-Ứng dụng có thể cần biết thiết bị đã được quản trị, mã hóa hoặc đáp ứng baseline an ninh. Dữ kiện này cần đến từ **dịch vụ quản trị thiết bị/attestation được phê duyệt**; không tin một cờ Boolean do JavaScript hoặc người dùng gửi lên.
+An application may require knowing whether a device is managed, encrypted, or meets security baselines. This fact must come from an **approved device-management/attestation service**, never trusting a Boolean flag sent by JavaScript or the user.
 
-Với quyết định nhạy cảm, cần quy định thời hạn hợp lệ của đánh giá thiết bị và cách xử lý khi dịch vụ posture không sẵn sàng.
+For sensitive decisions, specify posture-evaluation freshness windows and behavior when the posture service is unavailable.
 
-### 9.4. Risk-based access
+### 9.4. Risk-Based Access
 
-Một risk engine có thể đánh giá session/action từ sự kiện đã xác minh như thiết bị mới, đăng nhập bất thường hoặc thay đổi bảo mật gần đây.
+A risk engine can evaluate sessions/actions from verified signals such as new devices, anomalous logins, or recent security changes.
 
-Ví dụ:
+Examples:
 
-- Rủi ro thấp + hành động đọc thông thường → đánh giá theo policy cơ bản.
-- Rủi ro cao + quyền xuất dữ liệu → yêu cầu step-up hoặc từ chối theo policy.
-- Mất khả năng đánh giá risk → xử lý theo quy tắc đã công bố; không mặc nhiên coi `risk=LOW`.
+- Low risk + routine read → evaluate under baseline policy.
+- High risk + data export → require step-up or deny per policy.
+- Risk evaluation unavailable → handle per documented rules; never default to `risk=LOW`.
 
-**Risk score không phải nguồn sự thật duy nhất.** Policy cần hiểu sai số, độ mới và điều kiện không có dữ liệu; tránh kết luận người dùng “gian lận” chỉ vì một tín hiệu bất thường.
+**A risk score is not a single source of truth.** Policies must account for false positives, freshness, and missing data, avoiding accusing users of "fraud" solely from one anomalous signal.
 
-## 10. Session context và liên kết với IdP/SSO
+## 10. Session Context and Integration with IdP/SSO
 
-**Identity Provider (IdP)** xác thực người dùng; **SAML Service Provider** hoặc **OIDC Relying Party** xác minh kết quả đăng nhập và tạo phiên ứng dụng. Context có thể nhận một số claim từ IdP, nhưng phải được xác minh theo giao thức.
+The **Identity Provider (IdP)** authenticates the user; the **SAML Service Provider** or **OIDC Relying Party** verifies the login result and creates an app session. Context can ingest claims from the IdP, provided they are validated per protocol.
 
-### 10.1. Nhận dữ liệu nào từ SAML/OIDC?
+### 10.1. What Data Comes from SAML/OIDC?
 
-| Dữ liệu | SAML | OIDC | Kiểm soát |
+| Data | SAML | OIDC | Control |
 |---|---|---|---|
-| Chủ thể | NameID/subject identifier đã thỏa thuận. | `sub` đi cùng `iss`. | Liên kết đúng account và tenant. |
-| Nguồn phát hành | Issuer của IdP. | `iss`. | Khớp cấu hình trust. |
-| Đích ứng dụng | Audience/Recipient. | `aud` cho RP; access token có audience API riêng. | Không nhận token cho ứng dụng khác. |
-| Hiệu lực | Conditions, time và request correlation. | exp/nbf khi có, state/nonce theo flow. | Không nhận thông điệp hết hạn/phát lại. |
-| Thuộc tính | AttributeStatement nếu được phát. | Claims được phát hành theo scope/profile. | Chỉ dùng claims từ nguồn được ủy quyền. |
-| Bảo đảm xác thực | AuthnContext theo cấu hình. | `acr`, `amr`, `auth_time` nếu có. | Hiểu đúng ngữ nghĩa và độ mới. |
+| Subject | Agreed NameID/subject identifier. | `sub` paired with `iss`. | Link to right account and tenant. |
+| Issuer | IdP Issuer. | `iss`. | Match trust configuration. |
+| Target app | Audience/Recipient. | `aud` for RP; API access tokens have separate audience. | Reject tokens meant for other apps. |
+| Validity | Conditions, timestamps, and request correlation. | exp/nbf where present, state/nonce per flow. | Reject expired/replayed messages. |
+| Attributes | AttributeStatement if issued. | Claims issued per scope/profile. | Use only claims from authorized sources. |
+| Auth assurance | AuthnContext per configuration. | `acr`, `amr`, `auth_time` if present. | Interpret semantics and freshness accurately. |
 
-**Không lấy một email, group hoặc department chưa xác minh từ HTTP header thay cho claim từ IdP**. Cũng không được dùng một ID Token của OIDC để gọi API như một access token hợp lệ.
+**Never accept unverified email, group, or department HTTP headers in place of IdP claims.** Nor use an OIDC ID Token to call APIs like a valid access token.
 
-### 10.2. Tạo session và tái đánh giá quyền
+### 10.2. Session Creation and Permission Re-Evaluation
 
-Giả sử SP lưu `roles=["support-reader"]` trong session cookie/server session lúc 08:00. Nhân viên Mover lúc 09:00:
+Suppose the SP stores `roles=["support-reader"]` in a session cookie/server session at 08:00. The employee goes through Mover at 09:00:
 
-- **IdP/Directory** có thể đã cập nhật group.
-- **Session SP** có thể vẫn giữ bản sao thuộc tính cũ.
-- **Resource Server** có thể tiếp tục tin role đã cache cho đến khi hết phiên.
-- **SCIM** có thể đã gỡ role tại ứng dụng, nhưng một API phụ vẫn có token dài hạn.
+- **IdP/Directory** may have updated groups.
+- **SP session** may still retain cached old attributes.
+- **Resource Server** may continue trusting cached roles until session expiry.
+- **SCIM** may have removed the app role while a secondary API still holds a long-lived token.
 
-Do đó chính sách phải xác định **khi nào tái đánh giá context**: mỗi request nhạy cảm, khi session refresh, khi có event revocation hoặc theo TTL phù hợp.
+Policies must therefore specify **when context is re-evaluated**: on every sensitive request, on session refresh, upon revocation events, or per appropriate TTL.
 
-### 10.3. Không nhầm SSO logout với thu hồi tất cả quyền
+### 10.3. Do Not Confuse SSO Logout with Revoking All Permissions
 
-IdP session, SP session và API access token có vòng đời khác nhau. Logout ở IdP hoặc khóa đăng nhập mới không chắc làm:
+IdP sessions, SP sessions, and API access tokens have distinct lifecycles. Logging out at the IdP or locking new logins does not necessarily:
 
-- Phiên SP đã mở hết hiệu lực ngay.
-- Access token tự chứa bị resource server từ chối tức thì.
-- API key/SSH key/local password bị vô hiệu hóa.
-- Role trực tiếp trong target biến mất.
+- Expire already-open SP sessions immediately.
+- Make resource servers reject self-contained access tokens instantly.
+- Invalidate API keys, SSH keys, or local passwords.
+- Remove direct roles inside targets.
 
-**Authorization context tại resource** cần xét trạng thái cập nhật và cơ chế revocation thực tế khi policy yêu cầu chặn kịp thời.
+**Authorization context at the resource** must evaluate current status and actual revocation mechanisms when policy demands timely cut-off.
 
-## 11. SCIM, directory và nguồn thuộc tính trong context
+## 11. SCIM, Directory, and Attribute Sources in Context
 
-**System for Cross-domain Identity Management (SCIM)** hỗ trợ quản lý những đối tượng như User/Group giữa hệ thống tích hợp. **Directory** có thể lưu nhóm, account và thuộc tính; cả hai thường là **nguồn cấp dữ liệu** cho context nhưng không tự ra quyết định authorization cho mọi ứng dụng.
+**System for Cross-domain Identity Management (SCIM)** manages objects such as Users and Groups across integrated systems. A **Directory** stores groups, accounts, and attributes; both commonly serve as **data feeds** for context rather than making authorization decisions for every app on their own.
 
-### 11.1. Ba lớp trạng thái thường bị nhầm
+### 11.1. Three Commonly Confused State Layers
 
 ```text
 HRIS:
@@ -563,102 +563,102 @@ HRIS:
 IdP / Directory:
   userAccount = DISABLED
 
-Ứng dụng SaaS:
+SaaS Application:
   role = admin
   session = ACTIVE
 ```
 
-Đây là một trạng thái **không nhất quán** có thể xảy ra khi các hệ thống cập nhật không đồng thời. Một policy chỉ nhìn Directory User disabled nhưng API SaaS không kiểm tình trạng đó có thể vẫn cho thao tác sai.
+This is an **inconsistent state** that occurs when systems update asynchronously. A policy checking only Directory User disabled while the SaaS API ignores that state can still permit wrong actions.
 
-### 11.2. SCIM update và authorization readback
+### 11.2. SCIM Updates and Authorization Readback
 
-Ví dụ:
+Example:
 
-1. IAM nhận Mover.
-2. IAM thay desired entitlements theo vai trò mới.
-3. Connector/SCIM sửa Group hoặc thuộc tính `department`.
-4. Target phản hồi thành công.
-5. Ứng dụng **đọc lại** group, role trực tiếp và quyền hiệu lực.
-6. Authorization test hoặc policy evaluation xác minh thao tác cũ bị DENY khi cần.
+1. IAM receives Mover.
+2. IAM updates desired entitlements for the new role.
+3. Connector/SCIM updates Group or `department` attribute.
+4. Target responds with success.
+5. Application **reads back** groups, direct roles, and effective permissions.
+6. Authorization tests or policy evaluation verify old operations return DENY when required.
 
-**SCIM không đồng nghĩa một lần “reset” mọi session**. Báo cáo nên tách `provisioningApplied` và `effectiveAccessVerified`.
+**SCIM does not automatically reset all sessions.** Reporting should separate `provisioningApplied` from `effectiveAccessVerified`.
 
-### 11.3. Attribute source-of-truth
+### 11.3. Attribute Source-of-Truth
 
-Nên lập bảng quản trị:
+Maintain a governance table:
 
-| Attribute | Authority | Consumer | Quy tắc cập nhật |
+| Attribute | Authority | Consumer | Update Rule |
 |---|---|---|---|
-| Employment state | HRIS/contractor registry. | IAM, IdP, API policy. | Theo sự kiện có version và thời điểm hiệu lực. |
-| Department | HRIS hoặc hệ thống nhân sự được phê duyệt. | IdP, ABAC policy. | Cập nhật khi Mover. |
-| App role | IAM/IGA hoặc ứng dụng có owner theo policy. | PDP/PEP. | Theo approval và lifecycle. |
-| Resource owner | Resource system. | Resource authorization. | Theo transaction/change ownership. |
-| Device posture | Thiết bị/quản lý endpoint đáng tin. | Risk/conditional access. | Có TTL và nguồn xác thực. |
-| Service ownership | Service catalog/workload platform. | Machine identity policy. | Theo chu kỳ workload. |
+| Employment state | HRIS/contractor registry. | IAM, IdP, API policy. | Versioned events with effective time. |
+| Department | HRIS or approved HR system. | IdP, ABAC policy. | Updated on Mover. |
+| App role | IAM/IGA or policy-backed app owner. | PDP/PEP. | Per approval and lifecycle. |
+| Resource owner | Resource system. | Resource authorization. | Per ownership-change transaction. |
+| Device posture | Trusted device/endpoint management. | Risk/conditional access. | Has TTL and verified source. |
+| Service ownership | Service catalog/workload platform. | Machine identity policy. | Per workload lifecycle. |
 
-Nếu người dùng tự sửa một thuộc tính profile không được kiểm soát, **không nên dùng thuộc tính đó** để mở quyền nhạy cảm.
+If a user edits an ungoverned profile field themselves, **that field must never unlock sensitive permissions**.
 
-## 12. Context trong vòng đời Joiner–Mover–Leaver
+## 12. Context Across the Joiner–Mover–Leaver Lifecycle
 
-### 12.1. Joiner — chuẩn bị context trước khi cấp quyền
+### 12.1. Joiner — Preparing Context Before Granting Access
 
-Một người mới được tuyển không nên có quyền chỉ vì bản ghi HRIS đã tồn tại.
+A new hire must not receive access merely because an HRIS record exists.
 
-Quy trình có thể gồm:
+Workflow may include:
 
-1. Nguồn có thẩm quyền xác nhận identity và thời điểm bắt đầu.
-2. IAM/IGA tạo account và trạng thái lifecycle phù hợp.
-3. IdP đăng ký phương thức xác thực và kiểm soát đăng nhập.
-4. SCIM/connector cấp account hoặc role tối thiểu đúng ứng dụng.
-5. PDP nhận context **ACTIVE và đúng scope** từ nguồn hiện hành.
-6. PEP kiểm cả account và policy trước khi cho thao tác.
-7. Audit ghi ai cấp role, policy version và nguồn dữ kiện.
+1. Authoritative source confirms identity and start timestamp.
+2. IAM/IGA creates account and appropriate lifecycle state.
+3. IdP enrolls authenticators and login controls.
+4. SCIM/connectors provision minimal accounts or roles to right apps.
+5. PDP receives **ACTIVE and scoped** context from current sources.
+6. PEP checks both account and policy before permitting operations.
+7. Audits record who granted roles, policy version, and evidence sources.
 
-**Trước thời điểm được phép bắt đầu**, một assertion từ IdP hợp lệ chưa đủ để SP cấp quyền ứng dụng nếu chính sách yêu cầu chưa active.
+**Prior to the permitted start time**, a valid IdP assertion is insufficient for an SP to grant app permissions if policy requires active status.
 
-### 12.2. Mover — quyền mới, quyền cũ và context cũ
+### 12.2. Mover — New Rights, Old Rights, and Old Context
 
-Khi đổi phòng ban/role:
+When changing departments/roles:
 
-- **Subject context** thay đổi: department, manager, eligible roles.
-- **Relationship context** thay đổi: thành viên dự án, cấp phê duyệt.
-- **Resource context** có thể giữ nguyên nhưng quan hệ đến subject đổi.
-- **Session context** có thể chứa claims/roles cũ.
-- **Desired state** thay đổi: quyền cũ cần thu hồi, quyền mới cần approval.
-- **Actual state** cần được đọc lại tại các target.
+- **Subject context** changes: department, manager, eligible roles.
+- **Relationship context** changes: project memberships, approval limits.
+- **Resource context** may remain unchanged while subject relationships shift.
+- **Session context** may hold stale claims/roles.
+- **Desired state** changes: old rights must be revoked; new rights need approval.
+- **Actual state** must be read back at targets.
 
-Vấn đề lớn nhất không chỉ là **cấp quyền mới**, mà là **thu hồi quyền cũ** trên mọi đường cấp.
+The biggest challenge is not **granting new permissions**, but **revoking old ones** across every grant path.
 
-### 12.3. Leaver — không cho context cũ kéo dài quyền
+### 12.3. Leaver — Preventing Old Context from Prolonging Access
 
-Khi Leaver có hiệu lực:
+When Leaver takes effect:
 
-1. IAM xác định identity/account liên kết và mốc hiệu lực.
-2. Chặn xác thực mới hoặc cấp credential/token mới theo khả năng.
-3. Thu hồi entitlements, vai trò admin/PAM và các tài khoản đích liên quan.
-4. Làm mới hoặc vô hiệu hóa context/session cũ ở SP/API theo chính sách.
-5. Xử lý token, API key, SSH key hoặc credential cá nhân có liên quan.
-6. Kiểm tra effective access tại ứng dụng/resource, không chỉ trạng thái IdP.
-7. Theo dõi ngoại lệ chưa thể xác minh, giữ bằng chứng audit.
+1. IAM resolves linked identities/accounts and cut-off timestamp.
+2. Block new authentications or issuance of new credentials/tokens where capable.
+3. Revoke entitlements, admin/PAM roles, and related target accounts.
+4. Refresh or invalidate old SP/API contexts/sessions per policy.
+5. Handle related tokens, API keys, SSH keys, or personal credentials.
+6. Verify effective access at apps/resources, not just IdP status.
+7. Track unverified exceptions and preserve audit evidence.
 
-**Một access token chứa `employmentStatus=ACTIVE` được phát hành trước Leaver là dữ kiện lịch sử, không phải nguồn authority bất biến để cho truy cập mãi.**
+**An access token containing `employmentStatus=ACTIVE` issued prior to Leaver is historical data, not an immutable authority granting access forever.**
 
-### 12.4. Ma trận thay đổi lifecycle
+### 12.4. Lifecycle Change Matrix
 
-| JML event | Context trước | Context mong muốn sau | Kiểm tra bắt buộc |
+| JML Event | Context Before | Desired Context After | Mandatory Verification |
 |---|---|---|---|
-| Joiner có hiệu lực | Account chưa đủ điều kiện. | ACTIVE, role tối thiểu đã duyệt. | Chỉ thao tác trong scope được ALLOW. |
-| Mover Support → Finance | Department Support, role Support. | Department Finance, gỡ role cũ và cấp role mới hợp lệ. | Hành động Support bị DENY, Finance được ALLOW nếu đủ điều kiện. |
-| Leaver | ACTIVE, session đang sử dụng. | Không còn quyền cá nhân ngoài chính sách. | Login mới bị chặn và resource từ chối quyền cũ. |
-| Contractor hết hạn | Sponsor và grant còn hiệu lực. | Hết quyền theo hợp đồng. | Không kéo dài vì group/token cũ. |
-| Tái tuyển dụng | Identity cũ không hoạt động. | Enrollment có thẩm quyền, quyền mới được tính lại. | Không tự khôi phục mọi entitlement lịch sử. |
-| Workload decommission | Service principal active. | Không còn principal/quyền không cần thiết. | Credential cũ bị chặn, owner được xác minh. |
+| Effective Joiner | Account not yet eligible. | ACTIVE, approved baseline roles. | Only scoped actions receive ALLOW. |
+| Mover Support → Finance | Department Support, Support role. | Department Finance, old roles removed and valid new ones added. | Support actions return DENY; Finance actions ALLOW if eligible. |
+| Leaver | ACTIVE, active session. | No personal permissions outside policy. | New logins blocked and resources deny old access. |
+| Contractor expired | Active sponsor and grant. | Access ends per contract. | Not prolonged by stale groups/tokens. |
+| Rehire | Inactive old identity. | Authoritative enrollment, recomputed rights. | Never auto-restore historical entitlements. |
+| Workload decommission | Active service principal. | No unnecessary principal/permissions remain. | Old credentials blocked, ownership verified. |
 
-## 13. Tình huống thực tế: Mover với quyền đọc dữ liệu nhạy cảm
+## 13. Real-World Scenario: Mover with Sensitive Data Read Access
 
-Giả sử nhân viên Mai thuộc nhóm Support, có quyền `customer.case.read`. Ngày 01/12/2026, Mai chuyển sang Finance, được cấp `invoice.report.read`. Cả hai ứng dụng dùng SSO chung.
+Suppose employee Mai belongs to Support with `customer.case.read`. On 2026-12-01, Mai transfers to Finance and is granted `invoice.report.read`. Both apps share SSO.
 
-### 13.1. Trạng thái trước Mover
+### 13.1. State Before Mover
 
 ```yaml
 subjectId: person-mai
@@ -674,7 +674,7 @@ resource:
   application: customer-support
 ```
 
-### 13.2. Sự kiện và desired state sau Mover
+### 13.2. Mover Event and Desired State
 
 ```json
 {
@@ -688,71 +688,71 @@ resource:
 }
 ```
 
-Dữ liệu là ví dụ, không phải schema bắt buộc.
+Data is illustrative, not a mandatory schema.
 
-### 13.3. Điều gì có thể sai?
+### 13.3. What Can Go Wrong?
 
-| Thành phần | Đã thay đổi? | Nguy cơ nếu bỏ sót |
+| Component | Changed? | Risk If Missed |
 |---|---|---|
-| HRIS | Department thành FINANCE. | Đây mới là nguồn nghiệp vụ, chưa phải quyết định ứng dụng. |
-| IdP group | Gỡ Support và cấp Finance. | Direct role ở SaaS có thể vẫn còn. |
-| SCIM | Đã gửi Group update. | Target có thể chưa áp dụng hoặc bị lỗi. |
-| Session SP | Vẫn giữ Support claim từ 08:30. | ABAC có thể cho đọc case cũ. |
-| Customer Support API | Vẫn cho `customer.case.read`. | **Quyền tồn dư** sau Mover. |
-| Finance API | Cho `invoice.report.read`. | Cấp mới thành công không chứng minh gỡ quyền cũ. |
+| HRIS | Department becomes FINANCE. | Only the business source, not yet app enforcement. |
+| IdP group | Removed Support and granted Finance. | Direct SaaS roles may linger. |
+| SCIM | Sent Group update. | Target may lag or fail to apply. |
+| SP session | Still holds 08:30 Support claim. | ABAC might still permit reading old cases. |
+| Customer Support API | Still allows `customer.case.read`. | **Residual access** after Mover. |
+| Finance API | Allows `invoice.report.read`. | Successful grant does not prove old rights were removed. |
 
-### 13.4. Thiết kế kiểm chứng
+### 13.4. Verification Design
 
-1. Xác định mốc policy có hiệu lực và quyền mục tiêu.
-2. Readback HRIS/IdP/SCIM/ứng dụng.
-3. Thử bằng phiên cũ có kiểm soát: action Support **phải DENY** sau giới hạn thu hồi.
-4. Thử bằng phiên phù hợp: action Finance **ALLOW** khi role đã được duyệt.
-5. Kiểm direct grant, nested group và token còn tồn tại.
-6. Ghi decision ID, context version, target, thời gian quan sát.
-7. Nếu target không thể từ chối kịp thời, mở ngoại lệ có owner và kiểm soát bù trừ phù hợp.
+1. Determine policy effective time and target permissions.
+2. Read back HRIS/IdP/SCIM/applications.
+3. Probe safely with the old session: Support action **must return DENY** past the revocation limit.
+4. Probe with a proper session: Finance action returns **ALLOW** once role is approved.
+5. Check direct grants, nested groups, and remaining tokens.
+6. Log decision ID, context version, target, and observation time.
+7. If a target cannot deny promptly, open an exception with an owner and compensating controls.
 
-**Lời giải chính:** context phải phản ánh **quyền hiện hành tại thời điểm thực thi**, hoặc có cơ chế làm vô hiệu context cũ khi policy yêu cầu.
+**Core solution:** context must reflect **current permissions at execution time**, or provide invalidation for stale contexts when policy requires.
 
-## 14. Stale context, cache và độ mới của dữ liệu
+## 14. Stale Context, Caching, and Data Freshness
 
-Context hiếm khi được đọc trực tiếp từ nguồn chuẩn ở **mọi request**. Để giảm độ trễ, hệ thống có thể dùng token claims, local cache, distributed cache hoặc session data.
+Context is rarely read directly from authoritative sources on **every request**. To lower latency, systems use token claims, local caches, distributed caches, or session data.
 
-### 14.1. Các loại độ trễ khác nhau
+### 14.1. Types of Latency
 
-- **Source update latency:** thời gian từ sự kiện JML đến khi authority cập nhật.
-- **Provisioning latency:** thời gian IAM/SCIM chuyển thay đổi đến target.
-- **Cache propagation latency:** thời gian dữ liệu mới đến PDP/PEP hoặc session.
-- **Session/token lifetime:** thời gian dữ kiện cũ có thể tiếp tục được chấp nhận.
-- **Authorization verification latency:** thời gian để readback chứng minh trạng thái mới.
+- **Source update latency:** time from JML event until the authority updates.
+- **Provisioning latency:** time for IAM/SCIM to push changes to targets.
+- **Cache propagation latency:** time for fresh data to reach PDP/PEP or sessions.
+- **Session/token lifetime:** how long stale facts remain accepted.
+- **Authorization verification latency:** time for readbacks to prove the new state.
 
-Một quyết định có thể dùng dữ liệu **đúng tại thời điểm phát hành token** nhưng **sai tại thời điểm gọi API**. Cần phân biệt hai mốc.
+A decision may rely on data that was **true at token issuance** yet **false at API invocation**. Distinguish these two timestamps.
 
-### 14.2. Quy tắc TTL theo độ nhạy
+### 14.2. Sensitivity-Based TTL Rules
 
-Không phải mọi thuộc tính cần TTL giống nhau:
+Not all attributes need the same TTL:
 
-| Loại dữ liệu | Rủi ro stale | Gợi ý thiết kế |
+| Data Type | Stale Risk | Design Guidance |
 |---|---|---|
-| Tên hiển thị | Thường thấp. | Cache có thể dài hơn theo yêu cầu hiển thị. |
-| Department dùng quyết định dữ liệu nhạy cảm | Cao sau Mover. | TTL ngắn/invalidation theo event và kiểm nguồn. |
-| Trạng thái Leaver | Rất cao khi cần chặn ngay. | Event-driven revocation, policy kiểm trạng thái hiện hành. |
-| Role production-admin/JIT | Rất cao. | TTL hẹp, kiểm hiệu lực và revocation tại resource. |
-| Tenant/resource ownership | Cao khi thay đổi chủ sở hữu. | Đọc cùng transaction hoặc dữ liệu phiên bản hóa đáng tin. |
-| Device posture | Tùy hành động. | Chứng cứ có TTL theo mức assurance yêu cầu. |
+| Display name | Usually low. | Longer cache acceptable for UI display. |
+| Department governing sensitive data | High after Mover. | Short TTL / event-driven invalidation and source checks. |
+| Leaver status | Very high when immediate block needed. | Event-driven revocation, policies checking current state. |
+| Production-admin / JIT roles | Very high. | Narrow TTL, live validity and revocation checks at resource. |
+| Tenant/resource ownership | High during ownership changes. | Read in same transaction or use trusted versioned data. |
+| Device posture | Action-dependent. | Evidence TTL aligned with required assurance. |
 
-Đây là **hướng nguyên tắc**, không phải giá trị TTL tiêu chuẩn. Thời gian chấp nhận được cần dựa trên mức rủi ro và khả năng kỹ thuật của tổ chức.
+These are **guiding principles**, not universal standard TTLs. Acceptable windows depend on organizational risk and technical capabilities.
 
-### 14.3. Cache key phải chứa đủ phạm vi
+### 14.3. Cache Keys Must Include Full Scope
 
-Một cache authorization nguy hiểm:
+A dangerous authorization cache:
 
 ```text
 cacheKey = subjectId + action
 ```
 
-Nó thiếu **tenant, resource, scope và những thuộc tính thay đổi**. Một kết quả ALLOW cho project A có thể bị dùng sai với project B.
+It omits **tenant, resource, scope, and mutable attributes**. An ALLOW for project A could be reused wrongly on project B.
 
-Một chiến lược có thể xét:
+A strategy to consider:
 
 ```text
 cacheKey = hash(
@@ -761,46 +761,46 @@ cacheKey = hash(
 )
 ```
 
-Không nhất thiết phải đưa mọi trường vào key nếu ứng dụng có cơ chế invalidation khác đã chứng minh đúng. Nhưng **không được cache quyết định vượt phạm vi dữ kiện đã xét**.
+Not every field must sit in the key if the app has another proven invalidation mechanism. However, **never cache a decision beyond the scope of the facts evaluated**.
 
-### 14.4. Token đã phát hành không tự bị sửa
+### 14.4. Issued Tokens Do Not Update Themselves
 
-SAML assertion, OIDC ID Token và OAuth access token có thể chứa claims ở một thời điểm xác định. Khi HRIS/IdP đổi trạng thái, token đã cấp không tự cập nhật.
+SAML assertions, OIDC ID Tokens, and OAuth access tokens snapshot claims at issuance time. When HRIS/IdP states change, already-issued tokens do not mutate.
 
-Nếu resource server chỉ xác minh chữ ký và hạn token, nó có thể tiếp tục chấp nhận token cũ trong thời hạn hiệu lực. Giải pháp tùy kiến trúc:
+If a resource server validates only signature and expiry, it continues accepting stale tokens until expiry. Architecture-dependent remedies include:
 
-- Token ngắn hạn với thời hạn được chọn theo rủi ro.
-- Introspection hoặc kiểm trạng thái phiên khi phù hợp.
-- Denylist/revocation marker hoặc account security version.
-- Quyết định authorization dựa trên nguồn trạng thái hiện hành ở tài nguyên.
-- Chặn quyền/role trực tiếp tại target.
-- Cảnh báo/ngoại lệ khi chưa thể chặn token tức thì.
+- Short-lived tokens with risk-appropriate lifetimes.
+- Introspection or session-status lookups where suitable.
+- Denylists/revocation markers or account security versions.
+- Authorization decisions reading current status at the resource.
+- Blocking permissions/roles directly at the target.
+- Alerts/exceptions when immediate token blocking is impossible.
 
-**Không tuyên bố “đã thu hồi ngay mọi quyền” chỉ vì IdP đã khóa account** nếu API vẫn có token và đường cấp quyền riêng.
+**Never claim "all permissions revoked immediately" merely because the IdP locked the account** if APIs still accept tokens and have independent permission paths.
 
-## 15. TOCTOU: Context đổi giữa lúc kiểm quyền và thực thi
+## 15. TOCTOU: Context Changing Between Check and Execution
 
-**Time-of-check to time-of-use (TOCTOU)** là sai lệch giữa lúc kiểm tra điều kiện và lúc sử dụng kết quả.
+**Time-of-check to time-of-use (TOCTOU)** is the mismatch between checking conditions and acting on the result.
 
-Ví dụ:
+Example:
 
-1. 10:00: API đọc `invoice.state=PENDING`.
-2. 10:00: policy cho phép approver duyệt hóa đơn.
-3. Cùng thời điểm, một tiến trình khác thay owner/tenant hoặc trạng thái hóa đơn.
-4. API thực hiện approve dựa trên kết quả cũ.
+1. 10:00: API reads `invoice.state=PENDING`.
+2. 10:00: policy allows the approver to approve the invoice.
+3. Simultaneously, another process changes the invoice's owner/tenant or status.
+4. API executes approve based on the stale check.
 
-Nếu các thuộc tính resource quyết định bảo mật/SoD, chỉ kiểm ở đầu request mà không bảo vệ trong lúc commit có thể sai.
+When resource attributes govern security/SoD, checking only at request entry without protecting commit time can fail.
 
-### 15.1. Những biện pháp thường dùng
+### 15.1. Common Mitigations
 
-- Đọc resource và kiểm điều kiện **trong cùng transaction** khi khả thi.
-- Dùng optimistic locking/version checks hoặc conditional update.
-- Kiểm tra lại ownership/state ngay trước thao tác ghi quan trọng.
-- Ràng buộc decision với **resource version**, action và scope.
-- Hạn chế thời gian giữa quyết định PDP và hành động.
-- Không chia sẻ quyết định giữa những request có context khác nhau.
+- Read resources and verify conditions **within the same transaction** when feasible.
+- Use optimistic locking/version checks or conditional updates.
+- Recheck ownership/state right before critical writes.
+- Bind decisions to **resource version**, action, and scope.
+- Minimize the window between PDP decision and action.
+- Never share decisions across requests with different contexts.
 
-Ví dụ SQL khái niệm:
+Conceptual SQL example:
 
 ```sql
 UPDATE invoices
@@ -811,95 +811,95 @@ WHERE id = :invoiceId
   AND version = :expectedVersion;
 ```
 
-Đây là **minh họa kiểm soát đồng thời**, không phải lời khuyên đưa toàn bộ policy IAM vào SQL. Ứng dụng vẫn phải đánh giá authorization và bảo đảm transaction xử lý đúng số dòng được cập nhật, quy tắc SoD và audit.
+This illustrates **concurrency control**, not advice to move all IAM policy into SQL. The application must still evaluate authorization and ensure transactions check updated row counts, SoD rules, and audits.
 
-## 16. Context trong multi-tenant authorization
+## 16. Context in Multi-Tenant Authorization
 
-Một SaaS phục vụ nhiều tổ chức cần xác định tenant trong cả **principal** và **resource**. Một role `admin` trong tenant A không đương nhiên cho quyền với tenant B.
+A multi-tenant SaaS must verify tenant in both **principal** and **resource**. An `admin` role in tenant A does not automatically confer rights in tenant B.
 
-### 16.1. Quy tắc tối thiểu
+### 16.1. Minimum Rule
 
 ```text
 ALLOW only if:
   subject.tenantId == resource.tenantId
-  AND requestedAction nằm trong permissions của subject
-  AND account/lifecycle/session đáp ứng policy
+  AND requestedAction is in subject permissions
+  AND account/lifecycle/session satisfy policy
 ```
 
-Nếu có quyền quản trị liên tenant, cần một policy **riêng, có scope và approval cụ thể**, không phải bỏ điều kiện tenant toàn cục.
+If cross-tenant admin rights exist, they need a **separate, scoped, explicitly approved policy** rather than dropping tenant checks globally.
 
-### 16.2. Những lỗi thường gặp
+### 16.2. Common Mistakes
 
-- Đọc `tenantId` từ query parameter rồi tin mà không đối chiếu.
-- Liên kết hai IdP khác nhau chỉ qua cùng một email.
-- Cache ALLOW không chứa tenant/resource.
-- Query database chỉ theo resource ID mà thiếu ràng buộc tenant.
-- Tin token có chữ ký hợp lệ của một issuer nhưng không kiểm audience/client.
-- Cho session tenant A đổi sang tenant B mà không re-evaluate authorization.
-- Khai báo role global trong ứng dụng dù nghiệp vụ chỉ có role per-project.
+- Reading `tenantId` from a query parameter and trusting it without verification.
+- Linking two different IdPs solely by matching email.
+- Caching ALLOW without tenant/resource in the key.
+- Querying the database solely by resource ID without a tenant filter.
+- Trusting a validly signed issuer token without checking audience/client.
+- Letting a tenant-A session switch to tenant B without re-evaluating authorization.
+- Declaring global app roles when business logic only has per-project roles.
 
-Với B2B Federation, key liên kết account nên xét **issuer + subject identifier ổn định + tenant**. Chữ ký của token không thay thế authorization vào đúng tenant.
+For B2B Federation, account linking keys should consider **issuer + stable subject identifier + tenant**. Token signatures do not replace tenant-scoped authorization.
 
-## 17. Context cho quyền quản trị, JIT và SoD
+## 17. Context for Administrative Rights, JIT, and SoD
 
-**Administrator** thường có quyền cấp quyền, thay chính sách hoặc sửa hạ tầng. Một context thiếu hoặc stale trong nhóm này có thể tạo rủi ro lớn.
+**Administrators** often hold powers to grant rights, change policies, or alter infrastructure. Missing or stale context here poses major risks.
 
-### 17.1. Privileged context cần gì?
+### 17.1. What Does Privileged Context Need?
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| Admin principal ID | Tài khoản quản trị được liên kết với identity đã xác minh. |
-| Privileged role + scope | Đặc quyền trên project/tenant/resource nào. |
-| Eligible vs active | Có thể nâng quyền hay đã kích hoạt quyền. |
-| JIT validUntil | Thời hạn nâng quyền thực tế. |
-| Approval reference | Quyết định hợp lệ và người duyệt. |
-| Session assurance | MFA/step-up và độ mới xác thực phù hợp. |
-| Device/network condition | Điều kiện truy cập bổ sung theo risk policy. |
-| Incident/break-glass mode | Trường hợp khẩn cấp có quy trình và audit riêng. |
-| Lifecycle state | Người còn nhiệm vụ và đủ tư cách quản trị không. |
+| Admin principal ID | Admin account linked to a verified identity. |
+| Privileged role + scope | Exact project/tenant/resource privileges. |
+| Eligible vs. active | Whether eligible to elevate or currently active. |
+| JIT validUntil | Actual elevation expiration time. |
+| Approval reference | Valid decision and approver. |
+| Session assurance | Suitable MFA/step-up and authentication freshness. |
+| Device/network conditions | Extra access constraints per risk policy. |
+| Incident/break-glass mode | Emergency cases with dedicated process and audit. |
+| Lifecycle state | Whether the person still holds duties and admin eligibility. |
 
-**Eligible role không đồng nghĩa quyền hiện đang active**, nhưng vẫn là đường có thể kích hoạt đặc quyền. Khi Mover/Leaver, cần thu hồi cả **eligible lẫn active** theo chính sách, rồi kiểm tra session đã phát hành.
+**An eligible role does not mean active permissions**, yet remains an elevation path. On Mover/Leaver, revoke both **eligible and active** assignments per policy, then check issued sessions.
 
-### 17.2. Ví dụ JIT deployment
+### 17.2. JIT Deployment Example
 
 ```text
-ALLOW production.deploy nếu:
+ALLOW production.deploy if:
   account ACTIVE
-  AND role platform-operator còn hợp lệ
+  AND role platform-operator still valid
   AND privilegedActivation.active == true
-  AND privilegedActivation.scope chứa production-project-P
+  AND privilegedActivation.scope includes production-project-P
   AND requestTime < privilegedActivation.expiresAt
-  AND session đáp ứng step-up
-  AND changeTicket được phê duyệt và còn hiệu lực
+  AND session satisfies step-up
+  AND changeTicket is approved and valid
 ```
 
-Policy không chỉ kiểm nhóm `platform-operator`. Nếu JIT đã hết hạn hoặc ticket không áp dụng cho project, PEP cần từ chối.
+Policy checks go beyond group `platform-operator`. If JIT expired or the ticket excludes that project, the PEP must deny.
 
-### 17.3. Break-glass là ngoại lệ được quản trị
+### 17.3. Break-Glass Is a Governed Exception
 
-Tài khoản khẩn cấp có thể cần quyền vượt luồng thông thường để phục hồi hệ thống, nhưng:
+Emergency accounts may need to bypass standard paths for recovery, yet:
 
-- Phải có **quy trình kích hoạt hợp lệ**.
-- Giới hạn người được dùng, credential, mục đích và thời gian.
-- Ghi audit/giám sát ở mức cao.
-- Rà soát sau khi sử dụng.
-- Không để tài khoản hoặc credential biết bởi Leaver tiếp tục là đường truy cập tồn dư.
+- Must have a **valid activation workflow**.
+- Restrict who can use them, credentials, purpose, and duration.
+- Log and monitor at heightened sensitivity.
+- Review after every use.
+- Never let an account or credential known by a Leaver remain as residual access.
 
-Không nên dùng một cờ `isEmergency=true` do client tự gửi để vượt mọi policy.
+Never accept a client-supplied `isEmergency=true` flag to bypass all policies.
 
-## 18. Context cho service account và machine identity
+## 18. Context for Service Accounts and Machine Identities
 
-Không phải mọi subject đều là người dùng qua browser. **Service account, workload identity, bot, CI/CD principal** có context riêng:
+Not every subject is a browser user. **Service accounts, workload identities, bots, and CI/CD principals** have distinct context:
 
-- Service/workload ID và issuer/nguồn chứng thực.
+- Service/workload ID and issuer/authentication source.
 - Runtime environment, namespace, cluster, project.
-- Owner team và ứng dụng sử dụng.
-- Purpose và resource scope.
+- Owner team and consuming application.
+- Purpose and resource scope.
 - Credential type, audience, token TTL, trust relationship.
 - Workload lifecycle state.
-- Các quyền API/service-to-service được phê duyệt.
+- Approved API/service-to-service permissions.
 
-### 18.1. Mô hình minh họa
+### 18.1. Illustrative Model
 
 ```json
 {
@@ -924,38 +924,38 @@ Không phải mọi subject đều là người dùng qua browser. **Service acc
 }
 ```
 
-Dữ liệu trên chỉ mang tính khái niệm. Thuộc tính `shortLived=true` **không đủ** để xác minh token; resource server phải kiểm issuer, audience, chữ ký/chứng thực, expiry và quyền.
+The data above is conceptual. Having `shortLived=true` is **insufficient** to validate a token; the resource server must check issuer, audience, signature/verification, expiry, and permissions.
 
-### 18.2. Tránh nhầm vòng đời người với vòng đời dịch vụ
+### 18.2. Avoid Confusing Human Lifecycles with Service Lifecycles
 
-Một kỹ sư tạo service account rồi nghỉ việc. Khi đó:
+An engineer creates a service account and later leaves. When that happens:
 
-1. Thu hồi quyền **cá nhân** của kỹ sư với workload, secrets manager và cloud.
-2. Xác định workload còn hợp lệ và owner team mới.
-3. Đánh giá secret từng được người đó có thể đọc/sao chép; rotation khi phù hợp.
-4. Không tự xóa service account còn phục vụ hệ thống production.
-5. Nếu workload ngừng, thu hồi quyền/credential của service principal và deprovision riêng.
-6. Reconciliation kiểm tra owner, purpose, credential và quyền hiệu lực.
+1. Revoke the engineer's **personal** access to the workload, secrets manager, and cloud.
+2. Confirm the workload remains valid and assign a new owner team.
+3. Evaluate secrets that person could read/copy; rotate when appropriate.
+4. Never automatically delete a service account still serving production systems.
+5. When the workload retires, revoke its service-principal permissions/credentials and deprovision separately.
+6. Reconciliation verifies owner, purpose, credentials, and effective permissions.
 
-Không gán `employmentStatus` của nhân viên làm trạng thái duy nhất quyết định một machine identity còn hoạt động hay không.
+Do not tie an employee's `employmentStatus` as the sole flag determining whether a machine identity stays active.
 
-### 18.3. Delegation và on-behalf-of
+### 18.3. Delegation and On-Behalf-Of
 
-Trong một số luồng, service gọi API **thay mặt người dùng**. Context phải phân biệt:
+In some flows, a service calls an API **on behalf of a user**. Context must distinguish:
 
-- **Acting principal:** workload/client thực hiện request.
-- **End-user subject:** người dùng được đại diện.
-- **Delegated scope:** hành động được phép theo grant.
-- **Target resource:** API và tenant.
-- **Session/token provenance:** issuer, audience, thời hạn và cơ chế ủy quyền.
+- **Acting principal:** workload/client making the request.
+- **End-user subject:** user being represented.
+- **Delegated scope:** actions allowed by grant.
+- **Target resource:** API and tenant.
+- **Session/token provenance:** issuer, audience, expiry, and delegation mechanism.
 
-Không nên cho workload biến một access token chỉ có quyền đọc thành quyền quản trị chỉ vì workload của chính nó có role cao. Cần chính sách rõ giữa **quyền ứng dụng** và **quyền được ủy quyền của người dùng**.
+Do not let a workload escalate a read-only user access token into admin permissions simply because the workload itself has high roles. Maintain clear policy boundaries between **application rights** and **delegated user rights**.
 
-## 19. Triển khai kiểm tra context trong ứng dụng Java
+## 19. Implementing Context Checks in Java Applications
 
-Trong ứng dụng Java, có thể đặt **authorization enforcement** ở controller/service hoặc một lớp chuyên trách. Ví dụ dưới đây là cấu trúc minh họa, không phụ thuộc một thư viện Spring Security, OPA hoặc Zanzibar cụ thể.
+In Java applications, **authorization enforcement** can sit in controllers/services or a dedicated layer. The examples below are illustrative structures independent of specific Spring Security, OPA, or Zanzibar libraries.
 
-### 19.1. Mô hình kiểu dữ liệu
+### 19.1. Data Model
 
 ```java
 record AuthorizationRequest(
@@ -977,11 +977,11 @@ interface AuthorizationService {
 }
 ```
 
-Các chuỗi ID ở đây chỉ là ví dụ tối giản để đọc hiểu. Trong code production nên dùng **kiểu dữ liệu rõ ràng, validation, error semantics, tenant boundary và policy engine thực tế**.
+String IDs here are minimal examples for readability. Production code should use **strong types, validation, explicit error semantics, tenant boundaries, and a real policy engine**.
 
-### 19.2. PEP không lấy context nhạy cảm từ body
+### 19.2. PEP Must Not Pull Sensitive Context from Request Bodies
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 handleApproveInvoice(httpRequest, invoiceId):
@@ -1019,40 +1019,40 @@ handleApproveInvoice(httpRequest, invoiceId):
     return successResponse()
 ```
 
-Đây là **pseudocode**, không dùng trực tiếp làm API production. Hệ thống thực cần xử lý lỗi, giới hạn dữ liệu log, các race condition, status code phù hợp với chống lộ dữ liệu và tính nhất quán của authorization/transaction.
+This is **pseudocode**, not ready for direct production use. Real systems must handle errors, log minimization, race conditions, non-disclosing status codes, and authorization/transaction consistency.
 
-### 19.3. Điều không nên làm
+### 19.3. Anti-Pattern to Avoid
 
 ```java
-// Ví dụ sai: tin role và tenant do client tự đưa vào.
+// Bad example: trusting client-supplied role and tenant.
 boolean canApprove(String roleFromHttpHeader, String tenantFromQuery) {
     return "admin".equals(roleFromHttpHeader);
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Client có thể giả `roleFromHttpHeader`.
-- Không kiểm resource tenant.
-- Không kiểm JML, session, expiry, SoD.
-- Không có audit/policy version.
-- Bỏ qua owner/amount của hóa đơn.
+- Client can forge `roleFromHttpHeader`.
+- Ignores resource tenant.
+- Ignores JML, session, expiry, SoD.
+- Lacks audit/policy version.
+- Ignores invoice owner/amount.
 
-Việc dùng một annotation bảo vệ endpoint có thể là một phần PEP, nhưng **quyết định quyền theo resource** vẫn cần dữ kiện nghiệp vụ đáng tin.
+Using an endpoint annotation can be part of a PEP, yet **resource-level permission decisions** still require trustworthy business context.
 
-## 20. Reconciliation và bằng chứng authorization
+## 20. Reconciliation and Authorization Evidence
 
-Một quyết định ALLOW tại 09:00 có thể đúng lúc đó, nhưng khi người dùng Mover lúc 09:30, tổ chức cần phát hiện đường quyền cũ còn hiệu lực.
+An ALLOW decision at 09:00 may be valid then, yet when the user goes through Mover at 09:30, the organization needs to catch leftover active paths.
 
-**Reconciliation** so sánh:
+**Reconciliation** compares:
 
-- **Desired access:** quyền mục tiêu theo HRIS, chính sách và phê duyệt.
-- **Actual access:** role, group, direct grant, session/credential và quyền hiệu lực tại target.
-- **Decision behavior:** resource server đang ALLOW/DENY như policy mong đợi không.
+- **Desired access:** target permissions per HRIS, policies, and approvals.
+- **Actual access:** roles, groups, direct grants, sessions/credentials, and effective target rights.
+- **Decision behavior:** whether resource servers ALLOW/DENY as policy expects.
 
-### 20.1. Bằng chứng tối thiểu của quyết định
+### 20.1. Minimum Evidence for a Decision
 
-Một audit record có thể gồm:
+An audit record can include:
 
 ```json
 {
@@ -1071,182 +1071,182 @@ Một audit record có thể gồm:
 }
 ```
 
-Trường dữ liệu là **minh họa**; không ghi token thô, session cookie, mật khẩu, secret, số tài liệu nhạy cảm hoặc toàn bộ profile nhân sự khi không cần. Đối với thông tin nhạy cảm, dùng ID tham chiếu và kiểm soát quyền xem log.
+Fields are **illustrative**; never log raw tokens, session cookies, passwords, secrets, sensitive document numbers, or full employee profiles unnecessarily. For sensitive info, log reference IDs and restrict log access.
 
-### 20.2. Chỉ số vận hành liên quan context
+### 20.2. Context-Related Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Authorization denial by policy reason** | Phân biệt thiếu quyền, sai tenant, session chưa đủ, stale context. |
-| **Policy evaluation latency** | Thời gian quyết định, kể cả lấy thuộc tính ở PIP. |
-| **Context freshness violations** | Số quyết định dùng dữ liệu quá hạn theo policy. |
-| **Missing attribute / indeterminate rate** | Bao nhiêu request thiếu thông tin bắt buộc. |
-| **Post-Mover residual access** | Quyền cũ còn được chấp nhận sau thời điểm phải gỡ. |
-| **Post-Leaver access-block latency** | Thời gian từ Leaver có hiệu lực tới khi resource từ chối đường quyền cũ. |
-| **Privileged activation outside scope** | Yêu cầu JIT/PAM sai resource hoặc thời hạn. |
-| **Tenant isolation violations** | Yêu cầu chéo tenant được cho phép sai. |
-| **Decision-cache invalidation lag** | Độ trễ từ thay đổi quyền đến khi cache không còn cho phép sai. |
-| **Unknown authorization coverage** | Hệ thống/đường truy cập chưa có bằng chứng kiểm chứng. |
+| **Authorization denial by policy reason** | Distinguishes missing permission, wrong tenant, insufficient session, stale context. |
+| **Policy evaluation latency** | Decision time, including PIP attribute retrieval. |
+| **Context freshness violations** | Decisions using data older than policy limits. |
+| **Missing attribute / indeterminate rate** | Share of requests missing mandatory facts. |
+| **Post-Mover residual access** | Old permissions still accepted past removal deadline. |
+| **Post-Leaver access-block latency** | Time from Leaver effective time until resources deny old paths. |
+| **Privileged activation outside scope** | JIT/PAM requests targeting wrong resources or durations. |
+| **Tenant isolation violations** | Cross-tenant requests wrongly permitted. |
+| **Decision-cache invalidation lag** | Delay from permission change until caches stop allowing stale access. |
+| **Unknown authorization coverage** | Systems/access paths lacking verification evidence. |
 
-Một tỷ lệ DENY tăng có thể do policy vừa thay, hành vi người dùng đổi hoặc hoạt động bất thường. **Không suy ra ngay có tấn công** từ chỉ số; cần xem ngữ cảnh và bằng chứng bổ sung.
+A spike in DENY rate may reflect a policy change, shifting user behavior, or anomalous activity. **Do not jump straight to "under attack"** from the metric alone; inspect context and corroborating evidence.
 
-## 21. Kiểm thử authorization context
+## 21. Testing Authorization Context
 
-Để kiểm thử tốt, cần xác định **mỗi biến context** và đầu ra chính sách mong đợi. Không chỉ dùng một người có role admin và một người không có role.
+To test thoroughly, vary **every context variable** and verify expected policy outputs rather than testing only one admin and one non-admin user.
 
-### 21.1. Ma trận test
+### 21.1. Test Matrix
 
-| ID | Biến thể context | Kết quả mong đợi |
+| ID | Context Variant | Expected Outcome |
 |---|---|---|
-| `CTX-01` | Subject ACTIVE, đúng role, đúng tenant/resource, session hợp lệ. | ALLOW nếu policy đầy đủ. |
-| `CTX-02` | Subject đã TERMINATED nhưng token cũ còn hạn. | DENY theo policy Leaver. |
-| `CTX-03` | Subject Mover, role cũ vẫn cache. | Quyền cũ bị DENY sau mốc bắt buộc. |
-| `CTX-04` | Subject Finance truy cập resource HR ngoài scope. | DENY. |
-| `CTX-05` | Client tự sửa `tenantId` trong URL/header. | Không mở quyền chéo tenant. |
-| `CTX-06` | Thuộc tính department không có provenance hoặc quá cũ. | Không tự ALLOW tài nguyên nhạy cảm. |
-| `CTX-07` | Có role approver nhưng là người tạo invoice. | DENY theo SoD. |
-| `CTX-08` | Có role nhưng chưa đủ step-up cho action nhạy cảm. | STEP_UP/DENY theo policy. |
-| `CTX-09` | JIT eligible nhưng chưa active. | Không có quyền active. |
-| `CTX-10` | JIT active nhưng đã hết hạn. | DENY. |
-| `CTX-11` | Service principal đúng workload nhưng sai audience API. | DENY. |
-| `CTX-12` | Risk/PIP không sẵn sàng, thiếu dữ kiện bắt buộc. | Không cấp quyền nhạy cảm; log INDETERMINATE. |
-| `CTX-13` | Resource đổi tenant/owner sau khi check. | Transaction/version check từ chối thao tác sai. |
-| `CTX-14` | Cache ALLOW của resource A được thử với B. | Không tái sử dụng quyết định ngoài scope. |
-| `CTX-15` | SCIM cập nhật group nhưng direct grant cũ còn. | Phát hiện mismatch; quyền bị chặn theo policy. |
-| `CTX-16` | User tái tuyển dụng, token sự kiện cũ đến sau. | Không khôi phục grant từ vòng đời cũ. |
-| `CTX-17` | Directory query chỉ trả một phần dữ liệu do ACL. | UNKNOWN/INDETERMINATE, không kết luận quyền đã sạch. |
-| `CTX-18` | Phiên API được phát trước Leaver tiếp tục dùng. | Chặn theo cơ chế/giới hạn thời gian đã phê duyệt. |
+| `CTX-01` | Active subject, valid role, matching tenant/resource, valid session. | ALLOW if full policy passes. |
+| `CTX-02` | Terminated subject with unexpired old token. | DENY per Leaver policy. |
+| `CTX-03` | Mover subject, old role still cached. | Old permission receives DENY past required cutoff. |
+| `CTX-04` | Finance subject accesses out-of-scope HR resource. | DENY. |
+| `CTX-05` | Client alters `tenantId` in URL/header. | Does not unlock cross-tenant access. |
+| `CTX-06` | Department attribute lacks provenance or is stale. | Do not ALLOW sensitive resource. |
+| `CTX-07` | Holds approver role yet created the invoice. | DENY per SoD. |
+| `CTX-08` | Holds role yet lacks step-up for sensitive action. | STEP_UP/DENY per policy. |
+| `CTX-09` | JIT eligible but not yet active. | No active privilege. |
+| `CTX-10` | JIT active yet expired. | DENY. |
+| `CTX-11` | Service principal valid for workload, wrong API audience. | DENY. |
+| `CTX-12` | Risk/PIP unavailable, missing mandatory fact. | Do not grant sensitive access; log INDETERMINATE. |
+| `CTX-13` | Resource changes tenant/owner after check. | Transaction/version check rejects invalid mutation. |
+| `CTX-14` | Cached ALLOW for resource A tried against B. | Never reuse decision outside scope. |
+| `CTX-15` | SCIM updates group while old direct grant stays. | Detect mismatch; access blocked per policy. |
+| `CTX-16` | Rehired user, delayed old-event token arrives. | Do not restore grants from prior lifecycle. |
+| `CTX-17` | Directory query returns partial data due to ACLs. | UNKNOWN/INDETERMINATE; never conclude access is clean. |
+| `CTX-18` | API session issued before Leaver continues calling. | Blocked per approved mechanism/time bound. |
 
-### 21.2. Cách test tránh kết luận giả
+### 21.2. Avoiding False Conclusions in Tests
 
-Một test chỉ kiểm `roles` trong JSON chứa đủ group chưa phải test effective access. Với hành động rủi ro cao, nên:
+A test checking only that `roles` in JSON contains the group is not an effective-access test. For high-risk actions:
 
-1. Tạo dữ liệu fixture và principal test có thẩm quyền.
-2. Đảm bảo nguồn context, policy version và thời điểm được xác định.
-3. Thực hiện yêu cầu thật trong sandbox qua cùng đường PEP/Resource Server.
-4. Kiểm **ALLOW hoặc DENY đúng như dự kiến**.
-5. Đọc lại trạng thái role/resource/session nếu cần.
-6. Ghi log kết quả đã xóa bí mật.
-7. Cleanup account, role, session và service credential test.
+1. Prepare authorized test fixtures and principals.
+2. Ensure context sources, policy version, and timestamps are deterministic.
+3. Send real sandbox requests through the exact PEP/Resource Server path.
+4. Verify **ALLOW or DENY matches expectation**.
+5. Read back role/resource/session states if needed.
+6. Log secret-redacted outcomes.
+7. Clean up test accounts, roles, sessions, and service credentials.
 
-**Negative test PASS khi request sai bị từ chối**, không phải khi API luôn trả 200.
+**A negative test PASSES when the invalid request is rejected**, not when the API returns 200.
 
-## 22. Các lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Coi đăng nhập thành công là đủ quyền. | User đọc/sửa tài nguyên ngoài phạm vi. | Authorization tại API/resource. |
-| Tin `department`, `tenantId` hoặc `role` do client tự gửi. | Attribute spoofing/cross-tenant access. | Lấy thuộc tính từ nguồn xác minh. |
-| Kiểm role nhưng bỏ qua resource owner/scope. | Role tenant A dùng sai tenant B. | Context đầy đủ và resource-level policy. |
-| Chỉ kiểm quyền ở frontend. | API có thể bị gọi trực tiếp. | PEP ở backend/resource. |
-| Dùng email làm identity key duy nhất. | Ghép nhầm khi email đổi/tái sử dụng. | Issuer + stable subject ID + tenant. |
-| Cache ALLOW chỉ theo subject và action. | Tái sử dụng quyền trên resource khác. | Key/invalidation theo scope và policy version. |
-| Token cũ được coi là trạng thái mới nhất. | Quyền tồn dư sau Mover/Leaver. | Freshness, revocation và readback. |
-| Không phân biệt thiếu dữ liệu và false. | Fail open hoặc denial khó điều tra. | INDETERMINATE/UNKNOWN rõ ràng. |
-| Không xét role trực tiếp ngoài IdP. | Gỡ group nhưng quyền vẫn còn. | Inventory effective entitlements ở target. |
-| Chỉ dựa vào IP để tin cậy. | Bypass qua proxy/header giả/NAT. | Nguồn mạng tin cậy, nhiều tín hiệu. |
-| Giả định MFA claim luôn đủ mọi hành động. | Không thực hiện step-up khi cần. | Assurance policy và auth freshness. |
-| Không xét SoD và quan hệ nghiệp vụ. | Tự phê duyệt hoặc xung đột nhiệm vụ. | Relationship context và audit. |
-| Không kiểm resource state trước commit. | TOCTOU, ghi trên tài nguyên đã đổi. | Transaction/version/conditional write. |
-| Xem SCIM success là quyền API đã bị chặn. | Session/credential cũ còn hoạt động. | Readback effective access. |
-| Coi service identity như nhân viên HRIS. | Xóa nhầm workload hoặc thiếu owner. | Lifecycle và policy riêng cho machine identity. |
-| Ghi đầy đủ token, profile, secrets vào decision log. | Lộ dữ liệu nhạy cảm. | Minimal audit, ID tham chiếu và phân quyền. |
-| Dùng emergency flag client để vượt policy. | Lạm dụng break-glass. | Cơ chế phê duyệt/giám sát đáng tin. |
-| Không xác định policy version và thời điểm. | Không giải thích được kết quả cũ. | Versioned policy, context provenance và audit. |
+| Treating successful login as sufficient access. | Users read/edit out-of-scope resources. | Enforce authorization at API/resource. |
+| Trusting client-sent `department`, `tenantId`, or `role`. | Attribute spoofing / cross-tenant access. | Fetch attributes from verified sources. |
+| Checking role while ignoring resource owner/scope. | Tenant-A role misused in tenant B. | Full context and resource-level policies. |
+| Checking permissions only in frontend. | APIs can be called directly. | Backend/resource PEP. |
+| Using email as the sole identity key. | Mislinking on email change/reuse. | Issuer + stable subject ID + tenant. |
+| Caching ALLOW solely by subject and action. | Reusing decisions across other resources. | Key/invalidation by scope and policy version. |
+| Treating old tokens as current state. | Residual access after Mover/Leaver. | Freshness, revocation, and readbacks. |
+| Conflating missing data with false. | Fail-open or hard-to-debug denials. | Explicit INDETERMINATE/UNKNOWN handling. |
+| Ignoring direct roles outside IdP. | Group removed while access persists. | Inventory effective entitlements at targets. |
+| Relying on IP alone for trust. | Bypass via proxy/spoofed headers/NAT. | Trusted network sources, multi-signal checks. |
+| Assuming MFA claims cover all actions. | Missing step-up when required. | Assurance policy and auth freshness. |
+| Ignoring SoD and business relationships. | Self-approval or conflicting duties. | Relationship context and auditing. |
+| Skipping resource state checks before commit. | TOCTOU, writing to changed resource. | Transactions/versions/conditional writes. |
+| Treating SCIM success as API access blocked. | Old sessions/credentials keep working. | Effective-access readback. |
+| Treating service identities like HRIS staff. | Wrongly deleting workloads or missing owners. | Separate lifecycle and policy for machine identities. |
+| Logging full tokens, profiles, secrets in decision logs. | Sensitive data exposure. | Minimal audits, reference IDs, and access control. |
+| Using client emergency flags to bypass policy. | Break-glass abuse. | Trusted approval/monitoring mechanisms. |
+| Omitting policy version and timestamp. | Cannot explain historical outcomes. | Versioned policies, context provenance, and audits. |
 
-## 23. Bài tập tình huống
+## 23. Case Exercises
 
-### Tình huống A — Vai trò hợp lệ, tenant sai
+### Case A — Valid Role, Wrong Tenant
 
-Một quản trị viên có role `project-admin` trong tenant A. Khi gọi API cập nhật dự án thuộc tenant B, backend chỉ nhìn role và cho phép thao tác.
+An administrator holds `project-admin` in tenant A. When calling an API to update a project in tenant B, the backend checks only the role and permits the operation.
 
-**Câu hỏi:** Context thiếu gì, và PEP cần kiểm tra ở đâu?
+**Question:** What context is missing, and where must the PEP check?
 
-**Gợi ý:** kiểm issuer/account mapping, tenant của principal và tenant thực của resource do server đọc; đánh giá role theo scope chứ không dùng role toàn cục mặc định.
+**Hint:** check issuer/account mapping, principal tenant, and true server-read resource tenant; evaluate roles within scope rather than defaulting to global roles.
 
-### Tình huống B — Mover nhưng session lưu group cũ
+### Case B — Mover with Session Holding Old Group
 
-Mai chuyển từ Support sang Finance. Directory đã gỡ nhóm Support; phiên SaaS còn claim Support từ trước thời điểm Mover và API vẫn ALLOW `customer.case.read`.
+Mai transfers from Support to Finance. The Directory removed the Support group; the SaaS session still holds pre-Mover Support claims and the API still ALLOWs `customer.case.read`.
 
-**Câu hỏi:** Làm sao bảo đảm context phản ánh quyền mới?
+**Question:** How do you ensure context reflects the new permissions?
 
-**Gợi ý:** thiết kế invalidation, TTL, re-evaluation theo event, thu hồi role tại target và kiểm hành động thực tế bị DENY; không chỉ kiểm Directory.
+**Hint:** implement invalidation, TTLs, event-driven re-evaluation, target role removal, and test that the actual action returns DENY rather than checking only the Directory.
 
-### Tình huống C — Header do client gửi
+### Case C — Client-Sent Header
 
-API dùng `X-Department: FINANCE` để cho xem báo cáo Finance. Header được đọc trực tiếp từ HTTP request công khai.
+An API reads `X-Department: FINANCE` to grant access to Finance reports. The header is read straight from public HTTP requests.
 
-**Câu hỏi:** Vì sao đây không phải context đáng tin?
+**Question:** Why is this not trustworthy context?
 
-**Gợi ý:** client có thể sửa header; department phải được xác thực từ IAM/session claims đã kiểm chứng hoặc nguồn authority phù hợp, đồng thời so với resource.
+**Hint:** clients can alter headers; department must come from verified IAM/session claims or an authoritative source and be checked against the resource.
 
-### Tình huống D — Thiếu dữ kiện từ policy engine
+### Case D — Missing Fact from Policy Engine
 
-Dịch vụ quản lý tài nguyên không trả thông tin owner do lỗi mạng. PDP không biết user có thuộc project không nhưng policy mặc định cho phép khi không đọc được owner.
+The resource-management service fails to return owner info due to a network error. The PDP cannot tell whether the user belongs to the project, yet policy defaults to allowing when owner is unreadable.
 
-**Câu hỏi:** Cơ chế sai là gì?
+**Question:** What mechanism is wrong?
 
-**Gợi ý:** fail-open khi thiếu dữ kiện bắt buộc; đánh dấu INDETERMINATE và không cấp quyền nhạy cảm, có retry/alert và xử lý lỗi phù hợp.
+**Hint:** fail-open on missing mandatory facts; mark INDETERMINATE, withhold sensitive permissions, and implement retries, alerts, and proper error handling.
 
-### Tình huống E — Service account không có HRIS identity
+### Case E — Service Account Without HRIS Identity
 
-Một workload production dùng service principal để đọc thông tin hóa đơn. Bộ kiểm ABAC yêu cầu mọi subject có `employmentStatus=ACTIVE`; service principal không có thuộc tính đó nên bị lỗi.
+A production workload uses a service principal to read invoice info. The ABAC checker requires every subject to have `employmentStatus=ACTIVE`; the service principal lacks that attribute and fails.
 
-**Câu hỏi:** Có nên gán giả `employmentStatus=ACTIVE` cho bot?
+**Question:** Should we assign a fake `employmentStatus=ACTIVE` to the bot?
 
-**Gợi ý:** không. Phân loại subject type và sử dụng context dành cho workload: owner, trạng thái triển khai, purpose, issuer/audience, trust, resource scope và credential lifecycle.
+**Hint:** no. Classify subject types and use workload-appropriate context: owner, deployment state, purpose, issuer/audience, trust, resource scope, and credential lifecycle.
 
-### Tình huống F — Quyền JIT hết hạn nhưng API vẫn hoạt động
+### Case F — Expired JIT Privilege Still Works at API
 
-Kỹ sư kích hoạt role `production-admin` trong 30 phút. Sau 30 phút, hệ thống quản lý đặc quyền đánh dấu expired nhưng API vẫn chấp nhận session cũ.
+An engineer activates `production-admin` for 30 minutes. After 30 minutes, the privileged-management system marks it expired, yet the API keeps accepting the old session.
 
-**Câu hỏi:** Cần kiểm lớp context và quyết định nào?
+**Question:** Which context and decision layers must be checked?
 
-**Gợi ý:** active privilege, grant expiry, session/token TTL, resource authorization và revocation; kiểm quyền tại target bằng hành động phải DENY.
+**Hint:** active privilege, grant expiry, session/token TTL, resource authorization, and revocation; verify at the target that the action returns DENY.
 
-### Tình huống G — Resource thay đổi sau khi PDP ALLOW
+### Case G — Resource Changes After PDP ALLOW
 
-Một người có quyền phê duyệt hóa đơn khi hóa đơn còn thuộc Finance. Ngay trước lúc ghi, hóa đơn được chuyển sang bộ phận khác nhưng API vẫn thực hiện approve.
+A user is allowed to approve an invoice while it belongs to Finance. Right before the write, the invoice is transferred to another department, yet the API proceeds with approval.
 
-**Câu hỏi:** Đâu là TOCTOU? Khắc phục thế nào?
+**Question:** Where is the TOCTOU flaw? How do you fix it?
 
-**Gợi ý:** kiểm resource version/tenant/owner trong cùng transaction hoặc conditional update, tái đánh giá điều kiện ảnh hưởng security trước commit.
+**Hint:** verify resource version/tenant/owner inside the same transaction or conditional update, re-evaluating security-affecting conditions before commit.
 
-## 24. Checklist thiết kế authorization context
+## 24. Authorization Context Design Checklist
 
-1. Đã phân biệt **authentication, authorization, provisioning và audit**?
-2. PEP có thực thi tại **API/resource** thay vì chỉ frontend?
-3. Context có xác định **subject, action, resource, environment, session và relationship**?
-4. **Subject ID** có ổn định, được liên kết với issuer/tenant và không chỉ dựa vào email?
-5. Thuộc tính ảnh hưởng quyền có **nguồn có thẩm quyền**, timestamp và chính sách freshness?
-6. Có chống việc client tự khai role, tenant, department hoặc emergency status?
-7. Có dùng **resource ID/owner/tenant từ server-side source** đáng tin?
-8. Role có phạm vi **resource/tenant/project**, không chỉ tên role?
-9. ABAC có xử lý thuộc tính thiếu, không tin cậy hoặc quá cũ?
-10. Quan hệ owner/project/approver và **SoD** có được kiểm tra khi nghiệp vụ yêu cầu?
-11. Có tách **ALLOW, DENY, INDETERMINATE/UNKNOWN** và quy tắc mặc định phù hợp?
-12. Nghĩa vụ **MFA/step-up, phê duyệt, JIT** có được PEP kiểm trước khi thực hiện action?
-13. Context từ IdP/SSO có được xác minh chữ ký, issuer, audience và account mapping theo giao thức?
-14. Có biết sự khác biệt giữa **ID Token, API Access Token và session**?
-15. SCIM/Directory updates có được **readback** tại target, không coi “gửi thành công” là đủ?
-16. **Joiner** có chỉ được quyền khi đã đến thời điểm hiệu lực và được phê duyệt?
-17. **Mover** có gỡ quyền cũ, xử lý direct grant, cached claims và nested groups?
-18. **Leaver** có chặn đường truy cập cũ theo policy, không chỉ khóa IdP?
-19. Tài khoản admin có kiểm **PAM eligible/active, JIT expiry và step-up**?
-20. Machine/service identity có context và vòng đời riêng, owner/workload hợp lệ?
-21. Cache decision có đủ **tenant/resource/policy/context version** hoặc invalidation tương đương?
-22. Có giới hạn thời gian sử dụng stale context theo **mức rủi ro**?
-23. Có kiểm **TOCTOU** giữa lúc đánh giá quyền và commit thay đổi nhạy cảm?
-24. Có test cả **ALLOW lẫn DENY** theo từng biến context?
-25. Audit có decision ID, policy version, dữ liệu nguồn/độ mới và reason code **mà không lưu secret**?
-26. Reconciliation có phát hiện **quyền tồn dư và coverage gap**, với owner và readback?
-27. Có quy trình xử lý lỗi PDP/PIP không làm fail open ở hành động nhạy cảm?
-28. Khi thay policy, có version, test regression, rollback và đánh giá ảnh hưởng JML?
-29. Những ngoại lệ khẩn cấp/break-glass có owner, phạm vi, hạn và giám sát?
-30. Có thể giải thích **vì sao một yêu cầu được ALLOW/DENY** dựa trên context mà hệ thống thực sự đã xác minh?
+1. Are **authentication, authorization, provisioning, and auditing** clearly separated?
+2. Does the PEP enforce at the **API/resource** rather than only the frontend?
+3. Does context establish **subject, action, resource, environment, session, and relationships**?
+4. Is **Subject ID** stable, bound to issuer/tenant, and not based solely on email?
+5. Do access-affecting attributes have **authoritative sources**, timestamps, and freshness policies?
+6. Are client assertions of role, tenant, department, or emergency status prevented?
+7. Are **resource ID/owner/tenant** read from trusted server-side sources?
+8. Are roles scoped to **resource/tenant/project** rather than role names alone?
+9. Does ABAC handle missing, untrusted, or stale attributes safely?
+10. Are owner/project/approver relationships and **SoD** verified when required by business logic?
+11. Are **ALLOW, DENY, INDETERMINATE/UNKNOWN** and safe defaults separated?
+12. Are **MFA/step-up, approvals, and JIT** obligations checked by the PEP before executing actions?
+13. Is IdP/SSO context verified for signature, issuer, audience, and account mapping per protocol?
+14. Is the difference between **ID Token, API Access Token, and session** respected?
+15. Are SCIM/Directory updates **read back** at targets rather than assuming "sent successfully" suffices?
+16. Do **Joiners** receive access only upon effective timestamp and approval?
+17. Do **Movers** remove old rights, direct grants, cached claims, and nested groups?
+18. Do **Leavers** block old access paths per policy rather than only locking the IdP?
+19. Do admin accounts verify **PAM eligible/active, JIT expiry, and step-up**?
+20. Do machine/service identities have separate context, lifecycles, and valid owners/workloads?
+21. Do decision caches include **tenant/resource/policy/context versions** or equivalent invalidation?
+22. Is stale-context lifetime bounded according to **risk level**?
+23. Is **TOCTOU** prevented between permission evaluation and sensitive commits?
+24. Are both **ALLOW and DENY** tested across each context variable?
+25. Do audits capture decision ID, policy version, source/freshness, and reason codes **without storing secrets**?
+26. Does reconciliation catch **residual access and coverage gaps** with owners and readbacks?
+27. Is PDP/PIP failure handling safe against failing open on sensitive actions?
+28. When changing policies, are versioning, regression testing, rollback, and JML impact review in place?
+29. Do emergency/break-glass exceptions have owners, scopes, limits, and monitoring?
+30. Can you explain **why a request got ALLOW/DENY** using context the system actually verified?
 
-## Kết luận
+## Conclusion
 
-**Context trong Authorization** là bộ dữ kiện có nguồn gốc và thời điểm rõ ràng để quyết định **ai được làm gì trên tài nguyên nào, trong điều kiện nào**. Context bao gồm **subject, action, resource, environment, session và quan hệ nghiệp vụ**, được thu thập qua các nguồn tin cậy rồi đánh giá bằng policy RBAC/ABAC hoặc mô hình quan hệ thích hợp. PEP cần thực thi kết quả tại điểm bảo vệ tài nguyên và không biến dữ liệu do client tự gửi thành quyền.
+**Context in Authorization** is the set of sourced, timestamped facts used to decide **who may do what on which resource, under what conditions**. Context encompasses **subject, action, resource, environment, session, and business relationships**, gathered from trusted sources and evaluated via RBAC/ABAC or relationship models. The PEP must enforce outcomes at resource-protection boundaries without turning client-supplied data into privileges.
 
-Trong **Identity Lifecycle**, giá trị quan trọng nhất của context là phản ánh đúng **Joiner–Mover–Leaver**: quyền chỉ bắt đầu khi chủ thể đủ điều kiện, được tính lại khi vai trò thay đổi và không còn hiệu lực khi quan hệ kết thúc. **IdP/SSO** xác thực danh tính và cung cấp claims; **SCIM/Directory** hỗ trợ quản lý account/thuộc tính; **PAM/JIT** kiểm soát đặc quyền; còn **readback, audit và reconciliation** giúp chứng minh trạng thái thực tế. Khi tổ chức quản trị tốt **nguồn, freshness, scope, revocation và cache** của context, hệ thống có thể thực hiện phân quyền chính xác hơn và giảm **quyền truy cập tồn dư**.
+In the **Identity Lifecycle**, context's greatest value is accurately reflecting **Joiner–Mover–Leaver**: access starts only when eligible, recomputes when roles shift, and ends when relationships terminate. **IdP/SSO** authenticates identities and issues claims; **SCIM/Directory** aids account/attribute management; **PAM/JIT** governs privileges; and **readbacks, auditing, and reconciliation** prove actual state. When organizations govern **provenance, freshness, scope, revocation, and caching** of context well, systems authorize accurately and shrink **residual access**.

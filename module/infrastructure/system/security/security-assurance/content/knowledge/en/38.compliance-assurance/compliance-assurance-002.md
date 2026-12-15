@@ -1,560 +1,560 @@
-# Control requirement: chuyển nghĩa vụ tuân thủ thành yêu cầu kiểm soát có thể kiểm chứng
+# Control requirement: Translating compliance obligations into verifiable control requirements
 
-## 1. Control requirement là gì?
+## 1. What is a control requirement?
 
-**Control requirement** (yêu cầu đối với kiểm soát) là một phát biểu xác định **kiểm soát phải đạt điều gì, áp dụng cho đối tượng nào, trong điều kiện và thời hạn nào, với tiêu chí chấp nhận và bằng chứng xác minh ra sao**. Nó là cầu nối giữa nghĩa vụ tuân thủ, mục tiêu quản trị rủi ro và thiết kế/vận hành các biện pháp bảo mật.
+A **control requirement** is a statement specifying **what a control must achieve, which targets it applies to, under what conditions and timeframes, and with what acceptance criteria and verification evidence**. It serves as the bridge between compliance obligations, risk governance objectives, and the design/operation of security measures.
 
-Trong chương **Compliance assurance** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không chỉ là tích vào bảng kiểm “đã có kiểm soát”. Module hướng tới **đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật**, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và khắc phục phát hiện; đồng thời tổ chức hoạt động security assurance liên tục trong phát triển và vận hành. Control requirement phải giúp một người độc lập đi từ **nguồn yêu cầu → nội dung áp dụng → kiểm soát triển khai → kiểm thử → bằng chứng → kết luận và hành động**.
+Within the **Compliance assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the goal is not merely ticking a "control exists" checkbox. The module aims for **evidence-based evaluation demonstrating that systems meet security objectives**, spanning risk analysis, requirements, and security controls through testing, audit, and remediation of findings—while organizing continuous security assurance across development and operations. A control requirement must enable an independent reviewer to trace from **source requirement → applicable content → deployed control → test → evidence → conclusion and action**.
 
-Ví dụ, câu “công ty phải bảo vệ tài khoản có quyền cao” chưa đủ để kỹ sư triển khai hay auditor đánh giá. Một yêu cầu cụ thể hơn có thể là:
+For example, the statement "the company must protect high-privilege accounts" is too vague for engineers to implement or auditors to evaluate. A more concrete requirement might be:
 
-> “Mọi tài khoản người dùng được cấp quyền quản trị trên các tenant production thuộc phạm vi phải chịu chính sách xác thực nhiều yếu tố theo thiết kế đã phê duyệt; các trường hợp không thể áp dụng phải có cơ chế xác thực thay thế, quyết định phê duyệt, hạn rà soát và bằng chứng hoạt động.”
+> "Every user account granted administrative privileges on in-scope production tenants must be subject to an approved multi-factor authentication policy per the approved design; cases where this cannot be applied must have an alternate authentication mechanism, an approval decision, a review deadline, and operational evidence."
 
-Yêu cầu trên vẫn cần làm rõ **phạm vi tài khoản**, cách định nghĩa quyền quản trị, quy trình xử lý tài khoản kỹ thuật, kết quả cần kiểm tra và các ngoại lệ hợp lệ. Đó chính là công việc thiết kế control requirement.
+The requirement above still needs clarification on **account scope**, how administrative privilege is defined, handling of technical accounts, test outcomes, and valid exceptions. That is precisely the work of designing a control requirement.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt nghĩa vụ nguồn, control objective, control requirement, control implementation, control test và evidence.
-- Chuyển một điều khoản hoặc chính sách thành yêu cầu **rõ ràng, có thể đo và truy vết**, không tự tạo thêm nghĩa vụ chưa có căn cứ.
-- Xây dựng mô hình mapping nhiều-đến-nhiều giữa điều khoản, yêu cầu, kiểm soát, tài sản, người chịu trách nhiệm và kết quả kiểm tra.
-- Đánh giá tính đầy đủ của phạm vi, population, thời gian, ngoại lệ, kiểm soát chia sẻ và bằng chứng.
-- Quản lý thay đổi, sai lệch, miễn trừ nội bộ, khắc phục và giám sát liên tục.
+- Distinguish source obligations, control objectives, control requirements, control implementations, control tests, and evidence.
+- Translate a clause or policy into **clear, measurable, and traceable** requirements without inventing unfounded obligations.
+- Build a many-to-many mapping model linking clauses, requirements, controls, assets, accountable owners, and test results.
+- Evaluate the adequacy of scope, population, timeframe, exceptions, shared controls, and evidence.
+- Manage changes, deviations, internal waivers, remediation, and continuous monitoring.
 
-## 2. Đặt control requirement đúng tầng khái niệm
+## 2. Placing control requirements at the right conceptual layer
 
-Các khái niệm gần nhau nhưng không thay thế nhau:
+Related concepts are distinct and non-interchangeable:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Answers the Question | Example |
 |---|---|---|
-| **Source obligation / source requirement** | Văn bản hoặc cam kết gốc yêu cầu điều gì? | Một điều khoản hợp đồng yêu cầu kiểm soát truy cập được quản lý |
-| **Applicability decision** | Nghĩa vụ đó áp dụng cho tổ chức, dịch vụ, dữ liệu và kỳ nào? | Áp dụng cho dịch vụ SaaS xử lý dữ liệu khách hàng trong hợp đồng A |
-| **Control objective** | Mục tiêu an toàn hoặc tuân thủ cần đạt là gì? | Chỉ danh tính được ủy quyền mới truy cập hệ thống production |
-| **Control requirement** | Kết quả/điều kiện kiểm soát cụ thể phải đáp ứng? | Quyền admin được phê duyệt trước cấp, ghi log, rà soát theo chu kỳ |
-| **Control design** | Kiểm soát dự định hoạt động theo cơ chế nào? | Workflow phê duyệt và IAM role assignment |
-| **Control implementation** | Cấu hình, quy trình hoặc code thực tế nào thực thi? | Policy IdP, ticket workflow, audit events, automation |
-| **Control test** | Làm sao xác minh thiết kế và hoạt động đạt yêu cầu? | Đối chiếu log cấp quyền với approval trước thời điểm cấp |
-| **Evidence** | Dữ kiện nào hỗ trợ hoặc bác bỏ kết luận? | Change log IAM, ticket, timestamps, export population |
-| **Finding / gap** | Điều gì sai, chưa đủ bằng chứng hoặc chưa áp dụng? | 3 quyền admin không có phê duyệt trước khi cấp |
+| **Source obligation / source requirement** | What does the original text or commitment require? | A contractual clause requires managed access control. |
+| **Applicability decision** | To which organization, service, data, and period does it apply? | Applies to the SaaS service processing customer data under Contract A. |
+| **Control objective** | What security or compliance goal must be achieved? | Only authorized identities access production systems. |
+| **Control requirement** | What specific control outcome/condition must be met? | Admin privileges approved prior to grant, logged, and periodically reviewed. |
+| **Control design** | By what mechanism is the control intended to operate? | Approval workflow and IAM role assignment. |
+| **Control implementation** | What actual configuration, process, or code enforces it? | IdP policy, ticket workflow, audit events, automation. |
+| **Control test** | How to verify that design and operation meet requirements? | Reconcile grant logs against pre-grant approvals. |
+| **Evidence** | What facts support or refute the conclusion? | IAM change log, tickets, timestamps, population export. |
+| **Finding / gap** | What is wrong, lacking evidence, or not applied? | 3 admin privileges lacked approval prior to grant. |
 
-**Nghĩa vụ tuân thủ không tự bằng một cấu hình kỹ thuật.** Một điều khoản có thể cần nhiều kiểm soát; một kiểm soát có thể đáp ứng nhiều điều khoản. Việc ánh xạ phải bảo toàn **nội dung và điều kiện áp dụng**, thay vì chỉ gán nhãn “mapped”.
+**A compliance obligation does not automatically equal a single technical configuration.** One clause may require multiple controls; one control may satisfy multiple clauses. Mapping must preserve **substance and applicability conditions**, rather than simply slapping on a "mapped" label.
 
-**Có kiểm soát không đồng nghĩa đáp ứng yêu cầu.** Ví dụ, có hệ thống ticket phê duyệt quyền nhưng người quản trị vẫn có thể cấp quyền trực tiếp, ngoài workflow. Kiểm chứng phải bao phủ cả đường đi “không theo quy trình”.
+**Having a control does not mean meeting the requirement.** For instance, an access-approval ticketing system may exist while admins can still grant privileges directly outside the workflow. Verification must cover "off-process" paths as well.
 
-## 3. Nguồn của control requirement
+## 3. Sources of control requirements
 
-Yêu cầu có thể xuất phát từ nhiều nguồn với mức thẩm quyền khác nhau:
+Requirements can originate from multiple sources with varying levels of authority:
 
-1. **Pháp luật hoặc quy định** thực sự áp dụng cho tổ chức, hoạt động, loại dữ liệu và địa điểm.
-2. **Hợp đồng và cam kết khách hàng**, bao gồm phụ lục bảo mật, SLA và trách nhiệm bên xử lý dữ liệu.
-3. **Tiêu chuẩn/chứng nhận** mà tổ chức chọn hoặc phải đáp ứng theo phạm vi đánh giá; ví dụ bộ tiêu chuẩn quản lý an toàn thông tin hay quản lý dịch vụ.
-4. **Chính sách nội bộ** được cấp có thẩm quyền phê duyệt và áp dụng cho đơn vị, môi trường, công nghệ.
-5. **Kết quả risk assessment, threat modeling, BIA**, mục tiêu kiểm soát rủi ro và các quyết định quản lý.
-6. **Kiến trúc và tiêu chuẩn kỹ thuật nội bộ** như cấu hình chuẩn, secure development requirements, mã hóa hoặc logging.
+1. **Laws or regulations** actually applicable to the organization, activity, data types, and locations.
+2. **Contracts and customer commitments**, including security addenda, SLAs, and data processor obligations.
+3. **Standards/certifications** that the organization chooses or must meet within an assessment scope; e.g., information security management or service management standards.
+4. **Internal policies** approved by competent authority and applied to units, environments, and technologies.
+5. **Outputs from risk assessment, threat modeling, BIA**, risk control objectives, and management decisions.
+6. **Internal architecture and technical standards** such as baseline configurations, secure development requirements, encryption, or logging.
 
-Không nên gộp các loại nguồn thành một danh sách không phân biệt. Chẳng hạn một **control khuyến nghị** trong bộ hướng dẫn không tự động trở thành **nghĩa vụ pháp lý**; một yêu cầu hợp đồng có thể nghiêm ngặt hơn chính sách công ty; một tài liệu hướng dẫn vendor không đương nhiên là tiêu chí chấp nhận tuân thủ.
+Do not lump all source types into an undifferentiated list. For instance, a **recommended control** in a guideline does not automatically become a **legal obligation**; a contractual requirement may be stricter than company policy; a vendor guide is not automatically a compliance acceptance criterion.
 
-Mỗi nguồn cần quản lý:
+Each source needs management of:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `source_id` và `source_type` | Định danh tài liệu, nguồn luật/hợp đồng/chính sách/rủi ro |
-| `issuer` / chủ sở hữu | Ai ban hành hoặc chịu trách nhiệm giải thích? |
-| `document_title` / `clause_ref` | Điều khoản hoặc mục chính xác, tránh trích dẫn chung cả tài liệu |
-| `version`, `effective_at` | Bản và thời điểm có hiệu lực |
-| `jurisdiction` / `contract_scope` | Phạm vi địa lý, pháp nhân, dịch vụ hoặc đối tượng |
-| `applicability_basis` | Lý do tổ chức thuộc hoặc không thuộc phạm vi |
-| `interpretation_owner` | Ai phê duyệt cách diễn giải, nhất là khi liên quan pháp lý? |
-| `review_trigger` | Khi nguồn thay đổi hoặc điều kiện áp dụng thay đổi thì phải làm gì? |
+| `source_id` and `source_type` | Document identifier, source type (law/contract/policy/risk). |
+| `issuer` / owner | Who issued or is responsible for interpretation? |
+| `document_title` / `clause_ref` | Exact clause or section, avoiding vague citations to an entire document. |
+| `version`, `effective_at` | Version and effective timestamp. |
+| `jurisdiction` / `contract_scope` | Geographic, legal entity, service, or subject scope. |
+| `applicability_basis` | Reason the organization falls inside or outside scope. |
+| `interpretation_owner` | Who approves interpretation, especially for legal matters? |
+| `review_trigger` | What must happen when the source or applicability conditions change? |
 
-**Không tự suy ra mức bắt buộc từ tên framework.** Khi cần quyết định cụ thể về nghĩa vụ pháp lý, hợp đồng hoặc chứng nhận, phải dựa trên phiên bản nguồn có hiệu lực và sự rà soát của bộ phận có thẩm quyền. Các ví dụ về thời hạn và ngưỡng trong bài này chỉ là giả định phục vụ học tập, không phải nghĩa vụ chung.
+**Do not infer mandatory status from a framework's name.** Specific decisions about legal, contractual, or certification obligations must rely on the effective source version and review by authorized personnel. Examples of deadlines and thresholds in this lesson are educational assumptions, not universal obligations.
 
-## 4. Từ nghĩa vụ tới bằng chứng: chuỗi truy vết
+## 4. From obligation to evidence: the traceability chain
 
 ```mermaid
 flowchart LR
-    A["Nguồn nghĩa vụ và phiên bản"] --> B["Quyết định applicability"]
+    A["Obligation source and version"] --> B["Applicability decision"]
     B --> C["Control objective"]
     C --> D["Control requirement"]
-    D --> E["Control design và owner"]
-    E --> F["Triển khai: policy, code, process"]
+    D --> E["Control design and owner"]
+    E --> F["Implementation: policy, code, process"]
     F --> G["Test: design + operation"]
-    G --> H["Evidence và kết quả"]
-    H --> I{"Đáp ứng?"}
-    I -->|Đạt| J["Kết luận có phạm vi và kỳ"]
-    I -->|Không/chưa đủ| K["Gap, finding, kế hoạch và retest"]
+    G --> H["Evidence and results"]
+    H --> I{"Met?"}
+    I -->|Met| J["Conclusion with scope and period"]
+    I -->|No / insufficient| K["Gap, finding, plan, and retest"]
     K --> G
 ```
 
-Chuỗi phải hỗ trợ **truy vấn hai chiều**:
+The chain must support **bidirectional queries**:
 
-- Từ một nghĩa vụ nguồn, tìm tất cả yêu cầu, kiểm soát và bằng chứng hỗ trợ.
-- Từ một control đang chạy, tìm lý do tồn tại, requirement áp dụng, người chịu trách nhiệm và thời điểm cần test.
-- Từ một finding, xác định mục tiêu, tài sản, nghĩa vụ liên quan và ảnh hưởng đến kết luận nào.
+- From a source obligation, find all requirements, controls, and supporting evidence.
+- From a running control, find why it exists, applicable requirements, accountable owner, and when it needs testing.
+- From a finding, identify related objectives, assets, obligations, and which conclusions are impacted.
 
-Một hàng spreadsheet như `Clause-01 → CTRL-07 → Compliant` chưa đủ nếu không giải thích **CTRL-07 thực sự giải quyết phần nào của Clause-01** và có bằng chứng đủ cho population, period và ngoại lệ hay không.
+A spreadsheet row like `Clause-01 → CTRL-07 → Compliant` is insufficient without explaining **which part of Clause-01 CTRL-07 actually addresses** and whether there is sufficient evidence for population, period, and exceptions.
 
-### 4.1. Quan hệ nhiều-đến-nhiều
+### 4.1. Many-to-many relationships
 
-Một yêu cầu “truy cập có kiểm soát” có thể cần cấp quyền, xác thực mạnh, logging, rà soát quyền và thu hồi khi thay đổi vai trò. Ngược lại, một dịch vụ IAM thực thi chính sách quản lý đặc quyền có thể hỗ trợ nhiều yêu cầu khác nhau.
+A "controlled access" requirement may need provisioning, strong authentication, logging, access reviews, and revocation on role change. Conversely, an IAM service enforcing privileged access policies can support multiple distinct requirements.
 
-Vì thế nên phân biệt:
+Thus, distinguish:
 
-- **Requirement ID**: yêu cầu đã chuẩn hóa, giữ nội dung của nguồn.
-- **Control ID**: biện pháp được tổ chức thiết kế để thực hiện một hay nhiều yêu cầu.
-- **Implementation ID**: triển khai cụ thể theo hệ thống/môi trường.
-- **Test ID**: phép kiểm tra, phiên bản thủ tục và tập dữ liệu.
-- **Evidence ID**: bản ghi, file hoặc artifact cụ thể.
-- **Finding ID**: vấn đề cần xử lý.
+- **Requirement ID**: normalized requirement preserving source intent.
+- **Control ID**: measure designed by the organization to fulfill one or more requirements.
+- **Implementation ID**: concrete implementation per system/environment.
+- **Test ID**: test check, procedure version, and dataset.
+- **Evidence ID**: specific record, file, or artifact.
+- **Finding ID**: issue requiring treatment.
 
-Không dùng một nhãn `covered=true` để che các nhánh chưa có implementation hoặc thiếu test.
+Do not use a `covered=true` label to hide branches lacking implementation or missing tests.
 
-## 5. Cấu trúc của một control requirement rõ ràng
+## 5. Structure of a clear control requirement
 
-Một yêu cầu đủ tốt thường có những thành phần sau:
+A well-formed requirement typically includes the following components:
 
-| Thành phần | Câu hỏi | Ví dụ minh họa |
+| Component | Question | Illustrative Example |
 |---|---|---|
-| **Chủ thể chịu trách nhiệm** | Ai phải bảo đảm việc thực thi? | Identity platform owner |
-| **Đối tượng/population** | Những danh tính/tài sản/sự kiện nào thuộc phạm vi? | Tất cả privileged human accounts ở production |
-| **Hành động hoặc trạng thái bắt buộc** | Phải làm gì hoặc bảo đảm điều gì? | Áp dụng policy MFA được phê duyệt |
-| **Điều kiện kích hoạt** | Khi nào yêu cầu bắt đầu áp dụng? | Trước thời điểm cấp quyền privileged |
-| **Tần suất/thời hạn** | Liên tục, theo sự kiện, định kỳ hay tại một thời điểm? | Mỗi lần cấp quyền; rà soát theo lịch phê duyệt |
-| **Điều kiện loại trừ/ngoại lệ** | Có trường hợp nào đặc biệt, do ai phê duyệt? | Emergency access có kiểm soát bù |
-| **Tiêu chí chấp nhận** | Làm sao xác định đạt? | Không có đối tượng thuộc phạm vi thiếu enforcement trái phép |
-| **Evidence và test** | Dữ liệu nào cho thấy kiểm soát hoạt động? | Export role, policy, assignment history, test |
-| **Thời điểm/phiên bản áp dụng** | Khi nào và phiên bản nào có hiệu lực? | Kể từ bản chính sách được phê duyệt |
-| **Ràng buộc bảo mật/riêng tư** | Bằng chứng có chứa dữ liệu nhạy cảm không? | Chỉ dùng ID và timestamp, không xuất token |
+| **Accountable subject** | Who must ensure execution? | Identity platform owner. |
+| **Target/population** | Which identities/assets/events are in scope? | All privileged human accounts in production. |
+| **Required action or state** | What must be done or guaranteed? | Enforce approved MFA policy. |
+| **Trigger condition** | When does the requirement begin applying? | Prior to granting privileged access. |
+| **Frequency/deadline** | Continuous, event-driven, periodic, or point-in-time? | Upon each grant; reviewed on approved schedule. |
+| **Exclusions/exceptions** | Are there special cases, and who approves them? | Emergency access with compensating controls. |
+| **Acceptance criteria** | How to determine pass? | No in-scope target lacks enforcement without authorization. |
+| **Evidence and test** | What data shows the control operates? | Role export, policy, assignment history, test. |
+| **Effective time/version** | When and which version takes effect? | Effective from the approved policy version. |
+| **Security/privacy constraints** | Does evidence contain sensitive data? | Use IDs and timestamps only; do not export tokens. |
 
-Một mẫu câu thường hữu ích:
+A helpful sentence template:
 
-> **[Chủ thể] phải [hành động hoặc trạng thái kiểm soát] đối với [population/phạm vi] khi [điều kiện], trong [thời hạn/tần suất], ngoại trừ [trường hợp được phép và phê duyệt]; kết quả phải được xác minh bằng [phép thử/bằng chứng] theo [tiêu chí chấp nhận].**
+> **[Subject] must [control action or state] for [population/scope] when [condition], within [timeframe/frequency], except [permitted and approved cases]; outcomes must be verified via [test/evidence] against [acceptance criteria].**
 
-Không cần nhét mọi metadata vào một câu quá dài. Có thể viết **một câu requirement ngắn** rồi giữ scope, frequency, exception, acceptance và evidence trong các trường có cấu trúc.
+There is no need to cram all metadata into one overly long sentence. One can write **a concise requirement sentence** and hold scope, frequency, exceptions, acceptance, and evidence in structured fields.
 
-### 5.1. Atomicity: một requirement phải kiểm tra được
+### 5.1. Atomicity: a requirement must be testable
 
-Câu “mọi hệ thống phải mã hóa, backup, giám sát và kiểm tra an ninh thường xuyên” chứa nhiều kết quả khác nhau. Nếu backup đạt nhưng logging thất bại, trạng thái yêu cầu là gì? Nên tách thành các yêu cầu nguyên tử:
+The sentence "all systems must be encrypted, backed up, monitored, and regularly security-tested" bundles multiple distinct outcomes. If backup passes but logging fails, what is the requirement's status? Split into atomic requirements:
 
-- Bảo vệ dữ liệu ở trạng thái lưu bằng phương thức mã hóa được phê duyệt theo phạm vi.
-- Sao lưu dữ liệu theo RPO và retention đã phê duyệt.
-- Thu thập sự kiện bảo mật theo data contract và phạm vi đã xác định.
-- Kiểm thử khả năng khôi phục theo tiêu chí RTO/RPO và tính toàn vẹn nghiệp vụ.
+- Protect data at rest using approved encryption methods within scope.
+- Back up data per approved RPO and retention.
+- Collect security events per defined data contracts and scope.
+- Test recovery capability against RTO/RPO and business integrity criteria.
 
-**Tách yêu cầu không có nghĩa lặp lại nguyên văn cùng một điều khoản nhiều lần**. Mỗi yêu cầu cần mô tả một kết quả có thể đánh giá riêng và giữ liên kết tới những phần của nguồn mà nó hỗ trợ.
+**Splitting requirements does not mean repeating the same clause verbatim multiple times.** Each requirement should describe an independently assessable outcome and maintain links to the source parts it supports.
 
-## 6. Quy trình chuẩn hóa yêu cầu từ nguồn
+## 6. Process for normalizing requirements from sources
 
-Một quy trình phân tích nguồn nên gồm:
+A source analysis workflow should include:
 
-1. **Xác thực nguồn**: tài liệu và phiên bản hiện hành, điều khoản, ngày có hiệu lực, chủ thể áp dụng.
-2. **Đọc trọn ngữ cảnh**: định nghĩa, ngoại lệ, điều kiện, phạm vi, văn bản liên quan và nghĩa vụ đi kèm; không cắt một câu khỏi ngữ cảnh.
-3. **Xác định modality**: yêu cầu bắt buộc, khuyến nghị, điều kiện, quyền lựa chọn hay ví dụ hướng dẫn?
-4. **Quyết định applicability**: phạm vi pháp nhân, quốc gia, sản phẩm, dữ liệu, loại tài khoản, hệ thống và thời kỳ.
-5. **Diễn giải thành objective**: tổ chức cần ngăn/nghiệm chứng rủi ro hoặc kết quả nào?
-6. **Tách thành yêu cầu nguyên tử**: chủ thể, đối tượng, điều kiện, thời điểm và ranh giới.
-7. **Định nghĩa tiêu chí nghiệm thu**: cần kiểm tra điều gì để chứng minh đúng?
-8. **Chọn control và owner**: dùng kiểm soát hiện có hoặc xác định khoảng trống thiết kế/triển khai.
-9. **Review cách diễn giải**: Security, Legal/Compliance, risk owner, system owner theo bản chất nguồn.
-10. **Phê duyệt, version hóa và theo dõi**: đóng băng baseline cho kỳ đánh giá, lưu lịch sử mọi thay đổi.
+1. **Authenticate source:** active document and version, clause, effective date, applicable subjects.
+2. **Read full context:** definitions, exceptions, conditions, scope, cross-referenced texts, and accompanying obligations; never lift a sentence out of context.
+3. **Identify modality:** mandatory requirement, recommendation, condition, option, or guidance example?
+4. **Determine applicability:** legal entity, country, product, data, account types, systems, and time periods.
+5. **Interpret into objectives:** what risk or outcome must the organization prevent/verify?
+6. **Decompose into atomic requirements:** subject, target, condition, timing, and boundaries.
+7. **Define acceptance criteria:** what must be checked to prove conformance?
+8. **Select controls and owners:** reuse existing controls or identify design/implementation gaps.
+9. **Review interpretation:** Security, Legal/Compliance, risk owner, system owner depending on source nature.
+10. **Approve, version, and track:** freeze baseline for the assessment period and log all changes.
 
-Ví dụ một **chính sách nội bộ giả định** quy định “quyền truy cập quản trị phải được phê duyệt trước khi cấp, trừ trường hợp khẩn cấp theo quy trình”. Có thể chuyển thành:
+For example, a **hypothetical internal policy** states "administrative access must be approved prior to grant, except in emergencies per procedure." This can be translated into:
 
-| ID | Yêu cầu nguyên tử | Điều kiện kiểm tra |
+| ID | Atomic Requirement | Verification Condition |
 |---|---|---|
-| `REQ-IAM-01` | Mọi lần cấp quyền quản trị thông thường phải có phê duyệt hợp lệ trước thời điểm cấp | Đối chiếu sự kiện IAM và approval timestamp |
-| `REQ-IAM-02` | Mọi lần cấp quyền khẩn phải được gắn mã sự kiện, có giới hạn thời gian và hậu kiểm theo quy trình đã duyệt | Đối chiếu emergency population, expiry và hậu kiểm |
-| `REQ-IAM-03` | Người vận hành phải theo dõi thay đổi quyền nằm ngoài luồng yêu cầu để điều tra | Đối chiếu toàn bộ IAM change population với workflow |
-| `REQ-IAM-04` | Bằng chứng cấp quyền và phê duyệt phải được lưu theo lịch đã phê duyệt | Kiểm tra retention và khả năng truy xuất kỳ mẫu |
+| `REQ-IAM-01` | Every normal administrative privilege grant must have valid approval prior to grant timestamp. | Reconcile IAM events and approval timestamps. |
+| `REQ-IAM-02` | Every emergency privilege grant must be tagged with an incident ID, time-bound, and post-reviewed per approved procedure. | Reconcile emergency population, expiry, and post-review. |
+| `REQ-IAM-03` | Operators must monitor privilege changes occurring outside the request workflow for investigation. | Reconcile full IAM change population against workflow. |
+| `REQ-IAM-04` | Grant and approval evidence must be retained per approved schedule. | Check retention and sample-period retrievability. |
 
-Bốn yêu cầu là cách **diễn giải/thiết kế minh họa**, không nên tự nhận là nguyên văn một điều khoản bất kỳ. Nếu nguồn gốc không yêu cầu lưu log hoặc giám sát, tổ chức có thể đưa các biện pháp đó thành **yêu cầu hỗ trợ nội bộ** để có thể chứng minh nghĩa vụ; phải ghi rõ xuất xứ và lý do.
+These four requirements are **illustrative interpretations/designs**, not verbatim quotes of any clause. If the original source does not mandate logging or monitoring, the organization may introduce those as **internal supporting requirements** to prove the obligation; origin and rationale must be clearly documented.
 
-## 7. Scope và applicability: “áp dụng cho ai?” quan trọng không kém “làm gì?”
+## 7. Scope and applicability: "to whom does it apply?" matters as much as "what to do?"
 
-Sai lầm phổ biến là có một control chung nhưng không xác định **những gì nằm trong phạm vi**.
+A common error is having a general control without defining **what falls in scope**.
 
-Những chiều cần xét:
+Dimensions to evaluate:
 
-- **Pháp nhân/đơn vị**: công ty mẹ, công ty con, đơn vị nghiệp vụ hoặc đối tác.
-- **Hệ thống/môi trường**: production, staging, development, cloud accounts, tenants, hệ thống tại chỗ, SaaS.
-- **Đối tượng**: human users, service accounts, admins, external identities, devices, servers, applications, data sets.
-- **Phân loại dữ liệu**: công khai, nội bộ, mật, nhạy cảm, dữ liệu khách hàng hoặc dữ liệu có nghĩa vụ riêng.
-- **Thời gian**: ngày bắt đầu áp dụng, kỳ đánh giá, các khoảng maintenance hoặc chuyển đổi kiến trúc.
-- **Các trường hợp đặc biệt**: tài khoản break-glass, hệ thống legacy, trường hợp không thể triển khai kỹ thuật, đơn vị được loại trừ có căn cứ.
+- **Legal entity/unit:** parent company, subsidiaries, business units, or partners.
+- **Systems/environments:** production, staging, development, cloud accounts, tenants, on-premises, SaaS.
+- **Targets:** human users, service accounts, admins, external identities, devices, servers, applications, datasets.
+- **Data classification:** public, internal, confidential, sensitive, customer data, or data carrying specific obligations.
+- **Time:** effective start date, assessment period, maintenance windows, or architectural transitions.
+- **Special cases:** break-glass accounts, legacy systems, technical infeasibility, justified excluded units.
 
-Một tuyên bố “100% máy được bật EDR” chỉ có thể kiểm chứng khi biết **tập máy đúng**: inventory gồm máy đang hoạt động, ephemeral workloads, tài sản của nhà thầu, môi trường DR hay máy thử nghiệm? Nếu mẫu số không rõ, phần trăm mất ý nghĩa.
+A claim of "100% of machines have EDR enabled" can only be verified by knowing the **correct machine set**: does the inventory include active machines, ephemeral workloads, contractor assets, DR environments, or test machines? If the denominator is unclear, the percentage is meaningless.
 
-### 7.1. Applicability phải có căn cứ và có thể thay đổi
+### 7.1. Applicability must be justified and updatable
 
-Quyết định `not_applicable` cũng cần có:
+A `not_applicable` decision also requires:
 
-- Điều khoản nguồn, phạm vi thực tế, lý do không áp dụng.
-- Người có thẩm quyền xác nhận.
-- Bằng chứng hỗ trợ, ví dụ không xử lý loại dữ liệu thuộc điều kiện.
-- Trigger rà soát khi sản phẩm, khách hàng, hợp đồng hoặc quy định thay đổi.
+- Source clause, actual scope, reason for non-applicability.
+- Confirming authority.
+- Supporting evidence, e.g., not processing data types covered by the condition.
+- Review triggers when products, customers, contracts, or regulations change.
 
-Không dùng `N/A` để “xóa” những yêu cầu khó thực hiện. Việc một công nghệ chưa hỗ trợ kiểm soát thường là **gap hoặc exception**, không phải mặc nhiên *không áp dụng*.
+Do not use `N/A` to "erase" difficult requirements. That a technology does not yet support a control is usually a **gap or exception**, not inherently *not applicable*.
 
-## 8. Thiết kế tiêu chí chấp nhận và đo lường
+## 8. Designing acceptance criteria and measurement
 
-Một control requirement phải cho phép xác định **pass, fail hoặc chưa đủ dữ liệu**, thay vì chỉ gắn nhãn “đã triển khai”.
+A control requirement must enable determining **pass, fail, or insufficient data**, rather than just marking "implemented."
 
-Ví dụ mục tiêu “mọi thay đổi production được phê duyệt trước triển khai”:
+Example objective "all production changes are approved prior to deployment":
 
-- **Population**: tất cả deployment event production trong thời kỳ.
-- **Join keys**: `deployment_id`, `change_id`, actor/system ID và mốc thời gian.
-- **Điều kiện đạt cho mỗi trường hợp thông thường**: tồn tại approval hợp lệ có phạm vi bao phủ thay đổi, `approved_at < deployed_at` hoặc `<=` nếu quy tắc thời gian cho phép, và người duyệt đúng thẩm quyền.
-- **Emergency path**: có phân loại khẩn, quyền kích hoạt và hậu kiểm theo quy định.
-- **Sai lệch**: không có approval, approval không đúng phạm vi, phê duyệt sau triển khai nhưng không thuộc đường khẩn, thời gian không đáng tin.
-- **Giới hạn**: không lấy số ticket làm population nếu deploy ngoài workflow vẫn có thể diễn ra.
+- **Population:** all production deployment events in the period.
+- **Join keys:** `deployment_id`, `change_id`, actor/system ID, and timestamps.
+- **Pass condition for normal cases:** a valid approval exists covering the change scope, `approved_at < deployed_at` (or `<=` if time-ordering rules permit), and the approver holds proper authority.
+- **Emergency path:** emergency classification, activation authority, and post-review per rule.
+- **Deviations:** no approval, out-of-scope approval, post-deployment approval outside emergency path, untrustworthy timestamps.
+- **Limitations:** do not use ticket counts as population if out-of-workflow deploys remain possible.
 
-Có thể đo tỷ lệ các trường hợp đạt trên population **đã được xác minh đầy đủ**:
+One can measure the rate of compliant cases across the **fully verified population**:
 
 \[
 \mathrm{Rate}_{\mathrm{observed}} =
 \frac{\mathrm{Cases\ meeting\ criteria}}{\mathrm{Cases\ in\ verified\ scope}}\times100\%.
 \]
 
-Ví dụ **196/200 = 98%** chỉ mô tả 200 thay đổi đã được đối chiếu. Nếu còn 15 event ngoài population do log thất lạc, không thể báo tỷ lệ bao phủ toàn bộ production là 98%.
+For example, **196/200 = 98%** only describes the 200 reconciled changes. If 15 events sit outside the population due to lost logs, one cannot report 98% coverage across all of production.
 
-Cẩn trọng khi dùng threshold. Nếu nguồn yêu cầu **mọi** trường hợp phải đạt, việc tự đặt KPI 95% không thay đổi nghĩa vụ. Ngưỡng nội bộ chỉ có thể thay thế tiêu chí cứng khi **nguồn và thẩm quyền cho phép**, hoặc được xác định rõ như chỉ số vận hành riêng với kết luận tuân thủ.
+Be cautious when using thresholds. If the source requires **every** case to pass, setting an internal 95% KPI does not alter the obligation. Internal thresholds may replace strict criteria only when **permitted by the source and authority**, or when clearly defined as an operational metric separate from compliance status.
 
-### 8.1. Kết quả có ba trạng thái
+### 8.1. Three-state outcomes
 
-| Kết quả | Nghĩa |
+| Result | Meaning |
 |---|---|
-| **Pass / met** | Đã kiểm tra trên phạm vi/kỳ đã định, có bằng chứng đáng tin cho tiêu chí |
-| **Fail / not met** | Có bằng chứng xác thực về sai lệch so với yêu cầu |
-| **Inconclusive / insufficient evidence** | Không đủ cơ sở kết luận; có thể thiếu population, log, tính xác thực hoặc thời gian |
+| **Pass / met** | Checked within defined scope/period with reliable evidence supporting criteria. |
+| **Fail / not met** | Verified evidence of deviation from the requirement. |
+| **Inconclusive / insufficient evidence** | Insufficient basis to conclude; may lack population, logs, authenticity, or timing. |
 
-Trạng thái **inconclusive không được biến thành pass**. Cũng không nên tự động gọi thiếu log là “control fail” nếu đó là **evidence gap** cần phân định, nhưng thiếu khả năng ghi nhận bằng chứng có thể chính nó vi phạm một yêu cầu quản trị hoặc logging độc lập.
+An **inconclusive status must not be turned into pass**. Nor should missing logs automatically be called a "control fail" if it is an **evidence gap** needing distinction—though inability to record evidence may itself violate an independent governance or logging requirement.
 
-## 9. Thời gian: point-in-time, continuous, periodic và event-driven
+## 9. Timing: point-in-time, continuous, periodic, and event-driven
 
-Yêu cầu phải chỉ rõ **khi nào kiểm soát cần hoạt động**. Bốn loại chính:
+Requirements must specify **when a control must operate**. Four main types:
 
-| Loại | Ví dụ minh họa | Cách lấy bằng chứng |
+| Type | Illustrative Example | How to Collect Evidence |
 |---|---|---|
-| **Point-in-time** | Đến mốc T, mọi bucket thuộc phạm vi có mã hóa tại nơi lưu | Inventory và cấu hình tại mốc T; xác nhận completeness |
-| **Continuous** | Mọi API production phải dùng cấu hình TLS được phê duyệt | Giám sát thay đổi/scan theo độ phủ và period, bằng chứng phát hiện drift |
-| **Periodic** | Quyền admin được rà soát theo chu kỳ quy định | Population người có quyền theo kỳ; review record, decision và follow-up |
-| **Event-driven** | Mỗi lần cấp quyền phải được phê duyệt trước khi cấp | Population sự kiện, approval, timestamps và xử lý ngoại lệ |
+| **Point-in-time** | By milestone T, all in-scope buckets have encryption at rest. | Inventory and configuration at milestone T; confirm completeness. |
+| **Continuous** | All production APIs must use approved TLS configurations. | Change monitoring/scanning with coverage and period, drift detection evidence. |
+| **Periodic** | Admin privileges are reviewed on a defined cycle. | Population of privileged holders per period; review records, decisions, and follow-up. |
+| **Event-driven** | Each privilege grant must be approved before granting. | Event population, approvals, timestamps, and exception handling. |
 
-Một screenshot lúc 17:00 chỉ chứng minh một trạng thái quan sát được lúc đó; không tự chứng minh suốt 90 ngày không có drift. Đối với yêu cầu liên tục, cần **change history**, monitoring records, automated compliance snapshots hoặc bằng chứng bù để đánh giá khoảng thời gian.
+A screenshot at 17:00 only proves an observed state at that instant; it does not prove zero drift over 90 days. For continuous requirements, **change history**, monitoring records, automated compliance snapshots, or compensating evidence are needed to evaluate the timeframe.
 
-Đồng thời phải xác định khoảng thời gian như `[start_inclusive, end_exclusive)` bằng UTC khi dùng truy vấn dữ liệu, giúp tránh bỏ/trùng event tại ranh giới.
+Also define intervals such as `[start_inclusive, end_exclusive)` in UTC when querying data to avoid dropping or duplicating boundary events.
 
-### 9.1. “Review hằng quý” có nghĩa gì?
+### 9.1. What does "quarterly review" mean?
 
-Nếu chính sách nói “mỗi quý”, cần xác định:
+If a policy states "quarterly," clarify:
 
-- Quý theo lịch hay mỗi 3 tháng tính từ mốc riêng?
-- Review phải **hoàn tất** hay chỉ khởi tạo trong quý?
-- Khi một tài khoản mới được tạo cuối quý, có thể được review trong kỳ sau không?
-- Ai là người phê duyệt, có được tự duyệt quyền của mình không?
-- Trường hợp kết quả review yêu cầu thu hồi quyền, deadline khắc phục tính thế nào?
+- Calendar quarter or every 3 months from a specific milestone?
+- Must the review be **completed** or only initiated within the quarter?
+- If an account is created late in the quarter, can it be reviewed in the next period?
+- Who is the approver, and can they self-approve their own privileges?
+- When review results require revoking access, how is the remediation deadline calculated?
 
-Không làm rõ các điều kiện này thì auditor và đội vận hành có thể đưa ra kết luận khác nhau dù cùng xem một tập log.
+Without clarifying these conditions, auditors and operations teams may reach different conclusions looking at the same logs.
 
-## 10. Gắn yêu cầu với control design và implementation
+## 10. Linking requirements to control design and implementation
 
-Một requirement không nhất thiết buộc sử dụng một sản phẩm cụ thể. Thiết kế nên phân biệt **what** với **how**:
+A requirement need not mandate a specific vendor product. Design should separate **what** from **how**:
 
-- **What (requirement):** tài khoản privileged phải được xác thực và kiểm soát đúng mức.
-- **How (design):** áp dụng IdP policy và phương thức MFA thích hợp; tài khoản non-human dùng phương thức xác thực riêng, có quản trị secret/key và privilege.
+- **What (requirement):** privileged accounts must be appropriately authenticated and controlled.
+- **How (design):** apply IdP policy and appropriate MFA methods; non-human accounts use distinct authentication mechanisms with secret/key and privilege governance.
 - **Implementation:** IdP policy ID, role scope, application mapping, CI config, log sources, exception workflow.
-- **Verification:** truy vấn export để xác nhận đúng population, policy scope, quyền thực tế và ngoại lệ.
+- **Verification:** query exports to confirm accurate population, policy scope, effective permissions, and exceptions.
 
-Các pattern kiểm soát có thể phối hợp:
+Control patterns can be combined:
 
-| Pattern | Cách hoạt động | Ví dụ |
+| Pattern | How It Works | Example |
 |---|---|---|
-| **Preventive** | Ngăn hành vi vi phạm từ đầu | Chặn deploy nếu chưa có phê duyệt hợp lệ |
-| **Detective** | Phát hiện sai lệch đã/đang xảy ra | Alert khi quyền admin được cấp ngoài workflow |
-| **Corrective** | Sửa và đưa trạng thái về mức phù hợp | Thu hồi quyền trái phép, điều chỉnh policy |
-| **Compensating** | Giảm rủi ro khi kiểm soát chính chưa khả thi | Giới hạn network, ghi log tăng cường, phê duyệt bổ sung theo rủi ro |
-| **Directive / governance** | Quy định trách nhiệm và cách thực hiện | Chính sách, quy trình, phân quyền phê duyệt |
+| **Preventive** | Stops violating behavior upfront. | Block deploy without valid approval. |
+| **Detective** | Detects deviations that occurred or are occurring. | Alert when admin privileges are granted outside workflow. |
+| **Corrective** | Fixes and restores state to compliant level. | Revoke unauthorized access, adjust policy. |
+| **Compensating** | Reduces risk when primary control is not yet feasible. | Network restrictions, enhanced logging, risk-based extra approval. |
+| **Directive / governance** | Defines responsibilities and execution methods. | Policies, procedures, approval authorities. |
 
-Một detective control không mặc nhiên thay thế yêu cầu preventive; phải chứng minh **cơ chế bù thực sự đáp ứng mục tiêu hoặc được phép** bởi nguồn nghĩa vụ, cùng đánh giá rủi ro và quyết định có thẩm quyền.
+A detective control does not automatically replace a preventive requirement; one must prove the **compensating mechanism actually meets the objective or is permitted** by the obligation source, backed by risk assessment and authorized approval.
 
-## 11. Mapping nhiều framework mà không đánh đồng equivalence
+## 11. Mapping multiple frameworks without equating equivalence
 
-Các nhóm compliance thường dùng một bộ kiểm soát nội bộ để đối chiếu nhiều nguồn, ví dụ tiêu chuẩn quản lý bảo mật, yêu cầu khách hàng và chính sách công ty. Cách này giảm trùng lặp nhưng chỉ hiệu quả nếu mapping đủ chính xác.
+Compliance teams often use a single internal control set to map multiple sources, such as security management standards, customer requirements, and company policies. This reduces duplication, but only works if the mapping is accurate.
 
 ```mermaid
 flowchart TD
-    A["Nguồn A: nghĩa vụ 1"] --> R1["REQ-ACCESS-01"]
-    B["Nguồn B: nghĩa vụ 2"] --> R1
-    C["Nguồn C: nghĩa vụ 3"] --> R2["REQ-ACCESS-02"]
+    A["Source A: obligation 1"] --> R1["REQ-ACCESS-01"]
+    B["Source B: obligation 2"] --> R1
+    C["Source C: obligation 3"] --> R2["REQ-ACCESS-02"]
     R1 --> D["CTRL-IAM-APPROVAL"]
     R2 --> D
     R2 --> E["CTRL-IAM-MONITOR"]
     D --> F["Test approval + IAM population"]
-    E --> G["Test detection và incident handling"]
-    F --> H["Evidence theo kỳ và scope"]
+    E --> G["Test detection and incident handling"]
+    F --> H["Evidence by period and scope"]
     G --> H
 ```
 
-Một bảng mapping nên có:
+A mapping table should include:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| `source_clause_ref` | Điều khoản cụ thể và phiên bản |
-| `requirement_id` | Yêu cầu nội bộ được định nghĩa rõ |
-| `mapping_type` | Đáp ứng toàn phần, một phần, hỗ trợ, hoặc không tương đương |
-| `mapping_rationale` | Giải thích logic liên hệ |
-| `scope_overlap` | Phần giao của hệ thống/dữ liệu/thời kỳ |
-| `residual_gap` | Điều kiện nào nguồn đòi hỏi mà control chưa giải quyết |
-| `reviewer`, `approved_at` | Người và thời điểm xác nhận mapping |
-| `source_version` | Khi tài liệu nguồn đổi cần rà lại |
+| `source_clause_ref` | Specific clause and version. |
+| `requirement_id` | Clearly defined internal requirement. |
+| `mapping_type` | Full, partial, supporting, or not equivalent. |
+| `mapping_rationale` | Explanation of logical relationship. |
+| `scope_overlap` | Intersection of systems/data/periods. |
+| `residual_gap` | Conditions required by the source not yet addressed by the control. |
+| `reviewer`, `approved_at` | Person and timestamp confirming mapping. |
+| `source_version` | Triggers re-review when source document changes. |
 
-Không khẳng định hai yêu cầu **tương đương** chỉ vì cùng nói đến “access control”. Một nguồn có thể yêu cầu rà soát hằng quý; nguồn khác yêu cầu rà soát trước khi cấp, hoặc yêu cầu khác về bằng chứng/đối tượng. Một control triển khai có thể hỗ trợ cả hai nhưng **phải kiểm tra thêm điều kiện riêng**.
+Do not assert that two requirements are **equivalent** merely because both mention "access control." One source may require quarterly reviews; another may require pre-grant review, or different evidence/targets. One deployed control may support both, but **specific conditions must be verified separately**.
 
-### 11.1. Phân biệt mapping và kết luận compliance
+### 11.1. Distinguishing mapping from compliance conclusions
 
-- `mapped`: có control được liên kết về mặt thiết kế.
-- `implemented`: control đã được triển khai trên hệ thống phù hợp.
-- `tested`: đã có phép kiểm tra theo kỳ, scope và tiêu chí.
-- `met`: bằng chứng đã được đánh giá đủ để kết luận yêu cầu đạt trong phạm vi.
-- `not_met` / `inconclusive`: có sai lệch hoặc chưa đủ bằng chứng.
+- `mapped`: control is linked by design.
+- `implemented`: control is deployed on appropriate systems.
+- `tested`: checks have been run for period, scope, and criteria.
+- `met`: evaluated evidence is sufficient to conclude the requirement is met within scope.
+- `not_met` / `inconclusive`: deviations exist or insufficient evidence.
 
-Một bảng chỉ có cột `mapped = true` chưa phải báo cáo compliance assurance.
+A table with only a `mapped = true` column is not a compliance assurance report.
 
-## 12. Ví dụ chi tiết 1: yêu cầu với tài khoản privileged
+## 12. Detailed example 1: requirements for privileged accounts
 
-**Nguồn giả định:** chính sách nội bộ yêu cầu truy cập quản trị production phải có xác thực thích hợp, có người chịu trách nhiệm và ghi nhận hoạt động.
+**Hypothetical source:** internal policy requires production administrative access to have appropriate authentication, an accountable owner, and activity logging.
 
-### 12.1. Tách thành các yêu cầu
+### 12.1. Splitting into requirements
 
-| Mã | Control requirement | Phạm vi | Bằng chứng chính |
+| Code | Control Requirement | Scope | Primary Evidence |
 |---|---|---|---|
-| `REQ-PAM-01` | Danh tính con người có quyền admin chịu chính sách xác thực mạnh được duyệt | Human privileged identities trên production | Role inventory, IdP policy, policy evaluation logs |
-| `REQ-PAM-02` | Danh tính non-human có quyền cao được quản lý credential, scope và vòng đời riêng | Service accounts / workload identities thuộc phạm vi | Inventory, IAM policy, secret/key rotation/change records |
-| `REQ-PAM-03` | Quyền admin được cấp theo approval và giới hạn nhu cầu | Mọi privileged grants | IAM events, ticket approval, role scope |
-| `REQ-PAM-04` | Hoạt động/việc thay đổi quyền admin được ghi nhận và có thể điều tra | Privileged access events và policy changes | Audit logs, retention, detection/triage results |
-| `REQ-PAM-05` | Các trường hợp truy cập khẩn cấp có điều kiện, người phê duyệt và hậu kiểm | Break-glass / emergency cases | Activation logs, expiry, post-review, approvals |
+| `REQ-PAM-01` | Human identities with admin rights are subject to approved strong authentication policy. | Production human privileged identities. | Role inventory, IdP policy, policy evaluation logs. |
+| `REQ-PAM-02` | High-privilege non-human identities have managed credentials, scopes, and separate lifecycles. | In-scope service accounts / workload identities. | Inventory, IAM policy, secret/key rotation/change records. |
+| `REQ-PAM-03` | Admin rights are granted per approval and scoped to need. | All privileged grants. | IAM events, approval tickets, role scope. |
+| `REQ-PAM-04` | Admin activities and privilege changes are logged and investigable. | Privileged access events and policy changes. | Audit logs, retention, detection/triage results. |
+| `REQ-PAM-05` | Emergency access cases have conditions, approvers, and post-review. | Break-glass / emergency cases. | Activation logs, expiry, post-review, approvals. |
 
-Không nên buộc tài khoản máy **nhập mã MFA như người dùng** khi cơ chế xác thực nền tảng khác hẳn. Yêu cầu đúng cần giữ mục tiêu bảo vệ nhưng triển khai và kiểm chứng **theo loại danh tính**.
+Do not force machine accounts to **enter interactive MFA codes like human users** when underlying authentication mechanisms differ entirely. Proper requirements preserve the protective objective while implementing and verifying **by identity type**.
 
-### 12.2. Kiểm thử population
+### 12.2. Population testing
 
-Giả sử trong quý có **64 principal từng giữ quyền privileged**, gồm 57 tài khoản con người, 6 workload identities và 1 tài khoản khẩn. Nếu người đánh giá chỉ kiểm tra 57 tài khoản con người, không thể kết luận toàn bộ 64 đã đạt mục tiêu **quản trị đặc quyền tổng thể**. Các nhánh non-human và emergency phải được đánh giá theo tiêu chí tương ứng.
+Suppose during the quarter **64 principals held privileged access**, comprising 57 human accounts, 6 workload identities, and 1 emergency account. If the assessor checks only the 57 human accounts, they cannot conclude all 64 meet the **overall privileged governance** objective. Non-human and emergency branches must be assessed against their respective criteria.
 
-Một số câu hỏi:
+Questions to ask:
 
-- Tài khoản giữ role trong một khoảng ngắn rồi bị thu hồi có nằm trong population theo kỳ không?
-- Nhóm quyền động, role tạm thời và quyền kế thừa có được tính?
-- Policy MFA áp dụng đúng tenant, resource và phương thức đăng nhập không?
-- Quyền admin được cấp qua console, API hay automation có dùng chung workflow?
-- Ngoại lệ có duyệt trước, giới hạn thời gian, compensating control và log hậu kiểm không?
+- Are accounts that held a role briefly and were revoked included in the period population?
+- Are dynamic permission groups, temporary roles, and inherited privileges counted?
+- Does the MFA policy apply to the right tenants, resources, and login paths?
+- Do admin rights granted via console, API, or automation share the same workflow?
+- Do exceptions have pre-approval, time bounds, compensating controls, and post-review logs?
 
-Kết luận phải diễn đạt theo yêu cầu cụ thể: **`REQ-PAM-01` đạt** không suy ra **`REQ-PAM-02` đã đạt** nếu chưa có evidence cho non-human identities.
+Conclusions must be phrased per specific requirement: **`REQ-PAM-01` met** does not imply **`REQ-PAM-02` is met** without evidence for non-human identities.
 
-## 13. Ví dụ chi tiết 2: kiểm soát thay đổi production
+## 13. Detailed example 2: production change control
 
-**Mục tiêu:** mọi thay đổi production có tác động bảo mật được quản lý và có thể truy vết.
+**Objective:** all production changes with security impact are managed and traceable.
 
-**Control requirement minh họa:**
+**Illustrative control requirement:**
 
-> “Các thay đổi production thuộc nhóm yêu cầu phê duyệt phải có approval hợp lệ trước khi triển khai; thay đổi khẩn được xử lý theo quy trình khẩn và hoàn tất hậu kiểm trong thời hạn do chính sách nội bộ quy định.”
+> "Production changes in the approval-required category must have valid approval prior to deployment; emergency changes follow the emergency procedure and complete post-review within the timeframe set by internal policy."
 
-Thiết kế kiểm chứng:
+Verification design:
 
-1. **Nguồn population độc lập:** deployment audit log từ các pipeline và cloud APIs, không chỉ danh sách change ticket.
-2. **Metadata:** deployment ID, actor, resource, environment, event_time, change ID và loại thay đổi.
-3. **Approval source:** change ID, người phê duyệt, thẩm quyền, approved_at, scope và phiên bản.
-4. **Emergency path:** incident ID, lý do, người kích hoạt, thời gian, hậu kiểm, kết quả xử lý.
-5. **Join/test:** đối chiếu mọi deployment thuộc phạm vi với approval/hậu kiểm tương ứng.
-6. **Evidence quality:** log không thiếu event do pipeline bypass, có timezone, có dấu vết thay đổi sau xuất.
+1. **Independent population source:** deployment audit logs from pipelines and cloud APIs, not merely change ticket lists.
+2. **Metadata:** deployment ID, actor, resource, environment, `event_time`, change ID, and change type.
+3. **Approval source:** change ID, approver, authority, `approved_at`, scope, and version.
+4. **Emergency path:** incident ID, reason, activator, timing, post-review, and resolution outcome.
+5. **Join/test:** reconcile every in-scope deployment against corresponding approval/post-review.
+6. **Evidence quality:** logs do not miss events due to pipeline bypass, include timezone, and track post-export modifications.
 
-Ví dụ tập kiểm tra có **200 deployment** đã được xác thực thuộc phạm vi. Có 191 deployment thường có approval hợp lệ, 5 emergency được xử lý đúng quy trình, 2 deployment không có approval và 2 thiếu dữ liệu liên kết. Kết luận cần tách:
+For example, a test set contains **200 verified in-scope deployments**. 191 normal deployments have valid approval, 5 emergency deployments followed procedure, 2 deployments lack approval, and 2 lack linking data. Conclusions must separate:
 
-- 196 trường hợp **có bằng chứng đáp ứng nhánh áp dụng**.
-- 2 trường hợp **không đáp ứng** theo dữ liệu hiện có.
-- 2 trường hợp **chưa đủ bằng chứng** để kết luận.
+- 196 cases **with evidence satisfying the applicable path**.
+- 2 cases **not met** per current data.
+- 2 cases **insufficient evidence** to conclude.
 
-Không viết “196/200 đạt nên compliant 98%” nếu nguồn yêu cầu yêu cầu mọi trường hợp. Tỷ lệ là chỉ số kiểm tra; kết luận compliance phải xét **mức trọng yếu của sai lệch**, phạm vi, nghĩa vụ và phê duyệt thích hợp.
+Do not write "196/200 met so 98% compliant" if the source requirement demands every case. The ratio is a test metric; the compliance conclusion must consider **materiality of deviations**, scope, obligations, and appropriate approvals.
 
-## 14. Ví dụ chi tiết 3: logging và retention
+## 14. Detailed example 3: logging and retention
 
-Một chính sách nội bộ giả định yêu cầu **log hành động quản trị production được thu thập và giữ đủ để điều tra trong một kỳ đã xác định**.
+A hypothetical internal policy requires **production administrative action logs to be collected and retained sufficiently for investigation over a defined period**.
 
-Những yêu cầu nguyên tử có thể là:
+Atomic requirements may include:
 
-- **Coverage:** mọi hệ thống trong danh mục production cần tạo các loại sự kiện quản trị theo data contract.
-- **Collection:** sự kiện được forward vào kho bảo vệ có kiểm soát truy cập.
-- **Integrity:** người vận hành production thông thường không được xóa/sửa bằng chứng trong kho tập trung.
-- **Retention:** dữ liệu phải truy xuất được theo lịch lưu giữ được phê duyệt, có quản lý hold khi phù hợp.
-- **Detection/response:** lỗi nguồn log hoặc mất sự kiện kéo dài phải được phát hiện và xử lý.
-- **Retrievability:** đội được ủy quyền có thể truy vấn log lịch sử đáp ứng mục tiêu điều tra.
+- **Coverage:** all systems in the production inventory must generate administrative event types per the data contract.
+- **Collection:** events are forwarded to a protected store with access control.
+- **Integrity:** ordinary production operators cannot delete/modify evidence in the central store.
+- **Retention:** data must be retrievable per the approved retention schedule, with hold management where appropriate.
+- **Detection/response:** log source failures or prolonged event loss must be detected and handled.
+- **Retrievability:** authorized teams can query historical logs to meet investigation objectives.
 
-Ví dụ nếu chính sách nội bộ đặt lịch lưu **180 ngày**, không được suy ra “180 ngày là yêu cầu bắt buộc chung cho mọi công ty”. Kiểm chứng cũng không chỉ là nhìn cấu hình `retention_days: 180`: phải xem kho dữ liệu thực, bản ghi ở ranh giới 180 ngày, ngữ cảnh xóa, phân tầng archive, trạng thái hold và các sự kiện mất nguồn.
+For instance, if internal policy sets a **180-day** retention schedule, do not infer "180 days is a universal mandatory requirement for every company." Verification also cannot stop at viewing `retention_days: 180`: inspect the actual data store, records at the 180-day boundary, deletion context, archive tiering, hold status, and source-loss events.
 
-**Phép thử phù hợp với assertion**: nếu mục tiêu là “có thể truy xuất log lịch sử”, cần test truy xuất; nếu chỉ kiểm tra “cấu hình retention đã bật”, không thể khẳng định mục tiêu truy xuất đã đạt.
+**Match the test to the assertion**: if the objective is "historical logs are retrievable," test retrieval; checking only "retention config enabled" cannot substantiate retrievability.
 
-## 15. Kiểm soát chia sẻ và shared responsibility
+## 15. Shared controls and shared responsibility
 
-Trong cloud, SaaS hoặc outsourced operations, một control có thể được thực hiện bởi **nhiều bên**, không chỉ một team nội bộ. Cần phân chia phần nghĩa vụ, phần triển khai và phần bằng chứng.
+In cloud, SaaS, or outsourced operations, a control may be executed by **multiple parties**, not a single internal team. One must divide obligations, implementations, and evidence.
 
-Ví dụ sử dụng SaaS:
+SaaS usage example:
 
-| Phần kiểm soát | Bên thường tham gia | Bằng chứng cần xác định |
+| Control Part | Parties Typically Involved | Evidence to Identify |
 |---|---|---|
-| Bảo vệ hạ tầng dịch vụ | Nhà cung cấp trong phạm vi họ chịu trách nhiệm | Báo cáo/attestation có scope phù hợp, hợp đồng, monitoring |
-| Cấu hình SSO/MFA của tenant khách hàng | Tổ chức sử dụng và đôi khi phối hợp vendor | IdP/tenant policy, danh mục tài khoản, test |
-| Phân quyền người dùng trong SaaS | Tổ chức và cơ chế nền tảng vendor | Role export, approval, review records |
-| Logging và khả năng xuất audit | Nhà cung cấp cung cấp khả năng; tổ chức cấu hình và khai thác | API/export, log events, retention và kiểm thử |
-| Xử lý incident và thông báo | Phụ thuộc điều khoản và trách nhiệm của từng bên | Contact, test thông báo, case history |
-| Data deletion / exit | Có thể cần hành động từ cả hai bên | Điều khoản, yêu cầu xóa, xác nhận, kiểm tra access |
+| Service infrastructure protection | Provider within their scope of responsibility. | Report/attestation with appropriate scope, contract, monitoring. |
+| Customer tenant SSO/MFA configuration | Consuming organization and sometimes vendor coordination. | IdP/tenant policy, account inventory, tests. |
+| User role assignment inside SaaS | Organization and vendor platform mechanisms. | Role export, approvals, review records. |
+| Logging and audit export capability | Provider offers capability; organization configures and consumes. | API/export, log events, retention, and testing. |
+| Incident handling and notification | Depends on clauses and each party's responsibilities. | Contacts, notification tests, case history. |
+| Data deletion / exit | May require action from both parties. | Clauses, deletion requests, confirmations, access checks. |
 
-**Không coi chứng nhận của nhà cung cấp là bằng chứng đầy đủ cho mọi nghĩa vụ của khách hàng.** Chứng cứ phải được đối chiếu đúng dịch vụ, pháp nhân, thời kỳ và phạm vi triển khai. Nếu một phần control nằm ở khách hàng, phần đó cần có owner và test riêng.
+**Do not treat a vendor's certification as full evidence for all customer obligations.** Evidence must be reconciled to the exact service, legal entity, period, and deployment scope. If part of a control sits with the customer, that part needs its own owner and tests.
 
-### 15.1. Contractual control không đồng nghĩa technical control
+### 15.1. Contractual controls are not technical controls
 
-Hợp đồng có thể quy định vendor phải thông báo sự cố trong thời gian nhất định. Đây là **nghĩa vụ quản trị và vận hành**. Không thể chỉ viết một cấu hình SIEM để chứng minh vendor đáp ứng điều khoản. Evidence có thể cần quy trình liên hệ, các thông báo thực tế, diễn tập hoặc chứng cứ xác nhận của vendor; độ sâu phụ thuộc rủi ro và thỏa thuận.
+A contract may stipulate the vendor must notify incidents within a certain timeframe. This is a **governance and operational obligation**. Writing a SIEM rule alone cannot prove the vendor satisfies this clause. Evidence may require contact procedures, actual notifications, drills, or vendor confirmation artifacts; depth depends on risk and agreements.
 
-## 16. Bằng chứng và thủ tục kiểm thử phải được thiết kế cùng requirement
+## 16. Evidence and test procedures must be designed alongside requirements
 
-Khi viết requirement, hãy hỏi ngay: **“Làm sao biết chắc nó đạt hoặc không đạt?”** Nếu không trả lời được, requirement còn quá mơ hồ hoặc không có data contract tương ứng.
+When writing a requirement, immediately ask: **"How do we know for sure whether it passes or fails?"** If unanswerable, the requirement is still too vague or lacks a corresponding data contract.
 
-| Lớp kiểm thử | Nội dung | Ví dụ |
+| Testing Layer | Content | Example |
 |---|---|---|
-| **Design effectiveness** | Thiết kế có thể thực hiện mục tiêu về nguyên tắc không? | Workflow cấp quyền buộc phê duyệt trước khi cấp |
-| **Implementation validation** | Policy, code hoặc quy trình đã hiện diện ở phạm vi đúng? | Export IAM policy và production roles |
-| **Operating effectiveness** | Trong kỳ, kiểm soát có thực sự chạy theo yêu cầu không? | Đối chiếu từng IAM grant với phê duyệt |
-| **Coverage validation** | Population tài sản/sự kiện có đầy đủ? | So sánh CMDB, cloud inventory, IAM logs |
-| **Exception validation** | Ngoại lệ có lý do, thẩm quyền, hạn và biện pháp? | Exception register + audit record |
-| **Recovery/regression test** | Sau thay đổi, yêu cầu còn được đáp ứng? | Test sau khi thay cấu hình IAM hoặc pipeline |
-| **Independent assurance** | Người không vận hành có thể xác minh? | Review nguồn, mẫu, logic test, evidence và findings |
+| **Design effectiveness** | Can the design fulfill the objective in principle? | Grant workflow enforces approval prior to grant. |
+| **Implementation validation** | Is the policy, code, or process present in the right scope? | Export IAM policies and production roles. |
+| **Operating effectiveness** | During the period, did the control actually run as required? | Reconcile each IAM grant against approval. |
+| **Coverage validation** | Is the asset/event population complete? | Compare CMDB, cloud inventory, IAM logs. |
+| **Exception validation** | Do exceptions have justification, authority, expiry, and measures? | Exception register + audit record. |
+| **Recovery/regression test** | After changes, is the requirement still met? | Test after modifying IAM config or pipeline. |
+| **Independent assurance** | Can someone not operating it verify it? | Review sources, samples, test logic, evidence, and findings. |
 
-**Evidence contract** nên chỉ rõ:
+An **evidence contract** should specify:
 
-- Hệ thống nguồn, owner, quyền truy xuất và cách kiểm tra provenance.
-- Trường dữ liệu bắt buộc, schema, ID, timestamp và trạng thái.
-- Cửa sổ `[start, end)`, múi giờ và cách xử lý dữ liệu đến muộn.
-- Population và nguồn độc lập để đối chiếu đầy đủ.
-- Format, query/filter, export time, version và cách chuyển an toàn.
-- Cơ chế đối chiếu giữa event, ticket, approval, policy và exception.
-- Tiêu chí pass/fail/inconclusive, cách xử lý null, duplicate và false result.
+- Source system, owner, retrieval rights, and provenance check method.
+- Mandatory fields, schema, IDs, timestamps, and statuses.
+- `[start, end)` window, timezone, and late-arriving data handling.
+- Population and independent source for completeness reconciliation.
+- Format, query/filter, export time, version, and secure transfer method.
+- Reconciliation mechanism across events, tickets, approvals, policies, and exceptions.
+- Pass/fail/inconclusive criteria, handling of nulls, duplicates, and false results.
 
-Hash file sau xuất giúp phát hiện thay đổi sau thời điểm hash; **không tự chứng minh file gốc đúng hoặc truy vấn đầy đủ**. Chất lượng bằng chứng phụ thuộc cả nguồn, phương thức thu thập và khả năng tái hiện.
+Hashing a file after export detects post-hash tampering; **it does not prove the original file was accurate or the query was complete**. Evidence quality depends on source, collection method, and reproducibility.
 
-## 17. Khi nào dùng sampling, khi nào cần kiểm tra toàn bộ?
+## 17. When to use sampling, when to test the full population?
 
-Với kiểm soát vận hành, có thể dùng mẫu để đánh giá một tập giao dịch lớn; nhưng việc chọn mẫu phải có **population đã xác minh** và phương pháp rõ.
+For operational controls, sampling can evaluate a large transaction set; however, sampling requires a **verified population** and a clear methodology.
 
-- **Kiểm tra toàn bộ** phù hợp nếu rule tự động có thể áp dụng chính xác trên mọi record và chi phí hợp lý.
-- **Sampling theo rủi ro** ưu tiên sự kiện privileged, hành động ngoài giờ, ngoại lệ, trường hợp thất bại và thay đổi nhạy cảm.
-- **Sampling ngẫu nhiên/thống kê** có thể dùng cho suy diễn khi phương pháp và giả định thống kê phù hợp.
-- **Kết hợp** có thể dùng kiểm tra toàn bộ tự động cho điều kiện đơn giản và đánh giá sâu mẫu các trường hợp phức tạp.
+- **Full-population testing** fits when automated rules can evaluate every record accurately at reasonable cost.
+- **Risk-based sampling** prioritizes privileged events, off-hours actions, exceptions, failures, and sensitive changes.
+- **Random/statistical sampling** can support inference when sampling methods and statistical assumptions fit.
+- **Hybrid** can run automated full-population checks for simple conditions and deep manual reviews on samples of complex cases.
 
-Không được gọi 10 tình huống “đẹp” do control owner chọn là mẫu đại diện. Nếu population chưa đầy đủ do missing log, kiểm tra 100% record còn lại cũng chưa chứng minh control bao phủ tất cả hoạt động.
+Do not call 10 "clean" cases hand-picked by the control owner a representative sample. If the population is incomplete due to missing logs, testing 100% of remaining records still does not prove the control covers all activities.
 
-Ví dụ một population có **10.000 thay đổi IAM** được xuất từ audit log nhưng công cụ chỉ phân tích **9.850 event** vì 150 record thiếu `principal_id`. Kết quả pass trên 9.850 không chứng minh yêu cầu với toàn bộ 10.000. Phải có **metric dữ liệu thiếu và cơ chế xử lý 150 record**, kể cả trường hợp chúng không thuộc phạm vi sau xác minh.
+For example, a population has **10,000 IAM changes** exported from audit logs, but the tool analyzes only **9,850 events** because 150 records lack `principal_id`. A pass on 9,850 does not prove compliance across all 10,000. There must be a **missing-data metric and handling for the 150 records**, even if verified out of scope.
 
-## 18. Phân biệt kết quả compliance, control effectiveness và mức rủi ro
+## 18. Distinguishing compliance results, control effectiveness, and risk level
 
-Ba kết luận sau không đồng nghĩa:
+The following three conclusions are not synonymous:
 
-1. **Requirement compliance status**: có đủ bằng chứng rằng yêu cầu nguồn được đáp ứng trong scope và kỳ?
-2. **Control effectiveness**: biện pháp thiết kế và hoạt động có ngăn/phát hiện/giảm hành vi rủi ro như mong đợi?
-3. **Residual risk**: sau các kiểm soát và sai lệch, tổ chức còn chấp nhận mức rủi ro nào?
+1. **Requirement compliance status:** is there sufficient evidence the source requirement is met within scope and period?
+2. **Control effectiveness:** do the measure's design and operation prevent/detect/reduce risky behavior as expected?
+3. **Residual risk:** after controls and deviations, what risk level does the organization still accept?
 
-Ví dụ một control review quyền hằng quý có thể thực hiện đúng lịch, nên **đáp ứng yêu cầu review theo lịch**, nhưng phạm vi review không bao gồm tài khoản service mới. Nếu yêu cầu nguồn nói “mọi danh tính có quyền privileged”, status không thể coi toàn bộ là pass. Đồng thời, rủi ro thực tế có thể cao hơn vì các service identities giữ quyền rộng.
+For example, a quarterly access review control may execute on schedule—**meeting the scheduled review requirement**—yet exclude new service accounts from scope. If the source requirement states "all identities with privileged rights," overall status cannot pass. Simultaneously, actual risk may be higher because service identities retain broad rights.
 
-Ngược lại, một kiểm soát bù có thể giảm residual risk nhưng **chưa đủ để kết luận compliant** với nghĩa vụ có câu chữ cụ thể nếu nguồn không cho phép phương án thay thế. Kết luận phải thể hiện rõ cả **điểm đạt**, **điểm chưa đạt**, **giới hạn bằng chứng** và **rủi ro còn lại**.
+Conversely, a compensating control may lower residual risk yet **be insufficient to conclude compliant** with a specifically worded obligation if the source does not allow alternatives. Conclusions must explicitly state **what passed**, **what failed**, **evidence limitations**, and **residual risk**.
 
-## 19. Exception, waiver, risk acceptance và non-applicability
+## 19. Exceptions, waivers, risk acceptance, and non-applicability
 
-Những khái niệm này dễ bị sử dụng sai:
+These concepts are easily misused:
 
-| Khái niệm | Ý nghĩa đúng | Điều cần kiểm tra |
+| Concept | Proper Meaning | What to Check |
 |---|---|---|
-| **Approved exception** | Ngoại lệ trong chính sách hoặc yêu cầu khi cơ chế áp dụng cho phép | Người duyệt, căn cứ, phạm vi, thời hạn, kiểm soát bù |
-| **Temporary waiver** | Tạm miễn một yêu cầu nội bộ theo thẩm quyền trong thời hạn nhất định | Quyền miễn, điều kiện, ngày hết hạn, lịch retest |
-| **Risk acceptance** | Quyết định chấp nhận rủi ro còn lại thay vì xử lý ngay | Rủi ro, thẩm quyền, deadline/review và lý do |
-| **Not applicable** | Yêu cầu thực sự không áp dụng theo điều kiện phạm vi của nguồn | Căn cứ, nguồn, người xác nhận, trigger đánh giá lại |
-| **Compensating control** | Biện pháp thay thế/giảm tác động của thiếu sót | Mục tiêu, test hiệu quả, giới hạn và phê duyệt |
-| **Noncompliance / finding** | Có bằng chứng sai lệch so với nghĩa vụ/requirement áp dụng | Mức độ, phạm vi, nguyên nhân, khắc phục và thông báo nếu cần |
+| **Approved exception** | Exception within a policy or requirement when the governing mechanism allows it. | Approver, basis, scope, expiry, compensating controls. |
+| **Temporary waiver** | Temporary suspension of an internal requirement by authority for a set duration. | Waiver authority, conditions, expiration date, retest schedule. |
+| **Risk acceptance** | Decision to accept residual risk rather than remediate immediately. | Risk, authority, deadline/review, and rationale. |
+| **Not applicable** | Requirement genuinely does not apply per the source's scope conditions. | Basis, source, confirming party, reassessment triggers. |
+| **Compensating control** | Alternate measure/mitigation reducing the impact of a deficiency. | Objective, effectiveness test, limitations, and approval. |
+| **Noncompliance / finding** | Verified evidence of deviation from an applicable obligation/requirement. | Severity, scope, cause, remediation, and notification if needed. |
 
-**Phê duyệt nội bộ không thể tự thay đổi hoặc loại bỏ nghĩa vụ pháp luật hay điều khoản hợp đồng.** Nếu kiểm soát chưa đáp ứng một nghĩa vụ ngoài tổ chức, quyết định chấp nhận rủi ro chỉ ghi lại lựa chọn quản trị, **không biến trạng thái đó thành tuân thủ**. Những trường hợp này cần sự tham gia của chủ nghĩa vụ, pháp chế/compliance và người có thẩm quyền theo quy trình.
+**Internal approvals cannot unilaterally alter or eliminate legal obligations or contractual clauses.** If a control fails to meet an external obligation, a risk acceptance decision only records a governance choice—**it does not turn the status into compliant**. Such cases require involvement of the obligation owner, legal/compliance, and authorized decision makers per procedure.
 
-Một ngoại lệ phải có **thời hạn và điều kiện rà soát**; ngoại lệ “vĩnh viễn vì hệ thống legacy” dễ che giấu vấn đề cấu trúc. Nếu yêu cầu không còn áp dụng do dịch vụ ngừng xử lý dữ liệu, lưu hồ sơ thay đổi applicability thay vì chỉ xóa requirement.
+An exception must have an **expiration date and review conditions**; "permanent exceptions due to legacy systems" easily mask structural problems. If a requirement no longer applies because a service stopped processing data, document the applicability change rather than just deleting the requirement.
 
-## 20. Thiết kế workflow từ finding tới retest
+## 20. Designing the workflow from finding to retest
 
-Khi test cho thấy sai lệch hoặc chưa đủ dữ liệu, không kết thúc ở bảng màu đỏ. Một finding tốt cần:
+When a test reveals a deviation or insufficient data, do not stop at a red dashboard. A good finding requires:
 
-- **Criterion:** requirement nào, phiên bản nào và vì sao áp dụng.
-- **Condition:** dữ kiện thực tế sai lệch hoặc khoảng trống, với evidence IDs.
-- **Scope:** hệ thống, tài sản, thời kỳ, số trường hợp và giới hạn kiểm tra.
-- **Impact/risk:** hậu quả bảo mật hoặc tuân thủ, độ khẩn và mức ưu tiên.
-- **Cause (nếu xác định):** cấu hình thiếu, workflow bypass, lỗi telemetry, owner không rõ, thay đổi chưa được phản ánh...
-- **Owner:** người chịu trách nhiệm sửa và người theo dõi quyết định.
-- **Action:** thay đổi kiểm soát, dữ liệu, quy trình hoặc kỹ thuật.
-- **Due/retest:** thời hạn và tiêu chí chứng minh sửa thành công.
-- **Residual status:** ngoại lệ, biện pháp bù hoặc quyết định rủi ro còn tồn tại.
+- **Criterion:** which requirement, which version, and why it applies.
+- **Condition:** actual deviating facts or gaps, with evidence IDs.
+- **Scope:** systems, assets, period, case counts, and test limitations.
+- **Impact/risk:** security or compliance consequences, urgency, and priority.
+- **Cause (if determined):** missing configuration, workflow bypass, telemetry error, unclear owner, unreflected change...
+- **Owner:** person accountable for fixing and person tracking the decision.
+- **Action:** changes to controls, data, processes, or technology.
+- **Due/retest:** deadline and criteria proving successful remediation.
+- **Residual status:** exceptions, compensating measures, or remaining risk decisions.
 
 ```mermaid
 flowchart TD
-    A["Control test"] --> B{"Kết quả"}
-    B -->|Pass| C["Lưu evidence, lịch review"]
+    A["Control test"] --> B{"Result"}
+    B -->|Pass| C["Record evidence, review schedule"]
     B -->|Fail| D["Finding: criterion, condition, impact"]
-    B -->|Inconclusive| E["Evidence gap + yêu cầu bổ sung"]
-    D --> F["Root cause, owner, kế hoạch"]
+    B -->|Inconclusive| E["Evidence gap + additional request"]
+    D --> F["Root cause, owner, plan"]
     E --> F
-    F --> G["Khắc phục hoặc biện pháp bù"]
-    G --> H["Retest trên phạm vi và dữ liệu phù hợp"]
-    H --> I{"Đạt requirement?"}
-    I -->|Đạt| J["Đóng finding có kiểm chứng"]
-    I -->|Chưa| F
+    F --> G["Remediation or compensating measure"]
+    G --> H["Retest on appropriate scope and data"]
+    H --> I{"Meets requirement?"}
+    I -->|Met| J["Verified finding closure"]
+    I -->|Not yet| F
 ```
 
-**Đóng ticket không đồng nghĩa đóng finding.** Ví dụ sửa IAM policy có thể giải quyết thiếu sót thiết kế, nhưng vẫn phải kiểm tra các tài khoản hiện hữu đã được đưa vào scope, workflow hoạt động và những quyền sai đã được xử lý.
+**Closing a ticket does not mean closing a finding.** For example, fixing an IAM policy may address a design deficiency, but existing accounts must still be brought into scope, the workflow verified running, and wrong privileges remediated.
 
-Một phát hiện về **evidence gap** có thể cần sửa log retention, export, data contract hoặc quyền đọc; đôi khi chưa đủ để khẳng định underlying control fail, nhưng vẫn là vấn đề assurance thực tế.
+An **evidence gap** finding may require fixing log retention, exports, data contracts, or read permissions; sometimes it is insufficient to assert the underlying control failed, yet it remains a real assurance issue.
 
-## 21. Control requirement theo thời gian và quản lý thay đổi
+## 21. Control requirements over time and change management
 
-Nguồn yêu cầu, hệ thống và mức rủi ro đều thay đổi. Một bản ghi requirement cần có vòng đời:
+Requirement sources, systems, and risk levels all change. A requirement record needs a lifecycle:
 
-- `proposed`: được trích từ nguồn hoặc risk assessment, chưa phê duyệt.
-- `under_review`: đang xác nhận applicability, cách diễn giải và tiêu chí.
-- `approved`: đã được phê duyệt và có mốc bắt đầu.
-- `active`: đang được áp dụng trong phạm vi xác định.
-- `superseded`: được thay thế bởi bản mới có liên kết lịch sử.
-- `retired`: không còn áp dụng theo quyết định có căn cứ.
+- `proposed`: extracted from a source or risk assessment, not yet approved.
+- `under_review`: confirming applicability, interpretation, and criteria.
+- `approved`: approved with a start milestone.
+- `active`: actively applied within defined scope.
+- `superseded`: replaced by a new version with historical link.
+- `retired`: no longer applicable per justified decision.
 
-Thường nên **tách trạng thái lifecycle của requirement** khỏi **trạng thái đáp ứng của implementation**. Một requirement vẫn active dù implementation đang noncompliant; đổi requirement sang retired để tránh phát hiện là hành vi sai quản trị.
+One should **separate the requirement lifecycle status** from **the implementation's compliance status**. A requirement stays active even while an implementation is noncompliant; changing a requirement to retired to avoid findings is bad governance.
 
-Các sự kiện kích hoạt review:
+Events triggering review:
 
-1. Quy định, tiêu chuẩn, hợp đồng hoặc chính sách ban hành phiên bản mới.
-2. Thêm quốc gia hoạt động, sản phẩm, khách hàng hoặc nhóm dữ liệu làm thay đổi applicability.
-3. Thay kiến trúc cloud, IAM, CI/CD, logging, nhà cung cấp hoặc mô hình shared responsibility.
-4. BIA, threat model hoặc risk assessment thay đổi tác động và phạm vi.
-5. Audit phát hiện interpretation sai, control gap hoặc population bị bỏ sót.
-6. Một control implementation bị tắt, thay owner hoặc mất khả năng xuất bằng chứng.
+1. Regulations, standards, contracts, or policies issue new versions.
+2. Adding operating countries, products, customers, or data classes alters applicability.
+3. Changes to cloud architecture, IAM, CI/CD, logging, vendors, or shared responsibility models.
+4. BIA, threat models, or risk assessments alter impact and scope.
+5. Audits uncover misinterpretation, control gaps, or omitted populations.
+6. A control implementation is disabled, changes owner, or loses evidence export capability.
 
-### 21.1. Version hóa và đánh giá tác động thay đổi
+### 21.1. Versioning and change impact assessment
 
-Mỗi thay đổi cần lưu:
+Each change should record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `requirement_id` và `version` | Giữ mã định danh và phiên bản cụ thể |
-| `change_reason` | Nguồn hoặc phát hiện nào dẫn tới thay đổi |
-| `effective_at` và `retired_at` | Khoảng thời gian có hiệu lực |
-| `changed_fields` | Nội dung, scope, tần suất hay tiêu chí nào đổi |
-| `impacted_controls` | Implementation, runbook, policy và test nào cần cập nhật |
-| `approvers` | Người phê duyệt cách diễn giải và phạm vi |
-| `migration_or_grace` | Thời kỳ chuyển đổi nếu nguồn và thẩm quyền cho phép |
-| `retest_plan` | Khi nào đánh giá lại và evidence nào cần thu |
+| `requirement_id` and `version` | Preserve specific identifier and version. |
+| `change_reason` | Which source or finding led to the change. |
+| `effective_at` and `retired_at` | Effective timeframe. |
+| `changed_fields` | Whether content, scope, frequency, or criteria changed. |
+| `impacted_controls` | Which implementations, runbooks, policies, and tests need updates. |
+| `approvers` | Approvers of interpretation and scope. |
+| `migration_or_grace` | Transition period if permitted by source and authority. |
+| `retest_plan` | When to re-assess and what evidence to collect. |
 
-Không được hồi tố một yêu cầu mới để đánh giá kỳ cũ **mà không giải thích căn cứ và mốc hiệu lực**. Cũng không được dùng phiên bản hiện tại như bằng chứng rằng kiểm soát đã hoạt động trong các kỳ trước.
+Do not retroactively apply a new requirement to judge past periods **without explaining basis and effective milestones**. Nor use the current version as evidence that controls operated in past periods.
 
-## 22. Mô hình dữ liệu và YAML minh họa
+## 22. Data model and illustrative YAML
 
-Dưới đây là **mẫu mô tả nội bộ**, không phải cấu hình chạy trực tiếp của GRC, IAM, SIEM hoặc tuyên bố về một tiêu chuẩn cụ thể. Nó cho thấy requirement có thể gắn với nguồn, implementation, test và evidence.
+Below is an **internal description template**, not a live configuration for GRC, IAM, SIEM, or a statement about any specific standard. It illustrates how a requirement links to source, implementation, test, and evidence.
 
 ```yaml
 requirement:
@@ -627,24 +627,24 @@ governance:
   change_request_ref: CHANGE-SEC-042
 ```
 
-**Các ID, ngày và cấu trúc đều là ví dụ.** Yêu cầu minh họa dùng `<=` vì cho phép phê duyệt và grant có cùng timestamp theo cách đo của hệ thống; thực tế cần định nghĩa quy tắc thứ tự đáng tin. Nếu thời gian ghi nhận có độ phân giải thấp hoặc giữa nhiều hệ thống sai lệch, phải dùng event ordering hoặc audit sequence phù hợp; không dùng so sánh timestamp đơn giản để kết luận thiếu chính xác.
+**All IDs, dates, and structures are examples.** The illustrative requirement uses `<=` to allow approval and grant sharing the same timestamp per system measurement; in practice, a reliable ordering rule must be defined. If timestamps have low resolution or clock skew across systems, use proper event ordering or audit sequences rather than naive timestamp comparisons.
 
-Mẫu lưu `test_result: not_tested` để cho thấy **requirement đã được định nghĩa và triển khai theo metadata không đồng nghĩa đạt compliance**. Tình trạng phải được cập nhật sau khi test và review evidence thực tế.
+The sample keeps `test_result: not_tested` to show that **a requirement defined and deployed in metadata does not mean compliance is met**. Status must be updated after testing and reviewing actual evidence.
 
-## 23. Continuous compliance: tự động hóa có giới hạn
+## 23. Continuous compliance: automation with limits
 
-**Continuous compliance monitoring** có thể kiểm tra nhiều yêu cầu thường xuyên hơn kỳ audit thủ công. Ví dụ:
+**Continuous compliance monitoring** can verify many requirements more frequently than manual audit cycles. For example:
 
-- Kiểm tra cấu hình mã hóa, quyền public, logging, policy hoặc bản backup mới nhất.
-- Nhận sự kiện thay đổi IAM/CI/CD để đối chiếu approval theo thời gian.
-- Theo dõi yêu cầu đã hết hạn review, finding chưa retest, ngoại lệ sắp hết hạn.
-- Gắn hệ thống/asset inventory với requirement scope để phát hiện tài sản mới không chịu control.
+- Check encryption configuration, public permissions, logging, policies, or latest backups.
+- Ingest IAM/CI/CD change events to reconcile approvals continuously.
+- Track requirements with expired reviews, unretested findings, and expiring exceptions.
+- Link system/asset inventory with requirement scope to detect new assets lacking controls.
 
-Một pipeline có thể gồm:
+A pipeline might include:
 
 ```mermaid
 flowchart LR
-    A["Requirements registry và scope"] --> B["Rule evaluator"]
+    A["Requirements registry and scope"] --> B["Rule evaluator"]
     C["Asset inventory + logs + configurations"] --> B
     B --> D["Pass / fail / inconclusive + evidence refs"]
     D --> E["Review, ticket, escalation"]
@@ -652,127 +652,127 @@ flowchart LR
     F --> B
 ```
 
-Tự động hóa không được xem là phép màu. Cần kiểm thử:
+Automation must not be treated as magic. One must test:
 
-- **Coverage:** không bỏ qua account, tenant, ephemeral workload hoặc service mới.
-- **Data contract:** schema thay đổi, null, duplicate, log trễ, loại quyền hoặc role mapping sai.
-- **Engine/version:** rule parser, comparator, timezone và logic ngoại lệ.
-- **Exception governance:** policy mới có làm vô hiệu kết quả hoặc che sai lệch không?
-- **Failure mode:** khi API trả lỗi hoặc không có log, trạng thái phải là `unknown/inconclusive`, không mặc định pass.
-- **Access and audit:** ai sửa rule evaluator, chặn job hoặc ghi đè kết quả, và có log độc lập không?
+- **Coverage:** do not miss accounts, tenants, ephemeral workloads, or new services.
+- **Data contract:** schema changes, nulls, duplicates, delayed logs, permission types, or wrong role mappings.
+- **Engine/version:** rule parser, comparator, timezone, and exception logic.
+- **Exception governance:** does a new policy invalidate results or hide deviations?
+- **Failure mode:** when an API errors or logs are absent, status must be `unknown/inconclusive`, never default to pass.
+- **Access and audit:** who can edit the rule evaluator, disable jobs, or override results, and are there independent logs?
 
-Không nên tuyên bố “compliant real-time 100%” nếu collector chỉ quét mỗi 24 giờ hoặc có các hệ thống không được quan sát. Cần nêu **độ trễ, mẫu số và giới hạn**.
+Do not claim "100% real-time compliant" if collectors scan every 24 hours or some systems go unobserved. State **latency, denominator, and limitations**.
 
-## 24. Chỉ số để quản trị chất lượng yêu cầu
+## 24. Metrics to govern requirement quality
 
-| Chỉ số | Cách hiểu | Cần tránh |
+| Metric | Interpretation | What to Avoid |
 |---|---|---|
-| **Requirement coverage** | Tỷ lệ nghĩa vụ thuộc scope có requirement và owner được phê duyệt | Đếm các nguồn chưa rà soát là đã đủ |
-| **Mapping completeness** | Tỷ lệ requirement có control mapping rõ phạm vi và lý do | Coi mọi mapping là toàn phần |
-| **Implementation coverage** | Tỷ lệ tài sản/đối tượng thuộc scope đã có control hiện diện | Không có population có thẩm quyền |
-| **Test coverage** | Tỷ lệ requirement active có test phù hợp và kết quả trong kỳ | Chỉ đếm số test được viết, không chạy |
-| **Evidence freshness** | Bằng chứng còn đúng thời kỳ, nguồn và phiên bản | Screenshot mới thay thế chứng cứ lịch sử |
-| **Inconclusive backlog** | Các yêu cầu chưa đủ evidence cần xử lý | Ép chuyển thành pass/fail thiếu căn cứ |
-| **Open gaps and aging** | Sai lệch theo rủi ro, owner và thời hạn | Chạy theo số lượng finding thấp bằng cách không kiểm tra |
-| **Exception expiry** | Ngoại lệ quá hạn hoặc thiếu phê duyệt | Mặc định ngoại lệ tồn tại vĩnh viễn |
-| **Requirement change latency** | Độ trễ từ nguồn đổi đến khi cập nhật mapping, control và test | Chỉ đổi text nhưng không rà implementation |
-| **Retest effectiveness** | Các finding được sửa và có kiểm chứng lại | Chỉ dựa vào ticket “closed” |
+| **Requirement coverage** | Share of in-scope obligations with approved requirements and owners. | Counting unreviewed sources as sufficient. |
+| **Mapping completeness** | Share of requirements with control mappings stating clear scope and rationale. | Treating every mapping as full coverage. |
+| **Implementation coverage** | Share of in-scope assets/targets with present controls. | Lacking an authoritative population. |
+| **Test coverage** | Share of active requirements with appropriate tests and results in period. | Counting written tests that are not executed. |
+| **Evidence freshness** | Evidence still matching period, source, and version. | Fresh screenshot replacing historical proof. |
+| **Inconclusive backlog** | Requirements lacking sufficient evidence needing resolution. | Forcing pass/fail without basis. |
+| **Open gaps and aging** | Deviations by risk, owner, and deadline. | Chasing low finding counts by not testing. |
+| **Exception expiry** | Expired exceptions or those lacking approval. | Treating exceptions as permanent. |
+| **Requirement change latency** | Lag from source change to updating mappings, controls, and tests. | Changing text without reviewing implementation. |
+| **Retest effectiveness** | Findings fixed and re-verified. | Relying solely on "closed" tickets. |
 
-Nếu cần tính tỷ lệ bao phủ:
+If calculating coverage rate:
 
 \[
 \mathrm{Coverage} =
 \frac{\mathrm{Items\ verified\ in\ scope}}{\mathrm{All\ confirmed\ in\text{-}scope\ items}}\times100\%.
 \]
 
-**Mẫu số phải có nguồn rõ ràng.** Khi còn unknown assets hoặc dữ liệu chưa đối soát, hãy báo cả phần chưa biết và đừng suy rộng từ dữ liệu có sẵn.
+**The denominator must have a clear source.** When unknown assets or unreconciled data remain, report the unknown portion too rather than extrapolating from available data.
 
-## 25. Case study: yêu cầu kiểm soát chia sẻ dữ liệu với SaaS
+## 25. Case study: data-sharing control requirements with a SaaS
 
-**Bối cảnh giả định:** một tổ chức tích hợp nền tảng hỗ trợ khách hàng SaaS. SaaS nhận mã khách hàng và nội dung ticket; một API token cho phép đồng bộ thông tin từ hệ thống production. Hợp đồng có yêu cầu bảo vệ quyền truy cập và thông báo sự cố theo điều kiện đã thỏa thuận. Tổ chức còn có chính sách nội bộ yêu cầu owner phê duyệt tích hợp trước triển khai.
+**Hypothetical context:** an organization integrates a SaaS customer-support platform. The SaaS receives customer IDs and ticket contents; an API token synchronizes data from production systems. The contract requires protecting access and reporting incidents per agreed conditions. The organization also has an internal policy requiring owner approval before enabling integrations in production.
 
-### 25.1. Xác định nguồn và applicability
+### 25.1. Identifying sources and applicability
 
-- **Nguồn A — hợp đồng:** điều khoản áp dụng cho dịch vụ SaaS, phạm vi dữ liệu và nghĩa vụ giữa các bên.
-- **Nguồn B — chính sách nội bộ:** approval trước khi kết nối hệ thống production.
-- **Nguồn C — risk assessment:** nguy cơ lộ dữ liệu và token có phạm vi quyền quá rộng.
-- **Nguồn D — BIA:** tác động nếu dịch vụ SaaS ngừng hoạt động trong giờ hỗ trợ quan trọng.
+- **Source A — contract:** clauses applicable to the SaaS service, data scope, and inter-party obligations.
+- **Source B — internal policy:** approval prior to connecting production systems.
+- **Source C — risk assessment:** risk of data exposure and overly broad token permissions.
+- **Source D — BIA:** impact if the SaaS becomes unavailable during critical support hours.
 
-Cần xác định từng nguồn **có hiệu lực khi nào** và ai có thẩm quyền diễn giải. Không được coi yêu cầu nội bộ và hợp đồng là cùng một nghĩa vụ pháp lý.
+Determine **when each source takes effect** and who holds authority to interpret it. Internal requirements and contracts must not be treated as the same legal obligation.
 
-### 25.2. Requirement và kiểm soát dự kiến
+### 25.2. Planned requirements and controls
 
-| ID | Requirement minh họa | Kiểm soát và evidence |
+| ID | Illustrative Requirement | Controls and Evidence |
 |---|---|---|
-| `REQ-SaaS-01` | Mọi tích hợp production phải có owner và phê duyệt trước khi kích hoạt | Change/approval ticket, inventory integration, activation log |
-| `REQ-SaaS-02` | API credentials chỉ có quyền đúng phạm vi nhiệm vụ và được quản lý an toàn | OAuth scopes/token policy, secret manager, access review |
-| `REQ-SaaS-03` | Dữ liệu chia sẻ với vendor phù hợp mục đích đã phê duyệt | Data flow map, field mapping, DLP/connector config |
-| `REQ-SaaS-04` | Sự cố liên quan vendor được chuyển tới đầu mối chịu trách nhiệm theo điều khoản | Contract reference, incident runbook, notification test/case |
-| `REQ-SaaS-05` | Khi offboarding, quyền và dữ liệu được xử lý theo nghĩa vụ đã xác nhận | Exit checklist, token revocation, data return/deletion evidence |
+| `REQ-SaaS-01` | Every production integration must have an owner and pre-activation approval. | Change/approval ticket, integration inventory, activation log. |
+| `REQ-SaaS-02` | API credentials have permissions strictly scoped to task need and are securely managed. | OAuth scopes/token policy, secret manager, access review. |
+| `REQ-SaaS-03` | Data shared with vendor aligns with approved purpose. | Data flow map, field mapping, DLP/connector config. |
+| `REQ-SaaS-04` | Vendor-related incidents route to accountable contacts per clauses. | Contract reference, incident runbook, notification test/case. |
+| `REQ-SaaS-05` | Upon offboarding, access and data are handled per confirmed obligations. | Exit checklist, token revocation, data return/deletion evidence. |
 
-### 25.3. Kiểm thử và kết luận
+### 25.3. Testing and conclusion
 
-Giả sử kiểm tra phát hiện:
+Suppose testing finds:
 
-- Có ticket phê duyệt tích hợp trước kích hoạt.
-- Token có scope `read:customer` nhưng cũng có `write:customer` không có lý do nghiệp vụ.
-- Không có bằng chứng rõ cấu hình nào giới hạn trường dữ liệu được đồng bộ.
-- Có đầu mối thông báo sự cố nhưng chưa kiểm chứng đường liên lạc khi khẩn cấp.
+- Pre-activation integration approval ticket exists.
+- Token holds `read:customer` scope but also `write:customer` without business justification.
+- No clear evidence of which configuration restricts synchronized data fields.
+- Incident notification contacts exist, but emergency communication paths remain untested.
 
-Kết luận nên tách:
+Conclusions should be separated:
 
-- `REQ-SaaS-01`: có thể đạt trong phạm vi và thời điểm đã kiểm tra.
-- `REQ-SaaS-02`: có sai lệch hoặc cần đánh giá theo tiêu chí least privilege đã duyệt, vì scope vượt nhu cầu.
-- `REQ-SaaS-03`: **inconclusive** nếu chưa có data flow hoặc export cấu hình tin cậy.
-- `REQ-SaaS-04`: thiết kế có đầu mối nhưng chưa đủ bằng chứng về hoạt động; kết quả phụ thuộc tiêu chí yêu cầu chính xác.
-- `REQ-SaaS-05`: chưa tới giai đoạn offboarding; cần xác định yêu cầu thiết kế exit plan hiện hành và yêu cầu thực thi khi chấm dứt, không tự đánh dấu control operation đã test.
+- `REQ-SaaS-01`: may pass within tested scope and time.
+- `REQ-SaaS-02`: has a deviation or needs evaluation against approved least-privilege criteria, since scope exceeds need.
+- `REQ-SaaS-03`: **inconclusive** without a reliable data flow or configuration export.
+- `REQ-SaaS-04`: design includes contacts, but operational evidence is insufficient; outcome depends on exact requirement criteria.
+- `REQ-SaaS-05`: not yet at offboarding stage; verify active exit-plan design requirements and execution requirements upon termination rather than marking control operation tested.
 
-Bài học: **một hợp đồng được ký và một assessment hoàn tất không chứng minh tất cả yêu cầu đã được vận hành**. Mỗi yêu cầu có scope, bằng chứng và kết luận riêng; cần tìm ra chính xác khoảng trống để sửa.
+Lesson: **a signed contract and a completed assessment do not prove all requirements are operating**. Each requirement has its own scope, evidence, and conclusion; pinpoint exact gaps to remediate.
 
-## 26. Những lỗi thường gặp và cách khắc phục
+## 26. Common errors and how to fix them
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Trích nguyên tên điều khoản làm requirement | Không có tiêu chí kỹ thuật hoặc kết quả kiểm tra | Diễn giải nghĩa vụ, chia nguyên tử và phê duyệt |
-| Tự coi khuyến nghị là nghĩa vụ pháp lý | Sai mức thẩm quyền và đánh giá | Lưu loại nguồn và căn cứ applicability |
-| Viết `must be secure` | Không thể xác định pass/fail | Định nghĩa đối tượng, hành động, scope và acceptance |
-| Một requirement ôm nhiều biện pháp | Khó xác định phần nào fail | Tách kết quả kiểm tra riêng, giữ mapping nguồn |
-| Scope không có population | Tỷ lệ tuân thủ giả, bỏ sót hệ thống | Liên kết asset/identity/data inventory đáng tin |
-| Dùng `mapped` thay cho `compliant` | Khai báo đạt khi chưa triển khai/kiểm thử | Tách trạng thái mapping, implementation, testing |
-| Dùng screenshot hiện tại chứng minh cả kỳ | Không thấy drift hay giai đoạn sai lệch | Thu lịch sử sự kiện và evidence theo thời gian |
-| Không kiểm tra nguồn bằng chứng | File tổng hợp sai nhưng kết luận vẫn pass | Lưu provenance, query/filter, source reconciliation |
-| Ngoại lệ không có hạn | Sai lệch bị che trong nhiều năm | Thẩm quyền, điều kiện, kỳ rà soát, test bù |
-| Cho risk acceptance biến thành compliance | Kết luận sai nghĩa vụ bên ngoài | Tách residual risk khỏi status compliance |
-| Chỉ kiểm tra người dùng, bỏ service identities | Lỗ hổng coverage | Tách identity types, kiểm tra từng nhánh |
-| Dùng chứng chỉ vendor bao phủ cả tenant | Bỏ trách nhiệm khách hàng cấu hình | Mapping shared responsibility và evidence nội bộ |
-| Kết luận pass khi dữ liệu trống | “Không thấy sai lệch” vì không quan sát được | Trạng thái inconclusive, mở data gap |
-| Sửa requirement để che failed test | Không còn kiểm soát kỳ đánh giá đúng bản gốc | Version hóa, review độc lập, giữ lịch sử |
-| Đóng finding khi ticket hoàn tất | Lỗi có thể vẫn tồn tại | Retest acceptance và xác nhận owner |
-| Tăng số lượng control nhưng không xem outcome | Chương trình assurance hình thức | Đo hiệu quả qua test, findings, coverage và risk |
+| Quoting clause titles verbatim as requirements | Lacks technical criteria or test outcomes | Interpret obligation, split atomically, and approve |
+| Treating recommendations as legal obligations | Wrong authority and assessment level | Record source type and applicability basis |
+| Writing `must be secure` | Cannot determine pass/fail | Define subject, action, scope, and acceptance |
+| Packing multiple measures into one requirement | Hard to tell which part failed | Separate test outcomes while keeping source mapping |
+| Scope without population | Fake compliance rates, missed systems | Link authoritative asset/identity/data inventories |
+| Using `mapped` instead of `compliant` | Claiming pass before deployment/testing | Separate mapping, implementation, and testing states |
+| Using current screenshot to prove full period | Misses drift or deviation intervals | Collect event history and time-bounded evidence |
+| Not checking evidence provenance | Wrong summary file still yields pass | Save provenance, query/filter, source reconciliation |
+| Exceptions without expiry | Deviations hidden for years | Authority, conditions, review cycle, compensating tests |
+| Letting risk acceptance become compliance | Wrong conclusions on external obligations | Separate residual risk from compliance status |
+| Testing only humans, omitting service identities | Coverage blind spot | Separate identity types, test each branch |
+| Using vendor certificates to cover the tenant | Skips customer configuration duties | Map shared responsibility and internal evidence |
+| Concluding pass on empty data | "No deviations seen" due to zero visibility | Inconclusive status, open data gap |
+| Editing requirements to hide failed tests | Period assessment no longer matches baseline | Versioning, independent review, preserve history |
+| Closing findings when tickets finish | Underlying flaw may persist | Retest acceptance and owner confirmation |
+| Increasing control count without checking outcomes | Checkbox assurance theater | Measure effectiveness via tests, findings, coverage, and risk |
 
-## 27. Bài thực hành: viết control requirement cho nền tảng học trực tuyến
+## 27. Practical exercise: writing control requirements for an online learning platform
 
-**Bối cảnh giả định:** nền tảng học trực tuyến chạy trên cloud, có tài khoản học viên, giáo viên, quản trị viên, API thanh toán và đối tác email. Nền tảng được quản trị bởi nhiều nhóm. Chính sách nội bộ yêu cầu các thay đổi cấu hình bảo mật production phải được phê duyệt và có dấu vết; BIA yêu cầu hệ thống đăng nhập và ghi nhận thanh toán phục hồi trong các mốc đã phê duyệt.
+**Hypothetical context:** an online learning platform runs on cloud, with learner, instructor, and admin accounts, a payment API, and an email partner. The platform is managed by multiple teams. Internal policy requires production security configuration changes to be approved and audited; BIA requires login and payment recording systems to recover within approved milestones.
 
-Hãy xây dựng **bộ control requirement nhỏ** theo yêu cầu:
+Build a **small control requirement set** per these tasks:
 
-1. Xác định ít nhất **ba nguồn** (chính sách, BIA/risk assessment, hợp đồng đối tác nếu có), lưu ID, phiên bản, phạm vi áp dụng và người có quyền diễn giải.
-2. Viết **control objective** cho ba vấn đề: quyền quản trị, thay đổi production và khả năng khôi phục dữ liệu giao dịch.
-3. Tách tối thiểu **sáu requirement nguyên tử**: mỗi requirement có ID, câu phát biểu, scope, frequency/trigger, owner, exception và acceptance.
-4. Xây **population** cho một requirement quyền admin và một requirement deployment. Nêu nguồn có thẩm quyền và cách nhận biết trường hợp bị bỏ qua.
-5. Vẽ mapping nguồn → requirement → control implementation → test → evidence; chỉ rõ trường hợp một control phục vụ nhiều yêu cầu nhưng **không đầy đủ**.
-6. Thiết kế **hai test tích cực, hai test sai lệch và một test thiếu bằng chứng**; ghi kết quả kỳ vọng cho mỗi test.
-7. Với một SaaS email, phân chia phần trách nhiệm bảo mật của vendor và khách hàng, nêu bằng chứng của từng phần.
-8. Giả sử có **125 deployment production** nhưng tracker chỉ có 121 thay đổi với phê duyệt, trong đó 2 là emergency. Xác định điều gì đã được chứng minh và điều gì còn cần kiểm tra; không tự kết luận bốn trường hợp thiếu là vi phạm nếu chưa đối chiếu.
-9. Thiết kế xử lý một ngoại lệ legacy không thể áp dụng phương pháp xác thực chính: owner, kiểm soát bù, mức rủi ro, hạn rà soát và quyết định của người có thẩm quyền.
-10. Mô tả cách cập nhật requirement khi một hợp đồng mới đưa vào yêu cầu chặt hơn: impact, review, approval, migration plan và retest.
+1. Identify at least **three sources** (policy, BIA/risk assessment, partner contract if any), recording ID, version, applicable scope, and authorized interpreter.
+2. Write **control objectives** for three areas: admin privileges, production changes, and transaction data recoverability.
+3. Decompose into at least **six atomic requirements**: each with ID, statement, scope, frequency/trigger, owner, exception, and acceptance.
+4. Define the **population** for one admin privilege requirement and one deployment requirement. State authoritative sources and how to detect bypassed cases.
+5. Draw the mapping source → requirement → control implementation → test → evidence; explicitly mark a case where one control serves multiple requirements yet **is insufficient**.
+6. Design **two positive tests, two deviation tests, and one missing-evidence test**; document expected outcomes for each.
+7. For an email SaaS, divide security responsibilities between vendor and customer, listing evidence for each part.
+8. Suppose there are **125 production deployments**, but the tracker shows only 121 approved changes, 2 of which are emergency. Determine what is proven and what still needs checking; do not jump to concluding the 4 missing cases are violations before reconciliation.
+9. Design exception handling for a legacy system unable to adopt the primary authentication method: owner, compensating controls, risk level, review expiry, and authorized decision.
+10. Describe how to update requirements when a new contract introduces stricter demands: impact, review, approval, migration plan, and retest.
 
-**Tiêu chí hoàn thành:** người kiểm tra độc lập có thể truy nguồn của mỗi requirement, xác định đúng hệ thống và đối tượng thuộc scope, thực hiện test bằng evidence có provenance, phân biệt **pass / fail / inconclusive**, và thấy được trách nhiệm, mốc thời gian cũng như quy trình khắc phục.
+**Completion criteria:** an independent reviewer can trace each requirement's source, identify in-scope systems and targets, execute tests with provenance-backed evidence, distinguish **pass / fail / inconclusive**, and see accountability, timelines, and remediation procedures.
 
-## 28. Ghi nhớ
+## 28. Key takeaways
 
-**Control requirement là lời cam kết kiểm soát được đặc tả để có thể kiểm tra**, không chỉ là một dòng checklist hoặc một tên mục tiêu trong framework. Một requirement tốt có:
+**A control requirement is a control commitment specified so that it can be verified**, not merely a checklist line or a framework objective name. A strong requirement follows:
 
-**Nguồn có hiệu lực → quyết định áp dụng → mục tiêu → yêu cầu nguyên tử (scope + trigger + tiêu chí) → owner và implementation → phép thử → bằng chứng → kết luận có giới hạn → khắc phục và rà soát phiên bản.**
+**Effective source → applicability decision → objective → atomic requirement (scope + trigger + criteria) → owner and implementation → test → evidence → scoped conclusion → remediation and version review.**
 
-Trong chương trình **SECURITY_SECURITY_ASSURANCE**, chất lượng compliance assurance phụ thuộc khả năng chứng minh từng mắt xích, đặc biệt là **đúng phạm vi, đúng thời kỳ, đầy đủ population, xử lý ngoại lệ minh bạch và thử nghiệm hoạt động thực tế**. Khi chưa có đủ bằng chứng, phải nêu giới hạn thay vì gắn nhãn tuân thủ; khi phát hiện sai lệch, phải có chủ sở hữu, hành động và kết quả kiểm thử lại.
+In the **SECURITY_SECURITY_ASSURANCE** program, compliance assurance quality depends on proving every link in the chain—especially **correct scope, correct period, complete population, transparent exception handling, and real operational testing**. When evidence is insufficient, state limitations rather than labeling compliant; when deviations occur, assign owners, actions, and retest results.

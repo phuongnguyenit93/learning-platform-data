@@ -1,51 +1,51 @@
-# MFA recovery trong quản lý vòng đời danh tính IAM
+# MFA Recovery in IAM Identity Lifecycle Management
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **MFA recovery** là gì, phân biệt khôi phục quyền kiểm soát tài khoản, thay thế authenticator, đặt lại MFA và cấp quyền ứng dụng.
-2. Phân tích các nguyên nhân phải khôi phục: mất điện thoại, hỏng khóa bảo mật, đổi thiết bị, mất passkey, khóa tài khoản, nghi ngờ bị chiếm đoạt hoặc sai lệch dữ liệu.
-3. Thiết kế **đường khôi phục có mức bảo đảm thích hợp** thông qua authenticator dự phòng, mã khôi phục, re-proofing hoặc kiểm tra thủ công có kiểm soát.
-4. Ngăn các cuộc tấn công vào kênh recovery như social engineering, SIM swapping, giả danh nhân viên, đánh cắp email và đăng ký yếu tố xác thực mới trái phép.
-5. Mô tả cách kết nối recovery với **IAM/IGA, IdP, SSO, SCIM, RBAC/ABAC và Joiner–Mover–Leaver** để không khôi phục nhầm account đã nghỉ việc hoặc cấp quyền ngoài chính sách.
-6. Xử lý an toàn recovery đối với account đặc quyền, nhà thầu, thiết bị BYOD và các danh tính không phải con người.
-7. Thiết lập bằng chứng audit, bước xác minh sau recovery, cơ chế khiếu nại và chỉ số giám sát để giảm quyền truy cập tồn dư.
+1. Explain what **MFA recovery** is, distinguishing account control recovery, authenticator replacement, MFA reset, and application permission granting.
+2. Analyze causes requiring recovery: lost phone, broken security key, device replacement, lost passkey, locked account, suspected compromise, or data mismatch.
+3. Design **recovery paths of appropriate assurance** via backup authenticators, recovery codes, re-proofing, or controlled manual review.
+4. Prevent attacks against recovery channels such as social engineering, SIM swapping, employee impersonation, email theft, and unauthorized enrollment of new authentication factors.
+5. Describe how recovery connects with **IAM/IGA, IdP, SSO, SCIM, RBAC/ABAC, and Joiner–Mover–Leaver** to avoid mistakenly recovering departed accounts or granting out-of-policy permissions.
+6. Safely handle recovery for privileged accounts, contractors, BYOD devices, and non-human identities.
+7. Establish audit evidence, post-recovery verification steps, appeals mechanisms, and monitoring metrics to reduce residual access.
 
-## 1. MFA recovery là gì?
+## 1. What is MFA recovery?
 
-**Multi-Factor Authentication (MFA)** kết hợp các bằng chứng xác thực thuộc các nhóm khác nhau, chẳng hạn thứ người dùng biết, thứ họ sở hữu hoặc thuộc tính sinh trắc học được kiểm tra thông qua thiết bị/phương thức phù hợp. Trong hệ thống IAM, một người có thể phải dùng password kết hợp security key, ứng dụng tạo mã xác thực, push authenticator hoặc phương thức mạnh hơn theo chính sách.
+**Multi-Factor Authentication (MFA)** combines authentication evidence from different categories, such as something a user knows, something they possess, or biometric attributes verified through an appropriate device/method. In an IAM system, a person may need to use a password combined with a security key, an authenticator app generating codes, a push authenticator, or stronger methods per policy.
 
-**MFA recovery** là quy trình **khôi phục khả năng xác thực hợp lệ khi người dùng không còn sử dụng được phương thức MFA đã đăng ký**, đồng thời giữ mức tin cậy cần thiết rằng người đang yêu cầu thực sự có quyền kiểm soát identity/account đó.
+**MFA recovery** is the process of **restoring legitimate authentication capability when a user can no longer use their enrolled MFA method**, while preserving the required confidence that the requester genuinely controls that identity/account.
 
-Ví dụ: Lan đổi điện thoại, ứng dụng TOTP cũ không còn và Lan không thể đăng nhập IdP. Recovery có thể giúp Lan xác minh bằng một security key dự phòng hoặc kênh kiểm tra được duyệt để **đăng ký phương thức xác thực mới**. Sau đó Lan mới tiếp tục đăng nhập và sử dụng ứng dụng theo các quyền đang được phê duyệt.
+For example: Lan replaces her phone, the old TOTP app is gone, and Lan cannot log into the IdP. Recovery can help Lan verify via a backup security key or an approved check channel to **enroll a new authentication method**. Only then can Lan continue logging in and using applications according to her currently approved permissions.
 
-**MFA recovery không phải nút “tắt MFA tạm để ai đó đăng nhập”.** Nếu kênh recovery yếu hơn quá nhiều so với đăng nhập thường ngày, kẻ tấn công sẽ nhắm vào recovery thay vì tấn công phương thức MFA chính.
+**MFA recovery is not a "temporarily disable MFA so someone can log in" button.** If the recovery channel is far weaker than daily login, attackers will target recovery instead of attacking the primary MFA method.
 
-### 1.1. Phân biệt các đối tượng được khôi phục
+### 1.1. Distinguishing what is being recovered
 
-| Khái niệm | Câu hỏi | Hành động minh họa |
+| Concept | Question | Illustrative action |
 |---|---|---|
-| **Account recovery** | Người dùng có được quyền kiểm soát account khi mất đường xác thực không? | Xác minh lại identity, thiết lập khả năng đăng nhập |
-| **MFA recovery** | Làm thế nào thay thế/khôi phục yếu tố MFA đã mất? | Dùng recovery code, factor dự phòng hoặc re-proofing |
-| **Authenticator enrollment** | Đăng ký authenticator mới vào đúng account bằng cách nào? | Gắn security key, passkey hoặc TOTP mới |
-| **Factor revocation** | Yếu tố cũ không còn đáng tin có bị vô hiệu không? | Gỡ đăng ký thiết bị TOTP/key đã mất |
-| **Password reset** | Người dùng có cần đặt lại password? | Reset qua quy trình độc lập khi password cũng bị mất |
-| **Session recovery** | Có giữ hoặc tạo lại phiên đăng nhập không? | Re-authentication, revoke các phiên theo mức rủi ro |
-| **Authorization** | Sau khi xác thực, được làm gì? | RBAC/ABAC xác định quyền; recovery không cấp thêm role |
+| **Account recovery** | Does the user regain account control when losing login paths? | Re-verify identity, establish login capability |
+| **MFA recovery** | How to replace/restore a lost MFA factor? | Use recovery code, backup factor, or re-proofing |
+| **Authenticator enrollment** | How to enroll a new authenticator onto the right account? | Bind a new security key, passkey, or TOTP |
+| **Factor revocation** | Is the untrusted old factor disabled? | Unbind the lost TOTP device/key |
+| **Password reset** | Does the user need to reset their password? | Reset via independent workflow when password is also lost |
+| **Session recovery** | Should login sessions be kept or recreated? | Re-authentication, revoke sessions per risk level |
+| **Authorization** | After authentication, what is permitted? | RBAC/ABAC determines permissions; recovery grants no extra roles |
 
-Nếu người dùng quên password nhưng security key vẫn hoạt động, đó có thể là **password recovery**. Nếu chỉ mất điện thoại nhưng vẫn dùng được một authenticator dự phòng, đó thường là **MFA recovery**. Nếu tổ chức không thể xác định chắc người yêu cầu là ai, cần luồng **identity re-verification**, không được tự gán quyền từ việc người đó cung cấp tên/email.
+If a user forgets their password while their security key still works, that can be **password recovery**. If only the phone is lost while a backup authenticator still works, that is usually **MFA recovery**. If the organization cannot confidently determine who the requester is, an **identity re-verification** flow is required rather than inferring authority from the requester supplying a name/email.
 
-### 1.2. MFA recovery nằm ở đâu trong vòng đời danh tính?
+### 1.2. Where does MFA recovery sit in the identity lifecycle?
 
-Một account được tạo ở Joiner, thay đổi quyền khi Mover và bị vô hiệu ở Leaver. MFA authenticator có vòng đời riêng: **enroll → sử dụng → thay/khôi phục → revoke/retire**.
+An account is created at Joiner, has permissions updated at Mover, and is disabled at Leaver. An MFA authenticator has its own lifecycle: **enroll -> use -> replace/recover -> revoke/retire**.
 
 ```mermaid
 flowchart LR
-    J["Joiner: proofing và<br/>enroll MFA"]
-    U["Hoạt động: sử dụng<br/>MFA hợp lệ"]
-    R["MFA recovery:<br/>xác minh + thay yếu tố"]
-    M["Mover: cập nhật quyền,<br/>độ mạnh xác thực"]
+    J["Joiner: proofing and<br/>enroll MFA"]
+    U["Active: use<br/>valid MFA"]
+    R["MFA recovery:<br/>verify + replace factor"]
+    M["Mover: update permissions,<br/>auth strength"]
     L["Leaver: disable account,<br/>revoke factor/session"]
     J --> U
     U --> R
@@ -55,188 +55,188 @@ flowchart LR
     U --> L
 ```
 
-Khôi phục MFA chỉ hợp lệ nếu **identity và account vẫn đủ điều kiện theo lifecycle**. Một account đã `TERMINATED` không được tự kích hoạt lại chỉ vì người yêu cầu còn một recovery code.
+MFA recovery is valid only if **the identity and account remain eligible per lifecycle**. A `TERMINATED` account must never automatically be reactivated merely because the requester holds a recovery code.
 
-## 2. Khi nào cần MFA recovery?
+## 2. When is MFA recovery needed?
 
-| Tình huống | Tín hiệu quan sát | Hướng xử lý |
+| Scenario | Observed signal | Remediation |
 |---|---|---|
-| **Mất điện thoại** | Không còn ứng dụng TOTP/push | Xác minh qua phương thức dự phòng; revoke factor trên máy mất |
-| **Hỏng hoặc mất security key** | Khóa không dùng được hoặc không còn sở hữu | Kiểm tra yếu tố khác, re-proof nếu cần, gỡ credential cũ |
-| **Đổi máy có kế hoạch** | Thiết bị cũ còn dùng được | Đăng ký phương thức mới khi vẫn đăng nhập mạnh, kiểm thử, rồi gỡ yếu tố cũ |
-| **Passkey không còn khả dụng** | Thiết bị hoặc kho đồng bộ passkey bị mất | Sử dụng passkey dự phòng/backup phù hợp; rebind theo chính sách |
-| **Mã khôi phục đã sử dụng hết** | Không còn recovery code hợp lệ | Xác minh lại trước khi phát mã mới; vô hiệu bộ mã cũ |
-| **Điện thoại bị đánh cắp, nghi bị truy cập trái phép** | Có nguy cơ yếu tố xác thực bị xâm phạm | Ưu tiên bảo vệ account, revoke session/factor và điều tra |
-| **Không nhận được push/mã** | Thiết bị không kết nối, lệch giờ hoặc dịch vụ lỗi | Kiểm tra lỗi kỹ thuật; chưa vội reset MFA |
-| **User mất khả năng dùng phương thức hiện tại** | Khó khăn tiếp cận hoặc thay đổi thiết bị đặc biệt | Cung cấp phương thức thay thế có mức bảo đảm tương ứng |
-| **Nhà thầu đổi đơn vị bảo trợ** | Chủ sở hữu account/đường liên hệ đổi | Xác minh sponsor và điều kiện hợp đồng trước re-enroll |
-| **Account bị khóa hoặc đã Leaver** | Lifecycle không còn cho phép đăng nhập | Không tự recovery; xử lý theo nguồn có thẩm quyền |
+| **Lost phone** | No longer has TOTP/push app | Verify via backup method; revoke factor on lost device |
+| **Broken or lost security key** | Key unusable or no longer possessed | Check other factors, re-proof if needed, remove old credential |
+| **Planned device upgrade** | Old device still works | Enroll new method while still strongly logged in, test, then remove old factor |
+| **Passkey no longer available** | Device or passkey sync store lost | Use appropriate backup/recovery passkey; rebind per policy |
+| **Recovery codes exhausted** | No valid recovery code remaining | Re-verify before issuing new codes; invalidate old code set |
+| **Stolen phone, suspected unauthorized access** | Risk that authentication factors are compromised | Prioritize protecting account, revoke sessions/factors, and investigate |
+| **Not receiving push/codes** | Device offline, clock drift, or service error | Troubleshoot technical issue; do not rush to reset MFA |
+| **User unable to use current method** | Accessibility difficulty or special device change | Provide alternative method with commensurate assurance |
+| **Contractor changes sponsoring unit** | Account owner/contact path changed | Verify sponsor and contract conditions before re-enrollment |
+| **Account locked or already Leaver** | Lifecycle no longer allows login | Never self-recover; handle via authoritative source |
 
-Nhiều sự cố “MFA không hoạt động” thực tế là sự cố hệ thống, thiết bị lệch thời gian, mất mạng hoặc cấu hình sai. **Không cần reset yếu tố tin cậy nếu có thể khắc phục sự cố mà không làm thay đổi binding**.
+Many "MFA is not working" tickets are actually system outages, skewed device clocks, missing network connectivity, or misconfigurations. **Do not reset a trusted factor if troubleshooting can resolve the issue without altering bindings.**
 
-## 3. Vì sao recovery là bề mặt tấn công nhạy cảm?
+## 3. Why is recovery a sensitive attack surface?
 
-Kẻ tấn công có thể không có passkey hoặc MFA key của nạn nhân, nhưng có thể cố thuyết phục help desk **xóa yêu cầu MFA và đăng ký thiết bị của kẻ tấn công**. Vì vậy, chính sách recovery phải được xem là một phần của chính sách xác thực chứ không phải chỉ là thao tác hỗ trợ người dùng.
+An attacker may lack the victim's passkey or MFA key, yet try persuading the help desk to **remove the MFA requirement and enroll the attacker's device**. Therefore, recovery policy must be treated as part of authentication policy rather than merely a user support convenience.
 
-### 3.1. Mô hình đe dọa
+### 3.1. Threat model
 
-| Tấn công | Cách thất bại có thể xảy ra | Kiểm soát cần có |
+| Attack | How failure can occur | Required controls |
 |---|---|---|
-| **Giả danh gọi help desk** | Nhân viên hỗ trợ tin tên, mã nhân viên hoặc giọng nói | Re-verification có căn cứ độc lập; không coi caller ID là bằng chứng |
-| **Social engineering qua chat/email** | Yêu cầu khẩn có vẻ xuất phát từ lãnh đạo | Kênh chính thức, xác nhận nguồn, bước phê duyệt có dấu vết |
-| **SIM swap / số điện thoại bị chiếm** | SMS recovery đến kẻ chiếm số | Không dựa đơn độc vào SMS cho account rủi ro cao |
-| **Email takeover** | Link reset đến hộp thư đã bị chiếm | Xác minh độc lập, risk check, không coi email là bằng chứng duy nhất |
-| **Recovery code bị lộ** | Mã dự phòng bị lấy từ cloud/tệp không được bảo vệ | Mã ngẫu nhiên, dùng một lần, giới hạn thử, thu hồi/rotate |
-| **Phishing recovery link** | Người dùng nhập thông tin vào website giả | Kênh chính thức, bảo vệ URL/token, hướng dẫn nhận diện |
-| **MFA fatigue** | Kẻ tấn công spam yêu cầu push để nạn nhân chấp thuận | Number matching/biện pháp chống fatigue khi hỗ trợ, phát hiện và khóa bất thường |
-| **Đăng ký factor mới trái phép** | Kẻ xấu lợi dụng session vừa chiếm để thêm authenticator | Step-up gần thời điểm thao tác, cảnh báo độc lập, audit |
-| **Replay callback / stale event** | Kết quả xác minh cũ bị tái dùng | Ràng buộc case/attempt/version, nonce, expiry và idempotency |
-| **Recovery cho Leaver** | Reset yếu tố khiến account đã nghỉ trở lại active | Guard theo trạng thái nguồn HR mới nhất; không auto re-enable |
-| **Nhân viên nội bộ lạm dụng** | Operator tự reset MFA rồi cấp quyền | Phân quyền tối thiểu, dual control ở trường hợp nhạy cảm, log reviewer |
+| **Impersonation call to help desk** | Support agent trusts name, employee ID, or voice | Independently grounded re-verification; never treat caller ID as proof |
+| **Social engineering via chat/email** | Urgent request appearing to come from leadership | Official channels, source confirmation, audited approval steps |
+| **SIM swap / hijacked phone number** | SMS recovery goes to number hijacker | Do not rely solely on SMS for high-risk accounts |
+| **Email takeover** | Reset link goes to a compromised mailbox | Independent verification, risk check, never treat email as sole proof |
+| **Exposed recovery codes** | Backup codes stolen from cloud/unprotected file | Random, single-use codes, attempt limits, revoke/rotate |
+| **Recovery link phishing** | User enters info on a fake website | Official channels, URL/token protection, recognition guidance |
+| **MFA fatigue** | Attacker spams push prompts until victim approves | Number matching / anti-fatigue measures in support, detect and block anomalies |
+| **Unauthorized enrollment of new factor** | Attacker abuses newly hijacked session to add authenticator | Recent step-up at operation time, independent alerts, audit |
+| **Callback replay / stale event** | Old verification result gets reused | Case/attempt/version binding, nonce, expiry, and idempotency |
+| **Recovery for Leaver** | Factor reset turns departed account active again | Guard against latest authoritative HR state; never auto re-enable |
+| **Insider abuse** | Operator self-resets MFA then grants permissions | Least privilege, dual control on sensitive cases, reviewer logs |
 
-Một cuộc gọi “tôi cần truy cập gấp để chốt lương” không đủ để bỏ qua recovery policy. **Tính khẩn cấp có thể tăng ưu tiên xử lý, không được làm giảm bằng chứng xác minh.**
+A call saying "I need urgent access to finalize payroll" is insufficient to bypass recovery policy. **Urgency may raise processing priority, never lower verification evidence.**
 
-### 3.2. Điểm yếu của thông tin cá nhân tĩnh
+### 3.2. Weakness of static personal information
 
-Ngày sinh, tên quản lý, chức danh, mã nhân viên, số điện thoại và địa chỉ email có thể đã xuất hiện trên mạng hoặc trong dữ liệu bị lộ. Các thuộc tính này có thể hỗ trợ **tìm hồ sơ đúng**, nhưng không tự đủ làm **bằng chứng người yêu cầu kiểm soát identity**.
+Birthdates, manager names, job titles, employee IDs, phone numbers, and email addresses may already appear online or in leaked datasets. These attributes can help **locate the right record**, yet are insufficient as **proof that the requester controls the identity**.
 
-Câu hỏi bí mật (“trường đầu tiên”, “tên thú cưng”) cũng dễ đoán, dễ tìm và thường bị tái sử dụng. Vì vậy không nên thiết kế quy trình recovery quan trọng dựa duy nhất vào thông tin kiểu knowledge-based verification dễ bị khai thác.
+Secret questions ("first school," "pet's name") are likewise guessable, searchable, and frequently reused. Critical recovery workflows should therefore never rely solely on easily exploited knowledge-based verification.
 
-## 4. Các phương thức MFA recovery
+## 4. MFA recovery methods
 
-Tổ chức có thể hỗ trợ nhiều phương thức khác nhau. Điều cần đánh giá là **độ tin cậy, khả năng phục hồi, khả năng tiếp cận và rủi ro takeover** của từng phương thức.
+Organizations may support multiple methods. One must evaluate **trustworthiness, resilience, accessibility, and takeover risk** for each method.
 
-### 4.1. Dùng authenticator dự phòng đã đăng ký
+### 4.1. Using an enrolled backup authenticator
 
-Đây thường là lựa chọn thuận lợi nếu người dùng vẫn sở hữu một authenticator độc lập, đáng tin:
+This is usually the preferred option if the user still possesses an independent, trustworthy authenticator:
 
-- Security key thứ hai đã gắn với cùng account.
-- Passkey hợp lệ trên thiết bị khác hoặc trong hệ thống đồng bộ passkey được tổ chức chấp nhận.
-- Một phương thức MFA khác đã đăng ký và vẫn đạt chính sách xác thực.
-- Thiết bị quản trị doanh nghiệp đáp ứng chính sách, kết hợp bước xác thực bổ sung khi cần.
+- A second security key already bound to the same account.
+- A valid passkey on another device or within an organization-approved passkey sync ecosystem.
+- Another enrolled MFA method that still satisfies authentication policy.
+- A policy-compliant corporate managed device combined with an extra auth step when needed.
 
-Quy trình điển hình:
+Typical flow:
 
-1. Người dùng đăng nhập hoặc thực hiện step-up bằng authenticator dự phòng.
-2. Hệ thống kiểm tra account vẫn active, phương thức phù hợp với rủi ro và chưa bị revoke.
-3. Người dùng bắt đầu workflow **thêm authenticator mới**.
-4. IdP yêu cầu chứng minh sở hữu authenticator mới (ví dụ thử thách WebAuthn hoặc xác minh TOTP).
-5. Sau khi lưu binding mới và xác minh hoạt động, thu hồi authenticator cũ không còn tin cậy.
-6. Thông báo sự kiện và ghi audit.
+1. User logs in or steps up using the backup authenticator.
+2. System checks the account is still active, the method matches risk, and it has not been revoked.
+3. User starts the **add new authenticator** workflow.
+4. IdP requires proof of possession of the new authenticator (e.g., WebAuthn challenge or TOTP check).
+5. After saving the new binding and verifying operation, revoke the old untrusted authenticator.
+6. Notify of the event and write audit.
 
-**Không đánh đồng “tôi biết password” với đủ bằng chứng thay MFA**: nếu password là yếu tố đầu tiên đã có, chỉ password đó không cung cấp bảo đảm tương đương MFA.
+**Do not equate "I know the password" with sufficient evidence to replace MFA**: if the password was already the first factor, that password alone provides no assurance equivalent to MFA.
 
-### 4.2. Mã khôi phục (recovery codes)
+### 4.2. Recovery codes
 
-Mã khôi phục là các secret dự phòng đã phát cho người dùng khi đăng ký hoặc khi tạo lại bộ mã. Chúng có thể cho phép khôi phục khi thiết bị MFA chính bị mất, **trong phạm vi và điều kiện của chính sách**.
+Recovery codes are backup secrets issued to the user at enrollment or when regenerating a code set. They allow recovery when the primary MFA device is lost, **within policy scope and conditions**.
 
-Các yêu cầu thiết kế:
+Design requirements:
 
-- Sinh mã bằng nguồn ngẫu nhiên mật mã thích hợp, không dựa tên người dùng hoặc số điện thoại.
-- Mỗi mã chỉ sử dụng **một lần**; theo dõi trạng thái đã dùng và chống replay.
-- Bảo vệ dữ liệu mã tại server, không lưu plaintext ở log hoặc ticket.
-- Giới hạn số lần thử, theo dõi brute force và tránh tiết lộ mã nào còn hợp lệ.
-- Có hướng dẫn lưu mã dự phòng an toàn, tách khỏi thiết bị chính khi phù hợp.
-- Khi bộ mã bị nghi lộ hoặc sau sự kiện recovery, đánh giá vô hiệu hóa và phát bộ mới.
-- Không tạo mã rồi gửi cho bất kỳ người nào chỉ qua email/ticket chưa xác minh.
+- Generate codes from an appropriate cryptographic random source, never derived from usernames or phone numbers.
+- Each code is **single-use**; track used state and prevent replay.
+- Protect code data server-side; never log plaintext in logs or tickets.
+- Limit attempts, monitor brute force, and avoid disclosing which codes remain valid.
+- Instruct users on safe backup storage, separated from the primary device when appropriate.
+- When exposure is suspected or after a recovery event, assess invalidating and issuing a new set.
+- Never generate codes and send them to anyone solely over unverified email/tickets.
 
-**Recovery code không phải OTP TOTP thông thường.** TOTP thay đổi theo thời gian và thiết bị; recovery code là tài liệu dự phòng nên có mô hình phát hành, bảo quản và tiêu thụ riêng. Cần tránh nhầm “mã khôi phục để quay lại enrollment” với “đăng nhập vô hạn không cần MFA”.
+**Recovery codes are not regular TOTP OTPs.** TOTP changes with time and device; recovery codes are backup material requiring their own issuance, storage, and consumption model. Avoid confusing "a recovery code to re-enter enrollment" with "unlimited passwordless/MFA-less login."
 
-### 4.3. Passkey và nhiều thiết bị
+### 4.3. Passkeys and multiple devices
 
-Passkey dùng mật mã khóa công khai, có thể được lưu trên security key hoặc trong kho đồng bộ được thiết kế phù hợp. Khả năng khôi phục phụ thuộc loại passkey, cơ chế đồng bộ, thiết bị và chính sách tổ chức.
+Passkeys use public-key cryptography and may live on security keys or in properly designed sync stores. Recoverability depends on passkey type, sync mechanism, device, and organizational policy.
 
-- **Device-bound credential:** có thể không thể sao chép sang thiết bị mới; nên có authenticator dự phòng.
-- **Synced passkey:** có thể được khôi phục khi người dùng khôi phục kho đồng bộ hợp lệ, nhưng độ bảo đảm phụ thuộc an toàn của tài khoản/kênh đồng bộ đó.
-- **Security key:** cần quy trình thay/thu hồi khi khóa bị mất, kể cả trường hợp nhiều key đã đăng ký.
-- **Enterprise policy:** có thể hạn chế phương thức đồng bộ hoặc chỉ chấp nhận credential đáp ứng yêu cầu quản trị nhất định.
+- **Device-bound credential:** Cannot necessarily be copied to a new device; backup authenticators should exist.
+- **Synced passkey:** Can be recovered when the user validly recovers the sync store, though assurance depends on the security of that sync account/channel.
+- **Security key:** Requires replacement/revocation procedures when a key is lost, even when multiple keys are enrolled.
+- **Enterprise policy:** May restrict sync methods or accept only credentials meeting specific governance requirements.
 
-Đừng giả định “có passkey” đồng nghĩa không cần recovery. Cần quản lý **enrollment và recovery của nơi lưu passkey**, đặc biệt khi nhân viên mất toàn bộ thiết bị.
+Never assume "having passkeys" means recovery is unnecessary. One must manage **enrollment and recovery of passkey storage**, especially when an employee loses all devices.
 
-### 4.4. Re-proofing và hỗ trợ thủ công
+### 4.4. Re-proofing and manual support
 
-Nếu người dùng mất tất cả authenticator và recovery code, cần luồng **identity re-verification** hoặc hỗ trợ trực tiếp có đủ thẩm quyền. Quá trình này có thể dùng nguồn nhân sự, hồ sơ đã xác lập, quy trình kiểm chứng độc lập hoặc điểm tiếp nhận trực tiếp tùy quy định.
+If a user loses all authenticators and recovery codes, an authoritative **identity re-verification** or in-person support flow is needed. This process can use HR sources, established records, independent verification workflows, or physical service desks depending on rules.
 
-Manual review phải có:
+Manual review must include:
 
-- Reason code và case ID rõ.
-- Người kiểm tra được ủy quyền và giới hạn quyền truy cập bằng chứng.
-- Tiêu chí proofing phù hợp mức rủi ro của account.
-- Phê duyệt bổ sung cho account đặc quyền hoặc tình huống nghi gian lận khi policy yêu cầu.
-- Khóa tạm hành động khôi phục nếu có bất đồng dữ liệu chưa được giải quyết.
-- Kết quả được ghi audit trước khi cho phép binding yếu tố mới.
+- Clear reason code and case ID.
+- Authorized reviewers with restricted access to evidence.
+- Proofing criteria commensurate with account risk.
+- Additional approval for privileged accounts or suspected fraud when policy requires.
+- Temporary hold on recovery actions if unresolved data discrepancies exist.
+- Audited outcome before permitting new factor binding.
 
-**Reviewer không nên có một nút “VERIFIED” không cần bằng chứng.** Một thao tác override chỉ hợp lệ khi có lý do, thẩm quyền, kiểm soát bổ sung và phạm vi rõ ràng.
+**Reviewers should never have a "VERIFIED" button requiring no evidence.** An override operation is valid only with a clear reason, authority, additional controls, and bounded scope.
 
-### 4.5. SMS hoặc email recovery
+### 4.5. SMS or email recovery
 
-SMS và email có tính tiện dụng, nhưng có thể bị chiếm qua SIM swap, email takeover, chuyển tiếp thư và social engineering. Nếu tổ chức sử dụng chúng cho bất kỳ tình huống recovery nào, cần phân loại **mức rủi ro và điều kiện cho phép**.
+SMS and email are convenient, yet vulnerable to SIM swap, email takeover, mail forwarding, and social engineering. If an organization uses them for any recovery scenario, it must classify **risk levels and allowed conditions**.
 
-Đối với tài khoản đặc quyền, giao dịch nhạy cảm hoặc khi có dấu hiệu takeover, không nên dựa vào **một kênh email/SMS duy nhất** để chứng minh chủ account. Có thể cần authenticator dự phòng, re-proofing tăng cường, dual approval hoặc kênh bảo đảm khác.
+For privileged accounts, sensitive transactions, or suspected takeover, never rely on **a single email/SMS channel** to prove account ownership. Backup authenticators, heightened re-proofing, dual approval, or higher-assurance channels may be required.
 
-## 5. Phân cấp rủi ro và mức bảo đảm khi recovery
+## 5. Risk tiering and assurance levels in recovery
 
-Không có một phương thức duy nhất phù hợp mọi tài khoản. Recovery cho nhân viên đọc cẩm nang nội bộ có thể khác recovery cho người quản trị IdP, hệ thống thanh toán hoặc hạ tầng production.
+No single method suits every account. Recovery for an employee reading internal handbooks differs from recovery for someone administering the IdP, payment systems, or production infrastructure.
 
-| Phạm vi | Tác động nếu kẻ xấu khôi phục thành công | Ví dụ kiểm soát phù hợp |
+| Scope | Impact if attacker recovers successfully | Appropriate control examples |
 |---|---|---|
-| **Account cơ sở** | Truy cập thông tin và dịch vụ thông thường | Authenticator dự phòng hoặc recovery đã đăng ký, giám sát và thông báo |
-| **Account chứa dữ liệu nhạy cảm** | Lộ hồ sơ khách hàng/tài chính | Re-verification mạnh hơn, giới hạn hành động, step-up sau recovery |
-| **Privileged account** | Có thể sửa quyền, cấu hình hoặc tài khoản khác | MFA chống phishing, PAM, dual control/review theo policy, kiểm soát phiên |
-| **Recovery có dấu hiệu takeover** | Có thể trao quyền cho kẻ tấn công | Hold, điều tra, thu hồi session và xác minh độc lập |
-| **Nhà thầu/đối tác** | Phụ thuộc sponsor, hợp đồng và tenant | Xác minh quan hệ còn hiệu lực, sponsor theo kênh đã đăng ký |
-| **Account Leaver** | Khôi phục đường truy cập đã bị thu hồi | Từ chối recovery tự động; chỉ giải quyết qua lifecycle workflow có thẩm quyền |
+| **Baseline account** | Access to routine info and services | Enrolled backup authenticator or recovery, monitoring, and alerts |
+| **Account with sensitive data** | Exposure of customer/financial records | Stronger re-verification, action restrictions, post-recovery step-up |
+| **Privileged account** | Can alter permissions, config, or other accounts | Phishing-resistant MFA, PAM, dual control/review per policy, session control |
+| **Recovery showing takeover signals** | Might hand access to attacker | Hold, investigate, revoke sessions, and independent verification |
+| **Contractor/partner** | Depends on sponsor, contract, and tenant | Verify active engagement and sponsor via registered channel |
+| **Leaver account** | Restores revoked access paths | Auto-deny recovery; resolve only via authoritative lifecycle workflow |
 
-Mức độ xác minh nên tương xứng với **assurance của account hoặc hành động cần tiếp tục**. Một phương thức recovery có độ bảo đảm thấp không nên tự mở đường quản trị nhạy cảm dù account từng sử dụng MFA chống phishing.
+Verification level should be commensurate with the **assurance of the account or actions to be resumed**. A low-assurance recovery method must never unlock sensitive administrative paths even if the account previously used phishing-resistant MFA.
 
-### 5.1. Tách quyền khôi phục đăng nhập khỏi quyền truy cập nhạy cảm
+### 5.1. Separating login recovery from sensitive access rights
 
-Một thiết kế có thể cho người dùng hoàn tất enrollment yếu tố mới nhưng yêu cầu **step-up hoặc risk review** trước khi:
+A design may let a user finish enrolling a new factor while requiring **step-up or risk review** before:
 
-- Tạo credential mới khác.
-- Đổi email/số điện thoại recovery.
-- Tạo API token hoặc reset factor của account đặc quyền.
-- Sửa IAM policy, role hoặc dữ liệu tài chính.
-- Tải dữ liệu nhạy cảm hàng loạt.
+- Creating additional new credentials.
+- Changing recovery email/phone numbers.
+- Creating API tokens or resetting privileged account factors.
+- Modifying IAM policies, roles, or financial data.
+- Bulk-downloading sensitive data.
 
-Nếu nền tảng không hỗ trợ tách, cần chọn một quy trình recovery có độ bảo đảm cao hơn ngay từ đầu, thay vì dựa vào việc “chặn ở bước sau” không thực thi được.
+If the platform does not support this separation, choose a higher-assurance recovery workflow upfront rather than relying on unenforced "later blocking."
 
-### 5.2. Không coi mã số mức bảo đảm là một trường tự phát
+### 5.2. Do not treat internal assurance codes as ad-hoc external standards
 
-Trong tài liệu nội bộ có thể có mức giả định như `ORG_ASSURANCE_HIGH`. Giá trị như vậy **không mặc định tương ứng với một cấp AAL/IAL của tiêu chuẩn ngoài tổ chức**. Nếu doanh nghiệp áp dụng tiêu chuẩn cụ thể, mapping cần được security/policy owner xây dựng và đánh giá toàn bộ authenticator, re-proofing và recovery.
+Internal documents may use hypothetical levels like `ORG_ASSURANCE_HIGH`. Such values **do not automatically correspond to an external standard's AAL/IAL level**. If an enterprise adopts a specific standard, mappings must be built by security/policy owners evaluating all authenticators, re-proofing, and recovery.
 
-## 6. Thiết kế vòng đời MFA recovery case
+## 6. Designing the MFA recovery case lifecycle
 
-Để giám sát và chống callback cũ, nên quản lý một **recovery case** riêng với account, có phiên bản và thời hạn.
+To monitor and resist stale callbacks, manage a **recovery case** separate from the account, with versioning and expiration.
 
-| Trạng thái | Ý nghĩa | Giới hạn |
+| State | Meaning | Restrictions |
 |---|---|---|
-| `REQUESTED` | Nhận yêu cầu khôi phục | Chưa cho phép đăng ký factor mới |
-| `ELIGIBILITY_CHECK` | Kiểm tra lifecycle, account và policy | Chặn Leaver/suspended trái policy |
-| `PROOF_PENDING` | Chờ authenticator dự phòng hoặc xác minh khác | Có hạn và giới hạn thử |
-| `MANUAL_REVIEW` | Cần reviewer có thẩm quyền | Không được tự chuyển sang approved |
-| `APPROVED_FOR_REBIND` | Đủ điều kiện bắt đầu binding mới | Phạm vi/TTL/attempt rõ |
-| `ENROLLMENT_PENDING` | Chờ người dùng chứng minh sở hữu factor mới | Không coi đã khôi phục |
-| `REBOUND_VERIFIED` | Binding mới đã lưu và thử thách xác minh thành công | Cần xử lý factor cũ và session |
-| `OLD_FACTOR_REVOKE_PENDING` | Đang gỡ factor cũ không còn đáng tin | Ghi ngoại lệ nếu thất bại |
-| `COMPLETED` | Đã readback và audit các bước trong phạm vi | Không đồng nghĩa cấp quyền mới |
-| `REJECTED` | Không đáp ứng điều kiện | Có thể appeal theo policy |
-| `EXPIRED` | Phiên hết hạn | Không tái sử dụng token cũ |
-| `CANCELLED` | Người dùng hoặc Security hủy | Không phát hành quyền từ callback muộn |
+| `REQUESTED` | Recovery request received | Does not yet allow enrolling new factor |
+| `ELIGIBILITY_CHECK` | Checks lifecycle, account, and policy | Blocks Leaver/suspended against policy |
+| `PROOF_PENDING` | Waiting for backup authenticator or other verification | Has TTL and attempt limits |
+| `MANUAL_REVIEW` | Requires authorized reviewer | Cannot auto-transition to approved |
+| `APPROVED_FOR_REBIND` | Eligible to start new binding | Explicit scope/TTL/attempts |
+| `ENROLLMENT_PENDING` | Waiting for user to prove possession of new factor | Not considered recovered |
+| `REBOUND_VERIFIED` | New binding saved and verification challenge passed | Must handle old factor and sessions |
+| `OLD_FACTOR_REVOKE_PENDING` | Removing untrusted old factor | Record exception if failed |
+| `COMPLETED` | Readback and audit completed within scope | Does not equate to granting new roles |
+| `REJECTED` | Did not meet conditions | May appeal per policy |
+| `EXPIRED` | Session expired | Never reuse old tokens |
+| `CANCELLED` | Cancelled by user or Security | Never issue access from late callback |
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
     REQUESTED --> ELIGIBILITY_CHECK
-    ELIGIBILITY_CHECK --> PROOF_PENDING: Account được phép recovery
-    ELIGIBILITY_CHECK --> REJECTED: Không đủ điều kiện
-    PROOF_PENDING --> APPROVED_FOR_REBIND: Đã đủ bằng chứng
-    PROOF_PENDING --> MANUAL_REVIEW: Thiếu/không kết luận được
-    MANUAL_REVIEW --> APPROVED_FOR_REBIND: Quyết định hợp lệ
-    MANUAL_REVIEW --> REJECTED: Không đủ căn cứ
+    ELIGIBILITY_CHECK --> PROOF_PENDING: Account eligible for recovery
+    ELIGIBILITY_CHECK --> REJECTED: Not eligible
+    PROOF_PENDING --> APPROVED_FOR_REBIND: Sufficient evidence
+    PROOF_PENDING --> MANUAL_REVIEW: Missing / inconclusive
+    MANUAL_REVIEW --> APPROVED_FOR_REBIND: Valid decision
+    MANUAL_REVIEW --> REJECTED: Insufficient basis
     APPROVED_FOR_REBIND --> ENROLLMENT_PENDING
-    ENROLLMENT_PENDING --> REBOUND_VERIFIED: Thử thách factor mới PASS
-    ENROLLMENT_PENDING --> EXPIRED: Quá hạn
+    ENROLLMENT_PENDING --> REBOUND_VERIFIED: New factor challenge PASS
+    ENROLLMENT_PENDING --> EXPIRED: Timed out
     REBOUND_VERIFIED --> OLD_FACTOR_REVOKE_PENDING
     OLD_FACTOR_REVOKE_PENDING --> COMPLETED: Revoke/readback/audit PASS
     PROOF_PENDING --> CANCELLED
@@ -246,13 +246,13 @@ stateDiagram-v2
     COMPLETED --> [*]
 ```
 
-Mô hình này chỉ **minh họa trạng thái workflow**, không phải chuẩn bắt buộc của SCIM hoặc sản phẩm IdP. Một số phương thức dự phòng có thể không cần hủy factor cũ (ví dụ đơn thuần thêm key thứ hai); khi đó bước revoke được ghi “not applicable” sau khi xác minh. Nếu factor cũ bị mất hoặc nghi bị chiếm, xử lý revoke là bắt buộc theo chính sách rủi ro.
+This model only **illustrates workflow states**, not a mandatory SCIM or IdP vendor standard. Some backup methods may not require revoking an old factor (e.g., simply adding a second key); in that case, the revoke step is logged "not applicable" after verification. If the old factor was lost or suspected compromised, handling revocation is mandatory per risk policy.
 
-## 7. Quy trình MFA recovery từ đầu đến cuối
+## 7. End-to-end MFA recovery workflow
 
 ```mermaid
 sequenceDiagram
-    actor U as Người yêu cầu
+    actor U as Requester
     participant IDP as IdP / MFA Service
     participant IAM as IAM / Policy
     participant HR as HRIS / Contractor Source
@@ -260,174 +260,174 @@ sequenceDiagram
     participant APP as App / SSO Session
     participant AUD as Audit / Monitoring
 
-    U->>IDP: Bắt đầu recovery trên kênh chính thức
+    U->>IDP: Start recovery on official channel
     IDP->>IAM: recoveryCaseId + accountId + method
-    IAM->>HR: Kiểm tra lifecycle, sponsor, hiệu lực
-    HR-->>IAM: Trạng thái nguồn có thẩm quyền
-    IAM->>IAM: Đánh giá rủi ro, factor còn tin cậy
-    alt Có factor dự phòng đủ mức bảo đảm
-        IDP->>U: Challenge từ phương thức đã đăng ký
-        U-->>IDP: Xác thực phương thức dự phòng
-    else Không có phương thức phù hợp
-        IAM->>REV: Mở case re-verification/manual review
-        REV-->>IAM: Quyết định có bằng chứng
+    IAM->>HR: Check lifecycle, sponsor, validity
+    HR-->>IAM: Authoritative source state
+    IAM->>IAM: Assess risk, remaining trusted factors
+    alt Backup factor with sufficient assurance exists
+        IDP->>U: Challenge from enrolled method
+        U-->>IDP: Authenticate backup method
+    else No suitable method exists
+        IAM->>REV: Open re-verification/manual review case
+        REV-->>IAM: Decision with evidence
     end
-    IAM->>IDP: Phê duyệt enrollment có phạm vi và thời hạn
-    IDP->>U: Challenge sở hữu authenticator mới
-    U-->>IDP: Hoàn tất enrollment factor mới
-    IDP->>IDP: Xác minh binding mới
-    IDP->>IDP: Revoke factor cũ không tin cậy
-    IAM->>APP: Đánh giá session/token và re-auth cần thiết
-    IDP-->>IAM: Readback danh sách factor và trạng thái
-    IAM->>AUD: Audit, thông báo, kết thúc/ngoại lệ
+    IAM->>IDP: Approve scoped, time-bound enrollment
+    IDP->>U: Challenge possession of new authenticator
+    U-->>IDP: Complete new factor enrollment
+    IDP->>IDP: Verify new binding
+    IDP->>IDP: Revoke untrusted old factor
+    IAM->>APP: Assess sessions/tokens and needed re-auth
+    IDP-->>IAM: Read back factor list and statuses
+    IAM->>AUD: Audit, notify, close/exceptions
 ```
 
-### 7.1. Bước 1 — Kiểm tra nguồn, identity và account
+### 7.1. Step 1 — Check source, identity, and account
 
-Một yêu cầu recovery nên bắt đầu từ **kênh chính thức** của IdP/help desk, không từ link ngẫu nhiên trong email. Hệ thống cần biết:
+A recovery request should start from an **official channel** of the IdP/help desk, not a random link in an email. The system needs to know:
 
-- Account ID và tenant đích.
-- Identity ID tương ứng được mapping đáng tin.
-- Trạng thái nhân sự/nhà thầu hiện tại và mốc hiệu lực.
-- Những phương thức MFA đã đăng ký và trạng thái revoke.
-- Loại quyền liên quan: account thường hay privileged.
-- Có dấu hiệu account takeover, thiết bị mất hoặc rủi ro bất thường không.
+- Account ID and target tenant.
+- Reliably mapped corresponding Identity ID.
+- Current employee/contractor status and effective dates.
+- Enrolled MFA methods and revocation states.
+- Associated privilege tier: standard or privileged account.
+- Whether indicators of account takeover, lost device, or unusual risk exist.
 
-**Không dùng email giống nhau để tự gộp account.** Trong trường hợp tái tuyển dụng, tên và email có thể trùng nhưng lifecycle state hoặc mapping khác.
+**Never merge accounts automatically using matching emails.** In rehire cases, names and emails may match while lifecycle states or mappings differ.
 
-### 7.2. Bước 2 — Chọn kênh recovery hợp lệ
+### 7.2. Step 2 — Choose a valid recovery channel
 
-Ưu tiên kênh dự phòng đã đăng ký hợp pháp và còn sử dụng được. Nếu không có, chuyển tới luồng xác minh mạnh hơn tương xứng với độ nhạy account.
+Prioritize legitimately enrolled, still-usable backup channels. If none exist, transition to a stronger verification flow commensurate with account sensitivity.
 
-Phải tránh vòng lặp kiểu “để lấy lại MFA cần đăng nhập bằng MFA bị mất”. Recovery phải có lộ trình dự phòng khả thi, nhưng lộ trình này không được biến thành bypass dễ khai thác.
+Avoid circular loops like "to recover MFA, log in using the lost MFA." Recovery must offer a feasible fallback path without turning that path into an easily exploited bypass.
 
-### 7.3. Bước 3 — Chỉ cấp quyền binding tạm thời, không cấp app role
+### 7.3. Step 3 — Grant only temporary binding rights, not app roles
 
-Khi proofing/recovery đủ điều kiện, hệ thống có thể cấp **quyền thực hiện enrollment giới hạn phạm vi và thời gian**: chỉ đăng ký phương thức mới, không mở quyền quản trị tài chính hoặc mở toàn bộ ứng dụng.
+When proofing/recovery succeeds, the system may grant **scope- and time-limited enrollment rights**: only to register a new method, never unlocking financial admin tools or full applications.
 
-Đối với ứng dụng có yêu cầu đăng nhập mạnh, sau enrollment có thể cần re-authentication/step-up trước khi tiếp tục. Quyết định này thuộc policy xác thực của tổ chức và năng lực nền tảng.
+For apps with strict login demands, post-enrollment re-authentication/step-up may be needed before continuing. That decision belongs to the organization's authentication policy and platform capabilities.
 
-### 7.4. Bước 4 — Xác minh authenticator mới
+### 7.4. Step 4 — Verify the new authenticator
 
-Với TOTP, người dùng cần chứng minh ứng dụng mới tạo mã hợp lệ trước khi hoàn tất. Với WebAuthn/passkey, server phải xác minh thử thách đăng ký, origin/RP ID và dữ liệu khóa công khai theo cơ chế giao thức; không chỉ tin giá trị “success” do client tự gửi.
+For TOTP, the user must prove the new app generates valid codes before completion. For WebAuthn/passkeys, the server must verify the registration challenge, origin/RP ID, and public-key payload per protocol mechanisms—never trusting a client-sent "success" flag.
 
-Chỉ khi binding được xác nhận, hệ thống mới coi recovery đạt bước **enrollment verified**.
+Only once the binding is confirmed does the system mark recovery at **enrollment verified**.
 
-### 7.5. Bước 5 — Thu hồi factor cũ, phiên và credential có rủi ro
+### 7.5. Step 5 — Revoke old factors, sessions, and risky credentials
 
-Nếu điện thoại bị mất, không nên giữ TOTP enrollment cũ vô thời hạn. Nếu key bị đánh cắp, cần revoke credential tương ứng. Nếu chỉ đổi máy có kiểm soát và factor cũ còn an toàn, lịch thay phải rõ.
+If a phone is lost, do not leave the old TOTP enrollment active indefinitely. If a key is stolen, revoke the matching credential. For a controlled upgrade where the old factor remains safe, the replacement schedule must be explicit.
 
-Ngoài ra, khi nghi bị chiếm account cần cân nhắc:
+Additionally, when account compromise is suspected, consider:
 
-- Revoke các session IdP và app-local session được hỗ trợ.
-- Vô hiệu refresh token hoặc token API có nguy cơ liên quan.
-- Xem lại password, recovery methods và yếu tố khác có thể đã bị thay đổi.
-- Kiểm tra các yếu tố mới được enroll gần đây mà chủ account không nhận ra.
-- Thông báo qua kênh độc lập; nếu có tranh chấp, tạm giữ account theo quy trình IR.
+- Revoking supported IdP sessions and app-local sessions.
+- Invalidating potentially affected refresh tokens or API tokens.
+- Reviewing passwords, recovery methods, and other factors that may have been altered.
+- Checking recently enrolled factors that the account owner does not recognize.
+- Notifying via an independent channel; if disputed, place a hold on the account per IR procedures.
 
-**Gỡ factor khỏi IdP không tự thu hồi mọi JWT hoặc session ứng dụng.** Cần kiểm tra cơ chế token lifetime, refresh, introspection và sign-out của hệ thống.
+**Removing a factor from the IdP does not automatically revoke every JWT or application session.** Check token lifetimes, refresh flows, introspection, and sign-out mechanisms across systems.
 
-### 7.6. Bước 6 — Readback và đóng case
+### 7.6. Step 6 — Readback and close case
 
-Workflow chỉ hoàn tất khi bằng chứng cho thấy:
+The workflow completes only when evidence shows:
 
-1. Account vẫn đúng identity và đủ điều kiện lifecycle.
-2. Factor mới đã được lưu và hoạt động.
-3. Factor cũ không còn tin cậy đã bị revoke theo chính sách.
-4. Recovery token/challenge đã tiêu thụ hoặc hết hiệu lực.
-5. Các session/credential liên quan đã xử lý theo mức rủi ro và khả năng nền tảng.
-6. Audit, thông báo, reviewer/approval và exception đã được ghi nhận.
+1. The account still maps to the right identity and meets lifecycle eligibility.
+2. The new factor is persisted and operational.
+3. Untrusted old factors have been revoked per policy.
+4. Recovery tokens/challenges have been consumed or expired.
+5. Related sessions/credentials were handled per risk and platform capability.
+6. Audits, notifications, reviewers/approvals, and exceptions were recorded.
 
-Nếu một API chỉ trả 2xx nhưng danh sách factor chưa phản ánh thay đổi, cần giữ trạng thái **APPLIED_UNVERIFIED** thay vì báo thành công.
+If an API returns 2xx yet the factor list does not reflect the change, maintain an **APPLIED_UNVERIFIED** state rather than reporting success.
 
-## 8. Self-service recovery và Help Desk recovery
+## 8. Self-service recovery and Help Desk recovery
 
-### 8.1. Self-service: giảm phụ thuộc nhưng phải an toàn
+### 8.1. Self-service: reduce friction while staying secure
 
-Self-service phù hợp khi người dùng vẫn có một phương thức dự phòng đáng tin hoặc mã khôi phục hợp lệ. Một trải nghiệm tốt nên:
+Self-service fits when the user still holds a trusted backup method or valid recovery code. A good experience should:
 
-- Cho biết phương thức nào còn khả dụng mà không tiết lộ quá nhiều về account cho người chưa xác thực.
-- Hỗ trợ người dùng không sử dụng được điện thoại/camera hoặc có yêu cầu tiếp cận.
-- Có hướng dẫn rõ khi mã dự phòng đã hết/không dùng được.
-- Cho phép dừng và chuyển sang kênh hỗ trợ chính thức.
-- Hạn chế thử sai, phát hiện hành vi bất thường và gửi cảnh báo sau thay đổi.
+- Indicate available methods without leaking excessive account details to unauthenticated parties.
+- Support users unable to use phones/cameras or needing accessibility accommodations.
+- Give clear guidance when backup codes are exhausted or unusable.
+- Allow stopping and routing to an official support channel.
+- Rate-limit attempts, detect anomalous behavior, and send post-change alerts.
 
-Không được coi việc người dùng kiểm soát phiên đăng nhập cũ là đủ cho mọi thao tác thay MFA; cần cân nhắc **reauthentication hoặc step-up gần thời điểm thay đổi**, đặc biệt với account đặc quyền.
+Controlling an old login session must not be deemed sufficient for every MFA modification; consider **recent reauthentication or step-up near the time of change**, especially for privileged accounts.
 
-### 8.2. Help Desk: chống social engineering bằng quy trình
+### 8.2. Help Desk: defeating social engineering with process
 
-Help desk thường là mục tiêu dễ bị giả mạo vì nhân viên hỗ trợ muốn giúp người dùng nhanh. Checklist nên bao gồm:
+The help desk is a frequent impersonation target because support staff want to help users quickly. Checklists should include:
 
-1. Mở case trên hệ thống được quản trị, không quyết định chỉ từ tin nhắn trực tiếp.
-2. Xác minh account ID/identity ID và nguồn HR/sponsor.
-3. Kiểm tra chính sách cho phép recovery theo loại account.
-4. Yêu cầu bằng chứng độc lập theo policy, tránh dùng câu hỏi bí mật dễ tìm.
-5. Không coi caller ID, giọng nói hoặc tên hiển thị trong chat là xác thực.
-6. Không dùng số điện thoại/email mới do người yêu cầu tự khai mà không có xác minh.
-7. Với account rủi ro cao, áp dụng reviewer thứ hai hoặc approval độc lập khi được policy yêu cầu.
-8. Chỉ cho phép thực hiện hành động rebind đã phê duyệt, không cấp quyền ứng dụng.
-9. Ghi thời gian, actor, lý do, decision, factor ID và readback.
-10. Thông báo sau thao tác qua kênh thích hợp và cung cấp đường báo cáo nếu thay đổi trái phép.
+1. Open a case in a governed system; never make decisions solely from direct messages.
+2. Verify account ID / identity ID and HR/sponsor sources.
+3. Check whether policy allows recovery for that account type.
+4. Require independent evidence per policy; avoid easily researched secret questions.
+5. Never treat caller ID, voice, or chat display names as authentication.
+6. Never use new phone numbers/emails self-declared by the requester without verification.
+7. For high-risk accounts, enforce a second reviewer or independent approval when required by policy.
+8. Permit only the approved rebind action; never grant app permissions.
+9. Log timestamp, actor, reason, decision, factor ID, and readback.
+10. Notify post-operation via an appropriate channel and provide a path to report unauthorized changes.
 
-### 8.3. Phân tách nhiệm vụ (SoD)
+### 8.3. Separation of duties (SoD)
 
-Người có quyền xem bằng chứng identity, người quyết định chấp thuận recovery và người thực thi thay đổi factor có thể là các vai trò khác nhau trong tình huống nhạy cảm.
+The person viewing identity evidence, the person approving recovery, and the person executing the factor change may be distinct roles in sensitive situations.
 
-| Vai trò | Được phép | Không nên tự được phép |
+| Role | Permitted | Should not be self-permitted |
 |---|---|---|
-| **Người yêu cầu** | Tạo case, cung cấp bằng chứng, thử factor mới | Chọn bỏ qua toàn bộ kiểm tra |
-| **Help Desk agent** | Hướng dẫn, mở ticket, kiểm tra điều kiện | Tự chấp thuận recovery đặc quyền không bằng chứng |
-| **Identity reviewer** | Đánh giá proofing/recovery theo checklist | Tự cấp role production ngoài scope |
-| **Approver / Risk owner** | Chấp thuận ngoại lệ theo thẩm quyền | Tự bỏ qua log hoặc approval bổ sung |
-| **IdP automation** | Ràng buộc case, thực thi rebind/revoke | Nhận lệnh chưa được xác thực nguồn |
-| **Security monitoring** | Giám sát bất thường, điều tra takeover | Tự sửa dữ liệu HR ngoài quyền sở hữu |
+| **Requester** | Create case, provide evidence, test new factor | Choose to skip all checks |
+| **Help Desk agent** | Guide, open tickets, check eligibility | Unilaterally approve privileged recovery without evidence |
+| **Identity reviewer** | Evaluate proofing/recovery per checklist | Grant out-of-scope production roles |
+| **Approver / Risk owner** | Approve exceptions within authority | Skip logs or additional approvals |
+| **IdP automation** | Bind case, execute rebind/revoke | Accept commands lacking source authentication |
+| **Security monitoring** | Monitor anomalies, investigate takeovers | Modify HR data outside ownership |
 
-Không phải case nào cũng cần hai người duyệt, nhưng **privileged recovery** hoặc điều tra lạm dụng nên có quy trình tăng cường rõ ràng theo rủi ro.
+Not every case requires two approvers, yet **privileged recovery** or abuse investigations should have explicit heightened risk controls.
 
-## 9. Identity re-verification khi mất mọi yếu tố
+## 9. Identity re-verification when all factors are lost
 
-Mất toàn bộ authenticator là tình huống khó vì không còn bằng chứng “người này sở hữu factor đã đăng ký”. Phải **xác lập lại quyền liên kết người yêu cầu với identity** theo phương thức phù hợp.
+Losing every authenticator is hard because no evidence remains that "this person possesses an enrolled factor." One must **re-establish the requester's link to the identity** via appropriate methods.
 
-### 9.1. Đối chiếu nguồn có thẩm quyền
+### 9.1. Cross-checking authoritative sources
 
-Một reviewer có thể cần kiểm tra:
+A reviewer may need to verify:
 
-- Nhân viên/nhà thầu có còn active không?
-- Nguồn HR hoặc sponsor đã xác nhận phân công và email liên hệ theo kênh nào?
-- Dữ liệu ID có trùng/khác với account đang xin recovery không?
-- Có sự kiện thay đổi tên, Mover hoặc tái tuyển dụng làm mapping thay đổi không?
-- Có dấu hiệu chiếm đoạt identity, thiết bị thất lạc hoặc kháng nghị đang mở không?
-- Chính sách yêu cầu mức proofing nào cho tài khoản này?
+- Is the employee/contractor still active?
+- How did HR or the sponsor confirm the assignment and registered contact email?
+- Do ID details match or differ from the account requesting recovery?
+- Did a name change, Mover, or rehire event alter mappings?
+- Are there indicators of identity theft, lost devices, or open disputes?
+- What proofing level does policy mandate for this account?
 
-Thông tin HR chỉ đáng tin nếu đến từ **nguồn được quản trị**, không phải ảnh chụp màn hình HR do người yêu cầu tự gửi mà không xác minh.
+HR data is trustworthy only from a **governed source**, not an unverified HR screenshot sent by the requester.
 
-### 9.2. Không tự sửa bản ghi HR để “khớp”
+### 9.2. Do not alter HR records just to "match"
 
-Nếu tên hoặc dữ liệu nhân sự khác với thông tin người yêu cầu, không được cho help desk tự đổi thuộc tính có thẩm quyền trên IdP để hợp thức hóa. Phải chuyển sai lệch cho **HR data owner** hoặc reviewer có quyền và bằng chứng phù hợp.
+If a name or HR field differs from the requester's details, help desk must never change authoritative attributes in the IdP just to make things pass. Escalate mismatches to the **HR data owner** or an authorized reviewer with appropriate evidence.
 
-Một hồ sơ tên trùng không đủ để tự gộp hai identity. Trong IAM, **identity correlation** phải được xác minh tách biệt với yêu cầu MFA recovery.
+A matching name on two records is insufficient to merge identities. In IAM, **identity correlation** must be verified separately from an MFA recovery request.
 
-### 9.3. Tính công bằng và khả năng tiếp cận
+### 9.3. Fairness and accessibility
 
-Người dùng có thể không có điện thoại, không thể đến văn phòng hoặc không thể sử dụng một phương pháp sinh trắc học. Cần cung cấp lựa chọn thay thế có độ bảo đảm tương đương, không coi việc không dùng được kênh số là bằng chứng gian lận.
+Users may lack a phone, be unable to visit an office, or be unable to use a specific biometric method. Provide alternatives of equivalent assurance rather than treating inability to use digital channels as fraud.
 
-Ngược lại, không được hạ chuẩn đơn thuần vì một phương pháp thiếu tiện lợi. **Khả năng tiếp cận cần được thiết kế từ đầu** qua nhiều phương thức và hỗ trợ phù hợp.
+Conversely, never lower standards simply because a method is inconvenient. **Accessibility must be designed upfront** via multiple methods and appropriate support.
 
-## 10. Bảo mật token/challenge trong recovery
+## 10. Securing tokens/challenges in recovery
 
-Khi dùng recovery link, one-time token hoặc challenge, hệ thống cần tuân thủ những nguyên tắc:
+When using recovery links, one-time tokens, or challenges, systems must adhere to these principles:
 
-- Token được tạo bằng nguồn ngẫu nhiên mật mã, đủ khó đoán.
-- Ràng buộc token với **account, recoveryCaseId, mục đích, phạm vi và thời hạn**.
-- Chỉ sử dụng một lần, có kiểm soát chống replay và race condition.
-- Giới hạn thử mã/challenge và theo dõi hành vi bất thường.
-- Không để token trong log, analytics, URL referrer, screenshot hoặc ticket.
-- Không tạo endpoint cho phép đổi email recovery và đăng ký MFA trong cùng bước không xác minh.
-- Yêu cầu TLS và chính sách bảo vệ cookie/session phù hợp.
-- Xử lý token hết hạn/hủy/rejected theo trạng thái case hiện tại.
-- Không cho callback của case cũ vượt lên quyết định phiên bản mới.
+- Generate tokens from a cryptographic random source, sufficiently unpredictable.
+- Bind tokens to **account, recoveryCaseId, purpose, scope, and expiration**.
+- Single-use only, with anti-replay and race-condition controls.
+- Rate-limit code/challenge attempts and monitor anomalous patterns.
+- Keep tokens out of logs, analytics, URL referrers, screenshots, or tickets.
+- Never build endpoints allowing changing recovery email and enrolling MFA in the same unverified step.
+- Require TLS and appropriate cookie/session protection policies.
+- Handle expired/cancelled/rejected tokens against current case state.
+- Never let a callback from an old case override a newer version decision.
 
-### 10.1. Schema minh họa
+### 10.1. Illustrative schema
 
 ```json
 {
@@ -449,9 +449,9 @@ Khi dùng recovery link, one-time token hoặc challenge, hệ thống cần tu�
 }
 ```
 
-Đây là **schema và giá trị minh họa**, không phải định dạng bắt buộc của IdP hay SCIM. Không lưu token/challenge thực trong log thông thường; `recoveryTokenReference` nên là tham chiếu nội bộ được bảo vệ. Thời hạn ví dụ chỉ để mô tả cấu trúc và phải được tổ chức xác định theo rủi ro.
+This is an **illustrative schema and values**, not a mandatory IdP or SCIM format. Never store real tokens/challenges in routine logs; `recoveryTokenReference` should be a protected internal reference. Example expiration times illustrate structure only and must be set by the organization per risk.
 
-### 10.2. Pseudocode xử lý yêu cầu recovery
+### 10.2. Pseudocode for handling recovery requests
 
 ```text
 function requestMfaRecovery(accountId, method, requestContext):
@@ -475,9 +475,9 @@ function requestMfaRecovery(accountId, method, requestContext):
     return beginApprovedRecoveryProof(case)
 ```
 
-Pseudocode này không phải code sản phẩm. Các thao tác phải kiểm tra phân quyền dịch vụ, source authenticity và transaction; response công khai cần được thiết kế để không tiết lộ tài khoản nào tồn tại.
+This pseudocode is not production code. Operations must verify service authorization, source authenticity, and transactions; public responses must be designed not to disclose which accounts exist.
 
-### 10.3. Ngay trước khi ghi factor mới phải kiểm tra lại lifecycle
+### 10.3. Recheck lifecycle immediately before persisting new factor
 
 ```text
 function completeRecoveryAndRebind(caseId, proofResult, newFactor):
@@ -508,145 +508,145 @@ function completeRecoveryAndRebind(caseId, proofResult, newFactor):
     return READBACK_AND_AUDIT_RESULT
 ```
 
-Triển khai thật cần chống race condition, xác thực callback/issuer, giới hạn attempt và đảm bảo không nhận **kết quả stale** sau khi case đã hủy hoặc account đã Leaver.
+Real implementations must resist race conditions, verify callbacks/issuers, enforce attempt limits, and ensure **stale results** are never accepted after a case is cancelled or an account reaches Leaver.
 
-## 11. IdP, SSO và SCIM trong MFA recovery
+## 11. IdP, SSO, and SCIM in MFA recovery
 
-### 11.1. IdP quản lý đăng ký yếu tố xác thực
+### 11.1. IdP manages authentication factor enrollment
 
-Trong mô hình SSO phổ biến, **IdP** là nơi quản lý MFA enrollment, danh sách authenticator, challenge, phiên đăng nhập và recovery policy. IAM/IGA có thể cung cấp identity lifecycle, approval và audit; help desk sử dụng API được ủy quyền của IdP.
+In a common SSO model, the **IdP** manages MFA enrollment, authenticator lists, challenges, login sessions, and recovery policies. IAM/IGA may supply identity lifecycle, approvals, and auditing; help desk uses authorized IdP APIs.
 
-Một ứng dụng SaaS đăng nhập qua IdP thường không cần giữ TOTP riêng. Tuy nhiên, một số ứng dụng vẫn có **MFA local hoặc login độc lập**, nên recovery tại IdP **không tự khôi phục/thu hồi** các yếu tố cục bộ đó.
+A SaaS application logging in via the IdP usually does not need its own TOTP. However, some apps still hold **local MFA or independent logins**, so recovery at the IdP **does not automatically recover/revoke** those local factors.
 
-### 11.2. SSO và token assurance
+### 11.2. SSO and token assurance
 
-Ứng dụng có thể dùng SAML/OIDC nhận thông tin phương thức/độ mạnh xác thực từ IdP. Cần kiểm tra issuer, audience, chữ ký, thời điểm xác thực, nguồn claim và chính sách sử dụng claim.
+Applications can use SAML/OIDC to receive authentication method/strength information from the IdP. Verify issuer, audience, signature, auth timestamp, claim source, and claim-usage policy.
 
-Nếu recovery kết thúc và người dùng tạo session mới, application có thể yêu cầu step-up cho hành động nhạy cảm. Một claim trong token cũ **không bảo đảm** người dùng vừa chứng minh yếu tố mới, vì token có thể được cấp trước recovery.
+If recovery finishes and the user creates a new session, an application may demand step-up for sensitive actions. A claim in an old token **does not guarantee** the user just proved a new factor, because the token could have been issued before recovery.
 
-### 11.3. SCIM không phải giao thức khôi phục MFA
+### 11.3. SCIM is not an MFA recovery protocol
 
-**SCIM 2.0** chủ yếu phục vụ quản lý resource `User`, `Group` và thuộc tính ở hệ thống đích. SCIM có thể giúp account được kích hoạt/vô hiệu hoặc cập nhật thông tin liên quan, nhưng **không mặc định cung cấp quy trình MFA recovery, proofing hay enroll passkey/TOTP**.
+**SCIM 2.0** primarily manages `User`, `Group`, and attribute resources at target systems. SCIM can help activate/deactivate accounts or update related details, yet **does not by default provide MFA recovery, proofing, or passkey/TOTP enrollment workflows**.
 
-| Thành phần | Chức năng chính | Không nên tự suy ra |
+| Component | Primary function | Must not be inferred |
 |---|---|---|
-| **IAM/IGA** | Lifecycle, policy eligibility, approval, audit | Có thể thay mọi yếu tố xác thực chỉ bằng cập nhật HR |
-| **IdP/MFA provider** | Authenticator lifecycle, challenge, rebind/revoke | Việc factor mới được add đồng nghĩa app session cũ đã bị thu hồi |
-| **SSO (SAML/OIDC)** | Liên thông kết quả xác thực | Thay thế account provisioning hoặc identity proofing |
-| **SCIM** | User/group provisioning, account status | Tự động khôi phục MFA và kiểm tra quyền sở hữu thiết bị |
-| **Ứng dụng đích** | Authorization, app-local session và yếu tố riêng nếu có | Luôn đồng bộ với IdP ngay lập tức |
-| **RBAC/ABAC** | Kiểm tra quyền và bối cảnh truy cập | Đăng nhập MFA thành công cho phép mọi role |
+| **IAM/IGA** | Lifecycle, policy eligibility, approval, audit | Can replace all authentication factors solely via HR updates |
+| **IdP/MFA provider** | Authenticator lifecycle, challenges, rebind/revoke | Adding a new factor means old app sessions were revoked |
+| **SSO (SAML/OIDC)** | Federates authentication results | Replaces account provisioning or identity proofing |
+| **SCIM** | User/group provisioning, account status | Automatically recovers MFA and verifies device possession |
+| **Target application** | Authorization, app-local sessions, and local factors if any | Always instantly synchronized with the IdP |
+| **RBAC/ABAC** | Checks permissions and access context | Successful MFA login grants all roles |
 
-### 11.4. MFA recovery không được cấp thêm entitlement
+### 11.4. MFA recovery must not grant extra entitlements
 
-Trong JML, **khôi phục đăng nhập ≠ khôi phục tất cả quyền**. IAM cần tính quyền từ HR, role, approval và lifecycle. Một user vừa recovery nhưng đã bị Mover sang đơn vị khác phải được cấp quyền theo trạng thái mới, không theo snapshot trước đó.
+In JML, **recovering login != recovering all permissions**. IAM must compute permissions from HR, roles, approvals, and lifecycle. A user who just recovered after moving to another unit must be granted permissions matching the new state, not a prior snapshot.
 
-Với Leaver, workflow phải ưu tiên deprovisioning: disable account, revoke group/role, session và credential. Recovery request không được làm sống lại account.
+For Leaver, workflows must prioritize deprovisioning: disable accounts, revoke groups/roles, sessions, and credentials. Recovery requests must never resurrect accounts.
 
-## 12. MFA recovery cho account đặc quyền
+## 12. MFA recovery for privileged accounts
 
-Các tài khoản quản trị IdP, cloud, tài chính, database hoặc production có thể gây tác động lớn nếu bị takeover. Quy trình khôi phục cần mức kiểm soát tương xứng:
+IdP, cloud, financial, database, or production admin accounts can cause severe impact if taken over. Recovery workflows need commensurate controls:
 
-- Ưu tiên authenticator chống phishing được tổ chức duyệt.
-- Duy trì phương thức dự phòng được quản trị, không phụ thuộc hoàn toàn vào một thiết bị.
-- Re-proofing bằng kênh tin cậy, có kiểm tra nguồn HR/owner.
-- Có reviewer/approver độc lập khi yêu cầu đặc biệt nhạy cảm.
-- Chỉ cấp quyền enrollment có thời hạn/phạm vi hẹp.
-- Kiểm tra yếu tố và session hiện tại trước/sau khi reset.
-- Xem xét hạn chế tạm các thao tác nguy cơ cao cho đến khi re-authentication đúng mức.
-- Lưu audit rõ ai yêu cầu, ai duyệt, ai thực thi, factor nào bị gỡ/thêm.
-- Cảnh báo Security và chủ tài khoản qua kênh không phụ thuộc yêu cầu vừa gửi.
+- Prioritize organization-approved phishing-resistant authenticators.
+- Maintain governed backup methods without total dependence on a single device.
+- Re-proof over trusted channels with HR/owner source checks.
+- Require independent reviewers/approvers when requests are especially sensitive.
+- Grant only short-lived, narrowly scoped enrollment rights.
+- Check existing factors and sessions before/after reset.
+- Consider temporarily restricting high-risk operations until proper re-authentication.
+- Log clearly who requested, who approved, who executed, and which factors were removed/added.
+- Alert Security and the account owner through a channel independent of the submitted request.
 
-**Break-glass account** là cơ chế khẩn cấp để duy trì khả năng quản trị khi IdP/MFA chính gặp sự cố. Nó cần vault, hạn chế sử dụng, dual control, giám sát và diễn tập riêng. Không nên coi “mất MFA của một admin” là lý do phát hành password break-glass cho bất kỳ người gọi help desk nào.
+**Break-glass accounts** are emergency mechanisms to preserve administrative capability when the primary IdP/MFA fails. They require vaults, restricted usage, dual control, monitoring, and dedicated drills. Never treat "an admin lost their MFA" as a reason to hand out break-glass passwords to arbitrary help desk callers.
 
-## 13. MFA recovery trong Joiner–Mover–Leaver
+## 13. MFA recovery in Joiner–Mover–Leaver
 
-### 13.1. Joiner: chuẩn bị recovery ngay lúc enroll
+### 13.1. Joiner: prepare recovery at enrollment
 
-Joiner là cơ hội thiết lập khả năng phục hồi an toàn:
+Joiner is the opportunity to establish secure recoverability:
 
-1. HR/nguồn bảo trợ xác nhận người gia nhập.
-2. IAM liên kết đúng identity và account.
-3. Proofing đạt mức cần thiết để kích hoạt đăng nhập.
-4. Người dùng enroll MFA/passkey theo policy.
-5. Hệ thống hướng dẫn đăng ký phương thức dự phòng và lưu recovery code an toàn nếu được áp dụng.
-6. Xác minh factor có thể sử dụng trước khi cấp quyền ứng dụng cần MFA.
-7. Audit trạng thái enrollment, nguồn yêu cầu và policy version.
+1. HR/sponsoring source confirms the joiner.
+2. IAM links the right identity and account.
+3. Proofing reaches the level required to activate login.
+4. User enrolls MFA/passkey per policy.
+5. System guides enrolling backup methods and safely storing recovery codes if applicable.
+6. Verify the factor works before granting permissions to MFA-requiring apps.
+7. Audit enrollment state, request source, and policy version.
 
-Không nên gửi recovery code trong email onboarding cho một địa chỉ chưa được xác minh hoặc tự tạo factor gắn với thiết bị của người quản trị thay cho người dùng.
+Never send recovery codes in onboarding emails to unverified addresses or create factors bound to an administrator's device instead of the user's.
 
-### 13.2. Mover: quyền thay đổi, mức xác thực có thể phải tăng
+### 13.2. Mover: permissions change, auth strength may need to rise
 
-Khi chuyển vai trò, account có thể yêu cầu MFA mạnh hơn. Ví dụ nhân viên chuyển sang đội quản trị production được yêu cầu passkey/security key phù hợp và step-up.
+When transferring roles, an account may require stronger MFA. For instance, an employee moving to production operations is required to hold an appropriate passkey/security key and complete step-up.
 
-- Đánh giá yếu tố hiện tại có đáp ứng chính sách vai trò mới không.
-- Đăng ký factor mạnh hơn trước khi kích hoạt entitlement đặc quyền.
-- Thu hồi nhóm/role cũ không còn phù hợp.
-- Kiểm tra mọi session cũ mang quyền trước Mover.
-- Nếu recovery diễn ra đúng lúc chuyển vai trò, policy mới nhất phải được áp dụng.
+- Assess whether current factors satisfy the new role's policy.
+- Enroll stronger factors before activating privileged entitlements.
+- Revoke obsolete groups/roles.
+- Check any stale sessions carrying pre-Mover permissions.
+- If recovery happens concurrently with a role change, the latest policy must apply.
 
-Một lần Mover không nhất thiết yêu cầu reset MFA nếu factor hiện có vẫn phù hợp; **đừng vô hiệu phương thức hoạt động không cần thiết** làm người dùng bị khóa nhầm.
+A Mover event does not necessarily require resetting MFA if existing factors remain compliant; **never disable working methods unnecessarily** and lock users out by mistake.
 
-### 13.3. Leaver: recovery không được vượt qua deprovisioning
+### 13.3. Leaver: recovery must never bypass deprovisioning
 
-Leaver là điều kiện ưu tiên cao. Khi nguồn có thẩm quyền xác nhận account không còn được phép hoạt động:
+Leaver is a high-priority condition. Once an authoritative source confirms the account is no longer permitted to remain active:
 
-- Chặn hoặc từ chối recovery tự động.
-- Disable account/đăng nhập ở IdP.
-- Thu hồi MFA authenticator và recovery code theo chính sách.
-- Thu hồi session/token, local login và quyền ở các ứng dụng liên quan.
-- Ghi yêu cầu recovery đến sau như một sự kiện rủi ro cần xem xét, không tự cấp lại account.
-- Đối soát account thực tế tại các hệ thống để giảm residual access.
+- Block or auto-deny recovery.
+- Disable the account/login at the IdP.
+- Revoke MFA authenticators and recovery codes per policy.
+- Revoke sessions/tokens, local logins, and permissions across relevant applications.
+- Log subsequent recovery requests as risk events for review rather than re-issuing accounts.
+- Reconcile actual accounts in systems to reduce residual access.
 
-Nếu một sự kiện HR Leaver đến trong lúc recovery case đang mở, phải **vô hiệu phiên recovery còn hiệu lực hoặc đánh giá lại trước khi rebind**, không cho callback “VERIFIED” cũ kích hoạt account đã nghỉ.
+If an HR Leaver event arrives while a recovery case is open, **invalidate active recovery sessions or re-evaluate before rebinding**, never allowing an old "VERIFIED" callback to activate a departed account.
 
-### 13.4. Rehire và identity correlation
+### 13.4. Rehire and identity correlation
 
-Tái tuyển dụng không phải lý do khôi phục toàn bộ factor cũ. Tổ chức cần xác minh người quay lại, account cũ, tenant, quyền và chính sách mới. Một factor đã từng dùng không chứng minh chủ thể vẫn kiểm soát nó hiện tại.
+Rehiring is no reason to restore all old factors. Organizations must verify the returning individual, old account, tenant, permissions, and new policies. A previously used factor does not prove the principal still controls it today.
 
-Nếu account cũ có dữ liệu cần giữ, có thể xử lý re-enable theo quy trình riêng, nhưng **phương thức xác thực và entitlement phải được rà soát/tái thiết lập** theo chính sách hiện hành.
+If an old account contains data that must be retained, re-enabling can follow a dedicated workflow, yet **authentication methods and entitlements must be reviewed/re-established** under current policy.
 
-## 14. Nhà thầu, BYOD, tài khoản dịch vụ và tình huống đặc biệt
+## 14. Contractors, BYOD, service accounts, and special cases
 
-### 14.1. Nhà thầu và partner identity
+### 14.1. Contractors and partner identities
 
-Nhà thầu có thể sử dụng IdP của đối tác hoặc account doanh nghiệp. Recovery cần biết bên nào quản lý authenticator và nguồn nào quyết định người đó còn được phép truy cập.
+Contractors may use a partner IdP or corporate accounts. Recovery must know which party manages authenticators and which source decides whether they remain authorized.
 
-Nếu federated partner IdP chịu trách nhiệm MFA, tổ chức có thể không trực tiếp reset factor của họ; cần quy trình liên hệ đối tác và chính sách trust phù hợp. Không tin một email từ nhà thầu tự tuyên bố “hợp đồng đã gia hạn” để bỏ qua kiểm tra sponsor.
+If a federated partner IdP handles MFA, the organization may not be able to reset their factors directly; partner contact workflows and appropriate trust policies are required. Never trust a self-sent email from a contractor claiming "my contract was extended" to skip sponsor checks.
 
-### 14.2. BYOD và thiết bị mất
+### 14.2. BYOD and lost devices
 
-Khi mất điện thoại BYOD, IAM nên xử lý token, factor và quyền truy cập phía server. Doanh nghiệp không mặc nhiên có quyền wipe toàn bộ điện thoại cá nhân; MDM có thể chỉ quản lý work profile và có khả năng selective wipe theo thỏa thuận.
+When a BYOD phone is lost, IAM should handle server-side tokens, factors, and access rights. Enterprises do not automatically have authority to wipe an entire personal phone; MDM may only manage a work profile and support selective wipe per agreement.
 
-MFA recovery cần phối hợp với **device lifecycle**: thay điện thoại đăng ký phương thức mới, thu hồi factor trên thiết bị cũ, cập nhật device trust nếu cần và đọc lại các đăng ký liên quan.
+MFA recovery must coordinate with **device lifecycle**: enrolling a new method on replacement phones, revoking factors on old devices, updating device trust if needed, and reading back related registrations.
 
-### 14.3. Account dùng chung và privileged emergency access
+### 14.3. Shared accounts and privileged emergency access
 
-Một account dùng chung gây khó quy trách nhiệm, đặc biệt khi nhiều người biết secret hoặc cùng đăng ký một MFA device. Nên ưu tiên account cá nhân, PAM và phương thức cấp quyền có thời hạn. Nếu chưa loại bỏ được, mỗi lần người biết credential rời đội cần đánh giá rotate và thu hồi yếu tố được chia sẻ.
+Shared accounts obscure accountability, especially when multiple people know secrets or register one MFA device together. Prefer individual accounts, PAM, and time-bound privilege grants. Where not yet eliminated, each time someone knowing credentials leaves the team, assess rotating and revoking shared factors.
 
-### 14.4. Service account/workload identity
+### 14.4. Service accounts / workload identities
 
-Workload identity không nên dùng **MFA recovery của người dùng**. Một CI/CD runner, microservice hoặc batch job có thể xác thực bằng managed identity, OIDC federation, mTLS, certificate hoặc secret chuyên dụng.
+Workload identities should never use **human MFA recovery**. A CI/CD runner, microservice, or batch job can authenticate using managed identities, OIDC federation, mTLS, certificates, or dedicated secrets.
 
-Nếu workload mất credential, xử lý theo **secret/certificate rotation và owner approval**, không giả danh một nhân viên để nhận SMS/TOTP. Khi người quản trị workload nghỉ việc, chuyển ownership và kiểm tra quyền; không tự disable dịch vụ còn hoạt động chỉ vì người tạo đã Leaver.
+If a workload loses credentials, handle it via **secret/certificate rotation and owner approval**, rather than impersonating an employee to receive SMS/TOTP. When a workload administrator departs, transfer ownership and inspect permissions; never disable active services solely because their creator reached Leaver.
 
-## 15. Vận hành, giám sát và kiểm toán
+## 15. Operations, monitoring, and auditing
 
-### 15.1. Những sự kiện audit cần lưu
+### 15.1. Audit events to record
 
-Một recovery case nên trả lời:
+A recovery case should answer:
 
-1. Identity/account nào được yêu cầu khôi phục, ở tenant nào?
-2. Ai yêu cầu qua kênh nào và khi nào?
-3. Lifecycle state khi mở case và ngay trước khi rebind là gì?
-4. Phương thức recovery nào được chọn, mức rủi ro nào áp dụng?
-5. Ai là reviewer/approver, dựa trên bằng chứng và policy version nào?
-6. Authenticator ID nào được thêm, gỡ hoặc vô hiệu?
-7. Session/token/recovery code được xử lý như thế nào?
-8. Bước nào đã được **readback** xác nhận, bước nào còn ngoại lệ?
-9. Có cảnh báo bất thường/appeal hoặc incident được mở không?
+1. Which identity/account requested recovery, in which tenant?
+2. Who requested via which channel, and when?
+3. What was the lifecycle state at case opening and immediately prior to rebinding?
+4. Which recovery method was chosen, and which risk tier applied?
+5. Who was the reviewer/approver, based on which evidence and policy version?
+6. Which authenticator IDs were added, removed, or disabled?
+7. How were sessions/tokens/recovery codes handled?
+8. Which steps passed **readback** confirmation, and which have open exceptions?
+9. Were anomaly alerts, appeals, or incidents opened?
 
-Ví dụ audit JSON nội bộ:
+Sample internal JSON audit:
 
 ```json
 {
@@ -669,43 +669,43 @@ Ví dụ audit JSON nội bộ:
 }
 ```
 
-Đây là **schema minh họa**. Không ghi recovery code, OTP, password, private key, token hoặc ảnh giấy tờ thô vào log phổ thông. Bằng chứng proofing nhạy cảm cần lưu tách biệt, hạn chế quyền và có retention policy.
+This is an **illustrative schema**. Never log recovery codes, OTPs, passwords, private keys, tokens, or raw ID document images in general logs. Sensitive proofing evidence must be stored separately with restricted permissions and a retention policy.
 
-### 15.2. Các chỉ số nên theo dõi
+### 15.2. Metrics to monitor
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| **MFA recovery request rate** | Theo dõi nhu cầu và xu hướng bất thường |
-| **Recovery completion rate** | Bao nhiêu yêu cầu hợp lệ được xử lý xong |
-| **Median/P95 recovery latency** | Thời gian người dùng hợp lệ phải chờ |
-| **Manual review backlog** | Khối lượng case cần người xử lý, tuổi case |
-| **High-risk recovery attempts** | Tần suất khôi phục tài khoản đặc quyền/rủi ro |
-| **Rejected or challenged attempts** | Phát hiện lạm dụng hoặc cấu hình gây khóa nhầm |
-| **Authenticator revocation lag** | Thời gian từ khi báo mất đến khi factor cũ được xác minh revoke |
-| **Recovery-induced lockout** | Người hợp lệ mất hoàn toàn khả năng đăng nhập sau thao tác |
-| **Unauthorized factor enrollment incidents** | Số sự kiện gắn factor trái phép |
-| **Recovery while Leaver count** | Số yêu cầu recovery đối với account không còn đủ điều kiện |
-| **Sessions remaining after compromise** | Phiên/token chưa được xử lý theo policy |
-| **Audit evidence completeness** | Case có đủ source, approval, readback, thông báo và ngoại lệ |
+| **MFA recovery request rate** | Track demand and anomalous trends |
+| **Recovery completion rate** | Share of legitimate requests completed |
+| **Median/P95 recovery latency** | Wait time for legitimate users |
+| **Manual review backlog** | Volume of cases needing human handling, case age |
+| **High-risk recovery attempts** | Frequency of privileged/risky account recoveries |
+| **Rejected or challenged attempts** | Detect abuse or misconfigurations causing accidental lockouts |
+| **Authenticator revocation lag** | Time from loss report until old factor is verified revoked |
+| **Recovery-induced lockout** | Legitimate users completely losing login capability post-operation |
+| **Unauthorized factor enrollment incidents** | Count of unauthorized factor bindings |
+| **Recovery while Leaver count** | Recovery attempts for ineligible accounts |
+| **Sessions remaining after compromise** | Sessions/tokens not yet handled per policy |
+| **Audit evidence completeness** | Cases holding complete source, approval, readback, alert, and exception data |
 
-Chỉ số phải có mẫu số, phạm vi tài khoản, cách tính thời gian và phân nhóm loại sự cố. **Tỷ lệ recovery thành công cao không đủ chứng minh an toàn** nếu help desk cấp factor mới quá dễ.
+Metrics require denominators, account scope, timing definitions, and incident categories. **A high recovery success rate does not prove security** if the help desk issues new factors too easily.
 
-### 15.3. Cảnh báo đáng chú ý
+### 15.3. Notable alerts
 
-- Nhiều yêu cầu recovery thất bại trên cùng một account.
-- Một nguồn gửi yêu cầu trên nhiều account khác nhau.
-- Mới thay email/số recovery rồi ngay lập tức yêu cầu reset MFA.
-- Thêm factor mới sau session có rủi ro cao hoặc từ thiết bị bất thường.
-- Help desk reviewer lặp lại nhiều trường hợp bypass với cùng lý do.
-- Factor cũ vẫn hoạt động sau khi báo mất/đánh cắp.
-- Account Leaver hoặc suspended nhận kết quả recovery “successful”.
-- Re-enroll factor xảy ra ngay trước khi tạo token đặc quyền hoặc tải dữ liệu lớn.
+- Multiple failed recovery attempts on the same account.
+- One source submitting requests across many different accounts.
+- Changing recovery email/phone immediately followed by an MFA reset request.
+- Adding a new factor right after a high-risk session or from an unusual device.
+- Help desk reviewer repeating many bypasses with the same reason.
+- Old factor still working after being reported lost/stolen.
+- Leaver or suspended account receiving a "successful" recovery result.
+- Factor re-enrollment occurring right before creating privileged tokens or downloading large datasets.
 
-Các tín hiệu trên cần được đánh giá cùng ngữ cảnh, tránh kết luận tự động rằng người dùng thật đã gian lận chỉ vì đổi điện thoại hoặc cần hỗ trợ nhiều lần.
+These signals must be evaluated with context, avoiding automatically concluding a real user committed fraud simply from upgrading a phone or needing repeated assistance.
 
-## 16. Chính sách recovery minh họa
+## 16. Illustrative recovery policy
 
-YAML dưới đây là **mẫu mô hình quyết định**, không phải cấu hình trực tiếp cho một IdP hay yêu cầu chuẩn cố định. Tên trạng thái, thời hạn và cách triển khai cần được owner chính sách đánh giá.
+The YAML below is a **decision-model sample**, not direct configuration for an IdP or fixed standard requirements. State names, lifetimes, and implementation details must be evaluated by policy owners.
 
 ```yaml
 policyId: mfa-recovery-v5
@@ -750,90 +750,90 @@ audit:
   recordAndAssignOpenExceptions: true
 ```
 
-Không nên sao chép YAML này vào môi trường production khi chưa chuyển thành rule có thể thực thi, test và phê duyệt trên nền tảng IdP cụ thể.
+Never copy this YAML into production without translating it into executable, tested, approved rules on the specific IdP platform.
 
-## 17. Kiểm thử kịch bản trước khi triển khai
+## 17. Testing scenarios before deployment
 
-Một bộ test nên kiểm tra cả **trường hợp hợp lệ** và **đường vòng tấn công**.
+A test suite should check both **legitimate cases** and **attack bypasses**.
 
-| Kiểm thử | Kết quả mong muốn |
+| Test | Expected outcome |
 |---|---|
-| Người dùng mất TOTP nhưng còn security key dự phòng | Recovery được phép nếu factor đủ chính sách; gắn factor mới và readback |
-| Người dùng không còn bất kỳ factor nào | Chuyển re-proofing/help desk, không auto bỏ MFA |
-| Người dùng báo thiết bị bị đánh cắp | Revoke factor cũ, xem xét session/token và Security alert |
-| User có email nhưng account đã Leaver | Không được re-enable qua recovery |
-| Recovery callback từ case đã EXPIRED | Bị từ chối, ghi audit |
-| Hai case recovery đồng thời cho cùng account | Có kiểm soát version/concurrency; không ghi đè tùy tiện |
-| Mã khôi phục được dùng lần thứ hai | Bị từ chối, cảnh báo replay nếu cần |
-| Help desk cố reset MFA tài khoản privileged không approval | Bị chặn và ghi dấu vết |
-| Provider API trả thành công nhưng factor không có trong IdP | Không đánh dấu VERIFIED, tiếp tục đối soát |
-| Đổi điện thoại BYOD, dữ liệu cá nhân ngoài phạm vi MDM | Chỉ xử lý công việc/credential theo policy |
-| User vừa Mover sang role nhạy cảm | Recovery tuân thủ mức assurance mới và step-up |
-| Ứng dụng local MFA không được quản lý ở IdP | Có quy trình đối soát/recovery riêng cho app |
+| User loses TOTP yet still holds backup security key | Recovery allowed if factor meets policy; bind new factor and read back |
+| User has no remaining factors | Route to re-proofing/help desk; never auto-drop MFA |
+| User reports device stolen | Revoke old factor, review sessions/tokens, and alert Security |
+| User has email yet account is Leaver | Must not re-enable via recovery |
+| Recovery callback from EXPIRED case | Rejected, audit logged |
+| Two concurrent recovery cases for same account | Version/concurrency control applied; no arbitrary overwrites |
+| Recovery code submitted a second time | Rejected, replay alert if needed |
+| Help desk tries resetting privileged account MFA without approval | Blocked and audited |
+| Provider API returns success yet factor is absent in IdP | Do not mark VERIFIED; continue reconciliation |
+| BYOD phone swap, personal data outside MDM scope | Handle only work/credentials per policy |
+| User just moved to sensitive role | Recovery follows new assurance level and step-up |
+| App has local MFA not managed in IdP | Dedicated reconciliation/recovery workflow exists for app |
 
-Nên chạy thử với môi trường kiểm thử và account không chứa dữ liệu thật trước khi thay đổi chính sách diện rộng. Không dùng credential production trong tài liệu hoặc test case.
+Run tests in staging environments with synthetic accounts free of real data prior to broad policy changes. Never use production credentials in documentation or test cases.
 
-## 18. Tình huống thực hành: mất điện thoại và bị giả danh qua Help Desk
+## 18. Practical scenario: lost phone and Help Desk impersonation
 
-**Bối cảnh:** Nhân viên Minh đang dùng password + ứng dụng TOTP cho IdP. Điện thoại của Minh bị mất khi di chuyển. Minh không có backup authenticator, nhưng có thể truy cập email cá nhân. Cùng ngày, help desk nhận một cuộc gọi nói rằng “Minh là quản lý tài chính, đang họp gấp và cần bỏ MFA để duyệt chi”. Người gọi cung cấp chính xác họ tên, phòng ban, mã nhân viên và ngày sinh. Một admin trực ca đề xuất tắt MFA trong một giờ rồi bật lại.
+**Context:** Employee Minh uses password + TOTP app for the IdP. Minh's phone is lost while traveling. Minh lacks a backup authenticator, though he can access personal email. That same day, the help desk receives a call saying "Minh is a finance manager in an urgent meeting and needs MFA turned off to approve payments." The caller accurately provides full name, department, employee ID, and birthdate. An on-call admin suggests turning MFA off for one hour and back on.
 
-### 18.1. Câu hỏi
+### 18.1. Questions
 
-1. Vì sao những thông tin do người gọi cung cấp chưa đủ xác minh đây là Minh?
-2. Có thể dùng email cá nhân như bằng chứng duy nhất để reset MFA không?
-3. Hệ thống nên chọn quy trình nào khi không còn factor dự phòng?
-4. Nếu có dấu hiệu điện thoại bị đánh cắp, cần xử lý factor và session cũ ra sao?
-5. Vì sao bật/tắt MFA trong một giờ là đường vòng nguy hiểm?
-6. Nếu Minh vừa Mover sang role có quyền phê duyệt tài chính, recovery phải xét điều gì?
-7. Khi nào được đóng case và thông báo cho người dùng?
+1. Why is the information supplied by the caller insufficient to verify this is Minh?
+2. Can personal email be used as sole proof to reset MFA?
+3. Which workflow should the system pick when no backup factor remains?
+4. If there are signs the phone was stolen, how should old factors and sessions be handled?
+5. Why is toggling MFA off for one hour a dangerous bypass?
+6. If Minh just moved to a role with financial approval authority, what must recovery consider?
+7. When may the case be closed and the user notified?
 
-### 18.2. Gợi ý giải
+### 18.2. Solution hints
 
-**Bước 1 – Phân loại rủi ro.** Minh có thể thật sự mất điện thoại, nhưng cuộc gọi với dữ liệu cá nhân tĩnh không đủ chứng minh người gọi là Minh. Đặc biệt, yêu cầu “tắt MFA để duyệt chi” làm tăng rủi ro takeover.
+**Step 1 – Classify risk.** Minh may genuinely have lost his phone, yet a phone call with static personal data is insufficient to prove the caller is Minh. In particular, asking to "disable MFA to approve payments" elevates takeover risk.
 
-**Bước 2 – Không bỏ MFA để xử lý nhanh.** Help desk cần mở case chính thức, xác minh lifecycle và account, áp dụng kiểm tra độc lập có mức bảo đảm phù hợp. Nếu nghi social engineering, chuyển Security hoặc reviewer có thẩm quyền.
+**Step 2 – Never drop MFA for speed.** Help desk must open an official case, check lifecycle and account, and apply independent verification of appropriate assurance. If social engineering is suspected, escalate to Security or authorized reviewers.
 
-**Bước 3 – Re-proofing khi mất toàn bộ factor.** Vì không có factor dự phòng, tổ chức áp dụng quy trình kiểm chứng tăng cường đã được phê duyệt. Email cá nhân chỉ có thể là một tín hiệu/kênh liên lạc, không nên tự đủ cho việc tái gắn factor account tài chính nhạy cảm.
+**Step 3 – Re-proofing when all factors are lost.** Because no backup factor exists, the organization applies its approved heightened verification process. Personal email can only be one contact/communication signal, and should not suffice alone to rebind factors for sensitive financial accounts.
 
-**Bước 4 – Binding mới theo phạm vi.** Sau approval, cấp quyền enrollment có thời hạn, yêu cầu thử thách chứng minh sở hữu factor mới và đọc lại trạng thái IdP. Không cấp role tài chính thông qua thao tác khôi phục.
+**Step 4 – Scoped new binding.** After approval, grant time-bound enrollment rights, require a challenge proving possession of the new factor, and read back IdP status. Never grant financial roles via recovery operations.
 
-**Bước 5 – Thu hồi yếu tố cũ.** Revoke factor TOTP trên điện thoại mất, đánh giá cần revoke session/token, kiểm tra có factor lạ mới được đăng ký không. Nếu nghi người khác truy cập được thiết bị, phối hợp MDM/Security để xử lý thiết bị và credential liên quan.
+**Step 5 – Revoke old factors.** Revoke the TOTP factor on the lost phone, evaluate revoking sessions/tokens, and check whether unknown new factors were recently enrolled. If device access by others is suspected, coordinate with MDM/Security to address device and related credentials.
 
-**Bước 6 – Kiểm tra role sau Mover.** Nếu Minh đã chuyển sang role nhạy cảm, yêu cầu về phương thức xác thực/step-up có thể cao hơn trước. Cần kiểm tra policy mới nhất và SoD/approval của quyền tài chính; không dùng quyền cũ làm cơ sở.
+**Step 6 – Check roles post-Mover.** If Minh transferred to a sensitive role, required authentication/step-up methods may be higher than before. Check the latest policy and SoD/approvals for financial permissions; never rely on stale permissions.
 
-**Bước 7 – Readback và audit.** Chỉ đóng khi factor mới được xác minh, factor cũ không tin cậy đã bị xử lý, recovery case và session có trạng thái rõ, thông báo được gửi và ngoại lệ có owner.
+**Step 7 – Readback and audit.** Close only when the new factor is verified, untrusted old factors are handled, the recovery case and sessions have explicit states, notifications are sent, and exceptions have owners.
 
-### 18.3. Câu hỏi tự kiểm tra đúng/sai
+### 18.3. True/False self-check questions
 
-1. “MFA recovery cho phép người dùng bỏ qua mọi bước xác thực khi bị mất điện thoại.”
-2. “Một authenticator dự phòng đã đăng ký hợp lệ có thể giảm nhu cầu kiểm chứng thủ công.”
-3. “Khôi phục MFA đồng nghĩa cấp lại những entitlement đã bị thu hồi trong Mover.”
-4. “Recovery code cần có cơ chế dùng một lần và chống đoán thử.”
-5. “Tên, phòng ban, ngày sinh và caller ID tự đủ chứng minh người yêu cầu là chủ account.”
-6. “Sau khi rebind factor mới, nên kiểm tra factor cũ không còn tin cậy đã bị revoke.”
-7. “Leaver đã có hiệu lực vẫn được reset MFA để đăng nhập nếu họ còn email cũ.”
-8. “Một IdP factor reset không tự thu hồi mọi session ứng dụng hoặc token đã phát hành.”
-9. “SCIM là giao thức chuẩn chuyên dùng để khôi phục TOTP và passkey.”
-10. “Tài khoản đặc quyền có thể cần reviewer/approval độc lập và phương pháp recovery mạnh hơn.”
-11. “Recovery callback thuộc case đã EXPIRED có thể được dùng lại nếu trả kết quả VERIFIED.”
-12. “Password reset và MFA recovery là hai luồng có thể liên quan nhưng không hoàn toàn giống nhau.”
-13. “Service account/workload identity nên được xử lý bằng secret/credential lifecycle riêng.”
-14. “Khả năng tiếp cận có thể được giải quyết bằng kênh thay thế vẫn đáp ứng mức bảo đảm.”
-15. “Kết quả API 2xx là đủ chứng minh MFA đã được khôi phục và mọi rủi ro đã đóng.”
+1. "MFA recovery allows users to skip all authentication steps when they lose their phone."
+2. "A validly enrolled backup authenticator can reduce the need for manual verification."
+3. "Recovering MFA equates to re-granting entitlements revoked during Mover."
+4. "Recovery codes require single-use and brute-force resistance mechanisms."
+5. "Name, department, birthdate, and caller ID alone sufficiently prove the requester owns the account."
+6. "After rebinding a new factor, one should verify untrusted old factors were revoked."
+7. "An effective Leaver may still have MFA reset to log in if they still have their old email."
+8. "An IdP factor reset does not automatically revoke all issued app sessions or tokens."
+9. "SCIM is the standard protocol specifically designed for recovering TOTP and passkeys."
+10. "Privileged accounts may require independent reviewers/approvals and stronger recovery methods."
+11. "A recovery callback from an EXPIRED case may be reused if it returns VERIFIED."
+12. "Password reset and MFA recovery are two potentially related flows that are not completely identical."
+13. "Service accounts / workload identities should be handled via dedicated secret/credential lifecycles."
+14. "Accessibility can be addressed with alternative channels that still satisfy assurance levels."
+15. "A 2xx API result is enough to prove MFA was recovered and all risks are closed."
 
-**Đáp án:** 1 Sai; 2 Đúng; 3 Sai; 4 Đúng; 5 Sai; 6 Đúng; 7 Sai; 8 Đúng; 9 Sai; 10 Đúng; 11 Sai; 12 Đúng; 13 Đúng; 14 Đúng; 15 Sai.
+**Answers:** 1 False; 2 True; 3 False; 4 True; 5 False; 6 True; 7 False; 8 True; 9 False; 10 True; 11 False; 12 True; 13 True; 14 True; 15 False.
 
-## 19. Những nguyên tắc cần ghi nhớ
+## 19. Principles to remember
 
-1. **MFA recovery là một quá trình xác lập lại authenticator có kiểm soát**, không phải nút tạm tắt MFA.
-2. **Kiểm tra quyền kiểm soát identity/account ở mức tương xứng với rủi ro**, đặc biệt khi mất toàn bộ factor hoặc có nghi ngờ takeover.
-3. **Ưu tiên phương thức dự phòng đã đăng ký**, mã khôi phục dùng một lần hoặc re-proofing có thẩm quyền; không chỉ dựa vào email/SMS/các thông tin cá nhân tĩnh cho trường hợp nhạy cảm.
-4. **Khôi phục khả năng đăng nhập không đồng nghĩa khôi phục entitlement**. RBAC/ABAC, approval, SoD và trạng thái vòng đời vẫn quyết định quyền.
-5. **Factor mới phải được xác minh bằng thử thách thực tế**, factor cũ bị mất/compromised phải được thu hồi theo policy.
-6. **Recovery token/challenge phải ngắn hạn, có phạm vi, chống replay, rate limited và được bảo vệ khỏi log hoặc rò rỉ URL**.
-7. **Help desk cần chống social engineering**, giữ decision trail, phân quyền reviewer và kiểm soát đặc biệt với privileged account.
-8. **Joiner thiết kế recovery từ lúc enroll; Mover cập nhật mức assurance; Leaver chặn recovery và thu hồi account/factor/session**.
-9. **IdP/SSO, SCIM, ứng dụng đích và workload identity có vai trò khác nhau**; không nhầm reset factor tại IdP với deprovisioning hoàn chỉnh.
-10. **Readback, audit, thông báo và xử lý ngoại lệ** giúp chứng minh recovery thực sự hoàn tất mà không tạo quyền truy cập tồn dư.
+1. **MFA recovery is a controlled process for re-establishing authenticators**, not a temporary MFA-off button.
+2. **Verify identity/account control commensurately with risk**, especially when all factors are lost or takeover is suspected.
+3. **Prioritize enrolled backup methods**, single-use recovery codes, or authoritative re-proofing; never rely solely on email/SMS/static personal info for sensitive cases.
+4. **Recovering login capability does not mean recovering entitlements.** RBAC/ABAC, approvals, SoD, and lifecycle status still govern permissions.
+5. **New factors must be verified via actual challenges**, and lost/compromised old factors must be revoked per policy.
+6. **Recovery tokens/challenges must be short-lived, scoped, anti-replay, rate-limited, and kept out of logs or URL leaks.**
+7. **Help desk must resist social engineering**, maintain decision trails, restrict reviewer privileges, and enforce special controls for privileged accounts.
+8. **Joiner designs recovery at enrollment; Mover updates assurance levels; Leaver blocks recovery and revokes accounts/factors/sessions.**
+9. **IdP/SSO, SCIM, target apps, and workload identities play distinct roles**; never confuse resetting a factor at the IdP with complete deprovisioning.
+10. **Readback, auditing, notifications, and exception handling** prove recovery truly completed without leaving residual access.
 
-Một quy trình MFA recovery hiệu quả giúp người dùng hợp lệ lấy lại khả năng đăng nhập khi mất thiết bị hoặc yếu tố xác thực, nhưng vẫn bảo vệ identity trước social engineering và account takeover. Khi gắn recovery với HR/identity proofing, IdP, SSO, RBAC/ABAC và vòng đời **Joiner–Mover–Leaver**, tổ chức vừa giảm gián đoạn công việc vừa ngăn kênh hỗ trợ trở thành lối đi vòng qua kiểm soát IAM.
+An effective MFA recovery process helps legitimate users regain login capability when losing devices or authentication factors, while still defending identities against social engineering and account takeover. When tying recovery to HR/identity proofing, IdP, SSO, RBAC/ABAC, and the **Joiner–Mover–Leaver** lifecycle, organizations simultaneously reduce work disruption and prevent support channels from becoming a bypass around IAM controls.

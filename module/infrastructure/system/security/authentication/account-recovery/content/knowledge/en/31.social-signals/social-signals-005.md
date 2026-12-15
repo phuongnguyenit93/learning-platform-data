@@ -1,108 +1,108 @@
 # Contact privacy boundaries
 
-Ranh giới riêng tư của người liên hệ là tập quy tắc xác định ai được biết một quan hệ liên hệ có tồn tại, ai được xem thông tin liên lạc, khi nào được gửi yêu cầu hỗ trợ và phản hồi được dùng cho mục đích gì. Trong khôi phục tài khoản, dữ liệu cần bảo vệ không chỉ thuộc về người mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Người được nhờ hỗ trợ cũng có thông tin, lựa chọn và mức độ an toàn riêng.
+Contact privacy boundaries are the set of rules determining who gets to know a contact relationship exists, who can view contact details, when assistance requests may be sent, and what purposes responses may be used for. In account recovery, the data needing protection does not belong solely to the person who lost a password, MFA, passkey, or authentication device. The person asked to assist also has their own information, choices, and safety level.
 
-Ví dụ, việc hệ thống gửi một tin nhắn cho Mai để hỗ trợ Linh có thể tiết lộ rằng Linh dùng dịch vụ, Linh đang mất quyền truy cập và hai người có quan hệ tin cậy. Cho phép người lạ tra danh sách người hỗ trợ của Linh còn có thể biến chức năng khôi phục thành công cụ lập bản đồ quan hệ xã hội.
+For example, the system sending a message to Mai to assist Linh can disclose that Linh uses the service, Linh has lost access, and the two have a trust relationship. Allowing strangers to look up Linh's list of helpers can even turn the recovery feature into a social-graph mapping tool.
 
-Bài học tập trung vào cách giới hạn thu thập, hiển thị và sử dụng thông tin liên hệ trong luồng khôi phục. Các trạng thái, API, mô hình dữ liệu và cách phân quyền bên dưới là thiết kế minh họa; chúng không phải một giao thức khôi phục chuẩn hay khẳng định rằng một xác nhận xã hội riêng lẻ đủ để cấp lại quyền tài khoản.
+This lesson focuses on limiting collection, display, and use of contact information in the recovery flow. The states, APIs, data models, and authorization patterns below are illustrative designs; they are neither a standard recovery protocol nor an assertion that a single social confirmation suffices to re-grant account access.
 
-## 1. Phân biệt tín hiệu xã hội và quyền khôi phục đã được thiết lập
+## 1. Distinguishing social signals from established recovery privileges
 
-Không nên gom mọi quan hệ vào một khái niệm “người quen đáng tin”.
+All relationships should not be lumped into one concept of "trusted acquaintance".
 
-| Loại quan hệ hoặc hành vi | Điều có thể biết | Quyền không tự phát sinh |
+| Type of relationship or action | What can be known | Privileges that do not automatically arise |
 | --- | --- | --- |
-| Hai người theo dõi nhau công khai | Có một liên kết hiển thị trên nền tảng | Quyền xem hồ sơ riêng hoặc khôi phục tài khoản của nhau |
-| Một địa chỉ nằm trong danh bạ | Một thiết bị đã lưu địa chỉ đó | Sự đồng ý tham gia khôi phục hoặc quyền tiết lộ địa chỉ cho bên khác |
-| Một người nói rằng quen chủ tài khoản | Có một lời khai về quan hệ | Bằng chứng chắc chắn về danh tính hoặc quyền sở hữu tài khoản |
-| Một người đã nhận lời làm liên hệ khôi phục | Có một cấu hình và phạm vi tham gia được thiết lập | Quyền đọc dữ liệu tài khoản hoặc tự đặt mật khẩu mới |
-| Quản trị viên có ủy quyền trong tổ chức | Có một vai trò và phạm vi quản trị được xác lập | Quyền vượt tenant hoặc xem mọi quan hệ xã hội của thành viên |
+| Two people publicly follow each other | There is a visible link on the platform | Permission to view private profiles or recover each other's accounts |
+| An address appears in an address book | A device has saved that address | Consent to participate in recovery or permission to disclose the address to another party |
+| Someone says they know the account owner | There is a claim about a relationship | Conclusive proof of identity or account ownership |
+| Someone has accepted being a recovery contact | There is an established participation configuration and scope | Permission to read account data or set a new password themselves |
+| A delegated administrator in an organization | There is an established administrative role and scope | Permission to cross tenants or view all social relationships of members |
 
-Trong NIST SP 800-63B-4, recovery contact được mô tả qua địa chỉ của người tin cậy do người dùng chỉ định để nhận mã khôi phục. Đây là một phương thức được thiết lập, khác với suy đoán quyền từ danh bạ hoặc mạng xã hội. Điều kiện khôi phục còn phụ thuộc bối cảnh và mức đảm bảo. [NIST SP 800-63B-4 — Recovery Contacts](https://pages.nist.gov/800-63-4/sp800-63b.html).
+In NIST SP 800-63B-4, a recovery contact is described via the address of a trusted person designated by the user to receive recovery codes. This is an established method, distinct from inferring privileges from address books or social networks. Recovery conditions also depend on context and assurance level. [NIST SP 800-63B-4 — Recovery Contacts](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Nếu sản phẩm dùng cơ chế người liên hệ xác nhận trực tiếp qua cổng riêng, cần đánh giá và mô tả đúng cơ chế đó. Không mặc định nó tương đương hoàn toàn với phương thức mã khôi phục của một tiêu chuẩn chỉ vì đều có người thứ ba tham gia.
+If a product uses a mechanism where contacts confirm directly through a separate portal, that mechanism must be evaluated and described accurately. Do not assume it is completely equivalent to a standard's recovery-code method merely because a third party participates.
 
-Tín hiệu xã hội có thể hỗ trợ đánh giá rủi ro trong phạm vi được phép. Một liên kết công khai hoặc lời xác nhận “tôi biết người này” không nên tự biến thành quyền gỡ MFA, thay passkey hoặc đọc thông tin riêng tư của tài khoản.
+Social signals can support risk assessment within permitted scope. A public connection or a statement "I know this person" should not automatically turn into permission to remove MFA, replace a passkey, or read private account information.
 
-## 2. Những thông tin có thể bị lộ từ một yêu cầu liên hệ
+## 2. Information that can leak from a contact request
 
-Một trường dữ liệu nhỏ có thể tiết lộ nhiều hơn nội dung trực tiếp của nó:
+A small data field can reveal more than its direct content:
 
-- **Sự hiện diện trên dịch vụ:** địa chỉ nhận được lời nhờ có thể biết một người đang sử dụng một nền tảng cụ thể.
-- **Quan hệ giữa hai người:** danh sách liên hệ khôi phục có thể cho thấy gia đình, đồng nghiệp hoặc người được tin cậy.
-- **Tình trạng tài khoản:** thông báo có thể tiết lộ mất thiết bị, thay yếu tố xác thực hoặc nghi ngờ bị chiếm quyền.
-- **Hành vi phản hồi:** việc một người đã đọc, từ chối hoặc không trả lời có thể tạo áp lực trong quan hệ cá nhân.
-- **Thông tin liên lạc hiện tại:** email, số điện thoại mới hoặc thời điểm còn sử dụng có thể giúp người khác theo dõi một người.
-- **Các quan hệ gián tiếp:** biết ai cùng tham gia một yêu cầu có thể làm lộ nhóm bạn, thành viên tổ chức hoặc hoàn cảnh riêng.
+- **Presence on the service:** the address receiving the assistance request can learn that someone uses a specific platform.
+- **Relationship between two people:** a recovery contact list can reveal family, coworkers, or trusted individuals.
+- **Account status:** notifications can reveal a lost device, authentication factor change, or suspected compromise.
+- **Response behavior:** whether someone read, declined, or did not reply can create pressure in personal relationships.
+- **Current contact details:** a new email, phone number, or active usage timing can help others track a person.
+- **Indirect relationships:** knowing who else participates in a request can expose friend groups, organization members, or private circumstances.
 
-Không thể hứa rằng một người được gửi yêu cầu hỗ trợ sẽ hoàn toàn không biết sự kiện đó. Một số thông tin là cần thiết để họ hiểu mình được yêu cầu làm gì. Mục tiêu là công bố đúng phần cần thiết, vào đúng thời điểm, cho đúng người và phù hợp với những gì đã giải thích khi thiết lập.
+It is impossible to promise that someone sent an assistance request will have zero awareness of the event. Some information is needed for them to understand what they are asked to do. The goal is to disclose only what is necessary, at the right time, to the right person, and consistent with what was explained during setup.
 
-W3C Privacy Principles nêu nguyên tắc giới hạn dữ liệu được truyền và thiết kế API để giảm lượng dữ liệu phải yêu cầu. Áp dụng vào bài toán này, không nên gửi toàn bộ hồ sơ hoặc danh bạ khi một yêu cầu hỗ trợ giới hạn đã đủ. [W3C Privacy Principles — Data Minimization](https://www.w3.org/TR/privacy-principles/#data-minimization).
+W3C Privacy Principles states the principle of limiting transmitted data and designing APIs to minimize the amount of data requested. Applied here, full profiles or address books should not be sent when a limited assistance request suffices. [W3C Privacy Principles — Data Minimization](https://www.w3.org/TR/privacy-principles/#data-minimization).
 
-## 3. Xác định ai được xem thông tin nào
+## 3. Determining who gets to see which information
 
-Cần tách chủ tài khoản đã xác thực hợp lệ với người đang tự nhận là chủ trong luồng mất quyền truy cập. Cùng nhập một email không khiến hai vai trò này có cùng quyền.
+A validly authenticated account owner must be separated from someone claiming to be the owner in an access-loss flow. Entering the same email does not give these two roles the same privileges.
 
-| Chủ thể | Phạm vi có thể cần | Phần cần hạn chế |
+| Principal | Scope that may be needed | Parts to restrict |
 | --- | --- | --- |
-| Chủ tài khoản đã xác thực ở mức phù hợp | Quản lý những liên hệ khôi phục của chính tài khoản | Các tài khoản khác mà một người liên hệ đang hỗ trợ |
-| Người yêu cầu khôi phục trong phiên hạn chế | Bước tiếp theo và tiến độ được chính sách cho phép công bố | Danh sách đầy đủ, địa chỉ đầy đủ, lý do phản hồi riêng của từng contact |
-| Người liên hệ đã được xác nhận | Yêu cầu dành cho chính họ, thông tin cần để hiểu đối tượng và hành động | Dữ liệu tài khoản, các contact khác, kết quả chi tiết của người khác |
-| Nhân viên hỗ trợ | Thông tin phục vụ đúng vụ việc và nhiệm vụ | Toàn bộ đồ thị quan hệ, bí mật khôi phục và dữ liệu ngoài phạm vi |
-| Dịch vụ gửi thông báo | Địa chỉ nhận, nội dung tối thiểu và thông tin vận hành cần thiết | Lịch sử đăng nhập, giấy tờ, danh sách liên hệ của cả tài khoản |
-| Người ngoài hoặc phiên chưa có quyền | Thông báo tiếp nhận chung thích hợp | Tài khoản có tồn tại, đã có contact nào hoặc contact còn hoạt động không |
+| Appropriately authenticated account owner | Manage recovery contacts of their own account | Other accounts that a contact is assisting |
+| Recovery requester in a limited session | Next steps and progress permitted for disclosure by policy | Full list, full addresses, individual response reasons of each contact |
+| Verified contact | Requests intended for themselves, info needed to understand subject and action | Account data, other contacts, detailed outcomes from others |
+| Support staff | Info serving the exact case and task | Full relationship graph, recovery secrets, and out-of-scope data |
+| Notification service | Recipient address, minimal content, and needed operational info | Sign-in history, identity documents, entire account contact list |
+| Outsider or unauthorized session | Appropriate generic acknowledgment message | Whether the account exists, which contacts exist, or whether contacts are active |
 
-Che một phần email hoặc số điện thoại không thay cho phân quyền. Chỉ vài ký tự cũng có thể đủ để suy ra người nhận trong một nhóm nhỏ. Giao diện cần quyết định có được hiển thị một gợi ý hay không trước khi quyết định cách che.
+Partially masking an email or phone number does not replace authorization. Even a few characters may suffice to deduce the recipient in a small group. The interface must decide whether displaying a hint is permitted before deciding how to mask it.
 
-Mã tham chiếu ngẫu nhiên giúp giảm khả năng đoán tài nguyên nhưng không phải quyền truy cập. API vẫn phải kiểm tra người gọi được phép xem yêu cầu hoặc quan hệ cụ thể đó.
+Random reference IDs reduce resource guessability but are not access control. APIs must still verify that the caller is permitted to view that specific request or relationship.
 
-## 4. Thiết lập quan hệ trước sự cố và giới hạn sự tham gia
+## 4. Establishing relationships pre-incident and limiting participation
 
-Một thiết kế có thể tách quá trình thiết lập thành các bước sau:
+A design can divide setup into the following steps:
 
-1. Chủ tài khoản xác thực với mức phù hợp trước khi thêm hoặc thay liên hệ khôi phục.
-2. Hệ thống giải thích cho chủ tài khoản dữ liệu nào sẽ được tiết lộ khi mời và khi có sự cố.
-3. Lời mời được gửi với nội dung tối thiểu, có giới hạn gửi và cơ chế từ chối.
-4. Người nhận được xác nhận quyền kiểm soát kênh hoặc tài khoản theo cơ chế đã chọn, rồi được giải thích phạm vi tham gia.
-5. Chỉ khi đủ điều kiện, quan hệ chuyển sang trạng thái có thể dùng cho khôi phục.
-6. Cả hai bên có cách quản lý phần tham gia của mình theo quyền tương ứng.
+1. The account owner authenticates at an appropriate level before adding or changing a recovery contact.
+2. The system explains to the account owner what data will be disclosed on invitation and during an incident.
+3. The invitation is sent with minimal content, rate limits, and a decline mechanism.
+4. The recipient confirms control of the channel or account per the chosen mechanism, then receives an explanation of participation scope.
+5. Only when conditions are met does the relationship move to a state usable for recovery.
+6. Both sides have a way to manage their participation according to their respective permissions.
 
-Các trạng thái minh họa có thể là `PENDING`, `ACTIVE`, `SUSPENDED` và `REVOKED`. Một lời mời đang chờ không phải một liên hệ khôi phục đủ điều kiện. Việc thư gửi thành công cũng không có nghĩa người nhận đã đồng ý.
+Illustrative states may be `PENDING`, `ACTIVE`, `SUSPENDED`, and `REVOKED`. A pending invitation is not an eligible recovery contact. A successfully delivered message also does not mean the recipient agreed.
 
-### 4.1. Nói rõ người liên hệ sẽ được biết gì
+### 4.1. Clearly state what the contact will learn
 
-Giải thích khi thiết lập nên trả lời được:
+The setup explanation should answer:
 
-- Người liên hệ có thể nhận thông báo cho loại sự kiện nào?
-- Họ có được biết tên dịch vụ và tài khoản nào đang cần hỗ trợ không?
-- Họ được thực hiện hành động gì và không có quyền gì?
-- Họ có phải cung cấp hoặc chuyển tiếp một loại mã cụ thể theo giao thức không?
-- Phản hồi của họ có được hiện cho người yêu cầu không, ở mức chi tiết nào?
-- Họ ngừng tham gia bằng cách nào và dấu vết nào còn được giữ?
+- Which types of events can the contact receive notifications for?
+- Will they learn the service name and which account needs assistance?
+- Which actions can they take and what permissions do they lack?
+- Must they provide or forward a specific type of code per protocol?
+- Will their response be shown to the requester, and at what level of detail?
+- How do they stop participating and what audit trail remains?
 
-Chủ tài khoản chọn một người không tự trao cho nền tảng quyền sử dụng địa chỉ của người đó để quảng cáo, tìm bạn hoặc đề xuất kết nối. Mục đích khôi phục cần được tách khỏi những mục đích khác.
+The account owner selecting someone does not grant the platform permission to use that person's address for advertising, friend-finding, or connection suggestions. The recovery purpose must be separated from other purposes.
 
-### 4.2. Xác nhận kênh không xác nhận mọi khía cạnh của quan hệ
+### 4.2. Channel confirmation does not confirm every aspect of a relationship
 
-Một người nhận được email chỉ chứng minh khả năng truy cập địa chỉ đó theo cơ chế kiểm tra. Điều này không tự xác nhận quan hệ gia đình, sự tự nguyện trong mọi tình huống hoặc việc địa chỉ sẽ mãi thuộc cùng một người.
+Someone receiving an email only proves access to that address under the verification mechanism. This does not automatically confirm family relationships, voluntariness in all circumstances, or that the address will forever belong to the same person.
 
-Số điện thoại có thể được cấp lại; hộp thư hoặc tài khoản của contact có thể bị chiếm quyền. Hệ thống cần có cách xem xét cấu hình cũ, thay đổi địa chỉ và xử lý dấu hiệu kênh không còn an toàn. Không tái kích hoạt một quan hệ đã thu hồi chỉ vì địa chỉ vẫn nhận được tin.
+Phone numbers can be reassigned; a contact's mailbox or account can be compromised. The system needs ways to review old configurations, address changes, and indicators that a channel is no longer safe. Do not reactivate a revoked relationship merely because the address still receives messages.
 
-## 5. Thu thập tối thiểu và tránh xây dựng đồ thị quan hệ ngoài mục đích
+## 5. Minimal collection and avoiding building relationship graphs beyond purpose
 
-Nếu chức năng chỉ cần một người liên hệ cụ thể, có thể cho chủ tài khoản nhập hoặc chọn người đó, thay vì tải toàn bộ danh bạ lên máy chủ. Quyền truy cập danh bạ ở thiết bị không tự chứng minh mọi người trong danh bạ muốn tham gia dịch vụ.
+If the feature only needs one specific contact, let the account owner enter or select that person instead of uploading the entire address book to the server. Device contact access permission does not prove everyone in the address book wants to join the service.
 
-Không cần yêu cầu lịch sử chat, ảnh chụp nhóm, danh sách người thường gọi hoặc toàn bộ bạn bè để thiết lập một quan hệ hỗ trợ có phạm vi rõ ràng. Những dữ liệu đó có thể chứa thông tin của nhiều người không có vai trò trong yêu cầu.
+There is no need to request chat history, group photos, frequent-call lists, or all friends to establish a clearly scoped assistance relationship. Such data can contain information about many people who have no role in the request.
 
-Nếu có tích hợp với nền tảng xã hội, cần đánh giá dữ liệu thực sự nhận được, quyền truy cập, thời hạn lưu và khả năng thu hồi. Dữ liệu nhìn thấy công khai ở nơi khác vẫn có thể trở nên nhạy cảm khi được ghép với thông tin khôi phục.
+If integrating with social platforms, evaluate what data is actually received, access permissions, retention periods, and revocation capability. Data publicly visible elsewhere can still become sensitive when combined with recovery information.
 
-Một mã băm thông thường của số điện thoại hoặc email không bảo đảm ẩn danh: tập giá trị có thể đoán hoặc liệt kê được, và giá trị ổn định có thể giúp liên kết qua nhiều tập dữ liệu. Nếu cần đối chiếu cho một mục đích cụ thể, phải đánh giá kỹ thuật và quản lý vòng đời phù hợp; không gọi toàn bộ danh bạ đã băm là dữ liệu vô danh.
+A plain hash of a phone number or email does not guarantee anonymity: the value space can be guessed or enumerated, and stable values can enable linking across datasets. If matching is needed for a specific purpose, appropriate technical design and lifecycle management must be evaluated; do not call an entire hashed address book anonymous data.
 
-Cũng không nên cung cấp API kiểu “địa chỉ này đang làm contact cho những tài khoản nào” cho người dùng thông thường. Người liên hệ có thể quản lý các quan hệ của chính mình trong ngữ cảnh được phép, nhưng phản hồi đó không trở thành một dịch vụ tra cứu công khai.
+Nor should an API like "which accounts is this address currently a contact for" be provided to regular users. Contacts can manage their own relationships in an authorized context, but that response must not become a public lookup service.
 
-## 6. Tách thông tin định tuyến khỏi nội dung quyết định
+## 6. Separating routing info from decision content
 
-Một mô hình dữ liệu minh họa:
+An illustrative data model:
 
 ```text
 ContactBinding
@@ -136,46 +136,46 @@ ContactResponseReceipt
   policyVersion
 ```
 
-Địa chỉ gửi có thể nằm trong một kho riêng mà chỉ dịch vụ định tuyến được đọc. Các thành phần chỉ cần đánh giá kết quả có thể sử dụng tham chiếu mờ, thay vì giữ thêm bản sao email hoặc số điện thoại.
+Delivery addresses can reside in a separate store readable only by the routing service. Components that only need to evaluate outcomes can use opaque references rather than keeping extra copies of emails or phone numbers.
 
-`contactPrincipalReference` thể hiện người hoặc chủ thể được phép phản hồi theo cơ chế đã chọn. Nếu sản phẩm không yêu cầu contact có tài khoản trên nền tảng, vẫn cần một cơ chế xác nhận kênh và quyền đối với challenge cụ thể; không giả định họ đã có một tài khoản xác thực đầy đủ.
+`contactPrincipalReference` represents the person or principal authorized to respond under the chosen mechanism. If the product does not require contacts to have a platform account, a mechanism to confirm the channel and authority for the specific challenge is still needed; do not assume they already have a fully authenticated account.
 
-Quan hệ có phiên bản giúp phân biệt cấu hình hiện tại với một địa chỉ cũ. Challenge cần gắn với đúng yêu cầu, lần thử, quan hệ và hành động. Thay một contact không nên khiến liên kết cũ tự chuyển quyền cho contact mới.
+Versioned relationships help distinguish the current configuration from an old address. Challenges must bind to the exact request, attempt, relationship, and action. Replacing a contact should not let an old link automatically transfer authority to the new contact.
 
-### 6.1. Mỗi quyền chỉ phục vụ một mục đích
+### 6.1. Each capability serves only one purpose
 
-Một token nhận lời mời không được dùng làm token chấp thuận khôi phục. Token xem yêu cầu cũng không tự mang quyền xem hồ sơ hoặc quản lý các contact khác.
+An invitation-acceptance token must not be used as a recovery-approval token. A token to view a request also does not automatically carry permission to view the profile or manage other contacts.
 
-Nếu dùng quyền dạng bearer, người có token có thể sử dụng quyền trong phạm vi token cho phép. Vì vậy, cần giảm phạm vi, thời hạn, khả năng tái sử dụng và nguy cơ lộ token. Không đặt địa chỉ liên hệ, tên tài khoản hoặc dữ liệu nhạy cảm vào URL chỉ để tiện định tuyến.
+If using bearer-style permissions, anyone holding the token can exercise permissions within the token's scope. Therefore, scope, lifetime, reusability, and exposure risk must be minimized. Do not put contact addresses, account names, or sensitive data into URLs just for routing convenience.
 
-Một mô hình chọn xác thực thêm cho contact có thể giảm rủi ro liên kết bị chuyển tiếp. Mức xác thực và quan hệ giữa phiên contact với challenge cần được xác định rõ; không thể thay thế bằng một cờ `approved=true` từ client.
+A model requiring additional authentication for contacts can reduce the risk of forwarded links. The authentication level and relationship between the contact's session and the challenge must be clearly defined; it cannot be replaced by an `approved=true` flag from the client.
 
-## 7. Luồng phản hồi với thông tin giới hạn
+## 7. Response flow with limited information
 
-Sơ đồ sau minh họa cơ chế contact phản hồi qua cổng riêng. Cơ chế này cần chính sách quyết định phù hợp; sơ đồ không khẳng định một phản hồi là đủ khôi phục tài khoản.
+The following diagram illustrates a mechanism where a contact responds via a dedicated portal. This mechanism requires an appropriate decision policy; the diagram does not claim that one response suffices to recover an account.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
-    participant R as Backend khôi phục
-    participant N as Dịch vụ thông báo
-    participant C as Người liên hệ
-    participant P as Bộ quyết định
-    U->>R: Xin sử dụng phương án liên hệ
-    R->>R: Kiểm tra yêu cầu và binding đủ điều kiện
-    R->>N: Đích gửi và nội dung tối thiểu
-    N-->>C: Thông báo có một yêu cầu cần xem
-    C->>R: Xác thực quyền với challenge
-    R-->>C: Đối tượng và hành động trong phạm vi được phép
-    C->>R: Gửi lựa chọn rõ ràng
-    R->>R: Kiểm tra hiệu lực, phiên bản và chống xử lý lặp
-    R->>P: Biên nhận phản hồi theo chính sách
-    R-->>U: Tiến độ được phép công bố
+    participant U as Requester
+    participant R as Recovery Backend
+    participant N as Notification Service
+    participant C as Contact
+    participant P as Decision Engine
+    U->>R: Request to use contact option
+    R->>R: Verify request and eligible bindings
+    R->>N: Delivery target and minimal content
+    N-->>C: Notification of a request to review
+    C->>R: Verify authority for challenge
+    R-->>C: Subject and action within permitted scope
+    C->>R: Submit explicit choice
+    R->>R: Check validity, version, and idempotency
+    R->>P: Response receipt per policy
+    R-->>U: Progress permitted for disclosure
 ```
 
-Backend chỉ chọn binding đã được thiết lập và đủ điều kiện. Người đang mất quyền không được tự thêm một email mới rồi gửi challenge cho chính người tấn công và dùng phản hồi đó làm bằng chứng.
+The backend only selects pre-established and eligible bindings. Someone who lost access must not self-add a new email, send the challenge to the attacker themselves, and use that response as evidence.
 
-Pseudocode xử lý phản hồi:
+Pseudocode for handling responses:
 
 ```text
 respondToContactChallenge(challengeId, choice, contactSession):
@@ -199,112 +199,112 @@ respondToContactChallenge(challengeId, choice, contactSession):
     return only the contact's own action result
 ```
 
-Các bước xác minh bên ngoài được xử lý theo kiến trúc phù hợp, tránh giữ transaction dài trong lúc chờ mạng. Khi lưu kết quả, cần kiểm tra lại trạng thái để phản hồi đến muộn không áp dụng cho yêu cầu đã hủy hoặc một quan hệ đã bị thay thế.
+External verification steps are handled under an appropriate architecture, avoiding holding long transactions while waiting on network calls. When saving results, re-check state so late responses do not apply to cancelled requests or a superseded relationship.
 
-Lần tải trang bằng `GET` không nên tự chấp thuận hoặc từ chối yêu cầu. Trình quét liên kết của email và ứng dụng có thể tự mở URL. Hành động cần một lựa chọn rõ ràng, với bảo vệ request phù hợp nếu dùng phiên cookie và cơ chế chống áp dụng lặp ở phía máy chủ.
+Loading a page via `GET` must not automatically approve or deny a request. Email and app link scanners can open URLs automatically. Actions require an explicit choice, with appropriate request protection if using cookie sessions and server-side deduplication.
 
-## 8. Thiết kế nội dung thông báo và trang xác nhận
+## 8. Designing notification content and confirmation pages
 
-### 8.1. Thông báo ban đầu chỉ đưa dữ liệu cần thiết
+### 8.1. Initial notifications provide only necessary data
 
-Một mẫu thông báo có thể là:
+A sample notification might be:
 
-> Có một yêu cầu hỗ trợ khôi phục trong phạm vi bạn đã nhận tham gia. Hãy mở ứng dụng hoặc cổng chính thức để xem chi tiết và lựa chọn. Nếu bạn không muốn tiếp tục tham gia, bạn có thể quản lý lựa chọn của mình tại đó.
+> There is a recovery assistance request within the scope you agreed to participate in. Open the official app or portal to view details and choose. If you do not want to continue participating, you can manage your preferences there.
 
-Mẫu này chỉ phù hợp khi người nhận đã được giải thích bối cảnh từ trước. Trang sau khi xác nhận quyền vẫn cần cung cấp đủ thông tin để họ biết mình đang hỗ trợ tài khoản nào và hành động có ý nghĩa gì. Một lời yêu cầu quá mơ hồ có thể khiến họ chấp thuận nhầm.
+This template is only appropriate when the recipient already had context explained in advance. The post-authorization page still needs to provide enough information for them to know which account they are assisting and what the action means. A request that is too vague can cause accidental approval.
 
-Đối với một dịch vụ nhạy cảm, tên người gửi hoặc tên miền của liên kết cũng có thể tiết lộ việc sử dụng dịch vụ. Không thể chỉ giấu tên tài khoản trong nội dung rồi tuyên bố thông báo hoàn toàn kín đáo. Những giới hạn đó cần được giải thích khi thiết lập và cân nhắc trong lựa chọn kênh.
+For a sensitive service, the sender name or link domain itself can disclose service usage. One cannot merely hide the account name in the body and claim the notification is completely discreet. Those limitations must be explained during setup and weighed when choosing channels.
 
-### 8.2. Trang contact không phải bản sao hồ sơ người dùng
+### 8.2. The contact page is not a copy of the user profile
 
-Thông tin có thể cần gồm một nhãn nhận diện đã được thiết lập phù hợp, loại hành động được yêu cầu, thời hạn và ý nghĩa của từng lựa chọn. Không cần hiển thị giấy tờ, ngày sinh, địa chỉ, lịch sử giao dịch, địa chỉ IP hoặc lý do rủi ro chi tiết của chủ tài khoản.
+Information that may be needed includes an appropriately established recognition label, type of action requested, deadline, and meaning of each choice. There is no need to display identity documents, date of birth, address, transaction history, IP addresses, or detailed risk reasons of the account owner.
 
-Các tên hoặc đoạn văn do người yêu cầu nhập không được trình bày như thông báo xác nhận của hệ thống. Cần xử lý dữ liệu hiển thị an toàn và tránh cho phép người yêu cầu chèn hướng dẫn gây hiểu lầm vào thông báo gửi contact.
+Names or text entered by the requester must not be presented as system confirmation messages. Displayed data must be handled safely, preventing the requester from injecting misleading instructions into notifications sent to contacts.
 
-Trang nhạy cảm nên tránh thành phần bên thứ ba không cần thiết, ghi lại phiên người dùng và phân tích hành vi có thể thu token hoặc nội dung. Cần kiểm soát cache, referrer và log để liên kết không lan sang những nơi ngoài phạm vi.
+Sensitive pages should avoid unnecessary third-party components, session replay, and behavioral analytics that could capture tokens or content. Cache, referrer, and logs must be controlled so links do not leak beyond scope.
 
-### 8.3. Phân biệt loại mã và quyền được chuyển tiếp
+### 8.3. Distinguish code types and forwarding permissions
 
-Có cơ chế recovery contact được thiết kế để người liên hệ nhận một mã khôi phục rồi chuyển mã đó cho người cần hỗ trợ. Nếu sản phẩm dùng cách này, phải giải thích rõ mã dành cho yêu cầu nào, mục đích gì, hiệu lực và cách sử dụng an toàn theo giao thức.
+Some recovery contact mechanisms are designed for the contact to receive a recovery code and pass that code to the person needing assistance. If a product uses this approach, it must clearly explain which request the code is for, its purpose, validity, and how to use it safely per protocol.
 
-Mã đăng nhập, OTP MFA, mật khẩu hoặc mã khôi phục của chính tài khoản contact không được coi là mã để chuyển cho người đang nhờ. Một cơ chế chuyển mã khôi phục có chủ đích không tạo quyền yêu cầu contact chia sẻ mọi bí mật xác thực của họ.
+Sign-in codes, MFA OTPs, passwords, or recovery codes of the contact's own account must not be treated as codes to pass to the requester. An intentional recovery-code forwarding mechanism does not grant permission to ask contacts to share all their own authentication secrets.
 
-Trong mô hình phản hồi trực tiếp ở phần trước, contact gửi lựa chọn cho backend; người yêu cầu không cần thu thập mã đăng nhập của contact hay yêu cầu ảnh chụp toàn bộ thông báo của họ.
+In the direct-response model in the previous section, the contact submits their choice to the backend; the requester does not need to collect the contact's sign-in codes or ask for screenshots of their entire notification.
 
-## 9. Bảo vệ lựa chọn riêng và tránh gây áp lực cho contact
+## 9. Protecting private choices and avoiding pressuring contacts
 
-Người liên hệ có thể không muốn tham gia một yêu cầu cụ thể hoặc muốn dừng vai trò hỗ trợ. Giao diện cần có cách từ chối, báo nghi ngờ và quản lý phần tham gia của chính họ theo chính sách sản phẩm.
+A contact may not want to participate in a specific request or may want to stop the assistance role. The interface needs ways to decline, report suspicion, and manage their own participation per product policy.
 
-Không nên mặc định cho người yêu cầu thấy “Mai từ chối vì không còn tin bạn” hoặc thời điểm Mai vừa mở thông báo. Có thể chỉ công bố trạng thái tiến độ ở mức được phép, chẳng hạn yêu cầu chưa đủ điều kiện hoặc cần phương án khác.
+By default, do not show the requester "Mai declined because she no longer trusts you" or the exact time Mai opened the notification. Progress status can be disclosed at a permitted level, such as the request has not met conditions yet or needs another method.
 
-Tuy nhiên, nếu chỉ có một contact, ngay cả trạng thái tổng hợp cũng có thể cho phép suy ra phần nào phản hồi. Không nên hứa rằng lựa chọn luôn ẩn danh. Cần giảm tiết lộ, giải thích giới hạn và tránh hiển thị những chi tiết không phục vụ việc hoàn thành quy trình.
+However, if there is only one contact, even an aggregate status may allow partially inferring the response. Do not promise that choices are always anonymous. Minimize disclosure, explain limitations, and avoid displaying details that do not serve completing the workflow.
 
-Contact cũng không cần biết ai khác đã đồng ý, đang chờ hay từ chối. Tự động tạo nhóm chat chứa tất cả contact vừa tiết lộ quan hệ giữa họ vừa có thể tạo áp lực đạt đủ số xác nhận.
+Contacts also do not need to know who else agreed, is pending, or declined. Automatically creating a group chat containing all contacts both exposes relationships among them and can create pressure to reach the required confirmation count.
 
-Một phản hồi từ chối không tự chứng minh người yêu cầu là kẻ gian. Tương tự, số lượng phản hồi đồng ý không mặc nhiên là các bằng chứng độc lập nếu các địa chỉ cùng bị kiểm soát, cùng thuộc một người hoặc cùng chịu tác động xã hội.
+A decline response does not automatically prove the requester is a fraudster. Similarly, the count of agreeing responses does not implicitly equal independent evidence if addresses share control, belong to one person, or face shared social pressure.
 
-Đối với người không có mạng lưới hỗ trợ an toàn, cần có những lựa chọn khôi phục phù hợp khác theo mô hình tài khoản. Không ép họ phải mời người thân hoặc tải danh bạ chỉ để sử dụng dịch vụ.
+For people without a safe support network, other recovery options appropriate to the account model are needed. Do not force them to invite relatives or upload address books just to use the service.
 
-## 10. Giới hạn quyền của nhân viên, dịch vụ gửi tin và hệ thống phân tích
+## 10. Limiting staff, messaging service, and analytics system privileges
 
-Nhân viên hỗ trợ thường cần biết một challenge đã gửi hay chưa, còn hiệu lực hay không và bước tiếp theo là gì. Họ không nhất thiết cần xem địa chỉ đầy đủ hoặc mọi quan hệ của contact.
+Support staff typically need to know whether a challenge was sent, whether it is still valid, and what the next step is. They do not necessarily need to view full addresses or all relationships of a contact.
 
-Có thể tách quyền xem thông tin định tuyến, quyền quản lý yêu cầu và quyền quyết định ngoại lệ. Việc mở dữ liệu chi tiết khi thật sự cần nên được gắn với vụ việc, lý do và dấu vết truy cập. Tài khoản hỗ trợ không được trở thành công cụ tìm quan hệ xã hội tùy ý.
+Permissions to view routing information, manage requests, and decide exceptions can be separated. Opening detailed data when genuinely needed should be tied to a case, justification, and access audit trail. Support accounts must not become arbitrary social-relationship search tools.
 
-Dịch vụ gửi thông báo chỉ nên nhận dữ liệu phục vụ gửi và xử lý vận hành tương ứng. Cần đánh giá log, webhook, thời hạn lưu và những bên tham gia vào đường gửi. Callback gửi tin thành công không phải một phản hồi đồng ý của contact.
+Notification delivery services should receive only data serving delivery and corresponding operations. Logs, webhooks, retention periods, and parties along the delivery path must be assessed. A successful message-delivery callback is not a contact's agreeing response.
 
-Log hoặc metric có thể dùng mã binding và mã sự kiện nội bộ thay vì địa chỉ hoặc tên người. Không dùng email, số điện thoại, token hoặc lời giải thích cá nhân làm nhãn metric. Một mã mờ vẫn có thể liên kết được với người thật qua bảng ánh xạ nên cần quyền truy cập phù hợp.
+Logs or metrics can use internal binding IDs and event IDs instead of addresses or names. Do not use emails, phone numbers, tokens, or personal explanations as metric labels. Even opaque IDs can be linked back to real people via mapping tables, so appropriate access controls are needed.
 
-Không dùng dữ liệu người liên hệ khôi phục để chạy gợi ý kết bạn, phân khúc quảng cáo hoặc suy luận quan hệ cho sản phẩm khác chỉ vì dữ liệu đó đã có trong hệ thống. Mỗi mục đích bổ sung cần được xem xét riêng, thay vì tự mở rộng phạm vi của một lựa chọn hỗ trợ bảo mật.
+Do not use recovery contact data to run friend suggestions, ad segmentation, or relationship inference for other products merely because the data is already in the system. Each additional purpose must be evaluated separately, rather than automatically expanding the scope of a security assistance choice.
 
-## 11. Thu hồi, hết hạn và lưu giữ dữ liệu
+## 11. Revocation, expiration, and data retention
 
-Chủ tài khoản có thể thay đổi cấu hình của mình qua quy trình được bảo vệ. Người liên hệ có thể ngừng phần tham gia của họ. Hai hành động này không trao quyền xóa quan hệ của người khác hoặc thay đổi yếu tố xác thực của tài khoản được hỗ trợ.
+The account owner can change their configuration through a protected process. The contact can stop their participation. Neither action grants permission to delete someone else's relationships or alter authentication factors of the assisted account.
 
-Khi một binding bị thu hồi, cần xử lý challenge đang chờ và biên nhận đã có theo chính sách rõ ràng. Trước khi cấp quyền khôi phục, bộ quyết định kiểm tra xem bằng chứng có còn đủ điều kiện không. Không áp dụng mọi xác nhận lịch sử vô thời hạn.
+When a binding is revoked, pending challenges and existing receipts must be handled under clear policy. Before issuing recovery authority, the decision engine checks whether the evidence remains eligible. Historical confirmations must not be applied indefinitely.
 
-Dữ liệu cần được chia theo vòng đời:
+Data should be partitioned by lifecycle:
 
-| Loại dữ liệu | Định hướng quản lý |
+| Data type | Management direction |
 | --- | --- |
-| Lời mời chưa được chấp nhận | Hết hạn, giới hạn nhắc lại và loại dữ liệu không còn cần |
-| Binding đang hoạt động | Giữ thông tin tối thiểu để thực hiện mục đích và cho các bên quản lý phần của mình |
-| Binding đã thu hồi | Ngừng dùng để gửi yêu cầu; chỉ giữ phần cần thiết trong thời hạn đã xác định |
-| Challenge đã hủy hoặc hết hạn | Không cho phản hồi mới tạo quyền; giảm dữ liệu theo vòng đời |
-| Biên nhận phục vụ quyết định | Giữ phạm vi và nguồn đủ để giải trình, không giữ toàn bộ nội dung trao đổi nếu không cần |
-| Dữ liệu chống lạm dụng | Mục đích, quyền và hạn lưu riêng; không giữ toàn bộ đồ thị vô thời hạn |
+| Unaccepted invitations | Expire, limit reminders, and remove data no longer needed |
+| Active bindings | Retain minimal info to fulfill purpose and let parties manage their part |
+| Revoked bindings | Stop using for sending requests; retain only what is needed for defined period |
+| Cancelled or expired challenges | Do not allow new responses to create privileges; minimize data per lifecycle |
+| Decision receipts | Retain scope and source sufficient for accountability, not full conversations if unneeded |
+| Anti-abuse data | Separate purpose, access, and retention; do not keep full graphs indefinitely |
 
-Xóa một bản ghi giao diện chưa bảo đảm địa chỉ biến mất khỏi hàng đợi, nhà cung cấp gửi tin, log hoặc backup. Cần xác định phạm vi thực tế và tránh tuyên bố đã xóa mọi bản sao khi còn những phần chưa được xử lý.
+Deleting a UI record does not guarantee the address disappears from queues, messaging providers, logs, or backups. Real scope must be determined and claims of deleting all copies avoided when parts remain unhandled.
 
-Hệ thống không thể xóa một email mà người nhận đã lưu ngoài phạm vi kiểm soát. OWASP nhấn mạnh việc giải thích rõ những giới hạn bảo vệ để người dùng có thể lựa chọn dựa trên thông tin đúng. Trong ngữ cảnh này, không nên hứa rằng thu hồi vai trò sẽ làm mọi thông báo đã nhận biến mất. [OWASP User Privacy Protection — Honesty & Transparency](https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html#honesty--transparency).
+The system cannot delete an email the recipient saved outside its control. OWASP emphasizes clearly explaining protection limits so users can make informed choices. In this context, do not promise that revoking a role makes all previously received notifications disappear. [OWASP User Privacy Protection — Honesty & Transparency](https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html#honesty--transparency).
 
-## 12. Chống dò tìm và quấy rối qua yêu cầu liên hệ
+## 12. Preventing enumeration and harassment via contact requests
 
-Chức năng liên hệ có thể bị lạm dụng để gửi nhiều tin, thử xem một địa chỉ có được đăng ký hay không hoặc buộc người khác phản hồi. Cần giới hạn theo nhiều chiều: yêu cầu, tài khoản mục tiêu, người gửi, binding và đích nhận phù hợp với thiết kế.
+Contact features can be abused to send many messages, probe whether an address is registered, or pressure others to respond. Limits are needed across multiple dimensions: request, target account, sender, binding, and destination as appropriate to the design.
 
-Đổi trình duyệt, tạo yêu cầu mới hoặc chuyển kênh không nên đặt lại mọi giới hạn. Tuy nhiên, chỉ khóa tài khoản mục tiêu khi có nhiều yêu cầu từ người ngoài có thể trở thành cách gây gián đoạn cho nạn nhân. Hạn chế cần gắn đúng hành vi đang bị lạm dụng.
+Switching browsers, creating a new request, or changing channels should not reset all limits. However, locking the target account solely because of many requests from outsiders can become a way to disrupt the victim. Restrictions must target the actual abusive behavior.
 
-Người liên hệ nên có cách ngừng lời mời hoặc yêu cầu không mong muốn mà không cần cung cấp thêm dữ liệu nhạy cảm. Nếu contact báo nghi ngờ, hệ thống có thể đưa thông tin đó vào quy trình rủi ro phù hợp, nhưng không công bố nguyên nội dung riêng cho người yêu cầu.
+Contacts should have a way to stop unwanted invitations or requests without providing additional sensitive data. If a contact reports suspicion, the system can feed that info into an appropriate risk workflow, without disclosing the raw private report to the requester.
 
-Các API trước khi đủ quyền cần tránh phân biệt công khai địa chỉ không tồn tại, chưa chấp nhận, đã thu hồi hoặc thuộc một quan hệ khác. Nội dung, thời gian phản hồi và các thông báo ngoài băng đều cần được cân nhắc vì có thể tạo tín hiệu suy ra trạng thái.
+Pre-authorization APIs should avoid publicly distinguishing non-existent, unaccepted, revoked, or differently bound addresses. Response content, timing, and out-of-band notifications must all be considered because they can create state-inference signals.
 
-Việc gửi thông báo cũng là một tác động bên ngoài có thể làm lộ sự kiện. Vì vậy, không nên tự động gửi tới toàn bộ danh bạ ngay khi một người nhập email tài khoản. Backend chỉ kích hoạt thông báo khi yêu cầu và nhánh khôi phục đáp ứng điều kiện đã xác định.
+Sending notifications is also an external side effect that can leak events. Therefore, do not automatically send to the entire contact list as soon as someone enters an account email. The backend only triggers notifications when the request and recovery branch meet defined conditions.
 
-Nếu không thể dùng phương án contact vì kênh không an toàn, người liên hệ rút lui hoặc thiếu bằng chứng, hệ thống cần chuyển sang phương án khác được cho phép hoặc giữ trạng thái chưa đủ điều kiện. Không bù bằng cách công bố thêm thông tin cá nhân hoặc giảm yêu cầu sở hữu tài khoản.
+If the contact option cannot be used due to an insecure channel, contact withdrawal, or missing evidence, the system must switch to another permitted method or remain in an ineligible state. Do not compensate by disclosing more personal info or lowering account ownership requirements.
 
-## 13. Ví dụ ranh giới thông tin trong một yêu cầu
+## 13. Example of information boundaries in a request
 
-Linh đã thiết lập Mai làm người liên hệ khôi phục trước khi mất điện thoại MFA. Mai đã được giải thích phạm vi và nhận lời theo quy trình của sản phẩm. Tài khoản có thể có những contact khác, nhưng Mai không cần biết danh sách đó.
+Linh set up Mai as a recovery contact before losing her MFA phone. Mai had the scope explained and accepted per product workflow. The account may have other contacts, but Mai does not need to see that list.
 
-Khi có yêu cầu khôi phục, luồng minh họa được xử lý như sau:
+When a recovery request occurs, the illustrative flow proceeds as follows:
 
-1. Backend xác định yêu cầu và nhánh contact đủ điều kiện; người đang xin khôi phục không nhận toàn bộ danh sách địa chỉ.
-2. Dịch vụ gửi thông báo cho Mai chỉ nhận thông tin định tuyến cùng nội dung tối thiểu. Tin nhắn không chứa hồ sơ, OTP đăng nhập của Mai hoặc dữ liệu giao dịch của Linh.
-3. Mai xác nhận quyền truy cập challenge qua cơ chế phù hợp rồi xem thông tin đủ để nhận biết đối tượng và hành động đang được yêu cầu.
-4. Mai gửi lựa chọn. Backend kiểm tra binding, lần thử và thời hạn; việc mở link trước đó không được tính là chấp thuận.
-5. Bộ quyết định sử dụng biên nhận theo chính sách, cùng những bằng chứng khác nếu cần. Mai không trực tiếp đặt mật khẩu hoặc nhận phiên đăng nhập của Linh.
-6. Người yêu cầu chỉ nhận tiến độ được phép; không nhận thời điểm Mai đọc, lý do riêng hoặc kết quả của từng contact khác.
-7. Nếu Mai ngừng tham gia trước khi quyết định được áp dụng, backend xử lý hiệu lực bằng chứng theo chính sách hiện tại. Một callback cũ không tự khôi phục binding đã bị thu hồi.
-8. Sau khi kết thúc, challenge, thông tin định tuyến và biên nhận tiếp tục theo vòng đời riêng đã xác định; dữ liệu không được chuyển sang mục đích tìm bạn hoặc quảng cáo.
+1. The backend identifies the request and eligible contact branch; the person requesting recovery does not receive the full list of addresses.
+2. The notification service for Mai receives only routing info and minimal content. The message contains no profile, Mai's sign-in OTPs, or Linh's transaction data.
+3. Mai confirms challenge access via the appropriate mechanism and views enough info to recognize the subject and action requested.
+4. Mai submits a choice. The backend checks binding, attempt, and expiration; opening the link earlier is not counted as acceptance.
+5. The decision engine uses the receipt per policy, together with other evidence if needed. Mai does not directly set a password or receive Linh's sign-in session.
+6. The requester receives only permitted progress; they do not receive when Mai read it, private reasons, or individual results of other contacts.
+7. If Mai stops participating before the decision is applied, the backend evaluates evidence validity under current policy. An old callback does not automatically restore a revoked binding.
+8. After completion, the challenge, routing info, and receipt follow their own defined lifecycles; data is not repurposed for friend finding or advertising.
 
-Nếu người tấn công chỉ biết email của Linh, họ không được dùng giao diện để tra xem Mai có phải contact hay không. Nếu họ tự nhập một địa chỉ khác trong lúc khôi phục, địa chỉ mới không trở thành binding đủ điều kiện. Nếu Mai không muốn tiếp tục hỗ trợ, hệ thống xử lý lựa chọn đó mà không trao cho Mai quyền quản lý tài khoản của Linh hoặc trao cho người yêu cầu quyền đọc thêm dữ liệu riêng của Mai.
+If an attacker only knows Linh's email, they cannot use the UI to look up whether Mai is a contact. If they enter another address during recovery, the new address does not become an eligible binding. If Mai no longer wants to assist, the system processes that choice without granting Mai authority to manage Linh's account or granting the requester permission to read more of Mai's private data.

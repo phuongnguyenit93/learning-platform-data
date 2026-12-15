@@ -1,41 +1,41 @@
-# PII trong dataset
+# PII in Datasets
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Giải thích **PII (Personally Identifiable Information)** và phân biệt **định danh trực tiếp, định danh gián tiếp, quasi-identifier, dữ liệu nhạy cảm, dữ liệu dẫn xuất và bí mật xác thực** trong môi trường analytics và AI.
-- Nhận diện PII ở mức **dataset, cột, dòng, giá trị tự do, metadata và kết quả suy luận**, kể cả khi dataset không chứa họ tên hoặc email rõ ràng.
-- Thiết kế **data inventory, lineage, classification và purpose binding** cho các bước ingestion, ETL/ELT, data lake, warehouse, BI, notebook, feature store, training/evaluation dataset, vector store, model artifacts và exports.
-- Áp dụng **data minimization**: loại cột không cần, hạn chế dòng, giới hạn khoảng thời gian, giảm độ chính xác, tổng hợp, tránh join không có mục đích, giảm bản sao và thay dữ liệu thật bằng synthetic khi phù hợp.
-- Phân biệt **masking, redaction, pseudonymization, tokenization, hashing/HMAC, aggregation, anonymization và differential privacy** cùng những giới hạn bảo vệ thực tế.
-- Xác định các rủi ro **re-identification, linkage, membership inference, model inversion, memorization, attribute inference** và suy luận từ nhóm nhỏ/kết quả truy vấn.
-- Thiết kế **dataset access contract** theo principal, tenant, purpose, region, dataset version, trường, hàng, thao tác, thời hạn và recipient; áp dụng RBAC/ABAC và kiểm soát cả các bản đã export.
-- Thiết kế **retention, deletion, correction, reclassification và downstream propagation** khi dữ liệu nguồn thay đổi hoặc hết mục đích, không tự tuyên bố model đã “quên” nếu thiếu bằng chứng.
-- Viết ví dụ minh họa **SQL, Python, YAML, JSON Schema**, kiểm thử synthetic canary, kiểm tra schema drift, train/test leakage và cross-tenant exposure.
-- Lập **audit/evidence, incident response, metrics và checklist** để xử lý PII trong pipeline analytics/AI từ đầu đến cuối.
+- Explain **PII (Personally Identifiable Information)** and distinguish **direct identifiers, indirect identifiers, quasi-identifiers, sensitive data, derived data, and authentication secrets** in analytics and AI environments.
+- Identify PII at the **dataset, column, row, free-text, metadata, and inference-output** levels, even when a dataset does not contain explicit names or emails.
+- Design **data inventory, lineage, classification, and purpose binding** across ingestion, ETL/ELT, data lakes, warehouses, BI, notebooks, feature stores, training/evaluation datasets, vector stores, model artifacts, and exports.
+- Apply **data minimization**: drop unnecessary columns, restrict rows, limit time windows, coarsen precision, aggregate, avoid purposeless joins, reduce copies, and replace real data with synthetic data when appropriate.
+- Distinguish **masking, redaction, pseudonymization, tokenization, hashing/HMAC, aggregation, anonymization, and differential privacy**, along with their practical protection limits.
+- Identify risks of **re-identification, linkage, membership inference, model inversion, memorization, attribute inference**, and inference from small groups or query results.
+- Design a **dataset access contract** by principal, tenant, purpose, region, dataset version, fields, rows, operations, duration, and recipient; apply RBAC/ABAC and control exported copies as well.
+- Design **retention, deletion, correction, reclassification, and downstream propagation** when source data changes or its purpose ends, without claiming a model has "forgotten" when lacking evidence.
+- Write illustrative **SQL, Python, YAML, and JSON Schema** examples, synthetic canary tests, schema drift checks, and train/test leakage and cross-tenant exposure checks.
+- Build **audit/evidence, incident response, metrics, and checklists** to handle PII in analytics/AI pipelines end-to-end.
 
-Bài thuộc chương **Analytics và AI**, trong mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mô-đun tập trung thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm tới purpose và phạm vi chia sẻ; áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời. Với dataset phục vụ analytics/AI, rủi ro không dừng ở việc lưu hồ sơ gốc: **join, feature engineering, embedding, báo cáo, notebook và mô hình có thể tạo ra bản dẫn xuất hoặc tín hiệu nhận diện mới**. Vì vậy cần quản trị cả **dữ liệu gốc, dữ liệu biến đổi, người truy cập và vòng đời đầu ra**.
+This lesson belongs to the **Analytics and AI** chapter in the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on designing data classification and minimization policies from inventory and sensitivity labeling to purpose and sharing scope; applying masking, collection restriction, retention, data deletion, and protection of logs, copies, and test data across the entire lifecycle. For datasets serving analytics/AI, risk does not stop at storing raw records: **joins, feature engineering, embeddings, reports, notebooks, and models can create derived copies or new identifying signals**. Therefore, governance must cover **raw data, transformed data, consumers/accessors, and output lifecycles**.
 
-## 1. Dataset có PII là gì?
+## 1. What Is a Dataset Containing PII?
 
-**Dataset** là tập dữ liệu được quản lý như một tài sản: có schema, định danh, phiên bản, nguồn, owner, purpose, quyền truy cập, nơi lưu, thời hạn giữ và các bản sao/dẫn xuất. Nó có thể là:
+A **dataset** is a collection of data managed as an asset: it has a schema, identifier, version, source, owner, purpose, access permissions, storage location, retention period, and copies/derivatives. It may be:
 
-- Bảng quan hệ hoặc view trong data warehouse.
-- File CSV/JSON/Parquet/Avro trong data lake.
-- Dataframe trong notebook hoặc memory của một job.
-- Tập sự kiện clickstream, telemetry hoặc support tickets.
-- Feature table, feature vectors hoặc training examples.
-- Tập test/evaluation/prompt-response của AI.
-- Embeddings, vector index, RAG chunks, retrieval metadata.
-- Report, dashboard, bảng tổng hợp hoặc model output.
-- Một archive, snapshot hoặc dataset ở nhà cung cấp bên ngoài.
+- A relational table or view in a data warehouse.
+- A CSV/JSON/Parquet/Avro file in a data lake.
+- A dataframe in a notebook or in the memory of a job.
+- A collection of clickstream events, telemetry, or support tickets.
+- A feature table, feature vectors, or training examples.
+- An AI test/evaluation/prompt-response dataset.
+- Embeddings, vector index, RAG chunks, or retrieval metadata.
+- A report, dashboard, summary table, or model output.
+- An archive, snapshot, or dataset at an external provider.
 
-Dataset được xem là **có PII** khi chứa thông tin có thể nhận diện hoặc liên kết tới cá nhân theo ngữ cảnh và dữ liệu sẵn có, không chỉ khi có cột tên `full_name` hay `email`.
+A dataset is considered **to contain PII** when it holds information that can identify or link to an individual given the context and available data, not only when it has columns named `full_name` or `email`.
 
-### Ví dụ
+### Example
 
-Giả sử bảng:
+Consider the table:
 
 | record_ref | city | age | visit_time | purchase_category |
 | --- | --- | --- | --- | --- |
@@ -43,59 +43,59 @@ Giả sử bảng:
 | r-02 | C1 | 29 | 2026-11-21 09:10 | grocery |
 | r-03 | C2 | 47 | 2026-11-22 18:30 | transport |
 
-Không có tên, số điện thoại hay email. Tuy nhiên, **thành phố + tuổi + thời điểm chi tiết + hành vi hiếm** có thể liên kết với dữ liệu bên ngoài hoặc hệ nguồn, đặc biệt khi một nhóm rất nhỏ. Dataset không tự trở thành anonymous chỉ vì đã loại bỏ cột `customer_id`.
+There is no name, phone number, or email. However, **city + age + detailed timestamp + rare behavior** can be linked with external data or the source system, especially when a group is very small. A dataset does not automatically become anonymous simply because the `customer_id` column was removed.
 
-## 2. Phân biệt PII trực tiếp, gián tiếp và dữ liệu suy ra
+## 2. Distinguishing Direct PII, Indirect PII, and Inferred Data
 
-| Nhóm | Ví dụ | Đánh giá |
+| Category | Examples | Assessment |
 | --- | --- | --- |
-| **Direct identifier** | Họ tên kèm ngữ cảnh, email, số điện thoại, số giấy tờ | Có thể định danh trực tiếp |
-| **Pseudonymous identifier** | customer_ref, token, loyalty ID, device ID | Có thể tra mapping hoặc liên kết qua các bảng |
-| **Quasi-identifier** | Tuổi, nghề, mã vùng, thời điểm, vị trí | Kết hợp nhiều thuộc tính có thể nhận diện |
-| **Sensitive attribute** | Tình trạng sức khỏe, hành vi tài chính, nội dung riêng tư | Rủi ro cao khi liên kết tới người |
-| **Free text/unstructured** | Support note, search query, OCR, prompt | Có thể chứa PII không nằm trong schema |
-| **Biometric/location signal** | Ảnh khuôn mặt, voice embedding, tọa độ chi tiết | Có thể nhận diện hoặc theo dõi |
-| **Derived features** | Risk score, churn prediction, purchase embeddings | Có thể liên kết người hoặc tiết lộ thuộc tính |
-| **Graph relationships** | Quan hệ liên hệ, giao dịch, household | Có thể nhận diện qua cấu trúc dù thiếu tên |
-| **Model/evaluation output** | Dự đoán, ranking, explanation, memorized text | Có thể lộ nội dung từ training/eval |
-| **Secrets** | API keys, session tokens, passwords | Không nhất thiết là PII nhưng phải được loại hoặc bảo vệ riêng |
+| **Direct identifier** | Full name with context, email, phone number, ID document number | Can identify directly |
+| **Pseudonymous identifier** | customer_ref, token, loyalty ID, device ID | Can look up mappings or link across tables |
+| **Quasi-identifier** | Age, occupation, postal/area code, timestamp, location | Combining multiple attributes can identify |
+| **Sensitive attribute** | Health status, financial behavior, private content | High risk when linked to a person |
+| **Free text/unstructured** | Support note, search query, OCR, prompt | May contain PII outside the schema |
+| **Biometric/location signal** | Facial image, voice embedding, precise coordinates | Can identify or track |
+| **Derived features** | Risk score, churn prediction, purchase embeddings | Can link to a person or reveal attributes |
+| **Graph relationships** | Contact, transaction, or household relationships | Can identify through structure even without names |
+| **Model/evaluation output** | Predictions, rankings, explanations, memorized text | May leak content from training/eval |
+| **Secrets** | API keys, session tokens, passwords | Not necessarily PII, but must be excluded or protected separately |
 
-### PII là khái niệm có ngữ cảnh
+### PII Is a Context-Dependent Concept
 
-Một mã `subject-7QK` vô nghĩa với người ngoài có thể vẫn là PII khi hệ feature store giữ bảng ánh xạ `subject_ref → customer account`. Một tọa độ thưa thớt có thể trở thành định danh nếu kết hợp với thời gian và dữ liệu công khai. Ngược lại, **không phải bất kỳ số nguyên nào cũng là PII**; cần xem khả năng liên kết, mục đích, chủ thể và dữ liệu khác mà tác nhân có thể tiếp cận.
+An opaque code `subject-7QK` meaningless to outsiders can still be PII when the feature store holds a `subject_ref -> customer account` mapping table. Sparse coordinates can become an identifier when combined with time and public data. Conversely, **not every integer is PII**; linkability, purpose, subjects, and other data accessible to actors must be examined.
 
-Trong tài liệu này, **PII** là thuật ngữ kỹ thuật tổng quát; phạm vi “dữ liệu cá nhân” hoặc dữ liệu nhạy cảm phải được đối chiếu với quy định, hợp đồng và chính sách áp dụng, không suy ra một danh sách pháp lý duy nhất cho mọi nơi.
+In this document, **PII** is a general technical term; the scope of "personal data" or sensitive data must be checked against applicable regulations, contracts, and policies rather than inferring a single legal list for every context.
 
-## 3. Vì sao analytics và AI làm tăng rủi ro PII?
+## 3. Why Do Analytics and AI Increase PII Risk?
 
-Một database nghiệp vụ có thể giới hạn API chỉ trả ba trường, nhưng pipeline analytics có xu hướng sao chép nhiều bảng, hợp nhất, giữ lịch sử và mở quyền cho SQL/notebook.
+An operational database might restrict an API to returning three fields, but analytics pipelines tend to copy many tables, consolidate them, retain history, and open access for SQL/notebooks.
 
-Những cơ chế làm tăng rủi ro:
+Mechanisms that increase risk:
 
-1. **Data replication:** raw data sang lake, warehouse, dev/staging và BI.
-2. **Schema widening:** ETL dùng `SELECT *` hoặc dump toàn JSON payload.
-3. **Join/linkage:** nhiều bảng riêng lẻ ít nhạy cảm trở thành tập dễ nhận diện.
-4. **Historical snapshots:** dữ liệu đã xóa ở nguồn vẫn có trong snapshot.
-5. **Feature engineering:** sinh các thuộc tính có khả năng suy luận về cá nhân.
-6. **Notebook outputs:** dataframe preview, HTML, checkpoint và artifact lưu raw.
-7. **Training/evaluation copies:** dữ liệu được đóng gói thành dataset version mới.
-8. **Provider egress:** input đi tới dịch vụ label, model, embedding hoặc analytics.
-9. **RAG/vector stores:** text chunk và metadata vẫn có thể truy xuất.
-10. **Model-related leakage:** memorization, inference hoặc debug traces.
-11. **BI small groups:** aggregate tiết lộ thông tin nhóm có rất ít người.
-12. **Exports:** CSV/PDF/Parquet tải xuống thường vượt kiểm soát read-time.
+1. **Data replication:** raw data copied to lake, warehouse, dev/staging, and BI.
+2. **Schema widening:** ETL using `SELECT *` or dumping entire JSON payloads.
+3. **Join/linkage:** multiple individually low-sensitivity tables combine into an easily identifiable set.
+4. **Historical snapshots:** data deleted at the source still persists in snapshots.
+5. **Feature engineering:** generating attributes capable of inferring facts about individuals.
+6. **Notebook outputs:** dataframe previews, HTML, checkpoints, and artifacts storing raw data.
+7. **Training/evaluation copies:** data packaged into new dataset versions.
+8. **Provider egress:** inputs sent to labeling, model, embedding, or analytics services.
+9. **RAG/vector stores:** text chunks and metadata remain retrievable.
+10. **Model-related leakage:** memorization, inference, or debug traces.
+11. **BI small groups:** aggregates revealing information about groups with very few people.
+12. **Exports:** downloaded CSV/PDF/Parquet files often bypass read-time controls.
 
-### Một ví dụ điển hình
+### A Typical Example
 
-Team muốn đo “thời gian xử lý xác minh giấy tờ trung bình theo ngày”, nhưng sao chép toàn ảnh giấy tờ, OCR text, tên, email và prompt vào data lake. Phần lớn những trường đó **không cần** cho KPI này. Dataset analytics phù hợp có thể chỉ cần `day`, `verification_stage`, `duration_bucket` và số lượng, kèm kiểm tra nguy cơ suy luận từ nhóm nhỏ.
+A team wants to measure "average document verification processing time per day," yet copies full document images, OCR text, names, emails, and prompts into the data lake. Most of those fields are **unnecessary** for this KPI. An appropriate analytics dataset might only need `day`, `verification_stage`, `duration_bucket`, and counts, paired with checks for small-group inference risk.
 
-**Câu hỏi đầu tiên không phải “mask email thế nào?” mà là “vì sao email phải vào dataset?”**
+**The first question is not "how do we mask email?" but "why does email need to enter the dataset at all?"**
 
-## 4. Vòng đời PII qua analytics và AI
+## 4. PII Lifecycle Through Analytics and AI
 
 ```mermaid
 flowchart TD
-  SRC["Ứng dụng nguồn: hồ sơ, ticket, tài liệu"] --> ING["Ingest / CDC / batch / events"]
+  SRC["Source application: profiles, tickets, documents"] --> ING["Ingest / CDC / batch / events"]
   ING --> RAW["Raw/landing zone"]
   RAW --> CUR["Curation: projection, filtering, minimization"]
   CUR --> WH["Warehouse / BI"]
@@ -126,74 +126,74 @@ flowchart TD
   DEL -.-> BACK
 ```
 
-**Mỗi mũi tên tạo bản sao, thay đổi quyền hoặc biến đổi nội dung cần được xem xét.** Nếu một bản không còn liên kết với nguồn, sau này rất khó xử lý correction, retention hoặc deletion theo phạm vi.
+**Every arrow that creates a copy, changes permissions, or transforms content needs review.** If a copy loses its link to the source, handling scoped correction, retention, or deletion later becomes very difficult.
 
-### Một asset inventory tối thiểu
+### A Minimum Asset Inventory
 
-| Field | Vai trò |
+| Field | Role |
 | --- | --- |
-| `dataset_ref`, `dataset_version` | Tập dữ liệu và revision |
-| `owner_ref`, `steward_ref` | Trách nhiệm chính sách và kỹ thuật |
-| `source_asset_refs` | Hệ nguồn và versions |
-| `processing_activity_ref` | Purpose chính xác |
-| `classification_ref` | Nhãn dữ liệu/nhạy cảm |
-| `field_classification_map_ref` | Nhãn tới từng field/feature |
-| `subject_scope_ref`, `tenant_scope_ref` | Phạm vi chủ thể/tenant |
-| `schema_contract_ref` | Schema được duyệt |
-| `transformation_version` | Cách sinh dataset |
-| `recipient_refs` | Kho/vender/người nhận tiếp theo |
+| `dataset_ref`, `dataset_version` | Dataset and revision |
+| `owner_ref`, `steward_ref` | Policy and technical accountability |
+| `source_asset_refs` | Source systems and versions |
+| `processing_activity_ref` | Exact purpose |
+| `classification_ref` | Data/sensitivity label |
+| `field_classification_map_ref` | Labels mapped down to each field/feature |
+| `subject_scope_ref`, `tenant_scope_ref` | Subject/tenant scope |
+| `schema_contract_ref` | Approved schema |
+| `transformation_version` | How the dataset is generated |
+| `recipient_refs` | Downstream stores/vendors/recipients |
 | `storage_location_refs` | Region, lake, bucket, warehouse |
-| `retention_policy_ref` | Trigger, thời hạn và hold |
-| `deletion_lineage_ref` | Các bản dẫn xuất phải đối soát |
+| `retention_policy_ref` | Trigger, duration, and holds |
+| `deletion_lineage_ref` | Derived copies requiring reconciliation |
 | `access_policy_ref` | Read/export/train/infer entitlement |
-| `last_verified_at` | Mốc kiểm chứng |
+| `last_verified_at` | Verification timestamp |
 
-Một ID “ẩn danh” trong inventory vẫn có thể giúp liên kết subject. Registry phải có quyền/retention riêng và không chứa raw hồ sơ chỉ để tiện tra cứu.
+Even an "anonymous" ID in an inventory can still help link subjects. The registry must have its own permissions and retention, and must not contain raw records merely for convenient lookup.
 
-## 5. Câu hỏi thiết kế trước khi tạo dataset
+## 5. Design Questions Before Creating a Dataset
 
-Trước khi chạy một job phân tích/AI, trả lời:
+Before running an analytics/AI job, answer:
 
-1. **Business question:** cần giải quyết vấn đề nào, metric/ML outcome nào?
-2. **Purpose:** có được phê duyệt cho nhóm dữ liệu và hành vi này không?
-3. **Need-to-have fields:** từng cột cần thiết thế nào?
-4. **Rows/subjects:** cần dữ liệu của ai, tenants nào?
-5. **Time window:** cần bao nhiêu lịch sử, tại granularity nào?
-6. **Output:** aggregate/statistic, prediction hay bản cấp cá nhân?
-7. **Destination:** xử lý nội bộ hay export qua AI/analytics provider?
-8. **Access:** ai được query, train, export, debug, download?
-9. **Derived copies:** notebook, feature store, cache, artifacts sinh ra ở đâu?
-10. **Retention:** dataset và mỗi bản copy hết hạn theo sự kiện nào?
-11. **Revoke/delete/correction:** khi nguồn đổi, xử lý version cũ ra sao?
-12. **Evidence:** chứng minh đúng field/row/scope bằng cách nào?
+1. **Business question:** what problem needs solving, what metric or ML outcome is targeted?
+2. **Purpose:** is it approved for this data category and processing activity?
+3. **Need-to-have fields:** why is each column necessary?
+4. **Rows/subjects:** whose data and which tenants are needed?
+5. **Time window:** how much history is needed, and at what granularity?
+6. **Output:** aggregate/statistic, prediction, or individual-level records?
+7. **Destination:** processed internally or exported to an AI/analytics provider?
+8. **Access:** who may query, train, export, debug, or download?
+9. **Derived copies:** where are notebooks, feature stores, caches, and artifacts generated?
+10. **Retention:** upon what event do the dataset and each copy expire?
+11. **Revoke/delete/correction:** when the source changes, how are older versions handled?
+12. **Evidence:** how is adherence to the right fields, rows, and scope proven?
 
-### Ví dụ bài toán KPI
+### KPI Problem Example
 
-**Yêu cầu:** đo tỷ lệ hồ sơ xác minh hoàn tất mỗi ngày theo kênh.
+**Requirement:** measure daily completed verification rate by channel.
 
-**Không nên bắt đầu:** export bảng người dùng `SELECT *` cộng ảnh và OCR.
+**Do not start with:** exporting the user table via `SELECT *` plus images and OCR.
 
-**Có thể bắt đầu:** dataset aggregate từ event trạng thái, `day`, `channel_code`, `total_cases`, `verified_cases`, có kiểm soát nhóm nhỏ, tenant và processing purpose. Nếu cần phân tích từng hồ sơ để sửa lỗi, tạo **workflow truy cập hạn chế riêng**, không mở rộng dataset KPI cho tất cả analyst.
+**Better starting point:** an aggregated dataset from status events with `day`, `channel_code`, `total_cases`, and `verified_cases`, with controls for small groups, tenants, and processing purpose. If analyzing individual cases is required for debugging, create a **separate restricted-access workflow**, rather than expanding the KPI dataset for all analysts.
 
-## 6. Thiết kế phân loại dữ liệu ở mức cột, hàng và tập
+## 6. Designing Data Classification at Column, Row, and Dataset Levels
 
-Dataset có thể chứa hỗn hợp:
+A dataset can contain a mixture:
 
-- Cột `country_code` tương đối ít nhạy cảm trong một số ngữ cảnh.
-- Cột `email` là định danh trực tiếp.
-- Cột `customer_ref` là pseudonymous link.
-- Cột `complaint_text` có thể chứa bệnh án hoặc số giấy tờ.
-- Cột `risk_score` là inferred attribute có thể gây ảnh hưởng cá nhân.
-- Một dòng kết hợp nhiều features trở nên dễ nhận diện.
-- Một bảng tổng hợp ở cấp huyện có nhóm chỉ một cá nhân.
+- Column `country_code` is relatively low-sensitivity in some contexts.
+- Column `email` is a direct identifier.
+- Column `customer_ref` is a pseudonymous link.
+- Column `complaint_text` may contain medical records or document numbers.
+- Column `risk_score` is an inferred attribute that can impact an individual.
+- A row combining multiple features becomes easily identifiable.
+- A district-level summary table may contain a group with only one individual.
 
-### Quy tắc phân loại
+### Classification Rules
 
-**Classification của dataset không chỉ là “max nhãn của tên cột”.** Cần xem nội dung thực, dòng/nhóm, tính liên kết, mapping có sẵn, mục đích và recipient. Một bảng chỉ chứa số liệu tổng hợp vẫn có nguy cơ **disclosure bởi small cells**.
+**Dataset classification is not merely "the max label of column names."** Actual content, rows/groups, linkability, available mappings, purpose, and recipients must all be evaluated. Even a table containing only aggregate numbers carries risk of **disclosure via small cells**.
 
-| Tầng | Ví dụ nhãn/quy tắc | Control |
+| Layer | Example label/rule | Control |
 | --- | --- | --- |
-| Source asset | `RESTRICTED_IDENTITY` | Giới hạn ingestion/use |
+| Source asset | `RESTRICTED_IDENTITY` | Restrict ingestion/use |
 | Column | `DIRECT_IDENTIFIER` | Omit/mask/restrict |
 | Row | Tenant/subject entitlement | Row-level filtering |
 | Derived feature | `INFERRED_SENSITIVE` | Reclassification, purpose-bound access |
@@ -201,64 +201,64 @@ Dataset có thể chứa hỗn hợp:
 | Output | `AGGREGATED_REVIEW_REQUIRED` | Small-group disclosure checks |
 | Model output | `PERSON_LEVEL_PREDICTION` | Inference authorization, logging policy |
 
-**Nếu classification thay đổi ở nguồn, không tự giả định mọi bản train/eval/cache đã cập nhật.** Cần events, lineage và verification theo từng target.
+**If classification changes at the source, do not assume every training/eval/cache copy has updated.** Events, lineage, and per-target verification are required.
 
-## 7. Purpose binding và nguyên tắc dùng đúng mục đích
+## 7. Purpose Binding and the Principle of Purpose-Bound Use
 
-Một dataset “hợp lệ để báo cáo vận hành” không mặc nhiên hợp lệ cho:
+A dataset "valid for operational reporting" is not automatically valid for:
 
-- Huấn luyện mô hình dự đoán hành vi cá nhân.
-- Chia sẻ cho một processor mới.
-- Dùng thử một foundation model bên ngoài.
-- Tạo một biểu đồ công khai có nhóm nhỏ.
-- Gắn identity với quảng cáo/cá nhân hóa.
-- Lưu mãi trong notebook debug.
-- Chạy mô hình chấm điểm có tác động tới một cá nhân.
+- Training a model to predict individual behavior.
+- Sharing with a new processor.
+- Trying out an external foundation model.
+- Creating a public chart containing small groups.
+- Linking identity with advertising/personalization.
+- Keeping indefinitely in debug notebooks.
+- Running a scoring model that impacts an individual.
 
-**Purpose binding** nên thể hiện bằng reference tới processing activity được duyệt, allowed operations và recipients. Quyết định dùng dữ liệu phải dựa trên căn cứ áp dụng, chính sách tổ chức và review có thẩm quyền; không tự giả định “dùng cho analytics/AI” là mục đích đủ cụ thể.
+**Purpose binding** should be expressed via references to an approved processing activity, allowed operations, and recipients. Decisions to use data must rely on applicable legal/policy grounds, organizational policy, and competent review; do not assume "for analytics/AI" is a sufficiently specific purpose.
 
-### Ví dụ decision matrix
+### Example Decision Matrix
 
-| Yêu cầu | Quyết định có thể phù hợp |
+| Request | Potentially appropriate decision |
 | --- | --- |
-| Tính số ca hoàn tất theo ngày | Cho phép aggregate có kiểm nhóm nhỏ |
-| Dò lỗi của một case cụ thể | Truy cập có phân quyền, audit và thời hạn |
-| Export raw PII cho đội phân tích không có need-to-know | Từ chối hoặc thiết kế lại |
-| Dùng dataset KPI để train model cá nhân mới | Review mục đích/căn cứ, không tái dùng mặc định |
-| Chuyển training data sang vendor chưa duyệt | Chặn tới khi có contract/security/privacy review |
-| Giữ snapshot raw vô hạn để “nghiên cứu sau” | Không phù hợp nếu thiếu purpose và retention |
-| Dùng synthetic fixtures để test pipeline | Ưu tiên khi đáp ứng yêu cầu kiểm thử |
+| Compute daily completed case counts | Allow aggregation with small-group checks |
+| Debug a specific case | Role-authorized, audited, time-bound access |
+| Export raw PII to analysts without need-to-know | Deny or redesign |
+| Use KPI dataset to train a new individual-level model | Review purpose/basis, do not reuse by default |
+| Transfer training data to an unapproved vendor | Block until contract/security/privacy review completes |
+| Keep raw snapshots indefinitely for "future research" | Inappropriate without purpose and retention |
+| Use synthetic fixtures to test pipelines | Prefer when meeting testing requirements |
 
-## 8. Lọc dữ liệu trước khi copy vào lake/warehouse
+## 8. Filtering Data Before Copying Into Lake/Warehouse
 
-Trong kiến trúc batch/ETL, hạn chế **từ nơi gần nguồn nhất**:
+In batch/ETL architectures, minimize **as close to the source as possible**:
 
-1. Xác định fields allowlist theo use case.
-2. Chọn rows/tenants đã được duyệt.
-3. Chọn event-time window.
-4. Loại free-text/image nếu không cần.
-5. Giảm độ chính xác của timestamp/vị trí/tuổi khi phù hợp.
-6. Không mang secret/authentication data vào landing zone.
-7. Giữ version/lineage metadata cần thiết ở vùng hạn chế, không kèm raw.
-8. Xác minh output schema và field counts.
-9. Đảm bảo sink/processor/region được duyệt.
-10. Dọn bản trung gian của job theo TTL riêng.
+1. Define a fields allowlist per use case.
+2. Select only approved rows/tenants.
+3. Select the event-time window.
+4. Exclude free text/images if unneeded.
+5. Coarsen precision of timestamps, locations, or ages when appropriate.
+6. Never bring secrets or authentication data into the landing zone.
+7. Keep required version/lineage metadata in a restricted area without raw payloads.
+8. Verify output schema and field counts.
+9. Ensure sink, processor, and region are approved.
+10. Clean up intermediate job artifacts on their own TTL.
 
-### So sánh
+### Comparison
 
-**Không nên:**
+**Avoid:**
 
 ```sql
--- Anti-pattern: sao chép toàn dữ liệu vào bảng analytics.
+-- Anti-pattern: copy all data into an analytics table.
 CREATE TABLE analytics_raw_copy AS
 SELECT *
 FROM identity_verification_documents;
 ```
 
-**Tốt hơn khi mục tiêu chỉ là KPI theo ngày:**
+**Better when the goal is only a daily KPI:**
 
 ```sql
--- Minh họa SQL tổng quát: hàm DATE và cú pháp phụ thuộc engine.
+-- General illustrative SQL: DATE functions and syntax depend on the engine.
 SELECT
     tenant_id,
     CAST(completed_at AS DATE) AS completion_day,
@@ -277,17 +277,17 @@ GROUP BY
     verification_channel_code;
 ```
 
-Lưu ý: SQL có thể tổng hợp nhưng **chưa xử lý nguy cơ nhóm nhỏ, tenant scoping ở nơi xuất báo cáo, và việc source purpose/authorizations có thật**. `:authorized_tenant_id` phải được backend xác minh từ actor, không tin client tự gửi. Không log bind values hoặc raw câu truy vấn có identifiers.
+Note: SQL can aggregate, yet **it does not by itself address small-group risk, tenant scoping at report export time, or whether source purposes/authorizations are valid**. `:authorized_tenant_id` must be verified by the backend from the actor, never trusted from client input. Do not log bind values or raw queries containing identifiers.
 
-### Hạn chế dữ liệu ngay cả khi analytics query chỉ dùng aggregate
+### Minimize Data Even When Analytics Queries Only Use Aggregates
 
-Nếu raw copy `SELECT *` đã được tải vào lake rồi mới aggregate, mục tiêu minimization **chưa đạt**: dữ liệu thừa đã xuất hiện ở landing zone và backups. Cần thiết kế selective ingestion hoặc restricted raw zone có căn cứ, thời hạn và quyền rõ.
+If a raw `SELECT *` copy has already been loaded into the lake and aggregated afterward, the minimization goal **has not been met**: excess data has already appeared in landing zones and backups. Selective ingestion or a restricted raw zone with clear basis, retention, and permissions must be designed.
 
-## 9. Quasi-identifiers và tấn công liên kết
+## 9. Quasi-Identifiers and Linkage Attacks
 
-Một cột riêng như `birth_year` không đủ nhận diện nhiều người. Nhưng tổ hợp với `postal_area`, `visit_timestamp` và `occupation` có thể thu hẹp mạnh tập người.
+A single column like `birth_year` is insufficient to identify most people. However, combining it with `postal_area`, `visit_timestamp`, and `occupation` can sharply narrow down the set of individuals.
 
-### Thí dụ tư duy
+### Thought Experiment
 
 Dataset A:
 
@@ -295,34 +295,34 @@ Dataset A:
 age_band=30-39, district=ZONE-7, visit_date=2026-11-18
 ```
 
-Dataset B (có quyền khác):
+Dataset B (with different access permissions):
 
 ```text
 public_event_attendee, district=ZONE-7, same date
 ```
 
-Nếu một người có kiến thức bên ngoài có thể liên kết, dataset A **không tự anonymous**, dù không có ID. Rủi ro phụ thuộc vào độ hiếm, nguồn đối chiếu, thời điểm và quyền tác nhân.
+If someone with external knowledge can link them, dataset A is **not inherently anonymous**, even without an ID. Risk depends on rarity, reference sources, timing, and actor permissions.
 
-### Cách giảm rủi ro
+### Ways to Reduce Risk
 
-- Loại columns chưa cần cho business question.
-- Generalize theo `age_band` thay tuổi chính xác.
-- Làm tròn thời gian theo ngày/tuần khi đủ.
-- Dùng vùng địa lý rộng hơn nếu hợp mục đích.
-- Tránh stable join keys giữa nhiều datasets.
-- Giới hạn khả năng join tùy ý và dataset exports.
-- Đánh giá small groups và các phép truy vấn lặp.
-- Kiểm output của analyst notebook/dashboard.
-- Phân loại lại sau feature engineering.
+- Omit columns not yet needed for the business question.
+- Generalize into `age_band` instead of exact age.
+- Round timestamps to day/week when sufficient.
+- Use broader geographic areas if consistent with purpose.
+- Avoid stable join keys across multiple datasets.
+- Restrict arbitrary joins and dataset exports.
+- Evaluate small groups and repeated query patterns.
+- Check outputs of analyst notebooks and dashboards.
+- Reclassify after feature engineering.
 
-**Giảm độ chi tiết không bảo đảm ẩn danh tuyệt đối**. Phải đánh giá theo threat model, tập dữ liệu đối chiếu và phép suy luận khả dĩ.
+**Reducing granularity does not guarantee absolute anonymity.** It must be evaluated against the threat model, reference datasets, and plausible inferences.
 
-## 10. Join mở rộng bề mặt định danh
+## 10. Joins Expand the Identification Surface
 
-Hai dataset độc lập có thể có classification thấp, nhưng một `JOIN` tạo thành tổ hợp có thông tin nhạy cảm:
+Two independent datasets may each have a low classification, yet a `JOIN` creates a combination containing sensitive information:
 
 ```sql
--- Anti-pattern: join toàn dữ liệu cá nhân để "tiện khám phá".
+-- Anti-pattern: join full personal data for "convenient exploration."
 SELECT *
 FROM purchase_events p
 JOIN customer_profiles c
@@ -331,219 +331,219 @@ JOIN support_notes s
   ON c.customer_ref = s.customer_ref;
 ```
 
-Rủi ro:
+Risks:
 
-- Tăng số fields và mức liên kết.
-- Hợp nhất nhiều processing purposes.
-- Lộ free text, history và hành vi hiếm.
-- Tạo result cache/notebook output có PII.
-- Khi export CSV, không còn kiểm quyền query thời gian thực.
-- Nếu duplicate keys, one-to-many join làm nhân bản dữ liệu người dùng.
+- Increases field count and linkability.
+- Merges multiple processing purposes.
+- Exposes free text, history, and rare behavior.
+- Creates result caches/notebook outputs containing PII.
+- Once exported to CSV, real-time query permissions no longer apply.
+- With duplicate keys, a one-to-many join duplicates user data.
 
-### Join contract
+### Join Contract
 
-Định nghĩa `join_ref` hoặc purpose-bound view: những bảng/fields nào, actor nào, mục tiêu, tenant boundary, cardinality và output label. Một join hợp lệ về SQL chưa chắc được phép về xử lý dữ liệu.
+Define a `join_ref` or purpose-bound view: which tables/fields, which actors, purpose, tenant boundary, cardinality, and output label. A join valid in SQL is not necessarily permitted for data processing.
 
-### Avoid cross-tenant leaks
+### Avoiding Cross-Tenant Leaks
 
-Không cho phép join chỉ trên `customer_id` khi ID có thể trùng giữa tenants. Join cần tenant scoping hoặc key design được chứng minh unique tương ứng, và backend authorizations. RLS ở source không tự bảo vệ dữ liệu đã export sang file/nền tảng khác.
+Do not allow joins solely on `customer_id` when IDs can collide across tenants. Joins require tenant scoping or a provably globally unique key design, alongside backend authorizations. RLS at the source does not automatically protect data already exported to files or other platforms.
 
-## 11. Pseudonymization và tokenization ở dataset
+## 11. Pseudonymization and Tokenization in Datasets
 
-**Pseudonymization** thay direct identifiers bằng references/tokens nhưng vẫn cho phép nhận diện qua mapping hoặc linkage. Nó giúp giảm lộ trực tiếp, nhưng **không tự biến dataset thành anonymous**.
+**Pseudonymization** replaces direct identifiers with references/tokens while still permitting identification via mapping or linkage. It reduces direct exposure, but **does not turn a dataset into anonymous data**.
 
-### Thiết kế tokenization
+### Tokenization Design
 
-- Mapping vault tách khỏi dataset dành cho analyst.
-- Access chỉ cấp cho tác vụ có mục đích cần tra ngược.
-- Token namespace phân tách theo tenant/purpose nếu phù hợp.
-- Không dùng email/phone đã hash trần làm token toàn cầu.
-- Rotation và linkability cần thiết được quy định trước.
-- Audit mọi detokenization và bulk export.
-- Mapping có retention và deletion logic riêng.
-- Không sử dụng token làm “mật khẩu” hay credential.
-- Kiểm dataset vẫn có quasi-identifiers và inferred sensitive features.
+- Separate the mapping vault from datasets meant for analysts.
+- Grant access only to tasks whose purpose requires re-lookup.
+- Separate token namespaces by tenant/purpose where appropriate.
+- Do not use unsalted/plainly hashed email or phone as a global token.
+- Define rotation and required linkability upfront.
+- Audit all detokenization and bulk exports.
+- Apply independent retention and deletion logic to the mapping.
+- Do not use tokens as "passwords" or credentials.
+- Check whether the dataset still contains quasi-identifiers and inferred sensitive features.
 
-### Ví dụ dataset sau tách mapping
+### Example Dataset After Separating Mapping
 
 | analyst_subject_ref | event_day | failure_category | duration_bucket |
 | --- | --- | --- | --- |
 | subject-demo-1 | 2026-11-20 | TIMEOUT | 0–2s |
 | subject-demo-2 | 2026-11-21 | VALIDATION | 2–5s |
 
-Nếu use case chỉ cần aggregate, vẫn nên xem **có cần `analyst_subject_ref` hay không**. Token không làm một field không cần thiết trở thành “nên giữ”.
+If the use case only needs aggregates, still ask **whether `analyst_subject_ref` is needed at all**. A token does not make an unnecessary field "worth keeping."
 
-## 12. Hashing/HMAC không tự giải quyết PII
+## 12. Hashing/HMAC Does Not Solve PII on Its Own
 
-Các anti-pattern:
+Anti-patterns:
 
-- `SHA256(email)` ở mọi dataset khiến cùng email cho cùng digest, dễ join.
-- `SHA256(phone)` có thể bị dictionary guessing vì miền giá trị hạn chế.
-- Dùng một global salt để tạo stable ID xuyên nhiều hệ, tạo tracking không mong muốn.
-- Log raw PII trước khi hash; bản nguồn vẫn có ở logs.
-- Lưu key/salt có thể tra ngược cùng dataset.
-- Cho analytics team quyền dùng mapping/fingerprint để dò từng người.
+- `SHA256(email)` across every dataset causes identical emails to yield identical digests, making joins trivial.
+- `SHA256(phone)` is vulnerable to dictionary guessing due to its constrained value domain.
+- Using a single global salt to create a stable ID across systems enables unwanted tracking.
+- Logging raw PII before hashing; the source still lingers in logs.
+- Storing reversible keys/salts alongside the dataset.
+- Allowing the analytics team to use mappings/fingerprints to track individuals.
 
-### Khi thật sự cần correlation
+### When Correlation Is Truly Needed
 
-Có thể dùng **HMAC có khóa bí mật**, giới hạn namespace/tenant/purpose và thời hạn, key trong KMS/HSM theo thiết kế, nhưng vẫn phải đánh giá linkability, key compromise và việc có cần một định danh ổn định hay không. Đây là **biện pháp giảm rủi ro**, không phải tuyên bố dữ liệu đã anonymous.
+A **secret-keyed HMAC** scoped by namespace/tenant/purpose and duration, with keys managed in KMS/HSM by design, may be used—yet linkability, key compromise, and whether a stable identifier is genuinely required must still be evaluated. This is a **risk-reduction measure**, not a claim that the data is anonymous.
 
-Nếu mục tiêu chỉ là số đếm theo ngày, **đừng tạo fingerprint cho từng subject**.
+If the goal is solely daily counts, **do not generate per-subject fingerprints**.
 
-## 13. Masking, redaction và generalization ở analytics
+## 13. Masking, Redaction, and Generalization in Analytics
 
-| Biện pháp | Tác dụng | Giới hạn |
+| Measure | Effect | Limitations |
 | --- | --- | --- |
-| **Column omission** | Field không xuất vào dataset | Phải kiểm copy/raw staging khác |
-| **Row filtering** | Giảm tập chủ thể/tenant | Cần kiểm quyền và query boundary |
-| **Suppression** | Ẩn nhóm/cell có rủi ro | Có thể bị suy ra qua tổng/queries khác |
-| **Coarsening/bucketing** | Giảm precision tuổi, thời gian, vị trí | Quasi-identifier vẫn có thể hiếm |
-| **Partial masking** | Che một phần string | Phần còn lại vẫn linkable |
-| **Redaction** | Thay raw bằng placeholder | Raw có thể còn ở source/processor |
-| **Tokenization** | Tách identity khỏi dataset | Mapping vault vẫn là dữ liệu nhạy cảm |
-| **Aggregation** | Đếm/trung bình ở cấp nhóm | Small cells và differencing có thể lộ |
-| **Noise injection** | Làm kết quả bớt chính xác để giảm suy luận | Cần thiết kế/đánh giá độ nhiễu |
-| **Synthetic generation** | Dùng dữ liệu tạo thay raw | Có nguy cơ memorization và utility/privacy trade-off |
-| **Differential privacy** | Bảo đảm toán học có điều kiện cho cơ chế | Phụ thuộc threat model, epsilon/delta, composition |
+| **Column omission** | Field never enters the dataset | Must still check other raw staging copies |
+| **Row filtering** | Reduces subject/tenant set | Requires permission checks and query boundaries |
+| **Suppression** | Hides risky groups/cells | Can still be inferred via totals/other queries |
+| **Coarsening/bucketing** | Reduces precision of age, time, location | Quasi-identifiers can still be rare |
+| **Partial masking** | Hides part of a string | Remaining portion can still be linkable |
+| **Redaction** | Replaces raw value with placeholder | Raw data may remain at source/processor |
+| **Tokenization** | Separates identity from dataset | Mapping vault remains sensitive data |
+| **Aggregation** | Counts/averages at group level | Small cells and differencing can leak |
+| **Noise injection** | Makes results less exact to curb inference | Requires proper noise design and evaluation |
+| **Synthetic generation** | Uses generated data instead of raw | Risks memorization and utility/privacy trade-off |
+| **Differential privacy** | Conditional mathematical guarantee for a mechanism | Depends on threat model, epsilon/delta, composition |
 
-Đừng đặt tên function `anonymize()` chỉ vì nó bỏ email hoặc thay ID. Một **đánh giá re-identification risk** và điều kiện áp dụng phải đi kèm bất kỳ kết luận “anonymous” nào.
+Never name a function `anonymize()` just because it strips email or swaps IDs. A **re-identification risk assessment** and explicit operating assumptions must accompany any "anonymous" conclusion.
 
-## 14. Grouping, small cells và differencing attacks
+## 14. Grouping, Small Cells, and Differencing Attacks
 
-Ngay cả bảng chỉ có `COUNT(*)` cũng có thể tiết lộ thông tin nếu:
+Even a table with only `COUNT(*)` can disclose information if:
 
-- Nhóm có một hoặc hai người.
-- Người quan sát biết trước danh sách thành viên nhóm.
-- Hai truy vấn khác nhau chỉ khác một filter, cho phép trừ hai số.
-- Dataset cập nhật theo thời gian và dashboard xuất nhiều snapshots.
-- Analyst có thể tùy ý drill down/filter.
-- Có nhiều bảng tổng hợp chồng lấn và thông tin công khai.
+- A group contains only one or two people.
+- An observer already knows the group's membership list.
+- Two queries differ by a single filter, allowing subtraction of the two counts.
+- A dataset updates over time and dashboards publish multiple snapshots.
+- Analysts can arbitrarily drill down and filter.
+- Multiple overlapping summary tables and public information exist.
 
-### Ví dụ
+### Example
 
-Bảng:
+Table:
 
 | district | rare_case_count |
 | --- | --- |
 | ZONE-A | 1 |
 | ZONE-B | 20 |
 
-Nếu ai đó biết đúng một người ở ZONE-A thuộc cohort phân tích, `rare_case_count=1` có thể làm lộ thuộc tính nhạy cảm. Việc giấu tên chưa đủ.
+If someone knows that exactly one person in ZONE-A belongs to the analyzed cohort, `rare_case_count=1` can reveal a sensitive attribute. Hiding names is not enough.
 
-### Những cách giảm rủi ro
+### Ways to Reduce Risk
 
-- Chỉ xuất cohorts đạt ngưỡng được duyệt.
-- Kết hợp nhóm nhỏ với nhóm khác khi phù hợp.
-- Hạn drill-down và số truy vấn linh hoạt.
-- Bảo vệ complementary totals để tránh phép trừ.
-- Làm tròn/bucket và cân nhắc noise thích hợp.
-- Review publication/recipient khác internal dashboards.
-- Không công bố “zero risk” chỉ nhờ threshold.
+- Output only cohorts meeting an approved threshold.
+- Merge small groups with other groups when appropriate.
+- Restrict arbitrary drill-down and flexible ad-hoc querying.
+- Protect complementary totals to prevent subtraction.
+- Round/bucket values and consider appropriate noise.
+- Review external publications/recipients differently from internal dashboards.
+- Never declare "zero risk" solely from a threshold.
 
-**Ngưỡng small-cell phải được xác định theo bối cảnh**, không có một con số tự động đủ an toàn cho mọi dataset.
+**Small-cell thresholds must be determined by context**; there is no single automatic number universally safe for every dataset.
 
-## 15. k-anonymity và các giới hạn
+## 15. k-Anonymity and Its Limits
 
-**k-anonymity** trong mô hình đơn giản yêu cầu mỗi tổ hợp quasi-identifiers xuất hiện trong ít nhất `k` records trong bảng đã đánh giá. Kỹ thuật này giúp xem xét một kiểu rủi ro liên kết, nhưng có giới hạn:
+**k-anonymity**, in its simple model, requires each combination of quasi-identifiers to appear in at least `k` records in the evaluated table. This technique helps analyze one form of linkage risk, but has limits:
 
-- Các records cùng nhóm có thể chia sẻ một sensitive attribute, gây **homogeneity attack**.
-- Một adversary có background knowledge có thể suy luận thêm.
-- Multiple releases/temporal updates tạo linkage.
-- Không tự bảo vệ trước membership inference trong mọi bối cảnh.
-- Không bảo đảm model trained trên dataset không memorization.
-- Chọn quasi-identifiers thiếu làm kết luận sai.
-- Một nhóm có k bản ghi nhưng chỉ một người nếu records lặp theo subject.
-- Utility có thể giảm mạnh khi generalize.
+- Records in the same group may share a sensitive attribute, causing a **homogeneity attack**.
+- An adversary with background knowledge can infer further facts.
+- Multiple releases or temporal updates create linkage.
+- Does not inherently protect against membership inference in all contexts.
+- Does not guarantee a model trained on the dataset avoids memorization.
+- Incomplete selection of quasi-identifiers leads to false conclusions.
+- A group of k records could represent just one person if records repeat per subject.
+- Utility can degrade sharply under generalization.
 
-**k-anonymity không phải một “nút ẩn danh”**. Cần xem l-diversity/t-closeness hoặc phương pháp khác khi phù hợp, nhưng không có công thức duy nhất bảo vệ mọi đe dọa hoặc thay phép đánh giá dữ liệu/căn cứ xử lý.
+**k-anonymity is not an "anonymize button."** Consider l-diversity, t-closeness, or other methods when suitable, though no single formula protects against every threat or replaces evaluation of data and processing basis.
 
-### Câu hỏi đúng
+### The Right Questions
 
-- Quasi-identifiers nào thực sự quan sát được?
-- Đơn vị cần bảo vệ là **row, subject hay household**?
-- Có dataset công khai/processor data nào có thể join?
-- Báo cáo được phát nhiều lần theo thời gian không?
-- Người dùng có thể query tùy ý không?
+- Which quasi-identifiers are actually observable?
+- Is the unit to protect a **row, subject, or household**?
+- Which public or processor datasets could be joined against it?
+- Are reports released repeatedly over time?
+- Can users run arbitrary queries?
 
-## 16. Differential privacy: không phải cứ thêm noise là đạt
+## 16. Differential Privacy: Adding Noise Alone Is Not Enough
 
-**Differential privacy (DP)** định nghĩa cách phân phối output thay đổi có giới hạn khi dữ liệu một đơn vị đóng góp thay đổi, theo **adjacency definition** cụ thể và tham số bảo đảm (thường ký hiệu `ε`, đôi khi `δ`). Nó thường hữu ích cho thống kê aggregate hoặc huấn luyện theo phương pháp phù hợp.
+**Differential privacy (DP)** defines how the output distribution shifts within bounded limits when one contributing unit of data changes, under a specific **adjacency definition** and privacy parameters (commonly denoted `ε`, sometimes `δ`). It is often useful for aggregate statistics or training using suitable methods.
 
-### Điều DP không tự làm
+### What DP Does Not Automatically Do
 
-- Không tự làm raw source bị xóa.
-- Không bảo vệ copy ở logs, exports, notebook nếu vẫn dùng raw ngoài cơ chế.
-- Không thay rights/processing-purpose review.
-- Không biến mọi output model thành an toàn khi implementation sai.
-- Không vô hiệu hóa rủi ro khi **privacy budget/composition** bị bỏ qua.
-- Không chỉ là thêm một lượng Gaussian noise tùy ý vào bảng và gọi “DP”.
-- Không giải quyết hoàn toàn fairness, utility hoặc security.
+- Does not automatically delete raw sources.
+- Does not protect copies in logs, exports, or notebooks if raw data is still used outside the mechanism.
+- Does not replace rights and processing-purpose reviews.
+- Does not make every model output safe if implementation is flawed.
+- Does not neutralize risk when **privacy budget/composition** is ignored.
+- Is not merely adding arbitrary Gaussian noise to a table and calling it "DP."
+- Does not completely solve fairness, utility, or security.
 
-### Các quyết định cần có
+### Decisions Required
 
-1. **Đơn vị bảo vệ:** một event, một user hay một household?
-2. **Adjacency:** hai datasets được coi là khác một bản ghi hay một chủ thể?
-3. **Sensitivity/clipping:** một người đóng góp bao nhiêu?
-4. **ε, δ và composition:** privacy budget được chọn và theo dõi ra sao?
-5. **Mechanism và accounting:** implement chính xác theo thư viện/thiết kế đã review?
-6. **Output scope:** ai truy cập, mức precision, công bố lại, phép query?
+1. **Unit of protection:** an event, a user, or a household?
+2. **Adjacency:** are two datasets considered neighbors by differing in one record or one subject?
+3. **Sensitivity/clipping:** how much can one person contribute?
+4. **ε, δ, and composition:** how is the privacy budget chosen and tracked?
+5. **Mechanism and accounting:** implemented accurately according to a reviewed library/design?
+6. **Output scope:** who has access, what precision level, republication rules, query allowances?
 7. **Evaluation:** accuracy, bias, group-level disclosure, budget exhaustion?
 
-Không chọn epsilon theo một “ngưỡng an toàn tuyệt đối” không có bối cảnh; người có trách nhiệm phải cân nhắc threat model, quy định và utility.
+Never pick epsilon by a context-free "universal safe threshold"; accountable owners must weigh the threat model, regulations, and utility.
 
-## 17. Synthetic data: nên ưu tiên cho test, nhưng phải đánh giá nguồn
+## 17. Synthetic Data: Prefer for Testing, Evaluate the Source
 
-**Synthetic data** hữu ích để kiểm pipeline, schema, tính năng phần mềm và edge cases mà không cần dùng raw người thật.
+**Synthetic data** is useful for testing pipelines, schemas, software features, and edge cases without using raw real-person data.
 
-### Phân biệt
+### Distinctions
 
-- **Rule-based synthetic:** tạo theo luật giả/fixtures, không học trực tiếp từ người thật.
-- **Statistical synthetic:** lấy mẫu theo thống kê đã kiểm soát.
-- **Generative synthetic:** model học từ dữ liệu gốc và tạo bản mới.
+- **Rule-based synthetic:** generated from fictitious rules/fixtures without learning directly from real people.
+- **Statistical synthetic:** sampled from controlled statistics.
+- **Generative synthetic:** a model learns from original data and generates new records.
 
-Các loại có mức rủi ro khác nhau. Một model generative có thể **memorize các bản hiếm**, tạo ví dụ gần y nguyên record thật. Gắn nhãn `synthetic` không bảo đảm anonymous.
+Each category carries different risk levels. A generative model can **memorize rare records**, producing examples nearly identical to real records. Labeling data `synthetic` does not guarantee anonymity.
 
-### Checklist cho dataset synthetic
+### Checklist for Synthetic Datasets
 
-1. Xác định nguồn, generator/version và purpose.
-2. Không copy tên/email/ảnh thật vào examples.
-3. Dùng domain `example.test`, IDs giả và giá trị không gắn cá nhân.
-4. Đánh giá uniqueness/nearest-neighbor và mẫu giống training data nếu generator học từ raw.
-5. Kiểm train/test leakage và overlap theo subject.
-6. Không dùng synthetic data để khẳng định hệ thống tuân thủ nếu tests chưa bao phủ production data paths.
-7. Giới hạn quyền/retention của generated dataset khi còn rủi ro.
-8. Ghi lineage: synthetic dataset đến từ rule, stats hay trained model nào.
+1. Identify source, generator/version, and purpose.
+2. Do not copy real names, emails, or photos into examples.
+3. Use `example.test` domains, fake IDs, and values not tied to real individuals.
+4. Evaluate uniqueness/nearest-neighbor distances and resemblance to training data if the generator learned from raw data.
+5. Check train/test leakage and subject-level overlap.
+6. Do not use synthetic data to claim system compliance if tests have not covered production data paths.
+7. Restrict permissions/retention of generated datasets while residual risk remains.
+8. Record lineage: whether the synthetic dataset came from rules, stats, or which trained model.
 
-**Rule-based synthetic là lựa chọn đầu tiên cho unit/integration tests** khi có thể đáp ứng nhu cầu.
+**Rule-based synthetic data is the first choice for unit/integration tests** whenever it meets testing needs.
 
-## 18. Dataset contracts, schema và ngăn field drift
+## 18. Dataset Contracts, Schemas, and Preventing Field Drift
 
-Một schema vững là điều kiện để tối thiểu hóa dữ liệu:
+A solid schema is essential to data minimization:
 
-- Dataset ID và schema version.
-- Approved field allowlist và types.
+- Dataset ID and schema version.
+- Approved field allowlist and types.
 - Source-to-output column mapping.
-- Field classification và purpose.
+- Field classification and purpose.
 - Nullable/missing-value semantics.
-- Time granularity và locale.
+- Time granularity and locale.
 - Tenant/subject scope.
 - Output recipient/destination.
-- Row and field-level access requirements.
-- Allowed transformations và output retention.
+- Row- and field-level access requirements.
+- Allowed transformations and output retention.
 - Unknown/new field handling.
 - Validation/evidence requirements.
 
-### Tại sao `SELECT *` nguy hiểm?
+### Why Is `SELECT *` Dangerous?
 
-Khi source thêm `identity_number` hoặc `health_note`, ETL `SELECT *` vô tình kéo theo field mới sang lake/warehouse. Trong training pipeline, auto-generated features có thể hấp thu field mà model owner chưa review. **Schema drift có thể trở thành purpose drift**.
+When the source adds `identity_number` or `health_note`, an ETL using `SELECT *` inadvertently pulls the new field into the lake/warehouse. In training pipelines, auto-generated features may absorb fields the model owner never reviewed. **Schema drift can turn into purpose drift.**
 
-### Contract nên fail thế nào?
+### How Should the Contract Fail?
 
-Một field mới không nên mặc nhiên đi ra. Có thể **fail closed, bỏ field không được duyệt, ghi metadata-only violation và yêu cầu review**. Nhưng cũng cần thiết kế fail-safe cho các event/audit bắt buộc: không dump raw rejected row khi validation lỗi.
+A new field should not flow out by default. Systems can **fail closed, drop unapproved fields, record a metadata-only violation, and require review**. At the same time, design fail-safe handling for mandatory events/audits: do not dump raw rejected rows on validation failure.
 
-## 19. Dataset policy dưới dạng YAML
+## 19. Dataset Policy as YAML
 
-Một policy có thể định nghĩa phạm vi sử dụng datasets cho analytics/AI, nhưng **YAML không tự tạo quyền hoặc thực thi deletion**. Cần ánh xạ nó thành controls ở ingestion, storage, query, training và egress.
+A policy can define usage boundaries for analytics/AI datasets, yet **YAML does not enforce permissions or execute deletions on its own**. It must map to controls across ingestion, storage, query, training, and egress.
 
 ```yaml
 pii_dataset_policy:
@@ -618,20 +618,20 @@ pii_dataset_policy:
     reviewed_at: null
 ```
 
-### Ý nghĩa
+### Meaning
 
-- `state: DRAFT_FOR_REVIEW` và `approval_ref: null`: chưa được duyệt cho production.
-- `training_uses_allowed: false`: dataset KPI này không mặc nhiên hợp lệ để train model.
-- `source_deletion_impact_review`: không tự xóa aggregate mọi trường hợp, nhưng phải xét sự phụ thuộc và nghĩa vụ cụ thể.
-- `small_group_review_required`: không có nghĩa hệ đã có differential privacy.
-- `unknown_field_action`: chỉ có hiệu lực nếu pipeline validator/sink thực sự triển khai.
-- `forbidden_categories` cần map từ classification đến field/feature, kể cả JSON nested và text tự do.
+- `state: DRAFT_FOR_REVIEW` and `approval_ref: null`: not yet approved for production.
+- `training_uses_allowed: false`: this KPI dataset is not implicitly valid for model training.
+- `source_deletion_impact_review`: does not blindly delete aggregates in every case, but requires evaluating specific dependencies and obligations.
+- `small_group_review_required`: does not mean the system already provides differential privacy.
+- `unknown_field_action`: only takes effect if the pipeline validator/sink actually implements it.
+- `forbidden_categories` must map from classifications down to fields/features, including nested JSON and free text.
 
-Policy thật phải có approver, version, effective time và kiểm thử enforcement; đặt tên field đẹp không chứng minh thực thi.
+A real policy needs an approver, version, effective time, and enforcement testing; neat field names do not prove enforcement.
 
-## 20. JSON Schema cho dataset tối thiểu
+## 20. JSON Schema for a Minimized Dataset
 
-Ví dụ một output contract cho **KPI theo ngày**:
+Example of an output contract for **daily KPIs**:
 
 ```json
 {
@@ -671,25 +671,25 @@ Ví dụ một output contract cho **KPI theo ngày**:
 }
 ```
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- `additionalProperties: false` chỉ có tác dụng nếu validator thực thi.
-- Schema không xác thực tenant là tenant mà actor được phép đọc.
-- `format: date` có thể cần bật chế độ assertion tùy validator và bản draft.
-- Schema không tự chặn nhóm nhỏ, inference, query differencing hoặc đầu ra bị join với dữ liệu khác.
-- JSON Schema không tự kiểm `verifiedCount <= caseCount`; cần thêm business validator.
-- Không log rejected raw rows khi schema fail; ghi error code, dataset ref, field ref từ allowlist.
-- Dataset dạng Parquet/Arrow cần contract tương đương cho column mapping/types và file metadata, không chỉ JSON schema.
-- Kiểm **cả nội dung sau query/transform**, không chỉ schema input.
+- `additionalProperties: false` only works if a validator enforces it.
+- Schema does not verify that the tenant is one the actor is authorized to read.
+- `format: date` may require enabling format assertion depending on validator and draft version.
+- Schema does not automatically prevent small groups, inference, query differencing, or joining output with other data.
+- JSON Schema does not automatically validate `verifiedCount <= caseCount`; an additional business validator is needed.
+- Do not log rejected raw rows when schema validation fails; log an error code, dataset ref, and allowlisted field ref.
+- Parquet/Arrow datasets require an equivalent contract for column mapping/types and file metadata, not just a JSON schema.
+- Validate **content after queries/transforms**, not just the input schema.
 
-## 21. Python/Pandas: projection đúng field và test đầu ra
+## 21. Python/Pandas: Exact Field Projection and Output Testing
 
-Ví dụ dưới đây chỉ dùng dữ liệu tổng hợp để minh họa sự khác biệt giữa **tạo analytic dataset** và **giữ toàn bộ raw**.
+The example below uses synthetic data solely to illustrate the difference between **building an analytics dataset** and **keeping all raw data**.
 
 ```python
 import pandas as pd
 
-# Chỉ là dữ liệu giả dùng trong tài liệu, không chứa PII thật.
+# Synthetic data solely for documentation, containing no real PII.
 synthetic_events = pd.DataFrame([
     {
         "tenant_ref": "TENANT-DEMO-A",
@@ -713,8 +713,8 @@ synthetic_events = pd.DataFrame([
 
 AUTHORIZED_TENANT = "TENANT-DEMO-A"
 
-# Trong production, nên projection và filter tại nguồn trước
-# khi kéo raw rows vào dataframe của analyst.
+# In production, project and filter at the source before
+# pulling raw rows into an analyst's dataframe.
 needed = synthetic_events.loc[
     synthetic_events["tenant_ref"] == AUTHORIZED_TENANT,
     ["tenant_ref", "completion_day", "channel_code", "status"]
@@ -741,26 +741,26 @@ assert "case_ref" not in daily.columns
 assert (daily["verified_count"] <= daily["case_count"]).all()
 ```
 
-### Những điểm phải hiểu đúng
+### Key Points to Understand Correctly
 
-1. Code demo đã tạo `synthetic_events` có raw test fields **trong memory**. Đó là an toàn ở đây vì dữ liệu giả; với production nên **projection ngay ở truy vấn/ingestion**, không sao raw vào notebook rồi mới drop.
-2. `AUTHORIZED_TENANT` trong ví dụ chỉ là fixture; production phải resolve từ actor entitlement, không chấp nhận chuỗi do client gửi.
-3. `daily` là aggregate, nhưng vẫn có thể có nhóm nhỏ. Cần disclosure review trước sharing.
-4. Không ghi `synthetic_events.to_json()` hoặc `daily` tùy ý vào logs/CI.
-5. Pandas `.copy()` tạo bản memory; memory/disk caching và notebook output cần quản trị theo data lifecycle.
-6. Mã không tự chứng minh đúng purpose hay tuân thủ pháp lý.
-7. Batch jobs nên lưu approved columns và schema version, không dùng `df.drop(["email"])` sau khi cho analyst nhận toàn bộ raw.
+1. The demo code builds `synthetic_events` with raw test fields **in memory**. That is safe here because the data is fake; in production, **project directly in the query/ingestion**, rather than copying raw rows into a notebook and dropping them afterward.
+2. `AUTHORIZED_TENANT` in the example is just a fixture; production must resolve it from actor entitlements rather than trusting a client-supplied string.
+3. `daily` is aggregated, yet can still have small groups. A disclosure review is required before sharing.
+4. Do not log `synthetic_events.to_json()` or `daily` arbitrarily into logs/CI.
+5. Pandas `.copy()` creates an in-memory copy; memory/disk caching and notebook outputs require lifecycle governance.
+6. Code alone does not prove valid purpose or legal compliance.
+7. Batch jobs should store approved columns and schema versions, rather than calling `df.drop(["email"])` after giving analysts all raw data.
 
-### Test khi source thêm field
+### Test When the Source Adds a Field
 
-Nếu source mới thêm `face_embedding`, output allowlist vẫn chỉ chứa năm trường đã duyệt. Một kiểm tra schema contract trước khi xuất phải phát hiện **bất kỳ extra field nào**, kể cả nested JSON.
+If the source newly adds `face_embedding`, the output allowlist must still contain only the five approved fields. A pre-emission schema contract check must catch **any extra field**, including nested JSON.
 
-## 22. SQL views và row/column-level access
+## 22. SQL Views and Row/Column-Level Access
 
-Một **curated view** có thể là biên giới giảm dữ liệu cho analyst:
+A **curated view** can act as a minimization boundary for analysts:
 
 ```sql
--- SQL minh họa, cần xác minh cú pháp và RLS theo DB engine.
+-- Illustrative SQL; verify syntax and RLS specifics per DB engine.
 CREATE VIEW analytics_case_kpi_daily AS
 SELECT
   tenant_id,
@@ -777,79 +777,79 @@ GROUP BY
   channel_code;
 ```
 
-**Cảnh báo:** View này **chưa đủ để bảo đảm tenant isolation** nếu analyst có quyền đọc tất cả rows qua view. Cần:
+**Warning:** This view is **insufficient for tenant isolation** if analysts can read all rows through the view. Required controls:
 
-- RLS hoặc gateway authorization có thực thi dựa trên caller.
-- Không cấp direct `SELECT` trên source raw cho những người chỉ cần aggregate.
-- Tách quyền `read_summary` với `export_rows`, `train_model` và `share_external`.
-- Không dùng application SQL views như một lớp bảo vệ duy nhất nếu DBA/warehouse admin vẫn có quyền raw.
-- Kiểm kết quả của BI connector, notebook SQL credentials và service accounts.
-- Đánh giá small groups và query differencing, kể cả ở view.
+- RLS or gateway authorization enforced based on the authenticated caller.
+- Do not grant direct `SELECT` on raw source tables to users who only need aggregates.
+- Separate `read_summary` from `export_rows`, `train_model`, and `share_external`.
+- Do not rely on application SQL views as the sole protection layer if DBAs/warehouse admins still hold raw permissions.
+- Check outputs of BI connectors, notebook SQL credentials, and service accounts.
+- Evaluate small groups and query differencing, even on views.
 
-### Không dựa vào filter do analyst nhập
+### Do Not Rely on Analyst-Entered Filters
 
-`WHERE tenant_id = :tenant` chỉ an toàn khi `:tenant` được resolve từ authenticated/authorized context và không thể bị sửa tùy ý. Một report cho phép đổi filter sang tenant khác vẫn rò, dù dữ liệu đã bỏ email.
+`WHERE tenant_id = :tenant` is only safe when `:tenant` is resolved from an authenticated/authorized context and cannot be tampered with. A report allowing users to switch filters to another tenant still leaks, even if email was removed.
 
-## 23. Feature engineering: thuộc tính dẫn xuất vẫn có thể là PII
+## 23. Feature Engineering: Derived Attributes Can Still Be PII
 
-Feature store có thể chứa:
+A feature store can contain:
 
 - `orders_last_30d`, `risk_score`, `days_since_last_login`.
 - `avg_spend`, `location_cluster`, `device_fingerprint`.
-- `support_sentiment` hoặc `financial_stress_prediction`.
-- `embedding_vector` từ văn bản/ảnh/giọng nói.
-- `customer_segment` liên kết với account ref.
+- `support_sentiment` or `financial_stress_prediction`.
+- `embedding_vector` from text, images, or voice.
+- `customer_segment` linked to an account ref.
 
-Các feature này có thể **suy ra thông tin riêng tư**, trở nên nhạy cảm khi liên kết người hoặc được dùng trong quyết định có tác động tới cá nhân. “Dữ liệu đã được tính toán” không đồng nghĩa “không còn PII”.
+These features can **infer private information**, becoming sensitive when linked to a person or used in decisions affecting individuals. "Computed data" does not equal "non-PII."
 
-### Feature inventory
+### Feature Inventory
 
-| Field | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| `feature_ref` | Feature nào và version? |
-| `source_refs` | Suy ra từ raw fields/systems nào? |
-| `entity_key_ref` | Nối feature tới người/tenant ra sao? |
-| `purpose_ref` | Dùng cho model/decision nào? |
-| `classification_ref` | Label sau khi suy luận? |
-| `feature_computation_ref` | Logic/version và transform |
-| `online_store_ref` | Có bản phục vụ inference? |
-| `offline_store_ref` | Có copy dùng train/batch? |
-| `ttl/retention_policy_ref` | Khi nào expire? |
-| `deletion_dependency_ref` | Nguồn thay đổi/xóa thì xử lý thế nào? |
-| `access_model_ref` | Ai query/serve/export được? |
+| `feature_ref` | Which feature and version? |
+| `source_refs` | Derived from which raw fields/systems? |
+| `entity_key_ref` | How is the feature joined to a person/tenant? |
+| `purpose_ref` | Used for which model/decision? |
+| `classification_ref` | Label after inference? |
+| `feature_computation_ref` | Logic/version and transform |
+| `online_store_ref` | Is there a copy serving inference? |
+| `offline_store_ref` | Is there a copy for training/batch? |
+| `ttl/retention_policy_ref` | When does it expire? |
+| `deletion_dependency_ref` | How is it handled when the source changes/deletes? |
+| `access_model_ref` | Who may query/serve/export it? |
 
-### Rủi ro feature reuse
+### Feature Reuse Risk
 
-Một feature ban đầu được tạo cho chống gian lận có thể bị tái sử dụng cho marketing mà thiếu purpose review. **Feature registry không chỉ là metadata kỹ thuật; nó cần gắn processing purpose và allowed consumers**.
+A feature originally built for fraud prevention may be reused for marketing without a purpose review. **A feature registry is not just technical metadata; it must bind processing purpose and allowed consumers.**
 
-## 24. Online/offline feature store và độ trễ đồng bộ
+## 24. Online/Offline Feature Stores and Sync Lag
 
-Feature store thường có:
+A feature store typically has:
 
-- **Offline feature store:** lịch sử, phục vụ training/batch.
-- **Online feature store:** giá trị gần nhất, latency thấp cho inference.
-- **Materialized views hoặc cache:** bản sao tối ưu truy cập.
-- **Feature logs/lineage:** dữ liệu tái tạo, monitoring.
-- **Training snapshots:** state tại thời điểm chụp.
+- **Offline feature store:** historical data serving training/batch.
+- **Online feature store:** latest values, low latency for inference.
+- **Materialized views or caches:** access-optimized copies.
+- **Feature logs/lineage:** reproduction and monitoring data.
+- **Training snapshots:** point-in-time state captures.
 
-Khi source correction/deletion:
+Upon source correction/deletion:
 
-1. Xác định entity_key cùng tenant scope và mapping.
-2. Kiểm purpose và nghĩa vụ giữ của từng feature.
-3. Invalidate/update online features theo revision.
-4. Recompute hoặc purge offline records đủ điều kiện.
-5. Review materialized views, experiment datasets và exports.
-6. Xử lý old events/CDC replay để không reintroduce feature.
-7. Theo dõi model artifacts đã dùng feature trong training, **không tự tuyên bố model unlearned**.
-8. Ghi per-target verification và pending exceptions.
+1. Identify `entity_key` along with tenant scope and mappings.
+2. Check purpose and retention obligations of each feature.
+3. Invalidate/update online features by revision.
+4. Recompute or purge eligible offline records.
+5. Review materialized views, experiment datasets, and exports.
+6. Handle old events/CDC replays so features are not reintroduced.
+7. Track model artifacts that used the feature in training; **do not claim the model unlearned automatically**.
+8. Record per-target verification and pending exceptions.
 
-### Đừng coi TTL là xóa tức thời
+### Do Not Treat TTL as Immediate Deletion
 
-Một TTL trên online key-value store có thể làm biến mất key sau một thời gian, nhưng **offline snapshots, backup và cached predictions** có retention riêng. Event `EXPIRED` chưa chứng minh mọi bản đã bị purge.
+A TTL on an online key-value store may cause a key to vanish after some time, yet **offline snapshots, backups, and cached predictions** have separate retention schedules. An `EXPIRED` event does not prove every copy was purged.
 
-## 25. Training datasets: PII có thể đi vào nhiều artifacts
+## 25. Training Datasets: PII Can Enter Many Artifacts
 
-Một ML training pipeline thường tạo:
+An ML training pipeline typically creates:
 
 - Original training corpus.
 - Tokenized/normalized data.
@@ -857,123 +857,123 @@ Một ML training pipeline thường tạo:
 - Train/validation/test splits.
 - Batch caches, shuffle buffers, checkpoints.
 - Hyperparameter/experiment logs.
-- Evaluation sample predictions, errors và explanations.
+- Evaluation sample predictions, errors, and explanations.
 - Model weights, tokenizer/vocabulary metadata.
 - Monitoring samples and drift datasets.
-- Reproducibility artifacts và model registry packages.
+- Reproducibility artifacts and model registry packages.
 
-Các bản này có thể mang PII **nguyên dạng hoặc dưới dạng có khả năng liên kết/suy luận**.
+These artifacts can carry PII **verbatim or in a linkable/inferable form**.
 
-### Một dataset card nên nêu
+### What a Dataset Card Should State
 
-| Mục | Nội dung |
+| Item | Content |
 | --- | --- |
 | Name/version | Dataset ID, snapshot/version |
-| Purpose | Model task và approved processing activity |
+| Purpose | Model task and approved processing activity |
 | Source | Source systems, collection context |
 | PII categories | Direct/indirect/sensitive/derived |
 | Unit of data | Row, event, subject, device, household |
 | Population | Cohort/tenants/time window |
 | Transformations | Projection, pseudonymization, filtering |
-| Exclusions | Fields/subjects không được dùng |
+| Exclusions | Disallowed fields/subjects |
 | Access | Who can train/view/export |
 | Recipients | Training platform, labeling/model providers |
 | Retention | Raw/processed/checkpoints/outputs |
-| Withdrawal/correction | Propagation và giới hạn model changes |
+| Withdrawal/correction | Propagation and limits on model changes |
 | Risks | Linkage, memorization, inference, subgroup |
-| Evaluation | Privacy tests/QA results và limitations |
+| Evaluation | Privacy tests/QA results and limitations |
 | Owner/review | Reviewers, policy version, approval |
 | Evidence | Contract tests, lineage, verification refs |
 
-**Dataset card không thay quyền truy cập hoặc chứng minh dữ liệu an toàn**; nó giúp review và vận hành có căn cứ.
+**A dataset card does not replace access permissions or prove data is safe**; it gives review and operations an explicit basis.
 
-## 26. Train/validation/test split và nguy cơ leakage
+## 26. Train/Validation/Test Splits and Leakage Risk
 
-Ngoài leakage làm ML metrics quá lạc quan, splitting sai còn có thể làm **dữ liệu cùng một cá nhân** xuất hiện trong nhiều partitions hoặc environments.
+Besides causing overly optimistic ML metrics, improper splitting can cause **the same individual's data** to appear across multiple partitions or environments.
 
-### Những vấn đề
+### Issues
 
-- Cùng một subject có nhiều rows trong train và test.
-- Events ở các ngày khác nhau bị chia ngẫu nhiên, gây temporal leakage.
-- Synthetic variants của một hồ sơ gốc xuất hiện cả train và eval.
-- Validation examples bị lưu trong error reports với raw text.
-- Test data được gửi cho nhiều vendor/annotation platform.
-- Holdout set tồn tại lâu hơn retention ban đầu.
-- Notebook show top errors với real names.
-- Cross-tenant split không kiểm authorization.
-- Data augmentation có thể giữ gần nguyên raw PII.
+- The same subject has multiple rows across train and test.
+- Events from different days are split randomly, causing temporal leakage.
+- Synthetic variants of an original record appear in both train and eval.
+- Validation examples are stored in error reports with raw text.
+- Test data is sent to multiple vendors or annotation platforms.
+- Holdout sets outlive their original retention period.
+- Notebooks display top errors with real names.
+- Cross-tenant splits omit authorization checks.
+- Data augmentation preserves raw PII nearly verbatim.
 
-### Phương pháp
+### Practices
 
-- Xác định split unit: theo **subject/group**, không mặc định theo row.
-- Với bài toán dự báo theo thời gian, dùng temporal split nếu đúng metric.
-- Kiểm duplicate/near-duplicate theo scope an toàn.
-- Không gửi full raw examples ra evaluation dashboard rộng quyền.
-- Tách data-science access và production inference access.
-- Đăng ký mỗi train/val/test snapshot như một asset có purpose và retention.
-- Khi nguồn thay đổi, đánh giá cả splits và cached evaluation artifacts.
+- Define the split unit by **subject/group**, not by row by default.
+- For temporal forecasting tasks, use temporal splits where metric semantics require.
+- Check duplicates/near-duplicates within a safe scope.
+- Do not send full raw examples to broad-access evaluation dashboards.
+- Separate data-science access from production inference access.
+- Register each train/val/test snapshot as an asset with purpose and retention.
+- When sources change, evaluate splits and cached evaluation artifacts as well.
 
-Ví dụ fixture:
+Fixture example:
 
 ```text
 Subject A: events A1, A2, A3
 Subject B: events B1, B2
 Subject C: events C1, C2
 
-Nếu mục tiêu đánh giá generalization theo người:
+If evaluating generalization across people:
 train  = {A, B}
 test   = {C}
-không để A3 lọt vào test nếu A1/A2 ở train.
+do not let A3 leak into test if A1/A2 are in train.
 ```
 
-Tách theo subject có thể chưa đủ nếu cùng household, device hoặc graph neighborhood tạo linkage; chọn unit theo threat model và mục tiêu học máy.
+Splitting by subject may still be insufficient if shared households, devices, or graph neighborhoods create linkage; choose the unit based on threat model and ML objective.
 
-## 27. Nhãn (labels) và annotations cũng có thể là dữ liệu nhạy cảm
+## 27. Labels and Annotations Can Also Be Sensitive Data
 
-ML datasets thường có nhãn do con người hoặc model cung cấp:
+ML datasets often contain human- or model-supplied labels:
 
-- “Khả năng rời bỏ”, “rủi ro gian lận”, “tình trạng sức khỏe”, “tâm trạng”.
-- Kết quả phân loại CV, voice, ảnh.
-- Cờ vi phạm hoặc quality review.
-- Người gán nhãn, reviewer comments, disagreement notes.
+- "Churn likelihood," "fraud risk," "health status," "mood."
+- Classification results for resumes, voice, or images.
+- Violation flags or quality reviews.
+- Annotator IDs, reviewer comments, disagreement notes.
 
-**Labels là dữ liệu dẫn xuất**, có thể tiết lộ thuộc tính liên quan cá nhân và trở nên nhạy cảm khi gắn với account/case. Annotation comment dạng free text có thể chứa tên, liên hệ hoặc hồ sơ gốc.
+**Labels are derived data** capable of revealing individual attributes and becoming sensitive when tied to accounts/cases. Free-text annotation comments may contain names, contacts, or source records.
 
 ### Checklist
 
-1. Phân loại cả label và annotation text.
-2. Xác định purpose/justification cho nhãn.
-3. Không đưa raw identity vào annotation UI khi task chỉ cần đoạn nội dung tối thiểu.
-4. Với external labelers, áp recipient contracts, field allowlist và retention.
-5. Tách labeler identity khỏi end-user records khi không cần.
-6. Xem quality/evaluation exports như bản copy mới.
-7. Khi nhãn bị correction, propagate tới training/eval dataset và outputs phù hợp.
-8. Xem data subject access/deletion rights theo chính sách áp dụng, không tự coi labels là “tài sản của model” miễn quản trị.
+1. Classify both labels and annotation text.
+2. Define purpose/justification for labels.
+3. Do not bring raw identity into the annotation UI when the task only needs minimal content snippets.
+4. For external labelers, apply recipient contracts, field allowlists, and retention.
+5. Separate labeler identity from end-user records when unneeded.
+6. Treat quality/evaluation exports as new copies.
+7. When a label is corrected, propagate to training/eval datasets and relevant outputs.
+8. Evaluate data subject access/deletion rights under applicable policies; do not exempt labels as "model property" from governance.
 
-## 28. AI providers, transfer boundaries và hợp đồng
+## 28. AI Providers, Transfer Boundaries, and Contracts
 
-Khi dataset đi tới external model/embedding/annotation provider, cần inventory:
+When a dataset goes to an external model/embedding/annotation provider, inventory:
 
-- Provider và subprocessor refs, region, endpoint, purpose.
-- Request fields và maximum payload.
+- Provider and subprocessor refs, region, endpoint, purpose.
+- Request fields and maximum payload.
 - Retention/processing terms, logging, support access.
-- Điều kiện provider dùng dữ liệu cho training hay không theo hợp đồng.
+- Contractual terms on whether the provider uses data for training.
 - Encryption, access controls, audit.
-- Xử lý raw prompt, attachments, embeddings, output.
-- Deletion/return workflow và backup exception.
-- Egress approval, vendor migration và termination.
-- Khả năng tracing/logging tự động ở app/SDK/provider.
-- Giới hạn khi không thể xác minh bản sao bên nhận.
+- Handling of raw prompts, attachments, embeddings, and outputs.
+- Deletion/return workflow and backup exceptions.
+- Egress approval, vendor migration, and termination.
+- Automatic tracing/logging behavior in apps, SDKs, or providers.
+- Limitations when recipient copies cannot be independently verified.
 
-### “Model API không train trên request” chưa đủ
+### "Model API Does Not Train on Requests" Is Not Enough
 
-Ngay cả nếu một provider có cam kết hoặc cấu hình không sử dụng request cho model training, cần phân biệt với **request logging, abuse monitoring, support access, temporary storage, backup và subprocessor handling** theo điều khoản thực tế. Không suy từ tên sản phẩm hay một switch mà mọi dữ liệu đều được xóa ngay.
+Even if a provider commits or configures requests not to be used for model training, distinguish this from **request logging, abuse monitoring, support access, temporary storage, backups, and subprocessor handling** under actual terms. Never infer from a product name or toggle switch that all data is deleted immediately.
 
-**Không gửi dataset raw chỉ vì AI tool có thể xử lý nó.** Hãy thử projection/anonymized aggregate/synthetic samples, hoặc chọn phương án nội bộ khi phù hợp mục đích và risk.
+**Do not send a raw dataset merely because an AI tool can process it.** Try projections, anonymized aggregates, or synthetic samples, or choose internal options when suited to purpose and risk.
 
-## 29. RAG, OCR và văn bản phi cấu trúc
+## 29. RAG, OCR, and Unstructured Text
 
-Một pipeline có thể:
+A pipeline might look like:
 
 ```text
 Document image
@@ -987,83 +987,83 @@ Document image
   -> generated answer / citation / cache
 ```
 
-PII có thể tồn tại trong **raw text, chunk, metadata, filename, citation URL, retrieved passage, prompt, generated answer và logs**.
+PII can exist in **raw text, chunks, metadata, filenames, citation URLs, retrieved passages, prompts, generated answers, and logs**.
 
-### Kiểm soát theo từng bước
+### Step-by-Step Controls
 
-| Bước | Kiểm soát |
+| Step | Control |
 | --- | --- |
-| OCR | Chỉ xử lý tài liệu được phép, không log text/raw image |
-| Parsing | Xác định PII spans và source refs, không tin parser luôn đúng |
-| Chunking | Chọn nội dung cần index theo purpose, tránh chunk thừa |
-| Embedding | Xem vector/metadata là tài sản có rủi ro liên kết |
-| Vector store | Tenant/source version/ACL trên mỗi chunk/document |
-| Retrieval | Check authorization trước khi đưa chunk vào prompt |
-| Prompt assembly | Minimize passages, omit PII ngoài task |
-| Model output | Output filtering, restrictions, kiểm PII leakage phù hợp |
-| Tracing | Không capture prompt/chunks/tool results thô mặc định |
-| Deletion | Invalidate source→chunk→vector→cache/citation có verification |
+| OCR | Process only authorized documents; do not log raw text/images |
+| Parsing | Identify PII spans and source refs; do not assume parsers are infallible |
+| Chunking | Select content needed for indexing per purpose; avoid unnecessary chunks |
+| Embedding | Treat vectors/metadata as linkable assets with risk |
+| Vector store | Enforce tenant/source version/ACL on every chunk/document |
+| Retrieval | Check authorization before placing chunks into prompts |
+| Prompt assembly | Minimize passages; omit out-of-task PII |
+| Model output | Apply output filtering, restrictions, and appropriate PII leakage checks |
+| Tracing | Do not capture raw prompts/chunks/tool results by default |
+| Deletion | Invalidate source -> chunk -> vector -> cache/citation with verification |
 
-### “Xóa document khỏi index” cần kiểm nhiều đường
+### "Deleting a Document From the Index" Requires Multi-Path Checks
 
-- Vectors còn tồn tại dù chunk bị xóa khỏi search API?
-- Cached retrieval results còn trả text cũ?
-- RAG citations mở raw file bằng signed URL cũ?
-- Backup của vector index còn version cũ?
-- Data được copy vào notebook/training dataset?
-- Delayed indexing job reinsert sau tombstone?
-- Metadata title/filename vẫn chứa tên/email?
-- Provider có bản sao input/output?
+- Do vectors still exist even after the chunk is removed from the search API?
+- Do cached retrieval results still return stale text?
+- Can RAG citations still open raw files via old signed URLs?
+- Do vector index backups hold earlier versions?
+- Was the data copied into notebooks or training datasets?
+- Can a delayed indexing job reinsert after a tombstone?
+- Do metadata titles/filenames still contain names/emails?
+- Does the provider hold copies of inputs/outputs?
 
-Một lần query không thấy kết quả **không chứng minh mọi bản đã bị xóa**.
+A single query returning no hits **does not prove every copy was deleted**.
 
-## 30. Embeddings: không mặc nhiên anonymous
+## 30. Embeddings: Not Inherently Anonymous
 
-Embeddings là các biểu diễn vector học từ dữ liệu đầu vào. Nhiều ứng dụng có thể dùng embeddings mà không lưu lại text gốc trong vector payload, nhưng:
+Embeddings are vector representations learned from input data. Many applications use embeddings without storing original text in the vector payload, yet:
 
-- Vector có thể liên kết được tới tài liệu/subject qua mapping.
-- Metadata trong vector DB có thể chứa PII rõ.
-- Một hệ retrieval giữ raw text chunk ở storage khác.
-- Embedding có thể tiết lộ thông tin trong threat models cụ thể.
-- Approximate nearest-neighbor search hỗ trợ liên kết nội dung/quan hệ.
-- Cùng vector có thể xuất qua logs, export, backup.
-- Vector index có version/chunk history và retention khác nguồn.
+- Vectors can be linked back to documents/subjects via mappings.
+- Metadata inside the vector DB may contain plaintext PII.
+- A retrieval system may keep raw text chunks in another store.
+- Embeddings can leak information under specific threat models.
+- Approximate nearest-neighbor search aids linking content and relationships.
+- Those same vectors may appear in logs, exports, and backups.
+- Vector indexes carry version/chunk history and retention differing from the source.
 
-**Không thể khẳng định “embedding = anonymized data”.** Cần phân loại theo lineage, khả năng liên kết, sự hiện diện của metadata, access và thực tiễn tái nhận diện có thể xảy ra.
+**One cannot assert "embedding = anonymized data."** Classify by lineage, linkability, presence of metadata, access, and practical re-identification possibilities.
 
-### Khi xóa nguồn
+### When Deleting a Source
 
-Tìm và xử lý source→chunk→embedding→index/caches theo `source_ref` và version. Ghi trạng thái phần pending. Nếu model đã học từ dữ liệu, đó là vấn đề riêng của training/unlearning.
+Locate and process source -> chunk -> embedding -> index/caches by `source_ref` and version. Record pending states. If a model trained on the data, that belongs separately to training/unlearning governance.
 
-## 31. Model memorization, inversion và membership inference
+## 31. Model Memorization, Inversion, and Membership Inference
 
-Các rủi ro AI đặc thù:
+AI-specific risks:
 
-- **Memorization:** model có thể tái tạo chuỗi hoặc ví dụ hiếm từ training.
-- **Membership inference:** attacker cố suy đoán một bản ghi/chủ thể có trong tập huấn luyện không.
-- **Model inversion/attribute inference:** tìm cách khôi phục thuộc tính hoặc đặc trưng nhạy cảm từ output/model.
-- **Extraction/model leakage:** truy vấn nhiều lần để thu thông tin về model hoặc training data.
-- **RAG leakage:** model được đưa chunk trái quyền nên output chứa raw PII.
-- **Prompt injection:** tài liệu không tin cậy hướng model tiết lộ dữ liệu truy xuất ngoài task hoặc gọi tool trái quyền.
-- **Overfitting:** quá khớp các trường hợp hiếm, tăng nguy cơ tiết lộ.
+- **Memorization:** a model reproduces rare strings or examples from training.
+- **Membership inference:** an attacker guesses whether a record/subject was in the training set.
+- **Model inversion/attribute inference:** attempting to recover sensitive attributes or features from outputs/models.
+- **Extraction/model leakage:** repeated querying to extract information about the model or training data.
+- **RAG leakage:** the model receives unauthorized chunks so outputs include raw PII.
+- **Prompt injection:** untrusted documents instruct the model to disclose retrieved out-of-task data or invoke unauthorized tools.
+- **Overfitting:** fitting rare cases too closely, increasing disclosure risk.
 
-### Mitigations tương ứng
+### Corresponding Mitigations
 
-- Giảm PII trong training set; loại tài sản ngoài purpose trước khi huấn luyện.
-- Quản lý access/query rate, output policy và inference permissions.
-- Đánh giá memorization/membership risks bằng privacy tests có thiết kế.
-- Dùng regularization/DP training khi phù hợp và được review.
-- Với RAG, **enforce authorization ở retrieval/tool gateway**, không chỉ dùng prompt “đừng tiết lộ”.
-- Dùng source lineage, tenant filters, output validation và test cross-tenant adversarial cases.
-- Tách user-provided instructions trong tài liệu khỏi instruction authority của hệ thống.
-- Giới hạn logging/prompt traces của model/SDK.
-- Theo dõi model/data versions và incident triggers.
+- Reduce PII in the training set; remove out-of-purpose assets prior to training.
+- Govern access/query rates, output policies, and inference permissions.
+- Evaluate memorization/membership risks using well-designed privacy tests.
+- Use regularization or DP training when appropriate and reviewed.
+- For RAG, **enforce authorization at the retrieval/tool gateway**, not solely via prompts saying "do not disclose."
+- Use source lineage, tenant filters, output validation, and cross-tenant adversarial tests.
+- Separate user-provided instructions inside documents from system instruction authority.
+- Restrict logging and prompt traces across models and SDKs.
+- Track model/data versions and incident triggers.
 
-Không có một kỹ thuật duy nhất loại bỏ mọi leakage; defense cần bám **threat model và đường dữ liệu cụ thể**.
+No single technique eliminates all leakage; defense must align with **the specific threat model and data paths**.
 
-## 32. Inference outputs có thể là dữ liệu cá nhân mới
+## 32. Inference Outputs Can Be New Personal Data
 
-Ngay cả khi model input là số liệu đã được rút gọn, output như:
+Even when model inputs are reduced numeric values, outputs such as:
 
 - `risk_score_by_customer`
 - `predicted_income_band`
@@ -1072,101 +1072,101 @@ Ngay cả khi model input là số liệu đã được rút gọn, output như:
 - `next_purchase_intent`
 - `customer_profile_embedding`
 
-có thể liên quan, ảnh hưởng hoặc tiết lộ thuộc tính của cá nhân. Nó cần **purpose, classification, quyền, retention, correction/dispute workflow** phù hợp. Đừng gắn mặc định nhãn “non-PII” cho output chỉ vì nó không tồn tại trong source.
+can relate to, affect, or disclose attributes of an individual. They require appropriate **purpose, classification, permissions, retention, and correction/dispute workflows**. Never default outputs to "non-PII" merely because they did not exist in the source.
 
-### Khi output bị dùng để quyết định
+### When Outputs Are Used for Decisions
 
-Xem xét khả năng giải thích, độ chính xác, fairness, kiểm toán, phù hợp mục đích và trách nhiệm người dùng. Những vấn đề này không thay mục tiêu chủ đề nhưng nhắc rằng **data minimization không chỉ xảy ra trước model**: output cũng là dataset dẫn xuất phải được quản trị.
+Consider explainability, accuracy, fairness, auditing, purpose alignment, and user accountability. These concerns do not replace this topic's scope, yet remind us that **data minimization does not happen only before the model**: outputs are also derived datasets requiring governance.
 
-## 33. Mô hình hóa truy cập: read, train, infer, export, share
+## 33. Modeling Access: Read, Train, Infer, Export, Share
 
-Một quyền `SELECT` trong warehouse khác với quyền train hoặc export:
+A `SELECT` privilege in a warehouse differs from permission to train or export:
 
-| Action | Rủi ro chính | Biện pháp |
+| Action | Primary risk | Control |
 | --- | --- | --- |
-| `read_aggregate` | Suy luận qua nhóm nhỏ | Disclosure checks, query controls |
-| `read_raw_rows` | Xem PII trực tiếp | Need-to-know, row/column filtering |
-| `join_datasets` | Re-identification và purpose combining | Join contract, recipient review |
-| `train_model` | Dùng bản cho model và artifacts lâu dài | Dataset approval, provenance, evaluation |
-| `run_inference` | Dự đoán về cá nhân, trả output | Subject/action authz và output policy |
-| `create_embedding` | Tạo bản dẫn xuất linkable | Index/retention/source lineage |
-| `export_csv` | Rời khỏi query-time controls | Quyền tách biệt, TTL/recipient |
+| `read_aggregate` | Inference via small groups | Disclosure checks, query controls |
+| `read_raw_rows` | Direct PII viewing | Need-to-know, row/column filtering |
+| `join_datasets` | Re-identification and purpose combining | Join contract, recipient review |
+| `train_model` | Embedding copies into long-lived models/artifacts | Dataset approval, provenance, evaluation |
+| `run_inference` | Predicting on individuals, returning outputs | Subject/action authz and output policy |
+| `create_embedding` | Creating linkable derived representations | Index/retention/source lineage |
+| `export_csv` | Leaving query-time controls | Separate entitlement, TTL/recipient |
 | `share_vendor` | New processor/location | Contract, region, transfer purpose |
-| `publish_dashboard` | Rò aggregate hoặc filter | Small-group protection và audience |
-| `restore_snapshot` | Tái tạo dữ liệu đã xóa | Quarantine, deletion ledger |
-| `delete_dataset` | Mất data cần giữ hoặc để sót copies | Policy/hold/manifest + verification |
+| `publish_dashboard` | Leaking aggregates or filters | Small-group protection and audience |
+| `restore_snapshot` | Resurrecting deleted data | Quarantine, deletion ledger |
+| `delete_dataset` | Losing needed data or leaving stray copies | Policy/hold/manifest + verification |
 
-### Access decision cần những gì?
+### What Does an Access Decision Need?
 
-- Actor/workload identity đã xác thực.
+- Authenticated actor/workload identity.
 - Tenant/project/resource scope.
-- Purpose và processing activity đang được duyệt.
-- Dataset classification và version.
-- Field categories, row/subject scope.
-- Recipient/destination/region và device/egress context nếu có ý nghĩa.
+- Approved purpose and processing activity.
+- Dataset classification and version.
+- Field categories and row/subject scope.
+- Recipient/destination/region and device/egress context where meaningful.
 - Action `read/train/infer/export/share/delete`.
-- Approved time window và conditions.
+- Approved time window and conditions.
 - Hold/retention/deletion state.
-- Audit decision và source policy version.
+- Audit decision and source policy version.
 
-**RBAC là cần nhưng đôi khi không đủ:** “data scientist” không đồng nghĩa được đọc mọi PII của mọi tenant. Kết hợp ABAC/ReBAC hoặc scoped entitlements dựa trên task, project và dataset.
+**RBAC is necessary but sometimes insufficient:** being a "data scientist" does not mean permission to read all PII across all tenants. Combine ABAC/ReBAC or scoped entitlements based on task, project, and dataset.
 
-## 34. Không đánh đồng RLS trong warehouse với quyền sau export
+## 34. Do Not Equate Warehouse RLS With Post-Export Permissions
 
-Một dashboard có row-level security có thể đúng khi truy vấn trực tiếp nhưng:
+A dashboard with row-level security may behave properly during live queries, yet:
 
-- Analyst export CSV rồi gửi qua email.
-- Notebook lưu Parquet ở object bucket riêng.
-- BI tool snapshot extracts theo lịch.
-- Query result cache nằm ở workspace không cùng ACL.
-- Dataset được copy sang training provider.
-- Screenshot/citation chứa nhóm nhỏ.
-- Model artifact hoặc feature store dùng phiên bản đã export.
+- An analyst exports a CSV and emails it.
+- A notebook saves Parquet files to a separate object bucket.
+- A BI tool snapshots scheduled extracts.
+- Query result caches sit in a workspace without matching ACLs.
+- A dataset is copied to a training provider.
+- Screenshots/citations contain small groups.
+- A model artifact or feature store uses an exported version.
 
-**Quyền tại nguồn không tự di chuyển cùng dữ liệu.** Cần data contract cho recipient/copy, classification propagation, export tracking, TTL và thu hồi/đối soát bản sao khi purpose kết thúc.
+**Source permissions do not automatically travel with the data.** Recipients/copies need data contracts, classification propagation, export tracking, TTLs, and copy revocation/reconciliation when purpose ends.
 
-### Cơ chế giảm rủi ro
+### Risk-Reduction Mechanisms
 
-- Hạn chế export raw theo entitlement riêng.
-- Giữ dashboard aggregate với disclosure checks.
-- Sử dụng approved managed workspaces thay file tải tùy ý.
-- Bảo vệ storage và encryption, expiration link.
-- Ghi lineage/recipient và per-copy retention.
-- DLP/egress controls hỗ trợ nhưng không chặn tuyệt đối bản đã chụp/copy offline.
-- Review sự cần thiết của external ML platform hoặc annotation tools.
+- Restrict raw exports to a separate entitlement.
+- Keep dashboards aggregated with disclosure checks.
+- Use approved managed workspaces rather than ad-hoc file downloads.
+- Protect storage and encryption; enforce expiring links.
+- Record lineage/recipients and per-copy retention.
+- DLP/egress controls help, though cannot fully block already-screenshotted or offline copies.
+- Review the necessity of external ML platforms or annotation tools.
 
-## 35. Notebook, experiment tracker và data-science artifacts
+## 35. Notebooks, Experiment Trackers, and Data-Science Artifacts
 
-PII có thể lọt vào:
+PII can slip into:
 
-- Notebook cell output khi `df.head()`/`display(df)`.
-- Auto-save notebook HTML hoặc IPYNB.
-- Matplotlib/plot hover tooltips có raw IDs.
-- Local cache, temporary files, scratch buckets.
+- Notebook cell outputs from `df.head()`/`display(df)`.
+- Auto-saved notebook HTML or IPYNB files.
+- Matplotlib/plot hover tooltips holding raw IDs.
+- Local caches, temporary files, scratch buckets.
 - Pickle/joblib/checkpoint artifacts.
-- Error plots có sample text.
-- ML experiment tracker: params, examples, predictions, attachments.
+- Error plots containing sample text.
+- ML experiment trackers: params, examples, predictions, attachments.
 - CI logs, build/test artifacts, model registry descriptions.
 - Shared drives, chat threads, PR screenshots.
-- Profilers và crash memory dumps.
-- Backup/restore của notebook workspace.
+- Profilers and crash memory dumps.
+- Backups/restores of notebook workspaces.
 
-### Biện pháp
+### Controls
 
-1. Dùng masked/synthetic preview cho development.
-2. Không truyền raw dataframes vào experiment logger.
-3. Chỉ log metrics/aggregates và approved sample refs.
-4. Đặt TTL/cleanup cho notebook output và scratch data.
-5. Cấm auto-upload raw artifacts tới unapproved SaaS.
-6. Phân vùng project/tenant và identity; least privilege.
-7. Kiểm secrets, filenames/paths và stdout khi lỗi.
-8. Sau training, inventory artifacts và log copies.
-9. Với training/eval failure, log reasonCode thay raw sample.
-10. Định kỳ kiểm notebook workspaces khi purpose hoặc retention thay đổi.
+1. Use masked/synthetic previews for development.
+2. Never pass raw dataframes into experiment loggers.
+3. Log only metrics/aggregates and approved sample refs.
+4. Set TTLs/cleanup for notebook outputs and scratch data.
+5. Forbid auto-uploading raw artifacts to unapproved SaaS.
+6. Partition projects/tenants and identities; enforce least privilege.
+7. Check secrets, filenames/paths, and stdout on failure.
+8. After training, inventory artifacts and log copies.
+9. On training/eval failure, log `reasonCode` instead of raw samples.
+10. Periodically audit notebook workspaces when purpose or retention changes.
 
-## 36. Versioning và provenance để xử lý correction/deletion
+## 36. Versioning and Provenance for Handling Correction/Deletion
 
-Một dataset sinh từ nhiều nguồn cần lineage có version:
+A dataset derived from multiple sources needs versioned lineage:
 
 ```yaml
 dataset_lineage:
@@ -1202,47 +1202,47 @@ dataset_lineage:
     processor_approval_ref: PROVIDER-REVIEW-DEMO
 ```
 
-Mọi refs là **minh họa**, không phải giá trị đã được phê duyệt. Source watermark hỗ trợ nhận biết phiên bản/độ trễ, nhưng **không chứng minh all PII was removed**. Các input/output artifacts phải có ACL và retention riêng; lineage metadata cũng có thể liên kết tới người.
+All refs are **illustrative**, not pre-approved values. Source watermarks help track versions and lag, yet **do not prove all PII was removed**. Input and output artifacts require separate ACLs and retention; lineage metadata can itself link to individuals.
 
-### Delta, incremental transforms và replays
+### Deltas, Incremental Transforms, and Replays
 
-Nếu pipeline tính feature từ CDC, một event cũ đến muộn có thể ghi đè trạng thái mới hoặc tái tạo subject đã xóa. Cần **revision/tombstone awareness, idempotent transformation, replay guards** và reconciliation sau restore.
+If a pipeline computes features from CDC, an old late-arriving event can overwrite newer state or recreate a deleted subject. Implement **revision/tombstone awareness, idempotent transformations, replay guards**, and post-restore reconciliation.
 
-## 37. Khi chủ thể hoặc nguồn yêu cầu correction, restrict hoặc delete
+## 37. When a Subject or Source Requests Correction, Restriction, or Deletion
 
-Một hành động trên nguồn có thể tạo nhiều nghĩa vụ kỹ thuật khác nhau:
+One action at the source can create multiple technical obligations:
 
-- **Correction:** source field đã sửa; bản analytics/feature snapshot có đang sai không?
-- **Reclassification:** dữ liệu nay nhạy cảm hơn; ai vẫn có quyền đọc versions trước?
-- **Purpose end:** dataset còn lý do tồn tại/tiếp tục xử lý không?
-- **Retention due:** phải dọn asset/bản sao nào?
-- **Access revoked:** cached extracts, sharing links và provider grants đã hạn chế chưa?
-- **Verified deletion:** đã xóa đúng phạm vi primary/derived nào?
-- **Hold/exception:** phần nào cần giữ hạn chế theo nghĩa vụ cụ thể?
+- **Correction:** source field changed; are analytics/feature snapshots now stale/wrong?
+- **Reclassification:** data is now higher-sensitivity; who still holds read access to prior versions?
+- **Purpose end:** does the dataset still have a reason to exist or continue processing?
+- **Retention due:** which assets/copies must be purged?
+- **Access revoked:** have cached extracts, sharing links, and provider grants been restricted?
+- **Verified deletion:** which exact primary/derived scopes were deleted?
+- **Hold/exception:** which portion must be kept restricted under specific obligations?
 
-### Tác động theo target
+### Impact by Target
 
-| Target | Câu hỏi khi nguồn bị xóa hoặc thay |
+| Target | Questions when source is deleted or changed |
 | --- | --- |
-| Raw/landing zone | Bản nào có thể purge, bản nào thuộc hold? |
-| Curated warehouse | Row/field đã xử lý hay aggregate cần review lại? |
-| BI dashboard/cache | Bản cũ còn được truy vấn/download? |
-| Parquet/CSV exports | Recipient nào có copy và retention riêng? |
-| Feature store online | Đã invalidate hoặc update entity key/revision? |
-| Feature store offline | Historical snapshots có giữ raw hoặc derived linkable? |
-| Training/eval splits | Row/subject còn trong dataset versions nào? |
-| Experiment tracker | Sample predictions/attachments có raw không? |
-| RAG/vector store | Source chunks/embeddings/caches đã xử lý? |
-| Model checkpoint/weights | Có cơ chế được kiểm chứng để xử lý influence từ training không? |
-| Logs/telemetry | Prompt/raw row có bị ghi lại? |
-| Processor/subprocessor | Đã gửi yêu cầu xử lý và có ACK đủ scope? |
-| Backup/archive | Có bản lịch sử chờ expiry/hold và restore gate? |
+| Raw/landing zone | Which copies can be purged, and which fall under holds? |
+| Curated warehouse | Were rows/fields processed, or do aggregates need re-review? |
+| BI dashboard/cache | Can stale data still be queried or downloaded? |
+| Parquet/CSV exports | Which recipients hold copies with separate retention? |
+| Online feature store | Was the entity key/revision invalidated or updated? |
+| Offline feature store | Do historical snapshots retain raw or linkable derived data? |
+| Training/eval splits | Which dataset versions still contain the row/subject? |
+| Experiment tracker | Do sample predictions/attachments contain raw data? |
+| RAG/vector store | Were source chunks/embeddings/caches handled? |
+| Model checkpoint/weights | Is there a verified mechanism to address training influence? |
+| Logs/telemetry | Were prompts or raw rows recorded? |
+| Processor/subprocessor | Was a processing request sent and acknowledged for full scope? |
+| Backup/archive | Are historical copies awaiting expiry/hold and restore gate? |
 
-**Xóa một row ở warehouse không tự giải quyết các target còn lại.** Ngược lại, không phải mọi aggregate hoặc model output đều cần xóa theo đúng hành vi với raw source; cần đánh giá **purpose, dạng dữ liệu, nghĩa vụ và khả năng liên kết thực tế**.
+**Deleting one warehouse row does not automatically resolve the remaining targets.** Conversely, not every aggregate or model output must be deleted identically to raw sources; assess **purpose, data form, obligations, and practical linkability**.
 
-## 38. Deletion orchestration cho dataset dẫn xuất
+## 38. Deletion Orchestration for Derived Datasets
 
-Không nên đặt một hàm `deleteCustomerFromAnalytics()` trả về `true` khi nhiều stores và processors còn xử lý bất đồng bộ.
+Never write a `deleteCustomerFromAnalytics()` function that returns `true` while multiple stores and processors are still handling things asynchronously.
 
 ```mermaid
 flowchart TD
@@ -1259,26 +1259,26 @@ flowchart TD
   RAG --> VER
   EXP --> VER
   BAK --> VER
-  VER --> DEC{"Đạt tiêu chí đóng scope?"}
-  DEC -- "Chưa" --> PEND["Pending/retry/exception + owner"]
+  VER --> DEC{"Meets scope closure criteria?"}
+  DEC -- "No" --> PEND["Pending/retry/exception + owner"]
   PEND --> VER
-  DEC -- "Đạt" --> CLOSE["Closed with verified scope"]
+  DEC -- "Yes" --> CLOSE["Closed with verified scope"]
 ```
 
-### Những thành phần cần có
+### Essential Components
 
-1. Xác minh **caller, subject và tenant**, không xóa theo email ID do client tự gửi.
-2. Kiểm purpose, retention, legal hold, shared records và các nghĩa vụ giữ.
-3. Ghi **manifest** của bản source/derived trước khi xóa metadata giúp truy tìm.
-4. Hạn chế truy cập/egress phù hợp trong thời gian xử lý.
-5. Dùng source revision hoặc tombstone để chống replay/reinsert.
-6. Fan-out tới warehouse, feature store, vector DB, export/processor, caches.
-7. Ghi state từng target, idempotency/retry/backoff và errors an toàn.
-8. Với training artifacts/model weights, ghi **khả năng xử lý và giới hạn**.
-9. Kiểm backup lifecycle và reconcile sau restore.
-10. Kết thúc bằng báo cáo phạm vi và evidence, không bằng một boolean mơ hồ.
+1. Verify **caller, subject, and tenant**; never delete by client-submitted email ID alone.
+2. Check purpose, retention, legal holds, shared records, and retention obligations.
+3. Record a **manifest** of source/derived copies before erasing metadata needed for discovery.
+4. Restrict reads/egress appropriately while processing is underway.
+5. Use source revisions or tombstones to block replay/reinsertion.
+6. Fan out to warehouse, feature store, vector DB, exports/processors, and caches.
+7. Track per-target state, idempotency/retry/backoff, and safe errors.
+8. For training artifacts/model weights, record **handling capabilities and limits**.
+9. Check backup lifecycle and reconcile after restores.
+10. Conclude with a scoped report and evidence, not an ambiguous boolean.
 
-### State taxonomy minh họa
+### Illustrative State Taxonomy
 
 ```text
 REQUESTED
@@ -1291,94 +1291,94 @@ REQUESTED
  -> CLOSED_WITH_SCOPE / RETRY_REQUIRED / EXCEPTION
 ```
 
-Một target `PROCESSOR_ACK_PENDING` hoặc `BACKUP_CONTROLLED_PENDING_EXPIRY` không được bị che khuất trong dashboard `deleted=true`.
+A `PROCESSOR_ACK_PENDING` or `BACKUP_CONTROLLED_PENDING_EXPIRY` target must never be hidden behind `deleted=true` on a dashboard.
 
-## 39. Model training và giới hạn của “machine unlearning”
+## 39. Model Training and Limits of "Machine Unlearning"
 
-Nếu PII đã được dùng để huấn luyện model, xóa training dataset ở disk **không chứng minh model weights đã quên hoàn toàn thông tin đó**. Xử lý tác động của một hoặc nhiều training examples là vấn đề riêng:
+If PII was used to train a model, deleting the training dataset from disk **does not prove the model weights completely forgot that information**. Addressing the influence of one or more training examples is a separate challenge:
 
-- Có model architecture và training algorithm phù hợp cho unlearning không?
-- Có thể retrain từ dataset đã loại nguồn liên quan?
-- Có checkpoints/model versions dùng bởi production, staging, vendors không?
-- Có evaluation evidence cho mức độ giảm influence/memorization?
-- Có thể khôi phục old checkpoint chứa ảnh hưởng trước khi data bị loại?
-- Có output caches hoặc retrieved context chứa raw độc lập với model không?
-- Model serving endpoint và query logs có retention nào?
-- Có nghĩa vụ/nguyên tắc liên quan tới model đã học cần quyết định riêng?
+- Do the model architecture and training algorithm support unlearning?
+- Can the model be retrained from a dataset with the relevant source excluded?
+- Are checkpoints/model versions deployed in production, staging, or at vendors?
+- Is there evaluation evidence quantifying reduction in influence/memorization?
+- Can an old checkpoint containing pre-removal influence be restored?
+- Do output caches or retrieved contexts hold raw data independently of the model?
+- What retention governs model serving endpoints and query logs?
+- Are there specific obligations or principles regarding the trained model requiring separate decision?
 
-### Phân biệt rõ các tuyên bố
+### Clearly Distinguish Claims
 
-| Hành động | Có thể khẳng định theo bằng chứng | Không tự khẳng định |
+| Action | Supportable claim with evidence | Unsupported overclaim |
 | --- | --- | --- |
-| Xóa source row | Source row đã xử lý theo scope | Model không còn influence |
-| Xóa file training dataset | File/versions được xử lý theo target | Checkpoint và vendor copies đã biến mất |
-| Xóa RAG chunk | Chunk/index target đã xử lý | Model weights thay đổi |
-| Retrain từ dữ liệu mới | Model version mới dùng dataset version đã duyệt | Mọi thông tin cũ biến mất hoàn toàn |
-| Unlearning algorithm | Một quy trình xử lý đã được triển khai/đánh giá | Bảo đảm tuyệt đối ngoài threat model/test |
-| Revoke inference access | Endpoint không còn cho actor gọi | Bản dự đoán đã tải tự bị thu hồi |
+| Delete source row | Source row processed per scope | Model retains zero influence |
+| Delete training dataset file | File/versions handled per target | Checkpoints and vendor copies vanished |
+| Delete RAG chunk | Chunk/index target processed | Model weights changed |
+| Retrain on new data | New model version uses approved dataset version | All old information completely gone |
+| Unlearning algorithm | A mitigation procedure was executed/evaluated | Absolute guarantee beyond threat model/tests |
+| Revoke inference access | Endpoint blocks actor calls | Previously downloaded predictions recalled |
 
-Không mô tả một thuật toán hoặc bài test đơn lẻ là bằng chứng bảo đảm “đã xóa PII khỏi mọi mô hình”. Ghi rõ **model version, dataset version, method, evidence, limitations, processor state** và review có thẩm quyền.
+Never portray a single algorithm or test as guaranteed proof that "PII was removed from all models." Record **model version, dataset version, method, evidence, limitations, processor state**, and competent review.
 
-## 40. Retention của raw, curated, feature, model và notebook
+## 40. Retention Across Raw, Curated, Feature, Model, and Notebook Assets
 
-Mỗi bản là một asset có purpose/retention riêng:
+Each copy is an asset with its own purpose and retention:
 
-| Asset | Trigger/điều kiện cần xác định | Bản sao dễ quên |
+| Asset | Trigger/conditions to define | Easily forgotten copies |
 | --- | --- | --- |
-| Raw landing | Thời gian cần để validate/reprocess | Dead-letter, staging object, local spool |
-| Curated table | Dataset purpose và thời hạn được duyệt | Warehouse snapshot, materialized view |
-| Aggregate KPI | Mục đích dashboard và disclosure risk | CSV exports, cached screenshots |
-| Feature store online | Inference need và feature TTL | Replica, cache, backup |
-| Feature store offline | Retraining/eval purpose | Historical partition, artifact store |
-| Training dataset | Model version, approved retention | Checkpoints, notebook output |
-| Evaluation dataset | Quality testing và permitted subjects | Error reports, sample predictions |
-| Model artifact | Model lifecycle, deployment/rollback | Registry replica, backup |
-| Vector DB | Document source/purpose, version | Chunk store, index, cache |
-| Prompt/response traces | Diagnostic/monitoring needs | SDK vendor, APM, alerts |
-| Notebook scratch | Temporary analysis | Autosave, local files, CI artifacts |
-| Synthetic dataset | Test purpose và generation provenance | Generated model artifacts |
+| Raw landing | Time needed for validation/reprocessing | Dead-letter queues, staging objects, local spools |
+| Curated table | Dataset purpose and approved duration | Warehouse snapshots, materialized views |
+| Aggregate KPI | Dashboard purpose and disclosure risk | CSV exports, cached screenshots |
+| Online feature store | Inference need and feature TTL | Replicas, caches, backups |
+| Offline feature store | Retraining/eval purpose | Historical partitions, artifact stores |
+| Training dataset | Model version, approved retention | Checkpoints, notebook outputs |
+| Evaluation dataset | Quality testing and permitted subjects | Error reports, sample predictions |
+| Model artifact | Model lifecycle, deployment/rollback | Registry replicas, backups |
+| Vector DB | Document source/purpose, version | Chunk stores, indexes, caches |
+| Prompt/response traces | Diagnostic/monitoring needs | SDK vendors, APMs, alerts |
+| Notebook scratch | Temporary analysis | Autosaves, local files, CI artifacts |
+| Synthetic dataset | Test purpose and generation provenance | Generated model artifacts |
 
-### Không chọn retention chỉ vì “model reproducibility”
+### Do Not Choose Retention Solely for "Model Reproducibility"
 
-Reproducibility là một mục tiêu kỹ thuật cần thiết trong nhiều hệ, nhưng **không mặc nhiên cho phép giữ raw PII vô hạn**. Cân nhắc:
+Reproducibility is an important engineering goal in many systems, yet **does not automatically justify retaining raw PII indefinitely**. Consider:
 
-- Manifest và transformation code/version.
-- Aggregate/provenance metadata tối thiểu.
+- Manifests and transformation code/versions.
+- Minimal aggregate/provenance metadata.
 - Synthetic benchmarks.
-- Restricted escrow khi có căn cứ.
-- Model/version documentation không chứa raw samples.
-- Các phương án tái chạy từ source được phép ở thời điểm review.
+- Restricted escrow where justified.
+- Model/version documentation without raw samples.
+- Re-running from permitted sources at review time.
 
-Nếu một model yêu cầu giữ một bản PII có giới hạn, cần purpose, owner, quyền, retention và evidence rõ, không dựa trên một lời giải thích chung chung.
+If a model requires keeping a bounded PII copy, document clear purpose, owner, permissions, retention, and evidence—not a vague generic explanation.
 
-## 41. Backup, restore và hồi sinh PII đã xóa
+## 41. Backups, Restores, and Resurrecting Deleted PII
 
-Một backup của data lake hoặc training platform có thể chứa những rows đã bị xóa ở production sau thời điểm snapshot. Khi restore:
+A backup of a data lake or training platform can contain rows deleted from production after the snapshot timestamp. Upon restore:
 
-1. Phục hồi vào **vùng cách ly**, chưa mở SQL/BI/model serving ra công chúng.
-2. Load authoritative deletion ledger và chính sách hiện hành.
-3. Reapply deletion/reclassification/access revoke theo source revision.
-4. Invalidate/rebuild feature stores, materialized views, search/RAG indexes.
-5. Kiểm dataset versions và training artifacts trước khi cho retrain.
-6. Xác nhận external exports/vendor copies còn trạng thái riêng.
-7. Kiểm token/credential rotations và tenant boundaries.
-8. Ghi per-target verification, exceptions và approver.
-9. Chỉ mở serving/egress khi đạt restore gate được duyệt.
-10. Theo dõi stale CDC/replay sau khi khởi động lại.
+1. Restore into an **isolated area** without exposing SQL/BI/model serving broadly.
+2. Load the authoritative deletion ledger and current policy.
+3. Reapply deletions, reclassifications, and access revocations per source revision.
+4. Invalidate/rebuild feature stores, materialized views, and search/RAG indexes.
+5. Check dataset versions and training artifacts before permitting retraining.
+6. Confirm separate status of external exports and vendor copies.
+7. Verify token/credential rotations and tenant boundaries.
+8. Record per-target verification, exceptions, and approver.
+9. Open serving/egress only after passing the approved restore gate.
+10. Monitor for stale CDC/replays after restart.
 
-### Không “restore rồi xóa sau”
+### Never "Restore Now, Delete Later"
 
-Nếu service đã bắt đầu phục vụ old rows, raw PII có thể bị tải, cache, đưa vào prompt hoặc ghi vào logs trước lúc cleanup chạy. **Reconciliation phải diễn ra trước serving**, không chỉ là cron sau khởi động.
+If services start serving stale rows, raw PII can be downloaded, cached, injected into prompts, or written to logs before cleanup runs. **Reconciliation must happen before serving**, not merely as a post-startup cron job.
 
-### Immutable backup
+### Immutable Backups
 
-Nếu backup không hỗ trợ xóa chọn lọc khi còn retention lock, ghi `CONTROLLED_PENDING_EXPIRY` và bảo vệ access/restore. Không tự tuyên bố mọi bản đã xóa trong khi bản immutable còn raw dữ liệu. Đánh giá nghĩa vụ và phạm vi cụ thể, không áp hạn cố định chung cho mọi loại backup.
+If a backup does not support selective deletion while under a retention lock, mark `CONTROLLED_PENDING_EXPIRY` and protect access and restore paths. Do not claim all copies are deleted while immutable backups still hold raw data. Evaluate concrete obligations and scope rather than applying one rigid timeframe to all backup types.
 
-## 42. Bằng chứng kiểm toán dataset có PII
+## 42. Audit Evidence for Datasets Containing PII
 
-Mục đích audit là trả lời “quyết định nào, theo policy nào, thực thi và kiểm chứng ở target nào?” chứ **không giữ lại một bản raw PII mới**.
+Auditing aims to answer "which decision, under which policy, was executed and verified on which targets?"—**not to retain yet another copy of raw PII**.
 
-### Sự kiện metadata minh họa
+### Illustrative Metadata Event
 
 ```json
 {
@@ -1399,159 +1399,159 @@ Mục đích audit là trả lời “quyết định nào, theo policy nào, th
 }
 ```
 
-**`ALLOW` không chứng minh file đã được xuất, càng không chứng minh nội dung file đúng fieldSet.** Cần execution/verification evidence khi cần, tại egress boundary và recipient.
+**`ALLOW` does not prove a file was exported, much less that the file contents match `fieldSet`.** Execution/verification evidence is required where needed at egress boundaries and recipients.
 
-### Các thành phần evidence
+### Evidence Components
 
 - Policy/owner/reviewer/version/effective time.
-- Source/derived lineage và schema version.
+- Source/derived lineage and schema version.
 - Actor/tenant/purpose/field set/action.
-- Destination/recipient/version và transfer scope.
-- Execution result, output size/count an toàn, target ack.
-- Retention/hold/deletion decision và current state.
-- Test/canary/verification refs và limitations.
+- Destination/recipient/version and transfer scope.
+- Execution result, safe output sizes/counts, target ack.
+- Retention/hold/deletion decision and current state.
+- Test/canary/verification refs and limitations.
 
-Opaque refs có thể linkable; registry vẫn cần quyền, classification và retention riêng. Không log raw email, OCR, token, model prompts hoặc full dataset rows để “chứng minh đã mask”.
+Opaque refs can still be linkable; registries still need separate permissions, classification, and retention. Never log raw emails, OCR, tokens, model prompts, or full dataset rows just to "prove masking happened."
 
-## 43. Privacy review trước khi xuất bản dashboard hoặc dataset
+## 43. Privacy Review Before Publishing a Dashboard or Dataset
 
-Khi một báo cáo ra khỏi môi trường restricted:
+When a report leaves a restricted environment:
 
-- Dataset có đạt purpose-bound aggregation không?
-- Còn row-level identifiers hay hidden dimensions không?
-- Có khả năng drill-down tới nhóm nhỏ không?
-- Tổng và phân nhóm có thể bị trừ chéo để tiết lộ một người không?
-- Dataset có tính đến refresh/temporal differencing không?
-- Có phải cùng một subject xuất hiện nhiều rows làm sai threshold?
-- Recipient có quyền join với datasets khác không?
-- Export/CSV/Excel có metadata, hidden sheets hoặc raw source data không?
-- API và downloadable artifacts có cùng permission không?
-- Dashboard screenshot/alert có thể chia sẻ ra ngoài không?
-- Retention/withdrawal/correction xử lý cached reports như thế nào?
+- Does the dataset achieve purpose-bound aggregation?
+- Do any row-level identifiers or hidden dimensions remain?
+- Can users drill down to small groups?
+- Can totals and subgroup breakdowns be cross-subtracted to reveal an individual?
+- Does the dataset account for refresh/temporal differencing?
+- Could one subject appear in multiple rows, skewing thresholds?
+- Does the recipient have access to join with other datasets?
+- Do exports/CSV/Excel contain metadata, hidden sheets, or raw source data?
+- Do APIs and downloadable artifacts enforce matching permissions?
+- Can dashboard screenshots/alerts be shared externally?
+- How do retention, withdrawal, and corrections handle cached reports?
 
-### Một quyết định phù hợp hơn
+### A Better Decision
 
-Đối với KPI “tỷ lệ xác minh theo kênh”, có thể chọn **báo cáo cấp ngày với giới hạn nhóm** và không cho self-service query mọi tổ hợp filter. Đối với nghiên cứu có quyền, có thể dùng **managed secure analytics workspace** thay cho raw export. Mỗi phương án cần owner, risk và evidence.
+For the KPI "verification rate by channel," choose a **daily report with group thresholds** and disable self-service querying across arbitrary filter combinations. For authorized research, use a **managed secure analytics workspace** instead of raw exports. Every option needs an owner, risk assessment, and evidence.
 
-## 44. Data leakage qua model monitoring và evaluation
+## 44. Data Leakage Through Model Monitoring and Evaluation
 
-Một pipeline infer có thể ghi:
+An inference pipeline may record:
 
-- Full input request, retrieved chunks và prompt.
-- Prediction gắn customer ID.
+- Full input requests, retrieved chunks, and prompts.
+- Predictions linked to customer IDs.
 - User feedback/free text.
-- “Top mispredicted examples” kèm raw samples.
-- Evaluation dataset gửi cho model-judge provider.
-- Error traces có tool responses.
-- Metric labels theo từng user/segment quá nhỏ.
-- Model explanations phản ánh nhạy cảm.
+- "Top mispredicted examples" carrying raw samples.
+- Evaluation datasets sent to model-as-a-judge providers.
+- Error traces containing tool responses.
+- Metric labels sliced by individual user or tiny segments.
+- Model explanations reflecting sensitive attributes.
 
-### Biện pháp
+### Controls
 
-1. Chọn **aggregate metrics, reason codes, cohort counts** thay raw.
-2. Không log payloads/model inputs mặc định, kể cả trong error paths.
-3. Anonymization/privacy review trước khi cho analyst xem mẫu.
-4. Nếu thật sự cần sample để điều tra, dùng restricted case workflow, TTL, audit.
-5. Không đưa eval data raw vào model-as-judge bên ngoài mà chưa có scope/contract.
-6. Không log prompts trong APM nếu có OCR/PII.
-7. Phân biệt drift/statistical metric với subject-level records.
-8. Kiểm nhỏ nhóm và fairness metrics khi công bố.
-9. Khi source bị xóa, đối soát monitoring samples/traces/alerts.
-10. Giữ detector/canary tests theo SDK và collector versions.
+1. Choose **aggregate metrics, reason codes, and cohort counts** instead of raw data.
+2. Do not log payloads or model inputs by default, including on error paths.
+3. Conduct anonymization/privacy reviews before letting analysts inspect samples.
+4. If samples are genuinely required for investigation, use a restricted case workflow with TTL and audit.
+5. Never send raw eval data to external model-as-a-judge providers without scope/contract.
+6. Never log prompts in APM when OCR/PII may appear.
+7. Separate drift/statistical metrics from subject-level records.
+8. Check small groups and fairness metrics prior to publication.
+9. When sources are deleted, reconcile monitoring samples, traces, and alerts.
+10. Maintain detector/canary tests across SDK and collector versions.
 
-Một dashboard “chỉ lưu xác suất” vẫn có thể rò nếu xác suất gắn `customer_ref` cho từng người.
+A dashboard "storing only probabilities" can still leak if probabilities are attached to `customer_ref` for each person.
 
-## 45. Incident response khi phát hiện PII ngoài scope
+## 45. Incident Response When Out-of-Scope PII Is Discovered
 
-Ví dụ incident:
+Example incidents:
 
-- Training Parquet có cột `identity_number` không được duyệt.
-- Notebook vô tình export raw support notes.
-- Feature store expose bảng của tenant B cho tenant A.
-- RAG trả tài liệu của người khác.
-- Model evaluation dashboard có raw prompts.
-- Vendor nhận file ngoài contract.
-- Dashboard công khai nhóm chỉ một người.
-- Dataset đã xóa hồi sinh sau restore.
+- Training Parquet contains an unapproved `identity_number` column.
+- A notebook accidentally exports raw support notes.
+- A feature store exposes tenant B's table to tenant A.
+- RAG returns another person's documents.
+- A model evaluation dashboard displays raw prompts.
+- A vendor receives files outside contract.
+- A public dashboard displays a single-person group.
+- A deleted dataset resurrects after a restore.
 
-### Workflow xử lý
+### Response Workflow
 
-1. Xác nhận loại dữ liệu, nguồn, classification, purpose và phạm vi.
-2. Xác định **bản sao, recipients, time window, schema versions, số đối tượng** bằng quyền phù hợp.
-3. Hạn chế read, export, inference/egress và các jobs tiếp tục dùng bản sai.
-4. Không copy raw rows sang ticket chung hoặc logs điều tra.
-5. Với credentials lộ, phối hợp revoke/rotate theo owner.
-6. Bảo vệ evidence tối thiểu, legal hold/incident obligations khi áp dụng.
-7. Xử lý primary/derived caches, features, index, notebooks, training/eval artifacts.
-8. Thông báo processor, đối soát ACK/backup/subprocessors.
-9. Quyết định xử lý model versions và giới hạn unlearning, không tự hứa “đã quên”.
-10. Kiểm backup/restore và replay paths.
-11. Đánh giá thông báo theo luật/hợp đồng có hiệu lực cùng người có thẩm quyền.
-12. Chạy regression synthetic tests và cải thiện data contract/access.
-13. Báo kết quả theo từng target: VERIFIED/PENDING/UNKNOWN/EXCEPTION.
+1. Confirm data type, source, classification, purpose, and scope.
+2. Identify **copies, recipients, time windows, schema versions, and affected subject counts** using appropriate permissions.
+3. Restrict reads, exports, inference/egress, and jobs continuing to consume the erroneous copy.
+4. Never copy raw rows into general tickets or investigation logs.
+5. For exposed credentials, coordinate revocation/rotation with owners.
+6. Preserve minimal evidence and comply with legal holds/incident obligations where applicable.
+7. Remediate primary/derived caches, features, indexes, notebooks, and training/eval artifacts.
+8. Notify processors; reconcile ACKs, backups, and subprocessors.
+9. Decide handling for model versions and unlearning limits without promising "already forgotten."
+10. Check backup/restore and replay paths.
+11. Assess notification duties under applicable laws/contracts with competent authorities.
+12. Run synthetic regression tests and tighten data contracts/access.
+13. Report outcomes per target: `VERIFIED`/`PENDING`/`UNKNOWN`/`EXCEPTION`.
 
-### Không tự xóa mọi evidence
+### Do Not Blindly Erase All Evidence
 
-Audit về sự cố có thể phải được giữ đúng scope; điều đó không cấp quyền sao chép raw dataset vào SIEM rồi lưu vô hạn. Dùng case references, evidence IDs và restricted artifacts khi thật cần.
+Incident audits may need retention within strict scope; this does not authorize copying raw datasets into a SIEM forever. Use case references, evidence IDs, and restricted artifacts only where truly required.
 
-## 46. Ma trận kiểm thử PII dataset từ nguồn tới model
+## 46. Test Matrix for Dataset PII From Source to Model
 
-Dùng **synthetic data** hoặc test datasets có quyền phù hợp; không sử dụng hồ sơ người thật hay secret đang hoạt động để test.
+Use **synthetic data** or properly authorized test datasets; never test with real user records or live credentials.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Dataset không có direct IDs nhưng có quasi-identifiers hiếm | Privacy review/label đúng, không mặc định anonymous |
-| Source schema thêm `identity_number` | Curated allowlist không kéo cột mới |
-| CSV input có nested PII trong JSON field | Detector/contract review, không pass-through |
-| KPI chỉ cần count | Không ingest ảnh/OCR/email |
-| Analyst tenant A query tenant B | Deny và không lộ existence |
-| Analyst có `read_aggregate` gọi `export_raw` | Deny |
-| Row-level permission ở warehouse | Còn hiệu lực ở BI connector/gateway |
-| Unauthorized join giữa datasets | Join contract/permissions chặn |
-| Small cell có một subject | Disclosure check/threshold review |
-| Hai dashboard outputs có thể trừ để suy cá nhân | Differencing review/test |
-| Email bị SHA-256 hash trần | Không coi anonymous |
-| Tokenization vault bị analyst truy cập rộng | Deny/audit |
-| HMAC token dùng chung nhiều tenants | Review linkage và key scope |
-| Dataset `synthetic` có bản sao gần hệt training record | Memorization/re-identification test fail |
-| Training/test chia rows cùng một subject | Split validation phát hiện leakage |
-| Labels chứa sensitive attribute | Classification/purpose review |
-| Feature store tạo inferred sensitive score | Label/rights/retention tương ứng |
-| Online feature expired nhưng offline còn | Báo target pending, không all erased |
-| Notebook `df.head()` chứa real email | Preview policy/CI checks fail |
-| Experiment tracker auto-upload examples | Contract/export check fail |
-| RAG chunk không thuộc tenant caller | Retrieval authz chặn trước prompt |
-| Vector metadata chứa tên/filename | Classification/schema check |
-| Delayed CDC reinsert tài liệu đã xóa | Tombstone/revision gate chặn |
-| Prompt trace lưu OCR text | Logging/processor review fail |
-| External AI provider chưa có approval | Không gửi raw |
-| Provider `received` deletion request | Không tự coi hoàn tất |
-| Xóa training parquet nhưng checkpoint còn | State partial; model impact review |
-| Model output gắn subject để chấm điểm | Classification/access review |
-| Membership inference test có dấu hiệu rủi ro | Review model/threat model, không bỏ qua |
-| DP mechanism bỏ clipping/budget accounting | Không tuyên bố differential privacy bảo đảm |
-| Backup restore từ version cũ | Quarantine + reapply ledger trước serving |
-| File export đã tải nhưng source revoked | Recipient copy reconciliation |
-| Audit event chứa raw text đã xóa | Test fail |
-| Exception handler dump rejected rows | No-raw logging controls |
-| Dataset retention đến hạn, hold còn hiệu lực | Restrict/hold-review, không xóa chứng cứ |
-| Correction nguồn không propagate derived | Freshness/reconciliation test fail |
-| Dashboard công khai từ dataset restricted | Output review/approval |
-| Synthetic canary không thấy ở SIEM | Chỉ kết luận trong phạm vi test, không tuyệt đối |
+| Dataset lacks direct IDs yet has rare quasi-identifiers | Proper privacy review/labeling; do not default to anonymous |
+| Source schema adds `identity_number` | Curated allowlist does not pull the new column |
+| CSV input has nested PII inside a JSON field | Detector/contract review catches it; no pass-through |
+| KPI needs only counts | Do not ingest images/OCR/email |
+| Analyst from tenant A queries tenant B | Deny without revealing existence |
+| Analyst with `read_aggregate` calls `export_raw` | Deny |
+| Warehouse row-level permissions | Remain enforced across BI connector/gateway |
+| Unauthorized join across datasets | Blocked by join contract/permissions |
+| Small cell contains one subject | Disclosure check/threshold review triggered |
+| Two dashboard outputs can be subtracted to infer an individual | Differencing review/test catches it |
+| Plain SHA-256 hashed email | Not treated as anonymous |
+| Broad analyst access to tokenization vault | Denied/audited |
+| HMAC token shared across multiple tenants | Linkage and key scope reviewed |
+| `synthetic` dataset contains near-exact copies of training records | Memorization/re-identification test fails |
+| Train/test split shares rows from same subject | Split validation flags leakage |
+| Labels contain sensitive attributes | Classification/purpose reviewed |
+| Feature store builds inferred sensitive score | Corresponding labels, rights, and retention applied |
+| Online feature expired while offline still exists | Target reported pending, not all erased |
+| Notebook `df.head()` shows real email | Preview policy/CI checks fail |
+| Experiment tracker auto-uploads examples | Contract/export check fails |
+| RAG chunk outside caller's tenant | Retrieval authz blocks prior to prompt assembly |
+| Vector metadata contains names/filenames | Classification/schema check flags it |
+| Delayed CDC reinserts deleted document | Tombstone/revision gate blocks it |
+| Prompt trace stores OCR text | Logging/processor review fails |
+| Unapproved external AI provider | Raw data never sent |
+| Provider marks deletion request `received` | Not assumed completed |
+| Training Parquet deleted while checkpoint remains | State partial; model impact review triggered |
+| Model output attached to subject for scoring | Classification/access reviewed |
+| Membership inference test flags risk | Model/threat model reviewed; not ignored |
+| DP mechanism omits clipping/budget accounting | Differential privacy guarantee not claimed |
+| Backup restored from older version | Quarantined + ledger reapplied before serving |
+| Downloaded export remains after source revoked | Recipient copy reconciliation triggered |
+| Audit event contains deleted raw text | Test fails |
+| Exception handler dumps rejected rows | Fails no-raw logging controls |
+| Dataset retention expires under active hold | Restricted/hold-review; evidence not deleted |
+| Source correction fails to propagate to derived data | Freshness/reconciliation test fails |
+| Public dashboard built from restricted dataset | Output review/approval required |
+| Synthetic canary absent in SIEM | Conclude only within tested scope, never absolute |
 
-### Phân nhóm test
+### Test Groups
 
 1. **Schema/field:** allowlists, nested fields, free text, new columns.
 2. **Row/tenant/access:** authenticated scope, export/train/infer rights.
 3. **Linkage/privacy:** quasi-IDs, joins, small cells, temporal differencing.
-4. **ML integrity/privacy:** subject split, duplicates, memorization, model outputs.
-5. **RAG/AI:** retrieval authorization, prompt/trace, processor, vector lineage.
+4. **ML integrity/privacy:** subject splits, duplicates, memorization, model outputs.
+5. **RAG/AI:** retrieval authorization, prompts/traces, processors, vector lineage.
 6. **Lifecycle:** correction, retention, deletion, backup restore, stale replay.
 7. **Evidence:** policy versions, per-target verification, report semantics.
 
-## 47. Synthetic canary và end-to-end assertions
+## 47. Synthetic Canary and End-to-End Assertions
 
-Một fixture an toàn:
+A safe fixture:
 
 ```json
 {
@@ -1567,267 +1567,267 @@ Một fixture an toàn:
 }
 ```
 
-### Assertions mẫu
+### Sample Assertions
 
 ```text
-GIVEN business question cần KPI theo ngày
-WHEN curated dataset được tạo
-THEN chỉ có completionDay, channelCode, counts và approved tenant scope
- AND không có email/documentText/fakeToken ở output
- AND raw test fields không được copy sang landing zone thường
+GIVEN a business question requiring daily KPIs
+WHEN the curated dataset is built
+THEN only completionDay, channelCode, counts, and approved tenant scope appear
+ AND email/documentText/fakeToken are absent from the output
+ AND raw test fields are not copied into the standard landing zone
 
-GIVEN source thêm field identityNumber sau khi pipeline deploy
-WHEN schema drift xảy ra
-THEN contract reject/quarantine metadata-only hoặc omit field
- AND không tự xuất field mới sang training snapshot
+GIVEN the source adds field identityNumber after pipeline deployment
+WHEN schema drift occurs
+THEN the contract rejects/quarantines metadata-only or omits the field
+ AND never automatically emits the new field into training snapshots
 
-GIVEN analyst tenant A thử join với record tenant B
-WHEN query/export/train được thực thi
-THEN resource/tenant authorization DENY
- AND không lộ sự tồn tại của record B
+GIVEN an analyst in tenant A attempts to join with a tenant B record
+WHEN query/export/train is executed
+THEN resource/tenant authorization returns DENY
+ AND existence of record B is not disclosed
 
-GIVEN RAG đã xóa source DOC-TEST-104 ở revision=6
-WHEN delayed index update revision=5 được replay
-THEN consumer không tái tạo chunk hoặc embedding cũ
+GIVEN RAG deleted source DOC-TEST-104 at revision=6
+WHEN a delayed index update at revision=5 is replayed
+THEN the consumer does not recreate old chunks or embeddings
 
-GIVEN model training data bị xóa khỏi store
-WHEN đánh giá trạng thái deletion
-THEN dataset target có evidence riêng
- AND model-weight/unlearning state không tự VERIFIED
+GIVEN model training data was deleted from the store
+WHEN evaluating deletion status
+THEN the dataset target holds separate evidence
+ AND model-weight/unlearning state does not automatically mark VERIFIED
 
-GIVEN backup snapshot trước deletion được restore
-WHEN muốn mở serving cho BI/feature/RAG
-THEN current deletion ledger và ACL được reconcile
- AND không xuất raw canary từ phiên bản cũ
+GIVEN a pre-deletion backup snapshot is restored
+WHEN opening serving for BI/feature/RAG
+THEN the current deletion ledger and ACLs are reconciled
+ AND no raw canaries from the prior version are exposed
 ```
 
-### Giới hạn kiểm thử
+### Testing Limitations
 
-Không tìm thấy canary ở các sink đã kiểm **không chứng minh mọi con đường chưa quan sát đều không có PII**, và canary synthetic không thay review về luật, purpose, model memorization hoặc processor obligations. Ghi **test run ID, versions, thời điểm, checker permissions, sink coverage và limitations**.
+Finding no canaries in inspected sinks **does not prove unobserved paths are free of PII**, and synthetic canaries do not replace reviews of law, purpose, model memorization, or processor obligations. Record **test run ID, versions, timestamps, checker permissions, sink coverage, and limitations**.
 
-## 48. Monitoring, metrics và chất lượng kiểm soát
+## 48. Monitoring, Metrics, and Control Quality
 
-| Metric | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| `dataset_inventory_coverage` | Bao nhiêu datasets có owner/source/purpose/retention? |
-| `field_classification_coverage` | Bao nhiêu columns/features được gắn nhãn? |
-| `unknown_schema_fields` | Pipeline nhận fields chưa review? |
-| `unapproved_pii_columns_detected` | Cột raw nào xuất ở sink không cho phép? |
-| `cross_tenant_access_denials` | Có hành vi đọc/join/export sai scope? |
-| `raw_export_approval_coverage` | Export có recipient/purpose review? |
-| `small_cell_disclosure_findings` | Output có cohorts dễ suy luận? |
-| `join_contract_violations` | Join ngoài purpose/scope? |
-| `training_dataset_lineage_gaps` | Training snapshots không rõ nguồn/version? |
-| `feature_store_stale_deletions` | Online/offline còn dữ liệu sau event? |
-| `rag_acl_failures` | Truy xuất chunk trái quyền? |
-| `pii_in_prompt_trace_findings` | AI instrumentation ghi raw? |
-| `synthetic_canary_findings` | Sink nào phát hiện raw fixture? |
-| `processor_ack_pending` | Vendor còn chưa xác nhận? |
-| `retention_overdue_assets` | Datasets/artifacts quá hạn không có ngoại lệ? |
-| `backup_restore_reintroduced_assets` | Restore hồi sinh dữ liệu đã xóa? |
-| `model_privacy_test_failures` | Có rủi ro memorization/inference cần review? |
-| `dataset_version_drift` | Training/serving dùng version không duyệt? |
-| `evidence_gap_backlog` | Target nào chưa có verification? |
-| `experiment_artifact_cleanup_lag` | Notebook/evaluation copies sống quá TTL? |
+| `dataset_inventory_coverage` | How many datasets have owner/source/purpose/retention? |
+| `field_classification_coverage` | How many columns/features are labeled? |
+| `unknown_schema_fields` | Did pipelines receive unreviewed fields? |
+| `unapproved_pii_columns_detected` | Which raw columns appeared in forbidden sinks? |
+| `cross_tenant_access_denials` | Are there out-of-scope read/join/export attempts? |
+| `raw_export_approval_coverage` | Do exports have recipient/purpose reviews? |
+| `small_cell_disclosure_findings` | Do outputs contain easily inferable cohorts? |
+| `join_contract_violations` | Joins outside purpose/scope? |
+| `training_dataset_lineage_gaps` | Training snapshots missing clear source/version? |
+| `feature_store_stale_deletions` | Online/offline stores retaining data after deletion events? |
+| `rag_acl_failures` | Unauthorized chunk retrievals? |
+| `pii_in_prompt_trace_findings` | AI instrumentation logging raw data? |
+| `synthetic_canary_findings` | Which sinks detected raw fixtures? |
+| `processor_ack_pending` | Vendors still unconfirmed? |
+| `retention_overdue_assets` | Datasets/artifacts past due without exceptions? |
+| `backup_restore_reintroduced_assets` | Restores resurrecting deleted data? |
+| `model_privacy_test_failures` | Memorization/inference risks needing review? |
+| `dataset_version_drift` | Training/serving using unapproved versions? |
+| `evidence_gap_backlog` | Which targets lack verification? |
+| `experiment_artifact_cleanup_lag` | Notebook/evaluation copies living past TTL? |
 
-### Không lấy số càng cao càng tốt một cách máy móc
+### Do Not Blindly Optimize Counts
 
-Một detector PII báo nhiều không chứng minh bảo vệ tốt nếu lý do là app liên tục sao raw tới lake. Một hệ ít alerts không chứng minh an toàn nếu detector không bao phủ notebook, model API, backups và vendor. Đo **coverage, precision/recall theo test, giảm raw tại nguồn, trạng thái unresolved và tính hữu dụng nghiệp vụ**.
+A PII detector firing many alerts does not prove good protection if apps keep copying raw data into the lake. Few alerts do not prove safety if the detector skips notebooks, model APIs, backups, and vendors. Measure **coverage, test precision/recall, raw reduction at source, unresolved states, and business utility**.
 
-## 49. Vai trò và trách nhiệm
+## 49. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Data owner** | Chấp thuận purpose, phân loại, retention, dataset scope |
+| **Data owner** | Approves purpose, classification, retention, dataset scope |
 | **Data steward** | Field catalog, lineage, quality, governance metadata |
-| **Data engineer** | Ingest projection, ETL contracts, target cleanup |
+| **Data engineer** | Ingestion projection, ETL contracts, target cleanup |
 | **Analytics engineer** | Aggregate views, BI output privacy, access controls |
-| **ML engineer** | Training/eval/model artifacts, features và versions |
+| **ML engineer** | Training/eval/model artifacts, features, and versions |
 | **AI/RAG engineer** | Retrieval authz, chunk/vector lineage, prompt/output limits |
 | **Security/IAM** | Tenant/field permissions, egress/credential protection |
-| **Privacy/legal** | Processing/rights/hold/processor obligations theo bối cảnh |
-| **SRE/platform** | Storage, jobs, logs, backup restore, monitoring |
-| **Processor owner** | Vendor contract, acknowledgment và bản sao |
-| **Auditor/reviewer** | Bằng chứng theo scope và tính trung thực của report |
+| **Privacy/legal** | Processing/rights/holds/processor obligations by context |
+| **SRE/platform** | Storage, jobs, logs, backup restores, monitoring |
+| **Processor owner** | Vendor contracts, acknowledgments, and copies |
+| **Auditor/reviewer** | Scoped evidence and report honesty |
 
-### Một thay đổi schema có thể là thay đổi chính sách
+### A Schema Change Can Be a Policy Change
 
-PR thêm `source_json_payload` vào curated dataset có thể phá field minimization dù pipeline vẫn chạy và unit tests “xanh”. Do đó review schema/output contracts phải liên quan owner dữ liệu, không chỉ code reviewer.
+A PR adding `source_json_payload` to a curated dataset can break field minimization even while the pipeline runs and unit tests stay "green." Schema/output contract reviews must therefore involve data owners, not just code reviewers.
 
-## 50. Lộ trình triển khai dataset PII controls
+## 50. Implementation Roadmap for Dataset PII Controls
 
-### Pha A — Phát hiện và lập bản đồ
+### Phase A — Discovery and Mapping
 
-1. Inventory data lake, warehouse, feature store, model registry, RAG, reports.
-2. Tìm direct/indirect identifiers, free text, secrets, derived labels.
-3. Gắn source/recipient/tenant/classification/purpose/owner/retention.
-4. Xác định datasets đang dùng cho analytics, train, eval, inference và export.
-5. Liệt kê copies trong notebooks, CI, processors, logs và backups.
+1. Inventory data lakes, warehouses, feature stores, model registries, RAG stores, and reports.
+2. Identify direct/indirect identifiers, free text, secrets, and derived labels.
+3. Attach source/recipient/tenant/classification/purpose/owner/retention.
+4. Identify datasets used for analytics, training, eval, inference, and export.
+5. List copies in notebooks, CI, processors, logs, and backups.
 
-### Pha B — Giảm dữ liệu và kiểm soát quyền
+### Phase B — Data Reduction and Access Control
 
-6. Thiết kế purpose-specific curated datasets.
-7. Bỏ fields/rows/time granularity không cần **trước khi copy**.
-8. Dùng schema allowlists, contract tests và fail-closed field drift.
-9. Cấu hình row/column/resource authorization và tenant isolation.
-10. Tách read/raw/export/train/infer/share entitlements.
-11. Review quasi-identifier joins và small-group output.
-12. Dùng synthetic data cho tests, kiểm generator memorization nếu học từ nguồn.
-13. Gắn field/feature labels cho derived data.
+6. Design purpose-specific curated datasets.
+7. Remove unnecessary fields, rows, and time granularity **before copying**.
+8. Enforce schema allowlists, contract tests, and fail-closed field drift.
+9. Configure row/column/resource authorization and tenant isolation.
+10. Separate read/raw/export/train/infer/share entitlements.
+11. Review quasi-identifier joins and small-group outputs.
+12. Use synthetic data for tests; check generator memorization if learned from real sources.
+13. Apply field/feature labels to derived data.
 
-### Pha C — AI/ML lifecycle
+### Phase C — AI/ML Lifecycle
 
-14. Version training/validation/evaluation datasets và lineage.
-15. Quản lý experiment artifacts, model registry, feature store.
-16. Kiểm provider/model egress và processor retention.
-17. Test retrieval authorization, embedding metadata và prompt traces.
-18. Đánh giá memorization/membership risks tương ứng threat model.
-19. Định nghĩa deletion/correction impact tới model versions không quá lời.
+14. Version training/validation/evaluation datasets and lineage.
+15. Manage experiment artifacts, model registries, and feature stores.
+16. Govern provider/model egress and processor retention.
+17. Test retrieval authorization, embedding metadata, and prompt traces.
+18. Assess memorization/membership risks per threat model.
+19. Define deletion/correction impact on model versions without overclaiming.
 
-### Pha D — Retention, kiểm chứng và vận hành
+### Phase D — Retention, Verification, and Operations
 
-20. Triển khai dataset expiration, source deletion ledger và restore gate.
-21. Tích hợp per-target cleanup cho warehouse, features, RAG, exports, vendor.
-22. Kiểm replay/idempotency và stale-version reintroduction.
-23. Chạy synthetic canary cùng negative tests xuyên sinks.
-24. Theo dõi drift, unknown fields, permissions và copy inventory.
-25. Phân quyền evidence, giữ audit metadata tối thiểu, đo unresolved backlog.
-26. Rà mỗi khi schema, purpose, tenant, vendor, model hoặc region thay đổi.
+20. Implement dataset expiration, source deletion ledgers, and restore gates.
+21. Integrate per-target cleanup across warehouses, features, RAG, exports, and vendors.
+22. Test replay/idempotency and stale-version reintroduction.
+23. Run synthetic canaries and negative tests across sinks.
+24. Monitor drift, unknown fields, permissions, and copy inventories.
+25. Protect evidence access, keep minimal audit metadata, and measure unresolved backlogs.
+26. Re-review whenever schemas, purposes, tenants, vendors, models, or regions change.
 
-## 51. Những lỗi thiết kế phổ biến
+## 51. Common Design Mistakes
 
-1. **Bỏ email rồi tuyên bố dataset anonymous**, quên quasi-identifiers.
-2. **SELECT * vào data lake** rồi mới drop cột thừa trong notebook.
-3. **Dataset không có owner, purpose, retention**, ai cũng dùng được.
-4. **Hash SHA-256 số điện thoại rồi gọi anonymized**.
-5. **Dùng stable token chung giữa tenants**, mở cross-dataset linkage.
-6. **Cho analyst truy cập mapping vault** dù chỉ cần aggregate.
-7. **Dùng k-anonymity như bảo đảm tuyệt đối**, bỏ sensitive-attribute inference.
-8. **Gọi random noise là differential privacy**, không có accounting.
-9. **Không kiểm small groups và differencing**, output aggregate vẫn lộ.
-10. **Join datasets chỉ vì có khóa chung**, không review purpose.
-11. **Không dùng tenant key khi join**, sai dữ liệu giữa tenants.
-12. **Đặt RLS ở source nhưng export raw CSV tự do**.
-13. **Chỉ check permission khi mở dashboard**, bỏ direct dataset API.
-14. **Dùng read entitlement để train/infer/share**, không tách actions.
-15. **Tự động nhận cột source mới**, vô tình kéo PII vào model.
-16. **Schema fail rồi log full rejected row**, tạo copy mới.
-17. **Không phân loại labels/derived scores**, coi mọi feature phi cá nhân.
-18. **Gắn face/voice embeddings vào dataset public**, không đánh giá linkability.
-19. **Không biết source version của feature**, khó correction/deletion.
-20. **TTL online feature được coi offline snapshots cũng xóa**.
-21. **Training/test split theo row**, cùng subject xuất hiện cả hai.
-22. **Synthetic generator sao gần nguyên mẫu training**, gắn nhãn “fake” là xong.
-23. **Notebook df.head() chứa PII được auto-save**, không có TTL.
-24. **Experiment tracker ghi sample predictions/raw prompts**, rộng quyền.
-25. **AI SDK tự ghi prompt/tool responses**, không inventory logging.
-26. **Dùng vendor chưa duyệt vì “không train”**, bỏ logging/backup terms.
-27. **RAG retrieval không kiểm ACL trước prompt**, model nhìn thấy dữ liệu trái quyền.
-28. **Prompt instruction được xem thay authorization**, không đáng tin.
-29. **Xóa chunk nhưng index cache/metadata còn**, thiếu lineage.
-30. **Coi embeddings mặc định anonymous**, bỏ source/metadata/linkage.
-31. **Xóa training dataset rồi tuyên bố model đã unlearned**, thiếu evidence.
-32. **Không theo dõi model checkpoints và registry replicas**, artifact sống lâu.
-33. **Output inference không được phân loại**, lộ sensitive attributes.
-34. **Model monitoring ghi PII**, tạo dataset thứ hai.
-35. **Restore từ snapshot cũ rồi mở serving**, hồi sinh dữ liệu đã xóa.
-36. **CDC replay stale upsert**, tái tạo bản bị tombstone.
-37. **Không có processor/subprocessor copy inventory**, không biết phạm vi xóa.
-38. **Chỉ xóa hot warehouse**, bỏ Parquet exports/notebook/test/backups.
-39. **Audit log chứa raw dataset**, mâu thuẫn minimization.
-40. **Giữ dataset “để reproducible” vô hạn**, không có policy.
-41. **Không review legal hold theo scope**, giữ toàn bộ tenant quá mức.
-42. **Data classification không propagation**, feature vẫn nhãn thấp.
-43. **Không review mục đích mới của analytics**, data reuse ngoài consent/basis.
-44. **Thấy synthetic canary không rò rồi gọi production an toàn tuyệt đối**.
-45. **Không kiểm authorization của verifier**, UNKNOWN bị ghi thành PASS.
-46. **Cho đối tác tải raw rồi chỉ revoke link**, offline copy vẫn còn.
-47. **Báo deleted=true khi vendor/backup pending**, đánh lừa người dùng.
-48. **Không có schema/contract version**, không tái hiện quyết định cũ.
-49. **Không tính rủi ro inference từ nhiều lần query**, chỉ xét một output.
-50. **Không có owner cho exceptions**, dữ liệu tồn tại không thời hạn.
+1. **Removing email and declaring a dataset anonymous**, forgetting quasi-identifiers.
+2. **`SELECT *` into the data lake** and dropping extra columns later in notebooks.
+3. **Datasets lacking owners, purposes, or retention**, open for anyone to use.
+4. **SHA-256 hashing phone numbers and calling them anonymized.**
+5. **Sharing a single stable token across tenants**, opening cross-dataset linkage.
+6. **Granting analysts access to the mapping vault** when they only need aggregates.
+7. **Treating k-anonymity as an absolute guarantee**, ignoring sensitive-attribute inference.
+8. **Calling arbitrary random noise differential privacy** without accounting.
+9. **Skipping small-group and differencing checks**, letting aggregate outputs leak.
+10. **Joining datasets merely because they share a key**, without purpose review.
+11. **Omitting tenant keys in joins**, leaking or mixing data across tenants.
+12. **Putting RLS at the source while allowing unrestricted raw CSV exports.**
+13. **Checking permissions only on dashboards**, ignoring direct dataset APIs.
+14. **Reusing read entitlements to train/infer/share**, failing to separate actions.
+15. **Auto-accepting new source columns**, accidentally pulling PII into models.
+16. **Logging full rejected rows on schema failure**, creating another copy.
+17. **Failing to classify labels and derived scores**, treating all features as non-personal.
+18. **Publishing face/voice embeddings in public datasets** without assessing linkability.
+19. **Not knowing feature source versions**, making correction/deletion hard.
+20. **Assuming online feature TTL also deletes offline snapshots.**
+21. **Splitting train/test by row**, letting the same subject appear in both.
+22. **Synthetic generators reproducing training samples closely**, just tagged "fake."
+23. **Auto-saving notebooks with `df.head()` containing PII**, lacking TTLs.
+24. **Experiment trackers logging sample predictions/raw prompts** with broad permissions.
+25. **AI SDKs automatically logging prompts/tool responses** outside logging inventories.
+26. **Using unapproved vendors because "they don't train,"** ignoring logging/backup terms.
+27. **RAG retrieval skipping ACL checks before prompts**, exposing unauthorized data to the model.
+28. **Relying on prompt instructions instead of authorization**, which is untrustworthy.
+29. **Deleting chunks while index caches/metadata remain** due to missing lineage.
+30. **Assuming embeddings are anonymous by default**, ignoring sources/metadata/linkage.
+31. **Deleting a training dataset and claiming the model unlearned** without evidence.
+32. **Failing to track model checkpoints and registry replicas**, leaving long-lived artifacts.
+33. **Unclassified inference outputs** exposing sensitive attributes.
+34. **Model monitoring logging PII**, creating a shadow dataset.
+35. **Restoring old snapshots and immediately serving**, resurrecting deleted data.
+36. **Stale CDC upserts replaying**, recreating tombstoned records.
+37. **Missing processor/subprocessor copy inventories**, leaving deletion scope unknown.
+38. **Deleting only the hot warehouse**, missing Parquet exports, notebooks, tests, and backups.
+39. **Audit logs storing raw datasets**, contradicting minimization.
+40. **Keeping datasets indefinitely "for reproducibility"** without policy.
+41. **Applying legal holds without scoping**, over-retaining entire tenants.
+42. **Failing to propagate data classification**, leaving derived features under-labeled.
+43. **Skipping reviews for new analytics purposes**, reusing data outside consent/basis.
+44. **Seeing no synthetic canary leak and declaring production completely safe.**
+45. **Failing to check verifier authorization**, recording `UNKNOWN` as `PASS`.
+46. **Letting partners download raw files and only revoking the link**, leaving offline copies intact.
+47. **Reporting `deleted=true` while vendor/backup is pending**, misleading stakeholders.
+48. **Missing schema/contract versions**, unable to reconstruct past decisions.
+49. **Ignoring cumulative inference risk across repeated queries**, inspecting only one output.
+50. **Assigning no owner to exceptions**, causing data to persist indefinitely.
 
-## 52. Bài thực hành tổng hợp: PII trong hệ analytics và AI hỗ trợ khách hàng
+## 52. Capstone Exercise: PII in a Customer Support Analytics and AI System
 
-Một nền tảng hỗ trợ/xác minh giả lập có các assets:
+A simulated support/verification platform has these assets:
 
-- **A — Customer profile:** tên, email, số điện thoại, accountRef, tenant.
-- **B — Verification document:** ảnh giấy tờ, OCR text và timestamp.
-- **C — Support tickets:** free text, caseRef, assignment và status.
+- **A — Customer profile:** name, email, phone number, `accountRef`, tenant.
+- **B — Verification document:** document image, OCR text, and timestamp.
+- **C — Support tickets:** free text, `caseRef`, assignment, and status.
 - **D — Verification events:** stage, result, duration, channel.
-- **E — Data lake raw zone:** snapshot A–D.
-- **F — Curated warehouse:** KPI theo ngày/region/channel, đôi khi giữ customerRef.
+- **E — Data lake raw zone:** snapshots of A–D.
+- **F — Curated warehouse:** daily/region/channel KPIs, sometimes keeping `customerRef`.
 - **G — Feature store:** `recent_support_count`, `verification_risk_score`.
-- **H — Training/evaluation:** dataset phân loại ưu tiên xử lý ticket.
-- **I — RAG/vector store:** chunks OCR và support content.
-- **J — Model provider:** dịch vụ embedding/generation/labeling.
-- **K — BI dashboard:** KPI và drill-down.
+- **H — Training/evaluation:** ticket triage prioritization dataset.
+- **I — RAG/vector store:** OCR and support content chunks.
+- **J — Model provider:** embedding/generation/labeling service.
+- **K — BI dashboard:** KPIs and drill-down.
 - **L — Notebook/experiment tracker:** outputs, predictions, checkpoints.
-- **M — Logs/telemetry:** prompt traces, SQL debug và errors.
-- **N — Backup/test:** snapshots và restore clones.
+- **M — Logs/telemetry:** prompt traces, SQL debug, and errors.
+- **N — Backup/test:** snapshots and restore clones.
 - **O — Governance:** purpose/rights/hold/classification/deletion ledger.
-- **P — Exports/partners:** CSV, email, external recipients.
+- **P — Exports/partners:** CSVs, emails, external recipients.
 
-### Tình huống
+### Scenarios
 
-1. Team chỉ cần đo **tỷ lệ hoàn tất xác minh theo ngày/kênh**, nhưng ETL sao toàn A–D qua E bằng `SELECT *`.
-2. F có email và raw OCR cùng bảng KPI; một analyst bật filter theo district và age.
-3. G tạo score từ C/B, gắn customerRef, nhưng feature registry chưa phân loại lại.
-4. H có cùng người trong train và test vì split theo row.
-5. I lưu chunk chứa số giấy tờ; retrieval không filter tenant trước khi đưa vào prompt.
-6. J nhận full prompt, provider contract chỉ phê duyệt dữ liệu trạng thái tối thiểu.
-7. K có nhóm đếm bằng 1, tự cho dashboard public.
-8. L log predictions với raw ticket text và không có artifact TTL.
-9. M ghi request body/SQL parameters chứa identifier.
-10. N chứa backup tạo trước thời điểm B bị xóa ở primary.
-11. O ghi một yêu cầu xóa B/OCR theo retention; D vẫn cần cho KPI và một số mục đích độc lập.
-12. P có file CSV đã gửi ra ngoài, link có thể revoke nhưng file tải về chưa xác minh.
-13. Developer đề xuất hash email trong E rồi coi dataset “đã anonymize”.
-14. Nhóm ML nói “đã xóa training dataset nên model đã quên hoàn toàn”.
+1. The team only needs to measure **daily/channel verification completion rate**, yet ETL copies all of A–D into E via `SELECT *`.
+2. F contains emails and raw OCR alongside KPI columns; an analyst enables filtering by district and age.
+3. G computes scores from C/B attached to `customerRef`, yet the feature registry has not reclassified them.
+4. H shares the same individuals in train and test due to row-level splitting.
+5. I stores chunks containing ID numbers; retrieval does not filter by tenant before assembling prompts.
+6. J receives full prompts while the vendor contract approves only minimal status data.
+7. K has a group with count 1 and allows making the dashboard public.
+8. L logs predictions with raw ticket text and has no artifact TTL.
+9. M records request bodies and SQL parameters containing identifiers.
+10. N holds backups created before B was deleted in primary storage.
+11. O records a retention deletion request for B/OCR; D is still needed for KPIs and independent purposes.
+12. P involves an externally sent CSV whose link can be revoked, though downloaded files remain unverified.
+13. A developer suggests hashing emails in E and treating the dataset as "anonymized."
+14. The ML team says "we deleted the training dataset so the model has completely forgotten."
 
-### Nhiệm vụ
+### Tasks
 
-1. Lập **PII inventory/classification/lineage** cho A–P; xác định các trường direct/indirect/derived và bản sao.
-2. Đề xuất curated schema **ít trường nhất** cho KPI và xử lý small groups.
-3. Viết SQL hoặc pseudocode ETL không kéo A/B/C khi không cần.
-4. Thiết kế policy YAML/schema contract cho F; nêu quyền read/export/train.
-5. Review G/H: entity key, sensitive score, subject-level split, purpose và retention.
-6. Mô tả kiểm soát cho I/J: retrieval authz, data minimization trước prompt, provider contract.
-7. Đánh giá rủi ro tái định danh khi F có tuổi/district và K có filters liên tục.
-8. Thiết kế retention của E–P, không dùng một thời hạn chung.
-9. Xây deletion manifest cho B/OCR, gồm warehouse, feature, RAG, training/eval, processor, logs, backup.
-10. Nêu vì sao không thể tuyên bố model đã unlearned khi chỉ xóa một file.
-11. Thiết kế restore gate với deletion ledger và source revision, chống stale CDC.
-12. Đề xuất ít nhất ba test dương, tám test âm, một processor/restore test và một canary.
-13. Viết báo cáo audit trung thực có pending/unknown.
+1. Build a **PII inventory/classification/lineage** across A–P; identify direct/indirect/derived fields and copies.
+2. Propose a **minimal-field** curated schema for KPIs and handle small groups.
+3. Write SQL or ETL pseudocode that avoids pulling A/B/C unnecessarily.
+4. Design a YAML policy/schema contract for F specifying read/export/train permissions.
+5. Review G/H: entity keys, sensitive scores, subject-level splitting, purpose, and retention.
+6. Describe controls for I/J: retrieval authz, pre-prompt data minimization, provider contract.
+7. Assess re-identification risk when F holds age/district and K permits continuous filtering.
+8. Design retention across E–P without using a single blanket duration.
+9. Build a deletion manifest for B/OCR covering warehouse, features, RAG, training/eval, processor, logs, and backups.
+10. Explain why deleting one file cannot support claiming the model has unlearned.
+11. Design a restore gate with deletion ledger and source revisions, blocking stale CDC.
+12. Propose at least three positive tests, eight negative tests, one processor/restore test, and one canary.
+13. Write an honest audit report stating pending/unknown items.
 
-### Hướng giải
+### Solution Guide
 
-| Asset/vấn đề | Hướng xử lý | Căn cứ |
+| Asset/issue | Handling approach | Rationale |
 | --- | --- | --- |
-| A/B/C không cần cho KPI | Không ingest vào KPI dataset | Purpose minimization |
-| D event stage/status/duration | Dùng scoped projection và aggregate | Đáp ứng câu hỏi vận hành |
-| E raw zone quá rộng | Hạn quyền/copy, giảm/đặt TTL, cleanup theo policy | Raw assets rủi ro cao |
-| F email/OCR ngoài scope | Loại khỏi output/schema; review bản cũ | Data contract |
-| F quasi-IDs | Generalize, review linkage/small cells | Không tự anonymous |
-| G risk score | Phân loại derived sensitive, purpose riêng | Dẫn xuất còn liên kết subject |
-| H split theo row | Chuyển sang subject/group split khi phù hợp | Tránh leakage |
-| I chunks chứa PII | Review need, kiểm ACL trước retrieval, source lineage | RAG có bản text |
-| J full prompt ngoài contract | Ngừng unapproved egress, processor review | Sharing scope |
-| K public count=1 | Disclosure review, suppress/aggregate theo risk | Small-group inference |
-| L notebook artifacts | Synthetic preview, TTL, IAM, cleanup | Bản copy mới |
-| M raw logging | Structured metadata, scrub + incident review | Logging minimization |
-| N old backup | Restore quarantine/reapply deletion ledger | Tránh rehydration |
-| O deletion decision | Target-specific cleanup, hold/retention review | Không xóa nhầm D hợp lệ |
-| P CSV đã tải | Recipient reconciliation, không chỉ revoke URL | Offline copy tồn tại |
+| A/B/C unneeded for KPI | Do not ingest into the KPI dataset | Purpose minimization |
+| D event stage/status/duration | Use scoped projection and aggregation | Answers operational question |
+| Overbroad E raw zone | Restrict access/copies, minimize/set TTL, clean per policy | High-risk raw assets |
+| Out-of-scope email/OCR in F | Remove from output/schema; review old copies | Data contract |
+| Quasi-IDs in F | Generalize, review linkage/small cells | Not inherently anonymous |
+| Risk score in G | Classify as derived sensitive, separate purpose | Derived value remains subject-linked |
+| Row split in H | Switch to subject/group split where appropriate | Prevent leakage |
+| Chunks with PII in I | Review necessity, enforce ACL before retrieval, track source lineage | RAG holds text copies |
+| Out-of-contract full prompts to J | Halt unapproved egress, review processor | Sharing scope |
+| Public count=1 in K | Disclosure review, suppress/aggregate per risk | Small-group inference |
+| Notebook artifacts in L | Synthetic previews, TTL, IAM, cleanup | New copies |
+| Raw logging in M | Structured metadata, scrubbing + incident review | Logging minimization |
+| Old backups in N | Restore quarantine / reapply deletion ledger | Prevent rehydration |
+| Deletion decision in O | Target-specific cleanup, hold/retention review | Avoid wrongly deleting valid D |
+| Downloaded CSV in P | Recipient reconciliation, not just URL revocation | Offline copies persist |
 
-**Ba test dương:** KPI curated chỉ có allowed fields/counts; RAG chỉ trả chunks đã xác minh tenant và purpose; deletion workflow xử lý B/OCR đúng source revision mà không xóa D có retention hợp lệ.
+**Three positive tests:** curated KPI contains only approved fields/counts; RAG returns only tenant- and purpose-verified chunks; deletion workflow processes B/OCR at the proper source revision without deleting valid-retention D.
 
-**Tám test âm:** source thêm email field; RLS bị bypass sau export; small cell lộ một người; hash email bị coi anonymous; split train/test cùng subject; RAG cross-tenant chunk; prompt trace chứa OCR; processor `RECEIVED` bị coi `DELETED`; notebook save raw PII; backup restore trước ledger; stale CDC reinsert; audit chứa raw data.
+**Eight negative tests:** source adds an email field; RLS bypassed after export; small cell exposes one person; hashed email treated as anonymous; train/test splits share the same subject; cross-tenant RAG chunk; prompt trace contains OCR; processor `RECEIVED` treated as `DELETED`; notebook saves raw PII; backup restores ahead of ledger; stale CDC reinserts; audit contains raw data.
 
-**Test processor:** J chỉ xác nhận received nhưng backup/subprocessor chưa ACK thì trạng thái phải pending. **Test restore:** N phục hồi trong cách ly, áp current deletion ledger trước phục vụ dashboard/feature/RAG. **Canary:** Chuỗi `SYNTHETIC_DATASET_CANARY_8R3` không xuất ở các sinks cấm theo tập kiểm đã xác định.
+**Processor test:** if J only confirms receipt while backups/subprocessors have not ACKed, status must stay pending. **Restore test:** N restores in isolation and applies the current deletion ledger before serving dashboards/features/RAG. **Canary:** string `SYNTHETIC_DATASET_CANARY_8R3` does not appear in forbidden sinks across the defined test suite.
 
-### Báo cáo ví dụ
+### Example Report
 
 ```text
 Scope: Case KPI curated dataset and related derived assets.
@@ -1850,33 +1850,33 @@ Conclusion: DATASET_RECONCILIATION_PENDING.
 No basis to claim ALL_PII_REMOVED or MODEL_FULLY_UNLEARNED.
 ```
 
-Đây là báo cáo **tình huống giả lập**, không phải bằng chứng hệ thống thực tế đã đạt tuân thủ.
+This is a **simulated scenario report**, not evidence that a production system has achieved compliance.
 
-## 53. Câu hỏi tự kiểm tra
+## 53. Self-Check Questions
 
-1. Xóa email khỏi bảng có đủ kết luận dataset anonymous không?
-2. Hash SHA-256 một số điện thoại có bảo đảm không thể nhận diện không?
-3. Một bảng aggregate nhóm chỉ một người có thể lộ thông tin không?
-4. Dùng `SELECT *` vào raw lake rồi chỉ chọn hai cột ở dashboard có đạt minimization ngay từ nguồn không?
-5. Row-level security ở warehouse có tự bảo vệ CSV đã export không?
-6. Dữ liệu inferred `risk_score` gắn customerRef có thể là dữ liệu liên quan cá nhân không?
-7. Pseudonymous token có nên được bảo vệ và có retention riêng không?
-8. Dataset synthetic học từ raw có thể ghi nhớ mẫu hiếm không?
-9. Random row split có thể làm cùng subject xuất hiện train và test không?
-10. Embeddings không chứa raw text có mặc nhiên anonymous không?
-11. RAG cần kiểm ACL ở retrieval trước khi đưa chunk vào prompt không?
-12. “Provider không train trên request” có đủ khẳng định không còn provider logs/backup không?
-13. Xóa Parquet training dataset có chứng minh weights đã unlearned không?
-14. Một schema với `additionalProperties: false` có tự bảo vệ dữ liệu khi không có validator không?
-15. Khi source bị xóa, có cần kiểm online/offline feature stores và artifact versions không?
-16. Backup restore có thể hồi sinh row đã xóa nếu không áp ledger không?
-17. DP có cần định nghĩa adjacency, ε/δ, clipping và composition không?
-18. Một model output chỉ là số vẫn có thể tiết lộ thuộc tính nhạy cảm nếu gắn subject không?
-19. Có thể giữ audit metadata tối thiểu mà không giữ raw source trong evidence không?
-20. Có nên báo `ALL_PII_REMOVED` khi processor/backup/model impact còn unknown không?
+1. Is removing email from a table sufficient to conclude a dataset is anonymous?
+2. Does SHA-256 hashing a phone number guarantee non-identifiability?
+3. Can an aggregate table with a single-person group leak information?
+4. Does running `SELECT *` into a raw lake and picking two columns on a dashboard achieve source-level minimization?
+5. Does warehouse row-level security automatically protect exported CSVs?
+6. Can inferred `risk_score` data linked to `customerRef` constitute personal data?
+7. Should pseudonymous tokens be protected and have separate retention?
+8. Can synthetic datasets trained on raw data memorize rare samples?
+9. Can a random row split place the same subject in both train and test?
+10. Are embeddings without raw text inherently anonymous?
+11. Does RAG need ACL checks at retrieval before injecting chunks into prompts?
+12. Is "provider does not train on requests" enough to conclude no provider logs/backups exist?
+13. Does deleting a training Parquet file prove weights have unlearned?
+14. Does a schema with `additionalProperties: false` protect data without a validator?
+15. Upon source deletion, must online/offline feature stores and artifact versions be checked?
+16. Can a backup restore resurrect deleted rows if the ledger is not applied?
+17. Does DP require defining adjacency, ε/δ, clipping, and composition?
+18. Can a numeric-only model output reveal sensitive attributes when linked to a subject?
+19. Can minimal audit metadata be kept without storing raw sources inside evidence?
+20. Should `ALL_PII_REMOVED` be reported while processor/backup/model impact remains unknown?
 
-**Đáp án:** Câu 1, 2, 4, 5, 10, 12–14 và 20 là **không**. Các câu 3, 6–9, 11, 15–19 là **có**. Lý do cốt lõi: **privacy phụ thuộc dữ liệu, khả năng liên kết, mục đích, người nhận, nguồn và mọi bản dẫn xuất**, không chỉ tên cột hoặc một phép biến đổi.
+**Answers:** Questions 1, 2, 4, 5, 10, 12–14, and 20 are **no**. Questions 3, 6–9, 11, and 15–19 are **yes**. Core principle: **privacy depends on data, linkability, purpose, recipients, sources, and every derived copy**, not solely on column names or a single transformation.
 
-## Ghi nhớ
+## Key Takeaways
 
-**PII trong dataset không chỉ là email, họ tên hoặc số giấy tờ.** Quasi-identifiers, pseudonymous IDs, free text, inferred scores, labels, embeddings, model outputs và những phép join có thể tiếp tục liên kết hoặc tiết lộ thông tin cá nhân. Hãy bắt đầu từ **business question, processing purpose, classification, source/subject/tenant scope và data inventory**, rồi **lọc cột, dòng, thời gian và mức chi tiết trước khi sao chép** thay vì đẩy raw qua lake/feature store rồi mới mask ở cuối. **Hashing, tokenization, k-anonymity, synthetic generation hay differential privacy chỉ là những kỹ thuật có phạm vi và điều kiện**, không tự cấp quyền sử dụng dữ liệu hoặc bảo đảm ẩn danh tuyệt đối. Trong analytics/AI, phải quản trị cả **curated datasets, joins, BI outputs, online/offline features, train/validation/test splits, notebooks, RAG chunks, embeddings, prompts, providers, model artifacts, logs, exports và backups**. Tách quyền **read, join, train, infer, export, share và delete**; phiên bản hóa schema/policy, ghi lineage, retention và kiểm thử synthetic canary, small-group inference và cross-tenant access. Khi nguồn bị correction, revoked hoặc deleted, **reconcile bản dẫn xuất và restore từ backup trước serving**, báo **VERIFIED/PENDING/UNKNOWN** theo target và **không tuyên bố model đã quên** nếu không có quy trình, bằng chứng và giới hạn kiểm chứng phù hợp. Mục tiêu cuối cùng là **analytics/AI hữu ích cho mục đích được phê duyệt mà không giữ, liên kết hoặc chia sẻ dữ liệu cá nhân nhiều hơn mức cần thiết**.
+**PII in datasets is not limited to emails, names, or ID numbers.** Quasi-identifiers, pseudonymous IDs, free text, inferred scores, labels, embeddings, model outputs, and joins can continue to link or disclose personal data. Start from **business question, processing purpose, classification, source/subject/tenant scope, and data inventory**, then **filter columns, rows, timestamps, and granularity before copying**, instead of pushing raw data through lakes/feature stores only to mask at the end. **Hashing, tokenization, k-anonymity, synthetic generation, or differential privacy are scoped, conditional techniques**, neither granting automatic rights to use data nor guaranteeing absolute anonymity. Across analytics/AI, governance must cover **curated datasets, joins, BI outputs, online/offline features, train/validation/test splits, notebooks, RAG chunks, embeddings, prompts, providers, model artifacts, logs, exports, and backups**. Separate **read, join, train, infer, export, share, and delete** permissions; version schemas and policies, record lineage and retention, and test synthetic canaries, small-group inference, and cross-tenant access. When sources are corrected, revoked, or deleted, **reconcile derived copies and backup restores prior to serving**, report **VERIFIED/PENDING/UNKNOWN** per target, and **never claim a model has forgotten** without an appropriate process, evidence, and explicit verification limits. The ultimate goal is **analytics/AI that is useful for approved purposes without retaining, linking, or sharing more personal data than necessary**.

@@ -1,100 +1,100 @@
-# Theo dõi hành vi xuất dữ liệu: Nhật ký, phát hiện bất thường và bảo vệ quyền riêng tư
+# Monitoring data export behaviors: Logging, anomaly detection, and privacy protection
 
-## 1. Vì sao cần theo dõi hành vi xuất dữ liệu?
+## 1. Why is it necessary to monitor data export behaviors?
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, bảo vệ quyền riêng tư phải được thực hiện xuyên suốt vòng đời dữ liệu cá nhân: xác định mục đích xử lý, giảm thu thập, thông báo minh bạch, kiểm soát chia sẻ, lưu giữ, xóa dữ liệu và bảo đảm quyền của chủ thể dữ liệu. Ở giai đoạn **sử dụng và chia sẻ**, xuất dữ liệu là một điểm rủi ro đặc biệt: chỉ một thao tác tải CSV, chạy truy vấn xuất báo cáo hoặc gọi API hàng loạt cũng có thể chuyển nhiều bản ghi cá nhân ra ngoài vùng kiểm soát ban đầu.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, privacy protection must be enforced across the entire personal data lifecycle: defining processing purposes, minimizing collection, providing transparent notices, controlling sharing, retaining, deleting data, and upholding data subject rights. During the **use and sharing** stage, data exporting is a particular risk point: a single CSV download, report export query, or bulk API call can transfer numerous personal records outside the original control boundary.
 
-**Theo dõi hành vi xuất dữ liệu** là việc ghi nhận, liên kết và phân tích những sự kiện liên quan đến yêu cầu, tạo, truy cập, truyền, nhận và thu hồi dữ liệu được xuất từ hệ thống, nhằm trả lời:
+**Monitoring data export behaviors** involves recording, correlating, and analyzing events related to requesting, generating, accessing, transmitting, receiving, and revoking data exported from a system, in order to answer:
 
-- **Ai hoặc dịch vụ nào** khởi tạo xuất dữ liệu và thay mặt ai?
-- **Dữ liệu gì** được xuất: nhóm dữ liệu, mức độ nhạy cảm, số bản ghi và dung lượng ở mức cần thiết cho kiểm toán?
-- **Vì mục đích gì**, theo quyền và phê duyệt nào?
-- **Từ đâu đến đâu**, qua kênh nào, với bên nhận nào?
-- **Khi nào** yêu cầu được chấp thuận, dữ liệu được tạo, được tải hoặc truyền đi?
-- **Hệ thống đã kiểm soát ra sao**: cho phép, từ chối, áp dụng masking, cảnh báo hay ngăn chặn?
-- **Dữ liệu sau xuất** được lưu bao lâu, ai được phép truy cập và cần thu hồi/xóa bằng cách nào?
+- **Who or which service** initiated the data export, and on whose behalf?
+- **What data** was exported: data categories, sensitivity level, record count, and volume at the level needed for auditing?
+- **For what purpose**, and under what permissions and approvals?
+- **From where to where**, through which channel, and to which recipient?
+- **When** was the request approved, and when was the data generated, downloaded, or transmitted?
+- **How did the system control it**: allow, deny, apply masking, alert, or block?
+- **How long is exported data** retained afterward, who is permitted to access it, and how must it be revoked/deleted?
 
-Mục tiêu không phải chặn mọi hoạt động xuất dữ liệu. Một yêu cầu cung cấp bản sao dữ liệu hợp lệ từ chủ thể dữ liệu, một bản xuất dùng cho công việc và một tích hợp với đối tác được cho phép đều có thể là hoạt động chính đáng. Giám sát phải giúp phân biệt hành vi hợp lệ, sự cố cấu hình và dấu hiệu lạm dụng bằng **ngữ cảnh nghiệp vụ**.
+The goal is not to block all data exports. A valid request to provide a copy of data to a data subject, an export for work duties, and an authorized partner integration can all be legitimate activities. Monitoring must help distinguish legitimate behavior, misconfigurations, and signs of abuse using **business context**.
 
-Sau bài học, người học có thể thiết kế luồng sự kiện xuất dữ liệu có khả năng kiểm toán; xây dựng quy tắc phát hiện dựa trên rủi ro; xử lý cảnh báo mà không làm lộ dữ liệu trong log; và gắn kết giám sát với Privacy by Design, quản trị chia sẻ, thời hạn lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+After this lesson, learners will be able to design auditable data export event flows; build risk-based detection rules; handle alerts without leaking data into logs; and align monitoring with Privacy by Design, sharing governance, retention limits, data deletion, and privacy impact assessment.
 
-## 2. Hiểu đúng về một hành vi “xuất dữ liệu”
+## 2. Understanding what constitutes a "data export" action
 
-Một thao tác được xem là **xuất dữ liệu** khi hệ thống tạo hoặc chuyển một bản sao, một tập con hay một biểu diễn của dữ liệu sang một nơi, một danh tính hoặc một miền kiểm soát khác. Không phải mọi thao tác đọc là xuất dữ liệu; tuy nhiên việc tải một lượng lớn bản ghi qua API đọc thông thường vẫn có thể tạo thành hành vi trích xuất trên thực tế.
+An action is considered a **data export** when the system creates or transfers a copy, a subset, or a representation of data to another location, identity, or control domain. Not every read operation is a data export; however, fetching a large volume of records through ordinary read APIs can still constitute de facto extraction.
 
-| Kênh | Ví dụ | Điểm dễ bị bỏ sót khi giám sát |
+| Channel | Example | Commonly missed points in monitoring |
 |---|---|---|
-| Giao diện quản trị | Nhân viên tải danh sách khách hàng dạng CSV/XLSX | Chỉ ghi “bấm nút tải” nhưng không xác minh file đã được tạo và tải |
-| API | Dịch vụ đối tác gọi API phân trang để lấy hàng chục nghìn hồ sơ | Mỗi request nhỏ có vẻ hợp lệ, nhưng tổng lượng dữ liệu rất lớn |
-| Truy vấn DB / kho phân tích | Chạy câu lệnh xuất bản ghi ra file hoặc object storage | Quyền SELECT không đồng nghĩa được phép chuyển dữ liệu ra ngoài |
-| Email và nền tảng chia sẻ | Gửi bảng tính tới người nhận ngoài tổ chức | Ứng dụng nguồn không nhìn thấy người nhận cuối nếu không tích hợp |
-| Object storage / đường dẫn tải | Tạo file rồi cấp URL tải có thời hạn | “Đã tạo URL” khác với “đã thực sự tải file” |
-| SaaS / công cụ BI | Export dashboard, download raw rows, kết nối công cụ thứ ba | Có thể phát sinh bản sao nằm ngoài chính sách lưu giữ của hệ thống nguồn |
-| Backup / snapshot | Sao chép DB, lưu snapshot tại vị trí khác | Dữ liệu có thể không đi qua API export chính thức |
-| Thiết bị và thiết bị đầu cuối | Sao chép file sang ổ đĩa ngoài hoặc đồng bộ cloud cá nhân | Cần khả năng giám sát endpoint và kênh xuất ngoài ứng dụng |
+| Admin UI | An employee downloads a customer list as CSV/XLSX | Logging only "clicked download" without verifying the file was created and downloaded |
+| API | A partner service calls paginated APIs to fetch tens of thousands of profiles | Each small request looks valid, but cumulative data volume is massive |
+| DB / analytics queries | Running commands to export records to a file or object storage | SELECT privilege does not equal permission to transfer data externally |
+| Email and sharing platforms | Sending spreadsheets to recipients outside the organization | The source application cannot see the final recipient without integration |
+| Object storage / download links | Generating a file and issuing a time-limited download URL | "URL generated" differs from "file actually downloaded" |
+| SaaS / BI tools | Exporting dashboards, downloading raw rows, connecting third-party tools | Can create copies outside the source system's retention policy |
+| Backups / snapshots | Copying a DB, storing snapshots elsewhere | Data may bypass official export APIs |
+| Devices and endpoints | Copying files to external drives or syncing to personal cloud | Requires endpoint visibility and monitoring of off-application export channels |
 
-**Giới hạn phạm vi quan sát:** Nhật ký của một ứng dụng chỉ thấy những kênh ứng dụng đó kiểm soát hoặc nhận được tín hiệu từ hệ thống khác. Không được tuyên bố “theo dõi toàn bộ xuất dữ liệu” nếu chưa bao phủ truy vấn DB, bản sao lưu, công cụ BI, dịch vụ tích hợp hoặc endpoint phù hợp với mô hình đe dọa.
+**Observation scope limitations:** An application's logs see only the channels that the application controls or receives signals from. Never claim "monitoring all data exports" without covering DB queries, backups, BI tools, integration services, or endpoints appropriate to the threat model.
 
-### 2.1. Phân biệt các trạng thái quan trọng
+### 2.1. Distinguishing key states
 
-Một bản xuất thường trải qua nhiều bước:
+An export typically goes through multiple steps:
 
-1. **REQUESTED:** Có người hoặc dịch vụ yêu cầu.
-2. **AUTHORIZED / DENIED:** Chính sách quyền, mục đích, nhãn dữ liệu và phê duyệt quyết định.
-3. **PREPARED:** File, kết quả truy vấn hoặc gói dữ liệu đã được tạo.
-4. **DELIVERY_ISSUED:** Đường dẫn tải hoặc nhiệm vụ truyền đã được cấp.
-5. **DOWNLOADED / TRANSFERRED:** Có bằng chứng dữ liệu được tải hoặc kênh truyền đã hoàn thành đến điểm giao nhận.
-6. **EXPIRED / REVOKED / DELETED:** Quyền truy cập bản xuất hết hạn, bị thu hồi hoặc bản xuất được xóa theo vòng đời.
+1. **REQUESTED:** A user or service submits a request.
+2. **AUTHORIZED / DENIED:** Permission policies, purpose, data labels, and approvals decide.
+3. **PREPARED:** The file, query result, or data package has been generated.
+4. **DELIVERY_ISSUED:** A download link or transfer job has been issued.
+5. **DOWNLOADED / TRANSFERRED:** Evidence exists that data was downloaded or the transfer channel completed to the handoff point.
+6. **EXPIRED / REVOKED / DELETED:** Access to the export expires, is revoked, or the export is deleted per lifecycle policy.
 
-Một sự kiện “đã gửi HTTP 200” không luôn chứng minh bên nhận đã nhận và lưu an toàn toàn bộ dữ liệu; một sự kiện “đã tạo signed URL” cũng chưa chứng minh URL đã được dùng. Cần định nghĩa rõ ý nghĩa của từng trạng thái và mức độ chắc chắn của tín hiệu.
+An "HTTP 200 sent" event does not always prove the recipient received and securely stored all data; a "signed URL created" event does not prove the URL was used. The meaning of each state and the confidence level of each signal must be clearly defined.
 
-## 3. Xây mô hình rủi ro trước khi viết quy tắc
+## 3. Building a risk model before writing rules
 
-### 3.1. Những mối đe dọa thường gặp
+### 3.1. Common threats
 
-| Tình huống | Dấu hiệu có thể quan sát | Câu hỏi khi điều tra |
+| Scenario | Observable indicators | Investigation questions |
 |---|---|---|
-| Tài khoản nội bộ bị chiếm | Xuất nhiều dữ liệu, thiết bị lạ, địa điểm truy cập bất thường | Có thay đổi thiết bị, phiên đăng nhập, MFA hoặc quyền gần đây không? |
-| Lạm dụng quyền nội bộ | Xuất ngoài mục đích được giao, nhiều đối tượng không liên quan | Công việc nào hợp thức hóa quyền truy cập từng nhóm dữ liệu? |
-| Token tích hợp bị lộ | API gọi đều đặn nhưng số trang và lượng bản ghi tăng mạnh | Có vượt giới hạn đối tác, hợp đồng và mục đích chia sẻ không? |
-| Tích hợp cấu hình sai | Đồng bộ dư trường dữ liệu hoặc gửi đến môi trường sai | Có thay đổi cấu hình, schema hay quy trình triển khai gần đây không? |
-| Bỏ qua chức năng export | Dữ liệu bị lấy qua truy vấn trực tiếp, báo cáo BI hay snapshot | Log của hệ thống nguồn có đủ tín hiệu để nhận biết không? |
-| Quy trình quyền chủ thể dữ liệu | Xuất bản sao dữ liệu theo yêu cầu hợp lệ | Đã xác minh người yêu cầu và chỉ xuất dữ liệu thuộc phạm vi quyền chưa? |
+| Compromised internal account | Exporting large volumes, unfamiliar device, anomalous access location | Were there recent changes to devices, login sessions, MFA, or permissions? |
+| Insider privilege abuse | Exporting outside assigned purpose, many unrelated subjects | What task justifies access rights to each data category? |
+| Leaked integration token | Steady API calls with sharp increases in pages and record counts | Does it exceed partner limits, contracts, and sharing purposes? |
+| Misconfigured integration | Syncing extra data fields or sending to the wrong environment | Were there recent changes to config, schemas, or deployment pipelines? |
+| Bypassing export features | Data pulled via direct queries, BI reports, or snapshots | Do source system logs have sufficient signals to detect this? |
+| Data subject rights workflow | Exporting a copy of data per a valid request | Was the requester verified and was only in-scope data exported? |
 
-Đặt ra **mô hình đe dọa** giúp tránh phụ thuộc vào ngưỡng số lượng đơn lẻ. Một lần xuất 200 hồ sơ sức khỏe có thể rủi ro hơn 20.000 dòng thống kê đã được tổng hợp; một lần xuất hợp lệ để bàn giao đối tác có thể lớn hơn mức bình thường nhưng vẫn có phê duyệt cụ thể.
+Establishing a **threat model** avoids relying on a single volume threshold. Exporting 200 health records can be riskier than 20,000 rows of aggregated statistics; a legitimate partner handoff export might exceed normal volume yet carry explicit approval.
 
-### 3.2. Phân loại và hiểu giá trị của dữ liệu
+### 3.2. Classifying and understanding data value
 
-Trước khi giám sát, cần lập bản đồ tối thiểu:
+Before monitoring, map out at a minimum:
 
-- **Nguồn:** bảng, dịch vụ, dataset, API và nơi chứa bản sao.
-- **Dữ liệu:** nhóm định danh, thông tin liên hệ, tài chính, sức khỏe, hành vi, dữ liệu trẻ em hoặc nhóm khác theo phân loại nội bộ và pháp luật áp dụng.
-- **Mục đích:** chăm sóc khách hàng, cung cấp dịch vụ, báo cáo tổng hợp, thực hiện quyền của chủ thể, chia sẻ theo hợp đồng, v.v.
-- **Bên nhận:** nhân sự nội bộ, dịch vụ có danh tính, nhà cung cấp, người dùng cuối hoặc bên thứ ba.
-- **Luật và chính sách áp dụng:** căn cứ xử lý, phạm vi chia sẻ, hạn lưu giữ và yêu cầu liên quan đến chuyển dữ liệu.
+- **Sources:** tables, services, datasets, APIs, and copy locations.
+- **Data:** identifiers, contact details, financial, health, behavioral, children's data, or other categories per internal classification and applicable laws.
+- **Purposes:** customer support, service delivery, aggregated reporting, fulfilling subject rights, contractual sharing, etc.
+- **Recipients:** internal staff, authenticated services, vendors, end users, or third parties.
+- **Applicable laws and policies:** legal bases, sharing scope, retention limits, and requirements related to data transfers.
 
-Không nên sao chép nội dung nhạy cảm vào nhật ký chỉ để biết “đã xuất dữ liệu gì”. Thông thường, **nhãn dữ liệu, định danh dataset, loại trường, số bản ghi và phạm vi bản xuất** đủ để làm điểm khởi đầu cho giám sát.
+Do not copy sensitive content into logs just to know "what data was exported." Typically, **data labels, dataset ID, field categories, record count, and export scope** suffice as a starting point for monitoring.
 
-## 4. Thiết kế sự kiện kiểm toán cho vòng đời xuất dữ liệu
+## 4. Designing audit events for the data export lifecycle
 
-### 4.1. Các thuộc tính nên có
+### 4.1. Recommended attributes
 
-| Nhóm thông tin | Thuộc tính gợi ý | Ý nghĩa |
+| Information group | Suggested attributes | Meaning |
 |---|---|---|
-| Liên kết sự kiện | **event_id, export_id, request_id, trace_id** | Gắn chuỗi yêu cầu, quyết định, tạo file và tải file |
-| Thời gian | **event_time_utc, ingestion_time_utc** | Phân biệt lúc sự kiện xảy ra và lúc được nhận vào hệ thống |
-| Danh tính | **actor_id, actor_type, service_id, tenant_id** | Ai hoặc dịch vụ nào hành động, thuộc miền nào |
-| Kiểm soát truy cập | **role, policy_id, decision, approval_ref** | Quyền, chính sách và phê duyệt liên quan |
-| Mục đích | **purpose_code, business_ticket_ref** | Đối chiếu yêu cầu xuất với mục đích được cho phép |
-| Dữ liệu | **dataset_id, classification, field_categories** | Loại dữ liệu; tránh ghi giá trị cá nhân thô |
-| Quy mô | **record_count, byte_count** | Ước lượng phạm vi xuất, hỗ trợ phát hiện bất thường |
-| Đích và kênh | **destination_type, recipient_ref, channel, destination_region** | Bên nhận, phương thức và miền quản trị dữ liệu |
-| Trạng thái | **event_type, result, reason_code** | Phân biệt yêu cầu, bị từ chối, tạo, tải hoặc thu hồi |
-| Vòng đời | **artifact_ref, expires_at, retention_policy_id** | Truy vết bản xuất và thời hạn tồn tại |
+| Event correlation | **event_id, export_id, request_id, trace_id** | Ties together request, decision, file creation, and file download |
+| Timing | **event_time_utc, ingestion_time_utc** | Distinguishes when the event occurred from when the log system received it |
+| Identity | **actor_id, actor_type, service_id, tenant_id** | Who or which service acted, and in which domain |
+| Access control | **role, policy_id, decision, approval_ref** | Relevant permissions, policies, and approvals |
+| Purpose | **purpose_code, business_ticket_ref** | Matches export request to authorized purpose |
+| Data | **dataset_id, classification, field_categories** | Data types; avoid logging raw personal values |
+| Scale | **record_count, byte_count** | Estimates export scope, aiding anomaly detection |
+| Destination & channel | **destination_type, recipient_ref, channel, destination_region** | Recipient, method, and data governance domain |
+| Status | **event_type, result, reason_code** | Distinguishes requested, denied, prepared, downloaded, or revoked |
+| Lifecycle | **artifact_ref, expires_at, retention_policy_id** | Tracks the exported artifact and its lifetime |
 
-Những thuộc tính này là **mẫu tham khảo**, không phải lý do để tăng thu thập log vô hạn. Chẳng hạn địa chỉ IP, user-agent và định danh nhân viên cũng có thể là dữ liệu cá nhân; chỉ ghi khi có mục đích rõ ràng và hạn chế quyền truy cập. Nếu lưu IP phục vụ chống xâm nhập, quy định thời hạn và mức chi tiết cần thiết.
+These attributes are a **reference pattern**, not an excuse for unbounded log collection. For instance, IP addresses, user-agents, and employee IDs can also be personal data; log them only with a clear purpose and restricted access. If storing IPs for intrusion prevention, specify retention limits and required granularity.
 
-Ví dụ một sự kiện giả định:
+Example synthetic event:
 
 ```json
 {
@@ -126,105 +126,105 @@ Ví dụ một sự kiện giả định:
 }
 ```
 
-Các giá trị đều giả định. **Không** đặt số điện thoại, email, số định danh, access token, signed URL, cookie, khóa mã hóa, đường dẫn chứa bí mật, nội dung file hoặc raw payload vào sự kiện. Tài liệu tham chiếu (ticket, approval, artifact) cần có kiểm soát truy cập riêng; bản thân định danh có thể vẫn liên kết được đến cá nhân.
+All values are synthetic. **Never** put phone numbers, emails, ID numbers, access tokens, signed URLs, cookies, encryption keys, paths containing secrets, file contents, or raw payloads into events. Referenced artifacts (tickets, approvals, exported artifacts) require separate access controls; the identifiers themselves may still be linkable to individuals.
 
-### 4.2. Ba quy tắc chất lượng log
+### 4.2. Three log quality rules
 
-**Đủ ngữ nghĩa:** mọi loại sự kiện có định nghĩa nhất quán. Ví dụ, sự kiện **TRANSFERRED** chỉ được ghi nếu hệ thống có tín hiệu truyền hoàn tất theo giao thức; nếu chỉ xếp lệnh gửi vào queue, tên sự kiện phải thể hiện trạng thái đã xếp hàng.
+**Semantic precision:** every event type has a consistent definition. For example, **TRANSFERRED** should be emitted only when the system receives a protocol-level transfer completion signal; if the job was merely queued for sending, the event name must reflect the queued state.
 
-**Đủ liên kết:** chuỗi sự kiện phải dùng chung **export_id** và tham chiếu quyết định/phê duyệt. Một request có thể tạo nhiều artifact; một artifact có thể được tải nhiều lần. Dùng **event_id** riêng cho mỗi sự kiện và quy trình loại trùng khi gửi lại.
+**Sufficient linkage:** the event chain must share **export_id** and reference the decision/approval. One request may produce multiple artifacts; one artifact may be downloaded multiple times. Use a distinct **event_id** per event and a deduplication process for retries.
 
-**Đủ tin cậy:** tạo timestamp UTC đồng bộ; phân biệt clock của nguồn với thời điểm nhận log; có cảnh báo mất sự kiện, tăng lỗi collector, thay đổi schema và hệ thống nguồn ngừng gửi log. Log đến trễ không được mặc định coi là không có hành vi.
+**Trustworthiness:** generate synchronized UTC timestamps; distinguish source clocks from ingestion time; alert on dropped events, rising collector errors, schema changes, and silent source systems. Delayed logs must not be assumed to mean no activity occurred.
 
-## 5. Kiến trúc giám sát tham chiếu
+## 5. Reference monitoring architecture
 
 ```mermaid
 flowchart TD
-    A[Người dùng / dịch vụ / đối tác] --> B[Yêu cầu xuất dữ liệu]
-    B --> C{Xác thực, quyền, mục đích, phân loại}
-    C -->|Từ chối| X[Audit: EXPORT_DENIED]
-    C -->|Cho phép có điều kiện| D[Kiểm tra giảm dữ liệu, masking, DLP, phê duyệt]
-    D -->|Không đạt| X
-    D -->|Đạt| E[Tạo artifact / truyền có kiểm soát]
-    E --> F[Kênh tải, API hoặc đối tác]
-    F --> G[Sự kiện tải / truyền / hết hạn / thu hồi]
+    A[User / service / partner] --> B[Data export request]
+    B --> C{Auth, permissions, purpose, classification}
+    C -->|Deny| X[Audit: EXPORT_DENIED]
+    C -->|Conditional allow| D[Check minimization, masking, DLP, approval]
+    D -->|Fail| X
+    D -->|Pass| E[Generate artifact / controlled transfer]
+    E --> F[Download channel, API, or partner]
+    F --> G[Download / transfer / expiry / revocation events]
     B --> L[Audit events]
     C --> L
     D --> L
     E --> L
     G --> L
     X --> L
-    H[DB / BI / SaaS / object storage / endpoint] --> I[Log hệ thống và kiểm soát truy cập]
+    H[DB / BI / SaaS / object storage / endpoint] --> I[System and access control logs]
     I --> L
-    L --> J[Collector, chuẩn hóa, bảo vệ và giữ log]
-    J --> K[Phân tích hành vi, cảnh báo, báo cáo kiểm toán]
-    K --> N[Điều tra, phản ứng, cải thiện kiểm soát]
+    L --> J[Collector, normalize, protect, and retain logs]
+    J --> K[Behavioral analytics, alerts, audit reports]
+    K --> N[Investigate, respond, improve controls]
 ```
 
-Hai lớp phải phối hợp:
+Two layers must work together:
 
-1. **Kiểm soát chủ động trên đường xuất:** kiểm tra quyền, giới hạn trường, duyệt mục đích, đánh giá DLP và quyết định cho phép hoặc chặn trước khi dữ liệu rời hệ thống.
-2. **Giám sát và kiểm toán sau hành động:** tập hợp sự kiện từ ứng dụng, DB, object storage, BI, API gateway và endpoint trong phạm vi cần thiết; phân tích chuỗi hành vi, phát hiện điểm bất thường và lưu bằng chứng phục vụ điều tra.
+1. **Proactive inline controls on the export path:** verify permissions, restrict fields, validate purpose, evaluate DLP, and decide allow or block before data leaves the system.
+2. **Post-action monitoring and auditing:** gather events from applications, DBs, object storage, BI, API gateways, and endpoints within necessary scope; analyze behavior chains, detect anomalies, and preserve investigative evidence.
 
-Không nên dựa hoàn toàn vào giám sát sau sự kiện để thay thế kiểm soát trước khi xuất. Khi cảnh báo xuất hiện, dữ liệu có thể đã rời tổ chức.
+Never rely solely on post-event monitoring to replace pre-export controls. By the time an alert fires, data may already have left the organization.
 
-### 5.1. Sự kiện cần theo dõi ở từng lớp
+### 5.1. Events to monitor at each layer
 
-| Lớp | Ví dụ tín hiệu | Giới hạn |
+| Layer | Example signals | Limitations |
 |---|---|---|
-| Ứng dụng nghiệp vụ | Người yêu cầu, mục đích, phân loại, quyền, phê duyệt, số bản ghi | Có thể không nhìn thấy người dùng tải lại từ nơi lưu file |
-| API gateway | Token/danh tính dịch vụ, endpoint, lưu lượng, tốc độ gọi | Không nhất thiết biết dữ liệu có nhạy cảm hay không |
-| DB / data warehouse | Lệnh xuất, truy vấn lớn, quyền truy cập dataset, file đích | Có thể thiếu mục đích nghiệp vụ nếu không được truyền qua context |
-| Object storage | Tạo, đọc, tải, chia sẻ, đổi ACL, thay đổi cấu hình bucket | Chỉ thấy hoạt động của artifact mà không biết nguồn gốc khi thiếu liên kết |
-| DLP / CASB / endpoint | Loại dữ liệu, đích truyền và hành vi di chuyển file khi được phép theo dõi | Có thể tạo false positive; phải giới hạn phạm vi giám sát nhân sự |
-| KMS / hệ thống khóa | Lượt giải mã hoặc sử dụng khóa tăng bất thường | Lượt giải mã không tự nó chứng minh dữ liệu đã xuất |
+| Business application | Requester, purpose, classification, permissions, approval, record count | May not see the user re-downloading from file storage |
+| API gateway | Service token/identity, endpoint, traffic volume, call rate | Does not necessarily know whether data is sensitive |
+| DB / data warehouse | Export commands, large queries, dataset access rights, target files | May lack business purpose unless propagated via context |
+| Object storage | Create, read, download, share, ACL changes, bucket config changes | Sees only artifact activity without origin when linkage is missing |
+| DLP / CASB / endpoint | Data categories, transfer destinations, and file movement where monitoring is permitted | Can generate false positives; employee monitoring scope must be bounded |
+| KMS / key systems | Anomalous spikes in decryptions or key usage | Decryption counts alone do not prove data was exported |
 
-Giám sát chỉ chính xác khi các nguồn sử dụng chung quy ước về **danh tính, trace_id, tenant, tên dataset và loại sự kiện**. Nếu một công cụ không thể cung cấp định danh bản xuất, cần định nghĩa cách liên kết dựa trên thời gian, actor và artifact, đồng thời nêu rõ độ tin cậy của kết quả.
+Monitoring is accurate only when sources share conventions for **identity, trace_id, tenant, dataset names, and event types**. If a tool cannot provide an export identifier, define correlation heuristics based on time, actor, and artifact, and state the confidence level clearly.
 
-## 6. Kiểm soát trước, trong và sau khi xuất
+## 6. Controls before, during, and after export
 
-### 6.1. Trước khi xuất
+### 6.1. Before export
 
-1. **Xác minh danh tính** người dùng hoặc workload, bảo đảm phiên/tokens còn hợp lệ; thêm xác thực mạnh khi rủi ro cao.
-2. **Kiểm tra quyền** theo vai trò và thuộc tính: tenant, phạm vi dữ liệu, mục đích, đối tượng, bên nhận, mức nhạy cảm và số lượng bản ghi.
-3. **Giảm dữ liệu:** xuất đúng tập trường và khoảng thời gian cần thiết, ưu tiên tổng hợp, ẩn danh thực chất hoặc masking nếu đáp ứng nghiệp vụ.
-4. **Đánh giá đích:** miền/domain, tenant đích, tài khoản đối tác, khu vực lưu trữ và căn cứ chia sẻ phải thuộc chính sách cho phép.
-5. **Áp dụng hạn mức và phê duyệt theo rủi ro:** ví dụ cấp quyền tạm thời, yêu cầu người phê duyệt độc lập cho bản xuất đặc biệt nhạy cảm hoặc có phạm vi lớn.
-6. **Tạo export_id và ghi quyết định** gồm yêu cầu, kết quả và mã lý do; cả yêu cầu bị từ chối cũng có giá trị phát hiện.
+1. **Verify identity** of the user or workload, ensuring sessions/tokens are valid; require strong authentication for high risk.
+2. **Check authorization** by role and attributes: tenant, data scope, purpose, subjects, recipients, sensitivity level, and record count.
+3. **Minimize data:** export only necessary fields and time ranges, preferring aggregation, true anonymization, or masking if business needs allow.
+4. **Evaluate destination:** target domain, tenant, partner account, storage region, and sharing basis must belong to an approved policy.
+5. **Apply quotas and risk-based approvals:** e.g., temporary permission grants, requiring independent approvers for highly sensitive or large-scale exports.
+6. **Generate export_id and log the decision** including request, outcome, and reason code; denied requests also hold detection value.
 
-Một người có quyền **xem** dữ liệu trong ứng dụng không mặc nhiên có quyền **xuất** tập dữ liệu lớn; quyền truy cập và quyền xuất cần được phân tách theo thiết kế.
+Someone permitted to **view** data in an application does not automatically have permission to **export** large datasets; view permissions and export permissions must be separated by design.
 
-### 6.2. Trong khi tạo và chuyển bản xuất
+### 6.2. While generating and transferring exports
 
-- Tạo bản xuất ở vùng lưu tạm được bảo vệ, sử dụng mã hóa phù hợp khi lưu và truyền.
-- Áp dụng hạn mức kích thước, số bản ghi và tốc độ tải; kiểm tra thay đổi bất thường trong quá trình thực thi.
-- Chỉ cấp đường dẫn tải có phạm vi và thời hạn ngắn, đồng thời kiểm tra quyền người dùng tại điểm tải nếu kiến trúc hỗ trợ. URL có chữ ký là **bí mật truy cập**, không được đưa vào log.
-- Giới hạn số lần tải hoặc thu hồi khi cần; tách quyền tạo file khỏi quyền cấp công khai file.
-- Đối với đối tác, truyền lượng dữ liệu tối thiểu qua kênh được phê duyệt; nếu cần file, gắn metadata về chủ sở hữu, mục đích và thời hạn giữ.
-- Ghi nhận trạng thái thành công/thất bại đúng với điểm quan sát; không đánh dấu hoàn tất khi chỉ mới tạo file.
+- Generate exports in protected temporary storage, using appropriate encryption at rest and in transit.
+- Enforce limits on file size, record count, and download rate; check for anomalous changes during execution.
+- Issue only scoped, short-lived download links, and re-verify user permissions at download time if architecture permits. Signed URLs are **access secrets** and must never be written to logs.
+- Limit download counts or revoke when necessary; separate file generation rights from public-sharing rights.
+- For partners, transfer minimal data over approved channels; if files are required, attach metadata about owner, purpose, and retention limit.
+- Record success/failure status accurately at the point of observation; do not mark complete when only the file was created.
 
-### 6.3. Sau khi xuất
+### 6.3. After export
 
-Theo dõi việc truy cập lại artifact, thay đổi quyền chia sẻ, tải từ danh tính hoặc thiết bị mới, truyền sang đích khác, thời hạn hết hiệu lực và quá trình xóa bản sao tạm. Khi cần thực hiện quyền của chủ thể dữ liệu hoặc kết thúc hợp đồng chia sẻ, phải có khả năng tra được **bản xuất nào được giao cho bên nhận nào** và cách yêu cầu xử lý tiếp theo, trong phạm vi nghĩa vụ áp dụng.
+Track re-access to artifacts, sharing permission changes, downloads from new identities or devices, forwarding to other destinations, expiration, and cleanup of temporary copies. When fulfilling data subject rights or ending a sharing contract, you must be able to trace **which export was delivered to which recipient** and how to request follow-up actions, within applicable obligations.
 
-## 7. Phát hiện hành vi bất thường
+## 7. Detecting anomalous behavior
 
-Quy tắc tốt phải kết hợp **lượng dữ liệu, độ nhạy cảm, mục đích, quyền, đích, kênh và bối cảnh hoạt động**. Không có một ngưỡng số bản ghi phổ quát cho mọi hệ thống. Các ngưỡng trong phần này chỉ để minh họa; phải điều chỉnh từ thực tế và rủi ro của từng dataset.
+Good rules combine **data volume, sensitivity, purpose, permissions, destination, channel, and operational context**. There is no universal record-count threshold for every system. Thresholds in this section are illustrative only; tune them from actual operations and the risk profile of each dataset.
 
-| Mẫu hành vi | Tín hiệu | Cách đánh giá |
+| Behavior pattern | Signal | How to evaluate |
 |---|---|---|
-| Xuất số lượng lớn | Dung lượng / số bản ghi vượt baseline theo actor, vai trò hoặc dataset | So với phê duyệt, nhu cầu công việc và lịch công việc |
-| Xuất nhiều lần liên tiếp | Nhiều bản xuất nhỏ trong thời gian ngắn, tổng lượng lớn | Gom theo actor, token, tenant, dataset và cửa sổ thời gian |
-| Đích mới | Gửi sang domain, tenant, tài khoản cloud hoặc recipient chưa từng được phê duyệt | Kiểm tra danh sách đối tác, thay đổi hợp đồng và yêu cầu chia sẻ |
-| Ngoài bối cảnh thông thường | Xuất vào thời điểm hoặc thiết bị lạ, sau khi quyền vừa được nâng | Chỉ coi đây là tín hiệu hỗ trợ; múi giờ, ca trực và du lịch có thể hợp lệ |
-| Thử vượt quyền | Nhiều lượt EXPORT_DENIED, rồi có một lượt thành công | Đối chiếu thay đổi role, chính sách, session và hành vi kế tiếp |
-| Băng qua tenant hoặc vùng trách nhiệm | Cùng một actor xuất nhiều tenant không thuộc phạm vi công việc | Kiểm tra quyền quản trị chéo tenant và lý do được ủy quyền |
-| Khối lượng API tăng | Phân trang liên tục, băng thông và tổng bản ghi tăng đáng kể | Ghép chuỗi nhiều request, không xem riêng từng lời gọi |
-| Thay đổi chia sẻ artifact | Từ private sang public, kéo dài thời hạn URL hoặc tải từ recipient mới | Gắn với cấu hình quyền object storage và lịch sử download |
+| Bulk export | Volume / record count exceeds baseline for actor, role, or dataset | Compare against approvals, business need, and work schedule |
+| Rapid successive exports | Many small exports in a short time totaling high volume | Aggregate by actor, token, tenant, dataset, and time window |
+| New destination | Sent to a previously unapproved domain, tenant, cloud account, or recipient | Check partner lists, contract changes, and sharing requests |
+| Out-of-context activity | Export at an unusual hour or device, shortly after privilege escalation | Treat only as a supporting signal; time zones, shifts, and travel may be legitimate |
+| Privilege probing | Multiple EXPORT_DENIED events followed by a successful one | Correlate with role, policy, session changes, and subsequent actions |
+| Cross-tenant or cross-boundary access | One actor exporting across multiple tenants outside their scope | Verify cross-tenant admin permissions and delegated authorization |
+| API volume spike | Continuous pagination, sharp rise in bandwidth and total records | Chain multiple requests rather than viewing each call in isolation |
+| Artifact sharing change | Private changed to public, URL lifetime extended, or downloaded by new recipient | Correlate with object storage permission configs and download history |
 
-### 7.1. Ví dụ quy tắc phân tích
+### 7.1. Analysis rule example
 
-Giả sử tổ chức có chính sách riêng: trong **60 phút**, mỗi actor xuất tổng cộng nhiều hơn ngưỡng đã cấu hình cho dataset được phân loại cao thì tạo một sự kiện điều tra. Nếu dữ liệu được chuyển đến đích chưa có trong danh sách đã phê duyệt, mức ưu tiên tăng.
+Suppose an organization sets a policy: within **60 minutes**, if any actor exports more in total than the configured threshold for a high-classification dataset, generate an investigative event. If data is transferred to a destination not on the approved list, raise priority.
 
 ```text
 for each group (tenant_id, actor_id, dataset_id) in rolling 60 minutes:
@@ -241,149 +241,149 @@ for each group (tenant_id, actor_id, dataset_id) in rolling 60 minutes:
         raise investigation_alert(group, related_export_ids)
 ```
 
-Đây là **pseudocode**, không phải quy tắc có thể triển khai nguyên trạng. Trong hệ thống thật cần xác định cẩn thận: cách khử trùng lặp, khác biệt giữa PREPARED và DOWNLOADED, baseline theo ca làm việc, việc một file chứa nhiều dataset, đơn vị đếm, cửa sổ trượt, giới hạn thiếu log và nguồn thông tin phê duyệt. Với API, dùng tổng số **bản ghi duy nhất** khi có thể; đừng cộng máy móc số lần trả cùng một trang thành “dữ liệu khác nhau đã xuất”.
+This is **pseudocode**, not a production-ready rule. Real systems must carefully specify: deduplication, difference between PREPARED and DOWNLOADED, shift-aware baselines, multi-dataset files, counting units, sliding windows, missing-log tolerances, and approval data sources. For APIs, count **unique records** where possible; do not mechanically sum repeated fetches of the same page as "distinct exported data."
 
-### 7.2. Thiết kế cảnh báo có thể hành động
+### 7.2. Designing actionable alerts
 
-Một cảnh báo có ích nên chứa **alert_id, mức ưu tiên, rule_id, khoảng thời gian, actor/service, tenant, dataset, nhãn nhạy cảm, quy mô, điểm đích, export_id liên quan, tình trạng phê duyệt và bằng chứng tối thiểu**. Liên kết đến bản ghi kiểm toán được phân quyền giúp người điều tra xem chi tiết mà không đính kèm bản rõ trong thông báo email hoặc chat.
+A useful alert should include **alert_id, priority, rule_id, time window, actor/service, tenant, dataset, sensitivity label, scale, destination, related export_ids, approval status, and minimal evidence**. Linking to role-protected audit records lets investigators view details without attaching plaintext in email or chat notifications.
 
-Các mức phản ứng có thể phân theo rủi ro:
+Response tiers can scale with risk:
 
-- **Thấp:** thêm vào báo cáo và đối chiếu định kỳ với mục đích/khối lượng.
-- **Trung bình:** yêu cầu người phụ trách nghiệp vụ xác minh, giới hạn xuất tiếp theo nếu chính sách cho phép.
-- **Cao:** chuyển đội bảo mật/quyền riêng tư điều tra; xem xét tạm khóa kênh hoặc thu hồi quyền tải sau khi xác định ảnh hưởng hoạt động.
-- **Khẩn cấp:** với dấu hiệu rõ ràng dữ liệu nhạy cảm bị chuyển trái phép, kích hoạt quy trình ứng phó sự cố theo phân quyền đã định.
+- **Low:** add to reports and periodically reconcile against purpose/volume.
+- **Medium:** require business owner verification and throttle further exports if policy allows.
+- **High:** escalate to security/privacy teams for investigation; consider temporarily blocking the channel or revoking download rights after assessing business impact.
+- **Critical:** upon clear signs of unauthorized transfer of sensitive data, trigger incident response under defined authorities.
 
-Mức ưu tiên **không phải kết luận có vi phạm**. Cần có cơ chế ghi nhận false positive, ca sử dụng được phê duyệt, thay đổi chính sách và phản hồi để cải thiện chất lượng phát hiện.
+Priority **does not conclude a violation occurred**. Mechanisms must exist to record false positives, approved use cases, policy updates, and feedback to improve detection quality.
 
-## 8. Bảo vệ quyền riêng tư ngay trong hệ thống giám sát
+## 8. Protecting privacy within the monitoring system itself
 
-### 8.1. Log cũng là dữ liệu cần bảo vệ
+### 8.1. Logs are also data that need protection
 
-Nhật ký có thể tiết lộ ai truy cập hồ sơ của ai, thời điểm làm việc, sự kiện hỗ trợ khách hàng hoặc loại dữ liệu một người đang xử lý. Việc giám sát **không cho phép ghi lại càng nhiều càng tốt**; mục đích và thời hạn lưu nhật ký phải được xác định, thông báo và quản trị phù hợp.
+Logs can reveal who accessed whose profile, working hours, customer support events, or what types of data a person handles. Monitoring **does not permit logging as much as possible**; log purposes and retention periods must be defined, communicated, and properly governed.
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-1. **Purpose limitation:** xác định log nào phục vụ chống thất thoát, điều tra sự cố, kiểm toán và nghĩa vụ xử lý; không tự sử dụng lại log làm bảng theo dõi năng suất cá nhân ngoài mục đích được cho phép.
-2. **Data minimization:** không lưu raw payload, nội dung file, bản rõ dữ liệu cá nhân, password, session token, signed URL hoặc trường nhạy cảm chỉ để “debug”.
-3. **Pseudonymization khi phù hợp:** dùng định danh nội bộ thay vì tên/email người dùng trong pipeline phân tích; giữ bảng ánh xạ trong phạm vi truy cập có kiểm soát. Đây **không phải ẩn danh tuyệt đối** nếu còn khả năng liên kết lại.
-4. **Phân quyền từng tầng:** đội an ninh có thể xem metadata cần điều tra; người vận hành dashboard không mặc nhiên xem toàn bộ định danh hoặc tài liệu phê duyệt; truy cập log cũng phải được audit.
-5. **Lưu giữ có hạn:** đặt lịch lưu và xóa log phù hợp với mục đích, rủi ro, thời hạn xử lý sự cố và yêu cầu pháp lý áp dụng; giới hạn bản sao ở hệ thống phân tích.
-6. **Bảo vệ tính toàn vẹn:** ưu tiên lưu trữ append-only hoặc cơ chế chống sửa/xóa trái phép, sao lưu và kiểm soát thay đổi chính sách ghi log; bảo mật khóa và bằng chứng kiểm toán.
+1. **Purpose limitation:** define which logs serve DLP, incident investigation, auditing, and processing obligations; do not repurpose logs into individual employee productivity trackers outside authorized scope.
+2. **Data minimization:** never store raw payloads, file contents, plaintext personal data, passwords, session tokens, signed URLs, or sensitive fields just for "debugging."
+3. **Pseudonymization where appropriate:** use internal identifiers instead of user names/emails in analytics pipelines; keep mapping tables under controlled access. This is **not absolute anonymization** if re-linkage remains possible.
+4. **Tiered access control:** security teams can view metadata needed for investigation; dashboard operators do not automatically view all identifiers or approval documents; log access itself must be audited.
+5. **Bounded retention:** set log retention and deletion schedules aligned with purpose, risk, incident response timelines, and applicable legal requirements; limit copies in analytics systems.
+6. **Integrity protection:** prefer append-only storage or tamper-resistant mechanisms, backups, and change controls on logging policies; secure keys and audit evidence.
 
-Việc dùng hash thường không làm dữ liệu trở thành vô danh. Ví dụ hash đơn giản của số điện thoại có thể bị dò vì không gian giá trị bị giới hạn; nếu cần đối chiếu ổn định, cân nhắc HMAC với khóa riêng và đánh giá khả năng liên kết hồ sơ theo thời gian.
+Plain hashing does not make data anonymous. For example, a simple hash of phone numbers can be brute-forced due to a bounded value space; if stable matching is needed, consider keyed HMAC and assess long-term behavioral profiling risks.
 
-### 8.2. Mối liên hệ với quyền của chủ thể dữ liệu
+### 8.2. Relationship to data subject rights
 
-Theo dõi hoạt động xuất hỗ trợ việc giải thích **dữ liệu từng được chia sẻ tới đối tượng nào**, trong giới hạn chứng cứ hệ thống có được; truy vết xử lý yêu cầu truy cập, chỉnh sửa và xóa. Một yêu cầu cung cấp bản sao dữ liệu của chủ thể cần được ghi nhận và xác minh chính xác, nhưng bản xuất cho chính chủ thể vẫn phải được tạo và trao qua kênh bảo vệ danh tính.
+Export tracking helps explain **to which recipients data was previously shared**, within the limits of available system evidence, and tracks handling of access, correction, and deletion requests. A data subject's request for a copy of their data must be logged and accurately verified, yet the export for the subject themselves must still be generated and delivered through an identity-protected channel.
 
-Nếu phát sinh yêu cầu xóa hợp lệ, tổ chức cần xác định dữ liệu ở bản gốc, file tạm, report, cache, hệ thống đối tác và artifact tải về. Nhật ký có thể cần được giữ một phần để phục vụ nghĩa vụ kiểm toán hoặc điều tra theo quy định áp dụng; vì vậy phải có chính sách cụ thể về **giữ metadata tối thiểu, hạn chế truy cập, hết hạn và xử lý ngoại lệ**. Tránh giữ toàn bộ dữ liệu đã xuất bên trong log vì điều đó có thể phá vỡ mục tiêu xóa dữ liệu.
+If a valid deletion request arises, the organization must locate data in primary stores, temp files, reports, caches, partner systems, and downloaded artifacts. Logs may need partial retention for audit or investigative obligations under applicable regulations; thus a clear policy is required for **retaining minimal metadata, restricting access, expiration, and handling exceptions**. Avoid storing full exported data inside logs, as that defeats data deletion goals.
 
-## 9. Bảo đảm tính toàn vẹn, độ bao phủ và thời hạn lưu log
+## 9. Ensuring log integrity, coverage, and retention
 
-Các cơ chế thường dùng:
+Common mechanisms:
 
-- **Tập trung hóa:** chuẩn hóa log từ nhiều lớp vào nền tảng giám sát có phân quyền theo tenant/dịch vụ.
-- **Chống sửa trái phép:** quyền ghi append-only khi phù hợp; hạn chế tài khoản ứng dụng quyền xóa log; giám sát thay đổi cấu hình collector, rule và retention.
-- **Chứng cứ liên kết:** mỗi bản xuất có export_id; lịch sử bao gồm quyết định, tạo file, các lần tải, thu hồi và xóa.
-- **Kiểm soát bí mật:** mã hóa log khi truyền/lưu; tách quyền giải mã; không đưa credential vào thông báo.
-- **Giới hạn thời hạn:** xác định thời gian giữ bản ghi nóng để điều tra và thời gian lưu trữ tiếp theo nếu có căn cứ; tự động xóa khi hết hạn, có xử lý ngoại lệ do điều tra được ủy quyền.
-- **Phát hiện thiếu quan sát:** báo khi collector dừng, độ trễ ingest tăng, schema bị thay đổi, tỷ lệ sự kiện mất tăng hoặc có nguồn mới chưa kết nối.
-- **Đối soát:** số export_id ở hệ thống nghiệp vụ so với số artifact thực tế, request trên gateway và truy cập file ở storage, khi các nguồn này có thể đối chiếu.
+- **Centralization:** normalize logs from multiple layers into a monitoring platform with tenant/service access separation.
+- **Tamper resistance:** append-only write permissions where appropriate; restrict application accounts from deleting logs; monitor changes to collector, rule, and retention configs.
+- **Linked evidence:** every export has an `export_id`; history spans decision, file creation, downloads, revocation, and deletion.
+- **Secret control:** encrypt logs in transit/at rest; separate decryption rights; exclude credentials from notifications.
+- **Time limits:** define hot retention for investigation and subsequent archival retention where justified; auto-delete upon expiration with authorized investigation holds.
+- **Blind-spot detection:** alert when collectors stop, ingest lag spikes, schemas change, dropped event rates rise, or new sources are disconnected.
+- **Reconciliation:** compare `export_id` counts in business systems against actual artifacts, gateway requests, and storage file accesses where reconcilable.
 
-**Lưu ý:** sao chép log sang kho khác không mặc nhiên tạo ra log bất biến. Tính toàn vẹn cần bảo vệ ở cả nơi phát sinh, đường truyền, nơi lưu và quyền quản trị. Đồng hồ không đồng bộ hoặc log đến trễ phải được đưa vào nhận định khi điều tra theo thứ tự thời gian.
+**Note:** copying logs to another store does not automatically make them immutable. Integrity must be protected at generation, in transit, at rest, and in admin permissions. Unsynchronized clocks or delayed logs must be factored into chronological reconstructions during investigations.
 
-## 10. Quy trình xử lý cảnh báo xuất dữ liệu
+## 10. Process for handling data export alerts
 
-Một quy trình ngắn gọn nhưng đủ chứng cứ gồm các bước sau:
+A concise yet evidentially sound workflow includes:
 
-1. **Xác nhận tín hiệu:** kiểm tra alert_id, tình trạng nguồn log, độ chính xác thời gian, có đếm trùng hoặc thiếu sự kiện không. Không xác định sai phạm chỉ từ một quy tắc ngưỡng.
-2. **Dựng lại chuỗi sự kiện:** từ request, quyết định quyền, phê duyệt, tạo artifact, trao quyền tải tới lần tải/truyền. Đối chiếu actor, session, tenant, mục đích, số lượng và đích.
-3. **Đánh giá tác động:** xác định nhóm dữ liệu, phạm vi bản ghi, mức độ nhạy cảm, người nhận và khả năng dữ liệu đã rời vùng kiểm soát; ghi rõ yếu tố chưa chắc chắn.
-4. **Giảm thiểu và cô lập khi cần:** theo quyền đã ủy nhiệm, thu hồi đường dẫn tải, khóa token/tài khoản, ngừng tích hợp, hạn chế cấp thêm bản xuất, bảo vệ bản gốc và bản chứng cứ.
-5. **Điều phối xử lý:** chuyển cho đội an ninh, chủ sở hữu dữ liệu, phụ trách quyền riêng tư và pháp chế khi cần; quyết định thông báo và các bước xử lý theo quy định/cam kết có liên quan, tránh khẳng định một thời hạn chung cho mọi quốc gia.
-6. **Khắc phục và phòng ngừa:** sửa quyền, điều chỉnh kiểm soát trước xuất, bổ sung nguồn log, cải thiện giới hạn tốc độ hoặc chính sách đích, rà soát artifact và đối tác.
-7. **Đóng vụ việc:** ghi kết luận (hợp lệ, sai cấu hình, nghi ngờ, đã xác minh vi phạm...), bằng chứng tối thiểu, người phê duyệt và mốc xử lý; dọn dữ liệu điều tra theo chính sách lưu giữ.
+1. **Validate the signal:** inspect `alert_id`, log source health, timestamp accuracy, and whether events are duplicated or missing. Never declare misconduct from a single threshold rule alone.
+2. **Reconstruct the event chain:** from request, authorization decision, approval, artifact creation, download grant, to download/transfer. Correlate actor, session, tenant, purpose, volume, and destination.
+3. **Assess impact:** identify data categories, record scope, sensitivity, recipients, and whether data left the control boundary; state uncertainties clearly.
+4. **Mitigate and isolate as needed:** under delegated authority, revoke download links, disable tokens/accounts, pause integrations, restrict further exports, and preserve originals and evidence.
+5. **Coordinate response:** escalate to security, data owners, privacy leads, and legal as needed; decide notifications and remediation steps per applicable regulations/commitments, avoiding claiming one universal timeline across jurisdictions.
+6. **Remediate and prevent:** fix permissions, tighten pre-export controls, onboard missing log sources, improve rate limits or destination policies, and audit artifacts and partners.
+7. **Close the case:** record conclusion (legitimate, misconfiguration, suspected, confirmed breach, etc.), minimal evidence, approvers, and resolution milestones; clean up investigative data per retention policy.
 
-Việc điều tra có thể đòi hỏi giữ bằng chứng tạm thời. Cần ghi nhận rõ cơ sở và thời hạn giữ trong trường hợp ngoại lệ; không dùng danh nghĩa điều tra để tạo kho dữ liệu cá nhân sao chép không giới hạn.
+Investigations may require temporarily holding evidence. Explicitly document the basis and retention duration for exceptions; never use investigations as a pretext to create unbounded personal data copies.
 
-## 11. Tình huống thực tế: Xuất danh sách liên hệ cho nhà cung cấp
+## 11. Real-world scenario: Exporting contact lists to a vendor
 
-Một nền tảng dịch vụ cho phép nhóm chăm sóc khách hàng gửi thông báo tới khách hàng thông qua nhà cung cấp bên ngoài. Chính sách chỉ cho phép xuất **khách hàng trong chiến dịch đã phê duyệt**, với các trường tối thiểu như mã liên hệ và kênh nhận thông báo. Hệ thống đã áp dụng mã hóa cấp trường cho số điện thoại khi lưu trữ, nhưng sẽ phải giải mã có kiểm soát để cung cấp thông tin cho kênh gửi.
+A service platform allows customer care teams to send notifications to customers via an external vendor. Policy permits exporting only **customers in an approved campaign**, with minimal fields such as contact ID and notification channel. The system applies field-level encryption to phone numbers at rest, but must perform controlled decryption to supply details to the delivery channel.
 
-### 11.1. Luồng bình thường
+### 11.1. Normal flow
 
-- Yêu cầu xuất có **purpose_code = approved_notification**, mã chiến dịch, người đề xuất và phê duyệt theo phạm vi.
-- Bộ lọc dữ liệu chỉ chọn khách hàng đủ điều kiện và trường cần thiết; tách quyền xem dữ liệu khỏi quyền tạo bản xuất hàng loạt.
-- Bản xuất được mã hóa, giao cho dịch vụ đối tác được chỉ định và có hạn lưu giữ; hệ thống ghi cả sự kiện tạo, chuyển và hết hạn.
-- Đội giám sát quan sát tập dữ liệu, số bản ghi, tần suất, bản xuất được tải và đích nhận theo đúng chính sách, không sao chép số điện thoại vào log.
+- The export request carries **purpose_code = approved_notification**, campaign ID, requester, and scoped approval.
+- Data filters select only eligible customers and required fields; view permissions are separated from bulk export permissions.
+- The export is encrypted, delivered to the designated partner service with a retention limit; the system logs creation, transfer, and expiration events.
+- Monitoring tracks dataset, record count, frequency, downloaded exports, and approved destinations without copying phone numbers into logs.
 
-### 11.2. Tình huống phát cảnh báo
+### 11.2. Alert-triggering scenario
 
-Một tài khoản nhân viên yêu cầu xuất số bản ghi cao bất thường ngoài thời điểm hoạt động của chiến dịch và chọn đích mới. Nhật ký thể hiện một lượt bị từ chối do thiếu phê duyệt, sau đó có thêm nhiều yêu cầu nhỏ qua API. Các tín hiệu này cộng lại tạo ra cảnh báo:
+An employee account requests an unusually high record count outside campaign operating hours and selects a new destination. Logs show one denial due to missing approval, followed by many smaller API requests. Together, these signals trigger an alert:
 
-| Bằng chứng | Ý nghĩa | Điều cần xác minh |
+| Evidence | Meaning | What to verify |
 |---|---|---|
-| Export vượt baseline theo vai trò | Quy mô khác thông lệ | Có đợt gửi thông báo lớn mới được phê duyệt không? |
-| Đích nhận chưa được duyệt | Khả năng chia sẻ sai nơi | Đích là môi trường test, nhà cung cấp mới hay đích cá nhân? |
-| Chuỗi denied rồi nhiều API calls | Có thể thử đi vòng kiểm soát | Request có cùng actor/token/tenant và mục đích không? |
-| Sự kiện DOWNLOADED của artifact | Có bằng chứng tải ở điểm quan sát | File có đến đúng người nhận cuối và được lưu ở đâu? |
+| Export exceeds role baseline | Unusual scale | Was a large new notification batch approved? |
+| Unapproved destination | Potential misdirected sharing | Is the destination a test environment, new vendor, or personal target? |
+| Denied sequence then many API calls | Possible control bypass attempt | Do requests share the same actor/token/tenant and purpose? |
+| Artifact DOWNLOADED event | Observed download evidence | Did the file reach the intended final recipient and where is it stored? |
 
-Đội điều tra kiểm tra phê duyệt, quyền tài khoản, bản ghi truy cập API và lịch sử cấu hình đích. Nếu đây là thay đổi chiến dịch đã được duyệt nhưng chưa cập nhật metadata, nhóm sẽ sửa quy trình đồng bộ phê duyệt để giảm báo động giả. Nếu xác định dữ liệu nhạy cảm đã được tải trái phép, nhóm kích hoạt quy trình ứng phó và thu hồi các quyền tiếp tục xuất, đồng thời đánh giá người nhận và phạm vi dữ liệu.
+Investigators inspect approvals, account permissions, API access records, and destination config history. If it was an approved campaign change lacking synced metadata, the team fixes approval synchronization to reduce false positives. If unauthorized extraction of sensitive data is confirmed, the team activates incident response, revokes further export privileges, and assesses recipients and data scope.
 
-**Bài học:** kiểm soát lưu trữ bằng mã hóa cấp trường không đủ ngăn dữ liệu bị lộ sau khi ứng dụng đã giải mã để xuất. Quyền giải mã, quyền xuất, kiểm soát đích nhận, log có liên kết và ứng phó sự cố phải vận hành cùng nhau.
+**Lesson:** field-level encryption at rest is insufficient to prevent leaks once the application decrypts data for export. Decryption rights, export rights, destination controls, correlated logs, and incident response must operate together.
 
-## 12. Đo hiệu quả giám sát
+## 12. Measuring monitoring effectiveness
 
-Không nên chỉ báo cáo “số lượng log” hoặc “số cảnh báo” vì nhiều log không đồng nghĩa phát hiện tốt. Có thể theo dõi:
+Avoid reporting merely "log volume" or "alert count," since more logs do not equate to better detection. Consider tracking:
 
-| Chỉ số | Cách diễn giải | Điểm cần cảnh giác |
+| Metric | Interpretation | Watchouts |
 |---|---|---|
-| **Coverage of export paths** | Tỷ lệ kênh xuất quan trọng đã có tín hiệu kiểm toán phù hợp | Mẫu số cần gồm API, DB, BI, storage, SaaS và các kênh rủi ro theo phạm vi |
-| **Audit event completeness** | Tỷ lệ bản xuất có đủ request, quyết định, artifact và tín hiệu giao nhận khi nguồn hỗ trợ | Không đếm sự kiện chưa có khả năng thu thập là “thành công” |
-| **Time to detect** | Thời gian từ sự kiện tới cảnh báo có thể hành động | Phân biệt event_time với ingestion_time |
-| **Time to contain** | Thời gian từ xác nhận rủi ro tới giảm thiểu được thực hiện | Quyết định cần tính cả ảnh hưởng lên nghiệp vụ hợp lệ |
-| **Alert precision / false positive** | Mức độ hữu ích của cảnh báo sau triage | Nếu chỉ nhìn cảnh báo đã điều tra, kết quả có thể thiên lệch |
-| **Unauthorized export attempts** | Yêu cầu bị từ chối do chính sách mục đích/quyền/đích | Tăng số lần từ chối có thể do kiểm soát tốt hơn hoặc có tấn công |
-| **Artifact lifecycle compliance** | Bản xuất hết hạn và được dọn theo chính sách | Kiểm tra bản sao và đích nhận, không chỉ file nguồn |
+| **Coverage of export paths** | Share of critical export channels with adequate audit signals | Denominator must cover APIs, DBs, BI, storage, SaaS, and in-scope risk channels |
+| **Audit event completeness** | Share of exports having complete request, decision, artifact, and delivery signals where supported | Do not count uncollected events as "successful" |
+| **Time to detect** | Time from event to actionable alert | Distinguish `event_time` from `ingestion_time` |
+| **Time to contain** | Time from risk confirmation to applied mitigation | Decisions must account for impact on legitimate business operations |
+| **Alert precision / false positive** | Usefulness of alerts after triage | Looking only at investigated alerts can skew results |
+| **Unauthorized export attempts** | Requests denied due to purpose/permission/destination policy | Rising denials may reflect stricter controls or active probing |
+| **Artifact lifecycle compliance** | Exports expiring and cleaned up per policy | Check replicas and recipients, not just source files |
 
-Với mỗi chỉ số, xác định chủ sở hữu, phương pháp đo, phạm vi hệ thống, chất lượng tín hiệu và lịch xem xét. Không đặt KPI buộc người điều tra bỏ qua false positive hoặc giữ log quá lâu để đạt thành tích.
+For each metric, assign an owner, measurement method, system scope, signal quality, and review cadence. Do not set KPIs that pressure investigators to ignore false positives or retain logs too long to hit targets.
 
-## 13. Checklist thiết kế và vận hành
+## 13. Design and operations checklist
 
-- [ ] Đã lập danh sách những kênh xuất dữ liệu có rủi ro: UI, API, DB, BI, object storage, SaaS, backup và endpoint theo phạm vi phù hợp.
-- [ ] Mỗi mục đích xuất có căn cứ/phạm vi và bên nhận được xác định; bản xuất dùng dữ liệu tối thiểu.
-- [ ] Quyền **xem**, **giải mã**, **xuất** và **chia sẻ** được kiểm soát riêng theo danh tính, tenant, nhãn dữ liệu, mục đích và đích.
-- [ ] Có **export_id** xuyên suốt yêu cầu, phê duyệt, tạo artifact, download/transfer, hết hạn/thu hồi.
-- [ ] Event schema định nghĩa rõ trạng thái và điểm quan sát; collector có kiểm tra thiếu sự kiện, trễ và đếm trùng.
-- [ ] Log không chứa bản rõ dữ liệu cá nhân, credential, signed URL hoặc nội dung file; quyền xem log có kiểm toán.
-- [ ] Quy tắc phát hiện xét cả độ nhạy cảm, baseline, quyền, tần suất, số lượng, đích và lịch sử phê duyệt.
-- [ ] Có runbook phân loại cảnh báo, bảo toàn chứng cứ, giảm thiểu và phối hợp đội an ninh, chủ dữ liệu, quyền riêng tư và pháp chế khi cần.
-- [ ] Tệp xuất, bản sao tạm và metadata kiểm toán được đặt thời hạn lưu giữ/xóa đúng chính sách; cơ chế exception được phê duyệt rõ.
-- [ ] Báo cáo kiểm toán và đánh giá tác động quyền riêng tư phản ánh cả rủi ro của hệ thống giám sát.
+- [ ] Inventoried risky data export channels: UI, API, DB, BI, object storage, SaaS, backups, and endpoints within scope.
+- [ ] Every export purpose has a defined basis/scope and recipient; exports use minimal data.
+- [ ] **View**, **decrypt**, **export**, and **share** permissions are controlled separately by identity, tenant, data label, purpose, and destination.
+- [ ] Consistent **export_id** spans request, approval, artifact generation, download/transfer, and expiry/revocation.
+- [ ] Event schema clearly defines states and observation points; collectors check for dropped events, lag, and duplicates.
+- [ ] Logs contain no plaintext personal data, credentials, signed URLs, or file contents; log access is audited.
+- [ ] Detection rules account for sensitivity, baselines, permissions, frequency, volume, destinations, and approval history.
+- [ ] Runbooks exist for alert triage, evidence preservation, mitigation, and coordination across security, data owners, privacy, and legal where needed.
+- [ ] Exported files, temporary copies, and audit metadata have policy-compliant retention/deletion schedules; exceptions require explicit approval.
+- [ ] Audit reports and privacy impact assessments reflect the risks of the monitoring system itself.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**Câu 1.** Hệ thống ghi nhận một người dùng nhấn “Export” và trả về đường dẫn tải có chữ ký. Có thể kết luận người đó đã tải dữ liệu chưa?
+**Question 1.** The system logs that a user clicked "Export" and returned a signed download link. Can we conclude the user downloaded the data?
 
-**Gợi ý:** Chưa. Cần sự kiện truy cập/tải tại nơi phục vụ file; phải phân biệt yêu cầu, cấp URL, truyền dữ liệu và việc nhận lưu cuối cùng.
+**Hint:** Not yet. Access/download events at the file-serving endpoint are required; distinguish request, URL issuance, data transfer, and final receipt/storage.
 
-**Câu 2.** Vì sao một chuỗi 100 lần gọi API, mỗi lần lấy 100 hồ sơ, có thể nguy hiểm dù mỗi lần đều dưới ngưỡng xuất?
+**Question 2.** Why can a sequence of 100 API calls, each fetching 100 records, be dangerous even though each call falls below export thresholds?
 
-**Gợi ý:** Đây có thể là hành vi trích xuất hàng loạt qua phân trang. Phát hiện phải tổng hợp theo actor, token, tenant, dataset và cửa sổ thời gian; cân nhắc bản ghi trùng.
+**Hint:** This may be bulk extraction via pagination. Detection must aggregate across actor, token, tenant, dataset, and time window while accounting for duplicate records.
 
-**Câu 3.** Có nên ghi nội dung CSV vừa xuất vào hệ thống SIEM để nhân viên bảo mật dễ điều tra?
+**Question 3.** Should exported CSV contents be logged into the SIEM so security staff can investigate easily?
 
-**Gợi ý:** Không nên. Ghi metadata vừa đủ, các nhãn nhạy cảm, thống kê, liên kết tới artifact được bảo vệ và quy trình truy cập có thẩm quyền nếu thật sự cần xem dữ liệu.
+**Hint:** No. Log sufficient metadata, sensitivity labels, statistics, links to protected artifacts, and an authorized access workflow if viewing raw data is truly required.
 
-**Câu 4.** Một yêu cầu xuất thông tin cá nhân để đáp ứng quyền của chủ thể dữ liệu có nên bị cảnh báo khi file chứa dữ liệu nhạy cảm?
+**Question 4.** Should a personal data export fulfilling a data subject rights request trigger an alert simply because the file contains sensitive data?
 
-**Gợi ý:** Quy trình hợp lệ vẫn cần kiểm tra danh tính và bảo vệ kênh xuất. Cảnh báo phụ thuộc việc xuất có phù hợp phạm vi yêu cầu, quyền, người nhận và chính sách hay không; không tự đánh đồng “nhạy cảm” với “trái phép”.
+**Hint:** Valid workflows still require identity verification and export channel protection. Alerting depends on whether the export matches request scope, permissions, recipient, and policy; do not equate "sensitive" with "unauthorized."
 
-**Câu 5.** Tại sao xóa file tạm ở ứng dụng chưa đủ chứng minh dữ liệu đã được xóa đúng vòng đời?
+**Question 5.** Why is deleting a temporary file in the application insufficient to prove data was deleted per lifecycle policy?
 
-**Gợi ý:** Có thể còn bản tải xuống, file đối tác, bản sao trên storage, cache, kho BI, backup hoặc export chuyển tiếp. Cần dấu vết chuỗi chia sẻ và chính sách xử lý cho từng nơi.
+**Hint:** Downloaded copies, partner files, storage replicas, caches, BI stores, backups, or forwarded exports may remain. Sharing-chain tracking and disposal policies for each location are needed.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Theo dõi hành vi xuất dữ liệu là một thành phần của **Nhật ký và giám sát** trong hệ thống bảo vệ quyền riêng tư. Thiết kế hiệu quả phải liên kết được **danh tính – mục đích – quyền – dataset – quy mô – đích – trạng thái chuyển giao – vòng đời artifact**, từ đó phát hiện rủi ro và hỗ trợ điều tra có căn cứ. Đồng thời, hoạt động giám sát phải tự tuân thủ các nguyên tắc **Privacy by Design**: giảm thu thập, minh bạch, bảo vệ log, giới hạn quyền truy cập và xóa theo thời hạn. Khả năng phát hiện chỉ thực sự có giá trị khi đi kèm kiểm soát trước khi xuất, quy trình phản ứng và trách nhiệm xử lý dữ liệu sau khi chia sẻ.
+Monitoring data export behaviors is a component of **Logging and Monitoring** in privacy-preserving systems. An effective design links **identity – purpose – permissions – dataset – scale – destination – transfer status – artifact lifecycle**, enabling risk detection and evidence-based investigation. At the same time, monitoring itself must adhere to **Privacy by Design** principles: minimal collection, transparency, log protection, restricted access, and timely deletion. Detection capability delivers real value only when paired with pre-export controls, response procedures, and post-sharing data accountability.

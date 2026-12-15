@@ -1,89 +1,89 @@
-# Thay đổi mức quyền trong Mover lifecycle của IAM
+# Privilege-Level Changes in the IAM Mover Lifecycle
 
-> **Chương:** Mover lifecycle  
-> **Bài:** Thay đổi mức quyền  
+> **Chapter:** Mover lifecycle  
+> **Lesson:** Privilege-level changes  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Bối cảnh:** Quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, kết nối Identity Provider (IdP), SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư.
+> **Context:** Managing identity lifecycles under **Joiner–Mover–Leaver (JML)**, connecting Identity Provider (IdP), SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access.
 
-## 1. Tại sao thay đổi mức quyền là một bài toán riêng?
+## 1. Why Is Privilege-Level Change a Distinct Problem?
 
-Một nhân viên không nhất thiết phải đổi phòng ban mới phát sinh sự kiện **Mover**. Quyền truy cập có thể cần tăng, giảm hoặc thay đổi phạm vi ngay trong cùng một vị trí: nhân viên được giao phê duyệt khoản chi lớn hơn, trưởng nhóm hết nhiệm kỳ, kỹ sư được cấp quyền quản trị tạm thời để xử lý sự cố, hoặc một chuyên viên không còn được phép xuất dữ liệu khách hàng.
+An employee does not need to switch departments for a **Mover** event to occur. Access permissions may need to increase, decrease, or change scope within the very same position: an employee is authorized to approve larger expenses, a team lead finishes their term, an engineer receives temporary administrative rights to resolve an incident, or a specialist is no longer permitted to export customer data.
 
-Ví dụ, tài khoản của An đang có quyền:
+For example, An's account currently holds permissions to:
 
-- Đọc báo cáo bán hàng của chi nhánh A.
-- Sửa đơn hàng trong hạn mức được giao.
-- Không có quyền xuất toàn bộ dữ liệu hoặc quản trị tài khoản.
+- Read sales reports for Branch A.
+- Edit orders within an assigned limit.
+- Have no rights to export all data or administer accounts.
 
-Khi An trở thành trưởng nhóm, tổ chức muốn cho phép duyệt một số đơn hàng. Nếu hệ thống chỉ thêm nhóm `sales-manager` mà không rà soát quyền cũ, xung đột giữa **tạo đơn** và **duyệt đơn** có thể xuất hiện. Khi An thôi làm trưởng nhóm, nếu quyền duyệt không được thu hồi, An sẽ giữ **quyền truy cập tồn dư**. Đây là rủi ro ngay cả khi tài khoản vẫn hoạt động, người dùng xác thực MFA đúng và không có sự kiện nghỉ việc.
+When An becomes a team lead, the organization wants to allow approving certain orders. If the system simply adds the `sales-manager` group without reviewing old permissions, a conflict between **creating orders** and **approving orders** can emerge. When An steps down as team lead, if approval permissions are not revoked, An retains **residual access**. This is a risk even while the account remains active, the user authenticates properly with MFA, and no termination event occurs.
 
-**Thay đổi mức quyền (privilege-level change)** là quá trình kiểm soát sự khác biệt giữa **quyền đang có** và **quyền được phép có sau một sự kiện thay đổi**, sau đó cấp, điều chỉnh, thu hồi và xác minh trạng thái thực tế của các hệ thống liên quan.
+**Privilege-level change** is the process of controlling the difference between **currently held permissions** and **permissions allowed after a change event**, then granting, adjusting, revoking, and verifying the actual state across relevant systems.
 
-Bài toán này có ba chiều độc lập:
+This problem has three independent dimensions:
 
-1. **Mức đặc quyền:** đọc, sửa, duyệt, xuất dữ liệu, cấu hình, quản trị hệ thống.
-2. **Phạm vi:** tài nguyên, chi nhánh, tenant, môi trường dev/staging/prod, dữ liệu được truy cập.
-3. **Điều kiện và thời hạn:** chỉ khi trực ca, từ thiết bị tin cậy, trong khoảng thời gian phê duyệt, hoặc sau một bước phê duyệt riêng.
+1. **Privilege level:** read, modify, approve, export data, configure, administer systems.
+2. **Scope:** resources, branches, tenants, dev/staging/prod environments, accessible data.
+3. **Conditions and duration:** only when on-call, from a trusted device, within an approved time window, or after a separate approval step.
 
-Vì vậy, “mức quyền cao hơn” không chỉ là số nguyên lớn hơn. Chuyển từ quyền duyệt tài chính sang quyền quản trị hạ tầng là **thay đổi loại năng lực và rủi ro**, không thể xếp trên một trục cấp bậc duy nhất.
+Therefore, "higher privilege level" is not merely a larger integer. Moving from financial approval rights to infrastructure administration rights is a **change in capability type and risk**, which cannot be ordered along a single hierarchical axis.
 
-## 2. Nhận diện thay đổi quyền: tăng, giảm, chuyển ngang và tạm thời
+## 2. Identifying Access Changes: Elevation, Downgrade, Lateral, and Temporary
 
-| Kiểu thay đổi | Tình huống | Yêu cầu quản trị quan trọng |
+| Change Type | Scenario | Key Governance Requirement |
 |---|---|---|
-| **Nâng quyền (elevation)** | Nhân viên được giao thêm quyền duyệt hồ sơ | Đánh giá mục đích, phạm vi, SoD và phê duyệt quyền nhạy cảm |
-| **Giảm quyền (downgrade)** | Trưởng nhóm kết thúc nhiệm kỳ | Thu hồi quyền quản lý, xử lý nhóm/role và token còn hiệu lực |
-| **Thay đổi phạm vi (scope change)** | Chỉ còn phụ trách chi nhánh B thay vì A | Gỡ truy cập chi nhánh A, cấp B; không gộp hai phạm vi vô thời hạn |
-| **Chuyển ngang (role transition)** | Chuyển từ bộ phận vận hành sang phát triển | So sánh hai tập entitlement, xử lý quyền cũ không còn căn cứ |
-| **Nâng quyền có thời hạn (JIT)** | Kỹ sư cần quyền admin trong 45 phút | Có yêu cầu, giới hạn thời gian, phiên được kiểm soát và tự thu hồi |
-| **Nâng quyền khẩn cấp (break-glass)** | Xử lý sự cố khi cơ chế phê duyệt thông thường bị gián đoạn | Ràng buộc tài khoản/credential, giám sát, cảnh báo và hậu kiểm |
-| **Thay đổi chủ sở hữu kỹ thuật** | Bot đổi đội quản lý hoặc chuyển sang production | Rà soát service principal, API scope, secret, trust và owner |
+| **Elevation** | Employee granted additional record approval rights | Assess purpose, scope, SoD, and sensitive access approvals |
+| **Downgrade** | Team lead finishes term | Revoke management rights; handle groups/roles and active tokens |
+| **Scope change** | Now oversees only Branch B instead of A | Remove Branch A access, grant B; do not merge both scopes indefinitely |
+| **Lateral role transition** | Moving from operations to development | Compare the two entitlement sets; address unjustified old permissions |
+| **Time-bound elevation (JIT)** | Engineer needs admin rights for 45 minutes | Require justification, time limit, controlled session, and auto-revocation |
+| **Emergency elevation (break-glass)** | Incident handling when normal approval mechanisms are disrupted | Constrain accounts/credentials, monitor, alert, and post-audit |
+| **Technical ownership change** | Bot changes owning team or promotes to production | Review service principal, API scopes, secrets, trust, and owner |
 
-Điểm chung: tổ chức phải biết **quyền nào hợp lệ trước sự kiện, quyền nào hợp lệ sau sự kiện** và ai chịu trách nhiệm xác minh việc chuyển đổi.
+Common thread: the organization must know **which permissions are valid before the event, which are valid after the event**, and who is accountable for verifying the transition.
 
-### 2.1. Quyền của người dùng không chỉ nằm trong một role
+### 2.1. User Permissions Do Not Live in a Single Role
 
-Quyền hiệu lực có thể đến từ nhiều nguồn:
+Effective permissions can stem from multiple sources:
 
-- Role được gán trực tiếp tại ứng dụng.
-- Group trong IdP, kể cả nhóm lồng nhau.
-- Thuộc tính nhân sự hoặc dự án được ABAC đánh giá động.
-- Permission được chủ dữ liệu cấp trực tiếp.
-- Quyền tạm thời/JIT do Privileged Access Management (PAM) cấp.
-- Quyền trong ứng dụng SaaS không được đồng bộ với IdP.
-- API key, chứng chỉ, session/token còn hiệu lực.
-- Quyền chia sẻ thư mục, dữ liệu, cloud policy hoặc local account.
+- Roles directly assigned inside applications.
+- Groups in the IdP, including nested groups.
+- HR or project attributes evaluated dynamically by ABAC.
+- Permissions granted directly by data owners.
+- Temporary/JIT permissions granted by Privileged Access Management (PAM).
+- Permissions inside SaaS apps not synced with the IdP.
+- Valid API keys, certificates, sessions/tokens.
+- Folder shares, data shares, cloud policies, or local accounts.
 
-Do đó, chỉ nhìn một cột `role` trên IdP có thể không phản ánh **quyền thực sự đang được hệ thống đích chấp nhận**.
+Consequently, looking at a single `role` column in the IdP may fail to reflect **the permissions target systems actually accept**.
 
-## 3. Mô hình hóa quyền cần thay đổi
+## 3. Modeling Permissions That Need to Change
 
-Mỗi quyền nên được mô tả đủ rõ để tính khác biệt và kiểm toán.
+Each permission should be described clearly enough to compute deltas and audit.
 
-| Thuộc tính | Câu hỏi | Ví dụ |
+| Attribute | Question | Example |
 |---|---|---|
-| Subject / principal | Danh tính nào nhận quyền? | `user-214`, `svc-reporting-prod` |
-| Resource | Tài nguyên nào bị ảnh hưởng? | `invoice-api`, `tenant-west` |
-| Action | Được làm gì? | `invoice.approve` |
-| Scope | Phạm vi áp dụng ở đâu? | Phòng ban miền Tây, hạn mức dưới 100 triệu |
-| Conditions | Điều kiện nào phải đúng? | Trạng thái nhân sự active; thiết bị compliant |
-| Entitlement source | Quyền cấp qua đường nào? | IAM role, group, local grant, PAM session |
-| Approval | Ai phê duyệt quyền? | Chủ dữ liệu kế toán |
-| Effective interval | Quyền có hiệu lực từ khi nào đến khi nào? | Từ 09:00 đến 18:00 ngày được duyệt |
-| Provenance | Quyền gắn với yêu cầu hoặc sự kiện nào? | Change request và event ID |
-| Target state | Hệ thống đích đã xác nhận trạng thái chưa? | `CONFIRMED_GRANTED` / `CONFIRMED_REVOKED` |
+| Subject / principal | Which identity receives the permission? | `user-214`, `svc-reporting-prod` |
+| Resource | Which resource is affected? | `invoice-api`, `tenant-west` |
+| Action | What can be performed? | `invoice.approve` |
+| Scope | Where does it apply? | Western division, limit under 100 million |
+| Conditions | What conditions must hold? | Active employment status; compliant device |
+| Entitlement source | Through which path was access granted? | IAM role, group, local grant, PAM session |
+| Approval | Who approved the permission? | Accounting data owner |
+| Effective interval | From when to when is it valid? | 09:00 to 18:00 on the approved date |
+| Provenance | Which request or event is it tied to? | Change request and event ID |
+| Target state | Has the target system confirmed the state? | `CONFIRMED_GRANTED` / `CONFIRMED_REVOKED` |
 
-**Lưu ý:** việc dùng thông tin “giá trị quyền” trong một bảng danh mục chỉ là mô hình tham khảo. Nền tảng cloud, database, hệ điều hành và SaaS có thể biểu diễn quyền bằng ngữ nghĩa và cú pháp khác nhau. IAM phải ánh xạ về hành động và tài nguyên cụ thể để tránh sai lệch.
+**Note:** placing a "permission value" in a catalog table is only a reference model. Cloud platforms, databases, operating systems, and SaaS represent permissions with differing semantics and syntaxes. IAM must map to concrete actions and resources to avoid discrepancies.
 
-### 3.1. Quyền mong muốn và quyền thực tế
+### 3.1. Desired Access and Actual Access
 
-Gọi:
+Let:
 
-- \( E_\text{before} \): tập quyền hiệu lực được phép trước sự kiện.
-- \( E_\text{after} \): tập quyền được phép sau khi thay đổi.
-- \( A_\text{observed} \): tập quyền hiện quan sát được ở hệ thống đích.
+- \( E_\text{before} \): effective permission set permitted before the event.
+- \( E_\text{after} \): permission set permitted after the change.
+- \( A_\text{observed} \): permission set currently observed at target systems.
 
-Hai tập thao tác cơ bản là:
+The two foundational operation sets are:
 
 \[
 \text{Grant} = E_\text{after} \setminus E_\text{before}
@@ -93,53 +93,53 @@ Hai tập thao tác cơ bản là:
 \text{Revoke} = E_\text{before} \setminus E_\text{after}
 \]
 
-Trong môi trường thực, còn cần so sánh `E_after` với **toàn bộ quyền đang thực có** để phát hiện quyền cấp tay không xuất hiện trong `E_before`. Nếu một permission bị thu hồi từ group nhưng vẫn tồn tại do direct grant, quyền hiệu lực vẫn có thể giữ nguyên.
+In real environments, `E_after` must also be compared against **all permissions actually present** to uncover manually granted permissions absent from `E_before`. If a permission is removed from a group yet persists via a direct grant, effective access may remain unchanged.
 
-Trạng thái đạt yêu cầu là **quyền thực tế thỏa chính sách sau thay đổi**, không nhất thiết biểu diễn bằng phép so sánh chuỗi đơn giản. Ví dụ, quyền wildcard, role kế thừa và policy phủ định cần được giải nghĩa trước khi kết luận.
+The desired outcome is **actual permissions satisfying post-change policy**, which is not always expressible via simple string comparison. For instance, wildcard permissions, inherited roles, and deny policies must be resolved before drawing conclusions.
 
-### 3.2. Ví dụ ma trận quyền
+### 3.2. Example Permission Matrix
 
-Nhân viên Bình chuyển từ vai trò `support-agent` sang `support-supervisor`.
+Employee Binh moves from `support-agent` to `support-supervisor`.
 
-| Tài nguyên / hành động | Trước Mover | Sau Mover được duyệt | Hành động |
+| Resource / Action | Before Mover | Approved After Mover | Action |
 |---|---:|---:|---|
-| Xem ticket của nhóm | Có | Có | Giữ |
-| Cập nhật ticket được phân công | Có | Có | Giữ |
-| Xem báo cáo chất lượng toàn nhóm | Không | Có | Cấp |
-| Phê duyệt hoàn tiền đến hạn mức quy định | Không | Có | Cấp sau kiểm tra điều kiện |
-| Quản trị tài khoản nhân viên | Không | Không | Không cấp |
-| Xuất toàn bộ dữ liệu khách hàng | Không | Không | Không cấp |
+| View team tickets | Yes | Yes | Keep |
+| Update assigned tickets | Yes | Yes | Keep |
+| View team-wide quality reports | No | Yes | Grant |
+| Approve refunds up to set limit | No | Yes | Grant after checking conditions |
+| Administer employee accounts | No | No | Do not grant |
+| Export all customer data | No | No | Do not grant |
 
-Nếu Bình quay về `support-agent`, hai quyền của supervisor phải được thu hồi theo thời điểm hiệu lực. Nếu Bình từng có quyền `customer.export-all` do dự án cũ cấp trực tiếp, cần phát hiện và rà soát quyền đó riêng, thay vì kết luận “đã xóa role supervisor nên hoàn tất”.
+If Binh returns to `support-agent`, the two supervisor permissions must be revoked at the effective time. If Binh previously held `customer.export-all` directly assigned by an old project, detect and review that permission separately rather than concluding "supervisor role deleted, therefore complete."
 
-## 4. Nguồn kích hoạt Mover và căn cứ tăng/giảm quyền
+## 4. Mover Triggers and Grounds for Increasing/Reducing Access
 
-Một yêu cầu thay đổi quyền không nên chỉ xuất phát từ tin nhắn “hãy thêm admin giúp tôi”. Trước khi thi hành cần xác định **sự kiện có thẩm quyền và người chịu trách nhiệm**.
+An access change request should never stem merely from a message saying "please add admin for me." Before execution, identify **the authoritative event and accountable owner**.
 
-Những nguồn thường gặp:
+Common sources:
 
-1. **HRIS/hồ sơ tổ chức:** thay chức danh, bộ phận, người quản lý, vị trí hoặc trạng thái hợp đồng.
-2. **Hệ thống quản lý dự án:** tham gia/kết thúc dự án, đổi vai trò trong một workspace.
-3. **Chủ ứng dụng/chủ dữ liệu:** phê duyệt quyền nhạy cảm hoặc điều chỉnh phạm vi truy cập.
-4. **Hệ thống PAM/JIT:** yêu cầu nâng quyền ngắn hạn kèm lý do và phạm vi tác vụ.
-5. **Sự kiện bảo mật:** thiết bị không còn compliant, tài khoản có rủi ro hoặc quyền phải tạm dừng.
-6. **Thay đổi workload:** service account nhận trách nhiệm mới, chuyển môi trường hoặc ngừng sử dụng một API.
+1. **HRIS/organizational records:** changes in title, department, manager, position, or contract status.
+2. **Project management systems:** joining/leaving a project, changing role within a workspace.
+3. **Application/data owners:** approving sensitive permissions or adjusting access scope.
+4. **PAM/JIT systems:** short-lived elevation requests with justification and task scope.
+5. **Security events:** device becomes non-compliant, account is at risk, or privileges must pause.
+6. **Workload changes:** a service account takes on new duties, switches environments, or retires an API.
 
-Mỗi nguồn có mức thẩm quyền khác nhau. HRIS có thể xác nhận nhân viên chuyển phòng ban, nhưng **không mặc nhiên là người có thẩm quyền duyệt quyền quản trị production**. Quyền nhạy cảm có thể yêu cầu chủ dữ liệu hoặc chủ tài nguyên phê duyệt bổ sung.
+Each source carries different authority. HRIS can confirm an employee switched departments, yet **is not automatically authorized to approve production administrative privileges**. Sensitive permissions may require additional data owner or resource owner approval.
 
-### 4.1. Hợp đồng sự kiện thay đổi quyền
+### 4.1. Access Change Event Contract
 
-Một sự kiện đủ dùng để điều phối thường có:
+An event sufficient for orchestration typically includes:
 
-- ID sự kiện để đối chiếu và tránh xử lý trùng.
-- ID danh tính ổn định; không chỉ dựa vào tên hoặc email có thể đổi.
-- Loại thay đổi và giá trị cũ/mới.
-- Thời điểm hiệu lực nghiệp vụ và nguồn đã xác thực.
-- Người hoặc hệ thống có thẩm quyền phê duyệt.
-- Danh sách mục tiêu cần xét hoặc tham chiếu đến chính sách tính quyền.
-- Correlation ID để ghép yêu cầu với kết quả thi hành.
+- Event ID for reconciliation and deduplication.
+- Stable identity ID; not relying solely on mutable names or emails.
+- Change type and old/new values.
+- Business effective timestamp and authenticated source.
+- Authorized approving person or system.
+- List of target systems to evaluate or reference to the access calculation policy.
+- Correlation ID linking the request to execution results.
 
-Ví dụ JSON **minh họa**, không phải schema bắt buộc:
+**Illustrative** JSON example, not a mandatory schema:
 
 ~~~json
 {
@@ -155,152 +155,152 @@ Ví dụ JSON **minh họa**, không phải schema bắt buộc:
 }
 ~~~
 
-Trong hệ thống thật, không nên tin các trường `source`, `newRole` hoặc `approvalReference` chỉ vì chúng xuất hiện trong một JSON; chúng phải đến từ kênh và quy trình có kiểm soát.
+In real systems, do not trust `source`, `newRole`, or `approvalReference` fields merely because they appear inside a JSON payload; they must originate from controlled channels and workflows.
 
-## 5. Quy trình chuẩn: quyết định → thay đổi → xác minh
+## 5. Standard Workflow: Decide → Change → Verify
 
-Một workflow nâng/giảm quyền nên khép kín từ sự kiện đến kết quả thực tế:
+An elevation/downgrade workflow should close the loop from event to actual state:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận sự kiện Mover từ nguồn có thẩm quyền] --> B[Kiểm tra identity và thời điểm hiệu lực]
-    B --> C[Tính quyền mới theo chính sách RBAC/ABAC]
-    C --> D[Thu thập quyền thực tế ở các hệ thống đích]
-    D --> E[So sánh quyền cũ, mới và quyền đang có]
-    E --> F{Quyền nhạy cảm / SoD / ngoại lệ?}
-    F -- Có --> G[Xem xét và phê duyệt]
-    F -- Không --> H[Lập kế hoạch Grant và Revoke]
+    A[Receive Mover event from authoritative source] --> B[Verify identity and effective timestamp]
+    B --> C[Compute new permissions per RBAC/ABAC policy]
+    C --> D[Collect actual permissions at target systems]
+    D --> E[Compare old, new, and existing permissions]
+    E --> F{Sensitive rights / SoD / exception?}
+    F -- Yes --> G[Review and approve]
+    F -- No --> H[Build Grant and Revoke plan]
     G --> H
-    H --> I[Thực thi theo thứ tự an toàn và thời điểm hiệu lực]
-    I --> J[Readback và đối soát từng hệ thống]
-    J --> K{Quyền thực tế đúng chính sách?}
-    K -- Chưa --> L[Ticket, cảnh báo, retry có kiểm soát]
+    H --> I[Execute in safe order and at effective time]
+    I --> J[Readback and reconcile each system]
+    J --> K{Actual access matches policy?}
+    K -- Not yet --> L[Ticket, alert, controlled retry]
     L --> J
-    K -- Rồi --> M[Đóng sự kiện, lưu bằng chứng kiểm toán]
+    K -- Yes --> M[Close event, store audit evidence]
 ~~~
 
-### Bước 1. Xác minh định danh và sự kiện
+### Step 1. Verify Identity and Event
 
-Kiểm tra đối tượng đang hoạt động, ID không bị trùng, nguồn sự kiện có thẩm quyền và ngày hiệu lực. Không dùng email làm khóa duy nhất nếu email có thể đổi sau Mover.
+Confirm the subject is active, IDs are not duplicated, the event source is authoritative, and the effective date is valid. Do not use email as the sole key if email can change after Mover.
 
-### Bước 2. Tính **quyền kỳ vọng** theo vai trò mới
+### Step 2. Compute **Expected Access** for the New Role
 
-Áp dụng role catalogue và thuộc tính hợp lệ; xét quyền theo bộ phận, dự án, tenant, mức dữ liệu, điều kiện làm việc và thời hạn. Nếu cấu hình cần ngoại lệ, ghi lý do và người phê duyệt.
+Apply the role catalog and valid attributes; consider permissions by department, project, tenant, data tier, working conditions, and duration. If configuration needs an exception, record justification and approver.
 
-### Bước 3. Khảo sát **quyền thực có**
+### Step 3. Survey **Actual Existing Access**
 
-Tổng hợp quyền ở IdP và hệ thống đích, kể cả nhóm trực tiếp/gián tiếp, local grants, vai trò cloud, chia sẻ tệp, session/tokens và quyền JIT chưa hết hạn.
+Aggregate permissions at the IdP and target systems, including direct/indirect groups, local grants, cloud roles, file shares, sessions/tokens, and unexpired JIT access.
 
-### Bước 4. Kiểm tra SoD, đặc quyền và phạm vi
+### Step 4. Check SoD, Privileges, and Scope
 
-Xác định hành động nào phải chặn hoặc cần phê duyệt, ví dụ **người tạo nhà cung cấp** không đồng thời **tự duyệt thanh toán** nếu chính sách quy định phân tách trách nhiệm (*Separation of Duties*, SoD).
+Determine which actions must be blocked or approved—for example, **vendor creator** must not simultaneously **self-approve payments** if policy mandates Segregation of Duties (SoD).
 
-### Bước 5. Lập kế hoạch thay đổi
+### Step 5. Build the Change Plan
 
-Mỗi grant và revoke cần có:
+Each grant and revoke requires:
 
-- Hệ thống đích, entitlement ID và phạm vi tài nguyên.
-- Thời điểm hiệu lực, hạn hoàn tất và mức ưu tiên rủi ro.
-- Ai thực hiện (connector/SCIM/API, PAM hoặc ticket thủ công).
-- Cách xác minh thực thi và phương án xử lý lỗi.
-- Phương án chuyển tiếp khi cắt quyền cũ có thể làm gián đoạn nghiệp vụ.
+- Target system, entitlement ID, and resource scope.
+- Effective time, completion deadline, and risk priority.
+- Executor (connector/SCIM/API, PAM, or manual ticket).
+- Execution verification method and error handling plan.
+- Transition plan when cutting off old access could disrupt business operations.
 
-### Bước 6. Thực thi có kiểm soát
+### Step 6. Execute Under Control
 
-Không có một thứ tự cho mọi loại Mover. Với quyền nguy hiểm, **thu hồi trước hoặc đồng thời** có thể ưu tiên bảo mật; với quyền hỗ trợ dịch vụ liên tục, có thể cần giai đoạn chồng lấn hẹp, có phê duyệt và TTL. Mọi ngoại lệ phải có chủ sở hữu và thời hạn kết thúc.
+No single order fits all Mover types. For dangerous permissions, **revoking first or simultaneously** may prioritize security; for permissions supporting service continuity, a narrow, approved overlap window with a TTL may be needed. Every exception must have an owner and an end time.
 
-### Bước 7. Readback và đóng sự kiện
+### Step 7. Readback and Close the Event
 
-Gửi lệnh thành công chưa đủ. Cần xác nhận quyền hiệu lực tại từng đích, xử lý các bước lỗi và lưu chứng cứ. Nếu chỉ hoàn thành 4/5 hệ thống, workflow phải biểu thị **PARTIAL**, không được khẳng định Mover đã kết thúc.
+Successfully dispatching commands is not enough. Confirm effective permissions at each target, resolve failed steps, and store evidence. If only 4/5 systems succeeded, the workflow must show **PARTIAL**, never asserting Mover is finished.
 
-## 6. Tăng quyền: đặc quyền mới cần được kiểm soát như thế nào?
+## 6. Elevation: How Must New Privileges Be Controlled?
 
-Tăng quyền có thể nâng tác động khi tài khoản bị chiếm dụng hoặc sử dụng sai. Khi cấp một quyền, cần đánh giá ít nhất bốn câu hỏi:
+Elevating access raises the impact if an account is compromised or misused. When granting a permission, evaluate at least four questions:
 
-1. **Mục đích:** người dùng/workload cần chức năng gì?
-2. **Phạm vi:** chỉ tài nguyên nào, dữ liệu nào, môi trường nào?
-3. **Thời hạn:** cần lâu dài hay chỉ cho một tác vụ?
-4. **Xung đột:** có tạo SoD conflict hoặc vượt quyền phê duyệt của owner không?
+1. **Purpose:** what function does the user/workload need?
+2. **Scope:** strictly which resources, which data, which environment?
+3. **Duration:** needed long-term or only for a single task?
+4. **Conflicts:** does it create an SoD conflict or exceed owner approval authority?
 
-Ví dụ, một kỹ sư muốn sửa cấu hình production trong 30 phút. Thay vì gán `cloud-admin` cố định:
+For example, an engineer needs to fix a production configuration for 30 minutes. Instead of assigning permanent `cloud-admin`:
 
-- Mở yêu cầu công việc có lý do/ticket.
-- Phê duyệt theo mức độ nhạy cảm hoặc cơ chế an toàn được công bố.
-- Cấp role giới hạn vào tài nguyên/namespace cần sửa nếu có thể.
-- Yêu cầu MFA hoặc xác thực bổ sung khi phù hợp.
-- Ghi log sự kiện, thao tác và phiên có đặc quyền.
-- Tự thu hồi sau thời hạn, rồi xác minh không còn role/session đặc quyền.
+- Open a work request with reason/ticket.
+- Approve according to sensitivity or published safety mechanisms.
+- Grant a role scoped to the specific resource/namespace needing changes if possible.
+- Require MFA or step-up authentication where appropriate.
+- Log the event, operations, and privileged session.
+- Auto-revoke after expiration, then verify no privileged role/session remains.
 
-Đây là nguyên tắc **just-in-time (JIT) privileged access**. JIT giảm thời gian tồn tại quyền mạnh; nó không thay thế kiểm soát phạm vi, chứng minh danh tính hoặc kiểm toán.
+This is the principle of **just-in-time (JIT) privileged access**. JIT reduces the lifetime of strong permissions; it does not replace scope controls, identity proofing, or auditing.
 
-### 6.1. Quyền “quản trị” không phải mức quyền mặc định của quản lý
+### 6.1. "Administrative" Rights Are Not a Manager's Default Privilege Level
 
-Trở thành trưởng nhóm kinh doanh có thể làm thay đổi quyền duyệt đơn trong CRM, nhưng không cần quyền `super-admin` trên IdP hoặc quản trị cơ sở dữ liệu. **Vai trò tổ chức** và **vai trò kỹ thuật trên từng hệ thống** phải được ánh xạ có chủ sở hữu; không chuyển thẳng chức danh sang role quyền cao.
+Becoming a sales team lead may change order approval permissions in CRM, but does not require `super-admin` in the IdP or database administration. **Organizational roles** and **per-system technical roles** must be mapped with clear owners; never convert a job title straight into a high-privilege role.
 
 ### 6.2. Privileged Access Management (PAM)
 
-PAM có thể bổ sung quy trình:
+PAM can augment the workflow with:
 
-- Xác thực mạnh cho hành động đặc quyền.
-- Phê duyệt hoặc điều kiện nhận quyền.
-- Cấp quyền/session chỉ khi cần.
-- Bảo vệ, quản lý và xoay vòng credential đặc quyền.
-- Ghi nhận phiên, lệnh hoặc nhật ký tương ứng với mức độ rủi ro.
-- Hết hạn và thu hồi có đối soát.
+- Strong authentication for privileged actions.
+- Approvals or conditions to receive access.
+- Session/privilege provisioning only when needed.
+- Protecting, managing, and rotating privileged credentials.
+- Recording sessions, commands, or logs commensurate with risk level.
+- Reconciled expiration and revocation.
 
-Không nên coi việc người dùng thoát giao diện PAM là bằng chứng quyền hoặc session tại hệ thống đích đã chấm dứt, nếu công nghệ đó còn cho phép session tiếp tục.
+Do not treat a user exiting the PAM interface as proof that privileges or sessions at the target system ended, if that underlying technology permits the session to continue.
 
-### 6.3. Phân quyền theo nhiệm vụ và cấp tạm thời
+### 6.3. Duty-Based Permissions and Temporary Provisioning
 
-Một kỹ sư chỉ cần đọc log phục vụ điều tra không nên được cấp luôn quyền sửa cấu hình. Nếu hệ thống có vai trò `log-reader`, hãy cấp quyền đọc đúng vùng log; với sự cố nhạy cảm, quyền tạm thời có thể bị giới hạn theo thời điểm, môi trường và người duyệt.
+An engineer who only needs to read logs for an investigation should not automatically receive configuration modification rights. If the system offers a `log-reader` role, grant read access scoped to the relevant log area; for sensitive incidents, temporary rights can be constrained by time window, environment, and approver.
 
-## 7. Giảm quyền: phần khó nhất là xác minh đã thu hồi thật
+## 7. Downgrade: The Hardest Part Is Verifying Real Revocation
 
-Giảm quyền thường bị xem là thao tác “bỏ tick” một role. Trong thực tế, quyền có thể còn tồn tại ở nhiều nơi:
+Reducing permissions is often viewed as "unchecking" a role. In reality, permissions may persist across many places:
 
-| Đường cấp quyền | Vì sao quyền còn tồn tại? | Biện pháp kiểm tra |
+| Grant Path | Why Access Persists | Verification Measure |
 |---|---|---|
-| Group IdP | Group lồng nhau hoặc thuộc tính tự động thêm lại | Tính membership hiệu lực và kiểm tra quy tắc gán |
-| Local role ở SaaS | Quyền cấp thủ công ngoài connector | Đọc danh sách role/entitlement trực tiếp ở SaaS |
-| SCIM/API | Connector lỗi hoặc hỗ trợ thu hồi chưa đầy đủ | Kiểm tra phản hồi chi tiết và đọc trạng thái đích |
-| Cloud IAM | Gắn role qua nhóm, policy kế thừa hoặc resource scope khác | Tính effective permissions theo cơ chế của cloud |
-| Database / file share | Grant trực tiếp hoặc owner cũ chưa chuyển giao | Đối chiếu ACL và user/role trong DB/file system |
-| Token, session | Access token đã phát hành còn hiệu lực, session cache | Thu hồi hoặc giới hạn thời hạn theo khả năng của hệ thống |
-| PAM/JIT | Phiên đặc quyền còn chạy hoặc TTL chưa kết thúc | Kiểm tra trạng thái phiên, quyền và credential |
-| API key/service account | Credential độc lập với user group | Quản lý credential và ownership trong vòng đời riêng |
+| IdP Group | Nested groups or attributes automatically re-add | Compute effective membership and inspect assignment rules |
+| Local role in SaaS | Permissions granted manually outside connector | Read role/entitlement list directly in SaaS |
+| SCIM/API | Connector failed or revocation support incomplete | Inspect detailed responses and read target state |
+| Cloud IAM | Roles attached via groups, inherited policies, or other resource scopes | Calculate effective permissions via cloud mechanisms |
+| Database / file share | Direct grants or old owner not transferred | Reconcile ACLs and users/roles inside DB/file system |
+| Tokens, sessions | Issued access tokens remain valid, session caches | Revoke or bound lifetimes per system capabilities |
+| PAM/JIT | Privileged session still running or TTL unexpired | Inspect session, permission, and credential states |
+| API keys/service accounts | Credentials independent of user groups | Manage credentials and ownership in a separate lifecycle |
 
-### 7.1. Gỡ nguồn cấp quyền chưa chắc gỡ quyền hiệu lực
+### 7.1. Removing One Grant Source May Not Remove Effective Access
 
-Giả sử Bình nhận `reports.export` từ cả group `analyst` và một grant trực tiếp. Sau khi gỡ Bình khỏi group, direct grant vẫn còn. Vì vậy:
+Suppose Binh receives `reports.export` from both the `analyst` group and a direct grant. After removing Binh from the group, the direct grant remains. Therefore:
 
-- **Thao tác đã làm:** remove group membership.
-- **Trạng thái cần chứng minh:** Bình không thể xuất báo cáo trái chính sách.
-- **Bằng chứng:** truy vấn entitlement tại hệ thống đích hoặc kiểm tra hiệu lực theo cơ chế API, có cân nhắc thời hạn phiên/tokens.
+- **Action performed:** remove group membership.
+- **State to prove:** Binh cannot export reports against policy.
+- **Evidence:** query entitlements at the target system or check effective access via API mechanisms, accounting for session/token lifetimes.
 
-Điều này quan trọng khi user chuyển vai trò nhiều lần và quyền tích lũy qua năm tháng.
+This is critical when users change roles repeatedly and permissions accumulate over years.
 
-### 7.2. Token và phiên sau khi hạ quyền
+### 7.2. Tokens and Sessions After Privilege Reduction
 
-Trong một số triển khai, access token tự chứa mang claim quyền tại thời điểm phát hành. Sau khi bỏ role, token cũ có thể vẫn được API chấp nhận cho đến khi hết hạn hoặc có biện pháp thu hồi/kiểm tra trạng thái. Mức độ thu hồi tức thời phụ thuộc kiến trúc.
+In some implementations, self-contained access tokens carry permission claims at issuance time. After removing a role, old tokens may still be accepted by APIs until expiration or until revocation/state checks intervene. Instantaneousness of revocation depends on architecture.
 
-Cần phân biệt:
+Distinguish:
 
-- **Đã cập nhật entitlement ở nguồn**.
-- **Không được cấp token/phiên mới chứa quyền cũ**.
-- **Token hoặc phiên cũ đã hết hiệu lực**.
-- **Tài nguyên đích thực sự từ chối thao tác không còn được phép**.
+- **Entitlement updated at the source**.
+- **No new tokens/sessions issued with old permissions**.
+- **Old tokens or sessions expired/invalidated**.
+- **Target resource actually denies actions no longer allowed**.
 
-Với quyền rủi ro cao, tổ chức có thể dùng token ngắn hạn, cơ chế revoke/invalidation, kiểm tra chính sách tại API hoặc các biện pháp khác tương thích nền tảng.
+For high-risk permissions, organizations can use short-lived tokens, revocation/invalidation mechanisms, API-level policy checks, or other platform-compatible measures.
 
-### 7.3. Giảm quyền không đồng nghĩa khóa cả tài khoản
+### 7.3. Reducing Permissions Does Not Mean Locking the Entire Account
 
-Một nhân viên mất quyền phê duyệt nhưng vẫn làm việc ở bộ phận khác. Mục tiêu Mover là thu hồi **quyền không còn hợp lệ**, duy trì quyền còn cần thiết theo chính sách; việc xóa tài khoản hoàn toàn có thể phá vỡ hoạt động bình thường.
+An employee loses approval rights yet continues working in another department. Mover's objective is revoking **permissions no longer valid** while maintaining permissions still needed per policy; deleting the account outright can disrupt normal operations.
 
-## 8. RBAC và ABAC hỗ trợ thay đổi mức quyền ra sao?
+## 8. How Do RBAC and ABAC Support Privilege-Level Changes?
 
-### 8.1. RBAC: ánh xạ vai trò tới tập quyền
+### 8.1. RBAC: Mapping Roles to Permission Sets
 
-RBAC thường quản lý vai trò công việc hoặc vai trò kỹ thuật:
+RBAC typically manages job roles or technical roles:
 
 ~~~text
 support-agent:
@@ -314,21 +314,21 @@ support-supervisor:
   - refunds.approve.limited
 ~~~
 
-Khi Mover, IAM phải tính lại role assignment và entitlement, thay vì giữ mọi role đã từng có. Tên role chỉ là nhãn; các permission bên trong cần được duy trì và kiểm tra tính nhất quán theo phiên bản chính sách.
+During Mover, IAM must recalculate role assignments and entitlements rather than keeping every role ever held. Role names are just labels; internal permissions must be maintained and checked for consistency across policy versions.
 
-### 8.2. ABAC: thay đổi mức quyền theo thuộc tính
+### 8.2. ABAC: Changing Privilege Levels via Attributes
 
-ABAC quyết định dựa trên thuộc tính của **subject, resource, action và môi trường**. Ví dụ, người được phép duyệt hoàn tiền cần:
+ABAC decides based on attributes of **subject, resource, action, and environment**. For example, someone allowed to approve refunds needs:
 
 - `user.employmentStatus == "active"`.
 - `user.role == "support-supervisor"`.
 - `refund.region == user.region`.
 - `refund.amount <= user.approvalLimit`.
-- Các điều kiện xác thực, phiên hoặc thiết bị theo chính sách.
+- Authentication, session, or device conditions per policy.
 
-Khi người dùng chuyển chi nhánh, cập nhật `user.region` có thể làm thay đổi quyền hiệu lực ngay nếu API đánh giá thuộc tính mới ở mỗi request. Tuy nhiên, nếu ứng dụng **cache thuộc tính trong token** hoặc sao chép sang dữ liệu cục bộ, cần có cơ chế làm mới/đồng bộ để tránh quyền cũ tồn tại.
+When a user switches branches, updating `user.region` can alter effective access immediately if the API evaluates fresh attributes on every request. However, if applications **cache attributes inside tokens** or replicate them locally, refresh/sync mechanisms are needed so old access does not linger.
 
-### 8.3. Ví dụ pseudo-policy kết hợp RBAC và ABAC
+### 8.3. Example Pseudo-Policy Combining RBAC and ABAC
 
 ~~~text
 function canApproveRefund(principal, refund, session):
@@ -350,129 +350,129 @@ function canApproveRefund(principal, refund, session):
     return ALLOW
 ~~~
 
-Đây là mã giả. Nền tảng thực tế phải xác minh các thuộc tính từ nguồn tin cậy; API không nên lấy `role`, `region` hay `approvalLimit` từ một request tự khai báo mà không xác thực.
+This is pseudocode. Real platforms must verify attributes from trusted sources; APIs must never take `role`, `region`, or `approvalLimit` from an unverified self-declared request.
 
-## 9. IdP, SSO, SCIM và hệ thống đích khi tăng/giảm quyền
+## 9. IdP, SSO, SCIM, and Target Systems During Elevation/Downgrade
 
-Một workflow Mover có thể trải qua nhiều thành phần:
+A Mover workflow may traverse multiple components:
 
 ~~~mermaid
 sequenceDiagram
-    participant HR as HR / nguồn thay đổi
+    participant HR as HR / change source
     participant IAM as IAM Lifecycle Workflow
-    participant Owner as Chủ quyền / người duyệt
-    participant IdP as IdP / Group & Role
-    participant SaaS as SaaS / API đích
+    participant Owner as Owner / approver
+    participant IdP as IdP / Groups & Roles
+    participant SaaS as Target SaaS / API
     participant Audit as Audit log
     HR->>IAM: Role changed, effectiveAt
-    IAM->>IAM: Tính entitlement diff và kiểm tra SoD
-    IAM->>Owner: Yêu cầu duyệt quyền nhạy cảm nếu cần
-    Owner-->>IAM: Quyết định có bằng chứng
-    IAM->>IdP: Gỡ role cũ / gán role mới theo policy
-    IAM->>SaaS: SCIM / API / tác vụ thủ công
-    SaaS-->>IAM: Kết quả thực thi
-    IAM->>SaaS: Readback entitlement thực tế
-    SaaS-->>IAM: Effective access / trạng thái mục tiêu
-    IAM->>Audit: Trạng thái cuối và bằng chứng
+    IAM->>IAM: Compute entitlement diff and check SoD
+    IAM->>Owner: Request approval for sensitive access if needed
+    Owner-->>IAM: Decision with evidence
+    IAM->>IdP: Remove old role / assign new role per policy
+    IAM->>SaaS: SCIM / API / manual task
+    SaaS-->>IAM: Execution result
+    IAM->>SaaS: Readback actual entitlements
+    SaaS-->>IAM: Effective access / target state
+    IAM->>Audit: Final status and evidence
 ~~~
 
-**IdP:** lưu/điều phối danh tính, group, role, thuộc tính và cấu hình xác thực tùy sản phẩm. Cập nhật IdP không bảo đảm mọi hệ thống đã nhận thay đổi.
+**IdP:** stores/orchestrates identities, groups, roles, attributes, and authentication configuration depending on the product. Updating the IdP does not guarantee all systems received the change.
 
-**SSO:** hỗ trợ người dùng đăng nhập vào nhiều ứng dụng. Đăng nhập SSO thành công chưa chứng minh người dùng được làm mọi hành động trong ứng dụng. SSO cũng không tự xử lý mọi role local, API key hoặc session đã cấp.
+**SSO:** enables users to log into multiple applications. Successful SSO login does not prove the user can perform every action inside an app. Nor does SSO automatically handle all local roles, API keys, or issued sessions.
 
-**SCIM:** hỗ trợ provisioning và đồng bộ User/Group/thuộc tính đến ứng dụng tương thích. Mức độ đồng bộ **app role, quyền riêng trong SaaS hoặc khóa API** phụ thuộc connector và sản phẩm; không nên mặc định tất cả được cập nhật.
+**SCIM:** supports provisioning and syncing Users/Groups/attributes to compatible apps. The extent to which **app roles, SaaS-specific permissions, or API keys** sync depends on the connector and product; never assume everything updates automatically.
 
-**RBAC/ABAC tại hệ thống đích:** nơi thực thi quyết định quyền trên thao tác và dữ liệu. IAM cần đối soát trạng thái ở đó.
+**RBAC/ABAC at target systems:** where access decisions on operations and data are enforced. IAM must reconcile state there.
 
-Ví dụ, nhân viên rời vai trò `finance-approver`:
+For example, an employee leaves the `finance-approver` role:
 
-1. HRIS ghi nhận thay đổi có hiệu lực.
-2. IAM cập nhật group/role ở IdP.
-3. Connector cập nhật nhóm và role bên SaaS tài chính nếu tích hợp hỗ trợ.
-4. Hệ thống tài chính có thể còn direct grant hoặc phiên đã phát hành.
-5. Workflow kiểm chứng quyền `payment.approve` thực tế đã bị chặn, giải quyết mọi ngoại lệ và ghi bằng chứng.
+1. HRIS records the effective change.
+2. IAM updates groups/roles in the IdP.
+3. The connector updates groups and roles in the finance SaaS if supported by the integration.
+4. The finance system may still retain direct grants or issued sessions.
+5. The workflow verifies `payment.approve` is actually blocked, resolves any exceptions, and logs evidence.
 
-Không nên coi phản hồi `200 OK` của một API là bằng chứng mọi quyền trên tất cả hệ thống đã đúng.
+Never treat a `200 OK` response from one API as proof that all permissions across all systems are right.
 
-## 10. Trình tự thay đổi và xử lý lỗi khi nhiều hệ thống không đồng bộ
+## 10. Sequencing Changes and Handling Errors Across Asynchronous Systems
 
-Các nền tảng IAM, SaaS, cloud và database thường không chia sẻ cùng một giao dịch nguyên tử. Một thay đổi quyền có thể thành công ở hệ thống A nhưng thất bại ở B.
+IAM, SaaS, cloud, and database platforms typically do not share an atomic transaction. A permission change can succeed in system A yet fail in B.
 
-### 10.1. Chọn thứ tự theo rủi ro và tính liên tục
+### 10.1. Choosing Order by Risk and Continuity
 
-Ví dụ, chuyển từ bộ phận thanh toán sang kiểm toán có thể yêu cầu:
+For instance, moving from payments to auditing may require:
 
-- Thu hồi quyền **duyệt thanh toán** trước khi cấp quyền **kiểm toán giao dịch**, nếu chính sách SoD cấm hai quyền đồng thời.
-- Cấp quyền xem dữ liệu mới đúng ngày hiệu lực để không gián đoạn công việc.
-- Khi cần bàn giao tạm thời, định nghĩa cửa sổ chồng lấn có phê duyệt, phạm vi hẹp và thời điểm hết hạn.
+- Revoking **payment approval** rights before granting **transaction auditing** rights, if SoD policy forbids both concurrently.
+- Granting new data viewing permissions on the effective date so work is uninterrupted.
+- When temporary handover is required, defining an approved, narrowly scoped overlap window with an expiration time.
 
-Không có quy tắc cố định luôn “grant trước, revoke sau” hoặc ngược lại cho mọi ứng dụng. Quy trình cần thể hiện rõ các ràng buộc và thứ tự kiểm soát cụ thể.
+There is no fixed rule to always "grant first, revoke later" or vice versa for every app. Workflows must explicitly encode specific constraints and control ordering.
 
-### 10.2. Idempotency và xử lý sự kiện trùng
+### 10.2. Idempotency and Duplicate Event Handling
 
-Hệ thống sự kiện có thể phát lại một yêu cầu, hoặc connector tự retry sau timeout. Một workflow an toàn cần hướng tới **idempotency**: cùng một sự kiện hợp lệ được chạy lại không tạo quyền thừa hoặc thay đổi trái mục tiêu.
+Event systems may replay a request, or connectors may retry after timeouts. A safe workflow strives for **idempotency**: re-running the same valid event produces no surplus permissions or off-target changes.
 
-Có thể dùng:
+Techniques include:
 
-- Event ID và phiên bản trạng thái danh tính để bỏ qua sự kiện đã xử lý.
-- Thao tác “đặt trạng thái đích” thay vì “cộng thêm quyền” không kiểm soát.
-- Đối soát tại đích trước/sau retry.
-- Chính sách xử lý sự kiện đến sai thứ tự, ví dụ Mover cũ đến sau Leaver.
-- Correlation ID cho từng lệnh và kết quả.
+- Event IDs and identity state versions to skip already-processed events.
+- "Set target state" operations rather than uncontrolled "append permission."
+- Target reconciliation before/after retries.
+- Policies for out-of-order events, e.g., an old Mover arriving after Leaver.
+- Correlation IDs for every command and result.
 
-### 10.3. Đừng rollback bằng cách tự ý cấp lại quyền nguy hiểm
+### 10.3. Do Not Roll Back by Arbitrarily Re-Granting Dangerous Permissions
 
-Nếu grant quyền mới thất bại nhưng revoke quyền cũ đã xong, “rollback” bằng cách cấp lại toàn bộ quyền cũ có thể tạo rủi ro SoD hoặc phá chính sách mới. Nên xác định trước **trạng thái an toàn**, phương án khắc phục và người có thẩm quyền quyết định cấp ngoại lệ.
+If granting new permissions fails after old permissions were revoked, "rolling back" by re-granting all old permissions can create SoD risks or break new policies. Pre-define **safe fallback states**, remediation plans, and authorized decision-makers for exceptions.
 
-Khi quyền cũ đã bị thu hồi vì nguy cơ bảo mật, không tự cấp lại chỉ để đạt “all-or-nothing” về mặt vận hành.
+When old access was revoked for security reasons, never restore it automatically just to achieve operational "all-or-nothing."
 
-### 10.4. Trạng thái job cần biểu đạt chính xác
+### 10.4. Job Statuses Must Express Reality Accurately
 
-Một workflow có thể theo dõi riêng:
+A workflow can separately track:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| REQUESTED | Đã nhận yêu cầu/sự kiện |
-| VALIDATED | Đã xác minh danh tính, nguồn và policy đầu vào |
-| APPROVAL_PENDING | Chờ người có thẩm quyền duyệt |
-| APPLYING | Đang thực thi tại các hệ thống đích |
-| PARTIAL | Một hoặc nhiều hệ thống chưa đạt trạng thái mục tiêu |
-| VERIFIED | Quyền thực tế đã được kiểm chứng đúng mục tiêu |
-| FAILED / ESCALATED | Có lỗi cần xử lý hoặc quyết định ngoại lệ |
+| REQUESTED | Request/event received |
+| VALIDATED | Identity, source, and input policy verified |
+| APPROVAL_PENDING | Awaiting authorized approver |
+| APPLYING | Executing at target systems |
+| PARTIAL | One or more systems have not reached target state |
+| VERIFIED | Actual permissions verified against target |
+| FAILED / ESCALATED | Error requiring remediation or exception decision |
 
-Mô hình trạng thái chỉ là ví dụ. Quan trọng nhất là phân biệt **đã gửi lệnh**, **đã nhận kết quả thao tác** và **đã xác minh effective access**.
+The state model is only an example. Most important is distinguishing **command dispatched**, **operation result received**, and **effective access verified**.
 
-## 11. Trường hợp đặc biệt: tài khoản dịch vụ và ứng dụng chuyển mức quyền
+## 11. Special Case: Service Accounts and Applications Changing Privilege Levels
 
-Service account, application principal và workload identity cũng gặp Mover: chuyển pipeline từ dev sang production, thay API đích, mở quyền ghi cho job trước đây chỉ đọc, hoặc chuyển team sở hữu bot.
+Service accounts, application principals, and workload identities also experience Mover: promoting a pipeline from dev to production, changing target APIs, enabling write permissions for a formerly read-only job, or transferring bot ownership between teams.
 
-Ví dụ, `billing-exporter` đang đọc dữ liệu hóa đơn tổng hợp. Khi tính năng mới cần ghi file đã xử lý vào kho lưu trữ:
+For example, `billing-exporter` currently reads aggregated invoice data. When a new feature needs to write processed files to a storage repository:
 
-- Chỉ cấp quyền ghi vào đúng bucket/path mới nếu cần, không cấp wildcard administrator.
-- Giữ tách biệt principal production và staging theo ranh giới tin cậy.
-- Xác định owner kỹ thuật/nghiệp vụ, nguồn workload và quan hệ trust (issuer, subject, audience).
-- Nếu dùng secret/certificate, đánh giá rotation hoặc phát credential mới khi thay môi trường.
-- Thu hồi API grant/trust cũ khi công việc không còn sử dụng.
-- Ghi lại ứng dụng nào đã làm gì, tại tài nguyên nào và trong thời gian nào.
+- Grant write rights strictly to the required new bucket/path, never wildcard administrator.
+- Maintain separation between production and staging principals across trust boundaries.
+- Identify technical/business owners, workload source, and trust relationships (issuer, subject, audience).
+- If using secrets/certificates, assess rotation or issuing new credentials upon environment changes.
+- Revoke old API grants/trusts once no longer used by the workload.
+- Record which app did what, on which resource, and during what timeframe.
 
-**Không dùng tài khoản cá nhân của nhân viên để chạy workload lâu dài.** Khi người đó đổi vai trò hoặc nghỉ, việc xử lý quyền cá nhân có thể vô tình làm dừng dịch vụ, hoặc tổ chức giữ lại tài khoản cá nhân quyền cao để duy trì job.
+**Do not run long-lived workloads under an employee's personal account.** When that person changes roles or leaves, adjusting personal access can inadvertently break services, or the organization leaves a high-privilege personal account active to keep jobs running.
 
-Một service principal có thể không thuộc hệ thống HRIS; workflow Mover của nó nên đến từ **danh mục ứng dụng, thay đổi deployment hoặc phê duyệt của chủ dịch vụ**, rồi được điều phối IAM với cùng nguyên tắc least privilege, thời hạn và readback.
+A service principal may not exist in HRIS; its Mover workflow should originate from **application catalogs, deployment changes, or service owner approvals**, then be orchestrated by IAM under the same principles of least privilege, time bounds, and readback.
 
-## 12. Ví dụ thực hành: thay đổi mức quyền của cán bộ tài chính
+## 12. Practice Example: Privilege-Level Change for a Finance Officer
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-Chị Hòa đang là nhân viên kế toán, có thể nhập yêu cầu thanh toán nhưng không được duyệt. Trong hai tuần, chị Hòa được phân công thay trưởng nhóm và cần duyệt các khoản nhỏ. Kết thúc hai tuần, chị trở lại công việc cũ.
+Hoa is an accounting specialist who can enter payment requests but cannot approve them. For two weeks, Hoa is assigned to cover for the team lead and must approve small amounts. After two weeks, she returns to her previous duties.
 
-**Chính sách minh họa:**
+**Illustrative policy:**
 
-- `payment.request.create`: tạo yêu cầu.
-- `payment.approve.limited`: duyệt trong hạn mức theo phòng ban.
-- SoD: người tạo một khoản không được tự duyệt chính khoản đó.
-- Quyền `payment.approve.limited` chỉ có hiệu lực trong thời gian được ủy quyền và trên đúng phạm vi.
+- `payment.request.create`: create requests.
+- `payment.approve.limited`: approve within department limits.
+- SoD: the creator of an item must not self-approve that exact item.
+- `payment.approve.limited` is valid only during the delegated period and within the exact scope.
 
-### 12.2. Đầu vào mong muốn
+### 12.2. Desired Input
 
 ~~~yaml
 eventId: mover-fin-2026-011
@@ -493,42 +493,42 @@ controls:
   revokeOnExpiry: true
 ~~~
 
-Đây là YAML **minh họa**, không phải cấu hình có thể nhập trực tiếp vào hệ thống IAM. Các số tiền, thời điểm và điều kiện chỉ phục vụ ví dụ học tập.
+This is **illustrative** YAML, not configuration directly importable into an IAM system. Amounts, timestamps, and conditions serve educational illustration only.
 
-### 12.3. Thực hiện đúng
+### 12.3. Proper Execution
 
-1. Xác minh đề nghị từ người quản lý/chủ quyền và sự kiện phân công hai tuần.
-2. Đối chiếu tài khoản Hòa, quyền kế toán hiện có và các quyền được cấp tay.
-3. Kiểm tra SoD. Nếu chính sách không cho phép một người vừa tạo vừa duyệt cùng khoản, API phải áp dụng ràng buộc ở **mức giao dịch**, kể cả khi người đó tạm có hai năng lực.
-4. Phê duyệt quyền nâng cấp đúng scope, mức tiền, từ/đến thời điểm.
-5. Cấp quyền tại IdP/hệ thống tài chính theo tích hợp thực tế.
-6. Kiểm thử Hòa duyệt được khoản **hợp lệ**, không duyệt được khoản vượt hạn mức/ngoài phòng ban/do chính mình tạo trái chính sách.
-7. Đến hạn, thu hồi role, xử lý token/phiên và đối soát trực tiếp ở hệ thống tài chính.
-8. Lưu sự kiện, approval, thời điểm, kết quả và mọi ngoại lệ.
+1. Verify the request from the manager/owner and the two-week coverage assignment.
+2. Reconcile Hoa's account, current accounting permissions, and manually assigned rights.
+3. Check SoD. If policy forbids one person from both creating and approving the same item, the API must enforce the constraint at the **transaction level**, even while that person temporarily holds both capabilities.
+4. Approve the elevated permission with exact scope, monetary limit, and start/end times.
+5. Provision the permission at the IdP/finance system per actual integration.
+6. Test that Hoa can approve **valid** items, and is denied items exceeding the limit, outside the department, or self-created against policy.
+7. Upon expiration, revoke the role, handle tokens/sessions, and reconcile directly inside the finance system.
+8. Save the event, approval, timestamps, outcome, and any exceptions.
 
-### 12.4. Các kết quả sai cần phát hiện
+### 12.4. Incorrect Outcomes to Catch
 
-| Hiện tượng | Vì sao sai | Hành động xử lý |
+| Symptom | Why It Is Wrong | Remediation |
 |---|---|---|
-| Cấp role duyệt không hạn kết thúc | Quyền tạm biến thành quyền thường trực | Gắn TTL, lịch thu hồi và kiểm chứng |
-| Hòa có quyền duyệt mọi phòng ban | Scope vượt phạm vi phân công | Thu hẹp tài nguyên và điều kiện ABAC |
-| Hòa tự duyệt khoản mình tạo | Xung đột nhiệm vụ | SoD kiểm tra tại transaction/API |
-| Đã gỡ role IdP nhưng còn role local | Quyền tồn dư | Đối soát local entitlement và thu hồi trực tiếp |
-| Phiên cũ vẫn duyệt sau hết hạn | Session/token không phản ánh thay đổi | Kiểm soát phiên, token và API theo khả năng hệ thống |
-| Worker ghi `COMPLETE` khi một connector lỗi | Mất chứng cứ về quyền chưa thu hồi | Đánh dấu PARTIAL, escalations và retry có kiểm soát |
+| Granting approval role without an end date | Temporary access becomes permanent | Attach TTL, revocation schedule, and verification |
+| Hoa can approve for every department | Scope exceeds assignment | Narrow resources and ABAC conditions |
+| Hoa self-approves items she created | Duties conflict | Enforce SoD at transaction/API layer |
+| IdP role removed yet local role remains | Residual access | Reconcile local entitlements and revoke directly |
+| Old session keeps approving after expiry | Session/token ignores change | Control sessions, tokens, and APIs per system support |
+| Worker logs `COMPLETE` when a connector fails | Loses evidence of unrevoked access | Mark PARTIAL, escalate, and retry under control |
 
-## 13. Audit trail và cách chứng minh quyền đã thay đổi
+## 13. Audit Trail and Proving Access Changed
 
-Đối với quyền nhạy cảm, một log “đã cập nhật group” thường chưa đủ để giải thích rủi ro. Hệ thống nên liên kết:
+For sensitive privileges, a log entry reading "updated group" rarely explains the risk adequately. Systems should correlate:
 
-- **Sự kiện:** ai/nguồn nào thông báo thay đổi, khi nào có hiệu lực?
-- **Quyết định:** entitlement trước/sau, policy/SoD nào đã xét và ai phê duyệt?
-- **Thực thi:** hệ thống nào nhận grant/revoke, lúc nào, kết quả gì?
-- **Đối soát:** quyền hiệu lực và session/token tại đích có đúng không?
-- **Ngoại lệ:** quyền giữ chồng lấn có lý do, owner và ngày hết hạn không?
-- **Kết luận:** đã VERIFIED hay còn PARTIAL/PENDING?
+- **Event:** who/which source reported the change, and when does it take effect?
+- **Decision:** before/after entitlements, which policy/SoD rules were evaluated, and who approved?
+- **Execution:** which system received grant/revoke, when, and with what result?
+- **Reconciliation:** are effective permissions and sessions/tokens at the target accurate?
+- **Exceptions:** does overlapping access have justification, owner, and expiration date?
+- **Conclusion:** is it VERIFIED or still PARTIAL/PENDING?
 
-Một audit record minh họa:
+An illustrative audit record:
 
 ~~~json
 {
@@ -546,84 +546,84 @@ Một audit record minh họa:
 }
 ~~~
 
-Không được ghi `CONFIRMED_REVOKED` chỉ vì connector trả về `SUCCESS`. Trạng thái xác minh phải dựa trên bằng chứng đọc lại hoặc kiểm tra phù hợp với hệ thống đích.
+Never record `CONFIRMED_REVOKED` merely because a connector returned `SUCCESS`. Verification status must rely on readback evidence or checks suitable for the target system.
 
-### 13.1. Chỉ số theo dõi hiệu quả
+### 13.1. Effectiveness Metrics
 
-| Chỉ số | Ý nghĩa | Cần phân biệt |
+| Metric | Meaning | What Must Be Distinguished |
 |---|---|---|
-| Thời gian nâng quyền hợp lệ | Từ lúc yêu cầu được duyệt/đủ điều kiện đến khi quyền sẵn sàng | Thời gian chờ duyệt và thời gian xử lý kỹ thuật |
-| Thời gian hạ quyền | Từ lúc quyền hết hợp lệ đến khi xác minh thu hồi | “Lệnh đã gửi” khác “quyền hết hiệu lực” |
-| Số quyền tồn dư sau Mover | Entitlement đang tồn tại mà không còn căn cứ | Có tính direct grants, group lồng và token không? |
-| Tỷ lệ Mover hoàn tất toàn bộ hệ thống | Số workflow đã VERIFIED trên số workflow đến hạn | Không đếm PARTIAL là hoàn thành |
-| Tỷ lệ quyền JIT hết hạn đúng | Quyền tạm được thu hồi và xác minh theo hạn | Quyền chuyển tiếp quá hạn |
-| Số xung đột SoD đã xử lý | Quyền xung đột được chặn hoặc có bù trừ hợp lệ | Không chỉ đếm cảnh báo chưa xử lý |
+| Time to valid elevation | From request approval/eligibility until access is ready | Approval wait time vs. technical processing time |
+| Time to downgrade | From when access ceases to be valid until revocation is verified | "Command sent" vs. "access invalidated" |
+| Residual permissions after Mover | Entitlements persisting without remaining justification | Does it count direct grants, nested groups, and tokens? |
+| End-to-end Mover completion rate | VERIFIED workflows divided by due workflows | Do not count PARTIAL as complete |
+| Timely JIT expiration rate | Temporary rights revoked and verified on schedule | Overdue transition permissions |
+| Resolved SoD conflicts | Conflicting permissions blocked or validly mitigated | Do not count unhandled alerts |
 
-Cần xác định mẫu số, kỳ báo cáo và mức rủi ro ứng dụng. Tránh đặt cùng một SLA cho quyền xem thông tin công khai và quyền quản trị cơ sở dữ liệu sản xuất.
+Define denominators, reporting periods, and application risk tiers. Avoid setting identical SLAs for viewing public information and administering production databases.
 
-## 14. Các hiểu lầm thường gặp
+## 14. Common Misconceptions
 
-**“Thăng chức nghĩa là giữ tất cả quyền cũ rồi thêm quyền mới.”** Không đúng. Quyền cũ không còn phục vụ nhiệm vụ cần được rà soát, kể cả khi tăng cấp bậc.
+**"Promotion means keeping all old permissions and adding new ones."** Incorrect. Old permissions no longer serving duties must be reviewed, even when moving up in rank.
 
-**“Hạ quyền chỉ cần gỡ role trong IdP.”** Chưa đủ. Ứng dụng có thể giữ local grants, cloud role, token còn hiệu lực hoặc quyền cấp từ nguồn khác.
+**"Downgrading only requires removing a role in the IdP."** Insufficient. Applications may keep local grants, cloud roles, unexpired tokens, or permissions granted from elsewhere.
 
-**“Nếu có SSO thì hệ thống SaaS chắc chắn cập nhật quyền ngay.”** SSO chủ yếu hỗ trợ xác thực/đăng nhập; đồng bộ entitlement phụ thuộc SCIM/API, kiến trúc ứng dụng và cơ chế đối soát.
+**"If SSO is enabled, SaaS apps definitely update permissions immediately."** SSO mainly handles authentication/sign-in; entitlement sync depends on SCIM/APIs, app architecture, and reconciliation.
 
-**“Được phép duyệt thanh toán thì có thể tự duyệt khoản đã tạo.”** SoD có thể chặn hành vi tại mức giao dịch dù cả hai chức năng đều được hiển thị.
+**"Being allowed to approve payments means being able to self-approve items you created."** SoD can block the behavior at transaction level even if both features appear in the UI.
 
-**“Quyền JIT hết hạn trên giao diện nghĩa là phiên admin đã kết thúc.”** Tùy hệ thống, session/token cũ có thể cần cơ chế chấm dứt riêng hoặc xác minh trạng thái.
+**"JIT access expiring in the UI means the admin session ended."** Depending on the system, old sessions/tokens may require separate termination or state checks.
 
-**“Khi cấp quyền mới lỗi, cứ hoàn nguyên bằng cách cấp lại tất cả quyền cũ.”** Điều đó có thể khôi phục quyền đã bị thu hồi vì lý do an ninh. Cần xử lý lỗi theo trạng thái an toàn và chính sách đã phê duyệt.
+**"When granting new access fails, just roll back by re-granting all old access."** Doing so can restore privileges revoked for security reasons. Handle failures per safe state and approved policies.
 
-**“Tài khoản dịch vụ không có Mover.”** Ứng dụng/workload đổi chức năng, môi trường, API hoặc chủ sở hữu cũng làm thay đổi nhu cầu quyền và nguồn tin cậy.
+**"Service accounts don't have Mover."** Applications/workloads changing function, environment, APIs, or owners also change permission requirements and trust sources.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Tình huống A: tăng cấp nhưng có SoD conflict
+### Scenario A: Elevation with an SoD Conflict
 
-Minh vừa được bổ nhiệm làm người phê duyệt mua hàng. Trước đó Minh đã có quyền tạo nhà cung cấp, và chính sách cấm một người vừa tạo vừa duyệt thanh toán cho cùng nhà cung cấp. Có thể cấp nguyên role quản lý mới không?
+Minh is newly appointed as a purchasing approver. Previously Minh had vendor creation rights, and policy forbids one person from both creating vendors and approving payments to the same vendor. Can the new manager role be granted as-is?
 
-**Gợi ý:** Cần phân tích entitlement hiệu lực và đối tượng giao dịch; chỉ cấp sau khi giải quyết xung đột (thu hồi quyền không cần, phân tách trách nhiệm hoặc kiểm soát bù trừ được phê duyệt), không chỉ dựa vào chức danh.
+**Hint:** Analyze effective entitlements and transaction objects; grant only after resolving the conflict (revoking unneeded permissions, segregating duties, or approved compensating controls), not based purely on job title.
 
-### Tình huống B: chuyển chi nhánh
+### Scenario B: Branch Transfer
 
-An đang có quyền xem dữ liệu khách hàng chi nhánh A và chuyển sang chi nhánh B. Hệ thống đã thêm `region=B` nhưng token hiện vẫn chứa `region=A` và group A còn hiệu lực.
+An has permission to view Branch A customer data and transfers to Branch B. The system added `region=B`, yet current tokens still hold `region=A` and group A remains active.
 
-**Gợi ý:** Phải cập nhật nguồn thuộc tính, gỡ quyền A, làm mới cơ chế đánh giá quyền/token và kiểm chứng không còn truy cập dữ liệu A nếu chính sách không cho phép.
+**Hint:** Update the attribute source, remove permission A, refresh permission/token evaluation mechanisms, and verify Branch A data is no longer accessible unless policy allows.
 
-### Tình huống C: nâng quyền tạm trong sự cố
+### Scenario C: Temporary Elevation During an Incident
 
-Một kỹ sư cần quyền sửa cấu hình production trong 40 phút để khắc phục lỗi. Kỹ sư đề xuất cấp `global-admin` trong ba tháng vì “lần sau sẽ tiện”.
+An engineer needs production configuration edit rights for 40 minutes to resolve an outage. The engineer proposes granting `global-admin` for three months so "next time is convenient."
 
-**Gợi ý:** Áp dụng least privilege, quyền đúng tài nguyên, JIT/TTL và audit. Nhu cầu 40 phút không tạo căn cứ cho quyền cố định ba tháng.
+**Hint:** Apply least privilege, resource-scoped rights, JIT/TTL, and audit. A 40-minute need does not justify standing three-month privileges.
 
-### Tình huống D: quyền đã bị gỡ nhưng vẫn dùng được
+### Scenario D: Permission Removed Yet Still Usable
 
-Chủ dữ liệu xác nhận đã gỡ tài khoản khỏi group `invoice-approver`. Nhân viên vẫn duyệt được hóa đơn ở SaaS.
+The data owner confirms removing an account from the `invoice-approver` group. The employee can still approve invoices in the SaaS app.
 
-**Gợi ý:** Điều tra local role/direct grant, group khác, token/session, cache và connector provisioning; readback effective permission trước khi khẳng định hoàn tất.
+**Hint:** Investigate local roles/direct grants, other groups, tokens/sessions, caches, and provisioning connectors; read back effective permissions before declaring completion.
 
-### Tình huống E: service account đổi môi trường
+### Scenario E: Service Account Changes Environments
 
-Job `build-release` từng dùng role triển khai staging. Khi triển khai production, đội vận hành thêm role production vào cùng principal và giữ nguyên secret cũ.
+Job `build-release` used a staging deployment role. When deploying to production, operations added the production role to the same principal and kept the old secret.
 
-**Gợi ý:** Đánh giá tách principal theo môi trường, quyền production giới hạn, quan hệ trust và credential, kiểm soát phê duyệt, thu hồi quyền cũ nếu không còn cần.
+**Hint:** Assess separating principals per environment, scoped production rights, trust relationships and credentials, approval controls, and revoking old permissions if no longer needed.
 
-## 16. Checklist triển khai thay đổi mức quyền
+## 16. Privilege-Level Change Implementation Checklist
 
-Trước khi đóng một sự kiện Mover, hãy kiểm tra:
+Before closing a Mover event, verify:
 
-1. **Danh tính:** subject ID và nguồn thay đổi có được xác thực?
-2. **Thời điểm:** hiệu lực ngay hay trong tương lai; có thời hạn kết thúc không?
-3. **Quyền kỳ vọng:** hành động, tài nguyên, scope, điều kiện và role mới có được định nghĩa?
-4. **Quyền thực tế:** đã xét direct grants, group lồng, local role, cloud policy, service account và credential chưa?
-5. **SoD/least privilege:** có xung đột nhiệm vụ hoặc quyền quá rộng cần chặn/phê duyệt?
-6. **Thứ tự:** kế hoạch grant/revoke bảo đảm kiểm soát rủi ro và tính liên tục hoạt động?
-7. **Cấp quyền tạm:** có JIT/TTL, giới hạn phạm vi và cơ chế thu hồi tự động?
-8. **Tích hợp:** IdP, SCIM, API đích và thủ công đã xử lý đầy đủ?
-9. **Phiên/token:** quyền cũ trong token/session có được đánh giá theo mức rủi ro?
-10. **Readback:** các hệ thống đích xác nhận quyền hiệu lực đúng chính sách?
-11. **Lỗi:** có PARTIAL, retry an toàn, escalation và người chịu trách nhiệm?
-12. **Audit:** sự kiện, người duyệt, trước/sau, lệnh, thời điểm và kết quả có truy vết được?
+1. **Identity:** are subject ID and change source authenticated?
+2. **Timing:** immediate or future effective time; is there an end time?
+3. **Expected access:** are actions, resources, scope, conditions, and new roles defined?
+4. **Actual access:** were direct grants, nested groups, local roles, cloud policies, service accounts, and credentials checked?
+5. **SoD/least privilege:** are there duties conflicts or overly broad rights requiring blocking/approval?
+6. **Order:** does the grant/revoke plan ensure risk control and operational continuity?
+7. **Temporary grants:** are JIT/TTL, scope bounds, and automatic revocation in place?
+8. **Integrations:** are IdP, SCIM, target APIs, and manual steps completely addressed?
+9. **Sessions/tokens:** were old permissions in tokens/sessions evaluated by risk level?
+10. **Readback:** did target systems confirm effective permissions match policy?
+11. **Errors:** are PARTIAL state, safe retries, escalations, and owners defined?
+12. **Audit:** are event, approver, before/after, commands, timestamps, and outcomes traceable?
 
-**Điểm cần nhớ:** Trong Mover lifecycle, thay đổi mức quyền là quá trình **tính lại quyền hợp lệ, loại bỏ quyền không còn cần, cấp đúng quyền mới và kiểm chứng trạng thái trên hệ thống đích**. Kết hợp RBAC/ABAC, phê duyệt theo rủi ro, SoD, PAM/JIT, IdP/SCIM và kiểm toán giúp tổ chức đáp ứng công việc mới mà không tích lũy quyền truy cập tồn dư.
+**Key takeaway:** In the Mover lifecycle, privilege-level change is the process of **recalculating valid permissions, removing unnecessary permissions, granting the right new permissions, and verifying target system states**. Combining RBAC/ABAC, risk-based approvals, SoD, PAM/JIT, IdP/SCIM, and auditing lets organizations meet new job demands without accumulating residual access.

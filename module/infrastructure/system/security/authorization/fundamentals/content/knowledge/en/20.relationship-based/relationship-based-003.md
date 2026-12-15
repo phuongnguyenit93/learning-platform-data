@@ -1,80 +1,80 @@
-# Member relationship: quan hệ thành viên trong Relationship-Based Access Control
+# Member relationship: membership relationships in Relationship-Based Access Control
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong **Relationship-Based Access Control (ReBAC)**, quyền truy cập phụ thuộc vào **mối quan hệ giữa chủ thể và tài nguyên** hoặc những quan hệ được nối qua các đối tượng trung gian. Ví dụ một giảng viên có quyền sửa khóa học vì họ là **thành viên nhóm biên tập được liên kết với khóa học đó**, chứ không chỉ vì tài khoản có một cờ `isEditor=true`.
+In **Relationship-Based Access Control (ReBAC)**, access permissions depend on **relationships between a subject and a resource** or relationships connected through intermediate objects. For example, an instructor has permission to edit a course because they are a **member of the editorial group linked to that course**, rather than simply because their account carries an `isEditor=true` flag.
 
-**Member relationship** là quan hệ **“chủ thể là thành viên của tổ chức, nhóm, không gian làm việc, khóa học hoặc tập đối tượng nào?”**. Quan hệ đó có thể tạo nền tảng cho quyền trực tiếp hoặc quyền được suy ra qua một đường đi trong đồ thị. Tuy nhiên, **thành viên không mặc định đồng nghĩa có tất cả quyền**: chính sách vẫn phải xác định quan hệ `member` mang ý nghĩa gì, được kế thừa qua đâu, đang có hiệu lực không và action nào được cho phép.
+**Member relationship** is the relationship **"which organization, group, workspace, course, or collection of objects is the subject a member of?"**. That relationship can form the basis for direct permissions or permissions derived along a graph path. However, **being a member does not mean having all permissions by default**: the policy must still define what the `member` relation means, where it propagates, whether it is currently active, and which actions are allowed.
 
-Bài thuộc chương **Relationship-based** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung kết hợp mô hình **subject–action–resource–context**, phân biệt xác thực với phân quyền, RBAC/ABAC, quyền cấp đối tượng và tenant, thực thi tại server, quản lý chính sách, kiểm toán và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **Relationship-based** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The content integrates the **subject–action–resource–context** model, distinguishing authentication from authorization, RBAC/ABAC, object-level and tenant-level permissions, server-side enforcement, policy management, auditing, and testing access control vulnerabilities.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích quan hệ thành viên trong ReBAC và phân biệt với **role assignment, ownership, ACL** và enrollment.
-2. Mô hình hóa trực tiếp và gián tiếp bằng **relationship tuple** hoặc bảng liên kết, kể cả **group membership** và userset.
-3. Xây dựng quy tắc `viewer`, `editor`, `owner` từ quan hệ có ý nghĩa rõ ràng, không giả định mọi quan hệ đều được phép truyền quyền.
-4. Giữ **tenant boundary**, trạng thái lời mời, thời hạn và vòng đời thu hồi của membership.
-5. Thực thi membership-based policy qua **PIP–PDP–PEP** và bảo vệ tính nhất quán ở thời điểm ghi.
-6. Viết truy vấn SQL, mã TypeScript minh họa và ma trận kiểm thử chống BOLA/IDOR, lộ dữ liệu, leo thang quyền và cache sai.
-7. Phân tích hiệu ứng của việc thêm/xóa quan hệ, nhóm lồng nhau và các đường API/worker gọi chức năng nhạy cảm.
+1. Explain membership relationships in ReBAC and distinguish them from **role assignment, ownership, ACL**, and enrollment.
+2. Model direct and indirect membership using **relationship tuples** or join tables, including **group membership** and usersets.
+3. Build `viewer`, `editor`, and `owner` rules from clearly defined relations without assuming every relation can propagate permissions.
+4. Enforce **tenant boundaries**, invitation states, expirations, and membership revocation lifecycles.
+5. Enforce membership-based policies through **PIP–PDP–PEP** and protect consistency at write time.
+6. Write SQL queries, illustrative TypeScript code, and test matrices against BOLA/IDOR, data leakage, privilege escalation, and stale caches.
+7. Analyze the impact of adding/removing relationships, nested groups, and API/worker paths invoking sensitive functions.
 
-## 1. Từ role đến relationship: vì sao cần “member”?
+## 1. From roles to relationships: why do we need "member"?
 
-Xét nền tảng đào tạo nhiều tenant có:
+Consider a multi-tenant training platform with:
 
-- Tenant A quản lý nhiều khóa học.
-- Nhóm `editorial-team-A` gồm các biên tập viên phụ trách nội dung.
-- Khóa học `course-42` cấp quyền biên tập cho **thành viên đang hoạt động** của nhóm `editorial-team-A`.
-- Học viên được xem khóa học khi có quan hệ ghi danh `enrolled` và khóa học được phép học.
-- Người quản lý học vụ có thể duyệt một số course được giao, không phải mọi course trong tenant.
+- Tenant A managing many courses.
+- Group `editorial-team-A` consisting of content editors.
+- Course `course-42` granting editing permissions to **active members** of group `editorial-team-A`.
+- Students allowed to view a course when they have an `enrolled` relationship and the course is open for study.
+- Academic managers able to approve certain assigned courses, not every course in the tenant.
 
-Nếu chỉ gắn role toàn tenant `editor` cho mọi người trong nhóm, một người có thể vô tình chỉnh sửa tất cả khóa học của tenant A. ReBAC biểu diễn chính xác **tài nguyên nào đang liên kết với nhóm nào**.
+If a tenant-wide `editor` role were simply assigned to everyone in the group, a person could accidentally edit all courses in tenant A. ReBAC represents precisely **which resource is linked to which group**.
 
 ```text
 user:an
     │ member
     ▼
 group:editorial-team-A
-    │ được cấp relation editor
+    │ granted editor relation
     ▼
 course:course-42
-    │ thuộc
+    │ belongs to
     ▼
 tenant:tenant-A
 ```
 
-Đường đi này không tự tạo quyền nếu policy không nói rằng **member của nhóm editor được quyền update content trên course**. Các cạnh cần có semantics rõ ràng; không phải mọi đường đi trong graph đều có nghĩa là `Permit`.
+This path does not automatically create permissions unless the policy states that **members of the editor group are allowed to update content on the course**. Edges must have explicit semantics; not every path in a graph means `Permit`.
 
-### Phân biệt ba câu hỏi
+### Distinguishing three questions
 
-| Câu hỏi | Quan hệ hoặc thuộc tính | Ý nghĩa |
+| Question | Relationship or attribute | Meaning |
 | --- | --- | --- |
-| User có thuộc tenant A? | `tenant:A#member@user:an` | Là điều kiện membership theo tổ chức |
-| User có thuộc nhóm biên tập? | `group:edit-A#member@user:an` | Thành viên của group |
-| Group được quyền gì trên course? | `course:42#editor@group:edit-A#member` | Thành viên group có thể được suy ra relation editor trên course |
+| Does the user belong to tenant A? | `tenant:A#member@user:an` | Organizational membership condition |
+| Does the user belong to the editorial group? | `group:edit-A#member@user:an` | Group membership |
+| What permissions does the group have on the course? | `course:42#editor@group:edit-A#member` | Group members can derive the `editor` relation on the course |
 
-Cả ba đều có thể cần để quyết định `course:update_content`. Chỉ có cạnh thứ nhất **không** chứng minh user được sửa mọi course trong tenant.
+All three may be needed to decide `course:update_content`. Having only the first edge **does not** prove the user can edit every course in the tenant.
 
-## 2. Member relationship là một cạnh có ngữ nghĩa
+## 2. A member relationship is an edge with semantics
 
-Một relationship có thể được viết dạng:
+A relationship can be written as:
 
 ```text
 subject --relation--> object
 
 user:an       --member--> tenant:A
 user:an       --member--> group:edit-A
-group:edit-A  --editor--> course:42  (diễn giải quan hệ cấp theo userset)
+group:edit-A  --editor--> course:42  (interprets userset-based grant)
 user:binh     --owner-->  course:42
 ```
 
-Trong nhiều hệ thống ReBAC, cách biểu diễn tuple thường theo dạng:
+In many ReBAC systems, tuple representation typically follows:
 
 ```text
 object#relation@subject
 ```
 
-Ví dụ:
+For example:
 
 ```text
 tenant:tenant-A#member@user:an
@@ -83,11 +83,11 @@ course:course-42#editor@group:editorial-team-A#member
 course:course-42#owner@user:binh
 ```
 
-Ý nghĩa của tuple `course:course-42#editor@group:editorial-team-A#member` là: **userset gồm những member của group được đưa vào quan hệ editor của course**. Đây là ví dụ cú pháp mô hình hóa theo tư duy ReBAC/Zanzibar-like, không khẳng định mọi thư viện dùng cú pháp giống nhau.
+The meaning of the tuple `course:course-42#editor@group:editorial-team-A#member` is: **the userset consisting of members of the group is included in the course's `editor` relation**. This is a ReBAC/Zanzibar-like modeling syntax example and does not assert that all libraries use identical syntax.
 
-### Relation không tự bằng permission
+### A relation does not automatically equal a permission
 
-Một quan hệ `member` phải được **định nghĩa** trong policy:
+A `member` relation must be **defined** in policy:
 
 ```text
 course.viewer =
@@ -97,83 +97,83 @@ course.viewer =
 
 course.editor =
   direct course.editor
-  OR member của group được gán editor trên course
+  OR member of a group assigned editor on course
 
 course.update_content =
   course.editor
   AND course.status == draft
-  AND actor có membership tenant hợp lệ
+  AND actor has valid tenant membership
 ```
 
-Phép `OR` hoặc `AND` trong ví dụ là **quy tắc chính sách được định nghĩa**, không phải thuộc tính mặc định của mọi graph.
+The `OR` and `AND` operators in the example are **explicitly defined policy rules**, not inherent properties of every graph.
 
-## 3. Member relationship, RBAC, ABAC, ACL và ownership
+## 3. Member relationships, RBAC, ABAC, ACL, and ownership
 
-| Cơ chế | Trọng tâm | Ví dụ |
+| Mechanism | Focus | Example |
 | --- | --- | --- |
-| **RBAC** | User được gán role, role có permission | `teacher` có khả năng `course:grade` |
-| **ABAC** | Điều kiện theo thuộc tính subject/resource/context | Chỉ grade khi kỳ chấm mở |
-| **ReBAC** | Đường quan hệ kết nối subject đến resource | Teacher được phân công khóa học cụ thể |
-| **ACL** | Danh sách principal/group được gán quyền trên resource | Course 42 chia sẻ cho user A và group B |
-| **Ownership** | Quan hệ owner cụ thể, thường là một relation của ReBAC | Binh là owner course 42 |
+| **RBAC** | User is assigned a role; role has permissions | `teacher` has `course:grade` capability |
+| **ABAC** | Conditions on subject/resource/context attributes | Grade only when the grading window is open |
+| **ReBAC** | Relationship path connecting subject to resource | Teacher is assigned to a specific course |
+| **ACL** | List of principals/groups granted permissions on a resource | Course 42 shared with user A and group B |
+| **Ownership** | Specific owner relation, often a relation within ReBAC | Bình is owner of course 42 |
 
-Các cơ chế thường **được kết hợp**:
+These mechanisms are often **combined**:
 
 ```text
-Permit course:update_content nếu:
-  user có membership đang hoạt động trong tenant của course
-  AND user có effective relation editor/owner trên course
-  AND user có permission hành động phù hợp theo policy
+Permit course:update_content if:
+  user has active membership in the course's tenant
+  AND user has effective editor/owner relation on course
+  AND user has appropriate action permission per policy
   AND course.status == draft
-  AND input chỉ thay field nội dung
-Ngược lại: Deny
+  AND input modifies only content fields
+Otherwise: Deny
 ```
 
-Role `editor` toàn tenant có thể được dùng như điều kiện RBAC, nhưng nó **không tự chứng minh** quan hệ với course cụ thể. Ngược lại, có cạnh `course#editor@user` cũng không được vượt các điều kiện tenant, trạng thái và quy trình phê duyệt.
+A tenant-wide `editor` role may be used as an RBAC condition, yet it **does not prove** a relationship to a specific course. Conversely, having a `course#editor@user` edge must not bypass tenant, state, and approval conditions.
 
-### “Member” khác “Owner”
+### "Member" differs from "Owner"
 
-- **Member:** chủ thể thuộc một tập/tổ chức/nhóm, thường là quan hệ nhiều–nhiều.
-- **Owner:** chủ thể có quan hệ sở hữu/quản lý cụ thể với tài nguyên theo nghiệp vụ.
-- **Viewer/editor:** quan hệ khả năng truy cập trên resource, có thể nhận trực tiếp hoặc qua userset.
-- **Manager/admin:** không nên được suy ra từ “member” trừ khi policy cấp rõ quyền quản lý.
+- **Member:** subject belongs to a set/organization/group, typically a many-to-many relationship.
+- **Owner:** subject has a specific ownership/stewardship relationship to a resource per business rules.
+- **Viewer/editor:** access-capability relationships on a resource, received directly or through a userset.
+- **Manager/admin:** should not be inferred from "member" unless policy explicitly grants management permissions.
 
-Một member thông thường không nên tự nhiên có `membership:invite`, `membership:assign_role` hoặc `group:manage_members`.
+An ordinary member should not inherently have `membership:invite`, `membership:assign_role`, or `group:manage_members`.
 
-## 4. Quan hệ trực tiếp, quan hệ gián tiếp và userset
+## 4. Direct relationships, indirect relationships, and usersets
 
 ### 4.1. Direct membership
 
-Một user có cạnh trực tiếp:
+A user has a direct edge:
 
 ```text
 group:edit-A#member@user:an
 ```
 
-Đây là bằng chứng người dùng nằm trong nhóm (nếu quan hệ còn hiệu lực và nguồn dữ liệu đáng tin).
+This is evidence the user is in the group (provided the relationship is active and the data source is trusted).
 
 ### 4.2. Indirect membership
 
-Một course cấp quyền editor cho **các member của group**:
+A course grants editor permission to **members of a group**:
 
 ```text
 course:42#editor@group:edit-A#member
 ```
 
-User An có effective relation editor trên course 42 **thông qua** quan hệ group member, dù không có cạnh trực tiếp `course:42#editor@user:an`.
+User An has an effective `editor` relation on course 42 **through** the group member relationship, even without a direct edge `course:42#editor@user:an`.
 
-### 4.3. Nhiều đường đi
+### 4.3. Multiple paths
 
-Một user có thể nhận relation viewer từ:
+A user can receive the `viewer` relation from:
 
-- Được share trực tiếp trên course.
-- Là member một group có relation viewer.
-- Có relation editor mà policy khai báo editor bao gồm viewer.
-- Là owner và policy khai báo owner có quyền xem.
+- Being shared directly on the course.
+- Being a member of a group with the `viewer` relation.
+- Having the `editor` relation where policy states editors include viewers.
+- Being the owner where policy states owners have view rights.
 
-**Không nên đếm trùng quyền**: effective relation có thể được biểu diễn bằng một tập.
+**Do not double-count permissions**: effective relations can be represented as a set.
 
-### Sơ đồ ReBAC
+### ReBAC diagram
 
 ```mermaid
 flowchart LR
@@ -187,22 +187,22 @@ flowchart LR
     H -->|active member| T
 ```
 
-Sơ đồ cho thấy một quan hệ group có thể tạo quyền trên nhiều course, nhưng **không có cạnh group–course thì membership nhóm không tự cấp quyền trên course**.
+The diagram shows that one group relationship can grant permissions across many courses, yet **without a group–course edge, group membership does not automatically grant course permissions**.
 
-## 5. Không tự suy quyền từ mọi đường đi trong graph
+## 5. Do not automatically infer permissions from every graph path
 
-ReBAC không có nghĩa “nếu kết nối được thì được phép”. Cần khai báo rõ **những đường đi được chấp nhận**.
+ReBAC does not mean "if connected, then allowed". You must explicitly declare **which paths are accepted**.
 
-Ví dụ:
+For example:
 
 ```text
 user:an --member--> tenant:A
 course:42 --belongs_to--> tenant:A
 ```
 
-Hai đường cùng đến tenant A **không** đủ để kết luận An được sửa course 42. Nếu một policy quy định tenant member được đọc course công khai, đó là quy tắc riêng có điều kiện visibility. Không thể suy mọi tenant member là editor.
+Two paths meeting at tenant A are **not** enough to conclude An can edit course 42. If a policy allows tenant members to read public courses, that is a separate rule with a visibility condition. You cannot infer that every tenant member is an editor.
 
-Một lỗi tương tự xảy ra khi graph gồm:
+A similar error occurs when a graph contains:
 
 ```text
 user:an member group:edit-A
@@ -210,55 +210,55 @@ group:edit-A member parent-group:staff-A
 parent-group:staff-A editor course:42
 ```
 
-Nếu policy hỗ trợ membership **bắc cầu** và an toàn, An có thể nhận relation editor qua hai group. Nếu policy không hỗ trợ nested group, đường này **không có hiệu lực**. Engine không được tự kết nối mọi loại cạnh hay giải thích relation `member` theo nhiều nghĩa không thống nhất.
+If the policy supports **transitive** membership safely, An can receive the editor relation through the two groups. If the policy does not support nested groups, this path is **not effective**. The engine must never arbitrarily join every kind of edge or interpret `member` inconsistently.
 
-### Định nghĩa semantics trước khi triển khai
+### Define semantics before implementing
 
-Cần trả lời:
+Questions to answer:
 
-1. Relation nào được khai báo trên loại object nào?
-2. Relation nào được quyền **rewrite** thành relation khác?
-3. Có cho phép **group userset** làm subject của grant không?
-4. Có cho phép group lồng nhau không, độ sâu giới hạn bao nhiêu?
-5. Có yêu cầu tenant membership riêng với mọi người được share không?
-6. Một relation có thể có thời hạn hoặc điều kiện ABAC gì?
-7. Khi nguồn dữ liệu thiếu hoặc graph bị lỗi, phải Deny/fail closed như thế nào?
+1. Which relations are declared on which object types?
+2. Which relations are allowed to **rewrite** to other relations?
+3. Are **group usersets** allowed as subjects of a grant?
+4. Are nested groups allowed, and what is the maximum depth?
+5. Is separate tenant membership required for everyone shared with?
+6. What expirations or ABAC conditions can a relation carry?
+7. When a data source is missing or the graph fails, how must Deny/fail closed work?
 
-## 6. Multi-tenant: membership không vượt qua ranh giới tổ chức
+## 6. Multi-tenant: membership does not cross organizational boundaries
 
-Một user có thể thuộc nhiều tenant:
+A user can belong to multiple tenants:
 
 ```text
 user:an:
   tenant-A -> active member
-  tenant-B -> invited, chưa accepted
-  tenant-C -> không có membership
+  tenant-B -> invited, not accepted
+  tenant-C -> no membership
 ```
 
-Khi user truy cập `course-42` thuộc tenant A, PEP/PDP phải kiểm tra **membership tenant A** và relation liên quan tới course 42. Không được lấy role hoặc group ở tenant A để mở course tenant B.
+When the user accesses `course-42` in tenant A, the PEP/PDP must check **tenant A membership** and relations relevant to course 42. Do not use roles or groups from tenant A to open tenant B courses.
 
-### Những ràng buộc nhất quán
+### Consistency constraints
 
-| Dữ liệu | Điều kiện |
+| Data | Condition |
 | --- | --- |
-| `course.tenantId` | Lấy từ resource repository, không tin body |
-| `group.tenantId` | Lấy từ group service/store |
-| `group_membership.tenantId` | Phải khớp tenant của group |
-| `course_grant.tenantId` | Phải khớp tenant của course |
-| User membership | Phải đang có hiệu lực tại tenant áp policy |
-| Delegated relationship | Cần định nghĩa rõ khi liên kết xuyên tenant được phép |
+| `course.tenantId` | Loaded from resource repository, do not trust body |
+| `group.tenantId` | Loaded from group service/store |
+| `group_membership.tenantId` | Must match the group's tenant |
+| `course_grant.tenantId` | Must match the course's tenant |
+| User membership | Must be currently valid in the tenant under policy evaluation |
+| Delegated relationship | Must be explicitly defined when cross-tenant links are allowed |
 
-**Không đưa tenant ID client gửi làm chứng cứ rằng user có quyền ở tenant đó.** Path hoặc header có thể chỉ là nơi user yêu cầu truy cập; nguồn có thẩm quyền về tenant của resource là backend.
+**Never use a client-sent tenant ID as proof that the user has permissions in that tenant.** A path or header may only indicate where the user requests access; the authoritative source for a resource's tenant is the backend.
 
-### Trường hợp chia sẻ xuyên tenant
+### Cross-tenant sharing cases
 
-Một số sản phẩm thật có chức năng cộng tác liên tổ chức. Khi đó có thể có `external_collaborator`, invitation hoặc guest capability. Không nên dùng mẹo bỏ tenant check; hãy khai báo **mô hình ngoại lệ tường minh** với action, quan hệ, scope, thời hạn và kiểm toán phù hợp.
+Some real products offer inter-organizational collaboration features. They may have `external_collaborator`, invitations, or guest capabilities. Do not resort to tricks that skip tenant checks; declare an **explicit exception model** with appropriate actions, relations, scopes, expirations, and audits.
 
-Trong bài này, các ví dụ mặc định **không hỗ trợ chia sẻ xuyên tenant**, để người học nhận diện ranh giới an toàn cơ bản.
+In this lesson, examples **do not support cross-tenant sharing** by default, so learners can recognize fundamental security boundaries.
 
-## 7. Vòng đời membership: invited, active, suspended, revoked
+## 7. Membership lifecycle: invited, active, suspended, revoked
 
-Quan hệ thành viên có **trạng thái** và thời gian hiệu lực, không phải chỉ là một dòng tồn tại trong database.
+Membership relationships have **states** and validity windows, not just a row existing in the database.
 
 ```mermaid
 flowchart TD
@@ -271,7 +271,7 @@ flowchart TD
     D -->|New invitation with authorization| A
 ```
 
-Một policy đọc membership có thể yêu cầu:
+A policy reading membership may require:
 
 ```text
 membership.status == active
@@ -280,24 +280,24 @@ AND (membership.expiresAt is null OR now < membership.expiresAt)
 AND membership.tenantId == resource.tenantId
 ```
 
-Trạng thái `invited` không được xem là member đang hoạt động. Một lời mời được gửi đến email không chứng minh người đang cầm link thực sự là chủ tài khoản nhận lời mời.
+The `invited` status must not be treated as an active member. An invitation sent to an email address does not prove the person holding the link is actually the intended account owner.
 
-### Invitation cần được bảo vệ
+### Invitations must be protected
 
-Khi user được mời vào group/tenant:
+When a user is invited to a group/tenant:
 
-- Người mời phải có action `membership:invite` hoặc `group:manage_members` đúng phạm vi.
-- Invitation gắn với tenant/group, danh tính hoặc cơ chế chứng minh người nhận, role/quan hệ được đề xuất, TTL và tình trạng sử dụng.
-- Token chấp nhận lời mời cần được bảo vệ tính bí mật/toàn vẹn; không dùng như thẻ admin không giới hạn.
-- Khi chấp nhận, backend xác minh người nhận, trạng thái, tenant và giới hạn quyền người mời theo policy.
-- Không cho một invitation đã revoked/expired hoặc đã dùng được replay để tạo membership mới.
-- Audit ai mời, ai chấp nhận, quan hệ nào được tạo và khi nào.
+- The inviter must have the `membership:invite` or `group:manage_members` action in the exact scope.
+- Invitations bind to the tenant/group, identity or recipient-verification mechanism, proposed role/relation, TTL, and usage status.
+- Invitation acceptance tokens must be protected for confidentiality/integrity; never use them as unlimited admin passes.
+- Upon acceptance, the backend verifies the recipient, status, tenant, and inviter's permission limits per policy.
+- Prevent revoked/expired or already-used invitations from being replayed to create new memberships.
+- Audit who invited, who accepted, which relation was created, and when.
 
-**Không cấp quyền ngay khi chỉ có invitation pending** nếu sản phẩm yêu cầu acceptance. Nếu có quyền xem trước dành cho người được mời, đó phải là một policy tường minh với phạm vi thấp.
+**Do not grant permissions immediately upon a pending invitation** if the product requires acceptance. If invitees are allowed a preview permission, that must be an explicit low-privilege policy.
 
-## 8. Member relationship và role assignment là hai lớp khác nhau
+## 8. Member relationships and role assignments are two distinct layers
 
-Một user có thể là thành viên tenant A nhưng giữ nhiều role/relationship:
+A user can be a member of tenant A while holding multiple roles/relationships:
 
 ```text
 User An:
@@ -308,25 +308,25 @@ User An:
   course 44 no relation
 ```
 
-| Thao tác | Kết quả minh họa |
+| Operation | Illustrative outcome |
 | --- | --- |
-| Đọc course 42 | Có thể Permit vì editor được policy cho read |
-| Sửa nội dung course 42 | Có thể Permit nếu draft và tenant đúng |
-| Sửa nội dung course 43 | Deny vì chỉ viewer |
-| Đọc/sửa course 44 | Deny trừ khi có chính sách khác như nội dung public |
-| Gán role của user khác trong tenant A | Deny nếu không có action admin riêng |
+| Read course 42 | Can Permit because editor is granted read by policy |
+| Edit content of course 42 | Can Permit if draft and tenant matches |
+| Edit content of course 43 | Deny because only viewer |
+| Read/edit course 44 | Deny unless another policy applies, such as public content |
+| Assign roles of other users in tenant A | Deny without a separate admin action |
 
-**Membership tenant** là điều kiện phạm vi; **relation editor trên course** là quyền ứng viên ở cấp tài nguyên. **Role publisher** có thể là điều kiện bổ sung cho `course:publish`. Các lớp có thể kết hợp theo ABAC, không nên gộp tất cả vào một boolean `isMember`.
+**Tenant membership** is a scope condition; **editor relation on course** is a resource-level candidate permission. A **publisher role** can be an additional condition for `course:publish`. Layers can combine via ABAC rather than collapsing everything into a single `isMember` boolean.
 
-### Group membership cũng khác role hierarchy
+### Group membership also differs from role hierarchy
 
-Role hierarchy biểu thị một role senior kế thừa permission của junior. Group hierarchy biểu thị thành viên của nhóm có thể được suy ra là thành viên nhóm cha **nếu policy có định nghĩa**. Hai loại kế thừa không phải một.
+Role hierarchy indicates that a senior role inherits permissions of a junior role. Group hierarchy indicates that members of a child group can be derived as members of a parent group **if defined by policy**. The two types of inheritance are not identical.
 
-Ví dụ group `curriculum-team` có quyền editor trên course 42. Không vì thế role `tenant_admin` tự kế thừa quyền editor nếu không có policy riêng.
+For example, group `curriculum-team` has editor permission on course 42. That does not mean the `tenant_admin` role automatically inherits editor permission without a separate policy.
 
-## 9. Thiết kế relationship tuple và nguồn sự thật
+## 9. Designing relationship tuples and sources of truth
 
-Có thể dùng mô hình khái niệm:
+A conceptual model can be used:
 
 ```text
 RelationshipTuple:
@@ -338,7 +338,7 @@ RelationshipTuple:
   version, createdBy, policyVersion
 ```
 
-Đối với một grant trực tiếp:
+For a direct grant:
 
 ```json
 {
@@ -353,7 +353,7 @@ RelationshipTuple:
 }
 ```
 
-Đối với grant theo group userset:
+For a group userset grant:
 
 ```json
 {
@@ -369,21 +369,21 @@ RelationshipTuple:
 }
 ```
 
-Cấu trúc JSON chỉ minh họa một format lưu trữ; không phải chuẩn API ReBAC. Một số engine dùng tuple không chứa status/TTL, các điều kiện này có thể được mô hình hóa thành caveat hoặc kiểm tra trong PDP/PEP.
+The JSON structure only illustrates a storage format; it is not a ReBAC API standard. Some engines use tuples without status/TTL, modeling these conditions as caveats or checking them in the PDP/PEP.
 
-### Dữ liệu relationship phải có thẩm quyền
+### Relationship data must be authoritative
 
-- User không được tự gửi `isMember=true` hoặc tuple mới trong body để chứng minh quyền.
-- Group membership phải được đọc từ group/membership store tin cậy.
-- Resource ownership và tenant phải đến từ resource repository.
-- Quyền tạo/sửa/xóa cạnh phải được kiểm soát bằng action quản trị.
-- Khi đổi policy, cần xác định relation semantics theo phiên bản nào có hiệu lực.
+- Users must not send `isMember=true` or new tuples in the body to prove permissions.
+- Group membership must be read from a trusted group/membership store.
+- Resource ownership and tenant must come from the resource repository.
+- Permission to create/modify/delete edges must be controlled via administrative actions.
+- When policies change, determine which policy version's relation semantics take effect.
 
-**Database có thể chứa dữ liệu sai** nếu một endpoint mass assignment cho chỉnh `tenantId`/`role`. Vì vậy phải bảo vệ **đường ghi quan hệ** chứ không chỉ tin mọi dữ liệu đã được lưu.
+**The database can contain bad data** if a mass-assignment endpoint allows editing `tenantId`/`role`. Therefore, protect **the relationship write path** rather than blindly trusting everything already stored.
 
-## 10. SQL schema minh họa cho membership và course grants
+## 10. Illustrative SQL schema for memberships and course grants
 
-Một thiết kế quan hệ tương đối đơn giản:
+A relatively simple relational design:
 
 ```sql
 CREATE TABLE tenant_memberships (
@@ -408,7 +408,7 @@ CREATE TABLE course_relations (
     tenant_id       TEXT NOT NULL,
     course_id       TEXT NOT NULL,
     relation        TEXT NOT NULL,
-    subject_kind    TEXT NOT NULL, -- user hoặc group
+    subject_kind    TEXT NOT NULL, -- user or group
     subject_id      TEXT NOT NULL,
     status          TEXT NOT NULL,
     version         BIGINT NOT NULL,
@@ -418,9 +418,9 @@ CREATE TABLE course_relations (
 );
 ```
 
-Đây là **sơ đồ minh họa**, chưa phải migration production. Cần thêm khóa ngoại/composite FK bảo vệ nhất quán tenant của course/group, check constraints cho status/relation/kind, index phục vụ truy vấn, lifecycle metadata và cơ chế nhất quán của hệ thống. Không để tên user/group trùng tenant trở thành lý do liên kết nhầm.
+This is an **illustrative diagram**, not a production migration. You must add foreign keys/composite FKs protecting course/group tenant consistency, check constraints for status/relation/kind, query indexes, lifecycle metadata, and system consistency mechanisms. Do not let identical user/group names across tenants cause mistaken links.
 
-### Truy vấn quan hệ hiệu lực qua group — một cấp
+### Querying effective relations through groups — single level
 
 ```sql
 SELECT DISTINCT cr.relation
@@ -459,36 +459,36 @@ WHERE cr.tenant_id = :trusted_tenant_id
   );
 ```
 
-Query **chưa** kiểm tra course thực sự thuộc tenant đó, nếu bảng course relations không có composite FK vững chắc; cần kiểm tra source-of-truth course. Query cũng chưa hỗ trợ group lồng nhau, TTL group/course relation, trạng thái khóa học hay role riêng để sửa/publish. Phải bổ sung những điều kiện đó ở source dữ liệu/policy trước khi dùng kết quả làm căn cứ Permit.
+The query **does not yet** verify the course truly belongs to that tenant if `course_relations` lacks strong composite FKs; check the course source-of-truth. The query also does not support nested groups, group/course relation TTLs, course status, or separate roles for editing/publishing. Those conditions must be added at the data source/policy before using the result as a basis for Permit.
 
-### Đừng suy role từ COUNT
+### Do not infer roles from COUNT
 
-Một query chỉ thấy `COUNT(group_memberships)>0` chứng minh user có một group membership nào đó, **không chứng minh nhóm ấy được cấp relation cụ thể trên course đang yêu cầu**. Phải gắn group, grant, course và tenant trong cùng phép kiểm tra.
+A query showing only `COUNT(group_memberships)>0` proves the user has some group membership, **not that that group was granted a specific relation on the requested course**. Bind group, grant, course, and tenant within the same check.
 
-## 11. Userset, nhóm lồng nhau và kiểm soát độ sâu
+## 11. Usersets, nested groups, and depth control
 
-Nhiều hệ thống cho phép group chứa group:
+Many systems allow groups to contain groups:
 
 ```text
 user:an member group:team-1
 group:team-1 member group:department-A
-group:department-A userset được cấp viewer trên course:42
+group:department-A userset granted viewer on course:42
 ```
 
-Việc member của group con có được xem là member của group cha không là **quy tắc được khai báo**; không phải thuộc tính tự nhiên của tên `member`.
+Whether a member of a child group is considered a member of a parent group is a **declared rule**, not a natural property of the name `member`.
 
-### Ba rủi ro
+### Three risks
 
-1. **Chu trình:** group A chứa group B và B chứa A, làm thuật toán duyệt vô hạn hoặc hiệu lực mở rộng sai.
-2. **Độ sâu/khối lượng:** nhiều group lồng nhau khiến truy vấn quá tốn kém; timeout không được đổi thành Allow.
-3. **Vượt tenant:** group A của tenant A được nhúng vào group B tenant B ngoài chính sách.
+1. **Cycles:** group A contains group B and B contains A, causing infinite traversal or incorrect permission expansion.
+2. **Depth/volume:** deeply nested groups make queries expensive; timeouts must never turn into Allow.
+3. **Cross-tenant leakage:** group A of tenant A is embedded into group B of tenant B contrary to policy.
 
-### Thuật toán minh họa an toàn
+### Safe illustrative algorithm
 
 ```text
 resolveGroupMembership(user, tenant, targetGroup):
   visited = set()
-  queue = group memberships trực tiếp đã xác minh của user trong tenant
+  queue = verified direct group memberships of user in tenant
 
   while queue not empty:
     g = dequeue()
@@ -497,46 +497,46 @@ resolveGroupMembership(user, tenant, targetGroup):
 
     if g == targetGroup: return true
 
-    // Chỉ nếu policy cho phép nested groups:
+    // Only if policy permits nested groups:
     for parent in verifiedActiveParentGroups(g, tenant):
         enqueue(parent)
 
     if traversal exceeds configured safety bound:
-        return Indeterminate (không Permit)
+        return Indeterminate (do not Permit)
 
   return false
 ```
 
-Visited set giúp tránh duyệt lặp. Cấu hình graph cũng nên cấm chu trình khi thêm cạnh, và giám sát các truy vấn quá sâu. Độ sâu tối đa là **giới hạn an toàn/hiệu năng**, không phải lý do tự bỏ qua những quan hệ chưa xác minh.
+The visited set prevents repeated traversal. Graph configuration should also forbid cycles when adding edges and monitor overly deep queries. Maximum depth is a **safety/performance bound**, not an excuse to silently ignore unverified relations.
 
-Khi graph thiếu dữ liệu hoặc PIP timeout, **không coi phần graph chưa kiểm tra là membership hợp lệ**. Nếu kết quả có thể bị ảnh hưởng, PEP phải fail closed.
+When the graph lacks data or the PIP times out, **never treat the unchecked portion of the graph as valid membership**. If the outcome could be affected, the PEP must fail closed.
 
-## 12. Xác định quyền từ member relationship: policy mẫu
+## 12. Determining permissions from member relationships: sample policy
 
-Giả sử chính sách sản phẩm như sau:
+Suppose the product policy is:
 
-- `course:read`: user có relation `viewer`, `editor` hoặc `owner` trên course, đồng thời là thành viên tenant hiện hành.
-- `course:update_content`: relation `editor` hoặc `owner`, course ở trạng thái `draft`, đúng tenant.
-- `course:manage_shares`: chỉ relation `owner` trực tiếp, không mặc nhiên cho mọi editor hoặc admin.
-- `course:publish`: yêu cầu role publisher trong tenant **và** relation `publisher`/assignment trên course, approval hợp lệ. Không suy từ editor.
-- `course:read_public`: có policy riêng nếu course thực sự công khai, kể cả anonymous; không suy membership.
+- `course:read`: user has `viewer`, `editor`, or `owner` relation on the course, and is a current tenant member.
+- `course:update_content`: `editor` or `owner` relation, course in `draft` state, matching tenant.
+- `course:manage_shares`: direct `owner` relation only, not granted by default to every editor or admin.
+- `course:publish`: requires publisher role in tenant **and** `publisher` relation/assignment on the course, plus valid approval. Not inferred from editor.
+- `course:read_public`: separate policy if the course is genuinely public, including anonymous access; do not infer membership.
 
-| Chủ thể/quan hệ | Action | Course/context | Kỳ vọng |
+| Subject/relation | Action | Course/context | Expected |
 | --- | --- | --- | --- |
-| User có viewer trực tiếp | `course:read` | Cùng tenant | Có thể Permit |
-| User qua member group có editor grant | `course:update_content` | Draft cùng tenant | Có thể Permit |
-| User qua group editor | `course:update_content` | Published | Deny theo mẫu |
-| User tenant member không grant | `course:update_content` | Course bất kỳ | Deny |
-| User group member nhưng group không liên kết course | `course:read` | Course 42 | Deny trừ policy khác |
-| User có owner trực tiếp | `course:manage_shares` | Course cùng tenant | Có thể Permit |
-| User tenant A có viewer relation ở course tenant B | `course:read` | B không có membership hợp lệ | Deny |
-| User có invite pending vào group editor | `course:update_content` | Draft | Deny |
+| User with direct viewer | `course:read` | Same tenant | Can Permit |
+| User via group member with editor grant | `course:update_content` | Draft, same tenant | Can Permit |
+| User via editor group | `course:update_content` | Published | Deny per sample |
+| Tenant member with no grant | `course:update_content` | Any course | Deny |
+| Group member whose group has no course link | `course:read` | Course 42 | Deny unless another policy applies |
+| User with direct owner | `course:manage_shares` | Course in same tenant | Can Permit |
+| Tenant A user with viewer relation on tenant B course | `course:read` | No valid membership in B | Deny |
+| User with pending invite to editor group | `course:update_content` | Draft | Deny |
 
-Đây là **policy minh họa**. Những rule về owner/editor/publisher có thể khác nhau giữa sản phẩm; cần tài liệu hóa trước khi triển khai và test.
+This is an **illustrative policy**. Rules for owner/editor/publisher may vary across products; document them before implementing and testing.
 
-## 13. TypeScript: tính quan hệ hiệu lực từ dữ liệu tin cậy
+## 13. TypeScript: computing effective relations from trusted data
 
-### 13.1. Các kiểu và contract nguồn dữ liệu
+### 13.1. Types and data source contracts
 
 ```ts
 type Relation = "viewer" | "editor" | "owner";
@@ -546,7 +546,7 @@ type Action =
   | "course:manage_shares";
 
 type VerifiedUser = {
-  userId: string;   // Lấy từ session đã xác thực.
+  userId: string;   // Obtained from authenticated session.
 };
 
 type TenantMember = {
@@ -576,7 +576,7 @@ type CourseGrant = {
 
 type RelationshipSnapshot = {
   tenantMember: TenantMember | null;
-  groupIds: ReadonlySet<string>;  // Active groups cùng tenant.
+  groupIds: ReadonlySet<string>;  // Active groups in same tenant.
   grants: readonly CourseGrant[];
   graphRevision: number;
 };
@@ -590,9 +590,9 @@ type RelationshipContext = {
 };
 ```
 
-`RelationshipSnapshot` là dữ liệu **do backend PIP/repository tin cậy tải**, không do client tự cung cấp. Với hệ thống có nested group, `groupIds` phải là tập membership đã được giải quyết theo graph semantics, giới hạn và tenant đúng; ví dụ hiện tại giả định chỉ direct group membership.
+`RelationshipSnapshot` is data **loaded by a trusted backend PIP/repository**, not supplied by the client. For systems with nested groups, `groupIds` must be the membership set resolved per graph semantics, bounds, and exact tenant; the current example assumes direct group membership only.
 
-### 13.2. Resolve membership và grant
+### 13.2. Resolving memberships and grants
 
 ```ts
 async function loadCourseRelationshipContext(
@@ -605,8 +605,8 @@ async function loadCourseRelationshipContext(
     return null;
   }
 
-  // API phải trả snapshot nhất quán hoặc cung cấp version
-  // có thể được kiểm tra lại ở điểm thực thi.
+  // API must return a consistent snapshot or provide a version
+  // that can be re-checked at the enforcement point.
   const snapshot: RelationshipSnapshot =
     await relationshipRepo.loadForUserAndCourse({
       userId: user.userId,
@@ -646,7 +646,7 @@ async function loadCourseRelationshipContext(
 
     if (grant.subjectKind === "group" &&
         snapshot.groupIds.has(grant.subjectId)) {
-      // Trong policy ví dụ owner phải gắn trực tiếp vào user.
+      // In the example policy, owner must be attached directly to a user.
       if (grant.relation !== "owner") {
         effective.add(grant.relation);
       }
@@ -663,11 +663,11 @@ async function loadCourseRelationshipContext(
 }
 ```
 
-Resolver cố định tenant theo **resource authoritative**, xác minh user/tenant trong membership và chỉ sử dụng grant khớp course/tenant. Một relation `owner` qua group được **loại khỏi chính sách ví dụ**, vì quản lý quyền chia sẻ là hành động nhạy cảm và chỉ owner user trực tiếp được phép.
+The resolver anchors the tenant to the **authoritative resource**, verifies user/tenant in the membership, and uses only grants matching the course/tenant. An `owner` relation via a group is **excluded from the example policy**, because managing sharing permissions is sensitive and permitted only for direct user owners.
 
-**Quan trọng:** việc bỏ qua grant sai tenant trong vòng lặp không nên thay thế validation dữ liệu và cảnh báo nguồn lỗi. Repository phải bảo vệ tính toàn vẹn khi tạo quan hệ; nếu graph/PIP trả dữ liệu không thể xác minh, hệ thống cần trả lỗi hoặc Deny, không tự coi dữ liệu mâu thuẫn là quyền hợp lệ.
+**Important:** skipping wrong-tenant grants inside the loop must not replace data validation and error alerting at the source. The repository must protect integrity when creating relationships; if the graph/PIP returns unverifiable data, the system must return an error or Deny rather than treating contradictory data as valid permissions.
 
-### 13.3. PDP: từ relation sang action
+### 13.3. PDP: from relations to actions
 
 ```ts
 type Decision =
@@ -678,7 +678,7 @@ function decideCourseAction(
   ctx: RelationshipContext,
   action: Action,
 ): Decision {
-  // Context chỉ dùng cho tài nguyên đã được verify từ backend.
+  // Context is used only for backend-verified resources.
   if (ctx.tenantId !== ctx.course.tenantId) {
     return { effect: "Deny", reason: "WRONG_TENANT" };
   }
@@ -711,9 +711,9 @@ function decideCourseAction(
 }
 ```
 
-Hàm pure không thể tự kiểm tra membership có thật không: nó dựa vào **contract** rằng `RelationshipContext` được tạo bởi resolver tin cậy. Nếu một controller cho client tạo `ctx.effectiveRelations` thì PDP bị giả mạo. Bảo vệ đường tạo context quan trọng không kém logic policy.
+A pure function cannot verify whether membership is real on its own: it relies on the **contract** that `RelationshipContext` was built by a trusted resolver. If a controller lets a client construct `ctx.effectiveRelations`, the PDP is spoofed. Protecting the context-building path is just as critical as the policy logic.
 
-### 13.4. PEP tại endpoint
+### 13.4. PEP at the endpoint
 
 ```ts
 async function updateCourseContent(
@@ -724,7 +724,7 @@ async function updateCourseContent(
   if (!user) return res.sendStatus(401);
 
   const patch = parseContentOnlyPatch(req.body);
-  // Chỉ title/description, cấm ownerId, status, tenantId.
+  // Title/description only; forbid ownerId, status, tenantId.
   if (!patch.ok) return res.sendStatus(400);
 
   let ctx: RelationshipContext | null;
@@ -747,8 +747,8 @@ async function updateCourseContent(
     return res.sendStatus(403);
   }
 
-  // Repository PHẢI giữ điều kiện membership, group relation,
-  // course tenant, status, version và graph revision tại lúc ghi.
+  // Repository MUST enforce membership, group relation,
+  // course tenant, status, version, and graph revision at write time.
   const result = await courseRepo.updateContentWithRelationGuards({
     actorId: ctx.userId,
     tenantId: ctx.tenantId,
@@ -768,11 +768,11 @@ async function updateCourseContent(
 }
 ```
 
-Các hàm repository, parser, authn, audit và kiểu HTTP trong ví dụ là **interface minh họa**. Tên `updateContentWithRelationGuards` hoặc việc truyền `expectedGraphRevision` **không bảo đảm đã kiểm tra quyền**: implementation thực tế phải tái kiểm tra những thuộc tính cần thiết trong transaction hoặc mô hình nhất quán phù hợp.
+The repository functions, parser, authn, audit, and HTTP types in the example are **illustrative interfaces**. Naming `updateContentWithRelationGuards` or passing `expectedGraphRevision` **does not guarantee permissions were checked**: the real implementation must re-verify the necessary attributes inside a transaction or appropriate consistency model.
 
-## 14. Đọc quan hệ ở PIP, quyết định ở PDP, chặn ở PEP
+## 14. Reading relations at PIP, deciding at PDP, blocking at PEP
 
-Một kiến trúc ReBAC có thể dùng graph service chuyên biệt hoặc query relational database. Logic quan trọng vẫn như nhau:
+A ReBAC architecture may use a dedicated graph service or relational database queries. The core logic remains the same:
 
 ```mermaid
 sequenceDiagram
@@ -786,25 +786,25 @@ sequenceDiagram
     P->>R: Load course, tenant membership, relations
     R-->>P: Trusted snapshot + revision
     P->>D: subject/action/resource/context
-    alt Permit hợp lệ
+    alt Valid Permit
         D-->>P: Permit
         P->>S: Guarded update
         S-->>P: Updated or Conflict/Denied
-    else Deny hoặc không đánh giá được
+    else Deny or unable to evaluate
         D-->>P: Deny / Indeterminate
-        P-->>U: Từ chối hoặc lỗi phù hợp
+        P-->>U: Reject or appropriate error
     end
 ```
 
-**PIP** trả các thuộc tính/quan hệ có nguồn tin cậy. **PDP** tính hiệu lực permission. **PEP** phải kiểm tra quyết định và thực thi đúng giới hạn. **PAP** quản lý định nghĩa relation, rewrite rules, quyền gán/xóa cạnh và phiên bản policy.
+**PIP** returns attributes/relations from trusted sources. **PDP** computes permission validity. **PEP** must inspect the decision and enforce exact boundaries. **PAP** manages relation definitions, rewrite rules, edge grant/delete permissions, and policy versions.
 
-Không nên chỉ chạy ReBAC ở UI để ẩn nút: REST, GraphQL, RPC, worker và download gateway đều phải áp quyền chức năng/đối tượng phù hợp.
+Do not run ReBAC only in the UI to hide buttons: REST, GraphQL, RPC, workers, and download gateways must all enforce appropriate function- and object-level permissions.
 
-## 15. Bảo vệ đường ghi quan hệ: ai được thêm hoặc xóa member?
+## 15. Protecting the relationship write path: who may add or remove members?
 
-Một lỗ hổng nguy hiểm là user không có quyền `course:update_content` nhưng có thể **tự thêm mình vào group editor** hoặc tạo grant `course#editor@user` qua API không được bảo vệ.
+A dangerous vulnerability is when a user lacking `course:update_content` can **add themselves to an editor group** or create a `course#editor@user` grant through an unprotected API.
 
-Các action quản trị quan hệ nên riêng biệt:
+Relationship administration actions should be distinct:
 
 ```text
 tenant:invite_member
@@ -821,41 +821,41 @@ course:revoke_access
 course:transfer_owner
 ```
 
-Với hành động `group:add_member`, server phải kiểm tra:
+For `group:add_member`, the server must verify:
 
-1. Actor có permission quản lý **đúng group trong tenant này** không?
-2. Group và target user thuộc tenant/namespace phù hợp không?
-3. Quan hệ đích `member` có làm mở quyền trên nhiều course đang được chia sẻ cho group không?
-4. Có cần approval, MFA, invitation acceptance hoặc giới hạn thời hạn không?
-5. Có được phép tự thêm bản thân, thêm service principal hoặc nhóm lồng nhau không?
-6. Khi thêm/xóa cạnh, cache và graph revision được cập nhật thế nào?
+1. Does the actor have permission to manage **this exact group in this tenant**?
+2. Do the group and target user belong to the appropriate tenant/namespace?
+3. Does the target `member` relation unlock access to many courses currently shared with the group?
+4. Are approval, MFA, invitation acceptance, or duration limits required?
+5. Is self-adding, adding service principals, or nested grouping allowed?
+6. When adding/removing edges, how are caches and graph revisions updated?
 
-### Relationship grant là đặc quyền có thể lan truyền
+### Relationship grants are propagatable privileges
 
-Ví dụ group `edit-A` đang có editor grant ở 20 course. Thêm user vào group có thể cấp quyền biên tập **cả 20 course**, không chỉ quyền “tham gia chat nhóm”. Cần phân tích **effective permissions trước/sau** khi thao tác quản lý member.
+For example, group `edit-A` holds editor grants on 20 courses. Adding a user to the group can grant editing rights on **all 20 courses**, not just "joining a group chat". Analyze **before/after effective permissions** during member management operations.
 
-Tương tự, thêm cạnh `course#editor@group#member` có thể cấp quyền cho toàn bộ thành viên nhóm, kể cả những người gia nhập sau đó. Đây là **thay đổi policy cấp quyền**, cần review và audit.
+Similarly, adding a `course#editor@group#member` edge can grant permissions to all group members, including those who join later. This is a **permission-granting policy change** requiring review and auditing.
 
-### Tránh self-escalation
+### Preventing self-escalation
 
-Một user có `group:read` không được dùng cùng endpoint với payload `{"membershipRole":"admin"}` để nhận `group:manage_members`. Phải có input allowlist, action cụ thể, quyền grant đích và transaction guard.
+A user with `group:read` must not use the same endpoint with payload `{"membershipRole":"admin"}` to gain `group:manage_members`. Use an input allowlist, explicit actions, target-grant authorization, and transaction guards.
 
-## 16. Consistency, cache và thời điểm thu hồi membership
+## 16. Consistency, caching, and membership revocation timing
 
-Quan hệ thay đổi rất thường xuyên:
+Relationships change very frequently:
 
 ```text
-t0: An đang là member group edit-A.
-t1: PDP thấy editor relation, trả Permit.
-t2: Admin remove An khỏi edit-A.
-t3: Request cũ vẫn ghi nội dung course-42.
+t0: An is a member of group edit-A.
+t1: PDP sees editor relation, returns Permit.
+t2: Admin removes An from edit-A.
+t3: Stale request still writes content to course-42.
 ```
 
-Nếu hệ thống yêu cầu thu hồi có hiệu lực trước `t3`, thao tác này phải bị chặn. Đây là **TOCTOU — time-of-check/time-of-use** giữa đánh giá và thực thi.
+If the system requires revocation to take effect before `t3`, this operation must be blocked. This is **TOCTOU — time-of-check/time-of-use** between evaluation and execution.
 
-### Graph revision và chính sách nhất quán
+### Graph revisions and consistency policies
 
-Một cách tiếp cận là dùng revision/version:
+One approach uses revisions/versions:
 
 ```text
 relationship graph revision = 314
@@ -863,44 +863,44 @@ course version             = 18
 authorization decision      = Permit @ graph 314, course 18
 
 commit check:
-  membership/relations còn hợp lệ theo consistency rule
-  graph revision không bị thay đổi trái hiệu lực
-  course version/status chưa đổi ngoài phạm vi cho phép
+  membership/relations still valid per consistency rule
+  graph revision has not changed out of validity
+  course version/status has not changed outside allowed scope
 ```
 
-Nếu role/quan hệ đã bị thu hồi nhưng một instance dùng cache cũ, hệ thống cần có cam kết rõ về **độ trễ thu hồi tối đa** hoặc cơ chế consistency mạnh cho action nhạy cảm. Không khẳng định thu hồi tức thì nếu read replica/cache không bảo đảm.
+If a role/relation has been revoked yet an instance uses a stale cache, the system must have a clear commitment for **maximum revocation lag** or strong consistency mechanisms for sensitive actions. Never claim immediate revocation if read replicas/caches do not guarantee it.
 
-### Cache key cần đủ binding
+### Cache keys require sufficient binding
 
-Cache permission không nên chỉ có:
+A permission cache should never use only:
 
 ```text
 key = userId + action
 ```
 
-vì cùng user có thể được phép `course:update_content` trên course 42 nhưng không được trên course 99. Khóa/cache context phải xét **subject, action, resource, tenant, graph version, role/membership, resource state và những điều kiện ảnh hưởng quyết định**.
+because the same user may be allowed `course:update_content` on course 42 yet denied on course 99. Cache keys/contexts must include **subject, action, resource, tenant, graph version, role/membership, resource state, and any conditions affecting the decision**.
 
-Đối với kết quả ReBAC phụ thuộc nhóm, việc xóa một group membership có thể ảnh hưởng quyền ở **nhiều course**. Invalidation cần theo dependency hoặc version đủ rộng.
+For group-dependent ReBAC results, removing one group membership can affect permissions across **multiple courses**. Invalidation must rely on dependency tracking or sufficiently broad versions.
 
-### Không dùng cache stale vô thời hạn
+### Do not use stale cache indefinitely
 
-Nếu relationship service/PIP không khả dụng, hệ thống không được tự chọn một cached `Permit` hết hạn như giải pháp mở quyền mặc định. Với action nhạy cảm, không có Permit đáng tin thì **fail closed** và trả lỗi phù hợp.
+If the relationship service/PIP is unavailable, the system must not fall back to an expired cached `Permit` as a default open-access workaround. For sensitive actions, without a trusted Permit, **fail closed** and return an appropriate error.
 
-## 17. Recursive graph, wildcard và quyền public
+## 17. Recursive graphs, wildcards, and public permissions
 
-Một graph quyền phức tạp có thể chứa:
+A complex permission graph may contain:
 
-- Role inheritance theo RBAC.
-- Group nesting theo ReBAC.
-- Quan hệ owner/editor/viewer được suy ra.
-- Tài nguyên có parent: workspace → folder → document.
-- Chia sẻ theo group, guest, link hoặc public.
+- Role inheritance via RBAC.
+- Group nesting via ReBAC.
+- Derived owner/editor/viewer relationships.
+- Parented resources: workspace → folder → document.
+- Sharing by group, guest, link, or public visibility.
 
-Không nên gom tất cả thành một quy tắc **“có bất kỳ đường path thì Permit”**.
+Never collapse all of these into **"if any path exists, Permit"**.
 
-### Quan hệ parent và quyền kế thừa
+### Parent relationships and inherited permissions
 
-Ví dụ folder A được cấp viewer cho group G. Document nằm trong folder A **có được thừa hưởng** viewer không? Chỉ khi policy định nghĩa:
+For example, folder A is granted viewer to group G. Do documents inside folder A **inherit** viewer? Only if the policy defines:
 
 ```text
 document.viewer =
@@ -908,69 +908,69 @@ document.viewer =
   OR document.parent.viewer
 ```
 
-Nếu một document được đánh dấu restricted và cần chặn inheritance, policy phải có semantics phù hợp. **Không tự áp parent permission cho mọi loại action** như delete, transfer owner hoặc publish.
+If a document is marked restricted and must block inheritance, the policy must have matching semantics. **Do not automatically apply parent permissions to every action type** such as delete, transfer owner, or publish.
 
-### Public access không phải “member của mọi group”
+### Public access is not "member of every group"
 
-Một nội dung công khai có thể cho anonymous đọc theo action `course:read_public` và `visibility=public`. Không nên tạo một quan hệ `member` giả cho mọi anonymous rồi để nó vô tình kế thừa quyền editor/admin từ graph.
+Public content can allow anonymous reads under action `course:read_public` and `visibility=public`. Do not create a fake `member` relationship for all anonymous users that might accidentally inherit editor/admin permissions from the graph.
 
-### Wildcard cần review
+### Wildcards require review
 
-Một tuple wildcard hoặc policy “all members” có thể rất tiện, nhưng dễ mở quyền rộng khi thêm đối tượng/nhóm mới. Phải kiểm tra **phạm vi, action, hiệu lực và tính nhạy cảm** trước khi dùng.
+A wildcard tuple or "all members" policy can be very convenient, yet easily over-exposes permissions as new objects/groups are added. Review **scope, actions, validity, and sensitivity** before using them.
 
-## 18. Các đường bypass trong REST, GraphQL, worker và batch
+## 18. Bypass paths in REST, GraphQL, workers, and batch
 
-ReBAC không chỉ phải đúng ở resolver chính.
+ReBAC must be correct not only in the primary resolver.
 
-| Đường vào | Lỗi có thể xảy ra | Test cần có |
+| Entry point | Potential vulnerability | Required test |
 | --- | --- | --- |
-| REST course update | Chỉ kiểm tra role editor toàn tenant | User không liên kết course phải bị từ chối |
-| REST share member | Không kiểm tra owner/group manager | User thường không tự grant editor |
-| GraphQL resolver | Nested field truy vấn trực tiếp không check relation | Viewer không thấy dữ liệu riêng của course khác |
-| Batch update | Chỉ kiểm tra course đầu tiên | Mọi course đều được xét relation/tenant |
-| Queue worker | Tin `isAuthorized=true` từ message | Worker xác minh ủy nhiệm và graph hiện hành |
-| WebSocket message | Chỉ authn ở handshake | Message nhạy cảm check quan hệ khi xử lý |
-| RPC nội bộ | Service account có quyền quá rộng | Không hành động thay user thiếu quyền |
-| File download | URL/file ID dự đoán được | Kiểm tra owner/group/tenant hoặc capability đúng scope |
+| REST course update | Checks only tenant-wide editor role | Unrelated user must be rejected |
+| REST share member | Fails to check owner/group manager | Ordinary user cannot self-grant editor |
+| GraphQL resolver | Nested field queries directly without checking relations | Viewer cannot see private data of another course |
+| Batch update | Checks only the first course | Every course is checked for relation/tenant |
+| Queue worker | Trusts `isAuthorized=true` from message | Worker verifies delegation and current graph |
+| WebSocket message | Authenticates only at handshake | Sensitive messages check relations when processed |
+| Internal RPC | Service account has overly broad rights | Does not act on behalf of an unauthorized user |
+| File download | Guessable URL/file ID | Checks owner/group/tenant or scoped capability |
 
-### Worker sau khi membership bị thu hồi
+### Worker after membership revocation
 
-Một user có thể yêu cầu export khi còn member của group analyst, rồi rời group trước khi worker chạy. Hệ thống cần chọn quy tắc: **re-evaluate khi chạy**, hoặc **capability giới hạn có TTL/quy tắc thu hồi**, hoặc hủy job. Không dùng status ở thời điểm enqueue như chứng cứ vô hạn.
+A user may request an export while still a member of the analyst group, then leave the group before the worker runs. The system must choose a rule: **re-evaluate at execution**, or **time-bounded revocable capabilities**, or cancel the job. Never treat status at enqueue time as permanent evidence.
 
-### Batch có tính nguyên tử hay từng mục?
+### Atomic or per-item batch?
 
-Nếu request sửa 10 course mà 1 course thuộc tenant khác, cần contract **all-or-nothing** hoặc **per-item outcomes**. Dù chọn cách nào, không được có course trái quyền bị thay đổi và không được tiết lộ đối tượng ngoài scope qua error details.
+If a request modifies 10 courses and 1 belongs to another tenant, define an **all-or-nothing** or **per-item outcomes** contract. Either way, no unauthorized course may be modified and out-of-scope objects must not be disclosed in error details.
 
-## 19. Fail closed khi không thể xác định membership
+## 19. Failing closed when membership cannot be determined
 
-Tùy engine, PDP có thể trả:
+Depending on the engine, the PDP may return:
 
-| Kết quả | Ý nghĩa | PEP phải làm gì? |
+| Result | Meaning | What must the PEP do? |
 | --- | --- | --- |
-| `Permit` | Có quy tắc cho phép và dữ liệu đáng tin | Thực thi kèm obligations và guards |
-| `Deny` | Không có quan hệ/quyền cần thiết | Không thực thi |
-| `NotApplicable` | Không có policy áp dụng | Không tự Allow |
-| `Indeterminate` | Không thể xác định do lỗi/thiếu dữ liệu | Không thực thi |
-| Timeout/lỗi PIP | Không có membership/graph đáng tin | Không thực thi, báo lỗi phù hợp |
+| `Permit` | Allowing rule matched with trusted data | Execute with obligations and guards |
+| `Deny` | Lacks required relationship/permission | Do not execute |
+| `NotApplicable` | No applicable policy | Do not default to Allow |
+| `Indeterminate` | Unable to decide due to error/missing data | Do not execute |
+| PIP timeout/error | No trusted membership/graph | Do not execute, return appropriate error |
 
-Ví dụ sai:
+Wrong examples:
 
 ```ts
-// Sai: khi membership service lỗi thì coi ai cũng là member.
+// Wrong: when membership service fails, treat everyone as a member.
 const isMember = await relationships.check(userId, groupId)
   .catch(() => true);
 
-// Sai: chỉ cấm Deny, Indeterminate trở thành Allow.
+// Wrong: only blocks Deny; Indeterminate turns into Allow.
 if (decision?.effect !== "Deny") {
   await updateCourse();
 }
 ```
 
-Không có `Permit` hợp lệ không được gây side effect. Mã `401`, `403`, `404`, `503` tùy nguyên nhân (thiếu xác thực, thiếu quyền, che giấu resource, lỗi hạ tầng); **fail closed không yêu cầu tất cả đều trả 403**.
+Without a valid `Permit`, no side effects may occur. Status codes `401`, `403`, `404`, `503` depend on the cause (unauthenticated, unauthorized, resource hiding, infrastructure failure); **fail closed does not require returning 403 for everything**.
 
-## 20. Audit member relationship và quyết định cuối cùng
+## 20. Auditing member relationships and final decisions
 
-Một bản ghi audit nên giúp giải thích **quyền được suy ra qua quan hệ nào** và **đã thực thi hay bị từ chối**.
+An audit record should help explain **through which relationship permission was derived** and **whether it executed or was denied**.
 
 ```json
 {
@@ -995,61 +995,61 @@ Một bản ghi audit nên giúp giải thích **quyền được suy ra qua qua
 }
 ```
 
-Đây là dữ liệu minh họa. Trong ứng dụng nhiều tenant, log đường quan hệ có thể chứa thông tin về tổ chức và thành viên; cần giới hạn người được xem, giữ đúng retention và tránh ghi token/secret hoặc dữ liệu cá nhân quá mức.
+This is illustrative data. In multi-tenant applications, relationship path logs may contain information about organizations and members; restrict viewers, enforce retention, and avoid logging tokens/secrets or excessive personal data.
 
-**Decision ≠ outcome**: PDP có thể trả Permit rồi transaction phát hiện quyền đã thu hồi và từ chối commit. Audit nên phân biệt các trường hợp đó; không ghi Applied khi DB chưa cập nhật.
+**Decision ≠ outcome**: the PDP may return Permit and then the transaction discovers the permission was revoked and aborts the commit. Audits must distinguish those cases; never record Applied when the DB did not update.
 
-### Audit thay đổi graph
+### Auditing graph changes
 
-Khi thêm hoặc xóa membership, nên ghi:
+When adding or removing membership, record:
 
-- Actor thực hiện và action (ví dụ `group:add_member`).
-- Tenant, group/course, subject đích và relation.
-- Trạng thái trước/sau, thời hạn, revision và policy version.
-- Quyết định quyền, approval và kết quả thực thi.
-- Số principal/resource bị ảnh hưởng nếu đã làm impact analysis.
+- Acting actor and action (e.g., `group:add_member`).
+- Tenant, group/course, target subject, and relation.
+- Before/after state, expiration, revision, and policy version.
+- Authorization decision, approval, and execution result.
+- Number of affected principals/resources if impact analysis was performed.
 
-## 21. Ma trận kiểm thử membership-based authorization
+## 21. Membership-based authorization test matrix
 
-Thiết lập fixture:
+Fixture setup:
 
 ```text
 Tenant A:
   user An: active tenant member, active group edit-A member
   user Bình: active tenant member, direct owner course-42
   user Hòa: active tenant member, direct viewer course-42
-  user Dũng: active tenant member, không relation course-42
-  user Lan: invited vào group edit-A, chưa accepted
+  user Dũng: active tenant member, no relation course-42
+  user Lan: invited to group edit-A, not accepted
 
-  group edit-A: editor grant trên course-42
+  group edit-A: editor grant on course-42
   course-42: draft, tenant A
-  course-43: published, tenant A, không có editor grant cho edit-A
+  course-43: published, tenant A, no editor grant for edit-A
 
 Tenant B:
   course-99: draft, tenant B
-  user An: không có active membership tenant B
+  user An: no active membership in tenant B
 ```
 
-### 21.1. Bảng quyết định
+### 21.1. Decision table
 
-| Chủ thể | Quan hệ và context | Action | Kỳ vọng |
+| Subject | Relation and context | Action | Expected |
 | --- | --- | --- | --- |
-| An | Active group edit-A, course 42 draft | `course:read` | Permit |
-| An | Active group edit-A, course 42 draft | `course:update_content` | Permit |
-| An | Active group edit-A, course 42 draft | `course:manage_shares` | Deny |
-| Bình | Direct owner course 42 | `course:manage_shares` | Có thể Permit |
+| An | Active group edit-A, draft course 42 | `course:read` | Permit |
+| An | Active group edit-A, draft course 42 | `course:update_content` | Permit |
+| An | Active group edit-A, draft course 42 | `course:manage_shares` | Deny |
+| Bình | Direct owner course 42 | `course:manage_shares` | Can Permit |
 | Hòa | Direct viewer course 42 | `course:update_content` | Deny |
-| Dũng | Tenant member nhưng không relation | `course:update_content` | Deny |
-| Lan | Invited group, chưa accepted | `course:update_content` | Deny |
-| An | Course 43 không có group grant | `course:update_content` | Deny |
-| An | Course 42 chuyển published | `course:update_content` | Deny theo policy mẫu |
-| An | Course 99 thuộc tenant B | `course:update_content` | Deny |
-| An | Group edit-A membership bị revoked | `course:update_content` | Deny theo hiệu lực thu hồi |
-| Viewer A | Gọi `group:add_member` trái quyền | Group edit-A | Deny, graph không đổi |
-| Viewer A | Gửi `ownerId=me` khi sửa content | Course 42 | Reject, không tự thành owner |
-| An | Relationship PIP timeout | Course 42 | Không thực thi, trả lỗi thích hợp |
+| Dũng | Tenant member but no relation | `course:update_content` | Deny |
+| Lan | Invited to group, not accepted | `course:update_content` | Deny |
+| An | Course 43 without group grant | `course:update_content` | Deny |
+| An | Course 42 moved to published | `course:update_content` | Deny per sample policy |
+| An | Course 99 belongs to tenant B | `course:update_content` | Deny |
+| An | Group edit-A membership revoked | `course:update_content` | Deny per revocation SLA |
+| Viewer A | Calls `group:add_member` without permission | Group edit-A | Deny, graph unchanged |
+| Viewer A | Sends `ownerId=me` while editing content | Course 42 | Reject, does not become owner |
+| An | Relationship PIP timeout | Course 42 | Do not execute, return appropriate error |
 
-### 21.2. Unit test trên kết quả quan hệ
+### 21.2. Unit tests on relationship results
 
 ```ts
 const viewerRelations = new Set<Relation>(["viewer"]);
@@ -1087,81 +1087,81 @@ expect(
 ).toBe("Permit");
 ```
 
-Unit test của PDP **không chứng minh** repository giải quyết group relation chính xác. Cần test `loadCourseRelationshipContext` với dữ liệu thật/fixture tin cậy, cả tenant và trạng thái membership.
+PDP unit tests **do not prove** that the repository resolves group relations accurately. You must test `loadCourseRelationshipContext` against real data or trusted fixtures, covering both tenant and membership states.
 
-### 21.3. Integration test PEP — không có side effect trái quyền
+### 21.3. PEP integration tests — no unauthorized side effects
 
 ```text
-Given: An là active member group edit-A; group có editor grant course-42
-When:  An PATCH nội dung course-42 ở draft
-Then:  PEP kiểm tra relation và policy
-And:   chỉ field nội dung được cập nhật
+Given: An is active member of group edit-A; group has editor grant on course-42
+When:  An PATCHes content of draft course-42
+Then:  PEP verifies relations and policy
+And:   only content fields are updated
 
-Given: Lan mới được mời, chưa active trong group
-When:  Lan PATCH nội dung course-42
-Then:  API từ chối
-And:   course không đổi, không event CourseUpdated
+Given: Lan is newly invited, not active in group
+When:  Lan PATCHes content of course-42
+Then:  API rejects
+And:   course unchanged, no CourseUpdated event
 
-Given: Dũng là tenant member nhưng không có course grant
-When:  Dũng gửi PATCH course-42
-Then:  API từ chối, không ghi DB
+Given: Dũng is tenant member without course grant
+When:  Dũng sends PATCH course-42
+Then:  API rejects, no DB write
 
-Given: An là group member tenant A
-When:  An thử đổi courseId thành course-99 thuộc tenant B
-Then:  API từ chối/che giấu resource, course-99 không đổi
+Given: An is group member in tenant A
+When:  An tries changing courseId to course-99 in tenant B
+Then:  API rejects/hides resource, course-99 unchanged
 
-Given: Graph PIP đã trả Permit tại revision 314
-When:  admin remove An khỏi group trước transaction ghi
-Then:  guard từ chối hoặc conflict theo cam kết hiệu lực
-And:   không phát event CourseUpdated
+Given: Graph PIP returned Permit at revision 314
+When:  admin removes An from group before write transaction
+Then:  guard rejects or returns conflict per consistency commitment
+And:   no CourseUpdated event emitted
 ```
 
-### 21.4. Những ca graph cần kiểm tra thêm
+### 21.4. Additional graph cases to test
 
-1. Group A và B cùng cấp viewer: hợp nhất quyền không nhân đôi side effect.
-2. Group lồng nhau có chu trình: PAP từ chối hoặc evaluator dừng an toàn.
-3. Graph traversal vượt giới hạn: không tự Permit.
-4. Grant bị revoke nhưng cache vẫn chứa relation cũ: không cho truy cập quá cam kết thu hồi.
-5. Một group thuộc tenant khác có ID tương tự: không thể kết nối nhầm.
-6. Xóa tenant membership nhưng còn group membership: không còn quyền theo policy ví dụ.
-7. Thêm member vào group đang có nhiều grant: impact analysis cho các course có liên quan.
-8. Owner chuyển sang người khác: owner cũ không còn `manage_shares` theo chính sách.
-9. Worker dùng service account truy cập thay user: không bypass user relation.
-10. GraphQL nested field hoặc report export: chỉ hàng/cột và course đúng quan hệ được trả.
-11. API gán member cố gửi role/target đặc quyền: bị chặn trước khi lưu quan hệ.
-12. PIP/PDP lỗi hoặc `NotApplicable`: fail closed.
+1. Groups A and B both grant viewer: merging permissions does not duplicate side effects.
+2. Nested groups with a cycle: PAP rejects or evaluator stops safely.
+3. Graph traversal exceeds bound: does not automatically Permit.
+4. Grant is revoked while cache still holds old relation: no access beyond revocation commitment.
+5. A group in another tenant has a similar ID: cannot link mistakenly.
+6. Tenant membership deleted while group membership remains: no access remaining per example policy.
+7. Adding a member to a group holding many grants: impact analysis across affected courses.
+8. Ownership transferred to another user: former owner no longer holds `manage_shares` per policy.
+9. Worker accesses on behalf of a user via service account: does not bypass user relations.
+10. GraphQL nested fields or report export: only rows/columns and courses matching relations are returned.
+11. Member-assignment API attempts to pass privileged role/target: blocked before saving relation.
+12. PIP/PDP error or `NotApplicable`: fail closed.
 
-## 22. Bài tập thực hành
+## 22. Practical exercise
 
-Một doanh nghiệp triển khai nền tảng đào tạo đa tenant:
+An enterprise deploys a multi-tenant training platform:
 
-- Tenant A có hai nhóm `edit-A` và `review-A`.
-- Course 42 là bản nháp; nhóm `edit-A` được relation editor.
-- Course 43 đã published; nhóm `review-A` được relation viewer.
-- User An là member `edit-A`; user Bình là member `review-A`.
-- User Lan được mời vào `edit-A` nhưng invitation chưa được chấp nhận.
-- Tenant admin có quyền quản lý lời mời, nhưng **không tự động** có quyền chỉnh sửa mọi course.
+- Tenant A has two groups `edit-A` and `review-A`.
+- Course 42 is a draft; group `edit-A` holds the editor relation.
+- Course 43 is published; group `review-A` holds the viewer relation.
+- User An is a member of `edit-A`; user Bình is a member of `review-A`.
+- User Lan is invited to `edit-A` but the invitation is not yet accepted.
+- Tenant admin has permission to manage invitations, yet **does not automatically** have permission to edit every course.
 
-Hãy làm:
+Tasks:
 
-1. **Vẽ graph** gồm user, tenant, group và course. Dùng ký hiệu `object#relation@subject` cho trực tiếp và group userset.
-2. **Viết policy ReBAC** cho `course:read`, `course:update_content` và `course:manage_shares`, nêu rõ group membership nào được suy ra thành relation gì.
-3. **So sánh RBAC/ABAC/ReBAC:** role tenant nào cần kiểm tra thêm; trạng thái `draft/published` được đưa vào quyết định ra sao?
-4. **Mô tả trạng thái membership:** invited/active/suspended/revoked; khi nào user Lan mới được quyền editor?
-5. **Thiết kế API quản lý group:** ai được mời/thêm/xóa user, điều kiện tenant và quyền với role đích, cách chống self-escalation.
-6. **Viết SQL hoặc TypeScript** giải quyết membership trực tiếp và grant nhóm cùng tenant; xác minh course từ source-of-truth.
-7. **Thiết kế cache:** key có subject/action/resource/tenant/revision; làm sao tránh dùng Permit cũ khi An rời group?
-8. **Viết ít nhất tám ca test:** có quyền trực tiếp, qua group, invited pending, revoked, sai tenant, published course, group cycle, PIP timeout.
-9. **Thiết kế audit:** actor, relationship path, resource, tenant, policy/graph revision, decision và outcome.
+1. **Draw the graph** containing users, tenant, groups, and courses. Use `object#relation@subject` notation for direct grants and group usersets.
+2. **Write a ReBAC policy** for `course:read`, `course:update_content`, and `course:manage_shares`, stating clearly which group membership derives which relation.
+3. **Compare RBAC/ABAC/ReBAC:** which tenant roles need additional checks; how does `draft/published` state enter the decision?
+4. **Describe membership states:** invited/active/suspended/revoked; when does user Lan gain editor permission?
+5. **Design the group management API:** who may invite/add/remove users, tenant and target-role conditions, how to prevent self-escalation.
+6. **Write SQL or TypeScript** resolving direct membership and group grants within the same tenant; verify the course from the source-of-truth.
+7. **Design caching:** keys containing subject/action/resource/tenant/revision; how to avoid using a stale Permit when An leaves the group?
+8. **Write at least eight test cases:** direct permission, via group, pending invite, revoked, wrong tenant, published course, group cycle, PIP timeout.
+9. **Design auditing:** actor, relationship path, resource, tenant, policy/graph revision, decision, and outcome.
 
-### Câu hỏi tự đánh giá
+### Self-check question
 
-**Tình huống:** An thuộc tenant A và nhóm `edit-A`. Nhóm này có editor grant trên course 42. An thử sửa course 43 cùng tenant A, nhưng nhóm `edit-A` **không có grant** trên course 43. API chỉ kiểm tra An là “member của một nhóm trong tenant A” và cho phép sửa course 43.
+**Scenario:** An belongs to tenant A and group `edit-A`. This group has an editor grant on course 42. An attempts to edit course 43 in the same tenant A, yet group `edit-A` **has no grant** on course 43. The API only checks whether An is "a member of a group in tenant A" and allows editing course 43.
 
-**Đáp án:** Đây là lỗi authorization ở **quan hệ cấp đối tượng**. Membership tenant/nhóm không tự mở mọi course. PEP/PDP phải kiểm tra **đường quan hệ cụ thể từ An qua group được cấp relation editor trên course 43**, cùng tenant và trạng thái. Vì đường đó không tồn tại theo policy minh họa, phải `Deny`.
+**Answer:** This is an **object-level relationship** authorization bug. Tenant/group membership does not automatically unlock every course. The PEP/PDP must verify **the specific relationship path from An through a group granted the editor relation on course 43**, along with tenant and state. Because that path does not exist under the illustrative policy, it must `Deny`.
 
-## Ghi nhớ
+## Key takeaways
 
-**Member relationship** mô tả việc user/workload thuộc tenant, group hoặc tập đối tượng và có thể được sử dụng để suy ra quyền theo **những đường quan hệ được policy định nghĩa**. Đây là nền tảng của **ReBAC**, nhưng quan hệ `member` **không tự đồng nghĩa owner, editor, admin hoặc Permit**.
+**Member relationship** describes that a user/workload belongs to a tenant, group, or collection of objects and can be used to derive permissions along **relationship paths defined by policy**. It is the foundation of **ReBAC**, yet a `member` relation **does not automatically imply owner, editor, admin, or Permit**.
 
-Hệ thống cần kiểm soát **nguồn tin cậy, tenant scope, trạng thái active, group userset, quan hệ trực tiếp/gián tiếp, quyền cấp/xóa cạnh, graph version và thu hồi**. RBAC và ABAC vẫn bổ sung role, action, trạng thái và ngữ cảnh; **PIP cung cấp quan hệ, PDP quyết định, PEP bảo vệ đường đọc/ghi**, với transaction guard chống TOCTOU, fail closed, audit và kiểm thử object/tenant. Chỉ khi chứng minh đúng **subject–action–resource–context và đường membership có hiệu lực**, một quyền quan hệ mới đáng được thực thi.
+Systems must control **trusted sources, tenant scope, active status, group usersets, direct/indirect relations, edge grant/delete permissions, graph versions, and revocations**. RBAC and ABAC continue to supply roles, actions, states, and context; **the PIP provides relationships, the PDP decides, and the PEP protects read/write paths**, with transaction guards against TOCTOU, fail-closed handling, auditing, and object/tenant testing. Only when the exact **subject–action–resource–context and active membership path** are proven is a relationship-based permission worthy of execution.

@@ -1,56 +1,56 @@
-# Dự án thực hành: Thêm MFA vào vòng đời danh tính IAM
+# Hands-on Project: Adding MFA to the IAM Identity Lifecycle
 
-> **Chương:** Dự án thực hành  
-> **Đề bài:** Thêm MFA (Multi-Factor Authentication)  
+> **Chapter:** Hands-on Project  
+> **Topic:** Adding MFA (Multi-Factor Authentication)  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Bối cảnh:** Quản lý vòng đời danh tính theo Joiner–Mover–Leaver, từ xác minh nhân sự, tạo tài khoản và cấp quyền đến rà soát, thay đổi vai trò và thu hồi truy cập; tích hợp IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán để giảm quyền truy cập tồn dư.  
-> **Hình thức:** Lab cục bộ với Python 3.10+ và SQLite; không cần hệ thống IdP thật.  
-> **Thời lượng gợi ý:** 120–180 phút.
+> **Context:** Identity lifecycle management following Joiner–Mover–Leaver, from HR verification, account creation, and permission assignment to review, role changes, and access revocation; integrating IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing to reduce residual access.  
+> **Format:** Local lab with Python 3.10+ and SQLite; no real IdP system required.  
+> **Suggested Duration:** 120–180 minutes.
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Một công ty đã có Identity Provider (IdP) cho đăng nhập Single Sign-On (SSO), đồng bộ danh tính qua SCIM và phân quyền dựa trên vai trò (RBAC). Nhưng người dùng quản trị IAM và người phê duyệt hóa đơn vẫn chỉ dựa vào một yếu tố đăng nhập. Nếu mật khẩu bị lộ, một kẻ xấu có thể cố gắng sử dụng tài khoản có quyền nhạy cảm.
+A company already has an Identity Provider (IdP) for Single Sign-On (SSO), identity synchronization via SCIM, and Role-Based Access Control (RBAC). However, IAM administrators and invoice approvers still rely on a single login factor. If a password is compromised, an attacker can attempt to misuse accounts holding sensitive privileges.
 
-Nhiệm vụ của bạn là thiết kế và thực hành **bổ sung MFA** vào luồng xác thực và ủy quyền, gắn với trạng thái vòng đời Joiner–Mover–Leaver. Không chỉ yêu cầu nhập một mã OTP: hệ thống còn phải quản lý quá trình đăng ký yếu tố thứ hai (*enrollment*), xác minh quyền sở hữu, thời hạn xác thực, chống phát lại mã, giới hạn thử sai, xử lý khôi phục và chấm dứt phiên khi quyền hoặc trạng thái danh tính thay đổi.
+Your task is to design and practice **adding MFA** into authentication and authorization flows, tied to Joiner–Mover–Leaver lifecycle states. It is not just about prompting for an OTP code: the system must also manage second-factor *enrollment*, proof of possession, authentication freshness, replay protection, brute-force rate limiting, recovery handling, and session invalidation when permissions or identity state change.
 
-Trong bài này, một dịch vụ xác thực **giả lập** sử dụng mã TOTP sáu chữ số. Người học chạy chương trình cục bộ để quan sát chính sách. Điều kiện xác thực yếu tố thứ nhất được giả lập bằng cờ `--primary-ok` do người học điều khiển; **không có mật khẩu thật, IdP thật hay mức bảo đảm MFA thật**. Tùy chọn xuất mã TOTP từ chính cơ sở dữ liệu cũng chỉ phục vụ minh họa và phải loại bỏ hoàn toàn khi triển khai thực tế.
+In this lab, a **mock** authentication service uses six-digit TOTP codes. Learners run the program locally to observe policy behavior. First-factor authentication is simulated via the learner-controlled `--primary-ok` flag; **there are no real passwords, real IdP, or real MFA assurance**. The option to print TOTP codes directly from the database is also purely educational and must be completely removed in production.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Sau dự án, bạn có thể:
+After completing this project, you will be able to:
 
-1. Phân biệt **xác thực** (authentication), **ủy quyền** (authorization), **cấp phát account** (SCIM provisioning), **SSO** và trạng thái lifecycle của identity.
-2. Giải thích tại sao MFA là **nhiều yếu tố độc lập** (ví dụ mật khẩu + khóa bảo mật) và tại sao hai mật khẩu hoặc mật khẩu + câu hỏi bí mật thường không đáp ứng ý nghĩa hai yếu tố mạnh.
-3. Triển khai mô phỏng **đăng ký và xác minh TOTP**; hiểu `otpauth` URI, bí mật dùng chung, bước 30 giây và sai lệch thời gian.
-4. Chặn **replay TOTP**, giới hạn lần thử, khóa tạm thời và không cho tái sử dụng mã khôi phục.
-5. Áp dụng **step-up MFA** cho các quyền RBAC nhạy cảm kết hợp điều kiện ABAC (tenant, trạng thái identity, thời điểm hiệu lực và người sở hữu tài nguyên).
-6. Mô tả cách đặt chính sách trong IdP/SSO thật, ưu tiên **WebAuthn/FIDO2 hoặc passkey chống phishing** cho quản trị viên và thao tác rủi ro cao.
-7. Xử lý việc đăng ký, khôi phục, thay đổi yếu tố và vô hiệu hóa phiên khi Mover/Leaver, đồng thời duy trì audit và access review.
+1. Distinguish **authentication**, **authorization**, **account provisioning** (SCIM provisioning), **SSO**, and identity lifecycle states.
+2. Explain why MFA requires **multiple independent factors** (e.g., password + security key) and why two passwords or a password + security question generally fail to meet strong two-factor requirements.
+3. Implement simulated **TOTP enrollment and verification**; understand `otpauth` URIs, shared secrets, 30-second time steps, and clock skew.
+4. Block **TOTP replay**, enforce attempt limits, apply temporary lockouts, and prevent recovery code reuse.
+5. Enforce **step-up MFA** for sensitive RBAC permissions combined with ABAC conditions (tenant, identity state, effective date, and resource owner).
+6. Describe how to configure policies in a real IdP/SSO, prioritizing **phishing-resistant WebAuthn/FIDO2 or passkeys** for administrators and high-risk operations.
+7. Handle factor enrollment, recovery, rotation, and session invalidation during Mover/Leaver while maintaining auditing and access reviews.
 
-## 2. Mô hình đe dọa và lựa chọn yếu tố
+## 2. Threat Model and Factor Selection
 
-MFA làm giảm nguy cơ khi một yếu tố bị lộ, nhưng mức bảo vệ phụ thuộc vào loại yếu tố, cách phục hồi và nơi xác minh.
+MFA reduces risk when a single factor is compromised, but actual protection depends on factor type, recovery paths, and where verification occurs.
 
-| Phương thức | Loại yếu tố | Ưu điểm | Rủi ro / hạn chế |
+| Method | Factor Type | Advantages | Risks / Limitations |
 |---|---|---|---|
-| Mật khẩu | Điều biết (*knowledge*) | Phổ biến | Dễ bị phishing, reuse, credential stuffing |
-| TOTP trong ứng dụng xác thực | Thiết bị/bí mật sở hữu (*possession*) | Chạy ngoại tuyến, tích hợp đơn giản | Có thể bị phishing hoặc mã bị chuyển tiếp, lộ seed, sai lệch đồng hồ |
-| WebAuthn/FIDO2 / passkey | Khóa mật mã, kiểm chứng tên miền (*possession*, có thể có user verification) | Chống phishing tốt hơn, không chia sẻ seed TOTP | Cần hỗ trợ của IdP, ứng dụng và quy trình đăng ký/khôi phục |
-| SMS OTP | Quyền kiểm soát số điện thoại | Dễ triển khai với một số đối tượng | SIM swap, số bị chiếm, chuyển tiếp, phụ thuộc nhà mạng |
-| Recovery code | Mã dự phòng một lần | Giúp khôi phục khi mất authenticator | Mã bị lộ có thể tạo đường vòng yếu hơn MFA thông thường |
+| Password | Something you know (*knowledge*) | Ubiquitous | Vulnerable to phishing, reuse, credential stuffing |
+| TOTP in authenticator app | Possessed device/secret (*possession*) | Works offline, simple integration | Vulnerable to phishing or real-time code relaying, seed exposure, clock skew |
+| WebAuthn/FIDO2 / passkey | Cryptographic key, domain-bound (*possession*, optional user verification) | Strong phishing resistance, no shared TOTP seed | Requires IdP/app support and enrollment/recovery processes |
+| SMS OTP | Control of phone number | Easy rollout for some audiences | SIM swap, number hijacking, forwarding, carrier dependency |
+| Recovery code | One-time backup code | Enables recovery if authenticator is lost | Leaked codes create a weaker bypass than standard MFA |
 
-**Lựa chọn cho dự án:** TOTP giúp học rõ nguyên lý tạo/xác minh mã và các kiểm soát vận hành. Với ứng dụng production, đặc biệt là quyền admin, nên đánh giá dùng **MFA chống phishing (WebAuthn/FIDO2)** và thiết lập chính sách không hạ mức bảo đảm bằng phương án khôi phục dễ bị tấn công.
+**Choice for this project:** TOTP clearly teaches code generation/verification principles and operational controls. For production applications—especially admin privileges—evaluate **phishing-resistant MFA (WebAuthn/FIDO2)** and configure policies so assurance cannot be downgraded via weak recovery paths.
 
-### Phân tách MFA với các thành phần IAM
+### Separating MFA from Other IAM Components
 
 ```mermaid
 flowchart TD
-  HR["HR đã xác minh Joiner"] --> IAM["Identity lifecycle registry"]
-  IAM -->|"Provision User/Group qua SCIM"| IDP["IdP"]
-  USER["Người dùng"] -->|"Yếu tố thứ nhất"| IDP
+  HR["HR-verified Joiner"] --> IAM["Identity lifecycle registry"]
+  IAM -->|"Provision User/Group via SCIM"| IDP["IdP"]
+  USER["User"] -->|"First factor"| IDP
   USER -->|"MFA: WebAuthn/TOTP"| IDP
-  IDP -->|"OIDC/SAML + phiên đã xác minh"| APP["Ứng dụng"]
-  IAM -->|"Role, trạng thái, tenant"| PDP["Policy Decision Point"]
+  IDP -->|"OIDC/SAML + verified session"| APP["Application"]
+  IAM -->|"Role, state, tenant"| PDP["Policy Decision Point"]
   APP --> PDP
   PDP -->|"ALLOW / DENY"| APP
   AUD["Audit / Access review"] --> IAM
@@ -58,92 +58,92 @@ flowchart TD
   APP --> AUD
 ```
 
-- **SCIM** đồng bộ tài khoản và nhóm; không tự xác minh người dùng đang cầm thiết bị MFA.
-- **SSO** giúp tái sử dụng kết quả đăng nhập đã được IdP xác thực; ứng dụng phải kiểm tra token/assertion đúng issuer, audience, chữ ký, hạn sử dụng và mức xác thực.
-- **RBAC** quyết định vai trò có loại quyền nào; **ABAC** áp thêm trạng thái identity, tenant, mức bảo đảm đăng nhập, tuổi MFA và thuộc tính tài nguyên.
-- **Joiner** phải đăng ký MFA qua bootstrap an toàn; **Mover** có thể cần step-up khi nhận quyền mới; **Leaver** phải khóa đăng nhập, phiên và yếu tố xác thực thích hợp.
-- **Tài khoản dịch vụ** không dùng TOTP của nhân viên để xác thực tự động; dùng workload identity, khóa/credential có owner, scope, hạn sử dụng và rotation.
+- **SCIM** synchronizes accounts and groups; it does not verify that the user physically holds an MFA device.
+- **SSO** reuses login results authenticated by the IdP; applications must verify token/assertion issuer, audience, signature, expiration, and authentication level.
+- **RBAC** determines what permissions a role holds; **ABAC** adds identity state, tenant, login assurance, MFA age, and resource attributes.
+- **Joiner** must enroll MFA via a secure bootstrap; **Mover** may require step-up when gaining new privileges; **Leaver** must lock login, sessions, and relevant authentication factors.
+- **Service accounts** do not use employee TOTP for automated authentication; use workload identities or keys/credentials with an owner, scope, expiration, and rotation.
 
-## 3. Luồng nghiệp vụ cần thực hiện
+## 3. Business Flows to Implement
 
-### 3.1. Đăng ký và kích hoạt MFA
+### 3.1. Enrolling and Activating MFA
 
 ```mermaid
 flowchart TD
-  A["Phiên đã qua yếu tố thứ nhất (mô phỏng)"] --> B{"Identity ACTIVE, đến ngày hiệu lực?"}
-  B -- "Không" --> X["DENY"]
-  B -- "Có" --> C["Sinh seed TOTP ngẫu nhiên"]
-  C --> D["Hiển thị seed/otpauth một lần để đăng ký"]
-  D --> E["Người dùng nhập mã TOTP"]
-  E --> F{"Mã đúng và chưa được dùng?"}
-  F -- "Không" --> G["Tăng thất bại, khóa tạm khi vượt ngưỡng"]
+  A["Session past first factor (simulated)"] --> B{"Identity ACTIVE, start date reached?"}
+  B -- "No" --> X["DENY"]
+  B -- "Yes" --> C["Generate random TOTP seed"]
+  C --> D["Display seed/otpauth once for enrollment"]
+  D --> E["User enters TOTP code"]
+  E --> F{"Valid and unused code?"}
+  F -- "No" --> G["Increment failures, temporary lock on threshold"]
   G --> E
-  F -- "Có" --> H["Kích hoạt MFA và tạo recovery codes một lần"]
-  H --> I["Audit: MFA_ENROLLED, không ghi seed/mã"]
+  F -- "Yes" --> H["Enable MFA and generate one-time recovery codes"]
+  H --> I["Audit: MFA_ENROLLED, do not log seed/codes"]
 ```
 
-Không nên coi “đã sinh seed” là “đã đăng ký MFA thành công”. Chỉ kích hoạt sau khi người dùng chứng minh đang kiểm soát authenticator bằng một mã hợp lệ. Trong production, đăng ký và thay thế yếu tố phải đi qua một phiên đáng tin cậy, bước xác thực mạnh phù hợp và thông báo bảo mật.
+Never treat "seed generated" as "MFA enrolled." Activate only after the user proves possession of the authenticator with a valid code. In production, factor enrollment and replacement must pass through a trusted session, appropriate strong authentication, and security notifications.
 
-### 3.2. Step-up MFA khi thao tác nhạy cảm
+### 3.2. Step-Up MFA for Sensitive Operations
 
 ```mermaid
 flowchart LR
-  LOGIN["Xác thực yếu tố đầu tiên"] --> SESSION["Session có mã ngẫu nhiên"]
-  SESSION --> AUTHZ["Yêu cầu truy cập"]
-  AUTHZ --> POLICY{"Có quyền RBAC + đúng tenant?"}
-  POLICY -- "Không" --> DENY["DENY"]
-  POLICY -- "Có" --> NEED{"Hành động cần MFA mới?"}
-  NEED -- "Không" --> ALLOW["ALLOW"]
-  NEED -- "Có" --> MFA{"Đã MFA gần đây và hợp lệ?"}
-  MFA -- "Không" --> STEPUP["Yêu cầu step-up TOTP/WebAuthn"]
+  LOGIN["First-factor authentication"] --> SESSION["Session with random token"]
+  SESSION --> AUTHZ["Access request"]
+  AUTHZ --> POLICY{"Has RBAC permission + right tenant?"}
+  POLICY -- "No" --> DENY["DENY"]
+  POLICY -- "Yes" --> NEED{"Action needs fresh MFA?"}
+  NEED -- "No" --> ALLOW["ALLOW"]
+  NEED -- "Yes" --> MFA{"Recent and valid MFA?"}
+  MFA -- "No" --> STEPUP["Prompt step-up TOTP/WebAuthn"]
   STEPUP --> AUTHZ
-  MFA -- "Có" --> ALLOW
+  MFA -- "Yes" --> ALLOW
 ```
 
-Ví dụ: xem cổng nhân viên cần phiên đã đăng nhập, nhưng thực hiện `iam:grant` hoặc `invoice:approve` phải có dấu thời gian MFA còn trong cửa sổ 5 phút. Một cờ `mfa=true` do frontend tự gửi không đủ. Trong production, ứng dụng phải dựa vào phiên server-side hoặc claim `amr`/`acr` và `auth_time` đã kiểm tra từ IdP, đồng thời ràng buộc các claim với session và chính sách hiện hành.
+For example, viewing the employee portal requires a logged-in session, whereas executing `iam:grant` or `invoice:approve` requires an MFA timestamp within a 5-minute window. A client-sent `mfa=true` flag is insufficient. In production, applications must rely on server-side sessions or verified `amr`/`acr` and `auth_time` claims from the IdP, binding those claims to the session and current policy.
 
-### 3.3. Các quy tắc bảo mật cho lab
+### 3.3. Security Rules for the Lab
 
-| Hạng mục | Chính sách trong bài |
+| Item | Policy in This Lab |
 |---|---|
-| Kết quả yếu tố thứ nhất | Giả lập bằng `--primary-ok`, chỉ dùng cục bộ |
-| TOTP | 6 chữ số, chu kỳ 30 giây, HMAC-SHA1 theo cơ chế RFC 6238 |
-| Sai lệch thời gian | Chấp nhận bước hiện tại và ±1 bước, có kiểm soát |
-| Chống dùng lại | Lưu `last_step`, từ chối mọi mã ở bước đã dùng hoặc cũ hơn |
-| Thử sai | Tối đa 5 lần liên tiếp; khóa tạm thời 5 phút |
-| Phiên | Token ngẫu nhiên, lưu hash; hiệu lực tối đa 30 phút |
-| Step-up | MFA được xác minh trong 5 phút gần nhất |
-| Recovery | Mã dự phòng ngẫu nhiên 128 bit, lưu hash, dùng một lần |
-| Quyền | `employee` xem portal; `iam_operator` được yêu cầu cấp role; `finance_approver` được yêu cầu phê duyệt hóa đơn |
-| Tenant / lifecycle | Chỉ ACTIVE, đã đến ngày bắt đầu, đúng tenant |
-| Leaver/Mover | Thu hồi phiên và tăng version xác thực khi trạng thái/quyền thay đổi |
+| First-factor result | Simulated via `--primary-ok`, local use only |
+| TOTP | 6 digits, 30-second period, HMAC-SHA1 per RFC 6238 |
+| Clock skew | Accepts current step and ±1 adjacent step, controlled |
+| Replay prevention | Stores `last_step`, rejects any code from a used or older step |
+| Failed attempts | Max 5 consecutive attempts; 5-minute temporary lock |
+| Session | Random token, stored hashed; max 30-minute lifetime |
+| Step-up | MFA verified within the last 5 minutes |
+| Recovery | Random 128-bit backup codes, stored hashed, single-use |
+| Permissions | `employee` views portal; `iam_operator` may request role grants; `finance_approver` may request invoice approvals |
+| Tenant / lifecycle | ACTIVE only, start date reached, matching tenant |
+| Leaver/Mover | Revoke sessions and increment auth version on state/role change |
 
-**Giới hạn quan trọng:** TOTP HMAC-SHA1 vẫn được dùng trong nhiều triển khai tương thích với chuẩn TOTP; không nên hiểu điều đó là TOTP chống phishing. Lab lưu seed ở SQLite dạng rõ để dễ quan sát; production phải bảo vệ seed bằng mã hóa/quản lý khóa và giới hạn truy cập, không xuất seed cho máy khách sau đăng ký. Lệnh `demo-code` là lối tắt dành riêng cho giáo dục, không có trong hệ thống xác thực thật.
+**Important limitation:** TOTP HMAC-SHA1 remains common in standards-compliant deployments; do not mistake that for phishing-resistant MFA. The lab stores seeds in plaintext in SQLite for visibility; production must protect seeds via encryption/key management and restricted access, never exposing seeds to clients post-enrollment. The `demo-code` command is an educational shortcut absent from real authentication systems.
 
-## 4. Chuẩn bị
+## 4. Preparation
 
-Cài Python 3.10 hoặc mới hơn. Dự án dùng duy nhất thư viện chuẩn, không gửi HTTP, email hoặc SMS. Tạo thư mục làm việc:
+Install Python 3.10 or newer. The project uses only the standard library and sends no HTTP, email, or SMS traffic. Create a working directory:
 
 ```text
 iam-mfa-lab/
 ├── mfa_lab.py
-└── mfa-lab.sqlite        # tự tạo sau lệnh init
+└── mfa-lab.sqlite        # auto-created after init
 ```
 
-Hồ sơ mẫu do lệnh `init` tạo ra:
+Sample profiles created by `init`:
 
-| Subject | Tenant | Role | Trạng thái | Trường hợp |
+| Subject | Tenant | Role | State | Scenario |
 |---|---|---|---|---|
-| `sub-000101` | tenant-a | employee | ACTIVE | Xem cổng nhân viên |
-| `sub-000102` | tenant-a | iam_operator | ACTIVE | Cấp quyền IAM, cần MFA |
-| `sub-000103` | tenant-b | finance_approver | ACTIVE | Phê duyệt hóa đơn, cần MFA |
-| `sub-000104` | tenant-a | employee | PENDING_START | Nhân sự chưa đến ngày làm việc |
-| `sub-000105` | tenant-a | employee | DISABLED | Nhân sự Leaver |
-| `sub-000106` | tenant-b | employee | ACTIVE | Người tạo hóa đơn trong tenant-b |
+| `sub-000101` | tenant-a | employee | ACTIVE | View employee portal |
+| `sub-000102` | tenant-a | iam_operator | ACTIVE | Grant IAM roles, requires MFA |
+| `sub-000103` | tenant-b | finance_approver | ACTIVE | Approve invoices, requires MFA |
+| `sub-000104` | tenant-a | employee | PENDING_START | Employee before start date |
+| `sub-000105` | tenant-a | employee | DISABLED | Leaver employee |
+| `sub-000106` | tenant-b | employee | ACTIVE | Invoice creator in tenant-b |
 
-## 5. Cài đặt hệ thống MFA mô phỏng
+## 5. Implementing the Simulated MFA System
 
-Tạo file `mfa_lab.py` với mã bên dưới. Các chức năng `lab-move`, `lab-disable`, `demo-code` chỉ dùng để thao tác môi trường mô phỏng, không phải endpoint production.
+Create `mfa_lab.py` with the code below. The `lab-move`, `lab-disable`, and `demo-code` commands exist solely to manipulate the simulated environment and are not production endpoints.
 
 ```python
 import argparse
@@ -256,7 +256,7 @@ def token_digest(token):
 
 
 def recovery_digest(subject, code):
-    # 128-bit code có entropy cao; digest không chứa plaintext.
+    # High-entropy 128-bit code; digest contains no plaintext.
     raw = (subject + ":" + code.strip().lower()).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
@@ -292,7 +292,7 @@ def totp_for_step(secret_b32, step):
 
 
 def register_failure(conn, user, now):
-    # Sau khi thời hạn khóa đã qua, bắt đầu lại bộ đếm.
+    # Reset counter once lock expiration has passed.
     previous = 0 if now >= user["lock_until"] and user["lock_until"] else user["failures"]
     failures = previous + 1
     lock_until = now + LOCK_SECONDS if failures >= MAX_FAILURES else 0
@@ -304,7 +304,7 @@ def register_failure(conn, user, now):
 
 
 def verify_totp(conn, user, code, now):
-    """Trả (bool, reason). Lưu chống replay và rate limit trong DB."""
+    """Return (bool, reason). Persists replay protection and rate limit in DB."""
     if now < user["lock_until"]:
         return False, "TEMPORARILY_LOCKED"
     if not user["mfa_secret"] or not re.fullmatch(r"[0-9]{6}", code):
@@ -342,7 +342,7 @@ def init(conn):
 
 
 def login(conn, subject, primary_ok):
-    # Chỉ mô phỏng kết quả xác thực yếu tố thứ nhất của IdP.
+    # Only simulates the IdP's first-factor authentication result.
     if not primary_ok:
         raise ValueError("PRIMARY_AUTH_REQUIRED")
     now = clock()
@@ -360,7 +360,7 @@ def login(conn, subject, primary_ok):
         )
         audit(conn, "PRIMARY_LOGIN_MOCK", subject, "session_created")
     print("SESSION_TOKEN: " + token)
-    print("PRIMARY_ONLY: MFA step-up chưa được xác minh")
+    print("PRIMARY_ONLY: MFA step-up not yet verified")
 
 
 def enroll(conn, token):
@@ -383,11 +383,11 @@ def enroll(conn, token):
     })
     print("DEMO_SECRET_ONCE: " + secret)
     print("OTPAUTH_URI: otpauth://totp/" + label + "?" + query)
-    print("PENDING_CONFIRMATION: cần mã hợp lệ để kích hoạt MFA")
+    print("PENDING_CONFIRMATION: valid code required to activate MFA")
 
 
 def demo_code(conn, subject):
-    # TUYỆT ĐỐI KHÔNG triển khai lệnh này ở production.
+    # NEVER deploy this command in production.
     person = user_by_id(conn, subject)
     if not person["mfa_secret"]:
         raise ValueError("TOTP_NOT_ENROLLED")
@@ -425,11 +425,11 @@ def confirm(conn, token, code):
     if not valid:
         print("MFA_CONFIRM_DENIED: " + reason)
         return
-    print("MFA_CONFIRMED: TOTP đã kích hoạt")
+    print("MFA_CONFIRMED: TOTP activated")
     print("BACKUP_CODES_DISPLAY_ONCE:")
     for backup in codes:
         print(backup)
-    print("Cất mã dự phòng ở nơi bảo mật, không đưa vào audit hoặc git")
+    print("Store backup codes securely; do not place in audit logs or git")
 
 
 
@@ -452,7 +452,7 @@ def stepup(conn, token, code):
 
 
 def recover(conn, token, code):
-    """Sử dụng mã khôi phục + phiên primary, sau đó thu hồi MFA và session."""
+    """Use recovery code + primary session, then revoke MFA and sessions."""
     now = clock()
     _, person = live_session(conn, token, now)
     if not person["mfa_enabled"]:
@@ -474,8 +474,8 @@ def recover(conn, token, code):
             reason = register_failure(conn, person, now)
             audit(conn, "RECOVERY_DENIED", person["subject"], reason)
         else:
-            # Không hạ quyền bằng recovery: thu hồi mọi phiên, xóa yếu tố
-            # và bắt buộc đăng ký yếu tố mới với primary mới.
+            # Do not downgrade privileges on recovery: revoke all sessions, clear factor,
+            # and force re-enrollment with a fresh primary session.
             conn.execute(
                 """UPDATE users SET mfa_secret=NULL, mfa_enabled=0,
                    last_step=-1, failures=0, lock_until=0,
@@ -495,7 +495,7 @@ def recover(conn, token, code):
     if not found:
         print("RECOVERY_DENIED: " + reason)
     else:
-        print("RECOVERY_RESET_OK: đăng nhập lại và đăng ký MFA mới")
+        print("RECOVERY_RESET_OK: log in again and enroll new MFA")
 
 
 def authorize(conn, token, permission, resource_tenant, owner, target):
@@ -574,7 +574,7 @@ def inspect(conn, subject):
 
 
 def lab_move(conn, subject, new_role):
-    # Giả lập Mover đã được HR phê duyệt; KHÔNG có authorization thực.
+    # Simulates HR-approved Mover; NO real authorization checks.
     user = user_by_id(conn, subject)
     if not is_active(user, clock()):
         raise ValueError("ONLY_ACTIVE_USERS_CAN_MOVE")
@@ -592,7 +592,7 @@ def lab_move(conn, subject, new_role):
 
 
 def lab_disable(conn, subject):
-    # Giả lập Leaver từ nguồn HR: hủy phiên, MFA seed và backup codes.
+    # Simulates HR Leaver: destroys sessions, MFA seed, and backup codes.
     user = user_by_id(conn, subject)
     if user["state"] == "DISABLED":
         print("ALREADY_DISABLED")
@@ -628,7 +628,7 @@ def main():
     p = sub.add_parser("login")
     p.add_argument("subject")
     p.add_argument("--primary-ok", action="store_true",
-                   help="Giả lập kết quả primary authentication của IdP")
+                   help="Simulates IdP primary authentication result")
     p = sub.add_parser("enroll")
     p.add_argument("--session", required=True)
     p = sub.add_parser("demo-code")
@@ -700,21 +700,21 @@ if __name__ == "__main__":
         sys.exit(2)
 ```
 
-### Những điều cần hiểu từ mã nguồn
+### Key Takeaways from the Source Code
 
-- TOTP sinh từ bí mật chung và bộ đếm thời gian: `HMAC(secret, counter)` → dynamic truncation → 6 chữ số. Các bước thời gian gần nhau được xem xét vì đồng hồ có thể lệch, nhưng `last_step` ngăn dùng lại mã đã chấp nhận.
-- `token_urlsafe(32)` tạo token phiên ngẫu nhiên, database chỉ lưu SHA-256 của token; không dùng email hoặc subject làm token.
-- Phiên chứa `mfa_at` do **server** ghi sau xác minh, cho phép phân biệt primary login với step-up MFA mới. Quyền nhạy cảm cần `mfa_at` còn trong 5 phút.
-- Thay role hoặc vô hiệu hóa identity tăng `auth_version` và xóa session. Các phiên được phát trước thay đổi không còn được sử dụng dù còn thời hạn.
-- `recovery_codes` chỉ lưu hash của các mã dự phòng ngẫu nhiên dài. Dùng mã khôi phục trong lab để **reset MFA và thu hồi toàn bộ phiên**, bắt buộc đăng ký lại yếu tố mới; mã cũ không dùng lại được.
-- Không có endpoint cho người dùng tự gán role, tự đổi tenant hoặc tự đánh dấu trạng thái ACTIVE. Hai lệnh `lab-move` và `lab-disable` là đường thao tác trực tiếp để **kiểm thử riêng trên máy cá nhân**.
+- TOTP is generated from a shared secret and time counter: `HMAC(secret, counter)` → dynamic truncation → 6 digits. Adjacent time steps are accepted for clock skew, while `last_step` blocks reuse of an already accepted code.
+- `token_urlsafe(32)` generates a random session token; the database stores only the SHA-256 digest of the token, never using email or subject as a token.
+- Sessions store `mfa_at` written by the **server** upon verification, distinguishing primary login from fresh step-up MFA. Sensitive permissions require `mfa_at` within 5 minutes.
+- Changing roles or disabling an identity increments `auth_version` and deletes sessions. Sessions issued prior to the change become unusable even if unexpired.
+- `recovery_codes` stores only hashes of long random backup codes. Using a recovery code in the lab **resets MFA and revokes all sessions**, forcing re-enrollment of a new factor; old codes cannot be reused.
+- There is no endpoint for users to self-assign roles, switch tenants, or mark themselves ACTIVE. `lab-move` and `lab-disable` are direct hooks solely for **local individual testing**.
 
 
-## 6. Chạy lab: đăng ký và kích hoạt MFA
+## 6. Running the Lab: Enrolling and Activating MFA
 
-Các lệnh dưới đây chạy trong thư mục `iam-mfa-lab`, trên dữ liệu giả. Mã session và TOTP thay đổi giữa các lần chạy, vì vậy hãy sao chép giá trị thực tế thay cho các placeholder.
+Run the commands below inside `iam-mfa-lab` using dummy data. Session tokens and TOTP codes change between runs, so replace placeholders with actual generated values.
 
-### 6.1. Khởi tạo và tạo phiên yếu tố thứ nhất
+### 6.1. Initializing and Creating a First-Factor Session
 
 ```bash
 python mfa_lab.py init
@@ -722,92 +722,92 @@ python mfa_lab.py inspect sub-000102
 python mfa_lab.py login sub-000102 --primary-ok
 ```
 
-Lệnh `init` tạo sáu subject mẫu. Lệnh `inspect` hiển thị `mfa_enabled: false` và không hiển thị seed hay recovery code. Lệnh `login` in:
+`init` creates six sample subjects. `inspect` shows `mfa_enabled: false` and displays no seed or recovery codes. `login` prints:
 
 ```text
-SESSION_TOKEN: <một-chuỗi-ngẫu-nhiên>
-PRIMARY_ONLY: MFA step-up chưa được xác minh
+SESSION_TOKEN: <a-random-string>
+PRIMARY_ONLY: MFA step-up not yet verified
 ```
 
-Hãy lưu token vào clipboard an toàn chỉ trong bài lab. Sau đây gọi token đó là `TOKEN_A`; trong dòng lệnh, thay `TOKEN_A` bằng chuỗi thực tế, **không gõ nguyên chữ TOKEN_A**. Token này đại diện cho một phiên đã qua yếu tố thứ nhất **trong mô phỏng**. Trên hệ thống thật, phía server/IdP phải xác minh mật khẩu, passkey hoặc phương thức primary auth; không dùng một cờ tự khai như `--primary-ok`.
+Save the token in a safe clipboard for the lab only. Hereafter refer to it as `TOKEN_A`; in commands, replace `TOKEN_A` with the actual string—**do not type the literal text TOKEN_A**. This token represents a session that passed first-factor auth **in the simulation**. In a real system, the server/IdP must verify a password, passkey, or primary auth method rather than trusting a self-declared flag like `--primary-ok`.
 
-Ngay lúc này, operator đã có role `iam_operator` nhưng **chưa được phép thực hiện thao tác nhạy cảm**:
+Right now, the operator holds the `iam_operator` role but **is not yet permitted to perform sensitive operations**:
 
 ```bash
 python mfa_lab.py check --session TOKEN_A --permission iam:grant --tenant tenant-a --target sub-000101
 ```
 
-Kết quả bắt buộc:
+Required result:
 
 ```text
 POLICY_DENY: FRESH_MFA_REQUIRED
 ```
 
-Điều này chứng minh RBAC cho phép loại quyền nhưng ABAC/MFA chặn thao tác khi chưa đủ assurance.
+This proves RBAC allows the permission type, while ABAC/MFA blocks the action until sufficient assurance is present.
 
-### 6.2. Đăng ký TOTP
+### 6.2. Enrolling TOTP
 
 ```bash
 python mfa_lab.py enroll --session TOKEN_A
 ```
 
-Chương trình in `DEMO_SECRET_ONCE` và một `otpauth://` URI. Với một ứng dụng authenticator hỗ trợ nhập secret thủ công, bạn có thể thêm account lab bằng seed đó. Không chụp seed vào báo cáo, không commit vào Git và không chia sẻ với người khác. Nếu không dùng điện thoại, lab có công cụ tạo mã chỉ dành cho thử nghiệm:
+The program prints `DEMO_SECRET_ONCE` and an `otpauth://` URI. With an authenticator app supporting manual secret entry, you can add the lab account using that seed. Do not screenshot the seed into reports, commit it to Git, or share it. If not using a phone, the lab provides a testing-only code generator:
 
 ```bash
 python mfa_lab.py demo-code sub-000102
 ```
 
-Lệnh in:
+It prints:
 
 ```text
 DEMO_ONLY_TOTP: 123456
 ```
 
-`123456` chỉ là ví dụ; mã thật sẽ khác và đổi sau mỗi khoảng 30 giây. **Lệnh `demo-code` trực tiếp đọc secret TOTP từ database, vì vậy không tạo bằng chứng về sở hữu yếu tố độc lập.** Nó chỉ giúp kiểm tra thuật toán trong lab. Một IdP thật không được có API cho người dùng truy xuất seed hoặc lấy mã TOTP sau khi enrollment.
+`123456` is an example only; actual codes differ and change every 30 seconds. **The `demo-code` command reads the TOTP secret directly from the database, so it provides no proof of independent factor possession.** It only verifies the algorithm in the lab. A real IdP must never expose an API for users to retrieve seeds or TOTP codes after enrollment.
 
-Dùng đúng sáu chữ số đang có:
+Use the current six digits:
 
 ```bash
 python mfa_lab.py confirm --session TOKEN_A --code 123456
 python mfa_lab.py inspect sub-000102
 ```
 
-Thay `123456` bằng mã vừa tạo. Nếu mã hết hạn đúng lúc nhập, hãy lấy mã mới và thử lại trong giới hạn rate limit. Khi hợp lệ, output báo `MFA_CONFIRMED`, in **5 mã dự phòng** một lần và `inspect` cho thấy `mfa_enabled: true`, `remaining_recovery_codes: 5`. Lưu mã dự phòng ở nơi riêng, bảo mật, không kèm bản chụp màn hình nộp bài.
+Replace `123456` with the generated code. If the code expires mid-entry, generate a fresh one and retry within the rate limit. When valid, output prints `MFA_CONFIRMED`, displays **5 backup codes** once, and `inspect` shows `mfa_enabled: true` and `remaining_recovery_codes: 5`. Store backup codes securely offline without including them in submission screenshots.
 
-Sau khi `confirm` thành công, chính phiên `TOKEN_A` được server đánh dấu đã qua MFA tại thời điểm đó. Bạn có thể truy cập chức năng nhạy cảm **trong cửa sổ 5 phút**:
+Once `confirm` succeeds, `TOKEN_A` itself is marked server-side as MFA-verified at that timestamp. You can access sensitive functions **within the 5-minute window**:
 
 ```bash
 python mfa_lab.py check --session TOKEN_A --permission iam:grant --tenant tenant-a --target sub-000101
 ```
 
-Mong đợi:
+Expected:
 
 ```text
 POLICY_ALLOW: POLICY_SATISFIED
 ```
 
-Kết quả này chỉ cho phép vào **workflow cấp quyền**. Nó chưa thực sự gán role cho ai; workflow thực tế vẫn phải xác thực loại role, phiếu phê duyệt, quyền hạn của operator, SoD và tác động trên ứng dụng.
+This result only permits entering the **role-granting workflow**. It has not actually assigned any role yet; a real workflow must still validate the role type, approval ticket, operator authority, SoD, and downstream impact.
 
-## 7. Kiểm thử step-up, chống replay và khóa tạm
+## 7. Testing Step-Up, Replay Protection, and Temporary Lockout
 
-### 7.1. Một phiên primary mới không tự có MFA
+### 7.1. A Fresh Primary Session Does Not Inherit MFA
 
-Sau khi đăng ký MFA, chạy:
+After enrolling MFA, run:
 
 ```bash
 python mfa_lab.py login sub-000102 --primary-ok
 ```
 
-Lưu token mới là `TOKEN_B`. Đây là phiên mới chỉ qua primary auth, nên:
+Save the new token as `TOKEN_B`. This is a new session with primary auth only, so:
 
 ```bash
 python mfa_lab.py check --session TOKEN_B --permission portal:view --tenant tenant-a
 python mfa_lab.py check --session TOKEN_B --permission iam:grant --tenant tenant-a --target sub-000101
 ```
 
-Kết quả lần lượt: `POLICY_ALLOW` đối với `portal:view` và `POLICY_DENY: FRESH_MFA_REQUIRED` đối với `iam:grant`. Trong production, doanh nghiệp có thể yêu cầu MFA ngay từ lúc đăng nhập cho toàn bộ nhân viên; lab này nhấn mạnh cơ chế **step-up** nên cho phép primary session truy cập tài nguyên ít nhạy cảm.
+Results in order: `POLICY_ALLOW` for `portal:view` and `POLICY_DENY: FRESH_MFA_REQUIRED` for `iam:grant`. In production, an enterprise might require MFA at login for all staff; this lab highlights **step-up** so primary sessions can access low-sensitivity resources.
 
-Lấy mã mới rồi step-up:
+Obtain a fresh code and step up:
 
 ```bash
 python mfa_lab.py demo-code sub-000102
@@ -815,66 +815,66 @@ python mfa_lab.py stepup --session TOKEN_B --code 654321
 python mfa_lab.py check --session TOKEN_B --permission iam:grant --tenant tenant-a --target sub-000101
 ```
 
-Thay `654321` bằng mã thực tế. Nếu mã vẫn thuộc khoảng thời gian đã dùng tại `confirm`, hệ thống trả `OTP_REPLAY`; hãy đợi tới khoảng thời gian TOTP tiếp theo và lấy mã mới, vì **mỗi time step chỉ được chấp nhận một lần cho account này**. Khi step-up hợp lệ, thao tác nhạy cảm được cho phép trong thời hạn chính sách.
+Replace `654321` with the actual code. If the code still falls in the time step used during `confirm`, the system returns `OTP_REPLAY`; wait until the next TOTP interval and fetch a new code, since **each time step is accepted only once per account**. Once step-up succeeds, the sensitive operation is allowed for the policy window.
 
-### 7.2. Dùng lại TOTP đã xác minh
+### 7.2. Reusing a Verified TOTP
 
-Ngay sau một lần `stepup` thành công, gửi lại **chính mã đó** với cùng token:
+Immediately after a successful `stepup`, resend **that exact code** with the same token:
 
 ```bash
 python mfa_lab.py stepup --session TOKEN_B --code 654321
 ```
 
-Mong đợi: `MFA_STEPUP_DENIED: OTP_REPLAY` (hoặc `TEMPORARILY_LOCKED` nếu trước đó đã có nhiều lần thử sai). Không được ghi lại `mfa_at` thành một thời điểm mới. Đồng thời, phiên có thể vẫn giữ dấu thời gian MFA thành công trước đó cho tới lúc hết cửa sổ 5 phút; từ chối replay không nhất thiết phải thu hồi ngay một phiên đã xác thực.
+Expected: `MFA_STEPUP_DENIED: OTP_REPLAY` (or `TEMPORARILY_LOCKED` if too many failed attempts occurred previously). `mfa_at` must not be updated to a new timestamp. Meanwhile, the session may retain its earlier valid MFA timestamp until the 5-minute window expires; rejecting a replay does not necessarily revoke an already authenticated session immediately.
 
-TOTP được kiểm tra ở bước hiện tại và hai bước kề; cửa sổ này giúp chịu sai lệch đồng hồ nhưng cũng tăng số mã có thể chấp nhận. Vì vậy phải kết hợp **chống replay**, giới hạn thử sai, giám sát và đồng bộ thời gian. Trong hệ thống phân tán, trạng thái chống replay phải nhất quán giữa các node.
+TOTP is checked against the current step and two adjacent steps; this window tolerates clock skew while expanding the set of acceptable codes. Therefore, it must be combined with **replay protection**, attempt rate limiting, monitoring, and time synchronization. In distributed systems, replay protection state must be consistent across nodes.
 
-### 7.3. Rate limit và khóa tạm thời
+### 7.3. Rate Limiting and Temporary Lockout
 
-Thực hiện năm lần với mã không đúng định dạng, ví dụ `ABCDEF`, trên một phiên hợp lệ đang có MFA:
+Submit five malformed codes, e.g., `ABCDEF`, on a valid MFA-enabled session:
 
 ```bash
 python mfa_lab.py stepup --session TOKEN_B --code ABCDEF
 ```
 
-Lặp lệnh **năm lần** trong lab. Các lần đầu bị từ chối vì mã không hợp lệ; khi đạt ngưỡng, hệ thống báo `TEMPORARILY_LOCKED`. Lệnh `inspect` cho thấy số lần thử sai và `lock_until_unix`.
+Repeat the command **five times** in the lab. Early attempts fail as invalid factor; upon reaching the threshold, the system reports `TEMPORARILY_LOCKED`. `inspect` displays the failed attempt count and `lock_until_unix`.
 
 ```bash
 python mfa_lab.py inspect sub-000102
 python mfa_lab.py demo-code sub-000102
 ```
 
-Ngay cả mã TOTP đúng cũng bị từ chối cho tới khi thời gian khóa trôi qua. **Không cần chờ khóa hết để hoàn thành bài**: ghi nhận trạng thái và dùng một thư mục lab mới cho các bài tập tiếp theo. Trong production cần rate limit theo danh tính, thiết bị, IP và rủi ro; tránh dùng khóa dài vô hạn có thể bị lợi dụng để từ chối dịch vụ.
+Even a valid TOTP code is rejected until the lockout duration elapses. **You do not need to wait for the lock to expire to complete the lab**: record the state and use a fresh lab directory for subsequent exercises. Production systems need rate limiting by identity, device, IP, and risk, avoiding indefinite lockouts that can be abused for denial of service.
 
-### 7.4. Hạn hiệu lực step-up
+### 7.4. Step-Up Freshness Expiration
 
-`SESSION_SECONDS=1800` nghĩa là phiên có thể còn sống 30 phút, còn `STEPUP_SECONDS=300` nghĩa là dấu xác thực MFA nhạy cảm chỉ được chấp nhận tối đa 5 phút. Khi dấu `mfa_at` quá cũ, `check` phải trả `FRESH_MFA_REQUIRED` cho thao tác nhạy cảm dù phiên chưa hết hạn. Sau một bước `stepup` mới với TOTP hợp lệ, cửa sổ 5 phút được thiết lập lại.
+`SESSION_SECONDS=1800` means a session can live 30 minutes, while `STEPUP_SECONDS=300` means sensitive MFA verification is valid for at most 5 minutes. When `mfa_at` becomes stale, `check` must return `FRESH_MFA_REQUIRED` for sensitive operations even though the session has not expired. After a new `stepup` with a valid TOTP, the 5-minute window resets.
 
-Đây là chính sách **fresh authentication**. Với hành động rủi ro rất cao, sản phẩm thật có thể yêu cầu xác thực lại ngay tại thời điểm thao tác, transaction binding hoặc xác nhận hành động có nội dung cụ thể; chỉ kiểm tra MFA đã xảy ra vài phút trước có thể chưa đủ.
+This is a **fresh authentication** policy. For ultra-high-risk actions, real systems may require re-authentication at the exact moment of action, transaction binding, or explicit confirmation of action details; checking that MFA occurred minutes ago may not suffice.
 
-## 8. Kiểm tra tenant, RBAC và SoD động
+## 8. Testing Tenant, RBAC, and Dynamic SoD
 
-### 8.1. Không cho truy cập chéo tenant
+### 8.1. Blocking Cross-Tenant Access
 
-Với phiên hợp lệ của `sub-000102` thuộc `tenant-a`, gọi:
+With a valid session for `sub-000102` in `tenant-a`, invoke:
 
 ```bash
 python mfa_lab.py check --session TOKEN_B --permission iam:grant --tenant tenant-b --target sub-000106
 ```
 
-Mong đợi `POLICY_DENY: TENANT_MISMATCH`, kể cả khi vừa MFA hợp lệ. Điều này cho thấy MFA không thay thế **authorization**. Tenant trong lab là tham số CLI; production phải lấy tenant của tài nguyên từ dữ liệu đã kiểm chứng tại backend.
+Expected: `POLICY_DENY: TENANT_MISMATCH`, even immediately after valid MFA. This shows MFA does not replace **authorization**. Tenant in the lab is a CLI argument; production must fetch the resource's tenant from verified backend data.
 
-### 8.2. Ngăn tự cấp quyền
+### 8.2. Preventing Self-Privilege Granting
 
 ```bash
 python mfa_lab.py check --session TOKEN_B --permission iam:grant --tenant tenant-a --target sub-000102
 ```
 
-Khi MFA của phiên còn mới, kết quả `POLICY_DENY: SELF_GRANT_FORBIDDEN`. Nếu MFA đã hết hạn, bạn sẽ thấy `FRESH_MFA_REQUIRED` trước; hãy step-up lại rồi mới kiểm tra điều kiện tự cấp quyền. Hệ thống thật còn cần kiểm tra **vai trò đang được yêu cầu gán**, chính sách phê duyệt và Separation of Duties.
+When session MFA is fresh, the result is `POLICY_DENY: SELF_GRANT_FORBIDDEN`. If MFA has expired, you will see `FRESH_MFA_REQUIRED` first; step up again before verifying the self-grant restriction. Real systems must also check the **requested role**, approval policy, and Separation of Duties.
 
-### 8.3. Phê duyệt hóa đơn cần MFA và khác người tạo
+### 8.3. Invoice Approval Requires MFA and a Different Creator
 
-Tạo primary session riêng cho `sub-000103` (Finance Approver ở tenant-b), đăng ký TOTP và xác nhận với mã mới như mục 6. Gọi token phiên này là `TOKEN_FIN`. Sau đó:
+Create a separate primary session for `sub-000103` (Finance Approver in `tenant-b`), enroll TOTP, and confirm with a fresh code as in Section 6. Call this session token `TOKEN_FIN`. Then run:
 
 ```bash
 python mfa_lab.py check --session TOKEN_FIN --permission invoice:approve --tenant tenant-b --owner sub-000106
@@ -882,41 +882,41 @@ python mfa_lab.py check --session TOKEN_FIN --permission invoice:approve --tenan
 python mfa_lab.py check --session TOKEN_FIN --permission invoice:approve --tenant tenant-a --owner sub-000101
 ```
 
-Khi dấu MFA mới, kết quả lần lượt:
+With fresh MFA, the respective results are:
 
-| Yêu cầu | Kết quả |
+| Request | Result |
 |---|---|
-| Manager tenant-b duyệt hóa đơn do người khác cùng tenant tạo | `POLICY_ALLOW: POLICY_SATISFIED` |
-| Manager tự duyệt hóa đơn của mình | `POLICY_DENY: SELF_APPROVAL_FORBIDDEN` |
-| Manager tenant-b duyệt tài nguyên tenant-a | `POLICY_DENY: TENANT_MISMATCH` |
+| `tenant-b` Manager approves invoice created by someone else in same tenant | `POLICY_ALLOW: POLICY_SATISFIED` |
+| Manager self-approves own invoice | `POLICY_DENY: SELF_APPROVAL_FORBIDDEN` |
+| `tenant-b` Manager approves `tenant-a` resource | `POLICY_DENY: TENANT_MISMATCH` |
 
-`--owner` chỉ là mô phỏng thuộc tính người tạo hóa đơn; ứng dụng production phải tự tải owner từ bản ghi hóa đơn và kiểm tra trạng thái, số tiền, hạn mức, lịch sử phê duyệt. Không được tin vào một trường owner do client tự điền.
+`--owner` only simulates the invoice creator attribute; a production application must load the owner directly from the invoice record and check status, amount, limits, and approval history. Never trust a client-supplied owner field.
 
-## 9. Khôi phục MFA, Mover và Leaver
+## 9. MFA Recovery, Mover, and Leaver
 
-### 9.1. Khôi phục bằng mã dự phòng dùng một lần
+### 9.1. Recovery Using One-Time Backup Codes
 
-Dùng một mã thuộc phần `BACKUP_CODES_DISPLAY_ONCE` ở mục 6 cho subject `sub-000102`. Cần một primary session hợp lệ của chính subject này, không dùng token đã hết hạn hoặc bị thu hồi.
+Use a code from `BACKUP_CODES_DISPLAY_ONCE` in Section 6 for `sub-000102`. A valid primary session belonging to that exact subject is required—do not use an expired or revoked token.
 
 ```bash
-python mfa_lab.py recover --session TOKEN_B --code MA_DU_PHONG_DA_LUU
+python mfa_lab.py recover --session TOKEN_B --code SAVED_BACKUP_CODE
 python mfa_lab.py inspect sub-000102
 python mfa_lab.py check --session TOKEN_B --permission portal:view --tenant tenant-a
 ```
 
-Thay `MA_DU_PHONG_DA_LUU` bằng mã hex thật. Kết quả hợp lệ:
+Replace `SAVED_BACKUP_CODE` with the actual hex code. Valid results:
 
-- `RECOVERY_RESET_OK`: secret TOTP bị xóa, `mfa_enabled=false`.
-- Mọi recovery code bị hủy, không thể dùng lại mã cũ.
-- Các phiên hiện hành bị xóa, `auth_version` tăng.
-- Token cũ `TOKEN_B` trả `POLICY_DENY: SESSION_INVALID_OR_EXPIRED` kể cả với `portal:view`.
-- Người dùng phải đăng nhập qua yếu tố thứ nhất rồi đăng ký lại authenticator mới; quyền nhạy cảm vẫn yêu cầu fresh MFA.
+- `RECOVERY_RESET_OK`: TOTP secret cleared, `mfa_enabled=false`.
+- All recovery codes deleted; old codes cannot be reused.
+- Active sessions deleted, `auth_version` incremented.
+- Old token `TOKEN_B` returns `POLICY_DENY: SESSION_INVALID_OR_EXPIRED` even for `portal:view`.
+- The user must log in again via the first factor and enroll a new authenticator; sensitive actions still require fresh MFA.
 
-**Quan trọng:** Đây là **mock recovery** minh họa việc không dùng recovery code như một cách âm thầm bỏ MFA. Quy trình khôi phục production cần kiểm chứng danh tính theo mức rủi ro, thông báo đến kênh liên hệ cũ, chờ hoặc phê duyệt bổ sung cho quản trị viên, audit và chặn hỗ trợ viên tự reset cho mình. Một mã recovery bị lộ vẫn là rủi ro; phải kiểm soát kho lưu trữ, phương thức xác minh và tần suất thử.
+**Important:** This is **mock recovery** illustrating why recovery codes must not silently bypass MFA. Production recovery workflows need risk-appropriate identity proofing, alerts to previous contact channels, waiting periods or extra approvals for admins, auditing, and blocks preventing support staff from resetting their own MFA. Exposed recovery codes remain a risk; storage, verification, and attempt rates must be controlled.
 
-### 9.2. Mover: quyền mới phải đánh giá lại phiên
+### 9.2. Mover: New Permissions Must Re-Evaluate Sessions
 
-Dùng một thư mục lab khác hoặc thực hiện sau khi đã hoàn thành các bài kiểm tra cần role admin:
+Use another lab directory or run after completing the admin-role tests:
 
 ```bash
 python mfa_lab.py lab-move sub-000102 --role employee
@@ -924,17 +924,17 @@ python mfa_lab.py inspect sub-000102
 python mfa_lab.py check --session TOKEN_A --permission iam:grant --tenant tenant-a --target sub-000101
 ```
 
-Kết quả: role chuyển thành `employee`, `auth_version` tăng, phiên cũ bị thu hồi nên trả `SESSION_INVALID_OR_EXPIRED`. Đăng nhập mô phỏng lại và thử:
+Results: role changes to `employee`, `auth_version` increments, old sessions are revoked so `check` returns `SESSION_INVALID_OR_EXPIRED`. Log in again in the simulation and test:
 
 ```bash
 python mfa_lab.py login sub-000102 --primary-ok
 ```
 
-Với token mới, `portal:view` có thể ALLOW theo role mới, còn `iam:grant` phải bị `RBAC_DENIED` **dù có xác thực MFA mới**, bởi quyền đã được thu hồi.
+With the new token, `portal:view` can ALLOW per the new role, while `iam:grant` must return `RBAC_DENIED` **even after fresh MFA**, because the privilege was revoked.
 
-Lệnh `lab-move` bỏ qua quy trình phê duyệt chỉ để thử biến động lifecycle. Trong production, Mover phải đến từ HR có xác thực/version, tính lại role RBAC, rà soát SoD, thu hồi nhóm/quyền cũ qua SCIM và cập nhật IdP/app. Nếu Mover làm tăng đặc quyền, cần enrollment/step-up assurance phù hợp, không chỉ đổi role trên cơ sở dữ liệu.
+`lab-move` bypasses approval workflows solely to test lifecycle transitions. In production, Mover must come from authenticated/versioned HR, recompute RBAC roles, check SoD, revoke old groups/permissions via SCIM, and update the IdP/apps. If a Mover increases privilege, require appropriate enrollment/step-up assurance rather than merely updating a database role.
 
-### 9.3. Leaver: khóa account và thu hồi phiên
+### 9.3. Leaver: Locking the Account and Revoking Sessions
 
 ```bash
 python mfa_lab.py lab-disable sub-000102
@@ -943,159 +943,159 @@ python mfa_lab.py login sub-000102 --primary-ok
 python mfa_lab.py audit
 ```
 
-Lệnh `lab-disable` đặt `state=DISABLED`, hủy seed TOTP, recovery codes và toàn bộ phiên, tăng `auth_version`. Lần đăng nhập sau phải bị từ chối `IDENTITY_NOT_ELIGIBLE`. Lịch sử audit vẫn giữ hành động `LAB_LEAVER` mà không giữ plaintext OTP/token.
+`lab-disable` sets `state=DISABLED`, deletes the TOTP seed, recovery codes, and all sessions, and increments `auth_version`. Subsequent login attempts must be rejected with `IDENTITY_NOT_ELIGIBLE`. Audit logs retain the `LAB_LEAVER` action without storing plaintext OTPs or tokens.
 
-Trong hệ thống thật, Leaver còn cần disable tại IdP, chấm dứt SSO/session/refresh token, gỡ SCIM groups, vô hiệu hóa quyền trực tiếp trong SaaS, thu hồi API key và credential, xử lý tài khoản dịch vụ thuộc owner nghỉ việc, rồi **đối soát quyền truy cập tồn dư**. Hủy TOTP không tự làm các phiên và account downstream mất hiệu lực.
+In real systems, Leaver must also disable the user at the IdP, terminate SSO/sessions/refresh tokens, remove SCIM groups, disable direct permissions in SaaS apps, revoke API keys and credentials, reassign service accounts owned by the departing user, and **reconcile residual access**. Clearing TOTP alone does not invalidate downstream sessions and accounts.
 
-### 9.4. Nhân viên chưa bắt đầu hoặc đã rời công ty
+### 9.4. Employees Before Start Date or Already Departed
 
-Ngay từ database gốc, thử:
+From the initial database, test:
 
 ```bash
 python mfa_lab.py login sub-000104 --primary-ok
 python mfa_lab.py login sub-000105 --primary-ok
 ```
 
-Cả hai phải trả `LAB_ERROR: IDENTITY_NOT_ELIGIBLE`. Không được enrollment MFA hoặc tạo phiên cho người chưa đến ngày bắt đầu, trừ khi tổ chức có **quy trình pre-boarding đặc biệt** tách khỏi quyền sử dụng ứng dụng, được phê duyệt và kiểm soát rõ.
+Both must return `LAB_ERROR: IDENTITY_NOT_ELIGIBLE`. Do not enroll MFA or issue sessions for employees who have not reached their start date, unless the organization has a **dedicated pre-boarding workflow** separated from application access with explicit approval and controls.
 
-## 10. Bộ kiểm thử bắt buộc
+## 10. Mandatory Test Suite
 
-Dùng database hoặc thư mục lab độc lập khi test làm thay đổi trạng thái không thể đảo ngược như Leaver, reset, khóa tạm thời. Ghi output và kết luận PASS/FAIL, đồng thời ghi rõ token/OTP được **che** trong ảnh chụp hoặc báo cáo.
+Use a separate database or lab directory when running tests that cause irreversible state changes such as Leaver, resets, or temporary lockouts. Record output and PASS/FAIL verdicts, ensuring tokens/OTPs are **redacted** in screenshots or reports.
 
-| Ca | Đầu vào/thao tác | Kết quả bắt buộc |
+| Case | Input / Action | Required Result |
 |---|---|---|
-| Primary chưa xác minh | `login` không có `--primary-ok` | `PRIMARY_AUTH_REQUIRED` |
-| Subject không ACTIVE | `login sub-000104` hoặc `sub-000105` | `IDENTITY_NOT_ELIGIBLE` |
-| Role nhạy cảm chưa MFA | `check iam:grant` trong primary session mới | `FRESH_MFA_REQUIRED` |
-| Enrollment mới | `enroll` với primary session hợp lệ | Sinh seed, chưa kích hoạt |
-| Enrollment lặp | `enroll` lần hai khi pending/active | `MFA_ALREADY_ENROLLED_OR_PENDING` |
-| Confirmation mã sai | `confirm` với OTP sai | `MFA_CONFIRM_DENIED`, chưa kích hoạt |
-| Confirmation hợp lệ | `confirm` với OTP đúng | MFA bật, tạo 5 recovery codes |
-| Step-up đúng | `stepup` bằng mã TOTP chưa dùng | `MFA_STEPUP_OK` |
-| TOTP phát lại | Gửi lại mã TOTP đã được chấp nhận | `OTP_REPLAY` hoặc khóa nếu đã thử quá nhiều |
-| Sai mã liên tục | Thử sai đủ 5 lần | `TEMPORARILY_LOCKED` |
-| Access đúng role/tenant/MFA | IAM operator với MFA mới, target khác mình | `POLICY_ALLOW` |
-| Access sai role | Employee yêu cầu `iam:grant` | `RBAC_DENIED` |
-| Access khác tenant | Operator tenant-a yêu cầu tenant-b | `TENANT_MISMATCH` |
-| Operator tự cấp quyền | `target` bằng chính subject | `SELF_GRANT_FORBIDDEN` |
-| Finance tự duyệt | `owner` bằng chính subject | `SELF_APPROVAL_FORBIDDEN` |
-| Finance duyệt đúng | Owner khác subject, cùng tenant, MFA mới | `POLICY_ALLOW` |
-| Recovery hợp lệ | Dùng code dự phòng trong primary session | Reset factor, thu hồi mọi phiên |
-| Recovery code dùng lại | Dùng mã sau reset/re-enroll | Không được chấp nhận |
-| Mover | Chuyển operator thành employee | Thu hồi token, role mới không có `iam:grant` |
-| Leaver | `lab-disable` | Không còn session/seed/recovery, chặn đăng nhập |
-| Audit | `audit` | Có loại sự kiện, subject và kết quả; không có OTP/token plaintext |
+| Primary unverified | `login` without `--primary-ok` | `PRIMARY_AUTH_REQUIRED` |
+| Subject not ACTIVE | `login sub-000104` or `sub-000105` | `IDENTITY_NOT_ELIGIBLE` |
+| Sensitive role without MFA | `check iam:grant` in new primary session | `FRESH_MFA_REQUIRED` |
+| New enrollment | `enroll` with valid primary session | Seed generated, not yet activated |
+| Duplicate enrollment | Second `enroll` while pending/active | `MFA_ALREADY_ENROLLED_OR_PENDING` |
+| Confirmation wrong code | `confirm` with wrong OTP | `MFA_CONFIRM_DENIED`, not activated |
+| Valid confirmation | `confirm` with valid OTP | MFA enabled, 5 recovery codes created |
+| Valid step-up | `stepup` with unused TOTP | `MFA_STEPUP_OK` |
+| Replayed TOTP | Resend an already accepted TOTP | `OTP_REPLAY` or locked if too many failures |
+| Repeated wrong codes | Submit 5 wrong codes | `TEMPORARILY_LOCKED` |
+| Access valid role/tenant/MFA | IAM operator with fresh MFA, different target | `POLICY_ALLOW` |
+| Access wrong role | Employee requests `iam:grant` | `RBAC_DENIED` |
+| Cross-tenant access | `tenant-a` operator requests `tenant-b` | `TENANT_MISMATCH` |
+| Operator self-grant | `target` equals subject | `SELF_GRANT_FORBIDDEN` |
+| Finance self-approval | `owner` equals subject | `SELF_APPROVAL_FORBIDDEN` |
+| Valid Finance approval | Different owner, same tenant, fresh MFA | `POLICY_ALLOW` |
+| Valid recovery | Use backup code in primary session | Factor reset, all sessions revoked |
+| Reused recovery code | Reuse code after reset/re-enroll | Rejected |
+| Mover | Change operator to employee | Tokens revoked, new role lacks `iam:grant` |
+| Leaver | `lab-disable` | No sessions/seed/recovery left, login blocked |
+| Audit | `audit` | Event type, subject, result present; no plaintext OTP/token |
 
-**Cách chấm test:** Không chỉ kiểm tra output ALLOW/DENY. Hãy kiểm tra trạng thái dữ liệu không tạo ra đặc quyền ngoài dự kiến. Ví dụ OTP sai không được cập nhật `mfa_at`; recovery thành công phải hủy các session cũ; Leaver không được tiếp tục đăng nhập ngay cả khi còn biết mã TOTP trước đây.
+**Grading tests:** Do not check only the ALLOW/DENY output. Verify data state introduces no unintended privileges. For instance, an invalid OTP must not update `mfa_at`; successful recovery must destroy old sessions; Leavers must remain unable to log in even if they still know prior TOTP codes.
 
 
-## 11. Thiết kế triển khai MFA thật với IdP và SSO
+## 11. Designing Real MFA Deployment with IdP and SSO
 
-Lab minh họa thuật toán và kiểm soát trạng thái. Khi đưa vào hệ thống doanh nghiệp, nên sử dụng cơ chế MFA của **IdP được quản trị tập trung** để tránh mỗi ứng dụng tự lưu seed và thiết kế lại quy trình khôi phục. Những điểm cần quyết định:
+The lab demonstrates algorithms and state controls. In enterprise systems, use centrally managed **IdP MFA** so each application does not store seeds and reinvent recovery workflows. Key decisions include:
 
-### 11.1. Chính sách theo vai trò và rủi ro
+### 11.1. Policies by Role and Risk
 
-| Nhóm người dùng | Chính sách gợi ý | Lý do |
+| User Group | Recommended Policy | Rationale |
 |---|---|---|
-| Nhân viên thông thường | MFA khi đăng nhập SSO, ưu tiên phương thức chống phishing nếu khả thi | Giảm rủi ro lộ mật khẩu và tấn công phishing |
-| IAM/Security admin | WebAuthn/FIDO2 hoặc passkey có user verification, step-up trước thay đổi đặc quyền | Thao tác tác động tới nhiều identity |
-| Người phê duyệt tài chính | MFA mới trước phê duyệt, kiểm tra người tạo, hạn mức và tenant | Ngăn dùng tài khoản bị chiếm để tự duyệt |
-| Tài khoản khẩn cấp (*break-glass*) | Thiết kế riêng, chứng thực mạnh, người giám sát và cảnh báo tức thời | Cần truy cập khi IdP gặp sự cố mà không tạo lối đi mặc định |
-| Tài khoản dịch vụ / workload | Credential hoặc federation cho máy, owner/scope/rotation | Không đăng ký MFA tương tác bằng TOTP của một nhân viên |
+| Regular employees | MFA at SSO login, prefer phishing-resistant methods where feasible | Reduces password leak and phishing risk |
+| IAM/Security admins | WebAuthn/FIDO2 or passkeys with user verification, step-up before privilege changes | Operations impact many identities |
+| Finance approvers | Fresh MFA before approval, check creator, limits, and tenant | Prevents compromised accounts from self-approving |
+| Emergency (*break-glass*) accounts | Dedicated design, strong authentication, oversight, and immediate alerts | Needed if IdP is down without creating default bypasses |
+| Service / workload accounts | Machine credentials or federation, owner/scope/rotation | Never enroll interactive human TOTP for automation |
 
-Với **SSO OIDC**, có thể sử dụng các tín hiệu `amr`, `acr`, `auth_time`, yêu cầu lại xác thực qua `max_age` hoặc `acr_values` tùy khả năng IdP. Với **SAML**, kiểm tra `AuthnContext` và thời điểm xác thực nếu provider cung cấp và chính sách cần. Các tín hiệu chỉ đáng tin khi token/assertion đã được xác thực đầy đủ, ràng buộc đúng client/audience, phiên và bối cảnh. Không tự giả định chuỗi `amr=mfa` đồng nghĩa đáp ứng yêu cầu chống phishing; chính sách phải biết phương thức cụ thể và mức assurance của nó.
+With **OIDC SSO**, you can use `amr`, `acr`, and `auth_time` signals, and request re-authentication via `max_age` or `acr_values` as supported by the IdP. With **SAML**, inspect `AuthnContext` and authentication timestamps if provided and required by policy. Signals are trustworthy only after full token/assertion verification, bound to the right client/audience, session, and context. Never assume an `amr=mfa` string automatically satisfies phishing-resistant requirements; policy must know the specific method and its assurance level.
 
-Khi cần step-up ở một thao tác nhạy cảm, ứng dụng chuyển người dùng tới luồng xác thực của IdP, nhận kết quả đáng tin cậy, gắn với phiên tương ứng, rồi **đánh giá lại quyền và trạng thái hiện hành** trước khi thực thi hành động. Không nên dùng một checkbox “Đã MFA” trong giao diện làm nguồn sự thật.
+When step-up is needed for a sensitive action, the application redirects the user to the IdP authentication flow, receives verified results bound to the matching session, and **re-evaluates current permissions and state** before executing the action. Never use a UI "MFA Done" checkbox as a source of truth.
 
-### 11.2. Chu trình Joiner–Mover–Leaver và quản lý yếu tố
+### 11.2. Joiner–Mover–Leaver Cycle and Factor Management
 
 ```mermaid
 stateDiagram-v2
-  [*] --> PENDING_START: HR xác minh và phê duyệt
-  PENDING_START --> ENROLLMENT_REQUIRED: Đến ngày có hiệu lực
-  ENROLLMENT_REQUIRED --> MFA_ACTIVE: Đăng ký và chứng minh sở hữu
-  MFA_ACTIVE --> STEP_UP: Tài nguyên yêu cầu assurance cao
-  STEP_UP --> MFA_ACTIVE: Xác thực thành công
-  MFA_ACTIVE --> RECOVERY_REVIEW: Mất authenticator / yêu cầu reset
-  RECOVERY_REVIEW --> ENROLLMENT_REQUIRED: Đã kiểm chứng danh tính và thu hồi phiên
-  MFA_ACTIVE --> MFA_ACTIVE: Mover, xét lại assurance và role
+  [*] --> PENDING_START: HR verified and approved
+  PENDING_START --> ENROLLMENT_REQUIRED: Effective date reached
+  ENROLLMENT_REQUIRED --> MFA_ACTIVE: Enrolled and proof of possession verified
+  MFA_ACTIVE --> STEP_UP: Resource requires high assurance
+  STEP_UP --> MFA_ACTIVE: Authentication succeeded
+  MFA_ACTIVE --> RECOVERY_REVIEW: Lost authenticator / reset request
+  RECOVERY_REVIEW --> ENROLLMENT_REQUIRED: Identity proofed and sessions revoked
+  MFA_ACTIVE --> MFA_ACTIVE: Mover, re-evaluate assurance and roles
   MFA_ACTIVE --> DISABLED: Leaver
   DISABLED --> [*]
 ```
 
-- **Joiner:** HR tạo identity đã xác minh; IdP provisioning qua SCIM; hướng dẫn đăng ký MFA qua bootstrap chống chiếm đoạt, xác nhận yếu tố bằng challenge; chỉ mở quyền khi chính sách yêu cầu đã được đáp ứng.
-- **Mover:** nếu vai trò mới nhạy cảm hơn, bắt buộc nâng mức bảo đảm MFA trước khi cấp role; nếu vai trò bị giảm quyền, cập nhật group, policy và thu hồi/đánh giá lại phiên để ngăn quyền cũ tồn dư.
-- **Leaver:** vô hiệu hóa SSO, session, refresh token, khóa/credential liên quan và quyền trong từng ứng dụng; xóa hoặc bảo quản metadata yếu tố theo chính sách retention. Đối soát trạng thái đã áp dụng.
-- **Lost factor / recovery:** xác minh lại người yêu cầu bằng quy trình phù hợp rủi ro; với tài khoản đặc quyền cần phê duyệt độc lập, thông báo bảo mật và có thể cần thời gian chờ trước khi dùng quyền nhạy cảm.
-- **Service identity:** dùng workload identity, mTLS hoặc federation token ngắn hạn; đặt owner rõ ràng, chính sách luân phiên và thời hạn; tránh dùng mã TOTP do một con người giữ cho pipeline tự động.
+- **Joiner:** HR creates a verified identity; IdP provisions via SCIM; guide MFA enrollment via anti-hijacking bootstrap and confirm factor via challenge; open access only after policy requirements are met.
+- **Mover:** if the new role is more sensitive, require elevated MFA assurance before granting the role; if privileges decrease, update groups/policies and revoke/re-evaluate sessions to prevent residual access.
+- **Leaver:** disable SSO, sessions, refresh tokens, related keys/credentials, and permissions in each app; delete or retain factor metadata per retention policy. Reconcile applied states.
+- **Lost factor / recovery:** re-verify the requester via risk-appropriate workflows; privileged accounts require independent approval, security alerts, and potentially a cooling-off period before sensitive actions.
+- **Service identity:** use workload identity, mTLS, or short-lived federation tokens; enforce explicit owners, rotation policies, and expirations; avoid human-held TOTP codes for automated pipelines.
 
-### 11.3. Threat model khi rà soát giải pháp
+### 11.3. Threat Model Review
 
-| Nguy cơ | Kiểm soát thiết kế |
+| Threat | Design Control |
 |---|---|
-| Lộ mật khẩu | MFA độc lập; ưu tiên chống phishing cho quyền cao |
-| Phishing / real-time proxy TOTP | WebAuthn/FIDO2 gắn với origin, xác minh session và chính sách step-up |
-| Dùng lại một mã OTP | `last_step` dùng chung, transaction nguyên tử, rate limit |
-| Dò mã OTP liên tục | Giới hạn theo account/IP/thiết bị, tạm khóa và cảnh báo |
-| Mất thiết bị hoặc reset giả mạo | Recovery bảo đảm định danh, xác minh mạnh, phê duyệt và notification |
-| Lộ TOTP seed | Bảo vệ seed bằng encryption at rest và quản lý khóa; không log/hiển thị lại |
-| Đánh cắp cookie hoặc session | Cookie bảo mật, thiết lập session rotation, giới hạn TTL và thu hồi khi Mover/Leaver |
-| Đổi role nhưng token còn quyền cũ | Token ngắn hạn, kiểm tra trạng thái/quyền hiện hành, revoke hoặc introspection phù hợp |
-| Bỏ qua MFA tại một API route | Policy tập trung, kiểm tra ở backend/PEP cho từng thao tác nhạy cảm |
-| Clock skew giữa node | NTP, tolerance hợp lý, audit lệch giờ và cơ chế chống replay toàn cụm |
-| Downgrade sang SMS/recovery yếu | Giới hạn phương thức fallback, quy trình ngoại lệ được phê duyệt và giám sát |
-| MFA fatigue / push bombing | Number matching/challenge có ngữ cảnh, rate limit và phương thức chống phishing |
+| Password compromise | Independent MFA; prefer phishing-resistant methods for high privilege |
+| Phishing / real-time TOTP proxy | Origin-bound WebAuthn/FIDO2, session verification, and step-up policies |
+| OTP code reuse | Shared `last_step`, atomic transactions, rate limiting |
+| Continuous OTP brute-force | Account/IP/device rate limits, temporary lockouts, and alerts |
+| Lost device or fraudulent reset | Identity-proofed recovery, strong verification, approval, and notifications |
+| TOTP seed exposure | Encryption at rest and key management; never log or re-display seeds |
+| Cookie or session theft | Secure cookies, session rotation, TTL caps, and revocation on Mover/Leaver |
+| Role changed while token retains old rights | Short-lived tokens, live state/permission checks, revocation or introspection |
+| MFA bypassed on an API route | Centralized policy enforced at backend/PEP for every sensitive action |
+| Clock skew across nodes | NTP, reasonable tolerance, skew auditing, cluster-wide replay protection |
+| Downgrade to weak SMS/recovery | Restrict fallback methods, require approved exception processes and monitoring |
+| MFA fatigue / push bombing | Context-rich number matching/challenges, rate limits, and phishing-resistant methods |
 
-**Lưu ý riêng về khả năng chịu lỗi:** Nếu IdP không sẵn sàng, không mặc định bỏ qua MFA cho thao tác nhạy cảm. Cần kế hoạch khẩn cấp đã duyệt, tài khoản break-glass được kiểm soát và theo dõi độc lập. Tránh thiết kế một nút “tắt MFA cho tất cả người dùng” như phương án khôi phục mặc định.
+**Resilience note:** If the IdP is unavailable, do not fall back to bypassing MFA for sensitive operations. Maintain an approved contingency plan with controlled, independently monitored break-glass accounts. Avoid building a global "disable MFA for all users" switch as a default recovery mechanism.
 
-## 12. Giới hạn của lab và hướng phát triển
+## 12. Lab Limitations and Next Steps
 
-Chương trình cố tình giản lược nhiều phần để học viên có thể đọc trọn vẹn:
+The program intentionally simplifies several areas so learners can read it end to end:
 
-- `--primary-ok` là dữ liệu **người học tự điều khiển**, không có xác thực yếu tố thứ nhất; hệ thống thật cần IdP/credential verification và bảo vệ chống giả mạo.
-- `demo-code` đọc seed từ DB để tự tạo TOTP; nó **phá vỡ tính độc lập yếu tố** và chỉ phục vụ xác minh thuật toán. Không dùng cơ chế này làm ứng dụng mẫu có thể triển khai production.
-- SQLite lưu TOTP seed dạng rõ; cần mã hóa seed tại nơi lưu, tách khóa khỏi DB, hạn chế truy cập và không xuất seed sau enrollment.
-- Tham số CLI `--code`/`--session` có thể xuất hiện trong lịch sử shell hoặc thông tin tiến trình; giao diện thật phải dùng kênh bảo mật, không ghi bí mật vào log.
-- Giới hạn thử sai dùng trạng thái trong một DB. Phân tán nhiều instance cần giao dịch nguyên tử, chống race condition và đồng bộ replay counter/rate limit.
-- Không có xác minh OTP bằng WebAuthn, chống phishing dựa trên origin, token OIDC, thiết bị tin cậy hay attestation. Những nội dung này cần thư viện/protocol và IdP đạt chuẩn.
-- Mã recovery tự reset yếu tố sau khi có primary session và backup code. Sản phẩm thật cần đánh giá identity proofing và chính sách hỗ trợ trước khi cho đăng ký lại, nhất là account quản trị.
-- `lab-move` và `lab-disable` không chứng thực nguồn HR. Trong production, chỉ dịch vụ lifecycle đã xác thực, có version sự kiện, audit và phê duyệt mới được đổi role/trạng thái.
-- Audit lưu trong SQLite có thể bị sửa nếu người dùng có quyền quản trị máy. Triển khai thật cần log trung tâm có kiểm soát truy cập, bảo vệ tính toàn vẹn và chính sách lưu giữ.
-- `invoice:approve` và `iam:grant` chỉ thực hiện **kiểm tra quyền**, không xử lý giao dịch nghiệp vụ. Backend vẫn cần kiểm tra hạn mức, SoD, idempotency, policy tài nguyên và ghi kết quả.
+- `--primary-ok` is **learner-controlled input** without real first-factor authentication; production requires IdP/credential verification and spoofing protection.
+- `demo-code` reads the seed from the DB to generate TOTP; it **breaks factor independence** and exists solely to verify the algorithm. Never use this pattern in a production-deployable app.
+- SQLite stores TOTP seeds in plaintext; production requires encrypting seeds at rest, separating keys from the DB, restricting access, and never exposing seeds post-enrollment.
+- CLI flags `--code`/`--session` may appear in shell history or process listings; real interfaces must use secure channels and avoid logging secrets.
+- Attempt rate limiting uses single-DB state. Distributed multi-instance deployments need atomic transactions, race protection, and synchronized replay counters/rate limits.
+- There is no WebAuthn verification, origin-bound phishing resistance, OIDC tokens, trusted device checks, or attestation. Those require standards-compliant libraries/protocols and IdPs.
+- Recovery codes self-reset the factor given a primary session and backup code. Production requires identity proofing and support policies before re-enrollment, especially for admins.
+- `lab-move` and `lab-disable` do not authenticate HR sources. In production, only authenticated lifecycle services with event versioning, auditing, and approvals may modify roles/states.
+- Audit logs in SQLite can be altered by anyone with host admin access. Production requires centralized audit storage with access controls, integrity protection, and retention policies.
+- `invoice:approve` and `iam:grant` only perform **permission checks**, not business transaction processing. Backends must still enforce limits, SoD, idempotency, resource policies, and record outcomes.
 
-Để mở rộng bài thực hành, hãy thiết kế phiên bản dùng IdP thử nghiệm và WebAuthn ở môi trường cô lập, thay mô phỏng primary login bằng một authorization flow được xác minh, kiểm tra claim assurance và xây tác vụ đối soát giữa HR–IAM–IdP–ứng dụng.
+To extend this exercise, build an isolated test environment using a sandbox IdP and WebAuthn, replace the mock primary login with a verified authorization flow, inspect assurance claims, and build reconciliation across HR–IAM–IdP–applications.
 
-## 13. Bài nộp và tiêu chí nghiệm thu
+## 13. Deliverables and Acceptance Criteria
 
-Bộ bài nộp cần có:
+Submissions should include:
 
-1. File `mfa_lab.py` và mô tả sơ đồ enrollment, primary login, step-up, recovery cùng các ranh giới tin cậy.
-2. Output lệnh `init`, `login`, `enroll`, `confirm`, `stepup`, `check`, `inspect` và `audit` với token, seed, OTP và recovery codes **được che**.
-3. Bảng kết quả kiểm thử mục 10, gồm **trạng thái ban đầu, lệnh, kết quả mong đợi, kết quả thực tế, PASS/FAIL**.
-4. Bằng chứng TOTP không được chấp nhận lần hai, khóa tạm sau nhiều thử sai và fresh MFA bắt buộc cho `iam:grant` / `invoice:approve`.
-5. Bằng chứng khi recovery/Mover/Leaver, token cũ không còn được dùng; các quyền bị thu hồi đúng.
-6. Đề xuất chính sách MFA production, chỉ rõ ứng dụng ưu tiên passkey/FIDO2, cơ chế khôi phục, quyền admin, thời hạn session/step-up và xử lý tài khoản dịch vụ.
-7. Một đoạn phân tích 200–300 chữ: vì sao MFA thành công **không** chứng minh mọi quyền RBAC/ABAC đều hợp lệ và vì sao Leaver cần thu hồi cả session/token lẫn quyền tại ứng dụng.
+1. `mfa_lab.py` plus diagrams/descriptions of enrollment, primary login, step-up, recovery, and trust boundaries.
+2. Command outputs for `init`, `login`, `enroll`, `confirm`, `stepup`, `check`, `inspect`, and `audit` with tokens, seeds, OTPs, and recovery codes **redacted**.
+3. Test results table from Section 10 showing **initial state, command, expected result, actual result, PASS/FAIL**.
+4. Evidence that TOTP codes are rejected on replay, temporary lockouts trigger after repeated failures, and fresh MFA is mandatory for `iam:grant` / `invoice:approve`.
+5. Evidence that upon recovery/Mover/Leaver, old tokens stop working and permissions are properly revoked.
+6. Production MFA policy proposal specifying where passkeys/FIDO2 are prioritized, recovery mechanics, admin rules, session/step-up lifetimes, and service account handling.
+7. A 200–300 word analysis: why successful MFA **does not** prove RBAC/ABAC permissions are valid and why Leaver must revoke both sessions/tokens and application-level permissions.
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 |---|---:|
-| Thiết kế đúng ranh giới primary auth, MFA, IdP/SSO và RBAC/ABAC | 15 |
-| Enrollment, TOTP, xác minh sở hữu và recovery an toàn | 20 |
-| Chống replay, rate limit, session và step-up freshness | 20 |
-| Quyết định ALLOW/DENY theo quyền, tenant, trạng thái và SoD | 20 |
-| Mover/Leaver, thu hồi phiên, audit và quyền truy cập tồn dư | 15 |
-| Bằng chứng, báo cáo và đề xuất triển khai thực tế | 10 |
-| **Tổng** | **100** |
+| Proper boundaries for primary auth, MFA, IdP/SSO, and RBAC/ABAC | 15 |
+| Enrollment, TOTP, proof of possession, and secure recovery | 20 |
+| Replay protection, rate limiting, sessions, and step-up freshness | 20 |
+| ALLOW/DENY decisions by permission, tenant, state, and SoD | 20 |
+| Mover/Leaver, session revocation, auditing, and residual access | 15 |
+| Evidence, report, and production deployment proposals | 10 |
+| **Total** | **100** |
 
-**Điều kiện đạt:** Identity đủ điều kiện mới đăng nhập và đăng ký; TOTP hợp lệ được xác minh và không tái sử dụng; thao tác nhạy cảm cần fresh MFA; tenant và role không bị MFA vượt qua; recovery và Leaver thu hồi phiên cũ; người học giải thích được cách dùng IdP/SSO và WebAuthn/FIDO2 để triển khai bảo đảm mạnh hơn.
+**Passing criteria:** Only eligible identities can log in and enroll; valid TOTP is verified and non-reusable; sensitive operations require fresh MFA; tenant and role checks cannot be bypassed by MFA; recovery and Leaver revoke old sessions; learners can explain how IdP/SSO and WebAuthn/FIDO2 provide stronger assurance.
 
-### Câu hỏi thảo luận
+### Discussion Questions
 
-1. Vì sao một mã TOTP hợp lệ vẫn có thể bị kẻ tấn công phishing ngay trong 30 giây? WebAuthn thay đổi thuộc tính bảo mật nào?
-2. Nếu hai instance của verifier cùng nhận một OTP tại cùng thời điểm, cách nào bảo đảm bộ đếm chống replay chỉ được commit một lần?
-3. Nếu một nhà quản trị mất cả authenticator lẫn recovery codes, nên thiết kế recovery thế nào để không tạo “cửa sau” vượt chính sách?
-4. Người dùng đã MFA tại IdP, nhưng quyền admin của họ vừa bị gỡ do Mover. Ứng dụng phải kiểm tra gì trước khi thực hiện lệnh?
-5. Tại sao tài khoản dịch vụ chạy tự động không nên sử dụng TOTP và điện thoại cá nhân của người vận hành?
-6. Khi Leaver được xử lý, làm sao đối soát để xác nhận không còn tài khoản SaaS, nhóm quyền, refresh token hoặc session hoạt động ngoài IAM?
+1. Why can a valid TOTP code still be phished within its 30-second window? What security property does WebAuthn change?
+2. If two verifier instances receive the same OTP simultaneously, how do you ensure the replay counter commits only once?
+3. If an administrator loses both their authenticator and recovery codes, how should recovery be designed without creating a policy-bypass backdoor?
+4. A user completed MFA at the IdP, but their admin privileges were just removed due to Mover. What must the application check before executing a command?
+5. Why should automated service accounts never use TOTP tied to an operator's personal phone?
+6. When Leaver is processed, how do you reconcile to confirm no SaaS accounts, permission groups, refresh tokens, or active sessions remain outside IAM?
 
-Bài thực hành hoàn thành khi bạn có thể **thêm và kiểm soát MFA như một phần của vòng đời danh tính**, thay vì chỉ gắn một màn hình nhập OTP vào luồng đăng nhập.
+This lab is complete when you can **integrate and control MFA as part of the identity lifecycle**, rather than merely bolting an OTP prompt onto a login screen.

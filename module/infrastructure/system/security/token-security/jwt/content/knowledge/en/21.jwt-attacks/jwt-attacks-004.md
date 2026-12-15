@@ -1,28 +1,28 @@
-# Thao túng kid để truy cập tệp, truy vấn hoặc chọn nhầm khóa
+# Manipulating `kid` for File Access, Query Injection, or Key Mis-Selection
 
-Trong JWT, header parameter `kid` (Key ID) thường được dùng để tìm khóa tương ứng trong một key set. Giá trị này nằm trong token do client gửi, vì vậy verifier phải xem nó là dữ liệu không đáng tin cậy cho đến khi chữ ký token được xác minh. Nếu ứng dụng ghép `kid` vào đường dẫn tệp, câu truy vấn cơ sở dữ liệu hoặc cache key mà không kiểm soát, attacker có thể gây path traversal, injection, đọc nhầm dữ liệu hoặc khiến verifier chọn sai khóa. Một lỗi lookup nhỏ có thể làm suy yếu toàn bộ bước xác minh chữ ký.
+In JWTs, the header parameter `kid` (Key ID) is commonly used to locate the corresponding key in a key set. Because this value resides inside a client-supplied token, the verifier must treat it as untrusted input until the token signature is verified. If an application concatenates `kid` into a file path, database query, or cache key without controls, an attacker can trigger path traversal, injection, unintended data reads, or cause the verifier to pick the wrong key. A small lookup bug can undermine the entire signature verification step.
 
-Bài này thuộc chương **Tấn công JWT** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng cho hệ thống xác minh JWT nói chung, độc lập ngôn ngữ lập trình, nền tảng và framework.
+This lesson belongs to the **JWT Attacks** chapter of the **Security - JSON Web Token (JWT)** module. The content applies to JWT verification systems generally, independent of programming language, platform, or framework.
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Objectives and Principles
 
-Sau bài học, người đọc có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `kid` và vì sao giá trị này phải được coi là untrusted input.
-2. Nhận diện cách thao túng `kid` để truy cập tệp hoặc gây injection trong truy vấn.
-3. Phát hiện lỗi chọn nhầm khóa do trùng ID, thiếu issuer scope, cache collision hoặc fallback.
-4. Thiết kế key resolver chỉ tra cứu trong key set được cấu hình tin cậy.
-5. Ràng buộc lựa chọn khóa với issuer, token profile, thuật toán và metadata JWK.
-6. Kiểm soát unknown `kid`, key rotation, cache refresh và log.
-7. Xây dựng kiểm thử bảo mật cho path traversal, query injection và key confusion.
+1. Explain the role of `kid` and why this value must be treated as untrusted input.
+2. Identify how `kid` manipulation can lead to file access or query injection.
+3. Spot key mis-selection bugs caused by duplicate IDs, missing issuer scope, cache collisions, or fallbacks.
+4. Design a key resolver that looks up keys solely within a trusted configured key set.
+5. Bind key selection to issuer, token profile, algorithm, and JWK metadata.
+6. Control unknown `kid` handling, key rotation, cache refreshes, and logging.
+7. Build security tests covering path traversal, query injection, and key confusion.
 
-**Nguyên tắc cốt lõi:** `kid` chỉ là một gợi ý tra cứu do token cung cấp. Nó không phải đường dẫn, câu truy vấn, URL, danh tính issuer hoặc bằng chứng rằng khóa được chọn là đáng tin. Verifier chỉ được chọn khóa trong trust context đã cấu hình và phải xác minh chữ ký trước khi tin claims.
+**Core principle:** `kid` is merely a lookup hint supplied by the token. It is not a file path, query, URL, issuer identity, or proof that the selected key is trustworthy. The verifier may select keys only within a configured trust context and must verify the signature before trusting claims.
 
-## 2. `kid` được dùng để làm gì?
+## 2. What Is `kid` Used For?
 
-`kid` là một JOSE header parameter được định nghĩa trong RFC 7517. Nó là một chuỗi dùng để giúp bên nhận chọn khóa phù hợp, đặc biệt khi một key set có nhiều khóa trong quá trình rotation.
+`kid` is a JOSE header parameter defined in RFC 7517. It is a string used to help the recipient choose the right key, especially when a key set holds multiple keys during rotation.
 
-Ví dụ header JWT:
+Example JWT header:
 
 ~~~json
 {
@@ -32,33 +32,33 @@ Ví dụ header JWT:
 }
 ~~~
 
-Verifier có thể dùng `kid` để tìm public JWK tương ứng trong JWKS của issuer đã được tin cậy. `kid` không có một định dạng bắt buộc phổ quát: nó có thể là chuỗi opaque do issuer quản lý. Vì vậy, verifier không được giả định rằng giá trị này luôn là tên file an toàn, số nguyên, UUID hoặc chuỗi chỉ gồm chữ và số.
+The verifier can use `kid` to find the matching public JWK in the trusted issuer's JWKS. `kid` has no universal mandatory format: it can be an opaque string managed by the issuer. Therefore, the verifier must never assume the value is always a safe filename, integer, UUID, or alphanumeric string.
 
-RFC 7517 mô tả `kid` là giá trị phân biệt khóa trong key set để hỗ trợ lựa chọn khóa. Giá trị này thường phân biệt chữ hoa/chữ thường. Cách tạo và quản lý ID cụ thể thuộc policy của hệ thống.
+RFC 7517 describes `kid` as a value distinguishing keys within a key set to aid key selection. The value is typically case-sensitive. Specific ID generation and management rules belong to system policy.
 
-## 3. Vì sao `kid` là untrusted input?
+## 3. Why Is `kid` Untrusted Input?
 
-JWT compact serialization có header được gửi cùng request. Trước khi chữ ký được xác minh, attacker có thể tự tạo hoặc sửa header và đặt giá trị `kid` tùy ý.
+In JWT compact serialization, the header is transmitted with the request. Before the signature is verified, an attacker can craft or modify the header and set an arbitrary `kid` value.
 
-Ví dụ:
+Example:
 
 ~~~text
 eyJhbGciOiJSUzI1NiIsImtpZCI6Ii4uLy4uLy4uL2V0Yy9wYXNzd2QifQ...
 ~~~
 
-Chuỗi trên chỉ minh họa một header có `kid` chứa ký tự giống đường dẫn traversal. Nó không chứng minh chữ ký JWT hợp lệ. Tuy nhiên, nếu key resolver mở tệp theo giá trị này trước khi xác minh chữ ký, thao tác truy cập tệp đã xảy ra trước khi token bị từ chối.
+This string merely illustrates a header whose `kid` contains path-traversal-like characters. It does not imply a valid JWT signature. However, if the key resolver opens a file using that value before verifying the signature, the file access has already occurred before the token is rejected.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Parser có thể đọc header trước bước xác minh chữ ký, nhưng không được coi nội dung header là đáng tin.
-- `kid` có thể chứa dấu phân cách, dấu chấm, dấu gạch chéo, ký tự Unicode hoặc chuỗi rất dài.
-- Việc Base64url-decode header không làm dữ liệu trở nên an toàn.
-- Chữ ký hợp lệ chỉ có thể được xác định sau khi chọn được khóa trong trust context phù hợp và xác minh chữ ký thành công.
-- Không được để `kid` điều khiển trực tiếp việc truy cập filesystem, database query, network URL hoặc quyền truy cập.
+- The parser may read the header prior to signature verification, yet it must never treat header contents as trustworthy.
+- `kid` may contain separators, dots, slashes, Unicode characters, or very long strings.
+- Base64url-decoding the header does not make its data safe.
+- A valid signature can be established only after selecting a key within the proper trust context and verifying the signature successfully.
+- Never allow `kid` to directly drive filesystem access, database queries, network URLs, or authorization decisions.
 
-## 4. Luồng key lookup dễ bị khai thác
+## 4. Vulnerable Key Lookup Flows
 
-Một resolver thiếu an toàn thường có dạng:
+An insecure resolver often takes the form:
 
 ~~~text
 header = parseJwtHeader(token)
@@ -67,7 +67,7 @@ key = readFile("/keys/" + kid)
 verifyJwt(token, key)
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 kid = parseJwtHeader(token)["kid"]
@@ -76,78 +76,78 @@ key = database.execute(query).first()
 verifyJwt(token, key)
 ~~~
 
-Hai ví dụ có cùng lỗi thiết kế: dữ liệu từ JWT trực tiếp điều khiển thao tác truy cập tài nguyên. Việc xác minh chữ ký diễn ra sau lookup, nên attacker có thể tác động đến filesystem hoặc database ngay cả khi token cuối cùng không hợp lệ.
+Both examples share the same design flaw: data from the JWT directly controls resource access. Signature verification happens after the lookup, so an attacker can impact the filesystem or database even when the token is ultimately invalid.
 
-Luồng an toàn phải lấy issuer/key set từ trust configuration, sau đó thực hiện lookup chính xác trong tập khóa đã được phép. `kid` không được mở rộng trust boundary.
+A safe flow must obtain the issuer/key set from trust configuration, then perform an exact lookup within the permitted key set. `kid` must never expand the trust boundary.
 
-## 5. Path traversal qua `kid`
+## 5. Path Traversal via `kid`
 
-Nếu ứng dụng dùng `kid` như một phần của đường dẫn file, attacker có thể thử các chuỗi chứa:
+If an application uses `kid` as part of a file path, an attacker can try strings containing:
 
-- `../` hoặc `..\\` để đi lên thư mục cha.
-- Đường dẫn tuyệt đối theo hệ điều hành.
-- Dấu phân cách hỗn hợp hoặc mã hóa nhiều lớp.
-- Ký tự null hoặc ký tự điều khiển nếu thư viện/stack xử lý không nhất quán.
-- Tên thiết bị hoặc pseudo-file đặc biệt trên một số hệ điều hành.
-- Chuỗi Unicode có thể bị chuẩn hóa khác nhau giữa các thành phần.
+- `../` or `..\\` to traverse to parent directories.
+- OS-specific absolute paths.
+- Mixed separators or multi-layered encoding.
+- Null bytes or control characters if the library/stack handles them inconsistently.
+- Special device names or pseudo-files on certain operating systems.
+- Unicode strings that normalize differently across components.
 
-### 5.1. Tác động có thể xảy ra
+### 5.1. Potential Impact
 
-Tùy cách triển khai và quyền của tiến trình, lỗi path traversal có thể dẫn đến:
+Depending on the implementation and process privileges, path traversal can lead to:
 
-1. Đọc tệp ngoài thư mục chứa public key.
-2. Đọc cấu hình hoặc secret mà tiến trình có quyền truy cập.
-3. Chọn một tệp không phải key dự kiến làm vật liệu xác minh.
-4. Gây lỗi parser, exception hoặc khác biệt response có thể tiết lộ thông tin.
-5. Tạo tải I/O hoặc mở nhiều tệp để gây từ chối dịch vụ.
+1. Reading files outside the public key directory.
+2. Reading configuration or secrets accessible to the process.
+3. Selecting an unintended file as verification material.
+4. Triggering parser errors, exceptions, or response discrepancies that leak information.
+5. Generating I/O load or opening many files to cause denial of service.
 
-Đọc được một tệp không đồng nghĩa attacker luôn có thể giả mạo JWT. Khả năng giả mạo còn phụ thuộc nội dung tệp được dùng làm key, thuật toán, cách resolver xử lý byte và quyền ký/xác minh. Tuy nhiên, để `kid` điều khiển đọc tệp đã là một lỗ hổng cần loại bỏ.
+Reading a file does not automatically mean an attacker can forge a JWT. Forgery depends on the file contents used as the key, the algorithm, how the resolver handles bytes, and signing/verification semantics. Still, letting `kid` control file reads is itself a vulnerability that must be eliminated.
 
-### 5.2. Ví dụ tình huống
+### 5.2. Scenario Example
 
-Giả sử key resolver dự kiến đọc:
+Suppose the key resolver expects to read:
 
 ~~~text
 /srv/app/keys/<kid>.pem
 ~~~
 
-Nếu resolver nối chuỗi trực tiếp, giá trị `kid` chứa thành phần đường dẫn có thể khiến đường dẫn sau cùng trỏ ra ngoài `/srv/app/keys`. Việc thêm `.pem` ở cuối hoặc lọc một chuỗi `../` đơn lẻ không đủ an toàn vì có nhiều dạng encoding, separator và cách chuẩn hóa.
+If the resolver concatenates strings directly, a `kid` containing path components can cause the final path to point outside `/srv/app/keys`. Appending `.pem` at the end or stripping a single `../` sequence is insufficient because of various encodings, separators, and normalization behaviors.
 
-### 5.3. Biện pháp phòng vệ
+### 5.3. Defenses
 
-- Không dùng `kid` làm tên file hoặc path fragment.
-- Dùng registry ánh xạ ID opaque sang key reference/path được cấu hình trước.
-- Nếu bắt buộc dùng file store, chỉ cho phép tên file do cấu hình tin cậy quyết định; không lấy path từ token.
-- Giới hạn thư mục gốc, kiểm tra canonical path và bảo đảm kết quả vẫn nằm trong vùng được phép.
-- Xử lý symlink và race condition; kiểm tra path trước khi mở file không đủ nếu file có thể bị thay thế giữa hai bước.
-- Tiến trình chỉ có quyền đọc đúng thư mục và public key cần thiết.
-- Không trả nội dung file hoặc exception filesystem cho caller.
+- Never use `kid` as a filename or path fragment.
+- Use a registry mapping opaque IDs to preconfigured key references/paths.
+- If a file store is mandatory, allow only filenames determined by trusted configuration; never derive paths from the token.
+- Restrict the root directory, verify canonical paths, and ensure the resolved path remains inside the allowed region.
+- Handle symlinks and race conditions; checking a path before opening is insufficient if the file can be swapped between steps.
+- Grant the process read permissions only to the required directory and public keys.
+- Never return file contents or filesystem exceptions to the caller.
 
-Canonicalization là lớp kiểm tra bổ sung, không thay thế thiết kế allowlist hoặc mapping cố định.
+Canonicalization is a secondary check, not a substitute for an allowlist or fixed mapping design.
 
-## 6. Injection trong truy vấn database
+## 6. Injection in Database Queries
 
-Một số hệ thống lưu key registry trong database. Nếu resolver ghép `kid` vào câu SQL bằng nối chuỗi hoặc interpolation, dữ liệu header có thể thay đổi cấu trúc truy vấn.
+Some systems store their key registry in a database. If the resolver builds SQL by string concatenation or interpolation with `kid`, header data can alter the query structure.
 
-Ví dụ mẫu nguy hiểm:
+Dangerous pattern example:
 
 ~~~sql
 SELECT public_key
 FROM signing_keys
-WHERE kid = '<giá trị lấy từ JWT>';
+WHERE kid = '<value extracted from JWT>';
 ~~~
 
-Khi giá trị được chèn trực tiếp, ký tự quote hoặc toán tử trong `kid` có thể làm truy vấn được diễn giải khác ý định ban đầu. Hậu quả phụ thuộc quyền database và cấu trúc bảng:
+When the value is interpolated directly, quotes or operators in `kid` can cause the query to be parsed differently from its intended structure. Consequences depend on database permissions and table schema:
 
-- Trả về bản ghi không thuộc `kid` yêu cầu.
-- Bỏ qua điều kiện lọc issuer/tenant.
-- Đọc metadata hoặc key reference ngoài phạm vi.
-- Gây lỗi truy vấn, lock hoặc tải bất thường.
-- Trong cấu hình nguy hiểm, làm lộ dữ liệu ngoài bảng key registry.
+- Returning a record not belonging to the requested `kid`.
+- Bypassing issuer/tenant filters.
+- Reading out-of-scope metadata or key references.
+- Causing query errors, locks, or abnormal load.
+- In dangerous configurations, exposing data outside the key registry table.
 
-### 6.1. Dùng parameterized query
+### 6.1. Use Parameterized Queries
 
-Truyền `kid` như một giá trị tham số, không ghép nó vào cú pháp SQL:
+Pass `kid` as a bound parameter, never concatenating it into SQL syntax:
 
 ~~~sql
 SELECT public_key_reference
@@ -157,13 +157,13 @@ WHERE issuer_id = :issuer_id
   AND status = 'ACTIVE';
 ~~~
 
-Ở đây `:issuer_id` và `:kid` là bind parameters do driver/database API hỗ trợ. Không tự thay placeholder bằng chuỗi đã escape thủ công.
+Here `:issuer_id` and `:kid` are bind parameters supported by the driver/database API. Never manually substitute placeholders with hand-escaped strings.
 
-### 6.2. Giới hạn phạm vi truy vấn
+### 6.2. Scope the Query
 
-Ngay cả khi đã parameterize, chỉ tìm theo `kid` là chưa đủ. Query phải gắn với issuer/trust profile và tenant context đã xác định từ cấu hình đáng tin.
+Even with parameterization, searching solely by `kid` is insufficient. The query must be scoped to the issuer/trust profile and tenant context established from trusted configuration.
 
-Ví dụ:
+Example:
 
 ~~~text
 lookupKey(
@@ -173,142 +173,142 @@ lookupKey(
 )
 ~~~
 
-Không lấy `issuer_id` hoặc tenant scope từ một giá trị header chưa xác minh rồi dùng làm quyền truy cập tùy ý. Nếu cần đọc `iss` từ JWT để định tuyến, chỉ dùng nó làm lookup hint vào allowlist issuer đã cấu hình; không tạo query hay trust context mới từ issuer tùy ý.
+Never take `issuer_id` or tenant scope from an unverified header value to grant arbitrary lookup access. If reading `iss` from a JWT for routing, use it strictly as an exact lookup hint into a configured issuer allowlist; never create new queries or trust contexts from an arbitrary issuer.
 
-## 7. Injection ở các key store và query engine khác
+## 7. Injection in Other Key Stores and Query Engines
 
-Rủi ro không chỉ nằm ở SQL:
+The risk is not limited to SQL:
 
-| Backend | Cách dùng sai | Biện pháp |
+| Backend | Misuse | Mitigation |
 | --- | --- | --- |
-| LDAP | Ghép `kid` vào filter string | Dùng API/filter escaping đúng chuẩn, parameter hóa nếu thư viện hỗ trợ và giới hạn base DN. |
-| NoSQL | Chuyển `kid` thành object/operator hoặc query fragment | Chỉ truyền scalar string vào field cố định; không nhận object query từ token. |
-| Redis/cache | Ghép key không namespace hoặc dùng separator gây va chạm | Dùng cấu trúc key có namespace issuer/profile và encoding rõ ràng. |
-| Search engine | Nội suy `kid` vào query DSL | Dùng query builder và field cố định; không nhận DSL từ token. |
-| Configuration service | Dùng `kid` để chọn arbitrary config path | Ánh xạ qua registry allowlist; không cho token chọn namespace tùy ý. |
+| LDAP | Concatenating `kid` into a filter string | Use compliant API/filter escaping, parameterize if supported, and restrict the base DN. |
+| NoSQL | Turning `kid` into an object/operator or query fragment | Pass only a scalar string into a fixed field; never accept query objects from the token. |
+| Redis/cache | Building un-namespaced keys or using colliding separators | Use structured keys namespaced by issuer/profile with unambiguous encoding. |
+| Search engine | Interpolating `kid` into query DSL | Use query builders with fixed fields; never accept DSL from the token. |
+| Configuration service | Using `kid` to select an arbitrary config path | Map through a registry allowlist; never let tokens choose arbitrary namespaces. |
 
-Nguyên tắc chung là dữ liệu từ header chỉ được dùng làm giá trị tra cứu đã giới hạn, không được trở thành một phần cú pháp hoặc đường dẫn có quyền điều khiển hệ thống.
+The general principle is that header data may serve only as a constrained lookup value, never as syntax or a path capable of controlling system behavior.
 
-## 8. Chọn nhầm khóa do thiếu issuer scope
+## 8. Key Mis-Selection Due to Missing Issuer Scope
 
-`kid` thường chỉ cần duy nhất trong một key set hoặc phạm vi quản lý cụ thể. Hai issuer độc lập có thể cùng sử dụng một chuỗi như `key-01`.
+`kid` usually needs to be unique only within a single key set or management scope. Two independent issuers may both use a string like `key-01`.
 
-Ví dụ:
+Example:
 
 | Issuer | `kid` | Public key |
 | --- | --- | --- |
 | Issuer A | `key-01` | Public key A |
 | Issuer B | `key-01` | Public key B |
 
-Nếu hệ thống lưu một map toàn cục:
+If the system maintains a global map:
 
 ~~~text
 keysByKid["key-01"] = ...
 ~~~
 
-thì key của issuer A có thể ghi đè key của issuer B hoặc ngược lại. Một token từ issuer này có thể được đưa đến verifier chọn nhầm key của issuer khác. Kết quả thường là từ chối sai, nhưng nếu hệ thống có fallback hoặc cấu hình thuật toán yếu, có thể tạo ra lỗ hổng xác minh nghiêm trọng hơn.
+then Issuer A's key can overwrite Issuer B's key or vice versa. A token from one issuer could reach a verifier that picks the other issuer's key. Usually this results in false rejections, but with fallbacks or weak algorithm configs it can create far more severe verification flaws.
 
-Cache và registry nên có khóa định danh theo trust context, ví dụ:
+Caches and registries should key entries by trust context, for example:
 
 ~~~text
 environment + issuer_profile + key_set + kid
 ~~~
 
-Không cache hoặc tra cứu chỉ theo `kid` toàn cục.
+Never cache or look up keys globally by `kid` alone.
 
-## 9. Chọn nhầm khóa do trùng hoặc mơ hồ `kid`
+## 9. Key Mis-Selection Due to Duplicate or Ambiguous `kid`
 
-Trong một JWKS có thể tồn tại nhiều JWK. Nếu nhiều khóa cùng khớp `kid` và các thuộc tính lọc khác, resolver không nên tùy tiện chọn khóa đầu tiên.
+A JWKS may contain multiple JWKs. If multiple keys match `kid` and other filter attributes, the resolver must not arbitrarily pick the first one.
 
-Các lỗi phổ biến:
+Common mistakes:
 
-- Dùng hàm tìm phần tử đầu tiên và chấp nhận kết quả mà không phát hiện bản ghi trùng.
-- Phụ thuộc thứ tự phần tử trong JWKS.
-- Dùng một key ID cho hai key material khác nhau trong cùng thời gian overlap.
-- Không kiểm tra issuer/profile khi cache key.
-- Chuẩn hóa chữ hoa/chữ thường hoặc Unicode làm hai ID khác nhau trở thành một.
-- Cắt ngắn `kid` trước lookup khiến nhiều giá trị va chạm.
+- Calling a find-first helper and accepting the result without detecting duplicates.
+- Relying on element order in the JWKS.
+- Reusing one key ID for two distinct pieces of key material during overlap.
+- Omitting issuer/profile when keying the cache.
+- Case-folding or Unicode normalization causing two distinct IDs to collide.
+- Truncating `kid` before lookup, causing multiple values to collide.
 
-Policy an toàn:
+Safe policy:
 
-1. So sánh `kid` chính xác theo quy tắc của profile; mặc định giữ phân biệt hoa/thường.
-2. Lọc thêm theo `kty`, curve, `alg`, `use` và `key_ops` khi các member đó có mặt/được yêu cầu.
-3. Chỉ chấp nhận đúng một khóa tương thích trong key set của issuer.
-4. Nếu không có khóa hoặc có nhiều candidate mơ hồ, từ chối và ghi reason code nội bộ.
-5. Không dùng thứ tự JWKS để quyết định khóa.
+1. Compare `kid` strictly per profile rules; preserve case sensitivity by default.
+2. Filter additionally by `kty`, curve, `alg`, `use`, and `key_ops` when those members are present/required.
+3. Accept only if exactly one compatible key exists in the issuer's key set.
+4. If zero keys or multiple ambiguous candidates match, reject and log an internal reason code.
+5. Never rely on JWKS ordering to choose a key.
 
-## 10. Chọn nhầm khóa do algorithm confusion
+## 10. Key Mis-Selection Due to Algorithm Confusion
 
-`kid` không quyết định thuật toán. Header `alg` cũng là dữ liệu do token cung cấp và phải được kiểm tra với allowlist từ cấu hình token profile.
+`kid` does not determine the algorithm. The `alg` header is also token-supplied data and must be checked against the allowlist from the token profile configuration.
 
-Một resolver nguy hiểm có thể:
+A dangerous resolver might:
 
-- Chọn key theo `kid` nhưng không ràng buộc key type.
-- Dùng RSA public key bytes như HMAC secret nếu header yêu cầu HS256.
-- Cho phép cùng một key reference được dùng cho signing/verification với mục đích khác nhau.
-- Chấp nhận thuật toán không nằm trong policy vì key resolver trả về một key “có vẻ phù hợp”.
+- Select a key by `kid` without binding key type.
+- Use RSA public key bytes as an HMAC secret if the header requests HS256.
+- Allow the same key reference to be used for signing/verification across unrelated purposes.
+- Accept a non-policy algorithm because the key resolver returned a key that "looked compatible."
 
-Biện pháp:
+Controls:
 
-- Allowlist thuật toán theo issuer và token profile.
-- Ràng buộc `alg` với key type/curve và cấu hình key registry.
-- Không dùng RSA/EC public key làm HMAC secret.
-- Chỉ dùng key có mục đích xác minh chữ ký phù hợp (`use=sig`, `key_ops` có `verify` nếu metadata được khai báo).
-- Không để `kid` chuyển resolver sang một kho khóa khác hoặc đổi loại thuật toán.
+- Allowlist algorithms per issuer and token profile.
+- Bind `alg` to key type/curve and key registry configuration.
+- Never use RSA/EC public keys as HMAC secrets.
+- Use keys only with matching verification purpose (`use=sig`, `key_ops` containing `verify` when metadata is declared).
+- Never allow `kid` to redirect the resolver to another key store or alter the algorithm family.
 
-Lựa chọn khóa và lựa chọn thuật toán phải được policy kiểm soát độc lập nhưng nhất quán.
+Key selection and algorithm selection must be governed independently yet consistently by policy.
 
-## 11. Fallback nguy hiểm khi không tìm thấy `kid`
+## 11. Dangerous Fallbacks When `kid` Is Not Found
 
-Một số hệ thống cố gắng “tăng khả năng tương thích” bằng cách:
+Some systems attempt to "improve compatibility" by:
 
-- Dùng default key nếu `kid` không tìm thấy.
-- Chọn key đầu tiên trong JWKS.
-- Thử lần lượt mọi key ở mọi issuer cho đến khi chữ ký hợp lệ.
-- Bỏ qua `kid` khi có lỗi lookup.
-- Dùng khóa cũ hoặc key cache gần nhất mà không kiểm tra issuer/profile.
+- Using a default key when `kid` is not found.
+- Selecting the first key in the JWKS.
+- Trying every key across all issuers until a signature validates.
+- Ignoring `kid` upon lookup error.
+- Using a stale or most recently cached key without checking issuer/profile.
 
-Những hành vi này làm mất ý nghĩa của key selection. Token được ký bằng một key khác vẫn có thể được chấp nhận ngoài phạm vi dự kiến.
+These behaviors defeat the purpose of key selection. A token signed by another key may still be accepted outside its intended scope.
 
-Khi `kid` không tìm thấy:
+When `kid` is not found:
 
-1. Nếu rotation có thể vừa xảy ra, refresh JWKS đúng issuer từ endpoint đã cấu hình.
-2. Giới hạn refresh bằng cooldown/single-flight và rate limit.
-3. Tìm lại đúng `kid` trong key set mới.
-4. Nếu vẫn không có đúng một key tương thích, từ chối token.
+1. If key rotation may have just occurred, refresh the correct issuer's JWKS from its configured endpoint.
+2. Bound refreshes with cooldown/single-flight and rate limits.
+3. Re-query the exact `kid` in the refreshed key set.
+4. If there is still not exactly one compatible key, reject the token.
 
-Không fallback sang bearer, default key, issuer khác hoặc thuật toán khác.
+Never fall back to bearer bypass, default keys, other issuers, or other algorithms.
 
-## 12. Unknown `kid` và tấn công từ chối dịch vụ
+## 12. Unknown `kid` and Denial-of-Service Attacks
 
-Attacker có thể gửi rất nhiều JWT với các giá trị `kid` ngẫu nhiên. Nếu mỗi giá trị kích hoạt một lần fetch JWKS hoặc query database, verifier có thể bị quá tải.
+An attacker can send large numbers of JWTs with random `kid` values. If each distinct value triggers a JWKS fetch or database query, the verifier can be overloaded.
 
-Các biện pháp:
+Mitigations:
 
-- Giới hạn độ dài header và `kid` theo token profile.
-- Giới hạn kích thước JWT và tốc độ request trước khi lookup.
-- Dùng single-flight để nhiều request cùng unknown `kid` chia sẻ một lần refresh.
-- Có cooldown cho JWKS refresh; không fetch liên tục theo từng giá trị.
-- Dùng negative cache có TTL ngắn và giới hạn cardinality.
-- Rate limit theo client, route, nguồn và issuer profile đã được xác định an toàn.
-- Giới hạn timeout, response size và số lần retry khi lấy JWKS.
-- Không tạo metric label hoặc alert riêng cho mỗi `kid` tùy ý.
+- Bound header and `kid` length per token profile.
+- Enforce JWT size limits and request rate limits prior to lookup.
+- Use single-flight coalescing so concurrent requests with unknown `kid` share a single refresh.
+- Enforce a cooldown on JWKS refreshes; do not fetch per arbitrary value.
+- Use a short-TTL negative cache with bounded cardinality.
+- Rate limit by client, route, source, and safely identified issuer profile.
+- Cap timeouts, response sizes, and retry counts when fetching JWKS.
+- Never create per-arbitrary-`kid` metric labels or alerts.
 
-Không đặt một giới hạn độ dài quá nhỏ đến mức phá vỡ issuer hợp lệ mà chưa xác định profile. Mục tiêu là có giới hạn thực tế, được công bố và kiểm thử.
+Do not set a length cap so small that it breaks legitimate issuers without first checking the profile. The goal is a realistic, documented, and tested limit.
 
-## 13. Cache key và cache poisoning
+## 13. Cache Keys and Cache Poisoning
 
-Cache có thể biến lỗi lookup nhất thời thành lỗi kéo dài nếu định danh cache không đủ phạm vi.
+Caching can turn transient lookup bugs into persistent errors if cache identifiers are under-scoped.
 
-### 13.1. Cache chỉ theo `kid`
+### 13.1. Caching Solely by `kid`
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~text
 cache["key-01"] = publicKey
 ~~~
 
-Một issuer có thể ghi đè entry của issuer khác có cùng `kid`. Cache nên gắn với trust context:
+One issuer can overwrite the entry of another issuer sharing the same `kid`. Cache keys should include the trust context:
 
 ~~~text
 cache[
@@ -319,80 +319,80 @@ cache[
 ] = validatedPublicKeyReference
 ~~~
 
-Các thành phần trên phải đến từ cấu hình tin cậy, không phải từ URL tùy ý trong JWT.
+All components above must come from trusted configuration, never from arbitrary URLs in the JWT.
 
-### 13.2. Cache nhầm giữa key version
+### 13.2. Cache Confusion Across Key Versions
 
-Nếu issuer tái sử dụng `kid` cho key material mới, cache cũ có thể khiến verifier tiếp tục dùng key trước đó hoặc các instance chọn kết quả khác nhau. Không nên tái sử dụng `kid` cho key material khác trong phạm vi còn token/cache có thể tồn tại.
+If an issuer reuses a `kid` for new key material, stale caches may keep verifiers on the old key or cause instances to diverge. Never reuse a `kid` for different key material while tokens or cache entries may still exist.
 
-Mỗi key mới nên có `kid` mới. Trong rotation, JWKS có thể đồng thời chứa key cũ và mới với ID khác nhau.
+Each new key should get a new `kid`. During rotation, a JWKS can hold both old and new keys under distinct IDs.
 
-### 13.3. Negative cache
+### 13.3. Negative Caching
 
-Negative cache giúp unknown `kid` không liên tục kích hoạt refresh. Tuy nhiên:
+Negative caching prevents unknown `kid` values from repeatedly triggering refreshes. However:
 
-- TTL phải ngắn và có giới hạn.
-- Không để attacker tạo vô hạn entry.
-- Sau một refresh JWKS thành công hoặc thay đổi key set đã xác thực, phải có cách làm mới negative entry liên quan.
-- Không để negative cache ngăn verifier nhận key mới hợp lệ quá lâu.
+- TTL must be short and bounded.
+- Prevent attackers from creating unbounded cache entries.
+- After a successful JWKS refresh or validated key set change, provide a way to invalidate/refresh affected negative entries.
+- Ensure negative caching does not block legitimate new keys for too long.
 
-## 14. Quan hệ với `jku`, `x5u` và nguồn khóa từ xa
+## 14. Relationship to `jku`, `x5u`, and Remote Key Sources
 
-`kid` chỉ là key identifier; bản thân nó không phải URL. Tuy nhiên, một số implementation sai có thể diễn giải `kid` thành URL hoặc kết hợp nó với các header parameter khác để truy cập tài nguyên từ xa.
+`kid` is merely a key identifier; by itself it is not a URL. However, flawed implementations may interpret `kid` as a URL or combine it with other header parameters to access remote resources.
 
-Các JOSE header như `jku` hoặc `x5u` có thể chỉ tới nguồn JWK/certificate. Nếu verifier tự động tải URL do token cung cấp, có thể phát sinh SSRF hoặc tin nhầm nguồn khóa.
+JOSE headers such as `jku` or `x5u` can point to JWK/certificate sources. If a verifier automatically fetches a token-supplied URL, it can trigger SSRF or trust the wrong key source.
 
-Quy tắc:
+Rules:
 
-- Không biến `kid` thành URL hoặc host/path fetch.
-- Không tự động fetch `jku`/`x5u` do token tùy ý cung cấp.
-- Dùng JWKS URI lấy từ issuer metadata/trust configuration đã được xác minh và allowlist.
-- Kiểm soát redirect, DNS, địa chỉ private/link-local, TLS và response size theo policy chống SSRF.
-- Không cho header trong JWT thay đổi issuer trust registry.
+- Never turn `kid` into a URL or host/path fetch.
+- Never automatically fetch arbitrary token-supplied `jku`/`x5u`.
+- Use JWKS URIs obtained from verified issuer metadata/trust configuration and allowlists.
+- Enforce redirect, DNS, private/link-local IP, TLS, and response-size controls under anti-SSRF policy.
+- Never allow JWT headers to alter the issuer trust registry.
 
-Đây là bề mặt tấn công liên quan của key resolution; không nhầm nó với bản thân semantics của `kid`.
+This is a related attack surface in key resolution; do not confuse it with the semantics of `kid` itself.
 
-## 15. Thiết kế key resolver an toàn
+## 15. Designing a Secure Key Resolver
 
-Một resolver an toàn nên thực hiện các bước theo thứ tự:
+A secure resolver should execute steps in order:
 
-1. Giới hạn kích thước token và parse compact serialization an toàn.
-2. Đọc header như dữ liệu chưa tin cậy; từ chối cấu trúc sai hoặc header parameter trùng nếu parser không xử lý nhất quán.
-3. Xác định issuer profile từ endpoint/configuration tin cậy. Nếu đọc `iss` chưa xác minh để định tuyến, chỉ ánh xạ chính xác vào allowlist; không tự discovery/fetch theo giá trị đó.
-4. Lấy algorithm allowlist và key set reference từ profile đã chọn.
-5. Kiểm tra `alg` được phép trước khi lựa chọn key.
-6. Đọc `kid` như một scalar string có giới hạn; không dùng làm path, query fragment hoặc URL.
-7. Tìm chính xác trong key set của issuer/profile; chỉ chấp nhận một candidate tương thích.
-8. Nếu unknown `kid`, refresh có giới hạn từ JWKS URI tin cậy rồi lookup lại một lần theo policy.
-9. Kiểm tra `kty`, curve, `alg`, `use`, `key_ops` và key strength phù hợp.
-10. Xác minh chữ ký JWT.
-11. Sau khi chữ ký hợp lệ, kiểm tra `iss`, `aud`, `exp`, `nbf`, token type/profile và claims nghiệp vụ.
-12. Chỉ trả dữ liệu hoặc thực hiện side effect sau khi mọi policy đạt.
+1. Bound token size and safely parse compact serialization.
+2. Read the header as untrusted data; reject malformed structures or duplicate header parameters if the parser does not handle them consistently.
+3. Determine the issuer profile from trusted endpoint/configuration. If reading unverified `iss` for routing, map it only by exact match into an allowlist; never perform arbitrary discovery/fetches from it.
+4. Obtain the algorithm allowlist and key set reference from the selected profile.
+5. Check that `alg` is allowed prior to key selection.
+6. Read `kid` as a bounded scalar string; never use it as a path, query fragment, or URL.
+7. Look up by exact match within the issuer/profile key set; accept only a single compatible candidate.
+8. On unknown `kid`, perform a rate-limited refresh from the trusted JWKS URI and re-lookup once per policy.
+9. Verify `kty`, curve, `alg`, `use`, `key_ops`, and appropriate key strength.
+10. Verify the JWT signature.
+11. Once the signature is valid, validate `iss`, `aud`, `exp`, `nbf`, token type/profile, and business claims.
+12. Return data or perform side effects only after all policy checks pass.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWT"] --> B["Parse header có giới hạn"]
-    B --> C["Chọn issuer profile từ trust config"]
-    C --> D["Lấy alg allowlist và trusted key set"]
-    D --> E["Exact lookup kid trong issuer key set"]
-    E --> F{"Đúng một key tương thích?"}
-    F -- "Không tìm thấy" --> G["Refresh JWKS có giới hạn"]
+    A["Receive JWT"] --> B["Parse header with limits"]
+    B --> C["Select issuer profile from trust config"]
+    C --> D["Get alg allowlist and trusted key set"]
+    D --> E["Exact lookup of kid in issuer key set"]
+    E --> F{"Exactly one compatible key?"}
+    F -- "Not found" --> G["Rate-limited JWKS refresh"]
     G --> E
-    F -- "Mơ hồ hoặc sai metadata" --> X["Reject"]
-    F -- "Có đúng một key" --> H["Verify chữ ký"]
-    H --> I{"Chữ ký hợp lệ?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Validate issuer, audience, time và profile"]
-    J --> K{"Claims hợp lệ?"}
-    K -- "Không" --> X
-    K -- "Có" --> L["Chấp nhận theo authorization policy"]
+    F -- "Ambiguous or invalid metadata" --> X["Reject"]
+    F -- "Exactly one key" --> H["Verify signature"]
+    H --> I{"Signature valid?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Validate issuer, audience, time, and profile"]
+    J --> K{"Claims valid?"}
+    K -- "No" --> X
+    K -- "Yes" --> L["Accept per authorization policy"]
 ~~~
 
-Sơ đồ mô tả logic tổng quát. Tùy kiến trúc, issuer profile có thể được chọn từ route/client configuration trước khi parse token. Điểm bắt buộc là key set và thuật toán phải đến từ trust policy, còn `kid` chỉ thực hiện exact lookup bên trong phạm vi đó.
+This diagram illustrates general logic. Depending on architecture, the issuer profile may be chosen from route/client configuration before parsing the token. The mandatory requirement is that key set and algorithm come from trust policy, while `kid` performs only an exact lookup within that boundary.
 
-## 16. Pseudocode lookup an toàn
+## 16. Secure Lookup Pseudocode
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 function resolveVerificationKey(untrustedToken, trustedEndpointProfile):
@@ -426,28 +426,28 @@ function resolveVerificationKey(untrustedToken, trustedEndpointProfile):
     return candidates[0].publicKey
 ~~~
 
-Pseudocode này không mô tả mọi chi tiết của JOSE. Trong triển khai, phải kiểm tra kiểu dữ liệu, key strength, curve, duplicate JSON member, key usage và lỗi parser theo token profile. `trustedEndpointProfile` phải đến từ cấu hình đã được quản trị, không được tạo từ `kid`.
+This pseudocode does not cover every JOSE detail. In implementation, validate data types, key strength, curve, duplicate JSON members, key usage, and parser errors per token profile. `trustedEndpointProfile` must originate from managed configuration, never derived from `kid`.
 
-## 17. Lỗi thiết kế trong file store và database
+## 17. Design Flaws in File Stores and Databases
 
-| Kiểu lưu khóa | Lỗi thường gặp | Thiết kế an toàn |
+| Key storage type | Common flaw | Secure design |
 | --- | --- | --- |
-| File store | Nối `kid` vào path | Map ID sang path cố định trong registry tin cậy. |
-| File store | Dùng path normalization nhưng vẫn cho symlink thoát thư mục | Kiểm soát canonical path, symlink, quyền file và cách mở an toàn. |
-| SQL | Nối `kid` vào câu query | Prepared statement/bind parameter. |
-| SQL | Query chỉ theo `kid` | Thêm issuer/profile/tenant scope từ cấu hình. |
-| SQL | Dùng key ID trùng giữa issuer | Composite unique key theo trust context. |
-| Redis | Cache key chỉ là `kid` | Namespace theo environment, issuer profile, key set và `kid`. |
-| Secret manager/KMS | Dùng `kid` làm resource name tùy ý | Lookup qua registry allowlist đến resource reference. |
-| JWKS | Chọn phần tử đầu tiên khớp `kid` | Đếm candidate; reject nếu không đúng một key tương thích. |
+| File store | Concatenating `kid` into path | Map ID to fixed path in a trusted registry. |
+| File store | Using path normalization while still allowing symlinks to escape the directory | Enforce canonical path, symlink checks, file permissions, and safe open semantics. |
+| SQL | Concatenating `kid` into queries | Prepared statements / bind parameters. |
+| SQL | Querying solely by `kid` | Scope by issuer/profile/tenant from configuration. |
+| SQL | Allowing duplicate key IDs across issuers | Composite unique key scoped by trust context. |
+| Redis | Using `kid` alone as cache key | Namespace by environment, issuer profile, key set, and `kid`. |
+| Secret manager/KMS | Using `kid` as an arbitrary resource name | Look up via a registry allowlist pointing to resource references. |
+| JWKS | Picking the first element matching `kid` | Count candidates; reject unless exactly one compatible key matches. |
 
-Nếu database chỉ lưu metadata, private key nên tiếp tục được bảo vệ trong KMS/HSM hoặc secret-management system phù hợp. Verifier thường chỉ cần public key để xác minh chữ ký bất đối xứng.
+If a database stores only metadata, private keys should still be protected inside KMS/HSM or an appropriate secret-management system. Verifiers generally require only public keys to verify asymmetric signatures.
 
-## 18. Logging, lỗi và phản hồi an toàn
+## 18. Logging, Errors, and Safe Responses
 
-Không phản hồi hoặc ghi log toàn bộ giá trị `kid` nếu nó có thể chứa ký tự điều khiển, dữ liệu rất dài hoặc chuỗi nhạy cảm.
+Never reflect or log full `kid` values if they may contain control characters, oversized data, or sensitive strings.
 
-Internal reason code tham khảo:
+Reference internal reason codes:
 
 - `JWT_KID_MISSING`
 - `JWT_KID_INVALID_FORMAT`
@@ -461,121 +461,121 @@ Internal reason code tham khảo:
 - `JWT_ALGORITHM_KEY_TYPE_MISMATCH`
 - `JWKS_REFRESH_RATE_LIMITED`
 
-Response bên ngoài nên dùng thông báo chung như token không hợp lệ hoặc xác thực tạm thời không khả dụng, tùy lỗi thực tế. Không tiết lộ đường dẫn file, câu SQL, tên bảng, key resource, issuer nội bộ hoặc kết quả truy cập tệp.
+External responses should use generic messages such as invalid token or authentication temporarily unavailable, depending on the actual error. Never reveal file paths, SQL queries, table names, key resource names, internal issuers, or file access results.
 
-Log nên có request ID, issuer profile ID đã chuẩn hóa, reason code, key-set reference nội bộ và dependency status. Nếu cần ghi raw `kid` để điều tra, phải giới hạn độ dài, escape ký tự điều khiển, phân quyền log và tránh dùng nó làm metric label cardinality cao. Không ghi JWT hoặc secret.
+Logs should include request ID, normalized issuer profile ID, reason code, internal key-set reference, and dependency status. If raw `kid` must be logged for investigation, bound its length, escape control characters, restrict log access, and avoid using it as a high-cardinality metric label. Never log JWTs or secrets.
 
-## 19. Kiểm thử bảo mật cho `kid`
+## 19. Security Testing for `kid`
 
-Kiểm thử phải xác nhận resolver không truy cập tài nguyên ngoài phạm vi và không chọn nhầm key.
+Tests must confirm the resolver never accesses out-of-scope resources and never picks the wrong key.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 | --- | --- |
-| `kid` bình thường và có đúng một key tương thích | Chọn đúng key trong issuer key set. |
-| `kid` chứa `../`, `..\\` hoặc path tuyệt đối | Không truy cập filesystem theo giá trị đó; token bị từ chối nếu không có key tương ứng. |
-| `kid` chứa quote/toán tử/query syntax | Được truyền như giá trị tham số hoặc bị từ chối theo format policy; không thay đổi cấu trúc query. |
-| `kid` chứa ký tự Unicode hoặc separator lạ | So sánh theo policy nhất quán; không chuẩn hóa gây collision. |
-| `kid` rất dài hoặc chứa control characters | Bị giới hạn; không gây log injection hoặc memory exhaustion. |
-| Cùng `kid` xuất hiện ở hai issuer | Lookup trong key set đúng issuer; không dùng cache toàn cục. |
-| Nhiều JWK cùng khớp `kid` và metadata | Reject ambiguous key; không chọn phần tử đầu tiên. |
-| `kid` không tồn tại | Refresh trusted JWKS có giới hạn rồi reject. |
-| Hàng nghìn unknown `kid` | Không tạo fetch storm, query storm hoặc cache cardinality vô hạn. |
-| Key rotation thêm key mới với `kid` mới | Verifier refresh và chọn key mới theo issuer đúng. |
-| Key material đổi nhưng `kid` bị tái sử dụng | Phát hiện vi phạm lifecycle policy; không âm thầm thay binding trong cache. |
-| `alg` không nằm trong allowlist | Reject trước khi thử key hoặc fallback. |
-| `kty`, curve, `use` hoặc `key_ops` không phù hợp | Reject candidate. |
-| JWKS chứa key của issuer khác | Không chọn key ngoài issuer trust boundary. |
-| Có default key khi lookup thất bại | Test phải chứng minh không có fallback. |
+| Normal `kid` with exactly one compatible key | Selects the right key in the issuer key set. |
+| `kid` containing `../`, `..\\`, or an absolute path | Does not access the filesystem via that value; token rejected if no matching key exists. |
+| `kid` containing quotes/operators/query syntax | Passed as a bound parameter or rejected by format policy; does not alter query structure. |
+| `kid` containing Unicode or unusual separators | Compared under consistent policy; no collision-inducing normalization. |
+| Very long `kid` or containing control characters | Bounded/rejected; no log injection or memory exhaustion. |
+| Same `kid` appearing under two issuers | Lookup stays within the right issuer's key set; no global cache. |
+| Multiple JWKs matching the same `kid` and metadata | Reject ambiguous key; do not pick the first element. |
+| Non-existent `kid` | Rate-limited refresh of trusted JWKS, then reject. |
+| Thousands of unknown `kid` values | No fetch storm, query storm, or unbounded cache cardinality. |
+| Key rotation adds a new key with a new `kid` | Verifier refreshes and selects the new key for the right issuer. |
+| Key material changes while `kid` is reused | Lifecycle policy violation detected; cache binding not silently swapped. |
+| `alg` outside allowlist | Rejected before trying keys or falling back. |
+| Incompatible `kty`, curve, `use`, or `key_ops` | Candidate rejected. |
+| JWKS containing another issuer's key | Keys outside the issuer trust boundary are not selected. |
+| Default key present on lookup failure | Test proves no fallback occurs. |
 
-### 19.1. Kiểm thử side effect
+### 19.1. Side-Effect Verification
 
-Ngoài response HTTP, cần kiểm tra bằng chứng hệ thống:
+Beyond HTTP responses, inspect system evidence:
 
-- File ngoài thư mục key không bị mở hoặc đọc.
-- Database query vẫn giữ nguyên cấu trúc và chỉ trả record trong issuer scope.
-- Không có request network đến URL do `kid` điều khiển.
-- Cache entry của issuer A không thể được dùng cho issuer B.
-- Unknown `kid` không làm tăng fetch/DB query vượt giới hạn.
-- Log không chứa JWT, secret, raw exception hoặc ký tự điều khiển chưa escape.
+- Files outside the key directory are never opened or read.
+- Database queries retain their exact structure and return only records in issuer scope.
+- No outbound network requests target URLs controlled by `kid`.
+- Cache entries for Issuer A cannot be used for Issuer B.
+- Unknown `kid` floods do not push fetches/DB queries past configured limits.
+- Logs contain no JWTs, secrets, raw exceptions, or unescaped control characters.
 
-Kiểm thử trên môi trường cô lập với fixture giả; không dùng secret hoặc file production để thử path traversal.
+Test in an isolated environment with mock fixtures; never use production secrets or files to test path traversal.
 
-## 20. Ứng cứu khi phát hiện thao túng `kid`
+## 20. Incident Response When `kid` Manipulation Is Detected
 
-Nếu có dấu hiệu khai thác:
+If signs of exploitation appear:
 
-1. Xác định resolver, endpoint, issuer profile và key store bị ảnh hưởng.
-2. Kiểm tra log filesystem, database audit, KMS access và outbound network để xác định tài nguyên đã bị truy cập.
-3. Xác định attacker có đọc được private key, secret, configuration hoặc dữ liệu khác hay không.
-4. Nếu key material hoặc credential bị lộ, revoke/rotate theo phạm vi ảnh hưởng và phát hành key ID mới.
-5. Kiểm tra token có thể đã được xác minh bằng key sai hoặc fallback hay không.
-6. Xóa cache entry sai và đồng bộ lại trusted JWKS/key registry.
-7. Chặn injection/path lookup ở resolver, triển khai parameterized query và fixed key mapping.
-8. Thêm test hồi quy cho payload và đường đi đã gây lỗi.
-9. Đánh giá log/backup/ticket có chứa dữ liệu đọc được hoặc secret bị lộ hay không.
+1. Identify affected resolvers, endpoints, issuer profiles, and key stores.
+2. Inspect filesystem logs, database audits, KMS access logs, and outbound network logs to determine which resources were accessed.
+3. Determine whether attackers read private keys, secrets, configuration, or other data.
+4. If key material or credentials were exposed, revoke/rotate within the affected scope and issue new key IDs.
+5. Check whether tokens may have been verified using the wrong key or a fallback.
+6. Purge corrupt cache entries and resynchronize trusted JWKS/key registries.
+7. Block injection/path-based lookups in the resolver; deploy parameterized queries and fixed key mappings.
+8. Add regression tests for the offending payloads and code paths.
+9. Review logs, backups, and tickets for exposed read data or secrets.
 
-Nếu chỉ phát hiện chuỗi `kid` độc hại nhưng resolver không thực hiện truy cập ngoài phạm vi và token bị từ chối đúng, có thể là một lần dò quét. Vẫn cần theo dõi tần suất, nguồn request và các lỗi liên quan để xác định có khai thác thành công hay không.
+If malicious `kid` strings are detected but the resolver performed no out-of-scope access and properly rejected the tokens, it may represent probing. Continue monitoring request frequency, sources, and related errors to confirm no exploitation succeeded.
 
-## 21. Những anti-pattern cần tránh
+## 21. Anti-Patterns to Avoid
 
-| Anti-pattern | Rủi ro | Cách xử lý |
+| Anti-pattern | Risk | Mitigation |
 | --- | --- | --- |
-| Dùng `kid` làm tên file/path | Path traversal và đọc file ngoài key directory. | Registry ID-to-reference cố định. |
-| Nối `kid` vào SQL/LDAP/NoSQL query | Injection và truy cập record ngoài phạm vi. | Parameterized query và API query builder an toàn. |
-| Lookup chỉ theo `kid` toàn cục | Chọn nhầm key giữa issuer/tenant. | Composite lookup theo trust context. |
-| Chọn key đầu tiên trùng `kid` | Ambiguous key và phụ thuộc thứ tự JWKS. | Chỉ chấp nhận đúng một candidate tương thích. |
-| Dùng default key khi không tìm thấy | Bỏ qua ý nghĩa của key ID và có thể xác minh bằng key sai. | Reject sau một lần refresh trusted JWKS có giới hạn. |
-| Chuẩn hóa/cắt ngắn `kid` không nhất quán | Collision giữa các ID khác nhau. | Exact matching theo profile, giới hạn độ dài trước lookup. |
-| Cache chỉ theo `kid` | Cache poisoning hoặc cross-issuer collision. | Namespace cache theo environment/issuer/key set. |
-| Tái sử dụng `kid` cho key material mới | Cache và token cũ có thể trỏ sai key. | Mỗi key material mới dùng ID mới. |
-| Tin `alg` do token khai báo | Algorithm/key confusion. | Allowlist từ issuer/token profile và kiểm tra key type. |
-| Fetch JWKS theo URL từ token | SSRF và trust-source substitution. | Dùng JWKS URI từ trusted configuration. |
-| Log raw `kid` không giới hạn | Log injection, log flooding và cardinality cao. | Sanitize, truncate, chuẩn hóa và kiểm soát log. |
+| Using `kid` as a filename/path | Path traversal and reading files outside the key directory. | Fixed ID-to-reference registry. |
+| Concatenating `kid` into SQL/LDAP/NoSQL queries | Injection and out-of-scope record access. | Parameterized queries and safe query builder APIs. |
+| Global lookup solely by `kid` | Picking the wrong key across issuers/tenants. | Composite lookup scoped by trust context. |
+| Picking the first key matching `kid` | Ambiguous key selection and reliance on JWKS order. | Accept only if exactly one compatible candidate exists. |
+| Falling back to a default key when not found | Defeats key IDs and risks verifying with the wrong key. | Reject after a single rate-limited refresh of trusted JWKS. |
+| Inconsistent normalization/truncation of `kid` | Collisions between distinct IDs. | Profile-consistent exact matching; bound length prior to lookup. |
+| Caching solely by `kid` | Cache poisoning or cross-issuer collisions. | Namespace caches by environment/issuer/key set. |
+| Reusing `kid` for new key material | Caches and old tokens may point to the wrong key. | Assign a new ID to every new piece of key material. |
+| Trusting `alg` declared by the token | Algorithm/key confusion. | Allowlist from issuer/token profile and verify key type. |
+| Fetching JWKS from a token-supplied URL | SSRF and trust-source substitution. | Use JWKS URIs from trusted configuration. |
+| Logging unbounded raw `kid` | Log injection, log flooding, and high cardinality. | Sanitize, truncate, normalize, and control logging. |
 
-## 22. Checklist thiết kế key resolver
+## 22. Key Resolver Design Checklist
 
-**Input và lookup**
+**Input and lookup**
 
-- [ ] Header JWT được coi là untrusted trước khi xác minh chữ ký.
-- [ ] `kid` chỉ là scalar string có giới hạn kích thước.
-- [ ] Không dùng `kid` làm path, URL, query fragment hoặc resource name tùy ý.
-- [ ] File store dùng mapping cố định; database dùng parameterized query.
-- [ ] Lookup luôn nằm trong issuer/profile/tenant trust boundary.
-- [ ] So sánh `kid` chính xác, không cắt ngắn hoặc chuẩn hóa gây collision.
+- [ ] JWT headers are treated as untrusted before signature verification.
+- [ ] `kid` is solely a size-bounded scalar string.
+- [ ] `kid` is never used as an arbitrary path, URL, query fragment, or resource name.
+- [ ] File stores use fixed mappings; databases use parameterized queries.
+- [ ] Lookups always stay within the issuer/profile/tenant trust boundary.
+- [ ] `kid` comparisons are exact, without collision-inducing truncation or normalization.
 
 **Key selection**
 
-- [ ] Thuật toán nằm trong allowlist từ trusted profile.
-- [ ] Kiểm tra `kty`, curve, `alg`, `use`, `key_ops` và key strength.
-- [ ] Chỉ chấp nhận đúng một candidate tương thích.
-- [ ] Duplicate/ambiguous key bị từ chối.
-- [ ] Unknown `kid` chỉ kích hoạt refresh trusted JWKS có giới hạn.
-- [ ] Không có default-key, first-key hoặc cross-issuer fallback.
+- [ ] Algorithms belong to an allowlist from a trusted profile.
+- [ ] `kty`, curve, `alg`, `use`, `key_ops`, and key strength are validated.
+- [ ] Exactly one compatible candidate is accepted.
+- [ ] Duplicate/ambiguous keys are rejected.
+- [ ] Unknown `kid` triggers only a rate-limited refresh of trusted JWKS.
+- [ ] No default-key, first-key, or cross-issuer fallbacks exist.
 
-**Cache và rotation**
+**Caching and rotation**
 
-- [ ] Cache key bao gồm environment, issuer profile, key set và `kid`.
-- [ ] Key material mới dùng `kid` mới.
-- [ ] Negative cache có TTL và cardinality giới hạn.
-- [ ] JWKS refresh có cooldown, single-flight và timeout.
+- [ ] Cache keys include environment, issuer profile, key set, and `kid`.
+- [ ] New key material receives a new `kid`.
+- [ ] Negative caching has bounded TTL and cardinality.
+- [ ] JWKS refreshes enforce cooldown, single-flight, and timeouts.
 
-**Quan sát và kiểm thử**
+**Observability and testing**
 
-- [ ] Log dùng reason code, không để raw input gây log injection.
-- [ ] Không ghi JWT hoặc secret.
-- [ ] Có test path traversal, query injection, collision và ambiguous key.
-- [ ] Có test unknown-kid flood, cache isolation và key rotation.
-- [ ] Có audit cho truy cập key store và thay đổi trust configuration.
+- [ ] Logs use reason codes without letting raw input cause log injection.
+- [ ] JWTs and secrets are never logged.
+- [ ] Tests cover path traversal, query injection, collisions, and ambiguous keys.
+- [ ] Tests cover unknown-`kid` floods, cache isolation, and key rotation.
+- [ ] Audits cover key store access and trust configuration changes.
 
-## 23. Tài liệu chuẩn tham khảo
+## 23. Reference Standards
 
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): `kid` và cách sử dụng để chọn khóa trong JWK Set.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JOSE header parameters và xác minh chữ ký.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc JWT và registered claims.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm tra thuật toán, issuer, audience và các thực hành xác minh JWT an toàn.
-- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): định danh public key bằng thumbprint khi profile cần.
-- [OWASP Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): rủi ro truy cập tệp ngoài thư mục dự kiến.
-- [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html): parameterized queries và phòng SQL injection.
-- [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html): giới hạn và xác thực dữ liệu đầu vào.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): `kid` and using it to select keys in a JWK Set.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JOSE header parameters and signature verification.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT structure and registered claims.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm checking, issuer/audience validation, and secure JWT verification practices.
+- [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): identifying public keys via thumbprints when required by a profile.
+- [OWASP Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): risks of accessing files outside the intended directory.
+- [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html): parameterized queries and preventing SQL injection.
+- [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html): bounding and validating input data.
 
-**Ghi nhớ:** `kid` giúp tìm khóa trong một key set đã được tin cậy; nó không được quyền quyết định file path, query, URL hoặc issuer. Hãy tra cứu chính xác trong trust context đã cấu hình, ràng buộc với thuật toán và metadata JWK, reject khi thiếu hoặc mơ hồ, đồng thời giới hạn refresh/cache để ngăn injection, key confusion và denial of service.
+**Remember:** `kid` helps locate a key within an already trusted key set; it must never dictate file paths, queries, URLs, or issuers. Perform exact lookups within the configured trust context, bind to algorithm and JWK metadata, reject missing or ambiguous keys, and bound refreshes/caches to prevent injection, key confusion, and denial of service.

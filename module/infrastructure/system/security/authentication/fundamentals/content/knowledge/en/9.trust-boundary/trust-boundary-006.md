@@ -1,76 +1,76 @@
-# Public và private network
+# Public and Private Networks
 
-## 1. Public network và private network là gì?
+## 1. What Are Public Networks and Private Networks?
 
-Trong kiến trúc hệ thống, **public network** thường chỉ mạng có khả năng kết nối rộng, điển hình là Internet; **private network** là không gian mạng được tổ chức dành riêng cho một tổ chức, môi trường hoặc nhóm workload, với phạm vi định tuyến và quyền truy cập được kiểm soát. Hai thuật ngữ này mô tả phạm vi kết nối và cách tổ chức mạng. Chúng **không tự chứng minh người dùng, thiết bị hay dịch vụ đang kết nối là đáng tin cậy**.
+In system architecture, **public network** typically refers to a broadly reachable network, notably the Internet; **private network** refers to a network space dedicated to an organization, environment, or group of workloads, with controlled routing and access policies. Both terms describe network reachability and topology. They **do not on their own prove that a connecting user, device, or service is trustworthy**.
 
-Trong mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**, hiểu đúng ranh giới public/private network giúp thiết kế luồng xác thực từ Internet tới ứng dụng, từ ứng dụng tới dịch vụ nội bộ và từ workload tới cơ sở dữ liệu. Credential, mật khẩu, MFA, passkey, chứng chỉ, token và phiên cần được kiểm tra ở đúng thành phần; vị trí mạng chỉ là một tín hiệu bổ sung trong mô hình bảo mật.
+Within the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, understanding the public/private network boundary helps design authentication flows from the Internet to applications, from applications to internal services, and from workloads to databases. Credentials, passwords, MFA, passkeys, certificates, tokens, and sessions must be verified at the proper components; network location is only a supplementary signal in the security model.
 
-Ví dụ: người dùng từ Internet mở `https://app.example.com`. DNS có thể trả về địa chỉ của CDN hoặc load balancer công khai. Thành phần biên chuyển request vào web tier trong private subnet; web tier gọi application service; application service truy cập database qua subnet riêng. Người dùng không cần và không nên kết nối trực tiếp tới database.
+Example: a user on the Internet opens `https://app.example.com`. DNS may return the address of a public CDN or load balancer. The edge component forwards requests to a web tier in a private subnet; the web tier calls application services; application services reach databases over a dedicated subnet. Users neither need nor should have direct connections to the database.
 
-Một nhân viên kết nối VPN và nhận địa chỉ IP thuộc mạng công ty. Điều đó chứng minh thiết bị có đường kết nối vào mạng riêng theo chính sách VPN, nhưng chưa chứng minh người đang dùng thiết bị là chủ tài khoản hợp lệ, thiết bị không bị nhiễm mã độc hoặc người dùng có quyền truy cập hệ thống trả lương. Ứng dụng vẫn cần xác thực danh tính và kiểm tra authorization.
+An employee connects to a VPN and receives a corporate IP address. That proves the device has a tunnel into the private network under VPN policy, but does not prove the operator is the legitimate account owner, that the device is free of malware, or that the user is authorized to access payroll systems. Applications still must authenticate identity and enforce authorization.
 
-### Hai cách dùng từ “public/private” cần phân biệt
+### Two Meanings of “Public/Private” to Distinguish
 
-1. **Phạm vi mạng:** public network là mạng kết nối rộng như Internet; private network là mạng nội bộ hoặc mạng riêng được quản trị.
-2. **Địa chỉ IP:** public IP là địa chỉ có thể được định tuyến toàn cầu theo chính sách Internet; private IP là địa chỉ thuộc không gian dành riêng, không được định tuyến công khai trên Internet theo cách thông thường.
+1. **Network scope:** a public network is broadly connected like the Internet; a private network is an internal or managed restricted network.
+2. **IP addresses:** a public IP is globally routable under Internet policies; a private IP belongs to reserved space not normally routed on the public Internet.
 
-Một máy chủ có public IP vẫn có thể bị firewall giới hạn nghiêm ngặt. Một máy chủ có private IP vẫn có thể bị truy cập từ Internet qua VPN, peering, bastion, reverse proxy, NAT hoặc cấu hình định tuyến sai. Vì vậy, **địa chỉ IP và vị trí mạng không phải là danh tính**.
+A host with a public IP can still be tightly restricted by firewalls. A host with a private IP can still be reached from the Internet through VPNs, peering, bastions, reverse proxies, NAT, or misconfigured routing. Therefore, **IP addresses and network locations are not identities**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt public/private network với public/private IP address.
-- Nhận diện các ranh giới tin cậy khi request đi từ Internet vào hệ thống và giữa các mạng nội bộ.
-- Giải thích vì sao VPN, NAT, private subnet hoặc IP allowlist không thay thế xác thực và phân quyền.
-- Thiết kế phân đoạn mạng cho web, application, identity service và database.
-- Bảo vệ luồng xác thực và token khi đi qua reverse proxy, API gateway và service-to-service.
-- Xác định rủi ro do cấu hình ingress/egress, DNS, IPv6, proxy header và quyền truy cập mạng quá rộng.
+- Distinguish public/private networks from public/private IP addresses.
+- Identify trust boundaries as requests move from the Internet into the system and across internal networks.
+- Explain why VPNs, NAT, private subnets, or IP allowlists do not replace authentication and authorization.
+- Design network segmentation for web, application, identity services, and databases.
+- Protect authentication flows and tokens across reverse proxies, API gateways, and service-to-service calls.
+- Identify risks from ingress/egress misconfigurations, DNS, IPv6, proxy headers, and overly broad network access.
 
-## 2. Public/private IP không phải danh tính hay quyền truy cập
+## 2. Public/Private IPs Are Neither Identity Nor Access Rights
 
-Trong IPv4, các dải địa chỉ private phổ biến được dành riêng theo RFC 1918:
+In IPv4, standard private address ranges are reserved per RFC 1918:
 
-| Dải IPv4 | Kích thước | Ví dụ sử dụng |
+| IPv4 Range | Size | Typical Usage |
 |---|---:|---|
-| `10.0.0.0/8` | Khoảng 16,7 triệu địa chỉ | Mạng riêng của tổ chức lớn |
-| `172.16.0.0/12` | Khoảng 1,05 triệu địa chỉ | Các subnet trong môi trường doanh nghiệp/cloud |
-| `192.168.0.0/16` | 65.536 địa chỉ | Mạng LAN gia đình hoặc văn phòng nhỏ |
+| `10.0.0.0/8` | ~16.7 million addresses | Large enterprise private networks |
+| `172.16.0.0/12` | ~1.05 million addresses | Enterprise/cloud subnets |
+| `192.168.0.0/16` | 65,536 addresses | Home LANs or small offices |
 
-IPv6 có không gian địa chỉ local riêng (ULA) trong dải `fc00::/7`. Các địa chỉ này dùng cho phạm vi nội bộ và không được định tuyến toàn cầu theo cách địa chỉ unicast công khai. Mạng IPv6 còn có các loại địa chỉ và cơ chế khác; đừng giả định chỉ cần cấu hình firewall IPv4 là đã bảo vệ toàn bộ hệ thống.
+IPv6 defines Unique Local Addresses (ULA) within `fc00::/7`. These addresses are meant for local scope and are not globally routed like public unicast addresses. IPv6 networks also include other address types and behaviors; never assume configuring IPv4 firewall rules alone secures the entire host.
 
-Một số hệ quả:
+Key implications:
 
-- Hai tổ chức có thể cùng sử dụng `10.0.0.0/8` trong mạng riêng của mình; khi kết nối hai mạng qua VPN hoặc peering, có thể xảy ra **overlapping CIDR** khiến định tuyến xung đột.
-- Private IP không phải bí mật. Người dùng trong cùng LAN, VPN hoặc VPC có thể nhìn thấy hoặc kết nối tới địa chỉ đó nếu route và firewall cho phép.
-- Public IP không đồng nghĩa mọi cổng đều mở. Firewall, security group và chính sách dịch vụ quyết định luồng nào được chấp nhận.
-- NAT chủ yếu chuyển đổi địa chỉ/port. NAT không thay thế firewall, xác thực người gọi hoặc authorization.
+- Two organizations can both use `10.0.0.0/8` internally; connecting them via VPN or peering can cause **overlapping CIDR** routing conflicts.
+- Private IPs are not secrets. Anyone on the same LAN, VPN, or VPC can see or reach that address if routing and firewalls permit.
+- Public IPs do not imply every port is open. Firewalls, security groups, and service policies govern accepted traffic.
+- NAT mainly translates addresses/ports. NAT does not replace firewalls, caller authentication, or authorization.
 
-Điều cần xác định không chỉ là “máy chủ nào có IP private?” mà còn là:
+The crucial questions go beyond “which host has a private IP?”:
 
-- Ai được phép mở kết nối tới từng dịch vụ?
-- Thành phần nào xác thực người dùng?
-- Thành phần nào xác minh token và danh tính workload?
-- Dữ liệu danh tính có được truyền qua ranh giới đúng cách không?
-- Dịch vụ đích có kiểm tra quyền trên hành động/tài nguyên không?
+- Who is permitted to open connections to each service?
+- Which component authenticates the user?
+- Which component validates tokens and workload identity?
+- Is identity data propagated securely across boundaries?
+- Does the target service enforce permissions on actions and resources?
 
-## 3. Ranh giới tin cậy nằm ở đâu?
+## 3. Where Do Trust Boundaries Lie?
 
-**Trust boundary** là điểm mà dữ liệu, request hoặc quyền điều khiển đi qua giữa hai vùng có chính sách tin cậy khác nhau. Một subnet có thể là ranh giới triển khai hữu ích, nhưng ranh giới bảo mật thực tế còn phụ thuộc danh tính, cấu hình route, firewall, workload, quyền và dữ liệu được truyền.
+A **trust boundary** is where data, requests, or control cross between zones with different trust policies. Subnets can serve as practical deployment boundaries, yet real security boundaries depend on identities, routing, firewalls, workloads, permissions, and transmitted data.
 
-Các ranh giới thường gặp:
+Common boundaries:
 
-1. **Internet → public edge:** request từ client không đáng tin cậy đi vào CDN, WAF, load balancer hoặc reverse proxy.
-2. **Public edge → private application:** proxy chuyển request vào ứng dụng; phải xác định proxy được tin cậy, header nào được phép chuyển tiếp và request đã được bảo vệ ra sao.
-3. **User-facing application → internal API:** ứng dụng gọi dịch vụ khác bằng danh tính workload và có thể chuyển ngữ cảnh người dùng theo cơ chế được thiết kế.
-4. **Application → database/secrets:** dịch vụ truy cập dữ liệu hoặc bí mật với quyền tối thiểu, xác thực riêng và kết nối được giới hạn.
-5. **Corporate/VPN → production:** thiết bị người dùng hoặc quản trị viên đi vào môi trường sản xuất; cần xác minh người dùng, thiết bị và hành động.
-6. **Cloud network → external provider:** dữ liệu và token đi ra hệ thống bên ngoài; cần giới hạn egress và xác minh đối tác.
+1. **Internet → public edge:** untrusted client requests hit a CDN, WAF, load balancer, or reverse proxy.
+2. **Public edge → private application:** the proxy forwards requests to the app; trusted proxies, allowed headers, and request protections must be defined.
+3. **User-facing application → internal API:** the app calls other services using workload identity and propagates user context through designed mechanisms.
+4. **Application → database/secrets:** services access data or secrets with least privilege, dedicated auth, and restricted paths.
+5. **Corporate/VPN → production:** user or admin devices enter production; user, device, and action must be verified.
+6. **Cloud network → external provider:** data and tokens leave for external systems; egress limits and partner verification are required.
 
 ```mermaid
 flowchart LR
-    I["Internet / client không tin cậy"] --> E["Public edge: CDN, WAF, load balancer"]
+    I["Internet / untrusted client"] --> E["Public edge: CDN, WAF, load balancer"]
     E --> W["Web/API ingress"]
     subgraph Private["Private application network"]
         W --> A["Application service"]
@@ -78,118 +78,118 @@ flowchart LR
         S --> D[("Database / data store")]
         A --> V["Identity / token validation"]
     end
-    O["Admin qua VPN hoặc access gateway"] --> M["Management plane"]
+    O["Admin via VPN or access gateway"] --> M["Management plane"]
     M --> A
-    A --> X["External provider qua egress policy"]
+    A --> X["External provider via egress policy"]
 ```
 
-Sơ đồ minh họa các vùng; kiến trúc thực tế có thể dùng API gateway, service mesh, private endpoint hoặc nhiều VPC/VNet. Mỗi mũi tên là một luồng cần có chủ thể gọi, đích đến, giao thức, xác thực, authorization và chính sách mạng được xác định.
+This diagram illustrates zones; real deployments may add API gateways, service meshes, private endpoints, or multiple VPCs/VNets. Every arrow is a flow needing a defined caller, destination, protocol, authentication, authorization, and network policy.
 
-### Một ranh giới không nhất thiết trùng với một subnet
+### A Boundary Need Not Match a Subnet
 
-Hai dịch vụ nằm trong cùng subnet vẫn có thể có mức tin cậy khác nhau: một workload xử lý dữ liệu công khai và một workload quản lý khóa bí mật không nên mặc nhiên có quyền gọi nhau. Ngược lại, hai workload ở hai VPC khác nhau có thể giao tiếp an toàn qua private link nếu danh tính, chính sách mạng và kiểm tra ứng dụng được thiết kế đúng.
+Two services inside the same subnet can still have different trust levels: a workload handling public data and a workload managing signing keys should never implicitly be permitted to call one another. Conversely, two workloads in separate VPCs can communicate safely over private links when identity, network policy, and application checks are engineered correctly.
 
-Vì vậy, hãy mô hình hóa trust boundary theo **luồng và quyền** thay vì chỉ tô màu các vùng IP.
+Model trust boundaries by **flows and privileges**, not merely by coloring IP regions.
 
-## 4. Public network: bảo vệ cổng tiếp xúc với Internet
+## 4. Public Networks: Securing Internet-Facing Entry Points
 
-Một endpoint công khai có thể nhận request từ bất kỳ nguồn nào trên Internet. Điều này không có nghĩa endpoint được phép xử lý request vô điều kiện. Với các endpoint đăng nhập, đăng ký, reset mật khẩu, callback SSO và API công khai, cần bảo vệ ở nhiều lớp.
+A public endpoint can receive requests from anywhere on the Internet. That does not mean it may process requests unconditionally. Login, registration, password reset, SSO callbacks, and public APIs require defense in depth.
 
-### 4.1. Bảo vệ kết nối và endpoint
+### 4.1. Securing Connections and Endpoints
 
-- Dùng HTTPS/TLS cho toàn bộ luồng có thông tin xác thực, token, cookie hoặc dữ liệu cá nhân. Cấu hình chứng chỉ, phiên bản TLS và chuyển hướng HTTP phù hợp.
-- Hạn chế cổng và giao thức công khai; chỉ expose dịch vụ thực sự cần truy cập từ bên ngoài.
-- Đặt reverse proxy, load balancer hoặc WAF tại biên nếu kiến trúc cần; cấu hình chỉ chuyển tiếp tới backend được phép.
-- Áp dụng rate limit, chống bot và kiểm soát lạm dụng cho đăng nhập, OTP, password reset, đăng ký và endpoint nhạy cảm.
-- Tránh tiết lộ sự tồn tại của tài khoản qua thông báo hoặc thời gian phản hồi; không ghi mật khẩu, OTP, access token hay session cookie vào log.
-- Quản lý CORS, redirect URI, callback URL và host validation theo allowlist rõ ràng; không dùng wildcard tùy tiện cho luồng xác thực.
+- Use HTTPS/TLS for all flows carrying credentials, tokens, cookies, or personal data. Configure certificates, TLS versions, and HTTP redirects properly.
+- Restrict exposed ports and protocols; expose only services that genuinely require external reachability.
+- Place reverse proxies, load balancers, or WAFs at the edge as needed; configure forwarding strictly to permitted backends.
+- Apply rate limiting, bot defenses, and abuse controls on login, OTP, password reset, registration, and sensitive endpoints.
+- Avoid leaking account existence via messages or timing; never write passwords, OTPs, access tokens, or session cookies to logs.
+- Enforce CORS, redirect URIs, callback URLs, and host validation against explicit allowlists; avoid arbitrary wildcards in auth flows.
 
-### 4.2. Đăng nhập công khai vẫn cần xác thực mạnh phù hợp
+### 4.2. Public Login Still Requires Appropriate Strong Auth
 
-Khi login endpoint được mở ra Internet, firewall không thể biết người gửi là chủ tài khoản. Ứng dụng phải kiểm tra credential bằng giao thức phù hợp:
+When a login endpoint faces the Internet, a firewall cannot know whether the sender owns the account. Applications must verify credentials with sound protocols:
 
-- Mật khẩu phải được xác minh bằng password verifier an toàn; giới hạn thử và phát hiện credential stuffing.
-- MFA cần ràng buộc đúng phiên và luồng; OTP có thể bị phishing thời gian thực.
-- Passkey/WebAuthn cần xác minh challenge, origin và RP ID; TLS đơn thuần không thay thế các kiểm tra này.
-- Các luồng reset hoặc recovery phải có mức bảo vệ tương xứng, không trở thành đường vòng yếu hơn đăng nhập chính.
+- Verify passwords via secure password verifiers; enforce attempt limits and credential-stuffing detection.
+- Bind MFA to the right session and flow; remember OTPs can be phished in real time.
+- Passkey/WebAuthn must validate challenge, origin, and RP ID; TLS alone does not replace these checks.
+- Reset and recovery flows need commensurate protection so they do not become a weaker bypass than primary login.
 
-### 4.3. Public edge không nên là nơi giữ toàn bộ bí mật ứng dụng
+### 4.3. Public Edge Should Not Hold All Application Secrets
 
-CDN, WAF hoặc reverse proxy có thể nhìn thấy header, cookie hoặc token nếu TLS kết thúc tại đó. Cần hiểu thành phần nào giải mã TLS, ai có quyền cấu hình/đọc log, cách bảo vệ secret và đường kết nối từ proxy tới backend. Nếu cần mã hóa end-to-end giữa các lớp, hãy thiết kế TLS/mTLS giữa proxy và backend theo yêu cầu kiến trúc.
+A CDN, WAF, or reverse proxy can observe headers, cookies, or tokens if TLS terminates there. Understand which component decrypts TLS, who can configure it or read logs, how secrets are protected, and how the proxy-to-backend link is secured. If end-to-end encryption across tiers is required, design proxy-to-backend TLS/mTLS accordingly.
 
-Đừng đưa private key, client secret hoặc database credential vào cấu hình proxy không được bảo vệ. Quản lý bí mật qua secret manager hoặc cơ chế tương đương với quyền truy cập tối thiểu và khả năng xoay/thu hồi.
+Never place private keys, client secrets, or database credentials in unprotected proxy configs. Manage secrets via secret managers with least privilege and rotation/revocation capability.
 
-## 5. Private network: giảm bề mặt tấn công, không loại bỏ xác thực
+## 5. Private Networks: Shrink Attack Surface, Never Skip Auth
 
-Private network hữu ích để giới hạn khả năng định tuyến tới workload, tách môi trường và kiểm soát đường truy cập. Tuy nhiên, mạng nội bộ vẫn có thể chứa thiết bị bị xâm nhập, tài khoản bị chiếm đoạt, workload cấu hình sai và người dùng có quyền quá rộng.
+Private networks help limit workload routability, separate environments, and constrain access paths. Yet internal networks can still harbor compromised devices, hijacked accounts, misconfigured workloads, and over-privileged users.
 
-### VPN không đồng nghĩa với “đã xác thực mọi thứ”
+### VPN Does Not Mean “Everything Is Authenticated”
 
-VPN tạo một đường hầm được xác thực/mã hóa theo cơ chế của VPN, giúp thiết bị kết nối tới một mạng riêng. Nhưng sau khi vào mạng:
+A VPN creates an authenticated/encrypted tunnel into a private network per VPN policy. Once connected, however:
 
-- Máy tính có thể đã bị malware chiếm quyền.
-- Phiên đăng nhập có thể bị đánh cắp.
-- Người dùng có thể không có quyền trên hệ thống đang truy cập.
-- Quyền truy cập mạng rộng có thể cho phép dò quét hoặc di chuyển ngang (lateral movement).
+- The endpoint machine may already be infected with malware.
+- Login sessions may be stolen.
+- The user may lack permission for the target system.
+- Broad network access can enable scanning or lateral movement.
 
-VPN nên được kết hợp với danh tính người dùng, MFA, kiểm tra tình trạng thiết bị khi cần, phân đoạn mạng, giới hạn route và authorization ở từng ứng dụng. Không nên xem một IP thuộc dải VPN là bằng chứng duy nhất để cấp quyền quản trị.
+VPNs should pair with user identity, MFA, device posture checks where required, network segmentation, minimal routes, and per-application authorization. Never treat a VPN IP range as sole proof for granting admin access.
 
-### Private service vẫn cần xác thực service-to-service
+### Private Services Still Need Service-to-Service Auth
 
-Giả sử `order-service` gọi `payment-service` trong cùng VPC. Nếu chỉ dựa vào việc request đến từ private IP, bất kỳ workload nào có đường kết nối phù hợp hoặc bị chiếm quyền trong vùng đó có thể giả làm caller.
+Suppose `order-service` calls `payment-service` in the same VPC. Relying solely on a private source IP allows any reachable or compromised workload in that zone to impersonate the caller.
 
-Một thiết kế mạnh hơn:
+A stronger design:
 
-- Cấp danh tính riêng cho mỗi workload/service.
-- Xác thực service bằng mTLS, workload identity hoặc cơ chế token phù hợp.
-- Giới hạn audience, scope và thời hạn của token.
-- Kiểm tra danh tính caller và authorization ở dịch vụ đích.
-- Không chia sẻ một API key tĩnh giữa nhiều dịch vụ.
-- Xoay và thu hồi credential khi workload bị xâm nhập hoặc thay đổi.
+- Assign a distinct identity to each workload/service.
+- Authenticate services via mTLS, workload identity, or appropriate tokens.
+- Scope token audience, scopes, and lifetimes.
+- Verify caller identity and authorization at the target service.
+- Never share one static API key across multiple services.
+- Rotate and revoke credentials when workloads are compromised or changed.
 
-### Zero Trust là cách tiếp cận, không phải sản phẩm VPN
+### Zero Trust Is an Approach, Not a VPN Appliance
 
-Zero Trust khuyến khích không cấp niềm tin chỉ dựa trên vị trí mạng. Mỗi request được đánh giá theo danh tính, thiết bị, trạng thái, tài nguyên, hành động và ngữ cảnh chính sách. Điều đó không có nghĩa phải xác thực lại mật khẩu ở mọi request; có thể dùng token/phiên đã xác minh với thời hạn, audience và ràng buộc phù hợp.
+Zero Trust discourages granting trust based solely on network location. Every request is evaluated by identity, device, state, resource, action, and policy context. That does not mean prompting for passwords on every request; verified tokens/sessions with bounded lifetimes, audiences, and bindings can be used.
 
-Điểm chính là **mỗi lần truy cập phải có cơ sở tin cậy có thể kiểm chứng**, và quyền phải được giới hạn theo mục đích.
+The core idea is that **every access requires verifiable trust grounds**, with permissions scoped to purpose.
 
-## 6. Phân đoạn mạng: public edge, application và data
+## 6. Network Segmentation: Public Edge, Application, and Data
 
-Một mô hình triển khai phổ biến chia workload thành các vùng:
+A common deployment pattern divides workloads into zones:
 
-| Vùng | Ví dụ thành phần | Luồng vào nên cho phép | Luồng ra nên cho phép |
+| Zone | Example Components | Allowed Ingress | Allowed Egress |
 |---|---|---|---|
-| Public edge / DMZ | CDN origin, reverse proxy, load balancer, WAF | Internet tới đúng cổng public cần thiết | Tới web/API ingress hoặc backend được chỉ định |
-| Application | Web backend, API, business services | Chỉ từ edge, gateway hoặc service được phép | Tới service, identity provider, database và provider theo chính sách |
-| Data | Database, cache, object storage nội bộ | Chỉ từ workload cần truy cập | Chỉ luồng replication/backup/monitoring đã chỉ định |
-| Management | Bastion, admin gateway, CI/CD control plane | Admin/automation đã xác thực và được cấp quyền | Tới management endpoint cần thiết |
-| Shared identity | IdP, token service, secret manager | Từ client hoặc workload được phép | Tới kho khóa, audit và dependency cần thiết |
+| Public edge / DMZ | CDN origin, reverse proxy, load balancer, WAF | Internet to required public ports | Only to designated web/API ingress or backends |
+| Application | Web backend, APIs, business services | Only from permitted edge, gateway, or services | To services, identity providers, databases, and providers per policy |
+| Data | Databases, caches, internal object storage | Only from authorized workloads | Only designated replication/backup/monitoring flows |
+| Management | Bastion, admin gateway, CI/CD control plane | Authenticated, authorized admins/automation | Only required management endpoints |
+| Shared identity | IdP, token service, secret manager | Permitted clients or workloads | Key stores, audit sinks, and required dependencies |
 
 ```mermaid
 flowchart TD
     Internet["Internet"] -->|HTTPS 443| Edge["Public edge / DMZ"]
-    Edge -->|Chỉ route được phép| App["Private application subnet"]
+    Edge -->|Permitted routes only| App["Private application subnet"]
     App -->|DB port, service identity| DB[("Private data subnet")]
-    Admin["Admin qua access gateway"] -->|MFA + thiết bị phù hợp| Mgmt["Management subnet"]
-    Mgmt -->|Quyền quản trị giới hạn| App
+    Admin["Admin via access gateway"] -->|MFA + compliant device| Mgmt["Management subnet"]
+    Mgmt -->|Scoped admin privileges| App
     App -->|Egress allowlist| External["External APIs"]
 ```
 
-Phân đoạn có thể được thực thi bằng subnet, route table, firewall, security group, network ACL, Kubernetes NetworkPolicy hoặc service mesh. Mỗi cơ chế có phạm vi và thứ tự áp dụng khác nhau; cần hiểu đúng cách nền tảng đánh giá luật cho phép/từ chối.
+Segmentation can be enforced via subnets, route tables, firewalls, security groups, network ACLs, Kubernetes `NetworkPolicy`, or service meshes. Each mechanism has different evaluation scopes and precedence; verify how the platform evaluates allow/deny rules.
 
-### Nguyên tắc mặc định
+### Default Principles
 
-- Chỉ công khai những cổng thật sự cần thiết.
-- Backend không nhận traffic trực tiếp từ Internet nếu không có yêu cầu rõ ràng.
-- Database không có public endpoint nếu không cần; nếu buộc phải có, phải có kiểm soát mạnh và đánh giá riêng.
-- App chỉ được truy cập đúng database, cache, secret và provider cần thiết.
-- Tách management plane khỏi luồng người dùng thông thường.
-- Giới hạn cả **ingress** (kết nối đi vào) và **egress** (kết nối đi ra); kiểm soát egress giúp giảm nguy cơ exfiltration và truy cập dịch vụ không mong muốn.
-- Dùng default deny khi nền tảng và vận hành cho phép, sau đó mở các luồng cụ thể theo nhu cầu.
+- Expose only strictly necessary ports publicly.
+- Backends must not receive direct Internet traffic without an explicit requirement.
+- Databases should have no public endpoint unless unavoidable; if forced, enforce strict controls and separate review.
+- Applications may reach only their required databases, caches, secrets, and providers.
+- Separate the management plane from regular user traffic.
+- Restrict both **ingress** (inbound) and **egress** (outbound); egress controls mitigate data exfiltration and unwanted outbound calls.
+- Default-deny where platform and operations support it, opening specific flows explicitly.
 
-### Ví dụ chính sách Kubernetes minh họa
+### Illustrative Kubernetes Policy Example
 
-Đoạn dưới chỉ minh họa ý tưởng: workload `orders` chỉ nhận traffic từ gateway ở cổng 8080. Quy tắc egress tới database cần được mô tả bằng chính sách riêng. Label, namespace, port và plugin mạng phải được thay bằng giá trị đúng của cụm; NetworkPolicy chỉ có hiệu lực khi CNI hỗ trợ thực thi.
+Below is an illustration: the `orders` workload accepts traffic only from `gateway` on port `8080`. Egress rules to the database require separate policy rules. Labels, namespaces, ports, and CNI support must match the real cluster; `NetworkPolicy` takes effect only when enforced by the CNI plugin.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -216,78 +216,78 @@ spec:
           port: 8080
 ```
 
-NetworkPolicy kiểm soát luồng mạng ở mức workload; nó **không xác thực người dùng cuối**, không xác minh JWT và không quyết định ai được đọc một đơn hàng. Ứng dụng vẫn cần các lớp xác thực và authorization riêng.
+`NetworkPolicy` governs network flows at the workload level; it **does not authenticate end users**, validate JWTs, or decide who may read an order. Applications still require dedicated authentication and authorization layers.
 
-## 7. Reverse proxy, load balancer và header chuyển tiếp
+## 7. Reverse Proxies, Load Balancers, and Forwarded Headers
 
-Trong triển khai phổ biến, TLS kết thúc ở load balancer hoặc reverse proxy. Backend nhận request đã được proxy chuyển tiếp, có thể kèm các header như:
+In common deployments, TLS terminates at a load balancer or reverse proxy. Backends receive proxied requests that may carry headers like:
 
-- `X-Forwarded-For`: địa chỉ client theo chuỗi proxy.
-- `X-Forwarded-Proto`: giao thức bên ngoài mà client sử dụng.
-- `X-Forwarded-Host`: host mà client yêu cầu.
-- `Forwarded`: header chuẩn hóa cho thông tin proxy theo RFC 7239.
+- `X-Forwarded-For`: client address across the proxy chain.
+- `X-Forwarded-Proto`: external protocol used by the client.
+- `X-Forwarded-Host`: host requested by the client.
+- `Forwarded`: standardized proxy header per RFC 7239.
 
-Những header này **có thể bị client tự gửi giả mạo** nếu proxy không loại bỏ hoặc ghi đè chúng. Backend chỉ nên tin giá trị do proxy nằm trong danh sách tin cậy chuyển tiếp; phải xác định rõ số hop và cách phân tích chuỗi proxy. Không dùng `X-Forwarded-For` tùy tiện làm bằng chứng danh tính hoặc yếu tố authorization.
+These headers **can be forged by clients** unless the proxy strips or overwrites them. Backends must trust values only from configured trusted proxies, defining hop counts and chain parsing explicitly. Never blindly use `X-Forwarded-For` as identity proof or an authorization factor.
 
-Ví dụ lỗi: backend cho phép endpoint quản trị nếu `X-Forwarded-For` thuộc `10.0.0.0/8`. Kẻ tấn công gửi request từ Internet với header giả `X-Forwarded-For: 10.1.2.3`. Nếu backend tin header từ mọi nguồn, kiểm tra IP nội bộ bị vượt qua.
+Bug example: a backend permits an admin endpoint if `X-Forwarded-For` falls inside `10.0.0.0/8`. An attacker sends an Internet request with `X-Forwarded-For: 10.1.2.3`. If the backend trusts headers from any source, the internal-IP check is bypassed.
 
-Hướng xử lý:
+Remediation:
 
-1. Backend chỉ nhận traffic từ proxy/gateway được cho phép ở tầng mạng.
-2. Proxy loại bỏ header chuyển tiếp do client cung cấp và tạo header mới theo cấu hình.
-3. Backend cấu hình danh sách proxy tin cậy cụ thể, không tin tất cả proxy hoặc mọi IP private.
-4. Quyết định truy cập quản trị dựa trên danh tính đã xác thực, MFA/assurance và authorization; IP chỉ là điều kiện bổ sung khi chính sách cần.
+1. Accept backend traffic only from permitted proxies/gateways at the network layer.
+2. Have proxies strip client-provided forwarding headers and generate fresh ones per config.
+3. Configure an explicit trusted proxy list in the backend—never trust all proxies or all private IPs.
+4. Base admin access on verified identity, MFA/assurance, and authorization; treat IP only as a supplementary policy constraint.
 
-Ngoài ra, cần bảo vệ `Host`/`:authority`, redirect, cookie domain/path và URL callback để tránh host-header injection hoặc chuyển hướng token đến nơi không tin cậy.
+Also guard `Host`/`:authority`, redirects, cookie domains/paths, and callback URLs to prevent host-header injection or token redirection to untrusted hosts.
 
-## 8. DNS, NAT và private endpoint: các hiểu nhầm thường gặp
+## 8. DNS, NAT, and Private Endpoints: Common Misconceptions
 
-### DNS nội bộ không phải cơ chế xác thực
+### Internal DNS Is Not Authentication
 
-Split-horizon DNS có thể trả địa chỉ khác nhau tùy client ở mạng nội bộ hay bên ngoài. Private DNS giúp tìm dịch vụ nội bộ, nhưng kẻ tấn công có thể truy cập dịch vụ qua đường mạng khác nếu route/firewall cho phép. Tên miền nội bộ không chứng minh caller là workload hợp lệ.
+Split-horizon DNS can return different addresses depending on internal vs. external clients. Private DNS aids service discovery, yet an attacker can still reach the service over another route if routing/firewalls allow. An internal domain name does not prove the caller is a valid workload.
 
-Ứng dụng cần xác minh chứng chỉ TLS và danh tính dịch vụ đúng tên mong đợi. Tránh tắt kiểm tra certificate vì “đây là domain nội bộ”.
+Applications must validate TLS certificates and expected service identities. Never disable certificate checks simply because “it is an internal domain.”
 
-### NAT không thay thế firewall
+### NAT Does Not Replace a Firewall
 
-NAT có thể giúp nhiều máy dùng chung địa chỉ public hoặc chuyển đổi địa chỉ giữa các vùng. Tuy nhiên, không nên suy ra “không có public IP trực tiếp thì không thể bị truy cập”. Port forwarding, load balancer, proxy, tunnel hoặc cấu hình route có thể tạo đường vào. Cần kiểm tra luật firewall/security group và các listener đang hoạt động.
+NAT allows multiple hosts to share a public IP or translates addresses across zones. Still, never assume “no direct public IP means unreachable.” Port forwarding, load balancers, proxies, tunnels, or routes can expose inbound paths. Inspect actual firewall/security group rules and active listeners.
 
-### Private endpoint cần được kiểm tra hai phía
+### Private Endpoints Need Verification on Both Sides
 
-Private endpoint/private link có thể giúp kết nối dịch vụ cloud qua mạng riêng. Điều này giảm phơi bày công khai nhưng vẫn cần:
+Private endpoints/private links connect cloud services over private networks. That reduces public exposure yet still requires:
 
-- Xác minh đúng hostname và certificate.
-- Kiểm tra danh tính workload hoặc người dùng.
-- Giới hạn resource, scope và quyền.
-- Quản lý DNS, route, endpoint policy và quyền tạo endpoint.
-- Theo dõi thay đổi cấu hình để tránh vô tình mở lại public access.
+- Verifying exact hostnames and certificates.
+- Authenticating workload or user identities.
+- Scoping resources, grants, and permissions.
+- Governing DNS, routing, endpoint policies, and endpoint creation rights.
+- Monitoring configuration drift to prevent accidental public re-exposure.
 
-### Đừng quên IPv6
+### Do Not Forget IPv6
 
-Một dịch vụ có thể bị mở công khai qua IPv6 dù firewall IPv4 đã chặn. Kiểm tra listener, DNS AAAA, security group, network ACL và policy cho cả hai họ địa chỉ. Đừng giả định mọi máy chỉ có IPv4.
+A service may remain publicly exposed over IPv6 even when IPv4 firewalls block it. Audit listeners, DNS `AAAA` records, security groups, network ACLs, and policies for both address families. Never assume hosts are IPv4-only.
 
-## 9. Kết nối network boundary với authentication và authorization
+## 9. Connecting Network Boundaries to Authentication and Authorization
 
-Khi request đi qua nhiều vùng, cần giữ được ngữ cảnh tin cậy:
+As a request crosses multiple zones, trust context must stay intact:
 
-1. Người dùng xác thực với IdP hoặc ứng dụng bằng credential phù hợp.
-2. IdP/verifier phát hành kết quả xác thực hoặc phiên theo giao thức.
-3. API gateway/backend kiểm tra token/phiên: chữ ký hoặc introspection theo loại token, issuer, audience, hạn dùng và các claim được chính sách yêu cầu.
-4. Nếu backend gọi service khác, nó xác thực **danh tính workload**; nếu cần đại diện người dùng, phải truyền ngữ cảnh qua cơ chế được thiết kế, với audience và scope thích hợp.
-5. Dịch vụ đích kiểm tra quyền trên hành động và tài nguyên trước khi thực hiện.
+1. User authenticates with the IdP or app using suitable credentials.
+2. IdP/verifier issues an authentication result or session per protocol.
+3. API gateway/backend verifies token/session: signature or introspection per token type, issuer, audience, lifetime, and policy-required claims.
+4. If the backend calls another service, it authenticates its **workload identity**; if acting for a user, it propagates context through a designed mechanism with appropriate audience and scope.
+5. Target service enforces action and resource permissions prior to execution.
 
-Không nên chuyển nguyên một bearer token có quyền rộng qua mọi service. Token dành cho API A không mặc nhiên được API B chấp nhận. Dùng audience cụ thể, scope tối thiểu, token exchange hoặc cơ chế delegation phù hợp khi kiến trúc cần.
+Never forward a single broad-privilege bearer token across all services. A token meant for API A must not implicitly work at API B. Use specific audiences, minimal scopes, token exchange, or proper delegation where needed.
 
-### Danh tính người dùng và danh tính workload khác nhau
+### User Identity and Workload Identity Differ
 
-Khi `web-app` gọi `orders-api`, có ít nhất hai câu hỏi:
+When `web-app` calls `orders-api`, at least two questions arise:
 
-- **Workload nào đang gọi?** Có thể được xác thực bằng mTLS hoặc workload identity.
-- **Người dùng cuối nào được đại diện và họ có quyền gì?** Có thể được truyền qua token người dùng hoặc token delegation đã xác minh.
+- **Which workload is calling?** Verifiable via mTLS or workload identity.
+- **Which end user is represented and what permissions do they hold?** Passed via verified user token or delegation token.
 
-Không nhầm chứng chỉ mTLS của `web-app` với bằng chứng người dùng đã đăng nhập. Chứng chỉ workload chứng minh phía gọi trong kết nối theo chính sách PKI; quyền của người dùng cần được kiểm tra riêng.
+Never mistake `web-app`'s mTLS certificate for proof that a user logged in. A workload certificate authenticates the transport peer under PKI policy; user permissions must be checked independently.
 
-### Ví dụ chuỗi tin cậy
+### Example Trust Chain
 
 ```mermaid
 sequenceDiagram
@@ -296,109 +296,109 @@ sequenceDiagram
     participant G as API Gateway
     participant O as Orders API
     participant D as Database
-    C->>I: Đăng nhập bằng passkey/MFA
-    I-->>C: Kết quả xác thực / token
+    C->>I: Login with passkey/MFA
+    I-->>C: Auth result / token
     C->>G: Request + access token
-    G->>G: Kiểm tra issuer, audience, chữ ký, hạn dùng
-    G->>O: Chuyển request trong mạng riêng
-    O->>O: Xác thực caller + authorization theo đơn hàng
-    O->>D: Truy vấn bằng danh tính dịch vụ
-    D-->>O: Dữ liệu được phép
-    O-->>C: Kết quả
+    G->>G: Verify issuer, audience, signature, expiry
+    G->>O: Forward request over private network
+    O->>O: Authenticate caller + authorize per order
+    O->>D: Query using service identity
+    D-->>O: Permitted data
+    O-->>C: Response
 ```
 
-Đây là sơ đồ khái niệm; token có thể được kiểm tra tại gateway, tại API hoặc ở cả hai lớp theo mô hình triển khai. Dù kiểm tra ở đâu, dịch vụ thực thi thao tác phải có đủ cơ sở tin cậy để áp dụng chính sách và không dựa trên header do client tự khai.
+This is a conceptual diagram; tokens may be validated at the gateway, the API, or both depending on deployment. Wherever validation happens, the executing service must have trustworthy grounds to enforce policy rather than relying on client-asserted headers.
 
-## 10. Các kiểu cấu hình sai thường gặp
+## 10. Common Misconfigurations
 
-| Cấu hình sai | Vì sao nguy hiểm | Hướng khắc phục |
+| Misconfiguration | Why It Is Dangerous | Remediation |
 |---|---|---|
-| “Private IP thì tin cậy” | Workload bị chiếm quyền trong mạng nội bộ có thể giả caller | Xác thực workload, authorization, phân đoạn và giám sát |
-| Toàn bộ VPN được truy cập mọi subnet | Một endpoint bị xâm nhập có thể di chuyển ngang | Chia nhóm, route tối thiểu, kiểm tra thiết bị và quyền ở ứng dụng |
-| Database mở public để dễ quản trị | Tăng bề mặt dò quét và tấn công trực tiếp | Private endpoint, bastion/admin path, allowlist chặt và xác thực DB |
-| NAT được xem là firewall | Cổng được forward hoặc proxy có thể mở đường vào | Kiểm tra firewall, security group, listener và route thực tế |
-| Backend tin `X-Forwarded-For` từ mọi client | Có thể giả địa chỉ nội bộ để vượt kiểm tra | Chỉ tin proxy cụ thể; proxy ghi đè header; không dùng IP làm danh tính |
-| Service nội bộ không cần token/mTLS | Một workload bị xâm nhập có thể gọi các dịch vụ khác | Workload identity, mTLS/token có audience và authorization |
-| Public callback/redirect URI dùng wildcard | Token/code có thể bị chuyển tới nơi không mong muốn | Đăng ký redirect URI chính xác, kiểm tra state/nonce và cấu hình host |
-| Chỉ cấu hình firewall IPv4 | Endpoint có thể còn mở qua IPv6 | Kiểm tra và áp policy cả IPv4 lẫn IPv6 |
-| Egress cho phép mọi nơi | Workload có thể exfiltrate dữ liệu hoặc gọi C2/provider không mong muốn | Egress policy, DNS/HTTP controls phù hợp và giám sát |
-| Tin DNS nội bộ là đủ | DNS có thể bị giả mạo hoặc tên nội bộ bị truy cập qua đường khác | TLS certificate validation, service identity và network policy |
-| Mạng private dùng chung secret tĩnh | Rò rỉ một secret có thể mở nhiều service | Secret riêng, quyền tối thiểu, xoay/thu hồi và audit |
+| “Private IPs are trusted” | Compromised internal workloads can spoof callers | Workload auth, authorization, segmentation, and monitoring |
+| Entire VPN reaches every subnet | One compromised endpoint enables lateral movement | Group segmentation, minimal routes, device posture, and app-level permissions |
+| Database exposed publicly for convenience | Expands scanning and direct-attack surface | Private endpoints, bastion/admin paths, strict allowlists, and DB auth |
+| NAT treated as a firewall | Port forwarding or proxies can still expose paths | Audit real firewalls, security groups, listeners, and routes |
+| Backend trusts `X-Forwarded-For` from anyone | Clients can spoof internal IPs to bypass checks | Trust only specific proxies; strip/overwrite at proxy; never use IP as identity |
+| Internal services skip tokens/mTLS | One compromised workload can call all internal services | Workload identity, mTLS/audience-scoped tokens, and authorization |
+| Public callback/redirect URI uses wildcards | Tokens/codes can leak to unintended destinations | Exact redirect URI registration, state/nonce checks, host validation |
+| Only IPv4 firewall rules configured | Endpoints can remain open over IPv6 | Audit and enforce policies across both IPv4 and IPv6 |
+| Unrestricted outbound egress | Workloads can exfiltrate data or call unwanted C2/providers | Egress policies, appropriate DNS/HTTP controls, and monitoring |
+| Relying on internal DNS alone | DNS can be spoofed or internal names reached via alternate routes | TLS certificate validation, service identity, and network policy |
+| Private network shares one static secret | Leaking one secret exposes multiple services | Dedicated secrets, least privilege, rotation/revocation, and auditing |
 
-Một lỗi đáng chú ý khác là **SSRF (Server-Side Request Forgery)**: ứng dụng công khai bị dụ gửi request tới địa chỉ private hoặc metadata endpoint từ phía server. Network segmentation và egress filtering giúp giảm tác động; ứng dụng cũng phải xác thực/allowlist destination, chặn dải nội bộ và metadata theo kiến trúc, đồng thời tránh tin URL do người dùng cung cấp. Không thể dựa riêng vào firewall ingress để chống SSRF vì request phát sinh từ bên trong.
+Another notable flaw is **SSRF (Server-Side Request Forgery)**: a public app is tricked into sending server-side requests to private addresses or metadata endpoints. Network segmentation and egress filtering reduce blast radius; applications must also validate/allowlist destinations, block internal ranges and metadata services per architecture, and avoid trusting user-supplied URLs. Ingress firewalls alone cannot stop SSRF because the request originates from inside.
 
-## 11. Quy trình thiết kế và rà soát public/private network
+## 11. Workflow for Designing and Reviewing Public/Private Networks
 
-Khi thiết kế một hệ thống mới hoặc đánh giá hệ thống hiện có, thực hiện theo thứ tự:
+When designing a new system or reviewing an existing one, follow this sequence:
 
-1. **Liệt kê thành phần và dữ liệu:** browser, IdP, edge, API, worker, database, secret store, admin plane, external provider.
-2. **Vẽ luồng request:** ai khởi tạo, đi qua proxy/gateway nào, giao thức và cổng gì, đích cuối là đâu.
-3. **Đánh dấu trust boundary:** Internet, edge, private app, data, management, partner network; ghi rõ điểm kết thúc TLS và nơi token được xác minh.
-4. **Định danh caller:** người dùng, workload, admin hay provider; credential/token nào chứng minh danh tính.
-5. **Viết chính sách ingress/egress:** source, destination, port, protocol, lý do nghiệp vụ, chủ sở hữu và cách rà soát định kỳ.
-6. **Xác định authorization:** caller được thực hiện hành động gì trên tài nguyên nào; IP không thay thế quyết định này.
-7. **Kiểm tra đường khôi phục và quản trị:** VPN, bastion, CI/CD, secret rotation, reset MFA, break-glass và hỗ trợ vận hành.
-8. **Kiểm thử từ nhiều vùng:** Internet, subnet public, subnet private, VPN, IPv6, workload khác và máy quản trị.
-9. **Giám sát:** log kết nối bị từ chối, thay đổi firewall/route, token validation failure, truy cập bất thường và hành động admin.
+1. **Inventory components and data:** browsers, IdP, edge, APIs, workers, databases, secret stores, admin plane, external providers.
+2. **Map request flows:** who initiates, which proxies/gateways are traversed, protocols and ports, and final destination.
+3. **Mark trust boundaries:** Internet, edge, private app, data, management, partner networks; mark TLS termination and token verification points.
+4. **Identify callers:** users, workloads, admins, or providers; specify which credentials/tokens prove identity.
+5. **Write ingress/egress policies:** source, destination, port, protocol, business justification, owner, and periodic review cadence.
+6. **Define authorization:** which actions callers may perform on which resources; IP never replaces this decision.
+7. **Review recovery and admin paths:** VPN, bastion, CI/CD, secret rotation, MFA reset, break-glass, and support operations.
+8. **Test from multiple network zones:** Internet, public subnets, private subnets, VPN, IPv6, peer workloads, and admin hosts.
+9. **Monitor:** log denied connections, firewall/route changes, token validation failures, anomalous access, and admin actions.
 
-### Ma trận luồng ví dụ
+### Example Flow Matrix
 
-| Nguồn | Đích | Cho phép | Kiểm soát bổ sung |
+| Source | Destination | Permitted | Additional Controls |
 |---|---|---|---|
-| Internet | Public edge | HTTPS tới hostname/cổng được công bố | TLS, WAF/rate limit, kiểm tra request |
-| Internet | Database | Từ chối | Không công khai DB listener |
-| Public edge | Web/API ingress | Chỉ luồng và cổng cần thiết | Chỉ tin proxy; TLS nội bộ nếu yêu cầu |
-| Web/API | Internal service | Chỉ endpoint cần thiết | Workload identity/mTLS/token, authorization |
-| Application | Database | Chỉ port DB từ workload được phép | DB identity riêng, quyền/schema tối thiểu |
-| Admin device | Management gateway | Qua đường quản trị xác thực | MFA chống phishing, thiết bị phù hợp, audit |
-| Application | External provider | Chỉ domain/đích nghiệp vụ cần | Egress policy, TLS và xác minh đối tác |
+| Internet | Public edge | HTTPS to published hostnames/ports | TLS, WAF/rate limits, request validation |
+| Internet | Database | Denied | Do not expose DB listener publicly |
+| Public edge | Web/API ingress | Required flows and ports only | Trust only edge proxies; internal TLS if required |
+| Web/API | Internal service | Required endpoints only | Workload identity/mTLS/token, authorization |
+| Application | Database | DB port from authorized workloads only | Dedicated DB identity, minimal roles/schemas |
+| Admin device | Management gateway | Authenticated admin path | Phishing-resistant MFA, compliant device, auditing |
+| Application | External provider | Necessary business domains/targets only | Egress policy, TLS, partner verification |
 
-Không sao chép nguyên ma trận này vào production mà không đối chiếu kiến trúc thực tế. Mỗi luồng cần owner, mục đích, cách xác thực và cách kiểm tra quyền cụ thể.
+Do not copy this matrix verbatim into production without matching your actual architecture. Every flow needs an owner, purpose, authentication method, and authorization check.
 
-## 12. Bài tập tình huống
+## 12. Case Study Exercise
 
-Một công ty triển khai ứng dụng quản lý nhân sự trên cloud:
+A company deploys an HR application in the cloud:
 
-- `hr.example.com` là endpoint public qua load balancer.
-- Web backend và API nằm trong private subnet.
-- Database nằm trong subnet riêng, chỉ được phép nhận kết nối từ backend.
-- Nhân viên dùng VPN để truy cập dashboard quản trị.
-- API backend gọi `payroll-service` qua private network.
+- `hr.example.com` is a public endpoint behind a load balancer.
+- Web backend and APIs sit in private subnets.
+- The database sits in a private subnet accepting connections only from the backend.
+- Employees use a VPN to access the admin dashboard.
+- The API backend calls `payroll-service` over the private network.
 
-Một kỹ sư đề xuất:
+An engineer proposes:
 
-1. Cho phép mọi request từ CIDR VPN truy cập endpoint quản trị mà không cần MFA.
-2. `payroll-service` chỉ cần kiểm tra source IP private vì chỉ backend nội bộ gọi nó.
-3. Backend tin `X-Forwarded-For` để xác định người dùng nội bộ.
-4. Database có thể mở public tạm thời vì đã có mật khẩu mạnh.
+1. Allow all requests from the VPN CIDR to reach admin endpoints without MFA.
+2. `payroll-service` only needs to check for a private source IP because only the internal backend calls it.
+3. The backend trusts `X-Forwarded-For` to identify internal users.
+4. The database can be exposed publicly temporarily because it has a strong password.
 
-Hãy phân tích:
+Analysis:
 
-- Đề xuất 1 nhầm khả năng kết nối VPN với danh tính và quyền. Cần xác thực người dùng, MFA/assurance theo rủi ro, kiểm tra thiết bị nếu phù hợp và authorization cho từng thao tác quản trị.
-- Đề xuất 2 bỏ qua danh tính workload. Nên xác thực backend bằng mTLS/workload identity hoặc token phù hợp, kiểm tra audience/scope và quyền ở payroll service.
-- Đề xuất 3 tin dữ liệu header có thể bị giả. Chỉ tin proxy được xác định và cấu hình ghi đè header; dùng session/token đã xác minh để nhận diện người dùng.
-- Đề xuất 4 tăng bề mặt tấn công và không được biện minh chỉ bằng mật khẩu mạnh. Nên giữ DB ở private network, mở đường quản trị giới hạn, xác thực DB riêng và audit.
+- Proposal 1 confuses VPN connectivity with identity and authorization. Require user authentication, risk-appropriate MFA/assurance, device checks if applicable, and authorization for every admin action.
+- Proposal 2 omits workload identity. Authenticate the backend via mTLS/workload identity or proper tokens, checking audience/scope and permissions at `payroll-service`.
+- Proposal 3 trusts spoofable header data. Trust only identified proxies configured to overwrite headers; identify users via verified sessions/tokens.
+- Proposal 4 expands attack surface and cannot be justified by a strong password alone. Keep the DB in a private network, expose only constrained admin paths, use dedicated DB auth, and audit access.
 
-Hãy vẽ lại sơ đồ luồng và ghi rõ mỗi ranh giới: nguồn nào được kết nối, ai xác thực, token/credential nào được dùng, ai quyết định quyền và log nào cần thu thập.
+Redraw the flow diagram and label every boundary: who can connect, who authenticates, which tokens/credentials are used, who enforces permissions, and which logs are collected.
 
 ## 13. Checklist
 
-- [ ] Phân biệt public/private network với public/private IP address.
-- [ ] Không xem private IP, VPN, NAT hoặc DNS nội bộ là bằng chứng danh tính.
-- [ ] Chỉ expose endpoint và port thật sự cần thiết.
-- [ ] TLS bảo vệ mọi luồng có credential, token, cookie và dữ liệu nhạy cảm.
-- [ ] Login, MFA, reset và recovery endpoint có chống lạm dụng phù hợp.
-- [ ] Backend chỉ tin proxy đã cấu hình; header chuyển tiếp do proxy ghi đè.
-- [ ] Tách public edge, application, data và management plane theo nhu cầu.
-- [ ] Ingress và egress được giới hạn; có owner và lý do cho từng luồng.
-- [ ] Service-to-service dùng workload identity/mTLS/token và authorization riêng.
-- [ ] Token có issuer, audience, scope, hạn dùng và được xác minh đúng loại.
-- [ ] Kiểm tra cả IPv4 và IPv6, route, NAT, DNS, private endpoint và listener.
-- [ ] Có biện pháp giảm SSRF, lateral movement và exfiltration.
-- [ ] Kiểm thử từ nhiều vùng mạng và giám sát thay đổi chính sách.
+- [ ] Distinguish public/private networks from public/private IP addresses.
+- [ ] Never treat private IPs, VPNs, NAT, or internal DNS as proof of identity.
+- [ ] Expose only strictly necessary endpoints and ports.
+- [ ] Protect every flow carrying credentials, tokens, cookies, and sensitive data with TLS.
+- [ ] Protect login, MFA, reset, and recovery endpoints against abuse.
+- [ ] Backends trust only configured proxies; proxies overwrite forwarding headers.
+- [ ] Separate public edge, application, data, and management planes as needed.
+- [ ] Restrict ingress and egress; assign an owner and justification to every flow.
+- [ ] Service-to-service uses workload identity/mTLS/tokens and independent authorization.
+- [ ] Tokens carry issuer, audience, scope, lifetime, and are verified by expected type.
+- [ ] Audit both IPv4 and IPv6, routing, NAT, DNS, private endpoints, and listeners.
+- [ ] Mitigate SSRF, lateral movement, and data exfiltration.
+- [ ] Test from multiple network zones and monitor policy changes.
 
-## 14. Tổng kết
+## 14. Summary
 
-Public network và private network mô tả **phạm vi kết nối**, còn trust boundary mô tả nơi một luồng đi qua giữa các vùng có chính sách tin cậy khác nhau. Private subnet, VPN, NAT hay IP allowlist có thể giảm bề mặt tấn công, nhưng không chứng minh người dùng là ai, workload nào đang gọi hoặc hành động có được phép hay không.
+Public and private networks describe **reachability scope**, whereas trust boundaries describe where flows cross between zones with different trust policies. Private subnets, VPNs, NAT, or IP allowlists shrink the attack surface, but they do not prove who a user is, which workload is calling, or whether an action is permitted.
 
-Một thiết kế xác thực an toàn cần kết hợp **network segmentation, TLS, danh tính người dùng, workload identity, token/phiên được xác minh, authorization tại dịch vụ và giám sát**. Khi request đi từ Internet vào public edge rồi tới private application và data, mỗi ranh giới phải có chính sách rõ ràng về kết nối, xác thực, quyền và dữ liệu được truyền. Đó là cách tránh biến “mạng nội bộ” thành vùng tin cậy mặc định.
+Secure authentication architecture combines **network segmentation, TLS, user identity, workload identity, verified tokens/sessions, service-level authorization, and monitoring**. As requests travel from the Internet into the public edge and on to private applications and data, every boundary must enforce clear policies over connectivity, authentication, authorization, and data propagation. That prevents “the internal network” from turning into an implicit trust zone.

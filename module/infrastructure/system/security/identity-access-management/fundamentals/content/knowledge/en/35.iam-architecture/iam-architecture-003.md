@@ -1,114 +1,114 @@
-# Identity plane — Lớp chức năng danh tính trong kiến trúc IAM
+# Identity plane — The identity functional layer in IAM architecture
 
-## 1. Identity plane giúp trả lời câu hỏi kiến trúc nào?
+## 1. What architectural questions does the identity plane answer?
 
-Một hệ thống nhiều ứng dụng cần một cách nhất quán để xác định chủ thể, kiểm tra bằng chứng xác thực, quản lý vòng đời tài khoản và cung cấp ngữ cảnh đáng tin cậy cho quyết định truy cập. Chủ thể có thể là người dùng, quản trị viên, ứng dụng hoặc workload đang chạy.
+A multi-application system needs a consistent way to identify subjects, verify authentication evidence, manage account lifecycles, and supply trusted context for access decisions. Subjects can be users, administrators, applications, or running workloads.
 
-Trong bài này, **identity plane** được dùng như một góc nhìn kiến trúc về tập chức năng và luồng tin cậy liên quan tới danh tính. Nó giúp làm rõ danh tính đến từ đâu, ai được phát hành bằng chứng về danh tính, bên nào tin bằng chứng đó và thay đổi vòng đời được truyền tới nơi thực thi như thế nào.
+In this article, **identity plane** is used as an architectural perspective on the set of functions and trust flows related to identity. It clarifies where identities originate, who may issue identity evidence, which parties trust that evidence, and how lifecycle changes propagate to enforcement points.
 
-Đây là một ranh giới logic để phân tích hệ thống, không phải tên của một protocol, một subnet bắt buộc hay một sơ đồ thành phần có cùng định nghĩa ở mọi sản phẩm. Khi đọc tài liệu nhà cung cấp, cần đối chiếu cách nhà cung cấp dùng từ “plane” với các chức năng thực tế.
+This is a logical boundary for analyzing systems—not the name of a protocol, a mandatory subnet, or a component diagram with identical definitions across every product. When reading vendor documentation, match how the vendor uses the word "plane" against actual capabilities.
 
-Một IdP thường là thành phần quan trọng, nhưng chỉ có trang đăng nhập SSO chưa tạo thành đầy đủ năng lực quản lý danh tính. Hệ thống còn cần nguồn tài khoản đáng tin cậy, quản lý phương tiện xác thực, cấp phát và thu hồi, xác minh bằng chứng tại ứng dụng, quản lý quyền quản trị cùng khả năng kiểm toán.
+An IdP is usually a core component, but simply having an SSO sign-in page does not constitute a complete identity management capability. The system also needs authoritative account sources, authenticator management, provisioning and revocation, evidence verification at applications, administrative privilege management, and auditability.
 
-## 2. Phân biệt identity plane với control plane và data plane
+## 2. Distinguishing identity plane from control plane and data plane
 
-### 2.1. Các khái niệm nhìn hệ thống theo những trục khác nhau
+### 2.1. Perspectives looking at the system along different axes
 
-| Góc nhìn | Câu hỏi chính | Ví dụ |
+| Perspective | Core question | Examples |
 |---|---|---|
-| Identity plane | Chủ thể là ai, được nhận biết bằng gì và danh tính được quản lý ra sao? | Directory, IdP, dịch vụ cấp workload identity, luồng thu hồi tài khoản |
-| Control plane | Ai và cơ chế nào thay đổi cấu hình, chính sách hoặc trạng thái điều khiển? | Đổi trust configuration, quản lý signing key, cấu hình role và mapping |
-| Data plane | Những thao tác nào nằm trên đường xử lý truy cập hoặc dữ liệu lúc chạy? | Kiểm tra credential, áp dụng quyết định quyền, xử lý request tới tài nguyên |
+| Identity plane | Who is the subject, by what are they recognized, and how is identity managed? | Directory, IdP, workload identity issuance service, account revocation flow |
+| Control plane | Who and what mechanisms change configuration, policy, or control state? | Changing trust configuration, managing signing keys, configuring roles and mappings |
+| Data plane | Which operations lie on the runtime access or data processing path? | Verifying credentials, applying authorization decisions, handling resource requests |
 
-Những góc nhìn này có thể giao nhau. Chức năng danh tính có cả thao tác quản trị cấu hình và thao tác xác thực lúc chạy. Vì vậy, không nên mặc định toàn bộ identity plane đều nằm ngoài đường xử lý request hoặc không ảnh hưởng độ sẵn sàng của ứng dụng.
+These perspectives can overlap. Identity capabilities involve both configuration administration operations and runtime authentication operations. Therefore, one should not assume the entire identity plane sits outside the request path or cannot affect application availability.
 
-Một ví dụ cụ thể là AWS IAM: tài liệu AWS mô tả control plane quản lý cấu hình tài nguyên IAM và data plane thực hiện xác thực, phân quyền cho request. Ví dụ này cho thấy IAM không chỉ là hoạt động cấu hình ở control plane; không phải một sơ đồ triển khai bắt buộc cho mọi nền tảng khác. [AWS IAM — Resilience in AWS Identity and Access Management](https://docs.aws.amazon.com/IAM/latest/UserGuide/disaster-recovery-resiliency.html).
+A concrete example is AWS IAM: AWS documentation describes the control plane as managing IAM resource configuration and the data plane as performing authentication and authorization for requests. This example shows IAM is not merely control-plane configuration; it is not a mandatory deployment blueprint for all other platforms. [AWS IAM — Resilience in AWS Identity and Access Management](https://docs.aws.amazon.com/IAM/latest/UserGuide/disaster-recovery-resiliency.html).
 
-### 2.2. Xác thực không thay thế phân quyền
+### 2.2. Authentication does not replace authorization
 
-Identity plane cung cấp thông tin để hệ thống nhận biết chủ thể và mức tin cậy của bằng chứng. Quyết định “chủ thể này có được sửa hóa đơn này không?” còn cần hành động, tài nguyên, tenant, chính sách và ngữ cảnh nghiệp vụ.
+The identity plane provides information so the system recognizes the subject and the confidence level of the evidence. The decision "may this subject edit this invoice?" also requires the action, resource, tenant, policy, and business context.
 
-IdP có thể phát hành một role hoặc scope, nhưng API vẫn cần hiểu quyền đó trong phạm vi tài nguyên cụ thể. Chứng minh một request đến từ dịch vụ thanh toán không đồng nghĩa dịch vụ đó được đọc toàn bộ dữ liệu khách hàng.
+An IdP may issue a role or scope, yet the API must still interpret that permission within the scope of a specific resource. Proving a request came from the billing service does not mean that service may read all customer data.
 
-Trong mô hình zero trust, NIST SP 800-207 phân biệt các thành phần quyết định, quản trị chính sách và thực thi truy cập. Cách phân biệt này hữu ích khi xác định nơi danh tính được tiêu thụ và nơi quyết định quyền thật sự được áp dụng. [NIST SP 800-207 — Zero Trust Architecture](https://nvlpubs.nist.gov/nistpubs/specialpublications/NIST.SP.800-207.pdf).
+In the zero trust model, NIST SP 800-207 distinguishes policy decision, policy administration, and access enforcement components. This distinction is useful when identifying where identity is consumed and where authorization decisions are actually applied. [NIST SP 800-207 — Zero Trust Architecture](https://nvlpubs.nist.gov/nistpubs/specialpublications/NIST.SP.800-207.pdf).
 
-## 3. Những chức năng thường cần có
+## 3. Capabilities commonly required
 
-### 3.1. Nguồn danh tính và quản lý vòng đời
+### 3.1. Identity sources and lifecycle management
 
-Nguồn có thẩm quyền cung cấp thông tin để hệ thống biết tài khoản nào nên tồn tại và thuộc tính nào đáng tin. Với nhân viên, nguồn có thể là hệ thống nhân sự. Với khách hàng, đó có thể là quy trình đăng ký và xác minh của dịch vụ. Với workload, nguồn thông tin có thể liên quan tới môi trường triển khai, tài khoản nền tảng hoặc cơ chế attestation.
+Authoritative sources supply information so the system knows which accounts should exist and which attributes are trustworthy. For employees, the source may be an HR system. For customers, it may be the service's registration and verification workflow. For workloads, information sources may relate to the deployment environment, platform accounts, or attestation mechanisms.
 
-Nguồn chuẩn không nhất thiết là nơi xác thực mọi request. Hệ thống nhân sự có thể quyết định trạng thái nhân viên nhưng không cần nằm trên đường gọi API. IAM tiếp nhận các thay đổi đó, đối chiếu, cấp phát và truyền trạng thái cần thiết tới các hệ thống sử dụng.
+The authoritative source does not necessarily authenticate every request. The HR system can determine employee status without sitting on the API call path. IAM ingests those changes, reconciles them, provisions accounts, and propagates necessary state to consuming systems.
 
-Quản lý vòng đời bao gồm tạo, thay đổi, tạm ngừng, thu hồi và xử lý tài khoản hết nhu cầu sử dụng. Quan trọng là định nghĩa được kết quả cuối: đã disable ở directory, đã gỡ quyền ở ứng dụng, hay đã xử lý cả các phiên còn hoạt động. Các kết quả đó không tự động đồng nhất.
+Lifecycle management includes creating, modifying, suspending, revoking, and handling accounts no longer needed. It is critical to define the end outcome: disabled in the directory, permissions removed in the application, or active sessions also handled. Those outcomes are not automatically identical.
 
-### 3.2. Định danh, directory và thuộc tính
+### 3.2. Identifiers, directory, and attributes
 
-Directory lưu hoặc cung cấp định danh, trạng thái và thuộc tính phục vụ IAM. Cần xác định namespace, tenant, khóa liên kết cùng nguồn của từng thuộc tính. Email hoặc tên hiển thị không nên bị mặc định là khóa bất biến duy nhất cho mọi tích hợp.
+A directory stores or supplies identifiers, statuses, and attributes for IAM. Namespaces, tenants, linking keys, and the source of each attribute must be defined. Email or display name should not be assumed to be the sole immutable key for all integrations.
 
-Một thuộc tính như `department` có thể là đầu vào ABAC, nhưng chỉ đáng dùng khi biết nguồn phát hành, quyền sửa và mức độ mới. Nếu người dùng tự sửa được thuộc tính quyết định quyền, một policy đúng cú pháp vẫn có thể cấp quyền sai.
+An attribute such as `department` can be an ABAC input, but is only reliable when its issuing source, edit permissions, and freshness are known. If users can edit an attribute that drives authorization themselves, a syntactically valid policy can still grant unintended access.
 
-Với federation, cần xem subject trong phạm vi issuer được tin cậy. Hai issuer khác nhau có thể phát hành cùng chuỗi subject mà không nói về cùng tài khoản. Việc hợp nhất danh tính giữa các nguồn cần quy tắc và bằng chứng liên kết rõ ràng.
+With federation, subjects must be viewed within the scope of a trusted issuer. Two different issuers can emit the same subject string without referring to the same account. Merging identities across sources requires clear rules and linking evidence.
 
-### 3.3. Xác thực, phương tiện xác thực và phiên
+### 3.3. Authentication, authenticators, and sessions
 
-Các chức năng này kiểm tra bằng chứng người dùng hoặc workload trình bày, quản lý phương tiện xác thực và tạo ngữ cảnh đã được xác minh. Với con người, có thể bao gồm mật khẩu, MFA, passkey, đăng nhập liên kết và khôi phục tài khoản. Với workload, có thể là credential ngắn hạn, chứng thư hoặc bằng chứng từ nền tảng chạy.
+These functions verify evidence presented by users or workloads, manage authenticators, and establish verified context. For humans, this can include passwords, MFA, passkeys, federated sign-in, and account recovery. For workloads, this can include short-lived credentials, certificates, or evidence from the runtime platform.
 
-Quản lý phiên cần được phân biệt với quản lý tài khoản. Một thay đổi trạng thái tại IdP không tự bảo đảm mọi session cục bộ ở tất cả ứng dụng đã chấm dứt. Kiến trúc phải nêu rõ nơi nào giữ phiên, cách kiểm tra trạng thái và giới hạn thời gian chấp nhận dữ liệu cũ.
+Session management must be distinguished from account management. A status change at the IdP does not automatically guarantee all local sessions across every application have ended. The architecture must state where sessions live, how status is checked, and the time window for accepting stale data.
 
-### 3.4. Phát hành và phân phối bằng chứng tin cậy
+### 3.4. Issuing and distributing trusted evidence
 
-IdP, authorization server hoặc cơ quan cấp chứng thư phát hành các artifact phù hợp với protocol: token, assertion hoặc chứng thư. Bên nhận dùng trust configuration cùng kiểm tra protocol để xác minh artifact và dựng ngữ cảnh chủ thể.
+The IdP, authorization server, or certificate authority issues protocol-appropriate artifacts: tokens, assertions, or certificates. Receiving parties use trust configuration and protocol checks to verify artifacts and construct subject context.
 
-Không nên gọi mọi artifact là “token đăng nhập” rồi dùng lẫn cho mọi mục đích. ID token, access token và chứng thư workload có đối tượng nhận, cách xác minh và phạm vi sử dụng khác nhau. Bằng chứng cho ứng dụng A không tự được chấp nhận tại API B.
+Do not call every artifact a "login token" and mix them across all purposes. ID tokens, access tokens, and workload certificates have different audiences, verification methods, and scopes of use. Evidence for application A is not automatically accepted at API B.
 
-### 3.5. Tích hợp chính sách, thực thi và kiểm toán
+### 3.5. Policy integration, enforcement, and auditing
 
-Danh tính được tiêu thụ tại điểm thực thi quyền, chẳng hạn gateway, middleware API hoặc dịch vụ nghiệp vụ. Một hệ thống có thể quyết định quyền cục bộ, gọi dịch vụ quyết định quyền hoặc kết hợp cả hai. Trách nhiệm phải rõ để không có đoạn đường truy cập nào được xem là đã kiểm tra chỉ vì một thành phần phía trước có trang đăng nhập.
+Identity is consumed at authorization enforcement points, such as a gateway, API middleware, or business service. A system can decide permissions locally, call a policy decision service, or combine both. Responsibilities must be clear so no access path is treated as checked just because an upstream component has a login page.
 
-Các thay đổi quản trị và hoạt động lúc chạy cần dấu vết để truy tìm quyết định: ai đổi trust, ai cấp role, bằng chứng được chấp nhận từ issuer nào, policy nào được dùng và kết quả là gì. Audit không cần lưu nguyên token, mật khẩu hoặc hồ sơ cá nhân đầy đủ.
+Administrative changes and runtime operations need trails to trace decisions: who changed trust, who granted a role, which issuer's evidence was accepted, which policy was used, and what the outcome was. Auditing does not need to store raw tokens, passwords, or full personal profiles.
 
-## 4. Một sơ đồ tham chiếu logic
+## 4. A logical reference diagram
 
-Sơ đồ sau minh họa quan hệ chức năng. Nó không yêu cầu mỗi ô là một sản phẩm riêng hoặc mọi request đều đi qua mọi ô.
+The diagram below illustrates functional relationships. It does not require each box to be a separate product or every request to traverse every box.
 
 ```mermaid
 flowchart LR
-    Source["Nguồn danh tính có thẩm quyền"] --> Lifecycle["Quản lý vòng đời và provisioning"]
-    subgraph Identity["Các chức năng danh tính"]
-        Lifecycle --> Directory["Directory và thuộc tính"]
-        Directory --> Issuer["Xác thực và phát hành bằng chứng"]
+    Source["Authoritative identity source"] --> Lifecycle["Lifecycle management and provisioning"]
+    subgraph Identity["Identity functions"]
+        Lifecycle --> Directory["Directory and attributes"]
+        Directory --> Issuer["Authentication and evidence issuance"]
     end
-    Subject["Người dùng hoặc workload"] -->|"Trình bày bằng chứng xác thực"| Issuer
-    Issuer -->|"Token hoặc chứng thư phù hợp"| Subject
-    Subject -->|"Request và bằng chứng truy cập"| PEP["Điểm thực thi quyền"]
-    Policy["Chính sách và ngữ cảnh tài nguyên"] -.-> PEP
-    PEP --> Resource["Dịch vụ và dữ liệu nghiệp vụ"]
-    Issuer -.-> Audit["Audit và giám sát"]
+    Subject["User or workload"] -->|"Presents authentication evidence"| Issuer
+    Issuer -->|"Appropriate token or certificate"| Subject
+    Subject -->|"Request and access evidence"| PEP["Policy enforcement point"]
+    Policy["Policy and resource context"] -.-> PEP
+    PEP --> Resource["Business services and data"]
+    Issuer -.-> Audit["Audit and monitoring"]
     Lifecycle -.-> Audit
     PEP -.-> Audit
 ```
 
-Các mũi tên liền minh họa luồng cấp phát hoặc sử dụng bằng chứng; đường nét đứt thể hiện thông tin chính sách hoặc quan sát. Đây không phải mô tả đầy đủ các trao đổi của OIDC, SAML hay một protocol cấp chứng thư cụ thể.
+Solid arrows illustrate provisioning or evidence usage flows; dashed lines indicate policy or observability information. This is not a complete description of exchanges in OIDC, SAML, or a specific certificate-issuance protocol.
 
-Điểm thực thi quyền cần tin đúng nguồn khóa và issuer. Nó không chỉ đọc JSON do client gửi rồi coi đó là danh tính đã xác thực. Với workload, việc cấp chứng thư còn cần quy trình xác định workload nào đang xin credential, không chỉ đọc tên dịch vụ do workload tự khai báo.
+The enforcement point must trust the right key sources and issuers. It must not merely read JSON sent by a client and treat it as a verified identity. For workloads, certificate issuance also needs a process to identify which workload is requesting credentials, rather than simply reading a self-declared service name.
 
-## 5. Hai luồng sử dụng identity plane
+## 5. Two flows using the identity plane
 
-### 5.1. Người dùng truy cập ứng dụng qua SSO
+### 5.1. User accessing an application via SSO
 
-Một luồng khái niệm có thể gồm:
+A conceptual flow may include:
 
-1. Người dùng bắt đầu đăng nhập tại ứng dụng và được chuyển tới IdP theo protocol đã cấu hình.
-2. IdP xác thực người dùng, áp dụng yêu cầu MFA hoặc điều kiện phù hợp với phiên và chính sách.
-3. Ứng dụng nhận và xác minh kết quả xác thực theo protocol, rồi liên kết với tài khoản cục bộ bằng định danh đáng tin cậy.
-4. Khi gọi API, client trình bày access token hoặc cơ chế truy cập phù hợp với kiến trúc.
-5. API xác minh bằng chứng, dựng ngữ cảnh chủ thể và đánh giá quyền đối với đúng hành động, tài nguyên cùng tenant.
-6. Hệ thống ghi các sự kiện cần thiết để kiểm toán và phát hiện bất thường.
+1. The user initiates sign-in at the application and is redirected to the IdP per configured protocol.
+2. The IdP authenticates the user and applies MFA or conditional requirements matching session and policy.
+3. The application receives and verifies the authentication result per protocol, then binds it to a local account using a trusted identifier.
+4. When calling APIs, the client presents an access token or access mechanism matching the architecture.
+5. The API verifies the evidence, builds subject context, and evaluates permissions for the exact action, resource, and tenant.
+6. The system records required events for auditing and anomaly detection.
 
-Ứng dụng không nên dùng ID token thay cho access token tại mọi API. Nếu gateway đã xác thực, dịch vụ phía sau vẫn cần một contract rõ ràng về cách nhận và tin ngữ cảnh từ gateway, đồng thời bảo đảm không có đường bypass cho phép client tự gửi các header danh tính.
+Applications should not use ID tokens instead of access tokens across all APIs. If a gateway performs authentication, downstream services still need a clear contract for receiving and trusting context from the gateway, while ensuring no bypass path allows clients to send identity headers themselves.
 
-Một ngữ cảnh nội bộ minh họa có thể là:
+An illustrative internal context could be:
 
 ```json
 {
@@ -121,106 +121,106 @@ Một ngữ cảnh nội bộ minh họa có thể là:
 }
 ```
 
-Đây không phải token hoàn chỉnh hoặc schema chuẩn. Dữ liệu cần được tạo từ kết quả đã xác minh, truyền qua kênh được bảo vệ và sử dụng theo contract. API vẫn cần kiểm tra hóa đơn cụ thể có thuộc phạm vi mà chủ thể được phép đọc hay không.
+This is not a complete token or standard schema. The data must be created from verified results, transmitted over protected channels, and used according to contract. The API must still verify whether a specific invoice falls within the scope the subject is permitted to read.
 
-### 5.2. Workload gọi một workload khác
+### 5.2. Workload calling another workload
 
-Với workload, kiến trúc cần giải quyết cách bootstrap danh tính, gắn danh tính với thực thể đang chạy và cấp bằng chứng có vòng đời phù hợp. Một tên pod, hostname hoặc IP do bên gọi tự khai báo chưa phải bằng chứng xác thực.
+For workloads, the architecture must solve how to bootstrap identity, bind identity to the running entity, and issue credentials with appropriate lifecycles. A pod name, hostname, or IP self-declared by the caller is not authentication evidence.
 
-Một hướng là nền tảng xác minh workload, cấp credential ngắn hạn và phân phối trust material để các bên xác thực lẫn nhau. Ví dụ, SPIFFE cung cấp mô hình danh tính workload và SVID; việc nhận biết workload vẫn cần kết hợp chính sách phân quyền của hệ thống sử dụng. Tài liệu SPIRE cũng phân biệt năng lực xác thực của SPIFFE/SPIRE với việc triển khai chính sách phân quyền nghiệp vụ. [SPIFFE/SPIRE — Comparisons](https://spiffe.io/docs/latest/spire-about/comparisons/).
+One approach is a platform that verifies workloads, issues short-lived credentials, and distributes trust material so parties mutually authenticate. For instance, SPIFFE provides a workload identity model and SVIDs; recognizing a workload still needs to be paired with the consuming system's authorization policies. SPIRE documentation also distinguishes SPIFFE/SPIRE authentication capabilities from implementing business authorization policies. [SPIFFE/SPIRE — Comparisons](https://spiffe.io/docs/latest/spire-about/comparisons/).
 
-Khi dịch vụ A gọi dịch vụ B thay mặt người dùng, cần phân biệt danh tính dịch vụ A với danh tính người dùng được đại diện. Không nên chỉ chuyển tiếp một header `user_id` tùy ý hoặc gộp hai chủ thể thành một tài khoản dùng chung có toàn quyền. Luồng ủy quyền cần xác định ai là actor, ai là chủ thể được đại diện và phạm vi nào được phép chuyển tiếp.
+When service A calls service B on behalf of a user, distinguish service A's identity from the represented user's identity. Do not merely forward an arbitrary `user_id` header or collapse both subjects into one shared all-powerful account. Delegation flows must specify who is the actor, who is the represented subject, and what scope is allowed to be forwarded.
 
-## 6. Thiết kế ranh giới tin cậy và quyền quản trị
+## 6. Designing trust boundaries and administrative privileges
 
-### 6.1. Ai được nói điều gì về chủ thể?
+### 6.1. Who may assert what about a subject?
 
-Một trust relationship không chỉ có câu “tin IdP này”. Cần xác định issuer nào được chấp nhận, artifact nào được dùng, audience nào hợp lệ, claim nào được tin và mapping nào chuyển claims thành vai trò hoặc thuộc tính nội bộ.
+A trust relationship is not just "trust this IdP." It is necessary to specify which issuers are accepted, which artifacts are used, which audiences are valid, which claims are trusted, and which mappings convert claims into internal roles or attributes.
 
-Ví dụ, một IdP đối tác có thể được phép xác thực người dùng của đối tác, nhưng không được tự gán role quản trị hệ thống của doanh nghiệp. Nếu ứng dụng ánh xạ mọi chuỗi `role=admin` từ mọi issuer vào quyền nội bộ, trust đã bị mở rộng vượt mục đích.
+For example, a partner IdP may be allowed to authenticate partner users, but must not automatically assign enterprise system administrator roles. If an application maps every `role=admin` string from any issuer into internal privileges, trust has been expanded beyond its intended purpose.
 
-Tương tự, việc một workload có chứng thư hợp lệ không tự cho phép nó truy cập mọi tài nguyên trong cùng mạng. Cần kiểm tra danh tính cụ thể và chính sách của tài nguyên, thay vì chỉ kiểm tra chứng thư thuộc một CA được tin.
+Similarly, a workload holding a valid certificate does not automatically gain access to every resource on the same network. Specific identities and resource policies must be checked, rather than merely checking that a certificate belongs to a trusted CA.
 
-### 6.2. Bảo vệ các thao tác có khả năng tạo quyền
+### 6.2. Protecting operations capable of creating privileges
 
-Các API quản trị identity plane có thể thay đổi cách toàn hệ thống nhận biết và tin chủ thể. Thay signing key, cấu hình federation, tạo service principal, sửa mapping role hoặc reset MFA đều có tác động lớn.
+Identity plane administrative APIs can change how the entire system recognizes and trusts subjects. Rotating signing keys, configuring federation, creating service principals, editing role mappings, or resetting MFA all carry major impact.
 
-Cần phân quyền quản trị theo nhiệm vụ, sử dụng phương thức xác thực phù hợp, giới hạn đặc quyền theo thời gian khi thích hợp và lưu dấu vết thay đổi. Một người được hỗ trợ mở khóa tài khoản không nên mặc nhiên có quyền cấu hình issuer mới hoặc cấp role quản trị cho chính mình.
+Administrative privileges must be separated by duty, use appropriate authentication methods, be time-bounded where appropriate, and record change trails. Someone authorized to assist with account unlocks should not inherently be able to configure a new issuer or grant themselves administrative roles.
 
-Cũng cần xem xét đường khôi phục. Nếu mọi thao tác phục hồi IdP đều bắt buộc đăng nhập vào chính IdP đang gặp sự cố, tổ chức có thể không còn đường xử lý. Cơ chế truy cập khẩn cấp cần được chuẩn bị, kiểm soát, giám sát và kiểm tra từ trước, không phải một đường bypass tùy tiện được mở khi xảy ra lỗi.
+Recovery paths must also be considered. If every IdP recovery operation requires signing into the very IdP experiencing an outage, the organization may have no way to recover. Emergency access mechanisms must be prepared, controlled, monitored, and tested in advance—not an ad-hoc bypass opened when failure strikes.
 
-## 7. Độ sẵn sàng, cache và tính nhất quán
+## 7. Availability, caching, and consistency
 
-### 7.1. Phân biệt loại sự cố
+### 7.1. Distinguishing failure types
 
-| Sự cố | Ảnh hưởng có thể xảy ra | Câu hỏi thiết kế cần trả lời |
+| Failure | Possible impact | Design question to answer |
 |---|---|---|
-| Không tạo được phiên hoặc token mới | Người dùng mới đăng nhập hoặc workload cần credential mới bị gián đoạn | Phiên hiện hành và credential còn hiệu lực được xử lý thế nào? |
-| Không đọc được nguồn khóa xác minh | Bên nhận không xác minh được token dùng khóa chưa có trong cache | Cache nào còn hợp lệ, khi nào phải từ chối? |
-| Dịch vụ quyết định quyền không phản hồi | Không có quyết định cho thao tác cần kiểm tra trực tuyến | Có chính sách dự phòng đã định nghĩa cho hành động đó không? |
-| Provisioning chậm hoặc lỗi | Quyền mới chưa có hoặc quyền cũ chưa được gỡ ở đích | Deadline, tuổi công việc và biện pháp giảm rủi ro là gì? |
-| Thay đổi policy chưa truyền tới mọi nơi | Các điểm thực thi dùng phiên bản khác nhau | Độ trễ chấp nhận được và cách phát hiện sai lệch là gì? |
-| Khóa phát hành bị lộ | Bằng chứng giả có thể được tạo trong phạm vi bị ảnh hưởng | Phạm vi tin cậy, thu hồi và cập nhật bên nhận ra sao? |
+| Cannot create new sessions or tokens | New user sign-ins or workloads needing fresh credentials are disrupted | How are existing sessions and still-valid credentials handled? |
+| Cannot read verification key source | Recipients cannot verify tokens using keys not yet in cache | Which cache remains valid, and when must requests be denied? |
+| Authorization decision service unresponsive | No decision available for operations requiring online checks | Is there a defined fallback policy for that action? |
+| Provisioning slow or failing | New permissions missing or old permissions not removed at targets | What are the deadline, job age, and risk mitigation measures? |
+| Policy changes not propagated everywhere | Enforcement points use different versions | What is the acceptable lag and how is drift detected? |
+| Issuing key compromised | Forged evidence could be created within the affected scope | What are the trust scope, revocation, and recipient update plan? |
 
-Các khả năng ở bảng phụ thuộc kiến trúc cụ thể. Không nên kết luận “IdP lỗi thì mọi API đều dừng” hoặc “JWT tự xác minh được nên IdP không bao giờ ảnh hưởng runtime”. Cần kiểm tra từng đường phụ thuộc thực tế.
+The possibilities in the table depend on the specific architecture. One should neither conclude "if the IdP fails, every API stops" nor "JWTs self-verify so the IdP never affects runtime." Each actual dependency path must be inspected.
 
-### 7.2. Cache làm giảm phụ thuộc nhưng tạo dữ liệu cũ
+### 7.2. Caching reduces dependencies but creates stale data
 
-Resource server có thể xác minh một số token tự chứa bằng khóa đã được cache, trong giới hạn của cấu hình và protocol. Khả năng này không cho phép chấp nhận token hết hạn, khóa không còn được tin hoặc issuer không hợp lệ.
+Resource servers can verify certain self-contained tokens using cached keys, within configuration and protocol limits. That capability does not permit accepting expired tokens, untrusted keys, or invalid issuers.
 
-Khi gặp một key ID chưa biết, không được bỏ kiểm tra chữ ký để giữ dịch vụ chạy. Cơ chế refresh khóa cần có giới hạn và lấy từ nguồn được cấu hình tin cậy, tránh để một request tùy ý điều khiển endpoint cung cấp khóa.
+When encountering an unknown key ID, do not skip signature checks to keep the service running. Key refresh mechanisms must be bounded and fetch from trusted configured sources, avoiding letting an arbitrary request control the key-providing endpoint.
 
-Cache kết quả quyền, thuộc tính và trust material cần có phạm vi, thời hạn và cơ chế cập nhật tương ứng. Tăng thời hạn cache có thể giúp khi thành phần trung tâm gián đoạn, nhưng cũng kéo dài thời gian nhận biết thay đổi hoặc thu hồi. Mức chấp nhận cần được quyết định theo tác động của thao tác, không bằng một mặc định vô hạn.
+Caches of authorization results, attributes, and trust material need corresponding scope, lifetime, and refresh mechanisms. Increasing cache lifetimes can help during central component disruptions, but also prolongs the window before changes or revocations take effect. Acceptance thresholds must be decided by operation impact, not an infinite default.
 
-Đối với request không đủ bằng chứng xác thực hoặc không có quyết định quyền hợp lệ, hệ thống cần hành vi từ chối rõ ràng. Nếu có chế độ dự phòng giới hạn, nó phải được thiết kế và phê duyệt trước theo loại hành động; không tự cho phép toàn bộ request chỉ vì dependency không phản hồi.
+For requests lacking valid authentication evidence or a valid authorization decision, the system needs clear deny behavior. If a bounded fallback mode exists, it must be pre-designed and pre-approved by action type; do not automatically permit all requests just because a dependency is unresponsive.
 
-### 7.3. Thu hồi là một luồng cần đo đến điểm thực thi
+### 7.3. Revocation is a flow measured up to the enforcement point
 
-Giả sử một tài khoản bị disable lúc 10:00. API vẫn có thể đang chấp nhận token phát hành trước đó hoặc ứng dụng còn phiên riêng. Vì thế, thời điểm nguồn đổi trạng thái và thời điểm quyền hết tác dụng có thể khác nhau.
+Suppose an account is disabled at 10:00. APIs might still accept previously issued tokens, or applications might hold separate sessions. Thus, the time the source changes state and the time permissions cease to have effect can differ.
 
-Kiến trúc nên định nghĩa mục tiêu thu hồi cho từng nhóm hệ thống, theo dõi các bước truyền trạng thái và kiểm tra kết quả tại đích. Tài khoản đặc quyền, thao tác nhạy cảm hoặc workload bị nghi lộ credential có thể cần biện pháp khác với tài khoản ít rủi ro. Không thể chỉ dựa vào trạng thái “đã gửi sự kiện” để khẳng định quyền đã được gỡ ở mọi nơi.
+The architecture should define revocation targets for each system group, track state propagation steps, and verify results at targets. Privileged accounts, sensitive operations, or workloads suspected of credential compromise may need different measures from low-risk accounts. One cannot rely solely on an "event emitted" status to assert permissions have been removed everywhere.
 
-## 8. Ownership, giám sát và quyền riêng tư
+## 8. Ownership, monitoring, and privacy
 
-### 8.1. Phân công trách nhiệm theo contract
+### 8.1. Assigning responsibilities by contract
 
-| Phạm vi | Trách nhiệm cần xác định |
+| Scope | Responsibilities to define |
 |---|---|
-| Nguồn danh tính | Chất lượng, độ mới và thẩm quyền của thông tin đầu vào |
-| Nền tảng IAM | Xác thực, credential, trust, mapping và vòng đời được cung cấp |
-| Nền tảng workload | Cách nhận biết thực thể đang chạy và bảo vệ credential được cấp |
-| Chủ ứng dụng | Liên kết tài khoản, kiểm tra quyền nghiệp vụ và trạng thái ở hệ thống đích |
-| Chủ dữ liệu hoặc nghiệp vụ | Quy tắc ai được truy cập tài nguyên nào và điều kiện phê duyệt |
-| Vận hành và an ninh | Giám sát, ứng phó, kiểm tra khôi phục và truy vết thay đổi |
+| Identity source | Quality, freshness, and authority of input data |
+| IAM platform | Authentication, credentials, trust, mappings, and provided lifecycle |
+| Workload platform | How running entities are identified and issued credentials protected |
+| Application owner | Account linking, business permission checks, and state in target systems |
+| Data or business owner | Rules for who accesses which resources and approval conditions |
+| Operations and security | Monitoring, response, recovery testing, and change traceability |
 
-Ownership phải có điểm bàn giao. “Đội IAM đã cấp token” chưa chứng minh ứng dụng áp dụng đúng quyền; “ứng dụng dùng SSO” chưa chứng minh luồng nghỉ việc đã gỡ tài khoản ở đích.
+Ownership requires clear handoffs. "The IAM team issued a token" does not prove the application applied the right permissions; "the application uses SSO" does not prove the offboarding flow removed accounts at the target.
 
-### 8.2. Quan sát theo chức năng
+### 8.2. Functional observability
 
-Nên theo dõi thành công và lỗi xác thực, độ trễ phát hành credential, lỗi xác minh theo nguyên nhân, độ mới của khóa và policy, backlog provisioning cùng độ trễ thu hồi. Dấu vết quản trị cần liên kết được thay đổi cấu hình với các biến động runtime.
+Track authentication successes and failures, credential issuance latency, verification errors by cause, key and policy freshness, provisioning backlogs, and revocation latency. Administrative audit trails must correlate configuration changes with runtime fluctuations.
 
-Không dùng toàn bộ token hoặc dữ liệu cá nhân đầy đủ làm chất liệu mặc định cho log. Một sự kiện có thể giữ mã tương quan, tham chiếu chủ thể, issuer, kết quả và phiên bản policy phù hợp với mục đích điều tra. Các tham chiếu vẫn cần được bảo vệ vì có thể liên kết hành vi.
+Do not use full tokens or complete personal data as default log material. An event can hold a correlation ID, subject reference, issuer, outcome, and policy version suitable for investigation. References still require protection because they can correlate behavior.
 
-Identity plane thường có khả năng quan sát nhiều ứng dụng, nên một cấu hình log hoặc export quá rộng có thể tập trung dữ liệu nhạy cảm ở một nơi. Giảm claims theo bên nhận, giới hạn dữ liệu chia sẻ và tách quyền quản trị khỏi quyền đọc dữ liệu điều tra là những quyết định kiến trúc cần xem xét từ đầu.
+The identity plane often has visibility across many applications, so overly broad logging or export configurations can concentrate sensitive data in one place. Minimizing claims per recipient, limiting shared data, and separating administrative privileges from investigation-data read access are architectural decisions to consider early.
 
-## 9. Tự kiểm tra cách hiểu
+## 9. Check your understanding
 
-**Có một IdP và trang đăng nhập SSO đã đủ để quản lý vòng đời quyền chưa?**
+**Are an IdP and an SSO login page enough to manage the permission lifecycle?**
 
-Chưa. Cần nguồn danh tính, luồng cấp phát và thu hồi, liên kết tài khoản ở ứng dụng, xử lý phiên hoặc credential còn hiệu lực và xác minh kết quả ở các hệ thống sử dụng.
+Not yet. You also need authoritative identity sources, provisioning and revocation flows, account linking in applications, handling of remaining valid sessions or credentials, and result verification in consuming systems.
 
-**Một token hợp lệ có đủ để cho phép mọi thao tác của API không?**
+**Is a valid token enough to permit every API operation?**
 
-Không. Hệ thống còn phải kiểm tra quyền cho hành động, tài nguyên, tenant và ngữ cảnh tương ứng. Xác thực chỉ cung cấp một phần đầu vào cho quyết định đó.
+No. The system must also check permissions for the corresponding action, resource, tenant, and context. Authentication supplies only part of the input for that decision.
 
-**Identity plane có phải luôn là một mạng riêng tách biệt vật lý không?**
+**Must the identity plane always be a physically isolated separate network?**
 
-Không. Trong bài, đó là góc nhìn chức năng và luồng tin cậy. Cách triển khai vật lý cần được quyết định theo hệ thống; một thành phần có thể cung cấp nhiều chức năng hoặc một chức năng được phân tán qua nhiều thành phần.
+No. In this article, it is a functional and trust-flow perspective. Physical deployment must be decided per system; one component can provide multiple functions, or one function can span multiple components.
 
-**Tại sao phải theo dõi độ trễ thu hồi tại điểm thực thi?**
+**Why must revocation latency be tracked up to the enforcement point?**
 
-Vì thay đổi trạng thái ở nguồn chưa tự làm mọi token, phiên, cache hoặc quyền tại đích mất hiệu lực ngay. Mục tiêu an toàn cần được đánh giá theo kết quả truy cập thực tế.
+Because a state change at the source does not immediately invalidate every token, session, cache, or permission at targets. Security goals must be evaluated by actual access outcomes.
 
-**Một bản thiết kế identity plane có ích cần thể hiện gì?**
+**What should a useful identity plane design show?**
 
-Nguồn thẩm quyền của danh tính, các bên phát hành và tiêu thụ bằng chứng, nơi quyết định và thực thi quyền, luồng vòng đời cùng hành vi khi phụ thuộc lỗi. Khi các contract và owner đó rõ ràng, kiến trúc IAM mới có thể được vận hành, kiểm toán và khôi phục một cách có căn cứ.
+Authoritative sources of identity, parties issuing and consuming evidence, where permissions are decided and enforced, lifecycle flows, and behavior when dependencies fail. Once those contracts and owners are clear, the IAM architecture can be operated, audited, and recovered on solid grounds.

@@ -1,12 +1,12 @@
-# @PostAuthorize: kiểm tra quyền sau khi phương thức trả kết quả
+# @PostAuthorize: checking permissions after a method returns
 
-## 1. Vấn đề mà `@PostAuthorize` giải quyết
+## 1. The problem `@PostAuthorize` solves
 
-Trong Spring Security, một HTTP request có thể đã vượt qua bước **xác thực access token** nhưng người gọi vẫn không được phép xem một đối tượng cụ thể. Ví dụ: access token JWT mang scope `orders:read`, đúng issuer (`iss`) và audience (`aud`) của Orders API; tuy nhiên đơn hàng được yêu cầu lại thuộc một khách hàng khác.
+In Spring Security, an HTTP request may pass **access token authentication** and yet the caller still lacks permission to view a specific object. For example, a JWT access token carries the `orders:read` scope, matching the Orders API's issuer (`iss`) and audience (`aud`); however, the requested order belongs to another customer.
 
-Một bộ kiểm tra `hasAuthority('SCOPE_orders:read')` cho biết token có quyền đọc đơn hàng **theo chức năng**, chứ chưa chứng minh quyền đọc **đơn hàng số 900**. Khi quyết định phụ thuộc dữ liệu do phương thức trả về, Spring Security cung cấp annotation **`@PostAuthorize`** để kiểm tra quyền **sau khi phương thức thực thi thành công nhưng trước khi kết quả được trao cho bên gọi qua proxy bảo mật**.
+A check like `hasAuthority('SCOPE_orders:read')` indicates the token has permission to read orders **functionally**, not that it has permission to read **order number 900**. When the decision depends on the data returned by the method, Spring Security provides the **`@PostAuthorize`** annotation to evaluate permissions **after the method executes successfully, but before the result is handed to the caller through the security proxy**.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @PostAuthorize("returnObject.ownerSubject == authentication.name")
@@ -16,28 +16,28 @@ public OrderView getOrder(long id) {
 }
 ```
 
-Chú ý: biểu thức trên **chỉ nhằm giới thiệu cú pháp**, không nên sao chép làm chính sách production khi hệ thống có nhiều issuer/tenant hoặc `Authentication.getName()` không phải verified `sub`. Phần sau sẽ xây một policy đối chiếu **issuer + subject + tenant** và kết hợp kiểm tra scope.
+Note: this expression **only introduces the syntax** and should not be copied as a production policy when a system has multiple issuers/tenants or `Authentication.getName()` is not a verified `sub`. A later section builds a policy matching **issuer + subject + tenant** combined with scope checks.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Nắm thời điểm thực thi `@PostAuthorize` và giá trị đặc biệt `returnObject` trong SpEL.
-- Phân biệt `@PostAuthorize` với `@PreAuthorize`, `@PostFilter` và quyền ở URL.
-- Hiểu sự liên hệ giữa `Authentication`, principal, `sub`, authorities, JWT/opaque token và quyền sở hữu đối tượng.
-- Biết khi nào **không nên** dùng hậu kiểm, nhất là phương thức ghi dữ liệu hoặc có side effect.
-- Triển khai, kiểm thử và vận hành method security trong Spring Security 6+ theo nguyên tắc fail closed.
+- Understand when `@PostAuthorize` executes and the special `returnObject` variable in SpEL.
+- Distinguish `@PostAuthorize` from `@PreAuthorize`, `@PostFilter`, and URL-level permissions.
+- Understand the relationship among `Authentication`, principal, `sub`, authorities, JWT/opaque tokens, and object ownership.
+- Know when **not** to use post-authorization, especially on mutating methods or methods with side effects.
+- Implement, test, and operate method security in Spring Security 6+ following the fail-closed principle.
 
-## 2. Luồng xác thực và phân quyền trong Resource Server
+## 2. Authentication and authorization flow in a Resource Server
 
-`@PostAuthorize` **không xác minh chữ ký token**. Nó chạy trên `Authentication` mà hệ thống bảo mật đã tạo sau khi kiểm tra token hoặc phiên theo cấu hình.
+`@PostAuthorize` **does not verify token signatures**. It operates on the `Authentication` that the security system created after validating the token or session per configuration.
 
-Với một OAuth 2.0 Resource Server:
+In an OAuth 2.0 Resource Server:
 
-1. Client gửi access token qua `Authorization: Bearer ...` trên HTTPS.
-2. Spring Security Resource Server xác minh JWT bằng khóa công khai đáng tin hoặc kiểm tra opaque token qua introspection.
-3. RS phải kiểm tra **`iss`, `aud`, thời hạn, loại token/profile** và sender constraint như DPoP/mTLS nếu được áp dụng.
-4. Spring tạo `Authentication` và ánh xạ scope/claims sang `GrantedAuthority`.
-5. Khi bean service được gọi qua Spring AOP proxy, method security có thể kiểm tra **trước** khi chạy (`@PreAuthorize`) và **sau** khi trả về (`@PostAuthorize`).
-6. Nếu hậu kiểm từ chối, method security ném lỗi truy cập, không trao kết quả cho caller bình thường.
+1. The client sends an access token via `Authorization: Bearer ...` over HTTPS.
+2. Spring Security Resource Server verifies the JWT using trusted public keys or validates an opaque token via introspection.
+3. The RS must verify **`iss`, `aud`, expiration, token type/profile**, and sender constraints such as DPoP/mTLS if applied.
+4. Spring creates `Authentication` and maps scopes/claims to `GrantedAuthority`.
+5. When a service bean is invoked through a Spring AOP proxy, method security can check **before** execution (`@PreAuthorize`) and **after** return (`@PostAuthorize`).
+6. If post-authorization denies access, method security throws an access exception rather than returning the result to a normal caller.
 
 ```mermaid
 sequenceDiagram
@@ -49,25 +49,25 @@ sequenceDiagram
     participant D as Database
     C->>F: GET /api/orders/900 + Bearer token
     F->>F: Verify token, iss, aud, exp, scope...
-    F->>P: Authentication đã xác minh
-    P->>P: @PreAuthorize nếu có
-    P->>S: Gọi getOrder(900)
-    S->>D: Tải đơn hàng
-    D-->>S: OrderView gồm owner/tenant
+    F->>P: Verified Authentication
+    P->>P: @PreAuthorize if present
+    P->>S: Call getOrder(900)
+    S->>D: Load order
+    D-->>S: OrderView with owner/tenant
     S-->>P: OrderView
-    P->>P: @PostAuthorize đánh giá returnObject
-    alt Có quyền
-        P-->>C: Kết quả qua controller/HTTP
-    else Không có quyền
-        P-->>C: Từ chối truy cập (thường 403)
+    P->>P: @PostAuthorize evaluates returnObject
+    alt Authorized
+        P-->>C: Result via controller/HTTP
+    else Unauthorized
+        P-->>C: Access denied (typically 403)
     end
 ```
 
-**Phân biệt 401 và 403:** thiếu/sai/hết hạn access token thường dẫn tới **401 Unauthorized**; đã xác thực thành công nhưng không đủ quyền thường dẫn tới **403 Forbidden**. Với kiểm tra owner, ứng dụng có thể dùng **404 Not Found** để hạn chế tiết lộ sự tồn tại tài nguyên, nhưng phải thiết kế có chủ đích; `@PostAuthorize` mặc định không tự biến từ chối thành 404.
+**Distinguishing 401 and 403:** missing/invalid/expired access tokens typically result in **401 Unauthorized**; authenticated requests lacking sufficient permissions typically result in **403 Forbidden**. For ownership checks, an application may intentionally use **404 Not Found** to avoid disclosing resource existence, but this must be designed deliberately; `@PostAuthorize` does not turn denials into 404 by default.
 
-## 3. Cú pháp và ngữ nghĩa của `@PostAuthorize`
+## 3. Syntax and semantics of `@PostAuthorize`
 
-`@PostAuthorize` nhận một **Spring Expression Language (SpEL)** expression. Khi expression đánh giá thành true, kết quả được phép trả về; nếu false, quyền bị từ chối theo cơ chế method security.
+`@PostAuthorize` accepts a **Spring Expression Language (SpEL)** expression. When the expression evaluates to true, the result is permitted to be returned; if false, access is denied via method security.
 
 ```java
 import org.springframework.security.access.prepost.PostAuthorize;
@@ -78,49 +78,49 @@ public DocumentView readPublishedDocument(long documentId) {
 }
 ```
 
-Ở đây `returnObject` là đối tượng mà phương thức trả về sau khi thực thi. Các thuộc tính trong expression phải phù hợp với kiểu object thật và cách Spring Expression truy cập property.
+Here `returnObject` is the object returned by the method after execution. Properties referenced in the expression must match the actual object type and how Spring Expression accesses properties.
 
-### Các biến và hàm thường gặp
+### Common variables and functions
 
-| Biểu thức / biến | Ý nghĩa | Cạm bẫy |
+| Expression / variable | Meaning | Pitfalls |
 | --- | --- | --- |
-| `returnObject` | Kết quả của phương thức được bảo vệ | Có thể `null`; kiểu có thể là DTO, entity, `Optional`, `ResponseEntity`… |
-| `authentication` | `Authentication` hiện tại trong security context | `getName()` không mặc nhiên là subject chuẩn để lưu DB |
-| `principal` | Đối tượng principal của authentication | Với JWT thường là `Jwt`, nhưng ở opaque/session/OIDC login có kiểu khác |
-| `hasAuthority('SCOPE_orders:read')` | Kiểm tra chính xác một authority | Chỉ kiểm tra phạm vi chức năng, chưa kiểm tra owner/tenant |
-| `hasRole('ADMIN')` | Theo convention thường kiểm tra `ROLE_ADMIN` | `ROLE_ADMIN` không tự sinh từ mọi claim `roles` |
-| `@beanName.method(...)` | Gọi bean policy trong Spring container | Bean phải thực hiện quyết định đáng tin, tránh nhận bừa ID từ request |
-| `#orderId` | Tham số phương thức nếu Spring tìm được tên tham số | Tên tham số cần được giữ qua compiler metadata hoặc dùng `@P` |
-| `hasPermission(...)` | Gọi `PermissionEvaluator` hoặc cơ chế được cấu hình | Không tự có ACL của nghiệp vụ nếu chưa triển khai |
+| `returnObject` | Return value of the protected method | May be `null`; type could be DTO, entity, `Optional`, `ResponseEntity`… |
+| `authentication` | Current `Authentication` in security context | `getName()` is not necessarily the canonical subject stored in DB |
+| `principal` | Principal object of the authentication | With JWT usually `Jwt`, but opaque/session/OIDC logins have different types |
+| `hasAuthority('SCOPE_orders:read')` | Checks for an exact authority | Only checks functional scope, not owner/tenant |
+| `hasRole('ADMIN')` | By convention usually checks `ROLE_ADMIN` | `ROLE_ADMIN` is not automatically generated from arbitrary `roles` claims |
+| `@beanName.method(...)` | Calls a policy bean in the Spring container | Bean must make trusted decisions, avoiding blindly accepting IDs from requests |
+| `#orderId` | Method parameter if Spring can resolve parameter names | Parameter names must be retained via compiler metadata or `@P` |
+| `hasPermission(...)` | Calls configured `PermissionEvaluator` or mechanism | Does not provide domain ACLs unless implemented |
 
-SpEL cho phép kết hợp điều kiện với `and`, `or`, `!`, so sánh và truy cập property. Với logic phân quyền phức tạp, **ưu tiên bean policy Java có kiểu dữ liệu rõ ràng** thay vì viết một chuỗi SpEL dài chứa nhiều so sánh nhạy cảm.
+SpEL allows combining conditions with `and`, `or`, `!`, comparisons, and property access. For complex authorization logic, **prefer a strongly typed Java policy bean** instead of writing a long SpEL string full of sensitive comparisons.
 
-### Hậu kiểm với giá trị null
+### Post-authorization with null values
 
-Nếu service có thể trả `null`, biểu thức như `returnObject.ownerId` có thể gây lỗi biểu thức hoặc hành vi không mong muốn. Đặt quy tắc **fail closed**:
+If a service may return `null`, an expression like `returnObject.ownerId` can cause an expression error or unexpected behavior. Enforce a **fail-closed** rule:
 
 ```java
 @PostAuthorize("returnObject != null and returnObject.ownerId == authentication.name")
 public OrderView findOrder(long id) {
-    // Chỉ minh họa cú pháp trong hệ thống một issuer,
-    // khi authentication.name đã được xác định rõ là owner ID.
+    // Syntax illustration only for a single-issuer system,
+    // where authentication.name is clearly defined as the owner ID.
     return repository.findViewById(id).orElse(null);
 }
 ```
 
-Trong thiết kế REST thông thường, trường hợp không có bản ghi nên được xử lý nhất quán (`404`) trong service/controller; không nên tùy tiện dùng `null` để đại diện “không có quyền”.
+In typical REST designs, missing records should be handled consistently (`404`) in the service/controller; do not arbitrarily return `null` to represent "unauthorized".
 
-## 4. `@PostAuthorize` khác `@PreAuthorize` và `@PostFilter` như thế nào?
+## 4. How does `@PostAuthorize` differ from `@PreAuthorize` and `@PostFilter`?
 
-| Cơ chế | Thời điểm | Dữ liệu có thể xét | Trường hợp phù hợp |
+| Mechanism | Timing | Data available to inspect | Appropriate use case |
 | --- | --- | --- | --- |
-| `@PreAuthorize` | **Trước** khi gọi method | Authentication và tham số gọi | Kiểm tra scope, role, tenant/request ID trước khi truy vấn hoặc cập nhật |
-| `@PostAuthorize` | **Sau** khi method trả về thành công | Authentication, tham số và `returnObject` | Xem dữ liệu trả về có thuộc người gọi không, với method đọc không có side effect |
-| `@PreFilter` | Trước gọi, lọc một tập tham số có hỗ trợ | `filterObject` và cấu hình filter target | Trường hợp đặc thù cần loại phần tử đầu vào, không phải thay validation nghiệp vụ |
-| `@PostFilter` | Sau gọi, lọc từng phần tử trong collection có hỗ trợ | `filterObject` | Chỉ thích hợp cho collection nhỏ, không thay việc lọc quyền trong DB |
-| HTTP `authorizeHttpRequests` | Trong security filter chain | URL, HTTP method, Authentication | Chặn trước các endpoint API nhưng không nhìn thấy DTO được trả về từ service |
+| `@PreAuthorize` | **Before** calling the method | Authentication and call arguments | Check scope, role, tenant/request ID before querying or updating |
+| `@PostAuthorize` | **After** the method returns successfully | Authentication, arguments, and `returnObject` | Verify whether returned data belongs to the caller, on read methods without side effects |
+| `@PreFilter` | Before call, filters a supported collection parameter | `filterObject` and filter target config | Niche cases needing to strip input elements, not a substitute for business validation |
+| `@PostFilter` | After call, filters each element of a supported collection | `filterObject` | Suitable only for small collections, never a substitute for DB-level permission filtering |
+| HTTP `authorizeHttpRequests` | In the security filter chain | URL, HTTP method, Authentication | Blocks API endpoints upfront, but cannot inspect DTOs returned by services |
 
-Ví dụ kết hợp hai pha:
+Two-phase combination example:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_orders:read')")
@@ -131,15 +131,15 @@ public OrderView getOrder(UUID id) {
 }
 ```
 
-- Không có `SCOPE_orders:read` → **không gọi** method.
-- Có scope nhưng không có quyền với record → method đọc được gọi, **kết quả bị chặn** bởi `@PostAuthorize`.
-- Có scope và đúng owner/tenant → trả về kết quả.
+- Lacking `SCOPE_orders:read` → method is **not called**.
+- Has scope but lacks permission for the record → read method runs, **result is blocked** by `@PostAuthorize`.
+- Has scope and valid owner/tenant → result is returned.
 
-**Không dùng `@PostFilter` để che thiếu kiểm tra tại database:** lọc sau khi tải hàng nghìn record sẽ tốn tài nguyên; còn có nguy cơ lộ thông tin qua tổng số record, phân trang, sắp xếp, cache hoặc log. Với danh sách lớn, truy vấn database phải được giới hạn theo principal/tenant **ngay từ đầu**.
+**Do not use `@PostFilter` to mask missing database checks:** filtering after loading thousands of records wastes resources and risks leaking information via total record counts, pagination, sorting, caches, or logs. For large lists, database queries must be constrained by principal/tenant **from the start**.
 
-## 5. Kích hoạt method security trong Spring Security 6+
+## 5. Enabling method security in Spring Security 6+
 
-Trong Spring Security 6+, cấu hình phổ biến là `@EnableMethodSecurity`. Đây là bước **riêng** so với việc cấu hình `SecurityFilterChain`.
+In Spring Security 6+, the standard configuration is `@EnableMethodSecurity`. This is a **separate** step from configuring `SecurityFilterChain`.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -151,9 +151,9 @@ public class MethodSecurityConfig {
 }
 ```
 
-Trong `@EnableMethodSecurity`, hỗ trợ pre/post annotations thường đã bật theo mặc định; khai báo `prePostEnabled = true` ở đây để làm rõ ý đồ.
+In `@EnableMethodSecurity`, support for pre/post annotations is typically enabled by default; `prePostEnabled = true` is specified here for clarity.
 
-Ví dụ filter chain của Resource Server JWT:
+Example JWT Resource Server filter chain:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -178,31 +178,31 @@ public class ApiSecurity {
 }
 ```
 
-**Điều chưa có trong ví dụ:** issuer/JWKS, audience, JWT access-token type/profile, token lifetime và các quyền API khác cần được cấu hình đầy đủ ở decoder/validator. `@PostAuthorize` **không bù được** lỗ hổng ở bước xác minh token. Trong production, thường đặt quy tắc scope ngay ở method `@PreAuthorize` hoặc cả URL và method để tránh một đường gọi nội bộ bỏ qua URL policy.
+**What is missing from the example:** issuer/JWKS, audience, JWT access-token type/profile, token lifetime, and other API permissions must be fully configured on the decoder/validator. `@PostAuthorize` **cannot compensate** for flaws in token verification. In production, scope rules are commonly placed directly on `@PreAuthorize` methods or on both URLs and methods so internal call paths cannot bypass URL policies.
 
-### Spring AOP proxy là điều kiện thực thi
+### Spring AOP proxy as an execution prerequisite
 
-Method security thường triển khai qua **AOP proxy**:
+Method security is typically implemented via **AOP proxies**:
 
-- Method được gọi qua bean do Spring quản lý và proxy bảo mật thì annotation mới được đánh giá.
-- Gọi nội bộ **`this.getOrder(...)`** từ một method khác trong cùng object (**self-invocation**) thường bỏ qua proxy; `@PostAuthorize` có thể không chạy.
-- Không trông đợi bảo vệ proxy trên private/final/static method hoặc object tạo trực tiếp bằng `new` mà không qua container. Chi tiết proxy tùy cấu hình JDK proxy/CGLIB và phiên bản Spring.
-- Annotation trên method của service cần được đặt tại nơi Spring có thể phát hiện và proxy; không chỉ đặt trên một helper bị gọi trực tiếp.
-- Với bất đồng bộ, reactive, hoặc method trả wrapper khác, phải kiểm tra chính xác **kiểu kết quả** mà advice đánh giá. Ví dụ trong bài giả định **Spring MVC/Servlet và method đồng bộ trả một đối tượng**.
+- The method must be called through a Spring-managed bean and security proxy for the annotation to be evaluated.
+- Internal calls **`this.getOrder(...)`** from another method in the same object (**self-invocation**) typically bypass the proxy; `@PostAuthorize` may not run.
+- Do not expect proxy protection on private/final/static methods or objects instantiated directly with `new` outside the container. Proxy details depend on JDK proxy/CGLIB configuration and Spring version.
+- Service method annotations must be placed where Spring can detect and proxy them; do not place them only on a helper called directly.
+- For asynchronous, reactive, or methods returning other wrappers, check the exact **return type** evaluated by the advice. Examples in this lesson assume **Spring MVC/Servlet and synchronous methods returning an object**.
 
-Đối với luồng đặc biệt, cần dùng cách tích hợp method-security phù hợp thay vì tự suy luận rằng một annotation luôn được thực thi trên mọi lời gọi Java.
+For special execution flows, use the appropriate method-security integration rather than assuming an annotation always runs on every Java call.
 
-## 6. Kịch bản thực tế: đọc đơn hàng theo issuer, subject và tenant
+## 6. Real-world scenario: reading an order by issuer, subject, and tenant
 
-Trong hệ thống nhiều tenant, `sub` không được xem là user ID toàn cầu. Hai Authorization Server khác nhau có thể phát cùng `sub="123"` cho hai chủ thể khác nhau. Vì vậy quyết định quyền đọc đơn hàng nên xét:
+In a multi-tenant system, `sub` must not be treated as a global user ID. Two different Authorization Servers may issue the same `sub="123"` for two different subjects. Therefore, the decision to allow reading an order should check:
 
-1. Token đã được **RS xác thực** với `iss`, `aud` và các điều kiện JWT/opaque token cần thiết.
-2. Chủ thể của token là human user hợp lệ, không phải một machine token dùng nhầm.
-3. Người gọi có `SCOPE_orders:read`.
-4. Bản ghi được gắn với **issuer và subject** đúng.
-5. Tenant trong token thuộc chính sách AS/RS và khớp tenant của bản ghi, hoặc có quyền quản trị cross-tenant được định nghĩa riêng.
+1. The token has been **authenticated by the RS** with `iss`, `aud`, and required JWT/opaque token checks.
+2. The token's subject is a valid human user, not a misused machine token.
+3. The caller has `SCOPE_orders:read`.
+4. The record is associated with the right **issuer and subject**.
+5. The tenant in the token conforms to AS/RS policy and matches the record's tenant, or a separately defined cross-tenant administrative permission applies.
 
-Ví dụ read model sau được tạo từ dữ liệu database đáng tin:
+The following example read model is built from trusted database data:
 
 ```java
 import java.math.BigDecimal;
@@ -217,9 +217,9 @@ public record OrderView(
 ) {}
 ```
 
-Đây là **read model nội bộ để hậu kiểm**. Không nhất thiết trả toàn bộ các trường owner/tenant ra response JSON cho khách hàng. Controller có thể map `OrderView` đã được authorize thành public DTO ít dữ liệu hơn.
+This is an **internal read model for post-authorization**. Not all owner/tenant fields need to be serialized in the JSON response to clients. The controller can map the authorized `OrderView` to a narrower public DTO.
 
-### 6.1. Bean kiểm tra quyền trên đối tượng
+### 6.1. Object-level policy bean
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -249,8 +249,8 @@ public class OrderAccessPolicy {
             return false;
         }
 
-        // jwt đã đi qua JwtDecoder và các validator đáng tin.
-        // ownerIssuer/ownerSubject/tenantId lấy từ DB, không từ request.
+        // jwt has passed through a trusted JwtDecoder and validators.
+        // ownerIssuer/ownerSubject/tenantId come from DB, not the request.
         return jwt.getIssuer().toString().equals(order.ownerIssuer())
             && jwt.getSubject().equals(order.ownerSubject())
             && tenant.equals(order.tenantId());
@@ -258,15 +258,15 @@ public class OrderAccessPolicy {
 }
 ```
 
-Điểm cần lưu ý:
+Key points to note:
 
-- Bean policy này là ví dụ dành cho **JWT access token với human subject**. Nếu hệ thống nhận opaque token hoặc session `OidcUser`, cần có adapter chính sách riêng đọc chủ thể từ nguồn xác thực tương ứng.
-- `JwtAuthenticationToken` trong ví dụ được giả định tạo bởi **Spring Resource Server đã xác minh đúng issuer, audience, thời hạn, token type và signature**; bản thân `canRead` không xác minh lại chữ ký.
-- Claim `tenant_id` chỉ được tin khi AS có hợp đồng phát hành, RS kiểm tra issuer/tenant và mapping tenant hợp lệ. Nếu chưa có claim này, lấy tenant từ mapping subject nội bộ **đã xác thực**, không lấy từ query/header tự khai.
-- Với người dùng quản trị được phép xem record của người khác, cần nhánh policy riêng kiểm tra scope, role, tenant và audit. Không thêm ngoại lệ `return true` chỉ vì client truyền `admin=true`.
-- Có thể thay đối chiếu text trực tiếp bằng khóa user nội bộ `(verified issuer, subject)` và relationship từ database để phản ánh account disable hoặc ownership change.
+- This policy bean is an example for **JWT access tokens with a human subject**. If the system accepts opaque tokens or `OidcUser` sessions, a separate policy adapter is required to read the subject from the corresponding authentication source.
+- `JwtAuthenticationToken` in the example is assumed to be produced by **Spring Resource Server after verifying issuer, audience, expiration, token type, and signature**; `canRead` itself does not re-verify the signature.
+- The `tenant_id` claim may only be trusted when the AS has an issuance contract and the RS verifies valid issuer/tenant mappings. If this claim is absent, resolve the tenant from an internal **verified** subject mapping, not from client-supplied query/header values.
+- For administrators permitted to view others' records, use a dedicated policy branch checking scope, role, tenant, and auditing. Never add an exception `return true` just because a client passes `admin=true`.
+- Direct string comparisons can be replaced with an internal user key `(verified issuer, subject)` and database relationships to reflect disabled accounts or ownership transfers.
 
-### 6.2. Service query được bảo vệ bằng hai annotation
+### 6.2. Query service protected by two annotations
 
 ```java
 import java.util.UUID;
@@ -294,13 +294,13 @@ public class OrderQueryService {
 }
 ```
 
-`OrderRepository` và `OrderNotFoundException` là thành phần của ứng dụng, không phải các type mặc định của Spring Security. Điều kiện URL và bean service cần được triển khai nhất quán; không tạo đường bypass khác để gọi repository rồi trả dữ liệu mà không qua method-security proxy.
+`OrderRepository` and `OrderNotFoundException` are application components, not default Spring Security types. URL rules and service beans must be deployed consistently; do not create alternate bypass paths calling the repository and returning data without going through the method-security proxy.
 
-**Hạn chế:** ở đây method đọc record **trước** khi hậu kiểm. Vì vậy truy vấn có thể vẫn tốn tài nguyên và tác động tới log/metrics. Với API nhiều tenant hoặc dữ liệu nhạy cảm, mẫu tốt hơn là query được lọc bằng tenant và owner **ngay trong database**, sau đó dùng `@PostAuthorize` như *defense in depth*, chứ không làm tuyến phòng thủ duy nhất.
+**Limitation:** here the method reads the record **before** post-authorization. Thus the query may still consume resources and affect logs/metrics. For multi-tenant APIs or sensitive data, the better pattern is filtering queries by tenant and owner **directly in the database**, using `@PostAuthorize` as *defense in depth* rather than the sole line of defense.
 
-## 7. Vì sao chỉ so `authentication.name` với owner là chưa đủ?
+## 7. Why is comparing `authentication.name` with owner insufficient?
 
-Ví dụ quen thuộc:
+A familiar example:
 
 ```java
 @PostAuthorize("returnObject.ownerId == authentication.name")
@@ -309,61 +309,61 @@ public OrderView getOrder(long id) {
 }
 ```
 
-Nó chỉ chính xác khi đã có hợp đồng rõ ràng:
+It is only accurate when a clear contract holds:
 
-- `authentication.getName()` thực sự bằng **ID owner** cùng định dạng trong DB, không phải email/username hiển thị;
-- dữ liệu chỉ thuộc **một issuer/namespace** và không có subject collision;
-- phương thức trả một object không null với `ownerId` do DB tin cậy cung cấp;
-- không có trường hợp machine token/impersonation/delegation.
+- `authentication.getName()` actually equals the **owner ID** in the same format as in the DB, not a display username or email;
+- data belongs to **a single issuer/namespace** with no subject collisions;
+- the method returns a non-null object with `ownerId` supplied by a trusted DB;
+- there are no machine tokens, impersonation, or delegation scenarios.
 
-Trong Spring Security, `JwtAuthenticationConverter.setPrincipalClaimName(...)` có thể làm `getName()` dựa trên `preferred_username` thay vì `sub`, còn `getPrincipal()` vẫn là `Jwt`. Tên đăng nhập hoặc email có thể đổi và không duy nhất giữa issuer.
+In Spring Security, `JwtAuthenticationConverter.setPrincipalClaimName(...)` can cause `getName()` to derive from `preferred_username` instead of `sub`, while `getPrincipal()` remains a `Jwt`. Usernames or emails can change and are not unique across issuers.
 
-**Khuyến nghị:** đặt logic business identity vào `@orderAccess.canRead(authentication, returnObject)`, ánh xạ `(iss, sub)` đã xác minh sang user/tenant nội bộ, rồi kiểm tra ownership tại repository hoặc service.
+**Recommendation:** put business identity logic in `@orderAccess.canRead(authentication, returnObject)`, map the verified `(iss, sub)` to an internal user/tenant, and enforce ownership in the repository or service.
 
-Đừng coi `client_id` là user ID: access token cấp theo **Client Credentials Flow** có thể đại diện service account, không có con người đứng sau. Đừng dùng **ID Token** ở API chỉ vì claim `sub` trông giống ID của người dùng.
+Do not treat `client_id` as a user ID: an access token issued under the **Client Credentials Flow** may represent a service account with no human behind it. Do not accept an **ID Token** at an API merely because its `sub` claim looks like a user ID.
 
-## 8. Khi nào `@PostAuthorize` là lựa chọn phù hợp?
+## 8. When is `@PostAuthorize` an appropriate choice?
 
-Các trường hợp phù hợp:
+Appropriate cases:
 
-- **Truy vấn đơn** trả đúng một DTO hoặc entity đã tải, trong đó owner/tenant chỉ biết chắc sau khi đọc dữ liệu.
-- **Đọc tài liệu** với thuộc tính visibility/publication hoặc ACL gắn với document.
-- **Đọc resource phụ thuộc quan hệ động** mà policy cần một số thuộc tính của kết quả.
-- **Lớp phòng vệ bổ sung** cho repository query đã lọc quyền, giúp phát hiện bug ở tầng truy vấn.
+- **Single-record queries** returning a single loaded DTO or entity where owner/tenant can only be confirmed after reading the data.
+- **Document reads** with visibility/publication attributes or document-attached ACLs.
+- **Resource reads depending on dynamic relationships** where policy needs attributes of the result.
+- **An extra defensive layer** around permission-filtered repository queries, catching bugs in the query layer.
 
-Các trường hợp cần cân nhắc cách khác:
+Cases where alternatives should be considered:
 
-| Trường hợp | Vì sao `@PostAuthorize` có thể không phù hợp | Phương án chính |
+| Case | Why `@PostAuthorize` may be unsuitable | Primary alternative |
 | --- | --- | --- |
-| `create/update/delete` | Hành động đã chạy trước khi kiểm tra hậu điều kiện | `@PreAuthorize`, policy service trước khi mutate và transaction/database constraints |
-| Gửi email, publish event, gọi API ngoài | Side effect không thể “thu hồi” bằng một lỗi 403 sau method | Authorize **trước** khi gửi; outbox/transaction khi áp dụng |
-| Truy vấn collection lớn | Hậu kiểm một object collection không cho per-element filtering; `@PostFilter` tốn memory | Query có ràng buộc tenant/owner trong DB |
-| Stream, lazy result, pagination | Dữ liệu có thể được tạo/truy cập sau lúc method trả về; số lượng hoặc metadata có thể lộ | Kiểm soát ở data access layer, chọn projection an toàn |
-| `Optional` hoặc `ResponseEntity` | `returnObject` là wrapper, không phải entity trực tiếp | Tách method read trả domain object hoặc viết policy rõ kiểu |
-| `CompletableFuture`, `Mono`, `Flux` | Thời điểm tạo dữ liệu và tích hợp method-security khác luồng đồng bộ | Dùng biến thể method-security/reactive phù hợp, test đúng framework |
-| Có nhiều caller không qua Spring proxy | Self-invocation hoặc object tự khởi tạo bỏ qua advice | Refactor thành bean được proxy, kiểm thử đường gọi thực |
+| `create/update/delete` | Action has already executed before post-condition check | `@PreAuthorize`, policy service before mutation, and transaction/database constraints |
+| Sending emails, publishing events, calling external APIs | Side effects cannot be "recalled" with a 403 error after the method | Authorize **before** sending; outbox/transactions where applicable |
+| Querying large collections | Post-checking a collection object does not provide per-element filtering; `@PostFilter` is memory-heavy | Queries constrained by tenant/owner in the DB |
+| Streams, lazy results, pagination | Data may be generated/accessed after method return; counts or metadata may leak | Enforce controls at the data access layer; choose safe projections |
+| `Optional` or `ResponseEntity` | `returnObject` is the wrapper, not the entity directly | Split read method returning domain object or write type-aware policy |
+| `CompletableFuture`, `Mono`, `Flux` | Data resolution timing and method-security integration differ from synchronous flows | Use appropriate reactive/async method-security variants and test against the framework |
+| Multiple callers bypassing Spring proxy | Self-invocation or manually instantiated objects skip advice | Refactor into proxied beans; test real call paths |
 
-Đối với phương thức đọc đơn, hậu kiểm có thể là một lớp an toàn hiệu quả. Đối với **mutation**, coi `@PostAuthorize` là **không đủ**.
+For single read methods, post-authorization can be an effective safety layer. For **mutations**, consider `@PostAuthorize` **insufficient**.
 
-## 9. Cảnh báo quan trọng: side effect đã xảy ra trước khi bị từ chối
+## 9. Critical warning: side effects occur before denial
 
-Giả sử:
+Suppose:
 
 ```java
-// KHÔNG AN TOÀN: hậu kiểm không ngăn hành động ghi đã chạy.
+// UNSAFE: post-authorization does not stop write actions that already ran.
 @PostAuthorize("@orderAccess.canEdit(authentication, returnObject)")
 public OrderView transferOrder(UUID id, String newOwner) {
     Order order = repository.findById(id).orElseThrow();
     order.setOwner(newOwner);              // Side effect
-    repository.save(order);                // Có thể ghi DB
-    notificationService.sendChanged(id);  // Có thể gửi thông báo
+    repository.save(order);                // May write to DB
+    notificationService.sendChanged(id);  // May send notification
     return mapper.toView(order);
 }
 ```
 
-Nếu `@PostAuthorize` sau đó từ chối, việc thay chủ sở hữu hoặc gửi thông báo **có thể đã xảy ra**. Với `@Transactional`, hành vi rollback phụ thuộc thứ tự proxy advice/transaction boundary và thời điểm commit; không thể mặc định mọi side effect sẽ được hoàn tác. Dịch vụ ngoài, email, message broker và audit event đặc biệt không thể tự rollback chỉ bằng exception Java.
+If `@PostAuthorize` subsequently denies access, the ownership change or notification dispatch **may have already occurred**. With `@Transactional`, rollback behavior depends on proxy advice/transaction boundary ordering and commit timing; you cannot assume every side effect will be undone. External services, emails, message brokers, and audit events in particular cannot be automatically rolled back by a Java exception.
 
-Mẫu an toàn hơn:
+Safer pattern:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_orders:write') and " +
@@ -374,13 +374,13 @@ public void transferOrder(UUID id, String newOwner) {
 }
 ```
 
-**Tiền điều kiện trong ví dụ vẫn cần kiểm tra lại tính nhất quán khi dữ liệu thay đổi**: nếu owner/tenant hoặc trạng thái bản ghi có thể biến đổi giữa check và update (TOCTOU), dùng query update có điều kiện, lock/version hoặc transaction phù hợp. Không coi `@PreAuthorize` là lời giải duy nhất cho race condition.
+**Preconditions in the example still require consistency re-checks when data changes**: if owner/tenant or record state can mutate between check and update (TOCTOU), use conditional update queries, locks/versions, or appropriate transactions. Do not treat `@PreAuthorize` as the sole solution to race conditions.
 
-Với các lệnh nhạy cảm, policy nên được thực thi tại boundary của business operation trước khi side effect không thể đảo ngược; database constraints và logic transaction là các lớp bổ sung.
+For sensitive commands, policies should be enforced at the business operation boundary prior to irreversible side effects; database constraints and transaction logic serve as complementary layers.
 
-## 10. `returnObject` với nhiều kiểu trả về
+## 10. `returnObject` with different return types
 
-### Trả entity/DTO
+### Returning an entity/DTO
 
 ```java
 @PostAuthorize("returnObject != null and " +
@@ -390,9 +390,9 @@ public DocumentView getDocument(long id) {
 }
 ```
 
-Policy có thể truy cập thuộc tính đã load. Tránh kéo lazy association ngay trong SpEL nếu session JPA đóng hoặc nếu truy vấn phát sinh tốn kém. Thay vào đó, tạo read model/projection đủ thông tin cho kiểm tra.
+The policy can access already-loaded properties. Avoid triggering lazy associations inside SpEL if the JPA session is closed or if extra queries are expensive. Instead, build a read model/projection containing sufficient fields for the check.
 
-### Trả `Optional<T>`
+### Returning `Optional<T>`
 
 ```java
 @PostAuthorize("@orderAccess.canReadOptional(authentication, returnObject)")
@@ -401,15 +401,15 @@ public Optional<OrderView> findOrder(UUID id) {
 }
 ```
 
-Ở đây `returnObject` là **`Optional<OrderView>`**, vì vậy policy phải xử lý đúng `isPresent`/`get` (sau khi kiểm tra tồn tại). Không viết `returnObject.ownerSubject` vì property đó không nằm trên `Optional`. Với REST endpoint, đơn giản hơn thường là service trả `OrderView` hoặc ném not-found exception.
+Here `returnObject` is **`Optional<OrderView>`**, so the policy must properly handle `isPresent`/`get` (after verifying presence). Do not write `returnObject.ownerSubject`, as that property does not exist on `Optional`. For REST endpoints, it is usually simpler for the service to return `OrderView` or throw a not-found exception.
 
-### Trả `ResponseEntity<T>`
+### Returning `ResponseEntity<T>`
 
-Nếu annotate method trả `ResponseEntity<OrderDto>`, `returnObject` là response wrapper, không phải body. Hạn chế đặt authorization trên transport wrapper; chọn service method trả domain/read model và controller chỉ tạo HTTP response **sau khi service authorization thành công**.
+If you annotate a method returning `ResponseEntity<OrderDto>`, `returnObject` is the response wrapper, not the body. Avoid placing authorization on transport wrappers; prefer service methods returning domain/read models and have the controller construct the HTTP response **after service authorization succeeds**.
 
-### Trả collection
+### Returning a collection
 
-`@PostAuthorize` quyết định **toàn bộ kết quả**, không tự lọc từng item:
+`@PostAuthorize` decides for **the entire result**, not individual items:
 
 ```java
 @PostAuthorize("@reportAccess.canReadFullReport(authentication, returnObject)")
@@ -418,72 +418,72 @@ public List<ReportRow> getReport() {
 }
 ```
 
-Nếu chỉ được xem một phần record, hãy lọc ở query database thay vì trả list rồi trông chờ `@PostAuthorize` xử lý từng phần tử. `@PostFilter` là công cụ khác nhưng không nên là chiến lược chính cho dataset lớn hoặc có phân trang.
+If only a subset of records may be viewed, filter in the database query instead of returning a list and expecting `@PostAuthorize` to handle elements individually. `@PostFilter` is a separate tool, but should not be the primary strategy for large or paginated datasets.
 
-## 11. Exceptions, transaction, cache và các đường rò rỉ phụ
+## 11. Exceptions, transactions, caches, and side channels
 
-`@PostAuthorize` thường ngăn object bị từ chối **được trả qua method proxy**, nhưng không xóa mọi dấu vết của việc method đã thực thi.
+`@PostAuthorize` typically prevents a denied object **from being returned through the method proxy**, but does not erase all traces of method execution.
 
-- **Query/log:** dữ liệu có thể đã xuất hiện trong SQL log, debug log, trace, metric hoặc exception. Tránh log PII, raw JWT và object nhạy cảm trước khi kiểm tra quyền.
-- **Cache:** `@Cacheable`, application cache và HTTP cache là các lớp độc lập. Advice ordering và cache key theo user/tenant cần kiểm thử; không để kết quả chưa được authorize nằm trong cache chia sẻ rồi được trả cho người khác.
-- **Transaction:** method có thể kết thúc transaction trước khi hậu kiểm chạy. Không dựa vào `AccessDeniedException` để rollback một write đã commit.
-- **Method exception:** nếu method ném exception trước khi có return value, hậu kiểm trên `returnObject` không chạy như với luồng thành công. Xử lý not-found/permission lỗi nhất quán, tránh tiết lộ record existence qua thông điệp khác nhau.
-- **Timing:** người gọi có thể đo thời gian khác nhau giữa record tồn tại và không tồn tại. Với dữ liệu cực kỳ nhạy cảm, ưu tiên query giới hạn quyền ngay ở database.
-- **Serialization:** chỉ serialize result sau khi method proxy cho phép; không gửi response streaming/flush dữ liệu từng phần rồi mới kiểm tra quyền.
-- **Đa tenant:** cache key và truy vấn nên bao gồm tenant/resource/user policy khi cần, không chỉ `id` trùng giữa namespace.
+- **Queries/logs:** data may already appear in SQL logs, debug logs, traces, metrics, or exceptions. Avoid logging PII, raw JWTs, and sensitive objects before permission checks.
+- **Caching:** `@Cacheable`, application caches, and HTTP caches are independent layers. Advice ordering and per-user/tenant cache keys must be tested; never place unauthorized results into a shared cache where they could be served to another user.
+- **Transactions:** a method may finish a transaction before post-authorization runs. Do not rely on `AccessDeniedException` to roll back an already-committed write.
+- **Method exceptions:** if the method throws an exception before producing a return value, post-authorization on `returnObject` does not run as in the success path. Handle not-found/permission errors consistently, avoiding leaking record existence via differing error messages.
+- **Timing:** callers may measure timing differences between existing and non-existing records. For highly sensitive data, prefer permission-scoped database queries.
+- **Serialization:** serialize the result only after the method proxy permits it; do not stream/flush partial response data before checking permissions.
+- **Multi-tenancy:** cache keys and queries should include tenant/resource/user policy context where needed, not just an `id` that might collide across namespaces.
 
-Nếu một service có nhiều entrypoint (REST, scheduler, message consumer), cần rõ ràng **entrypoint nào tạo Authentication và enforcement tại service**. Đối với tác vụ hệ thống, không giả định `SecurityContext` của user tự truyền sang thread bất đồng bộ.
+If a service has multiple entry points (REST, scheduler, message consumer), clearly define **which entry point establishes Authentication and service enforcement**. For system jobs, do not assume a user's `SecurityContext` automatically propagates across asynchronous threads.
 
-## 12. Principal, subject, authorities và sự khác biệt JWT/opaque token
+## 12. Principal, subject, authorities, and JWT/opaque token differences
 
-Phân quyền sau phương thức phải sử dụng thông tin **đã xác minh**:
+Post-method authorization must use **verified** information:
 
-| Loại request | Principal thường gặp | Định danh nên sử dụng | Kiểm soát bổ sung |
+| Request type | Typical principal | Identifier to use | Additional controls |
 | --- | --- | --- | --- |
-| JWT access token với Spring Resource Server | `Jwt` trong `JwtAuthenticationToken` | `(verified iss, sub)` + tenant đã kiểm chứng | JWT signature/JWKS, `aud`, `exp`, token type, scopes |
-| Opaque access token | `OAuth2AuthenticatedPrincipal` trong `BearerTokenAuthentication` | `sub` introspection theo issuer/AS đã cấu hình, hoặc service client identity | `active`, audience/resource theo hợp đồng, scopes, cache introspection |
-| OAuth2 Login/OIDC web app | `OidcUser` trong `OAuth2AuthenticationToken` | `sub` của ID Token và issuer đã xác minh | Session, CSRF, OIDC login flow; không dùng ID Token tại API |
-| Client Credentials | Principal/service identity theo AS và grant profile | Service account/client ID và tenant policy riêng | Không giả định `sub` đại diện con người |
-| Bearer token với DPoP/mTLS | Cùng loại auth hoặc converter riêng sau khi xác minh | Subject + bằng chứng sender constraint | Xác minh `cnf`, proof/key/mTLS binding tại lớp phù hợp |
+| JWT access token with Spring Resource Server | `Jwt` in `JwtAuthenticationToken` | `(verified iss, sub)` + verified tenant | JWT signature/JWKS, `aud`, `exp`, token type, scopes |
+| Opaque access token | `OAuth2AuthenticatedPrincipal` in `BearerTokenAuthentication` | Introspection `sub` per configured issuer/AS, or service client identity | `active`, audience/resource per contract, scopes, introspection cache |
+| OAuth2 Login/OIDC web app | `OidcUser` in `OAuth2AuthenticationToken` | ID Token `sub` and verified issuer | Session, CSRF, OIDC login flow; do not use ID Token at APIs |
+| Client Credentials | Principal/service identity per AS and grant profile | Service account/client ID and separate tenant policy | Do not assume `sub` represents a human |
+| Bearer token with DPoP/mTLS | Same auth type or custom converter after verification | Subject + sender-constraint proof | Verify `cnf`, proof/key/mTLS binding at the appropriate layer |
 
-**Không** đưa JWT chưa xác minh vào `SecurityContext` rồi sử dụng `@PostAuthorize` như thể claims đáng tin. Claims `sub`, `scope` và `tenant_id` đều có thể bị người gửi tự viết nếu không xác minh signature/issuer/audience.
+**Never** place an unverified JWT into `SecurityContext` and use `@PostAuthorize` as if claims were trustworthy. The `sub`, `scope`, and `tenant_id` claims can all be forged by the sender without signature/issuer/audience verification.
 
-**Không** lấy `id` hay owner của request làm subject. Giá trị `#id` có thể dùng để chọn record, nhưng không phải nguồn xác thực ai là người gọi.
+**Never** use the request's `id` or owner field as the subject. `#id` may select a record, but it is not an authoritative source of who the caller is.
 
-Một Resource Server cần vẫn bảo vệ token khỏi theft/replay bằng HTTPS, access token lifetime phù hợp, scope/audience tối thiểu, refresh token rotation/reuse detection ở AS, và sender constraint nếu áp dụng. `@PostAuthorize` chỉ là **một lớp authorization**, không phải biện pháp ngăn sao chép bearer token.
+A Resource Server must still protect tokens against theft/replay with HTTPS, appropriate access token lifetimes, minimal scopes/audiences, refresh token rotation/reuse detection at the AS, and sender constraints where applicable. `@PostAuthorize` is only **an authorization layer**, not a measure to stop bearer token copying.
 
-## 13. Kiểm thử method security đúng cách
+## 13. Testing method security properly
 
-Một test có giá trị cần xác minh cả **quyết định từ chối** và **không lộ dữ liệu/không side effect**.
+A meaningful test must verify both the **denial decision** and **no data leakage / no side effects**.
 
-| Ca kiểm thử | Token/principal | Dữ liệu trả về | Kỳ vọng |
+| Test case | Token/principal | Returned data | Expectation |
 | --- | --- | --- | --- |
-| Đọc record của chính user | Issuer A, sub U1, tenant T1, scope read | Owner A/U1/T1 | Cho phép |
-| Đúng subject, **sai issuer** | Issuer B, sub U1 | Owner A/U1/T1 | 403 |
-| Đúng issuer/subject, sai tenant | A/U1/T2 | Owner A/U1/T1 | 403 |
-| Đúng owner nhưng thiếu scope | A/U1/T1, không có read | Owner A/U1/T1 | 403 **trước khi query** nhờ `@PreAuthorize` |
-| Không có Authentication hợp lệ | Anonymous hoặc không có auth | Bất kỳ | Chặn theo security policy, thường 401/403 tùy đường đi |
-| Machine token ở endpoint chỉ cho human | Client credentials | Owner user | Từ chối |
-| Method trả `null` | Auth bất kỳ | `null` | Fail closed, không NPE không kiểm soát |
-| Method trả `Optional.empty()` | Auth hợp lệ | Không có record | 404/empty theo contract, không đọc sai field |
-| Record không tồn tại | Auth hợp lệ | Ném not-found | 404 nhất quán, không tiết lộ metadata |
-| Hai user cùng `sub` nhưng khác issuer | A/U1 vs B/U1 | Record A/U1 | Chỉ A/U1 được phép |
-| GET đúng scope nhưng không owner | JWT hợp lệ | Owner khác | 403/404, không trả DTO |
-| Self-invocation trong service | Gọi `this.getOrder()` | Bất kỳ | Test phải phát hiện bypass và refactor |
-| Phương thức ghi có hậu kiểm từ chối | Auth không đủ | Có side effect | Không được dựa vào hậu kiểm; sửa thành precheck |
-| Decoder bỏ qua audience | JWT đúng chữ ký sai aud | Bất kỳ | 401 tại token validation, không tới service |
-| JWT hết hạn hoặc ký sai khóa | Token không hợp lệ | Bất kỳ | 401 trước method |
+| Read user's own record | Issuer A, sub U1, tenant T1, read scope | Owner A/U1/T1 | Allowed |
+| Right subject, **wrong issuer** | Issuer B, sub U1 | Owner A/U1/T1 | 403 |
+| Right issuer/subject, wrong tenant | A/U1/T2 | Owner A/U1/T1 | 403 |
+| Right owner but missing scope | A/U1/T1, no read scope | Owner A/U1/T1 | 403 **before querying** thanks to `@PreAuthorize` |
+| No valid Authentication | Anonymous or unauthenticated | Any | Blocked per security policy, typically 401/403 depending on path |
+| Machine token on human-only endpoint | Client credentials | User owner | Denied |
+| Method returns `null` | Any auth | `null` | Fail closed, no unhandled NPE |
+| Method returns `Optional.empty()` | Valid auth | No record | 404/empty per contract, no invalid field reads |
+| Record does not exist | Valid auth | Throws not-found | Consistent 404, no metadata leakage |
+| Two users with same `sub` but different issuers | A/U1 vs B/U1 | Record A/U1 | Only A/U1 allowed |
+| GET with right scope but non-owner | Valid JWT | Different owner | 403/404, no DTO returned |
+| Self-invocation in service | Call `this.getOrder()` | Any | Test must detect bypass and refactor |
+| Write method with post-check denial | Insufficient auth | Has side effect | Must not rely on post-check; fix to pre-check |
+| Decoder ignores audience | Valid signature, wrong aud | Any | 401 at token validation, never reaches service |
+| Expired or wrongly signed JWT | Invalid token | Any | 401 before method |
 
-### 13.1. Test `@PostAuthorize` ở Spring-managed bean
+### 13.1. Testing `@PostAuthorize` on a Spring-managed bean
 
-Với JUnit và Spring Test, cần lấy **bean từ application context** để gọi qua proxy:
+With JUnit and Spring Test, obtain the **bean from the application context** so calls go through the proxy:
 
 ```java
 @SpringBootTest
 class OrderQueryMethodSecurityTest {
 
     @Autowired
-    OrderQueryService orderQueryService; // Spring-managed, có proxy
+    OrderQueryService orderQueryService; // Spring-managed, proxied
 
     @Test
     void rejectsOrderOwnedByAnotherSubject() {
@@ -505,7 +505,7 @@ class OrderQueryMethodSecurityTest {
         SecurityContextHolder.setContext(context);
 
         try {
-            // Test fixture: Order ID này thuộc usr-owner, không phải usr-attacker.
+            // Test fixture: this Order ID belongs to usr-owner, not usr-attacker.
             assertThrows(
                 AccessDeniedException.class,
                 () -> orderQueryService.getOrder(ORDER_ID_OWNED_BY_OTHER)
@@ -517,83 +517,82 @@ class OrderQueryMethodSecurityTest {
 }
 ```
 
-Các import, `ORDER_ID_OWNED_BY_OTHER` và repository fixture được lược bỏ để nhấn mạnh logic test. `JwtAuthenticationToken` ở đây được **tạo giả thủ công**, không kiểm tra chữ ký. Test có giá trị để đánh giá `@PreAuthorize`/`@PostAuthorize` và bean policy nhưng **không chứng minh JwtDecoder thực đã xác minh issuer/audience**.
+Imports, `ORDER_ID_OWNED_BY_OTHER`, and repository fixtures are omitted to highlight the test logic. `JwtAuthenticationToken` here is **manually constructed**, without signature verification. The test is valuable for evaluating `@PreAuthorize`/`@PostAuthorize` and policy beans, but **does not prove the real JwtDecoder verifies issuer/audience**.
 
-Cần thêm integration test gửi Bearer JWT thử nghiệm qua endpoint/decoder đã cấu hình (hoặc fake JWKS/introspection server đáng tin trong test), xác minh token sai issuer/audience/signature/expiry bị chặn.
+Add integration tests sending test Bearer JWTs through the configured endpoint/decoder (or a trusted fake JWKS/introspection server in tests) to verify that tokens with invalid issuer/audience/signature/expiry are blocked.
 
-### 13.2. Khi dùng `@WithMockUser` hoặc MockMvc `jwt()`
+### 13.2. When using `@WithMockUser` or MockMvc `jwt()`
 
-- `@WithMockUser(username = "alice", authorities = {"SCOPE_orders:read"})` tạo mock authentication dạng user; **không giống `JwtAuthenticationToken`**. Bean policy JWT-only sẽ từ chối đúng theo thiết kế. Dùng helper này cho policy không phụ thuộc claim JWT hoặc bổ sung custom security context trong test.
-- `SecurityMockMvcRequestPostProcessors.jwt()` đưa `Authentication` giả vào MockMvc cho test request authorization; thông thường **bỏ qua bước xác minh chữ ký/issuer/audience của decoder thực**.
-- Dùng cả **test service proxy**, **test HTTP response/status**, **test DB không đổi** và **test decoder/opaque introspector** để bao phủ đầy đủ ranh giới.
-- Kiểm thử một bean bằng `new OrderQueryService(...)` sẽ không kích hoạt Spring method-security advice, nên dễ tạo kết luận sai về `@PostAuthorize`.
+- `@WithMockUser(username = "alice", authorities = {"SCOPE_orders:read"})` creates a user-style mock authentication; **it is not like `JwtAuthenticationToken`**. A JWT-only policy bean will deny it by design. Use this helper for policies independent of JWT claims, or populate a custom security context in tests.
+- `SecurityMockMvcRequestPostProcessors.jwt()` injects a mock `Authentication` into MockMvc for request authorization testing; it typically **bypasses signature/issuer/audience verification of the real decoder**.
+- Combine **service proxy tests**, **HTTP response/status tests**, **unchanged-DB assertions**, and **decoder/opaque introspector tests** to cover the boundaries thoroughly.
+- Testing a bean instantiated with `new OrderQueryService(...)` will not trigger Spring method-security advice and can lead to false conclusions about `@PostAuthorize`.
 
-## 14. Debug và xử lý khi hậu kiểm không chạy
+## 14. Debugging and troubleshooting when post-authorization does not run
 
-Khi annotation có vẻ “không hoạt động”, hãy kiểm tra theo thứ tự:
+When an annotation appears "not to work", check in order:
 
-1. `@EnableMethodSecurity` có bật trong application context thực tế không?
-2. Object gọi method có phải Spring-managed bean được proxy không, hay được tạo bằng `new`?
-3. Có **self-invocation** (`this.method()`), method private/final hoặc đường gọi tránh proxy không?
-4. Method trả object có đúng kiểu mà SpEL/policy mong đợi không? `returnObject` có null/wrapper khác không?
-5. `Authentication` trong context là Jwt, opaque, OidcUser hay anonymous? `authentication.name` lấy từ claim nào?
-6. JWT decoder/introspection đã kiểm tra `iss`/`aud`/thời hạn/token type chưa? Không debug bằng cách tắt validation.
-7. Authority đúng là `SCOPE_orders:read` hay một chuỗi khác do converter tạo?
-8. Bean name trong SpEL (`@orderAccess`) có khớp `@Component("orderAccess")` không?
-9. Có nhiều security filter chains, proxy order, transaction/cache advice hoặc async boundary làm thay đổi luồng không?
-10. Test có gọi đúng entrypoint đã được bảo vệ và xác minh **403/401** cùng điều kiện dữ liệu không bị lộ không?
+1. Is `@EnableMethodSecurity` active in the actual application context?
+2. Is the object whose method is called a proxied Spring-managed bean, or was it created with `new`?
+3. Is there **self-invocation** (`this.method()`), a private/final method, or a call path bypassing the proxy?
+4. Does the method return the exact type expected by the SpEL/policy? Is `returnObject` null or wrapped differently?
+5. Is the `Authentication` in context JWT, opaque, OidcUser, or anonymous? Which claim does `authentication.name` derive from?
+6. Have the JWT decoder/introspection checks verified `iss`/`aud`/expiration/token type? Never debug by disabling validation.
+7. Is the authority actually `SCOPE_orders:read` or another string produced by the converter?
+8. Does the bean name in SpEL (`@orderAccess`) match `@Component("orderAccess")`?
+9. Are multiple security filter chains, proxy ordering, transaction/cache advice, or async boundaries altering the flow?
+10. Does the test invoke the actual protected entry point and verify **403/401** plus no data leakage?
 
-Để điều tra, log các giá trị **không nhạy cảm**: request ID, resource type, kết quả allow/deny, reason code, issuer đã xác minh và loại principal. Không log raw JWT, opaque token, refresh token, DPoP proof, session cookie hoặc toàn bộ `returnObject` nếu chứa thông tin người dùng.
+For investigation, log **non-sensitive** values: request ID, resource type, allow/deny outcome, reason code, verified issuer, and principal type. Never log raw JWTs, opaque tokens, refresh tokens, DPoP proofs, session cookies, or the entire `returnObject` if it contains user information.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design pitfalls
 
-1. **Dùng `@PostAuthorize` cho mutation.** Quyền bị từ chối sau khi thao tác đã xảy ra, không bảo đảm rollback.
-2. **Xem `returnObject.ownerId == authentication.name` là quy tắc vạn năng.** Name không nhất thiết là `sub`, và subject có thể trùng giữa issuer.
-3. **Không kích hoạt `@EnableMethodSecurity`.** Annotation tồn tại nhưng không được advice xử lý.
-4. **Gọi method nội bộ qua `this`.** Bỏ qua AOP proxy, dẫn đến bỏ qua hậu kiểm.
-5. **Chỉ kiểm tra role/scope mà bỏ owner/tenant.** Tạo IDOR/BOLA trên từng bản ghi.
-6. **Cho rằng `@PostAuthorize` xác minh JWT.** Token validation phải được RS thực hiện trước khi tạo Authentication.
-7. **Tin ID Token như access token.** Không đúng đối tượng nhận `aud` và mục đích API.
-8. **Để unauthorized object vào cache chung rồi mới kiểm tra quyền.** Dễ lộ qua cache hoặc các code path khác.
-9. **Quên trường hợp `null`, Optional và wrapper.** SpEL nhận kiểu khác dự kiến hoặc lỗi runtime.
-10. **Dùng `@PostFilter` cho collection lớn.** Tốn tài nguyên và có thể lộ metadata phân trang.
-11. **Coi `@WithMockUser`/MockMvc `jwt()` đã kiểm thử token signature.** Chúng là test authentication giả cho policy.
-12. **Không kiểm tra side effect và exception path.** Kết quả có thể bị chặn nhưng email/event/DB đã thay đổi.
-13. **Hardcode tenant từ request hoặc map role của issuer lạ.** Bỏ qua trust domain của token.
-14. **Tự đặt SecurityContext trong thread khác mà không có quản lý vòng đời.** Dẫn đến nhầm principal hoặc không có auth.
-15. **Log toàn bộ `returnObject` hoặc bearer header khi access denied.** Biến công cụ quan sát thành đường lộ dữ liệu.
+1. **Using `@PostAuthorize` for mutations.** Permission is denied after the action already occurred, with no guaranteed rollback.
+2. **Treating `returnObject.ownerId == authentication.name` as a universal rule.** Name is not necessarily `sub`, and subjects can collide across issuers.
+3. **Forgetting to enable `@EnableMethodSecurity`.** The annotation is present but no advice processes it.
+4. **Calling methods internally via `this`.** Bypasses the AOP proxy, skipping post-authorization.
+5. **Checking only role/scope while omitting owner/tenant.** Creates per-record IDOR/BOLA vulnerabilities.
+6. **Assuming `@PostAuthorize` verifies JWTs.** Token validation must be performed by the RS before building Authentication.
+7. **Trusting an ID Token as an access token.** Wrong intended `aud` and API purpose.
+8. **Placing unauthorized objects into a shared cache before checking permissions.** Easily leaks through the cache or other code paths.
+9. **Forgetting `null`, Optional, and wrapper cases.** SpEL receives an unexpected type or throws a runtime error.
+10. **Using `@PostFilter` for large collections.** Wastes resources and can leak pagination metadata.
+11. **Treating `@WithMockUser`/MockMvc `jwt()` as testing token signatures.** They are mock authentications for policy testing.
+12. **Failing to check side effects and exception paths.** Results might be blocked while emails/events/DB changes already occurred.
+13. **Hardcoding tenant from request or mapping roles from foreign issuers.** Ignores token trust domains.
+14. **Manually setting SecurityContext on another thread without lifecycle management.** Leads to principal confusion or missing auth.
+15. **Logging the full `returnObject` or bearer header on access denied.** Turns observability tooling into a data leak channel.
 
-## 16. Tình huống ôn tập
+## 16. Review scenarios
 
-**Tình huống 1.** Orders API xác thực JWT thành công với `iss=A`, `aud=orders`, `sub=U1`, scope `orders:read`. Service trả record có owner `issuer=A, subject=U2`. `@PreAuthorize` và `@PostAuthorize` phải quyết định thế nào?
+**Scenario 1.** Orders API successfully validates a JWT with `iss=A`, `aud=orders`, `sub=U1`, scope `orders:read`. The service returns a record with owner `issuer=A, subject=U2`. How must `@PreAuthorize` and `@PostAuthorize` decide?
 
-**Gợi ý:** scope có thể vượt tiền kiểm; hậu kiểm phải từ chối vì owner khác. Không gửi DTO ra response.
+**Hint:** The scope can pass pre-authorization; post-authorization must deny because the owner differs. Do not send the DTO in the response.
 
-**Tình huống 2.** Service cập nhật trạng thái đơn rồi gửi email; `@PostAuthorize` từ chối vì user không sở hữu đơn. Có thể khẳng định transaction sẽ tự rollback mọi hành động không?
+**Scenario 2.** A service updates order status and sends an email; `@PostAuthorize` denies because the user does not own the order. Can you guarantee the transaction will automatically roll back every action?
 
-**Gợi ý:** Không. Email/external side effect có thể đã thực hiện; transaction/proxy ordering còn ảnh hưởng DB commit. Phải phân quyền trước khi mutate.
+**Hint:** No. Email/external side effects may already have occurred; transaction/proxy ordering also affects DB commits. Authorization must occur before mutating.
 
-**Tình huống 3.** Hai issuer phát cùng `sub=123`. Team dùng `authentication.name == returnObject.ownerSub` để kiểm tra. Thiếu điều kiện gì?
+**Scenario 3.** Two issuers emit the same `sub=123`. A team uses `authentication.name == returnObject.ownerSub` to check access. What condition is missing?
 
-**Gợi ý:** Cần issuer đã xác minh, mapping tenant và nguồn dữ liệu owner tin cậy; name còn có thể không phải `sub`.
+**Hint:** You need the verified issuer, tenant mapping, and a trusted owner data source; furthermore, `name` might not equal `sub`.
 
-**Tình huống 4.** Test gọi `new OrderQueryService(repository).getOrder(...)` và thấy record của user khác được trả về. Có kết luận method security lỗi không?
+**Scenario 4.** A test calls `new OrderQueryService(repository).getOrder(...)` and observes another user's record being returned. Should you conclude method security is broken?
 
-**Gợi ý:** Phương thức không được gọi qua Spring proxy nên advice không chạy. Test cần lấy bean từ context và kiểm tra policy.
+**Hint:** The method was not invoked through a Spring proxy, so advice did not run. The test should obtain the bean from the context and verify the policy.
 
-**Tình huống 5.** API nhận opaque token, introspection có subject nhưng không có issuer trong JSON. Có được lấy issuer từ query `?issuer=...` để so owner không?
+**Scenario 5.** An API receives an opaque token whose introspection returns a subject but no issuer in the JSON. May it take the issuer from query `?issuer=...` to match the owner?
 
-**Gợi ý:** Không. Issuer/trust domain phải đến từ introspector/AS đã cấu hình và lựa chọn theo policy tin cậy, không do client tự khai.
+**Hint:** No. The issuer/trust domain must come from the configured introspector/AS and trusted policy selection, never self-declared by the client.
 
-## 17. Tổng kết
+## 17. Summary
 
-- **`@PostAuthorize`** là hậu kiểm của Spring Security, đánh giá biểu thức sau khi method trả về và trước khi trao kết quả cho caller qua method-security proxy; có thể tham chiếu `returnObject`.
-- Kết hợp **`@PreAuthorize` cho scope/quyền trước thực thi** và **`@PostAuthorize` cho ownership trên đối tượng trả về** khi method đọc và không có side effect.
-- **Không dùng hậu kiểm làm lớp bảo vệ duy nhất cho phương thức ghi dữ liệu**; các side effect có thể đã diễn ra và không thể mặc định rollback.
-- Với OAuth 2.0 Resource Server, token phải được xác thực **chữ ký hoặc introspection, `iss`, `aud`, hạn dùng, token type và quyền** trước khi claims trở thành principal/authorities đáng tin.
-- Dùng **issuer + subject + tenant đã xác thực** hoặc user mapping nội bộ để kiểm tra quyền theo bản ghi, tránh nhầm `Authentication.getName()` với user ID toàn cục.
-- Phân quyền ở database và service business vẫn quan trọng; `@PostAuthorize` là lớp **defense in depth**, không thay thế kiểm tra tại data-access boundary.
-- Kiểm thử cả method-security proxy, trường hợp từ chối, dữ liệu không đổi và validation token thật; tránh đánh đồng mock principal với một JWT đã được kiểm chứng.
+- **`@PostAuthorize`** is Spring Security's post-check, evaluating an expression after a method returns and before handing the result to the caller through the method-security proxy; it can reference `returnObject`.
+- Combine **`@PreAuthorize` for pre-execution scope/permissions** with **`@PostAuthorize` for ownership on the returned object** when the method is read-only and side-effect-free.
+- **Do not use post-authorization as the sole protection for write methods**; side effects may have already happened and rollback cannot be assumed.
+- For an OAuth 2.0 Resource Server, tokens must be verified for **signature or introspection, `iss`, `aud`, expiration, token type, and permissions** before claims become trusted principal/authorities.
+- Use **verified issuer + subject + tenant** or internal user mappings to check per-record permissions, avoiding confusing `Authentication.getName()` with a global user ID.
+- Database and service-layer business authorization remain essential; `@PostAuthorize` is a **defense-in-depth** layer, not a replacement for checks at the data-access boundary.
+- Test the method-security proxy, denial cases, unchanged data, and real token validation; do not equate mock principals with verified JWTs.
 
-**Tài liệu tham khảo:** Spring Security Reference — Method Security, Authorize HTTP Requests, OAuth2 Resource Server JWT and Opaque Token, Method Security Testing; Spring Framework Reference — AOP Proxies, Transaction Management; OAuth 2.0 (RFC 6749), Bearer Token Usage (RFC 6750), Token Introspection (RFC 7662), JWT (RFC 7519), JWT Access Token Profile (RFC 9068), OAuth 2.0 Security Best Current Practice (RFC 9700); OWASP API Security Top 10 — Broken Object Level Authorization.
-
+**References:** Spring Security Reference — Method Security, Authorize HTTP Requests, OAuth2 Resource Server JWT and Opaque Token, Method Security Testing; Spring Framework Reference — AOP Proxies, Transaction Management; OAuth 2.0 (RFC 6749), Bearer Token Usage (RFC 6750), Token Introspection (RFC 7662), JWT (RFC 7519), JWT Access Token Profile (RFC 9068), OAuth 2.0 Security Best Current Practice (RFC 9700); OWASP API Security Top 10 — Broken Object Level Authorization.

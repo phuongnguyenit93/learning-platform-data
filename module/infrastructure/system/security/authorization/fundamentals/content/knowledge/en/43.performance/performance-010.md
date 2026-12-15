@@ -1,79 +1,79 @@
-# Performance không làm yếu policy
+# Performance without weakening policy
 
-Một API có thể phải kiểm tra quyền trước hàng nghìn yêu cầu mỗi giây. Nếu mỗi lần kiểm quyền đều truy vấn cơ sở dữ liệu, gọi dịch vụ policy và tải toàn bộ tài nguyên, độ trễ có thể tăng mạnh. Tuy nhiên, **cải thiện performance không được biến một yêu cầu đáng lẽ bị từ chối thành được phép**.
+An API may need to check permissions before thousands of requests per second. If every permission check queries the database, calls a policy service, and loads full resources, latency can climb steeply. However, **improving performance must never turn a request that ought to be denied into an allowed one**.
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, phân quyền được quyết định từ **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. RBAC xác định quyền theo vai trò, ABAC xét thuộc tính, quyền cấp đối tượng xét từng bản ghi và kiểm tra tenant ngăn truy cập chéo khách hàng. Tối ưu hiệu năng phải giữ nguyên các ranh giới này ở server, kể cả khi giảm số lần đọc dữ liệu, tái sử dụng kết quả hoặc chuyển logic xuống database.
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, authorization is decided from **subject, action, resource, and context**. RBAC defines permissions by role, ABAC evaluates attributes, object-level permissions check individual records, and tenant checks prevent cross-customer access. Performance optimization must preserve these server-side boundaries, even when cutting data reads, reusing results, or pushing logic down to the database.
 
-Bài học đặt câu hỏi thực tế: **Làm thế nào để kiểm quyền nhanh hơn, nhưng mọi quyết định Allow/Deny vẫn đúng, có thể thu hồi và có thể kiểm toán?**
+This lesson asks the practical question: **How can permission checks run faster while every Allow/Deny decision remains accurate, revocable, and auditable?**
 
-## 1. Xác định các bất biến an toàn trước khi tối ưu
+## 1. Define security invariants before optimizing
 
-Trước khi đo thời gian, phải viết ra điều gì **không được thay đổi** dù áp dụng cache, batch hay truy vấn tối ưu.
+Before measuring timing, write down what **must never change** regardless of caching, batching, or query optimization.
 
-| Bất biến | Ý nghĩa khi vận hành |
+| Invariant | Operational meaning |
 | --- | --- |
-| **Complete mediation** | Mọi đường thực hiện thao tác được bảo vệ đều phải đi qua điểm thực thi phân quyền (PEP), kể cả API, job nền, export và thao tác hàng loạt. |
-| **Default deny** | Không tìm được policy Allow phù hợp, thiếu dữ liệu thiết yếu hoặc không đánh giá được quyền thì không được thực hiện hành động. |
-| **Định danh tin cậy** | Principal lấy từ credential/session đã xác minh. Header/body do client tự khai không được thay thế quá trình xác thực. |
-| **Đúng chủ thể – hành động – tài nguyên – ngữ cảnh** | `document:read` không đồng nghĩa `document:delete`; quyền trên tài liệu A không tự áp dụng sang B. |
-| **Cách ly tenant** | Vai trò và membership phải có phạm vi tenant; điều kiện tenant áp dụng cả khi truy vấn, cập nhật và tổng hợp dữ liệu. |
-| **Có quy tắc thu hồi** | Khi role, ACL, trạng thái tài khoản hoặc policy thay đổi, thời gian một quyền cũ còn hiệu lực phải được quy định và thực thi. |
-| **Tôn trọng thuật toán kết hợp policy** | Ví dụ hệ thống chọn `deny-overrides` thì một policy Deny khớp vẫn thắng các Allow; không thể trả Allow chỉ vì tìm được một policy sớm. |
-| **Có bằng chứng kiểm tra** | Thay đổi tối ưu cần test correctness và test các trường hợp vượt quyền, không chỉ benchmark thời gian. |
+| **Complete mediation** | Every path executing a protected operation must pass through a Policy Enforcement Point (PEP), including APIs, background jobs, exports, and bulk operations. |
+| **Default deny** | Without a matching Allow policy, or when essential data is missing or permissions cannot be evaluated, the action must not execute. |
+| **Trusted identity** | Principals come from verified credentials/sessions. Client-asserted headers/bodies must never replace authentication. |
+| **Exact subject – action – resource – context** | `document:read` does not imply `document:delete`; permission on document A does not transfer to B. |
+| **Tenant isolation** | Roles and memberships must stay tenant-scoped; tenant constraints apply to queries, updates, and aggregations alike. |
+| **Revocation rules** | When roles, ACLs, account statuses, or policies change, the window during which stale permissions remain usable must be defined and enforced. |
+| **Respect policy combining algorithms** | For example, if the system uses `deny-overrides`, a matching Deny policy still beats Allow policies; never return Allow merely upon finding an early match. |
+| **Verification evidence** | Optimization changes require correctness tests and privilege-escalation tests, not just timing benchmarks. |
 
-Điều quan trọng là **ngữ nghĩa quyết định phải được xác định trước**. Nếu chính sách yêu cầu thu hồi quyền có hiệu lực ngay, một cache Allow sống thêm 60 giây là sai, cho dù tỷ lệ cache hit rất cao. Nếu chính sách chấp nhận độ trễ thu hồi tối đa được quy định, cache chỉ hợp lệ khi thực sự đáp ứng giới hạn đó và các cơ chế bảo vệ bổ sung.
+Crucially, **decision semantics must be specified first**. If policy mandates immediate effect upon revocation, an Allow cache living for 60 seconds is wrong regardless of how high the cache hit rate is. If policy accepts a defined maximum revocation delay, caching is valid only when it truly obeys that limit and supporting safeguards.
 
-Cần phân biệt: **authentication** xác minh danh tính/credential; **authorization** kiểm quyền đối với hành động và tài nguyên. Cache kết quả xác thực không tự cho phép bỏ qua đánh giá quyền hiện hành.
+Distinguish clearly: **authentication** verifies identity/credentials; **authorization** checks permission for actions and resources. Caching authentication results never grants a free pass to skip current authorization evaluation.
 
-## 2. Performance của phân quyền thường chậm ở đâu?
+## 2. Where does authorization performance usually slow down?
 
-Một quyết định phân quyền có thể cần nhiều công đoạn:
+An authorization decision can involve multiple stages:
 
 ~~~mermaid
 flowchart LR
-    A["Request"] --> B["PEP tại server"]
-    B --> C["Xác thực credential"]
-    C --> D["Nạp membership,<br/>role, policy"]
-    D --> E["Nạp tài nguyên,<br/>ACL, context"]
-    E --> F["PDP đánh giá chính sách"]
+    A["Request"] --> B["Server-side PEP"]
+    B --> C["Verify credential"]
+    C --> D["Load membership,<br/>roles, policies"]
+    D --> E["Load resource,<br/>ACL, context"]
+    E --> F["PDP evaluates policy"]
     F --> G{"Allow?"}
-    G -->|Có| H["Thực hiện thao tác<br/>trong phạm vi được phép"]
-    G -->|Không| I["Từ chối"]
+    G -->|Yes| H["Execute operation<br/>within allowed scope"]
+    G -->|No| I["Deny"]
 ~~~
 
-Chi phí thường đến từ những nguyên nhân sau:
+Costs commonly stem from these causes:
 
-1. **N+1 queries:** Một danh sách 100 tài liệu gọi 100 lần kiểm tra membership và 100 lần đọc ACL, thay vì truy vấn theo tập.
-2. **Remote PDP latency:** Mỗi lần gọi dịch vụ quyết định quyền phải trả chi phí mạng, TLS, serialization, timeout và queue.
-3. **Policy evaluation lặp lại:** Policy DSL được parse/compile lại cho mỗi request; lặp đi lặp lại việc tìm role inheritance hoặc action group.
-4. **Thiếu index:** Truy vấn membership/ACL theo `(tenant_id, subject_id, resource_id)` phải quét nhiều hàng.
-5. **Kiểm tra sau khi lấy quá nhiều dữ liệu:** API truy xuất mọi bản ghi rồi lọc ở tầng ứng dụng; vừa tốn tài nguyên vừa dễ rò rỉ count, pagination hoặc dữ liệu tạm.
-6. **I/O và logging:** Ghi log đồng bộ cho mọi phép match, tải claims/attributes quá lớn hoặc gọi nhiều dịch vụ khi thuộc tính có thể lấy cùng một lượt.
+1. **N+1 queries:** A list of 100 documents triggers 100 membership checks and 100 ACL reads instead of set-based queries.
+2. **Remote PDP latency:** Every call to the policy decision service pays network, TLS, serialization, timeout, and queue overhead.
+3. **Repeated policy evaluation:** Policy DSLs are parsed/compiled per request; role inheritance or action groups are resolved repeatedly.
+4. **Missing indexes:** Membership/ACL lookups by `(tenant_id, subject_id, resource_id)` end up scanning many rows.
+5. **Checking after over-fetching data:** APIs fetch all records and filter in the application layer; wasting resources and risking leaked counts, pagination, or transient data.
+6. **I/O and logging:** Synchronous logging on every rule match, loading oversized claims/attributes, or calling multiple services when attributes could be fetched together.
 
-Đừng mặc định policy engine là nút thắt. Trước khi thay đổi, tách đo thời gian xác thực, truy vấn membership, truy vấn tài nguyên, đánh giá chính sách, đi lại mạng và thao tác nghiệp vụ. Đường tối ưu đúng phụ thuộc thành phần chiếm p95/p99 lớn nhất.
+Do not assume the policy engine is the bottleneck. Before making changes, separately measure authentication, membership queries, resource queries, policy evaluation, network round trips, and business operations. The right optimization path depends on which piece dominates p95/p99.
 
-## 3. Cách ưu tiên tối ưu mà vẫn giữ nguyên policy
+## 3. How to prioritize optimizations while preserving policy
 
-Một trình tự thường an toàn là:
+A generally safe sequence is:
 
-1. **Giữ kiểm quyền tại server**, dùng cùng bộ action canonical và cùng semantics policy trên mọi endpoint.
-2. **Giảm I/O không cần thiết:** Chỉ lấy thuộc tính phục vụ quyết định; chọn index phù hợp; gom truy vấn membership và ACL.
-3. **Tái sử dụng dữ liệu đáng tin trong phạm vi một request:** Tránh tải cùng role/policy hai lần khi dữ liệu không thay đổi trong request.
-4. **Biên dịch/cấu trúc policy một lần theo phiên bản:** Parse DSL, chuẩn hóa action group và lập index theo role/action/resource type khi policy được publish.
-5. **Áp dụng kiểm tra theo tập và ở database:** Lọc bản ghi theo tenant và các điều kiện quyền được chứng minh tương đương với policy.
-6. **Chỉ cache xuyên request khi xác định được tính đúng, độ mới, invalidation và trường hợp không được cache.**
-7. **Đo lại cả hiệu năng lẫn kết quả Allow/Deny** dưới thay đổi quyền đồng thời, lỗi hạ tầng và tải lớn.
+1. **Keep checks server-side**, using the same canonical action set and policy semantics across all endpoints.
+2. **Cut unnecessary I/O:** fetch only attributes needed for decisions; add appropriate indexes; batch membership and ACL queries.
+3. **Reuse trusted data within a single request:** avoid loading the same role/policy twice when data cannot change mid-request.
+4. **Compile/structure policies once per version:** parse DSLs, normalize action groups, and index by role/action/resource type at policy publish time.
+5. **Apply set-based and database-level checks:** filter records by tenant and permission conditions proven equivalent to policy.
+6. **Cache across requests only after defining correctness, freshness, invalidation, and uncacheable cases.**
+7. **Re-measure both performance and Allow/Deny outcomes** under concurrent permission changes, infrastructure failures, and heavy load.
 
-Không nên bắt đầu bằng cách bỏ qua phân quyền ở endpoint đọc, đưa `isAdmin` của frontend vào quyết định, hoặc giữ Allow trong cache vô thời hạn. Những cách này làm thay đổi hành vi bảo mật chứ không chỉ giảm thời gian thực thi.
+Never start by skipping authorization on read endpoints, feeding frontend `isAdmin` flags into decisions, or caching Allows indefinitely. Those alter security behavior rather than merely cutting execution time.
 
-## 4. Batch authorization và kiểm tra theo tập
+## 4. Batch authorization and set-based checks
 
-### 4.1. Tránh N+1 khi liệt kê bản ghi
+### 4.1. Avoiding N+1 when listing records
 
-Giả sử người dùng truy cập `GET /tenants/t1/documents` và hệ thống tìm được 200 tài liệu. Cách đơn giản nhưng tốn kém:
+Suppose a user calls `GET /tenants/t1/documents` and the system finds 200 documents. Naive, costly approach:
 
 ~~~ts
-// Minh họa anti-pattern: mỗi tài liệu lại truy vấn quyền riêng.
+// Anti-pattern illustration: each document queries permissions individually.
 const documents = await documentRepository.listAllByTenant(tenantId);
 
 const visible = [];
@@ -91,7 +91,7 @@ for (const document of documents) {
 }
 ~~~
 
-Membership giống nhau bị lấy 200 lần; việc đánh giá từng object có thể làm hàng trăm lượt đi database. Có thể cải thiện bằng cách lấy membership một lần và batch input cho PDP:
+The same membership is fetched 200 times; per-object evaluation can generate hundreds of database round trips. You can improve this by loading membership once and batching PDP inputs:
 
 ~~~ts
 const membership = await membershipRepository.findActive({
@@ -99,9 +99,9 @@ const membership = await membershipRepository.findActive({
   tenantId,
 });
 
-if (!membership) return []; // Không có membership thì không có dữ liệu.
+if (!membership) return []; // No membership means no data.
 
-// Tài nguyên vẫn được ràng buộc tenant từ lúc truy vấn.
+// Resources remain tenant-bound right at query time.
 const candidates = await documentRepository.listByTenant(tenantId);
 
 const decisions = await authorizationService.evaluateBatch(
@@ -114,22 +114,22 @@ const decisions = await authorizationService.evaluateBatch(
   }))
 );
 
-// Mỗi kết quả phải gắn đúng resource tương ứng, không ghép lệch thứ tự.
+// Each result must bind to its exact resource, never misaligned by order.
 const visible = candidates.filter(
   (document) => decisions.byResourceId[document.id] === "allow"
 );
 ~~~
 
-`evaluateBatch` là API minh họa: một lần gọi có thể trả nhiều quyết định nhưng **không được chỉ kiểm một quyết định rồi áp cho cả lô**, trừ khi chứng minh các tài nguyên có cùng mọi thuộc tính liên quan đến policy. Bản ghi A do người dùng sở hữu không chứng minh người đó được đọc bản ghi B.
+`evaluateBatch` is an illustrative API: one call can return multiple decisions, yet **must never check one decision and apply it to the whole batch** unless all resources are proven identical across every policy-relevant attribute. Record A owned by the user does not prove the user may read record B.
 
-Với danh sách lớn, tải toàn bộ candidates rồi lọc trong ứng dụng vẫn có thể rất tốn bộ nhớ, lộ metadata hoặc làm phân trang sai. Phương án tốt hơn thường là dịch phần điều kiện quyền phù hợp xuống truy vấn database.
+For large lists, loading all candidates and filtering in the application can still consume excessive memory, leak metadata, or break pagination. Usually a better approach pushes applicable permission conditions down to the database query.
 
-### 4.2. Predicate phân quyền tại tầng truy vấn
+### 4.2. Authorization predicates at the query layer
 
-Nếu policy của hệ thống là “thành viên còn hiệu lực của tenant được đọc tài liệu thuộc tenant khi tài liệu không bị hạn chế hoặc người dùng là chủ sở hữu”, có thể biểu diễn một phần trong truy vấn:
+If the system's policy is "active tenant members may read tenant documents when unrestricted or when the user is the owner," part of this can be expressed in the query:
 
 ~~~sql
--- Ví dụ minh họa: params phải bind, tuyệt đối không nối chuỗi từ client.
+-- Illustrative example: bind params strictly, never concatenate client strings.
 SELECT d.id, d.title, d.owner_id
 FROM documents AS d
 WHERE d.tenant_id = :tenant_id
@@ -141,23 +141,23 @@ ORDER BY d.created_at DESC, d.id DESC
 LIMIT :page_size;
 ~~~
 
-Trước khi chạy câu SQL trên, hệ thống vẫn phải xác thực principal và kiểm membership hiện hành của `subject_id` trong `tenant_id`, cùng các điều kiện bổ sung theo chính sách. Nếu membership cho phép nhiều phạm vi, role quyết định khả năng đọc từng tài liệu hoặc có explicit deny, predicate phải biểu diễn **đầy đủ và tương đương** các điều kiện đó. SQL ví dụ không phải policy chung cho mọi ứng dụng.
+Before executing this SQL, the system must still authenticate the principal, verify current membership of `subject_id` in `tenant_id`, and check any extra policy conditions. If memberships vary by scope, roles govern per-document readability, or explicit denys exist, predicates must express those conditions **completely and equivalently**. Sample SQL is not a universal policy for every application.
 
-Các nguyên tắc khi push down authorization:
+Principles when pushing authorization down:
 
-- Đưa `tenant_id` vào **WHERE/JOIN và điều kiện UPDATE/DELETE**; không chỉ lọc kết quả sau khi lấy.
-- Dùng bind parameters; định danh principal do server lấy từ phiên/token đã xác minh.
-- Chỉ push down điều kiện ABAC/ACL có thể biểu diễn chính xác; nếu không chứng minh tương đương, giữ kiểm tra ở PDP hoặc xây dựng predicate tương đương có kiểm thử.
-- Tính `COUNT`, tổng hợp, phân trang và con trỏ (cursor) trên **tập đã được phép xem**, tránh lộ số bản ghi của tenant khác hoặc gây trang thiếu dữ liệu.
-- Với một truy vấn nối nhiều bảng, mọi cạnh JOIN cần giữ đúng khóa tenant/owner/ACL; một JOIN thiếu tenant predicate có thể làm lộ bản ghi dù WHERE chính có tenant.
-- Kiểm tra riêng các API tìm kiếm, báo cáo, export và xử lý hàng loạt. Các đường này thường chứa truy vấn khác endpoint xem chi tiết.
+- Put `tenant_id` into **WHERE/JOIN and UPDATE/DELETE conditions**; do not merely filter results after fetching.
+- Use bind parameters; server extracts principal identity from verified sessions/tokens.
+- Push down only ABAC/ACL conditions accurately expressible; if equivalence cannot be proven, retain PDP checks or build tested equivalent predicates.
+- Compute `COUNT`, aggregates, pagination, and cursors over the **authorized visible set**, avoiding leaking other-tenant counts or producing sparse pages.
+- In multi-table joins, every JOIN edge must preserve tenant/owner/ACL keys; one JOIN missing a tenant predicate can leak rows despite the main WHERE having tenant.
+- Inspect search, reporting, export, and bulk-processing APIs separately. These paths often run different queries from detail endpoints.
 
-### 4.3. Index phục vụ kiểm quyền
+### 4.3. Indexes supporting permission checks
 
-Những index hữu ích phải dựa trên truy vấn thực tế, ví dụ:
+Useful indexes must match real queries, for example:
 
 ~~~sql
--- Ví dụ, cú pháp có thể cần điều chỉnh theo DBMS.
+-- Example; syntax may require adjustment per DBMS.
 CREATE INDEX idx_memberships_tenant_subject_status
   ON memberships (tenant_id, subject_id, status);
 
@@ -168,57 +168,57 @@ CREATE INDEX idx_acl_tenant_resource_subject
   ON resource_acl (tenant_id, resource_id, subject_id);
 ~~~
 
-Index tăng tốc đọc điều kiện nhưng làm tăng chi phí ghi và dung lượng lưu trữ. Xem execution plan, selectivity, cardinality và đo kết quả với dữ liệu đại diện trước khi thêm. Index không làm một predicate thiếu điều kiện tenant trở nên an toàn.
+Indexes speed up predicate reads at the cost of write amplification and storage. Check execution plans, selectivity, cardinality, and measure on representative data before adding them. Indexes never make a predicate missing a tenant condition safe.
 
-## 5. Cache quyết định: đúng khóa, đúng thời hạn, đúng invalidation
+## 5. Decision caching: right keys, right expiry, right invalidation
 
-Cache phân quyền có ít nhất hai loại cần phân biệt:
+Distinguish at least two kinds of authorization caches:
 
-- **Cache dữ liệu policy/thuộc tính:** Lưu phiên bản policy đã parse, role definitions, action groups hoặc metadata tài nguyên. Mỗi lần quyết định vẫn áp đầy đủ chính sách lên request hiện hành.
-- **Cache kết quả quyết định:** Lưu `Allow/Deny` cho một tổ hợp subject/action/resource/context. Tiết kiệm nhiều hơn nhưng khó giữ đúng khi quyền thay đổi.
+- **Policy/attribute data cache:** stores parsed policy versions, role definitions, action groups, or resource metadata. Each decision still applies the full policy to the current request.
+- **Decision outcome cache:** stores `Allow/Deny` for a subject/action/resource/context tuple. Saves more work, yet is harder to keep accurate when permissions change.
 
-### 5.1. Không tạo cache key quá rộng
+### 5.1. Never build overly broad cache keys
 
-**Sai:**
+**Wrong:**
 
 ~~~ts
-// Sai: một kết quả áp cho mọi tài nguyên và tenant.
+// Wrong: one outcome reused across all resources and tenants.
 const key = principal.id + ":" + action;
 ~~~
 
-Nếu người dùng được `document:read` trên tài liệu của tenant A, key này có thể tái sử dụng Allow cho tài liệu tenant B. Ngay cả trong một tenant, quyền xem tài liệu có thể phụ thuộc chủ sở hữu, trạng thái, nhãn bảo mật hoặc ACL riêng.
+If a user gets `document:read` on a tenant A document, this key could reuse Allow on a tenant B document. Even within one tenant, document read access can depend on owner, status, sensitivity label, or object ACLs.
 
-Các yếu tố **có thể** ảnh hưởng cache key và tính hợp lệ:
+Factors that **can** affect cache keys and validity:
 
-| Thành phần | Câu hỏi phải trả lời |
+| Component | Question to answer |
 | --- | --- |
-| Identity | Có cần cả `issuer + subject` để tránh trùng `sub` giữa các issuer? |
-| Tenant | Membership và tài nguyên đang thuộc tenant nào? |
-| Action | Có phân biệt `read`, `export`, `approve`, `delete`? |
-| Resource | ID, loại tài nguyên, ACL, owner và trạng thái nào có thể đổi? |
-| Policy | Phiên bản policy/role/group action hiện đang được áp dụng là gì? |
-| Membership | Role, membership, trạng thái tài khoản thay đổi được phát hiện thế nào? |
-| Context | Thời gian, thiết bị, mạng, MFA, workflow, IP hoặc thuộc tính động nào quyết định policy? |
-| Credential/session | Logout, revocation và mức xác thực của phiên có ảnh hưởng quyết định không? |
+| Identity | Is `issuer + subject` needed to prevent `sub` collisions across issuers? |
+| Tenant | Which tenant do the membership and resource belong to? |
+| Action | Are `read`, `export`, `approve`, and `delete` separated? |
+| Resource | Which ID, resource type, ACL, owner, and state can change? |
+| Policy | Which policy/role/action-group version is currently active? |
+| Membership | How are changes to roles, memberships, or account statuses detected? |
+| Context | Which time, device, network, MFA, workflow, IP, or dynamic attributes drive policy? |
+| Credential/session | Do logout, revocation, and session assurance affect decisions? |
 
-**Một cache key đầy đủ không tự bảo đảm cache đúng** nếu không có cơ chế xác minh phiên bản hoặc giới hạn độ cũ. Ví dụ key có `policyVersion` nhưng service vẫn lấy phiên bản cũ từ cache thì quyền vừa bị thu hồi có thể tiếp tục được chấp nhận.
+**A complete cache key does not automatically guarantee cache accuracy** without version verification or staleness limits. For instance, if a key contains `policyVersion` while the service keeps reading an old version from cache, recently revoked permissions can stay accepted.
 
-### 5.2. Phân loại phần nào được cache
+### 5.2. Categorizing what may be cached
 
-| Kết quả/dữ liệu | Hướng xử lý |
+| Result/data | Handling guidance |
 | --- | --- |
-| Cấu trúc policy đã biên dịch, action registry | Cache theo phiên bản, bất biến trong thời gian phiên bản đó còn được dùng |
-| Membership/role ít thay đổi | Cache có TTL + version hoặc thông báo invalidation theo yêu cầu thu hồi |
-| Quyền đọc tài nguyên ổn định | Có thể memoize theo request, hoặc cross-request khi có resource/policy/membership version và độ cũ được kiểm soát |
-| Quyền phụ thuộc giờ, IP, MFA, risk score, trạng thái workflow | Không cache kết quả chung; hoặc đưa đầy đủ thuộc tính động và hiệu lực theo thời gian vào điều kiện cache, với giới hạn rõ |
-| Quyền ghi/xóa/duyệt nhạy cảm | Thường cần kiểm tra gần thời điểm thao tác, ràng buộc điều kiện ngay tại transaction |
-| Quyền đang bị thu hồi, user bị khóa hoặc tenant bị đình chỉ | Không dùng Allow cũ khi policy yêu cầu chặn ngay |
+| Compiled policy structures, action registries | Cache by version, immutable while that version remains active |
+| Rarely changing memberships/roles | Cache with TTL + versions or invalidation events matching revocation requirements |
+| Stable resource read permissions | Can memoize per request, or cross-request with resource/policy/membership versions and bounded staleness |
+| Permissions depending on time, IP, MFA, risk score, workflow state | Never cache blanket outcomes; or bind all dynamic attributes and time-based expiry cleanly with explicit bounds |
+| Sensitive writes/deletes/approvals | Usually check near operation time, binding conditions inside the transaction |
+| Revoked permissions, locked users, suspended tenants | Never reuse stale Allows when policy demands immediate blocking |
 
-Cache Deny cũng cần chính sách: Deny cũ có thể làm người vừa được cấp quyền vẫn bị từ chối. Điều này thường gây lỗi tính sẵn sàng/chức năng hơn là vượt quyền, nhưng vẫn phải đặt TTL/invalidation và đảm bảo không phủ nhận quyền theo cách không mong muốn.
+Caching Denys needs a policy too: stale Denys can keep newly granted users locked out. This typically harms availability/functionality rather than causing privilege escalation, yet still needs TTL/invalidation so legitimate access is not unexpectedly blocked.
 
-### 5.3. Ví dụ an toàn hơn: memoization trong một request đọc
+### 5.3. Safer example: memoization within a single read request
 
-Ví dụ sau chỉ tái sử dụng quyết định trong **một request**, với input đã được server xác minh và snapshot các thuộc tính ảnh hưởng policy. Hàm `check` là PDP thực sự; lớp memoization **không cấp quyền thay PDP**:
+The following example reuses decisions only within **one request**, using server-verified inputs and a snapshot of policy-affecting attributes. `check` is the real PDP; the memoization layer **never grants permissions in place of the PDP**:
 
 ~~~ts
 type Principal = { issuer: string; subject: string };
@@ -250,7 +250,7 @@ type PolicyDecisionPoint = {
 };
 
 function makeRequestScopedAuthorization(pdp: PolicyDecisionPoint) {
-  // Phải tạo Map mới cho mỗi HTTP request / job step độc lập.
+  // Must instantiate a fresh Map for each independent HTTP request / job step.
   const memo = new Map<string, boolean>();
 
   return async function canRead(input: DecisionRequest): Promise<boolean> {
@@ -261,9 +261,9 @@ function makeRequestScopedAuthorization(pdp: PolicyDecisionPoint) {
     }
     if (resource.tenantId !== tenantId) return false;
 
-    // Phải có invariant: mọi trường ảnh hưởng policy đều đổi
-    // policyRelevantVersion; membership.version và policyVersion
-    // phản ánh đúng snapshot đã chọn trong request.
+    // Invariant required: every policy-affecting field updates
+    // policyRelevantVersion; membership.version and policyVersion
+    // accurately reflect the chosen request snapshot.
     const key = JSON.stringify([
       principal.issuer,
       principal.subject,
@@ -276,7 +276,7 @@ function makeRequestScopedAuthorization(pdp: PolicyDecisionPoint) {
     ]);
 
     const hit = memo.get(key);
-    if (hit !== undefined) return hit; // Cả false cũng được cache.
+    if (hit !== undefined) return hit; // False results are also cached.
 
     const allowed = await pdp.check(input);
     memo.set(key, allowed);
@@ -285,32 +285,32 @@ function makeRequestScopedAuthorization(pdp: PolicyDecisionPoint) {
 }
 ~~~
 
-**Giới hạn quan trọng:** Mẫu này chỉ đúng nếu input cùng key thực sự tương đương theo toàn bộ policy, bao gồm version và trạng thái liên quan. `membership.version` phải thay đổi nếu role/membership quyết định quyền thay đổi; `policyRelevantVersion` phải thay đổi nếu owner/classification/ACL/thuộc tính tài nguyên ảnh hưởng policy thay đổi. Nếu policy còn dựa vào `MFA`, IP, thời điểm hoặc trạng thái phiên mà key không phản ánh, phải bổ sung hoặc bỏ memoization cho loại policy đó. Không dùng mẫu request-scope để bỏ bước kiểm quyền ngay trước thao tác ghi nhạy cảm khi dữ liệu có thể thay đổi.
+**Important limitations:** This pattern is valid only if inputs sharing a key are genuinely equivalent across the entire policy, including versions and relevant state. `membership.version` must change whenever permission-affecting roles/memberships change; `policyRelevantVersion` must change whenever owner/classification/ACL/policy-relevant resource attributes change. If policies also rely on `MFA`, IP, timestamp, or session state omitted from the key, include them or skip memoization for those policies. Never use request-scoped memoization to omit permission checks right before sensitive writes when data can change.
 
-Trong môi trường nhiều instance, cache Redis hoặc cache phân tán cần thêm đảm bảo về tính nhất quán và cơ chế vô hiệu hóa. **Cache miss, cache lỗi hoặc phiên bản không xác định phải quay về đánh giá có thẩm quyền nếu còn thực hiện được; nếu không thể đánh giá thì từ chối hoặc trả lỗi tạm thời, tuyệt đối không mặc định Allow.**
+In multi-instance environments, Redis or distributed caches require additional consistency guarantees and invalidation mechanisms. **Cache misses, cache errors, or undetermined versions must fall back to authoritative evaluation when possible; if unable to evaluate, deny or return a temporary error—never default to Allow.**
 
-### 5.4. Thu hồi quyền và giới hạn stale
+### 5.4. Permission revocation and staleness bounds
 
-Một kịch bản cụ thể:
+A concrete scenario:
 
 ~~~text
-12:00:00  user-42 có role editor; cache lưu Allow cho document:update.
-12:00:05  quản trị viên thu hồi role editor.
-12:00:06  user-42 gửi PATCH document.
+12:00:00  user-42 holds editor role; cache stores Allow for document:update.
+12:00:05  administrator revokes editor role.
+12:00:06  user-42 sends PATCH document.
 ~~~
 
-Nếu hệ thống quy định role revoke có hiệu lực ngay, sử dụng cache Allow còn TTL là vi phạm chính sách. Có thể lựa chọn:
+If the system specifies that role revocation takes effect immediately, relying on a cached Allow with remaining TTL violates policy. Options include:
 
-- Đọc membership hiện hành hoặc revision đáng tin trước thao tác nhạy cảm.
-- Tăng `membershipVersion`/`policyVersion` theo giao dịch cập nhật, invalidation tất cả quyết định liên quan và bảo đảm request không dùng revision cũ theo semantics đã cam kết.
-- Dùng phiên bản trong key cùng một nguồn phiên bản đủ mới, TTL ngắn làm lớp bảo vệ bổ sung.
-- Với quyền ít nhạy cảm, tuyên bố rõ giới hạn độ trễ thu hồi và kiểm thử rằng hệ thống đáp ứng giới hạn; không dùng giới hạn này cho thao tác yêu cầu chặn ngay.
+- Read current membership or a trusted revision before sensitive operations.
+- Increment `membershipVersion`/`policyVersion` in the update transaction, invalidate all affected decisions, and ensure requests never use stale revisions past committed semantics.
+- Include versions in keys backed by a sufficiently fresh version source, with short TTLs as defense in depth.
+- For lower-sensitivity permissions, explicitly state maximum revocation lag bounds and test that the system stays within them; never apply such bounds to actions requiring immediate blocking.
 
-Tránh tạo cảm giác an toàn giả từ “TTL 30 giây”. TTL chỉ giới hạn một dạng stale cache nếu cơ chế xử lý đúng; nó không bảo đảm một quyền yêu cầu revoke tức thì bị chặn, cũng không bảo vệ khi cache/phiên bản nguồn liên tục trả dữ liệu cũ.
+Avoid a false sense of security from "a 30-second TTL." A TTL only caps one form of cache staleness when implemented right; it neither guarantees blocking permissions requiring immediate revocation nor protects when caches or version sources keep serving stale data.
 
-## 6. Tối ưu điều kiện ABAC mà không làm sai semantics
+## 6. Optimizing ABAC conditions without breaking semantics
 
-Điều kiện ABAC có thể phụ thuộc thuộc tính của subject, object và environment:
+ABAC conditions can depend on subject, object, and environment attributes:
 
 ~~~text
 allow document:publish
@@ -321,24 +321,24 @@ allow document:publish
   and session.mfa_level >= required_level
 ~~~
 
-Nếu hệ thống chỉ cache `role == publisher` rồi kết luận Allow, các điều kiện còn lại đã bị bỏ qua. Một vài kỹ thuật cải thiện:
+If the system only caches `role == publisher` and concludes Allow, all remaining conditions are bypassed. Techniques to improve performance:
 
-**Biên dịch policy:** Parse/validate expression khi publish policy, lưu AST hoặc bytecode an toàn theo `policyVersion`. Runtime chỉ nạp/đánh giá, tránh parse từng request. Validate loại thuộc tính và ngữ nghĩa mỗi phiên bản.
+**Compile policies:** Parse/validate expressions at policy publish time, storing safe ASTs or bytecode by `policyVersion`. Runtime merely loads and evaluates, avoiding per-request parsing. Validate attribute types and semantics per version.
 
-**Chỉ lấy thuộc tính cần thiết:** Nếu policy chỉ cần `document.state` và `approved_by`, lấy projection hai trường từ cùng bản ghi đáng tin, nhưng phải bảo đảm các thuộc tính khác cần cho quyết định vẫn sẵn có. Không lấy thuộc tính từ client khi chúng có thể bị giả mạo.
+**Fetch only needed attributes:** If the policy needs only `document.state` and `approved_by`, project those two fields from the same trusted record while ensuring all other decision-critical attributes remain available. Never fetch attributes from clients when spoofable.
 
-**Sắp xếp các điều kiện thuần túy, không có side effect:** Kiểm tra tenant mismatch hoặc resource type trước có thể giảm truy vấn tốn kém. Tuy nhiên không được thay đổi cách kết hợp policy; nếu có explicit Deny thì không thể trả Allow sớm trước khi xét Deny áp dụng. Giữ thống nhất trạng thái snapshot cho các thuộc tính phụ thuộc nhau.
+**Order pure, side-effect-free conditions:** Checking tenant mismatch or resource type first can skip expensive lookups. However, never alter policy combination; with explicit Deny, you cannot return Allow early before evaluating applicable Denys. Maintain consistent snapshots across interdependent attributes.
 
-**Cache theo từng lớp:** Thuộc tính gần như bất biến (ví dụ nhóm hành động theo phiên bản) có thể cache lâu hơn thuộc tính biến đổi nhanh (trạng thái tài liệu, độ tin cậy phiên, số lần xác thực gần đây). Đừng lấy TTL của dữ liệu tĩnh áp cho mọi thuộc tính.
+**Layer caching by tier:** Nearly immutable attributes (e.g., versioned action groups) can cache longer than rapidly changing ones (document state, session assurance, recent auth checks). Never apply static-data TTLs to every attribute.
 
-**Ưu tiên thao tác nguyên tử:** Với `document:publish`, kiểm `state='approved'` trong cùng transaction/UPDATE bảo đảm trạng thái không đổi giữa quyết định và ghi. Cần cân nhắc cả thuộc tính membership/policy có thể đổi đồng thời; mức nhất quán phải phù hợp với yêu cầu thu hồi.
+**Prefer atomic operations:** For `document:publish`, checking `state='approved'` inside the same transaction/UPDATE ensures state did not change between decision and write. Also consider membership/policy attributes that might change concurrently; consistency must fit revocation rules.
 
-## 7. Quyền trên tài nguyên và tenant: tối ưu không được mở rộng phạm vi
+## 7. Resource and tenant permissions: optimizations must not widen scope
 
-Một “tối ưu” nguy hiểm là kiểm role ở đầu endpoint rồi truy vấn mọi tài liệu bằng ID:
+A dangerous "optimization" checks roles at the top of an endpoint and then queries any document by ID:
 
 ~~~ts
-// SAI: role editor của một tenant không cấp quyền sửa mọi tài liệu.
+// WRONG: an editor role in one tenant does not grant editing every document.
 if (principal.roles.includes("editor")) {
   return database.documents.update({
     where: { id: documentId },
@@ -347,13 +347,13 @@ if (principal.roles.includes("editor")) {
 }
 ~~~
 
-Vấn đề gồm: role không gắn tenant, không xác minh membership hiện hành, truy vấn cập nhật thiếu tenant và không kiểm ACL/trạng thái của tài liệu.
+Flaws include: role is untied to tenant, current membership is unverified, update query omits tenant, and document ACL/status is unchecked.
 
-Một cách kiểm tra thực tế cần gắn quyền vào truy vấn ghi, chẳng hạn nếu policy đúng là “editor active của tenant được sửa tài liệu chưa khóa”:
+Practical enforcement binds permissions into the write query—for example, if policy truly states "active tenant editors may edit unlocked documents":
 
 ~~~sql
--- Chỉ là ví dụ khi membership/role đã được xác nhận đúng tenant;
--- nếu có ACL/ABAC khác phải bổ sung điều kiện tương đương.
+-- Example only when membership/role is already verified for the right tenant;
+-- if other ACL/ABAC conditions apply, add equivalent predicates.
 UPDATE documents
 SET content = :new_content
 WHERE id = :document_id
@@ -362,112 +362,112 @@ WHERE id = :document_id
 RETURNING id;
 ~~~
 
-Nếu kết quả trả về 0 hàng, không được giả định đã cập nhật thành công. Một số hệ thống dùng `403`, số khác dùng `404` để không tiết lộ sự tồn tại tài nguyên; cần chọn nhất quán theo hợp đồng API. Câu SQL là bước ràng buộc resource/tenant và trạng thái; **nó không tự xác thực user, không thay thế kiểm role và không bao hàm mọi policy của ứng dụng**.
+If 0 rows return, never assume the update succeeded. Some systems return `403`, others `404` to avoid disclosing resource existence; choose consistently per API contract. The SQL statement enforces resource/tenant and state constraints; **it does not authenticate users, replace role checks, or encompass every application policy**.
 
-Với job nền hoặc export, kiểm quyền lúc tạo job không luôn đủ. Nếu job chạy sau nhiều phút và dữ liệu/quyền thay đổi, cần định nghĩa rõ quyền nào được chụp tại thời điểm tạo, quyền nào phải kiểm lại lúc thực thi và truy cập tệp kết quả. Cách tối ưu “kiểm một lần rồi cho dùng mãi” có thể dẫn đến xuất dữ liệu sau khi membership bị thu hồi.
+For background jobs or exports, checking permissions at job creation is not always enough. If a job runs minutes later and data/permissions change, define clearly which permissions are captured at creation versus rechecked at execution and result retrieval. Optimizing by "checking once and trusting forever" can allow exporting data after membership was revoked.
 
-## 8. Từ chối an toàn khi hệ thống gặp lỗi
+## 8. Failing safely when systems encounter errors
 
-Tối ưu performance không chỉ là tình huống nhanh nhất. Hãy mô tả cả hành vi khi không có dữ liệu cần thiết:
+Performance optimization is not just the fast path. Define behavior when required data is unavailable:
 
-| Tình huống | Cách xử lý giữ an toàn |
+| Scenario | Safe handling |
 | --- | --- |
-| Cache quyết định bị miss | Gọi PDP/nguồn quyền có thẩm quyền; không tự cho phép |
-| Cache Redis không truy cập được | Bypass cache sang PDP khi có thể; nếu không thể đánh giá thì từ chối/tạm lỗi |
-| Policy store mất kết nối | Dùng snapshot policy đã được phép dùng theo semantics/độ mới đã cam kết, hoặc fail closed |
-| Không nạp được trạng thái membership cần để kiểm quyền | Không dùng membership giả định active; từ chối hoặc tạm lỗi |
-| Phiên bản policy không xác định | Không dùng Allow cache không chứng minh được tính hợp lệ |
-| PDP timeout | Giới hạn timeout, circuit breaker hợp lý; không mặc định Allow |
-| Cache entry không đọc/giải mã được | Coi như miss hoặc lỗi; không biến lỗi thành Allow |
-| Không ghi được audit log bắt buộc cho hành động nhạy cảm | Theo chính sách audit, có thể phải từ chối; không âm thầm bỏ dấu vết |
+| Decision cache miss | Call PDP/authoritative permission source; never auto-grant |
+| Redis cache unreachable | Bypass cache to PDP when possible; if unable to evaluate, deny/error safely |
+| Policy store disconnected | Use a policy snapshot permitted by committed semantics/freshness, or fail closed |
+| Unable to load required membership status | Never assume membership is active; deny or temporary error |
+| Policy version undetermined | Never use cached Allows whose validity cannot be proven |
+| PDP timeout | Bounded timeouts, sensible circuit breakers; never default to Allow |
+| Cache entry unreadable/undecryptable | Treat as miss or error; never turn errors into Allow |
+| Mandatory audit log write fails for sensitive action | Per audit policy, may need to deny; never silently drop traces |
 
-Trong HTTP, thông thường **401** là chưa xác thực/credential không hợp lệ; **403** là đã xác thực nhưng không đủ quyền; **404** có thể dùng để tránh lộ tồn tại tài nguyên; **503** hoặc lỗi hạ tầng phù hợp khi hệ thống không thể đánh giá quyền. Dù trả mã nào, không được thực hiện side effect khi chưa có Allow hợp lệ.
+In HTTP, typically **401** means unauthenticated/invalid credentials; **403** means authenticated yet insufficient permissions; **404** may conceal resource existence; **503** or an appropriate infrastructure error indicates inability to evaluate permissions. Regardless of status code, never execute side effects without a valid Allow.
 
-Nếu dùng circuit breaker, mục tiêu là giảm tải dịch vụ và phục hồi ổn định. Circuit breaker cho PDP không đồng nghĩa được bypass PDP khi nó đang mở. Một “fallback allow” biến sự cố hiệu năng thành lỗ hổng truy cập.
+If using circuit breakers, the goal is shedding load and recovering cleanly. A circuit breaker on the PDP does not mean bypassing the PDP while open. A "fallback allow" turns a performance incident into an access vulnerability.
 
-## 9. Đo performance gắn với tính đúng của quyền
+## 9. Measuring performance tied to permission correctness
 
-Các metric nên tách rõ tốc độ và độ chính xác:
+Metrics should cleanly separate speed and accuracy:
 
-| Nhóm | Metric gợi ý | Ý nghĩa |
+| Group | Suggested metrics | Meaning |
 | --- | --- | --- |
-| Độ trễ | p50/p95/p99 thời gian PDP, truy vấn membership, truy vấn resource, tổng latency API | Tìm nút thắt và đuôi phân phối dưới tải |
-| Thông lượng | Decisions/second, request/second, batch size | Đo khả năng xử lý thực tế |
-| Cache | Hit/miss rate theo loại policy, số invalidation, tuổi entry, stale events | Phát hiện cache hiệu quả và giới hạn độ cũ |
-| Database | Query count/request, scan, index usage, rows examined, rows returned | Xác định N+1 và lọc dữ liệu kém |
-| Remote policy | Timeout/error rate, retries, queue depth, circuit-breaker transitions | Xử lý khả năng sẵn sàng an toàn |
-| Security | Deny/Allow theo action, tenant, reason code; sai khác decision trong shadow comparison | Phát hiện tối ưu làm thay đổi chính sách |
-| Thu hồi | Độ trễ từ lúc revoke được xác nhận đến lúc mọi request thuộc phạm vi bắt buộc bị chặn | Kiểm tra yêu cầu về quyền đã bị thu hồi |
+| Latency | p50/p95/p99 PDP time, membership query, resource query, total API latency | Finds bottlenecks and distribution tails under load |
+| Throughput | Decisions/second, requests/second, batch size | Measures real processing capacity |
+| Cache | Hit/miss rate by policy type, invalidation count, entry age, stale events | Reveals cache effectiveness and staleness bounds |
+| Database | Queries/request, scans, index usage, rows examined, rows returned | Identifies N+1 and poor data filtering |
+| Remote policy | Timeout/error rate, retries, queue depth, circuit-breaker transitions | Ensures safe availability handling |
+| Security | Deny/Allow by action, tenant, reason code; decision divergence in shadow comparisons | Detects optimizations altering policy behavior |
+| Revocation | Delay from confirmed revoke until all in-scope requests are blocked | Verifies compliance with revoked-permission rules |
 
-Một phép đo đáng tin cậy nên có dữ liệu đại diện cho phân bố tenant, kích thước ACL, số role, độ sâu role inheritance, tỉ lệ Allow/Deny, cả yêu cầu có/không cache hit, và biến động quyền dưới tải. Không chỉ đo sau khi cache đã được warm. Đừng dùng trung bình latency để bỏ qua p99 khi một nhóm khách hàng có policy rất lớn.
+Meaningful measurements need datasets representing tenant distributions, ACL sizes, role counts, role inheritance depth, Allow/Deny ratios, both cache hit and miss requests, and permission churn under load. Never measure solely after caches are warmed. Never use average latency to ignore p99 when one customer group has huge policies.
 
-### Ví dụ benchmark có kiểm tra kết quả
+### Example benchmark with outcome verification
 
-Giả sử trước tối ưu, endpoint liệt kê 100 tài liệu mất p95 = 180 ms; sau khi gom membership và lọc bằng truy vấn có index, p95 còn 65 ms. Con số minh họa này **chỉ** có ý nghĩa nếu:
+Suppose before optimization, an endpoint listing 100 documents had p95 = 180 ms; after batching membership and filtering via indexed queries, p95 dropped to 65 ms. These illustrative numbers **only** have value if:
 
-1. Các tài liệu được trả về trước/sau đều thỏa policy đối với cùng dữ liệu và phiên bản quyền.
-2. Không có tài liệu ngoài tenant, bản ghi bị deny hoặc metadata không được phép lộ.
-3. Count, pagination, search, export và thao tác ghi không bị thay đổi semantics.
-4. Khi role/ACL/policy đổi đồng thời, các kết quả vẫn đáp ứng yêu cầu độ mới đã định nghĩa.
-5. Khi PDP/cache gặp lỗi, không có request bị từ chối trước đây chuyển thành Allow.
+1. Returned documents before/after satisfy policy for the exact same data and permission version.
+2. Zero cross-tenant documents, denied records, or unauthorized metadata are leaked.
+3. Counts, pagination, search, exports, and writes retain unchanged semantics.
+4. When roles/ACLs/policies change concurrently, results still satisfy defined freshness rules.
+5. When PDP/cache fails, zero previously denied requests flip to Allow.
 
-Có thể chạy *shadow evaluation* trong môi trường thử nghiệm: pipeline mới và pipeline tham chiếu đánh giá cùng một snapshot request/policy/attributes rồi so sánh quyết định. Đầu vào phải cùng phiên bản; nếu không, khác biệt có thể đến từ quyền thay đổi giữa hai lần đánh giá. Shadow evaluation ghi nhận sai khác, không dùng kết quả phụ để cấp quyền khi chưa được kiểm chứng.
+You can run *shadow evaluation* in test environments: the new pipeline and reference pipeline evaluate the same request/policy/attribute snapshot and compare decisions. Inputs must share the exact version; otherwise differences may stem from permissions changing between runs. Shadow evaluation logs discrepancies and never uses secondary results to grant unverified access.
 
-## 10. Kiểm thử hồi quy sau từng tối ưu
+## 10. Regression testing after every optimization
 
-| Trường hợp | Mong đợi |
+| Case | Expected |
 | --- | --- |
-| Editor tenant A sửa tài liệu tenant A mà policy cho phép | Allow |
-| Editor tenant A sửa tài liệu tenant B | Deny, dù cache từng Allow cho tenant A |
-| Người dùng đọc tài liệu A nhưng không có quyền đọc B | Cache/batch không nhân quyền từ A sang B |
-| Action `read` đổi thành `export` hoặc `delete` trên cùng resource | Đánh giá riêng và từ chối nếu policy không cho |
-| Membership hoặc role bị thu hồi | Bị chặn theo semantics thu hồi được cam kết |
-| Resource đổi owner, ACL hoặc status giữa hai lần gọi | Kết quả phản ánh phiên bản/thuộc tính chính xác |
-| Một policy Allow và một policy Deny đều khớp | Deny nếu thuật toán đã cấu hình là deny-overrides |
-| Chưa có policy cho action mới | Deny mặc định, không tự mở qua wildcard/cache |
-| Cache lỗi, PDP không hoạt động hoặc policy không đọc được | Không fail open, không có side effect chưa được phép |
-| API list, search, count, pagination hoặc export | Không lộ dữ liệu hay metadata vượt quyền |
-| Job đã được xếp hàng rồi membership bị thu hồi | Thực thi theo quy tắc kiểm quyền lại/snapshot đã công bố |
-| Hai thao tác đổi quyền và cập nhật tài liệu diễn ra đồng thời | Thỏa yêu cầu consistency/revocation của policy |
+| Tenant A editor updates permitted tenant A document | Allow |
+| Tenant A editor updates tenant B document | Deny, even if cache previously Allowed tenant A |
+| User reads document A without read access to B | Cache/batch does not carry permissions from A to B |
+| Action `read` changes to `export` or `delete` on same resource | Evaluated independently and denied if policy forbids |
+| Membership or role revoked | Blocked per committed revocation semantics |
+| Resource owner, ACL, or status changes between calls | Outcome reflects accurate version/attributes |
+| Both an Allow policy and a Deny policy match | Deny if configured algorithm is deny-overrides |
+| No policy exists yet for a new action | Default deny, never auto-opened via wildcards/caches |
+| Cache error, PDP down, or policy unreadable | Does not fail open, zero unauthorized side effects |
+| List, search, count, pagination, or export APIs | No data or metadata leaked beyond permissions |
+| Job queued then membership revoked | Enforced per published re-authorization/snapshot rules |
+| Permission change and document update run concurrently | Satisfies policy consistency/revocation requirements |
 
-Ngoài unit test matcher/PDP, cần integration test qua PEP thực tế (REST, GraphQL, worker, export), test truy cập chéo tenant (IDOR/BOLA), test đồng thời và test khi cache/policy store có sự cố. Một benchmark chỉ xác nhận “nhanh hơn” không đủ làm bằng chứng triển khai an toàn.
+Beyond matcher/PDP unit tests, run integration tests across real PEPs (REST, GraphQL, workers, exports), cross-tenant access tests (IDOR/BOLA), concurrency tests, and cache/policy-store failure tests. A benchmark confirming only "faster" is not enough evidence for safe deployment.
 
-## 11. Tình huống thực hành: tối ưu dịch vụ xuất báo cáo
+## 11. Practice scenario: optimizing a report export service
 
-Một hệ thống SaaS có hàng nghìn tenant. API `POST /tenants/{tenantId}/reports/{reportId}/export` dùng action `report:export`. Chính sách yêu cầu:
+A SaaS system has thousands of tenants. API `POST /tenants/{tenantId}/reports/{reportId}/export` uses action `report:export`. Policy requires:
 
-- Chủ thể đã xác thực và có membership active trong tenant được yêu cầu.
-- Chủ thể có permission `report:export` hiệu lực của tenant đó.
-- Báo cáo thuộc đúng tenant và chưa bị khóa xuất dữ liệu.
-- Với báo cáo nhạy cảm, phiên phải đáp ứng mức MFA được yêu cầu.
-- Một số tenant yêu cầu hoàn tất audit trước khi xuất.
+- Subject is authenticated and holds active membership in the requested tenant.
+- Subject holds effective `report:export` permission in that tenant.
+- Report belongs to that exact tenant and export is not locked.
+- For sensitive reports, the session meets the required MFA level.
+- Some tenants require audit completion before exporting.
 
-Ban đầu service truy vấn membership và policy mỗi lần xử lý từng trang dữ liệu, gây nhiều lượt I/O. Nhóm phát triển đề xuất lưu `canExport = true` theo `userId` trong Redis trong 10 phút, sau đó mọi job export đều tin giá trị này.
+Initially the service queries membership and policy on every page of data processed, generating heavy I/O. The development team proposes storing `canExport = true` by `userId` in Redis for 10 minutes, after which all export jobs trust that value.
 
-**Phân tích:** Đề xuất làm mất tenant, report, context, membership/policy revision và điều kiện MFA. Một Allow cho tenant A có thể tái sử dụng cho tenant B; người mất quyền hoặc báo cáo bị khóa vẫn có thể export.
+**Analysis:** The proposal drops tenant, report, context, membership/policy revisions, and MFA conditions. An Allow for tenant A could be reused on tenant B; users who lost permissions or locked reports could still export.
 
-**Phương án tốt hơn:** Kiểm tra entitlement/tenant/report/MFA tại điểm nhận yêu cầu. Tối ưu bằng cách tải membership một lần theo tenant, compile policy theo version và truy vấn từng trang dữ liệu với điều kiện tenant/resource phù hợp. Với job kéo dài, xác định rõ checkpoint phải đánh giá quyền lại; ví dụ trước khi bắt đầu xuất và trước khi cung cấp tệp kết quả, tùy nghĩa vụ thu hồi. Có thể cache cấu trúc policy versioned và memoize quyết định trong phạm vi một giai đoạn ổn định. Không cache Allow chung theo user. Audit phải có correlation ID nối request, job, policy version và kết quả.
+**Better approach:** Verify entitlement/tenant/report/MFA at request entry. Optimize by loading membership once per tenant, compiling policies by version, and querying data pages with proper tenant/resource predicates. For long-running jobs, define explicit checkpoints requiring re-evaluation—e.g., before starting export and before delivering the output file, depending on revocation obligations. Versioned policy structures may be cached and decisions memoized within a stable phase. Never cache blanket Allows by user. Audits need correlation IDs linking request, job, policy version, and outcome.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao cache key `userId + action` không đủ cho ứng dụng có tenant và quyền cấp đối tượng?
-2. Tại sao batch 200 tài liệu thành một lần gọi PDP không cho phép lấy một quyết định đầu tiên áp cho cả 200 tài liệu?
-3. Khi một tài liệu chuyển sang `locked` ngay sau khi kiểm quyền cập nhật, kỹ thuật nào tránh ghi trái policy?
-4. Nếu Redis lỗi nhưng PDP cũng không truy cập được, hệ thống có thể mặc định Allow để tránh timeout không?
-5. Khi cải thiện p99 latency, cần kiểm thêm chỉ số nào để chứng minh việc thu hồi quyền vẫn đúng?
+1. Why is cache key `userId + action` insufficient for multi-tenant apps with object-level permissions?
+2. Why does batching 200 documents into one PDP call not allow taking the first decision and applying it to all 200 documents?
+3. When a document switches to `locked` right after an update permission check, what technique prevents policy-violating writes?
+4. If Redis fails while the PDP is also unreachable, may the system default to Allow to avoid timeouts?
+5. When improving p99 latency, what additional metrics must be checked to prove permission revocations stay accurate?
 
-**Gợi ý trả lời:** (1) Thiếu tenant, resource, policy/role/context và phiên bản nên có thể tái sử dụng Allow sai phạm vi. (2) Mỗi object có owner, ACL, trạng thái khác nhau; batch chỉ giảm chi phí gọi, không loại bỏ kiểm quyền riêng. (3) Kiểm điều kiện cần thiết trong transaction hoặc câu lệnh cập nhật nguyên tử và bảo đảm consistency của các thuộc tính quyền liên quan. (4) Không; phải từ chối/tạm lỗi khi không thể xác định Allow hợp lệ. (5) Đo độ trễ revoke/invalidation, so sánh decision và test concurrent update, cùng các chỉ số cache stale.
+**Answer hints:** (1) It omits tenant, resource, policy/role/context, and versions, allowing Allow reuse out of scope. (2) Each object has distinct owner, ACL, and state; batching cuts call overhead without removing per-object checks. (3) Check required conditions inside a transaction or atomic conditional update and ensure consistency of relevant permission attributes. (4) No; deny or return a temporary error when a valid Allow cannot be established. (5) Measure revoke/invalidation lag, compare decisions, and test concurrent updates alongside cache staleness metrics.
 
-## 12. Checklist trước khi triển khai thay đổi performance
+## 12. Checklist before deploying performance changes
 
-- [ ] Có mô tả rõ semantics policy, default deny, deny/allow precedence và yêu cầu thu hồi?
-- [ ] Principal lấy từ phiên/token đã xác minh, action do server xác định?
-- [ ] Mọi truy vấn, JOIN, UPDATE và nguồn dữ liệu có ràng buộc tenant/resource cần thiết?
-- [ ] Batch, memoization hoặc cache key có đầy đủ thuộc tính, scope và version quyết định policy?
-- [ ] Độ mới, invalidation, lỗi cache, lỗi PDP và thao tác nhạy cảm đã có hành vi fail closed?
-- [ ] List, search, export, count, pagination và background job vẫn đi qua kiểm quyền?
-- [ ] Điều kiện ABAC động, trạng thái tài nguyên và TOCTOU đã được xử lý?
-- [ ] Benchmark p95/p99 có đi kèm test xuyên tenant, hồi quy Allow/Deny và kiểm thử concurrent revoke?
-- [ ] Audit còn đủ thông tin về chủ thể, action, resource, tenant, policy version và lý do quyết định, không lộ token?
+- [ ] Are policy semantics, default deny, deny/allow precedence, and revocation requirements documented?
+- [ ] Are principals taken from verified sessions/tokens and actions determined server-side?
+- [ ] Do all queries, JOINs, UPDATEs, and data sources include required tenant/resource bindings?
+- [ ] Do batching, memoization, or cache keys include all policy-decision attributes, scopes, and versions?
+- [ ] Are freshness, invalidation, cache errors, PDP errors, and sensitive operations configured to fail closed?
+- [ ] Do lists, searches, exports, counts, pagination, and background jobs still pass through permission checks?
+- [ ] Are dynamic ABAC conditions, resource states, and TOCTOU handled?
+- [ ] Are p95/p99 benchmarks paired with cross-tenant tests, Allow/Deny regressions, and concurrent revoke tests?
+- [ ] Do audits retain full subject, action, resource, tenant, policy version, and decision reason details without leaking tokens?
 
-**Nguyên tắc kết thúc:** Tối ưu phân quyền là giảm chi phí **để ra đúng quyết định**, không phải giảm số điều kiện mà chính sách yêu cầu. Có thể gom truy vấn, lập index, biên dịch policy và cache có kiểm soát; nhưng ở mọi lối thực thi, **chủ thể – hành động – tài nguyên – tenant – ngữ cảnh** vẫn phải được xác minh theo policy hiệu lực tại thời điểm yêu cầu.
+**Closing principle:** Optimizing authorization means cutting the cost **to reach the right decision**, not cutting the number of conditions required by policy. Queries can be batched, indexes added, policies compiled, and caching carefully bounded; yet along every execution path, **subject – action – resource – tenant – context** must still be verified against the active policy at request time.

@@ -1,98 +1,98 @@
-# Purpose tracking — Theo dõi mục đích xử lý dữ liệu
+# Purpose tracking
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and Scope
 
-Purpose tracking là khả năng liên kết một hoạt động xử lý dữ liệu với mục đích đã xác định, điều kiện cho phép, nguồn dữ liệu, chủ thể thực hiện và kết quả quan sát được. Hệ thống cần trả lời được: **dữ liệu nào đã được dùng, để làm gì, qua những bước nào, theo quyết định nào và đã đi tới đâu?**
+Purpose tracking is the capability to bind a data-processing activity to an explicitly defined purpose, permitting conditions, data sources, executing principals, and observable outcomes. The system must answer: **what data was used, for what purpose, through which steps, under which decision, and where did it go?**
 
-Trong chương **Privacy requirement** của module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, bài học chuyển khả năng đó thành yêu cầu bảo mật cụ thể, đo được và có thể kiểm chứng. Nội dung bao gồm:
+In the **Privacy requirement** chapter of the `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS` module, this lesson translates that capability into concrete, measurable, and verifiable security requirements. Coverage includes:
 
-- Mô hình mục đích, quyền sử dụng, ngữ cảnh thực thi và sự kiện theo dõi.
-- Liên kết API, tác vụ nền, dữ liệu dẫn xuất, bản xuất và bên nhận.
-- Gắn theo dõi với kiểm tra quyền, vô hiệu hóa, logging và phục hồi.
-- Đối soát bằng chứng để phát hiện hoạt động thiếu mục đích hoặc không khớp phạm vi.
-- Xác định giới hạn của nhãn, trace và hồ sơ do chính ứng dụng tự báo cáo.
+- Modeling purposes, usage grants, execution contexts, and tracking events.
+- Linking APIs, background tasks, derived data, exports, and recipients.
+- Connecting tracking to authorization checks, revocation, logging, and recovery.
+- Reconciling evidence to detect missing-purpose activities or scope mismatches.
+- Identifying limits of application self-reported labels, traces, and records.
 
-Các mã, schema và ngưỡng thời gian dưới đây là **thiết kế minh họa cho một nền tảng giả định**. Căn cứ cho phép xử lý và nghĩa vụ áp dụng cần được tổ chức xác định riêng; không phải mọi hoạt động đều dùng consent làm điều kiện.
+The IDs, schemas, and time thresholds below represent **an illustrative design for a hypothetical platform**. Lawful processing bases and applicable obligations must be determined independently by the organization; not every activity uses consent as its permitting condition.
 
-## 2. Theo dõi mục đích cần chứng minh điều gì?
+## 2. What Must Purpose Tracking Prove?
 
-### 2.1. Ba lớp thông tin phải phân biệt
+### 2.1. Three Information Layers to Distinguish
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Mục đích khai báo và được phê duyệt | Hệ thống dự định dùng dữ liệu để đạt kết quả gì? | Gửi cảnh báo đăng nhập đáng ngờ tới chủ tài khoản |
-| Quyền xử lý hiện hành | Chủ thể, dữ liệu và thao tác này hiện còn được phép không? | Worker đúng danh tính; sự kiện thuộc tài khoản; quyền chưa bị thu hồi |
-| Hoạt động quan sát được | Thao tác nào thực sự bắt đầu, hoàn tất hoặc chuyển dữ liệu ra ngoài? | Cổng gửi đã chuyển mẫu cảnh báo tới bên nhận tương ứng |
+| Declared and approved purpose | What outcome does the system intend to achieve with the data? | Send suspicious-login alerts to account owners |
+| Current processing authorization | Are the principal, data, and operation currently permitted? | Worker holds right identity; event belongs to account; grant unrevoked |
+| Observable activity | Which operation actually started, completed, or sent data externally? | Delivery gateway forwarded alert template to corresponding recipient |
 
-Một dòng log `purpose=SECURITY` chỉ ghi nhận một khai báo. Nó chưa chứng minh phạm vi đã được phê duyệt, quyền còn hiệu lực hoặc hành vi thực tế phù hợp.
+A log line reading `purpose=SECURITY` records only a claim. It does not prove the scope was approved, authorization remains valid, or actual behavior complied.
 
-Ngược lại, thấy một lệnh gửi thành công cũng chưa giải thích được vì sao dữ liệu được phép gửi. Purpose tracking cần nối các lớp bằng định danh và bằng chứng, đồng thời chỉ rõ nguồn nào có thẩm quyền với thông tin nào.
+Conversely, seeing a successful send command does not explain why the data was permitted to be sent. Purpose tracking must connect these layers using identifiers and evidence, while designating which source is authoritative for each fact.
 
-### 2.2. Quan hệ với các kiểm soát khác
+### 2.2. Relationship to Other Controls
 
-| Khả năng | Vai trò |
+| Capability | Role |
 | --- | --- |
-| Purpose limitation | Đặt ranh giới và ngăn sử dụng ngoài mục đích được phép |
-| Purpose tracking | Theo dõi và đối chiếu mục đích với từng hoạt động trong phạm vi |
-| Authorization | Quyết định chủ thể được làm gì với dữ liệu trong ngữ cảnh hiện hành |
-| Data lineage | Mô tả nguồn và phép biến đổi tạo ra dữ liệu hoặc đầu ra |
-| Audit | Lưu bằng chứng quyết định, hoạt động và thay đổi để kiểm tra |
-| Distributed tracing | Liên kết các bước kỹ thuật của request hoặc công việc phân tán |
+| Purpose limitation | Sets boundaries and prevents out-of-purpose usage |
+| Purpose tracking | Traces and reconciles purposes against every in-scope activity |
+| Authorization | Decides what a principal may do with data in current context |
+| Data lineage | Describes sources and transformations producing data or outputs |
+| Audit | Retains evidence of decisions, activities, and changes for inspection |
+| Distributed tracing | Links technical steps of distributed requests or jobs |
 
-Các khả năng này hỗ trợ nhau nhưng không thay thế nhau. Một trace đầy đủ không tự cấp quyền; lineage đúng không tự cho phép mục đích mới; một quyết định `ALLOW` không chứng minh thao tác đã hoàn tất.
+These capabilities support rather than replace one another. A complete trace does not grant authorization; accurate lineage does not permit a new purpose; an `ALLOW` decision does not prove execution completed.
 
-### 2.3. Theo dõi không phải suy đoán ý định con người
+### 2.3. Tracking Is Not Guessing Human Intent
 
-Hệ thống không đọc được ý định trong đầu người sử dụng. Một nhân viên có thể chọn đúng nhãn nhưng dùng dữ liệu cho việc khác sau khi tải về.
+Systems cannot read minds. A staff member might pick the right label yet misuse data after downloading it.
 
-Thiết kế cần ràng buộc những gì quan sát và kiểm soát được: workflow phía máy chủ, thao tác, trường dữ liệu, template, tài nguyên, bên nhận, đường xuất và quyền tải. Bằng chứng giúp phát hiện sai lệch trong phạm vi đó; không nên tuyên bố chứng minh được mọi cách sử dụng bên ngoài hệ thống.
+Design must bind what is observable and controllable: server-side workflows, operations, data fields, templates, resources, recipients, export paths, and download permissions. Evidence exposes deviations within that scope; never claim to prove all downstream usage outside system boundaries.
 
-## 3. Tình huống xuyên suốt: nền tảng học tập
+## 3. End-to-End Scenario: Multi-Tenant Learning Platform
 
-Nền tảng phục vụ nhiều tổ chức; mỗi tổ chức là một `tenant`. Hệ thống có dữ liệu tài khoản, tiến độ học tập và phiếu hỗ trợ.
+The platform serves multiple organizations; each organization is a `tenant`. It stores account data, learning progress, and support tickets.
 
-| Mã mục đích | Kết quả nghiệp vụ | Workflow tương ứng | Giới hạn chính |
+| Purpose Code | Business Outcome | Corresponding Workflow | Core Boundary |
 | --- | --- | --- | --- |
-| `ACCOUNT_SECURITY_ALERT` | Cảnh báo chủ tài khoản về sự kiện đáng ngờ | `suspicious-login-alert` | Chỉ gửi mẫu bảo mật cho tài khoản có sự kiện hợp lệ |
-| `SUPPORT_CASE_RESOLUTION` | Giải quyết phiếu hỗ trợ được giao | `assigned-case-resolution` | Chỉ dữ liệu cần cho phiếu trong tenant được phép |
-| `COURSE_COMPLETION_REPORT` | Báo cáo hoàn thành theo khóa học và tuần | `weekly-course-report` | Phạm vi và đầu ra theo hồ sơ báo cáo đã duyệt |
-| `OPTIONAL_COURSE_RECOMMENDATION` | Gợi ý khóa học cho chính người học | `learner-recommendation` | Cần điều kiện lựa chọn hiện hành theo thiết kế ví dụ |
+| `ACCOUNT_SECURITY_ALERT` | Warn account owner of suspicious events | `suspicious-login-alert` | Send only security templates for accounts with valid events |
+| `SUPPORT_CASE_RESOLUTION` | Resolve assigned support tickets | `assigned-case-resolution` | Only data needed for tickets within permitted tenant |
+| `COURSE_COMPLETION_REPORT` | Weekly completion reporting per course | `weekly-course-report` | Scope and outputs follow approved reporting profile |
+| `OPTIONAL_COURSE_RECOMMENDATION` | Recommend courses to the learner themselves | `learner-recommendation` | Requires active choice condition per example design |
 
-Một email có thể phục vụ cảnh báo và hỗ trợ theo những điều kiện khác nhau. Việc email đã được dùng hợp lệ cho cảnh báo không tự tạo quyền dùng cho quảng cáo. Tương tự, pipeline báo cáo có thể đọc tiến độ nhưng không mặc định được đọc nội dung phiếu hỗ trợ.
+An email address may serve security alerts and support under different conditions. Valid use for alerts does not authorize marketing use. Likewise, a reporting pipeline reading progress does not default to reading support ticket contents.
 
-Nhóm cần trả lời các câu hỏi vận hành:
+Teams must answer operational questions:
 
-- Một file báo cáo bắt nguồn từ dataset và phiên bản nào?
-- Job nào sử dụng dữ liệu sau khi quyền đã đổi?
-- Một request tự khai mục đích hỗ trợ có thật sự gắn với phiếu được giao không?
-- Có đường xuất nào không đi qua cổng ghi bằng chứng không?
-- Khi một mục đích bị đình chỉ, những workflow và đầu ra nào bị ảnh hưởng?
+- Which dataset and version produced a given report file?
+- Which job used data after permissions changed?
+- Does a request claiming support purpose truly correspond to an assigned ticket?
+- Are there export paths bypassing evidence-recording gates?
+- When a purpose is suspended, which workflows and outputs are affected?
 
-## 4. Mô hình thông tin để liên kết mục đích và xử lý
+## 4. Information Model Linking Purposes and Processing
 
-### 4.1. Phân tách khái niệm
+### 4.1. Separating Concepts
 
-DPV phân biệt mục đích, dữ liệu, thao tác xử lý và căn cứ liên quan thay vì gộp thành một nhãn chung. Bài học tham khảo cách phân tách này; DPV Primer là báo cáo Community Group, không phải W3C Standard, và không bắt buộc hệ thống dùng RDF hoặc DPV. [DPV Primer, mục 3.1](https://www.w3.org/community/reports/dpvcg/CG-FINAL-primer-20240801/#structure-of-dpv).
+DPV distinguishes purposes, data, processing operations, and related bases instead of lumping them under one generic tag. This lesson references that separation; the DPV Primer is a Community Group Report rather than a W3C Standard and does not require systems to adopt RDF or DPV. [DPV Primer, Section 3.1](https://www.w3.org/community/reports/dpvcg/CG-FINAL-primer-20240801/#structure-of-dpv).
 
-Mô hình minh họa sử dụng các loại hồ sơ sau:
+The illustrative model uses these record types:
 
-| Loại hồ sơ | Nội dung | Không được suy ra từ hồ sơ này |
+| Record Type | Contents | What Must Not Be Inferred from It |
 | --- | --- | --- |
-| `PurposeDefinition` | Mã, phiên bản, kết quả, chủ sở hữu, phạm vi, phê duyệt | Có định nghĩa không có nghĩa mọi service được sử dụng |
-| `WorkflowBinding` | Liên kết workflow, danh tính, thao tác với mục đích | Vai trò chung không cấp mọi thao tác của workflow |
-| `DataUseGrant` | Phạm vi dữ liệu, bên nhận, điều kiện và revision cho phép sử dụng | Quyền cũ không chứng minh quyền hiện hành |
-| `ProcessingActivity` | Một lần xử lý logic với mục đích hiệu lực và ngữ cảnh | Tạo activity không chứng minh đã đọc hoặc đã gửi dữ liệu |
-| `ActivityAttempt` | Một lần thực thi hoặc retry của activity | Retry không được tự mở rộng phạm vi |
-| `DatasetVersion` | Phiên bản nguồn, partition, schema và ràng buộc | Một nhãn cấp dataset không bao phủ mọi bản ghi nếu điều kiện khác nhau |
-| `DerivationLink` | Nguồn, phép biến đổi và phiên bản đầu ra | Dẫn xuất không tự có quyền dùng cho mục đích mới |
-| `ProcessingEvent` | Quyết định, bắt đầu, kết quả, chuyển giao hoặc lỗi | Một event tự báo cáo không phải bằng chứng độc lập tuyệt đối |
-| `TransferRecord` | Phạm vi chuyển giao, bên nhận, quyết định và kết quả quan sát | Bên nhận xác nhận không chứng minh mọi xử lý về sau đúng mục đích |
+| `PurposeDefinition` | ID, version, outcome, owner, scope, approval | Having a definition does not mean every service may use it |
+| `WorkflowBinding` | Binds workflow, identity, and operations to a purpose | Generic roles do not grant all workflow operations |
+| `DataUseGrant` | Data scope, recipients, conditions, permitting revision | Old grants do not prove current authorization |
+| `ProcessingActivity` | One logical processing run with effective purpose and context | Creating an activity does not prove data was read or sent |
+| `ActivityAttempt` | One execution or retry of an activity | Retries must never expand scope |
+| `DatasetVersion` | Source version, partitions, schema, constraints | A dataset-level tag does not cover every row if conditions vary |
+| `DerivationLink` | Sources, transformations, output version | Derived outputs do not gain rights for new purposes |
+| `ProcessingEvent` | Decision, start, outcome, transfer, or failure | One self-reported event is not absolute independent proof |
+| `TransferRecord` | Transfer scope, recipient, decision, observed outcome | Recipient receipt does not prove all future uses match purpose |
 
-Trong ví dụ, mỗi bước xử lý logic có **một mục đích hiệu lực**. Nếu một sự kiện nghiệp vụ tạo cả cảnh báo và báo cáo, hệ thống tạo hai activity với điều kiện và bằng chứng riêng. Không gắn danh sách mọi mục đích vào một activity rồi cho phép khi chỉ một mục đích hợp lệ.
+In the example, each logical processing step has **one effective purpose**. If a business event triggers both alerts and reporting, the system spawns two distinct activities with separate conditions and evidence. Never attach a list of all purposes to one activity and allow execution whenever just one is valid.
 
-### 4.2. Định danh phải ổn định và có phạm vi
+### 4.2. Identifiers Must Be Stable and Scoped
 
-Các định danh nên là mã tham chiếu không chứa email, token hay nội dung nghiệp vụ:
+Identifiers should be opaque references free of emails, tokens, or business content:
 
 ```text
 purpose_id + purpose_version
@@ -108,15 +108,15 @@ artifact_ref + artifact_version
 transfer_ref
 ```
 
-`activity_id` giữ nguyên cho công việc logic; mỗi retry có `attempt_id` mới. `event_id` nhận diện một sự kiện để chống ghi lặp do chuyển tiếp. Không dùng một ID chung cho mọi event của activity vì sẽ làm mất các bước thực sự khác nhau.
+`activity_id` stays constant for the logical job; each retry spawns a new `attempt_id`. `event_id` identifies one event to deduplicate forwarding retries. Never reuse one ID across all events of an activity because doing so obscures distinct steps.
 
-Mã tham chiếu vẫn có thể liên quan tới cá nhân khi nối với kho khác. Cần quyền truy cập, thời hạn lưu và mục đích riêng cho chính metadata theo dõi.
+Reference IDs can still relate to individuals when joined with other stores. Tracking metadata itself needs access controls, retention limits, and its own defined purpose.
 
-## 5. Danh mục mục đích và lịch sử phiên bản
+## 5. Purpose Catalog and Version History
 
-### 5.1. Mục đích phải cụ thể và được quản lý
+### 5.1. Purposes Must Be Specific and Governed
 
-Hồ sơ cần có kết quả nghiệp vụ, dữ liệu và thao tác cho phép, bên nhận, điều kiện, trường hợp ngoài phạm vi, người phê duyệt, thời điểm hiệu lực và trạng thái.
+Records need business outcome, permitted data and operations, recipients, preconditions, out-of-scope exclusions, approver, effective timestamp, and status.
 
 ```yaml
 purpose_id: COURSE_COMPLETION_REPORT
@@ -124,7 +124,7 @@ version: 3
 state: ACTIVE
 owner: learning-reporting-team
 approval_ref: APR-REPORT-042
-outcome: Báo cáo tỷ lệ hoàn thành theo khóa học và tuần trong tenant
+outcome: Report completion rates by course and week within tenant
 allowed_workflows:
   - weekly-course-report-v2
 allowed_sources:
@@ -143,54 +143,54 @@ forbidden_sources:
   - account_contact_directory
 ```
 
-Đây là cấu trúc minh họa trong bài, không phải schema chuẩn hoặc cấu hình chạy được của dự án. Các quy tắc phải có logic xác minh và điểm thực thi tương ứng.
+This is an illustrative structure, not a standard schema or runnable config. Rules require matching verification logic and enforcement points.
 
-### 5.2. Không sửa quá khứ bằng cách đổi tên
+### 5.2. Never Rewrite the Past by Renaming
 
-Có thể quản lý trạng thái theo chuỗi:
+Statuses can follow a lifecycle chain:
 
 ```text
-DRAFT -> APPROVED -> ACTIVE -> SUSPENDED hoặc RETIRED
+DRAFT -> APPROVED -> ACTIVE -> SUSPENDED or RETIRED
 ```
 
-Đây là vòng đời của danh mục trong ví dụ. Runtime chỉ dùng những phiên bản được policy hiện hành chấp nhận.
+This is the catalog lifecycle in the example. Runtime uses only versions accepted by current policy.
 
-Khi thay đổi phạm vi, tạo phiên bản mới và liên kết hồ sơ phê duyệt. Sự kiện đã xảy ra tiếp tục tham chiếu phiên bản cũ. Không sửa mô tả cũ để khiến hoạt động trước đây trông như đã được phép.
+When changing scope, create a new version and link its approval record. Past events continue referencing the old version. Never mutate old descriptions to make past activities appear newly authorized.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Tra cứu lịch sử:** xem định nghĩa và điều kiện tại thời điểm quyết định cũ.
-- **Cho phép xử lý mới:** kiểm tra trạng thái và điều kiện hiện hành.
-- **Đánh giá thay đổi:** xác định workflow và dataset có cần chuyển phiên bản hay dừng.
+- **Historical lookup:** viewing definitions and conditions at the time of an old decision.
+- **Permitting new processing:** checking current status and conditions.
+- **Change evaluation:** determining whether workflows and datasets must migrate versions or stop.
 
-Giữ phiên bản cũ phục vụ audit không đồng nghĩa cho runtime tiếp tục dùng nó. Mục đích mới cũng không được tự gán ngược vào dữ liệu cũ để bỏ qua đánh giá điều kiện sử dụng.
+Retaining old versions for audits does not allow runtime to keep executing under them. Nor may new purposes be retroactively attached to old data to bypass usage evaluations.
 
-## 6. Từ rủi ro tới yêu cầu theo dõi
+## 6. From Risks to Tracking Requirements
 
-| Rủi ro | Kịch bản | Hậu quả | Hướng kiểm soát |
+| Risk | Scenario | Consequence | Control Direction |
 | --- | --- | --- | --- |
-| R-01 | Client tự khai mục đích đặc quyền | Có log đẹp nhưng quyền bị giả mạo | Ràng buộc với workflow và danh tính máy chủ |
-| R-02 | Service sau tự đổi purpose hoặc tenant | Mất ranh giới giữa hai hoạt động | Xác minh nguồn, audience và phạm vi ở mỗi chặng |
-| R-03 | Job dùng grant lúc tạo dù đã thu hồi | Xử lý ngoài điều kiện hiện hành | Kiểm tra lại tại điểm thực thi |
-| R-04 | Metadata bị mất khi ETL hoặc export | Không biết đầu ra được phép dùng để làm gì | Manifest, lineage và cổng phát hành |
-| R-05 | Nhãn dataset quá rộng che bản ghi không đủ điều kiện | Cả batch được coi là hợp lệ | Theo dõi ở độ hạt phù hợp với điều kiện thực tế |
-| R-06 | Audit được tạo sau tác dụng phụ rồi tiến trình chết | Không có bằng chứng cho hoạt động đã xảy ra | Ghi bền vững trước bước được bảo vệ và đối soát kết quả |
-| R-07 | Chỉ lưu trace có sampling | Hoạt động quan trọng không có hồ sơ | Audit bắt buộc tách khỏi chính sách sampling của trace |
-| R-08 | Đổi định nghĩa mục đích tại chỗ | Lịch sử mất khả năng giải thích | Phiên bản bất biến và lịch sử thay đổi |
-| R-09 | Log lưu email, nội dung phiếu hoặc mọi hành vi chi tiết | Purpose tracking tạo thêm rủi ro riêng tư | Metadata tối thiểu và quyền tra cứu hạn chế |
-| R-10 | Chỉ đếm log ứng dụng để kết luận không có đường đi vòng | Bỏ sót xuất trực tiếp hoặc service không đăng ký | Đối soát cổng dữ liệu và nguồn quan sát độc lập |
-| R-11 | Bên nhận bỏ metadata hoặc dùng dữ liệu tiếp ngoài phạm vi | Mất theo dõi sau chuyển giao | Hợp đồng, cấu hình và bằng chứng chuyển giao có giới hạn |
-| R-12 | Backup cũ khôi phục grant và lịch sử sai trạng thái | Quyền cũ quay lại hoạt động | Khóa phục hồi và đối soát nguồn hiện hành |
+| R-01 | Client self-declares privileged purpose | Pretty logs with spoofed authorization | Bind to server-side workflows and identities |
+| R-02 | Downstream service mutates purpose or tenant | Blurs boundary between two activities | Verify source, audience, and scope at each hop |
+| R-03 | Job uses creation-time grant despite revocation | Processing outside current conditions | Re-check at execution point |
+| R-04 | Metadata lost during ETL or export | Unknown permitted uses for outputs | Manifests, lineage, and release gates |
+| R-05 | Over-broad dataset label hides ineligible rows | Whole batch treated as valid | Track at granularity matching actual conditions |
+| R-06 | Audit written after side effect and process crashes | No evidence for occurred action | Persist durably prior to protected step and reconcile outcomes |
+| R-07 | Only sampled traces retained | Critical activities lack records | Mandatory auditing isolated from trace sampling policies |
+| R-08 | Purpose definitions edited in place | History loses explainability | Immutable versions and change history |
+| R-09 | Logs store emails, ticket text, or granular behavior | Purpose tracking creates new privacy risk | Minimal metadata and restricted query permissions |
+| R-10 | Counting app logs to claim no bypass paths | Misses direct exports or unregistered services | Reconcile data gates and independent observers |
+| R-11 | Recipient strips metadata or reuses out of scope | Tracking lost post-transfer | Contracts, configs, and bounded transfer evidence |
+| R-12 | Old backup restores stale grants and history | Old permissions resume operating | Lock recovery and reconcile authoritative current sources |
 
-Không phải rủi ro nào cũng được giải quyết bằng thêm field vào log. Ví dụ, R-01 cần quyết định quyền đáng tin và R-10 cần kiểm soát đường đọc/xuất để hoạt động không thể tùy ý bỏ qua cổng theo dõi.
+Not every risk is solved by adding log fields. For example, R-01 requires trustworthy authorization decisions, while R-10 requires read/export gate enforcement so activities cannot bypass tracking.
 
-## 7. Đưa ngữ cảnh mục đích qua ranh giới dịch vụ
+## 7. Propagating Purpose Context Across Service Boundaries
 
-### 7.1. Ngữ cảnh có thẩm quyền được tạo ở đâu?
+### 7.1. Where Is Authoritative Context Created?
 
-Tại đầu vào, hệ thống xác thực chủ thể và xác minh workflow. Mục đích hiệu lực được lấy từ liên kết workflow đã được phê duyệt. Tham số client chỉ là đề xuất cần kiểm tra.
+At ingress, the system authenticates the principal and verifies the workflow. The effective purpose derives from approved workflow bindings. Client parameters are proposals needing verification.
 
-Ngữ cảnh tối thiểu có thể gồm:
+Minimal context may include:
 
 ```json
 {
@@ -211,49 +211,49 @@ Ngữ cảnh tối thiểu có thể gồm:
 }
 ```
 
-`grant_revision_at_issue` phục vụ truy vết thời điểm cấp ngữ cảnh, không thay thế kiểm tra grant hiện hành khi xử lý. Ngữ cảnh chưa hết hạn cũng có thể không còn được phép.
+`grant_revision_at_issue` supports tracing issuance state rather than replacing live grant checks during processing. Unexpired context may still become unauthorized.
 
-Một thiết kế có thể bảo vệ ngữ cảnh bằng tham chiếu phía máy chủ hoặc phong bì có xác thực toàn vẹn. Nếu dùng chữ ký, phải quy định issuer tin cậy, audience, hạn, phạm vi và cách kiểm tra. Chữ ký hợp lệ chỉ chứng minh người phát đã tạo nội dung đó; người phát vẫn phải có quyền cấp ngữ cảnh tương ứng.
+Designs can protect context via server-side references or integrity-verified envelopes. If signed, specify trusted issuers, audiences, expirations, scopes, and verification rules. A valid signature proves only who created the envelope; the issuer must still hold authority to mint that context.
 
-### 7.2. Kiểm tra khi nhận ở chặng sau
+### 7.2. Verification at Downstream Hops
 
-Bên nhận cần:
+Recipients must:
 
-1. Xác thực workload gọi hoặc nguồn message.
-2. Kiểm tra issuer, audience, hạn và phạm vi của ngữ cảnh.
-3. Đối chiếu tenant, workflow, source manifest và thao tác.
-4. Xác minh phiên bản mục đích được runtime hiện hành chấp nhận.
-5. Đọc điều kiện quyền hiện hành từ nguồn có thẩm quyền.
-6. Chỉ cho phép phần việc thuộc phạm vi; tạo activity con nếu chuyển mục đích.
-7. Ghi quyết định và kết quả theo hợp đồng bằng chứng.
+1. Authenticate the calling workload or message source.
+2. Verify context issuer, audience, expiration, and scope.
+3. Cross-check tenant, workflow, source manifest, and operation.
+4. Verify the purpose version is accepted by current runtime.
+5. Read current grant conditions from the authoritative source.
+6. Permit only in-scope work; spawn child activities if purpose changes.
+7. Record decisions and outcomes per evidence contract.
 
-Nếu payload không khớp tài nguyên hoặc phiên bản được tham chiếu, không được chỉ tin nhãn bên ngoài. Cần ràng buộc payload với manifest, resource version hoặc cơ chế toàn vẹn đã được định nghĩa.
+If payload mismatches the referenced resource or version, never trust outer labels alone. Bind payload to manifest, resource version, or defined integrity checks.
 
-Không cho một service tùy ý thêm mục đích rồi coi đó là mở rộng hợp lệ. Chuyển sang mục đích khác cần workflow, điều kiện và hồ sơ riêng.
+Never let a service arbitrarily append purposes and treat it as a valid extension. Switching purposes requires a separate workflow, conditions, and record.
 
-### 7.3. Trace context và baggage
+### 7.3. Trace Context and Baggage
 
-OpenTelemetry baggage truyền metadata giữa các dịch vụ nhưng không có kiểm tra toàn vẹn tích hợp để chứng minh giá trị do bên tin cậy tạo. Baggage cũng có thể bị chuyển tiếp tới bên thứ ba qua instrumentation. [OpenTelemetry: Baggage security considerations](https://opentelemetry.io/docs/concepts/signals/baggage/#baggage-security-considerations).
+OpenTelemetry baggage propagates metadata across services yet lacks built-in integrity checks proving values originated from a trusted party. Baggage can also leak to third parties via instrumentation. [OpenTelemetry: Baggage security considerations](https://opentelemetry.io/docs/concepts/signals/baggage/#baggage-security-considerations).
 
-Vì vậy, thiết kế ví dụ dùng trace để liên kết chẩn đoán, còn quyền dựa vào ngữ cảnh đã xác minh riêng. Không đưa token, email hoặc thông tin nhạy cảm vào baggage. Metadata nội bộ chỉ được chuyển ra ngoài theo danh sách cho phép; `trace_id` từ client không được dùng làm ID quyết định có thẩm quyền.
+Therefore, the example design uses traces for diagnostic correlation while relying on separately verified context for authorization. Never put tokens, emails, or sensitive details in baggage. Export internal metadata externally only per allowlist; never treat client-supplied `trace_id` as an authoritative decision ID.
 
-## 8. Sự kiện theo dõi: phân biệt quyết định, thực thi và kết quả
+## 8. Tracking Events: Separating Decisions, Execution, and Outcomes
 
-### 8.1. Các sự kiện có ý nghĩa khác nhau
+### 8.1. Events Have Distinct Meanings
 
-| Loại sự kiện | Điều được khẳng định | Điều chưa được khẳng định |
+| Event Type | What Is Asserted | What Is Not Asserted |
 | --- | --- | --- |
-| `AUTHORIZATION_DECIDED` | Có quyết định cho phép hoặc từ chối với phạm vi cụ thể | Thao tác đã bắt đầu |
-| `OPERATION_STARTED` | Worker đã bắt đầu lần thực thi | Thao tác đã hoàn tất |
-| `OPERATION_SUCCEEDED` | Nguồn ghi sự kiện báo phần việc hoàn thành | Dữ liệu đã tới mọi bên nhận |
-| `OPERATION_FAILED` | Biết một bước thất bại | Chắc chắn không có tác dụng phụ nào |
-| `OUTPUT_RELEASE_AUTHORIZED` | Cổng đã chấp nhận quyền phát hành theo phạm vi và điểm quyết định | Truyền thành công hoặc bên nhận đã xử lý |
-| `TRANSFER_OBSERVED` | Có bằng chứng chuyển giao qua cổng quan sát | Mục đích sử dụng tiếp theo được bảo đảm |
-| `DELIVERY_ACKNOWLEDGED` | Có phản hồi nhận theo hợp đồng của bên nhận | Toàn bộ vòng đời dữ liệu ở bên nhận đã hoàn tất |
+| `AUTHORIZATION_DECIDED` | Allow or deny decision made for specific scope | Operation started |
+| `OPERATION_STARTED` | Worker began an execution attempt | Operation completed |
+| `OPERATION_SUCCEEDED` | Event emitter reports work part succeeded | Data reached all recipients |
+| `OPERATION_FAILED` | Known failure of a step | Guaranteed zero side effects occurred |
+| `OUTPUT_RELEASE_AUTHORIZED` | Gate authorized release per scope and decision boundary | Transmission succeeded or recipient processed |
+| `TRANSFER_OBSERVED` | Transfer observed through monitored gateway | Subsequent usage complies with purpose |
+| `DELIVERY_ACKNOWLEDGED` | Contracted receipt acknowledgment from recipient | Full data lifecycle at recipient finished |
 
-Khi chưa biết kết quả, dùng trạng thái `UNKNOWN` hoặc `PENDING_RECONCILIATION` theo mô hình nghiệp vụ. Không đổi timeout thành “chưa gửi” nếu bên nhận có thể đã chấp nhận lệnh.
+When outcomes are unknown, use `UNKNOWN` or `PENDING_RECONCILIATION` per business model. Never turn timeouts into "unsent" when the recipient may have accepted the command.
 
-### 8.2. Ví dụ sự kiện quyết định
+### 8.2. Example Decision Event
 
 ```json
 {
@@ -279,111 +279,111 @@ Khi chưa biết kết quả, dùng trạng thái `UNKNOWN` hoặc `PENDING_RECO
 }
 ```
 
-Dữ liệu minh họa không chứa payload tiến độ. Hai thời điểm giúp nhận diện độ trễ chuyển sự kiện, nhưng thứ tự thu hồi phải dựa vào revision và cơ chế chấp nhận hoạt động ở nguồn có thẩm quyền, không chỉ so đồng hồ giữa hai máy.
+Illustrative data excludes progress payloads. Two timestamps reveal propagation delay, while revocation ordering must rely on revisions and acceptance gates at the authoritative source rather than comparing clocks across machines.
 
-### 8.3. Ghi bền vững và đối soát
+### 8.3. Durable Persistence and Reconciliation
 
-Ở điểm được bảo vệ, cần lưu quyết định hoặc ý định cần thiết một cách bền vững trước khi cho phép thao tác tương ứng. Kết quả thực thi được ghi riêng và đối soát với nguồn quan sát.
+At protected boundaries, durably persist required decisions or intent before permitting corresponding operations. Execution results are recorded separately and reconciled against independent observations.
 
-Có thể dùng outbox gắn với giao dịch nghiệp vụ khi phù hợp. Tuy nhiên, outbox trong database không tạo giao dịch nguyên tử với mọi API bên ngoài. Hệ thống vẫn phải xét tiến trình chết, phản hồi mất và lệnh đã được bên nhận chấp nhận.
+Transactional outboxes work well where applicable. Yet database outboxes do not provide atomic transactions across external APIs. Systems must handle crashed processes, lost responses, and externally accepted commands.
 
-Với retry, `activity_id` giữ quan hệ công việc, `attempt_id` phân biệt lần chạy và `event_id` hỗ trợ khử trùng lặp event. Nếu thao tác cần idempotency, khóa idempotency phải có scope và semantics riêng; không tự cho rằng retry sẽ an toàn chỉ vì event được deduplicate.
+Across retries, `activity_id` preserves job linkage, `attempt_id` distinguishes attempts, and `event_id` deduplicates events. If operations require idempotency, keys need explicit scope and semantics; never assume event deduplication makes retries safe automatically.
 
-## 9. Theo dõi nguồn, batch và dữ liệu dẫn xuất
+## 9. Tracking Sources, Batches, and Derived Data
 
-### 9.1. Nguồn và phép biến đổi
+### 9.1. Provenance and Transformations
 
-PROV dùng các khái niệm entity, activity và agent để mô tả nguồn gốc; dữ liệu đầu ra có thể được liên kết với hoạt động tạo ra nó và các nguồn đã sử dụng. Bài học tham khảo cách suy nghĩ đó, không yêu cầu triển khai toàn bộ PROV. [W3C PROV Model Primer](https://www.w3.org/TR/prov-primer/).
+PROV models provenance using entity, activity, and agent; outputs link back to generating activities and input sources. This lesson adopts that mindset without mandating full PROV implementation. [W3C PROV Model Primer](https://www.w3.org/TR/prov-primer/).
 
-Ví dụ tự xây dựng cho báo cáo:
+Self-constructed reporting example:
 
 ```text
 dataset progress-v7
     -> activity act-204, purpose COURSE_COMPLETION_REPORT v3
     -> artifact completion-report-v2
-    -> transfer transfer-046 tới assigned-reporting-role
+    -> transfer transfer-046 to assigned-reporting-role
 ```
 
-Một `DerivationLink` nên ghi source version, partition hoặc manifest, phép biến đổi, phiên bản mã/schema, activity, mục đích đầu ra và policy đã áp dụng.
+A `DerivationLink` should record source version, partition or manifest, transformation, code/schema version, activity, output purpose, and applied policy.
 
-Không cần log từng giá trị nguồn để có lineage. Cần chọn mức tham chiếu đủ để xác định đầu vào và ảnh hưởng khi quyền thay đổi.
+Lineage does not require logging every source value. Choose reference granularity sufficient to identify inputs and impact when permissions change.
 
-### 9.2. Theo dõi đúng độ hạt
+### 9.2. Tracking at the Right Granularity
 
-Một batch có thể chứa người học với điều kiện sử dụng khác nhau. Nhãn `purpose=RECOMMENDATION` ở đầu file không chứng minh mọi dòng đều đủ điều kiện.
+A batch may hold learners with differing usage conditions. A file header saying `purpose=RECOMMENDATION` does not prove every row qualifies.
 
-Có thể chia batch thành các cohort có cùng điều kiện và có manifest thành viên kiểm chứng được. Khi một chủ thể rút lựa chọn, cần xác định được phần dữ liệu, artifact và công việc chịu ảnh hưởng.
+Split batches into cohorts sharing conditions with verifiable member manifests. When a subject withdraws a choice, identify impacted data slices, artifacts, and jobs.
 
-Nếu điều kiện thay đổi theo từng bản ghi nhưng hệ thống chỉ lưu lineage cấp toàn bảng, yêu cầu theo dõi chưa đủ độ hạt. Ngược lại, không mặc định ghi toàn bộ lịch sử hành vi chỉ để theo dõi: cần tối thiểu hóa và giới hạn quyền tra cứu metadata.
+If conditions vary per row while lineage is tracked only at whole-table level, tracking lacks sufficient granularity. Conversely, avoid logging full behavioral history just for tracking: minimize metadata and restrict lookup access.
 
-### 9.3. Kết hợp nhiều nguồn và nhiều mục đích
+### 9.3. Combining Multiple Sources and Purposes
 
-Không lấy hợp các mục đích của nguồn A và B rồi coi mọi mục đích đều hợp lệ cho đầu ra. Hoạt động đầu ra phải được phép đối với tất cả nguồn cần sử dụng, đáp ứng các ràng buộc kết hợp và có phê duyệt tương ứng.
+Never take the union of purposes across sources A and B and treat all as valid for the output. Output processing must be permitted across all input sources, obey combination constraints, and hold appropriate approval.
 
-Dữ liệu tổng hợp, hash hoặc embedding vẫn cần đánh giá nguồn, quyền và khả năng liên kết. Một phép biến đổi không tự loại bỏ nghĩa vụ theo dõi hoặc tạo căn cứ cho mục đích mới.
+Aggregates, hashes, or embeddings still require evaluating sources, permissions, and linkability. Applying a transformation neither erases tracking duties nor creates a basis for new purposes.
 
-### 9.4. Cache, export và bản tải xuống
+### 9.4. Caches, Exports, and Downloads
 
-Cache entry cần giữ hoặc tham chiếu ngữ cảnh đủ để đối chiếu tài nguyên, phiên bản và phạm vi; cache hit vẫn qua kiểm tra quyền hiện hành. File xuất phải có artifact reference và transfer record tại cổng phát hành.
+Cache entries need context or references sufficient to verify resource, version, and scope; cache hits still pass live authorization checks. Export files need artifact references and transfer records at release gates.
 
-Metadata có thể bị tách khỏi file sau tải xuống. Vì thế, kiểm soát tại cổng và điều kiện của bên nhận quan trọng hơn việc chỉ nhúng một nhãn trong tên file. Không coi nhãn có thể bị xóa là cơ chế thực thi đầy đủ.
+Metadata can detach from files post-download. Gate controls and recipient conditions matter far more than embedding a label in a filename. Never treat strippable labels as sufficient enforcement.
 
-## 10. Bộ yêu cầu purpose tracking có thể nghiệm thu
+## 10. Acceptable Purpose Tracking Requirement Set
 
-Các ngưỡng của thiết kế minh họa: ngữ cảnh cấp tối đa 5 phút; đối soát các luồng đã đăng ký mỗi 15 phút; cảnh báo trong 5 phút từ khi phát hiện sai lệch; lưu audit 90 ngày theo phạm vi đã phê duyệt. Hạn ngữ cảnh không phải thời gian được tiếp tục xử lý sau thu hồi.
+Illustrative design thresholds: contexts issued for at most 5 minutes; registered flows reconciled every 15 minutes; alerts within 5 minutes of detecting discrepancies; audits retained 90 days per approved scope. Context TTL is never a grace period to keep processing post-revocation.
 
-| Mã | Yêu cầu | Tiêu chí nghiệm thu chính |
+| ID | Requirement | Key Acceptance Criteria |
 | --- | --- | --- |
-| PT-01 | Mọi mục đích runtime phải có ID, phiên bản, chủ sở hữu, phạm vi và phê duyệt; nội dung phiên bản đã tham chiếu trong audit không được sửa tại chỗ | Mục đích chưa duyệt không kích hoạt; lịch sử cũ vẫn giải thích được sau thay đổi |
-| PT-02 | Mỗi activity phải xác định một mục đích hiệu lực từ workflow phía máy chủ đã được phê duyệt | Client đổi header hoặc body không tự đổi mục đích; thiếu hoặc không xác định được mục đích thì chặn hoạt động tương ứng |
-| PT-03 | Mỗi chặng phải xác minh danh tính nguồn, ngữ cảnh, audience, hạn tối đa 5 phút và phạm vi tenant/tài nguyên/thao tác | Context giả, hết hạn, sai đích, sai tenant hoặc không khớp payload bị từ chối trước xử lý |
-| PT-04 | Quyền xử lý phải được kiểm tra từ trạng thái hiện hành ở từng thao tác bảo vệ; context và quyết định lịch sử không tự cấp quyền mới | Thu hồi trước điểm chấp nhận làm thao tác mới bị chặn dù context còn hạn |
-| PT-05 | API, queue, worker và các nhánh retry trong phạm vi phải bảo toàn liên kết activity, mục đích, source manifest và parent khi có | Thiếu hoặc mâu thuẫn metadata làm dừng hoạt động; retry có attempt mới và không mở rộng phạm vi |
-| PT-06 | Quyết định tại điểm đọc/xuất bắt buộc theo dõi phải được lưu bền vững trước cho phép; audit này không phụ thuộc sampling trace | Tắt sampling hoặc exporter trace không làm mất bản ghi quyết định; lỗi kho audit không tạo đường cho phép không có bằng chứng |
-| PT-07 | Kết quả thực thi và chuyển giao phải được ghi riêng với quyết định, activity, attempt và transfer; kết quả chưa xác minh phải được biểu diễn đúng | Timeout không bị ghi chắc chắn chưa gửi; đối soát phát hiện tác dụng phụ thiếu kết quả hoặc không có quyết định liên kết |
-| PT-08 | Dataset, batch và artifact phải có lineage ở độ hạt đủ để xác định nguồn và điều kiện ảnh hưởng | Batch trộn điều kiện không được hợp thức hóa bằng một nhãn; truy ra được artifact chịu tác động từ manifest cụ thể |
-| PT-09 | Khi mục đích đình chỉ, grant thu hồi hoặc điều kiện thay đổi, phải chặn công việc mới tại điểm quyết định và đánh giá công việc/đầu ra còn chờ | Queue, retry, cache và export không tiếp tục bằng revision cũ; hồ sơ lịch sử vẫn được giữ theo policy |
-| PT-10 | Luồng đã đăng ký phải được đối soát với nguồn quan sát tại cổng dữ liệu mỗi 15 phút; sai lệch phải cảnh báo trong 5 phút từ phát hiện | Transfer hoặc hoạt động thiếu liên kết tạo gap có người phụ trách; báo cáo không tự kết luận 100% chỉ từ log ứng dụng |
-| PT-11 | Audit chỉ lưu metadata tối thiểu, không chứa token, email hoặc payload nghiệp vụ thô; quyền đọc được giới hạn và audit giữ 90 ngày theo policy | Sự kiện mẫu không có dữ liệu cấm; xóa đúng hạn; định nghĩa lịch sử cần để hiểu audit được giữ khi còn tham chiếu |
-| PT-12 | Thay mục đích, field, nguồn, workflow hoặc bên nhận phải được đánh giá và phiên bản hóa trước áp dụng | Không tự gán mục đích mới cho dữ liệu cũ; thay đổi chưa duyệt không được runtime dùng |
-| PT-13 | Mỗi chuyển giao ra ngoài phải có transfer reference, bên nhận, artifact/scope, quyết định và trạng thái xác nhận phù hợp hợp đồng | Không phát hành nếu không đủ điều kiện; xác nhận nhận không được báo là đã chứng minh mọi sử dụng tiếp theo |
-| PT-14 | Phục hồi phải khóa luồng tới khi đối soát catalog, grant, lựa chọn hiện hành và lịch sử còn tham chiếu với nguồn có thẩm quyền | Snapshot cũ không làm sống lại quyền; event chuyển tiếp được khử trùng lặp mà không mất các attempt khác |
-| PT-15 | Chỉ workload được chỉ định được tạo hoặc sửa thành phần có thẩm quyền; việc quản trị, tra cứu và xóa metadata phải có quyền riêng và bằng chứng | Service không thể tự cấp grant, đổi lịch sử hoặc đọc metadata tenant khác bằng quyền nghiệp vụ thường |
+| PT-01 | Every runtime purpose has an ID, version, owner, scope, and approval; audit-referenced versions must never be edited in place | Unapproved purposes stay inactive; historical records remain explainable after changes |
+| PT-02 | Every activity derives one effective purpose from an approved server-side workflow | Client headers or bodies cannot switch purposes; missing or indeterminate purposes block the activity |
+| PT-03 | Every hop verifies source identity, context, audience, 5-minute max TTL, and tenant/resource/operation scope | Spoofed, expired, misdirected, cross-tenant, or payload-mismatched contexts rejected prior to processing |
+| PT-04 | Processing rights are checked against current state at each protected operation; context and past decisions grant no new rights | Revocation prior to acceptance boundary blocks new work despite unexpired context |
+| PT-05 | In-scope APIs, queues, workers, and retries preserve activity, purpose, source manifest, and parent links where present | Missing or conflicting metadata halts work; retries generate new attempts without widening scope |
+| PT-06 | Decisions at mandatory-tracking reads/exports persist durably before allowing; audits do not depend on trace sampling | Disabling trace sampling or exporters loses zero decision records; audit store failures never open unlogged allow paths |
+| PT-07 | Execution and transfer outcomes record separately from decisions, activities, attempts, and transfers; unverified outcomes are marked accurately | Timeouts never log definitively unsent; reconciliation catches side effects lacking outcomes or linked decisions |
+| PT-08 | Datasets, batches, and artifacts retain lineage granular enough to pinpoint impacted sources and conditions | Mixed-condition batches never pass under one label; impacted artifacts trace back to specific manifests |
+| PT-09 | When purposes suspend, grants revoke, or conditions change, block new work at decision gates and evaluate pending jobs/outputs | Queues, retries, caches, and exports stop continuing under old revisions; historical records stay retained per policy |
+| PT-10 | Registered flows reconcile against data-gate observers every 15 minutes; gaps alert within 5 minutes of detection | Unlinked transfers or activities raise owned gaps; coverage never claims 100% from app logs alone |
+| PT-11 | Audits store minimal metadata excluding tokens, emails, or raw payloads; read access is restricted and audits expire after 90 days per policy | Sample events lack forbidden data; timely disposal; referenced historical definitions remain until references expire |
+| PT-12 | Changes to purposes, fields, sources, workflows, or recipients are reviewed and versioned prior to applying | New purposes never retroactively legitimize old data; unapproved changes remain unusable at runtime |
+| PT-13 | External transfers record transfer reference, recipient, artifact/scope, decision, and contracted confirmation status | Blocked if conditions unmet; receipt confirmation never claims downstream uses are proven |
+| PT-14 | Recovery locks flows until catalogs, grants, active choices, and referenced history reconcile with authoritative sources | Old snapshots never revive grants; forwarded events deduplicate without dropping distinct attempts |
+| PT-15 | Only designated workloads create or modify authoritative objects; metadata admin, lookup, and deletion require separate permissions and evidence | Services cannot self-grant, alter history, or read cross-tenant metadata using routine business privileges |
 
-PT-06 có đánh đổi khả dụng. Nếu dùng bộ đệm audit bền vững cục bộ, phải đặc tả quyền truy cập, dung lượng, chuyển tiếp và hành vi khi đầy. Một lần ghi vào RAM không đủ. Nếu không ghi được quyết định từ chối, hệ thống vẫn từ chối và báo lỗi bằng telemetry độc lập; lỗi audit không phải lý do chuyển sang cho phép.
+PT-06 involves availability trade-offs. If using local durable audit buffers, specify access controls, capacity, forwarding, and full-buffer behavior. In-memory writes alone fail. When denials fail to log, still deny and report via independent telemetry; audit failures never convert denials to allows.
 
-PT-10 cho phép một sai lệch chỉ được nhận diện ở lần đối soát kế tiếp. Vì vậy mốc cảnh báo 5 phút từ phát hiện không đồng nghĩa mọi sự cố đều được phát hiện trong 5 phút từ lúc xảy ra. Các mục tiêu thời gian phải ghi rõ điểm bắt đầu.
+PT-10 allows a discrepancy to be spotted at the next scheduled reconciliation. Thus, alerting within 5 minutes of detection does not mean every incident is detected within 5 minutes of occurrence. Time targets must clearly state start clocks.
 
-## 11. Kiến trúc và mã giả thực thi
+## 11. Architecture and Execution Pseudocode
 
-### 11.1. Các trách nhiệm chính
+### 11.1. Core Responsibilities
 
 ```mermaid
 flowchart TD
-    A[Request hoặc job] --> B[Xác thực danh tính và workflow]
-    B --> C[Tạo hoặc xác minh context]
-    R[Catalog có phiên bản] --> D[Quyết định mục đích và quyền hiện hành]
-    G[Grant và điều kiện có thẩm quyền] --> D
+    A[Request or job] --> B[Authenticate identity and workflow]
+    B --> C[Create or verify context]
+    R[Versioned catalog] --> D[Decide current purpose and permissions]
+    G[Authoritative grants and conditions] --> D
     C --> D
-    D --> E{Cho phép?}
-    E -->|Không| F[Chặn và ghi quyết định]
-    E -->|Có| H[Lưu quyết định bền vững]
-    H --> I[Đọc và xử lý trong scope]
-    I --> J[Artifact và lineage]
-    J --> K[Cổng phát hành kiểm tra lại]
-    K --> L[Chuyển giao được kiểm soát]
-    H --> M[Kho bằng chứng]
+    D --> E{Permitted?}
+    E -->|No| F[Block and log decision]
+    E -->|Yes| H[Persist decision durably]
+    H --> I[Read and process in scope]
+    I --> J[Artifact and lineage]
+    J --> K[Release gate re-checks]
+    K --> L[Controlled transfer]
+    H --> M[Evidence store]
     I --> M
     J --> M
-    L --> N[Nhật ký cổng chuyển giao]
-    M --> O[Đối soát]
+    L --> N[Transfer-gate log]
+    M --> O[Reconciliation]
     N --> O
-    O --> P[Cảnh báo và xử lý gap]
+    O --> P[Alerts and gap handling]
 ```
 
-Sơ đồ thể hiện trách nhiệm, không bắt buộc một dịch vụ riêng cho mỗi hộp. Quyền database, object storage và mạng phải hỗ trợ để ứng dụng không có đường xuất tùy ý bỏ qua cổng.
+The diagram depicts responsibilities rather than mandating a separate service per box. Database, storage, and network ACLs must prevent apps from taking arbitrary bypass paths around gates.
 
-### 11.2. Mã giả cho một bước xử lý
+### 11.2. Pseudocode for a Processing Step
 
 ```text
 executeStep(envelope, workloadIdentity):
@@ -417,36 +417,36 @@ executeStep(envelope, workloadIdentity):
     return result reference
 ```
 
-Các hàm là hợp đồng cần triển khai, không phải API sẵn có. Nếu ghi quyết định thất bại thì nhánh được phép không chạy. Trước phát hành đầu ra, cổng phải đánh giá lại điều kiện cần thiết và lưu bằng chứng theo PT-04, PT-06 và PT-13.
+Functions represent contracts to implement, not ready-made APIs. If persisting the decision fails, the allowed branch never runs. Before releasing outputs, release gates re-evaluate conditions and store evidence per PT-04, PT-06, and PT-13.
 
-Nếu cả bước xử lý và ghi kết quả gặp lỗi, cần giữ đúng trạng thái chưa biết và đối soát. Không để khối bắt exception xóa dấu vết hoặc tạo một sự kiện thành công mặc định.
+If both execution and outcome recording fail, preserve unknown status and reconcile. Never let catch blocks swallow traces or emit default success events.
 
-### 11.3. Thời điểm có hiệu lực của thu hồi
+### 11.3. Effective Timing of Revocations
 
-Quyết định thu hồi và điểm chấp nhận thao tác phải có cách xác định thứ tự. Một thiết kế có thể dùng revision và cơ chế phối hợp tại cổng để không nhận thao tác mới dựa trên revision đã thu hồi.
+Revocation decisions and operation acceptance gates must define deterministic ordering. Designs can use revisions and gate coordination to stop accepting new work under revoked revisions.
 
-Không chỉ so `occurred_at` giữa các máy vì đồng hồ có thể lệch. Hoạt động đã được chấp nhận hợp lệ trước thu hồi cần trạng thái riêng, cùng quy tắc dừng hoặc hủy các bước chưa hoàn tất.
+Never compare `occurred_at` across machines alone because clocks skew. Activities validly accepted prior to revocation need separate state plus stop/cancel rules for remaining steps.
 
-Bằng chứng phải giúp phân biệt trường hợp được chấp nhận trước thu hồi với trường hợp sử dụng quyền cũ sau thu hồi. Nếu hệ thống chấp nhận độ trễ đồng bộ, độ trễ và rủi ro tương ứng phải được đặc tả rõ.
+Evidence must distinguish pre-revocation accepted work from post-revocation usage of stale rights. If sync lag is tolerated, specify bounds and residual risk explicitly.
 
-## 12. Đối soát và truy vấn bằng chứng
+## 12. Reconciling and Querying Evidence
 
-### 12.1. Bắt đầu từ câu hỏi cần trả lời
+### 12.1. Start from Questions to Answer
 
-| Câu hỏi | Dữ liệu cần nối |
+| Question | Records to Join |
 | --- | --- |
-| Ai dùng nguồn X cho mục đích Y? | Source manifest, activity, principal, purpose và quyết định |
-| Artifact này được tạo từ đâu? | Artifact version, derivation, source version và activity |
-| Có gì bị ảnh hưởng khi grant đổi? | Grant revision, cohort/member manifest, job và artifact còn hiệu lực |
-| Dữ liệu đã chuyển cho ai? | Transfer record, recipient, scope, quyết định và trạng thái quan sát |
-| Có đường xuất thiếu bằng chứng không? | Nhật ký cổng dữ liệu đối chiếu kho quyết định và lineage |
-| Tại sao thao tác trước đây được cho phép? | Phiên bản mục đích, policy, grant và điều kiện tại thời điểm quyết định |
+| Who used source X for purpose Y? | Source manifest, activity, principal, purpose, and decision |
+| Where did this artifact come from? | Artifact version, derivation, source version, and activity |
+| What is impacted when a grant changes? | Grant revision, cohort/member manifest, active jobs, and artifacts |
+| To whom was data transferred? | Transfer record, recipient, scope, decision, and observed status |
+| Are there un-evidenced export paths? | Data-gate logs reconciled against decision store and lineage |
+| Why was a past operation allowed? | Purpose version, policy, grant, and conditions at decision time |
 
-Không chỉ tra theo `trace_id`. Một công việc chạy qua nhiều request, nhiều lần retry hoặc batch có thể cần chuỗi activity và artifact độc lập với cấu trúc trace kỹ thuật.
+Do not query solely by `trace_id`. Jobs spanning multiple requests, retries, or batches need activity and artifact chains independent of technical trace topologies.
 
-### 12.2. Ví dụ truy vấn phát hiện transfer thiếu quyết định
+### 12.2. Example Query Detecting Transfers Lacking Decisions
 
-SQL sau minh họa trên mô hình dữ liệu giả định:
+The SQL illustrates against a hypothetical data model:
 
 ```sql
 SELECT
@@ -468,123 +468,123 @@ WHERE t.tenant_ref = :authorized_tenant_ref
   );
 ```
 
-`observed_transfer` đến từ cổng chuyển giao được kiểm soát; `processing_event` là kho bằng chứng. Cutoff phải xét độ trễ chuyển event đã được đặc tả để tránh coi event đang truyền là mất. Gap vẫn cần phân loại: mất event, scope không khớp, lỗi đối soát hoặc đường đi vòng.
+`observed_transfer` comes from the controlled transfer gate; `processing_event` is the evidence store. Cutoffs must account for contracted event propagation lag to avoid flagging in-transit events as missing. Gaps still require classification: dropped events, scope mismatches, reconciliation bugs, or bypass paths.
 
-Truy vấn này chỉ phát hiện thiếu liên kết theo mô hình, chưa kiểm tra mọi field, quyền, thời điểm và nội dung. Các kiểm tra scope và phiên bản phải được bổ sung. Nếu cả hai nguồn đều do cùng một thành phần không tin cậy tự ghi, độ độc lập của bằng chứng bị hạn chế.
+This query catches only missing links in the model—it does not verify all fields, permissions, timing, or payloads. Add scope and version checks. If one untrusted component writes both sources, evidence independence is weakened.
 
-### 12.3. Coverage không được dùng mẫu số tự xác nhận
+### 12.3. Coverage Must Not Use Self-Validating Denominators
 
-Nếu hệ thống có 100 log và cả 100 có purpose, chỉ kết luận được các log đó có field. Không thể suy ra mọi hoạt động dữ liệu đều được theo dõi.
+If a system has 100 logs and all 100 carry a `purpose` tag, that proves only those logs have the field. You cannot infer all data activities are tracked.
 
-Mẫu số cần dựa trên danh sách luồng đã nhận diện, cấu hình quyền, cổng truy cập/xuất và quan sát độc lập trong phạm vi kiểm soát. Luồng chưa được đăng ký phải được ghi là khoảng trống cần điều tra, không bị loại để làm tỷ lệ đẹp hơn.
+Denominators must derive from identified flow inventories, permission configs, access/export gates, and independent observers within control scope. Unregistered flows must count as gaps to investigate rather than being excluded to flatter metrics.
 
-## 13. Truy vết yêu cầu và nghiệm thu
+## 13. Requirement Traceability and Acceptance
 
-### 13.1. Ma trận rủi ro — điểm thực thi — bằng chứng
+### 13.1. Risk — Enforcement Point — Evidence Matrix
 
-| Yêu cầu | Rủi ro chính | Điểm thực thi | Bằng chứng |
+| Requirement | Primary Risks | Enforcement Point | Evidence |
 | --- | --- | --- | --- |
-| PT-01 | R-08 | Catalog và quyền quản trị | Phiên bản, lịch sử và phê duyệt |
-| PT-02 | R-01 | API, workflow binding | Giả mạo purpose không đổi quyền |
-| PT-03 | R-01, R-02 | Cổng nhận và verifier | Sai issuer, audience, tenant, hạn và payload |
-| PT-04 | R-03 | Nguồn quyền và PEP | Thu hồi với context còn hạn |
-| PT-05 | R-02, R-04 | Queue, worker, retry | Chuỗi activity/attempt và kiểm tra thiếu metadata |
-| PT-06 | R-06, R-07 | Kho audit bền vững, điểm đọc/xuất | Thử lỗi audit, tắt sampling và tiến trình chết |
-| PT-07 | R-06 | Worker, cổng chuyển giao | Trạng thái chưa biết và đối soát với nguồn quan sát |
-| PT-08 | R-04, R-05 | Manifest và lineage registry | Truy ngược và ảnh hưởng theo cohort/bản ghi |
-| PT-09 | R-03, R-12 | Cổng chấp nhận, worker, export | Dừng queue/retry, kiểm tra revision |
-| PT-10 | R-10 | Reconciler và nhật ký cổng | Transfer thiếu quyết định, lịch chạy và cảnh báo |
-| PT-11 | R-09 | Schema audit, quyền đọc, lịch xóa | Không có dữ liệu cấm; kiểm tra hết hạn |
-| PT-12 | R-08, R-11 | Quy trình thay đổi | Mục đích mới không tự hợp thức dữ liệu cũ |
-| PT-13 | R-04, R-11 | Cổng phát hành, adapter | Transfer reference, scope và xác nhận có giới hạn |
-| PT-14 | R-12 | Runbook phục hồi | Snapshot cũ, event phát lại, quyền hiện hành |
-| PT-15 | R-01, R-08, R-09 | Danh tính, quyền quản trị và tra cứu | Từ chối tự cấp grant, sửa lịch sử, đọc chéo tenant |
+| PT-01 | R-08 | Catalog and admin permissions | Versions, history, and approvals |
+| PT-02 | R-01 | APIs, workflow bindings | Spoofed purposes cannot alter authorization |
+| PT-03 | R-01, R-02 | Ingress gate and verifiers | Wrong issuer, audience, tenant, expiry, and payload checks |
+| PT-04 | R-03 | Grant store and PEP | Revocation tested against unexpired context |
+| PT-05 | R-02, R-04 | Queues, workers, retries | Activity/attempt chains and missing-metadata rejections |
+| PT-06 | R-06, R-07 | Durable audit store, read/export gates | Audit fault injection, sampling off, process crashes |
+| PT-07 | R-06 | Workers, transfer gates | Unknown statuses and reconciliation against observers |
+| PT-08 | R-04, R-05 | Manifests and lineage registry | Lineage traceback and cohort/row impact queries |
+| PT-09 | R-03, R-12 | Acceptance gates, workers, exports | Queue/retry halts, revision verification |
+| PT-10 | R-10 | Reconciler and gate logs | Decision-less transfers, schedule runs, alerts |
+| PT-11 | R-09 | Audit schema, read ACLs, disposal schedules | Zero forbidden data; timely expiry checks |
+| PT-12 | R-08, R-11 | Change process | New purposes never retroactively legitimize old data |
+| PT-13 | R-04, R-11 | Release gates, adapters | Transfer references, scope, bounded acknowledgments |
+| PT-14 | R-12 | Recovery runbooks | Old snapshots, replayed events, live permissions |
+| PT-15 | R-01, R-08, R-09 | Identity, admin and lookup ACLs | Denies self-grants, history edits, cross-tenant reads |
 
-### 13.2. Các ca nghiệm thu quan trọng
+### 13.2. Key Acceptance Test Cases
 
-| Ca | Điều kiện và thao tác | Kết quả mong đợi |
+| Case | Condition and Action | Expected Outcome |
 | --- | --- | --- |
-| AT-01 | Luồng báo cáo đúng workflow, tenant, scope và grant | Truy được từ quyết định tới activity, nguồn, artifact và transfer |
-| AT-02 | Client gắn mục đích hỗ trợ vào API xuất dữ liệu | Bị chặn hoặc dùng đúng mục đích máy chủ; không mở quyền theo nhãn client |
-| AT-03 | Service thay purpose, audience hoặc tenant trên envelope | Bị từ chối trước xử lý |
-| AT-04 | Context hợp lệ về chữ ký nhưng issuer không có quyền cấp scope | Bị từ chối theo binding và policy |
-| AT-05 | Context hết 5 phút hoặc payload không khớp manifest | Không thực thi; có lý do phù hợp |
-| AT-06 | Thu hồi grant trong khi context chưa hết hạn | Không nhận thao tác mới bằng revision cũ |
-| AT-07 | Message thiếu purpose hoặc source manifest | Không xử lý tiếp theo mục đích mặc định rộng hơn |
-| AT-08 | Retry sau lỗi và nhận lặp cùng event | Retry có attempt mới; event lặp không nhân bản bằng chứng, không mất attempt thật |
-| AT-09 | Batch có một cohort không còn đủ điều kiện | Phần không hợp lệ bị chặn; không dùng nhãn toàn batch để cho qua |
-| AT-10 | ETL hoặc export bỏ lineage | Không phát hành artifact chưa đủ metadata bắt buộc |
-| AT-11 | Tắt trace sampling hoặc exporter telemetry | Audit bắt buộc vẫn đầy đủ trong phạm vi thiết kế |
-| AT-12 | Kho audit hoặc bộ đệm bền vững không ghi được | Thao tác được bảo vệ không chạy khi thiếu bằng chứng; lỗi được quan sát độc lập |
-| AT-13 | Bên nhận có thể đã nhận lệnh nhưng phản hồi timeout | Trạng thái chưa biết được đối soát; không tự khẳng định chưa có tác dụng phụ |
-| AT-14 | Tiến trình chết sau chuyển giao và trước ghi kết quả ứng dụng | Cổng và reconciler phát hiện, bổ sung kết quả với nguồn và dấu thời gian rõ |
-| AT-15 | Sửa định nghĩa cũ hoặc dùng mục đích chưa được duyệt | Bị chặn; lịch sử không bị viết lại |
-| AT-16 | Tạo transfer thử thiếu liên kết quyết định | Lần đối soát theo lịch phát hiện; cảnh báo trong 5 phút từ phát hiện |
-| AT-17 | Baggage từ client có purpose đặc quyền và thông tin nhạy cảm | Không dùng làm quyền; metadata cấm không bị chuyển ra bên ngoài |
-| AT-18 | Người dùng audit tra tenant khác hoặc service tự cấp grant | Bị từ chối và có bằng chứng truy cập quản trị |
-| AT-19 | Khôi phục snapshot trước thời điểm thu hồi và phát lại event | Luồng khóa đến đối soát; không làm sống lại grant hoặc đếm lặp event |
-| AT-20 | Thử qua mốc lưu audit 90 ngày | Xử lý hết hạn theo policy; không giữ payload thô hoặc mất định nghĩa khi audit còn tham chiếu |
+| AT-01 | Reporting flow matches workflow, tenant, scope, and grant | Traceable from decision to activity, source, artifact, and transfer |
+| AT-02 | Client attaches support purpose to export API | Blocked or enforces server purpose; client tag grants no access |
+| AT-03 | Service alters purpose, audience, or tenant on envelope | Rejected prior to processing |
+| AT-04 | Validly signed context whose issuer lacks authority for scope | Rejected per binding and policy |
+| AT-05 | Context exceeds 5 minutes or payload mismatches manifest | Not executed; appropriate reason logged |
+| AT-06 | Revoke grant while context remains unexpired | No new work accepted under old revision |
+| AT-07 | Message lacks purpose or source manifest | Does not fall back to broader default purpose |
+| AT-08 | Retry post-error and duplicate delivery of same event | Retry spawns new attempt; duplicate event neither duplicates evidence nor loses real attempts |
+| AT-09 | Batch contains one ineligible cohort | Invalid portion blocked; whole-batch tag cannot wave it through |
+| AT-10 | ETL or export drops lineage | Artifact lacking mandatory metadata is withheld from release |
+| AT-11 | Disable trace sampling or telemetry exporter | Mandatory audits remain complete within design scope |
+| AT-12 | Audit store or durable buffer fails to write | Protected operations do not run without evidence; failure observed independently |
+| AT-13 | Recipient may have accepted command before response timed out | Unknown status reconciled; never assumes zero side effects |
+| AT-14 | Process crashes after transfer and before app outcome write | Gate and reconciler detect and backfill outcome with clear source and timestamp |
+| AT-15 | Attempt to edit old definition or use unapproved purpose | Blocked; history remains unrewritten |
+| AT-16 | Inject test transfer lacking decision link | Scheduled reconciliation catches it; alerts within 5 minutes of detection |
+| AT-17 | Client baggage carries privileged purpose and sensitive data | Ignored for authorization; forbidden metadata blocked from egress |
+| AT-18 | Audit user queries another tenant or service self-grants | Denied with administrative access evidence |
+| AT-19 | Restore pre-revocation snapshot and replay events | Flows locked until reconciled; grants stay dead and events un-double-counted |
+| AT-20 | Advance past 90-day audit retention mark | Expiry handled per policy; no raw payloads kept and no referenced definitions lost |
 
-Ca kiểm thử cần quan sát cả side effect: database, artifact, queue và cổng chuyển giao. Một API trả lỗi không chứng minh chưa có dữ liệu đi ra. Dùng dữ liệu giả và bên nhận kiểm thử để tạo bằng chứng an toàn.
+Tests must observe actual side effects across databases, artifacts, queues, and transfer gates. An API returning an error does not prove zero data escaped. Use synthetic data and test recipients for safe evidence.
 
-## 14. Vận hành, bảo vệ metadata và phục hồi
+## 14. Operations, Metadata Protection, and Recovery
 
-### 14.1. Chỉ số phù hợp
+### 14.1. Appropriate Metrics
 
-| Chỉ số | Diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| Luồng có binding và điểm kiểm soát / tổng luồng đã nhận diện | Độ bao phủ thiết kế trong phạm vi, cần phát hiện luồng mới |
-| Hoạt động quan sát được liên kết quyết định hợp lệ / tổng hoạt động tại cổng | Độ bao phủ bằng chứng, kiểm tra thêm scope và thời điểm |
-| Artifact có lineage kiểm chứng được / tổng artifact phát hành | Khả năng truy nguồn đầu ra |
-| Số gap theo loại và tuổi gap | Phân biệt event trễ, thiếu quyết định, mismatch và đường đi vòng |
-| Khoảng cách giữa các lần đối soát thành công | So với mốc 15 phút; lỗi job đối soát cũng cần cảnh báo |
-| Thời gian từ phát hiện tới cảnh báo | So với 5 phút, không thay cho chỉ số thời gian phát hiện |
-| Hoạt động mới dùng revision đã thu hồi | Phải bằng 0 theo điểm quyết định được đặc tả |
+| Flows with bindings and checkpoints / total identified flows | In-scope design coverage; supplement with new-flow discovery |
+| Observed activities linked to valid decisions / total gate activities | Evidence coverage; check scope and timing too |
+| Artifacts with verifiable lineage / total released artifacts | Output provenance traceability |
+| Gap count by type and age | Distinguishes late events, missing decisions, mismatches, and bypasses |
+| Interval between successful reconciliations | Compared to 15-minute target; reconciler failures must also alert |
+| Time from detection to alert | Compared to 5 minutes; does not substitute for detection latency |
+| New activities using revoked revisions | Must be 0 at specified decision boundaries |
 
-Không dùng `activity_id`, mã người học hoặc transfer reference làm label metric không giới hạn. Có thể tạo cardinality lớn và đưa metadata nhạy cảm tới hệ thống giám sát. Truy vấn chi tiết nằm ở kho có phân quyền; metric chỉ tổng hợp theo chiều đã duyệt.
+Never use `activity_id`, learner IDs, or transfer references as unbounded metric labels. They create high cardinality and leak sensitive metadata into monitoring systems. Granular queries belong in access-controlled stores; metrics aggregate strictly along approved dimensions.
 
-### 14.2. Hạn chế sự theo dõi do chính cơ chế tracking tạo ra
+### 14.2. Limiting Tracking Created by the Tracking Mechanism Itself
 
-Mục đích của ledger là kiểm chứng việc sử dụng dữ liệu trong phạm vi, không tạo hồ sơ toàn bộ hành vi người học. Chỉ thu metadata cần thiết, tránh suy diễn mới từ lịch sử theo dõi và giới hạn người được nối mã tham chiếu với cá nhân.
+The ledger's purpose is verifying in-scope data usage, not profiling every learner behavior. Collect only needed metadata, avoid new inferences from tracking history, and restrict who can resolve opaque references to individuals.
 
-Tra cứu ledger cũng là hoạt động truy cập dữ liệu. Cần xác định mục đích, phạm vi tenant, vai trò, lịch giữ và bằng chứng truy cập. Cơ chế chống sửa đổi hỗ trợ tính toàn vẹn nhưng không cho phép lưu vô hạn hoặc đọc tùy ý.
+Querying the ledger is itself data access. Specify purpose, tenant scope, roles, retention schedule, and access evidence. Tamper resistance protects integrity without justifying indefinite storage or unrestricted reading.
 
-### 14.3. Phục hồi và xử lý sai lệch
+### 14.3. Recovery and Discrepancy Handling
 
-Trước mở lại sau phục hồi, cần đối soát catalog và lịch sử tham chiếu, grant hiện hành, lựa chọn khi áp dụng, công việc đang chờ, artifact và trạng thái chuyển giao.
+Before reopening post-recovery, reconcile catalogs and referenced history, live grants, choices where applicable, pending jobs, artifacts, and transfer statuses.
 
-Nếu không có nguồn hiện hành đáng tin, giữ khóa hoạt động tương ứng. Khi phát hiện gap, không tự viết event giả để làm khớp số liệu. Bản ghi bổ sung phải thể hiện nguồn phục dựng, thời điểm bổ sung, điều còn chưa biết và người hoặc hệ thống thực hiện.
+Without a trusted live source, keep affected activities locked. When gaps surface, never fabricate fake events to balance numbers. Backfilled records must state reconstruction source, insertion time, remaining unknowns, and acting person or system.
 
-Với đường đi vòng, chặn quyền hoặc đường xuất liên quan trước, rồi sửa kiến trúc và kiểm thử lại. Chỉ thêm một log sau sự cố không bảo đảm lần sau hoạt động sẽ được kiểm soát.
+For bypass paths, block the permissions or export route first, then fix architecture and re-test. Adding a log line post-incident never guarantees future control.
 
-## 15. Lỗi thường gặp và bài tập vận dụng
+## 15. Common Mistakes and Practice Exercise
 
-### 15.1. Các lỗi cần tránh
+### 15.1. Mistakes to Avoid
 
-| Lỗi | Vì sao không đáp ứng | Cách sửa |
+| Mistake | Why It Fails | Fix |
 | --- | --- | --- |
-| Dùng chuỗi purpose tự do trong request | Người gọi tự khai lý do có quyền rộng hơn | ID có catalog, binding và xác minh máy chủ |
-| Có nhãn là coi được phép | Nhãn không kiểm tra quyền hiện hành | Kiểm tra grant, workflow, scope và điều kiện |
-| Sao chép context xuống mọi service | Audience và phạm vi có thể không phù hợp | Xác minh hoặc cấp context con với scope tương ứng |
-| Dùng trace có sampling làm ledger | Có thể thiếu hoạt động bắt buộc theo dõi | Audit riêng với chính sách bền vững và đối soát |
-| Dùng log `ALLOW` đếm số hoạt động thành công | Nhầm quyết định với thực thi | Sự kiện kết quả và nguồn quan sát độc lập |
-| Sửa mục đích cũ cho phù hợp hiện tại | Không giải thích được lịch sử thực tế | Phiên bản bất biến, hiệu lực và thay đổi rõ |
-| Một nhãn cho batch trộn điều kiện | Che dữ liệu không đủ điều kiện | Manifest và kiểm tra đúng độ hạt |
-| Giữ toàn payload để dễ audit | Tạo thêm kho dữ liệu nhạy cảm | Tham chiếu tối thiểu và quyền tra cứu |
-| Bổ sung event giả khi đối soát thiếu | Làm mất tính trung thực của bằng chứng | Trạng thái chưa biết và bản phục dựng có nguồn |
-| Chỉ phục hồi dữ liệu và mở worker | Grant, lựa chọn và transfer có thể bị lùi | Khóa, đối soát trạng thái hiện hành trước thực thi |
+| Free-text purpose strings in requests | Callers self-declare broader privileges | Cataloged IDs, bindings, and server verification |
+| Treating a label as authorization | Labels skip live permission checks | Check grants, workflows, scope, and preconditions |
+| Forwarding context verbatim downstream | Audience and scope may mismatch | Verify or mint child contexts with exact scope |
+| Using sampled traces as the ledger | Mandatory tracked activities can drop | Separate audit with durability and reconciliation rules |
+| Counting `ALLOW` logs as successes | Confuses decisions with execution | Outcome events and independent gate observers |
+| Editing old purposes to fit current use | Destroys historical explainability | Immutable versions, effective dates, explicit changes |
+| One tag for mixed-condition batches | Masks ineligible records | Manifests and checks at proper granularity |
+| Keeping full payloads for easy audits | Creates shadow sensitive store | Minimal references and restricted lookup ACLs |
+| Inserting fake events for gaps | Corrupts evidence integrity | Unknown states and sourced reconstruction records |
+| Restoring data and opening workers immediately | Grants, choices, and transfers may roll back | Lock and reconcile live state before execution |
 
-### 15.2. Bài tập
+### 15.2. Exercise
 
-Một pipeline đọc tiến độ học tập để tạo báo cáo tuần. Nhóm khác muốn dùng cùng dataset để gửi gợi ý khóa học qua nhà cung cấp bên ngoài. Hệ thống hiện chỉ có field `purpose=analytics` ở đầu file và một trace cho mỗi lần chạy; trace được lấy mẫu.
+A pipeline reads learning progress for weekly reports. Another team wants to use the same dataset to send course recommendations via an external vendor. The system currently only carries `purpose=analytics` in file headers and one sampled trace per run.
 
-Hãy xây dựng:
+Design:
 
-1. Danh mục mục đích và workflow binding cho hai hoạt động, nêu rõ dữ liệu và đầu ra ngoài phạm vi.
-2. Mô hình ID cho activity, attempt, decision, manifest, artifact và transfer.
-3. Năm yêu cầu có mã, bao phủ context đáng tin, quyền hiện hành, lineage, bằng chứng bền vững và chuyển giao.
-4. Luồng thu hồi cho một nhóm người học khi job đang chờ hoặc đang retry.
-5. Các ca nghiệm thu cho giả mạo purpose, mất metadata, batch trộn điều kiện, timeout bên nhận và phục hồi snapshot.
-6. Một truy vấn hoặc quy tắc đối soát tìm transfer thiếu quyết định mà không dựa duy nhất vào log ứng dụng.
+1. Purpose catalog and workflow bindings for both activities, specifying out-of-scope data and outputs.
+2. ID model covering activity, attempt, decision, manifest, artifact, and transfer.
+3. Five tagged requirements covering trusted context, live permissions, lineage, durable evidence, and transfers.
+4. Revocation flow for a learner cohort while jobs are queued or retrying.
+5. Acceptance tests for purpose spoofing, dropped metadata, mixed-condition batches, recipient timeouts, and snapshot restores.
+6. A query or reconciliation rule detecting transfers lacking decisions without relying solely on app logs.
 
-Gợi ý tự kiểm tra: theo dõi tốt phải giải thích được cả quyết định và hoạt động thực tế, nêu điều chưa biết, và phát hiện được khoảng trống trong phạm vi đã xác định. Mỗi lời khẳng định cần gắn với nguồn có thẩm quyền, điểm thực thi và bằng chứng phù hợp.
+Self-check hint: good tracking explains both decisions and actual operations, surfaces unknowns, and catches gaps within defined scope. Every claim must bind to an authoritative source, enforcement point, and appropriate evidence.

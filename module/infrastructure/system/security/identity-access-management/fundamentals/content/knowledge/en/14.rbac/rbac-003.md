@@ -1,29 +1,29 @@
-# Permission assignment — Gán quyền cho vai trò trong RBAC
+# Permission assignment — Assigning permissions to roles in RBAC
 
-## 1. Permission assignment nằm ở đâu trong RBAC?
+## 1. Where does permission assignment sit in RBAC?
 
-Trong Role-Based Access Control, hệ thống tổ chức quyền truy cập thông qua vai trò. Một người dùng được gán vai trò phù hợp với công việc; vai trò chứa những quyền cần thiết để thực hiện công việc đó. **Permission assignment** là quan hệ gán permission cho role: một vai trò được phép thực hiện những thao tác nào trên những loại tài nguyên nào.
+In Role-Based Access Control, systems organize access permissions through roles. A user is assigned roles matching their job; roles contain the permissions needed to carry out that job. **Permission assignment** is the relationship assigning permissions to a role: which operations on which resource types a role is allowed to perform.
 
-Ví dụ, nền tảng học tập có vai trò `COURSE_EDITOR`. Vai trò này có thể được gán `course.read` và `course.update`, nhưng chưa có `course.publish`. Việc một người được gán `COURSE_EDITOR` không tự tạo quyền phát hành nếu permission phát hành chưa nằm trong tập quyền hiệu lực của vai trò ấy.
+For example, a learning platform has a `COURSE_EDITOR` role. This role might be assigned `course.read` and `course.update`, but not yet `course.publish`. Being assigned `COURSE_EDITOR` does not create publishing rights if the publish permission is not in that role's effective permission set.
 
-Có hai quan hệ cần phân biệt ngay từ đầu:
+Two relationships must be distinguished from the outset:
 
-| Quan hệ | Câu hỏi | Ví dụ |
+| Relationship | Question | Example |
 | --- | --- | --- |
-| User assignment, thường viết UA | Ai được gán vai trò nào? | Lan được gán `COURSE_EDITOR` |
-| Permission assignment, thường viết PA | Vai trò được gán quyền nào? | `COURSE_EDITOR` có `course.update` |
+| User assignment, often written UA | Who is assigned which role? | Lan is assigned `COURSE_EDITOR` |
+| Permission assignment, often written PA | Which permissions are assigned to a role? | `COURSE_EDITOR` has `course.update` |
 
-Sửa UA thường thay đổi quyền của một hoặc một nhóm chủ thể được gán. Sửa PA thay đổi nội dung của vai trò và có thể ảnh hưởng đến mọi chủ thể đang sử dụng vai trò ấy, kể cả qua quan hệ kế thừa. Vì vậy, thêm một permission vào role là một thay đổi chính sách truy cập, không chỉ là thêm một dòng cấu hình.
+Modifying UA typically changes the permissions of one or a group of assigned subjects. Modifying PA alters the content of the role and can affect every subject using that role, including through inheritance. Thus, adding a permission to a role is an access policy change, not just adding a configuration line.
 
-NIST mô tả RBAC theo các thành phần người dùng, vai trò, permission, quan hệ gán và vai trò được kích hoạt trong session. Trong mô hình RBAC thuần, người dùng nhận quyền thông qua vai trò. Các điều kiện bổ sung có thể tiếp tục giới hạn truy cập. Tham khảo [NIST — Role Based Access Control FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs).
+NIST describes RBAC in terms of users, roles, permissions, assignment relationships, and roles activated in a session. In pure RBAC, users receive permissions through roles. Additional conditions may further restrict access. Reference: [NIST — Role Based Access Control FAQs](https://csrc.nist.gov/projects/role-based-access-control/faqs).
 
-Bài học tập trung vào cách thiết kế và quản lý PA trong một hệ thống IAM: định nghĩa permission, ghép permission với role, tính quyền hiệu lực, kiểm soát việc thay đổi và đưa kết quả đến nơi thực thi. Việc gán người dùng vào role chỉ được nhắc đến khi cần giải thích tác động của PA.
+This lesson focuses on designing and managing PA in an IAM system: defining permissions, pairing permissions with roles, computing effective permissions, controlling changes, and delivering results to enforcement points. User-to-role assignment is mentioned only when needed to explain PA's impact.
 
-## 2. Permission là một quyền có nghĩa nghiệp vụ rõ ràng
+## 2. A permission is an entitlement with clear business meaning
 
-### 2.1. Permission thường kết hợp thao tác và tài nguyên
+### 2.1. Permissions typically combine an action and a resource
 
-Một permission cho phép thực hiện một thao tác đối với một đối tượng hoặc một loại đối tượng. Ứng dụng có thể đặt tên:
+A permission allows performing an operation on an object or object type. An application might name them:
 
 ```text
 course.read
@@ -34,35 +34,35 @@ enrollment.manage
 role.permissions.manage
 ```
 
-Chuỗi ký tự chỉ là cách định danh do ứng dụng chọn. Dấu chấm, dấu hai chấm hoặc chữ hoa không tự tạo semantics phân quyền. Hai hệ thống có cùng permission tên `course.read` vẫn có thể áp dụng phạm vi khác nhau; mỗi hệ thống phải định nghĩa ý nghĩa của catalog quyền của mình.
+The character string is merely an identifier chosen by the application. Dots, colons, or uppercase letters do not create authorization semantics on their own. Two systems with a permission named `course.read` can still apply different scopes; each system must define the meaning of its permission catalog.
 
-Một mục catalog nên trả lời được:
+A catalog entry should answer:
 
-- Permission cho phép hành động gì và những hành động nào không nằm trong đó?
-- Tài nguyên là một đối tượng cụ thể, một loại đối tượng hay một phạm vi đã được tham số hóa?
-- Có dữ liệu nhạy cảm, tác dụng phụ hoặc khả năng mở rộng quyền đi kèm không?
-- Những endpoint, phương thức service hoặc tác vụ nào thực thi permission này?
-- Ai chịu trách nhiệm phê duyệt thay đổi ý nghĩa của permission?
+- What action does the permission allow, and which actions are excluded?
+- Is the resource a specific object, an object type, or a parameterized scope?
+- Are sensitive data, side effects, or privilege-expansion capabilities involved?
+- Which endpoints, service methods, or jobs enforce this permission?
+- Who is responsible for approving changes to the permission's meaning?
 
-Ví dụ, `course.update` có thể cho sửa bản nháp nhưng không cho phát hành, xóa khóa học hoặc thay người sở hữu. Nếu API cập nhật entity nhận cả những trường ấy mà không kiểm tra riêng, việc phân chia permission trên giấy chưa bảo vệ được hệ thống.
+For instance, `course.update` might allow editing a draft without allowing publishing, deleting the course, or changing the owner. If an entity update API accepts those fields without checking separately, splitting permissions on paper does not protect the system.
 
-### 2.2. Tránh permission quá rộng hoặc quá vụn
+### 2.2. Avoid overly broad or overly granular permissions
 
-Permission `manage.everything` khó gắn với nguyên tắc ít quyền nhất vì không thể phân biệt nhiệm vụ biên tập và vận hành. Ngược lại, tạo một permission cho từng nút giao diện có thể làm catalog tăng nhanh nhưng vẫn không phản ánh đúng hành động nghiệp vụ.
+A permission like `manage.everything` is hard to align with the least privilege principle because editorial and operational duties cannot be separated. Conversely, creating a permission for every UI button can bloat the catalog without accurately reflecting business actions.
 
-Một chức năng có thể có nhiều đường vào: giao diện, REST API, batch job và thông điệp nội bộ. Nếu tất cả thực hiện cùng một hành động phát hành khóa học thì nên có một semantics quyền nhất quán, thay vì mỗi màn hình tự đặt một quyền không liên quan.
+A feature may have multiple entry points: UI, REST API, batch jobs, and internal messages. If they all perform the same course-publishing action, there should be consistent permission semantics rather than each screen inventing an unrelated permission.
 
-Các biến thể như `course.read.summary` và `course.read.sensitive` có ích khi hai mức dữ liệu thực sự khác nhau và cần quản lý riêng. Không nên chia nhỏ chỉ vì hai DTO có tên khác nhau.
+Variants like `course.read.summary` and `course.read.sensitive` are useful when two data tiers genuinely differ and need separate management. Do not split permissions just because two DTOs have different names.
 
-### 2.3. Permission không tự tạo quan hệ bao hàm
+### 2.3. Permissions do not imply containment on their own
 
-Trong catalog minh họa, `course.publish` không tự bao gồm `course.read`; `course.update` không tự bao gồm `course.delete`. Nếu nghiệp vụ yêu cầu các quyền đi cùng nhau, hãy gán rõ hoặc định nghĩa quy tắc suy diễn có chủ đích.
+In the illustrative catalog, `course.publish` does not automatically include `course.read`; `course.update` does not automatically include `course.delete`. If business logic requires permissions to go together, assign them explicitly or define intentional inference rules.
 
-Tương tự, chuỗi `course.*` chỉ hoạt động nếu policy engine đã định nghĩa wildcard và cách đối chiếu. Một phép so sánh chuỗi chính xác sẽ không hiểu nó là mọi quyền khóa học. Wildcard còn có thể vô tình bao gồm permission nhạy cảm được thêm trong tương lai, nên cần xem xét tác động khi catalog thay đổi.
+Similarly, a string `course.*` only works if the policy engine defines wildcards and matching semantics. An exact string comparison will not treat it as all course permissions. Wildcards can also accidentally cover sensitive permissions added in the future, so catalog changes require impact review.
 
-## 3. Biểu diễn quan hệ PA và quyền hiệu lực
+## 3. Representing the PA relation and effective permissions
 
-Gọi `U` là tập người dùng, `R` là tập vai trò và `P` là tập permission. Một cách ký hiệu quan hệ là:
+Let `U` be the set of users, `R` the set of roles, and `P` the set of permissions. One way to write the relations is:
 
 ```text
 UA ⊆ U × R
@@ -72,107 +72,107 @@ PA ⊆ P × R
 (course.update, COURSE_EDITOR) ∈ PA
 ```
 
-Thứ tự phần tử trong PA ở đây là `(permission, role)`. Khi thiết kế database hoặc API, có thể dùng thứ tự cột khác, miễn mô hình và cách diễn giải nhất quán.
+The element order in PA here is `(permission, role)`. In database or API design, column order may differ as long as the model and interpretation remain consistent.
 
-Với một session `s`, giả sử `ActiveRoles(s)` đã được xác minh là tập vai trò mà người dùng được phép kích hoạt. Trong mô hình không có hierarchy:
+For a session `s`, suppose `ActiveRoles(s)` has been verified as the set of roles the user is authorized to activate. In a model without hierarchy:
 
 ```text
 DirectPermissions(r) = { p ∈ P | (p, r) ∈ PA }
 
-SessionPermissions(s) = hợp DirectPermissions(r)
-                        với mọi r ∈ ActiveRoles(s)
+SessionPermissions(s) = union of DirectPermissions(r)
+                        for all r ∈ ActiveRoles(s)
 ```
 
-Ví dụ:
+For example:
 
 ```text
 COURSE_EDITOR:   {course.read, course.update}
 COURSE_REVIEWER: {course.read, course.publish}
 
-Nếu cả hai role đang active:
+If both roles are active:
     {course.read, course.update, course.publish}
 ```
 
-Phép hợp loại bỏ phần tử trùng. Việc hai role cùng cấp `course.read` không làm quyền mạnh gấp đôi. Tuy nhiên, hai đường cấp khác nhau ảnh hưởng đến thu hồi: bỏ permission khỏi một role chưa chắc loại được quyền hiệu lực nếu role khác vẫn cấp.
+Set union eliminates duplicates. Having two roles grant `course.read` does not double the strength of that permission. However, two distinct grant paths affect revocation: removing a permission from one role may not remove effective access if another role still grants it.
 
-Không nên mặc định mọi role được gán đều active trong mọi request. Một hệ thống có thể kích hoạt tự động toàn bộ role đủ điều kiện; hệ thống khác yêu cầu chọn hoặc kích hoạt role theo session. Cần xác định semantics của triển khai, đặc biệt với đặc quyền tạm thời.
+Do not assume every assigned role is active on every request. One system might auto-activate all eligible roles; another requires selecting or activating roles per session. Implementation semantics must be defined, especially for temporary privileges.
 
-Có permission trong tập hiệu lực cũng chưa đủ để bảo đảm một request được phép. Quyết định cuối còn có thể yêu cầu đúng tenant, đúng tài nguyên, trạng thái nghiệp vụ hợp lệ và các ràng buộc tách nhiệm vụ.
+Having a permission in the effective set is also not enough to guarantee a request is permitted. The final decision may still require the right tenant, right resource, valid business state, and separation-of-duties constraints.
 
-## 4. Thiết kế ma trận role–permission
+## 4. Designing a role–permission matrix
 
-Một ma trận minh họa cho nền tảng học tập:
+An illustrative matrix for a learning platform:
 
 | Permission | COURSE_VIEWER | COURSE_EDITOR | COURSE_REVIEWER | ENROLLMENT_OPERATOR |
 | --- | --- | --- | --- | --- |
-| `course.read` | Có | Có | Có | Có |
-| `course.update` | Không | Có | Không | Không |
-| `course.publish` | Không | Không | Có | Không |
-| `enrollment.read` | Không | Không | Không | Có |
-| `enrollment.manage` | Không | Không | Không | Có |
+| `course.read` | Yes | Yes | Yes | Yes |
+| `course.update` | No | Yes | No | No |
+| `course.publish` | No | No | Yes | No |
+| `enrollment.read` | No | No | No | Yes |
+| `enrollment.manage` | No | No | No | Yes |
 
-Đây là lựa chọn chính sách của ví dụ, không phải bộ role chuẩn cho mọi nền tảng. Ma trận mô tả gán trực tiếp, chưa có kế thừa. Các quyền trong bảng vẫn phải được giới hạn theo phạm vi mà role được gán và điều kiện tài nguyên của ứng dụng.
+This is an example policy choice, not a standard role set for every platform. The matrix describes direct assignments, with no inheritance. Permissions in the table must still be constrained by the scope to which the role is assigned and application resource conditions.
 
-Để xây dựng ma trận, bắt đầu từ nhiệm vụ: người biên tập cần sửa bản nháp, người duyệt cần quyết định phát hành, người vận hành ghi danh cần xử lý đăng ký. Sau đó ánh xạ nhiệm vụ vào permission nhỏ nhất đủ dùng. Tránh sao chép toàn bộ quyền của một tài khoản quản trị rồi xóa dần bằng suy đoán.
+To build the matrix, start from duties: editors need to modify drafts, reviewers decide publication, enrollment operators handle registrations. Then map duties to the smallest sufficient permission set. Avoid copying all permissions from an administrative account and deleting items by guesswork.
 
-Các permission quản lý IAM như gán role, sửa PA, tạo credential hoặc thay cấu hình liên kết danh tính cần được phân tích riêng. Chúng có thể tạo ra quyền gián tiếp lớn hơn những gì tên chức năng thể hiện.
+IAM administration permissions such as assigning roles, editing PA, creating credentials, or altering identity federation config must be analyzed separately. They can create indirect privileges far larger than what the feature name suggests.
 
-Việc tách `COURSE_EDITOR` và `COURSE_REVIEWER` chưa tự bảo đảm một người không thể tự phát hành nội dung mình soạn. Nếu người đó được gán cả hai role, policy còn cần ràng buộc ở mức gán, kích hoạt hoặc giao dịch, tùy yêu cầu tách nhiệm vụ của sản phẩm.
+Separating `COURSE_EDITOR` and `COURSE_REVIEWER` does not by itself guarantee one person cannot self-publish content they authored. If that person holds both roles, policy still needs constraints at assignment, activation, or transaction level depending on the product's separation-of-duties requirements.
 
-## 5. Hierarchy làm PA lan truyền như thế nào?
+## 5. How does hierarchy propagate PA?
 
-Giả sử `SENIOR_EDITOR` kế thừa quyền từ `COURSE_EDITOR`. Trong quy ước của bài, role cấp cao nhận quyền của role cấp thấp:
+Suppose `SENIOR_EDITOR` inherits permissions from `COURSE_EDITOR`. Under this lesson's convention, a senior role receives permissions of a junior role:
 
 ```mermaid
 flowchart BT
-    V[COURSE_VIEWER: course.read] -->|truyền quyền lên| E[COURSE_EDITOR: thêm course.update]
-    E -->|truyền quyền lên| S[SENIOR_EDITOR: thêm course.archive]
+    V[COURSE_VIEWER: course.read] -->|propagates permissions up| E[COURSE_EDITOR: adds course.update]
+    E -->|propagates permissions up| S[SENIOR_EDITOR: adds course.archive]
 ```
 
-Khi đó, quyền hiệu lực của `SENIOR_EDITOR` gồm quyền của chính nó và các role thấp hơn có thể đi tới qua quan hệ kế thừa. Không nên suy luận chiều kế thừa từ tên bảng `parent` hoặc chiều mũi tên nếu chưa đọc quy ước của hệ thống.
+Then `SENIOR_EDITOR`'s effective permissions consist of its own plus those of lower roles reachable through inheritance. Do not infer inheritance direction from a `parent` table name or arrow direction without reading the system's convention.
 
-Một thay đổi PA ở `COURSE_VIEWER` có thể ảnh hưởng đến người dùng `COURSE_EDITOR` và `SENIOR_EDITOR`, dù không sửa quan hệ gán của hai role này. Trước khi thêm quyền nhạy cảm vào một role được kế thừa rộng, cần xem toàn bộ role nhận quyền và các chủ thể liên quan.
+A PA change on `COURSE_VIEWER` can affect `COURSE_EDITOR` and `SENIOR_EDITOR` users even without editing their role assignments. Before adding a sensitive permission to a widely inherited role, inspect all inheriting roles and affected subjects.
 
-Hierarchy nên phản ánh khả năng kế thừa quyền được thiết kế, không tự sao chép cây chức danh tổ chức. Trưởng bộ phận không nhất thiết cần mọi quyền thao tác của từng nhân viên; có thể chỉ cần permission giám sát riêng.
+Hierarchies should reflect designed permission inheritance rather than copying an organizational title tree. A department head does not necessarily need every operational permission of every employee; dedicated oversight permissions may suffice.
 
-Khi thu hồi `course.update` khỏi một role, cần kiểm tra permission đó có còn được cấp trực tiếp hoặc qua một nhánh hierarchy khác hay không. Với mô hình nhiều đường kế thừa, xóa một cạnh chưa chắc xóa được quyền hiệu lực.
+When revoking `course.update` from a role, check whether the permission is still granted directly or through another branch of the hierarchy. In models with multiple inheritance paths, deleting one edge does not guarantee removing effective permission.
 
-## 6. Gắn permission với tenant và tài nguyên
+## 6. Binding permissions to tenants and resources
 
-### 6.1. Role có tên giống nhau không đồng nghĩa cùng phạm vi
+### 6.1. Identically named roles do not mean the same scope
 
-Một ứng dụng đa tenant có thể có `COURSE_EDITOR` ở tenant A và tenant B. Người được gán role của tenant A không tự được sửa khóa học thuộc tenant B.
+A multi-tenant application may have `COURSE_EDITOR` in tenant A and tenant B. Someone assigned the role in tenant A does not automatically get to edit courses belonging to tenant B.
 
-Có thể biểu diễn phạm vi bằng role riêng theo tenant, một role template kết hợp scoped binding hoặc một mô hình policy khác. Đây là lựa chọn triển khai, không phải một cấu trúc duy nhất mà RBAC bắt buộc. Dù chọn cách nào, quyết định cuối phải giữ được mối liên hệ giữa chủ thể, role và phạm vi tài nguyên.
+Scope can be represented by tenant-specific roles, a role template combined with scoped bindings, or another policy model. These are implementation choices, not a single structure mandated by RBAC. Whichever approach is chosen, the final decision must preserve the link between subject, role, and resource scope.
 
-Sai lầm nguy hiểm là làm phẳng mọi binding thành một tập authority toàn cục rồi mất thông tin tenant. Nếu một actor có `course.update` tại A, câu kiểm tra “có chuỗi `course.update`” không đủ để cho sửa khóa học tại B.
+A dangerous mistake is flattening all bindings into a global authority set and losing tenant information. If an actor has `course.update` in A, checking "has string `course.update`" is insufficient to allow editing a course in B.
 
-### 6.2. Phạm vi trong tenant cũng cần rõ
+### 6.2. Scope within a tenant must also be clear
 
-Một giảng viên có thể chỉ được sửa các khóa học được phân công. Có role hợp lệ trong đúng tenant mới là điều kiện chức năng; quan hệ với khóa học là điều kiện đối tượng.
+An instructor might only be allowed to edit assigned courses. Having a valid role in the right tenant is only a functional condition; the relationship to the course is an object-level condition.
 
-Ví dụ quyết định:
+Decision example:
 
 ```text
-ALLOW update course nếu:
-    actor đang hoạt động
-    AND có course.update qua role được phép active trong tenant này
-    AND course thuộc đúng tenant đó
-    AND actor có quan hệ phân công được policy chấp nhận
-    AND trạng thái course cho phép cập nhật
+ALLOW update course if:
+    actor is active
+    AND has course.update via a role allowed active in this tenant
+    AND course belongs to that exact tenant
+    AND actor has an assignment relation accepted by policy
+    AND course state permits updating
 ```
 
-Chủ sở hữu tài nguyên, phạm vi nhóm và trạng thái đối tượng phải đến từ nguồn server phù hợp. Một trường `tenantId` hoặc `ownerId` do client gửi có thể dùng làm đầu vào tra cứu, nhưng chưa phải bằng chứng quyền.
+Resource owner, group scope, and object state must come from appropriate server sources. A client-sent `tenantId` or `ownerId` field can serve as a lookup input, not proof of permission.
 
-### 6.3. Workload cũng nhận permission theo nhiệm vụ
+### 6.3. Workloads also receive permissions by duty
 
-Service phát thông báo có thể dùng role chỉ chứa permission đọc dữ liệu thông báo cần thiết. Nó không cần role vận hành ghi danh chỉ vì cùng gọi một database.
+A notification delivery service can use a role containing only the permission to read needed notification data. It does not need enrollment operations roles merely because it queries the same database.
 
-Danh tính workload và thời hạn credential hỗ trợ xác minh bên gọi, nhưng không làm permission quá rộng trở nên phù hợp. PA cho workload cần được rà soát giống PA cho role của người dùng, gồm cả đường cấp quyền gián tiếp như truy cập secret hoặc quyền tự tạo credential mới.
+Workload identities and credential lifetimes help verify the caller, but do not make overly broad permissions appropriate. PA for workloads must be reviewed like PA for user roles, including indirect privilege paths like accessing secrets or creating new credentials.
 
-## 7. Mô hình dữ liệu PA tối giản
+## 7. Minimal PA data model
 
-Một schema quan hệ minh họa có thể tách catalog permission và quan hệ gán cho role. Đoạn DDL dưới đây dùng kiểu dữ liệu thông dụng; cần điều chỉnh theo hệ quản trị được chọn:
+An illustrative relational schema can separate the permission catalog and role-grant relationships. The DDL below uses common data types and should be adapted to the chosen DBMS:
 
 ```sql
 CREATE TABLE iam_permission (
@@ -200,17 +200,17 @@ CREATE TABLE iam_role_permission (
 );
 ```
 
-Catalog trong ví dụ dùng chung toàn ứng dụng; role và PA được tách theo tenant. Khóa ghép giúp một dòng PA tham chiếu đúng role của đúng tenant. Khóa ngoại kiểm tra tính toàn vẹn dữ liệu, không xác minh người đang gửi lệnh SQL có thẩm quyền cấp permission đó.
+In this example, the catalog is shared application-wide while roles and PA are partitioned by tenant. The composite key ensures a PA row references the right role of the right tenant. Foreign keys enforce data integrity; they do not verify whether the entity issuing the SQL statement is authorized to grant that permission.
 
-Khóa chính ngăn gán trùng cùng permission cho cùng role trong cùng tenant. Nó không ngăn một role nhận tập permission nguy hiểm hoặc nhận quyền ngoài thẩm quyền của người quản trị. Những điều kiện ấy thuộc quy trình và policy quản lý quyền.
+Primary keys prevent duplicate grants of the same permission to the same role in the same tenant. They do not prevent a role from receiving a dangerous permission set or receiving permissions outside an administrator's authority. Those conditions belong to permission governance workflows and policies.
 
-Schema chưa chứa UA, hierarchy, session, phê duyệt, thời hạn hoặc audit. Không được suy ra rằng ba bảng đã biểu diễn đầy đủ IAM. Nếu có quyền tạm thời, cần xác định nó gắn với PA, với user-role binding hay với trạng thái kích hoạt; mỗi lựa chọn có tác động khác nhau.
+The schema does not yet include UA, hierarchy, sessions, approvals, expirations, or audits. Do not infer that three tables represent full IAM. If temporary permissions exist, determine whether they attach to PA, user-role bindings, or activation state; each choice has different consequences.
 
-Đặc biệt, cấp PA tạm thời cho một role dùng chung có thể mở quyền cho toàn bộ người đang dùng role trong khoảng thời gian ấy. Nếu chỉ một nhân viên cần đặc quyền trong 30 phút, thường phải xem xét binding hoặc cơ chế kích hoạt cho chính nhân viên đó thay vì sửa một role phổ biến.
+In particular, granting a temporary PA to a shared role opens that permission to everyone using the role during that window. If only one employee needs a privilege for 30 minutes, usually the binding or activation mechanism for that specific employee should be considered instead of modifying a common role.
 
-## 8. Ví dụ Java: kiểm tra permission qua role có phạm vi
+## 8. Java example: checking permissions through scoped roles
 
-Ví dụ sau dùng Java 17 trở lên để minh họa bước kiểm tra permission chức năng. Các binding đã được server nạp cho request hiện tại, xác minh còn hợp lệ và xác định trạng thái active. Nếu triển khai có hierarchy, tầng nạp dữ liệu đã mở rộng permission theo đúng phiên bản hierarchy và PA.
+The following example uses Java 17 or later to illustrate functional permission checking. Bindings are already loaded by the server for the current request, verified as valid, and have active state determined. If the implementation has hierarchy, the data-loading layer has already expanded permissions according to the proper hierarchy and PA version.
 
 ```java
 import java.util.List;
@@ -265,11 +265,11 @@ public final class ScopedRbac {
 }
 ```
 
-Enum là một catalog nhỏ phục vụ minh họa, không phải yêu cầu mọi ứng dụng phải biên dịch permission vào mã nguồn. Hệ thống dùng catalog động có thể dùng ID permission ổn định và kiểm tra ID hợp lệ. Dù chọn enum hay database, vẫn cần quản lý ý nghĩa của permission.
+The enum is a small catalog for illustration, not a requirement that every application compile permissions into source code. Systems with dynamic catalogs can use stable permission IDs and validate IDs. Whether choosing enums or database records, the meaning of permissions still needs governance.
 
-`Set.copyOf` tạo tập permission không thể bị sửa qua collection gốc. Kiểm tra `subjectId` và `tenantId` giữ mối liên hệ giữa binding với actor và phạm vi. Không có binding hợp lệ chứa permission cần thiết thì kết quả là `false`.
+`Set.copyOf` creates a permission set that cannot be mutated through the original collection. Checking `subjectId` and `tenantId` keeps the link between the binding, the actor, and the scope. Without a valid binding containing the required permission, the result is `false`.
 
-Giả sử có các binding server-side:
+Suppose there are server-side bindings:
 
 ```text
 Lan — tenant-A — COURSE_EDITOR — active
@@ -279,157 +279,157 @@ Lan — tenant-B — COURSE_VIEWER — active
     permissions: COURSE_READ
 ```
 
-Khi kiểm tra `COURSE_UPDATE` cho tenant A, kết quả là cho phép ở lớp chức năng. Cùng permission cho tenant B trả về từ chối. Gộp hai tập permission mà bỏ tenant sẽ làm mất sự khác biệt này.
+When checking `COURSE_UPDATE` for tenant A, the result is allow at the functional layer. The same permission for tenant B returns deny. Merging the two permission sets while dropping the tenant erases this distinction.
 
-Đoạn mã không tự xác thực người gọi, truy vấn PA, kiểm tra binding hết hạn, xác minh vai trò active được phép, hay giải quyết mọi ràng buộc SoD. Những công việc đó thuộc các thành phần tạo ngữ cảnh đáng tin cậy. `RoleBinding` là dữ liệu nội bộ; nhận một đối tượng cùng hình dạng từ body rồi đưa thẳng vào hàm sẽ cho phép client tự khai quyền.
+The code does not authenticate the caller, query PA, check expired bindings, verify allowed active roles, or resolve all SoD constraints. Those tasks belong to components that build the trusted context. `RoleBinding` is internal data; accepting an identically shaped object from a request body and passing it straight into this method would let clients self-declare permissions.
 
-Sau khi kiểm tra permission chức năng, service vẫn cần kiểm tra đối tượng. Ví dụ, `COURSE_UPDATE` trong tenant A chưa đủ nếu Lan không được phân công khóa học cụ thể hoặc khóa học đã ở trạng thái không cho sửa.
+After checking functional permission, the service still needs object checks. For instance, `COURSE_UPDATE` in tenant A is insufficient if Lan is not assigned to the specific course or if the course is in a non-editable state.
 
-Hãy lấy tenant của tài nguyên từ kết quả tra cứu đã được kiểm soát. Không kiểm tra permission bằng `tenantId` của request rồi cập nhật một entity được tải riêng bằng ID mà không xác nhận entity thuộc tenant ấy.
+Retrieve the resource's tenant from a controlled lookup result. Do not check permission using the request's `tenantId` and then update an entity loaded solely by ID without confirming the entity belongs to that tenant.
 
-## 9. Ai được thay đổi permission assignment?
+## 9. Who is allowed to change permission assignments?
 
-### 9.1. Sử dụng quyền khác với phân phối quyền
+### 9.1. Using a permission differs from distributing a permission
 
-Một người có `course.publish` không mặc nhiên được thêm permission ấy vào role của người khác. Quyền thực hiện nghiệp vụ và quyền quản lý PA là hai loại thẩm quyền khác nhau.
+Someone holding `course.publish` is not automatically allowed to add that permission to someone else's role. Permission to perform a business operation and permission to manage PA are two distinct authorities.
 
-Ngược lại, có permission tên `role.permissions.manage` cũng không nên mặc nhiên cho phép sửa mọi role và gán mọi permission. Policy quản trị cần xác định người gọi được quản lý tenant nào, role nào và tập permission nào có thể cấp hoặc thu hồi.
+Conversely, holding a permission named `role.permissions.manage` should not automatically allow editing every role and assigning every permission. Administrative policy must specify which tenants, which roles, and which permission sets the caller may grant or revoke.
 
-Một ví dụ phân quyền quản trị:
+An example administrative authorization policy:
 
 ```text
 Tenant role administrator:
-    Được sửa các custom role của chính tenant.
-    Được dùng một catalog permission nghiệp vụ đã phê duyệt.
-    Không được sửa platform role hoặc role bảo vệ cơ chế quản trị IAM.
-    Thay đổi nhạy cảm cần quy trình phê duyệt tương ứng.
+    Allowed to edit custom roles of their own tenant.
+    Allowed to use an approved business permission catalog.
+    Not allowed to edit platform roles or roles protecting IAM governance.
+    Sensitive changes require the corresponding approval workflow.
 ```
 
-Đây là policy quản trị minh họa. Một tổ chức có thể dùng mô hình phân quyền quản trị khác; điểm bắt buộc về thiết kế là phạm vi thẩm quyền phải được xác định và thực thi, không chỉ đặt tên role “admin”.
+This is an illustrative administrative policy. An organization may use a different administrative authorization model; the mandatory design point is that the scope of authority must be defined and enforced, not merely suggested by naming a role "admin."
 
-### 9.2. Tập được cấp lại không nhất thiết là tập đang có
+### 9.2. The grantable set is not necessarily the currently held set
 
-Một quản trị viên được phép quản lý cấu hình của nhóm có thể có một tập `grantablePermissions` riêng. Không nên suy ra máy móc rằng “đang có permission nào thì được cấp permission ấy”, hoặc “được quản lý role thì được cấp toàn bộ catalog”.
+An administrator allowed to manage group configurations may have a separate `grantablePermissions` set. One should not mechanically deduce that "whichever permissions you hold, you can grant" or "if you manage roles, you can grant the whole catalog."
 
-Hai hướng suy luận đều có thể sai. Một nhân viên được quyền xem dữ liệu để xử lý công việc không nhất thiết được phân phối quyền xem ấy. Một người quản trị việc phân quyền có thể được cấp một số quyền nghiệp vụ đã quy định mà bản thân không được dùng để đọc dữ liệu.
+Both lines of reasoning can be wrong. A staff member permitted to view data to do their job should not necessarily be allowed to distribute that view permission. Someone administering access assignments might be allowed to grant specific business permissions that they themselves are not allowed to use to read data.
 
-Policy quản trị cần kiểm tra kết quả của thay đổi. Người quản trị có thể không nhận quyền ngay khi sửa role, nhưng sẽ nhận sau khi tự gán role, thêm mình vào group hoặc kích hoạt một role kế thừa. Chỉ cấm sửa role đang mang tên người gọi không bao phủ đủ các đường tự nâng quyền.
+Administrative policy must inspect the outcome of a change. An administrator might not gain permissions immediately when editing a role, yet gain them afterward by assigning the role to themselves, adding themselves to a group, or activating an inherited role. Merely forbidding editing roles currently assigned to the caller does not cover all self-escalation paths.
 
-### 9.3. Xem cả người nhận gián tiếp
+### 9.3. Consider indirect recipients as well
 
-Trước khi thêm `course.publish` vào `COURSE_EDITOR`, cần xác định:
+Before adding `course.publish` to `COURSE_EDITOR`, determine:
 
-- Role có những thành viên trực tiếp nào, gồm người dùng và workload?
-- Các group hoặc nguồn provisioning nào có thể đưa thêm người vào role?
-- Role cấp cao nào kế thừa permission mới?
-- Có người nào đồng thời nhận các quyền xung đột sau thay đổi không?
-- Token, session hoặc cache nào đang sử dụng snapshot của role?
+- Which direct members does the role have, including users and workloads?
+- Which groups or provisioning sources can bring additional subjects into the role?
+- Which higher-level roles inherit the new permission?
+- Would anyone simultaneously receive conflicting permissions after the change?
+- Which tokens, sessions, or caches are currently using snapshots of the role?
 
-Nếu role đang dùng cho hàng nghìn người, thêm một permission có thể ảnh hưởng hàng nghìn chủ thể. Việc người thao tác chỉ chọn một dòng role trong giao diện không làm phạm vi tác động nhỏ đi.
+If a role is used by thousands of people, adding a single permission can affect thousands of subjects. An operator selecting only one role row in the UI does not make the blast radius small.
 
-## 10. Quy trình thay đổi PA có thể kiểm soát
+## 10. A controllable workflow for changing PA
 
-### 10.1. Mô tả thay đổi bằng chênh lệch
+### 10.1. Describe changes as diffs
 
-Một yêu cầu thay đổi nên nêu role đích, tenant, phiên bản hiện tại, permission thêm và permission bỏ. Ví dụ:
+A change request should state the target role, tenant, current version, permissions added, and permissions removed. For example:
 
 ```text
 Role:             COURSE_EDITOR
 Tenant:           tenant-A
 Expected version: 12
 Add:              course.archive
-Remove:           không có
-Business reason:  biên tập viên cần lưu trữ bản nháp hết hạn
+Remove:           none
+Business reason:  editors need to archive expired drafts
 ```
 
-Không chỉ xem danh sách mới dài bao nhiêu. Cần xem permission mới có tác dụng gì, có mở đường đọc dữ liệu nhạy cảm hoặc quản lý quyền khác không, và hệ thống sẽ thực thi ở những vị trí nào.
+Do not look only at how long the new list is. Examine what the new permission does, whether it opens paths to read sensitive data or manage other permissions, and where the system enforces it.
 
-Nếu dùng phê duyệt, quyết định phê duyệt phải gắn với chính thay đổi được duyệt: tenant, role, phiên bản và tập quyền. Không duyệt một yêu cầu `course.archive` rồi cho áp dụng một request đã bị sửa thành `role.permissions.manage`.
+If approvals are used, the approval decision must bind to the exact approved change: tenant, role, version, and permission set. Do not approve a request for `course.archive` and then apply a request modified to `role.permissions.manage`.
 
-### 10.2. Kiểm tra quyền quản trị và tính toàn vẹn trước khi ghi
+### 10.2. Check admin authority and integrity before writing
 
-Một luồng xử lý có thể gồm:
+A processing flow may include:
 
-1. Xác thực người gọi và nạp ngữ cảnh quản trị từ server.
-2. Xác định role đích trong đúng tenant; kiểm tra role có được phép sửa không.
-3. Kiểm tra các permission tồn tại và nằm trong phạm vi được quản lý.
-4. Tính tập quyền sau thay đổi, kể cả ảnh hưởng hierarchy và ràng buộc cần thiết.
-5. Xác minh phê duyệt nếu policy yêu cầu.
-6. Ghi thay đổi PA và tăng phiên bản trong cùng ranh giới nhất quán đã thiết kế.
-7. Lưu audit và phát tín hiệu để nơi thực thi cập nhật dữ liệu quyền.
+1. Authenticate the caller and load administrative context from the server.
+2. Locate the target role in the right tenant; verify whether the role is modifiable.
+3. Verify permissions exist and fall within the managed scope.
+4. Compute the post-change permission set, including hierarchy impacts and necessary constraints.
+5. Verify approval if required by policy.
+6. Persist the PA change and increment the version within the designed consistency boundary.
+7. Record audit data and emit signals so enforcement points update permission data.
 
-Không trả thành công chỉ vì câu lệnh insert PA chạy được. Thành công quản trị phải có nghĩa thay đổi hợp lệ đã được lưu theo đúng semantics API. Nếu hệ thống áp dụng bất đồng bộ, cần phân biệt trạng thái đã nhận, đã lưu và đã có hiệu lực theo hợp đồng của sản phẩm.
+Do not return success merely because the PA insert statement ran. Administrative success must mean the valid change was stored per API semantics. If the system applies changes asynchronously, distinguish accepted, persisted, and effective states per the product contract.
 
-### 10.3. Tránh ghi đè thay đổi đồng thời
+### 10.3. Prevent concurrent changes from overwriting each other
 
-Giả sử hai quản trị viên cùng đọc role version 12. Người thứ nhất bỏ `course.publish`; người thứ hai thêm `course.archive` bằng cách gửi lại toàn bộ tập permission cũ. Nếu server thay thế mù, request thứ hai có thể thêm lại `course.publish` vừa bị thu hồi.
+Suppose two administrators both read role version 12. The first removes `course.publish`; the second adds `course.archive` by submitting the entire old permission set again. If the server replaces blindly, the second request can re-add the `course.publish` that was just revoked.
 
-Có thể dùng optimistic concurrency: yêu cầu phiên bản kỳ vọng và chỉ chấp nhận thay đổi nếu phiên bản còn khớp. Việc kiểm tra version, sửa PA và cập nhật version phải nằm trong transaction hoặc cơ chế nguyên tử tương ứng. Nếu có xung đột, trả kết quả để người gọi đọc lại và đánh giá chênh lệch mới.
+Optimistic concurrency can be used: require an expected version and accept the change only if the version still matches. Checking the version, modifying PA, and updating the version must sit inside a transaction or equivalent atomic mechanism. On conflict, return a result requiring the caller to re-read and evaluate the new diff.
 
-Chỉ kiểm tra version ở đầu request rồi ghi ở cuối mà không bảo vệ khoảng giữa vẫn có race condition. Các quy trình approval và cache cũng cần liên hệ với phiên bản đúng; một role thay đổi sau phê duyệt có thể cần đánh giá lại yêu cầu.
+Checking the version at the beginning of a request and writing at the end without protecting the interval between still leaves a race condition. Approval workflows and caches also need to tie to the right version; a role changed after approval may require re-evaluating the request.
 
-## 11. Quyền hiệu lực, thu hồi và các đường cấp khác
+## 11. Effective permissions, revocation, and other grant paths
 
-### 11.1. Xóa PA khác với xóa toàn bộ quyền của một người
+### 11.1. Deleting a PA differs from removing all of a person's permissions
 
-Giả sử Lan nhận `course.publish` từ cả `COURSE_REVIEWER` và `RELEASE_OPERATOR`. Bỏ PA khỏi `COURSE_REVIEWER` vẫn để lại đường cấp qua `RELEASE_OPERATOR`.
+Suppose Lan receives `course.publish` from both `COURSE_REVIEWER` and `RELEASE_OPERATOR`. Removing the PA from `COURSE_REVIEWER` leaves the grant path via `RELEASE_OPERATOR` intact.
 
-Cần phân biệt mục tiêu thu hồi:
+Distinguish the revocation target:
 
-| Mục tiêu | Điều cần kiểm tra |
+| Target | What must be checked |
 | --- | --- |
-| Role không còn trực tiếp chứa permission | Quan hệ PA trực tiếp của đúng role |
-| Role không còn có permission hiệu lực | Cả PA trực tiếp và mọi đường hierarchy |
-| Một người không còn dùng permission | Mọi role/binding, nhóm, grant bổ sung và trạng thái kích hoạt liên quan |
-| Một request bị cấm trên tài nguyên cụ thể | Quyền chức năng cùng điều kiện đối tượng và policy giới hạn |
+| Role no longer directly contains the permission | Direct PA relation of that exact role |
+| Role no longer has the effective permission | Both direct PA and all hierarchy paths |
+| A person can no longer use the permission | All related roles/bindings, groups, supplemental grants, and activation states |
+| A request is denied on a specific resource | Functional permission together with object conditions and restricting policies |
 
-Các sản phẩm có thể bổ sung grant trực tiếp, ACL hoặc explicit deny ngoài RBAC thuần. Khi đó, việc tính quyền phải tuân theo mô hình kết hợp đã định nghĩa. Không mặc định một permission có tên `deny.course.publish` sẽ tự ghi đè `course.publish`.
+Products may add direct grants, ACLs, or explicit denies beyond pure RBAC. When they do, permission evaluation must follow the defined combination model. Do not assume a permission named `deny.course.publish` will automatically override `course.publish`.
 
-### 11.2. Không có permission và explicit deny khác nhau
+### 11.2. Absence of permission and explicit deny are different
 
-Trong cách tính bằng phép hợp ở phần trước, role không cấp permission chỉ có nghĩa không tạo một đường allow. Role khác vẫn có thể cấp permission đó. Một ô “Không” trong ma trận không phải một lệnh cấm có ưu tiên cao hơn mọi role khác.
+In the union-based calculation from earlier, a role not granting a permission simply means it does not create an allow path. Another role can still grant that permission. A "No" cell in the matrix is not a prohibition taking priority over all other roles.
 
-Nếu hệ thống dùng explicit deny, cần quy định rõ điều kiện áp dụng, phạm vi, thứ tự hoặc thuật toán kết hợp và tương tác với hierarchy. Đây là phần semantics bổ sung của policy engine, không nên tự suy diễn từ biểu diễn PA tối giản.
+If a system uses explicit deny, applicability conditions, scope, precedence or combining algorithms, and interaction with hierarchy must be clearly defined. This is additional policy engine semantics and should not be inferred from a minimal PA representation.
 
-### 11.3. Thay đổi trong kho quyền chưa chắc có hiệu lực tức thời
+### 11.3. Changes in the permission store may not take effect immediately
 
-Một access token có thể mang snapshot authority được tạo trước khi PA thay đổi. Chữ ký hợp lệ cho biết token được phát hành theo cơ chế xác minh của hệ thống; nó không tự bảo đảm permission trong token khớp trạng thái PA mới nhất.
+An access token may carry an authority snapshot created before PA changed. A valid signature indicates the token was issued by the system's verification mechanism; it does not guarantee permissions inside the token match the latest PA state.
 
-Ứng dụng cần chọn cách đồng bộ phù hợp: đọc quyền hiện tại khi xử lý, kiểm tra phiên bản policy, quản lý thu hồi phiên/token, làm mới snapshot hoặc dùng thời hạn có giới hạn. Những cơ chế này có phạm vi bảo đảm khác nhau. Token ngắn hạn giúp giới hạn một số khoảng trễ, nhưng không phải lời hứa thu hồi ngay tại mọi thành phần.
+The application needs an appropriate synchronization approach: reading current permissions during handling, checking policy versions, managing session/token revocation, refreshing snapshots, or using bounded lifetimes. These mechanisms provide different guarantees. Short-lived tokens bound certain delays, but are not a promise of immediate revocation across every component.
 
-Với cache, khóa chỉ có `roleId` có thể dùng nhầm dữ liệu giữa các tenant. Có thể cần tenant, role, phiên bản PA và phiên bản hierarchy liên quan. Cơ chế vô hiệu hóa cache phải xét cả role kế thừa và những snapshot người dùng đã tổng hợp quyền.
+For caches, a key containing only `roleId` can mix data across tenants. Tenant, role, PA version, and related hierarchy version may all be needed. Cache invalidation must account for inheriting roles and user snapshots that have aggregated permissions.
 
-Khi nguồn policy lỗi, không được tự thay bằng một tập quyền rộng để duy trì hoạt động. Cách sử dụng snapshot cũ, nếu có, phải nằm trong policy đã thiết kế và đáp ứng yêu cầu về độ trễ thu hồi.
+When a policy source fails, do not fall back to a broad permission set just to stay operational. Any use of stale snapshots, if permitted, must belong to a designed policy and meet revocation latency requirements.
 
-## 12. Đưa PA đến đúng nơi thực thi
+## 12. Bringing PA to the right enforcement points
 
-PA chỉ có tác dụng khi quyết định quyền được thực thi trên đường xử lý thực tế. Một catalog hoàn chỉnh nhưng endpoint chỉ kiểm tra đăng nhập vẫn để người dùng gọi những chức năng ngoài tập permission.
+PA only works when permission decisions are enforced on actual execution paths. A complete catalog paired with an endpoint that only checks login still lets users invoke functions outside their permission set.
 
-OWASP khuyến nghị least privilege, deny by default và kiểm tra quyền trên mỗi request. Trong ứng dụng dùng RBAC, các nguyên tắc này giúp bảo đảm rằng PA được dùng nhất quán khi bảo vệ chức năng và tài nguyên. Xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends least privilege, deny by default, and checking permissions on every request. In RBAC applications, these principles ensure PA is used consistently when protecting functions and resources. See [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 12.1. Role check và permission check
+### 12.1. Role checks vs. permission checks
 
-Kiểm tra role như `COURSE_EDITOR` gắn điểm thực thi với tên vai trò. Kiểm tra permission như `course.update` gắn điểm thực thi với khả năng nghiệp vụ. Cách thứ hai thường giúp nhiều role dùng chung một chức năng mà không cần sửa từng endpoint khi tạo role mới.
+Checking a role like `COURSE_EDITOR` couples enforcement to a role name. Checking a permission like `course.update` couples enforcement to a business capability. The second approach generally lets multiple roles share a function without editing every endpoint when a new role is created.
 
-Tuy nhiên, đổi tên phép kiểm tra chưa đủ. Authority phải được tính đúng từ PA và phạm vi, không lấy từ một header do client tự đặt. Một thư viện có thể yêu cầu cấu hình ánh xạ giữa role, permission và authority; ứng dụng cần hiểu rõ ánh xạ đó trước khi sử dụng.
+However, changing the name of the check is not enough. Authorities must be computed properly from PA and scope, not taken from a client-supplied header. A library may require configuring the mapping between roles, permissions, and authorities; the application must understand that mapping before using it.
 
-Không giả định role tên `ADMIN` có toàn bộ permission hoặc một prefix tên role sẽ tạo kế thừa. Những hành vi như vậy chỉ tồn tại khi policy hoặc framework đã được cấu hình tương ứng.
+Do not assume a role named `ADMIN` holds all permissions or that a role name prefix creates inheritance. Such behaviors exist only if the policy or framework has been explicitly configured that way.
 
-### 12.2. Bao phủ mọi đường vào
+### 12.2. Cover all entry paths
 
-Chức năng sửa khóa học có thể được gọi qua REST API, import, batch hoặc message consumer. Mỗi đường cần dùng cùng semantics nghiệp vụ thích hợp. Nếu chỉ controller web kiểm tra `course.update` nhưng tác vụ import bỏ qua, người dùng vẫn có thể sửa dữ liệu qua đường import.
+Course editing may be invoked through REST APIs, imports, batch jobs, or message consumers. Each path must use the appropriate matching business semantics. If only the web controller checks `course.update` while the import job skips it, users can still modify data via import.
 
-API danh sách, tìm kiếm, tải file và export còn cần kiểm tra phạm vi dữ liệu. Có `course.read` không mặc nhiên được tải mọi khóa học của mọi tenant. Kiểm soát UI chỉ giúp người dùng hiểu chức năng có thể dùng; server mới là nơi cần thực thi quyết định.
+List, search, file download, and export APIs also need data-scope checks. Having `course.read` does not automatically grant downloading every course across every tenant. UI controls only help users see available functions; the server is where decisions must be enforced.
 
-### 12.3. OAuth/OIDC không tự hoàn thành PA local
+### 12.3. OAuth/OIDC does not complete local PA on its own
 
-Đăng nhập qua OIDC giúp ứng dụng nhận và xác minh thông tin danh tính theo cấu hình tin cậy. Nó không tự xác định người đó được gán role nào trong tenant local hoặc role local có những permission gì.
+Signing in via OIDC helps the application receive and verify identity information per trust configuration. It does not determine which roles that person is assigned in a local tenant or which permissions local roles have.
 
-Một scope OAuth cũng không mặc nhiên tương đương một permission trong catalog ứng dụng. Nếu có ánh xạ, cần xác định issuer, audience, client, phạm vi ủy quyền và policy local tương ứng. Không nhận một role claim từ nguồn không được tin cậy cho tenant rồi đưa thẳng vào tập permission hiệu lực.
+An OAuth scope also does not automatically equal a permission in the application catalog. If mapped, issuer, audience, client, authorization scope, and corresponding local policy must be defined. Do not take a role claim from an untrusted source for a tenant and put it straight into effective permissions.
 
-## 13. Audit, rà soát và kiểm chứng thiết kế PA
+## 13. Auditing, reviewing, and verifying PA design
 
-Một sự kiện thay đổi PA cần giúp trả lời ai thay đổi, role và tenant nào, permission nào thêm/bỏ, lý do, phê duyệt và phiên bản trước/sau. Ví dụ:
+A PA change event should answer who changed it, which role and tenant, which permissions were added/removed, why, approval, and before/after versions. For example:
 
 ```text
 event_type=ROLE_PERMISSION_ASSIGNMENT_CHANGED
@@ -444,39 +444,39 @@ approval_reference=approval-287
 request_id=req-635
 ```
 
-Đây là schema log minh họa. Không ghi credential, token hoặc secret vào audit. Quyền đọc và xóa audit cũng cần được kiểm soát; một người được sửa PA không mặc nhiên được xóa bằng chứng thay đổi của mình.
+This is an illustrative log schema. Do not record credentials, tokens, or secrets in audits. Access to read and delete audit logs must also be controlled; someone allowed to edit PA is not automatically allowed to erase evidence of their changes.
 
-Rà soát định kỳ nên xem cả quyền trực tiếp và hiệu lực. Một role có vẻ nhỏ ở bảng PA nhưng có thể nhận nhiều permission qua hierarchy. Một role ít thành viên có thể vẫn rủi ro cao nếu chứa quyền tạo credential hoặc sửa policy.
+Periodic reviews should examine both direct and effective permissions. A role that looks small in the PA table may receive many permissions via hierarchy. A role with few members can still be high-risk if it contains permissions to create credentials or edit policies.
 
-Khi triển khai, các tình huống cần kiểm chứng gồm:
+During implementation, scenarios to verify include:
 
-| Tình huống | Kết quả kỳ vọng trong policy minh họa |
+| Scenario | Expected outcome in illustrative policy |
 | --- | --- |
-| Role không chứa `course.publish`, không có đường cấp khác | Từ chối phát hành |
-| Có `course.update` ở tenant A nhưng tài nguyên thuộc B | Từ chối cập nhật |
-| Role được gán nhưng chưa được phép active trong session | Không dùng role ấy làm đường cấp quyền cho session |
-| Role cấp cao kế thừa một role có permission | Quyền hiệu lực phản ánh hierarchy đã định nghĩa |
-| Bỏ permission khỏi một role nhưng role khác vẫn cấp | Permission có thể còn hiệu lực; không báo đã thu hồi toàn bộ |
-| Quản trị viên tenant xin sửa platform role | Từ chối nếu ngoài phạm vi quản trị |
-| Permission ID không tồn tại trong catalog | Từ chối thay đổi PA |
-| Request thay đổi role dùng version cũ | Phát hiện xung đột theo cơ chế đồng thời đã thiết kế |
-| Thu hồi PA nhưng token/cache còn snapshot cũ | Hành vi khớp giới hạn thu hồi đã công bố và kiểm chứng |
+| Role does not contain `course.publish`, no other grant path | Deny publishing |
+| Has `course.update` in tenant A, resource belongs to B | Deny updating |
+| Role assigned but not allowed active in session | Do not use that role as an access-granting path for the session |
+| Senior role inherits a role with the permission | Effective permissions reflect the defined hierarchy |
+| Remove permission from one role while another role still grants it | Permission may remain effective; do not report full revocation |
+| Tenant admin requests editing a platform role | Deny if outside administrative scope |
+| Permission ID does not exist in catalog | Reject PA change |
+| Role change request uses an old version | Detect conflict under the designed concurrency mechanism |
+| PA revoked while token/cache holds old snapshot | Behavior matches published and verified revocation limits |
 
-Kiểm chứng nên bao gồm quyết định ở tầng policy và đường thực thi cuối như API, export hoặc worker. Chỉ kiểm tra rằng bảng `iam_role_permission` đã có dòng dữ liệu chưa chứng minh request thực tế được cho phép hoặc bị từ chối đúng.
+Verification should cover decisions at the policy layer and final execution paths such as APIs, exports, or workers. Simply checking that a row exists in `iam_role_permission` does not prove real requests are allowed or denied properly.
 
-## 14. Tình huống thực hành
+## 14. Practical scenario
 
-Nền tảng có hai tenant A và B. Lan được gán `COURSE_EDITOR` tại A và `COURSE_VIEWER` tại B. Minh được gán `COURSE_REVIEWER` tại A. PA trực tiếp giống ma trận ở phần 4 và không có hierarchy.
+A platform has two tenants, A and B. Lan is assigned `COURSE_EDITOR` in A and `COURSE_VIEWER` in B. Minh is assigned `COURSE_REVIEWER` in A. Direct PA matches the matrix in Section 4 with no hierarchy.
 
-Trước hết, hãy xác định quyền chức năng của Lan tại từng tenant và giải thích vì sao không được hợp tập permission toàn cục rồi dùng cho cả hai tenant. Sau đó xét đề xuất thêm `course.publish` vào `COURSE_EDITOR` của A:
+First, determine Lan's functional permissions in each tenant and explain why you must not union permissions globally and use them across both tenants. Next, examine a proposal to add `course.publish` to `COURSE_EDITOR` in A:
 
-1. Ai nhận thêm khả năng phát hành, trực tiếp hoặc gián tiếp qua cơ chế gán hiện tại?
-2. Thay đổi có làm mất ý nghĩa tách biên tập và duyệt nội dung không?
-3. Nếu chỉ Lan cần quyền trong 30 phút, sửa PA của role dùng chung có đúng phạm vi không?
-4. Người đề xuất có quyền quản lý permission ấy trên role đích không, và ai có thể phê duyệt?
-5. Những session, token và cache nào cần nhìn thấy phiên bản PA mới?
-6. Nếu rollback, có đảm bảo các thay đổi hợp lệ khác xảy ra sau đó không bị ghi đè không?
+1. Who gains additional publishing capability, directly or indirectly via current assignment mechanisms?
+2. Does the change undermine the separation between editing and content review?
+3. If only Lan needs the permission for 30 minutes, is modifying PA on a shared role the right scope?
+4. Is the requester authorized to manage that permission on the target role, and who can approve?
+5. Which sessions, tokens, and caches must see the new PA version?
+6. If rolling back, is it guaranteed that other valid changes made afterward will not be overwritten?
 
-Tiếp theo, giả sử bỏ `course.publish` khỏi `COURSE_REVIEWER` nhưng Minh vẫn phát hành được. Hãy điều tra theo các lớp: có role khác cấp cùng permission không, có hierarchy hoặc grant bổ sung không, session có dùng snapshot cũ không, và endpoint có thực sự kiểm tra permission hay chỉ kiểm tra tên role.
+Next, suppose `course.publish` is removed from `COURSE_REVIEWER`, yet Minh can still publish. Investigate layer by layer: does another role grant the same permission, is there hierarchy or supplemental grants, is the session using a stale snapshot, and does the endpoint actually check the permission or only check a role name?
 
-Permission assignment quản lý nội dung quyền của vai trò. Giá trị của nó nằm ở việc liên kết được nhiệm vụ với tập permission rõ ràng, giữ được phạm vi khi tính quyền hiệu lực và kiểm soát được tác động mỗi lần vai trò thay đổi.
+Permission assignment governs the permission content of roles. Its value lies in linking responsibilities to clear permission sets, preserving scope when computing effective permissions, and controlling the impact every time a role changes.

@@ -1,73 +1,73 @@
-# Risk threshold policy — Chính sách ngưỡng rủi ro trong khôi phục tài khoản
+# Risk threshold policy — Risk Threshold Policy in Account Recovery
 
-## 1. Chính sách ngưỡng giải quyết vấn đề gì?
+## 1. What problem does a threshold policy solve?
 
-Trong luồng khôi phục tài khoản, hệ thống phải quyết định có cho phép người yêu cầu đặt lại mật khẩu, thay MFA, đăng ký passkey mới hoặc lấy lại quyền truy cập hay không. Những quyết định này có thể trao quyền kiểm soát tài khoản cho một người chưa đăng nhập bằng phương thức thông thường.
+In an account recovery flow, the system must decide whether to allow the requester to reset a password, replace MFA, register a new passkey, or regain access. These decisions can hand over control of an account to someone who has not logged in through normal methods.
 
-Một điểm rủi ro chỉ mô tả kết quả đánh giá. **Risk threshold policy** là chính sách biến kết quả đó thành hành động được phép thực hiện, kèm điều kiện xác minh, phạm vi quyền và cách xử lý khi thông tin không đủ.
+A risk score only describes an assessment outcome. A **risk threshold policy** is the policy that turns that outcome into permitted actions, along with verification conditions, privilege scopes, and handling when information is insufficient.
 
-Ví dụ, hai yêu cầu cùng có điểm rủi ro 25 có thể nhận quyết định khác nhau:
+For example, two requests with the same risk score of 25 may receive different decisions:
 
-- Người dùng còn một passkey đã đăng ký và chỉ cần đặt lại mật khẩu.
-- Người dùng đã mất mọi phương thức xác thực, yêu cầu thay số điện thoại nhận mã và xóa MFA.
+- A user still has a registered passkey and only needs to reset their password.
+- A user has lost all authentication methods, requests changing the code-receiving phone number, and deleting MFA.
 
-Yêu cầu thứ hai thay đổi nhiều điểm kiểm soát hơn. Một ngưỡng dùng chung cho mọi thao tác có thể khiến luồng khôi phục trở thành đường vòng để chiếm tài khoản.
+The second request modifies more control points. A single shared threshold across all operations can turn the recovery flow into a bypass for account takeover.
 
-Mục tiêu của bài học là thiết kế một chính sách trả lời rõ bốn câu hỏi:
+The goal of this lesson is to design a policy that clearly answers four questions:
 
-1. Những điều kiện nào bắt buộc phải đúng trước khi xét điểm?
-2. Với mức rủi ro hiện tại, hệ thống cho phép, yêu cầu xác minh thêm, giữ yêu cầu hay từ chối?
-3. Quyết định có hiệu lực cho thao tác nào và trong bao lâu?
-4. Điều gì khiến hệ thống phải đánh giá lại trước khi hoàn tất?
+1. Which conditions must be true before evaluating the score?
+2. Given the current risk level, does the system allow, require additional verification, hold the request, or reject?
+3. For which operation and how long is the decision valid?
+4. What forces the system to re-evaluate before completion?
 
-## 2. Phân biệt điểm, ngưỡng và bằng chứng xác minh
+## 2. Distinguish score, thresholds, and verification evidence
 
-### 2.1. Điểm rủi ro
+### 2.1. Risk score
 
-Giả sử một bộ đánh giá trả điểm trong khoảng 0–100, điểm lớn hơn biểu thị rủi ro cao hơn. Đây là quy ước của ví dụ; hệ thống khác có thể dùng thang hoặc chiều điểm khác.
+Suppose an evaluation engine returns a score in the range 0–100, where a larger score indicates higher risk. This is an example convention; other systems may use different scales or directions.
 
-Đặc tả đầu ra cần nêu rõ:
+Output specifications must state clearly:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| Thang điểm và chiều điểm | Điểm nào biểu thị rủi ro cao hơn? |
-| Phiên bản bộ đánh giá | Điểm được tạo bởi mô hình hoặc tập luật nào? |
-| Thời điểm đánh giá | Kết quả còn đủ mới để quyết định không? |
-| Tín hiệu thiếu | Những dữ liệu nào không thu thập được? |
-| Phạm vi đánh giá | Đang đánh giá yêu cầu, tài khoản hay một thao tác cụ thể? |
+| Score scale and direction | Which score indicates higher risk? |
+| Evaluator version | Which model or rule set generated the score? |
+| Evaluation timestamp | Is the result still fresh enough to decide? |
+| Missing signals | Which data could not be collected? |
+| Evaluation scope | Is it assessing the request, the account, or a specific operation? |
 
-Điểm 80 không tự động có nghĩa là xác suất bị tấn công bằng 80%. Chỉ diễn giải điểm thành xác suất khi đầu ra được thiết kế, hiệu chuẩn và đánh giá cho mục đích đó. Ngưỡng của phiên bản cũ cũng không tự động phù hợp với phiên bản mới.
+A score of 80 does not automatically mean an 80% attack probability. Only interpret a score as a probability when the output has been designed, calibrated, and evaluated for that purpose. Thresholds from an old version also do not automatically fit a new version.
 
-### 2.2. Ngưỡng rủi ro
+### 2.2. Risk thresholds
 
-Ngưỡng là ranh giới làm thay đổi quyết định. Nếu chính sách dùng ngưỡng 30, phải mô tả chính xác điểm 30 thuộc nhánh nào.
+A threshold is a boundary that changes the decision. If a policy uses a threshold of 30, it must specify exactly which branch a score of 30 belongs to.
 
-Một quy ước không chồng lấn là:
+A non-overlapping convention is:
 
 - `0 ≤ score < 30`.
 - `30 ≤ score < 60`.
 - `60 ≤ score < 80`.
 - `80 ≤ score ≤ 100`.
 
-Ngoài ranh giới số học, chính sách còn cần nhánh riêng cho điểm không hợp lệ, quá hạn hoặc không tính được. Không ép các trường hợp này vào một khoảng điểm hợp lệ.
+Beyond arithmetic boundaries, the policy also needs separate branches for invalid, stale, or uncomputable scores. Do not force these cases into a valid score interval.
 
-### 2.3. Bằng chứng xác minh
+### 2.3. Verification evidence
 
-Tín hiệu rủi ro và bằng chứng xác minh phục vụ hai vai trò khác nhau:
+Risk signals and verification evidence serve two different roles:
 
-- IP quen thuộc hoặc thiết bị thường dùng có thể làm giảm nghi ngờ.
-- Hoàn thành một thử thách bằng phương thức đã đăng ký có thể cung cấp bằng chứng kiểm soát phương thức đó.
-- Một token khôi phục hợp lệ có thể chứng minh quyền thực hiện đúng thao tác mà token được cấp.
+- A familiar IP or commonly used device can reduce suspicion.
+- Completing a challenge with a registered method can provide evidence of controlling that method.
+- A valid recovery token can prove permission to perform the exact operation for which the token was issued.
 
-**Điểm thấp không thay thế bằng chứng bắt buộc.** Người yêu cầu chưa chứng minh điều kiện tối thiểu vẫn chưa được đặt lại mật khẩu dù điểm rủi ro bằng 0.
+**A low score does not replace mandatory evidence.** A requester who has not proven the minimum conditions is still not allowed to reset a password even if the risk score is 0.
 
-Ngược lại, token hợp lệ cũng không buộc hệ thống phải chấp nhận một yêu cầu đã xuất hiện dấu hiệu chiếm đoạt tài khoản. Token chứng minh một điều kiện trong luồng; quyết định cuối cùng còn phụ thuộc vào trạng thái tài khoản, chính sách và thao tác được yêu cầu.
+Conversely, a valid token does not force the system to accept a request where signs of account takeover have appeared. The token proves one condition in the flow; the final decision still depends on account state, policy, and the requested operation.
 
-## 3. Đặc tả chính sách bằng điều kiện và hành động
+## 3. Specify policy via conditions and actions
 
-Một quyết định nên là một đối tượng có cấu trúc, thay vì chỉ là `allowed = true`.
+A decision should be a structured object rather than just `allowed = true`.
 
-Ví dụ:
+Example:
 
 ```text
 decision: STEP_UP
@@ -78,145 +78,145 @@ reasonCodes:
   - RECENT_RECOVERY_CONTACT_CHANGE
 policyVersion: recovery-policy-v7
 assessmentId: assessment-123
-evaluatedAt: thời điểm máy chủ
-validUntil: thời điểm hết hiệu lực của quyết định
+evaluatedAt: server timestamp
+validUntil: decision expiration timestamp
 ```
 
-Đây là ví dụ mô tả nội bộ. Không trả toàn bộ điểm, reason code hoặc chi tiết ngưỡng cho trình duyệt của người chưa được xác minh.
+This is an example internal representation. Do not return the full score, reason codes, or threshold details to an unverified user's browser.
 
-### 3.1. Xử lý điều kiện chặn trước khi áp dụng bảng ngưỡng
+### 3.1. Handle blocking conditions before applying the threshold table
 
-Một số điều kiện không nên bị “bù điểm” bởi các tín hiệu thuận lợi:
+Certain conditions should not be "compensated" by favorable signals:
 
-- Bằng chứng hoặc token bắt buộc bị thiếu, sai, hết hạn, đã dùng hoặc không khớp mục đích.
-- Yêu cầu đã bị hủy hoặc giao dịch khôi phục đã kết thúc.
-- Tài khoản đang có lệnh giữ khôi phục do quy trình xử lý sự cố.
-- Thao tác được yêu cầu nằm ngoài phạm vi được phép của giao dịch.
-- Có bằng chứng trực tiếp làm vô hiệu phương thức đang được dùng để xác minh.
+- Required evidence or token is missing, incorrect, expired, already used, or mismatched in purpose.
+- The request has been canceled or the recovery transaction has ended.
+- The account has a recovery hold due to an incident response workflow.
+- The requested operation is outside the permitted scope of the transaction.
+- Direct evidence exists that invalidates the method currently being used for verification.
 
-Ví dụ, một thiết bị quen thuộc không làm token đã dùng trở lại hợp lệ. Chính sách phải kiểm tra tính hợp lệ của token độc lập với việc chấm điểm.
+For example, a familiar device does not make an already-used token valid again. The policy must verify token validity independently of scoring.
 
-Điều kiện chặn cũng cần xác định hậu quả cụ thể: từ chối lần thử hiện tại, giữ giao dịch để xem xét hay chuyển sang một quy trình xác minh khác. Không mặc định khóa vĩnh viễn cả tài khoản chỉ vì có một yêu cầu đáng ngờ; kẻ tấn công có thể lợi dụng hành vi đó để gây từ chối dịch vụ.
+Blocking conditions also need to specify concrete consequences: rejecting the current attempt, holding the transaction for review, or switching to another verification workflow. Do not lock the entire account permanently by default just because of a suspicious request; attackers can exploit that behavior to cause denial of service.
 
-### 3.2. Bảng quyết định minh họa
+### 3.2. Illustrative decision table
 
-Bảng dưới áp dụng cho **một loại thao tác đã xác định**, sau khi các điều kiện bắt buộc ban đầu đã đạt. Các số chỉ minh họa cách đặc tả, không phải cấu hình khuyến nghị để đưa vào vận hành.
+The table below applies to **a specified operation type**, after initial mandatory conditions have passed. The numbers only illustrate how to specify the policy, not recommended configurations for production deployment.
 
-| Điều kiện | Quyết định | Hệ quả |
+| Condition | Decision | Consequence |
 | --- | --- | --- |
-| Có điều kiện chặn | `REJECT_ATTEMPT` hoặc `HOLD_FOR_REVIEW` | Không thực hiện thay đổi thông tin xác thực |
-| Thiếu tín hiệu trọng yếu, kết quả quá hạn hoặc bộ đánh giá không khả dụng | Nhánh `UNKNOWN` | Dùng phương án dự phòng đã phê duyệt; không tự coi là rủi ro thấp |
-| `0 ≤ score < 30` | `ALLOW_SCOPED_RECOVERY` | Chỉ cho phép thao tác đã được xác minh trong phạm vi giao dịch |
-| `30 ≤ score < 60` | `STEP_UP` | Yêu cầu bằng chứng bổ sung phù hợp trước khi quyết định tiếp |
-| `60 ≤ score < 80` | `HOLD_FOR_REVIEW` | Chưa thay đổi tài khoản; cần xử lý theo quy trình có điều kiện rõ ràng |
-| `80 ≤ score ≤ 100` | `REJECT_ATTEMPT` | Kết thúc hoặc từ chối lần thử theo chính sách chống lạm dụng |
+| Blocking condition present | `REJECT_ATTEMPT` or `HOLD_FOR_REVIEW` | Do not make credential changes |
+| Missing critical signal, stale result, or evaluator unavailable | `UNKNOWN` branch | Use an approved fallback plan; do not assume low risk |
+| `0 ≤ score < 30` | `ALLOW_SCOPED_RECOVERY` | Only permit the verified operation within transaction scope |
+| `30 ≤ score < 60` | `STEP_UP` | Require appropriate additional evidence before deciding further |
+| `60 ≤ score < 80` | `HOLD_FOR_REVIEW` | Do not modify the account yet; require handling via a workflow with clear conditions |
+| `80 ≤ score ≤ 100` | `REJECT_ATTEMPT` | Terminate or reject the attempt per anti-abuse policy |
 
-`STEP_UP` là yêu cầu xác minh bổ sung, không phải một quyền khôi phục đã được cấp. Nếu người dùng không còn phương thức đủ điều kiện, hệ thống phải chuyển sang nhánh xử lý được phép hoặc từ chối; không âm thầm hạ xuống một phương thức yếu hơn để luồng luôn kết thúc thành công.
+`STEP_UP` is a request for additional verification, not a granted recovery privilege. If the user no longer has an eligible method, the system must switch to a permitted handling branch or reject; do not silently downgrade to a weaker method so that the flow always succeeds.
 
-Tương tự, `HOLD_FOR_REVIEW` không có nghĩa là “đợi đủ lâu rồi tự chấp nhận”. Thời gian chờ không tự tạo ra bằng chứng danh tính.
+Similarly, `HOLD_FOR_REVIEW` does not mean "wait long enough and then auto-approve". Waiting time does not by itself generate identity evidence.
 
-## 4. Ngưỡng phải gắn với thao tác và mức thiệt hại
+## 4. Thresholds must bind to the operation and damage level
 
-### 4.1. Phạm vi khôi phục khác nhau cần chính sách khác nhau
+### 4.1. Different recovery scopes need different policies
 
-Những thao tác sau không nên mặc định dùng cùng một ngưỡng:
+The following operations should not default to using the same threshold:
 
-| Thao tác | Câu hỏi chính sách cần trả lời |
+| Operation | Policy question to answer |
 | --- | --- |
-| Đặt lại mật khẩu khi còn một phương thức xác thực mạnh đã đăng ký | Bằng chứng hiện tại đủ cho việc đổi mật khẩu chưa? |
-| Thay MFA đã mất | Ai được phép vô hiệu MFA cũ, và dựa vào bằng chứng nào? |
-| Đăng ký passkey thay thế khi mất toàn bộ thiết bị | Làm sao thiết lập lại quyền kiểm soát mà không bỏ qua yêu cầu xác minh? |
-| Đổi địa chỉ email hoặc số điện thoại khôi phục | Kênh mới có được dùng ngay để xác minh chính thay đổi đó không? |
-| Khôi phục tài khoản có quyền quản trị hoặc dữ liệu nhạy cảm | Hậu quả của việc chấp nhận sai có đòi hỏi thêm lớp kiểm soát không? |
+| Reset password when a registered strong authentication method remains | Is current evidence sufficient for changing the password? |
+| Replace lost MFA | Who is permitted to invalidate the old MFA, and based on what evidence? |
+| Register replacement passkey when all devices are lost | How to re-establish control without bypassing verification requirements? |
+| Change recovery email address or phone number | Can the new channel be used immediately to verify that very change? |
+| Recover an account with administrative privileges or sensitive data | Do the consequences of false acceptance require an additional layer of control? |
 
-Có thể dùng chung bộ đánh giá rủi ro nhưng ánh xạ sang các bảng quyết định khác nhau. Điều quan trọng là phạm vi hành động và bằng chứng bắt buộc được khai báo rõ.
+The same risk evaluator can be shared while mapping to different decision tables. What matters is that the action scope and mandatory evidence are declared explicitly.
 
-Một phiên chỉ được cấp quyền đặt lại mật khẩu không tự có quyền tắt MFA, đổi email hoặc tạo passkey mới. Nếu cần mở rộng phạm vi, phải có quyết định riêng cho thao tác mới.
+A session granted permission only to reset a password does not automatically gain permission to disable MFA, change email, or create a new passkey. If scope expansion is needed, a separate decision is required for the new operation.
 
-### 4.2. Đừng để dữ liệu người yêu cầu tự khai quyết định ngưỡng
+### 4.2. Do not let self-reported requester data decide the threshold
 
-Máy chủ phải lấy loại tài khoản, quyền quản trị, lịch sử phương thức xác thực và mức nhạy cảm từ nguồn đáng tin cậy. Không nhận trực tiếp `accountType = normal` hoặc `risk = low` từ request để chọn chính sách dễ hơn.
+The server must obtain account type, administrative privileges, authentication method history, and sensitivity level from trusted sources. Do not accept `accountType = normal` or `risk = low` directly from the request to select an easier policy.
 
-Các ngoại lệ cho từng nhóm tài khoản cần có cơ sở nghiệp vụ, người chịu trách nhiệm và khả năng giải thích. Phân nhóm tùy tiện có thể tạo ra đường khôi phục yếu mà kẻ tấn công chủ động lựa chọn.
+Exceptions for specific account groups need a business justification, an accountable owner, and explainability. Arbitrary grouping can create a weak recovery path that attackers actively select.
 
-## 5. Ví dụ xuyên suốt: khôi phục khi mất điện thoại MFA
+## 5. End-to-end example: recovery when MFA phone is lost
 
-Giả sử Lan mất điện thoại chứa ứng dụng MFA nhưng vẫn kiểm soát email khôi phục đã đăng ký từ trước. Lan gửi yêu cầu từ một máy tính mới.
+Suppose Lan loses the phone containing her MFA app but still controls her previously registered recovery email. Lan submits a request from a new computer.
 
-### Bước 1: Xác định đúng mục đích
+### Step 1: Identify the exact purpose
 
-Mục đích của giao dịch là khôi phục khả năng sử dụng MFA, không phải xóa toàn bộ phương thức xác thực. Máy chủ tạo một giao dịch riêng, gắn với tài khoản, mục đích, thời hạn và ngân sách thử.
+The transaction's purpose is to restore MFA usability, not to delete all authentication methods. The server creates a separate transaction bound to the account, purpose, expiration, and attempt budget.
 
-### Bước 2: Xác minh điều kiện ban đầu
+### Step 2: Verify initial conditions
 
-Lan mở đường dẫn gửi đến email đã đăng ký. Nếu token hợp lệ và còn dùng được, hệ thống ghi nhận bằng chứng kiểm soát kênh email tại thời điểm đó.
+Lan opens the link sent to the registered email. If the token is valid and usable, the system records evidence of controlling the email channel at that time.
 
-Bằng chứng này chưa mặc nhiên đủ để thay MFA. Email có thể là phương thức khởi động quy trình trong khi chính sách thay MFA yêu cầu thêm một phương thức đã đăng ký hoặc quy trình xác minh khác.
+This evidence is not implicitly sufficient to replace MFA. Email may serve as the workflow initiation method while the MFA replacement policy requires an additional registered method or another verification process.
 
-### Bước 3: Áp dụng bảng quyết định đúng thao tác
+### Step 3: Apply the operation-specific decision table
 
-Bộ đánh giá cho điểm 47 theo thang minh họa. Chính sách chọn `STEP_UP`.
+The evaluator gives a score of 47 on the illustrative scale. Policy selects `STEP_UP`.
 
-Nếu Lan còn recovery code hợp lệ và chính sách cho phép dùng loại bằng chứng này cho thao tác đang yêu cầu, hệ thống xác minh và tiêu thụ code theo quy tắc dùng một lần. Nếu Lan không còn bằng chứng phù hợp, giao dịch chuyển sang quy trình xem xét đã được thiết kế.
+If Lan still has a valid recovery code and policy permits using this type of evidence for the requested operation, the system verifies and consumes the code per one-time-use rules. If Lan has no suitable evidence left, the transaction routes to the designed review workflow.
 
-Hệ thống không gửi thêm nhiều mã đến cùng email rồi coi số lượng mã thành công là nhiều yếu tố độc lập.
+The system does not send multiple additional codes to the same email and treat the count of successful codes as multiple independent factors.
 
-### Bước 4: Đánh giá lại trước khi thay MFA
+### Step 4: Re-evaluate before replacing MFA
 
-Trong lúc giao dịch đang chờ, hệ thống phát hiện email khôi phục vừa được thay đổi từ một phiên đáng ngờ. Tín hiệu mới có thể làm phương thức xác minh không còn đủ điều kiện hoặc khiến giao dịch phải bị giữ lại.
+While the transaction is pending, the system detects that the recovery email was just changed from a suspicious session. The new signal may render the verification method ineligible or force the transaction to be held.
 
-Quyết định cho phép trước đó không phải một giấy phép vĩnh viễn. Trước khi ghi thay đổi MFA, máy chủ cần đối chiếu lại trạng thái, hiệu lực bằng chứng và chính sách áp dụng.
+The earlier approval decision is not a permanent permit. Before writing the MFA change, the server must re-verify state, evidence validity, and applicable policy.
 
-### Bước 5: Hoàn tất trong phạm vi đã cho phép
+### Step 5: Complete within the permitted scope
 
-Chỉ sau khi có quyết định cuối cùng hợp lệ, hệ thống mới thực hiện đúng thay đổi đã được phê duyệt, tiêu thụ quyền khôi phục và áp dụng quy tắc session tương ứng. Những quyền như đổi email hoặc đăng ký thêm thông tin xác thực không nằm trong phạm vi này cần luồng riêng.
+Only after a valid final decision is reached does the system execute the exact approved change, consume the recovery grant, and apply corresponding session rules. Privileges such as changing email or registering additional credentials outside this scope require a separate flow.
 
-## 6. Tín hiệu thiếu, mâu thuẫn và có tương quan
+## 6. Missing, conflicting, and correlated signals
 
-### 6.1. Không biến “không biết” thành “an toàn”
+### 6.1. Do not turn "unknown" into "safe"
 
-Nếu dịch vụ đánh giá thiết bị không phản hồi, giá trị đó là `UNKNOWN`, không phải “thiết bị đáng tin”.
+If the device evaluation service does not respond, that value is `UNKNOWN`, not "trusted device".
 
-Nên phân biệt:
+Distinguish among:
 
-- Tín hiệu có giá trị bình thường.
-- Tín hiệu có giá trị bất thường.
-- Tín hiệu không thu thập được.
-- Tín hiệu quá cũ để dùng.
-- Tín hiệu có nguồn không đáng tin.
+- Signal with normal value.
+- Signal with abnormal value.
+- Signal could not be collected.
+- Signal too stale to use.
+- Signal from an untrusted source.
 
-Thiếu một tín hiệu phụ có thể cho phép tiếp tục bằng một chính sách dự phòng bảo thủ. Thiếu một điều kiện xác minh cốt lõi có thể buộc giao dịch dừng. Hai trường hợp này cần được đặc tả riêng.
+Missing a secondary signal might allow continuing under a conservative fallback policy. Missing a core verification condition might force the transaction to stop. These two cases must be specified separately.
 
-Khi hệ thống rủi ro gặp sự cố, phương án dự phòng nên giữ được đường xử lý hợp lệ cho người dùng mà vẫn bảo vệ thao tác nhạy cảm. Tự động chấp nhận mọi yêu cầu để tránh gián đoạn là một thay đổi chính sách bảo mật, không phải lựa chọn kỹ thuật vô hại.
+When the risk system experiences an outage, the fallback plan should preserve a valid handling path for users while still protecting sensitive operations. Automatically accepting every request to avoid disruption is a security policy change, not a harmless technical choice.
 
-### 6.2. Tín hiệu mâu thuẫn cần có thứ tự ưu tiên
+### 6.2. Conflicting signals need precedence order
 
-Ví dụ:
+Examples:
 
-- Thiết bị quen thuộc nhưng token đã bị thu hồi.
-- IP thường dùng nhưng có cảnh báo kênh khôi phục bị chiếm quyền.
-- Giao dịch có điểm thấp nhưng tài khoản đang bị giữ theo quy trình sự cố.
+- Familiar device, but the token has been revoked.
+- Commonly used IP, but there is an alert that the recovery channel is compromised.
+- Low-score transaction, but the account is on hold per an incident workflow.
 
-Trong các trường hợp này, chính sách cần quy định điều kiện nào chặn, điều kiện nào chỉ góp điểm. Một phép cộng tổng không nên vô tình làm mất tác dụng của lệnh thu hồi hoặc cảnh báo có tính quyết định.
+In these cases, the policy needs to specify which conditions block and which conditions only contribute points. A summation must not accidentally negate a revocation command or a decisive alert.
 
-### 6.3. Không cộng lặp bằng chứng cùng nguồn
+### 6.3. Do not double-count evidence from the same source
 
-“IP quen thuộc”, “vị trí quen thuộc” và “mạng thường dùng” có thể cùng bắt nguồn từ một dấu hiệu mạng. Xem chúng như ba bằng chứng độc lập có thể khiến rủi ro bị đánh giá thấp.
+"Familiar IP", "familiar location", and "commonly used network" may all originate from a single network indicator. Treating them as three independent pieces of evidence can cause risk to be underestimated.
 
-Tương tự, email OTP và đường dẫn khôi phục gửi đến cùng hộp thư không tự trở thành hai yếu tố xác minh độc lập. Chính sách nên ghi nhận nguồn gốc bằng chứng và phụ thuộc giữa các tín hiệu.
+Similarly, an email OTP and a recovery link sent to the same mailbox do not automatically become two independent verification factors. Policy should track evidence provenance and dependencies between signals.
 
-## 7. Chọn ngưỡng dựa trên chi phí sai lầm
+## 7. Select thresholds based on error costs
 
-### 7.1. Hai nhóm sai lầm
+### 7.1. Two categories of errors
 
-- **Chấp nhận sai:** người không có quyền hoàn tất khôi phục và chiếm tài khoản.
-- **Gây trở ngại hoặc từ chối sai:** chủ tài khoản hợp lệ bị yêu cầu thêm bước, phải chờ hoặc không thể khôi phục.
+- **False acceptance:** an unauthorized person completes recovery and takes over the account.
+- **False friction or false rejection:** the legitimate account owner is required to take extra steps, wait, or cannot recover.
 
-Hai nhóm này có chi phí khác nhau theo thao tác, tài khoản và bối cảnh. Chính sách chỉ tối ưu tỷ lệ hoàn thành có thể hạ ngưỡng quá thấp. Chính sách chỉ tối ưu tỷ lệ chặn có thể khiến chủ tài khoản thật mất quyền truy cập lâu dài.
+These two categories have different costs depending on operation, account, and context. A policy optimizing solely for completion rate may set thresholds too low. A policy optimizing solely for block rate may cause real owners to lose access long-term.
 
-### 7.2. Diễn giải bằng tổn thất kỳ vọng
+### 7.2. Interpretation via expected loss
 
-Nếu có ước lượng xác suất tấn công `p` đã được hiệu chuẩn, có thể dùng mô hình đơn giản để hỗ trợ thiết kế:
+If a calibrated attack probability estimate `p` exists, a simple model can assist design:
 
 ```text
 expectedLoss(allow) = p × lossIfTakeover
@@ -227,28 +227,28 @@ expectedLoss(stepUp) =
     + operatingCost
 ```
 
-Mô hình này chỉ giúp so sánh chi phí; nó không thay thế các điều kiện xác minh bắt buộc. Một hành động chỉ được đưa vào so sánh khi hành động đó đã đủ điều kiện theo chính sách.
+This model only helps compare costs; it does not replace mandatory verification conditions. An action is only entered into the comparison when that action is already eligible under policy.
 
-Ví dụ giả định: xác suất tấn công 1% và tổn thất khi chiếm tài khoản là 20.000 đơn vị chi phí tạo ra tổn thất kỳ vọng 200 đơn vị nếu cho phép ngay. Cùng xác suất đó nhưng tổn thất là 200 đơn vị chỉ tạo ra 2 đơn vị kỳ vọng.
+Hypothetical example: a 1% attack probability and a takeover loss of 20,000 cost units yield an expected loss of 200 units if allowed immediately. The same probability with a loss of 200 units yields only 2 expected units.
 
-Vì vậy, một xác suất giống nhau không buộc mọi thao tác phải có cùng quyết định. Những con số thực tế phải dựa trên dữ liệu phù hợp, mức bất định và giới hạn chấp nhận rủi ro của hệ thống.
+Therefore, an identical probability does not force every operation to have the same decision. Real figures must be based on appropriate data, uncertainty levels, and the system's risk tolerance limits.
 
-### 7.3. Chất lượng dữ liệu ảnh hưởng trực tiếp đến ngưỡng
+### 7.3. Data quality directly affects thresholds
 
-Nhãn “không có khiếu nại” không bảo đảm yêu cầu là hợp lệ. Nạn nhân có thể báo cáo muộn hoặc chưa phát hiện tài khoản bị chiếm.
+A "no complaints" label does not guarantee a request was legitimate. Victims may report late or may not yet realize their account was compromised.
 
-Ngoài ra:
+In addition:
 
-- Các yêu cầu đã bị chặn thường không cho biết chắc điều gì sẽ xảy ra nếu được chấp nhận.
-- Dữ liệu quá khứ có thể phản ánh chính sách cũ, không đại diện cho lưu lượng sau khi đổi ngưỡng.
-- Các tài khoản có quyền cao có thể ít mẫu nhưng gây thiệt hại lớn.
-- Thiết bị mới có thể phổ biến ở người dùng vừa mất thiết bị; bất thường không đồng nghĩa với tấn công.
+- Blocked requests often do not reveal with certainty what would have happened if accepted.
+- Historical data may reflect old policies and not represent traffic after changing thresholds.
+- High-privilege accounts may have few samples yet cause major damage.
+- New devices can be common among users who just lost a device; anomaly does not equate to attack.
 
-Khi mô tả một tỷ lệ, phải ghi rõ tử số, mẫu số, khoảng thời gian và cách xác định kết quả. “Tỷ lệ gian lận 0,1%” thiếu định nghĩa chưa đủ để chọn ngưỡng.
+When describing a rate, specify the numerator, denominator, time window, and how outcomes are determined. An undefined "0.1% fraud rate" is insufficient for choosing thresholds.
 
-## 8. Cấu trúc bộ quyết định trên máy chủ
+## 8. Structure of the server-side decision engine
 
-Ví dụ dưới là mã giả để diễn đạt thứ tự quyết định, không phải triển khai hoàn chỉnh:
+The example below is pseudocode expressing decision ordering, not a complete implementation:
 
 ```text
 decideRecovery(transaction, requestedAction, evidence, assessment, policy):
@@ -281,91 +281,91 @@ decideRecovery(transaction, requestedAction, evidence, assessment, policy):
     return REJECT_ATTEMPT
 ```
 
-Hàm kiểm tra tính hợp lệ phải loại bỏ điểm ngoài thang đo và các giá trị không phải số hữu hạn trước khi đi qua chuỗi so sánh. Nếu một điểm lỗi rơi xuống nhánh cho phép do cơ chế mặc định, bảng ngưỡng trên giấy sẽ không còn ý nghĩa.
+The validation function must reject out-of-scale scores and non-finite numeric values before passing through the comparison chain. If an errored score falls through to the allow branch due to a default mechanism, the threshold table on paper becomes meaningless.
 
-Một số ràng buộc khác cần nằm trong thiết kế:
+Other constraints that need to be in the design:
 
-- Máy chủ chọn chính sách và phiên bản, không tin phiên bản do client yêu cầu.
-- Bằng chứng gắn với đúng tài khoản, giao dịch, mục đích và thời hạn.
-- Số lần thử và tốc độ yêu cầu được kiểm soát riêng, không chỉ góp một ít vào tổng điểm.
-- Kết quả step-up được ghi nhận vào giao dịch; hệ thống đánh giá lại bằng chứng và rủi ro thay vì tự trừ một số điểm cố định.
-- Một điều kiện chặn chưa được gỡ hợp lệ vẫn có hiệu lực sau khi người dùng hoàn thành bước bổ sung.
+- The server selects the policy and version; do not trust a version requested by the client.
+- Evidence is bound to the exact account, transaction, purpose, and expiration.
+- Attempt counts and request rates are controlled separately, not just contributing a small amount to the total score.
+- Step-up results are recorded on the transaction; the system re-evaluates evidence and risk rather than subtracting a fixed number of points.
+- A blocking condition that has not been legitimately cleared remains in effect after the user completes an additional step.
 
-Nếu bổ sung xác minh không thể giải quyết nguyên nhân rủi ro, lặp lại cùng thử thách không giúp giao dịch trở nên an toàn hơn.
+If additional verification cannot resolve the root cause of risk, repeating the same challenge does not make the transaction safer.
 
-## 9. Quyết định phải được ràng buộc với vòng đời giao dịch
+## 9. Decisions must be bound to the transaction lifecycle
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu khôi phục] --> B[Kiểm tra giao dịch và bằng chứng bắt buộc]
-    B --> C{Điều kiện chặn?}
-    C -->|Có| D[Từ chối hoặc giữ yêu cầu]
-    C -->|Không| E[Đánh giá rủi ro]
-    E --> F[Áp dụng chính sách đúng thao tác]
-    F --> G[Cho phép có phạm vi]
-    F --> H[Xác minh bổ sung]
-    F --> I[Chờ xem xét]
-    F --> J[Từ chối lần thử]
-    H --> K[Cập nhật bằng chứng và đánh giá lại]
+    A[Recovery request] --> B[Check transaction and mandatory evidence]
+    B --> C{Blocking condition?}
+    C -->|Yes| D[Reject or hold request]
+    C -->|No| E[Assess risk]
+    E --> F[Apply operation-specific policy]
+    F --> G[Allow with scope]
+    F --> H[Additional verification]
+    F --> I[Hold for review]
+    F --> J[Reject attempt]
+    H --> K[Update evidence and re-evaluate]
     K --> B
-    G --> L[Kiểm tra lại trước khi ghi thay đổi]
-    L --> M{Vẫn đủ điều kiện?}
-    M -->|Có| N[Thực hiện và tiêu thụ quyền khôi phục]
-    M -->|Không| D
+    G --> L[Re-check before writing change]
+    L --> M{Still eligible?}
+    M -->|Yes| N[Execute and consume recovery grant]
+    M -->|No| D
 ```
 
-Giữa lúc đánh giá và lúc thay đổi thông tin xác thực có thể phát sinh nhiều sự kiện: token bị dùng ở yêu cầu khác, người dùng hủy khôi phục, tài khoản bị giữ hoặc phương thức xác minh bị thu hồi.
+Between evaluation and credential modification, many events can occur: the token is used in another request, the user cancels recovery, the account is placed on hold, or the verification method is revoked.
 
-Để tránh sử dụng quyết định cũ cho trạng thái mới:
+To avoid applying an old decision to a new state:
 
-1. Lưu định danh đánh giá, phiên bản chính sách, phạm vi hành động và hạn hiệu lực ở phía máy chủ.
-2. Trước khi hoàn tất, đối chiếu trạng thái hiện tại và các sự kiện làm mất hiệu lực quyết định.
-3. Thực hiện kiểm tra, thay đổi thông tin xác thực và tiêu thụ quyền dùng một lần bằng cơ chế giao dịch hoặc cơ chế nhất quán tương đương.
-4. Với lần gửi lặp, trả trạng thái hoàn tất phù hợp; không thực hiện lại thay đổi nhạy cảm.
+1. Store assessment ID, policy version, action scope, and validity expiration on the server side.
+2. Before completion, cross-check current state and events that invalidate the decision.
+3. Execute checks, credential modification, and one-time grant consumption using a transaction or equivalent consistency mechanism.
+4. For repeated submissions, return the appropriate completion status; do not re-execute the sensitive change.
 
-Khi chính sách đổi giữa giao dịch, cần quy định trước một trong các cách xử lý: tiếp tục theo phiên bản còn được cho phép, đánh giá lại theo phiên bản mới hoặc kết thúc giao dịch cũ. Một thay đổi khẩn cấp nhằm xử lý lỗ hổng không nên bị vô hiệu chỉ vì một quyết định cũ chưa hết hạn.
+When policy changes mid-transaction, define one of the handling approaches in advance: continue under the still-permitted version, re-evaluate under the new version, or terminate old transactions. An emergency change aimed at addressing a vulnerability should not be invalidated merely because an old decision has not expired.
 
-Sau khôi phục, chính sách session cần tương ứng với loại sự cố: thu hồi các session hoặc token liên quan khi cần, tránh tạo ngay một phiên toàn quyền ngoài phạm vi đã xác minh, và yêu cầu đăng nhập hoặc xác thực lại theo thiết kế của luồng.
+Post-recovery, session policy must correspond to the incident type: revoke relevant sessions or tokens as needed, avoid immediately creating a full-privilege session beyond the verified scope, and require login or re-authentication per the flow's design.
 
-## 10. Vận hành chính sách và giải thích quyết định
+## 10. Operate the policy and explain decisions
 
-Mỗi phiên bản chính sách nên mô tả tối thiểu:
+Each policy version should specify at minimum:
 
-| Thành phần | Nội dung cần xác định |
+| Component | Content to specify |
 | --- | --- |
-| Phạm vi | Loại thao tác và nhóm tài khoản áp dụng |
-| Điều kiện bắt buộc | Bằng chứng tối thiểu và điều kiện chặn |
-| Ngưỡng | Ranh giới, nhánh tại điểm bằng ngưỡng, thang điểm |
-| Trạng thái chưa biết | Thiếu dữ liệu, quá hạn, lỗi bộ đánh giá |
-| Vòng đời | Hiệu lực quyết định và sự kiện buộc đánh giá lại |
-| Sau khôi phục | Phạm vi session, thông báo và thay đổi quyền truy cập |
-| Trách nhiệm | Người quản lý chính sách và quy trình ngoại lệ |
+| Scope | Operation types and applicable account groups |
+| Mandatory conditions | Minimum evidence and blocking conditions |
+| Thresholds | Boundaries, branch at threshold equality, score scale |
+| Unknown states | Missing data, stale data, evaluator errors |
+| Lifecycle | Decision validity and events forcing re-evaluation |
+| Post-recovery | Session scope, notifications, and access changes |
+| Ownership | Policy owner and exception process |
 
-Khi triển khai một ngưỡng mới, có thể quan sát quyết định đề xuất song song với quyết định đang có hiệu lực để ước lượng tác động. Chế độ quan sát không được tự cấp quyền, gửi thêm thử thách hoặc thay đổi tài khoản.
+When deploying a new threshold, proposed decisions can be observed in shadow mode alongside active decisions to estimate impact. Observation mode must not automatically grant access, send extra challenges, or modify the account.
 
-Các chỉ số hữu ích gồm tỷ lệ hoàn tất của người dùng hợp lệ theo nhánh, tỷ lệ phải step-up, thời gian chờ, số yêu cầu ở trạng thái chưa biết, khiếu nại sau khôi phục và sự cố chiếm tài khoản đã xác nhận. Cần nhìn cả thiệt hại lẫn mức cản trở, có xét độ trễ của nhãn kết quả.
+Useful metrics include legitimate user completion rate by branch, step-up rate, wait times, count of requests in unknown state, post-recovery complaints, and confirmed account takeover incidents. Both damage and friction must be viewed together, accounting for outcome label delay.
 
-Nhật ký quyết định nên ghi mã giao dịch, hành động, quyết định, reason code nội bộ và phiên bản chính sách. Hạn chế dữ liệu nhạy cảm, đặt thời hạn lưu và phân quyền truy cập. Không ghi token khôi phục nguyên văn, recovery code hoặc bí mật xác thực vào log.
+Decision logs should record transaction ID, action, decision, internal reason codes, and policy version. Minimize sensitive data, set retention limits, and enforce access control. Do not log plaintext recovery tokens, recovery codes, or authentication secrets.
 
-Đối với người yêu cầu, thông báo cần hướng dẫn được bước tiếp theo nhưng không làm lộ tài khoản có tồn tại hay không, chi tiết bộ chấm điểm hoặc cách vượt ngưỡng. Thông báo an ninh sau thay đổi nên gửi qua kênh đủ tin cậy theo chính sách, tránh phụ thuộc hoàn toàn vào thông tin liên hệ vừa được thay trong cùng giao dịch.
+For the requester, messages should guide the next step without revealing whether the account exists, scoring engine details, or how to bypass thresholds. Security notifications after changes should be sent over a sufficiently trusted channel per policy, avoiding complete reliance on contact details newly changed within the same transaction.
 
-Ngoại lệ do nhân viên hỗ trợ xử lý phải có quy trình riêng: căn cứ xác minh, phạm vi thao tác, thời hạn, thẩm quyền và dấu vết quyết định. Việc một người có quyền bấm nút hỗ trợ không tự tạo ra bằng chứng rằng người yêu cầu là chủ tài khoản.
+Support-agent exceptions must have a dedicated workflow: verification basis, operation scope, expiration, authority, and decision trail. An agent having permission to click a support button does not by itself create evidence that the requester is the account owner.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hậu quả | Hướng thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design direction |
 | --- | --- | --- |
-| Cho điểm thấp đi thẳng đến thay thông tin xác thực | Bỏ qua bằng chứng sở hữu bắt buộc | Kiểm tra bằng chứng trước bảng ngưỡng |
-| Dùng một ngưỡng cho đổi mật khẩu và xóa MFA | Không phản ánh quyền được trao và mức thiệt hại | Gắn chính sách với thao tác |
-| Mặc định điểm 0 khi dịch vụ rủi ro lỗi | Biến mất dữ liệu thành dấu hiệu an toàn | Có nhánh chưa biết rõ ràng |
-| Cộng nhiều tín hiệu cùng nguồn như bằng chứng độc lập | Tạo cảm giác tin cậy quá mức | Theo dõi nguồn gốc và tương quan |
-| Tự cho phép khi hết thời gian chờ | Nhầm độ trễ với xác minh danh tính | Chỉ tiếp tục khi đạt điều kiện được quy định |
-| Dùng lại quyết định cũ sau khi mở rộng thao tác | Quyền đặt lại mật khẩu bị dùng để thay MFA | Ràng buộc quyết định với mục đích và phạm vi |
-| Tính lại ngưỡng nhưng không kiểm tra trước khi ghi | Chấp nhận bằng chứng đã hết hiệu lực | Kiểm tra trạng thái và tiêu thụ quyền nhất quán |
-| Từ chối lần thử bằng cách khóa cả tài khoản vô thời hạn | Tạo cơ hội gây mất quyền truy cập | Phân biệt lần thử, giao dịch và trạng thái tài khoản |
+| Letting low scores go straight to credential change | Bypasses mandatory possession evidence | Check evidence before the threshold table |
+| Using one threshold for password change and MFA deletion | Fails to reflect granted privilege and damage level | Bind policy to operation |
+| Defaulting score to 0 when risk service fails | Turns missing data into a safety signal | Have an explicit unknown branch |
+| Adding multiple signals from the same source as independent evidence | Creates an illusion of overconfidence | Track provenance and correlation |
+| Auto-approving when wait time expires | Confuses delay with identity verification | Only proceed when defined conditions are met |
+| Reusing an old decision after expanding the operation | Password reset privilege is used to replace MFA | Bind decision to purpose and scope |
+| Recomputing threshold without checking before write | Accepts expired evidence | Check state and consume grants consistently |
+| Rejecting attempts by locking the entire account indefinitely | Creates denial-of-access opportunities | Distinguish attempt, transaction, and account status |
 
-## 12. Điểm cần ghi nhớ
+## 12. Key takeaways
 
-Một chính sách ngưỡng tốt không chỉ trả lời “điểm bao nhiêu thì chặn”. Nó kết nối bằng chứng xác minh, mức rủi ro, mức nhạy cảm của thao tác và vòng đời giao dịch thành một quyết định có phạm vi rõ ràng.
+A good threshold policy does not only answer "what score triggers a block". It connects verification evidence, risk level, operation sensitivity, and transaction lifecycle into a decision with a clear scope.
 
-Các nguyên tắc cốt lõi là: điểm thấp không thay thế xác minh; điều kiện chặn không bị bù bằng điểm thuận lợi; dữ liệu thiếu cần nhánh riêng; và quyền khôi phục phải được kiểm tra lại trước khi thay đổi tài khoản. Ngưỡng số học chỉ có ý nghĩa khi những điều kiện này được bảo toàn.
+The core principles are: a low score does not replace verification; blocking conditions are not offset by favorable points; missing data needs a separate branch; and recovery permissions must be re-verified before modifying the account. Arithmetic thresholds only have meaning when these conditions are preserved.

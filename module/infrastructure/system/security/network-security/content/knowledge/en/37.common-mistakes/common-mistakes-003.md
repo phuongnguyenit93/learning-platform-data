@@ -1,170 +1,170 @@
-# Dùng allow all để che lỗi cấu hình: sai lầm thường gặp khi bảo mật mạng
+# Using Allow All to Mask Configuration Errors: A Common Network Security Mistake
 
-Trong vận hành mạng, khi một ứng dụng không kết nối được, kỹ sư đôi khi thêm một quy tắc **`allow all`** để “xem có phải do firewall không”. Dịch vụ có thể hoạt động ngay sau đó, nhưng nguyên nhân thật chưa được xác định; quy tắc rộng còn có thể mở thêm những đường truy cập mà chủ hệ thống chưa từng phê duyệt. Nếu quy tắc tạm này được giữ lại, sự cố khả dụng đã biến thành một lỗ hổng kiểm soát truy cập.
+In network operations, when an application fails to connect, engineers sometimes add an **`allow all`** rule to "see if it is the firewall." The service may start working immediately, yet the true root cause remains unidentified; the broad rule can also open access paths that system owners never approved. If this temporary rule stays in place, an availability incident has turned into an access control vulnerability.
 
-**`Allow all`** là cách gọi chung cho các chính sách cho phép quá rộng, chẳng hạn “mọi nguồn → mọi đích → mọi giao thức/cổng”. Nó có thể xuất hiện trong firewall/ACL, network security group, cloud firewall, proxy, Kubernetes NetworkPolicy hoặc rule phân đoạn nội bộ. Bài học thuộc chương **Sai lầm thường gặp** của module `SECURITY_NETWORK_SECURITY`, liên kết bảo mật phân đoạn, firewall, VPN, IDS/IPS, DNS, mạng không dây và cloud với quy trình điều tra, kiểm thử và vận hành an toàn.
+**`Allow all`** is a general term for overly permissive policies, such as "any source → any destination → any protocol/port." It can appear in firewalls/ACLs, network security groups, cloud firewalls, proxies, Kubernetes NetworkPolicies, or internal segmentation rules. This lesson belongs to the **Common Mistakes** chapter of the `SECURITY_NETWORK_SECURITY` module, linking network segmentation, firewalls, VPNs, IDS/IPS, DNS, wireless, and cloud security with sound investigation, testing, and operational procedures.
 
-Ví dụ, một máy ứng dụng trong VLAN `APP` cần gọi API kế toán qua TCP/443. Sau thay đổi mạng, kết nối thất bại. Nếu nhóm vận hành thêm `permit ip any any`, ứng dụng có thể chạy lại, nhưng cùng lúc máy có thể tiếp cận management subnet, dịch vụ nội bộ nhạy cảm hoặc Internet ngoài danh sách cho phép. Câu hỏi quan trọng phải là: **luồng nào cần được phép, vì sao luồng đó bị chặn, và quy tắc tối thiểu nào đáp ứng đúng nhu cầu?**
+For example, an application host in the `APP` VLAN needs to call the accounting API over TCP/443. After a network change, the connection fails. If operations adds `permit ip any any`, the application may resume working, while simultaneously the host can reach the management subnet, sensitive internal services, or unapproved Internet destinations. The key question must be: **which flow needs to be permitted, why is that flow blocked, and what minimal rule satisfies the exact requirement?**
 
-Sau bài này, người học có thể phân biệt lỗi mạng với lỗi chính sách; giải thích tác hại của `allow all`; lập giả thuyết dựa trên log, routing và ứng dụng; triển khai ngoại lệ giới hạn trong tình huống khẩn cấp; và xác minh đồng thời **luồng hợp lệ hoạt động** với **luồng ngoài phạm vi vẫn bị từ chối**.
+After this lesson, learners can distinguish network errors from policy errors; explain the harm of `allow all`; form hypotheses grounded in logs, routing, and applications; deploy bounded exceptions in emergencies; and verify simultaneously that **valid flows work** while **out-of-scope flows remain denied**.
 
-## 1. `Allow all` là gì, xuất hiện ở đâu?
+## 1. What Is `Allow All` and Where Does It Appear?
 
-Để đánh giá mức độ rộng của một rule, hãy xét **nguồn, đích, cổng/giao thức, chiều luồng, danh tính, vùng mạng và thời hạn**. Một rule có thể không ghi chữ “all” nhưng vẫn mở một tập kết nối quá lớn so với nhu cầu.
+To assess how broad a rule is, evaluate **source, destination, port/protocol, flow direction, identity, network zone, and expiration**. A rule might not contain the word "all" and still permit a far larger set of connections than required.
 
-| Môi trường | Biểu hiện thường gặp | Tác động có thể xảy ra |
+| Environment | Common Manifestation | Potential Impact |
 | --- | --- | --- |
-| Firewall/ACL truyền thống | `permit ip any any`, rule hai zone cho phép mọi dịch vụ | Bỏ qua phân đoạn, để lộ dịch vụ quản trị và đường đi east–west. |
-| Ingress cloud security group | Mọi giao thức/cổng từ `0.0.0.0/0` hoặc `::/0` | Mở tài nguyên trước nhiều nguồn không tin cậy; phải xem cả địa chỉ public/private, route và lớp bảo vệ khác. |
-| Egress cloud security group | Cho phép mọi đích và mọi dịch vụ ra ngoài | Workload có thể kết nối tới đích không được phê duyệt; rủi ro exfiltration và command-and-control nếu thiết bị bị xâm nhập. |
-| Kubernetes / CNI network policy | Không có policy cô lập hoặc policy egress/ingress cho phép toàn bộ | Pod có thể nói chuyện vượt ranh giới dự kiến, tùy cơ chế thực thi và các lớp policy khác. |
-| VPN / remote access | Nhóm VPN được route và ACL tới toàn bộ subnet nội bộ | Tài khoản/thiết bị VPN có phạm vi tiếp cận quá rộng. |
-| Wireless / NAC | SSID khách được truy cập tương đương mạng nhân viên | Mất tách biệt mạng guest với hệ thống nội bộ. |
-| Proxy / egress gateway | Cho phép `CONNECT` tới mọi hostname/port hoặc bỏ qua kiểm tra đích | Lưu lượng có thể đi qua proxy hợp lệ nhưng tới dịch vụ không được chấp thuận. |
-| DNS security | Tắt toàn bộ lọc/chính sách DNS để “hết lỗi phân giải” | Làm giảm lớp kiểm soát tên miền, nhưng **không chứng minh** nguyên nhân DNS hay kết nối được giải quyết ở tầng nào. |
+| Traditional firewall/ACL | `permit ip any any`, two-zone rule allowing all services | Bypasses segmentation, exposes management services and east–west paths. |
+| Cloud security group ingress | Any protocol/port from `0.0.0.0/0` or `::/0` | Exposes resources to many untrusted sources; must also assess public/private IPs, routes, and other controls. |
+| Cloud security group egress | Allows any destination and any outbound service | Workloads can connect to unapproved destinations; exfiltration and C2 risks if compromised. |
+| Kubernetes / CNI network policy | Missing isolation policy or ingress/egress policy allowing everything | Pods can communicate across unintended boundaries, depending on enforcement and other policy layers. |
+| VPN / remote access | VPN group routed and ACL-permitted to all internal subnets | VPN accounts/devices gain overly broad reachability. |
+| Wireless / NAC | Guest SSID granted access equivalent to corporate network | Breaks isolation between guest network and internal systems. |
+| Proxy / egress gateway | Allows `CONNECT` to any hostname/port or bypasses destination checks | Traffic passes through a valid proxy yet reaches unapproved services. |
+| DNS security | Disabling all DNS filtering/policies to "stop resolution errors" | Weakens domain control, yet **does not prove** at which layer the DNS or connectivity issue was solved. |
 
-**Không phải mọi quy tắc có `0.0.0.0/0` đều sai.** Một web server công khai có thể chủ đích mở ingress TCP/443 từ Internet; một NAT gateway có thể có route ra Internet; một dịch vụ cần công khai có thể dùng kiểm soát khác. Sai lầm xuất hiện khi **phạm vi được phép vượt nhu cầu và không được chấp nhận có chủ đích**, đặc biệt khi mở rộng để che một lỗi chưa hiểu rõ.
+**Not every rule containing `0.0.0.0/0` is wrong.** A public web server may intentionally open TCP/443 ingress from the Internet; a NAT gateway may route to the Internet; a public-facing service may rely on other controls. The mistake occurs when **the permitted scope exceeds the requirement and is not intentionally accepted**, especially when widened to mask an uninvestigated error.
 
-Cũng cần phân biệt **`default deny`** (lưu lượng không khớp quy tắc cho phép sẽ bị từ chối) với “deny tất cả” (không cho cả những luồng hợp lệ). Thiết kế đúng thường là cho phép theo yêu cầu đã xác minh rồi từ chối phần còn lại, với ngoại lệ rõ ràng.
+Also distinguish **`default deny`** (traffic not matching an allow rule is denied) from "deny everything" (blocking even legitimate flows). Proper design permits verified requirements and denies the remainder, with explicit exceptions.
 
-## 2. Vì sao `allow all` làm sự cố có vẻ biến mất?
+## 2. Why Does `Allow All` Make the Issue Appear to Vanish?
 
-Một luồng ứng dụng chỉ thành công khi nhiều điều kiện cùng đúng. Khi mở rộng firewall rule, ta có thể làm một điều kiện chuyển từ false sang true, nhưng chưa biết **đó có phải điều kiện đúng cần sửa hay không**.
+An application flow succeeds only when multiple conditions hold simultaneously. When widening a firewall rule, you may flip one condition from false to true without knowing **whether it was the right condition to fix**.
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng nguồn"] --> B["DNS / Service discovery"]
-    B --> C["Địa chỉ đích"]
+    A["Source application"] --> B["DNS / Service discovery"]
+    B --> C["Destination address"]
     A --> D["Route / VRF / VPN"]
     D --> E["Firewall / ACL / NAT / SG"]
-    E --> F["Kết nối TCP/UDP"]
+    E --> F["TCP/UDP connection"]
     F --> G["TLS / Authentication"]
-    G --> H["Ứng dụng đích"]
+    G --> H["Target application"]
     E -.-> L["Logs / IDS / SIEM"]
 ```
 
-Ví dụ có thể gặp:
+Typical scenarios:
 
-- Ứng dụng đổi từ IP cũ sang IP mới do DNS/CDN, nhưng firewall object chưa được cập nhật. Cho phép mọi đích sẽ che đi việc **object đích sai**.
-- Kết nối xuất phát qua VPN pool hoặc NAT mới, trong khi rule chỉ cho phép subnet nguồn cũ. Cho phép mọi nguồn che **source zone/NAT mapping sai**.
-- App cần TCP/443 nhưng rule chỉ mở TCP/8443, hoặc thiếu kết nối bắt buộc tới DNS/IdP/OCSP. Cho phép mọi port che **sai cổng/phụ thuộc**.
-- Route thay đổi khiến traffic đi qua firewall khác hoặc chiều trả lời bất đối xứng. Một rule mở rộng có thể làm lưu lượng đi tiếp trên một đường nhưng không khắc phục **routing/stateful path**.
-- Log cho thấy firewall **deny** nhưng thực tế ứng dụng lỗi do TLS hostname, chứng chỉ, quyền tài khoản hoặc backend. Trong trường hợp này mở rule có thể không giúp gì, thậm chí tạo thêm rủi ro.
+- The application changed from an old IP to a new IP via DNS/CDN, but the firewall object was not updated. Allowing any destination hides a **stale destination object**.
+- Connections originate via a new VPN pool or NAT, while the rule only permits the old source subnet. Allowing any source hides an **incorrect source zone/NAT mapping**.
+- The app needs TCP/443 but the rule only opens TCP/8443, or lacks required connections to DNS/IdP/OCSP. Allowing any port hides the **wrong port/dependency**.
+- Routing changed, sending traffic through a different firewall or creating asymmetric return paths. A wider rule may let traffic pass along one path without fixing the **routing/stateful path**.
+- Logs show a firewall **deny**, yet the application actually failed due to TLS hostname, certificate, account permission, or backend errors. In this case, opening the rule may not help and only adds risk.
 
-**Tính tương quan không đồng nghĩa quan hệ nhân quả.** “Mở all thì kết nối được” chỉ hỗ trợ giả thuyết rằng một kiểm soát hoặc điều kiện kết nối có liên quan. Cần xác minh rule nào khớp, luồng nào đi qua và vì sao luồng ban đầu bị từ chối.
+**Correlation does not imply causation.** "Opening all made it connect" only supports the hypothesis that a control or connection condition was involved. You must verify which rule matched, which flow traversed, and why the original flow was denied.
 
-## 3. Hậu quả bảo mật của việc giữ quy tắc quá rộng
+## 3. Security Consequences of Retaining Overly Broad Rules
 
-### 3.1. Mất khả năng phân đoạn và quyền tối thiểu
+### 3.1. Loss of Segmentation and Least Privilege
 
-Phân đoạn VLAN/VRF hoặc microsegmentation chỉ hữu ích nếu kết nối giữa các vùng được giới hạn theo nhu cầu. Một `any-to-any allow` đặt trên đường liên vùng có thể phá vỡ ý nghĩa của sơ đồ phân đoạn dù các subnet vẫn tách biệt về mặt địa chỉ.
+VLAN/VRF segmentation or microsegmentation is useful only if inter-zone connectivity is restricted to need. An `any-to-any allow` placed across an inter-zone path can defeat the intent of the segmentation diagram even while subnets remain separated by IP space.
 
-Ví dụ, policy dự kiến:
+For example, intended policy:
 
-| Nguồn | Đích | Cổng | Kết quả |
+| Source | Destination | Port | Outcome |
 | --- | --- | --- | --- |
-| `APP-ZONE` | `DB-PROD` | TCP/5432 | Cho phép theo ứng dụng được duyệt. |
-| `APP-ZONE` | `DNS-INTERNAL` | UDP/TCP 53 | Cho phép phân giải. |
-| `GUEST-ZONE` | `MGMT-ZONE` | Mọi cổng | Chặn. |
-| `APP-ZONE` | `MGMT-ZONE` | SSH/HTTPS quản trị | Chặn, trừ jump host đã phê duyệt. |
-| Nguồn/đích/giao thức khác | Không có trong allowlist | Bất kỳ | Chặn theo chính sách. |
+| `APP-ZONE` | `DB-PROD` | TCP/5432 | Permitted per approved application. |
+| `APP-ZONE` | `DNS-INTERNAL` | UDP/TCP 53 | Permitted for name resolution. |
+| `GUEST-ZONE` | `MGMT-ZONE` | Any port | Blocked. |
+| `APP-ZONE` | `MGMT-ZONE` | Admin SSH/HTTPS | Blocked, except approved jump hosts. |
+| Other sources/dests/protocols | Not on allowlist | Any | Blocked by policy. |
 
-Nếu `APP-ZONE` được mở `any any`, workload bị xâm nhập trong vùng đó có thể tiếp cận nhiều đích hơn dự kiến. Firewall chỉ là một lớp phòng vệ; mục tiêu hardening là **giới hạn phạm vi di chuyển và hậu quả** khi một thành phần bị lạm dụng.
+If `APP-ZONE` is opened `any any`, a compromised workload in that zone can reach far more destinations than intended. A firewall is only one layer of defense; hardening aims to **limit lateral reach and blast radius** when one component is abused.
 
-### 3.2. Rủi ro dữ liệu và điểm quản trị
+### 3.2. Data and Administrative Exposure Risks
 
-Một luồng ngoài nhu cầu có thể dẫn tới:
+An unneeded flow can lead to:
 
-- Truy cập nhầm hoặc trái phép tới API nội bộ, database, storage, dịch vụ quản trị hoặc metadata endpoint.
-- Egress tới endpoint Internet tùy ý, làm giảm hiệu quả kiểm soát đích kết nối của workload.
-- Bỏ qua jump host, proxy, kiểm soát DNS hoặc ranh giới giám sát nếu mạng có nhiều đường đi.
-- Tăng bề mặt tấn công nếu rule mở cả từ Internet vào dịch vụ vốn chỉ dùng nội bộ.
+- Accidental or unauthorized access to internal APIs, databases, storage, management services, or metadata endpoints.
+- Egress to arbitrary Internet endpoints, reducing effectiveness of destination controls for workloads.
+- Bypassing jump hosts, proxies, DNS controls, or monitoring boundaries if multiple network paths exist.
+- Increasing attack surface if the rule opens Internet access to an internal-only service.
 
-**Cho phép kết nối không đồng nghĩa đã bị khai thác.** Báo cáo nên nói rõ điều đã chứng minh là *đường kết nối được mở* hay *hành động ở tầng ứng dụng đã xảy ra*, tránh phóng đại từ một log `ALLOW`.
+**Permitting connectivity does not prove exploitation occurred.** Reports should clarify whether findings demonstrate *a network path was opened* or *an application-layer action occurred*, avoiding overstatement from a single `ALLOW` log.
 
-### 3.3. Nợ cấu hình và rủi ro vận hành
+### 3.3. Configuration Debt and Operational Risk
 
-Quy tắc rộng còn gây khó quản trị:
+Broad rules also complicate governance:
 
-- **Shadowing:** rule nằm phía trên khiến rule hẹp phía dưới không bao giờ được dùng; trong firewall theo thứ tự ưu tiên, thứ tự match có thể quyết định kết quả.
-- **Rule drift:** rule tạm khác với bản thiết kế/Git/CMDB; lần kiểm toán sau không biết lý do.
-- **Thiếu ownership:** không ai biết ai đã mở, khi nào đóng hay ứng dụng nào phụ thuộc.
-- **Log noise hoặc blind spot:** lượng session tăng, log có thể bị giảm mức chi tiết hoặc ghi không đủ; một số hệ thống không ghi mọi packet.
-- **Thay đổi không chủ đích:** khi cần khắc phục, mọi người sợ thu hẹp vì không biết ai đang sử dụng rule.
+- **Shadowing:** a rule above prevents a narrower rule below from ever matching; in priority-ordered firewalls, match order decides outcomes.
+- **Rule drift:** temporary rules diverge from design docs/Git/CMDB; future audits cannot tell why they exist.
+- **Lack of ownership:** nobody knows who opened it, when to close it, or which application depends on it.
+- **Log noise or blind spots:** higher session volume may reduce log detail or cause incomplete capture; some systems do not log every packet.
+- **Unintended side effects:** when remediation is needed, teams fear narrowing the rule because they do not know who relies on it.
 
-Một rule chưa có hit trong thời gian ngắn cũng **không chắc là thừa**: luồng dự phòng/DR chỉ xuất hiện khi failover. Cần kết hợp owner, dependency và quan sát phù hợp trước khi xóa.
+A rule with zero hits over a short period is also **not necessarily unused**: backup/DR flows appear only during failover. Combine ownership, dependencies, and proper observation before deleting.
 
-## 4. Nhận diện rule có vẻ hẹp nhưng thực chất quá rộng
+## 4. Recognizing Rules That Look Narrow but Are Actually Broad
 
-| Dấu hiệu | Vì sao đáng xem xét | Cách xác minh |
+| Indicator | Why It Deserves Review | How to Verify |
 | --- | --- | --- |
-| Source `any`, destination `any`, service `any` | Cho phép gần như không giới hạn trong phạm vi zone đó | Kiểm tra ingress/egress zone, route thực, thứ tự rule và các lớp lọc khác. |
-| Cổng 443 tới `0.0.0.0/0` | Giới hạn cổng nhưng không giới hạn dịch vụ hay chủ đích | Kiểm tra nhu cầu egress, proxy/FQDN/identity policy và endpoint dùng chung. |
-| Source là cả subnet trong khi chỉ một workload cần | Mở quyền cho máy khác trong subnet | Xác nhận asset/identity thực, NAT và khả năng dùng object hẹp. |
-| Một object group gồm dải mạng lớn | Rule nhìn gọn nhưng destination thực quá rộng | Mở rộng nested object, xem địa chỉ thực và thay đổi gần đây. |
-| `allow` không có owner/hạn review | Không có cơ chế xác minh còn cần | Đối chiếu ticket, chủ dịch vụ và thời hạn ngoại lệ. |
-| Rule ưu tiên cao vừa được thêm lúc sự cố | Có khả năng override deny/segmentation phía dưới | Đối chiếu change log và hit/deny trước-sau. |
-| IPv4 bị giới hạn nhưng IPv6 cho phép toàn bộ | Cùng ứng dụng có thể chọn IPv6 | Xem `::/0`, IPv6 route/policy và dual stack của workload. |
-| Firewall chặn nhưng proxy/VPN path lại cho phép | Có nhiều điểm cưỡng chế không nhất quán | Định tuyến từ điểm nguồn thực, proxy setting, VPN split tunneling. |
-| Quy tắc tạm bị sao chép qua môi trường | Rule troubleshooting ở staging được đưa vào production | Rà pipeline IaC, policy inheritance và approval. |
+| Source `any`, destination `any`, service `any` | Grants nearly unrestricted access within that zone scope | Check ingress/egress zones, actual routes, rule order, and other filter layers. |
+| Port 443 to `0.0.0.0/0` | Restricts port but neither service nor destination | Review egress needs, proxy/FQDN/identity policies, and shared endpoints. |
+| Source is an entire subnet when only one workload needs it | Grants access to other machines in the subnet | Confirm real asset/identity, NAT, and whether narrower objects work. |
+| An object group containing large network ranges | Rule looks tidy yet actual destination is broad | Expand nested objects, inspect real addresses and recent changes. |
+| `allow` without owner/review date | No mechanism to verify ongoing need | Cross-check tickets, service owners, and exception expiry. |
+| High-priority rule recently added during an incident | May override downstream deny/segmentation rules | Review change logs and before/after hits/denies. |
+| IPv4 restricted while IPv6 allows everything | Same application may select IPv6 | Check `::/0`, IPv6 routes/policies, and workload dual-stack behavior. |
+| Firewall blocks while proxy/VPN path allows | Multiple inconsistent enforcement points | Trace routing from real source, proxy settings, and VPN split tunneling. |
+| Temporary rule copied across environments | Staging troubleshooting rule promoted to production | Audit IaC pipelines, policy inheritance, and approvals. |
 
-Rule hẹp theo một thuộc tính có thể vẫn rộng theo thuộc tính khác. Chẳng hạn `TCP/443` chỉ nói tới cổng đích, không tự khẳng định kết nối HTTPS đúng tên miền hoặc đúng ứng dụng. Các hệ thống proxy/ngữ cảnh TLS có thể bổ sung kiểm soát, nhưng cần kiểm tra thực tế khả năng nhận diện dịch vụ, SNI/ECH và sự phụ thuộc vào mã hóa.
+A rule narrow on one attribute can remain broad on another. For instance, `TCP/443` specifies only the destination port; it does not confirm HTTPS goes to the right domain or application. Proxies/TLS-aware systems can add control, but service identification, SNI/ECH, and encryption dependencies must be tested in practice.
 
-## 5. Quy trình chẩn đoán đúng trước khi sửa firewall
+## 5. Proper Diagnostic Workflow Before Editing the Firewall
 
-Đừng chọn thay đổi rule làm bước đầu tiên. Quy trình nên tìm **điểm lỗi cụ thể** và xác minh điều kiện vận hành của từng lớp, ưu tiên quan sát thụ động trước.
+Do not choose modifying the rule as step one. The workflow should isolate the **specific failure point** and verify operational conditions layer by layer, prioritizing passive observation first.
 
-### Bước 1 — Xác định luồng cần có và kết quả thực tế
+### Step 1 — Define the Expected Flow and Actual Outcome
 
-Ghi rõ:
+Specify clearly:
 
-| Thuộc tính | Ví dụ lab |
+| Attribute | Lab Example |
 | --- | --- |
-| Dịch vụ/nghiệp vụ | `billing-api` cần gọi `payment-partner.test` |
-| Nguồn | Workload `APP-01` tại `10.10.20.25`, zone `APP` |
-| Đích được phê duyệt | `10.60.50.10` trong test zone do tổ chức quản lý |
-| Giao thức/cổng | TCP/443, HTTPS/TLS |
-| Đường đi kỳ vọng | `APP-VRF → FW-EGRESS-01 → TEST-SERVICE` |
-| Thời điểm sự cố | UTC, ghi phút/giây và sai số đồng hồ |
-| Hiện tượng | DNS trả đích nhưng TCP connect timeout; chưa biết lỗi ở đâu |
-| Chính sách dự kiến | Chỉ `APP-01` tới `10.60.50.10:443`, còn đích khác bị deny |
+| Service/business need | `billing-api` needs to call `payment-partner.test` |
+| Source | Workload `APP-01` at `10.10.20.25`, zone `APP` |
+| Approved destination | `10.60.50.10` in organization-managed test zone |
+| Protocol/port | TCP/443, HTTPS/TLS |
+| Expected path | `APP-VRF → FW-EGRESS-01 → TEST-SERVICE` |
+| Incident timestamp | UTC, recording minutes/seconds and clock skew |
+| Symptom | DNS returns target, yet TCP connect times out; failure point unknown |
+| Intended policy | Only `APP-01` to `10.60.50.10:443`; other destinations denied |
 
-Với IP động hoặc dịch vụ dùng CDN, cần xác nhận mô hình owner cho đích động; không tự gán một địa chỉ IP mới là hợp lệ chỉ vì DNS trả về.
+For dynamic IPs or CDN-backed services, confirm the ownership model for dynamic targets; do not assume a newly returned IP is legitimate merely because DNS returned it.
 
-### Bước 2 — Đối chiếu DNS và kết nối ứng dụng
+### Step 2 — Reconcile DNS and Application Connectivity
 
-Xác định hostname phân giải thành gì từ **đúng resolver của workload**, có split DNS, cache hoặc DNS64 không. Nếu phân giải đúng, vẫn cần kiểm tra routing, firewall, TLS và trạng thái endpoint.
+Determine what the hostname resolves to from **the workload's exact resolver**, checking split DNS, caching, or DNS64. If resolution is right, still verify routing, firewall, TLS, and endpoint health.
 
-Trong lab được cho phép, có thể thực hiện kiểm tra nhẹ:
+In an authorized lab, lightweight checks can be run:
 
 ```bash
-# Dùng resolver nội bộ đã được chỉ định trong lab.
+# Use the internal resolver designated in the lab.
 nslookup payment-partner.test 10.10.0.53
 
-# Một request HTTPS ngắn đến endpoint kiểm thử do tổ chức quản lý.
+# A short HTTPS request to an organization-managed test endpoint.
 curl --head --connect-timeout 3 --max-time 6 \
   https://payment-partner.test/
 ```
 
-Lệnh `curl` chỉ có ý nghĩa khi endpoint/test certificate và proxy của môi trường đã được cấu hình hợp lệ. `curl` timeout không xác định riêng lỗi ở firewall; HTTP error có thể xuất hiện **sau khi** TCP/TLS đã thành công. Không tắt kiểm tra TLS để đánh dấu HTTPS là đạt.
+`curl` is meaningful only when the test endpoint/certificate and environment proxy are validly configured. A `curl` timeout does not isolate a firewall fault on its own; HTTP errors can happen **after** TCP/TLS succeeded. Never disable TLS validation to make an HTTPS check "pass."
 
-### Bước 3 — Kiểm tra routing, VRF, NAT và đường đi
+### Step 3 — Check Routing, VRF, NAT, and Path
 
-Đối chiếu route ở **đúng nguồn/namespace/VRF**, next-hop, policy routing và chiều trả lời. Trong mạng cloud/hybrid, lưu ý cloud route table, private endpoint, peering, VPN gateway, NAT gateway và các thiết bị firewall nối tiếp.
+Verify routes at the **exact source/namespace/VRF**, next-hop, policy routing, and return path. In cloud/hybrid networks, check cloud route tables, private endpoints, peering, VPN gateways, NAT gateways, and chained firewalls.
 
-- Có route tới IP đích đúng không và đi qua điểm cưỡng chế nào?
-- IP nguồn được firewall quan sát có phải IP của workload hay địa chỉ đã NAT?
-- Đích có thấy nguồn NAT khác, hay có reverse proxy/load balancer?
-- Có đường IPv6 hoặc proxy/VPN thay thế khiến traffic đi qua rule khác không?
-- Nếu firewall stateful, kết nối có bị bất đối xứng khiến thiết bị không quan sát đủ phiên không?
+- Is there a route to the exact target IP, and which enforcement points does it traverse?
+- Is the source IP observed by the firewall the workload's IP or a NATed address?
+- Does the destination see another NAT source, or is there a reverse proxy/load balancer?
+- Is there an IPv6 path or alternate proxy/VPN causing traffic to hit a different rule?
+- If the firewall is stateful, is traffic asymmetric so the appliance misses part of the session?
 
-Không cho rằng một bảng route có tuyến nghĩa là ứng dụng đã đi được; cần kiểm tra forwarding thực và return path.
+Do not assume a route entry means application traffic succeeds; verify actual forwarding and return paths.
 
-### Bước 4 — Ghép log theo phiên, không dựa vào suy đoán
+### Step 4 — Correlate Logs by Session, Not Guesswork
 
-Một bản ghi có ích nên thể hiện `timestamp_utc`, `device_id`, `src_ip/src_port`, `dst_ip/dst_port`, `protocol`, `zone/interface`, `rule_id`, `action`, `session_id`, NAT mapping và thời gian hiệu lực nếu có.
+A useful log record should capture `timestamp_utc`, `device_id`, `src_ip/src_port`, `dst_ip/dst_port`, `protocol`, `zone/interface`, `rule_id`, `action`, `session_id`, NAT mapping, and effective timestamp if available.
 
-Ví dụ giả lập:
+Simulated example:
 
 ```json
 {
@@ -184,30 +184,30 @@ Ví dụ giả lập:
 }
 ```
 
-Log minh họa cho thấy **một phiên TCP cụ thể** bị từ chối bởi rule được ghi. Nó không khẳng định mọi lần thử đều bị chặn hay đã chứng minh ứng dụng đích khỏe. Để kiểm tra đầy đủ, đối chiếu log phía client/server, tình trạng endpoint, đồng hồ, NAT và đường đi.
+This illustrative log shows **one specific TCP session** denied by the recorded rule. It does not assert every attempt was blocked or prove the target application is healthy. To check thoroughly, correlate client/server logs, endpoint health, clocks, NAT, and path.
 
-### Bước 5 — Xác nhận nguyên nhân bằng một giả thuyết có thể bác bỏ
+### Step 5 — Confirm Root Cause with a Falsifiable Hypothesis
 
-Ví dụ: “`APP-01` bị deny vì policy cho đúng `APP-ZONE` và TCP/443 tới endpoint cũ nhưng thiếu `10.60.50.10` trong destination object.”
+Example: "`APP-01` is denied because the policy allows `APP-ZONE` on TCP/443 to the old endpoint, while `10.60.50.10` is missing from the destination object."
 
-Đây là giả thuyết **có thể kiểm chứng** bằng rule, object, change history và luồng test. Trước khi sửa, hỏi xem đích mới có thực sự được chủ ứng dụng cho phép, có thuộc bên thứ ba cần đồng ý và có phát sinh dependency khác không. Nếu các nguồn dữ liệu mâu thuẫn, ghi `INCONCLUSIVE`, tiếp tục điều tra có kiểm soát.
+This hypothesis is **verifiable** against rules, objects, change history, and test flows. Before modifying, confirm whether the new target is genuinely approved by the application owner, involves a third party requiring sign-off, or introduces other dependencies. If data sources conflict, record `INCONCLUSIVE` and continue controlled investigation.
 
-## 6. So sánh ba cách “khắc phục” một luồng bị chặn
+## 6. Comparing Three Ways to "Fix" a Blocked Flow
 
-Tình huống giả lập: `APP-01 (10.10.20.25)` cần HTTPS tới `TEST-SERVICE (10.60.50.10)`, nhưng firewall ghi deny do thiếu chính sách cho phép.
+Simulated scenario: `APP-01 (10.10.20.25)` needs HTTPS to `TEST-SERVICE (10.60.50.10)`, yet the firewall logs a deny due to missing allow policy.
 
-| Cách xử lý | Mô tả logic | Đánh giá |
+| Approach | Logic Description | Evaluation |
 | --- | --- | --- |
-| **A. Mở toàn bộ** | `ALLOW any → any → any` | Có thể làm luồng chạy, nhưng mở phạm vi rất lớn, khó chứng minh không ảnh hưởng luồng khác. |
-| **B. Mở theo cổng nhưng mọi đích** | `ALLOW APP-ZONE → any → TCP/443` | Hẹp hơn A về nguồn/cổng nhưng vẫn cho mọi đích HTTPS qua đường này, có thể vượt nhu cầu. |
-| **C. Cho đúng luồng** | `ALLOW APP-01 → 10.60.50.10 → TCP/443`, phần khác theo default deny | Đúng nguyên tắc tối thiểu cho giả định endpoint ổn định; cần policy về danh tính/đích động nếu kiến trúc yêu cầu. |
+| **A. Open everything** | `ALLOW any → any → any` | May make the flow work, yet opens massive scope and makes it hard to prove other flows are unaffected. |
+| **B. Open port to any target** | `ALLOW APP-ZONE → any → TCP/443` | Narrower than A on source/port, yet permits all HTTPS targets along this path, potentially exceeding need. |
+| **C. Permit exact flow** | `ALLOW APP-01 → 10.60.50.10 → TCP/443`, remainder per default deny | Follows least privilege assuming a stable endpoint; requires identity/dynamic-target policies if architecture demands. |
 
-Đây là mô tả logic, không phải cú pháp CLI cụ thể. Phải kiểm tra firewall thực thi theo rule order, zone, stateful semantics, object expansion và vị trí NAT; không sao chép ví dụ vào production mà chưa review.
+These are logical descriptions, not specific CLI syntax. Verify how the actual firewall evaluates rule order, zones, stateful semantics, object expansion, and NAT placement; do not copy examples into production without review.
 
-### 6.1. Mô hình chính sách trước và sau
+### 6.1. Before-and-After Policy Model
 
 ```yaml
-# Pseudocode: mô tả ý định chính sách, KHÔNG phải cấu hình vendor.
+# Pseudocode: illustrates policy intent, NOT vendor configuration.
 before_bad:
   - id: "temporary-any-any"
     source: "any"
@@ -235,98 +235,98 @@ after_review:
     logging: "security-relevant-events"
 ```
 
-Trong firewall cụ thể, “default deny” có thể là chính sách ngầm và không cần một rule thêm vào; logging của implicit deny có thể tắt hoặc giới hạn. Định nghĩa `not-explicitly-allowed` ở đây là mục đích chính sách, **không phải object thực**. Nếu dịch vụ đối tác đổi IP theo DNS, cần phương thức quản lý đích phù hợp (FQDN-aware firewall, proxy hoặc cơ chế được vendor hỗ trợ) và vẫn phải xác minh giới hạn.
+In a given firewall, "default deny" may be implicit and require no explicit rule; logging for implicit deny might be disabled or throttled. `not-explicitly-allowed` here expresses policy intent, **not an actual object**. If a partner service changes IPs via DNS, use an appropriate destination-management method (FQDN-aware firewall, proxy, or vendor-supported mechanism) and still verify boundaries.
 
-### 6.2. Ma trận kiểm thử sau thay đổi
+### 6.2. Post-Change Test Matrix
 
-| ID | Nguồn → đích | Kết quả mong đợi | Cần có bằng chứng gì? |
+| ID | Source → Destination | Expected Outcome | Required Evidence |
 | --- | --- | --- | --- |
-| `T01` | `APP-01 → TEST-SERVICE:443/TCP` | **ALLOW**, ứng dụng test nhận phản hồi hợp lệ | Client/server log, firewall policy ID đúng, route/NAT. |
-| `T02` | `APP-01 → DENY-TEST-SERVICE:443/TCP` | **DENY** | Đích thử đang khỏe, firewall deny, không có request thành công. |
-| `T03` | `APP-01 → TEST-SERVICE:22/TCP` | **DENY** | Log đúng cổng, không bị rule khác cho phép. |
-| `T04` | `GUEST-CLIENT → TEST-SERVICE:443/TCP` | **DENY** nếu guest không được cấp quyền | Kiểm tra theo đúng VLAN/VRF, log matched rule. |
-| `T05` | `APP-01 → dịch vụ DNS nội bộ` | **ALLOW** theo policy DNS đã duyệt | DNS query/response và log đúng resolver. |
-| `T06` | `APP-01 qua IPv6/proxy/VPN phụ nếu có` | Theo chính sách tương đương, không bypass | Route, policy, log theo đường thực. |
+| `T01` | `APP-01 → TEST-SERVICE:443/TCP` | **ALLOW**, test app receives valid response | Client/server logs, matching firewall policy ID, route/NAT. |
+| `T02` | `APP-01 → DENY-TEST-SERVICE:443/TCP` | **DENY** | Test target healthy, firewall deny, no successful request. |
+| `T03` | `APP-01 → TEST-SERVICE:22/TCP` | **DENY** | Log shows exact port, not permitted by another rule. |
+| `T04` | `GUEST-CLIENT → TEST-SERVICE:443/TCP` | **DENY** if guest is unauthorized | Tested from exact VLAN/VRF, matched rule logged. |
+| `T05` | `APP-01 → internal DNS service` | **ALLOW** per approved DNS policy | DNS query/response and log on right resolver. |
+| `T06` | `APP-01 via IPv6/proxy/secondary VPN if present` | Equivalent policy, no bypass | Routes, policy, logs along actual path. |
 
-**Positive control** (`T01`) bảo đảm dịch vụ vẫn chạy. **Negative control** (`T02–T04`) bảo đảm quyền không mở rộng. Nếu chỉ kiểm tra T01, nhóm mới chứng minh khả dụng mà chưa chứng minh chính sách bảo mật đúng. Nếu T02 timeout nhưng không có log hoặc không biết đích test khỏe, kết quả phải là **chưa đủ kết luận**.
+**Positive control** (`T01`) confirms the service works. **Negative controls** (`T02–T04`) confirm permissions did not expand. Testing only T01 proves availability without proving security policy correctness. If T02 times out without logs or without confirming the test target is healthy, the verdict must be **inconclusive**.
 
-## 7. Trường hợp khẩn cấp: ngoại lệ tạm phải có ranh giới
+## 7. Emergencies: Temporary Exceptions Must Have Boundaries
 
-Có những sự cố mức nghiêm trọng cao mà tổ chức cho phép **emergency change** để khôi phục dịch vụ. Điều đó không biến `allow all` thành mặc định hợp lệ. Một ngoại lệ phải có căn cứ, giới hạn và kế hoạch thu hồi cụ thể.
+High-severity incidents may justify an **emergency change** to restore service. That does not make `allow all` a valid default. Any exception must have justification, boundaries, and a concrete revocation plan.
 
-| Yếu tố kiểm soát | Yêu cầu |
+| Control Element | Requirement |
 | --- | --- |
-| **Authority** | Người có thẩm quyền emergency change phê duyệt, có ticket/incident ID. |
-| **Scope** | Chỉ nguồn/đích, zone, protocol/port tối thiểu đã xác định. |
-| **Time limit** | Thời điểm bắt đầu, thời hạn hoặc mốc review/thu hồi; không để “tạm thời vô hạn”. |
-| **Monitoring** | Bật log phù hợp và có người theo dõi lượng phiên/deny/allow bất thường trong cửa sổ. |
-| **Compensating controls** | Hạn chế ở lớp khác khi khả thi: mTLS, proxy, danh tính, host policy, bastion, ACL nguồn. |
-| **Rollback** | Trạng thái trước, cách hoàn nguyên và người quyết định rollback; đã kiểm tra khả năng khôi phục. |
-| **Review** | Post-implementation review, xác minh lưu lượng thật cần thiết rồi thay bằng rule hẹp. |
-| **Evidence** | Change ID, rule ID, audit thao tác, thời gian UTC, kết quả test và rủi ro được chấp nhận. |
+| **Authority** | Approved by authorized emergency-change authority, with ticket/incident ID. |
+| **Scope** | Only the minimal identified source/destination, zone, and protocol/port. |
+| **Time limit** | Start time, expiration or review/revocation milestone; never "indefinitely temporary." |
+| **Monitoring** | Enable appropriate logging and monitor anomalous session/deny/allow volumes during the window. |
+| **Compensating controls** | Restrict at other layers where feasible: mTLS, proxy, identity, host policy, bastion, source ACL. |
+| **Rollback** | Prior state, reversal steps, and rollback decision-maker; restoration capability tested. |
+| **Review** | Post-implementation review, verify actual required traffic, then replace with a narrow rule. |
+| **Evidence** | Change ID, rule ID, action audit, UTC timestamp, test results, and accepted risk. |
 
-Nếu chưa thể xác định đích chính xác, một phương án ít rủi ro hơn có thể là **giới hạn theo đúng workload nguồn, cổng, thời gian và đích trung gian do tổ chức kiểm soát**, đồng thời thu log để xác định dependency. Quyết định cụ thể phải dựa trên nguy cơ và quyền phê duyệt thực tế; không coi đây là lý do mở toàn bộ kết nối ra Internet.
+If the exact destination cannot yet be identified, a lower-risk approach may be **scoping strictly to the source workload, port, timeframe, and organization-controlled intermediate destination**, while collecting logs to identify dependencies. Specific decisions must rely on actual risk and approval authority; never treat this as justification to open all Internet connectivity.
 
-### 7.1. Vì sao “bật all vài phút rồi tắt” vẫn có rủi ro?
+### 7.1. Why "Turn On All for a Few Minutes Then Off" Still Carries Risk
 
-- Dù chỉ trong vài phút, rule có thể cho phép những phiên không liên quan khởi tạo.
-- Với firewall **stateful**, phiên được tạo khi rule mở có thể còn tồn tại trong state table sau khi rule bị thu hẹp, tùy cơ chế nền tảng và chính sách xử lý session.
-- Hệ thống tự động hóa hoặc IaC có thể ghi nhận rule rộng như trạng thái chuẩn rồi đưa lại vào triển khai kế tiếp.
-- Nếu test không ghi log, nhóm khó xác định traffic nào đã đi trong khoảng mở.
+- Even within minutes, the rule can let unrelated sessions initialize.
+- On **stateful** firewalls, sessions created while the rule was open can persist in the state table after the rule is narrowed, depending on platform behavior and session-handling policies.
+- Automation or IaC systems may capture the broad rule as desired state and redeploy it later.
+- If testing is unlogged, teams struggle to determine what traffic traversed during the open window.
 
-Do đó cần cả kiểm tra **phiên mới**, cân nhắc **phiên đã tồn tại** theo runbook và xác nhận trạng thái rule ở tất cả node/zone sau rollback. Không tự xóa hàng loạt session production nếu chưa được cho phép.
+Therefore test **new sessions**, address **existing sessions** per runbook, and verify rule state across all nodes/zones after rollback. Do not bulk-kill production sessions without authorization.
 
-## 8. Các bẫy kỹ thuật làm người vận hành muốn mở `allow all`
+## 8. Technical Traps That Tempt Operators to Open `Allow All`
 
-### 8.1. Firewall stateful và cổng phản hồi
+### 8.1. Stateful Firewalls and Return Ports
 
-Một kết nối TCP hợp lệ có cổng nguồn tạm thời (*ephemeral port*). Firewall **stateful** thường cho phép lưu lượng phản hồi của phiên đã thiết lập theo state table; không nên suy ra phải mở mọi cổng inbound để nhận response.
+A valid TCP connection uses a temporary source port (*ephemeral port*). **Stateful** firewalls generally permit return packets for established sessions via the state table; do not conclude you must open all inbound ports to receive responses.
 
-Ngược lại, **stateless ACL/NACL** có thể yêu cầu quy tắc cho chiều phản hồi tương ứng, bao gồm port range cần thiết. Cấu hình phải dựa trên ngữ nghĩa của sản phẩm và flow cụ thể; không sao chép rule từ stateful firewall sang stateless NACL.
+Conversely, **stateless ACLs/NACLs** may require rules for the return direction, including appropriate port ranges. Configuration must follow the product's semantics and specific flow; never copy rules from a stateful firewall directly to a stateless NACL.
 
-### 8.2. Thứ tự rule, nhóm đối tượng và policy inheritance
+### 8.2. Rule Order, Object Groups, and Policy Inheritance
 
-Trong nhiều firewall có thứ tự xử lý first-match, một rule phía trên có thể che rule cụ thể bên dưới. Trong một số nền tảng cloud, nhiều rule được tổng hợp bằng logic khác và **không theo first-match**. Vì vậy, phải đọc **ngữ nghĩa thực thi của nền tảng**.
+In many first-match firewalls, an upper rule shadows specific rules below it. In some cloud platforms, multiple rules combine via different logic and are **not first-match**. Therefore, read the **platform's execution semantics**.
 
-Điểm cần kiểm tra: rule priority, source/destination zone, security profile, address object, inheritance, implicit deny và hit count. Một rule “hẹp” đặt sau `allow any` sẽ không bảo vệ được nếu rule trước đã quyết định cho phép.
+Inspect: rule priority, source/destination zones, security profiles, address objects, inheritance, implicit deny, and hit counts. A "narrow" rule placed beneath `allow any` provides no protection if the earlier rule already decided to allow.
 
-### 8.3. DNS và IPv4/IPv6
+### 8.3. DNS and IPv4/IPv6
 
-Ứng dụng có thể phân giải cả `A` và `AAAA`. Nếu IPv4 đã deny đúng nhưng IPv6 còn open `::/0`, hệ thống dual-stack có thể vẫn có đường ra ngoài. Tương tự, DNS thành công không khẳng định firewall permit, DNS timeout không khẳng định mạng ứng dụng bị firewall chặn. Kiểm tra DNS view, resolver, IP được trả, route và policy cho từng giao thức liên quan.
+Applications may resolve both `A` and `AAAA`. If IPv4 is properly denied while IPv6 remains open `::/0`, a dual-stack system may still reach out. Similarly, DNS success does not guarantee firewall permit, nor does DNS timeout prove the application network is firewall-blocked. Check DNS views, resolvers, returned IPs, routes, and policies for each relevant protocol.
 
-### 8.4. NAT, proxy và điểm quan sát
+### 8.4. NAT, Proxies, and Observation Points
 
-Firewall có thể ghi địa chỉ trước NAT hoặc sau NAT tùy thiết bị/điểm log. Server đích có thể chỉ thấy IP của NAT/proxy. Nếu rule được cấu hình theo IP nguồn cũ nhưng NAT thay đổi, mở mọi nguồn sẽ che lỗi mapping. Hãy ghép **5-tuple, NAT mapping và timestamp** để tìm đúng phiên.
+Firewalls may log pre-NAT or post-NAT addresses depending on the appliance/logging point. Target servers may see only the NAT/proxy IP. If a rule references an old source IP after NAT changes, opening all sources hides the mapping error. Correlate **5-tuple, NAT mapping, and timestamp** to locate the exact session.
 
-### 8.5. VPN và routing
+### 8.5. VPN and Routing
 
-VPN split tunnel, route leaking giữa VRF, cloud peering, SD-WAN hoặc secondary interface có thể tạo đường truyền khác dự kiến. Đưa một allow rule rộng vào thiết bị đang được xem xét không chứng minh nó là điểm lọc thực; traffic có thể đi qua gateway khác. Trước khi mở rule, phải xác định **path thực tế** và người sở hữu thay đổi route.
+VPN split tunneling, VRF route leaking, cloud peering, SD-WAN, or secondary interfaces can create unexpected paths. Adding a broad allow rule on the device under inspection does not prove it is the actual choke point; traffic may traverse another gateway. Determine the **actual path** and route-change owner before opening a rule.
 
-### 8.6. IDS/IPS và các lớp bảo vệ khác
+### 8.6. IDS/IPS and Other Defense Layers
 
-Một ứng dụng có thể lỗi vì IPS chặn một hành vi cụ thể, WAF từ chối request, TLS không tương thích hoặc IAM không cấp quyền. **Tắt toàn bộ IPS/WAF hoặc mở toàn bộ firewall** chỉ làm mất các tín hiệu bảo vệ. Tìm event ID/rule và thử kịch bản có kiểm soát để phân biệt lỗi phát hiện giả với lỗi ứng dụng.
+An application can fail because IPS blocked a specific behavior, WAF rejected a request, TLS was incompatible, or IAM denied authorization. **Disabling the entire IPS/WAF or opening the whole firewall** only blinds protective telemetry. Locate the event/rule ID and run a controlled test to distinguish a false positive from an application bug.
 
-## 9. Đặc thù cloud, Kubernetes và tự động hóa
+## 9. Cloud, Kubernetes, and Automation Specifics
 
-### 9.1. Cloud security group, NACL và route
+### 9.1. Cloud Security Groups, NACLs, and Routes
 
-Trong cloud, một máy ảo có thể chịu nhiều lớp: host firewall, security group, subnet NACL, cloud firewall, route table, NAT/Internet gateway, peering và VPN. Các lớp này không có ngữ nghĩa giống nhau.
+In the cloud, a VM may pass through multiple layers: host firewall, security group, subnet NACL, cloud firewall, route tables, NAT/Internet gateways, peering, and VPNs. These layers do not share identical semantics.
 
-Ví dụ một security group cho mọi egress có thể là mặc định của một nền tảng/tài nguyên, nhưng **không chứng minh** từng workload đã được kiểm soát ở tầng egress gateway hoặc proxy. Khi xử lý lỗi, phải phân biệt **SG stateful**, **NACL stateless**, route và điểm NAT để tránh mở ingress/egress toàn phần.
+For example, a security group allowing all egress may be a platform/resource default, yet **does not prove** workloads are controlled at an egress gateway or proxy. When troubleshooting, distinguish **stateful SGs**, **stateless NACLs**, routes, and NAT points to avoid blanket ingress/egress opens.
 
-| Tình huống | Chẩn đoán nên làm | Tránh |
+| Situation | Recommended Diagnosis | Avoid |
 | --- | --- | --- |
-| EC2/VM không truy cập được API đối tác | Kiểm tra DNS, SG egress, NACL, route, NAT gateway, proxy, log | Cho phép mọi protocol/port từ `0.0.0.0/0` trên ingress. |
-| Cloud app sau khi chuyển subnet bị timeout | So sánh route/NACL/SG ở subnet cũ và mới; kiểm tra IPv6 | Sao chép một SG `allow all` “để giống môi trường cũ”. |
-| Private endpoint không hoạt động | Kiểm tra endpoint policy, private DNS, route và identity | Mở Internet gateway vô điều kiện. |
+| EC2/VM cannot reach partner API | Check DNS, SG egress, NACL, routes, NAT gateway, proxy, logs | Allowing all protocols/ports from `0.0.0.0/0` on ingress. |
+| Cloud app times out after subnet move | Compare routes/NACLs/SGs between old and new subnets; check IPv6 | Copying an `allow all` SG "to match the old environment." |
+| Private endpoint does not work | Check endpoint policy, private DNS, routes, and identity | Unconditionally opening an Internet gateway. |
 
-Các hệ thống cloud có thay đổi về tính năng; khi triển khai phải xác minh tài liệu của **dịch vụ, tài khoản và phiên bản chính sách** đang dùng.
+Cloud platforms evolve features; verify documentation for the **specific service, account, and policy version** in use.
 
 ### 9.2. Kubernetes NetworkPolicy
 
-Một Kubernetes workload không có policy cô lập cho một chiều có thể được phép giao tiếp mặc định trong phạm vi cơ chế NetworkPolicy, nếu không có lớp kiểm soát khác. Một NetworkPolicy kiểu “allow toàn bộ” có thể vô hiệu hóa mục tiêu cô lập ở chiều ingress hoặc egress đã định. Tuy nhiên, hiệu lực cụ thể phụ thuộc **CNI**, sự chọn lọc Pod/namespace, loại traffic và các chính sách bổ sung.
+A Kubernetes workload without an isolation policy in a given direction may be allowed to communicate by default under NetworkPolicy semantics if no other control applies. An "allow all" NetworkPolicy can nullify isolation intent for the targeted ingress or egress direction. However, exact effect depends on the **CNI**, Pod/namespace selection, traffic types, and additional policies.
 
-Mô tả **pseudocode** dưới đây nêu ý định, không phải tài nguyên Kubernetes hợp lệ:
+The **pseudocode** below conveys intent and is not a valid Kubernetes manifest:
 
 ```yaml
 # Model only — not a Kubernetes NetworkPolicy manifest.
@@ -347,127 +347,127 @@ intent:
         ports: ["tcp/443"]
 ```
 
-Ở môi trường thật cần thiết kế theo `podSelector`, `namespaceSelector`, `ipBlock` hoặc cơ chế CNI hỗ trợ và kiểm tra tác động DNS, node/hostNetwork, service mesh, network namespace và traffic path. Không mặc định NetworkPolicy chuẩn có điều kiện FQDN hoặc chặn mọi đường qua host.
+In real environments, design using `podSelector`, `namespaceSelector`, `ipBlock`, or supported CNI extensions, and check impacts on DNS, node/`hostNetwork`, service mesh, network namespaces, and traffic paths. Do not assume standard NetworkPolicy supports FQDN rules or blocks all host-level paths.
 
-### 9.3. IaC và policy-as-code
+### 9.3. IaC and Policy-as-Code
 
-Nếu firewall/cloud policy được quản lý bằng Terraform, GitOps hoặc pipeline, sửa tay một rule “cho kịp” tạo drift và có thể bị pipeline **ghi đè** hoặc **hợp thức hóa** về sau. Cần định nghĩa owner của desired state, quy trình emergency change và đường đưa thay đổi có phê duyệt trở lại mã khai báo.
+If firewalls/cloud policies are managed by Terraform, GitOps, or pipelines, hand-editing a rule "just in time" causes drift and may be **overwritten** or **codified** by future runs. Define the desired-state owner, emergency-change workflow, and path to reconcile approved changes back into declarative code.
 
-Những kiểm tra hữu ích trước triển khai:
+Useful pre-deployment checks:
 
-- Cảnh báo rule cho mọi nguồn/đích/protocol không có exception ID hợp lệ.
-- Chặn rule tạm thiếu `owner`, `justification`, `expiry/review_due` và `change_id`.
-- Kiểm tra rule rộng làm shadow các deny hoặc allow hẹp quan trọng.
-- Phân biệt nhu cầu mở dịch vụ công khai theo thiết kế với hành động bypass trong xử lý lỗi.
-- Có test policy/đường đi theo nguồn và đích được duyệt, kiểm tra IPv4/IPv6 khi áp dụng.
+- Alert on rules allowing all sources/destinations/protocols without a valid exception ID.
+- Block temporary rules missing `owner`, `justification`, `expiry/review_due`, and `change_id`.
+- Check for broad rules shadowing critical denies or narrow allows.
+- Separate intentional public-service exposure from troubleshooting bypasses.
+- Include path/policy tests for approved sources and destinations, checking IPv4/IPv6 where applicable.
 
-Không nên tự động từ chối mọi `0.0.0.0/0:443` nếu kiến trúc yêu cầu web public; hãy định nghĩa **policy exceptions có giải trình**, ranh giới khác và khả năng quan sát.
+Do not blindly reject every `0.0.0.0/0:443` if architecture requires a public web tier; define **justified policy exceptions**, compensating boundaries, and observability.
 
-## 10. Một tình huống điều tra đầy đủ
+## 10. A Complete Investigation Scenario
 
-**Bối cảnh phòng lab giả lập:** service `billing-api` trong `APP-ZONE` cần kết nối HTTPS tới `payment-partner.test`. Trước thay đổi, domain chỉ tới `10.60.40.10`; sau chuyển hệ thống, trả `10.60.50.10`. Firewall chỉ cho phép IP cũ.
+**Simulated lab context:** service `billing-api` in `APP-ZONE` needs HTTPS to `payment-partner.test`. Before a change, the domain pointed to `10.60.40.10`; after migration, it returns `10.60.50.10`. The firewall permits only the old IP.
 
-**Quan sát ban đầu:**
+**Initial observations:**
 
-1. Client phân giải `payment-partner.test` ra `10.60.50.10`.
-2. TCP connect từ `10.10.20.25` tới `10.60.50.10:443` thất bại.
-3. Firewall log ghi `DENY` theo rule default, với 5-tuple khớp.
-4. Chủ ứng dụng xác nhận IP mới thuộc endpoint được phê duyệt.
-5. Đích `10.60.50.10:443` hoạt động từ một test source đối chứng được phép.
+1. The client resolves `payment-partner.test` to `10.60.50.10`.
+2. TCP connect from `10.10.20.25` to `10.60.50.10:443` fails.
+3. Firewall logs record `DENY` on the default rule with a matching 5-tuple.
+4. The application owner confirms the new IP belongs to an approved endpoint.
+5. Target `10.60.50.10:443` works from an authorized control test source.
 
-**Quyết định sai:** thêm `allow APP-ZONE → any → any`. Đích mới kết nối được, nhưng máy cùng zone cũng có thể thử kết nối tới các đích quản trị hoặc endpoint ngoài allowlist; nguyên nhân thực về object IP bị bỏ qua.
+**Wrong decision:** add `allow APP-ZONE → any → any`. The new target connects, yet machines in the same zone can now probe administrative targets or unapproved endpoints; the root cause of the stale IP object is ignored.
 
-**Quyết định đúng:** sửa destination object hoặc rule dành riêng cho `billing-api`, duy trì nguồn/cổng tối thiểu, xác minh địa chỉ động theo policy quản lý dịch vụ, cập nhật dependency và log. Triển khai bằng change có người duyệt; có thời hạn nếu chỉ là ngoại lệ.
+**Right decision:** update the destination object or rule dedicated to `billing-api`, keep source/port minimal, handle dynamic addressing per service-management policy, and update dependencies and logs. Deploy via an approved change; set an expiration if only temporary.
 
-### 10.1. Bằng chứng trước và sau (giả lập)
+### 10.1. Before-and-After Evidence (Simulated)
 
-| Kiểm tra | Trước khi sửa | Sau khi sửa đúng |
+| Check | Before Fix | After Proper Fix |
 | --- | --- | --- |
-| `billing-api → partner:443` | DENY do object chưa có IP mới | ALLOW; response HTTPS test hợp lệ. |
-| `billing-api → deny-test:443` | DENY | Vẫn DENY; log khớp nguồn/đích. |
-| `billing-api → management:22` | DENY | Vẫn DENY. |
-| DNS cho `payment-partner.test` | Trả IP mới | Vẫn trả IP mới; không cần “mở tất cả DNS”. |
-| Firewall policy | Rule đích cũ | Rule giới hạn đúng endpoint/identity đã được duyệt. |
-| Monitoring | Ghi default deny | Ghi allow đúng rule và deny cho các luồng không được phép. |
+| `billing-api → partner:443` | DENY because object lacks new IP | ALLOW; test HTTPS response valid. |
+| `billing-api → deny-test:443` | DENY | Still DENY; log matches source/dest. |
+| `billing-api → management:22` | DENY | Still DENY. |
+| DNS for `payment-partner.test` | Returns new IP | Still returns new IP; no need to "open all DNS." |
+| Firewall policy | Old destination rule | Rule scoped to approved endpoint/identity. |
+| Monitoring | Logs default deny | Logs allow on exact rule and deny for unauthorized flows. |
 
-**Kết luận:** việc thêm đúng địa chỉ/đối tượng và giữ negative controls đã chứng minh thay đổi đạt cả mục tiêu khả dụng lẫn kiểm soát truy cập **trong phạm vi thử**. Chưa chứng minh mọi luồng trên toàn mạng an toàn tuyệt đối.
+**Conclusion:** adding the exact address/object while preserving negative controls proved the change met both availability and access-control goals **within test scope**. It does not prove every flow across the entire network is completely secure.
 
-### 10.2. Nguyên nhân gốc và phòng ngừa tái diễn
+### 10.2. Root Cause and Prevention
 
-RCA nên ghi rõ:
+RCA should clearly record:
 
-- **Nguyên nhân trực tiếp:** destination object firewall không được cập nhật theo endpoint mới.
-- **Yếu tố góp phần:** change DNS và firewall không có dependency mapping; chủ ứng dụng chưa báo thay đổi IP.
-- **Biện pháp ngắn hạn:** cập nhật allowlist có phê duyệt và retest.
-- **Biện pháp dài hạn:** quản lý luồng dịch vụ, review dependency, cảnh báo object stale, hỗ trợ FQDN/proxy policy nếu phù hợp, thêm kiểm tra liên nhóm trước cutover.
-- **Giới hạn kiểm chứng:** chỉ kiểm những đường/host được ghi; quy tắc cloud, IPv6 hoặc VPN khác cần bài kiểm thử riêng nếu trong scope.
+- **Direct cause:** firewall destination object was not updated for the new endpoint.
+- **Contributing factors:** DNS and firewall changes lacked dependency mapping; application owner did not notify IP change.
+- **Short-term fix:** update allowlist with approval and retest.
+- **Long-term fix:** manage service flows, review dependencies, alert on stale objects, adopt FQDN/proxy policy if appropriate, and add cross-team pre-cutover checks.
+- **Verification limits:** checked only documented paths/hosts; cloud rules, IPv6, or alternate VPNs need dedicated tests if in scope.
 
-## 11. Cách viết báo cáo và đo mức cải thiện
+## 11. Writing Reports and Measuring Improvement
 
-Một báo cáo lỗi `allow all` nên trả lời được sáu câu hỏi:
+An `allow all` incident report should answer six questions:
 
-1. **Rule nào** đã bị mở quá rộng (ID, device/policy version, điểm thực thi)?
-2. **Vì sao** rule được tạo (ticket, sự cố, người phê duyệt, giả thuyết ban đầu)?
-3. **Tập luồng nào** phát sinh thêm quyền ngoài nhu cầu (nguồn/đích/port/zone; có bằng chứng quan sát)?
-4. **Nguyên nhân thực** của lỗi ban đầu là gì; bằng chứng đối chiếu ở DNS, route, firewall và ứng dụng?
-5. **Chính sách thay thế** là gì, vì sao nó tối thiểu và có owner/expiry/review?
-6. **Kết quả kiểm chứng** của positive/negative controls, log, rollback và rủi ro còn lại?
+1. **Which rule** was opened too broadly (ID, device/policy version, enforcement point)?
+2. **Why** was the rule created (ticket, incident, approver, initial hypothesis)?
+3. **Which additional flows** gained unintended access (source/dest/port/zone; observed evidence)?
+4. **What was the true cause** of the initial failure; reconciled evidence across DNS, routes, firewall, and app?
+5. **What is the replacement policy**, why is it minimal, and what are its owner/expiry/review?
+6. **What are the verification results** for positive/negative controls, logs, rollback, and residual risk?
 
-Ví dụ diễn đạt:
+Example phrasing:
 
-> Trong cửa sổ xử lý sự cố, rule `FW-R-TEMP-12` được cấu hình cho phép toàn bộ traffic từ `APP-ZONE` tới `TEST-ZONE`. Đối chiếu log xác nhận dịch vụ `billing-api` thất bại vì destination object chưa chứa IP endpoint mới. Rule tạm đã được thay bằng rule giới hạn `billing-api → approved-payment-service:443/TCP` theo change `CHG-EXAMPLE-104`. Các phép thử đã duyệt xác nhận HTTPS hợp lệ hoạt động và hai luồng ngoài danh sách vẫn bị deny. Kết luận chỉ áp dụng cho các luồng, đường mạng và cửa sổ thử nghiệm được nêu.
+> During the incident window, rule `FW-R-TEMP-12` was configured to allow all traffic from `APP-ZONE` to `TEST-ZONE`. Log correlation confirmed `billing-api` failed because the destination object lacked the new endpoint IP. The temporary rule was replaced by a restricted rule `billing-api → approved-payment-service:443/TCP` under change `CHG-EXAMPLE-104`. Approved tests confirmed legitimate HTTPS works and two out-of-scope flows remain denied. Conclusions apply only to the stated flows, network paths, and test window.
 
-### 11.1. Chỉ số theo dõi
+### 11.1. Tracking Metrics
 
-| Chỉ số | Diễn giải | Lưu ý |
+| Metric | Interpretation | Note |
 | --- | --- | --- |
-| Rule quá rộng không có owner | Đếm rule có phạm vi lớn mà thiếu người chịu trách nhiệm | Không đồng nhất rule công khai có giải trình với rule sai. |
-| Exception quá hạn | Rule tạm quá `expiry/review_due` mà chưa đánh giá lại | Phải có xử lý theo mức rủi ro, tránh xóa mù quáng. |
-| Số sự cố có RCA | Ticket connectivity có nguyên nhân rõ và test xác minh | Một rule “đã mở nên hết lỗi” chưa đủ RCA. |
-| Tỷ lệ change có negative control | Số thay đổi có test deny hợp lệ / tổng thay đổi cần test | Test deny phải gắn đúng đường/nguồn và log. |
-| Drift policy | Rule thực tế khác desired state có phê duyệt | Có thể bỏ sót nếu công cụ chỉ kiểm tên rule, không mở rộng object. |
-| Thời gian thu hồi emergency rule | Từ thời điểm áp dụng tới lúc được thay bằng rule chuẩn hoặc gỡ | Chỉ số đo kỷ luật thay đổi, không đại diện độc lập mức an toàn. |
+| Broad rules without owner | Count of wide-scope rules lacking an accountable owner | Do not conflate justified public rules with bad rules. |
+| Overdue exceptions | Temporary rules past `expiry/review_due` without re-evaluation | Handle by risk level; avoid blind deletion. |
+| Incidents with RCA | Connectivity tickets with verified root cause and verification tests | "Opened rule so error stopped" is not a complete RCA. |
+| Changes with negative controls | Changes with valid deny tests / total changes needing tests | Deny tests must align with exact path/source and logs. |
+| Policy drift | Actual rules differing from approved desired state | Missed if tools only check rule names without expanding objects. |
+| Emergency rule revocation time | Time from deployment to replacement with standard rule or removal | Measures change discipline, not security posture alone. |
 
-## 12. Những câu hỏi tự kiểm tra
+## 12. Self-Check Scenarios
 
-**Tình huống A:** Một VM không gọi được API qua HTTPS. Firewall đã cho TCP/443 đến một đích cụ thể; team đề xuất mở `0.0.0.0/0`. Điều gì cần kiểm tra trước?
+**Scenario A:** A VM cannot call an API over HTTPS. The firewall already permits TCP/443 to one specific target; the team proposes opening `0.0.0.0/0`. What should be checked first?
 
-**Hướng xử lý:** DNS/FQDN và IP hiện tại, route/NAT/proxy, đúng source/zone/SG, log rule ID, tình trạng TLS và endpoint. Nếu đích đổi IP, cập nhật object/policy phù hợp; chỉ mở nguồn/đích được phê duyệt.
+**Approach:** DNS/FQDN and current IP, routes/NAT/proxy, exact source/zone/SG, rule ID logs, TLS status, and endpoint health. If the target IP changed, update the appropriate object/policy; open only approved sources/destinations.
 
-**Tình huống B:** Sau khi mở `any any` trong 10 phút, kết nối chạy; rule đã bị gỡ. Có thể tuyên bố đã an toàn chưa?
+**Scenario B:** After opening `any any` for 10 minutes, connectivity worked; the rule was removed. Can you declare the system safe?
 
-**Hướng xử lý:** Chưa. Cần đánh giá những phiên đã mở, thay đổi state table tùy nền tảng, log trong cửa sổ ngoại lệ, drift IaC, đường đi khác và kết quả negative controls sau rollback. Kết luận dựa trên bằng chứng cụ thể.
+**Approach:** No. Assess sessions opened during the window, state-table persistence depending on platform, logs within the exception window, IaC drift, alternate paths, and post-rollback negative controls. Base conclusions on concrete evidence.
 
-**Tình huống C:** Kubernetes Pod gửi được HTTP ra ngoài dù NetworkPolicy được cho là default deny egress. Có thể sửa bằng cách thêm allow all không?
+**Scenario C:** A Kubernetes Pod can send HTTP outbound even though a NetworkPolicy is believed to enforce default-deny egress. Can this be fixed by adding allow all?
 
-**Hướng xử lý:** Không. Kiểm tra selector, namespace, policy type, CNI enforcement, lưu lượng từ host/network namespace, đường egress và thứ tự áp dụng các lớp policy. Tạo phép thử từ đúng Pod, xác định lỗi rồi bổ sung quyền tối thiểu.
+**Approach:** No. Check selectors, namespaces, policy types, CNI enforcement, traffic from host/network namespaces, egress paths, and combined policy evaluation. Test from the exact Pod, identify the fault, and add minimal permissions.
 
-**Tình huống D:** Firewall log `DENY` nhưng ứng dụng vẫn hoạt động. Điều đó chứng minh firewall không chặn?
+**Scenario D:** Firewall logs show `DENY`, yet the application still works. Does that prove the firewall is not blocking?
 
-**Hướng xử lý:** Không. Log deny có thể thuộc một phiên khác, đường đi khác hoặc lần kết nối cũ; ứng dụng có thể chuyển sang địa chỉ khác, IPv6/proxy, cache hoặc retry. Ghép source/destination/port/protocol/timestamp/NAT/session ID và kiểm tra log endpoint.
+**Approach:** No. The deny log could belong to another session, another path, or an earlier attempt; the app may have fallen back to another IP, IPv6/proxy, cache, or retry. Match source/destination/port/protocol/timestamp/NAT/session ID and inspect endpoint logs.
 
-## 13. Checklist trước khi phê duyệt hoặc gỡ một rule tạm
+## 13. Pre-Approval or Pre-Removal Checklist for Temporary Rules
 
-- [ ] Nhu cầu nghiệp vụ và 5-tuple (hoặc chính sách ứng dụng/identity tương đương) đã được mô tả.
-- [ ] Log, routing, DNS, NAT, proxy, VPN, IPv4/IPv6 và ứng dụng đã được đối chiếu đủ để xác định giả thuyết.
-- [ ] Rule đề xuất giới hạn theo nguồn, đích, port, protocol, zone và thời gian cần thiết.
-- [ ] Rule không shadow/bypass các kiểm soát phân đoạn, quản trị, IDS/IPS hoặc egress đã duyệt.
-- [ ] Có approval và owner theo thẩm quyền; exception được ghi ticket, hạn review/thu hồi và rủi ro.
-- [ ] Có baseline/diff trước thay đổi, kế hoạch rollback, điểm liên lạc NOC/SOC và tiêu chí dừng.
-- [ ] Có positive control xác minh luồng hợp lệ chạy đúng đường và đúng rule.
-- [ ] Có negative controls để chứng minh các đích/cổng/nguồn khác vẫn bị deny.
-- [ ] Log mới có ID rule, action, nguồn/đích/cổng, UTC và mapping NAT khi cần.
-- [ ] Đã xem xét phiên stateful tồn tại sau thu hồi và các policy tương đương trong cloud/IPv6/proxy.
-- [ ] Đã xác minh cấu hình thực, desired state (IaC/CMDB), và rule đã đồng bộ trên HA peers.
-- [ ] Chủ ứng dụng và chủ security policy đã xác nhận hành vi sau thay đổi; tài liệu, runbook và dependency được cập nhật.
-- [ ] Nếu kết quả vẫn chưa đủ kết luận, báo `INCONCLUSIVE` thay vì mở rộng rule để ép phép thử “thành công”.
+- [ ] Business need and 5-tuple (or equivalent application/identity policy) are documented.
+- [ ] Logs, routing, DNS, NAT, proxy, VPN, IPv4/IPv6, and application telemetry were reconciled enough to form a hypothesis.
+- [ ] Proposed rule is scoped to required source, destination, port, protocol, zone, and duration.
+- [ ] Rule does not shadow/bypass approved segmentation, management, IDS/IPS, or egress controls.
+- [ ] Authorized approval and owner exist; exception logs ticket, review/revocation deadline, and risk.
+- [ ] Pre-change baseline/diff, rollback plan, NOC/SOC contact, and stop criteria are ready.
+- [ ] Positive control confirms valid flow traverses the intended path and rule.
+- [ ] Negative controls prove other destinations/ports/sources remain denied.
+- [ ] New logs include rule ID, action, source/dest/port, UTC time, and NAT mapping as needed.
+- [ ] Persistent stateful sessions after revocation and equivalent policies in cloud/IPv6/proxy are addressed.
+- [ ] Live config, desired state (IaC/CMDB), and HA peer synchronization are verified.
+- [ ] Application owner and security policy owner confirmed post-change behavior; docs, runbooks, and dependencies updated.
+- [ ] If results remain inconclusive, report `INCONCLUSIVE` rather than widening rules to force a test to "pass."
 
-**Nguyên tắc cốt lõi:** Dùng `allow all` để che một lỗi kết nối đánh đổi khả năng kiểm soát mạng lấy sự thuận tiện tạm thời. Vận hành bảo mật đúng là **điều tra luồng bị lỗi, sửa nguyên nhân cụ thể, cấp quyền tối thiểu, kiểm tra cả allow và deny, rồi quản lý vòng đời của mọi ngoại lệ**.
+**Core Principle:** Using `allow all` to mask a connectivity fault trades network control for temporary convenience. Sound security operations means **investigating the failing flow, fixing the specific cause, granting least privilege, testing both allow and deny, and managing the lifecycle of every exception**.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): thiết kế và quản trị chính sách firewall, nguyên tắc kiểm soát luồng.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): các nhóm AC (access control), CM (configuration management), SC (system and communications protection) và AU (audit).
-- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): lập kế hoạch kiểm thử và phương pháp thu chứng cứ.
-- [RFC 1918 — Address Allocation for Private Internets](https://datatracker.ietf.org/doc/html/rfc1918): địa chỉ IPv4 riêng sử dụng trong ví dụ.
-- [RFC 5737 — IPv4 Address Blocks Reserved for Documentation](https://datatracker.ietf.org/doc/html/rfc5737): địa chỉ IP dành cho ví dụ tài liệu khi cần minh họa đích public.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall policy design and management, flow control principles.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): AC (access control), CM (configuration management), SC (system and communications protection), and AU (audit) families.
+- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): test planning and evidence-collection methodology.
+- [RFC 1918 — Address Allocation for Private Internets](https://datatracker.ietf.org/doc/html/rfc1918): private IPv4 addresses used in examples.
+- [RFC 5737 — IPv4 Address Blocks Reserved for Documentation](https://datatracker.ietf.org/doc/html/rfc5737): IP addresses reserved for documentation examples when illustrating public targets.

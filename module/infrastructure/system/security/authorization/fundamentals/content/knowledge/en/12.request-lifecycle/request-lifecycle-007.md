@@ -1,82 +1,82 @@
-# Enforce decision — Thực thi quyết định phân quyền trong vòng đời request
+# Enforce Decision — Enforcing Authorization Decisions in the Request Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **đánh giá quyết định phân quyền** (evaluate/decide) với **thực thi quyết định** (enforce), nhận ra trách nhiệm của PEP trong vòng đời một request.
-2. Thiết kế nguyên tắc **chỉ Permit cuối cùng đáng tin cậy mới được đi tiếp**, với đúng subject, action, resource, tenant và context; xử lý Deny, NotApplicable, Indeterminate, timeout và lỗi response theo hướng fail closed.
-3. Thực hiện đúng **obligations**, lọc dữ liệu được trả về và bảo vệ các thao tác có tác dụng phụ tại server thay vì chỉ dựa vào UI.
-4. Hạn chế **time-of-check/time-of-use (TOCTOU)** bằng điều kiện truy vấn, version, transaction và quy tắc thu hồi quyền phù hợp.
-5. Kiểm thử enforcement trên các đường REST, GraphQL, export, attachment và job nền; ghi audit phân biệt quyết định với kết quả thực thi.
+1. Distinguish **evaluating an authorization decision** (evaluate/decide) from **enforcing a decision** (enforce), recognizing the PEP's responsibility in a request lifecycle.
+2. Design the principle **only a trustworthy final Permit proceeds**, bound to the exact subject, action, resource, tenant, and context; fail closed on Deny, NotApplicable, Indeterminate, timeouts, and malformed responses.
+3. Properly fulfill **obligations**, filter returned data, and guard side-effecting operations on the server instead of relying on UI hiding.
+4. Mitigate **time-of-check/time-of-use (TOCTOU)** via query conditions, versions, transactions, and appropriate permission revocation rules.
+5. Test enforcement across REST, GraphQL, exports, attachments, and background jobs; record audits distinguishing the decision from the execution outcome.
 
-## 1. Enforce decision là gì?
+## 1. What Does Enforcing a Decision Mean?
 
-Trong authorization, **Policy Decision Point (PDP)** đánh giá một yêu cầu và cho biết nên **Permit** hay không; **Policy Enforcement Point (PEP)** là thành phần **áp dụng quyết định đó vào hành vi thực tế của hệ thống**. Nói cách khác, PDP trả lời *“Yêu cầu này có được phép không?”*, còn PEP bảo đảm *“Hệ thống chỉ thực hiện đúng điều đã được cho phép.”*
+In authorization, the **Policy Decision Point (PDP)** evaluates a request and determines whether to **Permit** it or not; the **Policy Enforcement Point (PEP)** is the component that **applies that decision to the actual behavior of the system**. Put differently, the PDP answers *"Is this request allowed?"*, while the PEP guarantees *"The system performs only what was authorized."*
 
-Xét ứng dụng quản lý tài liệu nhiều doanh nghiệp (*multi-tenant*):
+Consider a multi-tenant document management application:
 
-- **Subject:** Minh đã xác thực, là `editor` active trong tenant `T-A`.
+- **Subject:** Minh, authenticated, an active `editor` in tenant `T-A`.
 - **Action:** `document.update`.
-- **Resource:** tài liệu `D-101`, tenant `T-A`, owner Minh, trạng thái `draft`.
-- **Context:** phiên còn hiệu lực; chính sách chỉ cho sửa tài liệu draft do chính editor sở hữu.
+- **Resource:** document `D-101`, tenant `T-A`, owner Minh, status `draft`.
+- **Context:** session is valid; policy allows editing draft documents owned by the editor.
 
-PDP có thể trả `Permit`. Nhưng nếu sau đó handler nhận toàn bộ body rồi sửa cả `ownerId`, `tenantId` và `status`, thì **enforcement vẫn sai**: quyết định cho sửa nội dung đã bị mở rộng thành chuyển owner, chuyển tenant hoặc duyệt tài liệu.
+The PDP may return `Permit`. Yet if the handler then accepts the whole body and modifies `ownerId`, `tenantId`, and `status`, **enforcement is still broken**: a decision to edit content has been widened into ownership transfer, tenant transfer, or document approval.
 
-**Enforce decision không phải chỉ viết `if (allow)`.** PEP phải kiểm soát đúng **action, resource, phạm vi thuộc tính, tập dữ liệu, thời điểm và tác dụng phụ** mà quyết định cho phép.
+**Enforcing a decision is not just writing `if (allow)`.** The PEP must constrain the exact **action, resource, allowed attributes, dataset, timing, and side effects** covered by the decision.
 
-### Khác biệt giữa các bước trong request lifecycle
+### Distinctions Across Request Lifecycle Steps
 
-| Bước | Trách nhiệm | Ví dụ |
+| Step | Responsibility | Example |
 | --- | --- | --- |
-| **Authenticate** | Xác định người gọi thực và trạng thái phiên | Xác thực Minh qua session/token |
-| **Resolve request** | Ánh xạ route thành action và lấy resource thật | `PATCH /documents/D-101` → `document.update` |
-| **Collect attributes** | Nạp role, membership, owner, tenant, status | Lấy `D-101.tenantId` từ database |
-| **Decide** | PDP đánh giá rule RBAC/ABAC/quan hệ | `Permit` cho Minh sửa `D-101` |
-| **Enforce** | PEP chặn hoặc giới hạn thao tác đúng quyền | Chỉ update các trường cho phép, trên đúng tài liệu |
-| **Execute and audit** | Thực hiện nghiệp vụ, lưu kết quả và truy vết | Update có điều kiện, audit, outbox |
+| **Authenticate** | Establish the real caller and session state | Verify Minh via session/token |
+| **Resolve request** | Map route to action and fetch real resource | `PATCH /documents/D-101` → `document.update` |
+| **Collect attributes** | Load role, membership, owner, tenant, status | Retrieve `D-101.tenantId` from database |
+| **Decide** | PDP evaluates RBAC/ABAC/relationship rules | `Permit` for Minh to edit `D-101` |
+| **Enforce** | PEP blocks or restricts operation to granted scope | Update only allowed fields on that exact document |
+| **Execute and audit** | Perform business logic, persist results and trail | Conditional update, audit, outbox |
 
-**Authentication không thay thế authorization.** Người dùng đã đăng nhập có thể không được sửa tài liệu của đồng nghiệp, dù cùng tenant và cùng vai trò.
+**Authentication does not replace authorization.** A logged-in user may still be prohibited from editing a colleague's document, even within the same tenant and role.
 
-## 2. PEP phải bảo vệ những đường đi nào?
+## 2. Which Entry Paths Must the PEP Protect?
 
-Một hệ thống thực có thể có nhiều điểm vào:
+A real system can have many entry points:
 
-- REST endpoint như `GET /documents/:id`, `PATCH /documents/:id`, `POST /documents/:id/share`.
-- GraphQL query/mutation, gRPC, WebSocket message hoặc CLI nội bộ.
-- Tệp đính kèm, signed URL, API search/count/export và công cụ tạo báo cáo.
-- Background worker, scheduler, message consumer hoặc thao tác thông qua service account.
+- REST endpoints like `GET /documents/:id`, `PATCH /documents/:id`, `POST /documents/:id/share`.
+- GraphQL queries/mutations, gRPC, WebSocket messages, or internal CLIs.
+- File attachments, signed URLs, search/count/export APIs, and reporting tools.
+- Background workers, schedulers, message consumers, or operations via service accounts.
 
-Ẩn một nút trên UI là cách cải thiện trải nghiệm, **không phải enforcement an ninh**. Client có thể tự gửi HTTP request, sửa ID hoặc tự gọi endpoint không có nút tương ứng.
+Hiding a button in the UI improves UX, **it is not security enforcement**. Clients can craft HTTP requests, alter IDs, or call endpoints with no corresponding UI button.
 
-Điểm thực thi có thể nằm ở middleware, controller, command handler, service layer, query filter hoặc tầng database. Trách nhiệm cần được phân chia rõ:
+Enforcement points may sit in middleware, controllers, command handlers, service layers, query filters, or the database layer. Responsibilities should be clearly assigned:
 
-| Tầng | Kiểm soát phù hợp | Giới hạn nếu dùng đơn lẻ |
+| Layer | Appropriate controls | Limitation if used alone |
 | --- | --- | --- |
-| **Gateway / API middleware** | Xác thực, chặn action/route sơ bộ, rate limit | Có thể chưa biết owner và trạng thái của resource |
-| **Service / command handler** | Enforce policy theo action và resource thực, kiểm soát nghiệp vụ | Bị bỏ qua nếu đường job/gRPC gọi thẳng repository |
-| **Repository / database** | Giới hạn tenant, owner, status, version và tập hàng | Không tự hiểu toàn bộ quy trình phê duyệt hay obligations |
-| **Worker / file service** | Kiểm tra scope job, quyền tải, xuất dữ liệu | Dễ coi service account là toàn quyền nếu thiếu bối cảnh người yêu cầu |
+| **Gateway / API middleware** | Authentication, coarse route/action blocks, rate limits | Often lacks knowledge of resource owner and state |
+| **Service / command handler** | Enforce policy on real action and resource, business guards | Bypassed if jobs/gRPC call repositories directly |
+| **Repository / database** | Enforce tenant, owner, status, version, and row filtering | Cannot alone cover full approval workflows or obligations |
+| **Worker / file service** | Check job scope, download permission, data exports | Easy to treat service accounts as all-powerful if requester context is missing |
 
-**Defense in depth** là kết hợp các lớp trên, không phải đặt ra một cổng kiểm tra rồi coi mọi code phía sau đều an toàn.
+**Defense in depth** combines these layers rather than placing one gate at the edge and assuming all downstream code is safe.
 
-## 3. Hợp đồng giữa PDP và PEP: kết quả nào có thể thực thi?
+## 3. Contract Between PDP and PEP: Which Results May Execute?
 
-Một số policy engine có các kết quả:
+Some policy engines produce these outcomes:
 
-| Kết quả cuối cùng | Ý nghĩa | Hành vi của PEP |
+| Final outcome | Meaning | PEP behavior |
 | --- | --- | --- |
-| **Permit** | Có căn cứ cho phép theo policy đang áp dụng | Có thể tiếp tục **nếu** kết quả tin cậy, còn hạn, đúng request và obligations đã được đáp ứng |
-| **Deny** | Chính sách chủ động từ chối | Không thực thi |
-| **NotApplicable** | Không có policy phù hợp trong phạm vi đánh giá | Không thực thi nếu không có Permit cuối cùng |
-| **Indeterminate** | Đánh giá lỗi hoặc thiếu dữ liệu cần thiết | Không thực thi, ghi lỗi đánh giá |
-| **Không nhận được kết quả** | PDP timeout, mất kết nối hoặc lỗi giao thức | Không thực thi, trả lỗi phù hợp |
+| **Permit** | Valid basis under applicable policy | Proceed **only if** trustworthy, unexpired, bound to exact request, and obligations can be met |
+| **Deny** | Policy actively denies | Do not execute |
+| **NotApplicable** | No policy applies in evaluation scope | Do not execute without a final Permit |
+| **Indeterminate** | Evaluation failed or lacked required facts | Do not execute, log evaluation failure |
+| **No response** | PDP timeout, disconnect, or protocol error | Do not execute, return appropriate error |
 
-Không phải engine nào cũng dùng đúng bốn tên effect. Bất kể cách biểu diễn, **thiếu một Permit cuối cùng hợp lệ thì không được làm hành động được bảo vệ**. Đây là **deny by default / fail closed**.
+Not every engine uses these exact four effect names. Regardless of representation, **without a valid final Permit, the protected action must not run**. This is **deny by default / fail closed**.
 
-### Một Permit cần khớp đúng yêu cầu
+### A Permit Must Match the Exact Request
 
-Một kết quả quyết định minh họa:
+Illustrative decision payload:
 
 ~~~json
 {
@@ -92,24 +92,24 @@ Một kết quả quyết định minh họa:
 }
 ~~~
 
-PEP không được chỉ đọc `effect` rồi bỏ qua các trường còn lại. Cần bảo đảm:
+The PEP must never read only `effect` and ignore the remaining fields. Ensure:
 
-1. **Nguồn đáng tin:** quyết định đến từ PDP được cấu hình, có kênh xác thực giữa các service (như mTLS) hoặc xác minh tính toàn vẹn phù hợp, không phải JSON do browser tự gửi.
-2. **Khớp subject:** quyết định dùng cho người gọi/effective subject thực sự của request.
-3. **Khớp action:** `document.read` không được tái sử dụng thành `document.update`.
-4. **Khớp resource và tenant:** kết quả của `D-101`/`T-A` không được dùng cho `D-202`/`T-B`.
-5. **Độ mới:** quyết định chưa quá hạn, thỏa yêu cầu về policy version, membership và thuộc tính đã được đánh giá.
-6. **Nghĩa vụ bắt buộc:** PEP hiểu và thực thi mọi obligation cần thiết; không phớt lờ điều kiện chưa hỗ trợ.
+1. **Trusted provenance:** decision comes from the configured PDP over an authenticated inter-service channel (such as mTLS) or with proper integrity verification—never JSON sent by a browser.
+2. **Subject match:** decision applies to the request's actual caller/effective subject.
+3. **Action match:** `document.read` cannot be reused as `document.update`.
+4. **Resource and tenant match:** a decision for `D-101`/`T-A` cannot be applied to `D-202`/`T-B`.
+5. **Freshness:** decision is unexpired and satisfies requirements for policy version, membership, and evaluated attributes.
+6. **Mandatory obligations:** PEP understands and executes every required obligation; never ignore unsupported constraints.
 
-`requestId` giúp ngăn kết quả bất đồng bộ bị ghép nhầm; **một request ID đơn lẻ không thay thế việc kiểm tra subject/action/resource/tenant**.
+`requestId` helps prevent asynchronous responses from being mispaired; **a `requestId` alone does not replace verifying subject/action/resource/tenant**.
 
-### Deny và lỗi hạ tầng không giống nhau
+### Deny vs. Infrastructure Errors Are Different
 
-Nếu PDP trả `Deny` vì Minh không phải owner, đây là **quyết định chính sách có cơ sở**. Nếu PDP mất kết nối, PEP chưa có quyết định hợp lệ: nó **vẫn chặn action**, nhưng log là lỗi đánh giá/vận chuyển và API có thể trả `503` thay vì `403`. Điều này giúp chẩn đoán sự cố mà không mở quyền.
+If the PDP returns `Deny` because Minh is not the owner, that is a **grounded policy decision**. If the PDP disconnects, the PEP lacks a valid decision: it **still blocks the action**, yet logs an evaluation/transport error and the API may return `503` instead of `403`. This aids diagnostics without opening access.
 
-Một Permit cũng **không bảo đảm action đã thành công**: record có thể đổi trạng thái hoặc version trước khi cập nhật; cần ghi riêng `authorizationDecision = Permit` và `executionOutcome = Conflict`.
+A Permit also **does not guarantee the action succeeded**: the record may change state or version before update; record `authorizationDecision = Permit` separately from `executionOutcome = Conflict`.
 
-## 4. Quy trình enforce decision theo từng bước
+## 4. Step-by-Step Decision Enforcement Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -118,65 +118,65 @@ sequenceDiagram
     participant DB as Database / PIP
     participant D as PDP
     C->>E: PATCH /documents/D-101
-    E->>E: Authenticate + xác định action chuẩn
-    E->>DB: Resolve resource và tenant thật
+    E->>E: Authenticate + determine canonical action
+    E->>DB: Resolve real resource and tenant
     DB-->>E: Owner, status, tenant, version
-    E->>DB: Nạp role và membership đúng tenant
-    DB-->>E: Thuộc tính đáng tin
+    E->>DB: Load role and membership in exact tenant
+    DB-->>E: Trusted attributes
     E->>D: Evaluate subject/action/resource/context
     D-->>E: Decision + scope + obligations
-    E->>E: Xác minh nguồn, binding, hiệu lực
-    alt Không có Permit đáng tin
-        E-->>C: 403/404/503; không side effect
-    else Permit, obligations đã đáp ứng
-        E->>DB: Conditional update trong transaction
-        alt Ghi thành công
-            DB-->>E: Record đã đổi + audit/outbox
+    E->>E: Verify provenance, bindings, validity
+    alt No trustworthy Permit
+        E-->>C: 403/404/503; no side effects
+    else Permit, obligations satisfied
+        E->>DB: Conditional update in transaction
+        alt Write succeeded
+            DB-->>E: Updated record + audit/outbox
             E-->>C: 200/204
-        else Điều kiện không còn đúng
-            DB-->>E: Không cập nhật
-            E-->>C: 409 hoặc kết quả an toàn khác
+        else Conditions no longer hold
+            DB-->>E: Not updated
+            E-->>C: 409 or other safe outcome
         end
     end
 ~~~
 
-### Bước 1 — Xác thực actor và ánh xạ action chuẩn
+### Step 1 — Authenticate Actor and Map Canonical Action
 
-Actor phải đến từ session/token đã được server kiểm tra. PEP ánh xạ route/command thành mã `document.update` được định nghĩa trong policy. Không cho client tự khai `action = document.read` để vượt rule sửa, cũng không suy quyền chỉ từ HTTP method `PATCH`.
+The actor must come from a server-verified session/token. The PEP maps the route/command to `document.update` as defined in policy. Never let the client declare `action = document.read` to bypass edit rules, nor infer permissions solely from the HTTP `PATCH` method.
 
-Với **impersonation/delegation**, cần phân biệt actor thực, effective subject và giới hạn của phiên ủy quyền. Permit của effective subject không đương nhiên hợp thức hóa việc actor được phép đại diện cho người đó.
+With **impersonation/delegation**, distinguish the real actor, effective subject, and delegation bounds. A Permit for the effective subject does not itself prove the actor is allowed to represent them.
 
-### Bước 2 — Resolve resource và thuộc tính đáng tin
+### Step 2 — Resolve Resource and Trusted Attributes
 
-Client gửi `documentId` là một định danh cần tra cứu, **không phải bằng chứng sở hữu**. PEP nạp owner, tenant, classification, trạng thái và các quan hệ cần thiết từ nguồn có thẩm quyền. Tra membership của actor **tại tenant thực của tài liệu**, không chỉ dựa vào tenant hiển thị trên UI.
+The client's `documentId` is an identifier to look up, **not proof of ownership**. The PEP loads owner, tenant, classification, state, and needed relationships from authoritative sources. Query the actor's membership **in the document's real tenant**, not merely the tenant shown in the UI.
 
-### Bước 3 — Nhận quyết định cuối cùng
+### Step 3 — Receive the Final Decision
 
-PDP đánh giá RBAC, ABAC, ownership/relationship, tenant và context, rồi áp dụng thuật toán kết hợp policy nếu có nhiều rule. PEP chỉ dùng **kết quả sau kết hợp**. Một Permit của rule role không được vượt qua Deny từ rule cách ly tenant hoặc trạng thái tài liệu.
+The PDP evaluates RBAC, ABAC, ownership/relationships, tenant, and context, then applies the combining algorithm across multiple rules. The PEP uses only the **post-combining result**. A Permit from a role rule must never override a Deny from tenant-isolation or document-lock rules.
 
-### Bước 4 — Enforce obligations và scope
+### Step 4 — Enforce Obligations and Scope
 
-Kết quả Permit có thể yêu cầu:
+A Permit result may require:
 
-- Ghi audit có độ tin cậy phù hợp.
-- Thực hiện step-up authentication trước action nhạy cảm.
-- Che các trường `salary`, `secret` hoặc dữ liệu cần mask.
-- Giới hạn tập bản ghi trả về theo subject/tenant.
-- Giới hạn hành động theo phiên bản, thời hạn hoặc số lần sử dụng.
+- Recording an audit with appropriate durability.
+- Requiring step-up authentication before a sensitive action.
+- Masking `salary`, `secret`, or sensitive fields.
+- Scoping returned records to subject/tenant.
+- Bounding the action by version, expiry, or usage count.
 
-PEP phải có mã thực hiện nghĩa vụ **đúng thời điểm**. Nếu chưa hỗ trợ một nghĩa vụ bắt buộc, không trả dữ liệu chưa che hay thực thi action trái yêu cầu. *Advice* không bắt buộc phải được phân biệt rõ với *obligation* trong hợp đồng policy.
+The PEP must execute obligations **at the right time**. If a mandatory obligation is unsupported, neither return unmasked data nor execute the action out of compliance. Non-mandatory *advice* must be clearly distinguished from *obligations* in the policy contract.
 
-### Bước 5 — Thực thi với ràng buộc tại điểm ghi
+### Step 5 — Execute with Write-Time Constraints
 
-Sau Permit, hành động vẫn phải giữ giới hạn về action, trường dữ liệu và trạng thái resource. Với thao tác ghi, cần cân nhắc transaction, khóa, version hoặc `UPDATE ... WHERE` để tránh **TOCTOU**. Với đọc dữ liệu, lọc row/field trước khi trả response, không gửi cả dữ liệu rồi trông chờ client ẩn phần nhạy cảm.
+After Permit, execution must still honor boundaries on action, fields, and resource state. For writes, consider transactions, locks, versions, or `UPDATE ... WHERE` to mitigate **TOCTOU**. For reads, filter rows/fields before returning the response rather than sending everything and hoping the client hides sensitive parts.
 
-### Bước 6 — Audit quyết định và kết quả
+### Step 6 — Audit Decision and Outcome
 
-Ghi đủ actor, action, resource, tenant, policy, effect, reason an toàn và kết quả thực thi. Không ghi sai `Succeeded` nếu chỉ vừa nhận `Permit`. Nếu có tác dụng phụ bên ngoài (email/webhook), hãy dùng cơ chế như transactional outbox và consumer idempotent tùy yêu cầu nhất quán.
+Record actor, action, resource, tenant, policy, effect, safe reason, and execution outcome. Never log `Succeeded` when you have only received `Permit`. When external side effects exist (email/webhook), use mechanisms such as transactional outboxes and idempotent consumers according to consistency needs.
 
-## 5. Ví dụ TypeScript: kiểm tra decision ở PEP
+## 5. TypeScript Example: Checking Decisions in the PEP
 
-Ví dụ sau minh họa **hợp đồng nội bộ giữa server và PDP**. Nó không phải một authorization SDK sẵn có; các phần xác thực dịch vụ, vận chuyển PDP và repository phải được cấu hình cho hệ thống thật.
+The following illustrates an **internal contract between server and PDP**. It is not a turnkey authorization SDK; service authentication, PDP transport, and repositories must be built for the real system.
 
 ~~~ts
 type Action = "document.read" | "document.update";
@@ -202,7 +202,7 @@ type EnforcementResult =
   | { kind: "denied"; reason: string }
   | { kind: "unavailable"; reason: string };
 
-const MAX_DECISION_TTL_MS = 5000; // Ví dụ; giá trị thật theo policy.
+const MAX_DECISION_TTL_MS = 5000; // Illustrative; real value per policy.
 const SUPPORTED_OBLIGATIONS = new Set(["audit", "require-step-up"]);
 
 function parseDecision(
@@ -239,7 +239,7 @@ function parseDecision(
     return { kind: "unavailable", reason: "POLICY_INDETERMINATE" };
   }
 
-  // Với Permit phải có đủ metadata để PEP tin vào kết quả.
+  // Permit requires full metadata so the PEP can trust the outcome.
   if (typeof v.policyId !== "string" || !v.policyId ||
       typeof v.expiresAtMs !== "number" ||
       !Number.isSafeInteger(v.expiresAtMs) ||
@@ -259,13 +259,13 @@ function parseDecision(
 }
 ~~~
 
-Hàm `parseDecision` thể hiện ba lớp kiểm tra: **effect cuối**, **ràng buộc với request**, **tính hợp lệ/độ mới của Permit và obligations**. Thực tế còn phải xác minh **nguồn PDP** bằng kênh/tín nhiệm phù hợp, policy version, định dạng chữ ký nếu dùng token quyết định và những điều kiện freshness cần thiết theo nghiệp vụ.
+`parseDecision` demonstrates three layers of verification: **final effect**, **request binding**, and **Permit validity/freshness plus obligations**. Production systems must also verify **PDP provenance** via trusted channels, policy versions, signatures if decision tokens are used, and business-required freshness conditions.
 
-Nếu policy yêu cầu so khớp context version (chẳng hạn phiên bản membership hoặc owner), cần thêm thuộc tính đó vào hợp đồng và đối chiếu; ví dụ tối giản trên mới ràng buộc các ID và thời hạn.
+If policy requires matching context versions (e.g., membership or owner version), add those attributes to the contract and verify them; this minimal example binds only IDs and expiry.
 
-### Enforce trong một command handler
+### Enforcing Inside a Command Handler
 
-Giả sử dữ liệu được định nghĩa:
+Assume the data structures are defined:
 
 ~~~ts
 type Actor = {
@@ -289,15 +289,15 @@ type Membership = {
 };
 ~~~
 
-Handler minh họa:
+Illustrative handler:
 
 ~~~ts
 async function patchDocument(request: Request, documentId: string) {
-  // requireActor, db, pdp, audit và response là API minh họa.
+  // requireActor, db, pdp, audit, and responses are illustrative APIs.
   const actor: Actor = await requireActor(request);
   const requestId = trustedRequestId(request);
 
-  // Resolve resource từ server; không dùng owner/tenant từ body.
+  // Resolve resource on server; never use owner/tenant from body.
   let doc: Document | null;
   let membership: Membership | null;
   try {
@@ -308,7 +308,7 @@ async function patchDocument(request: Request, documentId: string) {
     return serviceUnavailable();
   }
 
-  // Kiểm tra cục bộ mang tính defense in depth.
+  // Local defense-in-depth check.
   if (!membership ||
       membership.userId !== actor.id ||
       membership.tenantId !== doc.tenantId ||
@@ -345,13 +345,13 @@ async function patchDocument(request: Request, documentId: string) {
     return serviceUnavailable();
   }
 
-  // Xử lý obligation tường minh trước khi thực thi.
+  // Handle explicit obligations before execution.
   if (outcome.obligations.includes("require-step-up") &&
       !actor.stepUpVerified) {
     return forbidden();
   }
 
-  // PATCH chỉ cho cập nhật các trường nội dung đã qua kiểm tra.
+  // PATCH allows updating only validated content fields.
   const changes = validateEditableDocumentFields(request);
 
   try {
@@ -365,9 +365,9 @@ async function patchDocument(request: Request, documentId: string) {
       });
       if (!updated) return conflict();
 
-      // Audit bắt buộc luôn ở cùng transaction với ghi nghiệp vụ.
-      // Thực thi được nghĩa vụ "audit" từ PDP; policy nội bộ này
-      // cũng yêu cầu audit cho mọi update dù PDP không liệt kê.
+      // Mandatory audit lives in the same transaction as business writes.
+      // Fulfills PDP's "audit" obligation; this internal policy also
+      // requires auditing every update even if PDP does not list it.
       await tx.insertAudit({
         actorId: actor.id,
         action: input.action,
@@ -385,27 +385,27 @@ async function patchDocument(request: Request, documentId: string) {
       return ok({ id: doc.id, version: updated.version });
     });
   } catch {
-    // Không được trả thành công khi transaction không hoàn tất.
+    // Never return success when the transaction does not complete.
     return serviceUnavailable();
   }
 }
 ~~~
 
-Các hàm repository ở ví dụ mang tính **minh họa**, không thể chạy độc lập nếu chưa có implementation. `tx.updateOwnedDraftIfCurrent` phải bảo vệ tenant, owner, trạng thái draft, version và tư cách thành viên hợp lệ theo yêu cầu nhất quán; nếu không, còn rủi ro cập nhật sau khi quyền bị thu hồi.
+Repository functions here are **illustrative** and cannot run standalone without implementations. `tx.updateOwnedDraftIfCurrent` must protect tenant, owner, draft status, version, and active membership per consistency rules; otherwise updates remain possible after permission revocation.
 
-Nếu kết nối bị mất **sau khi database đã commit**, HTTP 503 không chứng minh action chưa xảy ra. Với các action cần chống lặp, hãy dùng idempotency key, transaction ID và cơ chế đối soát. Ví dụ audit trong cùng transaction giả định database hỗ trợ thay đổi nghiệp vụ và audit nguyên tử; nếu audit nằm ở dịch vụ khác, cần outbox hoặc thiết kế tin cậy tương đương.
+If the connection drops **after the database commits**, an HTTP 503 does not prove the action never happened. For operations needing duplicate prevention, use idempotency keys, transaction IDs, and reconciliation. Same-transaction auditing assumes the database supports atomic business + audit writes; if auditing lives in another service, use an outbox or equivalent durable design.
 
-## 6. Bảo vệ điều kiện ngay lúc ghi: chống TOCTOU
+## 6. Guarding Conditions at Write Time: Preventing TOCTOU
 
-**Time-of-check/time-of-use (TOCTOU)** xảy ra khi điều kiện cấp quyền đúng lúc PDP đánh giá nhưng đổi trước khi resource được sửa.
+**Time-of-check/time-of-use (TOCTOU)** occurs when authorization conditions hold at PDP evaluation time yet change before the resource is modified.
 
 ~~~text
-T1: PEP/PDP cho Minh sửa D-101 khi còn draft.
-T2: Request khác chuyển D-101 sang approved.
-T3: Code cũ vẫn cập nhật D-101 vì tin Permit tại T1.
+T1: PEP/PDP lets Minh edit D-101 while still draft.
+T2: Another request transitions D-101 to approved.
+T3: Naive code still updates D-101 because it trusted T1's Permit.
 ~~~
 
-Giải pháp tùy hệ thống là kết hợp **kiểm tra quyền ban đầu** với **cập nhật có điều kiện**, version và transaction:
+Depending on the system, combine **initial authorization checks** with **conditional updates**, versioning, and transactions:
 
 ~~~sql
 UPDATE documents AS d
@@ -427,17 +427,17 @@ WHERE d.id = :document_id
 RETURNING d.id, d.version;
 ~~~
 
-Nếu không có hàng nào trả về, không được coi thao tác thành công; có thể trả `409 Conflict` hoặc phản hồi phù hợp với chiến lược chống lộ resource. Tùy isolation level và cách hệ thống thay đổi membership, câu SQL này **không tự bảo đảm** chống mọi race thu hồi quyền ở transaction khác. Phải xác định khi nào một thay đổi quyền có hiệu lực, và dùng lock, version hoặc cơ chế đồng bộ theo yêu cầu.
+If zero rows are returned, never treat the operation as successful; return `409 Conflict` or a response aligned with your resource-concealment policy. Depending on isolation level and how memberships change, this SQL **does not automatically prevent** every concurrent revocation race in another transaction. Define when permission changes take effect and apply locks, versions, or synchronization as needed.
 
-### Điều kiện đã đổi sau Permit không nhất thiết có nghĩa PDP sai
+### Conditions Changing After Permit Does Not Necessarily Mean the PDP Was Wrong
 
-PDP có thể đã đánh giá đúng ở T1. Thao tác ghi thất bại ở T3 là **execution conflict**, không nên chỉnh lại lịch sử thành `Deny`. Audit và metrics phải phản ánh đúng hai sự kiện: Permit từng được cấp và lệnh không được thực hiện vì điều kiện ghi đã đổi.
+The PDP may have evaluated accurately at T1. The failed write at T3 is an **execution conflict**; history should not be rewritten as `Deny`. Audits and metrics should reflect both facts: Permit was granted, and the command was not applied because write-time conditions changed.
 
-## 7. Enforce khi đọc: lọc hàng và trường dữ liệu
+## 7. Enforcing on Reads: Filtering Rows and Fields
 
-Không chỉ lệnh ghi mới cần enforcement. Một `GET /documents` có thể trả cả danh sách, tên file, số lượng và metadata của tài liệu thuộc tenant khác nếu chỉ kiểm tra “user đã đăng nhập”.
+Not only writes require enforcement. A `GET /documents` can return lists, filenames, counts, and metadata of other tenants' documents if it checks only "user is logged in."
 
-Giả sử policy đọc cho phép thành viên active của tenant xem tài liệu `normal`; tài liệu `restricted` chỉ owner active được xem. Một cách bảo vệ ở tầng truy vấn:
+Suppose read policy allows active tenant members to view `normal` documents, while `restricted` documents are visible only to active owners. Query-layer protection:
 
 ~~~sql
 SELECT d.id, d.title, d.status
@@ -455,68 +455,68 @@ ORDER BY d.created_at DESC
 LIMIT :limit OFFSET :offset;
 ~~~
 
-**Điều kiện SQL là biểu diễn của policy cụ thể trong ví dụ**, không phải quy tắc chung cho mọi tài liệu. Khi có sharing, project membership, classification khác hoặc obligation che trường, truy vấn và serializer phải phản ánh đầy đủ quy tắc.
+**These SQL conditions express this specific example's policy**, not a universal rule for all documents. When sharing, project memberships, other classifications, or field-masking obligations exist, queries and serializers must reflect the full ruleset.
 
-Những điểm cần kiểm tra:
+Check the following:
 
-- **Row-level:** chỉ lấy resource nằm trong tập quyền; không lấy toàn bộ rồi lọc ở browser.
-- **Field-level:** không serialize `salary`, `secret`, private metadata nếu không có quyền; obligations mask phải được thực hiện trước response.
-- **Count/search:** đếm, autocomplete, aggregate và phân trang trên tập đã lọc, tránh lộ số lượng hay tên resource trái quyền.
-- **Nested resolver:** GraphQL hay object cha được xem không tự trao quyền đọc mọi object con.
-- **File download:** trước khi phát signed URL, kiểm tra `attachment.download` trên file thật và quan hệ với resource cha.
+- **Row-level:** retrieve only resources within the permission set; never fetch everything and filter in the browser.
+- **Field-level:** never serialize `salary`, `secret`, or private metadata without permission; masking obligations must run before the response.
+- **Count/search:** compute counts, autocomplete, aggregates, and pagination over the filtered set, avoiding leaking out-of-scope counts or names.
+- **Nested resolvers:** in GraphQL or nested structures, access to a parent object does not grant access to all child objects.
+- **File downloads:** before issuing a signed URL, check `attachment.download` on the real file and its link to the parent resource.
 
-Enforcement ở query layer có thể dùng database row-level security (RLS) để tăng bảo vệ, nhưng phải cấu hình user/tenant context bằng dữ liệu tin cậy và hiểu quyền bypass của service account; **RLS không thay thế policy nghiệp vụ tại service**.
+Query-layer enforcement can use database row-level security (RLS) for extra protection, provided user/tenant context is set from trusted data and service-account bypasses are accounted for; **RLS does not replace business policies in the service layer**.
 
-## 8. Bulk action, job nền và tác dụng phụ bên ngoài
+## 8. Bulk Actions, Background Jobs, and External Side Effects
 
-### Bulk: kiểm tra tập đối tượng thay vì một ID
+### Bulk: Check Every Object Instead of One ID
 
-Với `POST /documents/bulk-update`, PEP không được chỉ kiểm tra ID đầu tiên rồi cập nhật cả danh sách. Hai mô hình xử lý hợp lệ nếu được thiết kế rõ:
+For `POST /documents/bulk-update`, the PEP must never check only the first ID and update the entire list. Two valid models if designed explicitly:
 
-| Mô hình | Quy tắc enforcement | Kết quả |
+| Model | Enforcement rule | Outcome |
 | --- | --- | --- |
-| **All-or-nothing** | Toàn bộ tài nguyên cần có Permit và đạt điều kiện ghi | Một phần tử không hợp lệ → không commit cả batch |
-| **Partial success** | Đánh giá quyền từng resource, chỉ ghi phần được phép | Trả kết quả có kiểm soát, không lộ chi tiết của resource ngoài quyền |
+| **All-or-nothing** | All resources must have Permit and pass write guards | One invalid item → whole batch does not commit |
+| **Partial success** | Evaluate each resource individually, write only allowed items | Return controlled outcomes without leaking details of unauthorized resources |
 
-Ngay cả khi toàn bộ ID đến từ cùng một tenant do client khai, server vẫn phải xác minh tenant thật của từng resource và giới hạn row-level trong transaction/truy vấn.
+Even if all IDs come from a client-claimed tenant, the server must verify each resource's real tenant and enforce row-level bounds within the transaction/query.
 
-### Async job và service account
+### Async Jobs and Service Accounts
 
-Đối với `report.export`:
+For `report.export`:
 
-1. API xác thực actor, quyết định `report.export` và ràng buộc tập dữ liệu được phép.
-2. Job lưu actor/effective subject nếu cần, tenant, action, scope, policy/version và thời hạn phù hợp.
-3. Worker chạy bằng service account **không dùng đặc quyền database rộng để tự mở rộng scope** của người yêu cầu.
-4. Khi quyền hoặc ownership bị thu hồi, áp quy tắc hiệu lực đã định: tái đánh giá khi chạy, chặn phần dữ liệu không còn thuộc quyền hoặc hủy job theo nghiệp vụ.
-5. Tải kết quả là một action riêng `export.download`, phải kiểm tra quyền của người tải và tenant trước khi cấp URL.
+1. API authenticates actor, decides `report.export`, and binds allowed dataset scope.
+2. Job stores actor/effective subject if needed, tenant, action, scope, policy/version, and appropriate expiry.
+3. Worker running under a service account **never uses broad database privileges to widen** the requester's scope.
+4. When permissions or ownership are revoked, apply defined validity rules: re-evaluate at run time, drop unauthorized data, or cancel the job per business rules.
+5. Downloading results is a separate action `export.download`, requiring permission and tenant checks for the downloader before issuing a URL.
 
-Kết quả `202 Accepted` cho biết **job đã được nhận xử lý**, không có nghĩa job hoặc mọi bước bên trong đã hoàn tất hay được phép dùng quyền rộng hơn.
+A `202 Accepted` response means **the job was accepted for processing**, not that the job or every internal step succeeded or may use broader privileges.
 
-### Side effects và retry
+### Side Effects and Retries
 
-Không gửi email, hoàn tiền, webhook hoặc tạo tệp trước khi có quyết định quyền và điều kiện nghiệp vụ hợp lệ. Với giao dịch dữ liệu và hệ thống ngoài, **transactional outbox** giúp ghi sự kiện cùng transaction rồi phát sau commit. Consumer vẫn phải xử lý bản tin lặp và idempotency.
+Never send emails, issue refunds, fire webhooks, or generate files before obtaining an authorization decision and valid business conditions. For database + external systems, a **transactional outbox** writes events in the same transaction and dispatches after commit. Consumers still must handle duplicates and idempotency.
 
-Khi client retry do timeout, phân biệt **lặp lại yêu cầu đọc kết quả đã hoàn tất** với **thực hiện hành động mới**. Idempotency key phải gắn đúng actor/action/resource/tenant; không dùng key của người khác để lấy dữ liệu hoặc tái sử dụng một Permit đã hết hiệu lực.
+When a client retries after a timeout, distinguish **re-reading an already completed result** from **performing a new action**. Idempotency keys must bind to exact actor/action/resource/tenant; never reuse someone else's key to fetch data or replay an expired Permit.
 
-## 9. Ma trận response: chặn đúng nhưng không rò thông tin
+## 9. Response Matrix: Block Properly Without Leaking Information
 
-| Tình huống | HTTP thường dùng | Giải thích |
+| Scenario | Common HTTP code | Explanation |
 | --- | --- | --- |
-| Thiếu xác thực hợp lệ | `401 Unauthorized` | Không thể xác định actor đáng tin |
-| Đã xác thực nhưng không được Permit | `403 Forbidden` | Không có quyền theo policy |
-| Không được phép biết resource có tồn tại | `404 Not Found` | Có thể che sự tồn tại của đối tượng |
-| PDP/PIP timeout hoặc lỗi response | `503 Service Unavailable` | Không có quyết định đáng tin, không thực thi |
-| Permit nhưng status/version thay đổi | `409 Conflict` | Điều kiện thực thi đã đổi |
-| Permit và update thành công | `200 OK` hoặc `204 No Content` | Kết quả của action đồng bộ |
-| Job được chấp nhận | `202 Accepted` | Cần kiểm tra quyền ở các bước xử lý/tải kết quả sau |
+| Missing valid authentication | `401 Unauthorized` | Cannot establish trusted actor |
+| Authenticated but no Permit | `403 Forbidden` | Lacks permission under policy |
+| Not allowed to know resource exists | `404 Not Found` | Can conceal object existence |
+| PDP/PIP timeout or invalid response | `503 Service Unavailable` | No trustworthy decision; do not execute |
+| Permit yet status/version changed | `409 Conflict` | Execution preconditions changed |
+| Permit and update succeeded | `200 OK` or `204 No Content` | Synchronous action outcome |
+| Job accepted | `202 Accepted` | Permissions still required at execution/result download |
 
-Đây là **gợi ý thiết kế**, không phải ánh xạ bắt buộc duy nhất. Điều quan trọng là không tiết lộ owner, tenant, reason nội bộ hoặc dữ liệu ngoài quyền qua body, header, log công khai hay sự khác biệt metadata không cần thiết.
+These are **design suggestions**, not the only mandatory mapping. What matters is never leaking owner, tenant, internal reasons, or unauthorized data through bodies, headers, public logs, or telling metadata differences.
 
-Khi response là `404` để che resource, audit nội bộ vẫn có thể lưu reason như `CROSS_TENANT` hoặc `NOT_OWNER` nếu đã biết từ dữ liệu đáng tin; API không nên trả những reason này cho người gọi không có quyền biết.
+When returning `404` to hide a resource, internal audits can still record reasons like `CROSS_TENANT` or `NOT_OWNER` if known from trusted data; the API should not return those reasons to unauthorized callers.
 
-## 10. Audit và monitoring tại điểm enforcement
+## 10. Auditing and Monitoring at the Enforcement Point
 
-Để điều tra được quyết định và kết quả thực thi, sự kiện audit nên thể hiện:
+To trace both decisions and execution outcomes, audit events should capture:
 
 ~~~json
 {
@@ -534,49 +534,49 @@ Khi response là `404` để che resource, audit nội bộ vẫn có thể lưu
 }
 ~~~
 
-Các ID và thời điểm chỉ minh họa. Với impersonation/delegation, lưu riêng actor thực và effective subject; không gán nhầm audit cho người được đại diện.
+IDs and timestamps are illustrative. For impersonation/delegation, record real actor and effective subject separately; never misattribute audits solely to the represented user.
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-- `Deny + NotExecuted`: policy chặn request.
-- `Indeterminate/Unavailable + NotExecuted`: không có quyết định đủ tin cậy; ghi nguyên nhân hạ tầng/đánh giá.
-- `Permit + Conflict`: được cấp quyền nhưng điều kiện ghi đã thay đổi.
-- `Permit + Succeeded`: có bằng chứng thao tác đã hoàn tất.
-- `Permit + Failed/Unknown`: có lỗi thực thi; phải đối soát nếu commit hoặc side effect không chắc chắn.
+- `Deny + NotExecuted`: policy blocked the request.
+- `Indeterminate/Unavailable + NotExecuted`: no sufficiently trustworthy decision; record infrastructure/evaluation cause.
+- `Permit + Conflict`: authorized, yet write preconditions changed.
+- `Permit + Succeeded`: proof the operation completed.
+- `Permit + Failed/Unknown`: execution error; reconcile if commit or side effects are uncertain.
 
-Đừng ghi token, cookie, secret, nguyên văn tài liệu hoặc thông tin nhạy cảm dư thừa. Audit nội bộ phải có kiểm soát quyền xem, thời hạn lưu và khả năng đối chiếu.
+Never log tokens, cookies, secrets, full document texts, or superfluous sensitive info. Internal audits need read access controls, retention periods, and reconciliation capability.
 
-Metric quan trọng: số request không có Permit nhưng vẫn tạo thay đổi dữ liệu, URL tải, job hoặc side effect **phải bằng 0**. Theo dõi thêm PDP latency/error, Deny/Indeterminate, policy version, conflict, invalid decision và tỷ lệ bỏ qua obligations.
+Key metric: requests without Permit that still produce data mutations, download URLs, jobs, or side effects **must equal 0**. Also monitor PDP latency/errors, Deny/Indeterminate counts, policy versions, conflicts, invalid decisions, and skipped-obligation rates.
 
-## 11. Những lỗi phổ biến khi enforce decision
+## 11. Common Mistakes When Enforcing Decisions
 
-| Lỗi | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ chặn ở UI | API gọi trực tiếp vẫn truy cập được | PEP ở server/service |
-| Chỉ kiểm tra authentication | User đăng nhập sửa tài liệu bất kỳ | Enforce đúng action và resource |
-| Chỉ kiểm tra RBAC, bỏ owner/tenant | **BOLA/IDOR** và truy cập chéo tenant | Xác minh ownership, membership theo tenant resource |
-| Tin role, owner hoặc tenant từ request | Client giả mạo thuộc tính quyền | Lấy từ nguồn server tin cậy |
-| Dùng Permit cho resource/action khác | Leo thang quyền vì nhầm scope hoặc cache key | Kiểm tra subject/action/resource/tenant/requestId |
-| Cho qua khi PDP/PIP lỗi | Fail-open | Không thực thi nếu không có Permit cuối cùng |
-| Bỏ qua obligations | Rò dữ liệu nhạy cảm hoặc thiếu audit bắt buộc | Enforce đủ obligations, chặn nếu không xử lý được |
-| PATCH toàn bộ request body | **Mass assignment** đổi owner/status | Allowlist field, action riêng cho share/transfer |
-| Chỉ kiểm tra trước khi ghi | TOCTOU khi status/role/owner đổi | Conditional update, version, transaction |
-| Cho phép một ID đại diện cả batch | Cập nhật tài nguyên ngoài quyền | Đánh giá theo từng phần tử/tập |
-| Worker dùng quyền kỹ thuật thay quyền user | Confused deputy, export quá phạm vi | Truyền và kiểm tra actor/scope/tenant |
-| Audit Permit là “đã thành công” | Không phân biệt conflict/failure | Tách decision và executionOutcome |
-| Cache Permit quá lâu | Quyền cũ còn hiệu lực sau thu hồi | TTL, policy version, invalidation và kiểm tra độ mới |
+| Blocking only in UI | Direct API calls still succeed | Enforce PEP on server/service |
+| Checking only authentication | Logged-in user edits any document | Enforce exact action and resource |
+| Checking only RBAC, skipping owner/tenant | **BOLA/IDOR** and cross-tenant access | Verify ownership, membership in resource's tenant |
+| Trusting role, owner, or tenant from request | Client spoofs permission attributes | Obtain from trusted server sources |
+| Reusing Permit across resources/actions | Privilege escalation via wrong scope or cache key | Verify subject/action/resource/tenant/requestId |
+| Proceeding when PDP/PIP fails | Fail-open | Do not execute without final Permit |
+| Ignoring obligations | Sensitive data leak or missing mandatory audit | Enforce all obligations; block if unhandled |
+| PATCHing entire request body | **Mass assignment** changes owner/status | Field allowlist, separate actions for share/transfer |
+| Checking only before write | TOCTOU when status/role/owner changes | Conditional updates, versions, transactions |
+| Letting one ID represent an entire batch | Updates unauthorized resources | Evaluate per item or full set |
+| Worker uses technical privileges instead of user's | Confused deputy, over-scoped exports | Propagate and verify actor/scope/tenant |
+| Auditing Permit as "succeeded" | Fails to distinguish conflicts/failures | Separate decision and executionOutcome |
+| Caching Permit too long | Old permissions persist after revocation | TTL, policy version, invalidation, freshness checks |
 
-## 12. Bài tập thực hành: từ quyết định đến hành động
+## 12. Practice Exercise: From Decision to Action
 
-Chính sách giả định:
+Hypothetical policy:
 
-1. Thành viên active trong tenant đọc được tài liệu `normal` của tenant đó.
-2. Tài liệu `restricted` chỉ owner active trong tenant được đọc.
-3. Editor active là owner chỉ được sửa tài liệu ở trạng thái `draft`.
-4. Chia sẻ, chuyển owner, xóa hoặc export là action riêng; Permit đọc/sửa không suy ra quyền tương ứng.
-5. Thiếu dữ liệu, không có policy hoặc PDP lỗi đều **không mở quyền**.
+1. Active tenant members may read `normal` documents in that tenant.
+2. `restricted` documents may be read only by an active owner in that tenant.
+3. Active editors who are owners may edit documents only in `draft` state.
+4. Sharing, ownership transfer, deletion, or export are separate actions; read/edit Permit does not imply them.
+5. Missing data, no matching policy, or PDP errors **never grant access**.
 
-**Dữ liệu:**
+**Data:**
 
 | Resource | Tenant | Owner | Classification | Status |
 | --- | --- | --- | --- | --- |
@@ -585,63 +585,63 @@ Chính sách giả định:
 | `D-3` | `T-A` | Minh | normal | approved |
 | `D-4` | `T-B` | Hoa | normal | draft |
 
-Minh là editor active của `T-A`; Lan là viewer active của `T-A`; Hoa là editor active của `T-B`. Không ai có membership ngoài tenant được nêu.
+Minh is an active editor in `T-A`; Lan is an active viewer in `T-A`; Hoa is an active editor in `T-B`. No one holds membership outside their stated tenant.
 
-| Request | Quyết định/Enforcement mong đợi | Điều cần quan sát |
+| Request | Expected Decision / Enforcement | What to observe |
 | --- | --- | --- |
-| Minh đọc `D-1` | Permit | Trả đúng các trường được đọc |
-| Lan đọc `D-1` | Permit | Viewer có quyền đọc normal cùng tenant |
-| Minh đọc `D-2` | Deny | Không trả nội dung restricted |
-| Lan đọc `D-2` | Permit | Lan là owner active cùng tenant |
-| Minh sửa `D-1` | Permit rồi conditional update | Chỉ trường hợp lệ đổi; audit đúng |
-| Lan sửa `D-2` | Deny | Không có update hoặc event |
-| Minh sửa `D-3` | Deny | Trạng thái approved giữ nguyên |
-| Hoa sửa `D-1` | Deny | Không truy cập chéo tenant |
-| Minh gửi PATCH `ownerId` của `D-1` | Không thay owner | Update field bị allowlist chặn |
-| PDP trả Permit của `D-4` khi Minh sửa `D-1` | Không thực thi | Scope mismatch |
-| PDP timeout | Không thực thi | 503 hoặc lỗi phù hợp, không side effect |
-| PDP Permit nhưng có obligation chưa hỗ trợ | Không thực thi | Không bỏ qua obligation |
-| Permit, sau đó resource chuyển sang approved | Conflict, không cập nhật | Conditional update trả 0 hàng |
-| Minh gọi `document.transferOwnership` nhưng chưa có rule | Deny | Không có quan hệ owner mới |
-| Worker export chạy bằng service account | Chỉ theo scope user được cấp | Không xuất ngoài tenant/quyền |
+| Minh reads `D-1` | Permit | Returns only permitted fields |
+| Lan reads `D-1` | Permit | Viewer allowed to read normal in same tenant |
+| Minh reads `D-2` | Deny | Restricted content not returned |
+| Lan reads `D-2` | Permit | Lan is active owner in same tenant |
+| Minh edits `D-1` | Permit then conditional update | Only valid fields change; accurate audit |
+| Lan edits `D-2` | Deny | No update or event |
+| Minh edits `D-3` | Deny | Approved state untouched |
+| Hoa edits `D-1` | Deny | No cross-tenant access |
+| Minh sends PATCH `ownerId` on `D-1` | Owner unchanged | Update field blocked by allowlist |
+| PDP returns Permit for `D-4` when Minh edits `D-1` | Do not execute | Scope mismatch |
+| PDP timeout | Do not execute | 503 or appropriate error, no side effects |
+| PDP Permit with unsupported obligation | Do not execute | Never ignore obligations |
+| Permit, then resource transitions to approved | Conflict, no update | Conditional update affects 0 rows |
+| Minh calls `document.transferOwnership` with no rule | Deny | No new owner relationship |
+| Export worker runs under service account | Strictly within granted user scope | Never exports outside tenant/permissions |
 
-### Câu hỏi suy luận
+### Reasoning Questions
 
-1. Tại sao `decision.effect === "Permit"` chưa đủ nếu response PDP dùng sai `resourceId`?
-2. Nếu handler kiểm tra quyền rồi gửi toàn bộ bản ghi JSON, điều gì có thể sai dù thao tác đọc được Permit?
-3. Một request sửa tài liệu đã Permit, nhưng `UPDATE ... WHERE status = 'draft'` trả 0 hàng. Audit nên ghi gì?
-4. Tại sao `document.update` không thể được dùng để đổi `ownerId`?
-5. Nếu PEP chỉ nằm trong middleware REST, worker queue và GraphQL mutation cần bảo vệ như thế nào?
-6. Nếu PDP không phản hồi, có thể dùng Permit cache từ tuần trước để giữ uptime không?
-7. Vì sao một service account có quyền đọc toàn bộ database không được xuất mọi dữ liệu theo yêu cầu của một user?
+1. Why is `decision.effect === "Permit"` insufficient if the PDP response carries the wrong `resourceId`?
+2. If a handler checks permission and sends the full JSON record, what can go wrong even when reading was Permitted?
+3. A document-edit request received Permit, yet `UPDATE ... WHERE status = 'draft'` affected 0 rows. What should the audit record?
+4. Why cannot `document.update` be used to change `ownerId`?
+5. If the PEP sits only in REST middleware, how must worker queues and GraphQL mutations be protected?
+6. If the PDP stops responding, can you use a cached Permit from last week to preserve uptime?
+7. Why cannot a service account with read access to the entire database export all data at a user's request?
 
-**Gợi ý đối chiếu:**
+**Reference answers:**
 
-1. Kết quả phải gắn đúng subject, action, resource, tenant, thời hạn và nguồn tin cậy; response sai scope không chứng minh quyền cho yêu cầu hiện tại.
-2. PEP còn phải enforce phạm vi field và nghĩa vụ mask; Permit trên resource không tự cho phép đọc mọi thuộc tính.
-3. `Authorization = Permit`, `Execution = Conflict/NotExecuted`; không ghi “đã cập nhật thành công”.
-4. Đổi owner là `document.transferOwnership`, có ảnh hưởng đến quyền, cần policy và handler riêng; PATCH chỉ cho trường nội dung hợp lệ.
-5. Đặt enforcement tại command/service chung và ở mọi ranh giới phù hợp, không chỉ middleware REST.
-6. Không nếu không có hợp đồng freshness/revocation bảo đảm và phân tích rủi ro; mặc định fail closed.
-7. Quyền kỹ thuật của worker không thay thế quyền nghiệp vụ của actor; phải giữ tenant/resource scope, kiểm tra job và download.
+1. Results must bind exact subject, action, resource, tenant, expiry, and trusted provenance; a response with mismatched scope does not prove permission for the current request.
+2. The PEP must also enforce field scope and masking obligations; Permit on a resource does not automatically grant reading all attributes.
+3. `Authorization = Permit`, `Execution = Conflict/NotExecuted`; never record "updated successfully."
+4. Ownership transfer is `document.transferOwnership`, impacting future permissions and needing its own policy and handler; PATCH is strictly for valid content fields.
+5. Place enforcement in shared command/service layers and at every appropriate boundary, not solely in REST middleware.
+6. Not without guaranteed freshness/revocation contracts and risk analysis; default to fail closed.
+7. A worker's technical privileges do not replace the actor's business permissions; preserve tenant/resource scope, checking both job and download.
 
-## 13. Checklist kiểm thử PEP
+## 13. PEP Testing Checklist
 
-- [ ] Actor đến từ authentication đáng tin; action được server ánh xạ đúng route/command.
-- [ ] Resource và tenant/owner/status được resolve từ database, không tin body/query parameter.
-- [ ] PDP trả quyết định cuối cùng; PEP không dùng Permit trung gian từ một rule riêng.
-- [ ] Deny, NotApplicable, Indeterminate, timeout, malformed response và sai scope đều **không thực thi**.
-- [ ] Permit còn hiệu lực, đúng subject/action/resource/tenant, đáp ứng policy version/freshness yêu cầu.
-- [ ] Tất cả obligation bắt buộc được thực thi; obligation không hỗ trợ gây từ chối, không lộ dữ liệu.
-- [ ] API ghi dùng allowlist trường, kiểm tra trạng thái/version/tenant/owner trong thao tác ghi.
-- [ ] Test race: status, owner, membership thay đổi giữa quyết định và commit.
-- [ ] API đọc/list/search/count/export chỉ trả tập row/field hợp lệ trước phân trang và tổng hợp.
-- [ ] Attachment/signed URL và GraphQL resolver không đi vòng qua enforcement.
-- [ ] Bulk action xét từng resource hoặc cả tập đúng theo chiến lược đã khai báo.
-- [ ] Job nền, service account, retry, outbox và download kết quả giữ đúng actor, tenant và scope.
-- [ ] Audit phân biệt decision, reason và execution outcome; không lộ thông tin nhạy cảm.
-- [ ] Test không chỉ so status code mà còn đo database, queue, object storage và tác dụng phụ thực.
+- [ ] Actor comes from trusted authentication; action is server-mapped from route/command.
+- [ ] Resource and tenant/owner/status are resolved from database, never trusting body/query parameters.
+- [ ] PDP returns final decision; PEP never acts on an intermediate Permit from a single rule.
+- [ ] Deny, NotApplicable, Indeterminate, timeout, malformed response, and scope mismatch all **prevent execution**.
+- [ ] Permit is unexpired, matches subject/action/resource/tenant, and meets policy version/freshness requirements.
+- [ ] All mandatory obligations are executed; unsupported obligations cause denial, never leaking data.
+- [ ] Write APIs use field allowlists and check status/version/tenant/owner within the write operation.
+- [ ] Race tests: status, owner, and membership change between decision and commit.
+- [ ] Read/list/search/count/export APIs return only authorized rows/fields prior to pagination and aggregation.
+- [ ] Attachments/signed URLs and GraphQL resolvers cannot bypass enforcement.
+- [ ] Bulk actions evaluate per resource or whole set per declared strategy.
+- [ ] Background jobs, service accounts, retries, outboxes, and result downloads preserve exact actor, tenant, and scope.
+- [ ] Audits distinguish decision, reason, and execution outcome without exposing sensitive data.
+- [ ] Tests inspect not just status codes, but database state, queues, object storage, and real side effects.
 
-## 14. Ghi nhớ
+## 14. Key Takeaway
 
-**Enforce decision** là trách nhiệm giữ cho **hành vi thực tế của hệ thống không vượt quá quyết định phân quyền**. PEP phải nhận **Permit cuối cùng đáng tin**, gắn đúng **subject – action – resource – context**, kiểm tra nghĩa vụ và chỉ cho phép hành động trong đúng phạm vi trường, hàng dữ liệu, tenant, thời gian và trạng thái. Khi không có Permit hợp lệ, phải **deny by default / fail closed**; khi trạng thái thay đổi, cần transaction và kiểm tra tại điểm ghi để chống TOCTOU. Enforcement phải áp dụng ở mọi điểm vào, từ API, list/search tới worker/export, và được kiểm chứng bằng audit cùng các test chứng minh **không có dữ liệu hoặc tác dụng phụ trái quyền**.
+**Enforcing a decision** is the responsibility of keeping **actual system behavior within the bounds of the authorization decision**. The PEP must receive a **trustworthy final Permit**, bound to exact **subject – action – resource – context**, verify obligations, and allow execution only within permitted fields, data rows, tenants, validity windows, and states. Without a valid Permit, **deny by default / fail closed**; when state can change, use transactions and write-time checks to stop TOCTOU. Enforcement must cover every entry point—from APIs and list/search to workers/exports—and be verified with audits and tests proving **no unauthorized data or side effects occur**.

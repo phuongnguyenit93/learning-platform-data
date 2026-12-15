@@ -1,22 +1,22 @@
-# Token relay
+# Token Relay
 
-**Token relay** là cơ chế một thành phần trung gian, thường là **API Gateway** hoặc **Backend for Frontend (BFF)**, nhận hoặc lấy được **access token** đã cấp cho một phiên/người dùng và **chuyển access token đó** đến API phía sau khi gọi thay mặt người dùng. Mục tiêu là giữ được ngữ cảnh ủy quyền xuyên qua các lớp ứng dụng mà client không phải tự gọi từng microservice.
+**Token relay** is a mechanism in which an intermediary component—typically an **API Gateway** or a **Backend for Frontend (BFF)**—receives or retrieves an **access token** issued for a session/user and **forwards that access token** to a downstream API when calling on the user's behalf. The goal is to preserve authorization context across application layers without requiring the client to call each microservice directly.
 
-Trong mô-đun **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài **Token relay** thuộc chương **API gateway**. Chủ đề gắn trực tiếp với mô hình tin cậy và vòng đời token: access token có thể là JWT hoặc opaque; việc relay phải tôn trọng issuer, audience, scope, thời hạn, thu hồi và ràng buộc chống sử dụng lại. Hiểu Token Relay còn giúp phân biệt đúng access token với refresh token, ID token của OIDC và các cơ chế OAuth 2.0 như token exchange.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, the **Token relay** lesson belongs to the **API gateway** chapter. The topic ties directly to trust models and the token lifecycle: an access token can be a JWT or opaque; relaying must respect issuer, audience, scope, expiration, revocation, and replay constraints. Understanding Token Relay also helps distinguish access tokens from refresh tokens, OIDC ID tokens, and OAuth 2.0 mechanisms such as token exchange.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả token đi từ client hoặc phiên gateway đến downstream API như thế nào.
-- Phân biệt **relay access token gốc**, **gateway phát ngữ cảnh danh tính** và **token exchange**.
-- Chọn cách triển khai với **Bearer token đầu vào** hoặc **OAuth2 client có phiên đăng nhập**, đặc biệt trong Spring Cloud Gateway.
-- Xác định các điều kiện bảo mật cần thiết để không biến token relay thành đường dùng token sai audience, mở rộng quyền hoặc rò rỉ token.
-- Chẩn đoán các lỗi token hết hạn, thiếu authorized client, mất header, sai scope, sai audience và lỗi quyền trên tài nguyên.
+- Describe how a token travels from a client or gateway session to a downstream API.
+- Distinguish between **relaying the original access token**, **having the gateway issue an identity context**, and **token exchange**.
+- Choose how to implement with an **inbound Bearer token** or an **OAuth2 client with a login session**, particularly in Spring Cloud Gateway.
+- Identify the security conditions required so token relay does not become a path for wrong-audience token usage, privilege escalation, or token leakage.
+- Diagnose errors involving expired tokens, missing authorized clients, stripped headers, wrong scopes, wrong audiences, and resource-level authorization failures.
 
-## 1. Cơ chế Token Relay thực sự làm gì?
+## 1. What Does Token Relay Actually Do?
 
-Giả sử trình duyệt muốn xem đơn hàng qua `api.example.com`, còn dữ liệu do `orders-api` quản lý. API Gateway có nhiệm vụ định tuyến `GET /orders/123` đến `orders-api`.
+Suppose a browser wants to view an order via `api.example.com`, while data is managed by `orders-api`. The API Gateway routes `GET /orders/123` to `orders-api`.
 
-Với token relay, request đến `orders-api` mang một access token đại diện cho quyền đã được cấp từ phía Authorization Server (AS):
+With token relay, the request to `orders-api` carries an access token representing permissions granted by the Authorization Server (AS):
 
 ```http
 GET /orders/123 HTTP/1.1
@@ -24,7 +24,7 @@ Host: api.example.com
 Authorization: Bearer <access-token>
 ```
 
-Gateway sẽ gọi downstream bằng một request có header tương ứng:
+The gateway calls downstream with a request carrying the corresponding header:
 
 ```http
 GET /orders/123 HTTP/1.1
@@ -32,24 +32,24 @@ Host: orders-api.internal
 Authorization: Bearer <access-token>
 ```
 
-Trong mô hình **relay nguyên token**, chuỗi access token gửi tới backend giống chuỗi đã nhận hoặc đã lấy từ phiên OAuth2 ở gateway. Gateway không tự biến scope `orders:read` thành `orders:write`, không đổi `aud`, không ký lại JWT và không tự phát hành access token mới.
+In the **raw token relay** model, the access token string sent to the backend is identical to the one received or retrieved from the OAuth2 session at the gateway. The gateway does not turn scope `orders:read` into `orders:write`, does not alter `aud`, does not re-sign the JWT, and does not self-issue a new access token.
 
-Đặc điểm cốt lõi:
+Core characteristics:
 
-| Thành phần | Công việc |
+| Component | Responsibility |
 |---|---|
-| **Authorization Server / IdP** | Cấp access token theo grant và chính sách OAuth 2.0 |
-| **Client** | Gửi access token đến gateway, hoặc dùng session cookie để gateway lấy token đã quản lý |
-| **Gateway/BFF** | Chọn downstream hợp lệ, lấy đúng access token và chuyển token qua kênh được bảo vệ |
-| **Downstream Resource Server** | Kiểm tra token hoặc ngữ cảnh tin cậy được thỏa thuận, áp dụng quyền theo API và quyền trên bản ghi |
+| **Authorization Server / IdP** | Issues access tokens according to OAuth 2.0 grants and policies |
+| **Client** | Sends the access token to the gateway, or uses a session cookie so the gateway retrieves a managed token |
+| **Gateway/BFF** | Selects a valid downstream, retrieves the right access token, and forwards it over a protected channel |
+| **Downstream Resource Server** | Validates the token or agreed trusted context, enforcing API-level and record-level permissions |
 
-**Token relay là cơ chế vận chuyển chứng cứ ủy quyền, không phải bản thân quyết định phân quyền.** Chỉ vì gateway đã chuyển một access token, backend không được mặc nhiên cho phép thao tác. Quyền đọc đơn hàng 123 còn phụ thuộc chủ thể, tenant, trạng thái đơn và chính sách nghiệp vụ.
+**Token relay is a mechanism for transporting authorization proof, not the authorization decision itself.** Just because the gateway relayed an access token does not mean the backend may automatically allow the operation. Permission to read order 123 also depends on the subject, tenant, order state, and business policy.
 
-## 2. Hai luồng Token Relay phổ biến
+## 2. Two Common Token Relay Flows
 
-### 2.1. Client gửi Bearer access token đến gateway
+### 2.1. Client Sends a Bearer Access Token to the Gateway
 
-Thường gặp trong mobile app, SPA gọi API theo Bearer authentication hoặc các client trực tiếp làm OAuth 2.0 Authorization Code + PKCE.
+Common in mobile apps, SPAs calling APIs with Bearer authentication, or clients performing OAuth 2.0 Authorization Code + PKCE directly.
 
 ```mermaid
 sequenceDiagram
@@ -58,25 +58,25 @@ sequenceDiagram
     participant G as Gateway
     participant O as orders-api
     C->>G: GET /orders/123 + Authorization: Bearer T
-    Note over G: Kiểm tra token/policy nếu được cấu hình
+    Note over G: Check token/policy if configured
     G->>O: GET /orders/123 + Authorization: Bearer T
-    Note over O: Xác minh T, audience, scope, ownership
+    Note over O: Verify T, audience, scope, ownership
     O-->>G: 200 / 401 / 403
     G-->>C: HTTP response
 ```
 
-Trong luồng này:
+In this flow:
 
-1. Client giữ **access token T** và đưa T vào header `Authorization` khi gọi gateway.
-2. Gateway có thể **xác minh token rồi relay**, hoặc **chỉ relay và để backend xác minh**, tùy ranh giới tin cậy đã thiết kế.
-3. Gateway định tuyến đến đúng upstream và bảo đảm header token đi qua kênh bảo mật. Nếu gateway xác minh ở lớp ngoài, backend vẫn phải có cách kiểm soát quyền tài nguyên.
-4. Backend xác thực và phân quyền request. Khi backend là resource server độc lập, nó nên tự xác minh token, kể cả khi gateway đã kiểm tra trước đó.
+1. The client holds **access token T** and places T in the `Authorization` header when calling the gateway.
+2. The gateway may **verify the token then relay**, or **simply relay and let the backend verify**, depending on the designed trust boundary.
+3. The gateway routes to the right upstream and ensures the token header travels over a secure channel. Even if the gateway verifies at the perimeter, the backend must still enforce resource-level access control.
+4. The backend authenticates and authorizes the request. When the backend is an independent resource server, it should verify the token itself, even if the gateway already checked it earlier.
 
-**Điểm dễ nhầm:** việc proxy chuyển tiếp header `Authorization` từ incoming request **không nhất thiết dùng một bộ lọc có tên `TokenRelay`**. Tên `TokenRelay` của một framework có thể chỉ tính năng lấy access token từ OAuth2 authorized client của gateway. Phải đọc đúng luồng nguồn token, thay vì đồng nhất “có header Bearer” với “đã có OAuth2AuthorizedClient”.
+**Common pitfall:** having a proxy forward the `Authorization` header from an incoming request **does not necessarily use a filter named `TokenRelay`**. A framework's `TokenRelay` name may specifically refer to retrieving an access token from the gateway's OAuth2 authorized client. You must trace the actual token source rather than equating "has a Bearer header" with "has an `OAuth2AuthorizedClient`."
 
-### 2.2. Trình duyệt dùng session cookie, gateway lấy access token từ phiên OAuth2
+### 2.2. Browser Uses a Session Cookie; Gateway Retrieves Access Token from OAuth2 Session
 
-Thường gặp khi gateway hoặc BFF thực hiện đăng nhập qua **OAuth 2.0 Authorization Code + OIDC**, quản lý token phía server và chỉ cấp cookie phiên cho trình duyệt.
+Common when the gateway or BFF handles login via **OAuth 2.0 Authorization Code + OIDC**, manages tokens server-side, and issues only a session cookie to the browser.
 
 ```mermaid
 sequenceDiagram
@@ -85,69 +85,69 @@ sequenceDiagram
     participant G as Gateway/BFF
     participant A as Authorization Server
     participant O as orders-api
-    B->>G: Bắt đầu đăng nhập
+    B->>G: Start login
     G->>A: Authorization Code flow
-    A-->>G: Access token + ID token (nếu OIDC)
-    Note over G: Lưu OAuth2 authorized client trên server
+    A-->>G: Access token + ID token (if OIDC)
+    Note over G: Store OAuth2 authorized client on server
     G-->>B: Session cookie
     B->>G: GET /orders/123 + session cookie
-    Note over G: Tìm authorized client và access token T
+    Note over G: Look up authorized client and access token T
     G->>O: Authorization: Bearer T
-    Note over O: Xác minh access token và quyền
+    Note over O: Verify access token and permissions
     O-->>G: Response
     G-->>B: Response
 ```
 
-Ở luồng này, **trình duyệt không cần nhận access token**. Gateway lấy access token từ bản ghi OAuth2 authorized client gắn với phiên/người dùng và relay đến backend. Gateway có thể lưu cả refresh token nếu chính sách AS cho phép, nhưng **refresh token chỉ phục vụ bước lấy access token mới**, không được relay đến `orders-api`.
+In this flow, **the browser does not need to receive the access token**. The gateway retrieves the access token from the OAuth2 authorized client record bound to the session/user and relays it to the backend. The gateway may also store a refresh token if AS policy permits, but the **refresh token is only for obtaining new access tokens** and must never be relayed to `orders-api`.
 
-Lợi ích của BFF là giảm việc access token bị truy xuất từ JavaScript trong trình duyệt. Đổi lại, phiên cookie tại gateway phải bảo vệ bằng `HttpOnly`, `Secure`, `SameSite` phù hợp và biện pháp CSRF đối với request thay đổi trạng thái; dữ liệu token/phiên phía server phải được bảo vệ và có chiến lược lưu trữ cho ứng dụng nhiều instance.
+The benefit of a BFF is reducing the risk of access tokens being accessed by JavaScript in the browser. In return, the session cookie at the gateway must be protected with appropriate `HttpOnly`, `Secure`, `SameSite` flags and CSRF defenses for state-changing requests; server-side token/session data must be secured and have a storage strategy for multi-instance deployments.
 
-### So sánh nguồn token trong hai luồng
+### Comparing Token Sources Across the Two Flows
 
-| Thuộc tính | Bearer từ client | OAuth2 client tại gateway |
+| Attribute | Bearer from Client | OAuth2 Client at Gateway |
 |---|---|---|
-| Token ban đầu nằm ở đâu? | Client đã được cấp access token | Gateway giữ access token trong authorized client |
-| Request đến gateway mang gì? | Header `Authorization: Bearer T` | Thường là session cookie |
-| Gateway lấy T từ đâu? | Header client gửi | OAuth2AuthorizedClient hoặc kho token của BFF |
-| Có thể dùng proxy forward header? | Có, theo cấu hình gateway | Không đủ: cần đưa token từ kho của gateway vào request |
-| Trách nhiệm bảo vệ refresh token | Theo thiết kế OAuth client | Gateway/BFF, nếu AS đã cấp refresh token |
-| Rủi ro chính | Token lộ ở client, relay nhầm downstream | Session fixation/CSRF, lộ kho token, sai mapping người dùng → authorized client |
+| Where is the initial token held? | Client already obtained the access token | Gateway holds the access token in the authorized client |
+| What does the request to the gateway carry? | `Authorization: Bearer T` header | Typically a session cookie |
+| Where does the gateway get T? | Header sent by the client | `OAuth2AuthorizedClient` or BFF token store |
+| Can proxy header forwarding be used? | Yes, per gateway configuration | Not sufficient: token must be injected from gateway store |
+| Refresh token protection responsibility | Per OAuth client design | Gateway/BFF, if AS issued a refresh token |
+| Primary risks | Client-side token exposure, relaying to wrong downstream | Session fixation/CSRF, token store exposure, wrong user → authorized client mapping |
 
-## 3. Relay không đồng nghĩa với trao đổi token hoặc truyền header danh tính
+## 3. Relay Is Not Token Exchange or Identity Header Propagation
 
-Ba cách tiếp cận khác nhau:
+Three distinct approaches:
 
-| Cách tiếp cận | Backend nhận | Có đổi access token? | Điều kiện an toàn chủ yếu |
+| Approach | What the Backend Receives | Is the Access Token Exchanged? | Primary Security Conditions |
 |---|---|---|---|
-| **Token relay** | Access token gốc T | **Không** | T phải dùng hợp lệ cho backend; bảo vệ kênh; backend kiểm tra token và quyền |
-| **Token exchange / On-Behalf-Of** | Access token mới T2 do AS phát hành | **Có** | AS cho phép delegation, T2 có audience/scope phù hợp và có thể giảm quyền |
-| **Truyền ngữ cảnh danh tính** | Thông tin đã xác thực về subject/tenant/scope, có thể không có access token | Không nhất thiết | Backend chỉ tin thông tin từ gateway được xác thực, không tin header tự do từ client |
+| **Token relay** | Original access token T | **No** | T must be valid for the backend; protect channel; backend checks token and permissions |
+| **Token exchange / On-Behalf-Of** | New access token T2 issued by the AS | **Yes** | AS permits delegation; T2 has suitable audience/scope and can be downscoped |
+| **Identity context propagation** | Authenticated info about subject/tenant/scope, possibly without an access token | Not necessarily | Backend only trusts info from an authenticated gateway, never free-form client headers |
 
-Ví dụ nếu T được cấp với `aud=["orders-api"]` và scope `orders:read`, gateway có thể relay T đến `orders-api` khi các điều kiện xác minh khác đều đạt. Nếu T chỉ có `aud=["gateway-api"]` thì **không được mặc nhiên** relay và yêu cầu `orders-api` bỏ qua audience. Những lựa chọn hợp lệ là thiết kế audience phù hợp từ lúc phát hành, dùng token exchange để lấy T2 cho `orders-api`, hoặc thiết kế cơ chế truyền ngữ cảnh nội bộ có ranh giới tin cậy rõ ràng.
+For example, if T was issued with `aud=["orders-api"]` and scope `orders:read`, the gateway can relay T to `orders-api` provided other verification checks pass. If T only has `aud=["gateway-api"]`, you **must not automatically** relay it and tell `orders-api` to ignore the audience. Valid options are designing the right audience at issuance, using token exchange to obtain T2 for `orders-api`, or designing an internal context propagation mechanism with clear trust boundaries.
 
-Token exchange được mô tả trong **RFC 8693**; nó có thể tạo token với audience và quyền dành cho mục tiêu mới theo policy AS. Relay chỉ vận chuyển một token hiện có. Token relay đơn giản hơn về mặt cơ chế nhưng giữ nguyên phạm vi quyền và tác động nếu T bị lộ.
+Token exchange is described in **RFC 8693**; it can produce a token with an audience and permissions tailored for the new target per AS policy. Relay merely transports an existing token. Token relay is simpler mechanically, but it preserves the full permission scope and blast radius if T is compromised.
 
-Đừng dùng:
+Do not use:
 
-- **ID token** để gọi API. ID token của OIDC hướng tới client nhận sự kiện đăng nhập và có audience theo client, không phải access token của resource server.
-- **Refresh token** trong `Authorization` gửi đến API nghiệp vụ. Refresh token chỉ dùng ở luồng làm mới tại AS.
-- **Service account token** thay cho user token rồi mặc nhiên hiểu là thao tác thay mặt user. Với machine-to-machine, phải định nghĩa riêng quyền service và ngữ cảnh delegation.
-- **Header `X-User-Id` do client gửi** làm căn cứ xác thực tại backend. Chỉ dùng header danh tính nếu gateway kiểm tra token, xóa header giả mạo và backend tin được nguồn qua kênh đã xác thực.
+- **ID tokens** to call APIs. OIDC ID tokens are meant for the client receiving the login event and have the client as their audience, not a resource server access token.
+- **Refresh tokens** in `Authorization` sent to business APIs. Refresh tokens are only used in the refresh flow at the AS.
+- **Service account tokens** in place of user tokens and treat them as acting on the user's behalf. For machine-to-machine calls, define service permissions and delegation context separately.
+- **Client-sent `X-User-Id` headers** as proof of authentication at the backend. Only use identity headers if the gateway verifies the token, strips forged headers, and the backend can trust the source over an authenticated channel.
 
-## 4. Điều kiện để một access token được relay
+## 4. Conditions for Relaying an Access Token
 
-### 4.1. Đúng token, đúng recipient và đúng quyền
+### 4.1. Right Token, Right Recipient, and Right Permissions
 
-Trước khi cho phép một request đến downstream, hệ thống cần trả lời:
+Before allowing a request to reach downstream, the system must answer:
 
-1. **Token có đúng loại không?** Đây phải là **access token**. Nếu là JWT ký số, chỉ tin sau khi xác minh chữ ký và claims theo profile; nếu là opaque token, dùng introspection hoặc cách xác minh do AS quy định.
-2. **Token còn hiệu lực không?** Kiểm tra `exp`, `nbf` nếu có, issuer tin cậy (`iss`), trạng thái thu hồi theo policy và những giới hạn phiên sử dụng.
-3. **Token dành cho dịch vụ nào?** `aud` phải phù hợp với resource server thực sự nhận token. Token hợp lệ cho `profile-api` không đương nhiên dùng được cho `orders-api`.
-4. **Token được cấp quyền gì?** `scope` hoặc quyền được AS cung cấp phải cho phép hành động theo HTTP method + route. Ví dụ `orders:read` chỉ dành cho đọc, không được suy ra quyền `orders:write`.
-5. **Ai sở hữu dữ liệu?** Backend kiểm tra owner/tenant/ACL của bản ghi thực tế. Relay đúng token vẫn có thể bị từ chối vì người dùng không được xem đơn hàng của người khác.
-6. **Token có bị ràng buộc với bên gửi không?** Nếu là mTLS-bound hoặc DPoP-bound access token, gateway và backend phải hỗ trợ bằng chứng ràng buộc phù hợp cho hop downstream; relay chuỗi token đơn thuần có thể không hợp lệ.
+1. **Is the token the right type?** It must be an **access token**. If it is a signed JWT, trust it only after verifying its signature and claims per the profile; if it is an opaque token, use introspection or the verification method defined by the AS.
+2. **Is the token still valid?** Check `exp`, `nbf` if present, trusted issuer (`iss`), revocation status per policy, and session usage constraints.
+3. **Which service is the token for?** `aud` must match the resource server actually receiving the token. A token valid for `profile-api` is not automatically valid for `orders-api`.
+4. **What permissions does the token carry?** The `scope` or permissions provided by the AS must allow the action by HTTP method + route. For example, `orders:read` is only for reading and must not imply `orders:write`.
+5. **Who owns the data?** The backend checks the actual record's owner/tenant/ACL. Relaying a valid token can still be denied if the user is not allowed to view someone else's order.
+6. **Is the token sender-constrained?** If it is an mTLS-bound or DPoP-bound access token, the gateway and backend must support appropriate binding proof for the downstream hop; simply relaying the token string may fail validation.
 
-Ví dụ JWT access token minh họa:
+Illustrative JWT access token example:
 
 ```json
 {
@@ -160,44 +160,44 @@ Ví dụ JWT access token minh họa:
 }
 ```
 
-Giả sử đây là một JWT đã xác minh, `orders-api` nằm trong audience và scope cho phép đọc. Backend vẫn phải kiểm tra `user-42` có quyền với đơn hàng 123 hay không. Claim `jti` chỉ là mã định danh; nó **không tự động kiểm tra thu hồi**.
+Assuming this is a verified JWT, `orders-api` is in the audience, and the scope allows reading. The backend must still check whether `user-42` has permission for order 123. The `jti` claim is just an identifier; it **does not automatically perform revocation checking**.
 
-### 4.2. JWT và opaque token
+### 4.2. JWTs and Opaque Tokens
 
-**JWT access token:** một resource server có thể xác minh tại chỗ nhờ khóa tin cậy của AS/JWKS và các claim. Bộ kiểm tra phải cố định issuer, thuật toán cho phép, audience, hạn dùng và loại token theo chính sách. Chỉ Base64URL-decode rồi đọc `sub` không phải xác minh.
+**JWT access token:** a resource server can verify it locally using the AS's trusted keys/JWKS and claims. The validator must pin the issuer, allowed algorithms, audience, expiration, and token type by policy. Simply Base64URL-decoding and reading `sub` is not verification.
 
-**Opaque access token:** gateway hoặc backend thường hỏi AS qua **introspection** (RFC 7662) và nhận kết quả như `active`, scope, audience, subject, expiry nếu AS cung cấp. Cần xử lý thời gian cache/timeout và chính sách fail closed. Không dùng opaque token như một JWT để tự phân tích claims.
+**Opaque access token:** the gateway or backend usually queries the AS via **introspection** (RFC 7662) and receives fields such as `active`, scope, audience, subject, and expiry if provided by the AS. Cache duration/timeouts and a fail-closed policy must be handled. Never treat an opaque token as a JWT to parse claims locally.
 
-Nếu gateway đã introspect opaque token rồi relay chuỗi opaque cho backend, backend vẫn cần **cơ chế tin cậy**: tự introspect hoặc nhận ngữ cảnh đã xác thực qua thiết kế nội bộ. Chỉ nhìn thấy opaque token không đủ để biết quyền.
+If the gateway introspects an opaque token and then relays the opaque string to the backend, the backend still needs a **trust mechanism**: either introspecting itself or receiving authenticated context through an internal design. Merely seeing an opaque token is not enough to know permissions.
 
-### 4.3. Khi token có sender constraint
+### 4.3. When Tokens Have Sender Constraints
 
-Với **Bearer token**, ai có được giá trị token có thể cố sử dụng lại nó đến resource server chấp nhận token. TLS, hạn sống ngắn và bảo vệ kho token làm giảm rủi ro, nhưng không biến token thành chứng cứ gắn với người gửi.
+With a **Bearer token**, anyone who obtains the token value can attempt to replay it at a resource server that accepts it. TLS, short lifetimes, and protecting token stores reduce risk, but do not bind the token to the sender as proof of possession.
 
-Với token được ràng buộc bằng **mTLS** hoặc **DPoP**, resource server còn phải kiểm tra bằng chứng sở hữu khóa tương ứng. Khi gateway là trung gian TLS hoặc viết lại URL, việc bê nguyên token và proof của client tới backend có thể thất bại:
+With tokens bound by **mTLS** or **DPoP**, the resource server must also verify proof of key possession. When the gateway terminates TLS or rewrites URLs, passing the client's raw token and proof straight through to the backend can fail:
 
-- mTLS-bound token yêu cầu chứng cứ khóa/chứng thư phù hợp trên hop mà backend xác minh.
-- DPoP proof liên quan đến HTTP method/URL của request được ký; URL public và URL backend có thể khác nhau.
-- Gateway không thể mặc nhiên tạo proof mới nếu không sở hữu đúng khóa đã ràng buộc với token.
+- An mTLS-bound token requires matching key/certificate proof on the hop the backend verifies.
+- A DPoP proof is bound to the HTTP method/URL of the signed request; the public URL and backend URL may differ.
+- The gateway cannot arbitrarily mint a new proof if it does not possess the key bound to the token.
 
-Giải pháp phải thiết kế theo profile cụ thể: có thể để gateway là resource server nhận token ràng buộc, rồi đổi sang token phù hợp downstream, hoặc triển khai cơ chế tin cậy end-to-end được kiểm soát. **Không tắt sender-constraint check chỉ để relay hoạt động.**
+The solution must be designed for the specific profile: for instance, the gateway acts as the resource server receiving the bound token and then exchanges it for a token suitable downstream, or an end-to-end controlled trust mechanism is implemented. **Do not disable sender-constraint checks just to make relay work.**
 
-## 5. Triển khai với Spring Cloud Gateway
+## 5. Implementing with Spring Cloud Gateway
 
-Trong hệ Java, tên **`TokenRelay`** thường đề cập đến **TokenRelay GatewayFilter** của Spring Cloud Gateway. Cần phân biệt rõ hai cấu hình.
+In the Java ecosystem, the name **`TokenRelay`** typically refers to Spring Cloud Gateway's **TokenRelay GatewayFilter**. Two configurations must be clearly distinguished.
 
-### 5.1. Gateway đăng nhập OAuth2: dùng TokenRelay với authorized client
+### 5.1. Gateway Performing OAuth2 Login: Using TokenRelay with Authorized Clients
 
-Trường hợp gateway thực hiện đăng nhập OIDC/OAuth2 và giữ `OAuth2AuthorizedClient` của người dùng, filter `TokenRelay` có thể lấy access token từ authorized client và đặt vào request gửi downstream.
+When the gateway performs OIDC/OAuth2 login and holds the user's `OAuth2AuthorizedClient`, the `TokenRelay` filter can retrieve the access token from the authorized client and attach it to the downstream request.
 
-Các thành phần được cấu hình tương ứng với phiên bản Spring Boot/Spring Cloud Gateway đã chọn:
+Components configured according to the chosen Spring Boot/Spring Cloud Gateway version:
 
-- Spring Cloud Gateway (bản **reactive/WebFlux** trong ví dụ).
-- Spring Security OAuth2 Client; registration/provider trỏ tới AS được tin cậy.
-- Security filter chain hỗ trợ `oauth2Login` và `oauth2Client`.
-- Route gateway áp dụng `TokenRelay` cho đúng upstream.
+- Spring Cloud Gateway (**reactive/WebFlux** in the example).
+- Spring Security OAuth2 Client; registration/provider pointing to the trusted AS.
+- Security filter chain supporting `oauth2Login` and `oauth2Client`.
+- Gateway route applying `TokenRelay` to the appropriate upstream.
 
-Ví dụ cấu hình client OAuth2 **minh họa**:
+**Illustrative** OAuth2 client configuration example:
 
 ```yaml
 spring:
@@ -216,9 +216,9 @@ spring:
             issuer-uri: https://id.example.com
 ```
 
-Chỉ lưu secrets qua cơ chế secret management hoặc cấu hình môi trường, không commit giá trị thực vào repository. Client registration phải được AS cấu hình redirect URI phù hợp; AS cần cấp **access token có audience được `orders-api` chấp nhận**. Chỉ định scope `orders:read` ở client không đồng nghĩa AS bảo đảm audience sẽ đúng.
+Store secrets only through secret management or environment configuration; never commit real values to the repository. The client registration must have an appropriate redirect URI configured on the AS; the AS must issue **an access token whose audience is accepted by `orders-api`**. Requesting scope `orders:read` on the client does not guarantee the AS will set the right audience.
 
-Đoạn Spring Security **reactive**:
+**Reactive** Spring Security snippet:
 
 ```java
 @Configuration
@@ -238,7 +238,7 @@ public class GatewaySecurityConfig {
 }
 ```
 
-Ví dụ khai báo route với Gateway Java DSL:
+Example route declaration with Gateway Java DSL:
 
 ```java
 @Configuration
@@ -256,48 +256,48 @@ public class GatewayRoutes {
 }
 ```
 
-Đây là các đoạn minh họa cho **Spring Cloud Gateway reactive**; cần import các lớp Spring tương ứng, cài đặt dependencies phù hợp và đối chiếu API/config của đúng phiên bản dự án. Khi khai báo route bằng YAML, nhiều phiên bản Spring Cloud Gateway hỗ trợ filter `TokenRelay` trong danh sách `filters`, nhưng **prefix thuộc tính route** thay đổi theo thế hệ cấu hình nên không nên chép một prefix bất kỳ sang mọi phiên bản.
+These snippets illustrate **reactive Spring Cloud Gateway**; import the appropriate Spring classes, install the right dependencies, and verify the APIs/configs for your exact project version. When declaring routes in YAML, many Spring Cloud Gateway versions support the `TokenRelay` filter in the `filters` list, but **route property prefixes** vary across configuration generations, so do not copy an arbitrary prefix across versions.
 
-**Cách filter hoạt động về mặt khái niệm:**
+**Conceptual behavior of the filter:**
 
 ```text
-request gắn với người dùng/phiên đã xác thực
+request bound to authenticated user/session
         |
         v
-lấy OAuth2AuthorizedClient tương ứng
+retrieve matching OAuth2AuthorizedClient
         |
         v
-lấy access token còn dùng được theo chính sách
+obtain usable access token per policy
         |
         v
-đặt Authorization: Bearer <access-token>
+set Authorization: Bearer <access-token>
         |
         v
-gọi orders-api qua route đã cấu hình
+call orders-api via configured route
 ```
 
-Nếu filter hỗ trợ chỉ định `clientRegistrationId`, phải xác định rõ registration nào đang được sử dụng và nó đại diện cho người dùng hay cho một client riêng. Cấu hình sai có thể khiến gateway gửi token của một client khác, với quyền hoặc audience không phù hợp.
+If the filter supports specifying a `clientRegistrationId`, explicitly identify which registration is used and whether it represents a user or a separate client. Misconfiguration can cause the gateway to send another client's token with the wrong permissions or audience.
 
-**Điều kiện vận hành quan trọng:**
+**Important operational conditions:**
 
-- Người dùng phải có authorized client phù hợp với request. Việc route có `TokenRelay` **không bảo đảm** request Bearer bất kỳ sẽ có OAuth2AuthorizedClient.
-- Access token do OAuth2 client quản lý có thể hết hạn. Cần kiểm tra cách framework/authorized-client manager trong phiên bản sử dụng xử lý refresh và lỗi thiếu refresh token; không mặc định mọi cấu hình `TokenRelay` tự refresh được.
-- Authorized client service/repository phải lưu token và ánh xạ đúng với người dùng; nếu sử dụng lưu trữ in-memory, cần cân nhắc nhiều instance gateway, restart, phân tán phiên và việc token tồn tại trên mỗi node.
-- Cookie session chỉ xác thực người dùng với gateway, **không** được chuyển thành Bearer token bằng cách lấy nguyên giá trị cookie. Token outbound phải lấy từ OAuth2 authorized client đáng tin cậy.
-- Backend vẫn phải được cấu hình làm resource server để xác minh access token và quyền với từng dữ liệu.
+- The user must have an authorized client matching the request. Having `TokenRelay` on a route **does not guarantee** any incoming Bearer request will have an `OAuth2AuthorizedClient`.
+- Access tokens managed by the OAuth2 client can expire. Check how the framework/authorized-client manager in your version handles refreshing and missing refresh tokens; do not assume every `TokenRelay` setup refreshes automatically.
+- The authorized client service/repository must store tokens and map them accurately to the user; if using in-memory storage, consider multiple gateway instances, restarts, session distribution, and per-node token persistence.
+- A session cookie only authenticates the user to the gateway; it must **never** be turned into a Bearer token by copying the cookie value. Outbound tokens must come from a trusted OAuth2 authorized client.
+- The backend must still be configured as a resource server to verify the access token and per-record permissions.
 
-### 5.2. Gateway nhận Bearer JWT: resource server + forward header
+### 5.2. Gateway Receiving a Bearer JWT: Resource Server + Header Forwarding
 
-Nếu client đã có access token và gọi:
+If the client already has an access token and calls:
 
 ```http
 GET /orders/123 HTTP/1.1
 Authorization: Bearer <client-access-token>
 ```
 
-gateway có thể cấu hình làm **OAuth2 Resource Server**, xác minh token đầu vào và dùng khả năng proxy/header forwarding để đưa token đến `orders-api`. Cấu hình này **không cần** dựa vào `OAuth2AuthorizedClient` của phiên đăng nhập.
+the gateway can be configured as an **OAuth2 Resource Server**, verifying the inbound token and using proxy/header forwarding to pass the token to `orders-api`. This configuration **does not need** to rely on an `OAuth2AuthorizedClient` from a login session.
 
-Ví dụ Spring Security WebFlux **minh họa**:
+**Illustrative** Spring Security WebFlux example:
 
 ```java
 @Configuration
@@ -320,145 +320,145 @@ public class BearerGatewaySecurity {
 }
 ```
 
-Ở đây Spring Security resource server xác minh JWT theo decoder/validator được cấu hình; với mapping mặc định từ `scope` thành authority `SCOPE_...`, rule minh họa yêu cầu đúng scope. Cần cấu hình rõ **trusted issuer/JWKS, allowed signing algorithms, expiry và audience validator**, đặc biệt **không được coi kiểm tra issuer mặc định là đã kiểm tra audience theo từng backend**. Ví dụ chỉ mô tả phần security chain, chưa bao gồm cấu hình `ReactiveJwtDecoder` và audience validator riêng cho route.
+Here, the Spring Security resource server verifies the JWT using the configured decoder/validator; with default mapping from `scope` to `SCOPE_...` authorities, the illustrative rules require the right scopes. You must explicitly configure **trusted issuer/JWKS, allowed signing algorithms, expiry, and audience validator**—in particular, **do not assume default issuer verification checks per-backend audiences**. The example only shows the security chain and omits `ReactiveJwtDecoder` and route-specific audience validator configuration.
 
-Với gateway làm proxy, kiểm tra cấu hình filter/HTTP client để bảo đảm `Authorization` được chuyển tiếp **chỉ** đến upstream đúng quyền, không bị `RemoveRequestHeader` hoặc filter rewrite nào xóa/ghi đè ngoài ý muốn. Không nên bật `TokenRelay` chỉ vì muốn forward Bearer header nếu request không có authorized client tương ứng; hai cơ chế có nguồn token khác nhau.
+With a proxying gateway, inspect filter/HTTP client configuration to ensure `Authorization` is forwarded **only** to authorized upstreams and not unintentionally removed or overwritten by `RemoveRequestHeader` or rewrite filters. Do not enable `TokenRelay` just to forward an inbound Bearer header if the request has no matching authorized client; the two mechanisms draw tokens from different sources.
 
-Nếu gateway nhận **opaque Bearer token**, Spring Security resource server có thể được cấu hình introspection thay cho JWT decoding; nguyên tắc relay và kiểm tra audience/scope vẫn giống nhau.
+If the gateway receives an **opaque Bearer token**, the Spring Security resource server can be configured for introspection instead of JWT decoding; the principles for relaying and checking audience/scope remain the same.
 
-### 5.3. Backend vẫn phải xác minh và phân quyền
+### 5.3. Backend Must Still Verify and Authorize
 
-`orders-api` cần có chính sách nhận token rõ ràng. Ví dụ:
+`orders-api` needs an explicit token acceptance policy. For example:
 
 ```text
 GET /orders/123
-  1. Đọc duy nhất Bearer access token hợp lệ
-  2. Kiểm tra issuer, chữ ký/introspection, audience, thời hạn
-  3. Kiểm tra scope orders:read
-  4. Truy vấn đơn 123 trong tenant được xác thực
-  5. Kiểm tra người dùng/role có quyền xem đơn
-  6. Trả 200 hoặc từ chối 401/403 theo chính sách
+  1. Read a single valid Bearer access token
+  2. Check issuer, signature/introspection, audience, expiration
+  3. Check scope orders:read
+  4. Query order 123 within the authenticated tenant
+  5. Check user/role permission to view the order
+  6. Return 200 or deny with 401/403 per policy
 ```
 
-Backend không được lấy `userId` từ query/path hoặc `X-User` do client gửi làm danh tính thay cho chủ thể đã xác thực. Với microservice độc lập, việc xác minh lại ở backend giúp giảm tác động của sai route, gateway bỏ sót policy hoặc đường gọi nội bộ không đi qua gateway.
+The backend must not take `userId` from query/path parameters or a client-sent `X-User` header as the identity in place of the authenticated subject. For independent microservices, re-verifying at the backend reduces the blast radius of misrouting, skipped gateway policies, or internal call paths that bypass the gateway.
 
-## 6. Những vấn đề đặc thù khi relay token
+## 6. Specific Challenges When Relaying Tokens
 
-### 6.1. Audience và scope khi chuyển qua nhiều hop
+### 6.1. Audience and Scope Across Multiple Hops
 
-Xem luồng:
+Consider the flow:
 
 ```text
 browser -> gateway -> orders-api -> payments-api
 ```
 
-Nếu access token T có `aud=["orders-api"]`, `orders-api` **không được mặc nhiên** chuyển T sang `payments-api`. `payments-api` cần token dành cho mình hoặc cơ chế ủy quyền khác. Token relay nhiều hop không làm xuất hiện quyền mới; mỗi resource server phải xử lý audience của mình.
+If access token T has `aud=["orders-api"]`, `orders-api` **must not arbitrarily** forward T to `payments-api`. `payments-api` needs a token intended for it or a different delegation mechanism. Multi-hop token relay does not create new permissions; each resource server must enforce its own audience.
 
-Nếu AS cố ý phát hành token cho nhiều resource server, việc chuyển qua nhiều hop vẫn cần policy rõ: dịch vụ nào được chuyển token đến dịch vụ nào, scope tối thiểu là gì, và thông tin nào backend có thể nhìn thấy. Token audience rộng làm tăng phạm vi thiệt hại khi một downstream bị xâm nhập.
+If the AS intentionally issues a token for multiple resource servers, multi-hop forwarding still needs explicit policies: which service may pass the token to which service, what the minimum scope is, and what information backends may inspect. Broad-audience tokens increase the blast radius if one downstream service is compromised.
 
-### 6.2. Token hết hạn và refresh
+### 6.2. Token Expiration and Refresh
 
-Một access token có thể hết hạn giữa lúc client gửi request và lúc gateway gửi downstream. Một gateway xử lý token hợp lệ trước đó vẫn có thể nhận **401** từ backend nếu token hết hạn theo đồng hồ/phạm vi validation của backend.
+An access token can expire between the client sending the request and the gateway calling downstream. A gateway that validated the token earlier may still receive a **401** from the backend if the token expires under the backend's clock/validation window.
 
-- Với **Bearer token do client tự cung cấp**, thông thường client thực hiện luồng lấy access token mới. Gateway không nên tự giả định có refresh token của client.
-- Với **OAuth2 client tại gateway/BFF**, gateway có thể xin token mới nếu có refresh token và cấu hình authorized-client manager phù hợp; refresh token phải được bảo vệ và chỉ đi đến AS. Nếu không có token hợp lệ để relay, trả lỗi/điều hướng đăng nhập theo loại client.
-- Không tự retry request nghiệp vụ có side effect sau khi refresh mà chưa xét tính idempotent. Một request POST có thể đã xử lý ở backend trước khi gateway gặp lỗi phản hồi.
+- With **client-supplied Bearer tokens**, the client normally handles obtaining a new access token. The gateway should not assume it holds the client's refresh token.
+- With an **OAuth2 client at the gateway/BFF**, the gateway can request a new token if it holds a refresh token and has an appropriately configured authorized-client manager; the refresh token must be protected and sent only to the AS. If no valid token is available to relay, return an error or trigger login according to the client type.
+- Never automatically retry a business request with side effects after a refresh without evaluating idempotency. A `POST` request may already have been processed by the backend before the gateway saw a response error.
 
-Chiến lược **refresh token rotation** giúp phát hiện token làm mới bị tái sử dụng khi AS hỗ trợ. Với session của BFF, logout phải hủy hoặc vô hiệu các authorized client/phiên liên quan theo policy; JWT access token đã phát hành có thể còn hợp lệ đến khi hết hạn nếu không có cơ chế thu hồi bổ sung.
+A **refresh token rotation** strategy helps detect refresh token reuse when supported by the AS. In a BFF session, logout must revoke or invalidate associated authorized clients/sessions per policy; already-issued JWT access tokens may remain valid until expiry unless additional revocation mechanisms are in place.
 
-### 6.3. Thu hồi và cache
+### 6.3. Revocation and Caching
 
-Một JWT tự xác minh offline có thể tiếp tục được chấp nhận cho đến `exp`, ngay cả khi AS đã thu hồi session; một opaque token được introspect có thể trả `active=false` sau khi thu hồi. Tuy nhiên **cache introspection** ở gateway/backend có thể trì hoãn nhận biết thu hồi.
+An offline-verified JWT can continue to be accepted until `exp` even after the AS revokes the session; an introspected opaque token can return `active=false` after revocation. However, **introspection caching** at the gateway/backend can delay recognition of revocation.
 
-Phải định nghĩa:
+You must define:
 
-| Quyết định | Câu hỏi thực tế |
+| Decision | Practical Question |
 |---|---|
-| Access token TTL | Token bị lộ còn có thể dùng trong bao lâu? |
-| Chính sách thu hồi | JWT dùng denylist/phiên kiểm tra, hay opaque token introspection? |
-| Cache introspection | Sau khi AS thu hồi, tối đa bao lâu các API còn nhận token? |
-| Cache JWKS | Khi AS xoay khóa, gateway/backend cập nhật bộ khóa thế nào? |
-| Fail closed | Khi introspection timeout, request không được tự động cho qua |
+| Access token TTL | How long can a compromised token still be used? |
+| Revocation policy | Does JWT use a denylist/session check, or opaque token introspection? |
+| Introspection cache | After AS revocation, what is the maximum window before APIs stop accepting the token? |
+| JWKS cache | When the AS rotates keys, how do gateways/backends update their key sets? |
+| Fail closed | On introspection timeout, requests must not be automatically permitted |
 
-### 6.4. Relay qua proxy, retry và redirect
+### 6.4. Relaying Through Proxies, Retries, and Redirects
 
-Header `Authorization` là bí mật cần được bảo vệ khi đi qua proxy:
+The `Authorization` header is a secret that must be protected when traversing proxies:
 
-- Dùng **HTTPS/TLS** cho các hop cần bảo vệ và xác thực upstream. Trong mạng nội bộ, dùng mTLS theo mô hình tin cậy của hệ thống.
-- Cấu hình upstream cố định/allowlist. Không để dữ liệu từ người dùng tùy ý quyết định host đích để rồi gateway gửi token sang host tấn công (SSRF hoặc token exfiltration).
-- Không đưa access token vào URL/query, log, APM trace, exception, metrics label, error page hoặc log debug HTTP.
-- Không chuyển token theo redirect tới host ngoài danh sách tin cậy. HTTP client và chính sách xử lý redirect phải kiểm tra destination.
-- Hạn chế retries tự động, nhất là với POST/PATCH/DELETE; khi request đã gây side effect, lặp lại có thể tạo giao dịch trùng.
-- Trước khi tạo request nội bộ, xóa header danh tính do client tự khai báo như `X-Authenticated-User`, `X-Roles` nếu có dùng ngữ cảnh tin cậy ở downstream.
-- Cần xác định xử lý những request có nhiều header `Authorization` hoặc cú pháp Bearer bất thường để proxy và backend không diễn giải khác nhau.
+- Use **HTTPS/TLS** on hops requiring protection and verify upstreams. On internal networks, use mTLS according to the system trust model.
+- Configure fixed/allowlisted upstreams. Never let user input arbitrarily choose the target host so the gateway leaks the token to an attacker host (SSRF or token exfiltration).
+- Never place access tokens into URLs/queries, logs, APM traces, exceptions, metric labels, error pages, or HTTP debug logs.
+- Never forward tokens across redirects to hosts outside the trusted list. HTTP clients and redirect policies must validate destinations.
+- Limit automatic retries, especially on POST/PATCH/DELETE; if a request already caused side effects, retrying can create duplicate transactions.
+- Before building internal requests, strip client-asserted identity headers like `X-Authenticated-User` and `X-Roles` when trusted context is used downstream.
+- Define handling for requests with multiple `Authorization` headers or malformed Bearer syntax so proxies and backends do not interpret them differently.
 
-### 6.5. Token relay không thay thế phòng chống replay
+### 6.5. Token Relay Does Not Replace Replay Protection
 
-Bearer token bị đánh cắp có thể được dùng lại trước khi hết hạn và trước khi thu hồi có hiệu lực. Relay token khiến thêm một thành phần backend tiếp xúc với token; vì vậy chỉ relay tới những service thật sự cần nó.
+A stolen Bearer token can be replayed until expiration and before revocation takes effect. Relaying tokens exposes the token to additional backend components; therefore, only relay to services that truly need it.
 
-Biện pháp giảm rủi ro gồm scope và audience hẹp, TTL hợp lý, bảo vệ token tại gateway/BFF, TLS/mTLS, không ghi log, kiểm soát token store, phát hiện bất thường và áp dụng sender-constrained token trong những luồng hỗ trợ. Khi sender-constrained token được bật, phải xác minh chứng cứ ràng buộc ở nơi nhận token theo đúng profile; relay chỉ chuỗi Bearer là không đủ.
+Mitigations include narrow scopes and audiences, sensible TTLs, token protection at the gateway/BFF, TLS/mTLS, omitting tokens from logs, securing token stores, anomaly detection, and using sender-constrained tokens in supported flows. When sender-constrained tokens are enabled, binding proofs must be verified by the token recipient per the profile; relaying only the Bearer string is insufficient.
 
-## 7. Phân tích lỗi theo từng điểm trong luồng
+## 7. Failure Analysis Along the Flow
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra và khắc phục |
+| Symptom | Common Cause | How to Inspect and Fix |
 |---|---|---|
-| Gateway nhận 401 trước khi route | Không có token/session, token hết hạn, issuer/chữ ký sai | Kiểm tra authentication tại gateway, issuer, decoder và thời hạn |
-| Gateway đăng nhập được nhưng backend nhận request không có Bearer | Không tìm thấy OAuth2AuthorizedClient; chưa gắn `TokenRelay`; token không được lấy đúng registration | Kiểm tra phiên, authorized-client repository, registration và route filter |
-| Gateway nhận Bearer hợp lệ nhưng `TokenRelay` không cấp token downstream | Filter mong chờ OAuth2AuthorizedClient chứ request không có session/client thích hợp | Chọn cơ chế proxy forward header cho Bearer inbound hoặc thiết kế OAuth2 client rõ ràng |
-| Backend trả 401 | Token mất khi relay, hết hạn, sai `iss`/`aud`, fail introspection hoặc không hợp lệ theo backend | Kiểm tra upstream, header propagation và validator của backend; tuyệt đối không log token thật |
-| Backend trả 403 | Token hợp lệ nhưng thiếu scope, role, tenant hoặc không sở hữu tài nguyên | Kiểm tra policy theo HTTP method và dữ liệu ownership tại backend |
-| 401 ngay sau refresh | Token mới chưa dành cho resource server, sai registration hoặc rotation/session lỗi | Kiểm tra access token mới đúng AS, audience, scope và token store |
-| Route A dùng token sang route B | Token relay cấu hình quá rộng, thiếu policy audience/route | Tách route policy, relay tới allowlisted backend, dùng token exchange nếu cần |
-| Request chạy khi gọi trực tiếp backend bỏ qua gateway | Backend thiếu validation hoặc cổng nội bộ mở ngoài mô hình thiết kế | Bảo vệ network ingress và thực thi authn/authz tại backend |
-| Tăng lỗi sau xoay khóa | Gateway/backend giữ cache JWKS cũ, refresh key không thành công | Kiểm tra JWKS cache và chiến lược rotation; pin issuer |
-| 401 với mTLS/DPoP token | Chỉ relay token mà không có proof sender-constrained tương ứng | Thiết kế hop-level proof hoặc trao đổi token theo profile đã chọn |
+| Gateway returns 401 before routing | Missing token/session, expired token, wrong issuer/signature | Check gateway authentication, issuer, decoder, and expiration |
+| Gateway logs in successfully, but backend receives request without Bearer | `OAuth2AuthorizedClient` not found; `TokenRelay` not attached; token not fetched for the right registration | Check session, authorized-client repository, registration, and route filter |
+| Gateway receives valid Bearer, but `TokenRelay` does not inject downstream token | Filter expects `OAuth2AuthorizedClient` whereas request has no matching session/client | Use header-forwarding proxy behavior for inbound Bearer, or explicitly design an OAuth2 client |
+| Backend returns 401 | Token lost during relay, expired, wrong `iss`/`aud`, failed introspection, or invalid per backend | Check upstream, header propagation, and backend validator; never log real tokens |
+| Backend returns 403 | Valid token but missing scope, role, tenant, or resource ownership | Check method-level policy and backend ownership data |
+| 401 immediately after refresh | New token not intended for resource server, wrong registration, or broken rotation/session | Verify new access token has the right AS, audience, scope, and token store entry |
+| Route A token accepted on route B | Overly broad token relay config, missing audience/route policy | Separate route policies, relay to allowlisted backends, use token exchange if needed |
+| Request succeeds when calling backend directly bypassing gateway | Backend lacks validation or internal port is exposed outside design model | Secure network ingress and enforce authn/authz at the backend |
+| Error spike after key rotation | Gateway/backend holds stale JWKS cache, key refresh failed | Inspect JWKS cache and rotation strategy; pin issuer |
+| 401 with mTLS/DPoP token | Token relayed without corresponding sender-constrained proof | Design hop-level proof or exchange token per chosen profile |
 
-**Mã trạng thái thông dụng:** `401 Unauthorized` khi thiếu/không xác thực được thông tin truy cập; `403 Forbidden` khi chủ thể đã xác thực nhưng không có quyền; `5xx` nếu gateway/upstream gặp lỗi hạ tầng phù hợp. Các redirect OIDC/login có thể dùng trong luồng trình duyệt nhưng không nên buộc API client nhận HTML login page khi nó đang mong một phản hồi API.
+**Common status codes:** `401 Unauthorized` when credentials are missing/unauthenticated; `403 Forbidden` when the principal is authenticated but lacks permission; `5xx` when the gateway/upstream encounters infrastructure errors. OIDC/login redirects may work in browser flows, but API clients expecting an API response should not be forced to receive an HTML login page.
 
-Đừng dùng token thật để chẩn đoán bằng cách in nguyên `Authorization` ra log. Thay vào đó quan sát route ID, issuer đã cấu hình, loại kết quả validation, mã lỗi, thời gian xử lý, `jti` đã băm hoặc mã tương quan không nhạy cảm nếu chính sách cho phép.
+Do not debug using real tokens by printing raw `Authorization` headers to logs. Instead, inspect route ID, configured issuer, validation outcome category, error codes, processing latency, hashed `jti`, or non-sensitive correlation IDs if policy permits.
 
-## 8. Kịch bản kiểm thử trước khi đưa vào vận hành
+## 8. Pre-Production Test Scenarios
 
-Một bộ kiểm thử có thể chạy với token test do AS môi trường thử nghiệm phát hành:
+A test suite can be executed with test tokens issued by a staging AS:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expected Behavior |
 |---|---|
-| Access token đúng issuer, audience `orders-api`, scope `orders:read` | `GET /orders/123` được relay và chỉ thành công nếu ownership hợp lệ |
-| Token thiếu hoặc quá hạn | Bị từ chối, không gọi backend trái phép |
-| JWT hợp lệ chữ ký nhưng `aud=payments-api` | `orders-api` từ chối; gateway có thể chặn sớm |
-| Scope chỉ `orders:read` nhưng gọi `POST /orders` | `403` theo policy, không ghi đơn |
-| Token user A gọi đơn hàng của user B | Backend từ chối vì ownership/tenant |
-| Client tự gửi `X-Authenticated-User: admin` | Header không được tin hay tạo quyền admin |
-| OAuth2Login gateway thành công nhưng thiếu authorized client | Không âm thầm gửi token của user/service khác |
-| Access token của BFF hết hạn và refresh token hợp lệ | Refresh xử lý theo policy; không relay refresh token xuống backend |
-| AS introspection timeout | Fail closed, ghi metric và alert có kiểm soát |
-| Redirect upstream sang domain lạ | Token không bị gửi sang host lạ |
-| Backend được gọi trực tiếp ngoài gateway | Vẫn có bảo vệ xác thực và phân quyền |
-| Sender-constrained token thiếu proof hợp lệ | Backend từ chối, không bỏ qua ràng buộc |
+| Access token with valid issuer, audience `orders-api`, scope `orders:read` | `GET /orders/123` is relayed and succeeds only if ownership is valid |
+| Missing or expired token | Rejected; backend is not called without authorization |
+| JWT with valid signature but `aud=payments-api` | `orders-api` rejects it; gateway may block early |
+| Scope only `orders:read` calling `POST /orders` | `403` per policy; no order written |
+| Token for user A requesting user B's order | Backend rejects due to ownership/tenant check |
+| Client sends `X-Authenticated-User: admin` | Header is neither trusted nor grants admin rights |
+| Gateway OAuth2Login succeeds but authorized client is missing | Never silently sends another user's or service's token |
+| BFF access token expires and refresh token is valid | Refresh handled per policy; refresh token is never relayed downstream |
+| AS introspection timeout | Fail closed; emit controlled metrics and alerts |
+| Upstream redirects to an unknown domain | Token is never sent to the unknown host |
+| Backend called directly bypassing the gateway | Authentication and authorization protections remain enforced |
+| Sender-constrained token missing valid proof | Backend rejects it; constraint is not skipped |
 
-Kiểm tra riêng phương thức HTTP, path normalization, encoded path, route precedence và các public endpoint. Cần đảm bảo không có cách gọi `POST` hoặc route rewrite khác đi qua một rule chỉ yêu cầu quyền `read`.
+Explicitly test HTTP methods, path normalization, encoded paths, route precedence, and public endpoints. Ensure no `POST` call or route rewrite can slip past a rule requiring only `read` permissions.
 
-## 9. Quy tắc lựa chọn mô hình
+## 9. Rules for Choosing a Model
 
-**Chọn relay access token gốc** khi downstream thực sự là resource server được token hướng tới, cùng tin AS và bạn muốn giữ ngữ cảnh người dùng. Relay thường đơn giản, nhưng mở rộng những nơi token có mặt; vì vậy phải giới hạn các service nhận token và thực thi xác minh/phân quyền tại backend.
+**Choose relaying the original access token** when the downstream service is genuinely the intended resource server of the token, shares trust in the AS, and you want to preserve user context. Relay is usually simple, but it increases the number of places the token appears; therefore, restrict which services receive the token and enforce verification/authorization at the backend.
 
-**Chọn gateway/BFF giữ OAuth2 authorized client** khi trình duyệt nên dùng session cookie và gateway quản lý việc lấy/cập nhật access token; trong Spring Cloud Gateway reactive, `TokenRelay` phù hợp với luồng này. Đừng nhầm filter đó với hành vi forward mọi Bearer token đầu vào.
+**Choose a gateway/BFF holding an OAuth2 authorized client** when the browser should use a session cookie and the gateway manages obtaining/refreshing access tokens; in reactive Spring Cloud Gateway, `TokenRelay` fits this flow. Do not confuse that filter with forwarding arbitrary inbound Bearer tokens.
 
-**Chọn token exchange/ủy quyền lại** khi access token ban đầu không dành cho downstream, cần thu hẹp audience/scope, hoặc muốn ràng buộc quyền cho một hop cụ thể. Quyết định này cần AS hỗ trợ và mô hình delegation rõ ràng.
+**Choose token exchange/delegation** when the initial access token is not intended for the downstream service, you need to narrow audience/scope, or you want permissions bound to a specific hop. This decision requires AS support and a clear delegation model.
 
-**Chọn truyền ngữ cảnh nội bộ** khi kiến trúc cố ý coi gateway là điểm xác thực và backend không cần token gốc; phải đảm bảo nguồn ngữ cảnh có thể kiểm chứng, không có đường bypass và backend luôn giữ trách nhiệm kiểm tra quyền nghiệp vụ.
+**Choose internal context propagation** when the architecture intentionally designates the gateway as the authentication point and the backend does not need the raw token; you must guarantee a verifiable context origin, zero bypass paths, and backend enforcement of business permissions.
 
-### Ví dụ suy luận
+### Reasoning Example
 
-Một SPA gửi JWT có `aud=["gateway-api"]` và `scope="orders:read"` tới gateway. Gateway kiểm tra chữ ký, issuer, expiry và scope đều hợp lệ; route `/orders/**` định chuyển tiếp nguyên token đến `orders-api`.
+An SPA sends a JWT with `aud=["gateway-api"]` and `scope="orders:read"` to the gateway. The gateway verifies signature, issuer, expiry, and scope as valid; the `/orders/**` route plans to forward the raw token to `orders-api`.
 
-**Hỏi:** `orders-api` có nên chấp nhận JWT chỉ vì gateway đã xác thực thành công?
+**Question:** Should `orders-api` accept the JWT simply because the gateway authenticated it successfully?
 
-**Đáp:** Không. JWT chỉ có audience `gateway-api`, trong khi `orders-api` không thuộc audience. Gateway cần cơ chế hợp lệ để sử dụng token phía sau: chẳng hạn token exchange để lấy access token riêng cho `orders-api` hoặc mô hình truyền ngữ cảnh nội bộ có xác thực. Cho `orders-api` bỏ qua audience sẽ mở ra khả năng **dùng token sai đối tượng nhận**.
+**Answer:** No. The JWT only has audience `gateway-api`, whereas `orders-api` is not in the audience. The gateway needs a valid mechanism to call downstream: for instance, token exchange to get an access token specifically for `orders-api`, or an authenticated internal context propagation model. Letting `orders-api` ignore the audience opens the door to **cross-service token misuse**.
 
-Token relay trở nên an toàn khi ta xác định đủ **nguồn token, đích token, ranh giới tin cậy, chính sách quyền và vòng đời token**. Cơ chế đặt access token vào `Authorization` chỉ là một bước nhỏ trong chuỗi trách nhiệm đó.
+Token relay becomes secure when we explicitly establish **token origin, token destination, trust boundaries, permission policies, and token lifecycle**. Placing an access token into `Authorization` is just one small step in that chain of responsibility.
 
-### Tiêu chuẩn tham khảo
+### Reference Standards
 
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)
 - [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662)

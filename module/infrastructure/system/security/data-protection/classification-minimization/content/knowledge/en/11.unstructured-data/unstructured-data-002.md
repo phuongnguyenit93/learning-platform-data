@@ -1,326 +1,326 @@
 # Email classification
 
-Trong chương **Dữ liệu phi cấu trúc** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, **email classification** là quá trình xác định loại thông tin, mức tác động bảo mật và yêu cầu xử lý đối với một thư điện tử cùng các thành phần liên quan. Thư có thể chứa thông tin trong tiêu đề, nội dung, chuỗi trả lời, tệp đính kèm, hình ảnh, liên kết, metadata và thông tin người gửi/người nhận. Một email mang vẻ ngoài là thông báo công việc bình thường có thể đính kèm hồ sơ khách hàng, chứng từ tài chính hoặc liên kết truy cập dữ liệu nhạy cảm.
+Within the **Unstructured Data** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, **email classification** is the process of determining information types, security impact levels, and handling requirements for an electronic mail message and its related components. A message can contain information in the subject, body, reply chain, attachments, images, links, metadata, and sender/recipient details. An email appearing to be a routine business notification can attach customer records, financial vouchers, or links to access sensitive data.
 
-Phân loại email không chỉ là chọn nhãn **Public / Internal / Confidential / Restricted** trên giao diện. Mục tiêu là trả lời được: **Dữ liệu nào xuất hiện trong thư? Nếu bị đọc, sửa hoặc mất thì hậu quả ra sao? Ai cần nhận? Có được chuyển tiếp, lưu trữ, tìm kiếm, xuất ra hoặc dùng trong test không? Hết mục đích thì email và các bản sao được xử lý như thế nào?**
+Classifying email is not merely selecting a **Public / Internal / Confidential / Restricted** label in the UI. The objective is to answer: **What data appears in the message? If it is read, modified, or lost, what are the consequences? Who needs to receive it? May it be forwarded, archived, searched, exported, or used in testing? Once its purpose ends, how are the email and its copies handled?**
 
-Trong thực tiễn, email là một **kênh chia sẻ dữ liệu** có đặc điểm khó kiểm soát: thư có thể được gửi nhầm địa chỉ, chuyển tiếp nhiều lần, lưu ở nhiều mailbox, đồng bộ xuống thiết bị, sao vào công cụ hỗ trợ khách hàng, lập chỉ mục tìm kiếm hoặc được giữ trong hệ thống archive/backup. Vì thế, email classification phải được gắn với **data inventory, data map, minimization, masking, retention, xóa dữ liệu và trách nhiệm của người gửi, người nhận, Data owner, Data custodian** trong toàn bộ vòng đời.
+In practice, email is a **data-sharing channel** that is inherently difficult to control: messages can be sent to the wrong address, forwarded multiple times, stored across many mailboxes, synced to devices, copied into customer support tools, indexed for search, or retained in archive/backup systems. Therefore, email classification must be linked to **data inventory, data map, minimization, masking, retention, data deletion, and the responsibilities of the sender, recipient, Data owner, and Data custodian** throughout the entire lifecycle.
 
-> **Nguyên tắc chính:** Mức phân loại phải phản ánh **nội dung và tác động thực tế**, còn chính sách xử lý phải đi theo dữ liệu qua các bản sao và điểm chia sẻ. Nhãn trên email không tự bảo vệ được nội dung nếu người nhận vẫn có thể tải, chuyển tiếp hoặc sao chép trái phạm vi.
+> **Core principle:** The classification level must reflect **actual content and impact**, while handling policies must follow the data across copies and sharing points. A label on an email does not by itself protect the content if recipients can still download, forward, or copy it out of scope.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau khi học bài này, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích các thành phần của email và vị trí dữ liệu nhạy cảm có thể xuất hiện.
-2. Phân biệt phân loại **nội dung thông điệp**, **tệp đính kèm**, **metadata** và **ngữ cảnh chia sẻ**.
-3. Đánh giá tác động **Confidentiality, Integrity, Availability (C/I/A)** và gắn các tag nghĩa vụ xử lý khi phù hợp.
-4. Thiết kế quy tắc phân loại thủ công, tự động và quy trình rà soát ngoại lệ.
-5. Xác định biện pháp tối thiểu hóa và chống chia sẻ nhầm khi gửi email nội bộ hoặc ra ngoài.
-6. Hiểu điểm mạnh, giới hạn của DLP, phân tích nội dung, nhận diện thực thể và gắn nhãn độ nhạy cảm.
-7. Thiết kế xử lý email trong mailbox, gateway, archive, log, backup, thiết bị và hệ thống downstream.
-8. Gắn classification với retention, legal hold/ngoại lệ, quyền tìm kiếm, export và xử lý yêu cầu xóa.
-9. Thử nghiệm chính sách bằng tình huống thật, giảm false positive/false negative và ghi bằng chứng vận hành.
+1. Explain the components of an email and where sensitive data can appear.
+2. Distinguish classification of **message content**, **attachments**, **metadata**, and **sharing context**.
+3. Assess **Confidentiality, Integrity, and Availability (C/I/A)** impact and assign handling obligation tags where appropriate.
+4. Design manual classification rules, automated classification rules, and exception review workflows.
+5. Identify minimization and misdirected-sharing prevention measures when sending internal or external email.
+6. Understand strengths and limitations of DLP, content analysis, entity recognition, and sensitivity labeling.
+7. Design email handling across mailboxes, gateways, archives, logs, backups, devices, and downstream systems.
+8. Connect classification with retention, legal holds/exceptions, search permissions, exports, and deletion request handling.
+9. Test policies with realistic scenarios, reduce false positives/false negatives, and record operational evidence.
 
-## 2. Tại sao email là dữ liệu phi cấu trúc khó phân loại?
+## 2. Why is email unstructured data that is difficult to classify?
 
-Dữ liệu có cấu trúc thường có schema tương đối rõ như cột tên, số điện thoại và trạng thái đơn. Email không có cấu trúc nghiệp vụ ổn định: một người có thể viết nội dung tự do, dán bảng, gửi ảnh chụp, đính kèm bảng tính, chuyển tiếp một chuỗi dài hoặc thêm tài liệu vào thư đã gửi.
+Structured data typically has a relatively clear schema such as name, phone number, and order status columns. Email has no stable business schema: a user can write free-form text, paste tables, send screenshots, attach spreadsheets, forward a long thread, or add documents to an outgoing message.
 
-Email có một **cấu trúc giao thức**, nhưng **ý nghĩa dữ liệu nghiệp vụ trong email thường phi cấu trúc hoặc bán cấu trúc**. Việc MIME và header có định dạng không làm nội dung thư trở thành một bảng dữ liệu dễ gắn nhãn.
+Email has a **protocol structure**, yet **the business data semantics inside an email are usually unstructured or semi-structured**. Having formatted MIME and headers does not turn message content into an easily labeled data table.
 
-Ví dụ:
+For example:
 
-- Chủ đề: “Cập nhật lịch họp” — nghe có vẻ thông thường.
-- Nội dung: “Mời xem báo cáo đính kèm”.
-- Tệp: bảng tính chứa tên khách hàng và danh sách các yêu cầu hỗ trợ.
-- Chuỗi thư cũ: có địa chỉ, số điện thoại và ghi chú nghiệp vụ nội bộ.
-- Người nhận: một danh sách phân phối có cả tài khoản bên ngoài.
+- Subject: "Meeting schedule update" — sounds routine.
+- Body: "Please see the attached report."
+- File: a spreadsheet containing customer names and a list of support requests.
+- Quoted thread: includes addresses, phone numbers, and internal operational notes.
+- Recipients: a distribution list containing external accounts.
 
-Nếu chỉ phân loại dựa vào tiêu đề, hệ thống có thể đánh giá sai hoàn toàn. Cần xem **nội dung tổng hợp, khả năng truy cập thực tế và phạm vi bên nhận**.
+If classification relies only on the subject line, the system can misjudge the message completely. One must examine **aggregate content, effective accessibility, and recipient scope**.
 
-### 2.1. Điểm khác biệt với phân loại tài liệu tĩnh
+### 2.1. Differences from static document classification
 
-| Khía cạnh | Tài liệu lưu trong kho quản trị | Email |
+| Aspect | Document stored in a governed repository | Email |
 |---|---|---|
-| Nơi lưu ban đầu | Thường là một kho được chỉ định | Mailbox người gửi, người nhận, hệ thống truyền |
-| Người được xem | Có thể kiểm soát qua quyền của kho | Phụ thuộc người nhận, chuyển tiếp, danh sách phân phối |
-| Cập nhật nội dung | Thường có phiên bản của tài liệu | Trả lời/chuyển tiếp tạo các bản thông điệp mới |
-| Dữ liệu kèm theo | Tệp hoặc metadata theo kho | Body, quoted history, attachments, links, inline media |
-| Tái phân phối | Phải cấp quyền hoặc chia sẻ link | Có thể chuyển tiếp, tải, sao chép, đồng bộ |
-| Retention | Có thể gắn theo loại tài liệu | Có nhiều mailbox, journal, archive, client và backup |
-| Kiểm soát tự động | Dựa trên tag, metadata, quyền | Cần phân tích nội dung kết hợp ngữ cảnh gửi nhận |
-| Bằng chứng | Version, audit truy cập kho | Message ID, sự kiện gửi, nhãn, quyết định DLP, người nhận |
+| Initial storage location | Typically a designated repository | Sender's mailbox, recipients' mailboxes, transport systems |
+| Authorized viewers | Can be controlled via repository permissions | Depends on recipients, forwards, distribution lists |
+| Content updates | Usually versioned per document | Replies/forwards create new message copies |
+| Accompanying data | File or repository-level metadata | Body, quoted history, attachments, links, inline media |
+| Redistribution | Requires granting permissions or sharing links | Can be forwarded, downloaded, copied, synced |
+| Retention | Can be attached per document type | Spans many mailboxes, journals, archives, clients, and backups |
+| Automated controls | Based on tags, metadata, permissions | Requires content analysis combined with send/receive context |
+| Evidence | Versions, repository access audits | Message ID, send events, labels, DLP decisions, recipients |
 
-Email classification hiệu quả cần **cả quản trị nội dung lẫn quản trị kênh chia sẻ**.
+Effective email classification requires **both content governance and sharing-channel governance**.
 
-## 3. Những thành phần nào của email phải được xem xét?
+## 3. Which email components must be examined?
 
-Một thông điệp email có thể bao gồm nhiều vùng chứa dữ liệu khác nhau.
+An email message can contain many different data-bearing areas.
 
-| Thành phần | Ví dụ | Nguy cơ phân loại thiếu |
+| Component | Example | Risk of under-classification |
 |---|---|---|
-| **Subject** | “Báo cáo doanh số tháng 11” | Chủ đề có thể tự tiết lộ tên dự án hoặc vụ việc |
-| **Body text/HTML** | Mô tả đơn hàng, trích nội dung khách hàng | Thông tin định danh, bí mật, dữ liệu nghiệp vụ |
-| **Quoted/reply history** | Nội dung các thư trước được trích dưới câu trả lời | Dữ liệu cũ vẫn được gửi lại dù nội dung mới không nhạy cảm |
-| **Forwarded message** | Thư được chuyển tiếp kèm toàn bộ header/nội dung gốc | Mở rộng người nhận, lộ nội dung không thuộc mục đích mới |
-| **Attachment** | PDF, DOCX, XLSX, ảnh, CSV, ZIP | Dữ liệu nhạy cảm không xuất hiện trong body |
-| **Inline image** | Ảnh chữ ký, screenshot của dashboard | Có thể hiển thị bảng, token hoặc thông tin cá nhân |
-| **Links** | URL tới tài liệu, ticket, báo cáo | Link có thể cấp quyền truy cập rộng hoặc chứa token |
-| **To/Cc/Bcc** | Người nhận trực tiếp, người được sao, người nhận ẩn | Quy mô tiếp cận, lộ danh sách người nhận |
-| **Sender and routing metadata** | From, Reply-To, thời điểm, thông tin truyền | Có thể tiết lộ quan hệ công việc, địa chỉ hoặc định danh |
-| **Signatures/disclaimers** | Tên, số liên hệ, chức vụ | Tích lũy thông tin cá nhân, không phải nhãn bảo mật đáng tin |
-| **Transport/processing artifacts** | Mail gateway logs, journal copies, spam quarantine | Tạo thêm kho chứa cần phân quyền và retention |
+| **Subject** | "November sales report" | Subject itself may disclose a project name or case |
+| **Body text/HTML** | Order description, pasted customer details | Identifiers, secrets, business data |
+| **Quoted/reply history** | Previous messages quoted below a reply | Old data keeps getting resent even when new text is non-sensitive |
+| **Forwarded message** | Message forwarded with full original headers/content | Expands recipients; exposes content outside the new purpose |
+| **Attachment** | PDF, DOCX, XLSX, images, CSV, ZIP | Sensitive data absent from the body |
+| **Inline image** | Signature image, dashboard screenshot | May display tables, tokens, or personal information |
+| **Links** | URLs to documents, tickets, reports | Links may grant broad access or contain tokens |
+| **To/Cc/Bcc** | Direct recipients, copied recipients, hidden recipients | Exposure scale, disclosure of recipient lists |
+| **Sender and routing metadata** | From, Reply-To, timestamps, transport info | May reveal business relationships, addresses, or identities |
+| **Signatures/disclaimers** | Name, contact number, title | Accumulates personal data; not a reliable security label |
+| **Transport/processing artifacts** | Mail gateway logs, journal copies, spam quarantine | Creates additional stores needing access control and retention |
 
-Một số dữ liệu nằm trong **envelope** của giao thức truyền thư và không hiển thị hoàn toàn trong phần header người đọc thường thấy. Ví dụ, xử lý Bcc và danh sách người nhận thực tế có thể cần kiểm tra ở hệ thống gửi hoặc gateway. Không được suy rằng chỉ đọc To/Cc trên một bản email đã biết tất cả người nhận.
+Some data resides in the mail transport **envelope** and is not fully visible in the headers readers normally see. For example, handling Bcc and actual recipients may require checking at the sending system or gateway. One must not assume that reading To/Cc on a copy of an email reveals all recipients.
 
-### 3.1. Đừng chỉ quét body
+### 3.1. Do not scan only the body
 
-Một bộ phân loại chỉ tìm chuỗi định danh trong body có thể bỏ qua:
+A classifier looking only for identifier strings in the body can miss:
 
-- Một PDF hợp đồng đính kèm.
-- Bảng tính có sheet ẩn hoặc cột chứa dữ liệu nhạy cảm.
-- Ảnh chụp dashboard có thông tin cá nhân.
-- Nội dung trong chuỗi email cũ.
-- Tệp nén chứa nhiều tài liệu.
-- Đường dẫn chia sẻ tới kho dữ liệu có quyền truy cập ngoài dự kiến.
-- Metadata hoặc tên file tự tiết lộ bí mật.
+- An attached contract PDF.
+- A spreadsheet with hidden sheets or columns containing sensitive data.
+- A dashboard screenshot containing personal information.
+- Content in an old email thread.
+- A compressed archive containing multiple documents.
+- A sharing link pointing to a data repository with broader access than intended.
+- Metadata or filenames that disclose secrets themselves.
 
-Vì vậy, phạm vi phân tích cần được ghi rõ: **hệ thống đã kiểm tra phần nào, chưa kiểm tra được phần nào và xử lý thế nào khi không chắc chắn**.
+Therefore, analysis scope must be explicitly recorded: **which parts the system inspected, which parts it could not inspect, and how uncertainty is handled**.
 
-### 3.2. Tệp đính kèm không đọc được
+### 3.2. Unreadable attachments
 
-Nếu file bị mã hóa, hỏng, không hỗ trợ định dạng hoặc quá lớn để quét, không được tự kết luận là “an toàn vì không phát hiện dữ liệu nhạy cảm”. Tùy chính sách, có thể **chặn gửi, đưa vào hàng đợi đánh giá, yêu cầu người gửi khai báo nhãn hoặc gửi qua kênh được duyệt khác**.
+If a file is encrypted, corrupted, in an unsupported format, or too large to scan, do not conclude it is "safe because no sensitive data was detected." Depending on policy, you may **block sending, route to a review queue, require the sender to declare a label, or use another approved channel**.
 
-Không cố phá mật khẩu hoặc bỏ qua quyền đối với tệp để phân loại. Mục tiêu là quản trị đúng các trường hợp không thể kiểm tra, không phải truy cập trái phép nội dung.
+Do not attempt to crack passwords or bypass file permissions for classification. The goal is to properly govern uninspectable cases, not to gain unauthorized access to content.
 
-## 4. Phân biệt nhãn tác động và tag nghĩa vụ
+## 4. Distinguishing impact labels and obligation tags
 
-Email có thể mang một hoặc nhiều lớp phân loại:
+An email may carry one or more classification layers:
 
-1. **Nhãn bảo mật nội bộ:** mức tác động hoặc mức hạn chế như Public, Internal, Confidential, Restricted.
-2. **Vector C/I/A:** hậu quả nếu thư bị đọc trái phép, sửa sai hoặc không truy cập được.
-3. **Tag nghĩa vụ:** dữ liệu cá nhân, thông tin hợp đồng, hồ sơ nghiệp vụ chuyên ngành hoặc loại khác theo điều kiện áp dụng.
-4. **Mục đích xử lý:** gửi báo giá, xử lý ticket, xác nhận đơn, điều tra sự cố hoặc báo cáo.
-5. **Quy tắc kênh và người nhận:** nội bộ, đối tác xác định, người nhận được phê duyệt hoặc công bố.
+1. **Internal security label:** impact or restriction level such as Public, Internal, Confidential, Restricted.
+2. **C/I/A vector:** consequences if the message is read without authorization, altered inaccurately, or unavailable.
+3. **Obligation tags:** personal data, contractual information, sector-specific records, or other categories per applicable conditions.
+4. **Processing purpose:** sending quotes, handling tickets, confirming orders, investigating incidents, or reporting.
+5. **Channel and recipient rules:** internal, identified partner, approved recipients, or public release.
 
-Không được tự xem **có dữ liệu cá nhân = mọi chiều C/I/A đều Critical**, hoặc **nội bộ = không có nghĩa vụ pháp lý**. Cần đánh giá theo dữ liệu, quy mô, khả năng liên kết và luật/hợp đồng thực sự áp dụng.
+Do not automatically equate **contains personal data = all C/I/A dimensions are Critical**, or **internal = no legal obligations**. Assess based on the data, scale, linkability, and actually applicable laws/contracts.
 
-### 4.1. Thang nhãn minh họa
+### 4.1. Illustrative label scale
 
-Bảng sau dùng ví dụ bốn nhãn, **không phải hệ thống phân loại bắt buộc**:
+The following table uses a four-label example, **not a mandatory classification system**:
 
-| Nhãn | Mô tả | Email ví dụ | Kiểm soát thường cần xem |
+| Label | Description | Example email | Controls typically worth reviewing |
 |---|---|---|---|
-| **Public** | Nội dung được phép công bố cho mọi người theo quy trình | Thông cáo đã phát hành | Kiểm soát quyền sửa và tính xác thực |
-| **Internal** | Phục vụ công việc nội bộ, không công bố rộng | Lịch họp nội bộ không có dữ liệu nhạy cảm | Xác định đúng người nhận, ngăn chuyển tiếp tùy chính sách |
-| **Confidential** | Lộ/sửa nội dung có thể gây ảnh hưởng đáng kể | Báo cáo khách hàng có trường liên hệ, báo giá chưa công bố | Least privilege, giới hạn chuyển tiếp/export, audit |
-| **Restricted** | Hậu quả lộ/sửa đặc biệt nghiêm trọng theo rubric | Khóa truy cập, tập dữ liệu rất lớn hoặc hồ sơ đặc biệt nhạy cảm | Hạn chế kênh, phê duyệt bổ sung, bảo vệ mạnh và rà soát |
+| **Public** | Content approved for public release per workflow | Published press release | Control editing rights and authenticity |
+| **Internal** | For internal work, not for broad public release | Internal meeting schedule without sensitive data | Verify intended recipients, restrict forwarding per policy |
+| **Confidential** | Disclosure/alteration could cause significant impact | Customer report with contact fields, unpublished quote | Least privilege, restrict forwarding/export, audit |
+| **Restricted** | Disclosure/alteration has particularly severe impact per rubric | Access keys, very large datasets, or highly sensitive records | Channel restrictions, additional approval, strong protection, and review |
 
-Một thư có thể có **C cao nhưng I hoặc A thấp**; ngược lại, một thông báo công khai có thể có C thấp nhưng I cao nếu sửa nội dung tạo hậu quả nghiệp vụ lớn. Hãy lưu vector C/I/A khi hệ thống quản trị cần phân tích đầy đủ, kể cả khi giao diện chỉ hiển thị một nhãn.
+A message may have **high C but low I or A**; conversely, a public notice may have low C but high I if altering its content causes major business consequences. Store the C/I/A vector when the governance system needs full analysis, even if the UI displays only a single label.
 
-### 4.2. Regulated tag không thay nhãn nội bộ
+### 4.2. Regulated tags do not replace internal labels
 
-Ví dụ, một email trả lời yêu cầu của khách hàng có thể chứa dữ liệu cá nhân theo pháp luật áp dụng. Thực tế đó cần được ghi nhận bằng **nguồn nghĩa vụ và phạm vi**, không chỉ bằng nhãn “Confidential”.
+For example, an email replying to a customer request may contain personal data under applicable law. That fact must be recorded using the **obligation source and scope**, not merely a "Confidential" label.
 
-Một email với đối tác có thể chịu cam kết bảo mật theo hợp đồng mà không nhất thiết chứa dữ liệu cá nhân. Ngược lại, email công việc có số điện thoại người nhận có thể đặt ra câu hỏi riêng tư dù không có chữ “mật” trong tiêu đề.
+An email with a partner may be subject to contractual confidentiality commitments without necessarily containing personal data. Conversely, a work email containing a recipient's phone number may raise privacy questions even without the word "confidential" in the subject.
 
-**Classification nói hậu quả và cách bảo vệ; nghĩa vụ nói điều kiện phải tuân thủ; purpose limitation nói dữ liệu được dùng để làm gì.** Cả ba cần xuất hiện trong quyết định xử lý khi có liên quan.
+**Classification states impact and protection measures; obligations state compliance requirements; purpose limitation states what the data may be used for.** All three should appear in handling decisions when relevant.
 
-## 5. Quy tắc tổng hợp nhãn của một email
+## 5. Rules for aggregating an email's label
 
-Một email thường có nhiều thành phần với mức phân loại khác nhau. Thực hành bảo thủ là **mức bảo vệ của toàn bộ thông điệp không thấp hơn thành phần nhạy cảm nhất mà người nhận có thể truy cập**.
+An email often has multiple components with different classification levels. A conservative practice is that **the protection level of the entire message is no lower than the most sensitive component accessible to recipients**.
 
-Ví dụ:
+For example:
 
 ~~~text
 Subject:                 Internal
 Body:                    Internal
 Quoted history:          Confidential
 Attachment PDF:          Restricted
-Message handling label:  Restricted   # ví dụ quy tắc nội bộ lấy mức cao nhất
+Message handling label:  Restricted   # example internal rule taking the highest level
 ~~~
 
-Quy tắc lấy mức cao nhất là **một chính sách minh họa**, không phải luật phổ quát; cần phù hợp mô hình phân loại tổ chức. Khi có thành phần thật sự được loại bỏ, tách thành thư mới hoặc biến đổi thành dữ liệu ít nhạy cảm theo đánh giá, có thể **phân loại lại đầu ra đã biến đổi** dựa trên nội dung còn lại và quy trình phê duyệt.
+Taking the highest level is **an illustrative policy**, not a universal law; it must align with the organization's classification model. When a component is genuinely removed, split into a new message, or transformed into less sensitive data upon assessment, the **transformed output can be reclassified** based on the remaining content and approval workflow.
 
-### 5.1. Không mặc định nhãn theo người gửi hoặc domain
+### 5.1. Do not default labels by sender or domain
 
-Một thư từ tài khoản nội bộ có thể chứa dữ liệu Restricted; một thông cáo đã duyệt gửi từ domain doanh nghiệp có thể là Public. Nhãn không được xác định duy nhất bằng việc địa chỉ kết thúc bằng domain nào.
+A message from an internal account can contain Restricted data; an approved announcement sent from a corporate domain can be Public. A label must not be determined solely by what domain an address ends with.
 
-Domain người nhận **có thể ảnh hưởng quyết định cho phép chia sẻ**, không tự quyết định tính nhạy cảm nội dung. Người nhận là đối tác đã có hợp đồng không đồng nghĩa mọi dữ liệu trong thư được phép gửi tới họ.
+The recipient's domain **can influence sharing authorization**, not dictate content sensitivity. A recipient being a contracted partner does not mean all data in the message is permitted to be sent to them.
 
-### 5.2. Không tự hạ nhãn khi chuyển tiếp
+### 5.2. Do not automatically downgrade labels when forwarding
 
-Khi người dùng forward một email Restricted và xóa một câu ở đầu thư, các trích dẫn cũ, tệp đính kèm hoặc đường dẫn truy cập vẫn có thể giữ nội dung Restricted. Hệ thống phải đánh giá **toàn bộ thông điệp mới** trước khi áp nhãn và chính sách gửi.
+When a user forwards a Restricted email and deletes one sentence at the top, quoted history, attachments, or access links may still retain Restricted content. The system must evaluate **the entire new message** before applying labels and sending policies.
 
-Nếu hệ thống tự kế thừa nhãn của thư trước, điều đó là một dấu hiệu bảo thủ hữu ích, nhưng vẫn cần kiểm tra khi nội dung đã được giảm/trích tách hợp lệ. Không xóa nhãn chỉ để qua kiểm soát DLP.
+If the system automatically inherits the previous message's label, that is a useful conservative signal, though verification is still required when content has been legitimately minimized/extracted. Do not strip labels simply to bypass DLP controls.
 
-### 5.3. Đối tượng truy cập thay đổi mức rủi ro, không nhất thiết thay hậu quả gốc
+### 5.3. Access audience changes risk level, not necessarily inherent impact
 
-Thêm một người nhận ngoài tổ chức có thể làm tăng nguy cơ và phạm vi chia sẻ; việc thông điệp đã được gửi qua TLS không làm nội dung kém nhạy cảm. Khi đánh giá tác động, cần nêu rõ **nội dung, tập dữ liệu, quyền của người nhận và quy mô truy cập**.
+Adding an external recipient can increase exposure risk and sharing scope; sending a message over TLS does not make its content less sensitive. When assessing impact, clearly state **the content, dataset, recipient permissions, and access scale**.
 
-Với một email chứa link, nhãn toàn thông điệp còn phụ thuộc **quyền truy cập thực tế qua link**. Một URL không chứa nội dung trực tiếp nhưng mở được toàn bộ bảng khách hàng vẫn có thể mang rủi ro tương đương khả năng truy cập bảng đó.
+For an email containing a link, the whole message's label also depends on **actual access permissions via the link**. A URL containing no direct content yet opening an entire customer table can carry risk equivalent to accessing that table.
 
-## 6. Tiêu chí ra quyết định mức email classification
+## 6. Criteria for deciding the email classification level
 
-Để ra quyết định có thể giải thích, hãy đánh giá:
+To make explainable decisions, evaluate:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Questions |
 |---|---|
-| **Loại dữ liệu** | Có dữ liệu định danh, tài chính, sức khỏe, bí mật kỹ thuật, hồ sơ khách hàng hoặc thông tin xác thực không? |
-| **Quy mô** | Một cá nhân, một danh sách nhiều người hay tập dữ liệu toàn hệ thống? |
-| **Khả năng liên kết** | Người nhận có thể ghép mã, thời điểm, địa chỉ hoặc thông tin phụ để nhận diện không? |
-| **Mục đích** | Email cần gửi để thực hiện tác vụ nào; có trường nào dư mục đích? |
-| **Người nhận** | Ai thực sự cần biết; có danh sách phân phối, người ngoài hoặc chuyển tiếp tự động không? |
-| **Nội dung ẩn/phụ** | Có attachment, quoted thread, sheet ẩn, nội dung ảnh, metadata hay link truy cập không? |
-| **C/I/A** | Nếu lộ, sửa, mất thông điệp hoặc tệp thì hậu quả cụ thể gì? |
-| **Điều kiện áp dụng** | Luật, quy định chuyên ngành, cam kết hợp đồng hay chính sách nào phải tuân thủ? |
-| **Vòng đời** | Email sẽ vào archive, journal, backup, hệ thống ticket hoặc thiết bị cá nhân trong bao lâu? |
-| **Khả năng kiểm soát** | Có bảo vệ phù hợp kênh, quyền export, thu hồi, lưu và xóa không? |
+| **Data type** | Are there identifiers, financial, health, technical secrets, customer records, or authentication credentials? |
+| **Scale** | One individual, a list of many people, or a system-wide dataset? |
+| **Linkability** | Can recipients combine codes, timestamps, addresses, or auxiliary info to identify individuals? |
+| **Purpose** | Which task is the email sent to perform; are any fields beyond purpose? |
+| **Recipients** | Who genuinely needs to know; are there distribution lists, external parties, or auto-forwarding? |
+| **Hidden/auxiliary content** | Are there attachments, quoted threads, hidden sheets, image text, metadata, or access links? |
+| **C/I/A** | If the message or file is disclosed, altered, or lost, what are the concrete consequences? |
+| **Applicable conditions** | Which laws, sector regulations, contractual commitments, or policies apply? |
+| **Lifecycle** | How long will the email reside in archives, journals, backups, ticketing systems, or personal devices? |
+| **Controllability** | Are there adequate protections for the channel, export rights, revocation, retention, and deletion? |
 
-Đối với dữ liệu chưa được xác định đầy đủ, lưu **trạng thái cần rà soát** và chọn biện pháp tạm tương xứng. Không gắn Public chỉ vì công cụ không nhận diện được thực thể hoặc attachment không quét được.
+For data not yet fully determined, record a **needs-review status** and choose commensurate interim measures. Do not label as Public simply because tooling failed to detect entities or an attachment could not be scanned.
 
-### 6.1. Tác động tích lũy
+### 6.1. Cumulative impact
 
-Một email chứa ba số điện thoại có thể khác hậu quả với email kèm tập CSV hàng trăm nghìn khách hàng. Khi chuyển tiếp đến một danh sách nhận lớn, quy mô bên có khả năng truy cập thay đổi.
+An email containing three phone numbers may carry different consequences from an email attaching a CSV of hundreds of thousands of customers. Forwarding to a large recipient list changes the scale of parties with potential access.
 
-Không chỉ nhìn một mẫu giá trị. Hãy đánh giá **số lượng bản ghi, số chủ thể liên quan, độ dài lịch sử, định dạng xuất và khả năng tải lại**.
+Do not look at a single sample value. Evaluate **record count, number of affected subjects, history length, export format, and re-downloadability**.
 
-### 6.2. Nội dung nhạy cảm trong chủ đề
+### 6.2. Sensitive content in the subject line
 
-Một dòng subject có thể bị hiển thị trong thông báo đẩy, danh sách thư hoặc hệ thống tìm kiếm dù người dùng chưa mở email. Do đó, không đặt định danh nhạy cảm, nội dung vụ việc chưa công khai, khóa truy cập hoặc chi tiết sức khỏe trong subject khi không cần.
+A subject line can be displayed in push notifications, message lists, or search systems even before the user opens the email. Therefore, do not place sensitive identifiers, undisclosed incident details, access keys, or health details in the subject when unnecessary.
 
-Ví dụ, thay vì đặt chủ đề chứa đầy đủ tên, số điện thoại và chẩn đoán, có thể dùng mã yêu cầu do hệ thống cấp và lưu chi tiết tại nơi có quyền. Mã yêu cầu vẫn có thể liên kết tới cá nhân nên cần chính sách phù hợp.
+For example, instead of putting full name, phone number, and diagnosis in the subject, use a system-issued request reference and store details in an authorized location. A request reference may still link to an individual, so appropriate policy is still required.
 
-## 7. Phân loại thủ công: người gửi phải biết điều gì?
+## 7. Manual classification: what must the sender know?
 
-Trong một quy trình phân loại do người dùng thực hiện, người soạn thư cần xác định **mục đích, nội dung, tệp, người nhận và kênh gửi** trước khi bấm Send.
+In a user-driven classification workflow, the composer must determine **purpose, content, files, recipients, and delivery channel** before clicking Send.
 
-Một checklist thao tác:
+An operational checklist:
 
-1. **Kiểm tra nội dung mới:** có thông tin không cần thiết hoặc bí mật đã bị sao vào body không?
-2. **Kiểm tra quoted history:** có đoạn trao đổi cũ không liên quan đến người nhận mới không?
-3. **Kiểm tra attachment:** tên, phiên bản, sheet/slide/page, nội dung ẩn và nhãn tài liệu.
-4. **Kiểm tra link:** phạm vi truy cập, thời hạn, người có quyền, khả năng tải xuống.
-5. **Kiểm tra To/Cc/Bcc:** từng người có cần nhận không; danh sách phân phối có thành viên ngoài dự kiến không?
-6. **Xác định nhãn và mục đích:** nhãn do chính sách nội bộ yêu cầu và lý do chia sẻ.
-7. **Chọn kênh:** email thuần, link được phân quyền, cổng trao đổi an toàn hoặc workflow khác.
-8. **Gửi và theo dõi:** khi chính sách yêu cầu, lưu bằng chứng, kỳ hạn thu hồi và người chịu trách nhiệm.
+1. **Check new content:** was unnecessary information or a secret pasted into the body?
+2. **Check quoted history:** are there old exchanges irrelevant to new recipients?
+3. **Check attachments:** filename, version, sheets/slides/pages, hidden content, and document labels.
+4. **Check links:** access scope, expiration, authorized viewers, download capability.
+5. **Check To/Cc/Bcc:** does each person need to receive it; does a distribution list include unexpected external members?
+6. **Determine label and purpose:** the label required by internal policy and the reason for sharing.
+7. **Choose channel:** plain email, permissioned link, secure exchange portal, or another workflow.
+8. **Send and track:** when required by policy, record evidence, revocation deadline, and accountable owner.
 
-### 7.1. To, Cc, Bcc và reply-all
+### 7.1. To, Cc, Bcc, and reply-all
 
-**To** thường là người xử lý trực tiếp, **Cc** là người cần biết, còn **Bcc** có thể ẩn người nhận khỏi các người nhận khác trong nhiều ngữ cảnh. Nhưng **Bcc không phải cơ chế bảo mật nội dung**: người nhận Bcc vẫn nhận thông điệp, có thể lưu hoặc chuyển tiếp. Địa chỉ người nhận thực tế vẫn có thể hiện trong log vận chuyển hoặc hệ thống quản trị tùy triển khai.
+**To** is typically for direct action owners, **Cc** is for those needing awareness, and **Bcc** can hide recipients from other recipients in many contexts. However, **Bcc is not a content security mechanism**: Bcc recipients still receive the message and can save or forward it. Actual recipient addresses may still appear in transport logs or administrative systems depending on implementation.
 
-**Reply-all** có thể mở rộng chia sẻ ngoài nhu cầu khi chuỗi email có nhiều người. Trước khi reply-all hoặc forward, cần xem cả người nhận hiện tại lẫn nội dung lịch sử; đừng phụ thuộc vào việc nhãn đang hiện Internal.
+**Reply-all** can expand sharing beyond necessity when an email thread includes many people. Before replying-all or forwarding, check both current recipients and historical content; do not rely on a currently displayed Internal label.
 
-### 7.2. Email cho nhiều khách hàng
+### 7.2. Emailing multiple customers
 
-Không gửi bảng thông tin nhiều khách hàng chỉ để giải quyết yêu cầu của một người. Có thể tách email riêng theo từng hồ sơ, dùng mã tham chiếu và áp quyền truy cập tại hệ thống hỗ trợ.
+Do not send a table of multiple customers just to resolve one person's request. Separate emails per case, use reference IDs, and enforce access control in the support system.
 
-Ngay cả một danh sách địa chỉ email người nhận cũng có thể là thông tin cá nhân hoặc thông tin nhạy cảm theo bối cảnh. Khi gửi thông báo hàng loạt, nên dùng kênh phân phối phù hợp thay vì phơi bày toàn bộ danh sách người nhận.
+Even a list of recipient email addresses can be personal or contextually sensitive information. When sending bulk notifications, use an appropriate distribution channel instead of exposing the entire recipient list.
 
-## 8. Tự động phân loại: phương pháp và giới hạn
+## 8. Automated classification: methods and limitations
 
-Công cụ có thể hỗ trợ gắn nhãn và cảnh báo, nhưng không thể thay thế hoàn toàn đánh giá ngữ cảnh nghiệp vụ. Những phương pháp phổ biến:
+Tooling can assist with labeling and alerting, but cannot completely replace business-context judgment. Common methods:
 
-| Phương pháp | Cách hoạt động | Điểm mạnh | Giới hạn |
+| Method | How it works | Strengths | Limitations |
 |---|---|---|---|
-| **Rule/keyword** | Tìm mẫu từ khóa, chủ đề, định dạng | Dễ giải thích, nhanh, kiểm thử rõ | False positive, bỏ sót cách diễn đạt khác |
-| **Pattern recognition** | Phát hiện chuỗi dạng định danh, tài khoản, cấu trúc | Có ích với dữ liệu theo mẫu | Chuỗi giống mẫu chưa chắc là dữ liệu thật |
-| **Data fingerprint/exact matching** | Đối chiếu đặc trưng với tập được quản trị | Có thể phát hiện dữ liệu nguồn đã biết | Phụ thuộc nguồn và cách biến đổi, cần bảo vệ dấu vân tay |
-| **Metadata-based** | Xét nhãn attachment, hệ thống nguồn, bên nhận | Phù hợp với luồng đã định nghĩa | Metadata có thể thiếu hoặc sai |
-| **Content analysis/NLP** | Phân tích ngữ nghĩa, thực thể, ngữ cảnh | Nhận diện thông tin khó biểu diễn bằng regex | Sai lệch, không giải thích đầy đủ, có thể bỏ sót |
-| **OCR/attachment extraction** | Đọc văn bản trong PDF/ảnh/tệp hỗ trợ | Bao phủ dữ liệu không nằm ở body | Không phải định dạng nào cũng quét được; có nguy cơ lỗi trích xuất |
-| **Human-in-the-loop** | Chuyển trường hợp rủi ro cao/không chắc chắn cho người được phép | Xử lý ngoại lệ và mục đích phức tạp | Tốn thời gian; người rà soát cũng phải có quyền phù hợp |
+| **Rule/keyword** | Searches keyword patterns, subjects, formats | Explainable, fast, easy to test | False positives; misses alternative phrasing |
+| **Pattern recognition** | Detects identifier-like, account-like, structured strings | Useful for patterned data | Pattern-like strings may not be real data |
+| **Data fingerprint/exact matching** | Matches signatures against a governed dataset | Can detect known source data | Depends on source and transformations; fingerprints must be protected |
+| **Metadata-based** | Examines attachment labels, source system, recipients | Fits well-defined flows | Metadata may be missing or wrong |
+| **Content analysis/NLP** | Analyzes semantics, entities, context | Detects info hard to express via regex | Biases, limited explainability, possible misses |
+| **OCR/attachment extraction** | Reads text in PDFs/images/supported files | Covers data outside the body | Not all formats are scannable; risk of extraction errors |
+| **Human-in-the-loop** | Routes high-risk/uncertain cases to authorized reviewers | Handles exceptions and complex purposes | Time-consuming; reviewers also need appropriate permissions |
 
-Hệ thống nên ghi rõ **định dạng hỗ trợ, ngưỡng kích thước, chế độ xử lý tệp mã hóa, giới hạn nhận diện và tỷ lệ trường hợp chuyển rà soát**. Không quảng cáo “phân loại toàn bộ email” khi thực tế chỉ quét phần văn bản.
+Systems should document **supported formats, size thresholds, encrypted-file handling, recognition limits, and escalation rates**. Do not advertise "full email classification" when only plain text is scanned.
 
-### 8.1. False positive và false negative
+### 8.1. False positives and false negatives
 
-- **False positive:** hệ thống gắn nhãn Restricted cho email chứa chuỗi giống số tài khoản nhưng chỉ là mã kiểm thử giả lập. Hậu quả có thể là chặn công việc hợp lệ.
-- **False negative:** hệ thống không nhận diện danh sách khách hàng trong ảnh chụp hoặc file nén, cho phép gửi rộng. Hậu quả là lọt dữ liệu.
+- **False positive:** the system labels an email Restricted because it contains an account-like string that is actually a synthetic test ID. The consequence may be blocking legitimate work.
+- **False negative:** the system fails to detect a customer list inside a screenshot or archive, permitting broad sending. The consequence is data leakage.
 
-Hai lỗi có chi phí khác nhau. Cần thiết kế chính sách theo **mức hậu quả và khả năng khắc phục**, không chỉ tối ưu một con số accuracy chung.
+The two errors carry different costs. Design policies around **consequence severity and recoverability**, rather than optimizing a single overall accuracy number.
 
-Đối với trường hợp không chắc chắn nhưng hậu quả cao, có thể **quarantine, yêu cầu xác nhận hoặc dùng kênh được bảo vệ**. Đối với trường hợp thấp hơn, có thể cảnh báo, hướng dẫn chỉnh nội dung và ghi nhận quyết định.
+For uncertain cases with high consequences, you can **quarantine, require confirmation, or enforce a protected channel**. For lower-impact cases, you can warn, guide content edits, and record the decision.
 
-### 8.2. Không đưa email nhạy cảm sang một mô hình bên ngoài tùy tiện
+### 8.2. Do not arbitrarily send sensitive emails to an external model
 
-Nếu dùng AI/NLP để phân loại email, bản thân việc chuyển nội dung tới dịch vụ phân tích là **một điểm chia sẻ dữ liệu**. Cần kiểm tra quyền, mục đích, nơi xử lý, điều kiện dịch vụ, retention, dữ liệu log/training, khả năng xóa và lựa chọn giảm dữ liệu trước khi gửi.
+If using AI/NLP to classify email, sending content to an analysis service is itself **a data-sharing point**. Check permissions, purpose, processing location, terms of service, retention, log/training data usage, deletion capability, and data-reduction options before sending.
 
-Có thể dùng dịch vụ phân loại nội bộ, trích chọn metadata, tokenization hoặc xử lý theo vùng tin cậy đã được duyệt nếu phù hợp. **Không sao chép nguyên email có dữ liệu cá nhân, bí mật hoặc thông tin xác thực tới công cụ bên ngoài chỉ để “thử classifier”.**
+Consider an internal classification service, metadata extraction, tokenization, or processing within an approved trust boundary where appropriate. **Do not copy real emails containing personal data, secrets, or credentials to external tools just to "try out a classifier."**
 
-## 9. Quy trình phân loại email đầu vào và đầu ra
+## 9. Inbound and outbound email classification workflows
 
-Có thể thiết kế hai luồng cùng chia sẻ policy registry.
+Two flows can be designed sharing a policy registry.
 
 ~~~mermaid
 flowchart TD
-    A["Email được soạn / nhận / chuyển tiếp"] --> B["Thu thập metadata và thành phần được phép kiểm tra"]
-    B --> C["Phân tích subject, body, thread, attachment, link"]
-    C --> D["Kết hợp nhãn nguồn, mục đích, người nhận, nghĩa vụ"]
-    D --> E{"Có thành phần không thể kiểm tra?"}
-    E -->|Có| F["Áp chính sách trường hợp chưa rõ: rà soát / hạn chế / chặn"]
-    E -->|Không| G["Đề xuất nhãn C/I/A và tag nghĩa vụ"]
-    F --> H{"Cho phép xử lý theo chính sách?"}
+    A["Email composed / received / forwarded"] --> B["Collect metadata and permitted inspectable components"]
+    B --> C["Analyze subject, body, thread, attachments, links"]
+    C --> D["Combine source label, purpose, recipients, obligations"]
+    D --> E{"Are there uninspectable components?"}
+    E -->|Yes| F["Apply uncertain-case policy: review / restrict / block"]
+    E -->|No| G["Propose C/I/A label and obligation tags"]
+    F --> H{"Permitted by policy?"}
     G --> H
-    H -->|Không| I["Chặn / quarantine / yêu cầu thay đổi"]
-    H -->|Có| J["Chọn kênh, quyền, masking, audit tối thiểu"]
-    J --> K["Gửi / nhận / lưu theo phạm vi được duyệt"]
-    K --> L["Gắn retention, bản sao, evidence và review triggers"]
+    H -->|No| I["Block / quarantine / require changes"]
+    H -->|Yes| J["Select channel, permissions, masking, minimal audit"]
+    J --> K["Send / receive / store within approved scope"]
+    K --> L["Attach retention, copies, evidence, and review triggers"]
 ~~~
 
-### 9.1. Email gửi ra ngoài (outbound)
+### 9.1. Outbound email
 
-Thông thường cần kiểm tra kỹ trước khi gửi:
+Typically requires thorough checks before sending:
 
-1. Xác thực người gửi và quyền gửi loại dữ liệu đó.
-2. Xác định người nhận thực tế, group, alias và địa chỉ ngoài.
-3. Phân tích nội dung và tệp theo khả năng được duyệt.
-4. So với classification và những hạn chế theo hợp đồng/pháp luật.
-5. Giảm dữ liệu nếu có thể: bỏ quoted history, tách attachment, masking hoặc dùng link giới hạn.
-6. Xem người nhận có thực sự cần dữ liệu và quyền truy cập nào.
-7. Cho phép, yêu cầu xác nhận, chuyển xét duyệt hoặc chặn theo policy.
-8. Ghi bằng chứng sự kiện ở mức tối thiểu.
+1. Authenticate the sender and verify authority to send that data type.
+2. Determine actual recipients, groups, aliases, and external addresses.
+3. Analyze content and files within authorized capabilities.
+4. Check against classification and contractual/legal restrictions.
+5. Minimize data where possible: remove quoted history, split attachments, mask, or use restricted links.
+6. Verify whether recipients truly need the data and which access rights they need.
+7. Allow, require confirmation, route for approval, or block per policy.
+8. Record minimal event evidence.
 
-### 9.2. Email nhận vào (inbound)
+### 9.2. Inbound email
 
-Một email đến từ bên ngoài có thể chứa dữ liệu khách hàng hoặc tài liệu bị ràng buộc theo hợp đồng. Đừng tự gắn nhãn Internal chỉ vì email được lưu vào mailbox nội bộ.
+An email arriving from outside may contain customer data or contractually bound documents. Do not automatically label it Internal simply because it lands in an internal mailbox.
 
-Cần xem:
+Examine:
 
-- Nguồn gốc và danh tính người gửi, đồng thời kiểm tra rủi ro giả mạo.
-- Nội dung, tệp đính kèm, metadata, mục đích xử lý dự kiến.
-- Ai trong tổ chức thực sự cần xử lý?
-- Email có được đưa vào CRM, ticket, search, dataset đào tạo hay không?
-- Retention ở mailbox và hệ thống chuyển tiếp có phù hợp không?
+- Origin and sender identity, while checking spoofing risk.
+- Content, attachments, metadata, and intended processing purpose.
+- Who inside the organization genuinely needs to handle it?
+- Should the email enter CRM, ticketing, search, or training datasets?
+- Are retention settings in the mailbox and forwarding systems appropriate?
 
-### 9.3. Chuyển thư vào hệ thống khác
+### 9.3. Moving messages into other systems
 
-Khi email tạo ticket, mở CRM record hoặc đẩy vào kho tìm kiếm, **đầu ra có thể có nhiều bản sao mới**. Cần data map mô tả từng điểm, trường nào được trích, attachment nào được sao, ai có quyền và việc xóa sẽ lan truyền thế nào.
+When email creates a ticket, opens a CRM record, or feeds a search repository, **outputs can produce many new copies**. A data map is needed describing each point, which fields are extracted, which attachments are copied, who has permissions, and how deletion propagates.
 
-Không coi “đã gắn nhãn trong mailbox” là đủ nếu hệ thống ticket không nhận nhãn hoặc cấp quyền rộng hơn cho toàn bộ nội dung.
+Do not assume "labeled in the mailbox" is enough if the ticketing system does not preserve labels or grants broader access to the entire content.
 
-## 10. Chính sách DLP theo email classification
+## 10. DLP policies based on email classification
 
-**Data Loss Prevention (DLP)** có thể phát hiện hoặc ngăn hành động chia sẻ dữ liệu vi phạm chính sách. DLP không thay thế data governance, vì hệ thống chỉ thực thi những quy tắc được định nghĩa và những nội dung nó có thể quan sát.
+**Data Loss Prevention (DLP)** can detect or prevent data sharing actions that violate policy. DLP does not replace data governance, because systems only enforce defined rules on content they can observe.
 
-Ví dụ các hành động theo rủi ro:
+Example risk-based actions:
 
-| Tình huống | Phản ứng minh họa | Lưu ý |
+| Scenario | Illustrative response | Notes |
 |---|---|---|
-| Public gửi ngoài | Cho phép nếu công bố hợp lệ | Vẫn cần kiểm tra tính chính xác và email giả mạo |
-| Internal gửi đúng nội bộ | Cho phép theo quyền | Không mặc định mọi nhóm đều cần nhận |
-| Confidential gửi đối tác đã duyệt | Kiểm tra mục đích, người nhận, trường và kênh | Hợp đồng không cho phép chia sẻ mọi nội dung |
-| Restricted gửi tới địa chỉ cá nhân ngoài | Chặn hoặc yêu cầu kênh/phê duyệt đặc biệt | Không phụ thuộc người gửi tự nhấn “OK” |
-| Attachment không quét được | Đưa vào đánh giá hoặc hạn chế theo policy | Không gắn Public chỉ vì chưa thấy dấu hiệu |
-| Email chứa token hoặc mật khẩu | Chặn và hướng dẫn chuyển sang cơ chế quản lý secrets | Không đưa secret vào log cảnh báo |
-| Reply-all kèm thread nhạy cảm | Cảnh báo/giới hạn người nhận và lịch sử | Cần đánh giá nội dung gửi lại |
+| Public sent externally | Allow if legitimately published | Still verify accuracy and email spoofing |
+| Internal sent properly internally | Allow per permissions | Do not assume all teams need it |
+| Confidential sent to approved partner | Check purpose, recipients, fields, and channel | A contract does not authorize sharing all content |
+| Restricted sent to external personal address | Block or require special channel/approval | Do not rely on the sender clicking "OK" |
+| Unscannable attachment | Route to review or restrict per policy | Do not label Public just because no signals appeared |
+| Email containing tokens or passwords | Block and direct to a secrets management mechanism | Do not put secrets into alert logs |
+| Reply-all with sensitive thread | Warn/restrict recipients and history | Resent content must be evaluated |
 
-Các hành động phải được định nghĩa theo mô hình nhãn và quyền của tổ chức. Một hệ thống có thể chọn cảnh báo khi vi phạm thấp, chặn khi nghiêm trọng, hoặc yêu cầu phê duyệt. Không nhất thiết dùng cùng một hành động cho tất cả dữ liệu có tag giống nhau.
+Actions must be defined per the organization's label and permission model. A system may choose to warn on low-severity violations, block on severe ones, or require approval. It is not necessary to apply the exact same action to all data sharing the same tag.
 
-### 10.1. Ghi bằng chứng DLP mà không nhân bản dữ liệu
+### 10.1. Recording DLP evidence without duplicating data
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ~~~text
 event_id=MAIL-DLP-2308
@@ -335,87 +335,87 @@ policy_version=7
 result=pending_review
 ~~~
 
-Không cần ghi nguyên body, số điện thoại, hồ sơ người nhận hoặc token vào log cảnh báo. Message reference cũng có thể là dữ liệu liên kết; cần phân quyền và retention cho audit.
+There is no need to write the full body, phone numbers, recipient records, or tokens into alert logs. A message reference can also be linkable data; access control and retention are needed for audits.
 
-### 10.2. Ngoại lệ cần được kiểm soát
+### 10.2. Exceptions must be controlled
 
-Nếu một công việc hợp lệ cần gửi dữ liệu Confidential qua kênh cụ thể, ngoại lệ nên xác định **mục đích, người gửi, bên nhận, loại dữ liệu, thời hạn, người phê duyệt và biện pháp bù đắp**. Không cấp một quyền bypass DLP vô thời hạn cho toàn bộ phòng ban.
+If legitimate work requires sending Confidential data over a specific channel, the exception should specify **purpose, sender, recipient, data types, duration, approver, and compensating controls**. Do not grant an indefinite DLP bypass to an entire department.
 
-Mỗi ngoại lệ cần có ngày hết hiệu lực hoặc sự kiện rà soát, bằng chứng và đường thu hồi; việc xuất hiện nhiều ngoại lệ giống nhau là tín hiệu cần xem lại thiết kế quy trình.
+Every exception requires an expiration date or review event, evidence, and a revocation path; recurring identical exceptions signal that the workflow design needs revision.
 
-## 11. Bảo vệ email: phân biệt các lớp kỹ thuật
+## 11. Protecting email: distinguishing technical layers
 
-Email thường đi qua nhiều máy chủ và dịch vụ trung gian. Cần phân biệt rõ tính năng và mục tiêu.
+Email typically traverses multiple servers and intermediary services. Clearly distinguish capabilities and goals.
 
-| Biện pháp | Bảo vệ chính | Không tự giải quyết |
+| Measure | Primary protection | Does not automatically solve |
 |---|---|---|
-| **SMTP TLS / TLS giữa dịch vụ** | Bảo vệ kết nối khi truyền trên các chặng được thiết lập | Không bảo đảm chỉ người nhận cuối đọc được nội dung nếu máy chủ trung gian lưu bản rõ |
-| **S/MIME hoặc OpenPGP khi triển khai phù hợp** | Có thể bảo vệ nội dung end-to-end và xác thực/chữ ký theo mô hình sử dụng | Không tự bảo vệ subject/header, thiết bị đầu cuối, key management hoặc metadata |
-| **SPF / DKIM / DMARC** | Hỗ trợ xác thực nguồn gửi và giảm giả mạo domain theo chức năng của từng cơ chế | Không mã hóa hay phân quyền nội dung email |
-| **Sensitivity label** | Ghi mức bảo mật và có thể kích hoạt policy | Không chắc nhãn được mọi client và bản sao tôn trọng |
-| **DLP / mail gateway** | Quan sát và chặn một số nội dung hoặc hướng gửi | Không bao phủ mọi kênh sao chép, file mã hóa hoặc ứng dụng ngoài tầm quan sát |
-| **Secure document link** | Có thể hạn chế người xem, thời hạn và quyền tải bằng kho tài liệu | Không thể bảo đảm ngăn screenshot hoặc mọi hình thức sao chép |
-| **Access control / MFA** | Giảm truy cập trái phép mailbox và admin | Không bảo đảm nội dung đã gửi không được chuyển tiếp |
-| **Audit / retention controls** | Theo dõi và quản trị vòng đời | Không thay thế kiểm soát dữ liệu ở nguồn và bên nhận |
+| **SMTP TLS / inter-service TLS** | Protects connections in transit across configured hops | Does not guarantee only final recipients read content if intermediaries store plaintext |
+| **S/MIME or OpenPGP when properly deployed** | Can protect content end-to-end and provide auth/signatures per usage model | Does not automatically protect subject/headers, endpoints, key management, or metadata |
+| **SPF / DKIM / DMARC** | Supports sender authentication and reduces domain spoofing per mechanism | Does not encrypt or enforce access control on email content |
+| **Sensitivity label** | Records security level and can trigger policy | Not guaranteed to be respected by every client and copy |
+| **DLP / mail gateway** | Observes and blocks certain content or sending directions | Does not cover all copy channels, encrypted files, or out-of-band apps |
+| **Secure document link** | Can restrict viewers, duration, and download rights via document store | Cannot guarantee prevention of screenshots or every form of copying |
+| **Access control / MFA** | Reduces unauthorized mailbox and admin access | Does not guarantee sent content will not be forwarded |
+| **Audit / retention controls** | Tracks and governs lifecycle | Does not replace data controls at source and recipients |
 
-**Không gọi DKIM/DMARC là giải pháp mã hóa email.** Những cơ chế này phục vụ xác thực hoặc chính sách xử lý thư gửi, không ngăn người nhận hợp lệ đọc, tải hoặc chuyển tiếp thông tin.
+**Do not call DKIM/DMARC an email encryption solution.** These mechanisms serve authentication or mail handling policies; they do not prevent authorized recipients from reading, downloading, or forwarding information.
 
-### 11.1. Ký số không có nghĩa dữ liệu được phép công bố
+### 11.1. Digital signatures do not mean data is cleared for publication
 
-Chữ ký điện tử có thể giúp xác minh tính xác thực hoặc toàn vẹn, nhưng email chứa tài liệu có chữ ký vẫn có thể là Confidential. Cần phân quyền người nhận và xử lý nội dung theo chính sách.
+Electronic signatures can help verify authenticity or integrity, but an email containing a signed document can still be Confidential. Recipients must be authorized and content handled per policy.
 
-### 11.2. Mã hóa không tự giải quyết retention
+### 11.2. Encryption does not automatically solve retention
 
-Một email được mã hóa vẫn có thể tồn tại trong mailbox, archive, backup hoặc thiết bị được quyền giải mã. Hết mục đích xử lý phải có cơ chế bảo tồn/xóa phù hợp; mã hóa không cho phép tự đặt thời hạn lưu vô hạn.
+An encrypted email can still reside in mailboxes, archives, backups, or devices authorized to decrypt it. Once processing purpose ends, appropriate preservation/deletion mechanisms are required; encryption does not justify indefinite retention.
 
-## 12. Minimization trước khi gửi email
+## 12. Minimization before sending email
 
-Nguyên tắc **chỉ gửi dữ liệu cần thiết cho người cần thiết** thường giảm nguy cơ mạnh hơn việc sao chép toàn bộ nội dung rồi cố quản lý mọi bản sao.
+The principle of **sending only necessary data to necessary people** usually reduces risk far more effectively than copying everything and trying to manage every copy afterward.
 
-Các cách thực hiện:
+Ways to implement it:
 
-1. **Thay payload bằng tham chiếu:** gửi mã yêu cầu, số ticket hoặc link được phân quyền thay danh sách đầy đủ trong body.
-2. **Giảm trường:** chỉ chọn tên và thông tin liên hệ cần thực hiện dịch vụ, bỏ các trường không phục vụ mục đích.
-3. **Giảm bản ghi:** chỉ gửi hồ sơ của một yêu cầu, không xuất toàn bộ khách hàng.
-4. **Bỏ quoted history:** chuyển tiếp câu trả lời cần thiết thay vì toàn bộ chuỗi có thông tin cũ.
-5. **Tách tệp:** gửi riêng phần đã được duyệt, không đính kèm workbook với nhiều sheet khác.
-6. **Giảm danh sách người nhận:** chỉ những người thực sự xử lý hoặc cần biết.
-7. **Giới hạn thời gian truy cập:** dùng link có hạn và quyền tải phù hợp khi khả thi.
-8. **Tránh subject nhạy cảm:** dùng tiêu đề trung tính, nội dung chi tiết ở nơi bảo vệ phù hợp.
-9. **Không gửi secrets bằng email:** dùng cơ chế quản lý và trao đổi bí mật được tổ chức phê duyệt.
-10. **Đánh giá đầu ra sau biến đổi:** không tự kết luận dữ liệu vô danh chỉ vì thay tên bằng mã.
+1. **Replace payload with reference:** send a request code, ticket number, or permissioned link instead of full lists in the body.
+2. **Reduce fields:** select only names and contact info needed to perform the service, omitting fields not serving the purpose.
+3. **Reduce records:** send only the single case record, not a full customer export.
+4. **Strip quoted history:** forward only the necessary reply rather than the entire chain containing old info.
+5. **Split files:** send only the approved section, not a workbook with multiple unrelated sheets.
+6. **Reduce recipient list:** only those genuinely processing or needing awareness.
+7. **Limit access duration:** use expiring links with appropriate download permissions when feasible.
+8. **Avoid sensitive subjects:** use neutral titles, keeping details in a properly protected location.
+9. **Do not send secrets via email:** use an organization-approved secret management and exchange mechanism.
+10. **Assess transformed output:** do not assume data is anonymous simply by replacing names with IDs.
 
-### 12.1. Ví dụ bộ phận hỗ trợ đơn hàng
+### 12.1. Order support department example
 
-Một khách hàng cần kiểm tra việc giao đơn **ORD-2048**. Nhân viên muốn hỏi nhóm vận hành về trạng thái.
+A customer needs a delivery check on order **ORD-2048**. Staff want to ask the operations team about the status.
 
-**Cách không phù hợp:**
+**Inappropriate approach:**
 
-- Gửi toàn bộ danh sách đơn hàng khách cùng tên, số điện thoại, địa chỉ và lịch sử mua.
-- Cc nhiều nhóm không liên quan.
-- Đính kèm ảnh chụp hệ thống quản trị có thêm khách khác.
-- Giữ toàn bộ lịch sử email với thông tin cá nhân của nhiều người.
+- Sending the entire customer order list with names, phone numbers, addresses, and purchase history.
+- Cc'ing unrelated teams.
+- Attaching an admin portal screenshot showing other customers.
+- Keeping the entire email thread containing multiple people's personal information.
 
-**Cách phù hợp hơn:**
+**More appropriate approach:**
 
-- Subject: “Xác minh trạng thái ORD-2048”.
-- Body: mã đơn, trạng thái lỗi và vấn đề cần xử lý.
-- Dẫn link tới hồ sơ trong hệ thống có RBAC, kiểm tra quyền theo đơn.
-- Chỉ gửi tới nhóm vận hành có nhiệm vụ.
-- Không log nguyên body nếu có giá trị cá nhân.
-- Khi cần chia sẻ dữ liệu liên hệ, chỉ đưa đúng trường và người nhận được phê duyệt.
+- Subject: "Verify status of ORD-2048".
+- Body: order code, error status, and the issue to resolve.
+- Link to the record in a system with RBAC, verifying per-order access.
+- Send only to the responsible operations team.
+- Do not log raw body if it contains personal values.
+- When contact data must be shared, include only the exact required fields and approved recipients.
 
-**Mã đơn vẫn có thể liên kết tới cá nhân**, nên cần cân nhắc nhãn và retention; thay tên bằng mã không mặc nhiên đưa email về Public.
+**Order IDs can still link to an individual**, so labels and retention must still be considered; replacing names with codes does not automatically make an email Public.
 
-### 12.2. Kiểm tra link trước khi thay attachment
+### 12.2. Checking links before replacing attachments
 
-Dùng link chỉ tốt khi kho đích thật sự có **quyền truy cập theo người/nhóm, xác thực, thời hạn, giới hạn download và audit phù hợp**. Một link “anyone with the link” có thể mở rộng khả năng xem hơn cả attachment gửi trực tiếp.
+Using links helps only when the target store genuinely enforces **user/group permissions, authentication, expiration, download limits, and appropriate audits**. An "anyone with the link" link can broaden viewing access even further than sending an attachment directly.
 
-Nếu URL chứa token truy cập hoặc mã bí mật trong query string, URL có thể rò rỉ qua lịch sử, log hoặc chuyển tiếp. Không dùng link chứa credential cố định làm giải pháp tối thiểu hóa.
+If a URL contains access tokens or secrets in the query string, the URL can leak via history, logs, or forwarding. Do not use links containing static credentials as a minimization solution.
 
-## 13. Ví dụ chính sách phân loại email
+## 13. Email classification policy example
 
-Dưới đây là YAML **minh họa quy tắc email classification** trong một policy registry; không phải định dạng bắt buộc của sản phẩm email và không phải YAML metadata của bài học.
+Below is YAML **illustrating email classification rules** in a policy registry; it is not a mandatory email product format and not lesson metadata YAML.
 
 ~~~yaml
 policy_id: EMAIL-CLASSIFICATION-EXAMPLE
@@ -489,13 +489,13 @@ review_triggers:
   - retention_changed
 ~~~
 
-Đặc biệt, thuộc tính **status: illustrative_not_approved** thể hiện đây là ví dụ đào tạo. Việc lưu một file policy không đồng nghĩa chính sách đã được duyệt hay gateway đã thực thi. Cần kiểm tra khả năng hỗ trợ của sản phẩm, cấu hình thật, bằng chứng thử nghiệm và quyền phê duyệt.
+Specifically, **status: illustrative_not_approved** indicates this is a training example. Saving a policy file does not mean the policy is approved or enforced by a gateway. Product support, actual configuration, test evidence, and approval authority must be verified.
 
-Một số hệ thống có thể chỉ kiểm tra link chứ không đọc được nội dung ở đích. Không ghi rằng đã phân loại toàn bộ dữ liệu sau link nếu chưa có quyền và khả năng xác minh.
+Some systems may only inspect links without being able to read target content. Do not claim all linked data has been classified without permission and verification capability.
 
-## 14. Pseudocode phân loại và kiểm soát gửi email
+## 14. Pseudocode for email classification and outbound control
 
-Quy trình giả lập dưới đây tập trung vào **luồng quyết định**, không giả định có công cụ kiểm tra tuyệt đối chính xác.
+The simulated flow below focuses on **decision logic**, without assuming perfectly accurate inspection tools.
 
 ~~~text
 function evaluateOutboundEmail(message, senderContext):
@@ -552,346 +552,346 @@ function evaluateOutboundEmail(message, senderContext):
     return transmitOrPresentReview(minimized, channel)
 ~~~
 
-Thực tế còn cần xử lý trạng thái gateway, timeout, idempotency, retry, hàng đợi, mail client không hỗ trợ nhãn, trường hợp reply/forward và dữ liệu mới thêm vào lúc người dùng chuẩn bị gửi. **Không được thay thế quyết định pháp lý về quyền xử lý bằng một hàm xác thực danh tính**, cũng không tự tạo chế độ bypass cho người gửi tin cậy.
+In practice, gateway state, timeouts, idempotency, retries, queues, mail clients without label support, reply/forward edge cases, and newly added content right before sending must also be handled. **Do not replace a legal/policy processing-authority decision with an identity authentication check**, and do not build bypass modes for "trusted senders."
 
-### 14.1. Tách ba kết quả khác nhau
+### 14.1. Separating three distinct outcomes
 
-Nên ghi nhận độc lập:
+Record independently:
 
-- **Classification result:** email có nội dung thuộc mức nào, có tag nghĩa vụ gì?
-- **Sharing decision:** người gửi và danh sách nhận có được trao đổi nội dung trong mục đích cụ thể không?
-- **Technical delivery state:** thông điệp đã gửi, chặn, hàng đợi, lỗi hay bị trả lại?
+- **Classification result:** what content level does the email have, and what obligation tags apply?
+- **Sharing decision:** are the sender and recipient list authorized to exchange this content for a specific purpose?
+- **Technical delivery state:** was the message sent, blocked, queued, errored, or bounced?
 
-Một email Confidential có thể **được phép** gửi tới đối tác đã duyệt qua kênh phù hợp, trong khi email Internal lại **không được phép** gửi sang một mailbox cá nhân bên ngoài nếu chính sách cấm. Classification và authorization là hai quyết định liên quan nhưng không đồng nhất.
+A Confidential email may be **permitted** to an approved partner over an appropriate channel, whereas an Internal email is **not permitted** to an external personal mailbox if policy forbids it. Classification and authorization are related yet distinct decisions.
 
-## 15. Kiểm kê email trong data inventory và data map
+## 15. Inventorying email in the data inventory and data map
 
-Chỉ ghi “đã có hệ thống email” là chưa đủ. Inventory nên mô tả **loại hộp thư, nhóm dữ liệu, người sử dụng, luồng xuất nhập, điểm chia sẻ và nơi tồn tại bản sao**.
+Simply noting "we have an email system" is insufficient. The inventory should describe **mailbox types, data groups, users, inbound/outbound flows, sharing points, and where copies exist**.
 
-Một mô hình minh họa:
+An illustrative model:
 
 ~~~mermaid
 flowchart LR
-    U["Người gửi / ứng dụng"] -->|Soạn và phân loại| M["Mail service / gateway"]
-    M -->|Thư nội bộ| I["Mailbox nội bộ"]
-    M -->|Thư ngoài| E["Mailbox / domain bên ngoài"]
+    U["Sender / application"] -->|Compose and classify| M["Mail service / gateway"]
+    M -->|Internal mail| I["Internal mailbox"]
+    M -->|External mail| E["External mailbox / domain"]
     M -->|DLP metadata| D["Audit / security log"]
-    I -->|Đồng bộ được duyệt| C["Client / thiết bị"]
-    I -->|Quy trình nghiệp vụ| T["CRM / ticket system"]
-    I -->|Lưu giữ theo policy| A["Mail archive / journal"]
-    A -->|Sao lưu theo policy| B["Backup / restore"]
-    T -->|Tệp hoặc nội dung trích xuất| F["Search / analytics"]
+    I -->|Approved sync| C["Client / device"]
+    I -->|Business workflow| T["CRM / ticket system"]
+    I -->|Policy retention| A["Mail archive / journal"]
+    A -->|Policy backup| B["Backup / restore"]
+    T -->|Files or extracted content| F["Search / analytics"]
 ~~~
 
-Các mũi tên cần được xem như **data sharing points** có thể làm thay đổi quyền kiểm soát. Email gửi cho một đối tác có thể được nhận, tự động chuyển tiếp, nhập vào CRM của đối tác và đưa vào backup của họ. Tổ chức nguồn phải xác định trách nhiệm và phạm vi xử lý của bên nhận theo nghĩa vụ áp dụng, thay vì giả định mọi bản sao nằm dưới quyền quản trị mail server nguồn.
+Arrows should be treated as **data sharing points** that can change control boundaries. An email sent to a partner can be received, auto-forwarded, imported into the partner's CRM, and backed up by them. The source organization must define recipient responsibilities and processing scope per applicable obligations rather than assuming all copies remain under the source mail server's control.
 
-### 15.1. Trường metadata gợi ý
+### 15.1. Suggested metadata fields
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| mailbox_class / mailbox_owner | Nhóm hộp thư và đầu mối quản trị |
-| data_categories | Loại thông tin thường xuyên xuất hiện |
-| sensitivity_label_policy | Cách gắn nhãn và mức nhạy cảm cho phép |
-| sender_recipient_scope | Bên gửi/nhận được phép và điều kiện chia sẻ |
-| attachment_and_link_policy | Cách xử lý file, link, định dạng không kiểm tra được |
-| processing_purpose | Email phục vụ tác vụ gì |
-| custodian / downstream_systems | Đội vận hành mailbox, archive, CRM, log |
-| retention_reference | Mốc và chính sách lưu giữ đã được duyệt |
-| hold_and_deletion_process | Quy trình ngoại lệ, xóa và xác nhận |
-| audit_and_review | Bằng chứng, phiên bản chính sách, lịch rà soát |
+| mailbox_class / mailbox_owner | Mailbox group and administrative point of contact |
+| data_categories | Types of information frequently present |
+| sensitivity_label_policy | How labels are assigned and permitted sensitivity levels |
+| sender_recipient_scope | Authorized senders/recipients and sharing conditions |
+| attachment_and_link_policy | Handling of files, links, and uninspectable formats |
+| processing_purpose | Which task email serves |
+| custodian / downstream_systems | Teams operating mailboxes, archives, CRM, logs |
+| retention_reference | Approved retention trigger and policy |
+| hold_and_deletion_process | Exception, deletion, and verification workflow |
+| audit_and_review | Evidence, policy version, review schedule |
 
-Data map không cần ghi nguyên subject của từng người dùng. Có thể dùng ID tham chiếu, loại dữ liệu và thống kê tổng hợp phù hợp; hệ thống lưu nội dung và audit cần được phân quyền theo nhãn thực tế.
+The data map does not need to store every user's raw subject line. Reference IDs, data categories, and appropriate aggregate statistics can be used; content-storing and audit systems must be permissioned according to actual labels.
 
-## 16. Email classification và retention
+## 16. Email classification and retention
 
-**Retention** trả lời giữ email vì mục đích/ nghĩa vụ nào, bắt đầu tính từ mốc nào, trong bao lâu và khi hết hạn xử lý như thế nào. Nhãn Confidential hoặc Restricted **không tự tạo ra một thời hạn lưu cố định**.
+**Retention** answers why an email is kept (purpose/obligation), when the clock starts, for how long, and what happens upon expiration. A Confidential or Restricted label **does not automatically define a fixed retention period**.
 
-Email trong một chuỗi có thể phục vụ nhiều mục đích khác nhau: xác nhận dịch vụ, trao đổi nội bộ, giải quyết khiếu nại, hồ sơ chứng từ hoặc hoạt động cần bảo tồn. Khi quyết định retention, phải xem tài liệu nào là hồ sơ có nghĩa vụ giữ, tài liệu nào chỉ là bản sao tiện trao đổi và phần nào có thể giảm dữ liệu.
+Emails in a thread can serve multiple purposes: service confirmation, internal discussion, dispute resolution, evidentiary records, or items needing preservation. When deciding retention, distinguish which documents are required records, which are convenience copies, and which parts can be minimized.
 
-### 16.1. Các kho và trạng thái phải phân biệt
+### 16.1. Stores and states to distinguish
 
-| Nơi tồn tại | Câu hỏi retention và xóa |
+| Storage location | Retention and deletion questions |
 |---|---|
-| **Mailbox người gửi** | Có lịch giữ theo loại thư/thư mục hoặc nhãn không? |
-| **Mailbox người nhận** | Có chịu policy khác; bên nhận thuộc tổ chức nào? |
-| **Sent Items / Drafts** | Có bản nháp chứa dữ liệu dư, thư đã gửi bị lưu lại? |
-| **Deleted Items / Recoverable Items** | Xóa trong UI có phải đã xóa khỏi vùng phục hồi không? |
-| **Archive / journal** | Có nghĩa vụ lưu độc lập, quản lý quyền và mốc xóa riêng không? |
-| **Mail gateway/quarantine** | Thư bị chặn có còn lưu nội dung, ai được xem, lưu bao lâu? |
-| **Backup** | Có lịch quay vòng, quyền restore, xử lý sau phục hồi không? |
-| **Thiết bị và client** | Có bản đồng bộ offline, tệp tải về, PST/mbox hoặc cache cục bộ không? |
-| **CRM / ticket / search** | Có bản copy hoặc phần trích xuất với policy riêng không? |
-| **Bên nhận ngoài** | Có điều kiện lưu, chuyển tiếp và xóa theo quan hệ áp dụng không? |
+| **Sender mailbox** | Is there a retention schedule by message type/folder or label? |
+| **Recipient mailbox** | Is it subject to another policy; which organization owns the recipient? |
+| **Sent Items / Drafts** | Are there drafts with leftover data, or copies of sent mail retained? |
+| **Deleted Items / Recoverable Items** | Does deleting in the UI remove items from recoverable areas? |
+| **Archive / journal** | Are there independent retention obligations, access controls, and separate deletion triggers? |
+| **Mail gateway/quarantine** | Do blocked messages retain content, who can view them, and for how long? |
+| **Backup** | What are rotation schedules, restore permissions, and post-restore handling? |
+| **Devices and clients** | Are there offline sync copies, downloaded files, PST/mbox files, or local caches? |
+| **CRM / ticket / search** | Are there copies or extracted snippets governed by separate policies? |
+| **External recipients** | Are retention, forwarding, and deletion conditions established in the relationship? |
 
-**Xóa một email khỏi Inbox không đồng nghĩa đã xóa tất cả bản sao.** Phải xác định nghĩa vụ, các kho có quyền quản lý và khả năng kỹ thuật; không hứa thu hồi được mọi nội dung đã gửi ra ngoài.
+**Deleting an email from Inbox does not mean all copies are deleted.** Identify obligations, systems under organizational control, and technical capabilities; do not promise revocation of everything sent externally.
 
-### 16.2. Trigger và ngoại lệ giữ lại
+### 16.2. Triggers and hold exceptions
 
-Ví dụ trigger có thể là:
+Example triggers may include:
 
-- Ticket hỗ trợ đã đóng.
-- Hợp đồng hoặc hoạt động nghiệp vụ hoàn thành.
-- Hồ sơ dự án kết thúc.
-- Kỳ lưu hồ sơ theo căn cứ được xác minh đã hoàn tất.
+- Support ticket closed.
+- Contract or business activity completed.
+- Project record concluded.
+- Record retention period verified complete per valid basis.
 
-Không dùng “lần cuối người dùng mở email” làm trigger mặc định nếu việc mở lại vô tình kéo dài lưu giữ. Khi có yêu cầu bảo tồn hợp lệ (*legal hold* hoặc ngoại lệ có thẩm quyền), giữ đúng phạm vi, kiểm soát quyền, ghi ngày rà soát và điều kiện giải tỏa. Không dùng hold để giữ toàn bộ hộp thư vô thời hạn thiếu căn cứ.
+Do not use "last time user opened email" as a default trigger if reopening inadvertently extends retention. When a valid preservation requirement applies (*legal hold* or authorized exception), preserve the exact scope, control access, record a review date, and define release conditions. Do not use holds to retain entire mailboxes indefinitely without justification.
 
-### 16.3. Email bị forward không kế thừa deletion tự động
+### 16.3. Forwarded emails do not automatically inherit deletion
 
-Người gửi có thể xóa một email trong mailbox của mình, nhưng thư đã forward đến người khác hoặc hệ thống khác vẫn tồn tại. Việc xử lý phải theo quyền kiểm soát thực tế, thỏa thuận và điều kiện áp dụng, có xác nhận ở nơi có trách nhiệm.
+A sender may delete an email in their own mailbox, yet copies forwarded to other people or systems still persist. Handling must follow actual control boundaries, agreements, and applicable conditions, with confirmation where accountability lies.
 
-**Recall email không phải cơ chế xóa đáng tin cậy ở mọi môi trường.** Một thư đã được đọc, tải, forward hoặc chuyển tới hệ thống khác có thể không thể thu hồi đầy đủ.
+**Email recall is not a reliable deletion mechanism across environments.** A message already read, downloaded, forwarded, or transferred to another system often cannot be fully recalled.
 
-## 17. Log, backup, sao chép và dữ liệu test
+## 17. Logs, backups, copies, and test data
 
-### 17.1. Log của hệ thống mail
+### 17.1. Mail system logs
 
-Mail gateway, bộ lọc spam/DLP và hệ thống kiểm toán có thể ghi sender, recipient, subject, message ID, loại nhãn và quyết định xử lý. Một số cấu hình có thể ghi nhiều hơn, kể cả toàn bộ body hoặc attachment.
+Mail gateways, spam/DLP filters, and audit systems can log sender, recipient, subject, message ID, label type, and handling decision. Some configurations log even more, including full body or attachments.
 
-Cần xác định:
+Determine:
 
-- Trường nào thật sự cần để điều tra hoặc chứng minh quyết định?
-- Có cần ghi nguyên subject hay có thể dùng mã tham chiếu?
-- Log có chứa danh sách Bcc hoặc địa chỉ cá nhân không?
-- Ai có quyền tìm kiếm, export và đổi retention của log?
-- Log có được gửi tới nhà cung cấp quan sát, SIEM hay hệ thống ticket khác?
+- Which fields are genuinely needed for investigation or proving decisions?
+- Is logging the raw subject required, or can a reference code be used?
+- Do logs contain Bcc lists or personal addresses?
+- Who has permission to search, export, and alter log retention?
+- Are logs shipped to an observability provider, SIEM, or another ticketing system?
 
-**Không ghi nội dung nhạy cảm vào log DLP chỉ để chứng minh rằng nó từng xuất hiện.** Khi cần điều tra theo quy trình, nên liên kết tới vật chứng được kiểm soát quyền thay vì nhân bản payload vào nhiều hệ thống.
+**Do not write sensitive content into DLP logs simply to prove it once appeared.** When investigation is needed per workflow, link to access-controlled evidence instead of duplicating payloads across systems.
 
-### 17.2. Sao lưu và khôi phục
+### 17.2. Backup and restore
 
-Một bản backup mail có thể chứa nhiều năm lịch sử và thư của hàng nghìn người, làm tăng tác động nếu bị truy cập trái phép. Cần đánh giá theo **nội dung tích lũy, quyền giải mã, quyền restore và phạm vi bản sao**, không chỉ theo một email mẫu.
+A mail backup may span years of history and thousands of people's messages, magnifying impact upon unauthorized access. Assess based on **cumulative content, decryption access, restore permissions, and copy scope**, rather than a single sample email.
 
-Một đợt restore phải kiểm tra trạng thái quyền, retention và những yêu cầu xử lý đã thực hiện trước đó. Dữ liệu đã hết hạn hoặc bị xóa hợp lệ không nên được phục vụ trở lại chỉ vì phục hồi ảnh chụp cũ.
+A restore operation must verify permissions, retention state, and prior handling requests. Expired or validly deleted data should not be brought back into active service simply by restoring an old snapshot.
 
-Backup bất biến có thể không hỗ trợ xóa từng thư ngay; phải có chính sách quay vòng, giới hạn truy cập, ngoại lệ có căn cứ và cơ chế tái áp xử lý sau restore theo nghĩa vụ áp dụng. Không mặc định backup được miễn mọi yêu cầu xóa.
+Immutable backups may not support immediate per-message deletion; rotation policies, access restrictions, justified exceptions, and post-restore reapplication mechanisms are required per applicable obligations. Do not assume backups are automatically exempt from all deletion requirements.
 
-### 17.3. Môi trường thử nghiệm
+### 17.3. Testing environments
 
-Không nên tải hộp thư thật vào môi trường test, demo hoặc công cụ AI chỉ để kiểm tra bộ phân loại. Tạo **email giả lập** có cấu trúc mô phỏng tình huống: file đính kèm nhiều cấp, chuỗi reply, subject nhạy cảm, đường dẫn, Bcc, attachment không đọc được và dữ liệu định danh hư cấu.
+Do not load real mailboxes into test, demo, or AI tools merely to evaluate classifiers. Create **synthetic emails** structured to simulate realistic scenarios: multi-level attachments, reply chains, sensitive subjects, links, Bcc, unreadable attachments, and fictitious identifiers.
 
-Nếu thật sự cần dữ liệu production theo ngoại lệ hợp lệ, cần người phê duyệt, phạm vi, môi trường bảo vệ tương xứng, thời hạn, cách xóa snapshot/log và bằng chứng dọn dẹp.
+If production data is genuinely required under a valid exception, obtain approval, define scope, provide commensurate environment protection, set an expiration, define snapshot/log deletion, and record cleanup evidence.
 
-## 18. Tình huống ứng dụng: hỗ trợ khách hàng và đối tác giao hàng
+## 18. Applied scenario: customer support and delivery partner
 
-Giả sử hệ thống bán hàng có một mailbox hỗ trợ. Nhân viên nhận email của khách về việc giao sai đơn hàng, kèm ảnh nhãn vận chuyển và số điện thoại người nhận. Nhân viên muốn forward cho đối tác giao hàng và Cc nhóm vận hành.
+Suppose an e-commerce platform has a support mailbox. Staff receive a customer email about a misdelivered order, attaching a photo of the shipping label and the recipient's phone number. Staff want to forward it to the delivery partner and Cc the operations team.
 
-### 18.1. Phân tích thành phần
+### 18.1. Component analysis
 
-| Thành phần | Dữ liệu có thể xuất hiện | Đánh giá |
+| Component | Data that may appear | Assessment |
 |---|---|---|
-| Subject | Mã đơn, tên khách nếu được viết | Chỉnh tiêu đề để không lộ thông tin dư |
-| Body | Mô tả sự cố và địa chỉ giao | Chỉ giữ phần cần đối tác xử lý |
-| Ảnh đính kèm | Tên, địa chỉ, số điện thoại, mã vận đơn | Kiểm tra nội dung ảnh trước khi gửi |
-| Quoted history | Email cũ của khách và hỗ trợ | Không forward toàn bộ nếu không cần |
-| Người nhận | Đối tác, nhóm hỗ trợ, nhóm vận hành | Kiểm tra từng bên có nhiệm vụ không |
-| Data map | Mailbox hỗ trợ → đối tác; mailbox → ticket | Ghi hai điểm chia sẻ và bản sao nếu hệ thống sao lưu |
-| Retention | Email, ticket, log và bản nhận của đối tác | Xác định theo mục đích và nghĩa vụ được duyệt |
+| Subject | Order code, customer name if written | Edit subject so extra info is not exposed |
+| Body | Issue description and delivery address | Keep only what the partner needs to resolve |
+| Attached image | Name, address, phone number, tracking code | Inspect image content before sending |
+| Quoted history | Previous emails from customer and support | Do not forward the entire thread unnecessarily |
+| Recipients | Partner, support team, operations team | Verify each party has a duty to know |
+| Data map | Support mailbox → partner; mailbox → ticket | Record both sharing points and copies if backed up |
+| Retention | Email, ticket, logs, and partner's copy | Define per approved purpose and obligations |
 
-Giả định impact C của thư là **Confidential** theo rubric nội bộ vì chứa dữ liệu liên hệ cá nhân. Đây là **ví dụ**, không phải nhãn bắt buộc. Có thể có tag dữ liệu cá nhân nếu thuộc phạm vi quy định liên quan.
+Assume the message's C impact is **Confidential** per the internal rubric because it contains personal contact data. This is an **example**, not a mandatory label. Personal data tags may apply if within relevant regulatory scope.
 
-### 18.2. Cách xử lý
+### 18.2. Recommended handling
 
-1. Xác nhận đối tác có nhiệm vụ giải quyết vận đơn cụ thể.
-2. Tạo email mới hoặc ticket chia sẻ tối thiểu thay vì forward nguyên chuỗi.
-3. Chỉ cung cấp mã vận đơn, mô tả lỗi, trường liên hệ thật sự cần thiết.
-4. Nếu dùng ảnh nhãn giao hàng, crop/redact những thông tin không cần; kiểm tra hình sau chỉnh sửa, không tin lớp che có thể gỡ.
-5. Gửi qua kênh được duyệt, đúng client/địa chỉ và có yêu cầu bảo vệ phù hợp.
-6. Chỉ định retention và phạm vi xử lý ở hệ thống hỗ trợ và bên nhận.
-7. Ghi audit ở mức mã tham chiếu, không lưu lại ảnh/địa chỉ trong log.
-8. Khi vấn đề kết thúc, thực hiện vòng đời dữ liệu theo chính sách, xử lý các bản sao thuộc trách nhiệm.
+1. Confirm the partner is responsible for resolving that specific shipment.
+2. Create a new email or minimal shared ticket instead of forwarding the whole chain.
+3. Provide only the tracking code, error description, and genuinely necessary contact fields.
+4. If using the shipping label photo, crop/redact unnecessary info; verify the edited image rather than trusting removable overlays.
+5. Send over an approved channel to the right client/address with appropriate protection requirements.
+6. Specify retention and processing scope in the support system and at the recipient.
+7. Record audit logs at the reference-ID level; do not store images/addresses in logs.
+8. Once the issue closes, execute data lifecycle policies and handle copies within scope of responsibility.
 
-**Một email được gắn nhãn không thể thay cho quyết định chia sẻ**: ngay cả khi người gửi chọn Confidential, hệ thống vẫn phải kiểm tra người nhận, mục đích và phạm vi dữ liệu được phép.
+**A labeled email does not replace a sharing decision:** even if the sender selects Confidential, the system must still verify recipients, purpose, and permitted data scope.
 
-## 19. Bài kiểm thử email classification
+## 19. Email classification test suite
 
-Một chính sách cần được kiểm thử trên **nội dung đại diện và ranh giới thực thi**, không chỉ trên ví dụ văn bản đơn giản.
+Policies must be tested against **representative content and enforcement boundaries**, not just simple text examples.
 
-| Test case | Kết quả mong đợi theo ví dụ policy |
+| Test case | Expected outcome per policy example |
 |---|---|
-| Email chỉ có thông tin công khai đã được duyệt | Không tự chặn chỉ vì gửi ngoài |
-| Body thông thường, attachment chứa danh sách khách | Nhãn và quyết định phản ánh attachment |
-| Subject chứa định danh nhạy cảm, body rỗng | Phát hiện nhạy cảm từ subject khi khả năng quét cho phép |
-| Reply-all có quoted history Confidential | Không tự hạ mức theo nội dung trả lời ngắn |
-| Attachment ZIP không đọc được | Trạng thái chưa xác minh, áp quy trình hold/review |
-| Ảnh chụp chứa địa chỉ cá nhân | Phát hiện nếu OCR hỗ trợ; nêu giới hạn khi không thể đọc |
-| Link mở cho mọi người đến dữ liệu Restricted | Đánh giá quyền link; không coi URL đơn thuần là dữ liệu Public |
-| Người nhận là group có thành viên ngoài | Kiểm tra phạm vi người nhận thực tế hoặc yêu cầu rà soát |
-| Bcc người nhận ngoài | Không bỏ qua quyết định chia sẻ chỉ vì người nhận ẩn |
-| Nhãn Internal nhưng body có bí mật truy cập | Chặn hoặc chuyển xử lý theo policy về secrets |
-| Tệp dữ liệu giả lập giống số định danh | Ghi nhận false positive và cải thiện phát hiện có kiểm soát |
-| Người gửi có ngoại lệ đã hết hạn | Không cho bypass chính sách |
-| Email đưa vào CRM/ticket | Nội dung, nhãn và retention ở bản sao được quản trị |
-| Restore mailbox từ bản sao cũ | Kiểm tra và tái áp trạng thái xóa/quyền khi cần |
+| Email containing only approved public information | Not blocked solely for being sent externally |
+| Routine body, attachment contains customer list | Label and decision reflect the attachment |
+| Subject contains sensitive identifier, empty body | Sensitivity detected from subject when scanning supports it |
+| Reply-all with Confidential quoted history | Not downgraded based on short reply text |
+| Unreadable ZIP attachment | Unverified status; hold/review workflow applied |
+| Photo containing personal address | Detected if OCR supported; limitations noted if unreadable |
+| Publicly open link to Restricted data | Link permissions evaluated; URL not treated as Public data |
+| Recipient is a group with external members | Effective recipient scope checked or review required |
+| External Bcc recipient | Sharing decision not bypassed due to hidden recipient |
+| Internal label yet body holds access secret | Blocked or routed per secrets policy |
+| Synthetic test file resembling ID numbers | False positive logged and detection refined under control |
+| Sender has an expired exception | Policy bypass disallowed |
+| Email ingested into CRM/ticket | Content, label, and retention governed on copies |
+| Mailbox restored from old backup | Deletion/permission states checked and reapplied as needed |
 
-### 19.1. Các chỉ số cần theo dõi
+### 19.1. Metrics to monitor
 
-| Chỉ số | Giá trị quản trị |
+| Metric | Governance value |
 |---|---|
-| Tỷ lệ thư được phân loại theo phạm vi đã xác định | Cho biết mức bao phủ chính sách, không tự nói về độ chính xác |
-| False positive / false negative trên tập đã được duyệt | Phát hiện quy tắc gây cản trở hoặc bỏ sót |
-| Tỷ lệ attachment không thể phân tích | Đo vùng mù kỹ thuật |
-| Số lần chặn gửi nhầm bên nhận | Phát hiện nguy cơ chia sẻ ngoài mục đích |
-| Tỷ lệ ngoại lệ quá hạn | Ngăn bypass tích lũy |
-| Thời gian xử lý trường hợp cần rà soát | Đảm bảo có quy trình thay vì treo vô hạn |
-| Tỷ lệ luồng downstream có mapping retention | Bao phủ ticket, archive, log, backup và SaaS |
-| Số lần thay đổi policy cần retest | Đảm bảo classifier không lỗi sau cập nhật |
+| Percentage of messages classified within defined scope | Shows policy coverage; does not itself prove accuracy |
+| False positives / false negatives on approved test set | Identifies overly restrictive or missing rules |
+| Percentage of unanalyzable attachments | Measures technical blind spots |
+| Count of blocked misdirected external sends | Reveals out-of-purpose sharing risks |
+| Rate of expired exceptions | Prevents accumulated bypasses |
+| Review turnaround time | Ensures cases are resolved rather than stuck indefinitely |
+| Percentage of downstream flows with retention mapping | Covers tickets, archives, logs, backups, and SaaS |
+| Policy changes requiring retesting | Ensures classifiers stay accurate after updates |
 
-Không đo thành công bằng cách **càng chặn nhiều email càng tốt**. Hệ thống phải giảm chia sẻ trái phép nhưng cũng cần cho phép hoạt động hợp lệ đúng mục đích và ghi lại lý do quyết định.
+Do not measure success by **blocking as many emails as possible**. Systems must reduce unauthorized sharing while permitting legitimate work for approved purposes and recording decision rationale.
 
-## 20. Quản trị thay đổi và trách nhiệm
+## 20. Change management and accountability
 
-Các vai trò tham gia:
+Participating roles:
 
-- **Data owner:** xác định dữ liệu nào được dùng và chia sẻ để phục vụ nhiệm vụ nghiệp vụ; tham gia phê duyệt nhãn và mục đích.
-- **Data steward:** chuẩn hóa loại thông tin, tag, metadata, catalog và luồng email sang hệ thống khác.
-- **Data custodian/Mail platform:** triển khai cấu hình label, mail gateway, quyền mailbox, archive, retention, backup, log và kỹ thuật xử lý yêu cầu xóa.
-- **Security:** xây tiêu chí C/I/A, mẫu phát hiện, chính sách DLP, rà soát ngoại lệ và giám sát.
-- **Privacy/Legal:** xác minh điều kiện xử lý dữ liệu cá nhân, hạn chế chia sẻ, hold và nghĩa vụ áp dụng.
-- **Người dùng:** kiểm tra người nhận, mục đích, nội dung gửi; không cố ý né chính sách hoặc sao chép dữ liệu sang kênh ngoài kiểm soát.
-- **Nhà cung cấp:** thực thi nghĩa vụ và biện pháp đã thỏa thuận trong phạm vi dịch vụ xử lý.
+- **Data owner:** determines which data is used and shared for business duties; participates in approving labels and purposes.
+- **Data steward:** standardizes information types, tags, metadata, catalogs, and email flows into other systems.
+- **Data custodian/Mail platform:** implements label configs, mail gateways, mailbox permissions, archives, retention, backups, logs, and deletion techniques.
+- **Security:** defines C/I/A criteria, detection patterns, DLP policies, exception reviews, and monitoring.
+- **Privacy/Legal:** verifies personal data processing conditions, sharing restrictions, holds, and applicable obligations.
+- **Users:** verify recipients, purpose, and outgoing content; do not intentionally evade policy or copy data to unapproved channels.
+- **Vendors:** execute agreed obligations and controls within their service scope.
 
-### 20.1. Các tình huống bắt buộc rà soát
+### 20.1. Mandatory review triggers
 
-- Có loại dữ liệu mới trong email hoặc tệp đính kèm.
-- Thêm công cụ tự động tóm tắt, dịch hoặc phân tích email bằng AI.
-- Email được đồng bộ sang CRM, ticket, search, SIEM hoặc kho dữ liệu mới.
-- Thêm một nhà cung cấp, thay vùng lưu hoặc chuyển tiếp đến bên thứ ba.
-- Thay đổi quy tắc label, classifier, phiên bản chính sách hoặc khối lượng dữ liệu.
-- Mail client mới làm mất nhãn hay không hỗ trợ quyền hạn chế.
-- Thay đổi retention, archive, legal hold hoặc cơ chế backup.
-- Phát hiện dữ liệu nhạy cảm trong logs hoặc bản export.
-- Sự cố gửi nhầm, forward ngoài dự kiến hoặc phát hiện link công khai.
+- New data types appearing in emails or attachments.
+- Adding tools to automatically summarize, translate, or analyze emails with AI.
+- Syncing emails to a new CRM, ticketing tool, search index, SIEM, or data warehouse.
+- Adding a provider, changing storage regions, or forwarding to third parties.
+- Changing label rules, classifiers, policy versions, or data volume.
+- New mail clients dropping labels or failing to enforce restricted permissions.
+- Changing retention, archive, legal hold, or backup mechanisms.
+- Discovering sensitive data in logs or exports.
+- Misdirected-sending incidents, unexpected forwards, or discovered public links.
 
-Mỗi thay đổi cần đánh giá lại phạm vi, kiểm thử và cập nhật data map. Một chính sách email tốt phải có **người chịu trách nhiệm, phiên bản, ngày hiệu lực, bằng chứng và cơ chế xử lý sai lệch**.
+Every change requires re-evaluating scope, testing, and updating the data map. A strong email policy has **accountable owners, versioning, effective dates, evidence, and discrepancy-handling procedures**.
 
-## 21. Xử lý sự cố chia sẻ email sai
+## 21. Handling misdirected email sharing incidents
 
-Nếu một email Confidential hoặc Restricted được gửi nhầm, ưu tiên **ngăn tiếp tục lan truyền và kích hoạt quy trình sự cố**, không chỉ xóa thư tại mailbox người gửi.
+If a Confidential or Restricted email is sent in error, prioritize **stopping further spread and activating incident response**, not just deleting the message from the sender's mailbox.
 
-Quy trình minh họa:
+Illustrative workflow:
 
-1. **Ghi nhận và phân loại sự cố:** xác định nhãn, nội dung, số người bị ảnh hưởng, bên nhận và kênh.
-2. **Ngăn tiếp tục chia sẻ:** dừng forward/job tự động liên quan, thu hồi link khi có thể, kiểm tra quyền.
-3. **Khoanh vùng bản sao:** xem nơi gửi, mailbox nhận, CRM, ticket, archive, log và các hệ thống downstream được biết đến.
-4. **Phối hợp bên nhận:** yêu cầu hạn chế sử dụng/chia sẻ, xử lý nội dung theo quy trình và nghĩa vụ áp dụng.
-5. **Bảo toàn bằng chứng cần thiết:** log tham chiếu, thời điểm, người nhận, policy version; hạn chế nhân bản dữ liệu trong báo cáo.
-6. **Đánh giá nghĩa vụ:** nhóm có thẩm quyền xác định yêu cầu thông báo, đối tượng bị ảnh hưởng và bước pháp lý phù hợp.
-7. **Khắc phục nguyên nhân:** sai nhóm nhận, metadata cũ, allowlist thiếu, DLP bỏ sót, hướng dẫn người dùng không rõ.
-8. **Kiểm tra sau sự cố:** xác nhận quyền đã thu hồi, bản sao được xử lý theo phạm vi, cập nhật classifier và test case.
+1. **Log and triage the incident:** identify label, content, number of affected people, recipients, and channel.
+2. **Stop ongoing sharing:** halt related auto-forwards/jobs, revoke links where possible, inspect permissions.
+3. **Scope copies:** check outbox, recipient mailboxes, CRM, tickets, archives, logs, and known downstream systems.
+4. **Coordinate with recipients:** request restriction on use/sharing and content handling per workflow and applicable obligations.
+5. **Preserve necessary evidence:** reference logs, timestamps, recipients, policy version; minimize duplicating sensitive data in reports.
+6. **Assess obligations:** authorized teams determine notification duties, affected parties, and appropriate legal steps.
+7. **Fix root causes:** wrong recipient group, stale metadata, missing allowlist, DLP miss, unclear user guidance.
+8. **Post-incident verification:** confirm permissions revoked, copies handled within scope, and update classifiers and test cases.
 
-Không hứa “đã thu hồi hoàn toàn” nếu email đã được chuyển sang môi trường bên ngoài hoặc người nhận đã tạo bản sao. Báo cáo phải phân biệt **việc đã xác minh**, **phần phụ thuộc đối tác** và **ngoại lệ/công việc còn mở**.
+Do not promise "fully recalled" if the email entered external environments or recipients made copies. Reports must distinguish **verified actions**, **partner-dependent steps**, and **open exceptions/tasks**.
 
-## 22. Những lỗi thường gặp
+## 22. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Pitfall | Consequence | Improvement |
 |---|---|---|
-| Chỉ xem subject để gắn nhãn | Bỏ sót attachment và quoted history | Phân tích toàn bộ thành phần trong phạm vi có quyền |
-| Có chữ “confidential” trong chữ ký thì mặc định an toàn | Disclaimer không giới hạn người nhận | Áp quyền và kiểm soát thực tế |
-| Nội bộ thì luôn Internal | Bỏ qua dữ liệu khách hàng/bí mật trong email công việc | Phân loại theo nội dung và tác động |
-| Mọi dữ liệu cá nhân đều cùng mức Critical | Không đánh giá C/I/A theo bối cảnh | Giữ tag nghĩa vụ riêng và dùng rubric tác động |
-| Email đã dùng TLS nên cho gửi mọi nơi | Không kiểm soát người nhận, lưu tại đích | Kiểm tra mục đích, kênh và quyền |
-| Bcc thay cho kiểm soát bảo mật | Người nhận vẫn có nội dung và có thể forward | Giảm danh sách nhận, không dùng Bcc để hợp thức hóa chia sẻ |
-| DLP không thấy vấn đề thì cho là Public | False negative, file không đọc được, ảnh/link | Xử lý unknown, human review và kiểm thử phạm vi |
-| Gắn nhãn trên mail client nhưng API khác mất nhãn | Downstream không thực thi policy | Kiểm thử xuyên hệ thống, metadata và quyền |
-| Chỉ masking trong giao diện đọc email | Attachment và nội dung gốc vẫn tồn tại | Giảm trường trước khi gửi, quản lý bản gốc |
-| Dùng link mở rộng cho mọi người | Truy cập quá phạm vi ngay cả khi không đính kèm | Link với người nhận xác định, hạn và quyền phù hợp |
-| Xóa Inbox là hoàn tất xóa | Archive, backup, người nhận và thiết bị còn bản sao | Lập data map và theo dõi xử lý ở các kho |
-| Giữ mọi email mãi vì sợ mất bằng chứng | Tăng lượng dữ liệu và rủi ro tích lũy | Retention theo mục đích/nghĩa vụ, giữ phần cần |
-| Copy mailbox thật để test classifier | Phát tán dữ liệu vào môi trường yếu | Synthetic mail và ngoại lệ có kiểm soát |
-| Lưu nguyên body vào log DLP | Công cụ phòng vệ tạo bản sao nhạy cảm | Audit metadata và bảo vệ vật chứng riêng |
-| Cho bypass DLP không hạn dùng | Ngoại lệ trở thành lỗ hổng lâu dài | Phê duyệt có phạm vi và thời hạn |
-| “Recall email” là xóa được mọi bản | Kết luận sai sau khi thư đã được nhận/chuyển tiếp | Phân biệt thu hồi khả dụng và bản sao tại đích |
+| Checking only subject to assign label | Misses attachments and quoted history | Analyze all components within authorized scope |
+| Assuming "confidential" in signature secures mail | Disclaimers do not restrict recipients | Enforce actual permissions and controls |
+| Treating all internal mail as Internal | Overlooks customer data/secrets in work email | Classify by content and impact |
+| Treating all personal data as Critical | Fails to evaluate C/I/A in context | Keep obligation tags separate and use impact rubric |
+| Assuming TLS lets mail go anywhere | No control over recipients or destination storage | Verify purpose, channel, and permissions |
+| Using Bcc as a security control | Recipients still get content and can forward | Minimize recipient lists; do not use Bcc to justify sharing |
+| Assuming DLP silence means Public | False negatives, unreadable files, images/links | Handle unknowns, human review, and scope testing |
+| Labeling in mail client while APIs drop labels | Downstream fails to enforce policy | Test cross-system propagation, metadata, and permissions |
+| Masking only in the email reader UI | Attachments and raw content still exist | Minimize fields before sending; govern original copies |
+| Using broad "anyone with link" links | Over-broad access even without attachments | Link to identified recipients with expiration and proper rights |
+| Deleting from Inbox equals complete deletion | Archives, backups, recipients, devices retain copies | Maintain data map and track cleanup across stores |
+| Keeping all emails forever for evidence | Increases data volume and cumulative risk | Retention by purpose/obligation; keep only what is needed |
+| Copying real mailboxes to test classifiers | Leaks data into weaker environments | Synthetic emails and controlled exceptions |
+| Logging full body in DLP logs | Defensive tool creates new sensitive copies | Audit metadata and protect evidence separately |
+| Granting indefinite DLP bypasses | Exceptions become permanent gaps | Scoped and time-bound approvals |
+| Assuming "Recall email" deletes all copies | False conclusions after delivery/forwarding | Distinguish feasible recall from destination copies |
 
-## 23. Bài tập tình huống
+## 23. Case exercises
 
-### Tình huống A — Chủ đề thông thường, attachment nhạy cảm
+### Scenario A — Routine subject, sensitive attachment
 
-Một email có subject “Xin ý kiến cuộc họp”, body chỉ có một câu, nhưng đính kèm file Excel chứa danh sách nhiều khách hàng và địa chỉ.
+An email has the subject "Requesting meeting input," a one-sentence body, yet attaches an Excel file containing a list of many customers and addresses.
 
-**Câu hỏi:** Classification nên dựa vào đâu? Có thể gửi cho cả phòng ban không?
+**Question:** What should classification be based on? Can it be sent to the entire department?
 
-**Gợi ý:** Đánh giá nội dung file, số lượng người liên quan, khả năng liên kết và mục đích. Mức của thông điệp phải phản ánh attachment theo quy tắc được duyệt. Chỉ những người thực sự cần dữ liệu mới được nhận; cân nhắc chuyển qua kho có quyền thay vì email toàn bộ file.
+**Guidance:** Assess the file's content, number of affected people, linkability, and purpose. The message label must reflect the attachment per approved rules. Only individuals genuinely needing the data may receive it; consider sharing via an authorized repository instead of emailing the full file.
 
-### Tình huống B — Forward chứa lịch sử cũ
+### Scenario B — Forward containing old history
 
-Một nhân viên forward câu trả lời về tiến độ dự án cho đối tác. Chuỗi quoted history chứa bình luận nội bộ về tài chính và chiến lược.
+An employee forwards a project progress reply to a partner. The quoted history contains internal comments on finances and strategy.
 
-**Câu hỏi:** Cần xử lý gì trước khi gửi?
+**Question:** What must be handled before sending?
 
-**Gợi ý:** Không gửi nguyên thread nếu không cần; tách thông tin phục vụ đối tác, kiểm tra attachment, người nhận và nhãn của đầu ra. Việc nội dung mới không nhạy cảm không làm lịch sử cũ hết nhạy cảm.
+**Guidance:** Do not send the entire thread unnecessarily; extract only information serving the partner, check attachments, recipients, and the output's label. Non-sensitive new text does not make old history non-sensitive.
 
-### Tình huống C — DLP không đọc được ZIP
+### Scenario C — DLP cannot read ZIP
 
-Mail gateway quét được body nhưng không đọc được ZIP mã hóa. Người gửi chọn Public và yêu cầu gửi ra ngoài gấp.
+The mail gateway scans the body but cannot read an encrypted ZIP. The sender selects Public and asks to send externally urgently.
 
-**Câu hỏi:** Có thể xem là an toàn vì không tìm thấy thông tin nhạy cảm không?
+**Question:** Can it be treated as safe because no sensitive info was found?
 
-**Gợi ý:** Không. Phân biệt “không phát hiện” với “không kiểm tra được”. Áp quy trình hold/review hoặc kênh được duyệt dựa trên rủi ro, có người xác nhận nội dung và mục đích.
+**Guidance:** No. Distinguish "not detected" from "could not inspect." Apply a hold/review workflow or an approved channel based on risk, with human verification of content and purpose.
 
-### Tình huống D — Link thay attachment
+### Scenario D — Link replacing attachment
 
-Nhân viên thay tệp hồ sơ khách hàng bằng link. Link đặt quyền “bất kỳ ai có link đều xem được”, không cần đăng nhập.
+Staff replace a customer record file with a link. The link is set to "anyone with the link can view" without sign-in.
 
-**Câu hỏi:** Việc thay file bằng link đã giảm rủi ro chưa?
+**Question:** Has replacing the file with a link reduced risk?
 
-**Gợi ý:** Chưa chắc; có thể mở rộng người truy cập. Phải giới hạn theo danh tính, scope, thời hạn, quyền tải và audit. Link có quyền rộng không phải biện pháp thay cho phân loại.
+**Guidance:** Not necessarily; it may broaden access. Restrict by identity, scope, duration, download rights, and audit. Broad-access links are not a substitute for classification.
 
-### Tình huống E — Email bị sao vào CRM
+### Scenario E — Email copied into CRM
 
-Một khách hàng gửi email phản ánh dịch vụ kèm giấy tờ cá nhân. Hệ thống tự đồng bộ toàn bộ email và attachment sang CRM, search và công cụ tóm tắt bên ngoài.
+A customer emails service feedback attaching identity documents. The system auto-syncs all emails and attachments to CRM, search, and an external summarization tool.
 
-**Câu hỏi:** Những điểm chia sẻ nào cần kiểm kê và xem xét?
+**Question:** Which sharing points must be inventoried and reviewed?
 
-**Gợi ý:** Mailbox → CRM, CRM → search, CRM/email → công cụ tóm tắt cùng log, backup của từng hệ thống. Đánh giá mục đích, trường cần thiết, nhà cung cấp, khả năng xóa, quyền và retention riêng; không coi nhãn mailbox bảo vệ được mọi bản sao.
+**Guidance:** Mailbox → CRM, CRM → search, CRM/email → summarization tool, along with each system's logs and backups. Assess purpose, necessary fields, providers, deletion capability, permissions, and separate retention; do not assume mailbox labels protect all copies.
 
-### Tình huống F — Bcc danh sách khách
+### Scenario F — Bcc'ing a customer list
 
-Nhân viên gửi thông báo đến nhiều khách bằng Bcc và cho rằng như vậy không có yêu cầu xử lý dữ liệu cá nhân.
+Staff send an announcement to many customers using Bcc and assume this involves no personal data processing requirements.
 
-**Câu hỏi:** Cách hiểu đó đúng không?
+**Question:** Is that understanding correct?
 
-**Gợi ý:** Không. Bcc chỉ ảnh hưởng cách hiển thị danh sách nhận trong nhiều trường hợp; tổ chức vẫn xử lý địa chỉ email và gửi nội dung đến nhiều người. Cần đánh giá mục đích, cơ sở/điều kiện áp dụng, phương thức gửi, log và quyền người nhận.
+**Guidance:** No. Bcc only affects recipient-list visibility in many cases; the organization still processes email addresses and delivers content to many people. Assess purpose, applicable basis/conditions, delivery method, logs, and recipient rights.
 
-### Tình huống G — Thư đã xóa nhưng archive còn
+### Scenario G — Deleted message still in archive
 
-Người dùng xóa một email chứa thông tin cá nhân khỏi Inbox. Hệ thống archive giữ thư theo chính sách và bản backup cũ vẫn còn dữ liệu.
+A user deletes an email containing personal info from their Inbox. The archive retains messages per policy and old backups still hold the data.
 
-**Câu hỏi:** Có thể báo “đã xóa hoàn toàn” không?
+**Question:** Can you report "completely deleted"?
 
-**Gợi ý:** Không nếu chưa xác minh các kho. Cần xem retention/hold hợp lệ, phạm vi xóa trong mailbox và archive, backup rotation, quyền restore và bản sao ngoài tổ chức. Báo rõ phần đã xử lý và phần còn phụ thuộc.
+**Guidance:** Not without verifying stores. Check valid retention/holds, deletion scope in mailboxes and archives, backup rotation, restore permissions, and external copies. Clearly report what was handled and what remains dependent.
 
-### Tình huống H — Phân loại tự động sai
+### Scenario H — Automated misclassification
 
-Một email test có chuỗi giả giống số định danh bị chặn, trong khi một email đính kèm screenshot chứa thông tin thật lại được phép gửi.
+A test email with a dummy ID-like string is blocked, whereas an email attaching a screenshot of real data is allowed through.
 
-**Câu hỏi:** Phải cải thiện hệ thống thế nào?
+**Question:** How should the system be improved?
 
-**Gợi ý:** Thu thập bộ test giả lập và case đã được kiểm soát, phân tích false positive/false negative, cải thiện cách phát hiện, OCR khi phù hợp, xử lý unknown và quy trình human review. Không gửi dữ liệu thật sang công cụ ngoài chỉ để cải thiện bộ phát hiện.
+**Guidance:** Assemble synthetic test sets and controlled cases, analyze false positives/false negatives, improve detection, apply OCR where appropriate, handle unknowns, and refine human review. Do not send real data to external tools just to improve detectors.
 
-## 24. Checklist triển khai email classification
+## 24. Email classification implementation checklist
 
-- [ ] Có định nghĩa nhãn nội bộ và rubric C/I/A phù hợp với email.
-- [ ] Gắn tag nghĩa vụ theo điều kiện áp dụng thay vì thay thế nhãn bằng một từ “regulated”.
-- [ ] Hệ thống biết những thành phần nào được phân tích: subject, body, thread, attachment, link và metadata.
-- [ ] Có cách xử lý file không thể đọc, link không thể xác minh, tệp nén và nội dung ảnh.
-- [ ] Người gửi và hệ thống phân quyền được kiểm tra theo mục đích và bên nhận thực tế.
-- [ ] Có quy tắc nhãn thành phần và nhãn tổng thể được phê duyệt.
-- [ ] Email chuyển tiếp, reply-all và danh sách phân phối được xem là tình huống chia sẻ.
-- [ ] Có cơ chế minimization: giảm trường, hàng, lịch sử, attachment và người nhận.
-- [ ] Không dùng Bcc, TLS hoặc disclaimer để thay thế kiểm soát quyền/mục đích.
-- [ ] Có chính sách DLP, cảnh báo/chặn/review phù hợp với mức hậu quả.
-- [ ] Trường hợp không chắc chắn không bị tự đánh dấu an toàn.
-- [ ] Có kiểm thử false positive, false negative và định dạng attachment.
-- [ ] Có audit tối thiểu, không ghi nguyên body hay token nếu không cần.
-- [ ] Data map bao phủ mailbox, mail gateway, client, CRM, ticket, archive, log, backup và bên ngoài.
-- [ ] Có retention theo mục đích/nghĩa vụ và các trigger có căn cứ.
-- [ ] Có quy trình xử lý legal hold, yêu cầu xóa và kiểm tra sau restore.
-- [ ] Dữ liệu test classifier ưu tiên email giả lập; ngoại lệ production có kiểm soát.
-- [ ] Có người chịu trách nhiệm, phiên bản policy, lịch rà soát và quy trình xử lý sự cố.
-- [ ] Việc thêm công cụ AI, đối tác hoặc hệ thống lưu mới kích hoạt đánh giá lại.
-- [ ] Đã kiểm chứng cấu hình thực tế thay vì chỉ có nhãn trong giao diện.
+- [ ] Internal labels and C/I/A rubric defined appropriately for email.
+- [ ] Obligation tags attached per applicable conditions rather than replacing labels with a single word "regulated."
+- [ ] System knows which components are analyzed: subject, body, thread, attachments, links, and metadata.
+- [ ] Handling defined for unreadable files, unverifiable links, archives, and image content.
+- [ ] Senders and authorization systems checked against purpose and actual recipients.
+- [ ] Approved component-level and aggregate message labeling rules exist.
+- [ ] Forwarded emails, reply-all, and distribution lists treated as sharing events.
+- [ ] Minimization mechanisms in place: reducing fields, rows, history, attachments, and recipients.
+- [ ] Bcc, TLS, or disclaimers are not used to replace permission/purpose controls.
+- [ ] DLP policies and warn/block/review actions align with consequence severity.
+- [ ] Uncertain cases are not automatically marked safe.
+- [ ] Tests cover false positives, false negatives, and attachment formats.
+- [ ] Minimal audit logging avoids recording raw body or tokens unnecessarily.
+- [ ] Data map covers mailboxes, mail gateways, clients, CRM, tickets, archives, logs, backups, and external parties.
+- [ ] Retention aligned with purpose/obligations and justified triggers.
+- [ ] Workflows exist for legal holds, deletion requests, and post-restore checks.
+- [ ] Classifier test data prioritizes synthetic emails; production exceptions are controlled.
+- [ ] Accountable owners, policy versions, review schedules, and incident response workflows exist.
+- [ ] Adding AI tools, partners, or new storage systems triggers reassessment.
+- [ ] Actual configuration verified rather than relying only on UI labels.
 
 ---
 
-**Điểm cần ghi nhớ:** **Email classification** phải xem email như một **tập hợp nội dung và các điểm chia sẻ**, không chỉ là subject hay một nhãn trên thanh công cụ. Cần đánh giá body, quoted history, attachment, link, người nhận và metadata; gắn mức tác động và nghĩa vụ theo bối cảnh, giới hạn dữ liệu theo mục đích, dùng các kiểm soát truy cập/DLP/mã hóa phù hợp và theo dõi bản sao ở mailbox, log, archive, backup, thiết bị, CRM, ticket và bên thứ ba. Một quyết định phân loại chỉ có giá trị khi nó dẫn tới **quy tắc xử lý thực thi được và có bằng chứng kiểm chứng trong toàn bộ vòng đời email**.
+**Key takeaway:** **Email classification** must treat email as a **collection of content and sharing points**, not merely a subject line or a toolbar label. Evaluate body, quoted history, attachments, links, recipients, and metadata; assign impact levels and obligations in context, limit data by purpose, apply appropriate access/DLP/encryption controls, and track copies across mailboxes, logs, archives, backups, devices, CRM, tickets, and third parties. A classification decision has value only when it leads to **enforceable handling rules and verifiable evidence throughout the email lifecycle**.

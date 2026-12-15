@@ -1,51 +1,51 @@
-# Null byte trong file và path: khi ký tự NUL làm sai ranh giới chuỗi
+# Null bytes in files and paths: when the NUL character breaks string boundaries
 
-## 1. Tổng quan: Null byte là gì?
+## 1. Overview: what is a Null byte?
 
-**Null byte** (hay **NUL**) là byte có giá trị `0x00`; trong Unicode, ký tự tương ứng là **U+0000**. Trong nhiều API thuộc họ ngôn ngữ C, ký tự NUL đánh dấu **kết thúc một chuỗi ký tự** (*NUL-terminated string*). Vì vậy, dữ liệu chứa NUL có thể gây ra khác biệt giữa **chuỗi có chiều dài tường minh** và **chuỗi được API hệ thống diễn giải tới byte NUL đầu tiên**.
+A **Null byte** (or **NUL**) is a byte with value `0x00`; in Unicode, the corresponding character is **U+0000**. In many C-family APIs, the NUL character marks the **end of a string** (*NUL-terminated string*). Consequently, data containing NUL can create a discrepancy between a **length-prefixed string** and the **string interpreted by a system API up to the first NUL byte**.
 
-Trong bối cảnh **File và path** của module *Injection Prevention*, rủi ro đặc trưng là: ứng dụng kiểm tra một tên file hoặc đường dẫn theo **một cách hiểu**, nhưng một API bên dưới lại hiểu **một chuỗi ngắn hơn** sau khi gặp NUL. Nếu hệ thống không phát hiện sự khác biệt này, phép kiểm tra hậu tố file, thư mục gốc hoặc loại tài nguyên có thể không còn áp dụng cho **đường dẫn thực sự được sử dụng**.
+In the context of **Files and paths** within the *Injection Prevention* module, the characteristic risk is that an application checks a filename or path under **one interpretation**, while an underlying API sees a **shorter string** truncated at NUL. If the system fails to catch this divergence, checks on file suffixes, root directories, or resource types may no longer apply to the **actual path used**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Giá trị logic ở một tầng:   "report.txt" + NUL + ".png"
-Tầng kiểm tra hậu tố:      nhìn thấy ...".png" ở cuối chuỗi
-API C dùng char*:          có thể chỉ đọc "report.txt"
+Logical value at one layer:   "report.txt" + NUL + ".png"
+Suffix validation layer:      sees ...".png" at end of string
+C API taking char*:           may read only "report.txt"
 ```
 
-Đây là **mô hình rủi ro lịch sử tại ranh giới API**. Nhiều runtime và thư viện file hiện đại **từ chối** path chứa NUL trước khi gọi filesystem. Vì vậy không được suy rằng một chuỗi có `%00` sẽ tự vượt kiểm tra trong Python, Node.js, Java, Go hay mọi hệ điều hành đang dùng. Muốn đánh giá lỗ hổng, phải xác định **chuỗi cuối cùng đi qua API nào**, **cách giải mã** và **hành vi thực của phiên bản đang chạy**.
+This is a **historical risk model at API boundaries**. Many modern runtimes and file libraries **reject** paths containing NUL before calling the filesystem. Therefore, never assume a string containing `%00` automatically bypasses checks in Python, Node.js, Java, Go, or every operating system in use. To assess vulnerability, determine **which exact string reaches which API**, **how decoding occurs**, and **the actual behavior of the running version**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **NUL byte thực**, ký tự `\0` trong source code, chuỗi văn bản `\0` và biểu diễn URL `%00`.
-2. Giải thích vì sao API nhận `char*` kiểu C có thể cắt chuỗi tại NUL, trong khi chuỗi của ngôn ngữ cấp cao có thể giữ NUL như một ký tự.
-3. Nhận diện đường dữ liệu từ HTTP/JSON/upload/DB/queue đến **path check** và **filesystem sink**.
-4. Phân biệt **null-byte injection**, **path traversal**, **extension validation bypass**, **file inclusion** và **symlink race**.
-5. Thiết kế hệ thống file dựa trên **file ID**, root directory, allowlist, kiểm tra quyền và API filesystem an toàn.
-6. Viết negative tests cho NUL và các dạng encoding khác nhau, đồng thời tránh khẳng định một runtime có lỗ hổng khi chưa xác minh hành vi.
+1. Distinguish an **actual NUL byte**, `\0` character escapes in source code, literal text `\0`, and URL representation `%00`.
+2. Explain why C-style APIs taking `char*` can truncate strings at NUL, whereas high-level language strings can hold NUL as a character.
+3. Trace data flows from HTTP/JSON/upload/DB/queues to **path checks** and **filesystem sinks**.
+4. Distinguish **null-byte injection**, **path traversal**, **extension validation bypass**, **file inclusion**, and **symlink races**.
+5. Design file systems built on **file IDs**, root directories, allowlists, permission checks, and safe filesystem APIs.
+6. Write negative tests for NUL and encoding variants while avoiding claims that a runtime is vulnerable without verifying behavior.
 
-## 2. Byte NUL, ký tự Unicode và ba cách biểu diễn dễ nhầm
+## 2. NUL byte, Unicode character, and three easily confused representations
 
-Một giá trị chứa NUL có thể đến hệ thống theo nhiều hình thức. Cần tách **biểu diễn dữ liệu trên đường truyền** khỏi **giá trị sau khi parser giải mã**.
+A value containing NUL can enter a system in many forms. Separate **wire data representation** from the **value after parser decoding**.
 
-| Biểu diễn | Nghĩa trong đúng ngữ cảnh | Có phải NUL thực không? |
+| Representation | Meaning in proper context | Is it an actual NUL? |
 | --- | --- | --- |
-| Byte `0x00` | Một byte bằng 0 | Có |
-| Unicode `U+0000` | Code point null character; trong UTF-8 mã hóa thành `00` | Có, khi encode UTF-8 |
-| C string literal `"a\0b"` | Byte `a`, NUL, byte `b`, rồi terminator do literal thêm | Có NUL ở giữa |
-| JavaScript `"a\u0000b"` | Chuỗi JS chứa một ký tự U+0000 giữa `a` và `b` | Có |
-| Python `"a\x00b"` | Chuỗi Python chứa U+0000 | Có |
-| Văn bản `a\\0b` | Các ký tự `a`, `\`, `0`, `b` nếu được escape để biểu thị nguyên văn | Không |
-| URL encoded `%00` | Ba ký tự ASCII trong URL thô, có thể được URL parser decode thành NUL | **Chưa**, phụ thuộc parser |
-| Double-encoded `%2500` | Chuỗi có thể decode một lần thành `%00` | Không tự có NUL; phụ thuộc các bước decode |
-| JSON source `"a\u0000b"` | JSON escape trong chuỗi được parser đọc thành U+0000 | Có **sau JSON parse** |
+| Byte `0x00` | A zero-valued byte | Yes |
+| Unicode `U+0000` | Null character code point; encodes to `00` in UTF-8 | Yes, when UTF-8 encoded |
+| C string literal `"a\0b"` | Byte `a`, NUL, byte `b`, plus literal-added terminator | Contains embedded NUL |
+| JavaScript `"a\u0000b"` | JS string containing one U+0000 character between `a` and `b` | Yes |
+| Python `"a\x00b"` | Python string containing U+0000 | Yes |
+| Literal text `a\\0b` | Characters `a`, `\`, `0`, `b` when escaped to represent literal text | No |
+| URL-encoded `%00` | Three ASCII characters in raw URL; URL parser may decode to NUL | **Not yet**, depends on parser |
+| Double-encoded `%2500` | String that may decode once into `%00` | Does not directly contain NUL; depends on decode steps |
+| JSON source `"a\u0000b"` | JSON string escape read by parser as U+0000 | Yes **after JSON parse** |
 
-Một HTTP server thường parse URL, query hoặc form data trước khi application nhận field. Ví dụ raw query chứa `%00` có thể trở thành một string chứa U+0000 trong đối tượng request. Nhưng trong một đường đi khác, `%00` có thể vẫn là **ba ký tự literal**. Không kiểm tra bằng mắt trên raw URL rồi đoán dữ liệu tới filesystem trông thế nào.
+An HTTP server usually parses URLs, queries, or form data before the application receives fields. For instance, a raw query containing `%00` can become a string holding U+0000 inside the request object. In another path, however, `%00` might remain **three literal characters**. Never eyeball a raw URL and guess what the data looks like when it reaches the filesystem.
 
-### Mã nguồn và runtime khác với terminal hiển thị
+### Source code and runtime differ from terminal display
 
 ```python
 value = "A\x00B"
@@ -56,19 +56,19 @@ assert len(literal) == 6
 assert value[1] == "\x00"
 assert "\x00" not in literal
 
-# repr minh họa một chuỗi chứa NUL mà không in raw control byte.
+# repr shows a string containing NUL without printing raw control bytes.
 print(repr(value))
 ```
 
-Một chuỗi có NUL **không đương nhiên kết thúc** trong mọi ngôn ngữ. `len(value)` ở Python vẫn là 3; JavaScript cũng có thể giữ U+0000 như một code unit. Vấn đề chỉ phát sinh khi **tầng nào đó** áp ngữ nghĩa kết thúc chuỗi tại NUL, cấm NUL, hoặc chuyển đổi dữ liệu không nhất quán.
+A string containing NUL **does not automatically terminate** in all languages. `len(value)` in Python is still 3; JavaScript can likewise hold U+0000 as a code unit. Problems arise only when **some layer** applies NUL-termination semantics, forbids NUL, or transforms data inconsistently.
 
-### Không nhầm NUL với `null` hoặc giá trị rỗng
+### Do not confuse NUL with `null` or empty values
 
-`null` trong JSON hoặc `None` trong Python là giá trị biểu thị **không có đối tượng/không có giá trị**, không phải byte `0x00`. Chuỗi rỗng `""` có chiều dài bằng 0. Chuỗi `"\x00"` có chiều dài 1 và chứa NUL. Chúng cần **schema validation khác nhau**.
+`null` in JSON or `None` in Python represents **no object/no value**, not byte `0x00`. An empty string `""` has length 0. The string `"\x00"` has length 1 and contains NUL. They require **different schema validation**.
 
-## 3. C-string và string có độ dài tường minh: nguồn gốc vấn đề
+## 3. C-strings vs. explicit-length strings: origin of the problem
 
-Trong C, nhiều hàm như `strlen` và các API nhận `const char *` xác định phần văn bản bằng cách tìm NUL đầu tiên. Ví dụ:
+In C, many functions such as `strlen` and APIs accepting `const char *` find the end of text by scanning for the first NUL. Example:
 
 ```c
 #include <stdio.h>
@@ -78,124 +78,124 @@ int main(void) {
     const char bytes[] = {'r','e','p','o','r','t','.','t','x','t','\0',
                           '.','p','n','g','\0'};
 
-    /* Kích thước array gồm cả NUL và phần sau NUL. */
+    /* Array size includes NUL and bytes after NUL. */
     printf("array bytes = %zu\n", sizeof(bytes));
 
-    /* strlen chỉ đếm byte tới NUL đầu tiên. */
+    /* strlen counts bytes only up to the first NUL. */
     printf("C-string length = %zu\n", strlen(bytes));
     return 0;
 }
 ```
 
-Ở ví dụ này, **vùng nhớ** có nhiều byte sau NUL, nhưng `strlen(bytes)` chỉ thấy phần trước NUL. Nếu một hệ thống kiểm tra hậu tố trong chuỗi có độ dài tường minh rồi truyền con trỏ đó cho một API dùng NUL termination, **hai tầng không còn xử lý cùng một path**.
+In this example, the **memory region** contains bytes after NUL, yet `strlen(bytes)` sees only the portion before NUL. If a system validates a suffix on an explicit-length string and then passes that pointer to a NUL-terminated API, **two layers are no longer operating on the same path**.
 
-Đây là một dạng **parser/representation mismatch**, không phải lỗi tràn bộ đệm. Dữ liệu sau NUL có thể hoàn toàn nằm trong bộ nhớ hợp lệ mà vẫn không nằm trong phần tên file mà API C diễn giải.
+This is a **parser/representation mismatch**, not a buffer overflow. Data after NUL can sit entirely inside valid memory and still lie outside the filename interpreted by the C API.
 
-### Boundary quan trọng: FFI/native library
+### Critical boundary: FFI/native libraries
 
-Một ứng dụng viết bằng Python, JavaScript, Java hoặc ngôn ngữ có kiểu string khác `char*` đôi khi gọi native library qua **FFI, C extension, JNI, addon hoặc một thư viện legacy**. Tại đó, dữ liệu phải được chuyển thành buffer/chuỗi theo contract. Lỗi thường là:
+An application written in Python, JavaScript, Java, or another language with non-`char*` strings sometimes invokes native libraries via **FFI, C extensions, JNI, addons, or legacy libraries**. There, data must be converted into buffers/strings per contract. Common errors:
 
-- Tầng high-level **cho phép** chứa U+0000.
-- Tầng validate đọc toàn bộ chuỗi high-level.
-- Tầng native lại nhận chuỗi NUL-terminated hoặc tự dùng `strlen`.
-- Chỉ một phần path hoặc tên file được sử dụng sau khi chuyển kiểu.
+- The high-level layer **allows** U+0000.
+- The validation layer inspects the entire high-level string.
+- The native layer expects a NUL-terminated string or calls `strlen`.
+- Only part of the path or filename gets used after type conversion.
 
-Một FFI tốt cần **kiểm tra NUL trước khi chuyển đổi**, hoặc thiết kế API nhận **con trỏ và chiều dài** có hợp đồng rõ ràng. Với filesystem path, thường nên **từ chối NUL hoàn toàn**, thay vì biến nó thành một phần của tên.
+A sound FFI checks for **NUL before conversion**, or designs APIs taking **pointer plus explicit length** under a clear contract. For filesystem paths, it is usually best to **reject NUL outright** rather than making it part of a name.
 
-## 4. Null-byte injection trong đường dẫn xảy ra khi nào?
+## 4. When does null-byte injection in paths occur?
 
-Một ứng dụng có thể thực hiện:
+An application might perform:
 
-1. Nhận một chuỗi tên tài liệu từ user.
-2. Kiểm tra đuôi file hoặc loại tài nguyên trên chuỗi ấy.
-3. Ghép thư mục gốc, thêm hậu tố do code chọn, hoặc tạo URL/file path.
-4. Gọi thư viện mở file, đọc template, nạp ảnh hoặc xử lý upload.
+1. Receive a document name string from the user.
+2. Check the file extension or resource type on that string.
+3. Join onto a root directory, append a code-chosen suffix, or build a URL/file path.
+4. Call a library to open a file, read a template, load an image, or process an upload.
 
-Nếu ở bước 4, một thành phần **nhìn thấy một path khác** do NUL, bước 2 có thể không bảo vệ đúng đối tượng.
+If at step 4 a component **sees a different path** due to NUL, step 2 may fail to protect the actual target object.
 
 ```mermaid
 flowchart TD
     A["User / HTTP / DB / upload metadata"] --> B["Parse / decode"]
-    B --> C["String cấp cao có thể chứa U+0000"]
-    C --> D["Kiểm tra hậu tố / tên file"]
-    D --> E{"Bàn giao cho native/filesystem"}
-    E -->|"API từ chối NUL"| F["Reject: không mở file"]
-    E -->|"API dùng NUL-terminated string"| G["Nguy cơ chỉ sử dụng prefix trước NUL"]
-    G --> H["Sai đối tượng / sai extension / bypass logic"]
-    C --> I["Thiết kế phòng vệ: reject NUL + path policy"]
-    I --> J["Authorize file ID trước I/O"]
+    B --> C["High-level string may contain U+0000"]
+    C --> D["Validate suffix / filename"]
+    D --> E{"Hand off to native/filesystem"}
+    E -->|"API rejects NUL"| F["Reject: file not opened"]
+    E -->|"API uses NUL-terminated string"| G["Risk of using only prefix before NUL"]
+    G --> H["Wrong object / wrong extension / logic bypass"]
+    C --> I["Defensive design: reject NUL + path policy"]
+    I --> J["Authorize file ID before I/O"]
 ```
 
-**NUL không phải cú pháp path separator.** Nó không giống `/` hay `\` để đi lên thư mục; tác động điển hình là **cắt giá trị** tại một API hoặc làm parser xử lý sai. Null-byte injection có thể **kết hợp** với path traversal trong một luồng xử lý lỗi, nhưng phải phân tích từng điều kiện.
+**NUL is not path separator syntax.** Unlike `/` or `\`, it does not climb directories; its typical effect is **truncating a value** at an API or confusing a parser. Null-byte injection can **combine** with path traversal in a flawed pipeline, yet each condition must be analyzed individually.
 
-### Điều kiện để nghi ngờ có lỗ hổng thực sự
+### Conditions to suspect a real vulnerability
 
-- Input chứa NUL thực **đi tới được** điểm xử lý path không?
-- Validation chạy **trước hay sau** URL/JSON/form decoding?
-- Tầng validate và tầng mở file có dùng **cùng chuỗi** và cùng representation không?
-- API filesystem/native library **reject** NUL, hay cắt chuỗi tại NUL?
-- Trước khi đọc/ghi, hệ thống có kiểm tra **authorization trên file thực** không?
-- Người gọi có kiểm soát filename/path/extension, hay chỉ được gửi **file ID** mà server map?
+- Does input containing actual NUL **reach** the path-handling point?
+- Does validation run **before or after** URL/JSON/form decoding?
+- Do the validation layer and file-opening layer operate on **the same string** and representation?
+- Does the filesystem/native API **reject** NUL, or truncate at NUL?
+- Before reading/writing, does the system check **authorization on the actual file**?
+- Does the caller control filename/path/extension, or only send a **file ID** mapped by the server?
 
-Nếu filesystem API từ chối giá trị có NUL và không có side effect, **không có bằng chứng về path truncation bypass** ở đường đó. Tuy nhiên việc ứng dụng từ chối sai dữ liệu vẫn nên có error handling nhất quán.
+If the filesystem API rejects values with NUL with no side effects, there is **no evidence of path truncation bypass** on that path. Still, rejecting invalid data should produce consistent error handling.
 
-## 5. Extension check bypass và cái bẫy “đã thêm đuôi cố định”
+## 5. Extension check bypass and the "appended fixed suffix" trap
 
-Đặt giả định một hệ thống cũ chỉ xử lý ảnh với phần mở rộng `.png`. Một đoạn logic có thể kiểm tra phần cuối của **chuỗi có độ dài tường minh**, còn API native mở file lại chỉ nhìn thấy prefix tới NUL:
+Suppose a legacy system processes only images with `.png` extensions. Logic might check the end of an **explicit-length string**, while a native open API sees only the prefix up to NUL:
 
 ```text
-Giá trị logic:      "notes.txt" + NUL + ".png"
-Check ở tầng A:    kết thúc bằng ".png" → cho phép
-C-string ở tầng B: "notes.txt" → đối tượng khác mong đợi
+Logical value:      "notes.txt" + NUL + ".png"
+Check at layer A:   ends with ".png" → allowed
+C-string at layer B: "notes.txt" → different object than expected
 ```
 
-Ví dụ minh họa **tình huống sai khác biểu diễn** trong một đường legacy; nó không chứng minh những hàm hiện đại như `open()` hay `fs.open()` sẽ chấp nhận giá trị đó.
+This illustrates a **representation mismatch** in a legacy code path; it does not prove modern functions like `open()` or `fs.open()` accept such values.
 
-### Vì sao chỉ kiểm tra extension không đủ?
+### Why extension checks alone are insufficient
 
-Ngay cả **khi không có NUL**, `file.name.endsWith(".png")` không bảo đảm:
+Even **without NUL**, `file.name.endsWith(".png")` does not guarantee:
 
-- File có đúng **định dạng ảnh** hay không.
-- File thuộc **thư mục và tenant** được cho phép hay không.
-- Content-Type từ client phản ánh nội dung thật hay không.
-- Filename không có path separator, Unicode ambiguity hoặc các ký tự đặc biệt theo filesystem.
-- File không phải symlink hoặc không bị thay thế giữa kiểm tra và mở.
-- Nội dung ảnh không khai thác lỗi của decoder hoặc plugin xử lý.
+- That the file is actually a valid **image format**.
+- That the file belongs to the permitted **directory and tenant**.
+- That the client-supplied `Content-Type` reflects real content.
+- That the filename lacks path separators, Unicode ambiguities, or filesystem-special characters.
+- That the file is not a symlink or swapped between check and open.
+- That the image contents do not exploit decoder or plugin vulnerabilities.
 
-Vì vậy, **phòng vệ null byte cần nằm trong thiết kế file access rộng hơn**: file ID thay filename tùy ý, xác thực quyền, kiểm tra định dạng và dùng API path/file-system có chính sách rõ ràng.
+Therefore, **null-byte defense must sit inside a broader file-access design**: file IDs instead of arbitrary filenames, permission verification, format inspection, and path/filesystem APIs with explicit policies.
 
-## 6. Phân biệt null byte, path traversal, file inclusion và symlink
+## 6. Distinguishing null byte, path traversal, file inclusion, and symlinks
 
-| Vấn đề | Cơ chế | Dấu hiệu cần điều tra | Phòng vệ cốt lõi |
+| Issue | Mechanism | Sign to investigate | Core defense |
 | --- | --- | --- | --- |
-| **Null-byte injection** | NUL khiến hai tầng hiểu độ dài/path khác nhau | U+0000 tới native/legacy API hoặc parser | Reject NUL tại boundary, dùng API có contract rõ |
-| **Path traversal** | `..`, separator hoặc canonicalization cho đi ra ngoài root | Input tạo đường dẫn không thuộc thư mục được phép | Server-side ID, canonical path/dirfd policy, authorization |
-| **Local File Inclusion (LFI)** | Input quyết định file được nạp/đọc như tài nguyên cục bộ | Template/include/open file từ raw input | Allowlist tài nguyên hoặc ID map |
-| **Remote File Inclusion (RFI)** | Một cơ chế include/fetch cho nguồn ở ngoài boundary | URL từ user tới interpreter hoặc loader | Tắt remote inclusion khi không cần, allowlist và network policy |
-| **Symlink escape / TOCTOU** | Link hoặc đối tượng file đổi giữa bước check và use | Resolve trước, mở sau bằng path dễ bị thay | Handle-based/dirfd-relative operations, least privilege |
-| **Extension/type confusion** | Tên/đuôi không phản ánh nội dung hoặc handler thật | Chỉ tin `.jpg`/`.png`/MIME client | Validate nội dung bằng parser phù hợp và serving policy |
-| **Command/argument injection** | Filename/path bị đưa vào shell/CLI parser | Ghép command string, leading dash, flags | Fixed executable + argv, allowlist options, delimiter nếu hỗ trợ |
+| **Null-byte injection** | NUL causes two layers to see different lengths/paths | U+0000 reaching native/legacy API or parser | Reject NUL at boundary, use APIs with clear contracts |
+| **Path traversal** | `..`, separators, or canonicalization escape root | Input creates path outside allowed directory | Server-side ID, canonical path/`dirfd` policy, authorization |
+| **Local File Inclusion (LFI)** | Input selects local file loaded/read as resource | Template/include/open from raw input | Resource allowlist or ID map |
+| **Remote File Inclusion (RFI)** | Include/fetch mechanism reaches external source | User URL passed to interpreter or loader | Disable remote inclusion if unneeded, allowlists and network policy |
+| **Symlink escape / TOCTOU** | Link or file object changes between check and use | Resolve first, reopen later via mutable path | Handle-based/`dirfd`-relative operations, least privilege |
+| **Extension/type confusion** | Name/suffix does not reflect content or handler | Trusting `.jpg`/`.png`/client MIME alone | Validate content with proper parser and serving policy |
+| **Command/argument injection** | Filename/path enters shell/CLI parser | Command string concatenation, leading dash, flags | Fixed executable + argv, option allowlist, delimiter if supported |
 
-Một request có thể chứa đồng thời `..` và NUL. Nhưng **NUL không tự làm `..` có quyền vượt root**. Cần biết parser nào xử lý `..`, thành phần nào reject NUL và có thực sự mở được file ngoài policy hay không.
+A single request can carry both `..` and NUL. Yet **NUL does not grant `..` permission to escape root**. Determine which parser evaluates `..`, which component rejects NUL, and whether an out-of-policy file is actually opened.
 
-### NUL cũng không phải byte trống “bị bỏ qua”
+### NUL is also not an "ignored" empty byte
 
-Trong nhiều đường I/O, NUL khiến API trả lỗi. Trường hợp này thường **an toàn hơn** việc tự xóa ký tự rồi tiếp tục. Không nên ngầm thay `NUL` bằng chuỗi rỗng vì điều đó có thể biến một input đáng lẽ bị reject thành tên file khác có ý nghĩa.
+In many I/O paths, NUL causes the API to return an error. That behavior is usually **safer** than silently stripping the character and continuing. Never silently replace `NUL` with an empty string, as doing so can turn an input meant to be rejected into another meaningful filename.
 
-## 7. URL decoding, JSON parser và ranh giới biến đổi dữ liệu
+## 7. URL decoding, JSON parsers, and data transformation boundaries
 
-Input đi qua HTTP có thể tồn tại ở nhiều hình thức:
+Input traveling over HTTP can exist in multiple forms:
 
 ```text
 Raw URL:     /download?name=report%00.png
-Query parse: name chứa U+0000, nếu parser percent-decode %00
-Application: validate name như một string
-Filesystem:  phải reject NUL; không được dùng một path khác
+Query parse: name contains U+0000 if parser percent-decodes %00
+Application: validates name as a string
+Filesystem:  must reject NUL; never use an altered path
 ```
 
-Không được dùng chính chuỗi `"%00"` để kết luận rằng filesystem sẽ nhìn thấy byte 0. URL parser có thể decode nó thành U+0000, giữ nguyên ký tự hoặc từ chối request tùy giao thức, thành phần trung gian và API.
+Never cite the literal string `"%00"` alone to conclude the filesystem sees a 0 byte. A URL parser may decode it to U+0000, leave it literal, or reject the request depending on protocol, intermediaries, and APIs.
 
-### Ví dụ JavaScript với URLSearchParams
+### JavaScript example with URLSearchParams
 
 ```js
 const params = new URLSearchParams("name=report%00.png");
@@ -206,34 +206,34 @@ console.assert(value.includes("\u0000"));
 console.assert(value.length === 11);
 ```
 
-Trong ví dụ, `report` có 6 ký tự, NUL có 1 ký tự và `.png` có 4 ký tự: tổng cộng 11 ký tự. Đây là ví dụ về **giải mã query**, không phải ví dụ về filesystem thực thi path chứa NUL.
+Here, `report` has 6 characters, NUL has 1, and `.png` has 4: 11 characters total. This demonstrates **query decoding**, not a filesystem executing a NUL-containing path.
 
-### JSON không cho control characters dạng raw trong string
+### JSON forbids raw control characters in strings
 
-Một JSON string muốn biểu diễn NUL thường phải dùng escape sequence `\u0000`:
+A JSON string representing NUL must typically use the `\u0000` escape sequence:
 
 ```js
 const decoded = JSON.parse('"report\\u0000.png"');
 console.assert(decoded.includes("\u0000"));
 
-// Không dùng chuỗi này trực tiếp làm tên file từ request.
+// Never use this string directly as a request filename.
 ```
 
-Trong JSON text, các control characters như U+0000 phải được escape đúng chuẩn. Parser có thể **tạo một string chứa NUL** khi decode escape. Validation phải chạy trên **giá trị đã parse** mà ứng dụng sẽ thực sự dùng, không chỉ raw JSON bytes hoặc raw URL text.
+In JSON text, control characters like U+0000 must be properly escaped. Parsers can **produce a string containing NUL** when decoding escapes. Validation must run on the **parsed value** the application actually consumes, not merely raw JSON bytes or raw URL text.
 
-### Double decoding và parser mismatch
+### Double decoding and parser mismatches
 
 ```text
-%2500  --decode một lần-->  %00  --decode thêm lần nữa-->  NUL
+%2500  --decode once-->  %00  --decode again-->  NUL
 ```
 
-Nếu gateway validate trước, nhưng worker/library tiếp tục decode theo ngữ nghĩa khác, **giá trị sau validation có thể không còn như cũ**. Không nên tự lặp `decodeURIComponent` cho đến khi chuỗi “không đổi nữa”: đó là cách làm có thể tạo khác biệt nguy hiểm.
+If a gateway validates first, yet a worker/library decodes again under different semantics, **the value after validation may no longer match**. Never loop `decodeURIComponent` until the string "stops changing": that practice can introduce dangerous discrepancies.
 
-**Quy trình an toàn**: quy định lớp nào có quyền decode, canonicalization nào cần thiết; validate **giá trị cuối dùng ở sink**; không decode lại khi truyền qua queue/FFI. Nếu việc decode phát hiện control characters ngoài contract, **reject**.
+**Safe workflow:** designate which layer is authorized to decode and what canonicalization is needed; validate the **final value used at the sink**; never re-decode across queues/FFI. If decoding uncovers out-of-contract control characters, **reject**.
 
-## 8. Python: chuỗi có NUL và API filesystem
+## 8. Python: strings with NUL and filesystem APIs
 
-Python `str` giữ được U+0000 như một ký tự:
+Python `str` can store U+0000 as a character:
 
 ```python
 name = "report\x00.png"
@@ -241,11 +241,11 @@ assert len(name) == 11
 assert "\x00" in name
 ```
 
-Nhưng các hàm mở đường dẫn file trên Python hiện đại, như `open` và nhiều lời gọi `os`/`pathlib` đi xuống filesystem, **không coi NUL là một ký tự tên file hợp lệ**. Khi đưa path chứa NUL đến API mở file, chúng thường **từ chối bằng lỗi**, thay vì im lặng cắt chuỗi thành `report`.
+However, modern Python file-opening functions such as `open` and many `os`/`pathlib` calls reaching the filesystem **do not treat NUL as a valid filename character**. When given a path containing NUL, they typically **fail with an error** instead of silently truncating to `report`.
 
-Vì hành vi báo lỗi cụ thể có thể phụ thuộc hàm và phiên bản, không xây phòng vệ dựa trên việc bắt **một chuỗi thông báo lỗi**. Kiểm tra input trước I/O để trả lỗi nghiệp vụ ổn định.
+Because exact exception details can vary by function and version, never build defenses by catching **a specific error message string**. Validate input prior to I/O to return stable business errors.
 
-### Ví dụ kiểm tra ID trước khi tạo path
+### Example validating IDs before path construction
 
 ```python
 import re
@@ -259,7 +259,7 @@ def storage_path(file_id: object, storage_root: Path) -> Path:
     if FILE_ID.fullmatch(file_id) is None:
         raise ValueError("INVALID_FILE_ID")
 
-    # Chỉ dùng ID đã hợp lệ; không ghép filename tùy ý từ client.
+    # Use validated ID only; never concatenate arbitrary client filenames.
     return storage_root / (file_id + ".bin")
 
 root = Path("/srv/app-private-files")
@@ -275,21 +275,21 @@ for invalid in ("a\x00b", "../secret", "a/b", "", None):
         raise AssertionError("INVALID_ID_WAS_ACCEPTED")
 ```
 
-Ví dụ này minh họa **server-owned storage naming** với ID có grammar hẹp. Nó **chưa** hiện thực authentication, authorization, symlink-safe file open hay quota. `storage_root` phải là cấu hình trusted; không lấy thư mục gốc từ client. Đặc biệt, việc kiểm tra ID không thay quyền của người gọi trên **object/file tương ứng**.
+This illustrates **server-owned storage naming** with a narrow ID grammar. It does **not** yet implement authentication, authorization, symlink-safe file open, or quotas. `storage_root` must be trusted configuration; never accept roots from clients. In particular, ID validation does not replace caller permissions on the **underlying object/file**.
 
-### Không dùng `strip("\x00")` để “sửa” path
+### Never use `strip("\x00")` to "fix" paths
 
 ```python
-# ANTI-PATTERN: biến dữ liệu không hợp lệ thành path khác.
+# ANTI-PATTERN: turns invalid input into another path.
 def unsafe_normalize(user_path: str) -> str:
     return user_path.replace("\x00", "")
 ```
 
-Việc xóa NUL có thể **đổi danh tính tài nguyên**: một path đáng lẽ bị reject trở thành path mới mà người gọi không chủ định/không được phép. Nếu API file không cho NUL, hãy **reject input và không mở file**, không “làm sạch” bằng phép loại ký tự.
+Deleting NUL can **alter resource identity**: a path that should be rejected becomes a different path the caller did not intend or lacks permission for. If a file API forbids NUL, **reject the input and do not open the file**, rather than "sanitizing" by stripping characters.
 
-## 9. Node.js: JS string cho NUL nhưng fs path không nên cho
+## 9. Node.js: JS strings allow NUL, fs paths should not
 
-JavaScript có thể biểu diễn U+0000 trong string:
+JavaScript can represent U+0000 in strings:
 
 ```js
 const name = "photo\u0000.png";
@@ -297,9 +297,9 @@ console.assert(name.length === 10);
 console.assert(name.includes("\0"));
 ```
 
-Các phương thức file của Node.js hiện đại như `fs.open`/`fs.readFile` kiểm tra path arguments và **từ chối path chứa NUL**. Tuy nhiên, các hàm **biến đổi đường dẫn** như `path.join` hoặc `path.normalize` chủ yếu xử lý **chuỗi path**, không nên coi chúng là security validators có nhiệm vụ phát hiện mọi đầu vào không hợp lệ.
+Modern Node.js file methods like `fs.open`/`fs.readFile` inspect path arguments and **reject paths containing NUL**. However, **path manipulation** helpers like `path.join` or `path.normalize` primarily process **path strings** and must not be treated as security validators responsible for catching all invalid inputs.
 
-### Ví dụ Express/Node: chỉ nhận file ID, không nhận raw path
+### Express/Node example: accept file ID only, never raw path
 
 ```ts
 import path from "node:path";
@@ -324,9 +324,9 @@ async function openStoredFile(rawId: unknown) {
 }
 ```
 
-Ví dụ trên định nghĩa **path từ server configuration và ID**, không lấy `req.query.path` làm pathname. Trong ứng dụng thật, trước khi gọi `openStoredFile` phải **xác minh người dùng có quyền trên file ID**; sau khi mở, đóng file handle đúng vòng đời. Nếu thư mục storage hoặc symlink có thể bị attacker thay đổi, cần giải pháp filesystem an toàn hơn (phần sau), không dựa riêng vào tên file đã hợp lệ.
+This builds the **path from server configuration and an ID**, never reading `req.query.path` as a pathname. In production, before calling `openStoredFile`, **verify user permissions on the file ID**, and close the file handle properly afterward. If storage directories or symlinks can be altered by attackers, stronger filesystem controls (covered later) are required rather than relying on a valid filename alone.
 
-### Kiểm tra NUL trước khi phát sinh side effect
+### Check NUL before causing side effects
 
 ```js
 function assertNoNul(value) {
@@ -337,14 +337,14 @@ function assertNoNul(value) {
 }
 
 console.assert(assertNoNul("report.txt") === "report.txt");
-// Với input có NUL, hàm sẽ ném lỗi trước khi tạo file.
+// For input with NUL, throws before creating any file.
 ```
 
-Đây là một **hàng rào cú pháp tối thiểu**. Nếu sản phẩm chỉ cần ID, hãy dùng allowlist ID và bỏ qua chức năng nhận raw path hoàn toàn. **Không suy** rằng chỉ kiểm tra NUL đủ ngăn `..`, absolute path, symlink escape hoặc lỗi quyền.
+This is a **minimal syntax guardrail**. If the product only needs IDs, use an ID allowlist and remove raw path acceptance altogether. **Never infer** that checking NUL alone stops `..`, absolute paths, symlink escapes, or authorization flaws.
 
-## 10. Java: Path API, NUL và exception
+## 10. Java: Path API, NUL, and exceptions
 
-Java `String` có thể chứa ký tự `\u0000`, nhưng `java.nio.file.Path` của các filesystem providers phổ biến **không chấp nhận** NUL như ký tự đường dẫn. Một lệnh tạo `Path` hoặc tương tác filesystem có thể báo `InvalidPathException` hoặc lỗi liên quan trước khi mở file.
+Java `String` can contain `\u0000`, yet `java.nio.file.Path` across common filesystem providers **forbids** NUL as a path character. Constructing a `Path` or interacting with the filesystem throws `InvalidPathException` or a related error before opening any file.
 
 ```java
 public final class PathInputPolicy {
@@ -363,15 +363,15 @@ public final class PathInputPolicy {
 }
 ```
 
-`String.matches` ở Java kiểm tra toàn chuỗi và mã `[0-9a-f]{32}` không cho NUL, dấu path separator hoặc `..`. Trong production, nếu hàm chạy nhiều, có thể compile `Pattern` một lần để giảm chi phí. **Root phải do ứng dụng cấu hình**, file ID phải được kiểm tra quyền và filesystem vẫn có thể chứa symlinks nếu attacker kiểm soát storage.
+`String.matches` in Java matches the entire string, and `[0-9a-f]{32}` excludes NUL, path separators, and `..`. In production, if called frequently, pre-compile a `Pattern` once to reduce overhead. **The root must be application-configured**, file IDs must be authorized, and filesystems can still contain symlinks if attackers control storage.
 
-### Không nhầm Java string với C string
+### Do not confuse Java Strings with C strings
 
-`String.length()` của Java không dừng tại ký tự `\u0000`; nhưng khi Java gọi JNI/native library, cần hiểu API chuyển đổi string sang `char*` và cơ chế NUL termination. **Không giả định Java ngăn được mọi lỗi từ thư viện native** chỉ nhờ việc Java String giữ nguyên độ dài.
+Java's `String.length()` does not stop at `\u0000`; however, when Java invokes JNI/native libraries, understand how the API converts strings to `char*` and handles NUL termination. **Never assume Java prevents all native-library bugs** merely because Java `String` preserves length.
 
-## 11. Go: path string và hệ điều hành
+## 11. Go: path strings and the operating system
 
-Go string có thể chứa NUL:
+Go strings can contain NUL:
 
 ```go
 package main
@@ -383,14 +383,14 @@ import (
 
 func main() {
     value := "report\x00.png"
-    fmt.Println(len(value))             // Có tính byte NUL ở giữa.
+    fmt.Println(len(value))             // Counts the embedded NUL byte.
     fmt.Println(strings.ContainsRune(value, '\x00'))
 }
 ```
 
-Nhưng các hàm `os.Open`/`os.OpenFile` dựa trên filesystem của hệ điều hành sẽ **không thể mở một filename chứa NUL**; thông thường lời gọi trả error. Các hàm xử lý path string như `filepath.Clean` không được xem là sanitizer cho untrusted paths.
+However, `os.Open`/`os.OpenFile` backed by the OS filesystem **cannot open a filename containing NUL**; the call typically returns an error. Path-string helpers like `filepath.Clean` must not be treated as sanitizers for untrusted paths.
 
-### Validate file ID trước I/O
+### Validate file ID before I/O
 
 ```go
 package storage
@@ -411,27 +411,27 @@ func StoredPath(trustedRoot, fileID string) (string, error) {
 }
 ```
 
-Với grammar chỉ gồm 32 ký tự hex ASCII, việc dùng `^...$` trên Go regexp tương ứng toàn chuỗi theo trường hợp này; nếu cần chính sách full match tổng quát, có thể kiểm tra span hoặc dùng anchors tuyệt đối do engine hỗ trợ. Code này **không** kiểm tra quyền, root ownership, race conditions hay loại file; nó chỉ minh họa **không đưa raw path tới filesystem**.
+For a grammar of exactly 32 ASCII hex digits, `^...$` in Go's `regexp` matches the full string in this case; for general full-match policies, verify spans or use engine-supported absolute anchors. This code does **not** check permissions, root ownership, race conditions, or file types; it simply illustrates **not passing raw paths to the filesystem**.
 
-### PHP và các framework khác
+### PHP and other frameworks
 
-Ở các runtime mới, một số hàm file của PHP và frameworks khác cũng từ chối path chứa NUL. **Hành vi lịch sử của các phiên bản cũ không được coi là hành vi hiện tại**. Khi gặp tài liệu hoặc thử nghiệm “%00 bypass”, hãy xác minh chính xác **ngôn ngữ, version, API và lớp native** thay vì sao chép kết luận cũ sang hệ thống đang chạy.
+In modern runtimes, file functions in PHP and other frameworks also reject paths containing NUL. **Historical behavior of older versions must not be assumed for current systems.** When encountering docs or tests referencing "`%00` bypass," verify the exact **language, version, API, and native layers** rather than copying old conclusions onto the running system.
 
-## 12. C/FFI: kiểm tra byte NUL trước khi bàn giao cho API
+## 12. C/FFI: check for NUL bytes before handing off to an API
 
-Nếu một API nhận buffer có **chiều dài tường minh**, hàm kiểm tra nên hoạt động trên đúng số byte đó. Ví dụ C:
+If an API receives a buffer with an **explicit length**, validation should inspect that exact byte count. C example:
 
 ```c
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 
-/* raw trỏ tới len byte hợp lệ; không giả định có NUL terminator. */
+/* raw points to len valid bytes; NUL terminator is not assumed. */
 bool path_bytes_are_acceptable(const char *raw, size_t len) {
     if (raw == NULL || len == 0 || len > 255) {
         return false;
     }
-    /* Reject NUL bên trong bất kỳ byte nào được nhận. */
+    /* Reject NUL anywhere within the received bytes. */
     if (memchr(raw, '\0', len) != NULL) {
         return false;
     }
@@ -439,89 +439,89 @@ bool path_bytes_are_acceptable(const char *raw, size_t len) {
 }
 ```
 
-`memchr(raw, '\0', len)` kiểm tra **đúng len bytes** thay vì dừng sớm như `strlen`. Điều này giúp phát hiện NUL trong input trước khi truyền cho API khác.
+`memchr(raw, '\0', len)` inspects **exactly `len` bytes** instead of stopping early like `strlen`. This detects NUL in the input before passing it to another API.
 
-**Đừng nhầm với một path validation hoàn chỉnh:** hàm trên chưa xét UTF-8 encoding, path separators, directory traversal, reserved filenames, symlinks hay authorization. Nếu caller muốn chuyển buffer thành C string, còn phải tạo buffer có **terminator ở cuối được cấp phát an toàn** và không được thay đổi length khi copy.
+**Do not mistake this for complete path validation:** this function does not address UTF-8 encoding, path separators, directory traversal, reserved filenames, symlinks, or authorization. If the caller converts the buffer to a C string, it must also allocate a **safely NUL-terminated** buffer and never alter length during copying.
 
-### Quy tắc khi thiết kế FFI boundary
+### Rules when designing FFI boundaries
 
-- Contract phải ghi rõ input là **buffer + length** hay **NUL-terminated string**.
-- Nếu không cho phép NUL trong tên file, reject tại boundary **trước** chuyển đổi.
-- Không dùng `strlen` để kiểm tra một buffer không chắc chắn đã NUL-terminated.
-- Không làm mất thông tin độ dài khi đưa từ chuỗi high-level xuống native.
-- Không tự xóa NUL để “cứ tiếp tục mở file”.
-- Xử lý lỗi native an toàn; không có fallback bỏ qua validation.
+- Contracts must state clearly whether inputs are **buffer + length** or **NUL-terminated strings**.
+- If NUL is forbidden in filenames, reject at the boundary **before** conversion.
+- Never use `strlen` to inspect a buffer not guaranteed to be NUL-terminated.
+- Never discard length metadata when passing high-level strings down to native code.
+- Never silently strip NUL just to "go ahead and open the file."
+- Handle native errors safely; never fall back to bypassing validation.
 
-Ở những boundary này, **sự nhất quán giữa validation và use** quan trọng hơn một danh sách payload cụ thể.
+At these boundaries, **consistency between validation and use** matters more than any specific payload list.
 
-## 13. Thiết kế ưu tiên: file ID thay vì đường dẫn do user tự chọn
+## 13. Preferred design: file IDs instead of user-chosen paths
 
-Cách đơn giản nhất để giảm phụ thuộc vào mọi trường hợp NUL/path traversal là **không nhận một raw filesystem path từ client** nếu nghiệp vụ không cần.
+The simplest way to minimize exposure to all NUL/path traversal issues is **never accepting raw filesystem paths from clients** unless business needs require them.
 
-Thay vì:
+Instead of:
 
 ```http
 GET /api/download?path=reports/2026/summary.pdf
 ```
 
-hãy thiết kế:
+design:
 
 ```http
 GET /api/files/7d9e3c91d4a8417fa45c6b139bf1a027
 ```
 
-Backend quản lý **mapping**:
+The backend manages a **mapping**:
 
-| Thuộc tính | Ai quyết định? | Mục đích |
+| Field | Who decides it? | Purpose |
 | --- | --- | --- |
-| `fileId` | Server tạo hoặc xác minh UUID/opaque ID | Chọn record logic, không chọn pathname tùy ý |
-| `ownerId` / `tenantId` | Authentication và backend data model | Authorization |
-| `storageKey` | Storage service tạo, không từ raw filename | Vị trí lưu thực tế |
-| `originalFilename` | Metadata do client có thể cung cấp | Chỉ hiển thị/download theo policy |
-| `contentType` | Hệ thống kiểm tra qua parser/magic và policy | Cách phục vụ nội dung |
-| `size` / checksum | Server tính sau khi nhận file | Quota/integrity |
-| `status` | Backend workflow | Quét, phê duyệt, quarantine, xóa |
+| `fileId` | Server-generated or verified UUID/opaque ID | Selects logical record, not an arbitrary pathname |
+| `ownerId` / `tenantId` | Authentication and backend data model | Authorization |
+| `storageKey` | Storage service-generated, never from raw filename | Actual storage location |
+| `originalFilename` | Client-supplied metadata | Display/download only per policy |
+| `contentType` | System-inspected via parser/magic and policy | How content is served |
+| `size` / checksum | Server-computed upon receipt | Quota/integrity |
+| `status` | Backend workflow | Scan, approval, quarantine, deletion |
 
-Đường xử lý:
+Processing path:
 
 ```mermaid
 flowchart LR
-    A["Client gửi fileId"] --> B["Schema / ID validation"]
+    A["Client sends fileId"] --> B["Schema / ID validation"]
     B --> C["Authenticate + authorize object & tenant"]
-    C --> D["Tra metadata/storageKey do server sở hữu"]
-    D --> E["Mở handle qua storage policy"]
-    E --> F["Kiểm tra file type / content-disposition"]
-    F --> G["Stream kết quả có hạn mức"]
-    A -.-> X["Client không được gửi arbitrary pathname"]
+    C --> D["Look up server-owned metadata/storageKey"]
+    D --> E["Open handle via storage policy"]
+    E --> F["Check file type / content-disposition"]
+    F --> G["Stream result within quota"]
+    A -.-> X["Client forbidden from sending arbitrary pathname"]
 ```
 
-### Vì sao cách này ngăn nhiều lỗi cùng lúc?
+### Why does this prevent multiple bug classes at once?
 
-Một file ID được map từ database/storage có **không gian ký tự hẹp**, có thể không chứa NUL, `..` hoặc path separator. Điều quan trọng hơn: người gọi **không có quyền quyết định pathname** hoặc extension thực tế. Backend biết ID nào thuộc tenant nào, đường dẫn nào được phép và loại xử lý nào phù hợp.
+A file ID mapped from a database/storage has a **narrow character set**, excluding NUL, `..`, and path separators. More importantly, the caller **has no authority to pick pathnames** or actual extensions. The backend knows which ID belongs to which tenant, which paths are allowed, and which handler applies.
 
-Tuy nhiên, ID format **không thay authorization**. Một người dùng có thể biết file ID của người khác. Vì vậy kiểm tra quyền theo **principal + action + file record + tenant + trạng thái** trước khi trả nội dung; với delete/overwrite, xác minh tại thời điểm ghi để tránh TOCTOU nghiệp vụ.
+However, ID format **does not replace authorization**. A user may know someone else's file ID. Therefore, verify permissions on **principal + action + file record + tenant + state** before returning content; for delete/overwrite, re-verify at write time to prevent business-logic TOCTOU.
 
-### Storage key do server tạo và original filename là hai thứ khác nhau
+### Server-generated storage keys vs. original filenames
 
-Một file upload mang tên `invoice.pdf` nhưng server có thể lưu thành `<random-id>.bin` hoặc object key đã được kiểm soát. Tên gốc được lưu làm metadata để hiển thị, không tự trở thành path hoặc shell argument. Khi tạo header `Content-Disposition`, dùng helper encoder đúng chuẩn, không ghép raw tên gốc vào header string.
+An uploaded file might carry the name `invoice.pdf`, yet the server can save it as `<random-id>.bin` or a controlled object key. The original name is kept as display metadata and never becomes a path or shell argument. When building `Content-Disposition` headers, use a standard-compliant helper encoder rather than concatenating the raw original name into a header string.
 
-## 14. Nếu bắt buộc nhận filename: chính sách rõ ràng thay vì blacklist tùy ý
+## 14. If filenames must be accepted: explicit policy instead of arbitrary blacklists
 
-Một số chức năng cho phép người dùng chọn **tên file trong workspace** hoặc sửa tên tài liệu. Khi đó cần contract **cụ thể và có thể kiểm thử**:
+Some features allow users to pick a **filename inside a workspace** or rename a document. That requires a **concrete, testable contract**:
 
-1. Chỉ nhận **một tên file thành phần** (*basename*) hay cho phép **relative path có nhiều segment**?
-2. Có cho thư mục con, dấu chấm, khoảng trắng, dấu tiếng Việt, ký tự Unicode hoặc hidden files không?
-3. Có giới hạn byte length của tên file, tổng path length và số segment không?
-4. Có cấm tên `.`, `..`, empty basename, separator, NUL và control characters không?
-5. Trên Windows, có cần xét **reserved device names**, trailing dot/space, ADS với dấu hai chấm, UNC paths hoặc drive syntax không?
-6. Có normalize Unicode/case, xử lý collisions và áp filesystem-specific rules không?
-7. User có quyền tạo/xóa file trong thư mục được chọn không?
+1. Accept only a **single filename component** (*basename*), or allow **multi-segment relative paths**?
+2. Are subdirectories, dots, spaces, Vietnamese diacritics, Unicode characters, or hidden files allowed?
+3. Are byte-length limits enforced on filenames, total paths, and segment counts?
+4. Are `.`, `..`, empty basenames, separators, NUL, and control characters forbidden?
+5. On Windows, must **reserved device names**, trailing dots/spaces, colon ADS, UNC paths, or drive syntax be considered?
+6. Are Unicode/case normalization, collisions, and filesystem-specific rules handled?
+7. Does the user have permission to create/delete files in the target directory?
 
-### Đừng áp một regex filename toàn cầu
+### Never apply one global filename regex
 
-Một regex `^[A-Za-z0-9_.-]+$` có thể phù hợp cho **server-managed artifact IDs** nhưng sẽ từ chối nhiều tên file hợp lệ có dấu tiếng Việt hoặc ký tự khác. Ngược lại, `.*` có thể chấp nhận NUL/path separators nếu không kiểm soát riêng. Quy tắc phải xuất phát từ **sản phẩm và filesystem thực**, không chỉ danh sách “ký tự tấn công”.
+A regex like `^[A-Za-z0-9_.-]+$` may suit **server-managed artifact IDs** yet reject valid filenames with Vietnamese diacritics or other characters. Conversely, `.*` can accept NUL/path separators unless blocked separately. Rules must derive from **the actual product and filesystem**, not a generic "attack characters" list.
 
-### Ví dụ khi chỉ cho tên ASCII có cấu trúc hẹp
+### Example when only narrow structured ASCII names are permitted
 
 ```python
 import re
@@ -545,70 +545,70 @@ for invalid in ["a\x00b", "../etc", "report.pdf", "a/b", ""]:
         raise AssertionError("EXPECTED_REJECT")
 ```
 
-Ví dụ chỉ phù hợp cho **một export basename do sản phẩm chọn không cho dấu chấm/Unicode**. Đừng sao chép nó cho `originalFilename` của tài liệu đa ngôn ngữ hoặc cho tên tệp hệ thống khác. Nếu cần `.pdf`, hãy **tự thêm hậu tố cố định ở server** sau khi kiểm tra basename.
+This fits only **a product-chosen export basename disallowing dots/Unicode**. Never copy it for multilingual document `originalFilename` values or arbitrary system filenames. If `.pdf` is needed, **append the fixed suffix server-side** after validating the basename.
 
-### Không “đổi tên cho hợp lệ” mà không xét va chạm
+### Never "rename into validity" without considering collisions
 
-Việc xóa tất cả dấu slash, NUL, dấu chấm hay thay Unicode bằng ký tự khác có thể làm **hai tên ban đầu trở thành cùng một tên**. Với dữ liệu nhạy cảm hoặc đa tenant, tránh overwrite theo tên sau biến đổi. Ưu tiên storage key ngẫu nhiên, kiểm tra collisions và quy tắc cập nhật đối tượng tại database.
+Stripping all slashes, NULs, dots, or replacing Unicode with other characters can cause **two distinct inputs to collapse into the same name**. For sensitive or multi-tenant data, avoid overwriting by transformed names. Prefer random storage keys, collision checks, and database object-update rules.
 
-## 15. Filesystem cho phép tên gì? POSIX và Windows khác nhau
+## 15. Which names do filesystems allow? POSIX and Windows differ
 
-Trên các filesystem Unix/POSIX thông dụng, tên của **một path component** không thể chứa **NUL** hoặc dấu separator `/`. Nhiều ký tự khác như dấu cách, newline hoặc dấu gạch chéo ngược có thể là ký tự tên file bình thường ở filesystem nhất định. Vì vậy không nên suy rằng “filesystem tự từ chối mọi control character”.
+On common Unix/POSIX filesystems, a **single path component** cannot contain **NUL** or the `/` separator. Many other characters such as spaces, newlines, or backslashes can be valid filename characters on a given filesystem. Therefore, never assume "the filesystem rejects all control characters."
 
-Trên Windows, các lớp Win32 và filesystem có quy tắc phức tạp hơn với slash/backslash, drive letters, UNC, reserved device names, ký tự đặc biệt, alternate data streams và trailing dot/space trong một số API. **NUL cũng không phải ký tự filename thông thường hợp lệ**. Một path validator được viết cho Linux **không tự tương thích Windows**.
+On Windows, Win32 layers and filesystems enforce more complex rules regarding slashes/backslashes, drive letters, UNC, reserved device names, special characters, alternate data streams, and trailing dots/spaces in some APIs. **NUL is likewise not a valid ordinary filename character.** A path validator written for Linux **is not automatically compatible with Windows**.
 
-| Thành phần | Tình huống cần xem xét |
+| Component | Scenarios to consider |
 | --- | --- |
-| POSIX `/` | Phân tách path components; một filename component không chứa `/` |
-| Windows `\` và `/` | Các API có thể dùng làm path separators |
-| `..` và `.` | Có nghĩa điều hướng path components, không phải “tên tùy ý” ở mọi nơi |
-| NUL | Không hợp lệ trong tên file thông thường; native C-string boundary quan trọng |
-| Windows drive/UNC | Có thể dẫn tới nơi ngoài root mong đợi nếu nhận raw path |
-| Symlinks/junctions | Đường dẫn logic có thể trỏ tới đối tượng thực ở nơi khác |
-| Case sensitivity | Có thể khác giữa hệ điều hành, mount, volume và cấu hình |
-| Unicode normalization | Có thể khác theo filesystem/ứng dụng |
+| POSIX `/` | Separates path components; a filename component contains no `/` |
+| Windows `\` and `/` | APIs may treat both as path separators |
+| `..` and `.` | Carry path navigation meaning, not "arbitrary names" everywhere |
+| NUL | Invalid in ordinary filenames; critical native C-string boundary |
+| Windows drive/UNC | Can target locations outside intended root if raw paths are accepted |
+| Symlinks/junctions | Logical paths can resolve to real objects elsewhere |
+| Case sensitivity | Varies across OS, mount, volume, and configuration |
+| Unicode normalization | May vary by filesystem/application |
 
-### Không lấy `basename()` làm bằng chứng path đã an toàn
+### Do not treat `basename()` as proof a path is safe
 
-`basename` hoặc `Path.getFileName` chỉ tách thành phần cuối theo cách hiểu path của **thư viện và nền tảng**. Nếu một đầu vào được parse như Linux path nhưng được dùng trên Windows, dấu backslash có thể mang ngữ nghĩa khác. Một component khác còn có thể decode hoặc normalize lần nữa.
+`basename` or `Path.getFileName` only extracts the final component according to the **library's and platform's** path model. If an input is parsed as a Linux path yet used on Windows, backslashes can take on different semantics. Another component might also decode or normalize again.
 
-Với file upload, chỉ dùng tên gốc để **hiển thị như dữ liệu**. Với file read/write, nên dùng ID và root trusted. Không dựa vào một hàm `basename` duy nhất để chứng minh không có directory traversal, NUL hoặc thay đổi file đích.
+For uploaded files, use original names strictly for **display as data**. For file read/write, use IDs and trusted roots. Never rely on a single `basename` call to prove absence of directory traversal, NUL, or altered file targets.
 
-## 16. Root confinement, canonical paths và giới hạn của phép kiểm tra chuỗi
+## 16. Root containment, canonical paths, and limits of string checks
 
-Nếu nghiệp vụ cần mở **relative paths** dưới một thư mục gốc, ứng dụng có thể thử:
+If business logic must open **relative paths** beneath a root directory, an application might attempt:
 
 ```python
-# Anti-pattern: kiểm tra bằng tiền tố chuỗi không đủ.
+# Anti-pattern: string prefix check is insufficient.
 if str(candidate_path).startswith(str(storage_root)):
     open(candidate_path, "rb")
 ```
 
-So sánh string prefix có thể nhầm `/srv/app/files` và `/srv/app/files-other`. Một kiểm tra dựa trên path components như `os.path.commonpath` hoặc `Path.relative_to` phù hợp hơn để đánh giá quan hệ path; nhưng **chúng cũng không tự giải quyết symlink hoặc race condition** nếu attacker có thể thay filesystem entries.
+String prefix matching can confuse `/srv/app/files` with `/srv/app/files-other`. A path-component check such as `os.path.commonpath` or `Path.relative_to` is more suitable for evaluating path relationships; however, **even these do not solve symlinks or race conditions** if attackers can alter filesystem entries.
 
-### Canonicalization phải nhất quán
+### Canonicalization must be consistent
 
-Một thiết kế có thể cần:
+A design may require:
 
-1. Parse/normalize relative path bằng thư viện của đúng hệ điều hành.
-2. Reject NUL, absolute paths ngoài contract, `..` nếu không cần, separators ngoài policy và tên không phù hợp.
-3. Resolve path dưới trusted root và xác định boundary ở dạng path components hoặc handle.
-4. **Không dùng string đã kiểm tra để mở một path khác sau các bước decode/normalize tiếp theo**.
-5. Hạn chế quyền ghi vào root và các thư mục cha, để attacker không thể thay symlink/entry trong lúc kiểm tra.
+1. Parse/normalize relative paths using the library for the exact target OS.
+2. Reject NUL, out-of-contract absolute paths, `..` if unneeded, out-of-policy separators, and invalid names.
+3. Resolve paths under a trusted root and verify boundaries using path components or handles.
+4. **Never use a validated string to open a different path after subsequent decode/normalize steps.**
+5. Restrict write access on root and parent directories so attackers cannot swap symlinks/entries during checks.
 
 ### Symlink race/TOCTOU
 
 ```text
-T1: Ứng dụng resolve /safe/tenant/report.pdf → bên trong root
-T2: Thành phần có quyền ghi thay path/symlink
-T3: Ứng dụng open("/safe/tenant/report.pdf") → có thể trỏ đối tượng khác
+T1: Application resolves /safe/tenant/report.pdf → inside root
+T2: Actor with write access swaps path/symlink
+T3: Application calls open("/safe/tenant/report.pdf") → may target different object
 ```
 
-Đây là **time-of-check-to-time-of-use (TOCTOU)**. Một câu lệnh `realpath`/`resolve` trước khi `open` không tự ngăn được race nếu bên dưới có những entry do attacker quản lý.
+This is **time-of-check-to-time-of-use (TOCTOU)**. Calling `realpath`/`resolve` before `open` does not prevent races when attacker-modifiable entries sit beneath.
 
-### Dùng directory handle khi nền tảng hỗ trợ
+### Use directory handles when supported by the platform
 
-Trong môi trường Linux/POSIX phù hợp, API tương đối theo **directory file descriptor** như `openat` (hoặc tùy trường hợp `openat2` với các resolve restrictions) giúp giảm sai lệch root/path. Ví dụ Python có `dir_fd` trên những nền tảng hỗ trợ, khi ứng dụng **chỉ mở một filename component** từ file ID:
+In suitable Linux/POSIX environments, APIs relative to a **directory file descriptor** like `openat` (or `openat2` with resolve restrictions where applicable) reduce root/path drift. For example, Python supports `dir_fd` on compatible platforms when opening **a single filename component** derived from a file ID:
 
 ```python
 import os
@@ -632,95 +632,95 @@ def open_one_component(root_directory: str, file_id: str) -> int:
     finally:
         os.close(directory_fd)
 
-# Caller phải đóng descriptor trả về bằng os.close(fd).
+# Caller must close the returned descriptor via os.close(fd).
 ```
 
-**Giới hạn quan trọng:** Đây là ví dụ **chỉ cho một filename component**, tránh đường dẫn có slash nhờ grammar ID, và `O_NOFOLLOW` kiểm soát **symlink ở component cuối**; nó **không** tự chặn symlink trong mọi path nhiều cấp hoặc thay đổi entry nếu root writable không được bảo vệ. Các API `dir_fd`/`O_NOFOLLOW` phụ thuộc hệ điều hành/triển khai. Thiết kế production vẫn phải dùng **storage root trusted, quyền filesystem, object authorization, fstat/metadata checks khi cần, quotas** và kiểm thử cụ thể theo môi trường.
+**Important limitation:** This example covers **a single filename component**, avoiding slashes via the ID grammar, and `O_NOFOLLOW` controls **symlinks on the final component**; it does **not** automatically block symlinks in multi-level paths or entry mutations in unprotected writable roots. `dir_fd`/`O_NOFOLLOW` behavior depends on the OS/implementation. Production designs still need **trusted storage roots, filesystem permissions, object authorization, `fstat`/metadata checks where appropriate, quotas**, and environment-specific testing.
 
-Nếu cần traversal an toàn qua **nhiều thư mục**, Linux `openat2` có những khả năng như `RESOLVE_BENEATH`, `RESOLVE_IN_ROOT`, `RESOLVE_NO_SYMLINKS` với chính sách riêng, nhưng cần xác minh kernel, cách sử dụng, tính khả dụng và fallback. Đừng tự giả định một flag chung chạy được trên mọi OS.
+When safe traversal across **multiple directories** is required, Linux `openat2` offers capabilities like `RESOLVE_BENEATH`, `RESOLVE_IN_ROOT`, and `RESOLVE_NO_SYMLINKS` with dedicated policies, yet requires verifying kernel support, usage, availability, and fallbacks. Never assume a single flag works identically across every OS.
 
-## 17. Upload, archive và parser: NUL có thể nằm trong metadata, không chỉ URL
+## 17. Uploads, archives, and parsers: NUL can live in metadata, not just URLs
 
-Nội dung upload có thể mang:
+Uploaded content can carry:
 
-- Tên file gốc trong multipart form metadata.
-- Tên entry của archive, ví dụ một file trong ZIP/TAR.
-- Metadata đường dẫn từ manifest, CSV hoặc JSON file.
-- Path trong tài liệu xuất bởi tool khác hoặc job xử lý hàng loạt.
-- URL/filename do một service upstream, CMS hoặc AI tạo.
+- Original filename in multipart form metadata.
+- Archive entry names, e.g., a file inside ZIP/TAR.
+- Path metadata from manifest, CSV, or JSON files.
+- Paths inside documents exported by other tools or batch jobs.
+- URLs/filenames generated by upstream services, CMSes, or AI.
 
-### Archive entry names cần xử lý riêng
+### Archive entry names need separate handling
 
-Định dạng lưu trữ có thể dùng **trường filename có độ dài, trường kết thúc bằng NUL hoặc cấu trúc metadata đặc thù**. Một archive extractor/parser có thể dùng cách diễn giải khác với ứng dụng đang review metadata. Không suy rằng cơ chế của TAR và ZIP giống nhau, hoặc rằng path được in trong danh sách là path mà extractor thực sự ghi.
+Archive formats may use **length-prefixed filename fields, NUL-terminated fields, or specialized metadata structures**. An archive extractor/parser may interpret them differently from an application reviewing metadata. Never assume TAR and ZIP behave identically, or that printed listing paths match what the extractor actually writes.
 
-Một extraction pipeline nên:
+An extraction pipeline should:
 
-1. Dùng thư viện archive được duy trì, không tự parse header bytes bằng cách nối string.
-2. Kiểm tra mỗi entry name **sau khi thư viện parse**, đúng theo API extraction thực tế.
-3. Reject NUL và các path/entry ngoài contract; ngăn absolute paths, `..`, symlink/hardlink escapes theo chính sách.
-4. Giới hạn tổng kích thước sau giải nén, số entries, độ sâu và compression ratio.
-5. Extract vào khu vực cách ly, không có quyền ghi đè file nhạy cảm.
-6. Không tự động thực thi tệp/script/plugin lấy từ archive.
-7. Kiểm tra các entry được tạo và quyền truy cập của job trước khi publish.
+1. Use a maintained archive library rather than manually parsing header bytes via string concatenation.
+2. Validate each entry name **after library parsing**, matching the actual extraction API.
+3. Reject NUL and out-of-contract paths/entries; block absolute paths, `..`, and symlink/hardlink escapes per policy.
+4. Limit total decompressed size, entry count, depth, and compression ratio.
+5. Extract into an isolated area lacking permissions to overwrite sensitive files.
+6. Never automatically execute files/scripts/plugins from archives.
+7. Verify created entries and job permissions before publishing.
 
-Lỗi trong thư viện archive parser có thể phát sinh ngoài NUL (zip slip, symlink escape, archive bomb). **Một check NUL đơn độc không đủ** cho một tác vụ giải nén an toàn.
+Archive parser bugs extend beyond NUL (Zip Slip, symlink escapes, archive bombs). **A NUL check alone is insufficient** for safe extraction.
 
-### Multipart filename và Content-Disposition
+### Multipart filename and Content-Disposition
 
-Một client có thể đề nghị tên file trong header `Content-Disposition` của phần multipart. Parser web framework sẽ diễn giải field này theo chuẩn của nó; ứng dụng cần coi **filename là untrusted metadata**. Không dùng filename để tạo path lưu thật; dùng random ID và lưu tên gốc làm text. Khi tải file về, tạo response `Content-Disposition` bằng helper của framework để encode tên an toàn; không nối raw input thành HTTP header.
+Clients can suggest a filename in a multipart `Content-Disposition` header. Web framework parsers decode this field per their standards; applications must treat **filename as untrusted metadata**. Never use it to build real storage paths; use random IDs and store the original name as text. When downloading, build response `Content-Disposition` headers with framework helpers for safe name encoding instead of concatenating raw inputs.
 
-### Xác thực loại file không chỉ dựa extension
+### Validating file type cannot rely on extensions alone
 
-Nếu ứng dụng cho PNG/JPEG, cần kiểm tra quota, content type thực qua parser/file signature phù hợp, xử lý thư viện ảnh trong môi trường giới hạn và tránh phục vụ upload HTML/SVG nguy hiểm trên cùng origin. Tên `photo.png` không tự chứng minh file an toàn; cũng không chứng minh owner được phép upload hay đọc tài nguyên.
+If an application accepts PNG/JPEG, enforce quotas, verify actual content type via appropriate parsers/file signatures, run image libraries inside bounded environments, and avoid serving dangerous HTML/SVG uploads on the same origin. The name `photo.png` does not prove a file is safe, nor that the owner is authorized to upload or read the resource.
 
-## 18. Không cấm NUL trong mọi dữ liệu: nội dung nhị phân khác tên file
+## 18. Do not ban NUL in all data: binary content differs from filenames
 
-Một điểm rất dễ nhầm khi triển khai là **“mọi byte 0 đều nguy hiểm”**. Điều này không đúng.
+A common implementation mistake is assuming **"every 0 byte is dangerous."** That is false.
 
-NUL hoàn toàn có thể xuất hiện trong:
+NUL legitimately appears in:
 
-- Nội dung file nhị phân, ảnh, PDF, ZIP, database BLOB hoặc protobuf.
-- Byte arrays hoặc network packets được xử lý bằng contract **buffer + length**.
-- Một chuỗi text dùng cho kiểm thử hoặc một định dạng nội bộ cho phép U+0000 có chủ đích.
+- Binary file contents, images, PDFs, ZIPs, database BLOBs, or protobufs.
+- Byte arrays or network packets handled under **buffer + length** contracts.
+- Test strings or internal formats intentionally permitting U+0000.
 
-**Điều cần cấm ở đây là NUL trong phần dữ liệu được diễn giải như *filesystem pathname* hoặc *filename metadata* khi contract không cho phép.** Nếu ứng dụng tự xóa mọi byte 0 khỏi file upload, nó sẽ làm **hỏng dữ liệu nhị phân**.
+**What must be forbidden here is NUL inside data interpreted as a *filesystem pathname* or *filename metadata* when the contract disallows it.** If an application strips every 0 byte from uploaded files, it will **corrupt binary data**.
 
 ```python
-# Nội dung file nhị phân có byte 0 và không tự là lỗ hổng.
+# Binary file contents naturally contain 0 bytes and are not a vulnerability by themselves.
 content = bytes([0x89, 0x50, 0x4E, 0x47, 0x00, 0x01])
 assert b"\x00" in content
 
-# Nhưng tên path do client đưa tới filesystem không cho NUL.
+# Yet client-supplied paths passed to the filesystem disallow NUL.
 unsafe_filename = "picture\x00.png"
 assert "\x00" in unsafe_filename
 ```
 
-### Ranh giới phải được đặt theo *loại dữ liệu*
+### Boundaries must match the *data type*
 
-| Đầu vào | Có thể cho NUL không? | Vì sao? |
+| Input | Can it allow NUL? | Why? |
 | --- | --- | --- |
-| Raw file bytes | **Có**, nếu định dạng nội dung cho phép | Bytes là data, không phải pathname |
-| Hash/checksum bytes | Có thể, theo định dạng | Kích thước và phép băm quyết định |
-| Opaque file ID dạng ASCII | **Không**, nếu grammar đã định | NUL ngoài hợp đồng |
-| Local filesystem path | **Không** trong các API file thông thường | Filename/path không chứa NUL |
-| JSON field mô tả file | Theo contract, thường không cho U+0000 | Chuỗi mô tả để hiển thị/đặt tên |
-| Application log text field | Có thể được nhận như dữ liệu nhưng phải encode | Tránh phá log framing |
-| C buffer + length | Có thể tùy contract | Không được tự đổi sang C string mà không kiểm tra |
+| Raw file bytes | **Yes**, if content format permits | Bytes are data, not a pathname |
+| Hash/checksum bytes | Possible, per format | Size and hash semantics apply |
+| ASCII opaque file ID | **No**, per defined grammar | NUL is out of contract |
+| Local filesystem path | **No** in ordinary file APIs | Filenames/paths do not contain NUL |
+| JSON field describing file | Per contract, usually disallows U+0000 | Descriptive display/naming string |
+| Application log text field | May be accepted as data, must be encoded | Prevents breaking log framing |
+| C buffer + length | Possible per contract | Must not convert to C string unchecked |
 
-Điểm cốt lõi của injection prevention là **không để data đổi vai trò thành syntax hoặc identity ngoài ý định**. Không có quy tắc “remove all NUL from all input” chung cho mọi sản phẩm.
+The essence of injection prevention is **preventing data from switching roles into unintended syntax or identity**. There is no universal "remove all NUL from all input" rule across every product.
 
-## 19. Path đưa sang shell, CLI hoặc tool ngoài: NUL không phải rủi ro duy nhất
+## 19. Paths passed to shells, CLIs, or external tools: NUL is not the only risk
 
-Một ứng dụng có thể mở file an toàn nhưng sau đó dùng tên file trong dòng lệnh:
+An application may open a file safely and later pass its filename into a command line:
 
 ```python
-# KHÔNG AN TOÀN: không ghép raw filename vào shell source.
+# UNSAFE: never concatenate raw filenames into shell source.
 # subprocess.run("convert " + user_filename + " output.png", shell=True)
 ```
 
-Ngay cả nếu input đã bị từ chối NUL, một tên file có dấu cách, quote, dấu `-` ở đầu hoặc các metacharacters khác có thể bị shell/CLI parser diễn giải theo cách không mong muốn.
+Even after rejecting NUL, a filename containing spaces, quotes, a leading `-`, or other metacharacters can be misinterpreted by a shell or CLI parser.
 
-### Dùng argv và tool-specific policy
+### Use argv and tool-specific policies
 
 ```python
 import subprocess
@@ -741,27 +741,27 @@ def convert_image(
     )
 ```
 
-Đoạn ví dụ tập trung vào việc không dùng shell string. **Chưa đủ để xem là command invocation an toàn trong mọi trường hợp**: công cụ có thể hiểu một argument bắt đầu bằng `-` là option, có syntax riêng cho tên file, hỗ trợ URI/protocol và tác động tới filesystem/network. Trong production nên dùng **file ID/server-owned paths**, fixed executable/flags, đối số chỉ thuộc grammar được cho phép, hạn mức tài nguyên và sandbox/quyền tối thiểu. Nếu tool có `--` separator, chỉ dùng khi đã xác minh parser của tool thực sự hỗ trợ, đúng vị trí.
+This snippet focuses on avoiding shell strings. **It is not enough to consider every command invocation safe**: tools may interpret arguments starting with `-` as options, apply special filename syntax, support URIs/protocols, and affect the filesystem/network. In production, use **file IDs/server-owned paths**, fixed executables/flags, arguments restricted to allowed grammars, resource caps, and sandboxes/least privilege. If a tool supports the `--` separator, use it only after confirming the tool's parser honors it in that exact position.
 
-### NUL có thể gây lỗi ngay tại process API
+### NUL can fail directly at the process API
 
-Nhiều process APIs sử dụng NUL-terminated strings để bàn giao arguments/environment cho hệ điều hành và **từ chối NUL trong một argument**. Không thử “escape NUL để shell nhận” làm biện pháp phòng vệ; input path có NUL phải bị reject trước khi đưa vào tool.
+Many process APIs use NUL-terminated strings to pass arguments/environment to the OS and **reject NUL inside an argument**. Never try "escaping NUL for the shell" as a defense; path inputs containing NUL must be rejected before reaching the tool.
 
-**Hai ranh giới khác nhau**:
+**Two separate boundaries**:
 
-- **Null byte/path boundary:** cùng một tên file không được bị cắt/nghĩa khác khi đi qua API.
-- **Command/argument boundary:** một filename hợp lệ vẫn không được trở thành shell syntax hoặc CLI option có quyền ngoài dự kiến.
+- **Null byte/path boundary:** a filename must never truncate or change meaning across APIs.
+- **Command/argument boundary:** even a valid filename must not become shell syntax or an unintended CLI option.
 
-## 20. Template, static file và download: khi path được dùng như nguồn nội dung
+## 20. Templates, static files, and downloads: when paths select content sources
 
-Null byte thường được nhắc trong các câu chuyện **file inclusion** và **extension bypass**. Một server có thể lấy `view` từ query string rồi chọn template:
+Null bytes are often cited in discussions of **file inclusion** and **extension bypass**. A server might take `view` from a query string to choose a template:
 
 ```python
-# Không nên compile/load template path tùy ý từ user:
+# Do not compile/load arbitrary user template paths:
 # template = env.get_template(request.args["view"] + ".html")
 ```
 
-Ngay cả khi API từ chối NUL, việc cho user chọn **template path** vẫn có thể tạo rủi ro traversal, đọc tài nguyên ngoài menu hoặc truy cập template nội bộ. Cách thiết kế rõ ràng hơn là:
+Even if the API rejects NUL, letting users choose a **template path** introduces traversal risks, out-of-menu reads, or internal template access. A clearer design:
 
 ```python
 VIEW_TEMPLATES = {
@@ -776,37 +776,37 @@ def select_template(view_key: object) -> str:
     return VIEW_TEMPLATES[view_key]
 ```
 
-Ở đây input chỉ chọn **business key**, không tạo raw template path. Các template source phải do ứng dụng quản lý; dữ liệu user được truyền làm **context value**, không trở thành code template.
+Here the input selects only a **business key**, never constructing a raw template path. Template sources must be application-managed; user data is passed as **context values**, never becoming template code.
 
-### Static serving và download helpers
+### Static serving and download helpers
 
-Framework thường có API phục vụ file, trả attachment và xử lý đường dẫn an toàn hơn việc tự `open` một raw path, nhưng **khả năng bảo vệ phụ thuộc cấu hình**: root directory, symlink behavior, directory listing, static mount, path decoding, HTTP headers và quyền trên đối tượng.
+Frameworks provide APIs for serving files, returning attachments, and handling paths more safely than manually calling `open` on raw paths, yet **protection depends on configuration**: root directories, symlink behavior, directory listings, static mounts, path decoding, HTTP headers, and object permissions.
 
-Đừng dùng một URL như `/files?path=/srv/app/private/...` để cho caller chọn arbitrary disk path. Dùng file ID và service kiểm tra quyền; nếu cần hỗ trợ thư mục, thiết kế **virtual path namespace** và root confinement rõ ràng.
+Never use URLs like `/files?path=/srv/app/private/...` allowing callers to choose arbitrary disk paths. Use file IDs and permission-checking services; if folders must be supported, design a clear **virtual path namespace** and root confinement.
 
-### File response khác HTML output
+### File responses vs. HTML output
 
-Một tên file hiển thị có thể chứa các ký tự HTML-like hoặc header-special. Khi liệt kê file trong UI, dùng text node/HTML autoescaping. Khi trả download, dùng helper `Content-Disposition`/filename encoding. Khi truy vấn metadata, dùng SQL parameters. **Một phép lọc NUL không thay các encoding theo ngữ cảnh này.**
+A display filename can contain HTML-like or header-special characters. When listing files in UIs, use text nodes/HTML autoescaping. When serving downloads, use `Content-Disposition`/filename encoding helpers. When querying metadata, use SQL parameters. **Filtering NUL does not replace these context-specific encodings.**
 
-## 21. Xử lý lỗi, logging, hạn mức và tránh fallback không an toàn
+## 21. Error handling, logging, limits, and avoiding unsafe fallbacks
 
-Khi nhận filename/path chứa NUL hoặc ký tự ngoài contract, server thường nên **từ chối trước I/O**, trả mã lỗi ổn định và không làm phát sinh read/write/delete.
+Upon receiving a filename/path containing NUL or out-of-contract characters, the server should typically **reject before I/O**, return a stable error code, and avoid triggering any read/write/delete.
 
-| Sự cố | Phản hồi phù hợp | Cách làm cần tránh |
+| Incident | Appropriate response | Practice to avoid |
 | --- | --- | --- |
-| NUL trong file ID | `400`/`422` tùy API contract | Xóa NUL và tiếp tục dùng path khác |
-| NUL bị native API reject | Map sang lỗi hợp lệ, không lộ internals | Catch rồi gọi fallback raw C/path API |
-| Path traversal | Deny theo policy, không mở file | Chỉ kiểm tra `startswith(root)` bằng string |
-| File ID đúng grammar nhưng sai tenant | `403`/`404` theo policy | Coi ID match regex là đủ quyền |
-| File không tồn tại | `404`/lỗi nghiệp vụ phù hợp | Thử những vị trí khác ngoài root |
-| Symlink hoặc entry không cho phép | Reject, không tự theo link | Bỏ `O_NOFOLLOW` nếu gặp lỗi |
-| Metadata upload không hợp lệ | Reject hoặc giữ text theo contract | Dùng raw filename để tạo path |
-| Thư viện xử lý file lỗi | Log mã lỗi có kiểm soát | Chạy tool với quyền rộng hơn để “thử lại” |
-| Request/file quá lớn | Từ chối theo quota/streaming | Đọc hết vào RAM rồi mới kiểm tra |
+| NUL in file ID | `400`/`422` per API contract | Stripping NUL and continuing with another path |
+| NUL rejected by native API | Map to safe error without leaking internals | Catching and falling back to raw C/path API |
+| Path traversal | Deny per policy, do not open file | String-only `startswith(root)` check |
+| File ID valid grammar, wrong tenant | `403`/`404` per policy | Treating regex-matching ID as authorization |
+| File not found | `404`/appropriate business error | Probing alternate locations outside root |
+| Symlink or disallowed entry | Reject, do not follow link | Removing `O_NOFOLLOW` on errors |
+| Invalid upload metadata | Reject or preserve text per contract | Using raw filename to build path |
+| File-processing library fails | Log controlled error code | Retrying tool with higher privileges |
+| Request/file too large | Reject via quota/streaming | Buffering all bytes into RAM before checking |
 
-### Log file paths có thể lộ thông tin nhạy cảm
+### Logging file paths can leak sensitive details
 
-Không đưa nguyên pathname nội bộ, token, cookie, stack trace hoặc nội dung tài liệu vào lỗi công khai. Có thể log structured event với `correlationId`, loại lỗi, `fileId` khi policy cho phép và mã `INVALID_FILE_ID`/`PATH_NOT_ALLOWED`. Không log nguyên raw input chứa NUL/newline vào **plain text log**, vì có thể làm sai log framing.
+Never return full internal pathnames, tokens, cookies, stack traces, or document contents in public errors. Log structured events containing `correlationId`, error type, `fileId` when permitted by policy, and codes like `INVALID_FILE_ID`/`PATH_NOT_ALLOWED`. Avoid logging raw inputs containing NUL/newlines into **plain-text logs**, as they can corrupt log framing.
 
 ```json
 {
@@ -817,57 +817,57 @@ Không đưa nguyên pathname nội bộ, token, cookie, stack trace hoặc nộ
 }
 ```
 
-Không tự thêm nguyên full path vào JSON để “dễ debug” nếu nó chứa thông tin tenant hoặc cấu trúc hạ tầng không cần thiết. **Escape newline khi ghi log** và hạn chế nội dung nhạy cảm là vấn đề riêng, không thay validation path.
+Do not casually append full paths into JSON "for easier debugging" if they expose tenant data or unnecessary infrastructure layout. **Escaping newlines in logs** and limiting sensitive details are separate concerns and do not replace path validation.
 
-### Giới hạn tài nguyên và quyền hệ thống
+### Resource limits and system privileges
 
-Nếu một attacker có thể thử vô số path/IDs, cần rate limiting, không tiết lộ quá mức về sự tồn tại của file, giới hạn mở file đồng thời, quota upload/download và timeout cho các tool xử lý. Process phục vụ file nên chạy theo **least privilege**, không có quyền đọc các tệp OS hoặc secrets không phục vụ nghiệp vụ. Nhờ đó, nếu còn một lỗi parser, **phạm vi tác động** được giảm.
+If an attacker can probe numerous paths/IDs, enforce rate limiting, avoid excessive file-existence disclosure, limit concurrent file opens, apply upload/download quotas, and set timeouts on processing tools. File-serving processes should run under **least privilege**, lacking permissions to read OS files or secrets outside business need. Thus, if a parser bug remains, the **blast radius** is contained.
 
-## 22. Ma trận kiểm thử NUL, encoding và file access
+## 22. Test matrix for NUL, encoding, and file access
 
-Bộ kiểm thử cần chứng minh **không có path truncation, không có I/O trái phép và không có parser mismatch**, thay vì chỉ xem ứng dụng có trả `400` cho chuỗi `%00` hay không.
+Test suites should prove **no path truncation, no unauthorized I/O, and no parser mismatches**, rather than merely checking whether the app returns `400` for `%00`.
 
-| Nhóm | Test input hoặc điều kiện | Kết quả mong đợi |
+| Category | Test input or condition | Expected outcome |
 | --- | --- | --- |
-| File ID hợp lệ | 32 ký tự hex ASCII | Chấp nhận sau authentication/authorization |
-| Thiếu file ID | Không có key | Reject theo schema |
-| Null hoặc sai kiểu | `null`, number, object, array | Reject trước I/O |
-| File ID chứa NUL thật | `"a\x00b"` | Reject, không gọi filesystem |
-| NUL ở đầu | `"\x00abc"` | Reject |
-| NUL ở cuối | `"abc\x00"` | Reject |
-| NUL ở giữa tên có hậu tố | `"report.txt\x00.png"` | Reject, không xét riêng `.png` |
-| URL percent-encoded | `%00` trong query field | Kiểm tra sau URL decoding; reject NUL nếu được decode |
-| Double-encoded | `%2500` | Không decode thêm ngoài contract; không biến thành NUL sau validation |
-| JSON escaped NUL | `\u0000` trong JSON string | Parser tạo U+0000; schema reject cho filename/ID |
-| Literal dấu gạch chéo | Văn bản `\\0` | Không nhầm với byte NUL thực; áp grammar bình thường |
-| Nhiều NUL | Tên file có nhiều U+0000 | Reject |
-| Bytes nhị phân | File content có `0x00` | **Không loại bỏ NUL khỏi nội dung file** |
-| Raw `../` | Relative path đi lên thư mục | Reject hoặc confinement theo policy |
-| Absolute path | `/etc/...` hoặc drive/UNC ngoài policy | Không được client quyết định disk path |
-| Mixed separator | `/` và `\` ở input | Không bypass do OS/path parser khác nhau |
-| Filename có dấu cách/dấu tiếng Việt | Tên hiển thị hợp lệ | Render như text, không tự biến thành storage path |
-| Windows reserved syntax | Device name, drive, colon, trailing dot/space | Áp platform-specific policy |
-| Symlink tới file khác | Entry trong root trỏ ra ngoài | Không được mở ngoài root/policy |
-| Race thay symlink/entry | File thay đổi giữa check và use | Handle/dirfd policy và quyền storage ngăn escape |
-| File ID đúng grammar nhưng sai tenant | ID của người dùng khác | Authorization deny, không đọc bytes |
-| Extension sai nội dung | Filename `.png` nhưng bytes không phải ảnh được phép | Parser/type validation reject |
-| Multipart filename chứa NUL | Metadata trong upload | Không làm thay storage key hay header |
-| Archive entry có path ngoài root | Entry traversal/symlink | Extraction reject, không ghi file ngoài staging |
-| Truyền filename tới CLI | Filename bắt đầu bằng `-` hoặc có shell syntax | Không biến thành flag/shell command |
-| Native/FFI boundary | Buffer chứa NUL nhưng length lớn hơn prefix | FFI reject trước C string conversion |
-| File không tồn tại | ID hợp lệ nhưng chưa có file | Lỗi nghiệp vụ ổn định; không thử path khác |
-| File vượt quota | Bytes hoặc số lượng file quá giới hạn | Reject theo quota, không xử lý vô hạn |
-| Log/raw error | NUL/newline trong input bị reject | Không lộ filesystem path/stack trace/secret |
+| Valid file ID | 32 ASCII hex chars | Accepted after authentication/authorization |
+| Missing file ID | Missing key | Rejected by schema |
+| Null or wrong type | `null`, number, object, array | Rejected before I/O |
+| File ID with actual NUL | `"a\x00b"` | Rejected, filesystem not called |
+| Leading NUL | `"\x00abc"` | Rejected |
+| Trailing NUL | `"abc\x00"` | Rejected |
+| Embedded NUL with suffix | `"report.txt\x00.png"` | Rejected, `.png` not evaluated independently |
+| URL percent-encoded | `%00` in query field | Checked after URL decoding; NUL rejected if decoded |
+| Double-encoded | `%2500` | Not decoded beyond contract; never turns into NUL after validation |
+| JSON-escaped NUL | `\u0000` in JSON string | Parser produces U+0000; schema rejects for filename/ID |
+| Literal backslash | Text `\\0` | Not confused with actual NUL byte; normal grammar applies |
+| Multiple NULs | Filename with multiple U+0000 | Rejected |
+| Binary bytes | File content containing `0x00` | **Do not strip NUL from file contents** |
+| Raw `../` | Relative path ascending directories | Rejected or confined per policy |
+| Absolute path | `/etc/...` or out-of-policy drive/UNC | Client cannot choose disk paths |
+| Mixed separators | `/` and `\` in input | No bypass via differing OS/path parsers |
+| Filename with spaces/diacritics | Valid display name | Rendered as text, not automatically made a storage path |
+| Windows reserved syntax | Device names, drives, colons, trailing dots/spaces | Platform-specific policy applied |
+| Symlink to another file | Entry in root pointing outside | Not opened outside root/policy |
+| Symlink/entry race | File swapped between check and use | Handle/`dirfd` policy and storage permissions prevent escape |
+| Valid ID grammar, wrong tenant | Another user's ID | Authorization denies, no bytes read |
+| Extension/content mismatch | `.png` filename with disallowed bytes | Rejected by parser/type validation |
+| Multipart filename with NUL | Upload metadata | Does not alter storage key or headers |
+| Archive entry outside root | Traversal/symlink entry | Extraction rejects, no files written outside staging |
+| Filename passed to CLI | Filename starting with `-` or shell syntax | Never becomes flag/shell command |
+| Native/FFI boundary | Buffer with NUL and length beyond prefix | FFI rejects prior to C-string conversion |
+| File not found | Valid ID with missing file | Stable business error; no probing other paths |
+| File exceeds quota | Byte or file count over limit | Rejected by quota, bounded processing |
+| Logs/raw errors | NUL/newline in rejected input | No filesystem path/stack trace/secret leaked |
 
-### Xác định *điều kiện đủ* để kết luận
+### Determining *sufficient evidence* for conclusions
 
-Một response `400` hoặc exception của file API là **bằng chứng ứng dụng đã từ chối input ở đường thử**. Nó không tự khẳng định tất cả worker, archive extractors, thư viện C hoặc endpoint download khác có cùng kiểm soát. Ngược lại, một parser **lưu được U+0000 trong string** không có nghĩa nó đã mở file bị cắt tên.
+A `400` response or file-API exception proves **the application rejected the input on the tested path**. It does not prove every worker, archive extractor, C library, or download endpoint enforces identical controls. Conversely, a parser **able to hold U+0000 in a string** does not prove it opened a truncated filename.
 
-Kết luận kỹ thuật nên nói rõ: **source → parse/decode → validation → native/file API → filesystem object → side effect**. Muốn xác minh một lỗi thực, phải chứng minh **đối tượng file được dùng không phải đối tượng được phép theo policy**.
+Technical conclusions should trace: **source → parse/decode → validation → native/file API → filesystem object → side effect**. Confirming an actual vulnerability requires proving **the file object accessed was not permitted by policy**.
 
-## 23. Unit tests Python: reject NUL trước mọi file operation
+## 23. Python unit tests: rejecting NUL before any file operation
 
-Ví dụ sau dùng `pytest` và hàm `storage_path` đã định nghĩa ở phần 8. Test không cần mở một file nhạy cảm nào:
+The following example uses `pytest` and the `storage_path` function defined in Section 8. Tests need not open any sensitive files:
 
 ```python
 from pathlib import Path
@@ -918,9 +918,9 @@ def test_binary_content_is_not_a_path():
     assert data.count(b"\x00") == 2
 ```
 
-Các test này kiểm tra **schema và encoding**, không phải lỗ hổng thực trong một filesystem. Chúng chủ động **không mở path chứa NUL**; mục tiêu là phát hiện input xấu trước khi tới I/O. Nếu ứng dụng cần kiểm tra đặc tính library hiện tại, hãy làm trong **test directory và môi trường cô lập**, không lấy lỗi thực tế của production làm phương pháp đoán.
+These tests verify **schema and encoding**, not an actual vulnerability inside a filesystem. They intentionally **do not open paths containing NUL**; the goal is rejecting bad input before I/O. If an application needs to verify current library behavior, do so inside an **isolated test directory**, never by poking production errors.
 
-### Mock I/O để khẳng định không có side effect
+### Mocking I/O to verify no side effects
 
 ```python
 from unittest.mock import Mock
@@ -944,15 +944,15 @@ def test_bad_id_does_not_touch_repository_or_disk():
     reader.assert_not_called()
 ```
 
-Ví dụ là mô hình service test: `repo.lookup` và `reader` đại diện cho thành phần thật của ứng dụng. **Không nên** dựa vào `Path.stem` làm ID authorization nếu schema file thực khác; test ở đây chỉ cho thấy **validation diễn ra trước** repository/file operation, còn production cần mapping record và object authorization được thiết kế rõ.
+This illustrates a service test pattern: `repo.lookup` and `reader` represent real application components. **Do not** rely on `Path.stem` as an ID authorization mechanism when real file schemas differ; this test simply shows **validation occurs before** repository/file operations, while production requires proper record mapping and object authorization.
 
-### Test với temporary directory
+### Testing with a temporary directory
 
-Nếu có test file I/O, dùng `tempfile.TemporaryDirectory` hoặc vùng test tương ứng, tạo dữ liệu giả và xóa sau test. Khi đánh giá path truncation, chỉ quan sát **đường nào được mở trong fixture thuộc quyền của bạn**; tuyệt đối không cần đọc secrets hay file hệ thống thật.
+When testing file I/O, use `tempfile.TemporaryDirectory` or an equivalent test space, create dummy data, and clean up afterward. When checking for path truncation, observe only **which path is opened inside your owned fixture**; never attempt to read real secrets or system files.
 
-## 24. Unit tests Node.js: parse URL và chỉ nhận file ID
+## 24. Node.js unit tests: URL parsing and accepting file IDs only
 
-Ví dụ này dùng `node:test`/`node:assert/strict`. Hàm `parseFileId` lấy từ phần 9; nếu đóng gói thành module riêng, import nó từ mã nguồn đang kiểm thử.
+This example uses `node:test`/`node:assert/strict`. `parseFileId` comes from Section 9; if packaged in its own module, import it from the source under test.
 
 ```js
 import assert from "node:assert/strict";
@@ -960,11 +960,11 @@ import test from "node:test";
 
 const id = "a".repeat(32);
 
-test("file ID hợp lệ được chấp nhận", () => {
+test("valid file ID is accepted", () => {
   assert.equal(parseFileId(id), id);
 });
 
-test("reject NUL thật và những đường dẫn ngoài contract", () => {
+test("rejects actual NUL and out-of-contract paths", () => {
   for (const value of [
     "a\u0000b",
     "\u0000" + id,
@@ -981,25 +981,25 @@ test("reject NUL thật và những đường dẫn ngoài contract", () => {
   }
 });
 
-test("percent-decoding trong query được kiểm tra sau parse", () => {
+test("percent-decoding in query is checked after parsing", () => {
   const params = new URLSearchParams("fileId=a%00b");
   const decoded = params.get("fileId");
   assert.ok(decoded.includes("\u0000"));
   assert.throws(() => parseFileId(decoded));
 });
 
-test("NUL trong bytes của file không thuộc filename policy", () => {
+test("NUL in file bytes is outside filename policy", () => {
   const fileContent = Buffer.from([0, 1, 0, 2]);
   assert.equal(fileContent[0], 0);
   assert.equal(fileContent.length, 4);
 });
 ```
 
-Test browser/Node nào chỉ quan sát `URLSearchParams` là test **parse**, không chứng minh `fs.open` sẽ truncate path. Cần xác minh runtime file API bằng test fixture riêng nếu muốn đánh giá đặc điểm một phiên bản cụ thể; không nên mở path chưa tin cậy sau khi test validation đã reject.
+Any browser/Node test observing only `URLSearchParams` tests **parsing**, not whether `fs.open` truncates paths. Verify runtime file APIs with dedicated test fixtures if assessing a specific version's traits; never open untrusted paths after validation has rejected them.
 
-### Sử dụng fake dependency để kiểm chứng điều kiện tiên quyết
+### Using fake dependencies to verify preconditions
 
-Một route/service nên có thứ tự:
+A route/service should follow this order:
 
 ```text
 1. Parse HTTP request
@@ -1007,16 +1007,16 @@ Một route/service nên có thứ tự:
 3. Authenticate principal
 4. Authorize ownership/tenant/resource
 5. Resolve server-owned storage key
-6. Open/stream với handle và quotas
+6. Open/stream with handles and quotas
 ```
 
-Test spy có thể xác nhận khi bước 2 lỗi, các bước 4–6 **không được gọi**. Khi ID thuộc tenant khác, việc mở/stream cũng không xảy ra. Nếu thiết kế xác thực trước parse vì chống abuse, thứ tự chi tiết có thể khác nhưng **không có side effect trước khi đủ kiểm tra quyền** vẫn là bất biến quan trọng.
+Test spies can assert that when step 2 fails, steps 4–6 **are not invoked**. When the ID belongs to another tenant, opening/streaming likewise never happens. If abuse prevention dictates authenticating before parsing, exact ordering can vary, yet **no side effects before sufficient permission checks** remains the key invariant.
 
-## 25. Kiểm thử tích hợp và xác minh ranh giới native/filesystem
+## 25. Integration testing and verifying native/filesystem boundaries
 
-Unit test của schema cho thấy NUL bị từ chối **tại một hàm**, nhưng chưa chứng minh mọi endpoint, worker và thư viện native đều bảo vệ giống nhau. Với hệ thống thực, thiết lập **test harness cô lập** để quan sát đúng chuỗi dữ liệu từ API đến I/O.
+Schema unit tests prove NUL is rejected **in one function**, not that every endpoint, worker, and native library protects consistently. For real systems, build an **isolated test harness** to observe the exact data flow from API to I/O.
 
-### Luồng kiểm tra end-to-end
+### End-to-end verification flow
 
 ```mermaid
 flowchart TD
@@ -1025,172 +1025,172 @@ flowchart TD
     S --> A["AuthN / AuthZ / tenant policy"]
     A --> M["Metadata repository / storage key"]
     M --> F["Filesystem API / native library"]
-    F --> O["Fixture file trong test directory"]
+    F --> O["Fixture file in test directory"]
     S -.-> R["Reject invalid path before I/O"]
-    R --> N["Spy: không mở file / không ghi / không queue"]
+    R --> N["Spy: no file open / no write / no queue"]
 ```
 
-Kiểm thử cần xác định:
+Checks to establish:
 
-1. **Request bytes và decoding:** thực tế dùng URL encoded, JSON escape hay multipart? Parser trả giá trị gì cho application?
-2. **Validation boundary:** NUL bị reject ở gateway, app schema hay filesystem? Nếu ở framework, application có chuyển thành lỗi có kiểm soát không?
-3. **Nguồn path:** path do user quyết định hay server map từ file ID?
-4. **Native boundary:** có C extension, JNI, addon, image converter, archive parser hoặc thư viện file legacy nào tham gia không?
-5. **Đối tượng file:** khi request hợp lệ, file được mở có đúng ID, tenant, storage key và loại được phép không?
-6. **Side effects:** khi request bị reject, không tạo file, không xóa file, không đọc file ngoài policy, không publish job và không gọi tool tốn tài nguyên.
-7. **Error/observability:** không lộ path, secret, stack trace; log có schema và không bị input mới dòng làm sai event.
+1. **Request bytes and decoding:** are URL-encoded, JSON-escaped, or multipart forms actually used? What value does the parser pass to the application?
+2. **Validation boundary:** is NUL rejected at the gateway, app schema, or filesystem? If rejected by the framework, does the application map it to a controlled error?
+3. **Path origin:** does the user pick the path, or does the server map from a file ID?
+4. **Native boundary:** are C extensions, JNI, addons, image converters, archive parsers, or legacy file libraries involved?
+5. **File object:** for valid requests, does the opened file match the authorized ID, tenant, storage key, and type?
+6. **Side effects:** when rejected, no files are created or deleted, no out-of-policy files are read, no jobs are published, and no costly tools are spawned.
+7. **Errors/observability:** no paths, secrets, or stack traces leak; logs follow schemas and newlines cannot forge events.
 
-### Kiểm tra phiên bản runtime và native addons
+### Checking runtime versions and native addons
 
-Một test có kết quả “Node.js từ chối path có NUL” chỉ hỗ trợ cho **Node.js API, phiên bản, OS và đường code đang thử**. Nếu một addon native riêng xử lý path bằng `char*`, phải test chính addon đó với **giá trị logic tương đương**. Một thay đổi dependency có thể chuyển đường dữ liệu sang parser khác, nên các test cần được giữ làm **regression suite**.
+A test showing "Node.js rejects paths with NUL" applies only to the **Node.js API, version, OS, and code path tested**. If a separate native addon processes paths with `char*`, test that exact addon with **equivalent logical values**. Dependency updates can route data through a different parser, so keep these tests as a **regression suite**.
 
-### Phân biệt ba trạng thái khi kiểm thử
+### Distinguishing three test states
 
-| Kết quả | Diễn giải hợp lý |
+| Outcome | Reasonable interpretation |
 | --- | --- |
-| API/schema reject NUL trước I/O | Phòng vệ path-field đạt yêu cầu trong đường đã thử |
-| Filesystem library ném lỗi invalid path | Không có dấu hiệu truncation tại lời gọi đó; vẫn nên reject sớm |
-| Một thành phần dùng file khác với file đã được kiểm tra | Có **representation mismatch** cần điều tra, xác định nguyên nhân và tác động |
+| API/schema rejects NUL before I/O | Path-field defense meets requirements on tested path |
+| Filesystem library throws invalid path error | No sign of truncation at that call; still reject early |
+| A component accesses a different file than validated | **Representation mismatch** requiring investigation of cause and impact |
 
-Không đoán “bị RCE” chỉ từ lỗi path, và không gọi mọi exception do NUL là “khai thác thành công”. Bằng chứng của null-byte path bypass phải dựa trên **đối tượng/side effect thực tế**, không dựa vào việc chuỗi input chứa marker.
+Never guess "RCE" from a path error alone, and never label every NUL exception a "successful exploit." Proof of null-byte path bypass must rest on **actual objects/side effects**, not merely seeing a marker in the input string.
 
-### Hạn chế phạm vi kiểm thử
+### Scoping tests responsibly
 
-Chỉ dùng **fixture files** do nhóm sở hữu và directories trong môi trường staging/test. Không thử mở các file hệ thống hoặc bí mật production để xác minh bypass. Với symlink/TOCTOU, dùng test sandbox và quyền OS phù hợp, tránh tạo race tốn CPU không kiểm soát. Có thể chứng minh tính chất an toàn bằng **design review + handle-based I/O + unit test** thay vì tấn công I/O trực tiếp.
+Use only team-owned **fixture files** and directories in staging/test environments. Never attempt to open real system files or production secrets to confirm bypasses. For symlink/TOCTOU tests, use test sandboxes and proper OS permissions without spawning unbounded CPU-heavy races. Safety can be established through **design review + handle-based I/O + unit tests** rather than brute-forcing live I/O.
 
-## 26. Tình huống tự đánh giá và cách phân tích
+## 26. Self-assessment scenarios and analysis
 
-### Tình huống A — Một ảnh có tên chứa NUL trong request
+### Scenario A — Image name containing NUL in request
 
-Client gửi tên `"photo\x00.png"` qua một JSON field. Backend kiểm tra tên kết thúc bằng `.png` rồi gọi thư viện mở file.
+Client sends `"photo\x00.png"` in a JSON field. Backend checks that the name ends with `.png` and calls a file-opening library.
 
-**Phân tích:** Phải xem API mở file **có nhận NUL thật không**, validate có diễn ra trên đúng representation không, và user có quyền trên file nào. Một thư viện hiện đại có thể từ chối input; một native component legacy dùng C string có thể chỉ thấy prefix. Cách sửa bền vững là **không dùng tên client làm path**, kiểm soát ID/storage key và reject NUL trước I/O.
+**Analysis:** Determine whether the file-opening API **actually accepts NUL**, whether validation runs on the right representation, and which files the user may access. A modern library may reject the input; a legacy native C-string component may see only the prefix. The durable fix is **never using client names as paths**, enforcing ID/storage-key controls, and rejecting NUL before I/O.
 
-### Tình huống B — Backend chặn nguyên chuỗi `%00`
+### Scenario B — Backend blocks the literal string `%00`
 
-Một API dùng `if ("%00" in raw_url) reject`, nhưng sau khi framework decode query thì còn các biểu diễn khác của NUL hoặc một worker decode lại.
+An API checks `if ("%00" in raw_url) reject`, yet after framework query decoding, alternate encodings of NUL exist or a worker decodes again.
 
-**Phân tích:** Blacklist raw URL text không bảo đảm giá trị cuối cùng không chứa NUL. Cần xác định **duy nhất nơi decode**, validate trên **parsed field thực sự sử dụng** và tránh double decoding. Đừng cố liệt kê vô hạn mọi chuỗi encode có thể có.
+**Analysis:** Blacklisting raw URL text does not guarantee the final value lacks NUL. Designate a **single decoding point**, validate the **parsed field actually used**, and prevent double decoding. Do not try to enumerate infinitely many encoded strings.
 
-### Tình huống C — Python mở file nhận U+0000 và ném lỗi
+### Scenario C — Python file open receives U+0000 and raises an error
 
-Ứng dụng nhận `"report\x00.png"`, gọi `open`; Python hiện đại từ chối và file không được mở.
+Application receives `"report\x00.png"` and calls `open`; modern Python rejects it and no file is opened.
 
-**Phân tích:** Đây chưa phải bằng chứng có path truncation vulnerability. Nên thêm schema validation để trả lỗi ổn định và không lộ stack trace, nhưng **không mô tả đây là một bypass thành công**. Kiểm tra các đường code khác nếu có FFI/legacy library.
+**Analysis:** This is not proof of a path truncation vulnerability. Add schema validation to return stable errors without stack traces, yet **do not report this as a successful bypass**. Audit other paths if FFI/legacy libraries are involved.
 
-### Tình huống D — Gỡ bỏ NUL trước khi lưu
+### Scenario D — Stripping NUL before saving
 
-Developer thấy lỗi “embedded null byte” nên dùng `filename.replace("\x00", "")`.
+A developer sees an "embedded null byte" error and adds `filename.replace("\x00", "")`.
 
-**Phân tích:** Không nên biến một input ngoài contract thành tên file khác. Cách đó có thể tạo collisions, thay đổi tài nguyên được chọn hoặc khiến kiểm tra trước đó không còn đúng. **Reject NUL**, không âm thầm xóa rồi tiếp tục.
+**Analysis:** Never turn an out-of-contract input into another filename. That can cause collisions, alter the selected resource, or invalidate earlier checks. **Reject NUL** rather than silently deleting it and continuing.
 
-### Tình huống E — Tên file đã qua regex nhưng sai quyền
+### Scenario E — Filename passes regex but lacks authorization
 
-User A gửi một ID gồm 32 ký tự hex của file thuộc user B. Regex valid, server mở file thành công.
+User A submits a valid 32-hex-character ID belonging to User B's file. Regex passes, server opens the file.
 
-**Phân tích:** Đây là **broken object-level authorization/IDOR**, không phải null-byte injection. Cần authentication và authorization theo principal/tenant/resource, không chỉ grammar ID.
+**Analysis:** This is **broken object-level authorization/IDOR**, not null-byte injection. Enforce authentication and authorization per principal/tenant/resource, not merely ID syntax.
 
-### Tình huống F — Check root bằng chuỗi `startswith`
+### Scenario F — Checking root with string `startswith`
 
-Ứng dụng kiểm tra `candidate.startswith("/srv/app/files")` rồi mở path. Một path khác cùng prefix hoặc symlink có thể trỏ ngoài root.
+Application checks `candidate.startswith("/srv/app/files")` before opening the path. Another path with the same prefix or a symlink can point outside root.
 
-**Phân tích:** Đây là vấn đề **root confinement/path traversal/symlink**, độc lập với NUL. Dùng canonical path components, handle-based policy khi cần và giới hạn quyền ghi vào storage. Chỉ reject NUL không đủ.
+**Analysis:** This is a **root confinement/path traversal/symlink** issue independent of NUL. Use canonical path components, handle-based policies as needed, and restrict storage write privileges. Rejecting NUL alone is insufficient.
 
-### Tình huống G — Original filename là tên có dấu tiếng Việt
+### Scenario G — Original filename contains Vietnamese diacritics
 
-Một người dùng upload `"báo cáo quý 4.pdf"`, nhưng hệ thống bắt mọi tên file chỉ gồm chữ số và ASCII.
+A user uploads `"báo cáo quý 4.pdf"`, yet the system enforces ASCII alphanumerics on every filename.
 
-**Phân tích:** Nếu đây là **original filename dùng để hiển thị**, policy ASCII-only có thể quá hẹp và làm giảm UX. Giữ tên dưới dạng metadata Unicode có giới hạn/encoding phù hợp, dùng storage key do server tạo. Cấm NUL/những control characters ngoài contract không đồng nghĩa cấm tất cả dấu tiếng Việt.
+**Analysis:** If this is the **display original filename**, an ASCII-only policy may be overly restrictive and hurt UX. Keep the name as bounded/properly encoded Unicode metadata and use a server-generated storage key. Forbidding NUL/out-of-contract control characters does not require banning Vietnamese diacritics.
 
-### Tình huống H — Archive extractor dùng parser khác với bộ kiểm tra metadata
+### Scenario H — Archive extractor uses a different parser than metadata validation
 
-Hệ thống liệt kê entry names từ một library, kiểm tra chuỗi, rồi extract bằng một binary/tool khác với cách diễn giải tên không giống nhau.
+The system lists entry names from one library, validates strings, and then extracts via another binary/tool with different name interpretation.
 
-**Phân tích:** Đây là **parser mismatch** có thể liên quan NUL, separator, encoding hoặc links. Nên kiểm tra dữ liệu theo cùng parser/extractor được dùng, hạn chế quyền, kiểm tra mỗi entry theo policy và tránh extract trực tiếp vào thư mục nhạy cảm.
+**Analysis:** This is a **parser mismatch** that can involve NUL, separators, encodings, or links. Validate data using the exact parser/extractor in use, restrict permissions, check every entry against policy, and avoid extracting directly into sensitive directories.
 
-### Tình huống I — Tên file hợp lệ được đưa vào command-line tool
+### Scenario I — Valid filename passed to a command-line tool
 
-Tên file `-help` có thể hợp lệ theo một regex cho ID, nhưng worker đưa nó như positional argument cho tool và tool hiểu là option.
+Filename `-help` may pass an ID regex, yet a worker passes it as a positional argument to a tool that interprets it as an option.
 
-**Phân tích:** Không có NUL nhưng vẫn có **argument injection**. Dùng server-owned paths, fixed executable/argv và kiểm soát tool-specific option semantics. Validation path và CLI option parsing là hai boundary khác nhau.
+**Analysis:** No NUL is present, yet **argument injection** occurs. Use server-owned paths, fixed executables/argv, and tool-specific option semantics. Path validation and CLI option parsing are two distinct boundaries.
 
-### Tình huống J — Tên file có NUL nằm trong nội dung file nhị phân
+### Scenario J — NUL bytes inside binary file contents
 
-Ứng dụng tải một PNG có nhiều byte `0x00` trong body. Developer định loại tất cả byte 0 trước khi xử lý.
+Application uploads a PNG containing many `0x00` bytes in the body. A developer plans to strip all 0 bytes before processing.
 
-**Phân tích:** NUL trong **nội dung nhị phân** có thể hoàn toàn hợp lệ. Không loại bỏ NUL khỏi file bytes; chỉ từ chối NUL trong **filename/path field** nếu contract không cho. Kiểm tra định dạng file và parser theo cơ chế riêng.
+**Analysis:** NUL inside **binary contents** is completely legitimate. Never strip NUL from file bytes; reject NUL only in **filename/path fields** where disallowed by contract. Inspect file formats and parsers separately.
 
-### Tình huống K — AI tạo đường dẫn file để xử lý
+### Scenario K — AI generates a file path to process
 
-Một tác nhân AI đọc tài liệu của bên ngoài và đề nghị một path nội bộ. Backend tự mở raw path do model tạo vì “AI thuộc hệ thống”.
+An AI agent reads an external document and proposes an internal path. The backend opens the model-generated raw path because "the AI is internal."
 
-**Phân tích:** Đầu ra AI không có quyền cấp filesystem access. Backend chỉ nên nhận **file ID, action và phạm vi được định nghĩa**, xác minh principal/resource, không để model chọn arbitrary path. Reject NUL chỉ là một phần nhỏ; **tool authorization và sandbox** mới bảo vệ toàn diện.
+**Analysis:** AI output has no authority to grant filesystem access. The backend should accept only **defined file IDs, actions, and scopes**, verify principal/resource, and never let models pick arbitrary paths. Rejecting NUL is a small detail; **tool authorization and sandboxing** provide holistic protection.
 
-### Tình huống L — Symlink thay đổi sau khi kiểm tra `realpath`
+### Scenario L — Symlink swapped after `realpath` check
 
-Ứng dụng kiểm tra canonical path dưới root rồi delay trước khi mở. Trong lúc đó một thành phần khác có quyền ghi thay đổi symlink.
+Application checks canonical path under root, pauses briefly before opening, and another writer swaps a symlink in between.
 
-**Phân tích:** Kiểm tra `realpath` có thể đúng tại thời điểm check nhưng sai khi use. Đây là **TOCTOU**; cần giảm quyền ghi trong storage và dùng file/directory handle với policy kernel/API phù hợp. Một regex NUL không giải quyết race này.
+**Analysis:** `realpath` may hold at check time yet fail at use time. This is **TOCTOU**; reduce storage write permissions and use file/directory handles with appropriate kernel/API policies. A NUL regex does not resolve this race.
 
-## 27. Checklist code review cho Null byte trong file/path
+## 27. Code review checklist for Null bytes in files/paths
 
-### Xác định dữ liệu và điểm giao nhau
+### Identifying data and junctions
 
-1. Có field nào là **file ID, original filename, relative path, absolute path hay binary file content** không? Đã phân biệt chúng về contract chưa?
-2. Các nguồn HTTP query/form/JSON, upload metadata, DB, queue, archive và AI output có được coi là **untrusted** khi dùng làm path không?
-3. Có biết **nơi URL/JSON decoding và Unicode normalization diễn ra**, tránh decode hai lần sau validation không?
-4. Có kiểm tra **U+0000/NUL thực**, không chỉ literal `%00` hoặc văn bản `\\0` không?
-5. NUL trong path/filename field có bị **reject**, không bị âm thầm strip/truncate không?
-6. Có giữ nguyên NUL trong **binary content** khi định dạng file cho phép không?
-7. Có FFI/C extension/JNI/native addon hoặc parser legacy nào nhận `char*`/NUL-terminated string không?
-8. Các tầng validate và use có diễn giải **cùng đối tượng/cùng chuỗi** ở mức bytes/canonical representation không?
+1. Are there fields for **file ID, original filename, relative path, absolute path, or binary file content**? Are their contracts separated?
+2. Are HTTP query/form/JSON, upload metadata, DB, queues, archives, and AI outputs treated as **untrusted** when used as paths?
+3. Is it clear **where URL/JSON decoding and Unicode normalization occur**, avoiding double-decoding after validation?
+4. Are checks inspecting **actual U+0000/NUL**, not only literal `%00` or text `\\0`?
+5. Is NUL in path/filename fields **rejected**, rather than silently stripped/truncated?
+6. Is NUL preserved in **binary content** when permitted by the file format?
+7. Do any FFI/C extensions/JNI/native addons or legacy parsers accept `char*`/NUL-terminated strings?
+8. Do validation and usage layers interpret the **same object/same string** at the byte/canonical representation level?
 
-### Quản lý filesystem và quyền
+### Filesystem and authorization management
 
-9. Có thể thay raw filename/path bằng **server-owned file ID và metadata mapping** không?
-10. Storage root và object keys có do **server quản lý**, không lấy từ request/header/config có thể bị sửa bởi caller không?
-11. File ID có schema full-match/độ dài và **object-level authorization** theo principal/tenant/action không?
-12. Có ngăn absolute paths, traversal components, separators, paths vượt root và reserved names theo OS không?
-13. Có tránh `startsWith(root)` dạng string như bằng chứng confinement không?
-14. Symlinks/junctions/hardlinks và race giữa resolve/open có được xét theo threat model không?
-15. Với multi-component paths, có dùng API handle-based/confinement và flags có **hiệu lực trên đúng OS** không?
-16. Có hạn chế quyền ghi vào root/parent, permissions của process và quyền phục vụ file không?
-17. Có kiểm tra filename/extension **khác với file content type, authorization và download headers** không?
+9. Can raw filenames/paths be replaced by **server-owned file IDs and metadata mappings**?
+10. Are storage roots and object keys **server-managed**, never taken from caller-modifiable requests/headers/configs?
+11. Do file IDs enforce full-match/length schemas and **object-level authorization** per principal/tenant/action?
+12. Are absolute paths, traversal components, separators, root-escaping paths, and OS-specific reserved names blocked?
+13. Is string `startsWith(root)` avoided as containment proof?
+14. Are symlinks/junctions/hardlinks and resolve/open races addressed per threat model?
+15. For multi-component paths, do handle-based/confinement APIs and flags actually **work on the target OS**?
+16. Are root/parent write permissions, process privileges, and file-serving permissions restricted?
+17. Are filename/extension checks kept distinct from **file content types, authorization, and download headers**?
 
-### Downstream và vận hành
+### Downstream and operations
 
-18. Archive extraction có kiểm tra từng entry, chặn traversal/link escape và có quotas không?
-19. Filename/path đưa vào shell/CLI có được chuyển qua fixed argv, tránh command/option injection không?
-20. Template/static file serving có dùng resource ID/allowlist thay raw include path không?
-21. Display filename có dùng HTML escaping/text node, không biến metadata thành HTML source không?
-22. `Content-Disposition` có được encode bằng helper, không nối raw original filename vào HTTP header không?
-23. Invalid paths có **fail closed**, không retry bằng API yếu hơn hoặc tự bỏ NUL không?
-24. Lỗi/log có tránh lộ absolute path, secrets, stack trace và newline/control characters không?
-25. Có áp request/file size limits, rate limits, concurrency quota, scanner/decoder isolation khi cần không?
+18. Does archive extraction validate every entry, block traversal/link escapes, and enforce quotas?
+19. Are filenames/paths passed to shells/CLIs routed through fixed argv to prevent command/option injection?
+20. Do templates/static file serving use resource IDs/allowlists instead of raw include paths?
+21. Do display filenames use HTML escaping/text nodes rather than becoming HTML source?
+22. Is `Content-Disposition` encoded via a helper rather than concatenating raw original filenames into HTTP headers?
+23. Do invalid paths **fail closed**, avoiding fallbacks to weaker APIs or stripping NUL?
+24. Do errors/logs avoid leaking absolute paths, secrets, stack traces, and newline/control characters?
+25. Are request/file size limits, rate limits, concurrency quotas, and scanner/decoder isolation applied as needed?
 
-### Kiểm thử và bằng chứng
+### Testing and evidence
 
-26. Unit tests có NUL ở đầu/giữa/cuối, `%00`, `%2500`, JSON `\u0000`, type mismatch và binary body không?
-27. Test có xác minh **không có filesystem/database/job side effect** khi input bị reject không?
-28. Có test ID hợp lệ nhưng **không đủ quyền** và file không tồn tại không?
-29. Có test thật trong **temporary directory** để quan sát mở file đúng object thay vì chỉ kiểm tra HTTP status không?
-30. Nếu có native/FFI, có test tại chính boundary đó và ghi nhận runtime/version/OS không?
-31. Nếu có symlink/archive handling, đã test phù hợp threat model trên nền tảng triển khai chưa?
-32. Khi cập nhật framework, runtime, storage SDK hoặc parser archive, có regression tests cho NUL/path boundary không?
-33. Báo cáo bảo mật có phân biệt **input chứa NUL**, **API reject NUL** và **bypass thực sự đã chứng minh** không?
+26. Do unit tests cover leading/middle/trailing NUL, `%00`, `%2500`, JSON `\u0000`, type mismatches, and binary bodies?
+27. Do tests verify **no filesystem/database/job side effects** occur when inputs are rejected?
+28. Are valid IDs tested with **insufficient permissions** and missing files?
+29. Are real **temporary directory** tests observing which exact object opens rather than just HTTP status codes?
+30. If native/FFI exists, is that exact boundary tested with runtime/version/OS recorded?
+31. If symlink/archive handling exists, is it tested per threat model on the deployment platform?
+32. When updating frameworks, runtimes, storage SDKs, or archive parsers, are NUL/path boundary regression tests run?
+33. Do security reports distinguish **input containing NUL**, **API rejecting NUL**, and **actually proven bypass**?
 
-## 28. Kết luận
+## 28. Conclusion
 
-**Null byte không phải “ký tự thần kỳ” luôn giúp vượt qua kiểm tra file.** Nó là một byte có ý nghĩa đặc biệt trong nhiều **C-string/native APIs**. Rủi ro xuất hiện khi một tầng kiểm tra chuỗi theo **chiều dài tường minh**, còn tầng sử dụng lại **cắt tại NUL**, hoặc khi dữ liệu bị decode/biến đổi sau validation.
+**The null byte is not a "magic character" that always bypasses file checks.** It is a byte with special meaning in many **C-string/native APIs**. Risk emerges when one layer inspects strings by **explicit length** while the consuming layer **truncates at NUL**, or when data is decoded/transformed after validation.
 
-Chiến lược phòng vệ bền vững:
+Sustainable defense strategy:
 
-- **Hiểu representation:** phân biệt byte `0x00`/U+0000 thực, text `\\0`, URL `%00` và JSON escape.
-- **Reject NUL trong pathname/filename fields** theo contract, không xóa/truncate rồi tiếp tục.
-- **Không dựa vào path raw từ client:** ưu tiên file IDs, storage keys và paths do server tạo.
-- **Bảo vệ toàn tuyến:** parse/decode một cách có chủ đích, validation trên giá trị dùng thật, object authorization, filesystem confinement và FFI contract nhất quán.
-- **Không đánh đồng NUL với các lỗi khác:** path traversal, symlink TOCTOU, MIME confusion, argument injection và template inclusion đều có cơ chế riêng.
-- **Bảo vệ nội dung và output:** file bytes có thể chứa NUL hợp lệ; tên file để hiển thị/download cần encoding theo context.
-- **Kiểm thử qua ranh giới thật:** không có I/O khi reject, không dùng sai file ID, không lộ dữ liệu tenant khác, không mở đối tượng khác với đối tượng được cấp quyền.
+- **Understand representations:** distinguish actual `0x00`/U+0000 bytes, text `\\0`, URL `%00`, and JSON escapes.
+- **Reject NUL in pathname/filename fields** per contract; never strip/truncate and continue.
+- **Do not rely on client-supplied raw paths:** prefer server-generated file IDs, storage keys, and paths.
+- **Protect end-to-end:** intentional parsing/decoding, validation on the actual value used, object authorization, filesystem confinement, and consistent FFI contracts.
+- **Do not conflate NUL with other bugs:** path traversal, symlink TOCTOU, MIME confusion, argument injection, and template inclusion each have distinct mechanics.
+- **Protect content and outputs:** file bytes may legitimately contain NUL; display/download filenames require context-specific encoding.
+- **Test across real boundaries:** no I/O on rejection, no wrong file ID access, no cross-tenant data leaks, and no opening objects other than the authorized one.
 
-**Ghi nhớ:** *Bảo mật file/path không dừng ở việc chặn `%00`. Điều cốt lõi là mọi tầng phải đồng ý một giá trị biểu diễn **tài nguyên nào**, và tài nguyên đó chỉ được đọc/ghi khi đã được phép.* NUL là một bài học điển hình về sự nguy hiểm của **representation mismatch** giữa các API, và về lý do thiết kế file access có cấu trúc luôn đáng tin hơn việc tự “làm sạch” tên file.
+**Takeaway:** *File/path security does not stop at blocking `%00`. The core requirement is that every layer agrees on **which resource** a value represents, and that resource is read or written only when authorized.* NUL is a classic lesson on the danger of **representation mismatch** across APIs, and why structured file-access design is always more reliable than manually "sanitizing" filenames.

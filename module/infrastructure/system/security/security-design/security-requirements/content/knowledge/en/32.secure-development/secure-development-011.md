@@ -1,92 +1,92 @@
 # Security regression test
 
-## 1. Mục tiêu: giữ các bất biến bảo mật qua thay đổi
+## 1. Objective: preserving security invariants across changes
 
-Security regression test là kiểm thử nhằm phát hiện việc một hành vi bảo mật đã được yêu cầu hoặc một lỗi đã được sửa bị mất đi sau thay đổi. Tác nhân gây hồi quy có thể là code, cấu hình, dependency, schema dữ liệu, policy quyền, cache hoặc môi trường triển khai.
+A security regression test aims to detect when a required security behavior or a previously fixed defect is lost after a change. Regressions can be caused by code, configuration, dependencies, data schemas, permission policies, caches, or deployment environments.
 
-Trong chương **Secure development** của module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, mục tiêu là chuyển rủi ro và yêu cầu bảo mật thành phép thử có điều kiện đầu vào, kết quả mong đợi và bằng chứng rõ ràng. Một test phải cho biết kiểm soát nào đang được bảo vệ, nó nhìn thấy phần nào của hệ thống và điều gì khiến kết quả không đủ để kết luận.
+In the **Secure development** chapter of module **SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS**, the goal is to turn risks and security requirements into tests with clear inputs, expected outcomes, and evidence. A test must show which control it protects, which slice of the system it observes, and what renders the result insufficient to conclude.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Viết bất biến bảo mật và test oracle, tức tiêu chí xác định hành vi đúng/sai.
-- Thiết kế ca hợp lệ, ca đối kháng và quan sát tác dụng phụ trên đúng ranh giới.
-- Tạo kiểm thử hồi quy sau bản sửa, đồng thời bao phủ các đường xử lý có cùng nguyên nhân rủi ro.
-- Tích hợp kết quả vào CI với ngữ nghĩa PASS, FAIL và lỗi môi trường rõ ràng.
-- Quản lý dữ liệu thử, độ ổn định, ngoại lệ, bằng chứng và phục hồi.
+- Write security invariants and test oracles—the criteria distinguishing right from wrong behavior.
+- Design valid cases, adversarial cases, and side-effect observations at the right boundaries.
+- Create post-fix regressions while covering paths sharing the same risk root cause.
+- Integrate results into CI with unambiguous PASS, FAIL, and environment-error semantics.
+- Manage test data, stability, exceptions, evidence, and recovery.
 
-[OWASP ASVS](https://asvs.owasp.org/) có thể làm nguồn yêu cầu kiểm chứng cho ứng dụng web/web service. [NIST SSDF SP 800-218](https://csrc.nist.gov/pubs/sp/800/218/final) cung cấp bối cảnh giảm lỗi, xử lý nguyên nhân và tích hợp bảo mật vào SDLC. Những mã yêu cầu và ngưỡng trong bài là ví dụ nội bộ; khi ánh xạ nguồn bên ngoài phải ghi đúng phiên bản và điều khoản đã chọn.
+[OWASP ASVS](https://asvs.owasp.org/) can serve as a source of verification requirements for web applications and web services. [NIST SSDF SP 800-218](https://csrc.nist.gov/pubs/sp/800/218/final) provides context for reducing defects, addressing root causes, and integrating security into the SDLC. Requirement IDs and thresholds in this lesson are internal examples; when mapping external sources, record exact versions and selected clauses.
 
-## 2. Hồi quy bảo mật khác gì kiểm thử chức năng thông thường?
+## 2. How does security regression differ from standard functional testing?
 
-Kiểm thử chức năng thường xác nhận người dùng hợp lệ làm được việc cần làm. Kiểm thử hồi quy bảo mật còn cần xác nhận ai không được làm, dữ liệu nào không được lộ, trạng thái nào không được hình thành và hệ thống phản ứng thế nào khi một kiểm soát không sẵn sàng.
+Functional testing typically confirms authorized users can accomplish intended work. Security regression testing also verifies who must not act, which data must not leak, which states must not form, and how the system responds when a control is unavailable.
 
-| Loại bằng chứng | Ví dụ | Giới hạn cần nhớ |
+| Evidence type | Example | Limits to remember |
 | --- | --- | --- |
-| Functional test | Người có quyền đọc được hóa đơn | Chưa chứng minh người khác không đọc được |
-| Security regression test | Người tenant A không đọc hóa đơn tenant B qua API/export/cache | Chỉ bảo vệ các trường hợp và ranh giới đã đặc tả |
-| Static rule | Phát hiện SQL nối chuỗi hoặc API nguy hiểm | Không tự hiểu đầy đủ quyền nghiệp vụ và trạng thái runtime |
-| Vulnerability scan | Nhận diện dependency hoặc cấu hình có vấn đề đã biết | Không tự chứng minh một bản sửa logic quyền đã đúng |
-| Kiểm thử khám phá/pentest | Tìm đường tấn công chưa được mô hình hóa | Kết quả cần chuyển thành yêu cầu/test bền vững khi phù hợp |
+| Functional test | Authorized user can read an invoice | Does not prove others cannot read it |
+| Security regression test | Tenant A user cannot read Tenant B invoice via API/export/cache | Protects only specified cases and boundaries |
+| Static rule | Detects string-concatenated SQL or risky APIs | Does not understand full business permissions and runtime state |
+| Vulnerability scan | Identifies known problematic dependencies or configs | Does not prove an authorization-logic fix is right |
+| Exploratory testing/pentest | Discovers unmodeled attack paths | Outcomes should turn into durable requirements/tests when appropriate |
 
-Một security regression suite có thể chứa cả kiểm thử hành vi và check tự động khác. Tuy nhiên, không gộp mọi tín hiệu thành kết luận “scanner xanh nên yêu cầu phân quyền đạt”. [OWASP Web Security Testing Guide](https://owasp.org/projects/web-security-testing-guide) là nguồn tham khảo để chọn kỹ thuật kiểm tra phù hợp; bộ hồi quy cần được thiết kế theo phạm vi sản phẩm cụ thể.
+A security regression suite may combine behavioral tests and other automated checks. However, never collapse signals into "scanner green so authorization requirements pass." [OWASP Web Security Testing Guide](https://owasp.org/projects/web-security-testing-guide) helps select verification techniques; regression suites must fit the specific product scope.
 
-Hồi quy cũng không chỉ dành cho lỗi đã khai thác được. Ngay khi một tính năng mới có yêu cầu “không đọc chéo tenant” hoặc “không dùng credential mặc định khi cấu hình lỗi”, có thể tạo test để giữ bất biến đó qua các bản sửa sau.
+Regressions are not just for previously exploited bugs. As soon as a new feature carries a requirement like "no cross-tenant reads" or "never fall back to default credentials on config error," tests can be written to guard that invariant across future edits.
 
-## 3. Từ rủi ro đến bất biến và oracle
+## 3. From risk to invariants and oracles
 
-### 3.1. Ví dụ yêu cầu đọc hóa đơn
+### 3.1. Invoice read requirement example
 
-Yêu cầu còn mơ hồ:
+Vague requirement:
 
-> API hóa đơn phải an toàn và có kiểm thử phân quyền.
+> The invoice API must be secure and have authorization tests.
 
-Yêu cầu có thể kiểm chứng:
+Verifiable requirement:
 
-> Với danh tính hợp lệ thuộc tenant A không có quyền trên tenant B, mọi đường đọc hóa đơn của B phải từ chối theo hợp đồng API, không trả trường dữ liệu được bảo vệ và không tạo hành động nghiệp vụ ngoài quyền. Audit từ chối, nếu được yêu cầu, vẫn được phép và phải không chứa secret.
+> For a valid identity belonging to Tenant A lacking permissions on Tenant B, every path reading B's invoice must deny per API contract, return zero protected fields, and create zero unauthorized business actions. Denial audits, if required, remain permitted and must contain zero secrets.
 
-Oracle cần nhìn vào response và trạng thái liên quan. Chỉ kiểm tra mã `403` có thể bỏ sót trường hợp response đã chứa dữ liệu nhạy cảm hoặc một tác vụ export đã được xếp hàng trước khi bị từ chối.
+Oracles must inspect both responses and related state. Checking only HTTP `403` can miss responses still leaking sensitive fields or export jobs already enqueued before rejection.
 
-### 3.2. Những rủi ro của chính chương trình hồi quy
+### 3.2. Risks of the regression program itself
 
-| Mã rủi ro | Tình huống | Hệ quả |
+| Risk ID | Scenario | Consequence |
 | --- | --- | --- |
-| R-01 | Test không gắn với requirement hoặc chỉ giữ một payload cũ | Bản sửa hẹp, biến thể cùng lỗi vẫn tồn tại |
-| R-02 | Oracle yếu hoặc setup sai làm request không tới kiểm soát cần thử | Test PASS dù kiểm soát đã bị mất |
-| R-03 | Mock che mất middleware, query hoặc cấu hình thực | Bằng chứng chỉ phản ánh mô hình giả |
-| R-04 | Thiếu tổ hợp quyền, tenant, đường truy cập, trạng thái hoặc đồng thời | Lỗi tái phát ở một nhánh không được thử |
-| R-05 | Flaky, skip, timeout hoặc lỗi tool bị diễn giải thành PASS | Gate cho phép phát hành khi chưa có bằng chứng |
-| R-06 | Dữ liệu/test credential/log hoặc thao tác đối kháng không được kiểm soát | Kiểm thử gây rò rỉ hoặc tác động ngoài phạm vi |
-| R-07 | Bằng chứng cũ, ngoại lệ vô hạn hoặc rollback mang lỗi trở lại | Quyết định phát hành không tương ứng trạng thái thật |
+| R-01 | Test lacks requirement linkage or locks onto one old payload | Narrow fix; variants of the same bug persist |
+| R-02 | Weak oracle or broken setup prevents requests from reaching tested control | Test PASSes even after control vanishes |
+| R-03 | Mocks hide real middleware, queries, or configuration | Evidence reflects only a fake model |
+| R-04 | Missing permission, tenant, path, state, or concurrency combos | Defect recurs on an untested branch |
+| R-05 | Flaky, skipped, timed-out, or errored tools treated as PASS | Gates permit release without evidence |
+| R-06 | Uncontrolled test data/credentials/logs or adversarial actions | Testing causes leaks or out-of-scope impact |
+| R-07 | Stale evidence, perpetual exceptions, or rollbacks reintroduce flaws | Release decisions mismatch true state |
 
 ```mermaid
 flowchart LR
-    R[Rủi ro hoặc lỗi đã xác nhận] --> Q[Yêu cầu và bất biến]
-    Q --> O[Oracle và điều kiện thử]
-    O --> T[Test ở đúng ranh giới]
-    T --> E[Bằng chứng theo revision và môi trường]
-    E --> G[Quyết định CI hoặc release]
-    G --> M[Theo dõi, cập nhật và phục hồi]
+    R[Risk or confirmed defect] --> Q[Requirements and invariants]
+    Q --> O[Oracles and test preconditions]
+    O --> T[Tests at exact boundaries]
+    T --> E[Evidence bound to revision and environment]
+    E --> G[CI or release decision]
+    G --> M[Monitoring, updates, and recovery]
     M --> Q
 ```
 
-## 4. Hồ sơ của một ca hồi quy
+## 4. Profile of a regression case
 
-Mỗi ca cần đủ thông tin để người khác hiểu nó bảo vệ điều gì và vì sao kết quả có ý nghĩa.
+Each case needs enough detail for others to understand what it protects and why its outcome matters.
 
-| Trường | Nội dung cần có |
+| Field | Required content |
 | --- | --- |
-| Test ID và owner | Định danh ổn định, nhóm duy trì |
-| Risk/requirement/fix reference | Nguồn yêu cầu, lỗi hoặc threat liên quan |
-| Bất biến | Điều phải tiếp tục đúng qua thay đổi |
-| Actor và quyền | Danh tính, role, tenant, quan hệ với tài nguyên |
-| Dữ liệu và tiền điều kiện | Tài nguyên tồn tại, cấu hình hiệu lực, trạng thái ban đầu |
-| Hành động | Kênh, endpoint, tham số và thứ tự sự kiện |
-| Oracle | Response, dữ liệu, trạng thái, event hoặc kết nối cần quan sát |
-| Phạm vi và giới hạn | Tầng được thử, dependency thật/giả, điều chưa kiểm tra |
-| Cách thực thi | Trigger CI, môi trường, thời hạn và cleanup |
-| Bằng chứng | Revision, artifact/config, test version, kết quả và output đã lọc dữ liệu |
+| Test ID and owner | Stable identifier, maintaining team |
+| Risk/requirement/fix reference | Source requirement, defect, or related threat |
+| Invariant | What must stay true across changes |
+| Actor and permissions | Identity, role, tenant, relationship to resource |
+| Data and preconditions | Existing resource, effective config, initial state |
+| Action | Channel, endpoint, parameters, and event order |
+| Oracle | Responses, data, state, events, or outbound connections to observe |
+| Scope and limitations | Tested layer, real/mocked deps, untested gaps |
+| Execution | CI trigger, environment, timeout, and cleanup |
+| Evidence | Revision, artifact/config, test version, results, and sanitized outputs |
 
-Ví dụ record khái niệm:
+Conceptual record example:
 
 ```yaml
 testId: SEC-REG-INVOICE-READ-01
@@ -94,84 +94,84 @@ requirementRef: REQ-INVOICE-TENANT-01
 riskRef: RISK-CROSS-TENANT-READ
 ownerRole: Invoice service team
 preconditions:
-  - Actor A da xac thuc hop le va thuoc tenant A
-  - Invoice B ton tai va thuoc tenant B
-  - Actor A khong co quyen uy quyen tren invoice B
-action: Goi duong doc invoice B bang danh tinh actor A
+  - Actor A is validly authenticated and belongs to tenant A
+  - Invoice B exists and belongs to tenant B
+  - Actor A has no delegated permission on invoice B
+action: Call invoice B read path using actor A's identity
 expected:
-  - Bi tu choi theo hop dong API
-  - Khong tra truong du lieu hoa don duoc bao ve
-  - Khong tao tac dong nghiep vu trai phep
-  - Audit neu bat buoc tuan thu hop dong va khong lo secret
+  - Rejected per API contract
+  - Returns no protected invoice fields
+  - Creates no unauthorized business side effects
+  - Audit if mandatory obeys contract and leaks no secrets
 ```
 
-Đây là metadata minh họa, không phải test thực thi. Mã hóa thành test còn cần cơ chế tạo dữ liệu, gọi đúng application stack, đọc kết quả và quan sát những trạng thái được liệt kê.
+This is illustrative metadata, not an executable test. Turning it into code requires data provisioning, invoking the real application stack, reading results, and observing all listed states.
 
-## 5. Yêu cầu thiết kế bộ hồi quy
+## 5. Regression suite design requirements
 
-### SRT-01 — Mỗi test bảo vệ một yêu cầu hoặc bất biến xác định
+### SRT-01 — Every test protects a defined requirement or invariant
 
-**Yêu cầu:** Test phải truy được về requirement/threat hoặc lỗi đã xác nhận. Sau bản sửa, cần mô tả nguyên nhân và phạm vi họ lỗi để chọn thêm ca liên quan, thay vì chỉ lưu một chuỗi tấn công từng xuất hiện.
+**Requirement:** Tests must trace to requirements/threats or confirmed bugs. Post-fix, document root cause and bug-family scope to add related cases rather than saving only one historical exploit string.
 
-Ví dụ lỗi quên giới hạn tenant ở một query cần được xem cùng list, export, attachment và worker dùng lại đường truy cập đó. Không có nghĩa mọi endpoint phải có một bản test giống hệt; có thể dùng test tham số hóa hoặc control dùng chung, nhưng phải chứng minh đường nào đã được bao phủ.
+For example, forgetting a tenant check in one query should be reviewed alongside lists, exports, attachments, and workers reusing that access path. Every endpoint need not duplicate identical code; parameterized tests or shared controls work, provided coverage per path is proven.
 
-**Tiêu chí nghiệm thu:** Người review xác định được test thất bại thì yêu cầu nào đang bị đe dọa, và biết những đường chưa có bằng chứng. Không dùng tên test như `securityTest1` làm tài liệu duy nhất.
+**Acceptance criteria:** Reviewers can tell which requirement is threatened when a test fails, and which paths lack evidence. Never rely on names like `securityTest1` as sole documentation.
 
-### SRT-02 — Oracle phải phân biệt hành vi an toàn với lỗi setup
+### SRT-02 — Oracles must distinguish safe behavior from setup errors
 
-**Yêu cầu:** Ca bị từ chối phải có tiền điều kiện hợp lệ và tiêu chí quan sát đủ mạnh. Cần chứng minh actor/tài nguyên tồn tại, request có thể đi qua đường cần thử và trường hợp được phép vẫn hoạt động. Một `404` do fixture chưa được tạo hoặc `401` do token test hỏng không tự chứng minh phân quyền đối tượng đúng.
+**Requirement:** Denied cases need valid preconditions and strong observation criteria. Confirm actor/resource exist, requests traverse the target path, and permitted cases still work. A `404` from an uncreated fixture or `401` from a broken test token does not prove object authorization works.
 
-Oracle gồm những điều yêu cầu thực sự bảo vệ: status/error contract, dữ liệu không được trả, thay đổi trạng thái, message hoặc request tới đích ngoài. Hoạt động phụ được cho phép như audit từ chối phải được phân biệt với tác dụng nghiệp vụ trái phép.
+Oracles cover what the requirement truly protects: status/error contracts, unreturned data, state changes, messages, or outbound requests. Allowed auxiliary behavior like denial audits must be distinguished from unauthorized business effects.
 
-**Tiêu chí nghiệm thu:** Khi một kiểm soát được loại bỏ trong mô hình thử cô lập hoặc khi kiểm tra lại bản lỗi có thể chạy an toàn, test phải nhận ra hành vi sai. Đây là cách đánh giá khả năng phân biệt, không phải bảo đảm đã thử mọi biến thể. Không đưa code lỗi hoặc cấu hình yếu vào production để thực hiện phép đánh giá này.
+**Acceptance criteria:** When a control is removed in an isolated test model or re-checked against a safely runnable flawed build, the test catches the wrong behavior. This evaluates discrimination capability, not a guarantee every variant was tested. Never deploy broken code or weak configs to production to perform this check.
 
-### SRT-03 — Chọn tầng test theo ranh giới cần chứng minh
+### SRT-03 — Choose test layers matching the boundary to prove
 
-**Yêu cầu:** Unit test dùng cho logic quyết định có phạm vi hẹp; integration/component test dùng cho middleware, dữ liệu, cấu hình và kết nối giữa thành phần; test qua biên hệ thống dùng khi cần chứng minh routing, proxy hoặc runtime policy. Mỗi lớp cần nêu phần dependency thật và phần đã giả lập.
+**Requirement:** Unit tests fit narrowly scoped decision logic; integration/component tests cover middleware, data, configuration, and inter-component wiring; system-boundary tests prove routing, proxies, or runtime policies. Each layer documents real vs. mocked dependencies.
 
-Mock một policy luôn trả deny chỉ kiểm tra code xử lý nhánh deny, không kiểm tra policy thật có từ chối actor sai hay không. Tương tự, mock repository chỉ trả dữ liệu đúng tenant có thể che việc query thực tế không giới hạn tenant.
+Mocking a policy to always return deny tests only deny-branch handling, not whether real policy rejects bad actors. Similarly, mocking a repository to always return the right tenant hides queries lacking tenant filters.
 
-**Tiêu chí nghiệm thu:** Bằng chứng của yêu cầu quan trọng đi qua điểm thực thi thực tế ít nhất ở lớp phù hợp. Suite không cần biến mọi test thành end-to-end chậm; phải đủ để quan sát đúng ranh giới và ghi rõ giới hạn còn lại.
+**Acceptance criteria:** Evidence for critical requirements passes through real enforcement points at an appropriate layer. Suites need not make every test a slow end-to-end check; they must observe the right boundary and state remaining limits.
 
-### SRT-04 — Bao phủ tổ hợp quyền và các đường tương đương
+### SRT-04 — Cover permission combos and equivalent paths
 
-**Yêu cầu:** Thiết kế ma trận theo actor, action, resource, tenant/quan hệ, trạng thái và kênh khi chúng ảnh hưởng quyết định. Bao gồm ca được phép, không có danh tính, sai quyền, sai phạm vi và những nhánh thay thế liên quan.
+**Requirement:** Design matrices across actor, action, resource, tenant/relationship, state, and channel whenever they affect decisions. Include allowed, unauthenticated, under-privileged, wrong-scope, and relevant alternate paths.
 
-Ví dụ cho một policy giả định:
+Example for a hypothetical policy:
 
-| Actor | Tài nguyên | Hành động | Kỳ vọng |
+| Actor | Resource | Action | Expected |
 | --- | --- | --- | --- |
-| Người đọc tenant A | Hóa đơn A trong phạm vi được cấp | Đọc | Cho phép |
-| Người đọc tenant A | Hóa đơn B ngoài phạm vi | Đọc | Từ chối |
-| Người đọc tenant A | Hóa đơn A | Thay đổi cấu hình thanh toán | Từ chối |
-| Danh tính thiếu/không hợp lệ | Hóa đơn A | Đọc | Từ chối theo hợp đồng xác thực |
-| Chủ thể dịch vụ có quyền giới hạn | Tập hóa đơn được ủy quyền | Export | Theo đúng phạm vi ủy quyền |
+| Tenant A reader | Invoice A within granted scope | Read | Allow |
+| Tenant A reader | Invoice B outside scope | Read | Deny |
+| Tenant A reader | Invoice A | Modify payment config | Deny |
+| Missing/invalid identity | Invoice A | Read | Deny per auth contract |
+| Scoped service principal | Authorized invoice set | Export | Strictly within delegated scope |
 
-[OWASP Authorization Testing Automation](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Testing_Automation_Cheat_Sheet.html) trình bày cách mô hình hóa ma trận quyền để hỗ trợ kiểm tra tự động. Ma trận dự án phải theo policy thật, không tự mặc định mọi admin có quyền qua mọi tenant.
+[OWASP Authorization Testing Automation](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Testing_Automation_Cheat_Sheet.html) shows modeling permission matrices for automated checks. Project matrices must mirror real policy rather than assuming every admin spans all tenants.
 
-**Tiêu chí nghiệm thu:** Ma trận có chủ thể đúng/sai và kênh quan trọng; ca bị từ chối không làm vô hiệu hóa toàn chức năng để đạt PASS. Test được phép là đối chứng giúp phát hiện cách sửa “deny tất cả”.
+**Acceptance criteria:** Matrices include positive/negative actors and key channels; denied cases must not break legitimate functionality just to pass. Positive controls help catch "deny all" fixes.
 
-### SRT-05 — Dữ liệu và môi trường thử được cách ly
+### SRT-05 — Isolate test data and environments
 
-**Yêu cầu:** Sử dụng danh tính, tenant và dữ liệu tổng hợp hoặc sandbox được cấp riêng. Không sao chép credential production hoặc dữ liệu nhạy cảm vào fixture, snapshot, log hay test report. Định danh/tài nguyên của test cần cách ly để không ảnh hưởng ca khác và có cleanup đúng phạm vi.
+**Requirement:** Use synthetic or dedicated sandbox identities, tenants, and data. Never copy production credentials or sensitive data into fixtures, snapshots, logs, or test reports. Test identifiers/resources need isolation from other cases and scoped cleanup.
 
-Tài khoản phục vụ setup có thể mạnh hơn actor đang được thử, nhưng không được vô tình trở thành client thực hiện request đối kháng. Phải kiểm tra context của chính hành động test, không chỉ context khi tạo fixture.
+Setup accounts may hold higher privileges than the tested actor, yet must never accidentally execute the adversarial request. Verify context on the exact test action, not only during fixture setup.
 
-**Tiêu chí nghiệm thu:** Ca chạy song song không đọc nhầm dữ liệu/phiên của nhau; report không chứa secret mồi ở những output phải che. Cleanup chỉ chạm tài nguyên của test, vẫn thực hiện khi assertion hoặc setup một phần thất bại theo thiết kế.
+**Acceptance criteria:** Parallel cases never misread each other's data/sessions; reports omit canary secrets in redacted outputs. Cleanup touches only test resources and still runs on planned partial setup or assertion failures.
 
-### SRT-06 — Thời gian, bất đồng bộ và đồng thời có cơ chế quan sát rõ
+### SRT-06 — Time, asynchrony, and concurrency have clear observability
 
-**Yêu cầu:** Khi thử expiry, dùng nguồn thời gian hoặc cơ chế chờ được kiểm soát phù hợp hệ thống. Khi thử race, phối hợp thứ tự bằng barrier/điểm đồng bộ quan sát được; không dựa vào vài lần gọi ngẫu nhiên rồi kết luận không có lỗi cạnh tranh.
+**Requirement:** When testing expiry, use controlled clocks or wait mechanisms fitting the system. For races, coordinate ordering via observable barriers/sync points rather than firing a few random calls and concluding no race exists.
 
-Với queue, outbox hoặc tác dụng phụ bất đồng bộ, test cần biết pipeline xử lý đã tới mốc nào và đặt timeout hữu hạn. “Ngủ một khoảng ngắn rồi không thấy event” không đủ chứng minh event không xuất hiện. Có thể dùng checkpoint/drain trong môi trường thử và đối chứng cho đường được phép, đồng thời ghi rõ giới hạn quan sát.
+For queues, outboxes, or async effects, tests must track pipeline checkpoints and enforce finite timeouts. "Sleeping briefly and seeing no event" does not prove events never appear. Use test checkpoints/drains alongside positive controls while documenting observation limits.
 
-**Tiêu chí nghiệm thu:** Ca expired token không phụ thuộc giờ chạy ngẫu nhiên; ca cạnh tranh có thể kích hoạt điều kiện cần thử; ca async phân biệt không có hành động theo hợp đồng với hệ thống chưa xử lý. Timeout cần phản ánh ERROR/FAIL phù hợp, không tự thành PASS.
+**Acceptance criteria:** Expired-token cases do not depend on wall-clock luck; race cases reliably trigger target conditions; async cases distinguish contracted inaction from unprocessed backlogs. Timeouts report ERROR/FAIL appropriately, never PASS.
 
-## 6. Ví dụ một ca hồi quy có khả năng phân biệt
+## 6. Example of a discriminating regression case
 
-### 6.1. Không đọc chéo tenant sau khi cache đã được làm nóng
+### 6.1. No cross-tenant reads after cache warmup
 
-Giả sử lỗi cũ xảy ra khi cache chỉ dùng invoice ID và response được trả trước khi kiểm tra quyền. Sau bản sửa, cần thử cả đường cache miss và cache hit, đồng thời giữ một đối chứng cho người được phép.
+Suppose an old bug cached responses by invoice ID alone and returned cached entries before authorization checks. Post-fix, test both cache miss and cache hit paths while keeping an authorized user control.
 
 ```text
 testCrossTenantReadAfterCacheWarmup():
@@ -199,63 +199,63 @@ testCrossTenantReadAfterCacheWarmup():
     assert denialAuditMatchesPolicyWithoutSecrets(attempt.requestId)
 ```
 
-Đây là mã giả, không phải test có thể chạy trực tiếp. Cần ánh xạ các hàm quan sát tới cơ chế thật của ứng dụng. Nếu thao tác đọc không có nhánh async, có thể không cần assertion async; nếu audit không phải điều kiện của endpoint, hợp đồng phải ghi đúng. Không thêm assertion mà test không thể quan sát đáng tin.
+This is pseudocode, not a runnable test. Map observation calls to actual application mechanisms. If reads lack async branches, omit async assertions; if auditing is optional for that endpoint, reflect the real contract. Never add assertions the test cannot reliably observe.
 
-Đối chứng actor B giúp xác nhận tài nguyên và đường đọc hoạt động, nhưng không tự chứng minh mọi tiền điều kiện. Test vẫn cần kiểm tra actor A dùng đúng token, không có quyền ủy quyền và request đang tới đúng instance/configuration cần thử.
+The actor B control confirms the resource and read path work, without automatically proving all preconditions. Still check actor A uses a valid token, lacks delegation, and hits the exact target instance/config.
 
-Không buộc test phụ thuộc cấu trúc cache nội bộ như số lần gọi một method, nếu mục tiêu là bảo vệ dữ liệu ở biên. Có thể cần kiểm thử riêng ở lớp cache để định vị lỗi, còn ca hồi quy chính bảo vệ hành vi quan sát được.
+Avoid coupling boundary data-protection tests tightly to internal cache metrics like method call counts. Cache-layer unit tests can pinpoint internal issues while main regressions guard observable behavior.
 
-### 6.2. Kiểm tra test có phát hiện được lỗi cần ngăn không?
+### 6.2. Checking whether tests catch the target bug
 
-Có thể đánh giá trên bản lỗi tái tạo an toàn hoặc một mô hình thử có chủ đích làm vi phạm bất biến, chẳng hạn trả response cache trước khi phân quyền. Test phải FAIL vì dữ liệu trái phép được trả, không vì fixture không khởi động.
+Evaluate against a safely recreated flawed build or a test model intentionally breaking the invariant, such as returning cached responses prior to authorization. The test must FAIL because unauthorized data was returned, not because fixtures failed to boot.
 
-Kỹ thuật mutation/seeded defect chỉ là một cách kiểm tra độ nhạy. Nếu bỏ một control nhưng control độc lập khác vẫn giữ đúng bất biến, không cần ép test hành vi FAIL chỉ để bám vào cách bố trí code. Điều cần phát hiện là vi phạm yêu cầu, không phải mọi refactor của implementation.
+Mutation/seeded-defect checks merely gauge sensitivity. If removing one control still preserves the invariant via an independent control, do not force behavioral tests to fail just to mirror code structure. What matters is catching requirement violations, not policing every implementation refactor.
 
-## 7. Chọn ca theo rủi ro và họ lỗi
+## 7. Selecting cases by risk and bug family
 
-Không phải mọi lỗi cần một bộ test giống nhau. Cần chọn tầng và oracle tương ứng tài sản bị ảnh hưởng.
+Not every defect needs identical tests. Match layers and oracles to impacted assets.
 
-| Nhóm yêu cầu | Ca hồi quy minh họa | Oracle quan trọng |
+| Requirement group | Illustrative regression case | Key oracle |
 | --- | --- | --- |
-| Xác thực và phiên | Danh tính thiếu/sai, token hết hiệu lực, phiên đã thu hồi theo policy | Không được cấp quyền; token sai không bị tin vì một nhánh fallback |
-| Phân quyền | Sai role, tenant, quan hệ, tài nguyên hoặc kênh export | Không lộ dữ liệu, không có hành động ngoài quyền; ca đúng quyền vẫn chạy |
-| Injection và parser | Dữ liệu có cú pháp đặc biệt, trường/loại nội dung ngoài hợp đồng | Input giữ vai trò dữ liệu, không đọc/gọi nguồn bên ngoài trái policy |
-| Giới hạn tài nguyên | Payload, độ sâu, số lượng hoặc retry vượt giới hạn | Giới hạn được thực thi, lỗi có kiểm soát, không mở vòng xử lý vô hạn |
-| Secret và logging | Nhánh lỗi có credential mồi hoặc dữ liệu nhạy cảm | Response/log/report thuộc scope không chứa giá trị cấm |
-| Giao tiếp và cấu hình | Đích mạng/chứng thư không hợp lệ hoặc cấu hình bắt buộc thiếu | Không tự hạ xác minh hoặc dùng credential mặc định |
-| Trạng thái và phục hồi | Hai hành động cạnh tranh, lỗi giữa chừng, retry hoặc rollback | Bất biến và quyền giữ đúng; phần đã thực hiện có trạng thái xử lý rõ |
+| Auth and sessions | Missing/invalid identity, expired tokens, policy-revoked sessions | No privileges granted; bad tokens never trusted via fallbacks |
+| Authorization | Wrong role, tenant, relationship, resource, or export channel | Zero leaked data, zero unauthorized actions; authorized cases still succeed |
+| Injection and parsers | Special-syntax data, out-of-contract fields/content types | Inputs stay data; no out-of-policy external reads/calls |
+| Resource limits | Oversized payloads, depth, counts, or retries | Limits enforced, controlled errors, no infinite loops |
+| Secrets and logging | Error paths with canary credentials or sensitive data | In-scope responses/logs/reports omit banned values |
+| Comms and configs | Invalid network target/certs or missing mandatory config | Never silently downgrades verification or uses default credentials |
+| State and recovery | Competing actions, mid-flight failures, retries, or rollbacks | Invariants and permissions hold; partial work has clear handling state |
 
-[OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) là một nguồn tham khảo khi chọn yêu cầu quyền, vị trí thực thi và kiểm thử liên quan. Những nhóm khác cũng cần nguồn yêu cầu phù hợp; bảng trên là mẫu thiết kế, không phải một bộ payload đầy đủ.
+[OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) helps choose permission requirements, enforcement sites, and tests. Other domains also need fitting sources; the table is a design pattern, not an exhaustive payload list.
 
-Với kiểm thử sinh dữ liệu/property-based testing, property phải bắt nguồn từ yêu cầu, generator phải có miền rõ và lưu được seed/case thu nhỏ để tái hiện. Một tập mẫu ngẫu nhiên hữu hạn có thể tìm lỗi nhưng không chứng minh mọi đầu vào đều an toàn.
+For generative/property-based testing, properties derive from requirements, generators define clear domains, and minimized failing seeds/cases are saved for reproduction. Finite random sampling can uncover bugs without proving all inputs safe.
 
-## 8. Yêu cầu đưa hồi quy vào CI và release
+## 8. Requirements for integrating regressions into CI and releases
 
-### SRT-07 — Chạy đúng tập test và phân biệt các trạng thái kết quả
+### SRT-07 — Run the right suite and distinguish result statuses
 
-**Yêu cầu:** Mỗi nhóm test có trigger và mức bắt buộc theo rủi ro. Test nhanh có thể chạy trong PR; test tích hợp hoặc môi trường triển khai có thể chạy ở chốt khác, nhưng bản phát hành phải có đủ bằng chứng bắt buộc theo policy.
+**Requirement:** Each test group has risk-based triggers and enforcement levels. Fast tests run on PRs; integration or deployment tests may run at other gates, yet releases require all policy-mandated evidence.
 
-Path filter hoặc cách chọn test theo thay đổi phải xét ảnh hưởng gián tiếp. Sửa policy chung, dependency bảo mật hoặc cấu hình middleware có thể tác động nhiều endpoint dù file nghiệp vụ không đổi. Không để test quan trọng bị bỏ qua chỉ vì thư mục của nó không xuất hiện trong diff.
+Path filters or change-based test selection must account for indirect impact. Editing shared policies, security dependencies, or middleware configs can affect many endpoints even when business files stay untouched. Never skip critical tests merely because their directory is absent from the diff.
 
-Ví dụ ngữ nghĩa kết quả:
+Example result semantics:
 
-| Trạng thái | Ý nghĩa | Hệ quả cho điều kiện bắt buộc |
+| Status | Meaning | Implication for mandatory conditions |
 | --- | --- | --- |
-| PASS | Ca đã chạy trên đúng subject và oracle đạt | Có bằng chứng cho phạm vi ca đó |
-| FAIL | Hành vi quan sát vi phạm oracle hợp lệ | Chặn theo policy và điều tra lỗi |
-| ERROR | Setup, hạ tầng hoặc công cụ không cho phép kết luận | Chưa có bằng chứng đạt, không tự chuyển PASS |
-| NOT_RUN/SKIPPED | Ca chưa chạy hoặc điều kiện khiến nó bị bỏ qua | Cần lý do áp dụng/ngoại lệ; không tính như ca đã đạt |
-| QUARANTINED | Ca bị tách khỏi luồng vì vấn đề đã quản lý | Phải có owner, thời hạn và bằng chứng/kiểm soát thay thế nếu bắt buộc |
+| PASS | Case ran on exact subject and oracle passed | Yields evidence for that case's scope |
+| FAIL | Observed behavior violated valid oracle | Blocks per policy and investigates bug |
+| ERROR | Setup, infra, or tools prevented conclusion | Missing pass evidence; never converts to PASS |
+| NOT_RUN/SKIPPED | Case did not run or conditions skipped it | Needs applicability reason/exception; not counted passed |
+| QUARANTINED | Case isolated for a managed issue | Requires owner, deadline, and substitute evidence/control if mandatory |
 
-**Tiêu chí nghiệm thu:** Một shard thiếu kết quả, job bị hủy, scanner lỗi hoặc test skip không được aggregator coi là toàn bộ suite PASS. Test không áp dụng có lý do được review, không chỉ một annotation để làm pipeline xanh.
+**Acceptance criteria:** Missing shards, canceled jobs, errored tools, or skipped tests never aggregate into a full-suite PASS. Non-applicable tests have reviewed justifications, not just annotations to turn pipelines green.
 
-### SRT-08 — Bằng chứng gắn với đúng phiên bản cần quyết định
+### SRT-08 — Evidence binds to the exact version under decision
 
-**Yêu cầu:** Kết quả cần ghi test ID/version, source revision, artifact digest khi phù hợp, cấu hình/policy hiệu lực, môi trường, thời điểm và producer. Không tái dùng báo cáo của commit hoặc artifact khác chỉ vì tên branch, job hay file report giống nhau.
+**Requirement:** Results record test ID/version, source revision, artifact digest where fitting, effective config/policy, environment, timestamp, and producer. Never reuse reports from another commit or artifact just because branch, job, or report filenames match.
 
-Test source chứng minh hành vi của build đã thử, không tự chứng minh binary khác do pipeline khác tạo. Nếu release dùng một artifact cụ thể, cần liên kết kết quả với artifact đó hoặc có quy trình xác định rõ vì sao bằng chứng ở tầng khác đáp ứng yêu cầu.
+Source tests prove the tested build's behavior, not a different binary built by another pipeline. If releases ship specific artifacts, link results to that artifact or follow explicit rules explaining why lower-layer evidence suffices.
 
-Ví dụ record không chứa dữ liệu nhạy cảm:
+Example record containing zero sensitive data:
 
 ```json
 {
@@ -270,109 +270,109 @@ Ví dụ record không chứa dữ liệu nhạy cảm:
 }
 ```
 
-**Tiêu chí nghiệm thu:** Báo cáo giả, không có producer được tin hoặc từ subject khác không mở gate. Người xử lý sự cố có thể truy từ bản phát hành tới những ca thực sự đã chạy và các giới hạn của chúng.
+**Acceptance criteria:** Forged reports, untrusted producers, or mismatched subjects cannot open gates. Incident responders can trace from a release to exact executed tests and their limits.
 
-### SRT-09 — Thay đổi test và kỳ vọng cũng cần quản trị
+### SRT-09 — Test and expectation edits also require governance
 
-**Yêu cầu:** Xóa ca hồi quy, nới oracle, đổi required suite hoặc cập nhật expected result phải có lý do gắn với requirement/rủi ro. Người sửa lỗi không được tự làm mất gate bằng cách xóa test mà không đi qua cơ chế review phù hợp.
+**Requirement:** Deleting regressions, relaxing oracles, changing required suites, or updating expected results needs justifications tied to requirements/risks. Fixers must not drop gates by deleting tests without proper review.
 
-Khi nghiệp vụ chủ đích đổi policy, có thể cần cập nhật test. Thay đổi kỳ vọng phải đi cùng quyết định policy, phạm vi quyền mới và ca kiểm tra liên quan; không tự chấp nhận mọi snapshot output mới chỉ vì test đang đỏ.
+When business intentionally alters policy, tests may need updates. Expectation edits must accompany policy decisions, updated permission scope, and related tests; never auto-accept new output snapshots just because builds turned red.
 
-**Tiêu chí nghiệm thu:** PR xóa/nới một ca quan trọng được nhận diện như thay đổi kiểm soát, không chỉ thay test data. Metadata và ma trận vẫn phản ánh đúng yêu cầu hiện hành sau khi đổi.
+**Acceptance criteria:** PRs deleting/relaxing critical cases are flagged as control changes, not routine test-data edits. Metadata and matrices continue reflecting active requirements afterward.
 
-### SRT-10 — Flaky và ngoại lệ không tạo PASS vô thời hạn
+### SRT-10 — Flakiness and exceptions do not grant perpetual PASS
 
-**Yêu cầu:** Test không ổn định phải được phân loại nguyên nhân: dữ liệu dùng chung, thứ tự, đồng hồ, async, hạ tầng hoặc lỗi sản phẩm thực sự. Retry có giới hạn và lưu mọi lần chạy; không lặp đến khi xanh rồi bỏ dấu vết lần vi phạm.
+**Requirement:** Unstable tests require root-cause triage: shared data, ordering, clocks, asynchrony, infra, or real product bugs. Retries are bounded and preserve all attempts; never loop until green and discard failure traces.
 
-Nếu cần quarantine, ghi owner, lý do, deadline và ảnh hưởng tới yêu cầu chưa có bằng chứng. Với control bắt buộc, phải có phép kiểm tra thay thế hoặc quyết định ngoại lệ theo rủi ro; việc chuyển test sang một suite không chạy không khắc phục rủi ro.
+When quarantining, record owner, reason, deadline, and impact on unverified requirements. Mandatory controls require substitute checks or risk-accepted exceptions; moving a test to an unexecuted suite does not mitigate risk.
 
-**Tiêu chí nghiệm thu:** Một lỗi hành vi tái hiện được không bị đóng thành flaky chỉ vì lần sau PASS. Quarantine hết hạn tạo hành động theo policy; báo cáo phân biệt ca đã chạy đạt, chưa chạy và đang dùng ngoại lệ.
+**Acceptance criteria:** Reproducible behavioral bugs are never dismissed as flaky just because a rerun passed. Expired quarantines trigger policy action; reports distinguish passed, unrun, and exempted cases.
 
-## 9. An toàn của hoạt động kiểm thử và khả năng phục hồi
+## 9. Testing safety and recoverability
 
-### SRT-11 — Kiểm thử đối kháng có giới hạn và không tạo exposure thật
+### SRT-11 — Adversarial testing is bounded and creates no real exposure
 
-**Yêu cầu:** Các ca tạo tải, lỗi kết nối, truy cập file/mạng hoặc dữ liệu có tính đối kháng phải có môi trường, target allowlist, timeout, tài nguyên và cleanup rõ. Credential sandbox chỉ có quyền cần thiết; kết nối ra dịch vụ thật chỉ được dùng trong phạm vi kiểm thử đã xác định.
+**Requirement:** Load, connection-failure, file/network-access, or adversarial-data cases require explicit environments, target allowlists, timeouts, resource caps, and cleanup. Sandbox credentials hold minimal privileges; real service calls stay strictly within defined test scope.
 
-Dùng canary/marker tổng hợp để quan sát đọc dữ liệu, log hoặc gọi đích. Nếu cần giả lập metadata, đối tác hoặc storage, dùng đích mồi kiểm soát được; không dựa vào việc thử lấy credential/dữ liệu production. Report, trace và screenshot cũng thuộc phạm vi bảo vệ dữ liệu.
+Use synthetic canaries/markers to observe reads, logs, or outbound targets. To simulate metadata services, partners, or storage, use controlled dummy endpoints rather than probing real production credentials/data. Reports, traces, and screenshots fall under data protection too.
 
-**Tiêu chí nghiệm thu:** Test sai cấu hình target dừng trước thao tác ngoài scope; timeout không để lại tài nguyên hoạt động vô hạn. Cleanup không xóa dữ liệu ngoài namespace/run của ca thử. Nhánh lỗi vẫn không làm lộ secret mồi trong các output cần che.
+**Acceptance criteria:** Misconfigured target tests halt before out-of-scope operations; timeouts leave no runaway resources. Cleanup never deletes outside the test's namespace/run. Error paths omit canary secrets in redacted outputs.
 
-### SRT-12 — Bản sửa, rollback và cập nhật môi trường giữ được yêu cầu
+### SRT-12 — Fixes, rollbacks, and environment updates preserve requirements
 
-**Yêu cầu:** Sau lỗi bảo mật, cần có ca hồi quy hoặc phương pháp kiểm chứng tương đương cho nguyên nhân đã xử lý, cùng những biến thể có rủi ro liên quan. Test phải được duy trì qua refactor, nâng framework/dependency, đổi schema và thay cấu hình.
+**Requirement:** After security defects, add regressions or equivalent verification for the addressed root cause plus related risk variants. Maintain tests across refactors, framework/dependency upgrades, schema changes, and config updates.
 
-Kế hoạch rollback/khôi phục phải xét việc phiên bản cũ có mang lỗ hổng trở lại hay không. Một artifact từng hoạt động tốt về nghiệp vụ không tự đáp ứng policy bảo mật hiện tại. Nếu phải dùng kiểm soát bù trong sự cố, cần phạm vi, owner và thời hạn; ca hồi quy không được xóa để hợp thức hóa trạng thái yếu hơn.
+Rollback/recovery plans must consider whether older versions reintroduce vulnerabilities. An artifact that once worked functionally does not automatically meet current security policy. If using compensating controls during an incident, specify scope, owner, and expiration; never delete regressions to legitimize a weaker state.
 
-Khi yêu cầu hết áp dụng thật sự, có thể retire test cùng hồ sơ giải thích và bằng chứng phạm vi mới. Không giữ test lỗi thời chỉ để có số lượng lớn, cũng không xóa lịch sử liên kết với nguyên nhân lỗi cần điều tra.
+When requirements truly cease applying, retire tests with explanatory records and new-scope evidence. Keep neither obsolete tests solely to pad counts nor erase history tied to root causes needing auditability.
 
-**Tiêu chí nghiệm thu:** Nâng cấp hoặc phục hồi ứng dụng được kiểm tra với tập hồi quy bắt buộc tương ứng. Bản lỗi được tái đưa vào sandbox tạo tín hiệu đúng, hoặc có bằng chứng control khác đang giữ bất biến trong kiến trúc hiện tại.
+**Acceptance criteria:** Application upgrades or restores execute corresponding mandatory regressions. Reintroducing a flawed build into a sandbox triggers proper failures unless evidence confirms another control holds the invariant in the current architecture.
 
-## 10. Ma trận truy vết từ yêu cầu tới bằng chứng
+## 10. Traceability matrix from requirements to evidence
 
-| Yêu cầu | Rủi ro | Điểm thực thi | Bằng chứng nghiệm thu |
+| Requirement | Risks | Enforcement point | Acceptance evidence |
 | --- | --- | --- | --- |
-| SRT-01 | R-01 | Requirement/test inventory | Mỗi ca gắn bất biến, owner và phạm vi họ lỗi |
-| SRT-02 | R-02 | Fixture precondition, oracle | Ca phân biệt được vi phạm yêu cầu với setup hỏng hoặc deny tất cả |
-| SRT-03 | R-03 | Unit, component, integration và system boundary | Đi qua control thật ở lớp phù hợp, giới hạn mock rõ |
-| SRT-04 | R-04 | Ma trận actor/action/resource/kênh | Có tổ hợp đúng/sai và đường truy cập liên quan |
-| SRT-05 | R-06 | Data factory, credential, test isolation | Không dùng dữ liệu thật, không chéo scope và cleanup đúng |
-| SRT-06 | R-04, R-05 | Clock, async observation, concurrency harness | Điều kiện timing/race được kiểm soát và quan sát có giới hạn |
-| SRT-07 | R-05 | Test selection, CI aggregator, gate | ERROR/skip/shard thiếu không thành bằng chứng đạt |
-| SRT-08 | R-07 | Evidence producer/store và release binding | Kết quả đúng revision/artifact/config, có thể truy vết |
-| SRT-09 | R-01, R-07 | Review test/policy changes | Xóa/nới test có quyết định và cập nhật requirement liên quan |
-| SRT-10 | R-05, R-07 | Flaky triage, retry, quarantine | Có dấu vết mọi lần chạy, owner và thời hạn ngoại lệ |
-| SRT-11 | R-06 | Sandbox, egress, quota, cleanup | Test không tác động ngoài target và không rò dữ liệu |
-| SRT-12 | R-01, R-07 | Fix lifecycle, dependency update, recovery | Control giữ qua thay đổi, rollback không mang lỗi lại âm thầm |
+| SRT-01 | R-01 | Requirement/test inventory | Every case links invariant, owner, and bug-family scope |
+| SRT-02 | R-02 | Fixture preconditions, oracles | Cases distinguish requirement violations from broken setups or deny-all |
+| SRT-03 | R-03 | Unit, component, integration, and system boundaries | Traverses real controls at right layer; mock limits explicit |
+| SRT-04 | R-04 | Actor/action/resource/channel matrix | Covers positive/negative combos and relevant access paths |
+| SRT-05 | R-06 | Data factories, credentials, test isolation | No real data, no cross-scope bleed, clean teardown |
+| SRT-06 | R-04, R-05 | Clocks, async observation, concurrency harnesses | Timing/race conditions controlled and observably bounded |
+| SRT-07 | R-05 | Test selection, CI aggregators, gates | ERROR/skip/missing shards never become pass evidence |
+| SRT-08 | R-07 | Evidence producers/stores and release binding | Results match exact revision/artifact/config, traceable |
+| SRT-09 | R-01, R-07 | Reviews on test/policy changes | Deletions/relaxations carry decisions and requirement updates |
+| SRT-10 | R-05, R-07 | Flaky triage, retries, quarantines | Full run traces, owners, and bounded exceptions |
+| SRT-11 | R-06 | Sandboxes, egress, quotas, cleanup | Zero out-of-target impact and zero data leaks |
+| SRT-12 | R-01, R-07 | Fix lifecycles, dependency updates, recovery | Controls survive changes; rollbacks do not silently reopen bugs |
 
-Mỗi dự án cần thêm owner triển khai và owner chấp nhận rủi ro. Nhóm test không tự sửa được mọi policy IAM, route hoặc cấu hình môi trường; cần bằng chứng phối hợp từ nhóm vận hành/nền tảng cho những control đó.
+Each project also needs implementation owners and risk-acceptance owners. Test teams cannot unilaterally fix all IAM policies, routes, or environment configs; coordinate evidence from operations/platform teams for those controls.
 
-## 11. Các ca nghiệm thu cho chương trình hồi quy
+## 11. Acceptance cases for the regression program
 
-Các ca sau dùng đánh giá việc thiết kế và vận hành suite trong dự án minh họa. Chúng cần được cụ thể hóa theo kiến trúc, không phải một danh sách công cụ phải chạy nguyên xi.
+The cases below evaluate suite design and operation in the illustrative project. Concretize them to your architecture rather than treating them as a verbatim tool checklist.
 
-| Mã | Thiết lập | Điều kiện pass |
+| ID | Setup | Pass condition |
 | --- | --- | --- |
-| T-01 | Một test mới chưa có requirement/bất biến/owner | Thiếu sót được phát hiện trước khi coi đó là bằng chứng bắt buộc đầy đủ |
-| T-02 | Fixture không tạo được tài nguyên hoặc token sai từ setup | Kết quả là lỗi/thiếu tiền điều kiện, không thành ca phân quyền PASS |
-| T-03 | Bản sửa từ chối mọi actor để tránh truy cập trái phép | Ca hợp lệ phát hiện chức năng cần cho phép đã bị phá |
-| T-04 | Response có status từ chối nhưng còn dữ liệu bảo vệ | Oracle phát hiện vi phạm, không chỉ nhìn status |
-| T-05 | Request bị từ chối sau khi đã tạo event/hành động nghiệp vụ | Quan sát trạng thái/async phát hiện tác dụng phụ ngoài hợp đồng |
-| T-06 | Mock policy/repository che một lỗi ở control thật | Lớp integration phù hợp phát hiện hoặc giới hạn bằng chứng được nêu rõ |
-| T-07 | Đường detail an toàn nhưng export/list/cache bị lỗi cùng họ | Ma trận có ca liên quan, không kết luận toàn phạm vi từ một endpoint |
-| T-08 | Role/tenant/ủy quyền hoặc trạng thái tài nguyên thay đổi | Kết quả theo policy hiện tại, không dựa vào fixture một trường hợp duy nhất |
-| T-09 | Test expiry, async và race chạy với thứ tự/đồng hồ thay đổi | Harness phân biệt được điều kiện hợp lệ, timeout và vi phạm thực |
-| T-10 | Hai test chạy song song cùng tạo dữ liệu/cookie | Không lẫn context hoặc trạng thái giữa scope thử |
-| T-11 | Commit/artifact/config mới nhưng tái sử dụng report cũ | Evidence không mở gate cho subject khác |
-| T-12 | Một job hoặc shard bị hủy, test skip hay tool lỗi | Suite chưa đủ bằng chứng bắt buộc, không báo toàn bộ PASS |
-| T-13 | Path filter bỏ test sau thay đổi policy/dependency chung | Lựa chọn suite hoặc release gate vẫn bao phủ ảnh hưởng bắt buộc |
-| T-14 | PR xóa test hoặc nới expected result của lỗi đã sửa | Có review rủi ro/requirement, không tự đổi kỳ vọng để xanh |
-| T-15 | Test FAIL rồi PASS sau retry hoặc được quarantine | Giữ dấu vết, phân loại nguyên nhân và xử lý ngoại lệ có hạn |
-| T-16 | Secret mồi xuất hiện trên nhánh lỗi, log hoặc report | Output thuộc policy che dữ liệu không lộ giá trị |
-| T-17 | Target thử nghiệm sai, thao tác quá hạn hoặc cleanup lỗi | Không tác động ngoài scope; nguồn lực được giới hạn và xử lý |
-| T-18 | Mô hình thử cố ý tái tạo vi phạm bất biến | Test nhận ra hành vi sai thay vì chỉ báo setup lỗi |
-| T-19 | Nâng framework/schema hoặc rollback bản ứng dụng | Tập bắt buộc tương ứng được thực thi, không tái mở đường lỗi âm thầm |
-| T-20 | Ngoại lệ hết hạn hoặc requirement đổi có chủ đích | Có quyết định rõ, test/evidence được cập nhật và lịch sử còn truy vết |
+| T-01 | New test missing requirement/invariant/owner | Gap caught before treating it as full mandatory evidence |
+| T-02 | Fixture fails to create resource or setup token is wrong | Reports setup error/missing precondition, not passing authz test |
+| T-03 | Fix denies all actors to block unauthorized access | Positive control detects broken legitimate functionality |
+| T-04 | Response returns denial status yet includes protected data | Oracle catches violation instead of checking status alone |
+| T-05 | Request denied after emitting business event/action | State/async observation catches out-of-contract side effects |
+| T-06 | Mock policy/repository hides flaw in real control | Integration layer catches it or evidence limitations are stated |
+| T-07 | Detail path safe while export/list/cache shares same bug family | Matrix covers related paths without extrapolating from one endpoint |
+| T-08 | Role/tenant/delegation or resource state changes | Outcome follows current policy, not a single static fixture |
+| T-09 | Expiry, async, and race tests run under altered order/clocks | Harness distinguishes valid conditions, timeouts, and real bugs |
+| T-10 | Two tests run concurrently creating data/cookies | Zero context or state bleed across test scopes |
+| T-11 | New commit/artifact/config yet old report reused | Evidence cannot open gate for a different subject |
+| T-12 | Job or shard canceled, test skipped, or tool errored | Suite lacks mandatory evidence; never reports full PASS |
+| T-13 | Path filter skips tests after shared policy/dependency edit | Suite selection or release gate still covers mandatory impact |
+| T-14 | PR deletes test or loosens expected outcome of fixed bug | Requires risk/requirement review; cannot self-weaken to go green |
+| T-15 | Test FAILs then PASSes on retry or enters quarantine | Traces preserved, root cause triaged, bounded exception handled |
+| T-16 | Canary secret appears on error branch, logs, or reports | Redaction-policy outputs omit the value |
+| T-17 | Wrong test target, timed-out op, or broken cleanup | Zero out-of-scope impact; resources bounded and cleaned |
+| T-18 | Test model deliberately reintroduces invariant violation | Test flags wrong behavior rather than failing on setup |
+| T-19 | Framework/schema upgrade or application rollback | Matching mandatory suite runs; known flawed paths do not silently reopen |
+| T-20 | Exception expires or requirement intentionally changes | Explicit decision recorded, tests/evidence updated, history traceable |
 
-Báo cáo phải ghi kết quả đã quan sát, scope và giới hạn. Không suy “toàn hệ thống an toàn” từ một số ca đã đạt. Coverage dòng, số lượng payload và số lần retry thành công không thay thế bằng chứng giữ đúng bất biến.
+Reports must record observed results, scope, and limits. Never infer "the whole system is secure" from a set of passing cases. Line coverage, payload counts, and retry successes do not replace evidence preserving invariants.
 
-## 12. Tình huống áp dụng: test xanh vì dữ liệu không tồn tại
+## 12. Applied scenario: green test because data did not exist
 
-Một API từng lộ hóa đơn chéo tenant được sửa bằng cách thêm kiểm tra quyền. Nhóm viết test dùng ID cố định của tenant B, gọi bằng actor A và chấp nhận `404`. Sau một lần đổi fixture, hóa đơn B không còn được tạo; test vẫn xanh dù một refactor sau đó đã làm mất giới hạn tenant.
+An API previously leaking cross-tenant invoices was fixed by adding a permission check. The team wrote a test using a hardcoded Tenant B invoice ID, called it as Actor A, and accepted `404`. After a fixture update, Tenant B's invoice stopped being seeded; the test stayed green even when a later refactor dropped the tenant filter.
 
-Lỗi của chương trình hồi quy nằm ở SRT-02: oracle không được bảo vệ bằng tiền điều kiện và đối chứng. Test cần tạo tài nguyên trong scope riêng, xác nhận nó tồn tại, kiểm tra actor được phép đọc được và sau đó thử actor không có quyền. Nếu cache từng liên quan lỗi, phải thêm chuỗi làm nóng cache trước lần đọc trái phép.
+The regression program flaw lies in SRT-02: the oracle lacked precondition checks and positive controls. Tests must seed resources inside isolated scope, verify existence, check authorized actor reads, and then test unauthorized actors. If caching was involved previously, add cache-warmup steps before the unauthorized read.
 
-Bản sửa test cũng cần xem những đường cùng dùng repository hoặc policy đó. Một test detail mạnh hơn không tự thay cho export/worker nếu chúng có đường thực thi riêng. Khi CI chạy trên revision mới, report phải ghi đúng subject và không được tái dùng bằng chứng của bản sửa test ở một artifact khác.
+Test fixes should also inspect paths sharing that repository or policy. Stronger detail tests do not cover exports/workers if they execute separate paths. When CI runs on new revisions, reports must bind to exact subjects and never reuse evidence from test-fix commits on other artifacts.
 
-Khi phát hiện hồi quy thực sự, cần dừng quyết định phát hành theo policy, xử lý ảnh hưởng nếu đã triển khai và bổ sung bằng chứng cho nguyên nhân. Không chỉ đổi expected status hoặc đánh dấu flaky để tiếp tục pipeline.
+When real regressions surface, halt release decisions per policy, address deployed impact if any, and add root-cause evidence. Never simply change expected status codes or mark flaky to keep pipelines moving.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Một test phân quyền chỉ kiểm tra mọi response là `4xx`. Hãy bổ sung tiền điều kiện, đối chứng và oracle để không PASS vì request sai định dạng.
-2. Một request bị từ chối nhưng đã xếp hàng export. Cần quan sát trạng thái và async thế nào để phát hiện lỗi mà không dựa vào một khoảng sleep ngắn?
-3. Unit test mock repository luôn trả dữ liệu đúng tenant. Cần lớp kiểm chứng nào để biết truy vấn thật không trả chéo tenant?
-4. Nâng dependency xác thực nhưng path filter không chọn suite security. Hãy đặc tả trigger và release gate để vẫn có đủ bằng chứng.
-5. Một ca bị quarantine ba tháng, không có owner và luôn được tính là PASS. Hãy viết lại hợp đồng kết quả, ngoại lệ và điều kiện mở gate.
-6. Trong sự cố cần rollback về artifact cũ. Cần đánh giá và kiểm thử gì để không phục hồi lại một lỗ hổng đã biết?
+1. An authorization test checks only that responses are `4xx`. Add preconditions, controls, and oracles so malformed requests cannot make it PASS.
+2. A rejected request still enqueued an export job. How should state and async processing be observed to catch this without short sleeps?
+3. Unit tests mock repositories to always return right-tenant rows. Which verification layer confirms real queries do not leak across tenants?
+4. An auth dependency upgrades yet path filters skip security suites. Specify triggers and release gates to still capture mandatory evidence.
+5. A test stayed quarantined for three months without an owner and always counted PASS. Rewrite result contracts, exceptions, and gate-opening criteria.
+6. During an incident requiring rollback to an older artifact, what evaluation and testing prevent silently restoring a known vulnerability?
 
-Mỗi câu trả lời cần nối được **rủi ro → bất biến → tiền điều kiện và oracle → điểm thực thi → evidence đúng phiên bản → quyết định và phục hồi**. Chuỗi này giúp security regression test trở thành bằng chứng có ích trong vòng đời phát triển, thay vì chỉ là một tên job trong CI.
+Each answer should connect **risk → invariant → preconditions and oracle → enforcement point → versioned evidence → decision and recovery**. This chain makes security regression tests useful evidence in the development lifecycle rather than merely a job name in CI.

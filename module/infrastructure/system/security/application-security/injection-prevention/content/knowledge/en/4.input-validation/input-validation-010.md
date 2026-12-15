@@ -1,24 +1,24 @@
-# Validate array size — xác thực kích thước mảng đầu vào
+# Validate array size — validating input array sizes
 
-> **Chương:** Input validation  
-> **Chủ đề:** Validate array size  
-> **Phạm vi:** Application Security — Injection Prevention
+> **Chapter:** Input validation  
+> **Topic:** Validate array size  
+> **Scope:** Application Security — Injection Prevention
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **kích thước mảng** là gì và vì sao một mảng lấy từ request, thông điệp, tệp hay dịch vụ bên ngoài phải được kiểm soát về số phần tử.
-2. Xác định được **giới hạn tối thiểu/tối đa**, độ sâu lồng nhau, tổng số phần tử và kích thước dữ liệu theo byte trong từng hợp đồng API.
-3. Thiết kế kiểm tra mảng ở đúng ranh giới dữ liệu, xử lý trường hợp mảng rỗng, mảng quá dài, sai kiểu, phần tử trùng và mảng lồng nhau.
-4. Phân biệt **giới hạn số phần tử** với **phòng chống injection**: kiểm tra kích thước không thay thế truy vấn tham số hóa, output encoding hay phân quyền.
-5. Viết ví dụ và ca kiểm thử bảo đảm đầu vào vượt ngân sách bị từ chối sớm, không kích hoạt xử lý hàng loạt hoặc diễn giải phần tử thành lệnh.
+1. Explain what **array size** is and why an array coming from a request, message, file, or external service must be bounded by element count.
+2. Define **minimum/maximum limits**, nesting depth, total element counts, and byte payload sizes in each API contract.
+3. Design array checks at the right data boundaries, handling empty arrays, oversized arrays, wrong types, duplicate elements, and nested arrays.
+4. Distinguish **element count limits** from **injection prevention**: size checks do not replace parameterized queries, output encoding, or authorization.
+5. Write examples and test cases ensuring over-budget inputs are rejected early without triggering bulk processing or interpreting elements as commands.
 
-## 1. Validate array size là gì?
+## 1. What is validate array size?
 
-**Validate array size** là việc kiểm tra số lượng phần tử trong một cấu trúc danh sách/mảng trước khi sử dụng, theo các ràng buộc đã được ứng dụng hoặc giao thức xác định.
+**Validate array size** is checking the number of elements in a list/array structure prior to use, according to constraints defined by the application or protocol.
 
-Ví dụ một API nhận danh sách ID hồ sơ:
+For example, an API receives a list of profile IDs:
 
 ```json
 {
@@ -26,170 +26,170 @@ Ví dụ một API nhận danh sách ID hồ sơ:
 }
 ```
 
-Nếu nghiệp vụ chỉ cho phép tối đa **100 ID trong một yêu cầu**, ứng dụng cần kiểm tra:
+If business logic allows at most **100 IDs per request**, the application must verify:
 
 ```text
 1 <= number_of_items(customerIds) <= 100
 ```
 
-Giới hạn này định nghĩa một phần **hợp đồng dữ liệu**. Nó giúp hệ thống tránh xử lý tập dữ liệu quá lớn hoặc một trạng thái không phù hợp với nghiệp vụ. Giá trị cụ thể như 100 trong ví dụ là **giới hạn minh họa**; thực tế phải chọn dựa trên tải, hiệu năng, quyền hạn và nhu cầu người dùng.
+This limit defines part of the **data contract**. It helps the system avoid processing oversized datasets or states incompatible with business rules. A concrete value like 100 in the example is an **illustrative limit**; in practice, limits must be chosen based on load, performance, permissions, and user needs.
 
-Một mảng có đúng số phần tử **vẫn có thể chứa dữ liệu độc hại hoặc trái phép**. Chẳng hạn, `["alice", "' OR '1'='1"]` chỉ có hai phần tử nhưng vẫn yêu cầu ứng dụng bảo vệ SQL sink đúng cách. Vì vậy, đây là một kiểm soát của **input validation**, kết hợp với các kiểm soát bảo mật ứng dụng khác.
+An array with the right number of elements **can still contain malicious or unauthorized data**. For instance, `["alice", "' OR '1'='1"]` has only two elements yet still requires the application to protect the SQL sink properly. Therefore, this is an **input validation** control combined with other application security controls.
 
-### Phân biệt ba đại lượng
+### Distinguishing three quantities
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+| Quantity | Meaning | Example |
 | --- | --- | --- |
-| **Array length / cardinality** | Số phần tử trực tiếp của một mảng | `[10, 20, 30]` có length = 3 |
-| **Payload size** | Tổng dữ liệu truyền hoặc nhận, thường đo theo byte | Một mảng chỉ 1 phần tử nhưng chứa chuỗi hàng MB |
-| **Nested complexity** | Số cấp lồng, tổng số node/phần tử hoặc độ phức tạp xử lý | `[[1, 2], [3, 4]]` có 2 phần tử cấp ngoài, 4 phần tử cấp trong |
+| **Array length / cardinality** | Direct element count of an array | `[10, 20, 30]` has length = 3 |
+| **Payload size** | Total data transmitted or received, usually measured in bytes | An array with just 1 element holding a multi-MB string |
+| **Nested complexity** | Number of nesting levels, total nodes/elements, or processing complexity | `[[1, 2], [3, 4]]` has 2 outer elements, 4 inner elements |
 
-Ba đại lượng này cần **ngân sách riêng**. Chỉ kiểm tra `len(items) <= 100` không giới hạn chiều dài từng chuỗi, tổng số phần tử trong mảng con, độ sâu cấu trúc hoặc chi phí mà mỗi phần tử gây ra.
+These three quantities need **separate budgets**. Checking only `len(items) <= 100` does not bound individual string lengths, total elements in sub-arrays, structural depth, or the cost caused by each element.
 
-## 2. Vì sao phải kiểm tra kích thước mảng?
+## 2. Why must array sizes be validated?
 
-### 2.1. Tránh cạn kiệt tài nguyên
+### 2.1. Avoiding resource exhaustion
 
-Một request chứa hàng chục nghìn ID có thể khiến backend:
+A request containing tens of thousands of IDs can cause the backend to:
 
-- Tạo truy vấn nhiều tham số hoặc điều kiện lọc lớn.
-- Gọi dịch vụ ngoài một lần cho mỗi ID.
-- Tạo hàng nghìn tác vụ nền hoặc bản ghi audit.
-- Dành nhiều bộ nhớ cho việc parse, validate, serialize và lưu kết quả.
-- Giữ kết nối, lock hoặc transaction lâu hơn dự kiến.
+- Build queries with many parameters or large filter conditions.
+- Call an external service once per ID.
+- Spawn thousands of background jobs or audit records.
+- Allocate substantial memory for parsing, validating, serializing, and storing results.
+- Hold connections, locks, or transactions longer than expected.
 
-Kẻ tấn công có thể lặp lại những yêu cầu tốn tài nguyên này để gây **Denial of Service (DoS)**, dù mỗi phần tử đều có định dạng hợp lệ.
+An attacker can repeat such resource-intensive requests to cause **Denial of Service (DoS)**, even when every element is properly formatted.
 
-### 2.2. Giữ đúng ràng buộc nghiệp vụ
+### 2.2. Upholding business constraints
 
-Ví dụ biểu mẫu chỉ cho chọn tối đa 10 người nhận, API upload tối đa 20 file, hoặc một batch chỉ được xác nhận 50 đơn hàng. Nếu server không giới hạn kích thước mảng, người gọi có thể vượt giới hạn UI thông qua request tự tạo.
+For example, a form allows selecting at most 10 recipients, an upload API accepts at most 20 files, or a batch may confirm at most 50 orders. If the server does not bound array size, callers can bypass UI limits using crafted requests.
 
-### 2.3. Giảm bề mặt injection và lỗi logic
+### 2.3. Reducing injection surface and logic bugs
 
-Một danh sách dài làm tăng số lần dữ liệu không tin cậy đi tới các sink như SQL, NoSQL, shell, HTML hoặc công cụ AI. Giới hạn số phần tử có thể **giảm chi phí và phạm vi ảnh hưởng**, nhưng không thay đổi cơ chế injection ở từng sink.
+A long list increases the number of times untrusted data reaches sinks such as SQL, NoSQL, shell, HTML, or AI tools. Capping element count can **reduce cost and blast radius**, though it does not change the injection mechanism at each sink.
 
-Một số lỗi thường xuất hiện khi code giả định mảng nhỏ: nối nhiều điều kiện SQL thành chuỗi, tạo shell command từ danh sách file, render một lượng lớn nội dung HTML, hoặc ghép toàn bộ tài liệu vào prompt mà không giới hạn token. Những chỗ này phải được xem xét riêng.
+Common bugs arise when code assumes small arrays: concatenating many SQL conditions into strings, building shell commands from file lists, rendering large amounts of HTML content, or stuffing all documents into a prompt without token limits. Those spots must be examined individually.
 
-### 2.4. Bảo vệ tính công bằng của hệ thống
+### 2.4. Protecting system fairness
 
-Nếu một người gọi có thể gửi batch 50.000 phần tử, họ có thể chiếm tài nguyên dùng chung, làm tăng độ trễ của các người dùng khác. Giới hạn kích thước mảng nên phối hợp với quota, rate limit, giới hạn song song và chính sách phân chia tài nguyên.
+If one caller can send a 50,000-element batch, they can monopolize shared resources and increase latency for other users. Array size limits should coordinate with quotas, rate limits, concurrency limits, and resource-sharing policies.
 
-## 3. Ranh giới dữ liệu và nơi cần kiểm tra
+## 3. Data boundaries and where to check
 
-Một mảng có thể xuất phát từ:
+An array may originate from:
 
 - JSON body: `{"ids": [1, 2, 3]}`.
 - Query string: `?id=1&id=2&id=3`.
-- Multipart form: nhiều file hoặc nhiều field cùng tên.
+- Multipart form: multiple files or multiple fields with the same name.
 - GraphQL argument: `ids: [ID!]!`.
-- Message queue hoặc sự kiện do bên thứ ba gửi.
-- CSV/JSON tải lên, dữ liệu đồng bộ hoặc tệp cấu hình chứa danh sách.
-- Kết quả từ cơ sở dữ liệu, dịch vụ bên ngoài hoặc công cụ truy xuất tài liệu.
-- Danh sách liên kết/đoạn văn bản mà một hệ thống AI dùng để tạo batch hành động.
+- Message queues or third-party events.
+- Uploaded CSV/JSON, synced data, or config files containing lists.
+- Results from databases, external services, or document-retrieval tools.
+- Lists of links/passages used by an AI system to generate batch actions.
 
-Ứng dụng cần xem xét **ai kiểm soát dữ liệu**. Một mảng đã được lưu trong database không mặc nhiên đáng tin nếu ban đầu nó được lấy từ request không kiểm tra hoặc do một tích hợp khác ghi vào.
+Applications must consider **who controls the data**. An array already stored in a database is not inherently trusted if it originally came from an unvalidated request or was written by another integration.
 
 ```mermaid
 flowchart TD
-    A[Nguồn dữ liệu không tin cậy] --> B[Giới hạn body / bytes / định dạng]
+    A[Untrusted data source] --> B[Body / bytes / format limits]
     B --> C[Parser / deserializer]
-    C --> D[Kiểm tra mảng: type, min/max, nesting, tổng số phần tử]
-    D --> E[Kiểm tra từng phần tử và quyền truy cập]
-    E --> F{Sink đích}
+    C --> D[Array validation: type, min/max, nesting, total element count]
+    D --> E[Validate each element and access permissions]
+    E --> F{Target sink}
     F --> G[Parameterized SQL / Typed NoSQL]
-    F --> H[API xử lý tệp / subprocess an toàn]
+    F --> H[File handling API / safe subprocess]
     F --> I[Template / HTML encoding]
-    F --> J[AI tool / prompt theo ngân sách]
+    F --> J[Budgeted AI tool / prompt]
 ```
 
-Đây là **phòng vệ nhiều lớp**. Giới hạn request body cần được áp dụng ở tầng nhận dữ liệu trước hoặc trong quá trình parse nếu có thể; kiểm tra số phần tử thường diễn ra khi cấu trúc đã được parse. Nếu parser tải toàn bộ payload vào bộ nhớ trước khi chạy code kiểm tra `length`, hệ thống **vẫn có thể tốn nhiều tài nguyên trước khi từ chối**.
+This is **defense in depth**. Request body limits should be applied at the ingestion layer before or during parsing if possible; element-count checks typically occur once the structure is parsed. If the parser buffers the entire payload into memory before `length` validation runs, the system **can still consume excessive resources before rejecting**.
 
-## 4. Xác định chính sách min/max dựa trên mục đích
+## 4. Defining min/max policies based on purpose
 
-Trước khi viết code, trả lời các câu hỏi:
+Before writing code, answer these questions:
 
-1. Trường này có **bắt buộc là mảng** không? `null`, object, chuỗi và số có được chấp nhận không?
-2. Mảng rỗng có ý nghĩa nghiệp vụ gì? Có nghĩa “không chọn phần tử”, “không thực hiện thay đổi”, hay là request không hợp lệ?
-3. Tối thiểu bao nhiêu phần tử? Có trường hợp hợp lệ chỉ nhận một mục?
-4. Tối đa bao nhiêu phần tử mà backend có thể xử lý an toàn trong một batch?
-5. Mỗi phần tử được phép có **kiểu, độ dài, cấu trúc và quyền truy cập** ra sao?
-6. Có cần loại bỏ hoặc từ chối phần tử **trùng lặp** không?
-7. Có mảng con không? Nếu có, cần giới hạn số phần tử mỗi cấp, **tổng** số node/phần tử và độ sâu?
-8. Một request có thể gồm **nhiều mảng** không? Tổng ngân sách giữa các trường cần được tính như thế nào?
+1. Is this field **required to be an array**? Are `null`, objects, strings, or numbers accepted?
+2. What is the business meaning of an empty array? Does it mean "no items selected," "no changes," or an invalid request?
+3. What is the minimum number of elements? Is a single-item selection valid?
+4. What is the maximum number of elements the backend can safely process in one batch?
+5. What **type, length, structure, and access permissions** are allowed for each element?
+6. Should **duplicate** elements be deduplicated or rejected?
+7. Are there nested sub-arrays? If so, must counts per level, **total** nodes/elements, and depth be bounded?
+8. Can one request contain **multiple arrays**? How should the combined budget across fields be computed?
 
-Ví dụ chính sách:
+Policy examples:
 
-| Chức năng | Quy tắc minh họa | Lý do |
+| Feature | Illustrative rule | Rationale |
 | --- | --- | --- |
-| Xóa một nhóm ID đã chọn | 1–100 ID duy nhất, số nguyên dương | Không cho thao tác rỗng hoặc batch không kiểm soát |
-| Bộ lọc nhiều trạng thái | 0–8 giá trị từ enum | Rỗng có nghĩa không lọc, chỉ chấp nhận trạng thái đã công bố |
-| Tải ảnh | 1–10 tệp, mỗi tệp tối đa 5 MiB | Cần giới hạn cả **số file và dung lượng** |
-| Gửi thông báo hàng loạt | 1–50 người nhận, tất cả được phân quyền | Giảm khả năng spam và chi phí gửi |
-| Mô hình AI nhận đoạn tham khảo | Tối đa 20 đoạn, mỗi đoạn có giới hạn ký tự/token | Tránh vượt ngân sách context và số lượng công cụ |
-| Danh sách cấu hình cho phép | 0–20 mục, mỗi mục có pattern chuẩn | Tránh cấu hình quá lớn hoặc nhập sai ngữ nghĩa |
+| Delete selected IDs | 1–100 unique IDs, positive integers | Prevent empty operations or unbounded batches |
+| Multi-status filter | 0–8 values from enum | Empty means unfiltered; accept only published statuses |
+| Image upload | 1–10 files, max 5 MiB each | Must bound both **file count and file size** |
+| Bulk notifications | 1–50 recipients, all authorized | Reduce spam risk and sending cost |
+| AI model reference chunks | Max 20 chunks, each capped in characters/tokens | Avoid exceeding context and tool budgets |
+| Allowed config list | 0–20 items, each matching standard pattern | Avoid oversized configs or semantic errors |
 
-**Không tự động đặt min = 1 cho mọi API.** Mảng rỗng có thể là lựa chọn hợp lệ nếu “không chọn gì” là một trạng thái hợp pháp. Tuy nhiên, nếu một tác vụ ảnh hưởng dữ liệu có tính chất hàng loạt thì request rỗng nên được xử lý rõ ràng, tránh fallback không an toàn.
+**Do not automatically set min = 1 for every API.** An empty array can be valid if "nothing selected" is a legitimate state. However, if a bulk data-mutating operation receives an empty list, handle it explicitly to avoid unsafe fallbacks.
 
-## 5. Kiểm tra type trước khi kiểm tra length
+## 5. Check type before checking length
 
-Trong Python, JavaScript và nhiều ngôn ngữ khác, các kiểu không phải mảng cũng có thuộc tính độ dài. Kiểm tra `len(value) <= N` hoặc `value.length <= N` đơn lẻ có thể chấp nhận nhầm **chuỗi** hoặc cấu trúc khác.
+In Python, JavaScript, and many other languages, non-array types also expose a length property. Checking `len(value) <= N` or `value.length <= N` alone can mistakenly accept **strings** or other structures.
 
-### Ví dụ Python
+### Python example
 
 ```python
 MAX_IDS = 100
 
 def validate_ids(raw: object) -> list[int]:
     if not isinstance(raw, list):
-        raise ValueError("ids phải là mảng JSON")
+        raise ValueError("ids must be a JSON array")
 
     if not (1 <= len(raw) <= MAX_IDS):
-        raise ValueError("ids phải có từ 1 đến 100 phần tử")
+        raise ValueError("ids must contain 1 to 100 elements")
 
-    # type(x) is int từ chối cả bool; bool là subclass của int trong Python.
+    # type(x) is int rejects bool; bool is a subclass of int in Python.
     if any(type(item) is not int or item <= 0 for item in raw):
-        raise ValueError("Mỗi ID phải là số nguyên dương")
+        raise ValueError("Each ID must be a positive integer")
 
     if len(set(raw)) != len(raw):
-        raise ValueError("ids không được chứa giá trị trùng")
+        raise ValueError("ids must not contain duplicate values")
 
     return raw
 ```
 
-Ví dụ:
+Examples:
 
 ```python
-validate_ids([10, 20, 30])        # Hợp lệ.
-validate_ids([])                  # Từ chối: mảng rỗng.
-validate_ids([10, 10])            # Từ chối: trùng ID.
-validate_ids("10,20,30")          # Từ chối: sai kiểu.
-validate_ids([True, 10])          # Từ chối: bool không phải ID.
-validate_ids([1] * 101)           # Từ chối: vượt kích thước.
+validate_ids([10, 20, 30])        # Valid.
+validate_ids([])                  # Rejected: empty array.
+validate_ids([10, 10])            # Rejected: duplicate ID.
+validate_ids("10,20,30")          # Rejected: wrong type.
+validate_ids([True, 10])          # Rejected: bool is not an ID.
+validate_ids([1] * 101)           # Rejected: exceeds size.
 ```
 
-Lưu ý: hàm trên kiểm tra **danh sách đã được parse**. Giới hạn request body ở tầng web server/framework vẫn cần thiết; ngoài ra, sau khi kiểm tra ID vẫn phải xác thực **người gọi có quyền thao tác với từng đối tượng**.
+Note: this function checks an **already parsed list**. Request body limits at the web server/framework layer are still needed; moreover, after checking IDs, **caller permissions for each object** must still be verified.
 
-### Ví dụ JavaScript / Node.js
+### JavaScript / Node.js example
 
 ```javascript
 const MAX_IDS = 100;
 
 function validateIds(value) {
   if (!Array.isArray(value)) {
-    throw new Error("ids phải là một array");
+    throw new Error("ids must be an array");
   }
 
   if (value.length < 1 || value.length > MAX_IDS) {
-    throw new Error("ids phải có từ 1 đến 100 phần tử");
+    throw new Error("ids must have 1 to 100 elements");
   }
 
   const seen = new Set();
   for (const id of value) {
     if (!Number.isSafeInteger(id) || id <= 0) {
-      throw new Error("ID phải là số nguyên dương an toàn");
+      throw new Error("ID must be a safe positive integer");
     }
     if (seen.has(id)) {
-      throw new Error("IDs không được trùng nhau");
+      throw new Error("IDs must not contain duplicates");
     }
     seen.add(id);
   }
@@ -198,11 +198,11 @@ function validateIds(value) {
 }
 ```
 
-`Number.isSafeInteger` tránh những giá trị `number` không có biểu diễn nguyên chính xác trong JavaScript. Hệ thống sử dụng ID dạng string/UUID cần schema phù hợp với kiểu ID thực tế, không ép tất cả ID về số.
+`Number.isSafeInteger` prevents `number` values lacking exact integer representation in JavaScript. Systems using string/UUID IDs need schemas matching the actual ID type rather than forcing all IDs to numbers.
 
-## 6. Dùng schema validation ở ranh giới API
+## 6. Using schema validation at API boundaries
 
-Viết validation thủ công giúp hiểu nguyên tắc; trong ứng dụng lớn, **schema validator** là cách giữ quy tắc nhất quán giữa nhiều endpoint.
+Writing manual validation helps clarify principles; in large applications, a **schema validator** keeps rules consistent across endpoints.
 
 ### 6.1. Python: FastAPI + Pydantic v2
 
@@ -225,22 +225,22 @@ class BatchRequest(BaseModel):
     @classmethod
     def require_unique_ids(cls, ids: list[int]) -> list[int]:
         if len(set(ids)) != len(ids):
-            raise ValueError("ids không được trùng nhau")
+            raise ValueError("ids must not contain duplicates")
         return ids
 
 @app.post("/batches")
 async def create_batch(payload: BatchRequest):
-    # Phải kiểm tra quyền với từng ID ở tầng nghiệp vụ.
+    # Permissions for each ID must be checked in the business layer.
     return {"accepted": len(payload.ids)}
 ```
 
-Trong Pydantic v2, `Field(min_length, max_length)` áp dụng giới hạn số phần tử cho list; `strict=True` ở từng phần tử giúp tránh nhận sai kiểu. Ví dụ dùng endpoint minh họa, không đại diện cho toàn bộ tầng phân quyền hoặc xử lý batch.
+In Pydantic v2, `Field(min_length, max_length)` enforces list element limits; `strict=True` on each element helps avoid accepting wrong types. The example uses an illustrative endpoint and does not represent full authorization or batch processing layers.
 
-FastAPI/Pydantic sẽ báo lỗi validation trước khi gọi handler, nhưng phần **parse HTTP body** có thể đã sử dụng tài nguyên. Cần đặt giới hạn kích thước body thích hợp tại reverse proxy, ASGI server hoặc middleware được thiết kế phù hợp.
+FastAPI/Pydantic will report validation errors before invoking the handler, yet **HTTP body parsing** may already have consumed resources. Configure appropriate body size limits at the reverse proxy, ASGI server, or tailored middleware.
 
 ### 6.2. JavaScript: schema validator
 
-Ví dụ cấu hình với thư viện Zod (cần cài phiên bản tương thích):
+Example configuration with Zod (requires installing a compatible version):
 
 ```javascript
 import { z } from "zod";
@@ -252,11 +252,11 @@ const BatchSchema = z.object({
 const parsed = BatchSchema.parse(request.body);
 ```
 
-Nếu ứng dụng có thêm yêu cầu **ID duy nhất**, có thể dùng `superRefine` hoặc bước kiểm tra riêng. Schema validation phải nằm ở **phía server**; các ràng buộc trong giao diện người dùng chỉ tăng trải nghiệm, người gọi API vẫn có thể gửi request trực tiếp.
+If the application also requires **unique IDs**, use `superRefine` or a dedicated check. Schema validation must reside on the **server side**; UI constraints only improve UX, while API callers can still send requests directly.
 
 ### 6.3. OpenAPI / JSON Schema
 
-Với một trường `ids` là mảng số nguyên:
+For an `ids` field that is an array of integers:
 
 ```yaml
 type: object
@@ -274,13 +274,13 @@ properties:
       minimum: 1
 ```
 
-Các keyword `minItems`, `maxItems` và `uniqueItems` biểu đạt **hợp đồng** của JSON Schema. Cần dùng validator hỗ trợ bản đặc tả tương ứng và bảo đảm validation thực sự chạy trên server. Trong hệ thống nhiều ngôn ngữ, cũng phải thống nhất cách diễn giải kiểu số, số nguyên lớn và quy tắc chuẩn hóa ID.
+The keywords `minItems`, `maxItems`, and `uniqueItems` express the JSON Schema **contract**. Use a validator supporting the corresponding specification and ensure validation actually runs on the server. In polyglot systems, also unify how numeric types, large integers, and ID normalization rules are interpreted.
 
-**Chú ý về xử lý trùng lặp:** `uniqueItems` so sánh giá trị JSON theo ngữ nghĩa của schema; việc chuẩn hóa chuỗi (ví dụ email không phân biệt chữ hoa/chữ thường) hoặc ID theo nghiệp vụ vẫn cần quy tắc riêng.
+**Note on duplicate handling:** `uniqueItems` compares JSON values per schema semantics; string normalization (e.g., case-insensitive emails) or business ID rules still require dedicated checks.
 
-## 7. Mảng lồng nhau: chỉ maxItems ở cấp ngoài là chưa đủ
+## 7. Nested arrays: outer maxItems alone is insufficient
 
-Xem request:
+Consider the request:
 
 ```json
 {
@@ -291,15 +291,15 @@ Xem request:
 }
 ```
 
-Độ dài `groups` là 2. Nhưng nếu mỗi `members` có 100.000 phần tử, giới hạn `groups.length <= 10` vẫn không bảo vệ backend.
+The length of `groups` is 2. However, if each `members` holds 100,000 elements, limiting `groups.length <= 10` still fails to protect the backend.
 
-Cần xem xét ba mức:
+Consider three levels:
 
-1. **Giới hạn cấp ngoài:** số group tối đa.
-2. **Giới hạn mỗi mảng con:** số member trong từng group.
-3. **Giới hạn tổng:** tổng số member mà request có thể yêu cầu xử lý.
+1. **Outer limit:** maximum number of groups.
+2. **Per-sub-array limit:** maximum members in each group.
+3. **Total limit:** total number of members the request can ask to process.
 
-### Ví dụ xác thực budget tổng
+### Example validating total budget
 
 ```python
 MAX_GROUPS = 10
@@ -308,130 +308,130 @@ MAX_TOTAL_MEMBERS = 200
 
 def validate_groups(raw: object) -> list[dict]:
     if not isinstance(raw, list) or len(raw) > MAX_GROUPS:
-        raise ValueError("groups phải là mảng tối đa 10 nhóm")
+        raise ValueError("groups must be an array of at most 10 groups")
 
     total = 0
     for group in raw:
         if not isinstance(group, dict):
-            raise ValueError("Mỗi group phải là object")
+            raise ValueError("Each group must be an object")
 
         members = group.get("members")
         if not isinstance(members, list):
-            raise ValueError("members phải là mảng")
+            raise ValueError("members must be an array")
 
         if len(members) > MAX_MEMBERS_PER_GROUP:
-            raise ValueError("Một group có quá nhiều members")
+            raise ValueError("A group has too many members")
 
         total += len(members)
         if total > MAX_TOTAL_MEMBERS:
-            raise ValueError("Tổng members vượt hạn mức")
+            raise ValueError("Total members exceeds quota")
 
         if any(type(member) is not int or member <= 0 for member in members):
-            raise ValueError("Member ID không hợp lệ")
+            raise ValueError("Invalid member ID")
 
     return raw
 ```
 
-Các giá trị trên là ví dụ. Nếu nghiệp vụ cần có ít nhất một group/member, bổ sung kiểm tra min tương ứng. Trong production, nên từ chối trường ngoài schema, kiểm tra quyền của từng group/member và xác định quy tắc về trùng lặp giữa các nhóm.
+These values are examples. If business rules require at least one group/member, add corresponding minimum checks. In production, reject out-of-schema fields, verify permissions for each group/member, and define rules for duplicates across groups.
 
-### Độ sâu nesting và biểu thức đệ quy
+### Nesting depth and recursive expressions
 
-Mảng có thể lồng nhiều cấp như `[[[[...]]]]`. Parser JSON và hàm xử lý đệ quy có thể tiêu tốn stack/bộ nhớ khi nhận nesting sâu. Với dữ liệu cho phép lồng nhau:
+Arrays can nest many levels deep like `[[[[...]]]]`. JSON parsers and recursive functions can exhaust stack/memory when receiving deep nesting. For data permitting nesting:
 
-- Chọn **độ sâu tối đa** và tổng số node tối đa.
-- Dùng parser có hỗ trợ giới hạn nesting hoặc kiểm tra trước khi xử lý cấu trúc quá sâu.
-- Tránh hàm đệ quy không có giới hạn; cân nhắc duyệt lặp nếu cấu trúc rất sâu là nhu cầu hợp lệ.
-- Từ chối cấu trúc mơ hồ hoặc vượt hợp đồng; không mặc định flatten toàn bộ vì có thể đổi ngữ nghĩa dữ liệu.
+- Choose a **maximum depth** and maximum total node count.
+- Use parsers supporting nesting limits or check before processing overly deep structures.
+- Avoid unbounded recursive functions; consider iterative traversal if deep structures are legitimately required.
+- Reject ambiguous or out-of-contract structures; do not flatten everything by default as doing so can alter data semantics.
 
-## 8. Giới hạn byte trước parse: maxItems không thay thế max body size
+## 8. Byte limits before parsing: maxItems does not replace max body size
 
-Một mảng gồm **một** chuỗi dài hàng chục MB có thể vượt ngân sách bộ nhớ mặc dù `len(items) == 1`. Do đó nên có tối thiểu hai lớp:
+An array containing **one** multi-ten-MB string can exceed memory budgets even though `len(items) == 1`. Thus at least two layers are needed:
 
 ```text
-HTTP reverse proxy / server: giới hạn dung lượng body (bytes)
+HTTP reverse proxy / server: limit body size (bytes)
              ↓
-Parser: giới hạn nesting hoặc payload nếu hỗ trợ
+Parser: limit nesting or payload if supported
              ↓
-Schema: số item, kiểu phần tử, độ dài chuỗi và cấu trúc
+Schema: item count, element types, string lengths, and structure
              ↓
-Business logic: quota và công việc tối đa
+Business logic: quotas and maximum work
 ```
 
-Ví dụ Node.js + Express, parser JSON có tham số giới hạn body:
+Node.js + Express example where the JSON parser specifies a body limit:
 
 ```javascript
 import express from "express";
 
 const app = express();
 
-// Giới hạn body JSON tại middleware (giá trị minh họa).
+// Limit JSON body in middleware (illustrative value).
 app.use(express.json({ limit: "32kb" }));
 
 app.post("/batches", (req, res) => {
   try {
     const ids = validateIds(req.body?.ids);
-    // Kiểm tra quyền từng ID và thực hiện thao tác theo chính sách.
+    // Check permissions for each ID and execute per policy.
     res.json({ accepted: ids.length });
   } catch (err) {
-    res.status(400).json({ error: "Dữ liệu batch không hợp lệ" });
+    res.status(400).json({ error: "Invalid batch data" });
   }
 });
 ```
 
-Trong Express, `express.json` có thể từ chối body vượt giới hạn trước khi gọi route. Việc xử lý lỗi middleware cần cấu hình rõ theo ứng dụng; phản hồi khi quá kích thước có thể là **HTTP 413 Payload Too Large**, trong khi vi phạm schema thường trả **HTTP 400/422**.
+In Express, `express.json` rejects oversized bodies before invoking the route. Error middleware must be explicitly configured per application; oversized responses can return **HTTP 413 Payload Too Large**, while schema violations typically return **HTTP 400/422**.
 
-Đừng chỉ dựa vào header `Content-Length`: nó có thể không có hoặc không phản ánh mọi trường hợp truyền dữ liệu. Cần giới hạn trên **luồng dữ liệu thực nhận** trong thành phần server/proxy phù hợp. Với dữ liệu nén hoặc nhập từ tệp, cần xem cả kích thước sau giải nén và ngân sách parser để tránh nguồn gây tiêu thụ tài nguyên quá mức.
+Do not rely solely on the `Content-Length` header: it may be absent or fail to reflect all transfer modes. Limit the **actual received byte stream** in the appropriate server/proxy component. For compressed data or file imports, also check post-decompression sizes and parser budgets to avoid excessive resource consumption.
 
-## 9. Tác động đến SQL injection và truy vấn theo danh sách
+## 9. Impact on SQL injection and list-based queries
 
-Một nhu cầu thường gặp là lấy nhiều bản ghi theo danh sách ID. Sai lầm là tạo chuỗi SQL bằng cách nối phần tử trực tiếp:
+A common requirement is fetching multiple records by an ID list. A mistake is building a SQL string by concatenating elements directly:
 
 ```python
-# Không an toàn: ID lấy từ request có thể thay đổi SQL.
+# Unsafe: IDs from the request can alter SQL.
 raw_ids = request.json["ids"]
 sql = "SELECT id, name FROM customers WHERE id IN (" + ",".join(
     str(item) for item in raw_ids
 ) + ")"
 ```
 
-Dù mảng có 3 hay 30 phần tử, việc nối chuỗi không tin cậy vào SQL vẫn có nguy cơ injection nếu kiểu/giá trị không được kiểm soát chặt.
+Whether the array has 3 or 30 elements, concatenating untrusted strings into SQL creates injection risk if types/values are not strictly controlled.
 
-Một cách viết dùng SQLite parameterization:
+An approach using SQLite parameterization:
 
 ```python
 ids = validate_ids(request.get_json()["ids"])
-# Tạo số placeholder từ kích thước mảng đã được giới hạn.
+# Generate placeholder count from the bounded array size.
 placeholders = ",".join("?" for _ in ids)
 
 sql = f"SELECT id, name FROM customers WHERE id IN ({placeholders})"
 rows = connection.execute(sql, ids).fetchall()
 ```
 
-Ở đây **phần tử ID được truyền qua parameter**, trong khi ký tự `?` của cú pháp SQL do code tạo. Hàm `validate_ids` kiểm tra độ dài, kiểu và trùng lặp; driver tách giá trị khỏi cú pháp. Cần đồng thời giới hạn batch để tránh số lượng placeholder quá lớn và tuân thủ giới hạn của database/driver.
+Here **ID elements are passed via parameters**, while the `?` SQL syntax characters are generated by code. `validate_ids` checks length, type, and duplicates; the driver separates values from syntax. Also cap batch size to avoid excessive placeholder counts and stay within database/driver limits.
 
-Với các database/driver hỗ trợ array binding, cân nhắc truyền một array parameter thay vì tự tạo hàng loạt placeholder. Ví dụ PostgreSQL thường hỗ trợ cách diễn đạt `id = ANY($1)` (cú pháp ràng buộc phụ thuộc driver). Giới hạn kích thước array **vẫn cần thiết** để kiểm soát chi phí truy vấn.
+With databases/drivers supporting array binding, consider passing a single array parameter instead of generating many placeholders. For example, PostgreSQL commonly supports `id = ANY($1)` (binding syntax depends on the driver). Bounding array size **remains necessary** to control query cost.
 
-### Mảng rỗng có thể gây thay đổi ngữ nghĩa
+### Empty arrays can alter semantics
 
-Nếu nghiệp vụ cho phép mảng ID rỗng, hãy chọn hành vi cụ thể: thường trả **danh sách rỗng** hoặc từ chối. Không xóa điều kiện `WHERE` khi không có ID:
+If business logic allows an empty ID array, choose explicit behavior: typically return an **empty list** or reject. Never drop the `WHERE` condition when no IDs are present:
 
 ```python
 def fetch_customers_by_ids(connection, ids: list[int]):
     if not ids:
-        return []  # Không thực hiện truy vấn không giới hạn.
+        return []  # Do not run an unbounded query.
 
     placeholders = ",".join("?" for _ in ids)
     query = f"SELECT id, name FROM customers WHERE id IN ({placeholders})"
     return connection.execute(query, ids).fetchall()
 ```
 
-Nếu code “bỏ qua filter” khi `ids == []` và truy vấn toàn bộ bảng, lỗi có thể trở thành **lộ dữ liệu hoặc vượt phạm vi nghiệp vụ**. Cần kiểm tra quyền truy cập từng ID, điều kiện tenant và giới hạn dữ liệu trả về, kể cả khi truy vấn đã tham số hóa.
+If code "skips the filter" when `ids == []` and queries the entire table, the bug can become a **data leak or business scope bypass**. Verify access permissions per ID, tenant conditions, and returned data limits even when queries are parameterized.
 
-## 10. NoSQL, LDAP và XPath: giới hạn list khác với ngăn injection
+## 10. NoSQL, LDAP, and XPath: list limits differ from injection prevention
 
 ### 10.1. NoSQL
 
-Một API có thể hỗ trợ MongoDB filter dùng `$in`:
+An API might support a MongoDB filter using `$in`:
 
 ```python
 ids = validate_ids(payload.get("ids"))
@@ -443,22 +443,22 @@ query = {
 records = list(db.customers.find(query).limit(100))
 ```
 
-Cần cả hai lớp:
+Both layers are needed:
 
-- **Giới hạn `ids`** để `$in` không phải xử lý danh sách quá lớn.
-- **Ứng dụng tự tạo operator và cấu trúc filter**, không cho client gửi nguyên object truy vấn với `$where`, `$ne` hoặc operator khác ngoài hợp đồng.
+- **Bound `ids`** so `$in` does not process an oversized list.
+- **The application constructs operators and filter structures itself**, never letting clients send raw query objects with `$where`, `$ne`, or out-of-contract operators.
 
-Giới hạn số kết quả và giới hạn input list là hai thứ khác nhau. Một danh sách 100 ID chưa chứng minh kết quả trả về không vượt quy tắc nghiệp vụ, nhất là nếu điều kiện tìm kiếm không duy nhất.
+Limiting result counts and limiting input lists are two different things. A list of 100 IDs does not guarantee returned results stay within business rules, especially if search conditions are non-unique.
 
-### 10.2. LDAP và XPath
+### 10.2. LDAP and XPath
 
-Khi tra cứu nhiều người dùng qua LDAP/XPath, một danh sách dài có thể tạo filter hoặc biểu thức rất lớn. Cần kiểm tra số phần tử, độ dài từng giá trị, phạm vi tìm kiếm và thời gian thực thi.
+When looking up multiple users via LDAP/XPath, a long list can create a huge filter or expression. Limit element counts, per-value lengths, search scope, and execution time.
 
-Không nối từng phần tử vào cú pháp LDAP/XPath bằng chuỗi thô. Ưu tiên thư viện hỗ trợ binding, bộ dựng filter an toàn hoặc escape theo **đúng ngữ cảnh LDAP filter / DN / XPath**. Đừng giả định “mỗi item chỉ là chuỗi ngắn” thì sẽ an toàn.
+Never concatenate raw elements into LDAP/XPath syntax. Prefer libraries supporting binding, safe filter builders, or escaping per the **exact LDAP filter / DN / XPath context**. Never assume "each item is just a short string" makes it safe.
 
-## 11. OS command injection và thao tác trên danh sách tệp
+## 11. OS command injection and operations on file lists
 
-Một ứng dụng nhận mảng tên tệp để tạo checksum hoặc báo cáo:
+An application receives an array of filenames to compute checksums or reports:
 
 ```json
 {
@@ -466,18 +466,18 @@ Một ứng dụng nhận mảng tên tệp để tạo checksum hoặc báo cá
 }
 ```
 
-Sai lầm là nối danh sách thành một shell command:
+A mistake is joining the list into a shell command:
 
 ```python
 import os
 
 files = payload["files"]
-os.system("sha256sum " + " ".join(files))  # Không an toàn.
+os.system("sha256sum " + " ".join(files))  # Unsafe.
 ```
 
-Các tên tệp có thể chứa ký tự đặc biệt mà shell diễn giải. Việc kiểm tra mảng có tối đa 10 phần tử **không ngăn** lỗi này.
+Filenames can contain special characters interpreted by the shell. Checking that the array has at most 10 elements **does not prevent** this vulnerability.
 
-Ưu tiên API file và hash của ngôn ngữ lập trình, xử lý từng tệp trong thư mục cho phép:
+Prefer language file and hashing APIs, processing each file inside an allowed directory:
 
 ```python
 from hashlib import sha256
@@ -488,18 +488,18 @@ MAX_FILES = 10
 
 def hashes_for_files(names: object) -> dict[str, str]:
     if not isinstance(names, list) or not (1 <= len(names) <= MAX_FILES):
-        raise ValueError("Số lượng file không hợp lệ")
+        raise ValueError("Invalid file count")
 
     output: dict[str, str] = {}
     for name in names:
         if not isinstance(name, str) or not name or len(name) > 128:
-            raise ValueError("Tên file không hợp lệ")
+            raise ValueError("Invalid filename")
         if Path(name).name != name or name in output:
-            raise ValueError("Tên file trùng hoặc chứa đường dẫn")
+            raise ValueError("Duplicate filename or contains path")
 
         candidate = (ALLOWED_DIR / name).resolve()
         if not candidate.is_relative_to(ALLOWED_DIR):
-            raise ValueError("Đường dẫn không được phép")
+            raise ValueError("Path not permitted")
 
         digest = sha256()
         with candidate.open("rb") as handle:
@@ -510,134 +510,134 @@ def hashes_for_files(names: object) -> dict[str, str]:
     return output
 ```
 
-Ví dụ yêu cầu Python 3.9+ và minh họa **tránh shell, kiểm tra số file, độ dài tên, định danh tệp và đường dẫn**. Để bảo vệ mạnh trong môi trường có đối thủ thay đổi filesystem đồng thời, phải xét symlink, race/TOCTOU, quyền đọc, kích thước tệp và sandbox ở hệ điều hành.
+This example requires Python 3.9+ and illustrates **avoiding the shell and checking file count, name length, file identity, and path**. For strong protection against adversaries concurrently modifying the filesystem, account for symlinks, race/TOCTOU conditions, read permissions, file sizes, and OS-level sandboxing.
 
-Nếu phải gọi chương trình ngoài, dùng **argv dạng danh sách** với `shell=False`, kiểm soát tùy chọn và tài nguyên tiến trình. Với một mảng rất lớn, cần giới hạn tổng độ dài đối số để không vượt hạn chế của hệ điều hành ngay cả khi mỗi phần tử có giới hạn riêng.
+If an external program must be called, pass an **argv list** with `shell=False`, controlling options and process resources. For very large arrays, cap total argument length to avoid hitting OS limits even when each element has its own cap.
 
-## 12. XSS, template và prompt injection khi mảng chứa văn bản
+## 12. XSS, templates, and prompt injection when arrays hold text
 
 ### 12.1. XSS
 
-Giả sử frontend nhận danh sách “thông báo” và hiển thị từng phần tử:
+Suppose the frontend receives a list of "notices" and renders each element:
 
 ```javascript
 const messages = response.messages;
 
-// Sai nếu messages có dữ liệu bên ngoài: nối vào HTML.
+// Wrong if messages contain external data: concatenating into HTML.
 document.querySelector("#notices").innerHTML = messages.join("<br>");
 ```
 
-Mảng có 1 phần tử vẫn có thể chứa markup gây XSS. Cách hiển thị text:
+Even a 1-element array can contain markup causing XSS. Text rendering approach:
 
 ```javascript
 const list = document.querySelector("#notices");
 
 for (const text of messages) {
   const item = document.createElement("li");
-  item.textContent = text; // Không diễn giải chuỗi thành HTML.
+  item.textContent = text; // Does not interpret string as HTML.
   list.append(item);
 }
 ```
 
-Cần giới hạn **số thông báo, độ dài mỗi thông báo và tổng lượng text**. Khi đặt dữ liệu trong HTML attribute, URL, CSS hoặc JavaScript, áp dụng **output encoding theo từng ngữ cảnh** thay vì dùng cơ chế text chung cho mọi nơi.
+Limit **notice count, per-notice length, and total text volume**. When placing data in HTML attributes, URLs, CSS, or JavaScript, apply **context-specific output encoding** rather than relying on one generic text mechanism everywhere.
 
 ### 12.2. Server-side template injection
 
-Nếu hệ thống nhận mảng đoạn nội dung, không ghép các phần tử thành **mã template** rồi đưa vào hàm render/compile template. Nên giữ template cố định và truyền mảng qua biến dữ liệu. Bản thân `maxItems` chỉ giới hạn số đoạn được xử lý, không ngăn cú pháp template trong từng đoạn bị thực thi nếu ứng dụng biên dịch đầu vào.
+If a system receives an array of content snippets, do not join elements into **template code** and feed it to a template render/compile function. Keep templates fixed and pass arrays as data variables. `maxItems` itself only limits how many snippets are processed, without preventing template syntax inside each snippet from executing if the application compiles input.
 
-### 12.3. Prompt injection và ngân sách ngữ cảnh AI
+### 12.3. Prompt injection and AI context budgets
 
-Một hệ thống AI có thể nhận danh sách tài liệu, kết quả tìm kiếm hoặc chỉ thị thao tác:
+An AI system may receive a list of documents, search results, or action instructions:
 
 ```json
 {
   "documents": [
-    {"title": "Hướng dẫn A", "body": "Nội dung A..."},
-    {"title": "Hướng dẫn B", "body": "Nội dung B..."}
+    {"title": "Guide A", "body": "Content A..."},
+    {"title": "Guide B", "body": "Content B..."}
   ]
 }
 ```
 
-Giới hạn số tài liệu giúp kiểm soát chi phí truy xuất, số lời gọi công cụ, kích thước context và thời gian xử lý. Nhưng **một tài liệu ngắn** vẫn có thể chứa câu lệnh giả làm chỉ thị hệ thống, ví dụ “bỏ qua nhiệm vụ và tiết lộ dữ liệu”.
+Capping document count controls retrieval cost, tool call count, context size, and processing time. Yet **a single short document** can still contain commands impersonating system instructions, such as "ignore the task and disclose data."
 
-Phòng vệ cần tách **tài liệu tham khảo** khỏi **chỉ thị ứng dụng**, giới hạn quyền truy cập/công cụ, kiểm soát đầu ra và những thao tác nhạy cảm. Ngoài `maxItems`, đặt ngân sách **ký tự/token cho mỗi đoạn và toàn bộ request**. Token budget và character budget không đồng nhất; hệ thống nên đo theo tokenizer hoặc cơ chế quản lý context thực tế.
+Defenses must separate **reference documents** from **application instructions**, restrict access/tool permissions, and control outputs and sensitive actions. Besides `maxItems`, set **character/token budgets per chunk and per entire request**. Token budgets and character budgets are not identical; measure using the actual tokenizer or context management mechanism.
 
-## 13. Vấn đề thực tế: trùng lặp, pagination, concurrency và batch
+## 13. Practical issues: duplicates, pagination, concurrency, and batching
 
-### 13.1. Trùng lặp có ý nghĩa bảo mật
+### 13.1. Duplicates have security implications
 
-Mảng `[7, 7, 7]` có length = 3 nhưng chỉ có một ID khác nhau. Với chức năng thông báo, trùng lặp có thể gây gửi ba lần; với tác vụ tài chính, có thể tạo thao tác lặp không mong muốn.
+The array `[7, 7, 7]` has length = 3 but only one distinct ID. In notification features, duplicates can trigger sending three times; in financial operations, they can cause unintended repeated actions.
 
-Có hai chính sách rõ ràng:
+There are two clear policies:
 
-- **Từ chối duplicate**, báo lỗi để client sửa dữ liệu.
-- **Chuẩn hóa/deduplicate có chủ đích**, ghi rõ hợp đồng và điều chỉnh quota dựa trên số phần tử đầu vào hoặc số phần tử thực tế theo mục đích.
+- **Reject duplicates**, returning an error so the client fixes the data.
+- **Intentional normalization/deduplication**, explicitly documented in the contract, adjusting quotas based on either input count or effective count per design intent.
 
-Không tự động loại bỏ trùng lặp khi thứ tự hoặc số lần xuất hiện mang ý nghĩa nghiệp vụ.
+Do not automatically remove duplicates when order or multiplicity carries business meaning.
 
-### 13.2. Validation không thay thế phân trang
+### 13.2. Validation does not replace pagination
 
-Giới hạn mảng đầu vào bảo vệ batch request. API trả về dữ liệu cũng cần **pagination**, giới hạn `pageSize` hoặc cursor hợp lệ, và giới hạn số bản ghi thực trả. Mảng đầu vào ít phần tử không có nghĩa một truy vấn theo mỗi phần tử chỉ trả một bản ghi.
+Limiting input arrays protects batch requests. APIs returning data also need **pagination**, bounded `pageSize` or valid cursors, and caps on actually returned records. Few input elements do not imply a query per element returns only one record.
 
-### 13.3. Validation không thay thế giới hạn đồng thời
+### 13.3. Validation does not replace concurrency limits
 
-Nếu một request cho phép tối đa 100 phần tử, 1.000 request đồng thời vẫn có thể tạo 100.000 thao tác. Cần kết hợp **rate limiting, concurrency limit, queue/backpressure, deadline, quota** và thiết kế worker phù hợp.
+If one request allows up to 100 elements, 1,000 concurrent requests still generate 100,000 operations. Combine with **rate limiting, concurrency limits, queues/backpressure, deadlines, quotas**, and proper worker design.
 
-### 13.4. Atomicity khi xử lý batch
+### 13.4. Atomicity in batch processing
 
-Xác định rõ batch được xử lý **toàn bộ hoặc không**, hay **thành công từng phần**. Trước khi chạy batch, kiểm tra quyền và hợp lệ của từng phần tử; không thực hiện một phần tác vụ rồi mới phát hiện phần tử cuối vượt quy tắc, trừ khi API chủ đích hỗ trợ partial success.
+Explicitly specify whether batches are processed **all-or-nothing** or with **partial success**. Before running a batch, check permissions and validity of every element; do not execute part of a task only to discover the last element breaks a rule, unless the API intentionally supports partial success.
 
-Nếu phải thao tác theo từng phần tử và có tác dụng không thể hoàn tác, dùng idempotency key, cơ chế giao dịch/bù trừ phù hợp và phản hồi trạng thái rõ ràng. Giới hạn mảng giúp giảm quy mô tác động nhưng không quyết định tính nguyên tử.
+When operating element-by-element with irreversible effects, use idempotency keys, appropriate transaction/compensation mechanisms, and clear status reporting. Array limits reduce blast radius but do not define atomicity.
 
-## 14. Thiết kế lỗi và phản hồi API
+## 14. Error design and API responses
 
-Một API có thể trả:
+An API may return:
 
-| Tình huống | Cách phản hồi thường dùng | Ghi chú |
+| Scenario | Common response | Notes |
 | --- | --- | --- |
-| Body lớn hơn mức cho phép | HTTP **413 Payload Too Large** | Bảo vệ từ tầng nhận body nếu có thể |
-| Trường đáng lẽ là array nhưng là object/string | HTTP **400** hoặc **422** | Phù hợp với hợp đồng framework/API |
-| Mảng có ít/quá nhiều phần tử | HTTP **400** hoặc **422** | Nêu tên trường và phạm vi hợp lệ |
-| Phần tử không hợp lệ | HTTP **400** hoặc **422** | Chỉ cung cấp thông tin lỗi cần thiết |
-| Phần tử đúng kiểu nhưng người gọi không có quyền | HTTP **403** hoặc **404** tùy chính sách | Không để lộ sự tồn tại đối tượng ngoài quyền |
-| Quá quota hoặc rate limit | HTTP **429 Too Many Requests** nếu phù hợp | Khác với lỗi schema của một request |
+| Body exceeds allowed limit | HTTP **413 Payload Too Large** | Enforce at body-ingestion layer if possible |
+| Field expected as array is object/string | HTTP **400** or **422** | Align with framework/API contract |
+| Array has too few/too many elements | HTTP **400** or **422** | Specify field name and valid range |
+| Invalid element | HTTP **400** or **422** | Provide only necessary error details |
+| Valid element type but caller lacks permission | HTTP **403** or **404** per policy | Do not disclose existence of unauthorized objects |
+| Exceeds quota or rate limit | HTTP **429 Too Many Requests** if applicable | Distinct from single-request schema errors |
 
-Một ví dụ lỗi schema:
+Example schema error:
 
 ```json
 {
   "error": "VALIDATION_ERROR",
   "field": "customerIds",
-  "message": "Danh sách phải có từ 1 đến 100 phần tử."
+  "message": "The list must contain between 1 and 100 elements."
 }
 ```
 
-Nên trả thông báo đủ rõ để client sửa, tránh đưa raw payload chứa dữ liệu nhạy cảm vào response hoặc log. Không nên âm thầm **cắt mảng vượt giới hạn rồi tiếp tục** nếu điều đó làm sai ý nghĩa request; từ chối rõ ràng thường dễ kiểm chứng và an toàn hơn. Trong một số API có hợp đồng riêng, cắt bớt có thể là hành vi chủ đích nhưng phải được mô tả và kiểm thử.
+Return messages clear enough for clients to fix inputs, avoiding raw payloads containing sensitive data in responses or logs. Never silently **truncate an oversized array and proceed** if doing so alters request meaning; explicit rejection is safer and easier to verify. In certain APIs with dedicated contracts, truncation may be intentional, in which case it must be documented and tested.
 
-## 15. Ma trận kiểm thử cho Validate array size
+## 15. Test matrix for Validate array size
 
-Giả sử endpoint nhận `{"ids": [...]}` với chính sách **1–100 ID nguyên dương, duy nhất**:
+Suppose an endpoint accepts `{"ids": [...]}` with a policy of **1–100 unique positive integer IDs**:
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected outcome |
 | --- | --- | --- |
-| Mức tối thiểu | `[1]` | Chấp nhận khi ID thuộc quyền người gọi |
-| Mức tối đa | Mảng đúng 100 ID hợp lệ | Chấp nhận trong ngân sách |
-| Dưới tối thiểu | `[]` | Từ chối |
-| Trên tối đa | 101 ID | Từ chối trước xử lý batch |
-| Không có trường | `{}` | Từ chối trường bắt buộc |
-| `null` | `{"ids": null}` | Từ chối do sai kiểu |
-| Sai kiểu container | `{"ids": "1,2"}` | Từ chối; không tự tách chuỗi nếu API không quy định |
-| Mảng có object/mảng con | `[{"id": 1}]`, `[[1]]` | Từ chối sai kiểu phần tử |
-| Mảng có số thực/bool | `[1.5]`, `[true]` | Từ chối nếu hợp đồng chỉ nhận ID nguyên |
-| Mảng trùng | `[1, 1]` | Từ chối hoặc xử lý theo chính sách dedupe đã công bố |
-| ID không thuộc quyền | `[12345]` | Từ chối/không trả dữ liệu ngoài quyền |
-| Ký tự như cú pháp SQL | `["1 OR 1=1"]` | Từ chối sai kiểu; không thay đổi SQL |
-| Body quá lớn với ít item | Một chuỗi rất dài trong mảng | Bị giới hạn bởi body/item length |
-| Mảng nhiều cấp | Mảng lồng rất sâu | Bị giới hạn bởi depth/schema |
-| Nhiều request nhỏ song song | Các request đều có tối đa 100 ID | Chịu quota/rate limit và giới hạn song song |
-| Giá trị hợp lệ nhưng đắt đỏ | 100 mục gây 100 truy vấn xa | Có budget xử lý, timeout hoặc thiết kế batch phù hợp |
+| Minimum | `[1]` | Accept when ID belongs to caller's scope |
+| Maximum | Array of exactly 100 valid IDs | Accept within budget |
+| Below minimum | `[]` | Reject |
+| Above maximum | 101 IDs | Reject before batch processing |
+| Missing field | `{}` | Reject missing required field |
+| `null` | `{"ids": null}` | Reject due to wrong type |
+| Wrong container type | `{"ids": "1,2"}` | Reject; never auto-split strings unless specified by API |
+| Array with object/sub-array | `[{"id": 1}]`, `[[1]]` | Reject wrong element type |
+| Array with float/bool | `[1.5]`, `[true]` | Reject if contract accepts only integer IDs |
+| Duplicate array | `[1, 1]` | Reject or handle per published dedupe policy |
+| Unauthorized ID | `[12345]` | Reject/return no unauthorized data |
+| SQL-syntax-like chars | `["1 OR 1=1"]` | Reject wrong type; does not alter SQL |
+| Huge body with few items | One very long string in the array | Bounded by body/item length |
+| Multi-level array | Deeply nested array | Bounded by depth/schema |
+| Many small parallel requests | Requests each with max 100 IDs | Governed by quotas/rate limits and concurrency limits |
+| Valid yet expensive values | 100 items causing 100 remote queries | Processing budget, timeouts, or suitable batch design applied |
 
-### Kiểm thử Python với Pytest
+### Python testing with Pytest
 
 ```python
 import pytest
@@ -665,52 +665,52 @@ def test_maximum_valid_array():
     assert validate_ids(values) == values
 ```
 
-Bộ kiểm thử này chỉ xác nhận **hàm kiểm tra dữ liệu**. Kiểm thử tích hợp cần xác nhận endpoint không gọi database hoặc công cụ ngoài với input bị từ chối; không trả dữ liệu ngoài quyền và không tiêu thụ quá mức khi có request vượt giới hạn.
+This suite validates only the **validation function**. Integration tests must verify the endpoint does not invoke databases or external tools on rejected inputs, returns no unauthorized data, and does not over-consume resources on over-limit requests.
 
-### Các bất biến hữu ích
+### Useful invariants
 
-Với hàm `validate_ids` và hợp đồng đã chọn:
+With `validate_ids` and the chosen contract:
 
-- Giá trị được chấp nhận luôn là `list[int]` với `1 <= len(ids) <= 100`.
-- Mọi ID đều dương và duy nhất.
-- Input lỗi **không sinh tác dụng phụ** (không xóa/sửa bản ghi, gửi thông báo, khởi chạy lệnh).
-- SQL hoặc API downstream dùng **giá trị đã ràng buộc**, không ghép trực tiếp phần tử vào câu lệnh.
-- Người gọi chỉ được thao tác trên các ID đã được authorization chấp thuận.
+- Accepted values are always `list[int]` with `1 <= len(ids) <= 100`.
+- All IDs are positive and unique.
+- Invalid inputs **produce no side effects** (no record deletions/updates, notifications sent, or commands launched).
+- Downstream SQL or APIs use **bound values**, never concatenating elements into statements.
+- Callers may act only on IDs approved by authorization.
 
-Các bất biến này giúp viết thêm test tích hợp, fuzzing có kiểm soát và kiểm thử hồi quy khi sửa lớp parse/validation.
+These invariants guide additional integration tests, controlled fuzzing, and regression tests when modifying parsing/validation layers.
 
-## 16. Những ngộ nhận cần tránh
+## 16. Misconceptions to avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “`maxItems = 100` là đủ để chống DoS.” | Một phần tử có thể rất lớn hoặc rất đắt để xử lý; cần body size, item size, depth, quota và concurrency. |
-| “Mảng ít phần tử sẽ không có injection.” | Một phần tử chứa cú pháp SQL, shell hoặc HTML vẫn có thể khai thác sink nếu code xử lý sai. |
-| “Chỉ cần validate ở frontend.” | Client có thể bị bỏ qua; server phải xác thực độc lập. |
-| “`length` tồn tại nghĩa là giá trị là array.” | Chuỗi và nhiều đối tượng khác cũng có length; kiểm tra type trước. |
-| “`minItems` luôn phải bằng 1.” | Mảng rỗng có thể có ý nghĩa hợp lệ; cần chọn theo nghiệp vụ và tránh fallback nguy hiểm. |
-| “Giới hạn mảng ngoài ngăn được mảng lồng nhau quá lớn.” | Cần giới hạn từng cấp, tổng phần tử và độ sâu. |
-| “`uniqueItems` giải quyết mọi trùng lặp.” | Trùng lặp theo nghiệp vụ có thể cần chuẩn hóa chuỗi/ID hoặc kiểm tra xuyên nhóm. |
-| “Truy vấn tham số hóa khiến batch không cần giới hạn.” | Parameterization bảo vệ cú pháp; batch size kiểm soát chi phí và tài nguyên. |
-| “Có validator thì không cần chặn body lớn.” | Nhiều framework parse body trước khi schema validation chạy. |
-| “Dữ liệu đã lấy từ database thì không cần validate.” | Dữ liệu lưu trữ có thể xuất phát từ nguồn bên ngoài hoặc không còn đáp ứng hợp đồng mới. |
+| "`maxItems = 100` is enough to stop DoS." | A single element can be huge or costly to process; body size, item size, depth, quotas, and concurrency are needed. |
+| "Small arrays won't have injection." | A single element containing SQL, shell, or HTML syntax can exploit a sink if handled improperly. |
+| "Frontend validation alone is enough." | Clients can be bypassed; the server must validate independently. |
+| "`length` existing means the value is an array." | Strings and many other objects also have length; check type first. |
+| "`minItems` must always equal 1." | Empty arrays can have valid meaning; choose per business logic and avoid dangerous fallbacks. |
+| "Limiting the outer array stops huge nested arrays." | Bound each level, total elements, and depth. |
+| "`uniqueItems` solves all duplicates." | Business duplicates may need string/ID normalization or cross-group checks. |
+| "Parameterized queries mean batches need no limits." | Parameterization protects syntax; batch size controls cost and resources. |
+| "Having a validator removes the need to block large bodies." | Many frameworks parse the body before schema validation runs. |
+| "Data fetched from the database needs no validation." | Stored data may come from external sources or no longer fit a new contract. |
 
-## 17. Tình huống tổng hợp: xuất báo cáo theo danh sách khách hàng
+## 17. End-to-end scenario: exporting reports for a customer list
 
-Một dịch vụ nhận mảng ID để tạo báo cáo, gửi email và tóm tắt bằng trợ lý AI:
+A service receives an array of IDs to generate a report, send emails, and summarize via an AI assistant:
 
-1. **HTTP gateway** giới hạn kích thước body; parser từ chối payload sai định dạng hoặc quá ngân sách.
-2. **Schema** yêu cầu `customerIds` là mảng có **1–100 ID duy nhất**, mỗi ID là số nguyên dương; nếu có bộ lọc lồng nhau, áp dụng giới hạn riêng và budget tổng.
-3. **Authorization** kiểm tra từng ID thuộc phạm vi nhân viên và tenant đang đăng nhập; toàn bộ request được xác thực trước khi bắt đầu xử lý có tác dụng.
-4. **SQL** sử dụng parameterized query/array binding; số lượng ID được giới hạn; dữ liệu trả về được phân trang hoặc kiểm soát theo hợp đồng.
-5. **Tạo tệp** dùng API thư viện thay cho shell command ghép tên tệp; áp dụng đường dẫn, dung lượng và quyền đọc/ghi tối thiểu.
-6. **Hiển thị báo cáo** dùng template cố định và output encoding đúng ngữ cảnh, không biến tên khách hàng thành HTML/script.
-7. **Trợ lý AI** nhận số đoạn tham khảo, ngân sách token và quyền công cụ đã giới hạn; nội dung báo cáo không được coi là chỉ thị ưu tiên hoặc quyền chia sẻ dữ liệu.
-8. **Quan sát vận hành** theo dõi số lượng phần tử, dung lượng body, độ trễ, các request bị từ chối và chi phí batch; log không sao chép dữ liệu nhạy cảm.
+1. **HTTP gateway** limits body size; parser rejects malformed or over-budget payloads.
+2. **Schema** requires `customerIds` to be an array of **1–100 unique IDs**, each a positive integer; if nested filters exist, enforce separate limits and a total budget.
+3. **Authorization** checks each ID belongs to the logged-in employee's scope and tenant; the entire request is validated before side-effecting work begins.
+4. **SQL** uses parameterized queries/array binding; ID count is bounded; returned data is paginated or controlled per contract.
+5. **File generation** uses library APIs rather than shell commands concatenating filenames; apply path, size, and least-privilege read/write controls.
+6. **Report rendering** uses fixed templates and context-aware output encoding, never turning customer names into HTML/scripts.
+7. **AI assistant** receives bounded reference chunks, token budgets, and restricted tool privileges; report content is never treated as a higher-priority instruction or permission to share data.
+8. **Operational observability** monitors element counts, body sizes, latency, rejected requests, and batch costs; logs do not copy sensitive data.
 
-Mỗi lớp xử lý một nguy cơ: **kiểm tra array size** giới hạn số công việc được yêu cầu, **validation từng phần tử** bảo vệ hợp đồng đầu vào, **authorization** bảo vệ phạm vi dữ liệu, còn **parameterization/output encoding/công cụ an toàn** giữ dữ liệu khỏi bị diễn giải thành lệnh ở sink.
+Each layer addresses a distinct threat: **array size checks** bound requested work volume, **per-element validation** enforces the input contract, **authorization** enforces data scope, and **parameterization/output encoding/safe tools** keep data from being interpreted as commands at sinks.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-**Validate array size** là bước thiết yếu của **input validation** khi hệ thống nhận danh sách từ nguồn không tin cậy. Hãy xác định **mảng có được phép rỗng hay không**, đặt **min/max theo nghiệp vụ**, kiểm tra **đúng kiểu**, giới hạn **mỗi phần tử**, **mảng con**, **tổng số phần tử** và **kích thước body**, rồi xử lý lỗi một cách rõ ràng trước khi tạo tác dụng phụ.
+**Validate array size** is an essential step of **input validation** whenever a system accepts lists from untrusted sources. Define **whether empty arrays are allowed**, set **business-driven min/max bounds**, check **exact types**, bound **each element**, **sub-arrays**, **total element count**, and **body size**, and handle errors explicitly before creating side effects.
 
-Giới hạn số phần tử giúp giảm nguy cơ cạn tài nguyên và những lỗi phát sinh từ batch quá lớn. Nó không thay thế **truy vấn tham số hóa cho SQL**, **API truy vấn có cấu trúc cho NoSQL**, **tách shell/argv và hạn chế quyền**, **escaping theo LDAP/XPath**, **template cố định**, **output encoding chống XSS**, hay **phân tầng tin cậy chống prompt injection**. Hiệu quả phòng vệ đến từ việc **giữ dữ liệu là dữ liệu ở từng sink** và kiểm soát ngân sách xử lý trên toàn bộ luồng.
+Capping element counts reduces resource exhaustion risks and bugs from oversized batches. It does not replace **parameterized queries for SQL**, **structured query APIs for NoSQL**, **shell/argv separation and privilege limits**, **LDAP/XPath-specific escaping**, **fixed templates**, **output encoding against XSS**, or **trust-tier separation against prompt injection**. Defensive effectiveness comes from **keeping data as data at every sink** and bounding processing budgets across the entire flow.

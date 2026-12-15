@@ -1,156 +1,156 @@
-# Purpose limitation: Giới hạn mục đích xử lý dữ liệu danh tính trong IAM
+# Purpose limitation: Purpose limitation for identity data processing in IAM
 
-> **Chương:** Privacy và identity  
+> **Chapter:** Privacy and identity  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Mục tiêu:** Hiểu cách xác định, công bố, ghi nhận và thực thi mục đích xử lý dữ liệu danh tính trong vòng đời **Joiner–Mover–Leaver (JML)**; áp dụng với xác minh danh tính, IdP/SSO, provisioning qua SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và thu hồi quyền truy cập tồn dư.
+> **Objective:** Understand how to define, disclose, record, and enforce purposes for processing identity data across the **Joiner–Mover–Leaver (JML)** lifecycle; apply across identity proofing, IdP/SSO, SCIM provisioning, RBAC/ABAC, service accounts, auditing, and revoking residual access.
 
-## 1. Purpose limitation là gì?
+## 1. What is purpose limitation?
 
-**Purpose limitation (giới hạn mục đích)** là nguyên tắc dữ liệu cá nhân chỉ được thu thập và xử lý cho những mục đích **cụ thể, rõ ràng, hợp lệ và đã được xác định**, đồng thời việc sử dụng dữ liệu về sau phải phù hợp với các mục đích đó hoặc có căn cứ phù hợp cho mục đích mới theo quy định áp dụng.
+**Purpose limitation** is the principle that personal data is collected and processed only for **specific, explicit, legitimate, and defined** purposes, and subsequent use must remain compatible with those purposes or have an appropriate basis for a new purpose under applicable rules.
 
-Trong IAM, hệ thống có thể biết một nhân viên là ai, đang thuộc đơn vị nào, có những tài khoản nào, đã đăng nhập khi nào và được cấp những quyền gì. Việc **có quyền truy cập kỹ thuật** tới những dữ liệu này không tự động đồng nghĩa với **được phép sử dụng chúng cho mọi mục đích**.
+In IAM, the system may know who an employee is, which unit they belong to, which accounts they hold, when they logged in, and what permissions were granted. Having **technical access** to this data does not automatically mean **permission to use it for every purpose**.
 
-Ví dụ: nhật ký đăng nhập được thu thập để phát hiện truy cập bất thường và điều tra sự cố. Việc dùng chính nhật ký đó để chấm điểm năng suất làm việc của nhân viên là một mục đích khác, cần đánh giá riêng về tính phù hợp, căn cứ xử lý, thông báo, quyền truy cập và quy định liên quan.
+For example, login logs are collected to detect anomalous access and investigate incidents. Using those exact logs to score employee productivity is a different purpose, requiring separate evaluation of appropriateness, processing basis, notice, access rights, and relevant rules.
 
-Purpose limitation trả lời ba câu hỏi:
+Purpose limitation answers three questions:
 
-1. **Tại sao** tổ chức thu thập hoặc xử lý thuộc tính này?
-2. **Ai, ở hệ thống nào** được dùng nó để thực hiện mục đích đã xác định?
-3. **Khi mục đích kết thúc hoặc xuất hiện mục đích mới**, dữ liệu và quyền xử lý phải thay đổi ra sao?
+1. **Why** does the organization collect or process this attribute?
+2. **Who, in which system,** may use it to fulfill the specified purpose?
+3. **When the purpose ends or a new purpose arises,** how must the data and processing permissions change?
 
-Đây là nguyên tắc về *sử dụng dữ liệu đúng việc*, không chỉ về giữ ít dữ liệu.
+This is a principle about *using data for the right work*, not merely holding less data.
 
-### 1.1. Phân biệt với các nguyên tắc gần nhau
+### 1.1. Distinguishing closely related principles
 
-| Nguyên tắc | Câu hỏi trọng tâm | Ví dụ trong IAM |
+| Principle | Core question | Example in IAM |
 |---|---|---|
-| **Purpose limitation** | Dữ liệu được xử lý nhằm mục đích cụ thể nào? | Log MFA dùng để phát hiện rủi ro đăng nhập đã được xác định |
-| **Data minimization** | Cần những trường nào, mức chi tiết nào cho mục đích đó? | Chỉ gửi `proofingStatus` thay cho ảnh giấy tờ khi đủ |
-| **Storage limitation** | Cần giữ dữ liệu trong bao lâu cho mục đích đó? | Gỡ bản sao profile tại ứng dụng khi hết nhu cầu |
-| **Access control / least privilege** | Ai có thể truy cập dữ liệu hay thực hiện hành động? | Helpdesk chỉ thấy trạng thái account, không xem hồ sơ proofing |
-| **Transparency** | Chủ thể được cung cấp thông tin phù hợp về hoạt động xử lý? | Thông báo mục đích dùng dữ liệu truy cập và bên nhận |
-| **Accuracy** | Dữ liệu có đúng và được cập nhật theo mục đích? | Thay `orgUnitId` khi nhân viên chuyển bộ phận |
-| **Accountability** | Có giải thích và chứng minh được quyết định xử lý? | Lưu chủ sở hữu mục đích, quyết định phát hành và phiên bản policy |
+| **Purpose limitation** | For which specific purpose is data processed? | MFA logs used to detect defined login risks |
+| **Data minimization** | Which fields and granularity are needed for that purpose? | Sending `proofingStatus` instead of document images when sufficient |
+| **Storage limitation** | How long must data be kept for that purpose? | Removing profile copies at an app when the need ends |
+| **Access control / least privilege** | Who can access data or perform actions? | Helpdesk sees account status only, not proofing dossiers |
+| **Transparency** | Are subjects given appropriate information about processing activities? | Disclosing purposes of access data use and recipients |
+| **Accuracy** | Is data accurate and kept up to date for the purpose? | Updating `orgUnitId` when an employee changes departments |
+| **Accountability** | Can processing decisions be explained and proven? | Storing purpose owner, release decision, and policy version |
 
-Các nguyên tắc bổ trợ nhau. Việc gửi chỉ ba trường tới SaaS vẫn có thể vi phạm giới hạn mục đích nếu SaaS đem ba trường ấy phân tích hành vi ngoài mục đích đã thỏa thuận. Ngược lại, một mục đích hợp lệ không cho phép thu thập tùy ý tất cả thuộc tính có sẵn.
+These principles reinforce one another. Sending only three fields to a SaaS tool can still violate purpose limitation if the SaaS performs behavioral profiling outside the agreed purpose. Conversely, a valid purpose does not authorize collecting every available attribute indiscriminately.
 
-## 2. Vì sao purpose limitation đặc biệt quan trọng trong identity lifecycle?
+## 2. Why is purpose limitation critical in the identity lifecycle?
 
-IAM thường được tích hợp với **HRIS**, hệ thống quản lý đối tác, **Identity Provider (IdP)**, **Single Sign-On (SSO)**, **SCIM provisioning**, hệ thống quản lý quyền, ticket, log và kho phân tích. Những hệ thống này có mục đích khác nhau nhưng cùng chạm tới một danh tính.
+IAM commonly integrates with **HRIS**, partner management systems, **Identity Providers (IdP)**, **Single Sign-On (SSO)**, **SCIM provisioning**, entitlement management systems, tickets, logs, and analytics stores. These systems serve different purposes yet touch the same identity.
 
-Một dữ liệu có thể đi qua chuỗi:
+Data may traverse this chain:
 
 ```mermaid
 flowchart LR
-    HR["HRIS: trạng thái nhân sự"] --> IAM["IAM lifecycle: JML và quyền"]
-    IAM --> IDP["IdP: xác thực và trạng thái"]
-    IAM --> SCIM["SCIM: cấp / thu hồi tài khoản"]
-    IAM --> PDP["PDP: quyết định RBAC/ABAC"]
-    IDP --> APP["Ứng dụng qua SSO"]
+    HR["HRIS: employment status"] --> IAM["IAM lifecycle: JML and entitlements"]
+    IAM --> IDP["IdP: authentication and status"]
+    IAM --> SCIM["SCIM: account provisioning / revocation"]
+    IAM --> PDP["PDP: RBAC/ABAC decisions"]
+    IDP --> APP["Applications via SSO"]
     SCIM --> APP
     PDP --> APP
-    IAM --> AUD["Audit: chứng cứ vòng đời"]
-    IDP --> SEC["Security monitoring: điều tra đăng nhập"]
-    AUD -. "Mục đích mới phải đánh giá" .-> ANALYTICS["Phân tích nhân sự / năng suất"]
+    IAM --> AUD["Audit: lifecycle evidence"]
+    IDP --> SEC["Security monitoring: login investigation"]
+    AUD -. "New purpose requires assessment" .-> ANALYTICS["HR / productivity analytics"]
 ```
 
-Các đường đi liền biểu diễn mục đích vận hành đã được xác định trong ví dụ. Đường nét đứt minh họa **yêu cầu tái sử dụng dữ liệu cần đánh giá riêng**, không phải luồng được tự động phê duyệt.
+Solid paths represent operational purposes already defined in the example. The dashed line illustrates **a data reuse request requiring separate evaluation**, not an automatically approved flow.
 
-Nếu không gắn mục đích vào từng luồng, tổ chức dễ gặp:
+Without binding purposes to each flow, organizations easily encounter:
 
-- **Function creep:** dữ liệu dần bị dùng cho nhiều việc khác với mục đích thu thập ban đầu.
-- **Secondary use không được kiểm soát:** log bảo mật biến thành báo cáo đánh giá cá nhân.
-- **Over-sharing:** app quản lý công việc nhận hồ sơ nhân sự đầy đủ chỉ vì connector sẵn có.
-- **Purpose drift:** thay đổi chức năng sản phẩm nhưng không cập nhật lý do dùng claim hoặc retention.
-- **Quyền truy cập tồn dư:** sau Mover/Leaver, dữ liệu và quyền cũ vẫn còn dù mục đích cấp quyền đã hết.
-- **Thiếu khả năng giải thích:** không biết ứng dụng nào nhận thuộc tính, vì sao và đến khi nào.
+- **Function creep:** data gradually becomes used for many tasks beyond the original collection purpose.
+- **Uncontrolled secondary use:** security logs turn into individual performance evaluation reports.
+- **Over-sharing:** a task management app receives full HR profiles merely because the connector supports it.
+- **Purpose drift:** product features change without updating claim usage rationales or retention.
+- **Residual access:** post-Mover/Leaver, old data and permissions linger even though the authorization purpose ended.
+- **Lack of explainability:** inability to tell which apps received which attributes, why, and until when.
 
-## 3. Mục đích phải đủ cụ thể để kiểm soát được
+## 3. Purposes must be specific enough to control
 
-Các nhãn như “cải thiện dịch vụ”, “vận hành hệ thống”, “phục vụ nghiệp vụ”, “bảo đảm an ninh” có thể quá rộng nếu không mô tả hành động và phạm vi cụ thể. Trong một hệ thống IAM, có thể dùng **purpose catalog** để chuẩn hóa những mục đích có thể kiểm soát.
+Labels like "improve service," "system operations," "business operations," or "ensure security" can be too vague unless concrete actions and scope are described. An IAM system can use a **purpose catalog** to standardize controllable purposes.
 
-| Purpose code minh họa | Mục đích được mô tả rõ | Hoạt động thuộc phạm vi |
+| Illustrative purpose code | Clearly described purpose | In-scope activities |
 |---|---|---|
-| `identity-proofing` | Kiểm tra danh tính để kích hoạt account theo mức bảo đảm | Nhận kết quả xác minh, đánh giá điều kiện cấp account |
-| `account-provisioning` | Tạo/cập nhật tài khoản khi có quan hệ hợp lệ với tổ chức | Gửi thuộc tính và nhóm tối thiểu qua SCIM |
-| `authentication` | Xác thực, quản lý phiên và khôi phục quyền kiểm soát account | Xử lý passkey, MFA, session |
-| `access-authorization` | Quyết định và thực thi quyền truy cập tài nguyên | Đánh giá RBAC/ABAC, điều kiện thiết bị và trạng thái |
-| `access-review` | Rà soát quyền và phê duyệt ngoại lệ theo trách nhiệm | Hiển thị owner, entitlement và căn cứ cần thiết |
-| `account-deprovisioning` | Thu hồi tài khoản, quyền, phiên và credential khi hết hiệu lực | Chặn đăng nhập, SCIM disable, rà soát đường truy cập |
-| `security-monitoring` | Phát hiện, phân tích và ứng phó truy cập bất thường | Xử lý dấu hiệu rủi ro, thời điểm, nguồn truy cập |
-| `audit-evidence` | Chứng minh quyết định và kết quả cấp/thu hồi quyền | Lưu sự kiện, policy version, trạng thái xác nhận |
+| `identity-proofing` | Verify identity to activate an account at an assurance level | Receive verification result, evaluate account eligibility |
+| `account-provisioning` | Create/update accounts while a valid organizational relationship exists | Send minimal attributes and groups via SCIM |
+| `authentication` | Authenticate, manage sessions, and recover account control | Process passkeys, MFA, sessions |
+| `access-authorization` | Decide and enforce resource access permissions | Evaluate RBAC/ABAC, device posture, and status |
+| `access-review` | Review access rights and approve exceptions per accountability | Display owner, entitlements, and necessary justification |
+| `account-deprovisioning` | Revoke accounts, privileges, sessions, and credentials upon expiration | Block login, SCIM disable, check access paths |
+| `security-monitoring` | Detect, analyze, and respond to anomalous access | Process risk signals, timestamps, access origins |
+| `audit-evidence` | Prove access grant/revocation decisions and enforcement outcomes | Store events, policy versions, confirmation states |
 
-Danh sách trên chỉ là **mã ví dụ để thiết kế nội bộ**. Mỗi mục đích vẫn cần owner, nhóm dữ liệu, bên nhận, cơ sở xử lý phù hợp, thời hạn, mức bảo vệ và cách đáp ứng quyền của chủ thể.
+The list above contains **example codes for internal design**. Each purpose still requires an owner, data categories, recipients, an appropriate processing basis, timeframe, protection level, and a way to honor subject rights.
 
-### 3.1. Mô tả mục đích theo hành động, không theo tên bộ phận
+### 3.1. Describe purpose by action, not department name
 
-“Bộ phận IT được dùng dữ liệu nhân sự” chưa nói dữ liệu dùng để làm gì.
+"IT may use HR data" does not specify what the data is used for.
 
-Mô tả rõ hơn:
+Clearer description:
 
-> “Dịch vụ IAM sử dụng `personId`, `employmentState`, `effectiveAt` và `orgUnitId` do HRIS phát hành để tạo tài khoản, tính quyền cơ sở và thu hồi quyền truy cập trong vòng đời quan hệ làm việc.”
+> "The IAM service uses `personId`, `employmentState`, `effectiveAt`, and `orgUnitId` issued by the HRIS to create accounts, compute baseline privileges, and revoke access throughout the working relationship lifecycle."
 
-Mô tả này cho phép kiểm tra được **dữ liệu nào**, **nguồn nào**, **hoạt động nào**, **khi nào**, **ai chịu trách nhiệm**.
+This description enables checking **which data**, **which source**, **which operations**, **when**, and **who is accountable**.
 
-### 3.2. Mục đích và căn cứ xử lý là hai vấn đề khác nhau
+### 3.2. Purpose and lawful basis are separate questions
 
-Một mục đích cụ thể không tự tạo ra **căn cứ pháp lý** để xử lý dữ liệu. Tổ chức phải đánh giá cơ sở xử lý và nghĩa vụ áp dụng tùy loại dữ liệu, quan hệ giữa các bên, hợp đồng và khu vực pháp lý. “Consent” (sự đồng ý) **không phải** cơ sở mặc định hoặc luôn thích hợp cho mọi xử lý trong quan hệ lao động. Ngược lại, việc tổ chức có lợi ích bảo mật cũng không cho phép suy ra mọi hoạt động giám sát đều hợp lệ.
+A specific purpose does not by itself create a **legal basis** for processing data. Organizations must assess processing bases and applicable obligations depending on data types, relationships between parties, contracts, and jurisdictions. "Consent" is **not** the default or always appropriate basis for every processing activity in an employment relationship. Conversely, having a security interest does not make every monitoring activity valid.
 
-Nội dung này là hướng dẫn thiết kế hệ thống, không thay thế đánh giá pháp lý theo từng khu vực. Khi mở rộng mục đích hoặc xử lý dữ liệu nhạy cảm, cần người phụ trách privacy/pháp chế xem xét theo chính sách tổ chức.
+This content is system-design guidance and does not replace jurisdiction-specific legal review. When expanding purposes or processing sensitive data, involve privacy/legal owners per organizational policy.
 
-## 4. Vòng đời của một purpose
+## 4. Lifecycle of a purpose
 
-Giống như account có Joiner–Mover–Leaver, một mục đích xử lý cũng cần được quản lý khi bắt đầu, thay đổi và kết thúc.
+Just as accounts follow Joiner–Mover–Leaver, a processing purpose must be managed at inception, change, and retirement.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Proposed: Có nhu cầu nghiệp vụ
-    Proposed --> Approved: Đánh giá mục đích, dữ liệu, căn cứ, owner
-    Proposed --> Rejected: Không chứng minh được nhu cầu
-    Approved --> Active: Cấu hình policy và release
-    Active --> UnderReview: Thay đổi tính năng / ứng dụng / luật / rủi ro
-    UnderReview --> Active: Tái phê duyệt hoặc điều chỉnh
-    UnderReview --> Suspended: Rủi ro hoặc thiếu căn cứ
-    Active --> Retired: Mục đích đã kết thúc
-    Suspended --> Retired: Ngừng xử lý
-    Retired --> [*]: Xóa/hạn chế/lưu chứng cứ theo chính sách
+    [*] --> Proposed: Business need arises
+    Proposed --> Approved: Review purpose, data, basis, owner
+    Proposed --> Rejected: Need unjustified
+    Approved --> Active: Configure policies and releases
+    Active --> UnderReview: Feature / app / law / risk change
+    UnderReview --> Active: Re-approved or adjusted
+    UnderReview --> Suspended: Risk or missing basis
+    Active --> Retired: Purpose ended
+    Suspended --> Retired: Processing stopped
+    Retired --> [*]: Delete/restrict/retain evidence per policy
     Rejected --> [*]
 ```
 
-Các thay đổi nên kích hoạt đánh giá lại:
+Changes that should trigger re-evaluation:
 
-1. Thêm consumer hoặc bên nhận thứ ba.
-2. Bổ sung field, claim, nhóm quyền hoặc độ chi tiết mới.
-3. Đổi tính năng, mô hình xử lý hoặc đưa dữ liệu vào phân tích/AI.
-4. Tăng thời hạn lưu, truy cập hoặc phạm vi tenant.
-5. Dùng dữ liệu để đánh giá con người thay vì chỉ vận hành tài khoản.
-6. Chuyển dữ liệu qua biên giới hoặc tới bên xử lý mới khi có nghĩa vụ liên quan.
-7. Mục đích ban đầu không còn vì ứng dụng bị hủy hoặc workflow thay thế.
+1. Adding consumers or third-party recipients.
+2. Adding new fields, claims, permission groups, or finer granularity.
+3. Changing features, processing models, or feeding data into analytics/AI.
+4. Extending retention, access levels, or tenant scope.
+5. Using data to evaluate individuals instead of merely operating accounts.
+6. Transferring data cross-border or to new processors when corresponding obligations apply.
+7. Original purpose ends because the app is retired or the workflow is replaced.
 
-Không nên để một purpose code đã được tạo trở thành **giấy phép vĩnh viễn** cho mọi hoạt động sau này.
+A created purpose code must never become a **permanent license** for all future activities.
 
-## 5. Gắn mục đích vào một attribute contract
+## 5. Binding purpose to an attribute contract
 
-Thay vì chỉ ghi “field này có được chia sẻ không?”, nên ghi “field này được chia sẻ **cho mục đích nào, tới consumer nào và trong điều kiện nào**?”.
+Rather than merely recording "is this field shared?", record "this field is shared **for which purpose, to which consumer, and under what conditions**?"
 
-| Thuộc tính | Nguồn có thẩm quyền | Purpose hợp lệ theo ví dụ | Consumer | Giới hạn |
+| Attribute | Authoritative source | Valid example purposes | Consumers | Constraints |
 |---|---|---|---|---|
-| `personId` | IAM identity registry | `account-provisioning`, `account-deprovisioning`, `audit-evidence` | Provisioning worker, audit linkage | Opaque ID; scope theo tổ chức và tenant |
-| `employmentState` | HRIS | `account-provisioning`, `access-authorization`, `account-deprovisioning` | IAM/PDP | Không mặc định gửi lý do nghỉ việc |
-| `orgUnitId` | HRIS | `access-authorization` | IAM/PDP hoặc app cần phạm vi đơn vị | Chỉ phiên bản có hiệu lực, không gửi nguyên HRIS |
-| `managerId` | HRIS | `access-review` | Workflow phê duyệt | Không phát hành tới toàn bộ SaaS |
-| `proofingStatus` | Identity proofing provider | `identity-proofing` | IAM/IdP cần kết quả | Không kèm ảnh giấy tờ nếu không cần |
-| `authenticatorMetadata` | IdP | `authentication`, `security-monitoring` | IdP, security service | Không tiết lộ seed/recovery secret |
-| `loginEvent` | IdP | `security-monitoring`, `audit-evidence` | SOC, audit service được phép | Mục đích giám sát nhân sự cần đánh giá riêng |
-| `targetAccountId` | Ứng dụng đích | `account-deprovisioning`, `audit-evidence` | IAM/reconciliation | Chỉ người và service có nhiệm vụ liên quan |
+| `personId` | IAM identity registry | `account-provisioning`, `account-deprovisioning`, `audit-evidence` | Provisioning workers, audit linkage | Opaque ID; organization- and tenant-scoped |
+| `employmentState` | HRIS | `account-provisioning`, `access-authorization`, `account-deprovisioning` | IAM/PDP | Do not send termination reason by default |
+| `orgUnitId` | HRIS | `access-authorization` | IAM/PDP or apps needing unit scope | Effective version only; do not send raw HRIS record |
+| `managerId` | HRIS | `access-review` | Approval workflows | Do not release to all SaaS apps |
+| `proofingStatus` | Identity proofing provider | `identity-proofing` | IAM/IdP needing result | Exclude document images unless needed |
+| `authenticatorMetadata` | IdP | `authentication`, `security-monitoring` | IdP, security services | Never expose seeds/recovery secrets |
+| `loginEvent` | IdP | `security-monitoring`, `audit-evidence` | SOC, authorized audit services | Workforce monitoring requires separate assessment |
+| `targetAccountId` | Target application | `account-deprovisioning`, `audit-evidence` | IAM/reconciliation | Restricted to authorized personnel and services |
 
-Một field có thể phục vụ **nhiều mục đích đã được xác định**, nhưng không được dùng cho bất kỳ mục đích nào chỉ vì đã tồn tại trong hệ thống.
+A field may serve **multiple defined purposes**, yet cannot be used for arbitrary purposes simply because it already exists in the system.
 
-### 5.1. Purpose record tối thiểu
+### 5.1. Minimal purpose record
 
 ```yaml
 purposeId: account-deprovisioning
-description: "Thu hồi account và quyền khi quan hệ danh tính hết hiệu lực"
+description: "Revoke accounts and permissions when identity relationship expires"
 ownerTeam: iam-platform
 subjectTypes:
   - employee
@@ -177,22 +177,22 @@ reviewTriggers:
   - lifecycle-policy-change
 ```
 
-Đây là định dạng **YAML minh họa**, không phải đặc tả của SCIM, OIDC hay một luật bảo vệ dữ liệu cụ thể. Trong triển khai thực tế phải liên kết thêm phiên bản, chủ sở hữu, căn cứ xử lý, phân loại dữ liệu, thời hạn lưu, quy trình phê duyệt và kiểm thử.
+This is an **illustrative YAML format**, not a specification of SCIM, OIDC, or any particular data protection law. Actual implementations must link versions, owners, processing bases, data classification, retention limits, approval workflows, and tests.
 
-## 6. Joiner: mục đích xác minh khác mục đích tạo tài khoản
+## 6. Joiner: proofing purpose differs from account creation purpose
 
-Khi một người gia nhập tổ chức, IAM thường phải xác nhận danh tính, tạo hồ sơ IdP, đăng ký MFA và cấp quyền cơ sở. Những công việc này **liên quan nhưng không có cùng mục đích dữ liệu**.
+When someone joins an organization, IAM typically verifies identity, creates an IdP profile, enrolls MFA, and grants baseline rights. These tasks are **related but do not share the same data purpose**.
 
 ### 6.1. Identity proofing
 
-Nếu quy trình cần kiểm tra giấy tờ hoặc so khớp chân dung, purpose `identity-proofing` phải nêu rõ:
+If a workflow requires checking documents or portrait matching, the `identity-proofing` purpose must specify:
 
-- Mức bảo đảm danh tính cần đạt cho loại tài khoản.
-- Loại bằng chứng cần, đơn vị thực hiện, thời hạn lưu và quyền truy cập.
-- Dịch vụ nào được nhận kết quả xác minh.
-- Khi nào không còn cần bằng chứng thô và cách xử lý bản sao.
+- Identity assurance level required for the account type.
+- Required evidence types, executing party, retention period, and access rights.
+- Which services may receive verification results.
+- When raw evidence is no longer needed and how copies are handled.
 
-IAM thông thường có thể nhận một khẳng định:
+IAM can normally receive an assertion:
 
 ```json
 {
@@ -204,107 +204,107 @@ IAM thông thường có thể nhận một khẳng định:
 }
 ```
 
-Không có lý do tự động chuyển ảnh giấy tờ sang Jira, hệ thống quản lý kho mã nguồn hoặc ứng dụng đặt lịch. `evidenceReference` chỉ nên có thể tra cứu bởi những hệ thống được phép.
+There is no reason to automatically push document photos into Jira, source repository systems, or scheduling apps. `evidenceReference` should be resolvable only by authorized systems.
 
-### 6.2. Tạo tài khoản và cấp quyền cơ sở
+### 6.2. Account creation and baseline access
 
-Với `account-provisioning`, IAM cần danh tính ổn định, trạng thái, ngày bắt đầu, thông tin đăng nhập thích hợp và vai trò/nhóm cần thiết. Việc thu thập các trường này phục vụ **tạo tài khoản và cấp đúng quyền**, không tự tạo quyền dùng dữ liệu để lập hồ sơ năng suất, bán hàng hay tiếp thị.
+For `account-provisioning`, IAM needs a stable identity, status, start date, appropriate login details, and required roles/groups. Collecting these fields serves **account creation and granting proper access**, and does not confer authority to use the data for productivity profiling, sales, or marketing.
 
-Ví dụ: `orgUnitId=engineering` được dùng để gán `engineering-reader`. Một ứng dụng chỉ hiểu entitlement có thể nhận tên nhóm thay cho phòng ban thực tế.
+For example, `orgUnitId=engineering` is used to assign `engineering-reader`. An app that understands only entitlements can receive the group name instead of the actual department.
 
-### 6.3. Thuộc tính phục vụ hỗ trợ có mục đích riêng
+### 6.3. Support attributes have a distinct purpose
 
-Helpdesk có thể cần biết “tài khoản đã kích hoạt chưa?” hoặc “yêu cầu onboarding thuộc người quản lý nào?”. Điều đó không yêu cầu helpdesk được xem toàn bộ giấy tờ proofing hay dữ liệu nhân sự. Hệ thống hỗ trợ nên nhận kết quả kiểm tra, trạng thái và người có trách nhiệm ở mức đủ cho yêu cầu.
+Helpdesk may need to know "is the account activated yet?" or "which manager owns this onboarding request?" That does not require helpdesk to view full proofing documents or HR dossiers. Support tools should receive check outcomes, status, and responsible contacts at a level sufficient for the ticket.
 
-## 7. Mover: mục đích cấp quyền cũ có thể đã kết thúc
+## 7. Mover: old access-granting purposes may have ended
 
-Khi người dùng đổi vị trí hoặc phòng ban, tổ chức cần đánh giá lại quyền truy cập và luồng dữ liệu gắn với vai trò cũ.
+When a user changes role or department, the organization must re-evaluate access rights and data flows tied to the old role.
 
-Giả sử Linh chuyển từ đội Support sang đội Finance:
+Suppose Linh transfers from Support to Finance:
 
-| Dữ liệu hoặc quyền | Trước Mover | Sau Mover |
+| Data or access | Before Mover | After Mover |
 |---|---|---|
-| `orgUnitId` | `support` | `finance` từ ngày hiệu lực |
-| Nhóm truy cập Support | Dùng để xử lý ticket | Thu hồi khi không còn mục đích |
-| Nhóm `finance-reader` | Không có | Cấp nếu chính sách/phê duyệt cho phép |
-| Dữ liệu khách hàng trong queue Support | Có thể truy cập phục vụ ticket | Ngừng truy cập, xử lý dữ liệu tải xuống/cached theo chính sách |
-| Audit quyền cũ | Lưu có kiểm soát để chứng minh quyết định | Không sử dụng như quyền hiện tại |
+| `orgUnitId` | `support` | `finance` from effective date |
+| Support access group | Used to handle tickets | Revoked when purpose ends |
+| `finance-reader` group | Absent | Granted if policy/approval permits |
+| Customer data in Support queues | Accessible for resolving tickets | Stop access; handle downloaded/cached data per policy |
+| Historical access audit | Stored under control to prove decisions | Never used as current entitlement |
 
-Purpose limitation yêu cầu xem **tại sao quyền và dữ liệu còn cần**, không chỉ xem role mới là gì. Khi mục đích “xử lý ticket Support” không còn, việc giữ quyền đọc kho ticket vì “phục vụ công việc chung” phải được đánh giá lại.
+Purpose limitation requires asking **why access and data remain needed**, not just what the new role is. Once the "resolve Support tickets" purpose ends, keeping read access to the ticket store for "general work convenience" must be re-evaluated.
 
-Một quy trình Mover:
+A Mover workflow:
 
-1. Nhận sự kiện nguồn có `personId`, thay đổi role/đơn vị và `effectiveAt`.
-2. Tính quyền hiện tại và quyền kỳ vọng từ RBAC/ABAC.
-3. Thu hồi entitlement, nhóm, session hoặc bản sao thuộc tính gắn với vai trò cũ khi không còn cần.
-4. Cấp quyền mới theo policy và approval, lưu lý do cấp quyền mới.
-5. Đối soát tài khoản đích, phát hiện quyền được cấp trực tiếp ngoài hệ thống IAM.
-6. Giới hạn ngoại lệ bàn giao bằng phạm vi, người phê duyệt và ngày hết hiệu lực.
+1. Receive source event containing `personId`, role/unit change, and `effectiveAt`.
+2. Compute current and expected access via RBAC/ABAC.
+3. Revoke entitlements, groups, sessions, or attribute copies tied to the old role when no longer needed.
+4. Grant new permissions per policy and approval, recording the grant rationale.
+5. Reconcile target accounts and detect permissions granted directly outside IAM.
+6. Bound handover exceptions with scope, approver, and expiration date.
 
-### 7.1. Thời gian bàn giao không có nghĩa giữ quyền vô hạn
+### 7.1. A handover period does not mean indefinite access
 
-Trong thời gian bàn giao, người dùng có thể cần đọc một số ticket Support cũ. Mục đích đó phải cụ thể: **đọc những ticket được phân công để hoàn thành bàn giao đến ngày xác định**. Quyền ngoại lệ cần có expiration và owner; không cấp lại toàn bộ vai trò Support vô thời hạn.
+During a handover, a user may need to read specific old Support tickets. That purpose must be concrete: **reading assigned tickets to complete handover until a specified date**. Exception rights require an expiration and owner; do not leave the entire Support role granted indefinitely.
 
-### 7.2. Dữ liệu quá khứ có thể giữ để kiểm toán, không để cấp quyền hiện tại
+### 7.2. Past data may be kept for audit, not for current authorization
 
-Lịch sử “Linh từng thuộc Support và đã phê duyệt ticket X” có thể cần cho audit. Nhưng policy engine quyết định truy cập **hiện tại** phải dùng trạng thái mới nhất có hiệu lực. Không để một bản snapshot lịch sử âm thầm trở thành nguồn thuộc tính hiện hành.
+History showing "Linh belonged to Support and approved ticket X" may be needed for auditing. Yet the policy engine deciding **current** access must use the latest effective state. Never let a historical snapshot silently become a live attribute source.
 
-## 8. Leaver: thu hồi mục đích truy cập và quản lý dữ liệu còn lại
+## 8. Leaver: revoking access purposes and managing remaining data
 
-Khi nhân viên hoặc đối tác rời tổ chức, mục đích cho phép họ làm việc trên hệ thống kết thúc. IAM phải xử lý:
+When an employee or partner departs, the purpose authorizing them to work on systems ends. IAM must execute:
 
-- Vô hiệu hóa đăng nhập IdP, revoke session/refresh token theo khả năng từng hệ thống.
-- Ngừng hoặc hủy tài khoản ứng dụng qua SCIM, API hoặc runbook thủ công.
-- Thu hồi nhóm RBAC, điều kiện ABAC, VPN, SSH key, local account và API credential cá nhân.
-- Xác minh kết quả ở từng ứng dụng bằng reconciliation, tránh quyền truy cập tồn dư.
-- Giải quyết ownership của dữ liệu, ticket, repository và service identity có phụ thuộc.
+- Disable IdP login and revoke sessions/refresh tokens per each system's capabilities.
+- Disable or delete application accounts via SCIM, APIs, or manual runbooks.
+- Revoke RBAC groups, ABAC conditions, VPN, SSH keys, local accounts, and personal API credentials.
+- Verify outcomes across each app via reconciliation to avoid residual access.
+- Resolve ownership of data, tickets, repositories, and dependent service identities.
 
-Tuy nhiên, **mục đích ngừng cho truy cập** khác với **mục đích giữ chứng cứ**. Có thể cần lưu `personId`, mapping account, quyết định phê duyệt, thời điểm deactivate và kết quả xác nhận để đáp ứng kiểm toán hoặc nghĩa vụ phù hợp. Không vì yêu cầu giữ chứng cứ mà cho phép tái sử dụng toàn bộ lịch sử nhân sự cho mục đích khác.
+However, **the purpose of stopping access** differs from **the purpose of retaining evidence**. Retaining `personId`, account mappings, approval decisions, deactivation timestamps, and confirmation results may be needed to satisfy audits or appropriate obligations. Evidence-retention requirements never authorize reusing the entire HR history for unrelated purposes.
 
-### 8.1. Không gửi lý do thôi việc chi tiết tới mọi đích
+### 8.1. Do not send detailed departure reasons to every target
 
-Để vô hiệu hóa account, SCIM connector thường chỉ cần **account ID** và trạng thái `active=false`. Thông tin thuộc hồ sơ nhân sự như lý do kỷ luật, thông tin y tế hoặc nội dung tranh chấp không nên tự động được sao chép vào ticket IT, webhook hoặc ứng dụng SaaS.
+To deactivate an account, a SCIM connector typically needs only the **account ID** and `active=false`. HR dossier items such as disciplinary grounds, medical info, or dispute details should not automatically copy into IT tickets, webhooks, or SaaS apps.
 
-Nếu có ca xử lý khẩn cấp, hệ thống có thể nhận một nhãn tác nghiệp như `deprovisionPriority=urgent`, kèm phê duyệt và scope phù hợp, thay vì nội dung nhạy cảm chi tiết.
+For urgent handling cases, systems can receive an operational label such as `deprovisionPriority=urgent`, paired with appropriate approval and scope, rather than detailed sensitive content.
 
-### 8.2. Khi người cũ quay lại
+### 8.2. When a former member returns
 
-Tái tuyển dụng cần xác minh identity, quan hệ mới và quyền mới. Việc có account mapping hoặc dữ liệu lịch sử không tự cho phép **khôi phục mọi quyền, nhóm và quyền đọc dữ liệu cũ**. Purpose `account-provisioning` của lần mới cần được tính lại theo bối cảnh mới.
+Rehiring requires verifying identity, the new relationship, and new entitlements. Having account mappings or historical data does not automatically authorize **restoring all old rights, groups, and past data access**. The new `account-provisioning` purpose must be evaluated from the new context.
 
-## 9. IdP/SSO: mục đích phát hành claim phải theo từng ứng dụng
+## 9. IdP/SSO: claim-release purposes must be per application
 
-IdP có thể giữ tên, email, role, trạng thái MFA, thông tin tổ chức và nhiều field khác. Một relying party chỉ được nhận những claim thực sự cần cho hoạt động đã xác định.
+The IdP may hold name, email, roles, MFA status, organizational details, and many other fields. A relying party should receive only the claims genuinely needed for its defined operation.
 
-### 9.1. Ví dụ mapping mục đích theo client
+### 9.1. Example purpose mapping per client
 
-| Relying party | Mục đích | Claim có thể cần | Thường không nên phát hành |
+| Relying party | Purpose | Potentially needed claims | Typically should not release |
 |---|---|---|---|
-| Portal tài liệu | Xác thực và phân quyền đọc | `iss`, `sub`, thông tin giao thức bắt buộc, role có scope | Bản sao giấy tờ, lý do nghỉ việc |
-| Ứng dụng nhắc lịch | Xác thực và gửi thông báo | Subject, email công việc khi thực sự cần | Quyền quản trị, dữ liệu proofing |
-| Công cụ support | Xác thực và điều phối ticket | Subject, nhóm Support được duyệt | Tất cả nhóm nhạy cảm ngoài phạm vi |
-| Công cụ rà soát quyền | Xác thực người phê duyệt | Subject, vai trò reviewer, assignment | Recovery secret, dữ liệu HR không liên quan |
+| Document portal | Auth and read authorization | `iss`, `sub`, required protocol fields, scoped role | Document copies, termination reason |
+| Reminder app | Auth and sending notifications | Subject, work email if truly needed | Admin privileges, proofing data |
+| Support tool | Auth and ticket routing | Subject, approved Support groups | Sensitive groups outside scope |
+| Access review tool | Authenticate reviewers | Subject, reviewer role, assignments | Recovery secrets, unrelated HR data |
 
-Trong **OpenID Connect (OIDC)**, các scope như `profile`, `email`, `phone` và `address` liên quan các nhóm claim khác nhau; việc phát hành cụ thể còn phụ thuộc IdP và chính sách. Không yêu cầu scope `profile` chỉ vì client có thể sử dụng tên hiển thị.
+In **OpenID Connect (OIDC)**, scopes like `profile`, `email`, `phone`, and `address` correspond to different claim groups; exact release also depends on the IdP and policy. Do not request the `profile` scope merely because the client can display a name.
 
-ID token phải giữ các claim giao thức bắt buộc như `iss`, `sub`, `aud`, `exp` và `iat`; mục tiêu không phải xóa dữ liệu cần để xác minh token. Chữ ký JWT bảo vệ tính toàn vẹn và xác thực nguồn, **không che giấu payload** khỏi bên nắm token. Token phải có audience phù hợp và tránh bị gửi nhầm sang ứng dụng khác.
+ID tokens must retain mandatory protocol claims such as `iss`, `sub`, `aud`, `exp`, and `iat`; the objective is not stripping data required to validate the token. JWT signatures protect integrity and source authenticity, **they do not conceal the payload** from holders of the token. Tokens must carry an appropriate audience and avoid being forwarded mistakenly to other applications.
 
-### 9.2. Subject theo ứng dụng
+### 9.2. Application-scoped subjects
 
-Nếu IdP hỗ trợ **pairwise subject identifier**, các ứng dụng thuộc sector khác nhau có thể có `sub` khác nhau, giảm khả năng liên kết chéo khi không có mục đích chính đáng. IAM vẫn giữ ánh xạ nội bộ được bảo vệ để đối soát và thu hồi account trong JML.
+If the IdP supports **pairwise subject identifiers**, applications in different sectors can receive distinct `sub` values, reducing cross-linking when there is no valid purpose. IAM still holds a protected internal mapping to reconcile and revoke accounts during JML.
 
-Email và tên hiển thị là thuộc tính hữu ích nhưng có thể thay đổi; không dùng chúng như khóa liên kết bất biến khi có subject ID phù hợp.
+Email and display name are useful attributes yet mutable; do not use them as immutable linking keys when an appropriate subject ID exists.
 
-### 9.3. SAML và token claim cũng có purpose
+### 9.3. SAML and token claims also have purposes
 
-Một SAML assertion được ký không đồng nghĩa mọi thuộc tính trong assertion đều bí mật. Cần giới hạn attribute statement theo service provider, chính sách liên kết danh tính và mục đích được phép, tránh gửi toàn bộ user directory.
+A signed SAML assertion does not mean attributes inside the assertion are confidential. Restrict attribute statements per service provider, identity-linking policy, and authorized purpose, avoiding dumping the entire user directory.
 
-SSO giải quyết liên kết xác thực; không thay thế provisioning và deprovisioning. Một ứng dụng còn phiên cục bộ sau khi IdP chặn đăng nhập có thể tiếp tục truy cập, nên purpose `account-deprovisioning` cần bao quát cả đường truy cập đó.
+SSO solves federated authentication; it does not replace provisioning and deprovisioning. An app retaining local sessions after the IdP blocks login may allow continued access, so the `account-deprovisioning` purpose must cover those access paths as well.
 
-## 10. SCIM: provisioning không phải đồng bộ toàn bộ dữ liệu nhân sự
+## 10. SCIM: provisioning is not syncing the entire HR record
 
-SCIM 2.0 hỗ trợ quản lý User và Group, tạo, cập nhật, vô hiệu hóa tài khoản. Một kết nối SCIM thường chỉ cần thuộc tính cho **tạo và vận hành account**, không mặc nhiên cần dữ liệu về mọi hoạt động hay quan hệ nhân sự.
+SCIM 2.0 supports managing Users and Groups—creating, updating, and deactivating accounts. A SCIM integration typically needs only attributes for **account creation and operation**, and does not by default need data on every HR event or relationship.
 
-Ví dụ:
+Example:
 
 ```http
 POST /scim/v2/Users HTTP/1.1
@@ -319,11 +319,11 @@ Authorization: Bearer <redacted-provisioning-token>
 }
 ```
 
-`userName` là thuộc tính User bắt buộc trong SCIM Core Schema; `id` do service provider cấp, còn `externalId` có thể được client dùng để liên kết tới identity nguồn. Một số ứng dụng thực tế yêu cầu email hoặc schema mở rộng. Tất cả trường bổ sung phải được ghi rõ **mục đích, consumer và cách xử lý**, thay vì dựa vào “SCIM có hỗ trợ field đó”.
+`userName` is a mandatory User attribute in the SCIM Core Schema; `id` is issued by the service provider, while `externalId` can be supplied by the client to link to the source identity. Some real-world apps require email or extended schemas. Every extra field must explicitly document its **purpose, consumer, and handling**, rather than relying on "SCIM supports that field."
 
 ### 10.1. Purpose-bound SCIM mapping
 
-Một mapping có thể định nghĩa:
+A mapping can define:
 
 ```yaml
 applicationId: work-tasks
@@ -332,109 +332,109 @@ purposeId: account-provisioning
 fields:
   externalId:
     source: iam.personId
-    reason: "Liên kết tài khoản để update/revoke"
+    reason: "Link account for updates/revocation"
   userName:
     source: iam.workAlias
-    reason: "Định danh đăng nhập theo yêu cầu ứng dụng"
+    reason: "Login identifier required by app"
   active:
     source: iam.lifecycleState
-    reason: "Quản lý trạng thái account"
+    reason: "Manage account status"
 excluded:
   - nationalId
   - medicalInfo
   - terminationReasonDetail
 ```
 
-Đây là tài liệu hợp đồng dữ liệu nội bộ, không phải định dạng chuẩn của SCIM. Tài liệu cần định nghĩa thêm nguồn chuẩn, thay đổi theo event, retention, bên nhận và xử lý khi thiếu field.
+This is an internal data-contract artifact, not a SCIM standard format. It should further define authoritative sources, event-driven changes, retention, recipients, and missing-field handling.
 
-### 10.2. Bên nhận không được tự mở rộng mục đích
+### 10.2. Recipients must not unilaterally expand purpose
 
-Ứng dụng SaaS có thể có điều khoản xử lý dữ liệu riêng, subprocessor, log và tính năng phân tích. Tổ chức cần xem xét cam kết về mục đích sử dụng, truy cập của nhà cung cấp, lưu giữ và xóa dữ liệu khi account bị deactivate. **Giới hạn field ở phía IAM** rất quan trọng, nhưng không thay thế thỏa thuận và kiểm soát bên nhận.
+SaaS applications may have their own data processing terms, subprocessors, logs, and analytics features. Organizations must inspect commitments on usage purposes, vendor access, retention, and deletion upon account deactivation. **Restricting fields on the IAM side** is vital, yet does not replace contractual and recipient controls.
 
-## 11. RBAC, ABAC và kiểm soát truy cập theo mục đích
+## 11. RBAC, ABAC, and purpose-aware access control
 
-**Role-Based Access Control (RBAC)** quyết định quyền qua role; **Attribute-Based Access Control (ABAC)** dùng thuộc tính subject, tài nguyên, hành động và môi trường. Có thể bổ sung **purpose** như một thuộc tính ngữ cảnh được kiểm soát khi cần giới hạn mục đích thao tác dữ liệu.
+**Role-Based Access Control (RBAC)** decides access via roles; **Attribute-Based Access Control (ABAC)** uses attributes of subject, resource, action, and environment. **Purpose** can be added as a controlled contextual attribute when operations on data must be purpose-restricted.
 
-Ví dụ một công cụ hỗ trợ chỉ cho phép đọc thông tin liên hệ khách hàng khi có ticket đã được phân công:
+For example, a support tool permitting customer contact reads only when an assigned ticket exists:
 
 ```text
-permit(subject, action, resource, context) khi:
+permit(subject, action, resource, context) when:
     subject.lifecycleState == "active"
-    AND subject.entitlements chứa "support-contact-read"
+    AND subject.entitlements contains "support-contact-read"
     AND action == "read"
     AND context.purpose == "customer-ticket-resolution"
-    AND context.ticketId thuộc ticket đang được giao cho subject
+    AND context.ticketId belongs to a ticket currently assigned to subject
     AND resource.customerId == context.ticketCustomerId
 ```
 
-**Quan trọng:** `context.purpose` không được mặc định tin chỉ vì frontend gửi chuỗi này. Backend cần xác thực quan hệ giữa người dùng, ticket, resource, workflow, trạng thái và thời hạn. Nếu chỉ thêm một header `X-Purpose: support` rồi cho truy cập, người dùng có thể tự khai mục đích để vượt chính sách.
+**Important:** `context.purpose` must not be trusted simply because the frontend sends that string. The backend must verify relationships among user, ticket, resource, workflow, state, and timeframe. Merely accepting an `X-Purpose: support` header lets users self-declare purposes to bypass policy.
 
 ### 11.1. Purpose-Based Access Control
 
-Tên gọi **Purpose-Based Access Control (PBAC)** thường được dùng cho mô hình đưa mục đích truy cập vào quyết định chính sách. Tùy kiến trúc, có thể triển khai như một phần ABAC với các thuộc tính:
+**Purpose-Based Access Control (PBAC)** commonly describes models bringing access purpose into policy decisions. Depending on architecture, it can be implemented within ABAC using attributes:
 
-| Thành phần | Ví dụ |
+| Component | Examples |
 |---|---|
-| Subject | `personId`, role, nhóm, lifecycle state |
+| Subject | `personId`, role, group, lifecycle state |
 | Action | `read`, `export`, `update`, `delete` |
-| Resource | Phân loại dữ liệu, chủ sở hữu, tenant |
+| Resource | Data classification, owner, tenant |
 | Purpose | `account-provisioning`, `security-monitoring` |
-| Context | Ticket, request ID, thời gian, approval, hệ thống gọi |
-| Obligation | Che trường, cấm export, log quyết định, giới hạn retention |
+| Context | Ticket, request ID, time, approval, calling system |
+| Obligation | Field masking, disallow export, log decision, enforce retention |
 
-Một role “IAM admin” không nên trở thành quyền dùng mọi dữ liệu cho mọi mục đích. Có thể tách quyền quản lý account khỏi quyền đọc hồ sơ proofing, và phân quyền xuất dữ liệu riêng.
+An "IAM admin" role should not turn into permission to use all data for any purpose. Separate account management permissions from reading proofing dossiers, and authorize data export separately.
 
-### 11.2. Purpose không thay thế least privilege
+### 11.2. Purpose does not replace least privilege
 
-Ngay cả khi mục đích được phép, chỉ cấp những thao tác và trường cần thiết. Ví dụ điều tra một sự cố đăng nhập có thể cho phép SOC đọc log thời gian và IP của subject liên quan, nhưng không tự động cho SOC tải toàn bộ hồ sơ lương của mọi nhân viên.
+Even when a purpose is valid, grant only the needed actions and fields. For example, investigating a login incident may allow the SOC to read timestamps and IPs of the relevant subject, without automatically allowing the SOC to download full payroll records for every employee.
 
-### 11.3. Thuộc tính phải có nguồn chuẩn và độ mới
+### 11.3. Attributes require authoritative sources and freshness
 
-Purpose `access-authorization` phụ thuộc dữ liệu chính xác. Nếu `orgUnitId` và `employmentState` bị cũ sau Mover/Leaver, PDP có thể tiếp tục cấp quyền cho mục đích đã hết. Cần nguồn có thẩm quyền, version, `effectiveAt`, TTL thích hợp, cách vô hiệu hóa cache và cơ chế fail-safe cho yêu cầu nhạy cảm.
+The `access-authorization` purpose depends on accurate data. If `orgUnitId` and `employmentState` turn stale after Mover/Leaver, the PDP may keep granting access for an expired purpose. Establish authoritative sources, versions, `effectiveAt`, appropriate TTLs, cache invalidation, and fail-safe handling for sensitive requests.
 
-## 12. Tái sử dụng dữ liệu: đánh giá mục đích thứ cấp
+## 12. Data reuse: assessing secondary purposes
 
-**Secondary use** là sử dụng dữ liệu đã có cho mục đích mới. Không phải mọi mục đích thứ cấp đều bị cấm; vấn đề là phải **đánh giá tính tương thích, căn cứ pháp lý và các biện pháp kiểm soát theo quy định áp dụng**, thay vì mặc định được dùng.
+**Secondary use** means using existing data for a new purpose. Not all secondary uses are forbidden; the requirement is to **evaluate compatibility, legal basis, and safeguards under applicable rules**, rather than assuming permission by default.
 
-Ví dụ tình huống:
+Example scenarios:
 
-| Dữ liệu đã có | Mục đích ban đầu | Mục đích mới được đề xuất | Cần đánh giá |
+| Existing data | Initial purpose | Proposed new purpose | Needs evaluation |
 |---|---|---|---|
-| Log đăng nhập IdP | Xác thực, phát hiện bất thường | Chấm giờ làm việc từng người | Mức tương thích, thông báo, tính cần thiết, cơ sở xử lý, tác động lao động/privacy |
-| Nhóm và quyền ứng dụng | Cấp/thu hồi quyền | Xếp hạng hiệu suất nhân viên | Mức suy diễn, sai lệch, căn cứ xử lý và quyền liên quan |
-| Dữ liệu proofing | Xác minh danh tính | Huấn luyện mô hình nhận diện | Mục đích mới, mức nhạy cảm, điều kiện pháp lý và bảo vệ bổ sung |
-| Audit JML | Chứng minh phê duyệt quyền | Phân tích điểm nghẽn quy trình ở mức tổng hợp | Có thể dùng số liệu tổng hợp nếu đủ bảo vệ và mục đích phù hợp |
-| Thời điểm SCIM lỗi | Sửa provisioning | Đo độ tin cậy connector | Thường liên quan trực tiếp vận hành; vẫn giới hạn dữ liệu, quyền và retention |
+| IdP login logs | Authentication, anomaly detection | Individual time-attendance tracking | Compatibility, notice, necessity, basis, workforce/privacy impact |
+| App groups and entitlements | Grant/revoke access | Employee performance ranking | Inference validity, bias, processing basis, and related rights |
+| Proofing data | Identity verification | Training recognition models | New purpose, sensitivity, legal conditions, extra safeguards |
+| JML audit | Prove access approvals | Aggregated workflow bottleneck analysis | Aggregated metrics may work with proper safeguards and valid purpose |
+| SCIM failure timestamps | Fix provisioning | Measure connector reliability | Usually directly operational; still limit data, access, and retention |
 
-### 12.1. Các câu hỏi khi xem xét compatibility
+### 12.1. Questions when assessing compatibility
 
-Các yếu tố cần phân tích theo luật và chính sách áp dụng có thể gồm:
+Factors to analyze per applicable law and policy may include:
 
-1. **Mối liên hệ** giữa mục đích ban đầu và mục đích mới.
-2. **Bối cảnh thu thập**, kỳ vọng hợp lý của chủ thể, quan hệ giữa các bên.
-3. **Bản chất dữ liệu**, nhất là dữ liệu nhạy cảm, credential, lịch sử hành vi.
-4. **Hệ quả đối với chủ thể**, ví dụ quyết định nhân sự, đánh giá cá nhân hoặc rủi ro phân biệt đối xử.
-5. **Biện pháp bảo vệ**, như tổng hợp, giảm độ chi tiết, pseudonymization, hạn chế người nhận và thời hạn lưu.
-6. **Căn cứ xử lý, thông báo và quyền của chủ thể** theo yêu cầu pháp lý cụ thể.
+1. **Link** between the original and new purposes.
+2. **Collection context**, reasonable expectations of the subject, and relationship between parties.
+3. **Nature of the data**, especially sensitive data, credentials, and behavioral history.
+4. **Consequences for the subject**, such as HR decisions, individual evaluation, or discrimination risks.
+5. **Safeguards**, such as aggregation, coarsening granularity, pseudonymization, recipient limits, and retention limits.
+6. **Processing basis, notice, and subject rights** under concrete legal requirements.
 
-Một kết luận “mục đích mới tương thích” phải có trách nhiệm phê duyệt và bằng chứng. Không nên chỉ dựa vào quyết định của lập trình viên hoặc yêu cầu ad hoc trong một ticket.
+A conclusion that a "new purpose is compatible" requires accountable approval and evidence. It should not rest solely on a developer's choice or an ad-hoc ticket request.
 
-### 12.2. Phân tích tổng hợp và thống kê
+### 12.2. Aggregated and statistical analysis
 
-Ví dụ, nhóm IAM muốn đo **thời gian trung bình deprovisioning** theo ứng dụng. Có thể dùng các dấu thời gian sự kiện và application ID ở dạng tổng hợp, với ngưỡng bảo vệ chống nhận diện cá nhân khi cần. Nhóm không cần tải toàn bộ hồ sơ nhân sự, lý do nghỉ việc hoặc access token để tính chỉ số này.
+For example, the IAM team wants to measure **mean deprovisioning time** by application. Event timestamps and application IDs can be used in aggregated form, with safeguards against individual re-identification where needed. The team does not need full HR dossiers, termination reasons, or access tokens to compute this metric.
 
-Tuy nhiên, aggregation không tự đảm bảo vô danh nếu nhóm quá nhỏ hoặc có thể ghép với dữ liệu khác. Vẫn cần đánh giá mục đích, privacy và cách công bố kết quả.
+However, aggregation does not automatically ensure anonymity if cohorts are too small or joinable with other datasets. Purpose, privacy, and publication format still require assessment.
 
-## 13. Security monitoring và audit: mục đích chính đáng cần giới hạn rõ
+## 13. Security monitoring and auditing: legitimate purposes need clear boundaries
 
-IAM cần audit để chứng minh ai được cấp quyền nào, bằng chính sách gì, ai phê duyệt và có được thu hồi khi điều kiện thay đổi. Bên cạnh đó, hệ thống giám sát an ninh có thể xử lý IP, thiết bị, thời gian đăng nhập và sự kiện thất bại để phát hiện hành vi bất thường.
+IAM requires auditing to prove who was granted what access, under which policy, who approved it, and whether it was revoked when conditions changed. Alongside that, security monitoring may process IPs, devices, login times, and failed events to detect anomalous behavior.
 
-**Hai mục đích này có thể giao nhau nhưng không đồng nhất**:
+**These two purposes may overlap yet are not identical**:
 
-- `security-monitoring` phục vụ phát hiện, cảnh báo và ứng phó rủi ro.
-- `audit-evidence` phục vụ tái dựng quyết định và chứng minh kết quả thực thi.
+- `security-monitoring` serves detection, alerting, and risk response.
+- `audit-evidence` serves reconstructing decisions and proving enforcement outcomes.
 
-Một audit event gọn:
+A compact audit event:
 
 ```json
 {
@@ -450,23 +450,23 @@ Một audit event gọn:
 }
 ```
 
-Log này không chứa refresh token, OTP, số giấy tờ hoặc nội dung nhân sự nhạy cảm. Định danh `subjectId` vẫn có thể là dữ liệu cá nhân do có thể liên kết ngược, vì vậy phải giới hạn quyền đọc, truy vấn, export và thời hạn lưu.
+This log contains no refresh tokens, OTPs, ID numbers, or sensitive HR details. The `subjectId` identifier can still be personal data because reverse linking is possible, so read rights, queries, exports, and retention must be restricted.
 
-### 13.1. Security purpose không phải quyền giám sát vô hạn
+### 13.1. Security purpose is not an unlimited surveillance license
 
-Một công cụ quan sát hệ thống có thể hợp lệ khi đo tỷ lệ đăng nhập thất bại và cảnh báo tài khoản bị brute-force. Nếu dùng cùng công cụ để theo dõi chi tiết mọi hoạt động nhân viên cho mục đích ngoài an ninh, phải xem đó là yêu cầu xử lý mới.
+An observability tool may validly measure failed login rates and alert on brute-forced accounts. Using that same tool to track every detailed employee activity for non-security purposes must be treated as a new processing request.
 
-Không nên gộp tất cả mục đích giám sát dưới từ “security” mà không phân biệt **điều tra sự cố, phát hiện rủi ro, tuân thủ kỹ thuật và phân tích hành vi nhân sự**.
+Do not lump all monitoring under the word "security" without distinguishing **incident investigation, risk detection, technical compliance, and workforce behavior analytics**.
 
-### 13.2. Giữ bằng chứng mà không lưu nguyên dữ liệu nguồn
+### 13.2. Keeping evidence without storing raw source data
 
-Audit có thể dùng mã tham chiếu `sourceEventId`, `policyDecisionId`, `approvalId`, `targetConfirmationId` và kết quả đối soát. Khi cần điều tra sâu, hệ thống tra cứu bằng chứng gốc qua quyền riêng thay vì nhân bản tất cả vào log vận hành.
+Audit can reference `sourceEventId`, `policyDecisionId`, `approvalId`, `targetConfirmationId`, and reconciliation outcomes. When deep investigation is required, systems resolve original evidence under separate authorization rather than replicating everything into operational logs.
 
-## 14. Tài khoản dịch vụ: mục đích hoạt động không được mở rộng ngầm
+## 14. Service accounts: operational purposes must not expand silently
 
-Danh tính phi con người gồm service account, workload identity, bot, pipeline và integration. Chúng có **purpose** rõ ràng như “đọc kho báo cáo mỗi đêm” hoặc “đẩy artifact sang registry”, nhưng có thể tồn tại lâu sau khi dịch vụ thay đổi.
+Non-human identities include service accounts, workload identities, bots, pipelines, and integrations. They carry clear **purposes** such as "read reporting store nightly" or "push artifacts to registry," yet can persist long after services evolve.
 
-Một service identity record nên nêu:
+A service identity record should state:
 
 ```json
 {
@@ -481,43 +481,43 @@ Một service identity record nên nêu:
 }
 ```
 
-Mục đích “xuất báo cáo theo lịch” không tự cho phép bot đọc dữ liệu nhân sự thô hoặc gọi API quản trị tài khoản.
+The "scheduled report export" purpose does not authorize the bot to read raw HR data or call account administration APIs.
 
-- Credential phải được quản lý bằng cơ chế thích hợp, ưu tiên ngắn hạn/managed identity khi khả thi.
-- Service account cần owner hoặc owner team có trách nhiệm rà soát.
-- Quyền thực tế phải theo resource, action, môi trường và thời gian phù hợp mục đích.
-- Khi mục đích kết thúc, thu hồi quyền và credential; khi chuyển owner, đánh giá lại quyền và secret.
-- Không dùng credential cá nhân của nhân viên làm danh tính chính thức của workload.
+- Credentials must be managed via appropriate mechanisms, favoring short-lived/managed identities when feasible.
+- Service accounts need an accountable owner or owner team for reviews.
+- Actual permissions must match resource, action, environment, and timing suited to the purpose.
+- When the purpose ends, revoke permissions and credentials; when ownership transfers, re-evaluate permissions and secrets.
+- Never use an employee's personal credentials as a workload's official identity.
 
-**Purpose limitation** là lý do giữ tài khoản; **least privilege** là giới hạn quyền tài khoản được dùng. Cần áp dụng cả hai.
+**Purpose limitation** is why the account exists; **least privilege** bounds what the account may do. Both must be enforced.
 
-## 15. Ngăn purpose drift qua hợp đồng với đối tác và SaaS
+## 15. Preventing purpose drift via partner and SaaS contracts
 
-Một ứng dụng đích có thể tiếp tục lưu dữ liệu dù IAM đã ngừng dùng nó. Vì vậy, purpose limitation cần bao gồm **bên nhận và vòng đời dữ liệu phía nhà cung cấp**.
+A target application may keep retaining data even after IAM stops using it. Therefore, purpose limitation must encompass **recipients and vendor-side data lifecycles**.
 
-Các điểm cần quy định và kiểm tra:
+Items to stipulate and verify:
 
-1. Mục đích dịch vụ được phép dùng thuộc tính do IAM gửi.
-2. Danh mục dữ liệu và cơ chế đồng bộ, kể cả các extension tự định nghĩa của SCIM.
-3. Quyền truy cập của nhà cung cấp, subprocessor và hỗ trợ kỹ thuật.
-4. Thời hạn lưu, quy trình xử lý dữ liệu sau khi khóa/xóa tài khoản.
-5. Export, backup, log, analytics và khả năng sử dụng dữ liệu cho tính năng phụ.
-6. Cơ chế thay đổi mục đích, thêm bên nhận, thay đổi dịch vụ và thông báo.
-7. Quy trình đáp ứng sự cố, yêu cầu của chủ thể và việc kiểm tra hoàn tất xóa.
+1. Permitted purposes for which the service may use IAM-sent attributes.
+2. Data inventory and sync mechanisms, including custom SCIM extensions.
+3. Access rights of the vendor, subprocessors, and technical support.
+4. Retention limits and data-handling workflows after accounts are locked/deleted.
+5. Exports, backups, logs, analytics, and secondary-feature usage.
+6. Mechanisms for purpose changes, new recipients, service changes, and notifications.
+7. Incident response, data subject request handling, and deletion-completion verification.
 
-Điểm quan trọng là **tách trạng thái tài khoản** (ví dụ `active=false`) khỏi **trạng thái xử lý dữ liệu** ở bên nhận. Một user bị vô hiệu hóa chưa có nghĩa bên cung cấp đã xóa mọi bản sao theo mục đích và thời hạn lưu áp dụng.
+Crucially, **separate account state** (e.g., `active=false`) from **data processing state** at the recipient. A deactivated user does not mean the provider has deleted all copies per the applicable purpose and retention schedule.
 
-## 16. Cài đặt kiểm soát purpose ở API và lớp chính sách
+## 16. Implementing purpose checks in APIs and policy layers
 
-Purpose phải được kiểm soát ở nơi phát hành hoặc sử dụng dữ liệu, không chỉ ghi trong tài liệu.
+Purpose must be enforced where data is released or consumed, not merely written in documentation.
 
-### 16.1. Chính sách theo purpose, consumer và field
+### 16.1. Policy by purpose, consumer, and field
 
 Pseudocode:
 
 ```python
 def authorize_attribute_release(request, policy, identity):
-    # Các giá trị sau phải đến từ client/workflow đã xác thực.
+    # The following values must come from an authenticated client/workflow.
     consumer = request.authenticated_client_id
     purpose = request.verified_purpose_id
 
@@ -545,71 +545,71 @@ def authorize_attribute_release(request, policy, identity):
     return "allow"
 ```
 
-Đây là **pseudocode**, không phải một policy engine hoàn chỉnh. Trong hệ thống thật phải bổ sung xác thực nguồn, kiểm soát token audience và scope, nguồn thuộc tính, chống giả mạo purpose, phân quyền theo tài nguyên, thời gian hiệu lực, cách xử lý lỗi và hạn chế giá trị nhạy cảm trong audit.
+This is **pseudocode**, not a complete policy engine. Real systems must add source authentication, token audience and scope checks, attribute provenance, anti-spoofing for purposes, resource-level permissions, effective timestamps, error handling, and exclusion of sensitive values from audit.
 
-### 16.2. Đừng tin mục đích do client tự khai
+### 16.2. Never trust self-declared client purposes
 
-Một client không được phép gọi API với `purpose=security-monitoring` chỉ để nhận những field bị cấm cho purpose khác. Các lựa chọn:
+A client must not be able to call an API with `purpose=security-monitoring` merely to obtain fields forbidden under other purposes. Options include:
 
-- Ràng buộc client credential và service identity với purpose đã phê duyệt.
-- Kiểm tra workflow ID, ticket ID, approval hoặc policy context trên server.
-- Với truy cập nhạy cảm, kiểm tra lại điều kiện nghiệp vụ thay vì chỉ kiểm tra một claim.
-- Theo dõi các yêu cầu purpose bất thường và hành vi export hàng loạt.
-- Từ chối khi mục đích chưa được phê duyệt hoặc ngữ cảnh không thể kiểm chứng.
+- Bind client credentials and service identities to approved purposes.
+- Verify workflow IDs, ticket IDs, approvals, or policy context on the server.
+- For sensitive access, re-verify business conditions rather than checking a single claim.
+- Monitor anomalous purpose requests and bulk export behavior.
+- Deny when the purpose is unapproved or the context cannot be verified.
 
-### 16.3. Purpose cũng phải xuất hiện trong observability một cách an toàn
+### 16.3. Purpose must also appear safely in observability
 
-Log có thể ghi mã mục đích và phiên bản policy, nhưng **không ghi toàn bộ thuộc tính nhạy cảm** được kiểm tra. Có thể dùng `correlationId` để ghép các quyết định trong một JML flow, với phân quyền truy vấn tách biệt.
+Logs can record purpose codes and policy versions, yet **must not record all evaluated sensitive attributes**. A `correlationId` can tie together decisions within a JML flow under segregated query permissions.
 
-### 16.4. Quyền kỹ thuật không bảo đảm tuân thủ tuyệt đối
+### 16.4. Technical controls do not guarantee absolute compliance
 
-Người nhận có thể sao chép dữ liệu hoặc thực hiện hành vi ngoài mục đích sau khi có quyền truy cập. Vì vậy còn cần quy trình quản trị, hợp đồng, kiểm toán, giám sát, đào tạo và xử lý vi phạm. Không nên khẳng định một header, policy engine hoặc token purpose đã “bảo đảm tuyệt đối” mọi hoạt động sử dụng đúng mục đích.
+Recipients may copy data or act outside the intended purpose after receiving authorized access. Governance processes, contracts, audits, monitoring, training, and violation handling remain necessary. Never claim a header, policy engine, or purpose token "guarantees 100%" proper purpose compliance.
 
-## 17. Retention và purpose expiry
+## 17. Retention and purpose expiry
 
-Mỗi loại bản ghi phải có **quy tắc kết thúc mục đích**, dù thời hạn lưu cụ thể khác nhau theo luật, hợp đồng và nhu cầu hợp lệ.
+Every record category must have a **purpose-termination rule**, even though specific retention periods vary by law, contract, and legitimate need.
 
-| Loại dữ liệu | Khi nào mục đích vận hành thay đổi? | Cần xử lý |
+| Data type | When does the operational purpose change? | Action required |
 |---|---|---|
-| Hồ sơ Joiner đang chờ kích hoạt | Hủy onboarding hoặc tài khoản được kích hoạt | Giữ/xóa bằng chứng theo policy, ngừng chia sẻ trường không cần |
-| Mapping account | Tài khoản đã deprovision và đối soát xong | Giữ tối thiểu trong thời hạn được xác định cho audit/khôi phục |
-| Claim cache | Role/đơn vị thay đổi, token hết hiệu lực | Invalidate/làm mới theo mức rủi ro |
-| Session/token | Logout, leaver, sự cố, hết hạn | Revoke hoặc để hết hạn có kiểm soát theo cơ chế áp dụng |
-| Security events | Kết thúc cửa sổ cần phát hiện/điều tra | Xóa, tổng hợp hoặc lưu hạn chế nếu có nghĩa vụ |
-| Audit evidence | Hết thời hạn kiểm toán và nghĩa vụ liên quan | Xóa/ẩn danh hoặc xử lý theo ngoại lệ được phê duyệt |
-| Dữ liệu SaaS đích | Hết nhu cầu account hoặc kết thúc hợp đồng dịch vụ | Yêu cầu xử lý tại bên nhận và đối soát bản sao |
+| Pending Joiner dossier | Onboarding canceled or account activated | Keep/delete evidence per policy; stop sharing unneeded fields |
+| Account mapping | Account deprovisioned and reconciled | Retain minimally for defined audit/recovery period |
+| Claim cache | Role/unit changed, token expired | Invalidate/refresh per risk level |
+| Sessions/tokens | Logout, leaver, incident, expiration | Revoke or expire under control per applicable mechanism |
+| Security events | Detection/investigation window closes | Delete, aggregate, or store restricted if obligated |
+| Audit evidence | Audit timeframe and related obligations expire | Delete/anonymize or handle under approved exception |
+| Target SaaS data | Account need ends or service contract terminates | Request processing at recipient and reconcile copies |
 
-Purpose limitation và retention gắn với nhau nhưng không đồng nghĩa: một dữ liệu có thể phải **tiếp tục lưu có kiểm soát** để đáp ứng nghĩa vụ hợp lệ trong khi **không được tiếp tục sử dụng** cho mục đích vận hành đã kết thúc.
+Purpose limitation and retention are linked yet distinct: data may have to **remain stored under control** to meet valid obligations while **ceasing all use** for the ended operational purpose.
 
-### 17.1. Legal hold và ngoại lệ lưu giữ
+### 17.1. Legal holds and retention exceptions
 
-Nếu có nghĩa vụ lưu giữ dữ liệu cho tranh chấp hoặc điều tra phù hợp, cần ghi rõ:
+When obligations require retaining data for disputes or appropriate investigations, specify:
 
-- Ai phê duyệt và căn cứ của việc giữ.
-- Phạm vi bản ghi, mục đích giữ, người được truy cập.
-- Thời điểm hoặc điều kiện tái đánh giá.
-- Những hoạt động sử dụng bị cấm trong thời gian giữ.
+- Who approved and the legal/policy basis for the hold.
+- Scope of records, hold purpose, and authorized readers.
+- Re-evaluation timing or release conditions.
+- Activities prohibited during the hold period.
 
-Một ngoại lệ retention không phải quyền tự động cấp lại account hoặc export dữ liệu cho mục đích khác.
+A retention exception is never an authorization to re-enable accounts or export data for unrelated purposes.
 
-### 17.2. Backup và restore
+### 17.2. Backups and restores
 
-Backup có thể khôi phục lại một claim hoặc account đã bị thu hồi. Sau restore cần đối soát lifecycle state mới nhất, đẩy lại thay đổi deprovision và đảm bảo token/credential đã hết hiệu lực không thể tái sử dụng. Việc giữ backup phải có mục đích và vòng đời riêng.
+Backups can restore a revoked claim or account. After restoration, reconcile the latest lifecycle state, replay deprovisioning changes, and ensure invalidated tokens/credentials cannot be reused. Backup retention itself must have a defined purpose and lifecycle.
 
-## 18. Ví dụ xuyên suốt: một thuộc tính, nhiều mục đích
+## 18. End-to-end example: one attribute, multiple purposes
 
-Giả sử thuộc tính `orgUnitId` của nhân viên Linh là `support` vào đầu tháng, sau đó chuyển sang `finance`.
+Suppose employee Linh's `orgUnitId` attribute is `support` at the start of the month, then switches to `finance`.
 
-| Hoạt động | Có thể dùng `orgUnitId`? | Lý do và giới hạn |
+| Activity | Can `orgUnitId` be used? | Rationale and limits |
 |---|---|---|
-| Tính quyền đọc ticket Support khi còn làm Support | Có | `access-authorization`, dùng giá trị có hiệu lực |
-| Tính lại quyền khi chuyển sang Finance | Có | `access-authorization` và JML, thu hồi quyền cũ |
-| Báo cáo tổng hợp số lượng account theo đơn vị | Có thể | Mục đích vận hành/kiểm soát được xác định, dùng dữ liệu tổng hợp khi đủ |
-| Hiển thị toàn bộ lịch sử chuyển phòng ban cho mọi SaaS | Không mặc định | SaaS cần chứng minh mục đích và quyền nhận |
-| Đo năng suất từng người bằng lịch sử nhóm truy cập | Cần đánh giá riêng | Mục đích mới, tác động cá nhân, căn cứ, thông báo |
-| Ghi chứng cứ rằng quyền Support đã bị thu hồi | Có | `audit-evidence`, giữ snapshot/decision ID tối thiểu có kiểm soát |
+| Compute Support ticket read rights while in Support | Yes | `access-authorization`, using effective value |
+| Recompute access upon transfer to Finance | Yes | `access-authorization` and JML, revoking old rights |
+| Aggregated report of account counts by unit | Possibly | Defined operational/control purpose; use aggregated data when sufficient |
+| Display complete department transfer history to every SaaS | Not by default | SaaS must justify purpose and read permission |
+| Measure individual productivity via access group history | Requires separate assessment | New purpose, personal impact, basis, notice |
+| Record evidence that Support access was revoked | Yes | `audit-evidence`, retaining minimal controlled snapshot/decision ID |
 
-### 18.1. Bản ghi quyết định có truy vết purpose
+### 18.1. Decision record with purpose traceability
 
 ```json
 {
@@ -628,89 +628,89 @@ Giả sử thuộc tính `orgUnitId` của nhân viên Linh là `support` vào �
 }
 ```
 
-Ở đây audit ghi nguồn thuộc tính và quyết định, không nhất thiết chứa tên, email hoặc toàn bộ giá trị của mọi trường. Hệ thống cần khả năng giải thích quyết định theo phân quyền khi điều tra. Nếu lưu snapshot giá trị để tái dựng quyết định, phải quản trị riêng mục đích và retention.
+Here the audit logs attribute provenance and decision outcome, without necessarily storing names, emails, or every field's value. The system needs authorized explainability for investigations. If value snapshots are stored to reconstruct decisions, govern their purpose and retention separately.
 
-## 19. Kiểm thử: mục đích phải được thực thi trong thực tế
+## 19. Testing: purposes must be enforced in practice
 
-Kiểm thử cả quyết định **cho phép** và **từ chối**, tránh chỉ kiểm tra rằng có purpose code trong payload.
+Test both **allow** and **deny** decisions, rather than merely checking that a purpose code appears in a payload.
 
-| Tình huống kiểm thử | Kỳ vọng |
+| Test scenario | Expected outcome |
 |---|---|
-| Client tài liệu yêu cầu thêm `nationalId` dù chỉ cần SSO | Bị từ chối phát hành claim |
-| Helpdesk tra cứu trạng thái account trong ticket đã được giao | Chỉ nhận trạng thái cần thiết |
-| Helpdesk đòi raw proofing evidence ngoài workflow | Từ chối hoặc yêu cầu workflow có quyền riêng |
-| Connector SCIM xuất thêm trường do HRIS thêm cột mới | Allowlist chặn cho đến khi có phê duyệt |
-| Mover đổi `orgUnitId` nhưng access cache còn dữ liệu cũ | Policy theo trạng thái mới, cache bị vô hiệu hóa theo thiết kế |
-| Leaver còn phiên SaaS đang hoạt động | Deprovisioning và đối soát phát hiện vấn đề |
-| Service identity hết mục đích nhưng vẫn giữ quyền ghi | Cảnh báo, review và thu hồi theo chính sách |
-| Nhóm phân tích yêu cầu log đăng nhập để chấm công | Không được cấp theo purpose `security-monitoring`; yêu cầu đánh giá riêng |
-| Consumer đổi purpose string trong request để lấy thêm field | Server xác minh purpose theo client/workflow; từ chối giả mạo |
-| Báo cáo audit được export hàng loạt ngoài mục đích | Giới hạn quyền export, ghi audit, cảnh báo hành vi bất thường |
-| Restore snapshot cũ sau khi user đã nghỉ | Không tái cấp quyền đã thu hồi |
-| Purpose được đánh dấu `retired` | API từ chối sử dụng tiếp, dữ liệu được xử lý theo retention |
+| Docs client requests `nationalId` despite needing SSO only | Claim release denied |
+| Helpdesk queries account status inside an assigned ticket | Receives only required status |
+| Helpdesk demands raw proofing evidence outside workflow | Denied or routed to separately authorized workflow |
+| SCIM connector outputs extra field after HRIS adds new column | Allowlist blocks until approved |
+| Mover changes `orgUnitId` while access cache holds old data | Policy evaluates new state; cache invalidated per design |
+| Leaver retains active SaaS session | Deprovisioning and reconciliation catch the issue |
+| Service identity's purpose expires yet retains write permission | Alerted, reviewed, and revoked per policy |
+| Analytics team requests login logs for attendance tracking | Denied under `security-monitoring`; requires separate assessment |
+| Consumer alters purpose string in request to fetch extra fields | Server verifies purpose against client/workflow; spoofing denied |
+| Audit reports bulk-exported outside purpose | Export permissions restricted, audited, anomalies alerted |
+| Old snapshot restored after user departed | Revoked permissions are not re-granted |
+| Purpose marked `retired` | API rejects further use; data handled per retention |
 
-### 19.1. Tín hiệu giám sát nên theo dõi
+### 19.1. Monitoring signals to track
 
-- **Unapproved purpose usage:** số lần consumer yêu cầu purpose ngoài hợp đồng.
-- **Purpose-field violations:** số yêu cầu phát hành field không nằm trong allowlist của purpose.
-- **Overdue purpose reviews:** mục đích không được rà soát sau thay đổi tính năng hoặc khi đến hạn.
-- **Unknown-purpose data flows:** luồng chưa có owner hoặc mục đích rõ.
-- **Retention exceptions:** dữ liệu tiếp tục lưu sau khi mục đích kết thúc mà không có căn cứ lưu rõ.
-- **Deprovisioning completeness:** đích đã xác nhận thu hồi so với tổng đích phải xử lý, phản ánh rủi ro tồn dư.
+- **Unapproved purpose usage:** count of consumers requesting out-of-contract purposes.
+- **Purpose-field violations:** count of release requests for fields outside a purpose's allowlist.
+- **Overdue purpose reviews:** purposes not reviewed after feature changes or due dates.
+- **Unknown-purpose data flows:** flows lacking clear owners or purposes.
+- **Retention exceptions:** data retained after purpose expiry without an explicit retention basis.
+- **Deprovisioning completeness:** targets confirmed revoked versus total targets requiring action, reflecting residual risk.
 
-Các chỉ số nên phân nhóm theo độ nhạy và mức rủi ro; không nên chỉ đo số lượng purpose hoặc số field như một chỉ tiêu tuân thủ duy nhất.
+Metrics should be grouped by sensitivity and risk level; do not treat raw purpose or field counts as a standalone compliance KPI.
 
-## 20. Những hiểu nhầm thường gặp
+## 20. Common misconceptions
 
-**“Đã thu thập dữ liệu thì tổ chức có thể dùng lại khi cần.”** Mục đích mới cần đánh giá riêng, có thể phải bổ sung thông báo, căn cứ hoặc biện pháp bảo vệ theo quy định.
+**"Once data is collected, the organization can reuse it whenever needed."** New purposes require separate evaluation and may require updated notice, basis, or safeguards under applicable rules.
 
-**“Đã giới hạn số field thì đương nhiên đúng mục đích.”** Một field duy nhất vẫn có thể bị dùng sai; minimization và purpose limitation là hai kiểm soát bổ trợ.
+**"Limiting field counts automatically ensures valid purpose."** Even a single field can be misused; minimization and purpose limitation are complementary controls.
 
-**“Security là mục đích đủ rộng để dùng mọi log.”** Cần mô tả rõ tác vụ phát hiện, điều tra, ứng phó, giới hạn người đọc, phạm vi dữ liệu và thời hạn.
+**"Security is broad enough to cover using any log."** Detection, investigation, and response tasks, reader restrictions, data scope, and retention limits must be clearly described.
 
-**“RBAC cho phép đọc thì purpose mặc nhiên hợp lệ.”** Role có quyền kỹ thuật không đủ chứng minh mục đích truy cập; các hoạt động nhạy cảm cần kiểm tra ngữ cảnh nghiệp vụ.
+**"If RBAC grants read access, the purpose is implicitly valid."** Technical role permission does not prove valid access purpose; sensitive actions need business-context verification.
 
-**“Frontend gửi purpose code thì backend có thể tin.”** Purpose do client tự khai có thể bị giả mạo; phải ràng buộc với client identity, workflow và policy server-side.
+**"If the frontend sends a purpose code, the backend can trust it."** Self-declared client purposes can be spoofed; bind them to client identity, workflow, and server-side policy.
 
-**“SSO hoặc SCIM là kênh nội bộ nên không cần đánh giá bên nhận.”** Relying party, SaaS và bên xử lý có mục đích, retention, quyền export và trách nhiệm riêng.
+**"SSO or SCIM is an internal channel, so recipients need no assessment."** Relying parties, SaaS tools, and processors have independent purposes, retention, export rights, and responsibilities.
 
-**“Leaver phải xóa ngay mọi dữ liệu, kể cả bằng chứng.”** Có thể còn nghĩa vụ kiểm toán/lưu giữ; cần giới hạn mục đích sử dụng trong giai đoạn lưu thay vì cấp quyền truy cập cũ.
+**"Leaver requires immediately deleting all data, including evidence."** Audit/retention obligations may remain; restrict usage during retention rather than preserving old access rights.
 
-**“Một mục đích đã được phê duyệt thì tồn tại mãi.”** Thay đổi tính năng, ứng dụng, dữ liệu, luật hoặc chủ thể có thể làm purpose hết phù hợp và phải đánh giá lại.
+**"Once a purpose is approved, it lasts forever."** Changes in features, apps, data, regulations, or subjects can invalidate a purpose and require re-review.
 
-**“Service account không liên quan privacy.”** Workload có thể đọc dữ liệu của con người; purpose và scope của service identity phải được quản trị như các đường truy cập khác.
+**"Service accounts do not relate to privacy."** Workloads can read human data; service identity purposes and scopes must be governed like any other access path.
 
-## 21. Checklist thiết kế và rà soát purpose limitation
+## 21. Design and review checklist for purpose limitation
 
-| Câu hỏi | Bằng chứng nên có |
+| Question | Recommended evidence |
 |---|---|
-| Mục đích đã cụ thể và hợp lệ chưa? | Purpose catalog, owner và mô tả hoạt động |
-| Có căn cứ xử lý và nghĩa vụ privacy phù hợp không? | Kết quả đánh giá theo luật/chính sách áp dụng |
-| Dữ liệu nào cần cho mục đích đó? | Attribute contract, nguồn có thẩm quyền |
-| Ai được nhận? | Danh sách consumer/client/tenant được phê duyệt |
-| Có thể dùng claim/derived attribute ít tiết lộ hơn? | Đánh giá minimization |
-| Purpose có được xác thực tại nơi truy cập? | Policy backend, workflow context, audit decision |
-| IdP/SSO có phát hành đúng claim? | Client-specific release policy và kiểm thử token |
-| SCIM có đồng bộ đúng field? | Allowlist mapping và kiểm thử thay đổi schema |
-| JML có làm quyền và luồng dữ liệu thay đổi? | Sự kiện Joiner/Mover/Leaver, đối soát đích |
-| Mục đích thứ cấp được đánh giá chưa? | Compatibility review, quyết định phê duyệt |
-| Có retention và quy trình kết thúc purpose? | Lịch lưu, xóa, legal hold, restore policy |
-| Nhà cung cấp có cam kết xử lý đúng mục đích? | Hợp đồng, điều khoản xử lý, quy trình xóa/export |
-| Có phát hiện drift và misuse không? | Cảnh báo, log allowlist, access review |
+| Is the purpose specific and legitimate? | Purpose catalog, owner, and operational description |
+| Are processing basis and privacy obligations met? | Assessment results per applicable law/policy |
+| Which data is needed for that purpose? | Attribute contract, authoritative sources |
+| Who may receive it? | List of approved consumers/clients/tenants |
+| Can lower-disclosure claims/derived attributes work? | Minimization evaluation |
+| Is purpose verified at the point of access? | Backend policy, workflow context, audit decision |
+| Do IdP/SSO release only valid claims? | Client-specific release policies and token tests |
+| Does SCIM sync only valid fields? | Allowlist mappings and schema-change tests |
+| Does JML update access and data flows? | Joiner/Mover/Leaver events, target reconciliation |
+| Have secondary uses been assessed? | Compatibility reviews, approval decisions |
+| Are retention and purpose-retirement workflows defined? | Retention schedules, deletion, legal holds, restore policies |
+| Do vendors commit to purpose-bound processing? | Contracts, processing terms, deletion/export procedures |
+| Are drift and misuse detected? | Alerts, log allowlists, access reviews |
 
-## 22. Ghi nhớ
+## 22. Takeaways
 
-**Purpose limitation** buộc hệ thống IAM giải thích **vì sao** mỗi trường danh tính được thu thập, sử dụng, chia sẻ và lưu giữ. Một identity có thể đi từ HRIS qua IdP, SSO, SCIM, RBAC/ABAC đến hàng chục ứng dụng, nhưng mỗi bên chỉ được sử dụng dữ liệu cho mục đích đã được xác định và được phép theo ngữ cảnh của mình.
+**Purpose limitation** compels IAM systems to explain **why** each identity field is collected, used, shared, and retained. An identity may travel from HRIS through IdP, SSO, SCIM, and RBAC/ABAC to dozens of applications, yet each party may use data only for its defined and contextually authorized purpose.
 
-Trong **Joiner**, xác minh danh tính và tạo tài khoản cần mục đích, loại dữ liệu và bên nhận riêng. Trong **Mover**, mục đích cấp quyền cũ có thể kết thúc, đòi hỏi cập nhật thuộc tính, nhóm, cache và entitlement. Trong **Leaver**, phải chặn truy cập và đối soát toàn bộ đường truy cập, đồng thời giữ những chứng cứ còn cần theo mục đích và nghĩa vụ phù hợp. Những nguyên tắc tương tự áp dụng cho **tài khoản dịch vụ, audit và security monitoring**.
+In **Joiner**, identity proofing and account creation require distinct purposes, data types, and recipients. In **Mover**, old access-granting purposes may end, requiring updates to attributes, groups, caches, and entitlements. In **Leaver**, block access and reconcile every access path while retaining needed evidence under appropriate purposes and obligations. The same principles apply to **service accounts, auditing, and security monitoring**.
 
-Thiết kế tốt cần đồng thời quản trị **purpose catalog**, **attribute contract**, **policy phát hành dữ liệu**, **phê duyệt sử dụng thứ cấp**, **retention** và **kiểm tra thực thi**. Câu hỏi nên được đặt trước mọi tính năng mới là: *“Dữ liệu này được dùng để quyết định hoặc thực hiện việc gì, ai được nhận, căn cứ nào cho phép và khi mục đích hết thì điều gì sẽ bị thu hồi hoặc xóa?”*
+Sound design simultaneously governs a **purpose catalog**, **attribute contracts**, **data release policies**, **secondary-use approvals**, **retention**, and **enforcement verification**. The question to ask before every new feature is: *"What decision or action does this data support, who may receive it, on what basis, and what gets revoked or deleted when that purpose ends?"*
 
-### Tài liệu tham khảo
+### References
 
-- [GDPR, Article 5(1)(b) — Purpose limitation](https://gdpr-info.eu/art-5-gdpr/): tham khảo cách một khuôn khổ pháp lý diễn đạt nguyên tắc giới hạn mục đích; phạm vi áp dụng phụ thuộc ngữ cảnh.
-- [GDPR, Article 6(4) — Further processing](https://gdpr-info.eu/art-6-gdpr/): các yếu tố đánh giá khi xem xét một số hoạt động xử lý cho mục đích khác theo khuôn khổ này.
-- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) và [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644): cấu trúc dữ liệu và thao tác account provisioning.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): xác thực liên kết, claim và subject identifiers.
-- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/): khung tham chiếu cho proofing, authentication và federation.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): ghi log phục vụ vận hành mà hạn chế dữ liệu nhạy cảm.
+- [GDPR, Article 5(1)(b) — Purpose limitation](https://gdpr-info.eu/art-5-gdpr/): reference for how one legal framework expresses purpose limitation; applicability depends on context.
+- [GDPR, Article 6(4) — Further processing](https://gdpr-info.eu/art-6-gdpr/): assessment factors when considering certain further processing for another purpose under that framework.
+- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) and [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644): data structures and account provisioning operations.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): federated authentication, claims, and subject identifiers.
+- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/): reference framework for proofing, authentication, and federation.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): operational logging while restricting sensitive data.

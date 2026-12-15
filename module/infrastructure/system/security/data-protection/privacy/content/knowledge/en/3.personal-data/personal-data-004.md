@@ -1,283 +1,283 @@
-# Định danh trực tuyến và dấu vết số
+# Online Identifiers and Digital Footprints
 
-> **Chương:** Dữ liệu cá nhân  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_PRIVACY  
-> **Trọng tâm:** Hiểu các loại định danh trên web, ứng dụng di động và hệ thống phía máy chủ; cách chúng tạo ra dấu vết số, được liên kết thành hồ sơ cá nhân và phải được bảo vệ trong toàn bộ vòng đời dữ liệu.
+> **Chapter:** Personal Data  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY  
+> **Focus:** Understanding types of identifiers across web, mobile applications, and server-side systems; how they generate digital footprints, get linked into personal profiles, and must be protected throughout the entire data lifecycle.
 
-Khi một người truy cập trang web, ứng dụng có thể ghi nhận thiết bị, thời gian, trang đã mở, thao tác và một mã phiên. Một bản ghi đơn lẻ có thể chỉ trông như dữ liệu kỹ thuật. Nhưng khi nhiều bản ghi được nối qua cookie, tài khoản, địa chỉ IP hoặc mã quảng cáo, chúng có thể kể lại hành vi của một người: họ đọc gì, tìm kiếm gì, mua gì, đến đâu và hoạt động vào thời điểm nào.
+When a person visits a website, the application can record device, time, pages opened, actions, and a session ID. A single record may look like purely technical data. Yet when multiple records are joined via cookies, accounts, IP addresses, or advertising IDs, they can tell the story of a person's behavior: what they read, what they search, what they buy, where they go, and when they are active.
 
-Vì vậy, **định danh trực tuyến** không chỉ là tên đăng nhập hoặc địa chỉ email. Nó còn bao gồm những giá trị giúp **nhận ra, phân biệt, theo dõi hoặc liên kết** các lần tương tác trong môi trường số. **Dấu vết số** là tập hợp thông tin được tạo ra hoặc để lại qua các tương tác đó, dù người dùng chủ động cung cấp hay hệ thống tự ghi nhận.
+Therefore, **online identifiers** are not limited to usernames or email addresses. They also include values that help **recognize, distinguish, track, or link** interactions in digital environments. A **digital footprint** is the collection of information created or left behind through those interactions, whether proactively provided by the user or automatically recorded by the system.
 
-Bài học thuộc mô-đun **SECURITY_DATA_PROTECTION_PRIVACY**, đặt việc hiểu định danh và dấu vết số trong mục tiêu rộng hơn: xác định mục đích xử lý dữ liệu cá nhân, hạn chế thu thập, thông báo minh bạch, thiết kế theo Privacy by Design, quản lý chia sẻ và lưu giữ, hỗ trợ quyền của chủ thể dữ liệu, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **SECURITY_DATA_PROTECTION_PRIVACY** module, situating understanding of identifiers and digital footprints within broader goals: defining personal data processing purposes, limiting collection, providing transparent notice, designing with Privacy by Design, managing sharing and retention, supporting data subject rights, deleting data, and conducting privacy impact assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **danh tính**, **định danh trực tuyến**, **thuộc tính**, **dấu vết số chủ động** và **dấu vết số thụ động**.
-2. Nhận diện những định danh thường gặp ở web, thiết bị di động, API, nhật ký hệ thống và công cụ phân tích.
-3. Giải thích vì sao dữ liệu không có họ tên vẫn có thể liên quan đến một cá nhân; phân biệt **giả danh** với **ẩn danh**.
-4. Mô tả cách các bản ghi được liên kết theo phiên, theo thiết bị, theo tài khoản hoặc giữa nhiều bên nhận dữ liệu.
-5. Đánh giá rủi ro từ việc theo dõi, lập hồ sơ hành vi, tái nhận diện, chia sẻ dữ liệu và lưu giữ quá lâu.
-6. Đề xuất biện pháp Privacy by Design để kiểm soát định danh và dấu vết số trong một tính năng cụ thể.
+1. Distinguish **identity**, **online identifiers**, **attributes**, **active digital footprints**, and **passive digital footprints**.
+2. Identify common identifiers in web, mobile devices, APIs, system logs, and analytics tools.
+3. Explain why data without full names can still relate to an individual; distinguish **pseudonymization** from **anonymization**.
+4. Describe how records are linked by session, by device, by account, or across multiple data recipients.
+5. Assess risks from tracking, behavioral profiling, re-identification, data sharing, and excessive retention.
+6. Propose Privacy by Design measures to control identifiers and digital footprints in a specific feature.
 
-## 2. Những khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Danh tính, định danh và thuộc tính
+### 2.1. Identity, identifiers, and attributes
 
-**Danh tính** là tập hợp đặc điểm giúp xác định một người trong một bối cảnh. **Định danh (identifier)** là giá trị dùng để tham chiếu, phân biệt hoặc nhận ra một đối tượng; đối tượng có thể là người, tài khoản, trình duyệt, thiết bị hoặc phiên làm việc. **Thuộc tính (attribute)** mô tả đặc điểm của đối tượng, chẳng hạn ngôn ngữ ứng dụng, nhóm tuổi, khu vực, loại thiết bị hay loại sản phẩm đã xem.
+**Identity** is the set of characteristics that establishes who a person is in a context. An **identifier** is a value used to reference, distinguish, or recognize an entity; the entity may be a person, account, browser, device, or session. An **attribute** describes characteristics of the entity, such as app language, age group, region, device type, or product categories viewed.
 
-Một định danh có thể không nói ra tên người dùng nhưng vẫn đủ để gắn các sự kiện với cùng một hồ sơ. Ngược lại, một thuộc tính như “khu vực sinh sống” có thể trở thành yếu tố nhận diện khi kết hợp cùng những thuộc tính hiếm khác.
+An identifier might not state a user's name yet still suffice to tie events to the same profile. Conversely, an attribute like “residential area” can become an identifying element when combined with other rare attributes.
 
-Ví dụ:
+Examples:
 
-- **Email cá nhân:** thường vừa phục vụ liên lạc, vừa có thể trực tiếp nhận diện một người.
-- **Mã tài khoản:** không chứa họ tên nhưng có thể liên kết với hồ sơ đăng ký.
-- **Session ID:** phân biệt một phiên đăng nhập; có thể liên kết nhiều thao tác trong phiên, và trong một số cơ chế còn là thông tin xác thực nhạy cảm.
-- **Địa chỉ IP:** tham gia định tuyến kết nối và xuất hiện trong log; không tự động tương ứng một-một với một người.
-- **Mã định danh ứng dụng hoặc cookie:** có thể giúp nhận ra cùng một trình duyệt hay bản cài ứng dụng trong một khoảng thời gian.
-- **Dữ liệu vị trí, lịch sử xem sản phẩm:** thường là thuộc tính hoặc sự kiện, nhưng khi đủ chi tiết vẫn có thể giúp nhận diện một cá nhân.
+- **Personal email:** often serves both communication and direct personal identification.
+- **Account ID:** contains no full name yet can link to a registration profile.
+- **Session ID:** distinguishes a login session; can link multiple actions in the session, and in some mechanisms also acts as a sensitive authentication credential.
+- **IP address:** participates in connection routing and appears in logs; does not automatically map one-to-one to a person.
+- **App identifier or cookie:** can help recognize the same browser or app installation over a period of time.
+- **Location data, product view history:** usually attributes or events, yet when detailed enough can still help identify an individual.
 
-**Điểm cần nhớ:** Không kết luận “không phải dữ liệu cá nhân” chỉ vì một trường không chứa tên. Cần đánh giá cả khả năng nhận diện trực tiếp, nhận diện gián tiếp và việc kết hợp với dữ liệu khác trong bối cảnh thực tế.
+**Key takeaway:** Do not conclude “not personal data” solely because a field contains no name. Evaluate direct identifiability, indirect identifiability, and combination with other data in actual context.
 
-### 2.2. Dấu vết số chủ động và thụ động
+### 2.2. Active and passive digital footprints
 
-| Loại | Cách hình thành | Ví dụ | Lưu ý quyền riêng tư |
+| Type | How Formed | Examples | Privacy Considerations |
 | --- | --- | --- | --- |
-| **Chủ động** | Người dùng chủ ý nhập, đăng tải hoặc thực hiện thao tác có thể quan sát | Điền biểu mẫu, bình luận, đánh giá sản phẩm, công khai hồ sơ, đánh dấu yêu thích | Chủ động tạo thông tin không có nghĩa là cho phép mọi cách tái sử dụng hay mọi thời hạn lưu |
-| **Thụ động** | Hệ thống ghi nhận trong quá trình dùng dịch vụ, đôi khi người dùng ít nhận ra | IP trong access log, thời điểm mở ứng dụng, sự kiện cuộn trang, cookie, telemetry, dữ liệu lỗi | Cần xem xét tính minh bạch, mục đích và mức cần thiết của từng luồng thu thập |
-| **Được suy luận** | Do tổ chức hoặc thuật toán kết hợp thông tin để tạo ra nhận định mới | Phân nhóm sở thích, dự đoán nhu cầu, đánh giá nguy cơ rời bỏ, ước đoán nơi ở | Có thể ảnh hưởng đáng kể đến người dùng dù họ chưa từng trực tiếp khai báo nhận định đó |
+| **Active** | User intentionally enters, uploads, or performs observable actions | Filling forms, commenting, reviewing products, making profile public, bookmarking | Proactively creating information does not imply permission for all reuse or unlimited retention |
+| **Passive** | System records during service use, sometimes with little user awareness | IP in access logs, app open timestamps, scroll events, cookies, telemetry, error data | Must examine transparency, purpose, and necessity of each collection stream |
+| **Inferred** | Organization or algorithms combine information to form new assessments | Interest segments, demand prediction, churn risk scoring, location estimation | Can significantly affect users even though they never directly declared those assessments |
 
-Việc phân loại chủ động/thụ động mô tả **nguồn phát sinh**, không tự quyết định tính hợp pháp hoặc mức rủi ro. Một sự kiện bấm nút do người dùng chủ động tạo ra vẫn có thể bị hệ thống thu thập và chia sẻ theo cách họ không biết.
+Classifying active/passive describes **origin**, not legality or risk level. A button click actively triggered by a user can still be collected and shared by the system in ways they do not know.
 
-### 2.3. Ba đặc tính làm định danh có giá trị theo dõi
+### 2.3. Three traits that make identifiers valuable for tracking
 
-Để đánh giá một định danh, nên trả lời ba câu hỏi:
+To evaluate an identifier, answer three questions:
 
-1. **Khả năng phân biệt (uniqueness):** Giá trị giúp tách một người, một tài khoản hoặc thiết bị khỏi bao nhiêu đối tượng khác? Một giá trị càng hiếm, khả năng liên kết càng đáng chú ý.
-2. **Tính bền vững (persistence):** Giá trị tồn tại trong một yêu cầu, một phiên, nhiều tuần hay nhiều năm? Định danh dài hạn thường thuận lợi cho việc dựng lịch sử hành vi.
-3. **Khả năng liên kết (linkability):** Có thể dùng giá trị đó, hoặc bảng ánh xạ liên quan, để nối sự kiện qua thời gian, thiết bị, dịch vụ hoặc nhà cung cấp hay không?
+1. **Uniqueness (distinguishing capability):** How many other entities does the value separate a person, account, or device from? The rarer a value, the more notable its linkability.
+2. **Persistence:** Does the value exist for one request, one session, weeks, or years? Long-lived identifiers readily enable building behavioral histories.
+3. **Linkability:** Can the value, or related mapping tables, be used to connect events across time, devices, services, or providers?
 
-Một định danh không cần duy nhất toàn cầu mới có thể xâm phạm quyền riêng tư. Ví dụ, mã chỉ phân biệt trong một ứng dụng vẫn có thể liên kết nhiều năm tương tác của cùng một tài khoản.
+An identifier does not need to be globally unique to infringe privacy. For example, a code unique only within one app can still link years of interactions from the same account.
 
-## 3. Các định danh trực tuyến thường gặp
+## 3. Common Online Identifiers
 
-### 3.1. Định danh tài khoản và xác thực
+### 3.1. Account and authentication identifiers
 
-| Loại | Vai trò phổ biến | Rủi ro và lưu ý |
+| Type | Common Role | Risks and Notes |
 | --- | --- | --- |
-| Username, email, số điện thoại | Đăng ký, đăng nhập, liên lạc và khôi phục tài khoản | Dễ liên kết dữ liệu giữa các nguồn; dễ bị dùng cho lừa đảo khi lộ |
-| User ID nội bộ | Tra cứu hồ sơ, phân quyền, liên kết đơn hàng và sự kiện | Dù không có tên, người quản trị hoặc hệ thống khác có thể ánh xạ trở lại cá nhân |
-| Session ID và access token | Giữ trạng thái phiên, xác thực yêu cầu | Có thể là bí mật bảo mật; không đưa vào URL, log, công cụ phân tích hoặc báo cáo |
-| Mã khách hàng, mã hội viên | Kết nối giao dịch và quyền lợi thành viên | Có thể trở thành định danh theo dõi dài hạn nếu chia sẻ ngoài mục đích ban đầu |
+| Username, email, phone number | Registration, login, contact, account recovery | Easy to link data across sources; prone to phishing exploitation if leaked |
+| Internal User ID | Profile lookup, authorization, joining orders and events | Even without names, admins or other systems can map back to individuals |
+| Session ID and access token | Maintain session state, authenticate requests | Can be security secrets; never put in URLs, logs, analytics tools, or reports |
+| Customer ID, membership ID | Connect transactions and membership benefits | Can become long-term tracking identifiers if shared beyond original purpose |
 
-**Không trộn lẫn định danh và quyền truy cập.** Biết một User ID không được tự động cho phép xem hồ sơ tương ứng. API phải kiểm tra người gọi có quyền với từng tài nguyên; token phải được quản lý như thông tin nhạy cảm. Rủi ro an ninh có thể chuyển thành rủi ro quyền riêng tư nếu kẻ khác đọc hoặc suy ra lịch sử người dùng.
+**Do not conflate identity with access authorization.** Knowing a User ID must never automatically grant viewing rights to the corresponding profile. APIs must check whether the caller is authorized for each resource; tokens must be managed as sensitive information. Security risks can turn into privacy risks if outsiders read or infer user histories.
 
-### 3.2. Cookie và lưu trữ trong trình duyệt
+### 3.2. Cookies and browser storage
 
-**Cookie** là dữ liệu nhỏ mà máy chủ hoặc mã chạy trong trình duyệt có thể dùng để duy trì trạng thái, tùy cơ chế và giới hạn của trình duyệt. Cookie có thể phục vụ phiên đăng nhập, lựa chọn ngôn ngữ, giỏ hàng, đo lường hoặc nhận diện lặp lại. Ngoài cookie còn có các hình thức lưu trạng thái như local storage; chúng có thuộc tính kỹ thuật và kiểm soát truy cập khác nhau.
+**Cookies** are small data pieces a server or browser-running code can use to maintain state, subject to browser mechanisms and limits. Cookies can serve login sessions, language choices, shopping carts, measurement, or repeat recognition. Beyond cookies, state storage includes local storage and similar mechanisms; they have different technical properties and access controls.
 
-- **Cookie bên thứ nhất (first-party)** thường gắn với ngữ cảnh trang/dịch vụ mà người dùng đang truy cập. Nó vẫn có thể dùng để theo dõi hành vi trong dịch vụ đó.
-- **Cookie bên thứ ba (third-party)** xuất hiện trong ngữ cảnh mà tài nguyên từ miền khác được nhúng hoặc gọi. Khả năng lưu và truy cập cookie loại này phụ thuộc vào chính sách trình duyệt, thiết lập người dùng và cơ chế phân vùng/chặn theo dõi.
-- **Cookie phiên** thường gắn với một phiên sử dụng; **cookie bền vững** có thời gian tồn tại được cấu hình. Thời gian sống kỹ thuật không đồng nghĩa dữ liệu liên quan ở máy chủ cũng được xóa cùng lúc.
+- **First-party cookies** generally associate with the site/service context the user is visiting. They can still be used to track behavior within that service.
+- **Third-party cookies** appear when resources from another domain are embedded or invoked. Storing and accessing such cookies depend on browser policies, user settings, and partitioning/anti-tracking mechanisms.
+- **Session cookies** typically tie to a usage session; **persistent cookies** have configured lifetimes. Technical expiration does not mean corresponding server-side data is deleted simultaneously.
 
-Không nên kết luận “bên thứ nhất là an toàn về riêng tư” hoặc “đã chặn cookie bên thứ ba là không thể theo dõi”. Phân tích phía máy chủ, mã tài khoản, dữ liệu truyền trong yêu cầu và các cơ chế nhận diện khác vẫn có thể tạo dấu vết.
+Do not conclude “first-party is privacy-safe” or “blocking third-party cookies prevents tracking”. Server-side analytics, account IDs, data passed in requests, and other recognition techniques can still create traces.
 
-### 3.3. Địa chỉ IP và thông tin kết nối
+### 3.3. IP addresses and connection information
 
-Địa chỉ IP thường hiện diện khi thiết bị kết nối đến dịch vụ và có thể được ghi trong log mạng, proxy, máy chủ ứng dụng hoặc hệ thống chống lạm dụng. Nhưng IP **không phải giấy tờ nhận dạng cá nhân**: nhiều người có thể dùng chung IP công cộng qua NAT, IP có thể thay đổi, và VPN/proxy có thể che địa chỉ mạng gốc. Ngược lại, IP kết hợp với thời điểm, tài khoản và các dữ liệu khác có thể giúp xác định hoặc phân biệt một cá nhân trong bối cảnh cụ thể.
+IP addresses typically appear when a device connects to a service and may be recorded in network logs, proxies, app servers, or anti-abuse systems. Yet an IP is **not a personal ID card**: many people can share a public IP behind NAT, IPs can rotate, and VPNs/proxies can mask original network addresses. Conversely, IP combined with timestamps, accounts, and other data can help identify or distinguish an individual in specific contexts.
 
-Thông tin liên quan còn có: user-agent, múi giờ, loại kết nối, thông tin TLS ở mức có thể quan sát, đường dẫn yêu cầu, referrer, mã lỗi và dấu thời gian. Từng trường có thể phục vụ vận hành nhưng cũng tạo ra khả năng liên kết.
+Related information includes: user-agent, timezone, connection type, observable TLS details, request path, referrer, error codes, and timestamps. Each field may serve operations yet also creates linkability.
 
-### 3.4. Định danh trên thiết bị di động
+### 3.4. Mobile device identifiers
 
-Ứng dụng di động có thể sử dụng mã cài đặt ứng dụng, mã phiên, push token, mã tài khoản hoặc những mã do hệ điều hành cung cấp theo chính sách từng nền tảng. Một số hệ sinh thái có cơ chế định danh phục vụ quảng cáo kèm quyền kiểm soát của người dùng và hạn chế truy cập. Khả năng có được, làm mới hoặc sử dụng các mã này thay đổi theo hệ điều hành, phiên bản và cấu hình.
+Mobile apps may use app installation IDs, session IDs, push tokens, account IDs, or OS-provided identifiers governed by platform policies. Some ecosystems offer advertising identifiers with user controls and access restrictions. Availability, reset behavior, and usage of these IDs vary by OS, version, and settings.
 
-**Push token** phục vụ gửi thông báo nhưng cũng có thể trở thành điểm liên kết nếu được giữ hoặc chia sẻ sai mục đích. Quyền truy cập vị trí, danh bạ, ảnh hoặc cảm biến phải được xem xét riêng theo nhu cầu thực sự của tính năng.
+**Push tokens** serve notification delivery yet can also become linkage points if retained or shared improperly. Permissions for location, contacts, photos, or sensors must be evaluated individually against actual feature needs.
 
-### 3.5. Fingerprinting: nhận diện từ tổ hợp dấu hiệu
+### 3.5. Fingerprinting: recognition from combined signals
 
-**Device/browser fingerprinting** là kỹ thuật dùng nhiều đặc điểm quan sát được từ trình duyệt, thiết bị hoặc kết nối để tạo ra dấu hiệu nhận diện tương đối. Ví dụ có thể gồm ngôn ngữ, múi giờ, độ phân giải, loại trình duyệt và các đặc điểm môi trường khác.
+**Device/browser fingerprinting** uses multiple observable traits from a browser, device, or connection to construct a relatively distinctive signature. Examples include language, timezone, screen resolution, browser type, and other environmental attributes.
 
-Fingerprint thường mang tính **xác suất**: không bảo đảm định danh duy nhất, có thể thay đổi khi cập nhật hoặc thay thiết bị, và hai người có thể có dấu hiệu gần giống nhau. Tuy nhiên, khi kết hợp với tài khoản, IP và lịch sử phiên, nó có thể hỗ trợ nhận diện lặp lại mà không cần cookie bền vững.
+Fingerprints are generally **probabilistic**: they do not guarantee unique identification, can change upon updates or device switches, and two users may share nearly identical signals. However, when combined with accounts, IPs, and session history, they can support repeat recognition without persistent cookies.
 
-Một số kỹ thuật phòng chống gian lận sử dụng tín hiệu thiết bị; việc có mục đích an ninh không tự động cho phép giữ hoặc sử dụng mọi tín hiệu cho mục đích quảng cáo. Cần đánh giá mục đích, mức cần thiết, tính minh bạch, thời hạn lưu và việc chia sẻ.
+Some anti-fraud techniques use device signals; having a security purpose does not automatically authorize retaining or using all signals for advertising. Purpose, necessity, transparency, retention limits, and sharing must be assessed.
 
-### 3.6. Định danh trong URL, log và công cụ phân tích
+### 3.6. Identifiers in URLs, logs, and analytics tools
 
-Dấu vết số có thể được truyền đi ngoài ý muốn qua các trường ít được chú ý:
+Digital footprints can be transmitted unintentionally through overlooked channels:
 
-- **Tham số truy vấn của URL:** mã người dùng, email, số đơn hoặc mã truy cập nếu ứng dụng thiết kế không cẩn thận.
-- **Referrer:** có thể tiết lộ một phần địa chỉ trang trước đó cho bên nhận tài nguyên, tùy chính sách referrer và trình duyệt.
-- **Analytics event:** chứa tên hành động, thời gian, mã phiên, thuộc tính thiết bị và các trường do SDK tự thu thập.
-- **Log và trace:** ghi đường dẫn, header, thông tin lỗi hoặc payload; dễ bị sao chép sang công cụ giám sát và cảnh báo.
-- **Tệp xuất và sao lưu:** lưu bản sao dấu vết sau khi dữ liệu gốc đã hết hạn hoặc người dùng yêu cầu xóa.
+- **URL query parameters:** user IDs, emails, order numbers, or access tokens if applications are carelessly designed.
+- **Referrer:** can reveal part of the previous page address to resource recipients, depending on referrer policies and browsers.
+- **Analytics events:** contain action names, timestamps, session IDs, device attributes, and fields auto-collected by SDKs.
+- **Logs and traces:** record paths, headers, error info, or payloads; easily copied to monitoring and alerting tools.
+- **Exports and backups:** retain footprint copies after source data expires or users request deletion.
 
-Nhãn “metadata” hay “telemetry” **không làm mất tính chất dữ liệu cá nhân** nếu thông tin đó có thể nhận diện hoặc liên kết tới một người.
+Labels like “metadata” or “telemetry” **do not strip away personal data status** if that information can identify or link to a person.
 
-## 4. Dấu vết số được tạo và liên kết như thế nào?
+## 4. How Are Digital Footprints Created and Linked?
 
-### 4.1. Luồng minh họa của một lượt truy cập
+### 4.1. Illustrative flow of a visit
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng mở website hoặc ứng dụng] --> B[Trình duyệt hoặc ứng dụng]
-    B --> C[Máy chủ của dịch vụ]
-    B --> D[SDK hoặc tài nguyên bên thứ ba nếu được tích hợp]
-    C --> E[Nhật ký vận hành và bảo mật]
-    C --> F[Dữ liệu tài khoản và nghiệp vụ]
-    C --> G[Sự kiện đo lường phía máy chủ]
-    D --> H[Nền tảng bên nhận]
-    E --> I[Hạn lưu và kiểm soát truy cập]
+    A[User opens website or app] --> B[Browser or application]
+    B --> C[Service backend servers]
+    B --> D[Third-party SDKs or resources if integrated]
+    C --> E[Operational and security logs]
+    C --> F[Account and business data]
+    C --> G[Server-side measurement events]
+    D --> H[Recipient platforms]
+    E --> I[Retention limits and access control]
     F --> I
     G --> I
-    H --> J[Quy định chia sẻ, bên nhận và xóa]
+    H --> J[Sharing rules, recipients, and deletion]
 ~~~
 
-Sơ đồ biểu diễn **những luồng có thể có**, không khẳng định mọi ứng dụng đều gửi dữ liệu cho bên thứ ba. Số lượng luồng thực tế phải được xác minh qua thiết kế, cấu hình SDK, lưu lượng mạng, log và danh sách bên nhận.
+The diagram illustrates **possible flows**, not a claim that every application sends data to third parties. Actual flows must be verified via design, SDK configurations, network traffic, logs, and recipient lists.
 
-Trong một lượt truy cập, dịch vụ có thể ghi thời điểm, IP và đường dẫn để vận hành; một công cụ phân tích có thể nhận sự kiện “xem sản phẩm”; một cookie hoặc mã phiên có thể gắn nhiều sự kiện; sau đăng nhập, lịch sử đó có thể liên kết với tài khoản. Quyết định **khi nào liên kết và liên kết đến mức nào** ảnh hưởng trực tiếp đến quyền riêng tư.
+During a visit, the service may log timestamp, IP, and path for operations; an analytics tool may receive a “product viewed” event; a cookie or session ID may tie multiple events; after login, that history may link to an account. Decisions on **when to link and how far to link** directly affect privacy.
 
-### 4.2. Liên kết xác định và liên kết xác suất
+### 4.2. Deterministic and probabilistic matching
 
-**Liên kết xác định (deterministic matching)** dựa trên khóa hoặc quan hệ đã biết, chẳng hạn một User ID gắn với nhiều giao dịch, hoặc một tài khoản đăng nhập trên hai thiết bị. Nó có thể rất chính xác trong phạm vi dữ liệu có sẵn nhưng vẫn cần kiểm soát quyền và mục đích.
+**Deterministic matching** relies on known keys or relationships, such as a User ID attached to multiple transactions, or an account logged in on two devices. It can be highly accurate within available data yet still requires permission and purpose controls.
 
-**Liên kết xác suất (probabilistic matching)** dự đoán hai dấu vết có thể thuộc cùng một người dựa trên nhiều tín hiệu, chẳng hạn thời gian, thiết bị, IP và hành vi. Kết quả có khả năng sai và cần đánh giá nguy cơ gắn nhầm hồ sơ.
+**Probabilistic matching** predicts that two traces likely belong to the same person based on multiple signals, such as timing, device, IP, and behavior. Results carry error potential and require evaluating the risk of misattributing profiles.
 
-Ví dụ, nhiều người ở một quán cà phê có thể dùng cùng IP công cộng. Nếu hệ thống coi IP là “một người duy nhất”, các hành vi của nhiều khách có thể bị ghép sai vào một hồ sơ. Ngược lại, một người đăng nhập cùng tài khoản trên điện thoại và máy tính có thể được nối lịch sử giữa hai thiết bị rất dễ dàng.
+For example, multiple people at a café may share the same public IP. If a system treats IP as “one unique person”, behaviors of multiple patrons can be wrongly merged into one profile. Conversely, one person logging into the same account on a phone and laptop can easily have their history joined across devices.
 
-### 4.3. Tình huống: từ lượt xem sản phẩm đến hồ sơ cá nhân
+### 4.3. Scenario: from product views to personal profile
 
-1. Một người chưa đăng nhập mở trang bán hàng; ứng dụng sinh mã phiên ngẫu nhiên và ghi ba lượt xem sản phẩm.
-2. Người đó đăng nhập và mua hàng. Hệ thống liên kết phiên với User ID để thực hiện giao dịch.
-3. Nếu mọi sự kiện cũ được lưu kèm User ID lâu dài, một chuỗi hành vi trước khi đăng nhập nay được gắn vào tài khoản cụ thể.
-4. Nếu User ID hoặc định danh có thể liên kết được gửi thêm cho đối tác quảng cáo, phạm vi người có khả năng dựng hồ sơ có thể tiếp tục mở rộng.
+1. An unauthenticated user opens a storefront; the app generates a random session ID and logs three product views.
+2. That person logs in and makes a purchase. The system links the session with User ID to fulfill the transaction.
+3. If all prior events are stored alongside the long-term User ID, a pre-login behavioral sequence is now bound to a specific account.
+4. If the User ID or linkable identifiers are also sent to an ad partner, the scope of parties capable of building profiles expands further.
 
-Điều đáng quan tâm không chỉ là **từng trường đã thu thập**, mà là **sự thay đổi khả năng nhận diện sau mỗi lần liên kết**. Cần xác định rõ việc liên kết có thực sự cần cho mục đích đã nêu, có được thông báo phù hợp và được kiểm soát hay không.
+What matters is not just **each individual field collected**, but **how identifiability changes after each linkage step**. One must verify whether the linkage is genuinely necessary for the stated purpose, properly notified, and controlled.
 
-### 4.4. Liên kết nhiều nguồn có thể tạo suy luận nhạy cảm
+### 4.4. Linking multiple sources can create sensitive inferences
 
-Một tập hợp trang đã xem, truy vấn tìm kiếm, thời gian và vị trí có thể hỗ trợ suy luận về sức khỏe, tài chính, mối quan hệ hoặc thói quen sinh hoạt, dù không có trường nào được đặt tên là “sức khỏe” hay “đời sống riêng tư”.
+A collection of pages viewed, search queries, timestamps, and locations can enable inferring health, finances, relationships, or daily habits, even if no field is named “health” or “private life”.
 
-Việc suy luận không phải lúc nào cũng đúng. Chính tính không chắc chắn đó cũng gây hại nếu tổ chức sử dụng suy luận để đưa ra quyết định có tác động đến cá nhân mà không có kiểm tra, cơ chế phản hồi hoặc giải thích phù hợp.
+Inferences are not always accurate. That uncertainty itself causes harm if an organization uses inferences to make decisions impacting individuals without proper verification, feedback mechanisms, or explanations.
 
-## 5. Dữ liệu giả danh, ẩn danh và rủi ro tái nhận diện
+## 5. Pseudonymous Data, Anonymous Data, and Re-Identification Risks
 
-### 5.1. Giả danh không đồng nghĩa ẩn danh
+### 5.1. Pseudonymization does not equal anonymization
 
-**Giả danh (pseudonymization)** là thay một định danh trực tiếp bằng mã khác, đồng thời giữ khả năng liên kết hoặc nhận diện lại qua thông tin bổ sung. Ví dụ, lưu User ID dưới dạng mã ngẫu nhiên nhưng hệ thống khác vẫn giữ bảng ánh xạ mã ↔ tài khoản. Biện pháp này có thể giảm rủi ro nếu bảng ánh xạ được bảo vệ và tách quyền, nhưng dữ liệu vẫn có thể là dữ liệu cá nhân.
+**Pseudonymization** replaces a direct identifier with another code while retaining the capability to link or re-identify via auxiliary information. For example, storing User ID as a random code while another system retains the code ↔ account mapping table. This measure can reduce risk if the mapping table is protected and access-separated, yet the data can still be personal data.
 
-**Ẩn danh (anonymization)** hướng đến việc không còn khả năng nhận diện cá nhân một cách thực tế trong bối cảnh liên quan. Việc xóa tên, cắt email, mã hóa, băm hoặc gom nhóm chưa tự chứng minh dữ liệu đã được ẩn danh. Phải đánh giá khả năng liên kết lại bằng nguồn dữ liệu phụ, thuộc tính hiếm, truy vấn lặp và công nghệ sẵn có.
+**Anonymization** aims at practically eliminating the capability to identify individuals in the relevant context. Deleting names, truncating emails, encrypting, hashing, or grouping does not self-prove data is anonymized. Linkability via auxiliary data sources, rare attributes, repeated queries, and available technology must be evaluated.
 
-### 5.2. Vì sao băm định danh chưa đủ?
+### 5.2. Why hashing identifiers is not enough
 
-Giả sử tổ chức thay email bằng giá trị băm cố định trong bảng phân tích. Nếu cùng một email luôn tạo cùng một giá trị, hệ thống vẫn có thể liên kết tất cả sự kiện của người đó. Với tập đầu vào dễ đoán như email hoặc số điện thoại, một bên có thể thử các giá trị dự đoán để tìm quan hệ, tùy cách băm và biện pháp bảo vệ.
+Suppose an organization replaces emails with a fixed hash value in an analytics table. If the same email always yields the same value, the system can still link all events of that person. With predictable input domains like emails or phone numbers, a party can test candidate values to find matches, depending on the hashing scheme and protections.
 
-HMAC với khóa bí mật được quản lý tốt có thể làm khó việc dò từ điển hơn so với băm trần, nhưng **vẫn duy trì khả năng liên kết** trong phạm vi khóa và không tự tạo dữ liệu ẩn danh. Mỗi cách triển khai cần đánh giá theo mục đích, độ bền định danh, quyền truy cập và vòng đời khóa.
+HMAC with a well-managed secret key can make dictionary probing harder than plain hashing, yet it **still preserves linkability** within the key's scope and does not automatically create anonymous data. Each implementation must be evaluated on purpose, identifier persistence, access control, and key lifecycle.
 
-### 5.3. Các yếu tố quyết định nguy cơ tái nhận diện
+### 5.3. Factors determining re-identification risk
 
-| Câu hỏi | Ví dụ cần kiểm tra |
+| Question | Example to Check |
 | --- | --- |
-| Có thuộc tính hiếm hoặc tổ hợp duy nhất không? | Một lịch sử vị trí với các điểm rất cụ thể |
-| Dữ liệu có nối được qua nhiều lần truy cập không? | Mã phiên ổn định trong nhiều tháng |
-| Có bảng ánh xạ hoặc hệ thống khác giữ định danh gốc không? | User ID liên kết trực tiếp với CRM |
-| Có nguồn công khai hoặc dữ liệu đối tác hỗ trợ đối chiếu không? | Lịch làm việc, bài đăng mạng xã hội, giao dịch |
-| Có thể suy ra thông tin từ các nhóm quá nhỏ không? | Báo cáo tổng hợp chỉ có một hoặc hai cá nhân |
-| Quyền truy cập và khả năng tải xuất có bị giới hạn không? | Dashboard cho phép lọc và xuất từng dòng |
+| Are there rare attributes or unique combinations? | A location history with very specific stops |
+| Can data be joined across multiple visits? | A session ID stable across several months |
+| Is there a mapping table or another system holding original identifiers? | User ID directly linked with CRM |
+| Are there public sources or partner datasets enabling cross-reference? | Work schedules, social media posts, transactions |
+| Can information be deduced from overly small groups? | Aggregated reports with only one or two individuals |
+| Are access permissions and export capabilities restricted? | Dashboards allowing filtering and row-by-row export |
 
-Đánh giá nguy cơ tái nhận diện phải được lặp lại khi dữ liệu mới được kết hợp hoặc công nghệ, phạm vi người nhận thay đổi.
+Re-identification risk assessments must be repeated when new data is combined or when technology and recipient scopes change.
 
-## 6. Rủi ro quyền riêng tư từ dấu vết số
+## 6. Privacy Risks from Digital Footprints
 
-| Rủi ro | Tình huống minh họa | Tác động có thể xảy ra |
+| Risk | Illustrative Scenario | Possible Impact |
 | --- | --- | --- |
-| **Theo dõi kéo dài** | Một mã trình duyệt được dùng trong nhiều năm | Lộ lịch sử sở thích, nhịp sinh hoạt, hành vi |
-| **Liên kết ngoài kỳ vọng** | Dữ liệu trước đăng nhập nối với hồ sơ đã xác thực | Người dùng bị nhận diện từ những hoạt động tưởng là riêng biệt |
-| **Chia sẻ thiếu minh bạch** | SDK gửi thông tin sử dụng đến nhiều bên nhận | Mất kiểm soát mục đích và phạm vi xử lý tiếp theo |
-| **Tái nhận diện** | Tập dữ liệu đã bỏ tên được ghép với vị trí và thời điểm | Khả năng xác định người trong tập dữ liệu được cho là ẩn danh |
-| **Lập hồ sơ và suy luận sai** | Hệ thống suy đoán sở thích hoặc tình trạng cá nhân từ lịch sử truy cập | Phân biệt đối xử, quyết định bất lợi hoặc gán nhầm hồ sơ |
-| **Tiết lộ qua log, URL hoặc báo cáo** | Email/mã phiên nằm trong log hoặc liên kết được chia sẻ | Lộ dữ liệu, lạm dụng phiên, rủi ro lừa đảo |
-| **Lưu giữ không giới hạn** | Bản ghi telemetry, bản sao lưu và tệp xuất tồn tại lâu | Mở rộng phạm vi tác động nếu sau này bị truy cập trái phép |
-| **Khó thực hiện quyền dữ liệu** | Không biết dấu vết nào gắn với người yêu cầu xóa | Không tìm, sửa, hạn chế hoặc xóa được dữ liệu phù hợp |
+| **Prolonged tracking** | A browser ID used for years | Exposes interest history, daily rhythm, behavior |
+| **Unexpected linkage** | Pre-login data joined to verified profile | Users identified from activities thought separate |
+| **Opaque sharing** | SDK sends usage data to multiple recipients | Loss of control over onward processing purposes and scope |
+| **Re-identification** | De-identified dataset joined with locations and timestamps | Ability to identify people in supposedly anonymous data |
+| **Profiling and wrong inference** | System guesses preferences or personal state from visit history | Discrimination, adverse decisions, or misprofiling |
+| **Exposure via logs, URLs, or reports** | Email/session ID sits in logs or shared links | Data leak, session abuse, phishing risk |
+| **Unlimited retention** | Telemetry records, backups, and exports persist long-term | Expands impact scope if later accessed without authorization |
+| **Difficulty fulfilling data rights** | Unknown which traces belong to a deletion requester | Unable to locate, correct, restrict, or delete data properly |
 
-Mức rủi ro phụ thuộc vào loại thông tin, người có thể truy cập, thời gian, quy mô, khả năng liên kết, nhóm người bị ảnh hưởng và bối cảnh sử dụng. Một dữ liệu phục vụ chống gian lận có thể có mục đích chính đáng nhưng vẫn cần giới hạn sử dụng và thời hạn lưu.
+Risk level depends on information type, who has access, duration, scale, linkability, affected groups, and usage context. Anti-fraud data may have a legitimate purpose yet still requires usage limits and retention periods.
 
-## 7. Bảo vệ định danh theo toàn bộ vòng đời dữ liệu
+## 7. Protecting Identifiers Across the Entire Data Lifecycle
 
-### 7.1. Trước khi thu thập: xác định nhu cầu thực tế
+### 7.1. Before collection: establish real necessity
 
-Mỗi định danh nên được gắn với một **mục đích rõ ràng và cần thiết**. Một số câu hỏi thiết kế:
+Each identifier should tie to a **clear and necessary purpose**. Design questions:
 
-- Tính năng này cần nhận diện **một cá nhân**, **một phiên** hay chỉ cần **tổng số lượt**?
-- Có thể dùng số liệu tổng hợp thay vì lưu lịch sử cấp người dùng không?
-- Có thể lưu khu vực gần đúng thay vì vị trí chính xác không?
-- Có cần định danh tồn tại qua nhiều phiên hay chỉ trong thời gian xử lý yêu cầu?
-- Có thể tách dữ liệu vận hành/bảo mật khỏi dữ liệu phân tích hoặc quảng cáo không?
+- Does this feature need to identify **an individual**, **a session**, or only **total counts**?
+- Can aggregated metrics be used instead of storing user-level history?
+- Can approximate region be stored instead of precise location?
+- Does the identifier need to persist across sessions or only for request processing?
+- Can operational/security data be separated from analytics or advertising data?
 
-Ví dụ, để đo số lượt bấm một nút mỗi ngày, số đếm tổng hợp có thể đủ. Việc tạo ID bền vững cho từng người chỉ để tăng bộ đếm thường mở rộng khả năng theo dõi mà mục đích ban đầu không cần.
+For example, to measure daily clicks on a button, an aggregate counter may suffice. Creating persistent per-person IDs just to increment a counter often expands tracking capabilities unneeded by the original purpose.
 
-### 7.2. Khi thu thập: kiểm soát từ giao diện đến SDK
+### 7.2. At collection: control from UI to SDK
 
-Thiết kế thông báo cần phản ánh những gì hệ thống thực sự thu thập và dùng vào mục đích gì. Tránh một mô tả quá rộng như “để cải thiện trải nghiệm” nếu dữ liệu được dùng cho nhiều mục đích khác biệt.
+Notice design must reflect what the system actually collects and why. Avoid overly broad descriptions like “to improve experience” when data serves multiple distinct purposes.
 
-Khi triển khai:
+When implementing:
 
-1. Kiểm kê trường dữ liệu tự thu thập bởi trình duyệt, SDK, proxy, máy chủ và bên thứ ba.
-2. Tách mục đích thiết yếu như xác thực/ổn định dịch vụ khỏi mục đích tùy chọn như một số hoạt động đo lường hoặc quảng cáo, theo quy định và cơ sở xử lý áp dụng.
-3. Cho phép người dùng quản lý lựa chọn phù hợp và bảo đảm lựa chọn có tác dụng trong luồng kỹ thuật thực tế.
-4. Hạn chế việc tự động ghi full URL, chuỗi truy vấn, referrer, header chứa bí mật, dữ liệu biểu mẫu hoặc vị trí chính xác.
-5. Kiểm tra lưu lượng gửi đi từ ứng dụng trong những trạng thái khác nhau, bao gồm trước đăng nhập, sau đăng nhập và khi người dùng từ chối xử lý tùy chọn.
+1. Inventory data fields automatically collected by browsers, SDKs, proxies, servers, and third parties.
+2. Separate essential purposes like authentication/service stability from optional purposes such as certain measurement or advertising, per applicable rules and processing bases.
+3. Let users manage appropriate choices and ensure those choices take effect in actual technical flows.
+4. Restrict automatic logging of full URLs, query strings, referrers, headers containing secrets, form inputs, or precise locations.
+5. Inspect outbound application traffic across states: pre-login, post-login, and when users opt out of optional processing.
 
-Không có một công thức “mọi cookie đều phải xin đồng ý” đúng cho mọi nơi và mọi mục đích. Nghĩa vụ cụ thể cần được xác định theo quy định có hiệu lực, loại cookie/công nghệ, mục đích và cơ sở xử lý liên quan.
+There is no single rule that “every cookie requires consent” everywhere and for every purpose. Specific obligations must be determined by applicable regulations, cookie/technology type, purpose, and relevant legal basis.
 
-### 7.3. Khi lưu trữ và sử dụng: giới hạn liên kết
+### 7.3. At storage and use: limit linkage
 
-- Phân quyền truy cập theo nhiệm vụ; không cho mọi nhóm phân tích truy vấn bảng nối ID với hồ sơ gốc.
-- Mã hóa phù hợp khi truyền và lưu, quản lý khóa và bảo vệ token.
-- Tách danh mục định danh trực tiếp khỏi bảng phân tích khi làm vậy giảm rủi ro; quản lý chặt khóa ánh xạ.
-- Hạn chế truy vấn từng dòng, xuất dữ liệu thô và phân tích các nhóm quá nhỏ.
-- Rà soát việc nối dữ liệu giữa các mục đích; có thể cần đánh giá và thông báo bổ sung khi mục đích thay đổi.
-- Ghi lại người truy cập, lý do, thời điểm và hành động liên quan trong phạm vi cần thiết; bản thân audit log cũng phải được bảo vệ và đặt hạn lưu.
+- Restrict access by duty; do not allow every analytics team to query tables joining IDs to source profiles.
+- Encrypt appropriately in transit and at rest, manage keys, and protect tokens.
+- Separate direct identifier catalogs from analytics tables when doing so reduces risk; tightly govern mapping keys.
+- Restrict row-level queries, raw exports, and analysis of overly small groups.
+- Review data joins across purposes; additional assessment and notice may be needed when purposes change.
+- Log who accessed what, why, when, and which action within necessary scope; audit logs themselves must be protected and have retention limits.
 
-Việc thay User ID bằng mã băm cố định mà tất cả nhóm đều nhìn thấy có thể chỉ đổi tên trường chứ không làm giảm khả năng theo dõi. Cần kiểm soát cả **độ bền của khóa liên kết** lẫn **quyền nối dữ liệu**.
+Replacing User ID with a static hash visible to all teams may merely rename the field without reducing tracking capability. Both **persistence of linking keys** and **permission to join data** must be controlled.
 
-### 7.4. Khi chia sẻ: xem dữ liệu thực sự đi đâu
+### 7.4. At sharing: inspect where data actually goes
 
-Một dịch vụ web có thể gửi dữ liệu cho CDN, công cụ phân tích, nền tảng gửi email, đơn vị xử lý thanh toán hoặc nhà cung cấp hỗ trợ. Mỗi bên nhận cần được xem xét theo công việc thực hiện và trường dữ liệu cần thiết:
+A web service may send data to CDNs, analytics tools, email platforms, payment processors, or support vendors. Each recipient must be reviewed for work performed and required data fields:
 
-| Câu hỏi khi chia sẻ | Cách kiểm chứng |
+| Sharing Question | How to Verify |
 | --- | --- |
-| Bên nhận là ai và giữ vai trò gì? | Danh sách nhà cung cấp, hợp đồng và trách nhiệm xử lý |
-| Mục đích chia sẻ là gì? | Bản đồ luồng dữ liệu và mô tả mục đích |
-| Có gửi ID bền vững hoặc dữ liệu nhận diện không cần thiết không? | Kiểm tra request, payload, metadata và cấu hình SDK |
-| Bên nhận được giữ hoặc chuyển tiếp trong bao lâu? | Điều khoản lưu giữ, xử lý tiếp và yêu cầu xóa |
-| Người dùng được thông tin và có lựa chọn nào? | Nội dung thông báo và hành vi tương ứng trên sản phẩm |
-| Có thể thu hồi hoặc xử lý yêu cầu của cá nhân sau khi chia sẻ không? | Quy trình gửi yêu cầu, xác nhận và dấu vết xử lý |
+| Who is the recipient and what role do they hold? | Vendor list, contracts, and processing responsibilities |
+| What is the purpose of sharing? | Data flow maps and purpose descriptions |
+| Are persistent IDs or unnecessary identifying data sent? | Inspect requests, payloads, metadata, and SDK configs |
+| How long can the recipient retain or onward-transfer data? | Retention clauses, further processing, and deletion requirements |
+| What information and choices do users receive? | Notice text and corresponding product behavior |
+| Can consent be withdrawn or individual requests handled after sharing? | Request forwarding workflow, confirmation, and audit trail |
 
-### 7.5. Khi lưu giữ và xóa: kiểm kê mọi bản sao
+### 7.5. At retention and deletion: inventory all copies
 
-Định danh và dấu vết số có thể tồn tại ở cơ sở dữ liệu giao dịch, bảng phân tích, dữ liệu lưu đệm, hàng đợi, hệ thống log, bản sao lưu, kho dữ liệu dùng chung, tệp xuất và các nhà cung cấp.
+Identifiers and digital footprints can exist in transactional databases, analytics tables, caches, queues, logging systems, backups, shared warehouses, export files, and vendors.
 
-Do đó, cần thiết lập hạn lưu theo **mục đích và loại dữ liệu**, thay vì một giá trị mặc định vô thời hạn. Khi không còn mục đích hoặc có yêu cầu hợp lệ, thực hiện xóa, giảm chi tiết hoặc ẩn danh khi phù hợp với nghĩa vụ áp dụng.
+Therefore, set retention limits by **purpose and data type**, rather than an indefinite default. When the purpose ends or a valid request arrives, execute deletion, coarsening, or anonymization as aligned with applicable obligations.
 
-Với các bản sao lưu không hỗ trợ xóa từng bản ghi ngay lập tức, cần có chu kỳ loại bỏ, giới hạn truy cập, kế hoạch xử lý sau khôi phục và cách ghi nhận tiến độ. Không được hứa dữ liệu đã biến mất khỏi mọi nơi khi thực tế chưa có cơ sở xác minh.
+For backups not supporting immediate per-record deletion, establish purge cycles, access restrictions, post-restore handling plans, and progress tracking. Never promise data has vanished everywhere when verification is lacking.
 
-## 8. Ví dụ kỹ thuật: đo lường mà không tạo ID theo dõi không cần thiết
+## 8. Technical Example: Measuring Without Creating Unnecessary Tracking IDs
 
-Giả sử nhóm sản phẩm cần thống kê số lần hoàn tất thanh toán trên web và di động theo ngày. Việc gửi email, User ID, IP, mã phiên, toàn bộ URL hay nội dung giỏ hàng cho hệ thống số liệu không phải là điều kiện cần để tính tổng số lượt.
+Suppose a product team needs daily web and mobile checkout completion counts. Sending email, User ID, IP, session ID, full URL, or cart contents to the metrics system is not a requirement for computing total counts.
 
-### 8.1. Thiết kế sự kiện tối thiểu
+### 8.1. Minimal event design
 
 ~~~ts
-// Mô hình minh họa cho số liệu tổng hợp.
-// Các tên sự kiện và trường được phép là danh sách cố định.
+// Illustrative model for aggregated metrics.
+// Allowed event names and fields are a fixed list.
 type MetricName = "checkout_completed" | "checkout_failed";
 type Platform = "web" | "mobile";
 
 type AggregateMetric = {
   event: MetricName;
-  day: string; // YYYY-MM-DD theo múi giờ báo cáo đã thống nhất
+  day: string; // YYYY-MM-DD in agreed reporting timezone
   platform: Platform;
 };
 
@@ -289,155 +289,155 @@ function makeMetric(
   return { event, platform, day };
 }
 
-// Hệ thống nhận sự kiện, cộng số đếm theo ngày và nền tảng.
-// Không thêm email, userId, sessionId, token, full URL, referrer
-// hoặc chi tiết đơn hàng vào dữ liệu số liệu được lưu.
+// System ingests events, increments counts by day and platform.
+// Does not add email, userId, sessionId, token, full URL, referrer,
+// or order details into stored metric data.
 ~~~
 
-Ví dụ trên chỉ giới hạn **payload ứng dụng**. Dịch vụ nhận sự kiện vẫn có thể thấy IP, timestamp chi tiết hoặc các header ở tầng mạng; SDK có thể tự thêm trường. Vì vậy cần thiết kế cả phía nhận, nhật ký hạ tầng, thời gian lưu, quyền truy cập và hành vi thực tế của các bên cung cấp dịch vụ.
+The example above only limits the **application payload**. The receiving service can still see IPs, precise timestamps, or network-layer headers; SDKs may auto-append fields. Hence one must design the receiving side, infrastructure logs, retention durations, access controls, and actual vendor behavior.
 
-Nếu chỉ cần số đếm, có thể tổng hợp tại máy chủ và giữ tổng theo ngày. Nếu nghiệp vụ thực sự cần đối soát giao dịch, hãy tách dữ liệu nghiệp vụ đó khỏi dữ liệu đo lường và xác định chính sách truy cập/lưu giữ riêng.
+If only counts are needed, aggregate server-side and retain daily totals. If business genuinely needs transaction reconciliation, separate that business data from telemetry data and define distinct access/retention policies.
 
-### 8.2. Ví dụ tránh lộ thông tin qua URL và log
+### 8.2. Example avoiding information leaks via URLs and logs
 
-Một đường dẫn dạng:
+A URL like:
 
 ~~~text
 https://shop.example/confirm?email=lan@example.test&session_token=SECRET
 ~~~
 
-có nguy cơ để lộ email và token qua lịch sử trình duyệt, log truy cập, ảnh chụp màn hình, bản ghi giám sát hoặc luồng referrer trong những điều kiện nhất định. Giải pháp nên bắt đầu từ **không đưa bí mật và định danh không cần thiết vào URL**. Có thể dùng mã một lần có phạm vi và hạn dùng phù hợp, hoặc giữ trạng thái ở phiên đã xác thực, kết hợp kiểm soát quyền ở máy chủ.
+risks exposing email and token through browser history, access logs, screenshots, monitoring records, or referrer headers under certain conditions. Solutions must start with **keeping secrets and unnecessary identifiers out of URLs**. Use scoped, short-lived one-time codes, or keep state in authenticated sessions combined with server-side authorization checks.
 
-Đối với thống kê đường dẫn, có thể dùng **tên route đã định nghĩa sẵn** (ví dụ: trang xác nhận đơn hàng) thay cho bản sao URL đầy đủ. Nếu log cần phục vụ điều tra sự cố, hãy xây dựng danh sách trường được phép, che hoặc loại bỏ dữ liệu nhạy cảm, giới hạn quyền đọc và đặt hạn lưu phù hợp. Không coi thao tác che giao diện dashboard là tương đương với việc dữ liệu gốc không còn tồn tại.
+For path statistics, use **predefined route names** (e.g., order confirmation page) instead of copying full URLs. If logs are needed for incident investigation, define an allowlist of fields, mask or strip sensitive data, restrict read permissions, and set appropriate retention. Do not treat masking on a dashboard UI as equivalent to the underlying data no longer existing.
 
-## 9. Privacy by Design và đánh giá tác động
+## 9. Privacy by Design and Impact Assessments
 
-### 9.1. Privacy by Design cho hệ thống sử dụng định danh
+### 9.1. Privacy by Design for systems using identifiers
 
-**Privacy by Design** nghĩa là đưa quyền riêng tư thành yêu cầu thiết kế ngay từ lúc tạo tính năng và tiếp tục kiểm soát khi thay đổi mục đích, công nghệ hoặc đối tác. Với định danh trực tuyến, cần đặc biệt tập trung vào:
+**Privacy by Design** means embedding privacy as a design requirement from feature inception and maintaining control when purposes, technologies, or partners change. For online identifiers, focus particularly on:
 
-- **Mặc định thu thập ít:** chỉ tạo ID bền vững khi có nhu cầu rõ ràng.
-- **Giới hạn mục đích:** không tự động dùng ID đăng nhập cho quảng cáo hoặc nối mọi bộ dữ liệu với nhau.
-- **Giới hạn thời gian:** phiên, cookie, bảng sự kiện, log và bản sao được đặt hạn lưu độc lập và hợp lý.
-- **Giảm khả năng liên kết:** tách dữ liệu theo mục đích, giảm độ chi tiết, sử dụng tổng hợp/giả danh với kiểm soát phù hợp.
-- **Minh bạch và lựa chọn:** thông tin dễ hiểu và cơ chế kiểm soát phản ánh chính xác dữ liệu được xử lý.
-- **Quyền của cá nhân:** có khả năng tìm và xử lý các định danh, dấu vết liên quan khi yêu cầu được xác thực và hợp lệ.
-- **Kiểm chứng liên tục:** thử nghiệm luồng mạng, SDK, log, truy vấn phân tích và công cụ xuất dữ liệu sau mỗi thay đổi đáng kể.
+- **Minimal collection by default:** create persistent IDs only with clear need.
+- **Purpose limitation:** do not automatically reuse login IDs for advertising or join all datasets together.
+- **Time limitation:** sessions, cookies, event tables, logs, and copies receive independent, reasonable retention limits.
+- **Reducing linkability:** separate data by purpose, lower granularity, use aggregation/pseudonymization with proper controls.
+- **Transparency and choice:** understandable disclosures and controls accurately reflecting processed data.
+- **Individual rights:** ability to locate and process related identifiers and traces when requests are verified and valid.
+- **Continuous verification:** test network flows, SDKs, logs, analytics queries, and export tools after every significant change.
 
-### 9.2. Quyền của chủ thể dữ liệu cần được hỗ trợ ở cấp hệ thống
+### 9.2. Data subject rights must be supported at the system level
 
-Tùy pháp luật áp dụng, người liên quan có thể có quyền được thông tin, truy cập, đính chính, xóa, hạn chế hoặc phản đối xử lý, rút lại sự đồng ý trong trường hợp phù hợp, cũng như những quyền khác. Để thực hiện đúng, tổ chức phải xác định được những dấu vết nào có thể liên kết với một cá nhân.
+Depending on applicable law, data subjects may have rights to be informed, access, rectify, erase, restrict or object to processing, withdraw consent where appropriate, and other rights. To fulfill them properly, the organization must identify which traces link to an individual.
 
-Đây là một bài toán cân bằng: nếu xóa mọi quan hệ nối ID với tài khoản ngay lập tức mà chưa thiết kế quy trình, việc tìm các bản sao còn lại có thể khó hơn. Ngược lại, lưu bảng ánh xạ mãi mãi chỉ để xử lý các yêu cầu giả định có thể làm tăng rủi ro. Thiết kế nên có **cơ chế tra cứu đủ cần thiết, phân quyền chặt và thời hạn phù hợp**, đồng thời quy định cách xử lý trường hợp dữ liệu đã thực sự ẩn danh và không thể quy về cá nhân.
+This is a balancing act: deleting all ID-to-account links immediately without a workflow makes finding remaining copies harder. Conversely, keeping mapping tables forever just for hypothetical requests increases risk. Designs should feature **strictly necessary lookup mechanisms, tight permissions, and appropriate retention limits**, while defining how to handle data that is genuinely anonymized and no longer attributable to an individual.
 
-### 9.3. Khi nào nên đánh giá tác động quyền riêng tư?
+### 9.3. When should a privacy impact assessment be conducted?
 
-**Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)** là cách đánh giá có hệ thống mục đích, sự cần thiết, tính tương xứng, rủi ro đối với cá nhân và biện pháp giảm thiểu. Tên gọi, yêu cầu bắt buộc và tiêu chí kích hoạt tùy hệ thống pháp luật áp dụng.
+A **Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)** is a systematic evaluation of purpose, necessity, proportionality, risks to individuals, and mitigation measures. Exact naming, mandatory requirements, and triggers depend on the applicable legal regime.
 
-Các thay đổi đáng cân nhắc đánh giá sâu gồm:
+Changes warranting deep assessment include:
 
-1. Gắn một định danh bền vững để theo dõi hành vi trên quy mô lớn.
-2. Liên kết dữ liệu trước và sau đăng nhập hoặc giữa nhiều dịch vụ.
-3. Dùng fingerprinting, vị trí chi tiết hoặc suy luận đặc tính nhạy cảm.
-4. Chia sẻ dữ liệu hành vi cấp người dùng với nhiều nhà cung cấp.
-5. Đưa suy luận hoặc hồ sơ hành vi vào quyết định có tác động đáng kể đến người dùng.
+1. Attaching a persistent identifier to track behavior at large scale.
+2. Linking pre- and post-login data or across multiple services.
+3. Using fingerprinting, detailed location, or inferring sensitive characteristics.
+4. Sharing user-level behavioral data with multiple vendors.
+5. Feeding behavioral inferences or profiles into decisions with significant impact on users.
 
-Một bản đánh giá cần xác định tối thiểu: **mục đích**, dữ liệu và định danh được thu thập, nhóm người liên quan, sơ đồ luồng dữ liệu, thời gian lưu, bên nhận, khả năng liên kết, rủi ro gây hại, phương án ít xâm lấn hơn, biện pháp giảm thiểu, rủi ro còn lại và chủ sở hữu quyết định.
+An assessment should specify at minimum: **purpose**, data and identifiers collected, affected groups, data flow diagrams, retention periods, recipients, linkability, potential harms, less intrusive alternatives, mitigations, residual risks, and decision owners.
 
-### 9.4. Sơ đồ quyết định cho một định danh mới
+### 9.4. Decision flow for a new identifier
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất tạo hoặc thu thập định danh] --> B{Có mục đích cụ thể và hợp lệ?}
-    B -- Không --> X[Không thu thập]
-    B -- Có --> C{Chỉ cần số liệu tổng hợp hoặc ID ngắn hạn?}
-    C -- Có --> D[Chọn phương án ít liên kết hơn]
-    C -- Không --> E[Chứng minh nhu cầu ID bền vững]
-    D --> F[Kiểm tra minh bạch và cơ sở xử lý]
+    A[Proposal to create or collect an identifier] --> B{Specific and valid purpose?}
+    B -- No --> X[Do not collect]
+    B -- Yes --> C{Are aggregate stats or short-lived IDs sufficient?}
+    C -- Yes --> D[Choose lower-linkability option]
+    C -- No --> E[Justify need for persistent ID]
+    D --> F[Verify transparency and processing basis]
     E --> F
-    F --> G[Giới hạn truy cập, chia sẻ và hạn lưu]
-    G --> H[Đánh giá rủi ro và thực hiện kiểm thử]
-    H --> I[Giám sát và rà soát khi thay đổi]
+    F --> G[Limit access, sharing, and retention]
+    G --> H[Assess risks and run tests]
+    H --> I[Monitor and review upon changes]
 ~~~
 
-Sơ đồ là hướng dẫn tư duy thiết kế; không thay thế việc đánh giá quy định pháp luật, chính sách nội bộ hoặc mức độ rủi ro của từng loại dữ liệu.
+This flowchart is a design-thinking guide; it does not replace evaluating legal regulations, internal policies, or risk levels of specific data types.
 
-## 10. Hai tình huống thực hành
+## 10. Two Practice Scenarios
 
-### Tình huống A — Phân tích lượt truy cập làm lộ mã tài khoản
+### Scenario A — Traffic analytics exposes account IDs
 
-Một trang thương mại điện tử đưa User ID và email vào sự kiện “xem sản phẩm” để nhóm phân tích thuận tiện kết nối dữ liệu. SDK gửi sự kiện cùng URL đầy đủ tới bên thứ ba. Trang không có lỗi đăng nhập, kết nối được mã hóa và người dùng vẫn mua hàng bình thường.
+An e-commerce site includes User ID and email in “product viewed” events so analytics teams can easily join data. The SDK sends events with full URLs to a third party. The site has no login bugs, connections are encrypted, and users still purchase normally.
 
-**Nhận diện vấn đề:**
+**Identifying issues:**
 
-- ID và email là định danh có thể liên kết, trong khi mục tiêu đếm lượt xem có thể không cần cả hai.
-- SDK và URL có thể làm dữ liệu đi đến nhiều hệ thống và thời hạn lưu ngoài tầm quản lý trực tiếp.
-- Kết nối mã hóa giúp bảo vệ dữ liệu trên đường truyền nhưng không tự chứng minh mục đích thu thập hoặc chia sẻ là phù hợp.
+- ID and email are linkable identifiers, whereas view counting does not need either.
+- SDKs and URLs can send data to multiple systems with retention beyond direct control.
+- Encrypted connections protect data in transit but do not validate collection or sharing purposes.
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. Xác định mục đích đo lường, trường dữ liệu thực sự cần và cơ sở xử lý liên quan.
-2. Kiểm tra payload gửi đi và dữ liệu bên nhận đã lưu; loại bỏ ID/email/full URL khỏi các sự kiện không cần định danh.
-3. Cân nhắc tổng hợp số liệu hoặc mã ngắn hạn với kiểm soát riêng khi có nhu cầu phân tích phiên.
-4. Rà soát thông báo, cấu hình SDK, điều kiện chia sẻ, thời gian lưu và yêu cầu xử lý dữ liệu đã gửi trước đó.
-5. Đưa kiểm tra dữ liệu thực tế được gửi vào tiêu chí nghiệm thu và kiểm thử sau cập nhật SDK.
+1. Define measurement purpose, genuinely needed fields, and relevant processing basis.
+2. Inspect outbound payloads and vendor-stored data; strip IDs/emails/full URLs from events not needing identification.
+3. Consider aggregated metrics or short-lived IDs with separate controls when session analysis is needed.
+4. Review notices, SDK configs, sharing conditions, retention periods, and handling of previously transmitted data.
+5. Add actual transmitted-data checks to acceptance criteria and post-SDK-update testing.
 
-**Bài học:** Mục đích đo lường cần được chuyển thành yêu cầu dữ liệu rõ ràng; tiện lợi cho phân tích không đủ để biện minh thu thập mọi định danh sẵn có.
+**Lesson:** Measurement goals must translate into explicit data requirements; analytics convenience does not justify collecting every available identifier.
 
-### Tình huống B — Nối vị trí và mã thiết bị để dự đoán thói quen
+### Scenario B — Joining location and device ID to predict habits
 
-Một ứng dụng đề xuất địa điểm lưu tọa độ chính xác cùng mã cài đặt ứng dụng trong nhiều tháng. Nhóm sản phẩm muốn dùng lịch sử này để đoán nhà riêng, nơi làm việc và giờ đi lại thường xuyên, sau đó chia sẻ nhóm phân loại với đối tác tiếp thị.
+A place-recommendation app stores precise coordinates alongside an app installation ID for months. The product team wants to use this history to infer home, workplace, and regular commuting hours, then share segments with marketing partners.
 
-**Nhận diện vấn đề:**
+**Identifying issues:**
 
-- Dù không có họ tên, chuỗi vị trí có thể rất dễ liên kết với một người hoặc suy ra thông tin riêng tư.
-- Suy đoán nhà riêng và nơi làm việc tạo ra thông tin mới có khả năng gây hại.
-- Mục đích đề xuất địa điểm gần đây khác với mục đích dựng hồ sơ và chia sẻ tiếp thị; cần đánh giá độc lập.
-- Thời hạn lưu nhiều tháng và khả năng chia sẻ làm tăng phạm vi ảnh hưởng nếu bị truy cập hoặc sử dụng sai.
+- Even without full names, a location sequence easily links to one person or reveals private information.
+- Inferring home and workplace generates new potentially harmful information.
+- Recommending nearby places differs in purpose from profiling and marketing sharing; an independent review is required.
+- Multi-month retention and sharing expand blast radius if improperly accessed or used.
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. Xác định liệu gợi ý địa điểm có thể chạy với vị trí gần đúng, xử lý ngay trên thiết bị hoặc lịch sử ngắn hạn hay không.
-2. Xem xét mục đích, tính cần thiết, cơ sở xử lý, nội dung thông báo và lựa chọn phù hợp của người dùng.
-3. Đánh giá tác động quyền riêng tư trước khi triển khai chức năng suy luận và chia sẻ mới.
-4. Giới hạn khả năng liên kết vị trí với định danh bền vững; quản lý chặt quyền truy cập và dữ liệu dẫn xuất.
-5. Xây dựng quy trình xóa lịch sử, suy luận và dữ liệu liên quan ở nhà cung cấp theo nghĩa vụ áp dụng.
+1. Determine whether place suggestions can work using approximate location, on-device processing, or short-term history.
+2. Review purpose, necessity, processing basis, notice text, and appropriate user choices.
+3. Conduct a privacy impact assessment before deploying the new inference and sharing feature.
+4. Restrict linking location to persistent identifiers; tightly govern access and derived data.
+5. Build processes to delete history, inferences, and related data at vendors per applicable obligations.
 
-**Bài học:** Dấu vết số có thể tạo ra thông tin nhạy cảm từ những sự kiện tưởng như thông thường; tác động quyền riêng tư không giới hạn ở dữ liệu được nhập trực tiếp.
+**Lesson:** Digital footprints can generate sensitive information from seemingly ordinary events; privacy impacts are not confined to directly entered data.
 
-## 11. Bảng kiểm cho nhóm phát triển và vận hành
+## 11. Checklist for Engineering and Operations Teams
 
-| Câu hỏi trước khi phát hành | Bằng chứng mong đợi |
+| Pre-Release Question | Expected Evidence |
 | --- | --- |
-| Mỗi định danh có mục đích và thời hạn cần thiết không? | Bản đồ trường dữ liệu – mục đích – hạn lưu |
-| Có thể thay ID bền vững bằng số đếm, phân nhóm hoặc mã ngắn hạn không? | Phân tích lựa chọn và giải thích phương án |
-| Log, URL, referrer và SDK có thể chứa dữ liệu định danh hoặc token không? | Kiểm thử payload và cấu hình ghi log thực tế |
-| Có nối dấu vết trước và sau đăng nhập, giữa thiết bị hoặc hệ thống không? | Sơ đồ liên kết và đánh giá mục đích |
-| Có bên thứ ba nào nhận hoặc lưu ID, dữ liệu hành vi, vị trí không? | Danh sách bên nhận và thỏa thuận/kiểm soát liên quan |
-| Người dùng được thông báo và kiểm soát việc xử lý phù hợp không? | Thông báo, giao diện lựa chọn, hành vi kiểm thử |
-| Có bảo vệ bảng ánh xạ định danh, khóa và dữ liệu giả danh không? | Thiết kế phân quyền, mã hóa và lịch kiểm toán |
-| Có khả năng tra cứu, xử lý yêu cầu quyền dữ liệu và xóa bản sao không? | Quy trình, chủ sở hữu và kết quả kiểm thử |
-| Có rủi ro tái nhận diện, suy luận nhạy cảm hoặc phân nhóm quá nhỏ không? | Đánh giá rủi ro và biện pháp hạn chế |
-| Có cần PIA/DPIA hoặc rà soát pháp lý bổ sung không? | Hồ sơ đánh giá, rủi ro còn lại, quyết định chịu trách nhiệm |
+| Does every identifier have a necessary purpose and retention limit? | Field – purpose – retention map |
+| Can persistent IDs be replaced by counts, cohorts, or short-lived IDs? | Option analysis and rationale |
+| Could logs, URLs, referrers, and SDKs contain identifiers or tokens? | Payload tests and actual logging config checks |
+| Are pre- and post-login traces joined across devices or systems? | Linkage diagram and purpose assessment |
+| Do any third parties receive or store IDs, behavior, or location data? | Recipient list and related agreements/controls |
+| Are users properly informed and able to control processing? | Notices, choice UI, test behavior |
+| Are identifier mapping tables, keys, and pseudonymous data protected? | Access control design, encryption, audit schedule |
+| Can we locate, fulfill data rights requests, and delete copies? | Workflow, owner, and test results |
+| Are there risks of re-identification, sensitive inference, or tiny groups? | Risk assessment and mitigation measures |
+| Is a PIA/DPIA or further legal review required? | Assessment record, residual risk, accountability sign-off |
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**“Không có tên nên không phải dữ liệu cá nhân.”** Không đúng trong mọi trường hợp. User ID, cookie, vị trí và tổ hợp thông tin có thể cho phép nhận diện gián tiếp.
+**“No name means not personal data.”** Incorrect in many cases. User IDs, cookies, locations, and data combinations can enable indirect identification.
 
-**“IP chỉ là thông số mạng, không liên quan đến quyền riêng tư.”** IP không tự xác định duy nhất một người, nhưng có thể trở thành dữ liệu liên quan đến cá nhân khi kết hợp thêm thông tin và bối cảnh.
+**“IP is just a network parameter, unrelated to privacy.”** IP does not uniquely identify a person by itself, yet can become personal data when combined with additional information and context.
 
-**“Cookie bên thứ nhất không thể theo dõi người dùng.”** Cookie bên thứ nhất vẫn có thể nối nhiều sự kiện trên cùng dịch vụ; cần xem mục đích và cách sử dụng.
+**“First-party cookies cannot track users.”** First-party cookies can still join multiple events on the same service; purpose and usage must be reviewed.
 
-**“Đã băm email thì hoàn toàn ẩn danh.”** Giá trị băm cố định vẫn có thể hỗ trợ liên kết, thậm chí có thể bị đối chiếu nếu đầu vào có thể đoán.
+**“Hashing email makes it completely anonymous.”** Consistent hashes still support linkage, and may even be matched if inputs are predictable.
 
-**“Chỉ SDK quảng cáo mới thu thập dấu vết.”** Access log, analytics, crash reporting, hỗ trợ khách hàng và API cũng có thể ghi nhận định danh hoặc hành vi.
+**“Only ad SDKs collect footprints.”** Access logs, analytics, crash reporting, customer support, and APIs can also record identifiers or behavior.
 
-**“Xóa cookie là xóa toàn bộ dữ liệu.”** Xóa dữ liệu trên trình duyệt không tự xóa hồ sơ, log, bản sao và dữ liệu đã chuyển đến bên nhận.
+**“Clearing cookies deletes all data.”** Deleting browser data does not automatically erase server profiles, logs, copies, and data sent to recipients.
 
-**“Có HTTPS nên việc chia sẻ dữ liệu đã bảo đảm quyền riêng tư.”** HTTPS bảo vệ đường truyền nhưng không quyết định mục đích, phạm vi thu thập, thời hạn lưu hay quyền của người liên quan.
+**“Using HTTPS ensures data sharing respects privacy.”** HTTPS secures transit but does not determine purpose, collection scope, retention limits, or individual rights.
 
-## Kết luận
+## Conclusion
 
-Định danh trực tuyến giúp dịch vụ duy trì phiên, thực hiện nghiệp vụ và bảo vệ tài khoản; đồng thời có thể kết nối nhiều dấu vết thành hồ sơ hành vi về một người. Rủi ro hình thành từ **khả năng liên kết**, **thời gian tồn tại** và **phạm vi chia sẻ** của định danh, kể cả khi từng sự kiện không chứa họ tên.
+Online identifiers help services maintain sessions, execute business logic, and secure accounts; at the same time, they can connect multiple traces into a behavioral profile of a person. Risk stems from **linkability**, **persistence**, and **sharing scope** of identifiers, even when individual events contain no full names.
 
-Bảo vệ quyền riêng tư vì thế cần đi xuyên suốt vòng đời dữ liệu: xác định rõ mục đích, giảm thu thập, thông báo minh bạch, kiểm soát liên kết và bên nhận, đặt hạn lưu, thực hiện quyền của chủ thể dữ liệu và đánh giá tác động khi thay đổi cách theo dõi hoặc suy luận. Privacy by Design có hiệu quả khi các quyết định đó được biến thành cấu hình, kiến trúc, kiểm thử và quy trình vận hành có thể kiểm chứng.
+Privacy protection must therefore span the entire data lifecycle: clearly specifying purpose, minimizing collection, providing transparent notice, controlling linkage and recipients, setting retention limits, fulfilling data subject rights, and assessing impacts when changing tracking or inference practices. Privacy by Design succeeds when those decisions become verifiable configurations, architectures, tests, and operational workflows.

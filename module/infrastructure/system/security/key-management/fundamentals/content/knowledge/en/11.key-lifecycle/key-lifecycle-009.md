@@ -1,142 +1,142 @@
-# Activate key: đưa khóa mật mã vào trạng thái được phép sử dụng
+# Activate key: bringing a cryptographic key into authorized use
 
-> **Chương:** Key lifecycle  
+> **Chapter:** Key lifecycle  
 > **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS
 
-**Activate key (kích hoạt khóa)** là bước chuyển một khóa mật mã đã được tạo, nhập hoặc cấp phát từ trạng thái **chưa được phép sử dụng cho một mục đích nhất định** sang trạng thái **được phép thực hiện các phép toán mật mã đã được phê duyệt**, trong một phạm vi và khoảng thời gian xác định. Kích hoạt không chỉ là thay một cờ từ `false` thành `true`: trong hệ thống thực tế, khóa có thể đã tồn tại trong KMS/HSM nhưng vẫn chưa được phép mã hóa dữ liệu mới, ký tài liệu, tạo MAC hoặc tham gia decapsulation; ngược lại, một khóa đã ngừng **sử dụng mới** đôi khi vẫn cần cho giải mã hoặc xác minh dữ liệu lịch sử.
+**Activate key** is the step of transitioning a cryptographic key that has been generated, imported, or provisioned from a state **not yet permitted for a given purpose** to a state **authorized to perform approved cryptographic operations**, within a defined scope and timeframe. Activation is not merely flipping a flag from `false` to `true`: in real systems, a key may already exist in KMS/HSM while still prohibited from encrypting new data, signing documents, generating MACs, or participating in decapsulation; conversely, a key stopped from **new usage** is sometimes still needed for decrypting or verifying historical data.
 
-Ví dụ, một công ty chuẩn bị thay **data-encryption key (DEK)** dùng cho đơn hàng. Nhóm bảo mật có thể sinh DEK mới, kiểm tra chính sách, sao lưu vật liệu khóa ở dạng được bảo vệ và cho chạy thử trước. Chỉ sau khi chính sách, quyền, ứng dụng, cơ chế giám sát và đường khôi phục sẵn sàng, DEK mới được **kích hoạt để mã hóa đơn hàng mới**. Các đơn hàng cũ vẫn được giải mã bằng khóa/phiên bản tương ứng; không thể đổi nhãn khóa của bản ghi cũ rồi coi như dữ liệu đã được mã hóa lại.
+For example, a company prepares to replace the **data-encryption key (DEK)** used for orders. The security team can generate the new DEK, verify policies, back up key material in protected form, and run tests beforehand. Only after policies, permissions, applications, monitoring mechanisms, and recovery paths are ready is the new DEK **activated to encrypt new orders**. Old orders continue to be decrypted using their corresponding key/version; you cannot relabel old records and pretend the data was re-encrypted.
 
-Trong **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, thao tác kích hoạt nối trực tiếp các bước của vòng đời **tạo → cấp phát → lưu trữ → kích hoạt/sử dụng → xoay vòng → ngừng sử dụng → thu hồi → hủy**. Nó tác động đến mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, **envelope encryption**, kiểm soát truy cập và kiểm toán. Bài này tập trung vào **ranh giới kích hoạt**: lúc nào một key thực sự được phép tham gia một hành động mật mã, ai quyết định điều đó và hệ thống cần chứng minh gì trước khi mở quyền.
+In **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, activation directly links the lifecycle steps **generate → provision → store → activate/use → rotate → retire → revoke → destroy**. It impacts symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, **envelope encryption**, access control, and auditing. This lesson focuses on the **activation boundary**: when a key is truly permitted to participate in a cryptographic action, who decides it, and what the system must prove before opening permissions.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **generate/import**, **register**, **enable**, **activate**, **publish**, **select for new operations**, **retire** và **destroy**.
-- Mô tả trạng thái khóa và **cryptoperiod**: thời gian dùng để tạo dữ liệu/chữ ký mới khác với thời gian giải mã/xác minh dữ liệu cũ.
-- Thiết kế điều kiện kích hoạt theo **algorithm, key purpose, owner, IAM, KMS/HSM policy, thời gian, môi trường và kiểm toán**.
-- Lập runbook kích hoạt DEK/KEK, khóa ký số, HMAC key hoặc khóa KEM mà không làm gián đoạn hệ thống.
-- Quản lý quá trình cutover ở cụm nhiều node/tenant/region, xử lý cache, retry, alias và rollback.
-- Nhận diện các sự cố: kích hoạt quá sớm, quyền quá rộng, thiếu public-key trust, chọn sai key version hoặc hủy/disable khóa cũ quá sớm.
+- Distinguish **generate/import**, **register**, **enable**, **activate**, **publish**, **select for new operations**, **retire**, and **destroy**.
+- Describe key states and **cryptoperiod**: time allowed for creating new data/signatures differs from time allowed for decrypting/verifying old data.
+- Design activation conditions across **algorithm, key purpose, owner, IAM, KMS/HSM policy, time, environment, and auditing**.
+- Build runbooks to activate DEKs/KEKs, signing keys, HMAC keys, or KEM keys without disrupting the system.
+- Manage cutover across multi-node/tenant/region clusters, handling caches, retries, aliases, and rollbacks.
+- Identify incidents: premature activation, overly broad permissions, missing public-key trust, wrong key-version selection, or disabling/destroying old keys too early.
 
-## 1. Kích hoạt khóa là gì?
+## 1. What is key activation?
 
-Một khóa có thể tồn tại về mặt **vật liệu mật mã** nhưng chưa tồn tại như một lựa chọn hợp lệ đối với **ứng dụng**. Điều kiện để “active” có ý nghĩa thường bao gồm:
+A key may exist as **cryptographic material** yet not yet exist as a valid option for **applications**. Conditions for "active" to be meaningful usually include:
 
-1. **Khóa hợp lệ:** key material/handle đúng thuật toán và kích thước, chưa bị phá hủy hoặc không khả dụng.
-2. **Đúng mục đích:** ví dụ khóa chỉ ký số, chỉ giải mã, chỉ wrap, chỉ tạo MAC hoặc chỉ mã hóa dữ liệu.
-3. **Đúng danh tính sử dụng:** principal/workload có quyền dùng đúng key ID và đúng phép toán.
-4. **Đúng thời gian:** nằm trong khoảng sử dụng được phê duyệt, không bị tạm dừng hoặc đánh dấu compromised.
-5. **Đúng ngữ cảnh nghiệp vụ:** tenant, môi trường, loại bản ghi, approval và giới hạn dữ liệu phù hợp.
-6. **Đúng tuyến triển khai:** ứng dụng đang chọn phiên bản khóa đó cho **phép toán mới** và ghi đủ metadata để đọc lại về sau.
+1. **Valid key:** key material/handle has the right algorithm and size, neither destroyed nor unavailable.
+2. **Right purpose:** e.g., signing-only, decryption-only, wrapping-only, MAC-generation-only, or data-encryption-only.
+3. **Right consumer identity:** principal/workload holds permission to use the exact key ID and exact operation.
+4. **Right time:** within the approved usage window, neither suspended nor marked compromised.
+5. **Right business context:** appropriate tenant, environment, record type, approval, and data limits.
+6. **Right deployment route:** the application selects that key version for **new operations** and records enough metadata to read it back later.
 
-Điều kiện một khóa *được KMS bật* có thể chỉ thỏa mãn **một phần** danh sách trên. Ví dụ API quản trị `EnableKey` ở một nhà cung cấp có thể chuyển key sang trạng thái được phép dùng theo chính sách dịch vụ, nhưng không tự cập nhật mọi ứng dụng, certificate trust store hoặc quy tắc “chỉ dùng khóa này để ký hóa đơn đã duyệt”.
+A key simply being *enabled in KMS* may satisfy only **part** of the list above. For instance, an administrative `EnableKey` API on a provider may put a key into a state usable per service policy, without automatically updating every application, certificate trust store, or the rule "only use this key to sign approved invoices."
 
-### 1.1. Các động từ dễ nhầm
+### 1.1. Easily confused verbs
 
-| Thuật ngữ | Ý nghĩa chính | Điều **không** nên suy ra |
+| Term | Primary meaning | What must **not** be inferred |
 |---|---|---|
-| **Generate / Create** | Sinh key material hoặc key object mới | Khóa đã được mọi ứng dụng sử dụng |
-| **Import** | Đưa key material có sẵn vào hệ quản lý khóa | Nguồn key, tính hợp lệ và lifetime đã được chấp nhận |
-| **Register** | Ghi key ID, owner, purpose, metadata, public key/trust | Runtime đã có quyền dùng private/symmetric key |
-| **Enable** | Cho phép một số thao tác theo trạng thái của KMS/HSM/provider | Khóa được chọn cho dữ liệu mới hoặc đúng mọi mục đích nghiệp vụ |
-| **Activate** | Chấp nhận key vào **phạm vi sử dụng được định nghĩa** | Mọi role có quyền hoặc mọi dữ liệu cũ đã dùng key mới |
-| **Publish** | Công bố public key/certificate hoặc metadata cho bên cần dùng | Public key đã được recipient xác thực và tin cậy |
-| **Select / Route** | Cho workload mới chọn một key version làm khóa phát hành/mã hóa hiện hành | Mọi node đã quan sát cùng phiên bản ngay tức thì |
-| **Retire for new use** | Ngừng tạo ciphertext, chữ ký hoặc MAC mới bằng key cũ | Không thể giải mã/xác minh dữ liệu cũ nữa |
-| **Disable / Revoke** | Chặn quyền hoặc khả năng sử dụng theo cơ chế cụ thể | Đã xóa mọi bản sao key, thu hồi được plaintext/chữ ký đã phát hành |
-| **Destroy** | Hủy vật liệu khóa theo quy trình | Các dữ liệu cần giải mã bằng key ấy vẫn còn phục hồi được |
+| **Generate / Create** | Generate fresh key material or a new key object | The key is already used by all applications |
+| **Import** | Bring existing key material into key management | Key provenance, validity, and lifetime are accepted |
+| **Register** | Record key ID, owner, purpose, metadata, public key/trust | Runtime already holds permission to use private/symmetric key |
+| **Enable** | Permit certain operations per KMS/HSM/provider state | Key is selected for new data or valid for every business purpose |
+| **Activate** | Admit key into a **defined usage scope** | All roles have permission or old data now uses the new key |
+| **Publish** | Publish public key/certificate or metadata for consumers | Public key is authenticated and trusted by recipients |
+| **Select / Route** | Have new workloads pick a key version as current issuing/encrypting key | Every node observes the same version instantaneously |
+| **Retire for new use** | Stop creating new ciphertexts, signatures, or MACs with the old key | Old data can no longer be decrypted/verified |
+| **Disable / Revoke** | Block permissions or usability via a specific mechanism | All key copies were deleted, or issued plaintext/signatures were recalled |
+| **Destroy** | Destroy key material per procedure | Data requiring that key for decryption remains recoverable |
 
-**“Active” phải đi kèm mục đích và phạm vi.** Một khóa có thể được dùng để `Decrypt` bản ghi cũ nhưng **không** được dùng để `Encrypt` dữ liệu mới. Một public key có thể còn nằm trong kho xác minh chữ ký lịch sử trong khi private key đã bị retire khỏi hoạt động ký mới.
+**"Active" must accompany purpose and scope.** A key may be usable to `Decrypt` old records yet **forbidden** to `Encrypt` new data. A public key may stay in a historical signature verification store while the private key is retired from new signing.
 
-## 2. Vị trí Activate trong vòng đời khóa
+## 2. Activate's position in the key lifecycle
 
-Mô hình trạng thái **khái niệm** (không phải API bắt buộc của mọi KMS) thường gồm:
+A **conceptual** state model (not a mandatory API for every KMS) typically includes:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PreActive: KeyGen / Import / Register
-    PreActive --> Active: Activate sau preflight
-    Active --> Suspended: Tạm dừng có kiểm soát
-    Suspended --> Active: Re-enable sau đánh giá
-    Active --> Retired: Hết cryptoperiod cho sử dụng mới
-    Suspended --> Retired: Quyết định ngừng dùng
-    Retired --> Destroyed: Hết nhu cầu retention / migrate xong
-    PreActive --> Destroyed: Bỏ khóa chưa đưa vào sử dụng
-    Active --> Compromised: Xác định hoặc nghi lộ khóa
-    Suspended --> Compromised: Phát hiện sự cố
-    Retired --> Compromised: Phát hiện lộ khóa lịch sử
-    Compromised --> Destroyed: Hoàn tất chuyển đổi và thu hồi
+    PreActive --> Active: Activate after preflight
+    Active --> Suspended: Controlled pause
+    Suspended --> Active: Re-enable after review
+    Active --> Retired: End of cryptoperiod for new use
+    Suspended --> Retired: Decision to stop using
+    Retired --> Destroyed: Retention ended / migration complete
+    PreActive --> Destroyed: Discard key never put into use
+    Active --> Compromised: Exposure confirmed or suspected
+    Suspended --> Compromised: Incident detected
+    Retired --> Compromised: Historical key leak detected
+    Compromised --> Destroyed: Migration and revocation complete
     Destroyed --> [*]
 ```
 
-Sơ đồ không cho đường **Compromised → Active** như một thao tác phục hồi thông thường. Khi vật liệu khóa bị lộ, không thể lấy lại tính bí mật bằng cách bật lại cờ `enabled`. Cần tạo khóa thay thế, đánh giá dữ liệu/chữ ký liên quan và thu hồi trust/quyền theo mức độ rủi ro.
+The diagram provides no **Compromised → Active** path as a routine recovery action. Once key material is exposed, confidentiality cannot be regained by flipping an `enabled` flag back on. You must create a replacement key, assess affected data/signatures, and revoke trust/permissions per risk level.
 
-### 2.1. Trạng thái Pre-active
+### 2.1. Pre-active state
 
-Khóa đã được tạo hoặc nhập nhưng **chưa cho phép sản sinh dữ liệu mật mã mới trong production**. Đây là giai đoạn chuẩn bị:
+The key has been generated or imported yet is **not permitted to produce new cryptographic outputs in production**. This is the preparation stage:
 
-- Kiểm tra thuật toán, key size/curve, exportability và policy.
-- Đăng ký key ID/version, owner, tenant, environment, key purpose.
-- Kiểm tra public key/certificate, backup/khôi phục khi có yêu cầu.
-- Thiết lập IAM/grants, tracing/audit, định dạng metadata và quy trình rotation.
-- Thử bằng dữ liệu kiểm thử được phép trước khi đưa vào luồng nghiệp vụ.
+- Verify algorithm, key size/curve, exportability, and policy.
+- Register key ID/version, owner, tenant, environment, and key purpose.
+- Verify public key/certificate and backups/recovery when required.
+- Configure IAM/grants, tracing/auditing, metadata format, and rotation workflow.
+- Test with authorized test data before bringing into business flows.
 
-**Pre-active không có nghĩa key material thiếu hoặc không hợp lệ**. Nó có thể đã được bảo vệ tốt trong HSM nhưng chưa có quyền runtime để thực hiện mục đích cuối.
+**Pre-active does not mean key material is missing or invalid**. It may already be securely protected in an HSM while lacking runtime authorization for its final purpose.
 
-### 2.2. Trạng thái Active
+### 2.2. Active state
 
-Khóa đã được **phê duyệt cho một hoặc nhiều phép toán cụ thể**. Ví dụ: DEK đang mã hóa object mới, private signing key đang ký JWT hoặc HMAC key đang tạo tag cho webhook. Có thể có **nhiều key active đồng thời** trong phạm vi khác nhau: mỗi tenant, mỗi signer, mỗi region, mỗi thuật toán hoặc thời gian chồng lấn rotation.
+The key is **approved for one or more specific operations**. For example: a DEK encrypting new objects, a signing private key signing JWTs, or an HMAC key tagging webhooks. **Multiple active keys can coexist** across different scopes: per tenant, per signer, per region, per algorithm, or during rotation overlap windows.
 
-Một khóa active không được phép bỏ qua kiểm tra **IAM, authorization, hạn mức, thuật toán và metadata**. Trạng thái active chỉ là một điều kiện trong phép quyết định có cho thực hiện thao tác hay không.
+An active key must never bypass checks for **IAM, authorization, quotas, algorithms, and metadata**. Active state is only one condition in deciding whether to execute an operation.
 
-### 2.3. Retired, suspended và compromised
+### 2.3. Retired, suspended, and compromised
 
-- **Retired:** không còn dùng để tạo kết quả mật mã mới; có thể vẫn cần mở ciphertext cũ hoặc xác minh chữ ký lịch sử theo chính sách.
-- **Suspended/disabled:** tạm ngừng một số hoặc toàn bộ phép toán. Cần hiểu nhà cung cấp có cho **Decrypt** khi key disabled không; nhiều KMS chặn cả decrypt và encrypt khi key disabled.
-- **Compromised:** có bằng chứng hoặc nghi vấn nghiêm trọng về việc key material/khả năng sử dụng/trust bị xâm phạm; quyết định ngừng tin và thay key phải gắn với incident response.
+- **Retired:** no longer used to create new cryptographic outputs; may still be needed to open old ciphertexts or verify historical signatures per policy.
+- **Suspended/disabled:** temporarily halts some or all operations. Verify whether the provider allows **Decrypt** when a key is disabled; many KMS platforms block both decrypt and encrypt when disabled.
+- **Compromised:** evidence or serious suspicion that key material/usability/trust was violated; decisions to withdraw trust and replace the key must follow incident response.
 
-**Cảnh báo:** tên trạng thái và thao tác chính xác khác nhau giữa KMS, HSM, PKI, ứng dụng và chuẩn vòng đời. Không áp dụng một bảng trạng thái tự viết làm bằng chứng hệ thống cloud thực sự cưỡng chế theo đúng cách đó.
+**Warning:** exact state names and operations differ across KMS, HSM, PKI, applications, and lifecycle standards. Do not treat a self-written state table as proof that the real cloud system enforces it that exact way.
 
-## 3. Cryptoperiod: thời điểm active không giống thời hạn đọc dữ liệu cũ
+## 3. Cryptoperiod: active time is not the same as old-data read lifetime
 
-**Cryptoperiod** là khoảng thời gian khóa được chấp nhận dùng trong một mục đích/hoạt động mật mã. Với nhiều hệ thống, có ít nhất **hai khoảng thời gian khác nhau**:
+**Cryptoperiod** is the time span during which a key is accepted for a cryptographic purpose/activity. For many systems, there are at least **two distinct intervals**:
 
-1. **Originator-usage period:** lúc được phép **tạo** ciphertext, signature, MAC hoặc kết quả mật mã mới.
-2. **Recipient-usage period:** lúc được phép **sử dụng để xử lý/đọc/xác minh** dữ liệu đã tạo từ trước, có thể kéo dài hơn vì retention.
+1. **Originator-usage period:** when it is permitted to **create** new ciphertexts, signatures, MACs, or cryptographic outputs.
+2. **Recipient-usage period:** when it remains permitted to **process/read/verify** previously created data, which can extend longer due to retention.
 
-Ví dụ khóa AES cũ tạo dữ liệu trong tháng 1, nhưng dữ liệu phải đọc đến hết năm:
+For example, an old AES key creates data in January, while data must remain readable through year-end:
 
 ```text
 Key: orders-dek-v7
-Created:        2026-01-01
+Created:         2026-01-01
 Activate new use:2026-01-02
-Stop new use:   2026-02-01
-Legacy decrypt: có thể cần tới 2026-12-31
-Destroy:        chỉ sau khi retention/migration được xác minh
+Stop new use:    2026-02-01
+Legacy decrypt:  may be needed until 2026-12-31
+Destroy:         only after retention/migration verified
 ```
 
-Kết thúc **originator-usage period** không tự làm biến mất ciphertext cũ, và không nên đồng nghĩa với hủy DEK. Ngược lại, không nên để một khóa đã được retire trở lại hoạt động mã hóa mới chỉ vì thư viện vẫn cho phép gọi API.
+Ending the **originator-usage period** does not make old ciphertexts vanish, and should not be equated with destroying the DEK. Conversely, a retired key must not slip back into new encryption merely because the library still lets the API be called.
 
-### 3.1. Ngày hiệu lực và trạng thái provider
+### 3.1. Effective date and provider state
 
-Một trường `activateAt` trong database chỉ có ý nghĩa bảo mật nếu **mọi đường sử dụng khóa** đều cưỡng chế kiểm tra đó. Nếu app đặt `activateAt=09:00 UTC` nhưng KMS key đã enabled, một workload có quyền có thể gọi KMS trực tiếp trước 09:00 nếu policy của hệ thống không chặn.
+An `activateAt` field in a database carries security meaning only if **every key usage path** enforces that check. If an app sets `activateAt=09:00 UTC` while the KMS key is already enabled, an authorized workload can call KMS directly before 09:00 unless system policy blocks it.
 
-Tương tự, nếu server chạy nhiều vùng và có cache, một cờ trong bảng config không bảo đảm tất cả writer chuyển khóa đúng một mili giây. Cần cơ chế định tuyến có kiểm soát, xác thực phiên bản và xử lý bất đồng trạng thái.
+Likewise, if servers run across multiple regions with caches, a flag in a config table does not ensure all writers switch keys on the exact same millisecond. Controlled routing, version validation, and handling of asynchronous state are required.
 
-### 3.2. Phạm vi và mục đích của active
+### 3.2. Scope and purpose of active
 
-| Khóa | “Được kích hoạt” có thể có nghĩa | Vẫn cần kiểm tra riêng |
+| Key | What "activated" can mean | Still requires separate checks |
 |---|---|---|
-| **AES DEK** | Dùng cho `Encrypt` record mới | Nonce, AAD, key ID, phạm vi tenant/object, ngân sách mã hóa |
-| **KMS KEK** | Dùng để wrap/unwrap DEK theo policy | IAM, key material availability, quota, DEK lifecycle |
-| **Private signing key** | Cho phép `Sign` nội dung đã duyệt | Phê duyệt, canonical bytes, trust public key, key usage |
-| **HMAC key** | Cho phép tạo tag/MAC mới | Đúng partner, purpose, replay controls, verifier key version |
-| **Private KEM key** | Cho phép decapsulation theo giao thức | Public-key authenticity, key agreement context, authorization |
-| **TLS certificate/private key** | Được endpoint dùng để xác thực handshake mới | Chứng thư hợp lệ, tên server, KU/EKU, trust store, cấu hình TLS |
+| **AES DEK** | Used to `Encrypt` new records | Nonce, AAD, key ID, tenant/object scope, encryption budget |
+| **KMS KEK** | Used to wrap/unwrap DEKs per policy | IAM, key material availability, quotas, DEK lifecycle |
+| **Private signing key** | Permitted to `Sign` approved content | Approval, canonical bytes, public key trust, key usage |
+| **HMAC key** | Permitted to create new tags/MACs | Right partner, purpose, replay controls, verifier key version |
+| **Private KEM key** | Permitted for decapsulation per protocol | Public-key authenticity, key agreement context, authorization |
+| **TLS certificate/private key** | Used by endpoint to authenticate new handshakes | Valid certificate, server name, KU/EKU, trust store, TLS config |
 
-## 4. Năm lớp điều kiện để một khóa thực sự Active
+## 4. Five condition layers for a key to be genuinely Active
 
-Không nên xem một cờ `status: ACTIVE` là toàn bộ policy. Một quyết định sử dụng khóa có thể mô hình hóa:
+Never treat a `status: ACTIVE` flag as the entire policy. A key-usage decision can be modeled as:
 
 \[
 \mathrm{AllowUse} =
@@ -147,72 +147,72 @@ Không nên xem một cờ `status: ACTIVE` là toàn bộ policy. Một quyết
 \land \mathrm{WithinCryptoperiod}.
 \]
 
-Các điều kiện bổ sung như quota, phê duyệt hai bên, thuật toán được phép và kết quả attestation có thể được gắn vào chính sách cụ thể.
+Additional conditions like quotas, dual approval, allowed algorithms, and attestation results can be attached to specific policies.
 
-### 4.1. Lớp vật liệu khóa và thuật toán
+### 4.1. Key material and algorithm layer
 
-- Key spec/size/curve đúng với thuật toán: AES-GCM không dùng RSA private key như AES DEK; Ed25519 là khóa ký, không phải khóa KEM.
-- RNG/nguồn sinh key material phù hợp; nếu imported key, phải xác minh định dạng, provenance và hạn dùng.
-- KMS/HSM key object sẵn sàng, không ở trạng thái pending deletion, unavailable hoặc chờ imported material.
-- Đặc tính key **non-exportable** nếu được yêu cầu và khả năng backup/khôi phục phù hợp.
+- Key spec/size/curve matches algorithm: AES-GCM cannot use an RSA private key as an AES DEK; Ed25519 is a signing key, not a KEM key.
+- Proper RNG/key-material generation source; for imported keys, verify format, provenance, and expiry.
+- KMS/HSM key object is ready, not pending deletion, unavailable, or awaiting imported material.
+- **Non-exportable** property if required, with appropriate backup/recovery capability.
 
-### 4.2. Lớp IAM và key policy
+### 4.2. IAM and key policy layer
 
-Chỉ principal/workload được phê duyệt mới được gọi đúng phép toán trên key ID cụ thể. Ví dụ `invoice-signer` có thể Sign, không được Decrypt hay sửa key policy. Không tự cho role runtime quyền hủy khóa chỉ vì nó phải ký dữ liệu.
+Only approved principals/workloads may call the right operation on a specific key ID. For example, `invoice-signer` may Sign, not Decrypt or edit key policy. Never give a runtime role key-deletion rights merely because it must sign data.
 
-**Non-exportable key** giảm nguy cơ sao chép private key, nhưng nếu attacker chiếm workload có quyền `Sign` hoặc `Decrypt`, họ vẫn có thể lạm dụng phép toán.
+**Non-exportable keys** reduce the risk of copying private keys, yet if an attacker compromises a workload holding `Sign` or `Decrypt` rights, they can still abuse the operation.
 
-### 4.3. Lớp authorization nghiệp vụ
+### 4.3. Business authorization layer
 
-KMS thường không biết một hóa đơn đã được phê duyệt, tenant có quyền với bản ghi nào hoặc một lệnh chuyển tiền có hợp lệ. Signing/encryption/decryption service cần kiểm tra **quyền trên object và nội dung cụ thể** trước khi gọi KMS hoặc dùng key.
+KMS normally does not know whether an invoice was approved, which records a tenant may access, or whether a payment instruction is legitimate. Signing/encryption/decryption services must check **permissions on the exact object and content** before calling KMS or using a key.
 
-### 4.4. Lớp tuyến/phiên bản ứng dụng
+### 4.4. Application routing/version layer
 
-Ứng dụng phải chọn **active key version** cho thao tác mới. Đây có thể là một bản ghi registry, alias, deployment config hoặc routing service; cần cơ chế cập nhật có kiểm soát, chống đọc cấu hình cũ và lưu **key ID/version của mỗi ciphertext/chữ ký**.
+Applications must select the **active key version** for new operations. This can be a registry entry, alias, deployment config, or routing service; it needs controlled updates, stale-config protection, and saving **key ID/version on each ciphertext/signature**.
 
-### 4.5. Lớp thời gian, hạn mức và giám sát
+### 4.5. Time, quota, and monitoring layer
 
-Phép toán phải nằm trong cryptoperiod, không vượt số lần sử dụng/khối lượng dữ liệu cho thuật toán, và phải sinh audit event. Một khóa AES-GCM đang active vẫn có thể không được tiếp tục mã hóa nếu **ngân sách nonce** hoặc số block đã đến ngưỡng quy định.
+Operations must fall within the cryptoperiod, stay under algorithm operation/volume limits, and emit audit events. An active AES-GCM key may still have to stop encrypting if its **nonce budget** or block count hits policy thresholds.
 
-## 5. Preflight trước khi Activate: cần chứng minh điều gì?
+## 5. Preflight before Activate: what must be proven?
 
-Trước khi mở quyền cho một khóa, người vận hành nên có một **bằng chứng sẵn sàng** (*activation readiness evidence*) gồm các nội dung sau:
+Before opening permissions for a key, operators should have **activation readiness evidence** covering:
 
-| Nhóm | Câu hỏi kiểm tra | Ví dụ chứng cứ |
+| Group | Verification questions | Example evidence |
 |---|---|---|
-| **Danh tính khóa** | Key ID/version, owner, tenant, environment và purpose đã rõ chưa? | Key registry record/approval |
-| **Đặc tả** | Algorithm, mode, key spec, exportability có đúng không? | KMS/HSM metadata và kiểm thử API |
-| **Nguồn tạo** | KeyGen/import có đúng RNG/provenance và policy không? | Provider attestation hoặc biên bản quy trình |
-| **Phân quyền** | Ai được phép Sign/Encrypt/Decrypt/GenerateMac? Ai được sửa grant? | IAM review, least-privilege policy |
-| **Sẵn sàng ứng dụng** | Các service đọc đúng key ID/version và tạo record format đúng chưa? | Test tích hợp với môi trường được phép |
-| **Bảo vệ dữ liệu** | Nonce/AAD/tag, wrapped DEK và metadata có được lưu đủ không? | Test round-trip, negative tests |
-| **Trust distribution** | Public key/certificate/JWKS đã được công bố qua nguồn đáng tin chưa? | Verify chain/fingerprint, consumer readiness |
-| **Khôi phục** | Khi key bị disable/lost, dữ liệu cũ còn đọc được không? | Restore test theo quy trình |
-| **Giám sát** | Audit, metrics, quota, alert và playbook đã hoạt động chưa? | Dashboard/test sự kiện |
-| **Phê duyệt** | Ai đồng ý kích hoạt, có separation of duties không? | Approval ID, change ticket |
+| **Key identity** | Are key ID/version, owner, tenant, environment, and purpose clear? | Key registry record/approval |
+| **Specification** | Are algorithm, mode, key spec, and exportability right? | KMS/HSM metadata and API checks |
+| **Generation source** | Did KeyGen/import follow RNG/provenance and policy? | Provider attestation or procedure log |
+| **Permissions** | Who can Sign/Encrypt/Decrypt/GenerateMac? Who can edit grants? | IAM review, least-privilege policy |
+| **Application readiness** | Do services read the exact key ID/version and produce valid record formats? | Integration tests in permitted env |
+| **Data protection** | Are nonce/AAD/tag, wrapped DEK, and metadata persisted completely? | Round-trip tests, negative tests |
+| **Trust distribution** | Have public keys/certificates/JWKS been published via a trusted source? | Chain/fingerprint checks, consumer readiness |
+| **Recovery** | If the key is disabled/lost, can old data still be read? | Restore test per procedure |
+| **Monitoring** | Are audits, metrics, quotas, alerts, and playbooks active? | Dashboards/event tests |
+| **Approval** | Who approved activation, and is separation of duties enforced? | Approval ID, change ticket |
 
-Một tổ chức không nhất thiết cần giấy tờ thủ công cho từng DEK ngắn hạn: nhiều bằng chứng có thể được **tự động hóa** trong KMS, policy-as-code và CI/CD. Nhưng giá trị của tự động hóa nằm ở việc kiểm tra thực tế, không phải ở việc tự động đánh dấu `ACTIVE` mà bỏ qua điều kiện.
+An organization does not necessarily need manual paperwork for every short-lived DEK: much evidence can be **automated** in KMS, policy-as-code, and CI/CD. Yet automation's value lies in actually running checks, not automatically stamping `ACTIVE` while skipping conditions.
 
-### 5.1. Thử nghiệm trước khi mở đường sản xuất
+### 5.1. Testing before opening production paths
 
-Các kiểm thử hữu ích:
+Useful tests:
 
-- **Round-trip:** mã hóa bằng key mới, giải mã bằng key mới; không được nhầm key ID.
-- **Negative tests:** sai key, sai tag, sai AAD, sai quyền tenant, sai thuật toán phải bị từ chối.
-- **Legacy decrypt/verify:** bản ghi/chữ ký cũ vẫn xử lý bằng đúng key/version khi cần.
-- **Permission denial:** principal không đúng không gọi Sign/Decrypt thành công.
-- **Rollback/cutover:** có thể rút tuyến sử dụng mới sang key đã được phê duyệt nếu quy trình cho phép, không phá dữ liệu đã tạo trong giai đoạn chuyển tiếp.
-- **Failure modes:** KMS unavailable, key cache stale, IAM propagation delay hoặc region chưa có bản sao hợp lệ phải có hành vi được xác định.
+- **Round-trip:** encrypt with new key, decrypt with new key; never mix up key IDs.
+- **Negative tests:** wrong key, wrong tag, wrong AAD, wrong tenant permissions, wrong algorithm must fail.
+- **Legacy decrypt/verify:** old records/signatures still process with the right key/version when needed.
+- **Permission denial:** unauthorized principals cannot successfully call Sign/Decrypt.
+- **Rollback/cutover:** can shift new-usage routing back to an approved key if allowed, without breaking data created during transition.
+- **Failure modes:** KMS unavailable, stale key caches, IAM propagation delays, or un-replicated regions must have defined behavior.
 
-## 6. Activate trong KMS/HSM: trạng thái kỹ thuật và trạng thái nghiệp vụ
+## 6. Activate in KMS/HSM: technical state and business state
 
-Trong nhiều KMS, key object có những trạng thái provider như enabled/disabled, pending import, pending deletion, unavailable hoặc tương đương. Từng trạng thái ảnh hưởng API khác nhau, và không có một danh mục trạng thái chung bắt buộc cho mọi sản phẩm.
+In many KMS platforms, key objects have provider states like enabled/disabled, pending import, pending deletion, unavailable, or equivalent. Each state impacts APIs differently, and there is no mandatory universal state catalog across all products.
 
-**Trạng thái kỹ thuật** trả lời: KMS/HSM hiện có chấp nhận yêu cầu sử dụng key material cho phép toán này không?
+**Technical state** answers: does KMS/HSM currently accept requests to use key material for this operation?
 
-**Trạng thái nghiệp vụ** trả lời: hệ thống có **cho phép** dùng key đó để tạo dữ liệu/signature mới cho purpose/tenant/environment này không?
+**Business state** answers: does the system **authorize** using that key to create new data/signatures for this purpose/tenant/environment?
 
-Hai trạng thái cần được **đồng bộ về ý nghĩa**, nhưng không đồng nhất. Ví dụ:
+The two states must be **semantically aligned**, yet are not identical. For example:
 
 ```text
 KMS key object: Enabled
@@ -222,45 +222,45 @@ Application registry:
   allowedForNewEncryption: false
   allowedForLegacyDecryption: false
 
-=> Key đã sẵn sàng ở KMS nhưng chưa được ứng dụng phê duyệt dùng.
+=> Key is ready in KMS but not yet approved for application use.
 ```
 
-**Cảnh báo an ninh:** nếu KMS key Enabled và principal được cấp `Encrypt`, việc chỉ đặt `allowedForNewEncryption=false` trong một ứng dụng không ngăn principal đó gọi KMS qua một đường khác. Khi cần bảo đảm cưỡng chế, phải điều chỉnh **IAM/key policy, mạng/đường truy cập API và khả năng sử dụng key** phù hợp.
+**Security warning:** if the KMS key is Enabled and a principal holds `Encrypt`, merely setting `allowedForNewEncryption=false` inside one application does not stop that principal from calling KMS via another path. When enforcement is required, adjust **IAM/key policies, network/API access paths, and key usability** accordingly.
 
-### 6.1. HSM key handle, thuộc tính và kích hoạt
+### 6.1. HSM key handles, attributes, and activation
 
-HSM có thể sử dụng các thuộc tính object như `sign`, `decrypt`, `derive`, `extractable` theo giao diện/thiết bị. Việc import hoặc sinh key trong slot không có nghĩa key được phép thực hiện mọi thao tác. Đặc tính non-exportable, mục đích thuật toán và quyền theo role có thể được thiết lập ngay khi tạo key.
+An HSM may enforce object attributes such as `sign`, `decrypt`, `derive`, and `extractable` depending on the interface/device. Importing or generating a key in a slot does not mean it can perform every operation. Non-exportable traits, algorithmic purposes, and role permissions can be fixed at key creation time.
 
-Một thay đổi `ACTIVE` ở application database **không sửa được** những thuộc tính cố định mà HSM đã gắn với key object. Nếu purpose, algorithm hoặc export policy sai ngay khi tạo, thường cần **tạo key mới** với thuộc tính đúng hơn là cố “kích hoạt” bằng cách bỏ qua cơ chế an ninh.
+An `ACTIVE` update in an application database **cannot override** immutable attributes bound by the HSM onto the key object. If purpose, algorithm, or export policy was wrong at creation, you normally need to **create a new key** with proper attributes rather than forcing "activation" by bypassing security controls.
 
 ### 6.2. Imported key material
 
-Khóa được **import** có thể phụ thuộc hạn dùng của vật liệu nhập, xác thực nguồn và quy trình backup theo nhà cung cấp. Không kích hoạt khi key material chưa khả dụng, sai thuật toán hoặc sắp hết hạn mà không có kế hoạch khôi phục. Nếu imported material hết hiệu lực, đối tượng key vẫn có thể hiện diện trong registry trong khi phép toán mật mã thất bại.
+An **imported** key may depend on imported material expiration, origin validation, and provider backup rules. Never activate when key material is unavailable, has the wrong algorithm, or is nearing expiration without a recovery plan. If imported material expires, the key object may remain visible in the registry while cryptographic operations fail.
 
-### 6.3. Enable không thay được key selection
+### 6.3. Enable does not replace key selection
 
-Ví dụ bật một KEK mới trong KMS **chưa khiến** các ứng dụng tự động wrap DEK bằng KEK đó. Cần **chuyển tuyến key ID/alias**, cập nhật policy của encryption service và lưu key metadata. Nếu ứng dụng tiếp tục gọi chính key cũ theo ID cụ thể, việc bật key mới không có tác dụng.
+For instance, enabling a new KEK in KMS **does not automatically make** applications wrap DEKs with that KEK. You must **switch key ID/alias routing**, update encryption service policies, and save key metadata. If applications keep calling the old explicit key ID, enabling the new key has no effect.
 
-Tương tự, nếu provider hỗ trợ **automatic rotation of key material** dưới một logical key ID, hành vi có thể khác với **manual migration sang key ID mới**. Cần hiểu hợp đồng thực tế trước khi thiết kế chính sách kích hoạt/cutover.
+Similarly, if a provider supports **automatic rotation of key material** under one logical key ID, behavior can differ from **manual migration to a new key ID**. Understand the actual contract before designing activation/cutover policies.
 
-## 7. Kích hoạt DEK và KEK trong envelope encryption
+## 7. Activating DEKs and KEKs in envelope encryption
 
-Trong **envelope encryption**:
+In **envelope encryption**:
 
-- **DEK (data-encryption key)** mã hóa dữ liệu thực tế bằng thuật toán như AES-GCM.
-- **KEK (key-encryption key)** bảo vệ DEK qua wrap/unwrap hoặc cơ chế data key của KMS.
+- **DEK (data-encryption key)** encrypts actual data using an algorithm like AES-GCM.
+- **KEK (key-encryption key)** protects DEKs via wrap/unwrap or a KMS data-key mechanism.
 
-Kích hoạt DEK mới cho **Encrypt** và kích hoạt KEK mới cho **Wrap** là **hai thao tác khác nhau**.
+Activating a new DEK for **Encrypt** and activating a new KEK for **Wrap** are **two distinct operations**.
 
 ```mermaid
 flowchart TD
-    APPROVE["Preflight và phê duyệt"] --> ROUTE["Chọn active DEK / KEK version"]
-    ROUTE --> DEK["DEK mới cho Encrypt"]
-    ROUTE --> KEK["KEK trong KMS/HSM để Wrap DEK"]
+    APPROVE["Preflight and approval"] --> ROUTE["Select active DEK / KEK version"]
+    ROUTE --> DEK["New DEK for Encrypt"]
+    ROUTE --> KEK["KEK in KMS/HSM to Wrap DEK"]
     P["Plaintext"] --> ENC["AES-GCM Encrypt"]
     DEK --> ENC
-    N["Nonce duy nhất dưới DEK"] --> ENC
-    A["AAD đã chuẩn hóa"] --> ENC
+    N["Unique nonce under DEK"] --> ENC
+    A["Canonical AAD"] --> ENC
     ENC --> C["Ciphertext + tag"]
     KEK --> WRAP["Wrap DEK"]
     DEK --> WRAP
@@ -271,39 +271,39 @@ flowchart TD
     A --> STORE
 ```
 
-### 7.1. Kích hoạt DEK: điều kiện không lặp nonce
+### 7.1. Activating a DEK: non-repeating nonce condition
 
-Với AES-GCM, việc kích hoạt DEK mới phải đi kèm chiến lược cấp **nonce mới đúng chuẩn cho từng lần mã hóa dưới cùng DEK**. Một DEK được tạo bằng CSPRNG nhưng mọi node cùng dùng nonce cố định vẫn không an toàn. Cần kiểm soát số lần mã hóa, tổng writer cùng DEK, retry, snapshot và thời hạn dùng key.
+For AES-GCM, activating a new DEK must come with a strategy assigning a **compliant fresh nonce per encryption under the same DEK**. A CSPRNG-generated DEK where nodes reuse a fixed nonce is still broken. Control encryption counts, total writers sharing a DEK, retries, snapshots, and key lifetime.
 
-Nếu mỗi object có **DEK riêng**, phạm vi nonce là theo DEK đó; nếu dùng một DEK chung cả bucket, ngân sách thuộc về **tổng phép mã hóa từ mọi node**, không phải từng node riêng lẻ.
+If each object has its **own DEK**, nonce scope is per DEK; if an entire bucket shares one DEK, the budget belongs to **total encryptions across all nodes**, not each node individually.
 
-### 7.2. Kích hoạt KEK mới không tự mã hóa lại dữ liệu
+### 7.2. Activating a new KEK does not automatically re-encrypt data
 
-Khi KEK mới active, DEK mới có thể được wrap dưới KEK mới. Nhưng DEK cũ đã được wrap bằng KEK cũ **không tự đổi**, và ciphertext dữ liệu vẫn được tạo với DEK ban đầu. **Rewrap DEK** chỉ thay lớp bảo vệ khóa; **reencrypt dữ liệu** dùng DEK mới sẽ thay ciphertext dữ liệu và nonce/tag.
+Once a new KEK is active, new DEKs can be wrapped under the new KEK. However, old DEKs already wrapped under the old KEK **do not change automatically**, and data ciphertexts remain encrypted with their original DEKs. **Rewrapping a DEK** changes only the key-protection layer; **re-encrypting data** with a new DEK changes data ciphertexts and nonces/tags.
 
-| Thao tác | Thay đổi gì? | Điều vẫn giữ nguyên |
+| Action | What changes? | What stays unchanged? |
 |---|---|---|
-| Kích hoạt KEK v2 để wrap mới | Bản wrapped DEK mới dùng KEK v2 | Ciphertext đã mã hóa bằng DEK cũ |
-| Rewrap DEK từ KEK v1 sang v2 | Wrapped DEK + metadata KEK | DEK plaintext và data ciphertext có thể giữ nguyên |
-| Rotate DEK và reencrypt data | DEK, data ciphertext, nonce, tag, key metadata | Dữ liệu nghiệp vụ sau khi xác minh có thể giữ giá trị |
-| Chỉ đổi alias key hiện hành | Tuyến của **yêu cầu mới** | Bản ghi cũ không tự đổi key material |
+| Activate KEK v2 for new wraps | Newly wrapped DEKs use KEK v2 | Ciphertexts already encrypted with old DEKs |
+| Rewrap DEK from KEK v1 to v2 | Wrapped DEK + KEK metadata | Plaintext DEK and data ciphertext may stay unchanged |
+| Rotate DEK and re-encrypt data | DEK, data ciphertext, nonce, tag, key metadata | Business data retains its value after verification |
+| Only switch current key alias | Routing of **new requests** | Old records do not automatically change key material |
 
-### 7.3. Encryption và decryption có thể cần chính sách khác
+### 7.3. Encryption and decryption may require different policies
 
-Một app có thể dùng **DEK v2 cho Encrypt mới**, song vẫn cần **DEK v1 cho Decrypt cũ**. Không disable v1 ở lớp KMS nếu điều đó làm thất bại mọi lời gọi decrypt/unwrap cho dữ liệu cũ mà chưa có phương án khác.
+An app may use **DEK v2 for new Encrypt**, while still needing **DEK v1 for old Decrypt**. Do not disable v1 at the KMS layer if doing so breaks all decrypt/unwrap calls for old data without an alternative path.
 
-**Ngừng dùng mới** và **tước khả năng giải mã cũ** phải là hai quyết định có ảnh hưởng vận hành khác nhau. Nếu key bị compromise, có thể phải ưu tiên disable và chuyển đổi dữ liệu nhanh hơn, chấp nhận xử lý gián đoạn theo quy trình sự cố.
+**Stopping new usage** and **revoking old decryption ability** must be two decisions with distinct operational impacts. If a key is compromised, faster disablement and data migration may take priority, accepting downtime per incident response.
 
-## 8. Kích hoạt private signing key: Sign khác với Verify
+## 8. Activating a private signing key: Sign differs from Verify
 
-Một **private signing key** dùng để tạo chữ ký số, trong khi public key tương ứng cho phép bên nhận xác minh chữ ký. Khi kích hoạt khóa ký mới, cần làm rõ **hai phía**:
+A **private signing key** creates digital signatures, while its corresponding public key lets recipients verify signatures. When activating a new signing key, clarify **both sides**:
 
-1. **Signer readiness:** private key được phép ký đúng loại thông điệp, đúng thuật toán và qua luồng phê duyệt.
-2. **Verifier readiness:** các bên xác minh đã có **public key/certificate đáng tin**, đúng key ID, algorithm allowlist và quy tắc trust.
+1. **Signer readiness:** private key is permitted to sign the right message types, right algorithm, through approved workflows.
+2. **Verifier readiness:** verifiers have the **trusted public key/certificate**, right key ID, algorithm allowlist, and trust rules.
 
-Nếu signer chuyển sang key mới trước khi verifier cập nhật, chữ ký phát hành có thể hợp lệ về mặt toán học nhưng **bị khách hàng từ chối** vì key mới chưa được tin. Ngược lại, công bố public key trước có thể phục vụ giai đoạn chuẩn bị mà chưa cấp quyền Sign cho runtime.
+If the signer switches to the new key before verifiers update, issued signatures may be mathematically valid yet **rejected by clients** because the new key is not yet trusted. Conversely, publishing the public key early can serve preparation before granting runtime Sign rights.
 
-### 8.1. Luồng kích hoạt khóa ký
+### 8.1. Signing key activation flow
 
 ```mermaid
 sequenceDiagram
@@ -312,47 +312,47 @@ sequenceDiagram
     participant REG as Trust registry / JWKS
     participant APP as Signing service
     participant VER as Verifier
-    SEC->>KMS: Tạo private/public key, kiểm tra policy
-    SEC->>REG: Công bố public key v2 bằng nguồn tin cậy
-    REG-->>VER: Verifier lấy public key v2
-    VER-->>SEC: Báo sẵn sàng xác minh v2
-    SEC->>APP: Kích hoạt v2 cho chữ ký mới
-    APP->>KMS: Sign với key ID v2 và identity hợp lệ
+    SEC->>KMS: Create private/public key, check policy
+    SEC->>REG: Publish public key v2 via trusted source
+    REG-->>VER: Verifier fetches public key v2
+    VER-->>SEC: Report readiness to verify v2
+    SEC->>APP: Activate v2 for new signatures
+    APP->>KMS: Sign with key ID v2 and valid identity
     KMS-->>APP: Signature v2
     APP-->>VER: Message + signature + key ID v2
     VER->>VER: Verify signature + issuer/purpose/expiry
-    Note over APP,VER: Key v1 ngừng ký mới theo chính sách, có thể còn verify lịch sử
+    Note over APP,VER: Key v1 stops new signing per policy; may still verify history
 ```
 
-Quy trình này là **một lựa chọn tổ chức**: không phải lúc nào mọi verifier đều phản hồi readiness; đôi khi dùng thời gian chồng lấn, JWKS cache TTL, certificate deployment hoặc giao thức thương lượng. Điều cần tránh là không biết ai còn phụ thuộc vào public key cũ và ứng dụng nào chưa tin public key mới.
+This workflow is an **organizational option**: not all verifiers always acknowledge readiness; sometimes overlap periods, JWKS cache TTLs, certificate rollouts, or negotiation protocols are used. What to avoid is not knowing who still relies on the old public key and which applications do not yet trust the new public key.
 
-### 8.2. Kích hoạt khóa JWT
+### 8.2. Activating JWT keys
 
-Đối với JWT do một issuer phát hành:
+For JWTs issued by an issuer:
 
-- Signer mới phải dùng **`kid` rõ ràng**, thuật toán đã được chấp nhận và private key đúng purpose.
-- JWKS/registry phải công bố public key mới qua **nguồn đã cấu hình đáng tin**; không lấy URL public key tùy ý từ header token do client gửi.
-- Verifier phải ràng buộc **`iss`, `aud`, `exp`, `nbf`, token type, algorithm, key ID** và authorization theo resource.
-- Trong rotation bình thường, public key cũ có thể được giữ đến khi token cũ hết hiệu lực và hết khoảng trễ/caching được chấp nhận.
-- Khi private key cũ bị lộ, **grace period bình thường có thể không an toàn**: cần đánh giá ngừng tin key cũ và thu hồi token/session đã phát hành.
+- The new signer must use an **explicit `kid`**, an accepted algorithm, and a private key with the right purpose.
+- JWKS/registry must publish the new public key through a **trusted configured source**; never fetch arbitrary public key URLs from client-sent token headers.
+- Verifiers must enforce **`iss`, `aud`, `exp`, `nbf`, token type, algorithm, key ID**, and resource authorization.
+- In normal rotation, the old public key can stay published until old tokens expire and acceptable skew/cache delays pass.
+- When an old private key is compromised, a **normal grace period may be unsafe**: evaluate withdrawing trust from the old key and revoking issued tokens/sessions.
 
-Chữ ký hợp lệ chỉ chứng minh mối quan hệ với private key tương ứng theo giả định mật mã; nó **không tự chứng minh token được phép gọi API nào**.
+A valid signature only proves cryptographic association with the corresponding private key; it **does not prove the token is authorized to call any API**.
 
-### 8.3. Certificate, TLS và chữ ký tài liệu
+### 8.3. Certificates, TLS, and document signing
 
-Với TLS server certificate, kích hoạt liên quan tới **private key + certificate chain**, hostname/SAN, KU/EKU, thời hạn chứng thư và cấu hình endpoint. Chỉ bật một private key trong HSM **không đủ** nếu certificate chưa có, không hợp lệ cho server authentication hoặc các client chưa có trust anchor.
+For a TLS server certificate, activation involves **private key + certificate chain**, hostname/SAN, KU/EKU, certificate validity, and endpoint config. Simply enabling a private key in an HSM **is not enough** if the certificate is missing, invalid for server authentication, or clients lack the trust anchor.
 
-Với tài liệu có chữ ký cần xác minh lâu dài, **ngừng ký bằng private key cũ** không đồng nghĩa xóa public key/certificate cũ; việc xác minh lịch sử có thể cần timestamp đáng tin và bằng chứng trạng thái chứng thư theo thời điểm ký. Một trường `signedAt` tự khai của người ký **không tự là trusted timestamp**.
+For signed documents needing long-term verification, **stopping new signing with the old private key** does not mean deleting the old public key/certificate; historical verification may need trusted timestamps and certificate status evidence at signing time. A signer-asserted `signedAt` field **is not itself a trusted timestamp**.
 
-## 9. Kích hoạt HMAC key và bí mật xác thực
+## 9. Activating HMAC keys and authentication secrets
 
-**HMAC** là MAC có khóa đối xứng dùng để xác thực thông điệp, không phải chữ ký số có thể verify bằng public key. Khi activate HMAC key cho webhook hoặc giao tiếp service:
+**HMAC** is a symmetric-key MAC for message authentication, not a digital signature verifiable with a public key. When activating an HMAC key for webhooks or service communication:
 
-1. Định danh **partner/workload**, purpose, message format, HMAC algorithm, tag length và key version.
-2. Phân phối key bí mật bằng kênh bảo vệ hoặc dùng KMS/HSM API `GenerateMac`/`VerifyMac` khi sản phẩm hỗ trợ.
-3. Đảm bảo phía **xác minh** đã có cách tìm đúng key version trước khi phía phát bắt đầu tạo MAC mới.
-4. Kích hoạt key mới cho **tạo tag**, nhưng chấp nhận key cũ để verify trong khoảng được phê duyệt nếu cần.
-5. Khi hết khoảng chuyển tiếp, ngừng tin tag dùng key cũ; nếu key bị lộ, thực hiện quy trình khẩn cấp thay vì chờ hết TTL.
+1. Identify **partner/workload**, purpose, message format, HMAC algorithm, tag length, and key version.
+2. Distribute the secret key via a protected channel or use KMS/HSM `GenerateMac`/`VerifyMac` APIs when supported.
+3. Ensure the **verifier** knows how to locate the exact key version before the sender begins generating new MACs.
+4. Activate the new key for **tag creation**, while accepting the old key for verification during an approved window if needed.
+5. Once the transition window ends, stop trusting tags using the old key; if the key is compromised, follow emergency procedures instead of waiting out TTL.
 
 ```text
 Webhook v1:
@@ -365,102 +365,102 @@ Prepare v2:
 
 Cutover:
   sender uses:           mac-v8
-  receiver accepts:     mac-v7, mac-v8  // chỉ trong grace period
+  receiver accepts:     mac-v7, mac-v8  // only during grace period
 
 Retire:
   sender uses:           mac-v8
   receiver accepts:     mac-v8
 ```
 
-**Không dùng chung một HMAC key cho tất cả tenant/đối tác** chỉ vì việc kích hoạt đơn giản hơn. Kẻ chiếm key của một đối tác không nên có khả năng tạo tag hợp lệ cho những đối tác khác. Key được kích hoạt phải gắn với **bên nhận, mục đích, môi trường** và giới hạn sử dụng.
+**Never share one HMAC key across all tenants/partners** just to simplify activation. Someone compromising one partner's key must not be able to forge valid tags for other partners. Activated keys must bind to **recipient, purpose, environment**, and usage limits.
 
-**HMAC không tự chống replay.** Một message và tag hợp lệ có thể được gửi lại nguyên vẹn; phải kiểm tra timestamp, message ID, TTL, replay window hoặc trạng thái idempotency theo giao thức.
+**HMAC does not inherently prevent replay.** A valid message and tag can be replayed intact; check timestamp, message ID, TTL, replay window, or idempotency state per protocol.
 
-### 9.1. Pepper và mật khẩu có cần Activate key không?
+### 9.1. Do peppers and passwords need key activation?
 
-**Password salt** là giá trị thường công khai gắn với verifier, **không phải khóa bí mật cần activate trong KMS**. Nếu hệ thống sử dụng **pepper** như một secret bổ sung trong password hashing, có thể cần kích hoạt phiên bản pepper mới theo chính sách **đọc/khả dụng/rotation** của secrets manager hoặc KMS/HSM.
+A **password salt** is normally a public value stored with the verifier, **not a secret key requiring activation in KMS**. If a system uses a **pepper** as an extra secret in password hashing, activating a new pepper version may follow secrets-manager or KMS/HSM **read/availability/rotation** policies.
 
-Pepper rotation phải đi kèm kế hoạch **xác minh credential cũ và migrate**; chỉ bật secret mới trong vault mà chưa đổi luồng xác minh có thể làm đăng nhập thất bại. Với password verifier, salt/algorithm/cost đã lưu phải được giữ đúng trong suốt quá trình kiểm tra.
+Pepper rotation must include a plan to **verify old credentials and migrate**; merely enabling a new secret in a vault without updating verification flows can break logins. For password verifiers, stored salt/algorithm/cost must be preserved accurately throughout verification.
 
-## 10. Kích hoạt khóa KEM và key agreement
+## 10. Activating KEM and key agreement keys
 
-Trong **KEM (Key Encapsulation Mechanism)**, bên gửi dùng public key của recipient để tạo một **encapsulation ciphertext và shared secret**; recipient dùng private key tương ứng để **decapsulate**. Kích hoạt KEM recipient key có ít nhất hai điều kiện riêng:
+In a **KEM (Key Encapsulation Mechanism)**, the sender uses the recipient's public key to generate an **encapsulation ciphertext and shared secret**; the recipient uses the matching private key to **decapsulate**. Activating a KEM recipient key has at least two distinct conditions:
 
-- **Public key của recipient được công bố đúng danh tính**, với algorithm, parameter set và key ID rõ ràng.
-- **Private key recipient sẵn sàng Decapsulate**, được bảo vệ và chỉ cấp cho workload được phép mở dữ liệu.
+- **Recipient public key is published with verified identity**, explicit algorithm, parameter set, and key ID.
+- **Recipient private key is ready to Decapsulate**, protected and granted only to workloads authorized to open data.
 
-Nếu bên gửi lấy nhầm public key của attacker, KEM vẫn có thể hoạt động đúng thuật toán nhưng dữ liệu được bảo vệ cho **sai người nhận**. Bởi vậy public-key authentication là điều kiện cốt lõi trước khi bật tuyến encapsulate mới.
+If a sender fetches an attacker's public key by mistake, the KEM can still execute algorithmically while data is protected for the **wrong recipient**. Hence public-key authentication is a core prerequisite before enabling new encapsulation paths.
 
-### 10.1. Static key và ephemeral key
+### 10.1. Static keys and ephemeral keys
 
-- **Static recipient KEM key** có thể phục vụ dữ liệu lưu trữ dài hạn: cần giữ private key hoặc khả năng migrate để mở những encapsulation cũ.
-- **Ephemeral key** dùng trong một phiên handshake có thời gian sống ngắn và được hủy khi không còn cần, tùy yêu cầu forward secrecy.
+- **Static recipient KEM keys** may serve long-term stored data: keep the private key or migration capability to open old encapsulations.
+- **Ephemeral keys** used for a single handshake session are short-lived and destroyed when no longer needed, per forward secrecy requirements.
 
-Đừng kích hoạt một khóa KEM static nhiều năm rồi mặc định giao thức có forward secrecy. Nếu private recipient key bị lộ về sau và attacker đã ghi lại encapsulation cũ, dữ liệu lịch sử có thể bị ảnh hưởng.
+Do not activate a multi-year static KEM key and assume the protocol provides forward secrecy. If the recipient private key leaks later and an attacker recorded past encapsulations, historical data can be impacted.
 
-### 10.2. Hỗ trợ thuật toán và chính sách
+### 10.2. Algorithm and policy support
 
-**X25519/DHKEM, ML-KEM** hoặc cơ chế hybrid có khả năng hỗ trợ khác nhau giữa thư viện, KMS/HSM và giao thức. Không gọi `EnableKey` cho một key object bất kỳ rồi giả định mọi API `Decapsulate` hoạt động theo ML-KEM FIPS 203. Cần xác minh parameter set, wire format, KDF/context, chosen-ciphertext protection, kiểm soát side-channel và metadata.
+**X25519/DHKEM, ML-KEM**, or hybrid schemes have differing support across libraries, KMS/HSMs, and protocols. Never call `EnableKey` on an arbitrary key object and assume every `Decapsulate` API implements ML-KEM FIPS 203. Verify parameter sets, wire format, KDF/context, chosen-ciphertext protection, side-channel controls, and metadata.
 
-## 11. Kích hoạt theo lịch và trong cụm phân tán
+## 11. Scheduled activation and distributed clusters
 
-Một dịch vụ cloud thường chạy **nhiều node, nhiều vùng, nhiều phiên bản ứng dụng**. Vì vậy kích hoạt khóa là một **sự kiện phân tán**, không phải một thao tác chỉ xuất hiện ở một database.
+A cloud service typically runs across **multiple nodes, regions, and application versions**. Therefore, key activation is a **distributed event**, not an operation confined to a single database.
 
-### 11.1. Giai đoạn Prepare → Publish → Cutover → Observe
+### 11.1. Prepare → Publish → Cutover → Observe phases
 
 ```mermaid
 flowchart LR
-    PRE["Prepare: KeyGen, policy, format, tests"] --> PUB["Publish: key metadata và trust"]
-    PUB --> READY{"Verifier/writer sẵn sàng?"}
-    READY -->|"Chưa"| HOLD["Giữ key mới ở pre-active"]
+    PRE["Prepare: KeyGen, policy, format, tests"] --> PUB["Publish: key metadata and trust"]
+    PUB --> READY{"Verifiers/writers ready?"}
+    READY -->|"No"| HOLD["Keep new key in pre-active"]
     HOLD --> READY
-    READY -->|"Có"| CUT["Cutover: chọn key mới cho new operations"]
-    CUT --> OBS["Observe: audit, metrics, lỗi decrypt/verify"]
-    OBS --> RET["Retire old key khỏi new operations"]
+    READY -->|"Yes"| CUT["Cutover: select new key for new operations"]
+    CUT --> OBS["Observe: audit, metrics, decrypt/verify errors"]
+    OBS --> RET["Retire old key from new operations"]
     RET --> MIG["Migrate legacy / retention"]
-    MIG --> END["Destroy khi đủ điều kiện"]
+    MIG --> END["Destroy when eligible"]
 ```
 
-**Prepare:** khóa mới tồn tại, policy và định dạng record đã kiểm tra; chưa có lưu lượng sản xuất mới dùng khóa.
+**Prepare:** new key exists, policies and record format verified; no new production traffic uses the key yet.
 
-**Publish:** những consumer cần xác minh/giải mã đã nhận metadata/key/certificate mà họ được phép có. Đối với khóa đối xứng, không “publish raw DEK” như public key; chỉ công bố key ID và cấu hình cần thiết cho những principal có quyền.
+**Publish:** consumers needing to verify/decrypt receive metadata/keys/certificates they are authorized to hold. For symmetric keys, do not "publish raw DEKs" like public keys; only expose key IDs and necessary configs to authorized principals.
 
-**Cutover:** hệ thống chọn khóa mới cho **phép toán mới** theo chính sách; khóa cũ ngừng được chọn cho purpose tương ứng.
+**Cutover:** the system selects the new key for **new operations** per policy; the old key stops being selected for that purpose.
 
-**Observe:** kiểm tra tỷ lệ lỗi mã hóa/giải mã, signature verification, độ trễ KMS, metadata key ID và sự khác biệt giữa node. Chỉ retire key cũ đúng mục đích khi đủ điều kiện.
+**Observe:** monitor encryption/decryption error rates, signature verification, KMS latency, key ID metadata, and differences across nodes. Only retire the old key for its purpose when conditions are met.
 
-### 11.2. Alias là công cụ định tuyến, không phải bản mã
+### 11.2. Aliases are routing tools, not ciphertexts
 
-Một alias như `orders/current` có thể trỏ tới key version hiện hành cho **Encrypt mới**. Sau cutover:
+An alias like `orders/current` can point to the current key version for **new Encrypt**. After cutover:
 
 ```text
-Trước:
+Before:
   alias orders/current -> key-v12
   New writes            -> key-v12
 
-Sau:
+After:
   alias orders/current -> key-v13
   New writes            -> key-v13
 
-Record cũ:
+Old record:
   keyId                  = key-v12
-  ciphertext             = dữ liệu từng mã hóa bằng key-v12
+  ciphertext             = data previously encrypted with key-v12
 
-Đọc record cũ phải chọn key-v12 hoặc cơ chế decrypt do provider hỗ trợ.
-Không đổi metadata cũ thành key-v13 nếu dữ liệu chưa được chuyển.
+Reading old records must select key-v12 or a provider-supported decrypt path.
+Never rewrite old metadata to key-v13 unless the data was actually migrated.
 ```
 
-Việc cập nhật alias có thể có **độ trễ lan truyền**, caching và semantics khác nhau theo provider. Không dùng alias động làm bằng chứng rằng toàn bộ writer đã chuyển key đồng thời; theo dõi **key ID thực tế trong output**.
+Alias updates can exhibit **propagation latency**, caching, and provider-specific semantics. Do not use a dynamic alias as proof that all writers switched keys simultaneously; track **actual key IDs in outputs**.
 
-### 11.3. Đồng hồ, TTL và activationAt
+### 11.3. Clocks, TTLs, and activationAt
 
-Nếu đặt mốc giờ kích hoạt, phải dùng thời gian thống nhất, tránh phụ thuộc vào đồng hồ thiết bị client, và kiểm soát **clock skew**. Tuy nhiên, ngay cả khi mọi node dùng UTC, cache và IAM propagation vẫn khiến thời điểm thay đổi không tuyệt đối.
+If scheduling an activation timestamp, use a consistent time source, avoid relying on client device clocks, and control **clock skew**. However, even when all nodes use UTC, caches and IAM propagation prevent instantaneous cluster-wide switchovers.
 
-Một quy trình an toàn có thể dựa vào **epoch/version được phát hành bằng một nguồn điều phối**, yêu cầu writer chỉ tạo dữ liệu với key ID của phiên đã được phê duyệt, thay vì so sánh giờ địa phương của từng node rồi tự đổi key. Cần xử lý request đang chạy dở, retry và rollback có kiểm soát.
+A safer workflow can rely on an **epoch/version published by a coordinating source**, requiring writers to produce data only with the approved version's key ID rather than each node comparing local clocks to swap keys. Handle in-flight requests, retries, and controlled rollbacks.
 
-### 11.4. Version và compare-and-swap
+### 11.4. Versioning and compare-and-swap
 
-Khi hai người vận hành hoặc pipeline cùng kích hoạt key, một thao tác kiểu **compare-and-swap (CAS)** hoặc optimistic locking giúp phát hiện cập nhật cạnh tranh:
+When two operators or pipelines activate keys concurrently, **compare-and-swap (CAS)** or optimistic locking detects competing updates:
 
 ```text
 registry["orders/current"] = { keyId: "v12", epoch: 41 }
@@ -470,83 +470,83 @@ Activate v13:
   require v13 preflightPassed == true
   update atomically to { keyId: "v13", epoch: 42 }
 
-Nếu một admin khác đã đổi epoch, thao tác phải đọc lại và đánh giá,
-không ghi đè âm thầm lựa chọn key mới hơn.
+If another admin already incremented epoch, the operation must re-read and re-evaluate,
+never silently overwriting a newer key selection.
 ```
 
-**CAS chỉ bảo đảm tính nhất quán của nơi ghi**, không tự bảo đảm mọi cache đã cập nhật. Cần đo cả quá trình rollout của client.
+**CAS only guarantees consistency at the write store**, not that all caches have refreshed. Measure client rollout progress as well.
 
-## 12. Quyền kích hoạt và separation of duties
+## 12. Activation permissions and separation of duties
 
-Không để một workload runtime vừa tự tạo khóa, vừa chọn nó active, vừa mở toàn bộ IAM, vừa xóa khóa cũ nếu không có lý do và kiểm soát đặc biệt.
+Never let one runtime workload create a key, mark it active, open full IAM, and delete the old key without justification and special controls.
 
-| Vai trò | Quyền phù hợp | Quyền không nên mặc định có |
+| Role | Appropriate permissions | Permissions that should not be granted by default |
 |---|---|---|
-| **Key custodian / key admin** | Tạo/import, cấu hình key object và quản lý lifecycle theo phê duyệt | Ký mọi chứng từ hay đọc mọi dữ liệu khách hàng |
-| **Security approver** | Phê duyệt policy, algorithm, môi trường và cutover | Tự có quyền sử dụng raw key hoặc giải mã dữ liệu |
-| **Activation operator / pipeline** | Chuyển routing/trạng thái theo change ticket và version đã phê duyệt | Export private key, tự thay quyền admin, tự destroy key |
-| **Encryption workload** | Encrypt/GenerateDataKey/Wrap theo key ID được phép | UpdatePolicy, ScheduleDeletion, Decrypt toàn bộ dữ liệu ngoài phạm vi |
-| **Decryption workload** | Decrypt/Unwrap sau object authorization | Tự chọn key mới để mã hóa cho mọi tenant |
-| **Signing workload** | Sign theo purpose và approval | Export private key, tự sửa public-key trust registry |
-| **Security auditor** | Đọc audit, metadata, phê duyệt và sự kiện policy | Tự ý chạy Sign/Decrypt hoặc thay key |
+| **Key custodian / key admin** | Create/import, configure key objects, and manage lifecycle per approval | Sign arbitrary vouchers or read all customer data |
+| **Security approver** | Approve policies, algorithms, environments, and cutover | Directly use raw keys or decrypt business data |
+| **Activation operator / pipeline** | Shift routing/state per change ticket and approved version | Export private keys, grant self admin rights, unilaterally destroy keys |
+| **Encryption workload** | Encrypt/GenerateDataKey/Wrap for permitted key IDs | UpdatePolicy, ScheduleDeletion, Decrypt all data outside scope |
+| **Decryption workload** | Decrypt/Unwrap after object authorization | Self-select new keys to encrypt for all tenants |
+| **Signing workload** | Sign per purpose and approval | Export private key, edit public-key trust registry |
+| **Security auditor** | Read audits, metadata, approvals, and policy events | Arbitrarily invoke Sign/Decrypt or swap keys |
 
-Nguyên tắc **least privilege** áp dụng cả cho **phép toán** và **key ID**. Một role có quyền `kms:Encrypt` trên mọi key có thể vô tình dùng key dev cho dữ liệu production, hoặc ngược lại. Gắn key với owner, tenant, region, environment và purpose giảm nguy cơ ấy.
+**Least privilege** applies to both **operations** and **key IDs**. A role holding `kms:Encrypt` on all keys could accidentally use a dev key for production data, or vice versa. Binding keys to owner, tenant, region, environment, and purpose reduces this risk.
 
-### 12.1. Dual control và break-glass
+### 12.1. Dual control and break-glass
 
-Với khóa có tác động cao (ví dụ khóa ký chứng từ pháp lý hoặc root key của dịch vụ), có thể yêu cầu **hai người phê duyệt** trước khi activate hoặc thay trust. Khi ứng phó sự cố nghiêm trọng, quy trình **break-glass** phải được định nghĩa sẵn: ai có quyền can thiệp, cần ghi bằng chứng gì, ai rà soát sau sự kiện.
+For high-impact keys (e.g., legal document signing keys or service root keys), require **two approvers** before activation or trust changes. For severe incident response, **break-glass** procedures must be pre-defined: who may intervene, what evidence must be logged, and who reviews afterward.
 
-Không để cơ chế break-glass trở thành một tài khoản admin vĩnh viễn có secret tĩnh không được giám sát.
+Never let a break-glass mechanism turn into a permanent unmonitored admin account with static secrets.
 
-### 12.2. IAM và ứng dụng phải cùng cưỡng chế
+### 12.2. IAM and applications must enforce consistently
 
-Nếu application registry nói key **PRE_ACTIVE** nhưng KMS IAM cho phép mọi workload trực tiếp gọi `Sign`, attacker có thể bỏ qua cờ của ứng dụng. Ngược lại, nếu KMS đã disable key mà app vẫn route request tới nó, ứng dụng có thể gây lỗi hàng loạt.
+If the application registry says a key is **PRE_ACTIVE** while KMS IAM lets any workload call `Sign` directly, an attacker can bypass the application flag. Conversely, if KMS disables a key while apps still route requests to it, apps can trigger widespread outages.
 
-Điểm cần đạt là **các lớp kỹ thuật không mâu thuẫn**: key object, IAM, routing, policy nghiệp vụ và audit đều phản ánh đúng quyết định sử dụng.
+The goal is **non-contradictory technical layers**: key objects, IAM, routing, business policy, and auditing must all reflect the same usage decision.
 
-## 13. Runbook kích hoạt một key version mới
+## 13. Runbook for activating a new key version
 
-Runbook dưới đây là **mẫu quy trình chung**, cần điều chỉnh theo thuật toán, nhà cung cấp KMS/HSM, dữ liệu và yêu cầu pháp lý.
+The runbook below is a **general process template**, needing adjustment for algorithm, KMS/HSM provider, data, and legal requirements.
 
-### Phase A — Chuẩn bị
+### Phase A — Preparation
 
-1. Xác định **key purpose**, owner, environment, đối tượng/tenant và cryptoperiod.
-2. Sinh/import key theo thuật toán được phê duyệt; gán **key ID bất biến/phiên bản**.
-3. Thiết lập **KMS/HSM policy, IAM grants** tối thiểu và tách quyền quản trị khỏi runtime.
-4. Thiết kế record format chứa **key ID/version, thuật toán, nonce/tag, wrapped DEK/AAD** hoặc metadata chữ ký tùy mục đích.
-5. Kiểm tra key sẵn sàng, recovery test, backup/retention khi có yêu cầu; không ghi key material trong log.
+1. Define **key purpose**, owner, environment, objects/tenants, and cryptoperiod.
+2. Generate/import key using an approved algorithm; assign an **immutable key ID/version**.
+3. Configure least-privilege **KMS/HSM policies and IAM grants**, separating administrative from runtime permissions.
+4. Design record format storing **key ID/version, algorithm, nonce/tag, wrapped DEK/AAD**, or signature metadata as appropriate.
+5. Verify key availability, recovery tests, and backup/retention where required; never log key material.
 
-### Phase B — Tiền kiểm
+### Phase B — Preflight
 
-6. Chạy round-trip và negative tests với dữ liệu kiểm thử trong môi trường được phép.
-7. Nếu là khóa ký hoặc KEM, công bố public key/certificate qua **kênh tin cậy** và kiểm tra verifier/recipient đã tiếp nhận.
-8. Kiểm tra metrics, audit, alert, đường lỗi KMS, key cache, failover và kế hoạch rollback.
-9. Hoàn thành phê duyệt; lưu approval ID, thời điểm và bản policy sẽ dùng.
+6. Run round-trip and negative tests with test data in an authorized environment.
+7. For signing or KEM keys, publish the public key/certificate via a **trusted channel** and verify verifiers/recipients received it.
+8. Check metrics, audits, alerts, KMS error paths, key caches, failover, and rollback plans.
+9. Complete approvals; persist approval ID, timestamp, and policy version to be applied.
 
-### Phase C — Kích hoạt có kiểm soát
+### Phase C — Controlled activation
 
-10. Mở đúng **khả năng kỹ thuật** cần thiết ở KMS/HSM theo policy đã được phê duyệt.
-11. Chuyển **active key pointer/epoch** hoặc route mới bằng thao tác có kiểm soát; tránh ghi đè cạnh tranh.
-12. Thực hiện canary theo tenant/traffic nếu hệ thống hỗ trợ; quan sát key ID thực tế của bản ghi/chữ ký mới.
-13. Đảm bảo **mọi request mới** dùng key đúng, nhưng vẫn xử lý dữ liệu cũ qua version cũ khi cần.
+10. Open only the exact **technical capabilities** needed in KMS/HSM per approved policy.
+11. Switch the **active key pointer/epoch** or new route via a controlled operation; avoid competing overwrites.
+12. Run a canary by tenant/traffic if supported; observe actual key IDs of newly created records/signatures.
+13. Ensure **all new requests** use the right key, while still handling old data via old versions as needed.
 
-### Phase D — Xác minh và kết thúc
+### Phase D — Verification and closure
 
-14. Kiểm tra lỗi Encrypt/Decrypt, Sign/Verify, MAC verify hoặc Decaps và độ trễ/quota KMS.
-15. Nếu ổn định, retire key cũ khỏi **new use**; không tự disable/deletion nếu cần legacy decrypt/verify.
-16. Migrate legacy data hoặc xác minh retention theo kế hoạch.
-17. Đánh dấu kết quả và bảo toàn audit; chỉ hủy vật liệu khóa cũ khi không còn phụ thuộc và đáp ứng yêu cầu chính sách.
+14. Check Encrypt/Decrypt, Sign/Verify, MAC verify, or Decaps errors and KMS latency/quotas.
+15. Once stable, retire the old key from **new use**; do not disable/delete if legacy decrypt/verify is needed.
+16. Migrate legacy data or verify retention per plan.
+17. Mark completion and preserve audits; destroy old key material only when no dependencies remain and policy conditions are met.
 
-**Định nghĩa hoàn thành nên đo được:** không chỉ “API Activate trả thành công”, mà còn “lưu lượng mới sử dụng đúng key version, toàn bộ consumer cần thiết xử lý được, dữ liệu cũ vẫn đọc/xác minh được khi cần và không có quyền ngoài phạm vi”.
+**Definition of done must be measurable:** not just "Activate API returned success," but "new traffic uses the right key version, all required consumers handle it, old data remains readable/verifiable where needed, and no out-of-scope permissions remain."
 
-## 14. Java 17: mô phỏng chuyển trạng thái PRE_ACTIVE → ACTIVE có kiểm soát
+## 14. Java 17: simulating controlled PRE_ACTIVE → ACTIVE transition
 
-Ví dụ Java sau tập trung vào **điều kiện kích hoạt tại application registry**, không chứa key material và **không tự triển khai KMS**. Nó minh họa:
+The following Java example focuses on **activation checks in an application registry**, containing no key material and **not implementing a KMS**. It illustrates:
 
-- Key v13 phải ở **PRE_ACTIVE** và có preflight approval trước khi được chọn.
-- Kích hoạt được thực hiện theo **expected current key + epoch** để ngăn ghi đè đồng thời.
-- Key v12 chuyển sang **RETIRED cho thao tác mã hóa mới**, nhưng vẫn có thể được nhận diện để xử lý dữ liệu cũ.
-- Một key ở trạng thái **COMPROMISED** không thể quay lại ACTIVE chỉ bằng API kích hoạt thông thường.
+- Key v13 must be **PRE_ACTIVE** with preflight approval before selection.
+- Activation runs against **expected current key + epoch** to prevent concurrent overwrites.
+- Key v12 transitions to **RETIRED for new encryption**, while remaining recognizable for old data processing.
+- A key in **COMPROMISED** cannot return to ACTIVE via ordinary activation APIs.
 
 ```java
 import java.time.Clock;
@@ -589,8 +589,8 @@ public final class ActivateKeyDemo {
             this.clock = clock;
         }
 
-        // Minh họa; authorization phê duyệt phải được xác minh
-        // ở tầng riêng, không chỉ kiểm tra có chuỗi approvalId.
+        // Illustrative; approval authorization must be verified
+        // in a separate layer, not merely checking a non-blank approvalId string.
         void activate(
                 String candidateId,
                 String expectedOldId,
@@ -641,8 +641,8 @@ public final class ActivateKeyDemo {
                 );
 
                 if (state.compareAndSet(before, after)) {
-                    // Thực tế: ghi audit bất biến và phát sự kiện
-                    // ra registry/stream đáng tin theo transaction.
+                    // In practice: write immutable audit and emit event
+                    // to a trusted registry/stream transactionally.
                     return;
                 }
             }
@@ -707,25 +707,25 @@ public final class ActivateKeyDemo {
 }
 ```
 
-### 14.1. Mẫu này bảo đảm điều gì?
+### 14.1. What does this pattern guarantee?
 
-Trong **một tiến trình**, `AtomicReference.compareAndSet` giúp một thao tác chuyển bản snapshot từ `epoch 41` sang `epoch 42` có điều kiện. Nếu trạng thái hiện tại đã đổi, yêu cầu với epoch cũ bị từ chối.
+Within a **single process**, `AtomicReference.compareAndSet` transitions the snapshot conditionally from `epoch 41` to `epoch 42`. If the current state already changed, requests with an old epoch are rejected.
 
-Trong hệ thống thật, registry phải có **lưu trữ bền vững, authorization và giao dịch phân tán phù hợp**; một `AtomicReference` trong JVM không đồng bộ giữa các pod/region và không tồn tại sau restart. Việc ký “approval-2026-42” như string trong demo không phải một cơ chế phê duyệt an toàn.
+In real systems, the registry needs **durable storage, authorization, and proper distributed transactions**; an in-JVM `AtomicReference` does not synchronize across pods/regions and vanishes on restart. Passing `"approval-2026-42"` as a string in the demo is not a secure approval mechanism.
 
-### 14.2. Mẫu này không bảo đảm điều gì?
+### 14.2. What does this pattern NOT guarantee?
 
-1. Không có private/symmetric key material, KMS/HSM hay IAM. Một caller có quyền gọi KMS trực tiếp vẫn có thể bỏ qua `canEncryptNew()` nếu ứng dụng là lớp cưỡng chế duy nhất.
-2. Chưa mô tả **Decrypt** cho bản ghi cũ. Để giải mã thật cần đọc **key ID/version của record** và kiểm tra quyền đối tượng, trạng thái key, retention, AAD/tag.
-3. Chưa có **outbox, transaction audit, event delivery** hoặc refresh cache nhiều node.
-4. Không có rollback an toàn khi v13 đã mã hóa record thật; dữ liệu ấy tiếp tục cần v13 để decrypt.
-5. Không có xử lý **COMPROMISED**, khóa cần ngừng tin, hạn mức sử dụng hay các điều kiện khóa đặc thù.
+1. No private/symmetric key material, KMS/HSM, or IAM. A caller permitted to call KMS directly can bypass `canEncryptNew()` if the application is the only enforcement layer.
+2. Does not model **Decrypt** for old records. Real decryption must read the **record's key ID/version** and verify object permissions, key state, retention, and AAD/tag.
+3. No **outbox, transactional audit, event delivery**, or multi-node cache refresh.
+4. No safe rollback once v13 has encrypted real records; those records continue needing v13 to decrypt.
+5. No handling of **COMPROMISED**, keys requiring trust withdrawal, usage quotas, or key-specific constraints.
 
-**Bài học của ví dụ:** kích hoạt không chỉ là đổi field `state`. Phải ràng buộc **điều kiện, phiên bản mong đợi, thời gian và quyền sử dụng**; sau đó phối hợp với KMS và đường ứng dụng thực tế.
+**Lesson from the example:** activation is more than mutating a `state` field. It must bind **conditions, expected version, timing, and usage permissions**; then coordinate with KMS and real application paths.
 
-## 15. Mã giả điều phối kích hoạt với KMS và audit
+## 15. Pseudocode orchestrating activation with KMS and auditing
 
-Một hệ thống production có thể thực hiện quy trình dạng:
+A production system may execute a workflow like:
 
 ```text
 activateKey(activationPlan):
@@ -746,10 +746,10 @@ activateKey(activationPlan):
     if publicKeyIsNeeded:
         require trustRegistryPublishedAndVerified(key.publicKey)
 
-    // Chỉ cho phép đúng các thao tác KMS cần thiết.
+    // Enable only the exact KMS operations required.
     providerEnableIfRequired(key.id, activationPlan.approvedActions)
 
-    // Đổi key pointer bằng compare-and-swap hoặc transaction.
+    // Switch key pointer using compare-and-swap or transaction.
     result = registry.compareAndSwap(
         expectedEpoch = activationPlan.expectedEpoch,
         newKeyId      = key.id,
@@ -761,17 +761,17 @@ activateKey(activationPlan):
                        activationPlan.approvalId)
     verifyCanaryRequestsAndActualKeyIds()
 
-    // Không tự vô hiệu hóa key cũ nếu legacy decrypt/verify còn cần.
+    // Do not auto-disable old key if legacy decrypt/verify is still needed.
 ```
 
-Đây là **mã giả khái niệm**, không phải API chung của mọi provider. Các thao tác `describeKey`, `enable` hoặc `grant` có tính năng và trạng thái khác nhau theo KMS/HSM.
+This is **conceptual pseudocode**, not a universal API across all providers. Operations like `describeKey`, `enable`, or `grant` differ in features and states across KMS/HSMs.
 
-**Đặc biệt quan trọng:** chuyển key pointer và ghi audit là hai thao tác thường nằm ở hệ thống khác nhau. Nếu cần tính đúng đắn cao, dùng **transactional outbox, append-only audit, event retry/idempotency** hoặc cơ chế tương đương để tránh tình huống key đã được chọn active nhưng không có bằng chứng ai phê duyệt. Nếu KMS enable thành công nhưng CAS routing thất bại, phải có cách đưa hệ thống về trạng thái **an toàn và có thể kiểm toán**, không đơn giản bỏ qua lỗi.
+**Especially important:** switching the key pointer and writing the audit often live in separate systems. When high correctness is needed, use **transactional outbox, append-only audit, event retry/idempotency**, or equivalent mechanisms to avoid selecting a key as active without evidence of who approved it. If KMS enable succeeds yet CAS routing fails, there must be a way to return the system to a **safe and auditable** state instead of ignoring the error.
 
-### 15.1. Định dạng metadata tối thiểu của một key version
+### 15.1. Minimum metadata format for a key version
 
 ```yaml
-# Đây là bản ghi cấu hình minh họa, KHÔNG phải provider KMS policy.
+# This is an illustrative config record, NOT a provider KMS policy.
 keyId: "orders/dek/v13"
 algorithm: "AES-256-GCM"
 purpose: "encrypt-new-orders"
@@ -789,140 +789,140 @@ legacyDecryptPolicy: "retain-until-migrated"
 auditRequired: true
 ```
 
-Trường `providerKeyReference` chỉ là **handle/key ID**, không phải vị trí lưu plaintext DEK. Metadata cần được bảo vệ khỏi sửa trái phép, có owner và version; những giá trị cố định khi tạo key phải lấy từ nguồn đáng tin/đối chiếu với provider chứ không chỉ tin dòng YAML.
+`providerKeyReference` is only a **handle/key ID**, not a storage location for a plaintext DEK. Metadata must be protected against unauthorized edits, with owner and version; values fixed at key creation must come from/be reconciled against a trusted source rather than blindly trusting a YAML line.
 
-## 16. Case study: chuyển khóa mã hóa orders ở ba vùng
+## 16. Case study: rotating order encryption keys across three regions
 
-Giả sử `orders-service` chạy tại ba vùng, ghi 200.000 bản ghi/phút. Mỗi bản ghi được mã hóa AES-GCM bằng DEK có phiên bản, DEK được bảo vệ qua KEK trong KMS. Key hiện hành là `orders-dek-v12`, mục tiêu kích hoạt `orders-dek-v13`.
+Suppose `orders-service` runs in three regions, writing 200,000 records/minute. Each record is AES-GCM encrypted with a versioned DEK, protected via a KEK in KMS. Current key is `orders-dek-v12`; goal is to activate `orders-dek-v13`.
 
-### 16.1. Trước kích hoạt
+### 16.1. Before activation
 
-- Đội bảo mật tạo DEK v13 với nguồn ngẫu nhiên an toàn, đăng ký **key ID, purpose, tenant scope, thời gian**.
-- Encryption service đã hỗ trợ đọc record chứa **key ID/nonce/tag/AAD/wrapped DEK** tương thích.
-- Mọi vùng có khả năng lấy/unwrap DEK đúng theo quyền và kế hoạch khôi phục.
-- Đã xác minh v13 có thể mã hóa/giải mã test record; v12 vẫn decrypt các record lịch sử.
-- Metric đếm số lần Encrypt theo key ID và phát hiện writer còn dùng v12 cho dữ liệu mới.
+- Security generates DEK v13 from a secure random source, registering **key ID, purpose, tenant scope, and timeframes**.
+- Encryption services already support reading records with compatible **key ID/nonce/tag/AAD/wrapped DEK**.
+- All regions can fetch/unwrap DEKs per permissions and recovery plans.
+- Verified v13 encrypts/decrypts test records; v12 still decrypts historical records.
+- Metrics count Encrypt calls by key ID and detect writers still using v12 for new data.
 
-### 16.2. Trong cutover
+### 16.2. During cutover
 
-1. Cho một tập writer nhỏ hoặc một tenant canary chọn v13.
-2. Theo dõi **key ID của ciphertext thực tế**, không chỉ flag trong config.
-3. Tăng dần tỷ lệ request mới sang v13 khi không có lỗi.
-4. Đặt policy ngừng chọn v12 cho **Encrypt mới** sau thời điểm cutover; không disable v12 nếu còn record phụ thuộc và provider disabled chặn Decrypt.
-5. Tiếp tục đọc record bằng key ID đã lưu, bất kể alias hiện trỏ sang v13.
+1. Have a small subset of writers or a canary tenant select v13.
+2. Monitor **actual ciphertext key IDs**, not just config flags.
+3. Gradually raise new-request percentage to v13 once error-free.
+4. Apply policy stopping selection of v12 for **new Encrypt** after cutover; do not disable v12 if dependent records remain and provider disablement blocks Decrypt.
+5. Continue reading records by their stored key ID regardless of the alias now pointing to v13.
 
-Ví dụ record:
+Record example:
 
 ```text
-Record #A (trước cutover):
+Record #A (before cutover):
   keyId = orders-dek-v12
   nonce = N12
   ciphertextWithTag = C12
 
-Record #B (sau cutover):
+Record #B (after cutover):
   keyId = orders-dek-v13
   nonce = N13
   ciphertextWithTag = C13
 
-Decrypt #A -> chọn v12.
-Decrypt #B -> chọn v13.
-Không sửa keyId #A thành v13 nếu chưa reencrypt #A.
+Decrypt #A -> select v12.
+Decrypt #B -> select v13.
+Never modify #A's keyId to v13 unless #A was re-encrypted.
 ```
 
-### 16.3. Khi một vùng chưa cập nhật
+### 16.3. When one region has not updated yet
 
-Giả sử vùng thứ ba còn cache epoch cũ và tiếp tục mã hóa bằng v12. Đội vận hành phải có chính sách rõ:
+Suppose the third region still caches the old epoch and keeps encrypting with v12. Operations must have a clear policy:
 
-- **Chặn write mới** ở writer chưa đáp ứng epoch yêu cầu; hoặc
-- Cho một **cửa sổ chồng lấn được chấp thuận** với audit và ngân sách key được theo dõi; hoặc
-- Routing có kiểm soát để chỉ những writer đã nhận epoch mới thực hiện Encrypt mới.
+- **Block new writes** on writers not meeting the required epoch; or
+- Allow an **approved overlap window** with monitored auditing and key budget; or
+- Controlled routing so only writers holding the new epoch perform new Encrypts.
 
-Không tuyên bố “100% chuyển sang v13” chỉ vì một lệnh cập nhật alias đã trả thành công. Kiểm tra số bản ghi mới theo key version để xác minh thực tế.
+Never declare "100% migrated to v13" simply because an alias update command returned success. Check counts of new records by key version to verify reality.
 
-### 16.4. Khi v13 bị lỗi sau khi đã ghi dữ liệu thật
+### 16.4. When v13 fails after writing real data
 
-Nếu v13 khiến tỷ lệ decrypt fail tăng cao, rollback tuyến **Encrypt mới** về v12 có thể là một biện pháp tạm thời **nếu v12 vẫn an toàn và được phép dùng theo chính sách**. Nhưng các record **đã tạo bằng v13** vẫn phải giữ metadata v13 và đường decrypt bằng v13.
+If v13 causes high decrypt failure rates, rolling back the **new Encrypt** route to v12 can be a temporary measure **if v12 remains safe and permitted by policy**. However, records **already created with v13** must retain v13 metadata and a v13 decrypt path.
 
-Nếu nguyên nhân là **v13 bị compromise hoặc nonce reuse nghiêm trọng**, không nên đơn giản bật lại v13 để giảm lỗi; phải chuyển sang key an toàn khác, khoanh vùng ciphertext và xử lý dữ liệu theo incident response.
+If the cause is **v13 compromise or severe nonce reuse**, do not simply turn v13 back on to lower errors; switch to another safe key, isolate ciphertexts, and handle data per incident response.
 
-## 17. Rollback và cutover không tương đương thu hồi dữ liệu
+## 17. Rollback and cutover are not equivalent to recalling data
 
-**Rollback control plane:** khôi phục tuyến hoặc cấu hình để tác vụ **mới** dùng lại một lựa chọn được phép.
+**Control-plane rollback:** restoring routing or config so **new** tasks reuse an authorized option.
 
-**Rollback cryptographic data:** muốn đổi dữ liệu đã mã hóa/ký bằng key mới về key khác, phải **mã hóa lại, rewrap, xác minh và cập nhật metadata** theo quy trình. Không thể đảo ngược một ciphertext đã được tạo bằng cách thay alias.
+**Cryptographic data rollback:** changing data already encrypted/signed with a new key to another key requires **re-encrypting, rewrapping, verifying, and updating metadata** per procedure. You cannot reverse an already-created ciphertext by swapping an alias.
 
-### 17.1. Điều kiện rollback an toàn
+### 17.1. Safe rollback conditions
 
-- Key đích của rollback vẫn **không bị compromise**, chưa vượt cryptoperiod/nonce budget.
-- Người vận hành được phê duyệt và thao tác có audit.
-- Writer đang xử lý request dở phải biết chính xác key đã dùng cho output của mình.
-- Record tạo trong thời gian lỗi vẫn có **key ID/version đầy đủ** để decrypt/verify.
-- Không dùng rollback làm cách né tránh migration hoặc che giấu dấu hiệu key compromise.
+- Rollback target key remains **uncompromised**, within its cryptoperiod/nonce budget.
+- Operators are authorized and the action is audited.
+- Writers with in-flight requests know the exact key used for their outputs.
+- Records created during the error window retain **complete key ID/version** for decrypt/verify.
+- Never use rollback to evade migration or hide signs of key compromise.
 
-### 17.2. Một ví dụ không được rollback
+### 17.2. Example where rollback is forbidden
 
-Private signing key v7 đã lộ. Có khách hàng chưa cập nhật public key v8, nên đội vận hành muốn bật lại v7 cho Sign để tránh lỗi. Đây là lựa chọn nguy hiểm: attacker cũng có thể tạo chữ ký bằng v7. Cần **sửa trust distribution và kế hoạch giao tiếp**, không trở lại một khóa đã mất tính bí mật.
+Private signing key v7 was leaked. Some clients have not yet updated public key v8, so ops wants to turn v7 back on for Sign to avoid errors. That is a dangerous choice: the attacker can also create signatures with v7. **Fix trust distribution and communications**, never revert to a key that lost confidentiality.
 
-### 17.3. Kích hoạt và vô hiệu hóa là hai quyền khác nhau
+### 17.3. Activating and disabling are two different permissions
 
-Người được quyền **activate** không nhất thiết được quyền **disable/delete**. Trong trường hợp sự cố, quyền khẩn cấp có thể cần được phân quyền riêng. Nếu chỉ một pipeline được phép đổi cả mọi policy và xóa key, một lỗi CI/CD có thể gây mất dữ liệu diện rộng.
+Someone authorized to **activate** does not necessarily hold permission to **disable/delete**. During incidents, emergency rights may require separate authorization. If one pipeline can change every policy and delete keys, a CI/CD bug can cause widespread data loss.
 
-## 18. Khi kích hoạt khóa gây sự cố bảo mật hoặc gián đoạn
+## 18. When key activation causes a security incident or outage
 
-Một thao tác activate thất bại không chỉ gây lỗi API. Nó có thể làm hệ thống **mất khả năng giải mã**, ký bằng một key chưa được khách hàng tin hoặc sử dụng sai mục đích một khóa có quyền quá rộng.
+A failed activation does not merely cause API errors. It can cause the system to **lose decryption capability**, sign with a key clients do not trust, or misuse an overly privileged key.
 
-### 18.1. Phân loại sự cố
+### 18.1. Incident classification
 
-| Tình huống | Dấu hiệu | Ảnh hưởng có thể xảy ra |
+| Scenario | Symptom | Possible impact |
 |---|---|---|
-| **Kích hoạt nhầm key ID / tenant** | Ciphertext mới mang key ID của tenant khác | Tenant isolation và quyền truy cập dữ liệu bị vi phạm |
-| **IAM chưa được đồng bộ** | Nhiều `AccessDenied` từ KMS/HSM sau cutover | Mã hóa, giải mã hoặc ký bị gián đoạn |
-| **Verifier chưa tin public key mới** | JWT/chữ ký mới Verify thất bại | Người dùng không đăng nhập hoặc đối tác từ chối tài liệu |
-| **Disable key cũ quá sớm** | Bản ghi cũ báo sai key/unavailable khi decrypt | Không đọc được dữ liệu đã lưu |
-| **Imported key hết hạn material** | KMS key object vẫn hiện nhưng phép toán thất bại | Dịch vụ không mã hóa/giải mã được |
-| **Key active ngoài cryptoperiod** | Phát sinh bản ghi mới bằng khóa đã retired/hết hạn | Vi phạm chính sách, mở rộng thời gian phơi nhiễm |
-| **Key bị compromise vẫn được bật lại** | Chữ ký/tag/ciphertext mới dùng khóa đã lộ | Tăng nguy cơ giả mạo hoặc giải mã trái phép |
-| **Nonce allocator lỗi sau activation** | Cặp (key, nonce) bị lặp dưới cùng DEK | Có thể phá vỡ bí mật và toàn vẹn AES-GCM |
-| **KMS quota hoặc mạng quá tải** | Độ trễ và lỗi tăng đột biến khi dùng key mới | Gián đoạn hệ thống, retry gây bão tải |
-| **Metadata/alias sai** | Record cũ bị trỏ sang key mới | Decrypt thất bại; dữ liệu có thể bị xử lý sai |
+| **Activated wrong key ID / tenant** | New ciphertexts carry another tenant's key ID | Tenant isolation and data access boundaries violated |
+| **IAM not yet synchronized** | Spikes of `AccessDenied` from KMS/HSM post-cutover | Encryption, decryption, or signing disrupted |
+| **Verifiers do not trust new public key yet** | New JWT/signatures fail Verify | Users cannot log in or partners reject documents |
+| **Old key disabled too early** | Old records report invalid/unavailable key on decrypt | Stored data becomes unreadable |
+| **Imported key material expired** | KMS key object still visible yet operations fail | Services fail to encrypt/decrypt |
+| **Key active past cryptoperiod** | New records produced with retired/expired key | Policy violation, extended exposure window |
+| **Compromised key re-enabled** | New signatures/tags/ciphertexts use leaked key | Raises forgery or unauthorized decryption risk |
+| **Nonce allocator buggy after activation** | `(key, nonce)` pair repeats under same DEK | Can break AES-GCM confidentiality and integrity |
+| **KMS quota or network overloaded** | Latency and error spikes using new key | Outage, retry storms |
+| **Wrong metadata/alias** | Old records pointed to new key | Decrypt fails; data may be misprocessed |
 
-### 18.2. Quy trình ứng phó có thứ tự
+### 18.2. Ordered response workflow
 
 ```mermaid
 flowchart TD
-    DETECT["Phát hiện lỗi sau Activate"] --> SCOPE["Xác định key ID, purpose, tenant, region, thời gian"]
-    SCOPE --> CLASS{"Có dấu hiệu compromise hoặc dùng sai mật mã?"}
-    CLASS -->|"Có"| CONTAIN["Ngừng new-use, thu hồi quyền sai, bảo toàn bằng chứng"]
-    CLASS -->|"Chưa rõ / lỗi vận hành"| DIAG["Kiểm tra IAM, KMS state, cache, trust, metadata"]
-    CONTAIN --> REPLACE["Chuẩn bị key an toàn thay thế, đánh giá ciphertext/chữ ký"]
-    DIAG --> PLAN["Chọn fix-forward hoặc rollback được phê duyệt"]
-    REPLACE --> RESTORE["Reencrypt/rewrap/cập nhật verifier/trust khi cần"]
+    DETECT["Detect error post-Activate"] --> SCOPE["Identify key ID, purpose, tenant, region, time"]
+    SCOPE --> CLASS{"Signs of compromise or crypto misuse?"}
+    CLASS -->|"Yes"| CONTAIN["Stop new-use, revoke bad perms, preserve evidence"]
+    CLASS -->|"Unclear / ops error"| DIAG["Inspect IAM, KMS state, cache, trust, metadata"]
+    CONTAIN --> REPLACE["Prepare safe replacement key, assess ciphertexts/signatures"]
+    DIAG --> PLAN["Choose approved fix-forward or rollback"]
+    REPLACE --> RESTORE["Re-encrypt/rewrap/update verifiers/trust as needed"]
     PLAN --> RESTORE
-    RESTORE --> VALIDATE["Kiểm tra Encrypt/Decrypt, Sign/Verify và audit"]
-    VALIDATE --> CLOSE["Retire/hủy theo policy sau khi hết phụ thuộc"]
+    RESTORE --> VALIDATE["Test Encrypt/Decrypt, Sign/Verify, and audits"]
+    VALIDATE --> CLOSE["Retire/destroy per policy after dependencies end"]
 ```
 
-**Bước 1 — Chặn lan rộng.** Ngừng chọn key lỗi cho phép toán mới nếu cần, cô lập đường truy cập bị xâm phạm và tạm dừng tác vụ có nguy cơ gây thêm thiệt hại. Không hủy key ngay nếu còn cần giải mã/giữ chứng cứ, trừ khi quy trình khẩn cấp có căn cứ rõ.
+**Step 1 — Contain spread.** Stop selecting the faulty key for new operations if needed, isolate compromised access paths, and pause tasks risking further harm. Do not destroy the key immediately if still needed for decryption/evidence, unless emergency procedures have clear grounds.
 
-**Bước 2 — Xác định phạm vi.** Lấy **key ID/version, actor, operation ID, tenant, timestamp, region, thuật toán, event kích hoạt, policy và bản ghi ảnh hưởng**. Không in private key, plaintext DEK, token hợp lệ hoặc dữ liệu khách hàng vào ticket/debug log.
+**Step 2 — Scope impact.** Collect **key ID/version, actor, operation ID, tenant, timestamp, region, algorithm, activation event, policy, and affected records**. Never print private keys, plaintext DEKs, active tokens, or customer data into tickets/debug logs.
 
-**Bước 3 — Phân biệt lỗi vận hành với compromise.** Lỗi “KMS permission denied” chưa chứng minh khóa bị lộ. Ngược lại, việc API vẫn chạy thành công không chứng minh khóa an toàn nếu actor lạ có quyền Sign/Decrypt hoặc key material đã bị sao chép.
+**Step 3 — Separate operational errors from compromise.** A "KMS permission denied" error does not prove the key leaked. Conversely, successful API calls do not prove the key is safe if an unfamiliar actor holds Sign/Decrypt permissions or key material was copied.
 
-**Bước 4 — Chọn biện pháp phù hợp.** Có thể fix-forward trên key mới, rollback tuyến sang **key cũ còn an toàn** hoặc thay key khi xảy ra compromise. Dữ liệu đã mã hóa/đã ký phải được đánh giá theo đúng key thực tế, không thay metadata để che dấu lỗi.
+**Step 4 — Choose the right remediation.** Fix forward on the new key, roll back routing to a **still-safe old key**, or replace the key on compromise. Already encrypted/signed data must be evaluated against the actual key used, never altering metadata to mask errors.
 
-**Bước 5 — Xác minh khôi phục.** Kiểm tra quyền, trust, key budget, AAD/tag và khả năng đọc dữ liệu cũ; theo dõi lỗi/metric cho đến khi hệ thống ổn định. Ghi kết luận, nguyên nhân gốc và cải tiến runbook.
+**Step 5 — Verify recovery.** Check permissions, trust, key budgets, AAD/tags, and old-data readability; watch errors/metrics until stable. Record conclusion, root cause, and runbook improvements.
 
-### 18.3. Nếu kích hoạt khóa không đúng nguồn tin cậy
+### 18.3. If activating a key from an untrusted source
 
-Với khóa ký số/KEM, một sự cố có thể xuất phát từ việc **công bố public key giả hoặc chưa được xác thực**. Khi attacker sửa trust registry, các chữ ký do attacker tạo có thể được Verify thành công bằng public key bị tráo. Cần khôi phục registry có kiểm soát, kiểm tra lịch sử cập nhật key và các tài liệu/token đã được chấp nhận.
+For signing/KEM keys, an incident may stem from **publishing a fake or unauthenticated public key**. When an attacker tampers with the trust registry, attacker-generated signatures can Verify against the substituted public key. Restore the registry under control, inspect key update history, and audit accepted documents/tokens.
 
-**Thay private key của issuer thật không tự sửa** những trường hợp dữ liệu đã mã hóa/ký cho khóa attacker trước đó. Phải đánh giá hoạt động tại thời điểm trust bị chiếm.
+**Replacing the real issuer's private key does not automatically fix** data previously encrypted/signed to the attacker's key. Activity during the period trust was compromised must be evaluated.
 
-## 19. Audit, metrics và bằng chứng hoàn thành Activate
+## 19. Audits, metrics, and Activate completion evidence
 
-Trong quản lý khóa, một sự kiện `KEY_ACTIVATED` cần trả lời **ai**, **khóa nào**, **cho mục đích gì**, **khi nào**, **theo phê duyệt nào** và **kết quả có thực sự được áp dụng** hay không.
+In key management, a `KEY_ACTIVATED` event must answer **who**, **which key**, **for what purpose**, **when**, **under which approval**, and **whether the result actually took effect**.
 
-### 19.1. Audit event minh họa
+### 19.1. Illustrative audit event
 
 ```json
 {
@@ -941,131 +941,131 @@ Trong quản lý khóa, một sự kiện `KEY_ACTIVATED` cần trả lời **ai
 }
 ```
 
-Mẫu chỉ ghi **metadata**, không ghi key material. Audit có thể cần ràng buộc với nguồn identity đáng tin, chữ ký/hash chain hoặc kho append-only để phát hiện sửa/xóa trái phép. Các trường log phải được chuẩn hóa, có retention và quyền đọc theo chính sách.
+The sample records **metadata only**, never key material. Audits may need binding to trusted identity sources, signatures/hash chains, or append-only stores to detect unauthorized edits/deletions. Log fields must be standardized with retention and read controls per policy.
 
-### 19.2. Những metric cần theo dõi
+### 19.2. Metrics to monitor
 
-| Metric / tín hiệu | Mục đích |
+| Metric / signal | Purpose |
 |---|---|
-| **Tỷ lệ new operations theo key ID** | Biết writer có thực sự chuyển key chưa |
-| **KMS/HSM success/error/latency** | Phát hiện quyền, quota và sự cố vùng |
-| **Lỗi decrypt / unwrap** | Phát hiện dữ liệu cũ còn phụ thuộc key hoặc sai metadata |
-| **Lỗi Verify/JWKS/certificate** | Phát hiện public key mới chưa được tin hoặc certificate sai |
-| **Số request dùng key ngoài cryptoperiod** | Xác định đường bypass/stale cache |
-| **Thay đổi IAM/grant/policy và alias** | Phát hiện can thiệp trái phép hoặc sai quy trình |
-| **Nonce budget / số lần Encrypt theo DEK** | Phòng vượt giới hạn chế độ mã hóa |
-| **Số record còn dùng key retired** | Quyết định khi nào có thể migrate/hủy key cũ |
-| **Key usage theo tenant/region/workload** | Xác định phạm vi và lưu lượng bất thường |
+| **Ratio of new operations by key ID** | Know whether writers actually switched keys |
+| **KMS/HSM success/error/latency** | Detect permission, quota, and regional issues |
+| **Decrypt / unwrap errors** | Detect legacy data dependencies or bad metadata |
+| **Verify/JWKS/certificate errors** | Detect untrusted new public keys or bad certificates |
+| **Requests using keys past cryptoperiod** | Identify bypass paths/stale caches |
+| **IAM/grant/policy and alias changes** | Detect unauthorized tampering or broken workflows |
+| **Nonce budget / Encrypt counts per DEK** | Prevent exceeding encryption mode limits |
+| **Records still using retired keys** | Decide when old keys can be migrated/destroyed |
+| **Key usage by tenant/region/workload** | Identify scope and anomalous traffic |
 
-### 19.3. Không coi kiểm tra một request là đủ
+### 19.3. Do not treat testing one request as sufficient
 
-Một canary mã hóa/giải mã thành công cho thấy **một đường xử lý hoạt động**, nhưng không chứng minh toàn bộ pod, tenant, region, IAM role hoặc peer verifier đã tương thích. Nên kiểm tra theo **ma trận phạm vi** của dịch vụ và quan sát sau cutover.
+One successful canary encrypt/decrypt proves **one path works**, not that every pod, tenant, region, IAM role, or peer verifier is compatible. Test across the service's **scope matrix** and observe post-cutover.
 
-Nếu một phần lưu lượng không chuyển key đúng, điều cần điều tra là **writer nào**, **đường nào**, **phiên bản nào** và **key có còn an toàn để sử dụng không**. Không tự động ép sửa ciphertext cũ.
+If part of traffic fails to switch keys properly, investigate **which writer**, **which path**, **which version**, and **whether the key remains safe to use**. Never force-rewrite old ciphertext metadata.
 
-## 20. Những anti-pattern khi kích hoạt khóa
+## 20. Key activation anti-patterns
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Chỉ đặt `enabled=true` rồi tuyên bố key đã active ở mọi nơi | App, IAM hoặc trust chưa sẵn sàng | Tách provider state và business/routing state; kiểm tra end-to-end |
-| Sinh key mới trong production rồi dùng ngay, không qua preflight | Không có policy/backup/metadata đáng tin | Pre-active stage, tests, approval trước cutover |
-| Cho role runtime quyền tạo, activate, xóa và export mọi key | Một danh tính bị chiếm tác động rộng | Least privilege và separation of duties |
-| Ghi raw DEK hoặc private key vào config/log để triển khai nhanh | Key material bị sao chép, khó thu hồi | KMS/HSM/secret store và chỉ dùng key handles khi có thể |
-| Đổi alias nhưng không kiểm tra key ID thực tế ở ciphertext | Writer stale cache tiếp tục dùng key cũ | Audit key ID per operation và theo dõi rollout |
-| Đổi key ID trên bản ghi cũ mà không reencrypt | Decrypt sai key, nguy cơ mất dữ liệu | Giữ key ID nguyên vẹn hoặc migrate có xác minh |
-| Disable key cũ ngay sau cutover | Không giải mã/unwrap được dữ liệu còn lưu | Tách new-use retirement và legacy-use retention |
-| Giữ key cũ mãi cho Encrypt/Sign “để an toàn” | Vượt cryptoperiod, tăng blast radius | Có thời hạn overlap và chính sách retire |
-| Kích hoạt khóa ký trước khi verifier cập nhật public key | Chữ ký/token hợp lệ bị từ chối | Publish trust trước, xác minh readiness rồi cutover |
-| Tin `kid` hoặc URL JWKS từ client để chọn key | Attacker có thể định hướng trust | Trusted issuer/key registry và algorithm allowlist |
-| Kích hoạt một DEK dùng chung vô hạn với nonce AES-GCM random | Vượt ngân sách key hoặc tăng xác suất reuse | Quản lý invocation count, split DEK, rotate |
-| Rotate KEK và nghĩ DEK/ciphertext tự được mã hóa lại | Dữ liệu cũ chưa đổi khóa hoặc xử lý nguy cơ | Phân biệt rewrap và reencrypt |
-| Cho client tự khai `activateAt` làm căn cứ quyền | Có thể bypass thời gian, sai lệch đồng hồ | Server-side authoritative policy, audit và controlled epoch |
-| Rollback về private key đã bị lộ | Attacker vẫn có thể ký/giải mã | Tạo key thay thế, cập nhật trust và xử lý sự cố |
-| Xem “non-exportable” là không thể bị lạm dụng | Actor được quyền Sign/Decrypt vẫn có thể dùng sai | Kiểm soát IAM, nghiệp vụ và audit |
-| Hủy key retired khi chỉ mới hết ngày tạo ciphertext mới | Mất khả năng đọc/xác minh lịch sử | Kiểm kê retention và kiểm thử migration trước destroy |
-| Không lưu algorithm/version/nonce/tag/kid | Không xử lý được key rotation hay decrypt lịch sử | Định dạng ciphertext/chữ ký có metadata đầy đủ |
-| Không kiểm thử concurrency của activation | Hai pipeline ghi đè key version/epoch | CAS/transaction và kiểm soát idempotency |
+| Setting `enabled=true` and declaring the key active everywhere | Apps, IAM, or trust are not ready | Separate provider state from business/routing state; test end-to-end |
+| Generating a key in production and using it immediately without preflight | Missing reliable policies/backups/metadata | Pre-active stage, tests, approval before cutover |
+| Granting a runtime role permission to create, activate, delete, and export all keys | Compromising one identity impacts everything | Least privilege and separation of duties |
+| Writing raw DEKs or private keys into configs/logs for fast rollout | Key material copied, hard to revoke | KMS/HSM/secret stores and use key handles whenever possible |
+| Swapping aliases without checking actual key IDs in ciphertexts | Stale-cache writers keep using the old key | Audit key ID per operation and monitor rollout |
+| Changing key ID on old records without re-encrypting | Decrypts with wrong key, risk of data loss | Keep key ID intact or migrate with verification |
+| Disabling old key right after cutover | Cannot decrypt/unwrap stored data | Separate new-use retirement from legacy-use retention |
+| Keeping old keys open forever for Encrypt/Sign "to be safe" | Exceeds cryptoperiod, widens blast radius | Set overlap deadlines and retirement policy |
+| Activating signing key before verifiers update public keys | Valid signatures/tokens get rejected | Publish trust first, verify readiness, then cut over |
+| Trusting client-sent `kid` or JWKS URL to pick keys | Attacker can redirect trust | Trusted issuer/key registry and algorithm allowlist |
+| Activating one shared DEK indefinitely with random AES-GCM nonces | Exceeds key budget or increases reuse probability | Track invocation count, partition DEKs, rotate |
+| Rotating KEK and thinking DEKs/ciphertexts re-encrypt automatically | Old data has not changed keys or remediated risks | Distinguish rewrap from re-encrypt |
+| Letting clients supply `activateAt` as authorization basis | Can bypass time controls, clock skew | Authoritative server-side policy, audit, and controlled epoch |
+| Rolling back to a compromised private key | Attacker can still sign/decrypt | Create replacement key, update trust, and run incident response |
+| Treating "non-exportable" as unabusable | Actors with Sign/Decrypt rights can still misuse it | Control IAM, business rules, and auditing |
+| Destroying retired keys solely because new-ciphertext end date passed | Loses historical read/verification ability | Inventory retention and test migration before destruction |
+| Not storing algorithm/version/nonce/tag/kid | Cannot handle key rotation or historical decryption | Format ciphertexts/signatures with full metadata |
+| Not testing activation concurrency | Two pipelines overwrite key versions/epochs | CAS/transactions and idempotency controls |
 
-## 21. Checklist trước, trong và sau Activate
+## 21. Before, during, and after Activate checklist
 
-**Trước Activate**
+**Before Activate**
 
-- [ ] Có **key ID/version, owner, purpose, thuật toán, environment, tenant scope** chính xác.
-- [ ] Key material hợp lệ, có nguồn/provenance phù hợp; provider key khả dụng, không pending deletion/compromised.
-- [ ] IAM/grants, key policy, HSM attributes và **nguyên tắc ít quyền nhất** đã được rà soát.
-- [ ] Đã xác định **originator-use** và **recipient-use cryptoperiod**, thời hạn retention.
-- [ ] Có record format/metadata (key ID, nonce, AAD, tag, wrapped DEK hoặc signature scheme) để đọc lại.
-- [ ] Đã kiểm thử đúng/sai: Encrypt/Decrypt, Sign/Verify, MAC Verify hoặc Decaps theo purpose.
-- [ ] Public key/certificate/JWKS được công bố **qua nguồn đáng tin** nếu consumer cần.
-- [ ] Có backup/restore/migration, đường lỗi KMS và kế hoạch xử lý sự cố thích hợp.
-- [ ] Có audit, metric, alert, approval ID và separation of duties.
+- [ ] Exact **key ID/version, owner, purpose, algorithm, environment, and tenant scope**.
+- [ ] Valid key material with proper provenance; provider key available, not pending deletion/compromised.
+- [ ] Reviewed IAM/grants, key policies, HSM attributes, and **least privilege**.
+- [ ] Defined **originator-use** and **recipient-use cryptoperiods** and retention periods.
+- [ ] Record format/metadata (key ID, nonce, AAD, tag, wrapped DEK, or signature scheme) supports reading back.
+- [ ] Tested positive/negative paths: Encrypt/Decrypt, Sign/Verify, MAC Verify, or Decaps per purpose.
+- [ ] Public keys/certificates/JWKS published **via a trusted source** if needed by consumers.
+- [ ] Appropriate backup/restore/migration, KMS failure paths, and incident response plans.
+- [ ] Audits, metrics, alerts, approval ID, and separation of duties in place.
 
-**Trong Activate**
+**During Activate**
 
-- [ ] Thao tác KMS/HSM chỉ mở **quyền/phép toán được phê duyệt**.
-- [ ] Routing/alias/registry chuyển bằng **version/epoch có điều kiện**, không ghi đè mù.
-- [ ] Có canary hoặc quy trình quan sát an toàn; xác minh **key ID thực tế** trên output.
-- [ ] Những request đang chạy dở được xử lý nhất quán với key mà chúng đã chọn.
-- [ ] Có biện pháp phát hiện writer/region còn dùng config cũ.
-- [ ] Khóa cũ không bị disable/hủy khi còn dữ liệu cần decrypt/verify.
+- [ ] KMS/HSM operations open **only approved permissions/operations**.
+- [ ] Routing/aliases/registry transition via **conditional version/epoch**, no blind overwrites.
+- [ ] Canary or safe observation workflow; verify **actual key ID** on outputs.
+- [ ] In-flight requests handled consistently with the key they selected.
+- [ ] Detection for writers/regions still using old configs.
+- [ ] Old key is not disabled/destroyed while data still needs decrypt/verify.
 
-**Sau Activate**
+**After Activate**
 
-- [ ] Lưu lượng mới dùng đúng key/version, không vượt quota, cryptoperiod hoặc key budget.
-- [ ] Legacy decrypt/verify hoạt động theo đúng metadata và policy.
-- [ ] Audit event chứa actor, key ID, purpose, approval, epoch, timestamp và kết quả.
-- [ ] Đã xác nhận verifier/đối tác tương thích nếu thay key ký/HMAC/KEM.
-- [ ] Đã đặt mốc retire/migrate/destroy của khóa cũ theo retention và rủi ro.
-- [ ] Có kế hoạch khẩn cấp cho **compromise, trust failure, KMS outage hoặc sai metadata**.
+- [ ] New traffic uses the right key/version without exceeding quotas, cryptoperiod, or key budgets.
+- [ ] Legacy decrypt/verify functions per exact metadata and policy.
+- [ ] Audit events record actor, key ID, purpose, approval, epoch, timestamp, and outcome.
+- [ ] Confirmed verifier/partner compatibility if rotating signing/HMAC/KEM keys.
+- [ ] Scheduled retire/migrate/destroy milestones for the old key per retention and risk.
+- [ ] Emergency plans ready for **compromise, trust failure, KMS outage, or metadata errors**.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**1. Key được tạo và Enable trong KMS đã chắc chắn được kích hoạt an toàn cho production chưa?**  
-Chưa. Còn phải kiểm tra purpose, principal/IAM, cryptoperiod, trạng thái nghiệp vụ, định tuyến, metadata, audit và khả năng xử lý dữ liệu cũ.
+**1. Is a key generated and Enabled in KMS guaranteed safely activated for production?**  
+Not yet. Purpose, principal/IAM, cryptoperiod, business state, routing, metadata, auditing, and old-data handling must still be verified.
 
-**2. Khác nhau quan trọng nhất giữa Activate và Generate key là gì?**  
-**Generate** tạo vật liệu khóa/đối tượng; **Activate** cho phép một key đã tồn tại được dùng vào **mục đích và phạm vi đã phê duyệt**. Hai thao tác có thể diễn ra cách nhau một khoảng thời gian.
+**2. What is the most important difference between Activate and Generate key?**  
+**Generate** creates key material/objects; **Activate** authorizes an existing key for an **approved purpose and scope**. The two actions can happen far apart in time.
 
-**3. Tại sao không disable toàn bộ key cũ ngay khi key mới bắt đầu Encrypt?**  
-Vì dữ liệu cũ còn có thể cần key cũ để Decrypt/Unwrap; một KMS disabled có thể từ chối cả Decrypt. Phải tách chính sách **ngừng mã hóa mới** khỏi **duy trì giải mã cũ**.
+**3. Why not disable the entire old key immediately when the new key starts Encrypting?**  
+Because old data may still need the old key for Decrypt/Unwrap; a disabled KMS key may reject Decrypt too. Policies for **stopping new encryption** must be separated from **maintaining legacy decryption**.
 
-**4. Đổi alias `orders/current` sang v13 có tự làm bản ghi v12 mã hóa bằng v13 không?**  
-Không. Alias thường ảnh hưởng những **yêu cầu mới**. Dữ liệu cũ phải giữ key ID v12 hoặc được migrate/reencrypt có kiểm soát.
+**4. Does pointing alias `orders/current` to v13 automatically re-encrypt v12 records under v13?**  
+No. Aliases normally affect **new requests**. Old data must keep key ID v12 or undergo controlled migration/re-encryption.
 
-**5. Khóa ký mới active nhưng JWT verification fail; nguyên nhân có thể ở đâu?**  
-Verifier chưa nhận public key mới, `kid`/issuer mapping sai, thuật toán không được phép, JWT claims sai hoặc certificate/trust chưa hợp lệ. Cần kiểm tra cả signer lẫn verifier.
+**5. New signing key is active yet JWT verification fails; where could the cause lie?**  
+Verifiers have not received the new public key, wrong `kid`/issuer mapping, disallowed algorithm, invalid JWT claims, or invalid certificate/trust. Inspect both signer and verifier.
 
-**6. Có thể để application registry ghi PRE_ACTIVE trong khi KMS key đã Enabled không?**  
-Có về mặt kỹ thuật, nhưng nếu principal có quyền gọi KMS trực tiếp thì **có thể bypass** trạng thái nghiệp vụ. Cần policy kỹ thuật nhất quán để cưỡng chế quyết định.
+**6. Can an application registry hold PRE_ACTIVE while the KMS key is Enabled?**  
+Technically yes, yet if principals hold permission to call KMS directly they can **bypass** business state. Consistent technical policies are needed to enforce the decision.
 
-**7. Một DEK mới active có được dùng nonce AES-GCM bằng 0 cho mọi bản ghi không?**  
-Không. DEK mới vẫn phải tuân thủ quy tắc nonce và giới hạn thuật toán. Lặp cặp key/nonce có thể phá vỡ bí mật và tính xác thực.
+**7. Can a newly active DEK use AES-GCM nonce 0 for every record?**  
+No. New DEKs must still obey nonce rules and algorithm limits. Repeating `(key, nonce)` breaks confidentiality and authenticity.
 
-**8. Nếu hai pipeline cùng Activate hai key mới thì kiểm soát thế nào?**  
-Dùng **epoch/version + compare-and-swap hoặc transaction**, phê duyệt có liên kết với trạng thái mong đợi, audit và idempotency để tránh ghi đè cạnh tranh.
+**8. If two pipelines simultaneously Activate two new keys, how is it controlled?**  
+Use **epoch/version + compare-and-swap or transactions**, approvals bound to expected state, auditing, and idempotency to prevent competing overwrites.
 
-**9. Khi private signing key bị lộ, có nên rollback về khóa đó nếu verifier chưa hỗ trợ key mới không?**  
-Không. Vật liệu khóa bị lộ vẫn có thể được attacker sử dụng. Phải thay key/trust và khắc phục đường tương thích; không bật lại key compromised cho chữ ký mới.
+**9. When a signing private key leaks, should you roll back to it if verifiers do not support the new key yet?**  
+No. The attacker can still use exposed key material. Fix key/trust and compatibility paths; never re-enable a compromised key for new signatures.
 
-**10. Tại sao KMS/HSM non-exportable key vẫn cần giới hạn quyền Sign/Decrypt?**  
-Vì attacker có quyền API có thể dùng KMS như **signing/decryption oracle**, dù không lấy được raw private key hoặc KEK.
+**10. Why do KMS/HSM non-exportable keys still need Sign/Decrypt permission limits?**  
+Because attackers holding API permissions can abuse KMS as a **signing/decryption oracle**, without ever extracting raw private keys or KEKs.
 
-**11. Kết thúc cryptoperiod tạo ciphertext có nghĩa key phải bị hủy ngay không?**  
-Không. Recipient-use/retention period có thể kéo dài hơn; chỉ hủy khi dữ liệu/chứng cứ liên quan không còn cần key, sau khi migration và chính sách lưu trữ được đáp ứng.
+**11. Does ending the ciphertext-creation cryptoperiod mean the key must be destroyed immediately?**  
+No. Recipient-use/retention periods may extend longer; destroy only when dependent data/evidence no longer needs the key, after migration and retention rules are met.
 
-**12. Đâu là bằng chứng đáng tin nhất để xác nhận Activate đã thành công trên cụm?**  
-Không có một tín hiệu duy nhất. Cần kết hợp **registry epoch, provider state, IAM, key ID thực tế của output, khả năng Encrypt/Decrypt hoặc Sign/Verify, metric nhiều node và audit**.
+**12. What is the most reliable evidence confirming Activate succeeded across a cluster?**  
+No single signal suffices. Combine **registry epoch, provider state, IAM, actual output key IDs, Encrypt/Decrypt or Sign/Verify capability, multi-node metrics, and audits**.
 
-**13. Trong envelope encryption, Activate KEK v2 có thay ciphertext dữ liệu đã mã hóa bằng DEK v1 không?**  
-Không. KEK bảo vệ DEK. **Rewrap DEK** có thể chỉ thay wrapped-key metadata; **reencrypt** với DEK mới mới làm thay data ciphertext.
+**13. In envelope encryption, does Activating KEK v2 change data ciphertexts encrypted with DEK v1?**  
+No. KEKs protect DEKs. **Rewrapping DEKs** may alter only wrapped-key metadata; **re-encrypting** with a new DEK changes data ciphertexts.
 
-**14. Tại sao public key của KEM hoặc signing key phải được công bố qua nguồn tin cậy trước khi chuyển key?**  
-Vì bên gửi/verifier cần biết public key thuộc **đúng recipient/issuer**. Nếu attacker tráo public key, phép toán có thể đúng về mặt mật mã nhưng phục vụ sai danh tính.
+**14. Why must a KEM or signing public key be published via a trusted source before switching keys?**  
+Because senders/verifiers must know the public key belongs to the **right recipient/issuer**. If an attacker swaps the public key, math succeeds yet serves the wrong identity.
 
-## 23. Ghi nhớ
+## 23. Key takeaway
 
-**Activate key là điểm kiểm soát đưa một khóa đã được tạo/nhập và chuẩn bị đầy đủ vào phạm vi sử dụng mật mã được phê duyệt.** Nó khác với thao tác **Generate**, **Enable**, **Publish**, **Route**, **Rotate**, **Retire** và **Destroy**. Một key chỉ nên active cho **đúng thuật toán, đúng purpose, đúng principal, đúng dữ liệu và đúng cryptoperiod**, cùng chính sách IAM/KMS/HSM và kiểm toán có thể xác minh.
+**Activate key is the control point that moves a generated/imported and fully prepared key into an approved cryptographic usage scope.** It differs from **Generate**, **Enable**, **Publish**, **Route**, **Rotate**, **Retire**, and **Destroy**. A key should only be active for the **right algorithm, right purpose, right principal, right data, and right cryptoperiod**, backed by verifiable IAM/KMS/HSM policies and audits.
 
-Trong vận hành, hãy đi theo trình tự **Prepare → Preflight → Publish trust/metadata → Activate/Cutover → Observe → Retire old new-use → Migrate/retain → Destroy when safe**. Tách việc **tạo dữ liệu/chữ ký mới** khỏi **giải mã/xác minh lịch sử**; luôn lưu key ID/version và metadata mật mã cần thiết. KMS/HSM có thể giữ khóa và cưỡng chế phép toán, nhưng application vẫn phải kiểm tra **quyền nghiệp vụ, thời điểm, phạm vi và định tuyến phiên bản**.
+In operations, follow **Prepare → Preflight → Publish trust/metadata → Activate/Cutover → Observe → Retire old new-use → Migrate/retain → Destroy when safe**. Separate **creating new data/signatures** from **decrypting/verifying history**; always store key ID/version and required cryptographic metadata. KMS/HSM can hold keys and enforce operations, yet applications must still check **business permissions, timing, scope, and version routing**.
 
-Kích hoạt đúng giúp một khóa bắt đầu tạo giá trị bảo vệ dữ liệu; kích hoạt sai có thể làm hệ thống mất dữ liệu, từ chối giao dịch hợp lệ hoặc cho phép giả mạo. Vì vậy **điều kiện kích hoạt, bằng chứng readiness, rollout có kiểm soát và ứng phó sự cố** phải là một phần được thiết kế ngay từ đầu của vòng đời quản lý khóa.
+Proper activation lets a key begin delivering data protection value; improper activation can cause data loss, reject valid transactions, or allow forgery. Thus **activation conditions, readiness evidence, controlled rollout, and incident response** must be designed into the key management lifecycle from the start.

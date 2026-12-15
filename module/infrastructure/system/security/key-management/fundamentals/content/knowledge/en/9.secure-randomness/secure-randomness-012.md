@@ -1,170 +1,170 @@
-# Kiểm thử randomness đúng cách: Đánh giá nguồn ngẫu nhiên cho hệ thống mật mã
+# Testing Randomness Properly: Evaluating Random Sources for Cryptographic Systems
 
-Giả sử một dịch vụ Java dùng **SecureRandom** để tạo khóa AES-256, nonce AES-GCM, khóa HMAC và token khôi phục tài khoản. Nhóm phát triển sinh một triệu byte, quan sát tỷ lệ bit 0/1 gần bằng nhau rồi tuyên bố bộ sinh **an toàn về mật mã**. Kết luận đó **không có cơ sở**: một chuỗi hoàn toàn dự đoán được vẫn có thể vượt qua nhiều phép kiểm tra thống kê. Ngược lại, một nguồn ngẫu nhiên an toàn vẫn đôi lúc tạo ra mẫu bị một phép kiểm định thống kê đánh dấu bất thường do dao động tự nhiên.
+Suppose a Java service uses **`SecureRandom`** to create AES-256 keys, AES-GCM nonces, HMAC keys, and account-recovery tokens. The engineering team generates one million bytes, sees an almost equal ratio of 0 and 1 bits, and declares the generator **cryptographically secure**. That conclusion **has no basis**: a completely predictable sequence can still pass many statistical checks. Conversely, a genuinely secure random source can occasionally yield a sample flagged as anomalous by a statistical test due to natural fluctuation.
 
-**Kiểm thử randomness đúng cách** không phải tìm một phép thử trả kết quả PASS rồi chứng nhận an toàn. Cần kết hợp **đánh giá nguồn entropy**, **thiết kế và trạng thái CSPRNG/DRBG**, **kiểm thử thống kê có diễn giải đúng**, **kiểm thử tích hợp API**, **quản lý nonce/seed**, và **giám sát vận hành**. Mỗi lớp trả lời một câu hỏi riêng.
+**Testing randomness properly** is not finding a single check that returns PASS and certifying security. It requires combining **entropy-source evaluation**, **CSPRNG/DRBG design and state assessment**, **correctly interpreted statistical testing**, **API integration testing**, **nonce/seed governance**, and **operational monitoring**. Each layer answers a distinct question.
 
-Trong chương **Secure randomness** của mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chất lượng nguồn ngẫu nhiên tác động trực tiếp tới vòng đời khóa từ **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy**. Dù khóa được bảo vệ trong KMS/HSM, mã hóa bằng AES-GCM hay ký bằng ECDSA, key material hoặc tham số mật mã sinh từ nguồn dễ đoán vẫn có thể làm toàn bộ hệ thống mất an toàn. Bài học cũng kết nối KDF, mật mã đối xứng/bất đối xứng, chữ ký số, envelope encryption, IAM và audit.
+In the **Secure randomness** chapter of **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, random-source quality directly impacts the key lifecycle from **generation, provisioning, storage, usage, and rotation to revocation and destruction**. Even if keys sit inside a KMS/HSM, encrypt via AES-GCM, or sign via ECDSA, key material or cryptographic parameters drawn from a predictable source can break the entire system. This lesson also connects KDFs, symmetric/asymmetric cryptography, digital signatures, envelope encryption, IAM, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **randomness thống kê**, **entropy**, **unpredictability** và **cryptographic security**.
-2. Giải thích vai trò của **entropy source**, **seed**, **reseed**, **DRBG/CSPRNG** và **health tests**.
-3. Hiểu được giới hạn của frequency test, chi-square, kiểm tra va chạm và bộ kiểm thử như **NIST SP 800-22**.
-4. Viết *smoke test* Java 17 cho **SecureRandom** mà không nhầm nó với chứng nhận an toàn mật mã.
-5. Viết **unit test deterministic** qua dependency injection, bảo đảm bản production vẫn dùng CSPRNG phù hợp.
-6. Kiểm thử riêng **nonce duy nhất theo khóa**, token, key generation và các tình huống multi-instance, fork, snapshot/restore.
-7. Xây dựng checklist đánh giá provider, KMS/HSM, giám sát và ứng phó sự cố RNG.
+1. Distinguish **statistical randomness**, **entropy**, **unpredictability**, and **cryptographic security**.
+2. Explain the roles of **entropy sources**, **seeds**, **reseeding**, **DRBGs/CSPRNGs**, and **health tests**.
+3. Understand the limits of frequency tests, chi-square tests, collision checks, and suites like **NIST SP 800-22**.
+4. Write Java 17 *smoke tests* for **`SecureRandom`** without mistaking them for cryptographic security certification.
+5. Write **deterministic unit tests** via dependency injection while ensuring production always uses an approved CSPRNG.
+6. Specifically test **per-key nonce uniqueness**, tokens, key generation, and multi-instance, fork, and snapshot/restore scenarios.
+7. Build checklists for evaluating providers, KMS/HSM, monitoring, and RNG incident response.
 
-## 2. “Ngẫu nhiên” không chỉ có một nghĩa
+## 2. "Random" Has More Than One Meaning
 
-### 2.1. Trông ngẫu nhiên không có nghĩa khó dự đoán
+### 2.1. Looking Random Does Not Mean Unpredictable
 
-Xét một chương trình tạo chuỗi giả ngẫu nhiên từ **seed cố định được công khai**:
+Consider a program producing a pseudorandom sequence from a **publicly known fixed seed**:
 
 ~~~text
 seed = 123456789
 generator = deterministicNonCryptoPRNG(seed)
 sample = generator.nextBytes(1_000_000)
 
-Tần suất bit 0/1 có thể gần 50/50.
-Nhưng ai biết thuật toán và seed cũng tái tạo được toàn bộ sample.
-=> Không được dùng để sinh secret key.
+The 0/1 bit frequency may be close to 50/50.
+Yet anyone knowing the algorithm and seed can reproduce the entire sample.
+=> Never use for generating secret keys.
 ~~~
 
-Trong trường hợp ngược lại, việc đồng xu công bằng ra mặt ngửa 16 lần liên tiếp vẫn có xác suất khác 0. Một phép kiểm định báo lỗi trên mẫu ngắn **không chứng minh ngay** bộ sinh bị lỗi.
+Conversely, a fair coin landing heads 16 times in a row still has a non-zero probability. A test failing on a short sample **does not immediately prove** the generator is broken.
 
-### 2.2. Các khái niệm cần phân biệt
+### 2.2. Concepts to Distinguish
 
-| Khái niệm | Câu hỏi muốn trả lời | Giới hạn |
+| Concept | Question it seeks to answer | Limitation |
 |---|---|---|
-| **Statistical uniformity** | Các giá trị có phân bố gần phân bố kỳ vọng không? | Không chứng minh bit tiếp theo khó dự đoán |
-| **Independence** | Có dấu hiệu phụ thuộc giữa các mẫu theo mô hình kiểm định không? | Không loại trừ mọi cấu trúc ẩn |
-| **Shannon entropy** | Mức bất định trung bình của một phân phối là bao nhiêu? | Không trực tiếp chứng minh an toàn khi đoán secret |
-| **Min-entropy** | Giá trị dễ đoán nhất có xác suất lớn tới đâu? | Không thể đo chắc chắn chỉ bằng một histogram ngắn |
-| **CSPRNG/DRBG** | Bộ sinh được thiết kế để đầu ra khó dự đoán với giả định seed/state đúng? | Không an toàn nếu seed/state lộ hoặc bị clone |
-| **Entropy source** | Nguồn vật lý/môi trường cung cấp vật liệu seed có chất lượng gì? | Không mặc nhiên mạnh vì được quảng bá là hardware RNG |
-| **Health test** | Có phát hiện được một số dạng suy giảm/hỏng nguồn? | Không chứng minh mọi tính chất an ninh |
+| **Statistical uniformity** | Are values distributed near the expected distribution? | Does not prove the next bit is unpredictable |
+| **Independence** | Are there detectable dependencies across samples under a test model? | Does not rule out all hidden structures |
+| **Shannon entropy** | What is the average uncertainty of a distribution? | Does not directly prove security against secret guessing |
+| **Min-entropy** | How high is the probability of the single most guessable value? | Cannot be reliably measured from a short histogram alone |
+| **CSPRNG/DRBG** | Is the generator designed for unpredictable outputs assuming proper seed/state? | Insecure if seed/state leaks or is cloned |
+| **Entropy source** | What quality does the physical/environmental source supplying seed material have? | Not automatically strong just because marketed as hardware RNG |
+| **Health test** | Can certain forms of source degradation/failure be detected? | Does not prove every security property |
 
-Với biến ngẫu nhiên rời rạc \(X\), **min-entropy** là:
+For a discrete random variable \(X\), **min-entropy** is:
 
 \[
 H_{\infty}(X)=-\log_2\left(\max_x\Pr[X=x]\right).
 \]
 
-Một bit công bằng có min-entropy **1 bit**. Nếu bit đó bằng 0 với xác suất 0,99, min-entropy thấp hơn rất nhiều. Trong thực tế, đánh giá nguồn entropy phải dựa trên **mô hình nguồn, dữ liệu quan sát được và phương pháp ước lượng phù hợp**, không phải lấy số bit của đầu ra rồi gọi là “số bit entropy”.
+A fair bit has **1 bit** of min-entropy. If that bit equals 0 with probability 0.99, min-entropy is drastically lower. In practice, evaluating entropy sources relies on **source modeling, observed raw data, and proper estimation methods**, never taking output bit length and calling it "bits of entropy."
 
-**Khóa AES-256 dài 256 bit không mặc nhiên có 256 bit entropy.** Nếu nó được tạo hoàn toàn từ seed chỉ có 20 bit khó đoán, đối thủ có thể vét cạn không gian seed nhỏ thay vì không gian \(2^{256}\) khóa.
+**A 256-bit AES-256 key does not automatically hold 256 bits of entropy.** If built entirely from a seed with only 20 bits of uncertainty, an adversary can brute-force the small seed space instead of \(2^{256}\) keys.
 
-## 3. Kiến trúc nguồn randomness dùng trong mật mã
+## 3. Architecture of Cryptographic Random Sources
 
-Ứng dụng thường không lấy bit thô từ cảm biến rồi dùng ngay làm khóa. Hệ thống có thể có nhiều lớp:
+Applications rarely take raw sensor bits and use them directly as keys. Systems typically span several layers:
 
 ~~~mermaid
 flowchart TD
-    E["Entropy source: OS, phần cứng hoặc nguồn nhiễu"] --> H["Conditioning và health monitoring theo thiết kế"]
+    E["Entropy source: OS, hardware, or noise source"] --> H["Conditioning and health monitoring per design"]
     H --> S["Seed / entropy input"]
-    S --> D["CSPRNG / DRBG có state bí mật"]
-    D --> O["Random bytes được trả qua API"]
-    O --> K["AES/HMAC key và bearer token"]
-    O --> N["Nonce, salt khi chính sách yêu cầu"]
+    S --> D["CSPRNG / DRBG with secret state"]
+    D --> O["Random bytes returned via API"]
+    O --> K["AES/HMAC keys and bearer tokens"]
+    O --> N["Nonces, salts where required by policy"]
     O --> P["RSA/EC key generation"]
-    D --> R["Reseed theo quy tắc provider"]
-    H -.-> A["Entropy validation và health tests"]
-    D -.-> B["Conformance/self-tests nếu yêu cầu"]
-    O -.-> C["Statistical smoke checks, không chứng nhận an ninh"]
+    D --> R["Reseed per provider rules"]
+    H -.-> A["Entropy validation and health tests"]
+    D -.-> B["Conformance/self-tests if required"]
+    O -.-> C["Statistical smoke checks, not security certification"]
 ~~~
 
-Đây là sơ đồ khái quát. Hệ điều hành, JVM, cloud KMS và HSM có những kiến trúc khác nhau. Trong Java, **SecureRandom là API**, không phải một thuật toán duy nhất. An toàn phụ thuộc vào **algorithm, provider, seed, cấu hình, phiên bản và môi trường vận hành**.
+This is an overview diagram. Operating systems, JVMs, cloud KMSes, and HSMs implement different architectures. In Java, **`SecureRandom` is an API**, not a single algorithm. Security depends on **algorithm, provider, seeding, configuration, versions, and operational environment**.
 
-### 3.1. Seed và reseed
+### 3.1. Seeding and Reseeding
 
-- **Seed** là vật liệu dùng khởi tạo hoặc bổ sung trạng thái CSPRNG/DRBG, phải đáp ứng yêu cầu entropy của cơ chế và mức an ninh mong muốn.
-- **Reseed** đưa entropy mới vào state theo thiết kế. Khả năng phục hồi sau khi state lộ phụ thuộc DRBG, thời điểm reseed và threat model.
-- **Timestamp, PID, username, counter hoặc địa chỉ bộ nhớ** không phải nguồn entropy đủ mạnh để tự sinh khóa mật mã.
-- Việc tự truyền **seed có thể dự đoán** vào API không phải cách “tăng bảo mật”; không thay thế đường khởi tạo/reseed an toàn do provider quản lý.
+- **Seed** is material initializing or supplementing CSPRNG/DRBG state and must satisfy the entropy requirements of the mechanism and desired security strength.
+- **Reseed** injects fresh entropy into state per design. Recovery capability after state compromise depends on the DRBG, reseed timing, and threat model.
+- **Timestamps, PIDs, usernames, counters, or memory addresses** are not strong enough entropy sources for cryptographic key creation.
+- Manually passing a **predictable seed** into the API does not "boost security"; it cannot replace provider-managed secure initialization/reseeding.
 
-Với Java, hành vi constructor và **SecureRandom.setSeed** phụ thuộc contract/provider; không nên giả định nó thiết lập một seed bí mật mới đủ mạnh chỉ vì đã gọi phương thức. Trong triển khai có yêu cầu cao, kiểm tra chính xác provider và nguồn seed theo chính sách.
+In Java, constructor and **`SecureRandom.setSeed`** behavior depend on the contract/provider; never assume calling it establishes a fresh strong secret seed just because the method was invoked. In high-assurance deployments, verify the exact provider and seeding source per policy.
 
-### 3.2. Những họ tiêu chuẩn liên quan
+### 3.2. Relevant Standard Families
 
-| Tiêu chuẩn | Vai trò | Không nên dùng để suy ra |
+| Standard | Role | What must NOT be inferred |
 |---|---|---|
-| **NIST SP 800-90A** | Các cơ chế **deterministic random bit generator (DRBG)** được chuẩn hóa | Chọn tên DRBG đúng là đủ bảo đảm nguồn entropy thực |
-| **NIST SP 800-90B** | Đánh giá **entropy source**, ước lượng entropy và health tests | Một phép kiểm tra bit của đầu ra SecureRandom chính là đánh giá nguồn |
-| **NIST SP 800-90C** | Cấu trúc kết hợp nguồn entropy và DRBG trong các thiết kế chuẩn hóa | Mọi ứng dụng dùng cùng tên API đều có cùng assurance |
-| **NIST SP 800-22** | Tập **kiểm định thống kê** cho chuỗi bit | Vượt mọi phép thống kê nghĩa là có cryptographic unpredictability |
-| **FIPS 140-3** | Xác nhận mô-đun mật mã theo phạm vi/cấu hình cụ thể | Bất kỳ JVM nào gọi SecureRandom cũng đã FIPS validated |
+| **NIST SP 800-90A** | Standardized **deterministic random bit generator (DRBG)** mechanisms | Picking the right DRBG name guarantees strong underlying entropy |
+| **NIST SP 800-90B** | Evaluating **entropy sources**, entropy estimation, and health tests | Bit-checking `SecureRandom` output equals source evaluation |
+| **NIST SP 800-90C** | Constructions combining entropy sources and DRBGs | Every app calling the same API name shares identical assurance |
+| **NIST SP 800-22** | Suite of **statistical tests** for bit sequences | Passing every statistical check means cryptographic unpredictability |
+| **FIPS 140-3** | Cryptographic module validation within a specific scope/config | Any JVM calling `SecureRandom` is automatically FIPS validated |
 
-Không dùng kết quả của **SP 800-22** thay cho đánh giá nguồn entropy theo **SP 800-90B**, kiểm tra cấu trúc DRBG theo **SP 800-90A**, hoặc đánh giá module/cấu hình theo quy trình FIPS áp dụng.
+Never substitute **SP 800-22** results for entropy-source evaluation under **SP 800-90B**, DRBG validation under **SP 800-90A**, or module/config validation under applicable FIPS procedures.
 
-## 4. Phân tầng kiểm thử đúng đối tượng
+## 4. Layering Tests for the Right Target
 
-| Lớp | Câu hỏi | Hoạt động phù hợp | Giới hạn |
+| Layer | Question | Appropriate activity | Limitation |
 |---|---|---|---|
-| **Nguồn entropy** | Noise source có entropy và health phù hợp không? | Characterization, min-entropy estimate, startup/online health tests | Đòi hỏi mô hình và dữ liệu nguồn thật |
-| **DRBG/provider** | Algorithm/state/reseed và implementation có đúng không? | Review provider, cấu hình, known-answer tests, conformance | Không chứng minh state runtime không bị đánh cắp |
-| **Statistical output** | Mẫu đầu ra có sai lệch rõ theo giả thuyết không? | Monobit, byte histogram, chi-square, runs/serial tests | Có false positive/negative, không chứng minh khó dự đoán |
-| **Unit/integration** | Ứng dụng dùng đúng API và contract không? | Token length, encoding, key size, dependency injection, error handling | Không chứng minh chất lượng entropy của provider |
-| **Nonce uniqueness** | Có lặp nonce với **cùng key** trong concurrency/restart không? | Test counter allocation, failover, rollback, invocation limits | Nonce duy nhất không có nghĩa key material mạnh |
-| **Vận hành** | Nguồn/provider có đổi hoặc báo lỗi ngoài dự kiến không? | Inventory, health alerts, audit, change management | Không dùng log raw secret để chứng minh RNG tốt |
+| **Entropy source** | Do noise sources have proper entropy and health? | Characterization, min-entropy estimates, startup/online health tests | Requires real source modeling and raw data |
+| **DRBG / provider** | Are algorithm/state/reseeding and implementation sound? | Provider review, config checks, known-answer tests, conformance | Does not prove runtime state cannot be stolen |
+| **Statistical output** | Do output samples deviate visibly from hypotheses? | Monobit, byte histograms, chi-square, runs/serial tests | Has false positives/negatives; does not prove unpredictability |
+| **Unit / integration** | Does the app use APIs and contracts properly? | Token length, encoding, key sizes, dependency injection, error handling | Does not prove provider entropy quality |
+| **Nonce uniqueness** | Can nonces repeat under the **same key** across concurrency/restarts? | Test counter allocation, failovers, rollbacks, invocation limits | Unique nonces do not imply strong key material |
+| **Operations** | Did sources/providers change or emit unexpected errors? | Inventory, health alerts, auditing, change management | Never log raw secrets to prove RNG quality |
 
-**Nhiều phép kiểm tra đạt** giúp củng cố độ tin cậy trong từng phạm vi, nhưng không thể cộng chúng lại thành một chứng nhận an ninh nếu threat model và các giả định nền tảng chưa được kiểm tra.
+**Passing multiple checks** reinforces confidence within each scope, yet cannot be summed into a security certification if threat models and foundational assumptions remain unverified.
 
-## 5. Kiểm thử thống kê: Diễn giải bằng mô hình xác suất
+## 5. Statistical Testing: Interpreting Through Probability Models
 
-### 5.1. Monobit frequency test
+### 5.1. Monobit Frequency Test
 
-Với \(n\) bit độc lập phân bố đều, số bit 1 có kỳ vọng \(n/2\) và độ lệch chuẩn:
+For \(n\) independent uniformly distributed bits, the count of 1 bits has mean \(n/2\) and standard deviation:
 
 \[
 \sigma=\sqrt{n\cdot0.5\cdot(1-0.5)}=\sqrt{n/4}.
 \]
 
-Với **1 MiB = 1.048.576 byte = 8.388.608 bit**, kỳ vọng có **4.194.304 bit 1** và độ lệch chuẩn xấp xỉ **1.448 bit** trong mô hình tham khảo. Kết quả thực tế hiếm khi chính xác 50%: dao động quanh 50% là điều bình thường.
+For **1 MiB = 1,048,576 bytes = 8,388,608 bits**, the expected count is **4,194,304 one-bits** with a standard deviation of roughly **1,448 bits** under the reference model. Real samples rarely hit exactly 50%: fluctuation around 50% is normal.
 
-Không đặt luật “phải có đúng nửa số bit là 1”. Một quy tắc kiểm tra hợp lý cần có **mô hình giả thuyết**, **sample size**, **độ lệch cho phép** và **mức ý nghĩa** được quyết định trước.
+Never write a rule requiring "exactly half the bits must be 1." A sound check specifies **null hypothesis, sample size, tolerance, and significance level** up front.
 
-### 5.2. Byte histogram và chi-square
+### 5.2. Byte Histogram and Chi-Square
 
-Với \(N\) byte độc lập, đều trên 256 giá trị, tần suất kỳ vọng mỗi giá trị là \(E=N/256\). Một thống kê là:
+For \(N\) independent uniform bytes over 256 values, the expected frequency per byte value is \(E=N/256\). One statistic is:
 
 \[
 \chi^2=\sum_{i=0}^{255}\frac{(O_i-E)^2}{E},
 \]
 
-với \(O_i\) là số lần xuất hiện của giá trị byte \(i\). Khi các điều kiện xấp xỉ phù hợp, có thể tham chiếu phân bố chi-square với **255 bậc tự do**. Tuy nhiên giá trị chi-square trông hợp lý **không chứng minh dãy không bị dự đoán** hoặc có state an toàn.
+where \(O_i\) is the observed count of byte value \(i\). When approximation assumptions hold, this maps to a chi-square distribution with **255 degrees of freedom**. Even so, a reasonable-looking chi-square value **does not prove a sequence is unpredictable** or backed by secure state.
 
-### 5.3. Runs, serial correlation và nhiều phép kiểm định
+### 5.3. Runs, Serial Correlation, and Multiple Tests
 
-Các phép kiểm tra khác xét chiều dài chuỗi bit liên tiếp, tương quan giữa vị trí, phân bố các mẫu con hoặc cấu trúc dài hơn. **NIST SP 800-22**, **TestU01** và **PractRand** có thể cung cấp tín hiệu về sai lệch thống kê trong những điều kiện sử dụng phù hợp. Chúng không thay được phân tích mật mã.
+Other checks inspect consecutive bit run lengths, positional correlation, sub-pattern distributions, or longer-range structure. **NIST SP 800-22**, **TestU01**, and **PractRand** can surface statistical bias signals when properly applied. They cannot replace cryptographic analysis.
 
-Cần nhớ:
+Remember:
 
-1. **P-value không phải xác suất generator an toàn**; nó được tính dưới giả thuyết và mô hình kiểm định.
-2. Một generator tốt vẫn có thể có **false positive** theo ngưỡng đã chọn.
-3. Vượt kiểm định không chứng minh không có seed yếu, backdoor, dự đoán state hay side channel.
-4. Chạy hàng trăm kiểm định làm tăng khả năng gặp ít nhất một false positive; cần diễn giải **multiple testing** đúng.
-5. Không lặp việc sinh mẫu tới khi “PASS”, vì chọn lọc kết quả làm mất ý nghĩa của kiểm định.
-6. Cỡ mẫu, cách lấy mẫu, số phép thử và tiêu chí chấp nhận nên được xác định **trước khi** nhìn vào output.
+1. **A p-value is not the probability the generator is secure**; it is computed under the null hypothesis and test model.
+2. A sound generator can still trigger **false positives** at chosen thresholds.
+3. Passing tests does not prove absence of weak seeds, backdoors, state predictability, or side channels.
+4. Running hundreds of tests raises the odds of seeing at least one false positive; interpret **multiple testing** properly.
+5. Never re-generate samples until one "PASSes," as cherry-picking invalidates the statistical test.
+6. Sample sizes, sampling methods, test counts, and acceptance criteria must be locked **before** inspecting outputs.
 
-### 5.4. Không thấy collision không phải bằng chứng uniqueness
+### 5.4. Seeing No Collisions Is Not Proof of Uniqueness
 
-Với các giá trị độc lập, đều trên không gian \(2^b\), xác suất có ít nhất một cặp trùng sau \(q\) lần sinh **xấp xỉ**, khi xác suất nhỏ:
+For independent uniform draws over a \(2^b\) space, the probability of at least one collision after \(q\) draws, when small, is **approximately**:
 
 \[
 \Pr[\text{collision}]\approx\frac{q(q-1)}{2^{b+1}}.
 \]
 
-Ví dụ nonce ngẫu nhiên **96 bit** của AES-GCM có xác suất collision tăng theo bình phương tổng số lần mã hóa bằng **cùng khóa**. Không thấy trùng trong 1.000 mẫu là điều có thể dự đoán được; nó không chứng minh thiết kế an toàn ở quy mô nhiều tỷ invocation.
+For example, **96-bit** random AES-GCM nonces see collision odds rise with the square of total encryptions under **the same key**. Observing zero collisions across 1,000 samples is expected; it proves nothing about safety across billions of invocations.
 
-Một bộ đếm được cấp phát bền vững, không trùng theo key có thể cho **lập luận cấu trúc về uniqueness**. Đó là vấn đề khác với kiểm tra thống kê của nguồn sinh random.
+A durable, non-colliding per-key counter allocator provides a **structural uniqueness argument**. That is a different discipline from statistically checking a random generator.
 
-## 6. Ví dụ Java 17: Statistical smoke test cho SecureRandom
+## 6. Java 17 Example: Statistical Smoke Test for SecureRandom
 
-Ví dụ dưới đây chỉ giúp phát hiện **một số lỗi phân bố cực kỳ rõ**, hoàn toàn **không phải chứng nhận entropy hoặc CSPRNG security**. Nó lấy mẫu **1 MiB**, đếm bit 1, tính chi-square trên 256 byte và in tên algorithm/provider để hỗ trợ review cấu hình.
+The example below only catches **extremely obvious distributional flaws**—it is strictly **not certification of entropy or CSPRNG security**. It draws a **1 MiB** sample, counts 1 bits, computes byte chi-square across 256 values, and prints the algorithm/provider name to aid configuration review.
 
 ~~~java
 import java.security.SecureRandom;
@@ -205,8 +205,8 @@ public final class SecureRandomSmokeTest {
         System.out.printf("Monobit z-score   : %.3f%n", z);
         System.out.printf("Byte chi-square   : %.3f%n", chiSquare);
 
-        // Ngưỡng rất rộng chỉ để phát hiện bất thường nghiêm trọng.
-        // KHÔNG có nghĩa PASS là an toàn hay được chứng nhận.
+        // Very wide threshold solely to flag catastrophic frequency anomalies.
+        // PASS does NOT mean secure or certified.
         try {
             if (Math.abs(z) > 8.0) {
                 throw new AssertionError("Severe frequency anomaly");
@@ -218,14 +218,14 @@ public final class SecureRandomSmokeTest {
 }
 ~~~
 
-Lưu thành **SecureRandomSmokeTest.java**, chạy trên JDK 17+:
+Save as **`SecureRandomSmokeTest.java`** and run on JDK 17+:
 
 ~~~bash
 javac SecureRandomSmokeTest.java
 java SecureRandomSmokeTest
 ~~~
 
-Một kết quả **chỉ mang tính minh họa**:
+An **illustrative-only** output:
 
 ~~~text
 Algorithm: DRBG
@@ -236,54 +236,54 @@ Monobit z-score   : 0.758
 Byte chi-square   : 247.510
 ~~~
 
-Tên algorithm/provider và các con số thực tế có thể khác theo hệ điều hành/JDK/provider. Kết quả này **chỉ cho thấy mẫu chưa bộc lộ sai lệch tần suất nghiêm trọng theo phép đo hiện tại**. Không dùng chúng để tuyên bố **min-entropy = 256 bit**, tính chống dự đoán hoặc tuân thủ FIPS.
+Actual algorithm/provider names and numbers vary across OS/JDK/provider. This result **shows only that the current sample exhibited no severe frequency skew under this check**. Never use it to claim **min-entropy = 256 bits**, unpredictability, or FIPS compliance.
 
-### 6.1. Nếu cần kiểm định chuyên sâu
+### 6.1. When Deeper Testing Is Required
 
-- Định nghĩa giả thuyết, kích thước mẫu, mức ý nghĩa và số phép kiểm định trước khi thu thập dữ liệu.
-- Kiểm tra điều kiện áp dụng, cách phân nhóm dữ liệu và giới hạn lý thuyết của từng phép kiểm định.
-- Phân biệt **mẫu output được tạo để test** với dữ liệu key/token production; không log secret thật để thuận tiện phân tích.
-- Xem xét nhiều trạng thái: startup, chạy lâu, tải cao, reseed, restart, failover, snapshot/restore.
-- Kiểm tra hiệu ứng **multiple testing**; không chọn lọc kết quả dễ nhìn rồi bỏ kết quả xấu.
-- Review **conformance, provider và entropy source**, vì thống kê output chỉ là dữ liệu bổ trợ.
+- Define hypotheses, sample sizes, significance levels, and test counts before data collection.
+- Verify applicability conditions, data grouping, and theoretical limits of each test.
+- Keep **test output samples** distinct from production keys/tokens; never log real secrets for analysis convenience.
+- Test across multiple states: startup, long uptime, high load, reseeds, restarts, failovers, snapshots/restores.
+- Account for **multiple testing**; never cherry-pick passing runs while discarding failing ones.
+- Review **conformance, providers, and entropy sources**, because output statistics are merely supporting data.
 
-## 7. Kiểm thử entropy source và health tests
+## 7. Testing Entropy Sources and Health Tests
 
-**Entropy-source validation** khác với việc đếm bit 1 trên đầu ra SecureRandom. Một nguồn entropy bị suy giảm có thể vẫn cung cấp các seed khiến DRBG tiếp tục phát output trông đều trong một thời gian. Cần đánh giá **nguồn nhiễu**, quá trình conditioning, ước lượng entropy và lỗi phần cứng/phần mềm ở đúng tầng.
+**Entropy-source validation** differs from counting 1 bits on `SecureRandom` output. A degraded entropy source can still feed seeds that let a DRBG emit uniform-looking output for a time. You must evaluate **noise sources**, conditioning, entropy estimation, and hardware/software faults at the right layer.
 
-### 7.1. Hai health test phổ biến trong NIST SP 800-90B
+### 7.1. Two Common Health Tests in NIST SP 800-90B
 
-| Health test | Nguyên lý | Ví dụ lỗi phát hiện | Giới hạn |
+| Health test | Principle | Example defect caught | Limitation |
 |---|---|---|---|
-| **Repetition Count Test (RCT)** | Phát hiện một giá trị đầu ra nguồn bị lặp liên tục quá lâu | Noise source kẹt ở một trạng thái | Không bắt được mọi mẫu có thể dự đoán |
-| **Adaptive Proportion Test (APT)** | Theo dõi số lần xuất hiện một giá trị trong một cửa sổ mẫu | Một giá trị chiếm tỷ lệ quá cao | Không thay thế phân tích entropy đầy đủ |
+| **Repetition Count Test (RCT)** | Detects a raw source value repeating consecutively for too long | Noise source stuck at one value | Does not catch all predictable patterns |
+| **Adaptive Proportion Test (APT)** | Tracks how often one value appears inside a sample window | One value occurring at excessive proportion | Does not substitute for full entropy analysis |
 
-Ngưỡng của các test phải dựa vào **mô hình nguồn, entropy estimate và tiêu chí của chuẩn**, không thể tự lấy một con số từ output SecureRandom rồi gọi đó là “đã triển khai RCT/APT theo SP 800-90B”. Nguồn chuyên dụng có thể cần **startup, continuous và on-demand tests** theo thiết kế áp dụng.
+Thresholds for these tests must be derived from **source modeling, entropy estimates, and standard criteria**—you cannot pull numbers off `SecureRandom` outputs and claim "SP 800-90B RCT/APT implemented." Dedicated sources may require **startup, continuous, and on-demand tests** per applicable design.
 
-Nếu đang dùng HSM hoặc KMS, ứng dụng thường không trực tiếp có quyền truy cập raw noise source. Thay vào đó phải kiểm tra **tài liệu đánh giá, trạng thái health, cấu hình, các giới hạn và cơ chế lỗi của provider**, vẫn giữ trách nhiệm kiểm thử việc ứng dụng sử dụng nonce/key đúng cách.
+When using an HSM or KMS, applications usually lack direct access to raw noise sources. Instead, inspect **evaluation docs, health statuses, configs, limits, and provider error behavior**, while still testing application-level nonce allocation, key versioning, and IAM controls.
 
-### 7.2. Khi có cảnh báo health
+### 7.2. Handling Health Alerts
 
-Quy trình cần làm rõ: thành phần nào lỗi, mức độ tin cậy của cảnh báo, có phải dừng cấp secret mới không, có nguồn dự phòng độc lập đã được phê duyệt không, khoảng thời gian/key nào có thể chịu ảnh hưởng, ai quyết định khôi phục hoạt động và bằng chứng audit nào cần lưu. **Không âm thầm fallback sang java.util.Random hoặc seed dự đoán được** để “giữ hệ thống chạy”.
+Procedures must clarify: which component failed, alert confidence, whether to halt new secret generation, whether an approved independent fallback exists, which time window/keys may be affected, who authorizes recovery, and which audit evidence is saved. **Never silently fall back to `java.util.Random` or predictable seeds** just to "keep the service alive."
 
-## 8. Unit test đúng cách: Randomness thật không cần trả kết quả cố định
+## 8. Proper Unit Testing: Real Randomness Need Not Return Fixed Results
 
-Một unit test dễ viết nhưng sai mục tiêu:
+An easy-to-write but misguided unit test:
 
 ~~~java
 SecureRandom rng = new SecureRandom();
 byte[] tokenBytes = new byte[32];
 rng.nextBytes(tokenBytes);
-// SAI: assertArrayEquals(expectedFixedBytes, tokenBytes);
+// WRONG: assertArrayEquals(expectedFixedBytes, tokenBytes);
 ~~~
 
-Đầu ra của một CSPRNG ở production được thiết kế để **khó dự đoán**. Không thể xây test tin cậy bằng cách yêu cầu nó trả một chuỗi byte cố định. Thứ cần test là **contract của code tiêu thụ random bytes**: chiều dài, encoding, kiểm tra tham số, định dạng, quyền, xử lý lỗi và việc không đưa secret vào log.
+Production CSPRNG outputs are designed to be **unpredictable**. You cannot build reliable tests by expecting fixed byte sequences. What should be tested is **the contract of code consuming random bytes**: length, encoding, argument validation, formatting, permissions, error handling, and ensuring secrets stay out of logs.
 
-Nếu muốn test logic xác định, hãy dùng **dependency injection** cho một nguồn random giả. Nguồn giả chỉ tồn tại trong **test source set**, không được cấu hình làm fallback của production.
+To test deterministic logic, use **dependency injection** with a fake random source. Fakes must live strictly in **test source sets**, never configured as production fallbacks.
 
-### 8.1. Java 17: Token generator với nguồn production và nguồn giả
+### 8.1. Java 17: Token Generator with Production and Fake Sources
 
-Code sau minh họa token gồm **32 byte**, mã hóa thành **Base64URL không padding**. **SecureRandomSource** dùng trong production; **FixedSequenceSource** cố ý dự đoán được để kiểm tra logic.
+The code below illustrates **32-byte** tokens encoded as **unpadded Base64URL**. **`SecureRandomSource`** runs in production; **`FixedSequenceSource`** is intentionally predictable to verify logic.
 
 ~~~java
 import java.security.SecureRandom;
@@ -305,7 +305,7 @@ public final class TokenGeneratorDesign {
         }
     }
 
-    // Fake dành riêng cho unit test, tuyệt đối không dùng production.
+    // Fake strictly for unit tests; never use in production.
     static final class FixedSequenceSource implements RandomBytes {
         private int next = 0;
 
@@ -353,61 +353,61 @@ public final class TokenGeneratorDesign {
         }
         System.out.println("Token contract tests passed");
 
-        // Production wiring PHẢI dùng SecureRandomSource.
+        // Production wiring MUST use SecureRandomSource.
         TokenGenerator forProduction =
                 new TokenGenerator(new SecureRandomSource());
         String token = forProduction.newToken();
         System.out.println("Production token length: " + token.length());
-        // Không log chính token production: nó là bearer credential.
+        // Never log the production token itself: it is a bearer credential.
     }
 }
 ~~~
 
-Lưu thành **TokenGeneratorDesign.java**:
+Save as **`TokenGeneratorDesign.java`**:
 
 ~~~bash
 javac TokenGeneratorDesign.java
 java TokenGeneratorDesign
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 Token contract tests passed
 Production token length: 43
 ~~~
 
-**Fake ở đây không có entropy bảo mật.** Nếu tổ chức muốn đảm bảo không bao giờ đưa fake vào production, hãy đặt nó trong mã test, không đóng gói vào artifact triển khai, và xác minh dependency wiring qua integration/configuration tests. Ví dụ ghép hai nguồn trong một chương trình **chỉ nhằm trình bày sự khác biệt**; triển khai thật cần tách chúng.
+**The fake here has zero security entropy.** To ensure fakes never reach production, keep them in test sources, exclude them from deployment artifacts, and verify dependency wiring via integration/configuration tests. Combining both sources in one file **is solely to illustrate the difference**; real implementations must separate them.
 
-### 8.2. Bảng test nên có cho token
+### 8.2. Recommended Test Matrix for Tokens
 
-| Loại test | Phù hợp trong CI? | Lý do |
+| Test type | Fit for CI? | Reason |
 |---|---|---|
-| Độ dài byte và Base64URL format | **Có** | Kiểm tra hoàn toàn xác định |
-| Decode token ra đúng số byte | **Có** | Kiểm tra serialization |
-| Lỗi từ random source được xử lý rõ | **Có** | Không fallback sang giá trị yếu, rỗng hoặc cố định |
-| Quy tắc expiry, scope và revoke | **Có** | Kiểm tra an ninh nghiệp vụ |
-| Hai token nhỏ mẫu không trùng | **Có thể**, chỉ như smoke test | Không chứng minh unpredictability, tránh khẳng định quá mức |
-| Token thật bằng đúng một chuỗi cố định | **Không** | Trái mục tiêu CSPRNG |
-| Algorithm/provider nằm trong allowlist | **Có**, với integration test | Gắn đúng cấu hình runtime đang chạy |
-| Chạy SP 800-22 trên mọi request cấp token | **Không** | Chi phí và kết luận không phù hợp |
+| Byte length and Base64URL format | **Yes** | Completely deterministic check |
+| Decoded token yields exact byte count | **Yes** | Verifies serialization |
+| Errors from random source handled explicitly | **Yes** | Prevents fallback to weak, empty, or fixed values |
+| Expiry, scope, and revocation rules | **Yes** | Verifies business security logic |
+| Small sample of two tokens do not collide | **Optional**, smoke check only | Does not prove unpredictability; avoid overclaiming |
+| Real token equals one fixed string | **No** | Contradicts CSPRNG goal |
+| Algorithm/provider is on allowlist | **Yes**, via integration test | Matches actual runtime config |
+| Running SP 800-22 on every token request | **No** | Unsuitable overhead and invalid conclusion |
 
-**Lưu ý:** Mảng byte chứa token sau khi chuyển thành String đã được xóa best effort, nhưng **String token trả về vẫn nằm trong heap cho đến khi không còn tham chiếu/GC**. Nếu token là credential, cần quản lý lifetime, logging và nơi lưu trữ token riêng; việc xóa mảng gốc không xóa được String.
+**Note:** Although the token byte array is cleared best-effort after building the `String`, **the returned token `String` stays on the heap until unreferenced/GC'd**. For credential tokens, manage lifetime, logging, and storage separately; wiping the raw array does not wipe the `String`.
 
-## 9. Chọn và kiểm tra SecureRandom trong Java
+## 9. Selecting and Verifying SecureRandom in Java
 
-### 9.1. Không dùng PRNG phi mật mã cho secret
+### 9.1. Do Not Use Non-Cryptographic PRNGs for Secrets
 
-| API | Thiết kế cho | Khóa/token/secret? |
+| API | Designed for | Keys / tokens / secrets? |
 |---|---|---|
-| **java.util.Random** | PRNG đa dụng, mô phỏng và code có seed tái lập | **Không** |
-| **ThreadLocalRandom** | PRNG hiệu năng trong xử lý đồng thời | **Không** |
-| **SplittableRandom** | Tách chuỗi giả ngẫu nhiên cho tính toán song song | **Không** |
-| **SecureRandom** | API nguồn random dùng trong mật mã theo provider | **Có**, khi provider/cấu hình phù hợp chính sách |
+| **`java.util.Random`** | General-purpose PRNG, simulations, reproducible seeded code | **No** |
+| **`ThreadLocalRandom`** | High-throughput concurrent PRNG | **No** |
+| **`SplittableRandom`** | Splitting pseudorandom streams for parallel computation | **No** |
+| **`SecureRandom`** | Provider-backed cryptographic random API | **Yes**, when provider/config aligns with policy |
 
-Để sinh key material, nên dùng **KeyGenerator**, **KeyPairGenerator** hoặc API **GenerateDataKey** theo thư viện/provider và chính sách phù hợp, thay vì tự lắp các bit khóa không đúng contract thuật toán.
+To generate key material, use **`KeyGenerator`**, **`KeyPairGenerator`**, or **`GenerateDataKey`** per library/provider and policy, rather than assembling key bits manually outside algorithm contracts.
 
-Ví dụ sử dụng CSPRNG để tạo buffer bí mật tạm thời trong Java 17:
+Example using a CSPRNG for a temporary secret buffer in Java 17:
 
 ~~~java
 import java.security.SecureRandom;
@@ -420,7 +420,7 @@ public final class GenerateSecretBytes {
         try {
             rng.nextBytes(secret);
             System.out.println("Generated length: " + secret.length);
-            // Chuyển secret cho thành phần được phép; không in raw bytes.
+            // Hand secret to authorized component; never print raw bytes.
         } finally {
             Arrays.fill(secret, (byte) 0);
         }
@@ -428,232 +428,232 @@ public final class GenerateSecretBytes {
 }
 ~~~
 
-Đây là ví dụ API, không phải quy trình sản xuất/luân chuyển khóa hoàn chỉnh. **Arrays.fill** chỉ xóa chính mảng đang giữ, không bảo đảm mọi bản sao trong provider/JVM đã được hủy.
+This is an API example, not a full key production/rotation workflow. **`Arrays.fill`** wipes only the array itself, not guaranteeing destruction of copies inside providers or the JVM.
 
-### 9.2. Kiểm tra provider đúng môi trường
+### 9.2. Verifying Providers in the Exact Environment
 
-Một quy trình triển khai nên:
+A deployment workflow should:
 
-1. **Inventory** thuật toán và provider được chọn, phiên bản JDK/OS và cấu hình bảo mật.
-2. **Xác minh yêu cầu assurance** của provider theo threat model, quy định và chính sách tổ chức.
-3. **Kiểm tra production runtime**, không chỉ máy lập trình viên: security properties và native provider có thể khác.
-4. **Đánh giá khả năng block khi thiếu entropy**, thời gian khởi tạo và hiệu năng dưới tải.
-5. **Fail closed theo policy** nếu không có provider được chấp thuận; tuyệt đối không fallback sang **Random**.
-6. **Ghi nhận và kiểm soát nâng cấp** JDK, provider, HSM firmware và OS vì chúng có thể thay đổi đường entropy/reseed.
+1. **Inventory** selected algorithms and providers, JDK/OS versions, and security configs.
+2. **Verify assurance requirements** of providers against threat models, regulations, and organizational policies.
+3. **Check production runtimes**, not only developer laptops: security properties and native providers can differ.
+4. **Assess low-entropy blocking risks**, initialization timing, and throughput under load.
+5. **Fail closed per policy** if no approved provider is available; never fall back to **`Random`**.
+6. **Track and review upgrades** to JDKs, providers, HSM firmware, and OSes since they can change entropy/reseed paths.
 
-**SecureRandom.getInstanceStrong()** chọn thuật toán dựa trên cấu hình **securerandom.strongAlgorithms** và có thể có hành vi blocking/hiệu năng khác tùy nền tảng. Nó **không phải lựa chọn tự động tốt nhất trong mọi request**. Đừng đưa lời gọi vào đường xử lý latency-sensitive mà không kiểm tra trên hệ thống thực.
+**`SecureRandom.getInstanceStrong()`** picks an algorithm per **`securerandom.strongAlgorithms`** and may exhibit blocking/performance differences across platforms. It **is not automatically the best choice on every request**. Never place it on latency-sensitive paths without testing on target hardware.
 
-**SecureRandom.setSeed** cũng không phải cách thay thế seed hệ thống bằng timestamp/PID rồi kỳ vọng có bảo mật. Với cấu hình DRBG cụ thể, chỉ dùng các tham số/cơ chế reseed theo contract của provider.
+**`SecureRandom.setSeed`** likewise is not a substitute for OS seeding via timestamps/PIDs while expecting security. For specific DRBG configs, use only parameters/reseed mechanisms matching the provider's contract.
 
-### 9.3. FIPS và HSM
+### 9.3. FIPS and HSM
 
-Nếu dự án yêu cầu **FIPS 140-3**, phải xem đúng **mô-đun, phiên bản, cấu hình và operational environment** nằm trong phạm vi xác nhận. Việc sử dụng một API tên SecureRandom hoặc phần cứng được quảng bá là secure **không tự chứng minh ứng dụng đã FIPS validated**.
+If a project requires **FIPS 140-3**, verify the exact **module, version, configuration, and operational environment** within validation scope. Calling an API named `SecureRandom` or using hardware marketed as secure **does not prove the application is FIPS validated**.
 
-HSM có thể tích hợp nguồn entropy và DRBG, cùng self-tests và health monitoring. Ứng dụng cần xác minh **chứng cứ của module/provider và cách sử dụng đúng hợp đồng**, đồng thời vẫn kiểm thử cách cấp nonce, chọn key version và kiểm soát IAM tại tầng ứng dụng.
+HSMs can integrate entropy sources and DRBGs alongside self-tests and health monitoring. Applications must verify **module/provider evidence and contract compliance**, while still testing nonce allocation, key version selection, and IAM enforcement at the application layer.
 
-## 10. Kiểm thử theo mục đích dùng random
+## 10. Testing by Randomness Purpose
 
-### 10.1. Sinh khóa AES, HMAC, RSA và EC
+### 10.1. Generating AES, HMAC, RSA, and EC Keys
 
-Khóa bí mật cần **khó dự đoán**, không chỉ “trông đều”. Histogram 32 byte khóa không thể chứng minh 256 bit entropy. Sử dụng CSPRNG và API key generation được kiểm chứng, bảo vệ seed/state, key material, quyền truy cập và các thao tác trên khóa.
+Secret keys need **unpredictability**, not merely "looking uniform." A histogram of 32 key bytes cannot prove 256 bits of entropy. Use vetted CSPRNGs and key generation APIs, and protect seeds/state, key material, access permissions, and key operations.
 
-Với **ECDSA**, nonce ký bí mật (*k*) cần được sinh/thiết lập đúng sơ đồ. Nếu **k lặp hoặc dễ dự đoán**, private signing key có thể bị suy ra. Một số sơ đồ ECDSA dùng nonce xác định theo chuẩn để tránh phụ thuộc random mới cho mỗi chữ ký, nhưng **private key ban đầu vẫn phải được sinh an toàn**. **Ed25519** cũng có quy trình ký theo chuẩn mang tính xác định; điều đó không cho phép sinh private key từ seed yếu.
+For **ECDSA**, the secret signing nonce (*k*) must be generated/managed per scheme. If **k repeats or is predictable**, the private signing key can be recovered. Some ECDSA profiles use standard deterministic nonces to avoid per-signature fresh randomness, yet **the initial private key must still be securely generated**. **Ed25519** also follows a standard deterministic signing flow; that never permits generating private keys from weak seeds.
 
-Với **RSA**, dùng KeyPairGenerator/provider tin cậy theo tham số chính sách, không tự sinh các số nguyên tố từ seed chứa timestamp hoặc bộ đếm.
+For **RSA**, use `KeyPairGenerator`/trusted providers with policy parameters; never generate primes from seeds containing timestamps or counters.
 
-### 10.2. AES-GCM nonce: Ưu tiên đảm bảo uniqueness
+### 10.2. AES-GCM Nonces: Prioritize Uniqueness
 
-AES-GCM thường dùng nonce 96 bit. Điều kiện thiết yếu là **không tái sử dụng cùng nonce với cùng khóa AES**. Nguồn random mạnh chỉ làm giảm xác suất trùng nếu dùng nonce ngẫu nhiên, **không biến xác suất thành 0**.
+AES-GCM typically uses 96-bit nonces. The vital invariant is **never reusing the same nonce with the same AES key**. A strong random source only reduces collision odds under random nonces—**it does not make collision probability zero**.
 
 ~~~mermaid
 flowchart TD
-    K["Một DEK AES-GCM"] --> Q{"Cấp nonce bằng cách nào?"}
-    Q --> R["Random 96 bit từ CSPRNG"]
-    Q --> C["Prefix duy nhất + counter bền vững"]
-    R --> L["Giới hạn invocation trên tổng toàn hệ thống / DEK"]
-    C --> S["Phân phối prefix, state, failover và rollover"]
-    L --> E["Encrypt với nonce mới, AAD và tag đúng"]
+    K["One AES-GCM DEK"] --> Q{"How to allocate nonces?"}
+    Q --> R["96-bit random from CSPRNG"]
+    Q --> C["Unique prefix + durable counter"]
+    R --> L["Cap total invocations system-wide / per DEK"]
+    C --> S["Assign prefixes, persist state, handle failover & rollover"]
+    L --> E["Encrypt with fresh nonce, proper AAD and tag"]
     S --> E
 ~~~
 
-Test quan trọng:
+Critical tests:
 
-- **Multi-instance:** các instance có đang dùng chung DEK và sinh trùng prefix/counter?
-- **Restart/snapshot:** counter hoặc DRBG state có quay lùi thành vùng đã dùng?
-- **Retry:** mã hóa **lại** với cùng DEK phải dùng nonce mới; trả lại **chính ciphertext đã lưu** cho một thao tác idempotent là vấn đề khác.
-- **Counter overflow:** có chặn tràn hoặc phạm vi dùng vượt thiết kế?
-- **Usage limits:** tổng số lần mã hóa trên **mỗi DEK** có được theo dõi và rotation đúng hạn?
-- **Metadata:** có lưu nonce, tag, key ID/version và thông tin giải mã đúng bản ghi?
+- **Multi-instance:** do instances share a DEK and generate overlapping prefixes/counters?
+- **Restart/snapshot:** can counters or DRBG state roll back into spent ranges?
+- **Retries:** **re-encrypting** under the same DEK must use a fresh nonce; returning **the exact stored ciphertext** for an idempotent retry is distinct.
+- **Counter overflow:** are wrap-arounds or out-of-spec ranges blocked?
+- **Usage limits:** are total encryptions per **DEK** tracked and rotated on schedule?
+- **Metadata:** are nonce, tag, key ID/version, and decryption metadata saved per record?
 
-Không dùng việc thử 1.000 nonce không thấy trùng để thay lập luận uniqueness theo cấu trúc hoặc xác suất ở quy mô production. Đặc biệt, **AES-256 không cứu được nonce reuse**.
+Never test 1,000 nonces for no duplicates as a substitute for structural uniqueness proofs or probabilistic bounds at production scale. Notably, **AES-256 cannot rescue nonce reuse**.
 
-### 10.3. Salt, KDF và password hashing
+### 10.3. Salts, KDFs, and Password Hashing
 
-- **Password salt** thường là giá trị ngẫu nhiên, riêng cho mỗi password verifier. Salt **không phải secret**, nhưng cần được lưu chính xác cùng verifier và tham số **Argon2id/scrypt/PBKDF2** theo policy.
-- **HKDF salt** phục vụ Extract; việc dùng salt ngẫu nhiên hoặc có cấu trúc do giao thức quy định. Muốn dẫn xuất lại cùng khóa phải giữ đúng **IKM, salt, info, KDF/version**.
-- **HKDF không tăng entropy của password yếu**. Dẫn xuất 32 byte từ một seed có thể đoán vẫn không đem lại bảo mật tương đương 256 bit.
-- **Salt** và **nonce/IV** có điều kiện an ninh khác nhau. Không thay thế quy tắc nonce GCM bằng lời khuyên “cứ sinh 12 byte random là đủ mãi mãi”.
+- **Password salts** are typically random, distinct per password verifier. Salts **are not secrets**, yet must be stored accurately alongside verifiers and **Argon2id/scrypt/PBKDF2** parameters per policy.
+- **HKDF salts** serve Extract; using random or structured salts follows protocol specs. Re-deriving the exact same key requires matching **IKM, salt, info, and KDF/version**.
+- **HKDF does not increase entropy of weak passwords.** Deriving 32 bytes from a guessable seed never delivers 256-bit security.
+- **Salts** and **nonces/IVs** have distinct security rules. Never replace GCM nonce discipline with advice like "just generate 12 random bytes and you're fine forever."
 
-### 10.4. Token, OTP và số trong khoảng
+### 10.4. Tokens, OTPs, and Bounded Numbers
 
-Bearer token cần **khó đoán** và có **scope, expiry, revoke, rate limit, lưu trữ và truyền tải an toàn**. Ngay cả token ngẫu nhiên mạnh cũng có thể bị lộ qua log, URL, Referer hoặc quyền đọc database.
+Bearer tokens need **unpredictability** plus **scope, expiry, revocation, rate limits, and secure storage/transport**. Even high-entropy random tokens can leak via logs, URLs, `Referer` headers, or database read breaches.
 
-**OTP 6 chữ số** chỉ có tối đa khoảng **một triệu khả năng**; dùng CSPRNG không biến nó thành một secret 256-bit. Cần giới hạn số lần thử, thời hạn và ràng buộc phiên/người dùng.
+**6-digit OTPs** span at most **one million possibilities**; using a CSPRNG does not turn them into 256-bit secrets. Enforce attempt caps, short lifetimes, and session/user binding.
 
-Khi lấy một số trong phạm vi không phải lũy thừa của hai, phép **randomByte % bound** có thể gây **modulo bias**. Dùng API sinh số trong khoảng thích hợp như **SecureRandom.nextInt(bound)** để tránh sai lệch do phép chia lấy dư tự phát.
+When sampling within a range not a power of two, **`randomByte % bound`** introduces **modulo bias**. Use bounded sampling APIs like **`SecureRandom.nextInt(bound)`** to avoid skew from naive remainder math.
 
-Với **UUID v4**, có khoảng **122 bit ngẫu nhiên** nếu được tạo bằng nguồn phù hợp (một số bit dành cho version/variant). UUID hỗ trợ nhiều bài toán định danh nhưng không phải mọi loại UUID đều là random token; khi dùng như credential vẫn phải xét threat model, TTL và quyền truy cập.
+**UUID v4** offers ~**122 random bits** when generated properly (other bits mark version/variant). UUIDs suit many ID tasks, yet not all UUID variants are random tokens; when used as credentials, still evaluate threat model, TTL, and authorization.
 
-## 11. Fork, VM snapshot và nhiều instance: Lỗi histogram không thấy
+## 11. Forks, VM Snapshots, and Multi-Instance Systems: Bugs Histograms Miss
 
-Giả sử hai VM được clone tại thời điểm CSPRNG có cùng state rồi tiếp tục sinh giá trị mà không được reseed/xử lý snapshot đúng. Mỗi chuỗi riêng lẻ **có thể có phân bố rất đẹp**, nhưng hai VM lại phát cùng chuỗi key/token/nonce. Đây là ví dụ tại sao kiểm định output đơn lẻ không đủ.
+Suppose two VMs are cloned while holding identical CSPRNG state and continue emitting values without reseeding/snapshot handling. Each stream individually **can show a spotless distribution**, yet both VMs emit identical keys/tokens/nonces. That illustrates why inspecting output distributions alone fails.
 
-Không phải mọi OS/JVM/provider đều mắc lỗi clone state: nhiều implementation có cơ chế xử lý fork, VM generation hoặc reseeding. Điều cần làm là **kiểm tra đảm bảo và hành vi thực tế của môi trường**, không mặc định nó đúng hay sai.
+Not every OS/JVM/provider has clone-state bugs: many implementations handle forks, VM generation IDs, or reseeding. What you must do is **verify the environment's actual guarantees and behavior**, neither assuming safety nor assuming failure blindly.
 
-Các kịch bản nên có:
+Test scenarios to include:
 
-1. **Cold boot:** nguồn entropy có sẵn trước khi phát khóa đầu tiên?
-2. **Start đồng thời:** container image có vô tình nhúng seed/state cố định?
-3. **VM snapshot/restore:** generator/nonce counter có trở lại trạng thái đã dùng?
-4. **Fork/process clone:** provider có chính sách tái khởi tạo state như thế nào?
-5. **Failover và network partition:** hai node dùng chung DEK có cấp nonce giao nhau?
-6. **Upgrade:** thay OS/JDK/provider có ảnh hưởng seed/DRBG hoặc API policy?
-7. **Health failure:** thao tác cấp key mới có được dừng và có audit rõ ràng?
+1. **Cold boot:** is the entropy source ready before issuing the first key?
+2. **Simultaneous startup:** does the container image accidentally embed fixed seeds/state?
+3. **VM snapshot/restore:** do generators or nonce counters revert to spent state?
+4. **Fork/process clone:** how does the provider reinitialize state?
+5. **Failover and network partitions:** can two nodes sharing a DEK issue overlapping nonces?
+6. **Upgrades:** do OS/JDK/provider upgrades alter seeding/DRBG behavior or API policies?
+7. **Health failures:** are new key issuances halted with clear audit records?
 
-**Không log raw RNG stream/key production để so sánh giữa instance.** Nếu cần kiểm tra song song, hãy thu thập dữ liệu test chuyên dụng được quản trị rõ ràng và dùng log metadata thay vì secret.
+**Never log raw RNG streams or production keys to compare across instances.** If parallel checks are needed, collect dedicated governed test samples and log metadata instead of secrets.
 
-## 12. KMS/HSM, vòng đời khóa và audit randomness
+## 12. KMS/HSM, Key Lifecycle, and Randomness Auditing
 
-Một DEK được tạo ngẫu nhiên tốt có thể bị lộ bởi log hoặc tiếp tục bị dùng sau khi nonce space trở nên rủi ro. Một private key sinh đúng có thể bị lạm dụng bởi tài khoản có quyền Sign. Vì vậy random quality là một phần của **key management**, không thay thế các lớp kiểm soát khác.
+A properly generated random DEK can still leak in logs or remain used after nonce space becomes risky. A properly generated private key can still be abused by an account holding `Sign` permissions. Therefore randomness quality is one part of **key management**, never a replacement for other controls.
 
 ~~~mermaid
 flowchart TD
-    E["Entropy source / RNG được chấp thuận"] --> G["KeyGen, GenerateDataKey hoặc nonce allocation"]
-    G --> I["Đăng ký keyId, version, owner, purpose"]
-    I --> U["Sử dụng theo IAM, thuật toán và limits"]
-    U --> A["Audit và theo dõi provider, health, key usage"]
-    A --> Q{"Có sự cố hoặc đến hạn rotation?"}
-    Q -->|"Chưa"| U
-    Q -->|"Có"| D["Điều tra và ngừng cấp mới nếu rủi ro nghiêm trọng"]
-    D --> R["Khắc phục nguồn/provider, thay thế khóa"]
-    R --> M["Re-encrypt / revoke / key migration nếu cần"]
-    M --> X["Xác minh recovery rồi hủy theo policy"]
+    E["Approved entropy source / RNG"] --> G["KeyGen, GenerateDataKey, or nonce allocation"]
+    G --> I["Register keyId, version, owner, purpose"]
+    I --> U["Use per IAM, algorithm, and limits"]
+    U --> A["Audit and monitor provider, health, key usage"]
+    A --> Q{"Incident or rotation due?"}
+    Q -->|"No"| U
+    Q -->|"Yes"| D["Investigate and halt new issuance if severe risk"]
+    D --> R["Remediate source/provider, replace keys"]
+    R --> M["Re-encrypt / revoke / migrate keys as needed"]
+    M --> X["Verify recovery then destroy per policy"]
 ~~~
 
-| Giai đoạn | Rủi ro | Kiểm soát |
+| Stage | Risk | Control |
 |---|---|---|
-| **Generation** | Seed/entropy thấp, DRBG sai cấu hình | Provider assurance, health tests, review nguồn |
-| **Provisioning** | Seed/khóa bị clone giữa môi trường | Key ID/version, tách môi trường, không hardcode secret |
-| **Storage** | Key/seed bị log, backup hoặc dump | KMS/HSM, wrapping, access policy, redaction |
-| **Use** | Nonce GCM trùng, ECDSA k sai, token yếu | Thuật toán đúng, nonce strategy, key usage limits |
-| **Audit** | Không biết provider hoặc key nào bị ảnh hưởng | Log metadata, trạng thái, actor, operation, outcome |
-| **Rotation** | Tiếp tục encrypt bằng khóa nghi bị yếu | Chuyển key version, giới hạn use, migration |
-| **Revocation** | Vẫn có quyền Decrypt/Sign hoặc token đã phát | IAM, disable, token revoke, cache invalidation |
-| **Destruction** | Hủy key trong khi backup/bản mã cũ còn cần | Restore tests, kiểm tra phụ thuộc và quy trình phê duyệt |
+| **Generation** | Low seed/entropy, misconfigured DRBG | Provider assurance, health tests, source review |
+| **Provisioning** | Seeds/keys cloned across environments | Key ID/version, env isolation, no hardcoded secrets |
+| **Storage** | Keys/seeds in logs, backups, or dumps | KMS/HSM, wrapping, access policies, redaction |
+| **Use** | GCM nonce collisions, flawed ECDSA `k`, weak tokens | Right algorithms, nonce strategy, key usage limits |
+| **Audit** | Unknown which provider or key was affected | Log metadata, status, actor, operation, outcome |
+| **Rotation** | Continuing to encrypt with suspect keys | Swap key versions, usage caps, migration |
+| **Revocation** | Decrypt/Sign rights or issued tokens stay active | IAM, disable keys, token revocation, cache invalidation |
+| **Destruction** | Destroying keys while old backups/ciphertexts need them | Restore tests, dependency checks, approval workflow |
 
-### 12.1. Khi nghi RNG lỗi có phải mọi khóa đều không an toàn?
+### 12.1. When an RNG Is Suspected Faulty, Are All Keys Unsafe?
 
-**Không thể kết luận khi chưa khoanh vùng**. Phải phân biệt:
+**Do not conclude without scoping.** Distinguish:
 
-- **Một phép kiểm định thống kê báo lỗi:** có thể là false positive, lỗi chọn mẫu hoặc dấu hiệu bất thường; cần điều tra.
-- **Health test nguồn entropy báo hỏng nghiêm trọng:** có thể cần dừng sinh secret mới, xử lý theo quy trình thiết bị/provider.
-- **Có bằng chứng seed/state dự đoán được hoặc bị clone:** khóa/token/nonce được cấp trong khoảng ảnh hưởng có thể cần thu hồi và thay thế.
-- **Khóa tạo từ nguồn độc lập trước khoảng lỗi:** có thể không bị ảnh hưởng về entropy, nhưng vẫn cần xét quyền và lịch sử sử dụng.
+- **One statistical test fails:** could be a false positive, sampling error, or real anomaly; investigate.
+- **Entropy source health test reports severe fault:** may require halting new secret generation and following device/provider procedures.
+- **Evidence of predictable or cloned seed/state:** keys/tokens/nonces issued during the impacted window may need revocation and replacement.
+- **Keys created earlier from an independent source:** may be unaffected in entropy, yet still review permissions and usage history.
 
-Nếu **AES-GCM nonce reuse đã xảy ra**, **rewrap DEK bằng KEK mới không sửa hậu quả**; có thể cần thay DEK và mã hóa lại dữ liệu bị ảnh hưởng. Nếu **private signing key yếu** thì cần rotate/revoke, đánh giá chữ ký có thể bị giả. Nếu **token có thể đoán**, cần thu hồi token, kiểm tra nhật ký truy cập và phản ứng sự cố.
+If **AES-GCM nonce reuse occurred**, **rewrapping the DEK with a new KEK does not fix the aftermath**; evaluate replacing the DEK and re-encrypting impacted data. If a **private signing key is weak**, rotate/revoke and assess potentially forged signatures. If **tokens are guessable**, revoke tokens, inspect access logs, and run incident response.
 
-### 12.2. Ghi log thế nào cho đúng?
+### 12.2. How to Log Properly
 
-Ghi **provider/algorithm, JDK version, trạng thái health, key ID/version, số lượt gọi, principal, operation, thời điểm, lỗi và correlation ID** theo chính sách. **Không ghi raw seed/state, key material, plaintext DEK, private key, bearer token hoặc password**. Nếu cần dữ liệu thử thống kê thô, hãy dùng nguồn kiểm thử tách biệt và quản lý dữ liệu đó.
+Log **provider/algorithm, JDK version, health status, key ID/version, call counts, principal, operation, timestamps, errors, and correlation IDs** per policy. **Never log raw seeds/state, key material, plaintext DEKs, private keys, bearer tokens, or passwords.** When raw statistical test data is needed, generate it from an isolated test source and govern that data.
 
-## 13. Tình huống kiến trúc: Auth Service và Customer Data Service
+## 13. Architectural Scenario: Auth Service and Customer Data Service
 
-Hệ thống có **Auth Service**, **Customer Data Service**, **KMS** và nhiều container replica. Mục tiêu: phát token khó đoán, mã hóa hồ sơ bằng AES-GCM, scale không gây nonce reuse và có bằng chứng vận hành.
+A system has an **Auth Service**, **Customer Data Service**, **KMS**, and multiple container replicas. Goals: issue unpredictable tokens, encrypt records with AES-GCM, scale without nonce reuse, and retain operational evidence.
 
-**Phương án kiểm tra và triển khai:**
+**Testing and deployment plan:**
 
-1. **Provider:** xác định SecureRandom/KMS/HSM được chấp thuận. Không nhúng seed cố định vào image, không fallback Random khi khởi tạo lỗi.
-2. **Token tests:** unit test bằng fake để kiểm tra độ dài, Base64URL, expiry và các lỗi; integration test kiểm tra provider thật, format, chính sách, không kết luận entropy từ histogram.
-3. **Token operations:** không log bearer token, ràng buộc principal/scope/expiry, có rate limit và cơ chế thu hồi.
-4. **DEK generation:** dùng API KMS GenerateDataKey hoặc KeyGenerator được chấp thuận. DEK bản rõ tồn tại ngắn, KEK được giữ theo policy.
-5. **AES-GCM:** chọn random nonce với giới hạn tổng invocation hoặc bộ nonce cấu trúc được phân phối; kiểm tra restart, retry, backfill, snapshot và counter rollover.
-6. **AAD và authorization:** tenant/record/version được ràng buộc vào AAD và kiểm tra quyền trước khi decrypt. RNG tốt không thay thế IAM và AEAD verification.
-7. **Audit:** theo dõi key ID/version, provider, action, health alerts và usage limits. Không đưa key material vào trace.
-8. **Incident response:** khi phát hiện RNG/provider bất thường, dừng cấp secret mới nếu thích hợp, khoanh vùng những khóa/token/nonce có khả năng chịu ảnh hưởng, rotate/revoke/re-encrypt và kiểm tra recovery.
+1. **Providers:** specify approved `SecureRandom`/KMS/HSM. Never bake fixed seeds into images, never fall back to `Random` on init error.
+2. **Token tests:** unit test with fakes for length, Base64URL, expiry, and error paths; integration test real providers, formats, and policies without inferring entropy from histograms.
+3. **Token operations:** never log bearer tokens, bind principal/scope/expiry, enforce rate limits and revocation.
+4. **DEK generation:** use KMS `GenerateDataKey` or an approved `KeyGenerator`. Keep plaintext DEKs short-lived; manage KEKs per policy.
+5. **AES-GCM:** pick random nonces with total invocation caps or distributed structured nonces; test restarts, retries, backfills, snapshots, and counter rollovers.
+6. **AAD and authorization:** bind tenant/record/version into AAD and verify permissions before decrypting. Good RNGs do not replace IAM and AEAD verification.
+7. **Auditing:** track key ID/version, provider, actions, health alerts, and usage limits. Keep key material out of traces.
+8. **Incident response:** on RNG/provider anomalies, halt new secret issuance if warranted, scope affected keys/tokens/nonces, rotate/revoke/re-encrypt, and verify recovery.
 
-Điểm đáng nhớ là có **hai đối tượng kiểm thử khác nhau**: (a) **nguồn/cơ chế tạo random** và (b) **ứng dụng sử dụng random theo contract mật mã**. Kết quả PASS của một bên không tự phủ nhận rủi ro ở bên kia.
+Remember there are **two distinct test targets**: (a) **the random source/mechanism** and (b) **the application consuming randomness per cryptographic contract**. A PASS on one does not dismiss risks in the other.
 
-## 14. Những ngộ nhận cần tránh
+## 14. Misconceptions to Avoid
 
-| Ngộ nhận | Vấn đề | Hướng xử lý |
+| Misconception | Issue | Right approach |
 |---|---|---|
-| “Tỷ lệ bit 1 gần 50% là đủ” | Chuỗi dự đoán được cũng có thể cân bằng | Đánh giá entropy/DRBG/state, dùng thống kê bổ trợ |
-| “Pass SP 800-22 nghĩa là CSPRNG được chứng nhận” | Statistical tests không chứng minh unpredictability | Đánh giá đúng chuẩn và provider |
-| “Một p-value nhỏ nghĩa chắc chắn RNG hỏng” | Có false positives và ảnh hưởng mẫu | Điều tra theo kế hoạch kiểm định |
-| “Không thấy trùng 1.000 nonce là không thể trùng” | Mẫu quá nhỏ so với sản lượng | Phân tích uniqueness/probability/limits theo key |
-| “Timestamp/PID là seed đủ mạnh” | Có thể dự đoán hoặc trùng | Nguồn entropy/provider đúng |
-| “Dùng Random để production dễ test hơn” | Secret dễ đoán | Fake trong test, CSPRNG trong production |
-| “Hardcode seed trong image giúp mọi máy ổn định” | State/chuỗi có thể bị clone | Không đóng gói seed/secret; kiểm tra fork/restore |
-| “getInstanceStrong() luôn có latency và đặc tính tốt nhất” | Phụ thuộc provider và môi trường | Kiểm tra trong runtime thật |
-| “Lấy randomByte % n luôn đều” | Có **modulo bias** nếu không chia hết | Bounded sampling phù hợp |
-| “Nonce AES-GCM cố định nhưng AES-256 đủ mạnh” | Nonce reuse phá tính bí mật/toàn vẹn | Nonce không trùng theo cùng key |
-| “UUID nào cũng là token bí mật” | Version/nguồn và chính sách có thể khác | Dùng token generator/entropy policy riêng |
-| “Log toàn bộ sample token để debug RNG” | Chính test làm lộ credential | Test sample riêng; log metadata và số liệu |
-| “CSPRNG smoke test đạt là FIPS validated” | Xác nhận áp dụng cho module/cấu hình cụ thể | Xem bằng chứng chứng nhận chính xác |
+| "A 1-bit ratio near 50% is enough" | Predictable sequences can also be balanced | Assess entropy/DRBG/state; use statistics as supplement |
+| "Passing SP 800-22 means the CSPRNG is certified" | Statistical tests do not prove unpredictability | Assess proper standards and providers |
+| "One small p-value guarantees the RNG is broken" | False positives and sampling variance occur | Investigate under a defined test plan |
+| "Zero collisions in 1,000 nonces means collisions are impossible" | Sample far too small relative to production volume | Analyze uniqueness/probabilities/limits per key |
+| "Timestamp/PID is a strong enough seed" | Predictable or colliding | Use proper entropy sources/providers |
+| "Use `Random` so production is easier to test" | Predictable secrets | Fakes in tests, CSPRNG in production |
+| "Hardcoding a seed in images makes every host consistent" | State/streams can be cloned | Never bake seeds/secrets; test fork/restore |
+| "`getInstanceStrong()` always has the best latency and traits" | Depends on provider and environment | Measure in real target runtime |
+| "`randomByte % n` is always uniform" | Introduces **modulo bias** when not evenly divisible | Proper bounded sampling |
+| "AES-GCM nonce is fixed, yet AES-256 is strong enough" | Nonce reuse breaks confidentiality/integrity | Non-repeating nonces per key |
+| "Any UUID is a secret token" | Version/source and policies can vary | Use dedicated token generator/entropy policy |
+| "Log all sample tokens to debug RNG" | Testing itself leaks credentials | Isolate test samples; log metadata and metrics |
+| "Passing a CSPRNG smoke test means FIPS validated" | Validation applies to specific module/config | Inspect exact certification evidence |
 
-## 15. Checklist trước khi đưa secure randomness vào production
+## 15. Pre-Production Checklist for Secure Randomness
 
-1. **Mục đích:** giá trị nào cần unpredictability (key/token), giá trị nào cần uniqueness (nonce/counter), giá trị nào chỉ dùng cho mô phỏng?
-2. **Provider:** tên/phiên bản JDK, algorithm, cấu hình KMS/HSM có được inventory và đánh giá theo policy?
-3. **Entropy:** nguồn, seed/reseed, health monitoring và điều kiện startup đã được xác nhận?
-4. **Kiểm thử thống kê:** có giả thuyết, cỡ mẫu, mức ý nghĩa và cách diễn giải false positive?
-5. **Không nói quá kết luận:** PASS frequency/chi-square không được xem là bằng chứng cryptographic security.
-6. **Unit tests:** dùng fake riêng cho test, production không thể rơi vào nguồn non-crypto.
-7. **Key generation:** KeyGenerator/KeyPairGenerator/GenerateDataKey dùng nguồn an toàn và đúng tham số.
-8. **AES-GCM:** nonce duy nhất theo mỗi DEK qua concurrency, retry, restart, snapshot và rotation.
-9. **Token:** đủ độ dài theo threat model, scope, expiry, revoke, rate limit và không log.
-10. **KDF/passwords:** phân biệt salt, IV, seed, IKM và derived key theo từng thuật toán.
-11. **Monitoring:** có cảnh báo khi RNG/entropy source hỏng hoặc provider thay đổi bất thường.
-12. **Incident response:** biết cách dừng phát secret, khoanh vùng và rotate/revoke/re-encrypt.
-13. **Audit:** giữ bằng chứng cấu hình và hành động mà không lộ seed/key/token.
-14. **Chuẩn:** nếu áp dụng SP 800-90A/B/C hoặc FIPS 140-3, có bằng chứng theo phạm vi đúng thay vì chỉ dựa test output.
+1. **Purpose:** Which values need unpredictability (keys/tokens), which need uniqueness (nonces/counters), and which are just simulations?
+2. **Providers:** Are JDK name/version, algorithms, and KMS/HSM configurations inventoried and evaluated per policy?
+3. **Entropy:** Are sources, seeding/reseeding, health monitoring, and startup conditions verified?
+4. **Statistical testing:** Are hypotheses, sample sizes, significance levels, and false-positive interpretations defined?
+5. **No overclaiming:** Passing frequency/chi-square checks is never treated as proof of cryptographic security.
+6. **Unit tests:** Do tests use isolated fakes with no path for production to fall back to non-crypto sources?
+7. **Key generation:** Do `KeyGenerator`/`KeyPairGenerator`/`GenerateDataKey` use secure sources and valid parameters?
+8. **AES-GCM:** Are nonces unique per DEK across concurrency, retries, restarts, snapshots, and rotations?
+9. **Tokens:** Adequate length per threat model, scoped, time-limited, revocable, rate-limited, and never logged?
+10. **KDFs/passwords:** Are salts, IVs, seeds, IKMs, and derived keys properly distinguished per algorithm?
+11. **Monitoring:** Are alerts configured for RNG/entropy failures or unexpected provider shifts?
+12. **Incident response:** Can you halt secret issuance, scope impact, and rotate/revoke/re-encrypt?
+13. **Auditing:** Are configuration and action evidence preserved without leaking seeds/keys/tokens?
+14. **Standards:** If SP 800-90A/B/C or FIPS 140-3 applies, is compliance backed by scoped evidence rather than test output alone?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Một generator được seed bằng hằng số, vượt qua nhiều kiểm định tần suất. Có thể dùng sinh khóa AES không?
+**Q1.** A generator seeded with a constant passes multiple frequency checks. Can it generate AES keys?
 
-**Trả lời:** **Không.** Ai biết seed/thuật toán có thể tái tạo chuỗi; việc trông đều không thay thế unpredictability.
+**Answer:** **No.** Anyone knowing the seed/algorithm can recreate the sequence; looking uniform does not replace unpredictability.
 
-**Câu 2.** Mẫu SecureRandom có 49,9% bit 1. Có thể suy ra nó có 256 bit entropy không?
+**Q2.** A `SecureRandom` sample has 49.9% 1-bits. Can you deduce it has 256 bits of entropy?
 
-**Trả lời:** **Không.** Tần suất là một tính chất thống kê của mẫu, không phải entropy estimate của nguồn hay chứng cứ DRBG an toàn.
+**Answer:** **No.** Bit frequency is a statistical property of the sample, not an entropy estimate of the source or proof of a secure DRBG.
 
-**Câu 3.** CSPRNG tốt có thể có p-value nhỏ ở một kiểm định không?
+**Q3.** Can a good CSPRNG yield a small p-value on one test?
 
-**Trả lời:** **Có.** Kiểm định có xác suất false positive, đặc biệt khi chạy nhiều phép kiểm tra. Cần diễn giải theo mô hình và ngưỡng.
+**Answer:** **Yes.** Statistical tests have false-positive rates, especially when running many checks. Interpret according to model and thresholds.
 
-**Câu 4.** Vì sao không nên assert đầu ra SecureRandom bằng một chuỗi cố định?
+**Q4.** Why should you not assert `SecureRandom` output equals a fixed byte string?
 
-**Trả lời:** Đầu ra thật phải khó dự đoán. Test logic bằng dependency injection và fake ở test, không thay production source.
+**Answer:** Real outputs must be unpredictable. Test logic using dependency injection and test fakes without changing production sources.
 
-**Câu 5.** Nonce 96 bit lấy từ SecureRandom có bảo đảm AES-GCM không bao giờ trùng nonce không?
+**Q5.** Does a 96-bit nonce drawn from `SecureRandom` guarantee AES-GCM never collides?
 
-**Trả lời:** **Không.** Đây là cách cấp nonce có xác suất va chạm; phải tính theo **tổng số lần mã hóa cùng DEK**, đặt giới hạn hoặc dùng một thiết kế uniqueness có cấu trúc.
+**Answer:** **No.** That allocation carries collision probability; compute over **total encryptions under the same DEK**, cap usages, or use a structured uniqueness design.
 
-**Câu 6.** RCT/APT theo SP 800-90B có tương đương kiểm tra đếm bit trên output Java SecureRandom không?
+**Q6.** Are RCT/APT under SP 800-90B equivalent to counting bits on Java `SecureRandom` output?
 
-**Trả lời:** **Không.** Chúng áp dụng cho health monitoring của nguồn entropy theo mô hình và quy tắc chuẩn, không phải một phép kiểm định output tùy ý.
+**Answer:** **No.** They apply to entropy-source health monitoring under standard models and rules, not arbitrary output statistical tests.
 
-**Câu 7.** OTP sáu chữ số sinh từ CSPRNG có 256-bit security không?
+**Q7.** Does a 6-digit OTP generated from a CSPRNG provide 256-bit security?
 
-**Trả lời:** **Không.** Không gian mã chỉ khoảng một triệu khả năng. Cần expiry, rate limit và giới hạn số lần thử.
+**Answer:** **No.** The code space is only ~1 million possibilities. Require expiration, rate limits, and attempt caps.
 
-**Câu 8.** Hai VM clone cùng state DRBG, phát cùng chuỗi. Một histogram trên từng VM có chắc phát hiện được không?
+**Q8.** Two cloned VMs share identical DRBG state and emit the same sequence. Will a histogram on each VM reliably catch it?
 
-**Trả lời:** **Không.** Mỗi chuỗi riêng lẻ có thể có phân bố đều. Cần kiểm soát clone/reseed và khả năng độc lập giữa instance.
+**Answer:** **No.** Each stream individually can still appear uniform. Verify clone/reseed handling and cross-instance independence.
 
-**Câu 9.** Khi DEK có thể đã được sinh từ nguồn seed yếu, rewrap cùng DEK bằng KEK mới có đủ không?
+**Q9.** When a DEK may have been created from a weak seed source, is rewrapping that DEK under a new KEK enough?
 
-**Trả lời:** **Không.** Rewrap không cải thiện tính khó đoán của chính DEK. Cần đánh giá thay DEK, mã hóa lại dữ liệu và ứng phó theo phạm vi ảnh hưởng.
+**Answer:** **No.** Rewrapping does not improve the unpredictability of the DEK itself. Evaluate replacing the DEK, re-encrypting data, and responding within the impact scope.
 
-**Điểm cốt lõi:** **Kiểm thử randomness đúng cách** kết hợp **entropy source được đánh giá, DRBG/CSPRNG đáng tin, kiểm thử thống kê có giới hạn rõ ràng, kiểm thử logic ứng dụng, nonce management và vận hành an toàn**. Một chuỗi “trông ngẫu nhiên” không chứng minh secret khó đoán. Với Java và KMS/HSM, chất lượng randomness phải được quản trị như một phần của **key lifecycle, IAM, audit, rotation và incident response**.
+**Core takeaway:** **Testing randomness properly** combines **evaluated entropy sources, trusted DRBGs/CSPRNGs, bounded statistical testing, application-logic testing, nonce management, and secure operations**. A "random-looking" sequence does not prove secrets are unpredictable. With Java and KMS/HSM, randomness quality must be governed as part of **key lifecycle, IAM, auditing, rotation, and incident response**.

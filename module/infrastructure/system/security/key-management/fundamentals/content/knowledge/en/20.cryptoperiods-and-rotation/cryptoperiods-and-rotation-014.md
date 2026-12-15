@@ -1,95 +1,95 @@
-# Kiểm thử rotation trước production — Xác minh xoay vòng khóa mật mã an toàn
+# Pre-Production Rotation Testing — Verifying Safe Cryptographic Key Rotation
 
-Trong chương **Cryptoperiod và rotation** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **kiểm thử rotation trước production** là quá trình kiểm chứng, bằng chứng cứ có thể lặp lại, rằng hệ thống **chuyển các thao tác mật mã mới sang khóa/phiên bản khóa mới** mà không làm mất khả năng đọc dữ liệu lịch sử, không vô tình mở rộng quyền truy cập, không dùng lại nonce, không bỏ qua cryptoperiod và vẫn có phương án xử lý sự cố.
+In the **Cryptoperiods and Rotation** chapter of **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, **pre-production rotation testing** is the discipline of proving with repeatable evidence that a system **shifts new cryptographic operations onto new keys or key versions** without breaking historical data reads, accidentally widening permissions, reusing nonces, violating cryptoperiods, or lacking incident recovery paths.
 
-Đây không chỉ là bài test “gọi API RotateKey trả thành công”. Một lần xoay vòng có thể thành công trong **KMS/HSM** nhưng thất bại ở **ứng dụng**, **metadata của ciphertext**, **cache**, **signer/verifier**, **backup**, **region dự phòng** hoặc **kiểm soát truy cập**. Trong khi đó, mã hóa và chữ ký là các chức năng nhạy cảm: một lỗi tương thích có thể làm dịch vụ ngừng hoạt động; một lỗi bảo mật có thể khiến khóa cũ vẫn được dùng tạo dữ liệu mới hoặc ciphertext bị giải mã cho sai tenant.
+This goes far beyond "calling `RotateKey` returns success." A rotation can pass cleanly inside **KMS/HSM** yet fail across **applications, ciphertext metadata, caches, signers/verifiers, backups, DR regions, or access controls**. Because encryption and signatures are high-sensitivity paths, compatibility bugs trigger outages while security bugs leave old keys minting new data or expose cross-tenant decryption.
 
-**Nguyên tắc trung tâm:** kiểm thử rotation phải chứng minh đồng thời **safety** (*không thực hiện thao tác bị cấm, không dùng sai khóa/nonce, không mất integrity*), **liveness/availability** (*hệ thống vẫn thực hiện được các thao tác hợp lệ hoặc fail closed có kiểm soát*), **recoverability** (*dữ liệu và trust lịch sử được khôi phục đúng*) và **auditability** (*có bằng chứng để phê duyệt, điều tra và vận hành*).
+**Core principle:** rotation testing must simultaneously prove **safety** (*forbidden operations fail, no wrong key/nonce misuse, no integrity loss*), **liveness/availability** (*valid operations continue or fail closed safely*), **recoverability** (*historical data and trust restore accurately*), and **auditability** (*clear evidence for approvals, forensics, and operations*).
 
-Bài tập trung vào **phương pháp kiểm thử trước production**, không thay thế bài về thuật toán sinh khóa hay bài hướng dẫn rotation theo lịch/số lần. Nội dung gắn với **mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM, kiểm toán** và toàn bộ vòng đời khóa từ tạo, cấp phát, lưu trữ, sử dụng đến thu hồi và hủy.
+This lesson focuses on **pre-production testing methodology**, complementing lessons on key generation and time/usage triggers. It ties together **symmetric/asymmetric cryptography, digital signatures, KMS/HSMs, envelope encryption, IAM, auditing**, and the entire key lifecycle from creation, distribution, storage, and usage through revocation and destruction.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kiểm thử chức năng rotation**, **kiểm thử an toàn mật mã**, **kiểm thử phân quyền** và **kiểm thử vận hành/khôi phục**.
-2. Xây dựng **test plan theo cryptoperiod và vòng đời khóa**, không chỉ test một lệnh rotate.
-3. Thiết kế **fixtures** có ciphertext/chữ ký trước và sau rotation, key IDs thật, AAD, tenant, version và backup.
-4. Kiểm chứng **old data decrypt / new data encrypt**, **old signature verify / new signature sign**, **HMAC overlap**, **KEK rewrap** và **DEK re-encrypt** đúng ngữ nghĩa.
-5. Xác minh **KMS/HSM IAM, key-state semantics, alias/key-version mapping, grants, audit và khả năng không export khóa**.
-6. Thử các lỗi **cache stale, concurrency, retry, partial cutover, vùng mất kết nối, nonce reuse, rollback và data/key dependency**.
-7. Phân biệt **rollback việc định tuyến traffic** với **quay ngược trạng thái mật mã**; nhận biết khi nào phải **roll forward** thay vì dùng lại khóa cũ.
-8. Thiết lập **Go/No-Go criteria**, canary, gate chặn production và bộ bằng chứng kiểm thử.
-9. Đọc ví dụ **Java 17** tạo test harness hai lớp AES-GCM minh họa rotate KEK, rewrap DEK, phát hiện tamper và không fallback khi KMS lỗi.
-10. Lập checklist nghiệm thu và runbook DR mà không cần đưa raw key vào log hoặc fixture.
+1. Distinguish **functional rotation tests**, **cryptographic safety tests**, **authorization tests**, and **operational/DR recovery tests**.
+2. Build **test plans grounded in cryptoperiods and lifecycles**, not single rotate commands.
+3. Design **test fixtures** covering pre- and post-rotation ciphertexts/signatures, real key IDs, AAD, tenants, versions, and backups.
+4. Verify **old data decrypt / new data encrypt**, **old signature verify / new signature sign**, **HMAC overlap**, **KEK rewrap**, and **DEK re-encrypt** accurately.
+5. Validate **KMS/HSM IAM, key-state semantics, alias/version mappings, grants, audits, and non-exportability**.
+6. Inject **stale caches, concurrency races, retries, partial cutovers, isolated regions, nonce reuse, rollbacks, and data/key dependencies**.
+7. Separate **traffic-routing rollback** from **cryptographic state reversal**; recognize when you must **roll forward** instead of reverting to old keys.
+8. Define **Go/No-Go gates**, canary guardrails, production blockers, and test evidence bundles.
+9. Read a **Java 17** dual-layer AES-GCM test harness demonstrating KEK rotation, DEK rewrap, tamper detection, and fail-closed KMS outages.
+10. Draft acceptance checklists and DR runbooks without leaking raw secrets into logs or fixtures.
 
-## 2. Vì sao rotation dễ vượt qua bài test đơn giản nhưng vẫn nguy hiểm?
+## 2. Why Rotation Easily Passes Naive Tests Yet Fails Dangerously
 
-Một bài test sơ sài thường chỉ thực hiện:
+A superficial test often runs:
 
 ```text
-1. Tạo key-v2.
-2. Đổi alias "current" sang key-v2.
-3. Encrypt một chuỗi.
-4. Decrypt lại thành công.
-=> Kết luận "rotation thành công".
+1. Create key-v2.
+2. Switch "current" alias to key-v2.
+3. Encrypt a test string.
+4. Decrypt it cleanly.
+=> Conclude "rotation works."
 ```
 
-Kết luận này bỏ sót nhiều tình huống:
+That misses critical failure modes:
 
-- **Key-v1 có thể vẫn đang được worker cũ dùng** do cache hoặc cấu hình chưa cập nhật.
-- **Ciphertext lịch sử có thể không giải mã được** do key-v1 bị disable/xóa hoặc mất encryption context.
-- **Một region khác có thể chưa nhận policy mới**, vẫn dùng key-v1 để bọc DEK mới.
-- **Verifier JWT có thể chưa nhận public key-v2**, khiến token mới bị từ chối.
-- **Quyền KMS có thể quá rộng**, cho phép service tenant A decrypt ciphertext tenant B.
-- **Backup bất biến có thể phụ thuộc key-v1**, dù dữ liệu hiện hành đã rewrap.
-- **Rewrap KEK có thể làm sai data AAD**, dẫn tới GCM tag không khớp.
-- **Rotation do usage budget** có thể đổi alias nhưng không chặn gọi `Encrypt` trực tiếp dưới key-v1.
-- **Rollback về snapshot cũ** có thể cấp lại nonce đã dùng dưới cùng AES-GCM DEK.
+- **Old workers keep using key-v1** due to stale caches or configs.
+- **Historical ciphertexts fail decryption** because key-v1 was disabled/deleted or lost encryption context.
+- **Another region lacks the new policy** and continues wrapping new DEKs under key-v1.
+- **JWT verifiers lack public key-v2**, rejecting valid new tokens.
+- **Over-broad KMS grants** let tenant A's service decrypt tenant B's ciphertexts.
+- **Immutable backups still rely on key-v1**, even after active rows rewrapped.
+- **KEK rewrapping alters data AAD**, breaking GCM tag checks.
+- **Usage-budget rotations** move aliases without blocking direct `Encrypt` calls against key-v1.
+- **Restoring older snapshots** re-issues spent nonces under the same AES-GCM DEK.
 
-Vì vậy **đơn vị kiểm thử** là một **quy trình chuyển trạng thái toàn hệ thống**, không phải một API call.
+Thus the **unit of testing** is a **system-wide state transition**, not a single API call.
 
-### 2.1. Bốn thuộc tính kiểm chứng bắt buộc
+### 2.1. Four Mandatory Verification Properties
 
-| Thuộc tính | Câu hỏi phải trả lời | Bằng chứng điển hình |
+| Property | Question to answer | Typical evidence |
 | --- | --- | --- |
-| **Safety** | Sau cutoff còn new `Encrypt/Sign/Wrap` bằng old key không? Có nonce/key misuse không? | Audit theo actual key ID, test deny và nonce-ledger checks. |
-| **Correctness** | Dữ liệu/chữ ký tạo trước và sau rotation còn đọc/xác minh đúng? | Positive/negative test fixtures, AAD/tag, public trust. |
-| **Recoverability** | Mất primary hoặc restore backup cũ có tiếp tục phục vụ đúng policy? | Restore drill trong môi trường cách ly, historical key dependencies. |
-| **Auditability** | Có thể giải thích ai duyệt, key nào thay key nào và test nào đạt? | Change ID, test run, policy revision, KMS operation IDs, kết quả. |
+| **Safety** | Past cutoff, do any new `Encrypt/Sign/Wrap` calls hit old keys? Any nonce/key misuse? | Audits by actual key ID, deny tests, nonce-ledger assertions. |
+| **Correctness** | Do pre- and post-rotation records/signatures read and verify cleanly? | Positive/negative fixtures, AAD/tags, public trust validation. |
+| **Recoverability** | If primary drops or old backups restore, do policies hold cleanly? | Isolated restore drills, historical key dependency checks. |
+| **Auditability** | Can we prove who approved, which keys rotated, and which tests passed? | Change IDs, test runs, policy revisions, KMS operation IDs, outcomes. |
 
-**Không lấy availability làm lý do bỏ safety:** nếu key đã lộ hoặc vượt hard cryptographic bound, hệ thống có thể phải **fail closed** thay vì tạm dùng lại key đó.
+**Never trade away safety for availability:** when keys leak or pass hard cryptographic limits, the system may need to **fail closed** rather than reverting temporarily to an unsafe key.
 
-## 3. Phạm vi kiểm thử phải bám vào loại khóa và operation
+## 3. Scope Test Plans Around Key Type and Operation
 
-Bài kiểm thử rotation của **DEK**, **KEK**, **signing key** và **HMAC secret** không thể dùng chung một danh sách kết quả mong đợi.
+Rotation tests for **DEKs**, **KEKs**, **signing keys**, and **HMAC secrets** cannot share identical expected outcomes.
 
-| Loại khóa | Thao tác mới cần chuyển | Việc lịch sử cần giữ | Kiểm thử quan trọng nhất |
+| Key type | New operation migrating | Historical capability preserved | Critical checks |
 | --- | --- | --- | --- |
-| **AES-GCM DEK** | `Encrypt` bằng DEK mới, nonce domain mới. | `Decrypt` ciphertext dùng DEK cũ theo retention. | GCM tag/AAD, key ID đúng, không lặp nonce, không reset usage. |
-| **KEK/KMS wrapping key** | `Wrap/GenerateDataKey` dùng KEK mới. | `Unwrap/Decrypt` wrapped DEK cũ. | Rewrap không đổi payload khi thiết kế cho phép; actual KEK ref, IAM. |
-| **RSA/ECDSA/Ed25519 private signing key** | `Sign` bằng private key mới. | `Verify` bằng public key/certificate lịch sử. | Publish-before-use, verifier cache, issuer, `kid`/algorithm allowlist. |
-| **HMAC secret** | Sender tạo MAC bằng secret mới. | Receiver verify secret cũ trong overlap có hạn. | Anti-replay, MAC format, cửa sổ dual-verify, không chấp nhận key cũ vô hạn. |
-| **RSA-OAEP/KEM recipient key** | Encrypt/encapsulate cho public key mới. | Decrypt/decapsulate ciphertext cũ khi policy cho phép. | Recipient public-key trust, key reference, KDF/AEAD context. |
-| **Root/CA key** | Ký chứng chỉ/manifest mới theo ceremony. | Trust chain và xác minh lịch sử. | Dual control, HSM ceremony, trust-anchor rollout, certificate status. |
+| **AES-GCM DEK** | `Encrypt` under new DEK, fresh nonce domain. | `Decrypt` old ciphertexts per retention. | GCM tags/AAD, exact key IDs, zero nonce reuse, non-reset usage counters. |
+| **KEK / KMS wrapping key** | `Wrap/GenerateDataKey` under new KEK. | `Unwrap/Decrypt` old wrapped DEKs. | Rewrap leaves payload invariant if designed; exact KEK refs, IAM. |
+| **RSA/ECDSA/Ed25519 private signing key** | `Sign` with new private key. | `Verify` with historical public key/certificate. | Publish-before-use, verifier caches, issuer, `kid`/algorithm allowlists. |
+| **HMAC secret** | Sender MACs with new secret. | Receiver verifies old secret across bounded overlap. | Anti-replay, MAC framing, dual-verify window, non-infinite old acceptance. |
+| **RSA-OAEP/KEM recipient key** | Encrypt/encapsulate to new public key. | Decrypt/decapsulate old ciphertexts per policy. | Recipient public-key trust, key references, KDF/AEAD context. |
+| **Root/CA key** | Issue certificates/manifests per ceremony. | Trust chains and historical checks. | Dual control, HSM ceremonies, trust-anchor rollouts, cert status. |
 
-**KMS automatic rotation** có thể thay **cryptographic backing material** dưới một logical key ID mà các ciphertext lịch sử vẫn được provider giải mã. **Ứng dụng tự đổi key ID/alias** là hành vi khác: nếu ciphertext không lưu key version thực hoặc provider không quản lý lịch sử tương ứng, reader có thể không tìm ra khóa cũ. Test plan phải xác định **đúng semantics của provider và loại key**, không giả định mọi `RotateKey`, `ReEncrypt`, `DisableKey` hoặc `DeleteKey` giống nhau.
+**KMS automatic rotation** can rotate **backing cryptographic material** beneath a single logical key ID while decoding historical blobs transparently. **Application-level key ID/alias swaps** behave differently: if ciphertexts omit exact key versions or providers lack automatic history tracking, readers may lose historical decryption paths. Test plans must match **exact provider and key semantics** rather than assuming uniform `RotateKey`, `ReEncrypt`, `DisableKey`, and `DeleteKey` behavior.
 
-## 4. Mô hình hệ thống thử nghiệm tham chiếu
+## 4. Reference Test Architecture
 
-Xét dịch vụ Java lưu hóa đơn theo **envelope encryption**:
+Consider an invoicing service using **envelope encryption**:
 
-- **Writer** có quyền tạo hóa đơn, sử dụng **AES-GCM DEK** cho payload.
-- **KEK** được quản lý bởi **KMS/HSM**; encrypted/wrapped DEK lưu cùng ciphertext.
-- **Reader** phải xác thực tenant/object, unwrap đúng DEK và kiểm tra tag/AAD.
-- **Key registry** lưu actual key IDs, version, state, owner, protection cryptoperiod, policy và dependencies.
-- **Rotation controller** chuẩn bị key mới, cutover và xác minh old-key quiescence.
-- **Audit/monitoring** thu thập kết quả nhưng không chứa raw secret.
-- **Backup/DR** giữ ciphertext và khả năng xử lý historical keys theo retention.
+- **Writer** creates invoices using **AES-GCM DEKs** for payloads.
+- **KEKs** live inside **KMS/HSM**; wrapped DEKs persist alongside ciphertexts.
+- **Reader** authorizes tenant/object, unwraps the right DEK, and verifies tags/AAD.
+- **Key registry** tracks real key IDs, versions, states, owners, protection cryptoperiods, policies, and dependencies.
+- **Rotation controller** provisions new keys, orchestrates cutover, and confirms old-key quiescence.
+- **Audit/monitoring** captures events containing zero raw secrets.
+- **Backup/DR** preserves ciphertexts and historical key access across retention.
 
 ```mermaid
 flowchart LR
-    C["Caller"] --> W["Writer/Reader có authz"]
+    C["Caller"] --> W["Authorized Writer/Reader"]
     W --> G["Key policy & usage gate"]
     G --> R["Trusted key registry / revision"]
     W --> K["KMS/HSM old/new keys"]
@@ -103,56 +103,56 @@ flowchart LR
     R --> B
 ```
 
-**Kết quả “đạt”** phải chứng minh mọi thành phần liên quan thống nhất **old/new actual key ID**, phân quyền và metadata. Một alias thay đổi không chứng minh workload đã chuyển traffic.
+**"Pass" means every participating component aligns on exact old/new key IDs, permissions, and metadata.** An alias switch alone never proves workloads cut over.
 
-### 4.1. Giả thiết về vùng tin cậy
+### 4.1. Trust Boundary Assumptions
 
-Đặt threat model ít nhất cho:
+Cover threat scenarios where:
 
-- Attacker có quyền đọc/sửa object store nhưng không có quyền KMS.
-- Attacker có thể gửi metadata/envelope sai cho API.
-- Một workload bị chiếm có quyền KMS trong scope hẹp.
-- Một region bị cô lập khỏi key registry hoặc KMS.
-- Một operator có thể cấu hình sai IAM/grant hoặc nhập sai key ID.
-- Một snapshot chứa key state/nonce ledger cũ.
+- Attackers read/write object storage without KMS permissions.
+- Attackers inject forged envelope metadata into API requests.
+- A compromised workload holds narrow KMS privileges.
+- A region becomes partitioned from key registries or KMS.
+- Operators misconfigure IAM grants or mistype key IDs.
+- Snapshots roll back stale key states or nonce ledgers.
 
-**Không dùng test environment có quyền export/raw KEK rộng hơn production rồi suy ra production cũng an toàn.** Tương tự, staging nhiều khi ít traffic; cần các kiểm thử concurrency/load riêng để phát hiện lỗi chỉ xuất hiện ở scale lớn.
+**Never grant staging broader raw-KEK export privileges than production and conclude production is safe.** Likewise, low staging traffic masks concurrency failures; run dedicated concurrency and load tests.
 
-## 5. Chuẩn bị môi trường và bằng chứng trước khi chạy
+## 5. Preparing Environments and Evidence Before Testing
 
-### 5.1. Test environment nên giống production ở điểm nào?
+### 5.1. How Must Staging Mirror Production?
 
-Không cần sao chép toàn bộ dữ liệu thật, nhưng phải **tương đương về các cơ chế bảo mật ảnh hưởng tới rotation**:
+You need not copy production customer data, yet staging must mirror **all security mechanisms affecting rotation**:
 
-| Thuộc tính | Yêu cầu cho staging/preprod |
+| Dimension | Staging / pre-prod requirement |
 | --- | --- |
-| **KMS/HSM capability** | Cùng loại key, algorithm, API, key-state semantics quan trọng, hoặc có hồ sơ khác biệt. |
-| **Key policy/IAM** | Cùng mô hình principals, grants, denies, tenant/resource scope; test cả quyền trực tiếp lẫn gateway. |
-| **Envelope format** | Cùng schema, canonical AAD, key version refs, nonce/tag format, serialization. |
-| **Writer/reader logic** | Cùng đường mã hóa/giải mã thực tế; không chỉ mock controller. |
-| **Versioning/caches** | Cùng cơ chế cache TTL, rollout, signer/JWKS refresh, service discovery. |
-| **Replication** | Đủ số region/zone hoặc mô phỏng partition/reconciliation đúng. |
-| **Audit** | Có correlation IDs, key IDs, policy revisions, provider result, deny events. |
-| **DR** | Có backup snapshot và thử restore tách biệt; không phụ thuộc primary online. |
+| **KMS/HSM capabilities** | Same key types, ciphers, APIs, critical key-state semantics, or explicit delta profile. |
+| **Key policies/IAM** | Same principal models, grants, denials, tenant/resource scopes; test both direct and gateway paths. |
+| **Envelope format** | Same schema, canonical AAD, key version refs, nonce/tag layouts, serialization. |
+| **Writer/reader code** | Real encrypt/decrypt paths; never test controllers against mocks alone. |
+| **Versioning/caches** | Same cache TTLs, rollout mechanics, signer/JWKS refreshes, service discovery. |
+| **Replication** | Realistic multi-zone/region layout or accurate partition/lag simulation. |
+| **Auditing** | Captures correlation IDs, key IDs, policy revisions, provider results, deny events. |
+| **DR** | Separate backup snapshots and isolated restores independent of live primary. |
 
-Không được kết luận **HSM hardware behavior** hoặc IAM semantics dựa hoàn toàn trên một mock. Ngược lại, không cần gọi KMS thật cho mọi test unit: chia đúng **test pyramid** để vừa nhanh vừa có kiểm chứng tích hợp.
+Never extrapolate **HSM hardware behavior** or real IAM constraints from mocks alone. Conversely, organize a sensible **test pyramid** so unit tests run fast while integration/DR suites test real boundaries.
 
-### 5.2. Test fixtures không được chứa secret production
+### 5.2. Test Fixtures Must Contain Zero Production Secrets
 
-Tạo riêng:
+Generate dedicated artifacts:
 
-- DEK/KEK **test-only** sinh bằng CSPRNG hoặc KMS test tenant.
-- Dữ liệu giả nhưng có cấu trúc/độ dài tương ứng (UTF-8, binary, file lớn, nhiều tenant).
-- Ciphertext và wrapped DEK có **actual key refs** và **AAD** đáng tin.
-- Chữ ký test (JWT hoặc manifest) được tạo bởi private key thử nghiệm.
-- Backup snapshot có metadata rõ, không lẫn thật/giả.
-- Test identities với roles hạn chế và các cases **deny**.
+- **Test-only DEKs/KEKs** created via CSPRNG or test KMS tenants.
+- Synthetic payloads matching structural variety (UTF-8, binary, large files, multiple tenants).
+- Ciphertexts and wrapped DEKs carrying **real test key refs** and **AAD**.
+- Test signatures (JWTs/manifests) generated by test private keys.
+- Clean backup snapshots with isolated metadata, never mixing prod and staging.
+- Test identities exercising scoped roles and **deny** paths.
 
-**Không copy private key, KEK, HMAC secret hoặc dữ liệu khách hàng thật vào fixtures để “giống production”**. Nếu bắt buộc dùng dữ liệu nhạy cảm vì mục đích kiểm định được phê duyệt, phải có cách bảo vệ/phê duyệt riêng; mục tiêu bài này là test bằng material và dữ liệu phi sản xuất.
+**Never copy private keys, KEKs, HMAC secrets, or real customer records into test fixtures "for realism."** Approved special validations follow separate governance; this lesson assumes strictly non-production keys and synthetic data.
 
-### 5.3. Những định danh cần đóng băng trong test run
+### 5.3. Identifiers to Pin per Test Run
 
-Một run cần ghi:
+Record:
 
 ```text
 testRunId
@@ -167,65 +167,65 @@ KMS provider + region + key-state semantics
 writer/reader build versions
 registry revision / rollout epoch
 backup snapshot ID
-expected trust/JWKS version (nếu có)
+expected trust/JWKS version (if applicable)
 ```
 
-Các IDs là **metadata quản trị**, không phải quyền. Test phải đối chiếu với **nguồn thật đáng tin**, không chỉ tin JSON envelope gửi lên.
+These IDs serve **governance traceability**, not trust decisions. Assertions must verify against **trusted sources of truth**, not unverified request envelopes.
 
-## 6. Chia tầng kiểm thử để định vị lỗi
+## 6. Layering Tests to Isolate Faults
 
-### 6.1. Unit tests
+### 6.1. Unit Tests
 
-Kiểm tra logic thuần:
+Verify pure decision logic:
 
-- Trigger rotation theo time/count/bytes/nonce và **điều kiện đến sớm nhất**.
-- Soft threshold, hard stop, off-by-one.
-- Phân quyền new protection so với historical-use.
-- Key reference và policy version validation.
-- Trạng thái controller hợp lệ, idempotency và retry.
-- Chặn downgrade/invalid schema khi deserialize metadata.
+- Rotation triggers on time/count/bytes/nonce and **earliest-trigger-wins**.
+- Soft thresholds, hard stops, off-by-one boundaries.
+- Permission checks separating new protection from historical reads.
+- Key reference and policy revision validation.
+- Controller state transitions, idempotency, retries.
+- Rejecting downgrades or invalid schemas during deserialization.
 
-Unit test nhanh và chính xác nhưng **không chứng minh** provider IAM hay HSM thật hoạt động đúng.
+Unit tests execute fast yet **cannot prove** real provider IAM or HSM hardware behavior.
 
-### 6.2. Cryptographic contract tests
+### 6.2. Cryptographic Contract Tests
 
-Kiểm chứng:
+Validate:
 
-- Round-trip AES-GCM với nonce, tag và AAD đúng.
-- Wrong key, tampered ciphertext, wrong AAD/tag đều fail closed.
-- Wrapped DEK dưới KEK cũ/mới và đúng key ID.
-- Rewrap không đổi data ciphertext/tag nếu schema cho phép.
-- Data re-encryption bằng DEK mới tạo ciphertext/nonce/key ID tương ứng.
-- Chữ ký và MAC bị sửa/đúng algorithm/đúng context.
+- AES-GCM round-trips with exact nonces, tags, and AAD.
+- Wrong keys, tampered ciphertexts, and mismatched AAD/tags fail closed.
+- Wrapped DEKs under old/new KEKs matching exact key IDs.
+- Rewraps leaving payload ciphertexts/tags intact when allowed by schema.
+- Data re-encryption under new DEKs producing updated ciphertexts/nonces/key IDs.
+- Tampered signatures/MACs, algorithm allowlists, and context validation.
 
-**Không tự tạo primitive hoặc bỏ kiểm tra tag để phục vụ test.** Dùng thư viện/provider đã được chọn; có thể dùng test harness độc lập để xác nhận contract.
+**Never roll custom crypto primitives or disable tag verification for tests.** Use chosen vetted libraries/providers and independent verification harnesses.
 
-### 6.3. Integration tests
+### 6.3. Integration Tests
 
-Chạy với KMS/HSM hoặc môi trường tương đương:
+Exercise real KMS/HSM endpoints or staging tenants:
 
-- Create, activate, wrap, unwrap, sign, verify, re-encrypt theo API thực tế.
-- IAM/grants/key policy từ chối đúng operations.
-- Deactivated/disabled behavior và recovery semantics.
-- Tham chiếu actual key ID, alias, encrypted-DEK format, context.
-- Lỗi quota, throttle, timeout, key not found, permission denied.
+- Real API creation, activation, wrapping, unwrapping, signing, verification, and re-encryption.
+- IAM policies/grants denying forbidden calls cleanly.
+- Disabled/deactivated behavior and recovery semantics.
+- Exact key IDs, aliases, encrypted-DEK formats, and contexts.
+- Quota errors, throttling, timeouts, missing keys, and access denials.
 
-### 6.4. End-to-end/chaos/DR tests
+### 6.4. End-to-End / Chaos / DR Tests
 
-Kiểm tra toàn bộ:
+Verify whole-system behavior:
 
 - Writer v1 → reader v1/v2 → writer v2 → reader v2.
-- Cache không đồng bộ hoặc old writer còn sống.
-- Traffic canary, partial rollout, rollback policy, drain.
-- Multi-region replication lag, failover, split brain.
-- Backup restore không cần primary online.
-- Alert/audit và Go/No-Go gate.
+- Stale caches and lingering v1 writers.
+- Canaries, partial rollouts, routing rollbacks, and drains.
+- Multi-region replication lag, failovers, and split-brain checks.
+- Offline backup restores with primary unavailable.
+- Alerts, audit trails, and Go/No-Go gates.
 
-Các test này có thể chậm/tốn tài nguyên hơn, nhưng cần cho **bằng chứng vận hành**, không thể thay bằng một JUnit test mock.
+These suites take more time and compute yet provide indispensable **operational evidence** unmatched by mocked unit tests.
 
-## 7. Bản đồ trạng thái để viết test cases
+## 7. State Map for Authoring Test Cases
 
-Rotation không chỉ có “old” và “new”. Một state machine hữu ích:
+Rotation spans more than "old" and "new":
 
 ```mermaid
 stateDiagram-v2
@@ -246,54 +246,54 @@ stateDiagram-v2
     BLOCKED --> PREPARING: approved recovery/forward-fix
 ```
 
-**Trạng thái trên là workflow ở tầng ứng dụng**, không phải tên state mặc định của mọi KMS. Test plan phải so sánh state ở **controller**, **key registry**, **KMS/HSM** và **effective permissions**.
+**These represent application-plane workflow states**, not literal vendor KMS state names. Tests should verify state coherence across **controllers, key registries, KMS/HSMs, and effective privileges**.
 
-### 7.1. Invariant cần chứng minh ở mỗi giai đoạn
+### 7.1. Minimum Invariants per Phase
 
-| Giai đoạn | Invariant tối thiểu |
+| Phase | Minimum invariant |
 | --- | --- |
-| **BASELINE** | Old key hoạt động đúng mục đích, dữ liệu/chữ ký mẫu có thể xác minh. |
-| **PREPARING** | New key chỉ trong miền chuẩn bị, chưa được dùng ngoài policy; algorithm/provenance/grants đúng. |
-| **READY** | New key đủ điều kiện tạo bảo vệ; old key/dữ liệu lịch sử chưa bị mất. |
-| **CANARY** | Một phần nhỏ writes dùng new key; cả readers hiện hành giải mã/xác minh đúng. |
-| **CUTOVER** | Tất cả new operations trỏ đúng key version mới tại enforcement point. |
-| **DRAINING** | In-flight reservations xử lý theo policy; không phát sinh new use old key bị cấm. |
-| **HISTORICAL** | Old key không tạo bảo vệ mới; historical decrypt/verify/unwrap vẫn theo quyền. |
-| **RETAINED** | Backup, offline consumers, legal hold và dependencies đã được kiểm kê. |
-| **DESTRUCTION_REVIEW** | Có thể chứng minh không còn phụ thuộc cần old key, được phê duyệt và có evidence. |
+| **BASELINE** | Old key works within scope; sample payloads/signatures validate. |
+| **PREPARING** | New key stays confined to staging/prep without unauthorized usage; algorithm/provenance/grants verified. |
+| **READY** | New key eligible for protection; old keys and legacy data intact. |
+| **CANARY** | Bounded writes use new key; supported readers unlock/verify both old and new. |
+| **CUTOVER** | All new operations target the new key version at enforcement boundaries. |
+| **DRAINING** | In-flight reservations complete per policy without breaching hard limits; banned old writes stay blocked. |
+| **HISTORICAL** | Old keys block new protection; historical decrypt/verify/unwrap obeys permissions. |
+| **RETAINED** | Backups, offline consumers, legal holds, and dependencies are inventoried. |
+| **DESTRUCTION_REVIEW** | Zero active dependencies proven, approvals secured, evidence complete. |
 
-**Quan trọng:** không được chạy test phá hủy khóa thật chỉ để đo completeness của test plan. Dùng **keys test-only** và kiểm tra riêng các điều kiện pre-destruction ở môi trường production.
+**Critical rule:** never run destructive deletion tests on live production keys merely to check off test coverage. Use **test-only keys** and non-destructive precheck audits in production.
 
-## 8. Ma trận smoke tests: trước, trong và sau rotation
+## 8. Smoke Test Matrix: Before, During, and After Rotation
 
-| ID | Giai đoạn | Test | Kết quả kỳ vọng |
+| ID | Phase | Test | Expected result |
 | --- | --- | --- | --- |
-| R01 | Baseline | Encrypt bằng old DEK, decrypt đúng AAD. | PASS; xác minh tag. |
-| R02 | Baseline | Wrap/unwrap DEK bằng old KEK. | PASS; metadata/key ref đúng. |
-| R03 | Prepare | Tạo new KEK với đúng algorithm/purpose. | Key ở trạng thái chưa phục vụ ngoài ý muốn. |
-| R04 | Prepare | Principal không có `Decrypt` thử unwrap. | DENY; audit đầy đủ. |
-| R05 | Prepare | Caller tenant A thử dùng key tenant B. | DENY; không dựa trên key ID client tự khai. |
-| R06 | Ready | New writer tạo ciphertext dùng new key. | PASS; actual key ID mới được ghi. |
-| R07 | Canary | Reader mới đọc ciphertext old/new. | PASS cả hai, đúng AAD và data version. |
-| R08 | Canary | Reader cũ đọc record dùng new key. | PASS nếu compatibility plan yêu cầu; nếu chưa, **không phát traffic mới**. |
-| R09 | Cutover | Thay active pointer theo registry revision. | Chỉ một version được activate cho writer scope. |
-| R10 | Cutover | Old writer stale cache cố new `Encrypt/Wrap`. | DENY hoặc bị fence tại policy boundary. |
-| R11 | Drain | In-flight operation trước cutoff. | Xử lý theo policy đã xác định, không vượt hard bound. |
-| R12 | Historical | Decrypt/unwrap old ciphertext sau cutoff. | PASS theo quyền/retention. |
-| R13 | Historical | New `Encrypt/Sign/Wrap` với old key. | DENY theo policy. |
-| R14 | Historical | Revoked/compromised old key. | Tuân thủ incident policy, không mặc định cho historical use. |
-| R15 | Recovery | KMS mới outage, app cố fallback old forbidden key. | FAIL CLOSED; không ghi plaintext. |
-| R16 | Backup | Restore snapshot có old wrapped DEK. | PASS nếu key dependency còn hợp lệ. |
-| R17 | Audit | Đối chiếu new/old key operation counts. | Không còn new old-key use sau cutoff. |
-| R18 | Gate | Kiểm tra evidence và approvals. | GO chỉ khi tất cả safety criteria PASS. |
+| R01 | Baseline | Encrypt under old DEK, decrypt with matching AAD. | PASS; tag verifies. |
+| R02 | Baseline | Wrap/unwrap DEK with old KEK. | PASS; metadata/key ref exact. |
+| R03 | Prepare | Mint new KEK with matching algorithm/purpose. | Key staged without unintended usage. |
+| R04 | Prepare | Principal without `Decrypt` calls unwrap. | DENY; audited cleanly. |
+| R05 | Prepare | Tenant A caller requests Tenant B's key. | DENY; client-supplied key IDs ignored. |
+| R06 | Ready | New writer emits ciphertext under new key. | PASS; new actual key ID recorded. |
+| R07 | Canary | New reader loads old and new ciphertexts. | PASS on both, exact AAD and versions. |
+| R08 | Canary | Old reader reads new-key record. | PASS if compatibility planned; otherwise **hold new write rollout**. |
+| R09 | Cutover | Advance active pointer via registry revision. | At most one version active per writer scope. |
+| R10 | Cutover | Stale-cache old writer tries new `Encrypt/Wrap`. | DENY or fenced at policy boundary. |
+| R11 | Drain | Pre-cutoff in-flight operation finishes. | Completes per policy without exceeding hard bound. |
+| R12 | Historical | Decrypt/unwrap old ciphertext post-cutoff. | PASS within permissions/retention. |
+| R13 | Historical | Attempt new `Encrypt/Sign/Wrap` under old key. | DENY per policy. |
+| R14 | Historical | Revoked/compromised old key access. | Follows incident policy; never auto-allowed. |
+| R15 | Recovery | New KMS outages; app attempts forbidden old key fallback. | FAIL CLOSED; zero plaintext writes. |
+| R16 | Backup | Restore snapshot carrying old wrapped DEKs. | PASS while key dependency stays valid. |
+| R17 | Audit | Reconcile new vs. old key operation counts. | Zero unauthorized new old-key uses post-cutoff. |
+| R18 | Gate | Inspect evidence bundle and approvals. | GO only if every safety criterion passes. |
 
-Các test **DENY** cũng là kết quả thành công nếu thao tác bị cấm thực sự bị chặn. Trong báo cáo nên phân biệt **“expected denial observed”** với “test failure”.
+**`DENY` tests count as successes** when forbidden paths genuinely block. Reports should distinguish **"expected denial observed"** from test failures.
 
-## 9. Kiểm thử DEK rotation: ciphertext và nonce
+## 9. Testing DEK Rotation: Ciphertexts and Nonces
 
-### 9.1. Trước rotation
+### 9.1. Pre-Rotation
 
-Tạo các fixtures:
+Build fixtures:
 
 ```text
 record-old-1:
@@ -301,33 +301,33 @@ record-old-1:
   object = invoice-101
   DEK = dek-v1
   dataAlgorithm = AES-GCM
-  nonce = được cấp hợp lệ
+  nonce = validly allocated
   ciphertext + tag = fixture
 
 record-old-2:
   tenant = tenant-b
   object = invoice-202
-  DEK = dek-v1 hoặc DEK khác theo key scope
-  context riêng
+  DEK = dek-v1 or scoped DEK per architecture
+  isolated context
 ```
 
-Không nên lấy **raw key** đưa vào fixture file; giữ key test trong keystore/KMS test hoặc tạo ở runtime. Cần lưu record metadata đủ để reader chọn đúng version theo policy.
+Avoid committing **raw key bytes** into fixture files; keep test keys in test keystores/KMS tenants or generate ephemerally at runtime. Record enough metadata for policy-driven version selection.
 
-### 9.2. Sau rotation
+### 9.2. Post-Rotation
 
-Sinh **DEK mới** từ CSPRNG/KMS có capability phù hợp; kiểm tra:
+Mint the **new DEK** via approved CSPRNG/KMS and verify:
 
-- Mọi **new Encrypt** dùng actual DEK ID/version mới.
-- Nonce dưới DEK mới tuân thủ policy; **old DEK không được reset counter để dùng lại**.
-- Data nonce/tag/AAD có schema phù hợp.
-- Historical records dùng old DEK vẫn decrypt đúng khi có quyền.
-- Wrong-key decrypt phải fail authentication, không fallback thử key tùy ý.
-- Record bị sửa tenant/object/version phải bị chặn bởi AAD/trusted registry.
-- Không log raw DEK hoặc plaintext trong test output.
+- Every **new Encrypt** uses the actual new DEK ID/version.
+- Nonces under the new DEK obey policy; **old DEK counters never reset for reuse**.
+- Data nonces, tags, and AAD match schema.
+- Authorized reads still decrypt old-DEK records cleanly.
+- Wrong-key decryptions fail authentication without brute-forcing alternative keys.
+- Tampered tenant/object/version fields are rejected by AAD and trusted registries.
+- Test logs emit zero raw DEKs or plaintexts.
 
-### 9.3. Trường hợp chỉ đổi KEK
+### 9.3. Rotating Only the KEK
 
-Nếu rotate **KEK** chứ không rotate DEK:
+When rotating **KEK** without changing DEKs:
 
 ```text
 BEFORE:
@@ -335,19 +335,19 @@ BEFORE:
   wrappedDEK-old = Wrap(KEK-v1, DEK-1)
 
 AFTER REWRAP:
-  dataCiphertext = GIỮ NGUYÊN (nếu schema cho phép)
+  dataCiphertext = UNCHANGED (when schema allows)
   wrappedDEK-new = Wrap(KEK-v2, DEK-1)
 ```
 
-Test phải xác minh **payload ciphertext/nonce/tag không thay đổi** nếu mục tiêu chỉ là rewrap, đồng thời new wrapped DEK mở được dưới KEK-v2 và old wrapped DEK không bị thay đổi trái phép.
+Verify **payload ciphertext/nonce/tag stay bit-identical** when rewrap-only applies, while the new wrapped DEK opens under KEK-v2 and the old wrapped DEK cannot silently bypass checks.
 
-**Rewrap không đặt lại usage budget của DEK** và không sửa được rủi ro khi DEK đã bị lộ hoặc dùng trùng nonce. Nếu DEK không còn đạt an toàn, cần **re-encrypt payload bằng DEK mới**; đây là test case khác.
+**Rewrap never resets a DEK's usage budget** and never fixes an exposed or nonce-reused DEK. Unhealthy DEKs demand a **full payload re-encryption** test suite.
 
-## 10. Kiểm thử KEK rotation và envelope encryption
+## 10. Testing KEK Rotation and Envelope Encryption
 
-### 10.1. Các lớp cần kiểm tra
+### 10.1. Layers to Verify
 
-Một envelope có hai miền xác thực:
+Envelopes authenticate two distinct domains:
 
 ```text
 Payload layer:
@@ -360,89 +360,89 @@ DEK protection layer:
                       actualKekRef, wrapRevision)
 ```
 
-Các trường trong ví dụ là **mẫu thiết kế**, không phải schema KMS chuẩn.
+Field names illustrate **design structure**, not a single standard KMS schema.
 
-Khi rewrap, **actualKekRef/wrapRevision đổi**, nhưng nếu data AAD không chứa các trường thay đổi do KEK rotation, payload tag có thể giữ nguyên. Test phải kiểm tra **cả integrity của wrapped DEK và integrity của payload**.
+Rewrapping updates **`actualKekRef`/`wrapRevision`**, leaving payload tags intact whenever data AAD avoids mutable KEK fields. Tests must validate **integrity across both wrapped DEKs and payload ciphertexts**.
 
-### 10.2. Test matrix dành riêng cho rewrap
+### 10.2. Rewrap Test Matrix
 
-| ID | Điều kiện | Kỳ vọng |
+| ID | Condition | Expectation |
 | --- | --- | --- |
-| E01 | `Unwrap` DEK cũ bằng old KEK với context đúng. | Thành công theo quyền. |
-| E02 | `Wrap` cùng DEK bằng new KEK với wrap context mới. | Wrapped key mới hợp lệ. |
-| E03 | Payload bytes/nonce/tag trước và sau rewrap. | **Bằng nhau** nếu data encryption không đổi. |
-| E04 | Reader dùng new KEK unwrap DEK đã rewrap. | Thành công, payload tag PASS. |
-| E05 | Reader dùng wrong KEK hoặc wrong encryption context. | Từ chối; không chạy fallback không được duyệt. |
-| E06 | Sửa `wrappedDEK`, `actualKekRef` hoặc tenant ID. | Integrity/policy check FAIL. |
-| E07 | Data ciphertext bị sửa trước rewrap. | Rewrap có thể thành công, nhưng **end-to-end decrypt phải phát hiện sai tag**. |
-| E08 | Rewrap thành công một phần, registry chưa update. | Không publish record thiếu consistency; có reconciliation. |
-| E09 | Backup vẫn chứa wrapped DEK dưới old KEK. | Có thể restore theo policy, hoặc backlog migration được ghi nhận. |
-| E10 | Old KEK đã hết new wrap period. | Không cho new wraps, historical unwrap theo provider semantics. |
+| E01 | `Unwrap` old DEK under old KEK with matching context. | Succeeds when authorized. |
+| E02 | `Wrap` identical DEK under new KEK with updated wrap context. | Produces valid new wrapped blob. |
+| E03 | Payload bytes/nonce/tag before vs. after rewrap. | **Bit-identical** if data layer stayed untouched. |
+| E04 | Reader unwraps rewrapped DEK with new KEK. | Succeeds; payload tag verifies. |
+| E05 | Reader tries wrong KEK or wrong encryption context. | Denied; zero unapproved fallback. |
+| E06 | Tamper with `wrappedDEK`, `actualKekRef`, or tenant ID. | Integrity/policy check FAILS. |
+| E07 | Data ciphertext corrupted before rewrap. | Rewrap may finish, yet **end-to-end decrypt catches bad tag**. |
+| E08 | Rewrap succeeds partially; registry fails commit. | Never exposes inconsistent envelope; reconciles cleanly. |
+| E09 | Backups still hold old-KEK wrapped DEKs. | Restores cleanly per policy, or tracked in migration backlog. |
+| E10 | Old KEK past new-wrap expiration. | Blocks new wraps; permits historical unwraps per vendor semantics. |
 
-### 10.3. Không nhầm KMS-managed automatic rotation với manual rewrap
+### 10.3. Never Confuse KMS Automatic Rotation with Manual Rewrap
 
-Một provider có thể quản lý **key-material versions** bên trong một logical key; ciphertext lịch sử được giải mã bởi cùng logical reference. Một provider khác hoặc kiểu key khác có thể yêu cầu **migrate encrypted DEK**. Trước khi viết assertion, cần xác minh:
+Some providers rotate **key-material versions** internally beneath one logical key so historical blobs continue unlocking via the same logical reference. Others or other key modes require **explicit DEK rewrapping**. Before writing assertions, confirm:
 
-- API nào thật sự rotate vật liệu khóa?
-- Ciphertext blob có chứa version metadata hay cần gửi key ID?
-- Alias/ARN/key resource có đổi không?
-- IAM/key policy và key state nào được áp dụng cho old material?
-- Có hỗ trợ `ReEncrypt` giữa đúng các keys/regions/accounts không?
-- Encryption context/AAD có được giữ/buộc giống nhau không?
-- Provider có cache và eventual consistency trong rollout không?
+- Which API actually rotates underlying material?
+- Does the ciphertext blob embed version metadata, or must you pass explicit key IDs?
+- Do aliases, ARNs, or key resource IDs change?
+- Which IAM policies and key states govern older material generations?
+- Does `ReEncrypt` work across your exact keys, regions, and accounts?
+- Must encryption context/AAD remain identical or transform?
+- Are provider updates eventually consistent across caches?
 
-Không gán cứng cách hành xử của một nhà cung cấp cho tất cả KMS/HSM.
+Never hardcode one cloud vendor's assumptions across every KMS/HSM.
 
-## 11. Kiểm thử cryptoperiod, key state và authorization
+## 11. Testing Cryptoperiods, Key States, and Authorization
 
-### 11.1. New protection khác historical processing
+### 11.1. New Protection vs. Historical Processing
 
-Một chính sách điển hình:
+Typical policy distinction:
 
 | Key lifecycle state | New `Encrypt/Wrap/Sign` | Historical `Decrypt/Unwrap/Verify` |
 | --- | --- | --- |
-| **PRE-ACTIVE** | Deny ngoài preparation workflow. | Tùy migration có phê duyệt. |
-| **ACTIVE** | Allow nếu IAM, purpose, limits PASS. | Allow theo quyền. |
-| **DEACTIVATED logic** | **Deny** new protection. | Có thể allow theo retention, threat model. |
-| **COMPROMISED** | **Deny**; incident workflow. | Không mặc định; cần đánh giá lại trust và quyền. |
-| **DESTROYED** | Không thể dùng material đã hủy. | Không thể decrypt/unwrap bằng material đã hủy; public verify data có thể tồn tại riêng. |
+| **PRE-ACTIVE** | Deny outside preparation tests. | Depends on approved migrations. |
+| **ACTIVE** | Allow if IAM, purpose, and limits pass. | Allow per permissions. |
+| **Logical DEACTIVATED** | **Deny** new protection. | May allow per retention and threat model. |
+| **COMPROMISED** | **Deny**; incident response. | Never auto-allowed; re-evaluate trust and scopes. |
+| **DESTROYED** | Material gone, unusable. | Decrypt/unwrap impossible; public verify records may remain separately. |
 
-**Đây là logic nghiệp vụ**, không phải bảng API mặc định. `DisableKey` của KMS có thể chặn cả decrypt lẫn encrypt. Khi test, phải **gọi đúng API thực tế** và ghi nhận sự khác biệt.
+**These reflect business policy**, not universal KMS states. Vendor `DisableKey` often cuts off both decryption and encryption. Test against **actual target APIs** and document behavior deltas.
 
-### 11.2. Negative tests về IAM
+### 11.2. Negative IAM Tests
 
-Kiểm chứng các đường gọi sau bị từ chối:
+Confirm rejection across all forbidden calls:
 
-1. Reader có `Decrypt` đúng object nhưng tự chọn key của tenant khác.
-2. Writer được `Encrypt` nhưng cố `DisableKey` hoặc sửa key policy.
-3. Migration role chỉ có `ReEncrypt/Wrap` đúng scope nhưng cố `ExportKey`.
-4. Old writer còn token/grant stale sau cutover.
-5. User có quyền truy cập object store nhưng không có quyền KMS unwrap.
-6. Service có KMS `Decrypt` nhưng không có **business authorization** trên object.
-7. Principal bị revoke nhưng DEK cache vẫn cho dùng vô thời hạn.
-8. Key admin có quyền quản trị nhưng không được đọc plaintext.
-9. Rotation controller cố thay key trong region/tenant ngoài allowlist.
-10. Public-only verifier cố gọi private signing operation.
+1. Reader holding object `Decrypt` picks another tenant's key.
+2. Writer holding `Encrypt` tries `DisableKey` or policy edits.
+3. Migration worker holding scoped `ReEncrypt/Wrap` tries `ExportKey`.
+4. Old writer reuses stale token/grant after cutover.
+5. User accesses object storage without KMS unwrap permission.
+6. Service holds KMS `Decrypt` without **business authorization** on that object.
+7. Revoked principal continues decrypting via infinite DEK caching.
+8. Key administrator tries reading business plaintext.
+9. Rotation controller tries swapping keys outside allowed regions/tenants.
+10. Public-only verifier tries calling private signing operations.
 
-**Test IAM không chỉ kiểm tra registry policy JSON.** Phải thực thi thử API bằng principal thật của test environment, đồng thời kiểm tra có **đường direct KMS/HSM bypass** crypto gateway hay không.
+**IAM testing goes beyond reading policy JSON.** Execute real test calls with actual test principals and test whether **direct KMS/HSM bypasses** around crypto gateways are blocked.
 
-### 11.3. SoD và phê duyệt
+### 11.3. SoD and Approval Controls
 
-Nếu yêu cầu **separation of duties** hoặc **dual control**:
+Where **separation of duties** or **dual control** applies:
 
-- Người tạo key không tự phê duyệt destruction.
-- Approver Security và Compliance phải có identities độc lập theo policy.
-- Controller không tự tạo approval token cho chính request của mình.
-- Emergency break-glass có TTL, audit, alert, scope hẹp và hậu kiểm.
-- Key destruction/deactivation phải bị ngăn khi dependencies chưa xử lý.
+- Key creators cannot self-approve key destruction.
+- Security and Compliance approvers hold distinct identities per policy.
+- Automation controllers cannot mint self-approvals.
+- Emergency break-glass tokens enforce tight TTLs, auditing, alerts, narrow scopes, and post-review.
+- Key deactivation/destruction blocks whenever dependencies remain active.
 
-**Hai role names khác nhau do cùng một operator tự khai không chứng minh dual control.** Test cần dựa trên identity/approval service tin cậy.
+**Two role names claimed by one human operator do not satisfy dual control.** Verify independent identities via trusted identity/approval services.
 
-## 12. Kiểm thử rotation cho chữ ký số, JWT và public trust
+## 12. Testing Rotation for Digital Signatures, JWTs, and Public Trust
 
-Rotation signing key dễ lỗi vì **người ký** và **người xác minh** có thể ở nhiều service/region/cache khác nhau.
+Signing rotations break often because **signers** and **verifiers** span distributed services, regions, and caches.
 
-### 12.1. Quy trình publish-before-use
+### 12.1. Publish-Before-Use Sequence
 
 ```mermaid
 sequenceDiagram
@@ -463,128 +463,128 @@ sequenceDiagram
     KeyOps->>Trust: Retain v1 verify while policy requires
 ```
 
-Kiểm thử:
+Test cases:
 
-- Verifier nhìn thấy **public key mới trước khi signer dùng private key mới**.
-- New token có `kid`/issuer/algorithm đúng; `kid` là chỉ báo chọn key, không tự tạo trust.
-- Old token còn hiệu lực được verify theo token TTL/trust policy.
-- Invalid issuer, wrong audience, expired token, unsupported algorithm đều bị từ chối.
-- Public key bị tráo từ untrusted URL/client-supplied header bị từ chối.
-- JWKS cache stale có hành vi rõ: trì hoãn cutover, chờ refresh hoặc fail closed theo kế hoạch.
-- Sau cutoff, private key cũ không tạo **new Sign**; public verification material có thể vẫn được giữ.
-- Nếu private key cũ **compromised**, chiến lược trust/revocation được kích hoạt, không mặc định tiếp tục verify mọi chữ ký lịch sử.
+- Verifiers obtain the **new public key before signers switch to the new private key**.
+- New tokens specify exact `kid`/issuer/algorithm; `kid` acts purely as a selector, never establishing trust by itself.
+- Still-valid older tokens verify cleanly per TTL and trust policy.
+- Invalid issuers, wrong audiences, expired tokens, and disallowed algorithms all fail.
+- Key injection via untrusted URLs or embedded JWK headers fails.
+- Stale JWKS caches obey planned guardrails: pause cutover, force refresh, or fail closed.
+- Post-cutoff, the old private key performs zero **new Sign calls** while public keys remain retained as needed.
+- If the old private key is **compromised**, revocation/trust updates fire immediately rather than blindly preserving legacy verification.
 
-### 12.2. Chứng chỉ và timestamp
+### 12.2. Certificates and Timestamps
 
-Với PKI/document signing, cần xét:
+For PKI/document signing, also test:
 
-- Certificate chain, key usage/extended key usage và issuer trust.
-- Certificate validity tại thời điểm sử dụng.
-- CRL/OCSP hoặc cơ chế kiểm tra trạng thái phù hợp với hệ thống.
-- Trusted timestamp/archival validation nếu yêu cầu xác minh tài liệu dài hạn.
-- Chính sách thay private signing key, certificate renewal và key destruction.
+- Certificate chains, key usage / extended key usage, and issuer anchors.
+- Certificate validity at signing time.
+- CRL/OCSP or equivalent status checking.
+- Trusted timestamps and archival validation where long-term verification applies.
+- Separation of private key rotation, certificate renewal, and key destruction.
 
-**Không đồng nhất “ký hợp lệ về mặt toán học” với “tài liệu được chấp nhận theo trust policy”**. Kiểm thử phải đo cả hai lớp.
+**Never equate "mathematically valid signature" with "accepted under current trust policy."** Test both layers.
 
-## 13. Kiểm thử HMAC rotation và shared secret overlap
+## 13. Testing HMAC Rotation and Shared-Secret Overlap
 
-HMAC không có public verification key. Sender và receiver đều có thể biết secret, nên phối hợp rotation cần chặt hơn.
+HMAC has no public verification key. Both sender and receiver hold secrets, demanding tighter coordination.
 
 ```text
-Trước:
+Before:
   Sender -> HMAC key-v1
   Receiver -> verify key-v1
 
-Giai đoạn overlap:
-  Sender -> new MAC với key-v2
-  Receiver -> verify key-v2; key-v1 chỉ theo window
+Overlap phase:
+  Sender -> new MAC with key-v2
+  Receiver -> verify key-v2; accept key-v1 only within window
 
-Sau cutoff:
+After cutoff:
   Sender -> key-v2
-  Receiver -> không còn chấp nhận key-v1 (trừ ngoại lệ được duyệt)
+  Receiver -> rejects key-v1 (absent approved exceptions)
 ```
 
-### 13.1. Test cases bắt buộc
+### 13.1. Mandatory Test Cases
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| MAC v2 đúng trong khi receiver đang overlap. | PASS. |
-| MAC v1 đúng nhưng vẫn trong overlap hợp lệ. | PASS nếu policy cho phép. |
-| MAC v1 đúng sau thời điểm trust cutoff. | DENY. |
-| MAC bị sửa 1 byte. | DENY. |
-| Cùng request ID/timestamp replay. | DENY theo replay tracking, dù MAC hợp lệ. |
-| Caller chọn key ID của partner khác. | DENY, không truy secret tenant khác. |
-| Receiver có hai keys nhưng thử tất cả keys không giới hạn. | Test phát hiện thiết kế dễ bị abuse/oracle. |
-| Secret đã compromise nhưng overlap chưa hết. | Emergency revocation test và alert. |
+| Valid MAC v2 while receiver sits in overlap. | PASS. |
+| Valid MAC v1 inside permitted overlap window. | PASS if policy permits. |
+| Valid MAC v1 past trust cutoff. | DENY. |
+| MAC altered by 1 bit/byte. | DENY. |
+| Replayed request ID/timestamp with valid MAC. | DENY via replay protection. |
+| Caller specifies another partner's key ID. | DENY without accessing sibling tenant secrets. |
+| Receiver holds two keys and tries all keys unboundedly. | Test flags oracle/abuse vulnerability. |
+| Secret compromised mid-overlap. | Emergency revocation test and alert. |
 
-**Rate-limit `MAC_VERIFY`**, giới hạn tag length và chuẩn hóa MAC input có ý nghĩa khác với cutover key. Một secret cũ còn trong cache có thể tiếp tục tạo MAC hợp lệ nếu receiver vẫn tin cậy; cần kiểm thử cache invalidation.
+**Rate-limiting `MAC_VERIFY`**, enforcing tag lengths, and canonicalizing inputs are distinct from key cutover. Stale cached old secrets can keep validating forged MACs—explicitly test cache invalidation.
 
-## 14. Kiểm thử concurrency, cache và thao tác đang chạy
+## 14. Testing Concurrency, Caching, and In-Flight Operations
 
-### 14.1. Race giữa active-key pointer và worker
+### 14.1. Race Between Active-Key Pointer and Workers
 
 ```text
-T0: Worker A đọc activeKey = v1.
-T1: Controller chuyển registry activeKey = v2.
-T2: Worker A vẫn encrypt dưới v1.
-T3: Audit chỉ kiểm tra alias current và không thấy lỗi.
+T0: Worker A reads activeKey = v1.
+T1: Controller advances registry activeKey = v2.
+T2: Worker A still encrypts under v1.
+T3: Audit only checks alias 'current' and sees zero errors.
 ```
 
-Test phải xác minh **actual key ID được sử dụng**. Hai cách quản trị:
+Tests must log and assert the **exact actual key ID executed**. Two governance modes apply:
 
-- **Graceful draining:** chỉ cho phép những reservations hợp lệ trước cutoff hoàn thành trong giới hạn đã duyệt.
-- **Strict fencing:** khi epoch/key state thay đổi, backend chặn thực thi bằng old key, kể cả một số reservation đã cấp.
+- **Graceful draining:** pre-cutoff reservations may finish within strict approved limits.
+- **Strict fencing:** advancing epochs/states immediately rejects old-key writes at the backend, even for pre-issued leases.
 
-Cần xác định **cutoff** theo sự kiện nào: registry commit, policy enforcement, gate epoch hay deadline. Nếu key compromise hoặc hard cryptographic limit, **không cho phép “grace period” vượt ràng buộc bắt buộc**.
+Pin down exactly which event marks **cutoff**: registry commit, enforcement rollout, epoch increment, or timestamp deadline. Under compromise or hard crypto limits, **never permit grace windows past mandatory constraints**.
 
-### 14.2. Những phép thử concurrency cụ thể
+### 14.2. Specific Concurrency Scenarios
 
-1. Nhiều threads/processes đồng thời xin reservation cuối của old key.
-2. Rotation controller và writer đồng thời cập nhật active key pointer.
-3. Hai controllers cùng nhận soft threshold → chỉ một rotation job có hiệu lực.
-4. Cùng request retry sau timeout → idempotency không double-spend nonce/budget.
-5. Worker bị kill giữa encrypt và publish ciphertext.
-6. Cache key ID/DEK còn sống sau policy revoke.
-7. Reader có cache version cũ nhưng nhận ciphertext dùng key mới.
-8. Server clock drift gần cryptoperiod cutoff.
-9. Key state thay đổi sau khi IAM check nhưng trước crypto execution (**TOCTOU**).
-10. Batch job giữ raw DEK quá lâu hoặc không hủy tham chiếu sau khi hoàn tất.
+1. Concurrent threads racing for the final reservation on the old key.
+2. Rotation controller and writers updating active pointers concurrently.
+3. Two controllers hitting soft thresholds simultaneously → only one rotation proceeds.
+4. Retrying identical requests after timeouts → idempotency avoids double-spending nonce/usage budgets.
+5. Worker killed mid-way between encrypting and committing ciphertext.
+6. Cached key IDs/DEKs surviving past policy revocation.
+7. Stale-cache reader receiving new-key ciphertexts.
+8. Clock skew across servers near cryptoperiod deadlines.
+9. Key state mutating between IAM check and crypto execution (**TOCTOU**).
+10. Batch jobs retaining raw DEKs too long or skipping cleanup after completion.
 
-**Không chỉ kiểm tra counter application logs**; cần có enforcement evidence từ provider/crypto service và durable ledger.
+**Do not trust app-counter logs alone**; verify enforcement at the provider/crypto boundary and durable ledgers.
 
-### 14.3. AES-GCM nonce uniqueness
+### 14.3. AES-GCM Nonce Uniqueness
 
-Rotation và failover không được gây:
+Rotations and failovers must never yield:
 
 ```text
 Writer A: DEK-v1, nonce 00000001
-Writer B: DEK-v1, nonce 00000001   <-- vi phạm uniqueness
+Writer B: DEK-v1, nonce 00000001   <-- uniqueness violation
 ```
 
-Test nonce allocator bằng:
+Test nonce allocators across:
 
-- State snapshot/restart/restore.
-- Multiple writers cùng material.
-- Partition và leader failover.
-- Byte/nonce range exhaustion.
-- Retry sau timeout.
-- Key alias đổi v1→v2 nhưng material chưa đổi.
-- DEK mới có identity mới và nonce domain riêng.
+- Snapshots, restarts, and restores.
+- Concurrent writers sharing material.
+- Partitions and leader failovers.
+- Byte/nonce budget exhaustion.
+- Post-timeout retries.
+- Alias moves v1→v2 before backing material switches.
+- New DEKs establishing independent key identities and nonce domains.
 
-**Không thực hiện test cố tình reuse nonce trên data production**. Dùng allocator mocks, test key/material và môi trường cách ly để chứng minh uniqueness invariant.
+**Never induce deliberate nonce reuse on production data.** Use mock allocators, test keys, and isolated sandboxes to prove uniqueness invariants.
 
-## 15. Kiểm thử count/volume-based rotation và cryptoperiod
+## 15. Testing Count/Volume-Based Rotation and Cryptoperiods
 
-Bài kiểm thử rotation phải bao gồm trường hợp **mốc đến sớm nhất** giữa:
+Tests must confirm **earliest-trigger-wins** among:
 
-- Protection cutoff theo thời gian.
-- Tổng `Encrypt/Sign/Wrap` invocations.
-- Data bytes/blocks.
+- Time-based protection cutoff.
+- Total `Encrypt/Sign/Wrap` calls.
+- Total bytes/blocks processed.
 - Nonce issuance budget.
-- Compromise hoặc policy event.
-- Provider-specific constraints.
+- Compromise or policy overrides.
+- Provider constraints.
 
-Ví dụ các ngưỡng **minh họa**:
+**Illustrative** thresholds:
 
 ```text
 softCalls = 850
@@ -601,149 +601,149 @@ Expected:
   At deadline    -> no new protection even if calls remain.
 ```
 
-**Các số ở ví dụ không phải giới hạn an toàn mặc định của AES-GCM hoặc KMS.** Con số thật cần từ scheme analysis, tag/nonce configuration, data sizes, security review và chính sách.
+**These illustrative numbers are not universal AES-GCM or KMS defaults.** Real caps come from cipher analysis, nonce/tag modes, message sizes, security reviews, and policy.
 
-### 15.1. Cần test off-by-one và atomicity
+### 15.1. Test Off-by-One and Atomicity
 
-| Test | Kết quả |
+| Test | Outcome |
 | --- | --- |
-| Còn đúng 1 call. Hai writers reserve đồng thời. | Tối đa 1 reservation hợp lệ. |
-| Một message vượt byte limit dù call còn. | Reject trước crypto. |
-| Đúng hard count nhưng key vẫn ACTIVE theo thời gian. | Reject call tiếp theo. |
-| Sau cutover, alias mới nhưng request chỉ định actual key ID cũ. | Reject new protection. |
-| KMS request quota còn nhưng DEK cached đã hết usage. | Reject tại crypto gate. |
-| Retry sau timeout có thể đã dùng nonce. | Không refund/tái cấp thiếu chứng cứ. |
-| Restore snapshot counter thấp hơn actual ledger. | Detect rollback, không new Encrypt dưới old key. |
+| Exactly 1 call left; two writers race to reserve. | At most 1 reservation succeeds. |
+| Single message exceeds byte limit while calls remain. | Denied prior to crypto. |
+| Hard call count hit while key time stays ACTIVE. | Next call denied. |
+| Post-cutover, alias points new yet request names old actual key ID. | New protection denied. |
+| KMS quota remains yet cached DEK exhausted usage budget. | Denied at crypto gate. |
+| Post-timeout retry might have spent a nonce. | Never refund/reissue without proof. |
+| Snapshot restore lowers counter below actual ledger. | Detects rollback; blocks new Encrypts under old key. |
 
-**Dùng metric counter bất đồng bộ để phát cảnh báo**, không để nó trở thành **nguồn kiểm soát hard bound** nếu không atomic.
+**Keep async metric counters for alerting**, never as **authoritative enforcement of hard bounds** unless atomic.
 
-## 16. KMS/HSM: kiểm thử khả năng thật, không dựa trên tên API
+## 16. KMS/HSMs: Test Real Behavior, Not API Names
 
-Mỗi nhà cung cấp có semantics riêng về:
+Providers diverge across:
 
-- Key type, algorithm và import/export/non-exportable.
-- Automatic key material rotation và lịch sử decrypt.
-- Alias propagation, replica state, key versions và quotas.
-- `DisableKey`, `ScheduleDeletion`, cancellation và thời gian chờ.
+- Key types, ciphers, import/export, non-exportability.
+- Automatic material rotation and historical decryption behavior.
+- Alias propagation, replica consistency, key versions, quotas.
+- `DisableKey`, `ScheduleDeletion`, cancellation, waiting periods.
 - `Encrypt`/`Decrypt`, `GenerateDataKey`, `ReEncrypt`, `Sign`.
-- Grants và encryption context.
-- KMS event logging/retention.
+- Grants and encryption contexts.
+- Audit log formats and retention.
 
-### 16.1. Bảng provider contract
+### 16.1. Provider Contract Matrix
 
-| Hành vi | Cách kiểm chứng |
+| Behavior | How to test |
 | --- | --- |
-| New key có đúng purpose/algorithm? | Gọi describe/inspect thuộc tính, thử operation hợp lệ/bị cấm. |
-| KEK non-exportable có thật không? | Test API permissions/capabilities; không thử trích xuất trái phép. |
-| Old ciphertext còn decrypt được sau provider automatic rotation? | Lưu ciphertext fixture rồi decrypt sau rotation test-only. |
-| `DisableKey` chặn operation nào? | Dùng test key và thử `Encrypt`/`Decrypt`/`Wrap`/`Unwrap`. |
-| Alias đổi có lập tức thấy ở mọi client/region? | Kiểm tra propagation/cache và actual key IDs. |
-| Encryption context phải đúng khi unwrap? | Test context chính xác/sai; xem provider error behavior. |
-| Cross-region rewrap có được API hỗ trợ? | Dựa trên provider contract và integration test phạm vi đúng. |
-| KMS outage/quota có fail closed không? | Fault injection, retry/backoff, audit. |
-| Key deletion có bước chờ/phê duyệt? | Dry-run/precheck; không xóa keys đang bảo vệ dữ liệu thật. |
-| Audit provider có ghi metadata nào? | Kiểm tra tránh lộ plaintext/key/encryption context nhạy cảm. |
+| Does new key have exact purpose/algorithm? | Describe/inspect attributes; test allowed and forbidden ops. |
+| Is KEK truly non-exportable? | Test permissions/capabilities; never try illicit extraction. |
+| Do old ciphertexts decrypt after automatic provider rotation? | Store fixture before test-only rotation; decrypt afterward. |
+| Which operations does `DisableKey` block? | Test `Encrypt`/`Decrypt`/`Wrap`/`Unwrap` on a test key. |
+| Do alias switches propagate instantly across clients/regions? | Measure propagation/caches and trace actual key IDs. |
+| Must encryption contexts match on unwrap? | Test matching vs. mismatched contexts; check errors. |
+| Does the API support cross-region rewrap? | Validate provider contract with scoped integration tests. |
+| Do KMS outages/quotas fail closed? | Fault injection, retries/backoff, audits. |
+| Does key deletion require waits/approvals? | Dry-runs/prechecks; never delete keys holding real data. |
+| Which metadata lands in provider audits? | Verify zero plaintext, keys, or sensitive contexts leak. |
 
-**Quan trọng:** key rotation trong ứng dụng phải kiểm thử **IAM và quyền nghiệp vụ** đồng thời. KMS `Decrypt` thành công không chứng minh caller có quyền đọc object được mã hóa.
+**Critical rule:** test **KMS IAM and business authorization** together. KMS `Decrypt` succeeding never implies the caller had business authority over the encrypted object.
 
-## 17. Multi-region, disaster recovery và failure injection
+## 17. Multi-Region, Disaster Recovery, and Failure Injection
 
-### 17.1. Active-passive
+### 17.1. Active-Passive
 
-Với region B dự phòng:
+For failover region B:
 
-- Data/metadata/key refs có mặt ở B đúng RPO.
-- KEK/DEK hoặc capability unwrap sẵn sàng đúng DR plan.
-- B có grants/trust và policy phù hợp.
-- Khi A mất, B có thể giải mã dữ liệu lịch sử và tạo ciphertext mới bằng **key hợp lệ**.
-- Không reset nonce counter hoặc usage ledger của cùng key material.
-- Việc quay về A không tạo **split-brain active writers** dùng chung nonce range.
+- Data, metadata, and key refs replicate within RPO.
+- KEKs/DEKs or unwrap capabilities meet DR plans.
+- B holds valid grants, trust, and policies.
+- If A drops, B decrypts legacy data and protects new writes with **valid active keys**.
+- Nonce counters and usage ledgers for shared keys never reset.
+- Failing back to A never causes **split-brain writers** colliding on nonce ranges.
 
-### 17.2. Active-active
+### 17.2. Active-Active
 
-Với A và B cùng làm writer:
+When A and B both write:
 
-- Có **global key usage budget** hoặc budget partitions không chồng lấn khi dùng cùng material.
-- Nonce uniqueness được đảm bảo toàn vùng.
-- Registry/cutover epoch có nguyên tắc consistency và fencing.
-- Policy/IAM changes có propagation budget rõ.
-- Không region nào tiếp tục new `Encrypt/Sign/Wrap` bằng revoked key sau cutoff bắt buộc.
+- Enforce a **global usage budget** or non-overlapping budget partitions if sharing key material.
+- Guarantee cross-region nonce uniqueness.
+- Synchronize registry/cutover epochs with strict fencing.
+- Account for IAM/policy propagation delays.
+- Neither region emits new `Encrypt/Sign/Wrap` under revoked keys past hard cutoffs.
 
-### 17.3. Fault matrix
+### 17.3. Fault Injection Matrix
 
-| Fault injection | Kết quả cần chứng minh |
+| Fault injected | Behavior to prove |
 | --- | --- |
-| KMS old key unavailable trong historical read. | Reader báo lỗi an toàn/DR, không trả plaintext giả. |
-| KMS new key outage trước cutover. | Controller không chuyển traffic thiếu an toàn. |
-| KMS new key outage sau cutover. | Fail closed/forward-fix, không tự fallback old key bị cấm. |
-| Replica region B thiếu một key version. | Detector và readiness gate chặn failover không đáp ứng RTO/RPO. |
-| Registry stale trong một region. | New writes không dùng key bị thu hồi ngoài policy. |
-| Network partition controller–KMS. | Không commit “rotation completed” thiếu bằng chứng. |
-| Audit pipeline chậm. | Safety vẫn được thực thi; ghi buffer/hành vi phù hợp audit policy. |
-| Crash giữa rewrap và ghi object. | Không publish envelope nửa cũ/nửa mới; reconcile idempotently. |
-| Restore snapshot cũ. | Anti-rollback không cấp lại key/nonce usage đã tiêu thụ. |
-| Hai controllers cùng rotate. | Một cutover revision hợp lệ, orphan keys được kiểm kê. |
+| Old KMS key unavailable during historical read. | Reader fails cleanly / routes to DR; never fabricates plaintext. |
+| New KMS key outage before cutover. | Controller halts unsafe cutover. |
+| New KMS key outage after cutover. | Fails closed / rolls forward; never reverts to banned old key. |
+| Replica region B missing a key version. | Readiness gates block failover failing RTO/RPO. |
+| Stale registry in one region. | New writes refuse revoked keys past policy. |
+| Network split between controller and KMS. | Never commits "rotation completed" lacking evidence. |
+| Slow audit pipeline. | Safety stays enforced; buffering matches audit policy. |
+| Crash mid-rewrap before object commit. | Never publishes half-old/half-new envelopes; idempotent reconcile. |
+| Stale snapshot restored. | Anti-rollback blocks reissuing consumed key/nonce budgets. |
+| Concurrent controllers trigger rotation. | Single cutover revision wins; orphan keys tracked. |
 
-### 17.4. RPO/RTO phải bao gồm khóa
+### 17.4. RPO/RTO Must Cover Keys
 
-**RPO (Recovery Point Objective)** cần xét dữ liệu, wrapped DEK, key registry, trust manifest, IAM/grants và nonce/usage ledger. **RTO (Recovery Time Objective)** cần tính cả thời gian phục hồi KMS/HSM, approvals/quorum, rewrap hoặc load trusted metadata.
+**RPO** includes data, wrapped DEKs, registries, trust manifests, IAM/grants, and nonce/usage ledgers. **RTO** includes restoring KMS/HSM access, approvals/quorums, rewraps, and loading trusted metadata.
 
-**Một object đã backup nhưng không có KEK để unwrap không phải bản backup phục hồi thành công.**
+**A restored backup object lacking its unwrapping KEK is not a successful backup restore.**
 
-## 18. Rollback rotation: khi nào an toàn và khi nào phải roll forward?
+## 18. Rotation Rollbacks: Safe Reversal vs. Mandatory Roll-Forward
 
-Từ “rollback” có ít nhất ba nghĩa:
+"Rollback" carries three distinct meanings:
 
-1. **Rollback deployment:** đưa code app về build cũ.
-2. **Rollback routing/cutover:** chuyển new operations từ key mới về key cũ.
-3. **Rollback cryptographic/data state:** dùng lại key material, nonce/counter, trust hoặc ciphertext version cũ.
+1. **Deployment rollback:** reverting application binaries.
+2. **Routing/cutover rollback:** pointing new writes back from the new key to the old key.
+3. **Cryptographic/data state rollback:** reusing old key material, counters/nonces, trust stores, or record versions.
 
-Ba hành vi không tương đương.
+These three are not interchangeable.
 
-### 18.1. Có thể rollback traffic về key cũ khi nào?
+### 18.1. When Can Traffic Roll Back to the Old Key?
 
-Chỉ cân nhắc khi **tất cả** điều kiện sau thỏa:
+Consider only if **all** hold:
 
-- Old key chưa bị compromised/revoked.
-- Chưa vượt hard cryptographic usage/nonce/cryptoperiod bounds.
-- IAM/key policy cho phép new protection theo quy trình đã phê duyệt.
-- Old writer/reader có khả năng đọc các records đã tạo bằng key mới.
-- Không bị mất/trộn nonce or usage state sau chuyển.
-- Thay đổi có audit và phê duyệt rõ.
+- Old key was never compromised or revoked.
+- Hard cryptographic usage, nonce, and cryptoperiod bounds remain intact.
+- IAM/policies explicitly authorize new writes under approved change control.
+- Old writers/readers can still read objects created under the new key.
+- Nonce and usage states suffered zero loss or divergence.
+- Change carries formal approvals and audits.
 
-**Không dùng rollback traffic để né hard limit.** Nếu old key không còn hợp lệ, phải **roll forward sang key version khác** hoặc ngừng new operations có kiểm soát.
+**Never use traffic rollbacks to evade hard bounds.** Once an old key expires or hits limits, **roll forward to a fresh key version** or halt new writes cleanly.
 
-### 18.2. Data đã mã hóa bởi key mới không tự biến thành dữ liệu cũ
+### 18.2. Data Encrypted Under New Keys Never Reverts Automatically
 
-Giả sử v2 đã tạo 1.000 records. Dù writer quay về v1, readers vẫn cần mở **cả v1 và v2** cho dữ liệu phù hợp. Do đó rollback deployment hoặc active pointer **không được xóa v2/key metadata**.
+Suppose v2 encrypted 1,000 records. Even if writers flip back to v1, readers must still support **both v1 and v2**. Neither binary rollbacks nor pointer reversals may delete v2 keys or metadata.
 
-Với signing keys, token đã ký bằng v2 vẫn cần public verification key v2 theo trust policy; bỏ v2 khỏi JWKS ngay có thể làm các token vừa phát hành không thể verify.
+For signing keys, tokens signed under v2 still need public key v2 trusted; dropping v2 from JWKS breaks just-issued tokens.
 
-### 18.3. Khi nào chỉ nên roll forward?
+### 18.3. When Must You Strictly Roll Forward?
 
-- Key cũ bị compromised.
-- Old usage/nonce state không xác định sau DR.
-- Hard cryptographic limit đã hết.
-- Old KEK đã bị destroy hoặc không thể restore đúng.
-- Data schema mới không tương thích an toàn với old writer.
-- Signatures/ciphertexts đã được tạo với key mới và không thể đảo ngược mà không làm gián đoạn trust/data.
+- Old key was compromised.
+- Old usage/nonce state became uncertain post-DR.
+- Hard cryptographic limits exhausted.
+- Old KEK destroyed or unrecoverable.
+- New data schema breaks older writers.
+- Issued signatures/ciphertexts cannot safely reverse without breaking trust or data.
 
-Một test plan tốt phải chứng minh **đường forward recovery** thay vì chỉ thử “đặt alias trở lại v1”.
+Sound test plans verify **roll-forward recovery** rather than merely flipping aliases back to v1.
 
-## 19. Test harness Java 17: kiểm chứng rotate KEK và rewrap DEK
+## 19. Java 17 Test Harness: Verifying KEK Rotation and DEK Rewrap
 
-Ví dụ sau chạy độc lập trên **Java 17**, mô phỏng hai KEK (v1/v2) được giữ **trong bộ nhớ chương trình thử nghiệm** và **AES-256-GCM** cho hai lớp:
+This standalone **Java 17** harness models two in-memory KEKs (v1/v2) using **AES-256-GCM** across two layers:
 
-- Data ciphertext được mã hóa bởi **DEK riêng**.
-- DEK được bọc dưới KEK-v1 hoặc KEK-v2 bằng AES-GCM và AAD phù hợp.
-- `PREPARED` → `ACTIVE` → `HISTORICAL_ONLY` mô phỏng policy.
-- **New write sau cutover** phải dùng v2.
-- **Old data vẫn đọc được**, kể cả sau khi v1 không được dùng new wrap.
-- **Rewrap** giữ nguyên data ciphertext/tag/nonce.
-- Sửa ciphertext, tráo expected identity và thử new wrap bằng old key phải bị từ chối.
-- KMS giả lập outage để xác minh **không fallback old key ngoài policy**.
+- Payloads encrypt under **per-object DEKs**.
+- DEKs wrap under KEK-v1 or KEK-v2 using AES-GCM and scoped AAD.
+- `PREPARED` → `ACTIVE` → `HISTORICAL_ONLY` models key states.
+- **New writes post-cutover** enforce v2.
+- **Historical reads keep passing** even once v1 stops wrapping new DEKs.
+- **Rewrap** leaves payload ciphertext, tag, and nonce invariant.
+- Ciphertext tampering, mismatched identity expectations, and forbidden old-key new wraps all fail.
+- Simulated KMS outages confirm **fail-closed behavior without falling back to forbidden old keys**.
 
-**Cảnh báo:** đây là test harness dạy hợp đồng hành vi. Raw KEK nằm trong JVM **chỉ để minh họa**, không phải kiến trúc production. Test này **không chứng minh quyền IAM/khả năng HSM/non-exportability**; phải chạy integration tests riêng với provider được chọn.
+**Warning:** this teaches behavioral contracts only. In-JVM raw KEKs are **illustrative only**, not production architecture. It proves **neither KMS IAM nor HSM non-exportability**; run separate integration tests against your actual provider.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -859,7 +859,7 @@ public final class PreproductionRotationContractDemo {
         return cipher.doFinal(blob.ciphertextAndTag());
     }
 
-    // FakeKms chỉ mô phỏng API và policy để chạy test độc lập.
+    // FakeKms simulates APIs and policy solely to run standalone tests.
     static final class FakeKms {
         private final Map<String, SecretKey> keys = new HashMap<>();
         private final Map<String, KeyMode> states = new HashMap<>();
@@ -869,7 +869,7 @@ public final class PreproductionRotationContractDemo {
             if (keys.containsKey(keyRef)) {
                 throw new IllegalArgumentException("Duplicate key");
             }
-            keys.put(keyRef, newAesKey()); // Test only, không phải HSM
+            keys.put(keyRef, newAesKey()); // Test only, not an HSM
             states.put(keyRef, initial);
         }
 
@@ -931,7 +931,7 @@ public final class PreproductionRotationContractDemo {
             Blob data = seal(
                     dek, plaintext, dataAad(tenant, objectId, version));
 
-            // DEK plaintext chỉ xuất hiện ở JVM demo; production dùng KMS.
+            // Plaintext DEK appears in demo JVM; production keeps it inside KMS boundary where supported.
             byte[] rawDek = dek.getEncoded();
             try {
                 Blob wrapped = kms.wrap(
@@ -949,7 +949,7 @@ public final class PreproductionRotationContractDemo {
                 Envelope envelope, String expectedTenant,
                 String expectedObjectId, long expectedVersion)
                 throws Exception {
-            // Expected identity phải đến từ trusted registry và authz.
+            // Expected identity must originate from trusted registry and authz.
             if (!envelope.tenant().equals(expectedTenant)
                     || !envelope.objectId().equals(expectedObjectId)
                     || envelope.contentVersion() != expectedVersion) {
@@ -985,7 +985,7 @@ public final class PreproductionRotationContractDemo {
                         wrapAad(old.tenant(), old.objectId(),
                                 old.contentVersion(), newKekRef));
 
-                // Chỉ đổi cách bọc DEK, data ciphertext giữ nguyên.
+                // Swap DEK wrapping only; data ciphertext stays identical.
                 return new Envelope(
                         old.tenant(), old.objectId(),
                         old.contentVersion(),
@@ -1006,7 +1006,7 @@ public final class PreproductionRotationContractDemo {
             action.execute();
             throw new AssertionError("Expected failure was not raised");
         } catch (AEADBadTagException | SecurityException expected) {
-            // Một failure được mong đợi: test PASS.
+            // Expected failure observed: test PASS.
         }
     }
 
@@ -1030,8 +1030,8 @@ public final class PreproductionRotationContractDemo {
                 message, app.read(before, "tenant-a", "invoice-7", 1)),
                 "Old record failed before rotation");
 
-        // Staging cutover: new key ACTIVE, writer pointer đổi,
-        // old key chỉ cho phép historical unwrap.
+        // Staging cutover: new key ACTIVE, writer pointer switched,
+        // old key allows historical unwrap only.
         kms.setMode("kek-v2", KeyMode.ACTIVE);
         app.switchWriter("kek-v2");
         kms.setMode("kek-v1", KeyMode.HISTORICAL_ONLY);
@@ -1045,12 +1045,12 @@ public final class PreproductionRotationContractDemo {
                 message, app.read(before, "tenant-a", "invoice-7", 1)),
                 "Old record became unreadable");
 
-        // Bỏ qua app alias, cố new wrap trực tiếp dưới key v1.
+        // Bypassing app alias, attempt direct new wrap under v1.
         expectDenied(() -> kms.wrap(
                 "kek-v1", new byte[32],
                 wrapAad("tenant-a", "invoice-7", 1, "kek-v1")));
 
-        // Rewrap DEK cũ thành KEK v2; giữ data bytes/nonce/tag.
+        // Rewrap old DEK to KEK v2; preserve data bytes/nonce/tag.
         Envelope migrated = app.rewrap(before, "kek-v2");
         require(Arrays.equals(
                 before.data().nonce(), migrated.data().nonce()),
@@ -1063,7 +1063,7 @@ public final class PreproductionRotationContractDemo {
                 message, app.read(migrated, "tenant-a", "invoice-7", 1)),
                 "Rewrapped record failed");
 
-        // Sửa ciphertext nhưng giữ tag: bắt buộc reject.
+        // Alter ciphertext while preserving tag: must reject.
         byte[] changed = migrated.data().ciphertextAndTag();
         changed[0] ^= 1;
         Envelope tampered = new Envelope(
@@ -1074,11 +1074,11 @@ public final class PreproductionRotationContractDemo {
         expectDenied(() ->
                 app.read(tampered, "tenant-a", "invoice-7", 1));
 
-        // Trusted expected identity không khớp: chặn trước decrypt.
+        // Trusted expected identity mismatch: blocked before decrypt.
         expectDenied(() ->
                 app.read(migrated, "tenant-b", "invoice-7", 1));
 
-        // KMS outage: fail closed, KHÔNG fallback sang KEK-v1.
+        // KMS outage: fail closed, NEVER fall back to KEK-v1.
         kms.setAvailable(false);
         expectDenied(() ->
                 app.write("tenant-a", "invoice-9", 1, message));
@@ -1095,7 +1095,7 @@ public final class PreproductionRotationContractDemo {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Old/new decrypt: PASS
@@ -1105,143 +1105,143 @@ Tamper/identity rejected: PASS
 KMS outage fail-closed: PASS
 ```
 
-### 19.1. Các điều kiện mà demo đã kiểm tra
+### 19.1. Conditions Verified by the Demo
 
-- Trước cutover, record được bọc bởi **KEK-v1** và giải mã đúng.
-- Sau cutover, new writes dùng **KEK-v2**, old record còn đọc được.
-- **New wrap dưới KEK-v1** bị chặn vì state `HISTORICAL_ONLY`.
-- Rewrap dưới v2 **không thay data ciphertext/tag/nonce**, nhưng tạo wrapped DEK mới.
-- Sửa ciphertext bị từ chối bằng **GCM authentication tag**.
-- Reader đối chiếu **expected tenant/object/version** trước khi unwrap.
-- KMS outage không tự chuyển hướng về một key cũ đã không được phép tạo wraps.
+- Pre-cutover records wrap under **KEK-v1** and decrypt cleanly.
+- Post-cutover writes use **KEK-v2**, while legacy records stay readable.
+- **New wraps under KEK-v1** fail due to `HISTORICAL_ONLY` state.
+- Rewrapping under v2 **leaves data ciphertext/tag/nonce unchanged** while producing a fresh wrapped DEK.
+- Ciphertext tampering fails via **GCM authentication tag verification**.
+- Readers validate **expected tenant/object/version** before unwrapping.
+- KMS outages refuse to fall back to disallowed old keys.
 
-### 19.2. Những điều demo **chưa** chứng minh
+### 19.2. What the Demo Does NOT Prove
 
-1. **IAM thật:** `FakeKms` không có principal, grant, key policy hoặc tenant isolation; cần integration tests với KMS/HSM thật.
-2. **Cryptoperiod & usage budget:** ví dụ mô phỏng key state; chưa có durable time/count/byte limits.
-3. **Multi-process consistency:** `activeKekRef` là một biến trong JVM, không có atomic registry/cutover cho fleet.
-4. **Atomic publication:** không ghi file/DB; metadata mới và record migration chưa có transaction/CAS.
-5. **Nonce uniqueness đa node:** random nonce demo không chứng minh không collision cho lưu lượng lớn.
-6. **KMS semantics:** mode `HISTORICAL_ONLY` là logic của fake provider, **không nhất thiết tồn tại như state thật**.
-7. **Key erasure:** `Arrays.fill` xóa một array, không bảo đảm mọi bản sao DEK trong JVM/crypto provider đã biến mất.
-8. **Provider outage:** fake boolean không thay fault injection network/quota/throttle thật.
-9. **Anti-rollback:** expectedVersion trong test chỉ minh họa trusted registry; không có nguồn version ngoài object store.
-10. **Audit & approval:** chưa có log compliance, dual control, break-glass hoặc Go/No-Go gate.
-11. **Chunked streaming:** demo xử lý một payload nhỏ, không mô phỏng file lớn/chunk manifest/finalization.
-12. **Key destruction:** không dùng `DESTROYED` test vì còn dependencies; production cần inventory/retention checks.
+1. **Real IAM:** `FakeKms` omits principals, grants, key policies, and tenant isolation; run integration tests against real KMS/HSMs.
+2. **Cryptoperiods & usage budgets:** models key states without durable time, count, or byte limits.
+3. **Multi-process consistency:** `activeKekRef` is a single JVM field lacking fleet-wide atomic registries/cutovers.
+4. **Atomic publication:** omits files/DBs, transactions, and CAS around migration updates.
+5. **Cross-node nonce uniqueness:** random demo nonces do not prove zero collisions at high traffic.
+6. **KMS semantics:** `HISTORICAL_ONLY` is fake-provider logic **that may not exist as a native vendor state**.
+7. **Key erasure:** `Arrays.fill` clears one array rather than proving all JVM/provider copies vanished.
+8. **Provider outages:** a fake boolean cannot replace network/quota/throttle fault injection.
+9. **Anti-rollback:** `expectedVersion` illustrates trusted registries without an external version store.
+10. **Audit & approvals:** omits compliance logging, dual control, break-glass, and Go/No-Go gates.
+11. **Chunked streaming:** processes one tiny payload without modeling huge files, manifests, or finalization.
+12. **Key destruction:** avoids testing `DESTROYED` with lingering dependencies; production needs inventories/retention checks.
 
-**Không copy nguyên `FakeKms` vào production.** Production nên dùng provider SDK, API contract đúng, workload identity, KMS/HSM protected key material và một hệ test độc lập xác nhận các điều kiện không thể mô phỏng.
+**Never copy `FakeKms` into production.** Use official vendor SDKs, verified API contracts, workload identities, KMS/HSM-protected keys, and real integration test suites covering everything mocks cannot prove.
 
-## 20. Test data matrix: kích thước, encoding và phiên bản
+## 20. Test Data Matrix: Sizes, Encodings, and Versions
 
-Ngoài happy path một chuỗi ngắn, cần test nhiều dạng nội dung:
+Beyond short ASCII happy paths, test diverse inputs:
 
-| Dạng dữ liệu | Kỳ vọng |
+| Data shape | Expectation |
 | --- | --- |
-| Empty payload (nếu scheme cho phép) | Encrypt/decrypt đúng với tag hợp lệ, không tạo lỗi parser. |
-| Binary có byte 0, 0xFF | Không lỗi encoding; round-trip byte-for-byte. |
-| UTF-8 có dấu/Unicode | Không biến đổi encoding trong AAD hoặc plaintext. |
-| Record gần per-message size limit | Correct bounds và fail closed khi vượt. |
-| File lớn/chunked | Nonce/chunk index/order/final marker được xác thực. |
-| AAD có tenant/object ID khác | Reject. |
-| Object có schema cũ còn được hỗ trợ | Decrypt theo allowlist và retention policy. |
-| Object có schema không hỗ trợ hoặc algorithm bị cấm | Reject, không fallback yếu. |
-| Record với old actual KEK version | Historical unwrap đúng key. |
-| Record vừa được rewrap | Payload vẫn đúng, registry metadata nhất quán. |
-| Backup cũ với wrapped DEK dưới old KEK | Restore theo policy, không hủy old KEK sớm. |
-| Record bị tráo version hợp lệ cũ | Trusted anti-rollback state từ chối khi không được phép. |
+| Empty payload (if schema permits) | Encrypts/decrypts cleanly with valid tag and zero parser errors. |
+| Binary containing `0x00`, `0xFF` | Zero encoding mangling; byte-exact round-trip. |
+| Accented UTF-8 / Unicode | Zero encoding drift across AAD or plaintext. |
+| Records near per-message size limit | Enforces bounds cleanly and fails closed past cap. |
+| Large / chunked files | Nonces, chunk indices, ordering, and finalization markers authenticate cleanly. |
+| AAD carrying swapped tenant/object ID | Rejected. |
+| Objects on supported older schemas | Decrypt per allowlist and retention policy. |
+| Objects on unsupported schemas or banned ciphers | Rejected without weak fallbacks. |
+| Records under older actual KEK versions | Unwraps cleanly with exact historical key. |
+| Freshly rewrapped records | Payloads intact; registry metadata consistent. |
+| Older backups holding old-KEK wrapped DEKs | Restore per policy; old KEK kept intact. |
+| Records swapped with valid older revisions | Trusted anti-rollback state rejects unauthorized replays. |
 
-### 20.1. AEAD và AAD encoding
+### 20.1. AEAD and AAD Encoding
 
-Nếu data AAD dùng tenant/object/version, writer và reader phải tạo **chính xác cùng byte sequence**. Test nên phát hiện:
+When data AAD encodes tenant/object/version, writers and readers must produce **bit-identical byte sequences**. Tests should catch:
 
-- Thay đổi thứ tự trường.
-- Chuyển số nguyên thành chuỗi hoặc đổi format thời gian.
-- Khác Unicode normalization.
-- Thay schema version không tương thích.
-- Nối chuỗi không có length-prefix gây ambiguity.
-- Metadata bị client sửa nhưng business registry vẫn giữ giá trị khác.
+- Field reordering.
+- Integer-to-string or timestamp formatting drift.
+- Unicode normalization differences.
+- Incompatible schema bumps.
+- Unprefixed string concatenation causing ambiguity.
+- Client-tampered metadata diverging from trusted registry state.
 
-**AAD bảo vệ integrity của byte context**, nhưng không tự đưa ra quyết định ai được phép đọc dữ liệu. Nếu attacker copy cả envelope cũ hợp lệ, **trusted version state** mới giúp phát hiện rollback.
+**AAD protects context byte integrity** without deciding access control. Only **trusted version state** catches full-envelope replays.
 
-## 21. Bộ tiêu chí Go/No-Go trước production
+## 21. Pre-Production Go/No-Go Criteria
 
-Các tiêu chí phải được **định nghĩa trước khi test**, không lựa chọn lại sau khi thấy lỗi.
+Criteria must be **locked prior to testing**, never relaxed afterward to hide failures.
 
-### 21.1. Safety gates — không chấp nhận ngoại lệ không được duyệt
+### 21.1. Safety Gates — Zero Unapproved Exceptions
 
-- Không có new `Encrypt/Sign/Wrap` bằng old key **sau cutoff bắt buộc**.
-- Không phát hiện **nonce reuse** dưới cùng key hoặc cấp lại nonce range khi failover.
-- IAM/KMS denies đúng với các principal không đủ quyền, kể cả đường gọi trực tiếp.
-- Wrong key, wrong AAD, tampered ciphertext/wrapped DEK đều bị từ chối.
-- Không có plaintext DEK/KEK/private key trong log, object metadata, trace hoặc test artifact.
-- Không có đường fallback thành **plaintext, thuật toán yếu hoặc key bị cấm**.
-- Không phá hard cryptographic usage/cryptoperiod bounds.
-- Không có key destruction hoặc disable gây mất dữ liệu lịch sử ngoài policy.
+- Zero new `Encrypt/Sign/Wrap` calls under old keys **past mandatory cutoffs**.
+- Zero **nonce reuse** under any key and zero nonce-range re-issuance on failover.
+- IAM/KMS denies unauthorized principals cleanly, including direct API calls.
+- Wrong keys, wrong AAD, and tampered ciphertexts/wrapped DEKs are always rejected.
+- Zero plaintext DEKs, KEKs, or private keys in logs, object metadata, traces, or test artifacts.
+- Zero fallback paths to **plaintext, weak ciphers, or forbidden keys**.
+- Zero breaches of hard cryptographic usage/cryptoperiod limits.
+- Zero destructive actions or key disables breaking required historical data access.
 
-**Chỉ một safety gate bắt buộc FAIL có thể đủ để NO-GO**, bất kể throughput hay tỷ lệ thành công còn lại.
+**One failing mandatory safety gate warrants a NO-GO**, regardless of throughput or pass percentages elsewhere.
 
-### 21.2. Correctness/availability gates
+### 21.2. Correctness / Availability Gates
 
-- Baseline old data decrypt/old signature verify đạt.
-- New data decrypt/new signature verify đạt trên tất cả reader/verifier được hỗ trợ.
-- Canary traffic dùng actual key version đúng.
-- Stale cache xử lý theo plan và không tạo new old-key usage bị cấm.
-- Error rates, latency và KMS quotas trong **SLO được duyệt**, không suy ra con số chuẩn chung.
-- DR restore thành công không phụ thuộc primary online.
-- Backup/key dependencies đã được inventory và giữ đủ quyền lịch sử.
-- Key registry và provider state được đối soát chính xác.
+- Baseline historical decryption and signature verification pass.
+- New encryption and signature checks succeed across all supported readers/verifiers.
+- Canary traffic reports exact target key versions.
+- Stale caches behave per plan without spawning banned old-key writes.
+- Error rates, latencies, and KMS quotas stay within **approved SLOs**, never guessed thresholds.
+- DR restores pass without live primary connectivity.
+- Backup/key dependencies are inventoried with historical rights intact.
+- Key registries and provider key states reconcile cleanly.
 
-### 21.3. Audit/evidence gates
+### 21.3. Audit / Evidence Gates
 
-- Test run có correlation ID, change ID và expected/actual key versions.
-- Ghi lại các negative tests **expected denial observed**.
-- Có provider audit evidence khi liên quan.
-- Rotation controller state và policy revisions được ghi nhận.
-- Security/Key Owner/Operations ký xác nhận theo separation of duties.
-- Có rollback/roll-forward runbook kèm điều kiện sử dụng và on-call owner.
-- Không có unresolved high-severity findings hoặc exception chưa phê duyệt.
+- Test runs capture correlation IDs, change IDs, and expected vs. actual key versions.
+- Negative tests record **expected denial observed**.
+- Provider audit logs captured where applicable.
+- Rotation controller state and policy revisions logged.
+- Security, Key Owner, and Ops sign off honoring separation of duties.
+- Rollback/roll-forward runbooks specify activation conditions and on-call owners.
+- Zero unresolved high-severity findings or unapproved exceptions remain.
 
 ```mermaid
 flowchart TD
     A["Test suite: contract + integration + e2e + DR"] --> B{"Safety tests PASS?"}
-    B -->|"Không"| N["NO-GO, giữ/khôi phục trạng thái an toàn"]
-    B -->|"Có"| C{"Correctness & recovery PASS?"}
-    C -->|"Không"| N
-    C -->|"Có"| D{"Evidence + approvals đầy đủ?"}
-    D -->|"Không"| N
-    D -->|"Có"| E["GO có kiểm soát: canary -> rollout"]
+    B -->|"No"| N["NO-GO: hold / restore safe state"]
+    B -->|"Yes"| C{"Correctness & recovery PASS?"}
+    C -->|"No"| N
+    C -->|"Yes"| D{"Evidence + approvals complete?"}
+    D -->|"No"| N
+    D -->|"Yes"| E["Controlled GO: canary -> rollout"]
     E --> F["Monitor key version usage + errors"]
-    F --> G{"Invariant vi phạm?"}
-    G -->|"Có"| H["Stop rollout / forward-fix hoặc rollback nếu hợp lệ"]
-    G -->|"Không"| I["Complete cutover, historical retention"]
+    F --> G{"Invariant violated?"}
+    G -->|"Yes"| H["Halt rollout / forward-fix or permitted rollback"]
+    G -->|"No"| I["Complete cutover, retain history"]
 ```
 
-**GO không có nghĩa “không còn rủi ro”**; nó là quyết định có bằng chứng rằng các điều kiện chấp nhận đã đạt và các rủi ro còn lại được quản trị.
+**GO never implies "zero risk"**; it certifies documented evidence that acceptance gates passed and residual risks are governed.
 
-## 22. Mẫu test case có thể đưa vào test management
+## 22. Sample Test Case Template for Test Management
 
 ```text
 Test ID: ROT-KEK-017
 Name: Historical unwrap after new-wrap cutoff
 
 Given:
-  - KEK-v1 đã được dùng bọc DEK của object A.
-  - KEK-v2 ACTIVE và writer đã cutover.
-  - v1 không còn cho phép new WRAP.
-  - Historical UNWRAP v1 được policy cho phép.
+  - KEK-v1 wrapped the DEK for object A.
+  - KEK-v2 is ACTIVE and writers cut over.
+  - v1 no longer permits new WRAP calls.
+  - Historical UNWRAP on v1 is permitted by policy.
 
 When:
-  1. Reader có quyền đọc object A yêu cầu decrypt.
-  2. Reader gọi KMS unwrap v1 đúng encryption context.
-  3. Reader dùng DEK giải mã payload với đúng AAD.
-  4. Writer thử tạo wrapped DEK mới bằng KEK-v1.
+  1. An authorized reader for object A requests decrypt.
+  2. Reader calls KMS unwrap on v1 with exact encryption context.
+  3. Reader decrypts payload with DEK and exact AAD.
+  4. A writer tries wrapping a new DEK using KEK-v1.
 
 Then:
-  - Reader nhận plaintext đúng, authentication tag PASS.
-  - Operation new WRAP bằng v1 bị DENY.
-  - Audit có actualKekRef, requestId, actor và outcomes.
-  - Không có raw key/plaintext trong log.
+  - Reader receives matching plaintext; authentication tag passes.
+  - New WRAP under v1 returns DENY.
+  - Audits capture actualKekRef, requestId, actor, and outcomes.
+  - Zero raw keys or plaintext enter logs.
 
 Evidence:
   - Test run ID, KMS operation refs, registry revision.
@@ -1249,143 +1249,143 @@ Evidence:
   - Assertions + denial event.
 
 Rollback/recovery:
-  - Không xóa v1; chỉ xử lý theo dependency/retention review.
+  - Do not delete v1; handle per dependency/retention review.
 ```
 
-### 22.1. Test suite nên lưu kèm gì?
+### 22.1. Artifacts Retained per Test Suite
 
-| Tài liệu | Nội dung |
+| Document | Contents |
 | --- | --- |
-| **Threat model** | Các vùng tin cậy và attacker capabilities. |
-| **Key inventory snapshot** | Old/new key type, algorithm, ID, state, cryptoperiod, dependencies. |
-| **Rotation plan** | Phạm vi, chủ sở hữu, triggers, cutover, canary, drain và rollback conditions. |
-| **Test case matrix** | ID, Given/When/Then, expected deny/allow, tầng thực thi. |
-| **Provider contract** | API semantics KMS/HSM, key-state/grant behavior, các khác biệt staging/prod. |
-| **Results/evidence** | Test run, timestamps, correlation ID, logs đã làm sạch. |
-| **Incident/DR runbook** | Dừng rollout, fail closed, forward-fix, restore và approvals. |
-| **Go/No-Go record** | Người phê duyệt, risk exceptions, trạng thái còn mở. |
+| **Threat model** | Trust boundaries and adversary capabilities. |
+| **Key inventory snapshot** | Old/new key types, algorithms, IDs, states, cryptoperiods, dependencies. |
+| **Rotation plan** | Scope, owners, triggers, cutover, canary, drain, and rollback criteria. |
+| **Test case matrix** | IDs, Given/When/Then, expected allow/deny, enforcement layer. |
+| **Provider contract** | KMS/HSM API semantics, key-state/grant behavior, staging-vs-prod deltas. |
+| **Results/evidence** | Test runs, timestamps, correlation IDs, sanitized logs. |
+| **Incident/DR runbook** | Halt rollout, fail closed, forward-fix, restore, approvals. |
+| **Go/No-Go record** | Sign-offs, risk exceptions, open items. |
 
-## 23. Một lịch diễn tập trước production
+## 23. Pre-Production Rehearsal Schedule
 
-### 23.1. Giai đoạn A — Design review
+### 23.1. Phase A — Design Review
 
-Đối chiếu threat model, cryptoperiod, usage limits, algorithm profile, key policy, ownership, data retention và dependency map. Chỉ chuyển sang test khi biết rõ **điều gì phải tiếp tục hoạt động** sau rotation.
+Audit threat models, cryptoperiods, usage limits, cipher profiles, key policies, ownership, retention, and dependency maps. Start testing only once you know **everything that must keep working** post-rotation.
 
-### 23.2. Giai đoạn B — Offline/unit/contract tests
+### 23.2. Phase B — Offline / Unit / Contract Tests
 
-Dùng fixture dữ liệu không nhạy cảm để xác minh format, AAD, tags, wrong-key denial, state transitions, off-by-one, counters, idempotency và parser compatibility.
+Use non-sensitive fixtures to verify formats, AAD, tags, wrong-key denials, state transitions, off-by-one limits, counters, idempotency, and parser compatibility.
 
-### 23.3. Giai đoạn C — KMS/HSM integration
+### 23.3. Phase C — KMS/HSM Integration
 
-Chạy trên test tenant/key đúng loại, principal thật, encryption context, IAM, key-state và audit. Kiểm chứng những hành vi mà mock không thể đại diện.
+Run against test tenants/keys matching real types, real test principals, encryption contexts, IAM policies, key states, and auditing—covering behavior mocks miss.
 
-### 23.4. Giai đoạn D — Staging end-to-end và canary mô phỏng
+### 23.4. Phase D — Staging End-to-End and Simulated Canary
 
-Chạy writer/reader/verifier đa phiên bản, nhiều worker, cache, batch, data sizes, quota. Trigger rotation, kiểm tra cutover và new old-key use. Theo dõi SLO và correctness, không chỉ số lượng API successes.
+Run multi-version writers/readers/verifiers, concurrent workers, caches, batches, varied payload sizes, and quotas. Trigger rotation, measure cutover, and verify zero banned old-key usage. Track SLOs and correctness alongside API success rates.
 
-### 23.5. Giai đoạn E — Chaos và DR
+### 23.5. Phase E — Chaos and DR
 
-Cô lập một region/KMS, thay đổi network delay, kill process giữa publish, restore snapshot, kiểm tra stale policy và nonce/usage ledger. Yêu cầu **fail closed** với các thao tác không còn bảo đảm an toàn.
+Isolate regions/KMS endpoints, inject network latency, kill processes mid-publish, restore snapshots, test stale policies, and stress nonce/usage ledgers. Confirm **fail-closed** behavior whenever safety guarantees drop.
 
-### 23.6. Giai đoạn F — Phê duyệt và rollout có kiểm soát
+### 23.6. Phase F — Approval and Controlled Rollout
 
-Khi Go/No-Go đạt, lập kế hoạch canary production với giám sát, on-call, key IDs và lệnh dừng đã được kiểm chứng. **Không được dùng destructive test trên key thật**. Sau rollout, tiếp tục theo dõi historical dependency và key retirement.
+Once Go/No-Go clears, schedule production canaries with monitoring, on-call staff, pinned key IDs, and verified kill switches. **Never run destructive tests against production keys.** Continue tracking historical dependencies and key retirement post-rollout.
 
-## 24. Anti-patterns thường gặp trong kiểm thử rotation
+## 24. Common Anti-Patterns in Rotation Testing
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right practice |
 | --- | --- | --- |
-| Chỉ thử API `RotateKey` trả success. | Không kiểm tra apps, aliases, readers, backups. | E2E + provider contract + DR. |
-| Chỉ tạo và đọc ciphertext sau rotation. | Không phát hiện old historical data bị hỏng. | Cố định fixtures trước/sau, đọc cả hai. |
-| Coi đổi alias là toàn bộ writers đã cutover. | Stale workers vẫn dùng old key. | Audit actual key ID và deny old new-use. |
-| Dùng key secrets production trong staging. | Tăng rủi ro lộ material/dữ liệu thật. | Test-only keys và synthetic data. |
-| Mock IAM và tuyên bố role boundaries đã đúng. | Prod grants có thể bị mở rộng/bypass. | Integration test principal/KMS thật. |
-| Dùng provider `DisableKey` mà không thử historical decrypt. | Có thể gây outage backup/historical reads. | Xác minh semantics trên test keys. |
-| Chỉ kiểm tra rewrap API success. | Payload đã hỏng hoặc AAD sai vẫn không được phát hiện. | Decrypt/tag end-to-end và registry check. |
-| Rewrap KEK rồi reset DEK usage counter. | DEK cũ tiếp tục quá hạn dùng. | Ledger theo actual DEK material. |
-| Không test wrong tenant/key context. | Cross-tenant confused deputy. | AAD + IAM + object authorization tests. |
-| Thử JWT signer v2 trước khi public key v2 xuất bản. | Verifier không biết `kid` mới. | Publish-before-use readiness gate. |
-| Ngừng tin public key cũ ngay sau cutover. | Token/chữ ký lịch sử hợp lệ bị từ chối. | Verify retention theo trust/token policy. |
-| Cho receiver verify HMAC v1 vô hạn. | Old secret vẫn là cửa giả mạo. | Overlap TTL và anti-replay test. |
-| Chỉ kiểm tra average latency. | Peak tải/KMS quota lỗi khi rollout. | Load/burst tests và SLO gate. |
-| Không test race/cached DEK/stale policy. | New old-key use hoặc nonce reuse sau cutoff. | Concurrency/fencing/usage tests. |
-| Khôi phục backup nhưng không khôi phục key capability. | Ciphertext có nhưng không mở được. | Full restore drill, key refs/context/grants. |
-| Đồng bộ data nhưng không đồng bộ nonce state. | Failover dùng trùng nonce với cùng DEK. | Nonce/usage DR invariants. |
-| Coi AEAD tag là anti-rollback hoàn chỉnh. | Envelope cũ hợp lệ vẫn pass. | Trusted monotonic version/state. |
-| Có rollback script là có thể dùng key cũ. | Old key có thể revoked/compromised/hết hard bound. | Điều kiện rollback rõ; ưu tiên roll forward khi cần. |
-| Tạo key mới nhưng không kiểm thử quyền cấm key admin. | Separation of duties bị phá vỡ. | Negative IAM/key-policy tests. |
-| Đánh dấu GO dù còn unresolved safety failure. | Lỗi mật mã có thể lan vào production. | No-Go gates và Security approval. |
-| Không lưu test evidence/correlation IDs. | Khó truy vết lỗi sau rollout. | Test management, provider operation refs và audit. |
-| Test hủy key khi backup vẫn phụ thuộc. | Mất khả năng giải mã dữ liệu lịch sử. | Test-only keys, dependency precheck và dry-run. |
+| Only asserting `RotateKey` returns success. | Misses apps, aliases, readers, backups. | E2E + provider contracts + DR. |
+| Only writing and reading post-rotation ciphertexts. | Fails to catch broken legacy reads. | Pin pre/post fixtures and verify both. |
+| Treating alias changes as full writer cutover. | Stale workers still write with old keys. | Audit actual key IDs; block old writes. |
+| Using production secrets inside staging. | Exposes live keys and customer data. | Test-only keys and synthetic payloads. |
+| Mocking IAM and assuming role boundaries hold. | Prod grants may remain overly broad or bypassable. | Integration tests with real KMS principals. |
+| Invoking vendor `DisableKey` without checking legacy decrypt. | Breaks historical reads and backups. | Verify real semantics on test keys. |
+| Checking only rewrap API success. | Silent payload corruption or broken AAD escapes detection. | Full end-to-end decrypt/tag and registry checks. |
+| Resetting DEK usage counts after KEK rewrap. | Old DEKs stay active past safe bounds. | Track usage by actual DEK material. |
+| Omitting wrong-tenant/wrong-context tests. | Cross-tenant confused deputy risks. | Test AAD + IAM + object authz together. |
+| Switching JWT signer to v2 before publishing public v2. | Verifiers reject unknown `kid`. | Enforce publish-before-use readiness gates. |
+| Dropping old public keys right at cutover. | Valid unexpired tokens/signatures fail. | Retain per trust and token TTL policies. |
+| Accepting HMAC v1 indefinitely at receivers. | Old secrets remain live forgery vectors. | Enforce finite overlap TTLs and anti-replay. |
+| Checking average latency only. | Rollout bursts hit KMS quotas and tail SLOs. | Load/burst tests and SLO gates. |
+| Skipping race/DEK-cache/stale-policy tests. | Banned old-key writes or nonce reuse past cutoff. | Test concurrency, fencing, and usage gates. |
+| Restoring DB backups without restoring key capability. | Ciphertexts restore but fail to unlock. | Full DR drills covering refs, contexts, and grants. |
+| Replicating data without replicating nonce state. | Failover collides nonces under shared DEKs. | Enforce DR nonce/usage invariants. |
+| Treating AEAD tags as complete anti-rollback. | Old valid envelopes replay silently. | Add trusted monotonic versions/state. |
+| Assuming rollback scripts can always reuse old keys. | Old key may be revoked, leaked, or exhausted. | Document strict rollback rules; favor roll-forward. |
+| Neglecting negative admin-privilege tests. | Separation of duties broken silently. | Add negative IAM/key-policy tests. |
+| Signing GO despite open safety failures. | Cryptographic flaws hit production. | Enforce hard No-Go gates and Security sign-off. |
+| Discarding test evidence and correlation IDs. | Root-cause analysis stalls post-rollout. | Persist test reports, provider refs, and audits. |
+| Testing key destruction while backups still rely on it. | Loses historical readability. | Use test-only keys, dependency prechecks, dry-runs. |
 
-## 25. Checklist trước khi ký Go/No-Go
+## 25. Pre-Sign-Off Go/No-Go Checklist
 
-1. **Thời điểm và phạm vi:** rotation theo time/count/volume/incident nào? Key types/tenants/regions nào?
-2. **Định danh khóa:** đã ghi actual old/new key IDs, material lineage và policy version?
-3. **Approval:** Key Owner, Security, SRE và bên nghiệp vụ đã hiểu mức rủi ro?
-4. **Test environment:** mô hình KMS/HSM/IAM/crypto format đủ tương đồng production?
-5. **Test data:** chỉ dùng synthetic plaintext, test-only keys và protected fixtures?
-6. **Baseline:** old data decrypt, old signature verify, old HMAC MAC đúng?
-7. **New key:** algorithm, key purpose, entropy/provider attributes, state và grants đúng?
-8. **Denied API paths:** export/delete/policy modification và cross-tenant unwrap bị từ chối?
-9. **Envelope compatibility:** actual key refs, wrapped DEK, AAD, nonce, tag, version đúng?
-10. **DEK rotation:** new data dùng DEK mới, nonce domain và usage ledger mới đúng?
-11. **KEK rotation:** rewrap giữ data khi thiết kế cho phép; old wrapped DEK còn khôi phục?
-12. **Signing rotation:** public key/JWKS/certificate v2 publish trước new Sign?
-13. **HMAC rotation:** dual verify có TTL, replay defense và key scope đúng?
-14. **Multi-version readers:** readers đang hỗ trợ đúng old/new data/schema?
-15. **Cache behavior:** stale alias/DEK/JWKS xử lý theo rollout plan?
-16. **Concurrency:** in-flight, retries, timeout, CAS/fencing và dual controllers đã thử?
-17. **Nonce uniqueness:** không tái cấp key–nonce qua restart/clone/failover?
-18. **Usage bounds:** hard cryptographic count/byte/time limits không bị bypass?
-19. **New old-key use:** sau cutoff không có new Encrypt/Sign/Wrap old key ngoài policy?
-20. **KMS semantics:** `DisableKey`/automatic rotation/grants được chứng minh trên test key?
-21. **Negative crypto:** wrong key/AAD/tag/algorithm/tenant đều bị reject?
-22. **Anti-rollback:** expected current version từ trusted registry, không chỉ metadata trong envelope?
-23. **Multi-region:** replica keys, policy, grants, trust, data và cutover epochs sẵn sàng?
-24. **DR:** có thể restore dữ liệu lịch sử **khi primary offline**, không reset usage state?
-25. **Failure injection:** KMS outage, network split, partial write và registry lag đều có expected behavior?
-26. **Rollback policy:** đã phân biệt revert app, revert routing và crypto state; không dùng key bị cấm?
-27. **Logs/audit:** actor, key ID, event, outcome, policy version có đủ mà không lộ raw secret?
-28. **Metrics:** có canary error thresholds, latency/SLO, old-key operations và migration backlog?
-29. **Retention:** backup, legal hold, offline consumers còn cần old key được kiểm kê?
-30. **Destruction:** không có thao tác xóa material production thiếu dependency/approval?
-31. **Evidence:** test runs, provider refs và security sign-off đã lưu tại nơi được phép?
-32. **Open issues:** tất cả safety failures đã đóng hoặc có risk decision theo policy?
-33. **Rollout:** production canary có stop switch, on-call owner và forward-fix runbook?
-34. **Post-cutover:** kế hoạch quan sát và historical-use review được phân công?
+1. **Trigger and scope:** Is rotation time-, count-, volume-, or incident-driven? Which key types, tenants, and regions apply?
+2. **Key identifiers:** Are actual old/new key IDs, material lineage, and policy versions recorded?
+3. **Approvals:** Did Key Owner, Security, SRE, and Business stakeholders acknowledge residual risks?
+4. **Test environment:** Do KMS/HSM, IAM, and crypto formats faithfully match production?
+5. **Test data:** Are only synthetic plaintexts, test-only keys, and isolated fixtures used?
+6. **Baseline:** Do historical decrypts, signature verifications, and HMAC validations pass?
+7. **New key:** Do algorithm, key purpose, entropy/provider attributes, states, and grants match policy?
+8. **Denied paths:** Are export, deletion, policy tampering, and cross-tenant unwraps blocked?
+9. **Envelope compatibility:** Do actual key refs, wrapped DEKs, AAD, nonces, tags, and versions align?
+10. **DEK rotation:** Do new writes use fresh DEKs, fresh nonce domains, and updated usage ledgers?
+11. **KEK rotation:** Does rewrap preserve payloads when intended while keeping older wrapped DEKs recoverable?
+12. **Signing rotation:** Did v2 public keys/JWKS/certificates publish before new signing began?
+13. **HMAC rotation:** Do dual-verify flows enforce bounded TTLs, anti-replay, and scoped keys?
+14. **Multi-version readers:** Do readers handle every supported legacy/new schema properly?
+15. **Cache behavior:** Are stale aliases, DEKs, and JWKS handled per rollout plans?
+16. **Concurrency:** Were in-flight writes, retries, timeouts, CAS/fencing, and dual-controller races tested?
+17. **Nonce uniqueness:** Are key–nonce pairs unique across restarts, clones, and failovers?
+18. **Usage bounds:** Are hard call/byte/time caps unbypassable?
+19. **Old-key new use:** Are zero unapproved `Encrypt/Sign/Wrap` calls reaching old keys post-cutoff?
+20. **KMS semantics:** Were `DisableKey`, auto-rotation, and grants verified against test keys?
+21. **Negative crypto:** Do wrong keys, AAD, tags, ciphers, and tenants fail cleanly?
+22. **Anti-rollback:** Do expected current versions derive from trusted registries rather than envelope metadata alone?
+23. **Multi-region:** Are replica keys, policies, grants, trust stores, data, and cutover epochs ready?
+24. **DR:** Can historical data restore **with primary offline** without resetting usage state?
+25. **Fault injection:** Do KMS outages, network splits, partial commits, and registry lag behave safely?
+26. **Rollback policy:** Are binary revert, routing revert, and crypto state separated, banning unsafe key reuse?
+27. **Logs/audits:** Do actor, key ID, event, outcome, and policy version appear without raw secrets?
+28. **Metrics:** Are canary errors, latency/SLOs, old-key ops, and migration backlogs monitored?
+29. **Retention:** Are backups, legal holds, and offline consumers needing old keys inventoried?
+30. **Destruction:** Are zero destructive actions run on production keys lacking dependency clearance and approvals?
+31. **Evidence:** Are test logs, provider refs, and security sign-offs archived securely?
+32. **Open issues:** Are all safety failures closed or governed by formal risk exceptions?
+33. **Rollout:** Do production canaries include kill switches, on-call owners, and forward-fix runbooks?
+34. **Post-cutover:** Are post-rollout observation and historical-use reviews scheduled and owned?
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Vì sao API KMS báo rotate thành công không đủ để kết luận hệ thống sẵn sàng production?
-2. Trong rotation, **safety** khác **availability** và **recoverability** như thế nào?
-3. Test fixture nên có những bản ghi nào trước khi cutover?
-4. Sự khác nhau giữa rotate **DEK**, rotate **KEK/rewrap** và rotate **signing key**?
-5. Khi rewrap KEK, tại sao payload ciphertext/tag có thể không đổi?
-6. Vì sao rewrap không tự khôi phục độ an toàn của DEK đã lộ hoặc dùng trùng nonce?
-7. Tại sao một data AAD gắn `actualKekRef` có thể khiến rewrap không đổi payload thất bại?
-8. `DisableKey` của KMS có luôn chỉ chặn new protection không?
-9. Làm sao xác minh old writer đã ngừng dùng actual key ID cũ thay vì chỉ nhìn alias?
-10. Một caller có KMS `Decrypt` nhưng không có business authorization trên invoice sẽ được xử lý ra sao?
-11. Tại sao test phải bao gồm wrong tenant, wrong AAD, tampered ciphertext và wrong wrapped DEK?
-12. AEAD tag có tự phát hiện một envelope cũ hợp lệ bị replay không? Cần thêm nguồn state nào?
-13. Tại sao JWT signer phải publish public key v2 trước khi ký token v2?
-14. Với HMAC, tại sao receiver không nên giữ overlap v1/v2 vô thời hạn?
-15. Khi hard usage budget đã hết, có được rollback traffic về old key nếu v2 gặp sự cố không?
-16. Nếu JWT đã được ký bằng v2, rollback application về code cũ có thể gây vấn đề gì?
-17. Hai controllers cùng trigger rotation tại một soft threshold có thể gây xung đột nào?
-18. Cache DEK/alias/JWKS ảnh hưởng gì tới consistency và thời điểm cutoff?
-19. Trong active-active multi-region, test nào phát hiện nguy cơ trùng nonce dưới cùng DEK?
-20. Khi restore snapshot cũ, những state nào không được phép rollback cùng database?
-21. Vì sao ciphertext backup tồn tại không chứng minh dữ liệu có thể khôi phục?
-22. Khi KMS-v2 outage sau cutover, tại sao tự fallback về KEK-v1 có thể không được phép?
-23. Test harness Java 17 trong bài kiểm chứng được điều gì về AES-GCM tag và rewrap?
-24. Những thuộc tính nào của KMS/HSM mock không thể thay thế provider integration test?
-25. Hãy viết Given/When/Then cho kịch bản “old KEK cấm new wraps nhưng vẫn cho historical unwrap”.
-26. Hãy chọn năm **No-Go safety conditions** quan trọng nhất cho dịch vụ thanh toán.
-27. Khi key-v1 bị compromise, vì sao quy trình roll forward có thể bắt buộc hơn rollback?
-28. Nên lưu những bằng chứng nào để chứng minh không có new `Sign` bằng old key sau cutoff?
-29. Tại sao người tạo khóa mới không nhất thiết được phép xóa khóa cũ?
-30. Hãy xây một test plan cho hệ thống **AES-GCM envelope encryption + JWT signing + DR region**, gồm happy path, negative tests, chaos và Go/No-Go.
+1. Why is a passing KMS `RotateKey` call insufficient proof of production readiness?
+2. Within rotation, how does **safety** differ from **availability** and **recoverability**?
+3. Which records should pre-cutover test fixtures include?
+4. How do **DEK**, **KEK/rewrap**, and **signing key** rotations differ?
+5. Why can KEK rewrapping leave payload ciphertexts and tags untouched?
+6. Why cannot rewrapping restore security after DEK exposure or nonce reuse?
+7. Why might binding `actualKekRef` inside data AAD break payload-preserving rewrap?
+8. Does KMS `DisableKey` always block only new protection?
+9. How do you verify old writers stopped using the actual old key ID rather than trusting alias status alone?
+10. How must a caller holding KMS `Decrypt` yet lacking business authorization on an invoice be handled?
+11. Why must suites include wrong-tenant, wrong-AAD, tampered ciphertext, and wrong wrapped-DEK tests?
+12. Do AEAD tags catch replays of valid older envelopes? Which extra state is needed?
+13. Why must JWT signers publish public key v2 prior to signing v2 tokens?
+14. For HMAC, why shouldn't receivers maintain v1/v2 overlap forever?
+15. If a hard usage cap expired, may traffic roll back to the old key when v2 hits trouble?
+16. Once JWTs are signed under v2, what breaks if app binaries roll back blindly?
+17. What conflict arises if two controllers trigger rotation simultaneously at a soft threshold?
+18. How do DEK/alias/JWKS caches impact consistency and cutoff timing?
+19. Under active-active multi-region writes, which tests detect nonce-collision risks on shared DEKs?
+20. When restoring an older DB snapshot, which cryptographic states must never roll back with the database?
+21. Why doesn't a ciphertext backup existing guarantee data recovery?
+22. During a post-cutover KEK-v2 outage, why is falling back to KEK-v1 potentially forbidden?
+23. What did this lesson's Java 17 test harness prove about AES-GCM tags and rewrapping?
+24. Which KMS/HSM traits cannot be proven by mocks and demand real provider integration tests?
+25. Write Given/When/Then criteria for "old KEK blocks new wraps while permitting historical unwraps."
+26. Identify the five most critical **No-Go safety conditions** for a payment service.
+27. When key-v1 leaks, why is rolling forward often mandatory over rolling back?
+28. What evidence proves zero new `Sign` operations occurred under the old key after cutoff?
+29. Why shouldn't the role creating new keys automatically hold permission to delete old keys?
+30. Design a test plan covering **AES-GCM envelope encryption + JWT signing + DR region**, spanning happy paths, negative tests, chaos, and Go/No-Go gates.
 
-**Ghi nhớ:** **Kiểm thử rotation trước production phải chứng minh tính đúng đắn của cả hành trình chuyển khóa**: có baseline lịch sử, tạo và phân quyền key mới, phát hành metadata/trust trước cutover, mã hóa/ký mới bằng actual key version đúng, từ chối new operations dùng old key sau cutoff, tiếp tục xử lý dữ liệu/chữ ký cũ theo policy và khôi phục được khi lỗi. **AEAD/AAD, KMS/HSM, IAM, nonce uniqueness, atomic cutover, cache, backup, DR, audit và chứng cứ Go/No-Go** đều nằm trong phạm vi kiểm thử. **Không hủy khóa chỉ vì rotation hoàn tất**, không dùng key cũ đã compromised/hết hard bound để rollback, và không đánh dấu GO nếu còn lỗi an toàn chưa được giải quyết.
+**Key takeaway:** **Pre-production rotation testing must prove the safety of the full key transition journey**: verifying historical baselines, provisioning and scoping new keys, publishing metadata/trust prior to cutover, writing/signing new data with exact new versions, denying post-cutoff old-key writes, preserving policy-compliant legacy reads/verifies, and recovering cleanly under faults. **AEAD/AAD, KMS/HSMs, IAM, nonce uniqueness, atomic cutovers, caches, backups, DR, auditing, and Go/No-Go evidence** all belong in scope. **Never destroy keys merely because rotation finished**, never roll back onto compromised or usage-exhausted keys, and never declare GO while unresolved safety failures persist.

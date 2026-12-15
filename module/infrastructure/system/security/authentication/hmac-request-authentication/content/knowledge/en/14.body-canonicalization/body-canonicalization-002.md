@@ -1,8 +1,8 @@
 # Content hash
 
-## 1. Content hash là gì trong HMAC request authentication?
+## 1. What is a content hash in HMAC request authentication?
 
-**Content hash** là giá trị băm mật mã của phần nội dung (*body/content*) của một HTTP request. Thay vì đưa toàn bộ body dài hàng kilobyte hoặc megabyte vào chuỗi canonical request, một giao thức có thể tính **SHA-256 trên đúng các byte body**, rồi đưa chuỗi biểu diễn digest ấy vào thông điệp được ký HMAC.
+A **content hash** is the cryptographic hash value of an HTTP request's content (*body/content*). Instead of placing an entire body spanning kilobytes or megabytes directly into the canonical request string, a protocol can compute **SHA-256 over the exact body bytes** and include the resulting digest representation in the message signed by HMAC.
 
 ```text
 HTTP body bytes
@@ -22,42 +22,42 @@ Canonical request = method + URI + signed headers + contentHash
  HMAC-SHA-256(sharedSecret, canonicalRequest)
       |
       v
-Signature gửi trong HTTP header
+Signature sent in HTTP header
 ```
 
-Điểm quan trọng nhất là **content hash tự nó không xác thực người gửi**. Ai có body đều có thể tính SHA-256 của body. Trong thiết kế ở bài này, digest trở thành một phần của **canonical request được HMAC bảo vệ bằng shared secret**. Server phải **tự tính lại hash trên body thực nhận** trước khi xác minh chữ ký.
+The most important point is that **a content hash alone does not authenticate the sender**. Anyone who has the body can compute its SHA-256. In this lesson's design, the digest becomes part of a **canonical request protected by HMAC with a shared secret**. The server must **recompute the hash over the actually received body** before verifying the signature.
 
-Bài thuộc chương **Body canonicalization**, mô-đun **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**. Phạm vi mô-đun là xác thực HTTP request bằng HMAC với shared secret, canonical request bao gồm method, URI, headers hoặc body theo hợp đồng ký; người học thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**. Chủ đề **Content hash** tập trung vào lớp ràng buộc body vào chữ ký một cách chính xác, không đồng nhất digest với MAC hoặc với JSON object sau parse.
+This lesson belongs to the **Body canonicalization** chapter of module **`SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`**. The module's scope is HTTP request authentication using HMAC with a shared secret and a canonical request containing method, URI, headers, or body per the signing contract; learners practice signature verification, replay protection with timestamp/nonce, key rotation, proxy/gateway testing, and distinguishing **authentication** from **authorization**. The **Content hash** topic focuses on binding the body to the signature accurately, without conflating the digest with a MAC or with a parsed JSON object.
 
-Sau bài này, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Xác định **đúng byte body** được dùng làm input cho SHA-256.
-- Phân biệt **raw digest bytes**, hex, Base64 và kích thước tương ứng.
-- Dựng và kiểm thử canonical request có content hash, kể cả **body rỗng**.
-- Triển khai Java 17 với `MessageDigest` và `Mac` theo đúng phạm vi mỗi request.
-- Xử lý streaming, content coding, proxy/gateway, client retry, key rotation và các lỗi thường gặp.
-- Thiết kế test vector độc lập để phát hiện lệch body bytes giữa sender và verifier.
+- Identify the **exact body bytes** used as input to SHA-256.
+- Distinguish **raw digest bytes**, hex, Base64, and their respective lengths.
+- Build and test a canonical request containing a content hash, including an **empty body**.
+- Implement Java 17 code with per-request scoped `MessageDigest` and `Mac`.
+- Handle streaming, content coding, proxy/gateway behavior, client retries, key rotation, and common pitfalls.
+- Design independent test vectors to detect body-byte mismatches between sender and verifier.
 
-## 2. Phân biệt content hash, checksum và HMAC signature
+## 2. Distinguishing content hash, checksum, and HMAC signature
 
-| Giá trị | Cách tạo | Cần secret? | Chứng minh được gì? |
+| Value | How it is created | Requires a secret? | What does it prove? |
 | --- | --- | --- | --- |
-| **Checksum thông thường** | CRC32 hoặc thuật toán kiểm lỗi truyền tải | Không | Phát hiện một số lỗi ngẫu nhiên, không phù hợp làm bằng chứng chống sửa đổi có chủ ý |
-| **Content hash SHA-256** | `SHA-256(bodyBytes)` | Không | Định danh digest mật mã của byte body với khả năng chống va chạm mạnh theo giả định thuật toán |
-| **HMAC signature** | `HMAC-SHA-256(secret, canonicalBytes)` | **Có** | Bên tạo tag biết secret; bảo vệ toàn vẹn **những byte nằm trong canonical request** |
-| **Chữ ký số bất đối xứng** | Ký bằng private key, xác minh bằng public key | Private key | Mô hình tin cậy khác HMAC; không được đồng nhất với shared-secret MAC |
+| **Ordinary checksum** | CRC32 or transport error-checking algorithm | No | Detects some accidental corruption; unsuitable as proof against intentional tampering |
+| **SHA-256 content hash** | `SHA-256(bodyBytes)` | No | Cryptographic digest identifying body bytes with strong collision resistance under algorithm assumptions |
+| **HMAC signature** | `HMAC-SHA-256(secret, canonicalBytes)` | **Yes** | The tag creator knows the secret; protects the integrity of **the bytes included in the canonical request** |
+| **Asymmetric digital signature** | Signed with private key, verified with public key | Private key | Different trust model from HMAC; must not be conflated with a shared-secret MAC |
 
-SHA-256 trả về **32 byte (256 bit)**. HMAC-SHA-256 đầy đủ cũng trả **32 byte**, nhưng hai thuật toán thực hiện nhiệm vụ khác nhau; **chúng không thể thay thế nhau** chỉ vì kích thước đầu ra giống nhau.
+SHA-256 returns **32 bytes (256 bits)**. Full HMAC-SHA-256 also returns **32 bytes**, but the two algorithms perform different jobs; **they cannot substitute for one another** just because their output sizes match.
 
-Một sơ đồ sai thường gặp:
+A common flawed scheme:
 
 ```text
 Client: X-Body-Hash = SHA-256(body)
-Server: so sánh X-Body-Hash với SHA-256(body)
-        -> kết luận request đã được xác thực      // SAI
+Server: compares X-Body-Hash with SHA-256(body)
+        -> concludes the request is authenticated      // WRONG
 ```
 
-Kẻ tấn công có thể thay body rồi tính lại cả header hash. Một sơ đồ đúng cho HMAC request authentication:
+An attacker can alter the body and recompute the hash header as well. A correct scheme for HMAC request authentication:
 
 ```text
 Client:
@@ -66,25 +66,25 @@ Client:
   signature   = HMAC(secret, canonical)
 
 Server:
-  contentHash = SHA-256(bodyBytes thực nhận)
-  canonical   = tự dựng từ request thật + hex(contentHash)
-  expected    = HMAC(secret ứng với client/keyId, canonical)
-  kiểm tra expected với signature client gửi
+  contentHash = SHA-256(actually received bodyBytes)
+  canonical   = reconstructed from real request + hex(contentHash)
+  expected    = HMAC(secret for client/keyId, canonical)
+  verify expected against client-sent signature
 ```
 
-Server tuyệt đối không dùng **duy nhất** một hash do client khai báo để dựng canonical string nếu chưa đối chiếu với **body thực nhận**.
+The server must never rely **solely** on a client-declared hash to construct the canonical string without verifying it against the **actually received body**.
 
-### 2.1. Vì sao SHA-256 phù hợp để ràng buộc body?
+### 2.1. Why is SHA-256 suitable for binding the body?
 
-SHA-256 là một hàm băm mật mã được thiết kế với tính chất khó tìm hai thông điệp khác nhau cho cùng digest. Với những hệ thống sử dụng **HMAC-SHA-256 trên canonical request**, dùng SHA-256 cho body hash là một lựa chọn phổ biến, dễ kiểm thử và có trong JDK.
+SHA-256 is a cryptographic hash function designed so that it is computationally infeasible to find two distinct messages yielding the same digest. For systems using **HMAC-SHA-256 over a canonical request**, using SHA-256 for the body hash is a widespread, easily testable choice built into the JDK.
 
-Tuy nhiên, bảo mật toàn bộ cơ chế còn phụ thuộc **bí mật của key HMAC**, quy tắc canonicalization, phân biệt các trường và cách server xử lý request. Digest mạnh không bảo vệ một trường bị bỏ khỏi hợp đồng ký. Hơn nữa, nếu secret bị lộ, đối thủ có thể tính cả content hash **và chữ ký HMAC mới** cho request tùy ý; phải thu hồi/xoay key.
+However, overall security still depends on **the secrecy of the HMAC key**, canonicalization rules, field separation, and how the server processes the request. A strong digest does not protect a field omitted from the signing contract. Moreover, if the secret is compromised, an adversary can compute both the content hash **and a new HMAC signature** for any arbitrary request; the key must be revoked/rotated.
 
-## 3. Content hash ký chính xác những byte nào?
+## 3. Which exact bytes does the content hash sign?
 
-Không nên định nghĩa một cách mơ hồ: “hash JSON body” hoặc “hash object body”. Cần định nghĩa **byte input** tại một điểm trên đường truyền.
+Do not define this vaguely as "hash the JSON body" or "hash the body object." You must define the **byte input** at a specific point on the path.
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```http
 POST /v1/payments?merchantId=m-42 HTTP/1.1
@@ -99,20 +99,20 @@ X-Signature: <base64-hmac-sha256>
 {"orderId":"O-42","amount":250000,"currency":"VND"}
 ```
 
-Với hợp đồng minh họa của bài:
+Under this lesson's illustrative contract:
 
-1. Client serialize JSON thành **`byte[]` UTF-8 đúng một lần**.
-2. Body được gửi **không nén**; `Content-Encoding` phải vắng mặt.
-3. Content hash là **`SHA-256` của 51 byte body** trong ví dụ, **không có LF cuối**.
-4. HTTP stack có thể thay framing vận chuyển, nhưng không được thay byte nội dung giữa sender và verifier.
-5. Verifier tính hash trên **byte body nhận được sau xử lý HTTP framing, trước JSON parsing, charset conversion hoặc serialization lại**.
-6. Phần body hash xuất hiện dưới dạng **64 ký tự hex lowercase** trong canonical request; không lấy từ một object JSON đã parse.
+1. The client serializes JSON into a UTF-8 **`byte[]` exactly once**.
+2. The body is sent **uncompressed**; `Content-Encoding` must be absent.
+3. The content hash is **`SHA-256` of the 51 body bytes** in the example, **without a trailing LF**.
+4. The HTTP stack may alter transport framing, but must not alter content bytes between sender and verifier.
+5. The verifier computes the hash over the **body bytes received after HTTP framing processing, before JSON parsing, charset conversion, or re-serialization**.
+6. The body hash appears as **64 lowercase hex characters** in the canonical request; it is never derived from an already parsed JSON object.
 
-Nếu framework đọc request vào `PaymentDto` rồi serialize lại để hash, byte có thể đổi vì thứ tự key, khoảng trắng, numeric representation hoặc các field chưa biết. Đó là **một hợp đồng khác** với ký raw body bytes.
+If the framework reads the request into `PaymentDto` and re-serializes it to hash, bytes can change due to key order, whitespace, numeric representation, or unknown fields. That is **a different contract** from signing raw body bytes.
 
-### 3.1. Cùng ý nghĩa JSON nhưng khác content hash
+### 3.1. Same JSON meaning, different content hash
 
-Hai chuỗi sau có thể mang thông tin nghiệp vụ tương đương:
+The following two strings carry equivalent business information:
 
 ```json
 {"amount":250000,"currency":"VND"}
@@ -122,33 +122,33 @@ Hai chuỗi sau có thể mang thông tin nghiệp vụ tương đương:
 { "currency": "VND", "amount": 250000 }
 ```
 
-Tuy nhiên, SHA-256 tính từ hai dãy byte khác nhau thường sẽ khác. Ngay cả cùng một JSON object, những thay đổi nhỏ cũng quan trọng:
+However, SHA-256 computed over two different byte sequences will generally differ. Even for the same JSON object, minor variations matter:
 
-- Có hoặc không có dấu xuống dòng cuối.
-- Khoảng trắng sau dấu phẩy hoặc dấu hai chấm.
-- Thứ tự property trong JSON.
-- Chuỗi Unicode được ghi trực tiếp hay dưới dạng `\uXXXX`.
-- Số được ghi thành `1`, `1.0` hoặc `1e0`.
-- Một bên dùng UTF-8, bên kia chuyển mã sang UTF-16.
-- Chuỗi chứa hai dạng Unicode có hình ảnh tương tự nhưng code point khác nhau.
+- Presence or absence of a trailing newline.
+- Whitespace after commas or colons.
+- Property order in JSON.
+- Unicode strings written literally versus as `\uXXXX`.
+- Numbers written as `1`, `1.0`, or `1e0`.
+- One side using UTF-8 while the other transcodes to UTF-16.
+- Strings containing two visually similar Unicode forms with different code points.
 
-Với hợp đồng **raw-body hash**, không được coi những cách biểu diễn trên là cùng byte. Nếu API muốn signature **bất biến theo cách serialize JSON**, cần một **hợp đồng canonical JSON riêng** (ví dụ một scheme canonical JSON được hai phía thực thi đúng), quản lý parser và duplicate object members. **Không tự “thử thêm” bước parse/serialize khi hash raw bytes không khớp**, vì có thể tạo sự mâu thuẫn giữa dữ liệu xác thực và dữ liệu nghiệp vụ.
+Under a **raw-body hash** contract, these representations must not be treated as the same bytes. If an API needs the signature to be **invariant to JSON serialization**, it needs a **separate canonical JSON contract** (such as a canonical JSON scheme implemented accurately by both sides), managing parsers and duplicate object members. **Never silently "fall back" to parse/re-serialize when the raw-byte hash mismatches**, as that can create a discrepancy between authenticated data and business data.
 
-## 4. Độ dài content hash và cách biểu diễn
+## 4. Content hash length and representation
 
-Đầu ra của `MessageDigest.getInstance("SHA-256").digest(bodyBytes)` là **mảng 32 byte**. Để đưa vào canonical string hoặc header, phải chọn encoding cố định theo **phiên bản hợp đồng**.
+The output of `MessageDigest.getInstance("SHA-256").digest(bodyBytes)` is a **32-byte array**. To include it in a canonical string or header, a fixed encoding must be chosen per **contract version**.
 
-| Cách biểu diễn SHA-256 | Độ dài | Ý nghĩa |
+| SHA-256 representation | Length | Meaning |
 | --- | --- | --- |
-| Raw digest | **32 byte** | Kết quả mật mã của SHA-256 |
-| Hex lowercase | **64 ký tự ASCII** | Hai ký tự hex cho mỗi byte, ví dụ `e3b0...` |
-| Base64 chuẩn có padding | **44 ký tự ASCII** | Mã hóa 32 byte bằng alphabet Base64 và dấu `=` cuối |
-| Base64URL không padding | **43 ký tự ASCII** | Dùng `-`, `_` thay cho `+`, `/`; bỏ padding |
-| Hex uppercase | **64 ký tự ASCII** | Vẫn cùng 32 byte nhưng canonical text **khác** hex lowercase |
+| Raw digest | **32 bytes** | Cryptographic output of SHA-256 |
+| Lowercase hex | **64 ASCII characters** | Two hex characters per byte, e.g., `e3b0...` |
+| Standard padded Base64 | **44 ASCII characters** | 32 bytes encoded with Base64 alphabet and trailing `=` |
+| Unpadded Base64URL | **43 ASCII characters** | Uses `-`, `_` instead of `+`, `/`; omits padding |
+| Uppercase hex | **64 ASCII characters** | Same 32 bytes, yet canonical text **differs** from lowercase hex |
 
-**Không ký số ký tự theo cảm giác.** Content hash dài 64 ký tự hex không có nghĩa là SHA-256 có đầu ra 64 byte. Nếu client ký lowercase hex mà server dùng uppercase hex, canonical request **khác byte**, dù digest thô giống nhau.
+**Do not guess lengths by intuition.** A 64-character hex content hash does not mean SHA-256 outputs 64 bytes. If the client signs lowercase hex while the server uses uppercase hex, the canonical request **differs in bytes**, even though the raw digest is identical.
 
-Ví dụ chuyển digest thành hex trong Java 17:
+Example converting a digest to hex in Java 17:
 
 ```java
 import java.security.MessageDigest;
@@ -159,81 +159,81 @@ byte[] digest =
 String lowercaseHex = HexFormat.of().formatHex(digest);
 ```
 
-Hợp đồng mẫu dùng **hex lowercase** và luôn tạo giá trị đó bằng cách encode **raw 32-byte digest**. Không dùng `byte[].toString()`, không đưa `Arrays.toString(digest)` vào canonical string, không ép digest thành UTF-8 text.
+The sample contract uses **lowercase hex** and always generates it by encoding the **raw 32-byte digest**. Do not use `byte[].toString()`, do not put `Arrays.toString(digest)` into the canonical string, and do not coerce raw digest bytes into UTF-8 text.
 
-### 4.1. Có nên nhận nhiều encoding cho cùng content hash?
+### 4.1. Should multiple encodings be accepted for the same content hash?
 
-Thường **không** nếu hợp đồng chỉ quy định một cách biểu diễn. Tự chấp nhận cả hex uppercase/lowercase, Base64/hex hoặc prefix thuật toán không rõ ràng làm tăng biến thể cần kiểm thử. Mỗi phiên bản cần nói rõ:
+Usually **no**, if the contract specifies a single representation. Accepting both uppercase/lowercase hex, Base64/hex, or ambiguous algorithm prefixes multiplies the variants that must be tested. Each version should specify:
 
-- Thuật toán băm (`SHA-256`).
+- Hash algorithm (`SHA-256`).
 - Input bytes.
-- Encoding chính xác (`hex lowercase`).
-- Vị trí content hash trong canonical request.
-- Xử lý body rỗng.
-- Giới hạn size, content coding và thứ tự các trường được ký.
+- Exact encoding (`lowercase hex`).
+- Position of the content hash in the canonical request.
+- Handling of an empty body.
+- Size limits, content coding, and the order of signed fields.
 
-Nếu hệ thống có nhu cầu nâng thuật toán hoặc thay định dạng digest, nên **version** hợp đồng, không đoán algorithm từ chuỗi do client gửi.
+If the system needs to upgrade algorithms or change digest formatting, **version** the contract rather than guessing the algorithm from a client-supplied string.
 
-## 5. Test vector cơ bản: body 51 byte và body rỗng
+## 5. Basic test vectors: 51-byte body and empty body
 
-### 5.1. Body JSON cố định
+### 5.1. Fixed JSON body
 
-Body test là **đúng 51 byte ASCII/UTF-8**, không có byte xuống dòng cuối:
+The test body is **exactly 51 ASCII/UTF-8 bytes**, with no trailing newline byte:
 
 ```json
 {"orderId":"O-42","amount":250000,"currency":"VND"}
 ```
 
-SHA-256 tương ứng ở dạng **hex lowercase**:
+The corresponding SHA-256 in **lowercase hex**:
 
 ```text
 ea646bb8b1903a83256034142a633e90ffad35b3a40bb4c5f0e8f1eb4f4f27f9
 ```
 
-Một cách thử sai có chủ đích là thêm `LF` sau `}`: body mới dài **52 byte** và có content hash khác. Mọi đơn vị trong pipeline phải biết rằng dấu LF ở phần trình bày Markdown **không thuộc body test**; trong code, nên tạo byte từ literal `String` không có `\n` cuối.
+An intentional negative test is adding `LF` after `}`: the new body is **52 bytes** long and has a different content hash. Every component in the pipeline must understand that the Markdown formatting LF **is not part of the test body**; in code, construct the bytes from a `String` literal without a trailing `\n`.
 
-### 5.2. SHA-256 của body rỗng
+### 5.2. SHA-256 of an empty body
 
-Nếu request thực sự không có body (0 byte), input là **mảng rỗng**, không phải text `""` có dấu ngoặc kép, không phải `{}`, không phải `null` và không phải newline:
+If the request genuinely has no body (0 bytes), the input is an **empty array**, not the text `""` with quotation marks, not `{}`, not `null`, and not a newline:
 
 ```text
 SHA-256(empty byte[]) =
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-**Body không có và body dài 0 byte** có thể được một hợp đồng ký ứng dụng xem như cùng byte content, nhưng điều đó không tự làm hai request tương đương về mọi header hoặc HTTP semantics. Nếu ứng dụng cần phân biệt chúng, phải đưa sự phân biệt ấy vào hợp đồng ký dưới dạng một trường khác.
+**An absent body and a 0-byte body** may be treated by an application signing contract as the same byte content, though that does not automatically make the two requests identical across all headers or HTTP semantics. If the application needs to distinguish them, that distinction must be included in the signing contract as a separate field.
 
-### 5.3. Trường hợp một byte cũng rất quan trọng
+### 5.3. Even a single byte matters
 
 ```text
 body = UTF8("{\"amount\":250000}")       -> SHA-256(body)
-body = UTF8("{\"amount\":250001}")       -> SHA-256(body khác)
-body = UTF8("{\"amount\":250000}\n")    -> SHA-256(body có LF cuối)
+body = UTF8("{\"amount\":250001}")       -> SHA-256(different body)
+body = UTF8("{\"amount\":250000}\n")    -> SHA-256(body with trailing LF)
 ```
 
-Cả ba đều là chuỗi JSON hoặc JSON kèm whitespace hợp lệ, nhưng **không có cùng content hash**. Test phải so đúng byte, thay vì chỉ parse JSON rồi so object.
+All three are valid JSON or JSON with whitespace, yet they **do not share the same content hash**. Tests must compare exact bytes rather than parsing JSON and comparing objects.
 
-## 6. Đưa content hash vào canonical request và HMAC
+## 6. Putting the content hash into the canonical request and HMAC
 
-Một content hash đứng riêng không chống sửa đổi có chủ ý. Ta cần **đưa content hash vào thông điệp được ký HMAC**, đồng thời ràng buộc các trường HTTP xác định ý nghĩa request.
+A standalone content hash does not prevent intentional tampering. You must **place the content hash into the HMAC-signed message** while binding the HTTP fields that define the request's meaning.
 
-Hợp đồng minh họa **`HMAC-SHA256-V1`**:
+Illustrative contract **`HMAC-SHA256-V1`**:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
-| Version | Dòng chữ `HMAC-SHA256-V1` |
+| Version | Literal line `HMAC-SHA256-V1` |
 | Method | `POST` |
 | Raw public path | `/v1/payments` |
-| Raw public query | `merchantId=m-42`, không gồm dấu `?` |
+| Raw public query | `merchantId=m-42`, excluding `?` |
 | Content-Type | `content-type:application/json` |
 | Client ID | `x-client-id:client-42` |
 | Key ID | `x-key-id:key-demo-01` |
 | Timestamp | `x-timestamp:1795856400` (Unix seconds; test only) |
 | Nonce | `x-nonce:AAAAAAAAAAAAAAAAAAAAAA` (test only) |
-| Content hash | SHA-256 trên đúng 51 byte body, biểu diễn hex lowercase |
-| Cấu trúc | **10 dòng**, nối bởi **LF (`\n`)**, **không có LF cuối** |
-| HMAC | `HmacSHA256` đầy đủ 32 byte |
-| Signature output | Base64 chuẩn có padding của raw HMAC tag |
+| Content hash | SHA-256 over the exact 51 body bytes, in lowercase hex |
+| Structure | **10 lines**, joined by **LF (`\n`)**, **no trailing LF** |
+| HMAC | Full 32-byte `HmacSHA256` |
+| Signature output | Standard padded Base64 of the raw HMAC tag |
 
 Canonical request:
 
@@ -250,31 +250,31 @@ x-nonce:AAAAAAAAAAAAAAAAAAAAAA
 ea646bb8b1903a83256034142a633e90ffad35b3a40bb4c5f0e8f1eb4f4f27f9
 ```
 
-Với **secret test công khai**, gồm 32 byte ASCII:
+With the **public test secret**, consisting of 32 ASCII bytes:
 
 ```text
 0123456789abcdef0123456789abcdef
 ```
 
-HMAC-SHA-256(Base64) của canonical request ở trên:
+The HMAC-SHA-256 (Base64) of the canonical request above is:
 
 ```text
 GMGNFyHLvQHRH53KE9+jTILR1qc0HauQJiX06bXm1n0=
 ```
 
-Hãy dùng vector này để kiểm tra **đầu ra của hai implementation độc lập**. Nếu body hash không đúng trước, **đừng** điều tra `Mac` ngay; cần xem lại body bytes, dấu LF, charset, compression và pipeline HTTP.
+Use this vector to verify the **output of two independent implementations**. If the body hash is wrong first, **do not** debug `Mac` immediately; inspect body bytes, LF characters, charset, compression, and the HTTP pipeline.
 
-**Các giá trị khóa, nonce và timestamp ở đây không an toàn để dùng production**. Trong ứng dụng thật, sender phải có secret ngẫu nhiên đủ entropy, timestamp hiện tại và nonce mới từ CSPRNG cho từng request.
+**The key, nonce, and timestamp values here are unsafe for production use.** In real applications, the sender must have a high-entropy random secret, a current timestamp, and a fresh CSPRNG nonce for every request.
 
-### 6.1. Những byte nào **không** tự được bảo vệ?
+### 6.1. Which bytes are **not** automatically protected?
 
-Ví dụ chỉ ký các trường nêu ở bảng. Những header khác có thể ảnh hưởng nghiệp vụ như `Idempotency-Key`, `X-Tenant-Id`, `Content-Encoding` hoặc `Host` nếu được dùng để route/diễn giải dữ liệu thì **phải được ký hoặc bảo vệ bằng ranh giới tin cậy khác**. Đặc biệt, ở V1 này `Content-Encoding` không được phép xuất hiện nên server phải **từ chối** request nén, chứ không mặc định chấp nhận.
+The example only signs the fields listed in the table. Other headers that can affect business logic—such as `Idempotency-Key`, `X-Tenant-Id`, `Content-Encoding`, or `Host`—if used for routing or data interpretation, **must be signed or protected by another trust boundary**. In particular, in this V1 `Content-Encoding` is forbidden, so the server must **reject** compressed requests rather than accepting them by default.
 
-Không đưa chính `X-Signature` vào canonical request khiến chữ ký phụ thuộc vòng vào chính nó. Algorithm, tag length, version và cách tạo content hash phải được quyết định theo **cấu hình hợp đồng đáng tin cậy**, không để một trường không ký của client tự hạ mức xác minh.
+Omitting `X-Signature` itself from the canonical request avoids circular dependency on the signature. Algorithm, tag length, version, and how the content hash is constructed must be determined by **trusted contract configuration**, never letting an unsigned client field downgrade verification.
 
-## 7. Java 17: tạo digest và HMAC từ đúng body bytes
+## 7. Java 17: generating digest and HMAC from exact body bytes
 
-Ví dụ dưới đây trình bày một utility có **`MessageDigest` và `Mac` local theo mỗi lần gọi**. Phần canonical request cố định endpoint thanh toán mẫu để tập trung vào content hash; production cần validate toàn bộ method, URI, signed headers và những ranh giới gateway trước khi dùng chung cho nhiều endpoint.
+The example below presents a utility with **per-call local `MessageDigest` and `Mac`**. The canonical request fixes the sample payment endpoint to focus on the content hash; production code must validate all methods, URIs, signed headers, and gateway boundaries before generalizing across endpoints.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -375,7 +375,7 @@ public final class ContentHashHmacV1 {
             return false;
         }
 
-        // Hợp đồng buộc Base64 chuẩn có padding, biểu diễn chính tắc.
+        // Contract enforces standard padded Base64, canonical representation.
         if (!Base64.getEncoder().encodeToString(suppliedTag)
                 .equals(suppliedBase64)) {
             return false;
@@ -395,15 +395,15 @@ public final class ContentHashHmacV1 {
 }
 ```
 
-**Giới hạn bảo mật của ví dụ:**
+**Security limitations of the example:**
 
-1. `canonicalRequest` cố định `POST /v1/payments?merchantId=m-42` và `Content-Type`; không được dùng nó để kiểm tra những request có path/query/body semantics khác. Ứng dụng thật phải tự dựng từ **HTTP request thực nhận** tại ranh giới đúng.
-2. `verifySignature` chỉ xác minh **byte HMAC** cho canonical string mà caller cung cấp. Nó **không tự** kiểm tra timestamp, nonce replay, key rotation hoặc authorization.
-3. Server phải dùng **body bytes thực nhận** để gọi `canonicalRequest`, không nhận một digest do client tự khai báo và coi đó là nội dung đã được kiểm tra.
-4. `MessageDigest.isEqual` được dùng để so sánh byte tag theo cách phù hợp hơn vòng lặp tự viết dừng sớm; đầu vào sai cú pháp và sai độ dài được từ chối trước bước này.
-5. Secret dùng cho HMAC phải được bảo vệ; không hard-code trong source, không log, không dùng giá trị test ở mục 6.
+1. `canonicalRequest` hardcodes `POST /v1/payments?merchantId=m-42` and `Content-Type`; do not use it to check requests with different path/query/body semantics. A real application must construct this from the **actually received HTTP request** at the proper boundary.
+2. `verifySignature` only verifies the **HMAC bytes** for the canonical string supplied by the caller. It **does not** check timestamps, nonce replay, key rotation, or authorization.
+3. The server must use the **actually received body bytes** when calling `canonicalRequest`, never accepting a client-declared digest as verified content.
+4. `MessageDigest.isEqual` is used to compare tag bytes, which is better than a custom early-exit loop; malformed syntax and wrong lengths are rejected prior to this step.
+5. The HMAC secret must be protected; never hardcode it in source, log it, or use the test value from section 6.
 
-### 7.1. Đối chiếu test vector bằng Java
+### 7.1. Verifying the test vector in Java
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -435,20 +435,20 @@ if (!actualTag.equals(
 }
 ```
 
-Đây là **mã minh họa test logic**, không phải một chương trình `main` hoàn chỉnh. Khi tích hợp với JUnit, nên dùng assertion thay vì `throw new AssertionError` thủ công. Bộ fixture cũng nên lưu **canonical bytes thật** (hoặc hex dump) để phát hiện lỗi newline/encoding nếu digest và HMAC khác.
+This is **illustrative test-logic code**, not a complete `main` program. When integrating with JUnit, use assertions instead of manually throwing `AssertionError`. Fixtures should also store **actual canonical bytes** (or a hex dump) to catch newline/encoding bugs if the digest and HMAC differ.
 
-## 8. Gửi HTTP request: hash đúng byte sẽ được phát
+## 8. Sending HTTP requests: hash the exact bytes that will be transmitted
 
-Một lỗi rất phổ biến là:
+A very common bug is:
 
 ```text
-1. Serialize object thành JSON A.
-2. Tính SHA-256(JSON A), ký HMAC.
-3. HTTP client lại serialize object thành JSON B khi gửi.
-4. Server tính SHA-256(JSON B) và từ chối vì khác digest.
+1. Serialize object to JSON A.
+2. Compute SHA-256(JSON A), sign HMAC.
+3. HTTP client re-serializes object to JSON B when sending.
+4. Server computes SHA-256(JSON B) and rejects due to digest mismatch.
 ```
 
-Ngay cả khi A và B đại diện cùng dữ liệu nghiệp vụ, chúng không nhất thiết có cùng byte. Với Java `HttpClient`, một cách đơn giản là dùng **một byte array cố định** cho cả hash và body publisher:
+Even if A and B represent the same business data, they do not necessarily share the same bytes. With Java `HttpClient`, a simple approach is using **one fixed byte array** for both hashing and the body publisher:
 
 ```java
 import java.net.URI;
@@ -462,7 +462,7 @@ byte[] bodyBytes = (
         "{\"orderId\":\"O-42\",\"amount\":250000,\"currency\":\"VND\"}"
 ).getBytes(StandardCharsets.UTF_8);
 
-// secretBytes tra từ secret manager, tương ứng keyId đã chọn.
+// secretBytes looked up from secret manager, corresponding to the chosen keyId.
 String clientId = "client-42";
 String keyId = "key-demo-01";
 String timestamp = Long.toString(Instant.now().getEpochSecond());
@@ -489,64 +489,64 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Bước quan trọng là `BodyPublishers.ofByteArray(bodyBytes)` sử dụng **chính mảng byte đã hash**. Từ lúc tính signature đến lúc gửi, không sửa nội dung mảng này; nếu có retry cần ký lại với timestamp/nonce mới theo chính sách. Ví dụ giữ riêng `secretBytes` vì quản lý khóa là trách nhiệm của tầng secret management.
+The crucial step is that `BodyPublishers.ofByteArray(bodyBytes)` uses the **exact byte array that was hashed**. Between computing the signature and sending, do not modify this array; on retries, re-sign with a fresh timestamp/nonce per policy. The example keeps `secretBytes` external because key management belongs to the secret-management layer.
 
-Không để HTTP middleware **thay JSON, thêm newline, nén body hoặc đổi charset** sau khi ký mà không định nghĩa rõ những biến đổi đó trong hợp đồng.
+Do not allow HTTP middleware to **alter JSON, append a newline, compress the body, or change the charset** after signing unless those transformations are explicitly defined in the contract.
 
-## 9. Server phải tự tính content hash từ body thực nhận
+## 9. The server must compute the content hash from the actually received body
 
-Một verifier an toàn nên tách các bước: kiểm tra cấu trúc request, giới hạn kích thước, lấy body bytes, hash, canonicalize, xác minh HMAC, kiểm replay rồi phân quyền.
+A secure verifier should separate steps: request structure validation, size limits, reading body bytes, hashing, canonicalizing, verifying HMAC, checking replay, and then authorization.
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP request] --> B[Giới hạn path query header body]
-    B --> C{Content-Type đúng và Content-Encoding vắng mặt?}
-    C -- Không --> X[Từ chối]
-    C -- Có --> D[Đọc body bytes tại điểm xác minh]
-    D --> E[Tự tính SHA-256 trên body bytes]
-    E --> F[Dựng canonical request từ method URI headers và digest]
-    F --> G[Tra secret ứng viên theo clientId/keyId]
-    G --> H[Tính HMAC và so sánh chữ ký]
-    H --> I{HMAC hợp lệ?}
-    I -- Không --> X
-    I -- Có --> J[Chấp nhận nonce bằng thao tác nguyên tử]
-    J --> K{Nonce mới?}
-    K -- Không / store lỗi --> X
-    K -- Có --> L[Thiết lập principal, kiểm tra phân quyền]
-    L --> M[Idempotency và nghiệp vụ]
+    A[Receive HTTP request] --> B[Enforce path, query, header, body limits]
+    B --> C{Valid Content-Type and Content-Encoding absent?}
+    C -- No --> X[Reject]
+    C -- Yes --> D[Read body bytes at verification point]
+    D --> E[Compute SHA-256 over body bytes]
+    E --> F[Build canonical request from method, URI, headers, and digest]
+    F --> G[Look up candidate secret by clientId/keyId]
+    G --> H[Compute HMAC and compare signature]
+    H --> I{Valid HMAC?}
+    I -- No --> X
+    I -- Yes --> J[Claim nonce via atomic operation]
+    J --> K{Fresh nonce?}
+    K -- No / store error --> X
+    K -- Yes --> L[Set principal, check authorization]
+    L --> M[Idempotency and business logic]
 ```
 
-**Không làm thế này** khi hợp đồng ký hash của raw body:
+**Do not do this** when the contract signs the hash of the raw body:
 
 ```java
-// SAI: ký bản JSON do server tạo lại, có thể khác payload gốc.
+// WRONG: signing JSON regenerated by the server, which may differ from the original payload.
 PaymentDto payment = objectMapper.readValue(bodyBytes, PaymentDto.class);
 byte[] reconstructed = objectMapper.writeValueAsBytes(payment);
 String hash = ContentHashHmacV1.contentHashHex(reconstructed);
 ```
 
-Tầng xác thực phải hash `bodyBytes` mà HTTP server nhận. Sau khi xác minh chữ ký, downstream parse **chính payload đã được kiểm tra**, và validate schema/kiểu dữ liệu/ràng buộc nghiệp vụ như bình thường.
+The authentication layer must hash the `bodyBytes` received by the HTTP server. After signature verification, downstream code parses **that exact verified payload** and validates schema, types, and business constraints as usual.
 
-### 9.1. Header content hash do client gửi có được tin không?
+### 9.1. Can a client-sent content hash header be trusted?
 
-Một API đôi khi có header custom:
+An API sometimes includes a custom header:
 
 ```http
 X-Content-SHA256: ea646bb8b1903a83256034142a633e90ffad35b3a40bb4c5f0e8f1eb4f4f27f9
 ```
 
-Header giúp debug hoặc tương thích một giao thức đã định, nhưng server phải:
+The header aids debugging or compatibility with a defined protocol, but the server must:
 
-1. Tự tính digest trên body thực nhận.
-2. Kiểm tra giá trị header, nếu được hợp đồng sử dụng, theo **đúng format và độ dài**; so với digest do server tính.
-3. Dựng canonical request bằng digest **đã được xác minh**, không mặc định tin header.
-4. Nếu header có tác động độc lập đến xử lý nghiệp vụ, phải đưa nó vào hợp đồng ký hoặc ràng buộc vào content hash đã ký.
+1. Independently compute the digest over the actually received body.
+2. Validate the header value, if used by the contract, for **exact format and length**; compare it against the server-computed digest.
+3. Build the canonical request using the **verified** digest, never trusting the header blindly.
+4. If the header independently affects business processing, include it in the signing contract or bind it to the signed content hash.
 
-Không nên tạo hai “nguồn sự thật” khác nhau: ví dụ verifier dùng `X-Content-SHA256` nhưng downstream xử lý body mới, hoặc server tin header `Content-Length` do client khai báo như bằng chứng body đã được bảo vệ. **Digest phải gắn với body bytes thực nhận**, không chỉ với metadata.
+Do not create two differing "sources of truth": for instance, having the verifier use `X-Content-SHA256` while downstream processes a different body, or trusting a client-declared `Content-Length` header as proof that the body is protected. **The digest must be bound to the actually received body bytes**, not merely metadata.
 
-## 10. Content hash và việc truyền body lớn bằng streaming
+## 10. Content hash and streaming large bodies
 
-Với file hàng trăm megabyte, tải toàn bộ body vào RAM chỉ để tạo SHA-256 có thể không phù hợp. `MessageDigest` trong JCA hỗ trợ **incremental hashing** qua `update(...)`.
+For files hundreds of megabytes in size, loading the entire body into RAM just to produce SHA-256 can be unsuitable. `MessageDigest` in JCA supports **incremental hashing** via `update(...)`.
 
 ```java
 import java.io.IOException;
@@ -572,7 +572,7 @@ public final class StreamingContentHash {
         long total = 0;
         int n;
 
-        // InputStream do caller sở hữu; hàm này không close input.
+        // Caller owns InputStream; this method does not close input.
         while ((n = input.read(buffer)) != -1) {
             if (n == 0) {
                 continue;
@@ -588,75 +588,75 @@ public final class StreamingContentHash {
 }
 ```
 
-Điểm kỹ thuật:
+Technical points:
 
-- `MessageDigest` được tạo **local**; state của một request không bị lẫn với request khác.
-- `maxBytes` giới hạn dữ liệu đã đọc **trước khi chuyển hết vào bộ nhớ**; HTTP gateway/server cũng phải áp dụng giới hạn riêng.
-- Mỗi chunk được hash **theo thứ tự nhận**, không hash riêng từng chunk rồi ghép các digest.
-- `InputStream` đã bị tiêu thụ sau khi hash. Server cần thiết kế cách cho business layer nhận **chính dữ liệu đã xác minh**: có thể spool vào vùng lưu trữ tạm có kiểm soát hoặc xử lý trong một pipeline được ràng buộc đúng.
-- Trên client, nếu phải đưa content hash vào **signature header trước khi gửi request**, thường cần hash file trước **một lượt**, rồi gửi lại **cùng snapshot byte không đổi**. Nếu file bị thay giữa hai lượt, chữ ký sẽ thất bại.
-- Ví dụ chỉ tính digest; HTTP framing, content coding, ghi nonce và quản lý secret nằm ngoài hàm.
+- `MessageDigest` is created **locally**; state from one request cannot bleed into another request.
+- `maxBytes` bounds data read **before buffering everything in memory**; the HTTP gateway/server must also enforce its own limits.
+- Each chunk is hashed **in order of receipt**, not hashed separately and concatenated.
+- The `InputStream` is consumed after hashing. The server must design how the business layer receives the **exact verified data**: either spooling to controlled temporary storage or processing in a properly bound pipeline.
+- On the client, if the content hash must go into a **signature header before sending the request**, you usually need to hash the file in **one pass** first, then send the **same immutable byte snapshot**. If the file changes between passes, verification will fail.
+- The example only computes the digest; HTTP framing, content coding, nonce recording, and secret management live outside this function.
 
-### 10.1. Vì sao SHA-256 của từng chunk rồi nối lại không đúng?
+### 10.1. Why is hashing each chunk and concatenating wrong?
 
 ```text
-Đúng:
+Correct:
   SHA-256(chunk1 || chunk2 || chunk3)
 
-Sai (không tương đương):
+Wrong (not equivalent):
   SHA-256(chunk1) || SHA-256(chunk2) || SHA-256(chunk3)
   SHA-256(SHA-256(chunk1) || SHA-256(chunk2))
 ```
 
-Nếu hợp đồng sử dụng hash của toàn bộ body, phải cập nhật **cùng một `MessageDigest`** bằng các byte liên tiếp, rồi gọi `digest()` **một lần** khi đã nhận đủ body. Kỹ thuật content-addressable hoặc Merkle tree có thể hữu ích cho hệ thống khác nhưng cần giao thức riêng, không tự thay được SHA-256(body).
+If the contract uses the hash of the whole body, you must feed the **same `MessageDigest`** with consecutive bytes, then call `digest()` **once** when all body bytes have been received. Content-addressable schemes or Merkle trees can be useful for other systems, but require their own protocol and cannot silently replace `SHA-256(body)`.
 
-## 11. Content coding, transfer framing và proxy/gateway
+## 11. Content coding, transfer framing, and proxy/gateway
 
-Content hash chỉ có ý nghĩa nếu cả hai phía nhất quán về **điểm lấy byte**. Đừng nhầm **HTTP transfer framing** với **content coding**:
+A content hash is only meaningful if both sides agree on the **byte extraction point**. Do not confuse **HTTP transfer framing** with **content coding**:
 
-- Với HTTP/1.1 `Transfer-Encoding: chunked`, marker kích thước chunk là phần **framing vận chuyển**, không phải JSON body bytes ứng dụng. Đổi cách chia chunk mà giữ nguyên content bytes **không** nên làm thay SHA-256(content bytes).
-- Với `Content-Encoding: gzip`, byte của message content có thể là **dữ liệu nén**. Nếu client hash byte nén nhưng gateway giải nén trước khi verifier đọc body, digest sẽ khác.
-- `Content-Type`/`charset` xác định ý nghĩa body khi parser diễn giải. Nếu một middleware đổi encoding hoặc serialize lại body, content hash thay đổi nếu hash đúng raw bytes.
+- With HTTP/1.1 `Transfer-Encoding: chunked`, chunk size markers are part of **transport framing**, not application JSON body bytes. Changing chunk boundaries while keeping content bytes identical **must not** change `SHA-256(content bytes)`.
+- With `Content-Encoding: gzip`, message content bytes can be **compressed data**. If the client hashes compressed bytes while the gateway decompresses before the verifier reads the body, the digests will differ.
+- `Content-Type`/`charset` defines body meaning when the parser interprets it. If middleware alters encoding or re-serializes the body, the content hash changes when hashing raw bytes.
 
-Hợp đồng `HMAC-SHA256-V1` trong bài chọn **không cho phép `Content-Encoding`**, xác minh raw content bytes trước khi JSON parse. API có nhu cầu gzip phải **định nghĩa phiên bản ký khác** nêu rõ body hash được tính trước hay sau content decoding, cách xử lý content-encoding header và mọi proxy có thể biến đổi payload.
+The `HMAC-SHA256-V1` contract in this lesson chooses to **disallow `Content-Encoding`**, verifying raw content bytes before JSON parsing. APIs needing gzip must **define another signing version** stating whether the body hash is computed before or after content decoding, how the `Content-Encoding` header is handled, and how any payload-transforming proxy behaves.
 
-| Tình huống | Body hash trong V1 | Hướng xử lý |
+| Scenario | Body hash in V1 | Handling |
 | --- | --- | --- |
-| HTTP/1.1 chunked → HTTP/2 framing, content giữ nguyên | **Không đổi** | Tính trên content bytes sau HTTP framing |
-| Gateway thêm một newline vào JSON | **Đổi** | Không để gateway sửa body đã ký |
-| Gateway format lại JSON | **Đổi** | Xác minh trước rewrite hoặc bảo toàn byte |
-| Proxy giải nén gzip | V1 **từ chối request nén** | Muốn hỗ trợ nén cần hợp đồng mới |
-| HTTP client tự dùng charset khác | **Đổi** | Serialize và gửi đúng UTF-8 byte đã hash |
-| Proxy sửa `Content-Type` đã ký | Canonical request khác | Thống nhất và bảo toàn header được ký |
-| Body bị cắt bớt | **Đổi** nếu hash trên body thực nhận | Giới hạn/kiểm tra framing, từ chối request không đầy đủ |
-| Gateway đổi public URI nhưng body giữ nguyên | Body hash không đổi, **HMAC có thể đổi** | Kiểm tra method/URI canonical ở ranh giới đúng |
+| HTTP/1.1 chunked → HTTP/2 framing, content intact | **Unchanged** | Compute over content bytes after HTTP framing |
+| Gateway appends a newline to JSON | **Changes** | Do not let the gateway alter a signed body |
+| Gateway reformats JSON | **Changes** | Verify before rewriting or preserve bytes |
+| Proxy decompresses gzip | V1 **rejects compressed requests** | Supporting compression requires a new contract |
+| HTTP client silently uses another charset | **Changes** | Serialize and send the exact UTF-8 bytes that were hashed |
+| Proxy modifies signed `Content-Type` | Canonical request differs | Align and preserve signed headers |
+| Body is truncated | **Changes** if hashed over received bytes | Enforce/check framing, reject incomplete requests |
+| Gateway changes public URI while body stays the same | Body hash unchanged, **HMAC may change** | Verify canonical method/URI at the proper boundary |
 
-### 11.1. Chọn điểm xác minh
+### 11.1. Choosing the verification point
 
-Có hai cách kiến trúc thường gặp:
+There are two common architectural approaches:
 
-**Xác minh tại gateway trước khi có biến đổi:** gateway nhìn thấy public method/URI, headers và body bytes theo hợp đồng; tính hash, xác minh HMAC rồi chuyển principal đã xác thực sang backend qua kênh tin cậy. Backend không được tin một header nhận diện client do Internet tự đặt.
+**Verify at the gateway before transformations:** the gateway sees the public method/URI, headers, and body bytes per the contract; computes the hash, verifies HMAC, and forwards the authenticated principal to the backend over a trusted channel. The backend must not trust an Internet-forged client identity header.
 
-**Xác minh tại backend:** gateway phải bảo toàn body bytes và những thành phần canonical khác hoặc truyền metadata đáng tin cậy có bảo vệ; backend cần biết chính xác byte nào client đã ký. Không sử dụng `X-Original-Body-Hash` hoặc `X-Original-URI` do client tự khai báo như bằng chứng về payload gốc.
+**Verify at the backend:** the gateway must preserve body bytes and other canonical fields or pass protected trusted metadata; the backend must know the exact bytes the client signed. Never use client-declared `X-Original-Body-Hash` or `X-Original-URI` headers as proof of the original payload.
 
-**Yêu cầu xuyên tầng:** downstream phải xử lý **cùng nội dung đã được xác minh**. Nếu verifier hash một bản, rồi gateway/filter thay body trước business logic, chữ ký hợp lệ cũng không chứng minh nội dung thực thi là nội dung đã ký.
+**Cross-layer requirement:** downstream must process the **same content that was verified**. If the verifier hashes one copy and a gateway/filter mutates the body before business logic, a valid signature does not prove the executed content was the signed content.
 
-## 12. Content hash với loại body khác JSON
+## 12. Content hash for non-JSON body types
 
-Không chỉ JSON mới có content hash. Cùng nguyên tắc áp dụng cho dữ liệu nhị phân, multipart, form-data, protobuf và file upload.
+Not only JSON uses content hashes. The same principles apply to binary data, multipart, form-data, protobuf, and file uploads.
 
-| Loại body | Đầu vào SHA-256 theo hợp đồng raw-body | Rủi ro |
+| Body type | SHA-256 input under raw-body contract | Risks |
 | --- | --- | --- |
-| `application/json` | Chính byte JSON UTF-8 phát đi | Serializer/whitespace/property order |
-| `text/plain` | Chính byte text theo charset đã thống nhất | LF vs CRLF, Unicode, charset |
-| `application/octet-stream` | Byte nhị phân | Không đọc như text hay sửa newline |
-| `multipart/form-data` | Toàn bộ multipart content bytes, bao gồm boundary và part headers | Client library tự sinh boundary hoặc thứ tự part |
-| `application/x-www-form-urlencoded` | Byte form-encoded, không phải `Map` đã parse | `+`/`%20`, thứ tự và duplicate keys |
-| Protobuf hoặc CBOR | Chính byte serialization | Thứ tự/trình bày không canonical nếu schema/encoder thay đổi |
+| `application/json` | Exact outgoing UTF-8 JSON bytes | Serializer/whitespace/property order |
+| `text/plain` | Exact text bytes in agreed charset | LF vs CRLF, Unicode, charset |
+| `application/octet-stream` | Binary bytes | Do not read as text or alter newlines |
+| `multipart/form-data` | Entire multipart content bytes, including boundaries and part headers | Client library auto-generates boundaries or part order |
+| `application/x-www-form-urlencoded` | Form-encoded bytes, not parsed `Map` | `+`/`%20`, order, and duplicate keys |
+| Protobuf or CBOR | Exact serialization bytes | Non-canonical order/encoding if schema/encoder changes |
 
-### 12.1. Multipart boundary và upload
+### 12.1. Multipart boundaries and uploads
 
-Hai request multipart chứa cùng file có thể có boundary khác nhau:
+Two multipart requests containing the same file can have different boundaries:
 
 ```text
 Content-Type: multipart/form-data; boundary=----BOUNDARY_A
@@ -666,84 +666,84 @@ Content-Type: multipart/form-data; boundary=----BOUNDARY_B
 ... multipart body bytes using BOUNDARY_B ...
 ```
 
-Nếu hợp đồng ký **raw multipart bytes**, boundary và bytes các part **đều nằm trong content hash**. Client phải chốt boundary và thứ tự nội dung trước khi ký; server hash chính bytes đã nhận. Không parse multipart thành `Map` rồi dựng lại một body mới để hash, trừ khi có một **hợp đồng canonical multipart khác**.
+If the contract signs **raw multipart bytes**, both the boundary and part bytes **are included in the content hash**. The client must lock down the boundary and content order before signing; the server hashes the exact received bytes. Do not parse multipart into a `Map` and rebuild a new body to hash, unless a **separate canonical multipart contract** exists.
 
-### 12.2. Body rỗng của GET/DELETE
+### 12.2. Empty bodies on GET/DELETE
 
-Một số endpoint GET không có body, nhưng không nên mặc định mọi `DELETE` hoặc `OPTIONS` đều có body rỗng. Hợp đồng phải nêu request body có được phép không, nếu có thì hash ra sao. Nếu policy cấm body, hãy **từ chối body không được phép** trước khi xác minh theo nội dung không đúng hợp đồng.
+Some GET endpoints have no body, but you should not assume every `DELETE` or `OPTIONS` has an empty body. The contract must state whether a request body is allowed and, if so, how it is hashed. If policy forbids a body, **reject disallowed bodies** before verifying against off-contract content.
 
-Với request thực sự dùng **0 byte**, SHA-256(empty) là vector ở mục 5; không được thay bằng hash của JSON `{}` hoặc chuỗi `null`.
+For requests that genuinely use **0 bytes**, `SHA-256(empty)` is the vector from section 5; never substitute the hash of JSON `{}` or the string `null`.
 
-## 13. Replay, key rotation, authorization và idempotency
+## 13. Replay, key rotation, authorization, and idempotency
 
-### 13.1. Content hash không chống phát lại
+### 13.1. Content hash does not prevent replay
 
-Một request có body hash đúng và HMAC hợp lệ vẫn có thể bị **phát lại nguyên vẹn**. Kẻ tấn công không cần sửa body, nên tất cả digest và signature vẫn khớp.
+A request with a valid body hash and valid HMAC can still be **replayed verbatim**. The attacker does not need to modify the body, so all digests and signatures still match.
 
-Cơ chế bảo vệ cần:
+Protection requires:
 
-1. **Timestamp và nonce phải được ký** trong canonical request.
-2. Server kiểm tra timestamp trong cửa sổ chấp nhận.
-3. Server xác minh HMAC trên content hash do mình tính lại.
-4. **Chỉ sau khi chữ ký hợp lệ**, server ghi nonce theo principal bằng thao tác **atomic insert-if-absent** ở kho dùng chung; nonce đã sử dụng bị từ chối.
-5. Retry có chủ đích cần timestamp/nonce/chữ ký mới. Với thanh toán, **idempotency key** giữ ổn định cho cùng ý định nghiệp vụ và cần được bảo vệ theo hợp đồng ký.
+1. **Timestamp and nonce must be signed** in the canonical request.
+2. The server checks the timestamp within an acceptable window.
+3. The server verifies HMAC over the content hash it recomputed itself.
+4. **Only after the signature succeeds**, the server records the nonce per principal via an **atomic insert-if-absent** operation in a shared store; reused nonces are rejected.
+5. Intentional retries require a fresh timestamp/nonce/signature. For payments, an **idempotency key** stays stable for the same business intent and must be protected under the signing contract.
 
-Body giống nhau **không đồng nghĩa request là replay**: hai thao tác độc lập có thể gửi đúng cùng JSON. Nonce phân biệt **lần gửi**, còn idempotency key phân biệt **ý định nghiệp vụ**.
+Identical bodies **do not mean a request is a replay**: two independent operations can send the exact same JSON. Nonces distinguish **transmission attempts**, while idempotency keys distinguish **business intent**.
 
-### 13.2. Xoay khóa ảnh hưởng signature nhưng không ảnh hưởng digest
+### 13.2. Key rotation affects the signature, not the digest
 
-Giả sử cùng một dãy 51 byte body:
+Given the same 51-byte body sequence:
 
 ```text
-SHA-256(bodyBytes) -> contentHash giống nhau
+SHA-256(bodyBytes) -> same contentHash
 
 HMAC(secret_A, canonicalRequest_A) -> signature_A
 HMAC(secret_B, canonicalRequest_B) -> signature_B
 ```
 
-Khi chuyển từ `keyId A` sang `keyId B`, body hash **không đổi** nếu byte không đổi. Signature HMAC thay đổi do secret và key ID được ràng buộc vào canonical request. Server phải chọn secret **đúng client/keyId**, kiểm tra thời hạn hiệu lực và thu hồi; không giữ một `Mac` mutable đã `init` với khóa cũ để dùng nhầm cho request mới.
+When rotating from `keyId A` to `keyId B`, the body hash **does not change** if the bytes do not change. The HMAC signature changes because the secret and key ID are bound into the canonical request. The server must select the secret **matching the client/keyId**, check validity window and revocation, and never reuse a mutable `Mac` initialized with an old key for a new request.
 
-Nếu secret bị lộ, người tấn công có thể tạo body mới, digest mới và HMAC mới. Chỉ đổi body hash algorithm không thay thế **thu hồi/xoay secret**.
+If the secret is compromised, an attacker can create new bodies, new digests, and new HMACs. Changing the body hash algorithm alone is no substitute for **secret revocation/rotation**.
 
-### 13.3. Phân quyền là bước riêng
+### 13.3. Authorization is a separate step
 
-HMAC hợp lệ chứng minh bên gửi có secret tương ứng và những byte đã ký còn nguyên vẹn. Nó **không chứng minh client có quyền** tạo giao dịch cho `merchantId=m-99` hay xem dữ liệu tenant khác. Sau xác thực, server phải kiểm tra quyền từ principal, scope và tài nguyên thực tế; body cũng cần schema/business validation (`amount > 0`, currency hợp lệ, idempotency key…).
+A valid HMAC proves the sender possesses the corresponding secret and that signed bytes are intact. It **does not prove the client is authorized** to create a transaction for `merchantId=m-99` or access another tenant's data. After authentication, the server must check permissions against the principal, scope, and actual resource; the body also requires schema/business validation (`amount > 0`, valid currency, idempotency key, etc.).
 
-## 14. Ma trận kiểm thử content hash
+## 14. Content hash test matrix
 
-Bộ kiểm thử nên có **expected digest từ vector độc lập**, và nên so sánh **canonical bytes** chứ không chỉ để signer tự gọi verifier của chính nó.
+The test suite should include **expected digests from independent vectors** and compare **canonical bytes**, rather than merely having the signer invoke its own verifier.
 
-| Ca kiểm thử | Input/biến đổi | Kỳ vọng |
+| Test case | Input/mutation | Expectation |
 | --- | --- | --- |
-| Vector body 51 byte | JSON chính xác ở mục 5 | Digest hex đúng vector |
-| Body rỗng | Input 0 byte | SHA-256 bằng `e3b0...b855` |
-| Body `{}` | Hai byte `{` và `}` | Digest **khác** body rỗng |
-| Thêm LF cuối | Thêm byte `0x0A` | Hash và HMAC thay đổi |
-| CRLF vs LF | Đổi line ending trong text | Hash thay đổi |
-| Đổi một chữ số | `250000` → `250001` | Hash/HMAC thay đổi |
-| JSON thêm whitespace | Không đổi object semantics | Hash thay đổi trong raw-body contract |
-| Đảo JSON fields | Cùng dữ liệu nghiệp vụ | Hash khác nếu byte khác |
-| Unicode escape | `é` vs `\u00e9` trong JSON | Hash khác nếu byte khác |
-| UTF-8 vs UTF-16 | Re-encode cùng text | Hash khác hoặc bị policy từ chối |
-| Binary body | Byte `0x00`, `0xFF` và dữ liệu bất kỳ | Hash đúng byte, không convert thành String |
-| Header digest giả | Client thay `X-Content-SHA256` nhưng giữ body | Server tự tính và từ chối header không khớp |
-| Body bị sửa sau khi ký | Thay body giữ signature | HMAC không khớp |
-| Content-Encoding gzip | Header/body dùng gzip trong V1 | Từ chối vì contract cấm coding |
-| Gateway JSON rewrite | Proxy serialize lại JSON | Test phát hiện khác byte |
-| Thay transfer framing | Chunked → HTTP/2 nhưng content giữ nguyên | Hash giữ nguyên |
-| Streaming vs one-shot | `MessageDigest.update` theo chunk vs `digest(all)` | Digest giống hệt |
-| Stream đọc thiếu | Dừng trước byte cuối | Hash khác; kiểm soát framing và lỗi transport |
-| Body vượt giới hạn | Tải vượt `maxBytes` | Từ chối trước khi dùng nhiều tài nguyên |
-| Test vector HMAC | 10 dòng canonical + secret test | Signature đúng giá trị `GMGN...` |
-| Sửa method/URI/header | Body hash giữ nguyên | HMAC phải từ chối khi trường đã ký thay đổi |
-| Timestamp ngoài cửa sổ | HMAC hợp lệ của request quá hạn | Từ chối theo policy |
-| Replay nonce | Gửi lại request hợp lệ đã dùng nonce | Replay store từ chối |
-| Key rotation | Secret mới + key ID mới | Body digest giữ nguyên, HMAC khác |
-| Thiếu quyền | HMAC đúng, merchant không thuộc client | Authorization từ chối |
-| Concurrency | Nhiều request với body/key khác nhau | Không lẫn `MessageDigest`/`Mac` state |
-| Multipart boundary | Cùng file nhưng boundary khác | Raw-body hash khác |
+| 51-byte body vector | Exact JSON from section 5 | Digest hex matches vector |
+| Empty body | 0-byte input | SHA-256 equals `e3b0...b855` |
+| Body `{}` | Two bytes `{` and `}` | Digest **differs** from empty body |
+| Trailing LF added | Append byte `0x0A` | Hash and HMAC change |
+| CRLF vs LF | Change line endings in text | Hash changes |
+| Single digit changed | `250000` → `250001` | Hash/HMAC change |
+| Added JSON whitespace | Object semantics unchanged | Hash changes under raw-body contract |
+| Reordered JSON fields | Same business data | Hash differs if bytes differ |
+| Unicode escape | `é` vs `\u00e9` in JSON | Hash differs if bytes differ |
+| UTF-8 vs UTF-16 | Re-encode same text | Hash differs or rejected by policy |
+| Binary body | Bytes `0x00`, `0xFF`, arbitrary data | Hash exact bytes, do not convert to `String` |
+| Spoofed digest header | Client alters `X-Content-SHA256` while keeping body | Server recomputes and rejects mismatched header |
+| Body tampered after signing | Alter body, keep signature | HMAC mismatches |
+| `Content-Encoding` gzip | Header/body uses gzip in V1 | Rejected because contract forbids coding |
+| Gateway JSON rewrite | Proxy re-serializes JSON | Test detects byte difference |
+| Changed transfer framing | Chunked → HTTP/2 with content intact | Hash remains unchanged |
+| Streaming vs one-shot | `MessageDigest.update` by chunk vs `digest(all)` | Identical digest |
+| Incomplete stream read | Stops before final byte | Hash differs; control framing and transport errors |
+| Oversized body | Payload exceeds `maxBytes` | Rejected before consuming excessive resources |
+| HMAC test vector | 10-line canonical + test secret | Signature equals `GMGN...` |
+| Altered method/URI/header | Body hash unchanged | HMAC must reject when signed fields change |
+| Out-of-window timestamp | Valid HMAC of expired request | Rejected per policy |
+| Replay nonce | Resend valid request with used nonce | Replay store rejects |
+| Key rotation | New secret + new key ID | Body digest unchanged, HMAC differs |
+| Missing authorization | Valid HMAC, merchant outside client scope | Authorization rejects |
+| Concurrency | Multiple requests with different bodies/keys | No cross-contamination of `MessageDigest`/`Mac` state |
+| Multipart boundary | Same file with different boundary | Raw-body hash differs |
 
-### 14.1. Một số assertion Java thiết yếu
+### 14.1. Essential Java assertions
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -783,9 +783,9 @@ class ContentHashHmacV1Test {
 }
 ```
 
-Các test dùng **JUnit 5** và chỉ minh họa; dự án cần có dependency JUnit tương ứng. Để xác minh toàn tuyến, hãy kiểm thử thêm raw HTTP request được phát thật, xử lý proxy, body buffering ở Spring/Servlet và các tình huống thất bại của replay store.
+These tests use **JUnit 5** and are illustrative only; the project needs the corresponding JUnit dependencies. To verify the full path, also test actual raw HTTP requests on the wire, proxy handling, body buffering in Spring/Servlet, and replay-store failure scenarios.
 
-### 14.2. Kiểm thử tích hợp theo đường đi
+### 14.2. Path-based integration testing
 
 ```text
 Java sender
@@ -798,32 +798,31 @@ Java sender
   -> authorization + business handler
 ```
 
-Với mỗi điểm có thể biến đổi body, cần **test fixture** chứng minh byte mà verifier hash **là cùng byte mà sender đã ký**. Khi debug trong môi trường an toàn, có thể so `SHA-256` từng chặng và byte fixture. Production không nên log body nhạy cảm hoặc chữ ký HMAC nguyên vẹn vì có nguy cơ rò rỉ thông tin hoặc hỗ trợ replay trong cửa sổ hiệu lực.
+At every point that could mutate the body, you need **test fixtures** proving the bytes the verifier hashes **are the exact bytes the sender signed**. When debugging in a safe environment, you can compare `SHA-256` per hop alongside byte fixtures. Production should not log sensitive bodies or intact HMAC signatures, as that risks leaking data or enabling replay within the validity window.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-Một API thanh toán nhận JSON qua HTTPS, xác thực bằng HMAC-SHA-256 và canonical request gồm method, public URI, `Content-Type`, client ID, key ID, timestamp, nonce và **SHA-256(raw body bytes)**. API gateway có thể nén/giải nén dữ liệu, còn backend Java sử dụng Jackson để đọc JSON.
+A payment API receives JSON over HTTPS, authenticates via HMAC-SHA-256, and uses a canonical request consisting of method, public URI, `Content-Type`, client ID, key ID, timestamp, nonce, and **SHA-256(raw body bytes)**. The API gateway may compress/decompress data, while the Java backend uses Jackson to read JSON.
 
-Hãy phân tích:
+Analyze:
 
-1. Nếu client tính SHA-256 trên JSON A nhưng Java HTTP client gửi JSON B do serializer chạy lại, tại sao chữ ký có thể sai?
-2. Với raw-body contract, hai JSON có nội dung tương đương nhưng khác whitespace có cùng content hash không?
-3. Body rỗng chính xác cần digest nào? Digest đó có bằng SHA-256 của `{}` không?
-4. Một header `X-Content-SHA256` có đủ để xác thực client không? Server phải tự làm bước nào?
-5. Nếu gateway giải nén body trước khi verifier kiểm HMAC, hai phía phải thống nhất điều gì? Với V1 của bài nên xử lý ra sao?
-6. Vì sao `SHA-256(chunk1) || SHA-256(chunk2)` không tương đương `SHA-256(chunk1 || chunk2)`?
-7. Khi upload file lớn, làm sao tính digest mà không tải toàn bộ file vào heap? Làm sao bảo đảm file không đổi giữa lúc hash và lúc gửi?
-8. Thay chữ ký HMAC bằng body hash do client gửi có còn chứng minh possession of secret không?
-9. Vì sao timestamp và nonce phải nằm trong canonical request? Content hash có tự chống replay không?
-10. Cùng body bytes nhưng đổi sang key ID/secret mới, phần nào giữ nguyên và phần nào thay đổi?
-11. HMAC đúng nhưng client muốn tạo giao dịch cho merchant không thuộc quyền; server phải quyết định ở lớp nào?
-12. Trong debugging, nếu client/server có SHA-256(body) khác nhau, nên kiểm tra gì trước khi nghi ngờ thư viện HMAC?
+1. If the client computes SHA-256 over JSON A, but the Java HTTP client sends JSON B because a serializer ran again, why can the signature fail?
+2. Under a raw-body contract, do two JSON payloads with equivalent content but different whitespace share the same content hash?
+3. What exact digest does an empty body require? Does that digest equal SHA-256 of `{}`?
+4. Is an `X-Content-SHA256` header enough to authenticate the client? Which step must the server perform itself?
+5. If the gateway decompresses the body before the verifier checks HMAC, what must the two sides agree on? Under this lesson's V1, how should it be handled?
+6. Why is `SHA-256(chunk1) || SHA-256(chunk2)` not equivalent to `SHA-256(chunk1 || chunk2)`?
+7. When uploading a large file, how do you compute the digest without loading the whole file into the heap? How do you ensure the file does not change between hashing and sending?
+8. Does replacing the HMAC signature with a client-sent body hash still prove possession of the secret?
+9. Why must timestamp and nonce be in the canonical request? Does the content hash itself prevent replay?
+10. With the same body bytes but switching to a new key ID/secret, which part stays the same and which part changes?
+11. The HMAC is valid, yet the client wants to create a transaction for a merchant it does not own; at which layer must the server decide?
+12. During debugging, if the client and server get different SHA-256(body) values, what should you check before suspecting the HMAC library?
 
-**Gợi ý trả lời:** (1) Vì A/B khác byte; (2) không; (3) `e3b0...b855`, khác `{}`; (4) không, server tự hash raw bytes và xác minh HMAC; (5) thống nhất ranh giới content coding, V1 từ chối gzip; (6) cấu trúc phép băm khác nhau; (7) dùng incremental `MessageDigest.update` và snapshot không đổi; (8) không; (9) ngăn sửa timestamp/nonce và cần kho nonce nguyên tử, hash không chống replay; (10) body digest giống, HMAC thay theo secret/keyId; (11) authorization; (12) raw body bytes, newline, charset, middleware, nén/giải nén, gateway, Content-Type rồi canonical headers.
+**Answer hints:** (1) Because A and B differ in bytes; (2) no; (3) `e3b0...b855`, different from `{}`; (4) no, the server hashes raw bytes itself and verifies HMAC; (5) agree on the content-coding boundary, V1 rejects gzip; (6) hash construction differs; (7) use incremental `MessageDigest.update` and an immutable snapshot; (8) no; (9) prevents tampering with timestamp/nonce and requires an atomic nonce store, hashing does not prevent replay; (10) body digest stays the same, HMAC changes per secret/keyId; (11) authorization; (12) raw body bytes, newlines, charset, middleware, compression/decompression, gateway, `Content-Type`, then canonical headers.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Content hash là cách ràng buộc chính xác byte nội dung HTTP vào canonical request được HMAC bảo vệ.** Với hợp đồng mẫu, client và server đều tính **SHA-256 trên raw body bytes**, biểu diễn **hex lowercase 64 ký tự** rồi đưa giá trị đó vào chuỗi canonical theo thứ tự đã định. HMAC dùng secret để ký **toàn bộ canonical request**, không chỉ digest.
+**A content hash is how HTTP content bytes are accurately bound into an HMAC-protected canonical request.** Under the sample contract, both client and server compute **SHA-256 over raw body bytes**, encode it as **64 lowercase hex characters**, and place that value into the canonical string in a defined order. HMAC uses the secret to sign **the entire canonical request**, not just the digest.
 
-Độ an toàn thực tế phụ thuộc ranh giới byte: sender phải **hash đúng dữ liệu sẽ gửi**, verifier phải **hash đúng dữ liệu thực nhận**, và proxy/gateway không được làm lệch body hoặc các trường đã ký. SHA-256 không thay thế HMAC; HMAC không thay thế timestamp/nonce chống replay, key rotation, phân quyền, validation nghiệp vụ và idempotency. Một bộ **golden test vector + kiểm thử streaming + e2e qua gateway** là nền tảng để phát hiện sớm các lỗi này trước khi triển khai production.
-
+Practical security depends on byte boundaries: the sender must **hash the exact data it will send**, the verifier must **hash the exact data it receives**, and proxies/gateways must not alter the body or signed fields. SHA-256 does not replace HMAC; HMAC does not replace replay-preventing timestamp/nonce, key rotation, authorization, business validation, and idempotency. A suite of **golden test vectors + streaming tests + e2e gateway tests** is essential to catch these bugs early before production deployment.

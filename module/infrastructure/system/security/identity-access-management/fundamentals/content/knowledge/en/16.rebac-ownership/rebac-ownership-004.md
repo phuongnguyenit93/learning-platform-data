@@ -1,39 +1,39 @@
-# Organization membership
+# Organization Membership
 
-## 1. Organization membership trong IAM là gì?
+## 1. What Is Organization Membership in IAM?
 
-Organization membership là quan hệ xác định một chủ thể thuộc về một tổ chức trong ứng dụng. Quan hệ này trả lời câu hỏi: “Người dùng này có tư cách gì trong tổ chức đang được xét, và tư cách đó còn hiệu lực không?”.
+Organization membership is a relationship defining that a subject belongs to an organization in an application. This relationship answers the question: “What standing does this user hold in the organization under consideration, and is that standing still valid?”.
 
-Trong hệ thống SaaS phục vụ nhiều khách hàng, một tài khoản có thể tham gia nhiều tổ chức. Lan có thể là quản trị viên của tổ chức An Phát, đồng thời là thành viên thông thường của tổ chức Bình Minh. Hai tư cách đó cùng gắn với một danh tính đăng nhập, nhưng tạo ra các phạm vi quyền khác nhau.
+In a multi-customer SaaS system, one account can participate in multiple organizations. Lan may be an administrator of organization An Phát while simultaneously being an ordinary member of organization Bình Minh. Both standings attach to the same login identity, yet they produce different permission scopes.
 
-Đăng nhập thành công chứng minh một danh tính theo cơ chế xác thực đã triển khai. Membership bổ sung một quan hệ nghiệp vụ. Quyền đọc tài liệu, mời thành viên hoặc chuyển quyền sở hữu còn phải được xác định từ membership, vai trò và quan hệ với đối tượng cụ thể.
+Successful login proves an identity under the implemented authentication mechanism. Membership adds a business relationship. Permissions to read documents, invite members, or transfer ownership still must be determined from membership, roles, and relationships with specific objects.
 
-Trong ReBAC — Relationship-Based Access Control, membership thường là một cạnh trong đồ thị quan hệ. Quyền có thể được suy ra từ cạnh ấy khi mô hình phân quyền định nghĩa đường suy luận tương ứng. Tài liệu [User Groups của OpenFGA](https://openfga.dev/docs/modeling/user-groups) minh họa việc gán quyền cho một tập thành viên và kiểm tra quyền của từng người trong tập đó.
+In ReBAC — Relationship-Based Access Control — membership is typically an edge in the relationship graph. Permissions can be derived from that edge when the authorization model defines corresponding inference paths. [OpenFGA's User Groups documentation](https://openfga.dev/docs/modeling/user-groups) illustrates assigning permissions to a member set and checking permissions of individuals in that set.
 
-Bài học sử dụng một ứng dụng tài liệu B2B tự thiết kế để giải thích membership. Tên trạng thái, trường dữ liệu, chính sách và code trong ví dụ không phải schema bắt buộc của một nhà cung cấp IAM.
+This lesson uses a custom-designed B2B document application to explain membership. Status names, data fields, policies, and code in the examples are not mandatory schemas of any IAM vendor.
 
-## 2. Phân biệt organization, tenant, team và ownership
+## 2. Distinguishing Organization, Tenant, Team, and Ownership
 
-| Khái niệm | Ý nghĩa trong ví dụ | Không tự suy ra điều gì? |
+| Concept | Meaning in the Example | What It Does Not Automatically Imply |
 | --- | --- | --- |
-| Organization | Đơn vị hợp tác và quản trị thành viên, chẳng hạn một công ty khách hàng | Không tự tạo quyền trên mọi đối tượng của công ty |
-| Tenant | Phạm vi cô lập dữ liệu và hoạt động của ứng dụng | Không nhất thiết luôn trùng một pháp nhân hay một organization |
-| Team | Nhóm làm việc bên trong organization | Không tự cấp vai trò quản trị organization |
-| Membership | Quan hệ giữa chủ thể và organization, có trạng thái và phạm vi | Không phải thuộc tính toàn cục chỉ có một giá trị |
-| Organization role | Vai trò gắn với membership, như `MEMBER`, `ADMIN`, `OWNER` | Không có hiệu lực ở organization khác |
-| Resource ownership | Quan hệ sở hữu một tài nguyên, như chủ tài liệu | Không tự cho phép quản lý membership của organization |
+| Organization | Unit of collaboration and member management, such as a customer company | Does not automatically grant permissions on every company object |
+| Tenant | Isolation scope for application data and operations | Does not always coincide 1:1 with a legal entity or organization |
+| Team | Working group inside an organization | Does not automatically grant organization administration roles |
+| Membership | Relationship between subject and organization, with status and scope | Not a global single-valued attribute |
+| Organization role | Role tied to membership, such as `MEMBER`, `ADMIN`, `OWNER` | Not valid in another organization |
+| Resource ownership | Ownership relationship over a resource, such as document owner | Does not automatically allow managing organization membership |
 
-Để dễ theo dõi, ví dụ của bài chọn một organization tương ứng một tenant dữ liệu. Đây là quyết định thiết kế của ví dụ. Nếu một sản phẩm có nhiều organization trong cùng tenant hoặc mô hình nhiều cấp, phải mô tả mapping và ranh giới quyền riêng.
+For clarity, this lesson's example maps one organization to one data tenant. That is a design choice for the example. If a product has multiple organizations inside one tenant or a multi-level model, its mapping and permission boundaries must be specified separately.
 
-Trong cùng một nhà cung cấp danh tính, từ “tenant” còn có thể chỉ vùng cấu hình của nhà cung cấp. Người có quyền quản trị vùng cấu hình đó không đồng nghĩa là quản trị viên của mọi organization khách hàng trong ứng dụng.
+Within an identity provider, the word “tenant” can also refer to a provider configuration area. Someone administering that configuration area is not thereby an administrator of every customer organization in the application.
 
-Tương tự, organization owner là một vai trò quản trị do sản phẩm định nghĩa. Nó không tự động đồng nghĩa với chủ sở hữu mọi tài liệu. Quyền quản lý thanh toán, thay đổi thành viên, xuất dữ liệu và đọc tài liệu mật có thể cần các capability khác nhau.
+Similarly, organization owner is a product-defined administrative role. It is not automatically synonymous with owner of every document. Managing billing, changing members, exporting data, and reading confidential documents may require different capabilities.
 
-## 3. Đặt membership ở đúng nơi trong mô hình dữ liệu
+## 3. Placing Membership in the Right Place in the Data Model
 
-### 3.1. Một người dùng, nhiều membership
+### 3.1. One User, Multiple Memberships
 
-Một mô hình khó mở rộng là đặt duy nhất `organizationId` và `role` trên bảng người dùng:
+A hard-to-scale model places a single `organizationId` and `role` on the user table:
 
 ```text
 User:
@@ -42,9 +42,9 @@ User:
     role = ADMIN
 ```
 
-Khi Lan tham gia `org-b`, hệ thống không còn biết role nào áp dụng cho organization nào. Nếu sửa `organizationId`, tư cách cũ có thể mất; nếu giữ một role toàn cục, quyền quản trị có thể bị dùng nhầm ở tổ chức khác.
+When Lan joins `org-b`, the system can no longer tell which role applies to which organization. Overwriting `organizationId` can lose the prior standing; keeping a global role can cause administrative permissions to be misused in the wrong organization.
 
-Mô hình quan hệ tách biệt sẽ diễn đạt rõ hơn:
+A separated relationship model expresses this more cleanly:
 
 ```text
 Principal:
@@ -66,19 +66,19 @@ Membership:
     version
 ```
 
-Trong ví dụ, `membershipKind` phân biệt nhân viên và khách cộng tác. Nó không tự cấp quyền; policy phải quy định ý nghĩa của từng loại. `validUntil` cho phép membership có thời hạn. `version` hỗ trợ phát hiện thay đổi và kiểm soát dữ liệu cũ.
+In the example, `membershipKind` distinguishes employees from collaborating guests. It does not grant permissions on its own; policy must specify what each kind means. `validUntil` allows time-bounded memberships. `version` supports change detection and stale-data control.
 
-### 3.2. Ràng buộc danh tính và tính duy nhất
+### 3.2. Identity Binding and Uniqueness
 
-Nên gắn membership với định danh nội bộ ổn định của principal. Nếu liên kết nhiều nhà cung cấp danh tính, backend có thể ánh xạ cặp `(issuer, subject)` đã được kiểm chứng đến principal nội bộ. Không coi chuỗi subject của hai issuer khác nhau là cùng một người.
+Tie membership to a stable internal principal identifier. When federating multiple identity providers, the backend can map verified `(issuer, subject)` pairs to an internal principal. Do not treat the same subject string from two different issuers as the same person.
 
-Email có thể phục vụ liên hệ và gửi lời mời, nhưng có thể thay đổi hoặc được tái cấp. Không dùng email làm bằng chứng duy nhất để tự động ghép tài khoản vào mọi membership lịch sử. Quy trình liên kết tài khoản cần xác minh quyền kiểm soát và chính sách phù hợp.
+Email can serve for contact and sending invitations, but can change or be reassigned. Do not use email as sole proof to automatically merge an account into all historical memberships. Account linking workflows must verify control and follow appropriate policy.
 
-Một thiết kế giữ một bản ghi membership hiện tại cho mỗi cặp `(organizationId, principalId)` có thể áp dụng unique constraint trên cặp đó. Lịch sử thay đổi được lưu riêng. Nếu thiết kế cho phép nhiều giai đoạn membership, cần định danh giai đoạn và ngăn các trạng thái hiệu lực chồng lấn ngoài ý muốn.
+A design keeping one current membership record per `(organizationId, principalId)` pair can enforce a unique constraint on that pair. Change history is stored separately. If the design allows multiple membership periods, identify each period and prevent unintended overlapping active states.
 
-### 3.3. Invitation nên được phân biệt với membership hiệu lực
+### 3.3. Invitations Should Be Distinguished from Active Membership
 
-Ví dụ tách lời mời khỏi membership:
+Example separating invitations from membership:
 
 ```text
 Invitation:
@@ -92,38 +92,38 @@ Invitation:
     version
 ```
 
-Một invitation ở trạng thái `PENDING` chưa tạo quyền truy cập. Sau khi người nhận xác thực và chấp nhận theo đúng điều kiện, backend mới tạo hoặc chuyển membership thành `ACTIVE`.
+An invitation in the `PENDING` state does not yet create access permissions. Only after the recipient authenticates and accepts under proper conditions does the backend create or transition the membership to `ACTIVE`.
 
-Thiết kế khác có thể lưu membership với trạng thái `INVITED`. Điều cốt yếu là logic phân quyền không coi bản ghi được mời là membership đang hoạt động.
+Another design might store membership with an `INVITED` state. The essential point is that authorization logic must not treat an invited record as an active membership.
 
-## 4. Ví dụ: một danh tính trong hai tổ chức
+## 4. Example: One Identity Across Two Organizations
 
-Giả sử ứng dụng có những bản ghi sau:
+Suppose the application has the following records:
 
-| Principal | Organization | Trạng thái membership | Vai trò |
+| Principal | Organization | Membership Status | Role |
 | --- | --- | --- | --- |
 | Lan | `org-a` — An Phát | `ACTIVE` | `ADMIN` |
 | Lan | `org-b` — Bình Minh | `ACTIVE` | `MEMBER` |
 | Bình | `org-a` — An Phát | `SUSPENDED` | `MEMBER` |
-| Chi | `org-a` — An Phát | `ACTIVE` | `MEMBER`, loại khách cộng tác |
+| Chi | `org-a` — An Phát | `ACTIVE` | `MEMBER`, guest collaborator kind |
 
-Một số tài nguyên thuộc hai organization:
+Several resources belong to the two organizations:
 
-| Tài nguyên | Organization sở hữu | Chia sẻ trong ví dụ |
+| Resource | Owning Organization | Sharing in Example |
 | --- | --- | --- |
-| `doc-public-a` | `org-a` | Chia sẻ cho thành viên của `org-a` |
-| `doc-private-a` | `org-a` | Chỉ Lan được gán quyền xem trực tiếp |
-| `doc-public-b` | `org-b` | Chia sẻ cho thành viên của `org-b` |
+| `doc-public-a` | `org-a` | Shared with members of `org-a` |
+| `doc-private-a` | `org-a` | Direct view permission assigned only to Lan |
+| `doc-public-b` | `org-b` | Shared with members of `org-b` |
 
-Từ dữ liệu này, Lan có thể có quyền quản lý thành viên ở `org-a` nhưng không có quyền tương tự ở `org-b`. Bình không được hưởng quyền của thành viên đang hoạt động ở `org-a`. Chi cần được đánh giá theo chính sách áp dụng cho membership loại khách; nhãn “khách” tự nó chưa quyết định đọc được tài liệu nào.
+From this data, Lan may have member-management permission in `org-a` but not in `org-b`. Bình does not receive active member permissions in `org-a`. Chi must be evaluated under the policy applying to guest-kind memberships; the label “guest” by itself does not determine which documents can be read.
 
-Đối với các công thức tiếp theo, ví dụ chỉ dùng điều kiện membership đang hoạt động và quyền tài liệu. Nếu sản phẩm cần hạn chế khách cộng tác hơn nhân viên, phải bổ sung điều kiện đó một cách rõ ràng.
+For the formulas that follow, the example uses only active membership and document permission conditions. If a product needs to restrict guest collaborators more than employees, that condition must be added explicitly.
 
-## 5. Membership là một cạnh, quyền là một đường suy luận
+## 5. Membership Is an Edge; Permission Is a Derivation Path
 
-### 5.1. Biểu diễn đồ thị
+### 5.1. Graph Representation
 
-Có thể viết quan hệ dưới dạng ký hiệu minh họa:
+Relationships can be written in illustrative notation:
 
 ```text
 organization:org-a#member@user:lan
@@ -132,24 +132,24 @@ document:doc-public-a#organization@organization:org-a
 document:doc-private-a#viewer@user:lan
 ```
 
-Đọc dòng đầu là “Lan có quan hệ member với org-a”. Ký hiệu này chỉ giúp trình bày cạnh; không phải một lệnh API để chép nguyên vào mọi relationship engine.
+Read the first line as “Lan has the member relation with org-a”. This notation only helps illustrate edges; it is not an API command to copy verbatim into every relationship engine.
 
 ```mermaid
 flowchart LR
     L[Lan] -->|membership ACTIVE, ADMIN| A[Organization org-a]
     L -->|membership ACTIVE, MEMBER| B[Organization org-b]
-    X[Bình] -.->|membership SUSPENDED| A
-    DA[Tài liệu A] -->|thuộc| A
-    DB[Tài liệu B] -->|thuộc| B
-    L -->|viewer trực tiếp| P[Tài liệu riêng A]
-    P -->|thuộc| A
+    X[Binh] -.->|membership SUSPENDED| A
+    DA[Document A] -->|belongs to| A
+    DB[Document B] -->|belongs to| B
+    L -->|direct viewer| P[Private Document A]
+    P -->|belongs to| A
 ```
 
-Cạnh bị đình chỉ vẫn có thể được giữ trong kho nghiệp vụ để phục vụ lịch sử, nhưng không được sử dụng như bằng chứng membership hiệu lực. Nếu relationship store chỉ biểu diễn cạnh đang hiệu lực, bản chiếu sang store đó phải phản ánh trạng thái này.
+A suspended edge may still be kept in the business store for history, but must not be used as proof of active membership. If the relationship store represents only active edges, the projection into that store must reflect this state.
 
-### 5.2. Công thức truy cập minh họa
+### 5.2. Illustrative Access Formula
 
-Ví dụ chọn chính sách: mọi lần đọc tài liệu nội bộ đều cần membership còn hiệu lực trong organization sở hữu tài liệu, cùng một đường cấp quyền trên tài liệu.
+The example chooses this policy: every read of an internal document requires active membership in the organization owning the document, together with a permission-granting path on the document.
 
 ```text
 CanRead(user, document, contextOrg) =
@@ -163,35 +163,35 @@ CanRead(user, document, contextOrg) =
     )
 ```
 
-Trong đó:
+Where:
 
 ```text
 ActiveMembership(user, org) =
     Membership(user, org).state == ACTIVE
-    AND (validUntil không có OR now < validUntil)
+    AND (no validUntil OR now < validUntil)
 ```
 
-`SharedWithMembers(document, org)` là một grant rõ ràng cho tập thành viên của organization đó. Việc `document` thuộc `org` không tự tạo ra grant này. Tài liệu riêng tư vẫn có thể thuộc organization mà chỉ một số thành viên được xem.
+`SharedWithMembers(document, org)` is an explicit grant to the member set of that organization. A `document` belonging to `org` does not create this grant automatically. Private documents can still belong to the organization while only certain members can view them.
 
-Với công thức trên, quan hệ viewer trực tiếp không vượt qua điều kiện membership. Khi Lan rời organization, một cạnh viewer còn sót lại không đủ để tiếp tục đọc tài liệu nội bộ. Đây là chính sách được chọn cho bài, không phải quy luật mặc định của mọi hệ thống ReBAC.
+With the formula above, a direct viewer relationship does not bypass the membership condition. When Lan leaves the organization, a leftover viewer edge is not enough to continue reading internal documents. This is the chosen policy for the lesson, not a default law of all ReBAC systems.
 
-Nếu sản phẩm hỗ trợ chia sẻ cho người ngoài organization, cần thiết kế một nhánh cấp quyền bên ngoài riêng, có phạm vi, thời hạn và khả năng thu hồi. Không âm thầm bỏ điều kiện membership của toàn bộ ứng dụng để hỗ trợ một trường hợp ngoại lệ.
+If the product supports sharing with people outside the organization, design a separate external sharing branch with scope, expiration, and revocation capabilities. Do not silently drop the membership requirement across the whole application just to support one exception.
 
-### 5.3. Organization context của request
+### 5.3. Organization Context of a Request
 
-Lan thuộc cả `org-a` và `org-b`, nhưng một request cần biết đang hành động trong phạm vi nào. Không nên lấy hợp của mọi quyền ở mọi organization rồi dùng kết quả đó cho bất kỳ đối tượng nào.
+Lan belongs to both `org-a` and `org-b`, yet a request needs to know which scope it is acting within. Do not take the union of all permissions across all organizations and use that result for any object.
 
-Ví dụ, khi Lan ở context `org-b`, request quản lý thành viên `org-a` cần bị chặn hoặc phải chuyển sang một luồng context được xác minh phù hợp. Role `ADMIN` của `org-a` không được trở thành role `ADMIN` của phiên `org-b`.
+For example, when Lan is in the `org-b` context, a request to manage `org-a` members must be blocked or switched through a properly verified context flow. An `ADMIN` role in `org-a` must not become an `ADMIN` role in an `org-b` session.
 
-OpenFGA có hướng dẫn về việc kết hợp quyền với ngữ cảnh organization trong [Authorization Through Organization Context](https://openfga.dev/docs/modeling/organization-context-authorization). Trong ứng dụng của bài, context là dữ liệu của từng request sau khi backend kiểm tra, không phải một trường `currentOrganization` toàn cục được sửa trên tài khoản.
+OpenFGA provides guidance on combining permissions with organization context in [Authorization Through Organization Context](https://openfga.dev/docs/modeling/organization-context-authorization). In this lesson's application, context is per-request data validated by the backend, not a global `currentOrganization` field mutated on the user account.
 
-Hai tab trình duyệt có thể làm việc với hai organization khác nhau. Ghi “organization hiện tại” vào một biến toàn cục hoặc bản ghi dùng chung có thể khiến tab này thay đổi phạm vi của tab kia. Cần ràng buộc context vào request, phiên hoặc token đúng theo thiết kế và kiểm tra lại ở backend.
+Two browser tabs can work in two different organizations. Writing “current organization” to a global variable or shared record can cause one tab to alter the other tab's scope. Context must be bound to the request, session, or token according to design and re-verified in the backend.
 
-## 6. Tách membership khỏi vai trò và quyền quản trị
+## 6. Separating Membership from Roles and Administrative Permissions
 
-Membership thể hiện sự tham gia; role mô tả một tập khả năng trong phạm vi organization. Có thể biểu diễn role bằng trường trên membership hoặc bằng các quan hệ như `organization#admin`. Trong cả hai cách, phải xác định điều kiện hiệu lực.
+Membership represents participation; roles describe a set of capabilities within the organization scope. Roles can be represented as a field on membership or as relations like `organization#admin`. In either approach, validity conditions must be specified.
 
-Ví dụ chọn quy tắc:
+Example chosen rule:
 
 ```text
 CanManageMembers(actor, targetOrg, contextOrg) =
@@ -202,110 +202,110 @@ CanManageMembers(actor, targetOrg, contextOrg) =
     AND HasRole(actor, targetOrg, ADMIN or OWNER)
 ```
 
-Điều này chưa nói ADMIN được cấp mọi role. Thao tác tạo thành viên thường và chuyển quyền OWNER có mức ảnh hưởng khác nhau. Ví dụ có thể cho ADMIN mời MEMBER, còn cấp ADMIN hoặc chuyển OWNER yêu cầu capability riêng, xác thực tăng cường và một quy trình cụ thể.
+This does not state that ADMIN can assign every role. Creating regular members and transferring the OWNER role have different impact levels. For instance, ADMIN might invite MEMBER, while assigning ADMIN or transferring OWNER requires separate capabilities, step-up authentication, and a dedicated workflow.
 
-| Thao tác | Điều kiện cần được định nghĩa riêng |
+| Operation | Conditions Requiring Separate Definition |
 | --- | --- |
-| Mời MEMBER | Quyền mời, phạm vi organization, điều kiện người nhận |
-| Cấp ADMIN | Ai được cấp vai trò quản trị và có cần phê duyệt không? |
-| Đình chỉ thành viên | Ai được đình chỉ ai, có ngoại lệ với owner không? |
-| Xóa owner cuối cùng | Cách giữ organization còn người quản trị hợp lệ |
-| Chuyển ownership | Xác nhận người nhận, kiểm tra quyền và chuyển đổi nhất quán |
-| Tự thay đổi role | Có bị chặn để tránh tự nâng quyền không? |
+| Invite MEMBER | Invite permission, organization scope, recipient eligibility |
+| Assign ADMIN | Who can grant admin roles and is approval needed? |
+| Suspend member | Who can suspend whom; are there exceptions for owners? |
+| Remove last owner | How to ensure the organization retains valid administrators |
+| Transfer ownership | Recipient confirmation, authorization checks, and consistent switch |
+| Change own role | Is it blocked to prevent self-escalation? |
 
-Owner cuối cùng là một bất biến của thiết kế, không chỉ là kiểm tra trên giao diện. Nếu hai owner đồng thời tự rời organization, hai request cùng đếm thấy còn người khác rồi cùng rời đi có thể để lại organization không owner. Cần bảo vệ bất biến trong giao dịch hoặc cơ chế đồng bộ thích hợp.
+Last-owner preservation is a design invariant, not just a UI check. If two owners simultaneously leave the organization, both requests may count another owner remaining and both depart, leaving the organization ownerless. The invariant must be protected in transactions or appropriate synchronization mechanisms.
 
-Quyền quản trị membership cũng không tự tạo quyền đọc mọi tài liệu bí mật. Nếu sản phẩm cho phép quản trị viên truy cập đặc biệt, đường truy cập đó cần chính sách và dấu vết riêng.
+Membership administration permissions also do not automatically grant permission to read all confidential documents. If a product allows administrators special access, that access path requires its own policy and audit trail.
 
-## 7. Vòng đời membership
+## 7. Membership Lifecycle
 
-Ví dụ sử dụng các trạng thái hiệu lực sau:
+The example uses the following effective states:
 
-| Trạng thái | Ý nghĩa | Tạo quyền theo membership trong ví dụ? |
+| State | Meaning | Grants Membership-Based Permissions in Example? |
 | --- | --- | --- |
-| `ACTIVE` | Đã tham gia và chưa bị vô hiệu hóa | Có thể, nếu chưa hết hạn và đáp ứng policy |
-| `SUSPENDED` | Tạm đình chỉ tư cách truy cập | Không |
-| `REMOVED` | Membership đã kết thúc | Không |
+| `ACTIVE` | Joined and not deactivated | Possibly, if unexpired and policy is met |
+| `SUSPENDED` | Access standing temporarily suspended | No |
+| `REMOVED` | Membership has ended | No |
 
-Invitation có vòng đời riêng: `PENDING`, `ACCEPTED`, `EXPIRED`, `REVOKED`. Đây là các tên được tự định nghĩa để giải thích quy trình.
+Invitations have their own lifecycle: `PENDING`, `ACCEPTED`, `EXPIRED`, `REVOKED`. These are custom-defined names to explain the workflow.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Chấp nhận lời mời hợp lệ hoặc provisioning được phép
-    ACTIVE --> SUSPENDED: Đình chỉ
-    SUSPENDED --> ACTIVE: Khôi phục được phép
-    ACTIVE --> REMOVED: Rời hoặc bị loại
-    SUSPENDED --> REMOVED: Chấm dứt membership
+    [*] --> ACTIVE: Accept valid invitation or permitted provisioning
+    ACTIVE --> SUSPENDED: Suspend
+    SUSPENDED --> ACTIVE: Permitted restoration
+    ACTIVE --> REMOVED: Leave or removed
+    SUSPENDED --> REMOVED: Terminate membership
     REMOVED --> [*]
 ```
 
-Membership có `validUntil` cũng mất hiệu lực khi tới thời điểm hết hạn, dù một tác vụ nền chưa cập nhật nhãn trạng thái. Không nên đợi cron chạy xong mới ngừng cấp quyền cho membership đã hết thời gian cho phép.
+A membership with `validUntil` also loses effect once expiration time arrives, even if a background job has not yet updated the status label. Do not wait for a cron job to run before stopping access for an expired membership.
 
-Trong ví dụ, tái gia nhập sau `REMOVED` là một giai đoạn cấp quyền mới. Backend tăng version hoặc tạo membership mới có định danh mới và xét lại role, grant theo team cùng quyền trực tiếp. Không tự khôi phục mọi đặc quyền trước đây chỉ vì cặp user và organization giống nhau.
+In the example, rejoining after `REMOVED` is a new authorization period. The backend increments the version or creates a new membership with a new identifier and re-evaluates roles, team grants, and direct permissions. Do not automatically restore all prior privileges merely because the user and organization pair is the same.
 
-## 8. Luồng mời và chấp nhận thành viên
+## 8. Member Invitation and Acceptance Flows
 
-### 8.1. Tạo lời mời
+### 8.1. Creating an Invitation
 
-Backend xác thực actor, kiểm tra membership của actor trong organization đích và kiểm tra capability cho role được mời. Actor gửi `organizationId` không có nghĩa actor được quản lý organization ấy.
+The backend authenticates the actor, verifies the actor's membership in the target organization, and checks capability for the invited role. The actor sending `organizationId` does not mean the actor can manage that organization.
 
-Lời mời cần ràng buộc với organization, người nhận theo cơ chế đã chọn, role được yêu cầu và thời hạn. Nếu dùng token bí mật, cần bảo vệ token khi lưu trữ, truyền tải và ghi log; có thể lưu giá trị kiểm chứng một chiều thay vì lưu nguyên token.
+Invitations must bind to the organization, recipient per the chosen mechanism, requested role, and expiration time. If a secret token is used, protect the token in storage, transit, and logs; store a one-way verifier instead of the raw token.
 
-Không nhận payload `{ "role": "OWNER" }` rồi ghi thẳng vào membership chỉ vì actor có quyền mời người dùng thông thường. Backend phải giới hạn role actor được cấp và các điều kiện tương ứng.
+Do not accept `{ "role": "OWNER" }` and write it straight into membership merely because the actor has permission to invite regular users. The backend must restrict which roles the actor can grant and their corresponding conditions.
 
-### 8.2. Chấp nhận lời mời
+### 8.2. Accepting an Invitation
 
-Một quy trình minh họa:
+An illustrative workflow:
 
 ```text
-1. Xác thực người đang chấp nhận.
-2. Kiểm tra token hoặc bằng chứng của invitation.
-3. Kiểm tra organization đích còn hoạt động.
-4. Kiểm tra lời mời chưa hết hạn, chưa thu hồi, chưa sử dụng.
-5. Xác minh danh tính hiện tại khớp điều kiện người nhận.
-6. Kiểm tra lại quyền cấp theo chính sách đang áp dụng.
-7. Tạo hoặc kích hoạt membership và đánh dấu lời mời đã dùng.
-8. Ghi audit và đồng bộ dữ liệu phân quyền theo cơ chế được thiết kế.
+1. Authenticate the accepting user.
+2. Verify the invitation token or proof.
+3. Verify the target organization is active.
+4. Verify the invitation is unexpired, unrevoked, and unused.
+5. Verify current identity matches recipient binding conditions.
+6. Re-verify grant permission under currently active policy.
+7. Create or activate membership and mark the invitation used.
+8. Record audit log and synchronize authorization data per designed mechanism.
 ```
 
-Điều kiện ở bước 6 cần được công bố. Ví dụ có thể yêu cầu người mời vẫn còn capability cấp role tương ứng, hoặc yêu cầu phê duyệt mới nếu chính sách đã thay đổi. Không mặc định lời mời cũ hợp lệ vô hạn sau khi actor mất quyền.
+Conditions at step 6 must be explicitly stated. For example, policy may require the inviter to still hold capability to grant the corresponding role, or require new approval if policy changed. Never assume old invitations stay valid indefinitely after the actor loses permissions.
 
-Thao tác đánh dấu đã dùng và kích hoạt membership cần bảo vệ trước hai lần chấp nhận đồng thời. Có thể dùng giao dịch và cập nhật có điều kiện trên trạng thái cùng version. Nếu membership đã tồn tại, quy trình phải có kết quả idempotent hoặc từ chối rõ ràng, không âm thầm nâng role.
+Marking the invitation used and activating membership must be protected against two concurrent acceptances. Transactions and conditional updates on state plus version can be used. If membership already exists, the flow must produce an idempotent result or explicitly reject, never silently escalate roles.
 
-### 8.3. Tự động tham gia qua domain hoặc SSO
+### 8.3. Auto-Joining via Domain or SSO
 
-Email cùng đuôi tên miền chưa đủ để kết luận người dùng được tham gia organization. Tên miền có thể gắn với nhiều đối tác, tài khoản có thể là khách hoặc doanh nghiệp có quy tắc onboarding riêng.
+Matching an email domain suffix is not enough to conclude a user is allowed to join an organization. Domains can belong to multiple partners, accounts may be guests, or enterprises may have dedicated onboarding rules.
 
-Tự động tham gia chỉ nên xảy ra theo chính sách provisioning được cấu hình: domain đã được xác minh theo cơ chế của hệ thống, nhà cung cấp danh tính được tin cậy, mapping organization đúng và role mặc định phù hợp. Trạng thái membership cần tiếp tục phản ánh thay đổi từ nguồn có thẩm quyền.
+Auto-joining should happen only under a configured provisioning policy: domain verified by the system's mechanism, trusted identity provider, accurate organization mapping, and appropriate default role. Membership status should continue reflecting changes from the authoritative source.
 
-SSO thành công giải quyết một phần xác thực. Nó không tự quyết định mọi quyền trong ứng dụng. Nếu ứng dụng tin một claim để tạo membership, phải xác định issuer, audience, mapping và điều kiện tạo hoặc thu hồi quan hệ đó.
+Successful SSO solves part of authentication. It does not automatically decide all permissions in the application. If the application trusts a claim to create membership, specify issuer, audience, mapping, and conditions for creating or revoking that relationship.
 
-## 9. Kiểm tra một request truy cập tài liệu
+## 9. Checking a Document Access Request
 
-Giả sử Lan gọi:
+Suppose Lan calls:
 
 ```http
 GET /organizations/org-a/documents/doc-private-a
 Authorization: Bearer <access-token>
 ```
 
-Đường dẫn cung cấp organization được chọn. Backend vẫn phải xác thực token, xác định principal và kiểm tra tư cách hiện tại của principal trong organization ấy. Đây cũng là nguyên tắc context tenant được xác minh ở server được nêu trong [OWASP Multi-Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+The path supplies the selected organization. The backend still must verify the token, identify the principal, and check the principal's current standing in that organization. This is also the principle of server-verified tenant context described in the [OWASP Multi-Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
 
-Luồng minh họa:
+Illustrative flow:
 
 ```text
-AuthenticatedPrincipal = xác minh token hoặc phiên
-SelectedOrg = org-a từ route, được xem là lựa chọn cần kiểm tra
-Membership = tìm theo (SelectedOrg, AuthenticatedPrincipal.id)
-Organization = lấy trạng thái org-a từ nguồn có thẩm quyền
-Document = tìm theo (SelectedOrg, doc-private-a)
-Decision = đánh giá membership và quyền tài liệu
-Chỉ trả dữ liệu khi Decision cho phép
+AuthenticatedPrincipal = verify token or session
+SelectedOrg = org-a from route, treated as choice to verify
+Membership = look up by (SelectedOrg, AuthenticatedPrincipal.id)
+Organization = fetch org-a status from authoritative source
+Document = look up by (SelectedOrg, doc-private-a)
+Decision = evaluate membership and document permissions
+Return data only when Decision permits
 ```
 
-Không cần để client gửi role hoặc trạng thái membership. Nếu client có gửi các trường đó, backend không dùng chúng làm bằng chứng cấp quyền.
+There is no need for the client to send role or membership state. If the client sends those fields anyway, the backend must not use them as permission proof.
 
-Truy vấn tài liệu cần bị ràng buộc với organization đã được xác minh. Cách biểu diễn dữ liệu có thể khác nhau, nhưng một truy vấn SQL minh họa là:
+Document queries must be constrained by the verified organization. Data representations vary, but an illustrative SQL query is:
 
 ```sql
 SELECT id, organization_id, shared_with_members
@@ -314,13 +314,13 @@ WHERE organization_id = :verified_organization_id
   AND id = :document_id;
 ```
 
-Đây là truy vấn lấy metadata cần thiết để đánh giá, không phải một lớp phân quyền hoàn chỉnh. Sau khi xác định organization của tài liệu, vẫn phải kiểm tra quyền tài liệu cụ thể. Parameterized query ngăn một nhóm lỗi chèn lệnh, nhưng không tự chứng minh quyền đối với giá trị organization được truyền vào.
+This query fetches metadata required for evaluation, not a complete authorization layer. After confirming the document's organization, still check specific document permissions. Parameterized queries prevent one class of injection bugs, but do not prove permission for the passed organization value.
 
-Giữa lúc kiểm tra và lúc lấy nội dung, tài liệu có thể đổi organization hoặc grant. Đường thực thi cần dùng snapshot, version hoặc giao dịch phù hợp với mức nhất quán được yêu cầu. Không kiểm tra một tài liệu rồi dùng mã tài liệu khác ở bước trả dữ liệu.
+Between check time and content retrieval, the document might change organization or grants. The execution path needs snapshots, versions, or transactions matching required consistency. Never check one document and then use another document ID at the data-return step.
 
-## 10. Java minh họa điều kiện membership có phạm vi
+## 10. Java Illustration of Scoped Membership Conditions
 
-Ví dụ Java 17 dưới đây minh họa công thức đọc tài liệu đã nêu. Mọi đối tượng đầu vào phải do backend dựng từ danh tính đã xác thực và dữ liệu được tin cậy. Đoạn code không triển khai xác thực token, repository, cache, relationship engine hay quản lý giao dịch.
+The Java 17 example below illustrates the document-reading formula described above. All input objects must be constructed by the backend from authenticated identities and trusted data. The snippet does not implement token verification, repositories, caches, relationship engines, or transaction management.
 
 ```java
 import java.time.Instant;
@@ -418,7 +418,7 @@ public class OrganizationMembershipExample {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 true
@@ -427,130 +427,130 @@ false
 false
 ```
 
-Lần gọi thứ nhất đáp ứng membership cùng organization và có grant viewer. Lần hai dùng context khác organization của tài liệu. Lần ba membership bị đình chỉ. Lần bốn cố dùng membership của `org-b` cho tài liệu và context `org-a`.
+The first call satisfies matching-organization membership and has a viewer grant. The second uses a context different from the document's organization. The third has a suspended membership. The fourth attempts to use `org-b` membership for an `org-a` document and context.
 
-Điểm quan trọng là kiểm tra cả `membership.principalId` và `membership.organizationId`, không chỉ `state == ACTIVE`. Một bản ghi membership hợp lệ của người khác hoặc của tổ chức khác không phải bằng chứng cho request hiện tại.
+The crucial point is checking both `membership.principalId` and `membership.organizationId`, not just `state == ACTIVE`. A valid membership record belonging to someone else or another organization is not proof for the current request.
 
-Ví dụ dùng Boolean cho ngắn gọn. Trong một dịch vụ thực tế, không tìm thấy membership, membership hết hiệu lực và nguồn dữ liệu timeout cần được phân biệt để ghi log và vận hành. Khi không có đủ bằng chứng cấp quyền, tầng thực thi không được tiếp tục truy cập chỉ vì không có kết quả từ chối rõ ràng.
+The example uses Boolean for brevity. In a real service, missing membership, expired membership, and data-source timeouts should be distinguished for logging and operations. When sufficient authorization evidence is absent, the enforcement layer must not allow access merely for lack of an explicit deny result.
 
-Thời gian `now` phải đến từ nguồn server được kiểm soát. Cho client gửi thời điểm quá khứ để vượt qua `validUntil` sẽ làm mất ý nghĩa của kiểm tra hạn membership.
+The timestamp `now` must come from a controlled server source. Letting the client pass a past timestamp to bypass `validUntil` defeats membership expiration checks.
 
-## 11. Team membership và kế thừa trong organization
+## 11. Team Membership and Inheritance Inside an Organization
 
-Một organization có thể có nhiều team, mỗi team được chia sẻ một số tài liệu. Khi thêm nhánh quyền theo team, cần giữ ranh giới organization:
+An organization may contain many teams, each shared on certain documents. When adding a team-based permission branch, keep organization boundaries intact:
 
 ```text
 TeamGrant(user, document, org) =
-    có team T sao cho:
+    there exists team T such that:
         TeamOrganization(T) == org
         AND MemberOfTeam(user, T)
         AND SharedWithTeam(document, T)
 
-CanRead = các điều kiện chung về tài khoản, organization và membership
+CanRead = general conditions on account, organization, and membership
           AND (DirectViewer OR SharedWithMembers OR TeamGrant)
 ```
 
-Team membership cần là quan hệ được quản lý, không phải danh sách team do client tự khai. Nếu cho team lồng nhau, phải quy định quan hệ nào được suy luận, giới hạn độ sâu, cách ngăn chu trình và tác động khi một team đổi organization.
+Team membership must be a managed relationship, not a client-declared team list. If nested teams are allowed, define which relationships are derived, depth limits, cycle prevention, and the impact when a team changes organization.
 
-Một quan hệ “organization mẹ–organization con” cũng không mặc định có tính kế thừa quyền. Người dùng là thành viên organization mẹ không tự động trở thành thành viên mọi organization con. Nếu sản phẩm cần khả năng này, mô hình phải định nghĩa đường suy luận và những loại quyền có thể đi qua đường đó.
+A “parent organization–child organization” relationship also does not default to permission inheritance. A user who is a member of a parent organization does not automatically become a member of every child organization. If a product needs this capability, the model must define the derivation path and which permission types traverse it.
 
-Tài liệu [Parent-Child Objects của OpenFGA](https://openfga.dev/docs/modeling/parent-child) trình bày cách một quan hệ trên đối tượng cha ảnh hưởng đến quyền trên đối tượng con theo authorization model. Trong ví dụ của bài, việc chọn kế thừa hay không vẫn là quyết định nghiệp vụ cần được viết thành policy.
+[OpenFGA's Parent-Child Objects documentation](https://openfga.dev/docs/modeling/parent-child) presents how a relationship on a parent object affects permissions on child objects under an authorization model. In this lesson's example, whether to inherit remains a business decision that must be written into policy.
 
-Không dùng cùng một nhãn `owner` cho team owner, organization owner và document owner rồi mặc định chúng trao quyền thay thế cho nhau. Mỗi quan hệ cần gắn với loại đối tượng và thao tác mà nó quản lý.
+Do not use the same label `owner` for team owner, organization owner, and document owner and then assume they grant interchangeable permissions. Each relationship must bind to its object type and the operations it governs.
 
-## 12. Nguồn dữ liệu có thẩm quyền và bản chiếu ReBAC
+## 12. Authoritative Data Source and ReBAC Projection
 
-Membership có thể được quản lý ở ứng dụng, hệ thống cấp phát danh tính hoặc kho quan hệ chuyên dụng. Điều cần xác định trước là nơi nào quyết định sự thật khi hai nguồn khác nhau.
+Membership may be managed in the application, an identity provisioning system, or a dedicated relationship store. What must be decided upfront is which source determines truth when two sources disagree.
 
-Ví dụ chọn bảng membership nghiệp vụ làm nguồn có thẩm quyền. Relationship store chỉ giữ bản chiếu các quan hệ đang hiệu lực để kiểm tra đồ thị nhanh hơn. Việc phân định nơi lưu dữ liệu nghiệp vụ và dữ liệu phân quyền cũng được bàn trong [OpenFGA: Source of Truth](https://openfga.dev/docs/best-practices/source-of-truth).
+The example chooses the business membership table as the authoritative source. The relationship store keeps only a projection of active relationships for faster graph queries. Separating where business data and authorization data live is also discussed in [OpenFGA: Source of Truth](https://openfga.dev/docs/best-practices/source-of-truth).
 
-Một quy trình đồng bộ minh họa:
+An illustrative synchronization workflow:
 
 ```text
-Giao dịch nghiệp vụ:
-    cập nhật membership + tăng version
-    ghi sự kiện vào outbox
+Business transaction:
+    update membership + increment version
+    write event to outbox
 
 Consumer:
-    nhận sự kiện
-    kiểm tra organization, membershipId, generation và version
-    cập nhật hoặc xóa cạnh tương ứng trong relationship store
-    ghi nhận việc áp dụng theo cơ chế idempotent
+    receive event
+    check organization, membershipId, generation, and version
+    update or delete corresponding edge in relationship store
+    record application idempotently
 ```
 
-Outbox giúp lưu thay đổi nghiệp vụ cùng sự kiện cần gửi trong một giao dịch của kho nguồn. Nó không làm hai kho dữ liệu trở thành một giao dịch nguyên tử. Vẫn cần retry, xử lý trùng, kiểm soát thứ tự và đối soát.
+Outbox stores business changes together with outbound events in one transaction of the source store. It does not make two data stores into a single atomic transaction. Retries, deduplication, ordering control, and reconciliation are still needed.
 
-Ví dụ membership ở version 12 bị loại, nhưng consumer sau đó nhận lại sự kiện version 11 tạo membership. Nếu consumer không phát hiện dữ liệu cũ, người dùng có thể bị thêm lại ngoài ý muốn. Có thể dùng thứ tự sự kiện theo membership, version fencing ở lớp điều phối hoặc cơ chế tương đương đã được thiết kế; không giả định mọi relationship engine đều tự cung cấp compare-and-set cho version ứng dụng.
+For example, membership at version 12 is removed, yet the consumer later receives a version 11 membership-creation event. If the consumer fails to detect stale data, the user can be re-added unintentionally. Per-membership event ordering, orchestration-layer version fencing, or an equivalent designed mechanism can be used; do not assume every relationship engine natively provides compare-and-set on application versions.
 
-Nếu tạo một giai đoạn membership mới, cần generation hoặc định danh mới để phân biệt với giai đoạn đã bị loại. Một consumer chỉ thấy version bắt đầu lại từ 1 có thể hiểu sai thứ tự nếu không có định danh giai đoạn.
+If a new membership period is created, a new generation or identifier is needed to distinguish it from the removed period. A consumer seeing version restart at 1 could misread ordering without a period identifier.
 
-Quan trọng hơn, phải xác định chính sách đọc trong lúc hai kho chưa đồng bộ. Với ví dụ yêu cầu đình chỉ có hiệu lực tại nguồn trước khi cập nhật đồ thị, backend có thể kiểm tra membership hiện tại ở nguồn có thẩm quyền như một guard bắt buộc, sau đó mới xét grant trong đồ thị.
+More importantly, define read policy while the two stores are out of sync. In an example requiring suspension to take effect at the source before graph update, the backend can check current membership at the authoritative source as a mandatory guard before evaluating grants in the graph.
 
-Cách này có chi phí và không tự bảo đảm nhất quán tuyệt đối giữa nhiều dịch vụ. Nếu guard cũng dùng cache, độ trễ của cache phải được tính vào cam kết thu hồi. Không tuyên bố thu hồi tức thì chỉ vì một sự kiện đã được đưa vào hàng đợi.
+This approach has a cost and does not automatically guarantee absolute consistency across multiple services. If the guard also uses a cache, cache latency must be factored into the revocation commitment. Do not claim instant revocation merely because an event was placed in a queue.
 
-## 13. Thu hồi membership và quyền còn sót lại
+## 13. Membership Revocation and Leftover Permissions
 
-Giả sử Lan bị loại khỏi `org-a`, nhưng các dữ liệu sau vẫn tồn tại:
+Suppose Lan is removed from `org-a`, while the following data still exists:
 
 ```text
-Access token cũ chưa hết hạn.
-Cạnh document:doc-private-a#viewer@user:lan chưa bị xóa.
-Cache quyết định đọc tài liệu còn Permit.
-Job xuất tài liệu đang chờ trong hàng đợi.
-WebSocket vẫn đang mở.
+Old access token has not expired.
+Edge document:doc-private-a#viewer@user:lan has not been deleted.
+Document-read decision cache still holds Permit.
+Document-export job is waiting in the queue.
+WebSocket remains open.
 ```
 
-Xóa một hàng membership không bảo đảm các đường truy cập trên cùng ngừng ngay. Cần xét nơi nào tái kiểm tra membership, nơi nào dùng quyết định cũ và giới hạn thời gian hiệu lực của từng cơ chế.
+Deleting one membership row does not ensure these access paths stop immediately. Examine where membership is re-checked, where stale decisions are used, and the validity window of each mechanism.
 
-Trong mô hình bài này, điều kiện `ActiveMembership` bắt buộc giúp chặn grant trực tiếp còn sót khi dữ liệu kiểm tra membership đủ mới. Tuy nhiên, nếu Lan tái gia nhập, các grant cũ ấy có thể lại tạo quyền. Vì vậy cần dọn grant hoặc gắn chúng với membership generation theo chính sách được chọn.
+In this lesson's model, the mandatory `ActiveMembership` condition blocks leftover direct grants when membership check data is sufficiently fresh. However, if Lan rejoins, those old grants could produce permissions again. Therefore, clean up grants or bind them to membership generation per the chosen policy.
 
-| Kênh | Câu hỏi cần giải quyết khi thu hồi |
+| Channel | Questions to Resolve on Revocation |
 | --- | --- |
-| Request HTTP mới | Có kiểm tra membership hiện tại hay chỉ tin token cũ? |
-| Refresh token hoặc phiên | Có ngừng cấp phiên hoặc context organization mới không? |
-| Cache quyền | Cách vô hiệu hóa và độ trễ tối đa là bao nhiêu? |
-| Relationship store | Consumer đã xóa cạnh chưa, có thể bị event cũ thêm lại không? |
-| WebSocket và luồng dữ liệu | Khi nào kiểm tra lại, ngắt hoặc giảm quyền của kết nối? |
-| Job nền | Kiểm tra quyền lúc tạo job, lúc thực thi hay cả hai? |
-| API key và workload identity | Credential đó thuộc chủ thể nào và có phạm vi organization gì? |
+| New HTTP requests | Check current membership or trust old token only? |
+| Refresh tokens or sessions | Stop issuing new sessions or organization contexts? |
+| Permission cache | What is the invalidation method and maximum lag? |
+| Relationship store | Has the consumer deleted the edge; could old events re-add it? |
+| WebSockets and data streams | When to re-check, disconnect, or downgrade the connection? |
+| Background jobs | Check permissions at job creation, execution, or both? |
+| API keys and workload identities | Which subject owns that credential and what is its organization scope? |
 
-Không tự động xóa service account của tổ chức chỉ vì người tạo tài khoản ấy rời tổ chức. Danh tính workload cần ownership và vòng đời được định nghĩa riêng. Ngược lại, credential thực sự đại diện cho người dùng phải được xét theo chính sách thu hồi quyền của người dùng đó.
+Do not automatically delete an organization's service account merely because the person who created it leaves the organization. Workload identities need separately defined ownership and lifecycles. Conversely, credentials genuinely representing a user must be evaluated under that user's revocation policy.
 
-Đối với job chạy thay người dùng, ví dụ có thể yêu cầu kiểm tra lại membership ở thời điểm thực thi. Một job vận hành bằng danh tính dịch vụ được ủy quyền độc lập cần được đánh giá theo đúng mô hình ủy quyền của nó, không giả dạng người dùng bằng một membership đã hết hiệu lực.
+For jobs running on behalf of a user, the example may require re-checking membership at execution time. A job operating under an independently authorized service identity must be evaluated under its own authorization model, never impersonating a user with an expired membership.
 
-## 14. Cache, token và mức nhất quán
+## 14. Caching, Tokens, and Consistency Levels
 
-### 14.1. Cache membership theo đủ phạm vi
+### 14.1. Scoping Membership Caches Properly
 
-Khóa chỉ có `userId` không thể phân biệt Lan là ADMIN ở `org-a` và MEMBER ở `org-b`. Cache membership ít nhất cần biểu diễn phạm vi organization cùng principal, và cần cơ chế hạn hiệu lực phù hợp.
+A key containing only `userId` cannot distinguish Lan as ADMIN in `org-a` from MEMBER in `org-b`. Membership caches must at least represent organization scope along with principal, and need appropriate validity bounds.
 
 ```text
 membership-cache-key = organizationId + principalId
 
-authorization-cache-key có thể cần thêm:
+authorization-cache-key may also need:
     action + resourceId + membershipVersion
     + resourceVersion + policyVersion + sessionContext
 ```
 
-Nếu version không thể được tra cứu mà vẫn bảo đảm hiệu năng, phải nêu rõ giới hạn của cache thay vì giả định version tự cập nhật. Membership có thời hạn thì cache không được giữ hiệu lực vượt `validUntil`. Độ trễ phát tán vô hiệu hóa và đồng bộ giữa instance đều ảnh hưởng đến thời gian thu hồi thực tế.
+If versions cannot be looked up while preserving performance, explicitly state cache limits instead of assuming versions self-update. For time-bounded memberships, caches must not keep validity past `validUntil`. Invalidation propagation delay and cross-instance sync both affect actual revocation time.
 
-### 14.2. Token mang thông tin tổ chức
+### 14.2. Tokens Carrying Organization Information
 
-Một token có claim organization đã được ký có thể giúp ràng buộc context theo thiết kế. Backend vẫn phải kiểm tra các điều kiện xác thực token cần thiết và hiểu claim đó bảo đảm điều gì. Chữ ký hợp lệ không chứng minh membership chưa thay đổi sau lúc token được phát hành.
+A token with signed organization claims can help bind context by design. The backend still must run required token validation checks and understand what the claim guarantees. A valid signature does not prove membership has not changed after the token was issued.
 
-Không đưa toàn bộ role của mọi organization vào một mảng `roles` chung rồi dùng `contains("ADMIN")` để quản lý organization hiện tại. Cần giữ cặp phạm vi và role, hoặc phát hành context phù hợp với cách ứng dụng kiểm tra quyền.
+Do not place all roles from all organizations into one flat `roles` array and then use `contains("ADMIN")` to administer the current organization. Keep `(scope, role)` pairs, or issue context aligned with how the application checks permissions.
 
-Chuyển organization trên giao diện có thể cần đổi token hoặc chỉ cần tạo request có context mới được backend xác minh; điều đó phụ thuộc mô hình phiên. Dù dùng cách nào, giá trị lựa chọn từ client phải đi qua kiểm tra tư cách tương ứng.
+Switching organizations in the UI might require exchanging tokens or simply issuing requests with a new backend-verified context; that depends on the session model. Either way, client-selected values must pass corresponding standing checks.
 
-### 14.3. Đọc dữ liệu quan hệ mới đến mức nào?
+### 14.3. How Fresh Must Relationship Reads Be?
 
-Một số engine có tùy chọn đánh đổi độ trễ và độ mới. Chẳng hạn [Query Consistency Modes của OpenFGA](https://openfga.dev/docs/interacting/consistency) phân biệt chế độ ưu tiên cache với chế độ truy vấn trực tiếp cơ sở dữ liệu của engine.
+Some engines offer latency-vs-freshness tradeoffs. For example, [OpenFGA's Query Consistency Modes](https://openfga.dev/docs/interacting/consistency) distinguish a cache-preferring mode from a mode querying the engine's database directly.
 
-Chọn chế độ đọc mới hơn ở relationship store không sửa được sự kiện membership chưa được chuyển từ kho nghiệp vụ sang store. Độ mới cần được xét trên cả chuỗi: cập nhật nguồn, phát sự kiện, consumer, kho quan hệ, cache phía ứng dụng và quyết định đang được sử dụng.
+Choosing a fresher read mode in the relationship store does not fix membership events not yet delivered from the business store to the relationship store. Freshness must be evaluated end-to-end across the chain: source update, event emission, consumer, relationship store, application-side caches, and the decision being used.
 
-## 15. Quản trị, kiểm toán và xử lý yêu cầu đồng thời
+## 15. Administration, Auditing, and Concurrent Requests
 
-Thay đổi membership là một thao tác thay đổi quyền. Backend cần ghi actor thực hiện, organization, principal bị tác động, hành động, trạng thái trước–sau, role trước–sau, version và kết quả.
+Modifying membership is a permission-modifying operation. The backend must record the executing actor, organization, affected principal, action, before–after state, before–after roles, version, and outcome.
 
 ```json
 {
@@ -566,63 +566,63 @@ Thay đổi membership là một thao tác thay đổi quyền. Backend cần gh
 }
 ```
 
-Không ghi token mời, access token hoặc bí mật xác thực vào audit. Người quản trị `org-a` cũng không được đọc log membership của `org-b` chỉ vì có role ADMIN ở một nơi.
+Do not log invitation tokens, access tokens, or authentication secrets in audit logs. An administrator of `org-a` must also not read `org-b` membership logs merely for holding an ADMIN role in one place.
 
-Một API cập nhật có thể nhận expected version và chỉ áp dụng nếu bản ghi chưa thay đổi. Khi version khác, backend trả kết quả xung đột phù hợp và yêu cầu đọc lại thay vì ghi đè thay đổi mới hơn. Version check chỉ bảo vệ bất biến đã được gắn với bản ghi hoặc giao dịch; bất biến owner cuối cùng cần cơ chế kiểm soát trên tập owner của organization.
+An update API can take an expected version and apply only if the record has not changed. When versions differ, the backend returns a conflict response and requires re-reading rather than overwriting newer changes. Version checks protect only invariants bound to that record or transaction; the last-owner invariant requires controls over the organization's owner set.
 
-Cũng phải xử lý trường hợp actor bị thu hồi quyền trong lúc đang thay đổi membership của người khác. Kiểm tra ở đầu request và ghi rất lâu sau đó có thể tạo khoảng trống. Có thể kiểm tra lại hoặc dùng giao dịch và ràng buộc phù hợp với cách lưu quyền; hệ thống phân tán cần công bố giới hạn nhất quán thực tế.
+Cases where the actor's permissions are revoked while modifying someone else's membership must also be handled. Checking at request start and writing much later can leave a gap. Re-checking or using transactions and constraints fitting the permission store can be used; distributed systems must disclose actual consistency bounds.
 
-Trong thiết kế chống tự nâng quyền, trường actor phải lấy từ danh tính đã xác thực, không lấy `actorId` do client gửi. Tách API sửa thông tin hồ sơ với API thay đổi role giúp tránh việc một payload cập nhật thông thường vô tình ghi vào trường quyền.
+In anti-self-escalation design, the actor field must come from authenticated identity, never a client-sent `actorId`. Separating profile-editing APIs from role-changing APIs prevents an ordinary update payload from inadvertently writing permission fields.
 
-## 16. Ma trận kiểm thử cho organization membership
+## 16. Test Matrix for Organization Membership
 
-Đây là các tình huống đề xuất để kiểm thử thiết kế, không phải báo cáo rằng code và hạ tầng trong bài đã được chạy.
+These are suggested scenarios to test the design, not a claim that the code and infrastructure in this lesson have been executed.
 
-| Tình huống | Kết quả mong đợi theo mô hình bài |
+| Scenario | Expected Result Under Lesson Model |
 | --- | --- |
-| Lan active ở `org-a`, tài liệu chia sẻ cho member `org-a` | Cho đọc khi các điều kiện chung hợp lệ |
-| Lan là member nhưng tài liệu riêng không có grant cho Lan | Từ chối |
-| Lan có viewer trực tiếp nhưng membership bị đình chỉ | Từ chối |
-| Lan ở context `org-b`, đọc tài liệu của `org-a` | Từ chối |
-| Dùng membership active của người khác | Từ chối |
-| Dùng membership active của organization khác | Từ chối |
-| Lan ADMIN ở `org-a` nhưng MEMBER ở `org-b`, mời người vào `org-b` | Từ chối nếu MEMBER không có capability mời |
-| Chấp nhận lời mời hết hạn hoặc bị thu hồi | Không kích hoạt membership |
-| Hai request đồng thời dùng một invitation | Không tạo hai membership hoặc nâng role ngoài ý muốn |
-| `validUntil` đúng bằng thời điểm hiện tại | Hết hiệu lực theo khoảng thời gian đã chọn |
-| Loại thành viên rồi nhận event cũ thêm lại | Không khôi phục quyền từ event cũ |
-| Rời rồi tái gia nhập | Không tự phục hồi grant lịch sử ngoài chính sách |
-| Hai owner đồng thời rời organization | Bất biến có owner hợp lệ được bảo vệ |
-| Hai tab dùng hai organization | Context không trộn lẫn giữa request |
-| Cache còn dữ liệu cũ sau đình chỉ | Hành vi đáp ứng đúng cam kết độ trễ thu hồi |
-| Nguồn membership timeout | Không cấp quyền chỉ vì thiếu kết quả kiểm tra |
+| Lan active in `org-a`, document shared with `org-a` members | Allowed to read when general conditions are valid |
+| Lan is member, private document has no grant for Lan | Denied |
+| Lan has direct viewer, membership suspended | Denied |
+| Lan in `org-b` context, reads `org-a` document | Denied |
+| Using someone else's active membership | Denied |
+| Using active membership of another organization | Denied |
+| Lan ADMIN in `org-a` but MEMBER in `org-b`, invites to `org-b` | Denied if MEMBER lacks invite capability |
+| Accepting an expired or revoked invitation | Does not activate membership |
+| Two concurrent requests using one invitation | Does not create two memberships or unintentionally escalate role |
+| `validUntil` equals current time | Expired per the chosen time interval |
+| Remove member then receive stale re-add event | Does not restore permissions from stale event |
+| Leave then rejoin | Does not auto-restore historical grants outside policy |
+| Two owners leave organization simultaneously | Invariant retaining a valid owner is protected |
+| Two tabs using two organizations | Context does not bleed between requests |
+| Cache holds stale data after suspension | Behavior meets revocation latency commitment |
+| Membership source times out | Does not grant permission merely due to missing check result |
 
-Cần kiểm tra đường gọi backend trực tiếp, API thay đổi role, tải tệp, xuất dữ liệu và các tác vụ chạy nền có liên quan. Một màn hình hiển thị đúng danh sách organization chưa chứng minh mọi endpoint đã giữ đúng ranh giới.
+Test direct backend invocation paths, role-change APIs, file downloads, data exports, and relevant background jobs. A UI screen displaying the right organization list does not prove every endpoint preserves boundaries.
 
-Đối với các truy vấn danh sách, kiểm tra cả phạm vi organization và điều kiện chia sẻ. Nếu lấy mọi tài liệu trong organization rồi trả cả số lượng, preview hoặc đường dẫn tải trước khi lọc quyền, thông tin của tài liệu riêng có thể đã bị lộ.
+For list queries, check both organization scope and sharing conditions. Fetching all documents in the organization and returning counts, previews, or download paths before filtering permissions can already leak private document information.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Vấn đề | Cách biểu đạt đúng hơn |
+| Mistake | Problem | Better Expression |
 | --- | --- | --- |
-| Đặt một role ADMIN toàn cục cho người dùng B2B | Quyền quản trị bị dùng nhầm ở organization khác | Role gắn với membership và organization cụ thể |
-| Mặc định member xem được mọi tài nguyên | Tài liệu riêng trở thành tài liệu chung | Membership là điều kiện nền, grant tài nguyên được xét riêng |
-| Chỉ kiểm tra `state == ACTIVE` | Dùng nhầm membership của người khác hoặc organization khác | Kiểm tra principal, organization, trạng thái và thời hạn |
-| Coi email domain là membership đã được phê duyệt | Người chưa được phép có thể được thêm tự động | Có chính sách provisioning và xác minh nguồn rõ ràng |
-| Tạo cạnh member ngay khi gửi lời mời | Người chưa chấp nhận đã hưởng quyền | Chỉ đưa membership hiệu lực vào đường cấp quyền |
-| Xóa membership nhưng bỏ qua cache và token | Quyền cũ tiếp tục tồn tại qua đường khác | Thiết kế thu hồi trên từng kênh và đo độ trễ |
-| Bỏ qua grant trực tiếp còn sót khi tái gia nhập | Đặc quyền cũ tự xuất hiện lại | Dọn grant hoặc ràng buộc theo giai đoạn membership |
-| Để consumer áp dụng event không theo version | Event cũ có thể phục hồi cạnh bị xóa | Kiểm soát generation, thứ tự và tính idempotent |
+| Placing a global ADMIN role on B2B users | Admin permissions misused in another organization | Roles tied to membership and specific organization |
+| Assuming members can view all resources | Private documents become public to org | Membership is baseline eligibility; resource grants evaluated separately |
+| Checking only `state == ACTIVE` | Misusing another person's or organization's membership | Check principal, organization, status, and expiration |
+| Treating email domain as approved membership | Unauthorized users can be auto-added | Explicit provisioning policy and verified source mapping |
+| Creating member edge immediately upon sending invite | Unaccepted user already gains permissions | Include only active membership in permission paths |
+| Deleting membership while ignoring caches and tokens | Old permissions persist via other channels | Design per-channel revocation and measure latency |
+| Ignoring leftover direct grants upon rejoining | Old privileges reappear | Clean up grants or bind to membership period |
+| Consumer applies events without version checks | Stale events can restore deleted edges | Enforce generation, ordering, and idempotency |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-1. Lan là ADMIN ở tổ chức A và MEMBER ở tổ chức B. Vì sao `roles.contains("ADMIN")` không đủ để cho Lan mời thành viên vào B?
-2. Một tài liệu thuộc A nhưng chỉ chia sẻ trực tiếp cho Bình. Chi là member active của A. Theo công thức của bài, Chi có được đọc không?
-3. Bình bị đình chỉ membership nhưng cạnh viewer chưa bị xóa. Điều kiện nào trong công thức chặn Bình, và điều gì xảy ra nếu nguồn membership còn bị cache cũ?
-4. Lời mời được gửi trước lúc người mời mất quyền quản trị. Hệ thống cần công bố những điều kiện nào khi người nhận chấp nhận lời mời?
-5. Tại sao đọc trực tiếp cơ sở dữ liệu của relationship engine chưa bảo đảm thấy membership vừa bị xóa ở kho nghiệp vụ?
-6. Khi một người rời rồi quay lại organization, những grant và credential nào cần được xét lại trước khi khôi phục quyền?
+1. Lan is ADMIN in organization A and MEMBER in organization B. Why is `roles.contains("ADMIN")` insufficient to let Lan invite members into B?
+2. A document belongs to A but is shared directly only with Bình. Chi is an active member of A. Under this lesson's formula, can Chi read it?
+3. Bình's membership is suspended while the viewer edge has not been deleted. Which condition in the formula blocks Bình, and what happens if the membership source still has a stale cache?
+4. An invitation was sent before the inviter lost administrative permissions. Which conditions must the system explicitly enforce when the recipient accepts the invitation?
+5. Why does reading the relationship engine's database directly still fail to guarantee seeing a membership just deleted in the business store?
+6. When someone leaves and rejoins an organization, which grants and credentials must be reviewed before restoring permissions?
 
-Gợi ý đối chiếu: quyền quản trị phải gắn với organization của thao tác; membership không tự cấp quyền tài liệu riêng; guard membership chỉ hữu ích khi dữ liệu có độ mới đáp ứng yêu cầu. Đồng bộ hai kho và tái gia nhập đều cần chính sách rõ về version, hiệu lực và quyền lịch sử.
+Reference hints: administrative permissions must be bound to the operation's organization; membership does not automatically grant private document access; membership guards help only when data freshness meets requirements. Dual-store synchronization and rejoining both require clear policies on versions, validity, and historical permissions.
 
-Một membership đáng tin cần có đúng chủ thể, đúng organization, trạng thái còn hiệu lực và nguồn quản trị rõ ràng. Trong ReBAC, những thông tin ấy phải được đặt vào đường suy luận cấp quyền có phạm vi, rồi tiếp tục được tôn trọng trong thực thi, cache và thu hồi.
+A trustworthy membership needs the right subject, the right organization, a valid status, and a clear administrative source. In ReBAC, that information must be placed into scoped permission-derivation paths and respected across enforcement, caching, and revocation.

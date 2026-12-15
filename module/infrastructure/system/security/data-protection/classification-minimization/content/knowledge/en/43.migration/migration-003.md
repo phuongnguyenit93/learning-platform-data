@@ -1,247 +1,247 @@
 # Data minimization during migration
 
-## 1. Data minimization during migration là gì?
+## 1. What is data minimization during migration?
 
-**Data minimization during migration** là việc bảo đảm chỉ những **dữ liệu, trường, bản ghi, phiên bản, khoảng thời gian, bản sao và quyền sử dụng thật sự cần thiết cho mục đích chuyển đổi đã được phê duyệt** mới đi từ hệ thống nguồn sang môi trường đích; dữ liệu không còn cần thiết phải được **loại khỏi luồng chuyển, tổng hợp, thay thế, ẩn danh phù hợp hoặc xử lý vòng đời** theo thẩm quyền.
+**Data minimization during migration** is ensuring that only the **data, fields, records, versions, time ranges, copies, and usage rights genuinely necessary for the approved migration purpose** move from the source system to the target environment; data no longer needed must be **excluded from the transfer flow, aggregated, substituted, appropriately anonymized, or handled under lifecycle governance** with proper authority.
 
-Chương **Migration** trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** tập trung vào chuyển đổi hệ thống mà vẫn giữ nguyên tắc **kiểm kê, phân loại, gắn nhãn nhạy cảm, xác định mục đích và giới hạn chia sẻ, masking, retention, deletion, bảo vệ logs, bản sao và dữ liệu kiểm thử** trong suốt vòng đời. Chủ đề không chỉ là cách tiết kiệm dung lượng khi copy database. Đó là bài toán **mục đích, quyền, chuyển giao, tính đúng, khả năng phục hồi và xác minh**.
+The **Migration** chapter in the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module focuses on system transitions while upholding **inventorying, classification, sensitivity labeling, purpose definition and sharing boundaries, masking, retention, deletion, and protecting logs, copies, and test data** throughout the lifecycle. The topic is not just how to save storage when copying databases. It is a challenge of **purpose, rights, transfer, correctness, recoverability, and verification**.
 
-Ví dụ: khi chuyển CRM cũ sang nền tảng cloud, doanh nghiệp có thể chỉ cần **khách hàng còn hoạt động, trạng thái hợp đồng, contact đã xác minh và bằng chứng cần bảo tồn theo lịch**. Việc chuyển nguyên những bảng cũ chứa bản scan danh tính, mật khẩu lỗi thời, ghi chú nội bộ, CSV xuất tạm và log payload nhiều năm sẽ làm tăng **attack surface, storage cost, số processor tiếp cận và trách nhiệm xử lý dữ liệu** mà không phục vụ mục tiêu vận hành.
+For example: when migrating an old CRM to a cloud platform, an enterprise may only need **active customers, contract states, verified contacts, and scheduled preserved evidence**. Copying legacy tables containing identity document scans, outdated passwords, internal notes, temporary CSV exports, and multi-year payload logs increases the **attack surface, storage costs, number of processors with access, and data processing liabilities** without serving operational goals.
 
-**Nguyên tắc:** migration không mặc nhiên tạo một mục đích xử lý mới cho tất cả dữ liệu đang tồn tại. **Khả năng copy về mặt kỹ thuật khác với quyền và nhu cầu cần copy.** Tài liệu này dùng ví dụ kiến trúc và quy trình để thiết kế kiểm soát; thời hạn và nghĩa vụ thực tế phải được Data Owner, Records/Legal/Privacy xác định theo record class, hợp đồng và luật áp dụng.
+**Principle:** migration does not by default create a new processing purpose for all existing data. **Technical ability to copy differs from authority and necessity to copy.** This document uses example architectures and workflows to design controls; actual timelines and obligations must be determined by the Data Owner and Records/Legal/Privacy based on record class, contracts, and applicable law.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Tách **migration scope** khỏi toàn bộ hệ thống nguồn và xác định **minimum viable data set** theo mục tiêu cụ thể.
-2. Lập **source-to-target inventory**, lineage và classification cho các bản sao trung gian, CDC, archive, logs, backups.
-3. Thiết kế **field/row/record-class allowlist**, phân biệt dữ liệu cần phục vụ, cần bảo tồn, không đủ thẩm quyền và không rõ nguồn gốc.
-4. Bảo toàn **referential integrity, business semantics, auditability và dữ liệu cần giữ hợp lệ** mà không chuyển dữ liệu quá mức.
-5. Đặt **masking, tokenization, redaction, pseudonymization, transformation, aggregation và omission** tại đúng trust boundary.
-6. Xử lý **change data capture, dual-write, cutover, rollback, data subject requests, legal holds và restore** an toàn.
-7. Tránh việc **staging/ETL/logs/CI, đối tác, cloud provider, AI tools** vô tình giữ thêm bản sao raw.
-8. Xây **policy-as-code, SQL mẫu, pseudocode, state machine, runbook, kiểm thử và KPI** có thể xác minh.
-9. Đánh giá migration thành công dựa cả **business correctness lẫn data minimization/retention/copy disposition**.
-10. Báo cáo trung thực những gì **VERIFIED_IN_SCOPE, PRESERVED_AUTHORIZED, PENDING và UNKNOWN**.
+1. Separate **migration scope** from the entire source system and define a **minimum viable data set** for a specific objective.
+2. Build a **source-to-target inventory**, lineage, and classification for intermediate copies, CDC, archives, logs, and backups.
+3. Design a **field/row/record-class allowlist**, distinguishing data needed for serving, required for preservation, lacking authority, and of unknown provenance.
+4. Preserve **referential integrity, business semantics, auditability, and lawfully retained data** without excessive data transfer.
+5. Place **masking, tokenization, redaction, pseudonymization, transformation, aggregation, and omission** at the right trust boundaries.
+6. Safely handle **change data capture, dual-write, cutover, rollback, data subject requests, legal holds, and restores**.
+7. Prevent **staging/ETL/logs/CI, partners, cloud providers, and AI tools** from inadvertently retaining additional raw copies.
+8. Build verifiable **policy-as-code, sample SQL, pseudocode, state machines, runbooks, tests, and KPIs**.
+9. Evaluate migration success based on both **business correctness and data minimization/retention/copy disposition**.
+10. Report honestly what is `VERIFIED_IN_SCOPE`, `PRESERVED_AUTHORIZED`, `PENDING`, and `UNKNOWN`.
 
-## 2. Vì sao migration làm rủi ro dữ liệu tăng?
+## 2. Why does migration increase data risk?
 
-Migration thường diễn ra qua nhiều đợt chạy thử, snapshot và thay đổi schema. Nếu mặc định copy everything, **một bản dữ liệu nhạy cảm có thể sinh thêm nhiều bản sao**.
+Migrations typically span multiple dry runs, snapshots, and schema changes. If you default to copying everything, **a single sensitive dataset can spawn numerous copies**.
 
-| Bước | Nơi có thể tạo thêm dữ liệu | Rủi ro điển hình |
+| Step | Where extra data can be created | Typical risk |
 | --- | --- | --- |
-| Source profiling | SQL extracts, analyst notebooks | Copy full rows để đếm/schema |
-| Initial snapshot | Database dump/object export | Lấy cả dữ liệu hết mục đích |
-| Transform | ETL staging/temp tables | Giữ raw input và transformed output |
-| Validation | CSV diffs, screenshots, logs | Leak sample records/secret |
-| Load | Target tables, replicas, search | Field ít dùng vẫn được phục hồi |
-| Change sync | CDC log/queue/DLQ, retry | Before/after full record image |
-| Cutover | Dual-read, cache, shadow index | Hai hệ có thể phục vụ dữ liệu khác nhau |
-| Rollback | Old DB reactivated, reverse sync | Hồi sinh dữ liệu đã xóa hoặc hạn quyền |
-| Backup/DR | Snapshots ở nguồn/đích | Lịch giữ khác nhau |
-| Vendor/support | Cloud, consultant, ticket | New recipient, processor và downloads |
-| Performance tests | Dataset cloned to test | Raw production PII tới môi trường yếu |
+| Source profiling | SQL extracts, analyst notebooks | Copying full rows just for counts/schema |
+| Initial snapshot | Database dump/object export | Taking data whose purpose has expired |
+| Transform | ETL staging/temp tables | Keeping both raw input and transformed output |
+| Validation | CSV diffs, screenshots, logs | Leaking sample records/secrets |
+| Load | Target tables, replicas, search | Rarely used fields still get served |
+| Change sync | CDC log/queue/DLQ, retries | Before/after full record images |
+| Cutover | Dual-read, cache, shadow index | Two systems may serve divergent data |
+| Rollback | Old DB reactivated, reverse sync | Resurrecting deleted or restricted data |
+| Backup/DR | Snapshots at source/target | Divergent retention schedules |
+| Vendor/support | Cloud, consultants, tickets | New recipients, processors, and downloads |
+| Performance tests | Datasets cloned to test | Raw production PII reaching weaker environments |
 
-### 2.1. “Chỉ migrate một lần” thường không đúng
+### 2.1. "Migrate only once" is rarely true
 
-Một kế hoạch có thể có **dry run, failed run, corrected run, partial retry, pre-cutover snapshot, post-cutover rollback candidate**. Mỗi lần chạy tạo output khác. Cần **run-scoped copy registry**, idempotency, clear ownership và disposal verification.
+A plan may involve **dry runs, failed runs, corrected runs, partial retries, pre-cutover snapshots, and post-cutover rollback candidates**. Each run creates different outputs. You need a **run-scoped copy registry**, idempotency, clear ownership, and disposal verification.
 
-### 2.2. Nguy cơ không chỉ là dữ liệu bị lộ
+### 2.2. Risk goes beyond exposed data
 
-Dữ liệu quá mức còn làm **hệ thống đích giữ quá hạn, process sai mục đích, khôi phục old permissions, trả kết quả không chính xác do duplicate historical states**, gây chi phí xóa sau khi đã distributed.
+Excessive data also causes **the target system to retain past expiry, process outside purpose, restore old permissions, or return inaccurate results due to duplicate historical states**, creating cleanup costs once data is distributed.
 
-### 2.3. Giảm dữ liệu không phải xóa tùy tiện
+### 2.3. Minimizing data is not arbitrary deletion
 
-Không được loại một invoice/dispute evidence còn thuộc **retention obligation hoặc legal hold hợp lệ** chỉ vì product team không dùng trong app mới. Có thể giữ ở **restricted archive riêng** thay vì phục vụ toàn bộ trong transactional target.
+Do not drop an invoice/dispute evidence record still under a **valid retention obligation or legal hold** simply because the product team does not use it in the new app. It can reside in a **separate restricted archive** rather than being broadly served in the transactional target.
 
-## 3. Ranh giới và loại migration
+## 3. Migration boundaries and types
 
-Cần xác định **chuyển cái gì, cho ai, phục vụ mục đích nào, trong thời gian nào, và có thể quay lui tới đâu**.
+Define **what moves, for whom, for which purpose, for how long, and how far back it can be rolled back**.
 
-| Migration type | Ví dụ | Kiểm soát nổi bật |
+| Migration type | Example | Key controls |
 | --- | --- | --- |
-| Rehost | VM/database chuyển cloud | Copies, regions, IAM, logs/backups |
-| Replatform | RDBMS managed service | Schema/type conversion và SQL dumps |
-| Redesign | Monolith sang microservices | Domain boundary và field projection |
-| SaaS adoption | CRM sang vendor SaaS | Processor contract, minimum fields |
+| Rehost | VM/database cloud lift | Copies, regions, IAM, logs/backups |
+| Replatform | Managed RDBMS service | Schema/type conversion and SQL dumps |
+| Redesign | Monolith to microservices | Domain boundaries and field projections |
+| SaaS adoption | CRM to SaaS vendor | Processor contract, minimum fields |
 | Data lake migration | Warehouse/lakehouse | Raw/history partitions, anonymization |
 | API/event version migration | Event v1 → v2 | Payload minimization, CDC/upcasters |
-| Merger/consolidation | Hai customer catalogs | Identity resolution/duplicates |
-| Archive modernization | Historical records sang cold tier | Purpose/retention/hold segmentation |
-| AI/RAG corpus migration | Search knowledge index mới | Sensitive chunks, embeddings, lineage |
-| Tenant/location move | Region hoặc ownership thay đổi | Access, residency, cross-boundary transfer |
+| Merger/consolidation | Two customer catalogs | Identity resolution/duplicates |
+| Archive modernization | Historical records to cold tier | Purpose/retention/hold segmentation |
+| AI/RAG corpus migration | New search knowledge index | Sensitive chunks, embeddings, lineage |
+| Tenant/location move | Region or ownership change | Access, residency, cross-boundary transfer |
 
-### 3.1. Ranh giới nghiệp vụ
+### 3.1. Business boundaries
 
-Một chuyển đổi **service giao hàng** không tự cho phép chuyển các ghi chú hỗ trợ liên quan sức khỏe hoặc profile marketing history. Migration contract phải có **data classes và user journeys cụ thể**; không dùng “toàn bộ customers” như một yêu cầu không thể phân giải.
+A **delivery service** transition does not automatically authorize transferring health-related support notes or marketing profile history. The migration contract must specify **concrete data classes and user journeys**; never use "all customers" as an unresolvable requirement.
 
-### 3.2. Ranh giới thời gian
+### 3.2. Temporal boundaries
 
-Migration có thể cần **active last 24 months** theo business decision trong một trường hợp minh họa, nhưng không thể tự giả định quy tắc ấy là retention hợp lệ. Chọn **trusted anchor như case closure, contract state, invoice status, event time** theo policy, không dùng đơn giản ngày file được tạo hay modified.
+A migration may require **last 24 months active** per business decision in an illustrative scenario, yet cannot assume that rule equals valid retention. Choose **trusted anchors such as case closure, contract state, invoice status, or event time** per policy rather than simple file creation or modification timestamps.
 
-### 3.3. Ranh giới kỹ thuật
+### 3.3. Technical boundaries
 
-Source transaction DB, change log, object store, search index và backup không phải cùng một asset. Cần bản đồ **source-of-truth vs derived/copy** để tránh migrate duplicate dữ liệu như các nguồn độc lập.
+The source transaction DB, change log, object store, search index, and backup are not the same asset. A map of **source-of-truth vs derived/copy** is required to avoid migrating duplicate data as independent sources.
 
-## 4. Xác định mục tiêu tối thiểu trước khi chạm dữ liệu
+## 4. Defining minimal goals before touching data
 
-Điểm khởi đầu phải là **approved business outcomes**, không phải câu lệnh dump database.
+The starting point must be **approved business outcomes**, not a database dump command.
 
-### 4.1. Ví dụ bản mô tả mục đích
+### 4.1. Purpose statement example
 
-Một hệ thống đăng ký khóa học mới cần:
-- Xác nhận người học và quyền truy cập khóa học còn hiệu lực.
-- Hiển thị enrollment status và tiến độ cần thiết.
-- Tiếp tục subscription/entitlement đang có.
-- Truy xuất hóa đơn hợp lệ khi có yêu cầu.
-- Hỗ trợ support cases đang hoạt động với đúng quyền.
-- Bảo tồn evidence thuộc hold ngoài service phục vụ thông thường.
+A new course enrollment system needs to:
+- Verify the learner and valid course access rights.
+- Display enrollment status and required progress.
+- Maintain active subscriptions/entitlements.
+- Retrieve valid invoices upon request.
+- Support active support cases with appropriate permissions.
+- Preserve evidence under holds outside ordinary serving.
 
-Nó **không cần mặc định** copy mọi transcript chat, raw ID images, marketing clickstream, expired reset tokens, old debugging payload hoặc ETL scratch files.
+It **does not need by default** to copy every chat transcript, raw ID image, marketing clickstream, expired reset token, old debugging payload, or ETL scratch file.
 
-### 4.2. Câu hỏi quyết định
+### 4.2. Decision questions
 
-Với mỗi dữ liệu:
-1. **Task cụ thể nào** sẽ thất bại nếu thiếu field/record này?
-2. **Ai là người dùng**, quyền và purpose đã duyệt đến đâu?
-3. **Nguồn có đáng tin** và record còn đúng/hợp lệ không?
-4. **Hệ thống đích có cần raw** hay chỉ cần status/ref/aggregate?
-5. Có **obligation, hold hoặc data subject right** thay đổi việc xử lý không?
-6. Cần **copy hiện hành hay archive/evidence riêng**?
-7. Copy có phải **chuyển cho processor/region mới** không?
-8. Làm sao chứng minh **đã không chuyển thông tin ngoài scope**?
+For each data element:
+1. **Which specific task** fails without this field/record?
+2. **Who are the users**, and how far do approved permissions and purposes extend?
+3. **Is the source trustworthy**, and is the record still accurate/valid?
+4. **Does the target need raw data** or only a status/ref/aggregate?
+5. Are there **obligations, holds, or data subject rights** altering handling?
+6. Is a **live copy or a separate archive/evidence store** needed?
+7. Must the copy **move to a new processor/region**?
+8. How will we prove **out-of-scope information was not transferred**?
 
-### 4.3. Nguyên tắc thiết kế
+### 4.3. Design principle
 
-**Deny by default for transfer**, allowlist theo record class và field. Một owner có thể phê duyệt **archival preservation** nhưng không phê duyệt **normal serving**. Không dùng nút allow all fields để chữa lỗi mapping.
+**Deny by default for transfer**, with an allowlist per record class and field. An owner may approve **archival preservation** without approving **normal serving**. Never use an "allow all fields" toggle to fix mapping errors.
 
-## 5. Data inventory và lineage của toàn bộ đợt migration
+## 5. Data inventory and full migration lineage
 
-Nếu không biết dữ liệu ở đâu, không thể chứng minh đã tối thiểu hóa. Tạo **inventory theo asset/copy**, owner và source version trước extract.
+If you do not know where data resides, you cannot prove minimization. Create an **asset/copy inventory**, owner list, and source versions before extraction.
 
-### 5.1. Các trường registry tối thiểu
+### 5.1. Minimum registry fields
 
-| Thuộc tính | Công dụng |
+| Attribute | Purpose |
 | --- | --- |
-| Safe source asset ref | Định danh nguồn không chứa raw customer ID |
+| Safe source asset ref | Source identifier without raw customer ID |
 | Record class | Customer, invoice, support ticket, session, event |
 | Category/effective label | Contact, ID document, secrets, health, confidential |
-| Purpose/approved consumer | Tại sao app đích cần data |
-| Source owner/steward | Ai chịu trách nhiệm chất lượng và quyết định |
-| System/region/tenant | Nơi xử lý và ranh giới |
+| Purpose/approved consumer | Why the target app needs the data |
+| Source owner/steward | Who is accountable for quality and decisions |
+| System/region/tenant | Processing location and boundaries |
 | Trusted lifecycle state | ACTIVE, CLOSED, DELETED, HELD, UNKNOWN |
-| Retention rule and anchor | Điều kiện đủ để preserve/expire |
-| Source/version/hash provenance | Tránh nhầm bản ghi khi sync |
-| Target field mapping | Allowlist, transform và nơi đích |
+| Retention rule and anchor | Sufficient conditions to preserve/expire |
+| Source/version/hash provenance | Avoid confusing records during sync |
+| Target field mapping | Allowlist, transform, and destination |
 | External recipient ref | Vendor, SaaS, contractor, cloud processor |
 | Copy lineage | Snapshot/staging/DLQ/archive/search/backup |
-| Disposition plan | Khi nào xóa/giới hạn bản tạm |
+| Disposition plan | When to delete/restrict temporary copies |
 | Evidence ref | Scan, test, load, reconciliation, disposal |
 
-### 5.2. Inventory không chỉ bảng production
+### 5.2. Inventory goes beyond production tables
 
-Bao gồm **history/audit tables, object versions, legacy exports, analytics dumps, message payloads, backup snapshots, attachments và secrets**. Một hệ thống đã xóa row current có thể vẫn chứa giá trị trong old versions.
+Include **history/audit tables, object versions, legacy exports, analytics dumps, message payloads, backup snapshots, attachments, and secrets**. A system that deleted the current row may still hold the value in old versions.
 
 ### 5.3. Source-to-copy lineage
 
-Phân biệt **business source**, **migration staging copy**, **transformed target row**, **search/cache derivative**, **backup/DR** và **processor copy**. Đây là điều kiện để xử lý **deletion/correction propagation** và incident phạm vi chính xác.
+Distinguish the **business source**, **migration staging copy**, **transformed target row**, **search/cache derivative**, **backup/DR**, and **processor copy**. This is prerequisite to handling **deletion/correction propagation** and scoping incidents accurately.
 
-### 5.4. UNKNOWN không là “không có dữ liệu”
+### 5.4. `UNKNOWN` does not mean "no data"
 
-Unowned S3 prefix, encrypted archive không inspect được, hệ thống ngoài scope sensor hoặc API không trả schema đều là **UNKNOWN**. Dùng restricted workflow và owner review, không tự cho phép copy full raw để “kiểm thử nhanh”.
+Unowned S3 prefixes, uninspectable encrypted archives, systems outside sensor scope, or APIs not returning schemas are all `UNKNOWN`. Use restricted workflows and owner reviews rather than copying full raw data to "test quickly".
 
-## 6. Classification và phạm vi dữ liệu cần bảo vệ
+## 6. Classification and scope of protected data
 
-Data minimization bắt đầu từ **verified category + intended purpose**, không chỉ trường có tên email/password.
+Data minimization starts from **verified categories + intended purpose**, not solely columns named `email`/`password`.
 
-| Data class | Ví dụ | Cách tiếp cận trong migration |
+| Data class | Examples | Migration approach |
 | --- | --- | --- |
-| Contact/PII | Email, phone, address | Giữ chỉ khi user journey cần; role-scoped |
-| Official identity | ID scan, government number | Tránh transfer nếu không cần; protected archive |
-| Authentication secrets | Password hash, token, private key | Reissue/rotate/migrate identity đúng quy trình |
-| Financial records | Invoices/payment refs | Tách operational needs vs restricted evidence |
+| Contact/PII | Email, phone, address | Keep only when user journey requires; role-scoped |
+| Official identity | ID scan, government number | Avoid transfer if unneeded; protected archive |
+| Authentication secrets | Password hash, token, private key | Reissue/rotate/migrate identity via proper workflow |
+| Financial records | Invoices/payment refs | Separate operational needs vs restricted evidence |
 | HR/special context | Health note, salary, sensitive status | Purpose-specific exclusion/authorization |
 | Free text | Tickets/chat/attachments | Context classification, selective redaction |
-| Operational telemetry | Error payloads, request metadata | Tránh raw debugging migrations |
-| Derived identifiers | Hashed email, embeddings, feature vectors | Vẫn có thể linkable |
-| Aggregates | Counts/cohorts | Kiểm small-group inference |
-| Public/synthetic | Sample docs | Xác minh provenance và absence of real data |
+| Operational telemetry | Error payloads, request metadata | Avoid migrating raw debugging data |
+| Derived identifiers | Hashed email, embeddings, feature vectors | May still be linkable |
+| Aggregates | Counts/cohorts | Check small-group inference |
+| Public/synthetic | Sample docs | Verify provenance and absence of real data |
 | Unknown data | Opaque BLOB/ZIP | Review, no silent pass |
 
-### 6.1. Trường nhạy có thể xuất hiện nơi ít ngờ
+### 6.1. Sensitive fields can hide in unexpected places
 
-JSONB nested fields, protobuf unknown fields, message headers, file names, PDF metadata, custom customer attributes, audit descriptions và RAG chunk refs có thể chứa PII dù bảng chính đã được map an toàn.
+Nested JSONB fields, protobuf unknown fields, message headers, filenames, PDF metadata, custom customer attributes, audit descriptions, and RAG chunk refs can hold PII even when the main table is mapped safely.
 
-### 6.2. Nhãn phải được duyệt
+### 6.2. Labels must be approved
 
-Không tin source field tự gắn PUBLIC, đặc biệt khi schema drift hoặc app admin có thể chỉnh. Dùng **verified catalog, classification precedence, owner review, content-safe inspection** cho fields mới.
+Do not trust a source field self-labeled `PUBLIC`, especially under schema drift or app-admin editability. Use a **verified catalog, classification precedence, owner review, and content-safe inspection** for new fields.
 
-### 6.3. Transform không tự xóa tính nhạy cảm
+### 6.3. Transformation does not automatically remove sensitivity
 
-Hash email, tokenization, masked identity suffix hoặc embeddings có thể vẫn cho phép liên kết/đoán danh tính. Quyết định bỏ class nhạy cần **reidentification assessment** dựa vào data context, không chỉ gọi một hàm hash.
+Email hashes, tokenization, masked identity suffixes, or embeddings may still permit identity linkage/inference. Removing a sensitive class requires a **reidentification assessment** grounded in data context, not just invoking a hash function.
 
-## 7. Purpose, legal basis, retention và record-specific exceptions
+## 7. Purpose, legal basis, retention, and record-specific exceptions
 
-Migration phải phân biệt **mục đích di chuyển và mục đích tiếp tục sử dụng**. Quyền xử lý có thể khác nhau giữa transactional service, archive, forensic evidence, BI và external SaaS.
+Migration must separate the **purpose of moving data from the purpose of continued use**. Processing authority can differ across transactional service, archive, forensic evidence, BI, and external SaaS.
 
-### 7.1. Ba kết quả quyết định khác nhau
+### 7.1. Three distinct decision outcomes
 
-- **MIGRATE_FOR_SERVING:** chuyển minimum fields/rows cần phục vụ và được cho phép.
-- **PRESERVE_RESTRICTED:** giữ evidence/raw data đúng nghĩa vụ nhưng không đưa vào normal app; có role/hold/retention độc lập.
-- **EXCLUDE_OR_DISPOSE_WITH_AUTHORITY:** không cần chuyển; xử lý tại nguồn/bản sao theo approved policy, không tự hard-delete nếu chưa có quyền.
+- **`MIGRATE_FOR_SERVING`:** transfer the minimum fields/rows needed for serving and authorized.
+- **`PRESERVE_RESTRICTED`:** preserve evidence/raw data per obligation without exposing it in normal apps; enforce independent roles/holds/retention.
+- **`EXCLUDE_OR_DISPOSE_WITH_AUTHORITY`:** no transfer needed; handle at source/copies per approved policy—never hard-delete without authority.
 
-Ngoài ra có **REVIEW_UNKNOWN** nếu không đủ owner, purpose, provenance, current classification hoặc hold status.
+Additionally, **`REVIEW_UNKNOWN`** applies if owner, purpose, provenance, current classification, or hold status is insufficient.
 
-### 7.2. Legal hold không áp tràn
+### 7.2. Legal holds do not apply indiscriminately
 
-Một dispute invoice có thể chỉ giữ **invoice, payment evidence và communications liên quan case**. Nó không mặc định cho phép chuyển toàn bộ CRM profile hoặc mọi emails từ trước. Hold ledger phải có **scope, authority, issue/release, review và access restrictions**.
+An invoice dispute hold may only cover the **invoice, payment evidence, and case-related communications**. It does not default to transferring the entire CRM profile or all prior emails. A hold ledger requires **scope, authority, issue/release, review, and access restrictions**.
 
-### 7.3. Data subject rights trong thời gian migration
+### 7.3. Data subject rights during migration
 
-Correction, deletion, restriction, access hoặc consent/authorization change có thể đến **trong snapshot/backfill/cutover**. Dùng **current authoritative rights/hold/deletion ledger** trên cả source và target; không chỉ copy snapshot các cờ đã cũ.
+Correction, deletion, restriction, access, or consent/authorization changes can arrive **during snapshot/backfill/cutover**. Use the **current authoritative rights/hold/deletion ledger** across both source and target rather than copying stale snapshot flags.
 
-### 7.4. Retention clock không reset vì di chuyển
+### 7.4. Retention clocks do not reset on migration
 
-Một record được migrated hôm nay không có nghĩa retention của nó bắt đầu hôm nay. Giữ **original trusted business anchor và policy version**, không dùng target insert timestamp làm cớ kéo dài lưu giữ.
+Migrating a record today does not mean its retention period starts today. Preserve the **original trusted business anchor and policy version**, never using the target insert timestamp as an excuse to extend retention.
 
-### 7.5. Không đưa thời hạn luật phổ quát
+### 7.5. Do not state universal statutory retention periods
 
-Ví dụ “giữ 2 năm” có thể minh họa math hoặc business requirement giả định; không phải luật áp cho mọi customer/invoice. Các nghĩa vụ thực tế cần được **Records/Legal/Privacy/Data owner** duyệt cho đúng jurisdiction, hợp đồng, record class và purpose.
+Examples like "retain 2 years" illustrate math or hypothetical business requirements; they are not universal law for all customers/invoices. Actual obligations must be approved by **Records/Legal/Privacy/Data Owner** for the specific jurisdiction, contract, record class, and purpose.
 
-## 8. Threat model cho chuyển đổi dữ liệu
+## 8. Threat model for data migration
 
-Một dự án migration có các tác nhân, bề mặt và lỗi riêng cần mô hình hóa.
+A migration project has distinct actors, surfaces, and failure modes to model.
 
-| Threat/failure | Diễn biến | Guardrail |
+| Threat/failure | How it occurs | Guardrail |
 | --- | --- | --- |
-| Overcollection | Dump toàn bảng thay allowlist | Field/row policy, review mapping |
-| Unauthorized raw access | Consultant/migration runner quá quyền | Scoped identity, JIT, audit |
-| Cross-tenant leakage | Key mapping thiếu tenant | Tenant-scoped queries và tests |
-| Shadow copies | CSV/ZIP/SQL dump ngoài catalog | Staging inventory/TTL |
-| Transfer to wrong recipient | SaaS tenant/region sai | Approved endpoint/processor checks |
-| Raw logs | ETL exception echo records | Metadata-only safe events |
-| Unapproved AI analysis | Dán sample data vào model | No raw tool context unless permitted |
-| CDC resurrection | Old update sau delete | Version/tombstone/rights fencing |
-| Wrong field mapping | ID thành phone, missing classification | Contract/schema tests |
-| Broken consistency | Thiếu parent FK, duplicate identity | Referential reconciliation |
-| Retention reset | Target created_at=now | Preserve lifecycle anchor |
-| Rollback overwrite | Source phục hồi old permissions/rows | Current ledger revalidation |
-| Mixed masking quality | Token còn joinable | Re-ID risk and vault controls |
-| Premature deletion | Archive/hold bị purge | Review before destructive action |
-| False success | Row counts đúng nhưng raw duplicates còn | Data-specific negative proofs |
+| Overcollection | Full-table dump instead of allowlist | Field/row policy, mapping review |
+| Unauthorized raw access | Over-privileged consultant/migration runner | Scoped identities, JIT, auditing |
+| Cross-tenant leakage | Key mapping omits tenant | Tenant-scoped queries and tests |
+| Shadow copies | CSV/ZIP/SQL dumps outside catalog | Staging inventory/TTL |
+| Transfer to wrong recipient | Wrong SaaS tenant/region | Approved endpoint/processor checks |
+| Raw logs | ETL exception echoes records | Metadata-only safe events |
+| Unapproved AI analysis | Pasting sample data into models | No raw tool context unless permitted |
+| CDC resurrection | Old update arriving after delete | Version/tombstone/rights fencing |
+| Wrong field mapping | ID becomes phone, missing classification | Contract/schema tests |
+| Broken consistency | Missing parent FK, duplicate identity | Referential reconciliation |
+| Retention reset | Target `created_at=now` | Preserve lifecycle anchor |
+| Rollback overwrite | Source restores old permissions/rows | Current ledger revalidation |
+| Mixed masking quality | Tokens remain joinable | Re-ID risk and vault controls |
+| Premature deletion | Archive/hold gets purged | Review before destructive action |
+| False success | Row counts match while raw duplicates persist | Data-specific negative proofs |
 
-### 8.1. Risk theo khả năng truy cập
+### 8.1. Risk scales with accessibility
 
-Một 1 MB file chứa live token có thể nguy hiểm hơn 100 GB authorized analytics. Ưu tiên **category/label, sensitivity, recipient, reachability, retention, unknown copies**, không chỉ volume.
+A 1 MB file containing live tokens can be riskier than 100 GB of authorized analytics. Prioritize **category/label, sensitivity, recipient, reachability, retention, and unknown copies**, not just volume.
 
-### 8.2. Tính đúng và bảo mật phải cùng đạt
+### 8.2. Correctness and security must succeed together
 
-Một migration mất invoice hợp lệ không tốt chỉ vì giảm bytes. Một migration giữ nguyên mọi legacy field để “an toàn chức năng” cũng không tốt. Cần kiểm **business correctness và minimization constraints** độc lập.
+A migration that loses valid invoices is bad even if bytes are minimized. A migration retaining every legacy field "for functional safety" is equally bad. Independently test **business correctness and minimization constraints**.
 
-## 9. Kiến trúc migration privacy-by-design
+## 9. Privacy-by-design migration architecture
 
-Thiết kế nhiều control points để **nguồn chỉ cung cấp minimum projected fields**, worker chỉ đọc/sử dụng đúng scope, dữ liệu tạm có hạn và target không tự resurrect historical data.
+Design multiple control points so that **the source outputs only minimum projected fields**, workers read/use strictly within scope, temporary data expires, and the target cannot resurrect historical data.
 
 ~~~mermaid
 flowchart LR
@@ -265,201 +265,201 @@ flowchart LR
 
 ### 9.1. Architectural separation
 
-**Migration planner** biết policy/owner/scope; **extractor** chỉ có projection read; **transformer** xử lý trusted fields; **loader** chỉ có target write quyền hẹp; **verifier** dùng safe metadata/synthetic assertions; **disposition worker** dọn staging có exact target và hold checks. Không dùng một account superuser cho mọi việc.
+The **migration planner** knows policy/owner/scope; the **extractor** holds only projection read; the **transformer** handles trusted fields; the **loader** has narrow target write permissions; the **verifier** uses safe metadata/synthetic assertions; and the **disposition worker** cleans staging with exact target and hold checks. Do not use one superuser account for everything.
 
-### 9.2. Fail-closed và review
+### 9.2. Fail-closed and review
 
-Khi classification/authorization thiếu, worker không tự fallback sang **SELECT \*** hoặc full JSON serialize. Chuyển **REVIEW_UNKNOWN**, giữ migration job của record đó ở trạng thái pending, hoặc áp restricted alternatives.
+When classification/authorization is missing, workers must not fall back to **`SELECT *`** or full JSON serialization. Route to **`REVIEW_UNKNOWN`**, hold that record's migration job as pending, or apply restricted alternatives.
 
-### 9.3. Không dùng telemetry làm raw evidence warehouse
+### 9.3. Do not use telemetry as a raw evidence warehouse
 
-Audit đủ **safe job ref, source partition, counts, policy version, field classes, decision, error code, hash/checksum khi phù hợp**; raw samples chỉ trong authorized restricted test environment với purpose/retention rõ.
+Audit logs only need **safe job refs, source partitions, counts, policy versions, field classes, decisions, error codes, and hashes/checksums where appropriate**; raw samples belong strictly in an authorized restricted test environment with clear purpose/retention.
 
-## 10. Profiling nguồn mà không tạo raw data lake mới
+## 10. Source profiling without creating a new raw data lake
 
-Dự án thường cần biết **row counts, nullability, distribution, referential dependencies, data age, quality, sensitive-field frequency**. Không phải mọi phép đo đều cần xuất raw records.
+Projects often need **row counts, nullability, distributions, referential dependencies, data age, quality, and sensitive-field frequency**. Not every measurement requires exporting raw records.
 
-### 10.1. Ưu tiên metadata và aggregate
+### 10.1. Prefer metadata and aggregates
 
-Dùng **schema catalogs, database statistics, counts by approved record class/lifecycle state, metadata classification, bounded sampled validation**. Khi cần inspect content, làm **in-place với least privilege** nếu có thể; không copy toàn bảng lên laptop.
+Use **schema catalogs, database statistics, counts by approved record class/lifecycle state, metadata classification, and bounded sampled validation**. When content inspection is necessary, execute it **in-place with least privilege** where feasible; never copy entire tables onto laptops.
 
-### 10.2. Schema discovery với JSON/free text
+### 10.2. Schema discovery for JSON/free text
 
-Legacy hệ thống có **misc_fields, custom_attributes, attachment_notes, JSON path mới, user-defined tags**, dễ làm lộ category khác name cột. Scan theo **approved scope, sample strategy, format validators, contextual classification**.
+Legacy systems contain **`misc_fields`, `custom_attributes`, `attachment_notes`, new JSON paths, and user-defined tags**, easily exposing categories different from column names. Scan using **approved scope, sampling strategies, format validators, and contextual classification**.
 
-### 10.3. Profile không tự là permission to migrate
+### 10.3. Profiling does not equal permission to migrate
 
-Một analyst được phép xem tổng phân bố tuổi hóa đơn không tự có quyền xuất full invoice dataset. Quyền **metadata review, content sampling, raw export, target load** phải tách rời.
+An analyst permitted to view invoice age distributions does not gain permission to export the full invoice dataset. Separate permissions for **metadata review, content sampling, raw export, and target load**.
 
 ### 10.4. Sampling biases
 
-Random sample mới nhất có thể bỏ qua dữ liệu sensitive trong archive cũ; top-risk sample có thể làm prevalence inflated. Báo **sample frame, strata, coverage, confidence**, không suy không phát hiện nghĩa là không có dữ liệu nhạy.
+Sampling only recent records can miss sensitive data in older archives; top-risk sampling can inflate prevalence. Report **sample frame, strata, coverage, and confidence**—never infer from zero detections that no sensitive data exists.
 
-## 11. Field-level minimization: hợp đồng allowlist
+## 11. Field-level minimization: the allowlist contract
 
-Mỗi target field phải có **purpose, source field/version, transform, category, target owner, masking/access, retention**. Một schema copy 1:1 thường kéo theo những trường cũ mà app mới không dùng.
+Every target field must specify **purpose, source field/version, transform, category, target owner, masking/access, and retention**. A 1:1 schema copy routinely drags along legacy fields the new app never uses.
 
-### 11.1. Bảng mapping minh họa
+### 11.1. Illustrative mapping table
 
-| Nguồn legacy | Đích | Cần? | Hành động |
+| Legacy source | Target | Needed? | Action |
 | --- | --- | --- | --- |
-| customer_id | customer_safe_ref | Có | Token/safe mapping scoped |
-| verified_email | contact_email | Có khi có purpose | Validate, normalize, protect |
-| mobile_phone | shipment_contact | Có cho delivery task | Scoped raw flow, hạn recipients |
-| full_passport_scan | — | Không cho normal target | Exclude; archive only if authorized |
-| internal_agent_notes | active_case_summary | Chỉ active cases | Review, minimize/redact |
-| legacy_password_plaintext | — | Không | Never migrate as plaintext, credential redesign |
-| expired_reset_token | — | Không | Exclude/revoke |
-| raw_debug_payload | — | Không | Do not migrate |
-| invoice_ref | billing_ref | Có | Preserve immutable reference |
-| invoice_legal_evidence | restricted_archive_ref | Theo rule | Separate restricted preservation |
-| marketing_preferences | consent_state | Có khi lawful/current | Current authority and purpose check |
-| last_modified | source_version | Có cho concurrency | Không reset retention anchor |
-| case_closed_at | retention_anchor | Theo record class | Preserve trusted original |
-| old_event_payload_json | minimal_status_event | Khi cần | Project allowed fields only |
+| `customer_id` | `customer_safe_ref` | Yes | Scoped token/safe mapping |
+| `verified_email` | `contact_email` | When purpose exists | Validate, normalize, protect |
+| `mobile_phone` | `shipment_contact` | For delivery tasks | Scoped raw flow, restrict recipients |
+| `full_passport_scan` | — | Not for normal target | Exclude; archive only if authorized |
+| `internal_agent_notes` | `active_case_summary` | Active cases only | Review, minimize/redact |
+| `legacy_password_plaintext` | — | No | Never migrate plaintext; redesign credentials |
+| `expired_reset_token` | — | No | Exclude/revoke |
+| `raw_debug_payload` | — | No | Do not migrate |
+| `invoice_ref` | `billing_ref` | Yes | Preserve immutable reference |
+| `invoice_legal_evidence` | `restricted_archive_ref` | Per rule | Separate restricted preservation |
+| `marketing_preferences` | `consent_state` | When lawful/current | Check current authority and purpose |
+| `last_modified` | `source_version` | For concurrency | Do not reset retention anchor |
+| `case_closed_at` | `retention_anchor` | Per record class | Preserve trusted original |
+| `old_event_payload_json` | `minimal_status_event` | When needed | Project allowed fields only |
 
-### 11.2. Từ khóa “nullable” không phải lý do copy
+### 11.2. Nullable columns are not a reason to copy
 
-Một cột target nullable không có nghĩa có thể tự động nạp mọi legacy custom field. Field chưa mapping được nên **exclude/pending review**, không đẩy vào một **extra_json** chung để tránh mất data.
+A nullable target column does not authorize dumping unmapped legacy custom fields into it. Unmapped fields should be **excluded/pending review** rather than stuffed into a generic **`extra_json`** catch-all "to avoid losing data".
 
 ### 11.3. Nested and derived fields
 
-Transformer có thể sinh **full name, address string, identity hash, feature value** từ nhiều trường. Category và recipient controls phải dựa cả **input sensitivity + output inference/linkability**, không tin output column name.
+A transformer may generate **full name, address string, identity hash, or feature value** from multiple fields. Category and recipient controls must evaluate both **input sensitivity + output inference/linkability**, never trusting the output column name alone.
 
-### 11.4. Kiểm sai số do transform
+### 11.4. Testing transformation accuracy
 
-Normalize email Unicode, phone formatting hoặc currency/time zone phải có **functional tests**. Minimization không được làm sai permission/identity resolution; nếu không đủ dữ liệu để bảo toàn nghiệp vụ, cần **review approved limited fields** thay vì bỏ kiểm.
+Normalizing Unicode emails, phone formats, or currencies/timezones requires **functional tests**. Minimization must not corrupt permissions/identity resolution; if data is insufficient to preserve operations, **review approved limited fields** instead of dropping checks.
 
-## 12. Row-level selection và các trạng thái record
+## 12. Row-level selection and record states
 
-Ngay cả khi field allowlist đúng, chuyển **toàn bộ rows** có thể vẫn quá mức. Xác định predicates dựa trên **record lifecycle, purpose, retention, holds, deletion ledger và correctness**.
+Even with the right field allowlist, migrating **all rows** can remain excessive. Define predicates based on **record lifecycle, purpose, retention, holds, deletion ledger, and correctness**.
 
-### 12.1. Những tập records khác nhau
+### 12.1. Distinct record sets
 
-| Row class | Ví dụ | Quyết định minh họa |
+| Row class | Example | Illustrative decision |
 | --- | --- | --- |
-| Active account/contract | Service đang hoạt động | Migrate minimum serving fields |
-| In-progress support case | Case chưa kết thúc | Migrate case essentials |
-| Closed historical case | Không còn dùng normal app | Evaluate archive/retention |
-| Invoice under valid hold | Evidence cho dispute | Restricted preservation, no normal serving |
-| Verified deletion pending | Subject yêu cầu xóa hợp lệ | Restrict and follow authoritative resolution |
-| Soft-deleted row | Ẩn khỏi normal read | Do not resurrect, evaluate retention |
-| Expired session/token | Authentication đã hết | Exclude/revoke |
-| Duplicate stale profile | Record sai hoặc duplicate | Identity merge/reconciliation review |
-| Unclassified record | Không rõ owner/data category | Quarantine/review, not automatic export |
+| Active account/contract | Service currently active | Migrate minimum serving fields |
+| In-progress support case | Unfinished case | Migrate case essentials |
+| Closed historical case | No longer used by normal app | Evaluate archive/retention |
+| Invoice under valid hold | Dispute evidence | Restricted preservation, no normal serving |
+| Verified deletion pending | Valid subject deletion request | Restrict and follow authoritative resolution |
+| Soft-deleted row | Hidden from normal reads | Do not resurrect, evaluate retention |
+| Expired session/token | Authentication ended | Exclude/revoke |
+| Duplicate stale profile | Erroneous or duplicate record | Identity merge/reconciliation review |
+| Unclassified record | Unknown owner/data category | Quarantine/review, not automatic export |
 
-### 12.2. “Active” phải là nghiệp vụ chứ không chỉ cờ
+### 12.2. "Active" must reflect business state, not just a flag
 
-Một legacy row status ACTIVE có thể không còn purpose thực tế nếu service đã kết thúc. Kiểm **contract state, paid entitlement, effective date, customer relationship, business owner confirmation**, không tin mỗi boolean cũ.
+A legacy row marked `ACTIVE` may lack any real purpose if the service already ended. Check **contract state, paid entitlement, effective dates, customer relationship, and business owner confirmation** rather than relying solely on an old boolean.
 
-### 12.3. Tombstones và deleted IDs
+### 12.3. Tombstones and deleted IDs
 
-Đừng chỉ select **WHERE deleted_at IS NULL** nếu migration CDC sẽ phát các updates cũ; cần **deletion ledger, source version, anti-resurrection rules** và tests cho race.
+Do not simply select **`WHERE deleted_at IS NULL`** if migration CDC will emit old updates; enforce a **deletion ledger, source versions, anti-resurrection rules**, and race-condition tests.
 
-### 12.4. Row filter và truy vấn tenant
+### 12.4. Row filters and tenant queries
 
-Nếu source multi-tenant, mọi selection phải có **trusted tenant scope + record-level authorization**; không nhận tenant ID tùy ý từ source payload hoặc command-line option chưa được xác thực.
+In multi-tenant sources, every selection requires **trusted tenant scope + record-level authorization**; never trust an unverified tenant ID from source payloads or command-line options.
 
-## 13. Referential integrity khi loại bỏ dữ liệu
+## 13. Referential integrity when trimming data
 
-Cắt giảm dữ liệu không được phá **khóa ngoại, tính nhất quán của nghiệp vụ, access scope và khả năng kiểm chứng**. Nếu chỉ migrate orders mà bỏ customer parent một cách tùy tiện, target có thể có orphan records hoặc gây lỗi thanh toán.
+Reducing data must not break **foreign keys, business consistency, access scope, or verifiability**. Dropping customer parents arbitrarily while migrating orders can leave orphan records or break billing.
 
-### 13.1. Ba phương án giữ quan hệ
+### 13.1. Three strategies to preserve relationships
 
-1. **Minimum active parent:** chuyển record parent tối thiểu cần cho active child.
-2. **Opaque reference:** giữ stable non-identifying reference để link record khi business cho phép, không chuyển cả hồ sơ.
-3. **Restricted archive relationship:** đưa evidence và liên kết sang archive riêng, chỉ dùng trong authorized workflow.
+1. **Minimum active parent:** migrate the minimal parent record required for active children.
+2. **Opaque reference:** retain a stable non-identifying reference to link records when business rules permit without migrating the full profile.
+3. **Restricted archive relationship:** store evidence and links in a separate archive, accessible only via authorized workflows.
 
-Phương án phù hợp tùy **record class, purpose, authorization, retention và domain constraints**. Không dùng một token chung có thể join mọi products mà không kiểm cross-purpose linkage.
+The right option depends on **record class, purpose, authorization, retention, and domain constraints**. Never use one universal token capable of joining across every product without cross-purpose linkage checks.
 
-### 13.2. Khóa ngoại và composite tenancy
+### 13.2. Foreign keys and composite tenancy
 
-Ở multi-tenant target, khóa ngoại nên bảo toàn **tenant + canonical identity**, không chỉ source integer ID vốn có thể trùng ở hệ khác. Test **cross-tenant FK rejection, duplicate imports, sequence resets và soft-delete state**.
+In multi-tenant targets, foreign keys should preserve **tenant + canonical identity**, not merely source integer IDs that can collide across systems. Test **cross-tenant FK rejection, duplicate imports, sequence resets, and soft-delete states**.
 
 ### 13.3. Multi-source identity merge
 
-Hai CRM có cùng email không chắc là cùng một người; ngược lại email thay đổi không chứng minh hai subject khác nhau. Identity-resolution phải có **approved matching purpose, confidence, human review cho trường hợp mơ hồ, provenance**, tránh tạo hồ sơ hợp nhất tiết lộ dữ liệu bên ngoài quan hệ hợp lệ.
+Two CRMs sharing an email do not guarantee the same person; conversely, an email change does not prove two different subjects. Identity resolution requires an **approved matching purpose, confidence scores, human review for ambiguous cases, and provenance**, avoiding merged profiles that expose data outside valid relationships.
 
-### 13.4. Reconcile không bằng row count
+### 13.4. Reconciliation goes beyond row counts
 
-Hai hệ có 1.000.000 rows như nhau vẫn có thể sai 10.000 tenant mappings hoặc field leaks. Kiểm **stable business keys, referential invariants, aggregate outcomes, authorization and data minimization negative assertions**, không chỉ COUNT(*).
+Two systems both holding 1,000,000 rows can still contain 10,000 wrong tenant mappings or field leaks. Verify **stable business keys, referential invariants, aggregate outcomes, authorization, and data minimization negative assertions**, not solely `COUNT(*)`.
 
-## 14. Historical data, archives và legal preservation
+## 14. Historical data, archives, and legal preservation
 
-Một kiến trúc sạch thường tách **minimum serving target** khỏi **restricted archival/evidence store**. Archive không phải thùng rác lưu vô hạn.
+A clean architecture separates the **minimum serving target** from the **restricted archival/evidence store**. Archives are not infinite dumping grounds.
 
-### 14.1. Dữ liệu lịch sử nào cần bảo tồn?
+### 14.1. Which historical data must be preserved?
 
-Các hồ sơ như **invoice, regulated record, dispute evidence, signed contracts, support case attachments** có thể có retention obligations. Tuy nhiên từng class có **trigger, duration, authority, recipients, access controls và disposition** riêng.
+Records like **invoices, regulated records, dispute evidence, signed contracts, and support case attachments** may carry retention obligations. However, each class has its own **trigger, duration, authority, recipients, access controls, and disposition**.
 
-### 14.2. Không chuyển archive sang app chỉ để dễ query
+### 14.2. Do not move archives into the app just for query convenience
 
-Nếu product mới không cần raw historical document cho daily operations, có thể thiết kế **scoped archive lookup** qua service riêng với case authorization, thay vì import raw docs vào bảng API chính. Archive cần **copy inventory, search restrictions và approved retention**.
+If the new product does not need raw historical documents for daily operations, design a **scoped archive lookup** via a separate service with case-level authorization instead of importing raw docs into primary API tables. Archives require **copy inventories, search restrictions, and approved retention**.
 
-### 14.3. Hold và normal access khác nhau
+### 14.3. Holds and normal access differ
 
-Legal hold yêu cầu bảo tồn đúng scope, **không tự cho nhân viên marketing, BI, AI hay support mọi quyền sử dụng lại**. Metadata quyền hold phải đi cùng **issue authority, review status, release process**, không chỉ boolean legal_hold.
+A legal hold requires preserving exact scoped data, **not granting marketing, BI, AI, or support staff broad reuse rights**. Hold metadata must include **issuing authority, review status, and release workflow**, not merely a `legal_hold` boolean.
 
-### 14.4. Tuổi giữ dữ liệu phải tiếp nối
+### 14.4. Retention age must carry forward
 
-Migration date không reset expiry. Lưu **original business anchor/record class/policy version** nếu cần để downstream tính due, hoặc dùng authoritative lifecycle ledger có thể đối chiếu. Không giả rằng target created_at=now là tuổi thực.
+The migration date does not reset expiry. Store the **original business anchor/record class/policy version** if needed downstream to calculate due dates, or query a reconcilable authoritative lifecycle ledger. Never pretend target `created_at=now` is the true age.
 
-### 14.5. Hồ sơ không rõ legal status
+### 14.5. Records with unclear legal status
 
-Khi archive chứa mixed data không thể phân loại ngay, đưa vào **restricted review** thay vì bulk migrate hoặc tự xóa. Giao owner và deadline review, báo UNKNOWN trong KPI.
+When an archive contains mixed data that cannot be classified immediately, place it into **restricted review** rather than bulk-migrating or deleting it on your own. Assign an owner and review deadline, and report `UNKNOWN` in KPIs.
 
-## 15. Masking, tokenization, redaction và ẩn danh khi migrate
+## 15. Masking, tokenization, redaction, and anonymization during migration
 
-Chọn biến đổi theo **mục đích và recipient**, không theo tính năng ngẫu nhiên của migration tool.
+Choose transformations based on **purpose and recipient**, not random features available in a migration tool.
 
-| Biện pháp | Khi phù hợp | Giới hạn |
+| Technique | When appropriate | Limitations |
 | --- | --- | --- |
-| **OMIT** | Target không cần field | Không đáp ứng task nếu field cần thiết |
-| **REDACT** | Loại nội dung nhạy khỏi bản xuất/log | Cần kiểm hidden metadata/layers |
-| **PARTIAL MASK** | View chỉ cần nhận biết một phần | Vẫn có thể linkable |
-| **TOKENIZE** | Giữ liên kết trong scope hạn chế | Vault, resolver và joinability risks |
-| **PSEUDONYMIZE** | Giảm direct identity exposure | Vẫn có thể là personal data |
-| **AGGREGATE** | Chỉ cần chỉ số theo nhóm | Small-cell/multiple-query inference |
-| **TRANSFORM/GENERALIZE** | Region thay precise address, date bucket | Mất chi tiết có thể ảnh hưởng nghiệp vụ |
-| **SYNTHETIC DATA** | Development/testing | Phải validate không dùng real sample |
-| **ENCRYPT** | Bảo vệ dữ liệu trong truyền/lưu | Authorized reader vẫn có plaintext |
-| **ANONYMIZE** | Không cần subject-level linkage | Cần đánh giá reidentification thực chất |
+| **OMIT** | Target does not need the field | Fails task if field is actually required |
+| **REDACT** | Strip sensitive content from exports/logs | Must check hidden metadata/layers |
+| **PARTIAL MASK** | Views needing partial recognition | May remain linkable |
+| **TOKENIZE** | Maintain linkage within limited scope | Vault, resolver, and joinability risks |
+| **PSEUDONYMIZE** | Reduce direct identity exposure | May still qualify as personal data |
+| **AGGREGATE** | Only group-level metrics needed | Small-cell/multi-query inference |
+| **TRANSFORM/GENERALIZE** | Region instead of street address, date buckets | Precision loss may affect business logic |
+| **SYNTHETIC DATA** | Development/testing | Must validate zero real samples used |
+| **ENCRYPT** | Protect data in transit/at rest | Authorized readers still obtain plaintext |
+| **ANONYMIZE** | No subject-level linkage needed | Requires substantive reidentification assessment |
 
-### 15.1. Minimize trước rồi mới mask
+### 15.1. Minimize before masking
 
-Nếu service mới không cần birthdate, đừng **chuyển masked birthdate** chỉ vì có sẵn hàm mask. **Bỏ field trước khi extract** thường hiệu quả hơn và giảm copy surfaces.
+If the new service does not need birthdate, do not **transfer a masked birthdate** just because a masking function exists. **Dropping fields before extraction** is usually more effective and shrinks copy surfaces.
 
-### 15.2. Mask ở đúng trust boundary
+### 15.2. Mask at the right trust boundary
 
-Nếu raw production data được copy vào staging cloud bên thứ ba rồi mới mask, dữ liệu đã qua một **boundary xử lý**. Khi policy không cho phép, phải transform **in-place/at source hoặc trong approved restricted environment**, trước khi chuyển.
+If raw production data is copied to a third-party cloud staging area before masking, data has already crossed a **processing boundary**. When policy forbids it, transform **in-place/at source or inside an approved restricted environment** prior to transfer.
 
-### 15.3. Deterministic tokens có thể tạo cross-purpose joins
+### 15.3. Deterministic tokens can enable cross-purpose joins
 
-Token ổn định toàn công ty có thể link datasets mà business không có quyền kết hợp. Chọn **purpose/tenant-scoped keyed tokens**, resolver permissions, rotation và audit khi phù hợp; token vẫn có risk nếu side information.
+An enterprise-wide deterministic token can link datasets that the business lacks authority to combine. Prefer **purpose/tenant-scoped keyed tokens**, strict resolver permissions, rotation, and auditing where appropriate; tokens still carry risk given side information.
 
-### 15.4. Anonymization không phải chỉ hash
+### 15.4. Anonymization is not mere hashing
 
-Hash(email) dễ bị so với từ điển vì tập email phổ biến; nhóm thống kê nhỏ cũng có thể tái định danh. Chỉ được kết luận anonymous nếu có **assessment**, không chỉ tên transform.
+`Hash(email)` is vulnerable to dictionary matching over common emails; small statistical cohorts also risk reidentification. Only conclude data is anonymous after an **assessment**, never solely from the transform name.
 
-### 15.5. Secrets không nên “migrate rồi mask”
+### 15.5. Secrets should not be "migrated then masked"
 
-Với refresh tokens, API keys hoặc mật khẩu plaintext từ hệ cũ, thường cần **reissue/rotate/invalidate, credential-store redesign** theo owner-approved plan. Một data migration không phải cơ hội copy live credentials sang test hay logging.
+For refresh tokens, API keys, or legacy plaintext passwords, apply **reissue/rotation/invalidation and credential-store redesign** per owner-approved plans. Data migration is not an occasion to copy live credentials into test or logging systems.
 
-## 16. ETL/ELT pipelines và thực thi transform
+## 16. ETL/ELT pipelines and transform execution
 
-ETL pipeline phải **enforce exact schema projection, row selection, transformations và destination constraints**. Một query SELECT * theo toàn bộ bảng rồi drop columns trong target warehouse vẫn đã đưa dữ liệu thừa qua extract/transport/staging.
+ETL pipelines must **enforce exact schema projection, row selection, transformations, and destination constraints**. Querying `SELECT *` across an entire table and dropping columns in the target warehouse still pulls unnecessary data through extract/transport/staging.
 
-### 16.1. Lọc càng gần nguồn càng tốt
+### 16.1. Filter as close to the source as possible
 
-Ưu tiên:
-- **Source query projection:** chọn chỉ approved columns và rows.
-- **Source-side policy check:** tenant, purpose, lifecycle state, rights/hold.
+Prioritize:
+- **Source query projection:** select only approved columns and rows.
+- **Source-side policy checks:** tenant, purpose, lifecycle state, rights/holds.
 - **Destination schema contract:** reject unexpected attributes.
-- **Transformation stage:** chỉ xử lý fields được phép; không retain raw sidecars.
+- **Transformation stage:** process only permitted fields; retain no raw sidecars.
 - **Target loader:** write scoped/validated DTOs.
-- **Post-load readback:** confirm included và excluded fields/rows.
+- **Post-load readback:** confirm both included and excluded fields/rows.
 
-### 16.2. Pipeline event state
+### 16.2. Pipeline event states
 
 ~~~mermaid
 stateDiagram-v2
@@ -482,97 +482,97 @@ stateDiagram-v2
     DISPOSE_TEMP_COPIES --> VERIFIED_IN_SCOPE
 ~~~
 
-### 16.3. Transform phải có schema evolution contract
+### 16.3. Transforms need a schema evolution contract
 
-Một nguồn thêm field **identity_document_image** trong JSON thì contract cũ không được tự serialize toàn bộ object. **Reject unknown fields** hoặc isolate/review, tùy requirement; schema registry/column allowlist cần được test qua versions.
+If a source adds **`identity_document_image`** in JSON, the legacy contract must not automatically serialize the whole object. **Reject unknown fields** or isolate/review per requirement; schema registries/column allowlists must be tested across versions.
 
-### 16.4. Error handling không echo payload
+### 16.4. Error handling must not echo payloads
 
-Exception có thể ghi **bad_row, rejected_value, raw SQL, serialized DTO, stack variables** vào logs/DLQ. Ghi **safe job, partition, record ref, error class, policy version**, raw evidence chỉ trong restricted case workflow khi thực sự cần.
+Exceptions can log **`bad_row`, `rejected_value`, raw SQL, serialized DTOs, or stack variables** into logs/DLQs. Log **safe job refs, partitions, record refs, error classes, and policy versions**; keep raw evidence only inside restricted case workflows when strictly needed.
 
-### 16.5. Idempotency và partial retry
+### 16.5. Idempotency and partial retries
 
-Một partition thành công nhưng loader timeout có thể chạy lại. Sử dụng **stable migration run ID, source-version bound keys, exactly-once outcome ở mức business bằng idempotency/reconciliation**, tránh nhân copies và làm sai retention.
+A partition may succeed while the loader times out and retries. Use **stable migration run IDs, source-version-bound keys, and business-level exactly-once outcomes via idempotency/reconciliation**, avoiding duplicate copies and corrupted retention.
 
-### 16.6. Không giữ raw sidecar “để debug”
+### 16.6. Do not keep raw sidecars "for debugging"
 
-Một file **original.csv** đặt cạnh **clean.csv** thường bị quên. Nếu raw copy bắt buộc cho recovery, phải có **approved purpose, restricted storage, expiry/hold, owner, evidence**; không tự giữ vô thời hạn.
+An **`original.csv`** sitting beside **`clean.csv`** is easily forgotten. If a raw copy is strictly required for recovery, it needs an **approved purpose, restricted storage, expiry/hold, owner, and evidence**—never keep indefinitely.
 
-## 17. Staging: nơi dữ liệu thường tồn tại lâu ngoài dự kiến
+## 17. Staging: where data often lingers beyond expectations
 
-Staging có thể là **temp tables, database schemas, object buckets, stream topics, Spark shuffle/cache, local worker disk, network transfer cache, multipart upload, batch exports và notebook files**.
+Staging encompasses **temp tables, database schemas, object buckets, stream topics, Spark shuffle/cache, local worker disks, network transfer caches, multipart uploads, batch exports, and notebook files**.
 
-### 17.1. Thiết kế staging có giới hạn
+### 17.1. Designing bounded staging
 
-Mỗi run cần:
-- **Unique run-scoped namespace** và owner.
-- **Expected assets và permitted fields**, tenant/region.
-- **Minimal access** theo worker identity, no broad analyst reads.
-- **Encryption/key policy** và network restriction.
-- **Timebox + disposition action**, có handling cho paused/failed jobs.
-- **Version and copy inventory**, bao gồm snapshots/multipart temp.
-- **Audit metadata** không chứa raw values.
-- **Readback completion** sau cleanup.
+Each run needs:
+- **Unique run-scoped namespace** and owner.
+- **Expected assets and permitted fields**, tenant/region.
+- **Minimal access** scoped to worker identity—no broad analyst reads.
+- **Encryption/key policy** and network restrictions.
+- **Timebox + disposition action**, covering paused/failed jobs.
+- **Version and copy inventory**, including snapshots/multipart temps.
+- **Audit metadata** free of raw values.
+- **Completion readback** after cleanup.
 
-### 17.2. TTL config không là bằng chứng bytes đã xóa
+### 17.2. TTL configuration is not proof that bytes were deleted
 
-Bucket lifecycle rule có thể chỉ xử lý current versions, không xử lý **noncurrent versions, replicas, object lock, backups**. Dọn staging phải theo **store semantics và scope evidence**, không gọi DELETE success là global erasure.
+Bucket lifecycle rules may apply only to current versions, leaving **noncurrent versions, replicas, object locks, and backups**. Staging cleanup must match **store semantics and scope evidence**; never equate `DELETE` success with global erasure.
 
-### 17.3. Dọn staging thất bại khi job bị kill
+### 17.3. Staging cleanup fails when a job is killed
 
-Nếu cleanup chỉ chạy trong finally block của process, worker crash hoặc kill có thể bỏ sót files. Cần **independent janitor/reconciliation scheduler**, phát hiện **orphan run namespaces** và hold-aware owner review.
+If cleanup only runs inside a process `finally` block, worker crashes or kills leave files behind. Deploy an **independent janitor/reconciliation scheduler** that detects **orphan run namespaces** and conducts hold-aware owner reviews.
 
-### 17.4. Không dùng shared temp directories
+### 17.4. Do not use shared temp directories
 
-Một shared temp folder có thể làm lộ data giữa tenants/runs hoặc bị xóa sai. Tách **exact path, logical ownership, safe UID, ACL**, tránh cleanup theo wildcard khi có user data không thuộc run.
+A shared temp folder can leak data across tenants/runs or suffer accidental deletions. Separate **exact paths, logical ownership, safe UIDs, and ACLs**, avoiding wildcard cleanup where unrelated user data exists.
 
-### 17.5. Staging backup và versioning
+### 17.5. Staging backups and versioning
 
-Nếu staging nằm trong môi trường tự snapshot, retention của backup có thể khác staging TTL. Inventoried copies cần link **snapshot ID/source scope, DR purpose, retention, deletion/restore controls**.
+If staging resides in an auto-snapshotted environment, backup retention may outlast staging TTL. Inventoried copies must link **snapshot ID/source scope, DR purpose, retention, and deletion/restore controls**.
 
-## 18. CDC, dual-write và incremental synchronization
+## 18. CDC, dual-write, and incremental synchronization
 
-Giai đoạn đồng bộ thay đổi sau snapshot là nơi dễ **hồi sinh dữ liệu đã xóa**, đưa raw fields trở lại schema mới hoặc reset retention clocks.
+Post-snapshot change synchronization is prime territory for **resurrecting deleted data**, reintroducing stripped fields into new schemas, or resetting retention clocks.
 
-### 18.1. Snapshot + change log không bảo đảm thứ tự business
+### 18.1. Snapshots + change logs do not guarantee business order
 
-Một thiết kế an toàn cần xác định **consistent snapshot watermark, log position/LSN, source version, event ordering, conflict resolution, retries**. Không apply một update cũ sau delete chỉ vì worker xử lý chậm.
+A safe design establishes a **consistent snapshot watermark, log position/LSN, source version, event ordering, conflict resolution, and retries**. Never apply a stale update after a delete simply because a worker lagged.
 
-### 18.2. Event projection phải tối thiểu
+### 18.2. Event projections must be minimal
 
-CDC có thể phát **before/after full row**. Nếu downstream chỉ cần account_status và ID an toàn, producer/connector phải dùng **field allowlist/minimal event contract** hoặc triển khai restricted transform boundary được cho phép. Không dựa consumer bỏ field nếu transport đã đưa raw tới nhiều recipients.
+CDC can emit **full before/after rows**. If downstream consumers only need `account_status` and a safe ID, producers/connectors must enforce a **field allowlist/minimal event contract** or an authorized restricted transform boundary. Do not rely on consumers dropping fields after transport already distributed raw data to multiple recipients.
 
-### 18.3. Tombstones và rights
+### 18.3. Tombstones and rights
 
-Delete event cần vượt qua các retries và upserts đến muộn. Target phải kiểm **current rights/deletion ledger và monotonic version**, không chỉ “last arrival wins”. Tombstone/compaction ở broker cũng không tự xóa copies trong consumer/backup.
+Delete events must win against retries and late upserts. Targets must check the **current rights/deletion ledger and monotonic versions**, not just "last arrival wins". Broker tombstones/compaction also do not automatically delete consumer/backup copies.
 
-### 18.4. Dual-write phức tạp hơn copy một chiều
+### 18.4. Dual-write is more complex than one-way copy
 
-Khi source và target cùng nhận writes, mỗi bên có **deletion, correction, owner/access control, classification và retention**. Phải xác định **single authority per entity/state** hoặc safe conflict protocol, không dùng last_updated từ client làm authority.
+When both source and target accept writes, each side has **deletions, corrections, owner/access controls, classifications, and retention**. Establish a **single authority per entity/state** or a safe conflict protocol—never trust client-supplied `last_updated` as authority.
 
-### 18.5. Các test concurrency bắt buộc
+### 18.5. Mandatory concurrency tests
 
-- Delete được xác minh **giữa snapshot và CDC replay**.
-- Category chuyển từ INTERNAL sang RESTRICTED.
-- Legal hold được cấp hoặc release trong cutover.
-- Source record đổi tenant/ownership.
-- Update cũ tới sau delete mới.
-- Duplicate event/retries và gap log.
-- Re-used ID khác subject.
-- Target temporarily unavailable, DLQ holds raw payload.
-- Rollback restore old snapshot có invalidated grants.
+- Validated delete arriving **between snapshot and CDC replay**.
+- Category changing from `INTERNAL` to `RESTRICTED`.
+- Legal hold issued or released during cutover.
+- Source record changing tenant/ownership.
+- Stale update arriving after a newer delete.
+- Duplicate events/retries and log gaps.
+- Reused ID belonging to a different subject.
+- Target temporarily unavailable while DLQ holds raw payloads.
+- Rollback restoring an old snapshot with invalidated grants.
 
-### 18.6. Thay thế full image bằng field changes
+### 18.6. Replacing full images with field deltas
 
-Nơi có thể và đúng semantics, publish **minimal change event** thay full record. Nhưng nếu consumers cần reconstruct state, phải có **safely projected state, version and reconciliation**, tránh giả định mọi change can be represented without authorized context.
+Where feasible and semantically valid, publish **minimal change events** instead of full records. However, if consumers must reconstruct state, provide **safely projected state, versions, and reconciliation** without assuming every change is representable without authorized context.
 
-## 19. Migration logs, metrics, traces và error artifacts
+## 19. Migration logs, metrics, traces, and error artifacts
 
-Observability phải đủ để điều tra migration correctness mà không tạo **secondary PII archive**.
+Observability must be sufficient to investigate migration correctness without creating a **secondary PII archive**.
 
 ### 19.1. Safe event schema
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -591,332 +591,332 @@ Ví dụ:
 }
 ~~~
 
-Đây là **synthetic telemetry**. Số đếm và ref có thể vẫn linkable nếu join được, do đó phải **RBAC, retention và safe access**.
+This is **synthetic telemetry**. Counts and refs may still be linkable if joined, so enforce **RBAC, retention, and safe access**.
 
-### 19.2. Không ghi rejected record vào DLQ theo mặc định
+### 19.2. Do not log rejected records to the DLQ by default
 
-Một parser lỗi vì document có ký tự đặc biệt có thể xuất **toàn bộ JSON** vào DLQ. Dùng **safe error class, schema field path, row safe ref**, hoặc quarantine restricted với TTL/owner nếu buộc phải giữ original để sửa.
+A parser failing on special characters in a document might dump the **entire JSON** into the DLQ. Use **safe error classes, schema field paths, and safe row refs**, or a restricted quarantine with TTL/owner if keeping the original for remediation is unavoidable.
 
-### 19.3. Metric labels không là nơi chứa customer IDs
+### 19.3. Metric labels are not places for customer IDs
 
-Không gắn email, phone, full path chứa tên người, access token vào **Prometheus-like labels, trace baggage, log URLs hoặc Grafana dashboard**. Chọn **low-cardinality status/category/store/ref-safe labels**.
+Do not embed emails, phone numbers, full paths containing user names, or access tokens in **Prometheus-like labels, trace baggage, log URLs, or Grafana dashboards**. Choose **low-cardinality status/category/store/ref-safe labels**.
 
-### 19.4. Audit tính tối thiểu hóa
+### 19.4. Auditing minimization
 
-Theo dõi **fields excluded by rule, rows excluded by reason code, unknowns, PII transport attempts blocked**, không cần lưu raw values. Nếu cần checksum/cryptographic evidence, chọn **keyed, scoped, purpose-limited proof** tránh dictionary lookup đối với low-entropy PII.
+Track **fields excluded by rule, rows excluded by reason code, unknowns, and blocked PII transport attempts** without storing raw values. If checksum/cryptographic evidence is needed, use **keyed, scoped, purpose-limited proofs** to prevent dictionary lookup on low-entropy PII.
 
-### 19.5. Alert rủi ro
+### 19.5. Risk alerts
 
-Một **sensitive field newly discovered in ETL output**, run tới unapproved region hoặc source-to-target access bypass có thể cần immediate containment. Đừng chỉ alert row count mismatch.
+A **newly discovered sensitive field in ETL output**, a run targeting an unapproved region, or a source-to-target access bypass may require immediate containment. Do not alert solely on row count mismatches.
 
-## 20. Object storage, documents, images và metadata
+## 20. Object storage, documents, images, and metadata
 
-Migration file/object store không chỉ copy file body; tên file, tags, ACL, object versions, OCR text và metadata cũng có thể nhạy.
+Migrating file/object stores does not just copy file bodies; filenames, tags, ACLs, object versions, OCR text, and metadata can also be sensitive.
 
-### 20.1. Tài liệu có nhiều layers
+### 20.1. Documents have multiple layers
 
-- PDF text layer, scanned image, embedded attachments, form fields.
+- PDF text layers, scanned images, embedded attachments, and form fields.
 - EXIF, document properties, authors, GPS/timestamps.
-- Object metadata/tags chứa email/case title.
-- Filenames và directory structure chứa raw identifiers.
-- Noncurrent versions/replicas, archives and multipart uploads.
+- Object metadata/tags containing emails/case titles.
+- Filenames and directory structures containing raw identifiers.
+- Noncurrent versions/replicas, archives, and multipart uploads.
 
-Một PDF có black rectangle che ID nhưng underlying searchable text còn không phải **proper redaction**. Kiểm **file bytes + extracted text in approved test**, không dựa visual preview.
+A PDF with a black rectangle over an ID while retaining searchable underlying text is not **proper redaction**. Test **file bytes + extracted text in approved tests**, not just visual previews.
 
 ### 20.2. File-selection allowlist
 
-Khi app mới chỉ cần customer avatar thumbnail, không nên migrate **entire verification dossier**. Tách **object category, link to source record, purpose, effective ACL, last needed event**; thiếu provenance thì REVIEW_UNKNOWN.
+When the new app only needs a customer avatar thumbnail, do not migrate the **entire verification dossier**. Separate **object category, link to source record, purpose, effective ACL, and last needed event**; lacking provenance goes to `REVIEW_UNKNOWN`.
 
-### 20.3. Signed URLs và access
+### 20.3. Signed URLs and access
 
-Signed URLs, presigned object links có thể nằm trong logs, CSV, tickets. Migration phải giới hạn **expiration, recipient, path/tenant scope**, không copy URL đã cấp quyền truy cập như dữ liệu hiển thị.
+Signed URLs and presigned object links may appear in logs, CSVs, and tickets. Migration must restrict **expiration, recipient, and path/tenant scope**, avoiding copying pre-authorized URLs as display data.
 
 ### 20.4. Object versioning/lifecycle
 
-Copy một current object không có nghĩa old versions biến mất; delete marker không secure erase. Nếu cần dispose source copies, thực hiện **version-aware operation với legal hold/lock, replication, snapshot và verification constraints**.
+Copying a current object does not remove old versions; a delete marker is not secure erasure. If source copies must be disposed of, perform **version-aware operations honoring legal holds/locks, replication, snapshots, and verification constraints**.
 
-### 20.5. File transformation và integrity
+### 20.5. File transformation and integrity
 
-Nếu compress, redact, transcode hoặc normalize, giữ **content provenance và semantic tests**; không tự coi content SHA khác là corruption nếu transform có chủ đích, cũng không coi matching byte hash là chứng cứ đúng permission.
+If compressing, redacting, transcoding, or normalizing, maintain **content provenance and semantic tests**; do not automatically assume a changed content SHA is corruption during intentional transformation, nor treat a matching byte hash as proof of correct permissions.
 
-## 21. Queues, event buses và dead-letter copies
+## 21. Queues, event buses, and dead-letter copies
 
-Các message trong migration có thể chứa sensitive data cả trong **headers, keys, payloads, retries, DLQ và connector spools**.
+Migration messages can contain sensitive data across **headers, keys, payloads, retries, DLQs, and connector spools**.
 
-### 21.1. Hạn chế payload ở producer
+### 21.1. Constrain payloads at the producer
 
-Một event kiểu ShipmentStatusChanged chỉ cần **shipment_safe_ref, status_code, occurred_at** nếu consumers không cần contact data. Đưa cả CustomerEntity rồi để consumer bỏ phone vẫn là oversharing trên bus.
+An event such as `ShipmentStatusChanged` only needs **`shipment_safe_ref`, `status_code`, `occurred_at`** if consumers do not require contact data. Publishing the full `CustomerEntity` and trusting consumers to drop phone numbers still constitutes oversharing on the bus.
 
-### 21.2. Retry không reset due date
+### 21.2. Retries do not reset due dates
 
-Một failed event được requeued với created_at mới không tự gia hạn lawful purpose/retention của payload. Dùng **original event/purpose anchor và first_seen_at**; broker TTL là kỹ thuật, không thay rule của record class.
+A failed event requeued with a new `created_at` does not automatically extend the payload's lawful purpose/retention. Use the **original event/purpose anchor and `first_seen_at`**; broker TTL is technical and does not override record-class rules.
 
-### 21.3. DLQ có owner và lifecycle
+### 21.3. DLQs need owners and lifecycles
 
-Poison message có thể tồn tại lâu hơn main topic. Dùng **restricted quarantine, owner, record category, bounded retry/redrive, disposal policy và telemetry-safe error codes**; không để DLQ là data warehouse không kiểm soát.
+Poison messages can outlive the main topic. Enforce **restricted quarantine, owners, record categories, bounded retry/redrive, disposal policies, and telemetry-safe error codes**; do not let the DLQ become an ungoverned data warehouse.
 
 ### 21.4. Compaction/replay
 
-Broker tombstone có semantics riêng; old segments, replicas, consumers, local state stores và backup có thể còn. Khi replay vào target phải reapply **current deletion/authorization/retention rules**, không coi archived events là current permissions.
+Broker tombstones have engine-specific semantics; old segments, replicas, consumers, local state stores, and backups may remain. When replaying into the target, reapply **current deletion/authorization/retention rules** rather than treating archived events as current permissions.
 
-## 22. Development, testing và performance rehearsal
+## 22. Development, testing, and performance rehearsals
 
-Một trong các đường leak thường gặp là đưa production dump sang môi trường dev/test để thử migration trước khi policy bảo vệ được áp.
+One common leak vector is copying production dumps into dev/test environments to test migrations before protective policies are enforced.
 
 ### 22.1. Synthetic-first
 
-Tạo **synthetic datasets** có relational constraints, edge cases, Unicode, skewed distributions và data-volume needs; không dùng tên file sample.csv làm bằng chứng fake. Có thể mô hình hóa rare/complex cases mà không sao chép người thật.
+Generate **synthetic datasets** preserving relational constraints, edge cases, Unicode, skewed distributions, and volume needs; do not treat a filename like `sample.csv` as proof of fake data. Rare/complex cases can be modeled without copying real individuals.
 
-### 22.2. Nếu cần production-like, cần approval chặt
+### 22.2. When production-like data is required, enforce strict approval
 
-Đôi khi integration testing cần **approved limited subset** với source-side static masking/tokenization và quyền xử lý rõ. Bảo đảm **no raw copy leaves restricted source before transform**, mapping vault bảo vệ, linkability và retention.
+Integration testing sometimes needs an **approved limited subset** using source-side static masking/tokenization and clear processing authority. Ensure **no raw copy leaves the restricted source before transformation**, with mapping vaults protected for linkability and retention.
 
-### 22.3. CI và máy developer là data stores
+### 22.3. CI and developer machines are data stores
 
-Inventory **runner workdirs, build artifacts, Docker volumes, local databases, screenshots, test reports, logs, Git history/LFS, cloud sync, ticket attachments**. Dọn container không tự xóa named volumes hoặc remote artifacts.
+Inventory **runner workdirs, build artifacts, Docker volumes, local databases, screenshots, test reports, logs, Git history/LFS, cloud sync, and ticket attachments**. Removing a container does not automatically remove named volumes or remote artifacts.
 
-### 22.4. Performance benchmark không cần raw PII
+### 22.4. Performance benchmarks do not need raw PII
 
-Tối thiểu hóa không có nghĩa test bỏ qua realistic load/variance. Dùng **synthetic volume, distributions, referential patterns**, và nếu cần sampling statistical shape, đánh giá privacy/small group inference và purpose.
+Minimization does not mean tests skip realistic load/variance. Use **synthetic volumes, distributions, and referential patterns**, and if sampling statistical shapes is necessary, evaluate privacy/small-group inference and purpose.
 
-### 22.5. Test cleanup và negative proofs
+### 22.5. Test cleanup and negative proofs
 
-Sau rehearsal, phải có **staging cleanup readback, no live credentials, no raw personal records outside approved environment, artifact expiry and owner verification**. Khi scan connector unsupported, báo UNKNOWN; không mark PASS từ thiếu sensor.
+After rehearsals, require **staging cleanup readbacks, no live credentials, no raw personal records outside approved environments, artifact expiry, and owner verification**. When a scan connector is unsupported, report `UNKNOWN`; never mark `PASS` due to a missing sensor.
 
-## 23. Migration sang SaaS/cloud và external processors
+## 23. Migrating to SaaS/cloud and external processors
 
-Chuyển hệ thống tới vendor hoặc cloud tạo **new processor/recipient/access location**, có thể ảnh hưởng approved purpose, residency, onward transfers và retention.
+Moving systems to a vendor or cloud introduces a **new processor/recipient/access location**, potentially affecting approved purposes, residency, onward transfers, and retention.
 
-### 23.1. Ghi recipient chính xác
+### 23.1. Record recipients precisely
 
-Không chỉ “cloud provider”: cần **tenant/account, region, storage service, support access scope, backup and monitoring processors, subprocessors** theo contract. Không suy chọn region cho primary DB nghĩa mọi support log/DR ở region ấy.
+Not just "cloud provider": specify **tenant/account, region, storage service, support access scope, backup and monitoring processors, and subprocessors** per contract. Do not assume choosing a region for the primary DB puts all support logs/DR in that same region.
 
-### 23.2. Minimal transfer contract
+### 23.2. Minimal transfer contracts
 
-Một CRM SaaS chỉ cần **active customer contact và service status** có thể không cần identity scan, payment instrument, incident details hay raw chat archive. Schema export allowlist và provider feature settings phải được duyệt.
+A CRM SaaS needing only **active customer contact and service status** may not need identity scans, payment instruments, incident details, or raw chat archives. Export schema allowlists and provider feature settings must be approved.
 
-### 23.3. Vendor staging/copy return/deletion
+### 23.3. Returning/deleting vendor staging/copies
 
-Sau cutover, provider có thể giữ **import file, rejected rows, support debugging export, versioned uploads hoặc backup**. Ghi **transferred/acknowledged/processed/disposition requested/provider attested/verified in scope/unknown residual**; HTTP 200 không là chứng cứ mọi copies bị xóa.
+Post-cutover, a provider may retain **import files, rejected rows, support debugging exports, versioned uploads, or backups**. Track **`transferred`/`acknowledged`/`processed`/`disposition requested`/`provider attested`/`verified in scope`/`unknown residual`**; HTTP 200 is not proof that all copies were deleted.
 
 ### 23.4. Data transfer authorization
 
-Các nghĩa vụ theo privacy law, contract, cross-border restrictions và subject status phải do **Legal/Privacy/vendor owner** xác nhận theo thực tế. Không tự áp một universal TTL hoặc khẳng định mọi transfer cloud đều hợp lệ vì có encryption.
+Obligations under privacy law, contracts, cross-border restrictions, and subject statuses must be confirmed by **Legal/Privacy/vendor owner** based on actual context. Do not impose a universal TTL or claim every cloud transfer is lawful simply because encryption is enabled.
 
-### 23.5. Ngăn backdoor channels
+### 23.5. Prevent backdoor channels
 
-Consultants/engineers không được gửi raw customer CSV qua personal email, shared drive hay generative AI assistant để “nhờ convert”. Cho phép **approved secure transformation environment**, synthetic reproductions và restricted escalation.
+Consultants/engineers must not send raw customer CSVs via personal email, shared drives, or generative AI assistants to "help convert". Provide an **approved secure transformation environment**, synthetic reproductions, and restricted escalation paths.
 
-## 24. AI, search, embeddings và migration của derived data
+## 24. AI, search, embeddings, and migration of derived data
 
-Chuyển knowledge base, recommendation features hay AI tutor có thể nhân dữ liệu qua **chunks, embeddings, vector indexes, prompts, retrieval logs, evaluation datasets và model provider caches**.
+Migrating knowledge bases, recommendation features, or AI tutors can multiply data across **chunks, embeddings, vector indexes, prompts, retrieval logs, evaluation datasets, and model provider caches**.
 
-### 24.1. Chọn corpus theo mục đích hiện tại
+### 24.1. Select the corpus by current purpose
 
-Nếu một support knowledge base chỉ cần các bài FAQ, không migrate full customer tickets chứa identity information vào RAG vector index. Xây **approved document class/source version, public/internal/secret boundaries, retention và per-chunk ACL**.
+If a support knowledge base only needs FAQ articles, do not migrate full customer tickets holding identity information into the RAG vector index. Establish **approved document classes/source versions, public/internal/secret boundaries, retention, and per-chunk ACLs**.
 
-### 24.2. Transform trước embedding
+### 24.2. Transform before embedding
 
-Nếu source chunks chứa PII không cần, **redact/remove hoặc tổng hợp** trước khi gọi embedding provider; không chờ model trả answer rồi mới mask. Vector bản thân có thể liên kết tới source, cần category/lineage.
+If source chunks contain unnecessary PII, **redact/remove or aggregate** before calling the embedding provider; do not wait for the model to generate an answer before masking. Vectors themselves can link back to sources and require classification/lineage.
 
-### 24.3. Provider features và retention
+### 24.3. Provider features and retention
 
-Một model API có thể có prompt/trace caching, file uploads, evaluation tools, function calls và regional processing khác nhau. Xác minh **specific provider/tenant/feature settings và contract**, không suy “không dùng train” nghĩa zero retention.
+A model API may have distinct prompt/trace caching, file uploads, evaluation tools, function calls, and regional processing. Verify **specific provider/tenant/feature settings and contracts**; never equate "not used for training" with zero retention.
 
-### 24.4. Reindex và resurrection
+### 24.4. Reindexing and resurrection
 
-Một vector index sạch sau migration có thể bị rebuild từ **old unfiltered snapshot** và hồi sinh deleted subject. Filter theo **current rights, deletion and classification ledger**, kiểm negative assertions khi backfill/replay/restore.
+A clean post-migration vector index can be rebuilt from an **old unfiltered snapshot** and resurrect deleted subjects. Filter against the **current rights, deletion, and classification ledger**, and run negative assertions during backfills/replays/restores.
 
 ### 24.5. Model training datasets
 
-Nếu migration có model training/evaluation, lịch xử lý của **training data, checkpoints, feature stores, model memorization risk** cần assessment chuyên trách. Xóa source file không tự chứng minh model quên mọi thông tin; tránh kết luận quá mức.
+If migration involves model training/evaluation, handling of **training data, checkpoints, feature stores, and model memorization risk** requires specialized assessment. Deleting a source file does not prove the model forgot everything; avoid overclaiming.
 
-## 25. Bảo vệ đường truyền, khóa và quyền xử lý trong migration
+## 25. Protecting transit, keys, and processing privileges during migration
 
-Data minimization không thay **confidentiality, integrity, access control**, nhưng cũng không bị thay bằng encryption. Chuyển ít dữ liệu hơn và bảo vệ mạnh dữ liệu phải chuyển là hai trách nhiệm song hành.
+Data minimization does not replace **confidentiality, integrity, and access control**, nor can encryption substitute for minimization. Moving less data while strongly protecting what must move are twin responsibilities.
 
 ### 25.1. Least-privileged service identities
 
-Tách identities cho **profiling metadata, source extract, transformation, target load, reconciliation, restricted archive, staging cleanup**. Một executor không cần có quyền **read all tenants, modify source, delete target, inspect secrets và list every backup** cùng lúc.
+Separate identities for **metadata profiling, source extraction, transformation, target loading, reconciliation, restricted archival, and staging cleanup**. One executor should not simultaneously hold rights to **read all tenants, modify sources, delete targets, inspect secrets, and list every backup**.
 
 ### 25.2. Credential lifecycle
 
-Migration thường tạo **temporary database user, IAM role, TLS client cert, secret mount, signed URL, encryption key grants**. Cần approval, rotation/expiry, scope và **post-migration revoke**. Không embed secret trong YAML, job logs, SQL script hoặc ticket.
+Migrations often create **temporary database users, IAM roles, TLS client certs, secret mounts, signed URLs, and encryption key grants**. Require approval, rotation/expiry, narrow scope, and **post-migration revocation**. Never embed secrets in YAML, job logs, SQL scripts, or tickets.
 
-### 25.3. Encryption và key boundaries
+### 25.3. Encryption and key boundaries
 
-Sử dụng protection in transit/at rest phù hợp với policy, nhưng cần kiểm **who can decrypt, key region/provider, access logs, source/key revocation, snapshots, staging and processor copies**. Key rotation không tự xóa plaintext đã từng được tải xuống.
+Apply transit/at-rest protection aligned with policy, while auditing **who can decrypt, key region/provider, access logs, source/key revocation, and snapshot, staging, and processor copies**. Key rotation does not automatically erase plaintext previously downloaded.
 
-### 25.4. Integrity và provenance
+### 25.4. Integrity and provenance
 
-Chọn **trusted source versions, bounded checksums, signed manifests** khi phù hợp để xác minh transfer completeness, nhưng tránh lưu unkeyed hashes của low-entropy PII trong logs vì có thể dictionary-match. Một checksum bằng nhau không xác minh authorization hay minimization.
+Use **trusted source versions, bounded checksums, and signed manifests** where appropriate to verify transfer completeness, but avoid logging unkeyed hashes of low-entropy PII due to dictionary matching risks. Matching checksums verify neither authorization nor minimization.
 
-### 25.5. Network and egress allowlist
+### 25.5. Network and egress allowlists
 
-Chỉ cho phép **approved source→staging→target endpoints** và connector identities. Mọi fallback tới personal cloud, Slack/email, unapproved AI, vendor support upload hoặc region khác phải được xử lý như **new transfer requiring review**, không tự cho phép vì task khẩn.
+Permit only **approved source→staging→target endpoints** and connector identities. Any fallback to personal clouds, Slack/email, unapproved AI, vendor support uploads, or alternate regions must be treated as a **new transfer requiring review**, never silently permitted due to urgency.
 
-## 26. Retention, data subject rights, deletion và holds trong khi di chuyển
+## 26. Retention, data subject rights, deletion, and holds during migration
 
-Migration là giai đoạn trạng thái có thể thay đổi liên tục. Một record đủ điều kiện ở thời điểm snapshot có thể trở nên không được phục vụ tại thời điểm cutover.
+Migration is a period where record state changes continuously. A record eligible at snapshot time may no longer be servable at cutover.
 
-### 26.1. Phân biệt bốn loại thời gian
+### 26.1. Distinguish four time concepts
 
-1. **Business anchor:** case close/contract termination/invoice finalization.
-2. **Data correction/deletion/restriction event:** quyết định quyền hiện tại.
-3. **Migration observation/loaded_at:** phục vụ vận hành, không tự là retention anchor.
-4. **Backup/snapshot creation and expiry:** lịch bảo tồn phục vụ DR, riêng với source data subject lifecycle.
+1. **Business anchor:** case closure/contract termination/invoice finalization.
+2. **Data correction/deletion/restriction event:** governs current rights.
+3. **Migration observation/`loaded_at`:** serves operations, not a standalone retention anchor.
+4. **Backup/snapshot creation and expiry:** DR preservation schedule, separate from source subject lifecycles.
 
-Nếu dùng loaded_at làm retention clock cho dữ liệu legacy, một record đã hết purpose có thể được giữ thêm một chu kỳ mới mà không có thẩm quyền.
+Using `loaded_at` as the retention clock for legacy data can extend retention of an expired-purpose record by an entire new cycle without authority.
 
-### 26.2. Deletion ledger là input bắt buộc
+### 26.2. Deletion ledger as a mandatory input
 
-Khi có valid erasure/correction/restriction event, migration planner/CDC/rollback phải đọc **current authoritative ledger** theo **source-safe ref, tenant, record version, effective event time, legal hold/exception state và approved action**.
+When valid erasure/correction/restriction events arrive, migration planners/CDC/rollbacks must read the **current authoritative ledger** keyed by **safe source ref, tenant, record version, effective event time, legal hold/exception state, and approved action**.
 
-### 26.3. Không tự xóa records đang hold
+### 26.3. Do not delete records under holds automatically
 
-Với authorized hold, có thể **preserve restricted** trong archive theo scope nhưng không chuyển vào normal serving. Có thể có legal obligations hoặc external copies chưa được xử lý; report **PRESERVED_AUTHORIZED** và review dates, không tự tính là DONE-ERASED.
+Under an authorized hold, records may be **preserved restricted** in a scoped archive rather than entering normal serving. Legal obligations or unprocessed external copies may exist; report **`PRESERVED_AUTHORIZED`** with review dates rather than marking `DONE-ERASED`.
 
-### 26.4. Hold issued giữa scan và action
+### 26.4. Holds issued between scan and action
 
-Nếu migration cleanup/purge được approve trước rồi hold xuất hiện sau, phải **recheck ngay trước destructive action**, có version fencing/transactional coordination phù hợp. Một dòng if không bảo đảm atomicity trong distributed systems.
+If migration cleanup/purge was pre-approved and a hold arrives afterward, **recheck immediately prior to destructive actions** using version fencing/transactional coordination. A plain `if` check does not guarantee atomicity in distributed systems.
 
-### 26.5. Không hứa global deletion
+### 26.5. Never promise global deletion
 
-Xóa target row không chứng minh **WAL/MVCC, source backups, staging object versions, CDC segments, vendor downloads** đã biến mất. Báo verified theo **specific store/version/readback**, pending external/backup riêng.
+Deleting a target row does not prove **WAL/MVCC, source backups, staging object versions, CDC segments, or vendor downloads** have disappeared. Report verification per **specific store/version/readback**, tracking external/backup residuals separately.
 
-### 26.6. Dữ liệu không còn đúng
+### 26.6. Inaccurate data
 
-Một subject request correction hoặc source entity bị merge trong migration có thể gây **duplicate stale target rows**. Reconciliation cần cập nhật **current identity/ownership/classification/access state**, không blind copy v1 vào target v2.
+A subject correction request or source entity merge mid-migration can create **duplicate stale target rows**. Reconciliation must apply the **current identity/ownership/classification/access state** rather than blindly copying v1 into target v2.
 
-## 27. Cutover gates: khi nào được phép chuyển sang đích?
+## 27. Cutover gates: when is switching to target allowed?
 
-Cutover là **quyết định phục vụ người dùng trên hệ thống mới**, không chỉ chuyển DNS. Phải có **business gate** và **security/minimization gate** cùng pass.
+Cutover is the **decision to serve users from the new system**, not merely switching DNS. Both **business gates** and **security/minimization gates** must pass together.
 
-### 27.1. Gates đề xuất
+### 27.1. Proposed gates
 
-| Gate | Yêu cầu |
+| Gate | Requirement |
 | --- | --- |
-| Source inventory | Sources/record classes có owner và approved scope |
-| Classification | Sensitive/unknown fields được xử lý đúng policy |
+| Source inventory | Sources/record classes have owners and approved scope |
+| Classification | Sensitive/unknown fields handled per policy |
 | Selection | Field/row allowlist tested, no unexpected columns |
 | Purpose/rights | Current status/hold/deletion rights applied |
 | Tenant and access | Target RLS/authz/role grants tested |
 | Referential integrity | No unauthorized orphan/cross-tenant links |
-| Data quality | Business invariants/reconciliation trong tolerance được duyệt |
-| Copy inventory | Staging/CDC/DLQ/vendor/backup owners và lifecycles |
+| Data quality | Business invariants/reconciliation within approved tolerance |
+| Copy inventory | Staging/CDC/DLQ/vendor/backup owners and lifecycles |
 | Logs/observability | No raw PII/secret leakage in run errors |
 | Secret handling | Credentials no longer needed are revoked |
 | CDC watermark | Gap/order/replay conflicts resolved |
 | Dry-run result | Synthetic/limited authorized test success |
-| Rollback readiness | Rollback có current rights and hold revalidation |
+| Rollback readiness | Rollback includes current rights and hold revalidation |
 | Privacy-negative proofs | Excluded data/fields/tenants absent in target serving |
 | Evidence | Versioned report with UNKNOWN/pending explicitly stated |
-| Sign-off | Data owner/Engineering/Security/Privacy theo scope |
+| Sign-off | Data Owner/Engineering/Security/Privacy per scope |
 
-### 27.2. Không dùng single “all green” flag
+### 27.2. Never rely on a single "all green" flag
 
-Một tỷ lệ row reconciliation 100% không thể override **high-risk raw identity export** hoặc **unverified deletion event**. Có thể chấp nhận một số low-risk pending tasks với documented approval, nhưng **critical rights/authz/secret leakage** cần containment trước phục vụ.
+A 100% row reconciliation rate cannot override a **high-risk raw identity export** or an **unverified deletion event**. Some low-risk pending tasks may be accepted with documented approval, whereas **critical rights/authz/secret leakage** requires containment before serving.
 
-### 27.3. Feature flags và shadow reads
+### 27.3. Feature flags and shadow reads
 
-Khi chạy **shadow reads** đối chiếu source/target, đừng gửi raw fields vào comparison logs hoặc external analytics. Dùng **safe semantic checksums, business invariants và metadata aggregates**, full mismatch evidence chỉ restricted theo purpose.
+When running **shadow reads** comparing source and target, never write raw fields to comparison logs or external analytics. Use **safe semantic checksums, business invariants, and metadata aggregates**, keeping full mismatch evidence restricted by purpose.
 
-### 27.4. Canary phải là đúng phân khúc
+### 27.4. Canaries must be properly segmented
 
-Chọn **authorized tenants/record classes**, bảo đảm tester không thấy PII của users khác; canary output và telemetry tuân same data masking/minimization. Không dùng random real customer screenshots trong release notes.
+Select **authorized tenants/record classes**, ensuring testers cannot see other users' PII; canary outputs and telemetry obey the same data masking/minimization. Never paste random real customer screenshots into release notes.
 
-## 28. Rollback, disaster recovery và chống resurrection
+## 28. Rollback, disaster recovery, and anti-resurrection
 
-Rollback dễ làm hỏng quyền dữ liệu hiện tại: hệ cũ có thể chưa nhận valid deletion/restriction từ hệ mới, hoặc target rollback từ snapshot cũ có raw fields đã loại bỏ.
+Rollbacks easily break current data rights: the old system may lack valid deletions/restrictions applied in the new one, or rolling back targets from old snapshots may restore stripped raw fields.
 
-### 28.1. Rollback không là phép đảo ngược nhị phân
+### 28.1. Rollback is not a binary reversal
 
-Quay lại database/source cần revalidate **current deletion, correction, classification, access grants, business changes, tenant ownership và retention/hold ledger**, không lấy permissions từ snapshot làm authority.
+Returning to the legacy database/source requires revalidating **current deletions, corrections, classifications, access grants, business updates, tenant ownership, and the retention/hold ledger**, never treating snapshot permissions as authority.
 
-### 28.2. Ma trận rollback
+### 28.2. Rollback matrix
 
-| Sự kiện trước rollback | Nguy cơ nếu restore snapshot | Điều kiện an toàn |
+| Pre-rollback event | Risk when restoring snapshot | Safety condition |
 | --- | --- | --- |
-| Subject đã được xóa hợp lệ | Row hiện lại | Reapply deletion ledger before serving |
-| User thay đổi consent/purpose | Old preference active | Current authority checks |
-| Legal hold mới được issued | Evidence bị purge | Recheck hold before cleanup |
-| Hold được release | Raw record vẫn accessible | Current restriction/disposition |
-| Tenant chuyển ownership | Cross-tenant read | Re-evaluate authorizations |
-| Sensitive field mới phát hiện | Raw legacy column revived | Current classification/projection |
-| Secret được rotate/revoke | Old token lại được chấp nhận | Revalidate credential authority |
-| Invoice được cập nhật | Stale financial state | Business reconciliation |
+| Subject was validly deleted | Row reappears | Reapply deletion ledger before serving |
+| User changed consent/purpose | Old preference becomes active | Current authority checks |
+| New legal hold issued | Evidence gets purged | Recheck hold before cleanup |
+| Hold released | Raw record remains accessible | Current restriction/disposition |
+| Tenant changed ownership | Cross-tenant reads | Re-evaluate authorizations |
+| New sensitive field discovered | Raw legacy column revived | Current classification/projection |
+| Secret rotated/revoked | Old token accepted again | Revalidate credential authority |
+| Invoice updated | Stale financial state | Business reconciliation |
 | Source/target dual-write diverged | Conflict/corruption | Approved conflict protocol |
 
-### 28.3. Keep rollback dataset minimal
+### 28.3. Keep rollback datasets minimal
 
-Không cần giữ full raw production copy trên một generic staging bucket để “đề phòng mọi chuyện” nếu có thể dùng **restricted source backup/transaction log, selective restore hoặc schema reversible migration**. Nếu rollback snapshot cần thiết, phải có **exact purpose, owner, access, expiry/hold, region và tested retrieval controls**.
+Avoid keeping a full raw production copy in a generic staging bucket "just in case" if **restricted source backups/transaction logs, selective restores, or schema-reversible migrations** suffice. If a rollback snapshot is necessary, enforce **exact purpose, owner, access, expiry/hold, region, and tested retrieval controls**.
 
-### 28.4. Restore rehearsal
+### 28.4. Restore rehearsals
 
-Thử phục hồi **trong isolated environment** với synthetic/test data hoặc authorized restricted production-like scope. Khẳng định:
-- Dữ liệu còn hợp lệ được phục hồi đúng.
-- Deleted subjects và revoked grants **không phục vụ**.
-- Legal holds được preserved đúng case.
-- Target/source classification/retention policy mới được áp.
-- Logs/export trong restore không tạo thêm raw copies không cần.
+Rehearse recovery **in an isolated environment** using synthetic/test data or authorized restricted production-like scope. Confirm:
+- Still-valid data restores accurately.
+- Deleted subjects and revoked grants are **not served**.
+- Legal holds remain preserved per case.
+- Current target/source classification/retention policies are applied.
+- Logs/exports during restore create no unnecessary raw copies.
 
-### 28.5. Kết thúc rollback window
+### 28.5. Ending the rollback window
 
-Khi hết approved rollback period, dọn **old snapshots, temporary reverse sync state, stage/worker disks và fallback credentials** theo policy; không để “nếu cần trong tương lai” thành retention vô hạn.
+When the approved rollback period expires, dispose of **old snapshots, temporary reverse sync state, stage/worker disks, and fallback credentials** per policy; never let "maybe needed later" turn into indefinite retention.
 
-## 29. Verification: chứng minh data transferred là minimum cần thiết
+## 29. Verification: proving transferred data is the necessary minimum
 
-Một migration có thể đúng chức năng nhưng vượt scope. Verification phải có **positive assertions (needed data present)** và **negative assertions (unnecessary data absent)**, cộng copy lifecycle.
+A migration can be functionally accurate yet exceed scope. Verification requires **positive assertions (needed data present)** and **negative assertions (unnecessary data absent)**, plus copy lifecycle tracking.
 
 ### 29.1. Five dimensions
 
 1. **Source selection correctness:** only approved row classes/records.
 2. **Field projection correctness:** only approved columns/JSON paths.
-3. **Transformation correctness:** values/labels/access semantics đúng purpose.
-4. **Consumer correctness:** app/API/events/search/AI không nhận raw không cần.
-5. **Residual-copy correctness:** staging/backup/vendor/DLQ disposition tracked.
+3. **Transformation correctness:** values/labels/access semantics fit purpose.
+4. **Consumer correctness:** apps/APIs/events/search/AI receive no unnecessary raw data.
+5. **Residual-copy correctness:** staging/backup/vendor/DLQ dispositions tracked.
 
-### 29.2. Test negative rules
+### 29.2. Testing negative rules
 
-Ví dụ:
-- Không có **expired session tokens** trong target.
-- Không có **raw identity_scan bytes** trong transactional customer service.
-- Không có **legacy free-text notes** ở ordinary export.
-- Không có **deleted subject** xuất hiện sau CDC/replay.
-- Không có dữ liệu tenant A ở response/partition tenant B.
-- Không có **unknown JSON properties** được passthrough vào API.
-- Không có **raw request/row payload** trong ETL logs.
-- Không có destination **outside approved region/recipient register**.
-- Không có **unowned staging copies** quá disposal window.
+Examples:
+- No **expired session tokens** in target.
+- No **raw `identity_scan` bytes** in the transactional customer service.
+- No **legacy free-text notes** in ordinary exports.
+- No **deleted subjects** reappearing after CDC/replay.
+- No Tenant A data in Tenant B responses/partitions.
+- No **unknown JSON properties** passed through into APIs.
+- No **raw request/row payloads** in ETL logs.
+- No destinations **outside the approved region/recipient register**.
+- No **unowned staging copies** past the disposal window.
 
-### 29.3. Reconciliation với totals có phân lớp
+### 29.3. Stratified reconciliation totals
 
-Một bản báo cáo tốt hiển thị **source eligible, selected, excluded by approved rule, held restricted, unknown quarantined, loaded, rejected, corrected, missing, duplicate, tombstoned**. Đảm bảo các counts thuộc **cùng as-of snapshot và một unit**; không cộng file objects với rows.
+A sound report displays **source eligible, selected, excluded by approved rule, held restricted, unknown quarantined, loaded, rejected, corrected, missing, duplicate, and tombstoned**. Ensure counts belong to the **same as-of snapshot and unit**; never sum file objects with database rows.
 
-### 29.4. Hash/checksum không đủ
+### 29.4. Hashes/checksums are insufficient
 
-Có thể dùng **versioned checksums** cho allowed fields/records và data integrity, nhưng đừng băm raw phone rồi đưa hashes public. Hash low-entropy có thể bị đoán; và checksum giống nhau không chứng minh **purpose/ACL/retention/recipient** đúng.
+Use **versioned checksums** for allowed fields/records and data integrity, but do not hash raw phone numbers and publish the hashes. Low-entropy hashes can be guessed; matching checksums also do not prove **purpose/ACL/retention/recipient** correctness.
 
-### 29.5. Evidence cấp độ
+### 29.5. Evidence tiers
 
-| Evidence state | Có thể kết luận |
+| Evidence state | What can be concluded |
 | --- | --- |
-| PLANNED | Rule/scope được khai báo |
-| EXTRACTED | Trích xuất theo run log, chưa chắc đã tới target |
-| LOADED_ACK | Loader báo accepted, chưa xác minh serving |
-| RECONCILED_IN_SCOPE | Đã so allowed schema/rows/business invariants |
-| NEGATIVE_ASSERTIONS_PASSED | Đã test excluded data trong scope |
+| PLANNED | Rules/scope declared |
+| EXTRACTED | Extracted per run log, not yet verified at target |
+| LOADED_ACK | Loader reported accepted, serving not verified |
+| RECONCILED_IN_SCOPE | Compared allowed schemas/rows/business invariants |
+| NEGATIVE_ASSERTIONS_PASSED | Tested excluded data within scope |
 | SERVING_VERIFIED | Target actual queries/authz/filters pass |
-| TEMP_DISPOSED_VERIFIED | Staging copies đã kiểm xử lý trong scope |
-| EXTERNAL_ATTESTED | Vendor xác nhận theo contract/scope |
-| PRESERVED_RESTRICTED | Hold/archive hợp lệ, không normal serving |
-| PENDING_OR_UNKNOWN | Không đủ quan sát hoặc evidence |
+| TEMP_DISPOSED_VERIFIED | Staging copies checked for disposal in scope |
+| EXTERNAL_ATTESTED | Vendor confirmed per contract/scope |
+| PRESERVED_RESTRICTED | Valid hold/archive, not ordinary serving |
+| PENDING_OR_UNKNOWN | Insufficient observation or evidence |
 
-**Không dùng LOADED_ACK hay exit code 0 để tuyên bố global successful minimization.**
+**Never use `LOADED_ACK` or exit code 0 to declare global successful minimization.**
 
-## 30. Policy-as-code: hợp đồng migration tối thiểu
+## 30. Policy-as-code: the minimal migration contract
 
-YAML dưới đây là **mô hình minh họa nội bộ**, không phải cấu hình mặc định của Spring Batch, Debezium, Airflow, Kafka, PostgreSQL hay cloud provider. Nó cần được **chuyển thành authorization, selectors, schema contracts, state-based approvals, store adapters và kiểm thử runtime**.
+The YAML below is an **internal illustrative model**, not a default configuration for Spring Batch, Debezium, Airflow, Kafka, PostgreSQL, or cloud providers. It must be **translated into authorizations, selectors, schema contracts, state-based approvals, store adapters, and runtime checks**.
 
 ~~~yaml
 policy_id: data-minimization-migration-v3
@@ -1105,27 +1105,27 @@ change_review_triggers:
   - unknown-copy-or-logging-incident
 ~~~
 
-### 30.1. Policy cần runtime adapters
+### 30.1. Policies require runtime adapters
 
-Một dòng **unknown_field: REJECT_AND_REVIEW** không tự bảo đảm SQL executor không dùng SELECT *. Phải có **parser/query restrictions, code review, output schema validation, test harness và deployment gating**.
+A line like `unknown_field: REJECT_AND_REVIEW` does not guarantee an SQL executor avoids `SELECT *`. You need **parser/query restrictions, code reviews, output schema validation, test harnesses, and deployment gating**.
 
-### 30.2. Purpose và target không hoán đổi tự do
+### 30.2. Purposes and targets are not freely interchangeable
 
-Một raw invoice được giữ hợp lệ trong restricted archive không có nghĩa BI data lake có thể dùng cùng nội dung; mỗi target/recipient có **approved purpose, actor access, retention riêng**.
+A raw invoice validly retained in a restricted archive does not authorize a BI data lake to use the same content; each target/recipient has its own **approved purpose, actor access, and retention**.
 
-### 30.3. Khi rule thay đổi
+### 30.3. When rules change
 
-Migration plan phải pin **policy version, source schema version, source watermark, approved mapping**. Schema hoặc permission drift cần **re-evaluate**, không âm thầm thêm fields.
+A migration plan must pin **policy version, source schema version, source watermark, and approved mapping**. Schema or permission drift requires **re-evaluation**, never silently adding fields.
 
-## 31. SQL minh họa: chọn dữ liệu tối thiểu và phát hiện lệch scope
+## 31. Illustrative SQL: selecting minimal data and detecting scope drift
 
-Ví dụ dùng **PostgreSQL-like SQL** trên schema giả định; không phải script production. Thẩm quyền, hold, deletion, retention và mapping phải được kiểm bằng **trusted source-of-truth services** ở ranh giới công việc. Câu query chỉ thể hiện một phần logic, không thay toàn bộ authorization.
+Examples use **PostgreSQL-like SQL** on an illustrative schema; they are not production scripts. Authority, holds, deletions, retention, and mappings must be checked by **trusted source-of-truth services** at job boundaries. Queries illustrate partial logic rather than full authorization.
 
-### 31.1. Projection chỉ những fields cần
+### 31.1. Projecting only necessary fields
 
 ~~~sql
 -- Trusted, bound parameters: tenant, watermark and approved state.
--- Không dùng SELECT * hoặc truyền raw identity documents.
+-- Do not use SELECT * or pass raw identity documents.
 SELECT
     c.tenant_safe_ref,
     c.source_safe_ref,
@@ -1148,12 +1148,12 @@ WHERE c.tenant_safe_ref = :trusted_tenant_ref
 ORDER BY c.source_safe_ref;
 ~~~
 
-Câu truy vấn **không tự giải quyết** legal holds, consent/purpose, contact validity, record assignment hay version race; ứng dụng cần quyết định đủ trước và recheck lúc load. **verified_contact_ref** có thể vẫn linkable, cần protection riêng.
+This query **does not resolve** legal holds, consent/purpose, contact validity, record assignment, or version races on its own; applications must fully decide beforehand and recheck at load time. **`verified_contact_ref`** may still be linkable and requires separate protection.
 
-### 31.2. Negative test cho fields không được phép
+### 31.2. Negative test for disallowed fields
 
 ~~~sql
--- Target schema contract metadata, không scan raw customer values.
+-- Target schema contract metadata, without scanning raw customer values.
 SELECT
     t.table_name,
     t.column_name
@@ -1166,9 +1166,9 @@ WHERE t.destination_ref = :target_ref
   AND a.column_name IS NULL;
 ~~~
 
-Kết quả nonempty cho biết **unexpected schema columns** cần review. Schema pass chưa chứng minh values/JSON fields không lộ; cần test serialization/content/provenance tiếp.
+A nonempty result indicates **unexpected schema columns** needing review. Passing schema checks does not yet prove values/JSON fields are leak-free; test serialization/content/provenance next.
 
-### 31.3. Reconcile row decisions theo snapshot
+### 31.3. Reconciling row decisions per snapshot
 
 ~~~sql
 SELECT
@@ -1181,9 +1181,9 @@ GROUP BY decision_code
 ORDER BY decision_code;
 ~~~
 
-Decision codes có thể là **SERVING_SELECTED, ARCHIVE_PRESERVE, EXCLUDE_NOT_NEEDED, RIGHTS_RESTRICTED, HOLD_REVIEW, UNKNOWN_REVIEW**. Đếm **distinct record identifiers theo tenant/source/version** nếu business identity có thể tái sử dụng; không cộng duplicate attempts.
+Decision codes may be **`SERVING_SELECTED`, `ARCHIVE_PRESERVE`, `EXCLUDE_NOT_NEEDED`, `RIGHTS_RESTRICTED`, `HOLD_REVIEW`, `UNKNOWN_REVIEW`**. Count **distinct record identifiers per tenant/source/version** if business identities can be reused; do not sum duplicate attempts.
 
-### 31.4. Query tìm copies chưa có disposition evidence
+### 31.4. Querying copies lacking disposition evidence
 
 ~~~sql
 SELECT
@@ -1202,15 +1202,15 @@ ORDER BY disposition_due_at ASC
 LIMIT :approved_review_batch;
 ~~~
 
-Đây là **candidate review**, không tự lệnh DELETE: có thể là authorized hold, backup dependency hoặc failed sensor. Thiếu observation phải báo UNKNOWN.
+This is a **candidate review**, not an automatic `DELETE` command: there may be an authorized hold, backup dependency, or failed sensor. Missing observation must report `UNKNOWN`.
 
-### 31.5. Không bỏ qua dữ liệu đã xóa
+### 31.5. Do not overlook deleted data
 
-Một query lọc current active rows không đủ bảo đảm old raw rows không vào target qua **CDC, restore, search reindex hoặc batch import khác**. Negative assertions phải chạy ở **actual serving and egress boundaries** sau cutover.
+A query filtering currently active rows cannot guarantee old raw rows will not enter the target via **CDC, restores, search reindexing, or another batch import**. Negative assertions must execute at **actual serving and egress boundaries** post-cutover.
 
-## 32. Pseudocode: planner/extractor/loader có kiểm soát
+## 32. Pseudocode: controlled planner/extractor/loader
 
-Mã giả Python mô tả design interfaces, không phải library có sẵn. Nó dùng **safe metadata, record-scoped authorization, policy/rights snapshots, exact allowlist, idempotent load và negative verification**.
+Python pseudocode illustrates design interfaces, not an existing library. It uses **safe metadata, record-scoped authorization, policy/rights snapshots, exact allowlists, idempotent loads, and negative verification**.
 
 ~~~python
 def migrate_approved_partition(run_ref, partition_ref, services):
@@ -1229,7 +1229,7 @@ def migrate_approved_partition(run_ref, partition_ref, services):
     ):
         return {"state": "REVIEW", "reason": "schema_or_snapshot_drift"}
 
-    # Resolver trả đúng approved source fields và tenant-scoped rows.
+    # Resolver returns only approved source fields and tenant-scoped rows.
     cursor = services.source.open_minimal_projection(
         partition=partition_ref,
         fields=plan.approved_field_allowlist,
@@ -1280,7 +1280,7 @@ def migrate_approved_partition(run_ref, partition_ref, services):
             results["failed"] += 1
             continue
 
-        # Fencing trước write để chặn quyền hoặc hold thay đổi.
+        # Fencing before write to block changed rights or holds.
         if not services.rights.matches_current_authority(
             record.safe_ref, projected.source_version, plan
         ):
@@ -1303,7 +1303,7 @@ def migrate_approved_partition(run_ref, partition_ref, services):
         else:
             results["failed"] += 1
 
-    # Không gọi success từ counts đơn độc: phải kiểm target thật.
+    # Do not declare success from counts alone: verify actual target.
     verification = services.verifier.reconcile_positive_and_negative(
         run_ref, partition_ref, plan, results
     )
@@ -1318,365 +1318,365 @@ def migrate_approved_partition(run_ref, partition_ref, services):
     }
 ~~~
 
-### 32.1. Pseudocode không chứng minh atomicity
+### 32.1. Pseudocode does not prove atomicity
 
-Các bước **rights recheck → target write** cần transactional/fencing design phù hợp nếu có concurrent subject requests hoặc legal hold. Một if đứng trước write không tự loại race; production phải thiết kế **version-checked upsert, barriers hoặc authoritative events**.
+Steps from **rights recheck → target write** require appropriate transactional/fencing designs when subject requests or legal holds occur concurrently. An `if` before write does not eliminate races; production requires **version-checked upserts, barriers, or authoritative events**.
 
-### 32.2. Tính idempotent phải trên business semantics
+### 32.2. Idempotency must rest on business semantics
 
-Một job rerun không được tạo duplicate customer hoặc reset retention anchor. Stable operation ref giúp dedup, nhưng cần **unique constraints, source-version guards, after-write reconciliation**.
+Job reruns must not duplicate customers or reset retention anchors. Stable operation refs assist deduplication, yet **unique constraints, source-version guards, and after-write reconciliation** are required.
 
-### 32.3. Không tự chuyển unknown sang exclude có thể gây mất dữ liệu
+### 32.3. Converting unknown to exclude silently risks losing data
 
-UNKNOWN có thể dẫn tới **restricted review và pause**. Nếu plan cần hoàn tất một record class để cutover, unknown backlog là gate blocker; không được bỏ qua âm thầm như “không dùng”.
+`UNKNOWN` should route to **restricted review and pause**. If a plan requires completing a record class for cutover, an unknown backlog is a gate blocker—never drop silently as "unused".
 
-### 32.4. Stage cleanup là workflow khác
+### 32.4. Staging cleanup is a separate workflow
 
-Job trả RECONCILED_IN_SCOPE không có nghĩa staging/backup/processor copies đã được xử lý. Dùng **copy registry + store-specific disposition workers + readback**, báo kết quả riêng.
+A job returning `RECONCILED_IN_SCOPE` does not mean staging/backup/processor copies have been disposed of. Use a **copy registry + store-specific disposition workers + readbacks**, reporting outcomes separately.
 
-## 33. Monitoring và KPI của migration tối thiểu hóa
+## 33. Monitoring and KPIs for minimized migration
 
-Chỉ số cần thể hiện **scope, minimization, correctness, copy control, uncertainty và business utility**. Một tỷ lệ bytes giảm mạnh không đủ nếu làm mất dữ liệu hợp lệ hoặc lộ một credential.
+Metrics must reflect **scope, minimization, correctness, copy control, uncertainty, and business utility**. A sharp drop in transferred bytes is insufficient if valid data is lost or a credential leaks.
 
-| KPI | Cách đo | Lưu ý |
+| KPI | How to measure | Notes |
 | --- | --- | --- |
-| Approved field scope | Approved target fields / proposed source fields | Phải ghi class/purpose, không thưởng ít fields mù |
-| Excluded field count | Fields intentionally omitted by rule | Chỉ counts, không raw values |
-| Row decision coverage | Records có verified disposition decision / in-scope records | UNKNOWN vẫn mẫu số |
-| Serving selected share | Selected eligible serving records / eligible evaluated records | Phụ thuộc business definition |
-| Restricted archive share | Valid preserved records / scoped evaluated | Không tính normal serving |
-| Unknown review share | Missing category/hold/purpose/owner / evaluated | Không tính success |
-| Successful load & reconcile | Reconciled in-scope partitions / planned partitions | Loader ACK không đủ |
-| Unexpected target fields | Extra fields detected by contract tests | Gắn severity/categories |
-| Sensitive-to-unsafe-sink count | Verified leaked sensitive outputs / tested sinks | High-risk incidents visible |
+| Approved field scope | Approved target fields / proposed source fields | Record class/purpose; do not reward fewer fields blindly |
+| Excluded field count | Fields intentionally omitted by rule | Counts only, no raw values |
+| Row decision coverage | Records with verified disposition decision / in-scope records | `UNKNOWN` stays in denominator |
+| Serving selected share | Selected eligible serving records / eligible evaluated records | Depends on business definition |
+| Restricted archive share | Valid preserved records / scoped evaluated | Do not count as normal serving |
+| Unknown review share | Missing category/hold/purpose/owner / evaluated | Never count as success |
+| Successful load & reconcile | Reconciled in-scope partitions / planned partitions | Loader ACK is insufficient |
+| Unexpected target fields | Extra fields detected by contract tests | Attach severity/categories |
+| Sensitive-to-unsafe-sink count | Verified leaked sensitive outputs / tested sinks | Make high-risk incidents visible |
 | Source-to-copy lineage coverage | Known migration copies with owner/rule / discovered copies | Discovery completeness caveat |
-| Staging disposal completion | Copies verified disposed / copies due | Held/unknown tách |
+| Staging disposal completion | Copies verified disposed / copies due | Separate held/unknown |
 | CDC consistency lag | Source event → target correct state | Monitor deletion/correction first |
-| Resurrection incidents | Previously deleted subjects serving after replay | Target 0, but sensor coverage matters |
-| Wrong-tenant access incidents | Verified cross-tenant output | Severe even if one record |
-| Processor confirmation lag | Request → vendor attestation/readback | ACK không verified |
-| Original anchor preservation | Records with trusted original anchor / relevant migrated records | Target created_at không thay |
-| Secret migration prevention | Live secrets found in unapproved sink | Incident response |
-| Retention/hold review freshness | Valid reviewed exceptions / active holds | Hold không permanent bypass |
-| Rollback readiness | Tests passing current-rights restore / executed scenarios | One drill not universal |
-| Authorized workflow correctness | Critical user journeys correct post-migration | No deny-all shortcuts |
-| Unknown copy exposure | Copies not observed or unowned / discovered copies | Không ẩn khỏi dashboard |
+| Resurrection incidents | Previously deleted subjects serving after replay | Target 0, yet sensor coverage matters |
+| Wrong-tenant access incidents | Verified cross-tenant output | Severe even for one record |
+| Processor confirmation lag | Request → vendor attestation/readback | ACK is not verified |
+| Original anchor preservation | Records with trusted original anchor / relevant migrated records | Target `created_at` cannot substitute |
+| Secret migration prevention | Live secrets found in unapproved sinks | Incident response |
+| Retention/hold review freshness | Valid reviewed exceptions / active holds | Holds are not permanent bypasses |
+| Rollback readiness | Tests passing current-rights restore / executed scenarios | One drill is not universal |
+| Authorized workflow correctness | Critical user journeys accurate post-migration | No deny-all shortcuts |
+| Unknown copy exposure | Copies unobserved or unowned / discovered copies | Never hide from dashboard |
 
-### 33.1. Ví dụ số học với những tập không trùng nhau
+### 33.1. Numeric example with non-overlapping sets
 
-Giả sử **120.000 unique legacy customer records được đánh giá** trong cùng source snapshot:
-- **72.000** được duyệt cho minimum serving target.
-- **18.000** thuộc valid restricted archive/hold schedule.
-- **24.000** không còn cần cho target và được **exclude** theo policy.
-- **6.000** còn **UNKNOWN/review** do thiếu owner/anchor/rights.
+Suppose **120,000 unique legacy customer records are evaluated** within the same source snapshot:
+- **72,000** approved for the minimum serving target.
+- **18,000** fall under a valid restricted archive/hold schedule.
+- **24,000** are no longer needed for the target and are **excluded** per policy.
+- **6,000** remain **`UNKNOWN`/review** due to missing owner/anchor/rights.
 
-Tổng = 72.000 + 18.000 + 24.000 + 6.000 = **120.000**.
+Total = 72,000 + 18,000 + 24,000 + 6,000 = **120,000**.
 
-Chỉ có **114.000/120.000 = 95%** có decision trong ba nhóm rõ (serving/archive/exclude); **6.000/120.000 = 5%** phải review. Không báo “100% migrated” vì archive/excluded/unknown không được nạp normal target.
+Only **114,000/120,000 = 95%** have a decision in the three clear categories (serving/archive/exclude); **6,000/120,000 = 5%** require review. Never report "100% migrated" since archive/excluded/unknown records are not loaded into the normal target.
 
-### 33.2. Ví dụ field-level minimization
+### 33.2. Field-level minimization example
 
-Một record class nguồn có **40 fields**, target approved 12, restricted archive cần 5 fields bổ sung cho nghĩa vụ riêng; **23 fields không cần** trong hai paths giả định các tập không chồng. Báo **12 serving, 5 archive-only, 23 excluded**. Không gộp 17 thành target operational fields.
+A source record class has **40 fields**; the target approves 12, the restricted archive requires 5 additional fields for separate obligations, and **23 fields are unneeded** in either path assuming disjoint sets. Report **12 serving, 5 archive-only, 23 excluded**. Do not combine 17 into target operational fields.
 
-### 33.3. Bảo toàn nghiệp vụ
+### 33.3. Preserving business operations
 
-Nếu bỏ customer phone trong status-only event, gửi trạng thái đơn vẫn chạy đúng. Nếu bỏ phone khỏi carrier delivery task có quyền hợp lệ, workflow có thể fail. **Minimization effectiveness** phải đo cùng **delivery/business correctness**, không tính bytes giảm như mục tiêu duy nhất.
+Dropping customer phone from a status-only event keeps order-status updates working properly. Dropping phone from an authorized carrier delivery task may break the workflow. **Minimization effectiveness** must be measured alongside **delivery/business correctness**, never using reduced bytes as the sole goal.
 
 ### 33.4. Acknowledge uncertainty
 
-Một external processor chỉ cung cấp contract attestation mà chưa thể list remote backups: báo **EXTERNAL_ATTESTED và UNKNOWN_RESIDUAL**, không 100% global disposal.
+An external processor providing only a contract attestation without listing remote backups: report **`EXTERNAL_ATTESTED` and `UNKNOWN_RESIDUAL`**, not 100% global disposal.
 
-## 34. Ma trận kiểm thử âm/dương cho data minimization migration
+## 34. Positive/negative test matrix for data minimization migration
 
-Test suite cần bao phủ **phân loại, lựa chọn scope, transform, extract, target load, CDC, access, cutover, rollback, staging disposal và copy propagation**. Tất cả dữ liệu thử nên **synthetic, không có credentials hợp lệ và không được đưa real personal data ra khỏi boundary được duyệt**.
+The test suite should cover **classification, scope selection, transformation, extraction, target load, CDC, access, cutover, rollback, staging disposal, and copy propagation**. All test data must be **synthetic, free of valid credentials, and never move real personal data outside approved boundaries**.
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| T01 | Không có approved migration goal | Không extract |
-| T02 | Source class chưa có owner | UNKNOWN/review |
-| T03 | Field mới không thuộc allowlist | Reject/quarantine, not passthrough |
-| T04 | Developer dùng SELECT * thay projection | Policy/contract test FAIL |
-| T05 | Extra JSON path chứa ID scan | Nested classification review |
-| T06 | Migrate active customer với minimum fields | Pass and verify serving |
-| T07 | Migrate full profile chỉ vì table source có | FAIL overcollection |
-| T08 | Inactive record còn business contract hiệu lực | Approved lifecycle evaluation |
-| T09 | Legacy ACTIVE flag nhưng contract hết purpose | Exclude/review |
-| T10 | Missing trusted anchor | UNKNOWN, no arbitrary due |
-| T11 | Target created_at=now thay source retention anchor | FAIL |
-| T12 | Valid original anchor + rule version được giữ | PASS |
-| T13 | Expired session token nằm trong mapping | Exclude/revoke |
-| T14 | Production plaintext password chuẩn bị vào target | Block and credential redesign |
-| T15 | Active external API credential trong CI dump | Incident/revoke assessment |
-| T16 | Privileged user phê duyệt full history không purpose | Deny/seek exact scope |
+| T01 | No approved migration goal | No extraction |
+| T02 | Source class lacks an owner | `UNKNOWN`/review |
+| T03 | New field outside allowlist | Reject/quarantine, not passthrough |
+| T04 | Developer uses `SELECT *` instead of projection | Policy/contract test FAIL |
+| T05 | Extra JSON path contains ID scan | Nested classification review |
+| T06 | Migrate active customer with minimum fields | Pass and verify serving |
+| T07 | Migrate full profile just because source table has it | FAIL overcollection |
+| T08 | Inactive record with active business contract | Approved lifecycle evaluation |
+| T09 | Legacy `ACTIVE` flag yet contract purpose expired | Exclude/review |
+| T10 | Missing trusted anchor | `UNKNOWN`, no arbitrary due date |
+| T11 | Target `created_at=now` replaces source retention anchor | FAIL |
+| T12 | Valid original anchor + rule version preserved | PASS |
+| T13 | Expired session token inside mapping | Exclude/revoke |
+| T14 | Production plaintext password queued for target | Block and redesign credentials |
+| T15 | Active external API credential in CI dump | Incident/revocation assessment |
+| T16 | Privileged user approves full history without purpose | Deny/seek exact scope |
 | T17 | Valid invoice legal hold | Restricted preservation |
-| T18 | Hold chỉ invoice nhưng giữ toàn profile | FAIL overbroad |
-| T19 | Hold thiếu approver/review/scope | REVIEW, no destructive action |
-| T20 | Hold mới issue trong cleanup | Recheck and fence deletion |
-| T21 | Hold release sau cutoff | Recompute applicable state |
-| T22 | Subject erasure trong snapshot window | Ledger blocks serving |
-| T23 | Old CDC upsert sau new delete | No resurrection |
+| T18 | Hold only on invoice yet retains whole profile | FAIL overbroad |
+| T19 | Hold lacks approver/review/scope | `REVIEW`, no destructive action |
+| T20 | New hold issued mid-cleanup | Recheck and fence deletion |
+| T21 | Hold released after cutoff | Recompute applicable state |
+| T22 | Subject erasure during snapshot window | Ledger blocks serving |
+| T23 | Old CDC upsert after new delete | No resurrection |
 | T24 | Duplicate CDC event/retry | Idempotent target |
 | T25 | CDC out-of-order source versions | Version fencing |
 | T26 | CDC log gap | Reconcile/pause cutover |
-| T27 | Full before/after CDC event mang ID document | Payload policy review |
-| T28 | Status-only event chỉ có required code/ref | Pass producer minimization |
-| T29 | Retry làm reset event retention anchor | FAIL |
-| T30 | DLQ raw CustomerEntity không owner/TTL | Coverage/retention incident |
-| T31 | Kafka tombstone được gửi nhưng vector copy còn | Pending downstream |
-| T32 | Source deleted current row, archive table còn | Separate archive state |
-| T33 | Source ID trùng ở tenant khác | Tenant-scoped stable keys |
-| T34 | Target FK orphan sau row filtering | Fail reconciliation |
-| T35 | Target joins orders với wrong customer | Referential/tenant FAIL |
+| T27 | Full before/after CDC event carries ID document | Payload policy review |
+| T28 | Status-only event carries only required code/ref | Pass producer minimization |
+| T29 | Retry resets event retention anchor | FAIL |
+| T30 | DLQ holds raw `CustomerEntity` without owner/TTL | Coverage/retention incident |
+| T31 | Kafka tombstone sent while vector copy remains | Pending downstream |
+| T32 | Source deleted current row, archive table remains | Separate archive state |
+| T33 | Source ID collides in another tenant | Tenant-scoped stable keys |
+| T34 | Target FK orphan after row filtering | Fail reconciliation |
+| T35 | Target joins orders to wrong customer | Referential/tenant FAIL |
 | T36 | Legacy duplicate customer email | Human/approved merge review |
-| T37 | Token mapping shared toàn tổ chức | Linkability review |
-| T38 | Token resolver vault readable mọi developer | IAM FAIL |
-| T39 | Hash email được gắn anonymous mặc định | Classification FAIL |
-| T40 | Approved aggregate có small-group inference | Reidentification review |
-| T41 | Identity scan body excluded, filename chứa số ID | Metadata leak FAIL |
-| T42 | PDF black overlay giữ text OCR | Redaction FAIL |
-| T43 | Proper PDF redaction removes hidden layers | Positive when verified |
-| T44 | Object current deleted, noncurrent version còn | Separate copy inventory |
-| T45 | Object lock hold hợp lệ | Preserve restricted |
-| T46 | Object lifecycle configured nhưng job không chạy | Runtime verification FAIL |
-| T47 | Multipart upload tạm chưa được aborted | Orphan-copy finding |
-| T48 | Source dataset được compress sang ZIP không inspect được | UNKNOWN, no “clean” |
-| T49 | ETL logger ghi rejected raw row | Telemetry privacy FAIL |
+| T37 | Enterprise-wide shared token mapping | Linkability review |
+| T38 | Token resolver vault readable by every developer | IAM FAIL |
+| T39 | Hashed email labeled anonymous by default | Classification FAIL |
+| T40 | Approved aggregate enables small-group inference | Reidentification review |
+| T41 | Identity scan body excluded, filename holds ID number | Metadata leak FAIL |
+| T42 | PDF black overlay preserves OCR text | Redaction FAIL |
+| T43 | Proper PDF redaction strips hidden layers | Positive when verified |
+| T44 | Current object deleted, noncurrent version remains | Separate copy inventory |
+| T45 | Valid object lock hold | Preserve restricted |
+| T46 | Object lifecycle configured yet job never ran | Runtime verification FAIL |
+| T47 | Temporary multipart upload not aborted | Orphan-copy finding |
+| T48 | Source dataset compressed to uninspectable ZIP | `UNKNOWN`, not "clean" |
+| T49 | ETL logger records rejected raw row | Telemetry privacy FAIL |
 | T50 | Safe error code + counts only | PASS |
-| T51 | SQL bind variables vào trace | FAIL |
-| T52 | Metrics label là raw email | FAIL |
-| T53 | Signed object URL được paste vào ticket | Review/revoke/scope incident |
-| T54 | ETL runner fail, finally cleanup không chạy | Independent janitor check |
-| T55 | Cleanup wildcard xóa folders khác | Deny unsafe scope |
-| T56 | Stage TTL config tồn tại, versioned copies còn | No VERIFIED global status |
+| T51 | SQL bind variables enter traces | FAIL |
+| T52 | Metric label contains raw email | FAIL |
+| T53 | Signed object URL pasted into ticket | Review/revoke/scope incident |
+| T54 | ETL runner fails, `finally` cleanup skipped | Independent janitor check |
+| T55 | Wildcard cleanup deletes unrelated folders | Deny unsafe scope |
+| T56 | Stage TTL config exists, versioned copies remain | No `VERIFIED` global status |
 | T57 | Stage restricted IAM owner/key/access verified | Positive staging gate |
-| T58 | Raw production database copy sang dev rồi mới mask | FAIL boundary |
-| T59 | Synthetic fixtures giữ relationship patterns | Positive test readiness |
-| T60 | CI artifacts chứa real screenshot | Misplaced sensitive copy |
-| T61 | Docker container xóa nhưng named volume còn | Copy residual |
-| T62 | Git working tree clean nhưng LFS/history chứa PII | Residual scope |
-| T63 | AI support tool nhận full CustomerEntity | FAIL |
-| T64 | AI tool projection chỉ approved status | PASS |
-| T65 | RAG vector/source chunk còn deleted subject | Fail current rights |
-| T66 | Reindex từ old corpus resurrect data | Filter with deletion ledger |
-| T67 | Model gateway fallback sang unapproved provider | Block/review |
-| T68 | “No training” được hiểu là no provider retention | Invalid assumption |
-| T69 | CRM SaaS có import raw file sau cutover | Vendor disposition follow-up |
-| T70 | Vendor HTTP 202 nhận delete request | ACK only |
-| T71 | Subprocessor mới mà inventory không có | Recipient review |
-| T72 | Cloud region thay giữa retry | Block if unapproved |
-| T73 | Backup snapshot chứa old raw profile | Govern DR/retention |
-| T74 | DR restore phục hồi deleted subject | FAIL ledger replay |
-| T75 | DR restore áp current ACL/deletion before serve | Positive restore |
-| T76 | Rollback khôi phục revoked token | FAIL |
-| T77 | Rollback giữ valid invoice evidence nhưng deny normal read | Positive restricted preservation |
-| T78 | Target loader báo success, actual rows sai tenant | Fail post-load verification |
-| T79 | Row counts trùng nhưng field names/values sai | Contract/semantic FAIL |
-| T80 | Reconciled business facts và excluded fields absent | Positive scoped proof |
+| T58 | Raw production DB copied to dev then masked | FAIL boundary |
+| T59 | Synthetic fixtures preserve relationship patterns | Positive test readiness |
+| T60 | CI artifacts contain real screenshots | Misplaced sensitive copy |
+| T61 | Docker container removed yet named volume remains | Copy residual |
+| T62 | Git working tree clean yet LFS/history holds PII | Residual scope |
+| T63 | AI support tool receives full `CustomerEntity` | FAIL |
+| T64 | AI tool projection contains only approved status | PASS |
+| T65 | RAG vector/source chunk still holds deleted subject | Fail current rights |
+| T66 | Reindex from old corpus resurrects data | Filter with deletion ledger |
+| T67 | Model gateway falls back to unapproved provider | Block/review |
+| T68 | "No training" equated with zero provider retention | Invalid assumption |
+| T69 | CRM SaaS retains raw import file post-cutover | Vendor disposition follow-up |
+| T70 | Vendor returns HTTP 202 on delete request | `ACK` only |
+| T71 | New subprocessor absent from inventory | Recipient review |
+| T72 | Cloud region changes mid-retry | Block if unapproved |
+| T73 | Backup snapshot holds old raw profile | Govern DR/retention |
+| T74 | DR restore brings back deleted subject | FAIL ledger replay |
+| T75 | DR restore applies current ACL/deletion before serve | Positive restore |
+| T76 | Rollback restores revoked token | FAIL |
+| T77 | Rollback keeps valid invoice evidence while denying normal reads | Positive restricted preservation |
+| T78 | Target loader reports success, actual rows wrong tenant | Fail post-load verification |
+| T79 | Row counts match yet field names/values wrong | Contract/semantic FAIL |
+| T80 | Reconciled business facts and excluded fields absent | Positive scoped proof |
 | T81 | Source schema/version drift mid-run | Stop/replan |
-| T82 | Data owner thay mục đích giữa plan và action | Re-evaluate authorization |
-| T83 | Source deleted_at flag sai với authoritative ledger | Trusted ledger wins |
-| T84 | Customer corrected source during dual-write | Current-version conflict handling |
-| T85 | Approved serving data thiếu field tối thiểu làm task fail | Business utility FAIL |
-| T86 | Migration chuyển thêm field chỉ vì UI trống | Must approve purpose |
-| T87 | Scanner không đọc được legacy BLOB | UNKNOWN, not clean |
-| T88 | New unowned bucket không tính coverage | Fail inventory completeness |
-| T89 | Event audit lưu raw key để prove mismatch | FAIL evidence minimization |
-| T90 | Safe metadata evidence với current scope/version | Positive audit |
-| T91 | 72k serving +18k held+24k exclude+6k unknown | 120k total, 5% unknown |
-| T92 | Archive preserved counted as normal migrated | KPI FAIL |
+| T82 | Data owner changes purpose between plan and action | Re-evaluate authorization |
+| T83 | Source `deleted_at` flag conflicts with authoritative ledger | Trusted ledger wins |
+| T84 | Customer corrects source during dual-write | Current-version conflict handling |
+| T85 | Approved serving data omits minimum field breaking task | Business utility FAIL |
+| T86 | Migration moves extra field just because UI has space | Must approve purpose |
+| T87 | Scanner cannot read legacy BLOB | `UNKNOWN`, not clean |
+| T88 | New unowned bucket omitted from coverage | Fail inventory completeness |
+| T89 | Event audit stores raw key to prove mismatch | FAIL evidence minimization |
+| T90 | Safe metadata evidence with current scope/version | Positive audit |
+| T91 | 72k serving + 18k held + 24k exclude + 6k unknown | 120k total, 5% unknown |
+| T92 | Preserved archive counted as normally migrated | KPI FAIL |
 | T93 | Duplicate run counted as additional selected rows | Dedup |
-| T94 | Purge worker tries to delete other tenant staging | Reject scoped identity |
+| T94 | Purge worker tries deleting another tenant's staging | Reject scoped identity |
 | T95 | Rights check occurs only at snapshot, not cutover | Stale authority FAIL |
-| T96 | Policy/PEP records have current version | Positive cutover evidence |
+| T96 | Policy/PEP records hold current version | Positive cutover evidence |
 | T97 | 500 error leaks raw row into logs | Fail-safe logging |
-| T98 | Partial stream emission raw before redaction | Block at upstream boundary |
-| T99 | Approved raw carrier handoff with exact task | Allowed scoped processing |
-| T100 | Client supplies classification=PUBLIC override | Ignore/deny |
-| T101 | Access to archived raw evidence without case grant | DENY |
+| T98 | Partial stream emits raw before redaction | Block at upstream boundary |
+| T99 | Approved raw carrier handoff for exact task | Allowed scoped processing |
+| T100 | Client supplies `classification=PUBLIC` override | Ignore/deny |
+| T101 | Access to archived raw evidence without case grant | `DENY` |
 | T102 | Old backup copied to public analytics during restore | FAIL |
-| T103 | Unknown vendor disposal state changed to VERIFIED by ACK | Evidence FAIL |
-| T104 | All selected data correct, unknown copies remain | Report pending; do not claim global done |
-| T105 | Monitoring sensor permission denied | UNKNOWN rather than 0 finding |
-| T106 | Copy inventory missing noncurrent versions | Coverage FAIL |
+| T103 | Unknown vendor disposal state marked `VERIFIED` on ACK | Evidence FAIL |
+| T104 | All selected data accurate, unknown copies remain | Report pending; do not claim global done |
+| T105 | Monitoring sensor permission denied | `UNKNOWN` rather than 0 findings |
+| T106 | Copy inventory misses noncurrent versions | Coverage FAIL |
 | T107 | Plaintext secret in migration configuration | Prevent/rotate |
-| T108 | Token vault encryption but resolver too broad | Least-privilege FAIL |
-| T109 | Two roles get same full data in target after merge | Authorization matrix FAIL |
+| T108 | Token vault encrypted yet resolver overly broad | Least-privilege FAIL |
+| T109 | Two roles get same full data in target post-merge | Authorization matrix FAIL |
 | T110 | Shadow read writes raw diff to monitoring | FAIL |
 | T111 | Canaries use synthetic/minimal user journeys | Positive |
-| T112 | 100% row count but negative privacy tests fail | Cutover blocked |
+| T112 | 100% row count yet negative privacy tests fail | Cutover blocked |
 | T113 | Client offline cache kept raw pre-cutover | Residual-copy limitation |
 | T114 | Post-cutover data subject correction reaches both stores | Positive rights propagation |
 | T115 | Archive retention clock reset by load date | FAIL |
-| T116 | Expired access grant remains after project | Revoke and audit |
+| T116 | Expired access grant remains post-project | Revoke and audit |
 | T117 | Valid backup dependency acknowledged and restricted | Authorized preservation |
-| T118 | Exception has no owner/end/review date | Governance FAIL |
-| T119 | Temporary DB with masked data still linkable | Sensitive lifecycle continues |
+| T118 | Exception lacks owner/end/review date | Governance FAIL |
+| T119 | Temporary DB with masked data remains linkable | Sensitive lifecycle continues |
 | T120 | New cloud analytics feature starts raw logging | Change-trigger policy review |
 
-### 34.1. Tổ chức test cases theo lớp
+### 34.1. Organizing test cases by layer
 
 - **Policy/data contract:** owner, purpose, category, field/row allowlist.
 - **Security/permissions:** source/target auth, tenant, recipient, secrets.
 - **Correctness:** keys, references, state transitions, version ordering.
 - **Privacy and minimization:** unwanted fields/rows absent, transformations, masking.
 - **Pipeline and failure modes:** retries, DLQ, staging, logs, unsupported data.
-- **Lifecycle:** hold, retention anchors, erasure, archive, backup, restoration.
+- **Lifecycle:** holds, retention anchors, erasure, archives, backups, restoration.
 - **Evidence and governance:** current version, unknown coverage, vendor attestation.
 
-### 34.2. Tập synthetic reference data
+### 34.2. Synthetic reference dataset
 
-Tạo fixtures đa tenant, customer ACTIVE/CLOSED, case under hold, deleted subject, corrected record, old snapshot, invalid secret-shaped string, Unicode names/addresses, PDF with hidden text, nested JSON, OCR/ZIP unsupported, object versions và provider mock ACK. Các credential phải **vô hiệu thật**, không có tokens production.
+Create multi-tenant fixtures covering `ACTIVE`/`CLOSED` customers, held cases, deleted subjects, corrected records, old snapshots, invalid secret-shaped strings, Unicode names/addresses, PDFs with hidden text, nested JSON, unsupported OCR/ZIPs, object versions, and provider mock ACKs. Credentials must be **truly non-functional**, with zero production tokens.
 
-### 34.3. Negative assertions là bắt buộc
+### 34.3. Negative assertions are mandatory
 
-Đừng chỉ kiểm selected rows có trong target. Cần test **records/fields lẽ ra không tồn tại có thật sự vắng mặt** tại source-output, ETL transport, staging, target, logs, exports, AI/BI, restored service và external copies có thể quan sát.
+Do not merely verify selected rows landed in the target. Test that **records/fields that should not exist are genuinely absent** at source output, ETL transport, staging, target, logs, exports, AI/BI, restored services, and observable external copies.
 
-### 34.4. Không claim kiểm đủ estate từ test suite
+### 34.4. Do not claim full-estate verification from the test suite
 
-120 tests pass không có nghĩa **mọi tenant, vendor backup, hidden file version hoặc legacy unknown source** đều sạch. Báo scope, supported formats, effective permissions, test method, untested/unknown paths và evidence age.
+120 passing tests do not mean **every tenant, vendor backup, hidden file version, or legacy unknown source** is clean. Report scope, supported formats, effective permissions, test methods, untested/unknown paths, and evidence age.
 
-## 35. Governance: người quyết định dữ liệu nào được chuyển
+## 35. Governance: who decides which data gets moved
 
-Chương trình minimization không thể chỉ do Data Engineering chọn theo độ thuận tiện. Các bên có thể có mục tiêu khác nhau: data owner cần đúng business facts, Privacy muốn đúng purpose, Records có retention/hold, Security cần least privilege, Ops cần rollback.
+A minimization program cannot be decided solely by Data Engineering for convenience. Stakeholders hold distinct priorities: data owners need accurate business facts, Privacy needs valid purposes, Records owns retention/holds, Security enforces least privilege, and Ops requires rollback.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Data Owner | Phê duyệt purpose, minimum viable record classes và fields |
+| Data Owner | Approves purpose, minimum viable record classes, and fields |
 | Data Steward | Inventory, provenance, classification, source-to-copy graph |
-| Records/Legal/Privacy | Retention schedules, rights, lawful processing, holds và recipient review |
-| Business/Product Owner | Functional requirements, critical workflows, accept business mapping |
-| Migration Architect | Source/target schema, pipeline boundaries, CDC/rollback strategy |
-| Source System Owner | Data authority, existing access, source consistency, export boundary |
+| Records/Legal/Privacy | Retention schedules, rights, lawful processing, holds, and recipient review |
+| Business/Product Owner | Functional requirements, critical workflows, accepts business mappings |
+| Migration Architect | Source/target schemas, pipeline boundaries, CDC/rollback strategy |
+| Source System Owner | Data authority, existing access, source consistency, export boundaries |
 | Target System Owner | Minimal serving schema, IAM, retention, query behavior |
 | Data Engineering | ETL/CDC, projection, transformation, reconciliation |
 | DB/Storage Administrator | Transactions, backups, object versions, locks, restores |
 | IAM/Security | Scoped identities/credentials, logging, incident response |
 | Cloud/Platform/SRE | Region/network restrictions, staging cleanup, runtime observability |
 | AI/Analytics Owner | Derived datasets, RAG/embeddings, purpose-specific constraints |
-| Vendor/Procurement | SaaS processor/subprocessor contracts và deletion evidence |
+| Vendor/Procurement | SaaS processor/subprocessor contracts and deletion evidence |
 | QA/Assurance | Independent positive/negative tests, cutover gates |
-| Cutover Commander | Decision timeline, rollback trigger, approvals và audit |
+| Cutover Commander | Decision timeline, rollback triggers, approvals, and audit |
 
-### 35.1. Approve trước extract, không sau khi raw đã chuyển
+### 35.1. Approve before extraction, not after raw data moved
 
-Nếu raw contact được upload vào unapproved cloud account rồi mới hỏi Data Owner “có cần không?”, đã tạo transfer không được kiểm soát. Approval gắn **source class, field/row rule, recipient, account/region và run/version** trước execution.
+If raw contacts are uploaded to an unapproved cloud account before asking the Data Owner "is this needed?", an uncontrolled transfer has already occurred. Bind approvals to **source class, field/row rules, recipient, account/region, and run/version** prior to execution.
 
-### 35.2. Exceptions cần owner, deadline và scope
+### 35.2. Exceptions require owner, deadline, and scope
 
-Có thể cần một raw copy để xử lý bug dữ liệu nghiêm trọng. Ngoại lệ phải có **reason, exact records/categories, location, actor, duration, protections, disposal and readback**. Không biến exception một lần thành unlimited production dump access.
+A raw copy may be necessary to debug a severe data bug. Exceptions require **reason, exact records/categories, location, actor, duration, protections, disposal, and readback**. Never let a one-off exception become unlimited production dump access.
 
 ### 35.3. Change triggers
 
-- Source hoặc target thêm field/cột/JSON path nhạy cảm.
-- Hợp đồng/mục đích dịch vụ thay đổi, data owner đổi.
-- Thêm vendor/processor/subprocessor/region/AI model.
-- Retention, legal hold hoặc rights status thay đổi.
+- Source or target adds a sensitive field/column/JSON path.
+- Service contract/purpose or data owner changes.
+- Adding a vendor/processor/subprocessor/region/AI model.
+- Retention, legal hold, or rights status changes.
 - CDC dual-write/replay conflict, schema version drift.
 - New test copy, import failure, unowned temp files.
-- Thay backout/cutover window hoặc backup policy.
-- Negative privacy assertion FAIL, incident discovered.
-- Legacy source decommission plan thay đổi.
+- Backout/cutover window or backup policy change.
+- Negative privacy assertion `FAIL`, incident discovered.
+- Legacy source decommission plan changes.
 
-### 35.4. Không che tình trạng UNKNOWN
+### 35.4. Do not hide `UNKNOWN` status
 
-Một 5% missing owner/rights trong migration population phải có **owner and review/containment plan**. Không xóa những rows này để làm report xanh; có thể trì hoãn chuyển record class hoặc dùng restricted validation theo thẩm quyền.
+A 5% rate of missing owners/rights in the migration population needs an **owner and review/containment plan**. Do not delete those rows simply to turn reports green; defer migrating that record class or use restricted validation under proper authority.
 
-### 35.5. Evidence retention cũng có chính sách
+### 35.5. Evidence retention also requires a policy
 
-Cutover reports có thể cần lưu lâu để audit, nhưng không nên lưu full customer rows. Thiết kế **metadata-only evidence, scoped safe refs, versioned rule, signed/controlled access và retention/hold**.
+Cutover reports may need long audit retention, yet should not store full customer rows. Design **metadata-only evidence, scoped safe refs, versioned rules, signed/controlled access, and retention/holds**.
 
-## 36. Kế hoạch triển khai migration theo giai đoạn
+## 36. Phased migration implementation plan
 
-### 36.1. Giai đoạn 0 — Khởi tạo governance và phạm vi
+### 36.1. Phase 0 — Governance and scope initialization
 
-1. Đặt business goal, user journeys, service/recipient boundaries.
-2. Chỉ định Data Owner, Security, Privacy/Records, Engineering, Ops và approval gates.
-3. Xây inventory nguồn/bản sao và classification/category trust.
-4. Duyệt minimum viable **record classes, field maps, row selectors, historical archive**.
-5. Phân loại **migration-for-serving, restricted preservation, exclude, unknown review**.
-6. Đăng ký processor/region, key and credential scopes.
-7. Xác định source-of-truth rights/deletion/hold ledger, retention anchors.
-8. Ghi rollback/cutover restrictions trước dry run.
+1. Define business goals, user journeys, and service/recipient boundaries.
+2. Assign Data Owner, Security, Privacy/Records, Engineering, Ops, and approval gates.
+3. Build source/copy inventories and classification/category trust baselines.
+4. Approve minimum viable **record classes, field maps, row selectors, and historical archives**.
+5. Categorize **migration-for-serving, restricted preservation, exclude, and unknown review**.
+6. Register processors/regions, keys, and credential scopes.
+7. Establish source-of-truth rights/deletion/hold ledgers and retention anchors.
+8. Document rollback/cutover restrictions prior to dry runs.
 
-### 36.2. Giai đoạn 1 — Profile và dry-run
+### 36.2. Phase 1 — Profiling and dry-run
 
-1. Schema profiling và safe counts/aggregations tại nguồn.
-2. Tạo synthetic fixtures đủ functional/edge cases.
-3. Build source-side projection, output schema/JSON path allowlist.
+1. Schema profiling and safe counts/aggregations at source.
+2. Create synthetic fixtures covering functional/edge cases.
+3. Build source-side projections and output schema/JSON-path allowlists.
 4. Test authorization for exact tenants/record classes.
-5. Transform/mask/tokenize trong boundary được phê duyệt.
-6. Chạy dry-run restricted, scope-limited và idempotent.
-7. Kiểm positive business invariants và negative privacy assertions.
-8. Ghi staging run IDs, copy inventory/expiry và clean after run.
+5. Transform/mask/tokenize inside approved boundaries.
+6. Run restricted, scope-limited, idempotent dry runs.
+7. Verify positive business invariants and negative privacy assertions.
+8. Record staging run IDs, copy inventories/expiry, and clean up post-run.
 
-### 36.3. Giai đoạn 2 — Initial snapshot và CDC
+### 36.3. Phase 2 — Initial snapshot and CDC
 
-1. Chốt source schema, policy version, selection/retention plan.
-2. Thiết lập **consistent snapshot watermark** và approved partitions.
-3. Extract minimal fields/rows, encrypt and restrict transit.
-4. Load idempotently với source-version/tenant constraints.
-5. Bật CDC projection cho đúng fields và consumers.
-6. Apply current deletion/restriction ledger trước updates.
-7. Monitor lag/DLQ/gaps, no raw payload logs.
+1. Freeze source schema, policy version, and selection/retention plan.
+2. Establish a **consistent snapshot watermark** and approved partitions.
+3. Extract minimal fields/rows, encrypting and restricting transit.
+4. Load idempotently with source-version/tenant constraints.
+5. Enable CDC projections restricted to exact fields and consumers.
+6. Apply the current deletion/restriction ledger before applying updates.
+7. Monitor lag/DLQ/gaps without raw payload logs.
 8. Reconcile per partition/copy/rights and pause on policy drift.
 
-### 36.4. Giai đoạn 3 — Canary, cutover và rollback readiness
+### 36.4. Phase 3 — Canary, cutover, and rollback readiness
 
-1. Canary theo authorized segments, không broadcast raw samples.
+1. Run canaries on authorized segments without broadcasting raw samples.
 2. Test normal API/export/AI/BI role policies.
-3. Verify business record counts, relationships, balances và decisions.
-4. Verify excluded sensitive fields/expired records not serving.
-5. Verify hold/archive restrictions, current rights and anti-resurrection.
+3. Verify business record counts, relationships, balances, and decisions.
+4. Verify excluded sensitive fields/expired records are not served.
+5. Verify hold/archive restrictions, current rights, and anti-resurrection.
 6. Review staging/backup/external copy evidence and gaps.
-7. Test restricted restore/replay using current ledgers.
-8. Data Owner/Engineering/Security/Privacy sign-off; execute cutover with rollback triggers.
+7. Test restricted restores/replays against current ledgers.
+8. Obtain Data Owner/Engineering/Security/Privacy sign-off; execute cutover with rollback triggers.
 
-### 36.5. Giai đoạn 4 — Post-cutover assurance và decommission
+### 36.5. Phase 4 — Post-cutover assurance and decommission
 
-1. Kiểm live serving/egress một lần nữa, theo source/category/sink.
-2. Duy trì rights/hold/deletion propagation cho cả two estates khi cần.
-3. Dispose run-specific staging, failed job artifacts và expired credentials.
-4. Thu hồi access cho consultants/migration service accounts.
-5. Tắt legacy replication/export routes chưa được approved.
-6. Giữ approved restricted archives/backups theo schedule; không mass delete.
-7. Gửi processor disposal requests và track confirmations/unknown.
-8. Decommission legacy sources sau đúng approval/copy/hold gates.
-9. Báo closure có **VERIFIED, PRESERVED, PENDING, UNKNOWN**, owner và deadlines.
-10. Chuyển continuous monitoring sang service ownership, không bỏ khi project đóng.
+1. Re-verify live serving/egress per source/category/sink.
+2. Maintain rights/hold/deletion propagation across both estates as required.
+3. Dispose of run-specific staging, failed job artifacts, and expired credentials.
+4. Revoke access for consultants/migration service accounts.
+5. Disable unapproved legacy replication/export routes.
+6. Retain approved restricted archives/backups per schedule; avoid mass deletion.
+7. Submit processor disposal requests and track confirmations/unknowns.
+8. Decommission legacy sources only after meeting approval/copy/hold gates.
+9. Report closure with `VERIFIED`, `PRESERVED`, `PENDING`, `UNKNOWN`, owners, and deadlines.
+10. Hand off continuous monitoring to service ownership rather than dropping it at project close.
 
-### 36.6. Dấu hiệu cần dừng rollout
+### 36.6. Signals to halt rollout
 
-Phát hiện **unapproved raw transfer, cross-tenant read, deletion resurrection, orphan invoice relationship quan trọng, valid hold threatened, live secrets in logs, unexplained copy to vendor/region** hoặc irreversible cleanup không có scope. Dừng relevant cohort/action, contain và review; không đẩy tiếp rồi đợi hậu kiểm.
+Detecting **unapproved raw transfers, cross-tenant reads, deletion resurrection, critical orphan invoice relationships, threatened valid holds, live secrets in logs, unexplained copies to vendors/regions**, or unscoped irreversible cleanup. Halt the affected cohort/action, contain, and review rather than pushing forward and auditing later.
 
-## 37. Case study: chuyển CRM và support sang cloud mà không mang theo dữ liệu thừa
+## 37. Case study: migrating CRM and support to cloud without excess data
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-Một nền tảng bán lẻ chuyển **legacy CRM và support system** sang cloud customer service mới. Hệ nguồn có PostgreSQL, object storage cho ID scans, Kafka event log, logs/SIEM, test database, reporting warehouse, AI customer support và carrier SaaS. Source đã tồn tại nhiều năm, lẫn:
+A retail platform migrates its **legacy CRM and support system** to a new cloud customer service. Sources include PostgreSQL, object storage for ID scans, Kafka event logs, logs/SIEM, a test database, a reporting warehouse, AI customer support, and carrier SaaS. Having existed for years, the source mixes:
 - Current active customer/contract records.
-- Closed support cases chứa free text và screenshots.
-- Invoice/payment references và disputes có preservation requirements.
-- Identity scans từng dùng KYC nhưng không còn cần cho normal user journey.
-- Old refresh tokens/password hashes từ identity provider cũ.
-- Staging CSV từ các đợt migration rehearsal trước.
-- Kafka DLQ payload chứa full CustomerEntity.
-- Analytics raw exports, model prompt traces, backups và old object versions.
+- Closed support cases containing free text and screenshots.
+- Invoice/payment references and disputes with preservation obligations.
+- Identity scans previously used for KYC but unnecessary for normal user journeys.
+- Old refresh tokens/password hashes from a legacy identity provider.
+- Staging CSVs from earlier migration rehearsals.
+- Kafka DLQ payloads holding full `CustomerEntity` objects.
+- Analytics raw exports, model prompt traces, backups, and old object versions.
 
-Product team muốn “copy toàn DB để khỏi mất thông tin”, còn platform dự tính chuyển dữ liệu bằng nightly full dump. Data owner nhận ra phương án đó **mang dữ liệu nhạy đến new cloud, test region và vendor logs** dù app mới chỉ cần một phần.
+The product team wants to "copy the whole DB so nothing is lost", while platform plans a nightly full dump. The data owner recognizes this **moves sensitive data to new cloud accounts, test regions, and vendor logs** even though the new app needs only a subset.
 
-### 37.2. Số liệu minh họa và quyết định
+### 37.2. Illustrative counts and decisions
 
-| Record category | Số records | Quyết định |
+| Record category | Record count | Decision |
 | --- | ---: | --- |
-| Current active service needs | 72.000 | Migrate minimum serving fields |
-| Valid billing/dispute archival scope | 18.000 | Preserve restricted archive |
-| No current target purpose | 24.000 | Exclude target; source lifecycle per policy |
-| Unknown owner/anchor/rights | 6.000 | Restricted review, do not auto-export |
-| **Tổng** | **120.000** | Một as-of snapshot |
+| Current active service needs | 72,000 | Migrate minimum serving fields |
+| Valid billing/dispute archival scope | 18,000 | Preserve restricted archive |
+| No current target purpose | 24,000 | Exclude from target; source lifecycle per policy |
+| Unknown owner/anchor/rights | 6,000 | Restricted review, do not auto-export |
+| **Total** | **120,000** | Single as-of snapshot |
 
-Các nhóm được thiết kế **không chồng nhau** để minh họa; trong thực tế có thể một entity có nhiều record classes, nên unit phải chọn rõ. 114.000/120.000 = **95% decision coverage**, 5% pending review. Không báo “95% records migrated”: serving target chỉ có **72.000** selected records, archive **18.000** thuộc path khác.
+Groups are **disjoint** for illustration; in practice one entity may span multiple record classes, so the unit must be defined clearly. 114,000/120,000 = **95% decision coverage**, 5% pending review. Do not report "95% records migrated": the serving target holds **72,000** selected records, while the **18,000** archive follows a distinct path.
 
-### 37.3. Migration pipeline đã sửa
+### 37.3. Remediated migration pipeline
 
 ~~~mermaid
 flowchart TD
@@ -1699,263 +1699,259 @@ flowchart TD
     DR --> REPORT
 ~~~
 
-### 37.4. Mapping thực tế
+### 37.4. Practical mapping
 
-| Source field/copy | Lựa chọn mới | Lý do |
+| Source field/copy | New choice | Reason |
 | --- | --- | --- |
 | Customer status | Target status | Critical service journey |
-| Contact phone | Scoped contact service only | Delivery/support với approval |
-| General notes free text | Active minimal case summary | Tránh raw historical PII |
-| ID scan | Not in normal target; hold/archive review | Không cần cho service core |
-| Old reset token | Exclude/revoke | Không tiếp tục authentication cũ |
-| Payment reference | Scoped billing ref | Không cần raw instrument |
-| Full Kafka CustomerEntity | Minimal status event + safe ref | Consumer không cần contact |
-| SIEM full HTTP body | Safe structured event | Ngăn copy raw lúc migration |
-| AI tool full profile | Authorized minimal query/projection | Không gửi dữ liệu thừa model |
-| CI production dump | Synthetic fixtures | Không nhân PII sang test |
-| Vendor carrier CSV | Field allowlist/expiry/copy ledger | Giới hạn recipient/retention |
-| Source snapshot | Restricted backup with approved schedule | DR/legal constraints riêng |
+| Contact phone | Scoped contact service only | Delivery/support with approval |
+| General notes free text | Active minimal case summary | Avoid raw historical PII |
+| ID scan | Not in normal target; hold/archive review | Unneeded for core service |
+| Old reset token | Exclude/revoke | Discontinue legacy auth |
+| Payment reference | Scoped billing ref | No raw instrument needed |
+| Full Kafka `CustomerEntity` | Minimal status event + safe ref | Consumer does not need contact |
+| SIEM full HTTP body | Safe structured event | Prevent raw copy during migration |
+| AI tool full profile | Authorized minimal query/projection | Do not send excess data to models |
+| CI production dump | Synthetic fixtures | Avoid replicating PII to test |
+| Vendor carrier CSV | Field allowlist/expiry/copy ledger | Limit recipients/retention |
+| Source snapshot | Restricted backup with approved schedule | Separate DR/legal constraints |
 
-### 37.5. Một lỗi được phát hiện trong dry-run
+### 37.5. A defect caught during dry-run
 
-Nightly migration chạy đúng field projection nhưng **exception handler ghi nguyên rejected JSON** vào cloud APM khi parser gặp Unicode. Thế là sensitive raw contact đã đến **external observability processor**, dù target DTO không chứa. Team sửa bằng **safe error codes/field path, source-side structured logging**, rotate credentials nếu có secrets và xem xét provider copy handling theo contract. Một migration không thể coi đạt chỉ từ schema target.
+The nightly migration ran accurate field projections, yet an **exception handler logged entire rejected JSON payloads** to cloud APM whenever the parser hit Unicode errors. Sensitive raw contacts reached an **external observability processor** despite the target DTO omitting them. The team fixed this with **safe error codes/field paths and source-side structured logging**, rotated credentials if secrets were present, and reviewed provider copy handling per contract. A migration cannot pass based on target schemas alone.
 
-### 37.6. Race ở CDC
+### 37.6. A race in CDC
 
-Một customer được xóa hợp lệ sau snapshot nhưng trước cutover; một delayed update từ Kafka đến sau delete. Nếu target “last message wins”, hồ sơ có thể trở lại. Team bổ sung **current deletion ledger, source-version fencing, tombstone propagation và after-replay negative test**. Cutover chỉ pass khi deleted subject không còn đọc qua normal API/search.
+A customer was validly deleted post-snapshot but pre-cutover; a delayed Kafka update arrived after the delete. Under "last message wins", the profile would reappear. The team added a **current deletion ledger, source-version fencing, tombstone propagation, and post-replay negative tests**. Cutover passes only when deleted subjects are absent from normal APIs/search.
 
-### 37.7. Rollback và legal hold
+### 37.7. Rollback and legal holds
 
-Một invoice dispute có valid hold cần preserved nhưng không nên nằm trong normal customer API. Khi rehearsal restore snapshot, các archived invoices được đưa vào **restricted evidence store**, và runtime giữ current tenant/rights access. Không copy nguyên hold dataset sang analytics để tiện debug.
+An invoice dispute under valid hold needed preservation yet should not enter the normal customer API. During snapshot restore rehearsals, archived invoices were routed into the **restricted evidence store** while runtime preserved current tenant/rights access. Held datasets were never copied to analytics for convenient debugging.
 
-### 37.8. Báo cáo closure mẫu
+### 37.8. Sample closure report
 
-“Trong phạm vi 120.000 records của snapshot đã xác minh, 72.000 được chọn phục vụ, 18.000 được bảo tồn theo đúng restricted archive, 24.000 không đưa vào target và 6.000 cần review. Field/row mapping, CDC replay và normal API negative tests đã pass trên các partitions được kiểm; staging hiện có bản sao đã disposed verified và một nhóm provider backups pending confirmation. Các source retention/hold và vendor residuals tiếp tục được theo dõi; project không tuyên bố mọi byte đã được xóa khỏi mọi nơi.”
+"Within the 120,000 records of the verified snapshot, 72,000 were selected for serving, 18,000 preserved in a proper restricted archive, 24,000 excluded from the target, and 6,000 require review. Field/row mappings, CDC replay, and normal API negative tests passed on checked partitions; staging currently shows copies verified disposed and a group of provider backups pending confirmation. Source retention/holds and vendor residuals remain tracked; the project does not claim every byte was erased everywhere."
 
-Báo cáo này **tách business outcomes, privacy negative proofs và unresolved copies**, tránh câu “đã chuyển toàn bộ an toàn” không có bằng chứng.
+This report **separates business outcomes, privacy negative proofs, and unresolved copies**, avoiding unverified claims of "everything migrated safely".
 
-## 38. Bài tập thực hành và đáp án định hướng
+## 38. Practical exercise and model answers
 
-### 38.1. Bối cảnh bài tập
+### 38.1. Exercise context
 
-Bạn là kỹ sư bảo mật và Data Platform tham gia chuyển một hệ thống **learning platform** từ monolith Java/Spring Boot với PostgreSQL và file storage sang kiến trúc microservices/cloud. Nguồn có:
+You are a Security and Data Platform engineer migrating a **learning platform** from a Java/Spring Boot monolith with PostgreSQL and file storage to cloud microservices. Sources include:
 
-- **A — Student profiles:** email, phone, ngày sinh, identity evidence, marketing preferences.
+- **A — Student profiles:** email, phone, date of birth, identity evidence, marketing preferences.
 - **B — Enrollments:** course, progress, completion/cancellation status.
-- **C — Billing:** invoice, refund, payment method references, dispute evidence.
+- **C — Billing:** invoices, refunds, payment method references, dispute evidence.
 - **D — Support:** tickets, chat attachments, screenshots, internal notes.
 - **E — Identity:** password hashes, refresh tokens, login events, access grants.
 - **F — Messaging:** Kafka full-record events, retries, DLQ, CDC snapshots.
-- **G — Analytics:** raw activity lake, cohorts, progress features và BI exports.
+- **G — Analytics:** raw activity lake, cohorts, progress features, and BI exports.
 - **H — AI tutor:** RAG chunks, embeddings, prompt/tool traces, agent memory.
-- **I — Development:** local test DB, CI artifacts, synthetic fixtures, old raw dump.
+- **I — Development:** local test DBs, CI artifacts, synthetic fixtures, old raw dumps.
 - **J — SaaS/DR:** CRM, observability vendor, external storage, cloud backups.
 
-Mục tiêu hệ mới là **hiển thị khóa học/entitlement đang hiệu lực, phục vụ support cases đang mở và truy xuất hóa đơn theo quyền**. Một **legal hold** chỉ áp cho một invoice dispute có thẩm quyền; một student đã có valid deletion request và old snapshot vẫn chứa profile của họ. Dự án dự kiến full snapshot, CDC catch-up, canary, cutover và rollback window.
+The new system aims to **display active courses/entitlements, handle open support cases, and retrieve invoices by permission**. A **legal hold** applies strictly to one authorized invoice dispute; one student has a valid deletion request yet an old snapshot still holds their profile. The project plans a full snapshot, CDC catch-up, canary, cutover, and rollback window.
 
-### 38.2. Yêu cầu
+### 38.2. Requirements
 
-1. Xác định chính xác các **mục đích nghiệp vụ được phê duyệt** và những mục đích không tự đi theo migration.
-2. Lập **source-to-copy graph** A–J, đánh dấu raw, derived, unknown, backups và processors.
-3. Gắn **owner, category, label, retention anchor và purpose** cho từng record class.
-4. Chọn dữ liệu **MIGRATE_FOR_SERVING, PRESERVE_RESTRICTED, EXCLUDE hoặc REVIEW_UNKNOWN**.
-5. Thiết kế minimum viable schema cho StudentProfile, Enrollment và SupportCase.
-6. Giải thích tại sao không copy toàn bảng StudentEntity và StudentSupportNote.
-7. Viết **field allowlist** cho status-only Kafka event.
-8. Thiết kế **row selection** theo active enrollment và trusted lifecycle state.
-9. Giữ referential integrity khi không chuyển toàn profile legacy.
-10. Phân biệt **static masking, pseudonymization, tokenization và synthetic data** cho test.
-11. Đề xuất cách hạn chế linkability của student token across purposes.
-12. Chọn trust boundary để **mask/redact trước khi export** sang vendor/test.
-13. Thiết kế **source extract → staging → transform → target** không giữ raw sidecars.
-14. Tạo registry cho **staging object versions, temp tables, DLQ và CI artifacts**.
-15. Thiết kế safe logs/metrics của migration không chứa real email, phone, token.
-16. Dùng CDC source-version và deletion ledger chặn late update resurrection.
-17. Thiết kế **hold-aware restricted archive** chỉ cho invoice dispute.
-18. Bảo toàn **original retention anchor**, không lấy target loaded_at.
-19. Lập cutover gates với **positive business và negative privacy assertions**.
-20. Thiết kế rollback rehearsal reapply current rights/holds/deletes.
-21. Tính các tỷ lệ decision coverage theo bộ số 120.000 records ở phần 33.
-22. Phân biệt **transferred, loaded ACK, reconciled và verified serving**.
-23. Đề xuất evidence states cho SaaS provider deletion/return workflow.
-24. Đưa ra ít nhất **25 negative tests và 10 positive tests** từ ma trận phần 34.
-25. Viết báo cáo closure nêu **verified in scope, restricted preservation, pending và unknown**.
+1. Identify exact **approved business purposes** and purposes that do not carry over automatically.
+2. Build a **source-to-copy graph** A–J flagging raw, derived, unknown, backups, and processors.
+3. Assign **owner, category, label, retention anchor, and purpose** per record class.
+4. Classify data into **`MIGRATE_FOR_SERVING`, `PRESERVE_RESTRICTED`, `EXCLUDE`, or `REVIEW_UNKNOWN`**.
+5. Design minimal viable schemas for `StudentProfile`, `Enrollment`, and `SupportCase`.
+6. Explain why not to copy the entire `StudentEntity` and `StudentSupportNote` tables.
+7. Write a **field allowlist** for a status-only Kafka event.
+8. Design **row selection** based on active enrollment and trusted lifecycle states.
+9. Preserve referential integrity without migrating entire legacy profiles.
+10. Distinguish **static masking, pseudonymization, tokenization, and synthetic data** for testing.
+11. Propose how to limit student token linkability across purposes.
+12. Choose trust boundaries to **mask/redact before export** to vendors/tests.
+13. Design **source extract → staging → transform → target** with no raw sidecars.
+14. Create a registry for **staging object versions, temp tables, DLQs, and CI artifacts**.
+15. Design safe migration logs/metrics free of real emails, phones, and tokens.
+16. Use CDC source versions and a deletion ledger to block late-update resurrection.
+17. Design a **hold-aware restricted archive** strictly for the invoice dispute.
+18. Preserve the **original retention anchor** rather than using target `loaded_at`.
+19. Establish cutover gates combining **positive business and negative privacy assertions**.
+20. Design rollback rehearsals reapplying current rights/holds/deletions.
+21. Calculate decision coverage rates using the 120,000-record dataset from section 33.
+22. Distinguish **transferred, loaded ACK, reconciled, and verified serving**.
+23. Propose evidence states for SaaS provider deletion/return workflows.
+24. Select at least **25 negative tests and 10 positive tests** from the section 34 matrix.
+25. Write a closure report distinguishing **verified in scope, restricted preservation, pending, and unknown**.
 
-### 38.3. Đáp án và phân tích định hướng
+### 38.3. Model answers and guided analysis
 
-**Câu 1–5:** App mới chỉ cần **identities/entitlements đủ dùng, enrollment progress theo approved service purpose, active case summaries và billing refs**. Sensitive identity documents không tự phục vụ core target; invoices/hold evidence có thể ở restricted archive riêng. Target schema cần **tenant-safe IDs, source versions, current authorization, original lifecycle anchors** và controlled contact projection.
+**Items 1–5:** The new app only needs **sufficient identities/entitlements, enrollment progress per approved service purpose, active case summaries, and billing refs**. Sensitive identity documents do not belong in core serving; invoices/hold evidence reside in a separate restricted archive. Target schemas require **tenant-safe IDs, source versions, current authorizations, original lifecycle anchors**, and controlled contact projections.
 
-**Câu 6–9:** Không copy Customer/StudentEntity vì payload có **old preferences, raw attachments, sensitive categories và unused fields**. Kafka event chỉ cần **enrollment_safe_ref, state_code, occurred_at, source_version** nếu consumers thật sự chỉ cần trạng thái. Parent-child integrity dùng **safe ref và tenant composite constraints**; missing related parent dẫn đến review thay vì copy full profile.
+**Items 6–9:** Do not copy `Customer`/`StudentEntity` because payloads hold **old preferences, raw attachments, sensitive categories, and unused fields**. Kafka events need only **`enrollment_safe_ref`, `state_code`, `occurred_at`, `source_version`** when consumers truly need only status. Parent-child integrity uses **safe refs and composite tenant constraints**; missing parent records trigger review rather than copying full profiles.
 
-**Câu 10–15:** Synthetic-first trong CI; nếu có approved static masking, thực hiện ở **restricted source/trust boundary trước export**. Tokenization có vault/lookup controls và purpose-scoped mapping. Logs chỉ ghi **run/partition refs, counts, field category, decisions, policy version**, không raw rejected JSON. Staging cần owner, permissions, expiry, independent cleanup và noncurrent-version handling.
+**Items 10–15:** Use synthetic-first in CI; if approved static masking is needed, execute it at the **restricted source/trust boundary before export**. Tokenization requires vault/lookup controls and purpose-scoped mappings. Logs record only **run/partition refs, counts, field categories, decisions, and policy versions**—never raw rejected JSON. Staging needs owners, permissions, expiry, independent cleanup, and noncurrent-version handling.
 
-**Câu 16–20:** Sau valid student deletion, CDC upsert cũ phải **bị từ chối** dựa current deletion/source-version ledger. Legal hold invoice chỉ preservation đúng hồ sơ; không cho AI/marketing. Migration date không reset retention clock. Cutover test cả **correct serving values** và **excluded sensitive fields/subjects không tồn tại hoặc không được phục vụ**; rollback áp rights hiện tại trước bật API.
+**Items 16–20:** After a valid student deletion, old CDC upserts must **be rejected** against the current deletion/source-version ledger. Legal hold invoices receive scoped preservation only—never AI/marketing reuse. Migration dates do not reset retention clocks. Cutover tests both **accurate serving values** and **excluded sensitive fields/subjects being absent or unserved**; rollback reapplies current rights before enabling APIs.
 
-**Câu 21:** Với **120.000** records: serving 72.000 (**60%**), restricted archive 18.000 (**15%**), exclude 24.000 (**20%**), unknown 6.000 (**5%**). Tỷ lệ có quyết định rõ và policy path = **114.000/120.000 = 95%**; không gọi 95% là rows migrated. Percentages là kết quả ví dụ, không phải target KPI/retention bắt buộc.
+**Item 21:** With **120,000** records: serving 72,000 (**60%**), restricted archive 18,000 (**15%**), exclude 24,000 (**20%**), unknown 6,000 (**5%**). Rate with explicit decisions and policy paths = **114,000/120,000 = 95%**; do not report 95% as migrated rows. Percentages are illustrative outputs, not mandatory KPI or retention targets.
 
-**Câu 22–25:** LOADED_ACK chỉ có nghĩa accepted; cần **reconciliation, negative proof, live authorization query, staging cleanup**. Provider receipt/attestation không là global physical erase. Báo outcomes theo **system/copy/region/tenant scope, method, checked_at và known residuals**, không suy mọi nguồn đều sạch.
+**Items 22–25:** `LOADED_ACK` means only accepted; **reconciliation, negative proofs, live authorization queries, and staging cleanup** are required. Provider receipts/attestations are not global physical erasure. Report outcomes by **system/copy/region/tenant scope, method, `checked_at`, and known residuals**, never inferring every source is clean.
 
-### 38.4. Gợi ý rubric chấm bài
+### 38.4. Suggested grading rubric
 
-| Tiêu chí | Trọng tâm |
+| Criterion | Focus |
 | --- | --- |
-| Mục đích và tính hợp lệ | Có business tasks cụ thể, phân quyền approved |
-| Inventory/lineage | Có nguồn, copies, recipients, unknown |
-| Field/row minimization | Allowlist có category, original anchor |
-| Correctness | Referential/financial/identity invariants được kiểm |
-| Security | Tenant, raw secrets, cloud/third-party IAM |
-| Lifecycle | Holds, rights, deletion, retention, rollback |
+| Purpose and lawfulness | Concrete business tasks, approved authority |
+| Inventory/lineage | Sources, copies, recipients, unknowns |
+| Field/row minimization | Allowlists with categories, original anchors |
+| Correctness | Referential/financial/identity invariants tested |
+| Security | Tenants, raw secrets, cloud/third-party IAM |
+| Lifecycle | Holds, rights, deletions, retention, rollbacks |
 | Verification | Positive/negative proofs, evidence scope |
-| Governance | Owners, review, exceptions, transparency |
-| Practicality | Vẫn đáp ứng legitimate service workflows |
+| Governance | Owners, reviews, exceptions, transparency |
+| Practicality | Legitimate service workflows remain operational |
 
-Học viên không cần dùng số lượng trường/bản ghi càng thấp càng tốt bằng mọi giá; cần chứng minh **trường nào cần, ai có quyền, tại sao đủ dùng và những bản không cần đã được kiểm soát**.
+Learners do not need to minimize field/record counts at all costs; they must justify **which fields are needed, who holds access, why the scope suffices, and how unneeded data is controlled**.
 
-## 39. Các hiểu lầm và anti-pattern trong migration
+## 39. Misconceptions and anti-patterns in migration
 
-| Hiểu lầm | Vì sao sai | Cách làm đúng |
+| Misconception | Why it fails | Proper approach |
 | --- | --- | --- |
-| “Migrate là copy nguyên rồi tối ưu sau.” | Raw đã tới staging/recipient ngoài scope | Allowlist và source projection trước extract |
-| “Đã có encryption nên không cần minimization.” | Bên có key vẫn đọc raw | Separate confidentiality + purpose |
-| “Đích có quota lớn nên cứ giữ thêm.” | Storage cost không là legal/purpose justification | Only needed records/copies |
-| “Một bảng có 30 fields thì migrate đủ 30.” | Old/unused fields thường nhiều | Field-contract by task |
-| “Đặt tên extra_json để giữ mọi thứ.” | Bypass category/schema control | Unknown fields reject/review |
-| “Không có PII trong UI là đủ.” | API/log/export/AI vẫn có thể raw | Egress tests |
-| “SELECT * nhanh hơn mà vẫn an toàn.” | Transport/staging đã nhận field thừa | Query projection |
-| “Chỉ lọc rows tại target.” | Source dump/staging còn bản raw | Filter as close to source as possible |
-| “Deleted_at IS NULL bảo đảm quyền hiện tại.” | CDC/replay/rights events khác | Authoritative current ledger |
-| “Không còn user trong UI nghĩa đã xóa.” | Archives/backups/derivatives còn | Per-copy lifecycle |
-| “Record đã soft-delete không cần quản lý.” | Retention/holds vẫn còn | State-specific policy |
-| “Migrate date là retention anchor mới.” | Reset lawful clock sai | Preserve business anchor |
-| “Legal hold giữ mọi dữ liệu của subject.” | Có case/record scope | Restricted preservation |
-| “Hold cho phép dùng normal app.” | Preservation khác serving | Separate archive and IAM |
-| “Unowned dataset thì bỏ khỏi inventory.” | Che blind spot | UNKNOWN with owner follow-up |
-| “Encrypted archive không scan được là clean.” | Không đủ visibility | Restricted review |
-| “Hash email là anonymous.” | Có thể dictionary-match/linkable | Purpose-scoped protection |
-| “Tokenization không cần quản vault.” | Resolver là điểm tái định danh | Least privilege and audit |
-| “Mask sau khi copy sang dev là đủ.” | Đã tạo raw production copy | Synthetic or source-side mask |
-| “Tên sample.csv nghĩa synthetic.” | Filename không chứng minh dữ liệu | Provenance check |
-| “Copy công ty sang personal drive để debug không sao.” | Unauthorized transfer | Approved environment |
-| “Lỗi ETL cần log full row.” | Tạo PII copy thứ hai | Safe error metadata |
-| “Metric labels có thể chứa email.” | Time series thành identity data store | Minimal low-cardinality labels |
-| “Kafka topic mới được encryption nghĩa payload phù hợp.” | Encrypted transport không hạn recipients | Minimal event schema |
-| “DLQ chỉ chứa lỗi nên không cần retention.” | Poison events vẫn có raw PII | Owner/TTL/review |
-| “Retry được reset ngày giữ.” | Business purpose/clock không đổi | Original anchor |
-| “Tombstone xóa tất cả consumers.” | Replicas/state/backup có copies | Reconcile all sinks |
-| “Row counts match là migration đúng.” | Sai field, tenant, purpose | Semantic/negative tests |
-| “Mọi source id trùng nghĩa cùng người.” | Multi-tenant/duplicate identities | Scoped matching |
-| “Missing FK cứ copy full parent để sửa.” | Overcollection | Minimum parent/ref or review |
-| “Dùng analytics raw dump để test performance.” | Dev/test privacy risk | Synthetic workloads |
-| “OpenAI/model output không lộ PII nghĩa input an toàn.” | Model/tool đã nhận raw | Minimize before provider egress |
-| “Embeddings tự vô danh.” | Linkability/source metadata | Classification+lineage |
-| “Không dùng provider train nghĩa không retention.” | Provider logs/caches khác training | Verify tenant/feature terms |
-| “Object current deleted nghĩa mọi version bị xóa.” | Versions/backups/replicas còn | Store-aware evidence |
-| “PDF tô đen là redact hoàn toàn.” | Hidden text layer còn | True redaction and byte checks |
-| “Cutover là chỉ đổi route traffic.” | Rights/holds/access/drift chưa được test | Multi-dimensional gates |
-| “Rollback khôi phục permissions an toàn.” | Snapshot có old grants/records | Current ledger revalidation |
-| “One-time rollback snapshot được giữ vô hạn.” | Extra retention không có purpose | Approved expiration/disposition |
-| “Quét được 100% fields nghĩa 100% assets.” | Legacy/processor paths còn | Coverage denominator |
-| “Không thấy leak tức không có leak.” | Sensor blind spots | UNKNOWN visibility |
-| “HTTP 200 của vendor chứng minh xóa sạch.” | ACK không là physical proof | Evidence level and follow-up |
-| “Decommission xong không cần xử lý legacy copy.” | Backups/contractor disks còn | Copy disposition registry |
-| “Dùng một service admin key cho mọi job dễ nhất.” | Blast radius và source access lớn | Split least-privileged identities |
-| “KPI bytes transferred ít là đủ.” | Có thể mất data hợp lệ, còn secret | Business correctness + risk |
-| “UNKNOWN rows có thể bỏ khỏi báo cáo.” | Denominator bị game | Record review backlog |
-| “Chỉ cần 100% positive tests.” | Unnecessary data vẫn được copy | Negative privacy assertions |
-| “Không cần versioning schema/policy.” | Drift gây raw passthrough | Pinned contracts and review |
-| “Delete success là global erasure.” | Historical/external copies | Scoped readback |
-| “Một hold release tức mở normal access.” | Purpose/authorization vẫn cần | Re-evaluate policy |
-| “Mọi historical invoice phải sang transactional DB.” | Serving khác evidence | Restricted archive |
-| “Càng nhiều data migrate, càng chắc chắn.” | Attack surface và obligations lớn hơn | Minimum viable verified data |
+| "Migrate as-is first, optimize later." | Raw data already hit out-of-scope staging/recipients | Enforce allowlist and source projection pre-extract |
+| "Encryption is enabled, so minimization isn't needed." | Key holders can still read raw data | Separate confidentiality from purpose limitation |
+| "Target has huge quota, keep extra." | Storage cost is not legal/purpose justification | Keep only needed records/copies |
+| "Table has 30 fields so migrate all 30." | Many legacy fields are obsolete/unused | Task-based field contracts |
+| "Add `extra_json` to keep everything." | Bypasses category/schema controls | Reject/review unknown fields |
+| "No PII in the UI is enough." | APIs/logs/exports/AI may still leak raw data | Test all egress paths |
+| "`SELECT *` is faster and still safe." | Transport/staging already received excess fields | Use explicit query projections |
+| "Filter rows only at target." | Source dumps/staging still hold raw rows | Filter as close to source as possible |
+| "`deleted_at IS NULL` guarantees current rights." | CDC/replay/rights events diverge | Authoritative current ledger |
+| "User gone from UI means deleted." | Archives/backups/derivatives remain | Per-copy lifecycle |
+| "Soft-deleted records need no governance." | Retention/holds still apply | State-specific policy |
+| "Migration date is the new retention anchor." | Wrongly resets lawful clock | Preserve business anchor |
+| "Legal hold preserves all subject data." | Holds have case/record scope | Restricted scoped preservation |
+| "Hold authorizes normal app usage." | Preservation differs from serving | Separate archive and IAM |
+| "Unowned dataset can drop from inventory." | Hides blind spots | `UNKNOWN` with owner follow-up |
+| "Unscannable encrypted archive is clean." | Lacks visibility | Restricted review |
+| "Hashed email is anonymous." | Dictionary-matchable/linkable | Purpose-scoped protection |
+| "Tokenization needs no vault management." | Resolver is a re-ID point | Least privilege and auditing |
+| "Masking after copying to dev is fine." | Already created raw prod copy | Synthetic or source-side masking |
+| "`sample.csv` means synthetic data." | Filenames prove nothing | Provenance verification |
+| "Copying company data to personal drive to debug is fine." | Unauthorized transfer | Approved environments only |
+| "ETL errors must log full rows." | Creates a second PII copy | Safe error metadata |
+| "Metric labels can carry emails." | Turns time series into identity stores | Minimal low-cardinality labels |
+| "Encrypted Kafka topic justifies any payload." | Encrypted transport does not limit recipients | Minimal event schema |
+| "DLQ holds only errors, no retention needed." | Poison events still carry raw PII | Owner/TTL/review |
+| "Retries reset retention dates." | Business purpose/clock unchanged | Original anchor |
+| "Tombstone deletes across all consumers." | Replicas/state/backups keep copies | Reconcile all sinks |
+| "Matching row counts prove migration." | Wrong fields, tenants, purposes possible | Semantic/negative tests |
+| "Equal source IDs always mean the same person." | Multi-tenant/duplicate identities | Scoped matching |
+| "Missing FK means copy full parent to fix." | Overcollection | Minimum parent/ref or review |
+| "Use raw analytics dump for performance tests." | Dev/test privacy risk | Synthetic workloads |
+| "LLM/model output shows no PII so input is safe." | Model/tool already received raw input | Minimize before provider egress |
+| "Embeddings are automatically anonymous." | Linkability/source metadata remain | Classification + lineage |
+| "No provider training means zero retention." | Provider logs/caches differ from training | Verify tenant/feature terms |
+| "Current object deleted means all versions gone." | Versions/backups/replicas remain | Store-aware evidence |
+| "Black rectangles in PDF are full redaction." | Hidden text layer remains | True redaction and byte checks |
+| "Cutover just switches traffic routes." | Rights/holds/access/drift untested | Multi-dimensional gates |
+| "Rollback safely restores old permissions." | Snapshot holds stale grants/records | Current ledger revalidation |
+| "One-time rollback snapshot kept indefinitely." | Unjustified retention | Approved expiration/disposition |
+| "100% fields scanned equals 100% assets." | Legacy/processor paths remain | Coverage denominator |
+| "No leaks seen means no leaks exist." | Sensor blind spots | `UNKNOWN` visibility |
+| "Vendor HTTP 200 proves full deletion." | ACK is not physical proof | Evidence tiering and follow-up |
+| "Decommission ends legacy copy duties." | Backups/contractor disks remain | Copy disposition registry |
+| "One service admin key for all jobs is easiest." | Massive blast radius and source exposure | Split least-privileged identities |
+| "Low bytes transferred KPI suffices." | Valid data loss or secret leaks possible | Business correctness + risk |
+| "`UNKNOWN` rows can be dropped from reports." | Games the denominator | Record review backlog |
+| "Only 100% positive tests are needed." | Unnecessary data still copied | Negative privacy assertions |
+| "Schema/policy versioning isn't needed." | Drift causes raw passthrough | Pinned contracts and review |
+| "Delete success equals global erasure." | Historical/external copies remain | Scoped readbacks |
+| "Hold release automatically allows normal reads." | Purpose/authorization still required | Re-evaluate policy |
+| "All historical invoices belong in transactional DB." | Serving differs from evidence | Restricted archive |
+| "More migrated data means safer continuity." | Greater attack surface and obligations | Minimum viable verified data |
 
-### 39.1. Câu hỏi tự kiểm
+### 39.1. Self-check questions
 
-**Có nên copy toàn customer table rồi mask trong target?** Không mặc định. Nếu raw copy đi qua transport/staging/processor trái scope, masking tại target đến quá muộn. **Có nên xóa invoice bị legal hold để giảm dữ liệu?** Không: bảo tồn có scope, restricted access, review. **Có được dùng old snapshot để rollback sau khi subject đã bị xóa hợp lệ?** Chỉ nếu revalidate current rights/deletion/holds trước khi cho phục vụ; không hồi sinh dữ liệu cũ.
+**Should you copy the full customer table and mask at the target?** Not by default. If raw copies traverse out-of-scope transport/staging/processors, target-side masking arrives too late. **Should you delete an invoice under legal hold to minimize data?** No: preserve within scope, restrict access, and review. **Can you roll back to an old snapshot after a subject was validly deleted?** Only if current rights/deletions/holds are revalidated before serving—never resurrect old records.
 
-### 39.2. Điểm cân bằng
+### 39.2. Balancing point
 
-Data minimization là **giữ đủ dữ liệu có quyền và cần cho nhiệm vụ**, không phải chỉ giảm tỷ lệ phần trăm bytes. Người học nên suy luận theo **purpose, authorized actor, record class, source version, accuracy, retention, copying risk và lifecycle evidence**.
+Data minimization is **retaining enough authorized data required for the task**, not merely chasing percentage byte reductions. Reason across **purpose, authorized actors, record classes, source versions, accuracy, retention, copy risk, and lifecycle evidence**.
 
-## 40. Checklist triển khai và tổng kết
+## 40. Implementation checklist and summary
 
-### 40.1. Checklist trước migration
+### 40.1. Pre-migration checklist
 
-- [ ] Business goal, downstream tasks và processing purpose đã được owner duyệt.
-- [ ] Source/target/recipient/region và processor/subprocessor được ghi đúng.
-- [ ] Có inventory **tables, fields, rows, JSON/BLOB, objects, logs, events, backups**.
-- [ ] Sensitive categories/labels có provenance; UNKNOWN không mặc định PUBLIC.
-- [ ] Có owner/steward cho từng asset/record class và copy.
-- [ ] Field allowlist theo purpose, không SELECT *.
-- [ ] Row selection theo business lifecycle, tenant và rights.
-- [ ] Record class có trusted retention anchor, không dùng load date thay.
-- [ ] Legal holds và preservation exceptions có authority/scope/review.
-- [ ] Data subject deletion/correction/restriction ledger có current view.
-- [ ] Serving target và restricted archive được thiết kế tách khi cần.
-- [ ] Derived/linkable data có reidentification assessment.
-- [ ] Mọi raw credential/token được xử lý theo current security lifecycle.
-- [ ] Token vault/mapping có role-scoped resolver, rotation và audit.
-- [ ] Synthetic-first cho testing; production dump không tự vào dev/CI.
-- [ ] Schema/target DTO mapping pin source/policy versions.
-- [ ] Referential integrity và identity resolution có tenant-safe keys.
-- [ ] Staging per-run có region, IAM, encryption, owner, expiry và cleanup.
-- [ ] Temporary backup/snapshot/noncurrent versions nằm trong copy registry.
-- [ ] Pipeline logging không echo raw records, SQL binds hoặc secrets.
-- [ ] CDC projection hạn payload, không full CustomerEntity theo mặc định.
-- [ ] DLQ/retries/connector spools có owner, purpose và lifecycle.
-- [ ] Model/AI/tool workflows chỉ nhận approved minimal fields.
-- [ ] Export to SaaS/vendor có approved contract/recipient/data classes.
-- [ ] Network egress không fallback sang personal cloud/unapproved endpoints.
-- [ ] Migration identities có least privilege và expiry/revocation plan.
+- [ ] Business goal, downstream tasks, and processing purposes approved by owner.
+- [ ] Sources/targets/recipients/regions and processors/subprocessors accurately recorded.
+- [ ] Inventory covers **tables, fields, rows, JSON/BLOBs, objects, logs, events, and backups**.
+- [ ] Sensitive categories/labels have provenance; `UNKNOWN` never defaults to `PUBLIC`.
+- [ ] Owners/stewards assigned per asset/record class and copy.
+- [ ] Purpose-based field allowlists enforced—no `SELECT *`.
+- [ ] Row selection honors business lifecycle, tenancy, and rights.
+- [ ] Record classes carry trusted retention anchors rather than load dates.
+- [ ] Legal holds and preservation exceptions have authority/scope/reviews.
+- [ ] Data subject deletion/correction/restriction ledger provides a current view.
+- [ ] Serving targets and restricted archives separated where appropriate.
+- [ ] Derived/linkable data undergoes reidentification assessment.
+- [ ] Raw credentials/tokens follow current security lifecycles.
+- [ ] Token vaults/mappings enforce role-scoped resolvers, rotation, and auditing.
+- [ ] Synthetic-first testing; production dumps stay out of dev/CI.
+- [ ] Schema/target DTO mappings pin source/policy versions.
+- [ ] Referential integrity and identity resolution use tenant-safe keys.
+- [ ] Per-run staging specifies region, IAM, encryption, owner, expiry, and cleanup.
+- [ ] Temporary backups/snapshots/noncurrent versions tracked in copy registry.
+- [ ] Pipeline logging omits raw records, SQL binds, and secrets.
+- [ ] CDC projections constrain payloads—no default full `CustomerEntity`.
+- [ ] DLQs/retries/connector spools have owners, purposes, and lifecycles.
+- [ ] Model/AI/tool workflows receive only approved minimal fields.
+- [ ] Exports to SaaS/vendors enforce approved contracts/recipients/data classes.
+- [ ] Network egress cannot fall back to personal clouds/unapproved endpoints.
+- [ ] Migration identities enforce least privilege and expiry/revocation plans.
 
-### 40.2. Checklist xác minh trước cutover
+### 40.2. Pre-cutover verification checklist
 
-- [ ] Snapshot/watermark/source versions có provenance và consistency.
-- [ ] Positive business journeys pass theo exact audience/tenant.
-- [ ] Target schema không có fields ngoài approved allowlist.
-- [ ] Excluded sensitive records/fields không xuất hiện trong normal target.
-- [ ] Tenant and record-level authorization được kiểm trực tiếp ở API.
-- [ ] Deletion/correction/hold events đã được reapply tới cutoff.
-- [ ] Late CDC upserts không hồi sinh deleted subjects.
-- [ ] Referential/key/accounting invariants pass trong tolerance được duyệt.
-- [ ] Historic archives có restricted access và retention riêng.
-- [ ] Error/logs/traces/metrics không chứa raw data từ migrations.
-- [ ] CSV/PDF/BI/search/API/AI output được test theo actual egress.
-- [ ] Staging versions/DLQ/test copies có owner và disposal due.
-- [ ] Vendor import copies có requested/attested/verified/unknown states.
-- [ ] Rollback rehearsal dùng current rights, không snapshot grants cũ.
-- [ ] No critical raw credential exposure hoặc cross-tenant leakage.
-- [ ] UNKNOWN/backlog/unsupported sources được nêu rõ, có owner.
-- [ ] Evidence current theo exact schema, policy, run, recipient, target build.
-- [ ] Data Owner/Engineering/Security/Privacy sign-off đúng phạm vi.
+- [ ] Snapshots/watermarks/source versions maintain provenance and consistency.
+- [ ] Positive business journeys pass for exact audiences/tenants.
+- [ ] Target schemas exclude fields outside approved allowlists.
+- [ ] Excluded sensitive records/fields are absent from normal targets.
+- [ ] Tenant and record-level authorization tested directly at APIs.
+- [ ] Deletion/correction/hold events reapplied up to cutoff.
+- [ ] Late CDC upserts cannot resurrect deleted subjects.
+- [ ] Referential/key/accounting invariants pass within approved tolerances.
+- [ ] Historical archives enforce restricted access and independent retention.
+- [ ] Errors/logs/traces/metrics contain no raw migration data.
+- [ ] CSV/PDF/BI/search/API/AI outputs tested at actual egress boundaries.
+- [ ] Staging versions/DLQs/test copies have owners and disposal due dates.
+- [ ] Vendor import copies record requested/attested/verified/unknown states.
+- [ ] Rollback rehearsals enforce current rights, not stale snapshot grants.
+- [ ] No critical raw credential exposure or cross-tenant leakage.
+- [ ] `UNKNOWN`/backlog/unsupported sources documented explicitly with owners.
+- [ ] Evidence is current for exact schema, policy, run, recipient, and target build.
+- [ ] Data Owner/Engineering/Security/Privacy sign-offs match exact scope.
 
-### 40.3. Checklist sau cutover/decommission
+### 40.3. Post-cutover/decommission checklist
 
-- [ ] Target serving và downstream outputs được quan sát lại sau traffic switch.
-- [ ] Tạm thời không còn source-to-target copies ngoài approved pipeline.
-- [ ] Staging/temp artifacts được disposition với readback per store.
-- [ ] Secrets, temporary IAM grants và migration runner accounts được revoke.
-- [ ] Source snapshots/backup/DR giữ đúng schedule/hold, không auto-delete sai.
-- [ ] Reindex, restore, replay apply current rights/deletion/label policy.
-- [ ] Legacy tables/export jobs được decommission theo owner approval.
-- [ ] Vendor/consultant copies được return/delete theo contract và evidence.
-- [ ] CI/dev/test artifacts không giữ raw production data ngoài thẩm quyền.
-- [ ] Monitoring có KPIs row-decision, minimization, copy coverage, rights lag.
-- [ ] Incident/documentation lưu metadata tối thiểu, không full raw sample.
-- [ ] Restricted archives/holds có owner, access review và disposition date.
-- [ ] Residual UNKNOWN/PENDING không được xóa khỏi báo cáo để thành 100%.
-- [ ] Business support/finance/identity workflows vẫn hoạt động hợp lệ.
-- [ ] Báo cáo closure ghi rõ verified-in-scope, authorized preservation và omissions.
+- [ ] Target serving and downstream outputs re-observed after traffic switch.
+- [ ] Temporary source-to-target copies eliminated outside approved pipelines.
+- [ ] Staging/temp artifacts disposed with store-specific readbacks.
+- [ ] Secrets, temporary IAM grants, and migration runner accounts revoked.
+- [ ] Source snapshots/backups/DR retain approved schedules/holds without unsafe auto-deletion.
+- [ ] Reindexing, restores, and replays apply current rights/deletion/label policies.
+- [ ] Legacy tables/export jobs decommissioned under owner approval.
+- [ ] Vendor/consultant copies returned/deleted per contract and evidence.
+- [ ] CI/dev/test artifacts retain zero unauthorized raw production data.
+- [ ] Monitoring tracks KPIs for row decisions, minimization, copy coverage, and rights lag.
+- [ ] Incidents/documentation store minimal metadata—no full raw samples.
+- [ ] Restricted archives/holds maintain owners, access reviews, and disposition dates.
+- [ ] Residual `UNKNOWN`/`PENDING` items remain in reports rather than faking 100%.
+- [ ] Business support/finance/identity workflows continue operating validly.
+- [ ] Closure report distinguishes verified-in-scope, authorized preservation, and omissions.
 
-### 40.4. Tổng kết
+### 40.4. Summary
 
-**Data minimization during migration** là một nguyên tắc **thiết kế quyết định chuyển dữ liệu**, không chỉ một bước ETL làm sạch file. Mỗi record/field/copy phải được xét **có cần cho user journey được phép hay không, owner nào chịu trách nhiệm, thuộc category nào, có quyền/hold/retention gì và recipient nào sẽ xử lý**. Cần tách các kết quả **MIGRATE_FOR_SERVING, PRESERVE_RESTRICTED, EXCLUDE_OR_DISPOSE_WITH_AUTHORITY và REVIEW_UNKNOWN**.
+**Data minimization during migration** is a **principle for designing data transfer decisions**, not merely an ETL file-cleanup step. Every record/field/copy must be evaluated for **whether an approved user journey needs it, which owner is accountable, its classification category, active rights/holds/retention, and which recipient will process it**. Separate outcomes into **`MIGRATE_FOR_SERVING`, `PRESERVE_RESTRICTED`, `EXCLUDE_OR_DISPOSE_WITH_AUTHORITY`, and `REVIEW_UNKNOWN`**.
 
-Ở cấp kiến trúc, ưu tiên **field/row projection tại nguồn, schema contract deny unknown, staging timeboxed, least-privileged identities, safe logs, minimal CDC events, idempotent source-version checks và rights-aware rollback**. Không chỉ kiểm bản ghi cần có đã được chuyển đúng; phải có **negative tests** chứng minh thông tin không cần không vào target, transport, logs, AI, export hoặc môi trường thử nghiệm ngoài scope. Với historical backups và external processors, bằng chứng có thể bị giới hạn; không được suy xóa một row đã xử lý mọi copies.
+Architecturally, prioritize **source-side field/row projections, deny-unknown schema contracts, timeboxed staging, least-privileged identities, safe logs, minimal CDC events, idempotent source-version checks, and rights-aware rollbacks**. Beyond confirming needed records moved accurately, enforce **negative tests** proving unneeded data stays out of targets, transport, logs, AI, exports, and non-authorized test environments. For historical backups and external processors, evidence may be bounded—never assume deleting one row cleaned all copies.
 
-Một đợt migration thành công đồng thời đạt **tính đúng nghiệp vụ, mục đích sử dụng hợp lệ, hạn chế dữ liệu nhạy, kiểm soát số bản sao, quyền và retention đang có, cùng khả năng xác minh/cứu hộ**. Đo progress theo **trạng thái đã duyệt, readback và rủi ro**, không chỉ số hàng nạp hoặc số GB giảm.
+A successful migration achieves **business correctness, valid processing purpose, sensitive data minimization, copy proliferation control, active rights and retention continuity, and verifiability/recoverability** simultaneously. Measure progress by **approved states, readbacks, and risk**, not merely rows loaded or gigabytes reduced.
 
-**Ghi nhớ:** **Đừng “copy everything rồi che/xóa sau” nếu có thể loại dữ liệu thừa ngay từ nguồn.** Hãy **phê duyệt đúng mục đích và field/row allowlist, giữ original retention anchor và legal holds, hạn chế staging/CDC/AI/vendor copies, thử cả dữ liệu cần có lẫn dữ liệu tuyệt đối không được chuyển**, rồi chỉ tuyên bố hoàn thành trong **phạm vi đã kiểm bằng business reconciliation và privacy/security evidence thực tế**.
-
-
-
-
+**Remember:** **Do not "copy everything then mask/delete later" if excess data can be omitted right at the source.** **Approve exact purposes and field/row allowlists, preserve original retention anchors and legal holds, constrain staging/CDC/AI/vendor copies, verify both required data and strictly excluded data**, and declare completion only within the **scope verified by actual business reconciliation and privacy/security evidence**.

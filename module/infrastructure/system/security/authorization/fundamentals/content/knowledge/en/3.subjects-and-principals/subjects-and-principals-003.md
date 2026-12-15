@@ -1,168 +1,168 @@
-# Workload identity: danh tính của dịch vụ và tác vụ tự động
+# Workload Identity: Identity of Services and Automated Tasks
 
-Trong một hệ thống hiện đại, không phải mọi yêu cầu truy cập đều do người dùng trực tiếp gửi. Một API có thể gọi API khác, một worker nền có thể xuất hóa đơn, một lịch chạy tự động có thể đồng bộ dữ liệu, hoặc một pipeline CI/CD có thể triển khai ứng dụng. Những thành phần đó cũng cần được **nhận diện, xác thực và cấp quyền**.
+In a modern system, not every access request is sent directly by a user. One API may call another API, a background worker may export invoices, a scheduled job may synchronize data, or a CI/CD pipeline may deploy an application. Those components also need to be **identified, authenticated, and authorized**.
 
-**Workload identity** là danh tính được cấp cho **khối lượng công việc đang chạy** (workload), chẳng hạn service, container, pod, job, function hoặc tác vụ tự động, để workload chứng minh nó là ai khi tương tác với hệ thống khác. Danh tính này có thể được thể hiện thông qua token ngắn hạn, chứng chỉ mTLS hoặc một cơ chế xác thực được nền tảng tin cậy. Sau khi xác thực, hệ thống đích phải quyết định workload **được làm gì trên tài nguyên nào trong ngữ cảnh nào**.
+**Workload identity** is the identity issued to a **running workload**, such as a service, container, pod, job, function, or automated task, so that the workload can prove who it is when interacting with other systems. This identity can be represented through a short-lived token, an mTLS certificate, or an authentication mechanism trusted by the platform. After authentication, the target system must decide **what the workload is allowed to do on which resources in which context**.
 
-Trong chương **Subject và principal**, workload identity là trường hợp quan trọng của **chủ thể không phải con người** (non-human identity). Bài học kết nối workload identity với nền tảng authorization: **subject – action – resource – context**, RBAC, ABAC, quyền cấp đối tượng, phân vùng tenant, thực thi ở server, quản lý chính sách, kiểm toán và kiểm thử.
+In the **Subjects and Principals** chapter, workload identity is an important case of a **non-human identity**. This lesson connects workload identity with authorization fundamentals: **subject – action – resource – context**, RBAC, ABAC, object-level permissions, tenant isolation, server-side enforcement, policy management, auditing, and testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích workload identity và phân biệt nó với workload, runtime instance, service account, credential, subject và principal.
-2. Mô tả luồng máy với máy: workload nhận bằng chứng định danh, bên nhận **xác thực** bằng chứng, ánh xạ thành principal rồi mới **cấp quyền**.
-3. Nhận diện ưu nhược điểm của API key, client secret, token ngắn hạn, federation và chứng chỉ mTLS trong xác thực workload.
-4. Thiết kế quyền cho service/worker theo nguyên tắc tối thiểu, có ranh giới môi trường, tenant, đối tượng và hành động.
-5. Giải thích vì sao một danh tính workload hợp lệ **không tự động mang quyền của người dùng** mà workload đang xử lý tác vụ thay.
-6. Đọc được ví dụ triển khai server, phát hiện lỗi lộ credential, giả mạo danh tính, cấp quyền quá rộng và sử dụng sai token.
-7. Lập ma trận kiểm thử quyền giữa các service, tenant, tài nguyên và trạng thái job.
+1. Explain workload identity and distinguish it from workload, runtime instance, service account, credential, subject, and principal.
+2. Describe the machine-to-machine flow: the workload obtains identity proof, the recipient **authenticates** the proof, maps it to a principal, and then **authorizes** access.
+3. Identify the trade-offs of API keys, client secrets, short-lived tokens, federation, and mTLS certificates in workload authentication.
+4. Design permissions for services/workers following the principle of least privilege, with environment, tenant, object, and action boundaries.
+5. Explain why a valid workload identity **does not automatically inherit the permissions of the user** on whose behalf the workload is processing a task.
+6. Read server-side implementation examples and detect credential exposure, identity spoofing, overly broad permissions, and token misuse.
+7. Build a permission test matrix across services, tenants, resources, and job statuses.
 
-## 2. Workload identity là gì, và vì sao cần?
+## 2. What Is Workload Identity, and Why Is It Needed?
 
-Hãy xét hệ thống hóa đơn phục vụ nhiều tenant:
+Consider a multi-tenant invoicing system:
 
-- **Web API** nhận yêu cầu xuất hóa đơn từ người dùng.
-- **Export worker** nhận một job đã được phê duyệt và tạo file PDF/CSV.
-- **Notification service** gửi thông báo hoàn tất.
-- **Deployment runner** triển khai phiên bản mới lên môi trường production.
+- **Web API** receives invoice export requests from users.
+- **Export worker** picks up an approved job and generates PDF/CSV files.
+- **Notification service** sends completion notifications.
+- **Deployment runner** deploys a new version to the production environment.
 
-Các thành phần trên là workload. Khi export worker kết nối đến kho hóa đơn, hệ thống cần biết **đúng worker nào đang gọi**, **worker đó thuộc môi trường và phạm vi nào**, và **worker được phép xử lý job nào**. Nếu tất cả cùng dùng một mật khẩu dùng chung, hệ thống khó tách quyền, thu hồi riêng và truy vết chính xác khi xảy ra sự cố.
+These components are workloads. When the export worker connects to the invoice store, the system needs to know **exactly which worker is calling**, **which environment and scope that worker belongs to**, and **which jobs the worker is permitted to process**. If all components share a single password, it becomes difficult to separate permissions, revoke access individually, and trace incidents accurately.
 
-Workload identity giải quyết bài toán **danh tính và tín nhiệm giữa các thành phần chạy tự động**. Nó tạo cơ sở để áp dụng các quyết định quyền khác nhau cho từng service, thay vì cho rằng “lưu lượng từ mạng nội bộ thì đáng tin”.
+Workload identity solves the problem of **identity and trust between automated components**. It provides the foundation for applying distinct authorization decisions to each service rather than assuming “traffic from the internal network is trustworthy.”
 
-Một số ví dụ:
+Some examples:
 
-| Workload | Danh tính mong muốn | Quyền cần thiết |
+| Workload | Intended Identity | Required Permissions |
 |---|---|---|
-| order-api trong production | production/order-api | Đọc/sửa đơn theo chính sách nghiệp vụ |
-| invoice-export-worker | production/invoice-export-worker | Đọc hóa đơn của job đã được giao; ghi kết quả xuất |
-| notification-worker | production/notification-worker | Đọc dữ liệu thông báo tối thiểu, gửi thông báo |
-| backup-job | production/backup-job | Đọc dữ liệu sao lưu theo phạm vi và thời gian |
-| ci-deploy-runner | CI/deploy-production | Triển khai phiên bản đã phê duyệt tới môi trường production |
+| order-api in production | production/order-api | Read/modify orders according to business policy |
+| invoice-export-worker | production/invoice-export-worker | Read invoices for assigned jobs; write export outputs |
+| notification-worker | production/notification-worker | Read minimal notification data, send notifications |
+| backup-job | production/backup-job | Read backup data within defined scope and time window |
+| ci-deploy-runner | CI/deploy-production | Deploy approved releases to the production environment |
 
-Hai workload cùng thuộc một hệ thống không nhất thiết có cùng danh tính hoặc quyền. Nên cấp danh tính riêng cho các nhóm workload có trách nhiệm và mức rủi ro khác nhau.
+Two workloads belonging to the same system do not necessarily share the same identity or permissions. Separate identities should be issued to workload groups with different responsibilities and risk levels.
 
-## 3. Phân biệt workload, identity, credential, subject và principal
+## 3. Distinguishing Workload, Identity, Credential, Subject, and Principal
 
-Những thuật ngữ này liên quan nhưng không đồng nghĩa.
+These terms are related but not synonymous.
 
-| Thuật ngữ | Vai trò | Ví dụ |
+| Term | Role | Example |
 |---|---|---|
-| **Workload** | Phần mềm/tác vụ đang hoạt động | Container chạy invoice-export-worker |
-| **Workload instance** | Một bản chạy cụ thể của workload | Pod export-worker-7f4 trong namespace production |
-| **Workload identity** | Danh tính logic được nền tảng gắn cho workload | production/invoice-export-worker |
-| **Service account** | Tài khoản kỹ thuật được quản lý bởi nền tảng hoặc hệ thống | Kubernetes ServiceAccount invoice-exporter hoặc tài khoản dịch vụ trong IAM |
-| **Credential** | Bằng chứng dùng khi xác thực danh tính | Token, chứng chỉ và khóa riêng, API key |
-| **Subject** | Thực thể đang yêu cầu thực hiện hành động | Workload export-worker được nhận diện |
-| **Principal** | Biểu diễn danh tính đã được hệ thống tiếp nhận và tin cậy sau xác thực | Principal có id=svc-exporter-prod, type=workload, permissions được tra cứu |
+| **Workload** | Active software/task | Container running invoice-export-worker |
+| **Workload instance** | A specific running copy of a workload | Pod export-worker-7f4 in the production namespace |
+| **Workload identity** | Logical identity assigned to a workload by the platform | production/invoice-export-worker |
+| **Service account** | Technical account managed by the platform or system | Kubernetes ServiceAccount invoice-exporter or an IAM service account |
+| **Credential** | Proof used when authenticating an identity | Token, certificate and private key, API key |
+| **Subject** | Entity requesting to perform an action | The identified export-worker workload |
+| **Principal** | Identity representation accepted and trusted by the system after authentication | Principal with id=svc-exporter-prod, type=workload, looked-up permissions |
 
-Một workload identity có thể được dùng bởi nhiều **instance** hợp lệ của cùng một ứng dụng khi autoscale. Vì vậy, nó không nhất thiết xác định từng container duy nhất. Muốn truy vết đến bản chạy cụ thể, có thể ghi thêm workload instance ID, pod UID, job run ID hoặc request ID trong log, từ nguồn có thể tin cậy.
+A single workload identity may be used by multiple valid **instances** of the same application during autoscaling. Therefore, it does not necessarily identify each individual container uniquely. To trace down to a specific running instance, you can also log the workload instance ID, pod UID, job run ID, or request ID from a trusted source.
 
-**Service account không đồng nghĩa với credential.** Service account là một thực thể định danh hoặc điểm gắn quyền; token/chứng chỉ là vật được dùng để chứng minh quyền sử dụng danh tính đó. Thay token có thể không đổi identity, còn thu hồi hoặc hạn chế service account có thể tác động tới mọi instance dùng identity đó.
+**A service account is not synonymous with a credential.** A service account is an identity entity or an attachment point for permissions; a token/certificate is the artifact used to prove the right to use that identity. Rotating a token may leave the identity unchanged, whereas revoking or restricting a service account affects every instance using that identity.
 
-**Principal không nên được tạo từ dữ liệu tự khai báo.** Một client gửi header **X-Service-Name: invoice-export-worker** mới chỉ đưa ra một chuỗi ký tự; server phải dùng bằng chứng mật mã hoặc cơ chế xác thực đáng tin cậy trước khi ánh xạ sang principal.
+**A principal should never be constructed from self-asserted data.** A client sending the header **X-Service-Name: invoice-export-worker** is merely providing a string; the server must use cryptographic proof or a trusted authentication mechanism before mapping it to a principal.
 
-### Subject của một request không luôn là người dùng
+### The Subject of a Request Is Not Always a User
 
-Với request do người dùng tự gọi, subject thường là user. Với request máy với máy, subject có thể là service account hoặc workload. Với job chạy thay người dùng, hệ thống có thể cần **hai danh tính**:
+For a request initiated directly by a user, the subject is usually the user. For a machine-to-machine request, the subject may be a service account or workload. For a job running on behalf of a user, the system may need **two identities**:
 
-- **Actor thực thi:** workload nào đang thực hiện lời gọi, ví dụ invoice-export-worker.
-- **Initiator/delegator:** người dùng nào đã yêu cầu hoặc ủy quyền cho job, ví dụ U-17.
+- **Executing actor:** which workload is making the call, e.g., invoice-export-worker.
+- **Initiator/delegator:** which user requested or authorized the job, e.g., U-17.
 
-Danh tính người dùng khởi tạo **không tự chuyển thành** quyền của worker. Server phải xác minh cơ chế ủy quyền, thời hạn và phạm vi của job; sau đó quyết định quyền dựa trên actor, hành động, resource và ngữ cảnh đã được kiểm soát.
+The initiating user's identity **does not automatically turn into** the worker's permissions. The server must verify the delegation mechanism, expiration, and scope of the job; then make the authorization decision based on the actor, action, resource, and controlled context.
 
-## 4. Chu trình định danh và quyết định quyền
+## 4. Identity and Authorization Decision Lifecycle
 
-Một mô hình tổng quát:
+A general model:
 
 ~~~mermaid
 sequenceDiagram
-    participant W as Workload gọi
-    participant I as Nền tảng cấp danh tính
-    participant A as API đích
-    participant P as Policy/Quyền
-    participant R as Resource store
+    participant W as Calling Workload
+    participant I as Identity Issuing Platform
+    participant A as Target API
+    participant P as Policy/Permissions
+    participant R as Resource Store
 
-    W->>I: Chứng minh môi trường và workload được gán
-    I-->>W: Token/chứng chỉ hợp lệ có thời hạn
-    W->>A: Gửi yêu cầu + bằng chứng danh tính
-    A->>A: AuthN: kiểm tra issuer, chữ ký hoặc mTLS, audience, hạn dùng
-    A->>P: Ánh xạ principal, action, resource, context
-    P-->>A: Allow hoặc Deny
+    W->>I: Prove environment and assigned workload
+    I-->>W: Valid time-limited token/certificate
+    W->>A: Send request + identity proof
+    A->>A: AuthN: verify issuer, signature or mTLS, audience, expiration
+    A->>P: Map principal, action, resource, context
+    P-->>A: Allow or Deny
     alt Allow
-        A->>R: Truy cập tài nguyên trong phạm vi cho phép
-        R-->>A: Kết quả
-        A-->>W: Thành công
+        A->>R: Access resource within allowed scope
+        R-->>A: Result
+        A-->>W: Success
     else Deny
-        A-->>W: Từ chối
+        A-->>W: Rejected
     end
 ~~~
 
-Có bốn điểm tách biệt:
+There are four distinct points:
 
-1. **Gắn danh tính cho workload:** Nền tảng xác định workload nào có quyền nhận token/chứng chỉ tương ứng. Đây là ranh giới tin cậy quan trọng: nếu pod/runner bất kỳ có thể nhận credential của worker nhạy cảm thì danh tính không còn ý nghĩa.
-2. **Authentication (AuthN):** API kiểm tra bằng chứng để biết danh tính được xác thực. Ví dụ, chữ ký token phải hợp lệ, nhà phát hành được tin cậy, token được cấp đúng bên nhận, chưa hết hạn; hoặc chứng chỉ mTLS phải được xác minh theo chuỗi tín nhiệm và chính sách nhận dạng phù hợp.
-3. **Principal mapping:** API ánh xạ danh tính ngoại vi đã xác minh sang principal nội bộ. Thông tin quyền có thể được tra từ directory/IAM/policy service. Không coi mọi claim do client gắn thêm là quyền đương nhiên.
-4. **Authorization (AuthZ):** Dựa trên principal đã xác thực, hành động và tài nguyên thực tế, server đánh giá điều kiện quyền. **AuthN thành công vẫn có thể dẫn tới AuthZ từ chối**.
+1. **Assigning identity to the workload:** The platform determines which workload is permitted to receive the corresponding token/certificate. This is a critical trust boundary: if any arbitrary pod or runner can obtain the credential of a sensitive worker, the identity loses its meaning.
+2. **Authentication (AuthN):** The API verifies the proof to establish the authenticated identity. For example, the token signature must be valid, the issuer must be trusted, the token must be issued for the right recipient and not expired; or the mTLS certificate must be verified against the trust chain and appropriate identity policy.
+3. **Principal mapping:** The API maps the verified external identity to an internal principal. Permission information may be looked up from a directory/IAM/policy service. Do not treat arbitrary claims attached by the client as granted permissions.
+4. **Authorization (AuthZ):** Based on the authenticated principal, action, and actual resource, the server evaluates permission conditions. **Successful AuthN can still result in AuthZ denial.**
 
-Nếu chính sách yêu cầu kiểm tra trạng thái hiện tại của resource, hãy đọc trạng thái đó từ nguồn đáng tin cậy. Token tự nó thường không chứng minh worker được truy cập **một hóa đơn cụ thể**.
+If the policy requires checking the current state of the resource, read that state from a trusted source. A token by itself usually does not prove that a worker is allowed to access **a specific invoice**.
 
-## 5. Cơ chế chứng minh workload identity
+## 5. Mechanisms for Proving Workload Identity
 
-Các cơ chế triển khai khác nhau ở thời hạn, độ gắn kết với môi trường và cách vận hành.
+Implementation mechanisms differ in lifetime, binding to the environment, and operational model.
 
-| Cơ chế | Cách hoạt động | Lưu ý về rủi ro và phạm vi |
+| Mechanism | How It Works | Risk and Scope Considerations |
 |---|---|---|
-| **API key** | Workload mang một chuỗi bí mật để server kiểm tra | Dễ triển khai nhưng thường là credential dài hạn; cần quản lý vòng đời, scope và tránh chia sẻ giữa service |
-| **Client ID + client secret** | Client xác thực với authorization server để lấy access token, ví dụ theo OAuth 2.0 client credentials | Bảo vệ secret, giới hạn token theo audience/scope, luân phiên và thu hồi secret |
-| **Token ngắn hạn do nền tảng cấp** | Runtime nhận token chứng thực workload/sa, dùng gọi dịch vụ đích | Kiểm tra issuer, audience, thời hạn, subject; việc phát token phải ràng buộc với đúng workload |
-| **Federation/token exchange** | Workload dùng bằng chứng từ một miền tin cậy để đổi lấy credential ngắn hạn ở hệ thống khác | Chỉ tin issuer và điều kiện subject/audience đã cấu hình; hạn chế quyền của credential được đổi |
-| **mTLS/X.509** | Hai bên dùng chứng chỉ trong bắt tay TLS; bên nhận xác minh chứng chỉ của client | Bảo vệ khóa riêng, kiểm tra danh tính trong chứng chỉ, trust domain và vòng đời chứng chỉ |
-| **SPIFFE/SPIRE** | Chuẩn danh tính workload và cơ chế cấp SVID (ví dụ chứng chỉ X.509 hoặc JWT) cho workload hợp lệ | Bên nhận vẫn phải xác minh SVID và áp dụng policy cấp quyền riêng |
+| **API key** | Workload presents a secret string for the server to verify | Easy to implement but often a long-lived credential; requires lifecycle management, scoping, and avoiding sharing across services |
+| **Client ID + client secret** | Client authenticates with an authorization server to obtain an access token, e.g., via OAuth 2.0 client credentials | Protect the secret, restrict tokens by audience/scope, rotate and revoke secrets |
+| **Platform-issued short-lived token** | Runtime receives a token attesting the workload/SA and uses it to call target services | Verify issuer, audience, expiration, subject; token issuance must be bound to the right workload |
+| **Federation/token exchange** | Workload uses proof from one trust domain to exchange for a short-lived credential in another system | Trust only configured issuers and subject/audience conditions; restrict permissions of the exchanged credential |
+| **mTLS/X.509** | Both parties present certificates during the TLS handshake; the recipient verifies the client certificate | Protect private keys, validate certificate identities, trust domains, and certificate lifecycle |
+| **SPIFFE/SPIRE** | Standard for workload identity and mechanism to issue SVIDs (e.g., X.509 certificates or JWTs) to valid workloads | Recipients must still verify the SVID and enforce separate authorization policies |
 
-**Ưu tiên credential ngắn hạn, có phạm vi rõ và được cấp qua nền tảng đáng tin cậy** khi hạ tầng hỗ trợ. Chúng giảm nhu cầu lưu secret dài hạn trong mã nguồn, container image hoặc cấu hình. Tuy nhiên token ngắn hạn bị đánh cắp vẫn có thể bị lạm dụng trong thời gian hiệu lực; cần giảm khả năng lộ và giới hạn audience, phạm vi truy cập.
+**Prefer short-lived, clearly scoped credentials issued through a trusted platform** when infrastructure supports them. They reduce the need to store long-lived secrets in source code, container images, or configuration. However, a stolen short-lived token can still be abused during its validity window; minimize exposure risk and restrict audience and access scope.
 
-### 5.1. Danh tính workload trong Kubernetes
+### 5.1. Workload Identity in Kubernetes
 
-Kubernetes ServiceAccount là một ví dụ quen thuộc về danh tính gắn cho Pod. Pod có thể sử dụng token ServiceAccount dạng projected volume, thường với thời hạn và audience được yêu cầu, để xác thực với hệ thống hỗ trợ phù hợp.
+A Kubernetes ServiceAccount is a familiar example of an identity attached to a Pod. A Pod can use a projected volume ServiceAccount token, typically with a requested lifetime and audience, to authenticate with supporting systems.
 
-Điều cần nhớ:
+Key points to remember:
 
-- ServiceAccount chỉ có ý nghĩa trong ranh giới tin cậy tương ứng. Một hệ thống bên ngoài không thể chỉ dựa vào chuỗi tên ServiceAccount tự khai báo để nhận diện workload.
-- Bên nhận token phải xác minh **issuer đáng tin**, **chữ ký**, **audience**, **thời hạn** và các thông tin ràng buộc cần thiết; tùy mô hình còn phải xử lý việc token hoặc workload bị thu hồi/xóa.
-- Không cho nhiều service trách nhiệm khác nhau dùng chung ServiceAccount đặc quyền nếu không cần thiết.
-- Quyền của ServiceAccount với **Kubernetes API** (Kubernetes RBAC) **không mặc nhiên là quyền nghiệp vụ** với hóa đơn, tài liệu hoặc dữ liệu các tenant trong ứng dụng.
-- Quyền mount credential và truy cập dữ liệu token trong pod cần được kiểm soát; tránh gửi token vào log hoặc truyền qua các hệ thống không cần đến nó.
+- A ServiceAccount only has meaning within its corresponding trust boundary. An external system cannot rely solely on a self-reported ServiceAccount name string to identify a workload.
+- The token recipient must verify the **trusted issuer**, **signature**, **audience**, **expiration**, and required binding claims; depending on the model, it must also handle revoked tokens or deleted workloads.
+- Do not let multiple services with different responsibilities share a privileged ServiceAccount unnecessarily.
+- A ServiceAccount's permissions against the **Kubernetes API** (Kubernetes RBAC) **do not automatically grant business permissions** over invoices, documents, or tenant data inside the application.
+- Permissions to mount credentials and access token files inside a pod must be controlled; avoid printing tokens in logs or forwarding them to systems that do not need them.
 
-Trong môi trường cloud, workload identity federation có thể ánh xạ danh tính Kubernetes hoặc OIDC từ runner sang một principal IAM bên ngoài. **Điều kiện tin cậy phải ràng buộc rõ issuer, subject và context**; nếu cấu hình rộng kiểu “mọi workload của cluster đều được nhận quyền production”, mục tiêu phân quyền bị phá vỡ.
+In cloud environments, workload identity federation can map a Kubernetes or OIDC identity from a runner to an external IAM principal. **The trust condition must explicitly constrain issuer, subject, and context**; an overly broad configuration like “any workload in the cluster may assume production permissions” defeats the purpose of access control.
 
-### 5.2. Ví dụ khái niệm với SPIFFE ID
+### 5.2. Conceptual Example with SPIFFE ID
 
-Một định danh dạng SPIFFE có thể là:
+A SPIFFE-formatted identifier might look like:
 
 ~~~text
 spiffe://corp.example/ns/production/sa/invoice-export-worker
 ~~~
 
-Đây là **ví dụ định danh logic**, không phải token hay chứng chỉ để xác thực. Bên nhận phải kiểm chứng SVID đi kèm theo trust bundle/trust domain thích hợp, sau đó quyết định quyền đối với SPIFFE ID đã xác minh. Không cấp quyền chỉ vì request tự khai báo chuỗi SPIFFE ID trong header.
+This is a **logical identifier example**, not a token or certificate for authentication. The recipient must validate the accompanying SVID against the appropriate trust bundle/trust domain, and then make authorization decisions for the verified SPIFFE ID. Never grant permissions just because a request self-declares a SPIFFE ID string in a header.
 
-## 6. Từ identity đến principal và quyền
+## 6. From Identity to Principal and Permissions
 
-Xét ví dụ:
+Consider this example:
 
-| Trường | Giá trị mẫu |
+| Field | Sample Value |
 |---|---|
-| Identity đã xác thực | workload production/invoice-export-worker |
-| Principal nội bộ | svc-exporter-prod |
-| Permission được cấp | invoice:read:assigned, export-job:execute |
-| Resource cần truy cập | ExportJob J-104 và Invoice I-509 |
-| Tenant gắn với job | T-ALPHA |
-| Điều kiện | Job được giao cho principal này, trạng thái queued, dữ liệu thuộc cùng tenant |
+| Authenticated identity | workload production/invoice-export-worker |
+| Internal principal | svc-exporter-prod |
+| Granted permissions | invoice:read:assigned, export-job:execute |
+| Target resource | ExportJob J-104 and Invoice I-509 |
+| Tenant bound to job | T-ALPHA |
+| Conditions | Job is assigned to this principal, status is queued, data belongs to the same tenant |
 
-Một yêu cầu từ **svc-exporter-prod** tới job **J-104** chỉ được cho phép khi cả permission lẫn các điều kiện của job đều thỏa. Danh tính worker hợp lệ **không đủ** để tự chọn một invoiceId bất kỳ ở T-BETA rồi xuất dữ liệu.
+A request from **svc-exporter-prod** to job **J-104** is allowed only when both the permission and all job conditions are satisfied. A valid worker identity **is not sufficient** to arbitrarily pick an `invoiceId` in T-BETA and export its data.
 
-Có thể biểu diễn policy:
+The policy can be expressed as:
 
 ~~~text
 ALLOW run_export(subject, job, context)
@@ -176,30 +176,30 @@ ALLOW run_export(subject, job, context)
 ELSE DENY
 ~~~
 
-Ví dụ trên giả định **authorizedTenantId** được server suy ra từ bản ghi job và cấu hình ủy quyền đáng tin cậy. Nếu chính sách cho phép worker đa tenant, cần thiết kế rõ cách ràng buộc mỗi job với đúng tenant, thay vì tin vào tenantId tự truyền trong request.
+The example above assumes **authorizedTenantId** is derived by the server from the job record and trusted authorization configuration. If policy allows a multi-tenant worker, you must explicitly design how each job is bound to the right tenant instead of trusting a `tenantId` passed in the request.
 
-### 6.1. RBAC, ABAC và quyền cấp đối tượng
+### 6.1. RBAC, ABAC, and Object-Level Permissions
 
-**RBAC:** Gán vai trò như **invoice-exporter** cho principal, vai trò cấp các permission cần thiết. Vai trò giúp quản lý quyền theo chức năng, nhưng chỉ nên có phạm vi tương ứng với service và môi trường.
+**RBAC:** Assign a role such as **invoice-exporter** to the principal, where the role grants the required permissions. Roles help manage permissions by function, but should only have scope matching the service and environment.
 
-**ABAC:** Thêm thuộc tính của principal, job, tài nguyên và môi trường. Ví dụ: Chỉ xử lý job đang **queued**, chỉ hoạt động trong **production** và chỉ xuất tài liệu ở mức phân loại phù hợp.
+**ABAC:** Add attributes of the principal, job, resource, and environment. For example: only process jobs in **queued** status, only operate in **production**, and only export documents at an appropriate classification level.
 
-**Quyền cấp đối tượng/quan hệ:** Kiểm tra **job.assignedPrincipalId** bằng principal hiện tại, hoặc đối chiếu bảng phân công task/tenant; worker không được tự thay ID để chạy job của worker khác.
+**Object-level/relationship-based permissions:** Check that **job.assignedPrincipalId** equals the current principal, or verify against a task/tenant assignment table; a worker must not swap IDs to execute another worker's job.
 
-Trong multi-tenant, kiểm tra **tenant boundary** là điều kiện riêng cần có. Các permission như **invoice:read** không nên được hiểu là “đọc hóa đơn của mọi tenant”. Một cơ chế chia sẻ liên tenant nếu có phải được thiết kế, giới hạn và kiểm toán tường minh.
+In multi-tenant systems, checking the **tenant boundary** is a dedicated requirement. Permissions like **invoice:read** must not be interpreted as “read invoices across all tenants.” Any cross-tenant sharing mechanism, if needed, must be explicitly designed, constrained, and audited.
 
-### 6.2. Quyền được phép truy cập khác với quyền ủy nhiệm
+### 6.2. Access Permissions Differ from Delegated Authorization
 
-Có hai câu hỏi độc lập khi worker xử lý tác vụ thay người dùng:
+There are two independent questions when a worker processes a task on behalf of a user:
 
-1. **Worker được phép chạy loại tác vụ này và gọi API nào?** Đây là quyền của workload principal.
-2. **Job cụ thể có được khởi tạo hợp lệ cho người dùng/tenant/tài nguyên đó không?** Đây là quyền tạo job, có thể gắn với user đã xác thực và policy nghiệp vụ.
+1. **Is the worker allowed to run this type of task and call which APIs?** This is the workload principal's permission.
+2. **Was the specific job validly initiated for that user/tenant/resource?** This is the job creation permission, tied to the authenticated user and business policy.
 
-Một job có thể lưu bằng chứng ủy quyền đã được server xác minh tại thời điểm tạo, hoặc hệ thống có thể kiểm tra lại quyền trước khi chạy. Cần lựa chọn rõ hành vi khi quyền người dùng bị thu hồi sau lúc xếp hàng, nhất là đối với thao tác nhạy cảm. Không ghi username vào request của worker rồi tự coi worker là người dùng đó.
+A job may store server-verified delegation proof created at submission time, or the system may re-check permissions before execution. You must clearly define the behavior when a user's permissions are revoked after queuing, especially for sensitive operations. Never put a username into a worker request and treat the worker as that user.
 
-## 7. Ví dụ triển khai phía server: export worker
+## 7. Server-Side Implementation Example: Export Worker
 
-Ví dụ TypeScript dưới đây minh họa **kết hợp AuthN với AuthZ**. Giả định middleware **authenticateWorkload** đã xác minh token/chứng chỉ dựa trên cấu hình tin cậy, ánh xạ identity tới principal đã đăng ký trong hệ thống và gắn **req.workloadPrincipal**. Ở ví dụ, tenant và phân công job được lấy từ cơ sở dữ liệu server.
+The TypeScript example below illustrates **combining AuthN with AuthZ**. Assume the **authenticateWorkload** middleware has verified the token/certificate against trusted configuration, mapped the identity to a registered principal, and attached **req.workloadPrincipal**. In this example, the tenant and job assignment are loaded from the server database.
 
 ~~~ts
 type WorkloadPrincipal = {
@@ -238,7 +238,7 @@ app.post(
   async (req, res) => {
     const principal = req.workloadPrincipal as WorkloadPrincipal;
 
-    // Đọc job theo ID nhưng không tin các trường tenant/owner client gửi.
+    // Look up the job by ID without trusting client-sent tenant/owner fields.
     const job = await exportJobs.findById(req.params.id);
     if (!job) return res.sendStatus(404);
 
@@ -246,16 +246,16 @@ app.post(
       return res.sendStatus(403);
     }
 
-    // Đặt job vào trạng thái running bằng cập nhật có điều kiện nguyên tử.
-    // Repository phải xác minh lại assignedPrincipalId và status=queued.
+    // Transition the job to running using an atomic conditional update.
+    // The repository must re-verify assignedPrincipalId and status=queued.
     const reserved = await exportJobs.reserveIfQueuedAndAssigned(
       job.id,
       principal.id
     );
     if (!reserved) return res.sendStatus(409);
 
-    // Hệ thống xử lý job phải truy vấn invoice theo tenantId của job
-    // và xác minh các invoiceIds đều thuộc tenant và phạm vi hợp lệ.
+    // The downstream job processor must query invoices scoped by job.tenantId
+    // and verify that all invoiceIds belong to the valid tenant and scope.
     await exportQueue.enqueue({
       jobId: job.id,
       tenantId: job.tenantId,
@@ -266,79 +266,79 @@ app.post(
 );
 ~~~
 
-Đây là đoạn **minh họa logic**, chưa phải ứng dụng hoàn chỉnh. Production cần cơ chế giao dịch/outbox hoặc cơ chế khôi phục nếu việc chuyển trạng thái job thành công nhưng enqueue thất bại, giới hạn quyền của worker thực sự đọc invoice, và kiểm soát đầu vào/job timeout/retry. Quan trọng hơn, **hệ thống chạy tác vụ sau khi enqueue cũng phải có danh tính riêng và áp dụng chính sách tương ứng**, không dựa vào việc endpoint trước đó đã kiểm tra quyền.
+This snippet **illustrates the logic** and is not a complete application. Production needs transactional/outbox guarantees or recovery mechanisms if transitioning the job status succeeds while enqueuing fails, strict permission scoping on the worker that actually reads invoices, as well as input validation, job timeouts, and retries. More importantly, **the system executing the task after enqueuing must also have its own identity and enforce appropriate policies**, rather than relying on the preceding endpoint having checked permissions.
 
-**Các bước kiểm tra cần giữ đúng thứ tự:**
+**Verification steps should maintain the proper order:**
 
-1. Xác minh credential được phát cho workload hợp lệ, kiểm tra principal còn được phép hoạt động.
-2. Xác định hành động cụ thể mà API thực thi (**export-job:execute**).
-3. Lấy job từ dữ liệu tin cậy; đối chiếu principal được giao, trạng thái và môi trường.
-4. Chốt điều kiện quan trọng tại thời điểm cập nhật để giảm lỗi **TOCTOU** (time of check/time of use).
-5. Khi đọc hóa đơn, truy vấn giới hạn đúng **job.tenantId** và kiểm tra từng đối tượng theo policy của job.
-6. Ghi audit actor là workload, kèm jobId, tenantId, quyết định và người khởi tạo nếu đã được xác minh.
+1. Verify the credential was issued to a valid workload and confirm the principal is still enabled.
+2. Identify the specific action the API executes (**export-job:execute**).
+3. Load the job from trusted storage; verify the assigned principal, status, and environment.
+4. Enforce critical conditions atomically at update time to mitigate **TOCTOU** (time-of-check to time-of-use) bugs.
+5. When reading invoices, scope queries strictly to **job.tenantId** and validate each object against the job's policy.
+6. Record an audit entry with the workload as actor, along with jobId, tenantId, decision, and verified initiator if applicable.
 
-### 7.1. AuthN cho token: kiểm tra gì?
+### 7.1. AuthN for Tokens: What to Check?
 
-Nếu API chấp nhận access token/JWT, phần xác thực phải do thư viện hoặc thành phần bảo mật được cấu hình đúng đảm trách. Các thông tin cần xác minh tùy giao thức:
+If an API accepts access tokens/JWTs, authentication must be handled by a properly configured security library or component. The checks depend on the protocol:
 
-| Nội dung | Ý nghĩa |
+| Check Item | Meaning |
 |---|---|
-| Chữ ký và khóa tin cậy | Token thực sự do bên phát hành đáng tin cấp, không bị sửa |
-| **iss** (issuer) | Token đến từ đúng nhà phát hành được cấu hình |
-| **aud** (audience) | Token dành cho API hoặc tài nguyên đích này |
-| **exp**, **nbf** (nếu áp dụng) | Token đang trong khoảng hiệu lực |
-| **sub** (subject) | Danh tính đã được issuer xác nhận, dùng cùng issuer để ánh xạ tới workload |
-| Loại token và cơ chế thu hồi | Access token hoặc SVID phải đúng mục đích; áp dụng chính sách thu hồi/trạng thái danh tính |
-| Cấu hình thuật toán | Chỉ chấp nhận thuật toán/chế độ xác minh được cấu hình an toàn; không tin giá trị do token tự chỉ định ngoài chính sách |
+| Signature and trusted keys | The token was genuinely issued by a trusted issuer and has not been tampered with |
+| **iss** (issuer) | The token comes from an expected configured issuer |
+| **aud** (audience) | The token is intended for this target API or resource |
+| **exp**, **nbf** (if applicable) | The token is within its validity window |
+| **sub** (subject) | Identity confirmed by the issuer, used together with issuer to map to a workload |
+| Token type and revocation | Access token or SVID matches the intended use; apply revocation/identity status policies |
+| Algorithm configuration | Accept only securely configured algorithms/verification modes; do not trust algorithm values self-specified by the token outside policy |
 
-Không nên chỉ giải mã Base64 payload rồi đọc **sub**; giải mã không phải xác minh. Không dùng **ID token** thay cho access token ở API nếu hệ thống không thiết kế và xác minh cho mục đích đó. Không chấp nhận token dành cho một dịch vụ khác chỉ vì chữ ký đúng: đó là lý do kiểm tra **audience** quan trọng.
+Never merely Base64-decode the payload and read **sub**; decoding is not verification. Do not use an **ID token** in place of an access token on an API unless the system is explicitly designed and verified for that purpose. Do not accept a token intended for another service just because its signature is valid: that is why verifying **audience** is essential.
 
-Nếu dùng **mTLS**, phải xác minh chứng chỉ client và ánh xạ danh tính từ thuộc tính được PKI của hệ thống kiểm soát, không tin header biểu diễn certificate từ client trực tiếp. Khi đặt sau reverse proxy, thông tin danh tính được chuyển tiếp chỉ đáng tin nếu proxy đã xác thực và đường truyền nội bộ, header forwarding được bảo vệ thích hợp.
+If using **mTLS**, verify the client certificate and map the identity from attributes controlled by the system's PKI, never trusting raw certificate-forwarding headers directly from clients. When deployed behind a reverse proxy, forwarded identity information is only trustworthy if the proxy has authenticated the caller and the internal transport and forwarding headers are properly protected.
 
-## 8. Federation và ranh giới tin cậy
+## 8. Federation and Trust Boundaries
 
-Federation cho phép một workload đã có danh tính trong nền tảng A nhận quyền truy cập có giới hạn tại nền tảng B mà không phải nhúng một secret dài hạn của B vào mã hoặc CI/CD.
+Federation enables a workload that already holds an identity in platform A to obtain scoped access in platform B without embedding a long-lived secret from B in source code or CI/CD.
 
-Ví dụ: runner CI có token danh tính từ một issuer đáng tin. Cloud IAM được cấu hình chỉ cho phép đổi token sang credential triển khai khi tất cả điều kiện đúng: issuer phù hợp, audience phù hợp, subject là đúng repository/workflow/branch hoặc môi trường đã cho phép, và quyền nhận được chỉ đủ deploy đúng mục tiêu.
+For example: a CI runner holds an identity token from a trusted issuer. Cloud IAM is configured to exchange that token for a deployment credential only when all conditions match: matching issuer, matching audience, subject matching the authorized repository/workflow/branch or environment, and the resulting permissions are strictly sufficient to deploy to the intended target.
 
 ~~~mermaid
 flowchart LR
-    W["Runner/Pod"] -->|"Bằng chứng danh tính ngắn hạn"| IDP["Issuer được tin cậy"]
-    W -->|"Token đã cấp"| STS["Dịch vụ federation / token exchange"]
+    W["Runner/Pod"] -->|"Short-lived identity proof"| IDP["Trusted Issuer"]
+    W -->|"Issued token"| STS["Federation / Token Exchange Service"]
     IDP -.->|"Trust configuration"| STS
-    STS -->|"Credential giới hạn quyền"| C["Cloud API"]
-    C -->|"IAM policy + tài nguyên đích"| R["Deploy hoặc tác vụ"]
+    STS -->|"Scoped credential"| C["Cloud API"]
+    C -->|"IAM policy + target resource"| R["Deployment or Task"]
 ~~~
 
-**Điểm cần phân biệt:** Một issuer được tin cậy không có nghĩa **mọi subject của issuer đều được cấp quyền cao**. Chính sách liên kết (trust policy) phải xác định workload, điều kiện môi trường, audience và các ràng buộc khác. Credential được cấp sau federation còn phải bị giới hạn bằng policy của hệ thống đích.
+**Key distinction:** A trusted issuer does not mean **every subject from that issuer receives high privileges**. The trust policy must specify the allowed workload, environment conditions, audience, and other constraints. The credential issued after federation must still be constrained by the target system's authorization policies.
 
-### 8.1. Trust domain và môi trường
+### 8.1. Trust Domain and Environments
 
-Tránh dùng chung một identity đặc quyền cho development, staging và production. Định danh có thể chứa ngữ cảnh môi trường, nhưng **tên có chữ production không tự chứng minh workload thực sự chạy trong production**. Nền tảng cấp danh tính phải bảo đảm ràng buộc đó bằng cấu hình và kiểm tra thích hợp.
+Avoid sharing a single privileged identity across development, staging, and production. An identifier may include an environment label, but **having the word “production” in a name does not prove the workload actually runs in production**. The identity-issuing platform must enforce that binding through proper configuration and attestation.
 
-Đối với nhiều cluster/tenant, cần xác định trust domain rõ ràng để không vô tình coi hai ServiceAccount cùng tên nhưng thuộc nguồn khác nhau là cùng một principal.
+Across multiple clusters or tenants, define clear trust domains so that two ServiceAccounts with the same name from different sources are never accidentally treated as the same principal.
 
-### 8.2. Quyền tạm thời và thu hồi
+### 8.2. Temporary Permissions and Revocation
 
-Credential ngắn hạn giúp giảm thời gian lạm dụng nếu bị lộ nhưng có độ trễ thu hồi tùy cơ chế. Với quyền nhạy cảm, cần cân nhắc:
+Short-lived credentials reduce the window of abuse if compromised, though revocation latency depends on the mechanism. For sensitive permissions, consider:
 
-- Thời gian sống phù hợp với tác vụ, tự động gia hạn/luân phiên nếu cần.
-- Vô hiệu hóa service account hoặc mapping principal đã bị thu hồi.
-- Tra cứu quyền hiện thời hoặc dùng phiên bản policy phù hợp để giảm quyền cũ tồn tại trong cache.
-- Thời gian đồng bộ clock, sai lệch thời gian cho phép và xử lý token sắp hết hạn.
-- Quy trình khóa credential và tìm kiếm tác vụ liên quan khi phát hiện lộ bí mật.
+- Lifetime suited to the task, with automatic renewal/rotation if needed.
+- Disabling revoked service accounts or principal mappings.
+- Looking up current permissions or using policy versioning to reduce stale permissions lingering in caches.
+- Clock synchronization, allowed clock skew, and handling tokens nearing expiration.
+- Procedures for locking credentials and searching related tasks when secret leakage is detected.
 
-## 9. Các lỗi bảo mật thường gặp với workload identity
+## 9. Common Security Pitfalls with Workload Identity
 
-### 9.1. Một credential dùng chung cho mọi service
+### 9.1. Sharing One Credential Across All Services
 
-Nếu order-api, invoice-worker và backup-job dùng cùng API key, bên nhận khó phân biệt hành vi, không thể thu hồi một service mà không ảnh hưởng các service còn lại, và dễ cấp quyền theo **mẫu số chung quá rộng**. Tách principal và credential theo trách nhiệm giúp áp dụng nguyên tắc **least privilege** và audit chính xác hơn.
+If order-api, invoice-worker, and backup-job share the same API key, the recipient cannot easily distinguish behavior, cannot revoke one service without breaking the others, and tends to grant permissions using an **overly broad common denominator**. Separating principals and credentials by responsibility enables **least privilege** and accurate auditing.
 
-### 9.2. Coi “chạy bên trong VPC/cluster” là đã xác thực
+### 9.2. Treating “Running Inside the VPC/Cluster” as Authenticated
 
-Vị trí mạng có thể là một lớp bảo vệ nhưng không xác minh ứng dụng cụ thể. Workload bị xâm nhập hoặc triển khai sai có thể gọi ngang tới dịch vụ khác. API nhạy cảm cần xác thực caller và quyết định quyền riêng, kể cả trên mạng nội bộ.
+Network location can act as a defense-in-depth layer, but it does not verify a specific application. A compromised or misdeployed workload can make lateral calls to other services. Sensitive APIs must authenticate callers and make independent authorization decisions, even on internal networks.
 
-### 9.3. Tin header tự khai báo hoặc JWT chưa xác minh
+### 9.3. Trusting Self-Asserted Headers or Unverified JWTs
 
 ~~~http
 POST /internal/export-jobs/J-104/execute HTTP/1.1
@@ -346,47 +346,47 @@ X-Service-Name: invoice-export-worker
 X-Tenant-Id: T-ALPHA
 ~~~
 
-Hai header trên chỉ là **đầu vào có thể bị giả mạo** nếu client được gửi trực tiếp. Dùng principal từ cơ chế xác thực đáng tin và tenant từ dữ liệu phân công/server. Tương tự, không cấp quyền bằng cách đọc **sub**, **role**, **tenantId** từ JWT mà chưa xác minh issuer, chữ ký và audience.
+These two headers are merely **spoofable inputs** if a client can send them directly. Derive the principal from a trusted authentication mechanism and the tenant from server-side assignment records. Similarly, never grant permissions by reading **sub**, **role**, or **tenantId** from a JWT without verifying its issuer, signature, and audience.
 
-### 9.4. Credential có quyền quá rộng hoặc lưu sai vị trí
+### 9.4. Over-Privileged Credentials or Poor Storage
 
-Đặt API key cloud có quyền admin trong repository, container image, biến môi trường được in ra log hoặc secret dùng chung nhiều service làm tăng phạm vi ảnh hưởng nếu bị lộ. Khi khả thi, dùng identity gắn runtime và credential ngắn hạn; hạn chế quyền đọc secret, tránh xuất hiện token trong lỗi, trace hoặc artifact CI.
+Placing an admin cloud API key in a repository, container image, logged environment variable, or secret shared across many services expands the blast radius if leaked. Whenever possible, use runtime-bound identity and short-lived credentials; restrict secret read permissions, and prevent tokens from appearing in errors, traces, or CI artifacts.
 
-### 9.5. Confused deputy: dịch vụ có quyền mạnh làm hộ yêu cầu sai
+### 9.5. Confused Deputy: A Privileged Service Acting on a Bad Request
 
-Giả sử export-worker có quyền đọc nhiều hóa đơn để phục vụ job hợp lệ. Một service khác có quyền thấp gửi **invoiceId của tenant khác** và yêu cầu export-worker xuất giúp. Nếu export-worker chỉ kiểm tra danh tính của chính nó khi đọc DB mà không kiểm tra **job/ủy quyền và tenant của yêu cầu**, quyền cao của worker có thể bị lợi dụng. Đây là tình huống **confused deputy**.
+Suppose export-worker has permission to read many invoices to serve legitimate jobs. Another low-privilege service sends an **invoiceId from another tenant** and asks export-worker to export it. If export-worker only checks its own identity when reading the DB without checking the **job/delegation and request tenant**, the worker's high privileges can be abused. This is a **confused deputy** scenario.
 
-Cách giảm rủi ro là xác thực caller, chỉ nhận tác vụ đã được ủy quyền từ nguồn đáng tin cậy, kiểm tra job được giao, tenant, danh sách đối tượng và hành động; không chấp nhận mục tiêu tùy ý chỉ vì worker có quyền kỹ thuật để truy cập.
+Mitigation requires authenticating callers, accepting only authorized tasks from trusted sources, and verifying the assigned job, tenant, object list, and action; never accept arbitrary targets just because the worker has technical access to read them.
 
-### 9.6. Gộp danh tính người dùng và danh tính worker
+### 9.6. Conflating User Identity and Worker Identity
 
-Worker không được tự khai rằng “tôi là U-17” bằng request header để dùng quyền của U-17. Nếu có cơ chế **on behalf of**, thông tin ủy nhiệm phải được xác minh, ràng buộc audience, thời hạn và scope; hoặc job phải có bản ghi phê duyệt đáng tin, với chính sách rõ khi quyền của người dùng thay đổi.
+A worker must not self-assert “I am U-17” via a request header to exercise U-17's permissions. If an **on-behalf-of** mechanism exists, delegation evidence must be verified and bound to audience, expiration, and scope; alternatively, the job must carry a trusted approval record with clear policies when user permissions change.
 
-### 9.7. Quên kiểm tra quyền ở các đường truy cập khác
+### 9.7. Forgetting Permission Checks on Alternate Access Paths
 
-Một service được chặn ở REST API nhưng có thể đọc DB trực tiếp bằng credential rộng, gọi GraphQL resolver khác, nhận event không được kiểm tra hay chạy tác vụ nền dưới principal quá mạnh. Cần kiểm soát tại **mọi ranh giới truy cập tài nguyên quan trọng**: API, hàng đợi, kho dữ liệu, storage và công cụ vận hành.
+A service may be blocked at the REST API yet able to read the DB directly with an overly broad credential, invoke a different GraphQL resolver, consume unverified events, or run background tasks under an over-privileged principal. Controls must be enforced at **every critical resource access boundary**: APIs, queues, data stores, object storage, and operational tools.
 
-### 9.8. Token replay hoặc dùng nhầm audience
+### 9.8. Token Replay or Audience Confusion
 
-Bearer token bị đánh cắp có thể bị gửi lại trong thời hạn hiệu lực. Giới hạn TTL, audience và scope; bảo vệ đường truyền, nơi lưu trữ, log và quyền đọc token. Với hệ thống cần bảo đảm cao, cân nhắc credential có ràng buộc người giữ khóa hoặc mTLS tùy kiến trúc. Token dành cho notification-api không được dùng gọi billing-api nếu audience không phù hợp.
+A stolen bearer token can be replayed within its validity period. Restrict TTL, audience, and scope; protect transport, storage, logs, and token read access. For systems requiring higher assurance, consider sender-constrained credentials or mTLS depending on architecture. A token issued for notification-api must never be accepted by billing-api if the audience does not match.
 
-## 10. Kiểm toán workload: ghi rõ ai làm và làm thay ai
+## 10. Auditing Workloads: Recording Who Acted and on Whose Behalf
 
-Với hoạt động máy với máy, log chỉ ghi **“system”** hoặc **“admin”** là quá ít thông tin. Audit nên thể hiện các thành phần được xác minh:
+For machine-to-machine activity, logs that only say **“system”** or **“admin”** provide far too little information. Audits should record verified fields:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
-| actorType | workload | Cho biết tác nhân không phải người dùng |
-| principalId / workloadId | svc-exporter-prod | Danh tính được xác thực |
-| instanceId / runId | job-run-219 | Bản chạy cụ thể nếu có nguồn đáng tin |
-| initiatorUserId | U-17 | Người khởi tạo tác vụ, nếu đã xác minh |
-| action | export-job:execute | Thao tác được yêu cầu |
-| resourceType / resourceId | ExportJob / J-104 | Đối tượng cụ thể |
-| tenantId | T-ALPHA | Ranh giới dữ liệu |
-| decision / reason | DENY / NOT_ASSIGNED | Kết quả và nguyên nhân |
-| policyVersion / requestId | v12 / req-7b2 | Truy vết policy và liên kết các hệ thống |
+| actorType | workload | Indicates a non-human actor |
+| principalId / workloadId | svc-exporter-prod | Authenticated identity |
+| instanceId / runId | job-run-219 | Specific running instance if from a trusted source |
+| initiatorUserId | U-17 | User who initiated the task, if verified |
+| action | export-job:execute | Requested operation |
+| resourceType / resourceId | ExportJob / J-104 | Target object |
+| tenantId | T-ALPHA | Data boundary |
+| decision / reason | DENY / NOT_ASSIGNED | Outcome and reason |
+| policyVersion / requestId | v12 / req-7b2 | Policy traceability and cross-system correlation |
 
-Ví dụ một bản ghi kiểm toán tối giản:
+Example of a minimal audit record:
 
 ~~~json
 {
@@ -404,91 +404,91 @@ Ví dụ một bản ghi kiểm toán tối giản:
 }
 ~~~
 
-Audit không thay thế việc chặn hành động. Cần bảo vệ tính toàn vẹn/quyền đọc của log và **không ghi token, private key, client secret hoặc dữ liệu hóa đơn không cần thiết**. Tùy chính sách riêng tư và vận hành, có thể lưu tham chiếu thay vì lưu nội dung nhạy cảm.
+Auditing does not replace blocking unauthorized actions. Protect log integrity and read access, and **never log tokens, private keys, client secrets, or unnecessary invoice data**. Depending on privacy and operational policies, store references rather than sensitive payloads.
 
-## 11. Bộ ca kiểm thử workload identity
+## 11. Workload Identity Test Suite
 
-Thiết lập mô hình:
+Model setup:
 
-- **W-EXPORT-PROD** là workload xuất hóa đơn production, được gán permission **export-job:execute**, nhận job của mình.
-- **W-NOTIFY-PROD** là workload gửi thông báo, chỉ có permission **notification:send**.
-- **W-EXPORT-STAGING** là worker staging, không được gọi API production.
-- Job **J-104** thuộc **T-ALPHA** và được giao W-EXPORT-PROD; job **J-205** thuộc **T-BETA** và được giao một worker khác.
-- Job có thể ở trạng thái **queued**, **running** hoặc **completed**.
+- **W-EXPORT-PROD** is the production invoice export workload, granted **export-job:execute**, receiving its assigned jobs.
+- **W-NOTIFY-PROD** is the notification workload, granted only **notification:send**.
+- **W-EXPORT-STAGING** is the staging worker, not permitted to call production APIs.
+- Job **J-104** belongs to **T-ALPHA** and is assigned to W-EXPORT-PROD; job **J-205** belongs to **T-BETA** and is assigned to another worker.
+- A job can be in **queued**, **running**, or **completed** status.
 
-| Ca | Đầu vào / tình huống | Kết quả mong đợi |
+| Case | Input / Scenario | Expected Outcome |
 |---|---|---|
-| 1. Không có credential | Gọi API cần xác thực workload mà không có token/chứng chỉ | Từ chối xác thực, thường là 401 với API bearer |
-| 2. Token không hợp lệ | Token sai chữ ký hoặc issuer không được tin cậy | Từ chối xác thực |
-| 3. Sai audience | Token hợp lệ nhưng dành cho API khác | Từ chối xác thực |
-| 4. Token hết hạn | Token quá exp hoặc chưa tới nbf | Từ chối xác thực |
-| 5. Giả header | Gửi X-Service-Name: W-EXPORT-PROD mà không có bằng chứng hợp lệ | Không được nhận diện là W-EXPORT-PROD |
-| 6. Đúng workload, đúng job | W-EXPORT-PROD chạy J-104 đang queued | Allow nếu các điều kiện và dữ liệu liên quan hợp lệ |
-| 7. Khác workload | W-NOTIFY-PROD chạy J-104 | Deny, không tạo tác dụng phụ |
-| 8. Khác assignment | W-EXPORT-PROD chạy job giao worker khác | Deny, có thể dùng 404 để che tồn tại |
-| 9. Chéo tenant | W-EXPORT-PROD cố chạy J-205 của T-BETA | Deny và không xuất dữ liệu T-BETA |
-| 10. Sai môi trường | W-EXPORT-STAGING gọi endpoint production bằng identity staging | Deny theo policy môi trường |
-| 11. Sai trạng thái | W-EXPORT-PROD chạy lại J-104 đã completed | Không thực hiện lần nữa; phản hồi theo đặc tả |
-| 12. Tranh chấp đồng thời | Hai instance cùng reserve J-104 | Chỉ một instance nhận job hợp lệ; không chạy trùng do race |
-| 13. Quyền bị thu hồi | Principal W-EXPORT-PROD bị disable/revoke | Yêu cầu tiếp theo bị chặn theo cơ chế thu hồi được thiết kế |
-| 14. Đổi tenant ở body | Gửi tenantId=T-BETA nhưng job được giao T-ALPHA | Tenant của job không bị client thay đổi |
-| 15. Đổi invoiceId | Worker đưa thêm invoice ngoài danh sách/phạm vi của job | Không xuất invoice trái phép |
-| 16. Giả người khởi tạo | Worker tự đưa initiatorUserId=admin | Không tự có quyền admin/người dùng |
-| 17. Quyền của job đã thay đổi | Ủy quyền của user bị thu hồi trước khi job chạy | Quyết định theo chính sách thu hồi/kiểm tra lại đã công bố |
-| 18. Đa đường truy cập | Worker gọi REST, queue consumer, object storage, DB | Mọi điểm nhạy cảm vẫn áp dụng ranh giới quyền |
-| 19. Rò rỉ credential | Token xuất hiện trong debug log/error | Test/kiểm soát đảm bảo log không lộ secret |
-| 20. Truy vết | Một lệnh export bị từ chối | Audit ghi actor, job, tenant, action, decision, requestId đúng |
+| 1. Missing credential | Call API requiring workload auth without token/cert | Authentication rejected, typically 401 for bearer APIs |
+| 2. Invalid token | Token with invalid signature or untrusted issuer | Authentication rejected |
+| 3. Wrong audience | Valid token intended for another API | Authentication rejected |
+| 4. Expired token | Token past exp or before nbf | Authentication rejected |
+| 5. Spoofed header | Send X-Service-Name: W-EXPORT-PROD without valid proof | Not recognized as W-EXPORT-PROD |
+| 6. Right workload, right job | W-EXPORT-PROD executes queued J-104 | Allow if conditions and related data are valid |
+| 7. Different workload | W-NOTIFY-PROD attempts to run J-104 | Deny, no side effects |
+| 8. Different assignment | W-EXPORT-PROD runs a job assigned to another worker | Deny, may return 404 to hide existence |
+| 9. Cross-tenant | W-EXPORT-PROD attempts to run J-205 from T-BETA | Deny and do not export T-BETA data |
+| 10. Wrong environment | W-EXPORT-STAGING calls production endpoint with staging identity | Deny per environment policy |
+| 11. Invalid state | W-EXPORT-PROD re-runs already completed J-104 | Do not re-execute; respond per specification |
+| 12. Concurrent contention | Two instances try to reserve J-104 simultaneously | Only one instance validly claims the job; no duplicate execution due to race |
+| 13. Revoked permissions | Principal W-EXPORT-PROD is disabled/revoked | Subsequent requests blocked per configured revocation mechanism |
+| 14. Modified tenant in body | Send tenantId=T-BETA while job is assigned to T-ALPHA | Job tenant cannot be altered by client |
+| 15. Modified invoiceId | Worker adds invoices outside the job's list/scope | Unauthorized invoices are not exported |
+| 16. Spoofed initiator | Worker sends initiatorUserId=admin | Does not gain admin/user permissions |
+| 17. Job permissions changed | User authorization revoked before job runs | Decided according to documented revocation/re-check policy |
+| 18. Multiple access paths | Worker calls REST, queue consumer, object storage, DB | Every sensitive boundary still enforces permission boundaries |
+| 19. Credential leakage | Token appears in debug logs/errors | Tests/controls ensure logs do not expose secrets |
+| 20. Traceability | An export command is denied | Audit records actor, job, tenant, action, decision, requestId accurately |
 
-Một test chức năng tốt phải kiểm tra **response, nội dung dữ liệu, trạng thái job, file xuất ra, quyền truy cập storage và audit**. Chỉ thấy HTTP 403 chưa đủ nếu dữ liệu đã bị xuất hoặc job đã thay đổi trước đó.
+A good functional test must inspect **response, data contents, job state, exported files, storage access, and audit logs**. Seeing HTTP 403 alone is insufficient if data was already exported or the job state was mutated beforehand.
 
-Đối với identity federation, thêm ca kiểm thử trust policy với issuer, subject, audience và môi trường sai. Với mTLS, thử chứng chỉ hết hạn, CA không tin cậy và danh tính trong chứng chỉ không khớp policy. Với token ngắn hạn, kiểm tra luân phiên credential khi workload chạy lâu.
+For identity federation, add test cases verifying trust policies against invalid issuer, subject, audience, and environment. For mTLS, test expired certificates, untrusted CAs, and certificate identities not matching policy. For short-lived tokens, test credential rotation during long-running workloads.
 
-## 12. Tình huống áp dụng
+## 12. Applied Scenarios
 
-### Tình huống A: Worker có quyền đọc mọi invoice nhưng phải làm đúng job
+### Scenario A: Worker Has Read Access to All Invoices but Must Only Process Assigned Jobs
 
-Một nhóm phát triển cho export-worker quyền truy cập cơ sở dữ liệu hóa đơn của tất cả tenant vì “worker cần xuất hóa đơn”. API nhận trực tiếp invoiceIds từ client và worker xuất mọi ID tìm được.
+A development team gave export-worker access to the invoice database across all tenants because “the worker needs to export invoices.” The API accepts `invoiceIds` directly from the client and the worker exports any ID found.
 
-**Vấn đề:** AuthN có thể xác định đúng worker, nhưng AuthZ trên **job, invoice và tenant** thiếu hoặc quá rộng. Worker trở thành **confused deputy** cho các yêu cầu trái phép.
+**Problem:** AuthN may correctly identify the worker, but AuthZ on **job, invoice, and tenant** is missing or overly broad. The worker becomes a **confused deputy** for unauthorized requests.
 
-**Thiết kế phù hợp hơn:** Web API kiểm tra quyền người dùng lúc tạo job, gắn job với tenant và danh sách invoice đã cho phép; worker có identity riêng, chỉ nhận job được phân công và kiểm tra mọi invoice thuộc phạm vi. Quyền lưu trữ của worker cũng cần được hạn chế, ưu tiên truy cập qua API có policy hoặc cơ chế cấp quyền theo job thay vì credential DB toàn quyền.
+**Better design:** The Web API validates user permissions at job creation time, binding the job to the tenant and allowed invoice list; the worker has its own identity, processes only assigned jobs, and validates that every invoice is within scope. Storage permissions for the worker should also be restricted, preferring policy-enforced APIs or job-scoped access mechanisms over an all-powerful DB credential.
 
-### Tình huống B: Hai microservice có cùng service account
+### Scenario B: Two Microservices Share the Same Service Account
 
-Order service và notification service chạy cùng một service account với quyền truy cập cả hóa đơn lẫn thông báo.
+Order service and notification service run under the same service account with access to both invoices and notifications.
 
-**Vấn đề:** Nếu notification service bị xâm nhập, kẻ tấn công có thể dùng credential để đọc hóa đơn. Log cũng không phân biệt service nếu đều hiện cùng principal.
+**Problem:** If notification service is compromised, an attacker can use its credential to read invoices. Logs also cannot distinguish the services if both appear under the same principal.
 
-**Thiết kế phù hợp hơn:** Tách identity, quyền, credential và phạm vi của từng workload; hạn chế khả năng cấp token của service account và bảo vệ ranh giới runtime. Chỉ cấp notification service quyền để hoàn thành chức năng thông báo.
+**Better design:** Separate identity, permissions, credentials, and scope for each workload; restrict who can obtain tokens for each service account and protect runtime boundaries. Grant notification service only the permissions needed for notifications.
 
-### Tình huống C: Người dùng hủy job sau khi worker đã lấy token
+### Scenario C: User Cancels Job or Loses Access After Worker Obtains Token
 
-User U-17 khởi tạo export job J-104, sau đó quyền export của U-17 bị thu hồi. Worker vẫn có workload identity hợp lệ.
+User U-17 initiates export job J-104, and afterward U-17's export permission is revoked. The worker still holds a valid workload identity.
 
-**Vấn đề:** Quyền của worker và **quyền nghiệp vụ của job** là hai phạm vi khác nhau; token của worker hợp lệ không trả lời được job còn hợp lệ hay không.
+**Problem:** The worker's permissions and the **job's business authorization** are two separate scopes; a valid worker token does not answer whether the job itself is still authorized.
 
-**Thiết kế phù hợp hơn:** Đặc tả chính sách khi quyền người dùng thay đổi, ví dụ job nhạy cảm phải kiểm tra lại quyền tại thời điểm thực thi hoặc bị hủy khi quyền bị thu hồi. Lưu thông tin ủy quyền nguồn đáng tin, không dùng chuỗi userId tự khai báo.
+**Better design:** Specify the policy for when user permissions change—for example, sensitive jobs must re-verify authorization at execution time or be canceled upon revocation. Store authorization metadata from a trusted source rather than a self-asserted `userId` string.
 
-## 13. Câu hỏi tự luyện
+## 13. Self-Check Questions
 
-1. **Workload identity khác service account như thế nào?**  
-   Workload identity là danh tính mà hệ thống sử dụng để nhận diện workload. Service account là cơ chế/tài khoản kỹ thuật có thể được gán cho workload, tùy nền tảng; credential do nền tảng cấp là bằng chứng xác thực danh tính đó.
+1. **How does workload identity differ from a service account?**  
+   Workload identity is the identity the system uses to recognize a workload. A service account is a technical account/mechanism that can be assigned to a workload depending on the platform; the credential issued by the platform is the proof used to authenticate that identity.
 
-2. **Tại sao xác thực token thành công vẫn chưa đủ để cấp quyền?**  
-   Token giúp xác định principal; quyết định quyền còn cần hành động, resource, tenant, quan hệ sở hữu/phân công và ngữ cảnh.
+2. **Why is successful token authentication still not enough to grant access?**  
+   A token helps establish the principal; an authorization decision still requires the action, resource, tenant, ownership/assignment relationships, and context.
 
-3. **Vì sao nên xác minh audience?**  
-   Để token phát hành cho dịch vụ A không bị tái sử dụng làm bằng chứng xác thực tại dịch vụ B ngoài mục đích cho phép.
+3. **Why should audience be verified?**  
+   So that a token issued for service A cannot be reused as authentication proof at service B outside its intended purpose.
 
-4. **Kubernetes RBAC của ServiceAccount có tự cấp quyền đọc invoice trong ứng dụng không?**  
-   Không. Kubernetes RBAC kiểm soát các thao tác với Kubernetes API theo chính sách của cluster; quyền nghiệp vụ phải được hệ thống ứng dụng định nghĩa và kiểm tra.
+4. **Does a ServiceAccount's Kubernetes RBAC automatically grant permission to read invoices in the application?**  
+   No. Kubernetes RBAC controls operations against the Kubernetes API according to cluster policy; business permissions must be defined and enforced by the application system.
 
-5. **Worker chạy “thay người dùng” nên ghi audit danh tính nào?**  
-   Ghi rõ actor thực thi (workload principal) và người khởi tạo/ủy nhiệm đã được xác minh, cùng action, resource, tenant và quyết định.
+5. **Which identities should a worker running “on behalf of a user” record in audit logs?**  
+   Record both the executing actor (workload principal) and the verified initiator/delegator, along with action, resource, tenant, and decision.
 
-6. **Một token ngắn hạn bị lộ có an toàn tuyệt đối không?**  
-   Không. Trong thời gian còn hiệu lực, kẻ nắm bearer token có thể lạm dụng theo scope và audience của token. Cần bảo vệ nơi lưu, đường truyền, log và hạn chế quyền.
+6. **Is a leaked short-lived token completely safe?**  
+   No. While still valid, anyone holding a bearer token can abuse it according to the token's scope and audience. Storage, transport, logs, and granted permissions must all be protected.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Workload identity trả lời “workload nào đang gọi?”; authorization trả lời “workload đó được thực hiện hành động gì trên resource nào, thuộc tenant nào và trong điều kiện nào?”.** Danh tính cần được cấp và xác minh từ nguồn tin cậy, ánh xạ thành principal riêng, cấp quyền tối thiểu và thực thi policy tại server. Với tác vụ thay người dùng, phải giữ riêng **danh tính worker** và **ủy quyền của job/người khởi tạo**. Token hợp lệ, địa chỉ mạng nội bộ, service account hay tên service **không thay thế** việc kiểm tra quyền cấp đối tượng và tenant.
+**Workload identity answers “which workload is calling?”; authorization answers “what action can that workload perform on which resource, belonging to which tenant, and under what conditions?”.** Identities must be issued and verified from trusted sources, mapped to distinct principals, granted least privilege, and enforced by policies on the server. For tasks performed on behalf of a user, keep the **worker identity** and the **job/initiator authorization** separate. A valid token, internal network address, service account, or service name **never replaces** object-level and tenant-level authorization checks.

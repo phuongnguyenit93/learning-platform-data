@@ -1,96 +1,96 @@
-# Recovery token error handling — Xử lý lỗi token khôi phục
+# Recovery token error handling — Handling recovery token errors
 
-Một liên kết recovery có thể hết hạn, bị dùng trước đó, thuộc sai mục đích hoặc không thể được kiểm tra vì cơ sở dữ liệu đang gặp sự cố. Người dùng cũng có thể mất kết nối sau khi máy chủ đã đổi mật khẩu thành công.
+A recovery link may be expired, already used, intended for the wrong purpose, or unverifiable because the database is experiencing an outage. A user may also lose connectivity after the server has already changed the password successfully.
 
-Những tình huống này đều có vẻ là “lỗi” trên giao diện, nhưng cần cách xử lý khác nhau. Nếu gộp tất cả thành “mã sai”, người dùng thật dễ bị mắc kẹt. Nếu trả mọi chi tiết nội bộ, dịch vụ có thể tiết lộ tài khoản, trạng thái token hoặc cấu trúc hệ thống. Nếu coi mọi timeout là chưa thực hiện, thao tác thử lại có thể gây thay đổi lặp.
+All of these situations look like an "error" in the UI, yet they require different handling. Collapsing all of them into "wrong code" easily strands legitimate users. Returning every internal detail can disclose accounts, token state, or system structure. Treating every timeout as "not executed" can cause retries to apply duplicate changes.
 
-Mục tiêu của xử lý lỗi là giữ đúng quyền của recovery token, bảo toàn trạng thái, giảm rò rỉ thông tin và cho người dùng một bước tiếp theo phù hợp.
+The goal of error handling is to preserve recovery token authority boundaries, protect state integrity, minimize information leakage, and give the user a clear next step.
 
-## 1. Bốn câu hỏi cần trả lời khi có lỗi
+## 1. Four questions to answer when an error occurs
 
-Khi nhận một kết quả bất thường, hệ thống cần xác định:
+When encountering an abnormal outcome, the system needs to determine:
 
-1. **Có đủ cơ sở kiểm tra token không?** Nếu thiếu khóa xác minh hoặc không truy cập được trạng thái thu hồi, chưa thể kết luận token sai.
-2. **Thao tác đã thay đổi trạng thái chưa?** Chưa bắt đầu, đã rollback, đã commit và chưa biết kết quả là những trạng thái khác nhau.
-3. **Người đang nhận phản hồi được biết đến mức nào?** Một người chưa xác thực không nên thấy cùng lượng thông tin như phiên recovery đã được kiểm tra đúng phạm vi.
-4. **Có thể thử lại theo cách nào?** Sửa dữ liệu, chờ giới hạn, dùng lại cùng mã thao tác hay bắt đầu lại qua kênh hợp lệ?
+1. **Is there sufficient basis to verify the token?** If verification keys are missing or revocation state is unreachable, the token cannot yet be declared invalid.
+2. **Has the operation already mutated state?** Not started, rolled back, committed, and unknown outcome are distinct states.
+3. **How much is the recipient of the response authorized to know?** An unauthenticated requester should not see the same level of detail as a properly scoped, verified recovery session.
+4. **How can the user retry safely?** Fix input data, wait out a rate limit, reuse the same operation key, or restart through a valid channel?
 
-Nguyên tắc chung: **không cấp quyền khi chưa xác minh được, và không khẳng định chưa có thay đổi nếu chưa biết kết quả giao dịch**.
+General principle: **never grant authority when verification cannot be completed, and never claim no mutation occurred when the transaction outcome is unknown**.
 
-Các mã lỗi, HTTP status và trạng thái dưới đây là một thiết kế minh họa cho dịch vụ account recovery, không phải bộ mã chuẩn bắt buộc dùng chung.
+The error codes, HTTP statuses, and states below are an illustrative design for an account recovery service, not a mandatory universal standard code set.
 
-## 2. Phân loại nội bộ trước khi thiết kế thông báo
+## 2. Internal classification before designing user messages
 
-| Nhóm lỗi nội bộ | Ví dụ | Ý nghĩa đối với trạng thái |
+| Internal error group | Examples | Meaning for state |
 | --- | --- | --- |
-| Đầu vào không hợp lệ | Token quá dài, sai encoding, thiếu trường bắt buộc | Không thực hiện hành động recovery |
-| Secret không khớp | Không tìm thấy token tương ứng hoặc kiểm tra bí mật thất bại | Không cho dùng quyền |
-| Token không còn dùng được | Hết hạn, đã dùng, đã thu hồi | Không thực hiện hành động mới từ token đó |
-| Sai ngữ cảnh | Sai purpose, audience, tenant hoặc hồ sơ | Không cho chuyển quyền sang ngữ cảnh khác |
-| Thiếu điều kiện nghiệp vụ | Hồ sơ chưa đủ bằng chứng, đang chờ hoặc bị hủy | Token đúng chưa đủ để hoàn tất |
-| Dữ liệu hành động cần sửa | Mật khẩu mới không đạt policy | Có thể sửa khi phiên và quyền vẫn còn hợp lệ |
-| Bị giới hạn | Quá ngân sách thử mã hoặc tần suất yêu cầu | Chờ hoặc đi theo đường hỗ trợ phù hợp |
-| Phụ thuộc không sẵn sàng | Không truy cập được kho token, khóa xác minh hoặc trạng thái thu hồi | Chưa xác định được tính hợp lệ |
-| Lỗi thực thi | Lỗi ghi dữ liệu, vi phạm ràng buộc trạng thái | Cần xác định rollback hay commit |
-| Kết quả chưa rõ | Mất kết nối ở thời điểm commit hoặc mất response | Không được suy đoán hành động đã thất bại |
-| Lỗi tác vụ sau commit | Gửi thông báo thất bại sau khi thay đổi đã lưu | Thao tác chính có thể đã hoàn tất |
+| Invalid input | Oversized token, bad encoding, missing required field | No recovery action performed |
+| Secret mismatch | No matching token found or secret check failed | No permission granted |
+| Token no longer usable | Expired, already used, revoked | No new action allowed from that token |
+| Wrong context | Wrong purpose, audience, tenant, or case | Do not transfer authority across contexts |
+| Missing business conditions | Case lacks sufficient evidence, pending, or canceled | Valid token alone is insufficient to complete |
+| Action input needs correction | New password fails policy | Can be corrected while session and authority remain valid |
+| Rate limited | Exceeded code-guess budget or request frequency | Wait or follow appropriate support path |
+| Dependency unavailable | Cannot reach token store, verification key, or revocation state | Validity not yet determinable |
+| Execution failure | Write error, state constraint violation | Must determine whether rolled back or committed |
+| Unknown outcome | Connection lost at commit time or lost response | Must not assume action failed |
+| Post-commit task failure | Notification delivery failed after changes were saved | Primary operation may already be complete |
 
-Việc phân loại chính xác giúp vận hành và phục hồi. Không có yêu cầu phải trả nguyên mã nội bộ cho client.
+Accurate classification aids operations and recovery. There is no requirement to return raw internal codes to the client.
 
-Ví dụ, `TOKEN_EXPIRED`, `TOKEN_REVOKED` và `TOKEN_NOT_FOUND` có thể cùng ánh xạ tới một nhóm phản hồi công khai. Ngược lại, `TOKEN_STORE_UNAVAILABLE` không nên bị biến thành “hãy nhập lại mã đúng”.
+For instance, `TOKEN_EXPIRED`, `TOKEN_REVOKED`, and `TOKEN_NOT_FOUND` can map to the same public response group. Conversely, `TOKEN_STORE_UNAVAILABLE` must not be turned into "please re-enter the correct code."
 
-## 3. Tách lý do nội bộ khỏi thông báo công khai
+## 3. Separate internal reasons from public messages
 
-Một phản hồi có ba lớp khác nhau:
+A response has three distinct layers:
 
-| Lớp | Phục vụ ai? | Nội dung phù hợp |
+| Layer | Who it serves | Appropriate content |
 | --- | --- | --- |
-| Thông báo người dùng | Người đang thực hiện recovery | Điều có thể làm tiếp theo, không lộ dữ liệu ngoài quyền |
-| Mã ứng dụng công khai | Client và giao diện | Nhóm hành động ổn định như thử lại sau hoặc yêu cầu liên kết mới |
-| Lý do vận hành | Nhân sự và hệ thống được phân quyền | Loại lỗi, công đoạn, tham chiếu và trạng thái đã xác định |
+| User message | Person performing recovery | What can be done next, without leaking out-of-scope data |
+| Public application code | Client and UI | Stable action group such as retry later or request a new link |
+| Operational reason | Authorized staff and systems | Error category, stage, references, and determined state |
 
-OWASP khuyến nghị trả phản hồi chung phù hợp cho người dùng, đồng thời xử lý chi tiết lỗi trong hệ thống thay vì hiển thị exception và thông tin kỹ thuật ra ngoài. [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html)
+OWASP recommends returning appropriate generic responses to users while handling detailed errors internally rather than exposing exceptions and technical details externally. [OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html)
 
-### Phản hồi cho token không sử dụng được
+### Response for an unusable token
 
-Ở endpoint công khai, có thể dùng một thông báo chung cho token không tồn tại, secret sai, hết hạn, đã dùng, bị thu hồi hoặc sai purpose:
+On public endpoints, one generic message can cover non-existent tokens, wrong secrets, expiration, prior use, revocation, or wrong purpose:
 
-> Liên kết hoặc mã khôi phục này không sử dụng được. Bạn có thể quay lại trang khôi phục để yêu cầu hướng dẫn mới.
+> This recovery link or code cannot be used. You can return to the recovery page to request new instructions.
 
-Không kèm email đầy đủ, tên tài khoản, thời điểm phát mã hoặc thông tin “token thuộc tài khoản khác”. Không trả gợi ý phần nào của mã đã đúng.
+Do not include the full email address, account name, token issuance time, or messages like "token belongs to another account." Never return hints about which part of a code matched.
 
-Trong một phiên recovery đã được xác minh và ràng buộc đúng hồ sơ, dịch vụ có thể cung cấp hướng dẫn cụ thể hơn nếu policy cho phép, chẳng hạn hồ sơ đã hết thời gian tiếp tục. Việc có một ID hồ sơ hoặc request ID đơn thuần không tạo ra quyền xem chi tiết đó.
+Within an already-verified recovery session bound to the right case, the service may offer more specific guidance if policy permits, such as that the case has timed out for continuation. Merely holding a case ID or request ID does not grant permission to view those details.
 
-### Phản hồi cho sự cố hạ tầng
+### Response for infrastructure failures
 
-> Hiện chưa thể xác nhận yêu cầu khôi phục. Vui lòng thử lại sau theo hướng dẫn.
+> Your recovery request could not be confirmed right now. Please try again later as instructed.
 
-Thông báo này không kết luận token sai. Nó cũng không hứa thao tác chưa xảy ra nếu lỗi xuất hiện sau khi đã gửi yêu cầu hoàn tất. Trạng thái kết quả chưa rõ cần cách diễn đạt riêng ở phần sau.
+This message does not declare the token wrong. Nor does it promise the operation did not happen if the error occurred after submitting completion. Unknown-outcome states require dedicated wording covered later.
 
-## 4. Không biến phản hồi lỗi thành công cụ dò thông tin
+## 4. Do not turn error responses into an enumeration oracle
 
-Một phản hồi có thể tiết lộ qua nhiều kênh ngoài dòng chữ hiển thị:
+A response can leak information through many channels beyond display text:
 
-- HTTP status khác nhau giữa các tài khoản.
-- Tên trường, kích thước hoặc cấu trúc JSON.
-- Redirect sang URL chứa định danh tài khoản.
-- Thời gian xử lý khác biệt rõ rệt.
-- Chi tiết còn lại như số lần thử, thời gian hết hạn hoặc kênh đã gửi.
-- Exception, cookie, header hoặc thông báo từ gateway.
+- Different HTTP statuses across accounts.
+- JSON field names, sizes, or structure.
+- Redirects to URLs containing account identifiers.
+- Noticeably different processing times.
+- Remaining details such as attempt counts, expiration time, or delivery channel.
+- Exceptions, cookies, headers, or gateway messages.
 
-Ở bước yêu cầu hướng dẫn recovery bằng email hoặc tên tài khoản, phản hồi cần nhất quán giữa tài khoản có và không có. OWASP cũng lưu ý tính nhất quán của thông báo và thời gian phản hồi ở chức năng quên mật khẩu. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+When requesting recovery instructions by email or username, responses must stay consistent whether the account exists or not. OWASP also notes message and timing consistency in forgot-password functionality. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Với bước nộp token, thiết kế minh họa không công khai phân biệt “ID token đúng nhưng secret sai” với “ID không tồn tại”. Thông tin đó có thể giúp người thử xác nhận một phần giá trị.
+At token submission, the illustrative design does not publicly distinguish "valid token ID but wrong secret" from "non-existent ID." That information could help an attacker confirm partial values.
 
-So sánh secret bằng cơ chế phù hợp giúp giảm rò rỉ ở thao tác so sánh, nhưng không làm toàn bộ request có thời gian cố định. Truy cập cache, cơ sở dữ liệu và các nhánh xử lý vẫn khác nhau. Cần giảm khác biệt có ý nghĩa và quản lý tài nguyên; không chỉ thêm một khoảng sleep rồi tuyên bố hết rủi ro timing.
+Comparing secrets with an appropriate mechanism reduces leakage in the comparison step, yet does not make the whole request constant-time. Cache hits, database access, and code branches still differ. Meaningful differences must be minimized and resources managed; do not simply add a sleep and claim timing risks are eliminated.
 
-Cũng không nên thực hiện công việc mật mã tốn kém không giới hạn cho mọi chuỗi rác nhằm “cân bằng thời gian”. Giới hạn đầu vào và ngân sách chống lạm dụng vẫn cần được thực thi.
+Nor should unbounded expensive cryptographic work be run on every garbage string to "equalize timing." Input bounds and anti-abuse budgets still must be enforced.
 
-## 5. Thiết kế hợp đồng lỗi cho API
+## 5. Designing an error contract for APIs
 
-Có thể dùng Problem Details để trả nhóm lỗi có cấu trúc. RFC 9457 định nghĩa định dạng này cho HTTP API; nội dung lỗi vẫn cần được thiết kế để tránh lộ thông tin nhạy cảm hoặc chi tiết debug. [RFC 9457, Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html)
+Problem Details can be used to return structured error groups. RFC 9457 defines this format for HTTP APIs; error contents still need to be designed to avoid exposing sensitive data or debug details. [RFC 9457, Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html)
 
-Ví dụ cho token không được chấp nhận:
+Example for an unaccepted token:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -99,185 +99,185 @@ Cache-Control: no-store
 
 {
   "type": "https://accounts.example.com/problems/recovery-not-accepted",
-  "title": "Không thể sử dụng yêu cầu khôi phục",
+  "title": "Unable to use recovery request",
   "status": 400,
-  "detail": "Liên kết hoặc mã khôi phục không sử dụng được.",
+  "detail": "The recovery link or code cannot be used.",
   "code": "RECOVERY_NOT_ACCEPTED",
   "requestRef": "req_example_opaque"
 }
 ```
 
-Tên miền và mã là ví dụ minh họa. `requestRef` là tham chiếu hỗ trợ, không phải secret hoặc quyền đọc hồ sơ. Không dùng nó làm bằng chứng đủ để lấy trạng thái tài khoản.
+The domain name and codes are illustrative examples. `requestRef` is a support reference, not a secret or authorization to read the case. Do not treat it as sufficient proof to retrieve account status.
 
-Một bảng ánh xạ minh họa:
+An illustrative mapping table:
 
-| Tình huống | HTTP có thể chọn | Cách xử lý client |
+| Situation | Possible HTTP status | Client handling |
 | --- | --- | --- |
-| Token không sử dụng được | `400` | Hướng dẫn quay lại luồng recovery hợp lệ |
-| Request vượt giới hạn kích thước | `413` | Không tự gửi lại cùng payload quá lớn |
-| Dữ liệu hành động không đạt policy trong ngữ cảnh hợp lệ | `422` | Cho sửa trường được phép, không in lại secret |
-| Xung đột thao tác đã được xác định trong ngữ cảnh hợp lệ | `409` | Dùng hướng dẫn cho đúng hồ sơ hoặc thao tác |
-| Quá ngân sách yêu cầu | `429` | Tôn trọng thời gian chờ máy chủ cung cấp |
-| Phụ thuộc tạm thời không sẵn sàng trước khi thực hiện | `503` | Thử lại có giới hạn theo hợp đồng |
-| Lỗi không dự kiến | `500` | Hiển thị thông báo an toàn và tham chiếu hỗ trợ |
+| Token unusable | `400` | Guide back to a valid recovery flow |
+| Request exceeds size limit | `413` | Do not automatically resend the same oversized payload |
+| Action data fails policy in valid context | `422` | Allow fixing permitted fields, do not echo secret |
+| Identified operation conflict in valid context | `409` | Follow guidance for the right case or operation |
+| Request budget exceeded | `429` | Respect the server-provided wait period |
+| Temporary dependency unavailable before execution | `503` | Retry with limits per contract |
+| Unexpected error | `500` | Display safe message and support reference |
 
-HTTP status không nên được chọn tùy tiện ở mỗi nhánh exception. Hợp đồng cần nhất quán và phải xem cả semantics lẫn nguy cơ dò thông tin.
+HTTP statuses should not be picked arbitrarily in each exception branch. The contract needs consistency and must consider both semantics and enumeration risks.
 
-Nếu trả `Retry-After`, giá trị không được vô tình tiết lộ chi tiết trạng thái của một tài khoản chỉ vì người gửi khai email của tài khoản ấy. Client không nên tự lặp liên tục khi máy chủ chưa cho phép.
+If returning `Retry-After`, the value must not inadvertently reveal account state details merely because the caller submitted that account's email. Clients should not loop automatically when the server has not permitted it.
 
-`202 Accepted` chỉ phù hợp với một hợp đồng thực sự tiếp nhận xử lý bất đồng bộ. Không trả “đang xử lý” để che một yêu cầu đã chắc chắn bị từ chối hoặc một thao tác mà dịch vụ chưa có khả năng theo dõi.
+`202 Accepted` is appropriate only for a contract that genuinely accepts asynchronous processing. Do not return "processing" to mask a request that was definitely rejected or an operation the service cannot track.
 
-## 6. Lỗi nào nên để người dùng sửa?
+## 6. Which errors should the user be allowed to fix?
 
-### 6.1. Đầu vào token
+### 6.1. Token input
 
-Người dùng có thể sao chép kèm khoảng trắng hoặc dùng liên kết cũ. UI có thể hỗ trợ thao tác rõ ràng, nhưng máy chủ cần giữ quy tắc biểu diễn đã thiết kế.
+Users may copy trailing whitespace or click an old link. The UI can help with clear guidance, while the server must preserve the designed representation rules.
 
-Không tự cắt bớt, sửa ký tự gần giống hoặc chấp nhận một phần secret nhằm làm mã “dễ đúng hơn”. Việc chuẩn hóa, nếu có, phải được xác định cùng định dạng mã ngay từ đầu.
+Do not silently truncate, swap lookalike characters, or accept partial secrets to make codes "easier to match." Any normalization, if supported, must be defined alongside the code format from the outset.
 
-Thông báo có thể nhắc sao chép đầy đủ hoặc mở hướng dẫn mới, nhưng không tiết lộ token nào trong lịch sử của tài khoản vẫn còn hiệu lực.
+Messages may remind the user to copy the full code or open new instructions, without revealing which historical tokens for the account remain active.
 
-### 6.2. Dữ liệu hành động
+### 6.2. Action data
 
-Sau khi đã kiểm tra được quyền recovery phù hợp, lỗi mật khẩu mới có thể được giải thích đủ cụ thể để sửa, chẳng hạn chưa đáp ứng policy.
+Once appropriate recovery authority is verified, new-password errors can be explained specifically enough to fix, such as failing password policy.
 
-Lỗi này không cần tiêu thụ quyền đặt mật khẩu nếu chưa có thay đổi được commit, theo thiết kế dùng một lần tại thời điểm hoàn tất. Tuy nhiên:
+This error does not need to consume password-set authority if no mutation was committed, under a design that consumes single-use tokens at completion. However:
 
-- Token vẫn có thể hết hạn trong lúc người dùng sửa.
-- Mỗi lần sửa không được tự kéo dài hạn dùng.
-- Các request vẫn chịu giới hạn tần suất.
-- Không trả lại mật khẩu đã nhập trong response, log hoặc thông báo lỗi.
+- The token can still expire while the user edits.
+- Each edit must not automatically extend expiration.
+- Requests remain subject to rate limits.
+- Never return the submitted password in responses, logs, or error messages.
 
-Nếu thiết kế tiêu thụ token gốc để đổi lấy phiên hẹp trước đó, người dùng sửa dữ liệu trong quyền của phiên hẹp ấy. Không khôi phục token gốc về trạng thái chưa dùng chỉ vì gặp lỗi ở một bước sau.
+If the design previously consumed the raw token in exchange for a narrow session, the user fixes data under that narrow session's authority. Do not revert the raw token back to unused merely because a later step encountered an error.
 
-### 6.3. Thiếu bằng chứng recovery
+### 6.3. Missing recovery evidence
 
-Một token đúng cho một challenge không nhất thiết đủ để gỡ MFA hoặc đăng ký passkey mới. Khi thiếu bằng chứng bắt buộc, hệ thống tiếp tục theo policy hoặc chuyển sang phương án hỗ trợ đã được phê duyệt.
+A valid token for one challenge is not necessarily enough to remove MFA or enroll a new passkey. When required evidence is missing, the system continues according to policy or routes to an approved support flow.
 
-Không giải quyết “thiếu bằng chứng” bằng cách bỏ bớt yêu cầu chỉ vì người dùng thử nhiều lần hoặc nói tình huống khẩn cấp.
+Do not resolve "missing evidence" by dropping requirements merely because the user tries repeatedly or claims urgency.
 
-## 7. Giữ trạng thái token đúng khi thao tác thất bại
+## 7. Keeping token state accurate when operations fail
 
-Đối với phương án token được tiêu thụ cùng thay đổi chính:
+For an approach where the token is consumed together with the primary change:
 
-| Kết quả thực thi | Trạng thái cần hiểu |
+| Execution outcome | State to understand |
 | --- | --- |
-| Chưa bắt đầu thay đổi | Chưa sử dụng quyền; vẫn kiểm hạn và điều kiện ở lần tiếp theo |
-| Transaction rollback chắc chắn | Chưa có thay đổi chính được commit |
-| Transaction commit thành công | Thay đổi và tiêu thụ token đã có hiệu lực |
-| Không biết commit hay rollback | Phải xác minh kết quả; không suy đoán |
-| Tác vụ thông báo lỗi sau commit | Không đồng nghĩa thay đổi chính đã thất bại |
+| Mutation not started | Authority not yet used; still check expiration and conditions next time |
+| Transaction definitely rolled back | No primary mutation committed |
+| Transaction committed successfully | Mutation and token consumption are in effect |
+| Unknown commit or rollback | Outcome must be verified; do not guess |
+| Post-commit notification failed | Does not mean the primary mutation failed |
 
-Không đánh dấu token đã dùng ngay khi nhận một request sai secret. Một người ngoài có thể dùng giá trị đoán để phá quyền recovery của người thật.
+Do not mark a token as used immediately upon receiving a request with a wrong secret. An outsider could use guessed values to destroy a legitimate user's recovery authority.
 
-Ngược lại, không để cập nhật mật khẩu thành công rồi đánh dấu dùng token bằng một job rời không có bảo đảm nhất quán. Khoảng trống đó có thể cho request khác dùng lại token.
+Conversely, do not let the password update succeed and then mark the token used in a separate job without consistency guarantees. That gap can let another request reuse the token.
 
-Một transaction hoặc cơ chế cập nhật nguyên tử tương đương cần gắn thay đổi chính với tiêu thụ quyền. Nếu hệ thống có nhiều thành phần, trạng thái trung gian và cách hoàn tất phải được thiết kế rõ; không giả định các bước riêng lẻ luôn cùng thành công.
+A transaction or equivalent atomic update mechanism must bind the primary change with authority consumption. If the system spans multiple components, intermediate states and completion paths must be explicitly designed; do not assume separate steps always succeed together.
 
-### Thời điểm hết hạn và đồng hồ
+### Expiration time and clocks
 
-Hạn dùng được kiểm tra bằng thời gian máy chủ đáng tin tại điểm quyết định đã định. Không dùng thời gian từ trình duyệt để cho phép token quá hạn.
+Expiration is checked using trusted server time at the designated decision point. Never use browser-supplied time to allow an expired token.
 
-Nếu dịch vụ không thể tin cậy thời gian hoặc không đọc được trạng thái cần thiết để quyết định, đó là lỗi khả năng xác minh. Không tự bỏ kiểm tra hạn dùng để giữ luồng chạy.
+If the service cannot trust its clock or cannot read the state needed to decide, that is a verification-capability failure. Never skip expiration checks just to keep the flow running.
 
-### Thu hồi trong lúc người dùng đang mở trang
+### Revocation while the user keeps the page open
 
-Một lần kiểm tra token khi tải form không đủ cho request hoàn tất vài phút sau. Máy chủ cần kiểm lại trạng thái hiện tại, hồ sơ, purpose và điều kiện thu hồi tại điểm thực thi.
+Checking a token once when loading a form is insufficient for a completion request minutes later. The server must re-check current state, case, purpose, and revocation conditions at execution time.
 
-Trang đang mở không giữ quyền vĩnh viễn. Khi token hoặc phiên hẹp không còn hợp lệ, UI cần hướng dẫn tiếp tục qua luồng chính thức.
+An open page does not hold perpetual authority. When the token or narrow session is no longer valid, the UI should guide the user through the official flow.
 
-## 8. Timeout không chứng minh thao tác chưa xảy ra
+## 8. A timeout does not prove the operation did not happen
 
-Xét một tình huống:
+Consider this scenario:
 
 ```mermaid
 sequenceDiagram
-    participant U as Trình duyệt
-    participant A as API recovery
-    participant D as Kho trạng thái
-    U->>A: Hoàn tất, operation key K
-    A->>D: Đổi mật khẩu và tiêu thụ token
-    D-->>A: Commit thành công
-    A--xU: Response bị mất
-    U->>U: Hiển thị kết quả chưa xác định
-    U->>A: Tra cứu hoặc thử lại đúng thao tác K
-    A->>D: Đọc kết quả đã ghi cho K
-    D-->>A: Thao tác đã hoàn tất
-    A-->>U: Trả kết quả giới hạn của thao tác cũ
+    participant U as Browser
+    participant A as Recovery API
+    participant D as State store
+    U->>A: Complete, operation key K
+    A->>D: Change password and consume token
+    D-->>A: Commit succeeded
+    A--xU: Response lost
+    U->>U: Show undetermined outcome
+    U->>A: Poll or retry exact operation K
+    A->>D: Read recorded outcome for K
+    D-->>A: Operation completed
+    A-->>U: Return bounded result of prior operation
 ```
 
-Phản hồi phù hợp ở client có thể là:
+An appropriate client-facing message can be:
 
-> Chưa xác nhận được kết quả. Hãy kiểm tra trạng thái hoặc thử lại theo hướng dẫn của cùng yêu cầu.
+> Outcome could not be confirmed. Check status or retry as instructed for the same request.
 
-Không nên nói chắc “đổi mật khẩu thất bại” chỉ vì trình duyệt không nhận response. Cũng không tự tạo yêu cầu mới với một mật khẩu khác rồi coi đó là retry của thao tác trước.
+Never state with certainty "password change failed" merely because the browser did not receive a response. Nor create a new request with a different password and treat it as a retry of the earlier operation.
 
-### Idempotency cần gắn với đúng thao tác
+### Idempotency must bind to the exact operation
 
-Một operation key do client gửi chưa đủ để cấp quyền. Máy chủ phải ràng buộc bản ghi thao tác với:
+A client-supplied operation key alone is insufficient to grant authority. The server must bind the operation record to:
 
-- Tài khoản và hồ sơ recovery đã kiểm tra.
-- Purpose và token hoặc grant tương ứng.
-- Chủ thể hoặc phiên tiếp tục có quyền.
-- Nội dung hành động cần phân biệt.
-- Thời gian lưu kết quả và phạm vi được đọc lại.
+- Verified account and recovery case.
+- Purpose and corresponding token or grant.
+- Authorized subject or continuation session.
+- Distinguishable action payload.
+- Result retention duration and read-back scope.
 
-Cùng key nhưng nội dung hành động khác phải được coi là xung đột, không ghi đè kết quả cũ.
+The same key with a different action payload must be treated as a conflict, not overwrite the prior outcome.
 
-Nếu cần fingerprint request có chứa mật khẩu mới, không lưu plaintext hoặc một hash nhanh có thể bị dùng để thử mật khẩu ngoại tuyến. Cần cơ chế bảo vệ phù hợp, chẳng hạn fingerprint có khóa được quản lý riêng, với thời hạn lưu tối thiểu. Không đưa fingerprint bí mật vào log.
+If fingerprinting a request containing a new password, never store plaintext or a fast hash that could be used to brute-force passwords offline. Use an appropriate protection mechanism, such as a separately managed keyed fingerprint with minimal retention. Never log secret fingerprints.
 
-Đọc lại một kết quả hoàn tất không phải thực hiện quyền lần thứ hai. Dịch vụ có thể trả xác nhận giới hạn cho đúng thao tác và đúng bằng chứng truy cập trong cửa sổ trạng thái đã định. Việc đó không làm token đã tiêu thụ có quyền thay đổi mới.
+Reading back a completed outcome is not exercising the authority a second time. The service may return bounded confirmation for the exact operation and valid access proof within the defined state window. That does not grant a consumed token new mutation authority.
 
-### Không được tự “hoàn tác” kết quả chưa rõ
+### Never auto-"undo" an unknown outcome
 
-Nếu mất kết nối lúc commit, không viết một transaction mới để đặt token về chưa dùng nhằm “cho người dùng thử lại”. Transaction ban đầu có thể đã hoàn tất.
+If connection drops at commit time, do not run a new transaction setting the token back to unused "so the user can try again." The original transaction may already have completed.
 
-Cần đọc trạng thái có thẩm quyền hoặc để hệ thống phục hồi xác định kết quả. Nếu chưa làm được, giữ trạng thái kết quả chưa rõ và không cấp thêm quyền. Một response `500` hoặc `504` không tự là bằng chứng rằng dữ liệu chưa thay đổi.
+Read authoritative state or let recovery reconciliation determine the outcome. If that cannot be done yet, keep the outcome as undetermined and grant no extra authority. A `500` or `504` response is not by itself proof that data remained unchanged.
 
-## 9. Tách lỗi tác vụ phụ khỏi kết quả chính
+## 9. Separate side-task failures from the primary outcome
 
-Sau khi thay đổi thành công, dịch vụ có thể cần gửi thông báo hoặc đồng bộ trạng thái với thành phần khác.
+After a successful mutation, the service may need to send notifications or synchronize state with other components.
 
-Nếu gửi email thông báo thất bại:
+If sending a notification email fails:
 
-- Không đổi response thành “mật khẩu chưa được đặt” khi thực tế đã commit.
-- Ghi nhận công việc cần gửi lại bằng cơ chế bền vững, ví dụ outbox.
-- Retry tác vụ gửi với khả năng chống trùng phù hợp.
-- Không khôi phục token đã tiêu thụ.
+- Do not turn the response into "password was not set" when it actually committed.
+- Record the pending delivery reliably, such as via an outbox.
+- Retry delivery with appropriate deduplication.
+- Do not restore the consumed token.
 
-Nhưng không phải bước nào cũng là tác vụ phụ. Nếu chính sách đòi hỏi chặn các phiên bị chiếm trước khi cho truy cập tiếp, dịch vụ phải có cách cưỡng chế điều kiện đó. Chỉ ghi một event “hãy thu hồi session” chưa chứng minh mọi nơi đã chặn session.
+However, not every step is a mere side task. If policy requires blocking compromised sessions before allowing further access, the service must have a way to enforce that condition. Merely emitting a "please revoke sessions" event does not prove every component has already blocked those sessions.
 
-Có thể cần trạng thái hoàn tất có điều kiện hoặc chưa cấp session mới đến khi đạt điều kiện bảo mật bắt buộc. Giao diện và API phải phản ánh đúng điều đã biết, thay vì dùng cùng chữ “thành công” cho mọi giai đoạn.
+A conditional completion state or withholding new sessions until required security conditions are met may be needed. Both the UI and API must accurately reflect what is known rather than using the same word "success" for every stage.
 
-Điểm phân biệt là **bước nào có thể retry sau mà không làm sai bảo đảm bảo mật**, không chỉ bước nào chạy ở background.
+The distinction is **which steps can be retried later without breaking security guarantees**, not merely which steps run in the background.
 
-## 10. Giới hạn thử và yêu cầu token mới
+## 10. Attempt limits and requesting new tokens
 
-Cần tách ít nhất ba ngân sách:
+At least three budgets should be separated:
 
-| Ngân sách | Mục tiêu |
+| Budget | Goal |
 | --- | --- |
-| Yêu cầu phát hoặc gửi lại token | Giảm spam và chi phí phân phối |
-| Thử secret | Giảm khả năng đoán mã |
-| Hoàn tất hoặc kiểm tra trạng thái | Bảo vệ tài nguyên và tránh retry dồn dập |
+| Token issuance or resend requests | Reduce spam and delivery cost |
+| Secret attempts | Reduce code guessing |
+| Completion or status checks | Protect resources and prevent retry storms |
 
-Lỗi đọc cơ sở dữ liệu không phải một lần người dùng đoán sai mã. Không nên tăng bộ đếm sai secret chỉ vì một phụ thuộc timeout.
+A database read failure is not a user guessing a code wrong. Do not increment wrong-secret counters merely because a dependency timed out.
 
-Ngược lại, không được cho một lần resend hoặc hồ sơ mới xóa sạch ngân sách thử cũ. Giới hạn cần phối hợp theo các tín hiệu thích hợp, đồng thời tránh cho người ngoài khóa toàn bộ đăng nhập hợp lệ chỉ bằng việc khai tên tài khoản.
+Conversely, do not let a resend or a new case wipe out previous attempt budgets. Limits must coordinate across appropriate signals while avoiding letting outsiders lock out legitimate logins merely by submitting an account name.
 
-Một lỗi token không nên tự động:
+A token error must never automatically:
 
-- Gửi secret sang địa chỉ mới được nhập trong request.
-- Chuyển từ kênh mạnh hơn sang kênh yếu hơn.
-- Tắt MFA vì “hệ thống đang lỗi”.
-- Phát token mới vô hạn.
-- Thu hồi mọi phương thức đăng nhập chỉ vì một request chưa xác thực.
+- Send the secret to a newly entered address in the request.
+- Downgrade from a stronger channel to a weaker channel.
+- Disable MFA because "the system is failing."
+- Issue new tokens without limit.
+- Revoke all sign-in methods merely from an unauthenticated request.
 
-Nếu cho yêu cầu hướng dẫn mới, hệ thống dùng kênh được policy cho phép và quy tắc phát lại đã xác định. Việc mã mới có thu hồi mã cũ hay không phải là chính sách nhất quán, có xét nguy cơ làm gián đoạn người thật; không để mỗi nhánh exception tự chọn.
+If allowing new instruction requests, the system uses policy-approved channels and defined reissuance rules. Whether a new code revokes older codes must be a consistent policy weighing disruption to legitimate users, not decided ad hoc in each exception branch.
 
-## 11. Ghi nhận lỗi mà không tạo thêm nơi lộ token
+## 11. Logging errors without creating new token leaks
 
-Một sự kiện vận hành minh họa:
+An illustrative operational event:
 
 ```json
 {
@@ -292,67 +292,67 @@ Một sự kiện vận hành minh họa:
 }
 ```
 
-Các tham chiếu chỉ được ghi khi đã có căn cứ ánh xạ. Không tự khẳng định một request rác thuộc tài khoản nào.
+References should only be logged when there is a verified basis for mapping them. Never assert that a garbage request belongs to a specific account.
 
-Không ghi:
+Never log:
 
-- Token nguyên văn hoặc một phần đủ hữu ích để khai thác.
-- URL đầy đủ có chứa secret.
-- Mật khẩu mới, OTP hoặc recovery code khác.
-- Authorization header, cookie hoặc recovery grant.
-- Request body đầy đủ bằng bộ ghi debug tự động.
+- Raw tokens or a slice useful for exploitation.
+- Full URLs containing secrets.
+- New passwords, OTPs, or other recovery codes.
+- Authorization headers, cookies, or recovery grants.
+- Full request bodies via automatic debug loggers.
 
-Ngay cả digest hoặc tham chiếu cũng có thể phục vụ liên kết hoạt động, nên cần kiểm soát quyền và thời hạn lưu.
+Even digests or references can serve activity correlation, so access controls and retention limits are needed.
 
-Những chỉ số hữu ích có thể gồm tỷ lệ từ chối theo công đoạn, lỗi phụ thuộc, độ trễ kiểm tra, số kết quả chưa xác định, retry và công việc thông báo chưa gửi. Không cần đưa định danh cá nhân làm nhãn metric có số lượng lớn.
+Useful metrics can include rejection rates by stage, dependency errors, verification latency, undetermined outcomes, retries, and unsent notification jobs. Avoid putting personal identifiers into high-cardinality metric labels.
 
-Khi exception không dự kiến xảy ra, client nhận thông báo an toàn cùng tham chiếu. Chi tiết kỹ thuật chỉ dành cho kênh vận hành được kiểm soát và cũng phải được lọc secret.
+When an unexpected exception occurs, the client receives a safe message with a reference. Technical details belong only in access-controlled operational channels and must still be scrubbed of secrets.
 
-## 12. Giao diện và hỗ trợ cần có bước tiếp theo rõ
+## 12. UI and support need clear next steps
 
-| Điều người dùng thấy | Bước tiếp theo phù hợp |
+| What the user sees | Appropriate next step |
 | --- | --- |
-| Liên kết hoặc mã không sử dụng được | Quay lại trang recovery chính thức để nhận hướng dẫn mới |
-| Dữ liệu hành động cần sửa | Sửa trường được phép trong lúc quyền còn hiệu lực |
-| Đang bị giới hạn | Chờ theo chỉ dẫn, không tự lặp request |
-| Tạm thời chưa xác minh được | Thử lại có giới hạn khi dịch vụ sẵn sàng |
-| Kết quả chưa rõ | Tra cứu đúng thao tác hoặc retry cùng operation key theo hợp đồng |
-| Cần hỗ trợ | Cung cấp request reference, không gửi token hoặc mật khẩu |
+| Link or code unusable | Return to official recovery page for new instructions |
+| Action data needs fixing | Correct permitted fields while authority remains active |
+| Rate limited | Wait as instructed; do not loop requests |
+| Temporarily unable to verify | Retry with limits once service is ready |
+| Outcome unknown | Check exact operation status or retry with same operation key per contract |
+| Needs support | Provide request reference; never send token or password |
 
-Khi hiển thị lỗi, UI không nên làm mất mọi ngữ cảnh an toàn của thao tác đang chờ rồi buộc người dùng tạo nhiều hồ sơ. Tuy nhiên, không giữ mật khẩu mới lâu trong trình duyệt chỉ để hỗ trợ retry.
+When showing errors, the UI should avoid wiping all safe context of an in-progress action and forcing users to spawn many cases. However, do not keep the new password in the browser for long merely to support retries.
 
-Với ngôn ngữ khác nhau, client nên dựa vào mã ứng dụng ổn định để chọn hành động, không phân tích câu văn lỗi. Nội dung dịch cần giữ cùng ý nghĩa về trạng thái và quyền.
+Across locales, clients should rely on stable application codes to choose actions rather than parsing error prose. Translated text must preserve the same meaning regarding state and authority.
 
-Nhân viên hỗ trợ có thể dùng request reference để tra cứu theo quyền của mình. Người cung cấp reference không mặc nhiên có quyền đọc dữ liệu của hồ sơ được tìm thấy.
+Support staff can use a request reference to look up records within their permissions. Someone providing a reference does not automatically gain permission to read the located case's data.
 
-Không yêu cầu người dùng dán cả liên kết recovery vào cuộc trò chuyện hỗ trợ. Một request reference an toàn không nên chứa secret được nhúng bên trong.
+Never ask users to paste an entire recovery link into a support chat. A safe request reference should never contain an embedded secret.
 
-## 13. Ví dụ tổng hợp: đổi mật khẩu rồi mất response
+## 13. Consolidated example: changing password then losing response
 
-Linh mở một liên kết reset mật khẩu hợp lệ. Hệ thống dùng token chỉ cho phép đặt mật khẩu mới, không cho tắt MFA.
+Linh opens a valid password reset link. The system uses a token that only permits setting a new password, not disabling MFA.
 
-1. Linh nhập mật khẩu chưa đạt policy. Dịch vụ trả hướng dẫn sửa trong ngữ cảnh recovery hợp lệ; chưa commit thay đổi và chưa tiêu thụ quyền hoàn tất.
-2. Linh sửa mật khẩu và gửi thao tác K.
-3. Máy chủ kiểm lại token, trạng thái hồ sơ và policy; commit mật khẩu mới cùng việc tiêu thụ token.
-4. Mạng của Linh ngắt trước khi nhận kết quả.
-5. UI hiển thị kết quả chưa xác định, không khẳng định thao tác thất bại.
-6. Khi kết nối lại, luồng được bảo vệ đọc kết quả K hoặc retry đúng K theo hợp đồng.
-7. Máy chủ trả xác nhận của thao tác cũ; không đổi mật khẩu lần nữa và không cấp quyền đăng nhập đầy đủ chỉ từ việc đọc kết quả.
-8. Thông báo chưa gửi, nếu có, được xử lý lại qua cơ chế bền vững.
+1. Linh enters a password that fails policy. The service returns correction guidance within the valid recovery context; no mutation is committed and completion authority is not consumed.
+2. Linh fixes the password and submits operation K.
+3. The server re-checks the token, case state, and policy; it commits the new password alongside token consumption.
+4. Linh's network drops before receiving the response.
+5. The UI displays an undetermined outcome rather than claiming the operation failed.
+6. Upon reconnecting, the protected flow reads outcome K or retries exact K per contract.
+7. The server returns confirmation of the prior operation; it does not change the password a second time and does not grant a full login session merely from reading the outcome.
+8. Any unsent notification is retried through a durable mechanism.
 
-Nếu Linh dùng lại token với operation key mới để chọn một mật khẩu khác, đó là hành động mới từ quyền đã tiêu thụ và phải bị từ chối.
+If Linh reuses the token with a new operation key to choose a different password, that is a new action on an already-consumed authority and must be rejected.
 
-Nếu kho token đã không truy cập được ngay từ trước bước kiểm tra, tình huống khác: dịch vụ chưa thể xác minh và không được đổi mật khẩu. Hai lỗi có thể cùng xuất hiện dưới dạng mất kết nối ở client, nên việc theo dõi trạng thái máy chủ là cần thiết.
+If the token store was unreachable before verification began, the situation differs: the service could not verify and must not change the password. Both errors can look like a connection drop on the client, so server-side state tracking is essential.
 
-## 14. Các nguyên tắc cần giữ
+## 14. Principles to preserve
 
-- Phân loại lỗi nội bộ đủ chi tiết, nhưng chỉ công khai thông tin đúng quyền và đúng nhu cầu.
-- Token sai, hết hạn hoặc sai ngữ cảnh không được biến thành công cụ dò tài khoản.
-- Hạ tầng không sẵn sàng không đồng nghĩa secret sai.
-- Không có bằng chứng xác minh thì không cấp quyền; không rõ kết quả thì không suy đoán đã thất bại.
-- Thay đổi chính và tiêu thụ quyền dùng một lần phải có bảo đảm nhất quán.
-- Retry cần gắn với đúng thao tác, không tự tạo quyền mới hoặc thay nội dung cũ.
-- Lỗi gửi thông báo sau commit khác với lỗi trước khi thay đổi trạng thái.
-- Hướng dẫn hỗ trợ dùng tham chiếu an toàn, không yêu cầu chia sẻ token.
+- Classify internal errors in sufficient detail, but disclose externally only what matches authority and need.
+- Wrong, expired, or wrong-context tokens must not become an account enumeration oracle.
+- Infrastructure unavailability does not mean the secret is wrong.
+- Without verification evidence, grant no authority; without knowing the outcome, do not assume failure.
+- Primary mutation and single-use authority consumption must have consistency guarantees.
+- Retries must bind to the exact operation without creating new authority or altering prior payloads.
+- Post-commit notification failures differ from errors prior to state mutation.
+- Support guidance uses safe references, never asking users to share tokens.
 
-Xử lý lỗi recovery token là một phần của quyết định cấp quyền. Thông báo, trạng thái và cơ chế phục hồi cần cùng mô tả đúng điều hệ thống đã xác minh và đã thực hiện.
+Recovery token error handling is part of the authorization decision. Messages, state, and recovery mechanisms must together accurately reflect what the system verified and executed.

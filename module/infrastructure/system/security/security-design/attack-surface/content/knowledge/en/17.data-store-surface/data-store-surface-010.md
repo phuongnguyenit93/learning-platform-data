@@ -1,39 +1,39 @@
 # Data export
 
-Ứng dụng và nền tảng dữ liệu thường cho phép người dùng xuất báo cáo, danh sách giao dịch, dữ liệu khách hàng, lịch sử hoạt động hoặc bản sao dữ liệu để phân tích. Chức năng này có thể trả về một vài bản ghi qua API hoặc tạo tệp lớn bằng worker bất đồng bộ rồi lưu vào object storage. Dù hình thức khác nhau, mỗi lần export đều tạo ra một đường đưa dữ liệu ra khỏi kho lưu trữ và có thể vượt qua ranh giới ứng dụng, tenant, tổ chức hoặc nhà cung cấp.
+Applications and data platforms frequently let users export reports, transaction lists, customer records, activity histories, or dataset copies for analysis. This capability may return a few records over an API or generate large files via asynchronous workers into object storage. Regardless of mechanism, every export creates an egress path out of the data store and can cross application, tenant, organizational, or provider boundaries.
 
-**Data export (xuất dữ liệu)** là quá trình chọn, trích xuất, chuyển đổi và cung cấp dữ liệu từ một hệ thống hoặc data store tới người dùng, ứng dụng hay đích lưu trữ khác. Bề mặt tấn công gồm endpoint export, truy vấn dữ liệu, bộ lọc và quyền truy cập, hàng đợi job, worker, file tạm, object storage, liên kết tải xuống, định dạng đầu ra, kênh chia sẻ và bản sao sau khi xuất.
+**Data export** is the process of selecting, extracting, transforming, and delivering data from a system or data store to a user, application, or external storage target. The attack surface spans export endpoints, data queries, filters and access permissions, job queues, workers, temporary files, object storage, download links, output formats, sharing channels, and downstream copies.
 
-Một lỗi authorization nhỏ có thể biến chức năng báo cáo thành đường đọc dữ liệu của tenant khác. Một export job có quyền quá rộng có thể trích xuất nhiều dữ liệu hơn người yêu cầu được phép xem. Một file CSV có thể thực thi công thức khi mở trong spreadsheet; một URL tải xuống có thể bị chia sẻ hoặc lưu lại lâu hơn dự kiến. Vì vậy, cần bảo vệ toàn bộ vòng đời export, từ lúc yêu cầu tới khi file hết hạn và bị xóa.
+A minor authorization flaw can turn a reporting feature into a path for reading another tenant's data. An over-privileged export job can extract more data than the requester is authorized to view. A CSV file can execute formulas when opened in spreadsheet software; a download link can be shared or retained longer than intended. Consequently, the entire export lifecycle must be protected—from initial request through file expiration and deletion.
 
-## 1. Vì sao data export tạo ra attack surface?
+## 1. Why does data export create an attack surface?
 
-Export thường gom dữ liệu từ nhiều bảng, service hoặc nguồn khác nhau vào một artifact dễ tải, dễ sao chép và dễ chia sẻ. Điều này tạo ra một số thay đổi về rủi ro:
+Exports consolidate data from multiple tables, services, or sources into portable artifacts that are easy to download, copy, and share. This shifts risk in several ways:
 
-- Dữ liệu phân tán trong hệ thống được tập trung vào một file.
-- Quyền đọc ở nhiều nguồn có thể bị gộp vào một worker.
-- Một file có thể chứa nhiều tenant, nhiều loại dữ liệu hoặc nhiều cấp nhạy cảm.
-- Dữ liệu rời khỏi cơ chế kiểm soát truy cập trực tuyến của ứng dụng.
-- File có thể được lưu trên thiết bị cá nhân, email, ổ đĩa chia sẻ hoặc dịch vụ bên ngoài.
-- Bản export có thể tồn tại sau khi quyền truy cập trong ứng dụng đã bị thu hồi.
-- Tệp có thể được mở bởi phần mềm khác và diễn giải dữ liệu theo cách không dự kiến.
+- Distributed system data becomes concentrated in a single file.
+- Read privileges across multiple sources may aggregate into a single worker.
+- One file may span multiple tenants, data types, or sensitivity levels.
+- Data leaves the application's online access controls.
+- Files can persist on personal devices, email, shared drives, or external services.
+- Exported copies can outlive revoked access inside the application.
+- Files can be opened by external software that interprets content unexpectedly.
 
-Một endpoint chỉ trả về một trang dữ liệu cũng là export nếu người dùng có thể phân trang để thu thập toàn bộ dataset. Không nên chỉ xem các chức năng tải CSV hoặc export all là bề mặt export; API list, report, backup, replication và data sharing cũng có thể tạo đường đưa dữ liệu ra ngoài.
+Even an endpoint returning a single page of records acts as an export if users can paginate to harvest an entire dataset. Do not limit export surface reviews strictly to CSV downloads or "export all" buttons; list APIs, reports, backups, replication, and data sharing can also create egress paths.
 
-### 1.1. Mục tiêu bảo mật
+### 1.1. Security Objectives
 
-Thiết kế export cần bảo vệ:
+Export designs must protect:
 
-- **Confidentiality:** chỉ người và hệ thống được phép mới nhận dữ liệu.
-- **Integrity:** file được tạo từ dữ liệu đúng, không bị thay đổi trái phép và có thể xác minh nguồn gốc.
-- **Availability:** export không làm cạn database, queue, worker, CPU, memory hoặc storage.
-- **Privacy:** chỉ xuất dữ liệu cần thiết, đúng mục đích và thời hạn.
-- **Tenant isolation:** dữ liệu của tenant này không xuất hiện trong file của tenant khác.
-- **Accountability:** có thể xác định ai yêu cầu, ai phê duyệt, worker nào xử lý và ai tải file.
+- **Confidentiality:** only authorized people and systems receive data.
+- **Integrity:** files reflect accurate source data, remain tamper-free, and have verifiable provenance.
+- **Availability:** exports cannot exhaust databases, queues, workers, CPU, memory, or storage.
+- **Privacy:** export only necessary data for a valid purpose and limited lifetime.
+- **Tenant isolation:** one tenant's data never appears in another tenant's export.
+- **Accountability:** trace who requested, who approved, which worker processed, and who downloaded the file.
 
-## 2. Vòng đời của một export
+## 2. Lifecycle of an export
 
-Một luồng export phổ biến:
+A typical export flow:
 
 ~~~mermaid
 flowchart LR
@@ -52,727 +52,727 @@ flowchart LR
   validate --> deny
 ~~~
 
-Mỗi giai đoạn cần có trạng thái, owner, quyền và giới hạn tài nguyên rõ ràng. Không nên cho phép một request đã xác thực tạo file từ bất kỳ query hoặc data source nào mà client chỉ định.
+Each stage requires explicit states, owners, permissions, and resource limits. Never let an authenticated request generate a file from arbitrary queries or data sources specified by the client.
 
-### 2.1. Các trạng thái export job
+### 2.1. Export Job States
 
-Một job có thể dùng các trạng thái:
+A job may track states such as:
 
-- Requested: đã nhận yêu cầu.
-- Authorized: đã xác minh actor, tenant, mục đích và phạm vi.
-- Queued: đang chờ worker.
-- Processing: đang đọc và chuyển đổi dữ liệu.
-- Validating: đang kiểm tra schema, số lượng bản ghi và chính sách đầu ra.
-- Ready: file đã được phát hành để tải.
-- Failed: xử lý lỗi kỹ thuật.
-- Rejected: yêu cầu không đáp ứng chính sách.
-- Expired: hết thời hạn tải.
-- Deleted: artifact và bản sao thuộc phạm vi đã được xóa theo policy.
+- Requested: request received.
+- Authorized: actor, tenant, purpose, and scope verified.
+- Queued: waiting for a worker.
+- Processing: reading and transforming data.
+- Validating: verifying schema, record counts, and output policy.
+- Ready: file published for download.
+- Failed: technical processing error.
+- Rejected: request denied by policy.
+- Expired: download window elapsed.
+- Deleted: artifacts and scoped copies removed per policy.
 
-Trạng thái phải do server quản lý. Client không được tự đặt job thành Ready hoặc đổi owner, tenant, object key và download location.
+State transitions must be server-managed. Clients must never force jobs to `Ready` or alter owners, tenants, object keys, and download locations.
 
-### 2.2. Đồng bộ và bất đồng bộ
+### 2.2. Synchronous vs. Asynchronous
 
-Export nhỏ có thể trả dữ liệu ngay trong response. Export lớn nên chạy bất đồng bộ để tránh giữ request lâu, làm quá tải web process hoặc tạo timeout khó kiểm soát.
+Small exports can return data directly in the response. Large exports should run asynchronously to avoid tying up HTTP requests, overloading web workers, or causing unpredictable timeouts.
 
-Với export bất đồng bộ, cần bảo đảm authorization ở cả hai thời điểm:
+For asynchronous exports, enforce authorization at both points:
 
-1. Khi tạo job: xác minh người yêu cầu được phép xuất tập dữ liệu đã chọn.
-2. Khi tải file: xác minh người tải vẫn được phép nhận artifact, job thuộc đúng tenant và file chưa hết hạn.
+1. Job creation: verify the requester is allowed to export the chosen dataset.
+2. File download: verify the downloader remains authorized to receive the artifact, the job belongs to the right tenant, and the file has not expired.
 
-Nếu quyền của người dùng bị thu hồi trong lúc job đang chạy, hệ thống cần có policy rõ: hủy job, tiếp tục nhưng chặn download, hoặc yêu cầu phê duyệt lại. Không nên mặc định quyền tại thời điểm tạo job luôn còn hiệu lực mãi mãi.
+If a user's privileges are revoked while a job is running, apply an explicit policy: cancel the job, finish yet block download, or require re-approval. Never assume permissions valid at job creation remain valid indefinitely.
 
-## 3. Điểm vào và loại hình export
+## 3. Entry points and export types
 
-| Điểm vào | Ví dụ | Rủi ro cần xem xét |
+| Entry Point | Examples | Risks to Evaluate |
 |---|---|---|
-| Web UI | Nút tải CSV/XLSX | IDOR, lọc thiếu, chia sẻ file |
-| REST/GraphQL API | Endpoint report hoặc bulk export | Authorization, pagination và query abuse |
-| Admin console | Xuất dữ liệu toàn tổ chức | Quyền đặc quyền và phê duyệt |
-| Scheduled report | Báo cáo gửi theo lịch | Người nhận cũ, quyền đã thay đổi |
-| Data warehouse | Extract từ bảng hoặc view | Quyền rộng và dữ liệu nhiều nguồn |
-| Partner integration | Export sang hệ thống đối tác | Trust, hợp đồng và đích nhận |
-| Backup/restore | Dump database hoặc snapshot | Toàn bộ dữ liệu và metadata nhạy cảm |
-| Support tool | Tải dữ liệu để xử lý ticket | Quyền hỗ trợ và truy cập chéo tenant |
-| CLI/automation | Script tải dữ liệu qua API | Credential và lưu trữ cục bộ |
+| Web UI | CSV/XLSX download buttons | IDOR, missing filters, file sharing |
+| REST/GraphQL APIs | Report or bulk export endpoints | Authorization, pagination, and query abuse |
+| Admin consoles | Organization-wide data exports | Elevated privileges and approvals |
+| Scheduled reports | Reports sent on a schedule | Stale recipients, changed permissions |
+| Data warehouses | Extracts from tables or views | Broad privileges and multi-source data |
+| Partner integrations | Exports to partner systems | Trust, contracts, and target destinations |
+| Backup/restore | Database dumps or snapshots | Complete datasets and sensitive metadata |
+| Support tools | Data downloads for ticket handling | Support privileges and cross-tenant access |
+| CLI/automation | Scripts downloading via APIs | Credentials and local storage |
 
-### 3.1. Export theo bản ghi
+### 3.1. Record-Level Exports
 
-Một endpoint xuất một bản ghi hoặc một trang vẫn cần kiểm tra quyền ở cấp đối tượng. Không được dựa vào việc client biết ID hoặc UUID của record để suy ra quyền truy cập.
+An endpoint exporting a single record or page still requires object-level authorization. Never infer access rights merely because a client knows a record's ID or UUID.
 
-### 3.2. Bulk export
+### 3.2. Bulk Exports
 
-Bulk export có thể truy cập hàng nghìn hoặc hàng triệu bản ghi. Cần giới hạn số lượng, thời gian, tần suất, phạm vi tenant và loại dữ liệu. Quyền export hàng loạt nên được cấp riêng nếu rủi ro cao hơn quyền xem từng bản ghi.
+Bulk exports can touch thousands or millions of records. Cap record counts, durations, frequencies, tenant scopes, and data types. Separate bulk export permissions when risk exceeds single-record viewing.
 
-### 3.3. Scheduled export
+### 3.3. Scheduled Exports
 
-Báo cáo định kỳ có thể tiếp tục gửi dữ liệu sau khi nhân viên đổi nhóm, nghỉ việc hoặc đối tác chấm dứt hợp đồng. Cần review recipient, destination, owner, purpose và quyền truy cập theo chu kỳ; thay đổi membership phải cập nhật lịch gửi.
+Recurring reports can keep sending data after employees change teams, leave, or partner contracts terminate. Periodically review recipients, destinations, owners, purposes, and access rights; membership changes must update schedules.
 
-## 4. Authentication và authorization
+## 4. Authentication and authorization
 
-Export cần xác minh cả người yêu cầu, đối tượng dữ liệu và đích nhận. Một user có quyền truy cập trang báo cáo không mặc nhiên có quyền xuất toàn bộ dữ liệu hoặc tải file đã được tạo bởi người khác.
+Exports must verify the requester, target data, and destination. A user authorized to view a report page is not automatically authorized to export the full dataset or download files created by others.
 
-### 4.1. Kiểm tra actor và tenant
+### 4.1. Verifying Actor and Tenant
 
-Với mỗi yêu cầu, xác định:
+For every request, confirm:
 
-- Actor là user, service principal hay workload identity nào?
-- Actor thuộc tenant hoặc organization nào?
-- Actor có quyền export loại dữ liệu này không?
-- Actor có quyền trên các record cụ thể không?
-- Có điều kiện MFA, approval hoặc ticket không?
-- Export có được phép gửi tới destination được yêu cầu không?
+- Which user, service principal, or workload identity is the actor?
+- Which tenant or organization does the actor belong to?
+- Does the actor hold export permission for this data category?
+- Does the actor hold rights to the specific records?
+- Are MFA, approval, or ticket requirements met?
+- Is exporting to the requested destination allowed?
 
-Tenant context phải được lấy từ danh tính đã xác thực và membership đã kiểm tra, không tin tenant ID do client tự gửi. Nếu request có tenant ID, server phải xác minh actor được phép hoạt động trong tenant đó.
+Derive tenant context from verified identity and checked membership; never trust client-supplied tenant IDs. If a request carries a tenant ID, verify server-side that the actor is authorized inside that tenant.
 
-### 4.2. Row-level authorization
+### 4.2. Row-Level Authorization
 
-Một truy vấn export cần áp dụng cùng điều kiện row-level access như chức năng xem dữ liệu trực tuyến. Nếu người dùng chỉ được xem hồ sơ của team hoặc customer được gán, file export cũng phải giữ đúng giới hạn đó.
+Export queries must apply the same row-level conditions as online views. If a user may view only records assigned to their team or customer, exported files must enforce the exact same boundary.
 
-Không nên:
+Avoid:
 
-- Chạy query bằng database account có quyền toàn bộ tenant rồi chỉ lọc một phần ở frontend.
-- Dùng filter do client gửi làm cơ chế authorization duy nhất.
-- Bỏ qua điều kiện owner, membership hoặc record status khi chuyển sang export path.
-- Cho phép thay đổi tenant hoặc scope qua query parameter mà không xác minh.
+- Querying with a cross-tenant database account and filtering partially in the frontend.
+- Treating client-supplied filters as the sole authorization check.
+- Dropping owner, membership, or record-status checks in export code paths.
+- Letting query parameters alter tenant or scope without verification.
 
-### 4.3. Column-level authorization
+### 4.3. Column-Level Authorization
 
-Người dùng có thể được xem tên và trạng thái nhưng không được xuất số định danh, thông tin tài chính hoặc dữ liệu cá nhân. Cần xác định field nào được phép export theo role, mục đích và phân loại dữ liệu.
+Users may view names and statuses while being barred from exporting national IDs, financial details, or personal data. Define exportable fields by role, purpose, and data classification.
 
-Dùng allowlist field ở server. Tránh lấy toàn bộ object rồi loại một số field nhạy cảm bằng logic frontend, vì dữ liệu vẫn có thể nằm trong response hoặc artifact.
+Enforce a server-side field allowlist. Avoid querying entire objects and stripping sensitive fields in the frontend, as excluded data may still reach responses or artifacts.
 
-### 4.4. Authorization tại thời điểm tải
+### 4.4. Authorization at Download Time
 
-Download endpoint cần xác minh:
+Download endpoints must verify:
 
-- Job ID thuộc actor hoặc tenant nào.
-- Người tải có quyền nhận file không.
-- File có trạng thái Ready không.
-- File còn hạn và chưa bị thu hồi không.
-- Artifact key có được lấy từ server-side job record không.
+- Which actor or tenant owns the job ID.
+- Whether the downloader is permitted to receive the file.
+- Whether the file is in `Ready` state.
+- Whether the file is unexpired and unrevoked.
+- That the artifact key comes strictly from the server-side job record.
 
-Không để client tự truyền storage path hoặc object key tùy ý. Kiểm tra quyền trước khi phát hành signed URL hoặc stream dữ liệu.
+Never accept arbitrary storage paths or object keys from clients. Verify permissions before issuing signed URLs or streaming bytes.
 
-### 4.5. IDOR và enumeration
+### 4.5. IDOR and Enumeration
 
-Nếu download endpoint dùng ID tuần tự hoặc ID dễ đoán, attacker có thể thử ID của job khác. UUID khó đoán có thể giảm enumeration nhưng không thay thế authorization.
+If download endpoints use sequential or predictable IDs, attackers can probe other jobs. Unguessable UUIDs reduce enumeration yet never replace authorization.
 
-Dùng ID không thể đoán là một lớp bổ sung. Server vẫn phải kiểm tra quyền sở hữu, tenant, trạng thái và thời hạn ở mỗi lần truy cập.
+Treat unpredictable IDs as defense-in-depth. The server must still validate ownership, tenant, status, and expiration on every access.
 
-## 5. Data minimization và phân loại dữ liệu
+## 5. Data minimization and data classification
 
-Export thường có xu hướng lấy mọi trường để phòng khi cần. Cách này làm tăng lượng dữ liệu rời hệ thống và tăng tác động nếu file bị lộ.
+Exports often grab every column "just in case." This increases the volume leaving the system and raises impact if files leak.
 
-### 5.1. Chỉ xuất dữ liệu cần thiết
+### 5.1. Export Only Needed Data
 
-Trước khi tạo export, xác định:
+Before enabling an export, define:
 
-- Mục đích cụ thể.
-- Người hoặc hệ thống nhận.
-- Loại dữ liệu cần thiết.
-- Khoảng thời gian và phạm vi record.
-- Field bắt buộc và field có thể loại bỏ.
-- Định dạng và mức chi tiết cần thiết.
-- Thời hạn sử dụng và thời hạn lưu.
+- Specific business purpose.
+- Authorized recipients or systems.
+- Required data types.
+- Time range and record scope.
+- Mandatory fields versus removable fields.
+- Required format and granularity.
+- Usage duration and retention limit.
 
-Không xuất password hash, access token, session secret, API key, private key hoặc dữ liệu nội bộ không liên quan. Không xuất toàn bộ bảng chỉ vì query đã có quyền đọc.
+Never export password hashes, access tokens, session secrets, API keys, private keys, or unrelated internal fields. Never dump entire tables merely because the query account holds read rights.
 
-### 5.2. Phân loại dữ liệu
+### 5.2. Data Classification
 
-Phân loại theo policy của tổ chức, ví dụ:
+Classify per organizational policy, such as:
 
-- Public: được phép công bố.
-- Internal: chỉ dùng trong nội bộ.
-- Confidential: dữ liệu khách hàng, kinh doanh hoặc vận hành cần hạn chế.
-- Restricted: dữ liệu đặc biệt nhạy cảm như định danh, tài chính, credential hoặc dữ liệu có yêu cầu kiểm soát nghiêm ngặt.
+- Public: approved for public release.
+- Internal: internal use only.
+- Confidential: restricted customer, business, or operational data.
+- Restricted: highly sensitive identifiers, financial data, credentials, or strictly regulated data.
 
-Mỗi cấp cần quy định ai được export, ai được nhận, kênh truyền, encryption, watermarking, approval, retention và cách xử lý sau khi tải.
+Each tier should govern who may export, who may receive, transport channels, encryption, watermarking, approvals, retention, and post-download handling.
 
-### 5.3. Masking và pseudonymization
+### 5.3. Masking and Pseudonymization
 
-Nếu người nhận chỉ cần phân tích xu hướng, có thể xuất dữ liệu đã masking hoặc pseudonymization thay vì dữ liệu định danh trực tiếp.
+If recipients only need trend analysis, export masked or pseudonymized data rather than direct identifiers.
 
-Ví dụ:
+Examples:
 
-- Chỉ xuất tháng thay vì ngày sinh đầy đủ.
-- Chỉ xuất bốn ký tự cuối của mã tài khoản khi phù hợp.
-- Thay customer ID bằng mã phân tích không thể suy ra trực tiếp.
-- Gộp dữ liệu theo nhóm hoặc khoảng thời gian.
-- Loại bỏ free-text có thể chứa thông tin cá nhân.
+- Exporting birth month instead of full date of birth.
+- Exporting only the last four characters of account numbers where appropriate.
+- Replacing customer IDs with non-reversible analytics identifiers.
+- Aggregating data by group or time bucket.
+- Excluding free-text fields that could contain personal data.
 
-Pseudonymization không đồng nghĩa anonymization. Nếu có bảng ánh xạ hoặc dữ liệu bổ trợ, cá nhân vẫn có thể được nhận diện. Cần đánh giá khả năng tái định danh và quyền truy cập vào mapping.
+Pseudonymization is not anonymization. If mapping tables or auxiliary data exist, individuals may still be re-identified. Assess re-identification risk and restrict access to mappings.
 
-### 5.4. Aggregation và ngưỡng nhóm
+### 5.4. Aggregation and Group Thresholds
 
-Report tổng hợp có thể giảm rủi ro nhưng vẫn có thể tiết lộ dữ liệu nếu nhóm quá nhỏ hoặc nhiều bộ lọc kết hợp cho phép suy ra một cá nhân. Đặt ngưỡng số lượng tối thiểu, giới hạn truy vấn lặp và xem xét khả năng differencing giữa các báo cáo.
+Summary reports reduce exposure yet can still leak individual facts when groups are small or overlapping filters enable differencing. Set minimum group thresholds, limit repeated queries, and check for differencing across reports.
 
-## 6. Query design và kiểm soát tài nguyên
+## 6. Query design and resource controls
 
-Export có thể tạo truy vấn lớn hoặc phức tạp, làm ảnh hưởng database và các workload khác.
+Exports can execute heavy or complex queries that degrade databases and competing workloads.
 
-### 6.1. Parameterized query
+### 6.1. Parameterized Queries
 
-Không nối trực tiếp input client vào SQL hoặc query expression. Dùng parameterized query hoặc query builder an toàn; allowlist tên cột, thứ tự sắp xếp và filter operator.
+Never concatenate client inputs directly into SQL or query expressions. Use parameterized queries or safe query builders; allowlist column names, sort orders, and filter operators.
 
-Tên bảng, cột hoặc sort direction thường không thể parameterize giống giá trị. Với các phần này, dùng mapping cố định ở server thay vì đưa chuỗi tùy ý vào query.
+Table names, column names, and sort directions generally cannot be parameterized like values. Use static server-side mappings instead of passing arbitrary strings into queries.
 
-### 6.2. Scope và filter
+### 6.2. Scope and Filtering
 
-Server phải áp dụng tenant scope và authorization filter trước khi truy vấn dữ liệu. Filter do client cung cấp chỉ được thu hẹp tập dữ liệu trong phạm vi được phép; không được mở rộng quyền.
+Servers must inject tenant scope and authorization filters before querying data. Client-supplied filters may only narrow datasets within authorized bounds—never expand them.
 
-Các điều kiện cần xác minh:
+Conditions to verify:
 
-- Tenant hoặc organization.
+- Tenant or organization.
 - Owner/team membership.
-- Record visibility và status.
+- Record visibility and status.
 - Date range.
 - Data classification.
 - Field selection.
 - Export purpose.
 
-### 6.3. Pagination và snapshot
+### 6.3. Pagination and Snapshots
 
-Export lớn nên đọc theo batch hoặc cursor thay vì tải toàn bộ dữ liệu vào memory. Cần giới hạn page size và bảo đảm thứ tự ổn định để không bỏ sót hoặc lặp record khi dữ liệu thay đổi.
+Large exports should stream via batches or cursors rather than loading full datasets into memory. Cap page sizes and ensure deterministic ordering so changing data neither skips nor duplicates records.
 
-Với dữ liệu cần tính nhất quán, xác định snapshot time hoặc transaction isolation phù hợp. Nếu export chạy lâu, ghi rõ thời điểm dữ liệu được chụp để người nhận hiểu file phản ánh trạng thái nào.
+Where consistency matters, use appropriate snapshot times or transaction isolation. For long-running exports, record the snapshot timestamp so recipients know which state the file reflects.
 
-### 6.4. Quota và rate limit
+### 6.4. Quotas and Rate Limits
 
-Giới hạn:
+Restrict:
 
-- Số export đồng thời theo user, tenant và hệ thống.
-- Số bản ghi hoặc dung lượng tối đa.
-- Khoảng thời gian được truy vấn.
-- CPU, memory, database connection và thời gian worker.
-- Tần suất tạo report và thời gian chờ queue.
-- Chi phí truy vấn hoặc scan dữ liệu lớn.
+- Concurrent exports per user, tenant, and system.
+- Maximum record count or byte size.
+- Queryable time windows.
+- CPU, memory, database connections, and worker execution time.
+- Report generation frequency and queue wait times.
+- Query cost or full-scan thresholds.
 
-Không retry vô hạn khi query lỗi hoặc job vượt quota. Có backoff, giới hạn retry và trạng thái thất bại rõ ràng.
+Never retry infinitely on query errors or quota breaches. Implement backoff, retry caps, and clear failure states.
 
-## 7. Export job bất đồng bộ
+## 7. Asynchronous export jobs
 
-Job bất đồng bộ giúp tách request khỏi công việc nặng, nhưng cũng tạo một ranh giới tin cậy giữa API, queue, worker và storage.
+Asynchronous jobs decouple HTTP requests from heavy work, introducing trust boundaries across APIs, queues, workers, and storage.
 
-### 7.1. Job payload tối thiểu
+### 7.1. Minimal Job Payloads
 
-Queue message nên chứa job ID và reference tới cấu hình server-side đã được kiểm tra. Tránh gửi query tùy ý, SQL thô, credential hoặc toàn bộ dữ liệu nhạy cảm qua queue.
+Queue messages should carry only the job ID and references to validated server-side configurations. Avoid placing arbitrary queries, raw SQL, credentials, or sensitive payloads in queues.
 
-Worker cần đọc job record từ nguồn đáng tin cậy và xác minh:
+Workers must read job records from a trusted store and verify:
 
-- Job đang ở trạng thái hợp lệ.
-- Job chưa bị hủy hoặc hết hạn.
-- Tenant và owner không bị thay đổi.
-- Data scope và field allowlist đã được phê duyệt.
-- Worker identity được phép đọc nguồn và ghi đúng destination.
+- The job is in a valid state.
+- The job has not been canceled or expired.
+- Tenant and owner have not been altered.
+- Data scope and field allowlists are approved.
+- The worker identity is authorized to read the source and write to the target destination.
 
-### 7.2. Worker identity
+### 7.2. Worker Identity
 
-Worker không nên dùng database admin account hoặc storage credential dùng chung cho mọi export. Tạo workload identity riêng, chỉ có quyền đọc data source cần thiết và ghi vào vùng staging của job.
+Workers should not use database admin accounts or shared storage credentials across all exports. Issue dedicated workload identities with read access only to needed data sources and write access strictly to the job's staging area.
 
-Nếu export chứa dữ liệu nhiều cấp nhạy cảm, có thể tách worker hoặc queue theo trust level để giảm nguy cơ một job ít tin cậy sử dụng quyền của job đặc quyền.
+When exports span sensitivity tiers, consider isolating workers or queues by trust level so lower-trust jobs cannot leverage privileged job credentials.
 
-### 7.3. Idempotency và duplicate job
+### 7.3. Idempotency and Duplicate Jobs
 
-Client có thể gửi lại request do timeout hoặc retry. Dùng idempotency key hoặc cơ chế chống tạo job trùng theo actor, scope và khoảng thời gian. Không để retry tạo nhiều bản sao file nhạy cảm hoặc gửi nhiều email có link tải.
+Clients may resend requests after timeouts or retries. Use idempotency keys or deduplication by actor, scope, and window. Prevent retries from spawning duplicate sensitive files or sending repeated download emails.
 
-### 7.4. Hủy và thu hồi job
+### 7.4. Canceling and Revoking Jobs
 
-Hỗ trợ hủy job khi người yêu cầu thu hồi request, quyền bị thay đổi hoặc phát hiện rủi ro. Worker phải kiểm tra trạng thái hủy tại các checkpoint; file tạm phải được dọn theo quy trình.
+Support job cancellation when requesters withdraw requests, permissions change, or risk is detected. Workers must check cancellation status at checkpoints and clean up temporary files per procedure.
 
-## 8. Temporary storage và object storage
+## 8. Temporary storage and object storage
 
-Export thường tạo file tạm trước khi phát hành. Khu vực này phải được bảo vệ như data store nhạy cảm vì có thể chứa toàn bộ nội dung đã trích xuất.
+Exports typically stage files prior to release. Treat staging areas like sensitive data stores because they may hold the full extracted dataset.
 
-### 8.1. Vùng staging riêng
+### 8.1. Isolated Staging Areas
 
-- Dùng bucket/container private.
-- Tách prefix hoặc object theo job và tenant.
-- Không đặt file trong web root hoặc public directory.
-- Dùng object key ngẫu nhiên do server tạo.
-- Không cho client chọn path hoặc tên object.
-- Chỉ worker được ghi và dịch vụ download được đọc theo quyền.
-- Bật encryption at rest theo policy.
-- Giới hạn lifecycle và cleanup.
+- Use private buckets/containers.
+- Separate prefixes or objects by job and tenant.
+- Never place files in web roots or public directories.
+- Use server-generated random object keys.
+- Never let clients specify paths or object names.
+- Grant write access solely to workers and read access solely to authorized download services.
+- Enable encryption at rest per policy.
+- Enforce tight lifecycles and cleanup.
 
-### 8.2. Temporary file trên worker
+### 8.2. Temporary Files on Workers
 
-Nếu worker ghi file vào local disk:
+When workers write to local disk:
 
-- Dùng thư mục riêng cho từng job.
-- Đặt permission tối thiểu.
-- Giới hạn dung lượng và số file.
-- Không dùng tên file do client kiểm soát làm path.
-- Dọn file khi thành công, thất bại, timeout và worker restart.
-- Tránh lưu trên persistent volume dùng chung nếu không cần.
-- Bảo đảm swap, snapshot và backup không tạo bản sao ngoài policy.
+- Use a dedicated directory per job.
+- Set minimal filesystem permissions.
+- Cap file sizes and file counts.
+- Never use client-controlled filenames in paths.
+- Clean up files on success, failure, timeout, and worker restarts.
+- Avoid shared persistent volumes unnecessarily.
+- Ensure swap, snapshots, and backups do not retain out-of-policy copies.
 
-Xóa file ở ứng dụng không đảm bảo dữ liệu biến mất khỏi SSD, snapshot hoặc object version. Cần dùng cơ chế storage lifecycle và retention phù hợp với nền tảng.
+Application-level deletion does not guarantee bytes vanish from SSDs, snapshots, or object versions. Align storage lifecycles and retention with platform semantics.
 
 ### 8.3. Encryption
 
-Mã hóa khi truyền và khi lưu. Với dữ liệu nhạy cảm, cân nhắc envelope encryption và key riêng theo tenant hoặc nhóm dữ liệu nếu kiến trúc hỗ trợ.
+Encrypt in transit and at rest. For sensitive datasets, consider envelope encryption with per-tenant or per-data-domain keys where supported.
 
-Quản lý:
+Govern:
 
-- Key owner và quyền sử dụng key.
-- Rotation và revocation.
-- Key policy và audit.
-- Backup/restore của key.
-- Khả năng xóa hoặc vô hiệu key khi cần.
+- Key owners and usage permissions.
+- Rotation and revocation.
+- Key policies and auditing.
+- Key backup/restore.
+- Ability to delete or disable keys when needed.
 
-Encryption at rest không ngăn người có quyền download hợp lệ hoặc worker có quyền đọc dữ liệu. Authorization và kiểm soát key vẫn cần thiết.
+Encryption at rest does not stop authorized downloaders or readable workers from accessing data. Authorization and key governance remain essential.
 
-## 9. Download URL và chia sẻ file
+## 9. Download URLs and file sharing
 
-Một số hệ thống dùng signed URL hoặc pre-signed URL để cho phép tải object trực tiếp từ storage.
+Many systems use signed or pre-signed URLs to serve downloads directly from object storage.
 
-### 9.1. Signed URL là bearer credential
+### 9.1. Signed URLs Are Bearer Credentials
 
-Ai sở hữu URL hợp lệ có thể dùng nó trong thời hạn và phạm vi mà URL cho phép. Vì vậy, URL cần được xem như credential:
+Anyone holding a valid URL can use it within its expiration and scope. Treat URLs as credentials:
 
-- Thời hạn ngắn phù hợp với nhu cầu.
-- Chỉ trỏ tới một object cụ thể.
-- Chỉ cho phép method cần thiết.
-- Không cấp quyền list bucket hoặc đọc object khác.
-- Không ghi URL đầy đủ vào log, analytics hoặc ticket.
-- Không gửi qua kênh không được phép.
-- Có cơ chế thu hồi hoặc xóa object nếu link bị lộ.
+- Keep lifetimes short and aligned with need.
+- Target a single specific object.
+- Permit only required HTTP methods.
+- Never grant bucket listing or access to other objects.
+- Never log full URLs in logs, analytics, or tickets.
+- Never send over unapproved channels.
+- Maintain mechanisms to revoke access or delete objects if links leak.
 
-Một số storage provider không hỗ trợ thu hồi từng signed URL trước hạn theo cách trực tiếp. Khi đó, có thể xóa/đổi object, thay key, thay policy hoặc dùng proxy download có authorization để thu hồi quyền. Cần hiểu semantics của provider.
+Some storage providers cannot revoke individual signed URLs prior to expiry directly. In those cases, revoke by deleting/replacing the object, rotating signing keys, updating policies, or routing downloads through an authorizing proxy. Know your provider's semantics.
 
-### 9.2. Kiểm tra trước khi phát hành link
+### 9.2. Pre-Issuance Checks
 
-Trước khi tạo URL, xác minh job, actor, tenant, trạng thái, expiry và download policy. Không phát hành URL chỉ vì client biết job ID.
+Before generating a URL, verify the job, actor, tenant, state, expiry, and download policy. Never issue URLs solely because a caller supplies a job ID.
 
-Nếu link được gửi qua email, xác minh địa chỉ người nhận và quyền tại thời điểm phát hành. Với dữ liệu nhạy cảm, cân nhắc yêu cầu người dùng đăng nhập lại hoặc đi qua download gateway để kiểm tra quyền mới nhất.
+If links are emailed, verify recipient addresses and permissions at issuance time. For sensitive data, consider requiring re-authentication or routing through a download gateway that checks current permissions.
 
-### 9.3. Link có thể bị lộ
+### 9.3. Link Leakage
 
-URL có thể xuất hiện trong browser history, proxy log, referrer, chat, email forwarding hoặc screenshot. Tránh đặt thông tin cá nhân hoặc tenant name trong URL path/query. Dùng HTTPS, hạn chế referrer và không ghi query string chứa token.
+URLs can appear in browser history, proxy logs, referrers, chat, forwarded emails, or screenshots. Avoid embedding personal data or tenant names in URL paths/queries. Enforce HTTPS, restrict `Referrer-Policy`, and avoid logging query strings holding tokens.
 
-### 9.4. Download gateway
+### 9.4. Download Gateways
 
-Download gateway có thể xác minh danh tính và quyền mỗi lần tải, ghi audit, áp dụng rate limit và stream dữ liệu. Nó tăng khả năng kiểm soát nhưng cũng tiêu thụ băng thông và tài nguyên ứng dụng. Cần thiết kế quota và timeout phù hợp.
+A download gateway verifies identity and permissions on every download, records audits, enforces rate limits, and streams bytes. It increases control at the cost of bandwidth and application compute. Size quotas and timeouts accordingly.
 
-## 10. Định dạng export và rủi ro đầu ra
+## 10. Export formats and output risks
 
-Định dạng file quyết định cách phần mềm nhận file diễn giải nội dung. Dữ liệu được xem là text trong database có thể bị diễn giải thành công thức, HTML hoặc cấu trúc điều khiển khi mở trong ứng dụng khác.
+File formats dictate how receiving software parses content. Plain text inside a database can be evaluated as formulas, HTML, or control sequences when opened in external tools.
 
-### 10.1. CSV và spreadsheet formula injection
+### 10.1. CSV and Spreadsheet Formula Injection
 
-CSV thường được mở bằng spreadsheet software. Một ô bắt đầu bằng các ký tự =, +, - hoặc @ có thể bị diễn giải thành công thức. Ký tự tab, carriage return, line feed hoặc khoảng trắng đứng trước cũng có thể ảnh hưởng cách một số phần mềm nhận diện công thức.
+CSV files are commonly opened in spreadsheet software. Cells starting with `=`, `+`, `-`, or `@` may be evaluated as formulas. Leading tabs, carriage returns, line feeds, or spaces can also affect formula detection in some applications.
 
-Biện pháp:
+Mitigations:
 
-- Xác định cột nào chứa dữ liệu do người dùng kiểm soát.
-- Escape hoặc chuyển các giá trị nguy hiểm thành text theo quy tắc của phần mềm đích.
-- Kiểm tra cả ký tự đầu sau whitespace/control character.
-- Dùng thư viện CSV được duy trì và xử lý quoting đúng chuẩn.
-- Không nối chuỗi CSV thủ công.
-- Thử mở file bằng các spreadsheet software mà tổ chức hỗ trợ.
-- Ghi rõ dữ liệu nào đã được biến đổi để chống formula injection.
+- Identify columns containing user-controlled data.
+- Escape or force risky values to text per target software behavior.
+- Check leading characters even after whitespace/control characters.
+- Use maintained CSV libraries with compliant quoting.
+- Never build CSV strings via manual concatenation.
+- Test opening outputs in organization-supported spreadsheet applications.
+- Document which fields are transformed to prevent formula injection.
 
-Thêm dấu nháy đơn ở đầu ô là một biện pháp tương thích với một số spreadsheet, nhưng không phải giải pháp phổ quát cho mọi phần mềm hoặc mọi cách import. Nếu tạo XLSX, ưu tiên ghi giá trị không tin cậy dưới kiểu cell text rõ ràng và không tạo formula cell từ dữ liệu đầu vào.
+Prepending a single quote works in some spreadsheets yet is not universal across all software or import modes. When generating XLSX, prefer explicitly writing untrusted values as text-typed cells and never build formula cells from user inputs.
 
 ### 10.2. XLSX
 
-XLSX là gói OOXML có thể chứa công thức, external link, hidden sheet, metadata và object nhúng. Khi tạo file:
+XLSX is an OOXML package that can contain formulas, external links, hidden sheets, metadata, and embedded objects. When generating files:
 
-- Ghi dữ liệu không tin cậy vào cell kiểu text.
-- Không tạo công thức từ dữ liệu người dùng.
-- Không bật external link hoặc macro nếu không cần.
-- Kiểm tra hidden sheet, defined names và metadata.
-- Không để template chứa công thức hoặc kết nối ngoài ngoài ý muốn.
-- Dùng thư viện được duy trì và cập nhật.
+- Write untrusted data into explicit text cells.
+- Never generate formulas from user input.
+- Disable external links or macros unless required.
+- Inspect hidden sheets, defined names, and metadata.
+- Keep templates free of unintended formulas or external connections.
+- Use maintained, patched libraries.
 
-### 10.3. JSON và XML
+### 10.3. JSON and XML
 
-JSON/XML cần serializer chuẩn thay vì nối chuỗi. Xác định schema, encoding và giới hạn kích thước. Không đưa secret hoặc field nội bộ vào chỉ vì serializer xuất toàn bộ object.
+JSON/XML require standard serializers rather than string concatenation. Define schemas, encodings, and size caps. Avoid leaking secrets or internal fields caused by serializing full domain objects.
 
-Nếu XML được xử lý tiếp bởi hệ thống khác, cần lưu ý external entity và parser configuration ở phía nhận. Export service không nên tự thêm DTD hoặc external reference nếu nghiệp vụ không yêu cầu.
+If XML is consumed downstream, watch for external entities and parser configurations at receivers. Export services should not emit DTDs or external references unless required by business specifications.
 
 ### 10.4. HTML
 
-HTML export có thể chứa nội dung người dùng nhập. Nếu file được mở trong trình duyệt hoặc nhúng vào portal, cần encode/sanitize theo ngữ cảnh, CSP phù hợp và origin riêng khi cần. Không giả định file tải về sẽ luôn được mở như text thuần.
+HTML exports may hold user-entered content. If opened in browsers or embedded in portals, apply contextual encoding/sanitization, strict CSP, and isolated origins where needed. Never assume downloaded files will always be viewed as plain text.
 
 ### 10.5. PDF
 
-PDF export có thể chứa metadata, link, form, attachment hoặc nội dung ẩn. Cần kiểm soát thông tin tác giả, comment, dữ liệu bị che và attachment. Che dữ liệu bằng hình chữ nhật phủ lên nội dung không tương đương redaction thật; cần loại bỏ nội dung gốc khỏi file trước khi phát hành.
+PDF exports can hold metadata, links, forms, attachments, or hidden layers. Control author metadata, comments, masked text, and attachments. Drawing black boxes over text does not equate to true redaction; strip underlying content prior to release.
 
-### 10.6. Parquet, database dump và định dạng phân tích
+### 10.6. Parquet, Database Dumps, and Analytics Formats
 
-Parquet hoặc định dạng columnar có thể giữ schema, metadata, partition và thống kê. Database dump có thể chứa schema, view, trigger, stored procedure, user, grant, comment hoặc dữ liệu hệ thống.
+Parquet and columnar formats retain schemas, metadata, partitions, and statistics. Database dumps can include schemas, views, triggers, stored procedures, users, grants, comments, or system data.
 
-Không xem dump kỹ thuật là file export thông thường. Giới hạn người nhận, encryption, quyền truy cập, retention và quy trình restore. Loại bỏ credential, grant hoặc metadata không cần trước khi chia sẻ.
+Do not treat technical dumps as routine exports. Restrict recipients, encryption, access controls, retention, and restore workflows. Strip credentials, grants, or unnecessary metadata before sharing.
 
-## 11. Data leakage qua log, email và kênh phụ
+## 11. Data leakage via logs, email, and side channels
 
-Export không chỉ rò rỉ qua file chính. Dữ liệu có thể bị lộ qua:
+Exports do not leak only through the primary artifact. Data can escape via:
 
-- Log query, exception hoặc worker debug.
-- Queue message và dead-letter queue.
-- Email notification chứa file đính kèm hoặc link.
-- Monitoring event và tracing payload.
-- Temporary file, crash dump và cache.
-- Browser download history.
-- Support ticket và chat.
-- Backup hoặc snapshot của staging storage.
-- Analytics event chứa tên file, tenant hoặc query parameter.
+- Query, exception, or worker debug logs.
+- Queue messages and dead-letter queues.
+- Email notifications containing attachments or links.
+- Monitoring events and tracing payloads.
+- Temporary files, crash dumps, and caches.
+- Browser download histories.
+- Support tickets and chat.
+- Backups or snapshots of staging storage.
+- Analytics events carrying filenames, tenants, or query parameters.
 
-Log chỉ nên lưu metadata cần cho audit như job ID, actor, tenant, record count, digest, trạng thái và thời điểm. Không ghi toàn bộ row, token hoặc URL bearer vào log.
+Logs should capture only audit metadata: job ID, actor, tenant, record count, digest, status, and timestamps. Never log full rows, tokens, or bearer URLs.
 
-## 12. Audit và accountability
+## 12. Auditing and accountability
 
-Mỗi export cần có lịch sử đủ để trả lời ai yêu cầu, dữ liệu nào được xuất, ai nhận, file ở đâu và khi nào bị xóa.
+Every export needs an audit trail answering who requested it, what data was exported, who received it, where the file resides, and when it was deleted.
 
-### 12.1. Sự kiện cần ghi
+### 12.1. Events to Record
 
-- Export requested, approved, rejected và cancelled.
-- Actor, tenant, purpose và destination.
-- Data scope, filter version và field allowlist.
-- Query/template version hoặc report definition.
-- Job ID, worker identity và processing time.
-- Record count, output size và artifact digest.
-- Classification, masking và encryption status.
-- File ready, link issued, download attempted và download completed.
-- Expiry, revocation và deletion.
-- Approval, exception và policy version.
+- Export requested, approved, rejected, and canceled.
+- Actor, tenant, purpose, and destination.
+- Data scope, filter version, and field allowlist.
+- Query/template version or report definition.
+- Job ID, worker identity, and processing duration.
+- Record count, output size, and artifact digest.
+- Classification, masking, and encryption status.
+- File ready, link issued, download attempted, and download completed.
+- Expiry, revocation, and deletion.
+- Approvals, exceptions, and policy version.
 
-### 12.2. Bảo vệ audit log
+### 12.2. Protecting Audit Logs
 
-Audit log cần được tập trung, có access control, retention và khả năng chống sửa/xóa trái phép. Không đưa dữ liệu nhạy cảm đầy đủ vào log chỉ để tiện điều tra.
+Centralize audit logs with access controls, retention, and tamper/deletion protection. Never dump full sensitive payloads into logs simply for debugging convenience.
 
-Nếu có yêu cầu chứng minh file không bị thay đổi, lưu hash của artifact và metadata gắn với job. Hash chỉ chứng minh tính toàn vẹn so với giá trị đã ghi; cần bảo vệ nơi lưu hash và record audit.
+If integrity proof of exported files is needed, store artifact hashes and metadata tied to the job. A hash proves integrity only relative to the recorded digest; protect the hash store and audit records accordingly.
 
-### 12.3. Theo dõi download
+### 12.3. Tracking Downloads
 
-Ghi số lần tải, thời điểm, actor, tenant và kết quả. Với signed URL trực tiếp tới object storage, log tải có thể nằm ở storage provider; cần liên kết log đó với job ID và người nhận khi khả thi.
+Record download counts, timestamps, actors, tenants, and outcomes. For direct signed-URL downloads from object storage, download logs may live at the storage provider; correlate those logs with job IDs and recipients where feasible.
 
-Không coi URL đã phát hành là bằng chứng người nhận đã tải. Phân biệt link issued, download started và download completed nếu hệ thống có thể quan sát.
+Never equate issuing a URL with proof the recipient downloaded the file. Distinguish `link issued`, `download started`, and `download completed` where observable.
 
-## 13. Retention, expiry và deletion
+## 13. Retention, expiration, and deletion
 
-Export tạo ra bản sao dữ liệu. Bản sao phải có thời hạn lưu và chính sách xóa riêng, không mặc nhiên theo retention của database nguồn.
+Exports create data copies. Copies require distinct retention windows and deletion rules rather than inheriting source database lifecycles by default.
 
-### 13.1. Đặt expiry
+### 13.1. Setting Expiration
 
-- Xác định thời gian file được tải.
-- Hết hạn tự động sau khoảng thời gian phù hợp.
-- Xóa object và bản sao tạm theo lifecycle policy.
-- Thu hồi job hoặc link khi phát hiện rủi ro.
-- Không để file Ready tồn tại vô thời hạn.
+- Define the allowed download window.
+- Automatically expire files after an appropriate interval.
+- Purge objects and temporary copies via lifecycle policies.
+- Revoke jobs or links when risk is detected.
+- Never let `Ready` files persist indefinitely.
 
-### 13.2. Deletion thực tế
+### 13.2. Effective Deletion
 
-Xóa object có thể không xóa version, replica, backup hoặc cache. Cần xác định các bản sao và semantics của storage. Nếu dùng versioning hoặc immutable retention, cần hiểu giới hạn xóa và nghĩa vụ lưu giữ.
+Deleting an object may not delete versions, replicas, backups, or caches. Identify all copies and storage semantics. If versioning or immutable retention is active, understand deletion limits and retention obligations.
 
-### 13.3. Legal hold và yêu cầu lưu trữ
+### 13.3. Legal Holds and Retention Mandates
 
-Một số export có thể là bằng chứng hoặc hồ sơ phải lưu theo quy định. Cần phân biệt file phát hành cho người dùng với bản evidence nội bộ. Legal hold cần owner, lý do, phạm vi và quy trình kết thúc; không dùng legal hold như cách lưu file vô thời hạn mặc định.
+Some exports serve as evidence or regulated records. Separate user-delivered files from internal evidence archives. Legal holds require an owner, justification, scope, and release workflow; never use legal holds as a default excuse to keep files forever.
 
-### 13.4. Quyền thu hồi sau khi tải
+### 13.4. Revocation After Download
 
-Khi người dùng đã tải file về thiết bị, hệ thống thường không thể bảo đảm thu hồi bản sao đó. Vì vậy, cần giảm dữ liệu trước khi xuất, xác minh người nhận, watermark hoặc gắn nhãn khi phù hợp, quy định cách lưu và chia sẻ, và ghi nhận trách nhiệm của người nhận.
+Once users download files to devices, the system typically cannot enforce revocation on local copies. Minimize exported data upfront, verify recipients, watermark or label where helpful, establish handling/sharing rules, and record recipient accountability.
 
-## 14. Export tới bên thứ ba
+## 14. Exporting to third parties
 
-Export có thể gửi dữ liệu sang SaaS, đối tác, data warehouse, SFTP hoặc cloud account khác. Đây là trust boundary giữa các tổ chức.
+Exports may send data to SaaS tools, partners, data warehouses, SFTP servers, or external cloud accounts. This crosses an organizational trust boundary.
 
-Trước khi thiết lập:
+Before enabling:
 
-- Xác minh mục đích và cơ sở cho việc chia sẻ.
-- Xác định dữ liệu và trường được phép gửi.
-- Xác minh endpoint, account và người nhận.
-- Dùng credential riêng cho integration.
-- Mã hóa đường truyền và file nếu cần.
-- Giới hạn quyền ở destination.
-- Có hợp đồng, data processing terms hoặc thỏa thuận phù hợp.
-- Xác định retention, deletion và subprocessor.
-- Có quy trình thu hồi integration.
+- Verify business purpose and basis for sharing.
+- Define permitted data and fields.
+- Verify endpoints, accounts, and recipients.
+- Issue dedicated integration credentials.
+- Encrypt transport and files where required.
+- Limit permissions at the destination.
+- Execute contracts, data processing terms, or appropriate agreements.
+- Define retention, deletion, and subprocessors.
+- Maintain integration revocation workflows.
 
-Không cho client tùy ý chỉ định URL, bucket hoặc email để worker gửi export. Nếu hỗ trợ destination do người dùng cấu hình, cần allowlist, xác minh ownership, chống SSRF, kiểm soát redirect và phê duyệt theo mức nhạy cảm.
+Never let clients pick arbitrary URLs, buckets, or email addresses for export workers. When user-configured destinations are supported, enforce allowlists, ownership verification, SSRF protections, redirect controls, and sensitivity-based approvals.
 
-### 14.1. SFTP và file transfer
+### 14.1. SFTP and File Transfers
 
-Với SFTP hoặc file transfer:
+For SFTP or file transfers:
 
-- Xác minh host key hoặc cơ chế xác thực máy chủ.
-- Dùng credential riêng và quyền chỉ ghi vào thư mục đích.
-- Tránh ghi password trong URL hoặc log.
-- Dùng tên file không chứa thông tin nhạy cảm.
-- Có checksum và xác nhận giao nhận.
-- Dọn file theo retention và quy trình đối tác.
+- Verify host keys or server authentication mechanisms.
+- Use dedicated credentials restricted to writing into the target directory only.
+- Avoid placing passwords in URLs or logs.
+- Avoid sensitive info in filenames.
+- Verify checksums and delivery confirmations.
+- Clean up files per retention and partner agreements.
 
-### 14.2. Email delivery
+### 14.2. Email Delivery
 
-Email không phải kênh phù hợp cho mọi loại dữ liệu. Nếu gửi link, dùng link có thời hạn và yêu cầu xác thực phù hợp. Xác minh recipient; tránh CC/BCC sai; không để subject hoặc attachment name tiết lộ dữ liệu nhạy cảm. Với dữ liệu restricted, dùng portal tải xuống được kiểm soát.
+Email is unsuitable for many data classes. If sending links, use short-lived links requiring proper authentication. Verify recipients; prevent CC/BCC mistakes; avoid sensitive info in subjects or attachment names. For restricted data, require a controlled download portal.
 
 ## 15. Data export inventory
 
-Inventory giúp tổ chức biết dữ liệu nào có thể rời data store, qua chức năng nào, tới ai và dưới quyền nào.
+An inventory reveals what data can leave data stores, via which features, to whom, and under which privileges.
 
-### 15.1. Trường thông tin nên có
+### 15.1. Recommended Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Export ID / feature | Định danh chức năng hoặc loại export |
-| Entry point | UI, API, scheduled job, admin hoặc integration |
-| Owner | Nhóm chịu trách nhiệm |
-| Business purpose | Mục đích nghiệp vụ |
-| Source data stores | Database, warehouse, object store hoặc service |
-| Data classification | Mức nhạy cảm |
-| Tenant scope | Phạm vi tenant/organization |
-| Row filters | Điều kiện record-level authorization |
-| Field allowlist | Các cột được phép xuất |
-| Formats | CSV, XLSX, JSON, PDF, Parquet hoặc dump |
-| Recipients | User, role, group hoặc external party |
-| Destination | Download gateway, bucket, SFTP, email hoặc SaaS |
-| Worker identity | Principal xử lý export |
-| Storage location | Staging và final object store |
-| Encryption | In transit, at rest và key reference |
-| Expiry/retention | Thời hạn và quy tắc xóa |
-| Approval | Điều kiện phê duyệt hoặc exception |
-| Audit | Sự kiện và nơi lưu |
-| Limits | Record count, size, rate và concurrency |
-| Last reviewed | Ngày xác minh gần nhất |
+| Export ID / feature | Identifier of the export feature or type |
+| Entry point | UI, API, scheduled job, admin, or integration |
+| Owner | Responsible team |
+| Business purpose | Business justification |
+| Source data stores | Databases, warehouses, object stores, or services |
+| Data classification | Sensitivity tier |
+| Tenant scope | Tenant/organization scope |
+| Row filters | Record-level authorization conditions |
+| Field allowlist | Columns permitted for export |
+| Formats | CSV, XLSX, JSON, PDF, Parquet, or dump |
+| Recipients | Users, roles, groups, or external parties |
+| Destination | Download gateway, bucket, SFTP, email, or SaaS |
+| Worker identity | Principal processing the export |
+| Storage location | Staging and final object stores |
+| Encryption | In transit, at rest, and key references |
+| Expiry/retention | Expiration window and deletion rules |
+| Approval | Approval conditions or exceptions |
+| Audit | Events and storage destination |
+| Limits | Record counts, sizes, rates, and concurrency |
+| Last reviewed | Most recent verification date |
 
-### 15.2. Ví dụ inventory rút gọn
+### 15.2. Abbreviated Inventory Example
 
-| Export | Nguồn | Phạm vi | Đích | Kiểm soát chính |
+| Export | Source | Scope | Destination | Key Controls |
 |---|---|---|---|---|
-| Customer profile CSV | Customer DB | Tenant hiện tại, field allowlist | Download gateway | Row/column authorization, formula-safe CSV |
-| Finance report XLSX | Billing DB | Finance role, kỳ đã chọn | Private object storage | Approval, encryption, short-lived link |
+| Customer profile CSV | Customer DB | Current tenant, field allowlist | Download gateway | Row/column authz, formula-safe CSV |
+| Finance report XLSX | Billing DB | Finance role, selected period | Private object storage | Approval, encryption, short-lived link |
 | Audit event JSON | Audit store | Security team, date range | Restricted bucket | Immutable audit, retention |
-| Partner feed | Warehouse view | Dataset theo hợp đồng | SFTP đối tác | Destination allowlist, encryption, delivery audit |
+| Partner feed | Warehouse view | Contractual dataset | Partner SFTP | Destination allowlist, encryption, delivery audit |
 | Full database dump | Production DB | DBA/incident response | Encrypted evidence vault | Dual approval, break-glass, strict retention |
 
-### 15.3. Đối chiếu inventory với thực tế
+### 15.3. Reconciling Inventory With Reality
 
-Định kỳ so sánh inventory với:
+Periodically compare the inventory against:
 
-- API routes và GraphQL schema.
-- UI export controls và report definitions.
-- Scheduled jobs và queue consumers.
-- Database query logs và data warehouse jobs.
-- Object storage access logs và lifecycle rules.
-- Email/SFTP/integration configuration.
-- IAM/RBAC và workload identity.
-- Audit events và download telemetry.
+- API routes and GraphQL schemas.
+- UI export controls and report definitions.
+- Scheduled jobs and queue consumers.
+- Database query logs and data warehouse jobs.
+- Object storage access logs and lifecycle rules.
+- Email/SFTP/integration configurations.
+- IAM/RBAC and workload identities.
+- Audit events and download telemetry.
 
-Một chức năng export cũ có thể vẫn hoạt động dù không còn xuất hiện trên UI. Cần tìm cả API, automation và service-to-service path.
+Legacy export features may remain functional even after removal from the UI. Inspect APIs, automation, and service-to-service paths alike.
 
-## 16. Quy trình thiết kế export an toàn
+## 16. Secure export design workflow
 
-### Bước 1: Xác định mục đích và người nhận
+### Step 1: Define Purpose and Recipients
 
-Ghi rõ vì sao cần export, ai sẽ sử dụng, có thể dùng report tổng hợp hoặc dữ liệu đã masking thay cho raw data không.
+Clarify why export is needed, who uses it, and whether summary reports or masked data can replace raw records.
 
-### Bước 2: Phân loại dữ liệu
+### Step 2: Classify Data
 
-Xác định source, tenant, row, field và classification. Loại bỏ dữ liệu không cần thiết trước khi query.
+Identify sources, tenants, rows, fields, and classifications. Strip unneeded fields prior to querying.
 
-### Bước 3: Thiết kế authorization
+### Step 3: Design Authorization
 
-Xác minh actor, tenant membership, role, row-level và column-level permission. Quy định approval cho export nhạy cảm hoặc bulk.
+Verify actor, tenant membership, role, row-level, and column-level permissions. Define approvals for sensitive or bulk exports.
 
-### Bước 4: Thiết kế query và quota
+### Step 4: Design Queries and Quotas
 
-Dùng parameterized query, allowlist filter, pagination/snapshot và resource budget. Giới hạn concurrency và retry.
+Use parameterized queries, allowlisted filters, pagination/snapshots, and resource budgets. Limit concurrency and retries.
 
-### Bước 5: Thiết kế job và worker
+### Step 5: Design Jobs and Workers
 
-Tạo job record phía server, dùng queue payload tối thiểu và worker identity riêng. Có cancellation, idempotency và trạng thái rõ.
+Create server-side job records, minimal queue payloads, and dedicated worker identities. Implement cancellation, idempotency, and explicit states.
 
-### Bước 6: Bảo vệ artifact
+### Step 6: Protect Artifacts
 
-Ghi vào private staging storage, mã hóa, kiểm tra output và tạo artifact digest. Không phát hành trước khi validation thành công.
+Write to encrypted private staging storage, validate outputs, and compute artifact digests. Never publish before validation passes.
 
-### Bước 7: Phát hành download
+### Step 7: Issue Downloads
 
-Xác minh quyền tại thời điểm tải. Dùng gateway hoặc signed URL có thời hạn, scope object và method tối thiểu.
+Verify permissions at download time. Use gateways or tightly scoped, short-lived signed URLs with minimal methods.
 
-### Bước 8: Audit và cleanup
+### Step 8: Audit and Cleanup
 
-Ghi request, approval, job, file, download và deletion events. Áp dụng expiry, retention và xử lý bản sao.
+Log requests, approvals, jobs, files, downloads, and deletions. Enforce expiration, retention, and copy disposal.
 
-### Bước 9: Review và kiểm thử
+### Step 9: Review and Test
 
-Kiểm thử allow/deny, tenant isolation, formula injection, IDOR, quota, storage access và cleanup trước khi release.
+Test allow/deny cases, tenant isolation, formula injection, IDOR, quotas, storage access, and cleanup prior to release.
 
-## 17. Kiểm thử bảo mật data export
+## 17. Data export security testing
 
-Chỉ kiểm thử tài khoản, tenant, data store và destination được phê duyệt. Dùng dữ liệu tổng hợp hoặc dữ liệu thử nghiệm; không dùng dữ liệu cá nhân thật nếu không cần thiết.
+Test only approved accounts, tenants, data stores, and destinations. Use synthetic or test data; avoid real personal data unless strictly needed.
 
-### 17.1. Ma trận kiểm thử
+### 17.1. Test Matrix
 
-| Hạng mục | Tình huống | Kết quả mong đợi |
+| Area | Scenario | Expected Outcome |
 |---|---|---|
-| Authentication | Request không có danh tính hợp lệ | Bị từ chối |
-| Tenant isolation | User tenant A yêu cầu dữ liệu tenant B | Không trả dữ liệu B |
-| Row authorization | User yêu cầu record ngoài quyền | Record bị loại hoặc request bị từ chối theo policy |
-| Column authorization | User không được xem field restricted | Field không xuất hiện trong artifact |
-| IDOR | User đổi job ID hoặc file ID | Không truy cập được job của người khác |
-| Filter tampering | Client sửa tenant, owner hoặc scope | Server giữ scope đã xác minh |
-| Query injection | Filter/sort chứa input độc hại | Query an toàn, không thay đổi cấu trúc |
-| Bulk limits | Yêu cầu vượt record/size quota | Bị giới hạn hoặc từ chối |
-| Concurrency | Tạo nhiều export cùng lúc | Rate limit và queue bảo vệ hệ thống |
-| Async authorization | Quyền bị thu hồi khi job đang chạy | Job/download tuân theo policy đã định |
-| Worker identity | Worker truy cập data store ngoài nhiệm vụ | Bị từ chối |
-| Storage privacy | Truy cập staging object trực tiếp | Không public; cần quyền hợp lệ |
-| Signed URL | URL hết hạn hoặc object khác | Không tải được |
-| URL leakage | Link xuất hiện trong log/referrer | Token không bị ghi lộ |
-| CSV formula | Cell chứa công thức hoặc ký tự điều khiển | Được xuất dưới dạng text an toàn |
-| XLSX | Input chứa chuỗi công thức | Không tạo formula cell ngoài ý muốn |
-| HTML/PDF | Nội dung có markup hoặc dữ liệu bị che | Output được sanitize/redact thật |
-| Encryption | File và transfer | Được mã hóa theo policy |
-| Audit | Request, approval, download, delete | Có thể truy vết đầy đủ |
-| Retention | File hết hạn | Object và bản sao xử lý theo lifecycle |
-| Cancellation | Job bị hủy khi đang chạy | Worker dừng và file tạm được dọn |
-| External destination | Client chỉ định host không được phép | Không gửi dữ liệu tới host đó |
+| Authentication | Request lacking valid identity | Denied |
+| Tenant isolation | Tenant A user requests Tenant B data | No Tenant B data returned |
+| Row authorization | User requests out-of-scope records | Records excluded or request denied per policy |
+| Column authorization | User unauthorized for restricted fields | Fields absent from artifact |
+| IDOR | User swaps job ID or file ID | Cannot access others' jobs |
+| Filter tampering | Client modifies tenant, owner, or scope | Server preserves verified scope |
+| Query injection | Filters/sorts contain malicious inputs | Query safe, structure unchanged |
+| Bulk limits | Request exceeds record/size quota | Capped or rejected |
+| Concurrency | Multiple concurrent exports triggered | Rate limits and queues protect systems |
+| Async authorization | Privileges revoked mid-job | Job/download honors policy |
+| Worker identity | Worker accesses out-of-scope data store | Denied |
+| Storage privacy | Direct access to staging objects | Non-public; requires valid privileges |
+| Signed URLs | Expired URL or different object | Download fails |
+| URL leakage | Links appearing in logs/referrers | Tokens never leaked |
+| CSV formulas | Cells containing formulas or control chars | Exported safely as text |
+| XLSX | Input containing formula strings | No unintended formula cells created |
+| HTML/PDF | Markup content or masked data | Output properly sanitized/redacted |
+| Encryption | Files and transfers | Encrypted per policy |
+| Auditing | Request, approval, download, delete | Fully traceable |
+| Retention | Expired files | Objects and copies handled per lifecycle |
+| Cancellation | Job canceled while running | Worker stops and temp files cleaned |
+| External destinations | Client specifies disallowed host | Data never sent to host |
 
-### 17.2. Kiểm thử tenant isolation
+### 17.2. Testing Tenant Isolation
 
-Tạo hai tenant thử nghiệm với record và marker riêng. Dùng actor của tenant A gọi mọi endpoint, filter, report và download path của tenant B. Kiểm tra cả response trực tiếp, file bất đồng bộ, cache, queue, object storage và link chia sẻ.
+Create two test tenants with distinct records and markers. Have Tenant A's actor invoke every endpoint, filter, report, and download path targeting Tenant B. Inspect direct responses, async files, caches, queues, object storage, and shared links.
 
-### 17.3. Kiểm thử quyền theo thời gian
+### 17.3. Testing Time-Based Permissions
 
-Tạo job hợp lệ, sau đó thu hồi quyền hoặc membership trước khi job hoàn tất hoặc trước khi download. Xác minh hành vi theo policy: hủy, chặn download hoặc yêu cầu phê duyệt lại. Không để quyền cũ được giữ vô thời hạn chỉ vì job đã được tạo.
+Create a valid job, then revoke privileges or membership before completion or download. Verify behavior matches policy: cancellation, blocked download, or re-approval required. Never let stale permissions persist indefinitely just because a job was created earlier.
 
-### 17.4. Kiểm thử file output
+### 17.4. Testing File Outputs
 
-Dùng fixture có chuỗi công thức, HTML, Unicode, dấu phân cách, newline, dữ liệu nhúng và metadata. Mở bằng phần mềm đích được hỗ trợ để xác minh nội dung hiển thị đúng và không thực thi hành vi ngoài ý muốn.
+Use fixtures with formula prefixes, HTML, Unicode, delimiters, newlines, embedded payloads, and metadata. Open in supported target software to confirm safe display and zero unintended execution.
 
-## 18. Giám sát và ứng phó sự cố export
+## 18. Monitoring and export incident response
 
-### 18.1. Tín hiệu bất thường
+### 18.1. Anomaly Signals
 
-- User tạo nhiều export hoặc yêu cầu toàn bộ dữ liệu ngoài baseline.
-- Một account xuất nhiều tenant hoặc phạm vi dữ liệu không phù hợp.
-- Record count hoặc file size tăng đột biến.
-- Export được yêu cầu từ IP, thiết bị hoặc thời điểm bất thường.
-- Job worker truy cập data store ngoài phạm vi.
-- File được tải nhiều lần hoặc từ nguồn không mong đợi.
-- Signed URL được dùng sau khi actor bị thu hồi quyền.
-- Destination mới hoặc email recipient ngoài allowlist.
-- Export job đọc dữ liệu restricted nhưng không có approval.
-- File tạm hoặc artifact tồn tại sau expiry.
+- Users creating many exports or requesting full datasets above baseline.
+- One account exporting multiple tenants or abnormal data scopes.
+- Sudden spikes in record counts or file sizes.
+- Exports requested from unusual IPs, devices, or hours.
+- Job workers accessing out-of-scope data stores.
+- Files downloaded repeatedly or from unexpected sources.
+- Signed URLs used after actor privilege revocation.
+- New destinations or email recipients outside allowlists.
+- Export jobs reading restricted data lacking approval.
+- Temporary files or artifacts persisting past expiry.
 
-### 18.2. Khi nghi ngờ dữ liệu bị xuất trái phép
+### 18.2. When Unauthorized Data Export Is Suspected
 
-1. Xác định export ID, actor, tenant, job, worker và artifact digest.
-2. Dừng job hoặc chặn download link còn hiệu lực theo khả năng hệ thống.
-3. Xác định source data, row/field scope và classification.
-4. Xác định người nhận, số lần tải, destination và bản sao đã tạo.
-5. Bảo toàn audit log, query metadata, storage log và approval record.
-6. Thu hồi credential hoặc integration có liên quan.
-7. Xác định file có chứa dữ liệu của tenant khác hoặc field ngoài policy không.
-8. Xóa hoặc cách ly artifact và bản sao thuộc quyền kiểm soát.
-9. Thực hiện quy trình thông báo sự cố dữ liệu theo policy và nghĩa vụ áp dụng.
-10. Sửa authorization, query, worker permission hoặc destination control.
-11. Kiểm thử lại đường export và xác nhận cleanup.
-12. Cập nhật inventory, risk register và owner.
+1. Identify export ID, actor, tenant, job, worker, and artifact digest.
+2. Halt jobs or invalidate active download links per system capability.
+3. Determine source data, row/field scope, and classification.
+4. Identify recipients, download counts, destinations, and created copies.
+5. Preserve audit logs, query metadata, storage logs, and approval records.
+6. Revoke related credentials or integrations.
+7. Determine whether files contained another tenant's data or out-of-policy fields.
+8. Delete or quarantine artifacts and copies under control.
+9. Execute data incident notification workflows per policy and obligations.
+10. Fix authorization, queries, worker permissions, or destination controls.
+11. Retest the export path and confirm cleanup.
+12. Update the inventory, risk register, and owners.
 
-Không chỉ xóa file trong bucket rồi kết luận dữ liệu đã được thu hồi. Người nhận có thể đã tải file xuống thiết bị hoặc chuyển tiếp; cần xác định phạm vi thực tế và xử lý theo quy trình sự cố dữ liệu.
+Do not delete a bucket file and assume data is recalled. Recipients may have downloaded or forwarded files; assess real exposure and follow data incident procedures.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-- **Chỉ kiểm tra quyền ở UI:** API hoặc download endpoint có thể bị gọi trực tiếp.
-- **Tin tenant ID do client gửi:** tạo cơ hội truy xuất dữ liệu chéo tenant.
-- **Dùng quyền database quá rộng cho worker:** một job có thể đọc dữ liệu ngoài phạm vi.
-- **Không kiểm tra quyền lúc download:** quyền cũ tiếp tục tồn tại sau khi user bị thu hồi.
-- **Dùng signed URL dài hạn:** link bị chia sẻ có thể tiếp tục hoạt động.
-- **Đặt file export public:** người biết URL hoặc object key có thể tải dữ liệu.
-- **Xuất toàn bộ field:** vô tình đưa secret, PII hoặc metadata nội bộ vào file.
-- **Không giới hạn bulk export:** một tài khoản có thể trích xuất lượng dữ liệu lớn.
-- **Nối SQL từ input:** tạo SQL injection hoặc query scope ngoài dự kiến.
-- **Tạo CSV thủ công:** dữ liệu có thể phá cấu trúc hoặc kích hoạt formula.
-- **Che PDF bằng lớp phủ:** nội dung gốc vẫn có thể được trích xuất.
-- **Không dọn file tạm:** dữ liệu nhạy cảm tồn tại ngoài thời hạn.
-- **Không audit download:** không biết ai thực sự nhận file.
-- **Tin xóa object là xóa hết bản sao:** version, replica, backup hoặc file tải về vẫn có thể tồn tại.
-- **Không review scheduled export:** recipient hoặc destination đã lỗi thời vẫn nhận dữ liệu.
+- **Checking permissions only in the UI:** APIs or download endpoints can be called directly.
+- **Trusting client-supplied tenant IDs:** opens cross-tenant data extraction.
+- **Granting workers broad database privileges:** one job can read out-of-scope data.
+- **Skipping permission checks at download time:** stale access persists after user revocation.
+- **Issuing long-lived signed URLs:** shared links remain usable for extended periods.
+- **Making export files public:** anyone knowing the URL or object key can download data.
+- **Exporting all fields:** inadvertently leaks secrets, PII, or internal metadata.
+- **Lacking bulk export limits:** one account can extract massive datasets.
+- **Concatenating SQL from input:** enables SQL injection or unintended query scopes.
+- **Building CSV manually:** inputs can break delimiters or trigger formulas.
+- **Covering PDFs with overlays:** underlying text remains extractable.
+- **Failing to clean temporary files:** sensitive data lingers past expiration.
+- **Omitting download audits:** prevents knowing who actually retrieved files.
+- **Assuming object deletion removes all copies:** versions, replicas, backups, or local downloads may persist.
+- **Not reviewing scheduled exports:** outdated recipients or destinations keep receiving data.
 
-## 20. Checklist thiết kế và vận hành
+## 20. Design and operations checklist
 
-Trước khi phát hành chức năng export, hãy kiểm tra:
+Before releasing an export feature, check:
 
-- [ ] Mục đích, owner, actor và recipient được xác định.
-- [ ] Data classification và tenant scope được xác minh.
-- [ ] Row-level và column-level authorization được áp dụng phía server.
-- [ ] Client không thể mở rộng scope bằng tenant ID, filter hoặc object key.
-- [ ] Bulk export có quota, rate limit và approval theo rủi ro.
-- [ ] Query dùng parameterized values và allowlist cho identifier/sort.
-- [ ] Export lớn dùng job bất đồng bộ với worker identity riêng.
-- [ ] Job payload không chứa query tùy ý hoặc secret.
-- [ ] Quyền được kiểm tra khi tạo job và khi download.
-- [ ] Có cancellation, idempotency, timeout và retry limit.
-- [ ] Temporary storage và object storage là private, có encryption.
-- [ ] Download link có scope hẹp và thời hạn phù hợp.
-- [ ] CSV/XLSX được bảo vệ khỏi formula injection.
-- [ ] HTML/PDF được encode, sanitize hoặc redact đúng cách.
-- [ ] Log không chứa payload, secret hoặc bearer URL.
-- [ ] Audit ghi request, approval, job, download và deletion.
-- [ ] File có expiry, retention và cleanup policy.
-- [ ] Export tới bên thứ ba có destination allowlist và owner.
-- [ ] Scheduled recipient và integration được review định kỳ.
-- [ ] Inventory bao gồm endpoint, source, worker, destination và data fields.
-- [ ] Có kiểm thử IDOR, tenant isolation, quota, file format và cleanup.
-- [ ] Có quy trình ứng phó khi dữ liệu bị xuất trái phép.
+- [ ] Purpose, owner, actors, and recipients defined.
+- [ ] Data classification and tenant scope verified.
+- [ ] Server-side row-level and column-level authorization enforced.
+- [ ] Clients cannot expand scope via tenant IDs, filters, or object keys.
+- [ ] Bulk exports enforce quotas, rate limits, and risk-based approvals.
+- [ ] Queries use parameterized values and allowlists for identifiers/sorts.
+- [ ] Large exports run as asynchronous jobs with dedicated worker identities.
+- [ ] Job payloads contain no arbitrary queries or secrets.
+- [ ] Permissions verified at both job creation and download time.
+- [ ] Cancellation, idempotency, timeouts, and retry limits implemented.
+- [ ] Temporary and object storage are private and encrypted.
+- [ ] Download links use narrow scope and appropriate lifetimes.
+- [ ] CSV/XLSX outputs protected against formula injection.
+- [ ] HTML/PDF outputs properly encoded, sanitized, or redacted.
+- [ ] Logs exclude payloads, secrets, and bearer URLs.
+- [ ] Audits cover requests, approvals, jobs, downloads, and deletions.
+- [ ] Files enforce expiration, retention, and cleanup policies.
+- [ ] Third-party exports enforce destination allowlists and owners.
+- [ ] Scheduled recipients and integrations reviewed periodically.
+- [ ] Inventory covers endpoints, sources, workers, destinations, and data fields.
+- [ ] Tested for IDOR, tenant isolation, quotas, file formats, and cleanup.
+- [ ] Incident response procedure defined for unauthorized data exports.
 
-## 21. Ví dụ thực hành: xuất báo cáo khách hàng dạng CSV
+## 21. Practical example: exporting customer reports as CSV
 
-Giả sử ứng dụng SaaS cho phép quản trị viên tenant xuất danh sách khách hàng để đối soát. File gồm customer ID, tên hiển thị, trạng thái, ngày tạo và một phần mã tham chiếu.
+Suppose a SaaS application lets tenant administrators export a customer list for reconciliation. The file includes customer ID, display name, status, creation date, and a partial reference code.
 
-### 21.1. Xác định scope
+### 21.1. Defining Scope
 
-1. Actor phải đăng nhập và có quyền customer.export trong tenant.
-2. Tenant được lấy từ membership đã xác minh.
-3. Chỉ record thuộc tenant đó và thỏa điều kiện visibility được truy vấn.
-4. Field allowlist chỉ gồm các trường phục vụ đối soát.
-5. Không xuất email đầy đủ, số định danh, token, password hash hoặc free-text không cần thiết.
-6. Date range và số record có giới hạn.
+1. Actor must be authenticated and hold `customer.export` permission inside the tenant.
+2. Tenant is derived from verified membership.
+3. Only records belonging to that tenant and meeting visibility conditions are queried.
+4. Field allowlist includes only reconciliation fields.
+5. Full emails, national IDs, tokens, password hashes, and unnecessary free-text are excluded.
+6. Date ranges and record counts are bounded.
 
-### 21.2. Xử lý job
+### 21.2. Processing the Job
 
-1. API tạo job record với actor, tenant, purpose và filter version.
-2. Queue chỉ mang job ID.
-3. Worker có identity riêng, chỉ đọc view dữ liệu đã giới hạn.
-4. Worker ghi file vào private staging object theo key ngẫu nhiên.
-5. CSV serializer xử lý quoting và formula-safe text.
-6. Validator kiểm tra số cột, số record, encoding, size và classification.
-7. Artifact được mã hóa và gắn hash với job.
+1. API creates a job record capturing actor, tenant, purpose, and filter version.
+2. Queue carries only the job ID.
+3. Worker runs under a dedicated identity reading only a restricted data view.
+4. Worker writes to a private staging object with a random key.
+5. CSV serializer enforces strict quoting and formula-safe text formatting.
+6. Validator checks column count, record count, encoding, size, and classification.
+7. Artifact is encrypted and its hash recorded against the job.
 
 ### 21.3. Download
 
-1. Người dùng truy cập download endpoint bằng session hợp lệ.
-2. Server kiểm tra job thuộc tenant, quyền hiện tại, trạng thái Ready và expiry.
-3. Server phát signed URL ngắn hạn cho đúng object hoặc stream qua gateway.
-4. Download event được ghi mà không lưu bearer URL.
-5. File tự hết hạn và object lifecycle xóa artifact cùng bản sao tạm.
+1. User calls the download endpoint with a valid session.
+2. Server confirms the job belongs to the tenant, current permissions hold, status is `Ready`, and file is unexpired.
+3. Server issues a short-lived signed URL for that exact object or streams via a gateway.
+4. Download event is logged without storing the bearer URL.
+5. File expires automatically and object lifecycle deletes the artifact and temporary copies.
 
-### 21.4. Kiểm thử
+### 21.4. Testing
 
-- User tenant A không thể xuất record tenant B.
-- Thay job ID không cho tải file của người khác.
-- Thu hồi customer.export trước download thì file không còn được phát hành theo policy.
-- Dữ liệu bắt đầu bằng dấu bằng được xuất thành text, không tạo công thức.
-- URL hết hạn không tải được.
-- Worker không đọc được bảng hoặc bucket ngoài phạm vi.
-- Audit có actor, tenant, job, record count, digest và download result.
+- Tenant A users cannot export Tenant B records.
+- Swapping job IDs cannot download another user's file.
+- Revoking `customer.export` before download blocks file release per policy.
+- Values starting with `=` export as safe text without creating formulas.
+- Expired URLs fail to download.
+- Workers cannot read out-of-scope tables or buckets.
+- Audits record actor, tenant, job, record count, digest, and download result.
 
-Ví dụ này cho thấy export an toàn không chỉ là tạo một file đúng định dạng. Cần duy trì authorization và tenant scope từ truy vấn nguồn đến lúc người nhận tải artifact.
+This example shows secure export is more than generating valid file syntax. Authorization and tenant scope must hold from source query through artifact retrieval.
 
-## 22. Tự kiểm tra
+## 22. Self-check
 
-1. Vì sao quyền xem dữ liệu không mặc nhiên đồng nghĩa quyền bulk export?
-2. Vì sao phải xác minh quyền ở cả lúc tạo job và lúc tải file?
-3. Row-level và column-level authorization bảo vệ những gì?
-4. Signed URL cần được xem như credential vì lý do nào?
-5. CSV formula injection xảy ra khi nào và cách giảm thiểu ra sao?
-6. Vì sao worker export không nên dùng database admin credential?
-7. Xóa object có bảo đảm mọi bản sao export biến mất không?
-8. Cần ghi những sự kiện nào để truy vết một lần export?
-9. Làm thế nào để phát hiện và ngăn export chéo tenant?
+1. Why does data viewing permission not imply bulk export permission?
+2. Why must permissions be verified at both job creation and file download?
+3. What do row-level and column-level authorization protect?
+4. Why must signed URLs be treated as credentials?
+5. When does CSV formula injection occur, and how is it mitigated?
+6. Why should export workers avoid database admin credentials?
+7. Does deleting an object guarantee all export copies vanish?
+8. Which events must be logged to trace an export end to end?
+9. How can cross-tenant exports be detected and prevented?
 
-Data export là đường đưa dữ liệu ra khỏi các kiểm soát truy cập thông thường của data store. Thiết kế an toàn cần xác minh actor, tenant, row và field; giảm dữ liệu theo mục đích; giới hạn query và worker; bảo vệ staging storage và download link; xử lý an toàn định dạng đầu ra; đồng thời audit, expiry và xóa bản sao. Khi inventory kết nối endpoint, nguồn dữ liệu, worker, recipient và destination, tổ chức có thể nhìn thấy toàn bộ đường đi của dữ liệu và phát hiện export vượt phạm vi trước khi trở thành sự cố rò rỉ.
+Data export is an egress path bypassing routine online data-store controls. Secure design requires verifying actor, tenant, rows, and fields; minimizing data by purpose; constraining queries and workers; protecting staging storage and download links; safely formatting outputs; and enforcing auditing, expiration, and copy deletion. When inventories connect endpoints, data sources, workers, recipients, and destinations, organizations gain full visibility over data movement and catch out-of-scope exports before they become data breaches.

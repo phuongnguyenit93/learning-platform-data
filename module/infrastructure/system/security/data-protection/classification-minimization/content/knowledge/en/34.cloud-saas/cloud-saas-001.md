@@ -1,154 +1,154 @@
-# Cloud data classification – Phân loại dữ liệu trên Cloud và SaaS theo nội dung, bối cảnh và vòng đời
+# Cloud data classification – Classifying Data on Cloud and SaaS by Content, Context, and Lifecycle
 
-**Cloud data classification** là việc xác định dữ liệu được lưu, xử lý, truyền hoặc sao chép trong **dịch vụ cloud và SaaS** thuộc nhóm nào, mức nhạy cảm ra sao, có mục đích sử dụng và ràng buộc nào, ai được phép thao tác, nơi nào được phép lưu/chia sẻ và cần quản lý tới khi nào. Kết quả phân loại phải đi cùng dữ liệu qua **IaaS, PaaS, SaaS, bản sao, bản export, log, môi trường kiểm thử, vùng địa lý và bên thứ ba**, chứ không dừng ở việc gắn một nhãn vào bucket hoặc database.
+**Cloud data classification** is the process of determining which category data stored, processed, transmitted, or copied in **cloud and SaaS services** belongs to, its sensitivity level, its approved purpose and constraints, who is permitted to act on it, where it is allowed to be stored/shared, and how long it must be managed. Classification results must follow the data across **IaaS, PaaS, SaaS, copies, exports, logs, test environments, geographic regions, and third parties**, rather than stopping at attaching a single label to a bucket or database.
 
-Ví dụ: một ứng dụng thương mại điện tử lưu trạng thái đơn hàng mức INTERNAL, địa chỉ và số liên hệ mức CONFIDENTIAL, hồ sơ định danh mức RESTRICTED. Nếu tất cả đi vào cùng một object bucket, rồi bucket được gắn tag INTERNAL do phần lớn file là ảnh sản phẩm, quản trị viên có thể vô tình **mở quyền truy cập thấp hơn mức dữ liệu nhạy cảm nhất thực có trong bucket**. Cũng không thể khẳng định bucket đó là PUBLIC chỉ vì **đã bật encryption** hoặc nằm trong một account cloud được kiểm soát.
+For example: an e-commerce application stores order statuses at the INTERNAL level, addresses and contact numbers at the CONFIDENTIAL level, and identity verification documents at the RESTRICTED level. If all of them go into the same object bucket, and the bucket is tagged INTERNAL because most files are product images, an administrator might inadvertently **grant access permissions lower than the most sensitive data actually contained in the bucket**. Nor can one claim that the bucket is PUBLIC merely because **encryption is enabled** or it resides in a controlled cloud account.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, chương **Cloud và SaaS**, bài này liên kết **kiểm kê dữ liệu, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ, masking, giới hạn thu thập, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời**. Phân loại dữ liệu trên cloud phải tạo ra **quyết định kiểm soát có thể thực thi và chứng minh**, không chỉ một danh sách thông tin.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, chapter **Cloud and SaaS**, this lesson connects **data inventory, sensitivity labeling, defining purpose and sharing scope, masking, collection minimization, retention, data deletion, and protecting logs, copies, and test data throughout the entire lifecycle**. Cloud data classification must produce **enforceable and verifiable control decisions**, not merely an informational list.
 
-> **Nguyên tắc cốt lõi:** phân loại dựa trên **nội dung, nguồn gốc, mục đích, quyền liên quan và rủi ro thực tế**. Resource tag, tên file, vị trí lưu, mức mã hóa hoặc tên môi trường chỉ là tín hiệu hỗ trợ; chúng **không phải bằng chứng đầy đủ về dữ liệu bên trong**. Khi chưa đủ độ bao phủ kiểm tra, giữ mức bảo vệ bảo thủ và xử lý UNKNOWN bằng workflow rõ ràng, thay vì mặc định PUBLIC.
+> **Core principle:** classify based on **content, provenance, purpose, associated permissions, and actual risk**. Resource tags, filenames, storage locations, encryption levels, or environment names are only supporting signals; they are **not sufficient proof of the data inside**. When inspection coverage is insufficient, maintain conservative protection and handle UNKNOWN with a clear workflow rather than defaulting to PUBLIC.
 
-## 1. Vì sao phân loại dữ liệu trên cloud khó hơn một hệ thống đơn lẻ?
+## 1. Why is data classification in the cloud harder than in a single system?
 
-Cloud cho phép tạo và nhân bản tài sản rất nhanh: object versions, database snapshots, persistent volumes, serverless logs, streaming topics, search indexes và SaaS exports. Mỗi dịch vụ có **mô hình quyền, metadata, key, region, retention và cơ chế xóa** khác nhau.
+The cloud enables very rapid creation and duplication of assets: object versions, database snapshots, persistent volumes, serverless logs, streaming topics, search indexes, and SaaS exports. Each service has a different **permission model, metadata, keys, region, retention, and deletion mechanism**.
 
-| Đặc điểm | Hệ quả đối với classification |
+| Characteristic | Consequence for classification |
 | --- | --- |
-| **Dữ liệu phân tán** | Một record xuất hiện trong DB, cache, object store, backup, telemetry, vendor và SaaS. |
-| **Tài nguyên tạo/xóa tự động** | Inventory nhanh stale nếu chỉ kiểm kê thủ công theo quý. |
-| **Managed services** | Khách hàng không luôn xem được storage blocks hoặc bản backup nội bộ của provider. |
-| **Đa tài khoản/tenant** | Nhãn chung không tự bảo đảm tenant isolation và object ownership. |
-| **Replication/versioning** | Một current object không phản ánh hết lịch sử nội dung và nơi lưu. |
-| **Infrastructure as Code** | Tạo bucket/DB thuận tiện nhưng tag mặc định có thể không khớp dữ liệu được tải vào sau. |
-| **SaaS connectors và webhooks** | Dữ liệu rời khỏi boundary của tổ chức theo quyền integration. |
-| **AI/analytics** | Nội dung có thể được chuyển thành prompts, features, embeddings, exports và summaries. |
-| **Different control planes** | IAM, KMS, DLP, catalog và retention không có cùng ngữ nghĩa giữa mọi provider. |
+| **Distributed data** | A single record appears in DBs, caches, object stores, backups, telemetry, vendors, and SaaS. |
+| **Automated resource creation/deletion** | Inventory quickly becomes stale if audited only manually each quarter. |
+| **Managed services** | Customers cannot always inspect storage blocks or the provider's internal backups. |
+| **Multi-account/tenant** | A general label does not automatically guarantee tenant isolation and object ownership. |
+| **Replication/versioning** | A current object does not reflect the full history of content and storage locations. |
+| **Infrastructure as Code** | Creating buckets/DBs is convenient, but default tags may not match data loaded later. |
+| **SaaS connectors and webhooks** | Data leaves the organization's boundary according to integration permissions. |
+| **AI/analytics** | Content can be transformed into prompts, features, embeddings, exports, and summaries. |
+| **Different control planes** | IAM, KMS, DLP, catalogs, and retention do not share the same semantics across all providers. |
 
-**Thách thức chính là duy trì đúng classification khi dữ liệu thay đổi vị trí hoặc dạng biểu diễn**. Một chính sách phân loại tốt cần bao gồm **đường discovery, quyết định nhãn, quyền có hiệu lực, giám sát drift và xử lý bản sao cuối vòng đời**.
+**The primary challenge is maintaining accurate classification as data changes location or representation**. A sound classification policy must encompass **discovery paths, label decisions, effective permissions, drift monitoring, and end-of-lifecycle copy handling**.
 
-## 2. Phân biệt IaaS, PaaS, SaaS và trách nhiệm kiểm soát
+## 2. Distinguishing IaaS, PaaS, SaaS, and control responsibilities
 
-**Shared responsibility** không có nghĩa mọi dịch vụ cloud tự phân loại đúng dữ liệu của khách hàng. Phần provider và phần khách hàng có thể khác nhau theo sản phẩm, hợp đồng và cấu hình đã chọn.
+**Shared responsibility** does not mean every cloud service automatically classifies customer data accurately. What the provider handles versus what the customer handles can vary by product, contract, and chosen configuration.
 
-| Mô hình | Ví dụ tài sản cần phân loại | Những việc tổ chức vẫn thường phải làm |
+| Model | Examples of assets to classify | Tasks the organization still typically must perform |
 | --- | --- | --- |
-| **IaaS** | VM disks, volumes, object storage, snapshots, network logs | Inventory nguồn dữ liệu, phân loại filesystem/object, IAM, key, access, copies, retention. |
-| **PaaS/managed DB** | DB tables, collections, query results, PITR, backups | Nhãn ở field/table/row, account access, data export, recovery, policy và source-to-backup lineage. |
-| **Serverless/managed messaging** | Function payloads, queues, DLQ, event topics, traces | Phân loại event schema, giới hạn payload, logger, TTL, consumers và routing. |
-| **SaaS** | CRM contacts, support tickets, documents, collaboration files, analytics reports | Data inventory ở mức tenant/record, sharing settings, role, connector, export, retention và yêu cầu xử lý dữ liệu. |
-| **Multi-cloud** | Replicas và pipelines qua nhiều nền tảng | Mapping nhãn, policy equivalence, location, key custody và chứng minh propagation. |
+| **IaaS** | VM disks, volumes, object storage, snapshots, network logs | Inventory data sources, filesystem/object classification, IAM, keys, access, copies, retention. |
+| **PaaS/managed DB** | DB tables, collections, query results, PITR, backups | Field/table/row labels, account access, data export, recovery, policy, and source-to-backup lineage. |
+| **Serverless/managed messaging** | Function payloads, queues, DLQs, event topics, traces | Event schema classification, payload limits, loggers, TTL, consumers, and routing. |
+| **SaaS** | CRM contacts, support tickets, documents, collaboration files, analytics reports | Tenant/record-level data inventory, sharing settings, roles, connectors, exports, retention, and data handling requests. |
+| **Multi-cloud** | Replicas and pipelines across multiple platforms | Label mapping, policy equivalence, location, key custody, and propagation proof. |
 
-### Trách nhiệm không chuyển đi chỉ vì đã thuê SaaS
+### Responsibility does not transfer just by subscribing to SaaS
 
-Ví dụ một CRM SaaS hỗ trợ gắn nhãn “Confidential”, nhưng tổ chức vẫn phải xác định **contact fields nào thật sự cần, nhân viên/đối tác nào có quyền export, integration nào nhận dữ liệu, khi nào phải xóa và SaaS có xử lý bản backup ra sao**. Nếu ứng dụng SaaS thiếu khả năng field-level classification, tổ chức phải dùng **biện pháp bù trừ** như hạn quyền, tách dữ liệu, giảm dữ liệu nhập, hạn export và attestation; không giả vờ có khả năng kỹ thuật mà sản phẩm không cung cấp.
+For example, a CRM SaaS may support attaching a "Confidential" label, yet the organization must still determine **which contact fields are truly needed, which employees/partners have export rights, which integrations receive the data, when it must be deleted, and how the SaaS handles backups**. If the SaaS application lacks field-level classification capabilities, the organization must apply **compensating controls** such as restricting permissions, segregating data, minimizing data ingested, restricting exports, and obtaining attestations—never pretending technical capabilities exist that the product does not provide.
 
-### Câu hỏi phải xác minh theo từng sản phẩm
+### Questions that must be verified per product
 
-Cloud provider có hỗ trợ **tags cho tài nguyên, label cho object, field security, DLP scans, per-version policy, customer-managed keys, immutable backups hoặc deletion APIs** tới mức nào? Không suy từ tên tính năng hay mô tả tổng quát rằng một rule có thể áp giống nhau cho mọi IaaS/PaaS/SaaS.
+To what extent does the cloud provider support **resource tags, object labels, field security, DLP scans, per-version policies, customer-managed keys, immutable backups, or deletion APIs**? Do not infer from a feature name or generic description that a single rule applies uniformly across all IaaS/PaaS/SaaS offerings.
 
-## 3. Các khái niệm cần phân biệt
+## 3. Concepts to distinguish
 
-| Thuật ngữ | Ý nghĩa | Không nên nhầm với |
+| Term | Meaning | Do not confuse with |
 | --- | --- | --- |
-| **Data category** | Loại dữ liệu: contact, financial, identity, telemetry, secret, document... | Mức độ nhạy cảm duy nhất. |
-| **Classification level** | Mức bảo vệ, ví dụ PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED | Quyền truy cập hoặc retention cố định cho mọi data. |
-| **Data label** | Metadata có cấu trúc gắn với scope/decision/version | Một string tag chưa xác minh hoặc tên folder. |
-| **Resource tag** | Metadata của bucket, DB, VM, SaaS asset | Kết quả đọc và phân loại mọi byte bên trong. |
-| **Content finding** | Phát hiện pattern/detector theo một phạm vi quét | Chứng minh tuyệt đối không còn dữ liệu nhạy cảm. |
-| **Sensitivity floor** | Mức bảo vệ không thấp hơn thành phần nhạy cảm nhất trong scope | Trung bình/đa số field của nguồn. |
-| **Purpose** | Tác vụ được phê duyệt cho dữ liệu | Mọi hành động người có role admin có thể làm. |
-| **Record class** | Nhóm hồ sơ phục vụ nghĩa vụ/lifecycle cụ thể | Data classification level. |
-| **Data lineage** | Liên hệ nguồn → biến đổi → bản sao/consumer | Chỉ một record owner trong asset catalog. |
-| **Control mapping** | Nhãn được ánh xạ sang IAM/DLP/retention/egress restrictions | Enforcement tự động khi tag xuất hiện. |
-| **Policy decision** | Kết quả ALLOW, DENY, RESTRICT hoặc REVIEW theo bối cảnh | “Đã được quét” hoặc “đã được mã hóa”. |
+| **Data category** | Type of data: contact, financial, identity, telemetry, secret, document... | A single sensitivity level. |
+| **Classification level** | Protection level, e.g., PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED | Fixed access rights or retention for all data. |
+| **Data label** | Structured metadata bound to a scope/decision/version | An unverified string tag or folder name. |
+| **Resource tag** | Metadata of a bucket, DB, VM, or SaaS asset | The result of reading and classifying every byte inside. |
+| **Content finding** | Pattern/detector match within a scan scope | Absolute proof that no sensitive data remains. |
+| **Sensitivity floor** | Protection level no lower than the most sensitive component in scope | The average/majority field of the source. |
+| **Purpose** | Approved operation/processing task for the data | Every action an admin role is capable of performing. |
+| **Record class** | Group of records serving a specific obligation/lifecycle | Data classification level. |
+| **Data lineage** | Link from source → transformation → copy/consumer | Merely a record owner in an asset catalog. |
+| **Control mapping** | Label mapped to IAM/DLP/retention/egress restrictions | Automatic enforcement merely because a tag is present. |
+| **Policy decision** | Context-based outcome of ALLOW, DENY, RESTRICT, or REVIEW | "Scanned" or "encrypted." |
 
-### Ví dụ taxonomy minh họa
+### Illustrative taxonomy example
 
-Giả sử tổ chức dùng **PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED** theo một chiều nhạy cảm. Đây là **quy ước ví dụ**, không phải một tiêu chuẩn bắt buộc.
+Suppose an organization uses **PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED** along a single sensitivity dimension. This is an **illustrative convention**, not a mandatory standard.
 
-| Level | Nội dung minh họa | Nguyên tắc xử lý |
+| Level | Illustrative content | Handling principle |
 | --- | --- | --- |
-| **PUBLIC** | Tài liệu công khai đã được duyệt xuất bản | Vẫn kiểm tra integrity, quyền publish và version. |
-| **INTERNAL** | Quy trình nội bộ, thông tin vận hành không công khai | Hạn chia sẻ ngoài tổ chức theo purpose. |
-| **CONFIDENTIAL** | Hồ sơ liên hệ khách hàng, hợp đồng, thông tin giao hàng | Quyền theo vai trò/hồ sơ/mục đích, hạn export và retention. |
-| **RESTRICTED** | Tài liệu định danh nhạy cảm, một số secrets hoặc hồ sơ có yêu cầu bảo vệ cao | Quyền tối thiểu, truy cập theo case, key/sink/region review và quản trị bản sao. |
+| **PUBLIC** | Public materials approved for publication | Still verify integrity, publish permissions, and version. |
+| **INTERNAL** | Internal procedures, non-public operational information | Restrict sharing outside the organization according to purpose. |
+| **CONFIDENTIAL** | Customer contact records, contracts, delivery information | Role/record/purpose-based permissions, export limits, and retention. |
+| **RESTRICTED** | Sensitive identity documents, certain secrets, or records with high protection requirements | Least privilege, case-based access, key/sink/region review, and copy governance. |
 
-**Không có nhãn nào tự đưa ra căn cứ pháp lý, quyền export hoặc số ngày retention.** Với đa chiều, có thể bổ sung purpose, residency, tenant scope, restricted sharing, retention class và hold decision.
+**No label by itself establishes legal basis, export rights, or retention days.** For multi-dimensional governance, one can add purpose, residency, tenant scope, restricted sharing, retention class, and hold decision.
 
-## 4. Mức dữ liệu khác mức tài nguyên cloud
+## 4. Data level differs from cloud resource level
 
-Một **resource** có thể chứa nhiều dữ liệu thuộc các mức khác nhau. Cần phân biệt **label của từng field/object/record** với **protection floor** của resource chung.
+A single **resource** can contain multiple pieces of data belonging to different levels. One must distinguish the **label of each field/object/record** from the **protection floor** of the shared resource.
 
-### Ví dụ một bucket chứa ba loại object
+### Example of a bucket containing three object types
 
-| Object | Nội dung | Nhãn thực tế theo ví dụ |
+| Object | Content | Actual label in example |
 | --- | --- | --- |
-| product-catalog/image-01 | Ảnh sản phẩm đã duyệt công khai | PUBLIC |
-| support/ticket-021.txt | Nội dung hỗ trợ có email/phone | CONFIDENTIAL |
-| verification/doc-017.pdf | Ảnh giấy tờ định danh | RESTRICTED |
+| product-catalog/image-01 | Publicly approved product image | PUBLIC |
+| support/ticket-021.txt | Support content containing email/phone | CONFIDENTIAL |
+| verification/doc-017.pdf | Image of identity document | RESTRICTED |
 
-Bucket chứa cả ba cần được bảo vệ để **không cấp quyền đọc chung làm lộ object RESTRICTED**. Một bucket tag INTERNAL không giải quyết việc nội dung bên trong có nhãn cao hơn. Nếu engine không thể enforce policy ở từng object, có thể phải **tách buckets/containers** theo sensitivity, purpose hoặc recipient boundary.
+A bucket containing all three must be protected so that **broad read permissions are not granted in a way that exposes the RESTRICTED object**. A bucket tag of INTERNAL does not address the fact that content inside has a higher label. If the engine cannot enforce policy per object, it may be necessary to **separate buckets/containers** by sensitivity, purpose, or recipient boundary.
 
-### Quy tắc composition đơn giản
+### Simple composition rule
 
-Với thang phân loại tuyến tính minh họa:
+With an illustrative linear classification scale:
 
 \[
 L_{\text{resource}} = \max_{x \in \text{accessible content}} L(x)
 \]
 
-Quy tắc này định nghĩa **mức bảo vệ tối thiểu cho resource chưa được phân đoạn**. Nếu có nhiều chiều nghĩa vụ không so sánh được, phải **hợp thành những ràng buộc theo scope** hoặc tách dữ liệu; không chỉ lấy max một chuỗi nhãn rồi tự cho rằng đã giải quyết residency, purpose hoặc legal hold.
+This rule defines the **minimum protection level for an unsegmented resource**. If there are multiple incomparable obligation dimensions, one must **compose constraints across the scope** or segregate the data; do not merely take the max of a label string and assume residency, purpose, or legal hold are resolved.
 
-### Hạn chế của tag inheritance
+### Limitations of tag inheritance
 
-Resource tag có thể **mất khi copy/export, không tự cập nhật khi tải file mới, không áp cho historical version, hoặc chỉ được dùng để tổ chức chi phí** tùy nền tảng. Policy cần xác minh **tag/label propagation và enforcement**, không cho rằng đặt tag trên folder là mọi child object tự an toàn.
+Resource tags can **be lost on copy/export, fail to auto-update when new files are uploaded, not apply to historical versions, or be used only for cost allocation** depending on the platform. Policy must verify **tag/label propagation and enforcement**, rather than assuming placing a tag on a folder automatically secures every child object.
 
-## 5. Phân loại theo nội dung, bối cảnh và đường xử lý
+## 5. Classifying by content, context, and processing path
 
-Một chuỗi có ký tự giống số điện thoại không phải lúc nào cũng mang cùng ý nghĩa; ngược lại, dữ liệu có thể liên kết tới một cá nhân dù không chứa tên rõ.
+A string of characters resembling a phone number does not always carry the same meaning; conversely, data can be linkable to an individual even without containing a clear name.
 
-### Ba nguồn bằng chứng bổ sung
+### Three complementary sources of evidence
 
-1. **Content inspection:** detector/regex/parser/OCR/secret scan, metadata, schema, semantic review theo phạm vi cho phép.
-2. **Context:** source system, workflow, record class, purpose, owner, tenant, nơi dữ liệu phát sinh và recipient.
-3. **Lineage/processing:** dữ liệu có được biến đổi, tổng hợp, token hóa, masked, join hoặc sao chép từ nguồn nhạy cảm không?
+1. **Content inspection:** detectors/regex/parsers/OCR/secret scans, metadata, schemas, and semantic review within permitted scope.
+2. **Context:** source system, workflow, record class, purpose, owner, tenant, where the data originates, and recipient.
+3. **Lineage/processing:** has the data been transformed, aggregated, tokenized, masked, joined, or copied from a sensitive source?
 
-Ví dụ **orderRef** có thể là opaque ID, nhưng nếu log/CRM cho phép tra cứu ngược tới người mua, nó vẫn có thể là **linkable personal data** trong bối cảnh đó. Một bảng aggregate cũng có thể làm lộ cá nhân qua nhóm nhỏ hoặc phép đối chiếu nhiều báo cáo.
+For example, **orderRef** may be an opaque ID, yet if logs/CRM allow reverse lookup to the buyer, it can still be **linkable personal data** in that context. An aggregate table can also expose individuals through small groups or cross-referencing multiple reports.
 
-### Không để scanner thay owner
+### Do not let scanners replace owners
 
-Scanner tự động giúp tăng coverage, nhưng không biết hết **mục đích nghiệp vụ, nghĩa vụ hợp đồng, quyền của người nhận và hậu quả từ các phép kết hợp**. Data owner vẫn cần phê duyệt taxonomy, xử lý trường hợp xung đột và xác định hành động. Scanner không nên tự hạ nhãn một tập dữ liệu chỉ vì không phát hiện PII.
+Automated scanners help increase coverage, but they do not know all **business purposes, contractual obligations, recipient rights, and consequences of data combinations**. The data owner still needs to approve the taxonomy, resolve conflicts, and determine actions. A scanner must not automatically downgrade a dataset merely because it did not detect PII.
 
-## 6. Data inventory trong môi trường cloud và SaaS
+## 6. Data inventory in cloud and SaaS environments
 
-Inventory phải trả lời: **dữ liệu gì, ở đâu, ai sở hữu, vì sao còn cần, ai/đâu có thể đọc và các bản sao nào tồn tại**.
+An inventory must answer: **what data exists, where it is, who owns it, why it is still needed, who/what can read it, and what copies exist**.
 
-| Tài sản | Metadata quan trọng |
+| Asset | Key metadata |
 | --- | --- |
 | Object/bucket/container | ResourceRef, object/versionRef, classification, owner, purpose, storage region, replication, ACL, key. |
 | Managed DB/data warehouse | Database/table/column/row scope, field labels, queries/exports, snapshots, retention. |
-| VM/volume/snapshot | SourceRef, filesystem/workload scope, capturedAt, label floor, key, restore rights, dependency. |
+| VM/volume/snapshot | SourceRef, filesystem/workload scope, capturedAt, label floor, key, restore rights, dependencies. |
 | SaaS workspace | Tenant/workspaceRef, object type, sharing settings, roles/groups, connectors, export paths. |
 | Files/collaboration | Owner, document category, internal/external links, versions, comments, attachments. |
 | Streaming/queue | Event schema/version, topic, producer/consumers, dead-letter copies, event TTL. |
-| Logs/traces/AI inputs | Fields, sensitive labels, exporter/vendor, debug controls, retention và data minimization. |
+| Logs/traces/AI inputs | Fields, sensitive labels, exporter/vendor, debug controls, retention, and data minimization. |
 | Backups/archive | Source, backup chain, copies/regions, record class, hold, restore gate, disposal. |
-| Test/dev data | Synthetic/masked/raw source, owner, access, lifecycle và deletion verification. |
+| Test/dev data | Synthetic/masked/raw source, owner, access, lifecycle, and deletion verification. |
 
-### Asset graph, không chỉ danh sách buckets
+### Asset graph, not just a list of buckets
 
-Một record tại customer-service có thể đi qua event bus vào analytics DB, tiếp tục được xuất sang SaaS CRM, rồi một dashboard tạo CSV và người dùng tải về. **Mọi đỉnh của graph đều có thể chứa dữ liệu cần phân loại**, và mỗi cạnh là quyết định truy cập/chia sẻ có rủi ro riêng.
+A record in customer-service may flow through an event bus into an analytics DB, get exported to a SaaS CRM, and then a dashboard generates a CSV that a user downloads. **Every vertex of the graph can hold data requiring classification**, and every edge represents an access/sharing decision with its own risks.
 
-### Cách phát hiện “shadow data”
+### How to detect "shadow data"
 
-Kiểm tra manual exports, buckets không owner, serverless temporary files, abandoned SaaS integrations, old environments, backup restores, object versions, notebooks, CI artifacts và ticket attachments. Không tự truy cập mọi dữ liệu raw khi kiểm kê: ưu tiên **metadata discovery và scoped scan**, theo quyền và mục đích đã duyệt.
+Check manual exports, unowned buckets, serverless temporary files, abandoned SaaS integrations, old environments, backup restores, object versions, notebooks, CI artifacts, and ticket attachments. Do not indiscriminately access all raw data during inventory: prioritize **metadata discovery and scoped scans**, within approved permissions and purposes.
 
-## 7. Data lineage và luồng phân loại xuyên cloud/SaaS
+## 7. Data lineage and cross-cloud/SaaS classification flow
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng / đối tác / nguồn nội bộ"] --> IN["Approved application ingress"]
-    IN --> SOR["SoR: DB và object store"]
+    U["Users / partners / internal sources"] --> IN["Approved application ingress"]
+    IN --> SOR["SoR: DB and object store"]
     SOR --> EV["Event / ETL / CDC"]
     EV --> WH["Analytics warehouse / lake"]
     SOR --> BK["Snapshot / backup / DR copy"]
@@ -168,195 +168,195 @@ flowchart TD
     POLICY --> QA
 ~~~
 
-Sơ đồ là mô hình khái niệm; không giả định một DLP product biết được mọi đường copy. **Label ở SoR** chỉ là bước đầu. Khi dữ liệu được join, tổng hợp, export, in vào log hoặc prompt AI, cần **đăng ký bản mới, đánh giá scope/recipient và enforce ràng buộc**.
+The diagram is a conceptual model; do not assume a single DLP product knows every copy path. **Labeling at the SoR** is only the first step. When data is joined, aggregated, exported, printed into logs, or placed into AI prompts, one must **register the new copy, evaluate scope/recipient, and enforce constraints**.
 
-### Các thuộc tính lineage tối thiểu
+### Minimum lineage attributes
 
 - **sourceDatasetRef, sourceRecordClassRef, sourceSchemaVersion**.
-- **transformationRef, outputRef, transformationVersion và processingPurposeRef**.
-- **copyLocationRef, tenant/account/region, recipientRef và accessPolicyRef**.
-- **classificationAtSource, classificationAtCopy, decisionRef và labelVocabularyVersion**.
-- **retentionPolicyRef, disposalTrigger, holdRefs và provenance/evidenceRef**.
+- **transformationRef, outputRef, transformationVersion, and processingPurposeRef**.
+- **copyLocationRef, tenant/account/region, recipientRef, and accessPolicyRef**.
+- **classificationAtSource, classificationAtCopy, decisionRef, and labelVocabularyVersion**.
+- **retentionPolicyRef, disposalTrigger, holdRefs, and provenance/evidenceRef**.
 
-Để tránh tự tạo kho PII trong metadata, dùng **opaque references** và policy quản lý truy cập/retention riêng cho catalog.
+To avoid creating a PII repository within metadata itself, use **opaque references** and separate access/retention policies for the catalog.
 
-## 8. Data discovery: quét cái gì và giới hạn ra sao?
+## 8. Data discovery: what is scanned and what are the limits?
 
-**Discovery** có thể là liệt kê metadata, đọc schemas, scan object bodies, lấy mẫu rows, quét file đa định dạng hoặc đánh giá các SaaS records qua API. Mỗi phương pháp có độ bao phủ và quyền khác nhau.
+**Discovery** can include listing metadata, reading schemas, scanning object bodies, sampling rows, scanning multi-format files, or evaluating SaaS records via API. Each method has different coverage and permissions.
 
-| Cách discovery | Thế mạnh | Giới hạn |
+| Discovery method | Strengths | Limitations |
 | --- | --- | --- |
-| **Control-plane inventory** | Liệt kê tài nguyên, owner, region, tags, IAM | Không thấy đầy đủ nội dung từng object/row. |
-| **Schema/column scan** | Xác định fields, types, data contracts | Free text/blob chứa dữ liệu không thể đoán từ tên cột. |
-| **Content detectors** | Phát hiện pattern/contact/ID/secret | False negatives/positives, định dạng không hỗ trợ. |
-| **Object metadata scan** | Thấy type, size, version, ACL, EXIF có thể có | Không chứng minh body safe. |
-| **OCR/document inspection** | Tìm nội dung trong PDF/ảnh theo scope | Có thể bỏ sót scan kém, file khóa hoặc embedded objects. |
-| **Row sampling** | Giảm chi phí, đánh giá nhanh rủi ro | Không chứng minh toàn dataset sạch. |
-| **SaaS API metadata** | Inventory workspace, sharing và object types | API pagination/permission/rate limit, có thể thiếu nội dung. |
-| **Data-flow/egress logs** | Phát hiện bản copy và người nhận | Log không luôn có raw content hoặc source linkage. |
+| **Control-plane inventory** | Lists resources, owners, regions, tags, IAM | Does not see the full content of each object/row. |
+| **Schema/column scan** | Identifies fields, types, data contracts | Free text/blobs contain data unpredictable from column names. |
+| **Content detectors** | Detects patterns/contacts/IDs/secrets | False negatives/positives, unsupported formats. |
+| **Object metadata scan** | Reveals type, size, version, ACL, possible EXIF | Does not prove the body is safe. |
+| **OCR/document inspection** | Finds content in PDFs/images within scope | May miss poor scans, encrypted files, or embedded objects. |
+| **Row sampling** | Reduces cost, rapidly assesses risk | Does not prove the entire dataset is clean. |
+| **SaaS API metadata** | Inventories workspaces, sharing, and object types | API pagination/permission/rate limits; may lack content. |
+| **Data-flow/egress logs** | Detects copies and recipients | Logs do not always contain raw content or source linkage. |
 
-### Những trạng thái scan phải phân biệt
+### Scan states that must be distinguished
 
-**NOT_SCANNED, RUNNING, COMPLETE_WITH_FINDINGS, COMPLETE_NO_FINDINGS_WITH_COVERAGE, PARTIAL_COVERAGE, UNSUPPORTED, DECRYPT_UNAVAILABLE, FAILED và STALE**. Nếu dữ liệu không đọc được, không được diễn giải **“không tìm thấy dữ liệu nhạy cảm”** thành **“được phép public”**.
+**NOT_SCANNED, RUNNING, COMPLETE_WITH_FINDINGS, COMPLETE_NO_FINDINGS_WITH_COVERAGE, PARTIAL_COVERAGE, UNSUPPORTED, DECRYPT_UNAVAILABLE, FAILED, and STALE**. If data cannot be read, **"no sensitive data found"** must never be interpreted as **"allowed to be public"**.
 
-### Scanner cũng là recipient
+### Scanners are also recipients
 
-Một scanner có thể cần đọc/giải mã file nhạy cảm và tạo temporary files. Nó phải có **identity, purpose, least privilege, region restrictions, temp retention, metadata-only logs và cleanup**. Không tùy tiện gửi raw dataset cho AI scanner hoặc SaaS vendor chưa được duyệt để “đánh giá phân loại”.
+A scanner may need to read/decrypt sensitive files and create temporary files. It must have **identity, purpose, least privilege, region restrictions, temp retention, metadata-only logs, and cleanup**. Do not arbitrarily send raw datasets to an unapproved AI scanner or SaaS vendor just to "assess classification."
 
-## 9. Độ tin cậy của nhãn: manual, inherited và verified
+## 9. Label trustworthiness: manual, inherited, and verified
 
-Không phải nhãn nào cũng có cùng nguồn gốc hoặc độ tin cậy.
+Not all labels share the same provenance or level of trust.
 
-| Label source | Ví dụ | Cách sử dụng |
+| Label source | Example | How to use |
 | --- | --- | --- |
-| **Owner-declared** | Data owner gắn CONFIDENTIAL cho dataset | Cần review authority, scope và evidence. |
-| **Schema-inherited** | Cột contactPhone có nhãn theo data catalog | Phù hợp khi đúng version/schema, chưa loại khả năng free text. |
-| **Source-inherited** | Snapshot kế thừa protection floor của DB gốc | Bảo vệ bảo thủ; cần phân biệt full/partial snapshot. |
-| **Classifier-proposed** | DLP tìm số giấy tờ trong PDF | Finding cần confidence/coverage và reviewer workflow. |
-| **Policy-enforced** | Effective labelRef dùng để quyết định access | Cần version/approval và enforcement evidence. |
-| **Derived/reclassified** | Bản đã mask được đánh giá lại theo recipient | Chỉ hợp lệ khi transform/risk evidence đầy đủ. |
-| **Unknown/unverified** | Không truy cập được encrypted archive | Giữ restricted handling phù hợp, không tự public. |
+| **Owner-declared** | Data owner assigns CONFIDENTIAL to a dataset | Requires reviewing authority, scope, and evidence. |
+| **Schema-inherited** | Column contactPhone labeled per data catalog | Suitable when version/schema matches; does not rule out free text. |
+| **Source-inherited** | Snapshot inherits the protection floor of the source DB | Conservative protection; must distinguish full/partial snapshots. |
+| **Classifier-proposed** | DLP finds ID numbers in a PDF | Finding requires confidence/coverage and a reviewer workflow. |
+| **Policy-enforced** | Effective labelRef used for access decisions | Requires version/approval and enforcement evidence. |
+| **Derived/reclassified** | Masked copy is re-evaluated per recipient | Valid only when transformation/risk evidence is complete. |
+| **Unknown/unverified** | Encrypted archive cannot be accessed | Maintain appropriate restricted handling; do not default to public. |
 
-### Provenance nên ghi
+### Provenance to record
 
-**labelRef, labelVocabularyRef, sourceType, sourceRevision, decisionRef, classifierVersion, observedAt, evidenceRef, approvalState và currentHandlingState**. Thông tin này giúp giải thích **vì sao một resource được gắn nhãn lúc tạo và vì sao phải thay đổi khi có nội dung mới**.
+**labelRef, labelVocabularyRef, sourceType, sourceRevision, decisionRef, classifierVersion, observedAt, evidenceRef, approvalState, and currentHandlingState**. This information helps explain **why a resource was labeled at creation and why it must change when new content arrives**.
 
-**Đừng dùng nhãn do client/API caller gửi để nới quyền.** Một tenant không thể tự ghi classification=PUBLIC cho object chứa hồ sơ của người khác rồi khiến gateway cho phép anonymous READ.
+**Do not use labels sent by a client/API caller to relax permissions.** A tenant must not be able to self-declare `classification=PUBLIC` on an object containing someone else's records and cause the gateway to allow anonymous READ.
 
-## 10. Phân loại object storage: từng object, version và metadata
+## 10. Classifying object storage: per object, version, and metadata
 
-Object storage là nơi dễ tạo bucket chung cho nhiều loại file, nhưng **mức nhạy cảm của bucket không phản ánh chính xác mọi object**. Các hệ thống hỗ trợ object-level labels/tags/metadata ở mức khác nhau; cần xem **effective policy và quyền đọc thực** thay vì chỉ kiểm tra có tag.
+Object storage makes it easy to create a shared bucket for many file types, yet **a bucket's sensitivity does not accurately reflect every object**. Systems support object-level labels/tags/metadata to varying degrees; one must examine **effective policy and actual read permissions** rather than merely checking whether a tag exists.
 
-### Những thành phần cần kiểm kê
+### Components to inventory
 
-| Thành phần | Vấn đề cần xét |
+| Component | Issues to consider |
 | --- | --- |
-| **Bucket/container** | Boundary, default deny, vùng lưu, IAM, replication, object lock, policy. |
-| **Object key/path** | Tên có thể chứa email, account number hoặc thông tin nhạy cảm. |
-| **Current version** | Nội dung và nhãn tại thời điểm truy cập. |
-| **Noncurrent versions** | Nội dung lịch sử có thể còn PII đã xóa ở bản current. |
-| **Delete marker** | Không chứng minh mọi phiên bản hay bytes đã bị xóa. |
+| **Bucket/container** | Boundary, default deny, storage region, IAM, replication, object lock, policy. |
+| **Object key/path** | Name may contain email, account number, or sensitive information. |
+| **Current version** | Content and label at access time. |
+| **Noncurrent versions** | Historical content may still contain PII removed in the current version. |
+| **Delete marker** | Does not prove all versions or bytes have been deleted. |
 | **Object metadata** | File name, EXIF, custom metadata, author, GPS, comments. |
-| **Multipart/staging** | Phần tải chưa hoàn tất hoặc file chờ scan. |
-| **Derived objects** | OCR, thumbnail, preview, transcoded media, search index. |
-| **Replication copies** | Nhãn, version, key, quyền và retention ở đích có thể khác. |
-| **Presigned/share links** | Access có thể cấp qua bearer link, thời hạn và cơ chế thu hồi riêng. |
+| **Multipart/staging** | Incomplete upload parts or files awaiting scan. |
+| **Derived objects** | OCR, thumbnails, previews, transcoded media, search indexes. |
+| **Replication copies** | Labels, versions, keys, permissions, and retention at the destination may differ. |
+| **Presigned/share links** | Access may be granted via bearer link, with separate expiry and revocation mechanisms. |
 
-### Ví dụ lỗi: file đã đổi nhãn nhưng old version vẫn tồn tại
+### Error example: file label changed while old version still exists
 
-Ngày đầu người dùng tải giấy tờ xác minh lên object-17.pdf với nhãn RESTRICTED. Một tuần sau bản current được thay bằng file hướng dẫn PUBLIC. **Không thể suy mọi version của object-17.pdf đều PUBLIC**. Nếu noncurrent version vẫn giải mã/truy cập được, vẫn phải bảo vệ theo nội dung cũ, kể cả khi catalog chỉ hiển thị current version.
+On day one, a user uploads verification documents to `object-17.pdf` labeled RESTRICTED. A week later, the current version is replaced with a PUBLIC guide file. **One cannot infer that all versions of `object-17.pdf` are PUBLIC**. If noncurrent versions remain decryptable/accessible, they must still be protected according to the old content, even if the catalog displays only the current version.
 
-### Các mức scope
+### Scope levels
 
-**Object-level enforcement** hữu ích khi platform hỗ trợ đúng semantics; với nhiều object thuộc các boundary khác nhau, **tách bucket theo purpose/tenant/classification** có thể đơn giản hơn là một policy quá phức tạp trong bucket chung. Tuy vậy tách bucket không tự bảo đảm uploads, exports, presigned URLs và inherited permissions được kiểm soát; cần test effective access.
+**Object-level enforcement** is useful when the platform supports proper semantics; with many objects across different boundaries, **separating buckets by purpose/tenant/classification** can be simpler than an overly complex policy in a shared bucket. However, separating buckets does not automatically ensure uploads, exports, presigned URLs, and inherited permissions are controlled; effective access must be tested.
 
-## 11. Managed database, data warehouse và lakehouse
+## 11. Managed databases, data warehouses, and lakehouses
 
-Database có thể chứa **field/row labels**, trong khi warehouse/lakehouse thường tạo nhiều bảng dẫn xuất và file dạng Parquet/CSV. Classification phải đi từ **schema/row scope đến query result và export**.
+Databases may contain **field/row labels**, whereas warehouses/lakehouses often produce many derived tables and Parquet/CSV files. Classification must extend from **schema/row scope to query results and exports**.
 
-| Layer | Đối tượng phân loại | Rủi ro |
+| Layer | Classification target | Risk |
 | --- | --- | --- |
-| **Source DB** | Database, table, column, row, JSON field | Nhãn bảng thấp bỏ sót trường PII trong free text hoặc JSON. |
-| **Read replica** | Dataset và các quyền read riêng | Replica được cấp quyền rộng hơn SoR. |
-| **Materialized view** | Kết quả join/aggregate | View mới có thể link nhiều nguồn nhạy cảm. |
-| **Data warehouse table** | Imported data, partition, column | ETL đưa toàn bộ raw data vào analytics. |
-| **Object lake files** | Parquet/CSV/Avro và versions | Cloud IAM cấp read raw files, bypass SQL policies. |
-| **Notebook/query results** | Temporary table, result cache, export | Một query được duyệt tạo bản copy ngoài retention. |
-| **Warehouse snapshots/backups** | Historic database state | Dữ liệu đã xóa/đổi nhãn còn trong snapshot cũ. |
+| **Source DB** | Database, table, column, row, JSON field | Low table label misses PII fields inside free text or JSON. |
+| **Read replica** | Dataset and separate read permissions | Replica is granted broader permissions than the SoR. |
+| **Materialized view** | Join/aggregate results | New view can link multiple sensitive sources. |
+| **Data warehouse table** | Imported data, partitions, columns | ETL brings full raw data into analytics. |
+| **Object lake files** | Parquet/CSV/Avro and versions | Cloud IAM grants read access to raw files, bypassing SQL policies. |
+| **Notebook/query results** | Temporary tables, result caches, exports | An approved query creates copies outside retention. |
+| **Warehouse snapshots/backups** | Historic database state | Deleted/relabeled data remains in old snapshots. |
 
-### Dữ liệu dẫn xuất không tự giảm nhạy cảm
+### Derived data does not automatically decrease in sensitivity
 
-Một join giữa **order status, device fingerprint và contactRef** có thể tăng khả năng liên kết hành vi với cá nhân. Một query aggregate với group size rất nhỏ có thể vẫn lộ thông tin. Phân loại đầu ra phải xét **cardinality, purpose, recipient auxiliary data và nguy cơ inference**, không chỉ số cột tên riêng đã bị loại.
+A join between **order status, device fingerprint, and contactRef** can increase the ability to link behavior to an individual. An aggregate query with a very small group size can still disclose information. Output classification must evaluate **cardinality, purpose, recipient auxiliary data, and inference risk**, not merely whether name columns were dropped.
 
-### Access control ở tầng SQL chưa chắc bảo vệ file gốc
+### SQL-layer access control may not protect underlying files
 
-Nếu warehouse dùng column masking trong SQL nhưng người dùng có thể tải **underlying object files** bằng cloud IAM, họ có thể bỏ qua view mask. Cần kiểm tra **mọi data plane**: query endpoint, object storage, snapshot restore, service account, export và temporary query results.
+If a warehouse uses column masking in SQL yet users can download **underlying object files** via cloud IAM, they can bypass the masked view. **Every data plane** must be checked: query endpoints, object storage, snapshot restores, service accounts, exports, and temporary query results.
 
-### Dữ liệu lưu trong JSON/free text
+### Data stored in JSON/free text
 
-Việc column name là payload hoặc notes không có nghĩa vô hại. Nested JSON, UDF outputs và error tables có thể chứa secret/PII chưa có schema tường minh. Nên dùng **schema contract, content sampling có phạm vi, strict allowlist và detector coverage**.
+Naming a column `payload` or `notes` does not mean it is harmless. Nested JSON, UDF outputs, and error tables can hold secrets/PII without an explicit schema. Use **schema contracts, scoped content sampling, strict allowlists, and detector coverage**.
 
-## 12. Phân loại dữ liệu trong SaaS: record, workspace và sharing
+## 12. Data classification in SaaS: record, workspace, and sharing
 
-SaaS làm giảm quyền truy cập infrastructure của khách hàng nhưng **không giảm nhu cầu phân loại**. Ví dụ CRM, support-ticketing, collaboration, project-management và cloud document suite đều chứa dữ liệu do người dùng tạo.
+SaaS reduces customer access to underlying infrastructure but **does not reduce the need for classification**. For instance, CRM, support-ticketing, collaboration, project-management, and cloud document suites all hold user-generated data.
 
-### Các scope phân loại
+### Classification scopes
 
-| Scope SaaS | Ví dụ | Biện pháp cần xét |
+| SaaS scope | Example | Controls to consider |
 | --- | --- | --- |
-| **Tenant/workspace** | Tổ chức dùng một SaaS instance | Baseline policy, data owner, residency, SSO/MFA. |
-| **Group/team/project** | Workspace chung với vendor | Membership, invite rights, external access, purpose. |
-| **Record/object** | Customer contact, support ticket, deal | Field-level scope, attachment label, export restrictions. |
-| **Document/file** | Hợp đồng, bản vẽ, bảng dữ liệu | Nhãn nội dung, link sharing, version history và previews. |
-| **Comments/free text** | Người dùng tự nhập PII/secrets | Policy cho unstructured data và cảnh báo nhập thừa. |
-| **Automation/integration** | SaaS webhook, API token, sync task | Recipient và data fields thực chuyển. |
-| **Report/dashboard** | Query result hoặc saved view | Số liệu aggregate vẫn có thể liên kết cá nhân. |
-| **SaaS export/backup** | CSV, archive, vendor copy | Retention, deletion, access và attestations. |
+| **Tenant/workspace** | Organization using a SaaS instance | Baseline policy, data owner, residency, SSO/MFA. |
+| **Group/team/project** | Workspace shared with a vendor | Membership, invite rights, external access, purpose. |
+| **Record/object** | Customer contact, support ticket, deal | Field-level scope, attachment labels, export restrictions. |
+| **Document/file** | Contracts, drawings, spreadsheets | Content labels, link sharing, version history, and previews. |
+| **Comments/free text** | Users manually entering PII/secrets | Policy for unstructured data and over-entry warnings. |
+| **Automation/integration** | SaaS webhooks, API tokens, sync tasks | Recipients and actual data fields transferred. |
+| **Report/dashboard** | Query results or saved views | Aggregate metrics can still link to individuals. |
+| **SaaS export/backup** | CSV, archive, vendor copy | Retention, deletion, access, and attestations. |
 
-### Nhãn trong SaaS không tự có ở bản export
+### Labels in SaaS do not automatically persist in exports
 
-Một document có nhãn RESTRICTED trong SaaS có thể bị tải thành PDF, gửi email hoặc copy qua API integration. Các metadata bảo vệ ở source có thể **không theo file sang công cụ khác**. Cần **egress controls, watermark/redaction khi phù hợp, recipient rules, copy lineage và hướng dẫn sử dụng**; không giả định nhãn chỉ nằm trong UI SaaS luôn bảo vệ được file đã xuất.
+A document labeled RESTRICTED in SaaS can be downloaded as a PDF, emailed, or copied via API integration. Protective metadata at the source may **not follow the file into other tools**. **Egress controls, watermarking/redaction where appropriate, recipient rules, copy lineage, and usage guidance** are required; do not assume a label shown only in the SaaS UI always protects exported files.
 
-### Nếu SaaS không hỗ trợ gán nhãn chi tiết
+### If SaaS does not support granular labeling
 
-Các phương án gồm **không tải dữ liệu rủi ro cao vào SaaS**, tách workspaces, dùng reference thay raw data, chỉ tích hợp subset, hạn bulk exports, cấp quyền theo role/group, khóa external sharing hoặc dùng công cụ DLP/CASB nếu thực sự tương thích. **Biện pháp bù trừ phải được kiểm chứng**, không chỉ ghi “provider compliant”.
+Options include **not uploading high-risk data into SaaS**, segregating workspaces, using references instead of raw data, integrating only a subset, restricting bulk exports, granting permissions by role/group, disabling external sharing, or using DLP/CASB tools if genuinely compatible. **Compensating controls must be verified**, not merely noted as "provider compliant."
 
-## 13. SaaS connectors, OAuth scopes, APIs và marketplace apps
+## 13. SaaS connectors, OAuth scopes, APIs, and marketplace apps
 
-Một ứng dụng bên thứ ba được kết nối với SaaS có thể đọc/đồng bộ dữ liệu rộng hơn mục đích ban đầu nếu scope quá lớn. Phân loại phải tác động tới **quyền của integration**, không chỉ user-facing document labels.
+A third-party application connected to SaaS can read/sync data more broadly than originally intended if scopes are overly permissive. Classification must influence **integration permissions**, not just user-facing document labels.
 
-| Câu hỏi | Ví dụ kiểm tra |
+| Question | Verification example |
 | --- | --- |
-| **Ứng dụng nào?** | AppRef, publisher, contract, owner và purpose. |
-| **Scopes gì?** | READ_ALL_CONTACTS so với READ_ASSIGNED_TICKET_FIELDS. |
-| **Dữ liệu nào thực đi?** | Hàng/cột, attachments, comments, history, metadata. |
-| **Ai có quyền consent/admin approve?** | Identity và thẩm quyền của admin/caller. |
-| **Có onward sharing?** | Subprocessors, analytics vendor, marketplace extensions. |
-| **Lưu ở đâu?** | Region, tenant, vendor-managed database, backup. |
-| **Xóa/thu hồi thế nào?** | Revoke token không tự xóa những bản đã đồng bộ. |
-| **Version đổi thì sao?** | SaaS API hoặc app xin thêm quyền, payload thêm field mới. |
+| **Which application?** | AppRef, publisher, contract, owner, and purpose. |
+| **Which scopes?** | `READ_ALL_CONTACTS` versus `READ_ASSIGNED_TICKET_FIELDS`. |
+| **What data actually flows?** | Rows/columns, attachments, comments, history, metadata. |
+| **Who can consent/admin approve?** | Identity and authority of the admin/caller. |
+| **Is there onward sharing?** | Subprocessors, analytics vendors, marketplace extensions. |
+| **Where is it stored?** | Region, tenant, vendor-managed database, backups. |
+| **How is it deleted/revoked?** | Revoking a token does not automatically delete previously synced copies. |
+| **What if versions change?** | SaaS API or app requests additional permissions, or payload adds new fields. |
 
-### Scope tối thiểu
+### Minimum scopes
 
-Nếu integration chỉ tạo phiếu giao hàng, **shipmentRef, destination scope và contact relay** có thể đủ. Không cần cấp quyền đọc toàn CRM, comments lịch sử, danh sách identity documents hoặc mọi attachment. Khi SaaS không hỗ trợ scope nhỏ, cần **proxy hoặc service broker lọc dữ liệu**, hoặc cân nhắc không tích hợp.
+If an integration only creates shipping slips, **shipmentRef, destination scope, and a contact relay** may suffice. There is no need to grant read access to the entire CRM, historical comments, identity document lists, or all attachments. When SaaS does not support granular scopes, use a **proxy or service broker that filters data**, or consider not integrating.
 
-### Dữ liệu được gửi đi trước khi revoke
+### Data sent before revocation
 
-Sau khi thu hồi OAuth token, đối tác **có thể vẫn giữ copies**. Quy trình phải nối tới copy lineage, contractual deletion, retention và attestation. Không báo “đã xóa ở vendor” chỉ vì revoke thành công.
+After revoking an OAuth token, the partner **may still retain copies**. Processes must connect to copy lineage, contractual deletion, retention, and attestations. Do not report "deleted at vendor" merely because token revocation succeeded.
 
-## 14. Resource tags, labels và cloud-native enforcement
+## 14. Resource tags, labels, and cloud-native enforcement
 
-Cloud platforms có thể cung cấp **resource tags, IAM conditions, data labels, governance catalog, classification findings, encryption policies và DLP tools**. Chúng có ngữ nghĩa khác nhau; **không phải mọi tag dùng được trong mọi API action hoặc resource type**.
+Cloud platforms may offer **resource tags, IAM conditions, data labels, governance catalogs, classification findings, encryption policies, and DLP tools**. They have differing semantics; **not every tag works in every API action or resource type**.
 
-### Mô hình hai lớp
+### Two-layer model
 
-1. **Data classification registry**: sự thật về content scope, label/record class, purpose, owner và policy version.
-2. **Control-plane resource attributes**: ánh xạ những quyết định cần thiết sang bucket/database/topic/SaaS workspace/backup policy, với effective access tests.
+1. **Data classification registry**: source of truth for content scope, label/record class, purpose, owner, and policy version.
+2. **Control-plane resource attributes**: maps required decisions onto bucket/database/topic/SaaS workspace/backup policies, backed by effective access tests.
 
-### Ví dụ mapping từ dữ liệu sang control
+### Example mapping from data to controls
 
-| Classification/obligation | Action cần enforcement |
+| Classification/obligation | Required enforcement action |
 | --- | --- |
-| RESTRICTED document | DENY anonymous READ, hạn external SHARE, owner review trước EXPORT. |
-| CONFIDENTIAL contact fields | Column/record access hạn chế, mask ở view được duyệt, audit bulk export. |
-| INTERNAL operational reports | Chỉ workforce/service roles phù hợp; không public link mặc định. |
-| Customer data với residency scope | Chỉ storage/copy regions được duyệt, kiểm tra replicas và vendor. |
-| Records dưới valid hold | Ngăn disposition trái hold; không mở quyền dùng dữ liệu cho mục đích khác. |
-| Test dataset | Ưu tiên synthetic/verified masked, TTL và isolation. |
+| RESTRICTED document | DENY anonymous READ, restrict external SHARE, owner review before EXPORT. |
+| CONFIDENTIAL contact fields | Restricted column/record access, mask in approved views, audit bulk export. |
+| INTERNAL operational reports | Appropriate workforce/service roles only; no public link by default. |
+| Customer data with residency scope | Approved storage/copy regions only; check replicas and vendors. |
+| Records under valid hold | Prevent disposition violating hold; do not open access for other purposes. |
+| Test dataset | Prefer synthetic/verified masked data, TTL, and isolation. |
 
-**Tag/classification là một điều kiện của policy**, không phải chính policy. Ví dụ một resource có tag CONFIDENTIAL nhưng public ACL vẫn có thể lộ nếu policy không gắn tag vào enforcement hoặc một đường API cho phép bypass.
+**A tag/classification is a condition in a policy**, not the policy itself. For instance, a resource tagged CONFIDENTIAL with a public ACL can still leak if the policy does not bind the tag to enforcement or an API path allows bypass.
 
-### Điều cần kiểm tra theo vendor
+### What to verify per vendor
 
-- Policy có hỗ trợ **resource tags**, **object tags**, **data classifications** hoặc **request context** theo action hay không?
-- Condition keys có áp được cho **COPY, SHARE, RESTORE, EXPORT, LIST, DOWNLOAD, DELETE, DECRYPT** không?
-- Bản copy có **inherit metadata và effective policy** không?
-- Khi tag bị xóa/sai, **deny-by-default** có thực sự xảy ra không?
-- Một IAM role ở account khác có thể bypass qua resource policy/KMS grant không?
+- Does the policy support **resource tags**, **object tags**, **data classifications**, or **request context** per action?
+- Do condition keys apply to **COPY, SHARE, RESTORE, EXPORT, LIST, DOWNLOAD, DELETE, DECRYPT**?
+- Do copies **inherit metadata and effective policies**?
+- When a tag is deleted/malformed, does **deny-by-default** actually trigger?
+- Can an IAM role in another account bypass controls via a resource policy/KMS grant?
 
-## 15. IAM, ABAC, RBAC và quyền theo bối cảnh dữ liệu
+## 15. IAM, ABAC, RBAC, and data-context permissions
 
-**RBAC** dùng vai trò, còn **ABAC** bổ sung thuộc tính như label, tenant, purpose, region, actor clearance hoặc action. Trong cloud, hai cách thường kết hợp; **label của dataset không tự làm người có role admin trở thành người nhận được phép**.
+**RBAC** uses roles, while **ABAC** adds attributes such as label, tenant, purpose, region, actor clearance, or action. In the cloud, both approaches are often combined; **a dataset's label does not automatically make someone with an admin role an authorized recipient**.
 
 ### Decision tuple
 
@@ -375,227 +375,227 @@ accessDecision = f(
 )
 ~~~
 
-| Action | Ví dụ điều kiện |
+| Action | Example conditions |
 | --- | --- |
-| **READ** | Actor được phép xem đúng tenant/record/purpose, masking theo field. |
-| **WRITE/INGEST** | Data contract và nguồn được duyệt, không nhận extra fields. |
-| **COPY/EXPORT** | Recipient/destination hợp lệ, label/retention có thể enforce tại đích. |
-| **SHARE** | External recipient đã duyệt và onward sharing kiểm soát. |
-| **RESTORE** | Approved recovery purpose, isolated environment và current decisions. |
-| **DELETE** | Retention/hold/dependency eligibility và approval tương ứng. |
-| **DECRYPT** | Key grant scope phù hợp, không làm mở dữ liệu qua đường khác. |
-| **CLASSIFY/RECLASSIFY** | Owner/reviewer có thẩm quyền, evidence và audit. |
+| **READ** | Actor is permitted to view the exact tenant/record/purpose, with field-level masking. |
+| **WRITE/INGEST** | Approved data contract and source, rejecting extra fields. |
+| **COPY/EXPORT** | Valid recipient/destination; label/retention enforceable at destination. |
+| **SHARE** | Approved external recipient and controlled onward sharing. |
+| **RESTORE** | Approved recovery purpose, isolated environment, and current decisions. |
+| **DELETE** | Retention/hold/dependency eligibility and corresponding approval. |
+| **DECRYPT** | Appropriate key grant scope, not exposing data via another path. |
+| **CLASSIFY/RECLASSIFY** | Authorized owner/reviewer, evidence, and audit. |
 
-### Không tin tenant/purpose do request tự khai
+### Do not trust self-declared tenant/purpose in requests
 
-Một client có thể gửi tenantRef=A, purpose=SUPPORT hoặc label=PUBLIC trong request. **Identity, object ownership, workflow purpose và current classification** cần được resolve từ nguồn tin cậy. Nếu API chỉ kiểm tra nhãn nhưng không kiểm tra tenant/object, người dùng tenant A có thể đọc dữ liệu tenant B cùng mức nhạy cảm.
+A client can send `tenantRef=A`, `purpose=SUPPORT`, or `label=PUBLIC` in a request. **Identity, object ownership, workflow purpose, and current classification** must be resolved from trusted sources. If an API checks only the label without verifying tenant/object ownership, a user in tenant A could read tenant B's data at the same sensitivity level.
 
-### “Reader can export” là một quyết định riêng
+### "Reader can export" is a separate decision
 
-Một nhân viên được phép xem một ticket RESTRICTED trên UI để giải quyết công việc không đương nhiên được phép **bulk export toàn bộ các ticket** hoặc chuyển chúng sang một SaaS mới. Phân quyền nên xét **action, volume, recipient, purpose và data category**, không chỉ quyền “READ”.
+An employee permitted to view a RESTRICTED ticket in the UI to resolve a case is not automatically permitted to **bulk export all tickets** or transfer them to a new SaaS tool. Authorization should evaluate **action, volume, recipient, purpose, and data category**, not just "READ" permission.
 
-## 16. Encryption, KMS và label không phải một khái niệm
+## 16. Encryption, KMS, and labels are not the same concept
 
-Mã hóa giúp bảo vệ **data at rest/in transit** theo thiết kế, nhưng classification đánh giá **nội dung và các điều kiện xử lý**. Một file đã mã hóa vẫn có thể chứa dữ liệu RESTRICTED; người được cấp quyền decrypt sẽ thấy plaintext.
+Encryption helps protect **data at rest/in transit** by design, whereas classification evaluates **content and handling conditions**. An encrypted file can still contain RESTRICTED data; anyone granted decrypt permission will see plaintext.
 
-### Những tình huống cần xem xét
+### Scenarios to consider
 
-| Tình huống | Nhận định đúng |
+| Scenario | Correct assessment |
 | --- | --- |
-| Bucket mã hóa bằng key mặc định của cloud | Không chứng minh file bên trong là PUBLIC. |
-| DB snapshot với customer-managed key | Vẫn phải hạn quyền RESTORE, DECRYPT, COPY và key grants. |
-| Key được replicate cross-region | Residency và quyền phụ thuộc vào key/copy thực ở region nhận. |
-| Shared KMS key bảo vệ nhiều datasets | Hủy key có thể phá dữ liệu hợp lệ/hold; không dùng làm cách xóa từng record. |
-| Tokenization ở SaaS integration | Token mapping/key vault vẫn cần classification và access control. |
-| Client-side encryption | SaaS có thể không scan nội dung; không đồng nghĩa không cần inventory. |
-| TLS tới vendor | Bảo vệ luồng truyền, không hạn chế vendor lưu/đọc lại dữ liệu. |
+| Bucket encrypted with cloud default key | Does not prove the files inside are PUBLIC. |
+| DB snapshot with customer-managed key | Must still restrict RESTORE, DECRYPT, COPY, and key grants. |
+| Key replicated cross-region | Residency and permissions depend on actual keys/copies in the receiving region. |
+| Shared KMS key protecting multiple datasets | Destroying the key can destroy valid/held data; do not use for per-record deletion. |
+| Tokenization in SaaS integration | Token mapping/key vault still requires classification and access control. |
+| Client-side encryption | SaaS may be unable to scan content; does not eliminate the need for inventory. |
+| TLS to vendor | Protects transit; does not restrict vendor storage/re-reading of data. |
 
-### Khi không có quyền decrypt để scan
+### When decrypt permission is unavailable for scanning
 
-Nếu scanner không có quyền giải mã, kết quả phải thể hiện **DECRYPT_UNAVAILABLE hoặc PARTIAL_COVERAGE**, kết hợp classification từ source/metadata đã xác minh. Không cấp quyền rộng cho scanner chỉ để “đọc cho hết” khi chính sách/region không cho phép; có thể dùng approved local scan hoặc owner attestation với giới hạn rõ.
+If a scanner lacks decryption permissions, the result must reflect **DECRYPT_UNAVAILABLE or PARTIAL_COVERAGE**, combined with classification from verified source/metadata. Do not grant broad permissions to a scanner just to "read everything" when policy/region forbids it; an approved local scan or owner attestation with clear bounds may be used.
 
-## 17. Data residency và cross-border processing
+## 17. Data residency and cross-border processing
 
-Classification đa chiều có thể bao gồm **điều kiện vị trí lưu, xử lý và chia sẻ**, không chỉ mức độ nhạy cảm. Một dataset RESTRICTED có thể hợp lệ ở region A cho recovery, nhưng chưa được phép được copy sang region B để analytics.
+Multi-dimensional classification can include **conditions on storage, processing, and sharing locations**, not just sensitivity levels. A RESTRICTED dataset may be valid in region A for recovery, yet not permitted to be copied to region B for analytics.
 
-### Những nơi thường bị bỏ sót khi kiểm kê vị trí
+### Places commonly missed during location inventory
 
-- Primary DB và **read replicas**.
-- Object bucket, **noncurrent versions, backups và archival tier**.
-- Managed SaaS tenant, **subprocessors và vendor-managed backups**.
-- CI/CD artifacts, debugging logs, crash dumps và support tickets.
-- Data warehouse compute regions, **temporary query results và exports**.
-- AI provider request storage, embeddings, evaluation traces hoặc tool output.
-- Disaster-recovery snapshots, incident forensic copies và offline media.
+- Primary DB and **read replicas**.
+- Object buckets, **noncurrent versions, backups, and archival tiers**.
+- Managed SaaS tenants, **subprocessors, and vendor-managed backups**.
+- CI/CD artifacts, debugging logs, crash dumps, and support tickets.
+- Data warehouse compute regions, **temporary query results, and exports**.
+- AI provider request storage, embeddings, evaluation traces, or tool outputs.
+- Disaster-recovery snapshots, incident forensic copies, and offline media.
 
-### Phân loại không thay đánh giá quy định
+### Classification does not replace regulatory assessment
 
-Không tồn tại một quy tắc **“RESTRICTED phải ở quốc gia X”** đúng cho mọi tổ chức và mọi dữ liệu. Cần xác định **jurisdiction, loại dữ liệu, mục đích, contractual obligations, cross-border transfer conditions và region control** với owner có thẩm quyền. Policy engine kiểm tra **destination được duyệt** thay vì tự suy từ nhãn.
+There is no universal rule **"RESTRICTED must stay in country X"** valid for all organizations and all data. One must determine **jurisdiction, data type, purpose, contractual obligations, cross-border transfer conditions, and region controls** with authorized owners. The policy engine checks **approved destinations** rather than inferring them from labels alone.
 
-### Phân biệt vị trí storage và vị trí access
+### Distinguishing storage location from access location
 
-Dữ liệu lưu trong region A vẫn có thể được **đọc hoặc xử lý từ region B** qua SaaS admin, external vendor, remote support, query engine hoặc API. Đánh giá ranh giới cần xét **data plane, control plane, operators/recipients và exports**, không chỉ field Region trên dashboard.
+Data stored in region A can still be **read or processed from region B** via SaaS admins, external vendors, remote support, query engines, or APIs. Boundary assessment must consider **data planes, control planes, operators/recipients, and exports**, not solely the Region field on a dashboard.
 
-## 18. Backup, snapshot, replica và lịch sử phiên bản
+## 18. Backups, snapshots, replicas, and version history
 
-**Bản sao lịch sử vẫn mang dữ liệu nhạy cảm ở thời điểm tạo**, dù hệ thống nguồn hiện đã xóa field hoặc đổi nhãn. Một database snapshot hoặc object version có thể chứa hồ sơ đã bị correction/deletion sau đó.
+**Historical copies still carry the sensitive data present at the time of creation**, even if the source system has since deleted fields or changed labels. A database snapshot or object version may contain records subsequently corrected or deleted.
 
-| Bản sao | Quyết định phân loại cần có |
+| Copy | Required classification decision |
 | --- | --- |
-| **Full snapshot/backup** | Protection floor của toàn scope dữ liệu có thể phục hồi; source schema/label revision. |
-| **Incremental backup** | Nhãn artifact thực chứa và nhãn của restore point ghép cùng base/chain. |
-| **Read replica/DR copy** | Effective data, quyền, vùng, key, owner và label propagation tại đích. |
-| **Object noncurrent versions** | Phân loại version cũ theo content, không theo current object. |
-| **Cold archive** | Data class/record class, retrieval rights, lifecycle, hold và evidence. |
-| **Isolated restore/test clone** | Bản copy mới với owner/purpose/label/TTL, không được coi là tạm không cần quản lý. |
-| **SaaS-managed backup** | Scope nhà cung cấp xử lý, khả năng xóa, retention và attestations. |
+| **Full snapshot/backup** | Protection floor of the entire recoverable data scope; source schema/label revision. |
+| **Incremental backup** | Label of the artifact itself and label of the restore point combined with base/chain. |
+| **Read replica/DR copy** | Effective data, permissions, region, keys, owner, and label propagation at destination. |
+| **Object noncurrent versions** | Classify old versions by content, not by the current object. |
+| **Cold archive** | Data class/record class, retrieval rights, lifecycle, hold, and evidence. |
+| **Isolated restore/test clone** | New copy with owner/purpose/label/TTL; must not be treated as unmanaged temporary data. |
+| **SaaS-managed backup** | Scope handled by provider, deletion capability, retention, and attestations. |
 
-### Nhãn của incremental khác nhãn của restore point
+### Incremental label differs from restore point label
 
-Full backup F0 có identityDocument RESTRICTED; incremental I1 chỉ chứa thay đổi order status INTERNAL. **I1 artifact có thể không chứa raw ID**, nhưng restore point ghép F0 + I1 vẫn có khả năng phục hồi identityDocument nếu không có thay đổi loại bỏ nó đúng logic. Không hạ nhãn **toàn chuỗi** vì phiên bản incremental mới nhất có dữ liệu ít nhạy cảm.
+Full backup F0 contains RESTRICTED `identityDocument`; incremental I1 contains only INTERNAL order status changes. **The I1 artifact may not contain raw IDs**, yet the restore point combining F0 + I1 can still recover `identityDocument` unless a logical change removed it. Do not downgrade the **entire chain** because the latest incremental has less sensitive data.
 
-### Restore phải áp chính sách hiện hành
+### Restores must apply current policies
 
-Khi một bản backup cũ được khôi phục, cần đối soát **deletion/correction decisions, current labels, tenant authorization, secret revocations và retention holds** trước khi mở dữ liệu cho người dùng. Việc restore thành công về checksum không chứng minh bản dữ liệu được phục vụ hợp lệ.
+When an old backup is restored, one must reconcile **deletion/correction decisions, current labels, tenant authorization, secret revocations, and retention holds** before exposing data to users. A checksum-valid restore does not prove the dataset may be served lawfully.
 
-### Phân loại không tự cấp quyền xóa
+### Classification does not grant deletion authority
 
-Nhãn RESTRICTED giúp chọn control, nhưng **eligibility để xóa backup** phải xét retention schedule, record class, legal hold, backup dependencies và recovery objectives. Không tùy tiện hủy full base hoặc shared KMS key chỉ vì một record đã đủ điều kiện xóa.
+A RESTRICTED label guides control selection, whereas **eligibility to delete a backup** must consider the retention schedule, record class, legal hold, backup dependencies, and recovery objectives. Do not arbitrarily destroy a full base or shared KMS key simply because one record became eligible for deletion.
 
-## 19. Cloud logging, telemetry và error reporting là dữ liệu cần phân loại
+## 19. Cloud logging, telemetry, and error reporting are data requiring classification
 
-Object hoặc database đã được phân loại đúng nhưng **logs/traces** có thể ghi lại raw payload, URL parameters, headers, SQL bind values, exception messages, AI prompts hoặc file paths. Log store có thể trở thành **bản sao khối lượng lớn có quyền rộng hơn và retention dài hơn SoR**.
+Objects or databases may be classified properly while **logs/traces** record raw payloads, URL parameters, headers, SQL bind values, exception messages, AI prompts, or file paths. A log store can become a **high-volume copy with broader permissions and longer retention than the SoR**.
 
-### Ví dụ phân loại log
+### Log classification examples
 
-| Log field | Ví dụ | Handling |
+| Log field | Example | Handling |
 | --- | --- | --- |
-| routeTemplate, status, duration | Operational metadata | Structured allowlist và retention phù hợp. |
-| correlationRef opaque | Có thể liên kết request | Giới hạn scope và không nhúng email/phone. |
-| accountRef/customerRef | Pseudonymous/linkable ID | Chỉ khi cần, access/audit riêng. |
-| Full request body | Có thể đủ mọi data categories | Không ghi mặc định. |
-| Authorization/Cookie | Session credentials | Không ghi giá trị. |
-| SQL bound parameters | PII, token, free text | Không bật raw parameter logging trong production nhạy cảm. |
-| AI prompt/tool output | Có thể chứa dữ liệu cá nhân và bên thứ ba | Metadata/tokens/status, không raw text. |
-| Error screenshot/core dump | Có thể chứa PII/secrets | Quản lý như artifact nhạy cảm riêng. |
+| `routeTemplate`, `status`, `duration` | Operational metadata | Structured allowlist and appropriate retention. |
+| opaque `correlationRef` | Can link requests | Limit scope and do not embed email/phone. |
+| `accountRef`/`customerRef` | Pseudonymous/linkable ID | Only when needed; separate access/audit. |
+| Full request body | May contain all data categories | Do not log by default. |
+| `Authorization`/`Cookie` | Session credentials | Never log values. |
+| SQL bound parameters | PII, tokens, free text | Do not enable raw parameter logging in sensitive production. |
+| AI prompt/tool output | May contain personal and third-party data | Metadata/tokens/status, no raw text. |
+| Error screenshot/core dump | May contain PII/secrets | Manage as separate sensitive artifacts. |
 
-**Không đồng nhất mức DEBUG/ERROR với classification.** Một dòng ERROR có raw contact/secret có thể nhạy cảm hơn một dòng DEBUG chỉ ghi retryAttempt. Quyết định phải dựa **event schema và nội dung thực**, không chỉ tên log level.
+**Do not equate DEBUG/ERROR level with classification.** An ERROR line with raw contact details or a secret can be more sensitive than a DEBUG line recording only `retryAttempt`. Decisions must be based on **event schema and actual content**, not log level names alone.
 
-### Egress sang observability vendor
+### Egress to observability vendors
 
-Agent, collector, queue/DLQ, APM, SIEM và external vendor có thể tạo nhiều copies. Trước khi gửi, dùng **field allowlist tại nguồn**, sau đó bổ sung redaction/filtering trong processor như defense in depth. Nếu collector lưu raw spool rồi mới scrub, dữ liệu đã được thu ở một nơi khác.
+Agents, collectors, queues/DLQs, APMs, SIEMs, and external vendors can create multiple copies. Before sending, apply a **field allowlist at the source**, then add processor redaction/filtering as defense in depth. If a collector spools raw logs to disk before scrubbing, the data has already been collected in another place.
 
-### Giới hạn retention của log
+### Limiting log retention
 
-Audit records có thể có purpose và nghĩa vụ riêng; debug logs không nên mặc định giữ cùng thời hạn lâu nhất. Khi phát hiện PII lỡ ghi, cần kiểm kê **log store, index, dashboard export, incident ticket, backup và vendor copy**, không chỉ xóa một search result.
+Audit records may have distinct purposes and obligations; debug logs should not default to the longest retention period. When accidentally logged PII is discovered, inventory **log stores, indexes, dashboard exports, incident tickets, backups, and vendor copies**, rather than deleting only a single search result.
 
-## 20. AI/ML trên cloud: prompts, datasets, embeddings và outputs
+## 20. AI/ML on the cloud: prompts, datasets, embeddings, and outputs
 
-Cloud AI services, hosted LLMs, vector databases và ML training pipelines có thể đưa dữ liệu qua **nhiều lớp đầu vào và bản dẫn xuất**. Classification phải được xem ở cả **prompt, retrieved context, tool calls, evaluation/training set, embeddings, model outputs và logs**.
+Cloud AI services, hosted LLMs, vector databases, and ML training pipelines can pass data through **multiple input layers and derived copies**. Classification must examine **prompts, retrieved context, tool calls, evaluation/training sets, embeddings, model outputs, and logs**.
 
-| Asset AI | Rủi ro | Hướng phân loại/kiểm soát |
+| AI asset | Risk | Classification/control direction |
 | --- | --- | --- |
-| **Training/evaluation dataset** | Dữ liệu cá nhân được tái sử dụng ngoài purpose gốc | Data category/consent-condition review, minimization, approved recipient. |
-| **RAG source documents** | Access control của tài liệu gốc bị bỏ qua | Giữ label/ACL lineage tới document chunks. |
-| **Embedding/vector index** | Có thể liên kết hoặc suy luận nội dung nguồn | Phân loại theo risk, truy cập và lifecycle bản dẫn xuất. |
-| **User prompt** | Người dùng dán PII, secrets, hồ sơ bên thứ ba | Input minimization và policy routing trước model. |
-| **Tool input/output** | CRM/order/customer lookup trả quá nhiều field | Tool-scoped action/record/field authorization. |
-| **AI generated summary** | Mô hình nhắc lại thông tin nhạy cảm hoặc tạo suy diễn về cá nhân | Phân loại output theo nội dung/risk, kiểm soát recipient. |
-| **Prompt tracing/feedback** | Full text nằm trong logging/vendor analysis | Metadata-only events, retention và controls riêng. |
-| **Fine-tuned artifact/model** | Có thể chứa rủi ro ghi nhớ dữ liệu từ training | Đánh giá mô hình, mục đích, kiểm thử và model lifecycle. |
+| **Training/evaluation dataset** | Personal data reused outside original purpose | Data category/consent-condition review, minimization, approved recipient. |
+| **RAG source documents** | Access controls of source documents bypassed | Preserve label/ACL lineage down to document chunks. |
+| **Embedding/vector index** | Can link or infer source content | Classify by risk, access, and lifecycle of the derived artifact. |
+| **User prompt** | Users paste PII, secrets, third-party records | Input minimization and policy routing before the model. |
+| **Tool input/output** | CRM/order/customer lookup returns too many fields | Tool-scoped action/record/field authorization. |
+| **AI generated summary** | Model repeats sensitive info or generates inferences about individuals | Classify output by content/risk; control recipients. |
+| **Prompt tracing/feedback** | Full text lands in logging/vendor analysis | Metadata-only events, separate retention and controls. |
+| **Fine-tuned artifact/model** | May carry training data memorization risk | Model evaluation, purpose, testing, and model lifecycle. |
 
-### Ví dụ nguyên tắc giảm dữ liệu
+### Data minimization principle example
 
-Một chatbot trả lời “đơn hàng của tôi đang ở đâu?” thường chỉ cần **orderRef có thẩm quyền, shipmentStatus, ETA nếu có và ngôn ngữ phản hồi**. Không cần gửi full customer profile, giấy tờ xác minh, 200 ticket cũ hoặc lịch sử thanh toán sang model provider.
+A chatbot answering "where is my order?" typically needs only an **authorized `orderRef`, `shipmentStatus`, ETA if any, and response language**. There is no need to send the full customer profile, verification documents, 200 old tickets, or payment history to the model provider.
 
-### Không gọi mọi embedding là anonymous
+### Do not call every embedding anonymous
 
-Vector không hiển thị email dưới dạng plaintext nhưng có thể liên quan nội dung nhạy cảm, truy vấn tương tự hoặc tái liên kết qua metadata/auxiliary data. Vì vậy **classification và retention của embedding** cần xét nguồn, mục đích, quyền tìm kiếm và khả năng suy luận, không chỉ định dạng số.
+Vectors do not display emails in plaintext, yet they can relate to sensitive content, similar queries, or be re-linked via metadata/auxiliary data. Therefore **embedding classification and retention** must assess source, purpose, search permissions, and inference potential—not merely numeric format.
 
-## 21. Dữ liệu masking, tokenization, aggregation và synthetic copies
+## 21. Masking, tokenization, aggregation, and synthetic copies
 
-**Tối thiểu hóa dữ liệu** có thể giảm exposure trước khi chia sẻ cho SaaS, analytics hoặc QA, nhưng không phải mọi phép biến đổi đều cho phép tự hạ phân loại.
+**Data minimization** can reduce exposure before sharing with SaaS, analytics, or QA, yet not every transformation permits automatically downgrading classification.
 
-| Phép biến đổi | Lợi ích | Giới hạn cần kiểm chứng |
+| Transformation | Benefit | Limitations to verify |
 | --- | --- | --- |
-| **Projection/drop fields** | Không xuất những thuộc tính không phục vụ purpose | Raw file/staging/index/log có thể vẫn giữ nội dung. |
-| **Static masking** | Thay tên/địa chỉ thật bằng giá trị kiểm thử | Free text/quasi-ID có thể còn nhận diện được. |
-| **Dynamic masking** | Ẩn khi đọc qua policy-aware query | Underlying storage/snapshot vẫn có raw values. |
-| **Tokenization** | Consumer không cần plaintext identifier | Mapping/key vault và token linkability vẫn nhạy cảm. |
-| **Hashing** | Giảm hiển thị chuỗi gốc | Email/phone low entropy dễ dò; hash ổn định cho phép join. |
-| **Aggregation** | Giảm row-level detail | Nhóm nhỏ, differencing hoặc repeated queries gây suy luận. |
-| **Redaction** | Loại nội dung chọn lọc khỏi document/output | Hidden text, metadata, attachments, OCR và image pixels có thể còn. |
-| **Synthetic data** | QA không cần production copy | Phải kiểm tra tính giống cá nhân thật, memorization và nguồn tạo. |
+| **Projection/drop fields** | Does not output attributes not serving purpose | Raw files/staging/indexes/logs may still hold content. |
+| **Static masking** | Replaces real names/addresses with test values | Free text/quasi-IDs may remain identifiable. |
+| **Dynamic masking** | Hides on read via policy-aware queries | Underlying storage/snapshots still hold raw values. |
+| **Tokenization** | Consumer does not need plaintext identifier | Mapping/key vault and token linkability remain sensitive. |
+| **Hashing** | Reduces raw string visibility | Low-entropy emails/phones are guessable; deterministic hashes enable joins. |
+| **Aggregation** | Reduces row-level detail | Small groups, differencing, or repeated queries enable inference. |
+| **Redaction** | Selectively removes content from documents/outputs | Hidden text, metadata, attachments, OCR, and image pixels may remain. |
+| **Synthetic data** | QA does not need production copies | Must check similarity to real individuals, memorization, and generation source. |
 
-### Reclassify bản dẫn xuất khi nào?
+### When to reclassify derived copies?
 
-Chỉ sau khi có **transform manifest, output identity/version, test coverage, risk of re-identification, purpose/recipient review và evidence**. Ví dụ bản synthetic QA đạt điều kiện có thể có label riêng, trong khi **raw snapshot nguồn vẫn RESTRICTED** và không được tự hạ nhãn.
+Only after having a **transform manifest, output identity/version, test coverage, re-identification risk assessment, purpose/recipient review, and evidence**. For instance, a qualified synthetic QA dataset may receive its own label, while **the raw source snapshot remains RESTRICTED** and must not be automatically downgraded.
 
-### Data minimization ngay trước SaaS egress
+### Data minimization right before SaaS egress
 
-Khi gửi dữ liệu từ DB sang CRM, **chọn đúng columns/rows và relay references** trước khi gọi SaaS API. Không đưa full entity vào webhook rồi hy vọng provider sẽ bỏ field thừa, vì dữ liệu đã rời khỏi boundary.
+When sending data from a DB to CRM, **select exact columns/rows and relay references** before calling the SaaS API. Do not put the full entity into a webhook hoping the provider will drop extra fields, because the data has already left the boundary.
 
-## 22. Retention, legal hold và deletion trên Cloud/SaaS
+## 22. Retention, legal hold, and deletion on Cloud/SaaS
 
-**Classification level không định nghĩa thời hạn lưu giữ**. Retention cần dựa trên **purpose, record class, event trigger, contractual/legal obligations, recovery needs và hold decisions** được duyệt. Cùng nhãn CONFIDENTIAL nhưng hồ sơ hỗ trợ tạm thời và hồ sơ giao dịch có thể có thời hạn khác.
+**Classification level does not define retention duration.** Retention must be based on approved **purpose, record class, event trigger, contractual/legal obligations, recovery needs, and hold decisions**. Two datasets both labeled CONFIDENTIAL—temporary support records and transaction records—may have different retention periods.
 
-### Các copy cần xét khi đủ điều kiện disposition
+### Copies to evaluate when eligible for disposition
 
-1. **Source rows/objects** ở managed DB/SaaS, kể cả file attachments.
-2. **Read replicas, materialized views, search indexes và caches**.
-3. **Object versions, snapshots, backups, PITR logs và archives**.
-4. **Warehouse/lake imports, notebooks, exported CSV/Parquet**.
-5. **SaaS connectors, vendors, subprocessors và offline copies**.
-6. **Observability traces, debug logs, error reports và incident artifacts**.
-7. **Test/dev/QA restore copies** và CI artifacts.
-8. **AI prompts, derived embeddings, indexes và model-related stores** theo khả năng/điều kiện áp dụng.
+1. **Source rows/objects** in managed DB/SaaS, including file attachments.
+2. **Read replicas, materialized views, search indexes, and caches**.
+3. **Object versions, snapshots, backups, PITR logs, and archives**.
+4. **Warehouse/lake imports, notebooks, exported CSVs/Parquet**.
+5. **SaaS connectors, vendors, subprocessors, and offline copies**.
+6. **Observability traces, debug logs, error reports, and incident artifacts**.
+7. **Test/dev/QA restore copies** and CI artifacts.
+8. **AI prompts, derived embeddings, indexes, and model-related stores** as applicable/supported.
 
-### Xóa được ở SoR chưa chắc xóa hết
+### Deleting at the SoR does not mean deleted everywhere
 
-Một DELETE tại database chính có thể không chạm **noncurrent object versions, backup bất biến, SaaS archive hoặc vendor copy**. Cần trạng thái theo từng nơi: **NOT_ELIGIBLE, ELIGIBLE, SCHEDULED, EXECUTED, VERIFIED, PENDING_LOCK_EXPIRY, PROVIDER_ATTESTED, PARTIAL/EXCEPTION**. Không gọi mọi trạng thái là “xóa xong”.
+A DELETE in the primary database may not touch **noncurrent object versions, immutable backups, SaaS archives, or vendor copies**. Track per-location states: **NOT_ELIGIBLE, ELIGIBLE, SCHEDULED, EXECUTED, VERIFIED, PENDING_LOCK_EXPIRY, PROVIDER_ATTESTED, PARTIAL/EXCEPTION**. Never call every state "deleted."
 
 ### Restore-time reconciliation
 
-Backup giữ lịch sử có thể làm dữ liệu đã xóa xuất hiện trở lại khi restore. Do đó **deletion/correction/label ledger** có nguồn đáng tin độc lập bản backup cũ; restore trong vùng cách ly; áp current decisions, ACL, tenant isolation và secret revocation trước promotion.
+Backups preserve history and can cause deleted data to reappear upon restore. Therefore, maintain a **trusted deletion/correction/label ledger** independent of old backups; restore into an isolated zone; and apply current decisions, ACLs, tenant isolation, and secret revocations before promotion.
 
 ### Cloud/SaaS vendor limitations
 
-Khách hàng có thể không truy cập được các backup nội bộ của SaaS provider. Khi đó cần dựa trên **product capabilities, contract, retention/erasure commitments và attestations** phù hợp. Ghi đúng loại bằng chứng: một lời xác nhận theo lịch không tự bằng “đã xóa vật lý từng storage block”.
+Customers may not be able to access a SaaS provider's internal backups. In such cases, rely on appropriate **product capabilities, contracts, retention/erasure commitments, and attestations**. Record the exact type of evidence: a scheduled confirmation does not automatically equal "physically erased every storage block."
 
-## 23. Classification drift và reclassification theo sự kiện
+## 23. Classification drift and event-driven reclassification
 
-Cloud assets thay đổi rất nhanh: file mới được tải lên, schema có cột mới, SaaS integration bật thêm scope, model pipeline tạo bảng dẫn xuất. Nhãn gắn một lần khi resource được provision dễ **không còn phản ánh content thực**.
+Cloud assets change rapidly: new files are uploaded, schemas gain columns, SaaS integrations enable broader scopes, and model pipelines generate derived tables. A label attached once at resource provisioning can easily **stop reflecting actual content**.
 
-### Trigger điển hình
+### Typical triggers
 
-| Trigger | Ví dụ | Phản ứng |
+| Trigger | Example | Response |
 | --- | --- | --- |
-| **New content** | Upload ID document vào bucket trước đó chỉ có ảnh sản phẩm | Cập nhật object label và resource protection floor. |
-| **Schema change** | Thêm phone/identityNumber vào bảng INTERNAL | Schema/field classification review, scan & access tests. |
-| **Content detection** | DLP tìm secret trong ticket free text | Restrict read/export, owner review và incident rotation nếu cần. |
-| **New SaaS connector** | CRM app được cấp READ_ALL_CONTACTS | Recipient/purpose/scope review trước sync. |
-| **Cross-region replication** | Bản DR thiếu tag/IAM hiện hành | Copy-level reconciliation và policy enforcement. |
-| **Derived dataset** | Join nhiều bảng tạo khả năng tái nhận diện | Đánh giá lại output, không inherit mức thấp nhất. |
-| **Masked export** | Một file QA đã scrub | Verify transform output và classification decision riêng. |
-| **Deletion/correction** | Source đã xóa contact nhưng backup còn | Bảo vệ historical copies và restore suppression. |
-| **Provider feature change** | SaaS đổi permission model hoặc API fields | Revalidate controls, detect new egress. |
-| **Policy/version upgrade** | Taxonomy đổi nghĩa RESTRICTED | Migration và mapping lại effective handling. |
+| **New content** | Uploading an ID document into a bucket that previously held only product images | Update object label and resource protection floor. |
+| **Schema change** | Adding `phone`/`identityNumber` to an INTERNAL table | Schema/field classification review, scan & access tests. |
+| **Content detection** | DLP finds a secret in ticket free text | Restrict read/export, owner review, and incident rotation if needed. |
+| **New SaaS connector** | CRM app granted `READ_ALL_CONTACTS` | Recipient/purpose/scope review prior to sync. |
+| **Cross-region replication** | DR copy missing current tags/IAM | Copy-level reconciliation and policy enforcement. |
+| **Derived dataset** | Joining multiple tables creates re-identification capability | Re-evaluate output; do not inherit the lowest level. |
+| **Masked export** | A scrubbed QA file | Verify transform output and separate classification decision. |
+| **Deletion/correction** | Source deleted contact, yet backup remains | Protect historical copies and restore suppression. |
+| **Provider feature change** | SaaS changes permission model or API fields | Revalidate controls; detect new egress. |
+| **Policy/version upgrade** | Taxonomy changes the definition of RESTRICTED | Migration and remapping of effective handling. |
 
-### Hai nhãn cần được lưu
+### Two labels that must be stored
 
-**classificationAtCapture/AtCreation** cho audit; **currentEffectiveHandlingDecision** cho quyền và xử lý hiện tại. Không xóa dấu vết lịch sử chỉ để dashboard đồng nhất, nhưng cũng không giữ **quyền cũ** khi đã phát hiện dữ liệu nhạy cảm hơn.
+**`classificationAtCapture`/`AtCreation`** for audit; **`currentEffectiveHandlingDecision`** for current permissions and handling. Do not erase historical trails just to make dashboards uniform, yet do not keep **old permissive access** once more sensitive data is detected.
 
-### Stale label xử lý ra sao?
+### How to handle stale labels?
 
-Nếu source manifest/version không còn khớp, đánh dấu **STALE_REVIEW_REQUIRED** và hạn chế hành động tăng rủi ro (public, external copy, bulk export, general QA restore) tới khi đánh giá lại. Không coi label chưa cập nhật là lời cho phép tiếp tục chia sẻ.
+If the source manifest/version no longer matches, mark **`STALE_REVIEW_REQUIRED`** and restrict risk-increasing actions (public access, external copies, bulk exports, general QA restores) until re-evaluated. Do not treat an outdated label as permission to continue sharing.
 
-## 24. Quy trình phân loại trong chu kỳ phát triển ứng dụng
+## 24. Classification workflow in the application lifecycle
 
-Classification hiệu quả phải được áp **trước khi dữ liệu được thu/chuyển**, không đợi scan vài tháng sau rồi mới phát hiện một SaaS chứa dữ liệu không phù hợp.
+Effective classification must be applied **before data is collected or transferred**, rather than waiting for a scan months later to discover a SaaS holds inappropriate data.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu sản phẩm / tính năng"] --> B["Purpose, data field necessity, recipient review"]
+    A["Product / feature requirement"] --> B["Purpose, data field necessity, recipient review"]
     B --> C["Data contract & schema classification"]
     C --> D["IaC/SaaS connector destination policy"]
     D --> E["Deploy private resources with safe defaults"]
@@ -611,24 +611,24 @@ flowchart TD
     L --> M["Reclassification, retention, deletion evidence"]
 ~~~
 
-### Những điểm kiểm soát nên tự động hóa
+### Controls that should be automated
 
-- **PR/schema review:** field mới có category, label, purpose, retention và owner?
-- **IaC validation:** bucket/database mới private by default, region/key/roles đúng chính sách?
-- **SaaS connector approval:** OAuth scopes, fields, recipients và vendor được duyệt?
-- **Ingest contract:** reject/drop fields ngoài allowlist, không log raw payload?
-- **DLP/scan:** cover được dữ liệu thực, UNKNOWN có bị chặn chia sẻ?
-- **Access test:** anonymous/external/other-tenant readers không đọc được?
-- **Copy event:** export/snapshot/restore có lineage và policy ở destination?
-- **Lifecycle:** TTL/retention/hold/backup dependency được đăng ký?
+- **PR/schema review:** do new fields have category, label, purpose, retention, and owner?
+- **IaC validation:** are new buckets/databases private by default with policy-compliant region/key/roles?
+- **SaaS connector approval:** are OAuth scopes, fields, recipients, and vendors approved?
+- **Ingest contract:** reject/drop fields outside the allowlist, and do not log raw payloads?
+- **DLP/scan:** does it cover actual data, and is UNKNOWN blocked from sharing?
+- **Access test:** are anonymous/external/other-tenant readers denied?
+- **Copy event:** do exports/snapshots/restores carry lineage and destination policies?
+- **Lifecycle:** are TTL/retention/hold/backup dependencies registered?
 
-### Không biến scanner thành single point of truth
+### Do not turn the scanner into a single point of truth
 
-Nếu scanner unavailable, không nên **mặc định PUBLIC** để business tiếp tục chạy. Tùy mức rủi ro có thể **ghi private vào vùng được phép và review sau**, nhưng không phát hành ra recipient ngoài scope hoặc tự bỏ qua classification mandatory. Availability của chức năng phải được thiết kế cùng fail-safe policy, không phụ thuộc việc vô hiệu hóa kiểm soát bảo vệ dữ liệu.
+If the scanner is unavailable, do not **default to PUBLIC** just to keep business running. Depending on risk, one may **write privately to an approved zone and review later**, but never release to out-of-scope recipients or silently bypass mandatory classification. Functional availability must be designed alongside fail-safe policies, not by disabling data protection controls.
 
-## 25. Policy-as-data: một mô hình phân loại và kiểm soát cho Cloud/SaaS
+## 25. Policy-as-data: a classification and control model for Cloud/SaaS
 
-Ví dụ YAML sau là **mẫu logic để xây policy registry**, không phải syntax áp dụng trực tiếp cho một cloud provider hoặc SaaS cụ thể. Các tên policy/role/condition cần được map qua tính năng thật, có tests và review.
+The YAML example below is a **logical pattern for building a policy registry**, not syntax directly applicable to a specific cloud provider or SaaS. Policy/role/condition names must be mapped to real product capabilities, backed by tests and review.
 
 ~~~yaml
 cloudDataClassificationPolicy:
@@ -733,17 +733,17 @@ cloudDataClassificationPolicy:
     - scan_coverage_loss_or_sensitive_data_finding
 ~~~
 
-### Phân tích policy
+### Policy analysis
 
-**resourceFloorRule** chỉ dùng nếu có thang mức nhạy cảm tuyến tính phù hợp; các chiều khác như tenant, residency, purpose hay holds phải **giữ điều kiện độc lập**. **noFieldLevelSecurityFallback** có nghĩa khi SaaS không hỗ trợ bảo vệ từng field thì cần **giảm dữ liệu nhập hoặc hạn quyền/tách workspace**, không cho rằng có engine tự xử lý câu chữ đó.
+**`resourceFloorRule`** applies only when a suitable linear sensitivity scale exists; other dimensions such as tenant, residency, purpose, or holds must **maintain independent conditions**. **`noFieldLevelSecurityFallback`** means that when SaaS lacks per-field protection, one must **reduce ingested data or restrict permissions/segregate workspaces**, rather than assuming an engine automatically implements that wording.
 
-### Không lấy YAML làm bằng chứng hoàn thành
+### Do not take YAML as proof of completion
 
-Một registry có policy APPROVED nhưng một bucket vẫn mở public hoặc một connector vẫn sync toàn CRM thì **control thực tế chưa đạt**. Bắt buộc kiểm tra **effective IAM, KMS grants, actual exports, SaaS app scopes, object versions và copy destinations** với nguồn có thẩm quyền.
+A registry holding an APPROVED policy while a bucket remains public or a connector still syncs the entire CRM means **the actual control is not met**. One must verify **effective IAM, KMS grants, actual exports, SaaS app scopes, object versions, and copy destinations** against authoritative sources.
 
-## 26. Manifest JSON: dataset có phân loại và bối cảnh cloud/SaaS
+## 26. JSON manifest: classified dataset with cloud/SaaS context
 
-Manifest tách **classificationAtCreation** và **currentHandlingDecision**, đồng thời tránh đặt raw PII hoặc secrets trong catalog.
+The manifest separates **`classificationAtCreation`** from **`currentHandlingDecision`**, while avoiding placing raw PII or secrets in the catalog.
 
 ~~~json
 {
@@ -807,17 +807,17 @@ Manifest tách **classificationAtCreation** và **currentHandlingDecision**, đ�
 }
 ~~~
 
-### Điều cần đọc đúng
+### Interpreting this accurately
 
-**CONFIDENTIAL** là mức bảo vệ theo ví dụ, không phải căn cứ hợp pháp cho mọi hoạt động xử lý. **PARTIAL_COVERAGE** nghĩa vẫn có content chưa được inspection. **KnownCopyCount** là kết quả từ registry ở thời điểm kiểm tra, không chứng minh không có shadow copies. **ApprovedRegionsRef** không tự ngăn remote operator ở ngoài region đọc dữ liệu.
+**CONFIDENTIAL** is an illustrative protection level, not a lawful basis for all processing activities. **PARTIAL_COVERAGE** means content still exists that has not been inspected. **KnownCopyCount** reflects the registry at check time, not proof that no shadow copies exist. **ApprovedRegionsRef** does not automatically prevent remote operators outside the region from reading data.
 
-### Khi manifest phải thay đổi
+### When the manifest must change
 
-Một schema bổ sung identityDocument, một SaaS app mới kết nối hoặc một data owner nâng nhãn có thể đòi hỏi **currentHandlingDecision mới** mà vẫn giữ **classificationAtCreation** cho audit. Không chỉnh sửa lùi lịch sử để che quyết định sai; gắn decision/evidence mới và enforce thay đổi.
+A schema adding `identityDocument`, a newly connected SaaS app, or a data owner raising a label may require a **new `currentHandlingDecision`** while preserving **`classificationAtCreation`** for audit. Do not retroactively alter history to conceal wrong decisions; attach a new decision/evidence and enforce the change.
 
-## 27. SQL catalog: mô hình kiểm kê tài sản và copy-level classification
+## 27. SQL catalog: asset inventory and copy-level classification model
 
-Mô hình PostgreSQL bên dưới để **minh họa quản trị metadata**, không tự đọc dữ liệu production hoặc thay resource IAM. Quyền và dữ liệu catalog vẫn cần kiểm soát vì opaque references có thể liên kết với cá nhân/tổ chức.
+The PostgreSQL model below **illustrates metadata governance**; it does not directly read production data or replace resource IAM. Catalog permissions and data still require controls because opaque references may be linkable to individuals/organizations.
 
 ~~~sql
 CREATE TABLE cloud_data_asset (
@@ -884,20 +884,20 @@ CREATE TABLE classification_decision_audit (
 );
 ~~~
 
-### Khác biệt giữa asset và copy
+### Difference between asset and copy
 
-**cloud_data_asset** mô tả nguồn/scope được phân loại; **cloud_asset_copy** mô tả các bản tại account, SaaS, archive hoặc region khác có quyền và lifecycle riêng. Không coi **một assetRef có trạng thái VERIFIED** là mọi copy đều đã được xác minh. Một export CSV từ warehouse sang SaaS phải có copyRef/recipient/destination/purpose rõ.
+**`cloud_data_asset`** describes the classified source/scope; **`cloud_asset_copy`** describes copies in other accounts, SaaS, archives, or regions with their own permissions and lifecycles. Do not treat **an `assetRef` with status VERIFIED** as meaning every copy is verified. A CSV export from warehouse to SaaS must have explicit `copyRef`/`recipient`/`destination`/`purpose`.
 
-### Catalog không phải enforcement
+### Catalog is not enforcement
 
-Nếu database catalog báo PRIVATE nhưng resource policy thực có anonymous read, trạng thái hiệu lực phải lấy từ **cloud/SaaS provider APIs và kiểm tra danh tính**. Catalog cần **reconciliation** thay vì chỉ cập nhật từ kế hoạch IaC.
+If the database catalog says PRIVATE yet the actual resource policy grants anonymous read, effective state must come from **cloud/SaaS provider APIs and identity checks**. The catalog needs **reconciliation** rather than updates solely from IaC plans.
 
-## 28. SQL báo cáo drift và các nơi có thể phân loại sai
+## 28. SQL reporting for drift and potential misclassifications
 
-Các truy vấn chỉ giúp **phát hiện candidate để review**, không tự tạo hoặc thay thế quyết định policy. Tên status là minh họa theo schema ở mục trước.
+These queries only help **identify candidates for review**; they do not automatically generate or replace policy decisions. Status names are illustrative per the schema in the previous section.
 
 ~~~sql
--- Asset có data scope RESTRICTED nhưng protection floor thấp.
+-- Asset has RESTRICTED data scope but a lower protection floor.
 SELECT DISTINCT a.asset_ref, a.sensitivity_floor,
        s.dataset_ref, s.source_label_ref
 FROM cloud_data_asset AS a
@@ -906,7 +906,7 @@ JOIN cloud_asset_data_scope AS s
 WHERE s.source_label_ref = 'RESTRICTED'
   AND a.sensitivity_floor <> 'RESTRICTED';
 
--- Asset scan chưa đủ coverage hoặc chưa kiểm tra gần đây.
+-- Asset scan lacks sufficient coverage or has not been verified recently.
 SELECT asset_ref, asset_type, scan_coverage_state, last_verified_at
 FROM cloud_data_asset
 WHERE scan_coverage_state IN (
@@ -918,7 +918,7 @@ WHERE scan_coverage_state IN (
     'STALE'
 );
 
--- Copy có effective access public cho dữ liệu không công khai.
+-- Copy has public effective access for non-public data.
 SELECT a.asset_ref, a.sensitivity_floor,
        c.copy_ref, c.destination_ref, c.region_ref
 FROM cloud_data_asset AS a
@@ -927,7 +927,7 @@ JOIN cloud_asset_copy AS c
 WHERE a.sensitivity_floor <> 'PUBLIC'
   AND c.effective_access_state = 'PUBLIC_OR_ANONYMOUS';
 
--- Asset có nhiều bản copy khác nhau về nhãn hiệu lực.
+-- Asset has multiple copies with differing effective labels.
 SELECT source_asset_ref,
        count(DISTINCT effective_label_ref) AS distinct_labels,
        count(*) AS known_copy_count
@@ -935,23 +935,23 @@ FROM cloud_asset_copy
 GROUP BY source_asset_ref
 HAVING count(DISTINCT effective_label_ref) > 1;
 
--- Bản copy đã hết ngữ cảnh sử dụng nhưng chưa có disposition outcome.
+-- Copy whose usage context has ended without a disposition outcome.
 SELECT copy_ref, destination_type, purpose_ref, copy_state
 FROM cloud_asset_copy
 WHERE copy_state IN ('UNKNOWN', 'PENDING_DISPOSITION', 'REVIEW_REQUIRED');
 ~~~
 
-### Vì sao không tự sửa nhãn bằng SQL?
+### Why not auto-fix labels via SQL?
 
-Hai copies cùng source nhưng khác nhãn có thể là **một bản raw và một bản đã masking được review**; cần nhìn transform lineage trước khi coi lệch nhãn là lỗi. Ngược lại cùng nhãn không chứng minh quyền IAM tương đương. Phải kiểm tra **version, provenance, data content, classification decision và effective access**.
+Two copies from the same source with different labels may be **one raw copy and one reviewed masked copy**; one must inspect transform lineage before treating label divergence as an error. Conversely, identical labels do not prove equivalent IAM permissions. One must check **version, provenance, data content, classification decision, and effective access**.
 
-### Phát hiện drift source revision
+### Detecting source revision drift
 
-Muốn so source_label_revision với nhãn hiện hành phải **đọc trusted data classification registry** qua connector hoặc sync được duyệt. Không tự suy một source revision mới luôn khiến classification tăng hoặc giảm; nội dung/scope thay đổi cần được xét cụ thể.
+Comparing `source_label_revision` against current labels requires **reading the trusted data classification registry** via an approved connector or sync. Do not automatically assume a new source revision always raises or lowers classification; content/scope changes must be examined specifically.
 
-## 29. Mã giả: classification tại điểm ingest vào cloud
+## 29. Pseudocode: classification at cloud ingest
 
-Gán nhãn an toàn cần được nối với **trusted identity, field/purpose contract, classification registry và destination policy**, không chờ đến khi object/bảng đã public mới scan.
+Safe labeling must be connected to **trusted identity, field/purpose contracts, the classification registry, and destination policy**, rather than waiting until an object/table is already public before scanning.
 
 ~~~text
 function classifyAndIngest(request, authenticatedPrincipal):
@@ -1025,16 +1025,16 @@ function classifyAndIngest(request, authenticatedPrincipal):
     return ACCEPT_METADATA_ONLY(stored.opaqueAssetRef, decision.ref)
 ~~~
 
-### Các nguyên tắc đặc biệt
+### Key principles
 
-- **Client không quyết định label/tenant/purpose.** Những giá trị tự khai phải được xác minh với source, identity và registry.
-- **Schema validation khác classification:** một field đúng kiểu vẫn có thể không cần hoặc thuộc dữ liệu nhạy cảm.
-- **Scan kết thúc muộn:** chỉ lưu private trước khi có phê duyệt share/export và content coverage.
-- **Registration failure:** nếu object đã tồn tại nhưng catalog chưa ghi nhận, không mở public và không bỏ mặc bản mồ côi.
-- **Data contract drift:** producer bổ sung nested field làm phát sinh classification review chứ không tự chảy vào data lake.
-- **Không log raw request khi reject**, kể cả middleware/error handler.
+- **Clients do not decide label/tenant/purpose.** Self-declared values must be verified against source, identity, and registries.
+- **Schema validation differs from classification:** a validly typed field may still be unnecessary or sensitive data.
+- **Delayed scan completion:** store privately until share/export approval and content coverage exist.
+- **Registration failure:** if an object exists yet the catalog failed to record it, do not expose it publicly or leave it orphaned.
+- **Data contract drift:** a producer adding a nested field triggers classification review rather than flowing automatically into the data lake.
+- **Do not log raw requests on rejection**, including in middleware/error handlers.
 
-## 30. Mã giả: policy decision khi READ, SHARE, EXPORT hoặc COPY
+## 30. Pseudocode: policy decision on READ, SHARE, EXPORT, or COPY
 
 ~~~text
 function authorizeCloudDataAction(principal, resourceRef, action, target):
@@ -1083,17 +1083,17 @@ function authorizeCloudDataAction(principal, resourceRef, action, target):
     return result.scopedOutcome
 ~~~
 
-### Vì sao phải kiểm tra từng action?
+### Why must each action be checked?
 
-Một support agent có thể được phép **READ một ticket được giao**, nhưng không được **EXPORT 10.000 records**, không được **SHARE toàn CRM** và không được **RESTORE toàn database vào QA**. Tương tự, quản trị viên backup có thể được phép **CREATE snapshot** nhưng không được cấp ngay quyền **DECRYPT hoặc COPY_TO_EXTERNAL_ACCOUNT**.
+A support agent may be permitted to **READ an assigned ticket**, yet not **EXPORT 10,000 records**, not **SHARE the entire CRM**, and not **RESTORE the entire database into QA**. Similarly, a backup administrator may be allowed to **CREATE snapshots** without immediately being granted **DECRYPT or COPY_TO_EXTERNAL_ACCOUNT**.
 
-### Chống TOCTOU
+### Preventing TOCTOU
 
-Giữa thời điểm phân loại và thực thi, **record owner, label, IAM policy hoặc recipient grants** có thể thay đổi. Cần ràng buộc **resource identity/version và policy revision**, re-evaluate trước hành động nhạy cảm; nếu môi trường không hỗ trợ giao dịch thống nhất giữa clouds, dùng **gating, idempotency, reconciliation và compensation** có kiểm chứng.
+Between classification and execution, **record owners, labels, IAM policies, or recipient grants** can change. Bind **resource identity/version and policy revision**, and re-evaluate before sensitive actions; if the environment lacks cross-cloud atomic transactions, use verified **gating, idempotency, reconciliation, and compensation**.
 
-## 31. State machine xử lý classification có kiểm chứng
+## 31. Verifiable classification processing state machine
 
-Một bảng boolean isClassified=true không đủ diễn đạt việc scanner chưa đọc hết encrypted file, nhãn mới phát hiện hoặc bản sao ở region khác chưa áp IAM.
+A boolean column `isClassified=true` is insufficient to express that a scanner has not finished reading an encrypted file, a label was newly discovered, or a copy in another region has not yet applied IAM.
 
 ~~~mermaid
 stateDiagram-v2
@@ -1116,180 +1116,180 @@ stateDiagram-v2
     DISPOSITION_VERIFIED --> [*]
 ~~~
 
-### Trạng thái cần gắn với scope
+### State must be bound to scope
 
-Nếu raw source đạt CLASSIFICATION_DECIDED nhưng SaaS copy ở region B chưa được kiểm chứng, **không nên đánh dấu mọi bản sao APPROVED**. Một request có thể hoàn thành phần catalog nhưng còn **COPY_POLICY_PENDING** ở recipient. Mỗi **object version, managed dataset, snapshot, restored copy và SaaS export** cần có trạng thái/evidence thích hợp.
+If the raw source reaches `CLASSIFICATION_DECIDED` while a SaaS copy in region B has not yet been verified, **do not mark all copies APPROVED**. A request may complete on the catalog side while remaining **`COPY_POLICY_PENDING`** at the recipient. Each **object version, managed dataset, snapshot, restored copy, and SaaS export** needs its own appropriate state/evidence.
 
-### Cấp bảo vệ khi UNKNOWN
+### Protection level when UNKNOWN
 
-UNKNOWN không mặc định có nghĩa mọi dữ liệu đều RESTRICTED theo luật định, nhưng phải có **protection floor bảo thủ dựa nguồn và rủi ro**, quyền hẹp và owner review. Nếu một business workflow cần giữ hoạt động, có thể cho **private storage với access hạn chế** trong khi chờ scan, nhưng không mở external sharing hoặc dùng chưa đủ điều kiện.
+UNKNOWN does not automatically mean all data is legally RESTRICTED, yet it must carry a **conservative protection floor based on source and risk**, narrow permissions, and owner review. If a business workflow must stay operational, **private storage with restricted access** may be allowed while awaiting scan, without opening external sharing or unverified uses.
 
-## 32. Bằng chứng, kiểm chứng runtime và giới hạn của automation
+## 32. Evidence, runtime verification, and automation limits
 
-Chỉ một danh sách “tài nguyên đã có nhãn” không đủ; cần biết **nhãn thực sự làm thay đổi quyền nào và dữ liệu có nằm trong scope đã scan không**.
+A list of "tagged resources" alone is insufficient; one must know **which permissions the label actually changes and whether the data falls within the scanned scope**.
 
-| Bằng chứng | Hỗ trợ khẳng định | Không tự chứng minh |
+| Evidence | Supports claiming | Does not prove on its own |
 | --- | --- | --- |
-| Asset catalog và data map | Tài sản có owner/source/purpose được ghi nhận | Không có shadow copies ngoài catalog. |
-| Schema registry và field labels | Field có định nghĩa classification/version | Free text, blob hoặc object versions đều được kiểm tra. |
-| Scanner findings/coverage | Đã kiểm tra theo detectors và scope cụ thể | Toàn dataset không còn PII/secret. |
-| Resource tags | Metadata cần thiết đã được gắn | IAM thực sự chặn anonymous/cross-account read. |
-| IAM/KMS effective access tests | Một principal/action bị deny/allow đúng thời điểm | Mọi principal/copy/vùng có cùng kết quả. |
-| SaaS connector inventory | Integration, scopes và owner đã biết | Vendor không giữ dữ liệu từ sync trước. |
-| Export/copy event audit | Một transfer có reference và thời gian | Payload tối thiểu hoặc đích đã xóa dữ liệu. |
-| Restore test | Backup có thể restore và áp current policy | Mọi historical bytes đã bị hủy vật lý. |
-| Deletion/retention evidence | Artifact/copy cụ thể xử lý theo scope | Mọi bản SaaS/vendor/backup khác đã biến mất. |
+| Asset catalog and data map | Asset has recorded owner/source/purpose | No shadow copies exist outside the catalog. |
+| Schema registry and field labels | Fields have classification/version definitions | Free text, blobs, or object versions were all checked. |
+| Scanner findings/coverage | Inspected per specific detectors and scope | Entire dataset contains zero PII/secrets. |
+| Resource tags | Required metadata is attached | IAM actually blocks anonymous/cross-account reads. |
+| IAM/KMS effective access tests | A principal/action is denied/allowed at a point in time | All principals/copies/regions share the same outcome. |
+| SaaS connector inventory | Integrations, scopes, and owners are known | Vendor does not retain data from prior syncs. |
+| Export/copy event audit | A transfer has a reference and timestamp | Payload was minimal or destination deleted data. |
+| Restore test | Backup can restore and apply current policies | All historical bytes were physically destroyed. |
+| Deletion/retention evidence | Specific artifact/copy processed per scope | All other SaaS/vendor/backup copies vanished. |
 
-### Kết quả có ba mức
+### Three result levels
 
-**CONFIGURED:** policy/tag đã được tạo. **ENFORCED:** effective controls đã thử cho principal/action/target/version. **VERIFIED_WITH_SCOPE:** đã đối chiếu content coverage, copies và evidence với khoảng/đích xác định. Không dùng từ VERIFIED để chỉ một màn hình có tag hiển thị.
+**CONFIGURED:** policy/tag was created. **ENFORCED:** effective controls were tested for principal/action/target/version. **VERIFIED_WITH_SCOPE:** content coverage, copies, and evidence were reconciled against a defined boundary/destination. Do not use the word VERIFIED merely because a screen displays a tag.
 
-### Kiểm thử read/deny thật khi có thể
+### Real read/deny testing when feasible
 
-Đối với một object CONFIDENTIAL, thử **anonymous read** phải bị deny. Đối với tenant A, thử đọc record B phải bị deny. Đối với một export RESTRICTED, thử destination SaaS chưa duyệt phải bị deny. Các tests cần dùng **synthetic records, test accounts và không cấp quyền ngoài chính sách trong production**.
+For a CONFIDENTIAL object, attempting **anonymous read** must be denied. For tenant A, attempting to read record B must be denied. For a RESTRICTED export, attempting an unapproved SaaS destination must be denied. Tests must use **synthetic records, test accounts, and never grant out-of-policy permissions in production**.
 
-## 33. Quản trị rủi ro khi thiếu khả năng nhìn vào SaaS provider
+## 33. Managing risk when lacking visibility into a SaaS provider
 
-SaaS có thể không cho khách hàng truy vấn **underlying storage, immutable backup versions hoặc internal content replicas**. Do đó classification chương trình phải ghi **giới hạn quan sát** thay vì tuyên bố tuyệt đối.
+SaaS may not let customers query **underlying storage, immutable backup versions, or internal content replicas**. Therefore, a classification program must record **visibility boundaries** rather than making absolute claims.
 
-### Ba lớp thông tin
+### Three tiers of information
 
-1. **Do khách hàng tự kiểm chứng:** tenant settings, data entered, API integration, export, user access, labels và shared links qua giao diện được hỗ trợ.
-2. **Do provider tuyên bố/hợp đồng:** retention, backups, erasure, region, subprocessors, encryption, incident handling, audit capability.
-3. **Chưa quan sát được:** copies không được API liệt kê, tác động của deletion ở backup nội bộ, thời điểm physical sanitization hoặc những giới hạn sản phẩm.
+1. **Customer-verified:** tenant settings, entered data, API integrations, exports, user access, labels, and shared links via supported interfaces.
+2. **Provider-declared/contractual:** retention, backups, erasure, regions, subprocessors, encryption, incident handling, and audit capabilities.
+3. **Unobservable:** copies not listed by APIs, deletion effects on internal backups, timing of physical sanitization, or product limitations.
 
-### Phân loại kèm assurance level
+### Classifying with assurance levels
 
-Một asset có thể có **dataSensitivity=RESTRICTED, policyState=RESTRICTED_AND_MONITORED, evidenceStrength=PROVIDER_ATTESTED_FOR_BACKUP_SCOPE**. Điều này trung thực hơn một nhãn COMPLIANT áp cho mọi thứ.
+An asset can carry **`dataSensitivity=RESTRICTED`, `policyState=RESTRICTED_AND_MONITORED`, `evidenceStrength=PROVIDER_ATTESTED_FOR_BACKUP_SCOPE`**. This is far more honest than applying a blanket `COMPLIANT` label to everything.
 
-### Vendor risk và data minimization
+### Vendor risk and data minimization
 
-Khi SaaS thiếu field/row scoping hoặc không cung cấp erasure/retention evidence đủ cho dữ liệu quá nhạy cảm, phương án hợp lý có thể là **không đưa raw data vào dịch vụ**, thay bằng reference/relay, sanitized extract, encryption theo design phù hợp hoặc chọn hệ thống khác. Không “giải quyết” bằng cách đặt tag PUBLIC để tiện tích hợp.
+When SaaS lacks field/row scoping or fails to provide sufficient erasure/retention evidence for highly sensitive data, the sound option may be **not putting raw data into that service**, substituting references/relays, sanitized extracts, appropriately designed encryption, or choosing another system. Do not "solve" it by setting a PUBLIC tag to ease integration.
 
-## 34. Roles và phân tách trách nhiệm trong chương trình phân loại
+## 34. Roles and separation of duties in a classification program
 
-| Vai trò | Trách nhiệm chính | Không tự được phép |
+| Role | Primary responsibilities | Not permitted unilaterally |
 | --- | --- | --- |
-| **Data owner** | Xác định dữ liệu/mục đích, phê duyệt category/label và exceptions | Cấp quyền cloud root hoặc shared KMS vô hạn. |
-| **Privacy/governance reviewer** | Xem legal/purpose/retention/transfer obligations và data subject impacts | Thao tác xóa backup không kiểm tra recovery. |
-| **Cloud platform operator** | Tạo private resources, quản trị policy, inventories và runtime controls | Đọc plaintext RESTRICTED nếu không phục vụ nhiệm vụ. |
-| **SaaS admin** | Workspace access, connectors, sharing/retention settings | Tự duyệt reuse data cho mọi mục đích khác. |
-| **Security engineer** | IAM/KMS/DLP enforcement, incident review và audit controls | Tự hạ nhãn theo nhu cầu vận hành. |
-| **Data engineer** | ETL/warehouse lineage, minimal projections, derived classification | Bulk export mọi raw dataset không có purpose. |
-| **Backup/recovery owner** | Snapshot/restore dependency, DR, lifecycle | Phát hành bản restore cho QA khi không có approval. |
-| **QA/developer** | Dùng synthetic/approved masked data theo project | Khôi phục raw production backup vào workspace cá nhân. |
-| **Auditor** | Kiểm tra policy/decision/evidence | Truy cập mọi bản dữ liệu cá nhân/secret. |
-| **Vendor/partner** | Thực hiện service theo contract/recipient scope | Onward share hoặc giữ vô thời hạn không được duyệt. |
+| **Data owner** | Defines data/purpose; approves categories/labels and exceptions | Granting cloud root or unbounded shared KMS access. |
+| **Privacy/governance reviewer** | Reviews legal/purpose/retention/transfer obligations and data subject impacts | Executing backup deletion without recovery checks. |
+| **Cloud platform operator** | Provisions private resources; manages policies, inventories, and runtime controls | Reading RESTRICTED plaintext unless required for duty. |
+| **SaaS admin** | Workspace access, connectors, sharing/retention settings | Self-approving data reuse for unrelated purposes. |
+| **Security engineer** | IAM/KMS/DLP enforcement, incident review, and audit controls | Unilaterally downgrading labels for operational convenience. |
+| **Data engineer** | ETL/warehouse lineage, minimal projections, derived classification | Bulk exporting all raw datasets without purpose. |
+| **Backup/recovery owner** | Snapshot/restore dependencies, DR, lifecycle | Releasing restores to QA without approval. |
+| **QA/developer** | Uses synthetic/approved masked data per project | Restoring raw production backups into personal workspaces. |
+| **Auditor** | Audits policies/decisions/evidence | Accessing all personal data/secrets indiscriminately. |
+| **Vendor/partner** | Delivers service within contract/recipient scope | Onward sharing or indefinite retention without approval. |
 
 ### Separation of duties
 
-Người **khai báo nhãn**, người **phê duyệt hạ nhãn**, người **thực thi policy**, và người **xác minh quyền/copies** nên có cơ chế kiểm soát độc lập theo mức rủi ro. Không biến một API gọi bởi data producer thành đường tự hạ nhãn, tự bật public và tự xóa audit một cách không được giám sát.
+Those who **propose labels**, those who **approve downgrades**, those who **enforce policies**, and those who **verify permissions/copies** should have independent controls commensurate with risk. Do not turn an API called by a data producer into an unmonitored path to self-downgrade labels, enable public access, and erase audits.
 
-### Exception có phạm vi
+### Scoped exceptions
 
-Một đội incident response có thể cần truy cập một dataset RESTRICTED phục vụ case cụ thể. Cách xử lý là **exception theo identity/action/resource/purpose/time/destination**, không tự đổi nhãn dữ liệu thành INTERNAL để vượt policy.
+An incident response team may need access to a RESTRICTED dataset for a specific case. Handle this via a **scoped exception bound by identity/action/resource/purpose/time/destination**, rather than changing the data's label to INTERNAL to bypass policy.
 
-## 35. Metrics và giám sát chất lượng phân loại cloud/SaaS
+## 35. Metrics and monitoring cloud/SaaS classification quality
 
-Một chương trình classification tốt không chỉ đếm số tài nguyên đã gắn tag. Cần đo **độ bao phủ dữ liệu thực, hiệu lực controls, bản sao có owner và mức trôi chính sách theo thời gian**.
+A sound classification program does not merely count tagged resources. It must measure **real data coverage, control effectiveness, owned copies, and policy drift over time**.
 
-| Metric | Mục tiêu đo lường | Dấu hiệu cần điều tra |
+| Metric | Measurement objective | Signals requiring investigation |
 | --- | --- | --- |
-| **Asset inventory coverage** | Tài sản/tenant/bucket/DB/SaaS objects có owner/source | Unowned workspace hoặc bucket ngoài catalog. |
-| **Content scope coverage** | Tỷ lệ asset biết rõ datasets/versions/fields chứa trong đó | Snapshot/bucket gắn nhãn theo tên nhưng không biết content. |
-| **Classification decision coverage** | Asset có current handling decision và policy version | Nhiều tài sản chỉ có tag mà không có approval. |
-| **UNKNOWN/UNSCANNED count** | Tài sản chưa đủ evidence hoặc parser không hỗ trợ | Encrypted files, scanner outage, stale registry. |
-| **Sensitive resource under-classification** | Resource floor thấp hơn included content labels | Nhãn thiếu hoặc đã bị hạ sai. |
-| **New sensitive schema fields** | Cột/JSON paths mới chưa được review | Producer phát thêm PII không có contract. |
-| **Source-to-copy label drift** | Copies ở DR/vendor/account khác nhãn/handling | Replication không mang policy, quyền sai. |
-| **Effective access policy violations** | Non-public data bị read/share bởi principal không được phép | IAM, ACL, SaaS share links, KMS grants. |
-| **Cross-tenant access findings** | Actor tenant A có thể thấy dữ liệu B | Object-level authorization thiếu. |
-| **Unapproved external exports** | Bản dữ liệu rời cloud/SaaS ngoài recipient scope | Marketplace app hoặc bulk CSV. |
-| **SaaS connector scope overreach** | OAuth scopes vượt nhiệm vụ | Integration READ_ALL khi chỉ cần một tác vụ. |
-| **Data residency violations** | Bản copy/recipient ngoài vùng được duyệt | ETL, DR, vendor, AI processor. |
-| **Derived-data review coverage** | Masked/synthetic/aggregate outputs có evidence | Auto downgrade không kiểm chứng risk. |
-| **Sensitive data in log/AI traces** | Nội dung ngoài scope bị ghi vào observability | Raw payload capture hoặc prompt tracing. |
-| **Retention policy coverage** | Source/copies có purpose/record class/trigger/hold | Orphaned copies không có ngày xử lý. |
-| **Expired data still accessible** | Dữ liệu đã đủ điều kiện xử lý vẫn đọc được | Cleanup lỗi, legal hold không rõ, vendor copy. |
-| **Restore current-policy pass rate** | Restore áp deletion/correction/labels/ACL hiện hành | Data resurrection hoặc quyền cũ quay lại. |
-| **False-positive/false-negative review findings** | Chất lượng detector và tác động nghiệp vụ | Scanner không đủ coverage hoặc chặn nhầm. |
-| **Classification incident time-to-contain** | Thời gian siết quyền khi phát hiện under-classification | Thiếu runtime policy control. |
-| **Provider evidence gaps** | Quyền/xóa/backup SaaS chưa xác minh được | Contract hoặc API capability hạn chế. |
+| **Asset inventory coverage** | Assets/tenants/buckets/DBs/SaaS objects with owner/source | Unowned workspaces or buckets outside the catalog. |
+| **Content scope coverage** | Share of assets with known contained datasets/versions/fields | Snapshots/buckets labeled by name without knowing content. |
+| **Classification decision coverage** | Assets with a current handling decision and policy version | Many assets have tags without approvals. |
+| **UNKNOWN/UNSCANNED count** | Assets lacking sufficient evidence or unsupported by parsers | Encrypted files, scanner outages, stale registries. |
+| **Sensitive resource under-classification** | Resource floor lower than included content labels | Missing or improperly downgraded labels. |
+| **New sensitive schema fields** | New columns/JSON paths not yet reviewed | Producer emits new PII without a contract. |
+| **Source-to-copy label drift** | Copies in DR/vendors/accounts with differing labels/handling | Replication fails to carry policies; wrong permissions. |
+| **Effective access policy violations** | Non-public data readable/shared by unauthorized principals | IAM, ACLs, SaaS share links, KMS grants. |
+| **Cross-tenant access findings** | Tenant A actor can see tenant B data | Missing object-level authorization. |
+| **Unapproved external exports** | Data copies leaving cloud/SaaS outside recipient scope | Marketplace apps or bulk CSVs. |
+| **SaaS connector scope overreach** | OAuth scopes exceeding task necessity | Integration holds `READ_ALL` when only one task is needed. |
+| **Data residency violations** | Copies/recipients outside approved regions | ETL, DR, vendors, AI processors. |
+| **Derived-data review coverage** | Masked/synthetic/aggregate outputs have evidence | Auto-downgrade without risk verification. |
+| **Sensitive data in log/AI traces** | Out-of-scope content written to observability | Raw payload capture or prompt tracing. |
+| **Retention policy coverage** | Sources/copies have purpose/record class/trigger/hold | Orphaned copies lacking disposition dates. |
+| **Expired data still accessible** | Data eligible for disposition remains readable | Broken cleanup, unclear legal holds, vendor copies. |
+| **Restore current-policy pass rate** | Restores apply current deletions/corrections/labels/ACLs | Data resurrection or old permissions returning. |
+| **False-positive/false-negative review findings** | Detector quality and business impact | Scanner lacks coverage or blocks valid work. |
+| **Classification incident time-to-contain** | Time to tighten access upon under-classification | Missing runtime policy controls. |
+| **Provider evidence gaps** | Unverified SaaS permissions/deletions/backups | Contractual or API capability limits. |
 
-### Không coi tỷ lệ “100% resource tagged” là mục tiêu đủ
+### Do not treat "100% resources tagged" as a sufficient goal
 
-Một tổ chức có thể gắn tag cho mọi bucket nhưng vẫn **cho phép anonymous READ một object CONFIDENTIAL, để unreviewed OAuth connector sync toàn CRM hoặc bỏ qua raw payload trong logs**. Chỉ số đúng phải kết hợp **tag/label accuracy, discovery scope, policy enforcement, copy lineage và lifecycle**.
+An organization can tag every bucket yet still **allow anonymous READ on a CONFIDENTIAL object, let an unreviewed OAuth connector sync the entire CRM, or overlook raw payloads in logs**. True metrics must combine **tag/label accuracy, discovery scope, policy enforcement, copy lineage, and lifecycle**.
 
-### Metrics không được trở thành nguồn rò mới
+### Metrics must not become a new leak source
 
-Không gắn **customer email/phone/identityNumber** làm label metric để theo dõi classification drift. Có thể đo theo **service, category, region, policy version, action, resultCode và aggregate counts**, còn identity-level investigation phải có scope và quyền riêng.
+Do not attach **customer email/phone/identityNumber** as metric labels to track classification drift. Measure by **service, category, region, policy version, action, `resultCode`, and aggregate counts**, while identity-level investigations retain dedicated scope and permissions.
 
-## 36. Ma trận kiểm thử end-to-end Cloud data classification
+## 36. End-to-end Cloud data classification test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Bucket có ảnh PUBLIC và giấy tờ RESTRICTED | Protection floor và quyền thực bảo vệ object RESTRICTED. |
-| Bucket gắn tag INTERNAL nhưng upload PII mới | Phát hiện label/content drift và review policy. |
-| Client tự khai classification=PUBLIC | Trusted registry không cho hạ nhãn hoặc mở public. |
-| Object hiện tại PUBLIC nhưng noncurrent version RESTRICTED | Version-aware inventory và READ controls vẫn bảo vệ bản cũ. |
-| Delete marker trên object | Không coi là verified physical deletion của mọi version. |
-| File PDF có hidden text chứa ID giả | Scanner/coverage review nhận biết hoặc giữ UNKNOWN an toàn. |
-| Scanner không giải mã được archive | Không chuyển kết quả no finding thành PUBLIC. |
-| Dataset chỉ có schema columns INTERNAL nhưng freeText chứa PII | Detection + data owner review, không bỏ qua free text. |
-| SQL view che phone nhưng storage file còn raw | Direct raw file access bị deny cho consumer không có quyền. |
-| Data lake ETL thêm field mới ngoài contract | Schema drift gate chặn/đưa review. |
-| Warehouse join làm tăng linkability | Derived dataset có assessment/label riêng. |
-| Báo cáo aggregate nhóm quá nhỏ | Privacy/inference review không tự coi anonymous. |
-| SaaS document RESTRICTED được export PDF | Egress rule áp, bản export có lineage/recipient/retention. |
-| SaaS marketplace app xin READ_ALL_CONTACTS | Connector review chặn quyền vượt purpose. |
-| Revoke OAuth token sau khi vendor đã sync | Copy/vendor disposition workflow vẫn cần thực hiện. |
-| SaaS không có field-level restriction | Dữ liệu nhập được giảm hoặc dùng compensating control đã test. |
-| Tenant A đọc record tenant B có cùng label | DENY ở object/tenant scope, không chỉ kiểm tra clearance. |
-| Role có READ nhưng thử BULK_EXPORT | DENY hoặc scope-specific approval. |
-| IAM role có thể COPY nhưng không DECRYPT | Copy không tự mở quyền đọc plaintext. |
-| KMS grant ở destination quá rộng | Destination policy verification fail. |
-| Resource tag có nhưng bucket ACL public | Effective access test FAIL và siết quyền. |
-| Bản DR region B mất label metadata | Copy reconciliation phát hiện, không chấp nhận kết quả tự động. |
-| Dữ liệu residency-scoped bị copy sang region chưa duyệt | Deny/approval review; không chỉ xét encryption. |
-| Cloud control plane ở region A, SaaS operator ở region B | Remote access/processing scope được đánh giá độc lập vị trí storage. |
-| Snapshot cũ giữ identityDocument đã xóa ở source | Historical classification còn phù hợp; restore reapply deletion. |
-| Full backup RESTRICTED + incremental chỉ INTERNAL | Restore-point handling không tự hạ theo incremental. |
-| Backup deletion candidate còn legal hold | Không dispose trái hold; decision có owner và evidence. |
-| QA cần dataset để test | Synthetic/verified masked subset thay raw production copy khi phù hợp. |
-| Masked extract còn quasi-identifiers | Không auto downgrade trước linkability assessment. |
-| Hash email được đưa sang SaaS analytics | Privacy review nhận biết low-entropy/linkability. |
-| App ghi raw request body vào cloud logs | Log classification và data minimization test phát hiện. |
-| AI tool gửi full customer profile ngoài nhu cầu | Field/recipient policy chặn và dùng minimal tool data. |
-| Embedding index còn link tới người dùng | Derived asset được inventory/classification/lifecycle. |
-| Scan result áp cho object version cũ | Version mismatch chặn publish/approval. |
-| Nhãn nguồn tăng sau khi tạo snapshot | Current handling re-evaluated, capture history vẫn giữ. |
-| Classification registry unavailable | High-risk SHARE/EXPORT fail-safe, không mở public. |
-| Policy file đổi nhưng runtime chưa cập nhật | Effective access test và config drift báo FAIL. |
-| Export được tạo ở SaaS rồi chuyển vào ticket | Copy lineage/recipient/purpose được đánh giá. |
-| Manual CSV export trên laptop cá nhân | Egress/audit phát hiện nơi không có owner/retention. |
-| Vendor backup không có per-object deletion API | Báo provider-attested/scheduled scope, không tuyên bố physical verified. |
-| Restore production backup về QA network | Isolation, masking/tenant access và current deletion decisions được kiểm tra. |
-| CI test sinh log chứa synthetic secret | Test artifacts và log sinks không giữ raw secret. |
-| Actor xem được metadata catalog | Không tự có quyền đọc raw data hoặc decrypt key. |
-| Exception dùng để điều tra một case | Chỉ identity/action/resource/purpose/time scope, không đổi label gốc. |
+| Bucket contains PUBLIC images and RESTRICTED documents | Protection floor and effective permissions protect the RESTRICTED object. |
+| Bucket tagged INTERNAL receives newly uploaded PII | Label/content drift detected and policy reviewed. |
+| Client self-declares `classification=PUBLIC` | Trusted registry prevents downgrading or opening public access. |
+| Current object is PUBLIC while noncurrent version is RESTRICTED | Version-aware inventory and READ controls still protect the old version. |
+| Delete marker on object | Not treated as verified physical deletion of all versions. |
+| PDF has hidden text containing a synthetic ID | Scanner/coverage review detects it or safely keeps UNKNOWN. |
+| Scanner cannot decrypt archive | Does not turn "no finding" into PUBLIC. |
+| Dataset schema columns are INTERNAL yet `freeText` has PII | Detection + data owner review; do not ignore free text. |
+| SQL view masks phone while storage file holds raw | Direct raw file access denied to unauthorized consumers. |
+| Data lake ETL adds a new field outside contract | Schema drift gate blocks/routes to review. |
+| Warehouse join increases linkability | Derived dataset receives separate assessment/label. |
+| Aggregate report has overly small groups | Privacy/inference review does not treat it as automatically anonymous. |
+| RESTRICTED SaaS document exported as PDF | Egress rules apply; export carries lineage/recipient/retention. |
+| SaaS marketplace app requests `READ_ALL_CONTACTS` | Connector review blocks permissions exceeding purpose. |
+| OAuth token revoked after vendor already synced | Copy/vendor disposition workflow still must run. |
+| SaaS lacks field-level restrictions | Ingested data minimized or tested compensating controls applied. |
+| Tenant A reads tenant B record with same label | DENY at object/tenant scope, not clearance alone. |
+| Role has READ yet attempts `BULK_EXPORT` | DENY or scope-specific approval. |
+| IAM role can COPY without DECRYPT | Copy does not automatically open plaintext read access. |
+| KMS grant at destination is overly broad | Destination policy verification fails. |
+| Resource tag exists yet bucket ACL is public | Effective access test FAILS and permissions are tightened. |
+| DR copy in region B loses label metadata | Copy reconciliation detects it; does not auto-accept result. |
+| Residency-scoped data copied to unapproved region | Deny/approval review; do not consider encryption alone. |
+| Cloud control plane in region A, SaaS operator in region B | Remote access/processing scope evaluated independently of storage location. |
+| Old snapshot holds `identityDocument` deleted at source | Historical classification remains accurate; restore reapplies deletion. |
+| Full RESTRICTED backup + INTERNAL-only incremental | Restore-point handling does not downgrade based on incremental. |
+| Backup deletion candidate has an active legal hold | Not disposed against hold; decision has owner and evidence. |
+| QA needs a dataset for testing | Synthetic/verified masked subset replaces raw production copy where appropriate. |
+| Masked extract retains quasi-identifiers | No auto-downgrade before linkability assessment. |
+| Hashed emails sent to SaaS analytics | Privacy review identifies low-entropy/linkability risk. |
+| App writes raw request bodies to cloud logs | Log classification and data minimization test detects it. |
+| AI tool sends full customer profile beyond necessity | Field/recipient policy blocks and uses minimal tool data. |
+| Embedding index still links to users | Derived asset inventoried/classified/lifecycle-managed. |
+| Scan result applied to an old object version | Version mismatch blocks publication/approval. |
+| Source label raised after snapshot creation | Current handling re-evaluated; capture history preserved. |
+| Classification registry unavailable | High-risk SHARE/EXPORT fails safe; never opens public access. |
+| Policy file changed yet runtime not updated | Effective access test and config drift report FAIL. |
+| Export created in SaaS then attached to ticket | Copy lineage/recipient/purpose evaluated. |
+| Manual CSV export on personal laptop | Egress/audit detects missing owner/retention. |
+| Vendor backup lacks per-object deletion API | Reports provider-attested/scheduled scope; does not claim physical verified. |
+| Production backup restored to QA network | Isolation, masking/tenant access, and current deletion decisions checked. |
+| CI test generates logs containing a synthetic secret | Test artifacts and log sinks do not retain raw secrets. |
+| Actor can view metadata catalog | Does not automatically gain raw data read or decrypt key rights. |
+| Exception used to investigate a case | Scoped strictly to identity/action/resource/purpose/time; does not alter base label. |
 
-### Thiết kế test theo ba tầng
+### Three-tier test design
 
-**Unit:** taxonomy, label composition, unknown handling, purpose/recipient/tenant predicates, version binding. **Integration:** storage/DB/SaaS APIs, DLP scan, IAM/KMS/ABAC, connectors, copy registry, retention. **End-to-end:** dùng **synthetic assets** để thử read/export/restore denial, source-to-DR label propagation, actual query capabilities, SaaS share links, logs và deletion reconciliation.
+**Unit:** taxonomy, label composition, unknown handling, purpose/recipient/tenant predicates, version binding. **Integration:** storage/DB/SaaS APIs, DLP scans, IAM/KMS/ABAC, connectors, copy registries, retention. **End-to-end:** use **synthetic assets** to test read/export/restore denials, source-to-DR label propagation, actual query capabilities, SaaS share links, logs, and deletion reconciliation.
 
-### Test âm tính có giá trị đặc biệt
+### Negative tests hold special value
 
-Không chỉ test “admin A có quyền đọc đúng asset”. Cần test **anonymous, cross-tenant, unapproved vendor, unauthenticated API, role chỉ có metadata, expired session và recipient ở region cấm**. Một policy không được coi là hoạt động chỉ vì happy path trả 200.
+Do not test only that "admin A can read the right asset." Test **anonymous, cross-tenant, unapproved vendor, unauthenticated API, metadata-only role, expired session, and recipient in prohibited regions**. A policy cannot be considered working merely because the happy path returns 200.
 
-### Phạm vi kiểm chứng phải trung thực
+### Verification scope must be honest
 
-Với provider không cho truy cập internal backups, không tạo giả kết quả kiểm thử physical erasure. Ghi rõ **API-observed, provider-attested, contract-bound hoặc unknown**. Nếu scanner chỉ lấy mẫu 10% rows, không báo coverage 100%.
+When a provider disallows access to internal backups, do not fabricate physical erasure test results. Explicitly record **API-observed, provider-attested, contract-bound, or unknown**. If a scanner samples only 10% of rows, do not report 100% coverage.
 
-## 37. Bài tập tình huống: phân loại dữ liệu trên cloud và CRM SaaS
+## 37. Case study: classifying data across cloud and CRM SaaS
 
-Một doanh nghiệp thương mại điện tử chuyển dần nền tảng sang cloud. Nhóm sản phẩm muốn **đồng bộ dữ liệu đơn hàng, hỗ trợ khách hàng và analytics** để tăng hiệu quả vận hành.
+An e-commerce company is migrating its platform to the cloud. The product team wants to **sync order data, customer support, and analytics** to improve operational efficiency.
 
-### Kiến trúc ban đầu
+### Initial architecture
 
 ~~~text
 order-service (managed relational database):
@@ -1356,154 +1356,154 @@ team proposal:
   delete only the customer row from the active database
 ~~~
 
-### Yêu cầu thực hành
+### Practical requirements
 
-1. **Data inventory:** lập danh sách nguồn, data category, record class, owner, purpose, storage location và vùng xử lý.
-2. **Label matrix:** chọn classification cho order, contact, identity documents, ticket free text, aggregate reports, logs, embeddings và snapshots.
-3. **Resource vs data:** giải thích vì sao bucket INTERNAL + anonymous read + encryption là thiết kế sai khi chứa RESTRICTED.
-4. **Cloud/SaaS lineage:** vẽ đường đi SoR → CDC → lake → BI export; SoR → CRM SaaS → marketplace app; SoR → DR/QA; support → AI/RAG/logs.
-5. **Field minimization:** đề xuất các trường thực sự cần cho shipping, CRM support, BI và AI.
-6. **SaaS sharing:** xác định cách hạn OAuth scope, external links, bulk export và backup responsibilities.
-7. **Policy enforcement:** thiết kế IAM/ABAC theo action, tenant, purpose, region, label; kiểm tra KMS grants.
-8. **Scanner coverage:** xử lý free text có secret, PDF/ảnh, noncurrent versions, unsupported/encrypted files.
-9. **Drift:** xử lý cột identityDocument mới và label source nâng sau khi đã copy sang DR.
-10. **Derived datasets:** đánh giá masking/aggregation, nguy cơ join re-identification và hạn export.
-11. **Data lifecycle:** xử lý retention, hold, deletion/correction, log và snapshot history.
-12. **Restore gate:** chống khôi phục record đã xóa hoặc quyền/secret cũ.
-13. **Metrics/test:** xây kịch bản chứng minh policy thực sự chặn unauthorized share/tenant access.
-14. **Evidence:** phân biệt self-verified cloud controls và SaaS provider-attested limitations.
+1. **Data inventory:** list sources, data categories, record classes, owners, purposes, storage locations, and processing regions.
+2. **Label matrix:** choose classifications for orders, contacts, identity documents, ticket free text, aggregate reports, logs, embeddings, and snapshots.
+3. **Resource vs. data:** explain why an INTERNAL bucket + anonymous read + encryption is a flawed design when containing RESTRICTED data.
+4. **Cloud/SaaS lineage:** map paths SoR → CDC → lake → BI export; SoR → CRM SaaS → marketplace app; SoR → DR/QA; support → AI/RAG/logs.
+5. **Field minimization:** propose the fields actually needed for shipping, CRM support, BI, and AI.
+6. **SaaS sharing:** define how to restrict OAuth scopes, external links, bulk exports, and backup responsibilities.
+7. **Policy enforcement:** design IAM/ABAC by action, tenant, purpose, region, and label; inspect KMS grants.
+8. **Scanner coverage:** handle free text with secrets, PDFs/images, noncurrent versions, and unsupported/encrypted files.
+9. **Drift:** handle the new `identityDocument` column and source label upgrades after copying to DR.
+10. **Derived datasets:** evaluate masking/aggregation, join re-identification risk, and export restrictions.
+11. **Data lifecycle:** handle retention, holds, deletion/correction, logs, and snapshot history.
+12. **Restore gate:** prevent restoring deleted records or stale permissions/secrets.
+13. **Metrics/tests:** build scenarios proving policies actually block unauthorized shares/tenant access.
+14. **Evidence:** distinguish self-verified cloud controls from SaaS provider-attested limitations.
 
-## 38. Hướng giải tham khảo cho tình huống
+## 38. Reference solution guide for the case study
 
-### Bước 1 – Lập matrix phân loại theo dữ liệu thực
+### Step 1 – Build a classification matrix from actual data
 
-| Dataset / asset | Classification minh họa | Scope/điều kiện đặc biệt |
+| Dataset / asset | Illustrative classification | Special scope/conditions |
 | --- | --- | --- |
-| Public product catalog | PUBLIC sau approval | Chỉ những object được phép publish, bucket/prefix riêng nếu cần. |
-| Order status và items | INTERNAL hoặc cao hơn theo bối cảnh | Không tự suy mọi giá trị đơn hàng vô danh. |
-| Customer contact/delivery address | CONFIDENTIAL | Tenant/action/purpose scope và hạn external export. |
-| Identity verification documents | RESTRICTED | Private object versions, scoped decrypt, retention riêng. |
-| Support ticket free text | CONFIDENTIAL/RESTRICTED tùy nội dung | UNKNOWN/review nếu scanner không đủ; secret incident handling. |
-| Joined analytics raw table | Ít nhất theo nội dung/khả năng liên kết | Không dựa mức thấp của từng nguồn rời rạc. |
-| Aggregate dashboard | Đánh giá theo output/risk | Nhóm nhỏ hoặc query differencing có thể làm lộ cá nhân. |
-| Object snapshots/DR copies | Floor theo dữ liệu phục hồi | Bản history có thể giữ ID data đã xóa. |
-| QA full production restore | Theo raw production content | Không tự hạ mức vì environment là test. |
-| RAG embedding/index | Phân loại theo nguồn/linkability | Không coi embedding tự anonymous. |
-| AI prompts/debug logs | Theo nội dung thực được truyền | Không thu raw profile/tool outputs mặc định. |
+| Public product catalog | PUBLIC after approval | Only objects approved for publishing; separate bucket/prefix if needed. |
+| Order status and items | INTERNAL or higher per context | Do not assume all order values are anonymous. |
+| Customer contact/delivery address | CONFIDENTIAL | Tenant/action/purpose scope and external export limits. |
+| Identity verification documents | RESTRICTED | Private object versions, scoped decrypt, separate retention. |
+| Support ticket free text | CONFIDENTIAL/RESTRICTED depending on content | UNKNOWN/review if scanner insufficient; secret incident handling. |
+| Joined analytics raw table | At least per content/linkability | Do not rely on the low level of individual disjoint sources. |
+| Aggregate dashboard | Evaluated by output/risk | Small groups or query differencing can disclose individuals. |
+| Object snapshots/DR copies | Floor per recoverable data | Historical copies may hold deleted ID data. |
+| QA full production restore | Per raw production content | Do not auto-downgrade because the environment is test. |
+| RAG embedding/index | Classified by source/linkability | Do not treat embeddings as automatically anonymous. |
+| AI prompts/debug logs | Per actual transmitted content | Do not capture raw profiles/tool outputs by default. |
 
-### Bước 2 – Chỉnh cấu trúc lưu trữ trước khi mở quyền
+### Step 2 – Restructure storage before opening access
 
-Tách public catalog khỏi support/identity objects nếu policy per-object khó chứng minh; **private by default**, anonymous read chỉ cho object thực sự PUBLIC và đã được publish. Bản identityDocument thuộc RESTRICTED phải giữ **per-version inventory**, không dựa tag INTERNAL cấp bucket. Mã hóa tiếp tục được duy trì nhưng **không được dùng làm lý do mở quyền đọc**.
+Separate the public catalog from support/identity objects if per-object policy is hard to prove; keep **private by default**, allowing anonymous read only for truly PUBLIC and published objects. RESTRICTED `identityDocument` items must maintain **per-version inventory**, not relying on bucket-level INTERNAL tags. Encryption remains active, yet **must never be used as justification to open read access**.
 
-### Bước 3 – Thu hẹp analytics và CRM
+### Step 3 – Narrow analytics and CRM
 
-CDC pipeline chỉ đưa **những bảng/field/rows cần cho purpose analytics đã được duyệt** hoặc dùng aggregate/derived views đã được review. Raw underlying lake files không được bypass column masking qua storage IAM. CRM connector chuyển **contactRef/approved support fields** khi cần, không READ_ALL_CONTACTS; kiểm tra data synchronization đã xảy ra trước khi revoke và yêu cầu disposition ở vendor theo scope.
+The CDC pipeline should ingest **only the tables/fields/rows needed for approved analytics purposes** or use reviewed aggregate/derived views. Raw underlying lake files must not allow bypassing column masking via storage IAM. The CRM connector should transfer **`contactRef`/approved support fields** as needed rather than `READ_ALL_CONTACTS`; verify data already synced prior to revocation and request scoped vendor disposition.
 
-### Bước 4 – Phân loại và chặn secret trong support
+### Step 4 – Classify and contain secrets in support
 
-Free text/attachment của support-service cần **classification theo nội dung, metadata/OCR khi phù hợp và coverage state**. Khi phát hiện credential có thể dùng được, áp incident response với owner để đánh giá revoke/rotate, hạn quyền bản đang lưu và những copies đã truyền qua logs/AI. Không in giá trị secret vào ticket báo cáo classification.
+Support-service free text/attachments require **content-based classification, metadata/OCR where appropriate, and coverage states**. When a potentially active credential is found, trigger incident response with the owner to evaluate revocation/rotation, restrict access to stored copies, and trace copies transmitted through logs/AI. Do not print secret values into classification report tickets.
 
-### Bước 5 – Quản lý source/DR/QA copies
+### Step 5 – Manage source/DR/QA copies
 
-Gắn **classificationAtCapture và currentHandlingDecision** cho full/incremental backups, cùng chain dependency và copy lineage. Đối soát IAM/labels/KMS tại region B bằng effective tests; không cho QA restore raw production để kiểm thử thông thường, dùng **synthetic hoặc verified masked subset**. Nếu cần forensic restore có approval/case/time/region/scope và private isolation.
+Attach **`classificationAtCapture` and `currentHandlingDecision`** to full/incremental backups, along with chain dependencies and copy lineage. Reconcile IAM/labels/KMS in region B using effective tests; do not let QA restore raw production for routine testing—use **synthetic or verified masked subsets**. If forensic restore is required, enforce approval/case/time/region/scope and private isolation.
 
-### Bước 6 – AI/RAG và observability
+### Step 6 – AI/RAG and observability
 
-Assistant chỉ được truy cập **ticket/document có quyền theo người dùng và purpose**, thông qua trusted retrieval/tool access. Prompt chỉ nhận fields cần cho câu hỏi, không full profile. Log trace ghi **templateRef, toolAction, status, token count, reasonCode, opaque correlationRef** thay raw prompt, tool result hoặc retrieved chunks. Provider region/retention và derived vector copy cần được review.
+The assistant may access only **tickets/documents authorized for the user and purpose**, via trusted retrieval/tool access. Prompts receive only fields needed for the question, not the full profile. Log traces record **`templateRef`, `toolAction`, `status`, token count, `reasonCode`, and opaque `correlationRef`** rather than raw prompts, tool results, or retrieved chunks. Provider regions/retention and derived vector copies must be reviewed.
 
-### Bước 7 – Xử lý deletion/correction cùng retention
+### Step 7 – Handle deletion/correction alongside retention
 
-Phân biệt dữ liệu contact đủ điều kiện xử lý với transaction records hoặc support artifacts đang thuộc hold hợp lệ. Đối soát **SaaS, BI CSV, lake, logs, AI index, object versions, snapshots, QA restores và vendors**; có trạng thái disposition theo bản sao. Khi restore historical snapshot, **reapply current deletion/correction/labels/ACL/secrets** từ nguồn tin cậy trước khi mở dịch vụ.
+Distinguish contact data eligible for disposition from transaction records or support artifacts under valid holds. Reconcile **SaaS, BI CSVs, lake, logs, AI indexes, object versions, snapshots, QA restores, and vendors**, tracking per-copy disposition state. When restoring historical snapshots, **reapply current deletions/corrections/labels/ACLs/secrets** from trusted sources before opening service.
 
-### Bước 8 – Test và evidence
+### Step 8 – Tests and evidence
 
-Sử dụng synthetic documents/IDs/canaries để test **anonymous READ, cross-tenant READ, unauthorized EXPORT, SaaS connector scope, object version access, scanner UNKNOWN, IAM/KMS drift, DR label propagation, restored deleted record và log/AI data minimization**. Bằng chứng gồm **manifest, version-bound scan findings, policy decision, effective access checks, copy reconciliation và provider attestations khi cần**, không chỉ screenshot nhãn trên dashboard.
+Use synthetic documents/IDs/canaries to test **anonymous READ, cross-tenant READ, unauthorized EXPORT, SaaS connector scopes, object version access, scanner UNKNOWN, IAM/KMS drift, DR label propagation, restored deleted records, and log/AI data minimization**. Evidence consists of **manifests, version-bound scan findings, policy decisions, effective access checks, copy reconciliations, and provider attestations where needed**, not merely screenshots of dashboard labels.
 
-### Bước 9 – Kết quả theo dõi
+### Step 9 – Tracking outcomes
 
-Chương trình được xem là tiến bộ khi **số raw copies giảm, field/row scopes rõ, nhãn chính xác hơn, unapproved recipient paths bị chặn, backup/test/AI/logs có lifecycle và restore safety được kiểm chứng**. Không lấy số lượng tags làm chỉ tiêu duy nhất.
+The program shows real progress when **raw copies decrease, field/row scopes are explicit, labels grow more accurate, unapproved recipient paths are blocked, and backup/test/AI/log lifecycles and restore safety are verified**. Never use tag count as the sole metric.
 
-## 39. Sai lầm thường gặp
+## 39. Common mistakes
 
-| Anti-pattern | Vì sao chưa đủ hoặc nguy hiểm | Cách xử lý |
+| Anti-pattern | Why it is insufficient or dangerous | How to address |
 | --- | --- | --- |
-| Gắn nhãn theo tên bucket/app | Không phản ánh nội dung hỗn hợp | Data scope inventory và protection floor. |
-| Cloud resource tag là classification thật | Tag có thể không bao phủ row/object/version | Trusted data labels + effective policy mapping. |
-| Mã hóa cloud nên dữ liệu xem như PUBLIC | Decrypt/read vẫn lộ plaintext | Phân loại theo nội dung, IAM/KMS riêng. |
-| Chọn nhãn của đa số file | Một file RESTRICTED đủ làm tăng risk | Không dùng mean/majority thay protection floor. |
-| Không biết nội dung thì mặc định INTERNAL | UNKNOWN có thể chứa PII/secret | Restrict/private + owner review. |
-| Scanner báo no findings nghĩa là không có PII | Coverage/parsers/sampling có giới hạn | Coverage state + source context. |
-| Scan metadata nhưng bỏ body | Hidden/free text/OCR có thể chứa ID | Content inspection phù hợp, ghi gaps. |
-| Dữ liệu trong SaaS không thuộc trách nhiệm mình | Customer vẫn chọn purpose/access/connector | Shared responsibility và vendor governance. |
-| SaaS có “Confidential” label là tự chặn CSV export | Export có thể mất label/ACL | Egress controls, recipient/lineage review. |
-| Cấp OAuth READ_ALL_CONTACTS cho một tác vụ | Connector thấy nhiều hơn necessity | Scoped API/proxy hoặc không tích hợp. |
-| Revoke token nghĩa là vendor đã xóa dữ liệu | Copies đã sync vẫn còn | Vendor disposition evidence. |
-| Không phân loại document comments/attachments | Unstructured content dễ có PII | Free-text/attachment policies và scan. |
-| Bật public bucket cho mọi object vì catalog public | Support/ID object lộ | Phân tách storage/prefix và effective access. |
-| Chỉ kiểm tra current object version | Historical version có thể giữ ID | Version-aware inventory và permissions. |
-| SQL view đã mask thì underlying file an toàn | Raw data lake file có thể đọc trực tiếp | IAM trên storage, not only SQL. |
-| Data warehouse join luôn làm dữ liệu ít nhạy hơn | Linkability/inference có thể tăng | Derived classification review. |
-| Aggregate luôn anonymous | Nhóm nhỏ và repeated queries có thể lộ | Inference tests/k-anonymity-like risk assessment khi phù hợp. |
-| Hash email là anonymization | Low-entropy và cross-join | Đánh giá linkability/không thu field nếu không cần. |
-| QA dùng full production snapshot vì đã encrypted | QA restore cho phép đọc raw | Synthetic/verified masked + isolation. |
-| Nhãn của incremental mới hạ nhãn toàn backup | Full base còn nhạy cảm | Restore-point scope và dependency review. |
-| Source đã xóa PII nên backup hiện an toàn | Historical copy giữ trạng thái cũ | Current vs capture classification, restore gate. |
-| Bỏ qua log/trace vì chỉ có telemetry | Log có thể chứa payload/token/PII | Event allowlist, log classification/lifecycle. |
-| Embeddings không có plaintext nên là PUBLIC | Có thể vẫn liên kết/suy luận dữ liệu | Source/derived lineage và risk review. |
-| SaaS vendor compliant nghĩa là mọi dữ liệu được phép gửi | Purpose/fields/recipient khác compliance claim | Data minimization và contract-specific assessment. |
-| Data residency chỉ xét nơi đặt DB | Remote read, vendor, logs, backup ở nơi khác | Full processing/access/recipient map. |
-| Data owner tự hạ nhãn để mở share nhanh | Không có independent decision/evidence | Approval/version/audit và exception scope. |
-| IAM policy đã deploy là quyền chắc chắn đúng | Actual ACL/grants có thể bypass | Effective principal-action tests. |
-| READ role có quyền bulk export | Hành động khác về mức exposure | Action-specific policy theo volume/recipient. |
-| Một account admin xem được mọi tenant | Mất tenant isolation | Trusted tenant/object authorization. |
-| KMS key chung được hủy để xóa một record | Có thể làm mất dữ liệu phải giữ | Key dependency và scoped deletion. |
-| Tự kéo dài retention do nhãn RESTRICTED | Label không chứng minh nghĩa vụ giữ | Purpose/record class/trigger/hold. |
-| Xóa SoR là xóa mọi nơi | Replica, backups, SaaS, index, logs còn | Per-copy disposition và verification. |
-| Một vendor nói “sẽ xóa” = physical deletion verified | Không có evidence theo từng copy | Báo provider-attested/scheduled đúng scope. |
-| Dataset có tag mà không owner/lineage | Không biết ai xử lý khi policy đổi | Owner, source, purpose và copy graph. |
-| Chỉ chạy happy-path test cho admin đúng quyền | Bypass cross-tenant/public/export không được phát hiện | Negative tests với synthetic identities. |
-| Dùng raw production hồ sơ để test DLP | Tự tạo bản rủi ro mới | Synthetic documents/canaries và quyền scope. |
+| Labeling by bucket/app name | Does not reflect mixed content | Data scope inventory and protection floor. |
+| Treating cloud resource tags as true classification | Tags may not cover rows/objects/versions | Trusted data labels + effective policy mapping. |
+| Cloud encryption means data can be treated as PUBLIC | Decryption/reads still expose plaintext | Classify by content; separate IAM/KMS. |
+| Picking the majority file label | A single RESTRICTED file raises risk | Do not use mean/majority instead of protection floor. |
+| Unknown content defaults to INTERNAL | UNKNOWN may contain PII/secrets | Restrict/private + owner review. |
+| Scanner "no findings" means no PII | Coverage/parsers/sampling have limits | Coverage states + source context. |
+| Scanning metadata while skipping bodies | Hidden/free text/OCR may hold IDs | Appropriate content inspection; record gaps. |
+| Data in SaaS is not our responsibility | Customer still chooses purpose/access/connectors | Shared responsibility and vendor governance. |
+| SaaS "Confidential" label auto-blocks CSV export | Exports can strip labels/ACLs | Egress controls, recipient/lineage review. |
+| Granting OAuth `READ_ALL_CONTACTS` for one task | Connector sees beyond necessity | Scoped API/proxy or do not integrate. |
+| Revoking token means vendor deleted data | Previously synced copies remain | Vendor disposition evidence. |
+| Not classifying document comments/attachments | Unstructured content easily holds PII | Free-text/attachment policies and scans. |
+| Making bucket public for everything because catalog is public | Support/ID objects leak | Segregate storage/prefixes and effective access. |
+| Checking only current object version | Historical versions may keep IDs | Version-aware inventory and permissions. |
+| SQL view masked so underlying files are safe | Raw data lake files readable directly | Storage IAM, not SQL alone. |
+| Data warehouse joins always reduce sensitivity | Linkability/inference can increase | Derived classification review. |
+| Aggregates are always anonymous | Small groups and repeated queries can disclose | Inference tests/k-anonymity-like risk assessment where appropriate. |
+| Hashing emails is anonymization | Low-entropy and cross-joins | Evaluate linkability/do not collect field if unneeded. |
+| QA uses full production snapshot because it is encrypted | QA restore allows reading raw data | Synthetic/verified masked + isolation. |
+| New incremental label lowers entire backup label | Full base remains sensitive | Restore-point scope and dependency review. |
+| Source deleted PII so existing backups are now safe | Historical copies retain old state | Current vs. capture classification, restore gate. |
+| Ignoring logs/traces as mere telemetry | Logs may contain payloads/tokens/PII | Event allowlists, log classification/lifecycle. |
+| Embeddings lack plaintext so they are PUBLIC | Can still link/infer data | Source/derived lineage and risk review. |
+| SaaS vendor compliant means any data can be sent | Purpose/fields/recipient differ from compliance claims | Data minimization and contract-specific assessment. |
+| Data residency examines only DB location | Remote reads, vendors, logs, backups reside elsewhere | Full processing/access/recipient map. |
+| Data owner self-downgrades label for fast sharing | Lacks independent decision/evidence | Approvals/versions/audits and scoped exceptions. |
+| Deployed IAM policy guarantees correct permissions | Actual ACLs/grants may bypass | Effective principal-action tests. |
+| READ role has bulk export permission | Different action exposure level | Action-specific policies by volume/recipient. |
+| One admin account views all tenants | Breaks tenant isolation | Trusted tenant/object authorization. |
+| Shared KMS key destroyed to delete one record | May destroy data that must be retained | Key dependencies and scoped deletion. |
+| Extending retention solely due to RESTRICTED label | Labels do not prove retention obligations | Purpose/record class/trigger/hold. |
+| Deleting at SoR deletes everywhere | Replicas, backups, SaaS, indexes, logs remain | Per-copy disposition and verification. |
+| Vendor saying "will delete" = physical deletion verified | Lacks per-copy evidence | Report provider-attested/scheduled accurately per scope. |
+| Dataset has tags without owner/lineage | Unclear who acts when policies change | Owner, source, purpose, and copy graph. |
+| Running only happy-path tests for authorized admins | Cross-tenant/public/export bypasses go undetected | Negative tests with synthetic identities. |
+| Using raw production records to test DLP | Creates new exposure risks | Synthetic documents/canaries and scoped access. |
 
-## 40. Checklist tự đánh giá và kết quả học tập
+## 40. Self-assessment checklist and learning outcomes
 
-- Tôi hiểu **Cloud data classification** là quyết định theo nội dung và bối cảnh, không chỉ tag cloud?
-- Tôi phân biệt được **data category, label, resource tag, content finding, record class, purpose và control mapping**?
-- Tôi biết trách nhiệm dữ liệu của tổ chức trong **IaaS, PaaS, SaaS và multi-cloud**?
-- Inventory bao gồm **storage, DB, warehouse, SaaS, files, queues, logs, AI, backup, test và vendors**?
-- Tôi có xác định **sourceRef, owner, tenant, purpose, region, recipient, label revision và retentionRef**?
-- Tôi biết vì sao object trong **cùng bucket** có thể có sensitivity khác nhau?
-- Nếu resource không phân đoạn được, tôi đã áp **protection floor** theo content thực?
-- Tôi không dùng nhãn trung bình/đa số làm mức bảo vệ của dữ liệu hỗn hợp?
-- Tôi đã phân biệt **nội dung đã quét**, nội dung UNKNOWN và parser/decrypt failures?
-- Scanner có **scope, data categories, coverage, version và evidence** thay vì cờ CLEAN mơ hồ?
-- Tôi có xử lý **PDF/ảnh/OCR/free text/nested JSON/secret** và bản dẫn xuất?
-- Resource metadata/tags có được **map tới IAM/KMS/DLP/retention controls thực**?
-- Có **effective access verification** cho anonymous, external, cross-tenant và bulk export?
-- Tôi phân tách quyền **READ, WRITE, COPY, SHARE, EXPORT, RESTORE, DELETE và DECRYPT**?
-- Tenant/purpose/label do caller gửi có được **xác minh từ trusted registry**?
-- Object storage có phân loại **current/noncurrent versions, snapshots và replicas**?
-- Managed DB/lake/warehouse có kiểm soát **columns, rows, joins, underlying raw files và query exports**?
-- SaaS workspaces/documents/tickets/attachments có **owner, labels, share links, external users và history**?
-- SaaS integrations có **OAuth scope đúng nhu cầu**, không đọc toàn tenant tùy tiện?
-- Khi revoke integration, tôi có xem xét **dữ liệu đã đồng bộ sang vendor**?
-- Tôi không nhầm **encryption/TLS** với việc giảm mức nhạy cảm?
-- Key grants và decrypt permissions có scope theo dữ liệu/recipient/region?
-- Data residency xét **storage, copy, compute, remote access, SaaS subprocessors và AI vendors**?
-- Tôi có đánh giá derived outputs sau **masking, hashing, tokenization, aggregation và synthetic generation**?
-- Raw snapshot và bản masked output có **manifest/label/retention khác nhau theo bằng chứng**?
-- Log/traces/error reports có **field-level minimization** và không tự ghi request/prompt/secret?
-- AI/RAG/vector data có classification theo nguồn, purpose và khả năng link?
-- Tôi có distinction giữa **classificationAtCreation** và **currentEffectiveHandlingDecision**?
-- Khi field/schema, region/vendor, OAuth scope hoặc detection thay đổi, tôi có **reclassification triggers**?
-- Backup, object version, DR, QA restore và export có **copy lineage và owner**?
-- Retention được xác định theo **purpose/record class/trigger/hold**, không theo nhãn duy nhất?
-- Restore có áp **deletion/correction/labels/ACL/secret state** hiện hành trước phục vụ?
-- SaaS provider limitations được ghi theo **assurance/evidence scope**, không tự tuyên bố có quyền xóa vật lý?
-- Policy YAML/manifest JSON/catalog SQL chỉ là **thiết kế**, tôi đã kiểm chứng runtime enforcement?
-- Tôi có test **public access, tenant leakage, copy drift, scan UNKNOWN, export denial, restore safety và vendor scope**?
-- Các bài test sử dụng **synthetic data** thay hồ sơ production thật?
-- Metrics đo **coverage, drift, exposure, copy/retention và policy effectiveness**, không chỉ tổng số tags?
-- Tôi có thể giải thích **ai quyết định nhãn, ai áp controls, ai xác minh và ai phê duyệt exception**?
-- Tôi có thể chứng minh một tài sản cloud/SaaS chỉ được **thu thập, lưu, đọc, sao chép, xuất, chia sẻ, khôi phục và xóa** theo đúng scope được duyệt?
+- Do I understand **Cloud data classification** is a decision based on content and context, not merely cloud tags?
+- Can I distinguish **data category, label, resource tag, content finding, record class, purpose, and control mapping**?
+- Do I know the organization's data responsibilities across **IaaS, PaaS, SaaS, and multi-cloud**?
+- Does the inventory cover **storage, DBs, warehouses, SaaS, files, queues, logs, AI, backups, tests, and vendors**?
+- Have I identified **`sourceRef`, owner, tenant, purpose, region, recipient, label revision, and `retentionRef`**?
+- Do I know why objects within **the same bucket** can have different sensitivities?
+- If a resource cannot be segmented, have I applied a **protection floor** matching actual content?
+- Do I avoid using majority/average labels as the protection level for mixed data?
+- Have I distinguished **scanned content**, UNKNOWN content, and parser/decrypt failures?
+- Do scanners record **scope, data categories, coverage, version, and evidence** instead of vague CLEAN flags?
+- Have I addressed **PDFs/images/OCR/free text/nested JSON/secrets** and derived copies?
+- Are resource metadata/tags **mapped to real IAM/KMS/DLP/retention controls**?
+- Is there **effective access verification** for anonymous, external, cross-tenant, and bulk export paths?
+- Have I separated permissions for **READ, WRITE, COPY, SHARE, EXPORT, RESTORE, DELETE, and DECRYPT**?
+- Are caller-supplied tenant/purpose/label values **verified against trusted registries**?
+- Does object storage classify **current/noncurrent versions, snapshots, and replicas**?
+- Do managed DBs/lakes/warehouses control **columns, rows, joins, underlying raw files, and query exports**?
+- Do SaaS workspaces/documents/tickets/attachments track **owners, labels, share links, external users, and history**?
+- Do SaaS integrations hold **need-based OAuth scopes**, rather than arbitrarily reading the entire tenant?
+- Upon revoking an integration, do I account for **data already synced to the vendor**?
+- Do I avoid confusing **encryption/TLS** with lowering sensitivity levels?
+- Are key grants and decrypt permissions scoped by data/recipient/region?
+- Does data residency examine **storage, copies, compute, remote access, SaaS subprocessors, and AI vendors**?
+- Have I evaluated derived outputs after **masking, hashing, tokenization, aggregation, and synthetic generation**?
+- Do raw snapshots and masked outputs carry **separate manifests/labels/retention backed by evidence**?
+- Do logs/traces/error reports apply **field-level minimization** without recording requests/prompts/secrets by default?
+- Does AI/RAG/vector data carry classification based on source, purpose, and linkability?
+- Do I distinguish **`classificationAtCreation`** from **`currentEffectiveHandlingDecision`**?
+- When fields/schemas, regions/vendors, OAuth scopes, or detections change, do I have **reclassification triggers**?
+- Do backups, object versions, DR, QA restores, and exports have **copy lineage and owners**?
+- Is retention determined by **purpose/record class/trigger/hold**, rather than a single label?
+- Do restores apply current **deletion/correction/label/ACL/secret states** before serving?
+- Are SaaS provider limitations documented by **assurance/evidence scope**, without claiming physical deletion authority?
+- Are YAML policies/JSON manifests/SQL catalogs treated strictly as **design**, with runtime enforcement verified?
+- Do I have tests for **public access, tenant leakage, copy drift, scan UNKNOWN, export denial, restore safety, and vendor scope**?
+- Do tests use **synthetic data** rather than real production records?
+- Do metrics measure **coverage, drift, exposure, copies/retention, and policy effectiveness**, rather than total tag count alone?
+- Can I explain **who decides labels, who enforces controls, who verifies, and who approves exceptions**?
+- Can I prove a cloud/SaaS asset is **collected, stored, read, copied, exported, shared, restored, and deleted** strictly within approved scope?
 
-**Kết quả học tập mong đợi:** người học có thể thiết kế và vận hành **Cloud data classification** xuyên IaaS, PaaS, SaaS và nhiều nhà cung cấp; xây data inventory, taxonomy và nhãn có provenance; phân loại đúng từng data scope, object version, database field/row, SaaS document và dữ liệu dẫn xuất; ánh xạ classification sang IAM/ABAC, KMS, DLP, recipient, residency, masking, retention và deletion; quản lý snapshots, exports, logs, AI và test data bằng copy lineage; đồng thời xây dựng **policy YAML, manifest JSON, SQL catalog, pseudocode, test matrix, metrics và evidence** để chứng minh dữ liệu được xử lý **đúng mục đích, đúng người nhận, đúng vùng, đúng thời hạn và đúng mức bảo vệ**.
+**Expected learning outcome:** learners can design and operate **Cloud data classification** across IaaS, PaaS, SaaS, and multiple providers; build data inventories, taxonomies, and provenance-backed labels; accurately classify data scopes, object versions, database fields/rows, SaaS documents, and derived data; map classifications to IAM/ABAC, KMS, DLP, recipients, residency, masking, retention, and deletion; manage snapshots, exports, logs, AI, and test data via copy lineage; and build **policy YAML, JSON manifests, SQL catalogs, pseudocode, test matrices, metrics, and evidence** to prove data is handled **for the right purpose, right recipient, right region, right duration, and right protection level**.

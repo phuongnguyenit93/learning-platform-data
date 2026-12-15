@@ -1,348 +1,348 @@
-# Creation time trong key inventory: xác định thời điểm hình thành khóa mật mã
+# Creation Time in Key Inventory: Identifying When a Cryptographic Key Was Formed
 
-> **Chương:** Key inventory  
+> **Chapter:** Key inventory  
 > **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS
 
-Trong hệ thống bảo mật, một khóa có thể được tạo hôm nay, đăng ký vào kho quản lý vào ngày mai, kích hoạt trong tuần sau và tiếp tục được dùng để giải mã dữ liệu nhiều năm sau đó. Nếu key inventory chỉ ghi một cột `createdAt` nhưng không nói rõ **“cái gì được tạo, khi nào và ai xác nhận?”**, báo cáo tuổi khóa, đánh giá cryptoperiod và quyết định rotation rất dễ sai.
+In a security system, a key may be generated today, registered in the management catalog tomorrow, activated next week, and still used to decrypt data years later. If a key inventory records only a single `createdAt` column without clarifying **"what was created, when, and verified by whom?"**, key age reports, cryptoperiod evaluations, and rotation decisions easily go wrong.
 
-**Creation time (thời điểm tạo)** là metadata thời gian ghi nhận một **sự kiện hình thành đối tượng khóa hoặc vật liệu khóa theo một định nghĩa cụ thể**. Trong key inventory, creation time không phải bí mật mật mã và không trực tiếp tạo ra mức độ an toàn của khóa; giá trị của nó là giúp truy vết **provenance**, liên kết key ID với lịch sử vòng đời, kiểm tra chính sách, lên kế hoạch thay khóa và điều tra tác động khi có sự cố.
+**Creation time** is temporal metadata recording an **event forming a key object or key material under a specific definition**. In a key inventory, creation time is not a cryptographic secret and does not directly create key strength; its value lies in tracing **provenance**, linking a key ID to lifecycle history, checking policy, scheduling rotations, and scoping incident investigations.
 
-Ví dụ một **key object** được tạo trong KMS lúc 10:00 nhưng **key material** chỉ được import vào lúc 11:30. Nếu vật liệu nhập thực chất được sinh từ hệ thống khác ba năm trước, `keyObjectCreatedAt = 10:00` không chứng minh **tuổi thật của key material bằng 0**. Cần lưu riêng thời điểm và nguồn dữ liệu để không kết luận nhầm rằng khóa cũ vừa được tạo.
+For instance, a **key object** may be created in a KMS at 10:00 while **key material** is imported at 11:30. If the imported material was actually generated on another system three years earlier, `keyObjectCreatedAt = 10:00` does not prove the **true age of the key material is zero**. Store timestamps and data sources separately so you never mistakenly conclude an old key is brand new.
 
-Trong phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài học này nối kiểm kê khóa với toàn bộ vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, gồm khóa đối xứng/bất đối xứng, chữ ký số, **KMS/HSM**, envelope encryption (**DEK/KEK**), IAM và audit.
+Within **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, this lesson connects key inventory to the entire **create → provision → store → use → rotate → revoke → destroy** lifecycle, covering symmetric/asymmetric keys, digital signatures, **KMS/HSM**, envelope encryption (**DEK/KEK**), IAM, and auditing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa creation time đúng theo **key object**, **key material** và **phiên bản khóa**.
-- Phân biệt `createdAt`, `generatedAt`, `importedAt`, `registeredAt`, `activatedAt`, `firstUsedAt` và những mốc rotation/retirement.
-- Chọn **nguồn thời gian có thẩm quyền**, định dạng UTC và phương pháp ghi provenance của timestamp.
-- Thiết kế bản ghi inventory hỗ trợ **key ID/version, algorithm, owner, purpose, cryptoperiod, nguồn vật liệu, KMS/HSM handle và lịch sử sự kiện**.
-- Tính tuổi khóa và cảnh báo theo **đúng sự kiện**, không dùng thời điểm import hay alias change để thay thế tuổi vật liệu.
-- Xử lý khác biệt giữa creation time của **DEK/KEK, RSA/EC signing key, HMAC key, KEM key, imported key** và những cấu trúc vật liệu được rotation tự động.
-- Minh họa quản lý timestamp và kiểm tra chuyển trạng thái bằng Java 17, đồng thời nhận biết giới hạn của một ví dụ chạy trong một tiến trình.
+- Define creation time accurately across **key object**, **key material**, and **key version**.
+- Distinguish `createdAt`, `generatedAt`, `importedAt`, `registeredAt`, `activatedAt`, `firstUsedAt`, and rotation/retirement milestones.
+- Select an **authoritative time source**, UTC representation, and methods for recording timestamp provenance.
+- Design inventory records supporting **key ID/version, algorithm, owner, purpose, cryptoperiod, material origin, KMS/HSM handle, and event history**.
+- Compute key age and alerts from the **right event**, never substituting import time or alias changes for key-material age.
+- Handle differences in creation time across **DEK/KEK, RSA/EC signing keys, HMAC keys, KEM keys, imported keys**, and automatically rotated material.
+- Illustrate timestamp management and state transition checks in Java 17 while recognizing single-process demo limitations.
 
-## 1. Creation time trả lời câu hỏi nào?
+## 1. What Questions Does Creation Time Answer?
 
-Hãy bắt đầu bằng một khóa AES-256 dùng để mã hóa các đơn hàng:
+Start with an AES-256 key encrypting orders:
 
 ```text
-Key ID (logic): orders/data-encryption/v3
-Thuật toán: AES-256-GCM
+Key ID (logical): orders/data-encryption/v3
+Algorithm: AES-256-GCM
 Owner: orders-service
-Nguồn: KMS/HSM hoặc CSPRNG được phê duyệt
+Origin: KMS/HSM or approved CSPRNG
 
-Câu hỏi 1: Khi nào key object xuất hiện trong KMS?
-Câu hỏi 2: Khi nào 256 bit vật liệu khóa thực sự được sinh?
-Câu hỏi 3: Khóa được nhập từ nơi khác hay được tạo tại chỗ?
-Câu hỏi 4: Khi nào khóa được cho phép mã hóa đơn hàng mới?
-Câu hỏi 5: Khi nào có bản mã đầu tiên dùng khóa này?
+Question 1: When did the key object appear in the KMS?
+Question 2: When were the 256 bits of key material actually generated?
+Question 3: Was the key imported from elsewhere or generated locally?
+Question 4: When was the key permitted to encrypt new orders?
+Question 5: When was the first ciphertext produced with this key?
 ```
 
-Các câu trả lời có thể trùng nhau hoặc cách nhau hàng giờ, hàng tháng. **Creation time phải được định nghĩa trên một thực thể cụ thể**:
+The answers may coincide or lie hours or months apart. **Creation time must be defined against a concrete entity**:
 
-| Thực thể | Ý nghĩa thời điểm tạo | Chú ý |
+| Entity | Creation Time Meaning | Caution |
 |---|---|---|
-| **Key object** | Thời điểm provider/registry tạo đối tượng quản lý key | Không nhất thiết là lúc sinh hoặc nhập vật liệu |
-| **Key material** | Thời điểm byte bí mật/cặp key được sinh bởi nguồn đã biết | Có thể không biết nếu nhập key từ hệ thống cũ |
-| **Key material version** | Thời điểm một phiên bản vật liệu mới hình thành | Một logical key ID có thể trỏ tới nhiều phiên bản |
-| **Key record trong inventory** | Thời điểm hệ thống kiểm kê lần đầu thấy hoặc đăng ký khóa | Chỉ là thời điểm ghi nhận, **không thay thế thời điểm sinh** |
-| **Public key/certificate** | Thời điểm public key/certificate hoặc chứng thư được tạo/cấp | Chứng thư được cấp lại không làm private key trở thành mới |
-| **Alias/key pointer** | Thời điểm một alias hoặc tuyến chọn key được tạo | Alias không phải key material |
+| **Key object** | When the provider/registry created the key management object | Not necessarily when material was generated or imported |
+| **Key material** | When secret bytes or key pair were generated by a known source | May be unknown when importing keys from legacy systems |
+| **Key material version** | When a new material version came into existence | One logical key ID can point to multiple versions |
+| **Inventory key record** | When the inventory system first observed or registered the key | Merely a recording timestamp, **never replaces generation time** |
+| **Public key / certificate** | When a public key/certificate was created or issued | Reissuing a certificate does not make the private key new |
+| **Alias / key pointer** | When an alias or key-selection route was created | An alias is not key material |
 
-Ví dụ: với một **KMS key object được tạo trực tiếp cùng key material**, timestamp do provider trả về có thể gần với thời điểm sinh material. Nhưng **không được mặc nhiên áp dụng** khi key hỗ trợ import, rotate vật liệu bên dưới một ID logic, dùng HSM clone hoặc khôi phục backup.
+For example, for a **KMS key object created simultaneously with its key material**, the provider timestamp aligns closely with material generation. However, **never assume this holds** when keys support import, rotate material beneath a logical ID, use HSM clones, or restore from backup.
 
-### 1.1. Tại sao cần biết chính xác?
+### 1.1. Why Know It Precisely?
 
-Creation time có thể dùng để:
+Creation time supports:
 
-1. Tính **tuổi của key material** và chuẩn bị rotation theo chính sách.
-2. Xác định một khóa **có tồn tại trước một sự cố** hay không.
-3. Liên kết thao tác KeyGen/import với **người hoặc workload** đã thực hiện.
-4. Kiểm tra liệu một phiên bản khóa xuất hiện **trước khi thay đổi thuật toán, provider hoặc môi trường**.
-5. Xác định những record mã hóa/chữ ký có thể phụ thuộc vào một phiên bản cụ thể.
-6. Phát hiện key “mồ côi”, không có provenance hoặc timestamp bất hợp lý.
+1. Calculating **key material age** and planning policy-driven rotation.
+2. Determining whether a key **existed prior to an incident**.
+3. Linking KeyGen/import actions to the **actor or workload** that executed them.
+4. Checking whether a key version appeared **before an algorithm, provider, or environment change**.
+5. Scoping which encrypted/signed records may depend on a specific version.
+6. Detecting "orphan" keys lacking provenance or carrying impossible timestamps.
 
-**Creation time không tự chứng minh** khóa được tạo bằng nguồn entropy đủ mạnh, không bị lộ, đang còn hợp lệ hay được phép dùng. Những điều đó cần kiểm chứng riêng qua metadata, policy, logs và bằng chứng triển khai.
+**Creation time does not prove** a key used strong entropy, escaped compromise, remains valid, or is authorized for use. Verify those separately via metadata, policies, logs, and deployment evidence.
 
-## 2. Bản đồ các mốc thời gian trong vòng đời khóa
+## 2. Map of Lifecycle Timestamps
 
-Một key inventory có thể có nhiều timestamp, mỗi trường phục vụ một câu hỏi độc lập:
+A key inventory can track multiple timestamps, each answering an independent question:
 
-| Trường metadata | Định nghĩa khuyến nghị | Nguồn thường dùng |
+| Metadata Field | Recommended Definition | Typical Source |
 |---|---|---|
-| `creationRequestedAt` | Thời điểm yêu cầu tạo/import được tiếp nhận | Workflow/change service |
-| `keyObjectCreatedAt` | Thời điểm đối tượng khóa được provider tạo | KMS/HSM hoặc registry có thẩm quyền |
-| `materialGeneratedAt` | Thời điểm **key material** được sinh | Key generator/HSM, nếu có bằng chứng |
-| `materialImportedAt` | Thời điểm key material được nhập vào hệ quản lý hiện tại | KMS/HSM import event |
-| `inventoryRegisteredAt` | Thời điểm bản ghi xuất hiện trong inventory | Inventory service |
-| `approvedAt` | Thời điểm phê duyệt việc sử dụng key | Approval service |
-| `activatedAt` | Thời điểm key được kích hoạt theo policy đã định nghĩa | Key lifecycle controller |
-| `firstUsedAt` | Lần sử dụng đầu tiên **quan sát được** cho một phép toán | Audit/KMS events; có thể thiếu lịch sử |
-| `lastUsedAt` | Lần sử dụng cuối **quan sát được** | Audit/metrics; phụ thuộc độ phủ |
-| `stopNewUseAt` | Thời điểm ngừng tạo ciphertext, chữ ký/MAC mới | Lifecycle policy/controller |
-| `retiredAt` | Thời điểm key nghỉ khỏi purpose đã định nghĩa | Key registry / controller |
-| `disabledAt` | Thời điểm nhà cung cấp hoặc ứng dụng chặn sử dụng key | KMS/HSM state transition |
-| `destroyedAt` | Thời điểm vật liệu khóa được ghi nhận đã hủy | HSM/KMS deletion evidence |
+| `creationRequestedAt` | When the create/import request was received | Workflow/change service |
+| `keyObjectCreatedAt` | When the key object was created by the provider | Authoritative KMS/HSM or registry |
+| `materialGeneratedAt` | When the **key material** was generated | Key generator/HSM, where evidence exists |
+| `materialImportedAt` | When key material was imported into the current manager | KMS/HSM import event |
+| `inventoryRegisteredAt` | When the record first entered the inventory | Inventory service |
+| `approvedAt` | When key usage was approved | Approval service |
+| `activatedAt` | When the key was activated under defined policy | Key lifecycle controller |
+| `firstUsedAt` | First **observed** cryptographic use | Audit/KMS events; history may be incomplete |
+| `lastUsedAt` | Last **observed** use | Audit/metrics; depends on log coverage |
+| `stopNewUseAt` | Cutoff ending creation of new ciphertexts/signatures/MACs | Lifecycle policy/controller |
+| `retiredAt` | When the key retired from its primary new-use purpose | Key registry / controller |
+| `disabledAt` | When provider or app blocked key usage | KMS/HSM state transition |
+| `destroyedAt` | When key material was recorded as destroyed | HSM/KMS deletion evidence |
 
-**Không yêu cầu mọi KMS phải cung cấp tất cả trường này.** Một số là sự kiện ứng dụng; một số chỉ là **best-effort observed timestamp**, không thể suy ra trực tiếp từ metadata hiện có. Tốt hơn nên ghi `unknown` cùng lý do và nguồn chứng cứ thay vì tự điền thời điểm đoán.
+**Not every KMS supplies all of these fields.** Some are application events; others are **best-effort observed timestamps** not directly derivable from existing metadata. Record `unknown` with rationale and evidence source rather than filling in guessed dates.
 
-### 2.1. Timeline minh họa
+### 2.1. Illustrative Timeline
 
 ```mermaid
 timeline
-    title Dòng thời gian của một key version
-    2026-01-03 : KeyGen tạo vật liệu trong HSM
-    2026-01-04 : Inventory đăng ký metadata
-    2026-01-05 : Security phê duyệt key
-    2026-01-07 : Activate cho mã hóa mới
+    title Timeline of a key version
+    2026-01-03 : KeyGen creates material in HSM
+    2026-01-04 : Inventory registers metadata
+    2026-01-05 : Security approves key
+    2026-01-07 : Activated for new encryption
     2026-01-07 : First observed Encrypt
     2026-04-01 : Stop new Encrypt / retire
-    2026-08-01 : Chỉ còn legacy Decrypt
-    2027-01-15 : Destroy sau migration và retention
+    2026-08-01 : Legacy Decrypt only
+    2027-01-15 : Destroyed after migration and retention
 ```
 
-Trong ví dụ, `materialGeneratedAt` là **ngày 03/01**, còn `activatedAt` là **ngày 07/01**. Nếu chính sách đánh giá tuổi key material kể từ **KeyGen**, không được bắt đầu đếm từ ngày Activate. Ngược lại, nếu giới hạn **thời gian được phép dùng cho Encrypt mới** tính từ ngày kích hoạt, phải ghi rõ đó là *active-usage period*, không phải tuổi vật liệu.
+In this example, `materialGeneratedAt` is **January 03**, while `activatedAt` is **January 07**. If policy measures key material age from **KeyGen**, do not start counting from Activation. Conversely, if **allowed new-Encrypt duration** runs from activation, clearly label it the *active-usage period*, not material age.
 
-### 2.2. Event time khác observed time
+### 2.2. Event Time Differs from Observed Time
 
-Một inventory nhận audit event trễ có thể có hai mốc:
+An inventory receiving delayed audit events may have distinct timestamps:
 
 ```text
-eventTime:     2026-03-01T09:00:00Z  // Nguồn báo KeyGen xảy ra
-observedAt:    2026-03-01T09:02:17Z  // Inventory đọc được event
-recordedAt:    2026-03-01T09:02:19Z  // Inventory commit bản ghi
+eventTime:     2026-03-01T09:00:00Z  // Source reports KeyGen occurred
+observedAt:    2026-03-01T09:02:17Z  // Inventory ingested event
+recordedAt:    2026-03-01T09:02:19Z  // Inventory committed record
 ```
 
-**Event time** là lúc sự kiện được cho là xảy ra tại nguồn; **observed/recorded time** là lúc hệ thống kiểm kê thấy và lưu sự kiện. Ba thời điểm khác nhau không nhất thiết là lỗi. Cần biết độ trễ và độ tin cậy của từng nguồn.
+**Event time** is when the source reports the event occurred; **observed/recorded time** is when the inventory saw and persisted it. Differences among these three are normal—understand each source's lag and reliability.
 
-### 2.3. “Creation time” không thay được activation hoặc expiry
+### 2.3. "Creation Time" Cannot Substitute for Activation or Expiry
 
-Nếu một key được tạo tháng 1 và kích hoạt tháng 4, có thể:
+If a key is generated in January and activated in April:
 
-- Key đã **3 tháng tuổi về mặt vật liệu** lúc bắt đầu sử dụng.
-- Khóa chưa tạo ra ciphertext/signature nào trong thời gian chuẩn bị.
-- Chính sách rotation dựa trên tuổi vật liệu cần xem xét cả ba tháng pre-active.
-- Chính sách sử dụng mới còn phụ thuộc vào cryptoperiod, quota và trạng thái key.
+- The key already has **3 months of material age** when usage begins.
+- It produced zero ciphertexts or signatures while staged.
+- Rotation policies anchored on material age must include those three pre-active months.
+- New usage eligibility also depends on cryptoperiod, quotas, and key state.
 
-Không thay logic bằng một phép tính duy nhất `today - createdAt` cho mọi mục đích.
+Never use one formula `today - createdAt` for every lifecycle decision.
 
-## 3. Creation time khác cryptoperiod và key age
+## 3. Creation Time Differs from Cryptoperiod and Key Age
 
-**Key age** thường là khoảng thời gian đã trôi qua kể từ một mốc đã định nghĩa, ví dụ `materialGeneratedAt` hoặc `keyObjectCreatedAt`. **Cryptoperiod** là khoảng thời gian mà khóa được cho phép sử dụng cho một hoặc nhiều phép toán theo chính sách.
+**Key age** is the elapsed time since a defined reference point, such as `materialGeneratedAt` or `keyObjectCreatedAt`. **Cryptoperiod** is the window during which a key is authorized for one or more operations per policy.
 
-Nếu có timestamp \(t_c\) đáng tin và thời điểm đánh giá \(t_{\mathrm{now}}\), tuổi tính được là:
+Given a trusted timestamp \(t_c\) and evaluation instant \(t_{\mathrm{now}}\), computed age is:
 
 \[
 \mathrm{age}=t_{\mathrm{now}}-t_c.
 \]
 
-Nhưng công thức chỉ có ý nghĩa khi **\(t_c\) đúng loại**, không thiếu provenance và không ở tương lai bất hợp lý. Nếu thời gian tạo vật liệu không biết, một phép tính dựa trên registration time chỉ cho biết **tuổi của bản ghi inventory**, không phải tuổi của khóa.
+Yet the formula is meaningful only when **\(t_c\) is the right kind of timestamp**, backed by provenance, and not impossibly in the future. If material generation time is unknown, subtracting registration time yields only **inventory record age**, not key age.
 
-### 3.1. Tách thời gian tạo mới và thời gian sử dụng cũ
+### 3.1. Separating New-Creation Time from Legacy-Usage Time
 
-| Mục tiêu | Mốc phù hợp | Câu hỏi |
+| Objective | Appropriate Reference | Question |
 |---|---|---|
-| **Tuổi vật liệu khóa** | `materialGeneratedAt` (nếu có) | Khóa đã tồn tại bao lâu? |
-| **Tuổi key object trong KMS** | `keyObjectCreatedAt` | Object được provider quản lý bao lâu? |
-| **Tuổi trong inventory** | `inventoryRegisteredAt` | Chúng ta biết khóa này từ khi nào? |
-| **Thời gian phát hành dữ liệu mới** | `activatedAt` → `stopNewUseAt` | Khóa đã/được phép tạo output trong khoảng nào? |
-| **Thời gian đọc dữ liệu cũ** | Theo retention/recipient-use period | Khi nào còn phải Decrypt/Verify? |
-| **Thời gian xử lý sự cố** | Event compromise, last known good, first suspicious use | Sự cố nằm trong giai đoạn nào? |
+| **Key material age** | `materialGeneratedAt` (if known) | How long has this key existed? |
+| **KMS key object age** | `keyObjectCreatedAt` | How long has the provider managed this object? |
+| **Inventory age** | `inventoryRegisteredAt` | Since when have we known about this key? |
+| **New-data issuance window** | `activatedAt` → `stopNewUseAt` | When was/is the key allowed to protect new outputs? |
+| **Legacy-data reading window** | Per retention / recipient-use period | How long must we still Decrypt/Verify? |
+| **Incident response timeline** | Compromise time, last known good, first suspicious use | Which window does the incident span? |
 
-Một khóa có thể **không còn được phép Encrypt** nhưng vẫn có thể cần **Decrypt**, hoặc không còn được phép Sign nhưng public key vẫn cần để **Verify** chữ ký lịch sử. Creation time giúp xây timeline chứ **không tự quyết định ngày hủy khóa**.
+A key may **no longer be permitted to Encrypt** while still needed to **Decrypt**, or cease **Signing** while its public key remains needed to **Verify** historical signatures. Creation time anchors timelines, yet **does not determine destruction dates**.
 
-### 3.2. Thời gian không thay giới hạn thuật toán
+### 3.2. Time Does Not Replace Algorithm Limits
 
-Ví dụ AES-GCM dùng nonce ngẫu nhiên dưới một DEK. Ngay cả khi DEK mới tạo **10 phút trước**, nếu hệ thống thực hiện quá nhiều phép mã hóa hoặc đã tái sử dụng nonce, khóa vẫn có thể cần ngừng sử dụng. Ngân sách nonce, số block, thuật toán, dữ liệu và threat model phải được kiểm tra **độc lập** với key age.
+Consider AES-GCM using random nonces under one DEK. Even if the DEK was created **10 minutes ago**, if the system performs excessive encryptions or reuses a nonce, the key may need immediate retirement. Nonce budgets, block counts, algorithms, data volumes, and threat models must be checked **independently** of key age.
 
-Ngược lại, một khóa mới tạo có thể không an toàn nếu nguồn sinh ngẫu nhiên yếu hoặc quyền sử dụng quá rộng. **“Fresh key” không đồng nghĩa “secure key”.**
+Conversely, a newly minted key can still be insecure if generated with weak randomness or overly broad permissions. **"Fresh key" does not equal "secure key."**
 
-## 4. Creation time phải gắn với đúng identity của khóa
+## 4. Creation Time Must Bind to the Right Key Identity
 
-Một inventory hiệu quả cần phân biệt:
+An effective inventory distinguishes:
 
-1. **Logical key:** tên ổn định do ứng dụng dùng như `payments/signing/current`.
-2. **Key object:** đối tượng do KMS/HSM cấp ID hoặc handle.
-3. **Key material version:** bộ byte/cặp khóa cụ thể được sử dụng ở từng giai đoạn.
-4. **Alias:** con trỏ có thể đổi đích sang key object/version khác.
-5. **Key usage record:** log/metadata kết nối output cụ thể với key version thực tế.
+1. **Logical key:** stable application-facing name like `payments/signing/current`.
+2. **Key object:** object assigned an ID or handle by KMS/HSM.
+3. **Key material version:** specific byte string/key pair active in a phase.
+4. **Alias:** pointer capable of switching targets across key objects/versions.
+5. **Key usage record:** logs/metadata tying specific outputs to the actual key version used.
 
 ```mermaid
 flowchart TD
     ALIAS["Alias: payments/signing/current"] --> LOGICAL["Logical purpose: payments signing"]
     LOGICAL --> V1["Key material version v1 — created t1"]
     LOGICAL --> V2["Key material version v2 — created t2"]
-    V1 --> O1["Chữ ký lịch sử: kid=v1"]
-    V2 --> O2["Chữ ký mới: kid=v2"]
-    V1 --> KMS["KMS/HSM objects hoặc material registry"]
+    V1 --> O1["Historical signatures: kid=v1"]
+    V2 --> O2["New signatures: kid=v2"]
+    V1 --> KMS["KMS/HSM objects or material registry"]
     V2 --> KMS
 ```
 
-Nếu alias từ v1 sang v2, **creation time của alias** không làm v2 có cùng tuổi v1. Và nếu nhà cung cấp rotate **key material bên trong cùng một logical KMS key**, `keyObjectCreatedAt` có thể giữ nguyên trong khi vật liệu/phiên bản bên trong thay đổi. Cần ghi theo những phiên bản/metadata mà provider cho phép quan sát.
+When an alias shifts from v1 to v2, **alias creation time** does not make v2 share v1's age. And if a provider rotates **key material inside the same logical KMS key**, `keyObjectCreatedAt` may stay constant while internal material versions advance. Track whatever versions/metadata the provider exposes faithfully.
 
-### 4.1. Key version là thực thể quan trọng của inventory
+### 4.1. Key Version Is a Core Inventory Entity
 
-Một bản ghi nên phân biệt ít nhất:
+A record should distinguish at minimum:
 
 ```text
-logicalName:       "orders/encryption/current"
-providerKeyId:     "kms-key-abc123"
-materialVersionId: "version-2026-04"
-keyObjectCreatedAt:   "2024-10-10T08:00:00Z"
-materialGeneratedAt:  "2026-04-01T06:30:00Z"
-inventoryRegisteredAt:"2026-04-01T06:30:04Z"
+logicalName:           "orders/encryption/current"
+providerKeyId:         "kms-key-abc123"
+materialVersionId:     "version-2026-04"
+keyObjectCreatedAt:    "2024-10-10T08:00:00Z"
+materialGeneratedAt:   "2026-04-01T06:30:00Z"
+inventoryRegisteredAt: "2026-04-01T06:30:04Z"
 ```
 
-Nếu provider không expose material version riêng, **không bịa ID**. Có thể lưu thông tin mà provider cung cấp, đánh dấu khoảng trống về khả năng quan sát và thiết kế inventory để không gán nhầm `keyObjectCreatedAt` là `materialGeneratedAt`.
+If a provider does not expose distinct material versions, **never fabricate IDs**. Store what the provider gives, mark the observability gap, and design the inventory so `keyObjectCreatedAt` is never mislabeled as `materialGeneratedAt`.
 
-### 4.2. Không dùng creation time làm khóa chính
+### 4.2. Never Use Creation Time as a Primary Key
 
-Hai key có thể được tạo cùng mili giây hoặc timestamp bị làm tròn theo provider. Dùng `createdAt` làm định danh duy nhất dễ gây nhập nhằng và không ổn định khi nhập dữ liệu quá khứ. **Key ID/handle bất biến và version** mới là liên kết chính; creation time là thuộc tính dùng để lọc, audit và đánh giá chính sách.
+Two keys can be created within the same millisecond or receive rounded provider timestamps. Using `createdAt` as a unique identifier invites ambiguity and instability during historical backfills. **Immutable key IDs/handles and versions** belong as primary keys; creation time is an attribute for filtering, auditing, and policy evaluation.
 
-## 5. KeyGen, import, restore và clone: cùng tên key nhưng khác lịch sử
+## 5. KeyGen, Import, Restore, and Clone: Same Key Name, Different Histories
 
-### 5.1. KeyGen tạo vật liệu mới
+### 5.1. KeyGen Creating New Material
 
-Nếu HSM/KMS trực tiếp sinh một RSA private key hoặc AES key từ nguồn ngẫu nhiên được phê duyệt, sự kiện KeyGen là mốc gần nhất với **thời điểm sinh vật liệu**. Metadata nên cho biết:
+When an HSM/KMS directly generates an RSA private key or AES key from approved randomness, the KeyGen event is closest to **material generation time**. Metadata should capture:
 
-- Provider/module thực hiện sinh key.
-- Thuật toán, key size/parameter set, purpose và phạm vi.
-- Key ID/version do provider trả về.
-- Event timestamp và request/operation ID.
-- Kết quả tạo, actor/workload và bằng chứng cần thiết theo chính sách.
+- Provider/module performing KeyGen.
+- Algorithm, key size/parameter set, purpose, and scope.
+- Provider-returned key ID/version.
+- Event timestamp and request/operation ID.
+- Creation outcome, actor/workload, and policy-required evidence.
 
-Không ghi **private key, raw DEK, RNG seed hoặc toàn bộ HSM key blob** vào inventory chỉ để chứng minh thời điểm tạo.
+Never store **private keys, raw DEKs, RNG seeds, or full HSM key blobs** inside the inventory merely to prove creation time.
 
-### 5.2. Imported key: import time không phải generation time
+### 5.2. Imported Keys: Import Time Is Not Generation Time
 
-Một khóa AES được sinh trên thiết bị trước đó rồi import vào KMS vào tháng 11. Trong hệ đích:
+An AES key was generated earlier on another device and imported into KMS in November. In the target system:
 
 ```text
-materialGeneratedAt:  "2023-06-12T12:00:00Z"  // Nếu có chứng cứ
+materialGeneratedAt:  "2023-06-12T12:00:00Z"  // If evidenced
 materialImportedAt:   "2026-11-28T08:20:00Z"
-keyObjectCreatedAt:  "2026-11-28T08:15:00Z"
+keyObjectCreatedAt:   "2026-11-28T08:15:00Z"
 sourceSystem:         "legacy-hsm-cluster"
 provenanceConfidence: "verified-by-import-records"
 ```
 
-Nếu không có bằng chứng về ngày sinh ban đầu:
+If no evidence exists for original generation:
 
 ```text
 materialGeneratedAt:  null
 materialTimeStatus:   "UNKNOWN"
-materialImportedAt:  "2026-11-28T08:20:00Z"
+materialImportedAt:   "2026-11-28T08:20:00Z"
 ```
 
-**Không suy ra materialGeneratedAt = importedAt.** Khi đánh giá cryptoperiod, trường hợp “không biết tuổi vật liệu” phải được xử lý như **rủi ro dữ liệu kiểm kê chưa đầy đủ**, không phải như khóa mới hoàn toàn.
+**Never set `materialGeneratedAt = importedAt`.** When evaluating cryptoperiods, "unknown material age" must be treated as an **incomplete-inventory risk**, not a brand-new key.
 
-### 5.3. Restore/replica từ backup
+### 5.3. Restore/Replica from Backup
 
-Một private key được phục hồi từ bản sao hôm nay vẫn là **cùng vật liệu khóa cũ**. `restoredAt` hay `replicatedAt` là thời gian triển khai, **không phải** thời gian KeyGen mới. Nếu tạo key object mới chứa cùng bytes, cần ghi quan hệ **same material / source key** theo khả năng chứng minh; tránh đếm chúng như hai secret độc lập.
+A private key restored from backup today remains **the same old key material**. `restoredAt` or `replicatedAt` is a deployment timestamp, **not** a new KeyGen time. If restoration creates a new key object holding identical bytes, record a **same material / source key** relationship where verifiable rather than counting them as two independent secrets.
 
-### 5.4. HSM cluster và key clone
+### 5.4. HSM Clusters and Key Clones
 
-Một key có thể được nhân bản có kiểm soát sang module khác để hỗ trợ availability. Thời điểm tạo đối tượng tại HSM thứ hai là thời điểm **provision bản sao**, không nhất thiết là thời điểm vật liệu ban đầu được sinh. Inventory cần giữ provenance/lineage của key để biết phạm vi ảnh hưởng nếu một bản sao bị compromise.
+A key can be replicated under control to another module for availability. Object creation time on the second HSM is the **clone provisioning time**, not necessarily when the original material was generated. Inventory must preserve key provenance/lineage to assess blast radius if one copy is compromised.
 
-### 5.5. Automatic rotation và lịch sử phiên bản
+### 5.5. Automatic Rotation and Version History
 
-Một số KMS cho phép **automatic rotation**, tạo vật liệu mới dưới một key ID logic mà ứng dụng không trực tiếp nhận version nội bộ. Nếu chỉ lấy creation time của logical object, báo cáo có thể nhầm rằng không có rotation hoặc toàn bộ ciphertext luôn dùng cùng vật liệu.
+Some KMSes support **automatic rotation**, introducing new key material under a logical key ID without apps directly tracking internal versions. Reading only the logical object's creation time can mislead reports into assuming no rotation occurred or all ciphertexts share one material.
 
-Vì vậy inventory cần tận dụng **rotation events, provider metadata và các thông tin được phép công bố**, ghi rõ giới hạn observability nếu provider không expose thời điểm từng material version. Không tự tạo một timeline vật liệu giả chỉ từ alias.
+Inventory should therefore consume **rotation events, provider metadata, and disclosed attributes**, explicitly noting observability limits if the provider hides per-version timestamps. Never invent a fake material timeline solely from alias history.
 
-## 6. Creation time của các loại khóa và đối tượng mật mã
+## 6. Creation Time Across Key Types and Cryptographic Objects
 
-| Đối tượng | Creation time đáng quan tâm | Cần tránh hiểu nhầm |
+| Object | Relevant Creation Time | Misconception to Avoid |
 |---|---|---|
-| **AES DEK** | Khi bytes DEK được sinh | Thời gian wrap DEK không phải thời gian sinh DEK |
-| **KMS KEK** | Khi key material/phiên bản KEK sinh; cả object creation khi cần | Rewrap DEK dưới KEK mới không thay tuổi DEK |
-| **RSA/EC private signing key** | Khi cặp public/private được sinh | Chứng thư mới không đồng nghĩa private key mới |
-| **Certificate X.509** | Thời điểm phát hành ký chứng thư theo CA nếu có bằng chứng | `notBefore` là bắt đầu validity, không phải private-key creation |
-| **HMAC key** | Khi secret được tạo, hoặc import provenance | Public tag không cho biết tuổi của HMAC key |
-| **KEM recipient private key** | Khi cặp KEM được KeyGen | Encapsulation mới không làm recipient static private key thành mới |
-| **Session key / ephemeral DH key** | Khi secret tạm thời được tạo theo handshake | Thường không cần inventory từng key như key dài hạn; vẫn cần policy/metrics |
-| **Password salt** | Khi salt được sinh cho một verifier | Salt không phải secret key có vòng đời KMS như KEK |
-| **Password pepper** | Khi secret pepper version được tạo/import | Pepper version mới khác với việc rehash mọi verifier |
-| **Alias / JWKS key entry** | Khi bản ghi alias/public key được công bố | Công bố public key không phải sinh lại private key |
+| **AES DEK** | When DEK bytes were generated | DEK wrap time is not DEK generation time |
+| **KMS KEK** | When KEK material/version generated; plus object creation as needed | Rewrapping DEK under a new KEK does not reset DEK age |
+| **RSA/EC private signing key** | When public/private pair was generated | A reissued certificate does not mean a new private key |
+| **X.509 certificate** | CA issuance/signing time if evidenced | `notBefore` starts validity, not private-key creation |
+| **HMAC key** | When secret was generated, or import provenance | A public MAC tag does not reveal HMAC key age |
+| **KEM recipient private key** | When KEM keypair underwent KeyGen | A new Encapsulation does not renew static recipient private keys |
+| **Session / ephemeral DH key** | When temporary secret formed during handshake | Often unnecessary to inventory individually; govern via policy/metrics |
+| **Password salt** | When salt was generated for a verifier | Salt is not a KMS-managed secret key like a KEK |
+| **Password pepper** | When secret pepper version was created/imported | Creating a new pepper version differs from rehashing all verifiers |
+| **Alias / JWKS key entry** | When alias or public key entry was published | Publishing a public key does not regenerate the private key |
 
-### 6.1. Vì sao không phải mọi session key đều cần một inventory record?
+### 6.1. Why Not Every Session Key Needs an Inventory Record
 
-Trong một hệ thống TLS quy mô lớn, hàng triệu **traffic key** có thể được dẫn xuất tự động và tồn tại rất ngắn. Inventory chi tiết từng phiên có thể tăng nguy cơ lưu metadata nhạy cảm, tạo tải khổng lồ và làm mất trọng tâm của quản trị khóa dài hạn.
+In high-scale TLS systems, millions of **traffic keys** are derived automatically and live briefly. Inventorying each individual session risks storing sensitive metadata, incurs massive load, and distracts from long-lived key governance.
 
-Thay vì ghi toàn bộ secret phiên, thường nên quản lý **chính sách sinh/dẫn xuất, thuật toán, lifetime, owner, key hierarchy và sự kiện tổng hợp**, còn per-session logs chỉ giữ metadata thật sự cần thiết theo threat model/retention. Với DEK lâu dài, KEK, signing key hay HMAC key, inventory theo key ID/version quan trọng hơn.
+Instead, govern **generation/derivation policies, algorithms, lifetimes, owners, key hierarchies, and aggregate metrics**, keeping per-session logs minimal per threat model and retention rules. For long-lived DEKs, KEKs, signing keys, and HMAC keys, per-key-ID/version inventory is critical.
 
-### 6.2. KEM và bí mật dẫn xuất
+### 6.2. KEMs and Derived Secrets
 
-Một KEM có thể tạo nhiều **shared secret** từ một public key nhận dài hạn. Thời điểm mỗi lần `Encaps` **không đổi** creation time của private KEM key. Nếu hệ thống giữ KEM ciphertext để mở dữ liệu trong tương lai, cần ràng buộc record với recipient key ID/version và policy; không dùng thời gian encapsulation như bằng chứng tuổi private key.
+A KEM can generate numerous **shared secrets** against one long-lived recipient public key. Each `Encaps` call **does not alter** the static private KEM key's creation time. When storing KEM ciphertexts for future decryption, bind records to the recipient key ID/version and policy rather than treating encapsulation time as private key age.
 
-### 6.3. Certificate validity và chữ ký số
+### 6.3. Certificate Validity and Digital Signatures
 
-Một chứng thư có `notBefore`/`notAfter`. Đây là **khoảng hiệu lực được CA xác nhận theo chính sách**, không phải bằng chứng private key được sinh tại đúng `notBefore`. Tương tự, trường `signedAt` do ứng dụng tự điền không nhất thiết là **trusted timestamp** độc lập.
+A certificate carries `notBefore`/`notAfter`. That is a **CA-asserted validity period**, not proof that the private key was generated at `notBefore`. Likewise, an app-populated `signedAt` field is not an independent **trusted timestamp**.
 
-Trong kiểm kê khóa ký số, nên tách **key material creation**, **certificate issuance**, **certificate validity**, **trust publication**, **first signature** và **key retirement** để đánh giá các chữ ký lịch sử khi rotate hoặc xảy ra sự cố.
+In signing-key inventories, separate **key material creation**, **certificate issuance**, **certificate validity**, **trust publication**, **first signature**, and **key retirement** to evaluate historical signatures during rotations or incidents.
 
-## 7. Timestamp đáng tin: đồng hồ, nguồn chứng cứ và độ chính xác
+## 7. Trustworthy Timestamps: Clocks, Evidence Sources, and Precision
 
-Một timestamp trong inventory có thể mang tính **tuyên bố** hoặc là **quan sát có chứng cứ**. Nếu người vận hành nhập `materialGeneratedAt` thủ công, thông tin đó chưa có độ tin cậy tương đương timestamp từ một **HSM audit event được bảo vệ** và được đối chiếu với request ID.
+An inventory timestamp may be an **assertion** or an **evidenced observation**. A manually entered `materialGeneratedAt` lacks the assurance of a timestamp from a **protected HSM audit event** correlated with a request ID.
 
-### 7.1. Nguồn timestamp và mức độ tin cậy
+### 7.1. Timestamp Sources and Reliability
 
-| Nguồn | Có thể dùng để xác nhận điều gì? | Giới hạn |
+| Source | What Can It Confirm? | Limitations |
 |---|---|---|
-| **KMS API metadata** | Thời điểm provider cho biết key object được tạo, trạng thái hiện tại | Không mặc định là thời điểm material generation/import gốc |
-| **HSM audit record** | KeyGen/import/usage được thiết bị ghi nhận theo khả năng hỗ trợ | Phụ thuộc độ phủ audit, trạng thái đồng hồ và tính toàn vẹn log |
-| **Inventory ingest event** | Hệ thống kiểm kê **nhìn thấy** key vào thời điểm nào | Không chứng minh key vừa sinh vào lúc ấy |
-| **Workflow approval/change ticket** | Yêu cầu và phê duyệt tạo/activate key | Không chứng minh phép KeyGen đã hoàn thành |
-| **CI/CD deployment log** | Thời điểm triển khai cấu hình hoặc key reference | Không chứng minh thời điểm tạo vật liệu |
-| **Certificate metadata** | Validity của chứng thư; có thể suy thông tin cấp phát theo quy trình CA | `notBefore` không phải KeyGen timestamp |
-| **Nhật ký do client gửi lên** | Tuyên bố của bên gửi về một sự kiện | Có thể sai clock, bị sửa hoặc giả nếu không xác thực |
+| **KMS API metadata** | When provider reports key object creation and current state | Not automatically original material generation/import time |
+| **HSM audit record** | Device-recorded KeyGen/import/usage where supported | Depends on audit coverage, clock state, and log integrity |
+| **Inventory ingest event** | When the inventory first **saw** the key | Does not prove the key was just created then |
+| **Workflow approval/change ticket** | Request and approval to create/activate a key | Does not prove KeyGen actually completed |
+| **CI/CD deployment log** | When config or key references rolled out | Does not prove material creation time |
+| **Certificate metadata** | Cert validity; issuance context per CA workflow | `notBefore` is not KeyGen timestamp |
+| **Client-submitted logs** | Sender's claim about an event | Subject to clock error, tampering, or spoofing if unauthenticated |
 
-**Thời điểm do provider trả về có giá trị**, nhưng cần hiểu rõ provider định nghĩa nó là *key creation*, *resource creation*, *material version created* hay một sự kiện khác. Không nên tự đặt tất cả vào một trường `createdAt` rồi làm mất semantics.
+**Provider-returned timestamps are valuable**, provided you understand whether the vendor defines them as *key creation*, *resource creation*, *material version creation*, or another event. Never lump all of them into one ambiguous `createdAt` field.
 
-### 7.2. Dùng UTC và định dạng có múi giờ rõ ràng
+### 7.2. Use UTC and Explicit Timezone Formats
 
-Một cách biểu diễn phổ biến là **ISO 8601 / RFC 3339** với UTC:
+Standard representation is **ISO 8601 / RFC 3339** in UTC:
 
 ```text
 2026-11-28T09:15:30Z
-2026-11-28T16:15:30+07:00  // Cùng một thời điểm
+2026-11-28T16:15:30+07:00  // Same instant
 ```
 
-Không lưu chuỗi `"28/11/2026 09:15"` mà không biết múi giờ hoặc cách diễn giải ngày/tháng. Nếu cần hiển thị theo vùng địa phương, thực hiện **chuyển đổi lúc trình bày**, không làm mất thông tin instant gốc.
+Never store `"28/11/2026 09:15"` without timezone or day/month conventions. Perform **localization only at display time**, preserving the underlying UTC instant.
 
-Trong Java, `Instant` đại diện cho một thời điểm trên timeline UTC; `LocalDateTime` **không mang offset/timezone**, nên không phù hợp làm trường audit global nếu không lưu bổ sung vùng và quy tắc quy đổi.
+In Java, `Instant` represents a point on the UTC timeline; `LocalDateTime` **carries no offset/timezone**, making it unsuitable for global audit records unless paired explicitly with zone metadata and conversion rules.
 
-### 7.3. Timestamp precision không đồng nghĩa accuracy
+### 7.3. Timestamp Precision Is Not Accuracy
 
-Một hệ thống có thể lưu nanosecond trong schema nhưng nguồn chỉ ghi đến giây. Ví dụ:
+A database column may store nanoseconds even when the source logs only whole seconds:
 
 ```text
 raw provider time: "2026-11-28T09:15:30Z"
 inventory field:   "2026-11-28T09:15:30.000000000Z"
 
-=> Số chữ số không chứng minh nguồn chính xác đến nanosecond.
+=> Trailing digits do not prove nanosecond source accuracy.
 ```
 
-Độ chính xác phụ thuộc đồng hồ, đồng bộ hóa và cách provider ghi event. Nên lưu **time source** và nếu cần **precision/uncertainty**, tránh kết luận thứ tự KeyGen của hai node chỉ vì timestamp lệch nhau vài microsecond không được bảo đảm.
+True accuracy depends on clocks, synchronization, and provider event logging. Record **time source** and, where relevant, **precision/uncertainty**, avoiding ordering KeyGen across two nodes from unverified microsecond differences.
 
-### 7.4. Clock skew, ingestion delay và event ordering
+### 7.4. Clock Skew, Ingestion Delay, and Event Ordering
 
-Một event ở region A được ghi lúc 10:00:02, còn event ở region B được ghi lúc 10:00:01; việc so sánh wall-clock **chưa đủ** để kết luận B xảy ra trước A nếu đồng hồ lệch. Cần:
+An event in Region A logs `10:00:02` while Region B logs `10:00:01`; comparing wall-clock times **cannot prove** B preceded A if clocks skewed. Implement:
 
-- Sử dụng cơ chế đồng bộ thời gian phù hợp trong hạ tầng.
-- Lưu **event ID, sequence, key/version ID và causal relation** khi có.
-- Phân biệt event occurred time, event observed time và thời điểm database commit.
-- Tránh suy ra một phép toán “không thể đã xảy ra” chỉ vì log có timestamp hơi lệch.
-- Dùng **version/epoch/CAS** để điều phối thay đổi trạng thái, không dựa duy nhất vào so sánh timestamp giữa nhiều node.
+- Properly managed infrastructure time synchronization.
+- Storing **event IDs, sequences, key/version IDs, and causal links** where available.
+- Separating event occurred time, observed time, and database commit time.
+- Never asserting an operation "could not have happened" solely due to minor log timestamp skew.
+- Using **versions/epochs/CAS** to coordinate state transitions rather than relying solely on multi-node timestamps.
 
-### 7.5. Wall-clock time và monotonic time
+### 7.5. Wall-Clock Time vs. Monotonic Time
 
-**Wall clock** thích hợp cho mốc lịch sử như KeyGen/approved/activated. **Monotonic clock** thích hợp để đo thời lượng một thao tác trong cùng tiến trình, giảm ảnh hưởng đồng hồ hệ thống được chỉnh lại. Không lưu kết quả đồng hồ monotonic như timestamp có thể đem so giữa nhiều máy.
+**Wall clocks** suit historical milestones like KeyGen/approved/activated. **Monotonic clocks** suit measuring in-process operation durations, immune to system clock jumps. Never store monotonic clock ticks as comparable multi-host audit timestamps.
 
-Việc tính tuổi khóa từ timestamps đã lưu là phép tính **calendar/instant**; nhưng việc đo độ trễ request dùng nguồn monotonic ở runtime thì hợp lý hơn.
+Calculating key age from persisted timestamps uses **calendar/instant** math; measuring runtime request latency uses monotonic clocks.
 
-## 8. Thiết kế bản ghi key inventory có thể kiểm toán
+## 8. Designing an Auditable Key Inventory Record
 
-Một bản ghi inventory tốt lưu **đúng giá trị + ý nghĩa + bằng chứng**. Ví dụ JSON sau là **schema minh họa**, không phải định dạng bắt buộc của sản phẩm KMS cụ thể:
+A solid inventory record captures **value + semantics + evidence**. The JSON below is an **illustrative schema**, not a mandatory vendor KMS format:
 
 ```json
 {
@@ -383,36 +383,36 @@ Một bản ghi inventory tốt lưu **đúng giá trị + ý nghĩa + bằng ch
 }
 ```
 
-Lưu ý trong ví dụ: `keyObjectCreatedAt` trước `materialGeneratedAt` vì logical key object được tạo trước, rồi có **material version mới**. Nếu một provider không hỗ trợ mô hình này, không tạo ra material version giả; schema chỉ minh họa **khả năng mô tả các trường hợp khác nhau**.
+Note in this example: `keyObjectCreatedAt` precedes `materialGeneratedAt` because the logical key object existed before the **new material version**. If a provider does not follow this model, never fabricate material versions; the schema illustrates **how distinct cases are modeled**.
 
-### 8.1. Các trường tối thiểu thực sự hữu ích
+### 8.1. Practical Minimum Field Groups
 
-| Nhóm | Giá trị cần cân nhắc |
+| Group | Values to Consider |
 |---|---|
-| **Định danh** | Inventory ID, provider key ID/ARN/handle, material version nếu có, logical alias |
-| **Công dụng** | Symmetric/asymmetric, algorithm, size/curve, purpose, environment, owner, tenant |
-| **Nguồn gốc** | Generated/imported/restored/unknown, provider/module, source key reference |
-| **Thời gian** | Thời điểm tạo object, sinh material nếu biết, import/register/activate/retire/destroy, time source |
-| **Chính sách** | Cryptoperiod, rotation policy, exportability, IAM/key policy reference |
-| **Phụ thuộc** | Dữ liệu/chữ ký/DEK được bảo vệ, downstream services, retention requirement |
-| **Chứng cứ** | Event ID, request ID, approval ID, audit correlation, reconciliation result |
+| **Identity** | Inventory ID, provider key ID/ARN/handle, material version if available, logical alias |
+| **Usage** | Symmetric/asymmetric, algorithm, size/curve, purpose, environment, owner, tenant |
+| **Provenance** | Generated/imported/restored/unknown, provider/module, source key reference |
+| **Timestamps** | Object creation, material generation if known, import/register/activate/retire/destroy, time source |
+| **Policy** | Cryptoperiod, rotation policy, exportability, IAM/key policy reference |
+| **Dependencies** | Protected data/signatures/DEKs, downstream services, retention requirements |
+| **Evidence** | Event ID, request ID, approval ID, audit correlation, reconciliation outcome |
 
-Không phải tất cả trường đều cần có trong một bảng vật lý. Có thể tách **key master record**, **material-version records**, **append-only lifecycle events** và **usage/dependency index** để đáp ứng quy mô.
+Not all fields belong in one physical table. Split into **master key records**, **material-version records**, **append-only lifecycle events**, and **usage/dependency indexes** as scale demands.
 
-### 8.2. Những trường không nên đặt trong inventory
+### 8.2. Fields That Do Not Belong in Inventory
 
-Inventory **không phải kho secret**. Không lưu:
+Inventory **is not a secret store**. Never store:
 
-- Private key PEM, raw AES DEK, raw HMAC key, KEK plaintext hoặc seed RNG.
-- Full KMS/HSM authentication credential, bearer token, tài khoản service có quyền gọi API.
-- Plaintext dữ liệu nhạy cảm để “test khôi phục”.
-- Bản dump toàn bộ secret chỉ để tính fingerprint hoặc timestamp.
+- Private key PEMs, raw AES DEKs, raw HMAC keys, plaintext KEKs, or RNG seeds.
+- Full KMS/HSM auth credentials, bearer tokens, or privileged service account secrets.
+- Sensitive plaintext data for "recovery testing."
+- Full secret dumps just to compute fingerprints or timestamps.
 
-Một **public key fingerprint** có thể phù hợp để xác minh key mapping; một **hash của raw symmetric key** được công bố rộng lại có nguy cơ tạo cơ chế kiểm tra ứng viên key yếu hoặc tiết lộ metadata không cần thiết. Ưu tiên **key ID/handle do provider quản lý** và chứng cứ KeyGen thay vì sao chép vật liệu.
+A **public key fingerprint** can verify key mapping; publishing a **hash of a raw symmetric key** risks enabling offline guessing checks or leaking unwanted metadata. Prefer **provider-managed key IDs/handles** and KeyGen evidence over copying key material.
 
-### 8.3. Immutability và append-only events
+### 8.3. Immutability and Append-Only Events
 
-Creation time có nghĩa lịch sử: thông thường không được **ghi đè âm thầm** khi alias đổi, key rotate hoặc bản ghi được đồng bộ lại. Thay vì:
+Creation time is historical fact: never **silently overwrite** it on alias switches, rotations, or re-syncs. Instead of:
 
 ```text
 UPDATE key_inventory
@@ -420,63 +420,63 @@ SET materialGeneratedAt = NOW()
 WHERE logicalKeyName = 'orders/encryption';
 ```
 
-nên tạo **key version record/event mới** với `materialGeneratedAt` của phiên bản mới và giữ mốc của phiên bản cũ.
+emit a **new key version record/event** carrying the new version's `materialGeneratedAt` while preserving the old version's timestamps.
 
-Nếu cần sửa timestamp vì trước đây dữ liệu sai, tạo **correction event** ghi old value, new value, reason, actor, nguồn chứng cứ và thời gian sửa. Báo cáo phải phân biệt **giá trị lịch sử đã được xác thực** và **giá trị từng bị ghi sai**, thay vì mất dấu.
+To fix a previously recorded error, emit a **correction event** logging old value, new value, reason, actor, evidence source, and edit time. Reports must distinguish **verified historical values** from **corrected past errors** without erasing history.
 
-## 9. Thu thập Creation time: event-driven và reconciliation
+## 9. Collecting Creation Time: Event-Driven and Reconciliation
 
-Một hệ thống inventory thường nhận dữ liệu từ nhiều nguồn: KMS/HSM, CI/CD, ứng dụng, certificate service, IAM và key registry. Không nên chỉ dựa vào người dùng nhập thủ công.
+Inventories receive inputs from KMS/HSM, CI/CD, apps, certificate services, IAM, and registries. Never rely purely on manual entry.
 
 ```mermaid
 flowchart TD
-    KMS["KMS/HSM key metadata và audit"] --> INGEST["Inventory ingestion"]
+    KMS["KMS/HSM key metadata and audit"] --> INGEST["Inventory ingestion"]
     REG["Key registry / PKI / workflow"] --> INGEST
-    APP["Application key references và usage"] --> INGEST
-    INGEST --> NORMAL["Chuẩn hóa sự kiện + nguồn thời gian"]
-    NORMAL --> VALID{"Key ID/version và event có hợp lệ?"}
-    VALID -->|"Có"| EVENT["Append-only key lifecycle events"]
-    VALID -->|"Thiếu / mâu thuẫn"| REVIEW["Đưa vào hàng đợi đối soát"]
+    APP["Application key references and usage"] --> INGEST
+    INGEST --> NORMAL["Normalize events + time sources"]
+    NORMAL --> VALID{"Key ID/version and event valid?"}
+    VALID -->|"Yes"| EVENT["Append-only key lifecycle events"]
+    VALID -->|"Missing / conflict"| REVIEW["Route to reconciliation queue"]
     EVENT --> VIEW["Materialized key inventory view"]
     VIEW --> POLICY["Age/cryptoperiod/rotation policy"]
-    VIEW --> ALERT["Cảnh báo key thiếu owner hoặc provenance"]
-    RECON["Periodic reconciliation với provider"] --> NORMAL
+    VIEW --> ALERT["Alert keys missing owner or provenance"]
+    RECON["Periodic reconciliation with provider"] --> NORMAL
 ```
 
-### 9.1. Bước 1 — Lấy nguồn có thẩm quyền
+### 9.1. Step 1 — Pull Authoritative Sources
 
-Với KMS key, ưu tiên **provider describe/list APIs và audit events** để xác định object creation. Với HSM, đọc event KeyGen/import và metadata key handle theo khả năng hỗ trợ. Với key app tự tạo, cần một **sự kiện KeyGenerated do ứng dụng đáng tin ghi nhận** qua cơ chế audit được bảo vệ.
+For KMS keys, prefer **provider describe/list APIs and audit events** for object creation. For HSMs, read KeyGen/import events and handle metadata where supported. For app-generated keys, require a **KeyGenerated event emitted by the trusted app** through a protected audit channel.
 
-### 9.2. Bước 2 — Chuẩn hóa nhưng không làm mất nghĩa
+### 9.2. Step 2 — Normalize Without Losing Semantics
 
-Chuyển timestamp về `Instant`/UTC cho so sánh, nhưng vẫn giữ trường **event type** và **source**. Không map `importedAt` thành `generatedAt` chỉ vì bảng báo cáo chỉ có một cột creation time.
+Convert timestamps to `Instant`/UTC for comparison while preserving **event type** and **source**. Never map `importedAt` into `generatedAt` merely because a report table has only one creation column.
 
-### 9.3. Bước 3 — Idempotency và chống trùng sự kiện
+### 9.3. Step 3 — Idempotency and Event Deduplication
 
-Một event KeyGen có thể được gửi lại do retry hoặc xử lý lại từ message queue. Dùng **event ID/operation ID + source** để loại trùng; không đếm hai sự kiện như hai lần sinh vật liệu mới chỉ vì hệ thống nhận chúng hai lần.
+A KeyGen event may arrive twice due to retries or queue replay. Deduplicate by **event ID/operation ID + source**, never counting a retried event as two key generations.
 
-Đồng thời, hai KeyGen events thật có thể cùng timestamp nhưng khác event ID/key version. Không loại trùng chỉ bằng timestamp.
+Meanwhile, two genuine KeyGen events can share the same timestamp while differing in event ID/key version. Never deduplicate by timestamp alone.
 
-### 9.4. Bước 4 — Reconciliation định kỳ
+### 9.4. Step 4 — Periodic Reconciliation
 
-Event stream có thể mất sự kiện, audit có độ trễ hoặc API có giới hạn. Cần **đối soát định kỳ** giữa inventory và provider:
+Event streams can drop messages, audits lag, and APIs throttle. Run **periodic reconciliation** against providers:
 
-- Key xuất hiện ở KMS nhưng chưa có inventory record → tạo trạng thái cần điều tra.
-- Inventory nói ACTIVE nhưng provider báo disabled/unavailable → phát cảnh báo.
-- Material version thay đổi theo event nhưng inventory chưa cập nhật → đối soát version.
-- Key bị delete trong provider nhưng inventory chưa ghi nhận → giữ tombstone/evidence và kiểm tra dữ liệu phụ thuộc.
+- Key present in KMS yet missing from inventory → open investigation state.
+- Inventory says ACTIVE yet provider reports disabled/unavailable → raise alert.
+- Material version incremented per events yet inventory lags → reconcile versions.
+- Key deleted in provider yet missing in inventory → retain tombstone/evidence and inspect dependent data.
 
-**Reconciliation time không phải creation time.** Khi lần đầu phát hiện key cũ, nên ghi `firstDiscoveredAt` và giữ `materialGeneratedAt = UNKNOWN` nếu không có chứng cứ khác.
+**Reconciliation time is not creation time.** When first discovering a pre-existing key, record `firstDiscoveredAt` and leave `materialGeneratedAt = UNKNOWN` absent further evidence.
 
-### 9.5. Event đến sai thứ tự
+### 9.5. Out-of-Order Events
 
-Ví dụ event `KeyActivated` đến trước `KeyCreated` vì hệ thống queue trễ. Inventory có thể tạm giữ một bản ghi **incomplete** rồi ghép sự kiện khi nhận đủ; không tự sửa timestamp KeyCreated thành giờ hiện tại chỉ để thỏa mãn thứ tự.
+If `KeyActivated` arrives before `KeyCreated` due to queue delay, hold an **incomplete** record and merge once both arrive—never rewrite `KeyCreated` to current time merely to force monotonic ordering.
 
-Những điều kiện bất khả thi thật sự (ví dụ materialGeneratedAt sau destroyedAt theo cùng nguồn uy tín, không có correction event) phải được **đánh dấu anomaly**, không âm thầm thay đổi lịch sử.
+True impossibilities (e.g., `materialGeneratedAt` after `destroyedAt` from the same authoritative source without a correction event) must be **flagged as anomalies**, never silently patched over.
 
-## 10. Java 17: biểu diễn Creation time và tính tuổi khóa có ý nghĩa
+## 10. Java 17: Modeling Creation Time and Meaningful Key Age
 
-Ví dụ dùng `Instant`, `Clock` và một record bất biến để minh họa **phân biệt key object creation với material generation/import**. Nó **không tạo hoặc lưu khóa bí mật** và **không truy cập KMS**.
+This example uses `Instant`, `Clock`, and an immutable record to illustrate **separating key object creation from material generation/import**. It **never creates or stores secret keys** and **does not call a KMS**.
 
 ```java
 import java.time.Clock;
@@ -534,13 +534,13 @@ public final class KeyCreationTimeDemo {
         );
         Instant now = fixedClock.instant();
 
-        // Một key object mới được tạo để IMPORT vật liệu cũ.
+        // A new key object created to IMPORT older material.
         KeyInventoryRecord imported = new KeyInventoryRecord(
                 "kms-recipient-v2",
                 "material-v1",
                 Origin.IMPORTED,
                 Instant.parse("2026-11-27T10:00:00Z"),
-                Optional.empty(), // Không có chứng cứ KeyGen gốc.
+                Optional.empty(), // No original KeyGen evidence.
                 Optional.of(Instant.parse(
                         "2026-11-27T10:05:00Z")),
                 Instant.parse("2026-11-27T10:05:08Z"),
@@ -563,7 +563,7 @@ public final class KeyCreationTimeDemo {
                         "2026-11-20T08:00:01Z")),
                 Optional.empty(),
                 Instant.parse("2026-11-20T08:00:04Z"),
-                Optional.empty(), // Chưa được kích hoạt.
+                Optional.empty(), // Not yet activated.
                 "provider-keygen-event"
         );
 
@@ -575,28 +575,28 @@ public final class KeyCreationTimeDemo {
 }
 ```
 
-Kết quả quan trọng:
+Key observations:
 
-- Key import có `keyObjectCreatedAt` rõ ràng và `materialImportedAt`, nhưng **không có materialGeneratedAt đáng tin** → không thể trả về tuổi vật liệu.
-- Key được provider tạo có KeyGen timestamp → có thể tính tuổi vật liệu từ nguồn đó.
-- Key được tạo nhưng chưa Activate vẫn có **tuổi vật liệu**; trạng thái kích hoạt là câu hỏi riêng.
+- The imported key has clear `keyObjectCreatedAt` and `materialImportedAt`, yet **lacks trusted `materialGeneratedAt`** → cannot return material age.
+- The provider-generated key has a KeyGen timestamp → material age can be calculated from it.
+- A generated but unactivated key still accumulates **material age**; activation state is an independent concern.
 
-### 10.1. Những giới hạn của ví dụ
+### 10.1. Example Limitations
 
-1. `Clock.fixed` dùng để **kiểm thử có kết quả ổn định**. Production dùng clock phù hợp và không coi local system time là chứng cứ thay cho provider event.
-2. `Optional.empty()` diễn đạt “chưa có timestamp”; hệ thống thật nên bổ sung **reason, source, confidence và event ID**.
-3. Bản ghi này chưa quản lý nhiều material versions, IAM, lifecycle state machine, audit chain hay concurrency.
-4. Nếu `materialGeneratedAt` đến từ input không đáng tin, `Duration.between` vẫn chỉ tạo một con số từ dữ liệu sai. **Đúng công thức không bù được nguồn dữ liệu không đáng tin**.
-5. Việc cho `materialAgeAt` trả empty khi thời điểm tạo nằm trong tương lai chỉ là cách biểu diễn an toàn cho demo; production cần **alert bất thường về clock/provenance**, không bỏ qua.
+1. `Clock.fixed` makes **tests deterministic**. Production uses managed server clocks and never treats local machine time as proof overriding provider events.
+2. `Optional.empty()` expresses "timestamp unavailable"; real systems should attach **reason, source, confidence, and event ID**.
+3. This record does not manage multiple material versions, IAM, lifecycle state machines, audit chains, or concurrency.
+4. If `materialGeneratedAt` originates from untrusted input, `Duration.between` simply produces a number from bad data. **Correct math cannot salvage untrusted inputs.**
+5. Returning empty from `materialAgeAt` for future timestamps is a safe demo representation; production must **alert on clock/provenance anomalies** rather than quietly ignoring them.
 
-## 11. Quy tắc thời gian và chính sách tính tuổi khóa
+## 11. Time Rules and Key-Age Policies
 
-Không phải mọi loại khóa có cùng quy tắc rotation. Một policy engine cần biết **loại khóa, purpose, mức rủi ro và sự kiện gốc dùng tính tuổi**.
+Different key types follow different rotation rules. A policy engine needs **key type, purpose, risk tier, and the baseline event for age calculation**.
 
-Ví dụ mô tả chính sách:
+Illustrative policy rule:
 
 ```yaml
-# Minh họa; KHÔNG phải policy bắt buộc của một cloud KMS cụ thể.
+# Illustrative only; NOT a mandatory policy of any cloud KMS.
 ruleId: "orders-dek-age-policy"
 appliesTo:
   keyType: "SYMMETRIC"
@@ -618,106 +618,106 @@ auditFields:
   - "decision"
 ```
 
-Các giá trị 14 ngày và 90 ngày **chỉ để minh họa** cho cấu trúc rule, không phải tuổi chuẩn bắt buộc cho mọi DEK. Chính sách thực tế phải dựa trên thuật toán, giới hạn lượng dữ liệu/nonce, quy định tổ chức, hệ thống lưu trữ, KMS/HSM, khả năng khôi phục và threat model.
+The 14-day and 90-day durations **illustrate rule syntax**, not mandatory lifespans for all DEKs. Real policies depend on algorithms, data/nonce bounds, regulations, storage systems, KMS/HSM constraints, recoverability, and threat models.
 
-### 11.1. Xử lý creation time thiếu hoặc không đáng tin
+### 11.1. Handling Missing or Untrusted Creation Time
 
-Khi thiếu `materialGeneratedAt`:
+When `materialGeneratedAt` is missing:
 
-- **Không** tự coi tuổi bằng 0.
-- Đánh dấu record `UNKNOWN_ORIGIN_TIME` hoặc trạng thái tương đương.
-- Tìm bằng chứng từ HSM audit, import manifest, hệ thống nguồn, migration log hoặc quy trình quản lý trước đây.
-- Nếu không khôi phục được, áp dụng **policy xử lý ngoại lệ**, có thể yêu cầu đánh giá rủi ro, rotate hoặc reset key theo mức độ quan trọng.
-- Lưu quyết định và người phê duyệt, không sửa timestamp cho khớp mong muốn.
+- **Do not** assume age equals zero.
+- Flag the record `UNKNOWN_ORIGIN_TIME` or equivalent.
+- Search for evidence in HSM audits, import manifests, source systems, migration logs, or prior governance records.
+- If unrecoverable, apply **exception-handling policy**, potentially requiring risk assessment, rotation, or key replacement based on criticality.
+- Log the decision and approver—never alter timestamps to look neat.
 
-### 11.2. Creation time sớm hơn ngày đưa vào production
+### 11.2. Creation Time Earlier Than Production Cutover
 
-Một key được tạo trong môi trường bảo vệ rồi mới được đưa vào production có thể có tuổi vật liệu đáng kể ngay ngày đầu sử dụng. Nếu chính sách tính từ ngày KeyGen, phải tính cả giai đoạn chờ; nếu tính từ ngày activation cho mục đích cụ thể, cần ghi **cơ sở chính sách**.
+A key created in a protected staging ceremony before production deployment may already hold significant material age on day one of use. If policy measures from KeyGen, include the waiting period; if from activation for a specific purpose, document the **policy basis**.
 
-Không thay đổi ý nghĩa mốc tính trong báo cáo mà không ghi policy version; nếu năm nay dùng createdAt và năm sau dùng activatedAt, đường biểu diễn tuổi có thể thay đổi đột ngột mà không phản ánh thay đổi thật của khóa.
+Never silently switch the baseline inside reports without versioning policy; switching from `createdAt` this year to `activatedAt` next year makes age charts jump artificially without any real key change.
 
-### 11.3. “Hết hạn” có thể mang nhiều nghĩa
+### 11.3. "Expiration" Can Mean Different Things
 
-Một certificate có ngày `notAfter`; một KMS key có thể có trạng thái pending deletion; một DEK có chính sách stop-new-encrypt; một HMAC key có thời hạn chấp nhận tag cũ. Không dùng một trường `expiresAt` cho tất cả nếu semantics không rõ.
+A certificate carries `notAfter`; a KMS key may enter pending deletion; a DEK has a stop-new-encrypt cutoff; an HMAC key has an old-tag acceptance window. Never overload a single `expiresAt` column if semantics differ.
 
-Đặc biệt, **stop-new-use** khác **destroy**: dữ liệu mã hóa dưới key cũ có thể còn cần đọc, chữ ký lịch sử có thể còn cần public key để xác minh. Tự động hủy key chỉ vì `now - createdAt` vượt ngưỡng có thể gây mất dữ liệu.
+In particular, **stop-new-use** differs from **destroy**: data encrypted under old keys may still need reading, and old signatures may still need public keys for verification. Auto-destroying keys just because `now - createdAt` crosses a threshold risks permanent data loss.
 
-## 12. Creation time trong envelope encryption: DEK và KEK không cùng tuổi
+## 12. Creation Time in Envelope Encryption: DEK and KEK Have Different Ages
 
-Trong envelope encryption, **DEK** mã hóa dữ liệu; **KEK** trong KMS/HSM bảo vệ DEK bằng wrap/unwrap hoặc cơ chế tương đương. Mỗi khóa cần identity và lịch sử riêng.
+In envelope encryption, **DEKs** encrypt data while **KEKs** in KMS/HSM protect DEKs via wrap/unwrap or equivalent mechanisms. Each key needs its own identity and history.
 
 ```mermaid
 flowchart TD
-    KG1["KeyGen KEK-v2 tại t1"] --> KEK["KEK-v2 trong KMS/HSM"]
-    KG2["KeyGen DEK-v7 tại t2"] --> DEK["DEK-v7 mã hóa object"]
-    KEK --> WRAP["Wrap DEK-v7 tại t3"]
+    KG1["KeyGen KEK-v2 at t1"] --> KEK["KEK-v2 in KMS/HSM"]
+    KG2["KeyGen DEK-v7 at t2"] --> DEK["DEK-v7 encrypts object"]
+    KEK --> WRAP["Wrap DEK-v7 at t3"]
     DEK --> WRAP
-    DEK --> ENC["AES-GCM Encrypt object tại t4"]
+    DEK --> ENC["AES-GCM Encrypt object at t4"]
     WRAP --> W["Wrapped DEK + KEK key ID"]
     ENC --> C["Ciphertext + nonce + tag + DEK metadata"]
     W --> STORE["Encrypted object record"]
     C --> STORE
 ```
 
-Các mốc:
+Milestones:
 
-- **\(t_1\)**: tạo vật liệu KEK-v2.
-- **\(t_2\)**: tạo vật liệu DEK-v7.
-- **\(t_3\)**: wrap DEK-v7 bằng KEK-v2.
-- **\(t_4\)**: encrypt dữ liệu bằng DEK-v7 và nonce hợp lệ.
+- **\(t_1\)**: KEK-v2 material generated.
+- **\(t_2\)**: DEK-v7 material generated.
+- **\(t_3\)**: DEK-v7 wrapped under KEK-v2.
+- **\(t_4\)**: Data encrypted with DEK-v7 and a valid nonce.
 
-Không lấy `wrappedAt=t3` làm creation time của DEK. **Rewrap** DEK-v7 dưới KEK-v3 ở \(t_5\) vẫn không tạo DEK-v8. Nếu chủ đích thay DEK, cần sinh vật liệu mới và thường mã hóa lại dữ liệu hoặc áp dụng quy trình migration tương ứng.
+Never take `wrappedAt=t3` as the DEK's creation time. **Rewrapping** DEK-v7 under KEK-v3 at \(t_5\) still does not create DEK-v8. Replacing the DEK requires generating fresh material and typically re-encrypting data or executing an equivalent migration.
 
-### 12.1. DEK tạo theo từng object
+### 12.1. Per-Object DEKs
 
-Nếu KMS cấp **data key mới cho mỗi object** qua API thích hợp, inventory có thể không cần một record quản trị thủ công cho hàng tỷ DEK. Có thể dùng:
+If the KMS issues a **fresh data key per object** via API, the inventory may not need manual governance records for billions of DEKs. Instead combine:
 
-- Metadata **encrypted object** lưu wrapped DEK, KEK key ID, thuật toán, nonce/tag.
-- Audit/metrics số lần sinh data key, lỗi và phạm vi sử dụng.
-- Quan hệ owner/purpose/retention theo tập object.
-- Inventory cấp cao cho KEK và chính sách DEK generation.
+- **Encrypted object metadata** storing wrapped DEK, KEK key ID, algorithm, nonce/tag.
+- Audits/metrics tracking data-key generation rates, errors, and usage scope.
+- Dataset-level owner/purpose/retention mappings.
+- High-level inventory for KEKs and DEK generation policies.
 
-Tuy nhiên, nếu một DEK được **tái sử dụng lâu dài** cho nhiều record, cần theo dõi age/cryptoperiod, volume, nonce budget, key ID/version và phạm vi dữ liệu rõ hơn.
+However, when a DEK is **reused long-term** across many records, explicitly track age/cryptoperiod, volume, nonce budget, key ID/version, and data scope.
 
-### 12.2. KEK rotate nhưng record cũ chưa được rewrap
+### 12.2. KEK Rotated While Old Records Remain Un-Rewrapped
 
-Một KEK v2 được tạo hôm qua không chứng minh tất cả DEK hiện đã được bảo vệ bằng nó. Nếu hàng triệu wrapped DEK vẫn tham chiếu KEK v1, **dependency inventory** phải thể hiện rõ. Creation time của KEK v2 không thể dùng làm bằng chứng migration hoàn thành.
+A KEK v2 created yesterday does not prove all DEKs are now protected under it. If millions of wrapped DEKs still point to KEK v1, the **dependency inventory** must reflect that. KEK v2's creation time cannot prove migration completion.
 
-### 12.3. Xóa KEK và ảnh hưởng dữ liệu
+### 12.3. Deleting a KEK and Data Impact
 
-Không hủy KEK chỉ vì nó cũ nếu còn DEK cần unwrap dưới KEK đó. Nếu quy trình destruction diễn ra trước khi rewrap hoặc hết retention, hệ thống có thể không đọc được dữ liệu dù mọi DEK/ciphertext khác vẫn còn. Đây là lý do key inventory cần cả **timestamp lẫn dependency graph**.
+Never destroy an old KEK just because of age if DEKs still need it for unwrapping. Destroying it before rewrapping or retention expiry can lock data permanently even if every ciphertext and wrapped DEK survives. That is why inventories need both **timestamps and dependency graphs**.
 
-## 13. Creation time và kiểm soát truy cập
+## 13. Creation Time and Access Control
 
-Ai có thể **tạo khóa**, **sửa creation time** hoặc **đánh dấu nguồn chứng cứ** là câu hỏi an ninh. Nếu một actor có thể sửa `materialGeneratedAt` từ ba năm trước thành hôm nay, họ có thể làm báo cáo rotation sai lệch mà không đụng tới key material.
+Who can **create keys**, **edit creation time**, or **tag evidence sources** is a security question. If an actor can rewrite `materialGeneratedAt` from three years ago to today, they can falsify rotation compliance without touching key material.
 
-### 13.1. Phân quyền nên tách theo chức năng
+### 13.1. Functional Separation of Privileges
 
-| Chủ thể | Quyền nên có | Quyền nên hạn chế |
+| Actor | Should Be Allowed | Should Be Restricted |
 |---|---|---|
-| **Key generator / KMS** | Tạo key và phát ra event KeyGen từ nguồn có thẩm quyền | Tự sửa inventory history sau khi đã phát hành |
-| **Inventory ingestion service** | Đọc metadata/audit, append event chuẩn hóa | Đọc raw private key/DEK hoặc điều khiển mọi key policy |
-| **Key custodian / owner** | Xem trạng thái, duyệt giải thích provenance, yêu cầu correction | Viết đè creation time không có audit |
-| **Rotation operator** | Chuẩn bị key mới, kích hoạt theo policy, cập nhật dependency | Tự xóa lịch sử để che việc dùng key cũ |
-| **Security auditor** | Đọc bản ghi key/material version, evidence và correction history | Xuất secret hoặc tự động chuyển key lifecycle |
-| **Application workload** | Dùng khóa theo mục đích, ghi usage metadata cần thiết | Tự khai `materialGeneratedAt` cho key không do mình tạo |
+| **Key generator / KMS** | Generate keys and emit authoritative KeyGen events | Altering past inventory history after emission |
+| **Inventory ingestion service** | Read metadata/audits, append normalized events | Reading raw private keys/DEKs or altering all key policies |
+| **Key custodian / owner** | View state, review provenance explanations, request corrections | Overwriting creation time without audit trail |
+| **Rotation operator** | Stage new keys, activate per policy, update dependencies | Erasing history to hide legacy key usage |
+| **Security auditor** | Read key/material-version records, evidence, and correction logs | Exporting secrets or auto-transitioning key states |
+| **Application workload** | Use keys per purpose, emit usage metadata | Self-declaring `materialGeneratedAt` for keys it did not generate |
 
-### 13.2. Audit không chỉ là timestamp
+### 13.2. Auditing Goes Beyond Timestamps
 
-Một event đáng tin nên chứa **event type, key ID, material version khi có, actor, nguồn hệ thống, operation ID, result, timestamp, observedAt, policy/config version và correlation ID**. Những trường này giúp xác định ai thực sự thực hiện KeyGen/import và liệu creation time có bị tạo lại hoặc giả mạo hay không.
+A trustworthy event should capture **event type, key ID, material version if applicable, actor, source system, operation ID, result, timestamp, observedAt, policy/config version, and correlation ID**. These establish who actually performed KeyGen/import and whether timestamps were forged or replayed.
 
-Audit log nên có quyền truy cập hạn chế, retention hợp lý và cơ chế chống sửa/xóa ngoài ý muốn. Nếu có hai nguồn mâu thuẫn, inventory phải **giữ lại nguồn gốc và trạng thái cần điều tra**, không chọn bừa timestamp mới nhất.
+Protect audit logs with strict access controls, appropriate retention, and tamper resistance. When two sources conflict, preserve **both origins and an investigation status** rather than blindly picking the newest timestamp.
 
-## 14. Truy vấn tuổi khóa và phát hiện bất thường
+## 14. Querying Key Age and Detecting Anomalies
 
-Giả sử inventory lưu một dòng cho mỗi **key material version**. Một truy vấn kiểm kê có thể cần lọc những phiên bản có timestamp tạo vật liệu đã được xác minh, đồng thời liệt kê riêng các phiên bản có thời gian **UNKNOWN**.
+Suppose the inventory stores one row per **key material version**. An audit query may filter versions with verified material timestamps while listing **UNKNOWN** timestamps separately.
 
-Ví dụ SQL ở mức minh họa:
+Illustrative SQL:
 
 ```sql
--- Schema giả định: material_generated_at TIMESTAMPTZ,
+-- Assumed schema: material_generated_at TIMESTAMPTZ,
 -- time_confidence, material_version_id, provider_key_id,
--- lifecycle_status và policy_id có trong bảng inventory.
+-- lifecycle_status, and policy_id exist in the inventory table.
 
 SELECT
     provider_key_id,
@@ -731,7 +731,7 @@ WHERE material_generated_at IS NOT NULL
   AND material_generated_at <= CURRENT_TIMESTAMP
 ORDER BY material_generated_at ASC;
 
--- Những trường hợp cần review, không tính tuổi bằng 0:
+-- Cases requiring review—do not treat age as zero:
 SELECT
     provider_key_id,
     material_version_id,
@@ -744,13 +744,13 @@ WHERE material_generated_at IS NULL
    OR material_generated_at > CURRENT_TIMESTAMP;
 ```
 
-Đây **không phải query áp dụng trực tiếp vào mọi database**; tên cột, kiểu dữ liệu và policy khác nhau. Trường hợp `material_generated_at > CURRENT_TIMESTAMP` có thể là clock skew, dữ liệu nhập sai hoặc một mốc dự kiến bị gán nhầm là thời điểm đã xảy ra — cần điều tra trước khi sửa.
+This is **not a drop-in query for every database**; column names, types, and policies vary. `material_generated_at > CURRENT_TIMESTAMP` could mean clock skew, bad input, or a planned creation date mislabeled as actual—investigate before editing.
 
-### 14.1. Không lọc mất những key đáng chú ý
+### 14.1. Do Not Filter Out High-Risk Keys
 
-Một dashboard chỉ hiển thị key có tuổi > 90 ngày có thể **bỏ sót key không có creation time**. Nếu nhiều legacy key thiếu provenance, đây có thể là nhóm rủi ro nhất nhưng lại biến mất khỏi đồ thị.
+A dashboard displaying only `age > 90 days` can **hide keys missing creation time**. If legacy keys lack provenance, they may be your riskiest assets yet vanish from charts.
 
-Nên có các nhóm rõ ràng:
+Group clearly into:
 
 - **Age known / within policy**.
 - **Approaching cryptoperiod limit**.
@@ -758,99 +758,99 @@ Nên có các nhóm rõ ràng:
 - **Age unknown / source unverified**.
 - **Timestamp anomaly / conflict**.
 - **Retired but still has dependencies**.
-- **Destroyed/tombstoned** theo chính sách lưu bằng chứng.
+- **Destroyed/tombstoned** per evidence retention policy.
 
-Một record ở nhóm **UNKNOWN** không nên được hiển thị màu xanh với `age=0`.
+An **UNKNOWN** record must never render green as `age=0`.
 
-### 14.2. Tuổi key object không đồng nghĩa số lần sử dụng
+### 14.2. Key Object Age Is Not Usage Count
 
-Một key được tạo từ lâu nhưng chưa bao giờ dùng có thể vẫn cần review theo chính sách; một key mới vài giờ nhưng đã ký hàng triệu thông điệp hoặc mã hóa khối lượng lớn có thể đã gần **giới hạn sử dụng**. Vì vậy cần kết hợp `materialGeneratedAt`, `firstObservedUseAt`, `lastObservedUseAt`, **số lần dùng** và trạng thái key.
+An old key never used may still require policy review; a key minted hours ago that already signed millions of messages or encrypted huge volumes may be nearing **cryptographic usage limits**. Combine `materialGeneratedAt`, `firstObservedUseAt`, `lastObservedUseAt`, **usage counts**, and key state.
 
-Những timestamp `firstObservedUseAt`/`lastObservedUseAt` cần được gắn nhãn **observed**, vì mất audit event hoặc dùng khóa ngoài KMS có thể khiến lần sử dụng thật không được ghi nhận.
+Label `firstObservedUseAt`/`lastObservedUseAt` as **observed**, since dropped audit events or external key usage can leave true usage unlogged.
 
-### 14.3. Tính tuổi theo logical key hay version?
+### 14.3. Measure Age by Logical Key or by Version?
 
-Nếu một logical key object tồn tại 4 năm nhưng rotation đã tạo vật liệu v5 tuần trước, một báo cáo cần **hai con số khác nhau**:
+If a logical key object is 4 years old while rotation minted material v5 last week, reports need **two distinct numbers**:
 
-- **Logical object age**: 4 năm — hữu ích cho vòng đời resource, policy và cấu hình.
-- **Current material version age**: 1 tuần — hữu ích cho quy tắc material rotation của phiên bản hiện hành.
+- **Logical object age**: 4 years — useful for resource, policy, and configuration lifecycles.
+- **Current material version age**: 1 week — useful for material rotation enforcement on the active version.
 
-Không chọn một trong hai rồi đặt nhãn chung “key age” nếu người xem cần quyết định rotation hoặc đánh giá sự cố. Nếu provider không cho thấy material version, phải ghi rõ con số chỉ đo **object age**.
+Never pick just one and label it generic "key age" when readers need to decide rotations or investigate incidents. If the provider hides material versions, state clearly that the number measures **object age only**.
 
-## 15. Bất biến dữ liệu và điều kiện cảnh báo
+## 15. Data Invariants and Alert Conditions
 
-Một số quan hệ có thể kiểm tra như **điều kiện hợp lý**, nhưng phải tôn trọng các tình huống imported/replicated keys và clock skew.
+Certain relationships work as **sanity checks**, while accommodating imported/replicated keys and clock skew:
 
-| Kiểm tra | Cách hiểu |
+| Check | Interpretation |
 |---|---|
-| `materialGeneratedAt <= materialImportedAt` (khi cùng một material và có cả hai mốc) | Thông thường hợp lý; nếu vi phạm có thể lỗi nguồn/clock |
-| `keyObjectCreatedAt <= inventoryRegisteredAt` | Thường đúng khi inventory đăng ký sau object; event/clock nguồn có thể lệch |
-| `activatedAt >= materialGeneratedAt` đối với material tạo tại chỗ | Thông thường; nếu sai cần xét mốc thời gian/phiên bản |
-| `destroyedAt >= materialGeneratedAt` đối với cùng material | Nếu sai rõ rệt, cần điều tra dữ liệu |
-| Key version mới có **identity** riêng với version cũ | Rotation phải tạo sự kiện/version mới, không ghi đè lịch sử |
-| Key imported có `materialGeneratedAt` trống nếu không biết | Trạng thái hợp lệ, không nên tự fill bằng import time |
+| `materialGeneratedAt <= materialImportedAt` (same material, both known) | Normally true; violation may indicate source/clock error |
+| `keyObjectCreatedAt <= inventoryRegisteredAt` | Usually true when inventory registers post-creation; source clocks may skew |
+| `activatedAt >= materialGeneratedAt` for locally generated material | Expected; anomalies warrant checking timestamps or versions |
+| `destroyedAt >= materialGeneratedAt` for the same material | Clear inversion requires data investigation |
+| New key version has distinct **identity** from old version | Rotation must create a new event/version without overwriting history |
+| Imported key has blank `materialGeneratedAt` if unknown | Valid state; never backfill with import time |
 
-**Đừng biến những quan hệ này thành ràng buộc database quá cứng** khi có nhiều nguồn sự kiện, độ trễ hoặc dữ liệu lịch sử. Một mô hình thực tế có thể đưa event mâu thuẫn vào **quarantine/review queue** rồi điều tra bằng chứng.
+**Avoid overly rigid database constraints** across asynchronous multi-source pipelines, ingestion lag, and legacy imports. Route conflicting events to a **quarantine/review queue** for evidence verification.
 
-### 15.1. Thời gian ở tương lai
+### 15.1. Future Timestamps
 
-Nếu event nguồn báo KeyGen sẽ xảy ra vào ngày mai, trong khi key đã được dùng hôm nay, có thể:
+If a source reports KeyGen tomorrow while the key was already used today:
 
-1. Người nhập dùng nhầm **scheduledCreateAt** thay vì **actualCreatedAt**.
-2. Đồng hồ nguồn ở tương lai.
-3. Sai offset/timezone.
-4. Event bị gắn vào **key version khác**.
-5. Có sửa lịch sử trái phép.
+1. Someone mixed up `scheduledCreateAt` and `actualCreatedAt`.
+2. Source clock sits in the future.
+3. Timezone/offset conversion error.
+4. Event attached to the **wrong key version**.
+5. Unauthorized history tampering.
 
-Cần tách **plannedAt** và **occurredAt**, đối chiếu event ID và nguồn. Không tự đổi timestamp tương lai thành `NOW()` vì sẽ che dấu lỗi.
+Separate `plannedAt` from `occurredAt`, and verify event IDs and sources. Never quietly overwrite future timestamps with `NOW()`, which masks bugs.
 
-### 15.2. Creation time quá cũ
+### 15.2. Very Old Creation Times
 
-Một vật liệu khóa được tạo từ nhiều năm trước có thể vẫn còn cần để **Decrypt** dữ liệu lịch sử. Báo cáo không nên mặc định “cũ = phải xóa”. Thay vào đó, kiểm tra:
+Key material created years ago may still be required to **Decrypt** historical data. Reports should never equate "old = delete." Check instead:
 
-- Có còn được **Encrypt/Sign/MAC mới** không?
-- Có còn key material trên host không được quản lý không?
-- Dữ liệu/chữ ký lịch sử phụ thuộc key này là gì?
-- Kế hoạch migration/retention, cryptoperiod và nguy cơ compromise ra sao?
+- Is it still permitted for **new Encrypt/Sign/MAC**?
+- Does key material linger on unmanaged hosts?
+- Which historical data/signatures depend on it?
+- What are the migration/retention plan, cryptoperiod, and compromise risks?
 
-## 16. Case study: nhập khóa cũ vào KMS mới rồi hiểu nhầm Creation time
+## 16. Case Study: Importing an Old Key into a New KMS and Misreading Creation Time
 
-Một nền tảng thanh toán chuyển từ HSM nội bộ sang KMS cloud. Hệ thống cũ có một **RSA private key** dùng để mở DEK cho các dữ liệu lưu trữ. Trong quá trình migration:
+A payment platform migrates from an on-premises HSM to cloud KMS. The legacy system holds an **RSA private key** used to unwrap DEKs for archived records. During migration:
 
-| Sự kiện | Thời gian minh họa |
+| Event | Illustrative Timestamp |
 |---|---|
-| RSA key pair được sinh trong HSM cũ | 2022-06-10T08:00:00Z |
-| Bản ghi lịch sử HSM cũ xác nhận KeyGen | 2022-06-10T08:00:03Z |
-| KMS cloud tạo key container mới | 2026-10-20T03:00:00Z |
-| Vật liệu khóa được import hợp lệ | 2026-10-20T03:10:00Z |
-| Inventory mới quét và phát hiện key | 2026-10-21T01:15:00Z |
-| Luồng giải mã legacy chuyển sang KMS mới | 2026-10-25T00:00:00Z |
+| RSA key pair generated in legacy HSM | 2022-06-10T08:00:00Z |
+| Legacy HSM audit confirms KeyGen | 2022-06-10T08:00:03Z |
+| Cloud KMS creates new key container | 2026-10-20T03:00:00Z |
+| Key material validly imported | 2026-10-20T03:10:00Z |
+| New inventory scans and detects key | 2026-10-21T01:15:00Z |
+| Legacy decryption cuts over to cloud KMS | 2026-10-25T00:00:00Z |
 
-### 16.1. Sai sót đầu tiên
+### 16.1. Initial Mistake
 
-Dashboard chỉ lấy `keyObjectCreatedAt = 2026-10-20` và tính “key mới 1 tháng tuổi”. Đội vận hành kết luận không cần rotate thêm vài năm. Trong thực tế, **vật liệu RSA đã hơn 4 năm tuổi**, được import nguyên vẹn sang môi trường mới.
+The dashboard pulls `keyObjectCreatedAt = 2026-10-20` and displays "key is 1 month old." Operations concludes rotation isn't needed for years. In reality, the **RSA material is over 4 years old**, imported intact into the new environment.
 
-Vấn đề không phải KMS cloud trả sai thời gian. Vấn đề là **bảng báo cáo gán sai semantics** giữa “resource mới” và “secret mới”.
+The cloud KMS did not return the wrong date; **the report assigned the wrong semantics**, confusing "new container" with "new secret."
 
-### 16.2. Phương án inventory đúng
+### 16.2. Proper Inventory Approach
 
 ```text
-keyObjectCreatedAt     = 2026-10-20T03:00:00Z
-materialGeneratedAt    = 2022-06-10T08:00:00Z
-materialImportedAt     = 2026-10-20T03:10:00Z
-inventoryRegisteredAt  = 2026-10-21T01:15:00Z
-activatedForLegacyUseAt= 2026-10-25T00:00:00Z
-origin                 = IMPORTED
-sourceSystem           = legacy-hsm
-evidenceRef            = verified-HSM-KeyGen-event
-purpose                = LEGACY_DECAPSULATE_OR_DECRYPT
+keyObjectCreatedAt      = 2026-10-20T03:00:00Z
+materialGeneratedAt     = 2022-06-10T08:00:00Z
+materialImportedAt      = 2026-10-20T03:10:00Z
+inventoryRegisteredAt   = 2026-10-21T01:15:00Z
+activatedForLegacyUseAt = 2026-10-25T00:00:00Z
+origin                  = IMPORTED
+sourceSystem            = legacy-hsm
+evidenceRef             = verified-HSM-KeyGen-event
+purpose                 = LEGACY_DECAPSULATE_OR_DECRYPT
 ```
 
-Điều này cho phép đánh giá đúng **tuổi vật liệu**, chỉ định khóa là **legacy-use**, không vô tình activate nó để mã hóa dữ liệu mới và lập kế hoạch chuyển DEK sang vật liệu nhận mới.
+This reveals the true **material age**, scopes the key to **legacy-use**, prevents accidentally activating it for new encryption, and informs migrating DEKs onto a new recipient key.
 
-### 16.3. Nếu không có log HSM cũ
+### 16.3. If Legacy HSM Logs Are Missing
 
-Giả sử không tìm thấy bằng chứng KeyGen 2022. Cách làm đúng là:
+Suppose 2022 KeyGen proof cannot be found. Record accurately:
 
 ```text
 materialGeneratedAt = UNKNOWN
@@ -858,211 +858,211 @@ materialImportedAt  = 2026-10-20T03:10:00Z
 ageRiskStatus       = REVIEW_REQUIRED
 ```
 
-Có thể vẫn tạm duy trì khả năng **giải mã legacy** theo quyết định rủi ro để không mất dữ liệu, nhưng không được tuyên bố vật liệu mới sinh vào 2026. Chủ sở hữu cần quyết định mức độ ưu tiên migrate và kiểm soát truy cập.
+You may temporarily keep **legacy decryption** active under a risk decision to avoid data loss, while never claiming the material was born in 2026. Owners should prioritize migration and tighten access controls.
 
-### 16.4. Vì sao creation time không đủ đánh giá an ninh?
+### 16.4. Why Creation Time Alone Cannot Assess Security
 
-Ngay cả với KeyGen timestamp 2022 đã xác nhận, cần xét:
+Even with a verified 2022 KeyGen timestamp, evaluate:
 
-- Key material có từng bị export/clone hay không?
-- RNG nguồn có bảo đảm theo chính sách khi sinh không?
-- Bao nhiêu hệ thống và backup đang giữ bản sao?
-- Có KEM/RSA-OAEP scheme hoặc padding được phép dùng đúng không?
-- Có những DEK/ciphertext nào đã được mở bằng khóa này?
-- Mức độ ảnh hưởng nếu attacker chiếm quyền **Decrypt** trong KMS hiện tại?
+- Was the key material ever exported or cloned?
+- Did the RNG meet policy at generation time?
+- How many systems and backups hold copies?
+- Are approved KEM/RSA-OAEP schemes and padding enforced?
+- Which DEKs/ciphertexts were opened under this key?
+- What is the blast radius if an attacker compromises **Decrypt** in the current KMS?
 
-Creation time là **dấu mốc điều tra**, không phải chứng chỉ xác nhận mọi phép toán trước đây an toàn.
+Creation time is an **investigative milestone**, not a certificate guaranteeing all past operations were safe.
 
-## 17. Khi Creation time bị làm giả hoặc mất: ứng phó sự cố
+## 17. When Creation Time Is Forged or Lost: Incident Response
 
-Hai nhóm sự cố thường gặp:
+Two common incident categories:
 
-**Sự cố metadata:** inventory bị sửa thời điểm, mất event, mất nguồn provenance hoặc tính tuổi sai. Khóa vật lý có thể vẫn an toàn nhưng quyết định policy sai.
+**Metadata incident:** timestamps altered, events dropped, provenance lost, or age miscalculated. The physical key may be safe while policy decisions misfire.
 
-**Sự cố key material:** key bị lộ, source RNG sai, IAM quyền quá rộng hoặc vật liệu bị thay thế. Creation time có thể giúp khoanh vùng nhưng không phải biện pháp khắc phục.
+**Key material incident:** key leaked, weak RNG, overly broad IAM, or material swapped. Creation time helps scope timelines, yet does not remediate the breach.
 
-### 17.1. Quy trình điều tra
+### 17.1. Investigation Workflow
 
 ```mermaid
 flowchart TD
-    DETECT["Phát hiện timestamp bất hợp lý / mất provenance"] --> FREEZE["Bảo toàn audit và history inventory"]
-    FREEZE --> VERIFY["Đối chiếu KMS/HSM event, key ID/version, import records"]
-    VERIFY --> KIND{"Chỉ metadata sai hay nghi key compromise?"}
-    KIND -->|"Metadata sai"| CORRECT["Correction event + source/evidence + review"]
-    KIND -->|"Có thể compromise"| CONTAIN["Cô lập quyền dùng key, lập phạm vi ảnh hưởng"]
-    CORRECT --> POLICY["Tính lại age/cryptoperiod alerts"]
-    CONTAIN --> REPLACE["Đánh giá rotation, rewrap/reencrypt, trust update"]
+    DETECT["Detect impossible timestamp / lost provenance"] --> FREEZE["Preserve audit logs and inventory history"]
+    FREEZE --> VERIFY["Reconcile KMS/HSM events, key ID/version, import records"]
+    VERIFY --> KIND{"Metadata error only or suspected key compromise?"}
+    KIND -->|"Metadata error"| CORRECT["Correction event + source/evidence + review"]
+    KIND -->|"Possible compromise"| CONTAIN["Isolate key usage permissions, scope blast radius"]
+    CORRECT --> POLICY["Recompute age/cryptoperiod alerts"]
+    CONTAIN --> REPLACE["Evaluate rotation, rewrap/re-encrypt, trust update"]
     REPLACE --> POLICY
-    POLICY --> CONFIRM["Kiểm tra dependencies, audit và policy"]
-    CONFIRM --> CLOSE["Lưu nguyên nhân gốc + quy trình ngăn tái diễn"]
+    POLICY --> CONFIRM["Verify dependencies, audits, and policy"]
+    CONFIRM --> CLOSE["Document root cause + recurrence prevention"]
 ```
 
-**Bước 1 — Bảo toàn dữ liệu.** Ghi nhận giá trị cũ, actor, event ID, request ID, provider logs và thời gian điều tra. Không ghi đè creation time ngay lập tức khiến không thể xác định việc bị sửa.
+**Step 1 — Preserve data.** Snapshot old values, actor, event ID, request ID, provider logs, and investigation time. Never overwrite creation time right away and erase evidence of tampering.
 
-**Bước 2 — Xác định đúng đối tượng.** Timestamp thuộc **logical key**, **material version**, **provider object**, **certificate** hay **inventory record**? Kiểm tra key ID, phiên bản và aliases.
+**Step 2 — Confirm the exact entity.** Does the timestamp refer to a **logical key**, **material version**, **provider object**, **certificate**, or **inventory record**? Verify key ID, version, and aliases.
 
-**Bước 3 — Đối chiếu nguồn.** Dùng nguồn KeyGen/import có thẩm quyền. Nếu không có, đánh dấu **unknown** thay vì suy ngược từ first-use hoặc activation.
+**Step 3 — Reconcile sources.** Rely on authoritative KeyGen/import logs. If absent, set **unknown** rather than back-calculating from first-use or activation.
 
-**Bước 4 — Kiểm tra phạm vi policy.** Có khóa nào đã vượt cryptoperiod nhưng báo cáo không phát hiện? Có key retired nào tiếp tục Encrypt/Sign do thông tin tuổi bị làm mới? Có key mới nào bị chặn nhầm?
+**Step 4 — Check policy impact.** Did keys exceed cryptoperiods unnoticed? Did retired keys keep signing/encrypting after refreshed dates? Were new keys blocked mistakenly?
 
-**Bước 5 — Khôi phục và ngăn tái diễn.** Tạo correction event, tính lại alerts, bảo vệ quyền ghi inventory, bổ sung event idempotency, reconcile lịch và kiểm thử trường hợp nhập khóa/rotation/restore.
+**Step 5 — Recover and prevent recurrence.** Emit correction events, recompute alerts, lock down inventory write access, add event idempotency, schedule reconciliations, and test imports, rotations, and restores.
 
-Nếu phát hiện **private key đã bị lộ**, không thể “sửa” bằng cách đặt creation time thành hôm nay. Cần **thay vật liệu, cập nhật trust/định tuyến và đánh giá dữ liệu hoặc chữ ký đã ảnh hưởng**. Nếu khóa bị lộ đã được sao chép, sửa IAM không thu hồi được những byte đó.
+If a **private key was compromised**, resetting creation time to today "fixes" nothing. You must **replace the material, update trust/routing, and assess affected data or signatures**. Once leaked keys are copied, adjusting IAM cannot recall those bytes.
 
-### 17.2. Các dấu hiệu cảnh báo đáng ưu tiên
+### 17.2. High-Priority Warning Signs
 
-- `materialGeneratedAt` đổi khi chỉ có **alias cutover**.
-- Một imported key được gắn `origin=GENERATED_IN_PROVIDER` không có KeyGen event.
-- Key đang xử lý Encrypt/Sign mới dù tuổi/cryptoperiod vượt chính sách.
-- Có **hai material versions** cùng một `versionId` nhưng khác nguồn/thuật toán.
-- Một key bị đánh dấu destroyed nhưng provider vẫn thấy object active, hoặc ngược lại.
-- Creation time của certificate bị ghi đè từ `notBefore` để suy ra tuổi private key.
-- Inventory update actor không thuộc nhóm quản trị được phép.
+- `materialGeneratedAt` changes during a routine **alias cutover**.
+- An imported key shows `origin=GENERATED_IN_PROVIDER` with no KeyGen event.
+- A key executes new Encrypt/Sign beyond policy age/cryptoperiod.
+- **Two material versions** share one `versionId` with differing origins/algorithms.
+- A key marked destroyed appears active at the provider, or vice versa.
+- Certificate `notBefore` overwrites private-key creation time.
+- Inventory update actor sits outside approved admin groups.
 
-### 17.3. Không hủy key chỉ vì phát hiện timestamp sai
+### 17.3. Never Destroy a Key Merely Because Its Timestamp Looks Wrong
 
-Việc phát hiện key “quá cũ” hoặc “không biết tuổi” có thể yêu cầu **review và hạn chế sử dụng mới**, nhưng hủy ngay key có thể làm mất khả năng giải mã dữ liệu còn retention. Phải kiểm tra **dependency graph**: wrapped DEK, ciphertext, chữ ký lịch sử, public key cần verify, backup và quy trình khôi phục.
+Finding an "over-aged" or "unknown-age" key may warrant **review and restricting new use**, yet immediate destruction risks losing data still under retention. Check the **dependency graph**: wrapped DEKs, ciphertexts, historical signatures, public verification keys, backups, and recovery paths.
 
-## 18. Runbook kiểm kê Creation time khi đưa một key vào hệ thống
+## 18. Runbook for Inventorying Creation Time on Key Onboarding
 
-Một quy trình thực tế có thể tổ chức theo các bước sau:
+A practical workflow can follow these steps:
 
-1. **Xác định loại key:** symmetric DEK/KEK, RSA/EC private key, HMAC key, KEM key hoặc key material tạm thời.
-2. **Định danh bất biến:** ghi provider key handle, logical name, material version ID nếu được hỗ trợ, owner và purpose.
-3. **Xác định nguồn gốc:** generated, imported, restored, replicated hoặc unknown; phân biệt đối tượng với vật liệu.
-4. **Lấy timestamp có thẩm quyền:** KeyGen event/material creation nếu có, object creation từ provider, import event và inventory registration.
-5. **Gắn chứng cứ:** event ID, request ID, source system, operation actor và độ tin cậy của mốc thời gian.
-6. **Chuẩn hóa giờ:** dùng timestamp có offset/UTC, giữ precision nguồn, kiểm tra clock skew và event ordering.
-7. **Không điền suy đoán:** nếu không xác nhận được `materialGeneratedAt`, để trạng thái unknown và đưa vào review.
-8. **Gắn policy:** áp dụng cryptoperiod và rotation rules theo đúng **age basis**, thuật toán và purpose.
-9. **Đối chiếu dependencies:** key nào wrap DEK, key nào ký token/chứng từ, dữ liệu nào còn cần decrypt/verify?
-10. **Kiểm tra quyền và audit:** inventory không chứa raw key, chỉ người được phép sửa metadata, mọi correction đều có lịch sử.
-11. **Lập lịch reconciliation:** đối chiếu provider/registry định kỳ, cập nhật material versions và trạng thái vòng đời mà không sửa creation time cũ.
-12. **Đánh giá báo cáo:** nhóm age known/unknown/anomaly và hiển thị cơ sở tính, không báo cáo một con số tuổi duy nhất không giải thích.
+1. **Identify key type:** symmetric DEK/KEK, RSA/EC private key, HMAC key, KEM key, or ephemeral material.
+2. **Assign immutable identity:** record provider key handle, logical name, material version ID if supported, owner, and purpose.
+3. **Establish origin:** generated, imported, restored, replicated, or unknown; separate object from material.
+4. **Capture authoritative timestamps:** KeyGen/material creation if available, provider object creation, import event, and inventory registration.
+5. **Attach evidence:** event ID, request ID, source system, actor, and timestamp confidence.
+6. **Normalize time:** store UTC/offset timestamps, retain source precision, handle clock skew and event ordering.
+7. **Never fabricate guesses:** if `materialGeneratedAt` is unconfirmed, mark unknown and route to review.
+8. **Bind policy:** apply cryptoperiod and rotation rules using the proper **age basis**, algorithm, and purpose.
+9. **Map dependencies:** which keys wrap DEKs, sign tokens/invoices, and which data still needs decrypt/verify?
+10. **Enforce access control and audit:** keep raw keys out of inventory, restrict metadata writes, log every correction.
+11. **Schedule reconciliation:** sync periodically with providers/registries, updating versions and states without rewriting old creation times.
+12. **Segment reports:** show known-age, unknown, and anomaly buckets alongside calculation basis—never one unexplained age number.
 
-### 18.1. Tiêu chí hoàn thành
+### 18.1. Completion Criteria
 
-Một key entry có thể được xem là sẵn sàng cho quản trị khi:
+A key entry is governance-ready when:
 
-- Biết key thuộc **đối tượng và material version nào**.
-- Có thể giải thích `createdAt` lấy từ **sự kiện gì, nguồn gì**.
-- Có mốc **material creation hoặc trạng thái unknown minh bạch**, không giả định.
-- Gắn policy kiểm tra tuổi/cryptoperiod hợp lệ, có owner và kế hoạch rotation.
-- Có thể truy vết các bản ghi/secret phụ thuộc trước khi retire/destroy.
-- Có audit và đường sửa sai **không làm mất lịch sử**.
+- You know **which object and material version** it represents.
+- You can explain **which event and source** supplied `createdAt`.
+- It records either **material creation or a transparent unknown state** without guesswork.
+- Valid age/cryptoperiod policy, owner, and rotation plan are attached.
+- Dependent records/secrets can be traced prior to retirement/destruction.
+- Audits and non-destructive correction mechanisms exist.
 
-Không nhất thiết mọi key đều có đủ chứng cứ để phục hồi ngày sinh gốc; yêu cầu quan trọng là **không nói sai mức độ chắc chắn của dữ liệu**.
+Not every legacy key retains proof of its original birthdate; the vital requirement is **never misrepresenting data certainty**.
 
-## 19. Những anti-pattern thường gặp
+## 19. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách làm phù hợp |
+| Anti-Pattern | Consequence | Proper Practice |
 |---|---|---|
-| Dùng một cột `createdAt` cho KeyGen, import, alias và registration | Báo cáo tuổi vật liệu sai | Phân biệt các timestamp theo **event/entity** và ghi nguồn |
-| Gắn thời điểm import làm thời điểm tạo vật liệu | Khóa cũ được xem như khóa mới | Lưu `materialImportedAt` riêng; unknown nếu không có chứng cứ KeyGen |
-| Tạo key object mới chứa bytes cũ rồi reset tuổi khóa về 0 | Che giấu tuổi và các bản sao material | Theo dõi **provenance/lineage** của material |
-| Ghi đè `materialGeneratedAt` mỗi khi rotate logical alias | Mất lịch sử vật liệu và đánh giá sai rotation | Một record/sự kiện cho **mỗi material version** |
-| Lấy `certificate.notBefore` làm thời điểm sinh private key | Tuổi khóa ký bị hiểu sai | Tách KeyGen, certificate issuance và validity |
-| Lấy `firstUsedAt` làm KeyGen timestamp | Bỏ qua thời gian tồn tại trước sử dụng | Dùng audit KeyGen; first-use chỉ là mốc sử dụng quan sát được |
-| Mặc định creation time luôn là UTC khi chuỗi thiếu timezone | Sai lệch giờ hoặc ngày | Chuẩn hóa offset và xử lý timestamp không rõ múi giờ |
-| Giữ nanosecond trong database rồi khẳng định precision nanosecond | Báo cáo chính xác giả | Lưu/giải thích độ chính xác nguồn |
-| Sắp thứ tự tuyệt đối event ở nhiều region bằng timestamp đơn thuần | Nhầm thứ tự do clock skew | Event ID, sequence/epoch, causality và reconciliation |
-| Không ghi `observedAt` hoặc source event ID | Không phân biệt event trễ với sự kiện mới | Lưu occurredAt, observedAt, recordedAt và correlation |
-| Điền `NOW()` cho key phát hiện lần đầu | Key cũ được coi là vừa tạo | Ghi discovery time riêng và material time unknown |
-| Không hiển thị key thiếu creation time | Dashboard bỏ sót nhóm rủi ro | Nhóm `UNKNOWN/UNVERIFIED` và đưa vào review |
-| Tính tuổi key chỉ từ logical KMS object sau automatic rotation | Bỏ qua phiên bản vật liệu mới | Dùng material-version metadata/event khi có |
-| Đổi KEK rồi coi DEK cũ đã được tạo lại | Sai mục tiêu bảo vệ và migration | Theo dõi riêng DEK/KEK, rewrap time và data reencrypt |
-| Hủy key theo `age > N` bất kể phụ thuộc | Mất khả năng Decrypt/Verify lịch sử | Cryptoperiod + dependency inventory + retention |
-| Cho admin sửa creation time không audit | Có thể che giấu vi phạm rotation/sự cố | Correction event, phê duyệt và append-only history |
-| Lưu raw key material trong inventory để chứng minh nguồn | Tăng bề mặt lộ secret | Chỉ key ID/handle, public metadata và chứng cứ có kiểm soát |
-| Xem timestamp mới là bằng chứng key an toàn | Bỏ sót RNG yếu, IAM sai, key đã lộ | Đánh giá key provenance, quyền, thuật toán và usage |
+| One `createdAt` column for KeyGen, import, alias, and registration | Misleading material-age reports | Separate timestamps per **event/entity** and track source |
+| Setting import time as material creation time | Old keys look brand new | Store `materialImportedAt` separately; unknown if no KeyGen proof |
+| Creating a new key object with old bytes and resetting age to 0 | Hides true material age and copies | Track material **provenance/lineage** |
+| Overwriting `materialGeneratedAt` on logical alias rotation | Loses material history and skews rotation tracking | Maintain a record/event **per material version** |
+| Treating `certificate.notBefore` as private-key KeyGen time | Misreads signing key age | Separate KeyGen, cert issuance, and cert validity |
+| Treating `firstUsedAt` as KeyGen timestamp | Ignores pre-use existence | Use KeyGen audit; `firstUsedAt` is only first observed usage |
+| Assuming timezone-less strings are UTC | Hours- or days-off errors | Normalize offsets and reject/flag ambiguous local timestamps |
+| Storing nanoseconds and claiming nanosecond precision | False precision in reports | Document/retain source precision |
+| Ordering cross-region events globally by raw timestamp alone | Clock skew flips causality | Event IDs, sequences/epochs, causality, and reconciliation |
+| Omitting `observedAt` or source event IDs | Cannot tell delayed events from fresh ones | Store `occurredAt`, `observedAt`, `recordedAt`, and correlation |
+| Populating `NOW()` on first discovery | Legacy keys appear freshly minted | Record discovery time separately and mark material time unknown |
+| Hiding keys missing creation time from dashboards | High-risk legacy keys vanish | Highlight `UNKNOWN/UNVERIFIED` bucket for review |
+| Measuring age only from logical KMS object across auto-rotation | Ignores new material versions | Track material-version metadata/events where exposed |
+| Rotating KEK and considering old DEKs newly created | Misjudges protection and migration | Track DEK/KEK ages, rewrap time, and data re-encryption separately |
+| Destroying keys whenever `age > N` regardless of dependencies | Loss of historical Decrypt/Verify | Combine cryptoperiod + dependency inventory + retention |
+| Letting admins overwrite creation time without audit | Enables hiding rotation violations/incidents | Correction events, approvals, append-only history |
+| Storing raw key material in inventory to prove origin | Expands secret leakage surface | Keep only key IDs/handles, public metadata, and controlled evidence |
+| Treating a recent timestamp as proof of key security | Misses weak RNG, bad IAM, or compromise | Assess provenance, permissions, algorithms, and usage |
 
-## 20. Checklist khi triển khai Creation time trong key inventory
+## 20. Checklist for Implementing Creation Time in Key Inventory
 
-**Xác định ngữ nghĩa và nguồn dữ liệu**
+**Define Semantics and Data Sources**
 
-- [ ] Có định nghĩa rõ **key object creation** và **key material generation** hay chưa?
-- [ ] Với key import/restore/clone, có tách thời điểm **nhập/phục hồi** khỏi thời điểm sinh vật liệu không?
-- [ ] Có gắn material version, provider key ID, owner, purpose và environment đúng bản ghi không?
-- [ ] Timestamp được lấy từ provider/HSM audit hay chỉ là dữ liệu do ứng dụng nhập? Có evidence/source ID không?
-- [ ] Nếu không biết ngày sinh vật liệu, có ghi **UNKNOWN** thay vì lấy registration time không?
-- [ ] Có tách certificate validity, first-use, activation, rotation và destruction khỏi creation time không?
+- [ ] Are **key object creation** and **key material generation** clearly defined and separated?
+- [ ] For imported/restored/cloned keys, is **import/restore time** kept separate from material generation?
+- [ ] Are material version, provider key ID, owner, purpose, and environment linked to the right record?
+- [ ] Do timestamps come from provider/HSM audits rather than unverified app inputs, with evidence/source IDs?
+- [ ] When material birthdate is unknown, is **UNKNOWN** recorded instead of registration time?
+- [ ] Are certificate validity, first-use, activation, rotation, and destruction kept distinct from creation time?
 
-**Chuẩn hóa thời gian**
+**Normalize Time**
 
-- [ ] Có lưu instant UTC hoặc timestamp có offset rõ ràng không?
-- [ ] Có ghi hoặc hiểu được độ chính xác của nguồn timestamp không?
-- [ ] Có phương án xử lý clock skew, event trễ và thứ tự sự kiện giữa nhiều region không?
-- [ ] Có phân biệt `eventTime`, `observedAt` và `recordedAt` không?
-- [ ] Có kiểm tra timestamp trong tương lai, mâu thuẫn version hoặc sự kiện bất khả thi không?
+- [ ] Are timestamps persisted as UTC instants or explicit offsets?
+- [ ] Is source timestamp precision documented and respected?
+- [ ] Are clock skew, delayed events, and cross-region ordering handled?
+- [ ] Are `eventTime`, `observedAt`, and `recordedAt` separated?
+- [ ] Are future timestamps, version conflicts, and impossible sequences flagged?
 
-**Sử dụng trong quản trị khóa**
+**Apply to Key Governance**
 
-- [ ] Policy tính tuổi dùng đúng **age basis** và được gắn phiên bản chưa?
-- [ ] Có biết key nào được dùng cho **Encrypt/Sign mới** và key nào chỉ còn **Decrypt/Verify lịch sử** không?
-- [ ] Có kết hợp key age với quota, nonce budget, số lần sử dụng và trạng thái compromise không?
-- [ ] Với envelope encryption, có tách **DEK creation, KEK creation, wrap time, rewrap time** không?
-- [ ] Có dependency inventory và retention check trước khi disable/destroy không?
-- [ ] Có thể phân tích tuổi của **material version** thay vì chỉ logical key object khi provider hỗ trợ không?
+- [ ] Do age policies reference the right **age basis** under versioned rules?
+- [ ] Can you distinguish keys approved for **new Encrypt/Sign** from **historical Decrypt/Verify**?
+- [ ] Is key age paired with quotas, nonce budgets, operation counts, and compromise states?
+- [ ] In envelope encryption, are **DEK creation, KEK creation, wrap time, and rewrap time** separated?
+- [ ] Are dependency inventories and retention checks enforced before disable/destroy?
+- [ ] Does age analysis inspect **material versions** instead of only logical key objects where supported?
 
-**Bảo vệ và kiểm toán**
+**Protect and Audit**
 
-- [ ] Inventory có tránh lưu raw private key/DEK/KEK/HMAC key hoặc credential không?
-- [ ] Quyền sửa creation time và correction events có được giới hạn và audit không?
-- [ ] Có reconciliation định kỳ với KMS/HSM, key registry và lifecycle events không?
-- [ ] Dashboard có nhóm **unknown/unverified/anomaly** thay vì giấu key thiếu timestamp không?
-- [ ] Khi xảy ra sự cố, có thể truy vết event KeyGen/import, actor, key version và dữ liệu phụ thuộc không?
+- [ ] Does the inventory avoid storing raw private keys, DEKs, KEKs, HMAC keys, or credentials?
+- [ ] Are creation-time edits and correction events restricted and audited?
+- [ ] Is there periodic reconciliation against KMS/HSM, key registries, and lifecycle events?
+- [ ] Do dashboards surface **unknown/unverified/anomaly** groups rather than hiding missing timestamps?
+- [ ] During an incident, can you trace KeyGen/import events, actors, key versions, and dependent data?
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**1. KMS trả `CreationDate` là hôm nay; có chắc key material được sinh hôm nay không?**  
-Không. Phải đọc đúng định nghĩa provider và nguồn gốc key. Nếu material được **import** hoặc **rotate bên trong logical object**, thời điểm tạo key object có thể không trùng thời điểm sinh material.
+**1. A KMS returns `CreationDate` as today; does that guarantee the key material was generated today?**  
+No. Check provider definitions and key origin. If material was **imported** or **rotated inside a logical object**, object creation time differs from material generation time.
 
-**2. Creation time khác activation time như thế nào?**  
-Creation time ghi nhận sự hình thành key object/vật liệu theo định nghĩa đã chọn. Activation time đánh dấu **quyền hoặc tuyến sử dụng** được mở cho mục đích cụ thể. Khóa có thể được tạo lâu trước khi được phép dùng.
+**2. How does creation time differ from activation time?**  
+Creation time records when the key object/material came into existence per definition. Activation time marks when **usage permissions** open for a designated purpose. A key may be created long before use is permitted.
 
-**3. Một private key được sinh năm 2022, import sang KMS mới năm 2026. Tuổi vật liệu tính từ mốc nào?**  
-Nếu có chứng cứ đáng tin, tính từ **năm 2022** theo policy dựa vào material generation. Import time năm 2026 chỉ là thời điểm vật liệu vào KMS mới.
+**3. A private key was generated in 2022 and imported into a new KMS in 2026. From when is material age calculated?**  
+Given trusted evidence, from **2022** under material-generation age policies. The 2026 import timestamp reflects only entry into the new KMS.
 
-**4. Nếu không biết materialGeneratedAt, có nên điền keyObjectCreatedAt để tránh null không?**  
-Không. Hai trường có ngữ nghĩa khác nhau. Nên ghi `UNKNOWN`, giữ key object creation và đưa hồ sơ vào quy trình review/risk acceptance phù hợp.
+**4. If `materialGeneratedAt` is unknown, should we populate `keyObjectCreatedAt` to avoid nulls?**  
+No. The two fields carry different meanings. Record `UNKNOWN`, preserve object creation time, and route through review/risk acceptance.
 
-**5. Chứng thư X.509 có `notBefore = 2026-11-28`; private key chắc được tạo ngày đó?**  
-Không. `notBefore` là thời điểm bắt đầu hiệu lực của chứng thư, không chứng minh KeyGen xảy ra lúc ấy; private key có thể được tái sử dụng khi cấp lại chứng thư.
+**5. An X.509 certificate shows `notBefore = 2026-11-28`; was the private key definitely created that day?**  
+No. `notBefore` begins certificate validity, not KeyGen; private keys can be reused across certificate reissuance.
 
-**6. Vì sao inventory cần phân biệt logical key, material version và alias?**  
-Vì alias có thể trỏ sang key khác và logical object có thể đổi material theo rotation. Nếu chỉ có một timestamp cho logical key, hệ thống dễ mất lịch sử từng vật liệu và tính sai tuổi/cryptoperiod.
+**6. Why must inventory distinguish logical key, material version, and alias?**  
+Because aliases repoint and logical objects rotate internal material. Keeping one timestamp per logical key erases individual material histories and skews age/cryptoperiod math.
 
-**7. Một khóa AES-GCM mới tạo 5 phút trước có đương nhiên an toàn để mã hóa vô hạn không?**  
-Không. Mức an toàn còn phụ thuộc entropy, IAM, nonce uniqueness, tổng lần mã hóa, kích thước dữ liệu, key policy và nguy cơ compromise. Creation time không thay giới hạn thuật toán.
+**7. Is an AES-GCM key created 5 minutes ago automatically safe for unlimited encryption?**  
+No. Security depends on entropy, IAM, nonce uniqueness, invocation volume, payload sizes, key policy, and compromise exposure. Creation time never overrides cryptographic limits.
 
-**8. Rewrap DEK dưới KEK mới có làm DEK mới sinh lại không?**  
-Không. Rewrap đổi lớp bảo vệ DEK, còn raw DEK và ciphertext dữ liệu có thể giữ nguyên. **DEK creation time không thay** chỉ vì wrap time mới.
+**8. Does rewrapping a DEK under a new KEK regenerate the DEK?**  
+No. Rewrapping replaces only the DEK's wrapper; raw DEK bytes and data ciphertexts remain unchanged. **DEK creation time does not reset** on rewrap.
 
-**9. Khi audit event đến trễ hai phút, creation time nên được lấy từ thời điểm nào?**  
-Nếu event có nguồn và semantics đáng tin, **thời điểm sự kiện thực tế theo nguồn** là ứng viên của creation time; thời điểm inventory nhận/lưu event phải giữ riêng để biết độ trễ.
+**9. When an audit event arrives two minutes late, which timestamp should creation time use?**  
+If the event source and semantics are trusted, **the source's actual event time** is the candidate creation time; keep inventory ingestion/storage timestamps separate to measure lag.
 
-**10. Vì sao một timestamp có 9 chữ số sau dấu thập phân chưa chắc chính xác tới nanosecond?**  
-Vì độ chính xác thực phụ thuộc **nguồn đồng hồ và cách ghi**, không phụ thuộc số chữ số mà database cho phép hiển thị.
+**10. Why does a timestamp displaying 9 decimal places not guarantee nanosecond accuracy?**  
+Because true accuracy comes from the **clock source and logging mechanism**, not how many fractional digits the database schema displays.
 
-**11. Khi provider báo key object tồn tại nhưng inventory chưa có record, có được coi thời điểm discovery là creation không?**  
-Không. Đó là `firstDiscoveredAt`. Cần lấy creation time từ nguồn có thẩm quyền hoặc ghi trạng thái không biết.
+**11. When a provider reports an existing key object absent from inventory, should discovery time become creation time?**  
+No. That is `firstDiscoveredAt`. Fetch creation time from an authoritative source or record unknown.
 
-**12. Nếu materialGeneratedAt bị sửa trái phép, hậu quả có thể là gì dù key material không bị lộ?**  
-Báo cáo tuổi khóa và policy rotation có thể sai, key hết cryptoperiod tiếp tục được dùng hoặc một key bị hủy nhầm. Phải bảo vệ **tính toàn vẹn metadata và audit trail**.
+**12. If `materialGeneratedAt` is tampered with, what happens even if key material stays secret?**  
+Key age reports and rotation enforcement break, expired-cryptoperiod keys stay active, or keys get destroyed prematurely. Protect **metadata integrity and audit trails**.
 
-**13. Hai key tạo cùng một mili giây có phải cùng một key không?**  
-Không. Timestamp không là ID. Cần key handle/material version và nguồn sự kiện để phân biệt.
+**13. If two keys are created in the same millisecond, are they the same key?**  
+No. Timestamps are not IDs. Distinguish keys using handles, material versions, and event identifiers.
 
-**14. Có nên lưu tất cả TLS session secrets trong key inventory để có creation time chính xác?**  
-Không mặc định. Điều đó có thể tạo khối lượng khổng lồ và tăng nguy cơ lộ secret. Thường nên quản lý chính sách **key hierarchy/lifetime**, audit/metrics thích hợp và key dài hạn; chỉ lưu metadata phiên theo nhu cầu thật sự.
+**14. Should all TLS session secrets be stored in key inventory to record exact creation times?**  
+Not by default. That creates massive scale overhead and secret-exposure risks. Govern **key hierarchies/lifetimes**, aggregate metrics, and long-lived keys via policy; log session metadata only where specifically justified.
 
-**15. Một key cũ vẫn cần giải mã dữ liệu lịch sử; báo cáo tuổi cao có buộc hủy ngay không?**  
-Không. Cần phân biệt thời gian **Encrypt mới** và **Decrypt/Verify cũ**, retention, migration, mức rủi ro và chính sách. Hủy key quá sớm có thể làm dữ liệu không thể phục hồi.
+**15. An older key is still required to decrypt historical data; does high age force immediate destruction?**  
+No. Separate **new Encrypt** windows from **historical Decrypt/Verify**, retention, migrations, risk tiers, and policy. Premature destruction can cause irreversible data loss.
 
-## 22. Ghi nhớ
+## 22. Takeaways
 
-**Creation time trong key inventory là một mốc lịch sử có ngữ nghĩa cụ thể, không phải chỉ một ô ngày giờ.** Phải xác định đang nói đến **key object**, **key material**, **material version** hay **bản ghi inventory**; khi nhập hoặc restore key, thời gian import/restore **không biến vật liệu cũ thành vật liệu mới**.
+**Creation time in a key inventory is a historical milestone with exact semantics, not a generic date column.** Always clarify whether you mean **key object**, **key material**, **material version**, or **inventory record**; when importing or restoring keys, import/restore time **never turns old material into new material**.
 
-Một inventory đáng tin cần **key ID/version, thuật toán, purpose, owner, nguồn tạo, timestamp có offset/UTC, event ID, bằng chứng provenance và trạng thái unknown minh bạch**. Dùng **materialGeneratedAt** khi có chứng cứ để tính tuổi vật liệu; dùng **keyObjectCreatedAt** để đo tuổi resource; dùng **activatedAt/firstObservedUseAt** để đánh giá lịch sử sử dụng, nhưng không trộn các khái niệm.
+A trustworthy inventory pairs **key ID/version, algorithm, purpose, owner, and provenance** with **UTC/offset timestamps, event IDs, evidence confidence, and transparent unknown states**. Use `materialGeneratedAt` (when evidenced) for material age, `keyObjectCreatedAt` for resource age, and `activatedAt`/`firstObservedUseAt` for usage history—never conflating them.
 
-Trong vòng đời **tạo → cấp phát → lưu trữ → sử dụng → xoay vòng → thu hồi → hủy**, creation time hỗ trợ chính sách cryptoperiod, rotation, kiểm toán và incident response. Tuy nhiên, **tuổi khóa không tự chứng minh an toàn**, và không được hủy vật liệu chỉ dựa trên tuổi khi ciphertext, wrapped DEK hoặc chữ ký lịch sử còn phụ thuộc. Kết hợp timestamp đúng nguồn với **KMS/HSM, IAM, dependency inventory, key-version tracking và audit bất biến** mới giúp doanh nghiệp quản lý khóa mật mã an toàn, có thể giải thích và có khả năng khôi phục.
+Across the **create → provision → store → use → rotate → revoke → destroy** lifecycle, accurate creation times empower cryptoperiod policies, rotations, audits, and incident response. Yet **key age alone never proves security**, and keys must never be destroyed purely by age while ciphertexts, wrapped DEKs, or historical signatures depend on them. Only combining verified timestamps with **KMS/HSM, IAM, dependency inventories, key-version tracking, and immutable audits** enables safe, explainable, and recoverable key management.

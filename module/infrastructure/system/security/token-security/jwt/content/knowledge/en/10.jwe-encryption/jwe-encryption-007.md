@@ -1,33 +1,33 @@
-# Ràng buộc thuật toán mã hóa được phép và khả năng liên thông
+# Restricting Allowed Encryption Algorithms and Interoperability
 
-## 1. Vì sao phải có chính sách thuật toán rõ ràng?
+## 1. Why Is an Explicit Algorithm Policy Necessary?
 
-JSON Web Encryption (JWE) hỗ trợ nhiều thuật toán quản lý khóa và mã hóa nội dung. Sự linh hoạt này giúp các hệ thống dùng nhiều loại khóa và nền tảng khác nhau, nhưng cũng tạo ra một yêu cầu quan trọng: **bên nhận phải chủ động giới hạn thuật toán được chấp nhận**.
+JSON Web Encryption (JWE) supports many key management and content encryption algorithms. This flexibility enables systems using diverse key types and platforms to interoperate, yet also creates a critical requirement: **the recipient must actively restrict which algorithms are accepted**.
 
-Một JWE thường mang các tham số:
+A JWE typically carries parameters:
 
-- `alg`: thuật toán quản lý khóa, dùng để chuyển giao, bảo vệ hoặc suy ra CEK.
-- `enc`: thuật toán mã hóa nội dung, dùng CEK để mã hóa và xác thực payload.
-- `kid`: định danh/gợi ý chọn khóa.
-- Các tham số khác như `epk`, `apu`, `apv`, `zip`, `cty` hoặc `crit` tùy thuật toán và định dạng.
+- `alg`: key management algorithm, used to deliver, protect, or derive the CEK.
+- `enc`: content encryption algorithm, using the CEK to encrypt and authenticate the payload.
+- `kid`: key selection identifier/hint.
+- Other parameters such as `epk`, `apu`, `apv`, `zip`, `cty`, or `crit` depending on the algorithm and format.
 
-Các giá trị header đến từ token bên ngoài. Chúng mô tả cách người tạo token đã cấu hình JWE, nhưng **không phải chính sách tin cậy của bên nhận**. Nếu ứng dụng chấp nhận mọi giá trị `alg` hoặc `enc` mà token tự khai báo, kẻ tấn công có thể ép hệ thống xử lý một thuật toán không được phê duyệt, dùng sai loại khóa hoặc rơi về cấu hình yếu hơn.
+Header values originate from an external token. They describe how the token creator configured the JWE, yet **are not the recipient's trust policy**. If an application accepts any `alg` or `enc` value self-declared by a token, an attacker can force the system to process an unapproved algorithm, misuse a key type, or downgrade to a weaker configuration.
 
-Một chính sách an toàn cần trả lời:
+A secure policy must answer:
 
-1. Hệ thống cho phép những thuật toán quản lý khóa nào?
-2. Hệ thống cho phép những thuật toán mã hóa nội dung nào?
-3. Những **cặp `alg` + `enc`** nào được phép dùng cùng nhau?
-4. Loại khóa, kích thước khóa và mục đích sử dụng nào tương thích với từng thuật toán?
-5. Hai hệ thống đã thống nhất serialization, header, định dạng khóa và quy tắc kiểm tra token chưa?
+1. Which key management algorithms does the system allow?
+2. Which content encryption algorithms does the system allow?
+3. Which **`alg` + `enc` pairs** are permitted together?
+4. Which key types, key sizes, and usage purposes are compatible with each algorithm?
+5. Have both systems agreed on serialization, headers, key formats, and token validation rules?
 
-Bài học này thuộc phần **Mã hóa JWE** của học phần **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`). Các nguyên tắc áp dụng cho JWT/JOSE nói chung, không phụ thuộc Java, Spring Security hay framework cụ thể.
+This lesson belongs to the **JWE Encryption** section of the **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`) module. The principles apply to JWT/JOSE generally, independent of Java, Spring Security, or a specific framework.
 
-## 2. Allowlist phải do ứng dụng cấu hình
+## 2. The Allowlist Must Be Configured by the Application
 
-### 2.1. Không lấy header của token làm nguồn cấp quyền
+### 2.1. Do not treat the token header as a source of authorization
 
-Ví dụ một token có protected header:
+Example token with a protected header:
 
 ```json
 {
@@ -37,211 +37,211 @@ Ví dụ một token có protected header:
 }
 ```
 
-Bên nhận chỉ được xử lý token nếu chính sách của ứng dụng cho phép:
+The recipient may process the token only if the application policy allows:
 
-- `RSA-OAEP-256` trong ngữ cảnh recipient và loại khóa đang dùng.
-- `A256GCM` cho nội dung.
-- Cặp `RSA-OAEP-256 + A256GCM` theo profile tích hợp.
-- Khóa tương ứng với `kid` thuộc kho khóa tin cậy, có đúng mục đích và trạng thái.
+- `RSA-OAEP-256` for the recipient context and key type in use.
+- `A256GCM` for content.
+- The `RSA-OAEP-256 + A256GCM` pair per the integration profile.
+- The key corresponding to `kid` belongs to a trusted key store, with the right purpose and status.
 
-Không được làm theo kiểu “đọc `alg` từ token rồi tự động bật thuật toán đó”. Header chỉ là đầu vào để kiểm tra với policy đã cấu hình.
+Never operate in the style of "read `alg` from the token and automatically enable that algorithm." The header is strictly input to check against a preconfigured policy.
 
-### 2.2. Allowlist nên ràng buộc theo cặp thuật toán
+### 2.2. Allowlists should bind algorithm pairs
 
-Chỉ cấu hình hai danh sách riêng đôi khi chưa đủ. Giả sử hệ thống cho phép các giá trị:
+Configuring two separate lists is sometimes insufficient. Suppose the system allows these values:
 
-- `alg`: `RSA-OAEP-256` và `ECDH-ES+A256KW`.
-- `enc`: `A128GCM` và `A256GCM`.
+- `alg`: `RSA-OAEP-256` and `ECDH-ES+A256KW`.
+- `enc`: `A128GCM` and `A256GCM`.
 
-Nếu chỉ kiểm tra từng trường độc lập, hệ thống có thể vô tình chấp nhận cả bốn tổ hợp, dù hợp đồng tích hợp chỉ kiểm thử hai tổ hợp. Tốt hơn là định nghĩa rõ **profile cặp thuật toán**:
+If each field is checked independently, the system may inadvertently accept all four combinations, even though the integration contract only tested two. It is better to explicitly define **algorithm pair profiles**:
 
-| Profile | `alg` | `enc` | Mục đích |
+| Profile | `alg` | `enc` | Purpose |
 | --- | --- | --- | --- |
-| Profile A | `RSA-OAEP-256` | `A256GCM` | Mã hóa CEK cho recipient có RSA public key |
-| Profile B | `ECDH-ES+A256KW` | `A256GCM` | Thỏa thuận KEK bằng ECDH rồi wrap CEK |
-| Profile C | `A256KW` | `A128GCM` | Wrap CEK bằng KEK AES 256 bit, nội dung dùng AES-GCM 128 bit |
-| Profile D | `dir` | `A256GCM` | Khóa chia sẻ trực tiếp làm CEK trong một phạm vi tin cậy hẹp |
+| Profile A | `RSA-OAEP-256` | `A256GCM` | Encrypt CEK for recipient with an RSA public key |
+| Profile B | `ECDH-ES+A256KW` | `A256GCM` | Derive KEK via ECDH then wrap CEK |
+| Profile C | `A256KW` | `A128GCM` | Wrap CEK with 256-bit AES KEK, content uses 128-bit AES-GCM |
+| Profile D | `dir` | `A256GCM` | Direct shared key as CEK within a narrow trust scope |
 
-Đây là ví dụ profile, không phải danh sách bắt buộc cho mọi hệ thống. Chỉ đưa vào những tổ hợp mà các bên thực sự hỗ trợ, đã kiểm thử và được chính sách mật mã cho phép.
+These are example profiles, not a mandatory list for all systems. Include only combinations that the parties genuinely support, have tested, and are approved by cryptographic policy.
 
-### 2.3. Kiểm tra trước khi giải mã
+### 2.3. Validate before decrypting
 
-Quy trình kiểm tra phía nhận nên theo thứ tự có kiểm soát:
+The recipient-side validation workflow should follow a controlled order:
 
-1. Kiểm tra cấu trúc và serialization của JWE.
-2. Phân tích protected header và recipient header theo quy tắc JWE.
-3. Xác định profile dựa trên ngữ cảnh tích hợp và recipient đã biết.
-4. Kiểm tra `alg` và `enc` có nằm trong profile được phép không.
-5. Kiểm tra loại khóa, kích thước khóa, curve, mục đích sử dụng và trạng thái khóa.
-6. Chọn khóa từ kho tin cậy; không tải khóa tùy ý theo chỉ dẫn không tin cậy trong token.
-7. Thực hiện quản lý khóa, xác thực tag và giải mã bằng thư viện JOSE.
-8. Kiểm tra nội dung JWT, issuer, audience, thời hạn và quyền; xác minh chữ ký JWS nếu yêu cầu xác thực nguồn phát hành.
+1. Validate the JWE structure and serialization.
+2. Parse the protected header and recipient header per JWE rules.
+3. Determine the profile based on the known integration context and recipient.
+4. Verify `alg` and `enc` belong to an allowed profile.
+5. Verify key type, key size, curve, usage purpose, and key status.
+6. Select the key from a trusted store; never fetch keys arbitrarily based on untrusted hints in the token.
+7. Execute key management, tag authentication, and decryption via a JOSE library.
+8. Validate JWT content, issuer, audience, expiration, and permissions; verify JWS signature if issuer origin authentication is required.
 
-Nếu bất kỳ bước nào không đạt, phải từ chối token. Không tự động thử thuật toán yếu hơn hoặc chuyển sang một loại khóa khác để “cố giải mã”.
+If any step fails, reject the token. Never automatically attempt weaker algorithms or switch to another key type to "try to decrypt."
 
-## 3. Chọn thuật toán và khóa tương thích
+## 3. Selecting Compatible Algorithms and Keys
 
-`alg` và `enc` có vai trò khác nhau, nên yêu cầu khóa cũng khác nhau.
+`alg` and `enc` serve different roles, so their key requirements also differ.
 
-### 3.1. Một số thuật toán quản lý khóa và yêu cầu khóa
+### 3.1. Selected key management algorithms and key requirements
 
-| `alg` | Loại vật liệu khóa | Điều kiện cần kiểm tra |
+| `alg` | Key Material Type | Conditions to Check |
 | --- | --- | --- |
-| `RSA-OAEP-256` | Cặp khóa RSA của recipient | Public key dùng bảo vệ CEK; private key tương ứng dùng giải mã; độ dài RSA đáp ứng chính sách (thông thường tối thiểu 2048 bit) |
-| `A128KW` / `A192KW` / `A256KW` | KEK đối xứng | KEK lần lượt có độ dài 128/192/256 bit |
-| `A128GCMKW` / `A192GCMKW` / `A256GCMKW` | KEK đối xứng dùng AES-GCM để wrap CEK | Độ dài khóa, IV và tag của bước wrap phải đúng JWA |
-| `ECDH-ES` | Khóa ECDH của recipient và khóa tạm thời của bên gửi | Curve và KDF được hai bên hỗ trợ; tạo CEK đúng yêu cầu của `enc` |
-| `ECDH-ES+A256KW` | Khóa ECDH để suy ra KEK, rồi AES Key Wrap | Curve, KDF, KEK và CEK phải đúng profile |
-| `dir` | Khóa đối xứng dùng trực tiếp làm CEK | Độ dài khóa phải đúng với `enc`; các bên giữ khóa phải được kiểm soát chặt |
+| `RSA-OAEP-256` | Recipient's RSA key pair | Public key protects CEK; matching private key decrypts; RSA modulus meets policy (typically at least 2048 bits) |
+| `A128KW` / `A192KW` / `A256KW` | Symmetric KEK | KEK has lengths 128/192/256 bits respectively |
+| `A128GCMKW` / `A192GCMKW` / `A256GCMKW` | Symmetric KEK using AES-GCM to wrap CEK | Key length, wrap IV, and tag must conform to JWA |
+| `ECDH-ES` | Recipient's ECDH key and sender's ephemeral key | Curve and KDF supported by both sides; produces CEK matching `enc` |
+| `ECDH-ES+A256KW` | ECDH keys to derive KEK, then AES Key Wrap | Curve, KDF, KEK, and CEK must match the profile |
+| `dir` | Symmetric key used directly as CEK | Key length must match `enc`; key holders must be strictly controlled |
 
-Với RSA, không chỉ kiểm tra `kty = RSA`. Cần xác minh khóa có kích thước phù hợp, nguồn gốc tin cậy, trạng thái còn hiệu lực và mục đích dùng đúng. Với ECDH, cần thống nhất curve, loại khóa EC/OKP được thuật toán hỗ trợ và các tham số KDF.
+For RSA, do not only check `kty = RSA`. Verify the key has sufficient size, trusted origin, active status, and right intended use. For ECDH, agree on the curve, supported EC/OKP key types, and KDF parameters.
 
-### 3.2. Một số thuật toán mã hóa nội dung
+### 3.2. Selected content encryption algorithms
 
 | `enc` | CEK | IV | Tag |
 | --- | ---: | ---: | ---: |
-| `A128GCM` | 128 bit | 96 bit | 128 bit |
-| `A192GCM` | 192 bit | 96 bit | 128 bit |
-| `A256GCM` | 256 bit | 96 bit | 128 bit |
-| `A128CBC-HS256` | 256 bit tổng cộng | 128 bit | 128 bit |
-| `A192CBC-HS384` | 384 bit tổng cộng | 128 bit | 192 bit |
-| `A256CBC-HS512` | 512 bit tổng cộng | 128 bit | 256 bit |
+| `A128GCM` | 128 bits | 96 bits | 128 bits |
+| `A192GCM` | 192 bits | 96 bits | 128 bits |
+| `A256GCM` | 256 bits | 96 bits | 128 bits |
+| `A128CBC-HS256` | 256 bits total | 128 bits | 128 bits |
+| `A192CBC-HS384` | 384 bits total | 128 bits | 192 bits |
+| `A256CBC-HS512` | 512 bits total | 128 bits | 256 bits |
 
-Với AES-GCM, CEK có độ dài đúng bằng kích thước khóa AES. Với AES-CBC-HMAC, CEK được chia thành phần khóa MAC và phần khóa mã hóa theo JWA. Không thể dùng một khóa chỉ vì tổng số byte trùng nhau.
+With AES-GCM, the CEK length equals the AES key size. With AES-CBC-HMAC, the CEK is split into a MAC key half and an encryption key half per JWA. You cannot reuse a key solely because total byte counts happen to match.
 
-### 3.3. JWK cần khớp với thuật toán và mục đích
+### 3.3. JWK must match the algorithm and purpose
 
-Nếu khóa được biểu diễn bằng JSON Web Key (JWK), cần xem xét các trường:
+If a key is represented as a JSON Web Key (JWK), check the fields:
 
-- `kty`: loại khóa, ví dụ `RSA`, `EC` hoặc `oct`.
-- `crv`: curve đối với khóa EC/OKP.
-- `use`: mục đích tổng quát, thường `enc` cho khóa mã hóa.
-- `key_ops`: các thao tác được phép, ví dụ `encrypt`, `decrypt`, `wrapKey`, `unwrapKey` hoặc `deriveKey` theo cách dùng.
-- `alg`: thuật toán dự kiến của khóa nếu trường này được khai báo.
-- `kid`: định danh khóa trong kho khóa.
+- `kty`: key type, e.g. `RSA`, `EC`, or `oct`.
+- `crv`: curve for EC/OKP keys.
+- `use`: general purpose, typically `enc` for encryption keys.
+- `key_ops`: permitted operations, e.g. `encrypt`, `decrypt`, `wrapKey`, `unwrapKey`, or `deriveKey` depending on usage.
+- `alg`: intended algorithm for the key if declared.
+- `kid`: key identifier in the key store.
 
-Không phải JWK nào cũng phải chứa tất cả các trường trên, nhưng nếu có thì các giá trị phải nhất quán với profile. Ví dụ, một khóa chỉ dành cho chữ ký không được lấy làm khóa giải mã JWE. Không được bỏ qua xung đột giữa `use`, `key_ops`, `alg` và thuật toán thực tế chỉ vì phép toán mật mã có thể chạy.
+Not every JWK has to contain all of the fields above, but when present, their values must be consistent with the profile. For instance, a key designated solely for signatures must not be used as a JWE decryption key. Never ignore conflicts among `use`, `key_ops`, `alg`, and the actual algorithm simply because the cryptographic primitive can run.
 
-Tách khóa ký JWS và khóa giải mã/quản lý CEK JWE theo mục đích giúp giảm rủi ro dùng nhầm khóa giữa các giao thức.
+Separating JWS signing keys and JWE decryption/CEK-management keys by purpose helps reduce the risk of key misuse across protocols.
 
-## 4. Tránh thuật toán yếu và hạ cấp cấu hình
+## 4. Avoiding Weak Algorithms and Configuration Downgrades
 
-### 4.1. Không chấp nhận thuật toán ngoài chính sách
+### 4.1. Do not accept out-of-policy algorithms
 
-Các thuật toán cũ có thể còn xuất hiện vì tương thích với hệ thống lâu năm. Một số điểm cần chú ý:
+Legacy algorithms may still appear for compatibility with older systems. Key points to note:
 
-- `RSA1_5` là phương thức mã hóa khóa cũ, có lịch sử rủi ro oracle; không nên bật cho thiết kế mới.
-- `RSA-OAEP` dùng cấu hình OAEP khác với `RSA-OAEP-256`. Hai tên không thể xem là tương đương: biến thể `RSA-OAEP` trong JWA dùng SHA-1, còn `RSA-OAEP-256` dùng SHA-256.
-- AES-CBC-HMAC vẫn là tổ hợp JWA chuẩn, nhưng cần triển khai đúng quy trình MAC và tránh padding oracle. Với hệ thống mới, AES-GCM thường đơn giản hơn khi quản lý nonce đúng cách.
-- `dir` không phải “không mã hóa”; nó dùng khóa chia sẻ trực tiếp làm CEK. Rủi ro chính là phạm vi các bên cùng giữ khóa và quản lý nonce nếu khóa được dùng lâu dài.
+- `RSA1_5` is a legacy key encryption method with historical **oracle** risks; it should not be enabled for new designs.
+- `RSA-OAEP` uses a different OAEP configuration from `RSA-OAEP-256`. The two names are not interchangeable: the `RSA-OAEP` variant in JWA uses SHA-1, whereas `RSA-OAEP-256` uses SHA-256.
+- AES-CBC-HMAC remains a standard JWA combination, yet requires exact MAC verification and padding-oracle prevention. For new systems, AES-GCM is usually simpler when nonces are properly managed.
+- `dir` does not mean "unencrypted"; it uses a shared key directly as the CEK. The main risks are the scope of key holders and nonce management if the key is long-lived.
 
-Không đưa thuật toán vào allowlist chỉ vì một thư viện hỗ trợ nó. Cần xem xét tiêu chuẩn hiện hành, chính sách tổ chức, năng lực quản lý khóa và nhu cầu tương thích.
+Do not place an algorithm into an allowlist merely because a library supports it. Consider current standards, organizational policy, key management capability, and compatibility requirements.
 
-### 4.2. Không fallback khi giải mã thất bại
+### 4.2. Do not fall back when decryption fails
 
-Ví dụ một hệ thống dự kiến chỉ nhận `RSA-OAEP-256 + A256GCM`. Nếu token dùng `RSA-OAEP` hoặc `A128CBC-HS256`, hệ thống phải từ chối theo policy.
+Suppose a system is expected to accept only `RSA-OAEP-256 + A256GCM`. If a token uses `RSA-OAEP` or `A128CBC-HS256`, the system must reject it per policy.
 
-Không nên thực hiện chuỗi fallback như:
+Never implement fallback chains like:
 
 ```text
-Thử RSA-OAEP-256 + A256GCM
-Nếu lỗi -> thử RSA-OAEP + A256GCM
-Nếu lỗi -> thử RSA1_5 + A128CBC-HS256
+Try RSA-OAEP-256 + A256GCM
+If error -> try RSA-OAEP + A256GCM
+If error -> try RSA1_5 + A128CBC-HS256
 ```
 
-Cách fallback này làm mờ ranh giới bảo mật, tăng bề mặt tấn công và có thể tạo oracle khác nhau. Nếu cần chuyển đổi thuật toán, phải thực hiện qua rollout có kế hoạch và profile được định danh rõ ràng.
+This fallback pattern blurs security boundaries, widens the attack surface, and can create differing oracles. If an algorithm transition is needed, execute it through a planned rollout and explicitly identified profiles.
 
-### 4.3. Thuật toán trong token không được ghi đè policy
+### 4.3. Algorithms in the token must not override policy
 
-Một số nguyên tắc:
+Principles:
 
-- Không chấp nhận giá trị `alg` hoặc `enc` chỉ vì nó xuất hiện trong protected header.
-- Không cho `kid` quyết định thuật toán ngoài profile đã gắn với key.
-- Không dùng JWK hoặc URL do token cung cấp như nguồn khóa đáng tin mà chưa xác thực.
-- Không bỏ qua tham số bắt buộc trong `crit`. Nếu gặp critical parameter không được hỗ trợ, phải từ chối.
-- Không xử lý một token như JWS chỉ vì JWE giải mã thất bại, hoặc ngược lại. Loại token phải được xác định theo endpoint và profile đã cấu hình.
+- Do not accept an `alg` or `enc` value merely because it appears in the protected header.
+- Do not allow `kid` to select an algorithm outside the profile bound to the key.
+- Do not treat a JWK or URL supplied by the token as a trusted key source without verification.
+- Do not ignore mandatory parameters in `crit`. If an unsupported critical parameter is encountered, reject the token.
+- Do not treat a token as a JWS merely because JWE decryption failed, or vice versa. Token type must be determined by the configured endpoint and profile.
 
-## 5. Khả năng liên thông giữa các thư viện và hệ thống
+## 5. Interoperability Across Libraries and Systems
 
-Hai hệ thống đều nói “hỗ trợ JWE” chưa chắc đã trao đổi được token cho nhau. Khả năng liên thông đòi hỏi thống nhất **toàn bộ profile**, không chỉ một tên thuật toán.
+Two systems claiming "JWE support" are not guaranteed to successfully exchange tokens. Interoperability requires agreeing on **the entire profile**, not just a single algorithm name.
 
-### 5.1. Những điểm phải thống nhất
+### 5.1. Items that must be agreed upon
 
-| Hạng mục | Điều cần thống nhất | Lỗi thường gặp |
+| Item | What Must Be Agreed Upon | Common Pitfall |
 | --- | --- | --- |
-| Serialization | Compact, Flattened JSON hay General JSON | Một bên chỉ hỗ trợ Compact, bên kia gửi General JSON |
-| `alg` | Tên thuật toán chính xác và cách quản lý CEK | Nhầm `RSA-OAEP` với `RSA-OAEP-256` |
-| `enc` | Thuật toán nội dung và kích thước CEK/IV/tag | Một bên gửi A256GCM, bên kia chỉ bật A128GCM |
-| Key type | RSA, EC, oct và curve cụ thể | Gửi EC key trong khi profile yêu cầu RSA |
-| Key size | Độ dài RSA, AES hoặc CEK | Khóa sai kích thước hoặc không đáp ứng policy |
-| Key identification | `kid`, key version và nguồn khóa | Hai bên hiểu `kid` theo namespace khác nhau |
-| Header | Vị trí protected, unprotected và recipient header | Đặt `alg` hoặc tham số khác sai vùng |
-| ECDH parameters | `epk`, `apu`, `apv` và KDF | Khác biệt encoding hoặc cách dựng AlgorithmID |
-| AAD | Protected header và AAD bổ sung | Hai bên tạo chuỗi AAD khác nhau |
-| Base64url | Encoding không padding và xử lý byte | Dùng Base64 chuẩn có dấu `+`, `/` hoặc padding |
-| Plaintext | UTF-8, JSON, nested JWT và content type | Một bên mong JWT lồng nhau, bên kia gửi JSON thuần |
-| Critical parameters | Quy tắc `crit` và extension | Bên nhận bỏ qua extension bắt buộc |
-| Error behavior | Từ chối token, không fallback | Khác biệt khiến hệ thống vô tình chấp nhận cấu hình ngoài policy |
+| Serialization | Compact, Flattened JSON, or General JSON | One side only supports Compact, the other sends General JSON |
+| `alg` | Exact algorithm name and CEK management method | Confusing `RSA-OAEP` with `RSA-OAEP-256` |
+| `enc` | Content algorithm and CEK/IV/tag sizes | One side sends A256GCM, the other only enables A128GCM |
+| Key type | RSA, EC, oct, and specific curve | Sending an EC key when profile requires RSA |
+| Key size | RSA, AES, or CEK bit length | Wrong key size or fails policy minimum |
+| Key identification | `kid`, key version, and key source | Both sides interpret `kid` under different namespaces |
+| Header | Placement in protected, unprotected, and recipient headers | Putting `alg` or other parameters in the wrong region |
+| ECDH parameters | `epk`, `apu`, `apv`, and KDF | Encoding mismatches or differences in constructing AlgorithmID |
+| AAD | Protected header and additional AAD | Both sides construct different AAD strings |
+| Base64url | Unpadded encoding and byte handling | Using standard Base64 with `+`, `/`, or padding |
+| Plaintext | UTF-8, JSON, nested JWT, and content type | One side expects a nested JWT, the other sends plain JSON |
+| Critical parameters | `crit` rules and extensions | Recipient ignores mandatory extensions |
+| Error behavior | Reject token, no fallback | Differences cause systems to accidentally accept out-of-policy configs |
 
-### 5.2. Khác biệt tên thuật toán có ý nghĩa mật mã
+### 5.2. Algorithm name differences have cryptographic meaning
 
-Ví dụ:
+Examples:
 
-- `RSA-OAEP` và `RSA-OAEP-256` dùng cấu hình hash khác nhau trong OAEP.
-- `A256GCM` yêu cầu CEK 256 bit, IV 96 bit và tag 128 bit theo JWA.
-- `A128GCM` yêu cầu CEK 128 bit; không thể gửi CEK 256 bit và mong bên nhận tự cắt ngắn.
-- `ECDH-ES` trực tiếp suy ra CEK, còn `ECDH-ES+A256KW` suy ra KEK để wrap CEK. Hai bên phải thống nhất đúng biến thể và tham số KDF.
-- Với AES-CBC-HMAC, thứ tự chia CEK, MAC input, độ dài tag và padding phải đúng chuẩn.
+- `RSA-OAEP` and `RSA-OAEP-256` use different hash configurations inside OAEP.
+- `A256GCM` requires a 256-bit CEK, 96-bit IV, and 128-bit tag per JWA.
+- `A128GCM` requires a 128-bit CEK; you cannot send a 256-bit CEK and expect the recipient to truncate it automatically.
+- `ECDH-ES` directly derives the CEK, while `ECDH-ES+A256KW` derives a KEK to wrap a CEK. Both sides must agree on the exact variant and KDF parameters.
+- For AES-CBC-HMAC, CEK split order, MAC input, tag length, and padding must conform to standard.
 
-Không nên chỉ so sánh tên thuật toán bằng chuỗi ở một nơi rồi bỏ qua các tham số khóa hoặc serialization liên quan.
+Do not merely compare algorithm names as strings in one spot while ignoring related key parameters or serialization details.
 
-### 5.3. Base64url và cấu trúc JSON
+### 5.3. Base64url and JSON structure
 
-JOSE dùng Base64url theo quy tắc của RFC 7515/7516, thường không có ký tự padding `=`. Base64url khác Base64 thông thường ở bảng ký tự và cách xử lý padding.
+JOSE uses Base64url per RFC 7515/7516 rules, typically without `=` padding characters. Base64url differs from standard Base64 in its character alphabet and padding handling.
 
-Một số lỗi liên thông:
+Interoperability bugs include:
 
-- Giữ lại dấu padding ở nơi không phù hợp.
-- Dùng Base64 chuẩn có `+` hoặc `/`.
-- Chuyển chuỗi JSON sang encoding khác UTF-8.
-- Thay đổi thứ tự hoặc cách tuần tự hóa protected header sau khi đã tạo tag.
-- Tự parse rồi serialize lại header trước khi xác thực, khiến AAD không còn giống phần protected header gốc.
+- Leaving padding characters where inappropriate.
+- Using standard Base64 containing `+` or `/`.
+- Converting JSON strings into encodings other than UTF-8.
+- Altering key order or serialization formatting of the protected header after generating the tag.
+- Parsing and re-serializing the header before authentication, causing AAD to differ from the original protected header string.
 
-Bên nhận phải xác thực trên đúng dữ liệu được mã hóa Base64url theo cấu trúc JWE; không tự dựng lại AAD từ một JSON object đã parse rồi serialize lại.
+The recipient must authenticate over the exact Base64url-encoded string present in the JWE structure; never reconstruct AAD by parsing a JSON object and re-serializing it.
 
-## 6. JWE Compact và JSON Serialization trong hợp đồng tích hợp
+## 6. JWE Compact and JSON Serialization in Integration Contracts
 
 ### 6.1. Compact Serialization
 
-Compact Serialization gồm đúng năm phần, ngăn cách bằng dấu chấm:
+Compact Serialization consists of exactly five parts, separated by dots:
 
 ```text
 protected.encrypted_key.iv.ciphertext.tag
 ```
 
-Đặc điểm:
+Characteristics:
 
-- Gọn, phù hợp cho một recipient.
-- Protected header là vùng header duy nhất.
-- Encrypted key có thể rỗng với thuật toán quản lý khóa trực tiếp như `dir` hoặc `ECDH-ES`.
-- Không biểu diễn nhiều recipient trong cùng một token.
+- Compact, suitable for a single recipient.
+- The protected header is the sole header region.
+- The encrypted key may be empty for direct key management algorithms like `dir` or `ECDH-ES`.
+- Does not represent multiple recipients within the same token.
 
-### 6.2. Flattened JSON và General JSON
+### 6.2. Flattened JSON and General JSON
 
-Flattened JSON biểu diễn một recipient bằng JSON object. General JSON dùng mảng `recipients` để biểu diễn nhiều recipient.
+Flattened JSON represents a single recipient as a JSON object. General JSON uses a `recipients` array to represent multiple recipients.
 
-Trong General JSON:
+In General JSON:
 
-- `enc` áp dụng cho nội dung mã hóa chung.
-- Mỗi recipient có thông tin quản lý khóa riêng; `alg` có thể khác nhau theo recipient.
-- Ciphertext, IV và tag được dùng chung.
-- Những trường header nằm ở protected, shared unprotected hoặc recipient header phải theo đúng quy tắc của RFC 7516.
+- `enc` applies to the shared encrypted content.
+- Each recipient has its own key management information; `alg` may vary per recipient.
+- Ciphertext, IV, and tag are shared.
+- Which header fields reside in protected, shared unprotected, or recipient headers must obey RFC 7516 rules.
 
-Nếu một bên chỉ hỗ trợ Compact, bên còn lại không được mặc định gửi General JSON chỉ vì thư viện có hỗ trợ. Serialization phải được thống nhất trong hợp đồng tích hợp.
+If one side supports only Compact, the other must not arbitrarily send General JSON just because its library supports it. Serialization must be agreed upon in the integration contract.
 
-## 7. Xây dựng một interoperability profile
+## 7. Building an Interoperability Profile
 
-Một profile là tập hợp các quy tắc cụ thể mà hai hoặc nhiều hệ thống cam kết tuân thủ. Ví dụ:
+A profile is a concrete set of rules that two or more systems commit to following. Example:
 
 ```yaml
 profile: partner-jwe-v1
@@ -274,92 +274,92 @@ failure:
   no_algorithm_fallback: true
 ```
 
-Đây là ví dụ profile nội bộ để minh họa; không phải schema cấu hình chuẩn của RFC. Hai bên cần thống nhất ý nghĩa và cách triển khai từng trường.
+This is an illustrative internal profile example; it is not a standard RFC configuration schema. Both sides must agree on the meaning and implementation of each field.
 
-### 7.1. Profile phải nêu rõ
+### 7.1. A profile must clearly state
 
-1. Serialization nào được gửi/nhận.
-2. Cặp `alg` + `enc` được phép.
-3. Loại khóa, kích thước, curve và mục đích.
-4. Nguồn khóa, cách xác minh và cách ánh xạ `kid`.
-5. Các protected header bắt buộc, header tùy chọn và critical parameters.
-6. Encoding plaintext, JSON hoặc nested JWT.
-7. Quy tắc kiểm tra tag, chữ ký lồng nhau và claim.
-8. Kích thước token tối đa, timeout và giới hạn xử lý.
-9. Cách thay khóa, overlap khi rotation và thời hạn chấp nhận key version cũ.
-10. Mã lỗi và hành vi từ chối token không hợp lệ.
+1. Which serialization is sent/received.
+2. Permitted `alg` + `enc` pairs.
+3. Key types, sizes, curves, and intended usage.
+4. Key sources, verification methods, and `kid` mapping rules.
+5. Mandatory protected headers, optional headers, and critical parameters.
+6. Plaintext encoding, JSON, or nested JWT format.
+7. Rules for verifying tags, nested signatures, and claims.
+8. Maximum token size, timeouts, and processing limits.
+9. Key rotation method, overlap window during rotation, and acceptance lifetime for old key versions.
+10. Error codes and rejection behavior for invalid tokens.
 
-## 8. Rollout và thay đổi thuật toán an toàn
+## 8. Safe Algorithm Rollout and Migration
 
-Thuật toán có thể cần thay đổi theo chính sách, năng lực thư viện hoặc vòng đời khóa. Không nên chuyển đồng loạt mà thiếu giai đoạn tương thích.
+Algorithms may need to change due to policy, library capabilities, or key lifecycles. Do not switch abruptly without a compatibility phase.
 
-Một kế hoạch rollout thường gồm:
+A rollout plan typically includes:
 
-1. **Kiểm kê:** xác định các issuer, recipient, thư viện, key type, serialization và cặp thuật toán đang sử dụng.
-2. **Chọn profile đích:** chọn thuật toán được phê duyệt và được tất cả bên liên quan hỗ trợ.
-3. **Bổ sung hỗ trợ nhận:** triển khai profile mới ở bên nhận, nhưng chỉ bật cho đúng đối tác và khóa đã xác thực.
-4. **Kiểm thử liên thông:** chạy test vectors và kiểm thử hai chiều giữa các thư viện thực tế.
-5. **Chuyển bên phát hành:** bắt đầu tạo JWE mới theo profile mới.
-6. **Theo dõi:** đo tỷ lệ thành công, lỗi thuật toán, lỗi key selection, lỗi tag và tỷ lệ token còn dùng profile cũ.
-7. **Ngừng profile cũ:** sau thời gian chuyển tiếp, loại thuật toán cũ khỏi allowlist và ngừng khóa tương ứng theo kế hoạch.
+1. **Inventory:** identify all issuers, recipients, libraries, key types, serializations, and algorithm pairs currently in use.
+2. **Select target profile:** pick approved algorithms supported by all relevant parties.
+3. **Add receive support:** deploy the new profile on the recipient side, enabling it only for the intended partner and authenticated keys.
+4. **Interoperability testing:** run test vectors and bidirectional testing across actual libraries.
+5. **Switch the issuer:** begin generating new JWEs under the new profile.
+6. **Monitor:** measure success rates, algorithm errors, key selection errors, tag failures, and the ratio of tokens still using the old profile.
+7. **Retire the old profile:** after the transition window, remove old algorithms from the allowlist and retire corresponding keys as planned.
 
-Trong giai đoạn chuyển tiếp, có thể cho phép hai profile đã được duyệt. Tuy nhiên, lựa chọn profile phải dựa trên cấu hình đối tác/issuer và trạng thái rollout, không phải “thử lần lượt mọi thuật toán cho đến khi một cái chạy được”.
+During the transition window, two approved profiles may be permitted. However, profile selection must rely on partner/issuer configuration and rollout state, not "trying every algorithm sequentially until one works."
 
-### Ví dụ chuyển đổi
+### Transition example
 
-| Giai đoạn | Bên phát hành | Bên nhận |
+| Phase | Issuer | Recipient |
 | --- | --- | --- |
-| Ban đầu | Gửi Profile A | Chỉ nhận Profile A |
-| Chuẩn bị | Vẫn gửi A | Nhận A và B đã được phê duyệt |
-| Chuyển đổi | Bắt đầu gửi B cho đối tác đã sẵn sàng | Nhận B theo cấu hình đối tác; tiếp tục A trong thời hạn |
-| Kết thúc | Chỉ gửi B | Loại A khỏi allowlist và ngừng key version cũ |
+| Initial | Sends Profile A | Accepts only Profile A |
+| Preparation | Still sends A | Accepts approved A and B |
+| Transition | Starts sending B to ready partners | Accepts B per partner config; continues A within grace period |
+| Completion | Only sends B | Removes A from allowlist and retires old key versions |
 
-Không kéo dài giai đoạn chấp nhận profile cũ vô thời hạn. Mỗi profile cũ phải có thời điểm ngừng cụ thể và người chịu trách nhiệm.
+Do not extend the old profile's acceptance window indefinitely. Every legacy profile must have a concrete retirement date and an accountable owner.
 
-## 9. Kiểm thử khả năng liên thông
+## 9. Interoperability Testing
 
-Kiểm thử không nên chỉ xác nhận “token giải mã được trên cùng thư viện đã tạo ra nó”. Cần có test độc lập giữa các bên.
+Testing should not merely confirm "a token decrypts on the same library that created it." Independent cross-party testing is required.
 
-### 9.1. Test dương tính
+### 9.1. Positive tests
 
-- Token được phát hành bởi thư viện A và giải mã bởi thư viện B.
-- Token dùng từng cặp `alg` + `enc` trong profile.
-- Kiểm tra JWE Compact, Flattened JSON hoặc General JSON theo hợp đồng.
-- Kiểm tra JWK RSA/EC/oct và key version hợp lệ.
-- Kiểm tra ECDH với curve và tham số KDF đã thống nhất.
-- Kiểm tra nested JWT nếu profile sử dụng.
+- Token issued by library A and decrypted by library B.
+- Tokens using each `alg` + `enc` pair in the profile.
+- Testing Compact JWE, Flattened JSON, or General JSON per contract.
+- Testing RSA/EC/oct JWKs and valid key versions.
+- Testing ECDH with agreed curves and KDF parameters.
+- Testing nested JWT if used by the profile.
 
-### 9.2. Test âm tính
+### 9.2. Negative tests
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| `alg` không nằm trong allowlist | Từ chối trước khi thực hiện thuật toán |
-| `enc` không nằm trong allowlist | Từ chối |
-| Cặp `alg` + `enc` không được profile cho phép | Từ chối |
-| Key type hoặc key size không phù hợp | Từ chối |
-| `kid` không ánh xạ được vào khóa tin cậy | Từ chối |
-| Authentication tag bị sửa | Từ chối |
-| Unknown critical parameter trong `crit` | Từ chối |
-| Serialization không được profile hỗ trợ | Từ chối |
-| Khóa hết hạn hoặc bị thu hồi | Từ chối theo chính sách |
-| JWE giải mã được nhưng JWS lồng nhau có chữ ký sai | Từ chối |
-| Token dùng profile cũ sau thời điểm ngừng | Từ chối |
+| `alg` not in allowlist | Rejected before executing algorithm |
+| `enc` not in allowlist | Rejected |
+| `alg` + `enc` pair not allowed by profile | Rejected |
+| Incompatible key type or key size | Rejected |
+| `kid` does not map to a trusted key | Rejected |
+| Authentication tag modified | Rejected |
+| Unknown critical parameter in `crit` | Rejected |
+| Serialization unsupported by profile | Rejected |
+| Expired or revoked key | Rejected per policy |
+| JWE decrypts yet nested JWS has invalid signature | Rejected |
+| Token using old profile after retirement date | Rejected |
 
-### 9.3. Dùng test vectors và kiểm thử đa thư viện
+### 9.3. Using test vectors and cross-library testing
 
-Nên dùng test vectors từ RFC và bộ kiểm thử của thư viện JOSE. Bên gửi và nhận cần trao đổi các mẫu đã biết kết quả để kiểm tra:
+Use test vectors from RFCs and JOSE library test suites. Sender and receiver should exchange known-answer samples to verify:
 
-- Header chính xác và AAD chính xác.
-- Base64url và byte encoding.
-- CEK, encrypted key, IV, ciphertext và tag.
-- Các trường hợp ECDH, key wrapping và nhiều recipient.
-- Hành vi lỗi khi tag sai, key sai hoặc thuật toán không được phép.
+- Exact headers and exact AAD.
+- Base64url and byte encoding.
+- CEK, encrypted key, IV, ciphertext, and tag.
+- ECDH, key wrapping, and multi-recipient cases.
+- Error behavior when tag is wrong, key is wrong, or algorithm is disallowed.
 
-Không đưa khóa production hoặc plaintext nhạy cảm vào test vectors công khai. Dùng khóa thử nghiệm và dữ liệu giả lập.
+Never put production keys or sensitive plaintext into public test vectors. Use test keys and synthetic data.
 
-## 10. Ví dụ kiểm tra profile ở mức khái niệm
+## 10. Conceptual Profile Check Example
 
-Đoạn mã giả sau minh họa việc kiểm tra policy trước khi giải mã. Tên hàm không phải API của một thư viện cụ thể.
+The pseudocode below illustrates checking policy before decryption. Function names are not the API of a specific library.
 
 ```text
 policy = {
@@ -406,27 +406,27 @@ function decryptForPartner(token, partnerId) {
 }
 ```
 
-Trong triển khai thật, cần xử lý riêng trường hợp `alg` nằm trong recipient header của JSON Serialization, xác thực protected header, áp dụng profile cho đúng recipient và dùng thư viện JOSE. Không tự parse Compact và General JSON theo một giả định header giống nhau.
+In real implementations, separately handle cases where `alg` sits inside a recipient header of JSON Serialization, validate the protected header, apply the profile to the right recipient, and use a JOSE library. Never parse Compact and General JSON assuming identical header locations.
 
-## 11. Checklist allowlist và liên thông
+## 11. Allowlist and Interoperability Checklist
 
-- [ ] Allowlist được cấu hình trong ứng dụng hoặc profile tin cậy, không lấy từ token.
-- [ ] Chính sách ràng buộc cặp `alg` + `enc` thay vì chỉ kiểm tra từng danh sách riêng.
-- [ ] Loại khóa, kích thước, curve, `use`, `key_ops` và mục đích sử dụng được kiểm tra.
-- [ ] `kid` chỉ được dùng để chọn khóa trong kho tin cậy đã cấu hình.
-- [ ] Không bật thuật toán yếu hoặc thuật toán cũ chỉ để tương thích nếu chưa có phê duyệt.
-- [ ] Không fallback sang thuật toán khác khi giải mã thất bại.
-- [ ] Serialization và vị trí header được thống nhất giữa các bên.
-- [ ] Base64url, UTF-8, AAD, IV, tag và ECDH parameters được kiểm thử liên thông.
-- [ ] Critical parameters không được hỗ trợ dẫn đến từ chối token.
-- [ ] Có profile version, thời hạn chuyển tiếp và lịch ngừng profile cũ.
-- [ ] Có test vectors và kiểm thử chéo giữa các thư viện độc lập.
-- [ ] Có test âm tính cho thuật toán không cho phép, khóa sai, tag sai và profile hết hạn.
-- [ ] Sau giải mã, vẫn kiểm tra claim và chữ ký JWS nếu token cần xác thực nguồn.
+- [ ] Allowlist is configured in the application or trusted profile, never taken from the token.
+- [ ] Policy binds `alg` + `enc` pairs rather than checking separate lists alone.
+- [ ] Key type, size, curve, `use`, `key_ops`, and intended purpose are checked.
+- [ ] `kid` is used solely to select a key within a preconfigured trusted store.
+- [ ] Weak or legacy algorithms are never enabled merely for compatibility without formal approval.
+- [ ] No fallback to another algorithm when decryption fails.
+- [ ] Serialization and header placement are agreed upon between parties.
+- [ ] Base64url, UTF-8, AAD, IV, tag, and ECDH parameters are interoperability-tested.
+- [ ] Unsupported critical parameters cause token rejection.
+- [ ] Profile versioning, transition windows, and retirement schedules for old profiles exist.
+- [ ] Known-answer test vectors and cross-testing across independent libraries exist.
+- [ ] Negative tests exist for disallowed algorithms, wrong keys, invalid tags, and expired profiles.
+- [ ] After decryption, claims and JWS signature (if origin authentication is needed) are still checked.
 
-**Kết luận:** Khả năng liên thông JWE không chỉ là việc hai thư viện cùng hỗ trợ một thuật toán. Các bên phải thống nhất profile gồm cặp `alg` + `enc`, loại và mục đích khóa, serialization, header, encoding, nguồn khóa và quy tắc xác thực. Bên nhận luôn áp dụng allowlist do ứng dụng kiểm soát, từ chối cấu hình ngoài policy và không fallback sang thuật toán yếu hơn. Một profile rõ ràng cùng test vectors và rollout có kiểm soát giúp hệ thống trao đổi JWE an toàn, ổn định.
+**Conclusion:** JWE interoperability is more than two libraries supporting the same algorithm. Parties must agree on a complete profile covering the `alg` + `enc` pair, key type and usage, serialization, headers, encoding, key sources, and validation rules. The recipient always enforces an application-controlled allowlist, rejects out-of-policy configurations, and never falls back to weaker algorithms. A clear profile paired with test vectors and controlled rollouts ensures secure and reliable JWE exchange.
 
-### Tài liệu tiêu chuẩn
+### Standard References
 
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)
 - [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518)

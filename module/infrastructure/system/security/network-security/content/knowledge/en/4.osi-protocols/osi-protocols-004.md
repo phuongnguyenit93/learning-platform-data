@@ -1,81 +1,81 @@
-# Tầng Session và Application trong mô hình OSI
+# Session and Application Layers in the OSI Model
 
-Trong bảo mật mạng, một kết nối có thể được mã hóa an toàn nhưng người dùng vẫn bị chiếm phiên đăng nhập; ngược lại, người dùng có thể đã đăng nhập thành công nhưng một API vẫn phải kiểm tra quyền cho từng yêu cầu. Để hiểu các tình huống đó, cần phân biệt **tầng Session (tầng 5)**, **tầng Application (tầng 7)** và những cơ chế triển khai chúng trong các hệ thống TCP/IP hiện đại.
+In network security, a connection can be securely encrypted while a user still suffers a login session hijack; conversely, a user may already be authenticated while an API must still verify authorization for each individual request. To understand these scenarios, you must distinguish the **Session Layer (Layer 5)**, the **Application Layer (Layer 7)**, and the mechanisms implementing them in modern TCP/IP systems.
 
-Bài học thuộc chủ đề **OSI và giao thức**, nằm trong phạm vi **SECURITY_NETWORK_SECURITY**: xây dựng nền tảng để phân tích lưu lượng, xác thực kết nối, nhận diện điểm tấn công và thiết kế phòng vệ nhiều lớp cho các dịch vụ mạng.
+This lesson belongs to the **OSI and Protocols** topic within **SECURITY_NETWORK_SECURITY**: building the foundation to analyze traffic, authenticate connections, identify attack points, and design defense-in-depth for network services.
 
-## 1. Vị trí của Session và Application
+## 1. Position of Session and Application
 
-Mô hình OSI mô tả bảy tầng chức năng. Phần gần ứng dụng nhất gồm:
+The OSI model defines seven functional layers. The part closest to applications includes:
 
-| Tầng OSI | Trách nhiệm khái niệm | Ví dụ trong hệ thống thực tế |
+| OSI Layer | Conceptual Responsibility | Examples in Real Systems |
 |---|---|---|
-| 7 — Application | Cung cấp giao thức và dịch vụ mạng cho tiến trình ứng dụng; xác định cấu trúc, ý nghĩa thông điệp | HTTP, DNS, SMTP, IMAP, SSH |
-| 6 — Presentation | Biểu diễn, chuyển đổi dữ liệu; có thể gắn với mã hóa/giải mã theo cách phân tầng khái niệm | JSON, UTF-8, mã hóa TLS khi mô tả theo chức năng; không có ánh xạ OSI duy nhất |
-| 5 — Session | Điều phối hội thoại, thiết lập/duy trì/kết thúc phiên; hỗ trợ đồng bộ và tiếp tục trao đổi | Chức năng phiên trong RPC, NetBIOS Session Service, cơ chế quản lý phiên ở tầng ứng dụng |
-| 4 — Transport | Vận chuyển dữ liệu giữa các đầu cuối, dùng cổng và cơ chế truyền phù hợp | TCP, UDP; QUIC kết hợp một số chức năng vận chuyển và bảo mật trên UDP |
+| 7 — Application | Provides network protocols and services to application processes; defines message structure and semantics | HTTP, DNS, SMTP, IMAP, SSH |
+| 6 — Presentation | Data representation and transformation; conceptually associated with encryption/decryption | JSON, UTF-8, TLS encryption when described functionally; no unique OSI mapping |
+| 5 — Session | Coordinates dialogs, establishes/maintains/terminates sessions; supports synchronization and resumption | Session functions in RPC, NetBIOS Session Service, application-level session management |
+| 4 — Transport | Transfers data between endpoints using ports and appropriate delivery mechanisms | TCP, UDP; QUIC combines certain transport and security functions over UDP |
 
-**Lưu ý về mô hình:** Internet ngày nay thường được mô tả bằng mô hình TCP/IP. Các chức năng OSI tầng 5, 6 và 7 thường được gộp vào **tầng ứng dụng của TCP/IP**, do thư viện hoặc chính giao thức ứng dụng đảm nhiệm. Vì thế, không thể lấy một tên giao thức thực tế rồi luôn gán cứng cho đúng một tầng OSI.
+**Model note:** Today's Internet is usually described with the TCP/IP model. OSI Layer 5, 6, and 7 functions are typically grouped into the **TCP/IP application layer**, handled by libraries or the application protocol itself. Therefore, you cannot take a real-world protocol name and always pin it rigidly to one OSI layer.
 
-Đặc biệt, **TLS không đồng nghĩa với phiên đăng nhập**. TLS giúp bảo vệ kênh trao đổi; phiên đăng nhập quyết định một yêu cầu có gắn với danh tính đã được xác thực hay không.
+In particular, **TLS is not synonymous with a login session**. TLS protects the transport channel; a login session determines whether a request is bound to an authenticated identity.
 
-## 2. Tầng Session (tầng 5): quản lý hội thoại
+## 2. Session Layer (Layer 5): Dialog Management
 
-### 2.1. Phiên là gì?
+### 2.1. What Is a Session?
 
-Theo mô hình OSI, **session** là quan hệ trao đổi logic giữa hai thực thể ứng dụng trong một khoảng thời gian. Tầng 5 tập trung vào cách hai bên tổ chức hội thoại, thay vì nội dung nghiệp vụ của từng thông điệp.
+In the OSI model, a **session** is a logical exchange relationship between two application entities over a period of time. Layer 5 focuses on how two sides organize their dialog, rather than the business content of individual messages.
 
-Những trách nhiệm thường được mô tả cho tầng này gồm:
+Responsibilities typically described for this layer include:
 
-1. **Thiết lập phiên:** hai bên thống nhất bắt đầu trao đổi, các trạng thái và khả năng cần thiết.
-2. **Duy trì phiên:** theo dõi tiến trình hội thoại, điều phối lượt truyền khi giao thức yêu cầu và nhận biết sự gián đoạn.
-3. **Đồng bộ:** đánh dấu các mốc xử lý (checkpoint) để phục hồi hoặc tiếp tục công việc khi có cơ chế tương ứng.
-4. **Kết thúc phiên:** giải phóng trạng thái và tài nguyên liên quan khi hội thoại hoàn tất hoặc hết hạn.
+1. **Session establishment:** both sides agree to begin exchanging data along with required states and capabilities.
+2. **Session maintenance:** tracks dialog progress, coordinates turn-taking when required by the protocol, and detects interruptions.
+3. **Synchronization:** marks processing checkpoints to recover or resume work when supported.
+4. **Session termination:** releases associated state and resources when the dialog completes or expires.
 
-Tài liệu OSI cổ điển mô tả các chức năng như *dialog control*, *synchronization* và *session management*. Trong một dịch vụ web hiện đại, những chức năng tương tự có thể do HTTP, framework, ứng dụng hoặc thành phần trung gian thực hiện; không nhất thiết tồn tại một giao thức tầng 5 độc lập.
+Classic OSI documentation describes functions such as *dialog control*, *synchronization*, and *session management*. In a modern web service, similar functions may be handled by HTTP, a framework, the application, or middleware; a standalone Layer 5 protocol need not exist.
 
-### 2.2. Ví dụ về duy trì và phục hồi hội thoại
+### 2.2. Example of Dialog Maintenance and Recovery
 
-Giả sử một hệ thống đồng bộ tệp cần chuyển 3 GB dữ liệu. Sau khi chuyển được 2 GB, mạng bị ngắt.
+Suppose a file synchronization system needs to transfer 3 GB of data. After transferring 2 GB, the network disconnects.
 
-- Nếu hai bên không lưu tiến độ, quá trình có thể phải bắt đầu lại.
-- Nếu ứng dụng ghi nhận offset, mã định danh tệp và trạng thái đã xác thực, phía nhận có thể yêu cầu gửi tiếp phần còn thiếu.
-- Trong HTTP, cơ chế như yêu cầu `Range` có thể hỗ trợ tải tiếp *khi máy chủ hỗ trợ và điều kiện tài nguyên cho phép*. Đây là **chức năng phục hồi phiên ở mức ứng dụng**, không có nghĩa HTTP đã triển khai một tầng 5 OSI riêng.
+- If neither side records progress, the transfer may have to restart from scratch.
+- If the application records the offset, file identifier, and authenticated state, the receiver can request only the missing remainder.
+- In HTTP, mechanisms like `Range` requests can support resuming downloads *when the server supports it and resource conditions allow*. This is **application-level session recovery**, not proof that HTTP implements a separate OSI Layer 5.
 
-Điều cần rút ra là **phiên là quan hệ logic có trạng thái**; trạng thái đó có thể tồn tại lâu hơn một kết nối mạng đơn lẻ, tùy thiết kế dịch vụ.
+The key takeaway is that **a session is a stateful logical relationship**; that state can outlive a single network connection, depending on service design.
 
-### 2.3. Phân biệt ba loại “phiên” thường gặp
+### 2.3. Distinguishing Three Common Types of "Sessions"
 
-| Khái niệm | Được dùng để làm gì? | Khi kết nối mạng bị ngắt |
+| Concept | What Is It Used For? | When the Network Connection Drops |
 |---|---|---|
-| **TCP connection** | Truyền luồng byte đáng tin cậy giữa hai socket | Kết nối đã mất thường phải được tạo lại |
-| **TLS connection/session** | Xác thực đầu cuối theo cấu hình, mã hóa và bảo vệ tính toàn vẹn kênh truyền; có cơ chế tiếp tục bắt tay TLS | Kênh có thể được tạo lại; việc tiếp tục TLS phụ thuộc phiên bản, chính sách và khả năng của hai đầu |
-| **Application/login session** | Gắn các yêu cầu với trạng thái đăng nhập, danh tính hoặc ngữ cảnh công việc | Có thể vẫn hợp lệ sau khi mở kết nối mới, nếu trạng thái phiên chưa hết hạn hoặc bị thu hồi |
+| **TCP connection** | Delivers a reliable byte stream between two sockets | The lost connection usually must be re-established |
+| **TLS connection/session** | Authenticates endpoints per configuration, encrypts and protects channel integrity; supports TLS handshake resumption | The channel can be recreated; TLS resumption depends on protocol version, policy, and peer capabilities |
+| **Application/login session** | Binds requests to login state, identity, or work context | Can remain valid after opening a new connection if session state has not expired or been revoked |
 
-Ví dụ: người dùng đăng nhập một website, đóng tab, rồi mở lại trang. Kết nối TCP và TLS mới có thể được tạo ra, nhưng website vẫn nhận ra phiên đăng nhập nếu cookie còn hợp lệ và phía máy chủ chấp nhận phiên.
+For example: a user logs into a website, closes the tab, and reopens the page. New TCP and TLS connections may be created, yet the website still recognizes the login session if the cookie remains valid and the server accepts the session.
 
-Ngược lại, kết nối TCP còn mở **không chứng minh** người dùng vẫn có quyền truy cập. Ứng dụng phải đánh giá danh tính và quyền tại điểm thực hiện thao tác quan trọng.
+Conversely, an open TCP connection **does not prove** the user still has access rights. Applications must evaluate identity and permissions at the point of executing sensitive operations.
 
-## 3. Tầng Application (tầng 7): giao thức phục vụ ứng dụng
+## 3. Application Layer (Layer 7): Application-Serving Protocols
 
-Tầng Application là nơi các tiến trình sử dụng **quy tắc giao tiếp mạng có ý nghĩa nghiệp vụ**: cách đặt câu hỏi DNS, gửi email, yêu cầu trang web, truy cập tệp hoặc gọi API. Tầng này không đồng nghĩa với toàn bộ phần mềm giao diện mà người dùng nhìn thấy.
+The Application Layer is where processes use **network communication rules with business meaning**: how to ask DNS queries, send email, request web pages, access files, or call APIs. This layer is not synonymous with the graphical user interface software a user sees.
 
-### 3.1. Những giao thức tiêu biểu
+### 3.1. Representative Protocols
 
-| Giao thức/dịch vụ | Công dụng | Cổng thường gặp | Điểm cần quan sát khi phân tích bảo mật |
+| Protocol / Service | Purpose | Common Ports | Security Analysis Focus |
 |---|---|---|---|
-| **HTTP** | Truyền yêu cầu và phản hồi web/API | TCP 80; HTTP/3 chạy trên QUIC, thường UDP 443 khi dùng HTTPS | Method, đường dẫn, header, mã phản hồi, chính sách xác thực |
-| **HTTPS** (HTTP qua TLS) | Bảo vệ HTTP bằng TLS | Thường TCP 443; HTTP/3 thường UDP 443 | Chứng chỉ, tên miền, phiên bản TLS, cấu hình máy chủ, quyền ở ứng dụng |
-| **DNS** | Phân giải tên miền và truy vấn bản ghi | UDP/TCP 53; DoT thường TCP 853; DoH thường HTTPS 443 | Kết quả phân giải, giả mạo DNS, rò rỉ truy vấn, cấu hình resolver |
-| **SMTP** | Chuyển hoặc gửi thư | TCP 25 giữa máy chủ; submission thường TCP 587; implicit TLS thường TCP 465 | Xác thực gửi thư, STARTTLS/TLS, chống giả mạo nguồn gửi |
-| **IMAP** | Đồng bộ và đọc hộp thư | TCP 143; IMAP qua TLS thường TCP 993 | Bảo vệ thông tin đăng nhập, phân quyền hộp thư |
-| **SSH** | Quản trị từ xa và tạo kênh bảo mật | TCP 22 | Khóa máy chủ, khóa người dùng, giới hạn đăng nhập và lệnh |
+| **HTTP** | Transfers web/API requests and responses | TCP 80; HTTP/3 runs on QUIC, usually UDP 443 over HTTPS | Method, path, headers, status codes, authentication policy |
+| **HTTPS** (HTTP over TLS) | Protects HTTP with TLS | Usually TCP 443; HTTP/3 usually UDP 443 | Certificates, domain names, TLS version, server config, app authorization |
+| **DNS** | Domain name resolution and record lookup | UDP/TCP 53; DoT usually TCP 853; DoH usually HTTPS 443 | Resolution results, DNS spoofing, query leakage, resolver configuration |
+| **SMTP** | Relays or submits email | TCP 25 server-to-server; submission usually TCP 587; implicit TLS usually TCP 465 | Sender authentication, STARTTLS/TLS, anti-spoofing |
+| **IMAP** | Synchronizes and reads mailboxes | TCP 143; IMAP over TLS usually TCP 993 | Credential protection, mailbox authorization |
+| **SSH** | Remote administration and secure tunneling | TCP 22 | Host keys, user keys, login and command restrictions |
 
-**Cổng chỉ là quy ước phổ biến**, không phải bằng chứng chắc chắn về giao thức đang chạy. Một dịch vụ có thể dùng cổng tùy chỉnh; kỹ thuật kiểm tra cần kết hợp cấu hình, bắt tay giao thức và log.
+**Ports are merely common conventions**, not definitive proof of the running protocol. A service can run on a custom port; verification requires combining configuration, protocol handshakes, and logs.
 
-### 3.2. HTTP biểu diễn nghiệp vụ như thế nào?
+### 3.2. How Does HTTP Express Business Logic?
 
-Ví dụ yêu cầu đọc hồ sơ:
+Example profile-read request:
 
 ~~~http
 GET /api/profile HTTP/1.1
@@ -84,7 +84,7 @@ Accept: application/json
 Cookie: __Host-session=<opaque-session-id>
 ~~~
 
-Một phản hồi hợp lệ có thể là:
+A valid response might be:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -94,71 +94,71 @@ Cache-Control: no-store
 {"displayName":"Lan","role":"student"}
 ~~~
 
-Tầng ứng dụng quy định đường dẫn `/api/profile`, method `GET`, header, dạng JSON và ý nghĩa của mã `200`. TCP đảm nhận truyền luồng dữ liệu khi sử dụng HTTP/1.1 hoặc HTTP/2; TLS bảo vệ dữ liệu truyền trong HTTPS. **Máy chủ ứng dụng mới là nơi quyết định** cookie tương ứng với ai và người đó có được xem hồ sơ hay không.
+The application layer defines the path `/api/profile`, method `GET`, headers, JSON format, and meaning of status `200`. TCP handles byte-stream transport when using HTTP/1.1 or HTTP/2; TLS protects data in transit in HTTPS. **The application server is what decides** whom the cookie belongs to and whether that person may view the profile.
 
-HTTP về nguyên tắc là giao thức **stateless**: từng yêu cầu không tự mang theo toàn bộ lịch sử trước đó. Website tạo trải nghiệm đăng nhập liên tục bằng cookie, session ID, token hoặc các cơ chế trạng thái bổ sung.
+HTTP is fundamentally a **stateless** protocol: each request does not inherently carry all prior history. Websites create a continuous logged-in experience using cookies, session IDs, tokens, or additional state mechanisms.
 
-## 4. Một lượt truy cập HTTPS có đăng nhập diễn ra ra sao?
+## 4. How Does an Authenticated HTTPS Visit Work?
 
-Xét người dùng mở `https://portal.example` và đăng nhập:
+Consider a user opening `https://portal.example` and logging in:
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant D as DNS resolver
     participant G as HTTPS gateway
-    participant A as Ứng dụng
-    participant S as Kho lưu phiên
+    participant A as Application
+    participant S as Session store
 
-    B->>D: Phân giải portal.example
-    D-->>B: Địa chỉ IP
-    B->>G: Thiết lập TCP + TLS (hoặc QUIC + TLS)
-    B->>G: POST /login qua HTTPS
-    G->>A: Chuyển yêu cầu đăng nhập
-    A->>A: Xác minh thông tin đăng nhập
-    A->>S: Tạo và lưu trạng thái phiên
-    S-->>A: Đã lưu
-    A-->>B: Set-Cookie chứa mã phiên
+    B->>D: Resolve portal.example
+    D-->>B: IP address
+    B->>G: Establish TCP + TLS (or QUIC + TLS)
+    B->>G: POST /login over HTTPS
+    G->>A: Forward login request
+    A->>A: Verify credentials
+    A->>S: Create and store session state
+    S-->>A: Stored
+    A-->>B: Set-Cookie with session ID
     B->>G: GET /api/profile + Cookie
-    G->>A: Chuyển yêu cầu
-    A->>S: Kiểm tra phiên còn hiệu lực
-    S-->>A: Danh tính / trạng thái
-    A->>A: Kiểm tra quyền xem hồ sơ
-    A-->>B: Trả dữ liệu được phép truy cập
+    G->>A: Forward request
+    A->>S: Check session validity
+    S-->>A: Identity / status
+    A->>A: Check permission to view profile
+    A-->>B: Return authorized data
 ~~~
 
-Sơ đồ giả định TLS được kết thúc tại gateway và ứng dụng dùng **session lưu phía máy chủ**. Một hệ thống khác có thể kết thúc TLS ngay tại dịch vụ, không dùng gateway, hoặc xác thực token mà không có kho phiên; các lớp chức năng vẫn có ý nghĩa tương tự.
+The diagram assumes TLS terminates at the gateway and the application uses **server-side sessions**. Another system might terminate TLS directly at the service without a gateway, or verify tokens without a session store; the functional layers retain similar roles.
 
-Diễn giải theo chức năng:
+Functional breakdown:
 
-1. **DNS (Application):** xác định địa chỉ cần truy cập. Kết quả DNS phải được xem xét cùng các cơ chế bảo vệ và chính sách tin cậy.
-2. **Transport và bảo mật kênh:** TCP/TLS (HTTP/1.1 hoặc HTTP/2) hay QUIC/TLS (HTTP/3) tạo kênh truyền; trình duyệt kiểm tra chứng chỉ và tên miền theo quy tắc xác thực TLS.
-3. **Application:** `POST /login` gửi dữ liệu để dịch vụ xác thực tài khoản.
-4. **Quản lý phiên:** ứng dụng tạo mã phiên khó đoán, gắn nó với ngữ cảnh tài khoản và thời hạn, rồi yêu cầu trình duyệt lưu cookie.
-5. **Application và kiểm soát truy cập:** mỗi yêu cầu nhạy cảm phải xác minh phiên/token và **quyền đối với tài nguyên cụ thể**.
+1. **DNS (Application):** determines the destination address. DNS results must be considered alongside security protections and trust policies.
+2. **Transport and channel security:** TCP/TLS (HTTP/1.1 or HTTP/2) or QUIC/TLS (HTTP/3) builds the transport channel; the browser verifies certificates and hostnames per TLS validation rules.
+3. **Application:** `POST /login` sends credentials for the service to authenticate the account.
+4. **Session management:** the application generates an unpredictable session ID, binds it to the account context and expiration, and instructs the browser to store a cookie.
+5. **Application and access control:** each sensitive request must validate the session/token and **permissions for the specific resource**.
 
-Nếu gateway kết thúc TLS, đoạn mạng từ gateway đến ứng dụng cần được bảo vệ phù hợp với mô hình đe dọa (chẳng hạn TLS nội bộ hoặc mTLS). Mã hóa kết nối bên ngoài không tự bảo vệ chặng nội bộ.
+If the gateway terminates TLS, the network segment from the gateway to the application must be protected in line with the threat model (such as internal TLS or mTLS). External connection encryption does not automatically protect internal hops.
 
-## 5. Thiết kế phiên đăng nhập cho ứng dụng web
+## 5. Designing Login Sessions for Web Applications
 
-### 5.1. Phiên lưu trên máy chủ (stateful session)
+### 5.1. Server-Side Sessions (Stateful Sessions)
 
-Một cách phổ biến là tạo mã định danh **ngẫu nhiên, đủ mạnh, không có ý nghĩa nghiệp vụ**, rồi lưu dữ liệu liên quan trong bộ nhớ hoặc kho phiên:
+A common approach is generating a **random, sufficiently strong identifier with no business meaning**, then storing associated data in memory or a session store:
 
 ~~~text
-Trình duyệt:
+Browser:
   Cookie: __Host-session=<random-opaque-id>
 
-Kho phiên phía máy chủ:
-  hash/khóa tra cứu mã phiên -> userId, createdAt, expiresAt, trạng thái, ...
+Server-side session store:
+  hash/lookup key of session ID -> userId, createdAt, expiresAt, status, ...
 
-Mỗi yêu cầu:
-  nhận mã -> tra cứu -> kiểm tra hết hạn/thu hồi -> kiểm tra quyền
+Each request:
+  receive ID -> lookup -> check expiry/revocation -> check authorization
 ~~~
 
-Không đưa mật khẩu, thông tin bí mật hoặc dữ liệu người dùng nhạy cảm trực tiếp vào giá trị cookie. Trong hệ thống nhiều máy chủ, cần kho phiên dùng chung hoặc chiến lược quản lý trạng thái nhất quán; chỉ dựa vào RAM của một instance có thể làm mất đăng nhập khi chuyển máy hoặc khởi động lại.
+Never place passwords, secrets, or sensitive user data directly inside cookie values. In multi-server systems, a shared session store or consistent state management strategy is needed; relying solely on one instance's RAM can drop logins on failover or restart.
 
-Một header cookie có cấu hình bảo vệ cơ bản:
+A cookie header with baseline protective attributes:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -166,66 +166,66 @@ Set-Cookie: __Host-session=<random-opaque-id>; Path=/; Secure; HttpOnly; SameSit
 Cache-Control: no-store
 ~~~
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 |---|---|
-| `Secure` | Chỉ gửi cookie qua kết nối bảo mật theo quy tắc của trình duyệt |
-| `HttpOnly` | Không cho JavaScript đọc cookie qua `document.cookie`; không ngăn mọi tác động của XSS |
-| `SameSite=Lax` hoặc `Strict` | Giảm một số tình huống gửi cookie từ ngữ cảnh cross-site; chọn theo luồng đăng nhập và yêu cầu sản phẩm |
-| `Path=/` | Giới hạn phạm vi đường dẫn mà cookie được gửi |
-| Tiền tố `__Host-` | Trên trình duyệt hỗ trợ, yêu cầu `Secure`, `Path=/` và **không có** thuộc tính `Domain`, giúp hạn chế phạm vi cookie |
+| `Secure` | Sends the cookie only over secure connections per browser rules |
+| `HttpOnly` | Prevents JavaScript from reading the cookie via `document.cookie`; does not prevent all XSS impacts |
+| `SameSite=Lax` or `Strict` | Reduces certain cross-site cookie transmissions; choose based on login flows and product requirements |
+| `Path=/` | Restricts the URL path scope for which the cookie is sent |
+| `__Host-` prefix | On supporting browsers, requires `Secure`, `Path=/`, and **no** `Domain` attribute, tightening cookie scope |
 
-**SameSite không thay thế hoàn toàn biện pháp chống CSRF.** Với các thao tác thay đổi trạng thái, cân nhắc CSRF token, kiểm tra `Origin`/`Referer` theo chính sách, đồng thời thiết kế method và CORS đúng mục đích.
+**SameSite does not completely replace CSRF defenses.** For state-changing operations, consider CSRF tokens, policy-based `Origin`/`Referer` checks, and proper HTTP method and CORS design.
 
-Thời hạn phía trình duyệt và thời hạn phiên phía máy chủ là **hai phép kiểm tra riêng**. Chẳng hạn, chính sách có thể hết hạn sau 15 phút không hoạt động và tối đa 8 giờ kể từ đăng nhập; đây chỉ là ví dụ, cần chọn theo mức độ nhạy cảm và nhu cầu thực tế. Đăng xuất phải **vô hiệu hóa phiên tại phía máy chủ** khi có trạng thái lưu trên máy chủ, đồng thời xóa cookie khỏi trình duyệt.
+Browser cookie expiration and server-side session expiration are **two separate checks**. For example, policy might expire after 15 minutes of inactivity and at most 8 hours from login; this is only an example, to be tuned per sensitivity and operational needs. Logging out must **invalidate the session server-side** when server state exists, as well as clear the browser cookie.
 
-### 5.2. Token tự chứa (ví dụ JWT)
+### 5.2. Self-Contained Tokens (e.g., JWT)
 
-Một số hệ thống dùng **access token** có chữ ký số thay cho tra cứu phiên truyền thống. Token có thể mang các claim như chủ thể, thời điểm hết hạn, tổ chức phát hành và đối tượng nhận.
+Some systems use digitally signed **access tokens** instead of traditional session lookups. Tokens can carry claims such as subject, expiration time, issuer, and audience.
 
-Máy chủ nhận token phải kiểm tra **chữ ký và thuật toán được phép**, `iss` (issuer), `aud` (audience), `exp` (expiry), các ràng buộc khác và quyền truy cập tài nguyên. Token được ký **không mặc nhiên được mã hóa**: payload của JWT dạng JWS thông thường có thể đọc được, vì vậy không đặt bí mật vào đó.
+A receiving server must verify the **signature and permitted algorithms**, `iss` (issuer), `aud` (audience), `exp` (expiry), other constraints, and resource permissions. A signed token is **not encrypted by default**: standard JWS JWT payloads are readable, so never place secrets inside them.
 
-| Tiêu chí | Session ID + trạng thái phía máy chủ | Access token tự chứa |
+| Criterion | Session ID + Server-Side State | Self-Contained Access Token |
 |---|---|---|
-| Xác minh | Tra cứu hoặc kiểm tra trạng thái phiên ở phía máy chủ | Kiểm tra chữ ký, claim và chính sách |
-| Thu hồi ngay lập tức | Thường thuận tiện khi xóa/vô hiệu hóa bản ghi phiên | Cần thời hạn ngắn, danh sách thu hồi hoặc cơ chế quản lý bổ sung nếu muốn thu hồi sớm |
-| Mở rộng nhiều instance | Cần chia sẻ trạng thái hoặc một cơ chế nhất quán | Có thể xác minh tại nhiều instance bằng khóa và chính sách chung |
-| Rủi ro chính | Lộ session ID, lỗi kho phiên, hết hạn không đúng | Lộ token, xác minh claim sai, quản lý khóa hoặc thu hồi không phù hợp |
+| Verification | Server-side session lookup or state check | Signature, claims, and policy validation |
+| Immediate revocation | Usually straightforward by deleting/invalidating the session record | Requires short lifetimes, revocation lists, or extra management for early revocation |
+| Multi-instance scaling | Requires shared state or a consistent mechanism | Verifiable across instances using shared keys and policies |
+| Primary risks | Session ID leakage, session store bugs, improper expiry | Token leakage, flawed claim checks, poor key or revocation handling |
 
-Cả hai cơ chế đều có thể bị lạm dụng nếu kẻ tấn công lấy được thông tin xác thực dạng bearer. Nơi lưu token, cách vận chuyển và thời hạn sống phải được thiết kế theo kiểu ứng dụng; không có một cách lưu token phía trình duyệt phù hợp cho mọi hệ thống.
+Both mechanisms can be abused if an attacker steals bearer credentials. Token storage, transport, and lifetimes must match the application architecture; no single browser storage pattern fits all systems.
 
-### 5.3. Xác thực khác với phân quyền
+### 5.3. Authentication vs. Authorization
 
-- **Authentication (xác thực):** xác định chủ thể là ai, ví dụ hoàn thành đăng nhập hoặc xác minh token.
-- **Authorization (phân quyền):** quyết định chủ thể được thao tác gì trên tài nguyên nào, ví dụ chỉ đọc hồ sơ của chính mình.
-- **Session management (quản lý phiên):** duy trì, đổi mới, hết hạn và thu hồi ngữ cảnh dùng giữa các yêu cầu.
+- **Authentication:** determines who the principal is, e.g., completing login or verifying a token.
+- **Authorization:** decides what actions the principal may perform on which resources, e.g., reading only one's own profile.
+- **Session management:** maintains, rotates, expires, and revokes active context across requests.
 
-Một `GET /api/users/42` có session hợp lệ vẫn phải bị từ chối nếu người dùng không có quyền xem tài khoản 42. Đây là lỗi **kiểm soát truy cập đối tượng** khi bị bỏ qua, dù HTTPS và cơ chế đăng nhập hoạt động tốt.
+A `GET /api/users/42` with a valid session must still be denied if the user lacks permission to view account 42. Allowing it is an **object-level access control** flaw, even when HTTPS and login work properly.
 
-## 6. Đe dọa thường gặp ở phần phiên và ứng dụng
+## 6. Common Threats at Session and Application Layers
 
-| Nguy cơ | Biểu hiện | Biện pháp phòng vệ chủ đạo |
+| Threat | Manifestation | Primary Mitigations |
 |---|---|---|
-| **Session hijacking** | Kẻ khác dùng session ID hoặc token đã bị lộ | TLS toàn tuyến phù hợp, `Secure`/`HttpOnly`, tránh ghi token vào log, thời hạn hợp lý, thu hồi phiên và phát hiện bất thường |
-| **Session fixation** | Nạn nhân đăng nhập bằng session ID do kẻ khác định trước | Tạo hoặc xoay session ID sau khi xác thực và khi thay đổi đặc quyền; từ chối ID phiên không hợp lệ |
-| **CSRF** | Trình duyệt đã đăng nhập bị dụ gửi yêu cầu đổi trạng thái | CSRF token khi phù hợp, `SameSite`, xác minh nguồn yêu cầu, bảo vệ endpoint nhạy cảm |
-| **XSS** | Mã độc chạy trong ngữ cảnh trang, có thể thao tác thay người dùng | Escape/encode theo ngữ cảnh, hạn chế HTML không tin cậy, CSP phù hợp, kiểm soát nguồn script |
-| **Replay** | Một thông điệp hoặc token hợp lệ bị phát lại trái mục đích | Nonce/idempotency key khi cần, giới hạn thời gian, kiểm soát phát lại ở tác vụ quan trọng; thận trọng với TLS 1.3 0-RTT |
-| **Lạm dụng đăng nhập/API** | Thử nhiều mật khẩu hoặc gọi API vượt ngưỡng | Giới hạn tốc độ theo ngữ cảnh, MFA cho tài khoản phù hợp, giám sát sự kiện, kiểm tra quyền tại endpoint |
-| **Giả mạo/chuyển hướng DNS** | Người dùng bị đưa tới đích ngoài mong muốn | Resolver tin cậy, DNSSEC khi áp dụng, xác minh chứng chỉ/tên máy chủ TLS, giám sát cấu hình DNS |
+| **Session hijacking** | Someone else uses a leaked or stolen session ID or token | Proper end-to-end TLS, `Secure`/`HttpOnly`, avoid logging tokens, sensible lifetimes, session revocation, anomaly detection |
+| **Session fixation** | Victim logs in using a session ID pre-set by an attacker | Issue or rotate session ID upon authentication and privilege changes; reject unissued session IDs |
+| **CSRF** | Authenticated browser is tricked into sending a state-changing request | CSRF tokens where appropriate, `SameSite`, request origin validation, protecting sensitive endpoints |
+| **XSS** | Malicious script runs in page context and acts on the user's behalf | Context-aware escaping/encoding, restricting untrusted HTML, appropriate CSP, script source controls |
+| **Replay** | A valid message or token is replayed illicitly | Nonces/idempotency keys as needed, time windows, replay checks on critical actions; caution with TLS 1.3 0-RTT |
+| **Login/API abuse** | Password guessing or excessive API calls | Context-aware rate limiting, MFA on appropriate accounts, event monitoring, endpoint permission checks |
+| **DNS spoofing/redirection** | User is directed to an unintended destination | Trusted resolvers, DNSSEC where applicable, TLS certificate/hostname verification, DNS config monitoring |
 
-Một số nguyên tắc vận hành cần giữ:
+Operational principles to uphold:
 
-1. **Bảo vệ bí mật phiên:** session ID, access token, refresh token và thông tin xác thực không xuất hiện trong URL, log, số liệu theo dõi hoặc thông báo lỗi.
-2. **Xoay phiên khi tăng đặc quyền:** sau đăng nhập, đổi mật khẩu hoặc nâng quyền, không tiếp tục tin một session ID do người dùng chưa xác thực cung cấp.
-3. **Kiểm tra tại mỗi thao tác:** xác minh quyền với tài nguyên thực tế, không chỉ ẩn nút thao tác ở giao diện.
-4. **Quản lý vòng đời:** đặt thời hạn không hoạt động và thời hạn tối đa, thu hồi khi đăng xuất hoặc có tín hiệu rủi ro, đồng bộ cơ chế thu hồi giữa các instance.
-5. **Phòng vệ mạng và ứng dụng cùng lúc:** firewall/WAF, TLS, phân đoạn mạng, IDS/IPS và giám sát lưu lượng hỗ trợ giảm bề mặt tấn công; chúng không thay thế logic xác thực và phân quyền trong ứng dụng.
+1. **Protect session secrets:** session IDs, access tokens, refresh tokens, and credentials must not appear in URLs, logs, metrics, or error messages.
+2. **Rotate sessions on privilege elevation:** after login, password change, or privilege escalation, stop trusting any pre-authentication session ID.
+3. **Enforce checks on every action:** verify authorization against actual resources, not merely hiding UI buttons.
+4. **Manage lifecycles:** enforce idle and absolute timeouts, revoke on logout or risk signals, and synchronize revocation across instances.
+5. **Combine network and application defenses:** firewalls/WAFs, TLS, segmentation, IDS/IPS, and traffic monitoring reduce attack surface; they do not replace application authentication and authorization logic.
 
-## 7. Quan sát và xử lý sự cố
+## 7. Observation and Troubleshooting
 
-### 7.1. Thực hành kiểm tra an toàn
+### 7.1. Safe Inspection Practice
 
-Trên máy có công cụ tương ứng, có thể quan sát kết quả phân giải tên miền và header HTTP bằng các lệnh chỉ đọc:
+On a host with corresponding tools, inspect DNS resolution results and HTTP headers with read-only commands:
 
 ~~~powershell
 nslookup example.com
@@ -233,57 +233,57 @@ curl.exe -I https://example.com/
 curl.exe -v -I https://example.com/
 ~~~
 
-- `nslookup` cho biết phản hồi DNS theo resolver mà máy đang dùng. Kết quả không tự chứng minh đích cuối cùng là đáng tin.
-- `curl.exe -I` yêu cầu chỉ lấy response header; kết quả có thể gồm mã HTTP, `Content-Type`, `Cache-Control` hoặc chính sách cookie nếu dịch vụ thiết lập.
-- `curl.exe -v` hỗ trợ quan sát quá trình kết nối/TLS và header phục vụ gỡ lỗi. Chỉ dùng với dịch vụ được phép kiểm tra; không chia sẻ bản ghi verbose nếu chứa cookie, token hay header xác thực.
+- `nslookup` shows the DNS response from the machine's configured resolver. The result alone does not prove the final destination is trustworthy.
+- `curl.exe -I` requests only response headers; output may show HTTP status codes, `Content-Type`, `Cache-Control`, or cookie policies if set by the service.
+- `curl.exe -v` shows connection/TLS negotiation and headers for debugging. Use only on authorized services; never share verbose output containing cookies, tokens, or auth headers.
 
-Các ví dụ dùng miền `example.com` cho mục đích minh họa. Header thực tế phụ thuộc dịch vụ và không nhất thiết có `Set-Cookie`.
+Examples use `example.com` for illustration. Actual headers depend on the service and will not necessarily include `Set-Cookie`.
 
-### 7.2. Phân biệt lỗi theo lớp
+### 7.2. Separating Faults by Layer
 
-| Triệu chứng | Nên kiểm tra đầu tiên | Không nên kết luận vội |
+| Symptom | Check First | Do Not Jump to Conclusion |
 |---|---|---|
-| Không phân giải được tên miền | DNS resolver, bản ghi, đường đi tới DNS, chính sách chặn | Ứng dụng đăng nhập bị lỗi |
-| Lỗi chứng chỉ hoặc bắt tay TLS | Tên miền, chuỗi chứng chỉ, thời gian hệ thống, cấu hình TLS | Cookie phiên đã hết hạn |
-| Truy cập được trang nhưng liên tục phải đăng nhập lại | Cookie/thuộc tính cookie, hết hạn, chia sẻ kho phiên, vòng đời token, đồng hồ giữa các hệ thống | Chắc chắn do TCP mất kết nối |
-| API trả `401 Unauthorized` | Thiếu hoặc sai thông tin xác thực, phiên/token hết hạn | Người dùng không có quyền với tài nguyên cụ thể |
-| API trả `403 Forbidden` | Chính sách quyền và trạng thái chủ thể; cũng có thể do cơ chế bảo vệ khác từ chối | TLS hoặc DNS đang hỏng |
-| Chỉ lỗi sau khi chuyển sang máy chủ khác | Kho phiên dùng chung, khóa xác minh token, cấu hình cân bằng tải | Cần mở thêm cổng firewall bên ngoài |
+| Domain fails to resolve | DNS resolver, records, path to DNS, blocking policies | Application login logic is broken |
+| Certificate or TLS handshake error | Domain name, cert chain, system clock, TLS settings | Session cookie expired |
+| Page loads, but user is repeatedly forced to log in | Cookies/cookie attributes, expiry, shared session store, token lifecycle, clock skew | Definitely caused by TCP disconnects |
+| API returns `401 Unauthorized` | Missing/invalid credentials, expired session/token | User lacks permission for a specific resource |
+| API returns `403 Forbidden` | Authorization policies and principal status; could also be another protective denial | TLS or DNS is broken |
+| Fails only after routing to another server | Shared session store, token verification keys, load balancer config | More external firewall ports need opening |
 
-Mã `401` và `403` có ý nghĩa HTTP theo ngữ cảnh xác thực/phân quyền; cách dịch vụ triển khai cụ thể có thể khác. Hãy kết hợp **log ứng dụng, log gateway, DNS và quan sát kết nối**, gắn chúng bằng request ID hoặc correlation ID, đồng thời che thông tin nhạy cảm.
+HTTP `401` and `403` carry semantics for authentication/authorization; specific service implementations may vary. Combine **application logs, gateway logs, DNS, and connection telemetry**, linking them via request ID or correlation ID while masking sensitive fields.
 
-### 7.3. Trường hợp thực tế: dịch vụ chạy trên nhiều instance
+### 7.3. Real-World Case: Multi-Instance Service
 
-Giả sử ứng dụng có hai instance A và B sau load balancer:
+Suppose an application runs two instances A and B behind a load balancer:
 
-1. Người dùng đăng nhập qua A; A tạo session ID nhưng chỉ lưu trạng thái vào RAM của A.
-2. Yêu cầu kế tiếp được chuyển tới B; B không biết session ID và trả yêu cầu đăng nhập lại.
-3. Hệ thống khắc phục bằng kho phiên chia sẻ được bảo vệ phù hợp, hoặc thiết kế token và xác minh nhất quán giữa các instance.
+1. A user logs in via A; A generates a session ID but stores state only in A's local RAM.
+2. The next request routes to B; B does not recognize the session ID and prompts to log in again.
+3. The system fixes this with a properly protected shared session store, or consistent token design and verification across instances.
 
-Sticky session ở load balancer có thể giảm triệu chứng nhưng không tự giải quyết việc mất trạng thái khi A ngừng hoạt động. Dù chọn cách nào, vẫn phải bảo vệ session ID/token, đặt thời hạn và thực thi phân quyền ở ứng dụng.
+Sticky sessions on the load balancer can mask the symptom but do not solve state loss when A goes down. Regardless of approach, still protect session IDs/tokens, enforce expirations, and check authorization inside the application.
 
-## 8. Những nhầm lẫn cần tránh
+## 8. Mistakes to Avoid
 
-- **“Tầng Session của OSI chính là TCP.”** Sai: TCP vận chuyển byte và quản lý trạng thái kết nối ở tầng transport; OSI Session nói về việc điều phối hội thoại logic.
-- **“Mọi phiên web đều dùng giao thức tầng 5 riêng.”** Sai: session web thường do ứng dụng và framework quản lý trên nền HTTP.
-- **“HTTPS đồng nghĩa đã đăng nhập và có quyền.”** Sai: HTTPS bảo vệ kênh truyền, còn xác thực và phân quyền phải do hệ thống nghiệp vụ thực hiện.
-- **“Cookie chứa tài khoản đã được mã hóa nên an toàn.”** Không được mặc định như vậy: cookie có thể chỉ là mã tham chiếu hoặc chứa token; thiết kế và cách bảo vệ giá trị của nó mới quyết định rủi ro.
-- **“JWT có chữ ký thì nội dung được giữ bí mật.”** Sai: chữ ký chống sửa đổi không đồng nghĩa mã hóa payload.
-- **“Đã có WAF/IDS/IPS thì không cần kiểm tra quyền API.”** Sai: các lớp phòng vệ hạ tầng hỗ trợ phát hiện/ngăn chặn lưu lượng đáng ngờ, nhưng không hiểu đầy đủ quyền trên từng bản ghi nghiệp vụ.
+- **"The OSI Session layer is TCP."** False: TCP transports bytes and manages connection state at the transport layer; OSI Session addresses logical dialog coordination.
+- **"Every web session uses a dedicated Layer 5 protocol."** False: web sessions are usually managed by applications and frameworks on top of HTTP.
+- **"HTTPS means the user is logged in and authorized."** False: HTTPS protects the transport channel, while authentication and authorization must be enforced by business logic.
+- **"A cookie containing account info is encrypted, so it's safe."** Never assume so: a cookie may be an opaque reference or carry a token; its design and protection determine the risk.
+- **"A signed JWT keeps its contents secret."** False: integrity signatures do not encrypt the payload.
+- **"With WAF/IDS/IPS in place, APIs don't need authorization checks."** False: infrastructure defenses help detect/block suspicious traffic, but do not fully understand permissions on individual business records.
 
-## 9. Vận dụng vào thiết kế kiến trúc bảo mật mạng
+## 9. Applying Concepts to Network Security Architecture
 
-Khi thiết kế hoặc đánh giá một dịch vụ mới, hãy lần lượt truy theo chuỗi:
+When designing or reviewing a new service, trace the chain sequentially:
 
-**Tên miền → kết nối → bảo vệ kênh → giao thức ứng dụng → xác thực → phiên → phân quyền → ghi log và thu hồi.**
+**Domain name → connection → channel protection → application protocol → authentication → session → authorization → logging and revocation.**
 
-Ví dụ đối với cổng quản trị nội bộ:
+For example, for an internal administrative portal:
 
-- Kiểm soát DNS, giới hạn nguồn truy cập bằng phân đoạn mạng và firewall.
-- Dùng HTTPS/TLS phù hợp, xác minh chứng chỉ đúng tên miền; cân nhắc mTLS giữa gateway và backend nếu mô hình đe dọa yêu cầu.
-- Bảo vệ đăng nhập bằng cơ chế xác thực mạnh phù hợp, hạn chế thử mật khẩu, xoay định danh phiên sau xác thực.
-- Cấu hình cookie an toàn hoặc triển khai kiểm tra token nhất quán; xử lý hết hạn, đăng xuất và thu hồi.
-- Kiểm tra phân quyền trên từng API và đối tượng được thao tác; ghi sự kiện an ninh không kèm bí mật.
-- Theo dõi dấu hiệu bất thường trong cả lưu lượng mạng lẫn log ứng dụng để điều tra sự cố theo ngữ cảnh.
+- Control DNS and restrict source access with network segmentation and firewalls.
+- Use proper HTTPS/TLS, verifying certificates against hostnames; consider mTLS between gateway and backend if the threat model calls for it.
+- Protect login with suitable strong authentication, throttle password attempts, and rotate session identifiers upon authentication.
+- Configure secure cookies or deploy consistent token validation; handle expiration, logout, and revocation.
+- Enforce authorization on every API and target object; log security events without secrets.
+- Monitor anomalies in both network traffic and application logs to investigate incidents in context.
 
-**Điểm cốt lõi:** tầng 5 giúp hình dung *vòng đời và trạng thái hội thoại*; tầng 7 giúp hiểu *ngữ nghĩa giao thức và hành động ứng dụng*. Trong hệ thống hiện đại, hai nhóm chức năng này có thể được hiện thực cùng một nơi. Thiết kế bảo mật tốt phải nhận diện đúng trạng thái nào cần bảo vệ, ai có quyền sử dụng trạng thái đó và các lớp mạng hỗ trợ kiểm soát ra sao.
+**Core takeaway:** Layer 5 helps frame *dialog lifecycle and state*; Layer 7 helps explain *protocol semantics and application actions*. In modern systems, both sets of functions are often implemented in the same place. Good security design accurately identifies which state needs protection, who is authorized to use it, and how network layers support enforcement.

@@ -1,91 +1,91 @@
 # PKCE
 
-## 1. PKCE giải quyết vấn đề nào?
+## 1. What Problem Does PKCE Solve?
 
-**PKCE** là viết tắt của **Proof Key for Code Exchange**, thường được đọc là “pixy”. Cơ chế này bổ sung bằng chứng vào bước đổi authorization code lấy token trong OAuth: client phải đưa ra một bí mật được tạo riêng cho giao dịch, thay vì chỉ trình code đã nhận.
+**PKCE** stands for **Proof Key for Code Exchange**, commonly pronounced "pixy". This mechanism adds proof to the step of exchanging an authorization code for tokens in OAuth: the client must present a secret created specifically for the transaction, rather than merely presenting the received code.
 
-Hãy xét ứng dụng quản lý công việc muốn truy cập lịch của nhân viên. Người dùng xác thực và cấp quyền tại hệ thống danh tính công ty. Authorization Server — AS — chuyển trình duyệt về ứng dụng cùng một authorization code. Nếu một ứng dụng độc hại chặn được code, nó có thể tìm cách đổi mã trước ứng dụng hợp lệ.
+Consider a task management application wanting to access an employee's calendar. The user authenticates and grants authorization at the company identity system. The Authorization Server — AS — redirects the browser back to the application with an authorization code. If a malicious application intercepts the code, it may try to exchange the code before the legitimate application does.
 
-Với PKCE được thực thi đúng, chỉ có code vẫn chưa đủ. Bên đổi mã cần có **code verifier** phù hợp với **code challenge** đã gắn với giao dịch. Đây là ràng buộc đối với bước code exchange, không phải một phương thức xác thực người dùng như mật khẩu hay MFA.
+With PKCE properly enforced, having only the code is not enough. The party exchanging the code needs the **code verifier** matching the **code challenge** bound to the transaction. This is a constraint on the code exchange step, not a user authentication method like a password or MFA.
 
-Trong IAM, PKCE giúp bảo vệ đường từ một giao dịch cấp quyền đến việc phát token. Quyết định người dùng có quyền đọc lịch, có được gia nhập ứng dụng hoặc có quyền quản trị vẫn thuộc các chính sách khác.
+In IAM, PKCE helps protect the path from an authorization transaction to token issuance. Decisions on whether the user has calendar read permission, is allowed into the application, or has administrative rights still belong to other policies.
 
-## 2. Hai giá trị và một phương thức biến đổi
+## 2. Two Values and One Transformation Method
 
-| Thành phần | Do ai tạo? | Được gửi ở đâu? | Cách xử lý |
+| Component | Created by whom? | Sent where? | How it is handled |
 |---|---|---|---|
-| `code_verifier` | Client, riêng cho từng giao dịch | Token endpoint, khi đổi code | Giữ kín trong thời gian giao dịch |
-| `code_challenge` | Client, suy ra từ verifier | Authorization endpoint | AS liên kết với authorization code |
-| `code_challenge_method` | Client chọn theo khả năng và chính sách | Authorization endpoint | Xác định cách AS kiểm chứng verifier |
+| `code_verifier` | Client, unique per transaction | Token endpoint, when exchanging code | Kept secret during the transaction |
+| `code_challenge` | Client, derived from verifier | Authorization endpoint | AS binds to the authorization code |
+| `code_challenge_method` | Client chooses per capability and policy | Authorization endpoint | Specifies how AS verifies the verifier |
 
-Trong phương thức **S256**:
+In the **S256** method:
 
 ```text
 V = code_verifier
 C = BASE64URL_NO_PADDING(SHA256(ASCII(V)))
 
-Authorization request: gửi C và phương thức S256
-Token request: gửi V
+Authorization request: send C and method S256
+Token request: send V
 
-AS kiểm tra:
-BASE64URL_NO_PADDING(SHA256(ASCII(V))) có bằng C đã lưu không?
+AS checks:
+Does BASE64URL_NO_PADDING(SHA256(ASCII(V))) equal the stored C?
 ```
 
-Theo định dạng PKCE, verifier dài 43–128 ký tự trong tập `A-Z a-z 0-9 - . _ ~`. Nó phải có tính ngẫu nhiên mật mã; một cách tạo phù hợp là sinh 32 byte ngẫu nhiên rồi mã hóa Base64url không padding. Challenge S256 được tính trên byte ASCII của chuỗi verifier. [RFC 7636, mục 4.1–4.2](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.1).
+According to the PKCE format, the verifier is 43–128 characters long from the set `A-Z a-z 0-9 - . _ ~`. It must have cryptographic randomness; a suitable way to generate it is generating 32 random bytes and Base64url-encoding without padding. The S256 challenge is computed over the ASCII bytes of the verifier string. [RFC 7636, Sections 4.1–4.2](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.1).
 
-Độ dài hợp lệ chưa chứng minh tính khó đoán. Chuỗi gồm 43 chữ `a`, timestamp kéo dài hoặc một định danh người dùng được lặp lại vẫn là lựa chọn yếu.
+Valid length alone does not prove unpredictability. A string of 43 `a` characters, an extended timestamp, or a repeated user identifier remains a weak choice.
 
-Challenge không cần được giữ bí mật như verifier. Tuy nhiên, điều đó không có nghĩa có thể bỏ qua tính toàn vẹn của yêu cầu hoặc đưa tùy ý thông tin giao dịch lên log.
+The challenge does not need to be kept secret like the verifier. However, that does not mean request integrity can be ignored or transaction details can be freely dumped into logs.
 
-## 3. Luồng hoạt động
+## 3. Flow of Operation
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Authorization Server
 
-    C->>C: Sinh verifier V mới, tính challenge C từ V
-    C->>C: Giữ V trong ngữ cảnh giao dịch
+    C->>C: Generate new verifier V, compute challenge C from V
+    C->>C: Store V in transaction context
     C->>A: Authorization request, challenge C, method S256
-    A->>A: Xử lý xác thực và cấp quyền
-    A->>A: Gắn code với C, S256 và các ràng buộc OAuth
-    A-->>C: Trả code qua trình duyệt/callback
-    C->>A: Token request, code và verifier V
-    A->>A: Tính lại challenge từ V, kiểm tra code
-    A-->>C: Token nếu mọi kiểm tra đều đạt
+    A->>A: Process authentication and authorization
+    A->>A: Bind code to C, S256, and OAuth constraints
+    A-->>C: Return code via browser/callback
+    C->>A: Token request, code and verifier V
+    A->>A: Recompute challenge from V, verify code
+    A-->>C: Tokens if all checks pass
 ```
 
-Mũi tên authorization và callback trong sơ đồ đi qua cơ chế chuyển hướng của trình duyệt hoặc nền tảng. Token request là lời gọi của client đến token endpoint. Với ứng dụng web có backend, backend có thể thực hiện lời gọi ấy và giữ token phía server.
+The authorization and callback arrows in the diagram traverse browser or platform redirect mechanisms. The token request is the client's call to the token endpoint. For a web application with a backend, the backend can make that call and keep tokens server-side.
 
-AS cần giữ liên kết giữa code, challenge và phương thức đã nhận. Cách lưu có thể khác nhau giữa các sản phẩm, nhưng AS không được dùng challenge của giao dịch B để kiểm chứng code của giao dịch A.
+The AS must maintain the association between the code, the challenge, and the received method. Storage details may vary across products, but the AS must never use transaction B's challenge to verify transaction A's code.
 
-Khi verifier khớp, AS vẫn phải kiểm tra những điều kiện OAuth còn lại. PKCE đạt không tự làm code hết hạn, redirect URI sai hoặc xác thực client thất bại trở thành hợp lệ.
+When the verifier matches, the AS must still check the remaining OAuth conditions. Passing PKCE does not make an expired code, wrong redirect URI, or failed client authentication valid.
 
-## 4. Ví dụ giao thức với public client
+## 4. Protocol Example with a Public Client
 
-Ví dụ này dùng public client có `client_id=work-planner`. Các chuỗi viết hoa là vị trí thay thế, không phải giá trị ngẫu nhiên hợp lệ để dùng nguyên văn. Scope `calendar.read` là scope giả định của hệ thống minh họa.
+This example uses a public client with `client_id=work-planner`. Uppercase strings are placeholders, not valid random values for literal use. Scope `calendar.read` is a hypothetical scope of the illustrative system.
 
-### Bước 1: Gửi challenge ở authorization request
+### Step 1: Send the Challenge in the Authorization Request
 
 ```http
 GET /authorize?response_type=code&client_id=work-planner&redirect_uri=https%3A%2F%2Fplanner.example%2Fcallback&scope=calendar.read&state=STATE_OF_THIS_TRANSACTION&code_challenge=CHALLENGE_OF_THIS_TRANSACTION&code_challenge_method=S256 HTTP/1.1
 Host: login.company.example
 ```
 
-Client giữ `VERIFIER_OF_THIS_TRANSACTION` trong ngữ cảnh tương ứng. Nó không gửi verifier trong URL trên.
+The client keeps `VERIFIER_OF_THIS_TRANSACTION` in the corresponding context. It does not send the verifier in the URL above.
 
-`state` được dùng trong thiết kế ví dụ để liên kết callback với giao dịch đã khởi tạo và ngữ cảnh trình duyệt. Nó có vai trò khác với phép kiểm tra verifier tại AS.
+`state` is used in the example design to bind the callback to the initiated transaction and browser context. It serves a different role from verifier checking at the AS.
 
-### Bước 2: Nhận code tại callback
+### Step 2: Receive the Code at the Callback
 
 ```http
 HTTP/1.1 302 Found
 Location: https://planner.example/callback?code=CODE_RECEIVED&state=STATE_OF_THIS_TRANSACTION
 ```
 
-Client kiểm tra giao dịch, `state`, thời hạn và AS được kỳ vọng theo thiết kế trước khi xử lý tiếp. Không coi mọi dữ liệu đến callback là một phản hồi hợp lệ.
+The client checks the transaction, `state`, expiration, and expected AS per design before proceeding. Do not treat every piece of data arriving at the callback as a valid response.
 
-### Bước 3: Đổi code bằng verifier của chính giao dịch
+### Step 3: Exchange the Code Using This Transaction's Verifier
 
 ```http
 POST /token HTTP/1.1
@@ -95,35 +95,35 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&client_id=work-planner&code=CODE_RECEIVED&redirect_uri=https%3A%2F%2Fplanner.example%2Fcallback&code_verifier=VERIFIER_OF_THIS_TRANSACTION
 ```
 
-Yêu cầu dùng HTTPS. AS tính lại challenge từ verifier rồi so sánh với challenge gắn với code.
+The request uses HTTPS. The AS recomputes the challenge from the verifier and compares it with the challenge bound to the code.
 
-Public client không có client secret bí mật để chứng minh danh tính theo cách một backend có thể làm. Confidential client vẫn thực hiện xác thực client bằng phương thức đã đăng ký, bên cạnh PKCE; verifier không thay thế client credential.
+A public client does not have a confidential client secret to prove identity the way a backend can. A confidential client still performs client authentication via its registered method alongside PKCE; the verifier does not replace the client credential.
 
-## 5. S256 cần đúng đến từng bước mã hóa
+## 5. S256 Must Be Exact Down to Every Encoding Step
 
-Công thức S256 có ba thao tác liên tiếp:
+The S256 formula has three consecutive operations:
 
-1. Lấy byte ASCII của chuỗi verifier.
-2. Tính SHA-256, nhận 32 byte kết quả.
-3. Mã hóa trực tiếp 32 byte đó bằng Base64url và bỏ padding `=`.
+1. Take the ASCII bytes of the verifier string.
+2. Compute SHA-256, obtaining 32 result bytes.
+3. Directly encode those 32 bytes using Base64url and omit `=` padding.
 
-Không chuyển digest sang chuỗi hex rồi mới Base64. Đó là một phép tính khác.
+Do not convert the digest to a hex string before Base64 encoding. That is a different computation.
 
 ```text
-Đúng:
-verifier → ASCII bytes → SHA-256 bytes → Base64url không padding
+Correct:
+verifier → ASCII bytes → SHA-256 bytes → Base64url without padding
 
-Sai:
-verifier → SHA-256 bytes → chuỗi hex → Base64
+Incorrect:
+verifier → SHA-256 bytes → hex string → Base64
 
-Sai:
+Incorrect:
 verifier → Base64url
 
-Sai:
-verifier → SHA-256 → Base64 thường có ký tự +, / và padding
+Incorrect:
+verifier → SHA-256 → standard Base64 with +, / and padding
 ```
 
-Cặp giá trị kiểm tra công khai trong tài liệu PKCE:
+Public test vector pair in the PKCE specification:
 
 ```text
 verifier:
@@ -133,13 +133,13 @@ challenge S256:
 E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
 ```
 
-Cặp này chỉ dùng đối chiếu cách tính; không dùng lại cho giao dịch thật. [RFC 7636, Phụ lục B](https://www.rfc-editor.org/rfc/rfc7636.html#appendix-B).
+This pair is only for verifying calculation logic; never reuse it for real transactions. [RFC 7636, Appendix B](https://www.rfc-editor.org/rfc/rfc7636.html#appendix-B).
 
-Các lỗi như thêm ký tự xuống dòng, đổi chữ hoa thành chữ thường, encode Base64 hai lần hoặc trim một dữ liệu đã bị hỏng đều có thể làm kết quả không khớp. Với verifier được sinh đúng ngay từ đầu, không cần một bước “chuẩn hóa” tùy tiện trước khi gửi.
+Errors such as adding a newline character, changing uppercase to lowercase, Base64-encoding twice, or trimming corrupted data can all cause mismatches. When the verifier is generated properly from the start, no arbitrary "normalization" step is needed before sending.
 
-## 6. Ví dụ tạo verifier và challenge bằng Java
+## 6. Example Generating Verifier and Challenge in Java
 
-Đoạn mã sau minh họa riêng phần tạo dữ liệu PKCE bằng thư viện chuẩn Java. Nó không phải một OAuth/OIDC client hoàn chỉnh.
+The following snippet illustrates only generating PKCE data using the Java standard library. It is not a complete OAuth/OIDC client.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -177,176 +177,176 @@ public final class Pkce {
 }
 ```
 
-Mỗi lần gọi `newVerifier()` tạo dữ liệu cho một giao dịch mới. Việc dùng lại đối tượng `SecureRandom` không đồng nghĩa dùng lại verifier: mỗi lần sinh lấy đầu ra ngẫu nhiên mới.
+Each call to `newVerifier()` generates data for a new transaction. Reusing the `SecureRandom` instance does not mean reusing the verifier: each generation draws fresh random output.
 
-Client cần lưu verifier trước khi rời ứng dụng đến AS. Sau callback, nó lấy lại chính verifier đã lưu, không gọi `newVerifier()` để tạo một giá trị thay thế.
+The client must save the verifier before leaving the application for the AS. After the callback, it retrieves the exact saved verifier rather than calling `newVerifier()` to create a replacement value.
 
-Một chuỗi vượt qua kiểm tra định dạng trong `s256()` vẫn có thể có entropy thấp. Kiểm tra định dạng không thay thế việc sinh bằng nguồn ngẫu nhiên mật mã.
+A string passing the format check in `s256()` can still have low entropy. Format validation does not replace generating from a cryptographic random source.
 
-Trong ứng dụng thực tế, thư viện OAuth/OIDC thường sở hữu cả quá trình tạo, lưu và lấy lại verifier. Cần hiểu thư viện đã xử lý phần nào trước khi bổ sung mã riêng, tránh hai thành phần cùng sinh ra hai verifier cho một giao dịch.
+In real applications, the OAuth/OIDC library typically owns generating, storing, and retrieving the verifier. Understand which parts the library handles before adding custom code, avoiding two components generating two different verifiers for one transaction.
 
-## 7. Quản lý verifier theo từng giao dịch
+## 7. Managing the Verifier Per Transaction
 
-Verifier là bí mật ngắn hạn của giao dịch. Một bản ghi phía client có thể liên kết:
+The verifier is a short-lived transaction secret. A client-side record may link:
 
 ```text
 transactionId
-  ↔ ngữ cảnh trình duyệt hoặc ứng dụng đã khởi tạo
+  ↔ initiating browser or application context
   ↔ state
   ↔ verifier
-  ↔ AS được kỳ vọng
+  ↔ expected AS
   ↔ client registration
   ↔ redirect URI
-  ↔ thời hạn và trạng thái xử lý
+  ↔ expiration and processing status
 ```
 
-Đây là mô hình để diễn giải quan hệ, không phải schema bắt buộc.
+This is a model for interpreting relationships, not a mandatory schema.
 
-Nếu hai tab cùng khởi tạo luồng, chúng cần hai bộ dữ liệu riêng:
+If two tabs initiate flows simultaneously, they need two separate datasets:
 
 ```text
 Tab A: state_A, verifier_A, challenge_A
 Tab B: state_B, verifier_B, challenge_B
 ```
 
-Một biến toàn cục mang tên `currentVerifier` có thể bị tab B ghi đè trước khi callback của tab A quay về. Token request dùng code A cùng verifier B sẽ thất bại dù cả hai giá trị đều được sinh đúng.
+A global variable named `currentVerifier` can be overwritten by tab B before tab A's callback returns. A token request using code A with verifier B will fail even though both values were generated properly.
 
-Với backend, có thể lưu ngữ cảnh trong kho giao dịch phía server và liên kết với trình duyệt bằng cơ chế phiên phù hợp. Khi chạy nhiều node, callback phải truy cập được bản ghi tương ứng; không nên giả định yêu cầu sẽ luôn quay lại node đã tạo verifier.
+With a backend, context can be stored in a server-side transaction store and bound to the browser via an appropriate session mechanism. When running multiple nodes, the callback must be able to access the corresponding record; do not assume requests always return to the node that generated the verifier.
 
-Với client trong trình duyệt hoặc native, cách lưu phải phù hợp với cơ chế chuyển hướng và mô hình đe dọa. Lưu trong bộ nhớ có thể mất khi điều hướng toàn trang; lưu bền hơn lại tạo thêm bề mặt tiếp cận. Không có lựa chọn lưu trữ nào tự chống mọi trường hợp XSS hoặc mã độc trong thiết bị.
+With browser or native clients, storage must fit the redirect mechanism and threat model. In-memory storage may be lost across full-page navigations; more persistent storage introduces more exposure surface. No storage choice by itself defeats every XSS case or on-device malware.
 
-Các nguyên tắc thực hành:
+Practical guidelines:
 
-- Tạo verifier mới cho mỗi giao dịch, kể cả khi thử đăng nhập lại.
-- Giữ nguyên verifier trong suốt giao dịch tương ứng.
-- Không đưa verifier vào `state` dạng đọc được, URL authorization, URL callback hoặc log.
-- Giới hạn thời gian tồn tại của bản ghi giao dịch.
-- Kiểm soát callback lặp và việc đổi cùng code đồng thời.
-- Dọn dữ liệu khi giao dịch hoàn tất, bị hủy hoặc hết hạn theo chính sách.
+- Generate a new verifier for every transaction, even when retrying sign-in.
+- Keep the verifier unchanged throughout its corresponding transaction.
+- Do not put the verifier into a readable `state`, authorization URL, callback URL, or logs.
+- Bound the lifetime of transaction records.
+- Control duplicate callbacks and concurrent exchanges of the same code.
+- Clean up data when the transaction completes, is canceled, or expires per policy.
 
-Không xóa verifier ngay khi vừa chuyển sang AS, vì client còn cần nó tại token endpoint. Ngược lại, cũng không giữ verifier vô thời hạn để “phòng khi cần retry”.
+Do not delete the verifier immediately upon redirecting to the AS, because the client still needs it at the token endpoint. Conversely, do not retain the verifier indefinitely "just in case a retry is needed".
 
-## 8. State, nonce và client authentication
+## 8. State, Nonce, and Client Authentication
 
-PKCE thường xuất hiện cùng nhiều cơ chế khác. Cần xác định mỗi cơ chế đang ràng buộc điều gì.
+PKCE often appears alongside several other mechanisms. Identify what each mechanism binds.
 
-| Cơ chế | Quan hệ được kiểm tra | Không nên suy ra |
+| Mechanism | Relationship verified | What must not be inferred |
 |---|---|---|
-| PKCE | Code exchange với verifier của giao dịch | Người dùng đã dùng MFA hoặc có quyền quản trị |
-| `state` | Phản hồi với giao dịch và ngữ cảnh trình duyệt đã khởi tạo, khi thiết kế đúng | AS đã kiểm tra verifier |
-| `nonce` trong OIDC | ID Token với giá trị của yêu cầu xác thực tương ứng, khi được gửi và kiểm chứng | Access token đã được API chấp nhận |
-| Xác thực client | Client với credential hoặc khóa theo registration | Code thuộc đúng giao dịch chỉ vì client secret đúng |
-| TLS | Kênh truyền với các thuộc tính bảo mật tương ứng | Các tham số giao thức bên trong đã được kiểm tra đúng |
+| PKCE | Code exchange with the transaction's verifier | User used MFA or holds admin rights |
+| `state` | Response with the initiated transaction and browser context, when designed properly | AS checked the verifier |
+| `nonce` in OIDC | ID Token with the value of the corresponding authentication request, when sent and verified | Access token was accepted by the API |
+| Client authentication | Client with credential or key per registration | Code belongs to the right transaction merely because the client secret is valid |
+| TLS | Transport channel with corresponding security properties | Protocol parameters inside were properly checked |
 
-PKCE không biến một public client thành confidential client. Verifier là bí mật được tạo cho giao dịch, không phải client secret dài hạn được cấp cho một ứng dụng đã đăng ký.
+PKCE does not turn a public client into a confidential client. The verifier is a secret created for a transaction, not a long-lived client secret issued to a registered application.
 
-OAuth Security BCP yêu cầu public client dùng PKCE và khuyến nghị confidential client dùng PKCE. Hướng dẫn này áp dụng cả ứng dụng web, không chỉ ứng dụng native. [RFC 9700, mục 2.1.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1).
+The OAuth Security BCP requires public clients to use PKCE and recommends confidential clients use PKCE. This guidance applies to web applications as well, not just native apps. [RFC 9700, Section 2.1.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1).
 
-Về CSRF, BCP cho phép client dựa vào PKCE khi đã bảo đảm AS hỗ trợ cơ chế này và thực hiện các ràng buộc cần thiết. Vì vậy, câu “PKCE không bao giờ liên quan đến CSRF” là quá tuyệt đối. Cũng không được suy ra rằng chỉ cần thêm challenge vào URL là có thể bỏ mọi kiểm tra giao dịch. [RFC 9700, mục 2.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
+Regarding CSRF, the BCP allows clients to rely on PKCE when ensuring the AS supports this mechanism and required bindings are met. Thus, saying "PKCE is never related to CSRF" is overly absolute. Nor may one conclude that merely adding a challenge to the URL permits skipping all transaction checks. [RFC 9700, Section 2.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
 
-Trong ví dụ của bài, client giữ `state` riêng để quản lý và kiểm tra phản hồi, đồng thời dùng PKCE tại bước đổi mã. Với OIDC, nếu đã gửi nonce thì client còn kiểm chứng nonce trong ID Token theo hợp đồng giao thức.
+In the lesson's example, the client keeps a separate `state` to manage and check responses, while using PKCE at the code exchange step. With OIDC, if a nonce was sent, the client also verifies the nonce in the ID Token per the protocol contract.
 
-## 9. Thực thi tại AS và chống downgrade
+## 9. Enforcement at the AS and Downgrade Protection
 
-### 9.1. Có tham số không đồng nghĩa có bảo vệ
+### 9.1. Having Parameters Does Not Mean Protection Is Enforced
 
-Một triển khai có thể gửi `code_challenge` nhưng AS không lưu hoặc token endpoint bỏ qua verifier. Nhìn thấy tham số trong công cụ mạng chưa chứng minh PKCE được thực thi.
+An implementation might send `code_challenge` while the AS fails to store it or the token endpoint ignores the verifier. Seeing the parameter in network tools does not prove PKCE is enforced.
 
-Ở mức khái niệm, các trường hợp cần được phân biệt:
+Conceptually, the following cases must be distinguished:
 
-| Authorization request của giao dịch | Token request | Kết quả về PKCE |
+| Transaction's authorization request | Token request | PKCE outcome |
 |---|---|---|
-| Có challenge S256 hợp lệ | Có verifier khớp | Đạt bước PKCE; tiếp tục kiểm tra OAuth khác |
-| Có challenge | Thiếu verifier | Từ chối |
-| Có challenge | Verifier không khớp | Từ chối |
-| Thiếu challenge trong khi chính sách yêu cầu PKCE | Chưa đến bước đổi mã | Từ chối yêu cầu theo chính sách/giao thức |
-| Không có challenge gắn với code | Có verifier | Từ chối để chống downgrade |
-| Có phương thức không được hỗ trợ | Bất kỳ | Không tự đổi sang phương thức yếu hơn |
+| Valid S256 challenge present | Matching verifier present | Passes PKCE step; continue other OAuth checks |
+| Challenge present | Missing verifier | Reject |
+| Challenge present | Non-matching verifier | Reject |
+| Missing challenge when policy requires PKCE | Has not reached exchange step | Reject request per policy/protocol |
+| No challenge bound to code | Verifier present | Reject to prevent downgrade |
+| Unsupported method present | Any | Do not fall back to a weaker method |
 
-AS phải gắn cả sự hiện diện của challenge và phương thức với code. Bỏ qua verifier khi code không có challenge là một dạng hành vi có thể tạo lỗ hổng downgrade. [RFC 9700, mục 4.8.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.8.2).
+The AS must bind both the presence of the challenge and the method to the code. Ignoring the verifier when a code lacks a challenge is a behavior pattern that can create a downgrade vulnerability. [RFC 9700, Section 4.8.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.8.2).
 
-### 9.2. Vì sao không tự fallback sang plain?
+### 9.2. Why Not Automatically Fall Back to Plain?
 
-Phương thức `plain` dùng chính verifier làm challenge. Khi yêu cầu authorization bị quan sát, sự tách biệt giữa giá trị gửi trước và bí mật giữ lại không còn như S256.
+The `plain` method uses the verifier itself as the challenge. When the authorization request is observed, the separation between the pre-sent value and the retained secret no longer exists as in S256.
 
-Với một thiết kế dùng S256, lỗi do cấu hình, thư viện hoặc AS không được xử lý bằng cách tự thử lại với `plain` hoặc bỏ PKCE. Cần sửa tương thích dựa trên khả năng được xác minh và chính sách đã chọn.
+For a design using S256, errors caused by configuration, libraries, or the AS must not be handled by automatically retrying with `plain` or dropping PKCE. Fix compatibility based on verified capabilities and chosen policy.
 
-Một AS quảng bá hỗ trợ PKCE trong metadata vẫn cần được cấu hình đúng cho registration. Client cần xác định khả năng qua nguồn tin cậy, không thử ngẫu nhiên và chấp nhận bất kỳ phản hồi nào “đăng nhập được”.
+An AS advertising PKCE support in metadata still needs proper configuration for the registration. Clients must determine capabilities through trusted sources, rather than probing randomly and accepting any response that "lets the user log in".
 
-### 9.3. Code vẫn cần ngắn hạn và dùng một lần
+### 9.3. Codes Still Need Short Lifetimes and Single Use
 
-PKCE không thay thế các ràng buộc cơ bản của authorization code. AS vẫn kiểm tra code hết hạn, client được cấp, redirect URI và trạng thái đã tiêu thụ. Đổi code phải ngăn được việc phát token thành công lặp lại từ cùng một code. [RFC 6749, mục 4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1).
+PKCE does not replace the fundamental constraints of an authorization code. The AS still checks code expiration, issued client, redirect URI, and consumed status. Code exchange must prevent repeatedly issuing tokens from the same code. [RFC 6749, Section 4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1).
 
-Gửi lại cùng code với một verifier khác không tạo thành giao dịch mới. Một lượt cấp quyền mới cần có ngữ cảnh và verifier mới.
+Resubmitting the same code with a different verifier does not form a new transaction. A fresh authorization round needs a new context and a new verifier.
 
-## 10. Giới hạn bảo vệ
+## 10. Limits of Protection
 
-### Chỉ lộ code và lộ cả code lẫn verifier là hai tình huống khác nhau
+### Leaking Only the Code vs. Leaking Both Code and Verifier Are Different Situations
 
-Giả sử challenge đã được gắn đúng tại AS:
+Suppose the challenge was properly bound at the AS:
 
 ```text
-Kẻ tấn công có code, không có verifier:
-  → PKCE ngăn việc đổi mã nếu các kiểm tra khác cũng được thực thi.
+Attacker has code, no verifier:
+  → PKCE blocks the code exchange if other checks are also enforced.
 
-Kẻ tấn công có code và đúng verifier:
-  → không thể trông chờ phép kiểm tra PKCE phân biệt họ
-    với bên đang nắm cùng dữ liệu đó.
+Attacker has code and matching verifier:
+  → PKCE verification cannot be expected to distinguish them
+    from the party holding the exact same data.
 ```
 
-Vì vậy, bảo vệ verifier trong client vẫn quan trọng. XSS, extension độc hại hoặc mã độc cùng môi trường có thể vượt ra ngoài mô hình “chỉ chặn được code”.
+Therefore, protecting the verifier within the client remains critical. XSS, malicious extensions, or malware in the same environment can go beyond the "code-only interception" threat model.
 
-### PKCE không ràng buộc mọi lần gọi API
+### PKCE Does Not Bind Every API Call
 
-Sau khi đổi mã, access token được sử dụng theo loại token và chính sách API. PKCE không tự biến một bearer access token thành token bắt buộc chứng minh sở hữu khóa ở mỗi yêu cầu.
+After exchanging the code, the access token is used according to token type and API policy. PKCE does not turn a bearer access token into a token requiring proof-of-possession of a key on every request.
 
-Nếu access token bị đánh cắp, cần các biện pháp bảo vệ token tương ứng. Không gửi verifier kèm mỗi lời gọi API như một cơ chế bảo vệ tự chế.
+If an access token is stolen, corresponding token protections are needed. Do not send the verifier along with every API call as a homemade protection mechanism.
 
-### PKCE không thay thế kiểm tra OIDC
+### PKCE Does Not Replace OIDC Checks
 
-Trong đăng nhập OIDC, client vẫn kiểm chứng ID Token, bên phát hành, audience, thời gian và các điều kiện liên quan. Một verifier đúng không chứng minh tài khoản được phép vào tenant của doanh nghiệp.
+In OIDC sign-in, the client still verifies the ID Token, issuer, audience, time, and related conditions. A valid verifier does not prove the account is permitted into the enterprise tenant.
 
-### PKCE không thay thế quản lý quyền và phiên
+### PKCE Does Not Replace Permission and Session Management
 
-API vẫn kiểm tra scope, tài nguyên, quyền của chủ thể và điều kiện nghiệp vụ. Ứng dụng vẫn quản lý phiên, đăng xuất và vòng đời tài khoản. Nhân viên bị thu hồi quyền không tiếp tục được phép chỉ vì đã có một giao dịch PKCE thành công trước đó.
+The API still checks scopes, resources, subject permissions, and business conditions. The application still manages sessions, sign-out, and account lifecycles. An employee whose access was revoked does not remain permitted merely because a prior PKCE transaction succeeded.
 
-## 11. Chẩn đoán các lỗi thường gặp
+## 11. Diagnosing Common Errors
 
-| Biểu hiện | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibilities to check | Remediation |
 |---|---|---|
-| Đổi code báo `invalid_grant` | Verifier sai, code hết hạn/đã dùng, sai liên kết OAuth khác | Dùng correlation ID để kiểm tra đúng giao dịch, không kết luận ngay là lỗi PKCE |
-| Luồng chỉ lỗi khi mở nhiều tab | Verifier bị ghi đè hoặc lấy nhầm giao dịch | Lưu từng giao dịch độc lập và kiểm tra liên kết callback |
-| Client luôn tạo challenge khác AS tính | Hash chuỗi hex, dùng Base64 thường, thêm xuống dòng hoặc đổi verifier | Đối chiếu byte đầu vào và công thức S256 |
-| Local hoạt động, nhiều node lại thất bại | Bản ghi verifier chỉ nằm trên một node | Thiết kế kho giao dịch và cơ chế truy cập nhất quán |
-| Gửi challenge nhưng thiếu verifier vẫn nhận token | AS không thực thi PKCE cho code được kiểm tra | Kiểm tra cấu hình AS và registration, không coi tích hợp đã đạt |
-| Lỗi sau khi đổi client secret | Xác thực confidential client sai | Kiểm tra phương thức và credential; không bỏ PKCE để né lỗi |
+| Code exchange reports `invalid_grant` | Wrong verifier, expired/used code, other OAuth mismatch | Use correlation ID to inspect the exact transaction; do not immediately assume PKCE error |
+| Flow fails only with multiple tabs open | Verifier overwritten or wrong transaction retrieved | Store each transaction independently and verify callback binding |
+| Client always computes a different challenge than AS | Hashing hex string, using standard Base64, adding newlines, or modifying verifier | Compare input bytes and S256 formula |
+| Works locally, fails across multiple nodes | Verifier record exists only on one node | Design consistent transaction store and access mechanism |
+| Sending challenge without verifier still gets a token | AS does not enforce PKCE for the checked code | Check AS and registration configuration; do not consider integration complete |
+| Errors after rotating client secret | Confidential client authentication is wrong | Check method and credentials; do not drop PKCE to dodge the error |
 
-Một token request thất bại không nên được sửa bằng cách thử mọi verifier còn lưu. Client phải biết giao dịch nào đang được hoàn tất.
+A failed token request should not be fixed by trying every stored verifier. The client must know which transaction is being completed.
 
-Khi token request bị timeout, client có thể chưa biết AS đã phát token hay chưa. Retry vô hạn cùng code có thể gặp mã đã tiêu thụ. Cần xử lý theo thư viện và trạng thái giao dịch; khi không thể khôi phục an toàn, bắt đầu lại luồng thay vì tạo ngoại lệ bỏ kiểm tra.
+When a token request times out, the client may not know whether the AS issued a token. Unbounded retries with the same code may hit an already-consumed code. Handle per library and transaction state; when safe recovery is impossible, restart the flow instead of adding an exception that skips checks.
 
-Log nên ghi correlation ID, client registration, AS và loại lỗi ở mức phù hợp. Không ghi nguyên code, verifier, token hoặc client secret để hỗ trợ chẩn đoán. Một thông báo lỗi cũng không nên phản chiếu những giá trị đó ra màn hình hoặc URL.
+Logs should record correlation ID, client registration, AS, and error type at an appropriate level. Do not log raw codes, verifiers, tokens, or client secrets to aid troubleshooting. An error message should also not echo those values to the screen or URL.
 
-## 12. Tình huống vận dụng
+## 12. Applied Scenarios
 
-**Tình huống 1: dùng cùng verifier cho mọi nhân viên.**
+**Scenario 1: using the same verifier for all employees.**
 
-Các mã được tạo ở những lần cấp quyền khác nhau lại dùng chung một bằng chứng. Khi verifier bị lộ, rủi ro lan sang các giao dịch khác cùng sử dụng nó. Cần tạo verifier mới cho mỗi giao dịch và giới hạn vòng đời.
+Codes generated across different authorization grants share a single proof. If the verifier leaks, the risk spreads to other transactions using it. Generate a new verifier per transaction and limit its lifetime.
 
-**Tình huống 2: backend có client secret nên bỏ PKCE.**
+**Scenario 2: backend has a client secret, so PKCE is skipped.**
 
-Client secret xác thực client theo registration, nhưng không cung cấp cùng ràng buộc theo từng giao dịch như verifier/challenge. Thiết kế confidential client vẫn nên dùng PKCE theo BCP, đồng thời giữ cơ chế xác thực client đã chọn.
+A client secret authenticates the client per registration, yet does not provide the same per-transaction binding as verifier/challenge. Confidential client designs should still use PKCE per the BCP while retaining the chosen client authentication mechanism.
 
-**Tình huống 3: token endpoint nhận verifier dù code không có challenge.**
+**Scenario 3: token endpoint receives a verifier even though the code has no challenge.**
 
-Một server an toàn không bỏ qua verifier rồi phát token trong trường hợp này. Nó cần từ chối để ngăn downgrade; nếu chính sách bắt buộc PKCE thì yêu cầu thiếu challenge đã phải bị chặn từ chặng authorization.
+A secure server does not ignore the verifier and issue a token in this case. It must reject to prevent downgrade; if policy mandates PKCE, a request missing a challenge should already have been blocked at the authorization leg.
 
-**Tình huống 4: tab A nhận callback nhưng client mất verifier A.**
+**Scenario 4: tab A receives a callback, yet the client lost verifier A.**
 
-Không thể sinh verifier mới rồi mong nó khớp challenge cũ. Client cần hủy hoặc hết hạn giao dịch theo thiết kế và khởi tạo lại một luồng mới.
+One cannot generate a new verifier and expect it to match the old challenge. The client must cancel or expire the transaction per design and initiate a fresh flow.
 
-**Tình huống 5: ứng dụng nhận token hợp lệ rồi cho mọi người vào màn hình quản trị.**
+**Scenario 5: application receives a valid token and then lets everyone into the admin screen.**
 
-PKCE không đưa ra quyết định đó. Ứng dụng phải nhận diện chủ thể theo đúng giao thức, kiểm tra điều kiện gia nhập và quyền quản trị; API tiếp tục kiểm tra quyền trên từng tài nguyên.
+PKCE does not make that decision. The application must identify the subject per the proper protocol, check onboarding eligibility and admin rights; the API continues checking permissions on every resource.
 
-Giá trị của PKCE nằm ở việc giữ một bí mật riêng cho giao dịch và buộc bước đổi mã chứng minh được bí mật ấy. Cơ chế chỉ phát huy khi client lưu đúng verifier, AS kiểm chứng đúng challenge và các kiểm tra OAuth/OIDC còn lại được thực hiện đầy đủ.
+PKCE's value lies in keeping a per-transaction secret and forcing the code exchange step to prove that secret. The mechanism only delivers its protection when the client properly stores the verifier, the AS properly verifies the challenge, and all remaining OAuth/OIDC checks are performed in full.

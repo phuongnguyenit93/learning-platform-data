@@ -1,83 +1,83 @@
 # Token storage encryption
 
-## 1. Mã hóa token khi lưu trữ bảo vệ điều gì?
+## 1. What does token storage encryption protect?
 
-Token khôi phục thường là một bí mật mang quyền: người có token hợp lệ có thể được phép đặt lại mật khẩu hoặc thực hiện một bước khôi phục đã được phê duyệt. Nếu raw token xuất hiện trong database, queue, file tạm hoặc backup, bên đọc được dữ liệu đó có thể sử dụng quyền trước khi token hết hạn.
+A recovery token is usually a privileged secret: whoever holds a valid token may be allowed to reset a password or perform an approved recovery step. If the raw token appears in a database, queue, temporary file, or backup, a party able to read that data can exercise the privilege before the token expires.
 
-**Token storage encryption** là mã hóa dữ liệu token tại những nơi cần lưu bản có thể khôi phục, với khóa và quyền giải mã được quản lý riêng. Mục tiêu là hạn chế việc lộ bí mật khi một lớp lưu trữ bị đọc trái phép.
+**Token storage encryption** is encrypting token data wherever a recoverable copy must be stored, with keys and decryption permissions managed separately. The goal is to limit secret exposure if a storage layer is read without authorization.
 
-Cần xác định rõ tình huống muốn chống:
+The specific threat scenarios to defend against must be clarified:
 
-| Tình huống | Câu hỏi thiết kế |
+| Scenario | Design question |
 | --- | --- |
-| Mất ổ đĩa hoặc snapshot | Lớp lưu trữ vật lý có được mã hóa không? |
-| Lộ bản dump logic của database | Dump chứa raw token hay ciphertext ở cấp ứng dụng? |
-| Lộ dữ liệu queue gửi email | Payload có chứa liên kết khôi phục dùng được không? |
-| Một dịch vụ bị cấp quyền đọc quá rộng | Nó có đồng thời được giải mã token không? |
-| Tiến trình ứng dụng bị chiếm quyền | Kẻ tấn công có thể dùng quyền giải mã của tiến trình đến đâu? |
+| Lost disk or snapshot | Is the physical storage layer encrypted? |
+| Leaked logical database dump | Does the dump contain raw tokens or application-level ciphertext? |
+| Leaked email delivery queue data | Does the payload contain a usable recovery link? |
+| A service granted overly broad read permissions | Can it also decrypt tokens? |
+| Compromised application process | How far can an attacker exercise that process's decryption rights? |
 
-OWASP nhấn mạnh việc chọn lớp mã hóa phải dựa trên mô hình đe dọa và khuyến nghị dùng chế độ mã hóa có xác thực khi phù hợp. Xem [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html).
+OWASP emphasizes choosing encryption layers based on the threat model and recommends using authenticated encryption modes where appropriate. See [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html).
 
-Mã hóa lưu trữ không tự làm token dùng một lần, không gắn token với đúng tài khoản và không quyết định quyền thay MFA. Các điều kiện đó vẫn thuộc logic khôi phục phía máy chủ.
+Storage encryption does not automatically make a token single-use, does not bind a token to the right account, and does not decide authority to change MFA. Those conditions still belong to server-side recovery logic.
 
-## 2. Trước hết, có cần khôi phục raw token không?
+## 2. First, is recovering the raw token even necessary?
 
-Nếu hệ thống chỉ cần kiểm tra token người dùng trình bày, thường có thể lưu một **bộ kiểm chứng một chiều** thay vì một bản token có thể giải mã.
+If the system only needs to verify a token presented by a user, it can usually store a **one-way verifier** instead of a decryptable copy of the token.
 
-Ví dụ:
+For example:
 
 ```text
-token bí mật ngẫu nhiên
-    -> gửi cho người dùng
+random secret token
+    -> sent to the user
 
-bộ kiểm chứng token
-    -> lưu cùng account, purpose, expiry và trạng thái
+token verifier
+    -> stored with account, purpose, expiry, and state
 ```
 
-Với token ngẫu nhiên có entropy cao, một thiết kế có thể dùng hàm băm mật mã hoặc HMAC phù hợp để kiểm chứng. Mã OTP ngắn cần được phân tích riêng vì không gian đoán nhỏ; giới hạn thử và chống lạm dụng vẫn rất quan trọng.
+For high-entropy random tokens, a design can use an appropriate cryptographic hash or HMAC for verification. Short OTP codes require separate analysis because the guessing space is small; attempt limits and abuse protections remain critical.
 
-Phân biệt các kỹ thuật:
+Distinguishing the techniques:
 
-| Kỹ thuật | Có khôi phục bí mật ban đầu không? | Vai trò |
+| Technique | Recovers the original secret? | Role |
 | --- | --- | --- |
-| Base64 hoặc hex | Có, bằng giải mã biểu diễn | Chuyển dữ liệu thành chuỗi; không cung cấp tính bí mật |
-| Hash | Không có thao tác giải mã | Tạo bộ kiểm chứng một chiều cho thiết kế phù hợp |
-| HMAC | Không có thao tác giải mã | Tạo bộ kiểm chứng có khóa |
-| Mã hóa có xác thực | Có, khi có khóa đúng | Giữ bản có thể khôi phục và phát hiện sửa đổi |
+| Base64 or hex | Yes, via encoding decode | Converts data to string format; provides no confidentiality |
+| Hash | No decryption operation | Produces a one-way verifier for suitable designs |
+| HMAC | No decryption operation | Produces a keyed verifier |
+| Authenticated encryption | Yes, given the right key | Keeps a recoverable copy and detects tampering |
 
-Một lý do thực tế để lưu token có thể giải mã là xử lý gửi thông điệp bất đồng bộ: token đã được tạo, nhưng worker cần lấy bí mật để dựng liên kết khi gửi hoặc retry trong một khoảng thời gian ngắn.
+A practical reason to store a decryptable token is handling asynchronous message delivery: the token has already been created, yet a worker needs to retrieve the secret to build the link when sending or retrying over a short window.
 
-Trong trường hợp đó, có thể thiết kế hai nơi lưu riêng:
+In that case, two separate stores can be designed:
 
-- **Kho kiểm chứng:** giữ verifier và trạng thái sử dụng, không cần raw token.
-- **Kho chuyển thông điệp:** giữ payload token được mã hóa, chỉ tồn tại trong thời gian cần gửi.
+- **Verification store:** holds verifiers and usage state, without needing the raw token.
+- **Message delivery store:** holds encrypted token payloads, existing only for the duration needed for delivery.
 
-Các ví dụ phía dưới dùng mô hình này. Đây là một lựa chọn kiến trúc minh họa, không bắt buộc mọi hệ thống phải có hai kho.
+The examples below use this model. This is an illustrative architectural choice, not a requirement that every system have two stores.
 
-Không mã hóa mật khẩu người dùng để có thể lấy lại sau này. Mật khẩu mới của luồng khôi phục phải đi qua cơ chế băm mật khẩu của ứng dụng.
+Never encrypt user passwords so they can be retrieved later. A new password in the recovery flow must pass through the application's password hashing mechanism.
 
-## 3. Phân biệt mã hóa ổ đĩa, database và ứng dụng
+## 3. Distinguishing disk, database, and application encryption
 
-Một hệ thống có thể dùng nhiều lớp bảo vệ, nhưng mỗi lớp có giới hạn khác nhau.
+A system may use multiple protection layers, but each layer has different limits.
 
-| Lớp | Giá trị bảo vệ điển hình | Giới hạn cần hiểu |
+| Layer | Typical protection value | Limits to understand |
 | --- | --- | --- |
-| Mã hóa ổ đĩa | Hạn chế đọc dữ liệu từ thiết bị lưu trữ ngoại tuyến | Tiến trình đã được hệ điều hành cho phép vẫn có thể đọc dữ liệu |
-| TDE hoặc mã hóa vật lý của database | Bảo vệ file dữ liệu và các thành phần được sản phẩm hỗ trợ | Truy vấn hợp lệ có thể trả plaintext; cần xét riêng dump logic |
-| Mã hóa trường ở ứng dụng | Database có thể chỉ nhận ciphertext của trường nhạy cảm | Ứng dụng có quyền giải mã vẫn thấy plaintext |
-| Mã hóa backup | Bảo vệ bản sao lưu theo cơ chế backup | Khóa backup và các bản export khác cũng cần được quản lý |
+| Disk encryption | Restricts reading data from offline storage devices | Processes authorized by the OS can still read the data |
+| TDE or physical database encryption | Protects data files and product-supported components | Authorized queries can return plaintext; logical dumps require separate consideration |
+| Application-level field encryption | The database may receive only ciphertext for sensitive fields | Applications with decryption rights still see plaintext |
+| Backup encryption | Protects backups per backup mechanism | Backup keys and other exports must also be managed |
 
-Ví dụ, raw token được lưu trong cột `token_value` của database có TDE. Khi một công cụ xuất dữ liệu thực hiện truy vấn và ghi kết quả ra CSV, dữ liệu xuất có thể chứa token đọc được. TDE không tự mã hóa nội dung của mọi file được công cụ bên ngoài tạo ra.
+For example, suppose raw tokens are stored in a `token_value` column of a TDE-enabled database. When a data-export tool runs a query and writes results to CSV, the exported data can contain readable tokens. TDE does not automatically encrypt the contents of every file created by external tools.
 
-Ngược lại, nếu ứng dụng đã mã hóa trường token trước khi gửi đến database, một dump chỉ chứa ciphertext của trường đó sẽ cần quyền truy cập khóa để giải mã.
+Conversely, if the application encrypts the token field before sending it to the database, a dump containing only that field's ciphertext will require key access to decrypt.
 
-Bảo đảm này phụ thuộc việc phân tách quyền. Nếu cùng một tài khoản có thể tải toàn bộ dump và gọi API giải mã không giới hạn, lợi ích cách ly bị giảm đáng kể.
+This guarantee depends on privilege separation. If the same account can download the entire dump and call the decryption API without restriction, the isolation benefit drops significantly.
 
-## 4. Dùng mã hóa có xác thực và quản lý nonce đúng cách
+## 4. Use authenticated encryption and manage nonces properly
 
-Khi cần lưu token có thể giải mã, nên sử dụng một cơ chế **AEAD — Authenticated Encryption with Associated Data** đã được thư viện hỗ trợ, chẳng hạn AES-GCM.
+When a decryptable token must be stored, use an **AEAD — Authenticated Encryption with Associated Data** mechanism supported by standard libraries, such as AES-GCM.
 
-Mô hình:
+Model:
 
 ```text
 ciphertext, authenticationTag = AEAD_Encrypt(
@@ -88,7 +88,7 @@ ciphertext, authenticationTag = AEAD_Encrypt(
 )
 ```
 
-Khi đọc lại:
+When reading back:
 
 ```text
 plaintextToken = AEAD_DecryptAndVerify(
@@ -100,27 +100,27 @@ plaintextToken = AEAD_DecryptAndVerify(
 )
 ```
 
-Nếu kiểm tra toàn vẹn thất bại, dữ liệu không được dùng để dựng liên kết hoặc thực hiện khôi phục. Không trả về plaintext từng phần và không tự chuyển sang cách giải mã yếu hơn.
+If integrity verification fails, the data must not be used to construct links or perform recovery. Do not return partial plaintext and do not silently fall back to a weaker decryption method.
 
-### Vai trò của từng thành phần
+### Role of each component
 
-- **Key:** bí mật quyết định khả năng giải mã.
-- **Nonce hoặc IV:** dữ liệu dùng cho lần mã hóa; không cần giữ bí mật, nhưng phải đáp ứng yêu cầu của thuật toán.
-- **Ciphertext:** phần dữ liệu đã mã hóa.
-- **Authentication tag:** dữ liệu để kiểm tra toàn vẹn.
-- **AAD:** dữ liệu không mã hóa nhưng được đưa vào kiểm tra toàn vẹn.
+- **Key:** secret that determines decryption capability.
+- **Nonce or IV:** per-encryption value; does not need to be secret, but must satisfy the algorithm's requirements.
+- **Ciphertext:** the encrypted data.
+- **Authentication tag:** data used to verify integrity.
+- **AAD:** unencrypted data included in integrity verification.
 
-Với AES-GCM, nonce không được lặp lại dưới cùng một khóa. Một cấu hình minh họa là nonce 12 byte và tag 128 bit. Nếu sinh nonce ngẫu nhiên, vẫn phải xét xác suất trùng, tổng số lần dùng khóa, nhiều instance và cơ chế luân chuyển; ngẫu nhiên không tạo ra bảo đảm duy nhất tuyệt đối.
+With AES-GCM, a nonce must never repeat under the same key. An illustrative configuration is a 12-byte nonce and a 128-bit tag. If generating random nonces, you must still consider collision probability, total uses per key, multiple instances, and rotation mechanisms; randomness does not provide an absolute uniqueness guarantee on its own.
 
-Không dùng cùng một nonce cố định cho mọi token. Không lấy account ID rồi dùng mãi làm nonce khi mỗi tài khoản có thể nhận nhiều token.
+Do not use a single fixed nonce for every token. Do not take an account ID and reuse it as a nonce indefinitely when each account can receive multiple tokens.
 
-Nonce được lưu cùng ciphertext. Việc giấu nonce không sửa được lỗi tái sử dụng nonce.
+The nonce is stored alongside the ciphertext. Hiding the nonce does not fix nonce-reuse bugs.
 
-## 5. Ràng buộc ciphertext với ngữ cảnh bằng AAD
+## 5. Bind ciphertext to context using AAD
 
-Một ciphertext không nên được chuyển tùy ý từ bản ghi này sang bản ghi khác mà vẫn có thể được dùng cho một đối tượng khác.
+A ciphertext must not be arbitrarily moved from one record to another and still remain usable for a different subject.
 
-AAD có thể chứa những thuộc tính ổn định như:
+AAD can include stable attributes such as:
 
 ```text
 AAD = canonicalEncode(
@@ -132,19 +132,19 @@ AAD = canonicalEncode(
 )
 ```
 
-Khi giải mã, máy chủ dựng lại đúng AAD từ ngữ cảnh mong đợi và các tham chiếu có thẩm quyền. Nếu ciphertext bị chuyển từ token của A sang bản ghi của B mà AAD mong đợi không khớp, kiểm tra tag phải thất bại.
+When decrypting, the server reconstructs the exact AAD from the expected context and authoritative references. If a ciphertext was moved from A's token to B's record so that the expected AAD does not match, tag verification must fail.
 
-Cần lưu ý:
+Points to note:
 
-1. Cách mã hóa AAD phải có ranh giới trường rõ ràng, kiểu dữ liệu ổn định và quy tắc phiên bản.
-2. AAD được xác thực nhưng không được che giấu; không đưa bí mật vào đó với kỳ vọng được mã hóa.
-3. Việc thay một trường AAD có thể yêu cầu mã hóa lại dữ liệu với nonce mới.
-4. Một biến trạng thái thường xuyên thay đổi, như số lần gửi, không nên vô tình làm mọi ciphertext không thể đọc lại.
-5. AAD không thay thế kiểm tra tenant, account và quyền của bên yêu cầu giải mã.
+1. AAD encoding must have unambiguous field boundaries, stable data types, and versioning rules.
+2. AAD is authenticated but not hidden; do not place secrets in it expecting encryption.
+3. Changing an AAD field may require re-encrypting the data with a new nonce.
+4. A frequently changing state variable, such as send attempt count, should not accidentally make every ciphertext unreadable.
+5. AAD does not replace checking tenant, account, and the decryption requester's permissions.
 
-Nếu kẻ tấn công thay toàn bộ ciphertext cùng tất cả metadata mà ứng dụng tiếp nhận mù quáng, chỉ có AAD chưa đủ để bảo đảm đối tượng đúng. Ứng dụng phải gắn bản ghi với ngữ cảnh được xác định tin cậy, thay vì lấy tài khoản đích từ một gói dữ liệu tự khai.
+If an attacker replaces the entire ciphertext along with all metadata and the application blindly accepts it, AAD alone is insufficient to guarantee the right target. The application must bind records to a reliably established context rather than reading the target account from a self-declared payload.
 
-### Một envelope lưu trữ minh họa
+### An illustrative storage envelope
 
 ```json
 {
@@ -152,18 +152,18 @@ Nếu kẻ tấn công thay toàn bộ ciphertext cùng tất cả metadata mà 
   "algorithm": "AES-256-GCM",
   "keyVersion": "delivery-key-v3",
   "tokenRecordId": "rt_demo_42",
-  "nonce": "BASE64URL_CUA_NONCE",
-  "ciphertextAndTag": "BASE64URL_CUA_CIPHERTEXT_VA_TAG"
+  "nonce": "BASE64URL_OF_NONCE",
+  "ciphertextAndTag": "BASE64URL_OF_CIPHERTEXT_AND_TAG"
 }
 ```
 
-Các giá trị trên chỉ là placeholder. Trong ví dụ, tag được đóng gói cùng ciphertext theo quy ước thư viện; không được làm mất tag khi tách hoặc chuyển định dạng.
+The values above are placeholders only. In the example, the tag is packaged with the ciphertext per library convention; do not drop the tag when splitting or converting formats.
 
-`keyVersion` là định danh, không phải khóa bí mật. Bên đọc cần kiểm tra nó thuộc tập phiên bản khóa và thuật toán được ứng dụng cho phép. Không để dữ liệu lưu trữ tự chỉ định một thuật toán tùy ý hoặc một khóa ngoài phạm vi dịch vụ.
+`keyVersion` is an identifier, not a secret key. The reader must verify that it belongs to the set of key versions and algorithms allowed by the application. Do not let stored data specify an arbitrary algorithm or a key outside the service's scope.
 
-## 6. Ví dụ Java: mã hóa một payload token bằng AES-GCM
+## 6. Java example: encrypting a token payload with AES-GCM
 
-Ví dụ dưới đây dùng API JCE có sẵn, minh họa thao tác mã hóa và giải mã một payload nhỏ. `SecretKey` được cung cấp từ tích hợp quản lý khóa phù hợp; ví dụ không tạo khóa cố định trong mã nguồn.
+The example below uses standard JCE APIs to illustrate encrypting and decrypting a small payload. `SecretKey` is supplied from an appropriate key-management integration; the example does not hardcode keys in source code.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -221,167 +221,167 @@ public final class RecoveryPayloadCipher {
 }
 ```
 
-Theo tài liệu Java, các chế độ AEAD xác thực cả ciphertext và AAD; tag được kiểm tra khi giải mã. AAD phải được cung cấp trước dữ liệu cần xử lý. Xem [Java SE 21 — Cipher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Cipher.html).
+Per Java documentation, AEAD modes authenticate both ciphertext and AAD; the tag is verified upon decryption. AAD must be supplied before processing the data. See [Java SE 21 — Cipher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/crypto/Cipher.html).
 
-Các điều kiện sử dụng của đoạn mã:
+Usage conditions for the snippet:
 
-- Ứng dụng chọn đúng khóa AES đã quản lý, chẳng hạn khóa 256 bit theo cấu hình của ví dụ envelope.
-- Bên gọi giải mã tự xác định `expectedAad` từ ngữ cảnh tin cậy.
-- Metadata như phiên bản schema và khóa được quản lý bên ngoài kiểu dữ liệu nhỏ trong ví dụ.
-- Bên gọi giới hạn kích thước payload trước khi xử lý.
-- Cần kiểm soát tổng số lần mã hóa và cơ chế sinh nonce dưới mỗi khóa.
-- Khi có lỗi xác thực tag, không gửi token, không dùng dữ liệu và không ghi plaintext vào log lỗi.
+- The application selects the right managed AES key, such as a 256-bit key matching the envelope example.
+- The decrypting caller independently determines `expectedAad` from a trusted context.
+- Metadata such as schema version and key version are managed outside the small data type in the example.
+- The caller bounds payload size before processing.
+- Total encryption count and nonce generation under each key must be controlled.
+- On a tag authentication failure, do not send the token, do not use the data, and do not log plaintext in error logs.
 
-Record trong ví dụ chỉ đóng gói hai mảng byte để thể hiện luồng API. Khi truyền qua nhiều thành phần, cần quản lý quyền sửa và sao chép các mảng, cùng vòng đời của dữ liệu nhạy cảm.
+The record in the example merely wraps two byte arrays to demonstrate the API flow. When passing across components, manage mutability, array copying, and the lifecycle of sensitive data.
 
-Không dùng `Cipher` chia sẻ giữa nhiều request đồng thời. Ví dụ tạo một đối tượng mới cho mỗi thao tác và chỉ nhận plaintext sau `doFinal` thành công.
+Do not share a `Cipher` instance across multiple concurrent requests. The example creates a new instance per operation and receives plaintext only after `doFinal` succeeds.
 
-Đoạn mã này không cung cấp API cấp quyền giải mã cho người dùng. Quyền truy cập, lựa chọn bản ghi, trạng thái token và việc gửi thông điệp vẫn phải được kiểm tra ở lớp dịch vụ.
+This snippet does not provide an API granting decryption authority to users. Access rights, record selection, token state, and message delivery must still be checked at the service layer.
 
-## 7. Quản lý khóa và envelope encryption
+## 7. Key management and envelope encryption
 
-Mã hóa trường chỉ có ý nghĩa khi kẻ đọc dữ liệu không mặc nhiên có cùng quyền sử dụng khóa. Cần xác định riêng:
+Field encryption only helps when an attacker reading the data does not automatically hold the same key usage rights. Define separately:
 
-- Ai có thể đọc ciphertext?
-- Dịch vụ nào được phép giải mã?
-- Dịch vụ nào chỉ cần kiểm chứng token?
-- Ai có quyền đổi chính sách khóa?
-- Những lần sử dụng khóa nào được ghi nhận và cảnh báo?
+- Who can read ciphertext?
+- Which services are allowed to decrypt?
+- Which services only need to verify tokens?
+- Who has permission to change key policies?
+- Which key usages are logged and alerted on?
 
-Một mô hình envelope encryption gồm:
+An envelope encryption model includes:
 
 ```text
 raw token
-    -- mã hóa bằng DEK --> ciphertext token
+    -- encrypted with DEK --> token ciphertext
 
 DEK
-    -- bảo vệ bằng KEK trong KMS/HSM --> wrapped DEK
+    -- protected with KEK in KMS/HSM --> wrapped DEK
 ```
 
-DEK là khóa mã hóa dữ liệu; KEK bảo vệ DEK. Wrapped DEK có thể được lưu cùng ciphertext khi KEK được bảo vệ riêng và việc unwrap bị kiểm soát.
+DEK is the data encryption key; KEK protects the DEK. The wrapped DEK can be stored alongside the ciphertext when the KEK is protected separately and unwrapping is controlled.
 
-Tùy kiến trúc, DEK có thể dành cho một payload, một nhóm nhỏ hoặc một khoảng thời gian. Lựa chọn này ảnh hưởng số lần gọi hệ thống khóa, phạm vi ảnh hưởng khi lộ khóa và khả năng xóa dữ liệu theo nhóm.
+Depending on architecture, a DEK can be scoped to one payload, a small group, or a time window. This choice affects key-system call volume, blast radius on key compromise, and group data deletion capability.
 
-Không lưu raw DEK hoặc KEK cạnh ciphertext trong cùng một bản export. Không đặt khóa thật vào repository, câu lệnh SQL mẫu, log cấu hình hoặc một endpoint trả cấu hình chẩn đoán.
+Never store raw DEKs or KEKs next to ciphertext in the same export. Never place real keys into repositories, sample SQL statements, configuration logs, or diagnostic configuration endpoints.
 
-Bộ phận gửi thông điệp có thể cần quyền giải mã payload chờ gửi. Bộ phận kiểm tra token khi người dùng hoàn tất khôi phục có thể chỉ cần kho verifier. Việc tách quyền này hạn chế số tiến trình có thể lấy lại bí mật.
+The message delivery component may need permission to decrypt pending delivery payloads. The token verification component when the user completes recovery may only need the verification store. Separating these permissions limits how many processes can recover the secret.
 
-Một KMS kiểm soát khóa không tự loại bỏ mọi rủi ro từ ứng dụng đã bị chiếm quyền. Nếu tiến trình có quyền gọi giải mã, kẻ kiểm soát tiến trình có thể lợi dụng quyền đó trong phạm vi được cấp. Cần giới hạn principal, khóa, môi trường, mục đích và khả năng truy cập dữ liệu.
+A KMS controlling keys does not eliminate all risks from a compromised application. If a process has permission to call decrypt, an attacker controlling that process can abuse that permission within its granted scope. Principals, keys, environments, purposes, and data access must all be constrained.
 
-## 8. Luồng phát hành, gửi và xóa bản có thể giải mã
+## 8. Issuance, delivery, and deletion flow for decryptable copies
 
-Một luồng minh họa cho đặt lại mật khẩu:
+An illustrative flow for password reset:
 
 ```text
-1. Máy chủ tạo token bí mật bằng nguồn ngẫu nhiên mật mã.
-2. Ghi verifier và metadata cấp quyền vào kho kiểm chứng.
-3. Mã hóa payload cần gửi với khóa và AAD đã chọn.
-4. Lưu payload mã hóa cùng ý định gửi trong ranh giới nhất quán.
-5. Worker được phép đọc lấy payload chờ gửi.
-6. Worker kiểm tra yêu cầu còn cho phép gửi.
-7. Giải mã và xác thực payload.
-8. Gửi liên kết qua kênh đã chọn bằng kết nối được bảo vệ.
-9. Xóa bản token có thể giải mã khi không còn cần cho việc gửi.
+1. Server generates secret token using a cryptographic random source.
+2. Writes verifier and authorization metadata to the verification store.
+3. Encrypts the delivery payload with the chosen key and AAD.
+4. Stores the encrypted payload alongside delivery intent in a consistency boundary.
+5. Authorized worker reads pending delivery payload.
+6. Worker verifies the request is still permitted to send.
+7. Decrypts and authenticates the payload.
+8. Sends the link over the chosen channel using a protected connection.
+9. Deletes the decryptable token copy once no longer needed for delivery.
 ```
 
-Việc ghi token và ý định gửi cần tránh tình trạng email đã chứa token nhưng không có bản ghi kiểm chứng tương ứng, hoặc token được cấp mà công việc gửi bị mất. Khi hai phần nằm cùng database, transactional outbox là một lựa chọn để ghi chúng nhất quán.
+Writing the token and the delivery intent must avoid situations where an email goes out containing a token without a corresponding verification record, or a token is issued while the delivery job is lost. When both parts reside in the same database, a transactional outbox is one option to write them consistently.
 
-Payload outbox phải được mã hóa trước khi lưu nếu mục tiêu là không để kho này giữ raw token. Mã hóa thông điệp chỉ sau khi đã đọc raw payload từ outbox không bảo vệ bản đã được ghi trước đó.
+The outbox payload must be encrypted before storage if the goal is to keep raw tokens out of that store. Encrypting the message only after reading a raw payload from the outbox fails to protect the copy already written earlier.
 
-### Retry và dead-letter queue
+### Retries and dead-letter queues
 
-Retry có thể cần giữ payload mã hóa trong một khoảng ngắn. Kho retry và dead-letter queue cũng nằm trong phạm vi lưu trữ cần bảo vệ.
+Retries may require retaining the encrypted payload for a short period. Retry stores and dead-letter queues also fall within the storage scope requiring protection.
 
-Không để worker bắt exception rồi ghi toàn bộ URL khôi phục vào log. Không tự giải mã payload để đưa vào công cụ hỗ trợ xem lỗi.
+Do not let workers catch exceptions and log the entire recovery URL. Do not automatically decrypt payloads to display in support debugging tools.
 
-Khi retry, worker kiểm tra lại thời hạn và trạng thái hiện hành. Việc giải mã thành công không chứng minh token vẫn còn quyền sử dụng.
+On retry, the worker rechecks expiration and current state. Successful decryption does not prove the token still has permission to be used.
 
-Giữa lúc worker kiểm tra trạng thái và lúc thông điệp được chuyển đi, token vẫn có thể bị thu hồi hoặc tiêu thụ. Vì vậy, endpoint sử dụng token phải kiểm tra trạng thái có thẩm quyền; nhận được email không bảo đảm liên kết còn dùng được.
+Between the time the worker checks state and the message is delivered, the token may still be revoked or consumed. Therefore, the token redemption endpoint must check authoritative state; receiving an email does not guarantee the link is still usable.
 
-### Gửi lại thông điệp
+### Resending messages
 
-Nếu bản có thể giải mã đã được xóa, verifier không giúp lấy lại token ban đầu. Hệ thống cần một chính sách gửi lại rõ ràng, chẳng hạn tạo token mới theo cùng các kiểm soát chống lạm dụng và thu hồi phù hợp.
+Once the decryptable copy has been deleted, the verifier cannot help retrieve the original token. The system needs an explicit resend policy, such as issuing a new token with appropriate anti-abuse controls and revocation.
 
-Không giữ raw token dài hạn chỉ để một chức năng gửi lại tùy ý có thể hoạt động. Thời gian lưu cần xuất phát từ yêu cầu gửi cụ thể.
+Do not keep raw tokens long-term solely so an arbitrary resend button can work. Retention duration should derive from concrete delivery requirements.
 
-Một nhà cung cấp email hoặc SMS sẽ có thể nhìn thấy nội dung mà dịch vụ chuyển cho họ. Mã hóa trong database không che token khỏi chính bên được giao nhiệm vụ chuyển thông điệp; quyền truy cập và retention của kênh gửi cũng cần được xem xét.
+An email or SMS provider will be able to see the content the service passes to them. Database encryption does not hide the token from the party tasked with delivering the message; delivery channel access and retention must also be considered.
 
-## 9. Luân chuyển khóa, sự cố và khôi phục backup
+## 9. Key rotation, incidents, and backup restores
 
-### Luân chuyển định kỳ
+### Routine rotation
 
-Một cơ chế thường dùng:
+A common mechanism:
 
 ```text
-khóa phiên bản mới:
-    dùng để mã hóa payload mới
+new key version:
+    used to encrypt new payloads
 
-khóa phiên bản cũ:
-    chỉ giữ quyền giải mã trong giai đoạn còn cần dữ liệu cũ
+old key version:
+    retains decryption permission only while old data is still needed
 ```
 
-Nếu payload token tồn tại rất ngắn, có thể chờ các payload cũ được gửi, hết hạn hoặc xóa rồi ngừng giữ quyền giải mã cũ. Nếu cần mã hóa lại, phải tạo nonce mới và thay envelope bằng thao tác tránh ghi đè cập nhật đang diễn ra.
+If token payloads are very short-lived, you can wait for old payloads to be sent, expire, or be deleted, and then retire the old decryption permission. If re-encryption is needed, generate a new nonce and replace the envelope using an operation that avoids overwriting concurrent updates.
 
-Luân chuyển KEK bằng cách rewrap DEK có thể không cần mã hóa lại ciphertext token. Luân chuyển DEK là một thao tác khác và cần đánh giá riêng.
+Rotating a KEK by rewrapping the DEK may avoid re-encrypting token ciphertexts. Rotating a DEK is a different operation and requires separate evaluation.
 
-Luân chuyển khóa không được gia hạn token hoặc làm sống lại yêu cầu đã kết thúc.
+Key rotation must never extend token lifetimes or resurrect ended requests.
 
-### Khi khóa bị lộ
+### When a key is compromised
 
-Cần xác định những payload, tenant, khoảng thời gian và bản sao liên quan. Dừng dùng khóa bị ảnh hưởng cho dữ liệu mới và xử lý các quyền khôi phục có nguy cơ đã bị lộ theo chính sách sự cố.
+Identify affected payloads, tenants, time windows, and copies. Stop using the affected key for new data and handle potentially exposed recovery authority per incident policy.
 
-Chỉ mã hóa lại bằng khóa mới không thu hồi một token mà kẻ tấn công đã giải mã. Muốn ngăn token đó sử dụng, phải thay đổi trạng thái cấp quyền có thẩm quyền hoặc phiên bản thu hồi tương ứng.
+Merely re-encrypting with a new key does not revoke a token an attacker has already decrypted. To block that token's use, authoritative authorization state or the corresponding revocation version must be updated.
 
-OWASP phân biệt việc quản lý khóa bị lộ với việc luân chuyển thông thường, đồng thời nêu giới hạn của xóa khóa khi vẫn còn bản sao có thể khôi phục. Xem [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html#key-compromise-and-recovery).
+OWASP distinguishes compromised key management from routine rotation, and notes the limits of key deletion when recoverable copies still exist. See [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html#key-compromise-and-recovery).
 
-### Khi khôi phục backup
+### When restoring backups
 
-Một backup có thể chứa token từng ở trạng thái ACTIVE, nhưng token đó đã được dùng hoặc thu hồi sau thời điểm backup.
+A backup may contain a token that was `ACTIVE` at backup time, yet was consumed or revoked afterward.
 
-Khôi phục backup không được làm quyền cũ hoạt động trở lại. Trước khi mở dịch vụ, cần một quy trình đối soát hoặc vô hiệu hóa token đã khôi phục phù hợp với kiến trúc, thời gian hiện tại và nguồn trạng thái có thẩm quyền.
+Restoring a backup must not reactivate old authority. Before reopening traffic, a reconciliation or invalidation procedure for restored tokens is needed, matching the architecture, current time, and authoritative state source.
 
-Đây là vấn đề tính mới của trạng thái, không được giải quyết chỉ bằng việc ciphertext có tag hợp lệ.
+This is a state-freshness issue, not solved merely by the ciphertext having a valid tag.
 
-Cũng cần lập kế hoạch khả dụng khóa: backup mã hóa nhưng không còn cách truy cập khóa cần thiết có thể không sử dụng được. Ngược lại, giữ mọi khóa cũ vô thời hạn làm tăng phạm vi dữ liệu có thể bị lộ.
+Key availability must also be planned: an encrypted backup without access to the required key may become unusable. Conversely, retaining every old key indefinitely expands the scope of data vulnerable to exposure.
 
-## 10. Thời gian lưu, bản sao và dữ liệu trong bộ nhớ
+## 10. Retention, copies, and in-memory data
 
-Mỗi nơi lưu cần có mục đích và thời gian giữ rõ ràng:
+Every storage location must have a clear purpose and retention duration:
 
-| Nơi lưu | Dữ liệu nên được xem xét |
+| Storage location | Data to review |
 | --- | --- |
-| Database chính | Verifier, metadata cấp quyền và payload mã hóa nếu còn cần |
-| Cache | Token hoặc plaintext có vô tình được cache không? |
-| Queue và outbox | Payload chờ gửi, retry và dead-letter |
-| Log và trace | Query string, request body, exception và span attribute |
-| File export | Bản dump logic, CSV và file hỗ trợ xử lý sự cố |
-| Backup | Ciphertext, khóa bảo vệ, thời gian giữ và quy trình restore |
-| Bộ nhớ tiến trình | Token đã giải mã, DEK và các bản sao tạm |
+| Primary database | Verifiers, authorization metadata, and encrypted payloads if still needed |
+| Cache | Could tokens or plaintext be cached inadvertently? |
+| Queues and outboxes | Pending delivery payloads, retries, and dead letters |
+| Logs and traces | Query strings, request bodies, exceptions, and span attributes |
+| Export files | Logical dumps, CSVs, and incident troubleshooting files |
+| Backups | Ciphertext, protecting keys, retention duration, and restore procedures |
+| Process memory | Decrypted tokens, DEKs, and temporary copies |
 
-TTL của một kho dữ liệu có thể phục vụ dọn dẹp, nhưng endpoint vẫn phải kiểm tra thời hạn sử dụng token. Một ciphertext chưa bị xóa sau hạn không được làm token tiếp tục hợp lệ.
+A data store's TTL can serve cleanup, but the endpoint must still check token validity. An unpurged ciphertext past expiry must never keep the token valid.
 
-Xóa một dòng database không bảo đảm ngay lập tức mọi bản sao vật lý, transaction log hoặc backup đã bị xóa. Nếu dùng xóa bằng cách hủy khóa, cần bảo đảm không còn bản sao khóa có thể dùng, wrapped key có thể mở hoặc plaintext đã được lưu ở nơi khác.
+Deleting a database row does not guarantee all physical copies, transaction logs, or backups are immediately erased. If using cryptographic erasure via key destruction, ensure no usable key copies, unwrap-capable wrapped keys, or plaintext copies remain elsewhere.
 
-Dùng một khóa chung cho nhiều payload cũng ảnh hưởng độ chi tiết của việc hủy khóa: hủy nó có thể làm mất khả năng đọc dữ liệu khác vẫn còn cần. Phạm vi khóa phải được thiết kế phù hợp với yêu cầu retention.
+Sharing one key across many payloads also affects the granularity of key destruction: destroying it can render other still-needed data unreadable. Key scope must be designed around retention requirements.
 
-Trong Java, giảm việc chuyển token và khóa thành chuỗi bất biến có thể giúp hạn chế một số bản sao khó kiểm soát. Ghi đè một mảng byte chỉ là nỗ lực tốt nhất trong môi trường quản lý bộ nhớ; không được coi đó là bảo đảm đã xóa mọi bản sao khỏi heap, swap hoặc crash dump.
+In Java, minimizing conversion of tokens and keys into immutable strings can help limit hard-to-control copies. Overwriting a byte array is only best-effort in a managed-memory runtime; never treat it as a guarantee that all copies are erased from heap, swap, or crash dumps.
 
-Mã hóa tại nơi lưu cũng cần đi cùng bảo vệ đường truyền. Không giải mã token rồi gửi nó qua một kết nối nội bộ không được bảo vệ chỉ vì hai dịch vụ nằm cùng mạng.
+Encryption at rest must also go with transport protection. Do not decrypt a token and then send it over an unprotected internal connection merely because two services share a network.
 
-## 11. Các tình huống cần có kết quả rõ ràng
+## 11. Scenarios requiring explicit outcomes
 
-| Tình huống | Hành vi mong muốn |
+| Scenario | Expected behavior |
 | --- | --- |
-| Chỉ cần kiểm tra token khi hoàn tất | Ưu tiên thiết kế không cần lấy lại raw token |
-| Có nhu cầu gửi bất đồng bộ | Giữ payload có thể giải mã trong phạm vi và thời gian cần thiết |
-| Ciphertext hoặc tag bị sửa | Từ chối dữ liệu; không gửi hoặc sử dụng plaintext |
-| AAD khác tài khoản hoặc tenant | Không chấp nhận ciphertext như dữ liệu của đối tượng mới |
-| Metadata yêu cầu thuật toán không được cho phép | Từ chối định dạng ngoài hợp đồng |
-| Không truy cập được hệ thống khóa | Xử lý lỗi có kiểm soát; không lưu hay gửi plaintext làm phương án tạm |
-| Token giải mã được nhưng đã bị thu hồi | Không chấp nhận quyền sử dụng token |
-| Retry sau khi token hết hạn | Không gửi như một quyền còn hiệu lực |
-| Khóa bị lộ và token có thể đã bị đọc | Xử lý cả khóa lẫn trạng thái quyền, không chỉ mã hóa lại |
-| Backup đưa lại trạng thái ACTIVE cũ | Không phục hồi quyền khôi phục đã kết thúc |
-| Dữ liệu chỉ được Base64 | Không coi đó là mã hóa bảo mật |
+| Only need to verify token at completion | Prefer a design that never retrieves raw tokens |
+| Asynchronous delivery needed | Keep decryptable payload within necessary scope and duration |
+| Ciphertext or tag tampered | Reject data; do not send or use plaintext |
+| AAD differs in account or tenant | Do not accept ciphertext as belonging to the new subject |
+| Metadata requests disallowed algorithm | Reject out-of-contract format |
+| Key management system unreachable | Handle error cleanly; never store or send plaintext as a fallback |
+| Token decrypts cleanly yet was revoked | Do not accept token authority |
+| Retry after token expires | Do not send as still-valid authority |
+| Key compromised and tokens may have been read | Handle both keys and authority state, not just re-encryption |
+| Backup restores old ACTIVE state | Do not revive ended recovery authority |
+| Data is only Base64-encoded | Never treat it as secure encryption |
 
-Một thiết kế lưu trữ token cần trả lời được: **vì sao cần bản có thể giải mã, ai được phép giải mã, ciphertext gắn với ngữ cảnh nào, khóa được quản lý ra sao và mọi bản sao tồn tại bao lâu**. Với token chỉ cần kiểm chứng, loại bỏ nhu cầu lưu bí mật có thể khôi phục thường giúp giảm đáng kể phạm vi cần bảo vệ.
+A token storage design must answer: **why a decryptable copy is needed, who may decrypt it, what context the ciphertext is bound to, how keys are managed, and how long every copy exists**. For tokens that only need verification, eliminating the need to store recoverable secrets typically shrinks the surface requiring protection significantly.

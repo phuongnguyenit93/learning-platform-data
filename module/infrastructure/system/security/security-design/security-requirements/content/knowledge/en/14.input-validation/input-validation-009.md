@@ -1,177 +1,177 @@
 # Encoding validation
 
-## 1. Vì sao encoding là một phần của yêu cầu bảo mật?
+## 1. Why is encoding part of security requirements?
 
-Encoding validation là việc xác minh dữ liệu đầu vào tuân theo các quy tắc biểu diễn đã được giao thức và ứng dụng chấp nhận. Nó trả lời những câu hỏi cụ thể: byte được hiểu bằng bộ mã nào, chuỗi có được giải mã nguyên vẹn không, escape thuộc lớp nào, biểu diễn Unicode có hợp lệ không và giá trị nào thực sự được đưa vào kiểm tra nghiệp vụ.
+Encoding validation verifies that incoming data conforms to representation rules accepted by the protocol and application. It answers concrete questions: with which character set are bytes interpreted, is the string decoded intact, which layer do escapes belong to, is the Unicode representation valid, and which value actually reaches business checks.
 
-Nếu các thành phần diễn giải cùng một đầu vào theo cách khác nhau, kiểm soát bảo mật có thể kiểm tra một giá trị nhưng nghiệp vụ lại dùng một giá trị khác. Ngay cả khi không có tấn công, việc đoán charset hoặc âm thầm thay thế byte lỗi cũng có thể làm hỏng tên người, mã định danh và nội dung được ký hoặc đối chiếu.
+If components interpret the same input differently, security controls may inspect one value while business logic uses another. Even without an attack, guessing charsets or silently replacing malformed bytes can corrupt personal names, identifiers, and signed or reconciled content.
 
-Ví dụ, một HTTP endpoint công bố nhận JSON bằng UTF-8. Yêu cầu “đọc body thành String” chưa xác định cách xử lý một chuỗi byte UTF-8 sai. Nếu decoder tự thay byte lỗi bằng ký tự thay thế, hệ thống có thể tiếp tục xử lý dữ liệu mà người gửi không thực sự biểu diễn hợp lệ.
+For example, an HTTP endpoint announces it accepts JSON in UTF-8. The requirement "read body into a String" does not specify how to handle a malformed UTF-8 byte sequence. If the decoder silently substitutes invalid bytes with replacement characters, the system may keep processing data the sender never validly represented.
 
-Một yêu cầu rõ hơn là:
+A clearer requirement is:
 
-> Endpoint chỉ chấp nhận body JSON được mã hóa UTF-8. Byte sequence không hợp lệ phải làm request bị từ chối trước khi parse nghiệp vụ. Không đoán charset khác và không sửa byte lỗi bằng ký tự thay thế để tiếp tục xử lý.
+> The endpoint accepts only UTF-8 encoded JSON bodies. Invalid byte sequences must cause the request to be rejected before business parsing. Do not guess another charset and do not replace invalid bytes with a replacement character to continue processing.
 
-Trong thiết kế security requirements, yêu cầu này cần gắn với chủ thể thực thi, giới hạn tài nguyên, thứ tự xử lý, hành vi khi lỗi và bằng chứng kiểm thử. “Có dùng UTF-8” không tự chứng minh tất cả những điều đó đã được đáp ứng.
+In security requirements design, this requirement must be tied to the enforcing component, resource limits, processing order, failure behavior, and test evidence. "Uses UTF-8" does not prove all of those are satisfied.
 
-## 2. Phân biệt các lớp biểu diễn
+## 2. Distinguishing representation layers
 
-### 2.1. Byte encoding, escape và normalization
+### 2.1. Byte encoding, escapes, and normalization
 
-| Cơ chế | Vai trò | Ví dụ | Câu hỏi cần đặc tả |
+| Mechanism | Role | Example | Questions to specify |
 | --- | --- | --- | --- |
-| Character encoding | Ánh xạ byte và ký tự | UTF-8 | Chấp nhận charset nào, xử lý byte lỗi ra sao? |
-| Percent-encoding | Biểu diễn byte trong thành phần URL | `%20` | Thành phần nào decode, theo giao thức nào? |
-| JSON escape | Biểu diễn ký tự trong JSON string | `\u00E9` | Parser xử lý escape và surrogate như thế nào? |
-| Base64 | Biểu diễn dữ liệu nhị phân bằng một bảng ký tự | Một field chứa dữ liệu đính kèm | Chọn alphabet, padding và giới hạn dữ liệu sau decode nào? |
-| Unicode normalization | Đưa một số biểu diễn Unicode tương đương về dạng đã chọn | NFC | Field nào chuẩn hóa, trước hay sau kiểm tra nào? |
-| Output encoding | Giữ dữ liệu ở vai trò dữ liệu trong ngữ cảnh đầu ra | Encode khi hiển thị HTML | Encode ở điểm xuất nào và theo ngữ cảnh nào? |
+| Character encoding | Maps bytes and characters | UTF-8 | Which charsets are accepted, how are bad bytes handled? |
+| Percent-encoding | Represents bytes in URL components | `%20` | Which component decodes, under which protocol? |
+| JSON escapes | Represents characters inside JSON strings | `\u00E9` | How does the parser handle escapes and surrogates? |
+| Base64 | Represents binary data using a character alphabet | A field holding attachment data | Which alphabet, padding, and post-decode data limit apply? |
+| Unicode normalization | Maps certain equivalent Unicode representations to a chosen form | NFC | Which fields normalize, before or after which checks? |
+| Output encoding | Keeps data in a data role in output contexts | Encode when rendering HTML | Encode at which exit point and for which context? |
 
-Các cơ chế này không thay thế cho nhau. Chuỗi UTF-8 hợp lệ chưa chắc là JSON hợp lệ. JSON hợp lệ chưa chắc thỏa schema. Dữ liệu đã chuẩn hóa NFC chưa chắc được phép trong một mã tài khoản. Kiểm tra encoding đầu vào cũng không thay thế output encoding khi dữ liệu được hiển thị.
+These mechanisms do not replace each other. A valid UTF-8 string is not necessarily valid JSON. Valid JSON does not necessarily satisfy the schema. NFC-normalized data is not necessarily allowed in an account ID. Input encoding validation also does not replace output encoding when data is rendered.
 
-`Content-Encoding`, chẳng hạn một cơ chế nén HTTP được hỗ trợ, còn là một lớp khác với charset. Nếu hệ thống giải nén body thì cần kiểm soát cả kích thước và chi phí sau giải nén, trước khi tiếp tục giải mã ký tự và parse.
+`Content-Encoding`, such as a supported HTTP compression scheme, is yet another layer distinct from charset. If the system decompresses bodies, both decompressed size and cost must be controlled before proceeding to character decoding and parsing.
 
-### 2.2. Các dạng tương đương không phải lúc nào cũng có cùng chính sách
+### 2.2. Equivalent forms do not always share the same policy
 
-Trong một JSON string, ký tự `é` có thể xuất hiện trực tiếp trong văn bản UTF-8 hoặc qua escape `\u00E9`. Nếu parser xử lý đúng, hai cách viết tạo cùng giá trị ký tự ở lớp ứng dụng.
+In a JSON string, the character `é` can appear directly in UTF-8 text or via the escape `\u00E9`. If the parser handles both properly, the two forms yield the same character value at the application layer.
 
-Ngược lại, chuỗi gồm `e` rồi một combining acute accent là một biểu diễn Unicode khác với code point `é`. Chúng có thể được đưa về cùng dạng khi ứng dụng chọn NFC, nhưng không phải cứ decode UTF-8 là đã tự có normalization.
+Conversely, a sequence of `e` followed by a combining acute accent is a different Unicode representation from the precomposed code point `é`. They can be brought to the same form when the application selects NFC, yet decoding UTF-8 alone does not perform normalization.
 
-Với một số dữ liệu như chữ ký trên byte, hash của file hoặc token có giao thức riêng, thay đổi byte hay ký tự có thể làm thay đổi ý nghĩa. Chính sách normalization phải được chọn theo từng loại dữ liệu; không áp dụng một hàm “decode và làm sạch” chung cho mọi field.
+For certain data such as byte-level signatures, file hashes, or protocol-specific tokens, altering bytes or characters can change meaning. Normalization policies must be chosen per data type; do not apply a single "decode and clean" function to every field.
 
-## 3. Rủi ro do diễn giải không thống nhất
+## 3. Risks from inconsistent interpretation
 
-### 3.1. Chấp nhận byte lỗi bằng cách thay thế
+### 3.1. Accepting malformed bytes via replacement
 
-Một decoder có thể được cấu hình báo lỗi, bỏ qua dữ liệu lỗi hoặc thay thế bằng ký tự khác. Đối với đầu vào cần bảo toàn, các lựa chọn đó dẫn đến hành vi khác nhau.
+A decoder can be configured to report errors, ignore malformed data, or substitute another character. For inputs requiring preservation, those choices lead to distinct behaviors.
 
-Nếu nhiều chuỗi byte khác nhau cùng bị sửa thành một chuỗi ký tự, ứng dụng có thể mất khả năng phân biệt dữ liệu ban đầu. Điều này đặc biệt đáng chú ý với định danh, đối chiếu, kiểm tra trùng và dữ liệu được dùng để đưa ra quyết định bảo mật.
+If multiple distinct byte sequences get rewritten into one character string, the application can lose the ability to distinguish original inputs. This is especially noteworthy for identifiers, reconciliation, duplicate detection, and data used in security decisions.
 
-Không nên phát hiện lỗi decode bằng cách tìm ký tự `U+FFFD` sau khi đã decode. Ký tự thay thế này cũng có thể được người gửi biểu diễn hợp lệ trong UTF-8. Nếu cần biết byte có hợp lệ không, phải dùng kết quả và chế độ lỗi của decoder tại biên byte.
+Do not detect decode errors by scanning for `U+FFFD` after decoding. The replacement character itself can also be validly represented in UTF-8 by the sender. To know whether bytes were valid, rely on decoder status and error mode at the byte boundary.
 
-### 3.2. Đoán charset hoặc dùng mặc định của môi trường
+### 3.2. Guessing charsets or using environment defaults
 
-Nếu một thành phần đọc UTF-8 còn thành phần khác đọc theo bộ mã mặc định của hệ điều hành, cùng byte có thể thành các chuỗi khác nhau. Việc thử lần lượt nhiều charset cho đến khi “đọc được” cũng không chứng minh đã tìm đúng ý định của người gửi.
+If one component reads UTF-8 while another uses the OS default encoding, the same bytes can become different strings. Trying charsets sequentially until text looks "readable" also does not prove the sender's intent was recovered.
 
-Yêu cầu nên chỉ rõ charset từ hợp đồng giao thức. Nếu một kênh nhập thật sự hỗ trợ nhiều charset, cần có cơ chế khai báo và lựa chọn rõ ràng, giới hạn charset được chấp nhận và hành vi khi khai báo mâu thuẫn. Không tự mở rộng phạm vi cho một endpoint vốn chỉ hỗ trợ UTF-8.
+Requirements should pin the charset from the protocol contract. If an ingestion channel genuinely supports multiple charsets, define explicit declaration and selection rules, limit accepted charsets, and specify handling for conflicting declarations. Do not silently widen scope for an endpoint meant to support UTF-8 only.
 
-### 3.3. Decode lặp hoặc decode sai thành phần
+### 3.3. Repeated decoding or decoding the wrong component
 
-Percent-encoding thuộc về các thành phần và quy tắc URL cụ thể. Nếu framework đã decode một giá trị, ứng dụng không nên decode lần nữa chỉ vì chuỗi còn chứa dấu `%`.
+Percent-encoding belongs to specific URL components and rules. If the framework already decoded a value, the application should not decode again merely because `%` still appears in the string.
 
-Ví dụ, `%25` biểu diễn ký tự `%`. Sau một lần decode, chuỗi kết quả có thể trông giống một escape khác. Tự decode tiếp làm giá trị thay đổi so với giá trị đã được kiểm tra hoặc so với hợp đồng của người gọi.
+For instance, `%25` represents `%`. After one decode pass, the resulting string can look like another escape. Decoding again alters the value relative to what was checked or what the caller contracted.
 
-Tương tự, ký tự `+` được xử lý như dấu cách trong dữ liệu form theo quy tắc form tương ứng, nhưng không có cùng ý nghĩa đó trong mọi thành phần URL. Không dùng một hàm dành cho form để tùy tiện giải mã toàn bộ URL hay path.
+Similarly, `+` is treated as space in form data under form rules, yet does not carry that meaning in all URL components. Do not use a form-decoding utility arbitrarily across whole URLs or paths.
 
-### 3.4. Kiểm tra trước một phép biến đổi làm thay đổi giá trị
+### 3.4. Validating before a transformation that alters the value
 
-Một bộ lọc có thể chấp nhận chuỗi trước decode, trong khi truy vấn hoặc định tuyến lại dùng chuỗi sau decode. Một bước normalization diễn ra sau kiểm tra allowlist cũng có thể tạo ra giá trị khác với biểu diễn đã được kiểm tra.
+A filter might accept a string before decoding, while the query or router uses the string after decoding. Normalization occurring after an allowlist check can likewise produce a value different from the validated representation.
 
-Nguyên tắc cần bảo vệ là: các kiểm tra liên quan phải áp dụng cho biểu diễn mà nghiệp vụ sẽ sử dụng. Đồng thời, các giới hạn tài nguyên phải được thực thi từ những bước trước đó; không chờ đến biểu diễn cuối mới bắt đầu chặn kích thước.
+The principle to protect is: relevant checks must apply to the representation business logic will use. Meanwhile, resource limits must be enforced at earlier steps; never wait until the final representation to start bounding size.
 
-## 4. Viết hợp đồng encoding ở từng biên tin cậy
+## 4. Writing encoding contracts at each trust boundary
 
-Một yêu cầu encoding có thể bắt đầu bằng các thuộc tính sau:
+An encoding requirement can start with these attributes:
 
-1. Kênh đầu vào và thành phần dữ liệu: HTTP body, path, query, file import hay message.
-2. Dạng byte hoặc văn bản được hỗ trợ và nguồn xác định charset.
-3. Giới hạn kích thước trước và sau các bước decode hoặc giải nén.
-4. Chế độ lỗi khi gặp byte, escape hoặc cấu trúc không hợp lệ.
-5. Thành phần duy nhất chịu trách nhiệm cho từng lớp decode.
-6. Biểu diễn nội bộ dùng cho kiểm tra schema và nghiệp vụ.
-7. Chính sách Unicode và normalization theo từng field.
-8. Hành vi phản hồi, quan sát và tác động được phép khi từ chối.
+1. Input channel and data component: HTTP body, path, query, file import, or message.
+2. Supported byte or text forms and authoritative charset source.
+3. Size limits before and after decoding or decompression.
+4. Error mode when encountering invalid bytes, escapes, or structures.
+5. Single component responsible for each decoding layer.
+6. Internal representation used for schema and business checks.
+7. Unicode and normalization policy per field.
+8. Response behavior, observability, and permitted effects on rejection.
 
-Ví dụ đặc tả cho một endpoint JSON:
+Example specification for a JSON endpoint:
 
 ```text
 ID: SEC-ENC-JSON-01
-Nguồn: HTTP body của endpoint tạo hồ sơ hiển thị.
-Media type: application/json; charset chỉ được phép là UTF-8 nếu có khai báo.
-Charset khi không khai báo: UTF-8 theo hợp đồng của endpoint.
-Body limit: 16.384 byte thực nhận; không chỉ dựa vào Content-Length.
-HTTP content coding: endpoint này chỉ hỗ trợ dữ liệu không nén.
-UTF-8 error policy: từ chối byte sequence không hợp lệ; không replace hoặc ignore.
-BOM policy: endpoint này từ chối UTF-8 BOM ở đầu body.
-JSON escape: xử lý đúng một lần bởi JSON parser.
-String policy: từ chối surrogate không ghép cặp sau khi parse.
-Normalization: chỉ áp dụng cho field được nêu trong schema nghiệp vụ.
-Failure effect: không tạo hoặc sửa hồ sơ khi bất kỳ bước bắt buộc nào thất bại.
+Source: HTTP body of the display profile creation endpoint.
+Media type: application/json; charset if declared must be UTF-8 only.
+Charset when undeclared: UTF-8 per endpoint contract.
+Body limit: 16,384 actual bytes received; do not rely solely on Content-Length.
+HTTP content coding: this endpoint supports uncompressed data only.
+UTF-8 error policy: reject invalid byte sequences; do not replace or ignore.
+BOM policy: this endpoint rejects a UTF-8 BOM at the start of the body.
+JSON escapes: processed exactly once by the JSON parser.
+String policy: reject unpaired surrogates after parsing.
+Normalization: apply only to fields designated in the business schema.
+Failure effect: do not create or modify profiles when any mandatory step fails.
 ```
 
-Giới hạn 16.384 byte và quyết định từ chối BOM là lựa chọn minh họa của endpoint này, không phải chính sách bắt buộc cho mọi ứng dụng. Một hệ thống chọn hành vi khác cần mô tả và triển khai nhất quán.
+The 16,384-byte limit and BOM rejection are illustrative choices for this endpoint, not mandatory rules for every application. A system choosing different behavior must document and implement it consistently.
 
-Yêu cầu media type phải được kiểm tra bằng parser header phù hợp. Tên tham số, giá trị charset và cú pháp header có quy tắc của giao thức; không thay toàn bộ việc parse bằng so sánh nguyên chuỗi header với một literal duy nhất.
+Media type requirements must be checked using a proper header parser. Parameter names, charset values, and header syntax follow protocol rules; do not replace header parsing by comparing the whole header string against one literal.
 
-## 5. UTF-8 hợp lệ và Unicode hợp lệ
+## 5. Valid UTF-8 and valid Unicode
 
-### 5.1. Ví dụ byte sequence
+### 5.1. Byte sequence examples
 
-| Dữ liệu | Byte UTF-8 hoặc byte đang xét | Kết quả cần hiểu |
+| Data | UTF-8 bytes or bytes under test | What to understand |
 | --- | --- | --- |
-| `A` | `41` | UTF-8 hợp lệ cho một ký tự ASCII |
-| `é` dạng một code point | `C3 A9` | UTF-8 hợp lệ |
-| `e` và combining acute accent | `65 CC 81` | UTF-8 hợp lệ, biểu diễn khác trước normalization |
-| Một emoji `U+1F600` | `F0 9F 98 80` | UTF-8 hợp lệ cho code point ngoài BMP |
-| Sequence có continuation byte sai | `C3 28` | UTF-8 không hợp lệ |
-| Sequence bị cắt | `F0 9F 98` | UTF-8 không hợp lệ khi kết thúc dữ liệu |
-| Dạng mã hóa dài hơn cần thiết | `C0 AF` | Không phải UTF-8 hợp lệ |
-| Byte biểu diễn vùng surrogate | `ED A0 80` | Không phải UTF-8 hợp lệ |
-| Giá trị vượt miền Unicode | `F4 90 80 80` | Không phải UTF-8 hợp lệ |
+| `A` | `41` | Valid UTF-8 for an ASCII character |
+| Precomposed `é` | `C3 A9` | Valid UTF-8 |
+| `e` + combining acute accent | `65 CC 81` | Valid UTF-8, different representation pre-normalization |
+| Emoji `U+1F600` | `F0 9F 98 80` | Valid UTF-8 for non-BMP code point |
+| Sequence with invalid continuation byte | `C3 28` | Invalid UTF-8 |
+| Truncated sequence | `F0 9F 98` | Invalid UTF-8 at end of input |
+| Overlong encoding | `C0 AF` | Not valid UTF-8 |
+| Bytes encoding surrogate range | `ED A0 80` | Not valid UTF-8 |
+| Value beyond Unicode range | `F4 90 80 80` | Not valid UTF-8 |
 
-Không cần tự viết một decoder bằng các điều kiện byte này. Chúng là ví dụ để xây tiêu chí kiểm thử và hiểu chính sách. Khi triển khai, nên dùng decoder có chế độ báo lỗi rõ ràng và bảo đảm lớp trước không âm thầm sửa dữ liệu trước khi decoder đó được gọi.
+You do not need to hand-write a decoder from these byte conditions. They are examples for test criteria and policy understanding. In implementation, use a decoder with explicit error reporting and ensure earlier layers do not silently alter data before that decoder runs.
 
-### 5.2. JSON escape có thể tạo một vấn đề sau bước UTF-8
+### 5.2. JSON escapes can create issues after the UTF-8 step
 
-Một body chứa các ký tự ASCII của escape `\uD800` có thể hoàn toàn hợp lệ ở lớp UTF-8. Vấn đề xuất hiện khi JSON parser chuyển escape thành nội dung chuỗi: đó là một high surrogate không có low surrogate ghép cặp.
+A body containing the ASCII characters of escape `\uD800` can be completely valid at the UTF-8 layer. The issue arises when the JSON parser converts the escape into string content: it is a high surrogate with no paired low surrogate.
 
-Một số môi trường có thể giữ chuỗi như vậy trong biểu diễn UTF-16. Vì thế, nếu hợp đồng yêu cầu chuỗi chỉ chứa Unicode scalar value hợp lệ, phải kiểm tra kết quả chuỗi sau parse hoặc cấu hình parser thực thi yêu cầu tương đương. Chỉ kiểm tra byte UTF-8 không bao phủ được lớp này.
+Some environments can hold such a string in UTF-16 representation. Hence, if the contract requires strings containing valid Unicode scalar values only, check the post-parse string or configure the parser to enforce the equivalent rule. Checking UTF-8 bytes alone does not cover this layer.
 
-Một cặp surrogate đúng trong UTF-16 biểu diễn một code point ngoài BMP; bản thân cặp đúng đó không phải lỗi. Không từ chối toàn bộ surrogate code unit mà bỏ qua cấu trúc ghép cặp, vì cách làm đó sẽ loại cả các ký tự hợp lệ ngoài BMP.
+A valid surrogate pair in UTF-16 represents a non-BMP code point; a valid pair itself is not an error. Do not reject all surrogate code units while ignoring pairing structure, as that would reject valid non-BMP characters.
 
-### 5.3. Hợp lệ về biểu diễn chưa phải hợp lệ theo chính sách field
+### 5.3. Valid encoding does not mean valid per field policy
 
-NUL, nhiều ký tự điều khiển và các ký tự có tác động hiển thị có thể được biểu diễn hợp lệ về mặt encoding. Việc một field cho phép chúng hay không là chính sách ứng dụng cần được đặc tả riêng.
+NUL, many control characters, and display-affecting characters can all be validly encoded. Whether a field allows them is an application policy needing separate specification.
 
-Một field tên hiển thị một dòng có thể cấm các nhóm điều khiển xác định. Một field nội dung nhiều dòng lại có thể cần newline. Một mã máy có thể chỉ chấp nhận ASCII. Không nên gọi mọi ký tự bị chính sách nghiệp vụ cấm là “UTF-8 sai”.
+A single-line display name field may forbid specific control groups. A multi-line content field may need newlines. A machine code may accept ASCII only. Never call characters forbidden by business policy "invalid UTF-8."
 
-Tương tự, không được suy ra mọi code point có hình dạng lạ đều không hợp lệ về Unicode. Chính sách về chữ viết, dấu kết hợp hoặc khả năng hiển thị phải được đánh giá theo loại dữ liệu và người dùng mà sản phẩm hỗ trợ.
+Likewise, do not infer that any unusual-looking code point is invalid Unicode. Policies on scripts, combining marks, or renderability must be evaluated against the data type and users the product supports.
 
-## 6. Giới hạn độ dài phải gắn với đơn vị
+## 6. Length limits must be tied to units
 
-“Tên tối đa 80 ký tự” có thể được hiểu thành byte UTF-8, UTF-16 code unit, Unicode code point hoặc cụm ký tự hiển thị. Các cách đếm này không luôn bằng nhau.
+"Name max 80 characters" can mean UTF-8 bytes, UTF-16 code units, Unicode code points, or visible character clusters. These counts are not always equal.
 
-| Nội dung | Byte UTF-8 | UTF-16 code unit | Unicode code point |
+| Content | UTF-8 bytes | UTF-16 code units | Unicode code points |
 | --- | ---: | ---: | ---: |
 | `A` | 1 | 1 | 1 |
-| `é` một code point | 2 | 1 | 1 |
-| `e` và dấu kết hợp | 3 | 2 | 2 |
+| Precomposed `é` | 2 | 1 | 1 |
+| `e` + combining mark | 3 | 2 | 2 |
 | Emoji `U+1F600` | 4 | 2 | 1 |
 
-Bảng chỉ xét nội dung chuỗi, chưa gồm dấu ngoặc kép, escape hoặc phần còn lại của JSON. Số code point cũng không luôn bằng số ký tự mà người dùng cảm nhận, vì một cụm hiển thị có thể gồm nhiều code point.
+The table considers string content only, excluding quotes, escapes, or the rest of JSON. Code point count also does not always equal perceived characters, since one display cluster can comprise multiple code points.
 
-Một thiết kế có thể dùng nhiều giới hạn đồng thời: giới hạn body bằng byte để kiểm soát tài nguyên, giới hạn field trước normalization để chặn chi phí và giới hạn sau normalization theo đơn vị sản phẩm đã chọn. Tầng lưu trữ và đầu ra phải hỗ trợ miền đã chấp nhận.
+A design can apply multiple limits simultaneously: body limits in bytes to control resources, pre-normalization field limits to cap cost, and post-normalization limits in the chosen product unit. Storage and output layers must support the accepted domain.
 
-Không đợi đến khi đã đọc toàn bộ một stream không giới hạn mới đo độ dài String. Với xử lý streaming, cần giữ trạng thái decoder giữa các chunk; một sequence UTF-8 hợp lệ có thể bị chia ở ranh giới hai chunk. Chỉ đến khi hết stream mà sequence vẫn thiếu thì mới kết luận bị cắt.
+Do not wait until reading an entire unbounded stream before measuring string length. With streaming processing, maintain decoder state across chunks; a valid UTF-8 sequence can split across a chunk boundary. Only when the stream ends with an incomplete sequence should it be rejected as truncated.
 
-## 7. Normalization theo từng field
+## 7. Per-field normalization
 
-Normalization không phải bước bắt buộc cho mọi dữ liệu. Nếu một field chọn NFC, yêu cầu cần ghi rõ normalization diễn ra trước kiểm tra nghiệp vụ nào, giá trị nào được lưu và dùng để tìm kiếm hoặc kiểm tra trùng.
+Normalization is not mandatory for all data. If a field chooses NFC, the requirement must state before which business check normalization occurs, which value is stored, and which is used for search or duplicate detection.
 
-Ví dụ, tên hiển thị có thể được chuẩn hóa NFC để tránh lưu nhiều biểu diễn tương đương theo chính sách sản phẩm. Một mã định danh ASCII không cần normalization để mở rộng đầu vào ngoài ASCII. Token hoặc nội dung được xác minh chữ ký phải được xử lý theo giao thức của nó, không tự normalize trước khi xác minh.
+For instance, display names can be NFC-normalized to avoid storing equivalent variants per product policy. An ASCII identifier does not need normalization to widen input beyond ASCII. Tokens or signature-verified content must follow their protocol rather than normalizing prior to verification.
 
-Các dạng normalization khác nhau có mục đích khác nhau. Không đổi NFC thành một dạng compatibility normalization chỉ vì muốn “làm sạch mạnh hơn”: việc đó có thể gộp các ký tự mà hợp đồng trước đó còn phân biệt.
+Different normalization forms serve different purposes. Never switch NFC to compatibility normalization just to "clean harder": doing so can merge characters the contract intentionally distinguished.
 
-Normalization cũng không giải quyết toàn bộ ký tự nhìn giống nhau giữa các hệ chữ, không cấp quyền sử dụng một định danh và không thay thế chính sách tên duy nhất. Nếu định danh ảnh hưởng bảo mật hoặc gây nhầm lẫn danh tính, đó là các yêu cầu riêng cần được thiết kế rõ.
+Normalization also does not resolve all lookalike characters across scripts, grant permission to use an identifier, or replace unique-name policies. If identifiers affect security or cause identity confusion, those are separate requirements needing explicit design.
 
-## 8. Minh họa Java: decode nghiêm ngặt và kiểm tra chuỗi sau parse
+## 8. Java illustration: strict decoding and post-parse string checks
 
-Ví dụ sau minh họa hai trách nhiệm khác nhau:
+The example illustrates two distinct responsibilities:
 
-- Giải mã một body UTF-8 đã được thu nhận trong giới hạn.
-- Kiểm tra `displayName` sau khi JSON parser đã tạo String.
+- Decoding a UTF-8 body captured within bounds.
+- Validating `displayName` after the JSON parser produces a String.
 
-Hợp đồng minh họa cho `displayName` là: tối đa 256 code point trước normalization, chuẩn hóa NFC, sau đó có từ 1 đến 80 code point, không chỉ gồm khoảng trắng theo `String.isBlank()`, không có điều khiển C0 hoặc C1. Không tự trim và không tự đổi hoa thường.
+The illustrative contract for `displayName` is: at most 256 code points before normalization, NFC-normalized, then 1 to 80 code points, not whitespace-only per `String.isBlank()`, and no C0 or C1 control characters. Do not auto-trim or change case.
 
 ```java
 import java.nio.ByteBuffer;
@@ -277,107 +277,107 @@ public final class Utf8InputPolicy {
 }
 ```
 
-Các điểm cần hiểu khi dùng minh họa:
+Key points when applying this illustration:
 
-1. `decodeBody()` được gọi trên byte gốc của lớp body mà endpoint đã quyết định hỗ trợ. Nếu framework đã chuyển body thành String bằng chế độ thay thế, gọi hàm này trên byte được encode lại từ String không khôi phục được bằng chứng về byte ban đầu.
-2. Việc kiểm tra `byte[].length` không tự giới hạn chi phí thu nhận body. HTTP adapter vẫn phải chặn số byte thực đọc trước khi cấp phát quá nhiều bộ nhớ.
-3. JSON parser nằm giữa hai hàm. Nó phải xử lý cấu trúc, escape, kiểu field và các quy tắc schema đã công bố; không truyền cả văn bản JSON vào hàm kiểm tra tên.
-4. Kiểm tra surrogate diễn ra sau parse để bao phủ cả chuỗi do escape tạo ra.
-5. Giới hạn 512 UTF-16 code unit là trần sớm cho field thô. Với tối đa 256 code point hợp lệ, mỗi code point dùng không quá hai code unit; giới hạn nghiệp vụ cuối vẫn được tính riêng sau NFC.
-6. Hệ thống sử dụng String được trả về từ `validateDisplayName()` cho các kiểm tra và lưu trữ tiếp theo. Không validate kết quả normalized rồi quay lại lưu giá trị raw trong cùng vai trò nghiệp vụ.
+1. `decodeBody()` runs on the raw bytes of the body layer supported by the endpoint. If the framework already converted the body into a String using replacement mode, calling this on bytes re-encoded from that String cannot recover evidence of the original bytes.
+2. Checking `byte[].length` does not itself bound body-ingestion cost. The HTTP adapter must still cap actual bytes read before allocating excessive memory.
+3. The JSON parser sits between the two methods. It must handle structure, escapes, field types, and published schema rules; never pass the whole JSON text into the name validator.
+4. Surrogate checks occur after parsing to cover strings produced by escapes.
+5. The 512 UTF-16 code-unit limit is an early cap on the raw field. With at most 256 valid code points, each code point takes at most two code units; the final business limit is still computed separately after NFC.
+6. The system uses the String returned from `validateDisplayName()` for subsequent checks and storage. Do not validate the normalized result and then persist the raw value in the same business role.
 
-Chính sách minh họa không tuyên bố tên đã an toàn cho mọi ngữ cảnh hiển thị, không giải quyết toàn bộ ký tự gây nhầm lẫn và không xác định quyền sửa hồ sơ. Những trách nhiệm đó cần kiểm soát riêng.
+This illustrative policy does not claim the name is safe in every rendering context, does not solve all cross-script confusables, and does not determine profile edit permissions. Those responsibilities require separate controls.
 
-## 9. Encoding validation cho các kênh khác
+## 9. Encoding validation for other channels
 
-### 9.1. Query parameter và path
+### 9.1. Query parameters and paths
 
-Cần xác định gateway, HTTP server và framework parse, decode và chuyển tiếp những thành phần nào. Khi ứng dụng nhận một giá trị đã decode, nó kiểm tra giá trị đó theo schema, không tự thực hiện thêm một vòng URL decode.
+Identify which components the gateway, HTTP server, and framework parse, decode, and forward. When the application receives an already-decoded value, validate it against the schema rather than performing another round of URL decoding.
 
-Chính sách với escape sai, encoding sai và tham số lặp phải nhất quán giữa các lớp. Nếu proxy chấp nhận một dạng mà backend hiểu khác, việc chặn ở một lớp riêng lẻ có thể không bảo vệ đúng tài nguyên được truy cập cuối cùng.
+Policies for invalid escapes, bad encoding, and duplicate parameters must stay consistent across layers. If a proxy accepts a form that the backend interprets differently, blocking at one layer alone may fail to protect the resource actually accessed.
 
-Với path, cần phân biệt cấu trúc đường dẫn với dữ liệu trong một segment. Không decode toàn bộ URI theo cách làm thay đổi ranh giới thành phần rồi mới giả định kết quả vẫn trỏ tới cùng tài nguyên. Đối với định danh tài nguyên, ánh xạ một ID có hợp đồng rõ thường dễ kiểm soát hơn cho phép người dùng cung cấp đường dẫn tùy ý.
+For paths, distinguish path structure from data inside a segment. Do not decode the entire URI in a way that alters component boundaries and assume the result still points to the same resource. For resource identifiers, mapping an ID with a clear contract is usually easier to control than letting users supply arbitrary paths.
 
-### 9.2. File import
+### 9.2. File imports
 
-Một file CSV hoặc văn bản cần hợp đồng charset, BOM, dấu phân cách và lỗi parse riêng. Không coi mọi file tải lên là UTF-8 hoặc dựa duy nhất vào phần mở rộng để quyết định cách đọc.
+A CSV or text file requires a separate contract for charset, BOM, delimiters, and parse errors. Do not treat every uploaded file as UTF-8 or rely solely on file extensions to decide how to read it.
 
-Nếu sản phẩm hỗ trợ một tập charset cho import, nguồn khai báo, cách lựa chọn và giới hạn fallback phải rõ. Kết quả import phải cho biết lỗi ở đâu theo cách không tiết lộ dữ liệu vượt phạm vi, đồng thời có chính sách về ghi một phần hay rollback toàn bộ.
+If the product supports multiple charsets for imports, the declaration source, selection mechanism, and fallback limits must be explicit. Import results must report where errors occurred without leaking out-of-scope data, along with a policy for partial writes versus full rollback.
 
-File nhị phân không nên bị đưa qua decoder ký tự như một bước “làm sạch”. Nó cần validation định dạng, kích thước và cách xử lý phù hợp với loại file.
+Binary files should not be passed through a character decoder as a "cleaning" step. They need format validation, size limits, and handling appropriate to the file type.
 
-### 9.3. Field Base64
+### 9.3. Base64 fields
 
-Field chứa Base64 cần quy định biến thể alphabet, padding, khoảng trắng có được chấp nhận không và giới hạn byte sau decode. Chấp nhận mọi biến thể mà một thư viện có thể đọc được có thể rộng hơn hợp đồng API.
+Base64 fields must specify alphabet variant, padding, whether whitespace is accepted, and post-decode byte limits. Accepting every variant a library happens to read may be broader than the API contract.
 
-Decode Base64 thành công chỉ chứng minh dữ liệu đạt quy tắc biểu diễn tương ứng. Nếu payload được công bố là ảnh hoặc tài liệu, nó vẫn cần kiểm tra định dạng và chính sách của loại dữ liệu đó.
+Successfully decoding Base64 proves only that data meets the corresponding encoding rules. If the payload is declared as an image or document, it still needs format validation and policies for that data type.
 
-### 9.4. Message và dữ liệu nội bộ
+### 9.4. Messages and internal data
 
-Consumer cần biết schema và encoding của message; không nên dùng charset mặc định của tiến trình. Dữ liệu đi qua hệ thống cũ hoặc một đường nhập khác vẫn có thể không thỏa hợp đồng hiện tại.
+Consumers must know the message schema and encoding; do not use the process's default charset. Data coming through legacy systems or another ingestion path may still fail the current contract.
 
-Tuy nhiên, không cần decode lại một String nội bộ chỉ vì muốn “kiểm tra UTF-8”. Byte gốc và lớp ký tự là hai biên khác nhau. Nếu ứng dụng cần bảo đảm String không có surrogate lẻ hoặc cần một chính sách field, hãy kiểm tra trực tiếp bất biến đó ở biên phù hợp.
+However, do not re-decode an internal String merely to "check UTF-8." Raw bytes and the character layer are two different boundaries. If the application needs to guarantee a String has no lone surrogates or satisfies a field policy, verify that invariant directly at the right boundary.
 
-## 10. Thiết kế tiêu chí kiểm thử
+## 10. Designing test criteria
 
-Phần này mô tả bằng chứng mà yêu cầu cần có, chưa phải một vòng chạy QA nội dung hoặc thực thi bộ kiểm thử của dự án.
+This section describes the evidence required by the requirement; it is not an internal QA run or execution of the project's test suite.
 
-### 10.1. Ma trận biểu diễn
+### 10.1. Representation matrix
 
-| Tình huống | Kết quả theo hợp đồng endpoint minh họa |
+| Scenario | Outcome per illustrative endpoint contract |
 | --- | --- |
-| JSON UTF-8 có tên tiếng Việt hợp lệ | Parse và kiểm tra field thành công nếu các điều kiện khác đạt |
-| Cùng giá trị qua ký tự trực tiếp và JSON escape hợp lệ | Cùng giá trị ứng dụng sau parse |
-| Byte UTF-8 lỗi hoặc sequence bị cắt khi hết body | Từ chối với `INVALID_UTF8`; không tạo hồ sơ |
-| Body có UTF-8 BOM | Từ chối theo chính sách BOM của endpoint |
-| Charset khai báo ngoài UTF-8 | Từ chối ở adapter theo hợp đồng media type |
-| Body UTF-8 hợp lệ nhưng JSON sai cú pháp | Từ chối do lỗi JSON, không gắn nhãn sai thành lỗi UTF-8 |
-| JSON escape tạo surrogate lẻ | Từ chối ở parser hoặc bước kiểm tra String tương ứng |
-| Cặp surrogate đúng biểu diễn code point ngoài BMP | Được xét như ký tự hợp lệ về biểu diễn, rồi kiểm tra chính sách field |
-| Hai tên tương đương canonical trước NFC | Đưa về cùng dạng NFC theo chính sách tên hiển thị |
-| `U+FFFD` được gửi bằng UTF-8 hợp lệ | Không kết luận là lỗi decode chỉ dựa vào code point này |
-| NUL hoặc điều khiển C0/C1 trong tên | Từ chối theo chính sách tên, dù encoding có thể hợp lệ |
+| UTF-8 JSON with valid Vietnamese name | Parses and passes field checks if other conditions pass |
+| Same value via direct characters and valid JSON escape | Identical application value post-parse |
+| Malformed UTF-8 bytes or truncated sequence at end of body | Reject with `INVALID_UTF8`; no profile created |
+| Body with UTF-8 BOM | Reject per endpoint BOM policy |
+| Declared charset other than UTF-8 | Reject at adapter per media type contract |
+| Valid UTF-8 body with invalid JSON syntax | Reject as JSON error, do not mislabel as UTF-8 error |
+| JSON escape producing lone surrogate | Reject at parser or corresponding String check |
+| Valid surrogate pair representing non-BMP code point | Treated as valid representation, then checked against field policy |
+| Two canonically equivalent names pre-NFC | Normalized to the same NFC form per display name policy |
+| `U+FFFD` sent in valid UTF-8 | Do not treat as decode failure solely from this code point |
+| NUL or C0/C1 controls in name | Reject per name policy, even though encoding is valid |
 
-Kết quả “đạt encoding” không có nghĩa là toàn bộ request được chấp nhận. Một tên đúng UTF-8 vẫn có thể vượt độ dài hoặc người gọi có thể không có quyền sửa hồ sơ.
+Passing encoding does not mean the entire request is accepted. A valid UTF-8 name can still exceed length bounds or the caller may lack permission to edit the profile.
 
-### 10.2. Kiểm thử kích thước và ranh giới stream
+### 10.2. Size and stream-boundary tests
 
-Cần có trường hợp body đúng giới hạn và vượt giới hạn byte, field đúng giới hạn và vượt giới hạn trước hoặc sau normalization. Các trường hợp ASCII, ký tự nhiều byte và code point ngoài BMP giúp phát hiện việc dùng nhầm đơn vị đếm.
+Include cases right at and over the body byte limit, and field right at and over limits before or after normalization. ASCII, multi-byte characters, and non-BMP code points help detect wrong counting units.
 
-Với đọc theo chunk, chia một sequence nhiều byte ở từng vị trí ranh giới để chứng minh decoder giữ trạng thái. Một chunk kết thúc giữa sequence chưa phải lỗi cuối cùng; kết thúc toàn bộ stream giữa sequence mới phải bị từ chối theo hợp đồng.
+For chunked reading, split a multi-byte sequence at every byte boundary to prove the decoder maintains state. A chunk ending mid-sequence is not yet a final error; only an entire stream ending mid-sequence must be rejected per contract.
 
-Nếu có kênh hỗ trợ giải nén, kiểm thử riêng giới hạn sau giải nén. Với endpoint minh họa không hỗ trợ nén, kiểm tra adapter từ chối content coding ngoài phạm vi trước khi xử lý như body JSON thông thường.
+If a channel supports decompression, test post-decompression limits separately. For the illustrative endpoint without compression support, verify the adapter rejects out-of-scope content codings before treating the body as ordinary JSON.
 
-### 10.3. Kiểm thử tính nhất quán xuyên thành phần
+### 10.3. Cross-component consistency tests
 
-Kiểm tra luồng đi qua gateway và backend thực tế để xác định không có bước trung gian thay byte lỗi, decode thêm hoặc tự chuyển charset. Chỉ kiểm thử một hàm Java với byte đầu vào chưa chứng minh đường HTTP sản xuất đã sử dụng cùng chính sách.
+Test real flows through gateway and backend to ensure no intermediate step substitutes bad bytes, decodes again, or switches charsets automatically. Testing a Java method with raw bytes alone does not prove the production HTTP path uses the same policy.
 
-Các kiểm thử tích hợp cần chứng minh request bị từ chối không tạo bản ghi, không phát message nghiệp vụ và không bị xử lý lại bằng một bộ mã fallback. Mã lỗi và điểm từ chối phải phản ánh đúng lớp gây lỗi.
+Integration tests must prove rejected requests create no records, emit no business messages, and are not retried under a fallback charset. Error codes and rejection points must reflect the failing layer accurately.
 
-Đối với dữ liệu lưu trữ, cần kiểm tra round trip theo miền được hỗ trợ: giá trị chuẩn hóa được lưu, đọc lại và hiển thị qua cơ chế đầu ra phù hợp mà không bị đổi thành chuỗi lỗi. Round trip phục vụ tính toàn vẹn; nó không thay thế kiểm thử quyền hay an toàn đầu ra.
+For stored data, test round-trip behavior across supported domains: the normalized value is persisted, read back, and rendered through appropriate output mechanisms without corrupting into error strings. Round-trip tests verify integrity; they do not replace authorization or output-safety tests.
 
-## 11. Lỗi, logging và quản trị hợp đồng
+## 11. Errors, logging, and contract governance
 
-Một lỗi encoding có thể xuất hiện trước khi có String hợp lệ. Hệ thống không nên cố decode bằng một charset khác chỉ để phản chiếu toàn bộ dữ liệu đó trong phản hồi lỗi hoặc log.
+An encoding error can occur before a valid String exists. The system should not attempt decoding under another charset just to echo that entire data into error responses or logs.
 
-Thông tin quan sát có thể gồm mã lỗi, route, số byte đã đọc trong giới hạn, correlation ID và lớp từ chối. Không ghi nguyên credential, body nhạy cảm hoặc dữ liệu nhị phân không giới hạn. Nếu cần mẫu byte phục vụ điều tra, phải có chính sách riêng về quyền truy cập, giới hạn và thời hạn lưu giữ.
+Observability metadata may include error code, route, bounded bytes read, correlation ID, and rejection layer. Never log raw credentials, sensitive bodies, or unbounded binary data. If byte samples are needed for investigation, enforce a separate policy on access permissions, size caps, and retention.
 
-Phản hồi cho client nên dùng mã lỗi ổn định. HTTP adapter quyết định mapping trạng thái phù hợp cho lỗi media type, body quá lớn, encoding sai và dữ liệu field sai. Không để exception decoder hoặc stack trace trở thành phản hồi công khai mặc định.
+Client responses should use stable error codes. The HTTP adapter defines status mappings for media type errors, oversized bodies, bad encoding, and invalid field data. Do not let decoder exceptions or stack traces become default public responses.
 
-Hợp đồng encoding cần được quản lý cùng schema của từng đường vào. Thay đổi từ “tự sửa byte lỗi” sang “từ chối” có thể phát hiện client cũ đang gửi sai dữ liệu; đó là lý do cần kế hoạch triển khai và quan sát, không phải lý do để tiếp tục coi dữ liệu bị sửa là nguyên vẹn.
+Encoding contracts must be managed alongside each entry path's schema. Moving from "auto-fix bad bytes" to "reject" may expose legacy clients sending malformed data; that warrants rollout planning and monitoring, not continuing to treat altered data as intact.
 
-Nếu cùng dữ liệu được dùng để kiểm tra trùng, ký, hash hoặc liên kết định danh, phải xác định chính xác thao tác nào dùng byte gốc và thao tác nào dùng giá trị sau parse hoặc normalization. Các quyết định đó thuộc giao thức và mô hình dữ liệu, không nên được suy từ một tiện ích String dùng chung.
+If the same data is used for duplicate checks, signing, hashing, or identity linking, specify precisely which operations use raw bytes and which use post-parse or normalized values. Those decisions belong to the protocol and data model, not inferred from a shared String helper.
 
-## 12. Những yêu cầu cần tránh
+## 12. Requirements to avoid
 
-| Yêu cầu mơ hồ | Cách diễn đạt có thể kiểm chứng |
+| Vague requirement | Verifiable phrasing |
 | --- | --- |
-| “Hệ thống dùng UTF-8” | Chỉ rõ từng biên byte, charset chấp nhận, decoder và chính sách lỗi |
-| “Decode đến khi chuỗi sạch” | Mỗi lớp biểu diễn có chủ sở hữu và số lần xử lý theo giao thức |
-| “Thấy ký tự thay thế thì coi là byte lỗi” | Decoder báo lỗi trên byte gốc; chính sách `U+FFFD` của field được xét riêng |
-| “Mọi tên tối đa 80 ký tự” | Ghi rõ đơn vị và thời điểm đếm trước hoặc sau normalization |
-| “UTF-8 đúng thì dữ liệu an toàn” | Tách encoding, parse, schema, nghiệp vụ, quyền và kiểm soát tại điểm sử dụng |
-| “Normalize mọi dữ liệu trước khi dùng” | Chọn chính sách cho từng field; tôn trọng giao thức chữ ký và token |
-| “Framework tự lo hết” | Xác minh cấu hình và luồng thực tế không thay byte lỗi hoặc decode lặp |
+| "The system uses UTF-8" | Specify each byte boundary, accepted charsets, decoder, and error policy |
+| "Decode until the string is clean" | Each representation layer has an owner and protocol-defined pass count |
+| "Seeing a replacement char means bad bytes" | Decoder reports errors on raw bytes; field policy for `U+FFFD` is evaluated separately |
+| "All names max 80 characters" | Specify unit and counting timing before or after normalization |
+| "Valid UTF-8 means safe data" | Separate encoding, parsing, schema, business rules, authorization, and point-of-use controls |
+| "Normalize all data before use" | Select per-field policies; respect signature and token protocols |
+| "The framework handles everything" | Verify actual settings and flows neither substitute bad bytes nor double-decode |
 
-Encoding validation bảo vệ sự nhất quán giữa dữ liệu được nhận, dữ liệu được kiểm tra và dữ liệu được dùng. Một đặc tả tốt chỉ ra rõ từng lớp biểu diễn, chính sách lỗi và nơi thực thi; nhờ đó các kiểm soát bảo mật phía sau có thể dựa trên một giá trị đã được hiểu thống nhất.
+Encoding validation protects consistency between received data, validated data, and used data. A sound specification explicitly defines every representation layer, error policy, and enforcement point so downstream security controls can rely on a uniformly understood value.

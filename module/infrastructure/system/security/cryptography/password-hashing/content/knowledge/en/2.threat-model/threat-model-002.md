@@ -1,146 +1,146 @@
-# Tấn công nhồi credential (Credential Stuffing)
+# Credential Stuffing Attacks
 
-## 1. Vấn đề cần nhận diện
+## 1. Identifying the Problem
 
-**Credential stuffing** là hành vi sử dụng hàng loạt **cặp định danh và mật khẩu đã bị lộ** (thường từ một dịch vụ khác) để thử đăng nhập vào hệ thống mục tiêu. Kẻ tấn công khai thác việc người dùng **tái sử dụng mật khẩu** giữa nhiều dịch vụ. Khác với cách đoán một mật khẩu chưa biết, mỗi lần thử trong credential stuffing có thể đã chứa một mật khẩu thật của nạn nhân; câu hỏi của kẻ tấn công là liệu mật khẩu đó còn dùng được ở hệ thống mục tiêu hay không.
+**Credential stuffing** is the practice of using large numbers of **leaked identifier-and-password pairs** (typically from another service) to attempt logins on a target system. Attackers exploit the fact that users **reuse passwords** across multiple services. Unlike guessing an unknown password, each attempt in credential stuffing may already contain a victim's real password; the attacker's question is whether that password still works on the target system.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, chủ đề này đặt password hashing vào đúng ranh giới bảo vệ: Argon2id, bcrypt, scrypt và PBKDF2 giúp giảm khả năng khôi phục mật khẩu từ **cơ sở dữ liệu hash bị đánh cắp**; chúng **không tự chặn** một yêu cầu đăng nhập trực tuyến khi kẻ tấn công đã biết chính xác mật khẩu mà người dùng đang sử dụng. Vì vậy, an toàn mật khẩu phải được thiết kế đồng thời ở tầng **lưu trữ hash**, **xác minh đăng nhập** và **chống chiếm đoạt tài khoản**.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, this topic places password hashing within its proper protective boundary: Argon2id, bcrypt, scrypt, and PBKDF2 help reduce the likelihood of recovering passwords from a **stolen hash database**; they **do not automatically block** an online login request when the attacker already knows the exact password the user is using. Therefore, password security must be designed simultaneously at the **hash storage**, **login verification**, and **account takeover prevention** layers.
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-- Phân biệt credential stuffing với brute force, password spraying và bẻ khóa hash ngoại tuyến.
-- Xác định tài sản, tác nhân, điểm vào và ranh giới tin cậy của cuộc tấn công.
-- Thiết kế phòng vệ theo nhiều lớp cho luồng đăng nhập mà không gây khóa tài khoản hàng loạt ngoài ý muốn.
-- Đề xuất tín hiệu phát hiện, quy trình ứng phó và tiêu chí kiểm chứng hiệu quả.
+- Distinguish credential stuffing from brute force, password spraying, and offline hash cracking.
+- Identify the assets, actors, entry points, and trust boundaries of the attack.
+- Design multi-layered defenses for the login flow without causing unintended mass account lockouts.
+- Propose detection signals, incident response procedures, and effectiveness verification criteria.
 
-## 2. Một tình huống điển hình
+## 2. A Typical Scenario
 
-Giả sử một người dùng có tài khoản tại **Dịch vụ A** và **Dịch vụ B**, cùng sử dụng một mật khẩu. Sau khi dữ liệu đăng nhập từ A bị lộ và mật khẩu bị tiết lộ hoặc khôi phục, kẻ tấn công dùng cặp email/mật khẩu đó để thử tại B. Nếu mật khẩu vẫn trùng và B chỉ yêu cầu mật khẩu, kẻ tấn công có thể đăng nhập hợp lệ dù B chưa từng bị rò rỉ cơ sở dữ liệu.
+Suppose a user has accounts on **Service A** and **Service B**, using the same password. After login data from A is exposed and the password is leaked or recovered, an attacker uses that email/password pair to try logging in to B. If the password still matches and B only requires a password, the attacker can log in legitimately even though B has never suffered a database breach.
 
 ```mermaid
 flowchart LR
-    L["Cặp email / mật khẩu bị lộ từ Dịch vụ A"]
-    R["Yêu cầu đăng nhập tự động vào Dịch vụ B"]
-    V["B xác minh mật khẩu với hash đã lưu"]
-    M{"Mật khẩu còn trùng?"}
-    F["Thất bại: ghi nhận và giới hạn rủi ro"]
-    S["Đúng mật khẩu: tiếp tục kiểm tra MFA / rủi ro"]
-    T["Chỉ cấp phiên sau khi hoàn tất mọi bước xác thực"]
+    L["Leaked email / password pair from Service A"]
+    R["Automated login request to Service B"]
+    V["B verifies password against stored hash"]
+    M{"Does the password match?"}
+    F["Failure: log and limit risk"]
+    S["Correct password: proceed to MFA / risk checks"]
+    T["Issue session only after all authentication steps complete"]
 
     L --> R --> V --> M
-    M -- "Không" --> F
-    M -- "Có" --> S --> T
+    M -- "No" --> F
+    M -- "Yes" --> S --> T
 ```
 
-Điểm mấu chốt: thao tác `verify(password, storedHash)` có thể hoàn toàn chính xác và thuật toán hash vẫn mạnh. Vấn đề là **bí mật đầu vào đã không còn bí mật đối với kẻ tấn công**. Việc nâng tham số Argon2id, đổi salt hoặc mã hóa cơ sở dữ liệu không khiến một mật khẩu đã lộ trở nên không hợp lệ.
+The key point: `verify(password, storedHash)` may be completely accurate and the hashing algorithm still strong. The problem is that **the input secret is no longer secret to the attacker**. Raising Argon2id parameters, changing salts, or encrypting the database does not make an already-exposed password invalid.
 
-### Phân biệt các mối đe dọa dễ nhầm
+### Distinguishing Easily Confused Threats
 
-| Hình thức | Kẻ tấn công có gì? | Cách thử chủ yếu | Lớp phòng vệ then chốt |
+| Technique | What does the attacker have? | Primary testing method | Key defensive layer |
 |---|---|---|---|
-| **Credential stuffing** | Nhiều cặp tên đăng nhập/mật khẩu từ nguồn khác | Thử cặp đã biết qua giao diện đăng nhập **trực tuyến** | Chặn mật khẩu đã lộ, MFA/passkey, giới hạn và phát hiện hành vi bất thường |
-| **Brute force trực tuyến** | Có thể biết định danh nhưng không biết mật khẩu | Thử nhiều mật khẩu cho một hoặc nhiều tài khoản | Rate limiting, kiểm soát rủi ro, MFA, chính sách mật khẩu phù hợp |
-| **Password spraying** | Danh sách nhiều tài khoản, một vài mật khẩu phổ biến | Thử cùng mật khẩu trên nhiều tài khoản, thường phân tán thời gian | Phát hiện mẫu xuyên tài khoản, chặn mật khẩu phổ biến, MFA |
-| **Bẻ khóa hash ngoại tuyến** | Bản sao hash/salt từ dữ liệu bị đánh cắp | Kiểm tra các phỏng đoán trên máy của kẻ tấn công, không cần gửi login | Argon2id/scrypt/bcrypt/PBKDF2 với cấu hình đủ mạnh, salt độc lập và bảo vệ dữ liệu |
+| **Credential stuffing** | Many username/password pairs from external sources | Testing known pairs through the **online** login interface | Blocking breached passwords, MFA/passkeys, rate limiting, and anomaly detection |
+| **Online brute force** | May know the identifier, does not know the password | Trying many passwords against one or more accounts | Rate limiting, risk controls, MFA, appropriate password policy |
+| **Password spraying** | A list of many accounts, a few common passwords | Trying the same password across many accounts, often spread over time | Cross-account pattern detection, blocking common passwords, MFA |
+| **Offline hash cracking** | A copy of hashes/salts from stolen data | Testing guesses on the attacker's machine without sending logins | Properly configured Argon2id/scrypt/bcrypt/PBKDF2, independent salts, and data protection |
 
-Các hình thức có thể liên hệ với nhau: một vụ bẻ khóa hash tại A có thể tạo ra danh sách mật khẩu để nhồi vào B. Tuy nhiên, **bề mặt phòng vệ và dấu vết quan sát** ở từng giai đoạn là khác nhau.
+These techniques can be interconnected: an offline hash cracking incident at A can produce a password list to stuff into B. However, the **defensive surface and observable traces** at each stage are different.
 
-## 3. Mô hình đe dọa cho hệ thống xác thực
+## 3. Threat Model for the Authentication System
 
-### Tài sản và mục tiêu bảo vệ
+### Assets and Protection Goals
 
-| Tài sản | Hậu quả khi bị xâm phạm |
+| Asset | Impact if compromised |
 |---|---|
-| Tài khoản và danh tính người dùng | Đăng nhập trái phép, giả danh, thay đổi thông tin hoặc thực hiện thao tác dưới danh tính nạn nhân |
-| Phiên đăng nhập, refresh token và thiết bị tin cậy | Duy trì quyền truy cập sau lần đăng nhập ban đầu |
-| Dữ liệu và chức năng riêng tư | Lộ thông tin, gian lận, thay đổi quyền hoặc giao dịch trái phép |
-| Cơ chế đăng nhập và hạ tầng xác minh hash | Quá tải tài nguyên, giảm khả dụng cho người dùng hợp pháp |
-| Nhật ký, tín hiệu chống lạm dụng | Mất khả năng phát hiện, điều tra hoặc khôi phục sau sự cố |
+| User accounts and identities | Unauthorized login, impersonation, profile modification, or actions taken under the victim's identity |
+| Sessions, refresh tokens, and trusted devices | Maintaining access after the initial login |
+| Private data and functionality | Information disclosure, fraud, privilege changes, or unauthorized transactions |
+| Login mechanism and hash verification infrastructure | Resource exhaustion, degraded availability for legitimate users |
+| Logs and anti-abuse signals | Loss of ability to detect, investigate, or recover after an incident |
 
-**Tác nhân đe dọa:** kẻ có danh sách credential từ nguồn rò rỉ; có thể dùng tự động hóa, nhiều mạng hoặc nhiều thiết bị để phân tán lưu lượng. Không cần giả định kẻ đó đã xâm nhập vào cơ sở dữ liệu của hệ thống mục tiêu.
+**Threat actor:** someone holding credential lists from leaked sources; may use automation, multiple networks, or multiple devices to distribute traffic. The actor does not need to have compromised the target system's database.
 
-**Điểm vào:** trang hoặc API đăng nhập bằng mật khẩu, endpoint đăng nhập trên ứng dụng di động, luồng xác thực cũ, hoặc một giao diện khác cùng chấp nhận mật khẩu. **Ranh giới tin cậy** nằm giữa yêu cầu do khách bên ngoài điều khiển, bộ kiểm soát chống lạm dụng, dịch vụ xác thực, kho hash và hệ thống quản lý phiên. Mọi đường đi có thể cấp phiên đều phải áp dụng chính sách tương đương.
+**Entry points:** password login pages or APIs, mobile app login endpoints, legacy authentication flows, or any other interface that accepts passwords. **Trust boundaries** lie between client-controlled external requests, anti-abuse controls, the authentication service, the hash store, and the session management system. Every path capable of issuing a session must enforce equivalent policies.
 
-**Điều kiện làm tăng khả năng thành công:** người dùng tái sử dụng mật khẩu; không yêu cầu yếu tố bổ sung; có endpoint ít được kiểm soát; giới hạn chỉ theo IP; thông báo phản hồi làm lộ tài khoản tồn tại hoặc không; dấu hiệu tấn công không được theo dõi.
+**Conditions increasing likelihood of success:** users reusing passwords; lack of additional factors; poorly controlled endpoints; IP-only rate limits; responses that disclose whether an account exists; unmonitored attack indicators.
 
-### Chuỗi sự kiện
+### Sequence of Events
 
-1. Credential được lộ từ nguồn khác; có thể đã ở dạng văn bản rõ hoặc được khôi phục từ hash yếu.
-2. Kẻ tấn công gửi các lần đăng nhập cho nhiều định danh. Một phần thử nghiệm có thể đi qua các địa chỉ IP khác nhau.
-3. Hệ thống xác minh mật khẩu; các trường hợp mật khẩu được tái sử dụng sẽ vượt qua bước password verification.
-4. Nếu không có bước xác thực bổ sung hoặc kiểm tra rủi ro, hệ thống có thể cấp session/token cho kẻ tấn công.
-5. Kẻ tấn công có thể đọc dữ liệu, đổi email/khóa khôi phục, tạo phiên tồn tại lâu hoặc thực hiện giao dịch; việc này phụ thuộc quyền của tài khoản bị chiếm.
+1. Credentials are exposed from another source; they may already be plaintext or recovered from weak hashes.
+2. The attacker submits login attempts for many identifiers. Some attempts may route through different IP addresses.
+3. The system verifies the password; cases where passwords were reused pass the password verification step.
+4. Without additional authentication steps or risk checks, the system may issue a session/token to the attacker.
+5. The attacker can read data, change email/recovery keys, create long-lived sessions, or perform transactions, depending on the compromised account's permissions.
 
-Mô hình này nhấn mạnh **account takeover (ATO)** là mục tiêu, còn khối lượng đăng nhập bất thường chỉ là một biểu hiện. Một cuộc tấn công phân tán, tốc độ thấp vẫn có thể gây hại lớn.
+This model emphasizes **account takeover (ATO)** as the objective, while abnormal login volume is merely one symptom. A distributed, low-rate attack can still cause significant harm.
 
-## 4. Những kịch bản cần đưa vào thiết kế
+## 4. Scenarios to Include in the Design
 
-| Kịch bản | Dấu hiệu đáng chú ý | Rủi ro nếu phòng vệ chỉ có một lớp |
+| Scenario | Notable indicator | Risk if defense has only one layer |
 |---|---|---|
-| Một nguồn gửi thử nhiều tài khoản | Nhiều định danh thất bại từ cùng IP/thiết bị/kênh | Giới hạn theo tài khoản đơn lẻ bỏ lọt hành vi trên diện rộng |
-| Một tài khoản bị thử từ nhiều nguồn | Nhiều lần thất bại hoặc thử bất thường quanh cùng định danh | Giới hạn theo IP bị né tránh bởi lưu lượng phân tán |
-| Nhiều nguồn thử chậm trong thời gian dài | Tỷ lệ thất bại, mẫu định danh và nguồn rủi ro bất thường theo cửa sổ dài | Chỉ dùng ngưỡng đếm trong vài giây không phát hiện |
-| Đúng mật khẩu nhưng đăng nhập từ ngữ cảnh lạ | Thiết bị, phiên trước đó, vị trí mạng hoặc hành vi sau login thay đổi | Hash xác minh thành công bị hiểu sai là đủ tin cậy |
-| Giao diện phụ hoặc API cũ có chính sách khác | Cùng tài khoản nhưng tỷ lệ thử và quy tắc MFA khác nhau giữa các endpoint | Kẻ tấn công lựa chọn đường đăng nhập yếu nhất |
-| Gửi nhiều mật khẩu sai để tiêu hao CPU/RAM | Tăng đồng thời verify Argon2id/scrypt/bcrypt | Chính chi phí hash mạnh có thể bị khai thác thành rủi ro từ chối dịch vụ |
+| One source tests many accounts | Many failed identifiers from the same IP/device/channel | Per-account limits miss broad scanning |
+| One account tested from many sources | Many failures or unusual attempts targeting one identifier | Per-IP limits are evaded by distributed traffic |
+| Many sources test slowly over a long period | Abnormal failure rates, identifier patterns, and risk sources over long windows | Short-window thresholds of a few seconds fail to detect |
+| Correct password but login from an unusual context | Device, prior session, network location, or post-login behavior changes | Successful hash verification is mistaken for sufficient trust |
+| Secondary interface or legacy API has a different policy | Same account but different attempt rates and MFA rules across endpoints | Attacker chooses the weakest login path |
+| Sending many wrong passwords to exhaust CPU/RAM | Spike in concurrent Argon2id/scrypt/bcrypt verifications | The strong hash cost itself can be exploited for denial of service |
 
-**Lưu ý về tín hiệu:** IP có thể là NAT của công ty, mạng di động hoặc VPN được dùng hợp pháp; device fingerprint có thể thay đổi hoặc bị giả mạo. Không nên coi một IP hoặc dấu vân tay thiết bị là danh tính chắc chắn, cũng không tự động coi một quốc gia/mạng lạ là gian lận.
+**Note on signals:** an IP may be a corporate NAT, mobile carrier network, or legitimate VPN; a device fingerprint can change or be spoofed. Neither an IP nor a device fingerprint should be treated as definitive identity, nor should an unfamiliar country or network automatically be treated as fraud.
 
-## 5. Phòng vệ nhiều lớp: ngăn, phát hiện, giảm thiểu thiệt hại
+## 5. Multi-Layered Defense: Prevent, Detect, Mitigate
 
-### 5.1. Giảm giá trị của mật khẩu bị lộ
+### 5.1. Reduce the Value of Leaked Passwords
 
-**Passkey/WebAuthn** dùng xác thực bằng khóa gắn với nguồn gốc website (origin), qua đó loại bỏ hoặc giảm đáng kể việc phụ thuộc vào mật khẩu tái sử dụng. Với hệ thống vẫn cần mật khẩu, hãy hỗ trợ **MFA** đủ mạnh, ưu tiên yếu tố chống phishing cho tài khoản quan trọng. MFA chỉ hiệu quả khi được yêu cầu và kiểm chứng trước lúc cấp phiên có đầy đủ quyền; các đường fallback, khôi phục tài khoản và thiết bị tin cậy cũng phải được bảo vệ.
+**Passkeys/WebAuthn** authenticate using keys bound to the website's origin, thereby eliminating or greatly reducing reliance on reused passwords. For systems that still require passwords, support strong **MFA**, preferring phishing-resistant factors for critical accounts. MFA is only effective when required and verified before issuing a full-privilege session; fallback paths, account recovery, and trusted devices must also be protected.
 
-Khi người dùng **đăng ký hoặc đổi mật khẩu**, đối chiếu mật khẩu mới với tập mật khẩu đã biết bị lộ hoặc quá phổ biến bằng dịch vụ/phương pháp phù hợp, có chú ý quyền riêng tư. Không gửi hay lưu mật khẩu thô vào log, hệ thống phân tích, URL hoặc các dịch vụ không đáng tin. Thúc đẩy mật khẩu riêng cho từng dịch vụ, trình quản lý mật khẩu và thông báo hữu ích khi có nguy cơ lộ lọt.
+When users **register or change passwords**, check the new password against sets of known breached or overly common passwords using an appropriate privacy-preserving method/service. Never send or store raw passwords in logs, analytics systems, URLs, or untrusted services. Encourage unique passwords per service, password managers, and useful notifications when exposure risk is detected.
 
-### 5.2. Kiểm soát thử đăng nhập trước khi gọi hàm verify tốn tài nguyên
+### 5.2. Control Login Attempts Before Calling Expensive Verify Functions
 
-Áp dụng **rate limiting và chống lạm dụng ở nhiều chiều**, chẳng hạn:
+Apply **multi-dimensional rate limiting and anti-abuse controls**, such as:
 
-- **Theo tài khoản/định danh chuẩn hóa:** phát hiện một người dùng bị thử từ nhiều mạng.
-- **Theo IP/dải mạng/nguồn lưu lượng:** phát hiện nguồn thử hàng loạt tài khoản; có ngoại lệ hoặc ngưỡng hợp lý cho mạng dùng chung.
-- **Theo thiết bị, phiên và tập hành vi:** bổ sung tín hiệu, không xem chúng là bằng chứng duy nhất.
-- **Theo tổng ngân sách tài nguyên của dịch vụ:** giới hạn số phép xác minh hash đồng thời và hàng đợi để tránh cạn RAM/CPU.
-- **Theo nhiều khoảng thời gian:** cửa sổ ngắn để phản ứng nhanh và cửa sổ dài để phát hiện chiến dịch thử chậm.
+- **By normalized account/identifier:** detect when a single user is targeted from multiple networks.
+- **By IP/network range/traffic source:** detect sources testing large numbers of accounts; provide appropriate exceptions or thresholds for shared networks.
+- **By device, session, and behavioral signals:** supplement detection signals without treating them as sole proof.
+- **By total service resource budget:** limit concurrent hash verifications and queue depth to prevent RAM/CPU exhaustion.
+- **Across multiple time windows:** short windows for rapid response and long windows to detect slow-and-low campaigns.
 
-Các đếm số phải được chia sẻ phù hợp giữa các instance của dịch vụ và endpoint có thể cấp phiên. Khóa theo định danh cần chuẩn hóa nhất quán để tránh tạo nhiều bộ đếm cho cùng một tài khoản; đồng thời hạn chế lưu định danh thô không cần thiết trong kho chống lạm dụng.
+Counters must be shared appropriately across service instances and session-issuing endpoints. Identifier keys should be normalized consistently to avoid creating multiple counters for the same account, while minimizing unnecessary storage of raw identifiers in anti-abuse stores.
 
-Khi rủi ro tăng, có thể dùng **chậm dần có giới hạn**, **challenge phù hợp**, **step-up MFA**, **giới hạn tạm thời**, hoặc kiểm tra bổ sung. Ngưỡng nên được điều chỉnh từ số liệu lưu lượng thật và khả năng chịu tải của tầng hash; không có một con số chung phù hợp mọi ứng dụng.
+As risk rises, apply **bounded progressive delays**, **appropriate challenges**, **step-up MFA**, **temporary limits**, or additional checks. Thresholds should be tuned from real traffic metrics and the capacity of the hash verification layer; there is no universal number that fits every application.
 
-**Tránh khóa cứng tài khoản chỉ do vài lần thử sai**, vì kẻ tấn công có thể cố tình khóa hàng loạt tài khoản của người dùng khác. Nếu tạm hạn chế, phải có thời hạn, lối khôi phục an toàn và cách hỗ trợ người dùng hợp pháp. CAPTCHA một mình không phải lớp phòng vệ đủ tin cậy và có thể ảnh hưởng khả năng tiếp cận.
+**Avoid hard account lockouts after just a few wrong attempts**, because attackers can intentionally lock out large numbers of legitimate users' accounts. If temporary restrictions are applied, they must have an expiration, a secure recovery path, and a way to assist legitimate users. CAPTCHA alone is not a sufficiently reliable defensive layer and can impact accessibility.
 
-### 5.3. Thiết kế phản hồi và bước xác thực
+### 5.3. Designing Responses and Authentication Steps
 
-- Trả thông báo thất bại **không phân biệt tài khoản không tồn tại với sai mật khẩu** ở bề mặt công khai; kiểm tra thêm thời gian phản hồi và khác biệt giữa endpoint để giảm lộ danh sách tài khoản.
-- Tra cứu tài khoản và xác minh hash bằng thư viện có uy tín. Với tài khoản không tồn tại, cân nhắc xác minh trên **dummy hash** cùng họ thuật toán/chi phí để giảm khác biệt thời gian; vẫn phải giới hạn khối lượng truy cập vì phép verify có giá thành.
-- Chỉ cấp session hoặc token đầy đủ **sau khi** chính sách MFA, risk step-up và trạng thái tài khoản đều đạt. Luân chuyển session identifier khi đăng nhập và bảo vệ cookie/token theo đặc tính ứng dụng.
-- Bảo vệ luồng đổi mật khẩu, đổi email, đăng ký thiết bị tin cậy và khôi phục tài khoản: chúng có thể bị lạm dụng để giữ quyền truy cập sau khi vượt qua bước đăng nhập.
+- Return failure messages that **do not distinguish non-existent accounts from wrong passwords** on public surfaces; also check response times and differences across endpoints to reduce account enumeration.
+- Look up accounts and verify hashes using a reputable library. For non-existent accounts, consider verifying against a **dummy hash** of the same algorithm family/cost to reduce timing differences; still enforce volume limits because verification has a cost.
+- Issue full sessions or tokens **only after** MFA policies, risk step-up, and account status checks all pass. Rotate the session identifier upon login and protect cookies/tokens according to application requirements.
+- Protect password change, email change, trusted device registration, and account recovery flows: they can be abused to maintain access after bypassing the login step.
 
-### 5.4. Password hashing vẫn là yêu cầu bắt buộc
+### 5.4. Password Hashing Remains Mandatory
 
-Chống credential stuffing **không thay thế** lưu mật khẩu an toàn. Nếu kho dữ liệu của chính hệ thống bị đánh cắp, một thuật toán password hashing có salt độc lập cho từng mật khẩu và chi phí được hiệu chỉnh sẽ tăng chi phí dò đoán **ngoại tuyến** của kẻ tấn công.
+Anti-credential-stuffing controls **do not replace** secure password storage. If the system's own database is stolen, a password hashing algorithm with independent per-password salts and calibrated cost increases the attacker's **offline** guessing cost.
 
-| Thuật toán | Vai trò trong hệ thống | Lưu ý khi vận hành |
+| Algorithm | Role in the system | Operational notes |
 |---|---|---|
-| **Argon2id** | Lựa chọn ưu tiên khi hệ thống và thư viện hỗ trợ | Hiệu chỉnh memory cost, time cost và mức song song theo hạ tầng; kiểm tra tài nguyên khi login cao điểm |
-| **scrypt** | KDF memory-hard phù hợp khi Argon2id chưa khả dụng | Chọn tham số đủ mạnh, theo dõi RAM/CPU và chi phí của mỗi lần xác minh |
-| **bcrypt** | Thuật toán dùng rộng rãi trong hệ thống hiện có | Chọn work factor đủ mạnh; chú ý giới hạn độ dài đầu vào và quy ước xử lý của thư viện |
-| **PBKDF2** | Thường dùng khi cần đáp ứng yêu cầu tương thích/tuân thủ cụ thể | Cần số vòng lặp phù hợp và đánh giá hiệu quả so với các KDF memory-hard |
+| **Argon2id** | Preferred choice when supported by the system and libraries | Calibrate memory cost, time cost, and parallelism to infrastructure; test resources during peak login load |
+| **scrypt** | Memory-hard KDF suitable when Argon2id is unavailable | Choose sufficiently strong parameters; monitor RAM/CPU and per-verification cost |
+| **bcrypt** | Widely used algorithm in existing systems | Choose a sufficiently strong work factor; pay attention to input length limits and library handling conventions |
+| **PBKDF2** | Often used when specific compatibility/compliance requirements must be met | Needs an appropriate iteration count and evaluation against memory-hard KDFs |
 
-Salt phải ngẫu nhiên, riêng cho từng mật khẩu; thư viện hiện đại thường sinh và lưu salt cùng tham số trong chuỗi hash. Có thể cân nhắc **pepper** lưu ngoài cơ sở dữ liệu nếu mô hình đe dọa cần, nhưng việc quản lý, phân quyền và xoay pepper làm tăng độ phức tạp. **Không** dùng SHA-256/MD5 thuần, mã hóa có thể giải mã, hoặc một salt dùng chung để thay thế password hashing chuyên dụng.
+Salts must be random and unique per password; modern libraries typically generate and store the salt and parameters inside the hash string. A **pepper** stored outside the database can be considered if the threat model warrants it, though managing, scoping access to, and rotating the pepper adds complexity. **Do not** use bare SHA-256/MD5, decryptable encryption, or a shared salt in place of dedicated password hashing.
 
-**Nâng cấp hash:** sau lần đăng nhập thành công và hoàn tất các yêu cầu xác thực, nếu hash cũ có thuật toán/tham số yếu, tạo hash mới từ mật khẩu vừa được xác minh và cập nhật an toàn. Với tài khoản không đăng nhập lâu, cần phương án đổi mật khẩu khi trở lại. Việc chuyển hash **không chặn credential stuffing** từ cặp mật khẩu thật đã lộ; nếu nghi ngờ mật khẩu bị lộ, cần yêu cầu đặt mật khẩu mới hoặc chuyển sang phương thức chống phishing.
+**Hash upgrades:** after a successful login and completion of all authentication requirements, if the old hash uses a weak algorithm or parameters, compute a new hash from the just-verified password and update safely. For accounts that have not logged in for a long time, plan for a password change when they return. Migrating hashes **does not stop credential stuffing** from already-leaked real password pairs; if password exposure is suspected, require a new password or move to phishing-resistant authentication.
 
-## 6. Luồng đăng nhập tham khảo
+## 6. Reference Login Flow
 
-Đoạn mã giả mô tả vị trí các lớp kiểm soát, không ràng buộc vào ngôn ngữ hay một nhà cung cấp chống bot cụ thể:
+Pseudocode illustrating where control layers sit, independent of any specific language or anti-bot vendor:
 
 ```text
 signIn(identifier, password, requestContext):
     accountKey = normalizeIdentifier(identifier)
 
-    # Kiểm soát sớm để bảo vệ tài nguyên verify mật khẩu.
+    # Early checks to protect password verification resources.
     gate = antiAbuse.preCheck(accountKey, requestContext)
     if gate.requiresChallenge and not challengePassed(requestContext):
         return challengeResponse()
@@ -175,56 +175,56 @@ signIn(identifier, password, requestContext):
     return session
 ```
 
-Đây là **sơ đồ logic**, không phải mã production hoàn chỉnh: hệ thống thật phải xử lý an toàn các trường hợp exception, timeout, phân tán bộ đếm, thử lại đồng thời, bảo vệ challenge và MFA, chính sách trạng thái tài khoản, cookie/token và công cụ giám sát. Hàm ghi nhật ký chỉ nên nhận **định danh đã được bảo vệ theo chính sách dữ liệu** và metadata cần thiết; tuyệt đối không ghi `password`, mã MFA, session token hay chuỗi credential vào log.
+This is a **logic diagram**, not complete production code: a real system must safely handle exceptions, timeouts, distributed counters, concurrent retries, challenge and MFA protections, account status policies, cookies/tokens, and observability. The audit logging function should only receive **identifiers protected under data policy** and necessary metadata; never log `password`, MFA codes, session tokens, or credential strings.
 
-Hai ràng buộc vận hành cần được kiểm tra riêng: (1) số lượng verify đồng thời phải phù hợp ngân sách RAM/CPU của tham số KDF; (2) việc chặn sớm, dummy hash và phản hồi chung không được tạo đường để kẻ tấn công xác định tài khoản tồn tại qua mã HTTP, kích thước phản hồi hoặc độ trễ dễ phân biệt.
+Two operational constraints must be tested explicitly: (1) concurrent verifications must fit within the RAM/CPU budget of the KDF parameters; (2) early blocking, dummy hashes, and generic responses must not create an avenue for attackers to determine account existence via HTTP status codes, response sizes, or easily distinguishable latency.
 
-## 7. Quan sát và phát hiện
+## 7. Observability and Detection
 
-Không có một chỉ số đơn lẻ chứng minh credential stuffing. Cần ghép các tín hiệu trước đăng nhập, kết quả xác thực và hoạt động sau đăng nhập:
+No single metric proves credential stuffing. Signals before login, authentication outcomes, and post-login activity must be combined:
 
-| Tín hiệu | Gợi ý diễn giải | Điều phải kiểm tra để tránh báo động nhầm |
+| Signal | Suggested interpretation | What to check to avoid false alarms |
 |---|---|---|
-| Số lần thất bại hoặc tỷ lệ thất bại tăng theo nguồn và theo tập tài khoản | Có thể có hoạt động thử credential hàng loạt | Lỗi triển khai ứng dụng, gián đoạn hệ thống danh tính, người dùng quên mật khẩu |
-| Nhiều tài khoản từ cùng nguồn hoặc một tài khoản từ nhiều nguồn | Mẫu phân tán hoặc quét diện rộng | NAT công ty, proxy hợp pháp, thay đổi mạng di động |
-| Tỷ lệ thành công thấp trên tập lớn nhưng số ATO đáng kể | Có thể là credential stuffing: rất ít lần thành công cũng gây hại | Chiến dịch đăng nhập hợp pháp theo lịch, hành vi bot được cho phép |
-| Thành công sau chuỗi thất bại đáng ngờ; ngữ cảnh đăng nhập khác thường | Tăng ưu tiên đánh giá rủi ro của phiên | Du lịch, thiết bị mới, thay đổi nhà mạng |
-| Ngay sau login có thay đổi email, MFA, mật khẩu hoặc truy xuất dữ liệu khác thường | Có thể là hoạt động sau khi chiếm tài khoản | Hoạt động khôi phục/đổi thiết bị đã được người dùng xác nhận |
-| CPU/RAM KDF và độ trễ login tăng đột biến | Rủi ro quá tải do verify mật khẩu | Tăng tải hợp lệ hoặc thay đổi cấu hình chi phí hash |
+| Spike in failure count or failure rate by source and account set | Possible bulk credential testing | App deployment bugs, identity system outages, users forgetting passwords |
+| Many accounts from one source or one account from many sources | Distributed or broad-scanning pattern | Corporate NATs, legitimate proxies, mobile network changes |
+| Low success rate across a large set but notable number of ATOs | Likely credential stuffing: even very few successes cause damage | Scheduled legitimate login campaigns, permitted bot traffic |
+| Success after suspicious failure streaks; unusual login context | Raise priority for session risk evaluation | Travel, new device, carrier change |
+| Immediate post-login changes to email, MFA, password, or unusual data access | Possible post-takeover activity | User-confirmed recovery or device-change activity |
+| Surge in KDF CPU/RAM and login latency | Risk of password verification overload | Legitimate traffic spike or hash cost configuration change |
 
-Nên quan sát theo **nhiều khung thời gian** và cả **số tuyệt đối, tỷ lệ và tác động tới người dùng**. Các chỉ số vận hành hữu ích gồm: xác suất phát hiện ATO được xác minh, thời gian phát hiện/khống chế, tỷ lệ challenge sai đối với người dùng hợp lệ, tỷ lệ đăng nhập thành công hợp lệ, phần trăm phiên phải step-up, số lần giới hạn tốc độ và chi phí tài nguyên của tầng hash. Đừng tối ưu một chỉ số như tỷ lệ chặn mà bỏ qua sự sụt giảm khả năng đăng nhập hợp lệ.
+Observe across **multiple time windows** and track **absolute counts, ratios, and user impact**. Useful operational metrics include: confirmed ATO detection probability, time to detect/contain, false challenge rate on legitimate users, legitimate login success rate, percentage of sessions stepped up, rate-limit trigger count, and hash-layer resource cost. Do not optimize a single metric like block rate while ignoring a drop in legitimate login success.
 
-**Dữ liệu nhật ký tối thiểu:** thời điểm, endpoint, kết quả/tình trạng challenge và MFA, mã lý do rủi ro, mã định danh nội bộ được kiểm soát, tín hiệu nguồn ở mức cần thiết, request/correlation ID và phiên bản chính sách. Có thời hạn lưu giữ, giới hạn truy cập và quy trình xóa phù hợp; tránh đưa credential và token vào hệ thống quan sát.
+**Minimum log fields:** timestamp, endpoint, challenge and MFA outcome/status, risk reason code, controlled internal identifier, necessary source signals, request/correlation ID, and policy version. Maintain appropriate retention periods, access controls, and deletion procedures; avoid putting credentials and tokens into observability systems.
 
-## 8. Xử lý khi phát hiện chiến dịch nhồi credential
+## 8. Handling a Detected Credential Stuffing Campaign
 
-1. **Xác minh tín hiệu:** đối chiếu lỗi đăng nhập, nguồn, tài khoản bị ảnh hưởng và hành vi sau thành công; loại trừ lỗi triển khai/gián đoạn diện rộng.
-2. **Giảm tải và thu hẹp bề mặt:** điều chỉnh chống lạm dụng ở các tầng và các endpoint tương ứng; ưu tiên biện pháp tạm thời, có thể đảo ngược và đo tác động tới người dùng thật.
-3. **Bảo vệ tài khoản có dấu hiệu bị chiếm:** yêu cầu MFA bổ sung hoặc đặt lại mật khẩu qua quy trình an toàn; thu hồi phiên/refresh token nghi vấn, kiểm tra thiết bị tin cậy và thay đổi dữ liệu quan trọng.
-4. **Liên hệ người dùng bằng kênh đáng tin:** thông báo hành động cụ thể, không chứa mật khẩu/link nhạy cảm; hỗ trợ khôi phục mà không tạo thêm đường cho chiếm đoạt tài khoản.
-5. **Điều tra và cải tiến:** đánh giá nguồn lộ credential, các lần đăng nhập thành công đáng ngờ, endpoint bỏ sót, độ trễ phát hiện và tỷ lệ chặn nhầm; cập nhật ngưỡng và giám sát theo bằng chứng.
+1. **Verify signals:** correlate login failures, sources, affected accounts, and post-success behavior; rule out deployment bugs or widespread outages.
+2. **Shed load and narrow surface:** tune anti-abuse controls across corresponding layers and endpoints; prefer temporary, reversible measures and measure impact on real users.
+3. **Protect accounts showing takeover signs:** require additional MFA or a secure password reset; revoke suspicious sessions/refresh tokens, and review trusted devices and sensitive data changes.
+4. **Contact users via trusted channels:** communicate concrete actions without including passwords or sensitive links; assist recovery without creating new takeover avenues.
+5. **Investigate and improve:** assess credential leak sources, suspicious successful logins, overlooked endpoints, detection latency, and false-positive blocks; update thresholds and monitoring based on evidence.
 
-Nếu người dùng đã lộ mật khẩu tại **dịch vụ khác**, việc đổi salt hoặc nâng chi phí hash trong hệ thống của mình **không thu hồi** mật khẩu đó. Hành động trực tiếp là **thay mật khẩu bằng mật khẩu mới, duy nhất**, chuyển sang passkey/MFA, kiểm tra phiên đã cấp và vá những lỗ hổng trong luồng xác thực.
+If a user's password was exposed on **another service**, changing the salt or raising the hash cost in your own system **does not revoke** that password. The direct action is to **replace the password with a new, unique password**, move to passkeys/MFA, inspect issued sessions, and patch weaknesses in the authentication flow.
 
-## 9. Ví dụ đánh giá kiến trúc
+## 9. Architecture Review Example
 
-Một ứng dụng có luồng `POST /login`, dùng Argon2id với salt riêng nhưng chỉ giới hạn **10 lần/phút trên mỗi IP**. Ứng dụng không có MFA và vẫn cho ứng dụng di động cũ gọi một endpoint đăng nhập riêng.
+An application has a `POST /login` flow, uses Argon2id with per-record salts, but only enforces a rate limit of **10 attempts per minute per IP**. The application has no MFA and still allows an older mobile app to call a separate legacy login endpoint.
 
-**Nhận xét:** kho hash đã có một lớp bảo vệ tốt trước dò đoán ngoại tuyến, nhưng hệ thống vẫn dễ bị credential stuffing phân tán qua nhiều IP. Một tài khoản được thử từ các nguồn khác nhau có thể không chạm ngưỡng giới hạn nào. Endpoint cũ có thể trở thành đường né tránh chính sách đăng nhập mới.
+**Assessment:** the hash store has solid protection against offline guessing, yet the system remains vulnerable to credential stuffing distributed across many IPs. A single account tested from different sources may never trip any threshold. The legacy endpoint can become a bypass around new login policies.
 
-**Thiết kế cải thiện:** thống nhất cơ chế chính sách giữa các endpoint; thêm giới hạn theo tài khoản và lưu lượng tổng, cùng tín hiệu phân tán theo thời gian; kiểm soát ngân sách verify Argon2id; hỗ trợ passkey/MFA và bắt buộc step-up trong ngữ cảnh rủi ro; theo dõi thành công đáng ngờ cùng hoạt động sau login. Kiểm tra bằng các tình huống mô phỏng có kiểm soát, gồm người dùng hợp lệ đằng sau NAT, tài khoản bị nhiều nguồn thử, chiến dịch tốc độ thấp và lưu lượng tăng đột biến.
+**Improved design:** unify policy enforcement across endpoints; add per-account and aggregate traffic limits along with time-distributed signals; bound the Argon2id verification budget; support passkeys/MFA and enforce step-up in risky contexts; monitor suspicious successes alongside post-login actions. Test with controlled simulations including legitimate users behind NAT, one account targeted by many sources, low-and-slow campaigns, and traffic spikes.
 
-Ở đây **10 lần/phút** chỉ là giả định của ví dụ, **không phải khuyến nghị ngưỡng chuẩn**. Phân tích cần dựa vào traffic thực, yêu cầu sản phẩm, mức chịu tải và nguy cơ ATO của từng dịch vụ.
+Here **10 attempts per minute** is only an illustrative assumption, **not a recommended standard threshold**. Analysis must be based on actual traffic, product requirements, load capacity, and ATO risk for each service.
 
-## 10. Tiêu chí hoàn thành cho hệ thống
+## 10. System Completion Criteria
 
-Một thiết kế có thể coi là đã bao phủ threat model này khi có bằng chứng kiểm chứng cho các điểm sau:
+A design can be considered to cover this threat model when verifiable evidence exists for the following:
 
-- Mọi đường cấp phiên bằng mật khẩu đều đi qua kiểm soát chống lạm dụng và chính sách yếu tố bổ sung tương đương.
-- Có bảo vệ theo nhiều chiều (định danh, nguồn, thời gian và ngân sách KDF); trường hợp lưu lượng phân tán và thử chậm vẫn có khả năng được phát hiện.
-- Không lộ sự tồn tại tài khoản một cách dễ đoán qua thông báo lỗi hoặc khác biệt phản hồi; log không chứa mật khẩu, token hoặc OTP.
-- Khóa/challenge/step-up được đo cả hiệu quả chống ATO lẫn tác động tới người dùng hợp lệ; có đường khôi phục an toàn.
-- Kho mật khẩu dùng KDF chuyên dụng, salt riêng và tham số đã được đánh giá trên hạ tầng; có quy trình nâng cấp hash.
-- Có cảnh báo về đăng nhập bất thường, xác thực bổ sung thất bại và hoạt động nhạy cảm sau login, kèm quy trình thu hồi phiên và hỗ trợ tài khoản bị ảnh hưởng.
+- Every password-based session-issuing path passes through equivalent anti-abuse controls and additional-factor policies.
+- Multi-dimensional protections exist (identifier, source, time, and KDF budget); distributed and slow-rate traffic can still be detected.
+- Account existence is not predictably leaked via error messages or response differences; logs contain no passwords, tokens, or OTPs.
+- Lockouts/challenges/step-up are measured for both ATO effectiveness and impact on legitimate users; secure recovery paths exist.
+- Password storage uses a dedicated KDF, per-record salts, and parameters benchmarked on production-like infrastructure; a hash upgrade process is in place.
+- Alerts exist for anomalous logins, failed additional verification, and sensitive post-login actions, paired with session revocation and affected-user support workflows.
 
-**Kết luận:** password hashing mạnh xử lý một phần rất quan trọng của mô hình đe dọa — chống dò đoán từ dữ liệu hash bị lộ. Credential stuffing đi qua **giao diện đăng nhập trực tuyến bằng mật khẩu đã biết**, nên phòng vệ cần liên kết chất lượng mật khẩu, chống tự động hóa, MFA/passkey, quan sát hành vi và quản lý phiên. Chỉ khi xem toàn bộ chuỗi này như một hệ thống mới giảm được nguy cơ chiếm đoạt tài khoản thực tế.
+**Conclusion:** strong password hashing handles a crucial part of the threat model—resisting guessing from exposed hash data. Credential stuffing goes through the **online login interface using already-known passwords**, so defense requires linking password quality, anti-automation, MFA/passkeys, behavioral monitoring, and session management. Only by treating this entire chain as a single system can practical account takeover risk be reduced.

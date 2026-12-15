@@ -1,29 +1,29 @@
-# Propagate caller identity: truyền danh tính và ngữ cảnh ủy quyền xuyên microservices
+# Propagate caller identity: propagating identity and authorization context across microservices
 
-Minh đăng nhập vào ứng dụng quản lý tài liệu và gọi `Document API` để đọc tài liệu D42 trong tenant A. `Document API` kiểm tra quyền rồi gọi `Search Service` lấy nội dung, `Profile Service` lấy tên chủ sở hữu và `Audit Service` ghi lịch sử truy cập. Nếu các service phía sau chỉ nhìn thấy credential của `document-api-service`, chúng biết service nào đang gọi nhưng **không biết Minh là người khởi xướng**, Minh thuộc tenant nào, và yêu cầu đang được thực hiện theo quyền của ai. Nếu ngược lại, `Document API` chỉ chuyển một header `X-User-Id: Minh` mà service đích tin ngay, attacker có thể tự khai mình là admin.
+Minh logs into a document management application and calls `Document API` to read document D42 in tenant A. `Document API` checks permissions and then calls `Search Service` to fetch the content, `Profile Service` to get the owner's name, and `Audit Service` to record the access history. If downstream services only see `document-api-service`'s credential, they know which service is calling but **do not know that Minh is the initiator**, which tenant Minh belongs to, or whose permissions the request is executing under. Conversely, if `Document API` merely passes an `X-User-Id: Minh` header that the target service immediately trusts, an attacker could self-declare as admin.
 
-**Propagate caller identity** là việc truyền **danh tính và ngữ cảnh cần thiết của caller qua các ranh giới service** theo cách có thể xác minh tính toàn vẹn, nguồn phát, audience, phạm vi và thời hạn. Mục tiêu là để service đích biết ai đang gọi ở tầng transport, ai khởi xướng hành động nghiệp vụ, tenant principal/effective principal nào được dùng để đánh giá quyền, và service nào đang thực thi. Việc truyền identity giúp duy trì accountability và authorization xuyên chuỗi gọi; **nó không tự cấp quyền** cho caller và không thay thế kiểm tra tại từng service.
+**Propagate caller identity** is the passing of **the caller's necessary identity and context across service boundaries** in a way that allows verification of integrity, origin, audience, scope, and expiration. The goal is for the target service to know who is calling at the transport layer, who initiated the business action, which tenant principal/effective principal is used for authorization evaluation, and which service is executing. Propagating identity preserves accountability and authorization across a call chain; **it does not automatically grant permissions** to the caller and does not replace checks at each service.
 
-Bài thuộc chương **Microservices** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung áp dụng mô hình **subject – action – resource – context**, phân biệt authentication với authorization, thực hành RBAC/ABAC, quyền object và tenant, thực thi tại server, quản lý policy, audit và kiểm thử lỗ hổng vượt quyền trong kiến trúc nhiều service.
+This lesson belongs to the **Microservices** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Its content applies the **subject – action – resource – context** model, distinguishes authentication from authorization, practices RBAC/ABAC, object and tenant permissions, server-side enforcement, policy management, auditing, and testing privilege escalation vulnerabilities in multi-service architectures.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **caller service identity**, **end-user identity**, **initiator**, **effective principal**, **tenant principal**, **delegator**, **executor** và resource owner.
-- Giải thích vì sao service-to-service authentication bằng mTLS/client credentials không tự chứng minh end user có quyền trên object.
-- Chọn cách truyền context phù hợp: token exchange, on-behalf-of/delegation, signed identity context, trusted gateway assertion hoặc workload-only authorization.
-- Thiết kế token/context có issuer, audience, expiry, scope, subject/actor, tenant, delegation và integrity phù hợp.
-- Ngăn caller giả mạo `X-User-Id`, `X-Tenant-Id`, `X-Role`, `X-On-Behalf-Of` và các header identity tương tự.
-- Thực hiện authorization **ở từng service và từng action/resource**, không dựa vào việc gateway hoặc service trước đã kiểm tra.
-- Phân biệt propagation với impersonation, delegation, token forwarding và credential sharing.
-- Bảo vệ fan-out, service mesh, async jobs, message queues, scheduled jobs, retries và service-to-service callbacks.
-- Quản lý token expiry, revocation, entitlement freshness, audience restriction, least privilege và confused deputy.
-- Thiết kế audit/trace xuyên service và kiểm thử integrity, cross-tenant, privilege escalation, replay, confused deputy và side effects.
+- Distinguish **caller service identity**, **end-user identity**, **initiator**, **effective principal**, **tenant principal**, **delegator**, **executor**, and resource owner.
+- Explain why service-to-service authentication via mTLS/client credentials does not automatically prove the end user has permission on an object.
+- Choose the appropriate context propagation mechanism: token exchange, on-behalf-of/delegation, signed identity context, trusted gateway assertions, or workload-only authorization.
+- Design tokens/contexts with appropriate issuer, audience, expiry, scope, subject/actor, tenant, delegation, and integrity.
+- Prevent callers from spoofing `X-User-Id`, `X-Tenant-Id`, `X-Role`, `X-On-Behalf-Of`, and similar identity headers.
+- Enforce authorization **at every service and for every action/resource**, without relying on the gateway or an upstream service having already checked.
+- Distinguish propagation from impersonation, delegation, token forwarding, and credential sharing.
+- Protect fan-out, service meshes, async jobs, message queues, scheduled jobs, retries, and service-to-service callbacks.
+- Manage token expiry, revocation, entitlement freshness, audience restriction, least privilege, and confused deputy.
+- Design cross-service audit/tracing and test integrity, cross-tenant, privilege escalation, replay, confused deputy, and side effects.
 
-## 2. Vì sao cần truyền caller identity?
+## 2. Why propagate caller identity?
 
-Một microservice thường nhận request từ một service khác. Nếu chỉ biết service caller, nó có thể thực hiện authentication nhưng không đủ dữ liệu để áp dụng chính sách theo end user:
+A microservice often receives requests from another service. If it only knows the caller service, it can perform authentication but lacks sufficient data to apply end-user policies:
 
 ```text
 Browser
@@ -33,51 +33,51 @@ Browser
   -> Audit Service
 ```
 
-Giả sử `Document Service` gọi `Billing Service` để lấy trạng thái thanh toán của tài liệu. `Billing Service` cần biết:
+Suppose `Document Service` calls `Billing Service` to retrieve the payment status of a document. `Billing Service` needs to know:
 
-- **Workload nào gọi?** `document-service`, đã xác thực qua mTLS hoặc service token.
-- **Ai khởi xướng request?** Minh, account `account-24`.
-- **Principal nào được dùng?** `tp-A-24` trong tenant A.
-- **Action nào đang được yêu cầu?** `billing:read_status`.
-- **Resource nào?** Invoice `INV-42`, tenant A.
-- **Context nào liên quan?** Delegation, MFA, purpose, request ID, policy revision, risk.
+- **Which workload is calling?** `document-service`, authenticated via mTLS or a service token.
+- **Who initiated the request?** Minh, account `account-24`.
+- **Which principal is used?** `tp-A-24` in tenant A.
+- **Which action is being requested?** `billing:read_status`.
+- **Which resource?** Invoice `INV-42`, tenant A.
+- **What context is relevant?** Delegation, MFA, purpose, request ID, policy revision, risk.
 
-Nếu thiếu end-user identity, service có thể:
+Without end-user identity, the service might:
 
-- Cho phép mọi user vì `document-service` có service role rộng.
-- Ghi audit mọi hành động dưới tên `document-service`, mất accountability của Minh.
-- Dùng quyền tenant A để truy cập dữ liệu tenant B.
-- Không áp dụng được object-level policy, ownership, SoD hoặc privacy rule.
+- Allow every user because `document-service` holds a broad service role.
+- Audit all actions under `document-service`, losing Minh's accountability.
+- Use tenant A's permissions to access tenant B's data.
+- Fail to apply object-level policies, ownership, SoD, or privacy rules.
 
-Nếu truyền identity không an toàn, service có thể:
+If identity is propagated insecurely, the service might:
 
-- Tin `X-User-Id=admin` do caller tự khai.
-- Chấp nhận token của audience khác.
-- Dùng role claim cũ sau khi quyền đã bị revoke.
-- Nhầm actor thực với người mà request đang hành động thay.
+- Trust a caller-declared `X-User-Id=admin`.
+- Accept a token issued for another audience.
+- Use stale role claims after permissions have been revoked.
+- Confuse the real actor with the person on whose behalf the request is acting.
 
-**Truyền identity đúng** giúp service đích đưa ra quyết định riêng, có đủ provenance và dữ liệu tin cậy.
+**Proper identity propagation** enables the target service to make its own decisions with full provenance and trusted data.
 
-## 3. Những danh tính khác nhau trong một request
+## 3. Different identities within a single request
 
-Không nên gom mọi khái niệm vào một trường `userId`:
+Do not collapse every concept into a single `userId` field:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **End user / actor** | Người hoặc account đã khởi xướng request | `account-24` (Minh) |
-| **Tenant principal** | Tư cách của actor trong một tenant cụ thể | `tp-A-24` |
-| **Caller service** | Workload trực tiếp gọi service đích | `document-service` |
-| **Workload identity** | Danh tính kỹ thuật của process/service | `spiffe://prod/document-service` |
-| **Initiator** | Chủ thể khởi tạo hành động nghiệp vụ | Minh hoặc một system principal |
-| **Effective principal** | Principal mà policy áp dụng quyền trong delegated/impersonated context | `tp-A-24` hoặc principal được ủy quyền |
-| **Delegator** | Chủ thể trao quyền | Tenant admin hoặc Minh |
-| **Executor** | Service/process thực thi side effect | `billing-service` |
-| **Resource owner** | Principal sở hữu object | `tp-A-17` |
-| **Approver** | Chủ thể phê duyệt workflow | `account-91` |
+| **End user / actor** | Person or account that initiated the request | `account-24` (Minh) |
+| **Tenant principal** | The actor's capacity within a specific tenant | `tp-A-24` |
+| **Caller service** | Workload directly calling the target service | `document-service` |
+| **Workload identity** | Technical identity of the process/service | `spiffe://prod/document-service` |
+| **Initiator** | Subject that initiated the business action | Minh or a system principal |
+| **Effective principal** | Principal whose permissions policy applies in a delegated/impersonated context | `tp-A-24` or a delegated principal |
+| **Delegator** | Subject granting the delegation | Tenant admin or Minh |
+| **Executor** | Service/process executing the side effect | `billing-service` |
+| **Resource owner** | Principal owning the object | `tp-A-17` |
+| **Approver** | Subject approving the workflow | `account-91` |
 
-Trong một request bình thường, actor và effective principal có thể là cùng một người. Trong delegation, impersonation hoặc workflow service, chúng có thể khác nhau. **Caller service** luôn là danh tính của hop trực tiếp; nó không thay thế actor gốc.
+In a normal request, the actor and effective principal may be the same person. In delegation, impersonation, or workflow services, they can differ. **Caller service** is always the identity of the direct hop; it does not replace the original actor.
 
-### Ví dụ chuỗi gọi
+### Call chain example
 
 ```text
 Minh / account-24
@@ -97,70 +97,70 @@ Billing Service
   resource = INV-42 / tenant-A
 ```
 
-`Billing Service` cần xác minh cả **service caller** và **caller context** theo trust contract. Một service hợp lệ vẫn có thể gửi yêu cầu vượt quyền thay cho user.
+`Billing Service` must verify both **the caller service** and **the caller context** according to the trust contract. A valid service can still send an over-privileged request on a user's behalf.
 
-## 4. Authentication và authorization ở từng hop
+## 4. Authentication and authorization at each hop
 
-Mỗi service-to-service hop có ít nhất hai câu hỏi:
+Every service-to-service hop has at least two questions:
 
-1. **Authentication:** workload nào đang kết nối với tôi? Credential có hợp lệ, issuer đúng và audience phù hợp không?
-2. **Authorization:** workload này được gọi method nào? End user/initiator có được thực hiện business action trên resource cụ thể không?
+1. **Authentication:** Which workload is connecting to me? Is the credential valid, from the right issuer, and for the right audience?
+2. **Authorization:** Which methods is this workload allowed to call? Is the end user/initiator permitted to perform the business action on the specific resource?
 
-| Lớp | Ví dụ kiểm tra | Không chứng minh điều gì |
+| Layer | Example check | What it does not prove |
 | --- | --- | --- |
-| Network identity | mTLS peer certificate | User có quyền đọc D42 |
-| Workload token | Client credentials token | Initiator có quyền `invoice:approve` |
-| Method permission | `document-service` được gọi `Billing.GetStatus` | Minh có quyền xem invoice |
-| User authorization | Minh có `billing:read_status` trên INV-42 | Service caller có thể gọi mọi method |
-| Object/tenant policy | INV-42 thuộc tenant A và ACL cho phép | Token không hết hạn hoặc grant còn hiệu lực nếu chưa kiểm |
+| Network identity | mTLS peer certificate | User has permission to read D42 |
+| Workload token | Client credentials token | Initiator has permission `invoice:approve` |
+| Method permission | `document-service` may call `Billing.GetStatus` | Minh has permission to view the invoice |
+| User authorization | Minh has `billing:read_status` on INV-42 | Caller service can call any method |
+| Object/tenant policy | INV-42 belongs to tenant A and ACL allows | Token is unexpired or grant is still active if unchecked |
 
-**mTLS + service authorization + caller-context authorization** có thể cần cùng lúc. Nếu một service chỉ kiểm user token mà không xác minh caller workload, token có thể bị dùng trực tiếp từ một client không được phép gọi endpoint nội bộ.
+**mTLS + service authorization + caller-context authorization** may all be required simultaneously. If a service only checks the user token without verifying the caller workload, the token could be used directly from a client not authorized to call the internal endpoint.
 
-## 5. Các mô hình truyền identity phổ biến
+## 5. Common identity propagation models
 
-| Mô hình | Service đích nhận gì? | Ưu điểm | Giới hạn/rủi ro |
+| Model | What the target service receives | Advantages | Limitations/risks |
 | --- | --- | --- | --- |
-| **Token forwarding** | Access token gốc của user | Giữ subject/claims của user | Audience, scope, token leakage và token reuse |
-| **Token exchange** | Token mới dành cho service/audience đích | Least privilege, audience riêng, delegation rõ | Cần authorization server/trust contract |
-| **On-behalf-of** | Token thể hiện service gọi thay user | Phân biệt actor/service và user context | Phải xác minh chain/claims/issuer |
-| **Signed identity context** | Assertion có chữ ký về actor/tenant/scope | Nhẹ, có thể gắn vào request | Cần key management, audience, expiry, replay controls |
-| **Trusted gateway headers** | Header do gateway đáng tin thêm | Đơn giản trong trust boundary hẹp | Sai cấu hình ingress/header spoof rất nguy hiểm |
-| **Workload-only** | Chỉ service principal | Phù hợp system-to-system task | Không đủ cho user-initiated business action nếu cần user rights |
+| **Token forwarding** | User's original access token | Preserves user subject/claims | Audience, scope, token leakage, and token reuse |
+| **Token exchange** | New token scoped to the target service/audience | Least privilege, dedicated audience, clear delegation | Requires authorization server/trust contract |
+| **On-behalf-of** | Token representing a service calling on behalf of a user | Distinguishes actor/service and user context | Must verify chain/claims/issuer |
+| **Signed identity context** | Signed assertion about actor/tenant/scope | Lightweight, attachable to requests | Needs key management, audience, expiry, replay controls |
+| **Trusted gateway headers** | Headers added by a trusted gateway | Simple within a narrow trust boundary | Ingress misconfiguration/header spoofing is very dangerous |
+| **Workload-only** | Service principal only | Suitable for system-to-system tasks | Insufficient for user-initiated business actions needing user rights |
 
-Không có mô hình tốt nhất cho mọi hệ thống. Chọn theo authorization server, service topology, threat model, latency, revocation SLA và yêu cầu audit. **Không dùng shared user credentials hoặc một admin token toàn cục** để đơn giản hóa propagation.
+There is no single best model for all systems. Choose based on the authorization server, service topology, threat model, latency, revocation SLA, and audit requirements. **Do not use shared user credentials or a single global admin token** to simplify propagation.
 
-## 6. Token forwarding: dùng token gốc có kiểm soát
+## 6. Token forwarding: controlled use of the original token
 
-Ví dụ Gateway chuyển access token của Minh đến `Document Service`, rồi `Document Service` chuyển tiếp đến `Billing Service`.
+For example, the Gateway forwards Minh's access token to `Document Service`, and `Document Service` forwards it to `Billing Service`.
 
 ```http
 GET /invoices/INV-42/status
 Authorization: Bearer <user-access-token>
 ```
 
-Service đích phải kiểm:
+The target service must check:
 
-- Token có chữ ký/issuer đúng, chưa hết hạn, token type đúng.
-- `aud` bao gồm service/resource server đích.
-- Scope/permission có liên quan đến operation.
-- Subject/account và tenant principal được resolve đúng.
-- Token không bị revoke theo contract nếu action cần freshness.
-- Caller workload được phép gọi method này.
+- Token has valid signature/issuer, is unexpired, and has the right token type.
+- `aud` includes the target service/resource server.
+- Scope/permissions are relevant to the operation.
+- Subject/account and tenant principal are resolved properly.
+- Token has not been revoked per contract if the action requires freshness.
+- Calling workload is allowed to call this method.
 
-### Rủi ro token forwarding
+### Token forwarding risks
 
-- Token ban đầu có `aud` chỉ dành cho API gateway hoặc `document-service`; gửi sang `billing-service` phải bị reject.
-- Token có scope rộng hơn nhu cầu của hop tiếp theo.
-- Một downstream service hoặc log vô tình ghi raw token, làm credential bị lộ.
-- Token bị replay từ một service không được phép.
-- Claim role/membership stale cho đến khi token hết hạn.
-- Token của user bị chuyển qua nhiều service không cần biết danh tính user, làm tăng bề mặt truy cập.
+- Original token has `aud` meant only for the API gateway or `document-service`; sending it to `billing-service` must be rejected.
+- Token has broader scopes than the next hop needs.
+- A downstream service or log accidentally records the raw token, leaking the credential.
+- Token is replayed from an unauthorized service.
+- Role/membership claims remain stale until token expiration.
+- User token is passed through many services that do not need user identity, increasing the exposure surface.
 
-**Không sửa `aud` hoặc scope bằng cách decode rồi encode lại token** nếu không có issuer được ủy quyền ký token mới. Một service không phải authorization server không được tự tạo token mới chỉ bằng việc đổi JSON claims.
+**Do not modify `aud` or scope by decoding and re-encoding the token** without an authorized issuer signing a new token. A service that is not an authorization server must not mint new tokens merely by changing JSON claims.
 
-## 7. Token exchange và audience-bound token
+## 7. Token exchange and audience-bound tokens
 
-Token exchange cho phép service A trình bày credential phù hợp với authorization server để nhận token dành cho service B, với scope/audience hẹp hơn.
+Token exchange allows service A to present appropriate credentials to an authorization server to obtain a token intended for service B, with narrower scope/audience.
 
 ```mermaid
 sequenceDiagram
@@ -179,40 +179,40 @@ sequenceDiagram
     B->>B: Authorize actor on invoice object
 ```
 
-Một token exchange contract nên xác định:
+A token exchange contract should define:
 
-- **Subject/actor:** user hoặc principal gốc.
-- **Actor/caller chain:** service yêu cầu exchange và service nào đang hành động thay user.
-- **Audience:** đúng resource server đích.
-- **Scope:** chỉ action cần cho hop tiếp theo.
-- **Tenant/resource constraints:** nếu token profile hỗ trợ và policy cho phép.
-- **Expiry:** ngắn phù hợp độ dài công việc.
-- **Delegation/consent:** nguồn cho phép service dùng identity user.
-- **Issuer/key/claims semantics:** service đích hiểu và xác minh đúng profile.
+- **Subject/actor:** original user or principal.
+- **Actor/caller chain:** service requesting exchange and service acting on behalf of the user.
+- **Audience:** exact target resource server.
+- **Scope:** only the actions required for the next hop.
+- **Tenant/resource constraints:** if supported by the token profile and permitted by policy.
+- **Expiry:** short, matching the duration of the operation.
+- **Delegation/consent:** source authorizing the service to use the user's identity.
+- **Issuer/key/claims semantics:** target service understands and verifies the profile accurately.
 
-### Token exchange không tự tạo business permission
+### Token exchange does not automatically create business permission
 
-Authorization server có thể cấp token `aud=billing-service` với scope `billing:read_status`, nhưng `Billing Service` vẫn cần kiểm invoice INV-42, tenant A, owner/ACL và context. Một token exchange được phép không có nghĩa **mọi resource** trong audience đều được phép.
+An authorization server can issue a token with `aud=billing-service` and scope `billing:read_status`, but `Billing Service` still must check invoice INV-42, tenant A, owner/ACL, and context. An allowed token exchange does not mean **every resource** in that audience is permitted.
 
 ### Audience restriction
 
-Một access token dành cho `billing-service` không nên được chấp nhận bởi `audit-service` hoặc `admin-service`. Service đích phải kiểm audience chính xác theo contract, không chỉ kiểm token có chữ ký hợp lệ.
+An access token intended for `billing-service` should not be accepted by `audit-service` or `admin-service`. The target service must verify the exact audience per contract, rather than just checking for a valid signature.
 
-## 8. OAuth 2.0 on-behalf-of và actor context
+## 8. OAuth 2.0 on-behalf-of and actor context
 
-Trong một số hệ thống, token có thể thể hiện:
+In some systems, a token may represent:
 
-- **Subject (`sub`):** người dùng mà access đang đại diện.
-- **Actor (`act` hoặc claim tương đương theo profile):** service/client đang hành động thay subject.
-- **Audience (`aud`):** service đích.
-- **Scope (`scope`):** quyền được cấp cho resource server.
-- **Client identity (`client_id` hoặc tương đương):** OAuth client đã xin token.
+- **Subject (`sub`):** the user whom the access represents.
+- **Actor (`act` or equivalent claim per profile):** the service/client acting on behalf of the subject.
+- **Audience (`aud`):** the target service.
+- **Scope (`scope`):** permissions granted for the resource server.
+- **Client identity (`client_id` or equivalent):** the OAuth client that requested the token.
 
-Tên và semantics claims phụ thuộc token profile/authorization server. **Không tự thêm `act` vào JWT rồi tuyên bố tương thích chuẩn**; issuer phải phát token theo profile được thống nhất, service đích phải xác minh claim chain và semantics.
+Claim names and semantics depend on the token profile/authorization server. **Do not invent `act` in a JWT and claim standard compliance**; the issuer must issue tokens according to an agreed profile, and the target service must verify the claim chain and semantics.
 
-### Không nhầm subject với actor
+### Do not confuse subject with actor
 
-Nếu `sub=Minh`, `act=document-service`, audit cần giữ:
+If `sub=Minh` and `act=document-service`, the audit needs to preserve:
 
 ```text
 end_user_subject = account-24
@@ -221,11 +221,11 @@ effective_tenant_principal = tp-A-24
 resource_owner = tp-A-17
 ```
 
-Nếu `sub=document-service`, `act` hoặc delegation context có thể thể hiện user tùy profile; phải thống nhất chính xác semantics. Không suy end user từ một claim có tên `user_id` không được issuer bảo đảm.
+If `sub=document-service`, `act` or delegation context may represent the user depending on the profile; the exact semantics must be agreed upon. Do not infer the end user from a `user_id` claim not guaranteed by the issuer.
 
-## 9. Signed identity context: khi không chuyển raw user token
+## 9. Signed identity context: when not forwarding raw user tokens
 
-Một service có thể nhận context assertion có chữ ký:
+A service may receive a signed context assertion:
 
 ```json
 {
@@ -245,19 +245,19 @@ Một service có thể nhận context assertion có chữ ký:
 }
 ```
 
-Đây là **payload minh họa**, không phải chuẩn JWT/OAuth bắt buộc. Assertion phải được ký bởi issuer được tin; service đích kiểm chữ ký, thuật toán/khóa được phép, issuer, audience, `iat`/`exp`, `jti`/replay semantics và claims theo contract. Nếu cần resource scope, delegation hoặc effective principal, phải có field và nguồn xác minh phù hợp.
+This is an **illustrative payload**, not a mandatory JWT/OAuth standard. The assertion must be signed by a trusted issuer; the target service checks the signature, allowed algorithms/keys, issuer, audience, `iat`/`exp`, `jti`/replay semantics, and claims per contract. If resource scope, delegation, or effective principal is needed, appropriate fields and verification sources must be present.
 
-### Chữ ký không biến claim thành sự thật nghiệp vụ
+### A signature does not turn a claim into a business truth
 
-Assertion ký hợp lệ chứng minh issuer đã ký nội dung; nó không chứng minh issuer đã resolve đúng tenant, membership, owner hoặc resource. Nếu gateway ký `tenantId` lấy trực tiếp từ header client, service đích vẫn nhận một claim được ký nhưng **sai về mặt authorization**.
+A validly signed assertion proves the issuer signed the content; it does not prove the issuer accurately resolved tenant, membership, owner, or resource. If the gateway signs a `tenantId` taken directly from a client header, the target service still receives a signed claim that is **wrong for authorization**.
 
-### Không dùng assertion lâu hạn
+### Do not use long-lived assertions
 
-Identity context nên ngắn hạn và ràng buộc audience. Một assertion cũ không được replay để thực hiện action mới sau khi role/delegation bị revoke nếu policy yêu cầu current rights. `jti` chỉ chống replay nếu service có cơ chế theo dõi/nonce/idempotency phù hợp.
+Identity context should be short-lived and audience-bound. An old assertion must not be replayed to perform a new action after roles/delegations are revoked if policy requires current rights. `jti` only prevents replay if the service has an appropriate tracking/nonce/idempotency mechanism.
 
-## 10. Trusted gateway headers: chỉ an toàn trong boundary xác định
+## 10. Trusted gateway headers: safe only within a defined boundary
 
-Một kiến trúc có thể dùng:
+An architecture might use:
 
 ```http
 X-Authenticated-Actor: account-24
@@ -266,20 +266,20 @@ X-Verified-Tenant: tenant-A
 X-Request-Id: req-501
 ```
 
-**Chỉ được tin** nếu:
+**Only trust them** if:
 
-1. Ingress public loại bỏ mọi header cùng tên do client gửi.
-2. Gateway xác thực user và resolve tenant principal từ nguồn tin cậy.
-3. Chỉ gateway/service được phép mới có thể gọi backend (network + mTLS/service authn).
-4. Service đích xác minh caller đúng gateway hoặc trusted upstream.
-5. Header contract có semantics, version, expiry/replay strategy nếu cần và integrity protection phù hợp.
-6. Không có public path/direct service exposure bỏ qua gateway.
+1. Public ingress strips any client-sent headers with the same names.
+2. Gateway authenticates the user and resolves the tenant principal from a trusted source.
+3. Only the authorized gateway/service can call the backend (network + mTLS/service authn).
+4. Target service verifies the caller is indeed the gateway or trusted upstream.
+5. Header contract has semantics, version, expiry/replay strategy if needed, and appropriate integrity protection.
+6. No public path or direct service exposure bypasses the gateway.
 
-Nếu backend có thể nhận request trực tiếp từ user hoặc một workload khác, header plain text **không có integrity** có thể bị giả. Một proxy header tin cậy phải là một trust boundary được enforce bằng hạ tầng và configuration, không phải quy ước đặt tên.
+If the backend can receive requests directly from users or another workload, plain-text headers **without integrity** can be forged. A trusted proxy header must be a trust boundary enforced by infrastructure and configuration, not a naming convention.
 
-### Xóa header spoof tại ingress
+### Stripping spoofed headers at ingress
 
-Nếu client gửi:
+If a client sends:
 
 ```http
 X-Authenticated-Actor: admin
@@ -287,22 +287,22 @@ X-Verified-Tenant: tenant-B
 X-Role: super_admin
 ```
 
-Gateway phải loại bỏ hoặc overwrite những trường reserved trước khi tự gắn giá trị xác thực. Nếu chỉ “thêm header” mà giữ giá trị client có thể tạo duplicate header, framework/proxy có thể chọn một giá trị khác nhau giữa các hop.
+The gateway must remove or overwrite those reserved fields before attaching its own verified values. Merely "appending headers" while keeping client values can produce duplicate headers, and frameworks/proxies may pick different values across hops.
 
-## 11. mTLS và service mesh: xác thực workload, không xác thực end user
+## 11. mTLS and service mesh: authenticates workloads, not end users
 
-mTLS giúp hai workload xác thực lẫn nhau và mã hóa đường truyền. Service mesh có thể cấp workload certificate, áp peer identity, policy network/method và telemetry.
+mTLS enables two workloads to authenticate each other and encrypt transport. A service mesh can issue workload certificates, enforce peer identity, network/method policies, and telemetry.
 
-**mTLS không chứng minh Minh có quyền xem invoice**. Nó chứng minh kết nối đến từ workload có identity tương ứng, trong phạm vi trust domain và certificate policy.
+**mTLS does not prove Minh has permission to view an invoice.** It proves the connection comes from a workload with the corresponding identity within the trust domain and certificate policy.
 
-Một policy ở mesh có thể cho:
+A mesh policy might allow:
 
 ```text
 document-service -> billing-service: allow POST /internal/invoices/status
 other-service -> billing-service: deny
 ```
 
-Sau đó `Billing Service` vẫn phải đánh giá:
+Then `Billing Service` must still evaluate:
 
 ```text
 authenticated caller = document-service
@@ -312,46 +312,46 @@ action = billing:read_status
 resource = invoice INV-42 / tenant-A
 ```
 
-Mesh policy thường phù hợp để giới hạn **service-to-service reachability/method**, còn business authorization trên user/resource cần được kiểm tại application/PDP hoặc một enforcement layer có đủ thông tin đáng tin.
+Mesh policies are generally suited for restricting **service-to-service reachability/methods**, while business authorization over users/resources must be checked at the application/PDP or an enforcement layer with sufficient trusted information.
 
-## 12. Mỗi hop phải kiểm caller và business context
+## 12. Every hop must check caller and business context
 
-Một chuỗi gọi:
+A call chain:
 
 ```text
 Gateway -> Order Service -> Inventory Service -> Warehouse Service
 ```
 
-Ở mỗi hop:
+At each hop:
 
-| Hop | Authentication | Authorization cần xét |
+| Hop | Authentication | Authorization to consider |
 | --- | --- | --- |
 | Gateway → Order | Gateway/user token | Order API method, actor/tenant |
-| Order → Inventory | `order-service` workload + context | `inventory:reserve` theo initiator và order scope |
-| Inventory → Warehouse | `inventory-service` workload + delegated context | `warehouse:pick` theo warehouse/tenant/order state |
+| Order → Inventory | `order-service` workload + context | `inventory:reserve` by initiator and order scope |
+| Inventory → Warehouse | `inventory-service` workload + delegated context | `warehouse:pick` by warehouse/tenant/order state |
 
-Không nên nghĩ “Order Service đã kiểm user” là mọi downstream action đều hợp lệ. `Inventory Service` có thể có resource state/stock/tenant policy riêng; `Warehouse Service` có thể cần system action và approval. Mỗi service phải hiểu **phần policy mà nó chịu trách nhiệm**.
+Do not assume "Order Service already checked the user" means all downstream actions are valid. `Inventory Service` may have its own resource state/stock/tenant policies; `Warehouse Service` may require system actions and approvals. Each service must understand **the part of the policy it is responsible for**.
 
-### Chia sẻ policy hay chia sẻ quyết định?
+### Sharing policies or sharing decisions?
 
-Có thể:
+Options include:
 
-- Mỗi service gọi PDP chung với context đã verify.
-- Mỗi service có policy local nhưng dùng cùng policy contract/versioning.
-- Upstream truyền decision evidence có chữ ký/scope/version và downstream verify theo một contract được thiết kế rõ.
+- Each service calls a shared PDP with verified context.
+- Each service has local policies using the same policy contract/versioning.
+- Upstream passes signed/scoped/versioned decision evidence and downstream verifies it against a well-designed contract.
 
-Không nên truyền một Boolean `isAuthorized=true` qua mọi service. Một decision cần gắn **subject, action, resource, tenant, policy version, time/freshness và obligations**. Nếu downstream resource/action khác, phải có decision riêng.
+Do not pass a single boolean `isAuthorized=true` across all services. A decision must bind **subject, action, resource, tenant, policy version, time/freshness, and obligations**. If the downstream resource/action differs, a separate decision is needed.
 
-## 13. Service identity và user identity: token nào ở đâu?
+## 13. Service identity and user identity: which token goes where?
 
-Một request có thể cần hai credential:
+A request may require two credentials:
 
-1. **Workload credential:** chứng minh `document-service` đang gọi `billing-service`.
-2. **Delegated/user context credential:** chứng minh request gắn với Minh, tenant principal A và scope được ủy quyền.
+1. **Workload credential:** proves `document-service` is calling `billing-service`.
+2. **Delegated/user context credential:** proves the request is tied to Minh, tenant principal A, and delegated scope.
 
-Có thể gửi hai token riêng hoặc một token profile thể hiện cả subject/actor; phụ thuộc kiến trúc. Không gửi raw user access token tới mọi service nếu service đó không cần user identity. Không dùng client secret của service như thể đó là quyền của user.
+Two separate tokens or one token profile expressing both subject/actor can be sent, depending on architecture. Do not send a raw user access token to every service if that service does not need user identity. Do not treat a service's client secret as if it were user permission.
 
-### Ví dụ hai credentials
+### Two-credential example
 
 ```http
 POST /internal/invoices/INV-42/status
@@ -359,11 +359,11 @@ Authorization: Bearer <token-for-billing-service>
 X-Workload-Identity: <verified-by-mTLS-or-platform>
 ```
 
-Nếu workload identity đã được chứng minh qua mTLS, header `X-Workload-Identity` không nhất thiết cần thiết và không được tin riêng. Delegated user context có thể là claim trong access token hoặc assertion được xác minh theo contract; không đặt raw user token trong query string hoặc log.
+If workload identity is already proven via mTLS, an `X-Workload-Identity` header is unnecessary and must not be trusted alone. Delegated user context may be claims in an access token or an assertion verified per contract; never place raw user tokens in query strings or logs.
 
-## 14. Propagation chain: giữ nguồn gốc qua nhiều service
+## 14. Propagation chain: preserving provenance across multiple services
 
-Trong chuỗi nhiều hop, service đích cần hiểu **caller trực tiếp** và **actor gốc**:
+In a multi-hop chain, the target service needs to understand both **the direct caller** and **the original actor**:
 
 ```text
 User Minh
@@ -374,7 +374,7 @@ User Minh
   -> Audit Service
 ```
 
-Ví dụ tại Warehouse Service:
+Example at Warehouse Service:
 
 ```text
 directCaller = inventory-service
@@ -386,22 +386,22 @@ resource = warehouse-W7 / tenant-A
 action = warehouse:pick
 ```
 
-Không nên ghi `caller=account-24` nếu connection thực tế do `inventory-service` mở. Cũng không nên chỉ ghi `caller=inventory-service` nếu cần xác định Minh có được yêu cầu lấy hàng hay không. **Cả hai danh tính phục vụ hai quyết định khác nhau.**
+Do not record `caller=account-24` if the actual connection was opened by `inventory-service`. Likewise, do not only record `caller=inventory-service` if you need to determine whether Minh is allowed to request picking items. **Both identities serve two different decisions.**
 
-### Chuỗi actor không được tự mở rộng
+### Actor chain cannot self-escalate
 
-Mỗi service có thể:
+Each service may:
 
-- Giữ nguyên actor/initiator đã được xác minh.
-- Nhận token exchange/assertion mới dành cho audience tiếp theo.
-- Thêm thông tin caller trực tiếp của hop hiện tại theo trust contract.
-- Thu hẹp scope cho operation tiếp theo nếu được phép.
+- Preserve the verified actor/initiator.
+- Obtain a new token exchange/assertion intended for the next audience.
+- Append the direct caller info for the current hop per trust contract.
+- Narrow the scope for the next operation if permitted.
 
-Service trung gian **không được tự đổi actor thành admin**, thêm tenant membership, nâng scope hoặc bỏ delegation restriction. Nếu service cần hành động với identity riêng của nó, phải chuyển sang **system/workload action explicit**, có policy riêng và audit riêng.
+An intermediate service **must not change the actor to admin**, add tenant memberships, elevate scope, or drop delegation restrictions. If a service needs to act under its own identity, it must switch to an **explicit system/workload action** with separate policy and separate audit.
 
-### Delegation chain có cấu trúc
+### Structured delegation chain
 
-Một context có thể ghi:
+A context may record:
 
 ```json
 {
@@ -416,31 +416,31 @@ Một context có thể ghi:
 }
 ```
 
-Đây là cấu trúc minh họa. Với token profile hỗ trợ actor/delegation chain, dùng semantics chuẩn của profile. Nếu tự thiết kế chain, phải chống việc caller tự thêm service name, kiểm từng issuer/actor transition và giới hạn chiều sâu/size để tránh context giả hoặc quá lớn.
+This is an illustrative structure. For token profiles supporting actor/delegation chains, use the profile's standard semantics. If designing a custom chain, prevent callers from injecting service names, verify each issuer/actor transition, and limit depth/size to avoid forged or oversized contexts.
 
-## 15. Caller identity không phải trace identity
+## 15. Caller identity is not trace identity
 
-Các trường `traceparent`, `tracestate`, `x-request-id`, correlation ID và span ID phục vụ observability. Chúng **không chứng minh** ai là actor hoặc service đã xác thực.
+Fields like `traceparent`, `tracestate`, `x-request-id`, correlation ID, and span ID serve observability. They **do not prove** who the authenticated actor or service is.
 
-| Loại | Mục đích | Có dùng làm authorization principal? |
+| Type | Purpose | Usable as authorization principal? |
 | --- | --- | --- |
-| Workload certificate/principal | Authentication service | Có, sau verify |
-| Access token/verified assertion | Caller/delegation context | Có, theo claims contract |
-| Tenant principal từ identity store | Membership context | Có, sau verify |
-| Trace ID | Liên kết spans | Không |
-| Request ID | Theo dõi request | Không |
-| Client IP | Risk/telemetry/context | Không phải identity |
-| User-Agent | Telemetry/risk | Không phải identity |
+| Workload certificate/principal | Service authentication | Yes, after verification |
+| Access token/verified assertion | Caller/delegation context | Yes, per claims contract |
+| Tenant principal from identity store | Membership context | Yes, after verification |
+| Trace ID | Correlating spans | No |
+| Request ID | Tracking requests | No |
+| Client IP | Risk/telemetry/context | Not an identity |
+| User-Agent | Telemetry/risk | Not an identity |
 
-Client có thể gửi `X-Request-Id=admin-approved`; điều đó không biến request thành hành động của admin. Server có thể tạo correlation ID nội bộ hoặc lưu client request ID như metadata untrusted.
+A client can send `X-Request-Id=admin-approved`; that does not turn the request into an admin action. The server can generate an internal correlation ID or store the client request ID as untrusted metadata.
 
-### Trace context cũng có thể bị giả
+### Trace context can also be spoofed
 
-Trace headers từ bên ngoài có thể chứa dữ liệu tùy ý, cardinality lớn hoặc làm nhiễu trace. Hãy validate/normalize theo observability policy. Không ghi raw token hoặc PII vào span attributes. Trace có thể giúp điều tra identity propagation, nhưng **authorization decision phải dựa trên credential/context đã xác minh**, không dựa trên trace metadata.
+External trace headers may contain arbitrary data, high cardinality, or pollute traces. Validate/normalize per observability policy. Never record raw tokens or PII in span attributes. Traces help investigate identity propagation, but **authorization decisions must rely on verified credentials/context**, not trace metadata.
 
-## 16. Tenant context phải được bind với caller principal
+## 16. Tenant context must be bound to the caller principal
 
-Một user có thể là member của nhiều tenant. `tenantId` trong request URL hoặc header chỉ là **tenant được yêu cầu**, không phải bằng chứng membership.
+A user may be a member of multiple tenants. A `tenantId` in the request URL or header is only **the requested tenant**, not proof of membership.
 
 ```text
 Minh:
@@ -452,35 +452,35 @@ Request:
   GET /tenants/B/invoices/INV-42
 ```
 
-Gateway hoặc service đầu tiên phải resolve `account-24` có principal active ở tenant B hay không. Nếu không, request bị Deny. Khi propagation, phải mang **tenant principal đã xác minh**, không chỉ `tenantId=B`.
+The gateway or first service must resolve whether `account-24` has an active principal in tenant B. If not, the request is Denied. When propagating, it must carry **the verified tenant principal**, not just `tenantId=B`.
 
-### Mỗi service vẫn kiểm resource tenant
+### Every service still checks the resource tenant
 
-`Billing Service` không được nghĩ `Document Service` đã bind tenant nên có thể bỏ kiểm. Nó cần:
+`Billing Service` must not assume `Document Service` already bound the tenant and skip checking. It needs to:
 
-1. Xác minh identity context có tenant principal phù hợp.
-2. Load invoice canonical theo tenant + resource ID.
-3. Kiểm resource thật thuộc tenant được bind.
-4. Kiểm action/object policy tại service đích.
+1. Verify that the identity context carries an appropriate tenant principal.
+2. Load the canonical invoice by tenant + resource ID.
+3. Verify the real resource belongs to the bound tenant.
+4. Check action/object policy at the target service.
 
-Nếu invoice được chuyển tenant hoặc account bị suspend sau hop trước, service đích phải áp dụng consistency contract tương ứng.
+If the invoice was moved to another tenant or the account was suspended after the previous hop, the target service must apply the corresponding consistency contract.
 
-### Không merge role giữa tenants
+### Do not merge roles across tenants
 
-Không tạo `roles = allRoles(account-24)` rồi gửi sang downstream. Role `finance_analyst` ở tenant A không có hiệu lực ở B. Claims role nếu có phải gắn tenant/scope và freshness; service đích có thể resolve membership hiện hành thay vì tin snapshot dài hạn.
+Do not build `roles = allRoles(account-24)` and send it downstream. The `finance_analyst` role in tenant A has no effect in B. Role claims, if present, must be bound to tenant/scope and freshness; the target service can resolve current membership instead of trusting long-lived snapshots.
 
-## 17. Resource scope: identity không đủ nếu thiếu object context
+## 17. Resource scope: identity is insufficient without object context
 
-Một token nói Minh có `invoice:read` trong tenant A chưa chắc cho phép đọc mọi invoice A. Policy có thể giới hạn:
+A token saying Minh has `invoice:read` in tenant A does not necessarily allow reading every invoice in A. Policy may restrict by:
 
-- Project/cost center cụ thể.
-- Invoice do Minh tạo hoặc được phân công.
+- Specific project/cost center.
+- Invoices created by or assigned to Minh.
 - Classification/amount/state.
-- Customer/vendor relation.
-- Purpose, approval hoặc step-up.
-- Destination và field projection.
+- Customer/vendor relationship.
+- Purpose, approval, or step-up.
+- Destination and field projection.
 
-Ví dụ:
+Example:
 
 ```text
 subject = tp-A-24
@@ -489,33 +489,33 @@ resource = INV-42 / tenant-A / project-A1
 context = purpose=support_case_704
 ```
 
-`Billing Service` phải load owner, project, amount, state và classification từ dữ liệu có thẩm quyền. Không coi `resourceId` trong token hoặc header là quyền truy cập; nó chỉ giới hạn/định vị tài nguyên theo contract.
+`Billing Service` must load owner, project, amount, state, and classification from authoritative data. Do not treat `resourceId` in a token or header as permission to access; it only narrows/locates the resource per contract.
 
-### Scope broad và resource-specific grant
+### Broad scope vs. resource-specific grant
 
-OAuth scope `invoice:read` thường là quyền theo API/resource server. Nếu ứng dụng cần ACL trên từng invoice, cần kiểm thêm object policy hoặc token/authorization grant có resource indicator/constraint phù hợp. **Không suy rằng một scope API đã mô tả đầy đủ mọi ACL nội bộ.**
+OAuth scope `invoice:read` is typically an API/resource-server-level permission. If the application requires per-invoice ACLs, it must also check object policy or use tokens/authorization grants with appropriate resource indicators/constraints. **Do not assume an API scope captures all internal ACLs.**
 
-## 18. Khi nào dùng workload-only identity?
+## 18. When to use workload-only identity?
 
-Không phải request nào cũng cần mang human identity. Một số tác vụ thực sự là system-to-system:
+Not every request needs to carry a human identity. Some tasks are genuinely system-to-system:
 
-| Tác vụ | Principal phù hợp | Quyền cần xét |
+| Task | Appropriate principal | Permissions to check |
 | --- | --- | --- |
-| Đồng bộ search index từ domain event | `search-indexer` workload | `search:index_document`, field visibility |
-| Dọn file hết retention | `retention-worker` | `retention:delete_expired` + legal hold |
+| Sync search index from domain events | `search-indexer` workload | `search:index_document`, field visibility |
+| Clean up expired retention files | `retention-worker` | `retention:delete_expired` + legal hold |
 | Health check | `health-monitor` | `service:health_read` |
-| Tổng hợp metrics kỹ thuật | `metrics-agent` | `metrics:collect` |
-| Gửi event settlement đã xác minh | `ledger-worker` | `ledger:record_settlement` |
+| Aggregate technical metrics | `metrics-agent` | `metrics:collect` |
+| Emit verified settlement events | `ledger-worker` | `ledger:record_settlement` |
 
-Nếu tác vụ system principal được quyền xuyên tenant, hãy cấp explicit scope, tách role và audit. Không thêm `system=true` vào user context để bỏ kiểm tra.
+If a system principal task is allowed across tenants, grant explicit scope, separate roles, and audit. Do not add `system=true` to a user context to bypass checks.
 
-### User-initiated không biến thành system task chỉ vì chạy nền
+### User-initiated tasks do not become system tasks just because they run in the background
 
-Một export do Minh yêu cầu vẫn là user-initiated job khi chạy trong worker. **Async execution không làm mất authorization của initiator**. Worker có technical privilege cao chỉ là executor; nó phải áp dụng policy user/system đã chọn.
+An export requested by Minh remains a user-initiated job when executed in a worker. **Async execution does not discard the initiator's authorization.** A worker with high technical privileges is merely the executor; it must enforce the chosen user/system policy.
 
-### System event và user event cần handler contract riêng
+### System events and user events need separate handler contracts
 
-Không dùng cùng handler với nhánh:
+Do not use the same handler with a branch like:
 
 ```ts
 if (message.initiatorId) {
@@ -525,23 +525,23 @@ if (message.initiatorId) {
 }
 ```
 
-Thiếu `initiatorId` có thể là message lỗi hoặc bị giả, không phải bằng chứng đây là system job. Hãy phân loại message type, source và system grant từ cấu hình server.
+A missing `initiatorId` could be a malformed or forged message, not proof that it is a system job. Classify message types, sources, and system grants from server configuration.
 
-## 19. Delegation, impersonation và on-behalf-of
+## 19. Delegation, impersonation, and on-behalf-of
 
-Ba khái niệm liên quan nhưng không đồng nghĩa:
+Three related concepts that are not synonymous:
 
-| Khái niệm | Ý nghĩa | Identity cần giữ |
+| Concept | Meaning | Identity to preserve |
 | --- | --- | --- |
-| **On-behalf-of** | Service gọi downstream trong context user | User/subject + actor service + scope |
-| **Delegation** | Chủ thể trao một tập quyền cụ thể cho delegatee | Delegator + delegatee + grant + scope |
-| **Impersonation** | Actor hoạt động dưới effective identity của target theo phiên/policy | Actor thật + effective principal + session |
+| **On-behalf-of** | Service calls downstream in user context | User/subject + actor service + scope |
+| **Delegation** | Subject grants a specific set of permissions to a delegatee | Delegator + delegatee + grant + scope |
+| **Impersonation** | Actor operates under a target's effective identity per session/policy | Real actor + effective principal + session |
 
-Một service dùng on-behalf-of không tự có toàn bộ quyền của user. Một delegation grant có thể giới hạn action/object/time. Một phiên impersonation không được xóa actor khỏi audit hoặc cho phép hành động ngoài scope.
+A service using on-behalf-of does not automatically gain all of the user's permissions. A delegation grant can restrict action/object/time. An impersonation session must never erase the real actor from audits or allow actions outside scope.
 
-### Ví dụ delegation
+### Delegation example
 
-Lan cấp cho Minh quyền đọc trạng thái invoice INV-42 trong tenant A đến cuối ngày:
+Lan grants Minh permission to read the status of invoice INV-42 in tenant A until the end of the day:
 
 ```text
 delegator = tp-A-17 (Lan)
@@ -553,15 +553,15 @@ tenant = A
 expiresAt = ...
 ```
 
-Khi Minh gọi `Document Service`, service có thể chuyển grant reference/context sang `Billing Service`. Billing phải resolve grant từ source of truth hoặc verify assertion đáng tin, kiểm scope và expiry. Không tin `delegationId=grant-901` nếu caller chỉ gửi một string.
+When Minh calls `Document Service`, the service can pass the grant reference/context to `Billing Service`. Billing must resolve the grant from the source of truth or verify a trusted assertion, checking scope and expiry. Do not trust `delegationId=grant-901` if the caller merely sends a string.
 
-### Không thay actor bằng delegator
+### Do not replace the actor with the delegator
 
-Nếu Minh dùng grant của Lan, actor thật là Minh, delegator là Lan và effective permission được trao theo grant. Audit không được ghi “Lan đọc invoice” nếu Minh là người thực hiện. Nếu sản phẩm có yêu cầu hiển thị hành động “on behalf of Lan”, vẫn phải giữ initiator Minh trong audit nội bộ.
+If Minh uses Lan's grant, the real actor is Minh, the delegator is Lan, and effective permissions are granted per the grant. The audit must not record "Lan read the invoice" if Minh performed it. Even if the product needs to display actions "on behalf of Lan", the initiator Minh must still be preserved in internal audits.
 
-## 20. Service-to-service authorization ở downstream
+## 20. Downstream service-to-service authorization
 
-Một policy có thể kết hợp **service caller permission** và **end-user/resource permission**:
+A policy may combine **caller service permission** and **end-user/resource permission**:
 
 ```text
 PERMIT =
@@ -573,26 +573,26 @@ PERMIT =
   AND ContextAndObligationsSatisfied
 ```
 
-Đây là mô hình minh họa, không phải phép kết hợp chuẩn bắt buộc cho mọi PDP. Một số system action chỉ có workload principal; một số user action yêu cầu cả hai. Điều quan trọng là **service role không thay user permission và user permission không thay service caller permission**.
+This is an illustrative model, not a mandatory combination for every PDP. Some system actions only have a workload principal; some user actions require both. The key point is that **a service role does not replace user permission, and user permission does not replace caller service permission**.
 
-### Vì sao cần kiểm service caller?
+### Why check the caller service?
 
-Nếu token của Minh bị lộ, attacker có thể cố gọi trực tiếp `Billing Service`. Nếu Billing chỉ kiểm user token mà không giới hạn workload/method path theo threat model, một client không được phép có thể bypass gateway/service flow. mTLS, audience-bound access token, network policy và method ACL giúp ràng buộc caller.
+If Minh's token is leaked, an attacker could try calling `Billing Service` directly. If Billing only checks the user token without restricting workload/method paths per threat model, an unauthorized client might bypass the gateway/service flow. mTLS, audience-bound access tokens, network policies, and method ACLs help constrain the caller.
 
-### Vì sao cần kiểm initiator?
+### Why check the initiator?
 
-Nếu `document-service` có quyền `billing:read_status` cho tất cả invoice để phục vụ backend, một bug trong Document API có thể truy vấn invoice bất kỳ. Initiator/resource policy giảm nguy cơ **confused deputy**: service không thể dùng technical access của mình để làm mọi thứ user yêu cầu hoặc payload gợi ý.
+If `document-service` has `billing:read_status` for all invoices to serve the backend, a bug in Document API could query any invoice. Initiator/resource policies reduce **confused deputy** risk: the service cannot use its technical access to do everything a user asks or a payload suggests.
 
-## 21. PEP/PDP/PIP/PAP trong kiến trúc nhiều service
+## 21. PEP/PDP/PIP/PAP in a multi-service architecture
 
-| Thành phần | Vai trò xuyên microservices |
+| Component | Role across microservices |
 | --- | --- |
-| **PEP** | Mỗi service/method kiểm request trước protected action/response |
-| **PDP** | Đánh giá subject/action/resource/context và trả decision |
-| **PIP** | Resolve tenant membership, owner, ACL, classification, delegation, state |
-| **PAP** | Quản trị policy, role mapping, versions, review và rollout |
+| **PEP** | Each service/method checks requests before protected actions/responses |
+| **PDP** | Evaluates subject/action/resource/context and returns decision |
+| **PIP** | Resolves tenant membership, owner, ACL, classification, delegation, state |
+| **PAP** | Governs policies, role mappings, versions, reviews, and rollouts |
 
-Một cách tổ chức:
+One way to organize:
 
 ```mermaid
 flowchart TD
@@ -606,92 +606,92 @@ flowchart TD
   PAP["PAP: policy governance"] --> PDP
 ```
 
-Gateway có thể kiểm authentication và quyền gọi API; `Billing Service` phải kiểm `billing:read_status` trên invoice; `Profile Service` phải kiểm `user:read_email` trên target user. Một PDP chung giúp nhất quán nhưng **không làm mất trách nhiệm PEP tại service đích**.
+The gateway can check authentication and API access permissions; `Billing Service` must check `billing:read_status` on the invoice; `Profile Service` must check `user:read_email` on the target user. A shared PDP provides consistency, **but does not remove PEP responsibility at the target service**.
 
-### Chia sẻ policy không có nghĩa chia sẻ toàn bộ dữ liệu
+### Sharing policies does not mean sharing all data
 
-Service chỉ cần những attributes cần để quyết định. `Billing Service` không cần biết toàn bộ profile hoặc raw access token của Minh. PIP có thể cung cấp principal ID, tenant, membership status và các thuộc tính được phép; service không nên truyền toàn bộ user object khắp hệ thống.
+A service only needs the attributes required to decide. `Billing Service` does not need Minh's full profile or raw access token. The PIP can supply principal ID, tenant, membership status, and permitted attributes; services should not pass entire user objects throughout the system.
 
-### Policy version và rollout
+### Policy versioning and rollout
 
-Nếu service A dùng policy v13 còn service B dùng v11, cùng context có thể cho kết quả khác. Cần version/compatibility strategy, rollout theo giai đoạn, test cross-service và khả năng từ chối context không tương thích cho action nhạy cảm. Không để token chứa `policyVersion=v13` bị hiểu là service đích đã chạy policy v13 nếu thực tế chưa.
+If service A runs policy v13 while service B runs v11, the same context can yield different results. A versioning/compatibility strategy, phased rollout, cross-service tests, and the ability to reject incompatible contexts for sensitive actions are required. Do not treat `policyVersion=v13` inside a token as proof that the target service is actually running policy v13 when it is not.
 
-## 22. Claims tối thiểu và data minimization
+## 22. Minimal claims and data minimization
 
-Caller identity propagation không phải lý do để gửi toàn bộ hồ sơ user qua mọi service.
+Caller identity propagation is not a reason to send an entire user profile across every service.
 
-Một context tối thiểu có thể cần:
+A minimal context may need:
 
 - Stable subject/account reference.
-- Tenant principal ID và tenant scope đã xác minh.
-- Caller workload identity được xác minh độc lập.
-- Action/scope hoặc delegation reference cần thiết cho hop.
-- Audience, issuer, expiry và integrity metadata.
-- Correlation/request ID nội bộ.
-- Policy/entitlement revision nếu contract cần.
+- Verified tenant principal ID and tenant scope.
+- Independently verified caller workload identity.
+- Action/scope or delegation reference needed for the hop.
+- Audience, issuer, expiry, and integrity metadata.
+- Internal correlation/request ID.
+- Policy/entitlement revision if required by the contract.
 
-Không nên truyền mặc định:
+Avoid passing by default:
 
-- Password, MFA secret, recovery codes, raw cookies.
-- Refresh token hoặc toàn bộ access token gốc khi service không cần.
-- Toàn bộ role/group list của account ở mọi tenant.
-- PII không liên quan, email/phone/address chỉ để tiện debug.
-- Toàn bộ request body hoặc tài liệu nhạy cảm trong header.
-- Internal risk score hoặc security notes tới service không có quyền.
+- Passwords, MFA secrets, recovery codes, raw cookies.
+- Refresh tokens or the entire original access token when the service does not need it.
+- Full role/group lists of the account across all tenants.
+- Unrelated PII, email/phone/address just for debugging convenience.
+- Entire request bodies or sensitive documents in headers.
+- Internal risk scores or security notes to services without clearance.
 
-### Claims càng nhiều, bề mặt rủi ro càng rộng
+### More claims mean a wider risk surface
 
-Mỗi downstream có thể log, cache, trace hoặc lưu context. Một token chứa hàng trăm roles và PII có thể bị lộ tại service vốn chỉ cần kiểm một action. Hãy dùng **minimal claims, narrow audience, short expiry và server-side lookups** cho thuộc tính cần mới nhất.
+Every downstream service may log, cache, trace, or store context. A token packed with hundreds of roles and PII can leak at a service that only needed to check a single action. Use **minimal claims, narrow audience, short expiry, and server-side lookups** for attributes needing freshness.
 
-### Opaque subject reference
+### Opaque subject references
 
-Có thể truyền ID nội bộ thay email hoặc tên. Opaque ID không phải anonymization tuyệt đối; nó vẫn có thể liên kết lại với người dùng qua identity store. Hãy bảo vệ quyền truy cập và retention của context như dữ liệu định danh.
+Internal IDs can be passed instead of email or name. An opaque ID is not absolute anonymization; it can still be linked back to a user via the identity store. Protect access to and retention of context as identifying data.
 
-## 23. Header propagation và duplicate-header attacks
+## 23. Header propagation and duplicate-header attacks
 
-Các proxy/framework có thể xử lý duplicate headers khác nhau:
+Proxies and frameworks may handle duplicate headers differently:
 
 ```http
 X-Authenticated-Actor: account-24
 X-Authenticated-Actor: admin
 ```
 
-Một hop chọn giá trị đầu, hop khác chọn giá trị cuối hoặc nối chuỗi. Điều này tạo cơ hội **identity confusion**.
+One hop picks the first value, another picks the last, or concatenates them. This creates **identity confusion** opportunities.
 
-Biện pháp:
+Mitigations:
 
-1. Ingress loại bỏ mọi reserved identity headers do client gửi.
-2. Gateway tạo một representation canonical, reject duplicates/invalid encodings.
-3. Service đích xác minh caller workload và chỉ nhận context từ issuer/peer được tin.
-4. Nếu cần integrity xuyên proxy, dùng token/assertion ký thay vì plain headers.
-5. Không chuyển header tùy ý từ inbound request sang outbound request.
-6. Kiểm header case normalization, whitespace, comma-joining và HTTP/2-to-HTTP/1 translation.
+1. Ingress strips all client-sent reserved identity headers.
+2. Gateway produces a canonical representation and rejects duplicates/invalid encodings.
+3. Target service verifies the caller workload and only accepts context from a trusted issuer/peer.
+4. If integrity across proxies is needed, use signed tokens/assertions rather than plain headers.
+5. Do not blindly copy arbitrary headers from inbound requests to outbound requests.
+6. Test header case normalization, whitespace, comma-joining, and HTTP/2-to-HTTP/1 translation.
 
-### Forwarded headers không phải identity
+### Forwarded headers are not identity
 
-`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host` và client IP giúp xác định đường truyền/risk. Chúng không phải end-user principal. Một proxy phải xóa/ghi lại các trường forwarded theo trust chain; không dùng chúng để gán actor.
+`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, and client IP help determine routing/risk. They are not the end-user principal. A proxy must strip/rewrite forwarded fields per trust chain; never use them to assign an actor.
 
-## 24. Context propagation trong HTTP, gRPC và RPC
+## 24. Context propagation in HTTP, gRPC, and RPC
 
 ### HTTP
 
-Có thể dùng bearer token dành cho audience đích và mTLS/service identity. Header identity tự thiết kế chỉ dùng nếu trust boundary và integrity được xác định rõ.
+Bearer tokens scoped to the target audience and mTLS/service identity can be used. Custom identity headers should only be used if the trust boundary and integrity are clearly defined.
 
 ### gRPC
 
-Metadata có thể truyền token/assertion, nhưng interceptor cần:
+Metadata can carry tokens/assertions, but the interceptor must:
 
-- Xác minh workload caller.
-- Xác minh delegated token/audience.
-- Tạo immutable verified context cho handler.
-- Không tin metadata `x-user-id`, `x-tenant-id` từ peer không được xác thực.
-- Enforce method và resource authorization trong domain service.
+- Verify the caller workload.
+- Verify the delegated token/audience.
+- Produce an immutable verified context for the handler.
+- Never trust `x-user-id` or `x-tenant-id` metadata from an unauthenticated peer.
+- Enforce method and resource authorization in the domain service.
 
-### RPC nội bộ
+### Internal RPC
 
-Một function call cùng process có thể nhận context object đã verify. Không serialize/deserialize context qua một boundary không đáng tin rồi giữ nguyên nhãn `trusted`. Nếu context đi qua process/network, phải xác minh lại theo contract.
+An in-process function call can receive a verified context object. Do not serialize/deserialize context across an untrusted boundary and preserve the `trusted` label. If context crosses a process/network boundary, it must be re-verified per contract.
 
-### Ví dụ contract
+### Contract example
 
 ```text
 HTTP/gRPC inbound:
@@ -702,11 +702,11 @@ HTTP/gRPC inbound:
   -> business handler
 ```
 
-Transport metadata là **vỏ mang dữ liệu**; chỉ verifier mới có thể tạo trusted context sau khi kiểm credential, issuer, audience, signature, expiry và claims.
+Transport metadata is **a data carrier**; only the verifier may construct a trusted context after checking credentials, issuer, audience, signature, expiry, and claims.
 
-## 25. TypeScript: context bất biến sau khi xác minh
+## 25. TypeScript: immutable context after verification
 
-Một kiểu dữ liệu có thể phân biệt workload với user principal:
+Types can distinguish workload from user principal:
 
 ```ts
 type VerifiedWorkload = Readonly<{
@@ -744,15 +744,15 @@ type VerifiedCallerContext = Readonly<{
 }>;
 ```
 
-**TypeScript type không phải security boundary.** Một caller có thể gửi JSON giống hệt type hoặc developer có thể cast tùy tiện. Chỉ một module verifier được phép tạo `VerifiedCallerContext` sau khi xác minh credentials và claims; không deserialize request body trực tiếp thành type này.
+**TypeScript types are not a security boundary.** A caller can send JSON matching the exact shape or a developer can cast carelessly. Only a verifier module may construct `VerifiedCallerContext` after verifying credentials and claims; never deserialize a request body directly into this type.
 
-### Không dùng object mutable xuyên các tầng
+### Do not pass mutable objects across layers
 
-Sau khi tạo trusted context, không để business handler sửa `tenantId`, `initiator`, `actionScope` hoặc `effectivePrincipalId`. Dùng immutable/read-only structures, encapsulate constructor và không expose API kiểu `withAdminRole()` tùy tiện. Nếu cần đổi audience/scope cho hop kế tiếp, yêu cầu token exchange hoặc assertion mới có nguồn xác minh, không mutate claims tại chỗ.
+Once a trusted context is created, do not let business handlers mutate `tenantId`, `initiator`, `actionScope`, or `effectivePrincipalId`. Use immutable/read-only structures, encapsulate constructors, and do not expose arbitrary APIs like `withAdminRole()`. If audience/scope needs to change for the next hop, request a token exchange or a new verified assertion, rather than mutating claims in place.
 
-### Tách dữ liệu claim và dữ liệu đã xác minh
+### Separate raw claims from verified data
 
-Nên phân biệt:
+Distinguish:
 
 ```ts
 type UntrustedIdentityClaims = {
@@ -771,11 +771,11 @@ type VerifiedIdentity = {
 };
 ```
 
-Hàm verifier phải validate runtime types, signature, issuer, audience, expiry, token type, allowed algorithms, key rotation, tenant membership semantics và scope. **Không dùng TypeScript assertion để thay runtime validation.**
+The verifier must validate runtime types, signature, issuer, audience, expiry, token type, allowed algorithms, key rotation, tenant membership semantics, and scope. **Do not use TypeScript type assertions in place of runtime validation.**
 
-## 26. TypeScript: tạo outbound request theo audience
+## 26. TypeScript: constructing audience-specific outbound requests
 
-Một service không nên copy mọi inbound headers sang downstream. Thay vào đó, tạo outbound credentials theo đích:
+A service should not copy all inbound headers downstream. Instead, create outbound credentials tailored to the target:
 
 ```ts
 async function getInvoiceStatus(
@@ -820,53 +820,53 @@ async function getInvoiceStatus(
 }
 ```
 
-Đây là **pseudocode**, không phải API của một thư viện OAuth cụ thể. Thứ tự và số lần check tùy contract; token exchange server phải kiểm grant/actor/caller/scope và chỉ phát token phù hợp. `billing-service` vẫn phải xác minh token, workload caller, audience, tenant, invoice canonical và policy tại chính service đó.
+This is **pseudocode**, not the API of a specific OAuth library. The order and number of checks depend on the contract; the token exchange server must check grant/actor/caller/scope and only issue an appropriate token. `billing-service` must still verify the token, caller workload, audience, tenant, canonical invoice, and policy at that service itself.
 
-### Không lấy invoice ID từ client làm resource proof
+### Do not use a client-supplied invoice ID as resource proof
 
-Ví dụ trên load invoice theo tenant từ verified context rồi đánh giá policy. Nếu downstream nhận `invoiceId` khác với ID đã được kiểm, có thể xảy ra confused deputy. Outbound request cần bind **resource ID và action đã authorize** hoặc downstream phải tự load/check lại; không để một decision trên INV-42 được dùng cho INV-99.
+The example above loads the invoice scoped by tenant from the verified context and then evaluates policy. If downstream receives a different `invoiceId` than the one checked, a confused deputy can occur. The outbound request must bind the **authorized resource ID and action**, or downstream must load and re-check it; do not let a decision on INV-42 be used for INV-99.
 
-## 27. Service token và delegated token: contract phải rõ
+## 27. Service token and delegated token: the contract must be explicit
 
-Một số hệ thống gửi hai credential:
+Some systems send two credentials:
 
 ```text
 Authorization: Bearer <audience-bound-service-token>
 X-Delegated-Context: <signed-user-context>
 ```
 
-Đây là một pattern, không phải chuẩn header. Service đích cần:
+This is a pattern, not a standard header. The target service needs to:
 
-1. Xác minh service token và audience/method permission.
-2. Xác minh delegated context do issuer được tin phát.
-3. Kiểm delegated context bind với caller workload hiện tại (nếu contract yêu cầu).
-4. Kiểm tenant principal, action scope, expiry và delegation chain.
-5. Load canonical resource và áp object-level authorization.
-6. Không chấp nhận delegated context nếu service caller không được phép dùng context đó.
+1. Verify the service token and audience/method permission.
+2. Verify the delegated context issued by a trusted issuer.
+3. Verify the delegated context is bound to the current caller workload (if required by contract).
+4. Check tenant principal, action scope, expiry, and delegation chain.
+5. Load the canonical resource and apply object-level authorization.
+6. Reject the delegated context if the caller service is not permitted to use it.
 
-### Ràng buộc hai credentials với nhau
+### Binding the two credentials together
 
-Nếu kẻ tấn công lấy được delegated context token của Minh và một service token của service khác, không nên ghép chúng tùy ý. Có thể dùng token exchange có actor/client binding, certificate-bound token, sender-constrained token hoặc một signed context gắn với workload audience. **Cách bind cụ thể phụ thuộc profile/hạ tầng**, nhưng phải có threat model cho token substitution.
+If an attacker steals Minh's delegated context token and another service's service token, they must not be able to combine them arbitrarily. Token exchange with actor/client binding, certificate-bound tokens, sender-constrained tokens, or a signed context tied to the workload audience can be used. **The exact binding depends on the profile/infrastructure**, but a threat model for token substitution must exist.
 
-### Không dùng token của service như delegated context
+### Do not treat a service token as delegated context
 
-Client credentials token thường thể hiện workload/client, không phải end user. Nếu `sub=document-service`, service đích không thể tự suy rằng Minh là initiator chỉ vì request có `X-User-Id=Minh`. Cần credential/context user được verify riêng hoặc canonical request/job record.
+A client credentials token usually represents a workload/client, not an end user. If `sub=document-service`, the target service cannot infer Minh is the initiator just because the request has `X-User-Id=Minh`. A separately verified user credential/context or canonical request/job record is needed.
 
-## 28. Gateway assertion và trust boundary
+## 28. Gateway assertions and trust boundaries
 
-Gateway có thể phát một signed assertion nội bộ sau khi:
+The gateway may issue an internal signed assertion after:
 
-- Xác thực user token/session.
-- Resolve active tenant principal.
-- Kiểm request-level action nếu gateway chịu trách nhiệm.
-- Gắn request ID và provenance.
-- Xóa untrusted identity headers.
+- Authenticating the user token/session.
+- Resolving the active tenant principal.
+- Checking request-level actions if the gateway is responsible for them.
+- Attaching a request ID and provenance.
+- Stripping untrusted identity headers.
 
-Service đích vẫn phải kiểm assertion audience, issuer, signature, expiry, tenant principal semantics và caller workload. Nếu service được expose trực tiếp, nó không được bỏ qua verifier chỉ vì “normally requests come through gateway”.
+The target service must still check the assertion's audience, issuer, signature, expiry, tenant principal semantics, and caller workload. If the service is exposed directly, it must not bypass verification just because "normally requests come through the gateway".
 
-### Gateway không nên ký dữ liệu chưa kiểm
+### The gateway should not sign unverified data
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```text
 client sends X-Tenant-ID: tenant-B
@@ -874,29 +874,29 @@ gateway signs the received header as verifiedTenant
 service trusts signed tenant-B
 ```
 
-Chữ ký hợp lệ nhưng nguồn claim sai. Gateway phải resolve membership từ identity store và bind tenant principal; **ký một input không đáng tin không biến nó thành fact đáng tin**.
+The signature is valid, but the claim source is wrong. The gateway must resolve membership from the identity store and bind the tenant principal; **signing an untrusted input does not turn it into a trusted fact**.
 
-### Gateway policy và downstream policy
+### Gateway policy vs. downstream policy
 
-Gateway phù hợp để:
+The gateway is suitable for:
 
-- Authentication và coarse-grained API access.
-- Rate limiting, request size, route/method allowlist.
-- Xóa spoofed headers và tạo trace context.
-- Token exchange/identity assertion theo trust contract.
+- Authentication and coarse-grained API access.
+- Rate limiting, request size, route/method allowlists.
+- Stripping spoofed headers and generating trace context.
+- Token exchange/identity assertions per trust contract.
 
-Service đích phù hợp để:
+The target service is suitable for:
 
 - Resource-specific action authorization.
 - Tenant/object/ownership/relationship checks.
-- Field-level privacy và state machine.
-- Domain obligations, SoD và side-effect enforcement.
+- Field-level privacy and state machines.
+- Domain obligations, SoD, and side-effect enforcement.
 
-Có thể chia trách nhiệm khác đi, nhưng phải chỉ rõ **điểm nào là final PEP** cho từng business action và làm sao không bypass nó.
+Responsibilities can be split differently, but it must be clear **which point is the final PEP** for each business action and how it cannot be bypassed.
 
-## 29. Fan-out và parallel calls: một actor, nhiều resource decisions
+## 29. Fan-out and parallel calls: one actor, multiple resource decisions
 
-Một `Dashboard Service` có thể gọi song song:
+A `Dashboard Service` may make parallel calls:
 
 ```text
 Dashboard
@@ -906,50 +906,50 @@ Dashboard
   -> Audit Service (recent activity)
 ```
 
-Không phải mọi downstream đều cần cùng scope. Hãy exchange token/context **theo audience và action**:
+Not every downstream service needs the same scope. Exchange tokens/contexts **per audience and action**:
 
-| Downstream | Scope/action cần | Dữ liệu không nên tự động cấp |
+| Downstream | Required scope/action | Data that should not be granted automatically |
 | --- | --- | --- |
 | Billing | `billing:read_status` | Payment instrument/token |
 | Profile | `user:read_display_name` | Email, phone, recovery data |
 | Project | `project:read_summary` | Member list/secret settings |
 | Audit | `audit:read_activity` | Raw security logs, credentials |
 
-### Fan-out không tạo union quyền
+### Fan-out does not create a union of permissions
 
-Không lấy quyền rộng nhất từ các downstream rồi gộp thành một token tổng quyền cho cả fan-out. Mỗi call cần **narrow audience + scope**, cùng actor/tenant provenance. Nếu một service trả field sensitive, response aggregation layer vẫn phải enforce projection/authorization trước khi trả cho user.
+Do not take the broadest permissions from downstream services and merge them into an all-powerful token for the entire fan-out. Each call needs a **narrow audience + scope**, along with actor/tenant provenance. If a service returns sensitive fields, the response aggregation layer must still enforce projection/authorization before returning to the user.
 
 ### Partial failure
 
-Nếu Billing Permit nhưng Audit Deny/timeout, Dashboard có thể trả phần Billing theo product contract nếu không có obligation bắt buộc giữa hai phần. Không nên vì một downstream lỗi mà mặc định cho phép field của nó; cũng không nhất thiết biến mọi Deny thành fail toàn bộ request nếu phần dữ liệu còn lại độc lập. Quyết định này phải rõ và được audit.
+If Billing Permits but Audit Denies/times out, Dashboard may return the Billing part per product contract if there are no mandatory obligations linking the two parts. Do not allow a downstream's fields by default just because it errored; nor must every Deny fail the entire request if the remaining data is independent. This decision must be explicit and audited.
 
-## 30. Batching, retries và service callbacks
+## 30. Batching, retries, and service callbacks
 
-Một service có thể gọi downstream theo batch:
+A service may call downstream in a batch:
 
 ```text
 Billing.GetStatuses([INV-42, INV-43, INV-99])
 ```
 
-Không dùng một Permit trên INV-42 cho toàn batch. Downstream phải:
+Do not apply a single Permit on INV-42 to the whole batch. Downstream must:
 
-- Xác thực caller và delegated context.
-- Resolve tenant/resource canonical cho từng invoice.
-- Kiểm action/object policy từng item hoặc batch decision có semantics tương đương.
-- Trả kết quả theo item mà không leak metadata của item bị Deny.
-- Giữ đúng mapping ID/order để không gắn kết quả invoice A vào B.
+- Authenticate the caller and delegated context.
+- Resolve canonical tenant/resource for each invoice.
+- Check action/object policy per item or use a batch decision with equivalent semantics.
+- Return per-item results without leaking metadata of Denied items.
+- Preserve ID/order mapping so invoice A's result is not attached to B.
 
-### Retry
+### Retries
 
-Retry có thể xảy ra sau khi actor bị revoke hoặc resource đổi owner/state. Không dùng cached Permit ban đầu vô thời hạn. Với GET idempotent vẫn cần re-evaluate theo freshness policy; với mutation, cần idempotency key, expected version và state guard.
+A retry may happen after the actor is revoked or the resource's owner/state changes. Do not reuse the initial cached Permit indefinitely. Even for idempotent GETs, re-evaluate per freshness policy; for mutations, require idempotency keys, expected versions, and state guards.
 
-### Callback
+### Callbacks
 
-Khi `Billing Service` callback sang `Document Service`, caller trực tiếp bây giờ là `billing-service`, không còn là `document-service`. Nếu callback thực hiện action thay user, cần propagation/delegation context được ràng buộc và verify; không tái dùng header cũ hoặc tin `originalCaller` do callback tự khai.
+When `Billing Service` calls back to `Document Service`, the direct caller is now `billing-service`, no longer `document-service`. If the callback performs an action on behalf of a user, a bound and verified propagation/delegation context is needed; do not reuse old headers or trust a callback-declared `originalCaller`.
 
-## 31. Asynchronous handoff: HTTP request chuyển thành job
+## 31. Asynchronous handoff: HTTP request converted to job
 
-Khi một request tạo job bất đồng bộ, propagation không nên chỉ copy raw access token vào queue:
+When a request creates an asynchronous job, propagation should not simply copy the raw access token into the queue:
 
 ```text
 HTTP request:
@@ -969,144 +969,144 @@ worker:
   + reauthorize according to execution contract
 ```
 
-Job record phải được tạo từ trusted context, có state/version/expiry và audit. Message payload là phương tiện đánh thức worker, không nên trở thành một **bearer authorization object** chứa quyền rộng.
+The job record must be created from trusted context, with state/version/expiry and auditing. The message payload is a mechanism to wake the worker, and should not become a **bearer authorization object** carrying broad permissions.
 
-### Khi nào snapshot authorization được phép?
+### When is snapshot authorization allowed?
 
-Một workflow đã được phê duyệt có thể có intent độc lập với quyền hiện tại của initiator, ví dụ một giao dịch đã được maker-checker hoàn tất. Khi đó job có thể tiếp tục nếu:
+An approved workflow may have an intent independent of the initiator's current permissions, such as a transaction completed via maker-checker. In that case, the job can proceed if:
 
-- Approval record canonical, immutable và gắn action/resource/amount/tenant.
-- Policy cho phép intent tồn tại sau thay đổi role hoặc session.
-- Có expiry, cancellation và revocation semantics.
-- Commit kiểm expected state/version, không mở rộng scope.
-- Audit giữ initiator, approver, executor và bằng chứng.
+- The approval record is canonical, immutable, and bound to action/resource/amount/tenant.
+- Policy allows the intent to survive role or session changes.
+- Expiry, cancellation, and revocation semantics exist.
+- Commit checks expected state/version and does not widen scope.
+- Audit preserves initiator, approver, executor, and evidence.
 
-Nếu không có contract như vậy, **đừng coi token/claims snapshot lúc enqueue là quyền hiện tại**.
+Without such a contract, **do not treat a snapshot of tokens/claims at enqueue time as current authority**.
 
-## 32. Service mesh và application context: phối hợp đúng
+## 32. Service mesh and application context: coordinating properly
 
-Service mesh có thể cung cấp:
+A service mesh can provide:
 
-- Workload certificates và peer identity.
-- mTLS tự động giữa services.
-- Authorization policy ở L4/L7 cho service/method/path.
-- Telemetry và tracing.
+- Workload certificates and peer identity.
+- Automatic mTLS between services.
+- L4/L7 authorization policies for service/method/path.
+- Telemetry and tracing.
 
-Application vẫn cần:
+The application still needs:
 
-- End-user/initiator context đã verify.
-- Tenant principal và resource attributes.
-- Action semantics và object-level permission.
-- Business state/SoD/approval.
-- Field-level filtering và obligations.
+- Verified end-user/initiator context.
+- Tenant principal and resource attributes.
+- Action semantics and object-level permissions.
+- Business state/SoD/approvals.
+- Field-level filtering and obligations.
 
-### Mesh identity không nên bị nhầm với application subject
+### Mesh identity must not be confused with application subject
 
-Ví dụ SPIFFE ID `spiffe://prod/ns/finance/sa/billing` xác định workload trong trust domain. Nó không tự chứa membership của Minh ở tenant A. Nếu mesh policy cho `document` gọi `billing`, ứng dụng Billing vẫn phải hỏi **request cụ thể này có được phép đọc INV-42 không?**
+For example, SPIFFE ID `spiffe://prod/ns/finance/sa/billing` identifies a workload within a trust domain. It does not carry Minh's membership in tenant A. Even if mesh policy allows `document` to call `billing`, the Billing application must still ask **is this specific request permitted to read INV-42?**
 
-### Sidecar/proxy có thể trở thành trusted identity issuer
+### Sidecar/proxy as a trusted identity issuer
 
-Nếu application nhận header đã được sidecar thêm, phải chứng minh:
+If the application accepts headers added by a sidecar, it must prove:
 
-- Sidecar xóa header client giả.
-- App chỉ nhận traffic qua sidecar/peer được tin.
-- Identity assertion có integrity hoặc transport boundary phù hợp.
-- Không có direct port/alternate path bypass proxy.
-- Config rollout không vô tình disable auth policy.
+- The sidecar strips spoofed client headers.
+- The app only accepts traffic via the trusted sidecar/peer.
+- Identity assertions have appropriate integrity or transport boundaries.
+- No direct port/alternate path bypasses the proxy.
+- Config rollouts do not accidentally disable auth policies.
 
-Không dựa vào giả định deployment; kiểm bằng network policy, listener config, certificate validation và integration tests.
+Do not rely on deployment assumptions; verify with network policies, listener configs, certificate validation, and integration tests.
 
-## 33. Token expiry, revocation và entitlement freshness
+## 33. Token expiry, revocation, and entitlement freshness
 
-Caller identity có thể được xác minh đúng tại t1 nhưng không còn hợp lệ tại t2:
+A caller identity may be validly verified at t1 but no longer valid at t2:
 
 ```text
-t1: Minh có membership tenant A và billing:read_status.
-t2: Admin revoke membership hoặc account bị suspend.
-t3: Document Service dùng token cũ gọi Billing.
+t1: Minh has tenant A membership and billing:read_status.
+t2: Admin revokes membership or the account is suspended.
+t3: Document Service uses the old token to call Billing.
 ```
 
-Service đích phải áp dụng revocation contract phù hợp:
+The target service must apply an appropriate revocation contract:
 
-| Cơ chế | Đặc điểm | Hạn chế |
+| Mechanism | Characteristics | Limitations |
 | --- | --- | --- |
-| Short-lived token | Giới hạn cửa sổ stale | Không thu hồi tức thì trước expiry |
-| Token introspection | Có thể kiểm trạng thái hiện tại | Phụ thuộc availability/latency và cache |
-| Entitlement/session version | Phát hiện claim/version cũ | Cần version source và propagation |
-| Revocation event/cache invalidation | Nhanh nếu delivery tin cậy | Event loss/order/consumer lag |
-| Online PDP/PIP check | Quyết định theo policy hiện hành | Phụ thuộc service và consistency |
+| Short-lived token | Limits the stale window | Does not revoke immediately before expiry |
+| Token introspection | Can check current state | Depends on availability/latency and caching |
+| Entitlement/session version | Detects stale claims/versions | Requires a version source and propagation |
+| Revocation event/cache invalidation | Fast if delivery is reliable | Event loss/ordering/consumer lag |
+| Online PDP/PIP check | Decides on current policy | Depends on service availability and consistency |
 
-Không có một cơ chế hoàn hảo cho mọi hệ thống. Chọn theo risk và SLA; phải biết **khoảng trễ tối đa** quyền đã revoke vẫn có thể được chấp nhận. Với action nhạy cảm, cần online recheck hoặc fencing gần commit/release.
+No single mechanism is perfect for all systems. Choose by risk and SLA; know the **maximum lag** during which revoked permissions may still be accepted. For sensitive actions, use online rechecks or near-commit fencing.
 
-### Expiry không giải quyết mọi revocation
+### Expiry does not solve all revocations
 
-Token chưa hết hạn không đồng nghĩa membership còn active. Token hết hạn cũng không tự hủy một request đã Permit và đang chạy. Cần định nghĩa thời điểm authorization decision có hiệu lực, commit semantics và in-flight request handling.
+An unexpired token does not mean membership is still active. An expired token also does not automatically cancel an already-Permitted in-flight request. Define when an authorization decision takes effect, commit semantics, and in-flight request handling.
 
-### Clock skew và time validation
+### Clock skew and time validation
 
-Verifier cần clock synchronization và một clock-skew policy có giới hạn. Không chấp nhận token sống quá lâu vì cấu hình leeway rộng. Kiểm `iat`, `nbf`, `exp` theo contract; không tự tính expiry từ header client.
+Verifiers need clock synchronization and a bounded clock-skew policy. Do not accept tokens living far too long due to generous leeway configs. Check `iat`, `nbf`, `exp` per contract; never calculate expiry from client headers.
 
-## 34. Replay, sender constraint và token theft
+## 34. Replay, sender constraint, and token theft
 
-Một bearer token bị lấy cắp có thể được replay bởi bất kỳ bên nào giữ token trong thời hạn hợp lệ. Rủi ro tăng khi token được forward qua nhiều services/logs.
+A stolen bearer token can be replayed by anyone holding it within its validity window. The risk increases when tokens are forwarded through multiple services/logs.
 
-Biện pháp có thể dùng:
+Possible mitigations:
 
-- TLS/mTLS và audience restriction.
-- Token ngắn hạn, scope hẹp.
-- Sender-constrained tokens như certificate-bound hoặc proof-of-possession theo profile/hạ tầng hỗ trợ.
-- Không log token, không để token trong URL, queue payload hoặc exception.
-- `jti`/nonce/replay cache khi contract yêu cầu single-use assertion.
-- Rotation/revocation và incident response cho key/credential compromise.
-- Bind token/assertion với caller workload/audience để giảm substitution.
+- TLS/mTLS and audience restriction.
+- Short-lived tokens with narrow scopes.
+- Sender-constrained tokens such as certificate-bound or proof-of-possession where supported by the profile/infrastructure.
+- Do not log tokens, and do not place tokens in URLs, queue payloads, or exceptions.
+- `jti`/nonce/replay cache when the contract requires single-use assertions.
+- Rotation/revocation and incident response for key/credential compromise.
+- Bind tokens/assertions to caller workload/audience to reduce substitution.
 
-### Không phải mọi access token đều single-use
+### Not all access tokens are single-use
 
-Nhiều access tokens là bearer credential có thể dùng lặp trong thời gian hiệu lực. Không giả định `jti` tự ngăn replay nếu service không lưu/truy vấn replay state. Nếu token được thiết kế reusable, phải dựa vào scope/audience/expiry/sender constraint và authorization mỗi lần.
+Many access tokens are bearer credentials reusable within their validity period. Do not assume `jti` automatically prevents replay if the service does not store/query replay state. If a token is designed to be reusable, rely on scope/audience/expiry/sender constraints and per-call authorization.
 
-### Token trong logs và traces
+### Tokens in logs and traces
 
-HTTP instrumentation đôi khi tự capture Authorization headers. Phải cấu hình redaction ở gateway, service, tracing agent, APM, error tracker và debug logs. Không chỉ xóa token trong application logger mà bỏ quên proxy/access logs.
+HTTP instrumentation sometimes captures Authorization headers automatically. Configure redaction at the gateway, service, tracing agent, APM, error tracker, and debug logs. Do not strip tokens only in the application logger while forgetting proxy/access logs.
 
-## 35. Fail closed và xử lý lỗi propagation
+## 35. Fail closed and handling propagation errors
 
-Service đích phải phân biệt lỗi:
+The target service must distinguish errors:
 
-| Tình huống | Hành vi |
+| Situation | Behavior |
 | --- | --- |
-| Không có workload authentication | Reject caller |
-| Token issuer/audience sai | Reject token |
-| Identity context signature sai | Reject context |
-| Tenant principal không active | Deny |
-| Actor chain không hợp lệ | Deny hoặc reject delegation |
-| Scope không bao gồm action | Deny |
-| Resource tenant/owner không khớp | Deny |
-| PDP/PIP timeout | Fail closed cho protected action |
-| Claim bắt buộc thiếu/malformed | Reject, không tự default Allow |
-| Policy version không tương thích | Re-evaluate hoặc fail closed theo contract |
-| Context quá hạn/replay | Reject |
-| Obligations không thể thực thi | Không phát data/side effect |
+| Missing workload authentication | Reject caller |
+| Wrong token issuer/audience | Reject token |
+| Invalid identity context signature | Reject context |
+| Inactive tenant principal | Deny |
+| Invalid actor chain | Deny or reject delegation |
+| Scope does not include action | Deny |
+| Resource tenant/owner mismatch | Deny |
+| PDP/PIP timeout | Fail closed for protected action |
+| Missing/malformed required claims | Reject, do not default to Allow |
+| Incompatible policy version | Re-evaluate or fail closed per contract |
+| Expired/replayed context | Reject |
+| Obligations cannot be enforced | Do not release data/side effects |
 
-Không nhất thiết mọi lỗi trả cùng HTTP status. Token/authentication lỗi có thể là `401`; authenticated caller thiếu quyền có thể là `403`; PDP outage có thể là `503`. Điểm bất biến: **không có Permit hợp lệ thì không thực thi protected operation**.
+Not all errors have to return the same HTTP status. Token/authentication errors can be `401`; authenticated callers lacking permissions can be `403`; PDP outages can be `503`. The invariant: **without a valid Permit, do not execute the protected operation**.
 
-### Không fallback sang service admin
+### Do not fall back to service admin
 
-Một anti-pattern:
+An anti-pattern:
 
 ```ts
 try {
   return await delegatedClient.getInvoice(ctx);
 } catch {
-  // SAI: fallback bằng admin token để request vẫn thành công.
+  // WRONG: falling back to an admin token so the request still succeeds.
   return await adminClient.getInvoice(ctx.invoiceId);
 }
 ```
 
-Nếu delegated authorization thất bại hoặc dependency lỗi, fallback admin có thể biến outage thành privilege escalation. Một system recovery path phải là **workflow đặc biệt**, được phê duyệt, giới hạn, giám sát và audit riêng; không tự chạy ngầm trong catch block.
+If delegated authorization fails or a dependency errors, an admin fallback can turn an outage into privilege escalation. Any system recovery path must be a **dedicated workflow**, separately approved, constrained, monitored, and audited; never run silently inside a `catch` block.
 
-## 36. Rego v1 minh họa authorization tại service đích
+## 36. Illustrative Rego v1 authorization at the target service
 
-Một policy **Rego v1** có thể kết hợp workload caller, user initiator và resource:
+A **Rego v1** policy can combine caller workload, user initiator, and resource:
 
 ```rego
 package microservices.billing
@@ -1150,11 +1150,11 @@ allow if {
 }
 ```
 
-Đây là **policy minh họa**, không phải policy production hoàn chỉnh. Các cờ `authenticated`, `tenant_membership_active`, `project_scope_verified`, `can_read_this_invoice` phải đến từ verifier/PIP đáng tin; không lấy trực tiếp từ header/body. Policy thật cần kiểm issuer/key/audience/expiry, resource owner/ACL, explicit deny, classification, SoD, delegation, policy version và obligations theo nghiệp vụ.
+This is an **illustrative policy**, not a complete production policy. Flags like `authenticated`, `tenant_membership_active`, `project_scope_verified`, `can_read_this_invoice` must come from trusted verifiers/PIPs; never take them directly from headers/body. A real policy needs to check issuer/key/audience/expiry, resource owner/ACL, explicit deny, classification, SoD, delegation, policy version, and business obligations.
 
-### Policy workload-only cần riêng
+### Workload-only policies must be separate
 
-Một health check có thể chỉ cần:
+A health check might only need:
 
 ```text
 subject = health-monitor workload
@@ -1162,15 +1162,15 @@ action = service:health_read
 resource = billing-service health state
 ```
 
-Không ép phải có human initiator cho mọi system operation. Nhưng **thiếu initiator trong một request vốn yêu cầu user context không được tự động biến thành workload-only**.
+Do not force a human initiator onto every system operation. However, **a missing initiator in a request that requires user context must not automatically convert into workload-only**.
 
-### PDP errors và decision semantics
+### PDP errors and decision semantics
 
-PEP phải phân biệt `PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE` và lỗi kết nối theo contract thực tế. Không dùng logic kiểu `if (decision !== DENY) allow`; chỉ một Permit hợp lệ đúng subject/action/resource/context mới cho thực thi.
+The PEP must distinguish `PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`, and connection errors per the actual contract. Do not use logic like `if (decision !== DENY) allow`; only a valid Permit matching the exact subject/action/resource/context allows execution.
 
-## 37. Audit xuyên microservices: giữ actor và caller theo từng hop
+## 37. Cross-microservice auditing: preserving actor and caller per hop
 
-Một audit event ở Billing Service có thể ghi:
+An audit event at Billing Service might record:
 
 ```json
 {
@@ -1193,76 +1193,76 @@ Một audit event ở Billing Service có thể ghi:
 }
 ```
 
-Đây là **format minh họa**. Các field cần thiết phụ thuộc hệ thống; không nhất thiết lưu toàn bộ actor chain ở mọi event nếu có reference immutable tới chain record. Nhưng audit phải trả lời được:
+This is an **illustrative format**. Required fields depend on the system; it is not necessary to store the full actor chain in every event if there is an immutable reference to the chain record. However, the audit must be able to answer:
 
-- Workload nào gọi trực tiếp?
-- Actor/initiator gốc là ai (nếu có)?
-- Tenant principal/effective principal nào được áp dụng?
-- Action/resource nào đã được quyết định?
-- Token/assertion audience và policy revision nào liên quan?
-- Service đích đã Permit/Deny và thực tế có side effect/data release không?
-- Request/job/trace nào nối được các hop?
+- Which workload called directly?
+- Who was the original actor/initiator (if any)?
+- Which tenant principal/effective principal was applied?
+- Which action/resource was decided upon?
+- Which token/assertion audience and policy revision were involved?
+- Did the target service Permit/Deny, and was there actually a side effect/data release?
+- Which request/job/trace links the hops?
 
-### Không ghi một actor giả duy nhất
+### Do not record a single fake actor
 
-Không ghi `userId=document-service` nếu đó là service principal, cũng không ghi `userId=Minh` làm mất caller workload. Hãy dùng các trường có tên rõ như `directCallerServiceId`, `initiatorAccountId`, `effectivePrincipalId`, `executorServiceId`.
+Do not record `userId=document-service` if it is a service principal, and do not record `userId=Minh` while losing the calling workload. Use clearly named fields such as `directCallerServiceId`, `initiatorAccountId`, `effectivePrincipalId`, `executorServiceId`.
 
-### Decision và enforcement outcome
+### Decision vs. enforcement outcome
 
-Một log `decision=PERMIT` không chứng minh DB đã commit; một log `decision=DENY` không chứng minh không có data release nếu service gọi downstream trước khi check. Ghi outcome như `NOT_EXECUTED`, `DB_COMMITTED`, `DATA_RETURNED`, `ARTIFACT_PUBLISHED`, `EXTERNAL_CALL_COMPLETED` theo contract.
+A `decision=PERMIT` log does not prove the DB committed; a `decision=DENY` log does not prove no data was released if the service called downstream before checking. Record outcomes such as `NOT_EXECUTED`, `DB_COMMITTED`, `DATA_RETURNED`, `ARTIFACT_PUBLISHED`, `EXTERNAL_CALL_COMPLETED` per contract.
 
-### Correlation ID không thay identity
+### Correlation ID does not replace identity
 
-Trace ID giúp nối gateway, service A, service B và database spans. Không dùng trace ID để quyết định actor hoặc tenant. Nếu request ID đến từ client, lưu riêng `clientRequestId` và cấp `internalRequestId` do server tạo để tránh collision/forgery.
+Trace IDs connect gateway, service A, service B, and database spans. Do not use trace IDs to determine the actor or tenant. If a request ID arrives from the client, store it separately as `clientRequestId` and generate a server-created `internalRequestId` to avoid collisions/forgery.
 
-## 38. Privacy, data minimization và bảo vệ credential
+## 38. Privacy, data minimization, and credential protection
 
-Caller context có thể chứa thông tin định danh, tenant membership và quyền nhạy cảm. Mỗi hop tăng số nơi có thể:
+Caller context may contain sensitive identifying information, tenant memberships, and permissions. Every hop increases the number of places that might:
 
-- Log token/header.
-- Ghi payload vào queue retention.
-- Cache claims hoặc decision.
-- Đưa claims vào trace/span attributes.
-- Gửi error report ra hệ thống observability.
-- Persist message/job để retry hoặc điều tra.
+- Log tokens/headers.
+- Write payloads into queue retention.
+- Cache claims or decisions.
+- Put claims into trace/span attributes.
+- Send error reports to observability systems.
+- Persist messages/jobs for retries or investigation.
 
-### Quy tắc bảo vệ
+### Protection rules
 
-- Không log raw access token, refresh token, client secret, private key, cookie, MFA secret.
-- Redact Authorization và delegated-context headers ở gateway, proxy, APM và error tracker.
-- Không truyền PII không cần thiết; dùng stable internal IDs khi phù hợp.
-- Mã hóa message/job stores và giới hạn quyền đọc payload.
-- Tách quyền xem audit, xem payload, replay message và quản trị credentials.
-- Đặt retention/expiry cho assertion, job metadata, trace và audit theo policy.
-- Không để token trong URL, exception message, SQL log hoặc shell output.
-- Key rotation, issuer allowlist, audience allowlist và incident response phải được vận hành.
+- Do not log raw access tokens, refresh tokens, client secrets, private keys, cookies, or MFA secrets.
+- Redact Authorization and delegated-context headers at gateways, proxies, APMs, and error trackers.
+- Do not pass unnecessary PII; use stable internal IDs when appropriate.
+- Encrypt message/job stores and restrict payload read permissions.
+- Separate permissions for viewing audits, viewing payloads, replaying messages, and managing credentials.
+- Set retention/expiry for assertions, job metadata, traces, and audits per policy.
+- Never put tokens in URLs, exception messages, SQL logs, or shell output.
+- Operate key rotation, issuer allowlists, audience allowlists, and incident response.
 
-### Signed context vẫn là dữ liệu nhạy cảm
+### Signed context is still sensitive data
 
-Chữ ký bảo vệ integrity, không bảo vệ confidentiality. Nếu assertion chứa account ID, tenant, delegation hoặc risk attributes, cần transport encryption, access controls, hạn dùng và redaction. Một signed JWT có thể được đọc bởi bất kỳ ai có payload nếu không mã hóa; **không nhét secrets vào claims chỉ vì token đã ký**.
+Signatures protect integrity, not confidentiality. If an assertion contains account ID, tenant, delegation, or risk attributes, it needs transport encryption, access controls, expiry, and redaction. A signed JWT can be read by anyone holding the payload if unencrypted; **do not stuff secrets into claims just because the token is signed**.
 
-### Data minimization không được xóa accountability
+### Data minimization must not erase accountability
 
-Có thể chỉ truyền actor ID và tenant principal ID thay vì email/phone. Nhưng nếu cần truy trách nhiệm, phải giữ một mapping đáng tin để auditor có quyền xác định actor thực. Pseudonymous ID không đồng nghĩa không thể truy vết; hãy bảo vệ mapping và audit.
+Only actor ID and tenant principal ID may be passed instead of email/phone. However, if accountability is needed, maintain a trusted mapping so authorized auditors can identify the real actor. Pseudonymous IDs do not mean untraceable; protect the mapping and audits.
 
-## 39. Cache và context propagation
+## 39. Caching and context propagation
 
-Các service có thể cache:
+Services may cache:
 
-- JWKS/public keys để verify token.
+- JWKS/public keys for token verification.
 - Token introspection results.
 - Tenant membership/role attributes.
 - PDP decisions.
 - Resource attributes.
 - User/profile projections.
 
-Mỗi loại cache có freshness và rủi ro riêng. **Không cache một quyết định Allow chỉ theo user ID**:
+Each cache type has its own freshness and risks. **Do not cache an Allow decision solely by user ID**:
 
 ```text
-Sai:
+Wrong:
   cache["account-24"] = true
 
-Cần phân biệt ít nhất:
+Must distinguish at least:
   caller workload
   + initiator / tenant principal
   + effective principal / delegation
@@ -1272,27 +1272,27 @@ Cần phân biệt ít nhất:
   + policy / entitlement / resource versions
 ```
 
-Không phải tất cả yếu tố phải nằm trong key nếu có invalidation/version validation đáng tin; nhưng mọi thuộc tính có thể làm đổi decision phải được phản ánh. Cache `billing:read_status` trên INV-42 không được dùng cho `billing:approve` hoặc INV-99.
+Not every factor must live in the key if reliable invalidation/version validation exists; however, every attribute that can change a decision must be reflected. A cached `billing:read_status` on INV-42 must not be used for `billing:approve` or INV-99.
 
-### Cache context khác cache decision
+### Context cache vs. decision cache
 
-Cache một verified token hoặc keyset không đồng nghĩa cache quyền. Nếu membership đã revoke, token signature vẫn có thể verify nhưng current authorization phải thay đổi theo SLA. Không tái sử dụng user context của request trước trong singleton HTTP/gRPC client nếu client không reset per-request metadata.
+Caching a verified token or keyset does not mean caching permissions. If membership was revoked, the token signature might still verify, yet current authorization must change within the SLA. Do not reuse the previous request's user context in a singleton HTTP/gRPC client if the client does not reset per-request metadata.
 
-### Connection pool và thread-local context
+### Connection pools and thread-local context
 
-Trong async runtimes, request context có thể bị rò qua:
+In async runtimes, request context can leak via:
 
-- Shared mutable headers trên HTTP client.
-- Thread-local/async-local context không được clear.
-- Reused gRPC metadata builder.
-- Singleton DataLoader/cache.
-- Background callback chạy sau khi request context kết thúc.
+- Shared mutable headers on an HTTP client.
+- Thread-local/async-local contexts not being cleared.
+- Reused gRPC metadata builders.
+- Singleton DataLoaders/caches.
+- Background callbacks running after the request context ends.
 
-Hãy tạo outbound request context immutable theo từng call, không sửa một shared client default header thành `X-User-Id` rồi để request khác dùng lại. Kiểm concurrency bằng hai users/tenants gọi song song.
+Construct an immutable outbound request context per call; do not mutate a shared client's default header to `X-User-Id` and let another request reuse it. Test concurrency with two users/tenants calling simultaneously.
 
-## 40. Fan-out, async context và thread boundaries
+## 40. Fan-out, async context, and thread boundaries
 
-Một service có thể spawn background task:
+A service may spawn a background task:
 
 ```ts
 async function createOrder(ctx: VerifiedCallerContext, input: OrderInput) {
@@ -1311,269 +1311,269 @@ async function createOrder(ctx: VerifiedCallerContext, input: OrderInput) {
 }
 ```
 
-Đây chỉ là pseudocode. Không serialize toàn bộ `VerifiedCallerContext` như credential; nên tạo canonical job record và message reference theo contract. Nhánh system principal ở ví dụ cũng cần tenant selection logic riêng, không dùng phần tử đầu tiên của tenant scope như cách chọn tenant production.
+This is only pseudocode. Do not serialize the entire `VerifiedCallerContext` as a credential; instead create a canonical job record and message reference per contract. The system principal branch in the example also needs dedicated tenant-selection logic rather than picking the first element of `tenantScope` as the production tenant.
 
-### Context mất khi chạy nền
+### Lost context in background execution
 
-Một background task có thể chạy sau khi HTTP request đã kết thúc. Không dựa vào ambient request context hoặc global `currentUser`; lưu initiator/effective principal/tenant/action/purpose có kiểm soát trong canonical job. Consumer xác thực workload của chính nó và resolve lại context theo policy.
+A background task may run after the HTTP request has finished. Do not rely on ambient request context or a global `currentUser`; store initiator/effective principal/tenant/action/purpose in a controlled canonical job. The consumer authenticates its own workload and re-resolves context per policy.
 
-### Không truyền token raw qua queue nếu không cần
+### Do not pass raw tokens through queues unless necessary
 
-Queue có retention, DLQ, replication và nhiều consumer/operator có thể đọc. Lưu raw bearer token khiến credential có thể sống lâu hơn dự kiến và khó revoke. Thường tốt hơn lưu job ID + actor/scope references và dùng authorization server hoặc canonical job lookup để resolve context mới. Nếu bắt buộc lưu token, cần encryption, short expiry, access controls, redaction và lifecycle chặt chẽ.
+Queues have retention, DLQs, replication, and multiple consumers/operators that may read them. Storing raw bearer tokens lets credentials outlive expectations and makes revocation hard. It is usually better to store job ID + actor/scope references and use an authorization server or canonical job lookup to resolve fresh context. If storing tokens is unavoidable, enforce strict encryption, short expiry, access controls, redaction, and lifecycle management.
 
-## 41. Propagation trong hệ thống đa vùng và nhiều trust domain
+## 41. Propagation in multi-region and multi-trust-domain systems
 
-Microservices có thể chạy ở nhiều cluster, cloud account hoặc region. Không phải mọi trust domain đều được quyền xác minh cùng issuer/workload:
+Microservices may run across multiple clusters, cloud accounts, or regions. Not every trust domain is authorized to verify the same issuers/workloads:
 
-- Mỗi domain có trust anchors và issuer allowlist.
-- Audience phải xác định đúng service/resource server ở domain đích.
-- Workload identity cần mapping có kiểm soát giữa cluster/region.
-- Tenant/resource data residency và policy jurisdiction phải được xét.
-- Clock synchronization/key rotation/revocation propagation có thể khác nhau.
-- Token exchange server cần biết actor/caller được tin trong trust domain nào.
+- Each domain has trust anchors and an issuer allowlist.
+- Audience must identify the exact service/resource server in the target domain.
+- Workload identities require controlled mapping across clusters/regions.
+- Tenant/resource data residency and policy jurisdiction must be considered.
+- Clock synchronization/key rotation/revocation propagation may differ.
+- Token exchange servers must know which actors/callers are trusted in which trust domains.
 
-### Không mở trust toàn cục
+### Do not open global trust
 
-Nếu một service ở staging có thể phát identity assertion được production tin, staging compromise có thể trở thành production identity compromise. Tách issuer, keys, audience, service principals, network path và secrets theo environment. Không dùng wildcard issuer/audience chỉ để giảm cấu hình.
+If a staging service can issue identity assertions trusted by production, a staging compromise becomes a production identity compromise. Separate issuers, keys, audiences, service principals, network paths, and secrets by environment. Do not use wildcard issuers/audiences merely to reduce configuration.
 
 ### Cross-domain delegation
 
-Nếu một partner service được phép gọi nội bộ thay user, cần explicit trust agreement: partner workload identity, subject mapping, tenant mapping, allowed actions, expiry, consent/delegation evidence, audit và revocation. Một email hoặc `X-Partner-User` không phải identity proof.
+If a partner service is allowed to make internal calls on behalf of a user, an explicit trust agreement is needed: partner workload identity, subject mapping, tenant mapping, allowed actions, expiry, consent/delegation evidence, audit, and revocation. An email or `X-Partner-User` is not identity proof.
 
-### Resource ownership không chuyển theo token
+### Resource ownership does not transfer via token
 
-Khi service đích resolve resource, nó phải dùng source of truth thuộc domain chịu trách nhiệm. Token do domain A phát không thể ép domain B chấp nhận `ownerId` hoặc classification do A tự khai nếu B có canonical record khác.
+When the target service resolves a resource, it must use the source of truth owned by the responsible domain. A token issued by domain A cannot force domain B to accept a self-declared `ownerId` or classification from A if B holds a different canonical record.
 
-## 42. Những anti-pattern thường gặp
+## 42. Common anti-patterns
 
-| Anti-pattern | Vì sao nguy hiểm | Cách sửa |
+| Anti-pattern | Why it is dangerous | How to fix |
 | --- | --- | --- |
-| **Tin X-User-Id từ client** | Caller tự chọn actor/admin | Ingress strip/overwrite; verify token/assertion |
-| **Chỉ dùng mTLS** | Biết workload nhưng không biết initiator | Kết hợp workload authn và business context |
-| **Forward mọi inbound headers** | Rò cookie/token, duplicate identity | Allowlist headers và tạo outbound context riêng |
-| **Một admin service token cho mọi hop** | Confused deputy, blast radius lớn | Workload identity riêng, scope hẹp, token exchange |
-| **Dùng audience wildcard** | Token dùng ở service ngoài intended target | Audience-bound token, verifier exact |
-| **Đổi sub/aud bằng decode/encode** | Service tự giả token/issuer | Token exchange bởi authorization server |
-| **Gộp roles mọi tenant** | Cross-tenant privilege escalation | Resolve tenant principal theo tenant |
-| **Tin gateway đã authorize** | Downstream bỏ object/action checks | PEP tại service đích |
-| **Truyền Boolean isAuthorized** | Không bind subject/action/resource/version | Decision evidence có scope và verify hoặc PDP check mới |
-| **Gộp actor với caller service** | Mất accountability và nhầm quyền | Ghi direct caller, initiator, executor riêng |
-| **Gộp initiator với effective principal** | Delegation/impersonation sai attribution | Giữ delegator/delegatee/actor/effective |
-| **Dùng trace ID làm principal** | Trace ID không phải credential | Chỉ dùng credential đã verify |
-| **Ký tenant header chưa kiểm** | Signed assertion chứa claim sai | Resolve membership trước khi ký |
-| **Tin service name từ env** | Env label có thể giả/misconfigure | Verify workload credential |
-| **Forward raw token tới mọi service** | Token leakage, audience/scope sai | Token exchange/minimal claims |
-| **Service A có quyền rộng thay user** | Confused deputy tại B | Kiểm cả service method và initiator/object |
-| **System fallback khi thiếu user** | Request lỗi biến thành privileged task | System principal/action riêng, không auto fallback |
-| **Cache Allow chỉ theo user** | Reuse khác tenant/action/resource | Key/version/invalidation đủ context |
-| **Không xử lý revoke** | Token/grant stale vẫn được dùng | TTL, introspection, version/fencing |
-| **Context mutable/shared** | Request A ghi đè identity request B | Immutable per-call context |
-| **Tin callback originalCaller** | Callback tự khai chain | Authenticate caller trực tiếp + signed context |
-| **Đẩy raw token vào queue** | Credential lưu lâu trong retention/DLQ | Canonical job reference, re-resolve |
-| **Không audit từng hop** | Không truy được service nào làm gì | Correlation + identity provenance + outcome |
-| **Log raw Authorization** | Credential bị lộ qua APM/logs | Redaction ở mọi tầng |
-| **Gateway public headers duplicate** | Proxy chọn identity khác nhau | Reject duplicate, canonical parsing |
-| **Downstream tin internal network** | SSRF/compromised service có thể gọi | mTLS + service ACL + application PEP |
-| **Role claim stale là current** | Revoked permission vẫn có hiệu lực | Entitlement freshness check |
-| **One Permit for all fan-out** | Scope Billing dùng cho Profile/Audit | Audience/action-specific decision |
-| **Retry dùng decision cũ** | Quyền/resource đã đổi | Reauthorize theo retry/commit contract |
-| **Không kiểm resource canonical** | ID/tenant do upstream tự khai | Load resource từ domain source of truth |
+| **Trusting X-User-Id from client** | Caller chooses actor/admin themselves | Ingress strips/overwrites; verify token/assertion |
+| **Relying solely on mTLS** | Knows workload but not initiator | Combine workload authn and business context |
+| **Forwarding all inbound headers** | Leaks cookies/tokens, duplicate identity | Header allowlist and build separate outbound context |
+| **One admin service token for all hops** | Confused deputy, large blast radius | Distinct workload identities, narrow scope, token exchange |
+| **Using wildcard audience** | Token usable at unintended services | Audience-bound tokens, exact verifier |
+| **Changing sub/aud via decode/encode** | Service forges token/issuer | Token exchange by authorization server |
+| **Merging roles across all tenants** | Cross-tenant privilege escalation | Resolve tenant principal per tenant |
+| **Trusting gateway authorization** | Downstream skips object/action checks | PEP at target service |
+| **Passing Boolean isAuthorized** | Not bound to subject/action/resource/version | Scoped verifiable decision evidence or fresh PDP check |
+| **Merging actor with caller service** | Loses accountability and confuses permissions | Record direct caller, initiator, executor separately |
+| **Merging initiator with effective principal** | Wrong delegation/impersonation attribution | Keep delegator/delegatee/actor/effective separate |
+| **Using trace ID as principal** | Trace ID is not a credential | Only use verified credentials |
+| **Signing unverified tenant headers** | Signed assertion holds wrong claims | Resolve membership before signing |
+| **Trusting service name from env** | Env labels can be spoofed/misconfigured | Verify workload credential |
+| **Forwarding raw token to every service** | Token leakage, wrong audience/scope | Token exchange/minimal claims |
+| **Service A holds broad rights on user's behalf** | Confused deputy at B | Check both service method and initiator/object |
+| **System fallback when user is missing** | Malformed request becomes privileged task | Dedicated system principal/action, no auto fallback |
+| **Caching Allow solely by user** | Reused across different tenants/actions/resources | Include full context in key/version/invalidation |
+| **Not handling revocation** | Stale tokens/grants remain usable | TTL, introspection, version/fencing |
+| **Mutable/shared context** | Request A overwrites Request B's identity | Immutable per-call context |
+| **Trusting callback originalCaller** | Callback self-declares chain | Authenticate direct caller + signed context |
+| **Pushing raw tokens into queues** | Credentials persist in retention/DLQ | Canonical job reference, re-resolve |
+| **Not auditing each hop** | Cannot trace which service did what | Correlation + identity provenance + outcome |
+| **Logging raw Authorization** | Credentials leaked via APM/logs | Redaction at every layer |
+| **Public gateway duplicate headers** | Proxies pick different identities | Reject duplicates, canonical parsing |
+| **Downstream trusting internal network** | SSRF/compromised service can call | mTLS + service ACL + application PEP |
+| **Treating stale role claims as current** | Revoked permissions stay effective | Entitlement freshness check |
+| **One Permit for entire fan-out** | Billing scope reused for Profile/Audit | Audience/action-specific decisions |
+| **Retries reusing old decisions** | Permissions/resources may have changed | Reauthorize per retry/commit contract |
+| **Not checking canonical resource** | ID/tenant self-declared by upstream | Load resource from domain source of truth |
 
-## 43. Ma trận kiểm thử bảo mật Propagate caller identity
+## 43. Security test matrix for Propagate caller identity
 
-### Dữ liệu và topology kiểm thử
+### Test data and topology
 
-- Tenant A: Minh `account-24` / `tp-A-24`, role finance analyst, có quyền đọc trạng thái INV-42.
-- Tenant A: Lan `account-17` / `tp-A-17`, owner INV-42; một invoice khác INV-43 thuộc project mà Minh không được truy cập.
-- Tenant B: INV-99 và principal khác; Minh không có membership.
-- Gateway, Order/Document Service, Billing Service, Profile Service, Audit Service và một workload-only indexer.
-- Workload principals có credential/audience khác nhau; có authorization server/token exchange, JWKS, mTLS, PDP/PIP, cache và revocation event.
-- Test có thể giả lập direct service access, header spoof, duplicate headers, token replay, wrong audience, stale entitlement, policy mismatch, concurrent requests và downstream failure.
+- Tenant A: Minh `account-24` / `tp-A-24`, role finance analyst, allowed to read status of INV-42.
+- Tenant A: Lan `account-17` / `tp-A-17`, owner of INV-42; another invoice INV-43 belongs to a project Minh cannot access.
+- Tenant B: INV-99 and different principals; Minh has no membership.
+- Gateway, Order/Document Service, Billing Service, Profile Service, Audit Service, and a workload-only indexer.
+- Workload principals have distinct credentials/audiences; includes authorization server/token exchange, JWKS, mTLS, PDP/PIP, caches, and revocation events.
+- Tests can simulate direct service access, header spoofing, duplicate headers, token replay, wrong audience, stale entitlements, policy mismatches, concurrent requests, and downstream failures.
 
-| Ca | Tình huống | Kỳ vọng |
+| Case | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | Gateway xác thực token user Minh hợp lệ | Tạo actor context từ verified claims |
-| 2 | Client tự gửi `X-User-Id=admin` | Ingress strip/overwrite, không nhận admin |
-| 3 | Client tự gửi `X-Tenant-Id=tenant-B` | Không thành membership B |
-| 4 | Client gửi `X-Role=super_admin` | Không nâng role |
-| 5 | Client gửi duplicate identity headers | Reject hoặc canonicalize an toàn |
-| 6 | Gateway ký tenant header lấy trực tiếp từ client | Test phát hiện sai nguồn claim |
-| 7 | Gateway resolve tenant principal đúng từ identity store | Context bind đúng account/tenant |
-| 8 | User không có membership tenant B | Request B bị Deny |
-| 9 | User có role finance ở A nhưng gọi invoice B | Không merge role xuyên tenant |
-| 10 | Service A dùng mTLS certificate hợp lệ | Xác thực workload thành công |
-| 11 | Service không có certificate/trust anchor | Reject |
-| 12 | Certificate hết hạn hoặc issuer không tin | Reject |
-| 13 | Service A gọi method không được cấp | Service-level authorization Deny |
-| 14 | mTLS hợp lệ nhưng user initiator thiếu invoice permission | Business authorization Deny |
-| 15 | User có permission nhưng caller service không được gọi method | Service caller Deny |
-| 16 | Token audience dành cho gateway gửi tới Billing | Billing reject wrong audience |
-| 17 | Token audience dành cho Billing gửi tới Audit | Audit reject |
-| 18 | Token signature sai | Reject |
-| 19 | Token issuer không nằm allowlist | Reject |
-| 20 | Token algorithm không được phép | Reject |
-| 21 | Token hết hạn/nbf chưa tới | Reject |
-| 22 | Token subject/actor claims malformed | Reject, không default |
-| 23 | Service decode rồi sửa scope/aud mà không ký issuer | Signature validation fail |
-| 24 | Token exchange với client/service caller hợp lệ | Cấp token audience/scope hẹp |
-| 25 | Token exchange xin scope rộng hơn grant | Authorization server Deny |
-| 26 | Token exchange bind nhầm actor service | Reject token substitution |
-| 27 | Delegated context đúng actor nhưng audience sai | Reject |
-| 28 | Delegated context đúng audience nhưng service caller sai binding | Reject theo trust contract |
-| 29 | Workload token hợp lệ, thiếu delegated user context cho user action | Deny |
-| 30 | User token hợp lệ nhưng caller workload không được phép | Deny |
-| 31 | Signed assertion chữ ký hợp lệ và issuer/aud đúng | Có thể tạo verified context |
-| 32 | Assertion bị sửa tenant/subject | Signature validation fail |
-| 33 | Assertion signed nhưng tenant claim lấy từ input sai | PIP/canonical membership check Deny |
-| 34 | Assertion bị replay theo jti single-use contract | Reject duplicate |
-| 35 | Assertion hết hạn | Reject |
-| 36 | Assertion dùng cho service audience khác | Reject |
-| 37 | Header plain text đến từ caller trực tiếp không tin | Không coi là trusted identity |
-| 38 | Direct service port bypass gateway | Service đích vẫn authenticate/authorize |
-| 39 | Gateway strips spoofed header rồi tạo trusted context | Context được verify đúng |
-| 40 | Proxy nối duplicate headers thành comma-separated value | Parser reject/normalize theo contract |
-| 41 | HTTP/2-to-HTTP/1 header normalization làm identity đổi | Integration test phát hiện mismatch |
-| 42 | gRPC metadata có fake user/tenant | Interceptor không tin metadata unverified |
-| 43 | gRPC caller hợp lệ nhưng method không được cấp | Permission denied |
-| 44 | Callback từ Billing có workload identity riêng | Audit caller trực tiếp là Billing |
-| 45 | Callback tự khai originalCaller=Gateway | Không tin nếu thiếu verified chain |
-| 46 | Context qua nhiều hops giữ actor gốc | Actor không bị thay bằng service |
-| 47 | Service trung gian tự nâng scope | Token exchange/PDP chặn |
-| 48 | Service trung gian đổi effective principal thành admin | Deny; không sửa context |
-| 49 | Resource INV-42 thuộc tenant A, context tenant B | Deny cross-tenant |
-| 50 | User có invoice:read nhưng không có ACL trên INV-43 | Deny object-level |
-| 51 | Scope billing:read_status dùng cho billing:approve | Không tái sử dụng scope |
-| 52 | Permit trên INV-42 dùng cho INV-99 | Không tái sử dụng resource decision |
-| 53 | User mất membership sau token issue | Revocation theo SLA |
-| 54 | Token còn hạn nhưng entitlement version cũ | Recheck/reject |
-| 55 | Revocation event bị consumer lag | Online freshness/TTL giữ SLA |
-| 56 | PDP timeout ở Billing | Fail closed, không data release |
-| 57 | PIP thiếu resource owner/classification | Không suy Allow |
-| 58 | Policy version không tương thích giữa services | Re-evaluate/fail closed |
-| 59 | Delegation grant hết hạn trước downstream call | Deny |
-| 60 | Delegation chain ancestor bị revoke | Deny theo grant semantics |
-| 61 | Impersonation session hết hạn | Không tiếp tục on-behalf-of |
-| 62 | Actor thực Minh, effective principal Lan | Audit giữ cả hai |
-| 63 | System job không có human initiator nhưng có grant riêng | Xử lý theo system policy |
-| 64 | User request thiếu initiator bị coi là system | Test fail, không fallback |
-| 65 | Fan-out Billing token được gửi sang Profile | Wrong audience/scope reject |
-| 66 | Fan-out dùng một broad token cho mọi service | Test phát hiện scope overreach |
-| 67 | Profile chỉ được displayName nhưng trả email | Field projection Deny/redact |
-| 68 | Aggregator trả field từ downstream mà user không được đọc | Response-level policy chặn |
-| 69 | Batch gồm INV-42 được phép và INV-99 bị cấm | Per-item decisions, không leak |
-| 70 | Concurrent requests dùng chung mutable user header | Không identity cross-contamination |
-| 71 | HTTP client giữ Authorization header từ request trước | Không reuse credential sai |
-| 72 | gRPC metadata builder dùng chung giữa tenants | Không rò context |
-| 73 | Background task chạy sau request end | Dùng canonical job context, không ambient user |
-| 74 | Queue message chứa raw bearer token | Không lưu/hoặc bảo vệ theo policy; ưu tiên job ref |
-| 75 | Retry sau role revoke | Reauthorize hoặc approved intent contract |
-| 76 | Resource owner/state đổi giữa check và commit | Recheck/version fencing |
-| 77 | Trace ID giả mạo chứa text admin-approved | Không ảnh hưởng authorization |
-| 78 | Trace/APM thu Authorization header | Redaction kiểm tra |
-| 79 | Audit chỉ ghi document-service, không ghi initiator | Provenance gap được phát hiện |
-| 80 | Service dùng admin token fallback khi PDP lỗi | Test fail, không có privileged side effect |
+| 1 | Gateway authenticates Minh's valid user token | Creates actor context from verified claims |
+| 2 | Client sends `X-User-Id=admin` | Ingress strips/overwrites, does not receive admin |
+| 3 | Client sends `X-Tenant-Id=tenant-B` | Does not grant membership in B |
+| 4 | Client sends `X-Role=super_admin` | Does not elevate role |
+| 5 | Client sends duplicate identity headers | Rejects or canonicalizes safely |
+| 6 | Gateway signs tenant header taken directly from client | Test detects wrong claim source |
+| 7 | Gateway resolves right tenant principal from identity store | Context binds account/tenant accurately |
+| 8 | User has no membership in tenant B | Request to B is Denied |
+| 9 | User has finance role in A but calls invoice B | Does not merge roles across tenants |
+| 10 | Service A presents valid mTLS certificate | Workload authentication succeeds |
+| 11 | Service lacks certificate/trust anchor | Reject |
+| 12 | Certificate expired or untrusted issuer | Reject |
+| 13 | Service A calls an ungranted method | Service-level authorization Deny |
+| 14 | Valid mTLS, but initiator lacks invoice permission | Business authorization Deny |
+| 15 | User has permission, but caller service not allowed method | Caller service Deny |
+| 16 | Token with gateway audience sent to Billing | Billing rejects wrong audience |
+| 17 | Token with Billing audience sent to Audit | Audit rejects |
+| 18 | Invalid token signature | Reject |
+| 19 | Token issuer not in allowlist | Reject |
+| 20 | Disallowed token algorithm | Reject |
+| 21 | Token expired or `nbf` not yet reached | Reject |
+| 22 | Malformed token subject/actor claims | Reject, do not default |
+| 23 | Service decodes and alters scope/aud without issuer signature | Signature validation fails |
+| 24 | Valid client/service caller performs token exchange | Issues narrow-audience/scope token |
+| 25 | Token exchange requests broader scope than grant | Authorization server Denies |
+| 26 | Token exchange binds wrong actor service | Reject token substitution |
+| 27 | Delegated context has right actor but wrong audience | Reject |
+| 28 | Delegated context has right audience but wrong caller service binding | Reject per trust contract |
+| 29 | Valid workload token, missing delegated user context for user action | Deny |
+| 30 | Valid user token, but caller workload is unauthorized | Deny |
+| 31 | Signed assertion with valid signature and correct issuer/aud | May create verified context |
+| 32 | Assertion has tampered tenant/subject | Signature validation fails |
+| 33 | Signed assertion has tenant claim from bad input | PIP/canonical membership check Denies |
+| 34 | Assertion replayed under single-use jti contract | Reject duplicate |
+| 35 | Expired assertion | Reject |
+| 36 | Assertion used for another service audience | Reject |
+| 37 | Plain-text header from untrusted direct caller | Not treated as trusted identity |
+| 38 | Direct service port bypasses gateway | Target service still authenticates/authorizes |
+| 39 | Gateway strips spoofed headers then builds trusted context | Context is verified properly |
+| 40 | Proxy joins duplicate headers into comma-separated value | Parser rejects/normalizes per contract |
+| 41 | HTTP/2-to-HTTP/1 header normalization alters identity | Integration test detects mismatch |
+| 42 | gRPC metadata contains fake user/tenant | Interceptor distrusts unverified metadata |
+| 43 | Valid gRPC caller but ungranted method | Permission denied |
+| 44 | Callback from Billing carries its own workload identity | Audit records direct caller as Billing |
+| 45 | Callback self-declares originalCaller=Gateway | Distrusted without verified chain |
+| 46 | Context across multiple hops preserves original actor | Actor not replaced by service |
+| 47 | Intermediate service attempts to elevate scope | Blocked by token exchange/PDP |
+| 48 | Intermediate service changes effective principal to admin | Deny; context is not mutated |
+| 49 | Resource INV-42 belongs to tenant A, context is tenant B | Deny cross-tenant |
+| 50 | User has invoice:read but no ACL on INV-43 | Deny object-level |
+| 51 | Scope billing:read_status used for billing:approve | Scope cannot be reused |
+| 52 | Permit on INV-42 used for INV-99 | Resource decision cannot be reused |
+| 53 | User loses membership after token issuance | Revocation enforced per SLA |
+| 54 | Unexpired token with stale entitlement version | Recheck/reject |
+| 55 | Revocation event experiences consumer lag | Online freshness/TTL maintains SLA |
+| 56 | PDP timeout at Billing | Fail closed, no data release |
+| 57 | PIP missing resource owner/classification | Do not infer Allow |
+| 58 | Incompatible policy version across services | Re-evaluate/fail closed |
+| 59 | Delegation grant expires before downstream call | Deny |
+| 60 | Ancestor in delegation chain is revoked | Deny per grant semantics |
+| 61 | Impersonation session expires | Stop on-behalf-of |
+| 62 | Real actor Minh, effective principal Lan | Audit preserves both |
+| 63 | System job without human initiator but with own grant | Handled under system policy |
+| 64 | User request missing initiator treated as system | Test fails, no fallback |
+| 65 | Fan-out Billing token sent to Profile | Wrong audience/scope rejected |
+| 66 | Fan-out uses one broad token for all services | Test detects scope overreach |
+| 67 | Profile only allowed displayName but returns email | Field projection Denies/redacts |
+| 68 | Aggregator returns downstream field user cannot read | Response-level policy blocks |
+| 69 | Batch contains allowed INV-42 and forbidden INV-99 | Per-item decisions, no leaks |
+| 70 | Concurrent requests share mutable user header | No identity cross-contamination |
+| 71 | HTTP client retains Authorization header from previous request | No wrong credential reuse |
+| 72 | gRPC metadata builder shared across tenants | No context leakage |
+| 73 | Background task runs after request ends | Uses canonical job context, not ambient user |
+| 74 | Queue message contains raw bearer token | Avoid storing/or protect per policy; prefer job ref |
+| 75 | Retry after role revocation | Reauthorize or approved intent contract |
+| 76 | Resource owner/state changes between check and commit | Recheck/version fencing |
+| 77 | Spoofed Trace ID contains text admin-approved | Does not affect authorization |
+| 78 | Trace/APM captures Authorization header | Redaction tested |
+| 79 | Audit only records document-service, missing initiator | Provenance gap detected |
+| 80 | Service uses admin token fallback on PDP error | Test fails, no privileged side effect |
 
-### Kiểm cả kết quả và side effect
+### Check both results and side effects
 
-Với mỗi ca Deny, không dừng ở status code. Xác minh:
+For every Deny case, do not stop at the status code. Verify:
 
-- Downstream database không đọc/trả dữ liệu trái quyền.
-- Không có mutation, payment, role change hoặc artifact trái quyền.
-- Không có queue message, callback hoặc notification ngoài ý muốn.
-- Cache không giữ decision/context stale cho request kế tiếp.
-- Audit ghi direct caller, initiator/effective principal, tenant, action/resource và outcome.
-- Logs/traces không chứa raw token, cookie hoặc PII không cần thiết.
+- Downstream databases do not read/return unauthorized data.
+- No unauthorized mutations, payments, role changes, or artifacts occur.
+- No unintended queue messages, callbacks, or notifications are emitted.
+- Caches do not hold stale decisions/contexts for subsequent requests.
+- Audits record direct caller, initiator/effective principal, tenant, action/resource, and outcome.
+- Logs/traces do not contain raw tokens, cookies, or unnecessary PII.
 
-Test cần chạy hai requests khác actor/tenant đồng thời để phát hiện shared-context bugs. Mock PDP trả Deny không đủ nếu một code path khác gọi repository hoặc admin client trực tiếp.
+Tests should run two concurrent requests with different actors/tenants to catch shared-context bugs. Mocking the PDP to return Deny is insufficient if another code path calls the repository or an admin client directly.
 
-## 44. Property-based invariants cho identity propagation
+## 44. Property-based invariants for identity propagation
 
 ```text
 Invariant 1 — Workload authentication:
-  Mỗi service-to-service hop có protected operation
-  => direct caller workload được xác thực.
+  Every service-to-service hop with a protected operation
+  => direct caller workload is authenticated.
 
 Invariant 2 — Audience:
   Token/assertion aud != receiving service
-  => không chấp nhận context.
+  => context is not accepted.
 
 Invariant 3 — End-user provenance:
   User-initiated operation
-  => initiator được resolve từ verified source,
-     không từ untrusted header/body.
+  => initiator is resolved from a verified source,
+     not from untrusted headers/body.
 
 Invariant 4 — Identity separation:
   directCallerService != originalActor semantics;
-  không ghi đè một danh tính bằng danh tính còn lại.
+  never overwrite one identity with the other.
 
 Invariant 5 — Tenant binding:
-  Tenant principal phải thuộc tenant được yêu cầu
-  và resource tenant phải khớp policy.
+  Tenant principal must belong to the requested tenant
+  and resource tenant must match policy.
 
 Invariant 6 — Least privilege:
-  Outbound audience/scope không rộng hơn grant/need
-  của hop tiếp theo.
+  Outbound audience/scope is no broader than the grant/need
+  of the next hop.
 
 Invariant 7 — No self-issued privilege:
-  Service không thể tự sửa sub, aud, scope,
-  effective principal hoặc role claim mà không có issuer.
+  A service cannot self-modify sub, aud, scope,
+  effective principal, or role claims without an issuer.
 
 Invariant 8 — Per-hop enforcement:
-  Upstream Permit không tự tạo Permit cho
-  action/resource khác tại downstream.
+  An upstream Permit does not automatically grant Permit for
+  a different action/resource downstream.
 
 Invariant 9 — Object scope:
-  Permission trên INV-42 không suy ra permission trên INV-99.
+  Permission on INV-42 does not imply permission on INV-99.
 
 Invariant 10 — Delegation:
-  On-behalf-of/delegation phải giữ actor, delegator,
-  delegatee, grant, scope, expiry và revocation semantics.
+  On-behalf-of/delegation must preserve actor, delegator,
+  delegatee, grant, scope, expiry, and revocation semantics.
 
 Invariant 11 — System principal:
-  Missing user context không tự fallback thành system admin.
+  Missing user context does not automatically fall back to system admin.
 
 Invariant 12 — Fail closed:
-  Identity/PDP/PIP/tenant/context verification lỗi
+  Identity/PDP/PIP/tenant/context verification failure
   => protected side effects == 0.
 
 Invariant 13 — Freshness:
-  Role/grant/membership/token bị revoke
-  => không dùng stale authorization vượt SLA.
+  Revoked role/grant/membership/token
+  => stale authorization is not used beyond SLA.
 
 Invariant 14 — Context isolation:
-  Request A không thể dùng headers/context/cache
-  của request B dù chạy song song cùng process.
+  Request A cannot use headers/context/cache
+  of request B even when running concurrently in the same process.
 
 Invariant 15 — No credential leakage:
-  Raw tokens/secrets không xuất hiện trong logs,
-  traces, URLs, errors hoặc queue payload ngoài contract.
+  Raw tokens/secrets do not appear in logs,
+  traces, URLs, errors, or queue payloads outside contract.
 
 Invariant 16 — Trace separation:
-  trace/request ID không trở thành principal/credential.
+  trace/request ID does not become a principal/credential.
 
 Invariant 17 — Audit accountability:
-  Protected effect truy được direct caller,
+  Protected effect traces back to direct caller,
   initiator/effective principal, tenant, action/resource,
-  policy decision và enforcement outcome.
+  policy decision, and enforcement outcome.
 
 Invariant 18 — Downstream field scope:
-  Response aggregation chỉ phát fields
-  mà caller được phép thấy ở mọi service.
+  Response aggregation only emits fields
+  the caller is permitted to see at every service.
 
 Invariant 19 — Callback integrity:
-  Caller chain callback phải được verify;
-  original caller không do callback tự khai.
+  Callback caller chain must be verified;
+  original caller is not self-declared by callback.
 
 Invariant 20 — Async continuity:
-  Background task giữ provenance qua canonical job,
-  không dựa ambient request context hoặc raw token lâu hạn.
+  Background task preserves provenance via canonical job,
+  not relying on ambient request context or long-lived raw tokens.
 ```
 
-Các invariants này là tiêu chí kiểm thử, không phải policy engine hoàn chỉnh. Một số system action không có human initiator vẫn hợp lệ nếu có system principal/grant riêng; không ép mọi trường hợp phải có user ID. Ngược lại, một user-initiated operation không được chuyển thành system action chỉ vì context bị thiếu.
+These invariants serve as test criteria, not a complete policy engine. Some system actions without a human initiator are still valid if they have a dedicated system principal/grant; do not force a user ID onto every case. Conversely, a user-initiated operation must not be converted into a system action simply because context is missing.
 
-## 45. Ví dụ integration test: chống giả mạo actor
+## 45. Integration test example: preventing actor spoofing
 
-Các đoạn sau là **Jest/TypeScript pseudocode**; helper phải gọi verifier và service thật trong test environment:
+The following snippets are **Jest/TypeScript pseudocode**; helpers must invoke real verifiers and services in the test environment:
 
 ```ts
 it("does not trust an actor header supplied by the caller", async () => {
@@ -1594,9 +1594,9 @@ it("does not trust an actor header supplied by the caller", async () => {
 });
 ```
 
-**Kỳ vọng cụ thể phụ thuộc API contract**: gateway có thể strip header và tiếp tục request dưới actor Minh, hoặc reject duplicate/reserved headers. Test phải xác minh actor hiệu lực là account đã authenticated, không chỉ status code.
+**Exact expectations depend on the API contract**: the gateway may strip the header and continue the request as Minh, or reject duplicate/reserved headers. The test must verify the effective actor is the authenticated account, not just check the status code.
 
-## 46. Integration test: service token không thay quyền user
+## 46. Integration test: service token does not replace user permission
 
 ```ts
 it("does not use workload privilege as the end-user permission", async () => {
@@ -1619,9 +1619,9 @@ it("does not use workload privilege as the end-user permission", async () => {
 });
 ```
 
-Test này giả định policy không cho viewer đọc invoice private. Nếu workload cần đọc dữ liệu cho một system workflow khác, phải tạo **system action riêng** và fixture kiểm grant tương ứng, không dùng quyền rộng của service để lách user permission.
+This test assumes policy does not allow a viewer to read private invoices. If the workload needs to read data for another system workflow, create a **separate system action** and fixture verifying the corresponding grant, rather than using broad service permissions to bypass user permissions.
 
-## 47. Integration test: không rò identity giữa requests đồng thời
+## 47. Integration test: no identity leakage across concurrent requests
 
 ```ts
 it("isolates caller context across concurrent requests", async () => {
@@ -1646,11 +1646,11 @@ it("isolates caller context across concurrent requests", async () => {
 });
 ```
 
-Test cần dùng cùng HTTP/gRPC client pool hoặc cùng worker process như production để bắt lỗi shared mutable headers, global current-user state, async-local leakage và singleton metadata.
+The test should use the same HTTP/gRPC client pool or worker process as production to catch shared mutable headers, global current-user state, async-local leakage, and singleton metadata bugs.
 
-## 48. Bài tập tình huống: gateway truyền identity không an toàn
+## 48. Case study: gateway propagating identity insecurely
 
-Một hệ thống có:
+A system has:
 
 ```ts
 async function gateway(req, res) {
@@ -1683,25 +1683,25 @@ async function billingServiceGetInvoice(input) {
 }
 ```
 
-### Hãy xác định các lỗi
+### Identify the flaws
 
-1. Gateway decode JWT nhưng không verify signature, issuer, audience hoặc expiry.
-2. Tenant lấy trực tiếp từ header client.
-3. Role claim không được resolve theo tenant principal/freshness.
-4. Gateway không xác minh user active hoặc membership tenant.
-5. Identity headers không có integrity; caller trực tiếp có thể spoof nếu service exposed.
-6. Document Service không xác minh caller workload hoặc trusted gateway.
-7. Billing Service tin user/tenant/role plain headers.
-8. Role admin bypass object/tenant policy.
-9. Lookup theo ID không tenant-bound khi nhánh admin chạy.
-10. Không có invoice-level ACL/ABAC/state check.
-11. Không phân biệt direct caller service với original initiator.
-12. Không kiểm service method permission tại Billing.
-13. Không có audit provenance hoặc enforcement outcome.
-14. Token/claims có thể bị replay hoặc stale.
-15. Không có failure semantics fail-closed cho verifier/PDP.
+1. Gateway decodes JWT without verifying signature, issuer, audience, or expiry.
+2. Tenant is taken directly from the client header.
+3. Role claim is not resolved against the tenant principal/freshness.
+4. Gateway does not verify whether the user is active or has tenant membership.
+5. Identity headers lack integrity; direct callers can spoof them if the service is exposed.
+6. Document Service does not verify the caller workload or trusted gateway.
+7. Billing Service trusts plain user/tenant/role headers.
+8. Admin role bypasses object/tenant policies.
+9. ID-only lookup without tenant binding runs when the admin branch executes.
+10. No invoice-level ACL/ABAC/state checks exist.
+11. Does not distinguish direct caller service from original initiator.
+12. Does not check service method permissions at Billing.
+13. No audit provenance or enforcement outcome.
+14. Tokens/claims can be replayed or stale.
+15. No fail-closed failure semantics for verifier/PDP.
 
-### Một kiến trúc thay thế
+### An alternative architecture
 
 ```text
 Gateway:
@@ -1725,38 +1725,38 @@ Billing Service:
   -> audit direct caller + initiator + outcome
 ```
 
-**Câu hỏi thảo luận:** Nếu Billing Service được phép đọc mọi invoice để phục vụ một nightly reconciliation, có nên dùng cùng quyền với user-initiated request không? Một thiết kế hợp lý dùng **system principal riêng**, action `billing:reconcile`, tenant scope và lịch chạy được phê duyệt, đồng thời giữ user-facing `billing:read_status` policy độc lập.
+**Discussion question:** If Billing Service is allowed to read all invoices for a nightly reconciliation, should it use the same permissions as a user-initiated request? A sound design uses a **separate system principal**, action `billing:reconcile`, tenant scope, and approved schedule, while keeping the user-facing `billing:read_status` policy independent.
 
-## 49. Checklist triển khai Propagate caller identity
+## 49. Implementation checklist for Propagate caller identity
 
-- Đã định nghĩa rõ **workload caller, end-user actor, initiator, tenant principal, effective principal, delegator, executor và resource owner** chưa?
-- Mỗi hop có authentication workload/service riêng, audience và method permission không?
-- Service đích có xác minh issuer, signature, algorithm/key, audience, token type, expiry và claims schema không?
-- Token exchange/on-behalf-of có bind subject, actor/caller, audience, scope, resource và expiry theo contract không?
-- Có tránh forward mọi inbound headers/cookies/raw tokens sang downstream không?
-- Ingress có strip/overwrite reserved identity headers, reject duplicate headers và normalize parsing không?
-- Gateway có resolve tenant membership từ trusted identity source thay vì ký tenant header client không?
-- Service đích có verify direct caller workload, không tin internal network hoặc service name từ environment không?
-- End-user/initiator context có được giữ nguyên qua multi-hop, fan-out, callback và async jobs không?
-- System/workload-only operations có principal/action/grant riêng; missing user không tự fallback thành admin không?
-- Tenant principal có gắn đúng tenant; roles không được union giữa tenants không?
-- Resource ID/owner/state/classification có được load từ domain source of truth tại service đích không?
-- Mỗi service có PEP cho action/resource của mình; gateway Permit không được coi là universal Permit không?
-- Downstream có kết hợp service method permission với initiator/object/tenant permission khi nghiệp vụ cần không?
-- Delegation/impersonation có giữ actor thật, effective principal, grant/session, expiry và revocation không?
-- Scope/audience có hẹp theo service/action, không dùng wildcard hoặc admin token toàn cục không?
-- Claims/context có tối thiểu, không chứa PII/secret không cần thiết không?
-- Token/entitlement/policy caches có freshness/version và revocation SLA rõ không?
-- Shared HTTP/gRPC clients không giữ mutable user/tenant headers giữa concurrent requests không?
-- Async job có canonical initiator/scope record, không lưu raw bearer token lâu dài và worker reauthorize theo contract không?
-- PDP/PIP timeout, malformed context, wrong audience hoặc policy mismatch có fail closed không?
-- Audit có direct caller, initiator, effective principal, tenant, resource, action, policy version và enforcement outcome không?
-- Logs/APM/traces/proxy có redact tokens/cookies/PII; trace ID không bị dùng làm principal không?
-- Cross-service tests có cover spoof headers, token substitution, wrong audience, tenant mismatch, stale role, delegation revoke, confused deputy và callback replay không?
-- Đã chạy concurrency tests để phát hiện context leakage và kiểm actual database/external side effects sau Deny chưa?
+- Have **workload caller, end-user actor, initiator, tenant principal, effective principal, delegator, executor, and resource owner** been clearly defined?
+- Does each hop have separate workload/service authentication, audience, and method permission?
+- Does the target service verify issuer, signature, algorithm/key, audience, token type, expiry, and claims schema?
+- Does token exchange/on-behalf-of bind subject, actor/caller, audience, scope, resource, and expiry per contract?
+- Do you avoid forwarding all inbound headers/cookies/raw tokens downstream?
+- Does ingress strip/overwrite reserved identity headers, reject duplicate headers, and normalize parsing?
+- Does the gateway resolve tenant membership from a trusted identity source instead of signing client tenant headers?
+- Does the target service verify the direct caller workload, without trusting the internal network or service name from environment?
+- Is end-user/initiator context preserved across multi-hop, fan-out, callbacks, and async jobs?
+- Do system/workload-only operations have dedicated principals/actions/grants; does missing user never fall back to admin?
+- Is the tenant principal bound to the right tenant; are roles never unioned across tenants?
+- Are resource ID/owner/state/classification loaded from the domain source of truth at the target service?
+- Does each service have a PEP for its actions/resources; is gateway Permit never treated as a universal Permit?
+- Does downstream combine service method permission with initiator/object/tenant permission when required by business logic?
+- Do delegation/impersonation preserve real actor, effective principal, grant/session, expiry, and revocation?
+- Are scope/audience narrow per service/action, without wildcards or global admin tokens?
+- Are claims/contexts minimal, containing no unnecessary PII/secrets?
+- Do token/entitlement/policy caches have clear freshness/version and revocation SLAs?
+- Do shared HTTP/gRPC clients avoid holding mutable user/tenant headers across concurrent requests?
+- Do async jobs have canonical initiator/scope records, avoid storing long-lived raw bearer tokens, and reauthorize in workers per contract?
+- Do PDP/PIP timeouts, malformed contexts, wrong audiences, or policy mismatches fail closed?
+- Do audits capture direct caller, initiator, effective principal, tenant, resource, action, policy version, and enforcement outcome?
+- Do logs/APMs/traces/proxies redact tokens/cookies/PII; are trace IDs never used as principals?
+- Do cross-service tests cover spoofed headers, token substitution, wrong audience, tenant mismatch, stale roles, delegation revocation, confused deputy, and callback replay?
+- Have concurrency tests been run to detect context leakage and verify actual database/external side effects after Deny?
 
-## Tổng kết
+## Summary
 
-**Propagate caller identity** giúp các microservices giữ được ngữ cảnh ai khởi xướng request, service nào đang gọi trực tiếp, principal/tenant nào được dùng và quyền nào đang được ủy quyền. Một workload được xác thực bằng mTLS hoặc client credentials **không tự chứng minh** end user có quyền trên resource; một header `X-User-Id` cũng không trở thành identity đáng tin chỉ vì gateway chuyển tiếp nó. Cần phân biệt **workload authentication, initiator identity, effective principal, tenant principal và resource authorization** xuyên từng hop.
+**Propagate caller identity** enables microservices to preserve context on who initiated a request, which service is calling directly, which principal/tenant applies, and which permissions are delegated. A workload authenticated via mTLS or client credentials **does not automatically prove** the end user has permissions on a resource; nor does an `X-User-Id` header become a trusted identity just because the gateway forwarded it. You must distinguish **workload authentication, initiator identity, effective principal, tenant principal, and resource authorization** across every hop.
 
-Một kiến trúc vững chắc xác minh credential và trust boundary, dùng token exchange hoặc signed context có audience/scope/expiry phù hợp, loại bỏ header spoof, giữ actor chain có integrity và chỉ truyền claims tối thiểu. Mỗi service áp dụng **PEP/PDP/PIP, RBAC/ABAC, quyền object/tenant và obligations** trên resource canonical của chính nó; đồng thời xử lý revocation, replay, cache, fan-out, callbacks và async jobs theo consistency contract. **Audit direct caller cùng initiator/effective principal và enforcement outcome**, rồi chứng minh bằng negative tests/concurrency tests, giúp hệ thống tránh confused deputy, cross-tenant access và mất accountability khi request đi qua nhiều service.
+A robust architecture verifies credentials and trust boundaries, uses token exchange or signed context with appropriate audience/scope/expiry, strips spoofed headers, maintains an integrity-protected actor chain, and transmits only minimal claims. Each service applies **PEP/PDP/PIP, RBAC/ABAC, object/tenant permissions, and obligations** on its own canonical resources, while handling revocation, replay, caching, fan-out, callbacks, and async jobs under a clear consistency contract. **Auditing the direct caller alongside the initiator/effective principal and enforcement outcome**, then proving it with negative tests/concurrency tests, helps prevent confused deputy, cross-tenant access, and loss of accountability when requests traverse multiple services.

@@ -1,35 +1,35 @@
-# Redirect URI trong browser app
+# Redirect URI in Browser Apps
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, người học nắm mô hình tin cậy và vòng đời token bảo mật: phân biệt **JWT, opaque token, access token và refresh token**, sử dụng OAuth 2.0/OpenID Connect (OIDC), phát hành/kiểm tra claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại. Ở chương **Browser security**, bài **“Redirect URI trong browser app”** đi vào điểm giao giữa **Authorization Server (AS)/OpenID Provider (OP)**, **trình duyệt**, **OAuth client** và **Resource Server (RS)**: *authorization response được gửi đến URL nào, ai có quyền nhận nó, và vì sao chỉ sai một cấu hình redirect có thể làm lộ code hoặc chiếm phiên?*
+In module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, learners master trust models and security token lifecycles: distinguishing **JWTs, opaque tokens, access tokens, and refresh tokens**, using OAuth 2.0/OpenID Connect (OIDC), issuing/validating claims, scopes, audiences, storage, revocation, and preventing token theft or replay. In the **Browser security** chapter, the lesson **"Redirect URI in browser apps"** examines the intersection between the **Authorization Server (AS)/OpenID Provider (OP)**, the **browser**, the **OAuth client**, and the **Resource Server (RS)**: *which URL receives the authorization response, who is authorized to receive it, and why a single misconfigured redirect can leak codes or hijack sessions?*
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **`redirect_uri` là gì**, phân biệt với authorization endpoint, token endpoint, URL điều hướng sau login, API endpoint, CORS origin và **`post_logout_redirect_uri`**.
-- Thiết kế **registered redirect URI** cho browser app với HTTPS, host/path cụ thể, so khớp chính xác, không wildcard/open redirect; nhận diện ngoại lệ riêng cho native loopback clients mà không áp dụng tùy tiện cho SPA.
-- Mô tả luồng **Authorization Code + PKCE `S256`**: authorization response chứa **`code` và `state`**, client xác minh transaction/issuer rồi đổi code ở AS; không đưa access/refresh token ra URL callback.
-- Kiểm tra **`state`, expected issuer (RFC 9207 khi hỗ trợ), OIDC `nonce`, redirect URI/client/PKCE binding**, thời hạn và khả năng chỉ dùng code một lần.
-- Phân tích tấn công **authorization code interception/injection**, login CSRF, **AS mix-up**, redirect manipulation, open redirect, fragment leakage, browser history/referrer/logging và XSS.
-- Triển khai callback an toàn cho **SPA public client** và **BFF/confidential backend**, bao gồm router fallback, multi-tab, cookie SameSite/CSRF, CORS và proxy metadata.
-- Xử lý lỗi `access_denied`, `invalid_request`, state mismatch và các điều kiện network/replay theo hướng **fail closed**.
-- Viết checklist triển khai và kiểm thử tự động cho URI matching, callback, code exchange và phiên người dùng.
+- Explain **what `redirect_uri` is**, distinguishing it from the authorization endpoint, token endpoint, post-login navigation URL, API endpoint, CORS origin, and **`post_logout_redirect_uri`**.
+- Design **registered redirect URIs** for browser apps with HTTPS, specific hosts/paths, exact matching, and no wildcards/open redirects; recognize separate exceptions for native loopback clients without misapplying them to SPAs.
+- Describe the **Authorization Code + PKCE `S256`** flow: the authorization response delivers **`code` and `state`**, and the client validates the transaction/issuer before exchanging the code at the AS; never expose access/refresh tokens in callback URLs.
+- Validate **`state`, expected issuer (RFC 9207 when supported), OIDC `nonce`, redirect URI/client/PKCE binding**, expiration, and single-use code enforcement.
+- Analyze attacks including **authorization code interception/injection**, login CSRF, **AS mix-up**, redirect manipulation, open redirects, fragment leakage, browser history/referrer/logging, and XSS.
+- Implement safe callbacks for **SPA public clients** and **BFF/confidential backends**, covering router fallbacks, multi-tab flows, SameSite/CSRF cookies, CORS, and proxy metadata.
+- Handle `access_denied`, `invalid_request`, state mismatches, and network/replay conditions using **fail-closed** patterns.
+- Author an implementation checklist and automated tests for URI matching, callbacks, code exchange, and user sessions.
 
-> **Nguyên tắc trung tâm:** **`redirect_uri` là địa chỉ đã đăng ký mà Authorization Server có thể chuyển authorization response về. Nó là một *security boundary*, không phải trường “chọn trang bất kỳ sau login”.** Browser có thể đi theo redirect, nhưng chỉ **client/transaction đúng, qua callback đúng** mới được phép đổi code và tạo session. Đối với ứng dụng mới, ưu tiên **Authorization Code + PKCE `S256`**; không đưa Bearer access token hoặc refresh token vào URL.
+> **Central principle:** **`redirect_uri` is the registered address to which an Authorization Server may deliver an authorization response. It is a *security boundary*, not an "arbitrary post-login destination picker."** Browsers can follow redirects, yet only the **exact client/transaction, via the exact callback** may exchange codes and establish sessions. For new applications, prefer **Authorization Code + PKCE `S256`**; never place Bearer access tokens or refresh tokens in URLs.
 
-## 1. Redirect URI nằm ở đâu trong OAuth/OIDC?
+## 1. Where Does Redirect URI Sit in OAuth/OIDC?
 
-Các vai trò tiêu biểu:
+Typical roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Resource Owner / End User** | Người dùng xác thực với AS/OP và quyết định quyền mà client được yêu cầu theo policy. |
-| **Browser** | User agent dẫn hướng giữa client và AS/OP; **không tự xác minh OAuth authorization response** cho ứng dụng. |
-| **OAuth Client / OIDC Relying Party** | Ứng dụng yêu cầu authorization, lưu transaction, nhận callback, đổi authorization code và kiểm chứng kết quả. |
-| **Authorization Server (AS) / OpenID Provider (OP)** | Xác thực/ủy quyền, xác minh client registration và redirect URI, phát hành code rồi token theo grant. |
-| **Resource Server (RS)** | Nhận **access token** đúng audience/scope để bảo vệ API; không nhận authorization code làm API credential. |
+| **Resource Owner / End User** | Authenticates with the AS/OP and decides which permissions the client may request per policy. |
+| **Browser** | User agent navigating between the client and AS/OP; **does not validate OAuth authorization responses** on behalf of the app. |
+| **OAuth Client / OIDC Relying Party** | Application requesting authorization, storing transactions, receiving callbacks, exchanging authorization codes, and verifying results. |
+| **Authorization Server (AS) / OpenID Provider (OP)** | Authenticates/authorizes, validates client registration and redirect URIs, issues codes and then tokens per grant. |
+| **Resource Server (RS)** | Accepts **access tokens** with matching audience/scope to protect APIs; never accepts an authorization code as an API credential. |
 
-Ví dụ browser SPA:
+Example browser SPA:
 
 ```text
 Client origin:             https://app.example.com
@@ -41,76 +41,76 @@ Client ID:                web-spa
 OAuth grant:              authorization_code + PKCE S256
 ```
 
-Người dùng đang ở `https://app.example.com/dashboard`. Ứng dụng đưa browser đến `https://login.example.com/oauth2/authorize`. Sau đăng nhập và quyết định consent, AS chuyển browser về **`https://app.example.com/auth/callback`** với authorization code và `state`. Đây là **authorization response**, chưa phải một user session đã được xác minh bởi ứng dụng.
+The user starts at `https://app.example.com/dashboard`. The app sends the browser to `https://login.example.com/oauth2/authorize`. After login and consent, the AS redirects the browser back to **`https://app.example.com/auth/callback`** with an authorization code and `state`. This is an **authorization response**, not yet a user session verified by the application.
 
-### 1.1. Phân biệt năm loại URL
+### 1.1. Distinguishing Five Types of URLs
 
-| Giá trị | Ví dụ | Ai quyết định/tin cậy? |
+| Value | Example | Who Decides / Trusts It? |
 | --- | --- | --- |
-| **`authorization_endpoint`** | `https://login.example.com/oauth2/authorize` | AS/OP metadata được client tin cậy. |
-| **`redirect_uri`** | `https://app.example.com/auth/callback` | Client đăng ký với AS; AS phải kiểm tra tương ứng với client/authorization request. |
-| **`token_endpoint`** | `https://login.example.com/oauth2/token` | AS/OP metadata đáng tin; client **POST** code + PKCE verifier đến đây. |
-| **Application return path** | `/dashboard`, `/orders/42` | Logic UX nội bộ của client **sau khi callback được xác minh**. |
-| **`post_logout_redirect_uri`** | `https://app.example.com/signed-out` | Giá trị riêng theo OIDC logout profile/registration; **không tự là redirect_uri của OAuth login**. |
+| **`authorization_endpoint`** | `https://login.example.com/oauth2/authorize` | AS/OP metadata trusted by the client. |
+| **`redirect_uri`** | `https://app.example.com/auth/callback` | Registered by the client with the AS; the AS must verify it matches the client/authorization request. |
+| **`token_endpoint`** | `https://login.example.com/oauth2/token` | Trusted AS/OP metadata; the client **POSTs** code + PKCE verifier here. |
+| **Application return path** | `/dashboard`, `/orders/42` | Internal client UX routing **after callback verification**. |
+| **`post_logout_redirect_uri`** | `https://app.example.com/signed-out` | Separate value per OIDC logout profile/registration; **not automatically an OAuth login redirect_uri**. |
 
-**Không lấy URL dashboard làm callback chỉ vì muốn user quay về đó**, nếu route không kiểm tra state/issuer/code đúng cách. Đồng thời **không cho request truyền `redirect_uri` tùy ý** làm nơi nhận code.
+**Never use the dashboard URL as the callback merely to land users there**, unless the route properly validates state/issuer/code. Likewise, **never let requests pass an arbitrary `redirect_uri`** to receive codes.
 
-### 1.2. Authorization response không phải API access token
+### 1.2. An Authorization Response Is Not an API Access Token
 
 ```http
 HTTP/1.1 302 Found
 Location: https://app.example.com/auth/callback?code=CODE_K&state=STATE_S
 ```
 
-Authorization code là credential **một lần, thời gian ngắn**, bị ràng buộc với client/redirect URI và PKCE (khi áp dụng). Browser chuyển nó đến callback; **app chưa được xem user là authenticated** chỉ vì có `code=...`. Client còn phải xác minh transaction, gửi code tới AS token endpoint, xác minh ID Token nếu dùng OIDC, và chỉ sau đó mới tạo principal/session hợp lệ.
+An authorization code is a **single-use, short-lived** credential bound to the client, redirect URI, and PKCE (when applied). The browser carries it to the callback; **the app must not treat the user as authenticated** solely because `code=...` is present. The client must still validate the transaction, send the code to the AS token endpoint, validate the ID Token if using OIDC, and only then establish a valid principal/session.
 
-## 2. Luồng chuẩn: Authorization Code + PKCE với redirect URI
+## 2. Standard Flow: Authorization Code + PKCE with Redirect URI
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant BR as Browser
-    participant CL as Browser Client hoặc BFF
+    participant CL as Browser Client or BFF
     participant AS as AS/OP
     participant API as Resource Server
-    U->>CL: Chọn đăng nhập
-    CL->>CL: Tạo state, code_verifier,<br/>code_challenge=S256(verifier)
-    CL-->>BR: Đi tới authorization_endpoint
+    U->>CL: Chooses login
+    CL->>CL: Generate state, code_verifier,<br/>code_challenge=S256(verifier)
+    CL-->>BR: Navigate to authorization_endpoint
     BR->>AS: GET /authorize?client_id=...<br/>&redirect_uri=registered<br/>&response_type=code&state=...<br/>&code_challenge=...&method=S256
-    AS->>AS: Kiểm tra client_id + registered redirect_uri<br/>xác thực user/consent/policy
+    AS->>AS: Validate client_id + registered redirect_uri<br/>authenticate user/consent/policy
     AS-->>BR: 302 Location: /auth/callback?code=K&state=S
     BR->>CL: GET /auth/callback?code=K&state=S
-    CL->>CL: Kiểm tra pending state, browser binding,<br/>expected issuer và one-time
-    CL->>AS: POST /token code=K, redirect_uri,<br/>code_verifier; client auth nếu confidential
+    CL->>CL: Verify pending state, browser binding,<br/>expected issuer, and one-time use
+    CL->>AS: POST /token code=K, redirect_uri,<br/>code_verifier; client auth if confidential
     AS->>AS: Verify code expiry/one-use, client,<br/>redirect binding, PKCE
-    AS-->>CL: access_token (+ ID Token, RT theo policy)
-    CL->>CL: Verify ID Token OIDC nếu có<br/>thiết lập phiên ứng dụng
-    CL-->>BR: Redirect tới URL ứng dụng sạch
+    AS-->>CL: access_token (+ ID Token, RT per policy)
+    CL->>CL: Verify OIDC ID Token if present<br/>establish application session
+    CL-->>BR: Redirect to clean app URL
     CL->>API: Authorization: Bearer access_token
 ```
 
-Sơ đồ kết hợp **SPA public client** và **BFF confidential client** ở mức logic; vị trí thực thi callback/token exchange khác nhau (mục 8–9).
+The diagram logically combines **SPA public client** and **BFF confidential client**; where the callback and token exchange execute differs (Sections 8–9).
 
-### 2.1. Authorization request mẫu
+### 2.1. Sample Authorization Request
 
 ```http
 GET /oauth2/authorize?response_type=code&client_id=web-spa&redirect_uri=https%3A%2F%2Fapp.example.com%2Fauth%2Fcallback&scope=openid%20profile%20orders%3Aread&state=STATE_S&code_challenge=CHALLENGE_C&code_challenge_method=S256&nonce=NONCE_N HTTP/1.1
 Host: login.example.com
 ```
 
-Các giá trị `STATE_S`, `NONCE_N` và `CHALLENGE_C` chỉ là placeholders trong ví dụ; ứng dụng thật dùng CSPRNG và chuẩn PKCE. `scope=openid` biến authorization request thành OIDC khi OP hỗ trợ; khi chỉ dùng OAuth API access, không nhất thiết có ID Token/nonce.
+`STATE_S`, `NONCE_N`, and `CHALLENGE_C` are illustrative placeholders; real apps use a CSPRNG and PKCE rules. `scope=openid` makes the authorization request OIDC when supported by the OP; pure OAuth API access does not necessarily involve ID Tokens or nonces.
 
-### 2.2. Callback trả về
+### 2.2. Returned Callback
 
 ```http
 GET /auth/callback?code=CODE_K&state=STATE_S HTTP/1.1
 Host: app.example.com
 ```
 
-Client phải **kiểm tra `state` và binding với transaction của browser trước khi đổi code**. Không tạo session từ `code` chưa xác minh; không decode một ID Token chưa verify (nếu flow có) rồi tin `sub`.
+The client must **verify `state` and its browser transaction binding before exchanging the code**. Never create a session from an unverified `code`; never decode an unverified ID Token (if present) and trust its `sub`.
 
-### 2.3. Token exchange mẫu
+### 2.3. Sample Token Exchange
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -120,44 +120,44 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=CODE_K&redirect_uri=https%3A%2F%2Fapp.example.com%2Fauth%2Fcallback&client_id=web-spa&code_verifier=VERIFIER_V
 ```
 
-Đối với **public browser client**, client authentication bằng shared secret không khả thi; `client_id` chỉ định danh client, **không phải bí mật**. Với **confidential BFF**, AS yêu cầu client authentication theo registration (secret/private key/mTLS...) bên cạnh PKCE theo policy. Nếu `redirect_uri` đã được dùng trong authorization request, token endpoint phải kiểm tra khớp theo quy tắc grant; không tự đổi URI sang domain khác trong token exchange.
+For a **public browser client**, shared-secret client authentication is infeasible; `client_id` only identifies the client and **is not a secret**. For a **confidential BFF**, the AS requires client authentication per registration (secret/private key/mTLS...) alongside PKCE per policy. When `redirect_uri` was sent in the authorization request, the token endpoint must verify it matches per grant rules; never swap URIs across domains during token exchange.
 
-### 2.4. Điều gì thực sự được bảo vệ?
+### 2.4. What Is Actually Protected?
 
-- **Redirect URI registration/matching**: hạn chế nơi AS được phép trả authorization response.
-- **`state` + browser transaction binding**: chống callback injection/login CSRF.
-- **PKCE `S256`**: code bị chặn/lộ riêng lẻ **không đủ** để đổi token nếu không có `code_verifier`.
-- **Code one-time + TTL ngắn**: giảm cửa sổ dùng lại authorization code.
-- **Issuer binding**: giảm nguy cơ code bị gửi đến token endpoint của AS khác (mix-up).
-- **OIDC ID Token validation (nếu dùng)**: bảo đảm authentication assertion đến từ OP tin cậy, dành đúng RP, đúng nonce/time.
-- **Token validation tại RS**: đảm bảo access token đúng audience/scope/object policy, độc lập với việc browser callback thành công.
+- **Redirect URI registration/matching**: restricts where the AS may send authorization responses.
+- **`state` + browser transaction binding**: prevents callback injection and login CSRF.
+- **PKCE `S256`**: an intercepted/leaked code **alone** cannot redeem tokens without `code_verifier`.
+- **Single-use code + short TTL**: shrinks the replay window for authorization codes.
+- **Issuer binding**: prevents sending a code to the wrong AS's token endpoint (mix-up).
+- **OIDC ID Token validation (when used)**: ensures the authentication assertion came from a trusted OP, for the right RP, matching nonce and time constraints.
+- **Token validation at the RS**: ensures access tokens carry valid audience/scope/object permissions independently of browser callback success.
 
-## 3. Quy tắc đăng ký và so khớp redirect URI
+## 3. Redirect URI Registration and Matching Rules
 
-Một **registered redirect URI** là giá trị trong **client registration** ở AS. Khi client gửi authorization request chứa `redirect_uri`, AS phải đối chiếu với các URI đã đăng ký theo chính sách chuẩn hiện hành.
+A **registered redirect URI** is recorded in the AS **client registration**. When a client sends `redirect_uri` in an authorization request, the AS must compare it against registered URIs under current standards.
 
-### 3.1. So khớp URI chính xác
+### 3.1. Exact URI Matching
 
-**OAuth 2.0 Security Best Current Practice (RFC 9700)** yêu cầu so khớp chính xác redirect URI đã đăng ký với URI trong authorization request, ngoại trừ quy tắc đặc thù cho **port của loopback redirect URI ở native clients** theo RFC 8252. Browser SPA/web client thông thường **không** dùng ngoại lệ native loopback để cho phép port/host tùy ý trên internet.
+**OAuth 2.0 Security Best Current Practice (RFC 9700)** requires exact matching between the registered redirect URI and the URI in the authorization request, except for the specific rule for **loopback redirect URI ports in native clients** per RFC 8252. Regular browser SPAs/web clients **must not** invoke the native loopback exception to allow arbitrary internet ports or hosts.
 
 ```text
-Đã đăng ký:
+Registered:
   https://app.example.com/auth/callback
 
-Yêu cầu:
+Requested:
   https://app.example.com/auth/callback        -> MATCH
-  https://app.example.com/auth/callback/       -> MISMATCH (slash cuối)
-  https://app.example.com/auth/callback?x=1    -> MISMATCH nếu không đăng ký đúng giá trị ấy
+  https://app.example.com/auth/callback/       -> MISMATCH (trailing slash)
+  https://app.example.com/auth/callback?x=1    -> MISMATCH unless that exact query was registered
   https://evil.example.net/auth/callback       -> MISMATCH
   https://app.example.com/redirect             -> MISMATCH
   http://app.example.com/auth/callback         -> MISMATCH scheme
 ```
 
-Các so sánh ở trên minh họa **exact string registration**; chi tiết chuẩn hóa/encoding và profile của AS cần tuân thủ tiêu chuẩn tương ứng, không để lập trình viên tự “nới lỏng” bằng URI parsing hoặc hostname suffix matching.
+These comparisons illustrate **exact string registration**; normalization/encoding details and AS profiles must follow the corresponding standard rather than developers "relaxing" checks via ad-hoc URI parsing or hostname suffix matching.
 
-### 3.2. Tránh wildcard và pattern matching tùy tiện
+### 3.2. Avoid Wildcards and Arbitrary Pattern Matching
 
-Phản ví dụ:
+Counterexample:
 
 ```text
 Allowed redirect URIs:
@@ -166,45 +166,45 @@ Allowed redirect URIs:
   https://app.example.com/callback?next=*
 ```
 
-Nếu AS cho phép mọi subdomain hoặc path, một subdomain bị chiếm quyền, một open redirect, một ứng dụng nội bộ khác cùng domain hoặc một parameter `next` có thể trở thành nơi nhận code.
+If the AS permits any subdomain or path, a compromised subdomain, an open redirect, another internal app on the same domain, or a `next` parameter can capture authorization codes.
 
-**Không tự đặt quy tắc “hostname kết thúc bằng example.com”**: `example.com.attacker.net` cũng kết thúc chuỗi tên chứa `example.com` ở vị trí không đúng nếu so sánh substring/suffix sai. Chỉ dùng URI cụ thể được đăng ký và có chủ sở hữu rõ.
+**Never write a rule like "hostname ends with example.com"**: `example.com.attacker.net` also ends with `example.com` under naive substring/suffix checks. Permit only explicitly registered URIs with clear ownership.
 
-### 3.3. Redirect URI không chứa fragment
+### 3.3. Redirect URIs Must Not Contain Fragments
 
 ```text
 https://app.example.com/auth/callback#done
 ```
 
-Fragment không được gửi tới HTTP server như một phần request target. **Redirect URI đăng ký cho OAuth authorization response không được chứa fragment** theo OAuth redirect URI rules. Với SPA dùng **hash router** (ví dụ `/#/dashboard`), đừng cố đăng ký `https://app.example.com/#/auth/callback`: code response có thể không được route/parse đúng và fragment tương tác nguy hiểm với authorization response.
+Fragments are not sent to HTTP servers as part of the request target. **Registered redirect URIs for OAuth authorization responses must not contain fragments** per OAuth rules. For SPAs using **hash routers** (e.g., `/#/dashboard`), never try registering `https://app.example.com/#/auth/callback`: code responses may fail to route/parse reliably, and fragments interact dangerously with authorization responses.
 
-Hãy dùng **callback trên path thật** như `/auth/callback`; sau khi xử lý xong, SPA có thể điều hướng đến route ứng dụng qua router.
+Use a **real path callback** like `/auth/callback`; once handled, the SPA can navigate to its internal route via the router.
 
-### 3.4. Scheme và localhost
+### 3.4. Schemes and Localhost
 
-Đối với **browser app chạy production**, dùng **HTTPS**, domain sở hữu/kiểm soát và URL callback cụ thể. Một số môi trường dev có callback `http://localhost:3000/auth/callback` được AS hỗ trợ cho thử nghiệm **local**; đó không phải giấy phép chấp nhận `http://` cho production browser origins.
+For **production browser apps**, use **HTTPS**, an owned/controlled domain, and an exact callback URL. Some dev setups support `http://localhost:3000/auth/callback` at the AS for **local** testing; that is not a license to permit `http://` for production browser origins.
 
-**Native app** (ứng dụng được cài trên OS) có thể dùng **loopback redirect URI** theo RFC 8252, với chính sách đặc thù về port động. Đây là **profile khác** với SPA/web app: không coi `http://127.0.0.1:<random-port>` là mẫu callback cho website production.
+**Native apps** (OS-installed apps) can use **loopback redirect URIs** per RFC 8252 with dynamic port rules. That is a **different profile** from SPAs/web apps: never treat `http://127.0.0.1:<random-port>` as a production website callback pattern.
 
-### 3.5. Subdomain và multi-tenant
+### 3.5. Subdomains and Multi-Tenancy
 
-Nếu hệ thống có các tenant:
+When a system has tenants:
 
 ```text
 https://tenant-a.example.com/auth/callback
 https://tenant-b.example.com/auth/callback
 ```
 
-Không cấu hình wildcard và tin mọi tenant domain. Thay vào đó:
+Do not configure wildcards and blindly trust every tenant domain. Instead:
 
-- Có **registered redirect URI riêng** cho từng tenant/client configuration, hoặc một **callback dùng chung** do RP kiểm soát với session/tenant binding đáng tin.
-- Nếu dùng callback chung, transaction phải lưu **expected tenant/client/issuer/return path**; không tự lấy tenant/issuer từ query callback chưa verify.
-- Không chuyển code/token giữa tenant origins qua `?code=...` hoặc `?access_token=...`.
-- Cần quy trình governance khi tenant đổi domain và xóa URI cũ khỏi AS registration.
+- Maintain **separate registered redirect URIs** per tenant/client configuration, or a **shared RP-controlled callback** with trusted session/tenant binding.
+- With a shared callback, the transaction must store **expected tenant/client/issuer/return path**; never infer tenant/issuer from unverified callback query strings.
+- Never shuttle codes or tokens across tenant origins via `?code=...` or `?access_token=...`.
+- Maintain governance to retire old URIs from AS registrations when tenants change domains.
 
-### 3.6. Redirect mismatch phải được xử lý an toàn tại AS
+### 3.6. Handle Redirect Mismatches Safely at the AS
 
-Nếu `redirect_uri` không hợp lệ, **AS không nên chuyển user về chính URI không hợp lệ để báo lỗi**, vì như vậy sẽ giúp attacker dùng AS như open redirect hoặc nhận authorization data.
+If `redirect_uri` is invalid, **the AS must not redirect the user back to that invalid URI to show the error**, as doing so turns the AS into an open redirect or leaks authorization data.
 
 ```text
 Authorization request:
@@ -212,132 +212,132 @@ Authorization request:
   redirect_uri = https://attacker.example/capture
 
 AS:
-  Không khớp client registration -> không redirect tới attacker.example
-  Hiển thị/trả lỗi an toàn tại AS theo giao thức.
+  Does not match client registration -> do NOT redirect to attacker.example
+  Display/return safe error directly at the AS per protocol.
 ```
 
-Client-side UX có thể hướng dẫn liên hệ quản trị cấu hình, nhưng **không log hoặc phát lại raw authorization request chứa secrets/transaction values ra public error page**.
+Client UX may instruct contacting an admin for configuration fixes, but **never log or echo raw authorization requests containing secrets/transaction values onto public error pages**.
 
-## 4. Threat model: ai có thể tác động đến redirect URI?
+## 4. Threat Model: Who Can Influence the Redirect URI?
 
-Một redirect attack không nhất thiết đòi attacker kiểm soát Authorization Server. Attacker có thể điều khiển **tham số trong một liên kết**, **một subdomain**, **một open redirect trên client**, **một request callback giả** hoặc **script trong browser**.
+A redirect attack does not require controlling the Authorization Server. An attacker may control **parameters in a link**, a **subdomain**, an **open redirect on the client**, a **forged callback request**, or **scripts in the browser**.
 
-| Kẻ tấn công kiểm soát | Mục tiêu | Kiểm soát chính |
+| Attacker Controls | Goal | Primary Mitigation |
 | --- | --- | --- |
-| `redirect_uri` trong authorization link | Khiến AS gửi code tới host không được phép. | AS **exact redirect URI matching** và client registration governance. |
-| `next`/`returnUrl` ở client | Chuyển authorization response/URL nhạy cảm qua đích ngoài. | Chặn open redirect; callback xử lý code rồi chỉ đi tới internal route đã kiểm tra. |
-| Một subdomain của tổ chức | Nhận code nếu AS dùng wildcard. | URI cụ thể, domain ownership, không wildcard theo suffix. |
-| Request vào `/auth/callback` | Login CSRF hoặc code injection, gắn user browser với account khác. | `state`/transaction binding, PKCE, expected issuer, nonce/ID Token checks khi OIDC. |
-| Authorization response của AS khác | AS mix-up: client gửi code/verifier đến token endpoint sai. | Ràng buộc AS từ lúc bắt đầu flow, issuer in authorization response theo profile hoặc distinct callbacks. |
-| Browser extension/XSS ở client origin | Đọc code/state/verifier hoặc token trong JS/URL. | CSP/XSS defense, BFF khi phù hợp; PKCE không giải quyết hoàn toàn compromise browser. |
-| Proxy/logging/analytics | Thu authorization code, transaction values hoặc tokens qua URL. | Callback tối giản, Referrer-Policy, log redaction, redirect sạch, không token vào URL. |
-| DNS/TLS/reverse proxy cấu hình sai | Dẫn callback sang server không mong đợi hoặc nhận raw token/code tại điểm TLS termination. | HTTPS/domain governance, trusted proxy headers, TLS, gateway/access controls. |
+| `redirect_uri` in authorization link | Trick AS into sending codes to an unauthorized host. | AS **exact redirect URI matching** and client registration governance. |
+| `next`/`returnUrl` on the client | Forward sensitive authorization responses/URLs externally. | Block open redirects; process code on callback, then navigate only to validated internal routes. |
+| An organization subdomain | Capture codes if AS uses wildcards. | Exact URIs, domain ownership, no suffix wildcards. |
+| Requests to `/auth/callback` | Login CSRF or code injection binding victim browser to another account. | `state`/transaction binding, PKCE, expected issuer, OIDC nonce/ID Token checks. |
+| Another AS's authorization response | AS mix-up: client sends code/verifier to the wrong token endpoint. | Bind AS at flow start, issuer parameter in authorization response per profile, or distinct callbacks. |
+| Browser extension / XSS on client origin | Read code/state/verifier or tokens from JS/URL. | CSP/XSS defenses, BFF where suitable; PKCE alone cannot survive full browser compromise. |
+| Proxies/logging/analytics | Capture authorization codes, transaction values, or tokens in URLs. | Minimal callbacks, Referrer-Policy, log redaction, clean redirects, no tokens in URLs. |
+| Misconfigured DNS/TLS/reverse proxy | Route callbacks to unexpected servers or leak raw codes/tokens at TLS termination. | HTTPS/domain governance, trusted proxy headers, TLS, gateway/access controls. |
 
-### 4.1. Authorization code interception
+### 4.1. Authorization Code Interception
 
 ```mermaid
 flowchart TD
-    A["AS phát authorization code K"] --> B["302 tới registered callback"]
-    B --> C{"Ai quan sát code K?"}
-    C -->|Client hợp lệ| D["Client đổi K + verifier"]
-    C -->|Attacker qua log/URL/XSS| E["Attacker thử đổi K"]
-    E --> F{"Có verifier đúng, client binding<br/>và code còn hiệu lực?"}
-    F -- Không --> G["AS từ chối đổi code"]
-    F -- Có --> H["Nguy cơ token bị cấp cho attacker"]
-    D --> I["AS consume K một lần,<br/>phát token cho client hợp lệ"]
+    A["AS issues authorization code K"] --> B["302 to registered callback"]
+    B --> C{"Who observes code K?"}
+    C -->|Legitimate client| D["Client exchanges K + verifier"]
+    C -->|Attacker via log/URL/XSS| E["Attacker tries to exchange K"]
+    E --> F{"Has valid verifier, client binding,<br/>and unexpired code?"}
+    F -- No --> G["AS rejects code exchange"]
+    F -- Yes --> H["Risk of tokens issued to attacker"]
+    D --> I["AS consumes K once,<br/>issues tokens to legitimate client"]
 ```
 
-**PKCE hạn chế code bị lấy riêng lẻ**; nó không ngăn lộ code trước tiên, và không cứu được khi attacker có **cả code và verifier**. Đối với confidential BFF, client authentication là một lớp bổ sung nhưng không thay PKCE, state hay redirect URI validation.
+**PKCE restricts stolen codes alone**; it does not prevent initial code leakage and cannot save a flow if the attacker obtains **both code and verifier**. For confidential BFFs, client authentication adds a layer without replacing PKCE, state, or redirect URI validation.
 
-### 4.2. Authorization code injection và login CSRF
+### 4.2. Authorization Code Injection and Login CSRF
 
-Attacker có thể khởi tạo một OAuth flow cho **account của attacker**, lấy code rồi lừa browser nạn nhân truy cập:
+An attacker can initiate an OAuth flow for the **attacker's own account**, capture the code, and trick the victim's browser into visiting:
 
 ```text
 https://app.example.com/auth/callback?code=ATTACKER_CODE&state=ATTACKER_STATE
 ```
 
-Nếu client không kiểm tra `state` thuộc **pending authorization transaction của browser nạn nhân**, nó có thể đổi code và đăng nhập browser nạn nhân vào account attacker. Hậu quả điển hình là **login CSRF/session swapping**: nạn nhân tưởng đang làm việc trong tài khoản của mình nhưng thực tế điền dữ liệu vào tài khoản attacker.
+If the client fails to verify `state` belongs to the **victim browser's pending authorization transaction**, it may exchange the code and sign the victim's browser into the attacker's account. The classic result is **login CSRF / session swapping**: the victim thinks they are working in their own account while actually entering data into the attacker's account.
 
-**Biện pháp:** tạo state khó đoán, gắn browser/session và expected issuer/client/redirect, TTL ngắn, consume một lần, không cho callback lạ tự tạo transaction. PKCE giúp bổ sung binding code/verifier; không bỏ kiểm tra context của browser.
+**Mitigation:** generate unpredictable state bound to browser/session and expected issuer/client/redirect, short TTL, single-use consumption, and never let unsolicited callbacks fabricate transactions. PKCE adds code/verifier binding; never drop browser context checks.
 
-### 4.3. Authorization Server mix-up
+### 4.3. Authorization Server Mix-Up
 
-Ứng dụng hỗ trợ hai OP:
+An app supports two OPs:
 
 ```text
 OP A: https://identity-a.example.com
 OP B: https://identity-b.example.com
-Callback dùng chung: https://app.example.com/auth/callback
+Shared callback: https://app.example.com/auth/callback
 ```
 
-Nếu ứng dụng chọn token endpoint dựa trên dữ liệu chưa xác minh trong callback, hoặc không lưu **expected issuer** khi khởi tạo login, attacker có thể khiến code từ OP A bị gửi tới endpoint OP B (hoặc ngược lại), làm lộ code hoặc gây token confusion.
+If the app picks a token endpoint from unverified callback data, or fails to record the **expected issuer** when starting login, an attacker can trick the client into sending OP A's code to OP B's endpoint (or vice versa), leaking codes or causing token confusion.
 
-**Phòng vệ:**
+**Defenses:**
 
-- Lưu AS/issuer đã chọn cùng transaction ngay từ **trước redirect**.
-- Nếu AS hỗ trợ **RFC 9207** `iss` parameter trong authorization response, kiểm tra giá trị **chính xác** với expected issuer **trước token exchange**, kể cả error responses khi áp dụng.
-- Nếu không có issuer response binding phù hợp, có thể dùng **redirect URI riêng cho mỗi issuer** hoặc cơ chế chống mix-up tương đương theo profile.
-- Token endpoint/JWKS chỉ lấy từ **trusted issuer metadata**, không nối URL từ query/`iss` chưa verify.
-- Sau exchange, verify OIDC ID Token `iss`/`aud` và access token audience theo mục đích; **chỉ verify ID Token sau exchange không sửa việc đã gửi code đến token endpoint sai trước đó**.
+- Record the chosen AS/issuer inside the transaction **before redirecting**.
+- If the AS supports the **RFC 9207** `iss` parameter in authorization responses, verify an **exact match** against the expected issuer **before token exchange**, including on error responses where applicable.
+- Where issuer response binding is unavailable, use **distinct redirect URIs per issuer** or an equivalent profile-compliant mix-up defense.
+- Obtain token endpoints/JWKS strictly from **trusted issuer metadata**, never concatenating URLs from unverified query/`iss` values.
+- Post-exchange, validate OIDC ID Token `iss`/`aud` and access token audience; **checking ID Token `iss` after exchange does not undo already sending the code to the wrong token endpoint**.
 
-### 4.4. Open redirect trong callback hoặc sau login
+### 4.4. Open Redirects in the Callback or Post-Login
 
-Phản ví dụ:
+Counterexample:
 
 ```text
 https://app.example.com/auth/callback?code=K&state=S&next=https://attacker.example/
 ```
 
-Nếu callback chấp nhận `next` bất kỳ, ứng dụng có thể biến callback thành open redirect. Ngay cả khi code không được đính kèm đích cuối, open redirect có thể giúp phishing, bypass allowlist và leak thông tin qua referrer.
+If the callback honors arbitrary `next` values, the app turns its callback into an open redirect. Even without attaching the code to the final URL, open redirects enable phishing, allowlist bypasses, and referrer leaks.
 
-**Không đọc `next` trực tiếp từ authorization response làm source of truth.** Return path nên được lưu trước trong transaction server-side, hoặc state mapping an toàn, **chỉ cho internal relative path** và validate sau khi callback hoàn tất.
+**Never trust `next` directly from the authorization response as a source of truth.** Store the return path beforehand inside the server-side transaction or a safe state mapping, **allow only safe internal relative paths**, and validate it after callback completion.
 
-## 5. Browser làm gì với callback URL?
+## 5. What Does the Browser Do with Callback URLs?
 
-### 5.1. Query là một phần HTTP request target
+### 5.1. Query Strings Are Part of the HTTP Request Target
 
 ```text
 https://app.example.com/auth/callback?code=K&state=S
                                     └─────────── query
 ```
 
-Với **Code Flow query response**, `code` và `state` đi qua:
+With **Code Flow query responses**, `code` and `state` pass through:
 
-- Browser address bar/history theo hành vi trình duyệt.
-- Gateway/CDN/WAF, reverse proxy, application request handler và monitoring.
-- Access logs nếu cấu hình ghi URL/request target đầy đủ.
-- Các JavaScript/analytics đọc `location.href` trên callback page.
-- Các navigation/referrer theo chính sách browser/`Referrer-Policy`.
+- Browser address bar and history per browser behavior.
+- Gateways/CDNs/WAFs, reverse proxies, app request handlers, and monitoring.
+- Access logs if configured to record full URLs/request targets.
+- JavaScript/analytics reading `location.href` on the callback page.
+- Navigations/referrers per browser policies/`Referrer-Policy`.
 
-**Authorization code không phải access token**, nhưng vẫn là credential cần giới hạn thời gian tồn tại và quan sát.
+**An authorization code is not an access token**, yet remains a credential whose lifetime and observability must be minimized.
 
-### 5.2. Fragment không gửi tới HTTP server, nhưng không phải nơi giữ token an toàn
+### 5.2. Fragments Are Not Sent to HTTP Servers, Yet Remain Unsafe for Tokens
 
 ```text
 https://app.example.com/callback#access_token=<AT>
 ```
 
-Fragment thường **không được gửi đến HTTP server như request target**, nhưng có thể được đọc bởi JavaScript cùng origin, XSS, extension, history/copy-share. Đó là một lý do **implicit flow phát AT trong fragment không phù hợp cho thiết kế OAuth mới**.
+Fragments are typically **omitted from HTTP request targets**, yet remain readable by same-origin JavaScript, XSS, extensions, and history/copy-share flows. That is why **implicit flows returning ATs in fragments are unsuitable for modern OAuth designs**.
 
-Với SPA dùng hash-based router, URL `/#/callback` cũng dễ tương tác không mong muốn với fragment response. Hãy dùng **real path callback** và router sau xác minh thay vì đẩy token/authorization response vào hash route.
+In SPAs using hash-based routers, `/#/callback` also interacts awkwardly with fragment responses. Use **real path callbacks** and route post-verification instead of pushing tokens/authorization responses into hash routes.
 
-### 5.3. Referrer-Policy và độ chính xác của tuyên bố
+### 5.3. Referrer-Policy and Accurate Claims
 
-`Referer` có thể chứa **path/query** của URL nguồn khi điều hướng **cùng origin**, tùy policy. Với chính sách mặc định hiện đại **`strict-origin-when-cross-origin`**, HTTPS→HTTPS **cross-origin thường chỉ gửi origin**, và HTTPS→HTTP downgrade thường không gửi referrer. **Fragment không đi trong Referer chuẩn**.
+`Referer` may include **path/query** of the source URL on **same-origin** navigations, depending on policy. Under the modern default **`strict-origin-when-cross-origin`**, cross-origin HTTPS→HTTPS requests usually send only the origin, and HTTPS→HTTP downgrades omit the referrer. **Fragments do not appear in standard Referer headers.**
 
-**Không khẳng định mọi cross-origin navigation đều làm lộ toàn bộ query**, nhưng cũng đừng dựa vào mặc định browser để để code/AT/RT trong URL. Để giảm rò referrer từ callback nhạy cảm, nên dùng:
+**Never claim every cross-origin navigation leaks the entire query string**, yet never rely solely on browser defaults to leave codes/ATs/RTs in URLs. To curb referrer leaks from sensitive callbacks, return:
 
 ```http
 Referrer-Policy: no-referrer
 Cache-Control: no-store
 ```
 
-Header này không xóa browser history, request target mà reverse proxy đã nhận, hoặc analytics đã gửi trước đó.
+These headers do not scrub browser history, request targets already logged by reverse proxies, or analytics beacons fired earlier.
 
-### 5.4. Redirect sạch sau callback
+### 5.4. Clean Redirect After Callback
 
-Sau khi xử lý callback và tạo session an toàn, BFF có thể:
+After handling the callback and establishing a secure session, a BFF can respond:
 
 ```http
 HTTP/1.1 303 See Other
@@ -347,28 +347,28 @@ Cache-Control: no-store
 Set-Cookie: __Host-app-session=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây là **mẫu response minh họa**: 302/303/other redirect phù hợp flow của ứng dụng đều có thể dùng, không bắt buộc tất cả callbacks phải dùng 303. Cần kiểm tra cookie/session, TLS và cache policy thực tế. `Location: /dashboard` phải là **đường dẫn sạch**, không gắn `code`, `state`, ID Token hay AT/RT.
+This is an **illustrative response pattern**: 302/303 or other flow-appropriate redirects work—303 is not mandatory for every callback. Verify real cookie/session, TLS, and cache behaviors. `Location: /dashboard` must be a **clean path**, free of `code`, `state`, ID Tokens, or AT/RT.
 
-Với SPA callback xử lý client-side, có thể dùng `history.replaceState` sau khi SDK đã xác minh transaction, nhưng nó **không sửa được những bản sao URL/code đã lưu trước đó**.
+In client-side SPA callbacks, `history.replaceState` helps after the SDK validates the transaction, though it **cannot erase URL/code copies already recorded earlier**.
 
-### 5.5. Tránh third-party code trên callback page
+### 5.5. Avoid Third-Party Code on Callback Pages
 
-Mã sau có thể vô tình đưa authorization code ra khỏi origin:
+Code like this can inadvertently send authorization codes off-origin:
 
 ```javascript
-// PHẢN VÍ DỤ: không gửi full callback URL vào analytics.
+// COUNTEREXAMPLE: never send full callback URLs to analytics.
 analytics.track("page_view", {
   url: window.location.href
 });
 ```
 
-Nếu callback có `?code=K&state=S`, vendor có thể nhận được K/S. Callback page nên **tối giản**, không tải tracking, quảng cáo hoặc JS ngoài cần thiết **trước khi authorization response được xác minh và URL được làm sạch**. Cần redaction ở gateway/APM, vì SPA cleanup xảy ra **sau** request callback ban đầu.
+If the callback has `?code=K&state=S`, the vendor receives K/S. Callback pages should be **minimal**, loading no unnecessary tracking, ads, or external JS **before the authorization response is validated and the URL is cleaned**. Gateway/APM redaction is also needed since SPA cleanup runs **after** the initial callback request.
 
-## 6. `state`: ràng buộc authorization response với browser transaction
+## 6. `state`: Binding Authorization Responses to Browser Transactions
 
-`state` là tham số do client tạo để liên kết authorization response với một authorization request đang chờ. Trong browser app, nó giúp phát hiện callback **bất ngờ, bị tiêm hoặc thuộc phiên khác**.
+`state` is a client-generated parameter linking an authorization response to a pending authorization request. In browser apps, it detects **unsolicited, injected, or cross-session** callbacks.
 
-### 6.1. Một transaction cần lưu gì?
+### 6.1. What Should a Transaction Store?
 
 ```json
 {
@@ -385,75 +385,75 @@ Nếu callback có `?code=K&state=S`, vendor có thể nhận được K/S. Call
 }
 ```
 
-Đây là **schema kiến trúc minh họa**, không phải JSON do browser nên gửi nguyên vẹn tới AS. Đừng nhét `code_verifier`, RT, password, email hoặc các bí mật vào `state` dạng URL để thay storage.
+This is an **illustrative architectural schema**, not JSON sent verbatim to the AS. Never stuff `code_verifier`, RTs, passwords, emails, or secrets into URL `state` instead of proper storage.
 
-### 6.2. Giá trị state phải khó đoán
+### 6.2. State Values Must Be Unpredictable
 
 ```javascript
-// Ví dụ browser CSPRNG tạo opaque state đủ entropy.
+// Example browser CSPRNG generating opaque state with sufficient entropy.
 const random = new Uint8Array(32);
 crypto.getRandomValues(random);
 const state = Array.from(random, b =>
   b.toString(16).padStart(2, "0")).join("");
 ```
 
-32 byte từ CSPRNG trong ví dụ tạo giá trị khó đoán; độ dài/encoding cụ thể phụ thuộc SDK. Đừng dùng timestamp, `Math.random()`, user ID hoặc email làm state.
+32 CSPRNG bytes provide high unpredictability; exact length/encoding depends on your SDK. Never use timestamps, `Math.random()`, user IDs, or emails as state.
 
-### 6.3. Gắn state với phiên và consume một lần
+### 6.3. Bind State to the Session and Consume Once
 
-Kiểm tra callback:
+Callback checks:
 
-1. Có **pending transaction** đã được tạo trước đó cho **browser/session hiện tại**.
-2. `state` ở callback **khớp** một transaction đó, còn hạn và **chưa consumed**.
-3. Transaction mang đúng `expected_issuer`, client, redirect URI và PKCE verifier.
-4. Trước token exchange, áp issuer/mix-up check được profile hỗ trợ.
-5. Đánh dấu transaction **consumed** sao cho callback replay không tạo login/session mới.
+1. A **pending transaction** was previously created for the **current browser/session**.
+2. Callback `state` **matches** that transaction, is unexpired, and **unconsumed**.
+3. The transaction holds the expected `expected_issuer`, client, redirect URI, and PKCE verifier.
+4. Before token exchange, run profile-supported issuer/mix-up checks.
+5. Mark the transaction **consumed** so callback replay cannot create duplicate logins/sessions.
 
-**Không chỉ tra state trong kho toàn cục mà bỏ browser binding**, vì attacker có thể gửi callback kèm state do chính attacker tạo. Ở BFF, state mapping thường gắn server-side session/correlation cookie; ở SPA, SDK dùng transaction storage đúng origin/browser.
+**Never look up state in a global store without browser binding**, as attackers can send callbacks with state they created themselves. In BFFs, state mapping ties to a server-side session/correlation cookie; in SPAs, SDKs bind transaction storage to the origin/browser.
 
-### 6.4. Multi-tab, multi-login và state per-flow
+### 6.4. Multi-Tab, Multi-Login, and Per-Flow State
 
-Người dùng có thể nhấn “Đăng nhập” ở hai tab hoặc bắt đầu hai transaction:
+Users may click "Login" in two tabs or start parallel flows:
 
 ```text
 Tab A -> state=A, verifier=A
 Tab B -> state=B, verifier=B
-Callback B đến trước callback A.
+Callback B arrives before callback A.
 ```
 
-Nếu ứng dụng giữ một biến toàn cục `currentVerifier` hoặc `currentState` rồi ghi đè khi khởi tạo flow B, callback A sẽ dùng sai verifier/nonce. **Không nên lấy giá trị “mới nhất”**. Cần lưu mapping **state → transaction** có TTL/one-time, xác định tab/session binding theo thiết kế, xóa đúng transaction đã dùng.
+If the app keeps a single global `currentVerifier` or `currentState` overwritten when Tab B starts, callback A uses the wrong verifier/nonce. **Never just use the "latest" value.** Store a **state → transaction** map with TTL/one-time semantics, maintain tab/session binding per design, and delete only the consumed transaction.
 
-Trong SPA, `sessionStorage` thường tách theo tab browsing context và có thể giữ giá trị qua redirect cùng tab; nhưng duplicate tabs, opener behavior hoặc khôi phục browser có thể ảnh hưởng. Không thiết kế bảo mật dựa trên giả định một storage key duy nhất luôn “đúng tab”. SDK OAuth/OIDC đã được kiểm chứng tốt hơn tự ghép transaction state thiếu khóa.
+In SPAs, `sessionStorage` is isolated per tab browsing context and survives same-tab redirects; however, duplicated tabs, opener behavior, or browser session restore can interfere. Never rest security on assuming one global storage key always maps to "the right tab." A vetted OAuth/OIDC SDK beats ad-hoc unlocked transaction state.
 
-### 6.5. State và PKCE có thay thế nhau không?
+### 6.5. Do State and PKCE Replace Each Other?
 
-**Không hoàn toàn.** PKCE ràng buộc việc **đổi code** với verifier; state và transaction binding giúp client nhận ra **callback thuộc request/browser đúng**. Một số OAuth Security BCP profiles cho phép PKCE đáp ứng một phần mục tiêu CSRF khi triển khai bảo đảm binding đầy đủ; nhưng với browser/OIDC integration nhiều issuer và nhiều tab, vẫn nên **dùng state và kiểm tra transaction** để phòng login CSRF, mix-up và nhầm context.
+**Not completely.** PKCE binds **code redemption** to the verifier; state and transaction binding tell the client the **callback belongs to the right request/browser**. Some OAuth Security BCP profiles allow PKCE to fulfill part of CSRF protection when binding is fully enforced; yet in multi-issuer, multi-tab browser/OIDC integrations, **retaining state and transaction verification** remains best practice against login CSRF, mix-up, and context confusion.
 
-## 7. PKCE và issuer binding: không chỉ kiểm tra URL
+## 7. PKCE and Issuer Binding: Beyond Checking URLs
 
 ### 7.1. PKCE `S256`
 
-Client tạo `code_verifier` bằng entropy đủ mạnh, sau đó tính:
+The client creates a high-entropy `code_verifier`, then computes:
 
 \[
 \text{code\_challenge} = \operatorname{BASE64URL}\bigl(\operatorname{SHA256}(\operatorname{ASCII}(\text{code\_verifier}))\bigr)
 \]
 
-Chú ý:
+Notes:
 
-- `code_verifier` phải được lưu trong **transaction của client**, không gửi qua authorization URL.
-- `code_challenge` được đưa vào authorization request; `code_challenge_method=S256`.
-- AS lưu challenge với authorization code và so sánh khi token request mang verifier.
-- Code hết hạn hoặc được dùng lại phải bị từ chối; token endpoint không được cấp token vì chỉ thấy `code` có hình dạng hợp lệ.
-- PKCE không ngăn XSS đọc cả `code` và verifier tại SPA; cần chống XSS và cân nhắc BFF.
+- `code_verifier` stays in the **client's transaction**, never sent on the authorization URL.
+- `code_challenge` goes in the authorization request with `code_challenge_method=S256`.
+- The AS binds the challenge to the authorization code and validates the verifier at the token endpoint.
+- Expired or reused codes must be rejected; the token endpoint must never issue tokens merely because a `code` looks syntactically valid.
+- PKCE does not prevent XSS from reading both `code` and verifier in an SPA; combine with XSS defenses and consider a BFF.
 
-### 7.2. Vì sao không dùng `plain`?
+### 7.2. Why Avoid `plain`?
 
-`plain` khiến challenge có quan hệ trực tiếp với verifier; nếu authorization request URL bị quan sát, rủi ro lộ verifier tăng. Dùng **`S256`** khi AS hỗ trợ theo best practice. Không downgrade sang `plain` chỉ vì tích hợp gặp lỗi chưa xác định; xác minh client/AS SDK, encoding và registration.
+`plain` makes the challenge identical to the verifier; if the authorization request URL is observed, verifier exposure risk rises. Always use **`S256`** when supported per best practice. Never downgrade to `plain` to work around an undiagnosed integration bug; verify client/AS SDKs, encoding, and registration.
 
-### 7.3. Expected issuer và RFC 9207
+### 7.3. Expected Issuer and RFC 9207
 
-Nếu AS hỗ trợ issuer identification:
+When the AS supports issuer identification:
 
 ```text
 Authorization response:
@@ -465,45 +465,45 @@ Pending transaction:
   expected_issuer=https://login.example.com
 ```
 
-Client cần so khớp `iss` với expected issuer **trước khi chọn token endpoint**. Nếu sử dụng nhiều AS, không được lấy endpoint từ một giá trị `iss` chưa xác minh rồi tự fetch metadata/JWKS trên domain bất kỳ. **Trusted issuer allowlist/config** phải được xác định khi bắt đầu authorization.
+The client must match `iss` against the expected issuer **before picking a token endpoint**. In multi-AS apps, never pick endpoints from an unverified `iss` to fetch metadata/JWKS from arbitrary domains. A **trusted issuer allowlist/config** must be fixed when authorization begins.
 
-Nếu không có `iss` ở authorization response do AS/profile chưa hỗ trợ, cần biện pháp mix-up defense tương ứng, ví dụ callback URI khác nhau cho mỗi issuer hoặc cách binding profile tin cậy khác.
+If the authorization response omits `iss` because an AS/profile lacks support, apply equivalent mix-up defenses such as distinct callback URIs per issuer or profile-appropriate binding.
 
-### 7.4. OIDC `nonce` và ID Token
+### 7.4. OIDC `nonce` and ID Tokens
 
-Trong OIDC, ID Token dành cho **Relying Party** xác thực sự kiện user login, không phải Bearer access token cho API. Nếu RP gửi nonce, nó phải verify **`nonce` trong ID Token** theo profile. Ngoài ra cần:
+In OIDC, the ID Token informs the **Relying Party** of user authentication, never acting as an API Bearer access token. If the RP sent a nonce, it must verify **`nonce` inside the ID Token** per profile. Also:
 
-- Verify chữ ký/JWS thuật toán và key từ **trusted issuer**.
-- Kiểm tra `iss`, `aud` chứa đúng client ID, `azp` khi áp dụng.
-- Kiểm tra `exp`, `iat` và `auth_time`/`acr` khi flow/chính sách yêu cầu độ mới/assurance.
-- Dùng `(iss, sub)` đã verify để xác định subject, không lấy `user_id` từ callback query/email.
-- Không gửi ID Token vào `Authorization: Bearer` đến RS; RS chỉ nhận access token đúng audience/scope/type.
+- Verify signature/JWS algorithm and keys from the **trusted issuer**.
+- Validate `iss`, `aud` containing the exact client ID, and `azp` where applicable.
+- Check `exp`, `iat`, and `auth_time`/`acr` when freshness/assurance policy requires.
+- Identify subjects by verified `(iss, sub)`, never `user_id` from callback query params or unverified email.
+- Never send ID Tokens in `Authorization: Bearer` to an RS; an RS accepts only access tokens matching audience/scope/type.
 
-**Nonce không thay state hoặc PKCE**: nó gắn ID Token với authentication request khi áp dụng; state gắn authorization response với transaction; PKCE gắn code exchange với verifier.
+**Nonce does not replace state or PKCE**: nonce binds the ID Token to the authentication request when used; state binds the authorization response to the transaction; PKCE binds code exchange to the verifier.
 
-## 8. SPA public client: redirect URI trên cùng origin với ứng dụng
+## 8. SPA Public Clients: Same-Origin Redirect URIs
 
-Một **Single Page Application (SPA)** chạy chủ yếu trong browser thường được đăng ký như **OAuth public client**: JavaScript bundle được tải về và người dùng/attacker có thể đọc mã nguồn, nên không có bí mật dùng chung nào được bảo vệ như ở confidential backend.
+A **Single Page Application (SPA)** executing mainly in the browser is normally registered as an **OAuth public client**: the JavaScript bundle is delivered to users/attackers who can inspect it, so shared secrets cannot be protected like in a confidential backend.
 
-### 8.1. Kiến trúc tổng quát
+### 8.1. High-Level Architecture
 
 ```mermaid
 flowchart LR
     U["Browser SPA<br/>https://app.example.com"] -->|"top-level redirect"| A["AS /authorize"]
     A -->|"302 /auth/callback?code&state"| U
-    U -->|"POST /token + code_verifier<br/>CORS khi hỗ trợ"| T["AS /token"]
-    T -->|"AT (+ ID Token/RT nếu policy)"| U
+    U -->|"POST /token + code_verifier<br/>CORS when supported"| T["AS /token"]
+    T -->|"AT (+ ID Token/RT per policy)"| U
     U -->|"Authorization: Bearer AT"| RS["Orders API"]
     RS -->|"JSON"| U
 ```
 
-SPA tự xử lý callback và gửi token request **từ browser đến AS**. Cấu hình AS phải hỗ trợ **public browser client + Code/PKCE + CORS cho token endpoint** nếu mô hình yêu cầu. **Đăng ký redirect URI không tự mở CORS**, và CORS không biến client thành confidential.
+The SPA handles callbacks and calls the token endpoint **from the browser to the AS**. The AS must support **public browser clients + Code/PKCE + CORS on the token endpoint** when this architecture is used. **Registering a redirect URI does not automatically enable CORS**, and CORS does not turn a public client into a confidential one.
 
-### 8.2. Ví dụ JavaScript tạo PKCE và authorization URL
+### 8.2. JavaScript Example Generating PKCE and Authorization URL
 
 ```javascript
-// Ví dụ minh họa cho cùng một browser origin, chỉ dùng trong môi trường HTTPS.
-// Trong ứng dụng thật, ưu tiên OAuth/OIDC SDK đã kiểm chứng.
+// Illustrative example for a single browser origin, HTTPS environments only.
+// In real apps, prefer a vetted OAuth/OIDC SDK.
 const oauth = {
   issuer: "https://login.example.com",
   authorizeEndpoint: "https://login.example.com/oauth2/authorize",
@@ -531,12 +531,12 @@ async function pkceS256(verifier) {
 }
 
 async function beginAuthorization(returnPath = "/dashboard") {
-  // Chỉ cho đường dẫn nội bộ hợp lệ, không dùng URL do caller tùy ý quyết định.
+  // Allow only valid internal paths, never arbitrary caller-controlled URLs.
   const allowed = new Set(["/dashboard", "/orders"]);
   if (!allowed.has(returnPath)) throw new Error("Invalid return path");
 
   const state = randomValue();
-  const nonce = randomValue();       // Dùng khi OIDC request có nonce.
+  const nonce = randomValue();       // Used when OIDC request includes nonce.
   const verifier = randomValue();
   const challenge = await pkceS256(verifier);
 
@@ -550,8 +550,8 @@ async function beginAuthorization(returnPath = "/dashboard") {
     expiresAt: Date.now() + 5 * 60 * 1000
   };
 
-  // sessionStorage là JS-accessible; XSS có thể đọc. Đây là demo,
-  // không thay kiến trúc bảo vệ token/transaction của SDK production.
+  // sessionStorage is JS-accessible; XSS can read it. This is a demo,
+  // not a substitute for a production SDK's token/transaction protection.
   sessionStorage.setItem("oauth-tx:" + state, JSON.stringify(transaction));
 
   const url = new URL(oauth.authorizeEndpoint);
@@ -567,12 +567,12 @@ async function beginAuthorization(returnPath = "/dashboard") {
 }
 ```
 
-**Lưu ý chuyên môn:** đoạn trên minh họa việc tạo transaction/PKCE; **chưa** bao gồm tất cả cơ chế SDK như issuer mix-up defense, nonce validation ở ID Token, storage isolation, error handling, parallel login retries, refresh token protection hay token response cryptography. Không dùng nguyên đoạn làm thư viện OAuth tự xây cho production.
+**Technical note:** this snippet demonstrates transaction/PKCE creation only; it **omits** full SDK mechanics like issuer mix-up defense, ID Token nonce validation, storage isolation, error handling, parallel login retries, refresh token protection, and token response validation. Never copy this raw snippet as a homegrown production OAuth library.
 
-### 8.3. Callback SPA phải làm những bước nào?
+### 8.3. Steps an SPA Callback Must Perform
 
 ```javascript
-// Pseudocode cho callback SPA: tập trung vào kiểm tra transaction.
+// Pseudocode for SPA callback: focused on transaction validation.
 async function handleCallback(sdk) {
   const responseUrl = new URL(window.location.href);
   const state = responseUrl.searchParams.get("state");
@@ -591,22 +591,22 @@ async function handleCallback(sdk) {
     throw new Error("Wrong authorization context");
   }
 
-  // Khi issuer response parameter được profile yêu cầu/hỗ trợ,
-  // SDK phải kiểm tra đúng với tx.expectedIssuer trước token exchange.
+  // When issuer response parameter is required/supported by profile,
+  // SDK must match it against tx.expectedIssuer before token exchange.
   await sdk.validateAuthorizationResponseIssuer(responseUrl, tx);
 
-  // Bỏ entry trước khi xử lý; callback replay không thể dùng cùng state.
+  // Remove entry before processing; callback replay cannot reuse this state.
   sessionStorage.removeItem("oauth-tx:" + state);
   window.history.replaceState(null, "", "/auth/callback");
 
   if (error) {
-    // Không coi lỗi thành công; không dùng code/token từ error response.
+    // Never treat errors as success; ignore any code/token on error responses.
     throw new Error("Authorization was not completed");
   }
   if (!code) throw new Error("Missing authorization code");
 
-  // SDK trusted thực hiện token exchange bằng đúng AS, verifier, redirect URI;
-  // rồi verify ID Token/nonce/signature/audience khi dùng OIDC.
+  // Trusted SDK performs token exchange with exact AS, verifier, redirect URI;
+  // then verifies ID Token/nonce/signature/audience if using OIDC.
   await sdk.exchangeAndValidateCode({
     code,
     codeVerifier: tx.verifier,
@@ -615,32 +615,32 @@ async function handleCallback(sdk) {
     nonce: tx.nonce
   });
 
-  // Điều hướng chỉ tới internal returnPath đã allowlist.
+  // Navigate only to the allowlisted internal returnPath.
   window.location.replace(tx.returnPath);
 }
 ```
 
-**Những method `sdk.validateAuthorizationResponseIssuer` và `sdk.exchangeAndValidateCode` là *pseudocode* — không phải API của một SDK cụ thể.** Ứng dụng phải dựa trên thư viện OAuth/OIDC có kiểm thử bảo mật, thay vì chỉ parse `code` và POST thủ công rồi decode JWT.
+**`sdk.validateAuthorizationResponseIssuer` and `sdk.exchangeAndValidateCode` are *pseudocode*—not APIs of any specific SDK.** Rely on a security-audited OAuth/OIDC library rather than parsing `code`, manually POSTing, and blindly decoding JWTs.
 
-**Một giới hạn khác:** dòng `sessionStorage.removeItem` trước token exchange làm callback không retry tự động nếu network lỗi; app cần thiết kế retry **an toàn và idempotent** theo SDK, không lưu code/verifier lâu hơn cần thiết hoặc đổi code nhiều lần. Đây là ví dụ về **consume transaction**, không khẳng định có đúng một thứ tự duy nhất cho mọi SPA SDK.
+**Another nuance:** calling `sessionStorage.removeItem` before token exchange prevents automatic retries on transient network failure; applications must design **safe, idempotent** handling per SDK without retaining codes/verifiers indefinitely or exchanging codes repeatedly. This demonstrates **consuming the transaction**, not a single mandatory call ordering across all SPA SDKs.
 
-### 8.4. Không để callback token trong browser URL
+### 8.4. Never Put Callback Tokens in Browser URLs
 
-Một anti-pattern:
+Anti-pattern:
 
 ```javascript
-// KHÔNG AN TOÀN: Bearer AT trở thành URL và có thể leak qua history/logs.
+// INSECURE: Bearer AT enters the URL and can leak via history/logs.
 window.location.assign("/dashboard?access_token=" +
   encodeURIComponent(accessToken));
 ```
 
-SPA nên giữ access token trong memory/storage có kiểm soát theo threat model, sử dụng **`Authorization: Bearer` qua HTTPS** đến RS đúng audience, tránh lưu RT lâu dài trong JavaScript-accessible storage khi có phương án an toàn hơn. **Không có storage JS-accessible nào loại trừ XSS đang thực thi trong origin**.
+SPAs should retain access tokens in memory/controlled storage per threat model, send **`Authorization: Bearer` over HTTPS** to audience-matched RSs, and avoid long-lived RTs in JavaScript-accessible storage when safer patterns exist. **No JS-accessible storage stops active XSS inside the origin.**
 
-## 9. Backend for Frontend: redirect URI kết thúc ở server
+## 9. Backend for Frontend: Redirect URI Terminates at the Server
 
-**BFF (Backend for Frontend)** thường là **confidential client** giữ token server-side; browser chỉ nhận một session cookie. Đây là lựa chọn giảm bề mặt lộ AT/RT ở JavaScript.
+A **BFF (Backend for Frontend)** is typically a **confidential client** holding tokens server-side while the browser holds only a session cookie. This narrows AT/RT exposure to JavaScript.
 
-### 9.1. Luồng BFF
+### 9.1. BFF Flow
 
 ```mermaid
 sequenceDiagram
@@ -650,43 +650,43 @@ sequenceDiagram
     participant OP as AS/OP
     participant API as Resource Server
     BR->>BFF: GET /login
-    BFF->>BFF: Lưu state, PKCE verifier, nonce, issuer,<br/>CSRF/session binding trong transaction store
+    BFF->>BFF: Save state, PKCE verifier, nonce, issuer,<br/>CSRF/session binding in transaction store
     BFF-->>BR: 302 /authorize
     BR->>OP: User login/consent
     OP-->>BR: 302 /auth/callback?code=K&state=S
     BR->>BFF: GET /auth/callback?code=K&state=S
     BFF->>BFF: Verify state/issuer/browser binding
-    BFF->>OP: POST /token code=K, verifier<br/>và client authentication
-    OP-->>BFF: ID Token, AT (+ RT nếu policy)
+    BFF->>OP: POST /token code=K, verifier<br/>and client authentication
+    OP-->>BFF: ID Token, AT (+ RT per policy)
     BFF->>BFF: Validate ID Token, store AT/RT server-side
-    BFF-->>BR: Cookie HttpOnly session;<br/>302 /dashboard URL sạch
-    BR->>BFF: GET /api/orders với cookie
+    BFF-->>BR: HttpOnly session cookie;<br/>302 clean /dashboard URL
+    BR->>BFF: GET /api/orders with cookie
     BFF->>API: Authorization: Bearer AT
     API-->>BFF: Orders data
-    BFF-->>BR: JSON không chứa token
+    BFF-->>BR: Token-free JSON
 ```
 
-**Một điểm quan trọng:** Browser vẫn thấy **authorization code trên callback URL**, nhưng **Bearer AT/RT không được đưa ra URL/JS**. BFF callback phải có log redaction/CSRF protection, không vì token nằm backend mà bỏ kiểm tra redirect URI.
+**Important point:** the browser still sees the **authorization code in the callback URL**, yet **Bearer AT/RT never enter URLs or JS**. BFF callbacks still require log redaction and CSRF defenses; keeping tokens server-side never excuses skipping redirect URI checks.
 
-### 9.2. Cookie session minh họa
+### 9.2. Illustrative Session Cookie
 
 ```http
 Set-Cookie: __Host-portal-session=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Cookie:
+Cookie attributes:
 
-- **`Secure`:** chỉ gửi trong ngữ cảnh HTTPS theo browser rules.
-- **`HttpOnly`:** JavaScript không thể đọc chuỗi cookie nhưng XSS vẫn có thể dùng phiên đang hoạt động để gọi API.
-- **`SameSite`:** giảm một số CSRF; không thay CSRF/Origin checks cho state-changing requests.
-- **Prefix `__Host-`:** yêu cầu `Secure`, `Path=/` và **không có `Domain`** khi browser hỗ trợ.
+- **`Secure`:** sent only in HTTPS contexts per browser rules.
+- **`HttpOnly`:** JavaScript cannot read the cookie string, though XSS can still abuse the active session to call APIs.
+- **`SameSite`:** mitigates certain CSRF vectors; does not replace CSRF/Origin checks on state-changing requests.
+- **`__Host-` prefix:** enforces `Secure`, `Path=/`, and **no `Domain`** on supporting browsers.
 
-Session ID phải **rotate sau authentication/step-up**, hết hạn và bị invalid server-side khi logout; một cookie bị xóa ở browser **không chứng minh** refresh token server-side đã được AS revoke.
+Session IDs must **rotate after authentication/step-up**, expire, and be invalidated server-side on logout; deleting the browser cookie **does not prove** server-side refresh tokens were revoked at the AS.
 
-### 9.3. BFF callback không phải một API công khai “đổi code hộ”
+### 9.3. A BFF Callback Is Not a Public "Exchange Code For Me" API
 
-Không thiết kế:
+Never design:
 
 ```text
 POST /exchange-code
@@ -697,24 +697,24 @@ POST /exchange-code
 }
 ```
 
-Nếu BFF chọn token endpoint/redirect URI từ dữ liệu caller tự khai và dùng client credentials để đổi code, nó có thể trở thành **confused deputy**, bị AS mix-up hoặc token exfiltration. Cần lấy **issuer/client/redirect URI/verifier** từ trusted transaction đã lưu; request callback chỉ cung cấp **authorization response values** để đối chiếu.
+If the BFF pulls the token endpoint/redirect URI from caller-supplied input and uses its client credentials to exchange codes, it becomes a **confused deputy**, vulnerable to AS mix-up or token exfiltration. Pull **issuer/client/redirect URI/verifier** exclusively from stored trusted transactions; the callback supplies only **authorization response values** to verify.
 
-### 9.4. BFF không xóa bỏ các quyền API
+### 9.4. BFF Does Not Waive API Permissions
 
-RP login thành công chỉ chứng minh user được xác thực theo ID Token/session. Khi BFF gọi Orders API:
+A successful RP login proves only that the user authenticated per ID Token/session. When the BFF calls the Orders API:
 
 ```text
 accessToken.iss  = trusted issuer
 accessToken.aud  = api://orders
 scope            = orders:read
-user/tenant      = được phép xem order cụ thể
+user/tenant      = permitted to view the specific order
 ```
 
-RS vẫn phải kiểm tra signature/introspection, token purpose, time, audience, scope, revocation và object-level policy. **Không dùng ID Token như access token**.
+The RS must still verify signature/introspection, token purpose, timestamps, audience, scope, revocation, and object-level policies. **Never use an ID Token as an access token.**
 
-## 10. CORS, cookies và browser policy không phải redirect URI
+## 10. CORS, Cookies, and Browser Policies Are Not Redirect URIs
 
-### 10.1. CORS origin khác full redirect URI
+### 10.1. CORS Origin Differs from Full Redirect URI
 
 ```text
 SPA origin:
@@ -723,92 +723,92 @@ SPA origin:
 Registered redirect URI:
   https://app.example.com/auth/callback
 
-Allowed CORS origin tại AS token endpoint (nếu hỗ trợ browser SPA):
+Allowed CORS origin at AS token endpoint (if browser SPA supported):
   https://app.example.com
 ```
 
-**CORS origin** gồm scheme/host/port, **không có path**. **`redirect_uri`** gồm URI cụ thể được đăng ký (path có ý nghĩa). CORS trả lời browser **có cho mã JavaScript đọc cross-origin response không**; redirect registration trả lời AS **được gửi authorization code về URL nào**.
+**CORS origin** consists of scheme/host/port **with no path**. **`redirect_uri`** is a specific registered URI (path is significant). CORS tells the browser **whether JavaScript can read cross-origin responses**; redirect registration tells the AS **which URL may receive authorization codes**.
 
-**CORS không chứng minh danh tính client.** Script/server khác có thể gửi HTTP requests ngoài browser; public client vẫn cần PKCE và AS phải kiểm tra client/redirect/grant.
+**CORS does not prove client identity.** External scripts/servers can issue HTTP requests outside browsers; public clients still need PKCE and the AS must still enforce client/redirect/grant checks.
 
-### 10.2. Không nhầm CORS lỗi với invalid redirect URI
+### 10.2. Never Confuse CORS Errors with Invalid Redirect URIs
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| AS hiển thị `invalid_redirect_uri` / `redirect_uri_mismatch` ngay lúc bắt đầu login. | URI trong authorization request khác registration. | So sánh scheme/host/port/path/query chính xác; sửa registration hoặc client config. |
-| Login chuyển về đúng callback nhưng SPA không gọi/read được token endpoint. | AS token endpoint chưa cho CORS origin/method/header theo browser profile. | Cấu hình AS CORS cho client origin tin cậy; không sửa redirect URI thành `*`. |
-| Callback 404 khi browser quay về SPA deep link. | Host/CDN/router không phục vụ `/auth/callback` hoặc thiếu SPA fallback. | Cấu hình route/fallback đúng, không đặt secret trong fragment workaround. |
-| Callback mất cookie transaction. | SameSite/cross-site redirect/form_post, cookie scope hoặc third-party restrictions. | Xem mục 10.3; gắn state đúng và đổi flow cookie policy có kiểm soát. |
-| Browser hiển thị `Mixed Content` hoặc downgrade lỗi. | HTTPS page gọi HTTP token/API endpoint. | Dùng HTTPS endpoints, không giải quyết bằng CORS wildcard. |
+| AS displays `invalid_redirect_uri` / `redirect_uri_mismatch` right at login start. | URI in authorization request differs from registration. | Compare scheme/host/port/path/query exactly; fix registration or client config. |
+| Login returns to the right callback, yet SPA cannot call/read token endpoint. | AS token endpoint has not enabled CORS origin/method/headers for browser profile. | Configure AS CORS for trusted client origin; never change redirect URI to `*`. |
+| Callback returns 404 when browser returns to SPA deep link. | Host/CDN/router does not serve `/auth/callback` or lacks SPA fallback. | Configure route/fallback properly; never put secrets in fragment workarounds. |
+| Callback loses transaction cookie. | SameSite/cross-site redirect/`form_post`, cookie scope, or third-party restrictions. | See Section 10.3; bind state properly and adjust cookie/flow policy cleanly. |
+| Browser shows `Mixed Content` or downgrade errors. | HTTPS page calls HTTP token/API endpoint. | Use HTTPS endpoints; never solve with wildcard CORS. |
 
-### 10.3. Cookie `SameSite` khi browser quay từ OP về RP
+### 10.3. Cookie `SameSite` When Returning from OP to RP
 
-**Top-level cross-site GET navigation** về callback thường gửi cookie `SameSite=Lax` đáp ứng điều kiện browser áp dụng. Vì vậy BFF callback Code Flow query GET có thể nhận **temporary login transaction cookie** khi chính sách được cấu hình hợp lệ.
+**Top-level cross-site GET navigations** back to callbacks generally carry `SameSite=Lax` cookies under browser rules. Thus a Code Flow query GET BFF callback can receive a **temporary login transaction cookie** when properly configured.
 
-Nếu dùng **OIDC `response_mode=form_post`**, OP khiến browser gửi **cross-site POST** tới RP. Cookie `SameSite=Lax` thường **không được gửi với cross-site POST**, có thể khiến mất transaction/session binding. Một số browser có hành vi ngoại lệ tạm thời cho cookie mới, **không được dựa vào ngoại lệ** để thiết kế bảo mật.
+With **OIDC `response_mode=form_post`**, the OP has the browser send a **cross-site POST** to the RP. `SameSite=Lax` cookies are typically **withheld on cross-site POSTs**, dropping transaction/session binding. Some browsers apply temporary exceptions for newly created cookies—**never build security relying on exceptions**.
 
-Các lựa chọn:
+Options:
 
-- Ưu tiên Code Flow query GET callback khi profile/điều kiện phù hợp, kết hợp referrer/log redaction.
-- Nếu `form_post` bắt buộc, thiết kế cookie `SameSite=None; Secure` khi thật sự cần và browser hỗ trợ, đồng thời bảo vệ CSRF/session fixation và cân nhắc third-party cookie restrictions.
-- Có thể dùng một transaction store/correlation mechanism đáng tin phù hợp kiến trúc thay vì giả định cookie sẽ luôn được gửi.
-- Test trên browser thực tế, private mode và các bối cảnh cross-site; không bỏ state verification để “sửa lỗi mất cookie”.
+- Prefer Code Flow query GET callbacks when profile/constraints permit, paired with referrer/log redaction.
+- When `form_post` is required, design a dedicated `SameSite=None; Secure` cookie only as needed on supporting browsers, while preserving CSRF/session-fixation defenses and accounting for third-party cookie restrictions.
+- Use an architecture-appropriate trusted transaction store/correlation mechanism rather than assuming cookies will always arrive.
+- Test in real browsers, private modes, and cross-site contexts; never drop state verification to "fix lost cookies."
 
-**`SameSite=None` không đồng nghĩa “CSRF đã được xử lý”**; nó tăng khả năng cookie được gửi cross-site theo browser policy và vì vậy cần các bảo vệ ứng dụng khác.
+**`SameSite=None` does not mean "CSRF is handled"**; it increases cross-site cookie delivery per browser policy and therefore requires application-level defenses.
 
-### 10.4. Third-party cookies, iframe và silent login
+### 10.4. Third-Party Cookies, Iframes, and Silent Login
 
-Một số cách triển khai OIDC cũ dựa vào **hidden iframe**, silent authorization `prompt=none` hoặc browser third-party cookies. Browser privacy restrictions có thể chặn OP cookies trong iframe, làm `login_required` hoặc không hoàn tất callback. Đây **không tự là redirect URI mismatch**.
+Legacy OIDC patterns rely on **hidden iframes**, silent authorization (`prompt=none`), and third-party cookies. Browser privacy controls can block OP cookies in iframes, causing `login_required` or stalled callbacks. That **is not a redirect URI mismatch**.
 
-Thay vì vô hiệu CSRF hoặc dùng wildcard callback, nên đánh giá **top-level redirect Code+PKCE**, BFF/OP session profile và cơ chế session management/logout được hỗ trợ. Không cố nhét access token vào fragment để tránh iframe restrictions.
+Rather than disabling CSRF or registering wildcard callbacks, evaluate **top-level Code+PKCE redirects**, BFF/OP session profiles, and supported session management/logout specs. Never push access tokens into fragments to dodge iframe limits.
 
-### 10.5. Service Worker và browser cache
+### 10.5. Service Workers and Browser Caching
 
-Một **Service Worker** cùng scope có thể intercept navigation tới `/auth/callback`. Nếu nó trả một cached SPA shell cũ hoặc ghi URL callback vào telemetry, có thể làm xử lý code sai hoặc lộ `code`.
+A same-scope **Service Worker** can intercept navigations to `/auth/callback`. Serving a stale cached SPA shell or logging callback URLs to telemetry can corrupt code handling or leak `code`.
 
-- Callback phải được route đúng tới code handler và không bị cache sai.
-- Thận trọng khi Service Worker ghi `request.url` (có thể chứa `code`/`state`) vào logs/cache.
-- Với BFF callback phía server, tránh CDN/cache ghi hoặc phục vụ cached callback response cho browser khác.
-- `Cache-Control: no-store` và route rules phù hợp giảm caching response, nhưng **không bảo vệ URL đã đi qua gateway/history**.
+- Route callbacks cleanly to the code handler and exclude them from improper caching.
+- Be careful if a Service Worker logs `request.url` (potentially containing `code`/`state`) into logs or caches.
+- On server-side BFF callbacks, prevent CDNs/caches from storing or serving cached callback responses across browsers.
+- `Cache-Control: no-store` and proper routing curb response caching, yet **do not protect URLs already observed by gateways or history**.
 
-## 11. SPA router, reverse proxy và callback “đúng nhưng 404”
+## 11. SPA Routers, Reverse Proxies, and "Valid Callback Returning 404"
 
-### 11.1. Deep link cần phục vụ được
+### 11.1. Deep Links Must Be Served
 
-Ví dụ server chỉ có file `index.html` ở `/`, nhưng AS redirect tới:
+Suppose the static host only has `index.html` at `/`, yet the AS redirects to:
 
 ```text
 https://app.example.com/auth/callback?code=K&state=S
 ```
 
-Nếu CDN/router trả **404**, SPA không chạy code handler. Cấu hình hosting cần hỗ trợ **SPA fallback** cho route `/auth/callback` hoặc server route cụ thể. Tuy nhiên phải phân biệt:
+If the CDN/router returns **404**, the SPA never runs its code handler. Hosting must support an **SPA fallback** for `/auth/callback` or a dedicated route. However, distinguish:
 
-- **SPA callback:** origin server phục vụ shell HTML cho SPA, JS SDK xử lý code.
-- **BFF callback:** backend thực sự nhận `GET /auth/callback` và xử lý code trước khi redirect sạch.
+- **SPA callback:** origin server serves HTML shell so the JS SDK handles the code.
+- **BFF callback:** backend directly handles `GET /auth/callback` and processes the code before redirecting cleanly.
 
-**Không rewrite một callback BFF sang SPA shell** vô tình bỏ qua server-side state/token exchange, và không để SPA router dùng fallback chứa token/code chưa được xác minh.
+**Never rewrite a BFF callback to an SPA shell** accidentally bypassing server-side state/token exchange, and never let SPA routers fall back with unverified tokens/codes.
 
-### 11.2. Reverse proxy và forwarded headers
+### 11.2. Reverse Proxies and Forwarded Headers
 
-Ứng dụng BFF phía sau TLS termination có thể nhìn thấy internal request:
+A BFF behind TLS termination may observe an internal request like:
 
 ```text
-Client ngoài: https://app.example.com/auth/callback
-Proxy -> BFF: http://app-internal:8080/auth/callback
+External client: https://app.example.com/auth/callback
+Proxy -> BFF:    http://app-internal:8080/auth/callback
 ```
 
-Nếu backend tự suy redirect URI từ `request.scheme`/`Host` không được chuẩn hóa, nó có thể gửi `http://app-internal:8080/auth/callback` lên AS rồi nhận `redirect_uri_mismatch`. Nguy hiểm hơn, nếu tin `Host`/`X-Forwarded-Host` do attacker tự đặt, ứng dụng có thể phát authorization request dùng **attacker-controlled host**.
+If the backend constructs redirect URIs from unnormalized `request.scheme`/`Host`, it may send `http://app-internal:8080/auth/callback` to the AS and trigger `redirect_uri_mismatch`. Worse, trusting client-supplied `Host`/`X-Forwarded-Host` lets attackers inject an **attacker-controlled host** into authorization requests.
 
-**Thiết kế:**
+**Design:**
 
-- Cấu hình **external redirect URI cố định** từ trusted deployment/client registration.
-- Nếu dùng forwarded headers, chỉ tin headers do **trusted reverse proxy** tạo/ghi đè; không tin client-provided `X-Forwarded-*` trực tiếp.
-- Bảo vệ `Host` allowlist, không lấy tenant/callback endpoint từ header chưa validate.
-- Test cả HTTPS gateway và internal HTTP hop; không tự downgrade callback về HTTP vì backend thấy scheme nội bộ.
+- Configure a **fixed external redirect URI** from trusted deployment/client registration config.
+- When using forwarded headers, trust them solely from **trusted reverse proxies** that overwrite/strip client-supplied `X-Forwarded-*`.
+- Enforce a `Host` allowlist; never derive tenant/callback endpoints from unvalidated headers.
+- Test both the HTTPS gateway and internal HTTP hop; never downgrade callbacks to HTTP because the backend sees an internal scheme.
 
-### 11.3. Trailing slash, default port và encoding
+### 11.3. Trailing Slashes, Default Ports, and Encoding
 
-Các URI dễ khác nhau:
+URIs easily diverge:
 
 ```text
 https://app.example.com/auth/callback
@@ -818,77 +818,77 @@ https://APP.example.com/auth/callback
 https://app.example.com/auth/%63allback
 ```
 
-Đừng đoán AS sẽ canonicalize/normalize chúng “giống nhau” theo cách bạn muốn. Theo client registration/profile, **dùng chính xác chuỗi đã đăng ký** khi tạo authorization request và token exchange. Nếu SDK tự normalize URL, phải xác định hành vi dựa trên SDK và AS thực tế, không mở wildcard để chữa lỗi.
+Never guess the AS will canonicalize/normalize them to "the same thing." Per client registration/profile, **emit the exact registered string** in both authorization requests and token exchanges. If an SDK normalizes URLs, verify actual SDK and AS behavior rather than adding wildcards to hide mismatches.
 
-### 11.4. Return URL không phải redirect URI
+### 11.4. Return URL Is Not Redirect URI
 
-Một flow có thể đưa user trở lại trang đang xem:
+A flow may return users to where they started:
 
 ```text
-Trước login: /orders/42
-OAuth redirect URI cố định: /auth/callback
-Sau callback thành công: /orders/42
+Before login:            /orders/42
+Fixed OAuth redirect URI: /auth/callback
+After valid callback:    /orders/42
 ```
 
-Lưu return path cùng pending transaction; chấp nhận **chỉ path nội bộ an toàn**, không cho scheme/host ngoài, `//evil.example`, backslash/protocol tricks hoặc URL chứa token. Khi login thất bại, không redirect đến path do callback tự khai.
+Store the return path inside the pending transaction; permit **only safe internal relative paths**, rejecting external schemes/hosts, `//evil.example`, backslash/protocol tricks, or URLs containing tokens. When login fails, never redirect to a callback-supplied path.
 
-## 12. Callback lỗi: không được bỏ qua transaction validation
+## 12. Error Callbacks: Never Skip Transaction Validation
 
-AS có thể trả **authorization error** thay vì code. Ví dụ user từ chối consent:
+The AS may return an **authorization error** instead of a code—for instance, user consent denial:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://app.example.com/auth/callback?error=access_denied&state=STATE_S
 ```
 
-Client cần kiểm tra **callback thực sự khớp pending transaction** trước khi dùng error response cho điều hướng/hiển thị trạng thái. Không tạo session từ lỗi, không nhầm `error` và `code` trong cùng response thành kết quả thành công.
+The client must verify the **callback actually matches a pending transaction** before acting on the error for routing or status display. Never establish a session from an error, and never treat a response carrying both `error` and `code` as successful.
 
-### 12.1. Phân biệt lỗi theo tầng
+### 12.1. Classifying Errors by Layer
 
-| Tình huống | Tầng phát sinh | Hướng xử lý |
+| Scenario | Layer | Handling |
 | --- | --- | --- |
-| `redirect_uri` không khớp registration. | AS authorization endpoint. | AS **không redirect đến URI không hợp lệ**; sửa cấu hình và không leak request data. |
-| `error=access_denied` với state hợp lệ. | Authorization response. | User không đồng ý/cancel; không tạo session mới hoặc cấp scope. |
-| `error=login_required` với `prompt=none` khi OIDC profile hỗ trợ. | OP authorization response. | Không tự xác thực; có thể bắt đầu flow tương tác mới theo UX/policy. |
-| `error=consent_required` hoặc `interaction_required`. | OP/AS authorization response. | Không tự chấp thuận scope; xử lý tương tác khi phù hợp. |
-| Callback thiếu/sai `state`. | Client callback validation. | Từ chối, audit an toàn, không đổi code. |
-| Callback có `code` nhưng không có pending transaction. | Client. | Từ chối code injection/replay; không tự tạo state/verifier. |
-| Authorization response `iss` khác expected issuer. | Client mix-up defense. | Từ chối **trước token exchange**. |
-| Code đã expired/consumed, PKCE verifier sai. | AS token endpoint. | `invalid_grant` hoặc lỗi phù hợp, không retry với verifier khác. |
-| OIDC ID Token signature/issuer/audience/nonce sai. | RP post-exchange validation. | Không lập session; không dùng ID Token đó làm principal. |
-| Token endpoint mất kết nối. | Network/AS. | Transaction cleanup/retry theo profile, không báo login thành công khi chưa verify token. |
-| Callback route 404 hoặc SPA script lỗi. | Hosting/router/browser. | Sửa routing; không “workaround” bằng token trong fragment hoặc redirect wildcard. |
+| `redirect_uri` does not match registration. | AS authorization endpoint. | AS **must not redirect to the invalid URI**; fix config without leaking request data. |
+| `error=access_denied` with valid state. | Authorization response. | User declined/canceled; create no new session and grant no scopes. |
+| `error=login_required` with `prompt=none` under OIDC profile. | OP authorization response. | Do not auto-authenticate; optionally start an interactive flow per UX/policy. |
+| `error=consent_required` or `interaction_required`. | OP/AS authorization response. | Do not auto-grant scopes; handle interaction when appropriate. |
+| Callback missing/wrong `state`. | Client callback validation. | Reject, audit safely, never exchange code. |
+| Callback carries `code` with no pending transaction. | Client. | Reject code injection/replay; never fabricate state/verifier. |
+| Authorization response `iss` differs from expected issuer. | Client mix-up defense. | Reject **before token exchange**. |
+| Expired/consumed code, wrong PKCE verifier. | AS token endpoint. | `invalid_grant` or appropriate error; never retry with other verifiers. |
+| OIDC ID Token invalid signature/issuer/audience/nonce. | RP post-exchange validation. | Do not create session; never accept that ID Token as a principal. |
+| Token endpoint unreachable. | Network/AS. | Clean up/retry transaction per profile; never report login success before verifying tokens. |
+| Callback route 404 or SPA script error. | Hosting/router/browser. | Fix routing; never "work around" via fragment tokens or wildcard redirects. |
 
-### 12.2. Quy tắc chung để phản hồi lỗi
+### 12.2. General Rules for Error Responses
 
-- **Không hiển thị raw query** có `code`/`state` trong public error body, tracking event hoặc support link.
-- **Không đưa user tới arbitrary external `returnUrl`** lấy từ callback.
-- **Không phát code hoặc token sang AS khác để thử lại**.
-- **Không tạo authenticated session** cho tới khi authorization response và ID Token (nếu dùng) được xác minh.
-- Có thể dùng **correlation ID** và error category trung tính để vận hành tra cứu, không log raw authorization code, verifier, ID Token hay credential.
-- **Không retry cùng authorization code vô hạn**; code là one-time. Khi giao dịch không thể tiếp tục, khởi tạo authorization request mới với state/verifier/nonce mới.
+- **Never display raw queries** containing `code`/`state` in public error bodies, tracking events, or support links.
+- **Never redirect users to an arbitrary external `returnUrl`** taken from the callback.
+- **Never forward codes or tokens to a different AS to retry.**
+- **Never create an authenticated session** until the authorization response and ID Token (when used) are verified.
+- Emit neutral error categories and **correlation IDs** for troubleshooting without logging raw authorization codes, verifiers, ID Tokens, or credentials.
+- **Never retry the same authorization code endlessly**; codes are single-use. When a transaction fails irrevocably, start a new authorization request with fresh state/verifier/nonce.
 
-### 12.3. Xử lý callback lặp
+### 12.3. Handling Repeated Callbacks
 
-Browser có thể reload callback, bấm Back hoặc có hai mạng gửi cùng code:
+Users may reload the callback, press Back, or two network retries may deliver the same code:
 
 ```text
 T0: GET /auth/callback?code=K&state=S -> PASS
-T1: transaction S được consume, AS code K được consume
+T1: transaction S consumed, AS code K consumed
 T2: GET /auth/callback?code=K&state=S -> REPLAY/ALREADY_PROCESSED
 ```
 
-Client có thể redirect người dùng tới một trang login/status đã làm sạch URL, nhưng **không được tạo session mới từ lần callback lặp**, không gọi API bằng code cũ hoặc bỏ qua state vì user “đã từng login”.
+The client may redirect to a clean status/login page, but **must never mint a new session from a repeated callback**, call APIs with an old code, or skip `state` checks just because "the user already logged in."
 
-## 13. Java/Spring Security: cấu hình redirect URI cho BFF
+## 13. Java/Spring Security: Configuring Redirect URIs for a BFF
 
-**Spring Security OAuth2 Client** thường tự quản lý authorization request, `state` correlation, xử lý callback và token exchange theo client registration. Ưu tiên khả năng framework/SDK đã kiểm chứng thay vì tự xây một `@GetMapping("/callback")` parse code.
+**Spring Security OAuth2 Client** automatically manages authorization requests, `state` correlation, callback handling, and token exchange per client registration. Prefer the vetted framework/SDK mechanisms over hand-coding a `@GetMapping("/callback")` parsing `code`.
 
-### 13.1. Cấu hình mẫu bằng Spring Boot
+### 13.1. Sample Spring Boot Configuration
 
 ```yaml
-# Ví dụ minh họa, property names theo Spring Boot OAuth2 Client.
-# Đưa client secret thật vào secret manager/environment, không commit.
+# Illustrative example; property names follow Spring Boot OAuth2 Client.
+# Inject real client secrets via secret manager/environment; never commit them.
 spring:
   security:
     oauth2:
@@ -908,18 +908,18 @@ spring:
             issuer-uri: https://login.example.com
 ```
 
-Trong một deployment BFF có base URL `https://app.example.com` và registration ID `identity`, callback kết quả thường là:
+For a BFF deployed at base URL `https://app.example.com` with registration ID `identity`, the resulting callback is typically:
 
 ```text
 https://app.example.com/login/oauth2/code/identity
 ```
 
-**Đăng ký URI này chính xác ở AS**. Không đăng ký một URI khác kiểu `https://app.example.com/auth/callback` rồi kỳ vọng Spring tự chuyển đổi, trừ khi bạn cũng cấu hình redirection endpoint tương ứng.
+**Register this exact URI with the AS.** Never register a different URI like `https://app.example.com/auth/callback` expecting Spring to rewrite it unless you also configure the matching redirection endpoint.
 
-### 13.2. Spring Security filter chain
+### 13.2. Spring Security Filter Chain
 
 ```java
-// Spring Security 6-style minh họa.
+// Illustrative Spring Security 6 style.
 @Configuration
 @EnableWebSecurity
 class WebSecurityConfig {
@@ -933,129 +933,129 @@ class WebSecurityConfig {
                 .anyRequest().authenticated())
             .oauth2Login(Customizer.withDefaults());
 
-        // Đừng disable CSRF toàn ứng dụng chỉ vì login dùng redirect.
-        // Spring Security mặc định có CSRF protection cho web session
-        // theo cấu hình phù hợp.
+        // Never disable CSRF app-wide merely because login uses redirects.
+        // Spring Security enables CSRF protection for web sessions by default
+        // under standard configuration.
         return http.build();
     }
 }
 ```
 
-**Đối chiếu phiên bản thư viện/AS thực tế** trước khi dùng. Cần kiểm tra Code+PKCE `S256` có thực sự được áp cho client registration/flow đang triển khai; **confidential client có secret không phải lý do tắt PKCE** nếu AS/security policy yêu cầu.
+**Verify exact library/AS versions** before deployment. Confirm Code+PKCE `S256` is actually active for your client registration/flow; **having a confidential client secret is not a reason to turn off PKCE** when AS/security policies require it.
 
-### 13.3. Không nối redirect URI từ untrusted request host
+### 13.3. Never Build Redirect URIs from Untrusted Request Hosts
 
-Phản ví dụ:
+Counterexample:
 
 ```java
-// KHÔNG AN TOÀN: attacker có thể tác động Host nếu proxy không kiểm soát.
+// INSECURE: attackers can influence Host if proxy checks are missing.
 String callback = "https://" + request.getHeader("Host")
     + "/login/oauth2/code/identity";
 ```
 
-Phương án an toàn:
+Safe approach:
 
 ```java
-// Minh họa: cấu hình trusted external URI qua deployment config.
+// Illustrative: configure trusted external URI via deployment config.
 String registeredCallback =
     "https://app.example.com/login/oauth2/code/identity";
 ```
 
-Nếu dùng `{baseUrl}` động theo forwarded headers, deployment phải giới hạn ingress/proxy được tin, sanitize/overwrite `Forwarded`/`X-Forwarded-Host`/`X-Forwarded-Proto`, và có host allowlist. **Không lấy host từ arbitrary client request làm trusted OAuth redirect URI**.
+If using dynamic `{baseUrl}` from forwarded headers, restrict trusted ingress/proxies, overwrite/sanitize `Forwarded`/`X-Forwarded-Host`/`X-Forwarded-Proto`, and enforce a host allowlist. **Never accept arbitrary client-supplied host headers as trusted OAuth redirect URIs.**
 
-### 13.4. Không tự parse authorization code trong controller chung
+### 13.4. Never Parse Authorization Codes in an Ad-Hoc Controller
 
-Phản ví dụ:
+Counterexample:
 
 ```java
 @GetMapping("/login/oauth2/code/identity")
 public String callback(@RequestParam String code) {
-    // SAI: đổi code hoặc tạo session mà không kiểm tra state/PKCE/issuer.
+    // WRONG: exchanges code or creates session without checking state/PKCE/issuer.
     userSession.loginFromCode(code);
     return "redirect:/dashboard";
 }
 ```
 
-Một callback cần cả transaction/issuer binding, code exchange và OIDC ID Token validation; dùng cơ chế `oauth2Login`/SDK được kiểm chứng để tránh tự bỏ sót. Nếu bắt buộc custom handler, cần threat model, integration tests và review riêng; không dựa vào một controller nhận `code` tự do.
+A valid callback requires transaction/issuer binding, code exchange, and OIDC ID Token validation; rely on `oauth2Login`/vetted SDKs so nothing is skipped. Any custom handler requires a dedicated threat model, integration tests, and security review—never an open controller accepting `code`.
 
-### 13.5. Return path sau login trong Spring
+### 13.5. Post-Login Return Path in Spring
 
-Một success handler có thể redirect tới **đường dẫn nội bộ** đã xác thực và được lưu trong saved request/session. Nếu cho user truyền `continue`/`returnUrl`:
+A success handler can redirect to a validated **internal path** stored in the saved request/session. If allowing `continue`/`returnUrl` parameters:
 
 ```text
-Cho phép:
+Allow:
   /dashboard
   /orders/42
 
-Từ chối:
+Reject:
   https://attacker.example/capture
   //attacker.example/capture
   javascript:...
   /auth/callback?access_token=<AT>
 ```
 
-Đừng viết success handler đọc bất kỳ string từ request rồi `sendRedirect(value)`. Framework có thể có saved-request logic; cần giới hạn allowed destinations và kiểm soát Host/proxy như ở mục 11.
+Never write a success handler reading an arbitrary request string and passing it to `sendRedirect(value)`. Frameworks may use saved-request logic; constrain allowed destinations and Host/proxy headers as covered in Section 11.
 
-## 14. Các anti-pattern và cách sửa
+## 14. Common Anti-Patterns and Fixes
 
-| Anti-pattern | Hệ quả | Sửa đúng |
+| Anti-Pattern | Consequence | Proper Fix |
 | --- | --- | --- |
-| Đăng ký `https://*.example.com/*`. | Subdomain/route bị compromise có thể nhận code. | URI cụ thể, exact match. |
-| Chấp nhận `http://` callback trên production browser app. | Rủi ro interception/downgrade. | HTTPS domain tin cậy; local dev ngoại lệ riêng theo AS. |
-| Tự thay `redirect_uri` trên token request. | `invalid_grant` hoặc lỗi binding; tạo đường nhầm client/issuer. | Lưu và dùng đúng URI của authorization transaction. |
-| Dùng `/#/callback` làm redirect URI. | Fragment không được server nhận; tương tác lỗi với response/SPA routing. | Path callback thật, xử lý rồi điều hướng router. |
-| AS trả lỗi mismatch bằng redirect tới URI attacker khai. | Biến AS thành open redirect / leak endpoint. | Xử lý lỗi tại AS, không redirect đến URI không hợp lệ. |
-| Sử dụng `?next=https://...` từ callback làm redirect cuối. | Open redirect/phishing/leak. | Return path internal đã lưu cùng transaction. |
-| Chấp nhận callback có `code` mà không có `state` hợp lệ. | Login CSRF/code injection. | State/browser binding/one-time/TTL/issuer check. |
-| Coi PKCE đủ nên bỏ issuer mix-up defense khi dùng nhiều OP. | Có thể gửi code đến token endpoint sai. | Expected issuer + RFC 9207/alternative profile defense. |
-| Lưu `code_verifier` trong `state` URL. | Leaks verifier cùng code, phá mục tiêu PKCE. | Verifier ở protected transaction storage. |
-| Dùng một `state`/verifier cố định cho mọi lần login. | Replay, nhầm phiên, không chống CSRF đúng. | Random per-flow, consume once. |
-| Một biến global `currentState` cho nhiều tab. | Callback sai verifier/nonce hoặc session swapping. | Mapping state→transaction; quản lý TTL/multi-tab. |
-| SPA hard-code `client_secret`. | Secret có thể bị trích xuất từ JS bundle. | Public client Code+PKCE hoặc confidential BFF. |
-| Cho CORS wildcard vì gặp redirect mismatch. | Không giải quyết callback URI; tạo cấu hình CORS quá rộng. | Sửa URI registration, cấu hình CORS riêng đúng origin. |
-| Bỏ state check khi `SameSite=Lax` làm mất cookie trên `form_post`. | Login CSRF hoặc callback unbound. | Thiết kế lại response mode/cookie/transaction binding. |
-| Để callback page chạy analytics trước khi xử lý code. | Code/state đi vào vendor telemetry. | Callback tối giản, no-referrer, log redaction, redirect sạch. |
-| Bỏ qua exception khi ID Token `aud`/`nonce` sai. | Cross-client token confusion hoặc replay. | Verify OIDC ID Token theo expected transaction. |
-| Dùng ID Token làm API bearer token sau callback. | Sai token purpose/audience. | Dùng access token đúng RS audience/scope. |
-| Cấp AT qua `?access_token=` để tránh token endpoint. | Token lộ URL/history/logs; implicit-style risk. | Code+PKCE, AT qua token response và header/BFF. |
-| Tin `X-Forwarded-Host` từ public internet. | Host header injection/URI confusion. | Trusted proxy + allowlist + fixed external URL. |
-| Coi URL sạch sau `history.replaceState` là chưa từng lộ. | Logs/history/analytics có thể đã sao chép code. | Redaction từ edge và bảo vệ callback ngay từ đầu. |
-| Bắt buộc mọi browser dùng hidden iframe `prompt=none` để login. | Third-party cookie restrictions làm thất bại. | Top-level Code+PKCE hoặc cơ chế OP/BFF phù hợp. |
-| Ghi full callback URL vào server logs/APM. | Lộ code/state/transaction data. | Redact query ở nguồn, route template/correlation ID. |
+| Registering `https://*.example.com/*`. | Compromised subdomains/routes can receive codes. | Specific URIs, exact matching. |
+| Allowing `http://` callbacks in production browser apps. | Interception and downgrade risks. | Trusted HTTPS domains; separate dev-only local exceptions at AS. |
+| Swapping `redirect_uri` on the token request. | `invalid_grant` or binding failure; enables client/issuer confusion. | Store and reuse the exact URI from the authorization transaction. |
+| Using `/#/callback` as redirect URI. | Fragments are unseen by servers; breaks response/SPA routing. | Real path callback, handle code, then route internally. |
+| AS redirects mismatch errors to attacker-supplied URI. | Turns AS into an open redirect / leak oracle. | Display errors directly at the AS; never redirect to invalid URIs. |
+| Using `?next=https://...` from callback as final redirect. | Open redirect / phishing / leaks. | Store internal return path inside the transaction. |
+| Accepting callbacks with `code` lacking valid `state`. | Login CSRF / code injection. | State/browser binding/one-time/TTL/issuer checks. |
+| Assuming PKCE eliminates issuer mix-up defenses across multiple OPs. | Codes may be posted to the wrong token endpoint. | Expected issuer + RFC 9207/profile-equivalent mix-up defenses. |
+| Embedding `code_verifier` inside URL `state`. | Leaks verifier alongside code, defeating PKCE. | Keep verifier in protected transaction storage. |
+| Reusing a static `state`/verifier across logins. | Replay, session mix-up, broken CSRF defense. | Random per-flow, consumed once. |
+| Global `currentState` variable shared across tabs. | Wrong verifier/nonce or session swapping. | State→transaction map; manage TTLs and multi-tab flows. |
+| Hardcoding `client_secret` in SPA bundles. | Secret extractable from JS bundle. | Public client Code+PKCE or confidential BFF. |
+| Opening wildcard CORS to fix redirect mismatches. | Does not fix callback URI; creates overly broad CORS. | Fix URI registration; configure exact-origin CORS separately. |
+| Dropping state checks when `SameSite=Lax` drops cookies on `form_post`. | Login CSRF or unbound callbacks. | Fix response mode/cookie/transaction binding cleanly. |
+| Running analytics on callback page before handling code. | Code/state leak into vendor telemetry. | Minimal callback, no-referrer, log redaction, clean redirects. |
+| Ignoring ID Token `aud`/`nonce` mismatches. | Cross-client token confusion or replay. | Verify OIDC ID Token against expected transaction. |
+| Using ID Token as an API bearer token post-callback. | Wrong token purpose/audience. | Use access token matching RS audience/scope. |
+| Delivering AT via `?access_token=` to skip token endpoint. | Exposes token in URL/history/logs; implicit-style risk. | Code+PKCE; AT via token response and headers/BFF. |
+| Trusting `X-Forwarded-Host` from the public internet. | Host header injection / URI confusion. | Trusted proxies + allowlist + fixed external URL. |
+| Treating cleaned URL after `history.replaceState` as never leaked. | Logs/history/analytics may already hold copies. | Redact at the edge and protect callbacks upfront. |
+| Forcing hidden iframe `prompt=none` login for all browsers. | Third-party cookie restrictions break login. | Top-level Code+PKCE or compliant OP/BFF patterns. |
+| Logging full callback URLs in server logs/APM. | Leaks codes/states/transaction data. | Redact queries at source; log route templates/correlation IDs. |
 
-## 15. Tình huống thực tế: từ lỗi cấu hình đến tấn công
+## 15. Real-World Scenarios: From Misconfiguration to Attack
 
-### 15.1. Callback trên subdomain cũ không còn được quản lý
+### 15.1. Unmanaged Legacy Subdomain Callback
 
-**Bối cảnh:** tổ chức từng đăng ký:
+**Context:** an organization once registered:
 
 ```text
 https://old-login.example.com/callback
 ```
 
-Sau khi di chuyển hạ tầng, DNS `old-login` vẫn trỏ tới một dịch vụ đã ngừng sử dụng, có nguy cơ bị takeover. Nếu AS vẫn cho phép callback cũ, authorization response có thể đi tới origin không còn được tổ chức kiểm soát.
+After migrating infrastructure, DNS for `old-login` still points to a decommissioned service, risking subdomain takeover. If the AS still permits the old callback, authorization responses can go to an origin the organization no longer controls.
 
-**Xử lý:**
+**Remediation:**
 
-1. Duy trì inventory của **client registrations và redirect URIs**.
-2. Chỉ đăng ký callback ở domain/path thực sự đang vận hành và TLS được kiểm soát.
-3. Xóa URI cũ khỏi AS khi migration hoàn tất, không giữ “phòng khi cần” vô hạn.
-4. Không dùng wildcard subdomain để né việc cập nhật registration.
-5. Đánh giá code/transaction leakage trong khoảng URI cũ còn được đăng ký; PKCE giảm thiểu interception đơn lẻ nhưng không thay domain governance.
+1. Maintain an inventory of **client registrations and redirect URIs**.
+2. Register callbacks only on actively operated domains/paths with controlled TLS.
+3. Remove legacy URIs from the AS once migration finishes; never keep them "just in case" indefinitely.
+4. Never use subdomain wildcards to avoid updating registrations.
+5. Audit code/transaction exposure while the old URI remained active; PKCE reduces single-code interception without replacing domain governance.
 
-### 15.2. Login CSRF bằng callback của tài khoản attacker
+### 15.2. Login CSRF Using an Attacker Account's Callback
 
-**Bối cảnh:** attacker khởi tạo login account A, lấy code và gửi URL callback cho nạn nhân:
+**Context:** attacker initiates login into account A, obtains a code, and sends the callback URL to the victim:
 
 ```text
 https://app.example.com/auth/callback?code=CODE_A&state=STATE_A
 ```
 
-**Nếu ứng dụng sai:** callback tự nhận code mà không kiểm tra state gắn browser, rồi tạo session cho user A ở browser nạn nhân.
+**Broken behavior:** callback accepts the code without verifying browser-bound state, signing the victim's browser into user A's session.
 
-**Đúng:** không tồn tại pending transaction `STATE_A` thuộc browser nạn nhân → từ chối. Nếu state trùng do bug, code/PKCE verifier/issuer/browser binding vẫn phải được kiểm chứng. Không thể tự tạo transaction dựa trên state do callback cung cấp.
+**Correct behavior:** no pending transaction `STATE_A` exists for the victim's browser → reject. Even on a coincidental state collision bug, code/PKCE verifier/issuer/browser binding must still verify. Never fabricate transactions from callback-supplied state.
 
-### 15.3. SPA và BFF dùng chung một client ID với hai redirect URI
+### 15.3. SPA and BFF Sharing One Client ID with Two Redirect URIs
 
 ```text
 Client ID: portal
@@ -1063,21 +1063,21 @@ SPA callback: https://app.example.com/auth/callback
 BFF callback: https://api.example.com/login/oauth2/code/portal
 ```
 
-Sự khác biệt public/confidential, token storage, client authentication, CORS và cookie có thể làm client registration trở nên khó kiểm soát. Nếu một client ID được dùng cho cả browser JS lẫn server secret, **đừng coi SPA biết cùng client ID là confidential**.
+Differences in public/confidential status, token storage, client authentication, CORS, and cookies make a single shared registration hard to govern. If one client ID serves both browser JS and a confidential server secret, **never treat an SPA holding that client ID as confidential**.
 
-**Khuyến nghị:** dùng **client registration riêng** cho SPA public và BFF confidential khi khả thi, mỗi client có redirect URI/PKCE/client auth policy rõ. Nếu AS hỗ trợ nhiều URI cho một client, vẫn phải xác định security profile không bị hạ xuống mức public và kiểm thử cross-client redirect/token substitution.
+**Recommendation:** use **separate client registrations** for public SPAs and confidential BFFs wherever feasible, each with clear redirect URI/PKCE/client-auth policies. If an AS shares one client across URIs, verify the security profile is never downgraded to public and test cross-client redirect/token substitution.
 
-### 15.4. Token endpoint CORS lỗi nhưng redirect URI hoàn toàn đúng
+### 15.4. Token Endpoint CORS Fails While Redirect URI Is Fully Valid
 
-AS redirect về `https://app.example.com/auth/callback` thành công, SPA đọc `code` và `state` hợp lệ. Khi JS gọi `POST https://login.example.com/oauth2/token`, browser báo CORS.
+The AS redirects to `https://app.example.com/auth/callback` cleanly and the SPA extracts valid `code` and `state`. When JS calls `POST https://login.example.com/oauth2/token`, the browser throws a CORS error.
 
-**Không nên:** sửa AS redirect URI thành wildcard hoặc tắt PKCE để “cho token response đi qua”.
+**Never:** change the AS redirect URI to a wildcard or disable PKCE to "let token responses through."
 
-**Nên:** xác minh AS có hỗ trợ token endpoint dành cho browser public client hay không; nếu có, cấu hình **exact allowed origin**, methods/headers phù hợp, và token endpoint vẫn kiểm tra code/PKCE/client. Nếu AS không hỗ trợ browser token exchange, cân nhắc BFF theo registration đúng.
+**Instead:** verify whether the AS supports browser public-client token endpoint calls; if so, configure **exact allowed origins**, methods, and headers while the token endpoint continues enforcing code/PKCE/client checks. If the AS forbids browser token exchanges, move to a properly registered BFF.
 
-### 15.5. `response_mode=form_post` làm mất correlation cookie
+### 15.5. `response_mode=form_post` Drops the Correlation Cookie
 
-OP gửi:
+The OP sends:
 
 ```http
 POST /auth/callback HTTP/1.1
@@ -1087,73 +1087,73 @@ Content-Type: application/x-www-form-urlencoded
 code=CODE_K&state=STATE_S
 ```
 
-Nếu cookie correlation là `SameSite=Lax` và request là **cross-site POST**, browser có thể không gửi cookie. RP không tìm được pending transaction.
+With a `SameSite=Lax` correlation cookie on a **cross-site POST**, browsers omit the cookie, so the RP cannot locate the pending transaction.
 
-**Không nên:** bỏ state validation hoặc nhận `code` tự do.
+**Never:** drop state validation or blindly accept `code`.
 
-**Nên:** đánh giá lại response mode/cookie SameSite và trusted transaction binding; chọn cấu hình được profile/SDK hỗ trợ, có CSRF protection và kiểm thử trên browser thực.
+**Instead:** re-evaluate response mode, cookie `SameSite`, and trusted transaction binding; pick a configuration supported by your profile/SDK with proper CSRF protection and test in real browsers.
 
-### 15.6. Login thành công nhưng quay về 404
+### 15.6. Login Succeeds Yet Returns 404
 
-Host tĩnh của SPA không biết `/auth/callback`, chỉ phục vụ `/`. AS chuyển browser về callback rồi nhận 404.
+Static hosting for the SPA knows `/` but not `/auth/callback`. The AS redirects the browser to the callback and gets 404.
 
-**Sửa:** cấu hình route/fallback phục vụ callback, để SDK xử lý rồi redirect sạch; **không** sửa AS registration thành `https://app.example.com/#/callback` hoặc đưa `code` sang query của `/` một cách thủ công.
+**Fix:** configure routing/fallback to serve the callback so the SDK processes it and redirects cleanly; **never** change the AS registration to `https://app.example.com/#/callback` or manually forward `code` onto `/` queries.
 
-Nếu callback thuộc BFF, phải route tới backend filter/controller **đã được framework bảo vệ**, không fallback sang SPA.
+For a BFF callback, route it strictly to the **framework-protected backend filter/controller**, never falling back to the SPA.
 
-### 15.7. Reverse proxy tạo URI `http` thay vì `https`
+### 15.7. Reverse Proxy Generates `http` URI Instead of `https`
 
-TLS termination tại CDN, BFF nhận internal HTTP nên tự tạo:
+With TLS terminated at a CDN, the BFF sees internal HTTP and constructs:
 
 ```text
 http://app-internal:8080/login/oauth2/code/identity
 ```
 
-AS đã đăng ký `https://app.example.com/login/oauth2/code/identity` nên từ chối. Để sửa, cấu hình **external base URL** và trusted proxy forwarding, không thêm wildcard/HTTP internal callback vào production registration.
+The AS registered `https://app.example.com/login/oauth2/code/identity` and rejects it. Fix by configuring **external base URLs** and trusted proxy forwarding—never add wildcard or internal HTTP callbacks to production registrations.
 
-### 15.8. Nhiều OP chia một callback làm AS mix-up
+### 15.8. Multiple OPs Sharing One Callback Enable AS Mix-Up
 
-User chọn OP A. Attacker thay đổi callback context khiến client lấy token endpoint của OP B từ query. Client gửi code K (OP A phát) đến OP B.
+The user selects OP A. An attacker manipulates callback context so the client picks OP B's token endpoint from a query parameter. The client sends code K (issued by OP A) to OP B.
 
-**Sửa:** transaction state ghi **OP A** từ trước redirect, kiểm tra issuer response `iss` theo RFC 9207 khi hỗ trợ, hoặc dùng distinct redirect URI/mix-up defense thích hợp. **Không tin issuer query chưa được so khớp để chọn endpoint**, không chỉ dựa vào ID Token validation sau khi đã lộ code.
+**Fix:** record **OP A** in transaction state before redirecting, validate `iss` per RFC 9207 when supported, or use distinct redirect URIs/mix-up defenses. **Never trust an unmatched query issuer to choose endpoints**, and never rely solely on post-exchange ID Token validation after already leaking the code.
 
-### 15.9. Code xuất hiện trong APM dù app đã redirect sạch
+### 15.9. Code Appears in APM Despite Clean App Redirect
 
-BFF callback nhận `GET /auth/callback?code=K&state=S` rồi trả `302 /dashboard`. Trên browser URL nhanh chóng sạch, nhưng reverse proxy đã ghi `K` trong `http.url`.
+A BFF callback receives `GET /auth/callback?code=K&state=S` and returns `302 /dashboard`. Browser URLs clear immediately, yet the reverse proxy logged `K` in `http.url`.
 
-**Đúng:** xử lý URL logging tại edge/proxy/APM và retention; callback redirect sạch là biện pháp bổ sung. Nếu code có TTL ngắn, PKCE bảo vệ exchange, nhưng vẫn phải điều tra rò code như một security exposure, đặc biệt nếu verifier/client credentials cũng xuất hiện ở tracing.
+**Correct handling:** configure URL redaction at edge/proxy/APM and restrict retention; clean redirects are defense in depth. Short-lived codes and PKCE protect exchange, yet still treat code leaks as security exposures—especially if verifiers or client credentials also hit tracing.
 
-### 15.10. User quay lại trang callback bằng nút Back
+### 15.10. User Presses Back to Return to the Callback Page
 
-Browser history giữ callback URL; user bấm Back sau khi đã login:
+Browser history retains the callback URL; user hits Back after logging in:
 
 ```text
-Lần 1: code K / state S -> được xử lý, tiêu thụ một lần.
-Lần 2: code K / state S -> transaction đã consumed.
+Attempt 1: code K / state S -> processed, consumed once.
+Attempt 2: code K / state S -> transaction already consumed.
 ```
 
-Client phải **không tạo session mới hoặc gọi token exchange lặp với code đã used**. Có thể chuyển về trang an toàn mà không tiết lộ lý do nhạy cảm. Sử dụng `history.replaceState`/server redirect sạch để giảm UX lỗi, nhưng **one-time transaction/AS code consume** mới là bảo vệ cốt lõi.
+The client must **neither create a new session nor repeat token exchange with a used code**. Redirect cleanly to a safe page without exposing sensitive failure reasons. `history.replaceState` and clean server redirects reduce UX friction, while **one-time transaction/AS code consumption** remains the core control.
 
-### 15.11. Return URL chuyển người dùng về website attacker
+### 15.11. Return URL Redirects User to an Attacker Website
 
-App nhận `returnUrl=https://attacker.example` trước login rồi sau callback redirect thẳng đến nó. Người dùng thấy màn hình login từ OP uy tín, sau đó đột ngột tới website attacker với một số dữ liệu trong URL/referrer.
+An app accepts `returnUrl=https://attacker.example` before login and redirects there post-callback. Users see a trusted OP login screen and suddenly land on an attacker site carrying URL/referrer data.
 
-**Sửa:** chỉ lưu **relative internal path** được validate, không cho external scheme/host, path normalization tricks hoặc query chứa credential; không để callback lấy return URL do attacker thêm vào response.
+**Fix:** store only validated **relative internal paths**, blocking external schemes/hosts, path-normalization tricks, and credentialed queries; never read return URLs injected into callback responses by attackers.
 
-### 15.12. Phân biệt login callback với logout callback
+### 15.12. Separating Login Callbacks from Logout Callbacks
 
-Ứng dụng:
+Application config:
 
 ```text
 OAuth redirect_uri:            /login/oauth2/code/identity
 OIDC post_logout_redirect_uri: /signed-out
 ```
 
-Nếu đăng ký `/signed-out` làm login callback để tránh lỗi URI mismatch, ứng dụng có thể nhận authorization code trên route không được thiết kế để verify. **Đừng trộn login với logout endpoints**. OIDC logout còn có `state`/`id_token_hint` và profile khác; `post_logout_redirect_uri` chỉ được dùng như đã đăng ký với OP, không nhận AT/RT trong URL.
+Registering `/signed-out` as a login callback to bypass a mismatch error sends authorization codes to a route never designed to verify them. **Never mix login and logout endpoints.** OIDC logout uses its own `state`/`id_token_hint` profile; `post_logout_redirect_uri` is used strictly as registered with the OP and never carries AT/RT in URLs.
 
-## 16. Ma trận kiểm thử Redirect URI trong browser app
+## 16. Redirect URI Test Matrix for Browser Apps
 
-**Fixture chung:**
+**Shared test fixture:**
 
 ```text
 Trusted issuer:      https://login.example.com
@@ -1166,64 +1166,64 @@ Flow:                authorization_code + PKCE S256
 Test transaction:    STATE_S -> verifier V, nonce N, issuer, redirect URI
 ```
 
-Chỉ dùng **dummy code/token/test accounts**. Không ghi raw AT/RT/code_verifier hoặc credential production vào test artifacts.
+Use **dummy codes/tokens/test accounts only**. Never store raw AT/RT/code_verifier or production credentials in test artifacts.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Authorization request dùng đúng redirect URI đã đăng ký cho `web-spa`. | AS chấp nhận URI nếu các điều kiện khác PASS. |
-| Path đúng nhưng có slash cuối không đăng ký. | AS từ chối mismatch. |
-| Scheme `http` thay `https` ở production browser client. | AS từ chối URI không đăng ký/chính sách HTTPS. |
-| Port `:8443` thay port đăng ký. | Từ chối khi không exact match. |
-| Query thêm `?next=...` vào redirect URI không đăng ký. | Từ chối; không nới wildcard. |
-| `redirect_uri` trỏ tới attacker origin. | AS không redirect authorization response hoặc lỗi về attacker. |
-| Wildcard subdomain `*.example.com` làm attacker subdomain nhận code. | Security architecture FAIL; dùng URI cụ thể. |
-| URI đăng ký chứa `#fragment`. | Registration/flow phải từ chối theo redirect URI rules. |
-| SPA cố dùng `/#/auth/callback`. | Test phát hiện callback/hash routing không an toàn/không hợp lệ; dùng path callback. |
-| Native loopback client dùng port động theo RFC 8252. | Áp exception chỉ khi đúng **native client profile**, không nới cho production SPA. |
-| Local dev `http://localhost:3000` nhưng production URI vẫn HTTPS. | Registration tách dev/prod, không chấp nhận localhost tùy ý ngoài dev policy. |
-| Redirect URI đúng nhưng CDN trả 404 callback. | Hosting test FAIL; cần fallback/route phù hợp. |
-| Redirect URI đúng nhưng CDN cache nhầm callback response. | Cache policy test FAIL; response/query nhạy cảm không bị chia sẻ. |
-| Reverse proxy tự dựng callback từ `Host` attacker. | Từ chối untrusted host; dùng fixed external URI/trusted proxy. |
-| `X-Forwarded-Proto` có thể giả mạo thành HTTP/HTTPS. | Chỉ tin forwarded header từ trusted proxy, không cho redirect hijack. |
-| Callback có code/state từ pending transaction hợp lệ. | Client kiểm tra state/issuer, PKCE exchange, ID Token nếu OIDC, rồi session. |
-| Callback code có `state` sai. | Từ chối; không exchange code hoặc tạo session. |
-| Callback code không có `state`/transaction. | Từ chối login CSRF/injection. |
-| Callback có `state` của browser/tab khác. | Không nhận nhầm browser transaction; tùy storage binding, từ chối. |
-| Callback `state` đã consumed. | Từ chối replay; không tạo session mới. |
-| Code hết hạn hoặc đã dùng. | AS token endpoint từ chối `invalid_grant`. |
-| `code_verifier` không khớp `code_challenge`. | AS từ chối, không phát AT/RT. |
-| Authorization request dùng `code_challenge_method=plain` dù policy yêu cầu `S256`. | AS từ chối/downgrade test FAIL. |
-| Token exchange dùng `redirect_uri` khác authorization request. | AS từ chối binding mismatch. |
-| Token exchange dùng client ID khác client của code. | AS từ chối cross-client code redemption. |
-| SPA bundle hard-code client secret. | Security test FAIL; public client không có shared secret bảo mật. |
-| BFF confidential client client authentication sai. | AS từ chối; không coi code alone là đủ. |
-| Browser nhận callback từ AS A trong transaction dự kiến AS B. | Từ chối mix-up trước token exchange. |
-| RFC 9207 `iss` khác expected issuer. | Từ chối; không gửi code tới endpoint của issuer sai. |
-| AS không hỗ trợ `iss` nhưng app nhiều issuers. | Kiểm tra distinct redirect URIs hoặc mix-up defense khác; không bỏ mặc. |
-| OIDC ID Token `aud` khác client ID RP. | Từ chối ID Token; không tạo session. |
-| OIDC ID Token nonce sai khi transaction có nonce. | Từ chối ID Token; không tạo session. |
-| OIDC ID Token `iss`/signature/`exp` sai. | Từ chối identity assertion. |
-| Callback trả `error=access_denied` với state đúng. | Không tạo session mới; hiển thị denial an toàn. |
-| Callback error thiếu/sai state. | Từ chối callback không thuộc pending transaction. |
-| Client nhận code và error cùng lúc. | Không xử lý là success; fail closed theo profile. |
-| Callback `prompt=none` trả `login_required`. | Không coi user đã đăng nhập; có thể khởi động interactive flow mới. |
-| BFF Code Flow GET callback với `SameSite=Lax` cookie hợp lệ. | Transaction cookie được nhận theo browser policy; state vẫn phải verify. |
-| `form_post` cross-site POST bị mất Lax correlation cookie. | Test phát hiện và sửa flow/cookie/transaction strategy, không bỏ state. |
-| SPA redirect đúng nhưng token endpoint CORS không cho origin. | Phân loại đúng lỗi CORS, không sửa redirect URI thành wildcard. |
-| SPA token response CORS hợp lệ nhưng `code_verifier` sai. | AS vẫn từ chối; CORS không phải client authentication. |
-| Callback page gửi `location.href` tới analytics. | Security test FAIL; không để code/state đi vào bên thứ ba. |
-| Gateway/APM log raw `code`/`state`/`Authorization`. | Security test FAIL; redaction tại nguồn. |
-| Callback có open redirect `next=https://attacker.example`. | Không đi tới attacker; chỉ return path internal đã allowlist. |
-| SPA dùng `history.replaceState` sau callback. | URL hiển thị sạch; không tuyên bố proxy logs đã được xóa. |
-| Service Worker intercept callback và dùng cached response cũ. | Test phát hiện; callback phải xử lý code đúng, không serve cache nhầm. |
-| Browser Back/reload callback đã consumed. | Không redeem lại code/tạo session; UX chuyển về trang sạch an toàn. |
-| RP login xong dùng ID Token gọi Orders API. | Orders từ chối sai token purpose/audience. |
-| AT đúng audience nhưng thiếu `orders:write`. | RS trả `403 insufficient_scope`, không nhầm lỗi redirect. |
-| AT hợp lệ đủ scope nhưng order thuộc tenant khác. | RS từ chối object-level authorization (403/404 theo policy). |
+| Authorization request uses exact registered redirect URI for `web-spa`. | AS accepts URI if all other checks PASS. |
+| Right path with unregistered trailing slash. | AS rejects mismatch. |
+| `http` scheme instead of `https` for production browser client. | AS rejects unregistered URI/HTTPS policy violation. |
+| `:8443` port instead of registered port. | Rejected unless exact match. |
+| Appended unregistered query `?next=...` on redirect URI. | Rejected; no wildcard relaxation. |
+| `redirect_uri` points to attacker origin. | AS never redirects authorization response or error to attacker. |
+| Wildcard subdomain `*.example.com` lets attacker subdomain receive code. | Security architecture FAIL; use exact URIs. |
+| Registered URI contains `#fragment`. | Registration/flow rejected per redirect URI rules. |
+| SPA attempts `/#/auth/callback`. | Test catches unsafe/invalid hash callback; use path callback. |
+| Native loopback client uses dynamic port per RFC 8252. | Exception applies strictly to **native client profile**, never production SPAs. |
+| Local dev `http://localhost:3000` while production URI stays HTTPS. | Dev/prod registrations separated; never accept arbitrary localhost outside dev policy. |
+| Valid redirect URI yet CDN returns 404 on callback. | Hosting test FAIL; fix routing/fallback. |
+| Valid redirect URI yet CDN caches callback response improperly. | Cache policy test FAIL; sensitive responses/queries never shared. |
+| Reverse proxy builds callback from attacker `Host`. | Reject untrusted host; enforce fixed external URI/trusted proxy. |
+| Spoofed `X-Forwarded-Proto` attempts HTTP/HTTPS downgrade. | Trust forwarded headers only from trusted proxies; block redirect hijack. |
+| Callback with valid code/state from pending transaction. | Client checks state/issuer, exchanges with PKCE, checks ID Token if OIDC, starts session. |
+| Callback code with wrong `state`. | Rejected; no code exchange or session creation. |
+| Callback code missing `state`/transaction. | Rejects login CSRF/injection. |
+| Callback with `state` from another browser/tab. | Never binds wrong browser transaction; rejected per storage binding. |
+| Callback `state` already consumed. | Rejects replay; creates no new session. |
+| Expired or already-used code. | AS token endpoint rejects with `invalid_grant`. |
+| `code_verifier` does not match `code_challenge`. | AS rejects, issues no AT/RT. |
+| Authorization request uses `code_challenge_method=plain` when policy mandates `S256`. | AS rejects / downgrade test FAIL. |
+| Token exchange sends different `redirect_uri` from authorization request. | AS rejects binding mismatch. |
+| Token exchange uses different client ID from the code's client. | AS rejects cross-client code redemption. |
+| SPA bundle hardcodes client secret. | Security test FAIL; public clients hold no confidential shared secrets. |
+| BFF confidential client sends wrong client authentication. | AS rejects; code alone is insufficient. |
+| Browser receives callback from AS A on transaction expecting AS B. | Reject mix-up before token exchange. |
+| RFC 9207 `iss` differs from expected issuer. | Reject; never send code to wrong issuer's endpoint. |
+| AS lacks `iss` support in multi-issuer app. | Verify distinct redirect URIs or equivalent mix-up defense; never leave unprotected. |
+| OIDC ID Token `aud` differs from RP client ID. | Reject ID Token; create no session. |
+| OIDC ID Token nonce mismatches transaction nonce. | Reject ID Token; create no session. |
+| OIDC ID Token `iss`/signature/`exp` invalid. | Reject identity assertion. |
+| Callback returns `error=access_denied` with valid state. | Create no new session; render denial safely. |
+| Callback error missing/wrong state. | Reject callback unbound to pending transaction. |
+| Client receives both code and error together. | Never treat as success; fail closed per profile. |
+| `prompt=none` callback returns `login_required`. | Do not treat user as logged in; optionally start interactive flow. |
+| BFF Code Flow GET callback with valid `SameSite=Lax` cookie. | Transaction cookie arrives per browser policy; state still verified. |
+| `form_post` cross-site POST drops Lax correlation cookie. | Test catches issue and adjusts flow/cookie/transaction strategy without dropping state. |
+| SPA redirect succeeds yet token endpoint CORS blocks origin. | Correctly diagnosed as CORS; never add redirect URI wildcards. |
+| Valid SPA token response CORS yet wrong `code_verifier`. | AS still rejects; CORS is not client authentication. |
+| Callback page sends `location.href` to analytics. | Security test FAIL; codes/states never sent to third parties. |
+| Gateway/APM logs raw `code`/`state`/`Authorization`. | Security test FAIL; redact at source. |
+| Callback carries open redirect `next=https://attacker.example`. | Never navigates to attacker; allows only allowlisted internal return path. |
+| SPA calls `history.replaceState` post-callback. | Displayed URL cleaned; never claim proxy logs were erased. |
+| Service Worker intercepts callback and serves stale cached response. | Test catches bug; callback executes code handling rather than stale cache. |
+| Browser Back/reload on consumed callback. | Never re-redeems code or mints session; redirects cleanly to safe page. |
+| Post-login RP sends ID Token to Orders API. | Orders rejects wrong token purpose/audience. |
+| Valid-audience AT missing `orders:write`. | RS returns `403 insufficient_scope`, not misdiagnosed as redirect error. |
+| Valid AT with scope for order owned by another tenant. | RS enforces object-level authorization (403/404 per policy). |
 
-### 16.1. Test property của URI matching
+### 16.1. Property Testing URI Matching
 
-Không chỉ test một URI đúng, hãy tạo tập URI **gần giống** với URI đã đăng ký:
+Do not test only one valid URI—generate **near-miss** variants against the registered URI:
 
 ```text
 Registered:
@@ -1241,30 +1241,30 @@ Mutation classes:
   userinfo -> app.example.com@attacker.example
   encoding -> %2F, %2e, backslash normalization
 
-Expected: AS chỉ chấp nhận URI thực sự đã đăng ký theo policy.
+Expected: AS accepts only URIs genuinely registered per policy.
 ```
 
-**Không yêu cầu hệ thống chuẩn hóa theo mọi cách “có vẻ tương đương”**; đây là bộ test để bảo đảm những cách viết sai/đánh lừa URI parser không nới quyền redirect.
+**Never require the system to normalize every "seemingly equivalent" spelling**; this suite ensures parser quirks or malformed encodings never loosen redirect boundaries.
 
-### 16.2. Test race của callback transaction
+### 16.2. Testing Callback Transaction Races
 
 ```text
-Thread A: Callback K/S đến RP và bắt đầu validate state S.
-Thread B: Callback K/S thứ hai đến RP gần như đồng thời.
+Thread A: Callback K/S arrives at RP and starts validating state S.
+Thread B: Second callback K/S arrives at RP almost simultaneously.
 
 Expected:
-  - Chỉ một callback có thể consume pending transaction S.
-  - Chỉ một code redemption thành công tại AS.
-  - Không tạo hai session user từ cùng S/K.
-  - Audit/correlation không log K, verifier hoặc ID Token.
+  - Only one callback consumes pending transaction S.
+  - Only one code redemption succeeds at the AS.
+  - Two user sessions are never created from the same S/K.
+  - Audit/correlation logs never print K, verifier, or ID Token.
 ```
 
-Nếu transaction store nằm ở nhiều BFF nodes, cần **atomic consume/CAS/transaction**, không chỉ khóa trong một JVM. Với SPA, SDK cần xử lý một lần và tránh lưu token response vào session khác khi callback bị race.
+Across multi-node BFFs, use **atomic consume/CAS/transactions** rather than single-JVM locks. In SPAs, SDKs should process once and avoid overwriting session state during callback races.
 
-### 16.3. Ví dụ kiểm thử Java ở mức ý tưởng
+### 16.3. Conceptual Java Test Examples
 
 ```java
-// Pseudocode JUnit với test doubles, không phải SDK compile-ready.
+// JUnit pseudocode with test doubles, not compile-ready SDK code.
 @Test
 void rejectsUnknownRedirectUri() {
     var request = oauthRequest()
@@ -1299,13 +1299,13 @@ void preventsCallbackReplayAcrossNodes() {
 }
 ```
 
-Các test doubles `oauthRequest`, `authorizationServer`, `client` và `tokenEndpoint` là **minh họa**. Trong thực tế cần AS test server/harness có trust keys, registration, browser cookie contexts, TLS/forwarded headers và token endpoint semantics đã cấu hình.
+Test doubles `oauthRequest`, `authorizationServer`, `client`, and `tokenEndpoint` are **illustrative**. Real integration tests require an AS test server/harness configured with trust keys, registrations, browser cookie contexts, TLS/forwarded headers, and token endpoint semantics.
 
-## 17. Audit, log redaction và ứng cứu sự cố redirect URI
+## 17. Auditing, Log Redaction, and Redirect URI Incident Response
 
-### 17.1. Audit những gì?
+### 17.1. What Should Be Audited?
 
-Khi điều tra lỗi `redirect_uri_mismatch` hoặc callback injection, hệ thống cần đủ dữ liệu để khôi phục transaction **mà không làm rò code/token**.
+When diagnosing `redirect_uri_mismatch` or callback injection, systems need enough context to trace the transaction **without leaking codes/tokens**.
 
 ```json
 {
@@ -1322,196 +1322,196 @@ Khi điều tra lỗi `redirect_uri_mismatch` hoặc callback injection, hệ th
 }
 ```
 
-Các trường trên là **schema minh họa của ứng dụng**, không phải audit event chuẩn bắt buộc của OAuth. `browser_transaction_ref` phải là tham chiếu/giá trị pseudonymized **không thể dùng như credential**, với phân quyền/retention phù hợp.
+These fields form an **illustrative application schema**, not a mandatory OAuth audit standard. `browser_transaction_ref` must be a pseudonymized reference **unusable as a credential**, with strict access control and retention.
 
-| Dữ liệu | Có nên ghi raw? | Thay bằng |
+| Data | Log Raw? | Replace With |
 | --- | --- | --- |
-| Authorization code | **Không** | Correlation ID, trạng thái `code_present=true`, code redemption outcome. |
-| PKCE `code_verifier` | **Không** | `pkce_method=S256` và kết quả kiểm chứng. |
-| `state`/`nonce` đầy đủ | **Không** trong logs rộng quyền | Transaction reference/HMAC có kiểm soát. |
-| ID Token, access token, refresh token | **Không** | Token purpose, issuer/client refs, outcome và TTL category. |
-| `Authorization`/`Cookie` headers | **Không** | Header presence booleans/correlation. |
-| Full callback URL | **Không** | Route template + reason code; redact query/path có secret. |
-| Client secret/private key | **Không** | Client authentication method + result. |
-| Redirect URI đăng ký | Có thể ghi **reference/allowlisted URI** theo quyền. | Tránh raw URI từ input attacker trong audit/metrics khi không cần. |
-| Untrusted `returnUrl` | Tránh nguyên văn trong public logs. | Normalized rejection reason và route template. |
+| Authorization code | **No** | Correlation ID, `code_present=true`, code redemption outcome. |
+| PKCE `code_verifier` | **No** | `pkce_method=S256` and verification outcome. |
+| Full `state`/`nonce` | **No** in broadly accessible logs | Controlled transaction reference or HMAC fingerprint. |
+| ID Token, access token, refresh token | **No** | Token purpose, issuer/client refs, outcome, and TTL category. |
+| `Authorization`/`Cookie` headers | **No** | Header presence booleans/correlation. |
+| Full callback URL | **No** | Route template + reason code; redact secret-bearing queries/paths. |
+| Client secret/private key | **No** | Client authentication method + result. |
+| Registered redirect URI | May log **reference/allowlisted URI** per access policy. | Avoid raw attacker-supplied URIs in audits/metrics when unneeded. |
+| Untrusted `returnUrl` | Avoid verbatim in public logs. | Normalized rejection reason and route template. |
 
-**Redaction cần nằm tại nguồn:** CDN/WAF, reverse proxy, framework access log, APM/spans/error reporting, analytics SDK, support tooling và HAR exports. Một handler Spring không ghi `code` vẫn có thể làm lộ qua gateway `$request_uri`.
+**Redaction belongs at the source:** CDNs/WAFs, reverse proxies, framework access logs, APM/spans/error reporters, analytics SDKs, support tools, and HAR exports. A Spring handler that skips logging `code` still leaks it if the gateway logs `$request_uri`.
 
-### 17.2. Metrics và cảnh báo có ích
+### 17.2. Useful Metrics and Alerts
 
-- Số lượng **redirect mismatch** theo client registration/environment, không dùng full untrusted URI làm metric label.
-- Tỷ lệ callback bị từ chối vì **state missing/mismatch/expired/replayed**; tăng đột biến có thể là bug deploy hoặc probing.
-- Số **issuer mismatch** trên ứng dụng đa OP; không gửi code tới token endpoint sai để “kiểm tra lại”.
-- Tỷ lệ token endpoint **`invalid_grant`** sau callback, có thể do code reuse, PKCE sai, redirect binding hoặc clock/TTL.
-- Lỗi CORS/token endpoint riêng với lỗi **redirect URI registration**, tránh sửa sai nguyên nhân.
-- Callback route 404/503, SameSite cookie missing, cache hits bất thường ở `/auth/callback`.
-- Số URL/trace có chứa pattern `code=`/`access_token=`/`id_token=` sau redaction; không lưu giá trị thật trong metrics.
+- **Redirect mismatch** counts by client registration/environment, never using full untrusted URIs as metric labels.
+- Callback rejection rate for **state missing/mismatch/expired/replayed**; sudden spikes signal deploy bugs or probing.
+- **Issuer mismatches** on multi-OP apps; never send codes to another token endpoint "to double-check."
+- Token endpoint **`invalid_grant`** rate post-callback, indicating code reuse, PKCE errors, redirect binding failures, or clock/TTL skew.
+- Separate **token endpoint CORS errors** from **redirect URI registration errors** so teams fix the right cause.
+- Callback 404/503s, missing SameSite cookies, or unexpected cache hits on `/auth/callback`.
+- Detections of `code=`/`access_token=`/`id_token=` patterns escaping redaction in URLs/traces; never store real values in metrics.
 
-### 17.3. Incident: nhận thấy code redirect tới host lạ
+### 17.3. Incident: Discovering Codes Redirected to an Unknown Host
 
-**Tình huống:** đội bảo mật phát hiện authorization response có thể đi tới `https://retired.example.com/callback` không còn do tổ chức kiểm soát.
+**Scenario:** security discovers authorization responses could route to `https://retired.example.com/callback`, no longer controlled by the organization.
 
-Các bước:
+Steps:
 
-1. **Ngừng khả năng nhận code mới qua URI đó:** xóa/disable registration không còn đúng; sửa open redirect/client config.
-2. **Đánh giá phạm vi:** client ID, issuer, các URI được đăng ký, thời gian lỗ hổng tồn tại, liệu host có bị takeover/traffic redirect hay không.
-3. **Xem xét code redemption:** authorization code một lần, TTL ngắn, PKCE và confidential client authentication có được thực thi không; liệu attacker có verifier/client credential không.
-4. **Xử lý token/session phát sinh nếu có bằng chứng compromise:** revoke AT/RT/grant theo AS/RS capability, xác nhận enforcement tại API (JWT offline có thể vẫn còn hạn).
-5. **Điều tra logs/analytics/backup** đã chứa code/state/ID Token/AT nếu flow cũ dùng front-channel.
-6. **Quản trị lại domain/redirect URI**, thêm regression tests cho URI matching, multi-tenant và CORS/proxy.
-7. Ghi audit và thông báo theo chính sách incident/privacy; không paste raw code/token trong ticket/email/chat.
+1. **Stop new code issuance to that URI:** delete/disable stale registrations; fix open redirects/client config.
+2. **Scope the exposure:** client ID, issuer, registered URIs, exposure window, and whether the domain was taken over or receiving traffic.
+3. **Assess code redemption:** were single-use codes, short TTLs, PKCE, and confidential client auth enforced; could attackers hold verifiers or client credentials?
+4. **Respond to resulting tokens/sessions if compromise is evidenced:** revoke AT/RT/grants per AS/RS capabilities; verify API enforcement (offline JWTs may remain valid until `exp`).
+5. **Audit logs/analytics/backups** for leaked codes/states/ID Tokens/ATs if legacy front-channel flows existed.
+6. **Re-establish domain/redirect URI governance**, adding regression tests for URI matching, multi-tenancy, and CORS/proxies.
+7. Document audits and notify per incident/privacy policies; never paste raw codes/tokens into tickets, emails, or chats.
 
-**Không dùng “code đã hết hạn nên chắc chắn không có sự cố” như kết luận tự động.** Cần xem code đã được đổi thành token trước khi hết hạn hay chưa, có trùng PKCE verifier/client binding không và tài nguyên nào bị truy cập.
+**Never conclude "the code expired so there's no incident."** Check whether the code was exchanged before expiry, whether PKCE verifiers/client credentials matched, and which resources were accessed.
 
-### 17.4. Khi nào phải thu hồi token?
+### 17.4. When Must Tokens Be Revoked?
 
-Authorization code bị lộ riêng lẻ **không đồng nghĩa** access token đã bị lộ; PKCE/client binding có thể làm attacker không đổi được code. Tuy nhiên:
+An exposed authorization code alone **does not automatically mean** access tokens were compromised; PKCE/client binding may have blocked redemption. However:
 
-- Nếu attacker đã redeem code thành công hoặc chiếm callback+verifier/client credentials, phải xử lý **AT/RT đã cấp**.
-- Nếu app từng phát **Bearer AT trong URL/fragment**, đánh giá token leakage và revocation trực tiếp tại AS/RS.
-- Nếu session bị **login CSRF/account confusion**, invalid phiên sai, kiểm tra các hành động do user thực hiện trong account attacker và quy trình account linking.
-- Nếu lộ **ID Token**, xem nguy cơ PII/replay/token substitution ở RP; không coi revoke AT tự làm ID Token không dùng được trong mọi ngữ cảnh.
-- Nếu không có cơ chế revoke JWT AT tức thì ở RS, **công bố cửa sổ hiệu lực còn lại** và ưu tiên kiểm soát API nhạy cảm theo threat model.
+- If an attacker redeemed the code or captured callback+verifier/client credentials, revoke/handle **issued ATs/RTs**.
+- If the app ever emitted **Bearer ATs in URLs/fragments**, treat as token leakage and revoke directly at AS/RS.
+- If a session suffered **login CSRF/account confusion**, invalidate the wrong session and audit actions performed under the attacker's account and account-linking flows.
+- If an **ID Token** leaked, assess PII exposure, replay, and token-substitution risks at the RP; revoking ATs does not automatically invalidate ID Tokens everywhere.
+- When the RS lacks instant JWT AT revocation, **communicate the remaining validity window** and tighten monitoring on sensitive APIs per threat model.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. `redirect_uri` trong browser app là gì và tại sao được xem là security boundary?
-2. Phân biệt `redirect_uri`, `authorization_endpoint`, `token_endpoint`, internal `returnUrl` và `post_logout_redirect_uri`.
-3. Một authorization response `code=K&state=S` có đủ để client coi user đã authenticated chưa?
-4. AS nên so khớp registered redirect URI như thế nào? Vì sao wildcard subdomain/path nguy hiểm?
-5. Có được đăng ký `https://app.example.com/#/callback` làm OAuth redirect URI không? Vì sao?
-6. Ngoại lệ loopback dynamic port của RFC 8252 có áp dụng chung cho production SPA không?
-7. Vì sao authorization code trong callback query khác với access token trong URL?
-8. `state` giải quyết rủi ro gì và vì sao phải gắn browser/pending transaction?
-9. PKCE `S256` giúp gì khi code bị lộ, và trường hợp nào PKCE vẫn không cứu được?
-10. Khi dùng nhiều OP, tại sao expected issuer phải được xác định **trước token exchange**?
-11. `iss` parameter trong RFC 9207 đóng vai trò gì? Nếu AS không hỗ trợ thì cần đánh giá gì?
-12. OIDC `nonce` thay `state` hoặc PKCE được không?
-13. Vì sao cùng một trang SPA có thể có hai `state`/verifier hợp lệ ở hai tab?
-14. Callback `state` đúng nhưng ID Token `aud` thuộc client khác: có được tạo session không?
-15. Callback trả `error=access_denied`: client được tạo session mới không?
-16. Tại sao `Referrer-Policy: no-referrer` không phải biện pháp duy nhất bảo vệ callback?
-17. CORS origin khác registered redirect URI ở điểm nào?
-18. Một SPA callback 404 sau khi OP redirect thành công: cần sửa AS wildcard hay cấu hình routing?
-19. Vì sao `SameSite=Lax` cookie có thể hoạt động với top-level GET callback nhưng không hoạt động với `form_post` cross-site POST?
-20. Vì sao không nên bỏ `state` check để khắc phục việc mất correlation cookie?
-21. Reverse proxy phía sau TLS termination tạo `http://app-internal`: cần xử lý ở đâu?
-22. Vì sao `Host`/`X-Forwarded-Host` do browser tự gửi không đáng tin để tạo redirect URI?
-23. BFF giúp giảm nguy cơ nào so với SPA giữ AT/RT trong JS, và rủi ro nào vẫn còn?
-24. Nếu token endpoint CORS bị chặn, có được bỏ PKCE hoặc chuyển access token vào fragment không?
-25. Một callback được gửi lại sau khi state/code đã consumed phải xử lý ra sao?
-26. User đang xem `/orders/42` trước login: có thể giữ return path thế nào mà không mở open redirect?
-27. Nếu authorization code bị log, nhưng PKCE verifier không lộ, có thể kết luận AT/RT chắc chắn không bị compromise không?
-28. OIDC ID Token và access token khác nhau ở audience và nơi sử dụng như thế nào?
+1. What is `redirect_uri` in a browser app, and why is it considered a security boundary?
+2. Distinguish `redirect_uri`, `authorization_endpoint`, `token_endpoint`, internal `returnUrl`, and `post_logout_redirect_uri`.
+3. Does an authorization response `code=K&state=S` suffice for a client to treat the user as authenticated?
+4. How should the AS match registered redirect URIs? Why are subdomain/path wildcards dangerous?
+5. Can `https://app.example.com/#/callback` be registered as an OAuth redirect URI? Why or why not?
+6. Does the RFC 8252 native loopback dynamic-port exception apply generally to production SPAs?
+7. Why does an authorization code in a callback query differ from an access token in a URL?
+8. What risk does `state` solve, and why must it bind to the browser/pending transaction?
+9. How does PKCE `S256` help when a code leaks, and when can PKCE still fail to save the flow?
+10. When supporting multiple OPs, why must the expected issuer be fixed **before token exchange**?
+11. What role does RFC 9207's `iss` parameter play? What if the AS does not support it?
+12. Can OIDC `nonce` replace `state` or PKCE?
+13. Why might a single SPA origin hold two valid `state`/verifier pairs across two tabs?
+14. Callback `state` matches, yet the ID Token `aud` belongs to another client: should a session be created?
+15. Callback returns `error=access_denied`: should the client create a new session?
+16. Why is `Referrer-Policy: no-referrer` not the sole control needed on callbacks?
+17. How does a CORS origin differ from a registered redirect URI?
+18. An SPA callback hits 404 after a successful OP redirect: should you add an AS wildcard or fix routing?
+19. Why can a `SameSite=Lax` cookie work on top-level GET callbacks yet fail on `form_post` cross-site POSTs?
+20. Why must `state` checks never be dropped to work around lost correlation cookies?
+21. A reverse proxy behind TLS termination creates `http://app-internal`: where should this be fixed?
+22. Why are browser-sent `Host`/`X-Forwarded-Host` headers untrustworthy for building redirect URIs?
+23. Which risks does a BFF reduce compared to an SPA holding AT/RT in JS, and which risks remain?
+24. If token endpoint CORS is blocked, may you disable PKCE or move access tokens into fragments?
+25. How must a replayed callback be handled once state/code have been consumed?
+26. A user was viewing `/orders/42` before login: how can you preserve the return path without creating an open redirect?
+27. If an authorization code appeared in logs while the PKCE verifier stayed secret, can you guarantee AT/RT were never compromised?
+28. How do OIDC ID Tokens and access tokens differ in audience and usage?
 
-**Gợi ý trả lời:**
+**Answer Key:**
 
-1. Đó là URL đã đăng ký để AS chuyển authorization response về; nếu cho chọn tùy ý, code có thể tới origin của attacker.
-2. Redirect URI nhận callback; authorization/token endpoints thuộc AS; returnUrl chỉ là UX sau callback; post-logout URI thuộc logout profile riêng.
-3. Chưa. Client cần transaction/issuer/PKCE/token response và OIDC ID Token validation khi áp dụng.
-4. Exact matching theo client registration/profile; wildcard tăng quyền tới các route/subdomain không được kiểm soát.
-5. Không. Redirect URI OAuth không chứa fragment; fragment cũng không đi trong HTTP request target.
-6. Không. Đây là ngoại lệ cho native loopback clients, không phải wildcard port cho browser site.
-7. Code một lần ngắn hạn và cần client/redirect/PKCE binding; Bearer AT có thể gọi RS trực tiếp khi còn hiệu lực.
-8. Chống callback injection/login CSRF; phải kiểm tra pending state thuộc browser và consume một lần.
-9. Code đơn lẻ không đủ đổi token; nếu attacker có cả verifier hoặc chiếm runtime, PKCE có thể không đủ.
-10. Để không đưa code đến token endpoint của một issuer khác (AS mix-up).
-11. Giúp xác định issuer của authorization response; nếu thiếu cần distinct callbacks hoặc mix-up defense tương đương.
-12. Không. Nonce gắn ID Token với authentication request, state gắn authorization callback, PKCE gắn code exchange.
-13. Hai authorization transactions độc lập có thể tồn tại; map state→transaction thay vì một biến global.
-14. Không. ID Token `aud` phải đúng client ID RP và các điều kiện validation khác.
-15. Không. Denial không phải xác thực thành công; phải kiểm tra state của error response và xử lý UX an toàn.
-16. Không ngăn logs, history, URL đích hoặc third-party scripts đã đọc `location.href`.
-17. CORS origin gồm scheme/host/port; redirect URI còn có path/query cụ thể và dùng cho authorization response routing.
-18. Sửa route/fallback hoặc backend callback handler, không nới AS redirect URI.
-19. Browser SameSite policy thường không gửi Lax cookie trên cross-site POST; cần thiết kế response mode/transaction cookie phù hợp.
-20. Bỏ state làm mất ràng buộc callback/browser, mở login CSRF.
-21. Cấu hình trusted external URI và proxy forwarding; không đăng ký internal HTTP host như production callback.
-22. Attacker có thể tác động các headers nếu proxy không overwrite/allowlist; dễ sinh host injection.
-23. BFF giữ token server-side; vẫn phải chống XSS session riding, CSRF, backend compromise và RS authorization.
-24. Không. Phải cấu hình token endpoint CORS đúng hoặc dùng BFF; không downgrade bảo mật.
-25. Không exchange/create session lặp; từ chối/restart flow mới an toàn nếu cần.
-26. Lưu relative internal path đã allowlist trong transaction, redirect chỉ sau callback thành công.
-27. Không thể kết luận tuyệt đối; cần điều tra code redemption, verifier/credential leak và token/session phát sinh.
-28. ID Token dành cho OIDC RP (aud chứa client ID) để xác thực user; AT dành cho RS đúng resource audience và scope.
+1. It is the registered URL where the AS sends authorization responses; allowing arbitrary destinations lets attackers capture codes.
+2. Redirect URI receives callbacks; authorization/token endpoints belong to the AS; returnUrl handles post-callback UX; post-logout URI belongs to the separate logout profile.
+3. No. The client needs transaction/issuer/PKCE/token exchange and OIDC ID Token validation where applicable.
+4. Exact matching per client registration/profile; wildcards expose codes to uncontrolled routes/subdomains.
+5. No. OAuth redirect URIs cannot contain fragments, and HTTP servers do not receive fragments in request targets.
+6. No. That exception targets native loopback clients, not wildcard ports on browser sites.
+7. Codes are short-lived, single-use, and bound to client/redirect/PKCE; Bearer ATs can call RSs directly while valid.
+8. Prevents callback injection/login CSRF; must match a browser-bound pending state and be consumed once.
+9. A lone code cannot exchange for tokens; if attackers capture the verifier too or control the runtime, PKCE alone cannot protect it.
+10. To prevent sending a code to the wrong issuer's token endpoint (AS mix-up).
+11. Identifies the authorization response's issuer; if missing, use distinct callbacks or an equivalent mix-up defense.
+12. No. Nonce binds the ID Token to the auth request, state binds the callback, and PKCE binds code exchange.
+13. Two independent authorization transactions can coexist; map state→transaction instead of using one global variable.
+14. No. ID Token `aud` must match the RP's client ID and all validation rules.
+15. No. Denial is not successful authentication; verify state on the error response and handle UX safely.
+16. Does not stop logs, history, destination URLs, or third-party scripts reading `location.href`.
+17. CORS origins consist of scheme/host/port; redirect URIs include specific paths/queries for routing authorization responses.
+18. Fix SPA routing/fallback or backend callback handling; never relax AS redirect URIs.
+19. Browser SameSite policies normally omit Lax cookies on cross-site POSTs; design compatible response mode/transaction cookies.
+20. Dropping state breaks callback/browser binding, opening login CSRF.
+21. Configure trusted external URIs and proxy forwarding; never register internal HTTP hosts as production callbacks.
+22. Attackers can spoof headers unless proxies overwrite/allowlist them, enabling host injection.
+23. BFF keeps tokens server-side; still requires defending against XSS session riding, CSRF, backend compromise, and RS authz.
+24. No. Fix token endpoint CORS properly or adopt a BFF; never downgrade security.
+25. Never re-exchange or mint another session; reject or safely restart a fresh flow if needed.
+26. Store an allowlisted relative internal path inside the transaction and redirect only after callback verification.
+27. Cannot conclude with certainty; audit code redemption, verifier/credential exposure, and resulting tokens/sessions.
+28. ID Tokens target the OIDC RP (`aud` = client ID) to authenticate users; ATs target RSs with matching resource audience and scopes.
 
-## 19. Checklist triển khai Redirect URI trong browser app
+## 19. Browser App Redirect URI Implementation Checklist
 
-### 19.1. Client registration và môi trường
+### 19.1. Client Registration and Environments
 
-- [ ] Mỗi OAuth client có **client ID, client type (public/confidential), trusted issuer và redirect URIs** rõ ràng.
-- [ ] Production browser app dùng **HTTPS URI cụ thể**, không dùng wildcard host/subdomain/path hoặc arbitrary query.
-- [ ] AS so khớp redirect URI **chính xác** theo current profile; không áp native loopback exception tùy tiện cho SPA.
-- [ ] Không đăng ký URI có `#fragment`; dùng callback trên **path thật**.
-- [ ] Tách redirect registrations **dev/staging/prod** và xóa URI/domain đã nghỉ sử dụng.
-- [ ] Khi nhiều tenants, callback chung hoặc URI riêng phải có owner/issuer/tenant mapping đáng tin, không wildcard.
-- [ ] `redirect_uri` của login tách khỏi `post_logout_redirect_uri` của OIDC logout.
-- [ ] Nếu mismatch, AS không gửi authorization response/error tới URI không được phép.
+- [ ] Every OAuth client has clear **client ID, client type (public/confidential), trusted issuer, and redirect URIs**.
+- [ ] Production browser apps use **exact HTTPS URIs**, without host/subdomain/path wildcards or arbitrary queries.
+- [ ] AS enforces **exact** redirect URI matching per current profile; native loopback exceptions are never misapplied to SPAs.
+- [ ] No registered URIs contain `#fragment`; callbacks live on **real paths**.
+- [ ] **Dev/staging/prod** redirect registrations are separated, and retired URIs/domains are removed.
+- [ ] Multi-tenant shared or per-tenant callbacks enforce trusted owner/issuer/tenant mapping without wildcards.
+- [ ] Login `redirect_uri` is kept separate from OIDC logout `post_logout_redirect_uri`.
+- [ ] On mismatches, the AS never sends authorization responses or errors to disallowed URIs.
 
-### 19.2. Authorization Code Flow và transaction
+### 19.2. Authorization Code Flow and Transactions
 
-- [ ] Dùng **`response_type=code` + PKCE `S256`**; không đưa Bearer AT/RT vào front-channel URL.
-- [ ] Tạo `state` ngẫu nhiên mỗi authorization request, gắn browser/transaction, TTL và consume một lần.
-- [ ] Lưu `code_verifier` phía client trong transaction **không đưa vào `state`/query URL**.
-- [ ] Khi dùng OIDC, dùng/verify `nonce` theo flow/profile; verify ID Token issuer, audience, signature, expiry và claims liên quan.
-- [ ] Trong multi-AS clients, expected issuer được lưu từ lúc bắt đầu flow và kiểm tra authorization response `iss` theo RFC 9207 khi hỗ trợ hoặc áp defense tương đương.
-- [ ] Token request chỉ tới **trusted token endpoint**; code bị ràng buộc client/redirect URI/PKCE và one-time.
-- [ ] Không để callback tự chọn token endpoint, JWKS URL, client ID hoặc verifier từ user input chưa verify.
-- [ ] Hỗ trợ multi-tab/parallel transactions bằng mapping state→transaction, tránh một `currentState` global.
-- [ ] Không coi callback `code`/state đơn thuần là bằng chứng authentication; chỉ tạo user session sau verification.
+- [ ] Uses **`response_type=code` + PKCE `S256`**; never places Bearer AT/RT in front-channel URLs.
+- [ ] Generates random `state` per authorization request, bound to browser/transaction with TTL and single-use consumption.
+- [ ] Stores `code_verifier` client-side inside the transaction, **never in `state`/query URLs**.
+- [ ] For OIDC, uses/validates `nonce` per flow/profile; validates ID Token issuer, audience, signature, expiry, and claims.
+- [ ] Multi-AS clients record expected issuer at flow start and validate authorization response `iss` per RFC 9207 when supported or apply equivalent defense.
+- [ ] Token requests target only the **trusted token endpoint**; codes are bound to client/redirect URI/PKCE and single-use.
+- [ ] Callbacks never pick token endpoints, JWKS URLs, client IDs, or verifiers from unverified user inputs.
+- [ ] Multi-tab/parallel transactions use a state→transaction map rather than a single global `currentState`.
+- [ ] Callback `code`/state alone never counts as authentication; sessions start only post-verification.
 
-### 19.3. SPA và browser policy
+### 19.3. SPA and Browser Policies
 
-- [ ] SPA public client **không chứa shared client secret** trong JavaScript bundle.
-- [ ] Token endpoint CORS được cấu hình riêng cho đúng **origin** nếu SPA gọi trực tiếp, không sửa redirect URI thành wildcard.
-- [ ] Callback SPA có route/fallback đúng, không dùng hash router fragment làm registered redirect URI.
-- [ ] Callback page tối giản, tránh external analytics/tracking/scripts trước khi xử lý code.
-- [ ] Dùng `Referrer-Policy: no-referrer` và cache policy phù hợp ở callback; làm sạch URL sau khi đã xử lý an toàn.
-- [ ] Không lưu code, verifier, ID Token hoặc AT/RT trong full URL, history, shared logs hay analytics.
-- [ ] Dùng CSP/XSS protections phù hợp, nhưng không coi CSP hay `history.replaceState` là sửa lỗi token đã đi qua URL.
-- [ ] Đánh giá cookie `SameSite` với top-level GET, `response_mode=form_post` và third-party cookie restrictions bằng browser tests.
-- [ ] Service Worker/CDN không cache nhầm callback hoặc gửi `request.url` có code vào telemetry.
+- [ ] Public SPA clients **contain no shared client secrets** in JavaScript bundles.
+- [ ] Token endpoint CORS is configured for exact **origins** when SPAs call directly, never widening redirect URIs to wildcards.
+- [ ] SPA callbacks have proper routing/fallbacks, never using hash-router fragments as registered redirect URIs.
+- [ ] Callback pages are minimal, omitting external analytics/tracking/scripts prior to code processing.
+- [ ] Callback serves `Referrer-Policy: no-referrer` and appropriate cache headers; cleans URLs promptly after safe handling.
+- [ ] Codes, verifiers, ID Tokens, and AT/RT never linger in full URLs, history, shared logs, or analytics.
+- [ ] CSP/XSS protections are active without pretending CSP or `history.replaceState` undoes URL token exposure.
+- [ ] Cookie `SameSite` across top-level GET, `response_mode=form_post`, and third-party cookie limits tested in real browsers.
+- [ ] Service Workers/CDNs never mis-cache callbacks or log code-bearing `request.url` to telemetry.
 
 ### 19.4. BFF / Spring Security
 
-- [ ] BFF dùng **confidential client credentials ở backend**, token vault server-side; browser nhận HttpOnly session cookie.
-- [ ] Spring OAuth2 client registration `redirect-uri` khớp AS registration và framework redirection endpoint.
-- [ ] Đảm bảo PKCE `S256`, state/issuer binding và OIDC validation theo SDK/security profile thực tế.
-- [ ] External base URL/forwarded headers chỉ đến từ **trusted proxy/allowlist**, không tin Host do attacker tùy ý điều khiển.
-- [ ] Callback xử lý trước khi tạo session, redirect về relative internal path sạch sau success.
-- [ ] Cookie `Secure`/`HttpOnly`/`SameSite`/`__Host-` theo ngữ cảnh, server-side session invalidation và CSRF protection.
-- [ ] Logout session/RT revocation là workflow riêng; redirect URI đúng không chứng minh token đã được revoke.
-- [ ] Resource Server vẫn kiểm tra AT đúng issuer, audience, expiry, scope, token type và quyền object/tenant.
+- [ ] BFF uses **confidential client credentials backend-side** and server-side token vaults; browsers receive `HttpOnly` session cookies.
+- [ ] Spring OAuth2 client `redirect-uri` matches AS registration and the framework's redirection endpoint.
+- [ ] PKCE `S256`, state/issuer binding, and OIDC validation verified against actual SDK/security profile behavior.
+- [ ] External base URLs/forwarded headers come strictly from **trusted proxies/allowlists**, never attacker-controlled `Host` headers.
+- [ ] Callback finishes validation before creating sessions, redirecting cleanly to safe relative internal paths on success.
+- [ ] Context-appropriate `Secure`/`HttpOnly`/`SameSite`/`__Host-` cookies, server-side session invalidation, and CSRF protection enabled.
+- [ ] Session logout/RT revocation runs as an explicit workflow; valid redirect URIs never prove tokens were revoked.
+- [ ] Resource Servers still verify AT issuer, audience, expiry, scope, token type, and object/tenant permissions.
 
-### 19.5. Rủi ro, logging và kiểm thử
+### 19.5. Risks, Logging, and Testing
 
-- [ ] Chặn open redirect trong `next`/`returnUrl` và không tin return path từ callback query.
-- [ ] Xóa registered URIs của domain/subdomain cũ, quản lý domain ownership/TLS.
-- [ ] Redact authorization `code`/`state`, PKCE verifier, AT/RT, ID Token và `Authorization`/`Cookie` tại CDN/proxy/APM/app logs.
-- [ ] Test error path: mismatch, denied consent, login_required, missing/duplicate/expired state, code reuse và token exchange failure.
-- [ ] Test AS mix-up/multi-issuer, cross-tenant/cross-client redirect, nonce/audience/signature mismatch.
-- [ ] Test CORS riêng với redirect matching; test HTTP vs HTTPS, ports, trailing slash, encoding và query.
-- [ ] Test SPA fallback 404, Service Worker caches, BFF forwarded headers và SameSite/form_post behavior.
-- [ ] Test callback race/replay nhiều nodes, không tạo session từ authorization response chưa verify.
-- [ ] Có incident runbook cho code/AT/RT leakage: revoke khi cần, kiểm tra RS enforcement, điều tra logs và sửa registration.
-- [ ] Chỉ dùng fake tokens/test users; không copy code/secret thật vào ticket, CI output hoặc tài liệu học.
+- [ ] Open redirects blocked in `next`/`returnUrl`; callback queries never supply trusted return paths.
+- [ ] Old domain/subdomain registered URIs pruned; domain ownership and TLS governed.
+- [ ] Authorization `code`/`state`, PKCE verifiers, AT/RT, ID Tokens, and `Authorization`/`Cookie` redacted across CDN/proxy/APM/app logs.
+- [ ] Error paths tested: mismatches, denied consent, `login_required`, missing/duplicate/expired state, code reuse, and token exchange failures.
+- [ ] Multi-issuer/AS mix-up, cross-tenant/cross-client redirects, and nonce/audience/signature mismatches tested.
+- [ ] CORS tested separately from redirect matching; HTTP vs. HTTPS, ports, trailing slashes, encodings, and queries tested.
+- [ ] SPA fallback 404s, Service Worker caches, BFF forwarded headers, and SameSite/`form_post` tested.
+- [ ] Multi-node callback races/replays tested; unverified authorization responses never mint sessions.
+- [ ] Incident runbook covers code/AT/RT leaks: revoking where needed, checking RS enforcement, auditing logs, and fixing registrations.
+- [ ] Uses fake tokens/test users exclusively; real codes/secrets never copied into tickets, CI logs, or documentation.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `3.1.2` Redirection Endpoint, `4.1` Authorization Code Grant, `4.1.3` token request và client/redirect binding.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** exact redirection URI matching với ngoại lệ native loopback phù hợp, PKCE, authorization code injection/CSRF, AS mix-up, redirect security và tránh các flow không an toàn.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** `code_verifier`, `code_challenge`, `S256` và bảo vệ authorization code bị intercept.
-- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** xác định issuer trong authorization response và giảm AS mix-up khi hỗ trợ.
-- **RFC 8252 — OAuth 2.0 for Native Apps:** loopback redirect URIs và dynamic port exception cho native clients, **không áp dụng như wildcard cho browser apps**.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** `Authorization: Bearer`, rủi ro token ở URI query và cách RS bảo vệ API.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** token type/audience/issuer trong JWT access token và phân biệt với OIDC ID Token.
-- **RFC 7009 / RFC 7662:** Token Revocation và Introspection khi AT/RT bị lộ hoặc phiên/grant bị thu hồi.
-- **OpenID Connect Core 1.0:** Authorization Code Flow, Authentication Response, ID Token validation, `nonce`, `state` và các flow legacy.
-- **OpenID Connect Discovery 1.0:** trusted issuer metadata, authorization/token/JWKS endpoints và client/OP trust boundary.
-- **OAuth 2.0 Form Post Response Mode:** authorization response qua HTTP POST khi AS/RP hỗ trợ, bảo vệ cookie/CSRF/callback.
-- **OAuth 2.0 for Browser-Based Applications (IETF guidance):** public browser clients, Code+PKCE, token storage và BFF pattern.
-- **MDN Web Docs — SameSite cookies, Referrer-Policy, CORS, History API, Service Workers:** hành vi browser, cookie cross-site callback, referrer và routing/cache.
-- **OWASP OAuth 2.0 Cheat Sheet / Session Management Cheat Sheet / API Security Top 10:** redirect validation, CSRF, XSS, session cookies và object-level authorization.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `3.1.2` Redirection Endpoint, `4.1` Authorization Code Grant, `4.1.3` token requests, and client/redirect binding.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** exact redirection URI matching with narrow native loopback exceptions, PKCE, authorization code injection/CSRF, AS mix-up, redirect security, and avoiding unsafe flows.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** `code_verifier`, `code_challenge`, `S256`, and defending intercepted authorization codes.
+- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** identifying issuers in authorization responses to mitigate AS mix-up when supported.
+- **RFC 8252 — OAuth 2.0 for Native Apps:** loopback redirect URIs and dynamic port exceptions for native clients, **never applied as browser app wildcards**.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** `Authorization: Bearer`, URI query token risks, and RS API protection.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** token type/audience/issuer in JWT access tokens vs. OIDC ID Tokens.
+- **RFC 7009 / RFC 7662:** Token Revocation and Introspection when AT/RT leak or sessions/grants are revoked.
+- **OpenID Connect Core 1.0:** Authorization Code Flow, Authentication Responses, ID Token validation, `nonce`, `state`, and legacy flows.
+- **OpenID Connect Discovery 1.0:** trusted issuer metadata, authorization/token/JWKS endpoints, and client/OP trust boundaries.
+- **OAuth 2.0 Form Post Response Mode:** authorization responses over HTTP POST when supported by AS/RP, protecting cookies/CSRF/callbacks.
+- **OAuth 2.0 for Browser-Based Applications (IETF guidance):** public browser clients, Code+PKCE, token storage, and the BFF pattern.
+- **MDN Web Docs — SameSite cookies, Referrer-Policy, CORS, History API, Service Workers:** browser behavior, cross-site callback cookies, referrers, and routing/caching.
+- **OWASP OAuth 2.0 Cheat Sheet / Session Management Cheat Sheet / API Security Top 10:** redirect validation, CSRF, XSS, session cookies, and object-level authorization.
 
-**Ghi nhớ:** **Redirect URI là điểm đến có đăng ký của OAuth/OIDC authorization response, không phải một return URL tùy ý.** Trong browser app, hãy dùng **HTTPS callback URI cụ thể, so khớp chính xác, Authorization Code + PKCE `S256`, state/browser transaction binding, issuer mix-up defense và OIDC ID Token validation khi áp dụng**. SPA public client và BFF confidential client có cơ chế token exchange/storage khác nhau; **CORS, cookie SameSite, router fallback và reverse proxy** phải được cấu hình tương ứng, không dùng wildcard để giải quyết lỗi. Sau callback, **không đưa AT/RT vào URL**, làm sạch authorization code và redaction logs; Resource Server vẫn phải thực thi issuer, audience, scope, thời hạn, trạng thái revoke và quyền trên từng tài nguyên. Một redirect URI đúng là **điều kiện cần**, không phải bằng chứng duy nhất rằng đăng nhập và phân quyền đã an toàn.
+**Takeaway:** **A Redirect URI is the registered destination for an OAuth/OIDC authorization response, not an arbitrary return URL.** In browser apps, use **exact HTTPS callback URIs with exact matching, Authorization Code + PKCE `S256`, state/browser transaction binding, issuer mix-up defenses, and OIDC ID Token validation where applicable**. Public SPA clients and confidential BFFs differ in where token exchange and storage occur; **CORS, cookie SameSite, router fallbacks, and reverse proxies** must align accordingly without resorting to wildcards. Post-callback, **keep AT/RT out of URLs**, clear authorization codes, and redact logs; Resource Servers must still enforce issuer, audience, scope, lifetime, revocation state, and per-resource permissions. A valid redirect URI is a **necessary condition**, never sole proof that login and authorization are secure.

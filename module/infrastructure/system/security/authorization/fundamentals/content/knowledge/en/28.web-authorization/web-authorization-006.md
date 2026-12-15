@@ -1,68 +1,68 @@
-# Form action authorization: kiểm soát quyền khi gửi biểu mẫu web
+# Form Action Authorization: Access Control on Web Form Submissions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi người dùng nhấn **Lưu**, **Gửi duyệt**, **Phê duyệt** hoặc **Xóa** trên trang web, trình duyệt thường gửi một biểu mẫu (*HTML form*) hoặc một request tương đương do JavaScript tạo ra. Thuộc tính HTML `action` cho biết **đích gửi request**, còn `method` cho biết **phương thức HTTP**. Không thuộc tính nào tự xác nhận người gửi **được phép thực hiện hành động nghiệp vụ**.
+When a user clicks **Save**, **Submit for Review**, **Approve**, or **Delete** on a web page, the browser typically sends an HTML form (*HTML form*) or an equivalent JavaScript-generated request. The HTML `action` attribute specifies the **target URL**, and `method` specifies the **HTTP method**. Neither attribute proves the sender **is authorized to perform the business action**.
 
-**Form action authorization** là việc server xác minh **chủ thể nào được thực thi hành động nào, trên đối tượng nào, trong ngữ cảnh nào**, mỗi khi biểu mẫu được gửi. Không thể coi một nút bị ẩn, trường hidden, URL action ít người biết, CSRF token hợp lệ hoặc validation chạy ở browser là quyết định phân quyền.
+**Form action authorization** is the server's verification of **which subject is allowed to execute which action, on which object, in which context**, whenever a form is submitted. A hidden button, hidden input, obscure action URL, valid CSRF token, or browser-side validation can never serve as an authorization decision.
 
-Bài thuộc chương **Web authorization** trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung gắn với mục tiêu module: phân biệt **authentication** và authorization theo **subject–action–resource–context**, thực hành RBAC, ABAC, quyền theo đối tượng và tenant, thực thi ở server, quản trị chính sách, kiểm toán và kiểm thử các lỗ hổng truy cập.
+This lesson belongs to the **Web authorization** chapter in the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. Its content aligns with module objectives: distinguishing **authentication** from authorization by **subject–action–resource–context**, practicing RBAC, ABAC, object- and tenant-level permissions, server-side enforcement, policy governance, auditing, and testing access control flaws.
 
-Học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **HTML form action** với **canonical business action** và quyết định cấp quyền.
-2. Thiết kế server-side PEP/PDP/PIP cho các form tạo, sửa, phê duyệt, từ chối, xóa và upload.
-3. Giải thích **authentication, authorization, CSRF và validation** là các kiểm soát liên quan nhưng **không thay thế nhau**.
-4. Ngăn lạm dụng `formaction`, `formmethod`, hidden inputs, `intent`, method override, mass assignment và nested object ID.
-5. Áp RBAC/ABAC, ownership/ReBAC và tenant isolation theo từng form submission.
-6. Giữ kiểm tra quyền đến **điểm commit** bằng transaction guards, version, idempotency và fail closed.
-7. Kiểm thử UI và direct HTTP requests, phân biệt response từ chối với **thực sự không có side effect**.
+1. Distinguish an **HTML form action** from a **canonical business action** and an authorization decision.
+2. Design server-side PEP/PDP/PIP for create, update, approve, reject, delete, and upload forms.
+3. Explain why **authentication, authorization, CSRF, and validation** are related controls that **do not replace each other**.
+4. Prevent abuse of `formaction`, `formmethod`, hidden inputs, `intent`, method overrides, mass assignment, and nested object IDs.
+5. Apply RBAC/ABAC, ownership/ReBAC, and tenant isolation on every form submission.
+6. Maintain permission checks up to the **commit point** via transaction guards, versions, idempotency, and fail-closed behavior.
+7. Test UI flows and direct HTTP requests, distinguishing denial responses from **genuinely having zero side effects**.
 
-## 1. Form action là gì, authorization là gì?
+## 1. What Is a Form Action, and What Is Authorization?
 
-Một biểu mẫu HTML thông thường:
+A typical HTML form:
 
 ```html
 <form action="/courses/course-42/content" method="post">
   <label>
-    Tiêu đề
-    <input name="title" value="Nhập môn lập trình">
+    Title
+    <input name="title" value="Introduction to Programming">
   </label>
-  <button type="submit">Lưu bản nháp</button>
+  <button type="submit">Save Draft</button>
 </form>
 ```
 
-Khi nhấn nút, browser gửi dữ liệu tới đường dẫn trong `action`, theo `method` đã khai báo. **HTML không biết người dùng có quyền cập nhật khóa học hay không.**
+Upon clicking submit, the browser sends the form data to the path in `action` using the declared `method`. **HTML has no idea whether the user is permitted to update the course.**
 
 ```text
-<form action="...">    -> Chỉ định nơi gửi request
-method="post"          -> Chỉ định HTTP method
-<button>               -> Cơ chế kích hoạt gửi form
-<input name="title">    -> Dữ liệu do browser/client gửi
+<form action="...">    -> Specifies where to send the request
+method="post"          -> Specifies the HTTP method
+<button>               -> Mechanism triggering submission
+<input name="title">    -> Client/browser-supplied data
 
 Server:
-  authentication      -> Ai đang gọi?
-  authorization       -> Có được course:update_content trên course-42 không?
-  validation          -> title hợp lệ về kiểu, độ dài, nghiệp vụ?
-  execution guard     -> Quyền, trạng thái và version còn đúng khi commit?
+  authentication      -> Who is calling?
+  authorization       -> Permitted for course:update_content on course-42?
+  validation          -> Does title satisfy type, length, business rules?
+  execution guard     -> Are permissions, state, and version still valid at commit?
 ```
 
-Một client có thể bỏ qua form và gửi HTTP request trực tiếp bằng công cụ kiểm thử, script hoặc phần mềm khác. Vì vậy **nơi đáng tin để cấp quyền là backend**, không phải giao diện HTML.
+A client can bypass the form and send HTTP requests directly with testing tools, scripts, or custom software. Hence the **only trustworthy place to enforce permissions is the backend**, not the HTML interface.
 
-### Ví dụ lỗ hổng
+### Vulnerability Example
 
-Một học viên được mở trang thông tin khóa học nhưng không thấy nút “Phê duyệt”. Tuy nhiên, người này biết endpoint:
+A student can open the course info page and does not see an "Approve" button. However, the student discovers the endpoint:
 
 ```http
 POST /api/tenants/tenant-A/courses/course-42/publication-requests/review-77/approve
-Cookie: session=<session-cua-hoc-vien>
+Cookie: session=<student-session>
 ```
 
-Nếu server chỉ yêu cầu đã đăng nhập rồi cập nhật `status="approved"`, đó là lỗi **Broken Function Level Authorization (BFLA)** dù giao diện không có nút.
+If the server only checks that the user is logged in and updates `status="approved"`, that is **Broken Function Level Authorization (BFLA)** despite the button being absent from the UI.
 
-## 2. Kịch bản xuyên suốt: sửa khóa học và phê duyệt xuất bản
+## 2. Running Scenario: Course Editing and Publication Approval
 
-Xét tenant A:
+Consider tenant A:
 
 ```text
 course-42:
@@ -71,13 +71,13 @@ course-42:
   version = 12
 
 An:
-  editor được phân công course-42
+  editor assigned to course-42
 
 Bình:
-  academic_reviewer được phân công course-42
+  academic_reviewer assigned to course-42
 
 Dũng:
-  viewer course-42, không có quyền edit/approve
+  viewer of course-42, no edit/approve permissions
 
 publication-request rev-77:
   courseId = course-42
@@ -87,82 +87,82 @@ publication-request rev-77:
   courseVersionAtSubmission = 12
 ```
 
-Hệ thống cần ba thao tác khác nhau:
+The system requires distinct operations:
 
-| Form | Canonical action server | Chủ thể được phép theo ví dụ |
+| Form | Server canonical action | Permitted subject in example |
 | --- | --- | --- |
-| Lưu bản nháp | `course:update_content` | Editor được phân công, course còn draft |
-| Phê duyệt đề nghị xuất bản | `course:approve_publication` | Reviewer hợp lệ, **khác người đề xuất**, request pending |
-| Từ chối đề nghị xuất bản | `course:reject_publication` | Reviewer hợp lệ, request pending |
-| Xuất bản thực tế | `course:publish` | Publisher/worker theo workflow riêng và approval còn hiệu lực |
+| Save draft | `course:update_content` | Assigned editor, course still draft |
+| Approve publication request | `course:approve_publication` | Valid reviewer, **different from proposer**, request pending |
+| Reject publication request | `course:reject_publication` | Valid reviewer, request pending |
+| Actual publication | `course:publish` | Publisher/worker per separate workflow and valid approval |
 
-**Phê duyệt không đồng nghĩa thực thi xuất bản**. Một biểu mẫu mang nhãn “Phê duyệt” không nên gọi trực tiếp `course:publish` trừ khi đó thực sự là action được policy và workflow thiết kế cho phép.
+**Approval does not equal executing publication.** A form labeled "Approve" should not directly invoke `course:publish` unless that is genuinely the action permitted by policy and workflow design.
 
-### Bất biến bảo mật
+### Security Invariant
 
 ```text
-Nếu actor thiếu một Permit đáng tin cho canonical action
-trên resource/tenant/context đã xác minh:
-  KHÔNG sửa course/proposal
-  KHÔNG tạo event/job/email/file nghiệp vụ trái quyền
-  KHÔNG tiết lộ dữ liệu ngoài scope
+If actor lacks a trustworthy Permit for canonical action
+on verified resource/tenant/context:
+  DO NOT modify course/proposal
+  DO NOT emit business events/jobs/emails/files unlawfully
+  DO NOT disclose out-of-scope data
 ```
 
-Một HTTP `403` được trả **sau khi** đã ghi database không đáp ứng bất biến này.
+An HTTP `403` returned **after** writing to the database violates this invariant.
 
-## 3. Threat model: những gì người dùng có thể thay đổi
+## 3. Threat Model: What Users Can Tamper With
 
-Dữ liệu từ browser là **input không đáng tin** kể cả khi được render từ server trước đó.
+Data coming from a browser is **untrusted input** even if originally rendered by the server.
 
-Một user có thể:
+A user can:
 
-- Dùng Developer Tools để bật nút `disabled` hoặc hiện phần form bị `hidden`.
-- Thay `action` sang endpoint quản trị; thêm `formaction` trên submit button.
-- Thay `method`, gửi `POST`/`PATCH` trực tiếp hoặc dùng method override.
-- Sửa hidden inputs `courseId`, `tenantId`, `ownerId`, `role`, `approvedBy`, `intent`.
-- Thêm property không có trên UI như `status=published` hoặc `isAdmin=true`.
-- Gửi form submit trước khi client-side validation hoàn tất.
-- Gửi lại request cũ khi tài nguyên đã đổi trạng thái hoặc quyền đã bị thu hồi.
-- Đổi object ID sang course của người khác trong cùng tenant hoặc tenant khác.
-- Gửi nhiều request cùng lúc để khai thác race condition.
-- Gửi trực tiếp tới endpoint v1, AJAX/JSON, GraphQL hoặc worker không đi qua UI.
-- Dùng cookie của người khác qua CSRF nếu hệ thống thiếu CSRF defense.
-- Truyền dữ liệu form của một hành động vào endpoint của hành động khác.
+- Use Developer Tools to enable `disabled` buttons or unhide `hidden` form sections.
+- Change `action` to an admin endpoint; add `formaction` onto submit buttons.
+- Change `method`, send `POST`/`PATCH` directly, or use method overrides.
+- Modify hidden inputs `courseId`, `tenantId`, `ownerId`, `role`, `approvedBy`, `intent`.
+- Inject properties absent from the UI such as `status=published` or `isAdmin=true`.
+- Submit forms before client-side validation completes.
+- Replay old requests after resource state changed or permissions were revoked.
+- Swap object IDs to another user's course within the same tenant or another tenant.
+- Send concurrent requests to exploit race conditions.
+- Hit v1 endpoints, AJAX/JSON, GraphQL, or workers directly without going through UI.
+- Abuse another user's cookies via CSRF if CSRF defenses are missing.
+- Send form data intended for one action into another action's endpoint.
 
-**Threat model không chỉ có attacker chưa đăng nhập.** Một user hợp lệ với quyền thấp là nguồn kiểm thử quan trọng.
+**The threat model does not consist only of unauthenticated attackers.** Low-privileged valid users are an essential testing source.
 
-## 4. Authentication, authorization, CSRF và validation: bốn câu hỏi riêng
+## 4. Authentication, Authorization, CSRF, and Validation: Four Distinct Questions
 
-| Cơ chế | Trả lời câu hỏi | Không thay thế |
+| Mechanism | Question answered | Does not replace |
 | --- | --- | --- |
-| **Authentication** | Ai đang tạo request? | Người đó được sửa course nào |
-| **Authorization** | Actor có quyền thực thi action trên resource/context này? | Form được gửi từ trang nào |
-| **CSRF protection** | Request dùng credential dạng ambient (như cookie) có nguồn/ý định hợp lệ theo cơ chế CSRF không? | Quyền nghiệp vụ actor |
-| **Input validation** | Dữ liệu có đúng schema/giới hạn/ngữ nghĩa không? | Actor có quyền cập nhật dữ liệu đó |
+| **Authentication** | Who is making the request? | Which courses that person may edit |
+| **Authorization** | Is the actor allowed this action on this resource/context? | Which page the form was submitted from |
+| **CSRF protection** | Did an ambient-credential request (e.g. cookie) come from a valid origin/intent per CSRF rules? | Actor's business permissions |
+| **Input validation** | Does data fit schema/bounds/semantics? | Actor's permission to update that data |
 
-Ví dụ một POST có **session hợp lệ, CSRF token hợp lệ và title hợp lệ** vẫn bị **Deny** nếu actor chỉ là viewer.
+For instance, a POST with a **valid session, valid CSRF token, and valid title** must still be **Denied** if the actor is only a viewer.
 
-Ngược lại, một editor có quyền sửa course nhưng request cross-site lạm dụng cookie vẫn phải vượt qua CSRF protection để thao tác được chấp nhận. **Có quyền không làm CSRF tự biến mất**.
+Conversely, an editor permitted to edit a course must still clear CSRF protection if a cross-site request abuses their cookies. **Having permission does not make CSRF vanish.**
 
-### Hai kiểm thử phải độc lập
+### Two Independent Tests
 
 ```text
 Test A — Authorization:
-  Dũng gửi POST hợp lệ, có CSRF token của chính Dũng,
-  nhưng không có course:update_content.
+  Dũng sends valid POST with Dũng's own CSRF token,
+  but lacks course:update_content.
   -> Deny.
 
 Test B — CSRF:
-  An có quyền course:update_content,
-  nhưng request dùng cookie thiếu CSRF proof cần thiết.
+  An holds course:update_content,
+  but cookie-based request lacks required CSRF proof.
   -> Reject.
 ```
 
-Đừng chỉ kiểm thử “thiếu CSRF token” rồi cho rằng quyền update đã được bảo vệ.
+Do not test only "missing CSRF token" and assume update permissions are protected.
 
-## 5. Mô hình subject–action–resource–context cho form
+## 5. Subject–Action–Resource–Context Model for Forms
 
-Đối với `POST /courses/course-42/content`:
+For `POST /courses/course-42/content`:
 
 ```text
 subject:
@@ -172,7 +172,7 @@ subject:
   courseRelation = editor
 
 action:
-  course:update_content (do server xác định)
+  course:update_content (server-determined)
 
 resource:
   id = course-42
@@ -182,14 +182,14 @@ resource:
 
 context:
   requestedWriteFields = [title, description]
-  requestAuthnFreshness = đáp ứng yêu cầu
+  requestAuthnFreshness = satisfied
   policyVersion = course-authz-v4
-  serverTime = thời gian tin cậy
+  serverTime = trusted clock
 ```
 
-PDP xét actor/action/resource/context; PEP thực thi kết quả, không chỉ hiển thị/ẩn form.
+The PDP evaluates actor/action/resource/context; the PEP enforces the decision, not merely showing/hiding the form.
 
-### Đối với approval form
+### For the Approval Form
 
 ```text
 subject = user:Binh
@@ -198,67 +198,67 @@ resource = publication request rev-77, course-42, tenant-A
 context:
   review status = pending
   proposedBy = user:An
-  course status/version = phù hợp đề nghị
+  course status/version = matches proposal
   reviewer assignment active
   actor != proposedBy
 ```
 
-Nếu client đổi `proposedBy` trong hidden input từ Bình sang An, PDP vẫn phải dùng **giá trị từ proposal store**.
+If the client alters `proposedBy` in a hidden input from Bình to An, the PDP must still use the **value from the proposal store**.
 
-## 6. RBAC, ABAC, ReBAC, ownership và tenant cùng tham gia
+## 6. RBAC, ABAC, ReBAC, Ownership, and Tenant All Participate
 
-Không đủ khi chỉ có `isLoggedIn()` hay `hasRole("editor")` toàn account.
+Account-wide `isLoggedIn()` or `hasRole("editor")` is insufficient.
 
-| Lớp policy | Minh họa |
+| Policy layer | Illustration |
 | --- | --- |
-| RBAC | User có `content_editor` hoặc `academic_reviewer` trong đúng tenant |
-| ReBAC/object relation | User được phân công `editor` hoặc `reviewer` trên **course-42** |
-| ABAC | Course còn `draft` để edit; review còn `pending` để approve |
-| Ownership | Owner có các quyền **được định nghĩa rõ** trên course, không mặc định mọi quyền |
-| Tenant isolation | Resource và membership thuộc cùng tenant authoritative |
-| SoD | Người đề xuất không tự phê duyệt đề nghị của mình |
-| Field-level | Edit title/description nhưng không sửa tenant/owner/status |
-| Context | Session đủ độ tin cậy, token/approval còn hiệu lực, thời hạn và version |
+| RBAC | User holds `content_editor` or `academic_reviewer` in the right tenant |
+| ReBAC/object relation | User is assigned `editor` or `reviewer` on **course-42** |
+| ABAC | Course is `draft` to edit; review is `pending` to approve |
+| Ownership | Owner holds **explicitly defined** rights on the course, not every right by default |
+| Tenant isolation | Resource and membership belong to the same authoritative tenant |
+| SoD | Proposer cannot self-approve their own proposal |
+| Field-level | Edit title/description, never tenant/owner/status |
+| Context | Session meets assurance level, token/approval valid, expiry and version |
 
-### Tenant admin không mặc nhiên là reviewer mọi course
+### Tenant Admin Is Not Automatically Reviewer of All Courses
 
-Một tenant admin có thể quản lý membership nhưng không được đọc mọi ghi chú nội bộ hoặc approve đề nghị do chính mình tạo nếu policy nghiệp vụ cấm. **Tên role không thay permission cho một action cụ thể**.
+A tenant admin may manage memberships without being permitted to read internal notes or self-approve proposals if business policy forbids it. **Role names do not substitute for action-specific permissions.**
 
-### Cùng tenant vẫn có BOLA
+### BOLA Still Exists Within the Same Tenant
 
-An có quyền sửa course 42 không đồng nghĩa được sửa course 43 dù cả hai cùng tenant A. Phải kiểm tra quan hệ editor/owner trên **object được gọi**.
+An's permission to edit course 42 does not grant editing course 43 even though both are in tenant A. Check editor/owner relations on the **target object**.
 
-## 7. HTML hiển thị quyền là UX, không phải enforcement
+## 7. HTML Reflecting Permissions Is UX, Not Enforcement
 
-Giao diện nên giúp user biết mình có thể làm gì:
+The UI should help users see what they can do:
 
 ```html
-<!-- Chỉ render khi view model server cho biết có thể lưu.
-     Điều này không thay POST authorization. -->
+<!-- Rendered only when server view model indicates saving is possible.
+     Does not replace POST authorization. -->
 <form action="/api/tenants/tenant-A/courses/course-42/content"
       method="post">
-  <label for="title">Tiêu đề</label>
+  <label for="title">Title</label>
   <input id="title" name="title" required maxlength="200">
   <input type="hidden" name="_csrf" value="SERVER_ISSUED_TOKEN">
-  <button type="submit">Lưu bản nháp</button>
+  <button type="submit">Save Draft</button>
 </form>
 ```
 
-Một ứng dụng khác có thể giữ nút disabled cùng thông báo vì sao không có quyền. Cả hai đều là **presentation**.
+Another app might keep the button disabled with a tooltip explaining why permission is missing. Both are **presentation**.
 
-### Ẩn/disabled không bảo vệ endpoint
+### Hidden/Disabled Does Not Protect Endpoints
 
 ```html
-<button type="submit" disabled>Phê duyệt</button>
+<button type="submit" disabled>Approve</button>
 ```
 
-User có thể bỏ disabled hoặc tự gửi request. Thậm chí một trang mà **không render form** vẫn không an toàn nếu endpoint tiếp tục nhận request trái quyền.
+Users can remove `disabled` or craft direct requests. Even a page that **omits rendering the form entirely** remains vulnerable if the endpoint accepts unauthorized requests.
 
-### Permission snapshot cấp cho frontend có thể lỗi thời
+### Permission Snapshots Sent to Frontend Can Go Stale
 
-Một API có thể trả `canApprove=true` để UI hiển thị nút. Sau đó reviewer bị revoke. Khi submit, backend phải **đánh giá lại** quyền tại thời điểm request và trước commit theo consistency policy, không tin snapshot của UI.
+An API might return `canApprove=true` so the UI shows the button, and then the reviewer is revoked. Upon submission, the backend must **re-evaluate** permissions at request time and before commit per consistency policy, never trusting UI snapshots.
 
-## 8. Thuộc tính action/method không phải danh tính của business action
+## 8. `action`/`method` Attributes Are Not the Business Action's Identity
 
 ```html
 <form action="/api/courses/course-42/approve" method="post">
@@ -266,9 +266,9 @@ Một API có thể trả `canApprove=true` để UI hiển thị nút. Sau đó
 </form>
 ```
 
-`action` là đường dẫn HTTP, không phải policy decision. Một URL có chữ `approve` cũng không chứng minh caller có `course:approve_publication`.
+`action` is an HTTP path, not a policy decision. A URL containing the word `approve` does not prove the caller holds `course:approve_publication`.
 
-Phân biệt:
+Distinguish:
 
 ```text
 HTML form action URL:
@@ -281,28 +281,28 @@ Trusted resource:
   proposal 77 -> course 42 -> tenant A
 
 Actual actor:
-  session principal, không phải input hidden
+  session principal, not hidden input
 
 Enforcement:
   server route/domain service -> PEP/PDP -> guarded write
 ```
 
-**Server tự mapping route/command tới canonical action**, không nhận action name tự chọn từ client như bằng chứng.
+**The server maps routes/commands to canonical actions**, never trusting client-selected action names as proof.
 
-### Endpoint aliases và legacy routes
+### Endpoint Aliases and Legacy Routes
 
-Nếu `POST /v1/course/42/set-status` cũng có thể approve/publish, nó phải đi qua cùng domain guard với endpoint mới. Đổi URL khó đoán, đổi tên button hoặc thêm middleware chỉ ở v2 không bảo vệ các entry point khác.
+If `POST /v1/course/42/set-status` can also approve/publish, it must pass through the same domain guard as the new endpoint. Obscuring URLs, renaming buttons, or adding middleware only to v2 leaves alternate entry points exposed.
 
-## 9. Nhiều nút submit, formaction và formmethod
+## 9. Multiple Submit Buttons, `formaction`, and `formmethod`
 
-Một HTML form có thể chứa nhiều submit buttons:
+An HTML form can have multiple submit buttons:
 
 ```html
 <form action="/courses/course-42/save" method="post">
-  <input name="title" value="Khóa học mới">
+  <input name="title" value="New Course">
 
   <button type="submit" name="intent" value="save">
-    Lưu bản nháp
+    Save Draft
   </button>
 
   <button
@@ -311,25 +311,25 @@ Một HTML form có thể chứa nhiều submit buttons:
     value="submit-review"
     formaction="/courses/course-42/submit-review"
     formmethod="post">
-    Gửi duyệt
+    Submit for Review
   </button>
 </form>
 ```
 
-Thuộc tính `formaction`/`formmethod` trên submitter có thể ghi đè action/method của form. Client có thể tự gửi đến **bất kỳ endpoint mà họ biết**, không cần thực sự có nút.
+`formaction`/`formmethod` on a submitter override the form's action/method. Clients can submit directly to **any known endpoint**, without needing a button at all.
 
-### Quy tắc server
+### Server Rules
 
-- Endpoint `/save` phải map tới `course:update_content`.
-- Endpoint `/submit-review` phải map tới `course:request_publication_review`.
-- Không xử lý `intent=approve` trên endpoint lưu nháp để thực hiện approval.
-- Nếu thiết kế một endpoint nhận `intent`, server chỉ chấp nhận **enum các command được định nghĩa** rồi đánh giá authorization riêng **cho đúng command đã chọn**, không coi intent là quyền.
-- Server không tin `formaction`, `formmethod`, labels hoặc thứ tự nút có thể chứng minh actor.
+- `/save` must map to `course:update_content`.
+- `/submit-review` must map to `course:request_publication_review`.
+- Never process `intent=approve` on the save-draft endpoint to perform approval.
+- If designing a single endpoint taking `intent`, accept only an **enum of defined commands** and evaluate authorization separately **for the exact selected command**, never treating intent as permission.
+- The server never trusts `formaction`, `formmethod`, labels, or button order to prove actor authority.
 
-### Một lỗi dễ gặp
+### Common Pitfall
 
 ```ts
-// SAI: kiểm tra một quyền "edit" rồi thực hiện mọi intent.
+// WRONG: checks one "edit" permission then executes any intent.
 if (await canEditCourse(actor, course)) {
   if (req.body.intent === "approve") {
     await approvePublication(course.id);
@@ -339,11 +339,11 @@ if (await canEditCourse(actor, course)) {
 }
 ```
 
-Nếu có nhiều business actions, mỗi nhánh phải có **canonical action và policy riêng**; thậm chí tốt hơn là routes/commands riêng để audit và bảo trì.
+If multiple business actions exist, each branch needs its **own canonical action and policy**; even better, use separate routes/commands for auditability and maintainability.
 
-## 10. Hidden inputs không chứng minh quyền
+## 10. Hidden Inputs Do Not Prove Authority
 
-Form có thể có:
+A form may include:
 
 ```html
 <input type="hidden" name="tenantId" value="tenant-A">
@@ -353,52 +353,52 @@ Form có thể có:
 <input type="hidden" name="approved" value="true">
 ```
 
-**Tất cả đều sửa được từ client**. Hidden nghĩa là không hiển thị thông thường, không có nghĩa bí mật hoặc được ký.
+**All of these are client-modifiable.** Hidden means not normally displayed, not secret or signed.
 
-| Input | Có thể dùng làm | Không được dùng làm |
+| Input | May be used as | Must never be used as |
 | --- | --- | --- |
-| `courseId` | Selector để tìm object cần kiểm tra | Bằng chứng actor được sửa object |
-| `tenantId` | Requested tenant scope | Bằng chứng object thuộc tenant đó |
-| `ownerId` | Dữ liệu đề nghị trong quy trình transfer | Quyền owner hiện hành |
-| `role` | Lựa chọn role để đề nghị cấp | Role đang có của actor |
-| `approved` | Dữ liệu hiển thị/ý định từ client | Approval evidence đã xác minh |
-| `userId` | Target user đề nghị | Danh tính actual actor |
-| `_csrf` | CSRF proof do server cấp/kiểm tra | Permission trên course |
-| `version` | Optimistic concurrency precondition | Version authoritative trong DB |
+| `courseId` | Selector to look up target object | Proof actor may edit object |
+| `tenantId` | Requested tenant scope | Proof object belongs to that tenant |
+| `ownerId` | Proposed data in transfer workflow | Current owner authority |
+| `role` | Role choice proposed for assignment | Actor's current role |
+| `approved` | Client display/intent data | Verified approval evidence |
+| `userId` | Proposed target user | Actual actor identity |
+| `_csrf` | Server-issued/verified CSRF proof | Permission on the course |
+| `version` | Optimistic concurrency precondition | Authoritative DB version |
 
-### Server phải tải thuộc tính nguồn từ PIP
+### Server Must Load Source Attributes from PIP
 
-Không để hidden `ownerId`, `tenantId` hoặc `isAdmin` đi thẳng vào PDP làm bằng chứng người dùng có quyền.
+Never let hidden `ownerId`, `tenantId`, or `isAdmin` pass straight into the PDP as proof of user authority.
 
-## 11. HTTP semantics: GET không được làm mutation nhạy cảm
+## 11. HTTP Semantics: GET Must Not Execute Sensitive Mutations
 
-Một form HTML có thể dùng `method="get"` hoặc `method="post"`. Trình duyệt không hỗ trợ trực tiếp mọi method trong HTML form truyền thống; ứng dụng có thể dùng AJAX hoặc method override cho `PATCH/PUT/DELETE`.
+An HTML form uses `method="get"` or `method="post"`. Traditional HTML forms do not natively support all HTTP methods; apps use AJAX or method overrides for `PATCH/PUT/DELETE`.
 
-**GET nên chỉ truy xuất dữ liệu, không gây thay đổi nghiệp vụ nhạy cảm.** Ví dụ:
+**GET should only retrieve data, never cause sensitive business state changes.** For example:
 
 ```html
-<!-- SAI: mở link hoặc preview có thể kích hoạt xóa. -->
-<a href="/courses/course-42/delete?confirm=true">Xóa khóa học</a>
+<!-- WRONG: visiting link or preview could trigger deletion. -->
+<a href="/courses/course-42/delete?confirm=true">Delete Course</a>
 ```
 
-Một crawler, link preview hoặc browser prefetch có thể truy cập GET. Bảo vệ bằng CSRF chỉ là một phần; thiết kế phải không dùng GET làm hành động xóa, cấp role hoặc duyệt.
+A crawler, link preview, or browser prefetch can hit GET. CSRF protection is only part of the picture; the design must avoid using GET for deleting, granting roles, or approving.
 
-### Các route minh họa
+### Illustrative Routes
 
 | HTTP endpoint | Canonical action | Form/UX |
 | --- | --- | --- |
-| `GET /courses/42/edit` | `course:read_edit_form` hoặc kiểm tra quyền đọc dữ liệu form | Render form với field đúng quyền |
-| `POST /courses/42/content` | `course:update_content` | Lưu bản nháp |
-| `POST /courses/42/reviews/77/approve` | `course:approve_publication` | Phê duyệt |
-| `POST /courses/42/reviews/77/reject` | `course:reject_publication` | Từ chối |
-| `POST /courses/42/archive` | `course:archive` | Lưu trữ |
-| `GET /courses/42` | `course:read` | Trang sau redirect |
+| `GET /courses/42/edit` | `course:read_edit_form` or permission check to read form data | Render form with authorized fields |
+| `POST /courses/42/content` | `course:update_content` | Save draft |
+| `POST /courses/42/reviews/77/approve` | `course:approve_publication` | Approve |
+| `POST /courses/42/reviews/77/reject` | `course:reject_publication` | Reject |
+| `POST /courses/42/archive` | `course:archive` | Archive |
+| `GET /courses/42` | `course:read` | Post-redirect page |
 
-Phương thức/URL giúp định tuyến và xác định command; quyền vẫn phải xét trên actor/resource/context. **Một POST không tự an toàn hơn GET nếu thiếu authorization/CSRF.**
+Methods/URLs help route and identify commands; permissions still evaluate actor/resource/context. **A POST is not inherently safer than GET without authorization/CSRF.**
 
-## 12. Method override và các đường vào bất ngờ
+## 12. Method Overrides and Unexpected Entry Points
 
-Một số framework hỗ trợ:
+Some frameworks support:
 
 ```http
 POST /courses/course-42
@@ -407,56 +407,56 @@ Content-Type: application/x-www-form-urlencoded
 _method=DELETE&reason=test
 ```
 
-hoặc header `X-HTTP-Method-Override`. Nếu middleware authorization chạy dựa trên method **trước override** nhưng router thực thi `DELETE` **sau override**, có thể tạo bypass.
+or the `X-HTTP-Method-Override` header. If authorization middleware inspects the method **before override** while the router executes `DELETE` **after override**, a bypass can occur.
 
-### Bất biến khi method override được hỗ trợ
+### Invariants When Method Override Is Supported
 
-1. Quy tắc override được áp ở bước được kiểm soát, trước mapping canonical action.
-2. Chỉ cho method/route được thiết kế; không nhận override tùy ý.
-3. CSRF và authorization xét **business action thật sự được thực thi**.
-4. Không có một bản route bảo vệ POST nhưng DELETE alias bỏ guard.
-5. Kiểm thử trực tiếp POST, method override, AJAX PATCH/DELETE và legacy routes.
+1. Override rules apply at a controlled step before canonical action mapping.
+2. Allow only specifically designed methods/routes; reject arbitrary overrides.
+3. CSRF and authorization evaluate the **actual business action being executed**.
+4. Never protect a POST route while leaving a DELETE alias unguarded.
+5. Test POST, method overrides, AJAX PATCH/DELETE, and legacy routes directly.
 
-Nếu không có nhu cầu hỗ trợ method override, **tắt tính năng** để giảm bề mặt tấn công. Đừng dựa vào việc UI không render input `_method`.
+If method override is unnecessary, **disable it** to reduce attack surface. Never rely on the UI omitting `_method` inputs.
 
-## 13. Form parsing, validation và mass assignment
+## 13. Form Parsing, Validation, and Mass Assignment
 
-Với `application/x-www-form-urlencoded`, `multipart/form-data` hoặc JSON, parser backend phải xác định chính xác những property nào action được phép nhận.
+With `application/x-www-form-urlencoded`, `multipart/form-data`, or JSON, the backend parser must specify precisely which properties an action may accept.
 
-Ví dụ payload trái quyền:
+Example unauthorized payload:
 
 ```http
 POST /api/tenants/tenant-A/courses/course-42/content
 Content-Type: application/x-www-form-urlencoded
 
-title=Khóa học mới&status=published&ownerId=attacker
+title=New+Course&status=published&ownerId=attacker
 ```
 
-Một editor được đổi `title` không được đổi `status` hoặc `ownerId`. Không làm:
+An editor allowed to change `title` cannot change `status` or `ownerId`. Never do:
 
 ```ts
-// SAI: ghi mọi property có trong form.
+// WRONG: writes every property present in the form.
 await courseRepo.update(courseId, req.body);
 ```
 
-### DTO allowlist theo command
+### Per-Command DTO Allowlists
 
 ```text
 course:update_content accepts:
   title?: string
   description?: string
-  expectedVersion?: integer (chỉ dùng concurrency precondition)
-  _csrf: token (CSRF middleware xử lý, không ghi domain)
+  expectedVersion?: integer (concurrency precondition only)
+  _csrf: token (handled by CSRF middleware, never written to domain)
 
 course:approve_publication accepts:
-  optional reviewer comment theo policy
+  optional reviewer comment per policy
   _csrf: token
-  không nhận approvedBy/role/tenant/status từ client
+  never accepts approvedBy/role/tenant/status from client
 ```
 
-Không “lọc đi một số field nguy hiểm” kiểu blacklist; field mới sau này có thể vô tình được ghi. Dùng **allowlist** và từ chối unknown fields trong form nhạy cảm.
+Never use a blacklist trying to "strip a few dangerous fields"; newly added fields can accidentally become writable. Use **allowlists** and reject unknown fields on sensitive forms.
 
-### Duplicate parameters và nested keys
+### Duplicate Parameters and Nested Keys
 
 ```text
 role=viewer&role=admin
@@ -465,50 +465,50 @@ settings[roles][0]=admin
 __proto__[isAdmin]=true
 ```
 
-Nếu validation đọc **giá trị đầu** nhưng ORM ghi **giá trị cuối**, hoặc parser cho nested object tự động, authorization/validation có thể kiểm tra dữ liệu khác thực tế. Cần thống nhất parser semantics, reject duplicate keys nếu schema không cho array, giới hạn độ sâu/body size và tránh prototype-pollution khi merge object.
+If validation reads the **first** value while the ORM writes the **last** value, or if a parser automatically expands nested objects, authorization/validation can inspect different data from what executes. Align parser semantics, reject duplicate keys when the schema forbids arrays, bound nesting depth/body size, and guard against prototype pollution when merging objects.
 
-## 14. CSRF defense là điều kiện bổ sung, không phải authorization
+## 14. CSRF Defense Is Complementary, Not Authorization
 
-Khi cookie tự được gửi theo request, website bên ngoài có thể cố khiến browser của người có quyền gửi một state-changing request. **Cross-Site Request Forgery (CSRF)** cần được xử lý cho các hành động dựa trên ambient credentials.
+When cookies attach automatically to requests, an external website can try to make an authorized user's browser send a state-changing request. **Cross-Site Request Forgery (CSRF)** must be mitigated for actions relying on ambient credentials.
 
-Các kiểm soát phổ biến, tùy kiến trúc:
+Common controls, depending on architecture:
 
-- Anti-CSRF token có tính không đoán được, bind với session hoặc cơ chế signed double-submit triển khai đúng.
-- Kiểm tra `Origin` và/hoặc `Referer` theo allowlist tin cậy khi phù hợp.
-- Session cookie với `Secure`, `HttpOnly` và `SameSite` thích hợp; không dùng mỗi SameSite thay cơ chế CSRF khi threat model yêu cầu nhiều lớp.
-- Chặn state-changing GET và các content-type/cross-origin flow không phù hợp.
-- Với AJAX, header CSRF chỉ được chấp nhận khi server verify; header name có mặt không tự là chứng cứ.
-- Chú ý subdomain tin cậy, XSS và browser compatibility; CSRF token không giải quyết XSS cùng origin.
+- Unpredictable anti-CSRF tokens bound to sessions, or properly implemented signed double-submit schemes.
+- `Origin` and/or `Referer` verification against a trusted allowlist when appropriate.
+- Session cookies with `Secure`, `HttpOnly`, and appropriate `SameSite`; never rely on SameSite alone when threat models demand defense-in-depth.
+- Blocking state-changing GETs and inappropriate content-type/cross-origin flows.
+- For AJAX, CSRF headers are accepted only when server-verified; mere header presence is not proof.
+- Mind trusted subdomains, XSS, and browser compatibility; CSRF tokens do not stop same-origin XSS.
 
-### Hai mẫu form
+### Sample Form Pattern
 
 ```html
 <form action="/courses/course-42/content" method="post">
   <input type="hidden" name="_csrf"
-         value="TOKEN_DUOC_SERVER_CAP_CHO_SESSION">
-  <label for="course-title">Tiêu đề</label>
+         value="SERVER_ISSUED_SESSION_TOKEN">
+  <label for="course-title">Title</label>
   <input id="course-title" name="title">
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ```
 
-`_csrf` phải được middleware xác thực như anti-CSRF token; **nó không chứng minh** user có quyền update course.
+`_csrf` must be validated by middleware as an anti-CSRF token; **it does not prove** the user is permitted to update the course.
 
-### Kiểm tra độc lập
+### Independent Verification Sequence
 
 ```text
 1. Verify session + CSRF proof.
-2. Load resource/tenant/role/assignment từ nguồn đáng tin.
-3. PDP quyết định canonical action.
-4. Validate field và business state.
+2. Load resource/tenant/role/assignments from trusted sources.
+3. PDP decides canonical action.
+4. Validate fields and business state.
 5. Domain transaction guard + commit.
 ```
 
-Thứ tự validation và lookup có thể điều chỉnh vì performance và chống rò tồn tại, nhưng **không được ghi hoặc tiết lộ dữ liệu trái quyền** trong bất kỳ nhánh nào.
+Lookup and validation order may adjust for performance or anti-enumeration, yet **no branch may write or disclose unauthorized data**.
 
-## 15. Tạo mới resource: form create cần quyền trên parent
+## 15. Creating Resources: Create Forms Need Permission on the Parent
 
-Với `POST /tenants/tenant-A/departments/department-2/courses`, course chưa tồn tại nên không thể kiểm tra owner của course mới.
+For `POST /tenants/tenant-A/departments/department-2/courses`, the course does not exist yet, so ownership of the new course cannot be checked.
 
 ```text
 Virtual resource/collection:
@@ -519,30 +519,30 @@ Canonical action:
 
 Policy:
   authenticated actor
-  AND membership active tenant-A
-  AND actor có course:create trên department-2
-  AND department-2 thực sự thuộc tenant-A
-  AND input fields thuộc create allowlist
-  AND ownership/tenant/status được gán theo policy server
+  AND active membership in tenant-A
+  AND actor holds course:create on department-2
+  AND department-2 genuinely belongs to tenant-A
+  AND input fields belong to create allowlist
+  AND ownership/tenant/status assigned by server policy
 ```
 
-Payload nguy hiểm:
+Dangerous payload:
 
 ```json
 {
-  "title": "Khóa mới",
+  "title": "New Course",
   "tenantId": "tenant-B",
   "ownerId": "attacker",
   "status": "published"
 }
 ```
 
-Nếu client được chọn owner ban đầu, phải có **action chỉ định owner** hoặc ràng buộc target membership phù hợp; không tự suy mọi creator có quyền chọn bất kỳ owner/tenant.
+If clients can choose an initial owner, require a dedicated **assign-owner action** or target-membership constraint; never assume every creator can pick any owner/tenant.
 
-### Gán thuộc tính server sau parsing
+### Assigning Server Attributes After Parsing
 
 ```ts
-// Minh họa ý tưởng: body đã được parse allowlist.
+// Illustrative idea: body has passed allowlist parsing.
 const draft = {
   tenantId: verifiedParent.tenantId,
   departmentId: verifiedParent.id,
@@ -553,35 +553,35 @@ const draft = {
 };
 ```
 
-Không spread toàn bộ `req.body` sau các field do server tạo, vì có thể ghi đè `tenantId` và `ownerId`.
+Never spread `req.body` after server-assigned fields, as that can overwrite `tenantId` and `ownerId`.
 
-## 16. Nested form resource: parent ID không thay quyền trên object con
+## 16. Nested Form Resources: Parent ID Does Not Grant Permission on Child Objects
 
-Một biểu mẫu chấm bài:
+A grading form:
 
 ```http
 POST /tenants/tenant-A/courses/course-42/submissions/submission-19/review
 ```
 
-Backend có thể kiểm tra actor là reviewer của course 42, nhưng `submission-19` thực tế thuộc course 99. Nếu chỉ tin course ID trên URL, có BOLA/IDOR.
+The backend might check that the actor is a reviewer of course 42, while `submission-19` actually belongs to course 99. Trusting the URL's course ID creates BOLA/IDOR.
 
-**Phải kiểm tra quan hệ từ source-of-truth:**
+**Verify relationships from the source of truth:**
 
 ```text
 submission.courseId == course.id
 submission.tenantId == course.tenantId
 course.tenantId == authorizedTenantId
-actor có review action trên submission/course đúng scope
-payload chỉ ghi field được phép review
+actor holds review action on submission/course within scope
+payload writes only review-permitted fields
 ```
 
-Hidden `submissionId`, `studentId` hoặc `tenantId` vẫn là input chọn mục tiêu, không có thẩm quyền.
+Hidden `submissionId`, `studentId`, or `tenantId` remain target selectors, holding zero authority.
 
-### Form có nhiều danh sách đối tượng
+### Multi-Object Selection Forms
 
-Các checkbox dạng `selectedIds[]=...` trong bulk form phải được kiểm tra **từng object**, không chỉ một object mẫu. Nếu policy all-or-nothing, gặp object trái quyền phải rollback toàn batch; nếu hỗ trợ partial results, phải định nghĩa và audit từng item.
+Checkboxes like `selectedIds[]=...` in bulk forms must be checked **for every object**, not just a sample item. Under all-or-nothing policy, an unauthorized item rolls back the whole batch; if partial results are supported, define and audit per item.
 
-## 17. PIP/PDP/PEP/PAP trong luồng form
+## 17. PIP/PDP/PEP/PAP in Form Flows
 
 ```mermaid
 sequenceDiagram
@@ -605,18 +605,18 @@ sequenceDiagram
     R-->>B: Result / safe redirect
 ```
 
-- **PIP (Policy Information Point):** cung cấp role, membership, owner, assignment, tenant, state, approval, version từ backend.
-- **PDP (Policy Decision Point):** quyết định cho action được server xác định, trên đúng object/context.
-- **PEP (Policy Enforcement Point):** thực thi Deny/Permit tại route/domain service và chống side effect.
-- **PAP (Policy Administration Point):** quản trị action catalog, role permissions, SoD, workflow rules, versions/rollback.
+- **PIP (Policy Information Point):** supplies roles, memberships, owners, assignments, tenants, states, approvals, and versions from the backend.
+- **PDP (Policy Decision Point):** decides on the server-determined action for the exact object/context.
+- **PEP (Policy Enforcement Point):** enforces Deny/Permit at routes/domain services and blocks side effects.
+- **PAP (Policy Administration Point):** manages action catalogs, role permissions, SoD, workflow rules, and versions/rollbacks.
 
-Một framework chỉ có `requireLogin` middleware chưa bảo đảm có PEP cho từng business action.
+A framework having only `requireLogin` middleware does not ensure a PEP exists for each business action.
 
-## 18. TypeScript: hợp đồng dữ liệu dùng trong ví dụ
+## 18. TypeScript: Data Contracts Used in Examples
 
-Ví dụ sau dùng TypeScript theo phong cách HTTP server và repository giả định. **Đây là mã giảng dạy**: các interface như `courseRepo`, `authn`, `approvalRepo` và `tx` phải được cài đặt bằng framework thực tế, không tự hoạt động khi sao chép nguyên đoạn.
+The following uses TypeScript styled after a hypothetical HTTP server and repositories. **This is teaching code**: interfaces such as `courseRepo`, `authn`, `approvalRepo`, and `tx` must be implemented in a real framework and do not run out of the box if copied verbatim.
 
-### Principal, course và publication request
+### Principal, Course, and Publication Request
 
 ```ts
 type Role =
@@ -628,7 +628,7 @@ type Role =
 type CourseRelation = "viewer" | "editor" | "reviewer";
 
 type VerifiedIdentity = {
-  userId: string; // Đến từ authentication, không từ req.body.
+  userId: string; // From authentication, never from req.body.
 };
 
 type Membership = {
@@ -676,9 +676,9 @@ type Decision =
   | { effect: "Deny"; reason: string };
 ```
 
-Lưu ý: các type chứa từ `Verified` thể hiện **hợp đồng trust boundary**, không tự xác minh runtime. Không xây `VerifiedContext` bằng cách cast `req.body as VerifiedContext`.
+Note: types containing `Verified` express **trust-boundary contracts**, not automatic runtime verification. Never construct `VerifiedContext` by casting `req.body as VerifiedContext`.
 
-## 19. PIP resolver: lấy tenant, membership và relation từ nguồn đáng tin
+## 19. PIP Resolver: Loading Tenant, Membership, and Relations from Trusted Sources
 
 ```ts
 async function loadCourseContext(
@@ -759,19 +759,19 @@ async function loadCourseContext(
 }
 ```
 
-Các kết quả repository phải có nguồn tin cậy; PIP lỗi là **thiếu khả năng quyết định an toàn**, không có nghĩa actor được mặc định quyền. Việc tải nhiều nguồn trong Promise.all cũng có thể thấy snapshot khác thời điểm: cần **transaction/version guards** tại commit.
+Repository results must originate from trusted sources; PIP failure represents **inability to decide safely**, never default actor permissions. Fetching multiple sources via `Promise.all` can observe snapshots from slightly different instants: enforce **transaction/version guards** at commit time.
 
-### Phân biệt không tồn tại với PIP không khả dụng
+### Distinguishing Non-Existence from PIP Unavailability
 
-Một course không tìm thấy hoặc nằm ngoài scope có thể trả 404 theo visibility policy. Nếu membership service timeout, nên báo lỗi hạ tầng thích hợp (ví dụ 503), không tự coi user là admin.
+A missing or out-of-scope course may return 404 per visibility policy. If the membership service times out, return an appropriate infrastructure error (e.g., 503), never treating the user as an admin.
 
-## 20. PDP: policy cho thao tác sửa và phê duyệt
+## 20. PDP: Policy for Edit and Approval Operations
 
-Với policy minh họa:
+Under the illustrative policy:
 
-- Sửa bản nháp: actor là owner hoặc vừa có role `content_editor` vừa có relation `editor`; course `draft`.
-- Phê duyệt yêu cầu xuất bản: actor có role `academic_reviewer` và relation `reviewer`; proposal đang `pending`, course `review_pending`, version đúng, actor khác proposer và proposal chưa hết hạn.
-- Từ chối cũng phải có action riêng; không tự suy `approve` và `reject` là một quyền.
+- Edit draft: actor is owner or holds both role `content_editor` and relation `editor`; course is `draft`.
+- Approve publication request: actor holds role `academic_reviewer` and relation `reviewer`; proposal is `pending`, course is `review_pending`, version matches, actor differs from proposer, and proposal is unexpired.
+- Reject must also have its own action; never infer `approve` and `reject` share one permission.
 
 ```ts
 function decideCourseFormAction(
@@ -831,15 +831,15 @@ function decideCourseFormAction(
 }
 ```
 
-**Đây là policy ví dụ.** Có tổ chức cho owner sửa nội dung, nhưng không thể tự duyệt đề nghị của mình; có tổ chức yêu cầu hai approver hoặc phân tách approval/execution. Cần mô tả SoD và quorum cụ thể trong PAP.
+**This is an example policy.** One organization lets owners edit content yet forbids self-approving their own proposals; another requires two approvers or separates approval from execution. Define specific SoD and quorum rules in the PAP.
 
-### Vì sao `publicationRequest` phải authoritative?
+### Why Must `publicationRequest` Be Authoritative?
 
-Một input `<input name="proposedById">` có thể bị user chỉnh sửa. `proposedById` dùng để kiểm tra SoD phải lấy từ **đề nghị được lưu trong workflow store**.
+An `<input name="proposedById">` can be tampered with by the user. `proposedById` used for SoD verification must come from the **proposal stored in the workflow store**.
 
-## 21. Parser: strict form schema và field allowlist
+## 21. Parser: Strict Form Schema and Field Allowlist
 
-Ví dụ parser nhận dữ liệu của action `course:update_content`; CSRF token đã được middleware xử lý trước đó, không đưa vào domain model.
+Example parser handling `course:update_content` data; the CSRF token was already handled by middleware and is omitted from the domain model.
 
 ```ts
 type ContentPatch = {
@@ -880,7 +880,7 @@ function parseContentForm(input: unknown): Parsed {
     return { ok: false, reason: "BAD_CONTENT" };
   }
 
-  // Form data truyền string; không dùng Number(" ") vì thành 0.
+  // Form data arrives as strings; avoid Number(" ") becoming 0.
   if (
     typeof raw.expectedVersion !== "string" ||
     !/^(0|[1-9][0-9]*)$/.test(raw.expectedVersion)
@@ -908,13 +908,13 @@ function parseContentForm(input: unknown): Parsed {
 }
 ```
 
-Với form HTML có `_csrf` trong body, middleware cần **đọc và xác minh token, sau đó truyền body domain đã loại trường transport này**, hoặc parser có một allowlist riêng cho `_csrf` rồi tuyệt đối không lưu field đó vào resource. Đừng để parser reject mọi request hợp lệ chỉ vì token còn trong body.
+When HTML forms carry `_csrf` in the body, middleware must **read and verify the token, then forward a domain body stripped of transport fields**, or the parser must explicitly allow `_csrf` while never persisting it into the resource. Avoid letting the parser reject every valid request simply because the token remains in the body.
 
-### Chú ý duplicate keys
+### Note on Duplicate Keys
 
-Đoạn parser giả định body đã được **chuẩn hóa và kiểm soát duplicate keys** ở HTTP parsing layer. Với `title=A&title=B`, một số framework trả array hoặc chỉ lấy first/last. Cần **reject ambiguity** cho scalar fields, giới hạn body size và xử lý multipart riêng.
+This parser assumes the body has already been **normalized with duplicate-key controls** at the HTTP parsing layer. For `title=A&title=B`, some frameworks return an array or take only first/last. **Reject ambiguity** on scalar fields, cap body size, and handle multipart explicitly.
 
-## 22. PEP handler cho form lưu bản nháp
+## 22. PEP Handler for the Save-Draft Form
 
 ```ts
 async function saveDraftForm(
@@ -924,8 +924,8 @@ async function saveDraftForm(
   const actor = await authn.requireVerifiedUser(req);
   if (!actor) return res.sendStatus(401);
 
-  // Middleware CSRF đã verify session-bound proof.
-  // Body ở đây đã bỏ _csrf, chuẩn hóa scalar fields.
+  // CSRF middleware has verified session-bound proof.
+  // Body here has stripped _csrf and normalized scalar fields.
   const parsed = parseContentForm(req.domainFormBody);
   if (!parsed.ok) return res.sendStatus(400);
 
@@ -955,8 +955,8 @@ async function saveDraftForm(
     return res.sendStatus(409);
   }
 
-  // Hợp đồng: domain service tái kiểm tra tenant, relation/role,
-  // draft state, version và field allowlist ngay khi commit.
+  // Contract: domain service rechecks tenant, relation/role,
+  // draft state, version, and field allowlist at commit time.
   const result = await courseService.updateDraftWithGuards({
     actorId: ctx.actorId,
     courseId: ctx.course.id,
@@ -973,22 +973,22 @@ async function saveDraftForm(
 
   await auditApplied(req, "course:update_content", ctx.course.id);
 
-  // Post/Redirect/Get khi dùng form truyền thống.
+  // Post/Redirect/Get for traditional forms.
   return res.redirect(303,
     "/tenants/" + encodeURIComponent(ctx.tenantId) +
     "/courses/" + encodeURIComponent(ctx.course.id));
 }
 ```
 
-Các hàm service/audit/request context là **interfaces minh họa**. Việc có tên `updateDraftWithGuards` và truyền version **không tự chứng minh transaction an toàn**. Implementation phải thực sự kiểm tra hành động, quyền, field và state ở điểm ghi theo consistency contract.
+Service, audit, and request-context functions are **illustrative interfaces**. Having a method named `updateDraftWithGuards` and passing versions **does not by itself prove a transaction is safe**. The implementation must genuinely check action, permissions, fields, and state at the write point per consistency contract.
 
-### Redirect không thay authorization
+### Redirects Do Not Replace Authorization
 
-Sau POST thành công, `303 See Other` giúp browser chuyển sang GET và giảm nguy cơ bấm Refresh gửi lại form. Endpoint GET vẫn phải có read authorization; không để response redirect trở thành đường lộ dữ liệu ngoài scope.
+After a successful POST, `303 See Other` moves the browser to a GET and reduces accidental re-submissions on Refresh. The GET endpoint must still enforce read authorization; never let redirect responses leak out-of-scope data.
 
-## 23. PEP cho form phê duyệt: action riêng, proposal binding và SoD
+## 23. PEP for the Approval Form: Separate Action, Proposal Binding, and SoD
 
-Một form phê duyệt không nên gửi `approvedById`/`role` hay trạng thái từ client như thẩm quyền:
+An approval form must never submit client-supplied `approvedById`/`role` or status as authority:
 
 ```html
 <form
@@ -996,23 +996,23 @@ Một form phê duyệt không nên gửi `approvedById`/`role` hay trạng thá
   method="post">
   <input type="hidden" name="_csrf"
          value="SERVER_ISSUED_TOKEN">
-  <label for="comment">Nhận xét duyệt</label>
+  <label for="comment">Approval Comment</label>
   <textarea id="comment" name="comment" maxlength="1000"></textarea>
-  <button type="submit">Phê duyệt đề nghị</button>
+  <button type="submit">Approve Request</button>
 </form>
 ```
 
-Server xác định:
+The server determines:
 
 ```text
 actual approver = authenticated session
 canonical action = course:approve_publication
-proposal target = rev-77 từ repository
+proposal target = rev-77 from repository
 course + tenant = source-of-truth
 policy = reviewer + SoD + pending + version + TTL
 ```
 
-### Handler minh họa
+### Illustrative Handler
 
 ```ts
 async function approvePublicationForm(
@@ -1022,8 +1022,8 @@ async function approvePublicationForm(
   const actor = await authn.requireVerifiedUser(req);
   if (!actor) return res.sendStatus(401);
 
-  // Middleware CSRF/strict body parser xử lý phần transport;
-  // chỉ nhận comment theo schema, không nhận approvedBy/status.
+  // CSRF/strict body parser middleware handles transport;
+  // accepts comment per schema only, never approvedBy/status.
   const comment = parseApprovalComment(req.domainFormBody);
   if (!comment.ok) return res.sendStatus(400);
 
@@ -1053,8 +1053,8 @@ async function approvePublicationForm(
     return res.sendStatus(403);
   }
 
-  // Phải tái kiểm tra role/reviewer relation, proposer != actor,
-  // resource/tenant/status/expiry/version tại commit.
+  // Must recheck role/reviewer relation, proposer != actor,
+  // resource/tenant/status/expiry/version at commit.
   const result = await publicationService.approveWithGuards({
     approverId: ctx.actorId,
     tenantId: ctx.tenantId,
@@ -1079,16 +1079,16 @@ async function approvePublicationForm(
 }
 ```
 
-**Approval không đồng nghĩa publish.** Nếu có worker xuất bản sau khi duyệt, worker/domain service cần action `course:publish` và kiểm tra approval còn hiệu lực trong scope.
+**Approval does not equal publishing.** If a worker publishes after approval, the worker/domain service needs `course:publish` permission and checks that the approval remains valid within scope.
 
-## 24. SQL và transaction guards: không cho request cũ vượt quyền
+## 24. SQL and Transaction Guards: Preventing Stale Requests from Bypassing Permissions
 
-Một `POST` có thể Permit ở thời điểm `t1` rồi bị thu hồi quyền ở `t2` trước khi ghi ở `t3`. Đây là **TOCTOU — time-of-check/time-of-use**.
+A `POST` may Permit at time `t1` and be revoked at `t2` before writing at `t3`. This is **TOCTOU — time-of-check/time-of-use**.
 
-### Guard cho sửa draft
+### Guard for Editing a Draft
 
 ```sql
--- PostgreSQL-style: minh họa phần điều kiện khóa học.
+-- PostgreSQL-style: illustrates course-level conditions.
 UPDATE courses AS c
 SET title = :new_title,
     version = version + 1
@@ -1099,13 +1099,13 @@ WHERE c.tenant_id = :verified_tenant_id
 RETURNING c.course_id, c.version;
 ```
 
-Query này **chưa kiểm tra** editor role, relation, membership hay field set. Không được xem nó là toàn bộ authorization chỉ vì có tenant/status/version.
+This query **does not yet check** editor role, relation, membership, or field set. Never treat it as complete authorization simply because it checks tenant/status/version.
 
-### Đưa quyền liên quan vào kiểm tra tại ghi
+### Including Relevant Permissions at Write Time
 
 ```sql
--- Ví dụ giản lược; schema thực tế phải ràng buộc
--- relation, expiry, role và tenant đúng cách.
+-- Simplified example; real schema must bind
+-- relation, expiry, role, and tenant properly.
 UPDATE courses AS c
 SET title = :new_title,
     version = version + 1
@@ -1129,15 +1129,15 @@ WHERE c.tenant_id = :verified_tenant_id
   );
 ```
 
-Nếu policy yêu cầu **cả role `content_editor` và relation editor**, SQL minh họa còn cần role check hoặc một guard trong transaction. **Không được tự nới policy** khi chuyển PDP sang SQL.
+If policy requires **both the `content_editor` role and the editor relation**, the illustrative SQL also needs the role check or an equivalent transaction guard. **Never silently relax policy** when translating PDP logic into SQL.
 
-### Approval transaction
+### Approval Transaction
 
 ```text
 BEGIN TRANSACTION
   Lock publication request rev-77
-  Lock course-42/approval state phù hợp
-  Load current authenticated reviewer membership và relation
+  Lock course-42/approval state appropriately
+  Load current authenticated reviewer membership and relation
   Check request/course/tenant, status pending/review_pending
   Check course version == request.courseVersionAtSubmission
   Check requester != approver, expiry/quorum/policy
@@ -1145,143 +1145,143 @@ BEGIN TRANSACTION
   Else:
     UPDATE publication request status=approved, revision+1
     INSERT immutable approval evidence
-    INSERT audit/outbox event tương ứng
+    INSERT matching audit/outbox event
 COMMIT
 ```
 
-Nếu role/membership nằm ở service khác DB, transaction SQL đơn lẻ không thể khóa chúng. Cần thiết kế **revocation consistency** qua revision/lease, kiểm tra lại hoặc kiến trúc tương đương; không hứa chặn revoke tức thì nếu hệ thống không hỗ trợ.
+If roles/memberships reside in a separate service from the DB, a single SQL transaction cannot lock them. Design **revocation consistency** via revisions/leases, rechecks, or equivalent architecture; never promise instant revocation if the system cannot support it.
 
-## 25. CSRF token, form replay và idempotency khác nhau
+## 25. CSRF Tokens, Form Replay, and Idempotency Differ
 
-**CSRF token** bảo vệ một loại request forgery. Nó không mặc định có nghĩa “request chỉ chạy một lần”. Browser có thể double-click nút submit, retry mạng hoặc mở nhiều tab.
+A **CSRF token** protects against one class of request forgery. By default it does not mean "this request executes only once." Browsers can double-click submit buttons, retry over flaky networks, or open multiple tabs.
 
-### Ví dụ nghiệp vụ dễ bị replay
+### Business Examples Vulnerable to Replay
 
-Form `POST /courses/42/publish` có thể:
+A `POST /courses/42/publish` form could:
 
-- Enqueue nhiều job xuất bản.
-- Gửi nhiều email.
-- Trừ quota nhiều lần.
-- Tạo nhiều approval records khi click lặp.
+- Enqueue duplicate publish jobs.
+- Send duplicate emails.
+- Deduct quotas multiple times.
+- Create multiple approval records on repeated clicks.
 
-### Cơ chế kiểm soát
+### Control Mechanisms
 
-1. **One-time workflow state:** `pending → approved` chỉ xảy ra đúng một lần theo policy.
-2. **Idempotency key** bind session/actor, tenant, canonical action, resource, payload hoặc proposal version theo contract.
-3. **Database uniqueness/conditional update:** chống xử lý double submit song song.
-4. **Transactional outbox:** side effects phát sau commit hợp lệ.
-5. **Response replay policy:** cùng key và cùng payload có thể trả kết quả cũ, nhưng không cho một actor khác dùng key để vượt quyền nhìn dữ liệu.
-6. **Client disable button while sending:** giảm double-click, nhưng không thay các guard server.
+1. **One-time workflow state:** `pending → approved` happens once per policy.
+2. **Idempotency key** bound to session/actor, tenant, canonical action, resource, payload, or proposal version per contract.
+3. **Database uniqueness/conditional updates:** prevent parallel double-submit processing.
+4. **Transactional outbox:** side effects emit only after valid commits.
+5. **Response replay policy:** identical keys and payloads may return the prior outcome, without letting another actor use the key to bypass read authorization.
+6. **Client disabling button while sending:** reduces double-clicks, never replaces server guards.
 
 ```text
 csrf proof:
-  request đến từ ngữ cảnh được phép sử dụng session
+  request came from an authorized context using the session
 
 idempotency proof:
-  cùng nghiệp vụ không thực hiện trùng
+  same business operation does not execute twice
 
 authorization proof:
-  actor có quyền action/resource/context hiện hành
+  actor currently has permission for action/resource/context
 ```
 
-Ba điều kiện này **không đồng nghĩa**.
+These three proofs **are not interchangeable**.
 
-## 26. Post/Redirect/Get và trạng thái sau submit
+## 26. Post/Redirect/Get and Post-Submit State
 
-Với form truyền thống:
+For traditional forms:
 
 ```text
 Browser POST /content
-  -> server authenticate + CSRF + authorize + write
+  -> server authenticates + CSRF + authorizes + writes
   -> 303 See Other /courses/course-42
-  -> Browser GET trang kết quả
+  -> Browser GET result page
 ```
 
-Ưu điểm: giảm re-submission khi refresh, URL sau thao tác là trang GET, UX rõ hơn. Nhưng:
+Benefits: reduces re-submission on refresh, leaves a GET URL in history, cleaner UX. However:
 
-- 303 không thay idempotency/transaction guards.
-- GET sau redirect phải có **read authorization riêng**.
-- Không cho tham số `returnUrl` client chọn bất kỳ địa chỉ ngoài; tránh **open redirect** và rò dữ liệu.
-- Flash message/notification không được chứa dữ liệu nhạy cảm từ form.
-- Sau POST lỗi 403/409, không hiển thị success banner giả.
-- Nếu form chứa secret, không phản chiếu toàn bộ body trong URL query sau redirect.
+- 303 does not replace idempotency/transaction guards.
+- The post-redirect GET must enforce **its own read authorization**.
+- Never let a client-selected `returnUrl` point to arbitrary external hosts; prevent **open redirects** and leaks.
+- Flash messages/notifications must never expose sensitive form data.
+- After a 403/409 POST error, never show a fake success banner.
+- If a form carried secrets, never echo the entire body in query params after redirecting.
 
-### Đừng tự “thành công” trên client
+### Never Fake "Success" on the Client
 
-Nếu server trả Deny/Conflict/timeout, UI không được cập nhật state như đã được lưu chỉ vì nút bấm bị click. Optimistic UI phải rollback hoặc revalidate, đặc biệt với approve/delete.
+If the server returns Deny/Conflict/timeout, the UI must not update local state as saved merely because the submit button was clicked. Optimistic UI must roll back or revalidate, especially on approve/delete.
 
-## 27. Multi-step forms và workflow escalation
+## 27. Multi-Step Forms and Workflow Escalation
 
-Một wizard thường có các bước:
+A wizard commonly has steps:
 
 ```text
-Bước 1: Nhập nội dung course
-Bước 2: Xác nhận thông tin
-Bước 3: Gửi duyệt
-Bước 4: Reviewer phê duyệt
-Bước 5: Publisher xuất bản
+Step 1: Enter course content
+Step 2: Confirm details
+Step 3: Submit for review
+Step 4: Reviewer approves
+Step 5: Publisher publishes
 ```
 
-**Đi qua bước 1–2 trong UI không chứng minh được phép gọi bước 3–5.**
+**Completing steps 1–2 in the UI does not prove permission to invoke steps 3–5.**
 
-Một attacker có thể POST thẳng bước cuối hoặc thay workflow status. Server phải kiểm tra:
+An attacker can POST straight to the final step or modify workflow status. The server must check:
 
-- Actor được phép làm **action của bước hiện tại** không?
-- Workflow đang ở đúng trạng thái trước action không?
-- Proposal/approval, actor/tenant/resource binding có khớp không?
-- Các bước bắt buộc đã xảy ra qua nguồn đáng tin không?
-- Có vi phạm Separation of Duties (maker ≠ checker) không?
-- Thời hạn/phiên bản và policy migration còn hợp lệ không?
+- Is the actor permitted to execute the **current step's action**?
+- Is the workflow in the right prior state for that action?
+- Do proposal/approval, actor/tenant/resource bindings match?
+- Did mandatory prior steps actually occur via trusted sources?
+- Is Separation of Duties (maker ≠ checker) violated?
+- Are deadlines/versions and policy migrations still valid?
 
-### Không tin step number từ form
+### Never Trust Step Numbers from Forms
 
 ```html
 <input type="hidden" name="currentStep" value="5">
 ```
 
-Đó là dữ liệu hiển thị, không phải **proof bước 4 đã được duyệt**. Nếu cần workflow state, hãy lấy từ server repository.
+That is display data, not **proof that step 4 was approved**. Retrieve authoritative workflow state from the server repository.
 
-### Resume link
+### Resume Links
 
-Một link resume wizard dài/ngẫu nhiên có thể chứa state identifier; nó không tự cấp quyền trên proposal. Nếu dùng một bearer capability cho resume, phải thiết kế token có scope/TTL/revocation và rõ ràng khác resource ID thông thường.
+A long/random wizard resume link may carry a state identifier; it does not grant permissions on the proposal. If using a bearer capability to resume, design a token with scope/TTL/revocation clearly distinct from ordinary resource IDs.
 
-## 28. SSR, SPA, React Server Actions và hành động không qua form HTML
+## 28. SSR, SPA, React Server Actions, and Non-HTML-Form Actions
 
-Một framework có thể gọi “server action”, “form action”, “loader/action”, “mutation” hoặc “command handler”. **Tên gọi framework không làm quyền tự an toàn**.
+Frameworks may call these "server actions," "form actions," "loaders/actions," "mutations," or "command handlers." **Framework terminology does not make permissions secure automatically.**
 
-| Kiến trúc | Điểm cần bảo vệ |
+| Architecture | Points to protect |
 | --- | --- |
 | Server-rendered HTML | Form POST handler + session, CSRF, authorization |
-| SPA fetch/AJAX | API mutation với actor/action/resource/tenant |
-| React/Next server action | Function có thể bị gọi qua request phải tự enforce quyền |
+| SPA fetch/AJAX | API mutation with actor/action/resource/tenant |
+| React/Next server action | Request-callable function must enforce permissions itself |
 | GraphQL mutation | Resolver/domain service guard, input allowlist |
-| WebSocket command | Authorization trên mỗi command, không chỉ lúc connect |
+| WebSocket command | Authorization per command, not only at connect |
 | gRPC/RPC | Workload authn + user delegation + domain action |
-| Background job | Actor/capability/approval còn hiệu lực theo policy |
-| Legacy form endpoints | Không bypass action guard mới |
+| Background job | Actor/capability/approval still valid per policy |
+| Legacy form endpoints | Must not bypass new action guards |
 
-### Không tin “form chỉ render cho admin”
+### Never Trust "Form Only Rendered for Admins"
 
-Ngay cả khi server-rendered form action không xuất hiện trong HTML cho viewer, endpoint có thể bị gọi trực tiếp. Tương tự, một server action chỉ được import trong component admin **không chứng minh mọi invocation của function là từ admin**.
+Even when a server-rendered form action is omitted from a viewer's HTML, the endpoint can be called directly. Likewise, a server action imported only inside an admin component **does not prove every invocation of that function came from an admin**.
 
-### Trust boundary thực thi
+### Execution Trust Boundary
 
 ```text
 UI/HTML/SPA:
-  Hiển thị action dựa trên permission snapshot cho UX
+  Displays actions based on permission snapshot for UX
 
 Server route/function/domain service:
-  Authentication + CSRF khi phù hợp
+  Authentication + CSRF where applicable
   Trusted resource/tenant
   Canonical action
   Authorization + validation + execution guards
 ```
 
-Nếu action handler nhận user ID trong argument, không dùng ID đó thay `authenticatedSession.userId`.
+If an action handler accepts a user ID argument, never use that ID in place of `authenticatedSession.userId`.
 
-## 29. File upload, multipart forms và form nhận dữ liệu lớn
+## 29. File Uploads, Multipart Forms, and Large Form Payloads
 
-Form upload:
+Upload form:
 
 ```html
 <form action="/courses/course-42/materials"
@@ -1289,153 +1289,153 @@ Form upload:
       enctype="multipart/form-data">
   <input type="file" name="material">
   <input type="hidden" name="_csrf" value="SERVER_TOKEN">
-  <button type="submit">Tải lên tài liệu</button>
+  <button type="submit">Upload Material</button>
 </form>
 ```
 
-Server cần:
+The server must enforce:
 
-1. Authentication + CSRF protection thích hợp.
-2. Permission `course:upload_material` trên course đúng tenant.
-3. Kiểm tra quota, content type/actual content, size, filename, extension, malware scan theo threat model.
-4. Nếu upload direct-to-storage, **authorization trước khi phát hành upload capability**, scope vào object key, method và TTL.
-5. Không chấp nhận `tenantId`, `storageKey`, `ownerId` client tự chỉ định tùy ý.
-6. File chưa được kiểm tra/approve ở trạng thái quarantine, không tự công bố.
-7. Gắn metadata đúng resource/tenant trong transaction, xử lý cleanup object nếu DB rollback.
-8. Audit actor và result, không log file contents tùy ý.
+1. Authentication + appropriate CSRF protection.
+2. `course:upload_material` permission on the course in the right tenant.
+3. Quotas, content type/actual content, size, filename, extension, and malware scanning per threat model.
+4. For direct-to-storage uploads, **authorize before issuing the upload capability**, scoped to object key, method, and TTL.
+5. Reject arbitrary client-specified `tenantId`, `storageKey`, and `ownerId`.
+6. Keep uninspected/unapproved files quarantined rather than publishing automatically.
+7. Bind metadata to the right resource/tenant in a transaction, cleaning up objects if the DB rolls back.
+8. Audit actor and outcome without indiscriminately logging file contents.
 
-### Tài nguyên trước và sau khi upload
+### Resources Before and After Upload
 
-Để giảm chi phí, server có thể xác minh quyền **trước khi nhận body lớn** nếu kiến trúc cho phép. Nhưng sau khi upload tạm, vẫn phải bảo vệ bước **attach/publish** vào course theo resource/current policy; một upload token cũ không là giấy phép publish vô hạn.
+To save resources, the server can check permissions **before buffering large bodies** if architecture permits. Still, after temporary upload, the **attach/publish** step into the course must check current resource/policy; an old upload token is not an unlimited publish license.
 
-## 30. Bulk forms: quyền từng item và toàn thao tác
+## 30. Bulk Forms: Per-Item and Whole-Operation Permissions
 
-Một form quản trị có các checkbox:
+An admin form with checkboxes:
 
 ```html
 <form action="/courses/bulk-archive" method="post">
   <input type="checkbox" name="courseIds" value="course-42">
   <input type="checkbox" name="courseIds" value="course-99">
-  <button type="submit">Lưu trữ mục đã chọn</button>
+  <button type="submit">Archive Selected</button>
 </form>
 ```
 
-Nếu actor được archive course 42 nhưng không có quyền trên course 99, backend phải kiểm tra **từng object ID**, không lấy quyền của item đầu làm quyền cho toàn batch.
+If the actor can archive course 42 but lacks permission on course 99, the backend must check **every object ID**, never extending the first item's permission across the batch.
 
-### Chọn semantics
+### Choosing Semantics
 
-- **All-or-nothing:** nếu bất kỳ item nào Deny hoặc state invalid, không archive mục nào; transaction/compensating mechanism phù hợp.
-- **Per-item:** chỉ thực hiện mục hợp lệ và trả kết quả riêng cho mỗi mục; audit chính xác và không nói chung “đã thành công” với các mục bị từ chối.
+- **All-or-nothing:** if any item is Denied or invalid in state, archive none; use transactions or compensating mechanisms.
+- **Per-item:** execute only valid items and return individual results; audit accurately without claiming overall "success" for denied items.
 
-Không được trả 403 cho toàn batch sau khi đã archive một số mục mà không có contract hỗ trợ partial results. Phải bảo vệ số lượng, duplicate IDs, loại object, tenant mix và TOCTOU.
+Never return 403 for the whole batch after having already archived a subset without a contract supporting partial results. Guard against item counts, duplicate IDs, object types, mixed tenants, and TOCTOU.
 
-## 31. Browser validation và accessibility: UX tốt nhưng phải có server validation
+## 31. Browser Validation and Accessibility: Good UX Still Needs Server Validation
 
-Các thuộc tính HTML:
+HTML attributes:
 
 ```html
 <input name="title" required minlength="3" maxlength="200">
 <input name="expectedVersion" type="hidden" value="12">
-<button type="submit">Lưu</button>
+<button type="submit">Save</button>
 ```
 
-giúp browser hướng dẫn, nhưng user có thể gửi request không qua browser. Server kiểm tra type, size, allowed fields, constraint nghiệp vụ và permission.
+guide the browser, yet users can send requests without a browser. The server enforces types, sizes, allowed fields, business constraints, and permissions.
 
-### Cung cấp thông báo từ chối rõ nghĩa
+### Providing Clear Denial Responses
 
-- **401:** chưa đăng nhập/hết phiên, yêu cầu xác thực.
-- **403:** có danh tính nhưng thiếu quyền cho action.
-- **404:** che giấu resource ngoài scope theo policy.
-- **409:** proposal/resource/version đã thay đổi; nên reload.
-- **400/422:** payload sai cú pháp/validation; contract tùy ứng dụng.
-- **503:** PIP/PDP không sẵn sàng, không thể xác minh quyền.
+- **401:** unauthenticated / expired session, re-authentication required.
+- **403:** identified actor lacks permission for the action.
+- **404:** conceals out-of-scope resources per policy.
+- **409:** proposal/resource/version changed; reload required.
+- **400/422:** malformed/invalid payload; per application contract.
+- **503:** PIP/PDP unavailable, unable to verify permissions.
 
-Thông báo không nên tiết lộ object, owner hoặc dữ liệu tenant khác. Không cho người dùng hiểu “đã lưu” khi thực tế đã bị Deny.
+Messages must not disclose objects, owners, or other tenants' data. Never let users believe an item was "saved" when it was actually Denied.
 
-### Accessibility trong form action
+### Accessibility in Form Actions
 
-- Dùng `<button type="submit">` thực sự cho thao tác gửi.
-- Labels và error messages gắn với field qua `for`/`id` hoặc `aria-describedby` phù hợp.
-- Dùng focus và live region hợp lý khi submit/validation lỗi.
-- Nút disable là trạng thái UX, có giải thích khi thiếu quyền; không là enforcement.
-- Confirmation cho destructive actions không thay kiểm tra server.
-- Không khiến user vô tình thực hiện hành động khác vì nhiều nút cùng tên hoặc keyboard Enter gửi submitter mặc định.
+- Use real `<button type="submit">` elements for submissions.
+- Associate labels and error messages with fields via `for`/`id` or `aria-describedby`.
+- Manage focus and live regions sensibly on submission/validation errors.
+- Disabled buttons are UX state with clear reasons when lacking permission; never enforcement.
+- Confirmation dialogs for destructive actions never replace server checks.
+- Avoid making users trigger unintended actions due to similarly named buttons or Enter submitting the wrong default button.
 
-## 32. Cache, session, authorization snapshot và policy rollout
+## 32. Caches, Sessions, Authorization Snapshots, and Policy Rollouts
 
-Một trang edit có thể render lúc 10:00 khi An có permission, nhưng đến 10:05 An bị remove khỏi nhóm editor. Không thể dùng việc An **đã xem form trước đó** làm bằng chứng quyền khi submit lúc 10:10.
+An edit page might render at 10:00 while An has permission, and at 10:05 An is removed from the editor group. Having **previously viewed the form** cannot be used as proof of permission when submitting at 10:10.
 
-### Những nguồn stale state
+### Sources of Stale State
 
-- Permission flags trong frontend store/localStorage.
-- Server-side rendered HTML từ cache chung.
-- JWT chứa role cũ nhưng chưa có revocation strategy.
-- PDP decision cache không có tenant/resource/action/version.
-- Approval/proposal đã expire hoặc bị thu hồi.
-- BFCached form chứa hidden version cũ.
-- Multiple tabs cùng sửa object với version khác nhau.
-- Policy rollout khiến node A và B dùng rule khác nhau.
+- Permission flags in frontend stores/`localStorage`.
+- Server-rendered HTML from a shared cache.
+- JWTs carrying old roles without a revocation strategy.
+- PDP decision caches omitting tenant/resource/action/version.
+- Expired or revoked approvals/proposals.
+- BFCached forms retaining stale hidden versions.
+- Multiple tabs editing the same object with diverging versions.
+- Policy rollouts leaving node A and node B on different rules.
 
-### Quy tắc
+### Rules
 
-- Trước state-changing action, backend dùng authority/context còn hiệu lực theo policy.
-- Authorization cache key cần actor, tenant, action, resource, relevant context và policy/relationship revisions khi cần.
-- Không cache HTML form chứa dữ liệu nhạy cảm cho nhiều principal bằng URL path chung.
-- Với state-sensitive forms, dùng optimistic version/concurrency guard và yêu cầu reload khi conflict.
-- Định nghĩa policy version và rule xử lý in-flight requests khi policy thay đổi.
+- Before state-changing actions, the backend uses currently effective authority/context per policy.
+- Authorization cache keys include actor, tenant, action, resource, relevant context, and policy/relationship revisions as needed.
+- Never share-cache HTML forms containing sensitive data across principals by common URL path.
+- For state-sensitive forms, enforce optimistic version/concurrency guards and require reload on conflict.
+- Define policy versions and handling of in-flight requests during policy changes.
 
-**Biết URL cũ hoặc giữ form cũ không giữ lại permission đã bị thu hồi.**
+**Knowing an old URL or keeping an old form open does not preserve revoked permissions.**
 
-## 33. Fail closed: lỗi nguồn quyền không được thành quyền ghi
+## 33. Fail Closed: Errors in Authority Sources Never Grant Write Access
 
-Một số code patterns cần tránh:
+Code patterns to avoid:
 
 ```ts
-// SAI: PIP timeout thì coi như được phép.
+// WRONG: PIP timeout treated as permitted.
 const allowed = await policyEngine.can(actor, action, resource)
   .catch(() => true);
 
-// SAI: chỉ Deny bị chặn, undefined/NotApplicable đi tiếp.
+// WRONG: only explicit Deny is blocked; undefined/NotApplicable proceeds.
 if (decision?.effect !== "Deny") {
   await courseRepo.updateFromForm(req.body);
 }
 
-// SAI: không có membership thì dùng role mặc định admin.
+// WRONG: missing membership defaults to admin role.
 const role = membership?.role ?? "admin";
 ```
 
-Chỉ thực hiện khi PDP trả **Permit hợp lệ** và các nghĩa vụ/guards được đáp ứng.
+Execute only when the PDP returns a **valid Permit** and all obligations/guards are satisfied.
 
-| Trường hợp | Hành vi an toàn |
+| Scenario | Safe behavior |
 | --- | --- |
-| Chưa authentication | Không xử lý state change |
-| CSRF proof thiếu/sai | Reject nếu request thuộc phạm vi cần CSRF |
-| Không có course/tenant binding | Không dùng client field làm mặc định |
-| Role/relation bị revoke | Deny |
-| Proposal đã approved/rejected | Không approve lần nữa trái workflow |
-| PIP/PDP timeout | Không thực thi, lỗi hạ tầng phù hợp |
-| NotApplicable/Indeterminate | Không suy Permit |
-| Form unknown action/field | Reject hoặc Deny theo contract |
-| Version mismatch | Conflict; không ghi đè |
-| Audit obligation bắt buộc thất bại | Xử lý theo policy, không claim thành công |
-| Worker job thiếu delegation | Không sử dụng quyền service account để bypass |
+| Unauthenticated | Do not process state changes |
+| Missing/invalid CSRF proof | Reject if request falls in CSRF scope |
+| Missing course/tenant binding | Never fall back to client fields |
+| Revoked role/relation | Deny |
+| Proposal already approved/rejected | Do not re-approve out of workflow |
+| PIP/PDP timeout | Do not execute; appropriate infrastructure error |
+| NotApplicable/Indeterminate | Never infer Permit |
+| Unknown form action/field | Reject or Deny per contract |
+| Version mismatch | Conflict; never overwrite |
+| Mandatory audit obligation fails | Handle per policy; never claim success |
+| Worker job lacks delegation | Never use service account rights to bypass |
 
-Fail closed không bắt buộc mọi lỗi phải trả HTTP `403`; điều cốt lõi là **không xảy ra business side effect trái quyền**.
+Fail closed does not force every failure to return HTTP `403`; the essential guarantee is **zero unauthorized business side effects**.
 
-## 34. Audit form submissions và phân biệt decision/outcome
+## 34. Auditing Form Submissions and Separating Decisions from Outcomes
 
-Audit nên trả lời:
+Audits should answer:
 
-- Ai **thực sự** submit form?
-- Action nghiệp vụ là gì, dù route/form label có tên khác?
-- Resource và tenant nào được xác minh?
-- Role/relation/policy version nào được dùng?
-- Request/proposal/approval/version nào được áp?
-- PDP Permit/Deny/Indeterminate hay lỗi nào?
-- Transaction **Applied, Conflict hay NotExecuted**?
-- Có worker/ủy nhiệm nào tiếp tục thao tác?
+- Who **actually** submitted the form?
+- What was the business action, regardless of route or form label?
+- Which resource and tenant were verified?
+- Which roles/relations/policy version applied?
+- Which request/proposal/approval/version applied?
+- Was the PDP Permit/Deny/Indeterminate or error?
+- Was the transaction **Applied, Conflict, or NotExecuted**?
+- Did a worker/delegate continue the operation?
 
-Mẫu:
+Example:
 
 ```json
 {
@@ -1455,15 +1455,15 @@ Mẫu:
 }
 ```
 
-**Permit ở t1 không đồng nghĩa Applied ở t3.** Không ghi “Lưu thành công” hoặc gửi success email khi transaction bị rollback.
+**Permit at t1 does not guarantee Applied at t3.** Never log "Saved successfully" or send success emails when a transaction rolls back.
 
-### Không log dữ liệu form không cần thiết
+### Never Log Unnecessary Form Data
 
-Không ghi raw CSRF token, session cookies, passwords, private notes, bài nộp học viên hoặc payment details. Với field nhạy cảm, ghi tên field và reason code trong log chung; lưu before/after values chỉ trong audit store có kiểm soát khi cần.
+Never log raw CSRF tokens, session cookies, passwords, private notes, student submissions, or payment details. For sensitive fields, log field names and reason codes in general logs; keep before/after values only in controlled audit stores when required.
 
-## 35. Test matrix: cùng endpoint, khác principal và context
+## 35. Test Matrix: Same Endpoint, Different Principals and Contexts
 
-Fixture:
+Fixtures:
 
 ```text
 tenant A:
@@ -1475,45 +1475,45 @@ tenant B:
   course-99: draft, editor Minh
 
 Actors:
-  An: content_editor tenant A, relation editor course-42
+  An: content_editor tenant A, editor relation course-42
   Bình: academic_reviewer tenant A, reviewer relation course-43
   Dũng: viewer tenant A, no edit/review
-  Minh: editor tenant B, no membership A
-  revokedAn: An sau khi bị gỡ editor relation
+  Minh: editor tenant B, no membership in A
+  revokedAn: An after editor relation removed
 ```
 
-### Ma trận xác thực và authorization
+### Authentication and Authorization Matrix
 
-| Người gửi | Form/action | Trạng thái hoặc payload | Kỳ vọng |
+| Sender | Form/action | State or payload | Expected |
 | --- | --- | --- | --- |
-| An | Save course-42 | title hợp lệ, draft | Permit |
-| Dũng | Save course-42 | Có session và CSRF hợp lệ | Deny |
-| Minh | Save course-42 | Có role editor ở tenant B | Deny |
-| Anonymous | Save course-42 | Không đăng nhập | 401 |
-| An | Save course-99 | ID course tenant B | Deny/404 |
-| An | Save course-42 | status=published thêm vào body | 400/403 |
-| An | Save course-42 | ownerId=An thêm vào body | 400/403 |
-| An | Save course-42 | expectedVersion stale | 409/no write |
-| revokedAn | Save course-42 | Form cũ, bookmark cũ | Deny |
-| Bình | Approve rev-77 | Đúng course/tenant, khác proposer | Permit |
-| An | Approve rev-77 | An là proposer | Deny |
-| Dũng | Approve rev-77 | Không role reviewer | Deny |
-| Bình | Approve rev-77 | Proposal ID/course khác | Deny |
-| Bình | Approve rev-77 | Proposal đã approved | Deny/Conflict |
-| Bình | Approve rev-77 | Hidden approvedBy giả | Không tin client |
-| An | POST override DELETE | Thử route khác | Policy action thật phải chặn |
-| An | Missing CSRF token | Cookie auth session | Reject theo CSRF policy |
-| Editor | PIP timeout | Không giải được membership | Không ghi |
-| Worker | Dùng job isAuthorized=true | Không có delegation | Không thực thi |
-| User bất kỳ | GET xóa course | State-changing GET | Không xảy ra mutation |
+| An | Save course-42 | valid title, draft | Permit |
+| Dũng | Save course-42 | Valid session and CSRF | Deny |
+| Minh | Save course-42 | Holds editor role in tenant B | Deny |
+| Anonymous | Save course-42 | Not logged in | 401 |
+| An | Save course-99 | Tenant B course ID | Deny/404 |
+| An | Save course-42 | `status=published` added to body | 400/403 |
+| An | Save course-42 | `ownerId=An` added to body | 400/403 |
+| An | Save course-42 | stale `expectedVersion` | 409 / no write |
+| revokedAn | Save course-42 | Old form, old bookmark | Deny |
+| Bình | Approve rev-77 | Right course/tenant, differs from proposer | Permit |
+| An | Approve rev-77 | An is proposer | Deny |
+| Dũng | Approve rev-77 | No reviewer role | Deny |
+| Bình | Approve rev-77 | Wrong proposal ID/course | Deny |
+| Bình | Approve rev-77 | Proposal already approved | Deny/Conflict |
+| Bình | Approve rev-77 | Spoofed hidden `approvedBy` | Client ignored |
+| An | POST override DELETE | Tries alternate route | Policy for real action blocks |
+| An | Missing CSRF token | Cookie auth session | Reject per CSRF policy |
+| Editor | PIP timeout | Cannot resolve membership | No write |
+| Worker | Uses job `isAuthorized=true` | No delegation | Does not execute |
+| Any user | GET delete course | State-changing GET | Zero mutations occur |
 
-Đối với mỗi ca âm tính, kiểm tra DB/outbox/job/email/file không đổi ngoài audit Deny hợp lệ.
+For every negative case, verify DB/outbox/jobs/emails/files are unchanged aside from valid Deny audits.
 
-**No-side-effect assertion (bất biến không có tác dụng phụ trái quyền):** chụp trạng thái course, proposal, approval, outbox, queue và test email sink trước khi gửi form; sau khi nhận Deny/Conflict, so sánh lại để chứng minh không có thao tác nghiệp vụ ngoài quyền đã commit. Audit về sự kiện từ chối được phép ghi, nhưng không được phát sự kiện thành công hoặc tạo background job có thể tiếp tục gây thay đổi. Với side effects bất đồng bộ, cần dùng test sink và đồng bộ test runner phù hợp thay vì chỉ đọc database ngay sau HTTP response.
+**No-side-effect assertion:** snapshot course, proposal, approval, outbox, queue, and test email sink before submitting the form; after receiving Deny/Conflict, compare snapshots to prove zero out-of-scope business operations committed. Writing a denial audit event is allowed, but no success events or background jobs capable of mutating state may be created. For asynchronous side effects, use test sinks and proper synchronization rather than merely querying the DB immediately after the HTTP response.
 
-## 36. Unit test Vitest cho PDP và parser
+## 36. Vitest Unit Tests for PDP and Parser
 
-Ví dụ dùng các function trong bài:
+Example using the functions from this lesson:
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -1523,8 +1523,8 @@ const course: Course = {
   tenantId: "tenant-A",
   status: "draft",
   ownerId: "owner-other",
-  title: "Khóa học",
-  description: "Nội dung",
+  title: "Course",
+  description: "Content",
   version: 12,
 };
 
@@ -1570,7 +1570,7 @@ describe("Form action authorization", () => {
 
   it("rejects hidden mass-assignment field", () => {
     const parsed = parseContentForm({
-      title: "Hợp lệ",
+      title: "Valid",
       expectedVersion: "12",
       ownerId: "attacker",
     });
@@ -1615,11 +1615,11 @@ describe("Form action authorization", () => {
 });
 ```
 
-Unit test chỉ kiểm tra **policy pure function và parser với fixture**; không chứng minh thực tế router đã gọi PEP đúng, CSRF middleware đã chạy hoặc transaction guard đã triển khai.
+Unit tests check only **pure policy functions and parsers against fixtures**; they do not prove the real router invokes the PEP correctly, CSRF middleware runs, or transaction guards are implemented.
 
-## 37. Integration test Supertest: direct POST và side effects
+## 37. Supertest Integration Tests: Direct POST and Side Effects
 
-Các ví dụ dùng test helpers của dự án giả định. Mục tiêu là **đi qua đường HTTP thật** và đo cả kết quả lưu trữ.
+Examples use hypothetical project test helpers. The goal is to **traverse real HTTP paths** and verify storage outcomes.
 
 ```ts
 import request from "supertest";
@@ -1630,15 +1630,15 @@ it("viewer cannot submit edit form even with valid CSRF", async () => {
   const beforeEvents =
     await testOutbox.eventsFor("course-42");
 
-  // Fixture authn và CSRF được server test phát hành,
-  // không tự giả quyền viewer là editor.
+  // Authn and CSRF fixtures are issued by test server,
+  // never faking viewer's role as editor.
   const res = await request(testApp)
     .post("/api/tenants/tenant-A/courses/course-42/content")
     .set("Cookie", tokens.viewerSessionCookie)
     .type("form")
     .send({
       _csrf: tokens.viewerCsrf,
-      title: "Sửa trái quyền",
+      title: "Unauthorized Edit",
       expectedVersion: "12",
     });
 
@@ -1658,7 +1658,7 @@ it("editor cannot mass-assign status using the same form", async () => {
     .type("form")
     .send({
       _csrf: tokens.editorCsrf,
-      title: "Tên mới",
+      title: "New Title",
       status: "published",
       expectedVersion: "12",
     });
@@ -1674,35 +1674,35 @@ it("authorized editor can update draft once", async () => {
     .type("form")
     .send({
       _csrf: tokens.editorCsrf,
-      title: "Tiêu đề hợp lệ",
+      title: "Valid Title",
       expectedVersion: "12",
     });
 
   expect(res.status).toBe(303);
   expect((await testRepo.course("course-42")).title)
-    .toBe("Tiêu đề hợp lệ");
+    .toBe("Valid Title");
 });
 ```
 
-Giữa các test cần **reset fixtures** để version luôn đúng. Không nên assert positive test sau khi một test đã sửa course mà không reset.
+Reset **fixtures between tests** so versions remain accurate. Never assert a positive test after a previous test modified the course without resetting.
 
-### Ca tích hợp phải bổ sung
+### Additional Integration Cases to Include
 
 ```text
-- Bình reviewer: approve rev-77 hợp lệ -> 303 và evidence đúng.
-- An proposer có reviewer role: approve chính rev-77 -> Deny, no outbox.
-- Rev-77 course-43 nhưng URL trỏ course-42 -> Deny/404.
-- Form nội dung thêm role=admin, tenantId=B -> 400/403.
-- POST _method=DELETE trên route thiếu quyền -> không xóa.
-- Thiếu/sai CSRF với cookie session -> không ghi.
-- Hai submit đồng thời cùng version -> tối đa một commit nếu contract.
-- PIP hoặc approval service lỗi -> không publish/approve.
-- Worker nhận message chỉ có isAuthorized=true -> không thực thi.
+- Bình reviewer: valid approve rev-77 -> 303 and right evidence.
+- An proposer holding reviewer role: approve own rev-77 -> Deny, no outbox.
+- Rev-77 of course-43 under URL targeting course-42 -> Deny/404.
+- Content form adding role=admin, tenantId=B -> 400/403.
+- POST _method=DELETE on unauthorized route -> no deletion.
+- Missing/wrong CSRF with cookie session -> no write.
+- Two concurrent submits with same version -> at most one commits per contract.
+- PIP or approval service failure -> no publish/approve.
+- Worker receives message with only isAuthorized=true -> does not execute.
 ```
 
-## 38. E2E Playwright: UI đúng và server vẫn bảo vệ
+## 38. Playwright E2E: Accurate UI While Server Still Protects
 
-Một E2E test có thể xác nhận nút hiển thị đúng theo role, nhưng **phải có integration test gửi request trực tiếp** để phát hiện bypass.
+An E2E test can confirm buttons appear properly by role, yet **integration tests sending direct requests are mandatory** to catch bypasses.
 
 ```ts
 import { test, expect } from "@playwright/test";
@@ -1714,7 +1714,7 @@ test("viewer does not see approval action", async ({ page }) => {
   );
 
   await expect(page.getByRole("button", {
-    name: "Phê duyệt đề nghị",
+    name: "Approve Request",
   })).toHaveCount(0);
 });
 
@@ -1724,101 +1724,101 @@ test("editor sees save and can submit a valid draft", async ({
   await signInAs(page, "An");
   await page.goto("/tenants/tenant-A/courses/course-42/edit");
 
-  await page.getByLabel("Tiêu đề").fill("Tiêu đề mới");
+  await page.getByLabel("Title").fill("New Title");
   await page.getByRole("button", {
-    name: "Lưu bản nháp",
+    name: "Save Draft",
   }).click();
 
   await expect(page).toHaveURL(/\/courses\/course-42$/);
-  await expect(page.getByText("Tiêu đề mới")).toBeVisible();
+  await expect(page.getByText("New Title")).toBeVisible();
 });
 ```
 
-### Không biến E2E UI test thành bằng chứng authorization
+### Never Treat E2E UI Tests as Authorization Proof
 
-Ngay cả khi Dũng không thấy nút, hãy dùng Supertest/cURL/HTTP client với session của Dũng để gửi **chính POST approve**. Kỳ vọng server Deny và không thay proposal/outbox.
+Even when Dũng sees no button, use Supertest/cURL/HTTP client with Dũng's session to send **the exact approve POST**. Expect the server to Deny without modifying the proposal/outbox.
 
-### Form tampering ở browser
+### Form Tampering in the Browser
 
-Có thể thử thay `formaction`, `formmethod` và hidden fields bằng Developer Tools trong môi trường test được phép. Nhưng integration test gọi endpoint trực tiếp thường nhanh, ổn định hơn và không phụ thuộc cách UI render.
+You can modify `formaction`, `formmethod`, and hidden fields via Developer Tools in authorized test environments. Still, integration tests calling endpoints directly are generally faster, more reliable, and independent of UI rendering.
 
-## 39. Concurrency tests: revoke giữa Permit và commit
+## 39. Concurrency Tests: Revoking Between Permit and Commit
 
-Một test TOCTOU có thể dùng barrier/hook:
+A TOCTOU test can use a barrier/hook:
 
 ```text
-t0: An là editor course-42, draft version 12.
-t1: An POST form hợp lệ; PDP Permit.
-t2: Test giữ request trước DB write.
-t3: Admin revoke editor relation của An.
-t4: Cho request tiếp tục.
-Expected: nếu policy yêu cầu quyền hiện hành tại commit,
-          request không ghi trái quyền.
+t0: An is editor of course-42, draft version 12.
+t1: An sends valid form POST; PDP Permits.
+t2: Test pauses request right before DB write.
+t3: Admin revokes An's editor relation.
+t4: Test resumes request.
+Expected: if policy requires current permission at commit,
+          request does not write unlawfully.
 ```
 
-Cần đo:
+Measure:
 
-- Title/description và version course không đổi.
-- Editor relation đã revoke theo thao tác riêng.
-- Không có `CourseUpdated` event/job/email trái quyền.
-- Audit có quyết định và outcome rõ, ví dụ `Permit + Conflict`.
-- Không có một phiên bản PATCH/GraphQL khác bypass guard.
+- Course title/description and version remain unchanged.
+- Editor relation shows as revoked per the separate operation.
+- Zero unauthorized `CourseUpdated` events/jobs/emails.
+- Audit clearly distinguishes decision and outcome, e.g., `Permit + Conflict`.
+- No alternate PATCH/GraphQL path bypasses the guard.
 
-**Không dùng `sleep(100)` để may rủi tái hiện race.** Nếu permission nằm ở nguồn phân tán, kiểm thử consistency/revocation theo SLA mà hệ thống thực sự cam kết.
+**Never use `sleep(100)` to probabilistically reproduce races.** If permissions live in a distributed store, test consistency/revocation against the SLA the system genuinely guarantees.
 
-## 40. Checklist review form action authorization
+## 40. Form Action Authorization Review Checklist
 
-### Các lỗi thường gặp
+### Common Pitfalls
 
-1. **Ẩn nút là đủ.** — Không, API vẫn phải enforce.
-2. **Session hợp lệ nghĩa là có quyền.** — Không, phải có action/object/tenant.
-3. **CSRF token hợp lệ nghĩa là có quyền.** — Không, đó là control khác.
-4. **Hidden input là dữ liệu trusted.** — Không, client sửa được.
-5. **formaction/formmethod cố định trong HTML.** — Không, user có thể gửi HTTP bất kỳ.
-6. **Một role “editor” cho mọi thao tác form.** — Không, approve/delete/publish cần quyền riêng.
-7. **GET /delete có confirm query.** — Không, GET không dành cho mutation.
-8. **Parser có schema hợp lệ nên có quyền.** — Không, field validation khác authorization.
-9. **Chỉ xét course ID ở URL.** — Không, phải xác minh tenant/assignment/parent-child.
-10. **POST về route v2 bảo vệ, v1 không quan trọng.** — Không, v1 vẫn là entry point.
-11. **Worker nội bộ tin isAuthorized=true.** — Không, phải có delegation/policy.
-12. **Form cũ vẫn được lưu vì từng render khi có quyền.** — Không, recheck.
-13. **Một 403 chứng minh không có side effect.** — Không nếu DB/outbox đã thay đổi.
-14. **Có một người duyệt thì đủ dù là proposer.** — Không nếu SoD cấm self-approval.
-15. **Client disable nút khi submit chống được double execution.** — Không, cần idempotency.
-16. **Chỉ check role trước transaction.** — Có thể TOCTOU khi role revoked.
+1. **Hiding buttons is enough.** — No, APIs must still enforce.
+2. **Valid session means authorized.** — No, action/object/tenant are required.
+3. **Valid CSRF token means authorized.** — No, that is a separate control.
+4. **Hidden inputs are trusted data.** — No, clients can modify them.
+5. **`formaction`/`formmethod` are fixed by HTML.** — No, users can send arbitrary HTTP requests.
+6. **One "editor" role covers every form operation.** — No, approve/delete/publish require separate permissions.
+7. **`GET /delete` with a confirm query parameter.** — No, GET is not for mutations.
+8. **Parser accepts valid schema so actor is authorized.** — No, field validation differs from authorization.
+9. **Checking only the course ID in the URL.** — No, verify tenant/assignment/parent-child.
+10. **POST on v2 route protected, v1 doesn't matter.** — No, v1 remains an entry point.
+11. **Internal worker trusts `isAuthorized=true`.** — No, enforce delegation/policy.
+12. **Old form can still save because it rendered when authorized.** — No, recheck.
+13. **A 403 proves no side effect occurred.** — Not if DB/outbox changed beforehand.
+14. **Any reviewer suffices even if they are the proposer.** — No if SoD forbids self-approval.
+15. **Disabling button on submit prevents double execution.** — No, idempotency is required.
+16. **Checking roles only before the transaction.** — Vulnerable to TOCTOU on role revocation.
 
-### Pull request checklist
+### Pull Request Checklist
 
-- [ ] Mapping endpoint → canonical action được server định nghĩa.
-- [ ] Authentication principal và tenant membership được xác minh.
-- [ ] Form CSRF defense phù hợp kiểu credentials.
-- [ ] Resource/parent/nested object IDs được tải từ nguồn authoritative.
-- [ ] RBAC/ABAC/ReBAC/ownership/SoD xét trên đúng action.
-- [ ] Hidden fields, `intent`, `formaction`, method override không quyết định quyền.
-- [ ] Strict parser/DTO allowlist, duplicate key và nested field policy.
-- [ ] GET không có state-changing side effects.
-- [ ] Transaction guard giữ quyền/state/version đến commit theo policy.
-- [ ] Idempotency, PRG, outbox và retry semantics rõ.
-- [ ] REST/SPA/server actions/GraphQL/RPC/worker có enforcement tương đương.
-- [ ] Error, redirect, cache và audit không tiết lộ dữ liệu khác tenant.
-- [ ] Unit/integration/E2E tests có positive + negative controls.
-- [ ] Negative tests kiểm tra DB/outbox/queue/file/email không đổi.
+- [ ] Endpoint → canonical action mapping is server-defined.
+- [ ] Authenticated principal and tenant membership are verified.
+- [ ] Form CSRF defense matches the credential transport.
+- [ ] Resource/parent/nested object IDs are loaded from authoritative sources.
+- [ ] RBAC/ABAC/ReBAC/ownership/SoD evaluated for the exact action.
+- [ ] Hidden fields, `intent`, `formaction`, and method overrides do not grant permissions.
+- [ ] Strict parser/DTO allowlists, duplicate-key handling, and nested-field policies enforced.
+- [ ] GET causes zero state-changing side effects.
+- [ ] Transaction guards preserve permission/state/version until commit per policy.
+- [ ] Idempotency, PRG, outbox, and retry semantics are explicit.
+- [ ] REST/SPA/server actions/GraphQL/RPC/workers have equivalent enforcement.
+- [ ] Errors, redirects, caches, and audits never leak cross-tenant data.
+- [ ] Unit/integration/E2E tests include both positive and negative controls.
+- [ ] Negative tests verify DB/outbox/queues/files/emails remain unchanged.
 
-## 41. Bài tập thực hành
+## 41. Hands-On Exercise
 
-Một ứng dụng quản lý khóa học có:
+A course management application has:
 
 ```text
 tenant A:
-  course-42: draft, owner khác, editor An, viewer Dũng
+  course-42: draft, other owner, editor An, viewer Dũng
   course-43: review_pending, version 12
   proposal rev-77: course-43, proposedBy An, pending
-  Bình: academic_reviewer + relation reviewer course-43
+  Bình: academic_reviewer + reviewer relation course-43
 
 tenant B:
   course-99: draft, editor Minh
 
-Các forms:
+Forms:
   POST /courses/:id/content
   POST /courses/:id/publication-requests/:reviewId/approve
   POST /courses/:id/publication-requests/:reviewId/reject
@@ -1826,31 +1826,31 @@ Các forms:
   POST /courses/bulk-archive
 ```
 
-Hãy làm:
+Tasks:
 
-1. **Phân tích form action:** nêu vai trò của `action`, `method`, `formaction`, `formmethod`, hidden fields và lý do không cái nào tự là authorization.
-2. **Lập canonical action catalog** cho save, approve, reject, upload, archive. Xác định server mapping và những route alias cần guard.
-3. **Lập ma trận actor–action–resource–context** cho An, Bình, Dũng, Minh, gồm tenant và assignment.
-4. **Viết policy RBAC/ABAC/ReBAC** cho edit draft và approval; ngăn An tự approve đề nghị do mình tạo.
-5. **Thiết kế PIP** tải course/tenant/proposal/membership/relation authoritative, không tin role/owner từ hidden input.
-6. **Viết DTO parser** reject `status`, `ownerId`, `tenantId`, `isAdmin` và duplicate scalar fields trên content form.
-7. **Thiết kế CSRF** cho cookie-authenticated POST; chứng minh CSRF không thay authorization.
-8. **Xử lý multi-button form:** nút lưu và gửi duyệt phải map hai action khác nhau, dù dùng chung một UI.
-9. **Thiết kế transaction guard** chống editor bị revoke hoặc course đổi trạng thái sau PDP Permit.
-10. **Thiết kế PRG/idempotency** để không xử lý lặp khi double submit và retry.
-11. **Bảo vệ upload/bulk archive** bằng authorization trước khi commit/attach, scope từng file và từng course.
-12. **Viết ít nhất 15 ca test**: hợp lệ, thiếu role, tự duyệt, cross-tenant, hidden tampering, method override, thiếu CSRF, PIP timeout, stale form, bulk và concurrency.
-13. **Audit:** ghi authenticated actor, canonical action, resource/tenant/proposal, policy version, decision và execution outcome.
-14. **Regression test:** một route GraphQL/server action mới gọi domain service thẳng; phải kiểm tra không bypass PEP.
+1. **Analyze form actions:** explain the roles of `action`, `method`, `formaction`, `formmethod`, hidden fields, and why none constitutes authorization.
+2. **Build a canonical action catalog** for save, approve, reject, upload, and archive. Identify server mappings and route aliases requiring guards.
+3. **Construct an actor–action–resource–context matrix** for An, Bình, Dũng, and Minh, including tenants and assignments.
+4. **Write RBAC/ABAC/ReBAC policies** for draft editing and approval; block An from self-approving his own proposal.
+5. **Design a PIP** loading authoritative course/tenant/proposal/membership/relations without trusting roles/owners from hidden inputs.
+6. **Write a DTO parser** rejecting `status`, `ownerId`, `tenantId`, `isAdmin`, and duplicate scalar fields on the content form.
+7. **Design CSRF** for cookie-authenticated POSTs; prove CSRF does not replace authorization.
+8. **Handle multi-button forms:** Save and Submit for Review must map to two distinct actions despite sharing one UI.
+9. **Design transaction guards** against an editor being revoked or course state changing after PDP Permit.
+10. **Design PRG/idempotency** to avoid duplicate execution on double submits and retries.
+11. **Protect uploads/bulk archive** with authorization prior to commit/attach, scoping every file and course.
+12. **Write at least 15 test cases:** valid, missing role, self-approval, cross-tenant, hidden tampering, method override, missing CSRF, PIP timeout, stale form, bulk, and concurrency.
+13. **Audit:** record authenticated actor, canonical action, resource/tenant/proposal, policy version, decision, and execution outcome.
+14. **Regression test:** a new GraphQL/server-action route calls the domain service directly; verify it cannot bypass the PEP.
 
-### Câu hỏi tự đánh giá
+### Self-Check Question
 
-**Tình huống:** Dũng là viewer, nhưng ứng dụng chỉ ẩn nút “Phê duyệt” trên UI. Backend nhận `POST /courses/43/reviews/77/approve` và kiểm tra session + CSRF token hợp lệ, rồi lấy `approvedById` từ hidden field và đặt `status="approved"`. Dũng tự gửi request, thay `approvedById="Bình"` và được 200.
+**Scenario:** Dũng is a viewer, yet the app only hides the "Approve" button in the UI. The backend receives `POST /courses/43/reviews/77/approve`, verifies a valid session + CSRF token, reads `approvedById` from a hidden field, and sets `status="approved"`. Dũng submits a forged request setting `approvedById="Bình"` and gets 200.
 
-**Đáp án:** Đây là lỗi **Broken Function Level Authorization** và giả mạo approval/identity. Ẩn nút, CSRF token và hidden field không chứng minh Dũng có `course:approve_publication`; `approvedById` phải lấy từ authenticated session, còn proposer/tenant/resource phải lấy từ repository. PEP phải gọi policy reviewer/assignment/SoD, chặn Dũng trước khi ghi; transaction kiểm tra lại workflow và version. Regression test phải xác minh `status` vẫn pending và không có approval event sau POST trái quyền.
+**Answer:** This is **Broken Function Level Authorization** and approval/identity spoofing. Hidden buttons, CSRF tokens, and hidden fields do not prove Dũng holds `course:approve_publication`; `approvedById` must come from the authenticated session, and proposer/tenant/resource must come from the repository. The PEP must evaluate reviewer/assignment/SoD policy and block Dũng before writing; the transaction must recheck workflow and version. Regression tests must verify `status` remains pending and no approval event is emitted after the unauthorized POST.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Form action authorization được thực thi bởi server, không bởi HTML.** Thuộc tính `action`, `method`, `formaction`, `formmethod`, hidden inputs, labels, nút disabled, client-side validation hoặc CSRF token **không chứng minh permission nghiệp vụ**. Server phải quyết định canonical action từ command/route, xác thực actor, tải object/tenant/relations authoritative, đánh giá **RBAC/ABAC/ReBAC/ownership/SoD** và kiểm tra field được ghi.
+**Form action authorization is enforced by the server, not by HTML.** Attributes like `action`, `method`, `formaction`, `formmethod`, hidden inputs, labels, disabled buttons, client-side validation, or CSRF tokens **do not prove business permissions**. The server must derive the canonical action from the command/route, authenticate the actor, load authoritative object/tenant/relations, evaluate **RBAC/ABAC/ReBAC/ownership/SoD**, and validate writable fields.
 
-**Authentication, CSRF, validation và authorization là các lớp riêng**: thiếu một lớp có thể vẫn tạo lỗ hổng. Với thao tác nhạy cảm, giữ điều kiện tại transaction/commit, dùng idempotency/PRG/outbox đúng ngữ nghĩa, fail closed khi PIP/PDP lỗi và audit actor–action–resource–outcome. Một form bị từ chối chỉ thực sự an toàn khi **không có side effect trái quyền**, kể cả qua REST, GraphQL, server action, worker và API legacy.
+**Authentication, CSRF, validation, and authorization are distinct layers**: omitting any single layer can still leave a vulnerability. For sensitive operations, enforce commit-time transaction conditions, use proper idempotency/PRG/outbox semantics, fail closed on PIP/PDP errors, and audit actor–action–resource–outcome. A denied form is truly safe only when **zero unauthorized side effects occur**, across REST, GraphQL, server actions, workers, and legacy APIs.

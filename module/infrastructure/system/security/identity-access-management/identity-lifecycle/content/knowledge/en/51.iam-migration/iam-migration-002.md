@@ -1,132 +1,132 @@
-# Di trú directory trong quản lý vòng đời danh tính (IAM)
+# Directory Migration in Identity Lifecycle Management (IAM)
 
-> **Chương:** IAM migration  
-> **Bài học:** Di trú directory  
-> **Phạm vi:** Quản lý vòng đời danh tính theo Joiner–Mover–Leaver (JML), kết nối identity source, directory, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán.
+> **Chapter:** IAM migration  
+> **Lesson:** Directory migration  
+> **Scope:** Identity lifecycle management under Joiner–Mover–Leaver (JML), connecting identity sources, directories, IdPs, SSO, SCIM, RBAC/ABAC, service accounts, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích directory giữ vai trò gì trong kiến trúc IAM và phân biệt **di trú directory** với thay nguồn dữ liệu danh tính hoặc thay IdP.
-2. Xác định các phụ thuộc thường bị bỏ sót: LDAP bind, nhóm lồng nhau, SID/ACL, Kerberos, GPO, tài khoản dịch vụ, ứng dụng cũ và thiết bị.
-3. Thiết kế bảng ánh xạ định danh giữa directory cũ và mới mà không dựa duy nhất vào email hay tên đăng nhập.
-4. Chọn chiến lược di trú, tổ chức đồng tồn tại, đồng bộ và chuyển đổi quyền ghi có kiểm soát.
-5. Chứng minh sau chuyển đổi, người dùng vẫn đăng nhập đúng, được cấp đúng quyền và bị thu hồi kịp thời khi trạng thái lao động thay đổi.
-6. Xây dựng kế hoạch pilot, cutover, đối soát, khôi phục và nghiệm thu có thể kiểm chứng.
+1. Explain what role a directory plays in an IAM architecture and distinguish **directory migration** from changing an identity source or changing an IdP.
+2. Identify commonly overlooked dependencies: LDAP binds, nested groups, SIDs/ACLs, Kerberos, GPOs, service accounts, legacy applications, and devices.
+3. Design an identity mapping table between the old and new directories without relying solely on email or username.
+4. Choose a migration strategy and organize coexistence, synchronization, and controlled write handover.
+5. Prove that after cutover, users still sign in properly, receive the right permissions, and are revoked on time when employment status changes.
+6. Build a verifiable plan for pilot, cutover, reconciliation, recovery, and acceptance.
 
-**Tình huống xuyên suốt:** Doanh nghiệp cần chuyển từ directory cũ sang directory mới. Người dùng có thể vẫn dùng cùng email, nhưng đối tượng tài khoản, mã đối tượng, nhóm, thông tin đăng nhập và quyền trên các hệ thống liên quan có thể thay đổi. Làm thế nào để tài khoản mới thật sự thuộc về đúng người và không làm mất kiểm soát truy cập?
+**Central scenario:** An enterprise needs to migrate from an old directory to a new directory. Users may keep the same email addresses, but account objects, object IDs, groups, credentials, and permissions across connected systems can change. How do you ensure each new account truly belongs to the right person without losing access control?
 
-## 2. Directory là gì và di trú directory thay đổi điều gì?
+## 2. What is a directory and what does directory migration change?
 
-Directory là dịch vụ lưu trữ, tra cứu và quản lý các đối tượng như user, group, computer, service account cùng các thuộc tính, quan hệ thành viên và đôi khi cả thông tin phục vụ xác thực. LDAP là một giao thức thường dùng để truy cập directory; Active Directory (AD), các triển khai LDAP và cloud directory có kiến trúc, khả năng và giới hạn khác nhau.
+A directory is a service that stores, looks up, and manages objects such as users, groups, computers, and service accounts, along with their attributes, memberships, and sometimes authentication credentials. LDAP is a common protocol used to access directories; Active Directory (AD), LDAP implementations, and cloud directories differ in architecture, capabilities, and limits.
 
-| Thành phần | Nhiệm vụ điển hình | Câu hỏi khi di trú |
+| Component | Typical responsibility | Question during migration |
 |---|---|---|
-| **Identity source** | Xác nhận dữ liệu gốc như nhân sự đang làm việc, hợp đồng, ngày vào/nghỉ | Ai có thẩm quyền nói người này còn thuộc tổ chức không? |
-| **Directory** | Chứa account, group, thuộc tính, quan hệ đối tượng; có thể tham gia xác thực | Object nào ở directory mới tương ứng với object cũ? |
-| **Identity Provider (IdP)** | Xác thực, MFA, phát hành SAML/OIDC token, quản lý phiên | Ứng dụng có nhận ra cùng một chủ thể sau cutover? |
-| **IAM/IGA** | Điều phối JML, tính quyền, phê duyệt, cấp/thu hồi và rà soát quyền | Quy tắc cấp và thu hồi quyền có còn chạy đúng không? |
-| **Ứng dụng và tài nguyên** | Thực thi quyền cục bộ qua role, group, ACL, token hoặc tài khoản riêng | Quyền thực tế còn đúng khi group/ID thay đổi không? |
+| **Identity source** | Confirms authoritative data such as active employment, contracts, start/end dates | Who has authority to state whether this person still belongs to the organization? |
+| **Directory** | Holds accounts, groups, attributes, object relationships; may participate in authentication | Which object in the new directory corresponds to the old object? |
+| **Identity Provider (IdP)** | Authenticates, enforces MFA, issues SAML/OIDC tokens, manages sessions | Do applications recognize the same principal after cutover? |
+| **IAM/IGA** | Orchestrates JML, computes entitlements, handles approvals, provisioning/revocation, and reviews | Do provisioning and revocation rules still execute properly? |
+| **Applications and resources** | Enforce local permissions via roles, groups, ACLs, tokens, or local accounts | Are actual permissions still accurate when groups/IDs change? |
 
-Di trú directory có thể là đổi LDAP server, nâng cấp/chuyển forest AD, hợp nhất domain, chuyển tenant cloud directory hoặc chuyển mô hình hybrid sang cloud. Mỗi trường hợp có mức độ thay đổi khác nhau. Chuyển máy chủ trong cùng một directory có thể bảo toàn nhiều định danh đối tượng; **tạo directory hoặc tenant mới thường tạo ra định danh đối tượng mới**, dù UPN hay email được giữ.
+Directory migration can mean replacing an LDAP server, upgrading/moving an AD forest, consolidating domains, switching cloud directory tenants, or moving from hybrid to cloud. Each case varies in impact. Moving servers within the same directory may preserve many object identifiers; **creating a new directory or tenant typically generates new object identifiers**, even if UPNs or emails are retained.
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS / nguồn nhà thầu"] --> IAM["IAM/IGA: JML và chính sách quyền"]
-    IAM --> O["Directory cũ"]
-    IAM --> N["Directory mới"]
-    O -. "Đối chiếu ánh xạ và trạng thái" .-> N
+    HR["HRIS / contractor source"] --> IAM["IAM/IGA: JML and access policies"]
+    IAM --> O["Old directory"]
+    IAM --> N["New directory"]
+    O -. "Reconcile mappings and state" .-> N
     N --> IDP["IdP / MFA / SSO"]
-    IDP --> APP["Ứng dụng SAML/OIDC"]
-    N --> LDAP["Ứng dụng LDAP / Kerberos"]
-    IAM --> SCIM["Provisioning SCIM / API"]
+    IDP --> APP["SAML/OIDC applications"]
+    N --> LDAP["LDAP / Kerberos applications"]
+    IAM --> SCIM["SCIM / API provisioning"]
     SCIM --> APP
-    N --> AUDIT["Nhật ký và đối soát"]
+    N --> AUDIT["Logs and reconciliation"]
     APP --> AUDIT
     LDAP --> AUDIT
 ~~~
 
-Đường đăng nhập qua IdP, đường truy cập LDAP/Kerberos và đường cấp quyền SCIM/API phải được đánh giá **riêng**. Đăng nhập SSO thành công chưa chứng minh một tài khoản cục bộ đã được liên kết đúng hoặc quyền cũ đã được thu hồi.
+The IdP login path, the LDAP/Kerberos access path, and the SCIM/API provisioning path must be evaluated **separately**. Successful SSO sign-in does not prove a local account was linked properly or old permissions were revoked.
 
-## 3. Phạm vi và những bất biến cần giữ
+## 3. Scope and invariants to preserve
 
-Một dự án có thể chỉ thay directory backend, hoặc bao gồm đổi domain/forest, tenant, issuer SSO và thiết bị. Hãy khoanh rõ tài nguyên nào nằm trong phạm vi: người dùng nội bộ, nhà thầu, nhóm, máy trạm, máy chủ, ứng dụng, tài khoản đặc quyền, service account, khóa/secret, máy chủ LDAP và hạ tầng mạng.
+A project may swap only the directory backend, or also change domains/forests, tenants, SSO issuers, and devices. Clearly bound which resources are in scope: internal users, contractors, groups, workstations, servers, applications, privileged accounts, service accounts, keys/secrets, LDAP servers, and network infrastructure.
 
-Trước triển khai, thống nhất các **bất biến**:
+Before implementation, agree on these **invariants**:
 
-| Bất biến | Kiểm chứng |
+| Invariant | Verification |
 |---|---|
-| Một chủ thể thực chỉ có một danh tính chuẩn được xác minh | Mỗi cặp account cũ/mới trỏ đến một canonical person ID có bằng chứng |
-| Không ghép người chỉ vì trùng email, họ tên hoặc UPN | Những ca mơ hồ được cách ly để phê duyệt thủ công |
-| Account mới chỉ nhận quyền có cơ sở nghiệp vụ hợp lệ | So sánh desired entitlements với quyền thực tế tại ứng dụng |
-| Leaver không lấy lại quyền do đồng bộ trễ hoặc rollback | Thử disable, revoke session/token và kiểm tra các account độc lập |
-| Mover nhận quyền mới và mất quyền vai trò cũ | Kiểm thử cả cấp, thu hồi, ngoại lệ và quyền trực tiếp |
-| Thay đổi có lịch sử và có thể truy nguyên | Lưu mapping version, nguồn sự kiện, actor, approver, thời điểm, kết quả |
-| Không có hai bộ điều khiển vô tình tranh quyền ghi | Có ma trận ownership cho từng thuộc tính và giai đoạn |
-| Sự cố batch hoặc connector không gây vô hiệu hóa hàng loạt | Có guardrail, pause, dry-run và xác minh trước bulk action |
+| Each real subject has only one verified canonical identity | Every old/new account pair points to a canonical person ID with evidence |
+| Never merge people solely by matching email, full name, or UPN | Ambiguous cases are quarantined for manual approval |
+| New accounts receive only permissions with valid business justification | Compare desired entitlements with actual permissions in applications |
+| Leavers do not regain access from delayed sync or rollback | Test disabling, session/token revocation, and independent accounts |
+| Movers receive new permissions and lose old role permissions | Test grants, revocations, exceptions, and direct grants |
+| Changes have history and traceability | Store mapping version, event source, actor, approver, timestamp, outcome |
+| Two controllers never accidentally compete for write authority | Maintain an ownership matrix per attribute and phase |
+| Batch or connector failures never cause mass deactivation | Enforce guardrails, pause, dry-run, and verification before bulk actions |
 
-Nếu mất một trong các bất biến, việc “chuyển đủ số lượng account” không đủ để nghiệm thu.
+If any invariant fails, "migrating the full count of accounts" is insufficient for acceptance.
 
-## 4. Khảo sát hiện trạng trước khi thiết kế
+## 4. Assessing the current state before designing
 
-### 4.1. Lập inventory có chủ sở hữu
+### 4.1. Building an inventory with owners
 
-Mỗi directory, identity source, IdP và ứng dụng cần có owner kỹ thuật, owner nghiệp vụ, trạng thái sử dụng, loại account, cách xác thực, cách cấp quyền, SLA phục hồi, yêu cầu lưu vết và phương án xử lý khi không còn directory cũ.
+Every directory, identity source, IdP, and application needs a technical owner, business owner, usage status, account types, authentication methods, provisioning methods, recovery SLA, audit requirements, and a plan for when the old directory is retired.
 
-Các nhóm phụ thuộc thường gặp:
+Common dependency groups:
 
-- **Danh tính người dùng:** employee, contractor, guest, external identity, user đã nghỉ nhưng cần lưu trữ lịch sử.
-- **Nhóm:** security group, distribution group, nhóm lồng nhau, nhóm động, role đồng bộ xuống ứng dụng và nhóm quản trị.
-- **Ứng dụng:** LDAP simple bind, LDAP search, LDAPS, Kerberos/NTLM, SAML, OIDC, SCIM, API độc quyền, account cục bộ.
-- **Hạ tầng:** DNS/domain discovery, domain controller, replication, trust, certificate, proxy/firewall, thời gian hệ thống và độ sẵn sàng liên vùng.
-- **Thiết bị/tài nguyên:** máy join domain, GPO, profile, home folder, file share, ACL, printer, Wi-Fi/VPN, máy chủ, job scheduler.
-- **Danh tính phi con người:** service account, ứng dụng có credential riêng, bot, workload identity, tài khoản break-glass và tài khoản PAM.
+- **User identities:** employees, contractors, guests, external identities, departed users requiring historical retention.
+- **Groups:** security groups, distribution groups, dynamic groups, nested groups, roles synced to applications, and admin groups.
+- **Applications:** LDAP simple bind, LDAP search, LDAPS, Kerberos/NTLM, SAML, OIDC, SCIM, proprietary APIs, local accounts.
+- **Infrastructure:** DNS/domain discovery, domain controllers, replication, trusts, certificates, proxies/firewalls, system time, and cross-region availability.
+- **Devices/resources:** domain-joined machines, GPOs, profiles, home folders, file shares, ACLs, printers, Wi-Fi/VPN, servers, job schedulers.
+- **Non-human identities:** service accounts, apps with dedicated credentials, bots, workload identities, break-glass accounts, and PAM accounts.
 
-Ví dụ inventory ứng dụng:
+Example application inventory:
 
-| Ứng dụng | Nhận dạng user bằng | Cấp quyền dựa trên | Đầu mối xử lý |
+| Application | Identifies user by | Grants access based on | Responsible owner |
 |---|---|---|---|
-| Cổng nội bộ | SAML NameID / OIDC subject | Role tại ứng dụng | Nhóm SSO + chủ ứng dụng |
-| Dịch vụ báo cáo cũ | LDAP DN / bind | Group DN hoặc group name | Nhóm directory + ứng dụng |
-| File share | SID / ACL | Nhóm bảo mật | Nhóm hệ điều hành + chủ dữ liệu |
-| CRM | Account ID cục bộ, liên kết IdP | SCIM group và direct role | Nhóm IAM + chủ CRM |
-| Job tích hợp | Service principal / credential | Quyền API hoặc hệ thống | Owner service account |
+| Internal portal | SAML NameID / OIDC subject | Application roles | SSO team + app owner |
+| Legacy reporting service | LDAP DN / bind | Group DN or group name | Directory team + app team |
+| File share | SID / ACL | Security groups | OS team + data owner |
+| CRM | Local account ID, IdP link | SCIM groups and direct roles | IAM team + CRM owner |
+| Integration job | Service principal / credential | API or system permissions | Service account owner |
 
-**Bài tập inventory thực tế:** tìm mọi thành phần đang tham chiếu hard-coded tới domain name, base DN, group DN, SID, UPN suffix, LDAP URL hoặc certificate của directory cũ. Những tham chiếu này có thể khiến cutover lỗi dù bản ghi user đã đủ.
+**Practical inventory exercise:** locate every component with hard-coded references to the old directory's domain name, base DN, group DN, SID, UPN suffix, LDAP URL, or certificates. These references can cause cutover failures even when all user records are present.
 
-### 4.2. Chụp baseline và đo hiện trạng
+### 4.2. Capturing a baseline and measuring current state
 
-Lưu snapshot có kiểm soát của các đối tượng và thuộc tính phục vụ mapping; số lượng user/group đang hoạt động; trạng thái JML; membership (kể cả nhóm lồng); quyền đặc quyền; số lần đăng nhập lỗi; số tài khoản orphan; độ trễ provision/deprovision. Không đưa password, secret, raw token hoặc dữ liệu nhân sự nhạy cảm không cần thiết vào báo cáo.
+Take a controlled snapshot of objects and attributes needed for mapping; active user/group counts; JML states; memberships (including nested groups); privileged permissions; login failure counts; orphan account counts; and provision/deprovision latency. Do not include passwords, secrets, raw tokens, or unnecessary sensitive HR data in reports.
 
-Phân biệt:
+Distinguish between:
 
-- **Trạng thái nguồn mong muốn:** người còn hợp đồng, thuộc đơn vị nào, cần quyền gì.
-- **Trạng thái directory:** account, thuộc tính, nhóm, trạng thái khóa.
-- **Trạng thái hệ đích:** account, role, ACL, session/token, khóa ứng dụng.
+- **Desired source state:** who still has an active contract, which org unit they belong to, and what access they need.
+- **Directory state:** accounts, attributes, groups, and lock status.
+- **Target system state:** accounts, roles, ACLs, sessions/tokens, and application locks.
 
-Ba trạng thái có thể khác nhau ngay trước khi di trú; phải ghi nhận drift có sẵn để không quy mọi chênh lệch cho dự án mới.
+These three states may already differ before migration; record pre-existing drift so every discrepancy is not blamed on the new project.
 
-## 5. Ánh xạ danh tính: giữ đúng người khi object ID đổi
+## 5. Identity mapping: keeping the right person when object IDs change
 
-### 5.1. Những khóa trông giống nhau nhưng không thay thế nhau
+### 5.1. Keys that look similar but are not interchangeable
 
-| Định danh | Phạm vi và ý nghĩa | Lưu ý |
+| Identifier | Scope and meaning | Notes |
 |---|---|---|
-| **Canonical person ID** | Khóa ổn định của chủ thể trong identity registry/IAM | Nên độc lập directory và không tái sử dụng |
-| **Object GUID / object ID** | Khóa đối tượng trong directory hoặc tenant cụ thể | Có thể đổi khi tạo object ở nơi mới |
-| **SID** (AD) | Định danh bảo mật dùng trong kiểm soát truy cập Windows | ACL phụ thuộc SID; SID mới không mặc nhiên có quyền cũ |
-| **DN** (LDAP) | Đường dẫn của đối tượng trong cây directory | Thay khi đổi OU/cấu trúc, thường không phù hợp làm khóa bền vững |
-| **UPN / username** | Tên đăng nhập | Có thể đổi suffix, trùng sau sáp nhập hoặc bị tái sử dụng |
-| **Email** | Thuộc tính liên hệ | Không đủ bằng chứng để tự động hợp nhất identity |
-| **OIDC `issuer + sub`** | Cặp xác định chủ thể theo issuer trong federation | Đổi IdP/issuer có thể khiến ứng dụng coi là user khác |
-| **SCIM `id` / `externalId`** | ID tại service provider / ID liên kết do client quản lý | Phạm vi khác nhau; phải theo hợp đồng tích hợp |
+| **Canonical person ID** | Stable subject key in the identity registry/IAM | Should be directory-independent and never reused |
+| **Object GUID / object ID** | Object key within a specific directory or tenant | Can change when recreating objects elsewhere |
+| **SID** (AD) | Security identifier used in Windows access control | ACLs depend on SIDs; a new SID does not automatically inherit old permissions |
+| **DN** (LDAP) | Object path in the directory tree | Changes when moving OUs/structures; usually unsuitable as a durable key |
+| **UPN / username** | Sign-in name | Suffix can change; can collide after mergers or be reused |
+| **Email** | Contact attribute | Insufficient evidence to automatically merge identities |
+| **OIDC `issuer + sub`** | Pair identifying a subject per issuer in federation | Changing IdP/issuer can make an app treat the user as someone else |
+| **SCIM `id` / `externalId`** | Service provider ID / client-managed linkage ID | Different scopes; must follow the integration contract |
 
-Đặc biệt với AD, `objectGUID` và `objectSid` không đồng nghĩa. Một ứng dụng tìm user theo email có thể hoạt động, trong khi file share vẫn từ chối vì ACL chỉ ghi SID cũ. SIDHistory đôi khi hỗ trợ tương thích trong một số kịch bản AD và điều kiện trust thích hợp; đây là lựa chọn có điều kiện về bảo mật và tương thích, **không phải giải pháp mặc định**, cũng không áp dụng cho mọi cloud directory.
+In AD specifically, `objectGUID` and `objectSid` are not synonymous. An application that looks up users by email may work, while a file share still denies access because its ACL only lists the old SID. `SIDHistory` can sometimes aid compatibility in certain AD scenarios under proper trust conditions; it is a conditional option regarding security and compatibility, **not a default solution**, nor applicable to all cloud directories.
 
-### 5.2. Bảng mapping có bằng chứng
+### 5.2. Evidence-backed mapping table
 
-Giả sử một nhân viên có identity chuẩn `person-01234`, account cũ `OLDDOMAIN\\lan.n` và account mới `NEWDOMAIN\\lan.nguyen`. Giữ ánh xạ rõ ràng:
+Suppose an employee has canonical identity `person-01234`, old account `OLDDOMAIN\\lan.n`, and new account `NEWDOMAIN\\lan.nguyen`. Maintain an explicit mapping:
 
 ~~~yaml
 canonicalPersonId: person-01234
@@ -134,12 +134,12 @@ personType: employee
 status: active
 links:
   - directory: old-ad
-    objectId: "old-object-guid-1234"   # minh họa, không phải GUID thật
-    securityId: "old-sid-1234"          # minh họa, không phải SID thật
+    objectId: "old-object-guid-1234"   # illustrative, not a real GUID
+    securityId: "old-sid-1234"          # illustrative, not a real SID
     username: "lan.n"
   - directory: new-ad
-    objectId: "new-object-guid-5678"   # minh họa
-    securityId: "new-sid-5678"          # minh họa
+    objectId: "new-object-guid-5678"   # illustrative
+    securityId: "new-sid-5678"          # illustrative
     username: "lan.nguyen"
 mapping:
   evidence: "HR-confirmed-person-link"
@@ -147,89 +147,89 @@ mapping:
   version: 4
 ~~~
 
-Mẫu trên chỉ mô tả **ý tưởng bảng liên kết**; không phải schema sản phẩm, cũng không chứa ID thật. Có thể lưu tên hệ thống, loại danh tính, thời gian hiệu lực, nguồn bằng chứng và phiên bản mapping. Không sử dụng thông tin minh họa như mã hợp lệ để gọi API.
+The sample above only illustrates the **linking table concept**; it is not a vendor schema and contains no real IDs. You may store system names, identity types, validity periods, evidence sources, and mapping versions. Do not use illustrative values as valid IDs for API calls.
 
-Quy trình matching an toàn:
+Safe matching workflow:
 
-1. Ưu tiên liên kết qua canonical person ID và bảng chuyển đổi old ID → new ID có xác minh từ nguồn có thẩm quyền.
-2. Nếu thiếu mapping, đối chiếu nhiều bằng chứng đáng tin cậy, như hồ sơ nhân sự và chủ sở hữu định danh; không tự nối chỉ bằng email.
-3. Nếu một account khớp nhiều người, hoặc nhiều account có thể thuộc một người, đưa vào **quarantine** để xác minh.
-4. Áp ràng buộc duy nhất: một cặp `(directory, objectId)` chỉ liên kết với một canonical identity tại cùng thời điểm.
-5. Lưu người phê duyệt, lý do, dấu vết trước/sau và cách xử lý trường hợp tái tuyển dụng, contractor chuyển employee, đổi họ tên.
+1. Prioritize linking via canonical person ID and a verified old ID → new ID translation table from an authoritative source.
+2. If mapping is missing, cross-check multiple reliable pieces of evidence, such as HR records and identifier owners; never auto-link by email alone.
+3. If one account matches multiple people, or multiple accounts could belong to one person, route to **quarantine** for verification.
+4. Enforce uniqueness constraints: a `(directory, objectId)` pair links to only one canonical identity at a time.
+5. Record the approver, reason, before/after trail, and rules for handling rehires, contractors converting to employees, and name changes.
 
-**Phân biệt link với merge:** link nối object đã xác minh với cùng một người; merge hợp nhất hai hồ sơ từng được coi là hai chủ thể. Merge cần quy trình chặt hơn vì có thể gộp nhầm lịch sử truy cập và quyền.
+**Distinguishing link from merge:** linking connects verified objects belonging to the same person; merging combines two profiles previously treated as two separate subjects. Merging requires stricter controls because it can mistakenly combine access history and permissions.
 
-## 6. Những phụ thuộc kỹ thuật đặc thù của directory
+## 6. Directory-specific technical dependencies
 
-### 6.1. LDAP schema, DN và bộ lọc
+### 6.1. LDAP schema, DN, and filters
 
-Directory mới có thể khác cách lưu `uid`, `sAMAccountName`, `userPrincipalName`, `memberOf`, `manager`, trạng thái account và quy tắc kiểm tra group membership. `memberOf` không luôn phản ánh đầy đủ nhóm lồng nhau hoặc logic của mọi loại directory. Ứng dụng có thể tìm user dưới một `baseDN` cố định hoặc filter theo một object class cũ.
+The new directory may differ in how it stores `uid`, `sAMAccountName`, `userPrincipalName`, `memberOf`, `manager`, account status, and group membership evaluation rules. `memberOf` does not always fully reflect nested groups or the logic of every directory type. Applications may search for users under a fixed `baseDN` or filter by a legacy object class.
 
-Checklist kỹ thuật cho từng LDAP client:
+Technical checklist for each LDAP client:
 
-- Địa chỉ server/port, DNS, cơ chế khám phá endpoint và khả năng failover.
-- Base DN, bind DN, scope tìm kiếm, filter, attribute mapping, phân trang và giới hạn truy vấn.
-- LDAPS/StartTLS, chuỗi certificate, xác thực hostname, chính sách TLS và quyền của bind account.
-- Quy tắc phân giải nhóm lồng, nhóm động, phân biệt chữ hoa/chữ thường theo ứng dụng.
-- Chính sách cache membership, TTL và hành vi khi directory không khả dụng.
+- Server address/port, DNS, endpoint discovery mechanism, and failover capability.
+- Base DN, bind DN, search scope, filters, attribute mappings, paging, and query limits.
+- LDAPS/StartTLS, certificate chain, hostname validation, TLS policy, and bind account permissions.
+- Resolution rules for nested groups, dynamic groups, and application case sensitivity.
+- Membership caching policy, TTL, and behavior when the directory is unavailable.
 
-Không nên tắt kiểm tra TLS hoặc sử dụng bind account có quyền quản trị diện rộng chỉ để “cho ứng dụng chạy lại”.
+Never disable TLS verification or use a broadly privileged bind account just to "get the application working again."
 
-### 6.2. AD: domain, forest, SID, ACL và thiết bị
+### 6.2. AD: domains, forests, SIDs, ACLs, and devices
 
-Trong môi trường Active Directory, di trú còn có thể ảnh hưởng tới:
+In an Active Directory environment, migration can also affect:
 
-- **Trust và xác thực:** quan hệ tin cậy giữa domain/forest, đường đi Kerberos, DNS và đồng bộ thời gian.
-- **SID/ACL:** NTFS, SMB share, quyền đối tượng, local group trên server, quyền của tác vụ chạy bằng account cũ.
-- **Group Policy (GPO):** mapping đến OU, security filtering, script đăng nhập, cấu hình bảo mật trên thiết bị.
-- **Service Principal Name (SPN):** chủ sở hữu SPN và Kerberos ticket của dịch vụ; SPN trùng hoặc mất có thể làm xác thực thất bại.
-- **Domain-joined device:** account máy, trust với domain, profile người dùng và khả năng đăng nhập khi ở ngoài mạng.
-- **Service identity:** Windows service, scheduled task, application pool, delegation và cấu hình credential.
+- **Trusts and authentication:** domain/forest trust relationships, Kerberos paths, DNS, and time synchronization.
+- **SIDs/ACLs:** NTFS, SMB shares, object permissions, local groups on servers, and permissions of tasks running under old accounts.
+- **Group Policy (GPO):** OU mappings, security filtering, logon scripts, and device security configurations.
+- **Service Principal Names (SPN):** SPN ownership and service Kerberos tickets; duplicate or missing SPNs can break authentication.
+- **Domain-joined devices:** machine accounts, domain trust, user profiles, and off-network sign-in capability.
+- **Service identities:** Windows services, scheduled tasks, application pools, delegation, and credential configuration.
 
-Nếu chuyển forest/domain, phải kiểm thử tác động đến ACL bằng danh sách tài nguyên thực tế. Không được suy luận rằng copy group name là đã bảo toàn quyền. Việc chuyển hoặc duy trì SIDHistory, khi được hỗ trợ, cần đánh giá bảo mật, quy tắc trust, lọc SID và kế hoạch loại bỏ quyền thừa.
+When migrating forests/domains, test ACL impact using a list of real resources. Never assume copying group names preserves access. Migrating or retaining `SIDHistory`, where supported, requires security review, trust rules, SID filtering, and a plan to remove excess privileges.
 
-### 6.3. Cloud directory, hybrid và tenant
+### 6.3. Cloud directories, hybrid setups, and tenants
 
-Ở môi trường cloud/hybrid, directory cũ và mới có thể cùng tồn tại nhưng có **object ID khác nhau**, cùng với thay đổi về nguồn đồng bộ, domain đã xác minh, thiết bị, chính sách truy cập, phương thức đăng nhập và liên kết ứng dụng. Một số tài nguyên SaaS còn gắn user bằng ID cục bộ riêng.
+In cloud/hybrid environments, old and new directories may coexist with **different object IDs**, alongside changes to sync sources, verified domains, devices, access policies, sign-in methods, and application links. Some SaaS resources also bind users by their own local IDs.
 
-Đừng giả định rằng chuyển cùng UPN sẽ tự giữ nguyên MFA registration, session, device registration, role quản trị hoặc profile ứng dụng. Phải kiểm thử từng khả năng theo thiết kế nhà cung cấp và thực trạng tenant. Nếu có cả directory tại chỗ và cloud, ghi rõ nơi nào là writer của từng thuộc tính, nơi nào chỉ đồng bộ/nhận bản sao.
+Do not assume keeping the same UPN automatically preserves MFA registrations, sessions, device registrations, admin roles, or application profiles. Test every capability according to the vendor's design and actual tenant state. If both on-premises and cloud directories exist, document which is the writer for each attribute and which only syncs/receives replicas.
 
-### 6.4. Mật khẩu, phiên và chứng thực
+### 6.4. Passwords, sessions, and authentication
 
-Không phải mọi phương thức di trú đều di chuyển được password hash hoặc credential; khả năng phụ thuộc hệ nguồn, hệ đích và quy trình được hỗ trợ. Lập phương án hợp lệ cho reset/đăng ký lại khi cần, MFA, tài khoản khẩn cấp và trải nghiệm đăng nhập ngày đầu. Nếu thay issuer/subject SSO, phải thực hiện account linking có kiểm chứng trước cutover để tránh tạo account ứng dụng mới.
+Not all migration methods can transfer password hashes or credentials; capability depends on the source, target, and supported workflows. Prepare valid plans for resets/re-enrollment when required, MFA, emergency accounts, and Day-1 sign-in experience. If the SSO issuer/subject changes, perform verified account linking before cutover to avoid creating new application accounts.
 
-Kiểm thử session, refresh token, ứng dụng offline, VPN và tài nguyên không dùng SSO. **Khóa user tại directory** có thể chưa chấm dứt phiên, token hoặc quyền trực tiếp ở mọi ứng dụng.
+Test sessions, refresh tokens, offline apps, VPNs, and non-SSO resources. **Disabling a user in the directory** may not terminate sessions, tokens, or direct grants in every application.
 
-## 7. Chọn chiến lược di trú
+## 7. Choosing a migration strategy
 
-| Chiến lược | Cách làm | Phù hợp | Điểm cần kiểm soát |
+| Strategy | Approach | Best fit | Control points |
 |---|---|---|---|
-| **Parallel / coexistence** | Directory cũ và mới cùng tồn tại trong cửa sổ chuyển đổi | Phụ thuộc nhiều, cần quan sát so sánh | Nguồn có thẩm quyền, đồng bộ có hướng, tránh vòng lặp ghi |
-| **Phased / theo cohort** | Chuyển từng nhóm phòng ban, ứng dụng hoặc địa điểm | Quy mô vừa/lớn | Ranh giới group, trust, tài nguyên chia sẻ giữa cohort |
-| **Application-first** | Cập nhật app hỗ trợ directory mới trước khi chuyển user | Nhiều LDAP client cũ | Mapping user và cơ chế fallback của từng app |
-| **Big-bang** | Cắt toàn bộ tại một thời điểm | Hệ nhỏ, ít phụ thuộc, rollback đã tập dượt | Phạm vi ảnh hưởng lớn nếu matching hoặc SSO lỗi |
-| **Rebuild with link** | Tạo object mới, bảo toàn mapping và chuyển quyền có kiểm soát | Tenant/forest hoàn toàn mới | Định danh thay đổi, ACL/SSO/account linking |
+| **Parallel / coexistence** | Old and new directories coexist during the transition window | High dependencies, need comparative observation | Authoritative source, directional sync, prevent write loops |
+| **Phased / by cohort** | Migrate by department, application, or location | Medium/large scale | Group boundaries, trusts, shared resources across cohorts |
+| **Application-first** | Update apps to support the new directory before moving users | Many legacy LDAP clients | User mapping and per-app fallback mechanisms |
+| **Big-bang** | Switch everything at a single point in time | Small systems, low dependencies, rehearsed rollback | Large blast radius if matching or SSO fails |
+| **Rebuild with link** | Create new objects, preserve mappings, migrate permissions under control | Completely new tenant/forest | Changing identifiers, ACL/SSO/account linking |
 
-Đối với hệ lớn, thường dùng **inventory → mapping → shadow read/dry-run → pilot → chuyển từng cohort → đối soát → ngừng hệ cũ**. Shadow mode dùng để so sánh trạng thái và quyết định trước khi phát sinh thay đổi trên production; không tự tạo hai luồng cấp/thu hồi quyền song song.
+For large systems, typically follow **inventory → mapping → shadow read/dry-run → pilot → cohort rollout → reconciliation → decommission old system**. Shadow mode is for comparing states and decisions before production mutations occur; do not create two parallel grant/revoke pipelines on your own.
 
-## 8. Thiết kế ownership và đồng tồn tại an toàn
+## 8. Designing safe ownership and coexistence
 
-Trong mỗi giai đoạn, phải chỉ định một nguồn có thẩm quyền cho từng thuộc tính và một writer có trách nhiệm cho từng đối tượng đích.
+In every phase, designate one authoritative source per attribute and one responsible writer per target object.
 
-| Dữ liệu/tác vụ | Trước cutover | Trong coexistence | Sau cutover |
+| Data / task | Before cutover | During coexistence | After cutover |
 |---|---|---|---|
-| Trạng thái hợp đồng, JML | HRIS/nguồn nhà thầu | Vẫn từ nguồn chính thức | Không đổi nếu dự án chỉ thay directory |
-| Canonical person ID | Identity registry | Giữ ổn định; xác minh ánh xạ | Giữ ổn định |
-| Account/attribute directory | Writer cũ | Writer theo cohort/thuộc tính, có khóa điều phối | Writer mới |
-| Nhóm/entitlement | IAM/IGA hoặc owner được chỉ định | So sánh, chuyển theo mapping, chặn ghi tranh chấp | IAM/IGA hoặc owner được chỉ định |
-| Xác thực SSO/MFA | IdP hiện tại | Routing/trust theo thiết kế đã thử | IdP theo kiến trúc đích |
-| Audit và reconciliation | Thu thập từ hệ cũ | Thu cả hai phía, gắn correlation ID | Thu từ đích và lưu lịch sử hệ cũ |
+| Employment status, JML | HRIS / contractor source | Still from the official source | Unchanged if the project only replaces the directory |
+| Canonical person ID | Identity registry | Kept stable; verify mappings | Kept stable |
+| Directory accounts/attributes | Old writer | Writer by cohort/attribute with coordination locks | New writer |
+| Groups/entitlements | IAM/IGA or designated owner | Compare, translate via mapping, block conflicting writes | IAM/IGA or designated owner |
+| SSO/MFA authentication | Current IdP | Routing/trust per tested design | Target architecture IdP |
+| Audit and reconciliation | Collected from old system | Collected from both sides, linked via correlation ID | Collected from target with old history retained |
 
-Một mô hình lỗi phổ biến là provisioner A cập nhật directory mới, còn đồng bộ ngược B lại ghi thuộc tính cũ và tạo vòng lặp. Cần xác định chiều đồng bộ, thuộc tính được phép ghi, thứ tự sự kiện, idempotency key và quyền tạm dừng mỗi luồng.
+A common failure pattern is provisioner A updating the new directory while reverse sync B writes back old attributes, creating a loop. Define sync direction, writable attributes, event ordering, idempotency keys, and pause switches for every flow.
 
-Với event JML, áp dụng **thứ tự logic theo version/effective time**, deduplicate các event ID trùng và kiểm tra trạng thái hiện hành trước khi replay. Sự kiện mover cũ không được ghi đè sự kiện leaver mới. Khoảng trễ replication phải được phản ánh vào SLA và kiểm thử.
+For JML events, enforce **logical ordering by version/effective time**, deduplicate identical event IDs, and check current state before replaying. An old mover event must never overwrite a newer leaver event. Replication delays must be factored into SLAs and testing.
 
-### Ví dụ xử lý sự kiện an toàn (mã giả)
+### Example of safe event processing (pseudocode)
 
 ~~~text
 process(event):
@@ -245,225 +245,225 @@ process(event):
     audit(event.id, person.id, desired, results)
 ~~~
 
-Đây là pseudocode minh họa luồng kiểm soát; hệ thống thật cần xử lý transaction/queue, đồng thời và partial failure theo kiến trúc riêng.
+This pseudocode illustrates the control flow; real systems must handle transactions/queues, concurrency, and partial failures according to their specific architecture.
 
-## 9. Quy trình triển khai từ đầu đến nghiệm thu
+## 9. End-to-end implementation process to acceptance
 
-### Giai đoạn 1 — Discover & design
+### Phase 1 — Discover & design
 
-1. Khoanh phạm vi, lập inventory account/group/app/device/ACL/service account và owner.
-2. Chụp baseline; thu thập mapping identity, group, role, application binding.
-3. Chuẩn hóa schema, naming, UPN suffix, OU/group structure và phân quyền quản trị.
-4. Đánh giá khả năng tương thích xác thực, API, LDAPS, trust, certificate và phục hồi.
-5. Xác định single writer, tiêu chí no-go, mức rủi ro chấp nhận và owner phê duyệt.
+1. Scope the project; inventory accounts, groups, apps, devices, ACLs, service accounts, and owners.
+2. Capture a baseline; collect identity, group, role, and application binding mappings.
+3. Standardize schemas, naming, UPN suffixes, OU/group structures, and administrative delegation.
+4. Assess authentication compatibility, APIs, LDAPS, trusts, certificates, and recovery.
+5. Define single writers, no-go criteria, acceptable risk levels, and approving owners.
 
-### Giai đoạn 2 — Build & map
+### Phase 2 — Build & map
 
-1. Chuẩn bị directory mới, cấu hình HA, log, audit, monitoring, quyền connector tối thiểu.
-2. Tạo/link account bằng mapping đã được chứng thực; cách ly bản ghi mơ hồ.
-3. Di chuyển nhóm có kiểm soát, xác minh nested membership và nhóm đặc quyền.
-4. Chuyển cấu hình ứng dụng, LDAP binding, SSO/SCIM, service identity và đường tin cậy theo kế hoạch.
-5. Thử thuộc tính JML và quyền kỳ vọng ở chế độ dry-run trước khi cho writer tác động.
+1. Prepare the new directory, configuring HA, logging, auditing, monitoring, and least-privilege connector permissions.
+2. Create/link accounts using verified mappings; quarantine ambiguous records.
+3. Migrate groups under control, verifying nested memberships and privileged groups.
+4. Reconfigure applications, LDAP bindings, SSO/SCIM, service identities, and trust paths per plan.
+5. Test JML attributes and expected entitlements in dry-run mode before enabling active writers.
 
-### Giai đoạn 3 — Pilot
+### Phase 3 — Pilot
 
-Chọn cohort đủ đại diện: nhân viên thường, người có nhiều group, mover, leaver, nhà thầu, admin được giám sát, người dùng remote, ứng dụng LDAP cũ, file share và ít nhất một tài khoản dịch vụ quan trọng. Đo đăng nhập, độ trễ cấp/thu hồi và chênh lệch quyền; xử lý lỗi ở pilot trước khi mở rộng.
+Select a representative cohort: regular employees, users in many groups, movers, leavers, contractors, monitored admins, remote users, legacy LDAP apps, file shares, and at least one critical service account. Measure sign-ins, grant/revoke latency, and permission drift; fix pilot defects before expanding.
 
-### Giai đoạn 4 — Cutover
+### Phase 4 — Cutover
 
-1. Xác nhận go/no-go dựa trên mapping coverage, lỗi chưa xử lý, backup/restore, phương án liên lạc và trực vận hành.
-2. Tạm dừng hoặc chuyển hướng writer theo ranh giới đã duyệt; ghi nhận mốc phiên bản/snapshot và event backlog.
-3. Chuyển traffic đăng nhập/bind và provisioning theo cohort; kiểm tra DNS, TLS, SSO, LDAP, group, ứng dụng, service account.
-4. Replay delta JML từ mốc chuẩn, có deduplication, ordering và đối soát; không đánh mất leaver mới phát sinh.
-5. Xác nhận quyền hiện hành ở hệ đích, đặc biệt ACL, direct grant, PAM và các phiên tồn dư.
+1. Confirm go/no-go based on mapping coverage, unresolved errors, backup/restore readiness, communications plan, and on-call staffing.
+2. Pause or redirect writers along approved boundaries; record version/snapshot checkpoints and event backlogs.
+3. Shift login/bind and provisioning traffic by cohort; verify DNS, TLS, SSO, LDAP, groups, apps, and service accounts.
+4. Replay JML deltas from the checkpoint with deduplication, ordering, and reconciliation; never drop newly occurring leavers.
+5. Verify active permissions in target systems, especially ACLs, direct grants, PAM, and residual sessions.
 
-### Giai đoạn 5 — Stabilize & retire
+### Phase 5 — Stabilize & retire
 
-Theo dõi drift, lỗi đăng nhập, provisioning, authentication latency và incident theo cohort. Chỉ ngừng directory/connector/trust cũ khi đã xác nhận không còn phụ thuộc hợp lệ, có kế hoạch retention cho audit/mapping và đã thu hồi quyền quản trị/secret không còn cần. Không xóa ngay dữ liệu nguồn chỉ vì cutover đã đạt.
+Monitor drift, sign-in failures, provisioning errors, authentication latency, and incidents by cohort. Only decommission the old directory/connectors/trusts once you confirm no valid dependencies remain, retention plans cover audit/mapping data, and unneeded admin permissions/secrets are revoked. Never delete source data immediately just because cutover succeeded.
 
-## 10. Bảo toàn Joiner–Mover–Leaver
+## 10. Preserving Joiner–Mover–Leaver
 
-Di trú directory là một phần của vòng đời danh tính, nên **mọi thao tác cấp quyền phải phản ánh trạng thái nhân sự hiện tại**.
+Directory migration is part of the identity lifecycle, so **every provisioning action must reflect current HR state**.
 
-| Sự kiện | Hành vi cần giữ | Kiểm tra sau chuyển đổi |
+| Event | Behavior to preserve | Post-cutover checks |
 |---|---|---|
-| **Joiner** | Xác minh danh tính; tạo/link đúng một account; kích hoạt và cấp role ở thời điểm hợp lệ | Không nhân đôi user, không cấp sớm, MFA đúng |
-| **Mover** | Cập nhật thuộc tính, nhóm và RBAC/ABAC; thu hồi role cũ, xử lý SoD | Không giữ group/direct grant/PAM cũ trái chính sách |
-| **Leaver** | Disable đường đăng nhập; thu hồi token, account app, quyền trực tiếp, khóa liên quan | Không đăng nhập lại bằng directory cũ hoặc mới, không còn quyền ngoài SLA |
-| **Rejoiner** | Xác minh lại, quyết định link/tạo mới theo chính sách | Không tự phục hồi group/privilege trước đây |
-| **Contractor hết hạn** | Dựa vào nguồn nhà thầu có thẩm quyền và thời hạn hợp đồng | Không bị bỏ sót vì không có hồ sơ HRIS |
+| **Joiner** | Verify identity; create/link one account; activate and grant roles at the valid time | No duplicate users, no premature grants, MFA enforced |
+| **Mover** | Update attributes, groups, and RBAC/ABAC; revoke old roles, check SoD | No policy-violating retention of old groups/direct grants/PAM |
+| **Leaver** | Disable sign-in paths; revoke tokens, app accounts, direct grants, related keys | No sign-in via old or new directory, no permissions outside SLA |
+| **Rejoiner** | Re-verify, decide link vs. recreate per policy | No automatic restoration of prior groups/privileges |
+| **Expired contractor** | Driven by the authoritative contractor source and contract end date | Not missed due to absence from the employee HRIS |
 
-**Rủi ro đặc biệt:** quá trình import nhóm từ directory cũ có thể vô tình cấp lại quyền mà chính sách hiện tại đã thu hồi. Quyền phải được tính từ desired state đang có, rồi so sánh với group/ACL cũ để chuyển những gì vẫn được phép. Nếu có exception tạm thời, cần ghi owner, lý do, thời hạn hết hiệu lực và người phê duyệt.
+**Special risk:** importing groups from the old directory can accidentally re-grant permissions that current policy has already revoked. Entitlements must be computed from the current desired state, then compared against old groups/ACLs to migrate only what remains permitted. Temporary exceptions require an owner, justification, expiration date, and approver.
 
-Với **service account** không nằm trong HRIS, áp dụng registry có owner, mục đích, quyền tối thiểu, nơi dùng credential, lịch rotate và phương án bàn giao khi owner cá nhân rời tổ chức. Không tự xóa account dịch vụ theo sự kiện leaver mà chưa kiểm tra phụ thuộc; đồng thời không để nó trở thành orphan account.
+For **service accounts** absent from the HRIS, maintain a registry with owner, purpose, least privilege, credential usage locations, rotation schedule, and a handover plan when an individual owner leaves the organization. Never auto-delete a service account on a leaver event without assessing dependencies; nor let it become an orphan account.
 
-## 11. Cấp quyền, SSO, SCIM và đường truy cập ngoài SSO
+## 11. Provisioning, SSO, SCIM, and non-SSO access paths
 
-### 11.1. RBAC/ABAC và group
+### 11.1. RBAC/ABAC and groups
 
-RBAC cấp quyền theo role; ABAC dùng thuộc tính được quản trị như đơn vị, loại hợp đồng, location hoặc độ nhạy tài nguyên. Khi chuyển directory:
+RBAC grants permissions by role; ABAC uses governed attributes such as org unit, contract type, location, or resource sensitivity. When migrating directories:
 
-- Chuẩn hóa thuộc tính trước khi policy chạy; chẳng hạn mã đơn vị `FN` ở directory cũ và `FINANCE` ở nơi mới phải có quy tắc tương đương được phê duyệt.
-- Ánh xạ group cũ → group mới dựa trên **ý nghĩa quyền**, không dựa tên chuỗi đơn thuần.
-- Kiểm tra nested group, group owner, dynamic membership, delegated admin, quyền trực tiếp và chính sách SoD.
-- Kiểm thử actual access: có thành viên group không đồng nghĩa file share/ứng dụng đã cấp đúng quyền nếu ACL hoặc app mapping còn tham chiếu ID cũ.
+- Normalize attributes before policies evaluate; for instance, org unit code `FN` in the old directory and `FINANCE` in the new one must have an approved equivalence rule.
+- Map old groups → new groups based on **permission semantics**, not simple string names.
+- Check nested groups, group owners, dynamic memberships, delegated admins, direct grants, and SoD policies.
+- Test actual access: group membership does not mean a file share or application grants the right access if ACLs or app mappings still reference old IDs.
 
-### 11.2. SSO và federation
+### 11.2. SSO and federation
 
-Ứng dụng OIDC nên nhận diện principal bằng giá trị `iss + sub` ổn định trong phạm vi issuer; với SAML, kiểm tra NameID, issuer, certificate, attribute và cách app link user. Di trú directory backend có thể giữ nguyên issuer nếu IdP giữ cấu hình, nhưng **không được mặc định** subject sẽ bất biến. Nếu thay tenant/issuer, pre-link account có kiểm chứng và thử cả login, logout, MFA, session revocation.
+OIDC applications should recognize principals by stable `iss + sub` values within the issuer's scope; for SAML, verify NameID, issuer, certificates, attributes, and how the app links users. A backend directory migration may keep the issuer unchanged if the IdP retains its configuration, but **never assume** subjects remain immutable. If changing tenants/issuers, perform verified account pre-linking and test login, logout, MFA, and session revocation.
 
-### 11.3. SCIM và provisioning
+### 11.3. SCIM and provisioning
 
-SCIM hoặc API thường tạo/cập nhật/deactivate user và group tại ứng dụng. Xác minh rõ `id` do service provider phát hành, `externalId` do client quản lý, khóa đối sánh riêng của vendor và chính sách soft-delete. API retry phải idempotent; chạy lại một event không được tạo thêm account hoặc cấp thêm quyền.
+SCIM or APIs typically create/update/deactivate users and groups in applications. Clearly verify service-provider-issued `id`, client-managed `externalId`, vendor-specific matching keys, and soft-delete policies. API retries must be idempotent; replaying an event must not create extra accounts or grant duplicate permissions.
 
-Phải kiểm tra trường hợp ứng dụng có **direct entitlement** không được quản lý qua SCIM. Gỡ group trong directory/SCIM có thể không xóa direct role hay API token tại ứng dụng; reconciliation cần đọc trạng thái thật từ ứng dụng.
+Check for applications with **direct entitlements** not managed via SCIM. Removing a group in the directory/SCIM may not remove direct roles or API tokens in the application; reconciliation must read actual state from the application.
 
-## 12. Đối soát, giám sát và guardrail
+## 12. Reconciliation, monitoring, and guardrails
 
-### 12.1. Đối soát hai chiều logic
+### 12.1. Logical reconciliation
 
-So sánh **desired state** (theo source có thẩm quyền + chính sách + exception) với **actual state** (directory mới + IdP + ứng dụng + ACL/PAM). Không coi directory cũ là nguồn chân lý về quyền sau cutover.
+Compare **desired state** (per authoritative source + policies + exceptions) with **actual state** (new directory + IdP + applications + ACLs/PAM). Do not treat the old directory as the source of truth for permissions after cutover.
 
-| Sai lệch | Nguyên nhân khả dĩ | Hành động |
+| Discrepancy | Possible cause | Action |
 |---|---|---|
-| User mới không liên kết được với canonical ID | ID mới, thiếu mapping, dữ liệu mơ hồ | Quarantine, xác minh bằng chứng, không tự merge |
-| User không đăng nhập được dù có account | TLS/bind, federation subject, MFA, policy, device | Phân nhóm lỗi, kiểm thử từng đường xác thực |
-| Thiếu quyền file share | ACL còn SID cũ, group mapping sai | Kiểm chứng ACL thực tế, sửa theo chủ tài nguyên |
-| Quyền cũ vẫn tồn tại | Direct grant, nested group, connector không revoke | Thu hồi theo policy, xác minh tại đích |
-| Nhiều account được tạo cho một người | Matching/SCIM retry sai, hai writer | Pause, fix linking và quy tắc idempotency |
-| Role dao động qua lại | Đồng bộ hai chiều không có ownership | Ngừng writer tranh chấp, chỉnh authority/version |
-| Nhiều user bị disable cùng lúc | Source thiếu dữ liệu, filter lỗi, batch rỗng | Giữ bulk action, xác minh nguồn và owner |
+| New user cannot link to canonical ID | New ID, missing mapping, ambiguous data | Quarantine, verify with evidence, do not auto-merge |
+| User cannot sign in despite having account | TLS/bind, federation subject, MFA, policy, device | Categorize errors, test each authentication path |
+| Missing file share access | ACL still holds old SID, wrong group mapping | Verify actual ACL, remediate with resource owner |
+| Old permissions still exist | Direct grant, nested group, connector failed to revoke | Revoke per policy, verify at target |
+| Multiple accounts created for one person | Faulty matching/SCIM retry, two writers | Pause, fix linking and idempotency rules |
+| Role oscillates back and forth | Bidirectional sync without ownership | Stop competing writer, fix authority/versioning |
+| Many users disabled simultaneously | Incomplete source data, bad filter, empty batch | Hold bulk action, verify with source and owner |
 
-### 12.2. Các số đo nên theo dõi
+### 12.2. Metrics to monitor
 
-- **Mapping coverage:** identity trong phạm vi có mapping đã xác minh / tổng identity trong phạm vi.
-- **Duplicate và orphan rate:** tỷ lệ account trùng hoặc không có chủ thể/owner hợp lệ.
-- **Provisioning success/latency:** tỷ lệ thành công và độ trễ tạo/sửa/vô hiệu hóa ở các hệ đích.
-- **Leaver revocation latency:** thời gian từ mốc hiệu lực đến khi mọi đường truy cập trong phạm vi bị thu hồi.
-- **SSO/LDAP/Kerberos authentication failure rate:** lỗi theo từng ứng dụng, địa điểm, cohort và loại xác thực.
-- **Entitlement drift:** chênh lệch quyền kỳ vọng với quyền thực tế (gồm nhóm, direct grant, ACL).
-- **Service dependency errors:** lỗi job, service login, certificate, LDAP bind sau chuyển đổi.
-- **Replication/reconciliation lag:** độ trễ để thay đổi được nhìn thấy và đối soát.
+- **Mapping coverage:** in-scope identities with verified mappings / total in-scope identities.
+- **Duplicate and orphan rate:** percentage of duplicate accounts or accounts without a valid subject/owner.
+- **Provisioning success/latency:** success rate and latency for create/update/disable in target systems.
+- **Leaver revocation latency:** time from effective timestamp until all in-scope access paths are revoked.
+- **SSO/LDAP/Kerberos authentication failure rate:** errors by application, location, cohort, and auth type.
+- **Entitlement drift:** divergence between expected and actual permissions (including groups, direct grants, ACLs).
+- **Service dependency errors:** job, service login, certificate, or LDAP bind failures post-cutover.
+- **Replication/reconciliation lag:** delay until changes are visible and reconciled.
 
-Ngưỡng báo động phải dựa trên baseline thực tế và mức chấp nhận được, không sử dụng con số minh họa như SLA mặc định. Ví dụ, một batch thiếu 30% record người đang hoạt động nên bị chặn để xác minh thay vì tự xem toàn bộ là leaver.
+Alert thresholds must be grounded in actual baselines and acceptable risk, never using illustrative numbers as default SLAs. For example, a batch missing 30% of active user records should be blocked for verification rather than treating everyone as a leaver.
 
-### 12.3. Audit và bảo vệ dữ liệu
+### 12.3. Auditing and data protection
 
-Ghi event ID/correlation ID, canonical person ID, object mapping trước/sau, policy version, source, actor/approver, timestamp, target, kết quả, retry và exception. Bảo vệ bảng mapping như dữ liệu nhạy cảm: phân quyền tối thiểu, mã hóa, retention, kiểm soát truy cập và tránh ghi credential/raw token vào log.
+Log event ID/correlation ID, canonical person ID, before/after object mappings, policy version, source, actor/approver, timestamp, target, outcome, retries, and exceptions. Protect mapping tables as sensitive data: enforce least privilege, encryption, retention, access controls, and avoid logging credentials/raw tokens.
 
-## 13. Kiểm thử và tiêu chí nghiệm thu
+## 13. Testing and acceptance criteria
 
-| Mã | Tình huống | Điều kiện đạt |
+| ID | Scenario | Pass criteria |
 |---|---|---|
-| T01 | User đổi UPN/email trong lúc di trú | Còn đúng canonical identity; không tạo account thứ hai |
-| T02 | Hai người trùng tên hoặc email tái sử dụng | Không tự động link/merge; có hàng đợi xác minh |
-| T03 | Joiner có ngày bắt đầu tương lai | Tạo/enable đúng thời điểm, cấp quyền đúng role |
-| T04 | Mover sang phòng ban khác | Thu hồi role cũ và cấp role mới; kiểm tra SoD |
-| T05 | Leaver phát sinh trong lúc cutover | Chặn mọi đường đăng nhập trong phạm vi và revoke đúng SLA |
-| T06 | Một batch source/LDAP export bị thiếu | Không mass disable; có cảnh báo và hold |
-| T07 | Event lặp hoặc đến sai thứ tự | Không tạo trùng account, không phục hồi quyền đã thu hồi |
-| T08 | LDAP app dùng base DN/group DN cũ | Truy vấn thành công với cấu hình mới và quyền đúng |
-| T09 | File share dùng SID/ACL cũ | Người hợp lệ truy cập được; người không hợp lệ bị chặn |
-| T10 | Kerberos service, SPN hoặc scheduled task | Job/service hoạt động với identity và quyền đích |
-| T11 | App SSO/SCIM có account cũ | Được pre-link, không trùng user, đúng role và MFA |
-| T12 | Service account có owner là leaver | Có owner thay thế, credential được quản lý, không gián đoạn ngoài kế hoạch |
-| T13 | Directory mới/connector không khả dụng | Phản ứng an toàn, không cấp/thu hồi hàng loạt sai |
-| T14 | Rollback sau khi có mover/leaver mới | Không phát lại sự kiện cũ để cấp sai quyền |
+| T01 | User changes UPN/email during migration | Same canonical identity preserved; no second account created |
+| T02 | Two people share a name or reused email | No automatic link/merge; routed to verification queue |
+| T03 | Joiner has a future start date | Created/enabled at the exact time, granted right roles |
+| T04 | Mover transfers to another department | Old roles revoked and new roles granted; SoD checked |
+| T05 | Leaver occurs during cutover | All in-scope sign-in paths blocked and revoked within SLA |
+| T06 | Source/LDAP export batch is incomplete | No mass disable; alert raised and held |
+| T07 | Duplicate or out-of-order events | No duplicate accounts, no restoration of revoked access |
+| T08 | LDAP app uses old base DN/group DN | Queries succeed under new config with correct permissions |
+| T09 | File share uses old SID/ACL | Authorized users have access; unauthorized users blocked |
+| T10 | Kerberos service, SPN, or scheduled task | Job/service runs with target identity and permissions |
+| T11 | SSO/SCIM app has existing account | Pre-linked, no duplicate user, right role and MFA |
+| T12 | Service account whose owner becomes a leaver | Replacement owner assigned, credentials managed, no unplanned outage |
+| T13 | New directory/connector unavailable | Safe failure response, no erroneous bulk grant/revoke |
+| T14 | Rollback after new mover/leaver events | Old events not replayed to grant wrong permissions |
 
-Nghiệm thu cần bằng chứng trực tiếp: kết quả truy cập ứng dụng, kết quả LDAP/SSO, bản đối soát role/ACL, log thực thi JML, số liệu pilot, biên bản phê duyệt ngoại lệ và kết quả thử rollback. Không chỉ dùng số lượng account được copy.
+Acceptance requires direct evidence: application access results, LDAP/SSO results, role/ACL reconciliation reports, JML execution logs, pilot metrics, approved exception records, and rollback test results. Never rely solely on the count of copied accounts.
 
-## 14. Cutover, go/no-go và rollback
+## 14. Cutover, go/no-go, and rollback
 
-### 14.1. Checklist trước go-live
+### 14.1. Pre-go-live checklist
 
-- [ ] Có inventory đầy đủ cùng owner cho directory, group, ứng dụng, service account, ACL và thiết bị trong phạm vi.
-- [ ] Bảng mapping có bằng chứng; ca mơ hồ được xử lý hoặc cách ly.
-- [ ] Có ma trận authority/single writer và giới hạn bulk changes.
-- [ ] Đã kiểm thử JML, SSO/MFA, LDAP/Kerberos, SCIM, group, ACL, VPN và app quan trọng.
-- [ ] Có baseline, chỉ số theo dõi, cảnh báo, on-call và quy trình incident.
-- [ ] Đã diễn tập dừng đồng bộ, rollback và replay delta JML.
-- [ ] Có phương án account quản trị khẩn cấp bảo mật, độc lập khi federation gặp sự cố.
-- [ ] Owner bảo mật và owner nghiệp vụ duyệt tiêu chí go/no-go.
+- [ ] Complete inventory with owners for directories, groups, applications, service accounts, ACLs, and in-scope devices.
+- [ ] Evidence-backed mapping table; ambiguous cases resolved or quarantined.
+- [ ] Authority/single-writer matrix and bulk-change limits established.
+- [ ] Tested JML, SSO/MFA, LDAP/Kerberos, SCIM, groups, ACLs, VPN, and critical apps.
+- [ ] Baselines, monitoring metrics, alerts, on-call rotation, and incident procedures in place.
+- [ ] Rehearsed sync pause, rollback, and JML delta replay.
+- [ ] Secure, independent emergency admin account plan ready if federation fails.
+- [ ] Security and business owners signed off on go/no-go criteria.
 
-### 14.2. Khi nào cần dừng?
+### 14.2. When to stop?
 
-Những tình huống có thể kích hoạt pause hoặc rollback theo ngưỡng đã định: mapping nhầm chủ thể, cấp quyền đặc quyền sai, mất đăng nhập diện rộng, leaver vẫn truy cập được, ứng dụng cốt lõi không thể xác thực, drift tăng đột biến hoặc dữ liệu nguồn không đầy đủ. Dừng đúng connector/writer gây lỗi và giữ log bằng chứng để điều tra.
+Conditions that can trigger a pause or rollback per predefined thresholds: wrong-person mapping, erroneous privileged grants, widespread sign-in outage, leaver retaining access, core application unable to authenticate, sudden drift spike, or incomplete source data. Stop the specific faulty connector/writer and preserve logs as investigation evidence.
 
-### 14.3. Rollback không phải chỉ “đổi DNS về cũ”
+### 14.3. Rollback is not just "switching DNS back"
 
-Nếu đã có JML mới trong thời gian cutover, rollback phải áp dụng **trạng thái nhân sự hiện hành**:
+If new JML events occurred during the cutover window, rollback must apply **current HR state**:
 
-1. Tạm dừng writer và cô lập thay đổi lỗi; giữ snapshot, backlog và audit.
-2. Xác định các sự kiện joiner/mover/leaver kể từ mốc chuyển đổi.
-3. Chọn lại nguồn/writer có thẩm quyền, xử lý xung đột theo version và effective time.
-4. Replay có kiểm soát; không tạo account trùng, không phục hồi quyền đã thu hồi hợp lệ.
-5. Kiểm thử xác thực, nhóm, ACL, service account và quyền ứng dụng sau khôi phục.
-6. Chỉ mở lại đồng bộ khi đã hiểu nguyên nhân và có quyết định của owner.
+1. Pause writers and isolate faulty changes; retain snapshots, backlogs, and audit logs.
+2. Identify joiner/mover/leaver events since the cutover checkpoint.
+3. Re-select the authoritative source/writer, resolving conflicts by version and effective time.
+4. Perform controlled replay; create no duplicate accounts and restore no validly revoked access.
+5. Test authentication, groups, ACLs, service accounts, and application permissions after recovery.
+6. Re-enable sync only after understanding the root cause and securing owner approval.
 
-Không phải mọi thao tác có thể đảo ngược hoàn toàn: xóa object, đổi mật khẩu, rotate secret, chuyển tài nguyên tenant hoặc thay danh tính đăng nhập của ứng dụng có thể cần quy trình phục hồi riêng. Vì vậy nên giữ hệ cũ dưới dạng có kiểm soát trong cửa sổ chuyển đổi, tránh các hành động phá hủy sớm.
+Not every operation can be fully reversed: deleting objects, changing passwords, rotating secrets, moving tenant resources, or altering application login identities may require dedicated recovery procedures. Therefore, maintain the old system under controlled conditions during the transition window and avoid premature destructive actions.
 
-## 15. Case study: chuyển AD cũ sang directory mới
+## 15. Case study: migrating legacy AD to a new directory
 
-Giả sử tổ chức có 800 nhân viên, 60 nhà thầu, 30 ứng dụng, nhiều file share và một hệ thống báo cáo cũ dùng LDAP. Nhóm dự án chọn chuyển ba cohort theo đơn vị kinh doanh.
+Suppose an organization has 800 employees, 60 contractors, 30 applications, multiple file shares, and a legacy reporting system using LDAP. The project team chooses to migrate in three cohorts by business unit.
 
-**Khảo sát:** 14 ứng dụng dùng SSO, 10 ứng dụng đọc LDAP/group, 6 ứng dụng có credential hoặc quyền cục bộ. Một số file share dùng ACL tham chiếu SID cũ; ba scheduled task dùng service account thuộc domain cũ. Đó là những phụ thuộc phải được xử lý ngoài việc tạo user mới.
+**Discovery:** 14 applications use SSO, 10 read LDAP/groups, and 6 have local credentials or permissions. Several file shares use ACLs referencing old SIDs; three scheduled tasks run under service accounts from the old domain. These dependencies must be addressed beyond simply creating new users.
 
-**Mapping:** identity registry giữ canonical person ID; object ID mới được gắn với cùng người sau khi xác minh bằng nguồn nhân sự và bảng mapping. Các hồ sơ trùng tên nhưng thiếu bằng chứng bị cách ly. Nhóm quyền được chuyển theo access policy hiện tại, không sao chép mù toàn bộ membership cũ.
+**Mapping:** the identity registry retains canonical person IDs; new object IDs are attached to the same person after verification against HR sources and the mapping table. Profiles with matching names but missing evidence are quarantined. Security groups are migrated per current access policy rather than blindly copying all legacy memberships.
 
-**Pilot:** nhóm thử với nhân viên mới, người vừa đổi bộ phận, nhà thầu sắp hết hạn, người dùng VPN và người có quyền file share. Pilot phát hiện một app LDAP tìm trong OU cũ và một file share chưa cập nhật ACL. Nhóm sửa cấu hình ứng dụng, xử lý quyền theo owner rồi đối soát lại.
+**Pilot:** the pilot group tests new hires, recent department movers, expiring contractors, VPN users, and file share users. The pilot uncovers one LDAP app searching the old OU and one file share whose ACL was not updated. The team fixes the app configuration, updates permissions with the owner, and re-reconciles.
 
-**Cutover:** các cohort được chuyển theo lịch; quyền ghi được chuyển từng phần, theo dõi SSO/LDAP, group, service account và queue provisioning. Một leaver phát sinh trong cửa sổ cutover được xử lý từ sự kiện nhân sự mới nhất và bị disable trên cả những đường truy cập vẫn còn hoạt động. Bằng chứng thu hồi được lưu vào audit.
+**Cutover:** cohorts transition on schedule; write authority shifts incrementally while monitoring SSO/LDAP, groups, service accounts, and provisioning queues. A leaver occurring during the cutover window is processed from the latest HR event and disabled across all still-active access paths. Revocation evidence is saved to the audit log.
 
-**Nghiệm thu:** tổ chức chỉ kết thúc cohort sau khi cả đăng nhập lẫn quyền thực tế đã đạt chính sách, không có mapping mơ hồ đang tự động cấp quyền, các lỗi có owner và SLA xử lý; sau giai đoạn ổn định mới gỡ trust/connector/credential cũ.
+**Acceptance:** the organization closes each cohort only after both sign-in and actual permissions satisfy policy, no ambiguous mappings are auto-provisioning access, open issues have owners and SLAs, and old trusts/connectors/credentials are removed after stabilization.
 
-**Điểm cần nhớ:** Di trú thành công phải giữ **identity continuity**, **access correctness** và **lifecycle correctness**. Đếm đủ 860 hồ sơ trong directory mới không chứng minh ba điều đó.
+**Key takeaway:** A successful migration preserves **identity continuity**, **access correctness**, and **lifecycle correctness**. Counting all 860 profiles in the new directory proves none of those three.
 
-## 16. Sai lầm thường gặp và cách tránh
+## 16. Common mistakes and how to avoid them
 
-1. **Dùng email hoặc UPN làm khóa ghép duy nhất.** Dùng canonical ID, mapping có bằng chứng và cơ chế quarantine.
-2. **Chỉ chuyển user, bỏ qua group/ACL.** Inventory và kiểm thử actual access tại file share, ứng dụng và PAM.
-3. **Giữ hai writer không có authority rõ ràng.** Chỉ định writer theo attribute/cohort, kiểm tra thứ tự event và vòng lặp đồng bộ.
-4. **Đánh đồng SSO hoạt động với toàn bộ quyền đúng.** Đối soát cả LDAP/Kerberos, SCIM, direct grant, session/token.
-5. **Xem source vắng record là leaver.** Chặn bulk change khi input thiếu hoặc bất thường; xác minh với nguồn có thẩm quyền.
-6. **Quên service account, SPN, GPO hoặc thiết bị.** Đưa chúng vào inventory/pilot và có owner xử lý riêng.
-7. **Chỉ thử đường đi thành công.** Thử replay, partial failure, invalid mapping, network outage, mass disable và rollback.
-8. **Xóa directory cũ quá sớm.** Chỉ retire khi phụ thuộc đã đóng, đã lưu audit/mapping cần thiết và có phương án khôi phục.
+1. **Using email or UPN as the sole matching key.** Use canonical IDs, evidence-backed mappings, and quarantine mechanisms.
+2. **Migrating only users and ignoring groups/ACLs.** Inventory and test actual access on file shares, applications, and PAM.
+3. **Keeping two writers without clear authority.** Assign writers by attribute/cohort, verify event ordering, and prevent sync loops.
+4. **Equating working SSO with all permissions being correct.** Reconcile LDAP/Kerberos, SCIM, direct grants, and sessions/tokens.
+5. **Treating missing source records as leavers.** Block bulk changes on missing or anomalous inputs; verify with the authoritative source.
+6. **Forgetting service accounts, SPNs, GPOs, or devices.** Include them in inventory/pilot with dedicated owners.
+7. **Testing only the happy path.** Test replays, partial failures, invalid mappings, network outages, mass disables, and rollbacks.
+8. **Deleting the old directory too early.** Retire only after dependencies are closed, required audit/mapping records are preserved, and recovery plans are in place.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Tại sao hai account có cùng email trước và sau di trú chưa đủ chứng minh thuộc cùng một người?
-2. Vì sao một tài khoản AD mới đã vào đúng security group nhưng vẫn không mở được file share cũ?
-3. Một ứng dụng LDAP dùng group DN cố định cần được kiểm thử những gì trước khi đổi directory?
-4. Khi mover thay vai trò đúng lúc cutover, làm thế nào để tránh phục hồi quyền cũ?
-5. Sự khác biệt giữa object ID, SID, LDAP DN, OIDC `iss + sub` và SCIM `externalId` ảnh hưởng tới việc liên kết tài khoản ra sao?
-6. Tại sao không nên tự disable toàn bộ user thiếu trong một batch đồng bộ?
-7. Một service account thuộc domain cũ cần được quản lý thế nào để tránh gián đoạn dịch vụ?
-8. Rollback sang directory cũ sau khi một nhân viên nghỉ việc có cần cập nhật sự kiện leaver không? Vì sao?
+1. Why are two accounts having the same email before and after migration insufficient proof they belong to the same person?
+2. Why might a new AD account in the right security group still fail to open an existing file share?
+3. What must be tested for an LDAP application using a fixed group DN before switching directories?
+4. When a mover changes roles right at cutover, how do you avoid restoring old permissions?
+5. How do the differences among object ID, SID, LDAP DN, OIDC `iss + sub`, and SCIM `externalId` affect account linking?
+6. Why should you not automatically disable all users missing from a sync batch?
+7. How must a service account from an old domain be managed to prevent service disruption?
+8. Does rolling back to the old directory after an employee departs require re-applying the leaver event? Why?
 
-**Gợi ý:** Liên hệ các bất biến về chủ thể, mapping ID theo phạm vi, quyền thực tế, source authority, idempotency và thứ tự sự kiện. Trả lời theo cả đường xác thực **và** đường cấp/thu hồi quyền.
+**Hints:** Connect back to subject invariants, scoped ID mappings, actual permissions, source authority, idempotency, and event ordering. Answer across both the authentication path **and** the grant/revoke path.
 
-## 18. Thuật ngữ và tài liệu tham khảo
+## 18. Glossary and reference materials
 
-| Thuật ngữ | Nghĩa |
+| Term | Meaning |
 |---|---|
-| **Directory / LDAP** | Dịch vụ danh bạ đối tượng / giao thức truy cập danh bạ |
+| **Directory / LDAP** | Object directory service / directory access protocol |
 | **DN / OU** | Distinguished Name / Organizational Unit |
-| **AD forest / domain** | Phạm vi tổ chức và quản trị của Active Directory |
-| **SID / ACL** | Định danh bảo mật / danh sách kiểm soát truy cập |
-| **Kerberos / SPN** | Cơ chế vé xác thực / tên định danh dịch vụ |
-| **IdP / SSO / MFA** | Nhà cung cấp định danh / đăng nhập một lần / xác thực đa yếu tố |
-| **SCIM** | Giao thức chuẩn hóa quản lý user/group giữa các hệ thống |
-| **JML** | Joiner–Mover–Leaver: vào, đổi vai trò và rời tổ chức |
-| **RBAC / ABAC / SoD** | Kiểm soát theo vai trò / thuộc tính / phân tách nhiệm vụ |
-| **Coexistence / cutover / rollback** | Cùng tồn tại / chuyển chính thức / khôi phục có kiểm soát |
-| **Reconciliation** | Đối soát trạng thái kỳ vọng với trạng thái thật |
-| **Idempotency** | Chạy lại cùng một thao tác không gây tác động lặp ngoài ý muốn |
+| **AD forest / domain** | Organizational and administrative boundaries of Active Directory |
+| **SID / ACL** | Security Identifier / Access Control List |
+| **Kerberos / SPN** | Ticket-based authentication mechanism / Service Principal Name |
+| **IdP / SSO / MFA** | Identity Provider / Single Sign-On / Multi-Factor Authentication |
+| **SCIM** | Standard protocol for managing users/groups across systems |
+| **JML** | Joiner–Mover–Leaver: joining, changing roles, and leaving an organization |
+| **RBAC / ABAC / SoD** | Role-Based / Attribute-Based Access Control / Separation of Duties |
+| **Coexistence / cutover / rollback** | Parallel operation / official switchover / controlled recovery |
+| **Reconciliation** | Comparing expected state with actual state |
+| **Idempotency** | Re-running an operation without causing unintended repeated effects |
 
-Nguồn nền tảng để tra cứu khi thiết kế triển khai:
+Foundational references for implementation design:
 
-- **RFC 4510–4519:** họ tài liệu LDAP và các khái niệm directory liên quan.
-- **RFC 7643 và RFC 7644:** SCIM core schema và protocol.
-- **OpenID Connect Core 1.0:** issuer/subject và hành vi xác thực liên hợp.
-- **Tài liệu chính thức của hệ directory/IdP/ứng dụng đang dùng:** object identity, trust, LDAPS, Kerberos, MFA, federation, SCIM, account linking, SID/ACL, backup và rollback; hành vi cụ thể phụ thuộc sản phẩm và phiên bản.
+- **RFC 4510–4519:** LDAP specification family and related directory concepts.
+- **RFC 7643 and RFC 7644:** SCIM core schema and protocol.
+- **OpenID Connect Core 1.0:** issuer/subject and federated authentication behavior.
+- **Official documentation of your directory/IdP/applications:** object identity, trusts, LDAPS, Kerberos, MFA, federation, SCIM, account linking, SIDs/ACLs, backup, and rollback; exact behavior depends on product and version.
 
-**Tiêu chuẩn đánh giá cuối cùng:** Sau khi thay directory, cùng một người phải tiếp tục được nhận dạng đúng, đăng nhập an toàn, chỉ có quyền còn hợp lệ và bị thu hồi đầy đủ khi thay đổi vai trò hoặc rời tổ chức — với đủ bằng chứng để kiểm toán và phục hồi khi cần.
+**Final evaluation standard:** After replacing the directory, the same person must continue to be recognized accurately, sign in securely, hold only valid permissions, and be fully revoked upon role changes or departure — with sufficient evidence for auditing and recovery when needed.

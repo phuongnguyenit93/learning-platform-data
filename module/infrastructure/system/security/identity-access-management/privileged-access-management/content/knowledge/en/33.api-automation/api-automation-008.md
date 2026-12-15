@@ -1,66 +1,66 @@
-# Idempotent provisioning trong PAM
+# Idempotent provisioning in PAM
 
-## 1. Vì sao một lần yêu cầu có thể trở thành nhiều lần cấp quyền?
+## 1. Why can a single request become multiple privilege grants?
 
-Trong hệ thống Privileged Access Management (PAM), provisioning là quá trình đưa một yêu cầu đã được phê duyệt thành trạng thái thực tế: đăng ký tài khoản vào vault, gán quyền truy cập safe, thêm tài khoản vào nhóm quản trị, tạo policy hoặc cấp một quyền tạm thời. Automation thường phải phối hợp nhiều thành phần có độ trễ và cơ chế lỗi khác nhau.
+In a Privileged Access Management (PAM) system, provisioning is the process of turning an approved request into actual state: onboarding an account into a vault, assigning safe access, adding an account to an administrative group, creating a policy, or granting temporary privilege. Automation often coordinates multiple components with varying latencies and failure modes.
 
-Giả sử một workflow gọi API để cấp quyền đọc credential của một tài khoản dịch vụ. PAM đã ghi nhận quyền, nhưng kết nối đứt trước khi workflow nhận phản hồi. Workflow chỉ biết rằng lần gọi bị timeout; nó không biết quyền đã được cấp hay chưa. Nếu gửi lại một lệnh tạo mới, hệ thống có thể tạo thêm một đối tượng, mở thêm một phiên cấp quyền hoặc gia hạn thời gian truy cập.
+Suppose a workflow calls an API to grant read access to a service account credential. PAM records the privilege, yet the connection drops before the workflow receives the response. The workflow only knows the call timed out; it does not know whether privilege was granted. If it sends a fresh create command, the system might create a duplicate object, open an extra grant session, or extend access duration.
 
-Idempotent provisioning giải quyết tình huống này bằng cách làm cho việc thực thi lặp lại cùng một ý định không tạo thêm tác động nghiệp vụ ngoài tác động đã được cho phép. Mục tiêu không phải là bảo đảm mạng chỉ chuyển một request, mà là giữ kết quả cấp quyền ổn định khi request, message hoặc lượt reconcile xuất hiện nhiều lần.
+Idempotent provisioning solves this by ensuring repeated execution of the same intent creates no additional business side effects beyond those already authorized. The goal is not guaranteeing the network delivers only one request, but keeping the provisioning outcome stable when requests, messages, or reconciliation runs occur multiple times.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt idempotence của trạng thái, chống xử lý trùng request và bảo đảm thực thi đúng một lần.
-- Thiết kế định danh tài nguyên, idempotency key và bản ghi operation cho một API provisioning.
-- Xử lý timeout, thực thi một phần và tranh chấp mà không nhân bản quyền hoặc vô tình mở rộng quyền.
-- Bảo vệ TTL, credential và bằng chứng kiểm toán trong vòng đời provisioning của PAM.
-- Xây dựng các tình huống kiểm thử thể hiện rằng retry không làm tăng đặc quyền.
+- Distinguish state idempotence, request deduplication, and exactly-once execution guarantees.
+- Design resource identifiers, idempotency keys, and operation records for a provisioning API.
+- Handle timeouts, partial execution, and races without duplicating or accidentally expanding privileges.
+- Protect TTLs, credentials, and audit evidence throughout the PAM provisioning lifecycle.
+- Build test scenarios demonstrating that retries never escalate privileges.
 
-## 2. Định nghĩa đúng phạm vi idempotence
+## 2. Defining the right scope of idempotence
 
-### 2.1. Lặp thao tác, giữ nguyên kết quả có ý nghĩa
+### 2.1. Repeat operations, preserve meaningful outcomes
 
-Với một thao tác F và trạng thái S, cách diễn đạt cơ bản là:
+For an operation `F` and state `S`, the basic expression is:
 
 ```text
 F(F(S)) = F(S)
 ```
 
-Ví dụ, thao tác “bảo đảm user U có đúng quyền R trên tài nguyên A, đến thời điểm E” phải đưa hệ thống về cùng một trạng thái được quản lý dù chạy một hay nhiều lần. Sau lần đầu thành công, lần sau thường chỉ kiểm tra, trả lại kết quả cũ hoặc ghi nhận rằng không cần thay đổi.
+For example, the operation "ensure user U has exact privilege R on resource A until timestamp E" must leave the system in the same managed state whether executed once or many times. After the first success, subsequent runs typically verify, return the prior outcome, or record that no change is needed.
 
-Cần xác định rõ trạng thái nào đang được xét. Một lần retry có thể tạo thêm log hoặc tăng bộ đếm số lần gọi; điều đó không nhất thiết phá vỡ idempotence của provisioning. Ngược lại, tạo thêm một grant, gửi thêm một credential hoặc đặt lại expiry là tác động nghiệp vụ phải được kiểm soát.
+Clearly define which state is under consideration. A retry may write extra logs or increment call counters; that does not necessarily break provisioning idempotence. Conversely, creating another grant, issuing another credential, or resetting expiry is a business side effect that must be controlled.
 
-Idempotence cũng không có nghĩa rằng mọi lần gọi đều phải trả cùng mã HTTP hoặc cùng timestamp. Một request có thể trả trạng thái đang xử lý, còn lần sau trả kết quả hoàn tất. Điều quan trọng là chúng tham chiếu cùng operation và cùng tác động đã được phê duyệt.
+Idempotence also does not mean every call must return the exact same HTTP code or timestamp. One request might return an in-progress status while the next returns completion. What matters is referencing the same operation and the same approved effect.
 
-### 2.2. Ba khái niệm cần tách biệt
+### 2.2. Three concepts to keep separate
 
-| Khái niệm | Câu hỏi được trả lời | Giới hạn cần nhớ |
+| Concept | Question answered | Limit to remember |
 |---|---|---|
-| Idempotent operation | Thực hiện lại cùng ý định có tạo thêm thay đổi nghiệp vụ không? | Phải xét toàn bộ tác động cần bảo vệ, kể cả quyền và TTL. |
-| Request deduplication | Request này đã được nhận và xử lý trước đó chưa? | Chỉ nhớ request ở tầng vào chưa đủ bảo vệ tác động ở connector. |
-| Exactly-once effect | Tác động cụ thể có được áp dụng đúng một lần trong phạm vi đã định không? | Không thể suy ra chỉ từ việc có queue, transaction hoặc idempotency key. |
+| Idempotent operation | Does re-executing the same intent cause extra business changes? | Must cover all effects needing protection, including privileges and TTLs. |
+| Request deduplication | Was this exact request previously received and processed? | Remembering requests at ingress alone does not protect connector effects. |
+| Exactly-once effect | Was the specific effect applied strictly once within the defined scope? | Cannot be inferred solely from having queues, transactions, or idempotency keys. |
 
-Ví dụ, API ghi một idempotency key vào database, sau đó gọi connector để tạo user. Nếu connector tạo xong nhưng tiến trình chết trước khi cập nhật database, lớp deduplication vẫn chưa biết kết quả cuối cùng. Khả năng phục hồi phụ thuộc vào cách tìm lại và xác minh tài nguyên ở hệ thống đích.
+For example, the API writes an idempotency key to its database, then calls a connector to create a user. If the connector finishes creating yet the process crashes before updating the database, the deduplication layer still lacks the final outcome. Recovery depends on finding and verifying the resource on the target system.
 
-### 2.3. Những thao tác trông giống nhau nhưng có bản chất khác nhau
+### 2.3. Operations that look similar but differ fundamentally
 
-| Thao tác | Cách diễn đạt phù hợp cho retry | Điều dễ làm sai |
+| Operation | Appropriate framing for retries | Common mistake |
 |---|---|---|
-| Tạo tài khoản được PAM quản lý | Bảo đảm tồn tại một tài khoản có định danh và thuộc tính đã xác định. | Tạo tên ngẫu nhiên mới sau mỗi timeout. |
-| Gán quyền | Bảo đảm một grant cụ thể tồn tại với scope và expiry cố định. | Thêm grant mới hoặc cộng thêm thời gian sau mỗi lượt chạy. |
-| Revoke quyền | Bảo đảm grant đã chỉ định không còn hiệu lực. | Xóa nhầm grant khác chỉ vì tên hoặc role giống nhau. |
-| Rotate credential | Thực thi một operation rotation có định danh và theo dõi riêng. | Mỗi retry sinh thêm một mật khẩu khác. |
-| Gia hạn quyền | Một ý định mới, có phiên bản và căn cứ phê duyệt mới. | Coi gia hạn là tác dụng phụ của thao tác ensure. |
+| Create PAM-managed account | Ensure an account exists with defined identity and attributes. | Generating a new random name after every timeout. |
+| Assign privilege | Ensure a specific grant exists with fixed scope and expiry. | Adding another grant or adding extra time on every run. |
+| Revoke privilege | Ensure the specified grant is no longer effective. | Deleting the wrong grant just because names or roles match. |
+| Rotate credential | Execute a uniquely identified and tracked rotation operation. | Generating yet another password on every retry. |
+| Extend privilege | A new intent with a new version and new approval basis. | Treating extension as a side effect of an `ensure` operation. |
 
-Vì vậy, một API `ensure account` không nên tự động rotate mật khẩu, mở khóa tài khoản hoặc tái kích hoạt quyền đã bị thu hồi. Các thay đổi có mức độ nhạy cảm khác nhau cần có ý định và điều kiện thực thi riêng.
+Therefore, an `ensure account` API should not automatically rotate passwords, unlock accounts, or reactivate revoked privileges. Changes with different sensitivities need separate intents and execution conditions.
 
-## 3. Bắt đầu từ ý định và các bất biến bảo mật
+## 3. Starting from intent and security invariants
 
-### 3.1. Mô tả trạng thái mong muốn
+### 3.1. Describing desired state
 
-Thay vì yêu cầu mơ hồ “cấp quyền admin cho người này”, một yêu cầu provisioning nên diễn đạt đầy đủ chủ thể, tài nguyên, phạm vi quyền, thời hạn và căn cứ phê duyệt.
+Rather than vague requests like "give admin rights to this person," a provisioning request should specify principal, resource, privilege scope, lifetime, and approval basis.
 
-Ví dụ minh họa dưới đây là hợp đồng nội bộ giả định, không phải schema của một sản phẩm PAM cụ thể:
+The illustration below is a hypothetical internal contract, not the schema of a specific PAM product:
 
 ```json
 {
@@ -78,64 +78,64 @@ Ví dụ minh họa dưới đây là hợp đồng nội bộ giả định, kh
 }
 ```
 
-Các timestamp trong ví dụ dùng UTC và chỉ phục vụ tình huống học tập. Ở hệ thống thực, backend phải kiểm tra yêu cầu với policy và bản phê duyệt có thẩm quyền; không tin ngay `approvalId`, `role` hoặc thời hạn do client gửi.
+Timestamps in the example use UTC for study purposes only. In real systems, the backend must verify the request against policy and authoritative approvals; never blindly trust client-submitted `approvalId`, `role`, or expiration times.
 
-### 3.2. Những điều phải luôn đúng
+### 3.2. Invariants that must always hold
 
-Trước khi chọn database hoặc cơ chế khóa, hãy xác định các bất biến:
+Before picking a database or locking mechanism, define the invariants:
 
-1. Một ý định cấp quyền chỉ tạo một grant được quản lý cho phạm vi đó.
-2. Quyền thực tế không vượt tập quyền đã được phê duyệt cho operation.
-3. Retry không làm dịch chuyển `expiresAt` sang thời điểm muộn hơn.
-4. Một yêu cầu cũ không phục hồi grant đã bị revoke hoặc thay thế bởi phiên bản mới.
-5. Không lộ credential qua request log, kết quả operation hoặc thông báo lỗi.
-6. Chỉ automation có thẩm quyền mới được thay đổi đúng tài nguyên thuộc phạm vi quản lý của nó.
-7. Mỗi thay đổi có thể truy ngược đến ý định, phê duyệt và bằng chứng xác minh.
+1. One privilege-grant intent creates at most one managed grant for that scope.
+2. Effective privileges never exceed the set approved for the operation.
+3. Retries never push `expiresAt` to a later timestamp.
+4. An old request never resurrects a grant that was revoked or superseded by a newer version.
+5. No credentials leak through request logs, operation outcomes, or error messages.
+6. Only authorized automation may modify resources within its managed scope.
+7. Every change traces back to intent, approval, and verification evidence.
 
-Idempotence là một thuộc tính của quy trình vận hành trong những ràng buộc này. Một script không tạo tài khoản trùng nhưng luôn thêm quyền rộng hơn vẫn không phải là provisioning PAM an toàn.
+Idempotence is an operational property within those constraints. A script that avoids creating duplicate accounts yet keeps adding broader privileges is still not safe PAM provisioning.
 
-## 4. Ba loại định danh và vai trò khác nhau
+## 4. Three identifier types and their distinct roles
 
-### 4.1. Định danh tài nguyên
+### 4.1. Resource identifier
 
-Định danh tài nguyên trả lời “đây là đối tượng nào”. Nên ưu tiên ID ổn định của hệ thống đích và khóa nghiệp vụ bất biến do hệ thống nguồn quản lý.
+Resource identifiers answer "which object is this." Prefer stable target system IDs and immutable business keys managed by the source system.
 
-Ví dụ, một service account có thể có khóa nguồn gồm tenant, hệ thống đích và ID service account trong inventory. Sau khi tạo thành công, lưu ánh xạ khóa nguồn sang ID thật mà hệ thống đích trả về.
+For example, a service account might have a source key combining tenant, target system, and inventory service account ID. Once created successfully, store the mapping from source key to the real ID returned by the target system.
 
-Tên hiển thị như `svc-backup` thường chưa đủ: cùng tên có thể tồn tại ở hai domain; tài khoản cũ có thể đã bị xóa và một tài khoản mới được tạo lại. Khi khôi phục sau timeout, phải xác minh cả định danh, domain hoặc target, thuộc tính sở hữu và dấu vết tương quan được phép sử dụng.
+Display names like `svc-backup` are rarely enough: identical names can exist in two domains; an old account might have been deleted and a new one recreated. When recovering from timeout, verify identity, domain or target, ownership attributes, and permitted correlation trails.
 
-Nếu hệ thống đích hỗ trợ external reference có ràng buộc duy nhất, có thể dùng nó để nhận diện operation hoặc tài nguyên nguồn. Nếu chỉ có trường ghi chú không duy nhất, việc tìm thấy một giá trị giống nhau chưa đủ chứng minh rằng đó là đúng tài nguyên.
+If the target supports a uniquely constrained external reference, use it to identify the source operation or resource. If only an unindexed, non-unique notes field exists, finding a matching value is insufficient to prove it is the exact resource.
 
 ### 4.2. Idempotency key
 
-Idempotency key trả lời “đây có phải lần gửi lại của cùng một thao tác không”. Client tạo key trước lần gửi đầu tiên, lưu nó bền vững trong workflow và dùng lại key đó cho mọi retry của cùng ý định.
+Idempotency keys answer "is this a resend of the same operation." The client generates the key before the first send, persists it durably in the workflow, and reuses that key for all retries of the same intent.
 
 ```text
-Cùng ý định + cùng payload nghiệp vụ + cùng phạm vi → dùng lại key
-Ý định mới hoặc thay đổi payload nghiệp vụ          → operation/key mới
-Timeout                                           → giữ nguyên key
+Same intent + same business payload + same scope → reuse key
+New intent or altered business payload          → new operation/key
+Timeout                                         → keep same key
 ```
 
-Không tạo key ngẫu nhiên mới bên trong mỗi lần retry. Không đưa password, private key hoặc access token vào key. Cũng không dùng duy nhất một tên service account làm key cho mọi thay đổi trong toàn bộ vòng đời của nó: yêu cầu tạo, thay role và revoke là các ý định khác nhau.
+Never generate a fresh random key inside each retry loop. Never embed passwords, private keys, or access tokens into the key. Nor should you use a service account name alone as the key for every change across its entire lifecycle: creation, role change, and revocation are distinct intents.
 
-Phạm vi duy nhất của key phải được xác định rõ, chẳng hạn `(tenant_id, operation_type, idempotency_key)` trong một API cấp quyền. Ngoài phạm vi đó, bản ghi phải gắn với đúng caller hoặc workflow được ủy quyền. Key không phải bearer token và không tự cấp quyền đọc kết quả của operation.
+The uniqueness scope of keys must be explicit, such as `(tenant_id, operation_type, idempotency_key)` in a privilege-grant API. Beyond that scope, records must bind to the authorized caller or workflow. Keys are not bearer tokens and do not grant permission to read operation results.
 
-### 4.3. Correlation ID và operation ID
+### 4.3. Correlation ID and operation ID
 
-Correlation ID hỗ trợ lần theo luồng qua các dịch vụ. Operation ID là định danh do backend cấp cho quá trình thực thi và tra cứu trạng thái. Cả hai hữu ích cho quan sát, nhưng không tự ngăn xử lý trùng.
+Correlation IDs assist tracing flows across services. Operation IDs are backend-issued identifiers for execution and status lookup. Both aid observability, though neither prevents duplicate execution on its own.
 
-| Định danh | Ví dụ | Không nên dùng thay cho |
+| Identifier | Example | Should not substitute for |
 |---|---|---|
-| Resource ID | `grant-0042` | Idempotency key cho mọi thay đổi tương lai. |
-| Idempotency key | `req-73b1...` | Thông tin xác thực hoặc phân quyền. |
-| Operation ID | `op-9f2...` | Bằng chứng rằng connector chỉ thực thi một lần. |
-| Correlation ID | `trace-f61...` | Khóa duy nhất của grant. |
+| Resource ID | `grant-0042` | Idempotency key for all future changes. |
+| Idempotency key | `req-73b1...` | Authentication or authorization proof. |
+| Operation ID | `op-9f2...` | Proof that the connector executed only once. |
+| Correlation ID | `trace-f61...` | Unique key of a grant. |
 
-## 5. Thiết kế hợp đồng API chống xử lý trùng
+## 5. Designing a deduplicating API contract
 
-### 5.1. Nhận request và ràng buộc key với payload
+### 5.1. Receiving requests and binding keys to payloads
 
-Một API minh họa có thể nhận:
+An illustrative API may receive:
 
 ```http
 POST /training-api/provisioning/grants
@@ -155,38 +155,38 @@ Content-Type: application/json
 }
 ```
 
-Server xác thực workload, kiểm tra quyền gọi, tải policy và phê duyệt phù hợp, rồi tạo biểu diễn chuẩn của payload nghiệp vụ. Fingerprint của payload phải bao gồm các thuộc tính ảnh hưởng đến quyền: tenant, chủ thể, target, role, expiry, phiên bản ý định và các ràng buộc liên quan.
+The server authenticates the workload, authorizes the call, loads matching policies and approvals, then constructs a canonical representation of the business payload. The payload fingerprint must include privilege-affecting attributes: tenant, principal, target, role, expiry, intent version, and relevant constraints.
 
-Chuẩn hóa cần tuân thủ schema. Có thể bỏ qua khác biệt về khoảng trắng hoặc thứ tự key của JSON; chỉ sắp xếp một danh sách nếu schema xác định nó là một tập hợp không có thứ tự. Không tự gộp `null`, trường vắng mặt và giá trị mặc định nếu chúng mang ý nghĩa khác nhau.
+Canonicalization must follow schema semantics. Whitespace or JSON key ordering differences may be ignored; sort lists only if the schema defines them as unordered sets. Never collapse `null`, omitted fields, and default values if they carry distinct meanings.
 
-Không nhận fingerprint do client cung cấp rồi tin ngay. Server tự tính và so sánh. Không đưa credential vào payload nếu có thể dùng một tham chiếu an toàn. Với dữ liệu bí mật bắt buộc phải xử lý, không dùng hash thông thường như một cách che giấu giá trị có thể đoán; cần thiết kế lưu trữ, mã hóa và redaction phù hợp.
+Do not accept and trust a client-computed fingerprint. The server computes and compares it. Omit credentials from payloads whenever a secure reference works. For secrets that must be handled, never use plain hashes to mask guessable values; design proper storage, encryption, and redaction.
 
-### 5.2. Quy tắc phản hồi
+### 5.2. Response rules
 
-| Tình huống | Cách xử lý trong hợp đồng minh họa |
+| Situation | Handling in illustrative contract |
 |---|---|
-| Key chưa tồn tại, yêu cầu hợp lệ | Ghi operation bền vững, trả `202 Accepted` cùng operation ID. |
-| Key đã tồn tại, fingerprint giống, đang xử lý | Trả cùng operation ID và trạng thái hiện tại. |
-| Key đã tồn tại, fingerprint giống, đã hoàn tất | Trả kết quả an toàn của operation cũ, không tạo grant mới. |
-| Key đã tồn tại, fingerprint khác | Trả lỗi xung đột, ví dụ `409 Conflict`; không thực thi payload mới. |
-| Caller không được phép truy cập operation | Từ chối theo chính sách API; không tiết lộ dữ liệu của caller khác. |
-| Operation cũ không còn được phép thực thi tiếp | Chuyển sang trạng thái phù hợp như canceled hoặc expired; không cấp lại quyền. |
+| Key absent, valid request | Persist durable operation, return `202 Accepted` with operation ID. |
+| Key exists, matching fingerprint, in progress | Return same operation ID and current state. |
+| Key exists, matching fingerprint, completed | Return safe outcome of prior operation, do not create new grant. |
+| Key exists, mismatched fingerprint | Return conflict error, e.g., `409 Conflict`; do not execute new payload. |
+| Caller unauthorized to access operation | Deny per API policy; do not disclose another caller's data. |
+| Prior operation no longer allowed to execute | Transition to appropriate state like `canceled` or `expired`; do not re-grant. |
 
-Các mã phản hồi cụ thể phải được tài liệu hóa cho API của tổ chức. Không suy ra rằng mọi API có header idempotency đều dùng cùng mã HTTP hoặc cùng thời gian lưu key.
+Specific response codes must be documented for the organization's API. Never infer that every API with an idempotency header uses identical HTTP codes or key retention windows.
 
-Replay một kết quả lịch sử không được tạo tác động mới. Nếu quyền đã được cấp rồi bị revoke, kết quả cũ có thể cho biết operation trước đây đã thành công, nhưng không được diễn giải rằng grant hiện vẫn đang có hiệu lực. API tra cứu nên tách trạng thái operation khỏi trạng thái hiện tại của tài nguyên.
+Replaying historical results must never produce new side effects. If a privilege was granted and later revoked, the old outcome may indicate the earlier operation succeeded, but must never be interpreted as the grant still being active. Lookup APIs should separate operation status from current resource state.
 
-### 5.3. GET, PUT và POST không thay thế thiết kế nghiệp vụ
+### 5.3. GET, PUT, and POST do not replace business design
 
-HTTP định nghĩa PUT và DELETE có ngữ nghĩa idempotent đối với tác động mong muốn, nhưng sử dụng tên method đó không tự sửa các tác dụng phụ trong triển khai. Một endpoint PUT âm thầm rotate mật khẩu ở mỗi lần gọi vẫn gây ra vấn đề provisioning.
+HTTP defines `PUT` and `DELETE` with idempotent semantics regarding intended effect, yet using those method names does not fix implementation side effects. A `PUT` endpoint that silently rotates a password on every call still causes provisioning problems.
 
-POST có thể được thiết kế để xử lý lặp an toàn thông qua key và hợp đồng rõ ràng. Với endpoint sử dụng ID tài nguyên do client xác định, PUT có thể biểu đạt việc bảo đảm trạng thái, nhưng vẫn cần bảo vệ tranh chấp, authorization và các bước ở hệ thống đích.
+`POST` can be designed for safe repeatability via explicit keys and contracts. For endpoints using client-specified resource IDs, `PUT` can express desired state enforcement, though concurrency protection, authorization, and target-side handling are still required.
 
-## 6. Lưu operation bền vững và quản lý đồng thời
+## 6. Durable operation storage and concurrency management
 
-### 6.1. Những dữ liệu tối thiểu
+### 6.1. Minimum data fields
 
-Bản ghi operation có thể bao gồm:
+An operation record may include:
 
 ```text
 operation_id
@@ -204,23 +204,23 @@ worker_lease_owner, lease_until, concurrency_version
 safe_result_reference, last_error_category
 ```
 
-`desired_state_reference` trỏ tới dữ liệu được bảo vệ và có phiên bản; `safe_result_reference` không chứa plaintext credential. Tổ chức cần giới hạn quyền đọc bản ghi operation và áp dụng chính sách lưu bằng chứng phù hợp.
+`desired_state_reference` points to protected, versioned data; `safe_result_reference` holds no plaintext credentials. Organizations must restrict read access to operation records and enforce appropriate evidence retention policies.
 
-Ràng buộc duy nhất trong kho dữ liệu phải bảo vệ phạm vi idempotency key. Nếu có hai request cùng đến, không dùng chuỗi thao tác đơn giản “SELECT không thấy rồi INSERT” mà thiếu unique constraint hoặc cơ chế tương đương. Cả hai request có thể cùng nhìn thấy trạng thái chưa tồn tại.
+Unique constraints in the data store must protect the idempotency key scope. When two requests arrive concurrently, never use a naive "SELECT not found then INSERT" sequence without unique constraints or equivalents. Both requests could simultaneously observe non-existence.
 
-### 6.2. Một operation chỉ có một chủ sở hữu thực thi hợp lệ
+### 6.2. An operation has only one valid execution owner
 
-Worker lấy ownership bằng thao tác nguyên tử, ví dụ cập nhật có điều kiện dựa trên phiên bản. Lease có thời hạn giúp phục hồi khi worker chết, nhưng cũng tạo tình huống worker cũ chạy tiếp sau khi lease hết hạn.
+Workers acquire ownership via atomic operations, such as version-conditioned updates. Time-bounded leases enable recovery when workers die, but also create scenarios where an old worker keeps running past lease expiry.
 
-Nếu dùng fencing token, hệ thống nhận lệnh phải thực sự kiểm tra token hoặc phiên bản để từ chối lệnh cũ. Chỉ tăng token ở database nội bộ không ngăn một connector bên ngoài tiếp tục áp dụng request đã gửi.
+If fencing tokens are used, the command-receiving system must actively validate the token or version to reject stale commands. Merely incrementing a token in an internal database does not stop an external connector from applying an already-sent request.
 
-Với hệ thống đích không hỗ trợ token, conditional update hoặc ràng buộc duy nhất phù hợp, cần thiết kế thực thi tuần tự theo tài nguyên, cơ chế khôi phục và xử lý kết quả không chắc chắn. Không tuyên bố đã loại bỏ mọi race chỉ vì có distributed lock.
+For target systems lacking tokens, conditional updates, or unique constraints, design per-resource serialized execution, recovery mechanisms, and uncertain-outcome handling. Never claim all races are eliminated simply because a distributed lock exists.
 
-Các ý định khác nhau cùng sửa một tài nguyên cũng cần kiểm soát cạnh tranh. Deduplication theo key chỉ gộp các lần gửi lại của cùng ý định; nó không giải quyết xung đột giữa yêu cầu cấp quyền phiên bản 3 và revoke phiên bản 4.
+Distinct intents modifying the same resource also need concurrency control. Key-based deduplication only merges retries of the same intent; it does not resolve conflicts between a version 3 grant request and a version 4 revocation.
 
-### 6.3. Luồng xử lý khái quát
+### 6.3. High-level processing flow
 
-Đoạn dưới là pseudocode mô tả luồng, không phải chương trình có thể chạy trực tiếp:
+The snippet below is flow pseudocode, not a directly runnable program:
 
 ```text
 handleProvision(request, caller):
@@ -256,221 +256,221 @@ execute(operation):
         persistRecoverableOrBlockedState()
 ```
 
-Lần kiểm tra trước khi thực thi phải xét ý định còn hiệu lực, chưa hết hạn và chưa bị thay thế. Bản ghi authorization lúc tiếp nhận rất cần cho audit, nhưng không đủ để cho một job nằm trong queue nhiều giờ tiếp tục cấp quyền đã bị hủy.
+Pre-execution checks must confirm the intent remains valid, unexpired, and unreplaced. Recording authorization at intake is vital for auditing, but insufficient to let a job queued for hours grant an already-cancelled privilege.
 
-## 7. State machine và phục hồi sau timeout
+## 7. State machine and recovery after timeouts
 
-### 7.1. Phân biệt đang thực thi và không biết kết quả
+### 7.1. Distinguishing in-progress from unknown outcomes
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Accepted
     Accepted --> Applying
     Applying --> Verifying
-    Applying --> Unknown: Timeout sau khi gửi lệnh
+    Applying --> Unknown: Timeout after sending command
     Unknown --> Reconciling
-    Reconciling --> Verifying: Tìm được kết quả
-    Reconciling --> Applying: Chứng minh có thể thử lại
-    Reconciling --> Blocked: Không xác định an toàn
-    Verifying --> Succeeded: Hậu điều kiện đạt
-    Verifying --> Blocked: Sai lệch cần xử lý
-    Accepted --> Canceled: Ý định bị hủy
-    Applying --> Blocked: Lỗi hoặc thay đổi không được phép
+    Reconciling --> Verifying: Found outcome
+    Reconciling --> Applying: Proven safe to retry
+    Reconciling --> Blocked: Cannot determine safely
+    Verifying --> Succeeded: Postconditions met
+    Verifying --> Blocked: Drift needing handling
+    Accepted --> Canceled: Intent cancelled
+    Applying --> Blocked: Error or unauthorized change
     Succeeded --> [*]
     Canceled --> [*]
     Blocked --> [*]
 ```
 
-Sơ đồ chỉ minh họa một operation. Việc revoke sau khi cấp thành công thường là một operation khác, liên kết với grant và phiên bản ý định tương ứng.
+The diagram illustrates a single operation. Revoking after successful issuance is typically a separate operation linked to the corresponding grant and intent version.
 
-`Unknown` không đồng nghĩa `Failed`. Khi không nhận được response, thao tác có thể chưa đến đích, đang xử lý hoặc đã hoàn tất. Nếu xử lý mọi timeout bằng cách tạo lại tài nguyên, workflow có thể nhân bản tài khoản hoặc quyền.
+`Unknown` does not equal `Failed`. When no response arrives, the command may not have reached the target, may still be running, or may have finished. Handling every timeout by recreating resources causes workflows to duplicate accounts or privileges.
 
-### 7.2. Bốn điểm lỗi thường gặp
+### 7.2. Four common failure points
 
-| Điểm lỗi | Bằng chứng còn lại | Hướng phục hồi |
+| Failure point | Remaining evidence | Recovery approach |
 |---|---|---|
-| Chết trước khi lưu operation | Không có operation và chưa gửi lệnh đích. | Tiếp nhận lại bằng cùng key. |
-| Đã lưu operation, chưa gọi connector | Có ý định bền vững và chưa có bước gửi lệnh. | Worker mới lấy ownership và tiếp tục. |
-| Connector đã xử lý, response bị mất | Có bước đã gửi; kết quả đích chưa được xác nhận. | Tra cứu, đối soát theo định danh ổn định trước khi thay đổi tiếp. |
-| Đã xác minh đích, chưa ghi success | Tài nguyên và bằng chứng có thể đã tồn tại. | Đọc lại đích, xác minh hậu điều kiện rồi hoàn tất cùng operation. |
+| Crash before persisting operation | No operation and no target command sent. | Re-ingest using the same key. |
+| Operation persisted, connector not yet called | Durable intent exists and no dispatch step occurred. | New worker acquires ownership and continues. |
+| Connector processed, response lost | Dispatch step exists; target outcome unconfirmed. | Query and reconcile via stable identifiers before further changes. |
+| Target verified, success not persisted | Resource and evidence may already exist. | Re-read target, verify postconditions, then complete the same operation. |
 
-Không luôn có thể phân biệt chính xác “chưa gửi” và “đã gửi nhưng chưa ghi checkpoint” nếu việc ghi log với gửi request không nằm trong cùng một transaction. Mô hình phục hồi phải chấp nhận khoảng trống này và dựa vào đối soát hoặc khả năng idempotent của bên nhận.
+It is not always possible to cleanly distinguish "not yet sent" from "sent before checkpoint written" when logging and dispatching cannot share a transaction. Recovery models must accept this gap and rely on reconciliation or target-side idempotence.
 
-### 7.3. Kết quả đích cần được xác minh
+### 7.3. Target outcomes must be verified
 
-Ví dụ, sau lỗi khi tạo account, connector tìm thấy một tài khoản cùng tên. Chưa thể coi là thành công. Cần kiểm tra đúng target, đúng ID nguồn hoặc external reference đáng tin cậy, đúng loại tài khoản và quyền sở hữu.
+For example, after an account-creation error, the connector finds an account with the same name. It cannot be assumed successful yet. Verify exact target, source ID or reliable external reference, account type, and ownership.
 
-Nếu có nhiều ứng viên hoặc một tài khoản không thuộc automation, chuyển sang trạng thái cần xử lý. Không tự nhận quản lý đối tượng chỉ vì tên giống với tài khoản mong muốn.
+If multiple candidates exist or an account belongs to someone outside automation, move to a state requiring attention. Never claim ownership of an object merely because its name matches the desired account.
 
-Khi kiểm tra quyền, cũng không chỉ nhìn HTTP 200. Hậu điều kiện có thể gồm đúng principal, đúng role, đúng scope, đúng expiry và không có quyền bổ sung do chính operation tạo ra. Nếu API đích có độ trễ đồng bộ, dùng polling có giới hạn và trạng thái đang xác minh; không cấp thêm chỉ vì lượt đọc đầu chưa thấy thay đổi.
+When checking privileges, do not look only at HTTP 200. Postconditions may include right principal, right role, right scope, right expiry, and absence of extra privileges added by the operation itself. If the target API has propagation delay, use bounded polling and a verifying state; never issue duplicates simply because the first read did not show the change yet.
 
-## 8. Reconciliation: so sánh trạng thái rồi áp dụng delta
+## 8. Reconciliation: compare state then apply delta
 
-### 8.1. Bốn bước của một vòng reconcile
+### 8.1. Four steps of a reconciliation cycle
 
-Một vòng reconcile an toàn gồm:
+A safe reconciliation cycle comprises:
 
-1. Tải ý định mới nhất có thẩm quyền và kiểm tra phiên bản.
-2. Đọc trạng thái hiện tại cùng metadata sở hữu.
-3. Tính chênh lệch trong đúng phạm vi automation quản lý.
-4. Áp dụng thay đổi có điều kiện, đọc lại và ghi bằng chứng.
+1. Load the latest authoritative intent and check its version.
+2. Read current state along with ownership metadata.
+3. Compute the diff strictly within automation-managed scope.
+4. Conditionally apply changes, re-read, and record evidence.
 
-Ví dụ, một grant cần tập quyền D, còn tập quyền hiện tại mà automation thực sự sở hữu là A. Khi policy cho phép reconcile chính xác tập quyền của grant đó:
+For example, a grant needs permission set `D`, while the current permission set actually owned by automation is `A`. When policy allows reconciling that exact grant's permissions:
 
 ```text
-Quyền cần thêm = D trừ A
-Quyền cần bỏ  = A trừ D
+Permissions to add    = D minus A
+Permissions to remove = A minus D
 ```
 
-Phép tính này chỉ áp dụng cho phạm vi được quản lý. Không lấy toàn bộ quyền của user trên hệ thống đích làm A rồi xóa mọi thứ không nằm trong D; user có thể đang có các grant hợp lệ từ workflow khác.
+This calculation applies solely to the managed scope. Never take all of a user's permissions on the target system as `A` and delete everything outside `D`; the user may hold valid grants from other workflows.
 
-Ngược lại, nếu phát hiện tài nguyên có đặc quyền rộng hơn mong đợi mà không xác định được ownership, không bỏ qua sai lệch để báo success. Ghi nhận drift và xử lý theo chính sách. Kết quả “grant của operation đã đúng” khác với kết luận “user không có quyền nào khác”.
+Conversely, if a resource has broader privileges than expected without clear ownership, never ignore the drift and report success. Log the drift and handle per policy. "This operation's grant is right" differs from concluding "the user has no other privileges."
 
-### 8.2. Create-if-absent chưa đủ
+### 8.2. Create-if-absent is insufficient
 
-Kiểu xử lý sau có thể sinh duplicate:
+This pattern can produce duplicates:
 
 ```text
-Worker A: GET account → không thấy
-Worker B: GET account → không thấy
+Worker A: GET account → not found
+Worker B: GET account → not found
 Worker A: CREATE account
 Worker B: CREATE account
 ```
 
-Có thể kết hợp nhiều biện pháp theo khả năng thực tế: ràng buộc duy nhất ở đích, external ID ổn định, conditional create, khóa theo tài nguyên và xử lý conflict bằng cách đọc lại. Nếu bên đích không cung cấp cách nhận diện kết quả đủ chắc chắn, việc tạo tự động sau kết quả không rõ cần được giới hạn hoặc chuyển sang xử lý có kiểm soát.
+Combine measures according to real capabilities: target-side unique constraints, stable external IDs, conditional creates, per-resource locking, and handling conflicts by re-reading. Where targets lack reliable outcome identification, automated creation after uncertain results must be restricted or routed to controlled handling.
 
-### 8.3. Cẩn thận với merge và replace
+### 8.3. Beware of merge vs. replace
 
-API patch theo kiểu “thêm role này” có thể giữ lại các quyền cũ quá rộng. API replace toàn bộ danh sách role có thể xóa nhầm quyền thuộc workflow khác. Trước khi triển khai, cần xác định field nào do automation sở hữu, endpoint nào có điều kiện phiên bản và việc thay role có yêu cầu phê duyệt lại hay không.
+Patch APIs that "add this role" can leave overly broad old privileges behind. Replace APIs replacing the whole role list can accidentally strip privileges owned by other workflows. Before implementing, determine which fields automation owns, which endpoints support version preconditions, and whether changing roles requires re-approval.
 
-Đối với tài nguyên dùng chung, một mô hình grant riêng theo intent thường dễ theo dõi hơn việc nhiều workflow cùng sửa một danh sách quyền không có dấu vết sở hữu.
+For shared resources, per-intent separate grant models are usually easier to trace than multiple workflows editing one untracked permission list.
 
-## 9. TTL, JIT và chống phục hồi quyền cũ
+## 9. TTL, JIT, and preventing stale privilege resurrection
 
-### 9.1. Expiry phải gắn với ý định
+### 9.1. Expiry must bind to intent
 
-Mẫu dễ gây mở rộng quyền:
-
-```text
-Mỗi lần chạy: expiresAt = thời điểm hiện tại + 30 phút
-```
-
-Nếu retry sau 20 phút, thời hạn bị lùi thêm 20 phút. Một job chạy định kỳ có thể khiến quyền không bao giờ hết hạn.
-
-Mẫu phù hợp cho một grant đã phê duyệt:
+A pattern prone to privilege extension:
 
 ```text
-Lúc chấp nhận ý định: chốt expiresAt theo policy và phê duyệt
-Mọi retry: dùng lại expiresAt đã chốt
-Nếu expiresAt đã qua: không cấp quyền; ghi nhận expired
-Muốn gia hạn: tạo ý định mới và kiểm tra quyền/phê duyệt tương ứng
+On every run: expiresAt = current time + 30 minutes
 ```
 
-Expiry còn phải được thực thi ở lớp thích hợp. Một timestamp trong database không tự thu hồi membership đã được ghi vào directory. Nếu đích hỗ trợ hết hạn native, phải xác minh cấu hình đó. Nếu cần job revoke, phải có theo dõi và cảnh báo khi job không hoàn tất.
+If retried after 20 minutes, the deadline shifts forward by 20 minutes. A recurring job can keep privileges from ever expiring.
 
-### 9.2. Phiên bản, revoke và tombstone
-
-Giả sử intent phiên bản 3 cấp quyền, nhưng phiên bản 4 đã revoke. Một message cũ của phiên bản 3 được queue chuyển lại sau đó. Nếu worker chỉ thấy grant không còn tồn tại và thực hiện create-if-absent, quyền đã thu hồi sẽ sống lại.
-
-Cần kiểm tra phiên bản hiện hành và trạng thái vòng đời trước khi thay đổi. Có thể giữ tombstone hoặc bản ghi thu hồi đủ lâu để biết rằng việc vắng mặt là kết quả mong muốn, không phải tài nguyên cần tạo lại.
-
-Tombstone không thay thế kiểm soát đồng thời: worker đang thực thi phiên bản cũ cũng phải bị ngăn ghi tiếp bằng điều kiện phiên bản, cơ chế tuần tự hóa hoặc khả năng từ chối lệnh cũ ở đích. Với connector thiếu các khả năng đó, phải mô tả giới hạn và có quy trình xử lý cuộc đua cấp/revoke.
-
-### 9.3. Revoke không đồng nghĩa mọi quyền đang dùng đã biến mất
-
-Xóa grant có thể ngăn truy cập mới nhưng chưa kết thúc session hoặc token đã được phát hành. Hợp đồng revoke phải xác định rõ phạm vi: bỏ membership, thu hồi lease, vô hiệu credential, kết thúc session hay phối hợp nhiều bước.
-
-Retry của revoke cũng phải an toàn: nếu đúng grant đã vắng mặt thì có thể đạt hậu điều kiện, nhưng lỗi không có quyền đọc hoặc connector không hoạt động không được diễn giải thành “đã revoke”.
-
-## 10. Provisioning nhiều bước và credential nhạy cảm
-
-### 10.1. Checkpoint theo bước
-
-Một luồng onboarding tài khoản có thể gồm:
+An appropriate pattern for an approved grant:
 
 ```text
-A. Tạo hoặc nhận diện account trên target
-B. Đăng ký account vào vault
-C. Gắn policy rotation
-D. Tạo grant truy cập theo phê duyệt
-E. Xác minh và ghi bằng chứng
+When intent is accepted: lock expiresAt per policy and approval
+On every retry: reuse the locked expiresAt
+If expiresAt has passed: do not issue privilege; record expired
+To extend: create a new intent and verify matching authorization/approval
 ```
 
-Không nên coi năm bước này là một transaction nguyên tử nếu chúng thuộc nhiều hệ thống. Mỗi bước cần định danh ổn định, hậu điều kiện và thông tin phục hồi riêng.
+Expiry must also be enforced at the right layer. A database timestamp does not automatically revoke directory memberships. If the target supports native expiry, verify that setting. If a revocation job is needed, monitor and alert when jobs fail to complete.
 
-Nếu bước C lỗi, retry phải nhận diện account và vault entry ở A, B, không tạo thêm account mới. Nếu bước D là bước làm lộ khả năng truy cập cho người dùng, có thể thiết kế chỉ thực hiện sau khi các điều kiện bảo vệ cần thiết đã được xác minh.
+### 9.2. Versioning, revocation, and tombstones
 
-### 10.2. Compensation phải dựa trên ownership
+Suppose intent version 3 grants access, then version 4 revokes it. An old message for version 3 is redelivered from a queue later. If a worker merely sees the grant missing and performs create-if-absent, the revoked privilege comes back to life.
 
-Không phải mọi lỗi đều nên rollback bằng cách xóa tất cả. Một account có thể đã được dùng bởi dịch vụ, hoặc tồn tại trước operation. Xóa nó có thể gây gián đoạn ngoài phạm vi provisioning.
+Check current version and lifecycle state before making changes. Retain tombstones or revocation records long enough to know absence is the desired outcome, not a missing resource to recreate.
 
-Compensation chỉ tác động tới tài nguyên và thay đổi mà operation có quyền sở hữu hoặc được phép xử lý. Với thay đổi khó đảo ngược, hệ thống có thể giữ trạng thái chưa hoàn tất, hạn chế quyền truy cập, cảnh báo và tiếp tục phục hồi có kiểm soát.
+Tombstones do not replace concurrency control: workers executing old versions must also be blocked from writing via version preconditions, serialization, or target-side rejection of stale commands. For connectors lacking such features, document limits and maintain procedures for grant/revoke races.
 
-Chính lệnh compensation cũng cần xử lý lặp an toàn. Không giả định một lần gọi cleanup sẽ thành công, cũng không coi lỗi cleanup là đã khôi phục an toàn.
+### 9.3. Revoking does not mean all active access has vanished
 
-### 10.3. Không sinh lại secret khi mất response
+Deleting a grant may block new access without terminating already-issued sessions or tokens. Revocation contracts must clarify scope: drop membership, revoke lease, invalidate credentials, terminate sessions, or coordinate multi-step actions.
 
-Tình huống đặc biệt nguy hiểm:
+Revoke retries must also be safe: if the exact grant is already absent, postconditions may hold, whereas lack of read permissions or an offline connector must never be interpreted as "revoked."
+
+## 10. Multi-step provisioning and sensitive credentials
+
+### 10.1. Per-step checkpoints
+
+An account onboarding flow may include:
 
 ```text
-1. Sinh credential A.
-2. Cập nhật account trên target bằng A.
-3. Kết nối lỗi trước khi vault ghi nhận A.
-4. Retry sinh credential B nhưng không biết target đang dùng A hay B.
+A. Create or identify account on target
+B. Register account in vault
+C. Attach rotation policy
+D. Create access grant per approval
+E. Verify and record evidence
 ```
 
-Đây là vấn đề phối hợp credential và trạng thái, không chỉ là tạo trùng tài khoản. Luồng cần được thiết kế theo khả năng của target và vault: dùng operation rotation riêng, lưu ứng viên credential trong vùng được bảo vệ khi phù hợp, theo dõi bước áp dụng và xác minh rồi mới công bố phiên bản credential hợp lệ.
+Never treat these five steps as one atomic transaction if they span multiple systems. Each step needs stable identifiers, postconditions, and recovery info.
 
-Nếu không thể phục hồi thông tin cần thiết một cách an toàn, phải chuyển sang quy trình khắc phục hoặc rotation có kiểm soát. Không báo success dựa trên việc đã lưu metadata.
+If step C fails, retries must identify the account and vault entry from A and B rather than creating another account. If step D exposes access to users, design it to execute only after necessary protective controls are verified.
 
-Kết quả idempotent thường trả resource ID, operation ID hoặc secret reference được phân quyền, thay vì lưu plaintext secret để phát lại response. Nếu sản phẩm có cơ chế secret chỉ hiển thị một lần, cần một giao thức bàn giao riêng cho tình huống client mất response; không âm thầm sinh secret mới mỗi khi client retry.
+### 10.2. Compensation must respect ownership
 
-### 10.4. Transactional outbox bảo vệ điều gì?
+Not every error should roll back by deleting everything. An account might already be used by services or have existed before the operation. Deleting it can cause outages outside provisioning scope.
 
-Outbox có thể giúp việc ghi operation vào database và ghi message cần phát đi nằm trong cùng transaction, tránh tình trạng đã chấp nhận yêu cầu nhưng quên phát job. Tuy nhiên, publisher có thể phát lại message sau lỗi xác nhận.
+Compensation touches only resources and changes the operation owns or is authorized to handle. For hard-to-reverse changes, keep an incomplete state, restrict access, alert, and continue controlled recovery.
 
-Consumer vẫn cần deduplication hoặc reconcile. Outbox không tự biến việc gọi connector bên ngoài thành một tác động đúng một lần, và không giải quyết việc secret đã thay trên target nhưng vault chưa đồng bộ.
+Compensation commands themselves must handle safe repetition. Never assume one cleanup call succeeds, nor treat cleanup errors as safe restoration.
 
-## 11. Retry có giới hạn và phân loại lỗi
+### 10.3. Do not regenerate secrets when responses are lost
 
-Một chính sách retry nên phân biệt các nhóm sau:
+An especially dangerous scenario:
 
-| Nhóm tình huống | Ví dụ | Hành động |
+```text
+1. Generate credential A.
+2. Update account on target with A.
+3. Connection fails before vault records A.
+4. Retry generates credential B without knowing if target uses A or B.
+```
+
+This is a credential-and-state coordination problem, not mere duplicate account creation. Flows must match target and vault capabilities: use dedicated rotation operations, stage candidate credentials in protected storage where appropriate, track application, and verify before publishing the active credential version.
+
+If required info cannot be safely recovered, transition to controlled remediation or rotation. Never report success just because metadata was saved.
+
+Idempotent outcomes typically return resource IDs, operation IDs, or authorized secret references rather than storing plaintext secrets to replay responses. If a product has one-time secret display, design a separate handover protocol for lost client responses; never silently generate new secrets on every client retry.
+
+### 10.4. What does a transactional outbox protect?
+
+An outbox keeps recording the operation in the database and recording the outgoing message in the same transaction, preventing accepted requests from never dispatching jobs. However, publishers can redeliver messages after acknowledgment failures.
+
+Consumers still need deduplication or reconciliation. An outbox does not turn external connector calls into an exact-once effect, nor resolve targets changing secrets before vaults sync.
+
+## 11. Bounded retries and error classification
+
+A retry policy should distinguish these categories:
+
+| Scenario category | Example | Action |
 |---|---|---|
-| Tạm thời, kết quả đích chưa thay đổi hoặc có thể xác định | Rate limit, dịch vụ tạm bận. | Theo hợp đồng API, backoff có giới hạn và dùng lại key. |
-| Kết quả không rõ | Timeout sau khi đã gửi lệnh tạo grant. | Đối soát trước; chỉ thử lại khi cơ chế phục hồi cho phép. |
-| Dữ liệu hoặc phê duyệt không hợp lệ | Role không được phép, approval đã hết hạn. | Kết thúc hoặc block, không retry vô hạn. |
-| Xung đột cùng key | Key cũ nhưng payload khác. | Trả conflict và yêu cầu ý định hợp lệ khác. |
-| Xung đột tài nguyên hoặc phiên bản | Tài nguyên đã bị workflow khác thay đổi. | Tải trạng thái mới, đánh giá lại hoặc block. |
-| Xác thực hoặc phân quyền | Workload không được phép thay target. | Xử lý nguyên nhân; không tăng quyền tự động để vượt lỗi. |
+| Transient, target state unchanged or determinable | Rate limit, service temporarily busy. | Follow API contract, bounded backoff, reuse key. |
+| Unknown outcome | Timeout after sending grant creation command. | Reconcile first; retry only when recovery allows. |
+| Invalid data or approval | Disallowed role, expired approval. | Terminate or block, do not retry indefinitely. |
+| Key conflict | Old key with altered payload. | Return conflict and require a new valid intent. |
+| Resource or version conflict | Resource modified by another workflow. | Reload state, re-evaluate, or block. |
+| Authentication or authorization | Workload unpermitted to modify target. | Fix root cause; never auto-escalate privileges to bypass errors. |
 
-Áp dụng exponential backoff và jitter khi phù hợp, có số lần thử hoặc thời gian tối đa, và tôn trọng chỉ dẫn retry của API đích nếu hợp đồng có quy định. Những lựa chọn này giảm áp lực lên hệ thống nhưng không thay thế idempotence.
+Apply exponential backoff and jitter appropriately, cap attempts or total time, and honor target API retry hints if specified. These reduce system pressure without replacing idempotence.
 
-Deadline của retry cũng phải xét expiry của intent. Nếu grant chỉ còn vài giây hiệu lực mà đích đang lỗi kéo dài, việc tiếp tục cấp sau khi quyền đã hết hạn là sai về nghiệp vụ.
+Retry deadlines must also respect intent expiry. If a grant has only seconds left while the target suffers prolonged outages, continuing to grant after privilege expiration violates business rules.
 
-Khi hết thời gian đối soát, giữ trạng thái rõ ràng như `BLOCKED` hoặc `NEEDS_RECONCILIATION`. Không sửa thành success để làm sạch queue và cũng không xóa key rồi gửi lại như một operation hoàn toàn mới.
+When reconciliation budgets expire, hold clear states like `BLOCKED` or `NEEDS_RECONCILIATION`. Never mark success to clear a queue, nor delete the key and resubmit as a brand-new operation.
 
-## 12. Thời gian lưu key và replay muộn
+## 12. Key retention and late replays
 
-Thời gian lưu idempotency record phải xét khoảng retry của client, thời gian queue giữ hoặc phát lại message, thời gian workflow phục hồi và yêu cầu lưu bằng chứng. Không có một con số cố định đúng cho mọi hệ thống.
+Idempotency record retention must cover client retry windows, queue retention or redelivery windows, workflow recovery durations, and evidence rules. No single number fits all systems.
 
-Khi bản ghi deduplication đã bị xóa, một request cũ có thể bị coi là mới. Vì vậy, tài nguyên vẫn cần định danh bền vững, kiểm tra intent/version, ràng buộc duy nhất và dữ liệu vòng đời như tombstone khi cần.
+Once deduplication records expire, an old request may appear new. Therefore, resources still require durable identifiers, intent/version checks, unique constraints, and lifecycle data like tombstones when needed.
 
-Tách hai nhu cầu: lưu dữ liệu nóng để chống request trùng và lưu bằng chứng audit trong thời gian dài. Có thể không giữ toàn bộ response trong kho nóng, nhưng vẫn cần thông tin đủ để phục hồi và chứng minh thay đổi mà không lộ credential.
+Separate two needs: hot storage to deduplicate incoming requests and long-term audit evidence retention. You may omit full responses from hot stores while still retaining enough data to recover and prove changes without exposing credentials.
 
-Không cho rằng idempotency key là cơ chế chống replay bảo mật đầy đủ. Xác thực workload, giới hạn audience và scope của token, kiểm tra thẩm quyền và trạng thái ý định vẫn cần được thực hiện. Một key bị lộ không được trở thành đường truy cập vào secret hoặc kết quả của tenant khác.
+Never assume idempotency keys are full security replay protection. Workload authentication, token audience and scope restrictions, authority checks, and intent status still must be enforced. A leaked key must never become an access path to another tenant's secrets or outcomes.
 
-## 13. Audit và quan sát vận hành
+## 13. Auditing and operational observability
 
-### 13.1. Bằng chứng nên ghi
+### 13.1. Evidence to record
 
-Mỗi operation nên có thể trả lời: ai hoặc workload nào yêu cầu, dựa trên phê duyệt nào, muốn thay đổi gì, đã gửi lệnh gì, hệ thống đích xác nhận ra sao, quyền thực tế sau cùng là gì và ai xử lý khi bị block.
+Every operation should answer: which user or workload requested, under which approval, what change was intended, what commands were sent, how the target confirmed, what final effective privileges exist, and who handles blocked states.
 
-Thông tin hữu ích gồm operation ID, intent/version, resource ID, tham chiếu phê duyệt, timestamps, bước xử lý, số lần retry, kết quả đối soát và thay đổi trước/sau đã được lọc dữ liệu nhạy cảm.
+Useful details include operation ID, intent/version, resource ID, approval reference, timestamps, step progress, retry counts, reconciliation outcomes, and sanitized before/after diffs.
 
-Có thể phân biệt các event như:
+Events can be distinguished such as:
 
 ```text
 PROVISION_REQUEST_ACCEPTED
@@ -482,96 +482,96 @@ PROVISION_POSTCONDITION_VERIFIED
 PROVISION_BLOCKED
 ```
 
-Ghi thêm event cho một request trùng không có nghĩa phải tạo lại tác động đích. Với số lượng retry lớn, cần cách tổng hợp phù hợp để vẫn truy vết được mà không làm ngập log.
+Recording events for duplicate requests does not mean reapplying target effects. Under heavy retries, aggregate appropriately so trails stay traceable without flooding logs.
 
-### 13.2. Những chỉ số cần đọc cùng nhau
+### 13.2. Metrics to read together
 
-- Tỷ lệ request trùng và số operation thực sự tạo mới.
-- Số operation có kết quả đích không rõ và thời gian ở trạng thái đó.
-- Số xung đột key/payload và xung đột phiên bản tài nguyên.
-- Số grant tạo trùng, grant quá hạn nhưng còn hiệu lực và sai lệch đặc quyền.
-- Thời gian từ tiếp nhận đến xác minh hậu điều kiện.
-- Tỷ lệ revoke chưa hoàn tất hoặc credential chưa đồng bộ.
+- Duplicate request rate vs. actually newly created operations.
+- Operations in unknown target outcome state and duration spent there.
+- Key/payload conflicts and resource version conflicts.
+- Duplicate grants created, overdue still-active grants, and privilege drift.
+- Latency from intake to postcondition verification.
+- Incomplete revocation rate or unsynchronized credentials.
 
-Đừng chỉ theo dõi tỷ lệ HTTP thành công. Một hệ thống luôn trả 200 nhưng để lại grant quá hạn hoặc không xác minh scope vẫn có thể đang vận hành sai.
+Never watch HTTP success rates alone. A system always returning 200 while leaving overdue grants or skipping scope verification is still malfunctioning.
 
-Không log Authorization header, plaintext password, private key, token checkout hoặc nội dung secret. Kết quả API tra cứu operation cần có authorization và redaction tương tự các API quản trị khác.
+Never log `Authorization` headers, plaintext passwords, private keys, checkout tokens, or secret contents. Operation lookup APIs require authorization and redaction matching other administrative APIs.
 
-## 14. Tình huống xuyên suốt: timeout khi cấp quyền checkout
+## 14. End-to-end scenario: timeout when granting checkout access
 
-### Bối cảnh
+### Context
 
-Một workload được phê duyệt để cấp cho principal `principal-81` quyền checkout credential của `database-lab-02`, với grant `grant-0042` hết hạn lúc 02:30 UTC. Backend đã chấp nhận intent phiên bản 3 và key `req-73b1-example`.
+A workload is approved to grant principal `principal-81` credential checkout access on `database-lab-02`, with grant `grant-0042` expiring at 02:30 UTC. The backend accepted intent version 3 and key `req-73b1-example`.
 
-### Diễn tiến và cách xử lý
+### Progression and handling
 
-| Thời điểm | Sự kiện | Quyết định đúng |
+| Timestamp | Event | Right decision |
 |---|---|---|
-| 02:00 | Request đầu đến. | Ghi operation cùng fingerprint và expiry cố định. |
-| 02:01 | Connector tạo grant nhưng response bị mất. | Chuyển sang kết quả không rõ; chưa ghi success. |
-| 02:02 | Client gửi lại cùng key và payload. | Trả cùng operation ID; không tạo execution độc lập. |
-| 02:03 | Worker phục hồi tìm thấy grant theo ID ổn định. | Xác minh principal, target, scope, ownership và expiry 02:30. |
-| 02:04 | Hậu điều kiện đạt. | Hoàn tất operation, lưu bằng chứng đã đối soát. |
-| 02:10 | Client gửi key cũ với role rộng hơn. | Từ chối xung đột payload, không sửa grant. |
-| 02:15 | Có ý định revoke phiên bản 4. | Thu hồi theo operation mới và ngăn phiên bản 3 cấp lại. |
-| 02:20 | Message cũ phiên bản 3 xuất hiện. | Nhận biết ý định đã bị thay thế; không tái tạo grant. |
+| 02:00 | Initial request arrives. | Persist operation with fingerprint and fixed expiry. |
+| 02:01 | Connector creates grant yet response lost. | Transition to unknown outcome; do not mark success. |
+| 02:02 | Client resends same key and payload. | Return same operation ID; do not spawn independent execution. |
+| 02:03 | Recovery worker locates grant via stable ID. | Verify principal, target, scope, ownership, and 02:30 expiry. |
+| 02:04 | Postconditions satisfied. | Complete operation, store reconciled evidence. |
+| 02:10 | Client sends old key with broader role. | Reject payload conflict, leave grant untouched. |
+| 02:15 | Revocation intent version 4 arrives. | Revoke via new operation and prevent version 3 re-issuance. |
+| 02:20 | Stale version 3 message reappears. | Recognize intent was superseded; do not recreate grant. |
 
-Nếu backend chỉ tìm bằng tên hoặc đặt expiry bằng `now + 30 phút`, tình huống 02:03 có thể tạo sai quyền hoặc kéo dài quyền đến 02:33. Một retry tưởng như thành công đã làm thay đổi ranh giới được phê duyệt.
+Had the backend searched only by name or set expiry to `now + 30 minutes`, the 02:03 recovery could have issued wrong privileges or extended access to 02:33. A seemingly successful retry would have altered approved boundaries.
 
-Nếu không tìm thấy grant ngay do độ trễ đọc, worker không nên lập tức tạo lại. Nó cần thực hiện bước đối soát có giới hạn, dùng khả năng nhận diện hoặc chống trùng của đích, rồi mới quyết định có đủ bằng chứng để thử lại hay phải block.
+If the grant is not immediately visible due to read lag, the worker should not recreate it instantly. It performs bounded reconciliation, uses target identification or deduplication capabilities, and only then decides whether sufficient proof exists to retry or block.
 
-## 15. Kiểm thử tính idempotent theo tác động nghiệp vụ
+## 15. Testing idempotence by business effect
 
-Kiểm thử cần quan sát trạng thái đích và bằng chứng, không chỉ so sánh response body. Có thể dùng fake connector trong môi trường thử nghiệm để chủ động làm rơi response, làm chậm đọc hoặc mô phỏng lỗi giữa các checkpoint.
+Tests must inspect target state and evidence, not merely compare response bodies. Use mock connectors in test environments to intentionally drop responses, delay reads, or inject failures between checkpoints.
 
-| Ca kiểm thử | Hành động | Điều cần chứng minh |
+| Test case | Action | Must prove |
 |---|---|---|
-| Retry tuần tự | Gửi cùng key và payload nhiều lần. | Một operation, một grant, expiry không đổi. |
-| Retry đồng thời | Gửi đồng thời nhiều request cùng key. | Unique constraint và ownership ngăn thực thi không kiểm soát. |
-| Key bị tái sử dụng sai | Giữ key, thay target hoặc role. | Conflict; không thay đổi tài nguyên. |
-| Chết sau khi đích xử lý | Tạo grant thành công rồi ngắt trước checkpoint. | Worker đối soát được, không tạo grant mới. |
-| Đọc có độ trễ | Đích chưa hiển thị grant ngay sau tạo. | Không cấp trùng; kết thúc ở verified hoặc trạng thái block rõ ràng. |
-| Intent hết hạn trong queue | Cho worker chạy sau expiry. | Không tạo quyền đã hết hạn. |
-| Revoke rồi replay | Cấp phiên bản 3, revoke phiên bản 4, phát lại phiên bản 3. | Quyền không sống lại. |
-| Tài nguyên cùng tên, khác chủ | Cho tồn tại account khác có tên giống. | Không nhận ownership hoặc sửa account đó. |
-| Mất response chứa secret | Mô phỏng lỗi bàn giao credential. | Không sinh hoặc phát lại secret ngoài giao thức đã thiết kế. |
-| Key hết thời gian lưu | Phát lại request cũ sau khi xóa cache deduplication. | Kiểm tra vòng đời và định danh đích vẫn ngăn tác động sai. |
-| Grant vượt scope | Đích trả quyền rộng hơn mong đợi. | Không đánh dấu success mà bỏ qua sai lệch. |
-| Caller khác tra cứu operation | Gửi key hoặc operation ID của workload khác. | Không đọc được kết quả ngoài quyền được cấp. |
+| Sequential retries | Send same key and payload multiple times. | One operation, one grant, unchanged expiry. |
+| Concurrent retries | Send concurrent requests with same key. | Unique constraints and ownership prevent uncontrolled execution. |
+| Misused key | Keep key, swap target or role. | Conflict; resource unchanged. |
+| Crash after target processes | Create grant successfully then kill before checkpoint. | Worker reconciles cleanly without creating new grant. |
+| Eventual read lag | Target hides grant briefly after creation. | No duplicate issued; ends verified or clearly blocked. |
+| Intent expires in queue | Let worker run past expiry. | Does not create expired privilege. |
+| Revoke then replay | Grant v3, revoke v4, replay v3. | Privilege does not resurrect. |
+| Same-named resource, different owner | Pre-existing account with matching name exists. | Does not claim ownership or alter that account. |
+| Lost secret-bearing response | Simulate credential handover failure. | Does not mint or replay secrets outside designed protocol. |
+| Key retention expired | Replay old request after purging deduplication cache. | Lifecycle checks and target IDs still block invalid effects. |
+| Over-scoped grant | Target returns broader permissions than expected. | Does not mark success while ignoring drift. |
+| Different caller queries operation | Submit another workload's key or operation ID. | Cannot read results outside granted permissions. |
 
-Với phép thử retry, hãy giữ cùng ý định và các điều kiện có liên quan; thời gian vẫn trôi và có thể xuất hiện intent mới, vì vậy cần kiểm tra riêng trường hợp expiry hoặc revoke thay đổi trạng thái hợp lệ.
+For retry tests, keep the same intent and relevant conditions; time still advances and new intents may arrive, so separately test expiry or revocation changing valid state.
 
-Một tiêu chí quan trọng là quyền không tăng qua các lượt retry: số grant không tăng, scope không rộng hơn, expiry không muộn hơn và credential không bị rotate thêm ngoài operation đã định.
+A crucial criterion is that privileges never grow across retries: grant count does not grow, scope does not widen, expiry does not move later, and credentials are not extra-rotated outside defined operations.
 
-## 16. Các mẫu thiết kế nên tránh
+## 16. Design anti-patterns to avoid
 
-| Mẫu dễ gặp | Vì sao có vấn đề | Cách thiết kế phù hợp hơn |
+| Common pattern | Why problematic | Better design |
 |---|---|---|
-| Tạo UUID mới ở mỗi vòng retry | Backend coi mỗi lần gửi là ý định mới. | Tạo và lưu key trước lần gửi đầu tiên. |
-| Ghi success ngay sau HTTP 200 | Response chưa chứng minh đúng quyền và expiry. | Đọc lại, xác minh hậu điều kiện theo khả năng đích. |
-| Xóa key khi gặp timeout | Mất khả năng liên kết với tác động đã xảy ra. | Giữ operation và đối soát kết quả không rõ. |
-| Luôn cộng TTL từ hiện tại | Retry có thể duy trì quyền vô thời hạn. | Lưu expiry tuyệt đối theo ý định được phê duyệt. |
-| Ensure account đồng thời rotate secret | Lặp lại có thể đổi credential nhiều lần. | Tách rotation thành operation có trạng thái riêng. |
-| Dùng display name để nhận tài nguyên | Có thể nhận nhầm account hoặc grant. | Dùng ID ổn định và xác minh ownership. |
-| Khóa nội bộ rồi tin đích không thể race | Worker cũ hoặc lệnh đã gửi có thể tiếp tục. | Dùng conditional write/fencing thực sự khi hỗ trợ và đối soát khi phục hồi. |
-| Reconcile toàn bộ quyền của user | Có thể xóa grant hợp lệ thuộc hệ thống khác. | Giới hạn ở grant và field được quản lý. |
-| Retry mọi lỗi vô hạn | Giữ job cũ chạy sau hủy hoặc hết hạn. | Phân loại lỗi, đặt deadline và kiểm tra intent mới nhất. |
-| Lưu secret trong response cache | Mở thêm bề mặt lộ credential. | Lưu kết quả an toàn và tham chiếu được phân quyền. |
+| Generating new UUID inside each retry loop | Backend treats each send as a new intent. | Generate and persist key before first send. |
+| Marking success right after HTTP 200 | Response does not prove right privilege and expiry. | Re-read and verify postconditions per target capability. |
+| Deleting key upon timeout | Loses correlation to effects that already happened. | Retain operation and reconcile unknown outcomes. |
+| Always adding TTL from current time | Retries can keep privileges alive indefinitely. | Persist absolute expiry per approved intent. |
+| Ensuring account also rotates secret | Retries can change credentials multiple times. | Separate rotation into its own stateful operation. |
+| Using display name to match resources | Risks grabbing wrong account or grant. | Use stable IDs and verify ownership. |
+| Internal lock then assuming target cannot race | Stale worker or in-flight command may proceed. | Use real conditional writes/fencing where supported and reconcile on recovery. |
+| Reconciling all of a user's privileges | Can strip valid grants owned by other systems. | Scope to managed grants and fields. |
+| Retrying all errors indefinitely | Keeps old jobs running past cancellation or expiry. | Classify errors, set deadlines, and check latest intent. |
+| Caching secrets inside response cache | Opens extra credential exposure surface. | Store safe outcomes and authorized references. |
 
-## 17. Bài tập thiết kế
+## 17. Design exercise
 
-Thiết kế một workflow onboarding service account vào PAM và cấp quyền checkout cho một workload trong 20 phút. API đích có ID tài khoản ổn định nhưng không hỗ trợ idempotency key; API tạo account có thể timeout sau khi đã tạo thành công.
+Design a workflow onboarding a service account into PAM and granting checkout access to a workload for 20 minutes. The target API provides stable account IDs but lacks idempotency key support; the account-creation API can time out after succeeding.
 
-Hãy xác định:
+Specify:
 
-1. Khóa nghiệp vụ cho account, khóa cho grant và phạm vi idempotency key ở lớp API nội bộ.
-2. Các field nghiệp vụ phải nằm trong fingerprint, bao gồm expiry và phiên bản intent.
-3. Bằng chứng nào đủ để nhận diện account được tạo trước timeout; khi nào phải block.
-4. Các checkpoint giữa tạo account, đăng ký vault, gắn policy và cấp grant.
-5. Cách bảo đảm retry không gia hạn quyền, không rotate lại credential và không cấp lại sau revoke.
-6. Dữ liệu audit có thể lưu mà không chứa plaintext secret.
-7. Những trường hợp có thể tự phục hồi và những trường hợp cần vận hành can thiệp.
+1. Business key for the account, key for the grant, and idempotency key scope at the internal API layer.
+2. Business fields required in the fingerprint, including expiry and intent version.
+3. Sufficient evidence to identify an account created before a timeout; when to block.
+4. Checkpoints across account creation, vault registration, policy attachment, and grant issuance.
+5. How to ensure retries do not extend privileges, re-rotate credentials, or re-grant after revocation.
+6. Audit data that can be stored without plaintext secrets.
+7. Cases safe for automatic recovery vs. cases requiring operator intervention.
 
-Một thiết kế hợp lý phải nhận ra giới hạn của đích: ID ổn định chỉ hữu ích sau khi tìm được đúng tài nguyên. Nếu không thể phân biệt tài khoản do operation tạo với một tài khoản khác, không có idempotency key phía client nào tự giải quyết được khoảng trống đó.
+A sound design recognizes target limitations: stable IDs only help once the right resource is located. If an operation-created account cannot be distinguished from another account, no client-side idempotency key solves that gap by itself.
 
-Điểm cốt lõi của idempotent provisioning trong PAM là giữ một ý định được phê duyệt ổn định qua các lần thực thi: đúng tài nguyên, đúng quyền, đúng thời hạn và đủ bằng chứng xác minh. Chống request trùng, quản lý trạng thái và reconcile phải phối hợp để retry không trở thành một lần cấp thêm đặc quyền.
+The core of idempotent provisioning in PAM is keeping an approved intent stable across executions: right resource, right privilege, right lifetime, and sufficient verification evidence. Request deduplication, state management, and reconciliation must work together so retries never turn into extra privilege grants.

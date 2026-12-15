@@ -1,12 +1,12 @@
-# Entropy starvation: Thiếu entropy và tác động tới sinh khóa mật mã
+# Entropy Starvation: Insufficient Entropy and Its Impact on Cryptographic Key Generation
 
-> **Chương:** Secure randomness  
-> **Bài học:** Entropy starvation  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+> **Chapter:** Secure randomness  
+> **Lesson:** Entropy starvation  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — understanding the cryptographic key lifecycle from generation, provisioning, storage, usage, and rotation to revocation and destruction; connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Bài toán thực tế: Tại sao dịch vụ treo khi sinh khóa?
+## 1. Real-World Problem: Why Does a Service Hang During Key Generation?
 
-Một ứng dụng Java khởi động trên máy ảo mới tạo, thực hiện:
+A Java application starts up on a newly created virtual machine and executes:
 
 ```java
 SecureRandom random = SecureRandom.getInstanceStrong();
@@ -14,107 +14,107 @@ byte[] keyBytes = new byte[32];
 random.nextBytes(keyBytes);
 ```
 
-Trong một số cấu hình hệ điều hành, JVM và provider, lời gọi đầu tiên có thể phải chờ **nguồn entropy hệ thống sẵn sàng** hoặc một cơ chế lấy seed cho bộ sinh ngẫu nhiên. Tại thời điểm boot sớm, máy nhúng, máy ảo có cấu hình bất thường hay dịch vụ bảo mật cần reseed, nguồn entropy chưa sẵn sàng có thể gây **chặn (blocking)**, timeout hoặc lỗi.
+Under certain OS, JVM, and provider configurations, the first call may have to wait for the **system entropy source to become ready** or for a seed-gathering mechanism for the random generator. During early boot, on embedded hardware, on unusually configured VMs, or when a security service needs a reseed, an unready entropy source can cause **blocking**, timeouts, or errors.
 
-Hiện tượng được gọi là **entropy starvation**: một thành phần cần vật liệu ngẫu nhiên khó dự đoán cho hoạt động mật mã nhưng **không thu được đủ entropy đáng tin cậy vào thời điểm cần** hoặc không thể hoàn thành thao tác nạp seed/reseed theo chính sách.
+This phenomenon is known as **entropy starvation**: a component needs unpredictable random material for a cryptographic operation, yet **cannot obtain sufficient trusted entropy at the moment required** or cannot complete seeding/reseeding per policy.
 
-**Không nên hiểu theo cách đơn giản rằng mỗi lần tạo token sẽ “rút cạn” một bể số ngẫu nhiên.** Với hệ điều hành hiện đại, một **CSPRNG** (*Cryptographically Secure Pseudorandom Number Generator*) đã khởi tạo đúng có thể sinh rất nhiều byte khó dự đoán từ trạng thái bí mật; thông thường không cần thu entropy vật lý mới cho từng byte đầu ra. Vấn đề nằm ở **khởi tạo, reseed, chất lượng nguồn, chính sách provider và môi trường vận hành**, không chỉ ở số lượng lời gọi `nextBytes()`.
+**Do not oversimplify this into thinking every token generation "drains" a finite bucket of random numbers.** On modern operating systems, a properly initialized **CSPRNG** (*Cryptographically Secure Pseudorandom Number Generator*) can produce huge volumes of unpredictable bytes from its secret state; it does not normally need fresh physical entropy for every single output byte. The issue lies in **initialization, reseeding, source quality, provider policy, and the runtime environment**, not merely the number of `nextBytes()` calls.
 
-Đây là chủ đề nền tảng của quản lý khóa: nếu vật liệu sinh khóa ban đầu **dễ dự đoán**, khóa AES, khóa riêng RSA/EC/Ed25519, secret HMAC, recovery code hoặc seed KDF có thể bị tấn công ngay cả khi thuật toán mã hóa được triển khai đúng.
+This is foundational to key management: if initial key material is **predictable**, AES keys, RSA/EC/Ed25519 private keys, HMAC secrets, recovery codes, or KDF seeds can be compromised even when encryption algorithms are implemented properly.
 
-### Sau bài học, bạn cần làm được
+### After This Lesson, You Should Be Able To
 
-1. Phân biệt **entropy**, **min-entropy**, **seed**, **CSPRNG**, **DRBG** và **entropy pool**.
-2. Hiểu khi nào thiếu entropy tạo blocking, lỗi khởi tạo hoặc rủi ro sinh khóa có thể dự đoán.
-3. Giải thích hành vi phụ thuộc hệ điều hành/provider của `SecureRandom`, `getInstanceStrong()` và `KeyGenerator` trong Java 17.
-4. Nhận diện các môi trường đặc biệt: **early boot**, máy ảo clone/snapshot, container, máy nhúng/IoT, HSM.
-5. Phân biệt số ngẫu nhiên dùng cho **khóa**, **salt**, **nonce/IV** và **request ID**.
-6. Thiết kế giám sát, readiness, xử lý sự cố và quy trình thay thế khóa nếu nghi ngờ nguồn entropy yếu.
-7. Tránh những cách “chống treo” nhưng làm giảm an toàn, chẳng hạn thay CSPRNG bằng `Random` hoặc seed bằng thời gian.
+1. Distinguish **entropy**, **min-entropy**, **seed**, **CSPRNG**, **DRBG**, and **entropy pool**.
+2. Understand when insufficient entropy causes blocking, initialization errors, or risks of generating predictable keys.
+3. Explain OS/provider-dependent behavior of `SecureRandom`, `getInstanceStrong()`, and `KeyGenerator` in Java 17.
+4. Recognize special environments: **early boot**, cloned/snapshotted VMs, containers, embedded/IoT devices, and HSMs.
+5. Distinguish randomness requirements for **keys**, **salts**, **nonces/IVs**, and **request IDs**.
+6. Design monitoring, readiness checks, incident handling, and key replacement workflows if weak entropy is suspected.
+7. Avoid "anti-hang" workarounds that degrade security, such as swapping CSPRNG for `Random` or seeding from system time.
 
 ---
 
-## 2. Entropy là gì và khác số ngẫu nhiên ở điểm nào?
+## 2. What Is Entropy and How Does It Differ from Random Numbers?
 
-### 2.1. Entropy thể hiện độ khó dự đoán
+### 2.1. Entropy Reflects Unpredictability
 
-Trong mật mã, entropy mô tả mức độ không chắc chắn của giá trị đối với đối thủ có thông tin và khả năng quan sát nhất định. Một chuỗi trông rất hỗn loạn **chưa chắc có entropy cao**.
+In cryptography, entropy describes the uncertainty of a value to an adversary given specific information and observation capabilities. A very chaotic-looking string **is not guaranteed to have high entropy**.
 
-Ví dụ:
+Example:
 
 ```text
-Giá trị A: 872609415230
-Nguồn A:  đồng hồ hệ thống + vài phép toán cố định
+Value A: 872609415230
+Source A: system clock + a few fixed operations
 
-Giá trị B: 7f0e... (32 byte)
-Nguồn B:   CSPRNG hệ điều hành đã khởi tạo đúng
+Value B: 7f0e... (32 bytes)
+Source B: properly initialized OS CSPRNG
 ```
 
-Giá trị A có thể “trông như ngẫu nhiên”, nhưng nếu đối thủ suy đoán được thời gian và thuật toán sinh, không gian tìm kiếm có thể nhỏ. Giá trị B có thể khó dự đoán hơn đáng kể khi nguồn seed và CSPRNG đáp ứng các giả định bảo mật.
+Value A may "look random," yet if an adversary can estimate the time and generation formula, the search space can be small. Value B can be vastly harder to predict when seeding and CSPRNG security assumptions hold.
 
-**Không đánh giá chất lượng entropy chỉ bằng việc nhìn chuỗi output.** Kiểm tra số lượng bit 0/1, histogram hay bài thử thống kê trên output có thể phát hiện một số lỗi thô, nhưng **không chứng minh** rằng seed bí mật hoặc đối thủ không dự đoán được khóa.
+**Never judge entropy quality by visually inspecting output strings.** Counting 0/1 bits, plotting histograms, or running statistical checks on output can catch crude failures, yet **cannot prove** the seed is secret or keys are unpredictable to an adversary.
 
-### 2.2. Min-entropy và ý nghĩa bảo mật
+### 2.2. Min-Entropy and Security Significance
 
-Một cách biểu diễn khái niệm về **min-entropy** của biến ngẫu nhiên \(X\) là:
+One conceptual representation of **min-entropy** for a random variable \(X\) is:
 
 \[
 H_{\infty}(X)=-\log_2\left(\max_x \Pr[X=x]\right)
 \]
 
-Nó phản ánh xác suất của giá trị dễ đoán nhất.
+It reflects the probability of the single most guessable outcome.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-- Nếu một “khóa 256 bit” thực chất chỉ có **2 lựa chọn**, min-entropy nhiều nhất chỉ là 1 bit.
-- Nếu bí mật được chọn đồng đều từ **\(2^{128}\)** giá trị, min-entropy là 128 bit.
-- Việc chuyển một mật khẩu yếu thành chuỗi 32 byte bằng SHA-256 **không tạo ra 256 bit entropy**.
+- If a "256-bit key" actually has only **2 possibilities**, its min-entropy is at most 1 bit.
+- If a secret is chosen uniformly from **\(2^{128}\)** values, min-entropy is 128 bits.
+- Turning a weak password into a 32-byte string via SHA-256 **does not create 256 bits of entropy**.
 
-Độ dài byte, độ phân bố theo thống kê và entropy bảo mật là những khái niệm có liên quan nhưng **không tương đương**.
+Byte length, statistical distribution, and cryptographic entropy are related concepts, yet **are not equivalent**.
 
-### 2.3. Seed, entropy source và CSPRNG
+### 2.3. Seeds, Entropy Sources, and CSPRNGs
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Examples |
 |---|---|---|
-| **Entropy source** | Cung cấp dữ liệu có tính không đoán trước từ môi trường/hardware theo cơ chế được đánh giá. | Nguồn được hệ điều hành tổng hợp, nguồn ngẫu nhiên phần cứng được kiểm tra. |
-| **Seed material** | Vật liệu dùng khởi tạo hoặc reseed bộ sinh. | Byte seed do hệ điều hành/provider bảo đảm. |
-| **CSPRNG** | Sinh chuỗi byte khó dự đoán nếu trạng thái bí mật ban đầu an toàn. | Bộ sinh ngẫu nhiên mật mã của OS, provider JCA. |
-| **DRBG** | Một họ CSPRNG xác định được thiết kế theo các thuật toán/đặc tả cụ thể. | Hash_DRBG, HMAC_DRBG, CTR_DRBG theo NIST SP 800-90A. |
-| **Entropy pool** | Cơ chế hệ điều hành tổng hợp và quản lý đóng góp entropy. | Hạ tầng random subsystem của Linux. |
-| **Reseeding** | Cập nhật trạng thái CSPRNG từ vật liệu seed/entropy mới theo thiết kế. | Reseed khi provider hoặc policy yêu cầu. |
+| **Entropy source** | Supplies unpredictable environmental/hardware data via an evaluated mechanism. | OS-aggregated sources, tested hardware random generators. |
+| **Seed material** | Material used to initialize or reseed a generator. | Seed bytes guaranteed by OS/provider. |
+| **CSPRNG** | Produces unpredictable byte streams provided initial secret state is secure. | OS cryptographic random generator, JCA provider. |
+| **DRBG** | A family of deterministic CSPRNGs designed to specific algorithms/specifications. | Hash_DRBG, HMAC_DRBG, CTR_DRBG per NIST SP 800-90A. |
+| **Entropy pool** | OS mechanism aggregating and managing entropy contributions. | Linux kernel random subsystem infrastructure. |
+| **Reseeding** | Updating CSPRNG state with fresh seed/entropy material per design. | Reseeding when requested by provider or policy. |
 
-Dòng chảy khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart LR
-    A["Nguồn vật lý/OS được đánh giá"] --> B["Thu thập + health checks + conditioning"]
+    A["Evaluated physical/OS sources"] --> B["Collection + health checks + conditioning"]
     B --> C["Seed material"]
-    C --> D["CSPRNG / DRBG đã khởi tạo"]
-    D --> E["Byte ngẫu nhiên mật mã"]
-    E --> F["AES DEK, HMAC key, private key, token, nonce"]
-    D -->|"Reseed khi cần"| C
+    C --> D["Initialized CSPRNG / DRBG"]
+    D --> E["Cryptographic random bytes"]
+    E --> F["AES DEKs, HMAC keys, private keys, tokens, nonces"]
+    D -->|"Reseed when needed"| C
 ```
 
-Mũi tên reseed trong sơ đồ chỉ thể hiện quan hệ khái niệm, không phải mọi lời gọi `nextBytes()` đều đi lấy entropy mới. Cơ chế phụ thuộc OS/provider/DRBG và chính sách bảo mật.
+The reseed arrow depicts a conceptual relationship, not that every `nextBytes()` call fetches fresh entropy. Exact mechanics depend on OS/provider/DRBG and security policy.
 
-### 2.4. “Pseudorandom” có nghĩa là không an toàn?
+### 2.4. Does "Pseudorandom" Mean Insecure?
 
-Không. **Pseudorandom** nghĩa là các byte được tạo bằng thuật toán xác định từ trạng thái bí mật. Nếu thuật toán được thiết kế đúng, seed không dự đoán được và trạng thái được bảo vệ, đầu ra có thể phù hợp cho sinh khóa mật mã.
+No. **Pseudorandom** means bytes are generated by a deterministic algorithm from secret state. When the algorithm is sound, the seed is unpredictable, and state is protected, outputs can suit cryptographic key generation.
 
-Điều **không phù hợp** là dùng PRNG thông thường như `java.util.Random`, `Math.random()` hoặc `ThreadLocalRandom` để sinh key/secret. Những bộ sinh này không cung cấp các bảo đảm mật mã cần thiết dù có thể rất hữu ích cho mô phỏng, phân tải hoặc dữ liệu kiểm thử không nhạy cảm.
+What **is unsuitable** is using ordinary PRNGs like `java.util.Random`, `Math.random()`, or `ThreadLocalRandom` to generate keys/secrets. Those generators lack necessary cryptographic guarantees even though they are very useful for simulations, load distribution, or non-sensitive test data.
 
 ---
 
-## 3. Entropy starvation xảy ra ở đâu trong chuỗi khởi tạo?
+## 3. Where Does Entropy Starvation Occur in the Initialization Chain?
 
-### 3.1. Trước khi CSPRNG sẵn sàng
+### 3.1. Before the CSPRNG Is Ready
 
-Trong giai đoạn boot sớm:
+During early boot:
 
-1. Hệ điều hành cần tổng hợp đủ nguồn ngẫu nhiên ban đầu.
-2. Một dịch vụ yêu cầu byte ngẫu nhiên mật mã.
-3. OS/provider kiểm tra nguồn đã sẵn sàng theo thiết kế hay chưa.
-4. Nếu chưa, lời gọi có thể **chờ** hoặc **trả lỗi**, tùy API và chế độ được yêu cầu.
+1. The operating system needs to gather sufficient initial randomness.
+2. A service requests cryptographic random bytes.
+3. The OS/provider checks whether the source is ready per design.
+4. If not, the call may **wait (block)** or **return an error**, depending on API and requested mode.
 
 ```mermaid
 sequenceDiagram
@@ -122,59 +122,59 @@ sequenceDiagram
     participant JCA as SecureRandom provider
     participant OS as OS CSPRNG
     App->>JCA: nextBytes / generateSeed
-    JCA->>OS: Yêu cầu seed/bytes theo provider
-    alt Nguồn chưa sẵn sàng và API cần chờ
-        OS-->>JCA: Chờ khởi tạo nguồn
-        Note over App: Startup hoặc request bị chặn
-    else Nguồn sẵn sàng
-        OS-->>JCA: Dữ liệu được phép dùng
-        JCA-->>App: Byte ngẫu nhiên mật mã
+    JCA->>OS: Request seed/bytes per provider
+    alt Source unready and API must wait
+        OS-->>JCA: Wait for source initialization
+        Note over App: Startup or request blocked
+    else Source ready
+        OS-->>JCA: Authorized data
+        JCA-->>App: Cryptographic random bytes
     end
 ```
 
-Việc **chờ nguồn an toàn** có thể là hành vi bảo mật đúng. Thay nó bằng khóa được sinh từ timestamp hoặc seed cố định chỉ để giảm thời gian startup là đánh đổi nguy hiểm.
+**Waiting for a secure source** can be the right security behavior. Replacing it with keys generated from timestamps or fixed seeds just to shave startup time is a dangerous tradeoff.
 
-### 3.2. Reseeding hoặc yêu cầu mức bảo đảm đặc biệt
+### 3.2. Reseeding or Special Assurance Requirements
 
-Một số DRBG/provider yêu cầu seed mới khi:
+Some DRBGs/providers require fresh seed material when:
 
-- Được khởi tạo lần đầu.
-- Đạt một ngưỡng hoặc số thao tác theo thiết kế.
-- Ứng dụng yêu cầu prediction resistance hoặc reseed tường minh.
-- Thiết bị HSM yêu cầu health check hoặc trạng thái entropy source mới.
+- Initialized for the first time.
+- Reaching a design threshold or operation count.
+- An application explicitly requests prediction resistance or reseeding.
+- An HSM requires health checks or fresh entropy-source state.
 
-Lúc này, nếu không có vật liệu seed đủ điều kiện, hoạt động có thể bị chậm, thất bại hoặc chờ theo chính sách. **Không suy rộng** rằng mọi Java `SecureRandom` đều block trong mỗi lần reseed; cần biết thuật toán và provider thực tế.
+At such points, if qualifying seed material is unavailable, operations may slow down, fail, or block per policy. **Do not generalize** that every Java `SecureRandom` blocks on every reseed; inspect the actual algorithm and provider.
 
-### 3.3. Lỗi nguồn entropy không nhất thiết xuất hiện thành “treo”
+### 3.3. Entropy Failures Do Not Always Appear as a "Hang"
 
-Có ít nhất ba nhóm kết quả:
+There are at least three outcome categories:
 
-| Hiện tượng | Ý nghĩa có thể có | Rủi ro |
+| Symptom | Possible meaning | Risk |
 |---|---|---|
-| **Blocking/latency tăng** | Nguồn chưa sẵn sàng; provider đang chờ seed; thiết bị chậm. | Dịch vụ không ready, request timeout, khó đạt SLA. |
-| **Exception hoặc lỗi thiết bị** | CSPRNG/HSM báo không thể khởi tạo/reseed hoặc lỗi health check. | Keygen/signing/provisioning thất bại; cần fail closed. |
-| **Đầu ra dễ đoán nhưng không có cảnh báo** | Thực thi lỗi, seed yếu, clone trạng thái hoặc nguồn bị kiểm soát. | Nguy hiểm nhất: khóa/tokens sinh ra có thể bị đoán dù hệ thống vẫn chạy. |
+| **Blocking / high latency** | Source unready; provider waiting on seed; slow hardware. | Service fails readiness, request timeouts, missed SLAs. |
+| **Exceptions or device errors** | CSPRNG/HSM reports init/reseed failure or health check failure. | Keygen/signing/provisioning fails; must fail closed. |
+| **Predictable output with no warning** | Faulty implementation, weak seed, cloned state, or controlled source. | Most dangerous: generated keys/tokens may be guessable while the system keeps running. |
 
-**Không thể kết luận “không treo nghĩa là entropy tốt”**, cũng không thể kết luận “mỗi lần treo khi tạo key đều do thiếu entropy”. Cần giám sát và chẩn đoán có căn cứ.
+**Never conclude "not hanging means good entropy,"** nor conclude "every keygen hang is entropy starvation." Evidence-based monitoring and diagnostics are required.
 
-## 4. Linux: hiểu đúng `/dev/random`, `/dev/urandom` và `getrandom()`
+## 4. Linux: Understanding `/dev/random`, `/dev/urandom`, and `getrandom()` Correctly
 
-### 4.1. Linux hiện đại không hoạt động giống lời đồn “mỗi byte rút cạn entropy”
+### 4.1. Modern Linux Does Not Work Like the Myth "Every Byte Drains Entropy"
 
-Trên các kernel Linux hiện đại, hệ thống random được thiết kế để **khởi tạo CSPRNG** rồi cung cấp đầu ra mật mã. Về hành vi kernel phổ biến hiện nay:
+On modern Linux kernels, the random subsystem is designed to **initialize a CSPRNG** and then serve cryptographic outputs. Regarding typical modern kernel behavior:
 
-- `getrandom()` mặc định **có thể chờ đến khi CRNG được khởi tạo đủ** trong giai đoạn boot sớm.
-- Khi CRNG đã sẵn sàng, `getrandom()` thông thường cung cấp byte ngẫu nhiên mà không phải chờ tích lũy một lượng entropy vật lý mới cho mỗi lần đọc.
-- Trên Linux **từ 5.6**, `/dev/random` thông thường **không còn chặn chỉ vì entropy count giảm** sau khi đã khởi tạo, ngoại trừ hành vi liên quan boot sớm; các cờ/API đặc biệt có thể có hành vi riêng.
-- `/dev/urandom` thường trả byte không chặn, nhưng các khuyến cáo bảo mật **trước khi CRNG được khởi tạo** cần được hiểu theo kernel/API cụ thể. Đối với ứng dụng, dùng API CSPRNG hệ điều hành/provider thích hợp thay vì tự mở thiết bị tùy tiện.
+- `getrandom()` by default **may wait until the CRNG is sufficiently initialized** during early boot.
+- Once the CRNG is ready, `getrandom()` normally supplies random bytes without waiting to accumulate fresh physical entropy on every read.
+- On Linux **5.6 and later**, `/dev/random` normally **no longer blocks simply because an entropy count drops** post-initialization, aside from early-boot semantics; special flags/APIs may differ.
+- `/dev/urandom` normally returns bytes without blocking, though security caveats **before CRNG initialization** must be understood per kernel/API. Applications should use proper OS/provider CSPRNG APIs rather than arbitrarily opening device files manually.
 
-**Vì vậy, hướng dẫn cũ “đổi `/dev/random` sang `/dev/urandom` là hết thiếu entropy” có thể lỗi thời hoặc sai ngữ cảnh.** Phải đọc phiên bản kernel, phương thức của provider và tình trạng sẵn sàng của random subsystem.
+**Therefore, the old advice "switch `/dev/random` to `/dev/urandom` to eliminate entropy starvation" can be outdated or misapplied.** Inspect kernel versions, provider mechanisms, and random subsystem readiness.
 
-### 4.2. `getrandom()` và trường hợp `EAGAIN`
+### 4.2. `getrandom()` and `EAGAIN`
 
-Ở mức Linux API, việc gọi `getrandom()` với cờ **non-blocking** trong thời điểm chưa đủ điều kiện khởi tạo có thể trả lỗi `EAGAIN`. Ở chế độ chờ, một lời gọi có thể đợi đến khi nguồn sẵn sàng.
+At the Linux API layer, invoking `getrandom()` with the **non-blocking** flag before initialization completes can return `EAGAIN`. In blocking mode, a call waits until ready.
 
-Lập trình viên Java thông thường **không nên** tự cài một vòng lặp bận kiểu:
+Ordinary Java developers **should never** implement a busy spin loop like:
 
 ```text
 while (getrandom(...) == EAGAIN) {
@@ -182,125 +182,125 @@ while (getrandom(...) == EAGAIN) {
 }
 ```
 
-Điều này gây lãng phí CPU và che mất tình trạng startup. Thay vào đó, cần sử dụng provider/API chuẩn, quy trình boot có entropy phù hợp và trạng thái readiness biểu diễn đúng việc hệ thống **chưa thể phục vụ các chức năng cần mật mã**.
+That wastes CPU and masks startup status. Instead, rely on standard providers/APIs, properly provisioned boot entropy, and readiness states accurately indicating the service **cannot yet serve cryptographic operations**.
 
-### 4.3. `entropy_avail` không phải thước đo độc lập của độ an toàn khóa
+### 4.3. `entropy_avail` Is Not a Standalone Measure of Key Security
 
-Một số hệ thống Linux có:
+Some Linux systems expose:
 
 ```text
 /proc/sys/kernel/random/entropy_avail
 ```
 
-Chỉ số này phản ánh một thuộc tính được kernel biểu diễn về trạng thái/ước lượng entropy. Nó có thể hỗ trợ **chẩn đoán có ngữ cảnh**, nhưng:
+This metric reflects a kernel-represented view of pool state/estimates. It can support **contextual diagnostics**, yet:
 
-- Ý nghĩa thay đổi theo kernel và cơ chế quản lý random pool.
-- **Không phải phép đo độc lập entropy thật của output CSPRNG.**
-- Một giá trị “thấp” không tự động chứng minh các byte `SecureRandom.nextBytes()` đang yếu hoặc mọi request đang block.
-- Một giá trị “cao” không chứng minh nguồn seed không bị lỗi, không bị clone hoặc không bị kiểm soát.
-- Không nên đặt một ngưỡng số cố định rồi xem đó là chỉ báo duy nhất cho chất lượng mật mã.
+- Its meaning varies by kernel version and random pool management design.
+- **It is not an independent measurement of true entropy in CSPRNG outputs.**
+- A "low" number does not automatically prove `SecureRandom.nextBytes()` bytes are weak or every request is blocking.
+- A "high" number does not prove seed sources are error-free, uncloned, or uncompromised.
+- Do not pick a fixed numeric threshold as the sole indicator of cryptographic quality.
 
-Cần phối hợp **kernel version**, trạng thái khởi tạo, metric JVM, latency keygen, stack trace, sự kiện HSM và kiến trúc entropy source.
+Correlate **kernel version**, initialization state, JVM metrics, keygen latency, stack traces, HSM events, and entropy source architecture.
 
-### 4.4. Có nên tự đọc `/dev/random` để kiểm tra?
+### 4.4. Should You Manually Read `/dev/random` to Test?
 
-**Không sử dụng việc đọc hàng loạt `/dev/random` làm “bài test entropy” trong production.** Tùy phiên bản hệ điều hành, thao tác có thể không phản ánh giả thuyết đang kiểm chứng, làm sai lệch quan sát hoặc gây chờ không cần thiết.
+**Do not read `/dev/random` in bulk as a production "entropy test."** Depending on OS version, that may fail to test your hypothesis, skew observations, or trigger unnecessary blocking.
 
-Cần quan sát **thao tác thật sự bị chậm**: Java đang gọi API nào, provider nào, thread stack ở đâu, OS boot stage ra sao. Việc đọc ngẫu nhiên một file thiết bị không xác minh được chất lượng khóa đã sinh.
+Observe **the actual slow operation**: which Java API is called, which provider, where thread stacks wait, and what OS boot stage it is. Reading a device file randomly never verifies the quality of already-generated keys.
 
-### 4.5. Containers không sở hữu một “pool entropy riêng” theo nghĩa đơn giản
+### 4.5. Containers Do Not Simply Possess Their Own Separate "Entropy Pool"
 
-Các container thông thường chia sẻ **kernel của host**. Nhiều hệ Linux container runtime dựa vào nguồn CSPRNG của kernel host; không nên nói rằng mỗi container phải gom entropy vật lý riêng từ đầu.
+Containers typically share **the host's kernel**. Many Linux container runtimes draw from the host kernel's CSPRNG; do not claim every container must gather physical entropy from scratch.
 
-Tuy nhiên, các yếu tố sau vẫn ảnh hưởng:
+However, these factors still apply:
 
-- Host khởi động chưa xong hoặc random subsystem chưa sẵn sàng.
-- Runtime/VM nền có cấu hình entropy bất thường.
-- Java provider khác nhau giữa image, JDK và môi trường.
-- Quota/tài nguyên/HSM khiến thao tác bị chậm dù entropy không thiếu.
-- App chủ động dùng một nguồn seed hoặc thiết bị không phù hợp.
+- The host has not finished booting or its random subsystem is unready.
+- Underlying VMs/runtimes have unusual entropy configurations.
+- Java providers differ across images, JDKs, and environments.
+- Quotas/resources/HSMs slow operations down even without an entropy shortage.
+- The app explicitly uses an unsuitable seed source or device.
 
-Đối với Kubernetes, giám sát **node và VM host**, không chỉ số liệu bên trong container.
+For Kubernetes, monitor **nodes and VM hosts**, not merely metrics inside containers.
 
 ---
 
-## 5. Những môi trường dễ gặp sự cố
+## 5. High-Risk Environments
 
-### 5.1. Máy ảo khởi động hàng loạt
+### 5.1. VMs Booting En Masse
 
-Một hệ thống auto-scaling tạo nhiều VM gần đồng thời. Các VM mới có thể có ít sự kiện môi trường trước khi dịch vụ cần sinh token, TLS key hoặc DEK.
+An auto-scaling setup launches many VMs near-simultaneously. Fresh VMs may experience few environmental events before services need tokens, TLS keys, or DEKs.
 
-Rủi ro/điểm cần xem xét:
+Risks/considerations:
 
-- Seed state được cung cấp và tái tạo thế nào cho VM mới?
-- Có thiết bị hay cơ chế entropy ảo hóa đáng tin cậy không, ví dụ `virtio-rng` trên nền tảng hỗ trợ?
-- Host/hypervisor bảo vệ và phân phối entropy như thế nào?
-- VM có được clone từ một snapshot chứa trạng thái PRNG đã khởi tạo hay không?
-- Sau restore, có reseed hoặc cơ chế chống trùng trạng thái phù hợp không?
+- How is seed state provisioned and refreshed for new VMs?
+- Is there a trusted virtualized entropy device/mechanism, such as `virtio-rng` on supported platforms?
+- How do the host/hypervisor protect and distribute entropy?
+- Were VMs cloned from a snapshot holding already-initialized PRNG state?
+- After restore, is there reseeding or duplicate-state protection?
 
-**Không mặc định `virtio-rng` là giải pháp đầy đủ**: cần tin cậy vào host/hypervisor, cấu hình đúng và không coi seed từ nguồn không đánh giá là entropy chắc chắn.
+**Do not assume `virtio-rng` alone solves everything**: you must trust the host/hypervisor, configure properly, and avoid treating unvetted seed feeds as guaranteed entropy.
 
-### 5.2. Clone và khôi phục snapshot
+### 5.2. Clones and Snapshot Restores
 
-Một lỗi đặc biệt nguy hiểm:
+An especially dangerous bug:
 
 ```text
-VM A có trạng thái CSPRNG S tại thời điểm snapshot
+VM A holds CSPRNG state S at snapshot time
              |
           snapshot
           /      \
        VM A1     VM A2
           |        |
-    sinh output  sinh output
+    emits output emits output
 ```
 
-Nếu hai VM tiếp tục chạy từ **trạng thái sinh ngẫu nhiên hoàn toàn giống nhau** mà không có bảo vệ hoặc reseed, chúng có nguy cơ tạo **cùng chuỗi byte**, dẫn đến trùng khóa, token hoặc nonce theo cách không mong muốn.
+If both VMs continue from **identical random generator state** without protection or reseeding, they risk generating **the same byte stream**, causing unintended collisions in keys, tokens, or nonces.
 
-Hệ điều hành/hypervisor hiện đại có thể có cơ chế xử lý clone/snapshot và reseed, nhưng **không nên giả định** mọi môi trường/JVM/custom DRBG tự bảo đảm điều đó. Các thiết kế tự serialize seed/DRBG state hoặc dùng image có seed cố định đặc biệt dễ sai.
+Modern OSes/hypervisors may handle clones/snapshots and reseeding, yet **do not assume** every environment/JVM/custom DRBG handles it automatically. Designs that manually serialize seeds/DRBG state or bake fixed seeds into images are especially prone to failure.
 
-### 5.3. Thiết bị nhúng, IoT và máy ít tương tác
+### 5.3. Embedded Devices, IoT, and Low-Interaction Machines
 
-Thiết bị khởi động không có bàn phím, đĩa cơ hay mạng có thể khó cung cấp đủ nguồn thay đổi môi trường trong boot sớm. Nếu firmware sinh khóa dài hạn ngay lúc khởi động, việc thiết kế nguồn entropy rất quan trọng.
+Devices booting without keyboards, spinning disks, or networks may struggle to supply environmental jitter during early boot. If firmware generates long-term keys immediately at startup, entropy source design is critical.
 
-Các biện pháp gồm:
+Safeguards include:
 
-- Bộ sinh số ngẫu nhiên phần cứng được đánh giá và có health tests.
-- Seed/provisioning từ nguồn đáng tin cậy trong nhà máy hoặc lúc thiết bị được ủy quyền, với cơ chế không sao chép bí mật qua nhiều thiết bị.
-- Quy trình boot chờ nguồn sẵn sàng hoặc báo lỗi an toàn.
-- Kiểm tra reset/power cycle/suspend/restore và firmware update.
+- Evaluated hardware random generators with health tests.
+- Trusted factory or provisioning seeding without duplicating secrets across devices.
+- Boot sequences waiting for ready sources or failing safely.
+- Testing across resets, power cycles, suspend/resume, and firmware updates.
 
-**Không xem MAC address, serial number, PID hoặc timestamp là nguồn entropy bí mật**; chúng có thể bị đọc/đoán và thường có cấu trúc.
+**Never treat MAC addresses, serial numbers, PIDs, or timestamps as secret entropy sources**; they can be read/guessed and typically follow structured patterns.
 
-### 5.4. HSM và thiết bị chuyên dụng
+### 5.4. HSMs and Specialized Hardware
 
-HSM có thể sử dụng TRNG, bộ điều hòa entropy và DRBG nội bộ. Khi thành phần nguồn hoặc health test phát hiện lỗi, thiết bị có thể từ chối tạo khóa hoặc trả trạng thái lỗi.
+HSMs can use internal TRNGs, entropy conditioners, and DRBGs. When a source component or health test reports a fault, the device may refuse key generation or return error states.
 
-Một sự cố “KMS `GenerateDataKey` timeout” có thể bắt nguồn từ:
+A "KMS `GenerateDataKey` timeout" incident can stem from:
 
-- Lỗi hoặc chính sách bảo mật của HSM.
-- Quota, throttling, network hoặc IAM.
-- Thời gian thao tác keygen, queue nội bộ hoặc vùng sẵn sàng.
-- Vấn đề nguồn ngẫu nhiên theo log/telemetry thiết bị.
+- HSM error or security policy enforcement.
+- Quotas, throttling, network, or IAM issues.
+- Keygen latency, internal queuing, or availability-zone degradation.
+- Random source problems indicated in device logs/telemetry.
 
-Không kết luận thiếu entropy chỉ từ mã lỗi chung. Cần xem **diagnostic chính thức** của dịch vụ và nhà cung cấp.
+Never blame entropy starvation solely from a generic error code. Inspect **official diagnostics** from the service and vendor.
 
 ---
 
-## 6. Java 17: `SecureRandom` và hành vi phụ thuộc provider
+## 6. Java 17: `SecureRandom` and Provider-Dependent Behavior
 
-### 6.1. Những API phổ biến
+### 6.1. Common APIs
 
-| API Java | Vai trò | Điểm lưu ý |
+| Java API | Role | Caveats |
 |---|---|---|
-| `new SecureRandom()` | Tạo bộ sinh ngẫu nhiên mật mã từ provider được chọn. | Chi tiết seeding, thuật toán và blocking phụ thuộc nền tảng/provider. |
-| `SecureRandom.getInstanceStrong()` | Chọn thuật toán/provider theo cấu hình `securerandom.strongAlgorithms`. | Có thể chọn nguồn/blocking khác; **không mặc nhiên tốt hơn** cho mọi request, có thể tăng latency. |
-| `SecureRandom.getInstance("DRBG", params)` | Yêu cầu DRBG theo khả năng provider, có thể chọn strength/capability. | Cần kiểm tra provider, hỗ trợ tham số và chính sách seed/reseed. |
-| `SecureRandom.nextBytes(bytes)` | Sinh byte phục vụ khóa/secret/nonce. | Yêu cầu đầu vào có trạng thái seed an toàn; độ trễ provider có thể khác nhau. |
-| `SecureRandom.generateSeed(n)` | Yêu cầu seed bytes theo cơ chế của provider. | **Không cần gọi trước mỗi `nextBytes()`**; có thể khác đường lấy seed, đôi khi chậm hơn. |
-| `KeyGenerator.init(size, secureRandom)` | Sinh khóa đối xứng có nguồn ngẫu nhiên truyền vào. | Đúng thuật toán/độ dài, giữ kín khóa. |
-| `KeyPairGenerator.initialize(params, secureRandom)` | Sinh cặp khóa bất đối xứng với nguồn ngẫu nhiên. | Chọn params/provider được hỗ trợ, bảo vệ private key. |
+| `new SecureRandom()` | Creates cryptographic RNG from selected provider. | Seeding, algorithm, and blocking details depend on platform/provider. |
+| `SecureRandom.getInstanceStrong()` | Picks algorithm/provider per `securerandom.strongAlgorithms`. | Can select different source/blocking behavior; **not default-better** for every request, may add latency. |
+| `SecureRandom.getInstance("DRBG", params)` | Requests DRBG per provider support, optionally choosing strength/capability. | Verify provider, parameter support, and seed/reseed policy. |
+| `SecureRandom.nextBytes(bytes)` | Generates bytes for keys/secrets/nonces. | Requires securely seeded state; provider latency may vary. |
+| `SecureRandom.generateSeed(n)` | Requests seed bytes per provider mechanism. | **Do not call before every `nextBytes()`**; may take a different, slower seed path. |
+| `KeyGenerator.init(size, secureRandom)` | Generates symmetric key with supplied RNG. | Right algorithm/length; keep key secret. |
+| `KeyPairGenerator.initialize(params, secureRandom)` | Generates asymmetric key pair with supplied RNG. | Choose supported params/provider; protect private key. |
 
-Ví dụ thông thường:
+Typical example:
 
 ```java
 import java.security.SecureRandom;
@@ -310,71 +310,71 @@ byte[] keyMaterial = new byte[32];
 random.nextBytes(keyMaterial);
 ```
 
-`new SecureRandom()` trong Java tiêu chuẩn **không giống** `new java.util.Random()`. Nhưng chỉ thấy tên lớp `SecureRandom` không có nghĩa có thể bỏ qua rủi ro từ provider tùy biến, seed do ứng dụng can thiệp sai hoặc môi trường boot.
+Standard Java `new SecureRandom()` **is not the same as** `new java.util.Random()`. Yet seeing the class name `SecureRandom` does not mean you can ignore risks from custom providers, improper application seeding, or boot environments.
 
-### 6.2. `getInstanceStrong()` không nên được áp dụng máy móc
+### 6.2. Do Not Apply `getInstanceStrong()` Mechanically
 
 ```java
-// Có thể chọn thuật toán/provider có hành vi chờ khác:
+// May pick an algorithm/provider with different waiting behavior:
 SecureRandom strong = SecureRandom.getInstanceStrong();
 ```
 
-`getInstanceStrong()` truy vấn cấu hình của nền tảng để chọn các thuật toán được ưu tiên cho sử dụng mạnh. Nó **không bảo đảm** nhanh hơn, sẵn sàng hơn hoặc phù hợp hơn `new SecureRandom()` cho hệ thống xử lý request liên tục.
+`getInstanceStrong()` queries platform settings for algorithms designated for strong usage. It **is not guaranteed** faster, more available, or more suitable than `new SecureRandom()` for continuous request handling.
 
-Cách lựa chọn phải dựa trên:
+Selection should rest on:
 
-- Mục tiêu an ninh và các yêu cầu của tổ chức.
-- Thuật toán/provider có thật trên môi trường triển khai.
-- Latency đo được ở startup và khi vận hành.
-- Khả năng reseed, quota và chính sách lỗi.
-- Tài liệu và kiểm thử của JVM/OS cụ thể.
+- Security goals and organizational mandates.
+- Algorithms/providers actually present in deployment environments.
+- Measured latency at startup and under load.
+- Reseed behavior, quotas, and error policies.
+- Documentation and testing on the exact JVM/OS.
 
-Nếu API chặn trong giai đoạn boot sớm, ưu tiên xử lý **nguồn entropy và quy trình khởi động**, không thay bằng PRNG yếu.
+If an API blocks during early boot, fix **the entropy source and startup readiness**, rather than switching to a weak PRNG.
 
-### 6.3. `setSeed()` không biến dữ liệu dễ đoán thành entropy tốt
+### 6.3. `setSeed()` Does Not Turn Predictable Data into Good Entropy
 
-Một số mã cũ có dạng:
+Some legacy code looks like:
 
 ```java
 SecureRandom rng = new SecureRandom();
 rng.setSeed(System.currentTimeMillis());
 ```
 
-Đây **không phải chiến lược cấp entropy mạnh**. Hành vi `setSeed()` phụ thuộc provider và có thể trộn thêm dữ liệu vào trạng thái; không nên khẳng định lời gọi này luôn làm RNG “trở nên dự đoán được” nếu provider đã seed tốt. Nhưng timestamp cũng **không bổ sung bí mật đáng kể** và không thay thế nguồn seed đáng tin.
+This **is not a strong entropy strategy**. `setSeed()` behavior depends on the provider and may mix extra data into state; one should not assert this call always makes an RNG "predictable" if the provider already seeded cleanly. However, a timestamp **adds no meaningful secrecy** and cannot substitute for a trusted seed source.
 
-Điều cần tránh rõ ràng hơn:
+Even more clearly, avoid:
 
 ```java
-// Không dùng PRNG không mật mã để tạo khóa:
+// Never use non-cryptographic PRNGs to create keys:
 java.util.Random weak = new java.util.Random(System.currentTimeMillis());
 byte[] dek = new byte[32];
-weak.nextBytes(dek); // Không an toàn để dùng như AES DEK
+weak.nextBytes(dek); // Insecure for use as an AES DEK
 
-// Không dùng secret/seed cứng trong image, shared giữa instance:
+// Never use hardcoded secrets/seeds in images shared across instances:
 byte[] fixedSeed = new byte[] {1, 2, 3, 4};
 ```
 
-Đừng tự viết DRBG từ `SHA-256(counter || timestamp)` rồi xem output là mật mã an toàn. Một bộ sinh giả ngẫu nhiên có thể trông rất đều nhưng vẫn bị dự đoán hoàn toàn.
+Never write a custom DRBG from `SHA-256(counter || timestamp)` and treat its output as cryptographically secure. A PRNG can look very uniform while remaining completely predictable.
 
-### 6.4. Có nên ép sử dụng một tên provider cụ thể?
+### 6.4. Should You Force a Specific Provider Name?
 
-Nếu môi trường có policy bảo mật/FIPS hoặc yêu cầu tương tác HSM, việc chọn provider cụ thể có thể là cần thiết. Nhưng không nên copy một dòng như `NativePRNGBlocking`, `NativePRNGNonBlocking` hoặc cấu hình `java.security.egd` từ bài viết cũ rồi áp dụng toàn bộ hệ thống mà không xem OS/JDK/provider.
+If an environment enforces FIPS/security policies or HSM integration, specifying a particular provider may be necessary. However, do not copy `NativePRNGBlocking`, `NativePRNGNonBlocking`, or `java.security.egd` from old blog posts across every system without checking OS/JDK/providers.
 
-Những tên thuật toán hoặc đường dẫn `/dev/...` **không phải hợp đồng portable** cho mọi nền tảng Java. Cơ chế seeding có thể đã thay đổi qua các bản JDK. Chọn theo runtime được hỗ trợ và kiểm thử thực tế.
+Specific algorithm names or `/dev/...` paths **are not portable contracts** across all Java platforms. Seeding internals have evolved across JDK releases. Choose per supported runtime and verify empirically.
 
 ---
 
-## 7. Ví dụ Java 17: tạo vật liệu khóa bằng `SecureRandom`
+## 7. Java 17 Example: Generating Key Material with `SecureRandom`
 
-Ví dụ dưới đây minh họa một dịch vụ cần sinh DEK AES-256 cho mỗi đối tượng và mã hóa nội dung bằng AES-GCM. Nó:
+The example below illustrates a service generating an AES-256 DEK per object and encrypting content with AES-GCM. It:
 
-- Sử dụng `SecureRandom` từ JCA thay vì seed thủ công.
-- Yêu cầu `KeyGenerator` dùng CSPRNG để sinh DEK.
-- Tạo nonce 96 bit mới cho lần AES-GCM encrypt.
-- Dùng AAD ràng buộc `tenantId`, `objectId` và mục đích.
-- Đặt rõ giới hạn rằng nonce ngẫu nhiên cần được quản lý số lần dùng theo từng khóa.
+- Uses JCA `SecureRandom` rather than manual seeding.
+- Instructs `KeyGenerator` to use the CSPRNG to generate the DEK.
+- Generates a fresh 96-bit nonce for the AES-GCM encryption.
+- Uses AAD binding `tenantId`, `objectId`, and purpose.
+- Explicitly notes that random nonces require per-key usage limits.
 
-Mỗi lời gọi `encryptNewObject(...)` tạo **DEK mới** trong ví dụ, giúp hạn chế nguy cơ lặp nonce **trong cùng một khóa** khi một DEK dùng cho nhiều bản ghi.
+Each call to `encryptNewObject(...)` generates a **fresh DEK** in the demo, reducing nonce-collision risk **within one key** compared to reusing one DEK across many records.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -446,7 +446,7 @@ public final class SecureKeyGenerationExample {
             String expectedObjectId)
             throws GeneralSecurityException, IOException {
 
-        // expected... phải lấy từ ngữ cảnh đã xác thực/phân quyền.
+        // expected... must come from authenticated/authorized context.
         if (!expectedTenantId.equals(stored.tenantId())
                 || !expectedObjectId.equals(stored.objectId())
                 || stored.nonce().length != NONCE_BYTES) {
@@ -491,27 +491,27 @@ public final class SecureKeyGenerationExample {
                 sealed.dek(), sealed.value(), "tenant-A", "order-1024");
 
         System.out.println("Recovered bytes: " + recovered.length);
-        // Không in raw DEK, plaintext hay nonce nếu không cần.
+        // Never print raw DEK, plaintext, or nonces unnecessarily.
     }
 }
 ```
 
-### 7.1. Giới hạn của code
+### 7.1. Code Limitations
 
-Đây là **ví dụ minh họa mật mã tại ứng dụng**, không phải hệ thống lưu khóa hoàn chỉnh:
+This is an **illustrative application-level crypto example**, not a full key storage system:
 
-- `SealedObject` giữ `SecretKey` dạng đối tượng trong tiến trình. **Không serialize DEK như dữ liệu thường rồi lưu cạnh ciphertext**. Production dùng KMS/HSM, wrapped DEK và giới hạn thời gian tồn tại raw DEK.
-- `RNG` là instance dùng chung theo ví dụ; Java/JCA quản lý đồng bộ tùy provider. Trên hệ thống tải cao nên đo throughput/lock contention và chọn cách cấp RNG hợp lý.
-- Mẫu dùng **một DEK cho mỗi object**. Nếu nhiều bản ghi dùng cùng DEK, phải thiết kế nonce **duy nhất dưới cùng khóa**, kể cả nhiều instance và sau restart/restore.
-- Không có xử lý lỗi provider/entropy source tại thời điểm boot, hạn mức keygen, timeout hay circuit breaker.
-- Không triển khai authentication/authorization người dùng, audit KMS, backup/rotation hoặc chống replay/rollback.
-- Không đưa `SecureRandom` hoặc đối tượng khóa được giữ trong bộ nhớ vào snapshot/serialization tùy tiện.
+- `SealedObject` holds `SecretKey` in-process as an object. **Never serialize a DEK as ordinary data next to ciphertext.** Production uses KMS/HSM, wrapped DEKs, and short raw-DEK lifetimes.
+- `RNG` is a shared instance per example; Java/JCA manages synchronization depending on provider. On high-load systems, measure throughput/lock contention and choose an appropriate RNG provisioning strategy.
+- The pattern uses **one DEK per object**. If multiple records share one DEK, design **unique per-key nonces**, across multiple instances and restarts/restores.
+- Lacks boot-time provider/entropy error handling, keygen quotas, timeouts, and circuit breakers.
+- Lacks user authentication/authorization, KMS auditing, backup/rotation, and anti-replay/rollback.
+- Never arbitrarily snapshot/serialize `SecureRandom` or in-memory key objects.
 
-**Tại sao không tự gọi `generateSeed()` rồi `setSeed()` cho mỗi object?** `SecureRandom` đã có cơ chế khởi tạo/trạng thái của provider; tự thêm bước seed thủ công mỗi request không làm hệ thống an toàn hơn và có thể tạo chi phí, chờ đợi hoặc lỗi không cần thiết.
+**Why not call `generateSeed()` then `setSeed()` for every object?** `SecureRandom` already manages provider initialization/state; manually adding seed steps per request adds no security and can create unnecessary overhead, blocking, or bugs.
 
-### 7.2. Khi cần khóa ký bất đối xứng
+### 7.2. When Asymmetric Signing Keys Are Needed
 
-Có thể dùng `KeyPairGenerator` và provider được hỗ trợ:
+Use `KeyPairGenerator` with a supported provider:
 
 ```java
 import java.security.KeyPair;
@@ -524,19 +524,19 @@ KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
 generator.initialize(3072, rng);
 KeyPair pair = generator.generateKeyPair();
 
-// Demo: private key có thể tồn tại trong JVM.
-// Production: cân nhắc KeyGen trong HSM/KMS nếu có yêu cầu non-exportable.
+// Demo: private key may reside in JVM memory.
+// Production: consider KeyGen inside HSM/KMS if non-exportability is required.
 ```
 
-Việc dùng RSA 3072 trong ví dụ không có nghĩa mọi hệ thống phải chọn RSA; thuật toán và mức bảo mật được chọn theo mục đích, chính sách, provider và khả năng tương tác. Với chữ ký số có thể dùng thuật toán khác phù hợp, và private key cần chính sách riêng.
+Using RSA 3072 in the example does not mean every system must choose RSA; algorithms and security strengths are chosen by purpose, policy, provider, and interoperability. Other compliant signing algorithms can be used, and private keys require dedicated policies.
 
 ---
 
-## 8. Mô hình DRBG và hành vi “prediction resistance”
+## 8. DRBG Models and "Prediction Resistance" Behavior
 
-### 8.1. DRBG sinh nhiều output từ seed ban đầu
+### 8.1. A DRBG Generates Many Outputs from an Initial Seed
 
-Một DRBG an toàn được thiết kế để tạo các byte khó dự đoán từ trạng thái bí mật. Có thể xem ở mức khái niệm:
+A secure DRBG is designed to produce unpredictable bytes from secret state. Conceptually:
 
 ```text
 Entropy source -> Instantiate(DRBG) -> internal state S0
@@ -545,23 +545,23 @@ Entropy source -> Instantiate(DRBG) -> internal state S0
                      |
             Generate(...) -> output 2 + state S2
                      |
-            Reseed(...)   -> cập nhật từ entropy mới
+            Reseed(...)   -> update from fresh entropy
 ```
 
-**DRBG không phải phép nhân entropy vô hạn.** Nó kéo giãn vật liệu bí mật theo giả định tính toán. Nếu seed ban đầu bị đoán hoặc trạng thái nội bộ bị lộ, bảo đảm bảo mật có thể bị suy giảm nghiêm trọng cho một khoảng output.
+**A DRBG is not an infinite entropy multiplier.** It stretches secret material under computational assumptions. If the initial seed is guessable or internal state leaks, security guarantees can be severely degraded over an output window.
 
-### 8.2. Backtracking resistance và prediction resistance
+### 8.2. Backtracking Resistance and Prediction Resistance
 
-Hai mục tiêu thường được nhắc đến:
+Two commonly cited goals:
 
-- **Backtracking resistance:** nếu trạng thái hiện tại bị lộ, đối thủ không dễ suy ra những output **trước đó**, theo cơ chế cập nhật trạng thái được thiết kế phù hợp.
-- **Prediction resistance:** bảo đảm mạnh hơn trong một mô hình nhất định, thường đòi hỏi cập nhật nguồn entropy mới trước khi đáp ứng yêu cầu để ngăn suy đoán output tiếp theo sau sự cố lộ trạng thái.
+- **Backtracking resistance:** if current state leaks, an adversary cannot easily deduce **earlier** outputs, given properly designed state updates.
+- **Prediction resistance:** a stronger guarantee in certain models, typically requiring fresh entropy updates before fulfilling requests so subsequent outputs cannot be predicted after a state compromise.
 
-Không nên coi các thuật ngữ này là tính năng mặc định của mọi `SecureRandom` hoặc mọi cấu hình provider. Một yêu cầu prediction resistance có thể tăng phụ thuộc vào nguồn entropy lúc reseed.
+Do not treat these terms as automatic defaults of every `SecureRandom` or provider config. Requiring prediction resistance can increase reliance on the entropy source at reseed time.
 
-### 8.3. DRBG trong Java 17
+### 8.3. DRBG in Java 17
 
-Java 17 có API `DrbgParameters` cho provider hỗ trợ thuật toán `"DRBG"`:
+Java 17 provides `DrbgParameters` for providers supporting the `"DRBG"` algorithm:
 
 ```java
 import java.security.DrbgParameters;
@@ -578,129 +578,129 @@ byte[] tokenSecret = new byte[32];
 drbg.nextBytes(tokenSecret);
 ```
 
-Trong đó:
+Where:
 
-- `256` là yêu cầu strength cho việc instantiate trong API, **không tự tạo 256 bit entropy** nếu môi trường nguồn không cung cấp được.
-- `RESEED_ONLY` là capability được yêu cầu, không phải yêu cầu prediction resistance.
-- Personalization string **không phải secret/seed entropy**; nó giúp phân biệt ngữ cảnh theo thiết kế.
-- Provider có thể **không hỗ trợ** lựa chọn hoặc thuật toán/strength yêu cầu; ứng dụng phải xử lý lỗi và kiểm tra cấu hình thực tế.
+- `256` is the requested instantiation strength in the API; **it does not create 256 bits of entropy** if the underlying source cannot supply it.
+- `RESEED_ONLY` is the requested capability, not requesting prediction resistance.
+- The personalization string **is not secret/seed entropy**; it separates context by design.
+- Providers may **not support** requested options or algorithm/strength; applications must handle errors and verify real configurations.
 
-Không nên dùng DRBG tùy biến chỉ vì tên “DRBG” nghe an toàn hơn. Với phần lớn ứng dụng Java, sử dụng `SecureRandom` chuẩn từ runtime tin cậy và KMS/HSM cho khóa quan trọng có thể phù hợp hơn.
+Avoid custom DRBG tuning merely because "DRBG" sounds safer. For most Java apps, standard `SecureRandom` from a trusted runtime plus KMS/HSM for critical keys is more appropriate.
 
-## 9. Entropy starvation tác động trực tiếp đến key management
+## 9. How Entropy Starvation Directly Impacts Key Management
 
-### 9.1. Sinh AES DEK và HMAC key
+### 9.1. Generating AES DEKs and HMAC Keys
 
-Nếu CSPRNG/entropy source yếu, khóa AES-256 hoặc HMAC-SHA-256 có độ dài 256 bit trên giấy nhưng **không đủ độ khó dự đoán**. Người tấn công có thể thử một không gian seed nhỏ thay vì không gian khóa đầy đủ.
+If the CSPRNG/entropy source is weak, a 256-bit AES or HMAC-SHA-256 key is 256 bits on paper yet **lacks sufficient unpredictability**. An attacker can search a small seed space rather than the full key space.
 
 ```text
-Sai:  DEK = SHA256(timestamp || pid || counter)
-Đúng: DEK <- CSPRNG/KMS đủ bảo đảm, được kiểm soát
+Wrong: DEK = SHA256(timestamp || pid || counter)
+Right: DEK <- CSPRNG/KMS with adequate assurances, properly governed
 ```
 
-Đây không phải một khác biệt nhỏ về hiệu năng; nó có thể làm sụp đổ toàn bộ cơ sở bảo vệ ciphertext và MAC.
+This is not a minor performance difference; it can collapse the entire protection of ciphertexts and MACs.
 
-### 9.2. Sinh private key và chữ ký số
+### 9.2. Generating Private Keys and Digital Signatures
 
-Cặp khóa RSA/EC/Ed25519 được tạo từ vật liệu ngẫu nhiên hoặc seed theo thuật toán. Nếu quá trình sinh có đầu vào dễ dự đoán hoặc bị lặp giữa máy, private key có thể bị khôi phục hoặc nhiều thiết bị có thể có khóa trùng.
+RSA/EC/Ed25519 key pairs are created from random material or seeds per algorithm. If generation inputs are predictable or repeated across machines, private keys can be recovered or multiple devices can share identical keys.
 
-Với ECDSA và các thuật toán có nonce/ephemeral randomness trong quá trình ký, lựa chọn và bảo vệ nonce cũng quan trọng; dùng nonce bị lặp/sai có thể gây lộ private signing key tùy thuật toán. Nhiều cơ chế ký hiện đại sử dụng nonce xác định theo chuẩn hoặc cơ chế nội bộ thích hợp; **không tự áp dụng một chiến lược nonce cho mọi thuật toán chữ ký**.
+For ECDSA and algorithms using per-signature nonces/ephemeral randomness, nonce selection and protection are equally critical; repeated/flawed nonces can expose private signing keys depending on algorithm. Many modern signing schemes use standard deterministic nonces or proper internal mechanisms; **never apply one nonce strategy blindly across every signature algorithm**.
 
-### 9.3. KMS/HSM và envelope encryption
+### 9.3. KMS/HSM and Envelope Encryption
 
-Một kiến trúc envelope encryption thường có:
+An envelope encryption architecture often looks like:
 
 ```mermaid
 flowchart TB
     App["Application"] --> KMS["KMS/HSM"]
-    KMS -->|"Tạo DEK / bảo vệ KEK"| Key["DEK an toàn"]
-    Key --> AEAD["AES-GCM với nonce được quản lý"]
+    KMS -->|"Create DEK / protect KEK"| Key["Secure DEK"]
+    Key --> AEAD["AES-GCM with managed nonce"]
     Data["Plaintext"] --> AEAD
     AEAD --> Store["Ciphertext + tag + nonce + wrapped DEK"]
     Audit["IAM + audit + key rotation"] --> KMS
 ```
 
-Nếu DEK được sinh bởi KMS/HSM, tính tin cậy của nguồn ngẫu nhiên trong dịch vụ đó trở thành một phần mô hình đe dọa. Nếu ứng dụng tự sinh DEK và chỉ dùng KMS để wrap, nguồn `SecureRandom` của **ứng dụng** vẫn rất quan trọng.
+If KMS/HSM generates the DEK, trust in that service's random source becomes part of the threat model. If the application generates DEKs itself and uses KMS only to wrap them, the **application's** `SecureRandom` source remains critical.
 
-**KMS không thể sửa một DEK vốn đã được sinh yếu chỉ bằng thao tác wrap.** KMS có thể bảo vệ việc lưu khóa, nhưng tính bí mật ban đầu của DEK phụ thuộc vào nơi tạo ra nó.
+**KMS cannot repair a weakly generated DEK merely by wrapping it.** KMS protects storage of the key, yet initial DEK secrecy depends on where it was created.
 
-### 9.4. Salt, nonce và token: yêu cầu khác nhau
+### 9.4. Salts, Nonces, and Tokens: Different Requirements
 
-| Giá trị | Yêu cầu chính | Có cần giữ bí mật? | Nguồn/cơ chế |
+| Value | Primary requirement | Needs secrecy? | Source / mechanism |
 |---|---|---|---|
-| **DEK/KEK/HMAC key** | Độ khó dự đoán cao; bí mật. | **Có.** | CSPRNG/KMS/HSM. |
-| **Private signing key** | Sinh đúng thuật toán với đầu vào an toàn; giữ kín. | **Có.** | KeyPairGenerator/KMS/HSM. |
-| **Password KDF salt** | Duy nhất/ít trùng và có độ dài phù hợp, ngẫu nhiên theo chuẩn. | Thường **không**. | CSPRNG là lựa chọn phổ biến. |
-| **AES-GCM nonce** | **Không lặp dưới cùng khóa** theo yêu cầu thuật toán. | Thường không. | Bộ đếm được quản lý hoặc CSPRNG có giới hạn sử dụng. |
-| **IV của các chế độ khác** | Thuộc tính theo mode, có thể cần không dự đoán được. | Tùy mode. | Theo đặc tả thuật toán, không áp một quy tắc cho mọi mode. |
-| **Session/bearer token** | Khó đoán; không rò rỉ và có thời hạn. | **Có**, nếu là bearer secret. | CSPRNG/thiết kế token an toàn. |
-| **Request ID phục vụ truy vết** | Hạn chế trùng và phân biệt sự kiện. | Không mặc định. | Có thể dùng cách sinh ID phù hợp; không nhất thiết cần token-grade entropy. |
+| **DEK / KEK / HMAC key** | High unpredictability; secret. | **Yes.** | CSPRNG/KMS/HSM. |
+| **Private signing key** | Generated per algorithm from secure inputs; kept private. | **Yes.** | `KeyPairGenerator`/KMS/HSM. |
+| **Password KDF salt** | Unique/low-collision and adequate length, random per spec. | Usually **no**. | CSPRNG is a common choice. |
+| **AES-GCM nonce** | **Never repeat under the same key** per algorithm rules. | Usually no. | Managed counter or bounded CSPRNG. |
+| **IV of other modes** | Mode-specific properties; may require unpredictability. | Mode-dependent. | Follow algorithm spec; never apply one rule across all modes. |
+| **Session/bearer token** | Unpredictable; non-leaking and time-bounded. | **Yes**, if bearer secret. | CSPRNG / secure token design. |
+| **Request ID for tracing** | Collision avoidance and event correlation. | Not by default. | Suitable ID generator; does not necessarily require token-grade entropy. |
 
-**Điểm quan trọng:** với AES-GCM, một nonce có thể hoàn toàn **công khai**, nhưng **trùng nonce dưới cùng DEK** là lỗi nghiêm trọng ngay cả khi nonce đó được tạo từ nguồn ngẫu nhiên mạnh. Chất lượng entropy và tính duy nhất của nonce là hai yêu cầu khác nhau.
+**Key point:** with AES-GCM, a nonce can be completely **public**, yet **reusing a nonce under the same DEK** is a severe flaw even when the nonce came from a strong random source. Entropy quality and nonce uniqueness are two distinct requirements.
 
-Nếu cần bảo đảm tuyệt đối không trùng theo thiết kế, có thể dùng cấp phát nonce cấu trúc/bộ đếm có phối hợp giữa instance và xử lý restart/rollback; CSPRNG 96 bit chỉ giúp xác suất va chạm nhỏ trong giới hạn sử dụng được đánh giá.
+When strict zero-collision guarantees are needed by design, use a structured/counter nonce allocator coordinated across instances and safe across restarts/rollbacks; 96-bit CSPRNG nonces only keep collision probability small within an evaluated usage limit.
 
-## 10. Tại sao “đã đủ entropy” không có nghĩa mọi nonce sẽ duy nhất?
+## 10. Why "Sufficient Entropy" Does Not Mean Every Nonce Is Unique
 
-Một bộ sinh cho output khó dự đoán không tự tạo bảo đảm **không bao giờ trùng** ở mọi quy mô.
+A generator producing unpredictable outputs does not automatically guarantee **zero collisions** at every scale.
 
-Ví dụ với nonce ngẫu nhiên 96 bit, xác suất trùng xấp xỉ theo hiệu ứng ngày sinh khi sinh nhiều nonce độc lập. Với số lần sinh \(q\) đủ nhỏ so với không gian \(2^{96}\), một xấp xỉ thô là:
+For example, with random 96-bit nonces, collision probability approximates the birthday bound over many independent generations. When invocation count \(q\) is small relative to \(2^{96}\), a rough approximation is:
 
 \[
 P_{\text{collision}} \approx \frac{q(q-1)}{2^{97}}
 \]
 
-Công thức chỉ là mô hình lý tưởng cho các mẫu độc lập, không thay thế giới hạn cụ thể của thuật toán GCM và kiến trúc thực thi.
+This formula is only an ideal model for independent samples, not a substitute for specific GCM limits and execution architectures.
 
-**Không nên rút ra rằng có thể dùng một DEK mã hóa vô hạn số bản ghi chỉ vì mỗi nonce do `SecureRandom` tạo.** Cần đặt giới hạn số lần mã hóa mỗi key, bảo đảm không trùng qua restart/multi-instance hoặc dùng DEK mới cho mỗi object/nhóm nhỏ.
+**Do not conclude one DEK can encrypt unlimited records simply because each nonce is created by `SecureRandom`.** Set per-key encryption caps, maintain non-repetition across restarts/multi-instance nodes, or use fresh DEKs per object/small batch.
 
-Nếu hai VM clone trùng trạng thái PRNG và cùng DEK, rủi ro còn cao hơn nhiều so với mô hình nonce được sinh độc lập.
+If two cloned VMs share identical PRNG state and the same DEK, the risk is far worse than under independent nonce draws.
 
 ---
 
-## 11. Phát hiện và chẩn đoán entropy starvation trong Java service
+## 11. Detecting and Diagnosing Entropy Starvation in Java Services
 
-### 11.1. Những tín hiệu có thể quan sát
+### 11.1. Observable Signals
 
-- Startup rất chậm ngay trước khi tạo key, TLS identity hoặc session secret.
-- Thread đang chờ ở các lời gọi liên quan `SecureRandom`, `generateSeed`, provider hoặc native random source.
-- Lời gọi tạo key trong KMS/HSM trả timeout, lỗi sức khỏe thiết bị hoặc tăng latency.
-- Dịch vụ chỉ lỗi sau boot/restart/restore, nhưng ổn định khi máy đã chạy lâu.
-- Không tạo được credential/key mới, dù các request chỉ dùng key hiện có vẫn hoạt động.
-- Một cụm node mới bị ảnh hưởng, còn node cũ bình thường.
+- Very slow startup immediately prior to creating keys, TLS identities, or session secrets.
+- Threads waiting in calls tied to `SecureRandom`, `generateSeed`, providers, or native random sources.
+- Key creation calls to KMS/HSM timing out, reporting device health errors, or spiking in latency.
+- Service fails only after boot/restart/restore, yet runs stably once up for a while.
+- Unable to create new credentials/keys while requests using existing keys still succeed.
+- Only newly provisioned nodes are affected while older nodes run fine.
 
-**Chưa đủ để chẩn đoán:** “CPU thấp nên chắc thiếu entropy”, “`entropy_avail` dưới một ngưỡng”, “TLS chậm nên `/dev/random` đã hết”. Còn nhiều nguyên nhân khác như DNS, mạng, disk I/O, Java classloading, provider lock, KMS rate limit hoặc CPU throttling.
+**Insufficient for diagnosis:** "CPU is low so it must be low entropy," "`entropy_avail` is below a threshold," or "TLS is slow so `/dev/random` ran dry." Other causes include DNS, networking, disk I/O, Java classloading, provider locks, KMS rate limits, or CPU throttling.
 
-### 11.2. Quy trình triage có hệ thống
+### 11.2. Systematic Triage Workflow
 
 ```mermaid
 flowchart TD
-    A["Keygen hoặc startup chậm"] --> B["Xác định call site và thời gian"]
-    B --> C["Lấy thread dump / trace / metric"]
-    C --> D{"Có đợi trong SecureRandom/provider/native random?"}
-    D -->|Không| E["Tìm bottleneck khác: KMS, CPU, network, lock, I/O"]
-    D -->|Có| F["Kiểm tra OS/JDK/provider và boot stage"]
-    F --> G["Xác minh seed/reseed source, VM/HSM health"]
-    G --> H["Khắc phục nguồn và chính sách readiness"]
-    H --> I["Kiểm thử lại startup, keygen và rotation"]
+    A["Slow keygen or startup"] --> B["Identify call site and timing"]
+    B --> C["Capture thread dump / traces / metrics"]
+    C --> D{"Waiting in SecureRandom/provider/native random?"}
+    D -->|No| E["Investigate other bottlenecks: KMS, CPU, network, locks, I/O"]
+    D -->|Yes| F["Check OS/JDK/provider and boot stage"]
+    F --> G["Verify seed/reseed source, VM/HSM health"]
+    G --> H["Fix source and readiness policy"]
+    H --> I["Retest startup, keygen, and rotation"]
 ```
 
-Các bước:
+Steps:
 
-1. **Gắn thời điểm:** lỗi xảy ra lúc cold boot, restore VM hay cả khi hệ thống chạy ổn định?
-2. **Xác định API:** `new SecureRandom`, `getInstanceStrong`, `nextBytes`, `generateSeed`, `KeyGenerator`, `KeyPairGenerator` hay API KMS?
-3. **Xem provider/algorithm:** ghi tên thuật toán, provider và phiên bản runtime; không ghi seed hay secret.
-4. **Đo độ trễ:** đo riêng tạo RNG, lấy byte đầu tiên và keygen theo môi trường, không nhầm với thời gian mở kết nối KMS.
-5. **Đọc thread dump:** xác định native blocking, lock contention, GC hoặc KMS network wait.
-6. **Xem OS/hypervisor:** kernel version, trạng thái boot, nguồn entropy được cấu hình; đặc biệt các node mới/clone.
-7. **Xem log HSM/KMS:** quota, health check, permissions, availability.
-8. **Xem yếu tố đối chiếu:** cùng JVM nhưng host khác, cùng host nhưng provider khác, trước và sau reboot có khác biệt không?
+1. **Pinpoint timing:** does the issue occur on cold boot, VM restore, or steady state?
+2. **Identify API:** `new SecureRandom`, `getInstanceStrong`, `nextBytes`, `generateSeed`, `KeyGenerator`, `KeyPairGenerator`, or KMS API?
+3. **Inspect provider/algorithm:** record algorithm name, provider, and runtime version; never log seeds or secrets.
+4. **Measure latency:** measure RNG creation, first byte generation, and keygen separately per environment without confusing them with KMS connection setup.
+5. **Read thread dumps:** distinguish native blocking, lock contention, GC, or KMS network waits.
+6. **Inspect OS/hypervisor:** kernel version, boot stage, configured entropy sources; pay attention to newly created/cloned nodes.
+7. **Check HSM/KMS logs:** quotas, health checks, permissions, availability.
+8. **Compare baselines:** same JVM on another host, same host with another provider, before vs. after reboot?
 
-Kết luận chỉ nên đưa ra sau khi dữ liệu cho thấy nguyên nhân liên quan **entropy/seeding**, không phải một nguyên nhân gần giống.
+Conclude **entropy/seeding** only when data points to it rather than a lookalike bottleneck.
 
-### 11.3. Một công cụ chẩn đoán Java 17 tối giản
+### 11.3. A Minimal Java 17 Diagnostic Tool
 
-Đoạn mã sau dành cho **môi trường kiểm thử có kiểm soát**. Nó không in seed, key hay byte ngẫu nhiên. Nó đo thời gian tạo đối tượng và lấy byte đầu tiên; cần hiểu rằng phép đo chỉ phản ánh cấu hình hiện tại, **không chứng minh chất lượng entropy**.
+The snippet below is for **controlled test environments**. It prints no seeds, keys, or random bytes. It measures object construction and first-byte generation latency; remember timing reflects only the current configuration and **does not prove entropy quality**.
 
 ```java
 import java.security.SecureRandom;
@@ -710,7 +710,7 @@ public final class SecureRandomStartupProbe {
     public static void main(String[] args) {
         long t0 = System.nanoTime();
 
-        // Đường khởi tạo mặc định của JCA trong môi trường đang chạy.
+        // Default JCA initialization path in the running environment.
         SecureRandom random = new SecureRandom();
         long t1 = System.nanoTime();
 
@@ -725,220 +725,220 @@ public final class SecureRandomStartupProbe {
         System.out.println("firstNextBytesMs="
                 + Duration.ofNanos(t2 - t1).toMillis());
 
-        // Không in buffer, không chuyển nó thành seed cố định.
+        // Never print buffer or turn it into a fixed seed.
         java.util.Arrays.fill(buffer, (byte) 0);
     }
 }
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-- Đây không phải health check xác nhận entropy tốt.
-- Timing ngắn không chứng minh khóa mạnh; timing dài có thể do lý do khác.
-- Không gọi thăm dò hàng loạt trong loop để “ép hệ thống thu entropy”.
-- Trong ứng dụng có SLA, nên dùng instrumentation tại đúng code path thay vì chạy vô hạn một công cụ probe.
+- This is not a health check certifying good entropy.
+- Fast timing does not prove strong keys; slow timing may have other causes.
+- Never run this probe in a tight loop to "force the system to gather entropy."
+- In services with SLAs, instrument the real code path instead of polling with a standalone probe indefinitely.
 
-### 11.4. Phân biệt blocking với lỗi đồng bộ
+### 11.4. Distinguishing Blocking from Synchronization Contention
 
-Một provider có thể dùng khóa đồng bộ nội bộ hoặc nguồn HSM có queue. Thread dump cho thấy đang ở `SecureRandom.nextBytes()` không đủ để kết luận đang **đợi entropy**; có thể đang đợi một thread khác hoàn thành cùng generator.
+A provider may use internal synchronization locks or an HSM queue. Seeing threads inside `SecureRandom.nextBytes()` in a thread dump does not by itself prove **waiting on entropy**; threads may simply be waiting on another thread sharing the same generator.
 
-Cần kết hợp stack trace, sample nhiều lần, provider docs và metric về contention/CPU. Một giải pháp thay `SecureRandom` chung bằng nhiều instance chỉ hợp lý khi có bằng chứng contention và provider hỗ trợ; không tự ý seed từng instance bằng các số đếm ngắn.
+Combine stack traces, multiple samples, provider docs, and lock-contention/CPU metrics. Replacing a shared `SecureRandom` with multiple instances makes sense only with measured contention evidence and provider support; never manually seed individual instances from short counters.
 
 ---
 
-## 12. Cách phòng ngừa trong thiết kế hạ tầng
+## 12. Prevention in Infrastructure Design
 
-### 12.1. Chuẩn bị nguồn entropy trước khi keygen
+### 12.1. Provisioning Entropy Sources Before Keygen
 
-Ở lớp OS/hypervisor:
+At the OS/hypervisor layer:
 
-- Dùng kernel/JDK và các bản vá được tổ chức hỗ trợ.
-- Cấu hình nguồn entropy đáng tin cậy theo nền tảng, bao gồm phần cứng/hypervisor khi phù hợp.
-- Kiểm tra quy trình boot image và clone/snapshot, không đưa **trạng thái RNG cố định** vào bản image được nhân bản.
-- Đối với thiết bị nhúng, đánh giá nguồn TRNG và health tests theo yêu cầu bảo mật.
-- Đảm bảo tiến trình phục hồi snapshot/clone có cơ chế reseed/unique state phù hợp.
-- Theo dõi lỗi health check, không tự đánh dấu entropy giả để qua kiểm tra.
+- Run organization-supported kernels, JDKs, and patches.
+- Configure trusted platform entropy sources, including hardware/hypervisor feeds where appropriate.
+- Audit boot images and clone/snapshot flows so **fixed RNG state** never enters cloned images.
+- For embedded devices, evaluate TRNG sources and health tests per security requirements.
+- Ensure snapshot/clone restore flows use proper reseeding/unique-state mechanisms.
+- Monitor health check failures; never spoof fake entropy to pass checks.
 
-Khi cần hỗ trợ từ nhà cung cấp hypervisor/HSM, dùng tài liệu chính thức và tiêu chí đánh giá có thể kiểm chứng thay vì cấu hình “mẹo” truyền miệng.
+When seeking hypervisor/HSM guidance, rely on official documentation and verifiable evaluation criteria rather than word-of-mouth tweaks.
 
-### 12.2. Readiness: không nhận request mật mã khi chưa sẵn sàng
+### 12.2. Readiness: Reject Cryptographic Traffic Until Ready
 
-Một dịch vụ yêu cầu sinh khóa khi khởi động có thể:
+A service requiring key generation at startup can:
 
 ```mermaid
 flowchart LR
-    Boot["Pod/VM boot"] --> Init["Kiểm tra OS và crypto provider"]
-    Init --> Key["Khởi tạo/kiểm tra đường dùng CSPRNG hoặc KMS"]
-    Key --> Ready{"Đủ điều kiện phục vụ?"}
-    Ready -->|Có| Serve["Mark Ready / phục vụ"]
-    Ready -->|Không| Wait["Không Ready; retry có kiểm soát"]
+    Boot["Pod/VM boot"] --> Init["Check OS and crypto provider"]
+    Init --> Key["Initialize/verify CSPRNG or KMS path"]
+    Key --> Ready{"Ready to serve?"}
+    Ready -->|Yes| Serve["Mark Ready / serve"]
+    Ready -->|No| Wait["Not Ready; controlled retry"]
     Wait --> Key
 ```
 
-**Không biến readiness thành thao tác sinh nhiều key liên tục**, vì việc đó có thể tạo thêm tải hoặc khó chẩn đoán. Tùy kiến trúc, readiness chỉ cần xác nhận các thành phần thực sự cần thiết đã khởi tạo và API KMS bắt buộc có sẵn.
+**Do not turn readiness probes into continuous key generation**, as that adds load and complicates diagnostics. Depending on architecture, readiness only needs to confirm essential components initialized and required KMS APIs are reachable.
 
-Nếu không có cách kiểm tra trạng thái entropy tin cậy, hãy dựa vào trạng thái provider/OS và thử nghiệm đúng nghiệp vụ trong giới hạn; không phát minh một ngưỡng `entropy_avail` chung cho mọi node.
+Lacking a reliable entropy-status signal, rely on provider/OS status and bounded functional startup checks rather than inventing one universal `entropy_avail` threshold for all nodes.
 
-### 12.3. Không hạ cấp bảo mật để tránh blocking
+### 12.3. Never Downgrade Security to Avoid Blocking
 
-Các cách khắc phục không nên dùng:
+Avoid these anti-patterns:
 
 ```text
-Thay SecureRandom bằng java.util.Random
-Seed bằng System.currentTimeMillis()
-Dùng cùng secret cứng trong mọi container
-Tạo key từ PID + hostname + timestamp
-Tắt health check của nguồn phần cứng không rõ nguyên nhân
-Chấp nhận plaintext hoặc token cố định khi KMS không sẵn sàng
-Bỏ qua lỗi khi tạo khóa và dùng byte zero
+Swapping SecureRandom for java.util.Random
+Seeding with System.currentTimeMillis()
+Sharing one hardcoded secret across all containers
+Creating keys from PID + hostname + timestamp
+Disabling hardware source health checks for unknown reasons
+Accepting plaintext or fixed tokens when KMS is unavailable
+Ignoring key creation failures and using zero bytes
 ```
 
-Nếu nguồn an toàn tạm thời không sẵn sàng, **từ chối hoặc trì hoãn thao tác phụ thuộc nguồn** là lựa chọn an toàn hơn việc tạo khóa có thể dự đoán.
+When a secure source is temporarily unready, **rejecting or deferring dependent operations** is safer than issuing predictable keys.
 
-### 12.4. Retry, timeout và circuit breaker
+### 12.4. Retries, Timeouts, and Circuit Breakers
 
-Với HSM/KMS remote:
+For remote HSM/KMS:
 
-- Chọn timeout phù hợp theo loại thao tác và SLA.
-- Retry có giới hạn, backoff/jitter và chính sách idempotency nếu API hỗ trợ.
-- Phân biệt lỗi tạm thời, lỗi quyền, quota và lỗi health.
-- Không tự fallback sang key generator yếu hoặc một khóa mặc định.
-- Ghi nhận audit/correlation ID và cảnh báo khi ngưỡng lỗi tăng.
-- Đảm bảo worker không sinh trùng giao dịch/DEK metadata khi retry.
+- Pick timeouts suited to operation type and SLA.
+- Bounded retries with backoff/jitter and idempotency policies if supported by the API.
+- Distinguish transient faults, permission errors, quotas, and health errors.
+- Never fall back to a weak key generator or default key.
+- Log audit/correlation IDs and alert on rising error thresholds.
+- Ensure workers do not create duplicate transactions or DEK metadata on retry.
 
-Với local CSPRNG, xử lý readiness và trạng thái provider thay vì cho rằng mọi chờ đều phải được retry ở tầng ứng dụng.
+For local CSPRNGs, address readiness and provider state rather than assuming every wait should be retried at the application layer.
 
 ---
 
-## 13. Kiểm soát vòng đời khóa khi có rủi ro entropy
+## 13. Key Lifecycle Controls Under Entropy Risk
 
-### 13.1. Key provenance: khóa được sinh ở đâu?
+### 13.1. Key Provenance: Where Was the Key Created?
 
-Đối với khóa có giá trị cao, nên ghi metadata không nhạy cảm:
+For high-value keys, record non-sensitive metadata:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `keyId`/`version` | Biết khóa nào được dùng và lúc nào. |
-| `keyPurpose` | DEK, KEK, HMAC, signing, transport hoặc session. |
-| `creationTime` | Tách phạm vi thời gian có thể bị ảnh hưởng bởi sự cố. |
-| `source` | KMS key generation, HSM hoặc provider được phê duyệt. |
-| `algorithm`/`keyLength` | Mức bảo mật và khả năng tương tác. |
-| `creatorWorkload` | Workload được cấp quyền tạo hoặc nhập khóa. |
+| `keyId` / `version` | Identifies which key was used and when. |
+| `keyPurpose` | DEK, KEK, HMAC, signing, transport, or session. |
+| `creationTime` | Scopes timeframes potentially impacted by incidents. |
+| `source` | KMS key generation, HSM, or approved provider. |
+| `algorithm` / `keyLength` | Security level and interoperability. |
+| `creatorWorkload` | Workload authorized to create or import keys. |
 | `lifecycleState` | Active, suspended, rotated, disabled, pending destruction. |
-| `auditRef` | Đường tới sự kiện tạo/rotate mà không lộ key bytes. |
+| `auditRef` | Link to creation/rotation event without exposing key bytes. |
 
-**Không ghi seed hoặc raw key để “chứng minh đủ entropy”.** Thay vào đó lưu phiên bản provider/HSM, policy và sự kiện sức khỏe nguồn theo mức bảo mật được phép.
+**Never record seeds or raw keys to "prove sufficient entropy."** Instead store provider/HSM versions, policies, and source health events at permitted sensitivity levels.
 
-### 13.2. Khi phát hiện seed yếu trong một khoảng thời gian
+### 13.2. When Weak Seeds Are Discovered During a Time Window
 
-Một sự cố entropy có thể ảnh hưởng nhiều loại vật liệu:
+An entropy incident can affect multiple types of material:
 
-- DEK mã hóa dữ liệu.
-- HMAC keys cho request/webhook.
-- Private key ký số/PKI.
+- Data-encrypting DEKs.
+- HMAC keys for requests/webhooks.
+- Digital signing / PKI private keys.
 - API tokens, session secrets, password reset tokens.
-- Seed của DRBG, recovery keys và một số nonce/IV.
-- Secret phục vụ thiết lập khóa giữa dịch vụ.
+- DRBG seeds, recovery keys, and certain nonces/IVs.
+- Secrets for inter-service key establishment.
 
-Cần lập danh sách **khóa được tạo trong cửa sổ thời gian rủi ro**, chứ không chỉ “khóa đang được dùng hiện tại”. Khóa yếu có thể đã được wrap dưới KMS KEK và lưu trong database nhiều năm.
+Inventory **keys created within the at-risk window**, not merely "the key currently active." Weak keys may sit wrapped under a KMS KEK in databases for years.
 
-### 13.3. Rotation nào thực sự giải quyết sự cố?
+### 13.3. Which Rotations Actually Resolve the Incident?
 
-| Vật liệu có nguy cơ | Hành động thường cần đánh giá |
+| At-risk material | Actions usually needing evaluation |
 |---|---|
-| **DEK bị dự đoán hoặc lộ** | Sinh DEK mới bằng nguồn đã được khắc phục, **mã hóa lại dữ liệu**; rewrap cùng DEK không sửa được điểm yếu. |
-| **HMAC key yếu/lộ** | Cấp khóa mới, dừng chấp nhận tag khóa cũ, kiểm tra event/request bất thường. |
-| **Private signing key yếu/lộ** | Thu hồi/quản lý chứng thư và quyền ký, cấp khóa mới, đánh giá chữ ký lịch sử và chứng cứ thời gian. |
-| **Key transport private key yếu** | Đổi cặp khóa, đánh giá encrypted DEK đã ghi trong quá khứ; có thể cần re-encrypt/rewrap. |
-| **Session/bearer tokens dễ đoán** | Thu hồi phiên/token, cấp mới, điều tra hành vi truy cập trái phép. |
-| **Nonce AES-GCM trùng với cùng key** | Điều tra payload/tag có nguy cơ, tạo key/nonce mới, đánh giá mã hóa lại. |
+| **Predictable or leaked DEK** | Generate a fresh DEK using the remediated source and **re-encrypt data**; rewrapping the same DEK fixes no weakness. |
+| **Weak/leaked HMAC key** | Issue a new key, stop accepting old-key tags, inspect anomalous events/requests. |
+| **Weak/leaked private signing key** | Revoke/manage certificates and signing rights, issue new keys, evaluate historical signatures and timestamps. |
+| **Weak key-transport private key** | Replace key pair, assess historical encrypted DEKs; may require re-encrypt/rewrap. |
+| **Guessable session/bearer tokens** | Revoke sessions/tokens, reissue, investigate unauthorized access. |
+| **Duplicate AES-GCM nonces under same key** | Investigate at-risk payloads/tags, issue fresh keys/nonces, evaluate re-encryption. |
 
-Một thay đổi cấu hình RNG **không tự làm các khóa đã sinh yếu trở nên mạnh hơn**. Cần xác định **vật liệu nào đã bị tạo dưới nguồn yếu** và thay thế theo tác động thực tế.
+An RNG configuration change **does not retroactively strengthen already-generated weak keys**. Identify **which material was created under the weak source** and replace it per real impact.
 
-### 13.4. Bản sao và backup vẫn quan trọng
+### 13.4. Copies and Backups Still Matter
 
-Nếu một DEK yếu đã bảo vệ bản snapshot cũ mà attacker đã sao chép, mã hóa lại dữ liệu mới **không thu hồi được bản snapshot**. Tương tự, khóa ký yếu có thể đã được sử dụng tạo chữ ký không phân biệt được khỏi chữ ký hợp lệ bằng thao tác verify đơn thuần.
+If a weak DEK protected an older snapshot that an attacker copied, re-encrypting live data **does not recall that snapshot**. Similarly, a weak signing key may have produced signatures indistinguishable from legitimate ones by signature verification alone.
 
-Kế hoạch ứng cứu cần kết hợp:
+Response plans must combine:
 
-- Rotation/re-encryption.
-- Thu hồi credential và quyền IAM.
-- Khả năng khôi phục/DR cho dữ liệu hợp lệ.
-- Kiểm toán truy cập và xác định phạm vi bản sao bị lộ.
-- Bảo toàn bằng chứng phục vụ điều tra.
-
----
-
-## 14. Quan hệ giữa entropy, KDF, passphrase và các khóa tầng khác
-
-### 14.1. Password KDF không tạo entropy từ mật khẩu yếu
-
-Nếu người dùng nhập `123456`, sử dụng PBKDF2/Argon2id/scrypt đúng thuật toán sẽ làm mỗi lần đoán tốn chi phí hơn; nhưng **không biến bí mật có ít khả năng thành bí mật 256 bit thực sự**.
-
-```text
-Mật khẩu yếu -> password KDF (salt + cost) -> KEK khó thử nhanh hơn
-Không có nghĩa: entropy(KEK) = 256 bit chỉ vì KEK dài 32 byte
-```
-
-Để giảm rủi ro cần passphrase mạnh, chính sách hợp lý, KDF phù hợp và bảo vệ wrapped DEK. Khi đổi passphrase, không nhất thiết đổi DEK nếu DEK vẫn an toàn; nhưng nếu **raw DEK được sinh từ nguồn yếu**, rewrap bằng passphrase mạnh **không khắc phục**.
-
-### 14.2. HKDF không thay thế nguồn entropy
-
-HKDF có thể dẫn xuất nhiều khóa tách mục đích từ **Input Keying Material** phù hợp. Nhưng nếu IKM đã dễ đoán, HKDF không thể biến nó thành một bí mật có entropy cao hơn theo cách thần kỳ.
-
-Ví dụ:
-
-```text
-IKM an toàn  -> HKDF(info="orders/mac") -> HMAC key
-             -> HKDF(info="orders/enc") -> encryption key
-```
-
-Dùng context/info riêng giúp **tách mục đích sử dụng**, không phải tạo entropy từ số 0.
-
-### 14.3. Envelope encryption bảo vệ lưu trữ, không chứng minh entropy
-
-```text
-DEK yếu  -> Wrap(KMS KEK mạnh, DEK yếu) -> wrapped DEK
-```
-
-KEK mạnh bảo vệ việc lưu và truy cập DEK, nhưng **không làm giá trị DEK yếu đã chọn trở nên khó đoán hơn**. Nếu attacker có thể đoán trực tiếp DEK từ tập nhỏ, họ có thể thử giải mã ciphertext bất kể có biết KMS KEK hay không.
-
-Vì vậy, quy trình quản lý khóa phải kiểm tra cả **nguồn tạo khóa**, **mục đích**, **quyền**, **lưu trữ**, **rotation** và **audit**.
+- Rotation / re-encryption.
+- Credential and IAM privilege revocation.
+- Backup/DR recovery for valid data.
+- Access auditing and scoping exposed copies.
+- Evidence preservation for investigation.
 
 ---
 
-## 15. Tình huống nghiên cứu: Các pod Java khởi động hàng loạt
+## 14. Relationships Among Entropy, KDFs, Passphrases, and Other Key Tiers
 
-### 15.1. Bối cảnh
+### 14.1. Password KDFs Do Not Create Entropy from Weak Passwords
 
-Một hệ thống đặt hàng dùng Java 17, auto-scaling từ 4 lên 100 pod trên nhiều node VM. Ứng dụng có hai nhu cầu:
+If a user enters `123456`, proper PBKDF2/Argon2id/scrypt raises the cost per guess, yet **does not turn a low-possibility secret into true 256-bit secrecy**.
 
-- Tạo session token ở startup cho một số tác vụ.
-- Tạo AES DEK để mã hóa record trước khi lưu vào database.
+```text
+Weak password -> password KDF (salt + cost) -> KEK harder to brute-force rapidly
+Does NOT mean: entropy(KEK) = 256 bits just because KEK is 32 bytes long
+```
 
-Trong một đợt scale-out, 20 pod mới khởi động chậm hơn bình thường. Một nhóm kỹ sư nghi ngờ “bể entropy bị hút cạn vì 100 pod cùng sinh khóa”.
+To mitigate risk, enforce strong passphrases, sensible policies, proper KDFs, and wrapped DEK protection. When changing a passphrase, rotating the DEK is unnecessary if the DEK remains secure; however, if the **raw DEK came from a weak source**, rewrapping it under a strong passphrase **fixes nothing**.
 
-### 15.2. Cách phân tích đúng
+### 14.2. HKDF Does Not Replace an Entropy Source
 
-**Bước 1 — xác nhận triệu chứng.** Chỉ pod trên VM mới bị ảnh hưởng hay mọi pod? Độ trễ nằm trong `SecureRandom`, `KeyGenerator`, `KMS GenerateDataKey`, kết nối mạng hay classloading?
+HKDF can derive multiple purpose-separated keys from suitable **Input Keying Material**. Yet if IKM is already predictable, HKDF cannot magically raise its entropy.
 
-**Bước 2 — xác định random provider.** JVM dùng thuật toán/provider nào, `new SecureRandom()` hay `getInstanceStrong()`? Các pod có cùng phiên bản JDK và cấu hình không?
+Example:
 
-**Bước 3 — kiểm tra node/VM.** Kernel version, thời gian boot, random subsystem readiness, cách hypervisor cung cấp entropy, log restore/snapshot.
+```text
+Secure IKM  -> HKDF(info="orders/mac") -> HMAC key
+            -> HKDF(info="orders/enc") -> encryption key
+```
 
-**Bước 4 — phân biệt cơ chế.** Nếu CSPRNG host đã khởi tạo, việc 100 pod cùng gọi `nextBytes()` **không mặc nhiên làm cạn entropy pool**. Có thể có lock contention, CPU throttling hoặc KMS quota.
+Distinct `context`/`info` provides **purpose separation**, not entropy out of thin air.
 
-**Bước 5 — khắc phục đúng nguyên nhân.** Nếu thật sự chờ seed tại early boot, cải thiện entropy provisioning và readiness của node. Nếu KMS throttling, kiểm soát concurrency/rate và retry. Nếu provider contention, đo benchmark và điều chỉnh thiết kế sử dụng API.
+### 14.3. Envelope Encryption Protects Storage, Not Key Entropy
 
-**Bước 6 — kiểm tra an toàn khóa đã sinh.** Nếu có bằng chứng seed yếu hoặc trạng thái PRNG bị clone, lập danh sách DEK/token/private key bị ảnh hưởng để ứng cứu; không chỉ khắc phục độ trễ.
+```text
+Weak DEK -> Wrap(Strong KMS KEK, Weak DEK) -> wrapped DEK
+```
 
-### 15.3. Sơ đồ trách nhiệm
+A strong KEK protects DEK storage and access, yet **cannot make an already-chosen weak DEK harder to guess**. If an attacker can guess the DEK directly from a small set, they can attempt decryption regardless of knowing the KMS KEK.
+
+Therefore, key management processes must verify **key origin**, **purpose**, **permissions**, **storage**, **rotation**, and **auditing**.
+
+---
+
+## 15. Case Study: Java Pods Scaling Out En Masse
+
+### 15.1. Context
+
+An ordering system runs Java 17 and autoscales from 4 to 100 pods across multiple VM nodes. The app has two needs:
+
+- Generate startup session tokens for internal tasks.
+- Generate AES DEKs to encrypt records prior to database persistence.
+
+During a scale-out event, 20 new pods start noticeably slower than usual. One engineering group suspects "the entropy pool ran dry because 100 pods generated keys simultaneously."
+
+### 15.2. Proper Diagnostic Approach
+
+**Step 1 — Confirm symptoms.** Are only pods on fresh VMs affected or all pods? Does latency sit inside `SecureRandom`, `KeyGenerator`, `KMS GenerateDataKey`, network connections, or classloading?
+
+**Step 2 — Identify the random provider.** Which algorithm/provider does the JVM use—`new SecureRandom()` or `getInstanceStrong()`? Do pods share identical JDK versions and configs?
+
+**Step 3 — Inspect nodes/VMs.** Kernel version, boot times, random subsystem readiness, how the hypervisor supplies entropy, and restore/snapshot logs.
+
+**Step 4 — Distinguish mechanisms.** Once the host CSPRNG is initialized, 100 pods calling `nextBytes()` **do not automatically drain an entropy pool**. The root cause could be lock contention, CPU throttling, or KMS quotas.
+
+**Step 5 — Fix the true cause.** If genuinely waiting on seed at early boot, improve node entropy provisioning and readiness. If KMS throttling, manage concurrency/rates and retries. If provider contention, benchmark and adjust API usage design.
+
+**Step 6 — Audit generated key security.** If there is evidence of weak seeding or cloned PRNG state, inventory affected DEKs/tokens/private keys for remediation rather than only fixing latency.
+
+### 15.3. Responsibility Diagram
 
 ```mermaid
 flowchart TB
-    Platform["Platform team: OS, VM, boot, entropy source"] --> Node["Kernel CSPRNG của node"]
+    Platform["Platform team: OS, VM, boot, entropy source"] --> Node["Node kernel CSPRNG"]
     Node --> Java["Java SecureRandom provider"]
-    Java --> Keys["DEK, HMAC key, token, nonce"]
+    Java --> Keys["DEKs, HMAC keys, tokens, nonces"]
     App["AppSec: key purpose, AAD, IAM, rotation"] --> Keys
     KMS["KMS/HSM: key generation, policy, audit"] --> Keys
     Ops["SRE: latency, readiness, incident response"] --> Node
@@ -946,131 +946,131 @@ flowchart TB
     Ops --> KMS
 ```
 
-Không thể đẩy toàn bộ trách nhiệm cho Java developer hoặc KMS vendor. **Nguồn entropy, runtime, ứng dụng và key management đều có vai trò riêng.**
+Responsibility cannot be pushed solely onto Java developers or the KMS vendor. **Entropy sources, runtimes, applications, and key management each play a distinct role.**
 
-### 15.4. Kết luận của case study
+### 15.4. Case Study Conclusion
 
-Lời giải không phải “đọc `/dev/urandom` thủ công nhiều lần” hay “dùng `Random` để hết block”. Lời giải là đo đúng API, hiểu provider/OS, bảo vệ quá trình boot/clone, đảm bảo keygen chỉ sử dụng nguồn tin cậy và giữ khả năng **fail closed** khi không sẵn sàng.
+The answer is neither "read `/dev/urandom` manually in loops" nor "use `Random` to stop blocking." The solution is measuring the right APIs, understanding providers/OSes, hardening boot/clone flows, ensuring keygen uses trusted sources only, and preserving **fail-closed** behavior when unready.
 
 ---
 
-## 16. Những lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách tiếp cận đúng |
+| Mistake | Consequence | Right approach |
 |---|---|---|
-| Dùng `java.util.Random` tạo AES/HMAC key. | Trạng thái có thể dự đoán, khóa không đạt bảo đảm mật mã. | `SecureRandom`, KMS/HSM phù hợp. |
-| Tự seed bằng timestamp/PID/hostname. | Không gian giá trị có thể đoán. | Dựa vào nguồn seed an toàn của OS/provider. |
-| Gắn cùng seed cố định vào image container. | Các instance có thể tạo cùng chuỗi output trong thiết kế sai. | Không đóng gói seed/PRNG state nhạy cảm vào image. |
-| Hiểu entropy pool như “mỗi token rút hết 256 bit”. | Chẩn đoán sai, tối ưu sai hướng. | Hiểu CSPRNG/DRBG sau khởi tạo. |
-| Coi `entropy_avail` là chứng cứ tuyệt đối. | Cảnh báo giả hoặc bỏ sót lỗi seed thật. | Kết hợp version OS, provider, boot stage, trace. |
-| Dùng `getInstanceStrong()` cho mọi request không benchmark. | Có thể tăng độ trễ/blocking tùy provider. | Chọn provider theo chính sách và đo thực tế. |
-| Gọi `generateSeed()` mỗi lần `nextBytes()`. | Chi phí/chờ không cần thiết, không tự tăng an toàn. | Dùng API theo hợp đồng provider và policy reseed. |
-| Hạ cấp random khi KMS lỗi. | Phát hành khóa/tokens có thể đoán. | Fail closed, retry có giới hạn, readiness. |
-| Cho rằng container nào cũng có entropy pool độc lập. | Bỏ qua host/kernel và hypervisor. | Đánh giá hạ tầng host và provider. |
-| Không xem xét clone/VM snapshot. | Trùng trạng thái RNG, nguy cơ trùng key/nonce. | Cơ chế snapshot/reseed phù hợp và kiểm thử. |
-| Dùng output trông ngẫu nhiên để chứng minh an toàn. | Bài test thống kê bỏ sót seed có thể đoán. | Đánh giá nguồn, thiết kế DRBG và quy trình. |
-| Dùng nonce AES-GCM ngẫu nhiên không giới hạn dưới cùng DEK. | Có nguy cơ collision tăng theo số lần dùng. | Nonce unique strategy và giới hạn mỗi key. |
-| Rewrap DEK yếu bằng KEK mạnh rồi tuyên bố DEK an toàn. | DEK vẫn có thể bị đoán trực tiếp. | Sinh DEK mới và re-encrypt nếu nguồn cũ không đáng tin. |
-| Giữ nguyên key sau sự cố seed yếu vì dịch vụ đã hết treo. | Rủi ro mật mã tồn tại qua nhiều năm. | Kiểm kê khóa trong cửa sổ ảnh hưởng, rotation/incident response. |
-| Không log phiên bản provider/key provenance. | Khó xác định khóa nào bị ảnh hưởng. | Audit metadata không nhạy cảm khi tạo và đổi khóa. |
-| Tắt TRNG health check để tăng uptime. | Có thể phát hành secret từ nguồn lỗi. | Xử lý nguồn, dịch vụ lỗi an toàn và escalation. |
+| Using `java.util.Random` for AES/HMAC keys. | Predictable state; keys lack cryptographic guarantees. | Appropriate `SecureRandom`, KMS/HSM. |
+| Manually seeding with timestamp/PID/hostname. | Predictable value space. | Rely on secure OS/provider seeding. |
+| Baking a fixed seed into container images. | Instances can emit identical outputs under flawed designs. | Never pack sensitive seeds/PRNG state into images. |
+| Thinking of entropy pools as "every token drains 256 bits." | Misdiagnosis and misguided optimization. | Understand post-init CSPRNG/DRBGs. |
+| Treating `entropy_avail` as absolute proof. | False alerts or missed genuine seed bugs. | Combine OS version, provider, boot stage, traces. |
+| Calling `getInstanceStrong()` on every request unbenchmarked. | Can increase latency/blocking depending on provider. | Choose provider per policy and empirical measurement. |
+| Calling `generateSeed()` before every `nextBytes()`. | Unnecessary cost/waits; adds no security automatically. | Follow provider API contract and reseed policy. |
+| Downgrading randomness when KMS fails. | Issues guessable keys/tokens. | Fail closed, bounded retries, readiness checks. |
+| Assuming every container has an independent entropy pool. | Overlooks host/kernel and hypervisor. | Evaluate host infrastructure and provider. |
+| Neglecting clone/VM snapshots. | Duplicated RNG state, risking key/nonce collisions. | Proper snapshot/reseed handling and testing. |
+| Using random-looking output as proof of security. | Statistical tests miss predictable seeds. | Evaluate sources, DRBG design, and operational procedures. |
+| Unbounded random AES-GCM nonces under one DEK. | Collision risk grows with usage counts. | Unique nonce strategy and per-key limits. |
+| Rewrapping weak DEKs with a strong KEK and calling DEKs safe. | DEKs remain directly guessable. | Generate fresh DEKs and re-encrypt if old source was untrusted. |
+| Keeping keys after a weak-seed incident because hangs stopped. | Cryptographic exposure persists for years. | Inventory keys in incident window; rotate/incident response. |
+| Omitting provider version/key provenance logs. | Hard to determine which keys were impacted. | Audit non-sensitive metadata on key creation and rotation. |
+| Disabling TRNG health checks to boost uptime. | May issue secrets from broken sources. | Fix source, fail safely, and escalate. |
 
 ---
 
-## 17. Checklist trước khi đưa hệ thống vào production
+## 17. Pre-Production Checklist
 
-### Nguồn entropy và runtime
+### Entropy Sources and Runtime
 
-- [ ] Hệ điều hành/JDK/provider được phê duyệt và cập nhật theo chính sách.
-- [ ] Random subsystem được khởi tạo an toàn trước khi dịch vụ cần keygen.
-- [ ] Không đưa seed/trạng thái RNG cố định vào golden image hoặc snapshot clone.
-- [ ] Có kiểm tra cơ chế reseed sau restore/clone hoặc khi thiết bị ngủ–thức.
-- [ ] Nguồn entropy hardware/hypervisor/HSM được đánh giá và có health monitoring.
-- [ ] Không phụ thuộc một ngưỡng `entropy_avail` duy nhất để quyết định an toàn.
-- [ ] Có kiểm thử cold boot, scale-out và startup trên VM mới.
-- [ ] Java `SecureRandom`/provider được đo latency và xác định thuật toán thực tế.
+- [ ] OS/JDK/providers approved and patched per policy.
+- [ ] Random subsystem securely initialized before services need keygen.
+- [ ] No fixed seeds/RNG state baked into golden images or clone snapshots.
+- [ ] Reseed mechanisms verified after restore/clone or device sleep/wake.
+- [ ] Hardware/hypervisor/HSM entropy sources evaluated with health monitoring.
+- [ ] Not relying on a single `entropy_avail` threshold to judge security.
+- [ ] Tested cold boot, scale-out, and startup on fresh VMs.
+- [ ] Java `SecureRandom`/provider benchmarked for latency and actual algorithm verified.
 
-### Ứng dụng và mật mã
+### Application and Cryptography
 
-- [ ] Không dùng `Random`, `Math.random` hoặc timestamp cho key/secret.
-- [ ] Sinh DEK/HMAC key/private key từ CSPRNG hoặc KMS/HSM tin cậy.
-- [ ] Phân biệt key entropy, salt uniqueness và nonce uniqueness.
-- [ ] AES-GCM có cơ chế tránh lặp nonce dưới cùng key và giới hạn sử dụng key.
-- [ ] Không tự gọi `generateSeed()`/`setSeed()` tùy tiện mỗi request.
-- [ ] Có chính sách chọn DRBG, strength, reseed và prediction resistance khi cần.
-- [ ] `SecureRandom` không bị serialize/copy trạng thái nhạy cảm để tái sử dụng giữa máy.
-- [ ] KDF/HKDF, wrapping và envelope encryption không được dùng để “che” nguồn DEK yếu.
-- [ ] Có readiness/fail closed nếu thành phần mật mã thiết yếu không sẵn sàng.
+- [ ] No `Random`, `Math.random`, or timestamps for keys/secrets.
+- [ ] DEKs/HMAC keys/private keys generated via trusted CSPRNG or KMS/HSM.
+- [ ] Distinguished key entropy, salt uniqueness, and nonce uniqueness.
+- [ ] AES-GCM prevents nonce repetition under the same key and enforces key limits.
+- [ ] No arbitrary `generateSeed()`/`setSeed()` calls per request.
+- [ ] Explicit policy for DRBG selection, strength, reseeding, and prediction resistance where needed.
+- [ ] `SecureRandom` never serialized/copied with sensitive state across machines.
+- [ ] KDF/HKDF, wrapping, and envelope encryption never used to "mask" weak DEK sources.
+- [ ] Readiness/fail-closed behavior if essential cryptographic components are unready.
 
-### Vận hành và sự cố
+### Operations and Incidents
 
-- [ ] Có metric keygen latency, startup delay, KMS error/throttle và provider failures.
-- [ ] Có thể truy vết call site bị chặn qua thread dump/trace mà không log seed/secret.
-- [ ] Có metadata `keyId`, creation time, source, provider/policy version để khoanh vùng.
-- [ ] Có runbook cho early boot entropy, VM snapshot, HSM health failure và KMS outage.
-- [ ] Có kế hoạch rotate/re-encrypt khi phát hiện DEK sinh từ nguồn yếu.
-- [ ] Có quy trình revoke/reissue private key/cert/tokens nếu bị ảnh hưởng.
-- [ ] IAM và audit được bảo vệ; không lộ seed, raw key hoặc private key trong log.
-- [ ] Backup/DR đảm bảo giữ khả năng khôi phục dữ liệu sau khi thay khóa.
-- [ ] Việc kiểm thử nguồn entropy tuân thủ hướng dẫn nhà cung cấp, không tự vô hiệu hóa health tests.
+- [ ] Metrics for keygen latency, startup delays, KMS errors/throttling, and provider failures.
+- [ ] Can trace blocked call sites via thread dumps/traces without logging seeds/secrets.
+- [ ] Metadata records `keyId`, creation time, source, and provider/policy version for scoping.
+- [ ] Runbooks for early-boot entropy, VM snapshots, HSM health failures, and KMS outages.
+- [ ] Rotation/re-encryption plan ready if DEKs are found generated from weak sources.
+- [ ] Revocation/reissuance workflows for affected private keys/certs/tokens.
+- [ ] IAM and audits protected; no seeds, raw keys, or private keys in logs.
+- [ ] Backup/DR preserves data recoverability after key replacement.
+- [ ] Entropy source testing follows vendor guidance without disabling health tests.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Entropy starvation có nghĩa cứ sinh thêm 32 byte thì hệ thống mất 256 bit entropy vật lý không?
+**Q1.** Does entropy starvation mean generating every 32 bytes consumes 256 bits of physical entropy?
 
-**Gợi ý:** không. CSPRNG đã seed đúng có thể sinh nhiều output từ trạng thái bí mật. Starvation thường liên quan khởi tạo, reseed hoặc điều kiện nguồn.
+**Hint:** No. A properly seeded CSPRNG can emit many outputs from its secret state. Starvation generally involves initialization, reseeding, or source availability conditions.
 
-**Câu 2.** Nếu `new SecureRandom().nextBytes(...)` trả về ngay lập tức, có thể kết luận entropy đủ mạnh không?
+**Q2.** If `new SecureRandom().nextBytes(...)` returns immediately, can you conclude entropy is strong enough?
 
-**Gợi ý:** không. Timing không chứng minh chất lượng entropy hoặc không có vấn đề clone seed. Cần tin cậy OS/provider và quy trình vận hành.
+**Hint:** No. Timing proves neither entropy quality nor absence of cloned seeds. You must rely on trusted OS/providers and operational processes.
 
-**Câu 3.** `SecureRandom.getInstanceStrong()` có luôn tốt hơn `new SecureRandom()` cho mọi request không?
+**Q3.** Is `SecureRandom.getInstanceStrong()` always better than `new SecureRandom()` for every request?
 
-**Gợi ý:** không. Nó phụ thuộc cấu hình/provider, có thể block hoặc có chi phí cao hơn; chọn theo mục tiêu bảo mật và kiểm thử.
+**Hint:** No. It depends on config/providers, may block or cost more; choose based on security goals and empirical testing.
 
-**Câu 4.** Tại sao `SHA256(System.currentTimeMillis())` không tạo khóa AES-256 tốt?
+**Q4.** Why does `SHA256(System.currentTimeMillis())` fail to produce a good AES-256 key?
 
-**Gợi ý:** số byte đầu ra dài 256 bit nhưng entropy đầu vào rất thấp và dễ đoán. Hash không tự tạo entropy.
+**Hint:** Output length is 256 bits, yet input entropy is very low and predictable. Hashing creates no entropy on its own.
 
-**Câu 5.** Container có random pool vật lý độc lập với host Linux không?
+**Q5.** Do containers have a physical random pool independent from the Linux host?
 
-**Gợi ý:** thường không; container chia sẻ kernel host. Cần kiểm tra node/VM/provider.
+**Hint:** Normally no; containers share the host kernel. Inspect the node/VM/provider.
 
-**Câu 6.** Tại sao hai VM khôi phục từ một snapshot có thể gây rủi ro số ngẫu nhiên?
+**Q6.** Why can two VMs restored from one snapshot pose a randomness risk?
 
-**Gợi ý:** nếu trạng thái PRNG bị sao chép và không reseed đúng, hai VM có thể phát ra cùng chuỗi byte.
+**Hint:** If PRNG state was copied without proper reseeding, both VMs can emit the exact same byte sequence.
 
-**Câu 7.** Một DEK được sinh yếu rồi wrap dưới KEK mạnh trong KMS. DEK có tự trở nên an toàn hơn không?
+**Q7.** A weakly generated DEK is wrapped under a strong KMS KEK. Does the DEK automatically become more secure?
 
-**Gợi ý:** không. Wrapping bảo vệ lưu trữ, không tăng entropy của DEK cũ. Nếu DEK dễ đoán cần thay DEK và dữ liệu liên quan.
+**Hint:** No. Wrapping protects storage, not the entropy of the existing DEK. If the DEK is guessable, replace the DEK and affected data.
 
-**Câu 8.** Nonce AES-GCM cần bí mật hay cần duy nhất?
+**Q8.** Does an AES-GCM nonce need secrecy or uniqueness?
 
-**Gợi ý:** thường không cần bí mật, nhưng bắt buộc tuân thủ quy tắc không trùng nonce dưới cùng key. Ngẫu nhiên mạnh không tự bảo đảm không bao giờ trùng ở quy mô bất kỳ.
+**Hint:** Usually no secrecy is needed, yet zero nonce collisions under the same key must be strictly enforced. Strong randomness does not guarantee zero collisions at arbitrary scale.
 
-**Câu 9.** Khi thấy startup chậm ở Java, vì sao không nên kết luận ngay entropy starvation?
+**Q9.** When Java startup is slow, why should you avoid immediately concluding entropy starvation?
 
-**Gợi ý:** có thể do lock contention, CPU, classloading, KMS quota/network, provider hoặc GC. Cần trace/stack/metric phù hợp.
+**Hint:** It could be lock contention, CPU throttling, classloading, KMS quotas/network, provider setup, or GC. Capture traces, stacks, and metrics.
 
-**Câu 10.** Nếu phát hiện toàn bộ DEK sinh trong một giờ dùng seed dễ đoán, bước đổi cấu hình RNG có đủ không?
+**Q10.** If all DEKs created during a one-hour window used a predictable seed, is updating the RNG configuration sufficient?
 
-**Gợi ý:** không. Cần kiểm kê khóa bị ảnh hưởng, thay DEK và mã hóa lại dữ liệu nếu cần, xử lý snapshot/backups và audit.
+**Hint:** No. Inventory affected keys, replace DEKs, re-encrypt data if needed, address snapshots/backups, and audit.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Entropy starvation** xảy ra khi thành phần cần vật liệu ngẫu nhiên khó dự đoán nhưng nguồn entropy/seed **không đủ điều kiện hoặc không sẵn sàng** ở thời điểm khởi tạo hoặc reseed theo thiết kế. Hậu quả có thể là chờ, lỗi hoặc nghiêm trọng hơn: khóa được sinh từ nguồn dễ dự đoán mà không có cảnh báo.
+**Entropy starvation** occurs when a component needs unpredictable random material yet the entropy/seed source **is inadequate or unready** at initialization or reseed time per design. Consequences include waiting, errors, or—far worse—keys generated from predictable sources without warning.
 
-Một hệ thống Java an toàn cần hiểu đúng **`SecureRandom` và provider**, trạng thái random subsystem của OS, sự khác biệt giữa early boot và vận hành bình thường, cùng các rủi ro **VM clone/snapshot, embedded device và KMS/HSM**. Không nên xem CSPRNG như một “bể entropy cạn dần theo byte”, không tự seed bằng timestamp và không dùng PRNG thường để tránh blocking.
+A secure Java system requires understanding **`SecureRandom` and providers**, OS random subsystem readiness, differences between early boot and steady-state operation, and risks across **VM clones/snapshots, embedded devices, and KMS/HSM**. Never think of a CSPRNG as an "entropy bucket drained byte-by-byte," never seed manually with timestamps, and never use ordinary PRNGs to bypass blocking.
 
-Trong quản lý khóa, entropy mạnh là điều kiện đầu vào cho **DEK, HMAC key, private signing key, recovery secret và token**. Những lớp bảo vệ phía sau như KDF, AES-GCM, envelope encryption, KMS/HSM, IAM hay audit **không thể tự khắc phục một khóa vốn đã dễ đoán**. Khi phát hiện nguồn yếu, phải khoanh vùng vật liệu đã sinh và **rotate/re-encrypt/reissue** theo phạm vi ảnh hưởng, không chỉ sửa cấu hình cho các lần tạo khóa tiếp theo.
+In key management, strong entropy is the prerequisite input for **DEKs, HMAC keys, private signing keys, recovery secrets, and tokens**. Downstream protections like KDFs, AES-GCM, envelope encryption, KMS/HSM, IAM, and auditing **cannot repair an already predictable key**. Upon discovering a weak source, isolate generated material and **rotate/re-encrypt/reissue** across the impacted scope—not merely fix configuration for future key creations.
 
-### Tài liệu nền
+### Foundational References
 
-- **NIST SP 800-90A Rev. 1**, *Recommendation for Random Number Generation Using Deterministic Random Bit Generators* — các cơ chế DRBG.
-- **NIST SP 800-90B**, *Recommendation for the Entropy Sources Used for Random Bit Generation* — đặc tính nguồn entropy và health tests.
-- **NIST SP 800-90C**, *Recommendation for Random Bit Generator (RBG) Constructions* — kết hợp nguồn entropy và cơ chế sinh bit ngẫu nhiên.
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — vòng đời, mục đích và độ mạnh khóa.
-- **RFC 4086**, *Randomness Requirements for Security* — yêu cầu nguồn ngẫu nhiên trong hệ thống bảo mật.
-- **Linux manual pages `getrandom(2)`, `random(4)`** — hành vi API ngẫu nhiên và lưu ý trong boot sớm theo phiên bản Linux.
-- **Java SE 17 API: `java.security.SecureRandom`, `java.security.DrbgParameters`, `javax.crypto.KeyGenerator`** — giao diện và khả năng provider trong JCA.
-- **OWASP Cryptographic Storage Cheat Sheet** và **Key Management Cheat Sheet** — thiết kế sử dụng và quản lý vật liệu khóa an toàn.
+- **NIST SP 800-90A Rev. 1**, *Recommendation for Random Number Generation Using Deterministic Random Bit Generators* — DRBG mechanisms.
+- **NIST SP 800-90B**, *Recommendation for the Entropy Sources Used for Random Bit Generation* — entropy source characterization and health tests.
+- **NIST SP 800-90C**, *Recommendation for Random Bit Generator (RBG) Constructions* — combining entropy sources and random bit generation mechanisms.
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key lifecycle, purpose, and cryptographic strength.
+- **RFC 4086**, *Randomness Requirements for Security* — random source requirements in security systems.
+- **Linux manual pages `getrandom(2)`, `random(4)`** — random API behavior and early-boot considerations across Linux versions.
+- **Java SE 17 API: `java.security.SecureRandom`, `java.security.DrbgParameters`, `javax.crypto.KeyGenerator`** — JCA interfaces and provider capabilities.
+- **OWASP Cryptographic Storage Cheat Sheet** and **Key Management Cheat Sheet** — secure usage and management of cryptographic key material.

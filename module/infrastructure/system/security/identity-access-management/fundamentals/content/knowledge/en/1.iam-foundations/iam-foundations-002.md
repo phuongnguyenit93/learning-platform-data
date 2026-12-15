@@ -1,32 +1,32 @@
-# Identity, authentication và authorization
+# Identity, Authentication, and Authorization
 
-## 1. Ba khái niệm tạo nền cho IAM
+## 1. Three concepts that form the foundation of IAM
 
-Trong quản lý danh tính và quyền truy cập (Identity and Access Management — IAM), một yêu cầu truy cập cần được xem xét qua ba câu hỏi:
+In Identity and Access Management (IAM), an access request must be examined through three questions:
 
-1. **Identity — danh tính:** hệ thống đang biểu diễn chủ thể nào?
-2. **Authentication — xác thực:** hệ thống có bằng chứng gì để tin rằng bên gửi yêu cầu kiểm soát thông tin xác thực gắn với danh tính đó?
-3. **Authorization — quyết định quyền truy cập:** chủ thể này có được thực hiện hành động này trên tài nguyên này, trong điều kiện hiện tại hay không?
+1. **Identity:** Which subject is the system representing?
+2. **Authentication:** What evidence does the system have to trust that the requester controls the credentials associated with that identity?
+3. **Authorization:** Is this subject permitted to perform this action on this resource, under the current conditions?
 
-Ví dụ, nhân viên Lan đăng nhập vào hệ thống quản lý chi phí bằng mật khẩu và khóa bảo mật. Hệ thống nhận diện Lan là nhân viên có mã `usr_1042`, xác thực phiên đăng nhập, rồi kiểm tra xem Lan có được duyệt khoản chi `exp_7001` hay không. Đăng nhập thành công chưa trả lời được câu hỏi cuối cùng: Lan có thể chỉ được xem khoản chi của mình, còn quyền duyệt thuộc về quản lý của phòng ban.
+For example, employee Lan signs in to an expense management system using a password and a security key. The system identifies Lan as the employee with ID `usr_1042`, authenticates the login session, and then checks whether Lan is permitted to approve expense `exp_7001`. A successful login does not answer the final question: Lan might only be permitted to view her own expenses, while approval rights belong to her department manager.
 
-| Khái niệm | Câu hỏi trọng tâm | Đầu vào điển hình | Kết quả điển hình |
+| Concept | Core question | Typical input | Typical output |
 | --- | --- | --- | --- |
-| Identity | Chủ thể nào được biểu diễn? | Hồ sơ, định danh, quan hệ với tổ chức | Bản ghi danh tính có mã ổn định |
-| Authentication | Bằng chứng truy cập có hợp lệ không? | Mật khẩu, phản hồi từ authenticator, chứng thư hoặc phiên đã xác thực | Ngữ cảnh xác thực của một principal |
-| Authorization | Yêu cầu cụ thể có được phép không? | Principal, hành động, tài nguyên, chính sách và ngữ cảnh | Cho phép hoặc từ chối, kèm lý do phù hợp |
+| Identity | Which subject is represented? | Profile, identifier, organizational relationship | Identity record with a stable ID |
+| Authentication | Is the access evidence valid? | Password, response from authenticator, certificate, or authenticated session | Authentication context of a principal |
+| Authorization | Is the specific request permitted? | Principal, action, resource, policy, and context | Allow or deny, along with appropriate reason |
 
-Ba khái niệm liên quan chặt chẽ nhưng có trách nhiệm khác nhau. Một hệ thống có xác thực mạnh vẫn có thể lộ dữ liệu nếu kiểm tra quyền sai.
+These three concepts are closely related yet carry different responsibilities. A system with strong authentication can still leak data if permission checks are wrong.
 
-Sau bài này, người học cần giải thích được sự khác nhau giữa ba khái niệm, mô tả một luồng truy cập hoàn chỉnh và nhận ra các lỗi thường gặp khi dùng kết quả xác thực để thay thế quyết định quyền truy cập.
+After this lesson, learners should be able to explain the difference between the three concepts, describe a complete access flow, and recognize common mistakes when using authentication results in place of access permission decisions.
 
-## 2. Identity: mô hình hóa chủ thể trong hệ thống
+## 2. Identity: modeling subjects in the system
 
-### 2.1. Danh tính không chỉ là tên đăng nhập
+### 2.1. Identity is more than a username
 
-Danh tính số là tập hợp định danh và thuộc tính mà một hệ thống dùng để biểu diễn một chủ thể. Chủ thể có thể là con người, ứng dụng, dịch vụ hoặc workload chạy tự động.
+A digital identity is a collection of identifiers and attributes that a system uses to represent a subject. A subject can be a human, an application, a service, or an automated workload.
 
-Một danh tính nhân viên có thể được biểu diễn như sau:
+An employee identity may be represented as follows:
 
 ```json
 {
@@ -39,199 +39,199 @@ Một danh tính nhân viên có thể được biểu diễn như sau:
 }
 ```
 
-Đây là dữ liệu minh họa, không phải schema bắt buộc. Trong thực tế, từng thuộc tính có thể đến từ nguồn khác nhau: bộ phận nhân sự quản lý tình trạng làm việc, hệ thống tài khoản quản lý thông tin đăng nhập, ứng dụng nghiệp vụ quản lý phạm vi quyền.
+This is illustrative data, not a mandatory schema. In practice, individual attributes may come from different sources: HR manages employment status, the account system manages login information, and the business application manages permission scope.
 
-Không nên dùng tên hiển thị hoặc địa chỉ email như một định danh bất biến. Chúng có thể thay đổi; địa chỉ email cũ cũng có thể được cấp lại. Ứng dụng thường cần mã nội bộ ổn định và cơ chế liên kết với định danh bên ngoài.
+Display names or email addresses should not be used as immutable identifiers. They can change; old email addresses can also be reassigned. Applications typically need a stable internal ID and a mechanism for linking to external identifiers.
 
-### 2.2. Phân biệt subject, identity, account, credential và principal
+### 2.2. Distinguishing subject, identity, account, credential, and principal
 
-| Thuật ngữ | Ý nghĩa trong bài | Ví dụ |
+| Term | Meaning in this lesson | Example |
 | --- | --- | --- |
-| Subject | Chủ thể có thể yêu cầu truy cập | Lan hoặc dịch vụ xử lý hóa đơn |
-| Identity | Biểu diễn số của chủ thể trong một miền quản lý | Hồ sơ nhân viên `usr_1042` |
-| Account | Bản ghi tài khoản trong một hệ thống | Tài khoản Lan trong ứng dụng chi phí |
-| Identifier | Giá trị dùng để phân biệt hoặc tham chiếu | Mã người dùng nội bộ |
-| Credential | Thông tin hoặc cơ chế chứng minh quyền kiểm soát danh tính | Mật khẩu, cặp khóa cùng cơ chế chứng minh sở hữu |
-| Principal | Biểu diễn chủ thể trong ngữ cảnh thực thi hoặc kiểm soát truy cập | Người dùng đã được gắn vào yêu cầu hiện tại |
+| Subject | An entity capable of requesting access | Lan or the invoice processing service |
+| Identity | Digital representation of a subject within a management domain | Employee record `usr_1042` |
+| Account | An account record within a system | Lan's account in the expense application |
+| Identifier | A value used to distinguish or reference | Internal user ID |
+| Credential | Information or mechanism proving control over an identity | Password, key pair with proof-of-possession mechanism |
+| Principal | Representation of a subject in an execution or access control context | User attached to the current request |
 
-Cách dùng thuật ngữ có thể khác nhau giữa nền tảng. Điều cần giữ rõ là: hồ sơ danh tính, tài khoản, bí mật xác thực và ngữ cảnh đang thực thi không phải cùng một thứ.
+Terminology usage can vary across platforms. What must remain clear is that an identity profile, an account, authentication secrets, and the active execution context are not the same thing.
 
-Một người có thể có nhiều tài khoản: tài khoản làm việc hằng ngày và tài khoản quản trị đặc quyền. Một dịch vụ cũng có danh tính riêng để truy cập API. Không nên để dịch vụ dùng chung tài khoản của nhân viên, vì cách đó gây khó khăn khi thu hồi quyền, đổi nhân sự và truy vết hành động.
+One person can have multiple accounts: a daily work account and a privileged administrative account. A service also has its own identity to call APIs. Services should not share an employee's account, because doing so creates difficulties when revoking permissions, handling personnel changes, and tracing actions.
 
-### 2.3. Danh tính luôn có phạm vi tin cậy
+### 2.3. Identity always has a trust scope
 
-Mã người dùng `1042` do nhà cung cấp A cấp không tự động chỉ cùng người với mã `1042` do nhà cung cấp B cấp. Khi tích hợp danh tính qua OIDC, ứng dụng thường phân biệt định danh bên ngoài bằng cặp `iss` và `sub` rồi ánh xạ sang mã nội bộ. Không nên mặc định `sub` có giá trị toàn cục giữa mọi issuer hoặc mọi ứng dụng.
+User ID `1042` issued by provider A does not automatically refer to the same person as ID `1042` issued by provider B. When integrating identities via OIDC, applications typically distinguish external identifiers by the pair `iss` and `sub`, then map them to an internal ID. Do not assume `sub` is globally unique across all issuers or all applications.
 
-Trong hệ thống nhiều tổ chức thuê chung dịch vụ, còn cần xét quan hệ thành viên với từng tenant. Một người có thể thuộc nhiều tenant với quyền khác nhau. Việc xác định đúng người không tự động xác định đúng tổ chức mà người đó đang hành động thay mặt.
+In multi-tenant systems, membership relationships with each tenant must also be considered. One person may belong to multiple tenants with different permissions. Identifying the right person does not automatically identify the right organization on whose behalf that person is acting.
 
-Liên kết hai tài khoản cũng là thao tác nhạy cảm. Hai tài khoản có cùng chuỗi email chưa đủ để kết luận có thể gộp; cần quy trình xác minh và chính sách tin cậy phù hợp với nhà cung cấp danh tính.
+Linking two accounts is also a sensitive operation. Two accounts sharing the same email string is insufficient to conclude they can be merged; proper verification processes and trust policies aligned with the identity provider are required.
 
-### 2.4. Identity proofing khác authentication
+### 2.4. Identity proofing differs from authentication
 
-**Identity proofing** là quá trình xác minh các thông tin về chủ thể khi đăng ký hoặc nâng mức tin cậy của danh tính, chẳng hạn đối chiếu hồ sơ nhân sự với giấy tờ theo quy trình của tổ chức.
+**Identity proofing** is the process of verifying information about a subject during registration or when raising the assurance level of an identity, such as matching an HR profile against official documents per organizational procedures.
 
-**Authentication** kiểm tra bằng chứng gắn với tài khoản trong một lần đăng nhập hoặc truy cập. Việc một người chứng minh được quyền kiểm soát hộp thư không tự động chứng minh chức danh, quan hệ lao động hoặc danh tính pháp lý của họ.
+**Authentication** verifies evidence tied to an account during a login or access attempt. That someone proves control over an email inbox does not automatically prove their job title, employment relationship, or legal identity.
 
-Sự phân biệt này giúp tránh thiết kế sai như cho rằng “đã đăng nhập bằng email công ty” đồng nghĩa với “đang là nhân viên có quyền xem mọi dữ liệu nội bộ”.
+This distinction helps avoid flawed designs such as assuming "logged in with a company email" equals "is an employee permitted to view all internal data".
 
-## 3. Authentication: thiết lập sự tin cậy cho một lần truy cập
+## 3. Authentication: establishing trust for an access attempt
 
-### 3.1. Khai báo danh tính chưa phải là xác thực
+### 3.1. Claiming an identity is not authentication
 
-Khi một người điền tên đăng nhập, họ mới **khai báo** danh tính muốn sử dụng. Hệ thống cần kiểm tra bằng chứng thích hợp trước khi chấp nhận khai báo đó.
+When someone enters a username, they are only **claiming** the identity they want to use. The system must verify appropriate evidence before accepting that claim.
 
-Các nhóm yếu tố xác thực thường gặp gồm:
+Common authentication factor categories include:
 
-| Nhóm yếu tố | Ví dụ | Điểm cần hiểu |
+| Factor category | Examples | Key point to understand |
 | --- | --- | --- |
-| Điều người dùng biết | Mật khẩu, mã PIN | Hai mật khẩu vẫn thuộc cùng một nhóm yếu tố |
-| Thứ người dùng sở hữu | Thiết bị giữ khóa, authenticator tạo mã | Cần cơ chế chứng minh quyền kiểm soát, không chỉ khai báo tên thiết bị |
-| Đặc điểm của người dùng | Sinh trắc học | Có thể được dùng cục bộ để mở khóa authenticator |
+| Something the user knows | Password, PIN | Two passwords still belong to the same factor category |
+| Something the user has | Key-holding device, code-generating authenticator | Requires a mechanism to prove control, not just claiming a device name |
+| Characteristic of the user | Biometrics | May be used locally to unlock an authenticator |
 
-MFA sử dụng các yếu tố thuộc những nhóm khác nhau theo cơ chế của giải pháp cụ thể. Chẳng hạn, sinh trắc học có thể chỉ mở khóa khóa riêng trên thiết bị; máy chủ nhận bằng chứng mật mã từ authenticator, không nhất thiết nhận dữ liệu vân tay.
+MFA uses factors from different categories according to the specific solution's mechanism. For instance, biometrics might only unlock a private key on a device; the server receives cryptographic proof from the authenticator rather than necessarily receiving fingerprint data.
 
-Mức độ tin cậy còn phụ thuộc vào khả năng chống phishing, cách đăng ký yếu tố, quy trình khôi phục tài khoản và bảo vệ phiên. Có MFA không có nghĩa mọi phương thức MFA có cùng mức bảo vệ, và cũng không có nghĩa người dùng được thêm quyền nghiệp vụ.
+Confidence levels also depend on phishing resistance, how factors are enrolled, account recovery flows, and session protection. Having MFA does not mean all MFA methods offer the same protection level, nor does it mean the user receives additional business permissions.
 
-### 3.2. Kết quả xác thực là một ngữ cảnh
+### 3.2. The authentication result is a context
 
-Sau khi xác thực thành công, ứng dụng thường biết nhiều hơn một cờ `loggedIn = true`:
+After successful authentication, an application typically knows more than a `loggedIn = true` flag:
 
-- Principal nào đã được xác thực.
-- Nguồn nào đã xác thực principal đó.
-- Thời điểm xác thực và thời hạn sử dụng ngữ cảnh.
-- Phương thức hoặc mức bảo đảm xác thực, nếu được cung cấp và kiểm chứng.
-- Phiên hoặc cơ chế mang thông tin xác thực cho các yêu cầu tiếp theo.
+- Which principal was authenticated.
+- Which source authenticated that principal.
+- Authentication timestamp and context lifetime.
+- Authentication method or assurance level, if provided and verified.
+- Session or mechanism carrying authentication information for subsequent requests.
 
-Một ứng dụng có thể cho phép xem thông tin cơ bản với phiên hiện tại nhưng yêu cầu xác thực lại hoặc tăng cường xác thực trước khi thay đổi yếu tố MFA. Đây thường được gọi là **step-up authentication**. Sau step-up, ứng dụng vẫn phải kiểm tra quyền đối với thao tác đó.
+An application may allow viewing basic information with the current session but require re-authentication or stronger authentication before changing an MFA factor. This is commonly called **step-up authentication**. After step-up, the application still must check permissions for that operation.
 
-### 3.3. Phiên và token duy trì ngữ cảnh truy cập
+### 3.3. Sessions and tokens maintain access context
 
-Người dùng không thường xuyên nhập lại mật khẩu cho mỗi yêu cầu. Thay vào đó, trình duyệt có thể gửi cookie phiên; ứng dụng hoặc workload có thể gửi token.
+Users do not repeatedly re-enter their password for every request. Instead, a browser may send a session cookie; an application or workload may send a token.
 
-Với phiên phía máy chủ, cookie thường chứa một giá trị tham chiếu để máy chủ tìm ngữ cảnh phiên. Với access token, API cần xác minh token theo cơ chế của hệ thống: có thể kiểm tra token JWT tại chỗ hoặc tham chiếu cơ chế kiểm tra token của máy chủ cấp quyền, tùy loại token và kiến trúc.
+For server-side sessions, the cookie typically holds a reference value for the server to look up the session context. For access tokens, the API must verify the token according to the system's mechanism: either verifying a JWT locally or referencing the authorization server's token inspection mechanism, depending on token type and architecture.
 
-Đọc được nội dung token không chứng minh token đáng tin. Với JWT có chữ ký, việc kiểm tra thường bao gồm chữ ký với khóa tin cậy, thuật toán được cho phép, issuer, audience và các ràng buộc thời gian phù hợp. Các yêu cầu như thu hồi hay trạng thái tài khoản cần được xử lý theo thiết kế của hệ thống; một chữ ký hợp lệ không tự giải quyết những yêu cầu đó.
+Being able to read token contents does not prove the token is trustworthy. For signed JWTs, verification typically includes checking the signature with a trusted key, allowed algorithms, issuer, audience, and appropriate time constraints. Requirements such as revocation or account status must be handled according to system design; a valid signature does not resolve those requirements on its own.
 
-JWT được mã hóa biểu diễn bằng Base64url không vì thế mà được bảo mật nội dung. Không đưa bí mật vào token chỉ vì nó trông khó đọc. Với bearer token, bên chiếm được token có thể sử dụng nó trong phạm vi token còn được chấp nhận, nên token cần được bảo vệ khi truyền, lưu và ghi log.
+A JWT encoded using Base64url does not make its contents confidential. Do not place secrets into a token simply because it looks unreadable. For bearer tokens, any party capturing the token can use it within the scope and validity window accepted, so tokens must be protected in transit, storage, and logging.
 
-### 3.4. Không đồng nhất SSO, OAuth và OIDC
+### 3.4. Do not conflate SSO, OAuth, and OIDC
 
-Trong phạm vi nền tảng IAM, có thể phân biệt ngắn gọn:
+Within IAM foundations, they can be briefly distinguished as follows:
 
-- **SSO:** trải nghiệm dùng một lần đăng nhập để truy cập nhiều ứng dụng trong quan hệ tin cậy phù hợp. Mỗi ứng dụng vẫn cần quyết định quyền riêng.
-- **OAuth:** khuôn khổ ủy quyền truy cập, thường dùng access token để client truy cập tài nguyên theo quyền được cấp. OAuth tự nó không phải giao thức đăng nhập người dùng.
-- **OIDC:** lớp danh tính xây trên OAuth 2.0, cung cấp cơ chế để client xác thực người dùng và nhận thông tin danh tính.
+- **SSO:** the experience of using a single sign-in to access multiple applications within an appropriate trust relationship. Each application still must make its own permission decisions.
+- **OAuth:** an access delegation framework, commonly using access tokens for clients to access resources according to granted permissions. OAuth by itself is not a user login protocol.
+- **OIDC:** an identity layer built on OAuth 2.0, providing mechanisms for clients to authenticate users and receive identity information.
 
-ID token và access token có mục đích khác nhau. Không lấy một token bất kỳ xuất hiện sau đăng nhập rồi mặc định dùng được cho mọi API. Token cần đúng loại, đúng bên nhận và được xác minh theo ngữ cảnh sử dụng.
+ID tokens and access tokens serve different purposes. Do not take an arbitrary token obtained after login and assume it works for every API. Tokens must be the right type, for the right recipient, and verified for the usage context.
 
-## 4. Authorization: quyết định cho từng yêu cầu cụ thể
+## 4. Authorization: deciding for each specific request
 
-### 4.1. Quyền truy cập là quan hệ giữa nhiều yếu tố
+### 4.1. Access permission is a relationship among multiple factors
 
-Một cách diễn đạt quyết định quyền truy cập là:
+One way to express an access permission decision is:
 
 ```text
 decision = evaluate(subject, action, resource, context, policy)
 ```
 
-Trong hệ thống chi phí:
+In the expense system:
 
 ```text
-subject  = nhân viên usr_1042, thành viên org_alpha
+subject  = employee usr_1042, member of org_alpha
 action   = expense.approve
-resource = khoản chi exp_7001, thuộc org_alpha và phòng finance
-context  = thời điểm yêu cầu, ngữ cảnh xác thực, trạng thái khoản chi
-policy   = quy tắc duyệt chi của tổ chức
+resource = expense exp_7001, belonging to org_alpha and finance department
+context  = request time, authentication context, expense status
+policy   = organization's expense approval rules
 ```
 
-Một chính sách minh họa có thể yêu cầu đồng thời:
+An illustrative policy might simultaneously require:
 
-1. Người thực hiện đang có tư cách thành viên hợp lệ trong tổ chức sở hữu khoản chi.
-2. Người thực hiện có quyền `expense.approve` trong phạm vi liên quan.
-3. Khoản chi thuộc phòng ban mà người đó được duyệt.
-4. Người thực hiện không phải người tạo khoản chi.
-5. Số tiền không vượt hạn mức và khoản chi đang chờ duyệt.
+1. The actor has valid membership in the organization that owns the expense.
+2. The actor has the `expense.approve` permission within the relevant scope.
+3. The expense belongs to a department the actor is authorized to approve.
+4. The actor is not the creator of the expense.
+5. The amount does not exceed the limit and the expense is pending approval.
 
-Đây là ví dụ nghiệp vụ để thấy tính cụ thể của authorization. Chính sách thực tế phải được tổ chức định nghĩa, không suy ra chỉ từ tên vai trò.
+This is a business example showing the specificity of authorization. Real policies must be defined by the organization, not inferred solely from role names.
 
-### 4.2. Role, permission, scope và ownership không đồng nghĩa
+### 4.2. Role, permission, scope, and ownership are not synonymous
 
-| Khái niệm | Vai trò trong quyết định | Ví dụ |
+| Concept | Role in the decision | Example |
 | --- | --- | --- |
-| Permission | Mô tả hành động được cấp | `expense.approve` |
-| Role | Gom các quyền theo chức năng công việc | `finance_approver` |
-| Scope của OAuth | Diễn đạt phạm vi truy cập được cấp cho token theo hệ thống | `expenses.read` |
-| Ownership | Quan hệ sở hữu giữa chủ thể và tài nguyên | Người tạo một khoản chi |
-| Resource attribute | Thuộc tính của đối tượng đang được truy cập | Tenant, phòng ban, số tiền, trạng thái |
+| Permission | Describes a granted action | `expense.approve` |
+| Role | Groups permissions by job function | `finance_approver` |
+| OAuth Scope | Expresses access scope granted to a token per the system | `expenses.read` |
+| Ownership | Ownership relationship between subject and resource | Creator of an expense |
+| Resource attribute | Attributes of the target object being accessed | Tenant, department, amount, status |
 
-Có role `finance_approver` chưa đủ để duyệt mọi khoản chi của mọi tổ chức. Có scope `expenses.read` cũng chưa chứng minh token được đọc khoản chi bất kỳ. API vẫn cần áp dụng các ràng buộc đối tượng và nghiệp vụ.
+Having the `finance_approver` role is not enough to approve every expense across every organization. Having the `expenses.read` scope also does not prove a token can read any arbitrary expense. The API still must enforce object-level and business constraints.
 
-**RBAC** tổ chức quyền qua vai trò. **ABAC** quyết định quyền dựa trên thuộc tính của chủ thể, tài nguyên, hành động và môi trường. Hai cách này có thể kết hợp: vai trò cung cấp quyền duyệt chi, còn thuộc tính tenant, phòng ban và hạn mức giới hạn nơi quyền đó có hiệu lực.
+**RBAC** organizes permissions via roles. **ABAC** decides permissions based on attributes of the subject, resource, action, and environment. These two approaches can be combined: the role provides expense approval permission, while tenant, department, and limit attributes restrict where that permission takes effect.
 
-### 4.3. Kiểm tra ở nơi thực thi hành động
+### 4.3. Check at the point of action execution
 
-Ẩn nút “Duyệt” trên giao diện giúp người dùng hiểu họ có thể làm gì, nhưng không thực thi được ranh giới bảo mật. Một client khác vẫn có thể gửi HTTP request trực tiếp.
+Hiding the "Approve" button in the UI helps users understand what they can do, but it does not enforce a security boundary. Another client can still send an HTTP request directly.
 
-Máy chủ hoặc dịch vụ thực thi hành động phải kiểm tra quyền. Trong kiến trúc có API gateway, gateway có thể kiểm tra token hoặc quyền tổng quát; dịch vụ nắm dữ liệu nghiệp vụ vẫn cần kiểm tra những điều mà gateway không biết, chẳng hạn chủ sở hữu, tenant và trạng thái tài nguyên.
+The server or service executing the action must check permissions. In architectures with an API gateway, the gateway may validate tokens or general permissions; the service holding business data still must check things the gateway does not know, such as owner, tenant, and resource status.
 
-Điều này áp dụng cho từng đối tượng và từng thao tác. Việc đã được phép mở danh sách không bảo đảm được phép đọc chi tiết, sửa hoặc xuất dữ liệu của mọi đối tượng trong danh sách đó.
+This applies to every object and every operation. Being allowed to open a list does not guarantee permission to read details, modify, or export data for every object in that list.
 
-### 4.4. Áp dụng ít quyền nhất và mặc định từ chối
+### 4.4. Apply least privilege and default deny
 
-Nguyên tắc ít quyền nhất yêu cầu chỉ cấp những quyền cần thiết, trong phạm vi và thời gian cần thiết. Mặc định từ chối nghĩa là khi không có căn cứ cho phép hợp lệ, hệ thống không thực hiện hành động được bảo vệ.
+The least privilege principle requires granting only the permissions needed, within the necessary scope and timeframe. Default deny means that without a valid basis for allowing access, the system does not perform the protected action.
 
-Ví dụ, nếu dịch vụ không lấy được dữ liệu thành viên để kiểm tra quyền duyệt chi, không được tự cho phép chỉ để tránh gián đoạn. Cần có cách xử lý lỗi và trải nghiệm phù hợp nhưng vẫn giữ ranh giới truy cập.
+For example, if a service cannot retrieve membership data to check approval rights, it must not allow the action just to avoid disruption. Proper error handling and user experience are needed while still preserving access boundaries.
 
-Các endpoint công khai có thể chủ động cho phép truy cập ẩn danh theo chính sách. Authorization vẫn tồn tại trong trường hợp đó: chính sách quyết định rằng chủ thể ẩn danh được thực hiện một số hành động cụ thể.
+Public endpoints may actively allow anonymous access per policy. Authorization still exists in that case: the policy decides that an anonymous subject may perform certain specific actions.
 
-## 5. Ghép ba khái niệm trong một luồng truy cập
+## 5. Combining the three concepts in an access flow
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant I as Dịch vụ danh tính
-    participant C as Ứng dụng client
-    participant A as API chi phí
-    participant P as Kiểm tra chính sách
-    participant D as Dữ liệu nghiệp vụ
-    U->>I: Đăng nhập và cung cấp bằng chứng
-    I-->>C: Hoàn tất luồng đăng nhập theo giao thức
-    C->>A: Yêu cầu duyệt khoản chi và bằng chứng truy cập
-    A->>A: Xác minh bằng chứng, thiết lập principal
-    A->>D: Nạp thuộc tính khoản chi trong phạm vi kiểm soát
-    D-->>A: Tenant, phòng ban, chủ sở hữu, trạng thái
-    A->>P: Principal + hành động + tài nguyên + ngữ cảnh
-    P-->>A: Cho phép hoặc từ chối
-    alt Được phép
-        A->>D: Cập nhật có kiểm soát tính nhất quán
-        A-->>C: Kết quả thành công
-    else Bị từ chối
-        A-->>C: Phản hồi từ chối phù hợp
+    actor U as User
+    participant I as Identity Service
+    participant C as Client App
+    participant A as Expense API
+    participant P as Policy Check
+    participant D as Business Data
+    U->>I: Sign in and provide evidence
+    I-->>C: Complete login flow per protocol
+    C->>A: Request to approve expense with access evidence
+    A->>A: Verify evidence, establish principal
+    A->>D: Load expense attributes within controlled scope
+    D-->>A: Tenant, department, owner, status
+    A->>P: Principal + action + resource + context
+    P-->>A: Allow or deny
+    alt Allowed
+        A->>D: Update with consistency controls
+        A-->>C: Success result
+    else Denied
+        A-->>C: Appropriate denial response
     end
 ```
 
-Sơ đồ mô tả các trách nhiệm logic; không bắt buộc hệ thống có một dịch vụ chính sách độc lập. Điều quan trọng là có điểm xác minh bằng chứng truy cập, có điểm quyết định quyền và có điểm thực thi quyết định trước hành động được bảo vệ.
+The diagram describes logical responsibilities; the system is not required to have a standalone policy service. What matters is having a point that verifies access evidence, a point that decides permissions, and a point that enforces the decision before the protected action.
 
-Một luồng thành công cần phân biệt các kết luận sau:
+A successful flow must distinguish the following conclusions:
 
-- **Identity:** `usr_1042` ánh xạ đến đúng chủ thể trong miền tin cậy.
-- **Authentication:** yêu cầu mang bằng chứng truy cập hợp lệ theo cơ chế đang sử dụng.
-- **Authorization:** chủ thể có quyền duyệt chính khoản chi này với trạng thái hiện tại.
-- **Audit:** hệ thống ghi được ai đã yêu cầu hành động gì, trên đối tượng nào, kết quả ra sao.
+- **Identity:** `usr_1042` maps to the correct subject within the trust domain.
+- **Authentication:** the request carries valid access evidence per the mechanism in use.
+- **Authorization:** the subject has permission to approve this specific expense in its current state.
+- **Audit:** the system records who requested what action, on which object, and with what outcome.
 
-## 6. Ví dụ kiểm soát truy cập ở API
+## 6. Access control example in an API
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 POST /api/expenses/exp_7001/approve
 Authorization: Bearer <access-token>
 Content-Type: application/json
 
-{"comment": "Đủ chứng từ"}
+{"comment": "Sufficient receipts"}
 ```
 
-Đoạn mã giả sau minh họa thứ tự trách nhiệm, không phải mã triển khai mật mã hoặc thư viện bảo mật:
+The following pseudocode illustrates the order of responsibilities, not cryptographic or security library implementation code:
 
 ```text
 function approveExpense(request):
@@ -272,75 +272,75 @@ function approveExpense(request):
     return successResponse()
 ```
 
-Các điểm cần hiểu từ ví dụ:
+Key points to understand from the example:
 
-- `accessVerifier` kiểm tra bằng chứng trước khi xây dựng principal. API không nhận `userId` do client tự gửi rồi coi đó là người đã xác thực.
-- Tenant mà client chọn chỉ là yêu cầu về ngữ cảnh. Máy chủ phải xác minh tư cách thành viên trước khi dùng tenant đó để truy cập dữ liệu.
-- Truy vấn tài nguyên được giới hạn bằng tenant đã được kiểm tra. Chính sách còn kiểm tra quyền và các điều kiện nghiệp vụ trên tài nguyên.
-- Việc kiểm tra trạng thái và cập nhật cần cơ chế nhất quán phù hợp, như khóa hoặc cập nhật có điều kiện. Nếu dữ liệu thay đổi sau kiểm tra, quyết định cũ có thể không còn đúng.
-- Log cần phục vụ truy vết nhưng không chứa mật khẩu, bearer token hoặc dữ liệu nhạy cảm không cần thiết.
+- `accessVerifier` checks evidence before building the principal. The API does not accept a client-supplied `userId` and treat that as an authenticated user.
+- The tenant selected by the client is only a context request. The server must verify membership before using that tenant to access data.
+- Resource queries are scoped by the verified tenant. The policy also checks permissions and business conditions on the resource.
+- State checks and updates require an appropriate consistency mechanism, such as locking or conditional updates. If data changes after the check, the prior decision may no longer hold.
+- Logs must support traceability without containing passwords, bearer tokens, or unnecessary sensitive data.
 
-Trong HTTP API, `401` thường thể hiện yêu cầu chưa có thông tin xác thực hợp lệ cho tài nguyên được bảo vệ; `403` thường thể hiện việc truy cập bị từ chối. Một số API chủ động trả `404` để hạn chế tiết lộ sự tồn tại của đối tượng. Hợp đồng API cần quy định cách phản hồi nhất quán; không để thông báo lỗi tiết lộ chi tiết tài nguyên cho bên không có quyền.
+In HTTP APIs, `401` typically indicates the request lacks valid authentication credentials for a protected resource; `403` typically indicates access is denied. Some APIs intentionally return `404` to limit disclosing object existence. The API contract should specify consistent response behavior; error messages must not leak resource details to unauthorized parties.
 
-## 7. Quyền và ngữ cảnh xác thực thay đổi theo thời gian
+## 7. Permissions and authentication context change over time
 
-Xác thực thành công là kết quả tại một thời điểm. Sau đó, nhân viên có thể chuyển phòng ban, bị khóa tài khoản hoặc hết thời hạn được cấp quyền quản trị.
+Successful authentication is a point-in-time result. Afterward, an employee might transfer departments, have their account locked, or reach the expiration of granted administrative rights.
 
-Nếu token còn chứa role cũ và API chỉ dựa vào token đó cho tới khi hết hạn, thay đổi quyền có thể chưa có hiệu lực ngay. Vì vậy, hệ thống cần xác định rõ:
+If a token still holds an old role and the API relies solely on that token until expiration, permission changes may not take effect immediately. Therefore, the system must clearly define:
 
-- Thời gian tối đa có thể chấp nhận quyền cũ tiếp tục được sử dụng.
-- Thao tác nào cần lấy dữ liệu quyền hoặc trạng thái tài khoản mới hơn.
-- Khi nào cần thu hồi phiên, token hoặc grant theo cơ chế được hỗ trợ.
-- Cách xử lý công việc chạy nền và quyền của workload khi chủ sở hữu hoặc mục đích sử dụng thay đổi.
+- The maximum acceptable duration for old permissions to continue being used.
+- Which operations require fetching fresher permission or account status data.
+- When sessions, tokens, or grants must be revoked per supported mechanisms.
+- How background jobs and workload permissions are handled when owners or intended purposes change.
 
-Khóa tài khoản trong một kho danh tính không tự bảo đảm mọi phiên và mọi token đã phát hành đều ngừng hoạt động ngay. Đây là vấn đề phối hợp giữa vòng đời danh tính, xác thực, quản lý phiên và thực thi quyền.
+Locking an account in an identity store does not guarantee that all issued sessions and tokens stop working immediately. This is a coordination problem across identity lifecycle, authentication, session management, and permission enforcement.
 
-Với workload, nguyên tắc vẫn tương tự: xác thực dịch vụ gọi đến, xác định quyền cần thiết cho công việc của nó, giới hạn tài nguyên được truy cập và thu hồi thông tin xác thực khi workload ngừng hoạt động. Không cần có người nhập mật khẩu thì mới có authentication.
+For workloads, the principles remain similar: authenticate the calling service, determine the permissions needed for its job, restrict accessible resources, and revoke credentials when the workload stops operating. Authentication does not require a human typing a password.
 
-## 8. Những nhầm lẫn dễ gây lỗ hổng
+## 8. Confusions that easily lead to vulnerabilities
 
-| Nhầm lẫn | Vì sao sai | Hướng xử lý |
+| Confusion | Why it is wrong | Remediation direction |
 | --- | --- | --- |
-| Đăng nhập được thì đọc được mọi API | Authentication chưa trả lời quyền đối với hành động và tài nguyên | Kiểm tra authorization tại API thực thi |
-| Có MFA thì được quyền quản trị | MFA tăng độ tin cậy của xác thực, không tự cấp đặc quyền | Cấp quyền quản trị theo chính sách và phạm vi rõ ràng |
-| Frontend đã ẩn nút nên backend không cần kiểm tra | Client có thể bị thay thế hoặc sửa đổi | Thực thi quyền phía máy chủ |
-| UUID khó đoán nên không cần kiểm tra chủ sở hữu | Độ khó đoán không tạo ra quyền truy cập | Kiểm tra đối tượng, tenant và hành động |
-| JWT giải mã được nghĩa là token hợp lệ | Giải mã biểu diễn không xác minh nguồn phát hành hay bên nhận | Xác minh token bằng cơ chế tin cậy |
-| Scope đọc dữ liệu cho phép đọc mọi bản ghi | Scope không nhất thiết chứa toàn bộ điều kiện nghiệp vụ | Kết hợp scope với ràng buộc đối tượng |
-| Email giống nhau thì hai tài khoản là một | Email có phạm vi tin cậy, có thể thay đổi hoặc được cấp lại | Liên kết qua quy trình xác minh phù hợp |
-| Đăng xuất một ứng dụng là chấm dứt mọi phiên SSO | Phiên ứng dụng và phiên nhà cung cấp có thể có vòng đời khác nhau | Thiết kế hành vi đăng xuất và thu hồi rõ ràng |
-| Chỉ kiểm tra quyền lúc đăng nhập là đủ | Quyền, tài nguyên và trạng thái nghiệp vụ thay đổi | Kiểm tra quyền trên từng yêu cầu được bảo vệ |
+| Being logged in means reading all APIs | Authentication does not answer permissions for actions and resources | Check authorization in the executing API |
+| Having MFA means administrative privileges | MFA raises authentication assurance, does not grant privileges | Grant admin rights via clear policies and scopes |
+| Frontend hid the button so backend doesn't need to check | Clients can be replaced or modified | Enforce permissions server-side |
+| UUIDs are hard to guess so ownership check is unnecessary | Unpredictability does not create access rights | Check object, tenant, and action |
+| Decodable JWT means valid token | Decoding representation does not verify issuer or audience | Verify token via trusted mechanism |
+| Read scope allows reading every record | Scopes do not necessarily capture all business conditions | Combine scopes with object-level constraints |
+| Same email means two accounts are one | Email has a trust scope, can change, or be reassigned | Link via appropriate verification process |
+| Logging out of one app ends all SSO sessions | App sessions and provider sessions can have different lifecycles | Design logout and revocation behavior explicitly |
+| Checking permissions only at login is enough | Permissions, resources, and business state change | Check permissions on each protected request |
 
-## 9. Tự kiểm tra qua tình huống
+## 9. Scenario self-check
 
-### Tình huống 1: xác thực hợp lệ nhưng sai chủ sở hữu
+### Scenario 1: valid authentication but wrong owner
 
-Minh đăng nhập hợp lệ và gọi `GET /api/expenses/exp_8002`. Khoản chi này thuộc đồng nghiệp khác, còn Minh chỉ có quyền đọc khoản chi do mình tạo.
+Minh signs in validly and calls `GET /api/expenses/exp_8002`. This expense belongs to a colleague, while Minh only has permission to read expenses he created.
 
-**Phân tích:** authentication đã thành công. Authorization phải từ chối vì quan hệ với đối tượng không thỏa chính sách. Việc client biết mã khoản chi không thay đổi quyền.
+**Analysis:** authentication succeeded. Authorization must deny because the relationship to the object does not satisfy the policy. The client knowing the expense ID does not change permissions.
 
-### Tình huống 2: cùng người dùng, khác tổ chức
+### Scenario 2: same user, different organizations
 
-Lan là người duyệt chi của `org_alpha` và là thành viên thông thường của `org_beta`. Lan chọn `org_beta` trên giao diện rồi gửi yêu cầu duyệt chi của tổ chức đó.
+Lan is an expense approver in `org_alpha` and a regular member in `org_beta`. Lan selects `org_beta` in the UI and submits a request to approve an expense in that organization.
 
-**Phân tích:** identity của Lan không đổi nhưng quyền phụ thuộc tenant đang xét. Role tại `org_alpha` không được tự động áp dụng sang `org_beta`. Máy chủ cần kiểm tra quan hệ thành viên và quyền trong đúng tenant sở hữu tài nguyên.
+**Analysis:** Lan's identity has not changed, but permissions depend on the tenant under evaluation. A role in `org_alpha` must not automatically apply to `org_beta`. The server must check membership and permissions within the exact tenant that owns the resource.
 
-### Tình huống 3: tài khoản vừa bị thu hồi quyền
+### Scenario 3: account just had permissions revoked
 
-Một nhân viên đã bị gỡ role quản trị nhưng vẫn giữ access token còn hạn có role cũ.
+An employee had their admin role removed, but still holds an unexpired access token containing the old role.
 
-**Phân tích:** token có thể vẫn vượt qua kiểm tra mật mã và thời gian. Vấn đề là độ mới của thông tin quyền cùng cơ chế thu hồi. Thiết kế phải đáp ứng thời hạn thu hồi quyền đã cam kết, đặc biệt với thao tác đặc quyền.
+**Analysis:** the token may still pass cryptographic and time checks. The issue is the freshness of permission data and revocation mechanisms. The design must meet the committed permission revocation window, especially for privileged operations.
 
-### Tình huống 4: dịch vụ gọi dịch vụ
+### Scenario 4: service calling service
 
-Dịch vụ xuất báo cáo dùng danh tính workload để đọc dữ liệu tổng hợp. Nó gửi yêu cầu xóa một tài khoản người dùng.
+The report export service uses a workload identity to read aggregated data. It sends a request to delete a user account.
 
-**Phân tích:** có thể xác thực thành công danh tính dịch vụ nhưng phải từ chối hành động xóa vì vượt phạm vi được cấp. Danh tính máy không mặc nhiên có nhiều quyền hơn danh tính con người.
+**Analysis:** the service identity may authenticate successfully, but the delete action must be denied because it exceeds the granted scope. Machine identities do not automatically hold more permissions than human identities.
 
-## 10. Ghi nhớ để đọc các chủ đề IAM tiếp theo
+## 10. Takeaways for reading subsequent IAM topics
 
-Identity cung cấp mô hình về chủ thể; authentication thiết lập sự tin cậy vào bằng chứng truy cập; authorization quyết định hành động nào được phép trên tài nguyên nào trong ngữ cảnh cụ thể.
+Identity provides the model of a subject; authentication establishes trust in access evidence; authorization decides which actions are allowed on which resources in a specific context.
 
-Khi học MFA và quản lý phiên, hãy theo dõi độ tin cậy và vòng đời của ngữ cảnh xác thực. Khi học RBAC, ABAC và đặc quyền, hãy theo dõi cách biểu diễn, giới hạn và thu hồi quyền. Khi học SSO, OAuth/OIDC và liên kết danh tính, hãy theo dõi ranh giới tin cậy giữa các hệ thống. Khi học kiểm toán, hãy bảo đảm có thể liên hệ hành động với principal, tài nguyên và quyết định quyền tương ứng.
+When studying MFA and session management, pay attention to the trust level and lifecycle of the authentication context. When studying RBAC, ABAC, and privileges, pay attention to how permissions are represented, scoped, and revoked. When studying SSO, OAuth/OIDC, and identity federation, pay attention to trust boundaries between systems. When studying auditing, ensure actions can be linked to the corresponding principal, resource, and permission decision.
 
-Một cách kiểm tra thiết kế hữu ích là lấy một yêu cầu cụ thể và lần lượt chỉ ra: danh tính nào đang được sử dụng, bằng chứng nào đã được kiểm chứng, chính sách nào cho phép hành động và thành phần nào thực thi quyết định đó.
+A useful design check is to take a specific request and trace step by step: which identity is being used, what evidence was verified, which policy permits the action, and which component enforces that decision.

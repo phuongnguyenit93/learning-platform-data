@@ -1,21 +1,21 @@
-# Bảo vệ TLS trên đường truyền
+# Protecting TLS in transit
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **Transport Layer Security (TLS)** là lớp bảo vệ bắt buộc khi truyền **access token, refresh token, authorization code** và credential của OAuth 2.0.
-- Hiểu **confidentiality, integrity, server authentication** mà TLS cung cấp, đồng thời phân biệt chúng với chữ ký JWT, phân quyền API và tính bí mật của token sau khi đã đến đích.
-- Mô tả những kết nối cần HTTPS/TLS trong luồng **client – Authorization Server – Resource Server**, kể cả khi có **API gateway, reverse proxy, load balancer** hoặc service mesh.
-- Nhận diện lỗi nguy hiểm như gửi Bearer token qua HTTP, bỏ kiểm tra chứng chỉ/hostname, redirect xuống HTTP, lộ token qua URL và cấu hình sai TLS termination.
-- Phân biệt **TLS một chiều** với **mutual TLS (mTLS)** và hiểu khi nào certificate-bound access token giúp giảm rủi ro bị sao chép token.
-- Thiết kế checklist kiểm thử và vận hành TLS phù hợp với hệ thống Java và API bảo vệ bằng token.
+- Explain why **Transport Layer Security (TLS)** is a mandatory protection layer when transmitting **access tokens, refresh tokens, authorization codes**, and OAuth 2.0 credentials.
+- Understand the **confidentiality, integrity, and server authentication** provided by TLS, and distinguish them from JWT signatures, API authorization, and token confidentiality after reaching the destination.
+- Describe which connections require HTTPS/TLS in the **client – Authorization Server – Resource Server** flow, including when an **API gateway, reverse proxy, load balancer**, or service mesh is present.
+- Recognize dangerous errors such as sending Bearer tokens over HTTP, disabling certificate/hostname verification, redirecting down to HTTP, leaking tokens in URLs, and misconfiguring TLS termination.
+- Distinguish **one-way TLS** from **mutual TLS (mTLS)** and understand when certificate-bound access tokens help reduce the risk of token copying.
+- Design TLS testing and operational checklists tailored to Java systems and token-protected APIs.
 
-## 1. Vì sao token phải được bảo vệ khi truyền qua mạng?
+## 1. Why must tokens be protected while traversing the network?
 
-Một **Bearer access token** thường hoạt động theo nguyên tắc: bên nào đang nắm giữ giá trị token đều có thể thử gửi token đó đến Resource Server. API sẽ kiểm tra issuer, audience, scope, thời hạn, trạng thái và quyền theo tài nguyên, nhưng **bản sao token còn hợp lệ** vẫn có giá trị đối với kẻ tấn công.
+A **Bearer access token** generally operates on the principle that any party holding the token value can attempt to send it to the Resource Server. The API will check the issuer, audience, scope, lifetime, state, and resource permissions, yet **a still-valid token copy** remains valuable to an attacker.
 
-Ví dụ một client gửi:
+Suppose a client sends:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -23,123 +23,123 @@ Host: orders.example.test
 Authorization: Bearer EXAMPLE_ACCESS_TOKEN
 ~~~
 
-Nếu request được truyền dưới dạng HTTP không mã hóa trên một mạng mà kẻ tấn công quan sát được, giá trị trong **Authorization header** có thể bị đọc hoặc sao chép. Một bearer token bị đánh cắp có thể bị tái sử dụng cho các request khác cho đến khi token hết hạn, bị thu hồi, hoặc bị cơ chế ràng buộc bên gửi/nghiệp vụ ngăn chặn.
+If the request is sent as unencrypted HTTP over a network an attacker can observe, the value in the **Authorization header** can be read or copied. A stolen bearer token can be reused on other requests until it expires, is revoked, or is stopped by sender-binding/business controls.
 
-**TLS** tạo một kênh truyền được bảo vệ giữa các đầu mút của kết nối. Với HTTPS, HTTP chạy trên kênh TLS. Khi TLS được thiết lập và xác minh đúng:
+**TLS** creates a protected channel between the endpoints of a connection. With HTTPS, HTTP runs over a TLS channel. When TLS is properly established and verified:
 
-- **Confidentiality – tính bí mật:** bên nghe lén mạng không thể đọc nội dung HTTP, bao gồm Bearer token và response, chỉ bằng cách quan sát gói tin.
-- **Integrity – tính toàn vẹn:** kẻ tấn công ở giữa không thể âm thầm sửa HTTP request/response trong kênh bảo vệ mà không bị phát hiện theo cơ chế giao thức.
-- **Authentication – xác thực đầu mút:** client xác minh mình đang kết nối đến máy chủ có danh tính phù hợp với hostname được yêu cầu và chuỗi tin cậy chứng chỉ.
+- **Confidentiality:** passive network eavesdroppers cannot read HTTP contents, including Bearer tokens and responses, merely by inspecting packets.
+- **Integrity:** an in-path attacker cannot silently modify HTTP requests/responses within the protected channel without detection by the protocol.
+- **Authentication:** the client verifies it is connecting to a server whose identity matches the requested hostname and a trusted certificate chain.
 
-> **Điểm cốt lõi:** TLS bảo vệ **token đang được truyền qua một kết nối đã xác minh**. TLS không tự kiểm tra quyền nghiệp vụ, không làm token hết hạn và không tự ngăn bản sao token bị đánh cắp từ trình duyệt, log hoặc máy chủ đích.
+> **Core point:** TLS protects **tokens in transit over a verified connection**. TLS does not verify business permissions, does not expire tokens, and does not prevent token copies from being stolen from browsers, logs, or destination servers.
 
-## 2. TLS ở đâu trong mô hình OAuth 2.0/OIDC?
+## 2. Where does TLS fit in OAuth 2.0/OIDC?
 
-Một hệ thống thường gồm:
+A typical system consists of:
 
-- **Client**: web app, native app, backend service hoặc worker.
-- **Authorization Server (AS)**: nơi phát hành token và xử lý authorization code/refresh token.
-- **Resource Server (RS)**: nơi nhận access token để bảo vệ API.
-- **Identity Provider/OpenID Provider** trong ngữ cảnh OIDC: cung cấp các endpoint và claims xác thực phù hợp.
+- **Client**: web app, native app, backend service, or worker.
+- **Authorization Server (AS)**: issues tokens and processes authorization codes/refresh tokens.
+- **Resource Server (RS)**: receives access tokens to protect APIs.
+- **Identity Provider/OpenID Provider** in an OIDC context: provides appropriate authentication endpoints and claims.
 
-Các kết nối có thể mang dữ liệu nhạy cảm:
+Connections that can carry sensitive data:
 
-| Luồng | Dữ liệu nhạy cảm có thể đi qua | Yêu cầu bảo vệ |
+| Flow | Sensitive data that may traverse | Protection requirement |
 | --- | --- | --- |
-| Trình duyệt ↔ Authorization endpoint | Cookie phiên, trạng thái đăng nhập, authorization code trong redirect, tham số OIDC. | HTTPS/TLS đúng tên host, cookie an toàn, chống nhầm redirect. |
-| Client → Token endpoint | Authorization code, PKCE code_verifier, client authentication, refresh token. | **TLS bắt buộc**, kiểm chứng chỉ máy chủ, không ghi request body chứa secret. |
-| Client → Resource Server | **Access token** ở Authorization header và dữ liệu nghiệp vụ. | **HTTPS/TLS**, kiểm đúng host/API đích và tránh lộ token ở proxy/log. |
-| RS → Introspection endpoint | Token cần tra cứu, credential dùng xác thực RS và kết quả trạng thái. | TLS, xác thực đúng endpoint và chính sách truy cập. |
-| Client → Revocation endpoint | Refresh/access token cần thu hồi, thông tin xác thực client nếu có. | TLS và giới hạn dữ liệu log. |
-| Service → Service | Access token, user context, kết quả API nhạy cảm. | TLS hoặc mTLS cho hop liên quan, kèm kiểm tra audience và policy. |
+| Browser ↔ Authorization endpoint | Session cookies, login state, authorization code in redirects, OIDC parameters. | HTTPS/TLS with correct hostname, secure cookies, redirect validation. |
+| Client → Token endpoint | Authorization code, PKCE code_verifier, client authentication, refresh token. | **Mandatory TLS**, server certificate validation, never log request bodies containing secrets. |
+| Client → Resource Server | **Access token** in Authorization header and business data. | **HTTPS/TLS**, verify target host/API, prevent token leaks in proxies/logs. |
+| RS → Introspection endpoint | Token being queried, RS authentication credentials, and status result. | TLS, authenticate the right endpoint and enforce access policy. |
+| Client → Revocation endpoint | Refresh/access token to revoke, client authentication if applicable. | TLS and restricted log data. |
+| Service → Service | Access token, user context, sensitive API responses. | TLS or mTLS for relevant hops, plus audience and policy checks. |
 
-Sơ đồ đơn giản:
+Simple diagram:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant AS as Authorization Server
     participant RS as Resource Server
-    C->>AS: HTTPS /authorize và /token
-    Note over C,AS: TLS bảo vệ code, verifier, client credential, RT
-    AS-->>C: Access token / refresh token theo chính sách
+    C->>AS: HTTPS /authorize and /token
+    Note over C,AS: TLS protects code, verifier, client credentials, RT
+    AS-->>C: Access token / refresh token per policy
     C->>RS: HTTPS + Authorization: Bearer AT
-    Note over C,RS: TLS bảo vệ AT trong kết nối
-    RS->>RS: Kiểm token, audience, scope, quyền tài nguyên
-    RS-->>C: HTTPS + phản hồi nghiệp vụ
+    Note over C,RS: TLS protects AT on the connection
+    RS->>RS: Verify token, audience, scope, resource permissions
+    RS-->>C: HTTPS + business response
 ~~~
 
-**Authorization code không phải access token** và **refresh token không được gửi đến API nghiệp vụ**. Tuy khác mục đích, cả hai vẫn là credential nhạy cảm trên đường truyền và cần bảo vệ TLS.
+**An authorization code is not an access token**, and **refresh tokens must not be sent to business APIs**. Though differing in purpose, both remain sensitive credentials in transit and require TLS protection.
 
-Việc triển khai có thể thêm proxy, CDN hoặc gateway. Khi đó sơ đồ một kết nối cần được mở rộng thành **nhiều hop TLS**.
+Real deployments may introduce proxies, CDNs, or gateways. In those cases, the single-connection diagram expands into **multiple TLS hops**.
 
-## 3. Một kết nối HTTPS thực sự an toàn cần những gì?
+## 3. What does a truly secure HTTPS connection require?
 
-Khi client kết nối tới:
+When a client connects to:
 
 ~~~text
 https://identity.example.test/oauth2/token
 ~~~
 
-việc URL bắt đầu bằng **https://** chỉ là bước đầu. Client và server phải hoàn tất một TLS handshake hợp lệ, bao gồm kiểm tra những thuộc tính quan trọng.
+starting the URL with **https://** is only the first step. Client and server must complete a valid TLS handshake, including verifying critical properties.
 
-### 3.1 Xác minh chuỗi chứng chỉ
+### 3.1 Certificate chain validation
 
-Máy chủ xuất trình chứng chỉ và bằng chứng về quyền sở hữu khóa tương ứng. Client xác minh chuỗi chứng chỉ theo **trust store** hoặc chính sách tin cậy được cấu hình.
+The server presents its certificate and proof of possession of the corresponding private key. The client validates the certificate chain against a configured **trust store** or trust policy.
 
-Nếu chứng chỉ tự ký, không thuộc CA tin cậy hoặc chain thiếu/cấu hình sai, client nên **từ chối kết nối** trừ khi một trust anchor đã được cài đặt an toàn theo quy trình quản trị riêng.
+If the certificate is self-signed, outside a trusted CA, or has an incomplete/misconfigured chain, the client should **reject the connection** unless a trust anchor has been securely installed through a dedicated governance process.
 
-Không tạo một **TrustManager chấp nhận mọi chứng chỉ** chỉ để “fix lỗi SSL”. Khi đó client không còn xác nhận thực sự đã kết nối đến Authorization Server hay máy chủ của kẻ tấn công.
+Never create an **all-trusting TrustManager** just to "fix SSL errors." Doing so means the client can no longer confirm whether it connected to the real Authorization Server or an attacker's server.
 
-### 3.2 Xác minh hostname của server
+### 3.2 Server hostname verification
 
-Ngay cả khi một chứng chỉ thuộc CA đáng tin, nó vẫn phải phù hợp với **hostname đích** theo quy tắc xác minh tên.
+Even when a certificate belongs to a trusted CA, it must still match the **target hostname** per naming rules.
 
-Ví dụ:
+For example:
 
 ~~~text
-Endpoint định gọi: identity.example.test
-Chứng chỉ chỉ hợp lệ cho: unrelated.example.test
-Kết luận: từ chối vì hostname không khớp
+Intended endpoint: identity.example.test
+Certificate valid only for: unrelated.example.test
+Conclusion: reject due to hostname mismatch
 ~~~
 
-Bỏ kiểm tra hostname làm tăng khả năng kẻ tấn công dùng chứng chỉ hợp lệ cho **tên miền khác** để đánh lừa client.
+Disabling hostname verification enables an attacker to use a valid certificate for **another domain** to deceive the client.
 
-### 3.3 Giao thức và bộ mã hóa phù hợp
+### 3.3 Appropriate protocols and cipher suites
 
-Hệ thống nên dùng phiên bản TLS và cấu hình thuật toán hiện đại được nền tảng hỗ trợ. Trong các hệ thống mới, **TLS 1.3** thường là lựa chọn ưu tiên; **TLS 1.2** vẫn có thể sử dụng khi cấu hình phù hợp. Không nên dựa vào SSL lỗi thời hay phiên bản TLS cũ không đáp ứng baseline bảo mật của tổ chức.
+Systems should use modern TLS versions and algorithm configurations supported by the platform. In new systems, **TLS 1.3** is usually preferred; **TLS 1.2** remains usable when properly configured. Never rely on obsolete SSL or legacy TLS versions failing the organization's security baseline.
 
-Điều quan trọng không phải chỉ là ghi “hỗ trợ TLS 1.3” trong tài liệu, mà là:
+What matters is not just writing "supports TLS 1.3" in documentation, but ensuring:
 
-- Dịch vụ thực tế không đàm phán xuống giao thức/cipher bị cấm.
-- Chứng chỉ và khóa riêng được quản lý đúng.
-- Client và server xác minh các đặc tính phiên TLS cần thiết.
-- Các thư viện TLS/runtime được cập nhật để nhận bản vá bảo mật.
+- Services never negotiate down to prohibited protocols/ciphers.
+- Certificates and private keys are managed properly.
+- Clients and servers verify required TLS session properties.
+- TLS libraries/runtimes stay patched for security updates.
 
-### 3.4 Đúng điểm cuối đáng tin
+### 3.4 Reaching the right trusted endpoint
 
-TLS có thể bảo vệ kết nối đến **một host do kẻ tấn công kiểm soát** nếu host đó có chứng chỉ hợp lệ cho tên miền của chính nó. Vì vậy, ngoài kiểm certificate, client còn phải đảm bảo **token endpoint và Resource Server URL đến từ cấu hình/metadata issuer đáng tin**, không phải một tham số URL tùy ý mà người dùng hoặc dữ liệu bên ngoài cung cấp.
+TLS can protect a connection to **an attacker-controlled host** if that host holds a valid certificate for its own domain. Therefore, beyond certificate checks, the client must ensure **token endpoint and Resource Server URLs come from trusted configuration/issuer metadata**, not an arbitrary URL parameter supplied by users or external data.
 
-TLS xác minh **“đã kết nối đúng tên host này”**; logic ứng dụng phải xác minh **“host này có đúng là AS/RS được phép nhận credential hay không”**.
+TLS verifies **"connected to this exact hostname"**; application logic must verify **"this host is the AS/RS authorized to receive credentials."**
 
-## 4. Các kiểu thất bại thường gặp ở HTTPS/TLS
+## 4. Common HTTPS/TLS failure modes
 
-| Lỗi | Diễn biến nguy hiểm | Cách xử lý |
+| Error | Dangerous outcome | Mitigation |
 | --- | --- | --- |
-| Gửi access token qua **http://**. | Người quan sát mạng có thể đọc token và dữ liệu. | Chỉ gửi bearer token tới HTTPS URL đã tin cậy. |
-| Tắt certificate validation. | Client có thể kết nối tới máy chủ giả mạo trong tấn công MITM. | Dùng trust store an toàn, không “trust all”. |
-| Tắt hostname verification. | Chứng chỉ cho host khác vẫn được chấp nhận. | Bật và giữ xác minh hostname/SAN. |
-| Redirect từ HTTPS xuống HTTP kèm Authorization header. | Credential có thể bị gửi qua kênh không mã hóa. | Cấm downgrade và kiểm redirect trước khi chuyển credential. |
-| Token trong URL query. | Token có thể vào lịch sử duyệt web, access log, Referer hoặc công cụ analytics. | Ưu tiên Authorization header; không đưa token vào URL. |
-| TLS chỉ ở public gateway, hop nội bộ qua HTTP không bảo vệ. | Token có thể bị đọc trên mạng giữa gateway và backend nếu mạng không được tin cậy. | Bảo vệ từng hop cần thiết bằng TLS/mTLS hoặc kênh bảo mật tương đương đã đánh giá. |
-| Xác minh server đúng nhưng gửi tới nhầm AS. | Secret/RT được gửi tới endpoint không thuộc issuer mong muốn. | Kiểm issuer, discovery metadata và danh sách URL đích đáng tin. |
-| Chứng chỉ hết hạn nhưng client “bỏ qua tạm”. | Việc tắt kiểm có thể kéo dài và phá vỡ mô hình tin cậy. | Sửa vòng đời chứng chỉ và cảnh báo trước hạn. |
+| Sending access tokens over **http://**. | Network observers can read tokens and data. | Send bearer tokens only to trusted HTTPS URLs. |
+| Disabling certificate validation. | Client can connect to spoofed servers in MITM attacks. | Use a secure trust store, never "trust all." |
+| Disabling hostname verification. | Certificates for unrelated hosts are accepted. | Enable and keep hostname/SAN verification active. |
+| Redirecting HTTPS down to HTTP with Authorization header. | Credentials may be sent over an unencrypted channel. | Block downgrades and inspect redirects before forwarding credentials. |
+| Tokens in URL queries. | Tokens can enter browser history, access logs, Referer, or analytics. | Prefer Authorization header; keep tokens out of URLs. |
+| TLS only at the public gateway, unencrypted internal HTTP hop. | Tokens can be read on the network between gateway and backend if untrusted. | Protect every required hop with TLS/mTLS or an assessed equivalent secure channel. |
+| Valid server verification, wrong AS. | Secrets/RTs are sent to an endpoint outside the intended issuer. | Validate issuer, discovery metadata, and trusted destination allowlists. |
+| Expired certificate, client "temporarily ignores." | Disabling checks tends to persist and breaks the trust model. | Fix certificate lifecycle management and set expiry alerts. |
 
-**Không có việc “đã dùng HTTPS một lần nên các bước tiếp theo đều an toàn”.** Mỗi kết nối độc lập đến API, proxy hoặc dịch vụ cần bảo đảm ranh giới tin cậy tương ứng.
+**There is no "we used HTTPS once so subsequent steps are safe."** Every independent connection to an API, proxy, or service must enforce its corresponding trust boundary.
 
-## 5. HTTP không mã hóa: ví dụ một sự cố bearer token
+## 5. Unencrypted HTTP: example of a bearer token incident
 
-Giả sử một ứng dụng mobile gọi Orders API như sau:
+Suppose a mobile app calls the Orders API as follows:
 
 ~~~http
 GET http://orders.example.test/api/orders/123 HTTP/1.1
@@ -147,30 +147,30 @@ Host: orders.example.test
 Authorization: Bearer EXAMPLE_AT
 ~~~
 
-Đây là **ví dụ lỗi để phân tích**, không phải request nên triển khai.
+This is an **anti-pattern for analysis**, not a request to deploy.
 
-Trong cùng mạng Wi-Fi công cộng, một kẻ tấn công có khả năng quan sát lưu lượng có thể nhìn thấy bearer token trong HTTP và thử sử dụng nó từ thiết bị khác.
+On the same public Wi-Fi network, an attacker capable of observing traffic can read the bearer token in HTTP and attempt to reuse it from another device.
 
-Ngay cả khi access token là JWT có chữ ký hợp lệ, chữ ký **không bảo vệ tính bí mật của token**. Nó giúp RS phát hiện JWT bị sửa trái phép; nó không ngăn kẻ tấn công **sao chép nguyên token hợp lệ**.
+Even if the access token is a validly signed JWT, the signature **does not protect token confidentiality**. It helps the RS detect unauthorized JWT modification; it does not stop an attacker from **copying the valid token verbatim**.
 
-Một access token ngắn hạn giảm thời gian token bị lạm dụng, nhưng không biến HTTP thành an toàn. Việc thiết lập transport TLS là **biện pháp phòng ngừa trước khi token được gửi**, chứ không phải phương án khắc phục sau khi lộ.
+A short-lived access token narrows the abuse window, but does not make HTTP safe. Establishing TLS transport is a **preventive control before the token is sent**, not a remediation after exposure.
 
-### Vì sao redirect HTTP → HTTPS không đủ?
+### Why is an HTTP → HTTPS redirect not enough?
 
-Giả sử client gửi Bearer token ngay trong request đầu tiên đến **http://** và server trả:
+Suppose the client sends a Bearer token in the very first request to **http://** and the server responds:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
 Location: https://orders.example.test/api/orders/123
 ~~~
 
-Credential **đã đi qua HTTP ở request đầu tiên**, trước khi client nhận được redirect. Do đó, server redirect sang HTTPS **không sửa được việc token bị lộ trên hop đầu tiên**.
+The credential **already traveled over HTTP in the first request**, before the client received the redirect. Thus, having the server redirect to HTTPS **does not undo the token's exposure on that first hop**.
 
-Client nên được cấu hình dùng HTTPS **ngay từ đầu**, tuyệt đối không gửi bearer token đến địa chỉ HTTP với hy vọng redirect sẽ xử lý an toàn.
+Clients must be configured to use HTTPS **from the start**, never sending bearer tokens to an HTTP address in hopes that a redirect will handle security.
 
-## 6. Đặt Bearer token đúng chỗ trong HTTP request
+## 6. Placing the Bearer token properly in HTTP requests
 
-Theo RFC 6750, Bearer access token thường được gửi qua **Authorization request header**:
+Per RFC 6750, Bearer access tokens are normally sent via the **Authorization request header**:
 
 ~~~http
 GET /api/orders/123 HTTP/1.1
@@ -179,153 +179,153 @@ Authorization: Bearer EXAMPLE_ACCESS_TOKEN
 Accept: application/json
 ~~~
 
-Khi URL tương ứng là **https://orders.example.test/api/orders/123**, header và nội dung HTTP được bảo vệ trong kênh TLS giữa các đầu mút TLS.
+When the corresponding URL is **https://orders.example.test/api/orders/123**, headers and HTTP contents are protected inside the TLS channel between the TLS endpoints.
 
-### Không đặt token trong URL
+### Never place tokens in URLs
 
-Một cách truyền token qua query parameter có tồn tại trong RFC 6750 cho các tình huống đặc thù, nhưng **không được khuyến nghị** vì rủi ro rò rỉ. Đối với thiết kế hiện đại, nên tránh:
+A query-parameter transport option exists in RFC 6750 for special legacy situations, but is **not recommended** due to leakage risks. In modern designs, avoid:
 
 ~~~text
-KHÔNG KHUYẾN NGHỊ:
+NOT RECOMMENDED:
 https://orders.example.test/api/orders?access_token=EXAMPLE_ACCESS_TOKEN
 ~~~
 
-Dù URL trên dùng HTTPS, chuỗi query vẫn có thể xuất hiện trong:
+Even though the URL above uses HTTPS, the query string can appear in:
 
-- Lịch sử hoặc bộ nhớ của trình duyệt.
-- Log của reverse proxy, gateway, load balancer hoặc công cụ APM.
-- Báo cáo analytics và hệ thống theo dõi lỗi.
-- URL được người dùng sao chép, chia sẻ hoặc lưu bookmark.
-- Một số ngữ cảnh Referer hoặc hệ thống chuyển tiếp URL.
+- Browser history or memory.
+- Reverse proxy, gateway, load balancer, or APM logs.
+- Analytics reports and error-tracking systems.
+- URLs copied, shared, or bookmarked by users.
+- Certain Referer contexts or URL-forwarding systems.
 
-**TLS bảo vệ đường truyền, không xóa token khỏi URL đã được lưu trong hệ thống nhận request.**
+**TLS protects transport; it does not scrub tokens from URLs saved by systems receiving the request.**
 
-### Không dùng Referer, cookie hoặc custom header tùy tiện
+### Avoid arbitrary Referer, cookies, or custom headers
 
-Nếu ứng dụng dùng cookie phiên thay vì tự gửi Authorization header, cookie phải có cấu hình phù hợp như **Secure, HttpOnly, SameSite** và chống CSRF/XSS theo mô hình session. **Secure cookie** nhằm tránh gửi cookie qua HTTP không bảo vệ trong điều kiện áp dụng, nhưng không thay thế toàn bộ xác thực và phân quyền.
+If the app uses session cookies instead of explicitly sending Authorization headers, cookies must have proper configurations such as **Secure, HttpOnly, SameSite**, alongside CSRF/XSS defenses matching the session model. A **Secure cookie** prevents transmitting cookies over unprotected HTTP under applicable rules, yet does not replace full authentication and authorization.
 
-Nếu API dùng Authorization header, nên dựa vào profile Bearer chuẩn; tránh tạo quy tắc token qua nhiều header khác nhau mà gateway không kiểm soát nhất quán.
+If an API uses the Authorization header, rely on the standard Bearer profile; avoid inventing ad-hoc token rules across custom headers that gateways cannot govern consistently.
 
-## 7. HTTPS/TLS bảo vệ những gì và không bảo vệ những gì?
+## 7. What does HTTPS/TLS protect, and what does it not?
 
-| Nguy cơ | TLS xử lý được phần nào? | Biện pháp bổ sung |
+| Threat | How much does TLS address? | Supplementary controls |
 | --- | --- | --- |
-| Nghe lén Bearer token trên đường truyền | **Có**, khi dùng kết nối TLS đúng và được xác minh. | Cấm HTTP; bảo vệ mọi hop. |
-| Sửa response/API request bởi MITM trên cùng kênh | **Có**, integrity của TLS ngăn sửa âm thầm. | Xác minh endpoint đúng, cập nhật TLS stack. |
-| Gửi token tới server giả có hostname/chứng chỉ không phù hợp | **Có**, nếu certificate/hostname verification hoạt động. | Danh sách endpoint được tin cậy, chống phishing/discovery sai. |
-| Token bị đọc từ localStorage bởi XSS | **Không**. | Phòng XSS, CSP, BFF khi phù hợp, giảm quyền token. |
-| Token bị ghi nguyên vào access log ở gateway | **Không**. | Redaction, hạn quyền log, không lưu bearer token. |
-| Máy chủ TLS đích đã bị chiếm quyền | **Không**. | Hạn quyền, secret management, phát hiện xâm nhập, thu hồi. |
-| JWT có chữ ký sai hoặc issuer sai | **Không**. | RS xác minh chữ ký, issuer, audience, profile. |
-| Token đúng chữ ký nhưng scope quá rộng | **Không**. | Least privilege và policy theo tài nguyên. |
-| Access token đã hết hạn hoặc RT bị thu hồi | **Không**. | Kiểm exp/nbf, introspection, revocation, trạng thái phiên. |
-| Bản sao bearer token được dùng từ một kết nối HTTPS khác | **Không tự ngăn**. | Sender-constrained token, TTL, thu hồi, giám sát. |
+| Eavesdropping Bearer tokens in transit | **Yes**, when using a valid, verified TLS connection. | Block HTTP; protect every hop. |
+| MITM altering responses/API requests on the same channel | **Yes**, TLS integrity prevents silent tampering. | Verify exact endpoints, keep TLS stacks updated. |
+| Sending tokens to a spoofed server with mismatched hostname/cert | **Yes**, if certificate/hostname verification is active. | Trusted endpoint lists, anti-phishing/discovery validation. |
+| Token read from localStorage via XSS | **No**. | XSS defenses, CSP, BFF when appropriate, minimize token privileges. |
+| Token logged verbatim in gateway access logs | **No**. | Redaction, restrict log access, never store bearer tokens. |
+| Destination TLS server is compromised | **No**. | Least privilege, secrets management, intrusion detection, revocation. |
+| JWT with bad signature or wrong issuer | **No**. | RS verifies signature, issuer, audience, profile. |
+| Validly signed token with overly broad scope | **No**. | Least privilege and per-resource policy. |
+| Expired access token or revoked RT | **No**. | Verify exp/nbf, introspection, revocation, session state. |
+| Copy of bearer token used over a separate HTTPS connection | **Not prevented automatically**. | Sender-constrained tokens, TTLs, revocation, monitoring. |
 
-### TLS và chữ ký JWT là hai lớp khác nhau
+### TLS and JWT signatures are two different layers
 
-- **TLS** bảo vệ request/response **trong lúc di chuyển qua kết nối**.
-- **JWS/JWT signature** bảo vệ tính toàn vẹn/xác thực của **nội dung token** theo khóa của issuer; payload JWS thường có thể đọc được.
-- **JWE** có thể mã hóa nội dung token trong những mô hình/profile phù hợp, nhưng không thay thế HTTPS.
-- **Authorization policy** quyết định quyền thao tác cụ thể; không thể suy từ TLS hoặc chữ ký JWT.
+- **TLS** protects requests/responses **while moving across a connection**.
+- **JWS/JWT signature** protects the integrity/authenticity of the **token contents** under the issuer's key; JWS payloads are normally readable.
+- **JWE** can encrypt token contents in suitable models/profiles, but never replaces HTTPS.
+- **Authorization policy** determines specific operational permissions; it cannot be inferred from TLS or JWT signatures.
 
-Khi một JWT được bảo vệ bằng TLS, cả hai biện pháp phối hợp: TLS hạn chế sao chép token trên mạng, chữ ký JWT giúp RS kiểm nguồn phát hành và nội dung không bị sửa. Tuy vậy, token vẫn cần **audience, scope, thời hạn và quyền hiện hành**.
+When a JWT is protected by TLS, both controls work together: TLS limits network copying of the token, while the JWT signature lets the RS verify the issuer and integrity. Still, the token requires checking **audience, scope, lifetime, and active permissions**.
 
-## 8. TLS termination ở API Gateway: ranh giới tin cậy di chuyển
+## 8. TLS termination at the API Gateway: the trust boundary shifts
 
-Nhiều hệ thống không cho client kết nối TLS trực tiếp tới service Java. TLS có thể kết thúc tại **CDN, ingress controller, reverse proxy hoặc API gateway**, sau đó gateway chuyển request đến backend.
+Many systems do not let clients establish direct TLS connections to Java services. TLS may terminate at a **CDN, ingress controller, reverse proxy, or API gateway**, which then forwards requests to backends.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
     C["Client"] -->|"HTTPS / TLS A"| G["API Gateway"]
-    G -->|"HTTPS hoặc mTLS / TLS B"| S["Orders Service"]
-    S -->|"mTLS / TLS C nếu cần"| DB["Dịch vụ nội bộ"]
+    G -->|"HTTPS or mTLS / TLS B"| S["Orders Service"]
+    S -->|"mTLS / TLS C if needed"| DB["Internal Service"]
 ~~~
 
-Mỗi kết nối A, B và C cần được đánh giá độc lập.
+Connections A, B, and C must each be evaluated independently.
 
-### 8.1 Kết thúc TLS không đồng nghĩa mã hóa end-to-end
+### 8.1 TLS termination does not mean end-to-end encryption
 
-Ở gateway, request HTTP có thể được giải mã để định tuyến, áp rate limit, xác minh access token hoặc gắn tracing header. Vì vậy:
+At the gateway, HTTP requests may be decrypted for routing, rate limiting, access token validation, or injecting tracing headers. Thus:
 
-1. Gateway có thể **nhìn thấy Bearer token ở dạng rõ** sau khi TLS A kết thúc.
-2. Nếu gateway chuyển request đến backend qua HTTP không mã hóa, Bearer token có thể được truyền dưới dạng rõ trên mạng nội bộ.
-3. Nếu gateway ghi log toàn bộ header, token vẫn bị lộ trong log mặc dù mọi kết nối bên ngoài đều dùng HTTPS.
+1. The gateway can **see the Bearer token in plaintext** once TLS A terminates.
+2. If the gateway forwards requests to the backend over unencrypted HTTP, the Bearer token travels in plaintext across the internal network.
+3. If the gateway logs all headers, tokens leak into logs even though all external connections used HTTPS.
 
-Cần coi gateway là một **thành phần nằm trong ranh giới tin cậy**, giới hạn quyền vận hành/log và bảo vệ hop nội bộ.
+Treat the gateway as a **component inside the trust boundary**, restricting operational/log access and protecting internal hops.
 
-### 8.2 Mạng nội bộ không mặc nhiên đáng tin
+### 8.2 Internal networks are not automatically trusted
 
-“Backend chạy trong VPC/Kubernetes nên HTTP nội bộ đủ an toàn” là một giả định cần được phân tích theo mô hình đe dọa, không phải kết luận mặc định.
+"The backend runs inside a VPC/Kubernetes, so internal HTTP is safe enough" is an assumption that must be analyzed under a threat model, not accepted by default.
 
-Trong môi trường có workload đa nhóm, node bị chiếm quyền, proxy trung gian, overlay network hoặc nhiều tenant, kẻ tấn công có thể có vị trí quan sát lưu lượng nội bộ. Nếu hop mang token/credential, **TLS/mTLS giữa gateway và backend** thường là biện pháp phù hợp.
+In environments with multi-team workloads, compromised nodes, intermediate proxies, overlay networks, or multi-tenancy, an attacker may gain a position to observe internal traffic. If a hop carries tokens/credentials, **TLS/mTLS between gateway and backend** is typically appropriate.
 
-Ngay cả khi có network policy/firewall, TLS vẫn bổ sung tính bí mật và xác thực endpoint trên mạng. Network segmentation và TLS giải quyết các lớp khác nhau.
+Even with network policies/firewalls, TLS adds confidentiality and network-level endpoint authentication. Network segmentation and TLS address different layers.
 
-### 8.3 Tin header từ gateway như thế nào?
+### 8.3 How should backends trust headers from a gateway?
 
-Một gateway có thể gắn header nội bộ như:
+A gateway may attach internal headers such as:
 
 ~~~text
 X-Authenticated-Subject: user-42
 X-Forwarded-Proto: https
 ~~~
 
-Backend **không nên tin các header đó từ request Internet trực tiếp**. Nếu backend dựa vào ngữ cảnh gateway:
+Backends **must not trust those headers from direct Internet requests**. If a backend relies on gateway context:
 
-- Chặn client ngoài truy cập thẳng backend.
-- Gateway phải xóa/ghi đè các header có thể bị client tự đặt.
-- Kênh gateway → backend phải được xác thực/bảo vệ theo kiến trúc.
-- Có hợp đồng rõ header nào là metadata định tuyến và header nào mang danh tính đã xác minh.
-- Nếu backend tự xác minh access token, vẫn phải kiểm issuer, audience, scope và quyền tài nguyên.
+- Block external clients from reaching the backend directly.
+- The gateway must strip/overwrite headers that clients could inject.
+- The gateway → backend channel must be authenticated/protected per architecture.
+- Establish a clear contract for which headers are routing metadata vs. verified identity.
+- If the backend verifies access tokens itself, it must still check issuer, audience, scope, and resource permissions.
 
-Đặc biệt, **X-Forwarded-Proto: https không chứng minh kết nối từ client thực sự an toàn** khi header có thể bị giả mạo. Ứng dụng chỉ nên dùng thông tin forwarded từ proxy tin cậy đã cấu hình rõ.
+In particular, **`X-Forwarded-Proto: https` does not prove the client's connection is genuinely secure** if the header can be spoofed. Applications should accept forwarded metadata only from explicitly configured trusted proxies.
 
-## 9. mTLS: xác thực hai đầu của kết nối
+## 9. mTLS: authenticating both ends of the connection
 
-**TLS một chiều** thường cho phép client xác thực danh tính máy chủ. **Mutual TLS (mTLS)** bổ sung việc server yêu cầu và xác minh chứng chỉ của client trong TLS handshake.
+**One-way TLS** typically lets the client authenticate the server's identity. **Mutual TLS (mTLS)** adds a requirement for the server to request and verify the client's certificate during the TLS handshake.
 
-Trong service-to-service, mTLS có thể giúp:
+In service-to-service communication, mTLS can help:
 
-- Xác minh một workload hoặc service đang kết nối tới workload/service khác theo định danh chứng chỉ.
-- Bảo vệ dữ liệu trên đường truyền giữa các dịch vụ.
-- Giảm nguy cơ service giả mạo trong mạng nội bộ khi chính sách chứng chỉ được vận hành đúng.
+- Authenticate one workload or service connecting to another by certificate identity.
+- Protect data in transit between services.
+- Reduce service spoofing risks on internal networks when certificate policies are operated properly.
 
-Tuy nhiên, **mTLS kết nối** và **mTLS-bound access token** không hoàn toàn đồng nghĩa.
+However, **connection-level mTLS** and **mTLS-bound access tokens** are not synonymous.
 
-### mTLS-bound access token trong OAuth 2.0
+### mTLS-bound access tokens in OAuth 2.0
 
-RFC 8705 mô tả những cơ chế mTLS trong OAuth 2.0, gồm xác thực client tại AS và **certificate-bound access token** trong profile phù hợp.
+RFC 8705 defines mTLS mechanisms in OAuth 2.0, including client authentication at the AS and **certificate-bound access tokens** in appropriate profiles.
 
-Ví dụ về mục đích:
+Example of the intent:
 
 ~~~text
-AS cấp access token cho client A, ràng buộc với chứng chỉ C_A.
+AS issues an access token to client A, bound to certificate C_A.
 
-Yêu cầu API:
+API request:
     Access token = AT_A
     TLS client certificate = C_A
-    => RS kiểm ràng buộc token-chứng chỉ thành công (nếu các điều kiện khác đạt).
+    => RS validates token-certificate binding successfully (if other checks pass).
 
-Kẻ tấn công chỉ sao chép AT_A, không có khóa của C_A:
-    TLS client certificate không khớp / không chứng minh được khóa.
-    => RS từ chối nếu sender binding được thực thi đúng.
+Attacker copies only AT_A without C_A's private key:
+    TLS client certificate mismatches / cannot prove possession of key.
+    => RS rejects if sender binding is properly enforced.
 ~~~
 
-Điều quan trọng là **Resource Server thực sự xác minh ràng buộc token với chứng chỉ client**, không chỉ bật TLS. Có mTLS ở một đoạn kết nối nhưng không kiểm binding của token thì bản sao bearer token có thể vẫn được dùng qua một kênh khác.
+Crucially, **the Resource Server must actually verify the binding between the token and the client certificate**, not merely enable TLS. Having mTLS on one connection segment without enforcing token binding allows a copied bearer token to still work over another path.
 
-Trong hệ thống qua gateway, cần thiết kế ai thấy client certificate, ai xác minh binding và ngữ cảnh xác thực truyền tới backend có đáng tin không. Không tự suy rằng backend có thể dùng một header client certificate từ Internet làm bằng chứng mTLS.
+In gateway-mediated architectures, design who sees the client certificate, who verifies the binding, and whether authentication context passed to backends is trustworthy. Never assume a backend can treat an Internet-supplied client certificate header as proof of mTLS.
 
-### DPoP có thay TLS không?
+### Does DPoP replace TLS?
 
-**DPoP** (RFC 9449) là một cơ chế proof-of-possession ở lớp ứng dụng, có thể ràng buộc token với khóa của client và request khi đúng profile. DPoP **không thay thế TLS**: proof và token vẫn cần được truyền qua kênh HTTPS an toàn, và RS phải kiểm proof, thời gian, phương thức/URI, ràng buộc token cùng chống phát lại theo quy định.
+**DPoP** (RFC 9449) is an application-layer proof-of-possession mechanism that binds tokens to a client key and request under the proper profile. DPoP **does not replace TLS**: proofs and tokens still must traverse a secure HTTPS channel, and the RS must verify the proof, timestamp, method/URI, token binding, and replay defenses per specification.
 
-Cả mTLS và DPoP đều có giới hạn nếu chính **môi trường sở hữu khóa** bị xâm nhập. Chúng giảm nguy cơ lạm dụng **bản sao token đơn thuần**, không thể bảo đảm không có tấn công nào xảy ra.
+Both mTLS and DPoP have limits if the **key-holding environment itself** is compromised. They reduce the abuse of **copied token strings alone**, without guaranteeing immunity to all attacks.
 
-## 10. HTTPS và đăng nhập OIDC: tránh lộ credential ở các redirect
+## 10. HTTPS and OIDC login: avoiding credential leaks in redirects
 
-Luồng Authorization Code + PKCE sử dụng nhiều loại dữ liệu khác nhau:
+The Authorization Code + PKCE flow uses several types of data:
 
 ~~~mermaid
 sequenceDiagram
@@ -335,42 +335,42 @@ sequenceDiagram
     participant R as Resource Server
 
     B->>A: HTTPS /authorize
-    A-->>B: HTTPS redirect với authorization code và state
+    A-->>B: HTTPS redirect with authorization code and state
     B->>C: HTTPS /callback?code=...&state=...
-    C->>A: HTTPS POST /token với code, verifier và client auth phù hợp
-    A-->>C: Access token (+ refresh/ID token khi được cấp)
-    C->>R: HTTPS API call với access token
+    C->>A: HTTPS POST /token with code, verifier, and proper client auth
+    A-->>C: Access token (+ refresh/ID token when issued)
+    C->>R: HTTPS API call with access token
     R-->>C: HTTPS response
 ~~~
 
-Ví dụ trên minh họa **confidential client/BFF** có backend đổi code. Với SPA/native public client, cách nhận/đổi code khác đôi chút nhưng vẫn cần HTTPS/TLS ở các endpoint phù hợp.
+The diagram illustrates a **confidential client/BFF** whose backend exchanges the code. For SPA/native public clients, code receipt/exchange differs slightly yet still requires HTTPS/TLS at the relevant endpoints.
 
-### Không đưa access token vào fragment hoặc URL tùy tiện
+### Never place access tokens in fragments or arbitrary URLs
 
-Trong thiết kế hiện đại, **Authorization Code flow** thường được ưu tiên hơn các luồng trả access token trực tiếp qua user agent. Authorization code cũng nhạy cảm và cần:
+In modern designs, the **Authorization Code flow** is generally preferred over flows that return access tokens directly through the user agent. Authorization codes are also sensitive and require:
 
-- Redirect URI được đăng ký và so khớp chính xác theo yêu cầu giao thức.
-- PKCE (thường dùng S256) để ràng buộc việc đổi code.
-- Kiểm **state** để liên kết response với yêu cầu ban đầu, chống nhầm phiên/CSRF theo ngữ cảnh.
-- HTTPS ở các callback web được áp dụng theo profile; các ngoại lệ loopback redirect cho native app cần tuân thủ tiêu chuẩn riêng, không suy rộng thành cho phép HTTP trên Internet.
-- Loại bỏ hoặc giảm lưu trữ code trong logs, Referer và telemetry.
+- Registered redirect URIs matched strictly per protocol rules.
+- PKCE (typically S256) to bind code exchange.
+- Validating **state** to bind responses to initial requests, preventing session mix-up/CSRF in context.
+- HTTPS on web callbacks per profile; loopback redirect exceptions for native apps must follow dedicated standards and never be generalized to permit HTTP on the Internet.
+- Eliminating or minimizing storage of codes in logs, Referer, and telemetry.
 
-Nếu nhận được **ID token OIDC**, client cần xác minh ID token theo OIDC; nó không thể dùng làm access token cho Resource Server. TLS bảo vệ quá trình truyền ID token nhưng không thay kiểm **iss, aud, exp, nonce** và các điều kiện liên quan.
+If an **OIDC ID token** is received, the client must validate it per OIDC; it cannot be used as an access token at a Resource Server. TLS protects ID token transit without replacing checks for **iss, aud, exp, nonce**, and related conditions.
 
-### HSTS và HTTPS-only
+### HSTS and HTTPS-only
 
-**HTTP Strict Transport Security (HSTS)** giúp trình duyệt đã biết chính sách chỉ truy cập một host bằng HTTPS trong phạm vi hiệu lực. HSTS hỗ trợ chống downgrade ở web, nhưng:
+**HTTP Strict Transport Security (HSTS)** instructs browsers aware of the policy to access a host solely via HTTPS within its validity window. HSTS helps prevent web downgrades, but:
 
-- Không thay certificate validation.
-- Không làm client API tùy ý tự động tuân thủ nếu client không thực thi HSTS.
-- Không khắc phục request chứa token đã từng đi qua HTTP trước khi trình duyệt biết chính sách, nếu không có cơ chế bootstrap như preload phù hợp.
-- Không thay thế cấu hình endpoint URL là HTTPS ngay từ đầu.
+- Does not replace certificate validation.
+- Does not force arbitrary API clients to obey HSTS unless the client implements it.
+- Does not remediate a request carrying a token that already traveled over HTTP before the browser learned the policy, absent a bootstrap mechanism like proper preloading.
+- Does not replace configuring endpoint URLs as HTTPS from the start.
 
-Với client backend/mobile, nên thực thi chính sách **HTTPS-only ngay ở code/cấu hình**, không chỉ trông đợi trình duyệt hoặc redirect.
+For backend/mobile clients, enforce an **HTTPS-only policy directly in code/configuration**, rather than relying on browsers or redirects.
 
-## 11. Java: gọi token endpoint và API qua HTTPS
+## 11. Java: calling token endpoints and APIs over HTTPS
 
-Đối với ứng dụng Java, **java.net.http.HttpClient** có khả năng dùng HTTPS với cấu hình TLS của Java runtime. Ví dụ dưới đây minh họa client gửi yêu cầu refresh qua HTTPS. Đoạn mã **không tự triển khai OAuth**, không có credential thật và chỉ trình bày xử lý kết nối cơ bản.
+For Java applications, **`java.net.http.HttpClient`** supports HTTPS using the Java runtime's TLS configuration. The example below illustrates a client sending a refresh request over HTTPS. The snippet **does not implement OAuth itself**, contains no real credentials, and shows only basic connection handling.
 
 ~~~java
 import java.net.URI;
@@ -420,17 +420,17 @@ public final class SafeTokenTransportExample {
 }
 ~~~
 
-**Giới hạn và hướng áp dụng:**
+**Limitations and guidance:**
 
-- Host **identity.example.test** là host giả, đóng vai trò **allowlist minh họa**. Trong triển khai thật, so khớp URL/issuer/token endpoint theo metadata đáng tin, không chỉ so domain một cách tùy tiện.
-- Ví dụ **không triển khai client authentication**, DPoP proof, rotation, xử lý response nhạy cảm hoặc secret store. Các thành phần này phải được bổ sung tùy loại client và profile AS.
-- Mặc định Java HTTPS phải được để **xác minh trust chain và hostname**; không tạo SSLContext/TrustManager bỏ qua chứng chỉ để vượt lỗi kết nối.
-- **followRedirects(NEVER)** là một lựa chọn phòng ngừa để không tự chuyển credential sang endpoint khác. Nếu quy trình có redirect hợp lệ, phải đánh giá và xử lý rõ, không tự chuyển tiếp request chứa token.
-- **Không log body**, giá trị refreshToken hoặc nội dung token response. Trong ứng dụng thật, cần parse response, cập nhật RT một cách nhất quán và giữ credential trong nơi lưu bảo vệ.
-- Nếu client dùng mTLS, private_key_jwt hoặc client_secret_basic, cần thêm cấu hình xác thực client đúng profile và bảo vệ khóa/secret.
-- Những giá trị timeout chỉ là ví dụ vận hành, không phải giá trị chuẩn của OAuth.
+- The host **identity.example.test** is a dummy host serving as an **illustrative allowlist**. In production implementations, match URLs/issuers/token endpoints against trusted discovery metadata rather than arbitrary domain comparisons.
+- The example **omits client authentication**, DPoP proofs, rotation, sensitive response parsing, and secret stores. Add these according to client type and AS profile.
+- Java HTTPS defaults must retain **trust chain and hostname verification**; never construct an SSLContext/TrustManager that bypasses certificates to work around connection errors.
+- **`followRedirects(NEVER)`** is a defensive choice to prevent automatically forwarding credentials to another endpoint. If valid redirects exist in a workflow, evaluate and handle them explicitly instead of automatically forwarding token-bearing requests.
+- **Never log the body**, refreshToken value, or token response contents. Real apps must parse responses, update RTs consistently, and keep credentials in protected storage.
+- If the client uses mTLS, `private_key_jwt`, or `client_secret_basic`, add profile-compliant client authentication and protect keys/secrets.
+- The timeout values are operational examples, not OAuth standards.
 
-### Một request API cũng phải dùng HTTPS
+### API requests must also use HTTPS
 
 ~~~java
 import java.net.URI;
@@ -451,102 +451,102 @@ static HttpRequest buildApiRequest(URI apiUri, String accessToken) {
 }
 ~~~
 
-Đây là minh họa **chặn HTTP và nhầm host trước khi gửi token**. Triển khai thật phải bảo đảm không ghi toàn bộ HttpRequest/Authorization header vào debug log, và HttpClient sử dụng TLS validator mặc định/được cấu hình an toàn.
+This illustrates **blocking HTTP and wrong hosts before sending a token**. Production implementations must ensure full `HttpRequest`/Authorization headers are never written to debug logs, and `HttpClient` uses default or securely configured TLS validators.
 
-## 12. Certificate pinning: có nên áp dụng cho mobile app?
+## 12. Certificate pinning: should mobile apps apply it?
 
-**Certificate/public-key pinning** là cơ chế thêm điều kiện tin cậy cho một server hoặc tập khóa/chứng chỉ cụ thể, nhằm giảm rủi ro khi một CA tin cậy bị cấp sai. Tuy nhiên, nó tạo chi phí vận hành:
+**Certificate/public-key pinning** adds a trust constraint for a specific server or set of keys/certificates, reducing risk if a trusted CA mis-issues a certificate. However, it introduces operational overhead:
 
-- Server đổi chứng chỉ hoặc khóa có thể làm ứng dụng cũ mất kết nối.
-- Cần chiến lược backup pin, xoay vòng, giám sát và phục hồi.
-- Pinning không chữa được XSS, malware hay token bị lấy ở client.
-- Nếu triển khai sai, pinning có thể khiến người dùng mất khả năng đăng nhập hoặc refresh token trong sự cố chứng chỉ.
+- Changing server certificates or keys can break older app versions.
+- Requires backup pins, rotation strategies, monitoring, and recovery plans.
+- Pinning does not cure XSS, malware, or client-side token theft.
+- If misimplemented, pinning can lock users out of logging in or refreshing tokens during certificate incidents.
 
-Vì vậy, pinning không phải yêu cầu mặc định cho mọi ứng dụng. Chỉ nên xem xét theo mô hình rủi ro, khả năng cập nhật app và quy trình quản trị khóa. **Không dùng pinning để thay certificate/hostname validation chuẩn**.
+Therefore, pinning is not a universal default requirement. Consider it based on your threat model, app update velocity, and key governance. **Never use pinning to replace standard certificate/hostname validation.**
 
-## 13. Vấn đề vòng đời chứng chỉ và khóa
+## 13. Certificate and key lifecycle issues
 
-TLS sẽ không ổn định nếu certificate/secret chỉ được cấu hình một lần rồi bỏ mặc.
+TLS degrades if certificates/secrets are configured once and forgotten.
 
-Các trách nhiệm cần vận hành:
+Operational responsibilities:
 
-| Hạng mục | Yêu cầu |
+| Item | Requirement |
 | --- | --- |
-| **Cấp phát chứng chỉ** | Tên host/SAN đúng, CA hoặc trust anchor đúng, chứng chỉ không nằm trong danh sách bị cấm theo chính sách. |
-| **Thời hạn** | Theo dõi ngày hết hạn, tự động gia hạn khi khả thi, có cảnh báo trước hạn. |
-| **Khóa riêng TLS** | Giới hạn truy cập, bảo vệ tại gateway/server, tránh đưa vào image hoặc repo. |
-| **Gia hạn/rotation** | Có kiểm thử và giai đoạn chuyển đổi an toàn, tránh downtime do client không tin khóa/chứng chỉ mới. |
-| **Trust store client** | Cập nhật danh sách CA tin cậy; không thêm trust anchor tùy ý từ dữ liệu ngoài. |
-| **Môi trường thử nghiệm** | Dùng CA nội bộ đáng tin đúng cách, không “trust all” rồi để cấu hình lọt sang production. |
-| **TLS library/runtime** | Cập nhật bản vá, loại bỏ TLS/cipher yếu và phát hiện lỗi bắt tay TLS. |
-| **mTLS identity** | Quản lý vòng đời chứng chỉ client, chính sách phân quyền theo identity và xác minh certificate-bound token nếu dùng. |
+| **Certificate issuance** | Accurate hostnames/SANs, proper CA or trust anchor, certificate not blocklisted by policy. |
+| **Expiration** | Monitor expiry dates, automate renewal where feasible, configure advance alerts. |
+| **TLS private keys** | Restrict access, protect on gateways/servers, keep out of images and repositories. |
+| **Renewal/rotation** | Test and provide safe transition periods to avoid downtime if clients do not trust new keys/certs. |
+| **Client trust stores** | Keep trusted CA lists updated; never add arbitrary trust anchors from external input. |
+| **Test environments** | Use internal CAs properly, never enable "trust all" and let it leak into production. |
+| **TLS library/runtime** | Apply security patches, remove weak TLS/ciphers, and monitor TLS handshake errors. |
+| **mTLS identity** | Manage client certificate lifecycles, identity-based authorization policies, and certificate-bound token validation if used. |
 
-**Chứng chỉ TLS và khóa ký JWT có thể là hai bộ khóa khác nhau.** Chứng chỉ TLS xác thực server ở tầng transport; khóa ký JWT xác minh issuer của token. Không được coi việc xoay khóa TLS tự động thu hồi JWT, hay việc xoay khóa JWT tự sửa cấu hình TLS.
+**TLS certificates and JWT signing keys can be separate key sets.** TLS certificates authenticate the server at the transport layer; JWT signing keys verify the token issuer. Never assume rotating TLS keys revokes JWTs, or that rotating JWT keys fixes TLS configuration.
 
-## 14. Mô hình rủi ro: đánh cắp, phát lại và bảo vệ nhiều lớp
+## 14. Risk model: theft, replay, and defense in depth
 
-Một bearer token bị lộ vẫn có thể được sử dụng trên **một kết nối HTTPS khác**, vì HTTPS chỉ bảo vệ kênh truyền của mỗi request.
+An exposed bearer token can still be used over **another HTTPS connection**, because HTTPS only protects the transport channel of each individual request.
 
 ~~~text
-10:00  AS cấp AT còn hạn 15 phút.
-10:01  Client gửi AT qua HTTPS hợp lệ tới Orders API.
-10:02  Một debug log tại gateway ghi nguyên Authorization header.
-10:03  Người có quyền đọc log lấy AT.
-10:04  Kẻ tấn công dùng AT qua HTTPS từ máy riêng.
-10:05  RS xác minh chữ ký/exp và có thể chấp nhận nếu không có giới hạn khác.
+10:00  AS issues an AT valid for 15 minutes.
+10:01  Client sends AT over valid HTTPS to Orders API.
+10:02  A debug log at the gateway writes the raw Authorization header.
+10:03  Someone with log read access extracts the AT.
+10:04  Attacker uses AT over HTTPS from their own machine.
+10:05  RS verifies signature/exp and may accept if no other limits exist.
 ~~~
 
-Ở ví dụ này, **TLS đã hoạt động đúng trên đường truyền** nhưng token vẫn bị đánh cắp từ log. Các biện pháp bổ sung cần đánh giá:
+In this example, **TLS worked properly on the wire**, yet the token was stolen from logs. Additional controls to evaluate:
 
-1. **Không log token:** redact Authorization header, refresh token, authorization code, client secret và token response.
-2. **Audience và scope hẹp:** token bị lộ chỉ có thể thử tác động phạm vi nhỏ nhất.
-3. **Thời hạn thích hợp:** access token sống ngắn giảm cửa sổ lạm dụng.
-4. **Revocation/kiểm trạng thái:** có cách chặn token trước exp theo yêu cầu rủi ro.
-5. **Sender-constrained access token:** DPoP/mTLS-bound token khi phù hợp với mô hình client.
-6. **Permission hiện hành:** RS vẫn kiểm quyền trên từng tài nguyên và tenant.
-7. **Giám sát bất thường:** token sử dụng sai audience, hành vi API bất thường, nhiều lỗi xác thực, dấu hiệu sử dụng trên các thiết bị/phiên bất thường theo chính sách riêng tư.
-8. **Phản ứng sự cố:** thu hồi token/phiên, khóa client bị ảnh hưởng, xoay secret và điều tra nguồn rò rỉ.
+1. **Never log tokens:** redact Authorization headers, refresh tokens, authorization codes, client secrets, and token responses.
+2. **Narrow audience and scope:** an exposed token can only attempt actions within the smallest possible footprint.
+3. **Appropriate lifetimes:** short-lived access tokens reduce the abuse window.
+4. **Revocation/state checks:** ability to block tokens before `exp` based on risk requirements.
+5. **Sender-constrained access tokens:** DPoP/mTLS-bound tokens when compatible with the client model.
+6. **Current permissions:** RS still checks permissions per resource and tenant.
+7. **Anomaly monitoring:** tokens used on wrong audiences, abnormal API behavior, high authentication error rates, or anomalous device/session patterns per privacy policy.
+8. **Incident response:** revoke tokens/sessions, lock affected clients, rotate secrets, and investigate leak sources.
 
-**TLS làm giảm khả năng token bị lấy trên đường truyền; nó không biến bearer token thành proof-of-possession token.**
+**TLS reduces the chance of tokens being intercepted in transit; it does not turn bearer tokens into proof-of-possession tokens.**
 
-## 15. Kiểm thử TLS cho hệ thống dùng token
+## 15. Testing TLS for token-based systems
 
-Cần kiểm tra cả **positive** (kết nối hợp lệ hoạt động) và **negative** (kết nối không an toàn bị từ chối).
+Test both **positive** cases (valid connections succeed) and **negative** cases (insecure connections are rejected).
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Client gọi AS token endpoint qua HTTPS với chứng chỉ và hostname đúng. | TLS handshake thành công; grant tiếp tục được đánh giá theo OAuth. |
-| Client cấu hình **http://** cho token endpoint. | Bị chặn **trước khi gửi** refresh token/client credential. |
-| Client cấu hình **http://** cho Orders API. | Bị chặn trước khi thêm/sử dụng Authorization header. |
-| Chứng chỉ máy chủ không thuộc trust store đáng tin. | Client từ chối TLS handshake, không gửi token. |
-| Chứng chỉ thuộc CA đáng tin nhưng hostname không khớp. | Client từ chối, không tắt hostname verification. |
-| Chứng chỉ hết hạn. | Client từ chối và báo lỗi vận hành; không bật trust-all. |
-| Proxy trả redirect xuống HTTP hoặc sang host khác. | Client không tự chuyển tiếp Authorization header/refresh token. |
-| TLS chỉ kết thúc ở gateway, backend hop không mã hóa. | Báo rủi ro và áp kênh bảo vệ theo mô hình đe dọa; không mặc nhiên coi mạng nội bộ an toàn. |
-| Client Internet tự gửi **X-Forwarded-Proto: https**. | Gateway/backend không dùng header giả này làm bằng chứng bảo mật. |
-| Access token được đặt vào query string. | Kiểm tra/lint/test cảnh báo hoặc chặn theo policy; không đưa token vào URL. |
-| Gateway access log chứa request Authorization. | Token được redact; không có chuỗi bearer thật trong logs/telemetry. |
-| Public client lưu secret cố định và dùng HTTPS. | HTTPS không biến secret nhúng thành bí mật đáng tin; áp đúng mô hình public client. |
-| mTLS-bound access token đi kèm chứng chỉ sai. | RS từ chối theo certificate binding. |
-| DPoP-bound access token thiếu proof hoặc proof sai. | RS từ chối theo DPoP profile. |
-| JWT ký hợp lệ nhưng **aud** khác API. | RS từ chối dù TLS và chữ ký đều hợp lệ. |
-| Access token đã exp hoặc bị thu hồi theo policy. | RS từ chối theo quy tắc thời gian/trạng thái; TLS không làm token còn hạn. |
+| Client calls AS token endpoint over HTTPS with valid cert and hostname. | TLS handshake succeeds; grant proceeds under OAuth evaluation. |
+| Client configured with **http://** for token endpoint. | Blocked **before sending** refresh token/client credentials. |
+| Client configured with **http://** for Orders API. | Blocked before attaching/sending Authorization header. |
+| Server certificate not in trusted store. | Client rejects TLS handshake, does not send token. |
+| Certificate from trusted CA but hostname mismatch. | Client rejects, hostname verification remains enabled. |
+| Expired certificate. | Client rejects and raises operational alert; trust-all is never enabled. |
+| Proxy returns redirect down to HTTP or to another host. | Client does not automatically forward Authorization header/refresh token. |
+| TLS terminates at gateway, backend hop unencrypted. | Flag as risk and enforce protected channel per threat model; do not assume internal networks are safe. |
+| Internet client spoofs **X-Forwarded-Proto: https**. | Gateway/backend ignore forged header as security proof. |
+| Access token placed in query string. | Checks/lints/tests warn or block per policy; never put tokens in URLs. |
+| Gateway access log captures request Authorization. | Token is redacted; no real bearer strings in logs/telemetry. |
+| Public client embeds static secret and uses HTTPS. | HTTPS does not make embedded secrets trustworthy; enforce proper public client model. |
+| mTLS-bound access token paired with wrong certificate. | RS rejects per certificate binding. |
+| DPoP-bound access token missing proof or invalid proof. | RS rejects per DPoP profile. |
+| Validly signed JWT with **aud** for another API. | RS rejects despite valid TLS and signature. |
+| Expired or policy-revoked access token. | RS rejects per time/state rules; TLS does not make a token valid. |
 
-### Kiểm tra kết nối từ command line
+### Checking connections from the command line
 
-Ví dụ dùng curl để quan sát TLS với endpoint **không chứa credential**:
+Example using curl to inspect TLS on an endpoint **without credentials**:
 
 ~~~bash
 curl --verbose https://identity.example.test/.well-known/openid-configuration
 ~~~
 
-Tùy hạ tầng, URL discovery khác nhau. Cách kiểm tra này có thể cho biết kết nối có thiết lập HTTPS và chứng chỉ được xác minh bởi môi trường công cụ hay không.
+Depending on infrastructure, discovery URLs vary. This check shows whether the connection establishes HTTPS and whether the certificate is verified by the tooling environment.
 
-**Không dùng tùy chọn bỏ xác minh chứng chỉ như cách khắc phục lâu dài.** Không đặt refresh token/client secret trực tiếp vào tham số dòng lệnh khi có nguy cơ bị lưu vào shell history hoặc lộ qua danh sách tiến trình. Với kiểm thử credential thực, dùng công cụ/quy trình bảo mật và tránh lưu token trong log test.
+**Never use certificate-skipping flags as a long-term fix.** Never pass refresh tokens or client secrets directly as command-line arguments where they risk entering shell history or leaking via process listings. For live credential testing, use secure tooling/workflows and avoid keeping tokens in test logs.
 
-## 16. Một kịch bản end-to-end: Gateway và Orders Service
+## 16. End-to-end scenario: Gateway and Orders Service
 
-Giả sử ứng dụng Java có:
+Suppose a Java application has:
 
 ~~~text
 Browser / SPA
@@ -559,106 +559,106 @@ API Gateway (TLS termination, JWT validation)
     v
 Orders Service (Java)
     |
-    | TLS/mTLS theo profile
+    | TLS/mTLS per profile
     v
 Policy/Identity Service
 ~~~
 
-Hệ thống có các yêu cầu:
+System requirements:
 
-- Người dùng đăng nhập qua Authorization Server bằng Authorization Code + PKCE.
-- Client chỉ gửi Bearer access token đến URL HTTPS của gateway.
-- Gateway kiểm tra token và có thể chuyển ngữ cảnh xác thực đến Orders Service qua hop được bảo vệ, hoặc Orders Service tự kiểm token theo hợp đồng.
-- Orders Service kiểm quyền **orders:read** trên đơn hàng và tenant cụ thể.
-- Nếu cần introspection, đường RS → AS cũng sử dụng TLS và xác thực endpoint.
-- Refresh token chỉ được gửi tới **token endpoint** của AS, không đi vào Orders API.
+- Users log in through the Authorization Server using Authorization Code + PKCE.
+- Clients send Bearer access tokens only to the gateway's HTTPS URL.
+- The gateway validates tokens and forwards authentication context to the Orders Service over a protected hop, or the Orders Service validates tokens itself per contract.
+- The Orders Service verifies **orders:read** permission on specific orders and tenants.
+- If introspection is needed, the RS → AS path also uses TLS and authenticates the endpoint.
+- Refresh tokens are sent only to the AS's **token endpoint**, never to the Orders API.
 
-### Một sự cố cấu hình
+### A configuration incident
 
-Nhóm vận hành vô tình đổi gateway → Orders Service từ **mTLS** sang **HTTP** để giảm chi phí CPU. Trong khi đó gateway chuyển tiếp nguyên header Authorization và Orders Service chạy trên mạng chung với nhiều workload.
+The operations team accidentally switches gateway → Orders Service from **mTLS** to **HTTP** to save CPU overhead. Meanwhile, the gateway forwards the raw Authorization header and the Orders Service runs on a network shared with many workloads.
 
-Dù client → gateway dùng HTTPS hoàn chỉnh, **hop nội bộ giờ không được mã hóa**. Nếu một workload bị xâm nhập có thể quan sát lưu lượng nội bộ, bearer token và dữ liệu nhạy cảm có nguy cơ bị đọc.
+Even though client → gateway uses full HTTPS, **the internal hop is now unencrypted**. If a compromised workload can observe internal traffic, bearer tokens and sensitive data risk exposure.
 
-Hướng xử lý:
+Remediation:
 
-1. Khôi phục kênh TLS/mTLS hoặc kiểm soát transport tương đương đã được đánh giá và phê duyệt theo threat model.
-2. Rà soát cấu hình ingress/egress để không có đường đi bypass gateway.
-3. Kiểm tra log, telemetry, packet capture hoặc công cụ debug để đảm bảo không lưu token.
-4. Xem xét token nào có thể đã bị lộ; thu hồi/giới hạn theo quy trình sự cố.
-5. Kiểm tra audience, scope và quyền tại Orders Service để giảm thiệt hại nếu token đã bị sao chép.
-6. Thiết lập test/cảnh báo ngăn cấu hình hop nội bộ không an toàn quay trở lại.
+1. Restore the TLS/mTLS channel or an assessed and approved equivalent transport control per the threat model.
+2. Audit ingress/egress configuration to ensure no path bypasses the gateway.
+3. Inspect logs, telemetry, packet captures, or debug tools to ensure no tokens were saved.
+4. Assess which tokens may have been exposed; revoke/constrain per the incident procedure.
+5. Verify audience, scope, and permissions at the Orders Service to limit damage if tokens were copied.
+6. Add tests/alerts preventing insecure internal hop configurations from returning.
 
-**Bài học:** Đường truyền an toàn là một **chuỗi các kết nối tin cậy**; bảo vệ chỉ ở điểm vào public không tự tạo ra bảo mật cho mọi hop phía sau.
+**Lesson:** Secure transport is a **chain of trusted connections**; protection solely at the public edge does not automatically secure downstream hops.
 
-## 17. Những ngộ nhận thường gặp
+## 17. Common misconceptions
 
-**“JWT đã ký nên không cần HTTPS.”** Sai. Chữ ký JWT không che payload và không ngăn người khác sao chép Bearer token; HTTPS bảo vệ token khi truyền.
+**"JWTs are signed, so HTTPS is unnecessary."** False. A JWT signature does not hide payloads or stop others from copying the Bearer token; HTTPS protects tokens in transit.
 
-**“Token ở Authorization header thì tự được mã hóa.”** Sai nếu kết nối là HTTP. Header chỉ được bảo vệ khi đi qua kênh TLS đã thiết lập đúng.
+**"A token in the Authorization header is automatically encrypted."** False if the connection is HTTP. Headers are protected only inside a properly established TLS channel.
 
-**“Có chứng chỉ HTTPS là đủ.”** Chưa đủ. Client phải xác minh trust chain/hostname và tin đúng endpoint. TLS không ngăn rò rỉ ở log và server đích.
+**"Having an HTTPS certificate is enough."** Insufficient. Clients must verify the trust chain/hostname and trust the right endpoint. TLS does not prevent leaks in logs or on destination servers.
 
-**“Mạng nội bộ an toàn nên gateway → backend không cần bảo vệ.”** Không phải mặc định. Cần threat model và phân tích mọi hop mang credential.
+**"The internal network is safe, so gateway → backend needs no protection."** Not by default. Run a threat model and analyze every hop carrying credentials.
 
-**“HTTP redirect sang HTTPS sẽ bảo vệ token.”** Không nếu token đã xuất hiện trong request HTTP đầu tiên.
+**"An HTTP redirect to HTTPS protects the token."** Not if the token already appeared in the initial HTTP request.
 
-**“mTLS ở gateway nghĩa là access token đã sender-constrained.”** Không tự động. Resource Server phải kiểm chứng ràng buộc token với client certificate theo profile nếu đó là mục tiêu.
+**"mTLS at the gateway means the access token is sender-constrained."** Not automatically. The Resource Server must verify the token's binding to the client certificate per profile if that is the goal.
 
-**“DPoP cho phép bỏ HTTPS.”** Không. Proof-of-possession ở lớp ứng dụng không thay thế kênh TLS an toàn.
+**"DPoP lets us drop HTTPS."** No. Application-layer proof-of-possession never replaces a secure TLS channel.
 
-**“CORS/HSTS/cookie Secure tự giải quyết toàn bộ bảo mật token.”** Các cơ chế này giải quyết các vấn đề khác nhau; vẫn cần xác minh token, session, CSRF/XSS, audience, scope và permission.
+**"CORS/HSTS/Secure cookies solve all token security."** These mechanisms address different concerns; you still need token verification, sessions, CSRF/XSS defenses, audience, scope, and permissions.
 
-**“Token bị đánh cắp không dùng được vì kẻ tấn công sẽ phải kết nối HTTPS.”** HTTPS không biết người gửi có phải chủ sở hữu hợp pháp của Bearer token hay không. Cần sender-constraining hoặc biện pháp kiểm soát khác nếu muốn giới hạn việc sử dụng bản sao.
+**"Stolen tokens are unusable because attackers must connect over HTTPS."** HTTPS does not know whether a sender is the rightful owner of a Bearer token. Use sender-constraining or other controls if you want to restrict copied-token usage.
 
-## 18. Bài tập tự đánh giá
+## 18. Self-assessment exercises
 
-**Tình huống A.** Mobile app gửi Bearer token qua **http://api.example.test**, server trả redirect 301 sang HTTPS. Token đã được bảo vệ chưa?
+**Scenario A.** A mobile app sends a Bearer token over **http://api.example.test**, and the server returns a 301 redirect to HTTPS. Is the token protected?
 
-**Gợi ý:** Chưa. Request đầu tiên chứa token đã đi qua HTTP. Phải dùng HTTPS từ đầu và ngăn mọi request mang credential qua HTTP.
+**Hint:** No. The first request carrying the token already traveled over HTTP. Use HTTPS from the start and block all credential-bearing requests over HTTP.
 
-**Tình huống B.** Backend dùng HTTPS với máy chủ nhưng bỏ xác minh hostname để kết nối được với chứng chỉ của môi trường staging. Có an toàn không?
+**Scenario B.** A backend uses HTTPS with a server but disables hostname verification so it can connect using a staging certificate. Is this safe?
 
-**Gợi ý:** Không. Chứng chỉ hợp lệ cho host khác không chứng minh host đích mong muốn. Phải cấp chứng chỉ đúng hostname hoặc cấu hình trust store/dns đúng cách.
+**Hint:** No. A valid certificate for another host does not prove the intended target host. Issue a certificate with the right hostname or configure trust stores/DNS properly.
 
-**Tình huống C.** Gateway nhận HTTPS và chuyển access token tới backend qua HTTP nội bộ. Đội kỹ thuật nói toàn bộ luồng là “HTTPS end-to-end”. Có chính xác không?
+**Scenario C.** A gateway accepts HTTPS and forwards access tokens to the backend over internal HTTP. The engineering team calls the entire flow "HTTPS end-to-end." Is that accurate?
 
-**Gợi ý:** Không. TLS đã kết thúc tại gateway. Cần xem xét kết nối mới gateway → backend và bảo vệ riêng hop đó.
+**Hint:** No. TLS terminated at the gateway. Examine the new gateway → backend connection and protect that hop separately.
 
-**Tình huống D.** API chỉ dùng Bearer token, truy cập bằng HTTPS. Kẻ tấn công có được token từ log gateway và gọi API bằng HTTPS trên máy mình. HTTPS sẽ chặn được chứ?
+**Scenario D.** An API uses only Bearer tokens, accessed over HTTPS. An attacker extracts a token from gateway logs and calls the API over HTTPS from their own machine. Will HTTPS stop them?
 
-**Gợi ý:** Không tự chặn. Cần không log token, hạn token, thu hồi, scope/audience hẹp và xem xét DPoP/mTLS-bound access token.
+**Hint:** Not automatically. Keep tokens out of logs, shorten lifetimes, revoke, narrow scope/audience, and consider DPoP/mTLS-bound access tokens.
 
-**Tình huống E.** Một Resource Server dùng mTLS nhưng không kiểm access token có bị ràng buộc với chứng chỉ client hiện tại hay không. Bản sao token có an toàn tuyệt đối không?
+**Scenario E.** A Resource Server uses mTLS yet does not check whether the access token is bound to the current client certificate. Are token copies completely safe?
 
-**Gợi ý:** Không. mTLS xác thực kênh/client theo cấu hình; nếu mục tiêu là sender-constrained token, phải thực thi binding giữa token với chứng chỉ.
+**Hint:** No. mTLS authenticates the channel/client per configuration; if the goal is sender-constrained tokens, enforce the token-to-certificate binding.
 
-## 19. Checklist triển khai bảo vệ TLS trên đường truyền
+## 19. Checklist for protecting TLS in transit
 
-Trước khi triển khai hoặc kiểm toán một hệ thống token security:
+Before deploying or auditing a token security system:
 
-1. **Tất cả đường có credential:** Đã lập danh sách kết nối mang access token, refresh token, code, code_verifier, client secret và response nhạy cảm chưa?
-2. **HTTPS-only:** Mọi AS/RS/token/introspection/revocation endpoint được gọi qua HTTPS an toàn chưa? Có chặn HTTP trước khi gửi credential không?
-3. **Certificate/hostname validation:** Có dùng trust store phù hợp và xác minh tên máy chủ không? Có cấu hình trust-all hoặc bỏ hostname verification nào còn sót không?
-4. **TLS baseline:** Có giới hạn giao thức/cipher phù hợp, cập nhật runtime và theo dõi lỗi TLS không?
-5. **Endpoint trust:** URL từ cấu hình hoặc discovery issuer đáng tin, thay vì URL do người gửi tùy ý cung cấp chưa?
-6. **Redirect:** Có ngăn chuyển Authorization header, refresh token hoặc client secret sang host khác/HTTP khi redirect không?
-7. **TLS termination:** Đã xác định rõ proxy/gateway/CDN nào nhìn thấy token ở dạng rõ và ai vận hành các thành phần đó chưa?
-8. **Hop nội bộ:** Gateway → backend và service → service có kênh được bảo vệ theo threat model không?
-9. **Header tin cậy:** Có loại bỏ header giả từ Internet và chỉ tin proxy đã định danh không?
-10. **Lưu/ghi log:** Token không nằm trong URL, access log, tracing, telemetry, crash dump hoặc body log chứ?
-11. **Sender binding:** Khi dùng mTLS-bound token/DPoP, AS và RS có kiểm ràng buộc đúng profile không?
-12. **Quyền token:** Dù TLS an toàn, RS vẫn kiểm issuer, audience, exp/nbf, scope, trạng thái và permission theo tài nguyên chưa?
-13. **Vòng đời chứng chỉ:** Chứng chỉ/khóa có cơ chế gia hạn, xoay vòng, cảnh báo và thử nghiệm trước khi hết hạn không?
-14. **Sự cố:** Có thể phát hiện TLS misconfiguration, thu hồi token nghi lộ và kiểm tra blast radius trong thời gian phù hợp không?
-15. **Kiểm thử:** Có negative tests cho HTTP, chứng chỉ sai, hostname sai, redirect xuống HTTP, lộ log, sai audience và thiếu sender proof không?
+1. **All credential-bearing paths:** Have you inventoried every connection carrying access tokens, refresh tokens, codes, code_verifiers, client secrets, and sensitive responses?
+2. **HTTPS-only:** Are all AS/RS/token/introspection/revocation endpoints called over secure HTTPS? Is HTTP blocked before sending credentials?
+3. **Certificate/hostname validation:** Are proper trust stores and hostname checks active? Do any trust-all or hostname-bypass configs remain?
+4. **TLS baseline:** Are protocols/ciphers appropriately restricted, runtimes patched, and TLS errors monitored?
+5. **Endpoint trust:** Do URLs come from trusted configuration or issuer discovery, rather than arbitrary caller-supplied URLs?
+6. **Redirects:** Are Authorization headers, refresh tokens, and client secrets blocked from forwarding to other hosts or HTTP on redirect?
+7. **TLS termination:** Have you identified every proxy/gateway/CDN that sees plaintext tokens and who operates them?
+8. **Internal hops:** Do gateway → backend and service → service use protected channels per the threat model?
+9. **Trusted headers:** Are spoofed headers from the Internet stripped, trusting only identified proxies?
+10. **Storage/logging:** Are tokens absent from URLs, access logs, tracing, telemetry, crash dumps, and body logs?
+11. **Sender binding:** When using mTLS-bound tokens/DPoP, do AS and RS enforce binding per profile?
+12. **Token authorization:** Even with secure TLS, does the RS still verify issuer, audience, exp/nbf, scope, state, and per-resource permissions?
+13. **Certificate lifecycle:** Do certificates/keys have renewal, rotation, alerting, and testing before expiration?
+14. **Incidents:** Can you detect TLS misconfigurations, revoke suspected leaked tokens, and assess blast radius promptly?
+15. **Testing:** Do negative tests cover HTTP, wrong certificates, mismatched hostnames, HTTP downgrades, log leaks, wrong audiences, and missing sender proofs?
 
-## Kết luận
+## Conclusion
 
-**TLS là lớp bảo vệ không thể thiếu trên đường truyền khi sử dụng Bearer token**. HTTPS được cấu hình đúng giúp mã hóa nội dung HTTP, kiểm tra tính toàn vẹn và xác minh máy chủ nhận credential. Mọi kết nối có thể mang token — từ client tới AS/RS, qua API gateway và giữa các dịch vụ — cần được đánh giá riêng; TLS ở một hop không tự bảo vệ hop kế tiếp.
+**TLS is an indispensable transport-layer protection when using Bearer tokens.** Properly configured HTTPS encrypts HTTP contents, verifies integrity, and authenticates the server receiving credentials. Every connection that may carry tokens — from clients to AS/RS, through API gateways, and between services — must be evaluated individually; TLS on one hop never automatically secures the next hop.
 
-Tuy nhiên, **TLS không biến Bearer token thành bằng chứng sở hữu riêng của client**. Token vẫn có thể bị lộ tại đầu cuối, trong log, trình duyệt hoặc môi trường bị xâm nhập. Thiết kế OAuth 2.0/OIDC an toàn cần kết hợp TLS với **client authentication, PKCE, audience và scope hẹp, thời hạn token, thu hồi, lưu trữ an toàn, sender-constraining khi phù hợp** và kiểm tra quyền hiện hành tại Resource Server.
+However, **TLS does not turn Bearer tokens into proof of client-only possession**. Tokens can still leak at endpoints, in logs, in browsers, or in compromised environments. Secure OAuth 2.0/OIDC design combines TLS with **client authentication, PKCE, narrow audiences and scopes, token lifetimes, revocation, secure storage, sender-constraining when appropriate**, and live permission checks at the Resource Server.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 6750 — OAuth 2.0 Bearer Token Usage, Section 5: Security Considerations](https://www.rfc-editor.org/rfc/rfc6750#section-5)
 - [RFC 6749 — The OAuth 2.0 Authorization Framework, Section 1.6: TLS Version](https://www.rfc-editor.org/rfc/rfc6749#section-1.6)

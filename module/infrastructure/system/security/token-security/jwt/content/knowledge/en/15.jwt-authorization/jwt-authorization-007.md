@@ -1,12 +1,12 @@
-# Giới hạn tin cậy đối với claims do dịch vụ trung gian chuyển tiếp
+# Trust Boundaries for Claims Forwarded by Intermediary Services
 
-## 1. Một claim được chuyển tiếp không tự động trở thành sự thật đáng tin cậy
+## 1. A Forwarded Claim Does Not Automatically Become a Trusted Fact
 
-Trong kiến trúc có nhiều API hoặc microservice, request thường đi qua một hay nhiều thành phần trung gian trước khi tới dịch vụ xử lý tài nguyên. Ví dụ, người dùng gọi API Gateway, Gateway chuyển request đến Billing API, rồi Billing API gọi Document API để lấy chứng từ.
+In architectures with multiple APIs or microservices, requests often traverse one or more intermediaries before reaching the service handling the resource. For example, a user calls an API Gateway, the Gateway forwards the request to the Billing API, and the Billing API calls the Document API to retrieve an attachment.
 
-Trên đường đi, các dịch vụ có thể chuyển tiếp access token, một số claims, thông tin principal hoặc một token mới được cấp cho dịch vụ phía sau. Nếu không xác định rõ nguồn phát hành và ranh giới tin cậy, dịch vụ nhận có thể nhầm dữ liệu do client tự gửi với một khẳng định đã được xác minh.
+Along the path, services may forward an access token, selected claims, principal metadata, or a new token issued for a downstream service. Without clearly defining the issuing authority and trust boundaries, the receiving service may confuse client-spoofed data with verified assertions.
 
-Ví dụ request ban đầu:
+Example initial request:
 
 ~~~http
 GET /invoices/INV-100 HTTP/1.1
@@ -14,70 +14,70 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Gateway xác minh token rồi chuyển đến Billing API. Billing API tiếp tục gọi Document API để lấy chứng từ. Document API cần biết người dùng cuối là ai, dịch vụ nào đang trực tiếp gọi nó, request được thực hiện thay mặt người dùng hay bằng quyền riêng của dịch vụ, token được phát hành bởi ai và dành cho API nào, những claims nào đã được xác minh, những claims nào chỉ được dịch vụ trung gian suy ra, và quyền nào được ủy quyền cho lần gọi downstream này.
+The Gateway verifies the token and forwards the request to the Billing API. The Billing API then calls the Document API to fetch the attachment. The Document API needs to know who the end user is, which service is directly calling it, whether the request runs on behalf of the user or under the service's own authority, who issued the token and which API it targets, which claims were verified, which claims were merely inferred by an intermediary, and what privileges are delegated for this downstream call.
 
-Không thể trả lời các câu hỏi đó chỉ bằng cách nhận một header như X-User-Id hoặc tin rằng mọi dữ liệu đến từ Gateway đều đúng.
+You cannot answer those questions merely by accepting a header like X-User-Id or assuming everything coming from the Gateway is authentic.
 
-> **Khi claims đi qua ranh giới dịch vụ, bên nhận phải xác minh nguồn phát hành, tính toàn vẹn, audience, ngữ nghĩa và phạm vi ủy quyền. Việc một dịch vụ trung gian chuyển tiếp dữ liệu không tự làm dữ liệu đó đáng tin cậy.**
+> **When claims cross service boundaries, the recipient must verify the issuer, integrity, audience, semantics, and delegation scope. Having an intermediary service forward data does not by itself make that data trustworthy.**
 
-Bài này thuộc phạm vi Security chung của JSON Web Token (JWT), áp dụng cho API Gateway, resource server, dịch vụ phân tán và hệ thống ủy quyền. Nội dung không phụ thuộc một ngôn ngữ lập trình hoặc framework cụ thể.
+This article falls under general Security for JSON Web Tokens (JWT), applying to API Gateways, resource servers, distributed services, and delegation systems. The content is independent of any specific programming language or framework.
 
-## 2. Bốn loại dữ liệu thường bị gọi chung là claims chuyển tiếp
+## 2. Four Kinds of Data Commonly Lumped Together as Forwarded Claims
 
-Trước khi thiết kế trust boundary, cần phân biệt cách dữ liệu được chuyển giữa các dịch vụ.
+Before designing trust boundaries, distinguish how data is passed between services.
 
-| Cách chuyển | Ví dụ | Bên nhận nên tin điều gì? |
+| Forwarding Pattern | Example | What Should the Recipient Trust? |
 | --- | --- | --- |
-| **Chuyển tiếp JWT gốc (bearer token relay)** | Gateway gửi nguyên access token do Identity Provider phát hành. | Có thể xác minh chữ ký và claims của issuer gốc; vẫn phải kiểm tra audience và mục đích token. |
-| **Chuyển tiếp thông tin qua header** | Gateway gửi X-Authenticated-User hoặc X-Tenant-Id. | Chỉ tin nếu request đến từ một nguồn trung gian đã xác thực và header đã được bảo vệ khỏi input do client giả mạo. |
-| **Phát hành token/assertion mới** | Billing API ký JWT nội bộ hoặc đổi token để gọi Document API. | Token mới là một khẳng định của issuer mới; phải kiểm tra chữ ký, issuer, audience và hợp đồng mới. |
-| **Chuyển tiếp context trong message/job** | Dịch vụ gửi subject, tenant, actor và action trong message queue. | Cần xác minh nguồn message, tính toàn vẹn, quyền ủy quyền và thời điểm kiểm tra lại quyền. |
+| **Forwarding the original JWT (bearer token relay)** | Gateway passes through the raw access token issued by the Identity Provider. | Can verify signature and claims from the original issuer; must still verify audience and token purpose. |
+| **Forwarding info via headers** | Gateway sends X-Authenticated-User or X-Tenant-Id. | Trust only if the request comes from an authenticated intermediary and the header was protected against client spoofing. |
+| **Issuing a new token/assertion** | Billing API signs an internal JWT or exchanges tokens to call Document API. | The new token is an assertion of the new issuer; must verify signature, issuer, audience, and the new contract. |
+| **Forwarding context in a message/job** | Service puts subject, tenant, actor, and action on a message queue. | Must verify message origin, integrity, delegation rights, and when permissions are re-checked. |
 
-Những cách này có mức bảo đảm khác nhau. Không nên coi header, message payload và JWT đã ký là các bằng chứng tương đương.
+These mechanisms offer different assurance levels. Headers, message payloads, and signed JWTs must not be treated as equivalent evidence.
 
-## 3. Ranh giới tin cậy trong chuỗi dịch vụ
+## 3. Trust Boundaries Across a Service Call Chain
 
-Một kiến trúc minh họa:
+Illustrative architecture:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / Client"] --> G["API Gateway"]
+    U["User / Client"] --> G["API Gateway"]
     G --> A["Billing API"]
     A --> D["Document API"]
-    I["Identity Provider / Authorization Server"] -. "phát hành access token" .-> U
-    I -. "ký token exchange" .-> A
+    I["Identity Provider / Authorization Server"] -. "issues access token" .-> U
+    I -. "signs token exchange" .-> A
 ~~~
 
-Mỗi mũi tên là một lần chuyển giao dữ liệu qua một kết nối và một ranh giới tin cậy. Mỗi dịch vụ phải hiểu mình đang nhận loại bằng chứng nào.
+Every arrow represents a handoff of data over a connection and across a trust boundary. Each service must know what kind of evidence it is receiving.
 
-### 3.1. Client đến Gateway
+### 3.1. Client to Gateway
 
-Client có thể gửi bearer access token, các header tùy chỉnh như X-User-Id, X-Roles, X-Tenant-Id, hoặc tham số tenant/resource ID trong URL và body.
+A client can send a bearer access token, custom headers like X-User-Id, X-Roles, X-Tenant-Id, or tenant/resource ID parameters in the URL and body.
 
-Ở ranh giới Internet, các header định danh do client tự gửi là dữ liệu không đáng tin cậy. Client có thể tự tạo X-User-Id: admin hoặc X-Roles: ["administrator"]. Gateway phải xác minh token và không được sử dụng các header đó làm nguồn danh tính.
+At the Internet boundary, client-supplied identity headers are untrusted input. A client can trivially craft X-User-Id: admin or X-Roles: ["administrator"]. The Gateway must verify the token and never use such headers as the source of identity.
 
-### 3.2. Gateway đến API
+### 3.2. Gateway to API
 
-Gateway có thể chuyển tiếp nguyên token gốc, chuyển tiếp một tập header nội bộ sau khi đã xác minh token, hoặc yêu cầu Authorization Server cấp token dành cho API đích.
+The Gateway may forward the original token verbatim, forward internal headers after verifying the token, or ask the Authorization Server for a token targeting the destination API.
 
-API cần biết chính xác lựa chọn nào được dùng. Nếu API chấp nhận cả token và header nhưng không định nghĩa ưu tiên, một request có thể mang hai danh tính mâu thuẫn.
+The API must know exactly which pattern is in use. If an API accepts both tokens and headers without defining precedence, a single request can carry two conflicting identities.
 
-### 3.3. API đến API downstream
+### 3.3. API to Downstream API
 
-Billing API có thể dùng quyền riêng của nó để đọc chứng từ, hoặc gọi Document API thay mặt người dùng. Hai tình huống này phải được phân biệt:
+The Billing API may use its own privileges to read attachments or call the Document API on behalf of the user. These two cases must be separated:
 
-- **Service-to-service:** Billing API gọi bằng service principal của chính nó.
-- **On-behalf-of/delegation:** Billing API gọi thay mặt user-514, với phạm vi được ủy quyền cụ thể.
+- **Service-to-service:** Billing API calls using its own service principal.
+- **On-behalf-of/delegation:** Billing API calls on behalf of user-514 with a specific delegated scope.
 
-Không được lấy quyền rộng của Billing API để suy ra rằng người dùng cuối cũng có quyền tương ứng.
+Never use the Billing API's broad privileges to infer that the end user also holds equivalent privileges.
 
-## 4. Chuyển tiếp nguyên JWT: chữ ký còn giá trị nhưng audience vẫn quyết định
+## 4. Relaying the Original JWT: The Signature Still Holds, Yet Audience Decides
 
-Khi một Gateway chuyển tiếp nguyên access token mà không thay đổi nội dung, chữ ký JWT vẫn có thể được xác minh bởi dịch vụ downstream nếu dịch vụ đó tin issuer và có khóa phù hợp.
+When a Gateway relays the original access token unmodified, the JWT signature remains verifiable by downstream services if they trust the issuer and hold the corresponding key.
 
-Điều này **không** có nghĩa token được dùng ở mọi dịch vụ.
+This does **not** mean the token can be used at every service.
 
-Ví dụ token:
+Example token:
 
 ~~~json
 {
@@ -89,38 +89,38 @@ Ví dụ token:
 }
 ~~~
 
-Billing API có thể chấp nhận token này vì audience phù hợp. Nếu Billing API chuyển nguyên token sang Document API, Document API phải từ chối nếu audience không bao gồm hoặc không dành cho Document API theo hợp đồng.
+The Billing API can accept this token because the audience matches. If the Billing API forwards the same token to the Document API, the Document API must reject it if the audience does not include or target the Document API under its contract.
 
-### 4.1. Vì sao không nên dùng một token cho mọi dịch vụ?
+### 4.1. Why Not Use One Token for Every Service?
 
-Một token có audience quá rộng có thể bị dùng ở nhiều resource server:
+A token with an overly broad audience can be replayed across multiple resource servers:
 
-- Token bị lộ ở một dịch vụ có thể được thử lại ở dịch vụ khác.
-- Scope của một API có thể bị hiểu nhầm thành quyền ở API khác.
-- Mỗi API có thể diễn giải role/permission khác nhau.
-- Khó xác định ranh giới trách nhiệm khi một service bị xâm phạm.
+- A token leaked at one service can be replayed against another.
+- A scope for one API can be misinterpreted as a privilege at another.
+- Different APIs may interpret roles/permissions differently.
+- Blast radius and accountability become unclear when one service is compromised.
 
-Ưu tiên token có audience rõ cho resource server cần truy cập. Nếu hệ thống cho phép một token có nhiều audience, phải định nghĩa rõ từng bên nhận được phép sử dụng claims và quyền nào.
+Prefer tokens with an explicit audience for the target resource server. If a system permits multi-audience tokens, explicitly define which claims and privileges each recipient may exercise.
 
-### 4.2. Chuyển tiếp token không phải chuyển quyền
+### 4.2. Relaying a Token Is Not Delegating Authority
 
-Gateway chuyển tiếp token không tạo ra quyền mới. Gateway cũng không thể tự sửa payload của JWT có chữ ký rồi vẫn giữ nguyên chữ ký cũ. Nếu thay đổi claim, chữ ký không còn hợp lệ.
+A Gateway forwarding a token does not mint new privileges. Nor can the Gateway alter a signed JWT's payload while keeping the old signature intact; modifying any claim invalidates the signature.
 
-Nếu một dịch vụ cần phát hành token mới, token mới phải được ký bởi issuer có thẩm quyền và phải thể hiện rõ dịch vụ nào chịu trách nhiệm cho các khẳng định trong token đó.
+If a service needs to issue a new token, that token must be signed by an authorized issuer and explicitly indicate which service vouches for its assertions.
 
-### 4.3. Bearer token là thông tin có thể bị sử dụng lại
+### 4.3. Bearer Tokens Are Reusable Credentials
 
-Bearer token có thể được sử dụng bởi bất kỳ bên nào sở hữu token và được resource server chấp nhận. Vì vậy:
+Anyone possessing a bearer token accepted by a resource server can use it. Therefore:
 
-- Chỉ gửi token qua kênh bảo mật như TLS.
-- Không ghi nguyên token vào log, URL, message hoặc telemetry.
-- Không chuyển token đến dịch vụ không cần nó.
-- Hạn chế thời hạn và audience theo rủi ro.
-- Cân nhắc token sender-constrained khi cần giảm nguy cơ token bị đánh cắp và sử dụng lại.
+- Transmit tokens only over protected channels such as TLS.
+- Never log raw tokens in logs, URLs, messages, or telemetry.
+- Do not forward tokens to services that do not need them.
+- Bound token lifetime and audience according to risk.
+- Consider sender-constrained tokens when mitigating token theft and replay.
 
-## 5. Claims trong header không tự có tính xác thực
+## 5. Claims in Headers Are Not Self-Authenticating
 
-Một số hệ thống dùng reverse proxy hoặc API Gateway để xác minh token rồi thêm header:
+Some systems use a reverse proxy or API Gateway to verify a token and inject headers:
 
 ~~~http
 X-Authenticated-User: user-514
@@ -129,11 +129,11 @@ X-Tenant-Id: company-a
 X-Granted-Scope: invoice:read
 ~~~
 
-Các header này chỉ là dữ liệu HTTP. Chúng không có chữ ký độc lập và không tự chứng minh ai đã tạo ra chúng.
+These headers are plain HTTP metadata. They carry no independent signature and do not prove who created them.
 
-### 5.1. Rủi ro giả mạo header
+### 5.1. Header Spoofing Risks
 
-Nếu Gateway giữ nguyên header do client gửi và API phía sau tin header đó, client có thể gửi:
+If the Gateway leaves client-sent headers intact and the backend API trusts them, a client can send:
 
 ~~~http
 X-Authenticated-User: admin
@@ -141,54 +141,54 @@ X-Tenant-Id: company-b
 X-Granted-Scope: invoice:approve
 ~~~
 
-API phía sau có thể nhầm dữ liệu giả mạo thành kết quả xác thực của Gateway.
+The backend API may mistake spoofed client input for Gateway authentication output.
 
-### 5.2. Quy tắc bảo vệ header nội bộ
+### 5.2. Rules for Protecting Internal Headers
 
-Nếu kiến trúc chọn header làm kênh chuyển tiếp danh tính:
+If an architecture uses headers to forward identity:
 
-1. Gateway phải xóa hoặc ghi đè mọi header định danh cùng tên do client gửi.
-2. API phía sau chỉ nhận các header đó từ Gateway hoặc proxy được xác thực.
-3. Kết nối nội bộ cần xác thực peer, ví dụ mTLS hoặc cơ chế service identity tương đương.
-4. Chặn đường truy cập trực tiếp đến API phía sau từ nguồn không được phép.
-5. Quy định schema, kiểu dữ liệu, nguồn và ngữ nghĩa của từng header.
-6. Không dùng header do Gateway thêm làm bằng chứng cho những claim mà Gateway chưa thực sự xác minh.
-7. Nếu nhiều proxy cùng tham gia, quy định rõ thành phần nào được thêm, xóa và tin từng trường.
+1. The Gateway must strip or overwrite all same-named identity headers sent by the client.
+2. Backend APIs must only accept those headers from authenticated Gateways or proxies.
+3. Internal connections must authenticate peers, e.g., via mTLS or equivalent service identity mechanisms.
+4. Block direct network access to backend APIs from unauthorized sources.
+5. Define schema, data types, origin, and semantics for every header.
+6. Never use Gateway-added headers as evidence for claims the Gateway did not actually verify.
+7. When multiple proxies participate, specify which component adds, strips, and trusts each field.
 
-Việc dùng mạng nội bộ hoặc địa chỉ IP private không tự tạo ra trust boundary đủ mạnh. Kẻ tấn công có thể khai thác service khác trong cùng mạng hoặc một đường cấu hình sai.
+Relying solely on an internal network or private IP address does not establish a strong trust boundary. An attacker can pivot from another compromised service on the same network or exploit a misconfigured route.
 
-### 5.3. Không trộn header và token theo cách nhập nhằng
+### 5.3. Do Not Mix Headers and Tokens Ambiguously
 
-Ví dụ một request có:
+Suppose a request carries:
 
 ~~~http
 Authorization: Bearer <token-for-user-A>
 X-Authenticated-User: user-B
 ~~~
 
-API phải có hợp đồng rõ:
+The API must enforce an unambiguous contract:
 
-- Nếu tự xác minh JWT, principal phải được lấy từ claims đã xác minh.
-- Nếu tin header do Gateway xác thực, API chỉ chấp nhận request từ Gateway tin cậy và phải bảo đảm client không thể chèn header.
-- Không chọn header có vẻ quyền cao hơn hoặc token có vẻ thuận tiện hơn.
-- Nếu danh tính từ hai nguồn không khớp, từ chối và ghi nhận sự kiện theo chính sách.
+- If verifying the JWT directly, derive the principal from the verified claims.
+- If trusting Gateway-authenticated headers, accept requests solely from the trusted Gateway and guarantee clients cannot inject headers.
+- Never pick whichever header appears higher-privileged or whichever token appears more convenient.
+- If identities from two sources disagree, reject the request and log the event per policy.
 
-## 6. Khi dịch vụ trung gian phát hành token mới
+## 6. When an Intermediary Issues a New Token
 
-Một Gateway hoặc service có thể phát hành JWT nội bộ để downstream không phải nhận bearer token ban đầu. Khi đó cần phân biệt:
+A Gateway or service may mint an internal JWT so downstream services never receive the original bearer token. In that case, distinguish:
 
-- **Issuer mới:** dịch vụ nào đã ký token mới?
-- **Subject:** token đại diện cho người dùng hoặc thực thể nào?
-- **Actor:** dịch vụ hoặc tác nhân nào đang hành động thay mặt subject?
-- **Audience:** downstream API nào được phép nhận token?
-- **Scope/permission:** quyền nào được ủy quyền cho lần gọi này?
-- **Provenance:** các khẳng định về subject và quyền được lấy từ đâu?
+- **New issuer:** which service signed the new token?
+- **Subject:** which user or entity does the token represent?
+- **Actor:** which service or agent is acting on the subject's behalf?
+- **Audience:** which downstream API is allowed to accept the token?
+- **Scope/permission:** which privileges are delegated for this call?
+- **Provenance:** where did the assertions about subject and privileges originate?
 
-Token mới là một khẳng định của issuer mới. Nếu Gateway ký token, downstream đang tin Gateway về các claims mà Gateway đã đưa vào token; downstream không tự động nhận được bảo đảm trực tiếp từ Identity Provider ban đầu.
+The new token is an assertion of the new issuer. If the Gateway signs the token, downstream trusts the Gateway for the claims placed inside it; downstream no longer receives direct cryptographic assurance from the original Identity Provider.
 
-### 6.1. Không giả danh issuer gốc
+### 6.1. Never Impersonate the Original Issuer
 
-Giả sử Billing API tự tạo JWT mới nhưng đặt:
+Suppose the Billing API mints a new JWT and sets:
 
 ~~~json
 {
@@ -198,20 +198,20 @@ Giả sử Billing API tự tạo JWT mới nhưng đặt:
 }
 ~~~
 
-trong khi token được ký bằng khóa riêng của Billing API. Đây là cách biểu diễn sai lệch: claim iss nói Identity Provider phát hành nhưng chữ ký thực tế thuộc Billing API. Document API có thể từ chối vì khóa không thuộc issuer hoặc, tệ hơn, một cấu hình tin cậy sai có thể làm nó hiểu nhầm nguồn phát hành.
+while signing it with the Billing API's own private key. This misrepresents provenance: iss claims the Identity Provider issued the token, whereas the signature belongs to the Billing API. The Document API will reject it because the key does not belong to that issuer—or worse, a misconfigured trust store could misattribute the issuer.
 
-Nếu Billing API phát hành token nội bộ, issuer phải nhận diện Billing API hoặc một issuer nội bộ có thẩm quyền. Cần có claim/context riêng để thể hiện subject gốc và actor theo hợp đồng.
+If the Billing API issues an internal token, iss must identify the Billing API or an authorized internal issuer. Separate claims/context must represent the original subject and actor per contract.
 
-Không sao chép iss của issuer ban đầu vào token mới rồi ký bằng khóa của dịch vụ trung gian như thể token vẫn do issuer ban đầu phát hành.
+Never copy the original issuer's iss into a new token signed with an intermediary's key as if the original issuer minted it.
 
-### 6.2. Phân biệt subject và actor
+### 6.2. Distinguishing Subject and Actor
 
-Trong luồng ủy quyền:
+In delegation flows:
 
-- **sub** thường nhận diện subject mà token đại diện.
-- **act** theo RFC 8693 có thể mô tả actor đang hành động thay mặt subject.
+- **sub** typically identifies the subject the token represents.
+- **act** per RFC 8693 can describe the actor operating on the subject's behalf.
 
-Ví dụ payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -226,34 +226,34 @@ Ví dụ payload minh họa:
 }
 ~~~
 
-Trong ví dụ, subject là user-514 và actor là billing-service. Ý nghĩa chính xác phụ thuộc token exchange và hợp đồng được các bên triển khai.
+In this example, the subject is user-514 and the actor is billing-service. Exact semantics depend on the token exchange and contract implemented by the parties.
 
-Không nhầm:
+Do not confuse:
 
-- **sub:** chủ thể được đại diện.
-- **act:** actor thực hiện thay mặt subject trong ngữ cảnh ủy quyền.
-- **client_id:** ứng dụng khách liên quan đến token theo profile/hợp đồng.
-- **iss:** bên phát hành token hiện tại.
-- **aud:** resource server dự kiến nhận token.
+- **sub:** the represented subject.
+- **act:** the actor operating on behalf of the subject in the delegation context.
+- **client_id:** the client application associated with the token per profile/contract.
+- **iss:** the issuer of the current token.
+- **aud:** the intended resource server for the token.
 
-Actor không tự có quyền chỉ vì xuất hiện trong claim. Authorization Server phải xác minh actor được phép đại diện subject; resource server phải kiểm tra token và chính sách của mình.
+An actor does not gain authority merely by appearing in a claim. The Authorization Server must verify that the actor is permitted to represent the subject; the resource server must still validate the token and its own policies.
 
-## 7. OAuth Token Exchange và ủy quyền cho downstream
+## 7. OAuth Token Exchange and Downstream Delegation
 
-OAuth 2.0 Token Exchange (RFC 8693) mô tả cơ chế một bên đổi token đầu vào để nhận token mới phù hợp với một ngữ cảnh khác. Đây là một cách tiêu chuẩn hóa việc cấp token cho downstream thay vì chuyển nguyên token không đúng audience.
+OAuth 2.0 Token Exchange (RFC 8693) specifies a mechanism where a party exchanges an input token for a new token suited to another context. It standardizes minting downstream tokens rather than forwarding wrong-audience tokens verbatim.
 
-Một luồng tổng quát:
+General flow:
 
-1. Client nhận access token ban đầu dành cho API đầu tiên.
-2. Billing API xác minh token và xác định subject cùng quyền cần thiết.
-3. Billing API yêu cầu Authorization Server cấp token dành cho Document API.
-4. Authorization Server kiểm tra subject, actor, grant, resource/audience và quyền ủy quyền.
-5. Token mới được phát hành với audience và quyền phù hợp cho Document API.
-6. Document API xác minh token mới và vẫn kiểm tra quyền trên tài nguyên cụ thể.
+1. Client obtains an initial access token targeting the first API.
+2. Billing API verifies the token and determines the subject and required privileges.
+3. Billing API asks the Authorization Server for a token targeting the Document API.
+4. Authorization Server verifies subject, actor, grant, resource/audience, and delegation permissions.
+5. A new token is issued with audience and privileges tailored for the Document API.
+6. Document API verifies the new token and still enforces object-level authorization on the target resource.
 
-### 7.1. Minh họa token đầu vào và token đầu ra
+### 7.1. Illustrating Input and Output Tokens
 
-Token đầu vào:
+Input token:
 
 ~~~text
 iss = Identity Provider
@@ -262,7 +262,7 @@ aud = Billing API
 scope = invoice:read
 ~~~
 
-Token downstream:
+Downstream token:
 
 ~~~text
 iss = Authorization Server
@@ -272,37 +272,37 @@ aud = Document API
 scope = document:read
 ~~~
 
-Token đầu ra không nên kế thừa toàn bộ scope của token đầu vào. Nó chỉ nên chứa quyền cần thiết và được Authorization Server chấp thuận cho lần gọi downstream.
+The output token should not inherit the entire scope of the input token. It should contain only the permissions needed and approved by the Authorization Server for the downstream call.
 
-### 7.2. Subject token và actor token
+### 7.2. Subject Token and Actor Token
 
-RFC 8693 định nghĩa các tham số token exchange như **subject_token**, **subject_token_type**, và tùy luồng có thể có **actor_token** cùng loại tương ứng. Subject token đại diện cho chủ thể; actor token có thể cung cấp thông tin về bên thực hiện thay mặt subject.
+RFC 8693 defines token exchange parameters such as **subject_token**, **subject_token_type**, and optionally **actor_token** with its corresponding type. The subject token represents the subject; the actor token can provide evidence of the party acting on behalf of the subject.
 
-Authorization Server phải xác định:
+The Authorization Server must determine:
 
-- Subject token có hợp lệ và phù hợp không?
-- Actor token có hợp lệ và actor có được phép hành động thay mặt subject không?
-- Resource/audience đích có được phép không?
-- Quyền yêu cầu có nằm trong phạm vi subject và actor được ủy quyền không?
-- Có giới hạn tenant, client, thời hạn hoặc loại hành động nào không?
+- Is the subject token valid and appropriate?
+- Is the actor token valid, and is the actor allowed to act on behalf of the subject?
+- Is the target resource/audience permitted?
+- Are the requested privileges within the subject's and actor's authorized delegation scope?
+- Are there tenant, client, lifetime, or action-type constraints?
 
-Việc gửi subject_token hoặc actor_token không buộc Authorization Server phải cấp token. Chúng là đầu vào cho một quyết định cấp quyền mới.
+Presenting subject_token or actor_token does not compel the Authorization Server to issue a token. They are inputs to a fresh authorization decision.
 
-### 7.3. Claims act và may_act
+### 7.3. The act and may_act Claims
 
-RFC 8693 mô tả claim **act** để biểu diễn actor trong token đã được trao đổi và claim **may_act** để biểu diễn thông tin về actor được phép hành động thay mặt subject trong một ngữ cảnh phù hợp.
+RFC 8693 describes the **act** claim to represent the actor in an exchanged token and the **may_act** claim to express which actors are authorized to act on behalf of a subject in an appropriate context.
 
-Không tự tạo ý nghĩa tùy ý cho hai claim này:
+Do not invent arbitrary semantics for these two claims:
 
-- **act** mô tả actor trong token; nó không phải permission tổng quát.
-- **may_act** là dữ kiện để Authorization Server đánh giá việc ủy quyền; resource server vẫn phải áp dụng policy.
-- Actor chain lồng nhau cần được xử lý theo profile và hợp đồng; không bỏ qua actor trung gian nếu việc đó làm mất dấu vết ủy quyền.
+- **act** describes the actor in the token; it is not a blanket permission.
+- **may_act** is a fact evaluated by the Authorization Server during delegation; resource servers must still enforce policies.
+- Nested actor chains must follow the profile and contract; never drop intermediate actors if doing so loses delegation traceability.
 
-## 8. Không mở rộng quyền qua chuỗi dịch vụ
+## 8. Never Escalate Privileges Across a Service Chain
 
-Một nguyên tắc quan trọng là quyền ở downstream không được tự động rộng hơn quyền mà subject và actor được phép sử dụng trong ngữ cảnh hiện tại.
+A fundamental principle is that downstream privileges must never automatically exceed what both the subject and actor are permitted to exercise in the current context.
 
-Giả sử:
+Suppose:
 
 ~~~text
 User permission:       invoice.read
@@ -311,9 +311,9 @@ Requested downstream:  document.read
 Document API policy:   document.read on DOC-100 only
 ~~~
 
-Document API chỉ nên cho phép thao tác nếu tất cả điều kiện cần đều đạt. Nếu Billing service có quyền document.delete nhưng user chỉ được yêu cầu đọc chứng từ, dịch vụ không được dùng quyền delete để thực hiện thay mặt user.
+The Document API should only allow the operation if every necessary condition holds. Even if the Billing service holds document.delete, when a user only requests reading an attachment, the service must not exercise delete privileges on the user's behalf.
 
-Một cách tư duy bảo thủ:
+A conservative mental model:
 
 ~~~text
 Effective delegated authority
@@ -324,32 +324,32 @@ Effective delegated authority
     INTERSECT current business constraints
 ~~~
 
-Đây là nguyên tắc giới hạn quyền theo giao của các ràng buộc, không phải công thức bắt buộc của mọi giao thức. Hệ thống có thể có quyền service độc lập cho tác vụ nội bộ, nhưng phải phân biệt rõ tác vụ đó với hành động được thực hiện thay mặt user.
+This illustrates narrowing authority via the intersection of constraints, not a mandatory formula across all protocols. Systems may grant independent service permissions for internal jobs, but must clearly distinguish those jobs from actions performed on a user's behalf.
 
-### 8.1. Confused deputy
+### 8.1. Confused Deputy
 
-Confused deputy xảy ra khi một dịch vụ có quyền rộng bị lợi dụng để thực hiện hành động mà caller không được phép.
+A confused deputy occurs when a broadly privileged service is abused to perform actions the caller is unauthorized to perform.
 
-Ví dụ:
+Example:
 
-1. User A chỉ có quyền đọc hóa đơn company-a.
-2. Billing API có credential dịch vụ để đọc mọi chứng từ.
-3. User A gửi ID chứng từ của company-b.
-4. Billing API không kiểm tra quyền của User A trên chứng từ.
-5. Billing API gọi Document API bằng credential rộng của chính nó.
-6. Document API chấp nhận service principal và trả chứng từ company-b.
+1. User A only has permission to read company-a invoices.
+2. Billing API holds a service credential capable of reading all documents.
+3. User A submits a document ID belonging to company-b.
+4. Billing API fails to check User A's permissions on that document.
+5. Billing API calls Document API using its own broad service credential.
+6. Document API accepts the service principal and returns company-b's document.
 
-Để ngăn lỗi:
+To prevent this flaw:
 
-- Billing API kiểm tra quyền của User A trên resource trước khi gọi downstream.
-- Token downstream chỉ cấp action và resource cần thiết.
-- Document API kiểm tra tenant/object policy của request.
-- Actor và subject được thể hiện rõ khi dùng delegation.
-- Quyền riêng của service không tự được xem là quyền của user.
+- Billing API checks User A's permissions on the resource before calling downstream.
+- Downstream tokens grant only the necessary action and resource.
+- Document API checks tenant/object policy on the request.
+- Actor and subject are explicitly represented when using delegation.
+- Service privileges are never implicitly treated as user privileges.
 
-### 8.2. Không tin claims quyền do service tự suy ra nếu không có thẩm quyền
+### 8.2. Do Not Trust Service-Inferred Privilege Claims Without Authority
 
-Một dịch vụ nghiệp vụ có thể biết user đã đăng nhập, nhưng không nhất thiết là nguồn có thẩm quyền để quyết định role quản trị hoặc quyền thanh toán. Nếu dịch vụ tự ký:
+A business service may know a user signed in, yet lack authority to decide admin roles or payment privileges. If that service signs:
 
 ~~~json
 {
@@ -359,93 +359,93 @@ Một dịch vụ nghiệp vụ có thể biết user đã đăng nhập, nhưng
 }
 ~~~
 
-thì downstream chỉ nên tin các claims đó nếu dịch vụ có thẩm quyền phát hành những khẳng định ấy theo hợp đồng. Khả năng ký JWT không tự cấp quyền quản lý danh tính hoặc permission.
+downstream should only trust those claims if the service is authorized by contract to assert them. Having the ability to sign a JWT does not grant identity or permission authority.
 
-## 9. Bảo toàn nguồn gốc và ngữ nghĩa claims
+## 9. Preserving Claim Provenance and Semantics
 
-Khi một dịch vụ trung gian chuyển đổi claims, cần giữ được câu trả lời cho câu hỏi: **claim này do ai khẳng định và được xác minh bằng cách nào?**
+When an intermediary transforms claims, it must preserve the answer to: **who asserted this claim and how was it verified?**
 
-### 9.1. Phân biệt claim gốc và claim suy ra
+### 9.1. Distinguishing Original and Derived Claims
 
-| Claim/context | Nguồn có thể có | Điều bên nhận cần hiểu |
+| Claim/Context | Possible Origin | What the Recipient Must Understand |
 | --- | --- | --- |
-| **sub** trong token gốc | Identity Provider | Chủ thể do issuer gốc xác định. |
-| **iss** trong token gốc | Identity Provider | Nguồn phát hành token gốc. |
-| **aud** trong token mới | Authorization Server | API được dự kiến nhận token mới. |
-| **act** | Authorization Server/token exchange | Actor được biểu diễn trong luồng ủy quyền. |
-| **tenant context** | Identity Provider hoặc hệ thống membership | Phải theo hợp đồng và có thể cần kiểm tra trạng thái hiện hành. |
-| **resource classification** | Hệ thống quản lý tài nguyên | Thuộc tính của object, không nên lấy từ client. |
-| **risk score** | Dịch vụ đánh giá rủi ro | Khẳng định của dịch vụ đó; phải định nghĩa issuer, freshness và cách dùng. |
+| **sub** in original token | Identity Provider | Subject identified by original issuer. |
+| **iss** in original token | Identity Provider | Original token issuer. |
+| **aud** in new token | Authorization Server | API intended to receive the new token. |
+| **act** | Authorization Server / token exchange | Actor represented in the delegation flow. |
+| **tenant context** | Identity Provider or membership system | Must follow contract and may require live status checks. |
+| **resource classification** | Resource management system | Object attribute; never take from client. |
+| **risk score** | Risk evaluation service | Assertion by that service; must define issuer, freshness, and usage. |
 
-Nếu một service tự suy ra tenant, role hoặc risk level, nó phải có thẩm quyền đối với dữ liệu đó hoặc phải ghi nhận đó là một đánh giá của chính service.
+If a service infers tenant, role, or risk level itself, it must hold authority over that data or mark it explicitly as its own assessment.
 
-### 9.2. Không làm mất nguồn gốc bằng cách đổi tên claim tùy tiện
+### 9.2. Do Not Erase Provenance Through Arbitrary Claim Renaming
 
-Ví dụ, service A nhận sub từ issuer gốc rồi tạo header:
+For example, Service A extracts sub from the original issuer and creates a header:
 
 ~~~http
 X-User: user-514
 ~~~
 
-Ở downstream, header này không còn thể hiện rõ issuer gốc nào đã định danh user-514, service A đã xác minh token hay chỉ đọc payload, header có bị client gửi từ đầu không, service A có quyền xác nhận user-514 không, và token gốc có dành cho downstream không.
+Downstream, this header no longer indicates which original issuer identified user-514, whether Service A verified the token or merely decoded the payload, whether the client injected the header from the start, whether Service A is authorized to vouch for user-514, or whether the original token targeted downstream.
 
-Nếu cần chuyển tiếp context, dùng một hợp đồng rõ về nguồn phát, kết nối tin cậy và ngữ nghĩa. Với delegation xuyên dịch vụ, token exchange thường cung cấp cách thể hiện subject/actor/audience rõ hơn việc tự tạo một số header không có cơ chế xác thực.
+When forwarding context, use an explicit contract covering origin, authenticated connections, and semantics. For cross-service delegation, token exchange typically conveys subject/actor/audience far more clearly than ad-hoc unsigned headers.
 
-### 9.3. Allowlist claims
+### 9.3. Allowlisting Claims
 
-Không sao chép toàn bộ payload của token đầu vào sang token mới. Chỉ đưa các claims downstream cần:
+Never copy the entire payload of an incoming token into a new token. Include only claims needed downstream:
 
-- Subject/actor phù hợp với mục đích gọi.
-- Audience downstream.
-- Scope/permission tối thiểu.
-- Tenant hoặc resource context cần thiết.
-- Thời hạn phù hợp.
-- Claim phiên bản hợp đồng nếu cần.
+- Subject/actor appropriate for the call's purpose.
+- Downstream audience.
+- Minimum required scope/permission.
+- Necessary tenant or resource context.
+- Appropriate lifetime.
+- Contract version claim if needed.
 
-Tránh chuyển tiếp thông tin nhạy cảm hoặc claim không liên quan. Việc giảm dữ liệu cũng giảm nguy cơ downstream hiểu sai các claims do issuer khác định nghĩa.
+Avoid forwarding sensitive data or unrelated claims. Data minimization also reduces the risk of downstream misinterpreting claims defined by another issuer.
 
-## 10. Trust boundary và xác thực kết nối giữa dịch vụ
+## 10. Trust Boundaries and Service-to-Service Connection Authentication
 
-JWT xác minh nguồn phát hành token; nó không tự xác minh dịch vụ đang kết nối có phải là dịch vụ mà kiến trúc dự kiến hay không. Ngược lại, mTLS xác thực peer/kết nối nhưng không tự quyết định người dùng cuối được thao tác trên object nào.
+A JWT verifies the token issuer; it does not verify that the connecting service is the workload the architecture expects. Conversely, mTLS authenticates the peer/connection, yet does not decide which objects an end user may access.
 
-Hai lớp này bổ sung cho nhau:
+The two layers complement each other:
 
-- **Workload/service identity:** dịch vụ nào đang kết nối?
-- **User/delegated identity:** request đại diện cho subject nào?
-- **Authorization:** service hoặc subject được phép thực hiện action nào trên resource nào?
+- **Workload/service identity:** which service is connecting?
+- **User/delegated identity:** which subject does the request represent?
+- **Authorization:** which actions may that service or subject perform on which resources?
 
-### 10.1. mTLS cho service-to-service
+### 10.1. mTLS for Service-to-Service
 
-Mutual TLS có thể giúp hai dịch vụ xác thực lẫn nhau và bảo vệ kênh truyền. Ví dụ, Document API chỉ chấp nhận kết nối từ Billing API có certificate/workload identity hợp lệ.
+Mutual TLS lets two services authenticate each other and protect the transport channel. For instance, the Document API accepts connections only from the Billing API presenting a valid certificate/workload identity.
 
-Nhưng nếu Billing API được xác thực bằng mTLS, điều đó chỉ chứng minh caller là Billing API theo trust configuration. Nó không tự chứng minh user-514 có quyền đọc DOC-100. Document API vẫn cần token/delegation context hoặc policy phù hợp.
+Yet authenticating the Billing API via mTLS only proves the caller is the Billing API under the trust configuration. It does not prove user-514 is permitted to read DOC-100. The Document API still needs token/delegation context or appropriate policy checks.
 
-### 10.2. Sender-constrained token
+### 10.2. Sender-Constrained Tokens
 
-Bearer token có thể bị sử dụng lại nếu bị đánh cắp. Một số cơ chế OAuth có thể ràng buộc access token với khóa hoặc chứng thư của client:
+Bearer tokens can be replayed if stolen. Certain OAuth mechanisms bind access tokens to a client's key or certificate:
 
-- **Mutual-TLS Certificate-Bound Access Tokens** (RFC 8705) gắn token với chứng thư client theo profile.
-- **Demonstrating Proof of Possession (DPoP)** (RFC 9449) sử dụng proof được ký bằng khóa của client cho request.
+- **Mutual-TLS Certificate-Bound Access Tokens** (RFC 8705) bind tokens to a client certificate per profile.
+- **Demonstrating Proof of Possession (DPoP)** (RFC 9449) uses request proofs signed with the client's key.
 
-Các cơ chế này giúp giảm nguy cơ bên khác chỉ cần có chuỗi token là sử dụng được. Chúng không thay thế kiểm tra audience, actor/subject, tenant hoặc quyền trên resource.
+These mechanisms reduce the risk that merely possessing a token string allows using it. They do not replace audience, actor/subject, tenant, or resource checks.
 
-### 10.3. Chặn đường đi vòng qua Gateway
+### 10.3. Blocking Gateway Bypass Paths
 
-Nếu API phía sau giả định mọi request đã qua Gateway:
+If backend APIs assume every request passed through the Gateway:
 
-- Không để API có đường truy cập trực tiếp từ Internet hoặc nguồn không tin cậy.
-- Xác thực kết nối từ Gateway.
-- Không tin forwarded headers từ kết nối không được xác thực.
-- Có chính sách riêng cho health check, batch job và service-to-service.
-- Định nghĩa rõ API có tự xác minh token hay chỉ chấp nhận assertion từ Gateway.
+- Prevent direct network access to backend APIs from the Internet or untrusted sources.
+- Authenticate connections from the Gateway.
+- Reject forwarded headers arriving over unauthenticated connections.
+- Maintain explicit policies for health checks, batch jobs, and service-to-service traffic.
+- Define clearly whether backend APIs verify tokens themselves or accept Gateway assertions.
 
-Không dựa duy nhất vào việc API nằm trong private subnet để bỏ kiểm tra danh tính và quyền.
+Never rely solely on placing an API inside a private subnet to skip identity and authorization checks.
 
-## 11. Claims chuyển tiếp trong message và background job
+## 11. Forwarded Claims in Messages and Background Jobs
 
-Không phải mọi luồng đều là HTTP request đồng bộ. Một dịch vụ có thể gửi message vào queue để dịch vụ khác xử lý sau.
+Not all flows are synchronous HTTP requests. A service may enqueue a message for another service to process asynchronously.
 
-Ví dụ message:
+Example message:
 
 ~~~json
 {
@@ -458,30 +458,30 @@ Ví dụ message:
 }
 ~~~
 
-Payload trên là context nghiệp vụ minh họa, không phải bằng chứng xác thực độc lập. Consumer phải xác minh nguồn message và chính sách của job.
+The payload above is illustrative business context, not standalone authentication evidence. Consumers must verify message origin and job policy.
 
-### 11.1. Không đưa bearer token vào queue một cách tùy tiện
+### 11.1. Do Not Put Bearer Tokens Into Queues Carelessly
 
-Bearer token trong message có thể tồn tại lâu hơn thời hạn dự kiến, bị lưu trong dead-letter queue, log hoặc backup, được consumer khác sử dụng lại ngoài mục đích ban đầu, hoặc bị xử lý sau khi quyền của người dùng đã thay đổi.
+Bearer tokens inside messages can outlive intended windows, linger in dead-letter queues, logs, or backups, be misused by unintended consumers, or get processed after user privileges have been revoked.
 
-Thay vào đó, message có thể mang job ID và context tối thiểu. Worker lấy thông tin ủy quyền từ nguồn tin cậy, kiểm tra quyền khi thực thi theo chính sách và kiểm tra quyền khi người dùng tải kết quả.
+Instead, messages can carry a job ID and minimal context. Workers retrieve authorization details from trusted sources, re-check permissions at execution time per policy, and verify authorization when users download results.
 
-### 11.2. Xác minh nguồn message
+### 11.2. Verifying Message Origin
 
-Consumer cần biết:
+Consumers need to know:
 
-- Message đến từ producer nào?
-- Producer được phép yêu cầu loại job này không?
-- Payload có bị sửa đổi không?
-- Event có bị phát lại hoặc xử lý trùng không?
-- Subject, actor, tenant và resource context có được xác minh không?
-- Quyền có cần kiểm tra lại tại thời điểm thực thi không?
+- Which producer sent the message?
+- Is that producer authorized to request this job type?
+- Was the payload tampered with?
+- Is the event replayed or duplicated?
+- Are subject, actor, tenant, and resource context verified?
+- Must permissions be re-checked at execution time?
 
-Chữ ký message hoặc xác thực broker giúp bảo vệ nguồn và tính toàn vẹn, nhưng không tự cấp quyền nghiệp vụ.
+Message signatures or broker authentication protect origin and integrity, yet do not automatically grant business authorization.
 
-## 12. Thiết kế hợp đồng chuyển tiếp claims
+## 12. Designing a Claim-Forwarding Contract
 
-Một hợp đồng nội bộ cho Billing API gọi Document API có thể định nghĩa:
+An internal contract for the Billing API calling the Document API might define:
 
 ~~~yaml
 contract_id: billing-to-documents/v1
@@ -511,23 +511,23 @@ authorization:
   missing_or_invalid_context: deny
 ~~~
 
-Đây là đặc tả ứng dụng minh họa, không phải schema chuẩn bắt buộc của JWT hoặc OAuth. Nó giúp các đội thống nhất ai xác thực request đầu vào, dịch vụ nào đang gọi downstream, ai là subject được đại diện, ai là actor, token downstream được phát hành bởi issuer nào, token dành cho audience nào, scope nào được phép, tenant context lấy từ đâu và điều kiện nào khiến request bị từ chối.
+This is an illustrative application specification, not a mandatory JWT or OAuth standard schema. It helps teams agree on who authenticates the incoming request, which service calls downstream, who the represented subject is, who the actor is, which issuer mints downstream tokens, which audience receives them, which scopes are permitted, where tenant context originates, and what causes denial.
 
-### 12.1. Quy tắc về nguồn claims
+### 12.1. Claim Provenance Rules
 
-| Trường | Nguồn được tin | Cách xác minh |
+| Field | Trusted Source | Verification Method |
 | --- | --- | --- |
-| Subject | Issuer token đầu vào | Xác minh JWT, issuer và subject mapping. |
-| Actor service | Workload identity của caller | mTLS hoặc cơ chế service authentication được cấu hình. |
-| Audience downstream | Authorization Server | Token mới phải có audience phù hợp. |
-| Scope downstream | Authorization Server theo grant/policy | Kiểm tra tập scope đã cấp, không chỉ tập scope yêu cầu. |
-| Tenant | Nguồn membership có thẩm quyền | Đối chiếu token context với membership hiện hành theo yêu cầu. |
-| Resource ID/owner/state | Dịch vụ sở hữu dữ liệu | Tải object từ nguồn dữ liệu và kiểm tra quan hệ. |
-| Delegation | Authorization Server hoặc kho delegation | Xác minh actor được phép đại diện subject trong phạm vi cụ thể. |
+| Subject | Incoming token issuer | Verify JWT, issuer, and subject mapping. |
+| Actor service | Caller workload identity | mTLS or configured service authentication. |
+| Downstream audience | Authorization Server | New token must carry matching audience. |
+| Downstream scope | Authorization Server per grant/policy | Check granted scopes, not merely requested scopes. |
+| Tenant | Authoritative membership source | Cross-check token context with live membership as required. |
+| Resource ID/owner/state | Data-owning service | Load object from data store and check relationships. |
+| Delegation | Authorization Server or delegation store | Verify actor is permitted to represent subject within exact scope. |
 
-## 13. Pseudocode: gọi downstream với delegation đúng phạm vi
+## 13. Pseudocode: Calling Downstream with Properly Scoped Delegation
 
-Ví dụ dưới đây mô tả Billing API nhận request từ người dùng và gọi Document API. Hàm xác minh token phải kiểm tra chữ ký, issuer, audience, thời gian, profile và các claims bắt buộc.
+The example below illustrates the Billing API receiving a user request and calling the Document API. Token verification must validate signature, issuer, audience, timestamps, profile, and required claims.
 
 ~~~text
 function getInvoiceDocument(request):
@@ -570,113 +570,113 @@ function getInvoiceDocument(request):
     return response
 ~~~
 
-Đây là pseudocode mô tả mục tiêu, không phải cú pháp request RFC 8693 hoàn chỉnh. Authorization Server phải tự kiểm tra subject token, actor/service identity, delegation, resource, audience và quyền được phép. Document API vẫn phải xác minh token downstream và kiểm tra quyền trên document thực tế.
+This pseudocode illustrates intent, not complete RFC 8693 request syntax. The Authorization Server must independently validate the subject token, actor/service identity, delegation, resource, audience, and permitted privileges. The Document API must still verify the downstream token and check permissions on the actual document.
 
-Không được coi resourceContext do Billing API gửi là sự thật chỉ vì Billing API có thể gọi Authorization Server. Authorization Server cần có chính sách xác minh hoặc giới hạn quyền của caller đối với context đó.
+Never treat resourceContext submitted by the Billing API as truth solely because the Billing API can call the Authorization Server. The Authorization Server needs policies verifying or bounding caller rights over that context.
 
-## 14. Những lỗi thường gặp khi chuyển tiếp claims
+## 14. Common Mistakes When Forwarding Claims
 
-| Sai lầm | Rủi ro | Cách phòng tránh |
+| Mistake | Risk | Prevention |
 | --- | --- | --- |
-| Tin X-User-Id do client gửi | Mạo danh người dùng. | Gateway xóa/ghi đè header và xác thực nguồn chuyển tiếp. |
-| Tin mọi header từ mạng nội bộ | Service bị xâm phạm có thể giả mạo danh tính. | Xác thực workload, giới hạn nguồn và kiểm tra hợp đồng. |
-| Chuyển nguyên token có audience sai | Downstream chấp nhận token không dành cho mình nếu bỏ kiểm tra aud. | Mỗi resource server kiểm tra audience. |
-| Dùng một token rộng cho mọi API | Token bị lộ ở một dịch vụ có thể mở rộng tác động. | Token theo audience và scope tối thiểu. |
-| Tạo JWT mới nhưng giữ iss của issuer gốc | Giả mạo nguồn phát hành hoặc làm sai trust configuration. | Token mới dùng issuer thật sự ký nó; biểu diễn subject/actor riêng. |
-| Sao chép tất cả claims vào token mới | Claim không liên quan hoặc có ngữ nghĩa khác bị downstream hiểu nhầm. | Allowlist claims cần thiết và định nghĩa provenance. |
-| Coi service identity là user identity | Quyền kỹ thuật của service bị dùng thay quyền của người dùng. | Phân biệt actor, subject và quyền độc lập của service. |
-| Dùng actor như permission | Actor xuất hiện trong token nhưng chưa chắc được ủy quyền. | Authorization Server xác minh delegation; downstream kiểm tra policy. |
-| Scope downstream rộng hơn nhu cầu | Confused deputy và privilege amplification. | Downscope theo action/resource cần thiết. |
-| Chuyển token vào queue/log | Token bị lưu lâu và có thể phát lại. | Chuyển context tối thiểu, tránh lưu bearer token. |
-| Tin message payload chỉ vì broker nội bộ | Producer hoặc consumer sai cấu hình có thể giả mạo context. | Xác thực producer, integrity, replay protection và authorization. |
-| Không kiểm tra quyền ở downstream | Service trung gian có thể vượt qua policy của API sở hữu resource. | Downstream tự xác minh token và object-level policy. |
-| Không phân biệt claims gốc và claims suy ra | Không thể xác định nguồn của quyết định quyền. | Ghi provenance và version hợp đồng. |
+| Trusting client-sent X-User-Id | User impersonation. | Gateway strips/overwrites headers and authenticates forwarder. |
+| Trusting every header from the internal network | Compromised services can spoof identities. | Authenticate workloads, restrict origins, and enforce contracts. |
+| Relaying tokens with wrong audience | Downstream accepts tokens not meant for it if aud checks are skipped. | Every resource server validates audience. |
+| Using one broad token for all APIs | Token compromise at one service widens blast radius. | Issue tokens with minimal audience and scope. |
+| Minting new JWTs keeping original iss | Issuer spoofing or broken trust configuration. | Use the actual signing service's issuer; represent subject/actor separately. |
+| Copying all claims into new tokens | Unrelated or differently scoped claims get misinterpreted downstream. | Allowlist necessary claims and document provenance. |
+| Treating service identity as user identity | Service's technical rights get exercised in place of user's rights. | Separate actor, subject, and independent service rights. |
+| Treating actor as permission | Actor appears in token yet may lack delegation authorization. | Authorization Server verifies delegation; downstream enforces policy. |
+| Downstream scope wider than needed | Confused deputy and privilege amplification. | Downscope to exact required actions and resources. |
+| Putting bearer tokens in queues/logs | Tokens persist and can be replayed later. | Pass minimal context; avoid storing bearer tokens. |
+| Trusting message payloads solely due to internal broker | Misconfigured producers/consumers spoof context. | Authenticate producers, enforce integrity, replay protection, and authorization. |
+| Skipping authorization downstream | Intermediaries bypass policies of resource-owning APIs. | Downstream verifies tokens and object-level policies itself. |
+| Failing to distinguish original vs. derived claims | Cannot trace authority behind authorization decisions. | Record provenance and contract versions. |
 
-## 15. Kiểm thử ranh giới tin cậy giữa các dịch vụ
+## 15. Testing Trust Boundaries Across Services
 
-Kiểm thử phải bao gồm cả token, header, delegation và service identity.
+Testing must cover tokens, headers, delegation, and service identities.
 
-### 15.1. Kiểm thử bearer token relay
+### 15.1. Bearer Token Relay Tests
 
 ~~~text
-Token có aud = Billing API, gửi tới Billing API
-    -> có thể tiếp tục xác minh quyền
+Token with aud = Billing API, sent to Billing API
+    -> may proceed to authorization checks
 
-Token có aud = Billing API, gửi tới Document API
-    -> từ chối nếu Document API không phải audience được phép
+Token with aud = Billing API, sent to Document API
+    -> reject if Document API is not an allowed audience
 
-Token hết hạn hoặc issuer không tin cậy
-    -> từ chối
+Expired token or untrusted issuer
+    -> reject
 
-Token bị sửa payload nhưng giữ chữ ký cũ
-    -> xác minh chữ ký thất bại
+Token with modified payload and old signature
+    -> signature verification fails
 
-Token có audience mảng
-    -> xử lý theo chính sách multi-audience đã công bố
+Token with array audience
+    -> handle per published multi-audience policy
 ~~~
 
-### 15.2. Kiểm thử header forwarding
+### 15.2. Header Forwarding Tests
 
-- Client gửi X-Authenticated-User giả mạo; Gateway phải xóa/ghi đè.
-- Client gửi X-Tenant-Id khác; Gateway/API không được tin nếu chưa xác minh.
-- Request đi thẳng vào API phía sau không có service identity hợp lệ phải bị từ chối.
-- Header trùng tên hoặc nhiều giá trị phải được xử lý theo hợp đồng, không chọn giá trị tùy tiện.
-- Header từ proxy không tin cậy phải bị loại bỏ.
+- Client sends spoofed X-Authenticated-User; Gateway must strip/overwrite it.
+- Client sends a different X-Tenant-Id; Gateway/API must not trust it unverified.
+- Direct requests to backend APIs without valid service identity must be rejected.
+- Duplicate or multi-valued headers must follow contract handling, never arbitrary selection.
+- Headers from untrusted proxies must be rejected.
 
-### 15.3. Kiểm thử token mới và provenance
+### 15.3. New Token and Provenance Tests
 
-- Token do Billing API ký phải được nhận diện với issuer của Billing API hoặc issuer nội bộ thực sự ký token.
-- Không chấp nhận token giả khai báo issuer gốc nhưng được ký bằng khóa không thuộc issuer đó.
-- Subject và actor phải được phân biệt.
-- Actor không được tự đại diện user nếu Authorization Server chưa chấp thuận delegation.
-- Token downstream phải có audience và scope đúng.
-- Claim tenant/resource phải lấy từ nguồn được hợp đồng cho phép.
+- Tokens signed by Billing API must be identified with Billing API's or the actual internal signing issuer.
+- Reject forged tokens claiming the original issuer while signed by another key.
+- Subject and actor must remain distinct.
+- An actor cannot represent a user unless Authorization Server approved delegation.
+- Downstream tokens must carry proper audience and scope.
+- Tenant/resource claims must originate from contract-permitted sources.
 
-### 15.4. Kiểm thử privilege escalation và confused deputy
+### 15.4. Privilege Escalation and Confused Deputy Tests
 
-- User chỉ có invoice.read không thể khiến Billing API gọi document.delete thay mặt họ.
-- Service có quyền rộng không được dùng quyền đó cho request user không đủ quyền.
-- Downstream từ chối object thuộc tenant khác.
-- Token exchange không cấp scope vượt quá policy của subject/actor.
-- Token downstream không được dùng ở API khác.
+- A user with only invoice.read cannot make Billing API call document.delete on their behalf.
+- A broadly privileged service cannot exercise those rights for an under-privileged user request.
+- Downstream rejects objects belonging to another tenant.
+- Token exchange never grants scopes exceeding subject/actor policy.
+- Downstream tokens fail at other APIs.
 
-### 15.5. Kiểm thử message và background job
+### 15.5. Message and Background Job Tests
 
-- Message giả mạo producer bị từ chối.
-- Event phát lại không gây thực thi lặp ngoài chính sách idempotency.
-- Job thực thi sau khi quyền bị thu hồi phải xử lý theo policy hiện hành.
-- Kết quả export không thể tải bởi principal khác chỉ nhờ biết job ID.
-- Không có bearer token trong log, dead-letter queue hoặc telemetry.
+- Messages from spoofed producers are rejected.
+- Replayed events do not trigger duplicate execution beyond idempotency policy.
+- Jobs running after privileges are revoked enforce current policy.
+- Export results cannot be downloaded by another principal knowing only the job ID.
+- No bearer tokens appear in logs, dead-letter queues, or telemetry.
 
-## 16. Checklist thiết kế trust boundary
+## 16. Trust Boundary Design Checklist
 
-Trước khi cho phép một dịch vụ chuyển tiếp danh tính hoặc claims, cần trả lời:
+Before allowing a service to forward identities or claims, answer:
 
-1. **Loại bằng chứng:** đang relay JWT gốc, forward header, phát hành token mới hay gửi message context?
-2. **Nguồn phát hành:** issuer nào ký token hiện tại; dịch vụ trung gian có thẩm quyền phát hành những claim nào?
-3. **Audience:** token dành cho API nào; downstream có kiểm tra audience của chính nó không?
-4. **Subject và actor:** ai được đại diện, dịch vụ nào đang hành động, actor có quyền delegation không?
-5. **Client/service identity:** client_id, service principal và user principal có được phân biệt không?
-6. **Claim provenance:** mỗi claim đến từ issuer, membership service, resource service hay suy luận của intermediary?
-7. **Header security:** header từ client có bị xóa/ghi đè; kết nối nội bộ có xác thực peer không?
-8. **Downscoping:** quyền downstream có bị giới hạn theo action, resource, tenant và thời hạn không?
-9. **Resource policy:** downstream có tự kiểm tra quyền trên object thực tế không?
-10. **Token lifecycle:** token có thời hạn phù hợp, có sender constraint hoặc khả năng thu hồi cần thiết không?
-11. **Message context:** producer, integrity, replay, idempotency và quyền tại thời điểm xử lý được kiểm soát thế nào?
-12. **Audit:** có thể truy vết subject, actor, issuer, audience, service hop, action, resource và quyết định không?
-13. **Failure handling:** thiếu claim, issuer sai, actor không hợp lệ hoặc dịch vụ xác minh không khả dụng thì từ chối ra sao?
-14. **Testing:** có thử giả mạo header, sai audience, token substitution, confused deputy và quyền downstream quá rộng không?
+1. **Evidence type:** relaying original JWT, forwarding headers, minting new tokens, or passing message context?
+2. **Issuer:** which issuer signs the current token; which claims does an intermediary have authority to assert?
+3. **Audience:** which API is the token for; does downstream verify its own audience?
+4. **Subject and actor:** who is represented, which service is acting, and is the actor authorized to delegate?
+5. **Client/service identity:** are client_id, service principal, and user principal kept distinct?
+6. **Claim provenance:** does each claim originate from issuer, membership service, resource service, or intermediary inference?
+7. **Header security:** are client headers stripped/overwritten; are internal connections peer-authenticated?
+8. **Downscoping:** are downstream privileges bounded by action, resource, tenant, and lifetime?
+9. **Resource policy:** does downstream independently check permissions on the actual object?
+10. **Token lifecycle:** do tokens have appropriate lifetimes, sender constraints, or revocation support?
+11. **Message context:** how are producer auth, integrity, replay, idempotency, and execution-time permissions controlled?
+12. **Audit:** can you trace subject, actor, issuer, audience, service hops, action, resource, and decision?
+13. **Failure handling:** how are missing claims, wrong issuers, invalid actors, or unavailable verification services denied?
+14. **Testing:** have you tested header spoofing, wrong audience, token substitution, confused deputy, and overly broad downstream scope?
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key Takeaways
 
-- Claims chuyển tiếp không tự đáng tin chỉ vì đi qua một dịch vụ nội bộ.
-- JWT gốc giữ tính toàn vẹn nếu được chuyển nguyên vẹn, nhưng downstream vẫn phải kiểm tra issuer, audience, profile, thời gian và quyền.
-- Header định danh không có chữ ký; chỉ tin header từ proxy đã xác thực, sau khi header do client gửi được xóa hoặc ghi đè.
-- Nếu dịch vụ phát hành JWT mới, token mới là khẳng định của issuer mới; không giả danh issuer gốc.
-- Phân biệt **sub** (subject), **act** (actor), **client_id**, **iss** và **aud**.
-- Token exchange có thể cấp token cho downstream với audience và quyền hẹp; Authorization Server phải kiểm tra subject, actor và delegation.
-- Quyền service không tự động là quyền của user. Cần ngăn confused deputy và privilege amplification.
-- Downstream phải tự xác minh token và kiểm tra quyền trên tài nguyên thực tế.
-- Bảo vệ cả HTTP headers, message queues, background jobs, cache và audit; không để bearer token lan rộng ngoài nhu cầu.
+- Forwarded claims do not become trustworthy merely by passing through an internal service.
+- Original JWTs preserve cryptographic integrity when relayed unmodified, yet downstream must still verify issuer, audience, profile, timestamps, and permissions.
+- Identity headers carry no signatures; trust headers only from authenticated proxies after client-supplied headers are stripped or overwritten.
+- If a service mints a new JWT, the new token is an assertion of the new issuer; never impersonate the original issuer.
+- Distinguish **sub** (subject), **act** (actor), **client_id**, **iss**, and **aud**.
+- Token exchange can mint downstream tokens with narrow audience and privileges; the Authorization Server must still verify subject, actor, and delegation.
+- Service privileges are not user privileges. Prevent confused deputy and privilege amplification.
+- Downstream services must verify tokens independently and check permissions on actual resources.
+- Protect HTTP headers, message queues, background jobs, caches, and audit logs; never let bearer tokens spread unnecessarily.
 
-**Tài liệu tham khảo kỹ thuật:** RFC 7519 (JSON Web Token); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 8693 (OAuth 2.0 Token Exchange, bao gồm actor và delegation claims); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 9449 (OAuth 2.0 Demonstrating Proof of Possession); RFC 9700 (Best Current Practice for OAuth 2.0 Security). Các chuẩn mô tả token và cơ chế ủy quyền; trust boundary và nguồn thẩm quyền của claims vẫn phải được các dịch vụ thống nhất theo hợp đồng ứng dụng.
+**Technical references:** RFC 7519 (JSON Web Token); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 8693 (OAuth 2.0 Token Exchange, including actor and delegation claims); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 9449 (OAuth 2.0 Demonstrating Proof of Possession); RFC 9700 (Best Current Practice for OAuth 2.0 Security). Standards define tokens and delegation mechanisms; trust boundaries and claim authority must still be agreed upon by services under an application contract.

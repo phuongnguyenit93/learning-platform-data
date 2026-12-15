@@ -1,101 +1,101 @@
-# Security architect: Vai trò và trách nhiệm trong security assurance
+# Security Architect: Roles and Responsibilities in Security Assurance
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **Security Architect** làm gì, chịu trách nhiệm về những quyết định nào và ranh giới với các vai trò kỹ thuật, bảo mật và quản trị khác.
-2. Áp dụng tư duy kiến trúc bảo mật theo rủi ro: nhận diện tài sản, ranh giới tin cậy, luồng dữ liệu, mối đe dọa và các biện pháp kiểm soát.
-3. Chuyển mục tiêu bảo mật thành **yêu cầu kiến trúc có thể kiểm chứng**, thiết kế controls cùng cơ sở lựa chọn và phương án thay thế.
-4. Tạo các hiện vật cốt lõi: threat model, security architecture diagram, control mapping, architecture decision record (ADR), kế hoạch kiểm chứng và hồ sơ ngoại lệ.
-5. Phối hợp với engineering, AppSec, platform, risk owner, kiểm thử và audit để bảo đảm thiết kế được hiện thực hóa và có bằng chứng phù hợp.
-6. Thực hành đánh giá kiến trúc một dịch vụ Java/Spring Boot có API, cơ sở dữ liệu, message broker và phụ thuộc bên ngoài.
+1. Explain what a **Security Architect** does, which decisions they are responsible for, and boundaries with other engineering, security, and governance roles.
+2. Apply risk-based security architectural thinking: identifying assets, trust boundaries, data flows, threats, and control measures.
+3. Translate security objectives into **verifiable architectural requirements**, and design controls along with selection rationale and alternatives.
+4. Produce core artifacts: threat models, security architecture diagrams, control mappings, architecture decision records (ADRs), verification plans, and exception records.
+5. Coordinate with engineering, AppSec, platform, risk owners, testing, and audit to ensure designs are realized and backed by appropriate evidence.
+6. Practice reviewing the architecture of a Java/Spring Boot service featuring APIs, a database, a message broker, and external dependencies.
 
-Bài học thuộc chương **Vai trò và trách nhiệm** của module **SECURITY_SECURITY_ASSURANCE**. Mục tiêu của module là xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật, xuyên suốt phân tích rủi ro, yêu cầu, security controls, kiểm thử, audit và khắc phục. Vì vậy, công việc của Security Architect không dừng ở bản vẽ; kiến trúc cần tạo ra các quyết định và yêu cầu đủ rõ để nhóm khác có thể **triển khai, kiểm chứng, giám sát và đánh giá lại**.
+This lesson belongs to the **Roles and Responsibilities** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module's goal is to build an **evidence-based** approach to assess whether a system meets security objectives across risk analysis, requirements, security controls, testing, audits, and remediation. Therefore, a Security Architect's work does not stop at diagrams; architecture must produce decisions and requirements clear enough for other teams to **implement, verify, monitor, and reassess**.
 
-## 2. Security Architect là ai?
+## 2. Who Is a Security Architect?
 
-**Security Architect (kiến trúc sư bảo mật)** là vai trò thiết kế và định hướng những cấu trúc, nguyên tắc và cơ chế bảo vệ ở mức hệ thống hoặc tập hợp hệ thống. Họ cân nhắc mục tiêu kinh doanh, mối đe dọa, mô hình tin cậy, rủi ro, yêu cầu tuân thủ, khả năng vận hành và chi phí để lựa chọn cách thiết kế phù hợp.
+A **Security Architect** is a role that designs and guides protective structures, principles, and mechanisms at the level of a system or collection of systems. They weigh business objectives, threats, trust models, risks, compliance requirements, operability, and cost to select an appropriate design.
 
-Một Security Architect thường phải trả lời:
+A Security Architect typically must answer:
 
-- **Bảo vệ gì?** Tài sản, dữ liệu, danh tính, giao dịch và tính sẵn sàng nào quan trọng?
-- **Chống lại điều gì?** Kịch bản lạm dụng, điểm xâm nhập, phụ thuộc và điều kiện thất bại nào đáng quan tâm?
-- **Thiết kế như thế nào?** Trust boundary, phân quyền, mã hóa, phân vùng mạng, logging, phục hồi, chuỗi cung ứng phần mềm được đặt ở đâu?
-- **Chứng minh bằng cách nào?** Control nào cần thiết, có thể kiểm thử bằng phương pháp gì, và hiện vật nào đủ sức hỗ trợ kết luận?
-- **Duy trì thế nào?** Ai sở hữu control, thay đổi nào phải review lại, và làm gì khi thiết kế thực tế lệch khỏi kiến trúc được duyệt?
+- **What are we protecting?** Which assets, data, identities, transactions, and availability properties matter?
+- **What are we defending against?** Which abuse scenarios, entry points, dependencies, and failure conditions warrant attention?
+- **How do we design it?** Where are trust boundaries, authorization, encryption, network segmentation, logging, recovery, and software supply chain controls placed?
+- **How do we prove it?** Which controls are necessary, what methods can test them, and which artifacts are strong enough to support conclusions?
+- **How do we maintain it?** Who owns controls, which changes trigger re-review, and what happens when the actual implementation drifts from the approved architecture?
 
-Security Architect có thể phụ trách **kiến trúc nền tảng toàn doanh nghiệp**, **kiến trúc giải pháp cho một sản phẩm**, hoặc **kiến trúc bảo mật ứng dụng/cloud**. Phạm vi khác nhau nhưng nguyên tắc chung là đưa rủi ro và khả năng kiểm chứng vào **quyết định thiết kế** trước khi lỗi trở nên khó sửa trong triển khai và vận hành.
+A Security Architect may oversee **enterprise-wide platform architecture**, **solution architecture for a product**, or **application/cloud security architecture**. Scopes differ, but the common principle is embedding risk and verifiability into **design decisions** before flaws become difficult to fix in implementation and operations.
 
-### 2.1. Không nhầm với những vai trò khác
+### 2.1. Avoid Confusion with Other Roles
 
-| Vai trò | Trọng tâm chính | Liên hệ với Security Architect |
+| Role | Primary Focus | Relationship with Security Architect |
 | --- | --- | --- |
-| Enterprise Architect | Kiến trúc năng lực và hệ thống của tổ chức | Phối hợp để bảo mật phù hợp với chiến lược và cấu trúc tổng thể |
-| Solution/Software Architect | Thiết kế giải pháp đáp ứng yêu cầu chức năng, chất lượng và tích hợp | Cùng ra quyết định về boundaries, API, luồng dữ liệu và các đánh đổi |
-| **Security Architect** | Thiết kế cấu trúc bảo vệ và yêu cầu kiểm chứng theo rủi ro | Chỉ rõ controls, giới hạn, quyết định kiến trúc và bằng chứng cần có |
-| Security Engineer/AppSec Engineer | Xây hoặc hỗ trợ hiện thực hóa security controls; tư vấn secure coding | Phản hồi tính khả thi, hiện thực hóa và kiểm tra chi tiết |
-| Cloud/Platform Engineer | Thiết kế, triển khai và vận hành môi trường, IAM, CI/CD, network | Đảm bảo baseline và kiến trúc đề xuất hoạt động trong hạ tầng thật |
-| QA/Security Tester/Assessor | Xây dựng và thực thi kiểm thử, đánh giá hiệu quả controls | Cung cấp bằng chứng độc lập hoặc có khả năng kiểm tra lại |
-| CISO/Security Leadership | Chiến lược, chính sách, năng lực, ưu tiên và giám sát rủi ro | Đặt yêu cầu quản trị và hỗ trợ giải quyết xung đột thiết kế |
-| Service/Risk Owner | Sở hữu sản phẩm/rủi ro, quyết định phương án xử lý trong thẩm quyền | Chấp nhận hoặc trình cấp có thẩm quyền phần rủi ro còn lại |
-| Auditor | Đánh giá độc lập theo phạm vi và tiêu chí audit | Có thể kiểm tra các quyết định, hồ sơ và hiệu quả controls |
+| Enterprise Architect | Architecture of organizational capabilities and systems | Coordinates so security aligns with strategy and overall structure |
+| Solution / Software Architect | Designing solutions meeting functional, quality, and integration requirements | Co-decides boundaries, APIs, data flows, and trade-offs |
+| **Security Architect** | Designing protective structures and risk-based verification requirements | Specifies controls, limitations, architectural decisions, and required evidence |
+| Security Engineer / AppSec Engineer | Building or supporting security control implementation; advising on secure coding | Gives feedback on feasibility, implementation, and detailed checks |
+| Cloud / Platform Engineer | Designing, deploying, and operating environments, IAM, CI/CD, networking | Ensures baselines and proposed architectures work in real infrastructure |
+| QA / Security Tester / Assessor | Building and executing tests, evaluating control effectiveness | Provides independent or reproducible evidence |
+| CISO / Security Leadership | Strategy, policy, capabilities, priorities, and risk oversight | Sets governance requirements and helps resolve design conflicts |
+| Service / Risk Owner | Owns product/risk, decides treatment options within authority | Accepts or escalates residual risk to authorized leadership |
+| Auditor | Independent evaluation per audit scope and criteria | May inspect decisions, records, and control effectiveness |
 
-**Security Architect không mặc nhiên là người có quyền chấp nhận rủi ro còn lại hoặc ký xác nhận mọi kiểm thử đạt.** Quyền đó phải được phân định theo chính sách quản trị. Kiến trúc sư có trách nhiệm trình bày rủi ro, giải pháp, giới hạn và đề xuất có cơ sở; người sở hữu rủi ro chịu trách nhiệm quyết định trong phạm vi thẩm quyền.
+**A Security Architect does not inherently hold authority to accept residual risk or sign off that all tests pass.** That authority must be allocated under governance policy. The architect is responsible for presenting risks, solutions, limitations, and substantiated recommendations; the risk owner is responsible for decisions within their authority.
 
-## 3. Trách nhiệm cốt lõi và đầu ra mong đợi
+## 3. Core Responsibilities and Expected Outputs
 
-Vai trò kiến trúc nên được mô tả qua **đầu ra có thể sử dụng được** chứ không chỉ qua số cuộc họp review.
+The architecture role should be described through **usable outputs** rather than merely the number of review meetings.
 
-| Trách nhiệm | Security Architect thực hiện | Đầu ra có thể kiểm tra |
+| Responsibility | Security Architect Actions | Inspectable Outputs |
 | --- | --- | --- |
-| Hiểu hệ thống và bối cảnh rủi ro | Xác định tài sản, luồng dữ liệu, actors, trust boundaries, phụ thuộc | Context diagram, data-flow diagram, assumptions |
-| Threat modeling | Phân tích kịch bản tấn công, điều kiện khai thác, hậu quả | Threat model, danh sách kịch bản và mối liên hệ đến rủi ro |
-| Xác định security requirements | Chuyển mục tiêu/rủi ro thành các yêu cầu kiến trúc | Requirement IDs, tiêu chí chấp nhận, mapping |
-| Thiết kế controls | Đề xuất bảo vệ phân lớp, phân quyền, bảo vệ dữ liệu, giám sát | Security architecture, control specifications, patterns |
-| Quyết định đánh đổi | So sánh phương án về rủi ro, chi phí, độ phức tạp, vận hành | ADR có rationale, assumptions, alternatives |
-| Review thay đổi | Kiểm tra thiết kế của API, data flow, identity, hạ tầng và tích hợp | Review record, findings, action owners |
-| Hỗ trợ assurance | Chỉ ra claim, bằng chứng và test cần thiết để xác minh thiết kế | Control-to-evidence matrix, acceptance criteria |
-| Chuyển giao triển khai | Phối hợp xác định owner và yêu cầu kỹ thuật cho các nhóm | Danh sách tasks, thiết kế đã duyệt, vận hành controls |
-| Theo dõi độ lệch kiến trúc | Kiểm tra thiết kế và hiện trạng production còn phù hợp không | Architectural risk register, drift findings, reassessment |
-| Hỗ trợ xử lý sự cố | Phân tích nguyên nhân ở cấp trust boundary và control design | Kiến nghị thay đổi kiến trúc, ADR bổ sung, retest scope |
+| Understand system and risk context | Identify assets, data flows, actors, trust boundaries, dependencies | Context diagrams, data-flow diagrams, assumptions |
+| Threat modeling | Analyze attack scenarios, exploitation conditions, consequences | Threat model, scenario list, and risk linkages |
+| Define security requirements | Translate objectives/risks into architectural requirements | Requirement IDs, acceptance criteria, mappings |
+| Design controls | Propose layered defense, authorization, data protection, monitoring | Security architecture, control specifications, patterns |
+| Decide trade-offs | Compare options across risk, cost, complexity, operations | ADR with rationale, assumptions, alternatives |
+| Review changes | Inspect designs of APIs, data flows, identity, infrastructure, and integrations | Review records, findings, action owners |
+| Support assurance | Specify claims, evidence, and tests needed to verify the design | Control-to-evidence matrix, acceptance criteria |
+| Hand over to implementation | Coordinate defining owners and technical requirements for teams | Task lists, approved designs, control operations |
+| Track architectural drift | Check whether design and production reality remain aligned | Architectural risk register, drift findings, reassessment |
+| Support incident response | Analyze root causes at trust boundary and control design levels | Architectural change recommendations, supplemental ADRs, retest scope |
 
-Security Architect có thể trực tiếp viết prototype, rule hoặc code minh họa để giảm rủi ro hiểu sai. Tuy nhiên, **hiệu quả của vai trò được đo bằng chất lượng quyết định kiến trúc và mức độ controls vận hành đúng**, không phải số lượng sơ đồ hoặc slide.
+A Security Architect may directly write prototypes, rules, or illustrative code to reduce misinterpretation risk. However, **role effectiveness is measured by the quality of architectural decisions and how accurately controls operate**, not the number of diagrams or slides.
 
-## 4. Security Architect tham gia khi nào trong vòng đời assurance?
+## 4. When Does the Security Architect Engage in the Assurance Lifecycle?
 
-Thiết kế bảo mật tốt cần xuất hiện từ lúc lập yêu cầu và được cập nhật khi hệ thống thay đổi.
+Good security design needs to appear at requirements definition and be updated whenever the system changes.
 
-| Thời điểm | Việc làm của Security Architect | Bằng chứng hoặc artefact |
+| Phase | Security Architect Activities | Evidence or Artifacts |
 | --- | --- | --- |
-| Khởi tạo sản phẩm | Xác định phạm vi, tài sản quan trọng, giả định và ranh giới hệ thống | Context diagram, asset inventory, scope |
-| Phân tích rủi ro | Tham gia threat modeling, xác định đường tấn công và điểm kiểm soát | Threat scenarios, risk mapping |
-| Đề xuất giải pháp | Chọn identity model, data protection, network/service boundaries, resiliency | Security architecture, ADRs |
-| Lập kế hoạch assurance | Thiết kế yêu cầu có thể kiểm chứng và tiêu chí đánh giá control | Requirement/control/evidence matrix |
-| Trong phát triển | Review các PR thay đổi nhạy cảm, tư vấn triển khai, cập nhật ADR khi cần | Design review, change log, findings |
-| Kiểm thử và audit | Giải thích giả định thiết kế, chỉ ra test bao phủ/trống, hỗ trợ đối chiếu bằng chứng | Evidence references, review comments |
-| Trước phát hành | Đối chiếu kiến trúc đã duyệt với build, cấu hình và phát hiện tồn đọng | Conformance review, residual-risk advice |
-| Trong vận hành | Đánh giá drift, sự cố, thay đổi dependency, permission và topology | Reassessment, updated design/evidence |
-| Khi kết thúc hệ thống | Thiết kế ngừng tích hợp, thu hồi quyền, bảo quản/xóa dữ liệu và khóa | Decommissioning controls, verification |
+| Product initiation | Identify scope, critical assets, assumptions, and system boundaries | Context diagram, asset inventory, scope |
+| Risk analysis | Participate in threat modeling, identify attack paths and control points | Threat scenarios, risk mapping |
+| Solution proposal | Select identity model, data protection, network/service boundaries, resiliency | Security architecture, ADRs |
+| Assurance planning | Design verifiable requirements and control evaluation criteria | Requirement/control/evidence matrix |
+| During development | Review PRs with sensitive changes, advise on implementation, update ADRs as needed | Design reviews, change log, findings |
+| Testing and audit | Explain design assumptions, highlight test coverage/gaps, assist evidence reconciliation | Evidence references, review comments |
+| Pre-release | Reconcile approved architecture against build, config, and open findings | Conformance review, residual-risk advice |
+| In operations | Assess drift, incidents, dependency, permission, and topology changes | Reassessment, updated design/evidence |
+| System retirement | Design integration shutdown, privilege revocation, data retention/deletion, and keys | Decommissioning controls, verification |
 
-Kiến trúc sư **không thể xác nhận hệ thống đạt assurance chỉ từ thiết kế**. Một sơ đồ có control “AuthZ” không chứng minh API production thực sự kiểm tra phân quyền đối tượng. Phải có bằng chứng triển khai và kiểm thử tương ứng.
+The architect **cannot confirm system assurance from design alone**. A diagram showing an “AuthZ” control does not prove the production API actually enforces object-level authorization. Corresponding implementation and testing evidence is required.
 
-## 5. Đầu tiên: hiểu bối cảnh và vẽ ranh giới tin cậy
+## 5. First: Understand Context and Draw Trust Boundaries
 
-Một lỗi kiến trúc bảo mật thường bắt nguồn từ **giả định sai về nguồn dữ liệu và bên được tin cậy**. Vì vậy, trước khi chọn công nghệ, cần vẽ hệ thống và hỏi dữ liệu, danh tính, quyền hạn di chuyển qua ranh giới nào.
+Security architecture flaws often stem from **false assumptions about data sources and trusted parties**. Therefore, before selecting technologies, one must map the system and ask across which boundaries data, identities, and privileges travel.
 
-Ví dụ kiến trúc một dịch vụ chuyển tiền xây dựng bằng Spring Boot:
+Example architecture of a money transfer service built with Spring Boot:
 
 ```mermaid
 flowchart LR
-    U["Người dùng / Mobile App"]
+    U["User / Mobile App"]
     WAF["Edge / API Gateway"]
     IDP["Identity Provider"]
     API["Transfer API - Spring Boot"]
     DB[("Transaction Database")]
     MQ["Message Broker"]
     WKR["Transfer Worker"]
-    PAY["Đối tác thanh toán"]
+    PAY["Payment Partner"]
     LOG["Log / SIEM"]
     SEC["Secret / Key Manager"]
 
@@ -103,149 +103,149 @@ flowchart LR
     WAF --> API
     API -- "validate issuer, audience, signature" --> IDP
     API --> DB
-    API -- "event có định danh" --> MQ
+    API -- "event with identity" --> MQ
     MQ --> WKR
     WKR --> PAY
     API -. "security events" .-> LOG
     WKR -. "security events" .-> LOG
-    SEC -. "cấp thông tin xác thực theo danh tính workload" .-> API
-    SEC -. "cấp thông tin xác thực theo danh tính workload" .-> WKR
+    SEC -. "issues credentials by workload identity" .-> API
+    SEC -. "issues credentials by workload identity" .-> WKR
 ```
 
-Sơ đồ dùng để thảo luận kiến trúc; mũi tên “validate” không có nghĩa mọi hệ thống đều phải gọi Identity Provider theo mạng cho từng request. Với token có thể tự kiểm tra chữ ký, API có thể xác minh theo khóa công khai và metadata tin cậy được quản lý, đồng thời cần chính sách cập nhật khóa và thời gian hiệu lực.
+This diagram serves architectural discussion; the “validate” arrow does not mean every system must call the Identity Provider over the network for each request. For tokens whose signatures can be verified locally, the API can validate using managed public keys and trust metadata, while maintaining key rotation and token lifetime policies.
 
-Các vùng cần xác định rõ gồm:
+Zones that must be clearly identified include:
 
-- **Vùng không tin cậy:** client, input từ internet, webhook, dữ liệu gửi từ bên ngoài.
-- **Ranh giới định danh:** gateway và backend xác định caller, tenant, scope, role, service identity như thế nào.
-- **Ranh giới dịch vụ:** API tới worker, database, broker; backend không được mặc nhiên tin mọi dữ liệu đến từ mạng nội bộ.
-- **Ranh giới sở hữu dữ liệu:** tài khoản của người dùng A/B, tenant X/Y, dữ liệu nhạy cảm và khóa.
-- **Ranh giới đối tác:** thông tin kết nối, hợp đồng bảo mật, xác minh webhook, timeout và cơ chế chống replay.
-- **Ranh giới quản trị:** ai có thể thay đổi IAM, pipeline, secret, cấu hình và log.
+- **Untrusted zones:** clients, internet inputs, webhooks, externally supplied data.
+- **Identity boundaries:** how the gateway and backend determine caller, tenant, scope, role, and service identity.
+- **Service boundaries:** API to worker, database, broker; the backend must not implicitly trust all data arriving from the internal network.
+- **Data ownership boundaries:** accounts of user A/B, tenant X/Y, sensitive data, and keys.
+- **Partner boundaries:** connection credentials, security contracts, webhook verification, timeouts, and anti-replay mechanisms.
+- **Administrative boundaries:** who can modify IAM, pipelines, secrets, configurations, and logs.
 
-Đối với từng luồng, Security Architect nên ghi lại **định danh nào được dùng, trust được thiết lập bởi cơ chế gì, những thuộc tính nào là nguồn sự thật, và điều gì xảy ra khi một bước thất bại**.
+For each flow, the Security Architect should document **which identity is used, by what mechanism trust is established, which attributes serve as the source of truth, and what happens when a step fails**.
 
-## 6. Phân tích mối đe dọa theo cấu trúc
+## 6. Structured Threat Analysis
 
-**Threat modeling** là hoạt động nhận diện và ưu tiên kịch bản có thể làm thất bại mục tiêu bảo mật. Security Architect thường dẫn dắt hoặc hỗ trợ hoạt động này cùng chủ sở hữu sản phẩm, developers, AppSec, vận hành và người hiểu nghiệp vụ.
+**Threat modeling** is the activity of identifying and prioritizing scenarios that can defeat security objectives. The Security Architect typically leads or facilitates this activity with product owners, developers, AppSec, operations, and domain experts.
 
-Quy trình thực hành:
+Practical workflow:
 
-1. **Xác định mục tiêu và tài sản:** tiền, dữ liệu cá nhân, token, trạng thái giao dịch, khả năng phục hồi.
-2. **Lập data flow và trust boundaries:** request từ client, event broker, các luồng xác thực, webhook đối tác.
-3. **Xác định tác nhân và năng lực:** người dùng thông thường, kẻ sở hữu token bị lộ, service account bị chiếm, nội gián có quyền.
-4. **Đặt kịch bản:** giả mạo danh tính, đọc dữ liệu không thuộc quyền, thay đổi event, tạo giao dịch đôi, tắt logging.
-5. **Đánh giá rủi ro:** khả năng xảy ra, tác động, điều kiện thực tế và controls hiện có.
-6. **Đề xuất giảm thiểu:** sửa cấu trúc, bổ sung control, thay đổi boundary hoặc loại bỏ chức năng có rủi ro quá cao.
-7. **Gắn yêu cầu và cách kiểm chứng:** tạo ID, owner và điều kiện có thể kiểm thử.
-8. **Tái đánh giá theo thay đổi:** khi xuất hiện actor, data flow hoặc trust boundary mới.
+1. **Identify objectives and assets:** money, personal data, tokens, transaction state, recoverability.
+2. **Map data flows and trust boundaries:** client requests, broker events, authentication flows, partner webhooks.
+3. **Identify actors and capabilities:** regular users, holders of leaked tokens, compromised service accounts, privileged insiders.
+4. **Formulate scenarios:** identity spoofing, reading unauthorized data, tampering with events, creating duplicate transactions, disabling logging.
+5. **Assess risk:** likelihood, impact, realistic conditions, and existing controls.
+6. **Propose mitigations:** structural changes, added controls, adjusted boundaries, or removing excessively risky features.
+7. **Link requirements and verification:** assign IDs, owners, and testable conditions.
+8. **Reassess on change:** when new actors, data flows, or trust boundaries emerge.
 
-STRIDE là một công cụ gợi câu hỏi, không phải checklist bảo đảm đầy đủ:
+STRIDE is a question-prompting tool, not a complete assurance checklist:
 
-| STRIDE | Câu hỏi trong kiến trúc chuyển tiền | Ví dụ control |
+| STRIDE | Questions in Transfer Architecture | Example Controls |
 | --- | --- | --- |
-| Spoofing — giả mạo | Client hoặc worker có thể giả là chủ thể khác không? | Xác thực token, workload identity, mTLS theo yêu cầu |
-| Tampering — sửa đổi | Event và tham số giao dịch có thể bị thay đổi trái phép không? | Kiểm tra quyền, ràng buộc dữ liệu, bảo vệ integrity |
-| Repudiation — phủ nhận | Có thể biết ai khởi tạo, sửa và phê duyệt lệnh không? | Audit log nhất quán, đồng bộ thời gian, correlation ID |
-| Information disclosure — lộ thông tin | API/log/error có làm lộ số dư, PII, secret không? | Least privilege, masking, phân loại dữ liệu, mã hóa |
-| Denial of Service — gián đoạn | Tải cao hoặc phụ thuộc lỗi làm sập toàn bộ dịch vụ? | Rate limiting, queue bounds, timeout, circuit breaker, capacity |
-| Elevation of privilege — leo thang quyền | Người dùng/worker có thể vượt quyền phân công? | Object-level authorization, deny by default, scope và IAM tối thiểu |
+| Spoofing | Can a client or worker impersonate another principal? | Token validation, workload identity, mTLS where required |
+| Tampering | Can events and transaction parameters be modified without authorization? | Authorization checks, data constraints, integrity protection |
+| Repudiation | Can we tell who initiated, modified, and approved an order? | Consistent audit logs, time sync, correlation IDs |
+| Information disclosure | Can APIs/logs/errors leak balances, PII, or secrets? | Least privilege, masking, data classification, encryption |
+| Denial of Service | Does high load or dependency failure take down the entire service? | Rate limiting, queue bounds, timeouts, circuit breakers, capacity |
+| Elevation of privilege | Can users/workers exceed assigned permissions? | Object-level authorization, deny by default, minimal scopes and IAM |
 
-Không nên dừng ở “API đã có JWT nên an toàn”. JWT chỉ giải quyết một phần của xác thực và truyền thuộc tính; **kiểm tra quyền thao tác trên đối tượng cụ thể** vẫn phải được thiết kế và kiểm chứng.
+One should not stop at “the API already uses JWT so it is secure.” JWT solves only part of authentication and attribute transmission; **authorization checks for operations on specific objects** still must be designed and verified.
 
-### 6.1. Mẫu kịch bản threat model
+### 6.1. Threat Model Scenario Template
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | ID | TM-TRANSFER-01 |
-| Tài sản | Tài khoản nguồn và giao dịch |
-| Actor | Người dùng đã xác thực nhưng không sở hữu tài khoản |
-| Điểm vào | `POST /api/transfers` |
-| Tiền điều kiện | Actor biết hoặc đoán được accountId của người khác |
-| Đường tấn công | Gửi accountId trái quyền; API chỉ kiểm tra token hợp lệ |
-| Tác động | Tạo giao dịch trái phép, rò rỉ thông tin tài khoản |
-| Yêu cầu | REQ-AUTHZ-01: xác minh quyền trên tài khoản nguồn phía server |
-| Control | CTRL-AUTHZ-01: kiểm tra quyền từng đối tượng ở service boundary |
-| Verification | Test user A/B, token thiếu scope, quyền bị thu hồi, đường gọi gián tiếp |
-| Rủi ro còn lại | Phụ thuộc vào cơ chế ánh xạ quyền và khả năng đồng bộ thu hồi |
-| Owner | Service/Risk Owner phối hợp Engineering và Security |
+| Asset | Source account and transactions |
+| Actor | Authenticated user who does not own the account |
+| Entry point | `POST /api/transfers` |
+| Preconditions | Actor knows or guesses another person's accountId |
+| Attack path | Sends unauthorized accountId; API only checks whether the token is valid |
+| Impact | Unauthorized transfers created, account information leaked |
+| Requirement | REQ-AUTHZ-01: verify permissions on source account server-side |
+| Control | CTRL-AUTHZ-01: per-object authorization check at service boundary |
+| Verification | Test user A/B, token missing scope, revoked permissions, indirect call paths |
+| Residual risk | Depends on permission mapping mechanism and revocation sync speed |
+| Owner | Service/Risk Owner coordinating with Engineering and Security |
 
-Kịch bản có giá trị khi **có thể lần ngược từ phát hiện hoặc kiểm thử tới chính nó**.
+A scenario has value when **findings or tests can be traced directly back to it**.
 
-## 7. Chuyển từ rủi ro sang yêu cầu bảo mật và controls
+## 7. Translating Risks into Security Requirements and Controls
 
-Security Architect phải biến các câu nói mơ hồ như “bảo mật dữ liệu” hoặc “API an toàn” thành những yêu cầu có thể thiết kế, triển khai, kiểm thử và giám sát.
+The Security Architect must convert vague statements like “secure the data” or “secure API” into requirements that can be designed, implemented, tested, and monitored.
 
-Mạch liên kết thường dùng:
+Common traceability chain:
 
 ```mermaid
 flowchart LR
-    GOAL["Mục tiêu bảo mật"] --> RISK["Kịch bản rủi ro"]
-    RISK --> REQ["Yêu cầu đo được"]
-    REQ --> CTRL["Control / thiết kế"]
-    CTRL --> TEST["Phương pháp xác minh"]
-    TEST --> EV["Bằng chứng theo phiên bản"]
-    EV --> CLAIM["Đánh giá claim / rủi ro còn lại"]
+    GOAL["Security objective"] --> RISK["Risk scenario"]
+    RISK --> REQ["Measurable requirement"]
+    REQ --> CTRL["Control / design"]
+    CTRL --> TEST["Verification method"]
+    TEST --> EV["Version-bound evidence"]
+    EV --> CLAIM["Claim evaluation / residual risk"]
 ```
 
-Ví dụ ma trận truy vết:
+Example traceability matrix:
 
-| Rủi ro | Requirement | Thiết kế control | Bằng chứng đề xuất |
+| Risk | Requirement | Control Design | Proposed Evidence |
 | --- | --- | --- | --- |
-| R-01: truy cập trái quyền tài khoản | REQ-01: tất cả thao tác tài khoản phải xác thực và phân quyền trên đối tượng | AuthN tại boundary, AuthZ tại service layer, deny by default | Review route/service mapping, negative tests người dùng A/B |
-| R-02: lộ token hoặc bí mật | REQ-02: bí mật không được lưu trong mã hoặc log; workload có quyền tối thiểu | Managed secret store, short-lived credentials, hạn chế IAM | IaC review, secret scan, kiểm tra quyền runtime và luân chuyển |
-| R-03: xử lý event lặp | REQ-03: một lệnh nghiệp vụ không được gây tác động tài chính trùng | Idempotency key, transaction boundary và duplicate handling | Integration tests retry, concurrency, failure injection |
-| R-04: thao tác trái phép không bị phát hiện | REQ-04: sự kiện nhạy cảm và lỗi phân quyền phải có khả năng điều tra | Security event schema, centralized logs, alerts, correlation | Kiểm tra log thực tế, mô phỏng cảnh báo, diễn tập triage |
-| R-05: mất dịch vụ vì phụ thuộc lỗi | REQ-05: hệ thống có cơ chế degrade/restore phù hợp mục tiêu | Timeout, bounded retry, circuit breaker, backup/restore | Resilience tests, restore exercise, operational runbook |
+| R-01: unauthorized account access | REQ-01: all account operations must authenticate and authorize on the object | AuthN at boundary, AuthZ at service layer, deny by default | Route/service mapping review, user A/B negative tests |
+| R-02: leaked token or secret | REQ-02: secrets must not be stored in code or logs; workloads hold minimal permissions | Managed secret store, short-lived credentials, restricted IAM | IaC review, secret scan, runtime permission and rotation checks |
+| R-03: duplicate event processing | REQ-03: one business command must not cause duplicate financial impact | Idempotency key, transaction boundary, and duplicate handling | Integration tests for retries, concurrency, failure injection |
+| R-04: undetected unauthorized actions | REQ-04: sensitive events and authorization failures must be investigable | Security event schema, centralized logs, alerts, correlation | Actual log checks, alert simulation, triage drill |
+| R-05: service outage due to failing dependency | REQ-05: system has degrade/restore mechanisms matching objectives | Timeouts, bounded retries, circuit breaker, backup/restore | Resilience tests, restore exercise, operational runbook |
 
-**Requirement tốt** nêu được đối tượng, điều kiện, kỳ vọng và ranh giới. Ví dụ: “Khi người dùng không có quyền sử dụng tài khoản nguồn, API phải từ chối giao dịch trước khi thay đổi dữ liệu hoặc phát event” dễ kiểm chứng hơn “phân quyền tốt”.
+**A good requirement** specifies the subject, condition, expectation, and boundary. For example: “When a user lacks permission on the source account, the API must reject the transfer before modifying data or emitting events” is easier to verify than “good authorization.”
 
-Thiết kế phải chỉ rõ cả **failure behavior**. Nếu secret store, identity provider hay broker mất kết nối, hệ thống fail closed hay degrade, đâu là thao tác được phép tiếp tục, và cần bằng chứng nào để tin rằng hoạt động thất bại không làm mất toàn vẹn giao dịch.
+The design must also specify **failure behavior**. If the secret store, identity provider, or broker loses connectivity, does the system fail closed or degrade, which operations may continue, and what evidence is needed to trust that failure handling does not corrupt transaction integrity?
 
-## 8. Nguyên tắc thiết kế Security Architect cần sử dụng
+## 8. Design Principles a Security Architect Should Use
 
-Không có một mô hình nào phù hợp mọi hệ thống. Những nguyên tắc sau giúp tạo phương án có thể giải thích và kiểm chứng:
+No single pattern fits every system. These principles help create explainable and verifiable solutions:
 
-| Nguyên tắc | Ý nghĩa khi thiết kế | Cách kiểm tra |
+| Principle | Design Meaning | Verification Method |
 | --- | --- | --- |
-| Least privilege | Danh tính chỉ có quyền cần thiết cho công việc | Review IAM, thử quyền ngoài phạm vi |
-| Deny by default | Không có quyền rõ ràng thì từ chối | Negative authorization tests |
-| Defense in depth | Một control thất bại không làm sụp mọi lớp bảo vệ | Phân tích kịch bản bypass và kiểm tra các lớp |
-| Separation of duties | Tách người tạo, duyệt và vận hành thay đổi nhạy cảm khi phù hợp | Review quyền và audit trail |
-| Secure by design/default | Cấu hình an toàn là hành vi mặc định | Kiểm tra cấu hình triển khai ban đầu, negative tests |
-| Minimize attack surface | Hạn chế endpoint, quyền, protocol, dữ liệu không cần thiết | Asset/endpoint inventory, network policies |
-| Assume compromise | Thiết kế giới hạn tác động khi một danh tính/host bị chiếm | Phân đoạn quyền, rotation, containment exercise |
-| Explicit trust boundaries | Xác nhận identity, authorization, data integrity tại nơi cần | Data flow review và test qua boundary |
-| Observability and recoverability | Phát hiện sai lệch và phục hồi trong điều kiện thực | Thử cảnh báo, backup/restore, incident tabletop |
-| Testability | Mọi control quan trọng có cách kiểm tra hiệu quả | Acceptance criteria và evidence mapping |
+| Least privilege | Identities hold only permissions needed for the job | IAM review, out-of-scope permission testing |
+| Deny by default | Without explicit permission, access is denied | Negative authorization tests |
+| Defense in depth | Failure of one control does not collapse all protective layers | Bypass scenario analysis and multi-layer checks |
+| Separation of duties | Separate creators, approvers, and operators of sensitive changes where appropriate | Permission review and audit trail |
+| Secure by design/default | Secure configuration is the default behavior | Initial deployment config checks, negative tests |
+| Minimize attack surface | Restrict unnecessary endpoints, permissions, protocols, and data | Asset/endpoint inventory, network policies |
+| Assume compromise | Design to limit blast radius when an identity/host is compromised | Permission segmentation, rotation, containment exercises |
+| Explicit trust boundaries | Verify identity, authorization, and data integrity where needed | Data flow review and cross-boundary tests |
+| Observability and recoverability | Detect drift and recover under realistic conditions | Alert tests, backup/restore, incident tabletops |
+| Testability | Every critical control has an effective testing method | Acceptance criteria and evidence mapping |
 
-Một điểm cần cân bằng: thêm nhiều lớp kiểm soát có thể tăng độ phức tạp và làm hệ thống khó vận hành. Security Architect phải trình bày **lợi ích giảm rủi ro, chi phí vận hành và các điều kiện sử dụng** khi chọn phương án.
+One balance point: adding more control layers can increase complexity and make the system harder to operate. The Security Architect must present **risk reduction benefits, operational overhead, and usage conditions** when selecting an option.
 
-## 9. Thiết kế Identity, Authentication và Authorization
+## 9. Designing Identity, Authentication, and Authorization
 
-Ba vấn đề phải được tách bạch:
+Three concerns must be kept distinct:
 
-- **Identity:** chủ thể nào đang yêu cầu, danh tính đó thuộc người dùng, máy, service hay tenant nào?
-- **Authentication (AuthN):** có bằng chứng hợp lệ rằng chủ thể đúng với danh tính đã khai báo không?
-- **Authorization (AuthZ):** chủ thể đó được phép làm hành động cụ thể trên tài nguyên này trong ngữ cảnh này không?
+- **Identity:** which principal is requesting, and does that identity belong to a user, machine, service, or tenant?
+- **Authentication (AuthN):** is there valid proof that the principal matches the claimed identity?
+- **Authorization (AuthZ):** is that principal permitted to perform this specific action on this resource in this context?
 
-Đối với API Java/Spring Boot, Security Architect cần quyết định:
+For Java/Spring Boot APIs, the Security Architect must decide:
 
-1. Ai phát hành token, API xác minh chữ ký, issuer, audience, thời hạn và trạng thái thu hồi theo mô hình nào?
-2. Ranh giới nào dùng user identity, ranh giới nào dùng service/workload identity?
-3. Quyền là RBAC, ABAC, ownership, relationship-based hay kết hợp?
-4. Có bao nhiêu endpoint nhạy cảm, và có đường đi nào bỏ qua kiểm tra quyền?
-5. Dữ liệu nguồn xác định quyền là gì và cập nhật quyền khi thay đổi/thu hồi ra sao?
-6. Làm gì nếu hệ thống tra cứu quyền không hoạt động?
-7. Những hành động nào phải ghi security event, tăng mức xác minh hoặc có phê duyệt bổ sung?
+1. Who issues tokens, and under what model does the API verify signature, issuer, audience, lifetime, and revocation status?
+2. Which boundaries use user identity, and which use service/workload identity?
+3. Are permissions RBAC, ABAC, ownership-based, relationship-based, or a combination?
+4. How many sensitive endpoints exist, and are there any paths bypassing authorization checks?
+5. What is the source of truth for authorization data, and how are permission changes/revocations propagated?
+6. What happens if the permission lookup system is unavailable?
+7. Which actions must emit security events, require step-up verification, or need additional approval?
 
-### 9.1. Ví dụ: kiểm tra quyền trên tài khoản nguồn
+### 9.1. Example: Checking Permissions on the Source Account
 
-**Sai lầm thiết kế:** client truyền `accountId` và backend chỉ xác minh access token hợp lệ, sau đó dùng `accountId` để chuyển tiền. Người dùng đã đăng nhập có thể đoán tài khoản khác và gọi API.
+**Design flaw:** the client passes `accountId` and the backend only verifies a valid access token, then uses `accountId` to transfer funds. An authenticated user can guess another account and call the API.
 
-**Yêu cầu kiến trúc đúng:** backend phải xác định caller từ danh tính **đã được xác thực**, truy vấn quan hệ quyền với tài khoản nguồn tại điểm thực thi nghiệp vụ và từ chối trước mọi thay đổi trạng thái.
+**Correct architectural requirement:** the backend must identify the caller from the **authenticated** identity, query the permission relationship with the source account at the business execution point, and reject before any state mutation.
 
-Pseudocode minh họa, không phải đoạn triển khai hoàn chỉnh:
+Illustrative pseudocode, not a complete implementation:
 
 ```java
 public TransferResult createTransfer(
@@ -265,130 +265,130 @@ public TransferResult createTransfer(
 }
 ```
 
-Security Architect không cần quy định chính xác tên class hoặc method, nhưng phải yêu cầu **điểm kiểm tra phân quyền không thể bị bypass** qua API khác, batch job hoặc message consumer. Policy cần được thiết kế nhất quán với mô hình nghiệp vụ và hỗ trợ kiểm thử riêng.
+The Security Architect does not need to prescribe exact class or method names, but must require that **the authorization checkpoint cannot be bypassed** via other APIs, batch jobs, or message consumers. Policies must align with the business model and support independent testing.
 
-Bằng chứng hợp lý: review thiết kế luồng dữ liệu, review các entry point, integration test cho chủ tài khoản và người không có quyền, test sau khi thu hồi quyền, test đường gọi qua worker, bằng chứng cấu hình trên release candidate.
+Reasonable evidence: data-flow design review, entry-point review, integration tests for account owners and unauthorized users, post-revocation tests, worker call-path tests, and configuration evidence on the release candidate.
 
-### 9.2. Phân quyền trong hệ thống multi-tenant
+### 9.2. Authorization in Multi-Tenant Systems
 
-Với SaaS nhiều khách hàng, cần xem tenant là một ranh giới dữ liệu quan trọng:
+For multi-customer SaaS, the tenant must be treated as a critical data boundary:
 
-- Xác minh tenant từ nguồn identity tin cậy; không tin header hoặc parameter tùy ý từ client.
-- Mọi truy vấn nhạy cảm cần lọc/kiểm tra tài nguyên thuộc đúng tenant.
-- Service account liên tenant có quyền và lý do sử dụng đặc biệt, được ghi nhận và review.
-- Cache keys, object storage paths, search indexes và event subscriptions phải duy trì tenant isolation.
-- Test đủ kịch bản cross-tenant, bao gồm bulk API, export, background job và log.
+- Verify tenant from a trusted identity source; do not trust arbitrary client-supplied headers or parameters.
+- All sensitive queries must filter/verify that resources belong to the right tenant.
+- Cross-tenant service accounts must have documented permissions and special justification, logged and reviewed.
+- Cache keys, object storage paths, search indexes, and event subscriptions must preserve tenant isolation.
+- Thoroughly test cross-tenant scenarios, including bulk APIs, exports, background jobs, and logs.
 
-Một control ở API gateway có thể không đủ nếu worker hoặc backend nội bộ vẫn cho phép truy xuất trực tiếp dữ liệu tenant khác.
+A control at the API gateway may be insufficient if internal workers or backends still allow direct retrieval of another tenant's data.
 
-## 10. Bảo vệ dữ liệu và thiết kế mật mã
+## 10. Data Protection and Cryptographic Design
 
-Security Architect phải gắn **phân loại dữ liệu và data lifecycle** vào quyết định kiến trúc:
+The Security Architect must embed **data classification and the data lifecycle** into architectural decisions:
 
-| Giai đoạn dữ liệu | Câu hỏi thiết kế | Ví dụ controls/evidence |
+| Data Lifecycle Stage | Design Questions | Example Controls / Evidence |
 | --- | --- | --- |
-| Thu thập | Có cần dữ liệu này không? Nhập qua kênh nào? | Data minimization, input validation, TLS review |
-| Truyền | Có qua vùng không tin cậy hoặc đối tác không? | TLS/mTLS theo nhu cầu, certificate validation, network review |
-| Xử lý | Ai được xem dữ liệu rõ, xử lý ở đâu? | RBAC/ABAC, process isolation, access logs |
-| Lưu trữ | Có ràng buộc về mã hóa, quyền truy cập, backup không? | Encryption at rest, IAM, key inventory, storage tests |
-| Ghi log/giám sát | Log có vô tình chứa token, mật khẩu, PII không? | Structured logging, masking tests, log access policy |
-| Chia sẻ | Nhà cung cấp/bên thứ ba được xem phần nào? | Data flow review, hợp đồng và kiểm tra quyền |
-| Lưu giữ/xóa | Khi nào cần xóa, có còn bản sao ở backup không? | Retention schedule, delete verification, backup policy |
-| Khôi phục/ngừng hệ thống | Phục hồi có giữ được bảo mật và tính toàn vẹn? | Restore drill, key recovery, secure decommissioning |
+| Collection | Is this data needed? Through which channel is it ingested? | Data minimization, input validation, TLS review |
+| Transit | Does it cross untrusted zones or partners? | TLS/mTLS as needed, certificate validation, network review |
+| Processing | Who can view plaintext data, and where is it processed? | RBAC/ABAC, process isolation, access logs |
+| Storage | Are there encryption, access, and backup constraints? | Encryption at rest, IAM, key inventory, storage tests |
+| Logging / monitoring | Could logs accidentally contain tokens, passwords, or PII? | Structured logging, masking tests, log access policy |
+| Sharing | What portions may vendors/third parties view? | Data flow review, contracts, and permission checks |
+| Retention / deletion | When must it be deleted, and do copies remain in backups? | Retention schedule, deletion verification, backup policy |
+| Recovery / retirement | Does recovery preserve confidentiality and integrity? | Restore drills, key recovery, secure decommissioning |
 
-Cần phân biệt **mã hóa** với **quản lý khóa**. Mã hóa dữ liệu nhưng đặt khóa trong cùng repository hoặc cấp quyền giải mã cho tất cả workload có thể không làm giảm rủi ro đủ mức.
+One must distinguish **encryption** from **key management**. Encrypting data while placing keys in the same repository or granting decryption permissions to all workloads may fail to reduce risk adequately.
 
-Các quyết định cần nêu rõ: hệ thống hoặc dịch vụ nào giữ khóa; ai được phép sử dụng, luân chuyển và thu hồi; cách quản lý chứng chỉ; điều kiện truy cập plaintext; phương án dự phòng và khả năng khôi phục khóa. Thuật toán và cấu hình cụ thể phải dựa trên chuẩn hiện hành cùng khả năng hỗ trợ của nền tảng, tránh tự thiết kế thuật toán mật mã.
+Decisions must specify: which system or service holds keys; who is authorized to use, rotate, and revoke them; how certificates are managed; conditions for plaintext access; fallback plans and key recovery capabilities. Specific algorithms and configurations must rely on current standards and platform capabilities, avoiding custom cryptographic algorithms.
 
-**Bằng chứng assurance:** cấu hình mã hóa trên môi trường mục tiêu, review quyền sử dụng khóa, kiểm thử không lộ dữ liệu qua lỗi/log, bằng chứng rotation và khôi phục thích hợp.
+**Assurance evidence:** encryption configuration on the target environment, key usage permission review, testing confirming no data leaks via errors/logs, and appropriate rotation and recovery evidence.
 
-## 11. Bảo mật service-to-service, cloud và mạng
+## 11. Service-to-Service, Cloud, and Network Security
 
-Một hệ thống microservices có thể dùng network segmentation, private networking hoặc service mesh, nhưng **nằm trong private network không đồng nghĩa mọi service đều đáng tin**.
+A microservices system may use network segmentation, private networking, or a service mesh, but **residing in a private network does not mean every service is trustworthy**.
 
-Security Architect xem xét:
+The Security Architect evaluates:
 
-- **Workload identity:** xác định service gọi bằng danh tính riêng, quản lý vòng đời chứng chỉ/token.
-- **Authentication và authorization nội bộ:** giới hạn service nào được gọi endpoint nào; không dựa duy nhất vào IP.
-- **Network policies:** chỉ mở luồng cần thiết, có ingress/egress controls, tránh giao tiếp mặc định không giới hạn.
-- **Infrastructure as Code:** policies, identity permissions, storage và endpoint được review, kiểm tra trước triển khai.
-- **Zero Trust principles:** kiểm tra danh tính, quyền và ngữ cảnh ở từng ranh giới phù hợp; tránh hiểu nhầm “Zero Trust” là chỉ cần một sản phẩm.
-- **Resilience:** timeout, retry, circuit breaker, bulkhead, idempotency, giới hạn độ dài queue, backpressure.
-- **Operational access:** đường truy cập đặc quyền, tài khoản break-glass, thao tác khẩn cấp và audit log.
+- **Workload identity:** identifying calling services via dedicated identities, managing certificate/token lifecycles.
+- **Internal authentication and authorization:** restricting which services may call which endpoints; not relying solely on IP.
+- **Network policies:** opening only required flows, enforcing ingress/egress controls, avoiding unrestricted default communication.
+- **Infrastructure as Code:** policies, identity permissions, storage, and endpoints reviewed and checked before deployment.
+- **Zero Trust principles:** verifying identity, permissions, and context at each appropriate boundary; avoiding the misconception that “Zero Trust” is just buying a single product.
+- **Resilience:** timeouts, retries, circuit breakers, bulkheads, idempotency, queue length bounds, backpressure.
+- **Operational access:** privileged access paths, break-glass accounts, emergency procedures, and audit logs.
 
-Một mẫu đánh đổi: service mesh có thể chuẩn hóa mTLS và một phần policy, nhưng làm tăng thành phần cần vận hành và cập nhật. Nếu tổ chức nhỏ chưa có năng lực quản lý mesh, giải pháp dựa trên nền tảng hiện có, identity và policy rõ ràng có thể phù hợp hơn. Quyết định cần ghi **risk reduction, overhead, failure modes và trách nhiệm vận hành**.
+A trade-off example: a service mesh can standardize mTLS and part of policy enforcement, but adds components requiring operations and upgrades. If a small organization lacks mesh operational maturity, solutions built on existing platform capabilities, clear identities, and policies may fit better. Decisions must document **risk reduction, overhead, failure modes, and operational responsibilities**.
 
-## 12. Secrets, dependency và software supply chain
+## 12. Secrets, Dependencies, and Software Supply Chain
 
-Kiến trúc bảo mật cũng bao phủ nguồn gốc và cách vận hành phần mềm:
+Security architecture also covers software provenance and operational mechanics:
 
-- **Secrets:** không lưu key/password trong mã, image hoặc log; dùng cơ chế quản lý bí mật phù hợp, cấp quyền tối thiểu, có rotation và revocation.
-- **Dependency:** xác định thành phần, nguồn phân phối, cơ chế cập nhật, đánh giá lỗ hổng có liên quan và phạm vi tác động.
-- **Build artifact:** liên kết source, pipeline, version, dependency, artifact được đưa lên production; hạn chế quyền sửa release.
-- **CI/CD:** phân quyền nhánh và môi trường, kiểm tra secret/IaC/dependencies, bảo vệ thông tin xác thực pipeline.
-- **Provenance và SBOM:** sử dụng khi phù hợp để hiểu thành phần và nguồn gốc; bản thân SBOM không xác nhận code không có lỗ hổng.
-- **Third party:** đánh giá phụ thuộc vào IdP, cloud, payment provider và các nghĩa vụ quản trị rủi ro liên quan.
+- **Secrets:** never store keys/passwords in code, images, or logs; use appropriate secret management, grant least privilege, enforce rotation and revocation.
+- **Dependencies:** identify components, distribution sources, update mechanisms, relevant vulnerability assessments, and impact scope.
+- **Build artifacts:** link source, pipeline, version, dependencies, and artifacts promoted to production; restrict release modification privileges.
+- **CI/CD:** branch and environment permissions, secret/IaC/dependency checks, protection of pipeline credentials.
+- **Provenance and SBOM:** use where appropriate to understand components and origins; an SBOM alone does not verify code is free of vulnerabilities.
+- **Third parties:** evaluate dependencies on IdPs, cloud, payment providers, and related risk governance obligations.
 
-Security Architect không nhất thiết vận hành mọi scanner; họ quyết định **mô hình tin cậy của chuỗi cung ứng và bằng chứng tối thiểu cần yêu cầu từ pipeline, nhà cung cấp và đội triển khai**.
+The Security Architect does not necessarily operate every scanner; they decide the **supply chain trust model and minimum evidence required from pipelines, vendors, and deployment teams**.
 
-## 13. Khả năng giám sát, phát hiện, ứng phó và phục hồi
+## 13. Monitoring, Detection, Response, and Recovery Capabilities
 
-Một control ngăn chặn có thể thất bại. Kiến trúc cần dự kiến khả năng **phát hiện, ứng phó và phục hồi**, không chỉ blocking:
+A preventive control can fail. Architecture must anticipate **detection, response, and recovery** capabilities, not just blocking:
 
-1. Xác định sự kiện bảo mật cần phát ra: đăng nhập, thay đổi quyền, truy cập bị từ chối, thao tác nhạy cảm, sử dụng đặc quyền, thay secret.
-2. Thiết kế correlation IDs và chuỗi sự kiện để điều tra một giao dịch qua API, broker, worker và đối tác.
-3. Loại bỏ dữ liệu bí mật khỏi log; quy định ai có quyền truy cập, chỉnh sửa và thời gian lưu.
-4. Thiết kế cảnh báo dựa trên tình huống có tác động thay vì chỉ số lượng log.
-5. Phân tích hành vi khi giám sát lỗi: hệ thống có tiếp tục xử lý mà mất dấu vết không, và việc này được chấp nhận trong điều kiện nào?
-6. Thiết kế cách cô lập, thu hồi credential, vô hiệu hóa tính năng và chuyển sang chế độ an toàn.
-7. Đặt yêu cầu sao lưu, khôi phục, RTO/RPO theo mục tiêu của dịch vụ và kiểm chứng bằng diễn tập.
+1. Define security events to emit: logins, permission changes, denied access, sensitive operations, privileged usage, secret changes.
+2. Design correlation IDs and event chains to trace a transaction across API, broker, worker, and partners.
+3. Strip secret data from logs; specify who has read/modify access and retention periods.
+4. Design alerts around high-impact scenarios rather than raw log volume.
+5. Analyze behavior when monitoring fails: does the system continue processing without audit trails, and under what conditions is that acceptable?
+6. Design isolation, credential revocation, feature disabling, and safe-mode switching mechanisms.
+7. Establish backup, recovery, and RTO/RPO requirements aligned with service objectives and verify via drills.
 
-Ví dụ: hệ thống chuyển tiền có log nhận request nhưng không truyền cùng `transactionId` tới worker. Một giao dịch sai có thể được phát hiện, nhưng khó xác định nguồn gốc. Security Architect cần thiết kế **traceability across components**, chuẩn hóa event schema và buộc kiểm thử chuỗi log trong luồng end-to-end.
+Example: a transfer system logs incoming requests but fails to propagate `transactionId` to the worker. An erroneous transaction may be detected, yet tracing its origin becomes difficult. The Security Architect must design **traceability across components**, standardize event schemas, and mandate end-to-end log chain testing.
 
-**Assurance ở đây cần kiểm thử hành vi**, không chỉ xác nhận “đã cấu hình logging”. Có thể tạo sự kiện thử, quan sát đường đi đến hệ thống giám sát, đo khả năng triage và xác nhận quy trình phản hồi.
+**Assurance here requires behavioral testing**, not just confirming “logging is configured.” One can generate test events, observe their path to the monitoring system, measure triage readiness, and verify response procedures.
 
-## 14. Kiến trúc là một lập luận có thể kiểm chứng
+## 14. Architecture as a Verifiable Argument
 
-Bản vẽ thể hiện **ý định** thiết kế. Assurance cần chứng minh ý định đó thành hiện thực theo một phiên bản xác định.
+Diagrams express design **intent**. Assurance must prove that intent becomes reality for a specific version.
 
-Security Architect đóng góp vào hồ sơ **Claim – Argument – Evidence**:
+The Security Architect contributes to the **Claim – Argument – Evidence** record:
 
-- **Claim:** yêu cầu bảo mật được kỳ vọng, ví dụ “Mọi giao dịch chỉ có thể được tạo bởi chủ thể được ủy quyền”.
-- **Argument:** luận điểm thiết kế: identity được xác minh tại ingress; quyền được kiểm tra tại nghiệp vụ; không có đường đi hợp lệ bypass; event được gắn định danh.
-- **Evidence cần có:** review threat model, security requirements, code/config review, integration tests A/B, negative tests, deployment configuration và log hành vi.
-- **Assumptions/limits:** token model, tính đúng của dữ liệu quyền, môi trường và phiên bản được thử, service phụ thuộc.
-- **Residual risk:** các trường hợp chưa kiểm tra hoặc phát hiện còn mở, kèm người có quyền quyết định.
+- **Claim:** the expected security requirement, e.g., “All transfers can only be created by an authorized principal.”
+- **Argument:** design rationale: identity is verified at ingress; permissions are checked in business logic; no valid bypass path exists; events carry identity.
+- **Required evidence:** threat model review, security requirements, code/config review, user A/B integration tests, negative tests, deployment configuration, and behavioral logs.
+- **Assumptions/limits:** token model, accuracy of permission data, tested environments and versions, dependent services.
+- **Residual risk:** untested cases or open findings, paired with authorized decision-makers.
 
-Ví dụ:
+Example:
 
-| Claim | Kiến trúc hỗ trợ | Bằng chứng bổ sung từ đội khác | Nếu bằng chứng không đạt |
+| Claim | Supporting Architecture | Additional Evidence from Other Teams | If Evidence Fails |
 | --- | --- | --- | --- |
-| Chỉ người có quyền mới chuyển tiền | AuthN tại entry, AuthZ theo account tại service | Integration test, review code thực tế và production policy | Mở finding; sửa và retest; đánh giá rủi ro còn lại |
-| Không ghi nợ trùng do redelivery | Idempotency và transactional boundary | Test retry đồng thời, failover và đối soát | Xem lại kiến trúc giao dịch và release gate |
-| Bí mật không lộ qua pipeline/log | Secrets qua managed store, RBAC, logging policy | Secret scan, IAM review, runtime checks | Khắc phục, rotation nếu cần, đánh giá ảnh hưởng |
-| Có khả năng điều tra thao tác nhạy cảm | Event schema + correlation + central log | Thử sự kiện, audit logs, tabletop | Cập nhật thiết kế logging, kiểm tra lại alert/runbook |
+| Only authorized users can transfer money | AuthN at entry, account AuthZ in service | Integration tests, actual code and production policy review | Open finding; fix and retest; assess residual risk |
+| No duplicate debits on redelivery | Idempotency and transactional boundaries | Concurrency retry, failover, and reconciliation tests | Revisit transaction architecture and release gate |
+| Secrets do not leak via pipeline/logs | Managed secret store, RBAC, logging policy | Secret scan, IAM review, runtime checks | Remediate, rotate if needed, assess impact |
+| Sensitive actions are investigable | Event schema + correlation + central logs | Test events, audit logs, tabletop | Update logging design, recheck alerts/runbooks |
 
-Khi assessor phát hiện lỗi, kiến trúc sư phải trả lời một câu hỏi quan trọng: **đây là sai lệch triển khai so với thiết kế, hay bản thân quyết định thiết kế không đủ để kiểm soát rủi ro?** Cách xử lý khác nhau. Với sai lệch triển khai, khắc phục code/config và retest. Với thiếu sót thiết kế, cần cập nhật threat model, requirements, ADR, phạm vi controls và kế hoạch thử.
+When an assessor discovers a flaw, the architect must answer a critical question: **is this an implementation deviation from the design, or is the design decision itself insufficient to control the risk?** The remediation differs. For implementation drift, fix code/config and retest. For design flaws, update the threat model, requirements, ADRs, control scope, and test plan.
 
-## 15. Các hiện vật cần lưu và ví dụ ADR
+## 15. Artifacts to Maintain and ADR Example
 
-Một bộ hồ sơ kiến trúc bảo mật khả dụng thường gồm:
+A usable security architecture dossier typically includes:
 
-| Hiện vật | Nội dung tối thiểu | Lý do cần cho assurance |
+| Artifact | Minimum Content | Why Needed for Assurance |
 | --- | --- | --- |
-| Context & data-flow diagrams | Components, actors, entry points, dữ liệu, trust boundaries | Xác định điều gì nằm trong phạm vi claim |
-| Threat model & risk mapping | Kịch bản, giả định, mức ưu tiên, owner | Tránh kiểm thử những thứ dễ đo nhưng bỏ quên rủi ro chính |
-| Security requirements | ID, mô tả, tiêu chí đạt, mức ưu tiên | Chuyển mục tiêu trừu tượng thành yêu cầu có thể test |
-| Security control design | Vị trí, logic, failure behavior, owner | Bảo đảm các nhóm hiểu cần triển khai gì |
-| Architecture Decision Record (ADR) | Bối cảnh, lựa chọn, phương án khác, rủi ro, tác động | Cho phép truy nguyên tại sao chọn giải pháp |
-| Assurance/verification mapping | Claim, evidence type, test, phiên bản, giới hạn | Hỗ trợ assessor xây kế hoạch và kết luận |
-| Architecture review findings | Vấn đề, tác động, owner, hành động, trạng thái | Tránh “đã review” nhưng không ai sửa |
-| Deployment conformance evidence | Bằng chứng code/cấu hình phù hợp thiết kế đã duyệt | Phân biệt thiết kế với hệ thống đang chạy |
-| Operational handover | Monitoring, alerts, rotation, recovery, triggers | Duy trì control sau phát hành |
+| Context & data-flow diagrams | Components, actors, entry points, data, trust boundaries | Defines what lies within claim scope |
+| Threat model & risk mapping | Scenarios, assumptions, priorities, owners | Prevents testing easy-to-measure items while missing core risks |
+| Security requirements | ID, description, pass criteria, priority | Converts abstract goals into testable requirements |
+| Security control design | Placement, logic, failure behavior, owner | Ensures teams understand what to implement |
+| Architecture Decision Record (ADR) | Context, choice, alternatives, risks, impacts | Enables traceability of why a solution was chosen |
+| Assurance / verification mapping | Claim, evidence type, test, version, limits | Helps assessors build plans and conclusions |
+| Architecture review findings | Issues, impact, owner, action, status | Prevents “reviewed” status with no one fixing gaps |
+| Deployment conformance evidence | Proof that code/config matches approved design | Distinguishes design from running system |
+| Operational handover | Monitoring, alerts, rotation, recovery, triggers | Sustains controls post-release |
 
-### 15.1. Mẫu Architecture Decision Record (ADR)
+### 15.1. Architecture Decision Record (ADR) Template
 
-ADR sau là ví dụ minh họa và **không có giá trị phê duyệt cho một dự án thật**:
+The following ADR is an illustrative example and **holds no approval validity for a real project**:
 
 ```yaml
 id: ADR-SEC-012
@@ -399,248 +399,248 @@ scope:
   data: [account, transfer]
   version: "<target-release>"
 context:
-  goal: "Ngăn người dùng thao tác trên tài khoản không có quyền"
+  goal: "Prevent users from operating on accounts they are not authorized for"
   risks: [R-01]
   assumptions:
-    - "API có danh tính caller đã xác thực"
-    - "Dữ liệu quan hệ quyền với tài khoản đáng tin cậy"
+    - "API has an authenticated caller identity"
+    - "Account permission relationship data is trustworthy"
 alternatives:
-  - option: "Chỉ kiểm tra quyền tại API Gateway"
-    limitation: "Không đủ ngữ cảnh quyền trên từng account"
-  - option: "Kiểm tra quyền tại service layer"
-    advantage: "Có thể đánh giá chủ thể, tài nguyên và ngữ cảnh nghiệp vụ"
-decision: "Kiểm tra quyền tại service layer với deny-by-default"
+  - option: "Check permissions only at the API Gateway"
+    limitation: "Insufficient per-account authorization context"
+  - option: "Check permissions at the service layer"
+    advantage: "Can evaluate principal, resource, and business context"
+decision: "Enforce authorization at the service layer with deny-by-default"
 controls: [CTRL-AUTHZ-01]
 requirements: [REQ-AUTHZ-01]
-failure_behavior: "Từ chối nếu không xác minh được quyền"
+failure_behavior: "Deny if authorization cannot be verified"
 verification:
-  - "Review tất cả đường tạo giao dịch"
-  - "Integration test đúng quyền và trái quyền"
-  - "Test thu hồi quyền và đường background processing"
+  - "Review all transaction creation paths"
+  - "Integration tests for authorized and unauthorized cases"
+  - "Test permission revocation and background processing paths"
 evidence_location: "<protected-artifact-link>"
 operational_owner: "<role-or-team>"
 architect_reviewer: "<role-or-id>"
 risk_owner: "<role-or-id>"
 tradeoffs:
-  - "Có thêm bước truy vấn policy; cần đo độ trễ và cache invalidation"
+  - "Adds a policy lookup step; must measure latency and cache invalidation"
 reassessment_triggers:
-  - "Có luồng tạo giao dịch mới"
-  - "Thay đổi nguồn dữ liệu phân quyền hoặc tenant model"
+  - "New transaction creation flow added"
+  - "Change to authorization data source or tenant model"
 ```
 
-ADR không nên chỉ viết “chọn X vì X an toàn hơn”. Cần giải thích **vì sao rủi ro cụ thể được giảm**, điều kiện nào khiến quyết định hết phù hợp, và ai chịu trách nhiệm kiểm tra những điều kiện đó.
+An ADR should not merely state “chose X because X is safer.” It must explain **why a specific risk is reduced**, what conditions invalidate the decision, and who is accountable for monitoring those conditions.
 
-### 15.2. Mẫu bảng review kiến trúc
+### 15.2. Architecture Review Checklist Template
 
-| Mục | Câu hỏi review | Kết quả kỳ vọng |
+| Item | Review Question | Expected Outcome |
 | --- | --- | --- |
-| Scope | Có sơ đồ phiên bản hiện tại và ranh giới phụ thuộc không? | Đủ thành phần, luồng dữ liệu và owner |
-| Identity | Có điểm xác minh caller ở mọi entry point không? | AuthN model, test và failure behavior |
-| Authorization | Quyền trên tài nguyên có bị bypass qua background/internal API? | Policy và negative tests xuyên các đường đi |
-| Data protection | Dữ liệu nhạy cảm có thể vào log/cache/export ngoài dự kiến không? | Data classification, masking, access rules |
-| Secrets and keys | Có quyền tối thiểu, rotation, revocation, audit? | Secret/key policy, IAM evidence |
-| Availability | Có cách xử lý timeout/retry/failover an toàn không? | Failure scenarios, RTO/RPO, resilience tests |
-| Detection | Có đủ event để phát hiện/điều tra lạm dụng không? | Event schema, alert tests và runbooks |
-| Supply chain | Có kiểm soát artifact/dependencies/deploy permissions? | CI/CD controls, provenance theo nhu cầu |
-| Assurance | Mỗi claim quan trọng có phương pháp kiểm chứng phù hợp chưa? | Traceability matrix và evidence plan |
+| Scope | Are current-version diagrams and dependency boundaries available? | Complete components, data flows, and owners |
+| Identity | Is caller verification enforced at all entry points? | AuthN model, tests, and failure behavior |
+| Authorization | Can resource permissions be bypassed via background/internal APIs? | Policies and negative tests across all paths |
+| Data protection | Can sensitive data enter logs/caches/exports unexpectedly? | Data classification, masking, access rules |
+| Secrets and keys | Are least privilege, rotation, revocation, and audit enforced? | Secret/key policy, IAM evidence |
+| Availability | Are timeouts/retries/failovers handled safely? | Failure scenarios, RTO/RPO, resilience tests |
+| Detection | Are events sufficient to detect/investigate abuse? | Event schema, alert tests, and runbooks |
+| Supply chain | Are artifacts/dependencies/deploy permissions controlled? | CI/CD controls, provenance as needed |
+| Assurance | Does each critical claim have an appropriate verification method? | Traceability matrix and evidence plan |
 
-## 16. Phối hợp và phân quyền trong nhóm
+## 16. Collaboration and Authority Within Teams
 
-Security Architect thành công khi giúp các bên có đủ thông tin để **ra quyết định và thực hiện**, không khi mọi ticket đều phải chờ một cá nhân phê duyệt.
+A Security Architect succeeds when enabling stakeholders to **make decisions and execute**, not when every ticket waits on one individual's sign-off.
 
-Ví dụ ma trận RACI đơn giản; **R** = thực hiện, **A** = chịu trách nhiệm cuối trong phạm vi công việc, **C** = tham vấn, **I** = thông báo. Đây là mẫu minh họa cần điều chỉnh theo quyền hạn thật của tổ chức.
+Simple illustrative RACI matrix; **R** = Responsible, **A** = Accountable within task scope, **C** = Consulted, **I** = Informed. This is an illustrative template to adapt to actual organizational authority.
 
-| Hoạt động | Security Architect | Solution Architect/Engineering Lead | AppSec/Assessor | Platform/Operations | Service/Risk Owner |
+| Activity | Security Architect | Solution Architect / Engineering Lead | AppSec / Assessor | Platform / Operations | Service / Risk Owner |
 | --- | --- | --- | --- | --- | --- |
-| Threat model cho thay đổi lớn | **R** | C | C | C | **A** |
-| Thiết kế control và ghi ADR | **R** | **A** | C | C | I |
-| Triển khai control trong code | C | **A/R** | C | C | I |
-| Triển khai IAM, network, secrets | C | C | C | **A/R** | I |
-| Kiểm thử hiệu lực control | C | C | **A/R** | C | I |
-| Khắc phục phát hiện của sản phẩm | C | **R** | C | C | **A** |
-| Chấp nhận rủi ro còn lại | C | C | C | C | **A/R** |
-| Đánh giá lại sau thay đổi kiến trúc | **R** | C | C | C | **A** |
+| Threat model for major change | **R** | C | C | C | **A** |
+| Design controls and write ADR | **R** | **A** | C | C | I |
+| Implement controls in code | C | **A/R** | C | C | I |
+| Deploy IAM, network, secrets | C | C | C | **A/R** | I |
+| Test control effectiveness | C | C | **A/R** | C | I |
+| Remediate product findings | C | **R** | C | C | **A** |
+| Accept residual risk | C | C | C | C | **A/R** |
+| Reassess after architectural change | **R** | C | C | C | **A** |
 
-Không để nhãn RACI làm lu mờ phân quyền: có tình huống bộ phận kiểm thử/assessor cần độc lập; thẩm quyền phê duyệt release hay chấp nhận rủi ro có thể ở cấp khác theo policy. Security Architect vẫn phải **escalate** khi phát hiện rủi ro vượt ngưỡng.
+Do not let RACI labels obscure governance boundaries: in some cases testing/assessors require independence; release or risk acceptance authority may sit higher per policy. The Security Architect must still **escalate** when identifying risks exceeding thresholds.
 
-### 16.1. Phối hợp bằng câu hỏi cụ thể
+### 16.1. Collaborating Through Specific Questions
 
-- **Với Product/Business Owner:** Tác động nếu kiểm soát thất bại là gì? Người dùng nào được phép làm gì? Điều kiện không thể thỏa hiệp?
-- **Với Software/Solution Architect:** Đâu là boundaries mới? Vì sao chọn đồng bộ/bất đồng bộ? Những đường đi nào tránh được control?
-- **Với Engineering:** Yêu cầu nào gây khó triển khai? Làm sao thiết kế fail closed và test các trường hợp lỗi?
-- **Với Platform/SRE:** Cấu hình production, identity và network thực tế có khớp ADR? Ai vận hành rotation, alerts và restore?
-- **Với AppSec/Assessor:** Test hiện tại chứng minh được claim nào? Chỗ nào thiếu negative tests hoặc phụ thuộc vào giả định?
-- **Với Risk Owner/CISO:** Rủi ro còn lại và đánh đổi có được trình bày đủ rõ để quyết định không?
-- **Với Audit:** Nguồn gốc bằng chứng, ranh giới áp dụng và hồ sơ quyết định có thể kiểm tra lại không?
+- **With Product/Business Owner:** What is the impact if a control fails? Which users may perform what actions? What are non-negotiable conditions?
+- **With Software/Solution Architect:** Where are new boundaries? Why synchronous vs. asynchronous? Which paths might bypass controls?
+- **With Engineering:** Which requirements are hard to implement? How to design fail-closed behavior and test failure cases?
+- **With Platform/SRE:** Do actual production config, identity, and networking match the ADR? Who operates rotation, alerts, and restores?
+- **With AppSec/Assessor:** Which claims do current tests substantiate? Where are negative tests missing or reliant on assumptions?
+- **With Risk Owner/CISO:** Are residual risks and trade-offs presented clearly enough for a decision?
+- **With Audit:** Are evidence provenance, applicability boundaries, and decision records reproducible?
 
-## 17. Review kiến trúc theo mức rủi ro và ngưỡng thay đổi
+## 17. Architecture Review by Risk Level and Change Threshold
 
-Review hiệu quả nên có **điểm kích hoạt**, đầu vào chuẩn và đầu ra cụ thể; không nên biến thành một buổi họp ký tên hình thức.
+Effective reviews should have **triggers**, standardized inputs, and concrete outputs; they should not turn into rubber-stamp meetings.
 
-### 17.1. Khi nào bắt buộc xem lại?
+### 17.1. When Is Re-review Mandatory?
 
-- Thêm hoặc thay đổi cơ chế xác thực, phân quyền, tenant isolation.
-- Tạo entry point mới, API mới, webhook hay luồng dữ liệu ra bên ngoài.
-- Chuyển dữ liệu nhạy cảm sang dịch vụ, cloud account, đối tác hoặc khu vực mới.
-- Đổi cơ chế lưu giữ/mã hóa/khóa, secrets, network policy, privileged access.
-- Thay đổi retry, queueing, transaction boundary, backup/restore của chức năng trọng yếu.
-- Có sự cố, lỗ hổng mới liên quan kiến trúc hoặc phát hiện cho thấy một control thất bại.
-- Đổi phụ thuộc quan trọng: Identity Provider, message broker, payment provider hoặc nhà cung cấp vận hành.
-- Có bằng chứng production drift so với thiết kế đã được review.
+- Adding or changing authentication, authorization, or tenant isolation mechanisms.
+- Creating a new entry point, new API, webhook, or external data flow.
+- Moving sensitive data to a new service, cloud account, partner, or region.
+- Changing retention/encryption/key mechanisms, secrets, network policies, or privileged access.
+- Modifying retries, queueing, transaction boundaries, or backup/restore for critical functions.
+- An incident, new architecture-related vulnerability, or finding showing a control failed.
+- Changing a critical dependency: Identity Provider, message broker, payment provider, or operational vendor.
+- Evidence of production drift from the reviewed design.
 
-Với thay đổi nhỏ không ảnh hưởng trust boundary hay control trọng yếu, nhóm có thể dùng pattern được duyệt và review gọn hơn. Với thay đổi tác động lớn, cần threat model và review sâu.
+For minor changes not affecting trust boundaries or critical controls, teams can use approved patterns and lightweight reviews. For high-impact changes, deep threat modeling and review are required.
 
-### 17.2. Quy trình review mẫu
+### 17.2. Sample Review Workflow
 
 ```mermaid
 flowchart TD
-    A["Change / thiết kế đề xuất"] --> B["Xác định phạm vi, dữ liệu, trust boundaries"]
-    B --> C{"Có ảnh hưởng rủi ro hoặc control quan trọng?"}
-    C -- "Ít" --> D["Đối chiếu pattern / checklist đã duyệt"]
-    C -- "Có" --> E["Threat modeling, security requirements, ADR"]
-    D --> F["Đánh giá bằng chứng thiết kế và action items"]
+    A["Proposed change / design"] --> B["Identify scope, data, trust boundaries"]
+    B --> C{"Affects major risks or critical controls?"}
+    C -- "Minor" --> D["Check against approved pattern / checklist"]
+    C -- "Yes" --> E["Threat modeling, security requirements, ADR"]
+    D --> F["Evaluate design evidence and action items"]
     E --> F
-    F --> G{"Các vấn đề được xử lý?"}
-    G -- "Chưa" --> H["Giao owner, sửa thiết kế hoặc trình rủi ro"]
+    F --> G{"Issues resolved?"}
+    G -- "Not yet" --> H["Assign owner, revise design, or escalate risk"]
     H --> F
-    G -- "Đủ điều kiện" --> I["Chuyển yêu cầu sang engineering, test, operations"]
-    I --> J["Kiểm chứng triển khai và cập nhật evidence"]
-    J --> K["Giám sát drift, sự cố và thay đổi mới"]
+    G -- "Eligible" --> I["Hand over requirements to engineering, test, operations"]
+    I --> J["Verify implementation and update evidence"]
+    J --> K["Monitor drift, incidents, and new changes"]
     K --> B
 ```
 
-Kết quả review cần ghi ngày, phiên bản thiết kế, những claim đã xem, điều kiện, phát hiện, người sửa và mốc kiểm chứng lại. “Approved” mà không có scope và điều kiện có thể dẫn tới hiểu nhầm phê duyệt vĩnh viễn.
+Review results must record date, design version, claims reviewed, conditions, findings, remediation owner, and re-verification milestone. “Approved” without scope and conditions can lead to mistaken assumptions of permanent approval.
 
-### 17.3. Quyền phản biện và ngoại lệ
+### 17.3. Challenge Rights and Exceptions
 
-Khi có bất đồng, kiến trúc sư trình bày phương án, rủi ro, tính khả thi và bằng chứng. Nếu chủ sở hữu sản phẩm muốn đi ngược khuyến nghị, quyết định phải qua **cơ chế chấp nhận rủi ro đúng thẩm quyền**, kèm thời hạn và kiểm soát bù trừ khi phù hợp. Security Architect không tự xóa phát hiện khỏi hồ sơ chỉ vì deadline thay đổi.
+When disagreements arise, the architect presents options, risks, feasibility, and evidence. If the product owner wants to go against recommendations, the decision must pass through the **authorized risk acceptance mechanism**, complete with expiration and compensating controls where appropriate. The Security Architect does not unilaterally delete findings from records just because a deadline shifts.
 
-## 18. Case study: Thiết kế và assurance cho nền tảng chuyển tiền
+## 18. Case Study: Design and Assurance for a Money Transfer Platform
 
-### 18.1. Tình huống
+### 18.1. Scenario
 
-Nhóm phát triển hệ thống Java/Spring Boot cho người dùng tạo và theo dõi lệnh chuyển tiền. API công khai nhận lệnh, lưu giao dịch vào database và gửi event sang worker; worker liên hệ đối tác thanh toán. Phiên bản mới cho phép **chuyển tiền định kỳ**.
+A team develops a Java/Spring Boot system allowing users to create and track money transfers. A public API receives orders, saves transactions to a database, and emits events to a worker; the worker contacts a payment partner. A new version enables **recurring scheduled transfers**.
 
-Các yêu cầu nghiệp vụ:
+Business requirements:
 
-- Chỉ chủ tài khoản hoặc người được ủy quyền được lập, sửa, hủy lịch chuyển.
-- Một lịch chỉ thực hiện một lần tại thời điểm dự kiến, ngay cả khi broker phát lại event.
-- Mọi thay đổi lịch chuyển có khả năng truy vết để điều tra.
-- Sự cố đối tác không làm mất trạng thái hoặc lặp giao dịch trái phép.
+- Only the account owner or an authorized delegate may create, edit, or cancel transfer schedules.
+- A schedule executes only once per expected time, even if the broker redelivers events.
+- All schedule modifications are traceable for investigation.
+- Partner outages must not lose state or cause unauthorized duplicate transactions.
 
-### 18.2. Security Architect xác định trust boundaries
+### 18.2. Security Architect Defines Trust Boundaries
 
-- Client → API: dữ liệu không tin cậy; cần AuthN, input validation và AuthZ theo tài khoản.
-- API → database: quyền ghi và trạng thái giao dịch; cần integrity và transaction boundaries.
-- API → broker → worker: message có thể trễ, lặp hoặc sai thứ tự; cần idempotency, validation và service identity.
-- Worker → đối tác: liên kết ngoài tổ chức; cần xác thực đối tác, timeout và cơ chế đối soát.
-- Service → logging: log đủ phục vụ điều tra nhưng tránh tiết lộ secret hoặc PII.
+- Client → API: untrusted input; requires AuthN, input validation, and account-level AuthZ.
+- API → database: write privileges and transaction state; requires integrity and transaction boundaries.
+- API → broker → worker: messages may be delayed, duplicated, or out of order; requires idempotency, validation, and service identity.
+- Worker → partner: cross-organization link; requires partner authentication, timeouts, and reconciliation mechanisms.
+- Service → logging: sufficient logs for investigation without leaking secrets or PII.
 
-### 18.3. Chọn controls và các điều kiện kiểm chứng
+### 18.3. Selecting Controls and Verification Conditions
 
-| ID | Quyết định kiến trúc | Điều kiện kiểm chứng | Trách nhiệm triển khai |
+| ID | Architectural Decision | Verification Conditions | Implementation Ownership |
 | --- | --- | --- | --- |
-| SEC-01 | AuthZ ở service layer cho mọi thao tác lịch | A chỉ sửa lịch của A; B bị từ chối, kể cả qua batch/API phụ | Engineering |
-| SEC-02 | Dùng idempotency theo business operation, không chỉ theo request HTTP | Retry, duplicate event và chạy song song không tạo tác động tài chính đôi | Backend/DB/Worker |
-| SEC-03 | Correlation ID xuyên request → event → worker → đối tác | Có thể tái dựng chuỗi sự kiện một giao dịch từ log mà không lộ bí mật | Engineering/SRE |
-| SEC-04 | Workload identity và quyền tối thiểu cho worker | Worker không thể sửa tài khoản người dùng ngoài phạm vi công việc | Platform/Security |
-| SEC-05 | Timeout/retry có giới hạn và cơ chế đối soát | Khi đối tác timeout, hệ thống ghi trạng thái chưa chắc chắn, tránh tái thực hiện không kiểm soát | Engineering/Operations |
-| SEC-06 | Security regression trong pipeline và review config target | Test và scan gắn đúng build/commit; cấu hình mục tiêu không bỏ qua controls | Engineering/QA/Platform |
+| SEC-01 | Service-layer AuthZ for all schedule operations | A edits only A's schedule; B is denied, including via batch/secondary APIs | Engineering |
+| SEC-02 | Business-operation idempotency, not just HTTP request idempotency | Retries, duplicate events, and parallel runs cause no double financial impact | Backend / DB / Worker |
+| SEC-03 | Correlation ID across request → event → worker → partner | A transaction's event chain can be reconstructed from logs without exposing secrets | Engineering / SRE |
+| SEC-04 | Workload identity and least privilege for worker | Worker cannot modify user accounts outside job scope | Platform / Security |
+| SEC-05 | Bounded timeouts/retries and reconciliation mechanism | On partner timeout, system records uncertain state, avoiding uncontrolled re-execution | Engineering / Operations |
+| SEC-06 | Security regression in pipeline and target config review | Tests and scans tie to exact build/commit; target config does not bypass controls | Engineering / QA / Platform |
 
-**Điểm khó thiết kế:** idempotency không tự giải quyết toàn bộ rủi ro “exactly once” với dịch vụ bên ngoài. Security Architect cần phân tích transaction boundary, khả năng retry, duplicate suppression, reconciliation và hành vi khi không thể xác định đối tác đã thực hiện giao dịch hay chưa. Claim phải được phát biểu đúng với mức hệ thống có thể chứng minh.
+**Design subtlety:** idempotency alone does not solve all “exactly once” risks with external services. The Security Architect must analyze transaction boundaries, retry behavior, duplicate suppression, reconciliation, and behavior when it is uncertain whether the partner executed the transaction. Claims must be stated accurately to the degree the system can prove.
 
-### 18.4. Phát hiện trong kiểm thử
+### 18.4. Finding During Testing
 
-Assessor phát hiện rằng hai event cùng idempotency key, xử lý bởi hai worker đồng thời, đôi khi vẫn tạo hai lệnh gửi đối tác. Kết quả này cho thấy:
+An assessor discovers that two events with the same idempotency key, processed concurrently by two workers, occasionally still send two instructions to the partner. This result indicates:
 
-1. **Claim** “không gửi lặp lệnh thanh toán” chưa được hỗ trợ trong kịch bản concurrency.
-2. Thiết kế cần đánh giá liệu kiểm tra duplicate là thao tác atomic hoặc được ràng buộc bởi cơ chế nhất quán phù hợp.
-3. Engineering sửa triển khai; Security Architect cập nhật ADR và mô hình lỗi nếu quyết định kiến trúc thay đổi.
-4. QA/AppSec thử lại bằng tình huống race/retry trên build mục tiêu và lưu bằng chứng.
-5. Service/Risk Owner đánh giá rủi ro còn lại; release gate quyết định theo ngưỡng và thẩm quyền.
+1. The **claim** “never sends duplicate payment instructions” is not substantiated under concurrency scenarios.
+2. Design must assess whether duplicate checks are atomic or constrained by an appropriate consistency mechanism.
+3. Engineering fixes the implementation; the Security Architect updates the ADR and failure model if architectural decisions change.
+4. QA/AppSec retests with race/retry scenarios on the target build and stores evidence.
+5. The Service/Risk Owner evaluates residual risk; the release gate decides per thresholds and authority.
 
-Nếu phát hiện là lỗi cài đặt thuần túy, ADR có thể không cần thay đổi lớn. Nếu kiến trúc không thể đáp ứng yêu cầu dưới điều kiện lỗi, cần xem lại kiến trúc trước khi cho phép tiếp tục.
+If the finding is purely a coding bug, the ADR may not need major changes. If the architecture cannot satisfy the requirement under failure conditions, the architecture must be revisited before proceeding.
 
-### 18.5. Điều gì xảy ra sau phát hành?
+### 18.5. What Happens After Release?
 
-Giả sử đối tác thanh toán cập nhật API phản hồi timeout không xác định trạng thái thực hiện. Security Architect cùng chủ sở hữu dịch vụ phải **đánh giá lại giả định về retry và đối soát**. Bằng chứng cũ về API đối tác có thể không còn đủ cho claim liên quan tính toàn vẹn giao dịch.
+Suppose the payment partner updates their API to return timeouts with indeterminate execution status. The Security Architect and service owner must **reassess retry and reconciliation assumptions**. Previous evidence regarding the partner API may no longer suffice for claims around transaction integrity.
 
-Đây là nhiệm vụ lâu dài của vai trò kiến trúc trong **security assurance liên tục**, không phải phần việc kết thúc khi bản thiết kế được ký.
+This is a long-term duty of the architecture role in **continuous security assurance**, not a task that ends when the design document is signed.
 
-## 19. Tiêu chí đánh giá chất lượng công việc Security Architect
+## 19. Criteria for Evaluating Security Architect Effectiveness
 
-Không nên đo vai trò kiến trúc chỉ bằng số ADR hoặc số cuộc họp. Những tín hiệu hữu ích hơn gồm:
+Do not measure the architect role solely by ADR count or meeting count. More useful signals include:
 
-| Chỉ số/tín hiệu | Giá trị | Cách tránh hiểu sai |
+| Metric / Signal | Value | How to Avoid Misinterpretation |
 | --- | --- | --- |
-| Rủi ro quan trọng có kiến trúc xử lý và owner | Khả năng chuyển threat scenario thành biện pháp có trách nhiệm | Có ADR chưa chứng minh control đã chạy đúng |
-| Control có yêu cầu và test/evidence tương ứng | Khả năng kiểm chứng ngay từ thiết kế | Test được liệt kê có thể chưa được chạy hoặc thiếu độ phủ |
-| Review trước thay đổi trust boundary | Đưa quyết định bảo mật vào đúng thời điểm | “100% đã review” vẫn có thể là review hình thức |
-| Số phát hiện tái diễn do lỗi thiết kế | Phát hiện pattern hoặc giả định yếu cần sửa từ gốc | Đếm đúng nguyên nhân; đừng đổ mọi lỗi code cho kiến trúc |
-| Độ lệch từ kiến trúc đến production | Khả năng triển khai và duy trì conformance | Cần kiểm tra thực tế, không dựa vào sơ đồ |
-| Thời gian xử lý quyết định kiến trúc rủi ro cao | Khả năng hỗ trợ delivery mà vẫn giữ chuẩn bảo mật | Không đánh đổi chất lượng bằng cách phê duyệt quá nhanh |
-| Trigger reassessment được xử lý | Khả năng duy trì hiệu lực của assurance | Phải tính cả mức rủi ro và phạm vi thay đổi |
+| Critical risks with mitigating architecture and owner | Ability to turn threat scenarios into accountable measures | Having an ADR does not prove the control runs properly |
+| Controls with matching requirements and tests/evidence | Built-in verifiability from design | Listed tests might not have run or lack coverage |
+| Reviews prior to trust boundary changes | Brings security decisions in at the right time | “100% reviewed” can still be superficial rubber-stamping |
+| Recurring findings caused by design flaws | Identifies weak patterns or assumptions needing root fixes | Classify root causes accurately; do not blame architecture for every code bug |
+| Drift from architecture to production | Ability to implement and maintain conformance | Must verify reality, not rely on diagrams |
+| Turnaround time on high-risk architecture decisions | Ability to support delivery while maintaining security standards | Do not trade off quality by approving too hastily |
+| Reassessment triggers processed | Ability to keep assurance valid | Must factor in risk level and change scope |
 
-Đặc điểm của một Security Architect hiệu quả:
+Traits of an effective Security Architect:
 
-- **Biết giải thích trade-off** cho cả kỹ thuật và nghiệp vụ; không chỉ nói “không an toàn”.
-- **Gắn mỗi khuyến nghị vào rủi ro và mục tiêu**; có cách chứng minh control hoạt động.
-- **Đưa ra pattern dùng lại được** khi nhiều nhóm có tình huống giống nhau, nhưng không áp một khuôn cho mọi rủi ro.
-- **Thực tế về vận hành:** ai xoay khóa, phản hồi cảnh báo, khôi phục và cập nhật policy?
-- **Giữ vững tính minh bạch:** nêu rõ giới hạn, chưa kiểm chứng, phụ thuộc và quyền chấp nhận rủi ro.
-- **Phối hợp hiệu quả:** giúp developer hiểu yêu cầu, assessor biết cần kiểm chứng gì và owner có thể ra quyết định.
+- **Explains trade-offs** to both engineering and business; does not merely say “not secure.”
+- **Ties every recommendation to risks and objectives**; specifies how to prove controls work.
+- **Provides reusable patterns** when multiple teams face similar scenarios, without forcing one template onto every risk.
+- **Pragmatic about operations:** who rotates keys, responds to alerts, recovers, and updates policies?
+- **Maintains transparency:** explicitly states limitations, untested areas, dependencies, and risk acceptance authority.
+- **Collaborates effectively:** helps developers understand requirements, assessors know what to verify, and owners make informed decisions.
 
-## 20. Những lỗi thường gặp và cách cải thiện
+## 20. Common Mistakes and How to Improve
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ vẽ kiến trúc ở mức khái niệm | Không biết mỗi control ở đâu và ai triển khai | Gắn trust boundary, control ID, owner và acceptance criteria |
-| Tin toàn bộ lưu lượng trong private network | Service bị chiếm có thể di chuyển ngang và gọi quyền rộng | Workload identity, service authorization và network segmentation phù hợp |
-| Chỉ kiểm tra role, bỏ qua quyền trên đối tượng | IDOR/BOLA và rò rỉ dữ liệu | Thiết kế AuthZ theo tài nguyên và negative tests |
-| Bỏ qua các luồng ngoài HTTP | Worker, event hoặc batch job bypass controls | Review tất cả entry point và trust boundaries |
-| Coi mã hóa là đủ | Khóa, plaintext, log hoặc quyền giải mã vẫn rủi ro | Thiết kế toàn bộ data/key lifecycle |
-| Dùng pentest một lần làm bằng chứng vĩnh viễn | Thiết kế thay đổi nhưng kết luận cũ vẫn được dùng | Gắn evidence vào build/scope, xác định trigger reassessment |
-| Phê duyệt ADR nhưng không xem cấu hình thực tế | Kiến trúc và production khác nhau | Conformance review, IaC và runtime checks |
-| Không thiết kế failure behavior | Mất phụ thuộc gây fail-open hoặc dữ liệu không toàn vẹn | Phân tích timeout, retry, failover và chứng minh bằng test |
-| Không chỉ định owner cho controls | Không ai duy trì rotation, logging, remediation | RACI, handover và runbook cho mỗi control quan trọng |
-| Coi reviewer là risk owner | Vượt thẩm quyền và thiếu trách nhiệm giải trình | Tách đánh giá chuyên môn khỏi quyết định chấp nhận rủi ro |
+| Drawing architecture only conceptually | Unclear where controls sit and who implements them | Attach trust boundaries, control IDs, owners, and acceptance criteria |
+| Trusting all private network traffic | Compromised service can move laterally and invoke broad privileges | Workload identity, service authorization, and proper network segmentation |
+| Checking roles only, ignoring object permissions | IDOR/BOLA and data leaks | Design resource-level AuthZ and negative tests |
+| Ignoring non-HTTP flows | Workers, events, or batch jobs bypass controls | Review all entry points and trust boundaries |
+| Treating encryption as sufficient | Keys, plaintext, logs, or decryption privileges remain risky | Design full data/key lifecycle |
+| Treating a one-time pentest as permanent evidence | Design changes while stale conclusions persist | Bind evidence to build/scope, define reassessment triggers |
+| Approving ADR without checking actual config | Architecture and production diverge | Conformance reviews, IaC, and runtime checks |
+| Omitting failure behavior design | Dependency loss causes fail-open or corrupted data | Analyze timeouts, retries, failovers, and prove with tests |
+| Failing to assign control owners | No one maintains rotation, logging, or remediation | RACI, handover, and runbooks for each critical control |
+| Treating reviewers as risk owners | Overstepping authority and lacking accountability | Separate expert evaluation from risk acceptance decisions |
 
-## 21. Checklist thực hành cho một kiến trúc mới
+## 21. Practical Checklist for a New Architecture
 
-Trước khi chuyển thiết kế sang phát triển, Security Architect nên kiểm tra:
+Before moving a design to development, the Security Architect should check:
 
-- [ ] Đã mô tả mục tiêu nghiệp vụ và các mục tiêu bảo mật quan trọng?
-- [ ] Đã xác định tài sản, actors, trust boundaries, data flows và các bên phụ thuộc?
-- [ ] Đã phân tích những kịch bản tấn công có hậu quả đáng kể và giao risk owner?
-- [ ] Mỗi kịch bản ưu tiên cao đã có requirement, control và tiêu chí kiểm chứng?
-- [ ] Identity và quyền trên từng tài nguyên có được đánh giá tại nơi đáng tin cậy?
-- [ ] Các luồng worker, batch, event, webhook và quản trị có cùng mức bảo vệ cần thiết?
-- [ ] Data lifecycle, secrets và key management đã được mô tả?
-- [ ] Đã phân tích tình huống lỗi: timeout, retry, failover, queue duplicate, mất quyền hoặc mất kết nối?
-- [ ] Có logging, giám sát, ứng phó và phương án phục hồi theo rủi ro?
-- [ ] Các quyết định trade-off đã được ghi ADR với phương án thay thế, assumptions và owner?
-- [ ] Có bằng chứng cần thu thập để assessor kiểm chứng claim; ai cung cấp, ai xem xét?
-- [ ] Đã xác định trigger khiến review/assurance phải làm lại sau thay đổi hoặc sự cố?
-- [ ] Các phát hiện và ngoại lệ được trình đúng cấp có thẩm quyền, có thời hạn và bước retest?
+- [ ] Are business objectives and critical security objectives described?
+- [ ] Are assets, actors, trust boundaries, data flows, and dependencies identified?
+- [ ] Are high-consequence attack scenarios analyzed and assigned to a risk owner?
+- [ ] Does each high-priority scenario have requirements, controls, and verification criteria?
+- [ ] Are identity and per-resource permissions evaluated at trusted points?
+- [ ] Do worker, batch, event, webhook, and admin flows receive the necessary level of protection?
+- [ ] Are data lifecycle, secrets, and key management described?
+- [ ] Are failure modes analyzed: timeouts, retries, failovers, duplicate queues, lost permissions, or lost connectivity?
+- [ ] Are logging, monitoring, response, and recovery plans aligned with risk?
+- [ ] Are trade-off decisions captured in ADRs with alternatives, assumptions, and owners?
+- [ ] Is evidence identified for assessors to verify claims; who provides it and who reviews it?
+- [ ] Are triggers defined that require re-review/re-assurance after changes or incidents?
+- [ ] Are findings and exceptions routed to the right authority with expiration dates and retest steps?
 
-Đây là checklist khởi đầu. Nó không thay thế threat modeling chi tiết hoặc chính sách tổ chức cho hệ thống có rủi ro đặc biệt.
+This is a starting checklist. It does not replace detailed threat modeling or organizational policies for systems with specialized risk profiles.
 
-## 22. Bài tập vận dụng
+## 22. Applied Exercises
 
-**Bài 1 – Trust boundaries.** Một ứng dụng thương mại điện tử chuyển từ monolith sang API và các microservices cho thanh toán, kho, vận chuyển. Vẽ sơ đồ luồng dữ liệu, chỉ rõ tối thiểu bốn trust boundaries và nêu nơi cần AuthN/AuthZ, bảo vệ dữ liệu và kiểm tra event integrity.
+**Exercise 1 – Trust boundaries.** An e-commerce application migrates from a monolith to an API and microservices for payments, inventory, and shipping. Draw a data-flow diagram, mark at least four trust boundaries, and state where AuthN/AuthZ, data protection, and event integrity checks belong.
 
-**Bài 2 – Requirement và evidence.** Với kịch bản người dùng A đoán ID đơn hàng của B, hãy tạo một chuỗi đầy đủ: threat scenario → risk → requirement → control → positive/negative tests → loại bằng chứng → giới hạn claim. Giải thích vì sao test trả HTTP 403 một lần có thể chưa đủ.
+**Exercise 2 – Requirements and evidence.** For a scenario where user A guesses user B's order ID, construct a complete chain: threat scenario → risk → requirement → control → positive/negative tests → evidence types → claim limitations. Explain why a single test returning HTTP 403 may be insufficient.
 
-**Bài 3 – ADR.** So sánh hai phương án phân quyền: chỉ tại API gateway và tại service layer kết hợp gateway. Ghi ADR với assumptions, trade-offs, quyết định, owner và điều kiện review lại.
+**Exercise 3 – ADR.** Compare two authorization approaches: API gateway only vs. service layer combined with gateway. Write an ADR including assumptions, trade-offs, decision, owner, and re-review conditions.
 
-**Bài 4 – Failure modes.** Một worker có cơ chế retry khi gọi đối tác thanh toán nhưng không có cơ chế đối soát kết quả sau timeout. Hãy mô tả ít nhất ba tình huống có thể gây hại, đề xuất controls và phương pháp kiểm chứng cho từng tình huống.
+**Exercise 4 – Failure modes.** A worker retries calls to a payment partner but lacks a reconciliation mechanism after timeouts. Describe at least three harmful scenarios, propose controls, and specify verification methods for each.
 
-**Bài 5 – Vai trò và thẩm quyền.** Sau khi pentest phát hiện lỗ hổng nghiêm trọng, CTO muốn phát hành vì đã trễ hạn. Nêu Security Architect phải chuẩn bị những dữ liệu, khuyến nghị và bằng chứng nào; ai cần tham gia quyết định, ai chịu trách nhiệm sửa và ai xác nhận lại hiệu lực control.
+**Exercise 5 – Roles and authority.** After a pentest uncovers a critical vulnerability, the CTO wants to release anyway because the deadline passed. Specify what data, recommendations, and evidence the Security Architect must prepare; who participates in the decision, who is responsible for fixing, and who re-verifies control effectiveness.
 
-**Bài 6 – Assurance liên tục.** Công ty thay đổi nhà cung cấp Identity Provider. Những kiến trúc, assumptions, claims, tests và runbooks nào cần review? Thiết kế điều kiện để biết kết luận assurance cũ còn hợp lệ ở đâu.
+**Exercise 6 – Continuous assurance.** The company switches Identity Providers. Which architectures, assumptions, claims, tests, and runbooks require review? Design criteria to determine where previous assurance conclusions remain valid.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Security Architect là người kết nối rủi ro và mục tiêu bảo mật với các quyết định thiết kế có thể triển khai, kiểm chứng và duy trì.** Họ không chỉ chọn giải pháp kỹ thuật; họ xác định ranh giới tin cậy, lý do dùng controls, hành vi khi thất bại, giả định, trade-offs và những bằng chứng cần có để đánh giá hiệu quả.
+**A Security Architect connects risks and security objectives to design decisions that can be implemented, verified, and sustained.** They do not merely pick technical solutions; they establish trust boundaries, control rationale, failure behavior, assumptions, trade-offs, and the evidence required to evaluate effectiveness.
 
-Trong chương trình **SECURITY_SECURITY_ASSURANCE**, đóng góp quan trọng nhất của Security Architect là tạo được chuỗi liên kết **mục tiêu → rủi ro → yêu cầu → quyết định kiến trúc → control → kiểm chứng → bằng chứng → đánh giá lại**. Khi chuỗi này rõ ràng, các nhóm phát triển, vận hành, kiểm thử, audit và người sở hữu rủi ro có thể cùng trả lời: *hệ thống đã chứng minh được điều gì, còn thiếu điều gì và cần thay đổi ở đâu để tăng mức bảo đảm bảo mật?*
+Within the **SECURITY_SECURITY_ASSURANCE** program, the Security Architect's most important contribution is establishing the traceability chain **objective → risk → requirement → architectural decision → control → verification → evidence → reassessment**. When this chain is clear, development, operations, testing, audit, and risk owners can jointly answer: *what has the system proven, what is still missing, and where must changes be made to raise the level of security assurance?*

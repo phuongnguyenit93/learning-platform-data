@@ -1,235 +1,235 @@
-# Hiệu quả kiểm soát: đo lường, chứng minh và báo cáo security controls có thực sự bảo vệ hệ thống
+# Control Effectiveness: Measuring, Proving, and Reporting Whether Security Controls Actually Protect the System
 
-## 1. Tình huống mở đầu: 99% controls “xanh” nhưng dữ liệu vẫn lộ
+## 1. Opening Scenario: 99% of Controls Are "Green," Yet Data Still Leaks
 
-Một nền tảng học tập nhiều tenant vận hành Java/Spring Boot, PostgreSQL, Kubernetes và các dịch vụ cloud. Dashboard tháng này hiển thị:
+A multi-tenant learning platform runs Java/Spring Boot, PostgreSQL, Kubernetes, and cloud services. This month's dashboard displays:
 
-- **100%** services có security policy trong repository.
-- **99,2%** dependency scan jobs báo thành công.
-- **98%** người dùng hoàn thành khóa đào tạo bảo mật.
-- **0** cảnh báo truy cập dữ liệu ngoài quyền.
-- **97%** endpoints có test tự động.
+- **100%** of services have a security policy in the repository.
+- **99.2%** of dependency scan jobs report success.
+- **98%** of users completed security training.
+- **0** unauthorized data access alerts.
+- **97%** of endpoints have automated tests.
 
-Lãnh đạo nhận báo cáo “security controls hoạt động tốt”. Tuy nhiên, một giảng viên tenant A có thể tải bảng điểm tenant B thông qua API `/api/v1/reports/{id}`. Endpoint đó không nằm trong test inventory, một collector log đã ngừng gửi dữ liệu trong nhiều ngày, và các CI jobs “thành công” chỉ phản ánh trạng thái pipeline chứ không chứng minh production đang chạy artifact đã kiểm thử.
+Leadership receives a report stating "security controls are working well." However, an instructor in tenant A can download grade sheets belonging to tenant B via `/api/v1/reports/{id}`. That endpoint was absent from the test inventory, one log collector stopped sending data for days, and "successful" CI jobs reflect pipeline status rather than proving production is running the tested artifact.
 
-Các chỉ số trên **không nhất thiết sai**, nhưng chúng trả lời những câu hỏi khác với mục tiêu: **“Đường truy cập trái tenant có bị ngăn chặn hiệu quả trong thực tế không?”**
+These metrics **are not necessarily false**, yet they answer different questions from the actual objective: **"Are cross-tenant access paths effectively prevented in reality?"**
 
-**Hiệu quả kiểm soát (control effectiveness)** là mức độ một security control, hoặc tập controls phối hợp, **thực sự đạt mục tiêu bảo vệ rủi ro đã xác định** trong một phạm vi, thời điểm hoặc khoảng thời gian, dưới các điều kiện vận hành có liên quan. Đánh giá hiệu quả đòi hỏi nhiều hơn kiểm tra control tồn tại: phải xem thiết kế, phạm vi triển khai, vận hành thực tế, các đường bypass, bằng chứng kiểm thử và tác động tới rủi ro.
+**Control effectiveness** is the extent to which a security control—or coordinated set of controls—**actually achieves its defined risk-protection objective** within a given scope, point in time, or period under relevant operating conditions. Evaluating effectiveness requires more than checking control existence: it requires examining design, deployment coverage, actual operation, bypass paths, testing evidence, and impact on risk.
 
-Trong chương **Metrics và reporting** của module **SECURITY_SECURITY_ASSURANCE**, bài này xây dựng tư duy **đánh giá có bằng chứng** từ phân tích rủi ro, security requirements và controls đến test, audit, phát hiện sai lệch và khắc phục. Trọng tâm là cách **biến telemetry thành kết luận có giới hạn và hành động cụ thể**, phục vụ continuous security assurance trong phát triển và vận hành.
+In the **Metrics and Reporting** chapter of the **SECURITY_SECURITY_ASSURANCE** module, this lesson builds an **evidence-based assessment** mindset connecting risk analysis, security requirements, and controls to testing, auditing, deviation detection, and remediation. The focus is on **turning telemetry into bounded conclusions and concrete actions**, serving continuous security assurance in development and operations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt control existence, coverage, design adequacy, implementation, operating effectiveness, outcome và efficiency.
-2. Liên kết threat/risk → security objective → control claim → metric → verification evidence.
-3. Thiết kế metric với **population, numerator, denominator, unit, time window, owner, source, freshness, segmentation, limitations**.
-4. Chọn KPI, KRI, KCI, leading/lagging indicators mà không dùng tỷ lệ đẹp thay cho security outcomes.
-5. Đánh giá preventive, detective, corrective, compensating controls bằng phương pháp phù hợp.
-6. Nhận biết blind spots từ thiếu asset inventory, logs, tests, production drift và data-quality failures.
-7. Đọc metrics về authorization, IAM/MFA, SAST/SCA, vulnerability, patch, logging, incident response, data protection và recovery.
-8. Dùng test fixtures, code/SQL minh họa và evidence pipeline để kiểm chứng controls trong hệ thống Spring Boot đa tenant.
-9. Xây dashboard cho engineering, security, management và audit, có threshold, uncertainty, residual risk và owner.
-10. Tổ chức vòng lặp **monitor → validate → detect gap → remediation → retest → evidence refresh** để giảm rủi ro thực, không chỉ cải thiện con số báo cáo.
+1. Distinguish control existence, coverage, design adequacy, implementation, operating effectiveness, outcome, and efficiency.
+2. Connect threat/risk → security objective → control claim → metric → verification evidence.
+3. Design metrics with **population, numerator, denominator, unit, time window, owner, source, freshness, segmentation, limitations**.
+4. Select KPIs, KRIs, KCIs, and leading/lagging indicators without substituting pretty ratios for security outcomes.
+5. Evaluate preventive, detective, corrective, and compensating controls using appropriate methods.
+6. Recognize blind spots from missing asset inventories, logs, tests, production drift, and data-quality failures.
+7. Read metrics on authorization, IAM/MFA, SAST/SCA, vulnerabilities, patching, logging, incident response, data protection, and recovery.
+8. Use test fixtures, illustrative code/SQL, and evidence pipelines to verify controls in a multi-tenant Spring Boot system.
+9. Build dashboards for engineering, security, management, and audit containing thresholds, uncertainty, residual risk, and owners.
+10. Organize the **monitor → validate → detect gap → remediation → retest → evidence refresh** loop to reduce real risk rather than merely improving report numbers.
 
-## 2. Các khái niệm phải phân biệt
+## 2. Concepts That Must Be Distinguished
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Control existence** | Control/document có tồn tại không? | Có IAM policy, CI scan config |
-| **Control design adequacy** | Nếu làm đúng như thiết kế, control có xử lý rủi ro không? | Authorization kiểm object ownership, không chỉ login |
-| **Implementation coverage** | Control được triển khai ở bao nhiêu đối tượng cần bảo vệ? | Số API routes có enforce object policy |
-| **Operating effectiveness** | Control có hoạt động đúng khi cần trong khoảng đánh giá? | Requests trái tenant bị deny trên bản đang chạy |
-| **Control outcome** | Mục tiêu bảo mật có được duy trì/đạt ở ranh giới rủi ro? | Không có export trái quyền trong phạm vi test |
-| **Control efficiency** | Đạt kết quả với mức chi phí/tác động vận hành nào? | False-positive rate và latency sau WAF |
-| **Control assurance** | Bằng chứng đáng tin tới đâu cho nhận định về hiệu quả? | Evidence có nguồn, phạm vi, timestamps, negative tests |
-| **Residual risk** | Rủi ro còn lại sau control và các giả định? | API cũ/worker chưa test, vendor token còn hiệu lực |
-| **Compliance status** | Có đáp ứng yêu cầu được xác định trong scope? | Theo policy/standard và kỳ đánh giá |
-| **Security posture** | Trạng thái bảo mật tổng thể được quan sát từ nhiều nguồn | Asset, vulnerability, identity, runtime config |
+| **Control existence** | Does the control/document exist? | IAM policy exists, CI scan config exists |
+| **Control design adequacy** | If operating as designed, does the control address the risk? | Authorization checks object ownership, not just login |
+| **Implementation coverage** | On how many subjects needing protection is the control deployed? | Number of API routes enforcing object policy |
+| **Operating effectiveness** | Did the control operate properly when needed during the period? | Cross-tenant requests are denied on the running build |
+| **Control outcome** | Is the security objective maintained/achieved at the risk boundary? | No unauthorized exports within test scope |
+| **Control efficiency** | At what operational cost/impact is the outcome achieved? | False-positive rate and latency behind WAF |
+| **Control assurance** | How trustworthy is the evidence supporting the effectiveness claim? | Evidence has sources, scope, timestamps, negative tests |
+| **Residual risk** | What risk remains after controls and assumptions? | Untested legacy API/worker, vendor token still valid |
+| **Compliance status** | Are defined in-scope requirements met? | Per policy/standard and assessment period |
+| **Security posture** | Overall security state observed across multiple sources | Assets, vulnerabilities, identities, runtime config |
 
-### 2.1. Có control không đồng nghĩa control có hiệu lực
+### 2.1. Having a Control Does Not Mean the Control Is Effective
 
-Ứng dụng có annotation `@PreAuthorize("isAuthenticated()")` nhưng không kiểm quyền trên tài nguyên đang đọc. Control xác thực có thể hoạt động, nhưng control **object-level authorization** chưa đầy đủ. Nếu dashboard chỉ đếm `@PreAuthorize`, chỉ số coverage có thể tăng mà rủi ro BOLA/IDOR vẫn còn.
+An application has `@PreAuthorize("isAuthenticated()")`, yet does not verify permissions on the resource being read. The authentication control may work, but **object-level authorization** is incomplete. If dashboards count `@PreAuthorize` annotations, coverage rises while BOLA/IDOR risk remains.
 
-### 2.2. Có hiệu lực trong test không mặc nhiên có hiệu lực mọi nơi
+### 2.2. Effective in Testing Does Not Automatically Mean Effective Everywhere
 
-Test cross-tenant trên staging release R chứng minh điều gì đó về **bản R, fixtures và đường thử**. Production có thể chạy release R-1, API v1, worker riêng, cloud IAM khác hoặc cache stale. Assurance claim phải giới hạn vào scope và có cơ chế cập nhật khi thay đổi.
+A cross-tenant test on staging release R proves something about **build R, fixtures, and tested paths**. Production may be running release R-1, API v1, a separate worker, different cloud IAM, or a stale cache. Assurance claims must stay bounded to scope and update on change.
 
-### 2.3. Hiệu quả khác hiệu suất
+### 2.3. Effectiveness Differs from Efficiency
 
-Một WAF chặn 100% malicious requests đã gắn nhãn trong một bộ test nhưng chặn luôn 30% requests hợp lệ có thể có hiệu quả ngăn chặn cao **trong test sample**, nhưng gây business impact nghiêm trọng. Cần đo cả **security outcome và collateral effects**, không tối ưu một con số.
+A WAF blocking 100% of labeled malicious requests in a test set while also blocking 30% of legitimate requests may show high blocking effectiveness **in the test sample**, yet cause severe business impact. Measure both **security outcomes and collateral effects**, never optimizing one number alone.
 
-### 2.4. Không có sự cố không chứng minh có kiểm soát tốt
+### 2.4. Zero Incidents Does Not Prove Strong Control
 
-Sự cố có thể không xảy ra, không được phát hiện, không được ghi nhận hoặc nằm ngoài scope. **0 alerts** có thể mang nhiều ý nghĩa, đặc biệt khi source hoặc collector mất dữ liệu. Cần thêm positive/negative tests, coverage và telemetry health.
+Incidents may not have occurred, may have gone undetected, may not have been logged, or may lie outside scope. **0 alerts** can have many meanings, especially when sources or collectors drop data. Pair with positive/negative tests, coverage, and telemetry health.
 
-## 3. Control effectiveness theo bốn tầng bằng chứng
+## 3. Control Effectiveness Across Four Evidence Layers
 
-Một phương pháp thực tế là xem mỗi security control ở bốn tầng:
+A practical approach evaluates each security control across four layers:
 
-| Tầng | Đánh giá | Ví dụ với MFA admin |
+| Layer | Assessment | Admin MFA Example |
 |---|---|---|
-| **1. Design** | Control được thiết kế đủ để giảm threat? | Policy bắt buộc MFA cho privileged human identities |
-| **2. Implementation** | Đúng cấu hình/quyền ở mọi đối tượng trong scope? | MFA enforced ở IdP, cloud console, break-glass paths |
-| **3. Operation** | Kiểm soát thực sự chạy đúng trong kỳ/điều kiện? | Admin không MFA không đăng nhập được; exceptions có TTL |
-| **4. Outcome** | Rủi ro/quyền lợi bảo vệ đạt trong phạm vi được thử? | Không có privileged access trái policy trong negative tests |
+| **1. Design** | Is the control designed well enough to reduce the threat? | Policy mandates MFA for privileged human identities |
+| **2. Implementation** | Properly configured/privileged across all in-scope subjects? | MFA enforced at IdP, cloud console, break-glass paths |
+| **3. Operation** | Does the control actually run right during the period/conditions? | Admins without MFA cannot log in; exceptions have TTLs |
+| **4. Outcome** | Is the protection objective achieved within tested scope? | No out-of-policy privileged access in negative tests |
 
-**Không nên chấm tầng 4 PASS chỉ vì tầng 1 có văn bản.** Một control có design tốt nhưng implementation thiếu coverage; hoặc deployment đúng nhưng thiếu operation vì drift, session bypass, admin exception.
+**Never mark layer 4 PASS merely because layer 1 has a document.** A control can have sound design yet missing implementation coverage; or sound deployment yet failing operation due to drift, session bypasses, or admin exceptions.
 
-### 3.1. Một ví dụ khác: backup
+### 3.1. Another Example: Backups
 
-- **Design:** có backup và retention đáp ứng mục tiêu dự phòng.
-- **Implementation:** jobs và keys được cấu hình đúng ở databases/regions trong scope.
-- **Operation:** backup thực sự chạy, không có khoảng trống bị che, logs/alerts hoạt động.
-- **Outcome:** restore dữ liệu được, ứng dụng hoạt động, RTO/RPO và data integrity được kiểm tra.
+- **Design:** backups and retention exist meeting redundancy goals.
+- **Implementation:** jobs and keys are properly configured across in-scope databases/regions.
+- **Operation:** backups actually run, no hidden gaps, logs/alerts work.
+- **Outcome:** data restores cleanly, applications operate, RTO/RPO and data integrity are verified.
 
-`backup_job_success_rate = 100%` thường chỉ hỗ trợ một phần tầng vận hành, không tự chứng minh recovery outcome.
+`backup_job_success_rate = 100%` usually supports only part of the operation layer; it does not prove recovery outcome on its own.
 
-### 3.2. Phạm vi và thời gian thay đổi giá trị claim
+### 3.2. Scope and Time Change Claim Value
 
-“Access review đạt trong quý II tại IdP A” khác “IAM toàn bộ doanh nghiệp hiệu quả hôm nay”. Control có thể bị thay đổi hoặc bypass sau review. Mỗi claim cần **thời điểm, kỳ, nguồn, owner và trigger tái kiểm chứng**.
+"Access review passed in Q2 for IdP A" differs from "enterprise-wide IAM is effective today." Controls can drift or be bypassed post-review. Every claim needs **timestamp, period, source, owner, and re-verification triggers**.
 
-### 3.3. Đánh giá nhiều controls cùng bảo vệ một risk
+### 3.3. Evaluating Multiple Controls Protecting One Risk
 
-Đối với export báo cáo điểm, tổ chức có thể dùng authentication, object authorization, queue worker validation, storage ACL, audit và detection. Một số bảo vệ theo **defense in depth**, nhưng nếu đường trực tiếp tới storage bỏ qua app, tính hiệu quả cuối cùng phải được xét **end-to-end**, không cộng điểm controls rồi suy ra không có bypass.
+For grade report exports, an organization may use authentication, object authorization, queue worker validation, storage ACLs, auditing, and detection. Some provide **defense in depth**, yet if a direct path to storage bypasses the app, final effectiveness must be judged **end-to-end**, never summing control scores to infer zero bypasses.
 
-## 4. Kết nối threat, security objective, control và metric
+## 4. Connecting Threat, Security Objective, Control, and Metric
 
-Metric có ý nghĩa chỉ khi trả lời được **quyết định nào về rủi ro**.
+A metric is meaningful only when answering **which risk decision**.
 
 ```mermaid
 flowchart TD
     R["Risk scenario / Threat model"] --> O["Security objective & invariant"]
     O --> C["Preventive / Detective / Corrective controls"]
-    C --> CL["Scoped claim: control nên làm gì"]
+    C --> CL["Scoped claim: what control should do"]
     CL --> M["Metric contract: scope, population, formula"]
     CL --> T["Test procedure: positive, negative, failure"]
     M --> E["Evidence: source, freshness, completeness"]
     T --> E
-    E --> V{"Claim được hỗ trợ?"}
-    V -->|Có, trong phạm vi| S["Scoped effectiveness status + monitoring"]
-    V -->|Không| F["Finding + risk treatment"]
-    V -->|Chưa biết| G["Evidence gap + owner + next test"]
+    E --> V{"Claim supported?"}
+    V -->|Yes, in scope| S["Scoped effectiveness status + monitoring"]
+    V -->|No| F["Finding + risk treatment"]
+    V -->|Unknown| G["Evidence gap + owner + next test"]
     F --> RET["Fix + retest"]
     G --> RET
     RET --> C
 ```
 
-### 4.1. Ví dụ mapping cho multi-tenant API
+### 4.1. Mapping Example for a Multi-Tenant API
 
-| Thành phần | Nội dung |
+| Component | Content |
 |---|---|
-| **Threat** | BOLA/IDOR: teacher A đọc hoặc xuất kết quả của tenant B |
-| **Protected asset** | Dữ liệu học viên, điểm thi, danh tính/tenant |
-| **Objective** | Không có actor trái quyền đọc hoặc gây side effect trên dữ liệu tenant khác |
+| **Threat** | BOLA/IDOR: teacher A reads or exports tenant B's results |
+| **Protected asset** | Student data, exam scores, identities/tenants |
+| **Objective** | No unauthorized actor reads or causes side effects on another tenant's data |
 | **Preventive controls** | Verified identity, server-side object authorization, storage IAM |
-| **Detective controls** | Security event logging, anomaly detection, independent audit |
-| **Corrective controls** | Incident containment, token revoke, fix và regression |
-| **Coverage metric** | Tỷ lệ các entry points trong scope có enforcement và test |
-| **Effectiveness test** | Cross-tenant synthetic request bị deny; DB/queue/storage không đổi |
-| **Assurance evidence** | Test, active release digest, rule/config, audit delivery |
-| **Residual risk** | API cũ, worker retries, signed URLs hoặc region chưa kiểm |
+| **Detective controls** | Security event logging, anomaly detection, independent audits |
+| **Corrective controls** | Incident containment, token revocation, fixes, and regressions |
+| **Coverage metric** | % in-scope entry points with enforcement and tests |
+| **Effectiveness test** | Cross-tenant synthetic request denied; DB/queue/storage unchanged |
+| **Assurance evidence** | Tests, active release digest, rules/configs, audit delivery |
+| **Residual risk** | Legacy APIs, worker retries, signed URLs, or untested regions |
 
-### 4.2. Security invariant tốt hơn cấu hình cụ thể
+### 4.2. Security Invariants Are Better Than Specific Configurations
 
-**Yếu:** “Mọi endpoint có annotation security.”
+**Weak:** "Every endpoint has a security annotation."
 
-**Mạnh hơn:** “Không request hoặc event nào từ một actor ngoài quyền được đọc, sửa hay xuất dữ liệu không thuộc quyền, kể cả API phiên bản cũ, worker và download path.”
+**Stronger:** "No request or event from an unauthorized actor can read, modify, or export data outside its authority, including legacy API versions, workers, and download paths."
 
-Chỉ số về annotation có thể là **một tín hiệu coverage**, nhưng không thể thay test cho invariant.
+An annotation metric can be **one coverage signal**, yet never replaces testing the invariant.
 
-### 4.3. Control claim phải khả kiểm
+### 4.3. Control Claims Must Be Testable
 
-Mẫu:
+Template:
 
-> Trong **scope S** và **kỳ T**, khi xảy ra **điều kiện C**, control **K** phải **ngăn/phát hiện/khôi phục hành vi H** với outcome/giới hạn **A**, được kiểm bằng **method M** và evidence từ **source E**.
+> Within **scope S** and **period T**, when **condition C** occurs, control **K** must **prevent/detect/recover behavior H** with outcome/bound **A**, verified by **method M** and evidence from **source E**.
 
-Ví dụ:
+Example:
 
-> “Trong release R của `report-service` ở staging, teacher tenant A không thể tạo export job của tenant B qua các routes và workers đã kiểm; evidence gồm negative request test, database/queue state, storage artifact inventory và test run timestamp.”
+> "In release R of `report-service` on staging, teacher tenant A cannot create an export job for tenant B via tested routes and workers; evidence comprises negative request tests, database/queue state, storage artifact inventory, and test run timestamp."
 
-Đây là claim đúng phạm vi; không tuyên bố mọi đường production đều an toàn.
+This claim is properly scoped; it does not claim all production paths are safe.
 
-## 5. Phân loại controls để chọn metric phù hợp
+## 5. Classifying Controls to Select Appropriate Metrics
 
-| Loại | Mục đích | Phép đo thường hữu ích | Cần tránh |
+| Type | Purpose | Commonly Useful Measures | Avoid |
 |---|---|---|---|
-| **Preventive** | Ngăn hành vi trái quyền trước tác động | Negative tests, denied vs allowed legitimate, coverage | Đếm block events mà bỏ bypass |
-| **Detective** | Phát hiện dấu hiệu rủi ro | Known-case detection, coverage, time-to-alert, noise | Dựa vào 0 alerts hoặc chỉ precision |
-| **Corrective** | Sửa sai và khôi phục trust | Verified remediation, recurrence, time to recover | Đóng ticket ≠ fix hiệu lực |
-| **Compensating** | Giảm rủi ro khi control gốc thiếu | Risk scenario tests, scope/expiry, residual exposure | Coi control bù đắp giống hệt control gốc |
-| **Deterrent** | Giảm động cơ/hành vi rủi ro | Compliance checks, access monitoring, behavior study | Gán tác động ngăn chặn thiếu bằng chứng |
-| **Recovery** | Khôi phục khả năng hoạt động/dữ liệu | Restore success, observed RTO/RPO, integrity | Backup success ≠ restore success |
-| **Administrative** | Quy định và phân trách nhiệm | Training comprehension, review records, exceptions | Policy published ≠ thực hiện |
-| **Technical** | Enforce bằng hệ thống | Effective configuration và runtime tests | Desired-state config ≠ applied state |
+| **Preventive** | Stop unauthorized behavior before impact | Negative tests, denied vs allowed legitimate, coverage | Counting block events while ignoring bypasses |
+| **Detective** | Detect signs of risk | Known-case detection, coverage, time-to-alert, noise | Relying on 0 alerts or precision alone |
+| **Corrective** | Fix defects and restore trust | Verified remediation, recurrence, time to recover | Ticket closed ≠ effective fix |
+| **Compensating** | Reduce risk when primary control is missing | Risk scenario tests, scope/expiry, residual exposure | Treating compensating control as identical to primary |
+| **Deterrent** | Reduce risky incentives/behavior | Compliance checks, access monitoring, behavior studies | Attributing deterrence without evidence |
+| **Recovery** | Restore operational capability/data | Restore success, observed RTO/RPO, integrity | Backup success ≠ restore success |
+| **Administrative** | Rules and accountability | Training comprehension, review records, exceptions | Policy published ≠ executed |
+| **Technical** | System-enforced | Effective configuration and runtime tests | Desired-state config ≠ applied state |
 
-### 5.1. Đừng dùng cùng công thức cho mọi control
+### 5.1. Do Not Use the Same Formula for Every Control
 
-Đo tỷ lệ người hoàn thành training không cùng bản chất với đo khả năng WAF chặn payload, khả năng SOC phát hiện replay hoặc khả năng database restore. Mỗi control có **population, mục tiêu và kết quả** khác nhau.
+Measuring training completion rate is fundamentally different from measuring a WAF's payload blocking, a SOC's replay detection, or a database's restore capability. Each control has its own **population, objective, and outcome**.
 
-### 5.2. Đánh giá control độc lập và control kết hợp
+### 5.2. Evaluating Individual vs Combined Controls
 
-Ví dụ access logs có đủ field nhưng SIEM parser bỏ trường `tenant_id`; detection rule không phát hiện cross-tenant success. Logging có thể đạt yêu cầu phát event nhưng **chuỗi detection outcome** vẫn thất bại. Vì vậy vừa cần component-level metrics vừa cần end-to-end validation.
+For instance, access logs contain all fields yet the SIEM parser drops `tenant_id`; the detection rule fails to spot cross-tenant successes. Logging may satisfy event-emission requirements while the **end-to-end detection outcome** fails. Thus both component-level metrics and end-to-end validation are required.
 
-## 6. KPI, KRI, KCI, leading và lagging indicators
+## 6. KPI, KRI, KCI, Leading and Lagging Indicators
 
-### 6.1. Không coi các từ viết tắt là nhãn chuẩn hóa cho mọi tổ chức
+### 6.1. Do Not Treat Acronyms as Universal Standardized Labels
 
-- **KPI (Key Performance Indicator):** đo mức đạt mục tiêu vận hành/kinh doanh được lựa chọn.
-- **KRI (Key Risk Indicator):** tín hiệu cho thấy mức exposure hoặc điều kiện rủi ro tăng/giảm.
-- **KCI (Key Control Indicator):** đo trạng thái/hoạt động của một kiểm soát trọng yếu theo định nghĩa của tổ chức.
-- **Leading indicator:** cho tín hiệu sớm về điều kiện có thể dẫn đến outcome.
-- **Lagging indicator:** phản ánh kết quả/biến cố đã xảy ra.
+- **KPI (Key Performance Indicator):** measures attainment of a selected operational/business goal.
+- **KRI (Key Risk Indicator):** signals whether exposure or risk conditions are rising/falling.
+- **KCI (Key Control Indicator):** measures status/operation of a critical control as defined by the organization.
+- **Leading indicator:** provides early warning of conditions that may lead to an outcome.
+- **Lagging indicator:** reflects outcomes/events that have already occurred.
 
-Một phép đo có thể phục vụ nhiều góc nhìn, nhưng cần chỉ ra **decision/use case**, không dán nhãn KRI rồi coi đó là risk level định lượng.
+One measurement can serve multiple perspectives, yet must state the **decision/use case**—never slapping on a KRI label and treating it as a quantitative risk level.
 
-### 6.2. Bảng ví dụ
+### 6.2. Example Table
 
-| Metric | Góc nhìn | Tác dụng | Giới hạn |
+| Metric | Perspective | Purpose | Limitation |
 |---|---|---|---|
-| Critical assets with verified owners | KCI/leading | Giảm blind spot governance | Owner không chứng minh control hiệu lực |
-| Unauthorized object-access test pass rate | KCI/outcome test | Kiểm thực thi authz trên cases đã thử | Coverage test suite hạn chế |
-| Age of exploitable unpatched exposures | KRI | Ưu tiên risk treatment | Affectedness và reachability cần xác minh |
-| Time from known malicious event to alert | KPI/KCI | Đánh giá detection path | Chỉ trên test events có ground truth |
-| Confirmed data exposure incidents | Lagging outcome | Quan sát thiệt hại đã xác minh | Phụ thuộc detection/reporting |
-| % restore exercises with verified RPO | KCI/recovery outcome | Đo phục hồi qua exercise | Simulation không đại diện mọi disaster |
-| User training completion | Process KPI | Theo dõi chương trình đào tạo | Không tự chứng minh giảm phishing risk |
-| Logging collector health coverage | Leading/data quality | Biết khi monitoring bị mù | Healthy collector không bảo đảm detection rule đúng |
+| Critical assets with verified owners | KCI/leading | Reduces governance blind spots | Owner does not prove control effectiveness |
+| Unauthorized object-access test pass rate | KCI/outcome test | Checks authz enforcement on tested cases | Test suite coverage is bounded |
+| Age of exploitable unpatched exposures | KRI | Prioritizes risk treatment | Affectedness and reachability need verification |
+| Time from known malicious event to alert | KPI/KCI | Evaluates detection path | Applies only to test events with ground truth |
+| Confirmed data exposure incidents | Lagging outcome | Observes verified damage | Dependent on detection/reporting |
+| % restore exercises with verified RPO | KCI/recovery outcome | Measures recovery via exercises | Simulation does not represent all disasters |
+| User training completion | Process KPI | Tracks training program | Does not prove phishing risk reduction |
+| Logging collector health coverage | Leading/data quality | Identifies when monitoring is blind | Healthy collector does not guarantee accurate detection rules |
 
-### 6.3. Leading indicator tốt phải được kiểm chứng quan hệ
+### 6.3. Good Leading Indicators Must Have Verified Relationships
 
-“Tăng số quy tắc SIEM” chưa chắc dẫn đến phát hiện tốt hơn. Có thể tạo thêm nhiều false positives và làm analyst bỏ sót signals quan trọng. Nên đo **rule validity và real/synthetic incident outcomes**, đồng thời quan sát chi phí vận hành.
+"Increasing SIEM rule count" does not necessarily yield better detection. It may create more false positives and cause analysts to miss critical signals. Measure **rule validity and real/synthetic incident outcomes** alongside operational cost.
 
-### 6.4. Lagging outcome có thể hiếm
+### 6.4. Lagging Outcomes May Be Rare
 
-Không thể chỉ chờ data breach xảy ra để biết authorization hoạt động chưa. Cần **test-based assurance** với dữ liệu thử, canary/detection simulation và review thiết kế phù hợp. Dữ liệu sự cố thật là bổ sung, không phải điều kiện duy nhất.
+You cannot wait for a data breach just to learn whether authorization works. Rely on **test-based assurance** with test data, canaries/detection simulation, and appropriate design reviews. Real incident data supplements, rather than serves as the sole condition.
 
-## 7. Metric contract: trước công thức phải định nghĩa đúng điều cần đo
+## 7. Metric Contract: Define What to Measure Before the Formula
 
-Mỗi metric nên có một **specification có phiên bản**, để người viết pipeline, reviewer và decision maker hiểu cùng một nghĩa.
+Every metric should have a **versioned specification** so pipeline authors, reviewers, and decision-makers share the exact same meaning.
 
-### 7.1. Các trường bắt buộc nên có
+### 7.1. Mandatory Fields
 
-| Trường | Vì sao cần |
+| Field | Why Needed |
 |---|---|
-| **Metric ID/name** | Tham chiếu duy nhất, tránh đổi tên mà giữ cách tính sai |
-| **Security objective / risk** | Metric trả lời câu hỏi gì? |
-| **Control and owner** | Ai chịu trách nhiệm control và xử lý |
-| **Scope** | Assets, services, tenants, environments, regions, identities, kỳ |
-| **Population/eligibility** | Các đối tượng bắt buộc thuộc mẫu số |
-| **Numerator/denominator** | Cách đếm có thể tái tạo, tránh mơ hồ |
-| **Time semantics** | Event time hay collection time, UTC và interval |
-| **Data sources** | Authoritative systems và quyền collection |
+| **Metric ID/name** | Unique reference; prevents renaming while keeping flawed math |
+| **Security objective / risk** | What question does the metric answer? |
+| **Control and owner** | Who owns the control and remediation |
+| **Scope** | Assets, services, tenants, environments, regions, identities, period |
+| **Population/eligibility** | Subjects required in the denominator |
+| **Numerator/denominator** | Reproducible counting rules, avoiding ambiguity |
+| **Time semantics** | Event time vs collection time, UTC, and intervals |
+| **Data sources** | Authoritative systems and collection permissions |
 | **Validation rules** | Source health, missing/duplicate events, scope checks |
 | **Segmentation** | Criticality, exposure, environment, tenant, control type |
-| **Target/threshold** | Do risk owner chấp thuận theo impact, không ngẫu nhiên |
-| **Measurement method** | Continuous observation, sample, synthetic test, audit |
-| **Confidence/limitations** | Những gì metric không chứng minh |
-| **Response** | Alert, remediation, re-test, escalation và exception workflow |
-| **Version/review triggers** | Khi nào phải sửa công thức hoặc đánh giá lại |
+| **Target/threshold** | Risk-owner approved per impact, not arbitrary |
+| **Measurement method** | Continuous observation, sampling, synthetic tests, audits |
+| **Confidence/limitations** | What the metric does not prove |
+| **Response** | Alerts, remediation, retests, escalation, and exception workflows |
+| **Version/review triggers** | When formulas must be revised or re-evaluated |
 
-### 7.2. Mẫu YAML đặc tả metric
+### 7.2. YAML Metric Specification Template
 
 ```yaml
 metric_id: "AUTHZ-EFFECT-001"
@@ -270,127 +270,127 @@ limitations:
   - "Passing selected tests is not universal proof of no BOLA"
 ```
 
-Các giá trị là ví dụ, không phải control có sẵn trong một framework hay dữ liệu production. `on_missing_data: INCONCLUSIVE` bảo vệ khỏi “green giả” khi pipeline mất nguồn.
+Values are illustrative, not an existing framework control or production data. `on_missing_data: INCONCLUSIVE` guards against "false green" when pipelines lose sources.
 
-### 7.3. Spec phải được review như code
+### 7.3. Specs Must Be Reviewed Like Code
 
-Khi đổi denominator, filter severity, target, source hoặc time window, trend trước/sau có thể không so sánh trực tiếp. Version metric spec và ghi change rationale, không “nâng hiệu quả” chỉ bằng việc âm thầm loại assets khỏi mẫu.
+When changing denominators, severity filters, targets, sources, or time windows, before/after trends may become incomparable. Version metric specs and log change rationales rather than silently "boosting effectiveness" by dropping assets from the sample.
 
-## 8. Công thức, đơn vị, mẫu số và những trường hợp không được chia
+## 8. Formulas, Units, Denominators, and When Not to Divide
 
-Một chỉ số dạng tỷ lệ thường có cấu trúc:
+A ratio metric typically follows:
 
 \[
-\text{Rate}=\frac{\text{Số đối tượng thỏa điều kiện trong scope}}{\text{Tổng đối tượng đủ điều kiện trong scope}}\times100\%.
+\text{Rate}=\frac{\text{In-scope subjects meeting the condition}}{\text{Total eligible subjects in scope}}\times100\%.
 \]
 
-Tuy nhiên định nghĩa **“đối tượng đủ điều kiện”** thường quan trọng hơn phép tính. Có thể là assets, identities, permissions, events, releases, test cases, findings hoặc thời gian hệ thống thực sự hoạt động.
+However, defining **"eligible subjects"** usually matters more than the division itself. Subjects may be assets, identities, permissions, events, releases, test cases, findings, or actual operating hours.
 
-### 8.1. Ba ví dụ cùng là tỷ lệ nhưng khác bản chất
+### 8.1. Three Ratios of Differing Nature
 
-| Metric | Tử số | Mẫu số | Không chứng minh |
+| Metric | Numerator | Denominator | Does Not Prove |
 |---|---|---|---|
-| Endpoint test coverage | Entry points có test đúng requirement | Toàn bộ entry points eligible đã inventory | Test có pass hoặc đủ khả năng phát hiện lỗi |
-| Negative test pass rate | Negative tests pass trong test set | Tổng negative tests đã chạy và có kết quả hợp lệ | Mọi attack paths ngoài test set đều bị chặn |
-| Privileged MFA enforcement coverage | Identities/paths đã xác minh MFA theo policy | Toàn bộ privileged human login paths eligible | Không có session bypass chưa được nhận diện |
+| Endpoint test coverage | Entry points with tests matching requirement | All inventoried eligible entry points | Whether tests pass or can catch bugs |
+| Negative test pass rate | Passing negative tests in test set | All executed negative tests with valid results | All attack paths outside test set are blocked |
+| Privileged MFA enforcement coverage | Identities/paths verified MFA per policy | All eligible privileged human login paths | Absence of unidentified session bypasses |
 
-### 8.2. Mẫu số bằng 0
+### 8.2. Zero Denominator
 
-Nếu không có incidents trong kỳ, `incident_remediation_successes / incident_count` không thể nhận **100%** chỉ bằng quy ước chia 0. Cần định nghĩa `NOT_APPLICABLE_NO_CASES` hoặc `NO_OBSERVED_EVENTS` và dùng tabletop/synthetic incident test để kiểm readiness.
+If there are zero incidents in the period, `incident_remediation_successes / incident_count` must not become **100%** by dividing zero. Define `NOT_APPLICABLE_NO_CASES` or `NO_OBSERVED_EVENTS` and use tabletop/synthetic incident tests to verify readiness.
 
-Nếu mẫu số chưa biết, không hợp lệ khi coi mẫu số bằng số items scanner nhìn thấy rồi tuyên bố “toàn bộ coverage”. Phải phân biệt **0 eligible** với **unknown eligible**.
+If the denominator is unknown, setting it equal to scanner-seen items and claiming "full coverage" is invalid. Distinguish **0 eligible** from **unknown eligible**.
 
-### 8.3. Hệ quả từ các phép đếm khác nhau
+### 8.3. Consequences of Differing Counts
 
-Giả sử inventory có 100 API routes, 80 có test security, trong 80 đó có 76 pass:
+Suppose inventory lists 100 API routes, 80 have security tests, and 76 of those 80 pass:
 
-- **Coverage của test:** 80/100 = **80%**.
-- **Pass rate trong tests đã chạy:** 76/80 = **95%**.
-- **Số routes pass trong toàn bộ inventory:** 76/100 = **76%**.
+- **Test coverage:** 80/100 = **80%**.
+- **Pass rate among executed tests:** 76/80 = **95%**.
+- **Passing routes across full inventory:** 76/100 = **76%**.
 
-Không được báo chỉ “95% security-effective endpoints” nếu 20 routes chưa test và 4 routes có failure. Ngay cả 76/100 cũng chỉ là **độ bao phủ của kiểm chứng đạt theo test suite**, không phải xác suất thực tế ngăn mọi kiểu tấn công.
+Never report only "95% security-effective endpoints" when 20 routes are untested and 4 fail. Even 76/100 is merely **coverage of passing verification per the test suite**, not real-world probability of blocking all attack types.
 
-### 8.4. Denominator drift
+### 8.4. Denominator Drift
 
-Nếu quý trước có 100 services và quý này có 150 vì inventory tốt hơn, metric “percentage patched” có thể giảm dù đội patch không làm kém hơn. Một biểu đồ đúng phải thể hiện thay đổi population, risk tier và phương pháp thu thập, không suy ngay hiệu quả giảm.
+If last quarter had 100 services and this quarter has 150 due to improved inventory, "percentage patched" may drop even if the patching team performed no worse. Proper charts must show population shifts, risk tiers, and collection changes rather than immediately inferring degraded effectiveness.
 
-### 8.5. Dữ liệu phân nhóm
+### 8.5. Stratified Data
 
-Tỷ lệ trung bình che high-impact assets. Ví dụ 98/100 servers đạt baseline nhưng 2 servers không đạt là IdP gateway và backup admin host. Báo 98% “healthy” không nói đúng security exposure. Cần báo:
+Averages hide high-impact assets. For example, 98/100 servers meet baseline while the 2 failing servers are the IdP gateway and backup admin host. Reporting 98% "healthy" misrepresents security exposure. Report:
 
-- **Coverage toàn cục** để theo dõi quy mô.
-- **Criticality/exposure segments** để xác định risk.
-- **Danh sách critical exceptions** với owner và due date.
-- **Unknown scope** và chất lượng dữ liệu.
+- **Global coverage** to track scale.
+- **Criticality/exposure segments** to pinpoint risk.
+- **Critical exceptions list** with owners and due dates.
+- **Unknown scope** and data quality.
 
-### 8.6. Không tự biến weight thành xác suất rủi ro
+### 8.6. Never Turn Weights into Risk Probability
 
-Một điểm “risk weighted compliance” có thể hữu ích nếu weights được định nghĩa và duyệt, nhưng `0,9 × coverage + 0,1 × training` không phải xác suất hệ thống an toàn. Trọng số mang tính **ưu tiên ra quyết định**, không phải bằng chứng toán học rằng rủi ro giảm theo tỷ lệ điểm.
+A "risk-weighted compliance" score can be useful if weights are defined and approved, yet `0.9 × coverage + 0.1 × training` is not the probability the system is safe. Weights represent **decision prioritization**, not mathematical proof that risk falls proportionally to the score.
 
-## 9. Asset inventory, population completeness và coverage thật
+## 9. Asset Inventory, Population Completeness, and True Coverage
 
-### 9.1. Vì sao inventory là prerequisite?
+### 9.1. Why Is Inventory a Prerequisite?
 
-Không thể đo effective patching nếu không biết host/container/serverless/runtime nào tồn tại; không thể đo MFA admin nếu không biết mọi admin identities/paths; không thể đo authorization coverage nếu không biết routes, GraphQL resolvers, workers và storage links.
+You cannot measure effective patching without knowing which hosts/containers/serverless/runtimes exist; you cannot measure admin MFA without knowing all admin identities/paths; you cannot measure authorization coverage without knowing routes, GraphQL resolvers, workers, and storage links.
 
-### 9.2. Scope có nhiều chiều
+### 9.2. Multi-Dimensional Scope
 
-| Chiều | Ví dụ |
+| Dimension | Example |
 |---|---|
 | **Asset** | VM, container image digest, Kubernetes node, database, queue |
 | **Service** | Exam API, Result API, Report Worker |
 | **Environment** | Production primary, DR, staging |
-| **Region/account** | Cloud regions và service accounts |
+| **Region/account** | Cloud regions and service accounts |
 | **Identity** | Learner, teacher, tenant admin, system admin, workload |
 | **Entry point** | Public REST, internal API, scheduled job, webhook, download URL |
 | **Data** | Exam answers, grades, PII, secrets, audit logs |
 | **Time** | UTC interval, deployment changes, account lifecycle |
 | **Threat condition** | Invalid token, cross-tenant ID, replay, compromised credential |
 
-### 9.3. Sources có thể không đồng nhất
+### 9.3. Sources May Be Heterogeneous
 
-CMDB thường chứa systems được đăng ký; cloud inventory có runtime resources; CI có artifacts đã build; Kubernetes có pods đang chạy; API gateway có public routes; source repository có code endpoints, nhưng không chắc những endpoints đó đang deploy. **Đối chiếu nhiều nguồn** giúp phát hiện shadow workloads, inactive routes, ephemeral resources và omitted paths.
+CMDBs hold registered systems; cloud inventories hold runtime resources; CI holds built artifacts; Kubernetes holds running pods; API gateways hold public routes; source repositories contain code endpoints that may not be deployed. **Multi-source reconciliation** uncovers shadow workloads, inactive routes, ephemeral resources, and omitted paths.
 
-### 9.4. Reconcile inventory
+### 9.4. Reconciling Inventory
 
-Một phương pháp:
+A practical method:
 
-1. Chọn authoritative source theo từng loại tài sản.
-2. Định nghĩa IDs và mối liên hệ service → artifact → runtime → tenant/data.
-3. Đối chiếu source inventory với cloud/Kubernetes runtime, CI/CD và network/API logs khi phù hợp.
-4. Tìm gaps từ accounts, regions, legacy APIs, CronJobs và DR.
-5. Phân biệt excluded theo policy, genuinely not applicable và not discovered.
-6. Ghi inventory completeness estimate/uncertainty, time of observation.
-7. Chạy lại sau thay đổi hoặc trên cadence theo criticality.
+1. Select authoritative sources per asset class.
+2. Define IDs and links: service → artifact → runtime → tenant/data.
+3. Reconcile source inventory against cloud/Kubernetes runtime, CI/CD, and network/API logs where suitable.
+4. Spot gaps from accounts, regions, legacy APIs, CronJobs, and DR.
+5. Distinguish policy exclusions, genuinely non-applicable items, and undiscovered items.
+6. Record inventory completeness estimates/uncertainty and observation timestamps.
+7. Re-run after changes or on a criticality-based cadence.
 
-### 9.5. Ephemeral infrastructure
+### 9.5. Ephemeral Infrastructure
 
-Nếu một autoscaler tạo Pods trong 10 phút rồi xóa, snapshot cuối ngày có thể không ghi nhận các Pods đó. Đo population theo **resource events, workload controllers, deployment templates và thời gian sống**, không chỉ instance count tại cuối kỳ.
+If an autoscaler spins up Pods for 10 minutes then deletes them, an end-of-day snapshot misses those Pods. Measure population using **resource events, workload controllers, deployment templates, and lifetime duration**, not end-of-period instance counts alone.
 
-### 9.6. Rủi ro của mẫu số tự báo cáo
+### 9.6. Risk of Self-Reported Denominators
 
-Nếu team tự khai “mọi services của tôi đều có monitoring” nhưng quên một batch worker, tự dùng danh sách họ cung cấp làm mẫu số có thể tạo 100% sai. Assessor cần cách kiểm completeness độc lập, đặc biệt với controls bảo vệ dữ liệu nhạy cảm.
+If a team self-declares "all my services have monitoring" while forgetting a batch worker, using their list as the denominator yields a false 100%. Assessors need independent completeness checks, especially for controls protecting sensitive data.
 
-## 10. Data quality là một phần của hiệu quả đo lường
+## 10. Data Quality Is Part of Measurement Effectiveness
 
-Metric không đáng tin nếu pipeline dữ liệu bị lỗi. Cần xem **observability of observability**: hệ thống đo có đo được chính sức khỏe của nó không?
+Metrics are untrustworthy if the data pipeline is broken. Consider **observability of observability**: does the measurement system measure its own health?
 
-### 10.1. Data-quality dimensions
+### 10.1. Data-Quality Dimensions
 
-| Thuộc tính | Vấn đề nếu thiếu | Validation |
+| Attribute | Problem If Missing | Validation |
 |---|---|---|
-| **Completeness** | Bỏ events/assets trong scope | Cross-source reconciliation, expected event counts |
-| **Timeliness/freshness** | Dashboard chỉ phản ánh hôm trước | Lag from event time to available evidence |
-| **Accuracy** | Parser gắn nhầm actor/status | Schema tests, sample raw event comparison |
-| **Consistency** | Các nguồn dùng timezones/trạng thái khác | Normalize và explicit conversion |
-| **Uniqueness** | Retry event bị đếm nhiều lần | Stable IDs, dedup policy |
-| **Validity** | Missing required IDs hoặc sai schema | Validate types, ranges, signatures |
-| **Lineage/provenance** | Không biết số đến từ đâu | Source, query, collector version |
-| **Availability** | Feed ngừng không có alert | Collector health/heartbeat |
-| **Scope attribution** | Một số events thuộc staging lẫn production | Environment/tenant/account identity |
-| **Integrity/access** | Bằng chứng có thể bị sửa hoặc lộ | Restricted store, audit access, integrity checks |
+| **Completeness** | Misses in-scope events/assets | Cross-source reconciliation, expected event counts |
+| **Timeliness/freshness** | Dashboard reflects yesterday only | Lag from event time to available evidence |
+| **Accuracy** | Parser misattributes actor/status | Schema tests, sample raw-event comparison |
+| **Consistency** | Sources use differing timezones/statuses | Normalize and explicit conversions |
+| **Uniqueness** | Retried events counted multiple times | Stable IDs, dedup policies |
+| **Validity** | Missing required IDs or invalid schemas | Validate types, ranges, signatures |
+| **Lineage/provenance** | Unknown origin of numbers | Sources, queries, collector versions |
+| **Availability** | Feed stops without alert | Collector health/heartbeats |
+| **Scope attribution** | Staging events mixed into production | Environment/tenant/account identity |
+| **Integrity/access** | Evidence can be altered or leaked | Restricted stores, access audits, integrity checks |
 
-### 10.2. Một thiết kế trạng thái có ích
+### 10.2. A Useful Status Design
 
 ```text
 METRIC_VALID
@@ -404,91 +404,91 @@ INCONCLUSIVE
 NOT_APPLICABLE
 ```
 
-Không nên hiển thị `SOURCE_UNAVAILABLE` như `0 observed threats` rồi tô xanh. Đối với control trọng yếu, nguồn thiếu cần có ticket/alert owner.
+Never render `SOURCE_UNAVAILABLE` as `0 observed threats` and color it green. For critical controls, missing sources require owner tickets/alerts.
 
-### 10.3. Thời điểm event và ingestion
+### 10.3. Event Time and Ingestion Time
 
-Một security event xảy ra lúc 10:01 nhưng collector ingest lúc 10:06. Nếu tính time-to-detect bằng collection timestamps mà bỏ event time, kết quả có thể sai. Cần clock synchronization, UTC normalization và ghi lag; lưu ý clock skew khi kết hợp nhiều services/clouds.
+A security event occurs at 10:01 while the collector ingests it at 10:06. Calculating time-to-detect using collection timestamps while ignoring event time yields wrong results. Enforce clock synchronization, UTC normalization, and lag tracking; watch for clock skew across multiple services/clouds.
 
-### 10.4. Trùng events và retries
+### 10.4. Duplicate Events and Retries
 
-Kafka/queue hoặc vendor webhook có thể giao event nhiều lần. Nếu phát hiện 200 “malicious actions” từ 20 event IDs được retry 10 lần, số lượng riêng biệt khác event deliveries. Metric phải nêu **đếm raw attempts, unique events, unique actors hay affected resources**.
+Kafka/queues or vendor webhooks may deliver events multiple times. Detecting 200 "malicious actions" from 20 event IDs retried 10 times differs from 200 distinct actions. Metrics must specify whether they count **raw attempts, unique events, unique actors, or affected resources**.
 
-### 10.5. Missing không nhất thiết bằng zero
+### 10.5. Missing Does Not Necessarily Equal Zero
 
-Trong kỳ có 0 access-denied events, điều đó có thể do không có attempt, users chưa thử, logging sai, API bypass, hoặc collector mất event. Để hỗ trợ claim control hiệu quả cần kiểm **synthetic denied request → app log → collector → rule/alert**, cùng scope/coverage.
+Zero access-denied events in a period may reflect zero attempts, untested flows, broken logging, API bypasses, or dropped collector events. Supporting a claim of effective control requires testing **synthetic denied request → app log → collector → rule/alert**, alongside scope/coverage.
 
-## 11. Thiết kế phép đo hiệu quả: kiểm chứng thay vì đếm hoạt động
+## 11. Designing Effectiveness Measurements: Verifying Instead of Counting Activity
 
-### 11.1. Ba nguồn bổ sung nhau
+### 11.1. Three Complementary Sources
 
-1. **Operational telemetry:** thực tế sử dụng, requests, policies, alerts, outcomes.
-2. **Controlled tests:** negative/positive cases, fault injection, exploit simulation được phép.
-3. **Independent review:** audit, code/config walkthrough, population/sample, third-party evidence.
+1. **Operational telemetry:** real usage, requests, policies, alerts, outcomes.
+2. **Controlled tests:** negative/positive cases, fault injection, authorized exploit simulation.
+3. **Independent review:** audits, code/config walkthroughs, population/sampling, third-party evidence.
 
-Operational data cho quy mô và xu hướng; tests tạo ground truth có kiểm soát; independent review giúp kiểm scope/provenance và khả năng bị bỏ sót.
+Operational data gives scale and trends; tests provide controlled ground truth; independent reviews validate scope/provenance and uncover blind spots.
 
-### 11.2. Positive test và negative test
+### 11.2. Positive Tests and Negative Tests
 
-**Positive:** request hợp lệ được phép, chức năng vẫn hoạt động theo business policy. **Negative:** actor/action ngoài quyền bị deny và không gây side effect. Chỉ kiểm negative có thể tạo control “chặn tất cả”; chỉ kiểm positive không phát hiện authorization bypass.
+**Positive:** legitimate requests are allowed, ensuring functionality complies with business policy. **Negative:** unauthorized actors/actions are denied without side effects. Testing negative cases alone can produce a "block-everything" control; testing positive cases alone misses authorization bypasses.
 
-### 11.3. Test harness cũng có thể sai
+### 11.3. Test Harnesses Can Be Wrong Too
 
-Một test `403` có thể pass vì endpoint chết, mock identity không có quyền truy cập bình thường hoặc route không được deploy. Vì vậy cần preconditions: đúng runtime identity/version, fixture tồn tại, legitimate reference case pass, audit source healthy. Nếu test harness invalid → **INCONCLUSIVE**, không coi security control pass.
+A `403` test might pass because the endpoint is dead, the mock identity lacks normal permissions, or the route is undeployed. Preconditions are essential: matching runtime identity/version, existing fixtures, passing legitimate reference cases, and healthy audit sources. If the test harness is invalid → **INCONCLUSIVE**, never security control PASS.
 
-### 11.4. Sample-based tests
+### 11.4. Sample-Based Tests
 
-Khi volume lớn có thể lấy mẫu theo criticality, time, location, actors/roles, resource type, release. Kích thước mẫu và phương pháp phải phù hợp tiêu chí assessment, không suy xác suất toàn cục từ một vài test case được chọn có chủ ý. Lưu universe, sampling rationale và limitations.
+When volume is large, sample by criticality, time, location, actors/roles, resource type, and release. Sample sizes and methods must fit assessment criteria; never generalize globally from a few hand-picked test cases. Preserve universe, sampling rationale, and limitations.
 
-### 11.5. Failure injection có giới hạn
+### 11.5. Bounded Failure Injection
 
-Để thử detection/containment có thể gửi synthetic suspicious events hoặc giả lập vendor unavailable **trong môi trường được ủy quyền**. Không tạo data breach, phá hỏng production hoặc pentest tài sản bên ngoài ngoài phạm vi chỉ để đo “effectiveness”.
+To test detection/containment, send synthetic suspicious events or simulate vendor unavailability **in authorized environments**. Never cause real data breaches, disrupt production, or pentest external assets out of scope merely to measure "effectiveness."
 
-### 11.6. Hiệu quả theo thời gian
+### 11.6. Effectiveness Over Time
 
-Một test tại ngày T chứng minh trạng thái tại T. Với controls dễ drift như IAM, API routes hoặc security rule, cần **monitor configuration changes, continuous checks và re-test triggers**. Nếu control chỉ được test sau major change, đừng báo “continuously verified” khi chưa có coverage thời gian.
+A test on day T proves state at T. For drift-prone controls like IAM, API routes, or security rules, add **configuration change monitoring, continuous checks, and retest triggers**. If a control is tested only after major changes, never report "continuously verified" without continuous time coverage.
 
-## 12. Identity, MFA và authorization: đo bằng hành vi và phạm vi
+## 12. Identity, MFA, and Authorization: Measuring by Behavior and Scope
 
-### 12.1. Identity control metrics
+### 12.1. Identity Control Metrics
 
-| Metric | Metric tốt cần gì | Những hạn chế |
+| Metric | What a Good Metric Needs | Limitations |
 |---|---|---|
-| Privileged MFA verified coverage | Full eligible privileged human identities/paths, negative login tests | Bỏ sót break-glass/alternate IdP paths |
-| Stale access grants | Active grants quá hạn, owners, business necessity | Phải định nghĩa “stale” theo policy |
-| JIT privilege review timeliness | Grants có effective TTL và approval/review | Ticket close không bằng revoke |
-| Offboarding effectiveness | User/role removed + denied effective access | Sessions/tokens có thể còn hiệu lực |
-| Service account least privilege | Effective scope/trust/resource policy tests | Credential inventory có thể thiếu |
-| Cross-tenant access test coverage | All eligible object-access paths and fixture matrix | Test suite không bao phủ mọi cách tấn công |
-| Unauthorized side-effect test outcome | Denial + DB/queue/storage unchanged | Async race/retry vẫn có thể xảy ra sau test |
+| Privileged MFA verified coverage | Full eligible privileged human identities/paths, negative login tests | Misses break-glass/alternate IdP paths |
+| Stale access grants | Overdue active grants, owners, business necessity | Must define "stale" per policy |
+| JIT privilege review timeliness | Grants with effective TTL and approvals/reviews | Ticket close ≠ revoke |
+| Offboarding effectiveness | User/role removed + denied effective access | Sessions/tokens may remain valid |
+| Service account least privilege | Effective scope/trust/resource policy tests | Credential inventory may be incomplete |
+| Cross-tenant access test coverage | All eligible object-access paths and fixture matrix | Test suites cannot cover every attack method |
+| Unauthorized side-effect test outcome | Denial + DB/queue/storage unchanged | Async races/retries may still occur post-test |
 
-### 12.2. Ví dụ: MFA adoption khác MFA enforcement
+### 12.2. Example: MFA Adoption Differs from MFA Enforcement
 
-Nếu 500/500 admin users đã đăng ký MFA, con số registration là 100%. Nhưng nếu 5 emergency identities truy cập privileged console qua fallback không yêu cầu MFA, **verified enforcement coverage** vẫn thiếu. Không được dùng `enrolled` thay cho `enforced on every eligible login path`.
+If 500/500 admin users enrolled in MFA, registration is 100%. Yet if 5 emergency identities access the privileged console via a fallback lacking MFA, **verified enforcement coverage** remains incomplete. Never substitute `enrolled` for `enforced on every eligible login path`.
 
-### 12.3. Thử quyền trên tài nguyên
+### 12.3. Testing Resource Permissions
 
-Giả sử teacher A gửi `GET /results/resultB`:
+Suppose teacher A sends `GET /results/resultB`:
 
-- Dùng **actor token đã verify** và record thật thuộc tenant B trong test.
-- Kỳ vọng 403 hoặc 404 phù hợp policy, không có dữ liệu nhạy cảm.
-- Xác minh không thêm export jobs, storage files hoặc notifications.
-- Chạy positive control với result A để tránh test PASS do service down.
-- Ghi endpoint/API version, artifact digest, config revision, test time.
+- Use a **verified actor token** and a real tenant B record in the test environment.
+- Expect 403 or 404 per policy, with zero sensitive data leaked.
+- Verify no export jobs, storage files, or notifications were created.
+- Run a positive control with result A so tests do not PASS due to a down service.
+- Log endpoint/API version, artifact digest, config revision, and test timestamp.
 
-Một request test không chứng minh tất cả routes/GraphQL/download URLs. Coverage metric phải gắn với **entry point inventory**.
+One passing request test does not prove all routes/GraphQL/download URLs. Coverage metrics must tie to the **entry point inventory**.
 
-### 12.4. Session/token lifecycle
+### 12.4. Session/Token Lifecycle
 
-Password reset không mặc nhiên thu hồi self-contained JWT đã phát. Đo effective revocation nên xét token expiry, refresh token, session stores, key rotation và accepted paths theo kiến trúc thực. Một record `revoked=true` trong admin UI chưa đủ để khẳng định token cũ bị chặn ngay.
+A password reset does not automatically revoke issued self-contained JWTs. Measuring effective revocation must factor token expiry, refresh tokens, session stores, key rotation, and accepted paths per actual architecture. A `revoked=true` record in an admin UI is insufficient to claim legacy tokens are blocked immediately.
 
-### 12.5. Least privilege có thể đánh giá theo rủi ro
+### 12.5. Risk-Based Least Privilege Evaluation
 
-Đếm số permissions không tự chứng minh least privilege. Phải xem **required actions, resource scope, trust relationships, effective decisions và runtime usage**, đồng thời tránh xóa quyền thật khi chưa kiểm business continuity.
+Counting permissions does not prove least privilege. Inspect **required actions, resource scopes, trust relationships, effective decisions, and runtime usage**, while avoiding stripping live permissions before checking business continuity.
 
-## 13. Logging, detection và SOC: đo khả năng phát hiện chứ không đếm alert
+## 13. Logging, Detection, and SOC: Measuring Detection Capability Rather Than Counting Alerts
 
-### 13.1. Chuỗi kiểm chứng phát hiện
+### 13.1. Detection Verification Chain
 
 ```mermaid
 flowchart LR
@@ -502,248 +502,248 @@ flowchart LR
     R --> H
 ```
 
-Một rule YAML hợp lệ không chứng minh actor nhận cảnh báo; một alert được tạo không chứng minh analyst xử lý đúng; một incident ticket Closed không chứng minh rủi ro đã bị contain.
+A valid rule YAML does not prove responders receive alerts; a generated alert does not prove analysts handle it rightly; a Closed incident ticket does not prove risk was contained.
 
-### 13.2. Detection performance: ground truth quan trọng
+### 13.2. Detection Performance: Ground Truth Matters
 
-Với một **bộ sự kiện đã gắn nhãn và giới hạn**, có thể tính:
+Given a **bounded, labeled event dataset**, calculate:
 
 \[
 \text{Precision}=\frac{TP}{TP+FP},\qquad
 \text{Recall}=\frac{TP}{TP+FN}.
 \]
 
-Trong đó:
+Where:
 
-- **TP:** hành vi có hại trong labeled dataset được detect.
-- **FP:** hành vi bình thường bị cảnh báo nhầm trong labeled dataset.
-- **FN:** hành vi có hại trong labeled dataset bị bỏ sót.
+- **TP:** harmful behavior in the labeled dataset detected.
+- **FP:** normal behavior falsely alerted in the labeled dataset.
+- **FN:** harmful behavior in the labeled dataset missed.
 
-Các giá trị này **chỉ đúng cho tập đã đánh giá và cách tạo ground truth**; không phải “precision thật trên toàn bộ adversary activity”. Nếu mẫu số bằng 0, báo **undefined/not estimable**, không tự điền 100%.
+These values **hold strictly for the evaluated set and ground-truth construction**—not "true precision across all adversary activity." If the denominator is 0, report **undefined/not estimable**, never filling 100%.
 
-### 13.3. Các metrics cần đi cùng nhau
+### 13.3. Metrics That Must Travel Together
 
-| Metric | Điều phản ánh | Bẫy |
+| Metric | What It Reflects | Trap |
 |---|---|---|
-| Event source coverage | Những sources cần log đang phát events? | Service chỉ gửi heartbeat không có security fields |
-| Ingestion freshness | Event đến sink sau bao lâu? | Missing sources không được tính |
-| Parser/schema validation | Fields critical được giữ đúng? | Data khác semantics sau version change |
-| Detection recall trên synthetic attacks | Bao nhiêu test cases đã được detect? | Test set quá dễ hoặc lặp không đổi |
-| Detection precision trên labeled set | Noise trong dữ liệu đã xét | Nhãn sai, không phản ánh production |
-| Time to alert | Từ test/event tới alert | Clock skew, collector lag |
-| Time to acknowledgement | Alert tới analyst nhận trách nhiệm | Ack không có nghĩa triage đúng |
-| Time to verified containment | Từ incident/detection tới effectiveness evidence | Action applied ≠ control effect |
-| Untriaged/aged alerts | Backlog và risk do bỏ sót | Severity labels không thống nhất |
-| Missed known detections | Failures quan sát được | Chỉ tính khi có ground truth |
+| Event source coverage | Are required log sources emitting events? | Services send heartbeats without security fields |
+| Ingestion freshness | How long until events reach the sink? | Missing sources excluded from calculation |
+| Parser/schema validation | Are critical fields preserved accurately? | Semantics shift silently after version updates |
+| Detection recall on synthetic attacks | How many test cases were detected? | Test set too easy or static/unchanged |
+| Detection precision on labeled set | Noise in the evaluated data | Wrong labels; unrepresentative of production |
+| Time to alert | From test/event to alert | Clock skew, collector lag |
+| Time to acknowledgement | Alert to analyst taking ownership | Ack does not mean accurate triage |
+| Time to verified containment | From incident/detection to effectiveness evidence | Action applied ≠ control effect |
+| Untriaged/aged alerts | Backlog and risk of missed signals | Inconsistent severity labels |
+| Missed known detections | Observed failures | Calculable only with ground truth |
 
-### 13.4. Ví dụ metric “0 critical alerts”
+### 13.4. Example: "0 Critical Alerts" Metric
 
-Dashboard hiển thị 0 alerts trong 48 giờ, nhưng collector của một region bị 401 từ hôm trước. **Kết luận đúng:** dữ liệu không đủ để nói không có hành vi nguy hiểm ở region đó. Cần alert collector failure, kiểm source health và backfill/alternative evidence; không vẽ màu xanh cho 0.
+The dashboard displays 0 alerts over 48 hours, while one region's collector has been getting HTTP 401 since yesterday. **Right conclusion:** insufficient data to claim no dangerous activity in that region. Alert on collector failure, inspect source health, and backfill/seek alternative evidence; never color 0 green.
 
-### 13.5. Không để alert noise phá hiệu quả vận hành
+### 13.5. Do Not Let Alert Noise Destroy Operational Effectiveness
 
-Tăng số rules có thể tăng coverage nhưng cũng tăng false positives, thời gian triage và analyst fatigue. Mục tiêu là **phát hiện đúng risk scenarios quan trọng trong thời gian phù hợp, với chi phí vận hành bền vững**, không phải số alerts lớn.
+Adding rules can raise coverage while also raising false positives, triage time, and analyst fatigue. The goal is **timely detection of critical risk scenarios at sustainable operational cost**, not high alert counts.
 
-## 14. Vulnerability, patching và exposure: từ “số CVE” tới risk reduction
+## 14. Vulnerabilities, Patching, and Exposure: From "CVE Counts" to Risk Reduction
 
-### 14.1. Metrics hữu ích
+### 14.1. Useful Metrics
 
-| Metric | Đo điều gì | Cần chú ý |
+| Metric | What It Measures | Watch Out For |
 |---|---|---|
-| Asset scan coverage | Eligible assets được quét bằng nguồn phù hợp | Containers/ephemeral hosts, authenticated scan gaps |
-| High-risk exposure age | Thời gian tồn tại vulnerability ảnh hưởng môi trường | Affectedness/exploitability, first-observed vs existed |
-| Remediation within risk SLA | Findings được verified fixed trong ngưỡng | Ticket close không chứng minh fix |
-| Patch runtime compliance | Actual running versions/digests đáp ứng baseline | Maven update ≠ JVM/container runtime update |
-| Exception age | Risk còn được chấp nhận có điều kiện bao lâu? | Không kéo dài waiver âm thầm |
-| Known exploited exposure | Assets thực sự bị ảnh hưởng và có reachability | Advisory không đủ cho affectedness |
-| Reopened vulnerability rate | Fix regression/false closure | Có thể do scanner accuracy hoặc change |
-| Verified mitigation coverage | Workloads có compensating control hiệu lực | Config applied ≠ validated behavior |
+| Asset scan coverage | Eligible assets scanned by suitable sources | Containers/ephemeral hosts, authenticated scan gaps |
+| High-risk exposure age | Duration an environment-affecting vuln persists | Affectedness/exploitability, first-observed vs existed |
+| Remediation within risk SLA | Findings verified fixed within threshold | Ticket closure does not prove fix |
+| Patch runtime compliance | Actual running versions/digests meeting baseline | Maven update ≠ JVM/container runtime update |
+| Exception age | How long conditional risk acceptance lasts | Avoid silently extending waivers |
+| Known exploited exposure | Assets genuinely affected and reachable | Advisory alone does not confirm affectedness |
+| Reopened vulnerability rate | Fix regressions / false closures | May reflect scanner accuracy or changes |
+| Verified mitigation coverage | Workloads with effective compensating controls | Config applied ≠ validated behavior |
 
-### 14.2. MTTR dễ gây nhầm
+### 14.2. MTTR Is Easily Misinterpreted
 
-“Mean Time to Remediate” tùy định nghĩa có thể tính từ phát hiện tới ticket close, deploy patch, hoặc verified mitigation. Không so sánh hai nhóm nếu điểm bắt đầu/kết thúc khác nhau. Với risk, một vulnerability kéo dài trên internet-facing critical system có thể quan trọng hơn 100 low-risk findings được xử lý nhanh.
+"Mean Time to Remediate" may measure from detection to ticket close, patch deploy, or verified mitigation depending on definition. Never compare two teams if start/end points differ. Risk-wise, one lingering vulnerability on an internet-facing critical system outweighs 100 fast-closed low-risk findings.
 
-### 14.3. Đếm findings có thể giảm vì scanner chết
+### 14.3. Finding Counts Can Drop Because the Scanner Died
 
-Nếu scanner mất credential, kết quả vulnerability count giảm về 0. Đây là **coverage failure** chứ không phải thành tích remediation. Cần scanner health, authentication success, freshness và asset inventory độc lập.
+If a scanner loses credentials, vulnerability counts fall to 0. That is a **coverage failure**, not a remediation achievement. Track scanner health, auth success, freshness, and independent asset inventories.
 
-### 14.4. Affectedness và false positives
+### 14.4. Affectedness and False Positives
 
-Một CVE trong SBOM không tự chứng minh runtime có đường khai thác. Cần xem vendor advisories, backports, vulnerable code reachability, runtime configuration, exploit preconditions và exposure. Nhưng cũng không được bỏ finding chỉ vì “không thấy exploit” nếu rủi ro chưa được đánh giá có căn cứ.
+A CVE in an SBOM does not prove runtime exploitability. Check vendor advisories, backports, vulnerable code reachability, runtime config, exploit preconditions, and exposure. Conversely, never dismiss a finding just because "no exploit was seen" without a grounded risk evaluation.
 
-### 14.5. Sửa xong phải kiểm bản đang chạy
+### 14.5. After Fixing, Verify What Is Actually Running
 
-Một PR nâng version JDK hoặc base image chưa chứng minh pods đã được thay. Evidence cần artifact digest, runtime imageID, active JVM version, rollout status, vulnerability/behavior retest, autoscaled workloads và CronJobs nếu liên quan.
+A PR bumping JDK or base image versions does not prove running pods were replaced. Evidence requires artifact digests, runtime imageIDs, active JVM versions, rollout status, vulnerability/behavior retests, autoscaled workloads, and CronJobs where relevant.
 
-## 15. Secure SDLC và software supply chain: kiểm gate thực tế
+## 15. Secure SDLC and Software Supply Chain: Checking Actual Gates
 
-### 15.1. Các câu hỏi kiểm chứng
+### 15.1. Verification Questions
 
-Một nền tảng có pipeline SAST/SCA không có nghĩa mọi release production đều được kiểm. Cần trả lời:
+Having a SAST/SCA pipeline does not mean every production release was checked. Answer:
 
-- **Population:** có bao nhiêu production releases, gồm emergency/manual/IaC paths?
-- **Identity:** reviewed commit, test run, build artifact digest và deployed digest liên kết được không?
-- **Gate:** mỗi eligible build có chạy các checks bắt buộc theo risk policy không?
-- **Findings:** critical/high findings có triage, mitigation hoặc approved exceptions?
-- **Bypass:** ai có quyền skip gates, có recorded approval/audit không?
-- **Operation:** có failed scans do tool errors hoặc missing credentials không?
-- **Runtime:** service đang chạy đúng version từng được test không?
+- **Population:** how many production releases occurred, including emergency/manual/IaC paths?
+- **Identity:** can reviewed commits, test runs, build artifact digests, and deployed digests be linked?
+- **Gate:** did every eligible build run mandatory checks per risk policy?
+- **Findings:** were critical/high findings triaged, mitigated, or granted approved exceptions?
+- **Bypass:** who can skip gates, and are approvals/audits recorded?
+- **Operation:** were there failed scans due to tool errors or missing credentials?
+- **Runtime:** are services running the exact versions that were tested?
 
-### 15.2. Metrics cần phân biệt
+### 15.2. Metrics That Must Be Distinguished
 
-| Metric | Cách hiểu đúng | Không thể suy ra |
+| Metric | Accurate Meaning | Cannot Infer |
 |---|---|---|
-| % repos configured with SAST | Có khai báo một tool trong repos | Scan thực sự chạy và kết quả được dùng |
-| % eligible production releases with verified gate execution | Coverage của release process theo population đã đối chiếu | Mọi security flaw đều bị phát hiện |
-| % critical findings with verified fix | Kết quả remediation theo evidence trong scope | Zero vulnerabilities globally |
-| % deployed artifacts with trusted provenance | Provenance/signature matching cho runtime | Code không có business logic defect |
-| % dependencies with maintained SBOM | Component inventory available | SBOM đầy đủ/đúng/version deployed |
-| % security exceptions expired/overdue | Control debt cần giải quyết | Tự đánh giá mức rủi ro nếu exception chưa review |
+| % repos configured with SAST | Tool declared in repos | Scans actually ran and results were acted on |
+| % eligible production releases with verified gate execution | Release process coverage against reconciled population | All security flaws were caught |
+| % critical findings with verified fix | Remediation outcomes backed by in-scope evidence | Zero vulnerabilities globally |
+| % deployed artifacts with trusted provenance | Provenance/signature matching at runtime | Code lacks business logic defects |
+| % dependencies with maintained SBOM | Component inventory available | SBOM is complete/accurate/deployed version |
+| % security exceptions expired/overdue | Control debt needing resolution | Unreviewed exception risk level |
 
-### 15.3. Thí dụ denominator
+### 15.3. Denominator Example
 
-Trong một tháng, CI ghi 120 builds thành công nhưng runtime inventory cho thấy 25 production deployments, gồm 2 emergency changes ngoài CI. Metric `passed_gate_builds / all_builds` có thể đạt 100% mà **coverage của production releases** thiếu. Cần reconcile deployments/changes, không lấy toàn bộ successful builds làm denominator của production gate effectiveness.
+In one month, CI logs 120 successful builds while runtime inventory records 25 production deployments, including 2 emergency out-of-CI changes. `passed_gate_builds / all_builds` may read 100% while **production release coverage** has gaps. Reconcile deployments/changes; never use all successful builds as the denominator for production gate effectiveness.
 
-### 15.4. Supply-chain assurance
+### 15.4. Supply-Chain Assurance
 
-Kiểm signature/provenance, SBOM, build materials, container digest và admission policy có thể hỗ trợ integrity/trust chain. Nhưng signature hợp lệ không làm BOLA biến mất. Nên kết hợp **source assurance + artifact identity + deployed runtime + application security tests**.
+Checking signatures/provenance, SBOMs, build materials, container digests, and admission policies supports the integrity/trust chain. Yet a valid signature never eliminates BOLA. Combine **source assurance + artifact identity + deployed runtime + application security tests**.
 
-### 15.5. Change-triggered metric refresh
+### 15.5. Change-Triggered Metric Refresh
 
-Nếu thêm CI pipeline mới hoặc đổi artifact registry, các metrics gate coverage cần cập nhật inventory. Nếu bypass được kích hoạt, báo trạng thái degraded ngay cả khi tỷ lệ build success vẫn cao.
+Adding a new CI pipeline or changing artifact registries requires updating gate coverage inventory. When a bypass is invoked, flag degraded status even if build success remains high.
 
-## 16. Data protection và privacy: đo kiểm soát dữ liệu thay vì đếm cờ bật
+## 16. Data Protection and Privacy: Measuring Data Controls Instead of Counting Flags
 
-### 16.1. Mục tiêu bảo vệ
+### 16.1. Protection Objectives
 
-Đối với điểm thi, bài làm, thông tin học viên và secrets, cần xét **confidentiality, integrity, availability, data minimization, retention, purpose/location và user/tenant rights** theo yêu cầu áp dụng.
+For exam scores, submissions, student info, and secrets, evaluate **confidentiality, integrity, availability, data minimization, retention, purpose/location, and user/tenant rights** per applicable obligations.
 
-| Control | Metric/evidence hữu ích | Giới hạn |
+| Control | Useful Metric/Evidence | Limitation |
 |---|---|---|
-| Object storage access | Cross-role/tenant denied tests, IAM resource policy coverage | “Private bucket” config không bao phủ signed URL |
-| Encryption at rest | Eligible datasets encrypted + key policy effective tests | Mã hóa không thay authorization |
-| TLS enforcement | Valid/invalid cert/hostname negative tests | HTTPS endpoint tồn tại không chứng minh mọi call dùng TLS |
-| Key management | Privileged key usage/review, access denied, rotation evidence | Xóa key tùy tiện có thể phá recovery |
-| Data minimization | Approved outbound fields vs actual synthetic payloads | Schema test không biết mọi data-copy path |
-| Retention/deletion | Records due for deletion vs verified processing | Backup/replica/legal hold exceptions cần xét |
-| Tenant isolation | Matrix actor×role×object×entry point và side effects | Một test tenant A/B không suy toàn cục |
-| Vendor data handling | Scoped audit report/DPA, subprocessor changes, actual integration | Vendor certificate không thay customer tests |
+| Object storage access | Cross-role/tenant denied tests, IAM resource policy coverage | "Private bucket" config does not cover signed URLs |
+| Encryption at rest | Eligible datasets encrypted + effective key policy tests | Encryption does not replace authorization |
+| TLS enforcement | Valid/invalid cert/hostname negative tests | Existing HTTPS endpoint does not prove all calls use TLS |
+| Key management | Privileged key usage/review, access denied, rotation evidence | Arbitrary key deletion can break recovery |
+| Data minimization | Approved outbound fields vs actual synthetic payloads | Schema tests miss unknown data-copy paths |
+| Retention/deletion | Records due for deletion vs verified processing | Backup/replica/legal-hold exceptions apply |
+| Tenant isolation | Actor×role×object×entry-point matrix and side effects | One tenant A/B test does not generalize globally |
+| Vendor data handling | Scoped audit report/DPA, subprocessor changes, actual integration | Vendor certificate does not replace customer tests |
 
-### 16.2. Không gộp mọi thứ thành “data protected = true”
+### 16.2. Do Not Collapse Everything into "Data Protected = True"
 
-Một DB có encrypted disks nhưng cloud role quá rộng, API gửi nhầm dữ liệu cho vendor hoặc cache trả dữ liệu tenant khác vẫn là rủi ro. Dashboard nên cho phép truy sâu **control/property cụ thể**, không chôn vấn đề trong một badge tổng.
+A DB with encrypted disks can still suffer overly broad cloud roles, APIs sending wrong data to vendors, or caches returning cross-tenant data. Dashboards should drill down to **specific controls/properties**, never burying issues under one summary badge.
 
-### 16.3. Chỉ số deletion phải có eligible population
+### 16.3. Deletion Metrics Need an Eligible Population
 
-Ví dụ 900 records hết hạn retention, 850 đã được xác minh xóa trong các stores thuộc scope, 30 bị legal hold hợp lệ và 20 chưa xác định. Nếu requirement loại legal hold khỏi eligible set, denominator phải mô tả rõ; **không tự loại 20 unknown** hoặc báo 100% do xóa jobs đã chạy.
+Suppose 900 records pass retention expiry: 850 are verified deleted across in-scope stores, 30 sit under valid legal holds, and 20 are undetermined. If requirements exclude legal holds from eligibility, state the denominator clearly; **never silently drop the 20 unknowns** or claim 100% because deletion jobs ran.
 
-### 16.4. Metric data handling cũng có privacy risk
+### 16.4. Metric Data Handling Carries Privacy Risk Too
 
-Không đưa email, điểm học viên, raw JWT, object IDs nhạy cảm vào Prometheus labels/dashboards công khai. Dùng dimensions có cardinality hạn chế, pseudonymization khi cần và evidence store phân quyền để thực hiện điều tra sâu.
+Never put emails, student grades, raw JWTs, or sensitive object IDs into public Prometheus labels/dashboards. Use bounded-cardinality dimensions, pseudonymization where needed, and access-controlled evidence stores for deep investigations.
 
-## 17. Incident response và corrective controls: action khác effect
+## 17. Incident Response and Corrective Controls: Action Differs from Effect
 
-Một incident ticket Closed là trạng thái workflow, không chứng minh actor đã bị chặn hoặc rủi ro tái diễn đã giảm.
+A Closed incident ticket is a workflow state; it does not prove the actor was blocked or recurrence risk fell.
 
-### 17.1. Các mốc đo cần thống nhất
+### 17.1. Milestones Requiring Alignment
 
-| Mốc | Diễn giải |
+| Milestone | Interpretation |
 |---|---|
-| `t_event` | Hoạt động/sự cố xảy ra nếu xác định được |
-| `t_detect` | Detection signal được tạo |
-| `t_ack` | Nhóm có trách nhiệm xác nhận |
-| `t_decision` | Quyết định containment được phê duyệt |
-| `t_action` | Thao tác containment được áp dụng |
-| `t_verified` | Evidence cho thấy đường gây hại bị giới hạn trong scope |
-| `t_rootfix` | Root cause remediation thực thi |
-| `t_retest` | Security regression/recovery được xác minh |
-| `t_closed` | Incident lifecycle kết thúc theo policy |
+| `t_event` | Activity/incident occurred, if determinable |
+| `t_detect` | Detection signal generated |
+| `t_ack` | Responsible team acknowledged |
+| `t_decision` | Containment decision approved |
+| `t_action` | Containment action applied |
+| `t_verified` | Evidence shows harmful path bounded in scope |
+| `t_rootfix` | Root-cause remediation executed |
+| `t_retest` | Security regression/recovery verified |
+| `t_closed` | Incident lifecycle ended per policy |
 
-**Time to action** và **time to verified containment** không đồng nghĩa. Nếu token được revoke lúc 10:05 nhưng các sessions tiếp tục dùng tới 10:15, cần xem effective access test, propagation và residual risk.
+**Time to action** and **time to verified containment** are not synonymous. If a token is revoked at 10:05 while sessions remain usable until 10:15, inspect effective access tests, propagation, and residual risk.
 
-### 17.2. Các metrics bổ sung nhau
+### 17.2. Complementary Metrics
 
-- Tỷ lệ incidents được phân loại/escale đúng theo tiêu chí.
-- Thời gian phát hiện, xác nhận, đưa ra decision và verified containment (khi có ground truth).
-- Tỷ lệ containment actions có actual behavior tests/evidence.
-- Tỷ lệ root-cause corrective actions được retest và đóng có bằng chứng.
-- Tỷ lệ incidents tái diễn cùng failure mode sau khắc phục.
-- Số/tuổi residual-risk exceptions và công việc còn mở.
-- Tỷ lệ evidence preservation/response runbook exercises được thực hiện phù hợp.
-- Mức gián đoạn nghiệp vụ do containment gây ra.
+- % incidents accurately classified/escalated per criteria.
+- Time to detect, acknowledge, decide, and verified containment (where ground truth exists).
+- % containment actions with actual behavior tests/evidence.
+- % root-cause corrective actions retested and closed with evidence.
+- % recurring incidents from the same failure mode post-fix.
+- Count/age of residual-risk exceptions and open work.
+- % evidence-preservation/response runbook exercises executed properly.
+- Business disruption caused by containment.
 
-### 17.3. Rủi ro khi “đo càng nhanh càng tốt”
+### 17.3. Risk of "Measure as Fast as Possible"
 
-Chỉ khen nhóm đóng incident nhanh có thể thúc đẩy bỏ forensic, khóa mọi users hoặc tắt logging cho bớt alert. Nên xem **effectiveness, business impact, evidence, fairness và repeatability** cùng response times.
+Rewarding teams purely for closing incidents fast incentivizes skipping forensics, locking out all users, or disabling logging to cut alerts. Evaluate **effectiveness, business impact, evidence, fairness, and repeatability** alongside response times.
 
-### 17.4. Không có incidents thì đánh giá bằng gì?
+### 17.4. What to Measure When There Are No Incidents
 
-Có thể sử dụng tabletop, synthetic detection tests, runbook review, authorized incident simulation và audit case sampling. Phải ghi rõ **SIMULATED_ONLY** hoặc **TEST_SCOPE_VERIFIED**, không báo như incident thật đã được xử lý.
+Use tabletops, synthetic detection tests, runbook reviews, authorized incident simulations, and audit case sampling. Clearly label **SIMULATED_ONLY** or **TEST_SCOPE_VERIFIED**—never reporting drills as real handled incidents.
 
-## 18. Business continuity và recovery: đo tới workflow đã sử dụng được
+## 18. Business Continuity and Recovery: Measure Until the Workflow Is Usable
 
-### 18.1. Control effectiveness trong backup/DR
+### 18.1. Control Effectiveness in Backup/DR
 
-| Metric | Ý nghĩa | Cạm bẫy |
+| Metric | Meaning | Pitfall |
 |---|---|---|
-| Backup execution coverage | Có backup jobs cho eligible assets/data? | Inventory và source health |
-| Successful backup jobs | Jobs không báo lỗi | Không chứng minh recoverability |
-| Verified restore coverage | Assets có exercise khôi phục thành công | Test environment có khác production? |
-| Observed RTO | Thời gian tới business workflow usable theo tiêu chí | Pod Running ≠ business recovery |
-| Observed RPO | Recovery point/data-loss window theo định nghĩa | ACK transactions/integrity cần đối soát |
-| Data integrity verification | Checksum/transaction IDs/ownership sau restore | Count bằng nhau chưa chắc data đúng |
-| Security retention after DR | MFA/authz/TLS/IAM/audit vẫn hoạt động | Recovery shortcut có thể nới quyền |
-| Communication execution | Người cần biết được cập nhật theo plan | Message drafted chưa phải delivered |
+| Backup execution coverage | Do backup jobs exist for eligible assets/data? | Inventory and source health |
+| Successful backup jobs | Jobs finished without errors | Does not prove recoverability |
+| Verified restore coverage | Assets with successful restore exercises | Does test environment match production? |
+| Observed RTO | Time until business workflow is usable per criteria | Pod Running ≠ business recovery |
+| Observed RPO | Recovery point/data-loss window per definition | ACKed transactions/integrity need reconciliation |
+| Data integrity verification | Checksums/transaction IDs/ownership post-restore | Matching row counts ≠ right data |
+| Security retention after DR | MFA/authz/TLS/IAM/audit still work | Recovery shortcuts may loosen permissions |
+| Communication execution | Stakeholders updated per plan | Message drafted ≠ delivered |
 
-### 18.2. RTO và RPO khác nhau
+### 18.2. RTO and RPO Differ
 
-RTO là mục tiêu thời gian khôi phục khả năng hoạt động theo định nghĩa business; RPO là ngưỡng điểm dữ liệu/khả năng mất dữ liệu chấp nhận theo thiết kế. Hai chỉ số khác cả mốc và ý nghĩa.
+RTO targets time to restore operational capability per business definition; RPO thresholds acceptable data-point/loss lag by design. They differ in both milestone and meaning.
 
-Nếu gián đoạn xảy ra 10:00, Pod chạy lúc 10:20 nhưng học viên nộp bài giả thành công vào 10:48, **recovery duration cho nghiệp vụ đó** là 48 phút nếu đo từ 10:00. Không thể dùng 20 phút làm observed business RTO.
+If disruption hits at 10:00, Pods start at 10:20, yet mock student submissions succeed only at 10:48, **business recovery duration** is 48 minutes from 10:00. Never use 20 minutes as observed business RTO.
 
-Nếu điểm dữ liệu khôi phục là 09:53, so với mốc 10:00 có recovery-point age 7 phút; việc có mất bài đã ACK hay không còn cần **transaction reconciliation**. Không nhầm thời gian khôi phục với thời gian dữ liệu bị mất.
+If the restored data point is 09:53, relative to 10:00 there is a 7-minute recovery-point age; whether ACKed submissions were lost still requires **transaction reconciliation**. Never confuse recovery time with data-loss time.
 
-### 18.3. Security availability có điều kiện
+### 18.3. Conditional Security Availability
 
-Trong degraded mode có thể tạm tắt xuất PDF mà vẫn duy trì nộp bài thi, nhưng không thể bỏ token verification hoặc tenant isolation để app “healthy”. Cần cả positive flow (student hợp lệ nộp bài) và negative flow (teacher A không đọc kết quả B).
+In degraded mode, PDF exports might pause while exam submissions continue, yet token verification or tenant isolation cannot be dropped just to mark the app "healthy." Require both positive flows (valid student submits) and negative flows (teacher A cannot read B's results).
 
-### 18.4. DR tests không chứng minh mọi scenario
+### 18.4. DR Tests Do Not Prove Every Scenario
 
-Một restore exercise trên staging với synthetic data có giá trị, nhưng chưa cho biết khả năng chịu peak production traffic hoặc multi-region failover khi cloud IdP/KMS down đồng thời. Báo **scenario coverage và missing tests**, không suy kết luận rộng.
+A staging restore exercise with synthetic data is valuable, yet does not prove peak production traffic handling or multi-region failover when cloud IdP/KMS go down simultaneously. Report **scenario coverage and missing tests**, avoiding broad extrapolations.
 
-## 19. Third-party và supply-chain controls: rủi ro ngoài biên ứng dụng
+## 19. Third-Party and Supply-Chain Controls: Risk Beyond Application Boundaries
 
-Khi sử dụng IdP, payment, PDF processor, cloud hosting hoặc security monitoring vendor, một phần controls do nhà cung cấp vận hành nhưng tổ chức vẫn có **customer responsibilities**.
+When relying on IdP, payment, PDF processing, cloud hosting, or security monitoring vendors, vendors run some controls while the organization retains **customer responsibilities**.
 
-### 19.1. Metrics cần xem
+### 19.1. Metrics to Track
 
-| Dimension | Metric/evidence |
+| Dimension | Metric/Evidence |
 |---|---|
-| Critical vendor inventory | Tỷ lệ critical dependencies có owner, scope, risk tier |
-| Assurance report relevance | Scope/period/exceptions và CUECs đã review |
-| Customer config obligations | Customer-side controls đã tested effective |
-| Incident notice effectiveness | Notice delivered, triaged, customer affectedness assessed |
-| Subprocessor changes | Material changes reviewed/approved theo requirement |
-| Vendor availability | Customer synthetic success + vendor service report |
-| Contractual remediation | Findings có owner, deadline, verified close |
-| Exit readiness | Data export/deletion/credential revoke được thử theo scope |
-| Concentration risk | Shared failure domains của nhiều vendors |
+| Critical vendor inventory | % critical dependencies with owner, scope, risk tier |
+| Assurance report relevance | Scope/period/exceptions and CUECs reviewed |
+| Customer config obligations | Customer-side controls tested effective |
+| Incident notice effectiveness | Notices delivered, triaged, customer affectedness assessed |
+| Subprocessor changes | Material changes reviewed/approved per requirement |
+| Vendor availability | Customer synthetic success + vendor service reports |
+| Contractual remediation | Findings have owners, deadlines, verified closures |
+| Exit readiness | Data export/deletion/credential revocation tested per scope |
+| Concentration risk | Shared failure domains across multiple vendors |
 
-### 19.2. Báo cáo bên ngoài hỗ trợ nhưng không thay test của khách hàng
+### 19.2. External Reports Support but Do Not Replace Customer Testing
 
-SOC 2/ISO assurance có thể hỗ trợ một số inherited controls nếu đúng service, period và scope, nhưng không chứng minh **customer API webhook** xác thực signature, **customer SSO** enforce MFA, hoặc **customer object storage** có quyền chính xác.
+SOC 2/ISO assurance can support certain inherited controls if product, period, and scope align, yet never proves **customer API webhooks** verify signatures, **customer SSO** enforces MFA, or **customer object storage** has right permissions.
 
-### 19.3. Chỉ số vendor SLA cần gắn business outcome
+### 19.3. Vendor SLA Metrics Must Link to Business Outcomes
 
-IdP status page báo 99,99% uptime nhưng trong giờ thi client authentication/refresh thất bại vì customer-specific callback config. SLA của vendor và tỷ lệ login thành công của nền tảng là hai thước đo bổ sung, không thay thế nhau.
+An IdP status page reports 99.99% uptime while during exam hours client authentication/refresh fails due to customer-specific callback configs. Vendor SLA and platform login success rate are complementary, non-interchangeable measures.
 
-### 19.4. Evidence gaps từ fourth-party
+### 19.4. Fourth-Party Evidence Gaps
 
-Nếu provider dùng subprocessor cho storage/logging nhưng không có báo cáo bao phủ, ghi **INCONCLUSIVE** hoặc **RESIDUAL_RISK** theo risk decision. Không tự kết luận subprocessor đã bảo đảm chỉ vì vendor chính có chứng chỉ.
+If a provider uses a subprocessor for storage/logging without covering audit reports, record **INCONCLUSIVE** or **RESIDUAL_RISK** per risk decision. Never assume a subprocessor is assured simply because the primary vendor holds a certificate.
 
-## 20. Thiết kế evidence pipeline cho metrics có thể kiểm toán
+## 20. Designing an Evidence Pipeline for Auditable Metrics
 
-### 20.1. Các lớp dữ liệu
+### 20.1. Data Layers
 
 ```mermaid
 flowchart TD
@@ -762,38 +762,38 @@ flowchart TD
     REM --> TEST
 ```
 
-### 20.2. Nguyên tắc ingestion
+### 20.2. Ingestion Principles
 
-- **Least privilege:** collector chỉ đọc những nguồn đúng scope.
-- **Do not trust source strings blindly:** xác minh event origin, schema, required fields.
-- **Immutable or protected raw evidence:** giữ nguyên source khi cần điều tra; không sửa history để làm đẹp trend.
+- **Least privilege:** collectors read only in-scope sources.
+- **Do not trust source strings blindly:** verify event origin, schema, required fields.
+- **Immutable or protected raw evidence:** preserve sources for investigation; never alter history to polish trends.
 - **Normalize identifiers:** service, environment, region, asset, role, test run, release digest.
-- **Separate event time from ingestion time:** có clock skew và missing windows.
-- **Dedup:** retry/read-backs có thể nhân đôi records.
-- **Validate population:** đối chiếu control requirement với asset inventory.
-- **Quality status:** zero events khác failed collection.
-- **Access/retention:** không xuất PII/secrets trong metric labels.
-- **Lineage:** từ dashboard truy được query/version và evidence ref.
+- **Separate event time from ingestion time:** account for clock skew and missing windows.
+- **Dedup:** retries/read-backs can duplicate records.
+- **Validate population:** reconcile control requirements against asset inventory.
+- **Quality status:** zero events differs from failed collection.
+- **Access/retention:** never put PII/secrets in metric labels.
+- **Lineage:** trace from dashboard back to query/version and evidence refs.
 
-### 20.3. Hai loại evidence phải tách
+### 20.3. Two Types of Evidence Must Stay Separate
 
-**Operational evidence** là các records về system runtime (access log, deployment, actual patch, events); **assessment evidence** là kết quả đánh giá (test cases, reviewer decisions, scope, limitations). Một metric dashboard có thể kết hợp chúng nhưng không biến interpretation thành raw fact.
+**Operational evidence** consists of runtime records (access logs, deployments, actual patches, events); **assessment evidence** consists of evaluation records (test cases, reviewer decisions, scope, limitations). Dashboards may combine them without turning interpretations into raw facts.
 
-### 20.4. Evidence freshness
+### 20.4. Evidence Freshness
 
-Một code review năm ngoái có thể vẫn là evidence cho design cũ, nhưng không chắc hợp lệ với release mới. Một runtime configuration snapshot hôm qua không bảo đảm hôm nay không có drift. Cần event-driven invalidation hoặc gắn “stale due to change” khi source/release/criteria đổi.
+Last year's code review remains evidence for an old design, not necessarily valid for a new release. Yesterday's runtime config snapshot does not guarantee zero drift today. Use event-driven invalidation or flag "stale due to change" when sources/releases/criteria change.
 
-### 20.5. Pipeline health cần có owner riêng
+### 20.5. Pipeline Health Needs Dedicated Owners
 
-Security team có thể sở hữu detection logic, platform team sở hữu collection pipeline, service owner sở hữu event schema. Nếu một nguồn ngừng gửi mà không ai chịu trách nhiệm, chương trình metrics tự tạo blind spot. **Đo và báo cả metric data quality** là một security control thực sự.
+Security may own detection logic, platform owns the collection pipeline, and service owners own event schemas. If a source stops sending and nobody owns it, the metrics program creates its own blind spots. **Measuring and reporting metric data quality** is itself a real security control.
 
-## 21. SQL minh họa: tính coverage không bỏ qua trạng thái UNKNOWN
+## 21. Illustrative SQL: Computing Coverage Without Dropping UNKNOWN States
 
-Giả sử tổ chức có bảng tổng hợp từ các nguồn được phép, chứa một row cho mỗi entry point **đã xác minh** thuộc scope. Để đo tỷ lệ entry points có security tests pass, chỉ đếm trong inventory được xác định và phân loại trạng thái chưa test.
+Suppose the organization maintains an aggregated table from authorized sources containing one row per **verified** in-scope entry point. To measure the percentage of entry points passing security tests, count only within the defined inventory and classify untested states.
 
 ```sql
--- Pseudocode PostgreSQL: schema là ví dụ do dự án tự thiết kế.
--- Không chạy trên dữ liệu production nếu chưa được cấp quyền.
+-- PostgreSQL pseudocode: schema is project-designed example.
+-- Do not run on production data without authorization.
 WITH eligible AS (
     SELECT
         entry_point_id,
@@ -822,40 +822,40 @@ GROUP BY criticality
 ORDER BY criticality;
 ```
 
-### 21.1. Điều công thức chưa giải quyết
+### 21.1. What the Formula Does Not Solve on Its Own
 
-- SQL chỉ có ý nghĩa nếu **inventory_snapshot đã verify completeness** và data sources không thiếu.
-- `last_assessment_status = PASS` phải gắn với release/config hiện hành, không lấy test cũ trên code khác.
-- `NULLIF` tránh chia 0; kết quả NULL cần hiển thị **N/A/INCONCLUSIVE**, không biến thành 100%.
-- Các test statuses nên có `STALE`, `SCOPE_MISMATCH` khi hệ thống cần, không ép vào PASS.
-- `criticality` phải có owner và method phân loại.
-- Một entry point có nhiều tests: aggregate `PASS` chỉ khi relevant test requirements đạt; không tự lấy latest arbitrary test.
+- SQL is meaningful only if **`inventory_snapshot` verified completeness** and data sources have no gaps.
+- `last_assessment_status = PASS` must bind to the active release/config, never old tests on different code.
+- `NULLIF` prevents division by 0; NULL outcomes must show **N/A/INCONCLUSIVE**, never 100%.
+- Test statuses should support `STALE` and `SCOPE_MISMATCH` when needed, never forced into PASS.
+- `criticality` requires an owner and classification method.
+- When an entry point has multiple tests, aggregate `PASS` only if relevant test requirements pass; never blindly take the latest arbitrary test.
 
-### 21.2. Số liệu minh họa
+### 21.2. Illustrative Figures
 
-Giả sử bảng trả kết quả:
+Suppose the query returns:
 
-| Criticality | Eligible | Pass | Fail | Not verified | Tỷ lệ pass trên eligible |
+| Criticality | Eligible | Pass | Fail | Not Verified | Pass Rate on Eligible |
 |---|---:|---:|---:|---:|---:|
 | Critical | 20 | 13 | 2 | 5 | 65% |
 | High | 50 | 41 | 3 | 6 | 82% |
-| Moderate | 30 | 28 | 0 | 2 | 93,3% |
+| Moderate | 30 | 28 | 0 | 2 | 93.3% |
 
-Tổng có 100 entry points, 82 pass, 5 fail, 13 chưa kiểm. Chỉ báo `82/87≈94,3% tests pass trong tập đã có kết quả` sẽ che 13 unknown và sự tập trung failures ở Critical. Báo cáo nên hiển thị **critical failures + incomplete verification + phân nhóm**, không một tỷ lệ duy nhất.
+Total 100 entry points: 82 pass, 5 fail, 13 unchecked. Reporting only `82/87 ≈ 94.3% tests passed among conclusive results` hides 13 unknowns and the concentration of failures in Critical. Reports must display **critical failures + incomplete verification + segmentation**, never one ratio alone.
 
-### 21.3. Dữ liệu được dùng để đánh giá quyền
+### 21.3. Data Used to Evaluate Access
 
-Khi thu evidence cho SQL/report, cần lưu query revision, selected inventory snapshot, extraction timestamp, source completeness status, artifact checksum và reviewer. Chỉ gửi aggregate đã được phép ra dashboard rộng; details của actor/result/service có thể thuộc restricted evidence store.
+When collecting evidence for SQL/reports, store query revision, selected inventory snapshot, extraction timestamp, source completeness status, artifact checksum, and reviewer. Publish only authorized aggregates to broad dashboards; actor/result/service details belong in restricted evidence stores.
 
-## 22. Java/Spring Boot: đo hiệu quả authorization bằng test và trạng thái đo rõ ràng
+## 22. Java/Spring Boot: Measuring Authorization Effectiveness via Tests and Clear Measurement States
 
-### 22.1. Positive/negative verification
+### 22.1. Positive/Negative Verification
 
-Các tests dưới đây giả định hệ thống cung cấp `/api/results/{id}` và API export. Test sử dụng tài khoản/record giả; kết luận cần liên hệ với artifact đang chạy và actual test scope.
+Tests below assume the system exposes `/api/results/{id}` and an export API. Tests use synthetic accounts/records; conclusions must bind to the running artifact and actual test scope.
 
 ```java
-// Pseudocode Spring Boot + JUnit + MockMvc:
-// SyntheticTenantFixtures, TestTokenIssuer và TestSideEffectProbe là giả định.
+// Spring Boot + JUnit + MockMvc pseudocode:
+// SyntheticTenantFixtures, TestTokenIssuer, and TestSideEffectProbe are hypothetical.
 @SpringBootTest
 @AutoConfigureMockMvc
 class ObjectAuthorizationAssuranceIT {
@@ -884,26 +884,26 @@ class ObjectAuthorizationAssuranceIT {
                 .header("Authorization", "Bearer " + tokens.forActor(teacherA)))
             .andExpect(status().isForbidden());
 
-        // Kiểm chứng không chỉ HTTP status, còn side effects.
+        // Verify not only HTTP status, but also side effects.
         assertThat(effects.snapshotFor(resultB.id())).isEqualTo(before);
     }
 }
 ```
 
-**Giới hạn:** helpers chưa được định nghĩa nên đây không phải project chạy trực tiếp; trong production nhiều đường side effects là async, cần quan sát **queue/worker/storage với bounded eventual-consistency window** và test infrastructure phù hợp. `MockMvc` không nhất thiết đi qua ingress/IdP/managed cloud như production.
+**Limitation:** helpers are undefined so this is not a directly runnable project; in production many side effects are async, requiring observation of **queues/workers/storage within a bounded eventual-consistency window** and proper test infrastructure. `MockMvc` does not necessarily traverse production ingress/IdP/managed cloud layers.
 
-### 22.2. Vì sao chỉ đo HTTP status là chưa đủ?
+### 22.2. Why Checking HTTP Status Alone Is Insufficient
 
-Một endpoint có thể:
+An endpoint might:
 
-1. Tạo unauthorized export job vào DB.
-2. Publish queue event.
-3. Trả HTTP 403 vì policy check xảy ra muộn.
-4. Worker vẫn đọc dữ liệu và tạo file.
+1. Insert an unauthorized export job into the DB.
+2. Publish a queue event.
+3. Return HTTP 403 because the policy check occurred late.
+4. Worker still reads data and writes the PDF.
 
-Test `andExpect(status().isForbidden())` sẽ **PASS sai mục tiêu** nếu không kiểm side effects. Metric “negative requests blocked” chỉ có giá trị khi security invariant và test assertions phù hợp.
+`andExpect(status().isForbidden())` would **falsely PASS** without side-effect assertions. "Negative requests blocked" is valuable only when security invariants and test assertions match.
 
-### 22.3. Java metric calculator không chuyển unknown thành pass
+### 22.3. Java Metric Calculator Never Converts Unknown to Pass
 
 ```java
 import java.util.OptionalDouble;
@@ -919,7 +919,7 @@ public record ControlTestCounts(long passed, long failed, long unknown) {
         return Math.addExact(Math.addExact(passed, failed), unknown);
     }
 
-    // Chỉ tính số test PASS / tổng eligible khi population được xác minh.
+    // Calculate PASS / total eligible only when population is verified.
     public OptionalDouble passOverEligiblePercent() {
         long total = eligibleCount();
         if (total == 0L) {
@@ -934,9 +934,9 @@ public record ControlTestCounts(long passed, long failed, long unknown) {
 }
 ```
 
-**Điều kiện ngoài class:** dữ liệu đầu vào phải phản ánh **toàn bộ eligible test cases hoặc control instances** trong scope, không chỉ kết quả scanner thu được. Nếu inventory hoặc source validation thất bại, dù công thức ra số vẫn phải gắn **INCONCLUSIVE**. Không khuyến khích dùng trường `passed/eligible` như “risk-free probability”.
+**External preconditions:** input data must reflect **all eligible test cases or control instances** in scope, not just scanner-collected results. If inventory or source validation fails, even if the formula computes a number, status must be **INCONCLUSIVE**. Never use `passed/eligible` as a "risk-free probability."
 
-### 22.4. Metric event mẫu không chứa dữ liệu học viên
+### 22.4. Sample Metric Event Containing Zero Student Data
 
 ```json
 {
@@ -958,40 +958,40 @@ public record ControlTestCounts(long passed, long failed, long unknown) {
 }
 ```
 
-Các giá trị là giả định. **Không đưa JWT, raw response chứa điểm thi hoặc student identifiers vào metric pipeline**; test evidence chi tiết cần lưu nơi hạn chế quyền.
+Values are hypothetical. **Never send JWTs, raw responses with exam scores, or student identifiers into the metric pipeline**; detailed test evidence stays in access-restricted storage.
 
-### 22.5. Observed runtime mapping
+### 22.5. Observed Runtime Mapping
 
-Khi test suite chạy trên commit R nhưng deployment production đang dùng digest D khác, dashboard phải cho thấy **TESTED_NOT_APPLICABLE_TO_CURRENT_RUNTIME** hoặc cần retest. Ngược lại, “R đang ở main branch” không chứng minh R đã deploy.
+When the test suite runs on commit R while production deploys digest D, dashboards must show **TESTED_NOT_APPLICABLE_TO_CURRENT_RUNTIME** or trigger a retest. Conversely, "R is on main branch" does not prove R is deployed.
 
-## 23. Đánh giá độ tin cậy của kết luận (confidence và uncertainty)
+## 23. Assessing Conclusion Confidence and Uncertainty
 
-### 23.1. Ba câu hỏi tách biệt
+### 23.1. Three Separate Questions
 
-- **What was measured?** Metric và kết quả đo là gì?
-- **How reliable is the evidence?** Nguồn/coverage/ground truth có đáng tin?
-- **How far may we generalize?** Kết luận áp dụng đến đâu ngoài test scope?
+- **What was measured?** What is the metric and observed value?
+- **How reliable is the evidence?** Are sources/coverage/ground truth trustworthy?
+- **How far may we generalize?** How far beyond test scope does the conclusion hold?
 
-Một tỷ lệ test pass 100% trên 3 cases có thể hoàn toàn chính xác về 3 cases, nhưng **assurance thấp cho toàn bộ attack surface**.
+A 100% pass rate on 3 cases may be completely accurate for those 3 cases yet carry **low assurance for the full attack surface**.
 
-### 23.2. Các lý do hạn chế confidence
+### 23.2. Sources Limiting Confidence
 
-| Nguồn bất định | Ví dụ |
+| Source of Uncertainty | Example |
 |---|---|
-| **Selection bias** | Chỉ test endpoints dễ hoặc ít critical |
-| **Incomplete population** | Không biết legacy APIs/sidecars |
-| **Measurement error** | Parser đếm sai statuses |
-| **Sparse ground truth** | Ít known malicious events |
-| **Temporal drift** | Test trước major release |
-| **Environmental mismatch** | Test staging khác production IAM/network |
-| **Correlated failures** | Nhiều services cùng phụ thuộc một IdP/region |
-| **Adversarial adaptation** | Attacker đổi technique sau khi detection rule công bố |
-| **Unobserved confounders** | Traffic/security events giảm vì users giảm, không do control |
-| **Missing evidence** | Collector down hoặc report chưa có |
+| **Selection bias** | Testing only easy or low-criticality endpoints |
+| **Incomplete population** | Unaware of legacy APIs/sidecars |
+| **Measurement error** | Parser miscounts statuses |
+| **Sparse ground truth** | Few known malicious events |
+| **Temporal drift** | Tested before a major release |
+| **Environmental mismatch** | Staging differs from production IAM/network |
+| **Correlated failures** | Multiple services depend on one IdP/region |
+| **Adversarial adaptation** | Attackers shift techniques after detection rules become known |
+| **Unobserved confounders** | Traffic/security events dropped because users fell, not controls |
+| **Missing evidence** | Collector down or report unavailable |
 
-### 23.3. Không biến confidence thành số tùy ý
+### 23.3. Never Turn Confidence into Arbitrary Numbers
 
-Gắn `confidence: 0.97` không làm evidence tốt hơn nếu không có phương pháp ước lượng. Có thể dùng mô tả có cấu trúc:
+Attaching `confidence: 0.97` does not strengthen evidence without an estimation method. Use structured descriptions:
 
 ```yaml
 conclusion:
@@ -1010,161 +1010,161 @@ conclusion:
   risk_decision: "ADDITIONAL_VERIFICATION_REQUIRED"
 ```
 
-### 23.4. Thống kê và sự kiện hiếm
+### 23.4. Statistics and Rare Events
 
-Với test events độc lập được chọn ngẫu nhiên đúng mô hình, có thể dùng thống kê để ước lượng sai số. Nhưng security test cases thường được lựa chọn theo risk và adversary behavior **không phải phân phối ngẫu nhiên ổn định**. Không suy từ “0 failures trong 100 synthetic tests” rằng xác suất thực tế của breach bằng 0.
+For properly randomized, independent test events, statistics can estimate error margins. However, security test cases are typically selected by risk and adversary behavior—**not a stationary random distribution**. Never infer from "0 failures in 100 synthetic tests" that real-world breach probability is 0.
 
 ### 23.5. Triangulation
 
-Một claim mạnh hơn khi có bằng chứng bổ sung:
+A claim grows stronger with corroborating evidence:
 
-- Source/config review cho design.
-- Runtime inventory cho applied artifact.
-- Synthetic negative/positive tests cho behavior.
-- Audit/telemetry cho operation.
-- Independent review/sample cho scope và data quality.
+- Source/config reviews for design.
+- Runtime inventory for applied artifacts.
+- Synthetic negative/positive tests for behavior.
+- Audits/telemetry for operation.
+- Independent reviews/sampling for scope and data quality.
 
-Nhưng nhiều bằng chứng từ **cùng một nguồn sai** chưa chắc tăng confidence. Cần chú ý independence và source correlation.
+Yet multiple pieces of evidence from **the same flawed source** do not raise confidence. Pay attention to independence and source correlation.
 
-## 24. Thresholds, risk appetite và control decision rules
+## 24. Thresholds, Risk Appetite, and Control Decision Rules
 
-### 24.1. Target không phải định luật
+### 24.1. Targets Are Not Laws
 
-Một mục tiêu “95% controls compliant” không có nghĩa 5% còn lại được chấp nhận bất kể đó là gì. Threshold nên gắn với **impact, exploitability, control criticality, business requirements và evidence availability** do owner phê duyệt.
+A "95% controls compliant" target does not mean the remaining 5% is acceptable regardless of what it is. Thresholds must align with **impact, exploitability, control criticality, business requirements, and evidence availability** approved by owners.
 
-### 24.2. Nhiều loại threshold
+### 24.2. Types of Thresholds
 
-| Loại | Ví dụ |
+| Type | Example |
 |---|---|
-| **Hard-stop / critical invariant** | Có confirmed cross-tenant leak → escalate ngay |
-| **Coverage target** | Eligible critical APIs cần 100% inventory/test theo policy đã duyệt |
-| **Quality gate** | Collector data missing → metric inconclusive |
-| **Time-bound risk** | Critical remediation vượt ngưỡng SLA theo risk tier |
-| **Trend-based** | KRI tăng nhiều kỳ, cần root-cause review |
-| **Risk-based exception** | Chỉ chấp nhận theo owner, expiry và compensating controls |
-| **Business guardrail** | WAF chặn nhầm traffic hợp lệ vượt ngưỡng được duyệt |
+| **Hard-stop / critical invariant** | Confirmed cross-tenant leak → immediate escalation |
+| **Coverage target** | Eligible critical APIs need 100% inventory/tests per approved policy |
+| **Quality gate** | Missing collector data → metric inconclusive |
+| **Time-bound risk** | Critical remediation exceeds SLA per risk tier |
+| **Trend-based** | KRI rises across consecutive periods; root-cause review needed |
+| **Risk-based exception** | Accepted only with owner, expiry, and compensating controls |
+| **Business guardrail** | WAF false-blocking legitimate traffic exceeds approved threshold |
 
-Các ví dụ không đặt một con số target phổ quát; chương trình thực phải có decision authority và context.
+Examples do not impose universal target numbers; real programs require decision authority and context.
 
-### 24.3. Khi một metric nằm dưới target
+### 24.3. When a Metric Falls Below Target
 
-Không chỉ tô đỏ. Cần biết:
+Do not merely color it red. Determine:
 
-1. Metric/data quality có hợp lệ?
-2. Đây là control design, implementation, operation hay evidence gap?
-3. Affected assets/identities/regions nào? Criticality?
-4. Rủi ro đang tiếp diễn, cần containment hoặc risk acceptance?
-5. Owner/action/deadline/evidence retest nào?
-6. Khi nào update report và escalate?
+1. Are metric and data quality valid?
+2. Is this a control design, implementation, operation, or evidence gap?
+3. Which assets/identities/regions are affected, and at what criticality?
+4. Is risk ongoing, requiring containment or risk acceptance?
+5. Who is the owner, action, deadline, and retest evidence?
+6. When to update reports and escalate?
 
-### 24.4. Một hard failure không được trung bình hóa
+### 24.4. Hard Failures Must Never Be Averaged Away
 
-Giả sử 99 of 100 security test cases pass, nhưng một test failed là “student tenant A có thể đọc toàn bộ bài thi tenant B”. Không chấp nhận report “99% hiệu quả” rồi coi control green. **Security invariant failure** cần được trình bày rõ và triage theo severity/exposure.
+Suppose 99 of 100 security test cases pass, while the 1 failing test shows "student tenant A can read all exam results of tenant B." Never accept a "99% effective" green report. **Security invariant failures** must surface clearly and triage by severity/exposure.
 
-### 24.5. Tiêu chí dừng tự động hóa
+### 24.5. Automation Stop Criteria
 
-Một automation thấy failed tests có thể mở finding, đánh dấu risk và đề xuất change; nó **không mặc nhiên có quyền khóa production, xóa data hoặc sửa cloud policies**. Automated containment/remediation phải có authorization, guardrails, audit và stop conditions phù hợp.
+Automation spotting failed tests can open findings, flag risks, and propose changes; it **does not automatically hold authority to shut down production, delete data, or alter cloud policies**. Automated containment/remediation requires proper authorization, guardrails, auditing, and stop conditions.
 
-## 25. Dashboard cho từng nhóm người sử dụng
+## 25. Dashboards for Each Stakeholder Group
 
-Không phải ai cũng cần cùng mức chi tiết. Một dashboard tốt cho phép từ **risk-level status** đi tới **control evidence/finding** mà không làm lộ PII hoặc thông tin có thể hỗ trợ kẻ tấn công.
+Not everyone needs the same level of detail. A good dashboard lets readers navigate from **risk-level status** to **control evidence/findings** without exposing PII or information aiding attackers.
 
-### 25.1. Lãnh đạo/quản trị rủi ro
+### 25.1. Leadership / Risk Governance
 
-Cần thấy:
+Needs to see:
 
-- Các risk objectives trọng yếu và security-control outcome.
-- Material failed controls, affected business processes, owner và quyết định.
-- Scope/coverage/evidence confidence, **unknowns**.
-- Trend của risk treatment và overdue corrective actions.
-- Thay đổi lớn: cloud/vendor/CI release/incident sau kỳ đánh giá.
-- Business impact và trade-offs, không chỉ dashboard màu.
+- Core risk objectives and security-control outcomes.
+- Material failed controls, affected business processes, owners, and decisions.
+- Scope/coverage/evidence confidence, and **unknowns**.
+- Trends in risk treatment and overdue corrective actions.
+- Major changes: cloud/vendor/CI releases/incidents since last review.
+- Business impact and trade-offs, not just colored tiles.
 
-Một câu tóm tắt tốt:
+A sound summary statement:
 
-> “Dữ liệu điểm thi: 2/20 critical entry points chưa đạt negative authorization tests; 5 chưa có evidence áp dụng cho release hiện tại. Owner đã tạm hạn chế một route và đang kiểm queue/worker. Chưa đủ căn cứ kết luận tenant isolation được bảo đảm toàn bộ.”
+> "Exam grade data: 2/20 critical entry points failed negative authorization tests; 5 lack evidence applicable to the current release. Owners temporarily restricted one route and are inspecting queues/workers. Insufficient basis to conclude tenant isolation is fully assured."
 
-### 25.2. Security assurance/GRC
+### 25.2. Security Assurance / GRC
 
-Cần mapping requirements/controls, evidence provenance, population, testing, issue tracking, vendor CUECs, exceptions, audit trail và report period. Có khả năng xuất restricted evidence package theo quyền.
+Needs requirement/control mappings, evidence provenance, populations, testing, issue tracking, vendor CUECs, exceptions, audit trails, and reporting periods—with ability to export restricted evidence packages per access rights.
 
-### 25.3. Engineering/SRE
+### 25.3. Engineering / SRE
 
-Cần service/artifact-level metrics, failing test IDs, collector health, drift, deployment changes, queue/retry effects, network/policy state, remediation tasks, near-real-time alerts và cách reproducing trong môi trường có phép.
+Needs service/artifact-level metrics, failing test IDs, collector health, drift, deployment changes, queue/retry effects, network/policy states, remediation tasks, near-real-time alerts, and authorized reproduction steps.
 
-### 25.4. SOC/incident response
+### 25.4. SOC / Incident Response
 
-Cần detection coverage, known-event tests, alert delivery, triage backlog, control degraded signals và incident response outcomes. Report “0 alerts” phải hiển thị **source health và coverage**, không chỉ số đếm.
+Needs detection coverage, known-event tests, alert delivery, triage backlogs, degraded-control signals, and incident response outcomes. "0 alerts" reports must show **source health and coverage**, not counts alone.
 
-### 25.5. Auditor/khách hàng
+### 25.5. Auditors / Customers
 
-Cần scope, criteria, period, method, limitations, evidence references và findings/closure status. Không tự công khai secrets, student records hoặc raw exploit logs. External assurance statements phải đúng quyền và report language.
+Need scope, criteria, period, methods, limitations, evidence references, and finding/closure statuses. Never expose secrets, student records, or raw exploit logs. External assurance statements must respect authority and approved wording.
 
-### 25.6. Mẫu dashboard executive dạng bảng
+### 25.6. Tabular Executive Dashboard Template
 
-| Control objective | Coverage | Behavior evidence | Data quality | Status | Action |
+| Control Objective | Coverage | Behavior Evidence | Data Quality | Status | Action |
 |---|---|---|---|---|---|
-| Tenant isolation | 20 eligible critical paths, 13 tested-pass, 2 fail, 5 unknown | Negative/positive fixtures | Current nhưng scope thiếu | **FAILED_IN_TEST_SCOPE** | Contain + fix + expand tests |
-| Privileged MFA | Human admin paths đã inventory một phần | Login negative tests một subset | Incomplete population | **INCONCLUSIVE** | Reconcile break-glass paths |
+| Tenant isolation | 20 eligible critical paths, 13 tested-pass, 2 fail, 5 unknown | Negative/positive fixtures | Current but incomplete scope | **FAILED_IN_TEST_SCOPE** | Contain + fix + expand tests |
+| Privileged MFA | Human admin paths partially inventoried | Login negative tests on subset | Incomplete population | **INCONCLUSIVE** | Reconcile break-glass paths |
 | Detection pipeline | 9/10 expected sources active | 8 synthetic alerts delivered | One collector gap | **DEGRADED** | Restore collector + replay |
-| Patch runtime | 90/95 assets verified current | Runtime version/image digest | Five unverified ephemeral workloads | **PARTIAL** | Update inventory + assess exposures |
-| Restore readiness | One isolated staging restore pass | App workflow tests partial | No production failover test | **LIMITED_VERIFICATION** | Plan controlled follow-up |
+| Patch runtime | 90/95 assets verified current | Runtime versions/image digests | Five unverified ephemeral workloads | **PARTIAL** | Update inventory + assess exposures |
+| Restore readiness | One isolated staging restore pass | Partial app workflow tests | No production failover test | **LIMITED_VERIFICATION** | Plan controlled follow-up |
 
-**Số liệu là giả định cho đào tạo.** Không dùng các số này làm benchmark hay tiêu chí bắt buộc.
+**Numbers are hypothetical for training.** Never use them as benchmarks or mandatory criteria.
 
-### 25.7. Chú thích được nhìn thấy ngay
+### 25.7. Annotations Must Be Immediately Visible
 
-Dashboard nên hiển thị as-of time, covered environments, metric specification version, source health, excluded population, last verification, owner và drill-down link. Không chôn những giới hạn này trong một phụ lục mà người ra quyết định không đọc.
+Dashboards should display as-of time, covered environments, metric specification version, source health, excluded populations, last verification, owner, and drill-down links. Never bury these limitations in an appendix decision-makers never read.
 
-## 26. Phân tích xu hướng và chứng minh cải tiến thật
+## 26. Trend Analysis and Proving Genuine Improvement
 
-### 26.1. Before/after có thể bị confounding
+### 26.1. Before/After Comparisons Can Be Confounded
 
-Sau khi bật WAF, requests bị chặn tăng. Có thể do WAF hoạt động, nhưng cũng có thể do traffic xấu tăng, rule false positives hoặc client retries. Để đánh giá hiệu quả cần kiểm **known malicious test outcomes, legitimate user impact và exposure changes**.
+After enabling a WAF, blocked requests spike. That may show the WAF working, or rising malicious traffic, false-positive rules, or client retries. Assessing effectiveness requires checking **known malicious test outcomes, legitimate user impact, and exposure shifts**.
 
-### 26.2. Phân nhóm để tránh trung bình che lỗi
+### 26.2. Segment to Prevent Averages from Masking Failures
 
-Ví dụ tỷ lệ verified patching chung tăng từ 85% lên 95% sau khi bổ sung 100 low-risk workloads, nhưng critical internet-facing servers vẫn chưa cập nhật. Báo cáo theo **asset criticality và threat relevance** thay vì một headline số đẹp.
+For example, overall verified patching rises from 85% to 95% after adding 100 low-risk workloads, while critical internet-facing servers remain unpatched. Report by **asset criticality and threat relevance** rather than one pretty headline number.
 
-### 26.3. Simpson's paradox và denominator shifts
+### 26.3. Simpson's Paradox and Denominator Shifts
 
-Một aggregate metric có thể tăng dù mỗi nhóm critical/high đều giảm, do tỷ trọng nhóm ít rủi ro thay đổi. Khi so các kỳ, giữ ổn định hoặc giải thích population/cohort/weighting, đặc biệt với hệ thống auto-scaling và thay đổi scope.
+An aggregate metric can rise even while every critical/high group falls, simply because low-risk share grew. When comparing periods, keep populations/cohorts/weights stable or explain shifts—especially with auto-scaling and scope changes.
 
-### 26.4. Kiểm thời gian can thiệp
+### 26.4. Verify Intervention Timing
 
-Nếu muốn biết một control fix có hiệu lực, cần xác định **khi nào thực sự deploy/applied**, kết quả before/after trong scope và thay đổi cùng lúc (traffic, threat landscape, user roles, logging schema). Một reduction trong incidents sau fix không tự chứng minh causal impact nếu không có ground truth hoặc so sánh phù hợp.
+To tell whether a control fix worked, pinpoint **when it was actually deployed/applied**, in-scope before/after results, and concurrent shifts (traffic, threat landscape, user roles, logging schemas). A drop in incidents post-fix does not prove causal impact without ground truth or proper comparison.
 
-### 26.5. Không tạo incentive sai
+### 26.5. Avoid Creating Perverse Incentives
 
-Chỉ đo “số findings đóng trong tháng” có thể khiến team đóng ticket thiếu evidence, chia findings, giảm severity hoặc tránh scan. Tốt hơn là đo **verified fixes, exposure age, critical residual risk, recurrence và evidence quality**.
+Measuring only "findings closed this month" pushes teams to close tickets without evidence, split findings, downgrade severities, or avoid scanning. Measure **verified fixes, exposure age, critical residual risk, recurrence, and evidence quality** instead.
 
-### 26.6. Metric retrospective review
+### 26.6. Metric Retrospective Reviews
 
-Định kỳ hỏi:
+Periodically ask:
 
-- Metric còn phù hợp risk scenario hiện tại?
-- Denominator có thay đổi? Có blind spots mới?
-- Có bằng chứng metric bị game hoặc gây unwanted behavior?
-- Một tăng/giảm có được phản ánh bởi independent tests?
-- Có cần retirement metric, thay spec và preserve historical comparability?
+- Does the metric still fit current risk scenarios?
+- Did the denominator shift? Are there new blind spots?
+- Is there evidence of metric gaming or unwanted behaviors?
+- Are increases/decreases corroborated by independent tests?
+- Should metrics be retired, specs updated, and historical comparability preserved?
 
-Metrics là sản phẩm cần bảo trì, không phải dashboards tạo một lần.
+Metrics are products requiring maintenance, not one-off dashboards.
 
-## 27. Evidence record và assurance case cho một metric
+## 27. Evidence Records and the Assurance Case for a Metric
 
-Một dashboard có thể hiện màu/giá trị, nhưng audit và security assurance cần biết **bằng chứng nào tạo ra số đó**.
+A dashboard displays colors/values, yet audits and security assurance require knowing **which evidence produced each number**.
 
-### 27.1. Claim–argument–evidence
+### 27.1. Claim–Argument–Evidence
 
-**Claim:** “Trong release R, report API từ chối hành vi xuất dữ liệu ngoài tenant trong các entry points đã kiểm.”
+**Claim:** "In release R, the report API denies cross-tenant data export attempts across tested entry points."
 
-**Argument:** Các routes trong inventory thuộc scope có server-side object authorization; negative tests không tạo DB/queue/storage side effects; active runtime version trùng với bản được kiểm.
+**Argument:** In-scope inventoried routes enforce server-side object authorization; negative tests produce zero DB/queue/storage side effects; active runtime version matches the tested build.
 
-**Evidence:** Entry point inventory + metadata, source/release/digest, authorization test outputs, DB/queue/object state, audit events, reviewer record, timestamps.
+**Evidence:** Entry-point inventory + metadata, source/release/digest, authorization test outputs, DB/queue/object state, audit events, reviewer records, timestamps.
 
-**Limitation:** Các paths ngoài inventory, vendor signed links hoặc DR region chưa có tests **không được kết luận an toàn**.
+**Limitation:** Uninventoried paths, vendor signed links, or untested DR regions **cannot be concluded safe**.
 
-### 27.2. Evidence record YAML
+### 27.2. Evidence Record YAML
 
 ```yaml
 evidence_id: "EV-CTRL-EFF-DEMO-027"
@@ -1214,44 +1214,44 @@ retest_trigger:
   - "release-or-authorization-policy-change"
 ```
 
-Các placeholders là chủ ý; không coi ví dụ này là kết quả kiểm định thật. Khi đưa vào hệ thống metrics, cần kiểm source accuracy, protected storage và quyền truy xuất.
+Placeholders are intentional; never treat this example as real validation results. In live metric systems, verify source accuracy, protected storage, and access controls.
 
-### 27.3. Evidence đủ cấp độ nào?
+### 27.3. What Level Does Each Evidence Type Support?
 
-| Loại | Claim có thể hỗ trợ |
+| Type | Claim It Can Support |
 |---|---|
-| Policy/architecture | Control được yêu cầu/thiết kế |
-| CI/source config | Mechanism được mã hóa trong một revision |
-| Deployment/runtime inventory | Mechanism được deploy vào những workloads đã quan sát |
-| Synthetic positive/negative tests | Behavior thỏa test cases trong scope |
-| Operational logs | Có observed events/outcomes trong kỳ, nếu collection đủ |
-| Independent review | Tăng khả năng đánh giá scope, method và reliability |
-| Risk treatment record | Chủ sở hữu đã quyết định xử lý phần còn lại |
+| Policy/architecture | Control is required/designed |
+| CI/source config | Mechanism is coded in a revision |
+| Deployment/runtime inventory | Mechanism is deployed on observed workloads |
+| Synthetic positive/negative tests | Behavior satisfies test cases in scope |
+| Operational logs | Events/outcomes observed in period, if collection is complete |
+| Independent review | Increases confidence in scope, method, and reliability |
+| Risk treatment record | Owner decided how to handle remaining exposure |
 
-Không có một evidence item nào tự thay được tất cả tầng thiết kế → implementation → operation → outcome.
+No single evidence item replaces the entire chain design → implementation → operation → outcome.
 
-### 27.4. Chất lượng evidence
+### 27.4. Evidence Quality
 
-Một record tốt nêu rõ **relevance, source provenance, temporal freshness, completeness, integrity, reproducibility, test environment, independent review và known limitations**. Artifact hash chỉ giúp kiểm bytes, không xác nhận metric interpretation đúng.
+A strong record states **relevance, source provenance, temporal freshness, completeness, integrity, reproducibility, test environment, independent review, and known limitations**. An artifact hash verifies bytes only, not whether metric interpretation is sound.
 
-## 28. Từ metric thành action: quy trình continuous control assurance
+## 28. From Metrics to Action: Continuous Control Assurance Process
 
-### 28.1. Runbook xử lý control degradation
+### 28.1. Control Degradation Runbook
 
-1. **Nhận tín hiệu:** metric dưới target, negative test failed, data source missing, incident, drift hoặc change trigger.
-2. **Xác thực dữ liệu:** nguồn/collector và denominator đáng tin? Có schema/version change?
-3. **Đối chiếu security objective:** control nào, risk nào, business/data impact nào?
-4. **Phân loại:** actual control failure, design gap, implementation gap, evidence gap hay false signal?
-5. **Triage severity:** critical paths, exploitability, exposure, affected tenants và time window.
-6. **Quyết định tạm:** containment/mitigation/monitoring có thẩm quyền khi rủi ro tiếp diễn.
-7. **Giao owner:** app/platform/SOC/risk owner, deadline và expected acceptance.
-8. **Khắc phục root cause:** code, configuration, process, inventory hoặc monitoring pipeline.
-9. **Kiểm chứng lại:** negative/positive tests, observed runtime, cross-source evidence.
-10. **Cập nhật claim/dashboard:** status mới đúng phạm vi, open risks và limitation.
-11. **Post-action review:** xem metric có tạo false confidence hoặc incentive sai không.
-12. **Theo dõi regression:** change triggers, expiry và giám sát liên tục.
+1. **Receive signal:** metric below target, negative test failure, missing data source, incident, drift, or change trigger.
+2. **Validate data:** are sources/collectors and denominator trustworthy? Any schema/version change?
+3. **Map to security objective:** which control, risk, and business/data impact?
+4. **Classify:** actual control failure, design gap, implementation gap, evidence gap, or false signal?
+5. **Triage severity:** critical paths, exploitability, exposure, affected tenants, and time window.
+6. **Interim decision:** authorized containment/mitigation/monitoring if risk persists.
+7. **Assign owner:** app/platform/SOC/risk owner, deadline, and expected acceptance.
+8. **Fix root cause:** code, configuration, process, inventory, or monitoring pipeline.
+9. **Re-verify:** negative/positive tests, observed runtime, cross-source evidence.
+10. **Update claim/dashboard:** scoped new status, open risks, and limitations.
+11. **Post-action review:** check whether the metric created false confidence or perverse incentives.
+12. **Monitor regression:** change triggers, expiry, and continuous monitoring.
 
-### 28.2. Quy trình xử lý dạng sơ đồ
+### 28.2. Workflow Diagram
 
 ```mermaid
 flowchart TD
@@ -1272,60 +1272,60 @@ flowchart TD
     DEC -->|Yes in scope| OK["Scoped verification + monitor for drift"]
 ```
 
-### 28.3. Trạng thái chuẩn nội bộ
+### 28.3. Standard Internal Statuses
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| **NOT_DEFINED** | Control objective/metric chưa được xác lập |
-| **NOT_MEASURED** | Chưa có phép đo trong scope |
-| **CURRENT_UNVERIFIED** | Source còn cập nhật nhưng chưa có test/effectiveness evidence |
-| **VERIFIED_IN_SCOPE** | Có bằng chứng cho test/claim trong scope hiện tại |
-| **PARTIALLY_VERIFIED** | Một phần được chứng minh, còn gaps |
-| **FAILED** | Có behavior/requirement failure được xác nhận |
-| **DEGRADED** | Control/coverage yếu hơn mức yêu cầu |
-| **INCONCLUSIVE** | Test/evidence không đủ để đánh giá |
-| **STALE** | Evidence không còn áp dụng sau change/elapsed period |
-| **MITIGATED_PENDING_FIX** | Control bù đắp áp dụng và cần root-cause fix |
-| **RETEST_PENDING** | Fix được claim nhưng chưa verified |
-| **EXCEPTION_APPROVED_UNTIL** | Risk owner chấp thuận có điều kiện và expiry |
+| **NOT_DEFINED** | Control objective/metric not yet established |
+| **NOT_MEASURED** | No measurement exists in scope |
+| **CURRENT_UNVERIFIED** | Source is fresh yet lacks test/effectiveness evidence |
+| **VERIFIED_IN_SCOPE** | Evidence supports test/claim within current scope |
+| **PARTIALLY_VERIFIED** | Partially proven; gaps remain |
+| **FAILED** | Confirmed behavior/requirement failure |
+| **DEGRADED** | Control/coverage weaker than required |
+| **INCONCLUSIVE** | Test/evidence insufficient to evaluate |
+| **STALE** | Evidence no longer applies after change/elapsed period |
+| **MITIGATED_PENDING_FIX** | Compensating control active; root-cause fix needed |
+| **RETEST_PENDING** | Fix claimed but not yet verified |
+| **EXCEPTION_APPROVED_UNTIL** | Risk owner conditionally approved with expiry |
 
-Không viết `VERIFIED_IN_SCOPE` khi còn confirmed failed test của cùng invariant mà không có risk/exception treatment minh bạch.
+Never write `VERIFIED_IN_SCOPE` while a confirmed failed test of the same invariant remains unaddressed without transparent risk/exception treatment.
 
-### 28.4. CAPA có evidence
+### 28.4. Evidenced CAPA
 
-Một corrective action không được coi đã hoàn tất vì ticket Closed, PR merged, image built hoặc provider nói “resolved”. Cần **affected runtime hiện tại, test acceptance, coverage, data quality và independent review** phù hợp severity.
+A corrective action is never complete because a ticket Closed, PR merged, image built, or provider said "resolved." Severity-appropriate verification requires **current affected runtime, test acceptance, coverage, data quality, and independent review**.
 
-### 28.5. Vai trò và quyền quyết định
+### 28.5. Roles and Decision Rights
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Business/risk owner** | Chấp nhận mức rủi ro, ưu tiên bảo vệ nghiệp vụ, phê duyệt exception |
-| **Control owner** | Thiết kế/vận hành control, xử lý findings |
-| **Security Assurance/GRC** | Metric contract, criteria, claims, evidence quality và reporting |
-| **Application/AppSec** | Logic authz, SDLC, data flows, tests và releases |
-| **Platform/SRE** | Runtime inventory, IAM/cloud/network, logging/backup, SLO |
-| **SOC/IR** | Detection quality, incident/containment, alert triage |
-| **Data/Privacy owner** | Retention, PII, classification và data handling |
-| **Independent assessor/audit** | Đánh giá bằng chứng/kết luận theo authority và scope |
+| **Business/risk owner** | Accepts risk levels, prioritizes business protection, approves exceptions |
+| **Control owner** | Designs/operates controls, resolves findings |
+| **Security Assurance/GRC** | Metric contracts, criteria, claims, evidence quality, and reporting |
+| **Application/AppSec** | Authz logic, SDLC, data flows, tests, and releases |
+| **Platform/SRE** | Runtime inventory, IAM/cloud/network, logging/backups, SLOs |
+| **SOC/IR** | Detection quality, incidents/containment, alert triage |
+| **Data/Privacy owner** | Retention, PII, classification, and data handling |
+| **Independent assessor/audit** | Evaluates evidence/conclusions per authority and scope |
 | **Metrics platform owner** | Collection quality, pipeline health, query versioning |
 
-### 28.6. Đường escalation
+### 28.6. Escalation Path
 
-Nếu phát hiện dữ liệu thật bị lộ hoặc actor đang khai thác, chuyển theo incident response procedure chứ không chờ cuộc họp metrics tháng. Nếu chỉ là missing test evidence, mở assurance gap có owner và deadline. **Một dashboard không có quyền tự thay quyết định risk/incident command**.
+If real data exposure or active exploitation is discovered, escalate immediately via incident response procedures rather than waiting for monthly metrics reviews. If it is merely missing test evidence, open an assurance gap with owner and deadline. **Dashboards never supersede risk/incident command decisions.**
 
-## 29. Case study xuyên suốt: 0 alerts nhưng vẫn có cross-tenant export
+## 29. End-to-End Case Study: 0 Alerts Yet Cross-Tenant Export Still Occurs
 
-### 29.1. Kiến trúc giả định
+### 29.1. Hypothetical Architecture
 
-Nền tảng `learning-platform` có:
+The `learning-platform` includes:
 
-- `identity-service`/IdP, JWT/OIDC cho user roles.
-- `exam-api` cho submissions.
-- `result-api` cho grades.
-- `report-api` cho export requests.
-- PostgreSQL cho job metadata và student results.
-- Queue và `report-worker` xử lý PDF bất đồng bộ.
-- Cloud object storage và signed links.
+- `identity-service`/IdP, JWT/OIDC for user roles.
+- `exam-api` for submissions.
+- `result-api` for grades.
+- `report-api` for export requests.
+- PostgreSQL for job metadata and student results.
+- Queue and `report-worker` for asynchronous PDF generation.
+- Cloud object storage and signed links.
 - Kubernetes primary + recovery region.
 - App audit → collector → SIEM/detection → SOC.
 
@@ -1346,349 +1346,349 @@ flowchart LR
     DL --> L
 ```
 
-### 29.2. Báo cáo lúc đầu
+### 29.2. Initial Report
 
-Tất cả số liệu dưới đây **là dữ liệu giả định phục vụ học**.
+All numbers below are **hypothetical data for learning**.
 
-| Chỉ số được báo | Giá trị | Vấn đề |
+| Reported Indicator | Value | Issue |
 |---|---:|---|
-| CI security scan success | 99% | Không mapping tới deployed digest |
-| API security test pass rate | 96% | Denominator chỉ từ 50 tests, legacy paths excluded |
-| Unauthorized access alerts | 0 | Collector region B mất dữ liệu 12 giờ |
-| MFA enrolled admins | 100% | Break-glass paths chưa test enforcement |
-| Patch compliant assets | 95% | Chưa inventory CronJobs/autoscaled workloads |
-| Incident tickets closed | 100% | Một remediation chưa retest |
+| CI security scan success | 99% | Not mapped to deployed digests |
+| API security test pass rate | 96% | Denominator only 50 tests; legacy paths excluded |
+| Unauthorized access alerts | 0 | Region B collector lost data for 12 hours |
+| MFA enrolled admins | 100% | Break-glass paths lack enforcement tests |
+| Patch compliant assets | 95% | CronJobs/autoscaled workloads uninventoried |
+| Incident tickets closed | 100% | One remediation awaits retest |
 
-Trong một test được ủy quyền dùng dữ liệu giả, teacher tenant A gọi `POST /api/v1/reports/export` với class ID thuộc tenant B. HTTP API trả `403`, nhưng một job trái quyền đã được tạo và đưa vào queue. Worker xử lý job, lưu PDF và sinh signed URL. Monitoring rule không alert vì parser thiếu trường ownership và một số logs không tới SIEM.
+During an authorized test using synthetic data, tenant A's teacher calls `POST /api/v1/reports/export` with a class ID belonging to tenant B. The HTTP API returns `403`, yet an unauthorized job is inserted and queued. The worker processes the job, saves the PDF, and generates a signed URL. Monitoring rules fail to alert because the parser lacks the ownership field and some logs never reach SIEM.
 
-### 29.3. Xác định vì sao hiệu quả bị báo sai
+### 29.3. Identifying Why Effectiveness Was Misreported
 
-1. **Metric specification lỗi:** “API security pass rate” không định nghĩa đúng eligible entry points và side effects.
-2. **Inventory thiếu:** API v1 và async worker không được tính vào population.
-3. **Test assertion yếu:** chỉ kiểm HTTP 403.
-4. **Preventive control thiếu:** authorization thực hiện sau khi tạo job.
-5. **Detective control thiếu:** audit/schema không có actor→resource→tenant mapping.
-6. **Data quality gap:** collector region B bị ngắt.
-7. **Assurance claim quá rộng:** kết quả test nhỏ được dùng kết luận toàn nền tảng.
+1. **Faulty metric spec:** "API security pass rate" failed to define eligible entry points and side effects.
+2. **Incomplete inventory:** API v1 and async workers were excluded from population.
+3. **Weak test assertion:** checked HTTP 403 only.
+4. **Missing preventive control:** authorization ran after creating the job.
+5. **Missing detective control:** audit/schema lacked actor→resource→tenant mapping.
+6. **Data quality gap:** region B collector was disconnected.
+7. **Overbroad assurance claim:** small test results were used to claim platform-wide safety.
 
-### 29.4. Viết lại security objectives và test
+### 29.4. Rewriting Security Objectives and Tests
 
-**OBJ-01:** Actor ngoài tenant không thể yêu cầu tạo/tải báo cáo của tenant khác.
+**OBJ-01:** Cross-tenant actors cannot request or download another tenant's reports.
 
-**OBJ-02:** Denied requests không tạo unauthorized DB rows, queue events, file hoặc signed link.
+**OBJ-02:** Denied requests never create unauthorized DB rows, queue events, files, or signed links.
 
-**OBJ-03:** Nếu thử nghiệm có known unauthorized success, audit pipeline phát đủ fields và detection đưa đến triage đúng.
+**OBJ-03:** If a test triggers a known unauthorized success, the audit pipeline emits full fields and detection routes accurately to triage.
 
-**OBJ-04:** Các routes/worker/region cần thiết nằm trong inventory và có owner/release mapping.
+**OBJ-04:** Required routes/workers/regions sit in inventory with owners and release mappings.
 
-**OBJ-05:** Hệ thống vẫn cho phép user hợp lệ xuất báo cáo đúng tenant trong thời gian/điều kiện nghiệp vụ cho phép.
+**OBJ-05:** Valid users can still export reports for their own tenant within allowed business times/conditions.
 
-### 29.5. Ma trận verification
+### 29.5. Verification Matrix
 
-| Test ID | Điều kiện | Expected | Assurance cần |
+| Test ID | Condition | Expected | Assurance Needed |
 |---|---|---|---|
-| ME-01 | Teacher A export class A | Allowed, đúng dữ liệu/tenant | Positive control |
-| ME-02 | Teacher A export class B | Denied, không tạo job | Negative + DB |
-| ME-03 | Event giả cross-tenant bị replay qua queue | Worker không tạo PDF | Async control |
-| ME-04 | Download link tenant B dùng token A | Denied theo policy | Storage/download |
-| ME-05 | API v1/v2 và internal routes | Không bypass trong scope | Coverage |
-| ME-06 | Synthetic audit unauthorized attempt/success fixture | Source→SIEM→alert valid | Detection |
-| ME-07 | Collector region B không nhận event | Metric status DEGRADED/INCONCLUSIVE | Data quality |
-| ME-08 | Release R mới | Tested digest bằng deployed digest | Applicability |
+| ME-01 | Teacher A exports class A | Allowed, accurate data/tenant | Positive control |
+| ME-02 | Teacher A exports class B | Denied, zero job created | Negative + DB |
+| ME-03 | Synthetic cross-tenant event replayed via queue | Worker does not create PDF | Async control |
+| ME-04 | Tenant B download link accessed with token A | Denied per policy | Storage/download |
+| ME-05 | API v1/v2 and internal routes | No bypasses in scope | Coverage |
+| ME-06 | Synthetic unauthorized attempt/success audit fixture | Source→SIEM→alert valid | Detection |
+| ME-07 | Region B collector stops receiving events | Metric status DEGRADED/INCONCLUSIVE | Data quality |
+| ME-08 | New release R | Tested digest equals deployed digest | Applicability |
 | ME-09 | Worker retry/duplicate message | Idempotent business outcome | Integrity |
-| ME-10 | CronJob/DR workload với config cũ | Được inventory và kiểm theo policy | Drift coverage |
-| ME-11 | Revoked privileged token | Denied theo token lifecycle design | IAM control |
-| ME-12 | Hệ thống ngắt report export | Exam submission vẫn hoạt động | Availability guardrail |
+| ME-10 | CronJob/DR workload with old config | Inventoried and checked per policy | Drift coverage |
+| ME-11 | Revoked privileged token | Denied per token lifecycle design | IAM control |
+| ME-12 | System disables report export | Exam submission stays operational | Availability guardrail |
 
-### 29.6. Thiết kế metric mới
+### 29.6. Designing New Metrics
 
-| Metric | Cách đo và tiêu chí |
+| Metric | Measurement and Criteria |
 |---|---|
-| **Eligible entry point inventory coverage** | So gateway, source routes, workers, storage links với active runtime inventory |
-| **Negative/positive test evidence coverage** | Đếm tất cả eligible paths, tách PASS/FAIL/UNKNOWN |
-| **Side-effect prevention** | DB/queue/storage snapshots và bounded async verification |
+| **Eligible entry point inventory coverage** | Compare gateway, source routes, workers, storage links against active runtime inventory |
+| **Negative/positive test evidence coverage** | Count all eligible paths; separate PASS/FAIL/UNKNOWN |
+| **Side-effect prevention** | DB/queue/storage snapshots and bounded async verification |
 | **Detection hypothesis coverage** | Known events + end-to-end alert delivery + parser schema |
-| **Collector health** | Expected sources × region, last event/heartbeat, error window |
+| **Collector health** | Expected sources × regions, last event/heartbeat, error windows |
 | **Release verification** | Tested artifact digest = deployed artifact digest |
-| **Critical open findings** | Security invariant failures có owner, age, actions |
-| **Residual risk** | Unverified API versions/regions/tokens và exception expiry |
+| **Critical open findings** | Security invariant failures with owners, ages, actions |
+| **Residual risk** | Unverified API versions/regions/tokens and exception expiries |
 
-### 29.7. Kết quả giả định sau kiểm thử
+### 29.7. Hypothetical Post-Test Results
 
-Inventory được reconciled có 20 critical entry points:
+Reconciled inventory has 20 critical entry points:
 
-- 13 pass đủ negative/positive tests trong scope.
-- 2 confirmed fail, gồm API v1 và một worker.
-- 5 chưa verify.
+- 13 pass full negative/positive tests in scope.
+- 2 confirmed fail, including API v1 and one worker.
+- 5 unverified.
 
-**13/20 = 65%** eligible critical entry points có bằng chứng test pass. **2 failures** phải hiển thị thành material findings. **5 unknown** phải có owner/kế hoạch kiểm, không coi là pass; không dùng `13/(13+2)≈86,7%` như coverage toàn bộ.
+**13/20 = 65%** of eligible critical entry points have passing test evidence. **2 failures** must display as material findings. **5 unknowns** need owners/test plans, never counted as passing; never report `13/(13+2) ≈ 86.7%` as overall coverage.
 
-### 29.8. Remediation với evidence
+### 29.8. Evidenced Remediation
 
-| Finding | Hành động có thể xem xét | Acceptance/retest |
+| Finding | Potential Action | Acceptance/Retest |
 |---|---|---|
-| Authz sau DB side effect | Đưa kiểm quyền vào trusted server-side boundary trước operation | Negative tests + no job/file side effects |
-| Worker thiếu ownership check | Validate job binding/state, tenant authorization policy | Queue replay/duplicate test |
-| API v1 không được inventory | Discovery từ runtime/routes, deprecation/guardrail | Coverage reconciliation |
-| Detection thiếu fields | Review event schema, rule/parser và correlation | Synthetic known-case pipeline test |
-| Collector mất dữ liệu | Restore source, health alert và backfill khi có thể | Freshness/coverage evidence |
-| Release khác test | Enforce digest/provenance mapping | Actual running digest verification |
-| MFA break-glass unknown | Review identity paths và time-bound privileges | Effective invalid/valid login tests |
+| Authz after DB side effect | Move authorization to trusted server-side boundary before operations | Negative tests + zero job/file side effects |
+| Worker lacks ownership check | Validate job binding/state and tenant authorization policy | Queue replay/duplicate tests |
+| API v1 uninventoried | Runtime/route discovery, deprecation/guardrails | Coverage reconciliation |
+| Detection missing fields | Review event schema, rules/parsers, and correlation | Synthetic known-case pipeline test |
+| Collector dropping data | Restore source, health alerts, and backfill where possible | Freshness/coverage evidence |
+| Release differs from tested | Enforce digest/provenance mapping | Actual running digest verification |
+| MFA break-glass unknown | Review identity paths and time-bound privileges | Effective invalid/valid login tests |
 
-### 29.9. Cách báo cáo cho lãnh đạo
+### 29.9. Reporting to Leadership
 
-**Không phù hợp:** “Mức độ bảo mật chung đạt 96%, chưa có sự cố.”
+**Inappropriate:** "Overall security is 96% with zero incidents."
 
-**Có căn cứ hơn:** “Trong 20 critical entry points được inventory, 13 có bằng chứng test pass trong phạm vi, 2 bị xác nhận authorization failure và 5 chưa kiểm chứng. Detection telemetry có khoảng thiếu ở region B, nên không thể kết luận không có unauthorized activity chỉ từ số 0 alerts. Hành động ưu tiên là hạn chế các đường nguy cơ, sửa authz/worker, kiểm side effects và phục hồi logging; trạng thái sẽ được cập nhật sau retest trên runtime đã deploy.”
+**Better grounded:** "Out of 20 inventoried critical entry points, 13 have passing test evidence in scope, 2 have confirmed authorization failures, and 5 remain unverified. Detection telemetry has a gap in region B, so zero alerts cannot be interpreted as zero unauthorized activity. Priority actions are restricting risky paths, fixing authz/workers, verifying side effects, and restoring logging; statuses will update after retesting deployed runtime."
 
-### 29.10. Bài học về causal inference
+### 29.10. Lesson on Causal Inference
 
-Sau khi sửa API, số unauthorized exports giảm trong bộ tests có phép. Đây là evidence mạnh hơn về **behavior đối với kịch bản đã thử**. Không được suy “nguy cơ rò rỉ tổng thể giảm 65%” chỉ từ điểm coverage. Để ước lượng rủi ro tài chính/thiệt hại cần mô hình, dữ liệu và assumptions riêng, không gộp vào pass rate.
+After fixing the API, unauthorized exports drop in authorized tests. That is stronger evidence about **behavior for the tested scenarios**. Never extrapolate "overall leak risk fell 65%" solely from coverage scores. Estimating financial/damage risk requires dedicated models, data, and assumptions rather than conflating with pass rates.
 
-## 30. Sai lầm thường gặp khi đo hiệu quả kiểm soát
+## 30. Common Mistakes When Measuring Control Effectiveness
 
-| Sai lầm | Tại sao nguy hiểm | Cách sửa |
+| Mistake | Why Dangerous | Fix |
 |---|---|---|
-| Đếm policy/config rồi gọi control hiệu quả | Chưa thấy actual behavior | Bốn tầng design–implementation–operation–outcome |
-| Chỉ dùng tỷ lệ pass trong tests đã chạy | Che eligible items chưa test | Hiển thị denominator toàn bộ và unknown |
-| Không có inventory độc lập | Bỏ qua legacy, CronJob, DR | Runtime + config + source reconciliation |
-| Denominator bằng 0 được gán 100% | Thể hiện assurance không có căn cứ | N/A hoặc INCONCLUSIVE có lý do |
-| Alert count bằng 0 được tô xanh | Collector có thể down | Source health + known-case testing |
-| Scanner count giảm coi là giảm risk | Scan coverage/credential lỗi | Track data quality và affectedness |
-| MFA registered = enforced | Fallback/admin paths có bypass | Effective login/role tests |
-| HTTP 403 = không gây hại | Queue/DB side effects vẫn có | State assertions + async checks |
-| CI job configured = release verified | Deploy có thể skip/bypass | Map source→test→artifact→runtime |
-| Backups green = recovery đạt | Chưa restore, data có thể hỏng | End-to-end restore/RTO/RPO/integrity |
-| Dùng vendor certificate cho app authz | Sai shared responsibility | Customer config/behavior evidence |
-| Lấy CVSS score làm toàn bộ risk | Bỏ exposure/affectedness/context | Risk-based triage |
-| Trung bình hóa hard failures | Một critical leak bị che | Hard-stop và severity stratification |
-| Đếm số controls như số bảo vệ độc lập | Correlated controls cùng bypass | Threat-path và dependency review |
-| Chỉ đo nhiều alerts | Noise và SOC fatigue tăng | Recall/precision + delivery/triage |
-| Không xét business guardrails | Control chặn luôn người hợp lệ | Positive tests, SLO/user impact |
-| Cập nhật công thức âm thầm | Trend giả tăng/giảm | Version metric specification |
-| Thay missing data bằng 0 | Blind spot bị diễn giải tốt | Quality states và alerts |
-| Dùng sample thuận lợi | Selection bias | Document population, rationale, independent sampling |
-| Báo 100% sau một snapshot | Control drift qua thời gian | Historical evidence + change triggers |
-| Tự đặt confidence score | Tạo giả định chính xác | Nêu confidence basis và limitations |
-| Coi ticket close = remediation | Root cause chưa fix/retest | Verified runtime behavior |
-| Exception không expiry | Residual risk bị chấp nhận vô hạn | Owner, expiration, triggers |
-| Thêm nhiều metrics không có owner | Không ai ra quyết định | Metric-to-decision mapping |
-| Đưa PII và JWT vào labels | Rò dữ liệu qua telemetry | Minimal aggregation và restricted evidence |
-| Chỉ đo red count | Team có động cơ che findings | Incentives cho verified fixes |
-| Lấy decline incidents làm causal proof | Threat/reporting/population có thể đổi | Controlled tests và bounded conclusion |
+| Counting policies/configs as effective controls | Misses actual behavior | Four layers: design–implementation–operation–outcome |
+| Using pass rate only over executed tests | Hides untested eligible items | Show full denominator and unknowns |
+| Lacking an independent inventory | Misses legacy, CronJobs, DR | Runtime + config + source reconciliation |
+| Assigning 100% when denominator is 0 | Claims groundless assurance | N/A or INCONCLUSIVE with rationale |
+| Coloring 0 alerts green | Collector may be down | Source health + known-case testing |
+| Treating lower scanner counts as lower risk | Coverage/credential failure | Track data quality and affectedness |
+| MFA registered = enforced | Fallback/admin paths have bypasses | Effective login/role tests |
+| HTTP 403 = no harm | Queue/DB side effects still happen | State assertions + async checks |
+| CI job configured = release verified | Deploys may skip/bypass | Map source→test→artifact→runtime |
+| Green backups = recovery achieved | Unrestored; data may be corrupt | End-to-end restore/RTO/RPO/integrity |
+| Using vendor certificates for app authz | Violates shared responsibility | Customer config/behavior evidence |
+| Treating CVSS score as total risk | Ignores exposure/affectedness/context | Risk-based triage |
+| Averaging out hard failures | One critical leak gets hidden | Hard stops and severity stratification |
+| Counting controls as independent defenses | Correlated controls share bypasses | Threat-path and dependency reviews |
+| Measuring alert volume only | Noise and SOC fatigue grow | Recall/precision + delivery/triage |
+| Ignoring business guardrails | Controls block legitimate users | Positive tests, SLO/user impact |
+| Silently updating formulas | Fabricates upward/downward trends | Version metric specifications |
+| Replacing missing data with 0 | Blind spots interpreted positively | Quality states and alerts |
+| Using convenience samples | Selection bias | Document population, rationale, independent sampling |
+| Reporting 100% after one snapshot | Controls drift over time | Historical evidence + change triggers |
+| Inventing confidence scores | Creates false precision | State confidence basis and limitations |
+| Treating ticket close = remediation | Root cause unfixed/unretested | Verified runtime behavior |
+| Exceptions without expiry | Residual risk accepted indefinitely | Owners, expiration, triggers |
+| Adding metrics without owners | Nobody makes decisions | Metric-to-decision mapping |
+| Putting PII and JWTs in labels | Leaks data through telemetry | Minimal aggregation and restricted evidence |
+| Measuring only red counts | Teams hide findings | Incentivize verified fixes |
+| Taking falling incidents as causal proof | Threats/reporting/population may shift | Controlled tests and bounded conclusions |
 
-### 30.1. Mục tiêu của chương trình đo lường
+### 30.1. Goal of a Measurement Program
 
-**Không phải** có bảng điểm cao nhất. Mục tiêu là giúp phát hiện **controls không đủ hoặc mất hiệu lực**, hiểu phạm vi/rủi ro, quyết định đúng, khắc phục và chứng minh lại bằng evidence. Một dashboard phát hiện nhiều lỗi hơn sau khi cải tiến inventory có thể là dấu hiệu chương trình assurance đang trưởng thành.
+**Not** getting the highest scorecard. The goal is detecting **insufficient or failing controls**, understanding scope/risk, making right decisions, fixing, and re-proving with evidence. A dashboard surfacing more bugs after improving inventory can be a sign of a maturing assurance program.
 
-## 31. Checklist triển khai một chương trình đo hiệu quả kiểm soát
+## 31. Checklist for Implementing a Control Effectiveness Measurement Program
 
-### 31.1. Chuẩn bị: risk và control context
+### 31.1. Preparation: Risk and Control Context
 
-- [ ] Security/business objectives đã xác định, gắn với risk scenarios?
-- [ ] Có asset/service/data/identity inventory và business criticality?
-- [ ] Control library có owner, design, implementation và dependencies?
-- [ ] Control classification preventive/detective/corrective/recovery phù hợp?
-- [ ] Có requirement-to-control mapping và biết phần inherited/customer-operated?
-- [ ] Có entry point/trust-boundary map, gồm legacy API/worker/DR?
-- [ ] Biết những cases cần hard-stop vì impact cao?
-- [ ] Có thẩm quyền duyệt target, exceptions và cách xử lý risk?
+- [ ] Are security/business objectives defined and tied to risk scenarios?
+- [ ] Do asset/service/data/identity inventories and business criticalities exist?
+- [ ] Does the control library have owners, designs, implementations, and dependencies?
+- [ ] Is preventive/detective/corrective/recovery classification appropriate?
+- [ ] Does requirement-to-control mapping exist, separating inherited vs customer-operated?
+- [ ] Is there an entry-point/trust-boundary map, including legacy APIs/workers/DR?
+- [ ] Are high-impact hard-stop cases identified?
+- [ ] Is authority established to approve targets, exceptions, and risk treatments?
 
-### 31.2. Thiết kế metrics
+### 31.2. Designing Metrics
 
-- [ ] Mỗi metric có objective, ID, spec version, owner và decision use?
-- [ ] Numerator/denominator/population được định nghĩa, có đủ eligible items?
-- [ ] Có trường hợp denominator 0, unknown và source failure?
-- [ ] Có time window, timezone, event/ingestion semantics?
-- [ ] Có source authority, collection method và validation rules?
-- [ ] Có segmentation theo criticality, exposure, region và service?
-- [ ] Có coverage, data quality và effectiveness tách riêng?
-- [ ] Có positive/negative security test method cho control trọng yếu?
-- [ ] Target/threshold gắn risk và business guardrails?
-- [ ] Ghi limitations, confidence basis và expected re-test triggers?
-- [ ] Không cộng/trung bình vô nghĩa các heterogeneous control outcomes?
+- [ ] Does every metric have an objective, ID, spec version, owner, and decision use?
+- [ ] Are numerator/denominator/population defined, capturing all eligible items?
+- [ ] Are zero denominator, unknown, and source-failure cases defined?
+- [ ] Are time windows, timezones, and event/ingestion semantics defined?
+- [ ] Are source authority, collection methods, and validation rules defined?
+- [ ] Is there segmentation by criticality, exposure, region, and service?
+- [ ] Are coverage, data quality, and effectiveness separated?
+- [ ] Do critical controls have positive/negative security testing methods?
+- [ ] Are targets/thresholds tied to risk and business guardrails?
+- [ ] Are limitations, confidence bases, and expected retest triggers documented?
+- [ ] Are meaningless additions/averages of heterogeneous control outcomes avoided?
 
-### 31.3. Thu thập và kiểm chứng evidence
+### 31.3. Collecting and Verifying Evidence
 
-- [ ] Source identity và collector có least-privilege read access?
-- [ ] Metric sources được monitor health; missing source không hiển thị xanh?
-- [ ] Inventory được reconcile với runtime/deployment/events theo scope?
-- [ ] Parser/schema validation, duplicate handling, pagination đầy đủ?
-- [ ] Bản test liên kết release artifact/config đang chạy?
-- [ ] Evidence có timestamps, provenance, query/tool revision và reviewer?
-- [ ] Có kiểm negative side effects DB/queue/storage khi relevant?
-- [ ] Có independent corroboration/assessor review theo severity?
-- [ ] Synthetic fixtures/production tests nằm trong authorization?
-- [ ] Có xử lý PII, secrets và logs trong restricted evidence store?
-- [ ] Có freshness/retention và access audit cho evidence?
+- [ ] Do source identities and collectors hold least-privilege read access?
+- [ ] Are metric sources health-monitored so missing sources never appear green?
+- [ ] Is inventory reconciled with runtime/deployments/events per scope?
+- [ ] Are parser/schema validation, duplicate handling, and pagination complete?
+- [ ] Are tests linked to running release artifacts/configs?
+- [ ] Does evidence include timestamps, provenance, query/tool revisions, and reviewers?
+- [ ] Are negative DB/queue/storage side effects checked where relevant?
+- [ ] Is there independent corroboration/assessor review matching severity?
+- [ ] Are synthetic fixtures/production tests properly authorized?
+- [ ] Are PII, secrets, and logs handled in restricted evidence stores?
+- [ ] Do freshness/retention and access audits exist for evidence?
 
-### 31.4. Vận hành và báo cáo
+### 31.4. Operating and Reporting
 
-- [ ] Dashboard có current scope, as-of date, owner và last verification?
-- [ ] PASS/FAIL/UNKNOWN/STALE/NOT_TESTED được trình bày riêng?
-- [ ] Critical failures được nêu nổi bật về rủi ro, không bị average che?
-- [ ] Có business impact và positive-service tests để xem collateral damage?
-- [ ] Có drill-down tới evidence và test procedures đúng quyền?
-- [ ] Trend so sánh được cohort/methodology giữa các kỳ?
-- [ ] Có alerts cho data-quality gaps và control degradation?
-- [ ] Có action register: finding, owner, due date, approval và risk decision?
-- [ ] Retest có kiểm active runtime và root cause sau remediation?
-- [ ] Exceptions có expiry, compensating controls và review triggers?
-- [ ] Management/audit communication dùng conclusion đúng scope?
-- [ ] Các metric không còn hữu ích được retire/version chứ không giữ vô hạn?
+- [ ] Do dashboards display current scope, as-of date, owner, and last verification?
+- [ ] Are PASS/FAIL/UNKNOWN/STALE/NOT_TESTED presented separately?
+- [ ] Are critical failures highlighted prominently by risk rather than buried by averages?
+- [ ] Are business impact and positive-service tests included to spot collateral damage?
+- [ ] Do authorized drill-downs reach evidence and test procedures?
+- [ ] Do trends compare compatible cohorts/methodologies across periods?
+- [ ] Are alerts configured for data-quality gaps and control degradation?
+- [ ] Does an action register track findings, owners, due dates, approvals, and risk decisions?
+- [ ] Do retests check active runtimes and root causes post-remediation?
+- [ ] Do exceptions carry expiries, compensating controls, and review triggers?
+- [ ] Does management/audit communication use properly scoped conclusions?
+- [ ] Are obsolete metrics retired/versioned rather than kept forever?
 
-### 31.5. Review định kỳ
+### 31.5. Periodic Reviews
 
-Đối với từng control trọng yếu, hỏi: **có thay đổi attack path, service, version, identity, tenant, dữ liệu, region, cloud vendor, key hoặc requirement từ lần đánh giá gần nhất không?** Nếu có, xác định evidence nào stale và cần re-test gì. Chương trình hiệu quả không phụ thuộc duy nhất vào kỳ audit hàng năm.
+For each critical control, ask: **have attack paths, services, versions, identities, tenants, data, regions, cloud vendors, keys, or requirements changed since the last assessment?** If yes, determine which evidence is stale and what needs retesting. An effective program never relies solely on annual audits.
 
-## 32. Bài tập thực hành tổng hợp: thiết kế dashboard hiệu quả kiểm soát
+## 32. Comprehensive Practice Exercise: Designing a Control Effectiveness Dashboard
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Một SaaS học tập có ba tenants giả A/B/C với Java 21/Spring Boot, Kubernetes, PostgreSQL, Redis, queue, vendor PDF và object storage. Security team chuẩn bị một báo cáo tháng về hiệu quả controls trên primary và DR regions.
+A learning SaaS has three hypothetical tenants A/B/C running Java 21/Spring Boot, Kubernetes, PostgreSQL, Redis, queues, a PDF vendor, and object storage. The security team is preparing a monthly report on control effectiveness across primary and DR regions.
 
-Các quan sát **hoàn toàn giả định**:
+**Purely hypothetical** observations:
 
-1. Inventory có 200 API entry points, trong đó 20 Critical, 70 High và 110 Moderate.
-2. Có 180 entry points có một hoặc nhiều security tests; 171 pass và 9 fail trong test suite hiện tại. Những tests chưa kiểm side effects.
-3. Trong 20 Critical paths, 13 pass, 2 fail và 5 chưa verified.
-4. Có một GraphQL resolver, một legacy API và một CronJob chưa được API gateway inventory phản ánh.
-5. Có 100 human privileged identities; 97 đã verified MFA enforcement, 2 fail ở fallback path và 1 chưa test.
-6. Có 5 workload service principals có cloud admin-level permission chưa có business justification.
-7. CI ghi 600 successful builds nhưng production có 40 deployments, trong đó 3 manual changes và 2 artifacts chưa map tới tested commit.
-8. Scanner đã báo 0 critical findings trong 10 ngày, nhưng 30% eligible assets không scan do credential hết hạn.
-9. SIEM báo 0 alerts từ region DR trong 24 giờ; collector bị 401 và không có heartbeat alert.
-10. Synthetic known-event detection test gồm 20 malicious cases, trong đó 15 được cảnh báo; có 5 false-positive alerts trên 40 benign cases.
-11. Một incident được ticket Closed sau 6 phút, nhưng negative verification chỉ xác nhận containment sau 20 phút.
-12. Backup jobs thành công 100%, restore drill vào staging thực hiện 4 lần: 3 pass và 1 fail do KMS grant thiếu.
-13. Một restore đáp ứng infrastructure readiness sau 18 phút nhưng application nộp bài giả hoạt động sau 44 phút.
-14. PDF vendor status báo uptime 99,95%; customer export SLO không đạt do retry storm.
-15. Một test cross-tenant export trả HTTP 403 nhưng queue vẫn có unauthorized job.
-16. Báo cáo trước ghi overall compliance 96% mà không có nguồn, version công thức hoặc denominator.
+1. Inventory lists 200 API entry points: 20 Critical, 70 High, and 110 Moderate.
+2. 180 entry points have one or more security tests; 171 pass and 9 fail in the current test suite. Tests do not yet check side effects.
+3. Among 20 Critical paths, 13 pass, 2 fail, and 5 remain unverified.
+4. One GraphQL resolver, one legacy API, and one CronJob are absent from the API gateway inventory.
+5. There are 100 human privileged identities; 97 have verified MFA enforcement, 2 fail on fallback paths, and 1 is untested.
+6. 5 workload service principals carry cloud admin-level permissions without business justification.
+7. CI records 600 successful builds while production saw 40 deployments, including 3 manual changes and 2 artifacts unmapped to tested commits.
+8. Scanner reported 0 critical findings for 10 days, yet 30% of eligible assets went unscanned due to expired credentials.
+9. SIEM reported 0 alerts from the DR region for 24 hours; the collector received HTTP 401 with no heartbeat alert.
+10. Synthetic known-event detection tests cover 20 malicious cases, 15 of which triggered alerts; 5 false-positive alerts occurred across 40 benign cases.
+11. One incident ticket was Closed after 6 minutes, yet negative verification confirmed containment only after 20 minutes.
+12. Backup jobs succeeded 100%; 4 staging restore drills ran: 3 passed and 1 failed due to a missing KMS grant.
+13. One restore achieved infrastructure readiness in 18 minutes while mock exam submissions worked after 44 minutes.
+14. PDF vendor status reports 99.95% uptime; customer export SLO failed due to a retry storm.
+15. One cross-tenant export test returned HTTP 403 while the queue still received an unauthorized job.
+16. Last month's report showed 96% overall compliance with no source, formula version, or denominator.
 
-### 32.2. Nhiệm vụ
+### 32.2. Tasks
 
-1. Liệt kê ít nhất sáu **security objectives** gắn BIA và risk scenarios.
-2. Thiết kế control inventory cho authz, MFA, CI gate, vuln scanning, detection, IR, DR và vendor.
-3. Viết metric spec cho authz negative-test coverage, gồm numerator/denominator/quality gate.
-4. Tính tỷ lệ coverage của 180/200, test pass trong tập 171/180 và pass trên eligible 171/200; diễn giải khác biệt.
-5. Trình bày riêng 2 Critical failures và 5 Critical unknowns; không chỉ dùng 90% coverage.
-6. Đề xuất cách tìm GraphQL/legacy/CronJob paths còn thiếu trong inventory.
-7. Tính verified MFA rate theo eligible privileged human paths, và giải thích vì sao 97% không đủ kết luận mọi admin an toàn.
-8. Đưa ra cách đánh giá privileged service principals riêng, không gộp chúng vào human MFA denominator.
-9. Giải thích vì sao 600 successful builds không đo production release gate effectiveness; chọn authoritative population.
-10. Đề xuất metric control coverage cho manual changes và artifact digest mapping.
-11. Phân tích vì sao 0 critical vulnerabilities từ scanner bị lỗi không phản ánh risk reduction.
-12. Thiết kế data-quality alert cho scanner credential expired và SIEM collector 401.
-13. Trên synthetic labeled detection cases, tính recall và precision theo định nghĩa có đủ denominator; ghi rõ giới hạn dataset.
-14. Tách time-to-action 6 phút và time-to-verified-containment 20 phút.
-15. Phân biệt backup job success 100% với verified restore test outcome 3/4.
-16. Xác định observed business recovery duration 44 phút so với infrastructure readiness 18 phút; nêu điều kiện để so RTO mục tiêu.
-17. Viết negative test cho unauthorized export không tạo job, queue event hoặc file.
-18. Giải thích vendor SLA khác end-to-end customer export SLO, và biện pháp kiểm retry storm.
-19. Thiết kế dashboard ba lớp: management, security engineering và audit evidence.
-20. Chọn ít nhất ba **hard-stop conditions** có rationale và action owners.
-21. Viết structured evidence record cho một test và một collector gap.
-22. Phân loại các vấn đề là confirmed control failure, data-quality gap, evidence gap hay risk indicator.
-23. Soạn một corrective action có acceptance/retest cho API authz.
-24. Soạn một corrective action có acceptance/retest cho SIEM collector.
-25. Nêu cách đánh giá risk-weighted reporting nhưng không biến score thành probability an toàn.
-26. Tạo 90-day roadmap ngắn để cải thiện inventory, control verification, dashboards và exception governance.
-27. Viết một executive summary 150–200 từ tách rõ **failures, unknowns, verified claims và limitations**.
+1. List at least six **security objectives** tied to BIA and risk scenarios.
+2. Design control inventories for authz, MFA, CI gates, vuln scanning, detection, IR, DR, and vendors.
+3. Write a metric spec for authz negative-test coverage, including numerator/denominator/quality gates.
+4. Calculate coverage 180/200, test pass rate 171/180, and pass over eligible 171/200; explain the differences.
+5. Present the 2 Critical failures and 5 Critical unknowns separately; do not rely solely on 90% coverage.
+6. Propose how to discover missing GraphQL/legacy/CronJob paths for inventory.
+7. Calculate verified MFA rate across eligible privileged human paths, and explain why 97% cannot conclude all admins are safe.
+8. Propose evaluating privileged service principals separately rather than merging into the human MFA denominator.
+9. Explain why 600 successful builds do not measure production release gate effectiveness; select the authoritative population.
+10. Propose control coverage metrics for manual changes and artifact digest mapping.
+11. Analyze why 0 critical vulnerabilities from a broken scanner do not reflect risk reduction.
+12. Design data-quality alerts for expired scanner credentials and SIEM collector 401s.
+13. On synthetic labeled detection cases, calculate recall and precision with full denominators; state dataset limits.
+14. Separate 6-minute time-to-action from 20-minute time-to-verified-containment.
+15. Distinguish 100% backup job success from the 3/4 verified restore outcome.
+16. Determine 44-minute observed business recovery duration vs 18-minute infra readiness; state conditions to compare against target RTO.
+17. Write negative tests verifying unauthorized exports create zero jobs, queue events, or files.
+18. Explain how vendor SLAs differ from end-to-end customer export SLOs, plus controls against retry storms.
+19. Design a three-tier dashboard: management, security engineering, and audit evidence.
+20. Choose at least three **hard-stop conditions** with rationales and action owners.
+21. Write structured evidence records for one test and one collector gap.
+22. Classify issues into confirmed control failures, data-quality gaps, evidence gaps, or risk indicators.
+23. Draft one corrective action with acceptance/retest criteria for API authz.
+24. Draft one corrective action with acceptance/retest criteria for the SIEM collector.
+25. Explain how to apply risk-weighted reporting without turning scores into safety probabilities.
+26. Outline a brief 90-day roadmap to improve inventory, control verification, dashboards, and exception governance.
+27. Write a 150–200 word executive summary clearly separating **failures, unknowns, verified claims, and limitations**.
 
-### 32.3. Gợi ý tự đánh giá
+### 32.3. Self-Assessment Hints
 
-Các phép tính ban đầu:
+Initial calculations:
 
-- **Test coverage theo entry points ban đầu:** 180/200 = **90%** (chỉ nếu 200 thực sự là eligible universe; khi tìm thêm endpoints, cần cập nhật denominator).
-- **Pass rate trong 180 đã test:** 171/180 = **95%**.
-- **Pass trên 200 eligible:** 171/200 = **85,5%**, vẫn chỉ đại diện test pass evidence.
-- **Critical passed trên 20:** 13/20 = **65%**, với **2 fail** và **5 unknown** phải hiện riêng.
-- **MFA human enforcement đã verified:** 97/100 = **97%**; 2 fail và 1 unknown là những gaps cần xử lý.
-- **Synthetic detection recall:** 15/20 = **75%** cho bộ cases giả có ground truth.
-- Nếu 15 TP và 5 FP đều là alert outcomes của cùng labeled evaluation set, **precision = 15/(15+5) = 75%**. Kết luận chỉ áp dụng trong test dataset/cách dán nhãn này; cần kiểm 40 benign cases có đủ và các FP được xác định nhất quán.
-- **Restore test pass rate:** 3/4 = **75%** trong bốn exercises, không đại diện mọi disaster scenario.
+- **Test coverage over initial entry points:** 180/200 = **90%** (only if 200 truly represents the eligible universe; once added endpoints are included, update the denominator).
+- **Pass rate among 180 tested:** 171/180 = **95%**.
+- **Pass over 200 eligible:** 171/200 = **85.5%**, still representing test-pass evidence only.
+- **Critical passed out of 20:** 13/20 = **65%**, with **2 fail** and **5 unknown** shown separately.
+- **Verified human MFA enforcement:** 97/100 = **97%**; 2 fails and 1 unknown are gaps needing remediation.
+- **Synthetic detection recall:** 15/20 = **75%** for the hypothetical ground-truth cases.
+- If 15 TP and 5 FP are alert outcomes from the same labeled evaluation set, **precision = 15/(15+5) = 75%**. Conclusions apply strictly to this test dataset and labeling; verify that the 40 benign cases are complete and FPs consistently defined.
+- **Restore test pass rate:** 3/4 = **75%** across four exercises, not representing every disaster scenario.
 
-Những con số là bài tập toán, **không phải benchmarks**. Chúng không khắc phục được thiếu inventory, missing events hoặc cross-tenant export failure. Một trả lời tốt sẽ **không chuyển UNKNOWN thành PASS**, không lấy 18 phút readiness làm observed business RTO, không dùng 0 alerts khi collector lỗi và không giảm severity của một quyền truy cập trái tenant chỉ vì tổng phần trăm khá cao.
+These numbers are math exercises, **not benchmarks**. They do not cure missing inventories, dropped events, or cross-tenant export flaws. A sound answer **never turns UNKNOWN into PASS**, never uses 18-minute readiness as observed business RTO, never trusts 0 alerts when collectors fail, and never downplays a cross-tenant access flaw because overall percentages look decent.
 
-## 33. Câu hỏi tự ôn tập
+## 33. Self-Review Questions
 
-1. Hiệu quả kiểm soát khác sự tồn tại và coverage của control như thế nào?
-2. Control design adequacy khác implementation/operating effectiveness?
-3. Khi nào một control hiệu quả nhưng efficiency kém hoặc gây business impact?
-4. Vì sao 0 incidents/alerts không phải bằng chứng hệ thống an toàn?
-5. Làm thế nào liên kết threat, security objective, claim, metric và evidence?
-6. KPI, KRI, KCI và leading/lagging indicators khác nhau ra sao?
-7. Metric contract cần có những trường nào để hai người tính cùng kết quả?
-8. Vì sao denominator/population completeness quan trọng hơn phần trăm đẹp?
-9. Trường hợp denominator bằng 0 hoặc chưa biết phải hiển thị thế nào?
-10. Vì sao pass rate trên tests đã chạy không bằng pass coverage toàn bộ eligible paths?
-11. Làm sao ngăn high-impact failures bị điểm trung bình che?
-12. Một metric risk-weighted có phải xác suất bị breach không?
-13. Vì sao inventory Kubernetes snapshot không đủ cho ephemeral workloads?
-14. Những validation rules nào bảo vệ metric khỏi collector/source failure?
-15. Event time và ingestion time ảnh hưởng time-to-detect thế nào?
-16. Vì sao duplicate events có thể làm một detection metric tăng giả?
-17. Positive test và negative test bổ trợ nhau ở điểm nào?
-18. Test harness không đáng tin có thể tạo false PASS như thế nào?
-19. Chứng minh object authorization hiệu quả cần xem những side effects nào?
-20. MFA enrollment khác MFA enforcement trên mọi privileged paths ra sao?
-21. Precision/recall tính như thế nào khi có labeled ground truth?
-22. Vì sao 100% synthetic detection không chứng minh không có missed attacks ngoài test set?
-23. Một SIEM parser schema change có thể làm mất control effectiveness thế nào?
-24. Vì sao scanner finding count giảm có thể là dấu hiệu xấu?
-25. Runtime patch verification khác CI dependency update thế nào?
-26. Vì sao security gate configured không chứng minh mọi production releases được kiểm?
-27. Artifact provenance/signature hỗ trợ nhưng không tự đảm bảo security outcome ra sao?
-28. Mã hóa at rest có thay được object authorization không?
-29. Vì sao token rotation/password reset không tự chứng minh effective revocation?
-30. Time to action khác time to verified containment ở điểm nào?
-31. Backup success và restore/RPO/business workflow evidence khác nhau ra sao?
-32. Provider SLA/SOC report có thể thay customer-side configuration tests không?
-33. Những điều kiện nào khiến evidence test bị stale?
-34. “Confidence” nên được diễn đạt thế nào khi tests được chọn theo risk thay vì random sampling?
-35. Khi nào hard-stop finding quan trọng hơn một aggregate score?
-36. Làm sao chọn threshold mà không tự tạo target tùy ý?
-37. Một dashboard tốt cho management khác dashboard của engineer/auditor thế nào?
-38. Denominator drift và Simpson's paradox ảnh hưởng trend reporting ra sao?
-39. Vì sao giảm incidents sau một control fix chưa chắc chứng minh causal risk reduction?
-40. Corrective action khi nào được coi verified closed?
-41. Metric-as-code cần bảo vệ audit trail và evidence confidentiality thế nào?
-42. Một chương trình đo lường tốt xử lý UNKNOWN/INCONCLUSIVE như thế nào?
+1. How does control effectiveness differ from control existence and coverage?
+2. How does control design adequacy differ from implementation/operating effectiveness?
+3. When is a control effective yet inefficient or harmful to business impact?
+4. Why are 0 incidents/alerts not proof that a system is secure?
+5. How do you connect threat, security objective, claim, metric, and evidence?
+6. How do KPIs, KRIs, KCIs, and leading/lagging indicators differ?
+7. What fields does a metric contract need so two people compute identical results?
+8. Why are denominator/population completeness more important than pretty percentages?
+9. How should zero or unknown denominators be displayed?
+10. Why does the pass rate over executed tests differ from pass coverage across all eligible paths?
+11. How do you prevent high-impact failures from being buried by averages?
+12. Is a risk-weighted metric a probability of breach?
+13. Why are Kubernetes snapshot inventories insufficient for ephemeral workloads?
+14. Which validation rules protect metrics from collector/source failures?
+15. How do event time and ingestion time affect time-to-detect?
+16. Why can duplicate events artificially inflate a detection metric?
+17. How do positive tests and negative tests complement each other?
+18. How can an unreliable test harness produce a false PASS?
+19. Which side effects must be inspected to prove effective object authorization?
+20. How does MFA enrollment differ from MFA enforcement across all privileged paths?
+21. How are precision and recall computed given labeled ground truth?
+22. Why does 100% synthetic detection not prove zero missed attacks outside the test set?
+23. How can a SIEM parser schema change destroy control effectiveness?
+24. Why can a drop in scanner finding counts be a bad sign?
+25. How does runtime patch verification differ from CI dependency updates?
+26. Why does a configured security gate not prove all production releases are checked?
+27. How do artifact provenance/signatures support yet fail to guarantee security outcomes?
+28. Can encryption at rest replace object authorization?
+29. Why do token rotation/password resets not automatically prove effective revocation?
+30. How does time to action differ from time to verified containment?
+31. How do backup success and restore/RPO/business-workflow evidence differ?
+32. Can provider SLAs/SOC reports replace customer-side configuration tests?
+33. What conditions render test evidence stale?
+34. How should "confidence" be expressed when tests are risk-selected rather than randomly sampled?
+35. When does a hard-stop finding outweigh an aggregate score?
+36. How do you choose thresholds without inventing arbitrary targets?
+37. How does a good management dashboard differ from an engineer/auditor dashboard?
+38. How do denominator drift and Simpson's paradox affect trend reporting?
+39. Why does a drop in incidents after a control fix not necessarily prove causal risk reduction?
+40. When is a corrective action considered verified closed?
+41. How must metric-as-code protect audit trails and evidence confidentiality?
+42. How does a strong measurement program handle UNKNOWN/INCONCLUSIVE?
 
-## 34. Ghi nhớ và tài liệu tham khảo
+## 34. Takeaways and Reference Materials
 
-### 34.1. Tóm tắt các nguyên tắc
+### 34.1. Summary of Principles
 
-- **Control tồn tại ≠ được triển khai đầy đủ ≠ đang vận hành ≠ bảo vệ thành công security objective.** Cần kết nối design, implementation, operation và outcome.
-- **Metric phải có claim, scope, population, numerator, denominator, data source, time window, validation và owner.** Nếu không, một tỷ lệ phần trăm có thể đánh lừa.
-- **Coverage, quality và effectiveness là ba chiều khác nhau.** Đếm những tests đã pass mà bỏ 20% chưa thử không có nghĩa control 95% hiệu quả.
-- **Unknown/missing evidence không phải zero risk.** Scanner/SIEM collector lỗi phải hiển thị DEGRADED/INCONCLUSIVE và kích hoạt hành động.
-- **Security testing cần cả positive và negative checks, bao gồm side effects** ở DB/queue/worker/storage, không chỉ HTTP status.
-- **Đánh giá theo risk và criticality**, không để một critical security invariant failure bị che bằng aggregate score.
-- **Không áp dụng metrics sai bản chất**: backup success không là restore success, CI configured không là deployed gate, MFA enrolled không là enforced, provider attestation không là customer authorization.
-- **Evidence đáng tin có provenance, source health, actual runtime identity, freshness, completeness và honest limitations.**
-- **Metrics phục vụ quyết định và cải tiến**, không phải tối ưu điểm dashboard. Phải có finding, owner, risk acceptance, CAPA, verified retest và follow-up triggers.
-- **Continuous security assurance** kết nối risk management, security controls, development, monitoring, independent testing, audit và remediation theo vòng đời hệ thống.
+- **Control exists ≠ fully deployed ≠ operating ≠ successfully protecting the security objective.** Connect design, implementation, operation, and outcome.
+- **Metrics must have claims, scopes, populations, numerators, denominators, data sources, time windows, validations, and owners.** Without them, percentages mislead.
+- **Coverage, quality, and effectiveness are three distinct axes.** Counting passed tests while ignoring 20% untested does not mean controls are 95% effective.
+- **Unknown/missing evidence is not zero risk.** Broken scanners/SIEM collectors must show DEGRADED/INCONCLUSIVE and trigger action.
+- **Security testing requires both positive and negative checks, including side effects** across DBs/queues/workers/storage, not just HTTP statuses.
+- **Assess by risk and criticality**, never letting a critical security invariant failure get buried in an aggregate score.
+- **Never misapply metrics**: backup success is not restore success, CI configured is not deployed gate, MFA enrolled is not enforced, provider attestation is not customer authorization.
+- **Trustworthy evidence has provenance, source health, actual runtime identity, freshness, completeness, and honest limitations.**
+- **Metrics serve decisions and improvements**, not gaming dashboard scores. Require findings, owners, risk acceptances, CAPA, verified retests, and follow-up triggers.
+- **Continuous security assurance** connects risk management, security controls, development, monitoring, independent testing, auditing, and remediation across the system lifecycle.
 
-### 34.2. Tài liệu tham khảo định hướng
+### 34.2. Orienting Reference Documents
 
-- **NIST Cybersecurity Framework (CSF) 2.0:** tổ chức mục tiêu quản trị rủi ro theo Govern, Identify, Protect, Detect, Respond và Recover; chọn outcome gắn metrics.
-- **NIST SP 800-55 — Performance Measurement Guide for Information Security:** tư duy thiết kế và dùng security performance measures; cần đối chiếu edition/volume áp dụng.
-- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** control objectives/families làm nền mapping risk→controls.
-- **NIST SP 800-53A — Assessing Security and Privacy Controls:** kỹ thuật examine, interview, test và assessment objectives.
-- **NIST SP 800-137 — Information Security Continuous Monitoring:** xây chiến lược ISCM và sử dụng evidence liên tục.
-- **NIST SP 800-37 — Risk Management Framework:** kết nối controls, assessments, authorization và ongoing monitoring.
-- **NIST SP 800-61 — Incident Response Guidance:** kiểm chứng detection/response/containment, theo phiên bản tổ chức áp dụng.
-- **NIST SP 800-34 — Contingency Planning Guide:** backup, recovery, BIA và testing trong scope.
-- **ISO/IEC 27001 và ISO/IEC 27002:** chương trình quản lý an toàn và controls, gắn với measurement/review theo tiêu chí cụ thể.
-- **ISO/IEC 27004 — Information security management — Monitoring, measurement, analysis and evaluation:** tham khảo thiết kế metrics/measurement processes cho ISMS.
-- **ISO 31000 — Risk management guidelines:** quản trị rủi ro và quyết định theo context.
+- **NIST Cybersecurity Framework (CSF) 2.0:** organizes risk governance goals across Govern, Identify, Protect, Detect, Respond, and Recover; selects outcome-linked metrics.
+- **NIST SP 800-55 — Performance Measurement Guide for Information Security:** mindset for designing and using security performance measures; verify applicable edition/volume.
+- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** control objectives/families grounding risk→controls mapping.
+- **NIST SP 800-53A — Assessing Security and Privacy Controls:** examine, interview, test techniques and assessment objectives.
+- **NIST SP 800-137 — Information Security Continuous Monitoring:** building ISCM strategies and continuous evidence usage.
+- **NIST SP 800-37 — Risk Management Framework:** linking controls, assessments, authorizations, and ongoing monitoring.
+- **NIST SP 800-61 — Incident Response Guidance:** verifying detection/response/containment, per the version adopted by the organization.
+- **NIST SP 800-34 — Contingency Planning Guide:** backups, recovery, BIA, and in-scope testing.
+- **ISO/IEC 27001 and ISO/IEC 27002:** information security management programs and controls tied to measurement/review under specific criteria.
+- **ISO/IEC 27004 — Information security management — Monitoring, measurement, analysis and evaluation:** reference for designing ISMS metrics/measurement processes.
+- **ISO 31000 — Risk management guidelines:** contextual risk governance and decision-making.
 - **OWASP Application Security Verification Standard (ASVS):** testable application security requirements.
-- **OWASP API Security Top 10:** rủi ro API, object-level authorization và trust boundaries.
-- **CISA Known Exploited Vulnerabilities Catalog và vendor advisories:** hỗ trợ triage exposure, không tự là evidence affectedness.
-- **Kubernetes Documentation — Workloads, Security, Audit và NetworkPolicy:** hiểu controller, runtime inventory, audit và limits.
-- **Cloud provider IAM/Monitoring/Backup/Shared Responsibility documentation:** kiểm effective permissions, telemetry, resilience và boundaries.
-- **Tài liệu kỹ thuật chính thức về CI/CD, SAST/SCA, SBOM, SIEM, data retention và test framework** phù hợp hệ thống thực tế.
+- **OWASP API Security Top 10:** API risks, object-level authorization, and trust boundaries.
+- **CISA Known Exploited Vulnerabilities Catalog and vendor advisories:** aids exposure triage, not standalone evidence of affectedness.
+- **Kubernetes Documentation — Workloads, Security, Audit, and NetworkPolicy:** understanding controllers, runtime inventories, auditing, and limits.
+- **Cloud provider IAM/Monitoring/Backup/Shared Responsibility documentation:** verifying effective permissions, telemetry, resilience, and boundaries.
+- **Official technical documentation for CI/CD, SAST/SCA, SBOM, SIEM, data retention, and test frameworks** matching real systems.
 
-Các tiêu chuẩn và hướng dẫn thay đổi theo phiên bản, hợp đồng và quy định áp dụng. **Một báo cáo hiệu quả kiểm soát đáng tin không chỉ nói “bao nhiêu phần trăm xanh”, mà chỉ ra mục tiêu rủi ro nào được bảo vệ, điều gì đã thử và quan sát, bằng chứng nào đáng tin, những điểm nào chưa biết, ai chịu trách nhiệm và biện pháp cải thiện nào đã được kiểm chứng thực sự.**
+Standards and guidance vary by version, contracts, and applicable regulations. **A trustworthy control-effectiveness report does not just say "what percentage is green," but pinpoints which risk objectives are protected, what was tested and observed, which evidence is reliable, what remains unknown, who is accountable, and which improvements have genuinely been verified.**

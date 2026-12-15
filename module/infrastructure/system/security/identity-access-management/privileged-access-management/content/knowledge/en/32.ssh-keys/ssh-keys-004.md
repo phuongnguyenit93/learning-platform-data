@@ -1,126 +1,126 @@
 # Key passphrase
 
-## 1. Mục tiêu và bối cảnh PAM
+## 1. Objectives and PAM context
 
-Trong chương **SSH và key**, passphrase là lớp bảo vệ cho khóa riêng SSH được lưu dưới dạng tệp. Với tài khoản quản trị, mất tệp khóa riêng có thể dẫn đến mất quyền kiểm soát máy chủ, thiết bị mạng hoặc dữ liệu nhạy cảm. Một passphrase được chọn và vận hành đúng giúp giảm khả năng kẻ lấy được tệp khóa sử dụng ngay thông tin xác thực đó.
+In the **SSH and keys** chapter, a passphrase is a layer of protection for an SSH private key stored as a file. For administrative accounts, losing a private key file can lead to losing control over servers, network devices, or sensitive data. A properly chosen and operated passphrase reduces the chance that someone who obtains the key file can immediately use that credential.
 
-Bài học thuộc phạm vi **Privileged Access Management (PAM)**: quản lý khóa của người quản trị và dịch vụ, gắn quyền với chủ sở hữu, giới hạn thời gian sử dụng và lưu bằng chứng vận hành. Passphrase chỉ giải quyết một phần của bài toán; việc một khóa có được phép đăng nhập, được chạy lệnh gì và phải đi qua quy trình phê duyệt nào vẫn cần kiểm soát riêng.
+This lesson falls within the scope of **Privileged Access Management (PAM)**: managing administrator and service keys, binding privileges to owners, bounding usage time, and retaining operational evidence. A passphrase solves only part of the problem; whether a key is allowed to log in, which commands it may run, and which approval workflow it must pass still require separate controls.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt passphrase của khóa riêng với mật khẩu tài khoản, mã PIN thiết bị và yếu tố xác thực bổ sung.
-- Giải thích passphrase bảo vệ được gì khi tệp khóa bị sao chép và vì sao bảo vệ đó có giới hạn.
-- Tạo hoặc cập nhật khóa có passphrase bằng OpenSSH mà không đưa bí mật vào dòng lệnh.
-- Sử dụng agent có thời hạn mà vẫn nhận biết rủi ro trên máy trạm và qua máy trung gian.
-- Chọn cách xử lý đúng khi quên passphrase, mất thiết bị hoặc nghi ngờ lộ khóa.
-- Xác định bằng chứng có thể thu thập cho PAM mà không ghi lại passphrase hay khóa riêng.
+- Distinguish a private key passphrase from an account password, device PIN, and additional authentication factors.
+- Explain what a passphrase protects when a key file is copied and why that protection has limits.
+- Create or update passphrase-protected keys with OpenSSH without placing secrets on the command line.
+- Use a time-bounded agent while recognizing risks on workstations and via intermediate hosts.
+- Choose the right response when a passphrase is forgotten, a device is lost, or key compromise is suspected.
+- Identify evidence that can be collected for PAM without recording passphrases or private keys.
 
-Các lệnh minh họa sử dụng OpenSSH trên môi trường Unix với shell tương thích POSIX. Đường dẫn, agent và cơ chế lưu bí mật của Windows, macOS hoặc sản phẩm PAM có thể khác. Khi thực hành, dùng tài khoản và khóa thử nghiệm; không thay khóa quản trị đang vận hành chỉ để làm bài lab.
+Illustrative commands use OpenSSH on Unix environments with a POSIX-compatible shell. Paths, agents, and secret storage mechanisms on Windows, macOS, or PAM products may differ. During practice, use test accounts and keys; do not replace operational administrative keys just to complete the lab.
 
-## 2. Passphrase nằm ở đâu trong cơ chế SSH?
+## 2. Where does the passphrase sit in SSH?
 
-### 2.1. Khóa công khai, khóa riêng và passphrase
+### 2.1. Public key, private key, and passphrase
 
-Một cặp khóa SSH gồm hai thành phần có vai trò khác nhau:
+An SSH key pair has two components with distinct roles:
 
-| Thành phần | Vai trò | Cách bảo quản |
+| Component | Role | Custody approach |
 | --- | --- | --- |
-| Public key, thường là tệp có đuôi `.pub` | Cho bên xác minh nhận diện khóa và kiểm tra chữ ký | Phân phối có kiểm soát đến đúng tài khoản, máy chủ hoặc hệ thống cấp chứng chỉ |
-| Private key | Tạo chữ ký để chứng minh đang có quyền sử dụng khóa tương ứng | Giữ bí mật; giới hạn nơi lưu, người truy cập và khả năng sao chép |
-| Passphrase của private key | Mở khóa vật liệu khóa riêng đã được mã hóa trong tệp | Không chia sẻ, không ghi cùng tệp khóa, không gửi cho máy chủ để đăng nhập |
+| Public key, typically a `.pub` file | Allows verifiers to identify the key and validate signatures | Distribute in a controlled way to the right accounts, servers, or certificate issuance systems |
+| Private key | Generates signatures to prove authorization to use the corresponding key | Keep secret; restrict storage locations, user access, and copying |
+| Private key passphrase | Unlocks encrypted private key material stored inside the file | Do not share, do not store alongside the key file, and do not send to servers for login |
 
-Với xác thực public key thông thường, SSH client sử dụng khóa riêng để ký dữ liệu xác thực của kết nối. Máy chủ kiểm tra chữ ký bằng khóa công khai được tin cậy. Passphrase dùng để mở tệp khóa trên phía client; nó không trở thành mật khẩu của tài khoản đích.
+In standard public key authentication, the SSH client uses the private key to sign connection authentication data. The server verifies the signature using the trusted public key. The passphrase unlocks the key file on the client side; it does not become the target account's password.
 
-Một public key có thể được chấp nhận trên nhiều máy chủ. Đổi passphrase không thay đổi danh tính mật mã của cặp khóa và không tự thu hẹp số máy chủ đang tin khóa đó. Vì vậy, kiểm kê nơi sử dụng public key vẫn là nhiệm vụ của PAM.
+A single public key may be accepted across many servers. Changing the passphrase does not alter the key pair's cryptographic identity and does not shrink the set of servers trusting that key. Therefore, inventorying where public keys are used remains a PAM responsibility.
 
-### 2.2. Phân biệt các lời nhắc thường gặp
+### 2.2. Distinguishing common prompts
 
-| Lời nhắc hoặc bí mật | Ai cần xử lý? | Ý nghĩa |
+| Prompt or secret | Who handles it? | Meaning |
 | --- | --- | --- |
-| `Enter passphrase for key '...'` | Client hoặc thành phần mở khóa cục bộ | Cần mở khóa riêng đã mã hóa |
-| Mật khẩu đăng nhập tài khoản đích | Cơ chế xác thực của hệ thống đích | Đang dùng hoặc bổ sung phương thức xác thực bằng mật khẩu |
-| Mã OTP hoặc phê duyệt đăng nhập | Hệ thống xác thực bổ sung | Kiểm tra yếu tố hoặc điều kiện ngoài khóa |
-| PIN của security key | Thiết bị và phần mềm tích hợp | Cho phép một thao tác theo chính sách của thiết bị |
+| `Enter passphrase for key '...'` | Client or local unlocking component | Need to unlock encrypted private key |
+| Target account login password | Target system authentication mechanism | Using or supplementing authentication with a password |
+| OTP code or login approval | Additional authentication system | Verifying a factor or condition outside the key |
+| Security key PIN | Device and integrated software | Authorizing an operation per device policy |
 
-Việc nhập passphrase rồi đăng nhập thành công không tự chứng minh hệ thống đã triển khai MFA ở máy chủ. Nếu client hoặc agent đã mở khóa, phía máy chủ thường chỉ nhìn thấy một lần xác thực bằng khóa. Muốn yêu cầu MFA cho quyền quản trị, phải thiết kế và kiểm tra luồng xác thực tương ứng tại bastion, PAM gateway, hệ thống cấp chứng chỉ hoặc máy chủ.
+Entering a passphrase and logging in successfully does not prove the system enforces MFA on the server. If the client or agent has already unlocked the key, the server typically sees only a single key authentication. To require MFA for administrative privileges, the corresponding authentication flow must be designed and verified at the bastion, PAM gateway, certificate issuance system, or target server.
 
-Không nhập passphrase của khóa vào một biểu mẫu, ticket hay lời nhắc không rõ nguồn chỉ vì màn hình có chữ “SSH”. Khi xuất hiện lời nhắc bất thường, cần xác định chương trình và thao tác nào đang yêu cầu bí mật.
+Do not enter a key passphrase into a form, ticket, or unrecognized prompt simply because the screen mentions “SSH”. When an unexpected prompt appears, determine which program and operation are requesting the secret.
 
-## 3. Cách bảo vệ và giới hạn của passphrase
+## 3. How a passphrase protects and its limitations
 
-### 3.1. Mã hóa tệp khóa và chi phí đoán ngoại tuyến
+### 3.1. Key file encryption and offline guessing cost
 
-Khi lưu một khóa riêng có passphrase, phần mềm dùng passphrase cùng tham số dẫn xuất khóa để bảo vệ vật liệu khóa trong tệp. Người chỉ lấy được tệp mã hóa cần tìm được passphrase hoặc khai thác một điểm yếu khác trước khi sử dụng vật liệu đó.
+When saving a private key with a passphrase, the software uses the passphrase and key derivation parameters to protect the key material inside the file. Someone who obtains only the encrypted file must find the passphrase or exploit another weakness before using that material.
 
-OpenSSH hỗ trợ tùy chọn `ssh-keygen -a` để điều chỉnh số vòng của hàm dẫn xuất khóa khi lưu private key; tăng số vòng làm thao tác mở khóa tốn thời gian hơn. Ví dụ `-a 100` trong bài là tham số thực hành, không phải mức bắt buộc cho mọi tổ chức. Cần đo độ trễ trên thiết bị thực tế và áp dụng chính sách đã thống nhất. Tham chiếu cú pháp tại [ssh-keygen — OpenBSD](https://man.openbsd.org/ssh-keygen).
+OpenSSH supports the `ssh-keygen -a` option to adjust the number of KDF rounds when saving a private key; increasing rounds makes unlocking take longer. The `-a 100` example in this lesson is a practice parameter, not a mandatory level for every organization. Measure latency on real devices and apply an agreed policy. Refer to syntax at [ssh-keygen — OpenBSD](https://man.openbsd.org/ssh-keygen).
 
-Chi phí dẫn xuất khóa và độ khó đoán của passphrase bổ sung cho nhau. Một bí mật dựa trên tên công ty, tên dự án hoặc mẫu bàn phím vẫn có thể nằm trong những thử đoán đầu tiên. Tăng chi phí xử lý không biến một bí mật dễ đoán thành bí mật mạnh.
+Key derivation cost and passphrase unpredictability complement each other. A secret based on a company name, project name, or keyboard pattern can still fall within early guesses. Raising processing cost does not turn an easily guessed secret into a strong one.
 
-Nếu kẻ tấn công đã có bản sao tệp, việc đoán có thể diễn ra ngoại tuyến. Cơ chế khóa tài khoản sau nhiều lần đăng nhập sai trên máy chủ không chặn được quá trình đoán trên bản sao này. Log SSH cũng không cho biết số lần kẻ đó đã thử mở tệp ở máy khác.
+If an attacker already has a copy of the file, guessing can occur offline. Account lockout mechanisms after repeated failed server logins cannot stop guessing against that copied file. SSH logs also do not show how many times an attacker tried unlocking the file on another machine.
 
-### 3.2. Mô hình đe dọa
+### 3.2. Threat model
 
-| Tình huống | Vai trò của passphrase | Kiểm soát cần bổ sung |
+| Scenario | Role of the passphrase | Controls to add |
 | --- | --- | --- |
-| Bản sao tệp khóa bị lấy khỏi thiết bị đang tắt | Cản việc sử dụng trực tiếp vật liệu khóa đã mã hóa | Mã hóa ổ đĩa, giới hạn bản sao, điều tra và thu hồi theo rủi ro |
-| Người khác đọc được thư mục backup | Giảm khả năng sử dụng ngay khóa có trong backup | Phân quyền backup, tách bí mật mở khóa, quản lý vòng đời bản sao |
-| Máy trạm có mã độc khi người dùng mở khóa | Không bảo đảm bí mật nhập vào hoặc thao tác ký còn an toàn | Bảo vệ endpoint, cô lập thiết bị, thay thông tin xác thực từ môi trường sạch |
-| Agent đang sẵn sàng ký | Tệp trên đĩa có thể vẫn được mã hóa nhưng quyền dùng khóa đang mở | Giới hạn thời gian agent, bảo vệ socket và phiên người dùng |
-| Khóa đã được cấp quyền quản trị quá rộng | Không giảm quyền mà máy chủ đã cấp cho public key | Least privilege, phân tầng quản trị, JIT/JEA |
-| Người cũ vẫn có bản sao khóa và biết passphrase | Không ngăn được người đó dùng bản sao cũ | Thu hồi public key hoặc chứng chỉ, thay cặp khóa và rà soát phiên |
-| Phiên SSH đã xác thực đang tồn tại | Không tự kết thúc phiên | Chính sách timeout và cơ chế đóng phiên trong hệ thống quản trị |
+| Copy of key file taken from a powered-off device | Impedes direct use of the encrypted key material | Disk encryption, limit copies, investigate and revoke based on risk |
+| Another person can read a backup folder | Reduces immediate usability of keys inside backups | Backup permissions, separate unlocking secrets, backup lifecycle management |
+| Workstation has malware when user unlocks key | Does not guarantee entered secrets or signing operations remain safe | Endpoint protection, isolate device, replace credentials from a clean environment |
+| Agent is ready to sign | File on disk may remain encrypted while key usage capability is open | Agent timeouts, socket protection, and user session controls |
+| Key already granted overly broad admin rights | Does not reduce privileges the server granted to the public key | Least privilege, administrative tiering, JIT/JEA |
+| Departed person still has a key copy and knows passphrase | Does not stop them from using the old copy | Revoke public key or certificate, rotate key pair, and review sessions |
+| Authenticated SSH session already exists | Does not automatically terminate the session | Timeout policies and session termination mechanisms in management systems |
 
-Một cách kiểm tra thiết kế là hỏi đồng thời: **kẻ tấn công lấy được gì, lúc nào, và họ còn cần điều kiện nào để sử dụng quyền?** Câu trả lời “khóa đã có passphrase” chưa đủ nếu cả tệp, bí mật mở khóa và agent đều nằm trong cùng vùng đã bị chiếm quyền.
+One way to test a design is to ask simultaneously: **what did the attacker obtain, when, and what else do they need to exercise privileges?** Saying “the key has a passphrase” is insufficient if the file, unlocking secret, and agent all sit within the same compromised boundary.
 
-### 3.3. Ba đồng hồ không thay thế nhau
+### 3.3. Three clocks that do not replace each other
 
-Trong vận hành PAM, ba thời hạn thường bị nhầm lẫn:
+In PAM operations, three lifetimes are often confused:
 
-1. **Thời gian giữ khóa trong agent:** ảnh hưởng đến khả năng agent ký cho các lần xác thực tiếp theo.
-2. **Thời hạn quyền hoặc chứng chỉ:** ảnh hưởng đến việc hệ thống đích còn chấp nhận một lần xác thực mới hay không.
-3. **Thời hạn phiên đã mở:** ảnh hưởng đến phiên đang hoạt động sau khi đã xác thực.
+1. **Key retention time in the agent:** affects the agent's ability to sign subsequent authentication attempts.
+2. **Privilege or certificate validity period:** affects whether the target system still accepts a new authentication attempt.
+3. **Open session duration:** affects the active session after authentication has succeeded.
 
-Agent hết hạn không có nghĩa phiên SSH đang mở bị đóng. Chứng chỉ hết hạn cũng không mặc nhiên cắt phiên đã được thiết lập. Muốn kết thúc quyền thao tác đúng thời điểm, PAM cần quản lý cả ba, phù hợp với cách hệ thống triển khai.
+Agent expiration does not mean open SSH sessions are closed. Certificate expiration also does not inherently cut established sessions. To end operational access on time, PAM must manage all three in ways matching the system's architecture.
 
-## 4. Chọn passphrase và chính sách sử dụng
+## 4. Choosing passphrases and usage policies
 
-### 4.1. Ưu tiên tính khó đoán, duy nhất và khả năng sử dụng
+### 4.1. Prioritize unpredictability, uniqueness, and usability
 
-Passphrase nên được tạo từ nguồn ngẫu nhiên đáng tin cậy hoặc bằng công cụ quản lý bí mật được tổ chức chấp thuận. Nếu dùng nhiều từ để dễ nhập, các từ cần được chọn ngẫu nhiên, không phải một câu quen thuộc do người dùng tự nghĩ.
+Passphrases should be generated from a trusted random source or an organization-approved secret management tool. If using multiple words for ease of typing, words must be chosen randomly, not as a familiar sentence thought up by the user.
 
-Một minh họa về không gian lựa chọn: nếu mỗi từ được chọn độc lập, đều nhau từ danh sách 2.048 từ, sáu từ tạo ra `2048^6` khả năng, tương đương 66 bit về mặt lý thuyết. Con số này không áp dụng cho sáu từ trích từ lời bài hát, một câu nói phổ biến hay quy luật đã biết. Nó cũng không tự quyết định chính sách cho mọi khóa quản trị.
+An illustration of selection space: if each word is chosen independently and uniformly from a 2,048-word list, six words produce `2048^6` possibilities, theoretically equivalent to 66 bits. This figure does not apply to six words taken from song lyrics, a common phrase, or a known pattern. Nor does it alone set policy for every administrative key.
 
-Các nguyên tắc vận hành cần đi cùng độ khó đoán:
+Operational rules that must accompany unpredictability:
 
-- Dùng bí mật riêng cho khóa quản trị; không tái sử dụng mật khẩu đăng nhập hoặc mật khẩu cá nhân.
-- Không đưa tên khách hàng, môi trường hoặc thông tin dễ tra cứu thành quy luật tạo bí mật.
-- Không dùng ví dụ trong tài liệu làm passphrase thật.
-- Không lưu bí mật trong cùng thư mục, cùng gói nén hoặc cùng ticket với private key.
-- Cân nhắc cách nhập trên thiết bị được phép sử dụng, đặc biệt khi có nhiều bố cục bàn phím.
-- Xác minh cách khôi phục quyền truy cập trước khi triển khai diện rộng.
+- Use a dedicated secret for administrative keys; do not reuse login or personal passwords.
+- Do not turn client names, environments, or easily looked-up details into passphrase patterns.
+- Do not use documentation examples as real passphrases.
+- Do not store the secret in the same directory, archive, or ticket as the private key.
+- Consider typing practicality on approved devices, especially across multiple keyboard layouts.
+- Verify access recovery procedures before broad deployment.
 
-Unicode và khoảng trắng có thể xuất hiện trong passphrase, nhưng khả năng nhập nhất quán giữa các công cụ cần được kiểm thử. Tránh để một thay đổi bàn phím hoặc quy tắc xử lý ký tự khiến quy trình khẩn cấp không thực hiện được.
+Unicode and spaces can appear in passphrases, but consistent entry across tools must be tested. Avoid letting a keyboard layout change or character-handling quirk break emergency procedures.
 
-### 4.2. Tách chính sách theo loại danh tính
+### 4.2. Separate policies by identity type
 
-| Loại danh tính | Hướng thiết kế | Câu hỏi PAM phải trả lời |
+| Identity type | Design direction | PAM questions to answer |
 | --- | --- | --- |
-| Quản trị viên tương tác | Khóa cá nhân có bảo vệ, thiết bị được quản lý, agent có thời hạn | Ai là chủ sở hữu? Khi nào được mở khóa? Quyền nào được cấp? |
-| Nhà thầu hoặc truy cập tạm thời | Danh tính cá nhân, phạm vi hẹp, thời hạn rõ và thu hồi theo hợp đồng | Có thể vô hiệu hóa quyền mà không phải thu lại mọi bản sao tệp không? |
-| Workload chạy tự động | Danh tính riêng của workload, ưu tiên thông tin xác thực ngắn hạn hoặc cơ chế cấp phát phù hợp | Thành phần nào được quyền yêu cầu và sử dụng credential? |
-| Tài khoản break-glass | Quy trình khẩn cấp được kiểm soát, có giám sát, thử nghiệm và hậu kiểm | Khi người giữ passphrase không sẵn sàng thì hệ thống phục hồi ra sao? |
+| Interactive administrator | Protected personal key, managed device, time-bounded agent | Who is the owner? When can it be unlocked? Which privileges are granted? |
+| Contractor or temporary access | Individual identity, narrow scope, clear expiration, contract-aligned revocation | Can access be disabled without recovering every file copy? |
+| Automated workload | Dedicated workload identity, preferring short-lived credentials or proper provisioning | Which component is permitted to request and use the credential? |
+| Break-glass account | Controlled emergency workflow with monitoring, testing, and post-use review | How does the system recover if the passphrase holder is unavailable? |
 
-Không giải quyết việc một job không thể nhập passphrase bằng cách đặt tệp khóa và passphrase vào cùng script. Nếu job đọc được cả hai, người chiếm quyền chạy job thường có thể đạt quyền sử dụng tương tự.
+Do not solve a job's inability to enter a passphrase by placing both the key file and the passphrase into the same script. If the job can read both, anyone taking control of job execution can generally achieve the same key usage capability.
 
-Với hệ thống buộc phải dùng khóa tĩnh, cần ghi nhận ngoại lệ và áp dụng các giới hạn có thể thực thi: tài khoản riêng, môi trường chạy được quản lý, quyền tối thiểu, đích kết nối cụ thể, nơi lưu bí mật được kiểm soát và quy trình thay khóa. Một vault có thể giúp quản lý việc cấp phát và bằng chứng truy cập, nhưng vẫn phải xác định workload nào được phép lấy hoặc yêu cầu sử dụng khóa.
+For systems forced to use static keys, document an exception and apply enforceable boundaries: dedicated accounts, managed execution environments, minimal privileges, specific connection targets, controlled secret storage, and rotation procedures. A vault can help manage issuance and access evidence, yet you must still define which workloads may fetch or request key usage.
 
-Passphrase của khóa người quản trị không nên trở thành bí mật chung của cả nhóm. Mỗi người cần danh tính có thể truy vết; việc chia sẻ một cặp khóa làm yếu trách nhiệm cá nhân, kể cả khi tệp được mã hóa.
+An administrator's key passphrase must not become a team-wide shared secret. Each person needs a traceable identity; sharing a key pair weakens individual accountability even when the file is encrypted.
 
-## 5. Quy trình tạo và kiểm tra khóa có passphrase
+## 5. Creating and checking passphrase-protected keys
 
-### 5.1. Chuẩn bị một đích lưu riêng
+### 5.1. Prepare a dedicated storage target
 
-Các lệnh sau minh họa việc tạo khóa thử nghiệm mới. Kiểm tra trước rằng tên tệp chưa tồn tại. Nếu công cụ hỏi có ghi đè một tệp hiện có hay không, dừng lại và chọn đường dẫn khác.
+The following commands illustrate creating a new test key. Verify beforehand that the filename does not exist. If the tool asks whether to overwrite an existing file, stop and choose another path.
 
 ~~~bash
 umask 077
@@ -132,18 +132,18 @@ ssh-keygen -t ed25519 -a 100 \
   -C "pam-passphrase-lab"
 ~~~
 
-Nhập passphrase tại lời nhắc tương tác, rồi nhập lại để xác nhận. Không để trống trong bài thực hành này. Nếu môi trường có yêu cầu thuật toán khác, sử dụng thuật toán đã được phê duyệt thay vì cố áp dụng Ed25519 cho mọi nền tảng.
+Enter the passphrase at the interactive prompt, then re-enter to confirm. Do not leave it empty in this exercise. If the environment requires another algorithm, use an approved algorithm rather than forcing Ed25519 onto every platform.
 
-Hai tệp được tạo có mục đích khác nhau:
+The two generated files serve different purposes:
 
 ~~~text
-~/.ssh/pam_passphrase_lab       # private key: không phân phối
-~/.ssh/pam_passphrase_lab.pub   # public key: dùng để đăng ký quyền
+~/.ssh/pam_passphrase_lab       # private key: do not distribute
+~/.ssh/pam_passphrase_lab.pub   # public key: used for privilege registration
 ~~~
 
-Không đưa giá trị bí mật vào tham số dòng lệnh, shell history, biến cấu hình của dự án hoặc tài liệu thao tác. Quy trình nhập tương tác cũng cần chạy trên terminal và máy trạm tin cậy.
+Do not place secret values in command-line arguments, shell history, project configuration variables, or operational runbooks. Interactive entry also needs to run on a trusted terminal and workstation.
 
-### 5.2. Kiểm tra cục bộ trước khi đăng ký quyền
+### 5.2. Local checks before registering access
 
 ~~~bash
 chmod 600 "$HOME/.ssh/pam_passphrase_lab"
@@ -153,119 +153,119 @@ ssh-keygen -y -f "$HOME/.ssh/pam_passphrase_lab" > /dev/null
 ssh-keygen -lf "$HOME/.ssh/pam_passphrase_lab.pub"
 ~~~
 
-Lệnh đầu bảo vệ quyền đọc tệp trên hệ thống Unix. Lệnh `-y` yêu cầu công cụ đọc khóa riêng và sinh public key; chuyển đầu ra vào `/dev/null` để không cần in dữ liệu ra terminal. Với tệp khóa đã mã hóa, hãy kiểm tra việc nhập passphrase đúng và sai trong môi trường thử nghiệm. Lệnh `-lf` giúp ghi nhận fingerprint của public key. Các tùy chọn này được mô tả trong [ssh-keygen](https://man.openbsd.org/ssh-keygen).
+The first command protects file read permissions on Unix systems. `-y` instructs the tool to read the private key and output the public key; redirecting output to `/dev/null` avoids printing data to the terminal. For encrypted key files, test entering both valid and invalid passphrases in the test environment. `-lf` records the public key fingerprint. These options are documented in [ssh-keygen](https://man.openbsd.org/ssh-keygen).
 
-Kết quả kiểm tra cần được diễn giải đúng: mở khóa cục bộ thành công chứng minh tệp đọc được với bí mật đã nhập; nó không chứng minh khóa đã được cấp quyền đúng trên máy chủ. Ngược lại, kết nối SSH thành công có thể sử dụng một identity khác hoặc một agent đã mở khóa, nên cũng chưa đủ để kết luận tệp đang được bảo vệ đúng.
+Test results must be interpreted accurately: successful local unlocking proves the file can be read with the entered secret; it does not prove the key is properly authorized on the server. Conversely, a successful SSH connection might use a different identity or an already-unlocked agent, so it is also insufficient to conclude the file is properly protected.
 
-Không kiểm tra bằng cách in private key hoặc ghi passphrase vào log. Dòng đầu của tệp private key không phải bằng chứng đầy đủ rằng tệp đã được mã hóa bằng một passphrase phù hợp.
+Do not test by printing the private key or logging the passphrase. The header line of a private key file is not complete proof that the file was encrypted with an appropriate passphrase.
 
-### 5.3. Đăng ký public key theo quy trình PAM
+### 5.3. Registering the public key in the PAM workflow
 
-Trước khi cho phép sử dụng khóa với quyền quản trị, hồ sơ tối thiểu nên liên kết được:
+Before permitting a key to be used with administrative privileges, the minimum record should link:
 
-- Người hoặc workload sở hữu khóa.
-- Fingerprint của public key.
-- Thiết bị hoặc môi trường được phép giữ private key.
-- Tài khoản đích, phạm vi máy chủ và mức quyền được cấp.
-- Người phê duyệt, thời điểm cấp và thời điểm rà soát hoặc hết quyền.
-- Quy trình thu hồi nếu thiết bị hoặc thông tin xác thực bị nghi ngờ xâm phạm.
+- Person or workload owning the key.
+- Public key fingerprint.
+- Device or environment authorized to hold the private key.
+- Target account, host scope, and granted privilege level.
+- Approver, grant timestamp, and review or expiration timestamp.
+- Revocation workflow if the device or credential is suspected compromised.
 
-Chỉ chuyển public key qua quy trình đăng ký. Không gửi cả thư mục `.ssh` để “cài cho nhanh”. Với tổ chức dùng SSH certificate, việc ký và cấp certificate cần tuân theo chính sách danh tính, phạm vi và thời hạn; passphrase vẫn bảo vệ khóa riêng tương ứng trên phía sử dụng.
+Transfer only the public key through the enrollment process. Never send an entire `.ssh` folder to “install faster”. For organizations using SSH certificates, signing and issuance must follow identity, scope, and validity policies; the passphrase still protects the corresponding private key on the consumer side.
 
-## 6. Đổi passphrase khác với thay cặp khóa
+## 6. Changing passphrase vs. replacing the key pair
 
-### 6.1. Thay lớp bảo vệ của tệp hiện có
+### 6.1. Changing protection on an existing file
 
-Có thể thêm hoặc đổi passphrase cho tệp khóa đang quản lý bằng thao tác tương tác:
+You can add or change the passphrase of a managed key file interactively:
 
 ~~~bash
 ssh-keygen -p -a 100 -f "$HOME/.ssh/pam_passphrase_lab"
 ~~~
 
-Công cụ yêu cầu passphrase cũ nếu có, rồi yêu cầu passphrase mới. Không nhập rỗng khi chính sách yêu cầu mã hóa tệp. Sau thay đổi, kiểm tra lại việc mở khóa và đối chiếu fingerprint đã ghi nhận.
+The tool prompts for the old passphrase if present, then prompts for the new passphrase. Do not enter an empty passphrase when policy requires file encryption. After the change, retest unlocking and verify the recorded fingerprint.
 
-Thao tác này bảo vệ lại tệp đang được xử lý; nó không sửa những bản sao đã tồn tại ở backup, máy cũ hoặc tay người khác. Một bản sao được mã hóa bằng passphrase cũ vẫn cần xử lý theo trạng thái riêng của bản sao đó.
+This operation re-protects the specific file being processed; it does not modify copies already residing in backups, old machines, or someone else's possession. A copy encrypted under the old passphrase still requires handling based on that copy's own exposure state.
 
-### 6.2. Khi nào phải thay cả cặp khóa?
+### 6.2. When must the entire key pair be replaced?
 
-| Sự kiện | Đổi passphrase có đủ không? | Hướng xử lý |
+| Event | Is changing the passphrase enough? | Handling direction |
 | --- | --- | --- |
-| Cần cập nhật bí mật mở khóa, không có dấu hiệu lộ khóa | Có thể phù hợp theo chính sách | Cập nhật tệp và các bản sao hợp lệ; kiểm tra agent và khả năng phục hồi |
-| Chỉ nghi ngờ passphrase bị lộ, chưa xác định có ai lấy được tệp | Chưa thể kết luận | Điều tra phạm vi; cân nhắc thay khóa theo mức quyền và độ tin cậy của thiết bị |
-| Private key đã bị sao chép ngoài phạm vi quản lý | Không | Thu hồi quyền của khóa cũ và cấp cặp khóa mới |
-| Máy trạm quản trị bị chiếm quyền | Không | Xử lý thiết bị, phiên và credential từ môi trường sạch |
-| Người có bản sao khóa rời tổ chức | Không | Thu hồi khóa hoặc chứng chỉ, loại bỏ quyền liên quan và kiểm tra truy cập |
-| Chỉ mất tệp `.pub`, khóa riêng vẫn an toàn và mở được | Không nhất thiết phải thay khóa | Có thể tái tạo public key rồi xác minh fingerprint |
+| Need to update unlocking secret, no sign of key compromise | May be suitable per policy | Update file and legitimate copies; check agent and recovery capability |
+| Only passphrase suspected exposed, unclear if anyone took the file | Inconclusive | Investigate scope; consider key replacement based on privilege level and device trust |
+| Private key copied outside managed boundary | No | Revoke old key privileges and issue a new key pair |
+| Administrative workstation compromised | No | Remediate device, sessions, and credentials from a clean environment |
+| Person holding a copy of the key leaves the organization | No | Revoke key or certificate, remove related grants, and audit access |
+| Only the `.pub` file lost; private key remains safe and unlockable | Not necessarily required to rotate | Regenerate public key and verify fingerprint |
 
-Không dùng “đã đổi passphrase” làm bằng chứng rằng một private key bị lấy cắp đã mất giá trị. Máy chủ vẫn nhận cùng public key nếu chưa thu hồi nó.
+Never use “passphrase was changed” as proof that a stolen private key has lost its value. Servers still accept the same public key until it is revoked.
 
-Một quy trình thay khóa có kiểm soát thường gồm: tạo cặp mới trên thiết bị sạch, đăng ký quyền mới có phê duyệt, kiểm tra một đường truy cập độc lập, thu hồi khóa cũ ở mọi điểm liên quan và xác minh khóa cũ không mở được một lần xác thực mới. Khi đang xử lý sự cố, thứ tự thu hồi và khôi phục phải theo mức độ khẩn cấp của việc ngăn truy cập trái phép; không kéo dài quyền của khóa nghi lộ chỉ để thuận tiện chuyển đổi.
+A controlled key replacement process typically includes: generating a new pair on a clean device, registering new privileges with approval, testing an independent access path, revoking the old key at all relevant points, and verifying the old key cannot open a new authentication attempt. During incident response, revocation and recovery order must follow the urgency of blocking unauthorized access; do not extend privileges of a suspected compromised key merely for transition convenience.
 
-## 7. Sử dụng agent mà vẫn giữ giới hạn vận hành
+## 7. Using an agent while preserving operational limits
 
-### 7.1. Lợi ích và đánh đổi
+### 7.1. Benefits and trade-offs
 
-Một agent cho phép client yêu cầu ký mà không phải nhập passphrase cho từng kết nối. Với khóa phần mềm, có thể hiểu rằng tệp mã hóa vẫn nằm trên đĩa, còn khả năng sử dụng khóa đã được mở trong một thành phần đang chạy.
+An agent lets clients request signatures without entering a passphrase for every connection. For software keys, the encrypted file remains on disk while key usage capability is unlocked inside a running component.
 
-Điều đó cải thiện thao tác của quản trị viên nhưng tạo thêm ranh giới cần bảo vệ. Người có khả năng sử dụng agent có thể không cần biết passphrase để yêu cầu những thao tác mà agent cho phép. Vì vậy, “không ai biết passphrase” không đồng nghĩa “không ai dùng được khóa đang nạp”.
+That improves administrator workflow while introducing an extra boundary to protect. Anyone able to use the agent may not need to know the passphrase to request operations the agent permits. Thus, “nobody knows the passphrase” does not mean “nobody can use the loaded key”.
 
-Máy trạm cần được khóa màn hình, quản lý phiên và bảo vệ trước mã độc. Tuy nhiên, không nên mặc định khóa màn hình sẽ tự xóa identity khỏi mọi loại agent. Cần kiểm tra hành vi của agent và cơ chế tích hợp thực tế.
+Workstations require screen locking, session management, and malware protection. However, do not assume screen locking automatically clears identities from every type of agent. Check actual agent behavior and integration mechanisms.
 
-### 7.2. Nạp có thời hạn và gỡ đúng identity
+### 7.2. Time-bounded loading and removing specific identities
 
-Nếu môi trường đã có agent được quản lý, dùng agent đó theo chính sách. Nếu chưa có, có thể tạo một agent riêng cho shell thực hành:
+If the environment already provides a managed agent, use it per policy. If not, you can start a separate agent for the lab shell:
 
 ~~~bash
 eval "$(ssh-agent -s)"
 ~~~
 
-Sau đó nạp khóa thử nghiệm trong 15 phút:
+Then load the test key for 15 minutes:
 
 ~~~bash
 ssh-add -t 15m "$HOME/.ssh/pam_passphrase_lab"
 ssh-add -l
 ~~~
 
-Kết thúc bài thực hành hoặc ca thao tác, gỡ identity cụ thể:
+When finishing the exercise or shift, remove the specific identity:
 
 ~~~bash
 ssh-add -d "$HOME/.ssh/pam_passphrase_lab.pub"
 ssh-add -l
 ~~~
 
-Nếu đã tạo agent riêng chỉ cho bài lab, có thể kết thúc agent từ chính shell đó:
+If you created a dedicated agent solely for the lab, you can terminate it from that same shell:
 
 ~~~bash
 ssh-agent -k
 ~~~
 
-Trong OpenSSH, `ssh-add -t` đặt thời gian giữ identity; `-l` liệt kê fingerprint; `-d` gỡ identity được chỉ định. `-c` có thể yêu cầu xác nhận khi sử dụng nhưng cần môi trường xác nhận hoạt động đúng. Xem [ssh-add](https://man.openbsd.org/ssh-add). Ví dụ 15 phút là thời hạn minh họa, cần điều chỉnh theo công việc được cấp phép.
+In OpenSSH, `ssh-add -t` sets identity retention duration; `-l` lists fingerprints; `-d` removes the specified identity. `-c` can prompt for confirmation upon use but requires a working confirmation environment. See [ssh-add](https://man.openbsd.org/ssh-add). The 15-minute example is illustrative and should be adjusted to the authorized task.
 
-Không gỡ toàn bộ identity của một agent dùng chung chỉ để dọn bài lab. Nếu thêm tùy chọn xác nhận, hãy thử một thao tác ký hợp lệ và xác nhận cả hành vi từ chối; không coi việc lệnh nạp khóa chạy thành công là bằng chứng rằng mọi lần sử dụng đều được người dùng xem xét.
+Do not remove all identities from a shared agent just to clean up a lab. If adding confirmation flags, test a legitimate signing operation and verify rejection behavior too; do not treat successful key loading as proof that every use is reviewed by the user.
 
-### 7.3. Bảo vệ đường đi qua máy trung gian
+### 7.3. Protecting paths through intermediate hosts
 
-Forward agent khiến khả năng yêu cầu agent ký có thể được tiếp cận từ phía máy trung gian trong phạm vi kết nối chuyển tiếp. Một máy trung gian bị chiếm quyền vì vậy có thể trở thành đường sử dụng identity đang nạp, ngay cả khi không sao chép được private key qua giao diện agent. OpenSSH mô tả rủi ro này và cơ chế jump host tại [ssh](https://man.openbsd.org/ssh.1).
+Agent forwarding makes signing request capability reachable from the intermediate host within the forwarded connection scope. A compromised intermediate host can therefore become a path to use loaded identities, even without copying the private key over the agent interface. OpenSSH documents this risk and jump host mechanisms in [ssh](https://man.openbsd.org/ssh.1).
 
-Trong thiết kế PAM, ưu tiên luồng kết nối đã được kiểm soát và giới hạn việc forward agent theo nhu cầu cụ thể. Không bật chuyển tiếp cho mọi máy chỉ vì thao tác thuận tiện. Tách khóa theo môi trường và cấp quyền ngắn hạn giúp hạn chế hậu quả khi một vùng quản trị gặp sự cố.
+In PAM designs, prefer controlled connection paths and restrict agent forwarding to concrete needs. Never enable forwarding for all hosts just for convenience. Separating keys by environment and issuing short-lived access limits impact when an administrative zone is compromised.
 
-TTL của agent cũng không thay thế kiểm soát phiên ở bastion hoặc PAM gateway. Nếu một phiên quản trị đã mở, việc identity hết hạn trong agent không thu lại những thao tác còn được phép qua phiên đó.
+Agent TTL also does not replace session controls at a bastion or PAM gateway. If an administrative session is already open, identity expiration in the agent does not revoke actions still permitted through that session.
 
-## 8. Kiểm thử luồng sử dụng mà không kết luận nhầm
+## 8. Testing usage flows without drawing wrong conclusions
 
-### 8.1. Định nghĩa kết quả cần chứng minh
+### 8.1. Define what needs to be proven
 
-Có ba phép kiểm tra độc lập:
+There are three independent checks:
 
-1. **Bảo vệ tệp:** công cụ mở khóa cần bí mật đúng và không chấp nhận bí mật sai.
-2. **Sử dụng identity:** lần xác thực thử nghiệm dùng đúng fingerprint dự kiến.
-3. **Quyền và phiên:** hệ thống chỉ cho phép đích, tài khoản, thời gian và thao tác đã được phê duyệt.
+1. **File protection:** the unlocking tool requires the right secret and rejects wrong secrets.
+2. **Identity usage:** the test authentication attempt uses the exact expected fingerprint.
+3. **Privileges and session:** the system allows only the approved target, account, duration, and actions.
 
-Một lần đăng nhập thành công không bao phủ cả ba. Tương tự, lần đăng nhập thất bại không tự xác định passphrase sai; có thể public key chưa được cấp quyền hoặc chính sách tài khoản từ chối đăng nhập.
+A single successful login does not cover all three. Similarly, a failed login does not automatically indicate a wrong passphrase; the public key might not be authorized or account policy may deny login.
 
-### 8.2. Ví dụ kiểm tra trên máy chủ lab
+### 8.2. Example check against a lab server
 
-Giả sử public key thử nghiệm đã được cấp quyền cho tài khoản `pam-lab` trên máy chủ lab do bạn quản lý. Địa chỉ dưới đây là ví dụ; thay bằng hệ thống thực hành được phép sử dụng. Fingerprint host phải được xác minh và đăng ký trước theo quy trình tin cậy.
+Assume the test public key has been authorized for the `pam-lab` account on a lab server you manage. The address below is an example; substitute an authorized practice system. The host fingerprint must be verified and registered beforehand under the trust workflow.
 
 ~~~bash
 ssh -F /dev/null \
@@ -281,146 +281,146 @@ ssh -F /dev/null \
   pam-lab@ssh-lab.example.net
 ~~~
 
-Ví dụ cố ý dùng cấu hình kiểm tra riêng, chọn tệp khóa cụ thể và tránh dùng lại một kết nối có sẵn. Nó phù hợp với lab chỉ yêu cầu public key; không dùng nguyên lệnh này để đánh giá một môi trường production bắt buộc MFA hoặc cần cấu hình bastion riêng.
+The example intentionally uses an isolated test configuration, selects a specific key file, and avoids reusing an existing connection. It fits a lab requiring only public key auth; do not use this command verbatim to evaluate a production environment mandating MFA or requiring custom bastion settings.
 
-`IdentityAgent=none` loại agent khỏi lần thử; `IdentitiesOnly=yes` hạn chế identity theo cấu hình; các tùy chọn password và keyboard-interactive tránh việc thử thành công qua phương thức khác. `StrictHostKeyChecking=yes` giữ yêu cầu tin cậy host key. Xem mô tả tùy chọn tại [ssh_config](https://man.openbsd.org/ssh_config.5).
+`IdentityAgent=none` removes the agent from the attempt; `IdentitiesOnly=yes` restricts offered identities to configuration; password and keyboard-interactive options prevent succeeding via another method. `StrictHostKeyChecking=yes` preserves host key trust checks. See option descriptions at [ssh_config](https://man.openbsd.org/ssh_config.5).
 
-Không vô hiệu hóa kiểm tra host key để vượt qua lỗi trong bài lab. Khi host chưa được nhận diện tin cậy, kết quả phù hợp là dừng và xác minh fingerprint. Nếu cần thu thập debug log, xem lại log trước khi chia sẻ vì nó có thể chứa tên tài khoản, đích kết nối, đường dẫn nội bộ và fingerprint.
+Never disable host key checking to bypass errors in the lab. When a host is not yet trusted, the right action is to stop and verify the fingerprint. If collecting debug logs, review them before sharing because they can contain account names, target addresses, internal paths, and fingerprints.
 
-### 8.3. Giải thích kết quả
+### 8.3. Interpreting outcomes
 
-| Quan sát | Có thể giải thích thế nào? | Kiểm tra tiếp |
+| Observation | How can this be explained? | Next check |
 | --- | --- | --- |
-| Tệp mở được khi nhập đúng passphrase | Bí mật tương ứng mở được bản tệp đang thử | Fingerprint và quyền trên máy chủ |
-| SSH thành công mà không hỏi passphrase | Có thể đang dùng agent, identity khác, tệp không mã hóa hoặc kết nối đã có | Xác định đúng tệp, agent và cơ chế tái sử dụng kết nối |
-| Đã nhập đúng nhưng vẫn bị từ chối | Mở tệp không đồng nghĩa được máy chủ cho phép | Public key được cấp quyền, tài khoản, certificate và chính sách |
-| Agent đã hết TTL nhưng shell vẫn chạy | Phiên đã xác thực vẫn tồn tại | Cơ chế kết thúc phiên và quyền của tiến trình |
-| Đổi passphrase xong mà bản sao cũ vẫn mở bằng bí mật cũ | Mỗi bản tệp giữ lớp bảo vệ tại thời điểm tạo nó | Kiểm kê bản sao; thay khóa nếu bản sao đã mất kiểm soát |
+| File opens with right passphrase | Corresponding secret unlocks the tested file copy | Fingerprint and permissions on the server |
+| SSH succeeds without passphrase prompt | May be using agent, different identity, unencrypted file, or existing connection | Identify exact file, agent, and connection reuse settings |
+| Right passphrase entered yet still denied | Unlocking file does not mean server authorizes access | Public key grant, account, certificate, and policy |
+| Agent TTL expired yet shell stays open | Authenticated session still exists | Session termination mechanism and process permissions |
+| Passphrase changed yet old copy still opens with old secret | Each file copy retains protection set at creation | Inventory copies; replace key if copies escaped control |
 
-## 9. Quên passphrase và xử lý sự cố
+## 9. Forgotten passphrases and incident handling
 
-### 9.1. Quên bí mật nhưng chưa có dấu hiệu xâm phạm
+### 9.1. Forgotten secret without signs of compromise
 
-Không có quy trình quản trị tiêu chuẩn để “đặt lại” passphrase trên máy chủ rồi giải mã tệp khóa riêng ở client. Nếu không còn cách mở khóa hợp lệ, hướng phục hồi là dùng danh tính hoặc đường truy cập khác đã được phê duyệt để cấp một cặp khóa mới.
+There is no standard administrative operation to “reset” a passphrase on the server and decrypt a client's private key file. If no valid way to unlock remains, recovery means using another approved identity or access path to issue a new key pair.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. Xác minh người yêu cầu và ghi nhận sự kiện, tránh biến hỗ trợ khôi phục thành đường cấp quyền tùy tiện.
-2. Kiểm tra phương án phục hồi được tổ chức chấp thuận, chẳng hạn kho bí mật có phân quyền hoặc danh tính quản trị độc lập.
-3. Tạo khóa mới trên thiết bị tin cậy và cấp đúng phạm vi quyền.
-4. Thu hồi public key hoặc chứng chỉ cũ theo hồ sơ kiểm kê.
-5. Thử truy cập với khóa mới và xác minh khóa cũ không còn được chấp nhận.
-6. Cập nhật hồ sơ owner, fingerprint và bằng chứng thay đổi.
+1. Verify the requester and log the event, preventing recovery support from becoming an arbitrary privilege grant path.
+2. Check organization-approved recovery options, such as an access-controlled secret vault or independent administrative identity.
+3. Generate a new key on a trusted device and grant the exact required scope.
+4. Revoke the old public key or certificate per inventory records.
+5. Test access with the new key and verify the old key is no longer accepted.
+6. Update owner, fingerprint, and change evidence records.
 
-Nếu agent vẫn có thể ký, khả năng đó không phải là chức năng lấy lại passphrase và không bảo đảm xuất lại được private key. Chỉ tận dụng đường truy cập còn hợp lệ trong phạm vi được phê duyệt, có bằng chứng và không biến nó thành ngoại lệ dài hạn.
+If an agent can still sign, that capability is not a passphrase recovery feature and does not guarantee exporting the private key. Only leverage a still-valid path within approved scope, with evidence, without turning it into a long-term exception.
 
-### 9.2. Tệp khóa hoặc thiết bị bị mất kiểm soát
+### 9.2. Key file or device out of control
 
-Khi nghi ngờ private key bị sao chép, cần đánh giá cả khả năng passphrase bị lộ, độ tin cậy của máy trạm, thời điểm agent đang mở và phạm vi public key được chấp nhận.
+When private key copying is suspected, evaluate potential passphrase exposure, workstation trustworthiness, when the agent was unlocked, and where the public key is accepted.
 
-Các việc cần phối hợp trong ứng phó:
+Actions to coordinate during response:
 
-- Cô lập thiết bị hoặc luồng truy cập có dấu hiệu xâm phạm theo quy trình.
-- Thu hồi quyền của khóa và chứng chỉ liên quan tại các điểm thực sự kiểm tra chúng.
-- Đánh giá các phiên quản trị đang hoạt động và kết thúc phiên khi cần.
-- Tạo credential thay thế từ môi trường sạch.
-- Rà soát truy cập và các thay đổi đặc quyền trong khoảng thời gian liên quan.
-- Xử lý bản sao, backup và bí mật đã từng được sử dụng trên thiết bị bị ảnh hưởng.
+- Isolate compromised devices or access flows per procedure.
+- Revoke privileges of related keys and certificates at the points actually checking them.
+- Evaluate active administrative sessions and terminate sessions as needed.
+- Generate replacement credentials from a clean environment.
+- Review access and privilege changes during the relevant timeframe.
+- Address copies, backups, and secrets previously used on the affected device.
 
-Việc xóa một tệp cục bộ, xóa một identity khỏi agent hoặc thay passphrase không tương đương thu hồi khóa trên máy chủ. Tương tự, tạo danh sách thu hồi chỉ có hiệu lực khi các điểm xác thực được cấu hình sử dụng và đã nhận bản cập nhật cần thiết.
+Deleting a local file, removing an identity from an agent, or changing a passphrase is not equivalent to revoking the key on servers. Likewise, creating a revocation list only takes effect when verification points are configured to use it and have received the needed update.
 
-Không yêu cầu người dùng gửi private key kèm passphrase để đội hỗ trợ “kiểm tra hộ”. Bằng chứng phù hợp thường là fingerprint, thông báo lỗi đã lọc, thời điểm thao tác và định danh thiết bị.
+Never ask users to send their private key along with their passphrase so support can “test it for them”. Appropriate evidence normally consists of fingerprints, sanitized error messages, timestamps, and device identifiers.
 
-## 10. Bằng chứng và tiêu chí kiểm soát PAM
+## 10. Evidence and PAM control criteria
 
-### 10.1. Bằng chứng không chứa bí mật
+### 10.1. Secret-free evidence
 
-Một hồ sơ vận hành hữu ích có thể gồm các trường sau:
+A useful operational record can include these fields:
 
-| Trường | Ví dụ nội dung hợp lệ |
+| Field | Example valid content |
 | --- | --- |
-| Identity owner | Mã nhân sự hoặc định danh workload chịu trách nhiệm |
-| Key fingerprint | Fingerprint SHA-256 lấy từ public key |
-| Device hoặc runtime | Mã máy trạm được quản lý hay môi trường thực thi |
-| Phạm vi quyền | Tài khoản đích, nhóm máy và vai trò được phê duyệt |
-| Cơ chế bảo vệ | Tệp khóa được mã hóa; hoặc thiết bị giữ khóa theo thiết kế |
-| Chính sách mở khóa | Cách phê duyệt, thời hạn sử dụng agent, yêu cầu xác nhận nếu có |
-| Lifecycle | Thời điểm cấp, rà soát, thay thế hoặc thu hồi |
-| Kết quả kiểm tra | Đúng identity, quyền đúng phạm vi, đường khôi phục hoạt động |
+| Identity owner | Employee ID or accountable workload identifier |
+| Key fingerprint | SHA-256 fingerprint extracted from the public key |
+| Device or runtime | Managed workstation ID or execution environment |
+| Access scope | Target accounts, host groups, and approved roles |
+| Protection mechanism | Encrypted key file; or key storage device per design |
+| Unlocking policy | Approval method, agent retention time, confirmation requirement if any |
+| Lifecycle | Issuance, review, replacement, or revocation timestamps |
+| Verification results | Correct identity, scoped privileges, working recovery path |
 
-Không đưa vào hồ sơ passphrase, nội dung private key, ảnh chụp trường bí mật hay bản ghi thao tác có thể tái hiện bí mật. Nếu phiên được ghi hình hoặc ghi terminal, cần kiểm tra cơ chế thu thập để tránh lưu thông tin nhạy cảm ngoài mục đích.
+Never place passphrases, private key contents, screenshots of secret fields, or action recordings capable of reproducing secrets into records. If sessions are recorded via video or terminal capture, inspect collection mechanisms to prevent unintended storage of sensitive data.
 
-Máy chủ không thể suy ra đầy đủ chất lượng passphrase chỉ từ việc một public key xác thực thành công. Vì vậy, bằng chứng về bảo vệ khóa cần đến từ quy trình tạo, công cụ được quản lý hoặc kiểm tra endpoint có kiểm soát. Không thu passphrase để chứng minh rằng người dùng đã tuân thủ.
+A server cannot fully infer passphrase quality solely from a public key authenticating successfully. Therefore, evidence of key protection must come from issuance workflows, managed tools, or controlled endpoint checks. Never collect passphrases to prove user compliance.
 
-### 10.2. Các câu hỏi đánh giá
+### 10.2. Evaluation questions
 
-Một triển khai có thể được xem là vận hành đúng khi trả lời được các câu hỏi sau bằng bằng chứng:
+An implementation can be considered properly operated when it can answer the following questions with evidence:
 
-- Khóa thuộc về ai và được dùng ở đâu?
-- Tệp hoặc thiết bị giữ khóa được bảo vệ ra sao?
-- Ai có thể mở khóa hoặc yêu cầu agent ký?
-- Thời gian cho phép sử dụng có phù hợp với công việc đã phê duyệt không?
-- Có thể thu hồi quyền của một khóa mà không cần thu lại mọi bản sao tệp không?
-- Có thể phục hồi truy cập khi owner quên passphrase mà không chia sẻ khóa giữa các cá nhân không?
-- Các phiên tồn tại sau khi hết quyền được xử lý như thế nào?
+- Who owns the key and where is it used?
+- How is the key file or key storage device protected?
+- Who can unlock the key or ask the agent to sign?
+- Does the permitted usage window match approved work?
+- Can a key's access be revoked without recovering every file copy?
+- Can access be recovered when an owner forgets a passphrase without sharing keys among individuals?
+- How are sessions that outlive access expiration handled?
 
-Các tiêu chí này nối bảo vệ khóa với least privilege, JIT, giám sát và ứng phó sự cố. Passphrase chỉ có ý nghĩa vận hành đầy đủ khi nằm trong vòng đời danh tính đó.
+These criteria connect key protection to least privilege, JIT, monitoring, and incident response. A passphrase achieves full operational meaning only when integrated into that identity lifecycle.
 
-## 11. Bài thực hành và tình huống tự đánh giá
+## 11. Practice lab and self-assessment scenarios
 
-### 11.1. Bài lab: kiểm tra đầy đủ một vòng đời
+### 11.1. Lab: full lifecycle check
 
-Thực hiện trong môi trường riêng, không sử dụng khóa production:
+Execute in an isolated environment; never use production keys:
 
-1. Chọn một đường dẫn tệp mới và tạo khóa có passphrase bằng lệnh ở mục 5.
-2. Ghi fingerprint của public key; không ghi passphrase vào báo cáo.
-3. Kiểm tra mở tệp bằng passphrase đúng và sai. Ghi kết quả đạt hoặc không đạt.
-4. Nạp vào agent có thời hạn, đối chiếu fingerprint và gỡ đúng identity.
-5. Đổi passphrase, kiểm tra tệp sau thay đổi và xác nhận fingerprint public key vẫn khớp.
-6. Nếu có máy chủ lab, đăng ký public key với quyền hạn chế rồi kiểm tra một lần xác thực riêng biệt.
-7. Thu hồi quyền lab và xác nhận khóa không còn mở được một lần xác thực mới.
+1. Choose a new file path and create a passphrase-protected key using the command in section 5.
+2. Record the public key fingerprint; do not record the passphrase in the report.
+3. Test unlocking the file with valid and invalid passphrases. Record pass or fail results.
+4. Load into a time-bounded agent, verify fingerprint, and remove that specific identity.
+5. Change the passphrase, test the file after the change, and confirm the public key fingerprint still matches.
+6. If a lab server is available, register the public key with restricted privileges and test an isolated authentication attempt.
+7. Revoke lab access and confirm the key can no longer open a new authentication attempt.
 
-Báo cáo cần tách rõ việc đọc được tệp, sử dụng được identity và được cấp quyền. Một báo cáo chỉ ghi “SSH OK” chưa đủ để đánh giá vòng đời khóa.
+The report must clearly separate reading the file, using the identity, and being granted authorization. A report saying only “SSH OK” is insufficient for evaluating key lifecycle controls.
 
-### 11.2. Tình huống: laptop quản trị viên bị mất
+### 11.2. Scenario: administrator laptop lost
 
-Một quản trị viên dùng khóa cá nhân có passphrase. Laptop bị mất khi chưa rõ trạng thái khóa màn hình; người dùng nói đã nạp khóa vào agent trước đó và public key được chấp nhận trên nhiều máy chủ.
+An administrator uses a personal passphrase-protected key. The laptop is lost with unknown screen-lock status; the user notes the key had been loaded into the agent earlier and the public key is accepted on multiple servers.
 
-Cách lập luận phù hợp:
+Appropriate reasoning:
 
-- Passphrase làm giảm rủi ro đối với bản tệp được mã hóa, nhưng trạng thái endpoint và agent chưa được xác định.
-- Cần kiểm kê điểm sử dụng fingerprint, đánh giá phiên đang có và thực hiện thu hồi theo rủi ro.
-- Credential thay thế phải được tạo từ thiết bị tin cậy.
-- Không kết thúc xử lý chỉ bằng cách đổi passphrase trên một bản backup còn giữ được.
+- The passphrase reduces risk for the encrypted file copy, yet endpoint and agent states are unknown.
+- Inventory where the fingerprint is used, assess active sessions, and execute revocation per risk.
+- Replacement credentials must be generated from a trusted device.
+- Do not close handling merely by changing the passphrase on a retained backup copy.
 
-### 11.3. Tình huống: pipeline giữ hai bí mật cạnh nhau
+### 11.3. Scenario: pipeline stores two secrets side by side
 
-Một pipeline chứa private key có passphrase và một biến chứa passphrase để chạy không tương tác. Người vận hành kết luận rằng credential đã được bảo vệ hai lớp.
+A pipeline stores a passphrase-protected private key and a variable holding the passphrase for non-interactive execution. The operator concludes the credential has two layers of protection.
 
-Đánh giá: tệp được mã hóa, nhưng cần kiểm tra ai có thể đọc biến, tải artifact hoặc thực thi job. Nếu cùng một quyền cho phép lấy cả hai, lớp mã hóa không tạo ra ranh giới độc lập đối với người có quyền đó. Hướng cải thiện là danh tính workload riêng, quyền tối thiểu, cơ chế cấp phát có kiểm soát và giảm thời gian có thể sử dụng credential.
+Assessment: the file is encrypted, yet you must check who can read variables, download artifacts, or execute jobs. If the same permission grants access to both, the encryption layer creates no independent boundary against anyone holding that permission. Improvement paths include dedicated workload identities, least privilege, controlled issuance mechanisms, and reducing credential usable lifetime.
 
-### 11.4. Câu hỏi kiểm tra kiến thức
+### 11.4. Knowledge check questions
 
-**Câu 1.** Đổi passphrase có khiến máy chủ ngừng tin public key cũ không?
+**Question 1.** Does changing a passphrase stop servers from trusting the old public key?
 
-Không. Public key vẫn tương ứng với cùng cặp khóa; muốn ngừng chấp nhận phải thực hiện thu hồi tại điểm xác thực.
+No. The public key still belongs to the same key pair; stopping acceptance requires revocation at authentication points.
 
-**Câu 2.** Vì sao khóa tài khoản sau nhiều lần đăng nhập sai không đủ bảo vệ tệp khóa bị lấy cắp?
+**Question 2.** Why is account lockout after failed logins insufficient to protect a stolen key file?
 
-Kẻ tấn công có thể đoán bí mật trên bản sao ngoại tuyến, không gửi mỗi lần thử đến máy chủ.
+An attacker can guess secrets against the copy offline without sending each attempt to the server.
 
-**Câu 3.** Vì sao agent hết TTL nhưng phiên quản trị vẫn có thể hoạt động?
+**Question 3.** Why can an administrative session keep running after agent TTL expires?
 
-Thời hạn identity trong agent giới hạn khả năng ký tiếp; phiên đã xác thực có vòng đời riêng.
+Agent identity retention bounds future signing capability; an already-authenticated session has its own lifecycle.
 
-**Câu 4.** Có nên dùng passphrase chung cho khóa của cả nhóm trực vận hành?
+**Question 4.** Should an operations on-call team share one passphrase for a team key?
 
-Không nên. Cần danh tính cá nhân và cơ chế truy cập khẩn cấp được quản lý, có trách nhiệm và bằng chứng.
+No. Individual identities and managed emergency access mechanisms with accountability and evidence are required.
 
-**Câu 5.** Nếu lệnh SSH không hỏi passphrase, có thể kết luận khóa chưa được mã hóa không?
+**Question 5.** If SSH does not prompt for a passphrase, can you conclude the key is unencrypted?
 
-Chưa thể. Phải loại trừ agent, identity khác, tích hợp lưu bí mật và kết nối đã được xác thực trước đó.
+Not yet. You must rule out an agent, another identity, secret-storage integrations, and previously authenticated connections.
 
-**Câu 6.** Khi nào thay passphrase không còn là biện pháp xử lý đủ?
+**Question 6.** When is changing a passphrase no longer sufficient remediation?
 
-Khi private key hoặc môi trường sử dụng đã mất kiểm soát, cần đánh giá thu hồi và thay cặp khóa, đồng thời xử lý phiên và thiết bị liên quan.
+When the private key or usage environment has lost control, evaluate revocation and key pair replacement while addressing related sessions and devices.

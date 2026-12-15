@@ -1,197 +1,197 @@
-# Phụ thuộc mạng trong kiến trúc PAM có tính sẵn sàng cao
+# Network Dependency in High-Availability PAM Architectures
 
-## 1. Vì sao nhiều node PAM vẫn có thể cùng ngừng phục vụ?
+## 1. Why Can Multiple PAM Nodes Stop Serving Together?
 
-Một hệ thống Privileged Access Management (PAM) có thể có nhiều máy chủ ứng dụng, nhiều session gateway và một vault được sao chép dữ liệu, nhưng vẫn không mở được phiên quản trị nào khi một dịch vụ DNS dùng chung gặp lỗi. Tương tự, cả hai site có thể còn đủ tài nguyên nhưng người dùng không đăng nhập được vì đường đến nhà cung cấp danh tính bị gián đoạn.
+A Privileged Access Management (PAM) system may have multiple application servers, multiple session gateways, and a replicated vault, yet still fail to open any administrative sessions when a shared DNS service fails. Similarly, both sites may have plenty of compute capacity while users cannot log in because connectivity to the identity provider is disrupted.
 
-**Network dependency** là sự phụ thuộc của một chức năng vào khả năng trao đổi qua mạng với những thành phần khác. Trong PAM, điều cần bảo đảm không chỉ là cổng giao diện còn truy cập được. Một yêu cầu hợp lệ còn phải đi qua xác thực, phê duyệt, kiểm tra quyền, lấy credential, kết nối đến tài nguyên đích và ghi bằng chứng theo chính sách.
+**Network dependency** is a function's reliance on network communication with other components. In PAM, what must be guaranteed is not merely that a portal port stays reachable. A valid request must also traverse authentication, approval, authorization checks, credential retrieval, target resource connection, and policy-mandated evidence capture.
 
-Vì vậy, câu hỏi thiết kế không dừng ở “có bao nhiêu node?”. Cần hỏi:
+Therefore, design questions do not stop at "how many nodes exist?" Ask:
 
-- Một thao tác PAM phải gọi những thành phần nào để hoàn tất?
-- Những lời gọi nào bắt buộc thành công ngay, những lời gọi nào có thể trì hoãn?
-- Hai đường được gọi là dự phòng có thực sự thuộc các miền lỗi khác nhau không?
-- Khi mạng chỉ hỏng một phần, hệ thống còn giữ được least privilege, giới hạn JIT/JEA, bảo mật credential và khả năng kiểm toán không?
+- Which components must a PAM operation call to complete?
+- Which calls must succeed immediately, and which can be deferred?
+- Do two paths labeled "redundant" genuinely belong to different fault domains?
+- Under partial network failure, does the system still uphold least privilege, JIT/JEA bounds, credential security, and auditability?
 
-Mục tiêu của bài là giúp bạn lập bản đồ phụ thuộc mạng, phát hiện điểm lỗi chung, thiết kế hành vi khi kết nối suy giảm và xây dựng bằng chứng kiểm thử HA cho PAM. Các ngưỡng thời gian, sơ đồ và số liệu dưới đây là ví dụ thiết kế; phải điều chỉnh theo hệ thống, chính sách và mục tiêu dịch vụ thực tế.
+This lesson helps you map network dependencies, identify common points of failure, design degraded connectivity behavior, and build HA test evidence for PAM. Timeouts, diagrams, and metrics below are design examples; adjust them to real systems, policies, and service targets.
 
-## 2. Xác định đơn vị cần bảo vệ: hành trình nghiệp vụ
+## 2. Defining the Unit to Protect: The Business Journey
 
-### 2.1. Đừng dùng một trạng thái “PAM healthy” cho mọi chức năng
+### 2.1. Do Not Use One "PAM Healthy" State for Every Function
 
-PAM cung cấp nhiều hành trình với đồ thị phụ thuộc khác nhau:
+PAM provides multiple journeys with distinct dependency graphs:
 
-| Hành trình | Một số phụ thuộc có thể có | Kết quả cần xác minh |
+| Journey | Possible Dependencies | Outcome to Verify |
 |---|---|---|
-| Đăng nhập cổng PAM | DNS, cân bằng tải, IdP, MFA, PKI | Người dùng được xác thực đúng mức |
-| Cấp quyền JIT | Dịch vụ policy, kho trạng thái quyền, approval, API tài nguyên | Quyền đúng phạm vi, đúng thời hạn, có thể thu hồi |
-| Mở phiên được quản lý | Vault, gateway, mạng đến target, recording | Phiên đến đúng target, có kiểm soát và bằng chứng |
-| Luân chuyển credential | Scheduler, vault, connector, target | Target và vault đạt trạng thái nhất quán đã xác nhận |
-| Thu hồi khẩn cấp | Kho trạng thái quyền, gateway, API target | Quyền hoặc phiên bị chặn theo mục tiêu ứng phó |
-| Truy xuất bằng chứng | Kho ghi hình, index, khóa giải mã, dịch vụ audit | Bằng chứng truy xuất được và kiểm tra được tính toàn vẹn |
+| PAM portal login | DNS, load balancer, IdP, MFA, PKI | User is authenticated at the required assurance level |
+| JIT grant issuance | Policy service, grant state store, approval, resource API | Right-scoped, time-bounded, revocable permission |
+| Open managed session | Vault, gateway, network to target, recording | Session reaches the right target with controls and evidence |
+| Credential rotation | Scheduler, vault, connector, target | Target and vault reach verified consistent state |
+| Emergency revocation | Grant state store, gateway, target API | Privilege or session is blocked per response objective |
+| Evidence retrieval | Recording store, index, decryption keys, audit service | Evidence is retrievable and integrity-verifiable |
 
-Một lần đăng nhập thành công không chứng minh credential rotation đang hoạt động. Một phiên cũ còn chạy không chứng minh hệ thống có thể thu hồi quyền mới cấp. Ngược lại, lỗi kết nối đến một target đơn lẻ không có nghĩa toàn bộ PAM đã mất sẵn sàng.
+A single successful login does not prove credential rotation is working. An old running session does not prove the system can revoke newly issued grants. Conversely, failing to reach a single target does not mean all of PAM has lost availability.
 
-### 2.2. Phân biệt ba luồng
+### 2.2. Distinguishing Three Planes/Streams
 
-Để lập bản đồ, có thể tách ba nhóm luồng:
+To map clearly, separate three stream groups:
 
-1. **Luồng điều khiển:** đăng nhập, phê duyệt, quyết định policy, cấp và thu hồi quyền, điều phối phiên.
-2. **Luồng truy cập:** giao thức phiên từ người dùng qua gateway đến target, hoặc từ connector đến API đích.
-3. **Luồng trạng thái và bằng chứng:** sao chép vault, lưu trạng thái lease, ghi hình, audit, chuyển log và truy xuất dữ liệu.
+1. **Control stream:** login, approvals, policy decisions, grant/revocation, session orchestration.
+2. **Access stream:** session protocols from user through gateway to target, or from connector to target API.
+3. **State and evidence stream:** vault replication, lease state persistence, session recording, audit, log shipping, and data retrieval.
 
-Ba nhóm có thể dùng chung hạ tầng mạng, nhưng có yêu cầu khác nhau. Luồng phiên thường nhạy với gián đoạn kết nối và thông lượng. Quyết định cấp quyền nhạy với độ mới của trạng thái và danh tính. Sao chép trạng thái nhạy với độ trễ, thứ tự và cơ chế nhất quán của sản phẩm.
+These three groups may share network infrastructure yet have different requirements. Access streams are typically sensitive to connection drops and throughput. Grant decisions are sensitive to state freshness and identity assurance. State replication is sensitive to latency, ordering, and product consistency semantics.
 
-Việc phân nhóm giúp lựa chọn hành vi suy giảm cụ thể. Nó không cho phép tự ý bỏ luồng bằng chứng hoặc mở quyền khi luồng điều khiển gặp lỗi.
+Grouping helps pick targeted degraded behaviors. It never permits silently dropping the evidence stream or opening access when the control stream fails.
 
-## 3. Lập đồ thị phụ thuộc từ đầu đến cuối
+## 3. Mapping the End-to-End Dependency Graph
 
-### 3.1. Một sơ đồ khởi đầu
+### 3.1. A Starting Diagram
 
 ```mermaid
 flowchart TD
-    U[Người quản trị] --> DNS[Phân giải tên]
-    U --> LB[Điểm vào PAM]
-    LB --> APP[Dịch vụ PAM]
-    APP --> IDP[IdP và MFA]
-    APP --> POL[Policy và trạng thái cấp quyền]
-    APP --> VAULT[Vault và dịch vụ khóa]
+    U[Administrator] --> DNS[Name resolution]
+    U --> LB[PAM entry point]
+    LB --> APP[PAM services]
+    APP --> IDP[IdP and MFA]
+    APP --> POL[Policy and grant state]
+    APP --> VAULT[Vault and key service]
     APP --> GW[Session gateway]
-    GW --> TARGET[Tài nguyên đích]
-    GW --> REC[Kho recording]
-    APP --> AUD[Audit và hàng đợi sự kiện]
-    VAULT --> REP[Đường sao chép trạng thái]
+    GW --> TARGET[Target resource]
+    GW --> REC[Recording store]
+    APP --> AUD[Audit and event queue]
+    VAULT --> REP[State replication path]
 ```
 
-Đây là đồ thị logic, không phải sơ đồ triển khai bắt buộc. Một sản phẩm có thể gộp nhiều vai trò hoặc dùng đường gọi khác. DNS, dịch vụ thời gian, PKI, định tuyến và firewall có thể hỗ trợ nhiều cạnh trong đồ thị, nên không thể hiện đầy đủ chỉ bằng một mũi tên từ người dùng đến DNS.
+This is a logical graph, not a mandatory deployment diagram. A product may combine roles or use different call paths. DNS, time services, PKI, routing, and firewalls can underlie many edges in the graph and thus are not fully captured by a single arrow from user to DNS.
 
-Điểm cần ghi trên từng cạnh là **chức năng, chiều gọi, định danh đích, điều kiện bảo mật và hành vi khi lỗi**. Chỉ ghi “node A gọi node B” chưa đủ để vận hành.
+Record on each edge: **function, call direction, target identity, security conditions, and failure behavior.** Writing only "node A calls node B" is operationally insufficient.
 
-### 3.2. Phiếu phụ thuộc cho từng cạnh
+### 3.2. Dependency Cards for Each Edge
 
-Một bản kiểm kê có thể dùng mẫu sau:
+An inventory can use the following template:
 
-| Trường | Ví dụ cho gateway gọi vault |
+| Field | Example for Gateway Calling Vault |
 |---|---|
-| Chức năng | Lấy credential cho một phiên đã được cho phép |
-| Nguồn | Gateway thuộc vùng quản trị A |
-| Đích logic | Tên dịch vụ vault nội bộ |
-| Đích thực | Các endpoint được phê duyệt, thuộc miền lỗi xác định |
-| Giao thức | Kết nối được bảo vệ theo cấu hình của sản phẩm |
-| Xác thực | Danh tính workload của gateway, policy của vault |
-| Tuyến và trung gian | Route, firewall, NAT hoặc proxy nếu có |
-| Phụ thuộc bắc cầu | Resolver, PKI, dịch vụ khóa, trạng thái vault |
-| Hạn thời gian | Deadline của lời gọi nằm trong ngân sách mở phiên |
-| Hành vi lỗi | Từ chối mở phiên mới nếu không lấy được credential hợp lệ |
-| Điều kiện retry | Chỉ retry theo loại thao tác và giới hạn đã định |
-| Bằng chứng | Request ID, loại lỗi, thời điểm, endpoint đã thử |
-| Chủ sở hữu | Đội PAM cùng đội phụ trách tuyến mạng liên quan |
+| Function | Retrieve credential for an already-authorized session |
+| Source | Gateway in management zone A |
+| Logical target | Internal vault service name |
+| Actual targets | Approved endpoints in defined fault domains |
+| Protocol | Protected connection per product configuration |
+| Authentication | Gateway workload identity, vault policy |
+| Path and intermediaries | Routes, firewalls, NAT, or proxies if any |
+| Transitive dependencies | Resolver, PKI, key service, vault state |
+| Time budget | Call deadline within session-open budget |
+| Failure behavior | Deny opening new session if valid credential cannot be retrieved |
+| Retry conditions | Retry only per operation class and defined limits |
+| Evidence | Request ID, error class, timestamp, attempted endpoints |
+| Owner | PAM team together with owning network path team |
 
-Không đưa mật khẩu, token hoặc nội dung credential vào phiếu. Với dữ liệu mạng nhạy cảm, lưu bản kiểm kê ở nơi có quyền truy cập phù hợp.
+Do not include passwords, tokens, or credential values on dependency cards. For sensitive network data, store inventories with appropriate access controls.
 
-### 3.3. Tìm phụ thuộc bắc cầu và điểm cắt
+### 3.3. Finding Transitive Dependencies and Cut Sets
 
-Giả sử có hai vault endpoint, mỗi endpoint ở một site. Cả hai vẫn có thể phụ thuộc vào cùng một dịch vụ khóa, cùng firewall trung tâm hoặc cùng resolver. Thêm một endpoint không loại bỏ được các điểm lỗi đó.
+Suppose two vault endpoints sit in separate sites. Both can still depend on the same key service, central firewall, or DNS resolver. Adding an endpoint does not remove those shared failure points.
 
-Một **điểm cắt** là thành phần hoặc tập thành phần mà khi mất đi sẽ làm đứt mọi đường phục vụ một hành trình. Khi review, thử đặt câu hỏi: “Nếu loại bỏ thành phần này, còn đường nào đủ điều kiện bảo mật để hoàn thành yêu cầu không?”.
+A **cut set** is a component or set of components whose loss severs every valid path for a journey. During reviews, ask: "If this component disappears, does any security-compliant path remain to complete the request?"
 
-Không phải mọi điểm dùng chung đều phải nhân đôi bằng mọi giá. Có thể chấp nhận một phụ thuộc nếu rủi ro, thời gian phục hồi, cơ chế suy giảm và trách nhiệm vận hành đã được xác định. Điều nguy hiểm là một phụ thuộc chưa được nhận diện nhưng lại bị bỏ qua khi tuyên bố đạt HA.
+Not every shared point must be duplicated at any cost. A dependency may be accepted if its risk, recovery time, degraded behavior, and operational ownership are explicit. The danger lies in an unrecognized dependency overlooked when claiming HA.
 
-## 4. Những nhóm phụ thuộc mạng thường bị bỏ sót
+## 4. Commonly Overlooked Network Dependency Groups
 
-### 4.1. DNS và cơ chế khám phá dịch vụ
+### 4.1. DNS and Service Discovery
 
-DNS lỗi có thể ngăn tạo kết nối mới dù endpoint đích còn hoạt động. Cần kiểm tra resolver mà từng node thực sự dùng, tuyến đến resolver, quy trình cập nhật bản ghi và hành vi cache của ứng dụng.
+DNS outages can prevent new connections even while target endpoints are healthy. Inspect the actual resolvers each node uses, routes to resolvers, record update workflows, and application caching behavior.
 
-Các điểm cần làm rõ:
+Clarify:
 
-- Hai địa chỉ resolver có nằm sau cùng một điểm mạng hoặc cùng nền tảng quản trị không?
-- Ứng dụng có giữ kết nối lâu dài hoặc giữ kết quả phân giải lâu hơn mong đợi không?
-- Khi đổi bản ghi để chuyển site, client có phân giải lại và kết nối đến đích mới không?
-- Các lớp client, proxy và gateway có cách xử lý lỗi phân giải giống nhau không?
-- Chuyển đích có tiếp tục thỏa mãn kiểm tra chứng thư, tên dịch vụ và danh tính workload không?
+- Do two resolver IPs sit behind the same network point or management platform?
+- Does the application hold long-lived connections or cache resolved names longer than expected?
+- When records update for site switchover, do clients re-resolve and connect to the new target?
+- Do client, proxy, and gateway tiers handle resolution failures identically?
+- Does switching targets still satisfy certificate validation, service names, and workload identities?
 
-TTL không phải cam kết rằng mọi client sẽ chuyển trong đúng khoảng thời gian đó. Kết nối đang mở có thể không dùng lại DNS, và hành vi cache còn phụ thuộc các lớp thực thi. Nhiều bản ghi địa chỉ cũng không tự tạo cơ chế kiểm tra sức khỏe nghiệp vụ hoặc đảm bảo failover.
+TTL is not a guarantee every client switches within that exact period. Open connections may not re-query DNS, and caching depends on runtime layers. Multiple address records also do not create business health checks or guarantee failover.
 
-Không dùng địa chỉ IP cố định như một cách chữa chung nếu điều đó làm mất kiểm tra tên chứng thư hoặc bỏ qua cơ chế khám phá dịch vụ đã thiết kế. Endpoint dự phòng phải được chuẩn bị cùng cấu hình TLS và quyền truy cập tương ứng.
+Do not hardcode static IP addresses as a general fix if that breaks certificate hostname checks or bypasses designed service discovery. Standby endpoints must be provisioned with matching TLS configs and access permissions.
 
-### 4.2. Định tuyến, firewall, NAT và các thiết bị trung gian
+### 4.2. Routing, Firewalls, NAT, and Middleboxes
 
-Một đường kết nối hoạt động ở site chính chưa chắc hoạt động khi dịch vụ chuyển sang site dự phòng. Các nguyên nhân thường gặp gồm:
+A network path working from the primary site does not automatically work when services shift to the standby site. Common causes include:
 
-- Firewall chỉ cho phép dải nguồn của site chính.
-- NAT tạo địa chỉ nguồn khác, không được target hoặc vault cho phép.
-- Tuyến đi và tuyến về không phù hợp với trạng thái của thiết bị kiểm soát kết nối.
-- Tuyến dự phòng có MTU hoặc đặc điểm đường truyền khác, làm lỗi lộ ra với payload lớn.
-- Thiết bị trung gian đóng phiên nhàn rỗi sớm hơn các thành phần PAM dự kiến.
-- Hai đường mạng logic đi qua cùng một thiết bị, đường trục hoặc cấu hình quản trị.
+- Firewalls permitting only primary-site source ranges.
+- NAT translating to an unexpected source IP disallowed by target or vault.
+- Asymmetric forward/return paths breaking stateful inspection devices.
+- Backup paths having different MTU or link properties, surfacing failures on large payloads.
+- Middleboxes closing idle sessions sooner than PAM components expect.
+- Two logical paths traversing the same physical device, backbone, or management config.
 
-Kiểm tra thành công một gói nhỏ hoặc một kết nối TCP không chứng minh toàn bộ phiên quản trị và recording sẽ ổn định. Phải thử cả thiết lập kết nối, truyền dữ liệu, duy trì phiên, đóng phiên và truy xuất bằng chứng.
+Succeeding with one small packet or TCP handshake does not prove full administrative sessions and recordings will stay stable. Test connection setup, data transfer, session persistence, teardown, and evidence retrieval.
 
-### 4.3. Load balancer, proxy và điểm vào dịch vụ
+### 4.3. Load Balancers, Proxies, and Service Entry Points
 
-Load balancer cần phân biệt node còn trả lời mạng với node đủ điều kiện nhận yêu cầu. Nếu node đang mất kết nối với vault hoặc không có trạng thái cấp quyền đủ mới, tiếp tục phân tải yêu cầu mở phiên đến node đó có thể tạo vòng lỗi.
+Load balancers must distinguish a node reachable on the network from a node eligible to serve requests. If a node lost vault connectivity or lacks fresh authorization state, continuing to route session-open requests to it creates failure loops.
 
-Tuy nhiên, health check quá sâu cũng có thể gây lỗi dây chuyền: một dịch vụ audit tạm chậm làm mọi node cùng bị loại, dù thiết kế có hàng đợi cục bộ hợp lệ. Điều kiện nhận traffic phải gắn với loại yêu cầu, không chỉ tổng hợp mọi phụ thuộc thành một cờ.
+Conversely, overly deep health checks can trigger cascading failures: a briefly slow audit service causes all nodes to be pulled from rotation even when valid local queuing exists. Traffic eligibility must tie to request class rather than collapsing all dependencies into one flag.
 
-Cần xác minh việc thoát tải trước bảo trì, hành vi với kết nối dài, cấu hình thời gian chờ, trạng thái phiên và giới hạn công suất của đường dự phòng. Cơ chế giữ phiên tại load balancer không thay thế cho thiết kế trạng thái hoặc phục hồi phiên của PAM.
+Verify graceful draining before maintenance, behavior on long-lived connections, timeout settings, session state, and backup-path capacity. Load balancer sticky sessions do not substitute for PAM session-state or recovery design.
 
-### 4.4. IdP, MFA và dịch vụ thư mục
+### 4.4. IdP, MFA, and Directory Services
 
-Một cụm PAM khỏe có thể không cấp được phiên mới nếu không thể xác minh danh tính hoặc hoàn tất yếu tố xác thực bắt buộc. Đường đến IdP, MFA hoặc dịch vụ thư mục phải được đánh giá từ tất cả site và tất cả thành phần có gọi chúng.
+A healthy PAM cluster cannot grant new sessions if it cannot verify identities or complete mandatory auth factors. Paths to IdP, MFA, or directory services must be assessed from every site and every calling component.
 
-Phiên người dùng đã đăng nhập có thể có hành vi khác với đăng nhập mới. Điều đó phụ thuộc thời hạn token, nhu cầu xác thực lại, kiểm tra thu hồi và chính sách của hệ thống. Không được suy luận rằng token còn thời hạn luôn đủ để cấp thêm quyền đặc biệt.
+Already logged-in user sessions may behave differently from fresh logins. That depends on token lifetime, re-authentication rules, revocation checks, and system policy. Never infer that an unexpired token is always sufficient to grant new elevated privileges.
 
-Mất kết nối với IdP không phải căn cứ để tự tắt MFA. Nếu tổ chức có cơ chế break-glass, đó phải là một luồng được phê duyệt, phạm vi hẹp, được giám sát và hậu kiểm, với credential và bằng chứng được quản lý riêng.
+Losing IdP connectivity is no basis for disabling MFA. If the organization maintains a break-glass mechanism, it must be an approved, narrowly scoped, monitored, post-audited flow with separately managed credentials and evidence.
 
-### 4.5. Thời gian và hạ tầng chứng thư
+### 4.5. Time Synchronization and Certificate Infrastructure
 
-Đồng bộ thời gian và PKI không phải chỉ là chi tiết cài đặt. Chúng có thể phụ thuộc vào mạng và ảnh hưởng đến xác thực, kiểm tra hiệu lực chứng thư, token, thời hạn JIT, thứ tự sự kiện và điều tra sự cố.
+Time synchronization and PKI are not mere setup details. They can rely on networking and impact authentication, certificate validity checks, tokens, JIT deadlines, event ordering, and incident forensics.
 
-Phải kiểm kê nguồn thời gian của từng node, cảnh báo độ lệch và hành vi khi nguồn không truy cập được. Việc dịch vụ đồng bộ thời gian ngừng trả lời không nhất thiết gây lỗi ngay lập tức, nhưng đồng hồ có thể dần vượt giới hạn chấp nhận của các cơ chế xác thực.
+Inventory each node's time sources, skew alerts, and behavior when sources are unreachable. An unreachable time server might not fail immediately, yet clocks can drift beyond tolerances of authentication mechanisms.
 
-Với PKI, kiểm tra chuỗi tin cậy, tên đích, phân phối chứng thư và các điểm kiểm tra trạng thái chứng thư nếu cấu hình có sử dụng. Cơ chế kiểm tra online hoặc dữ liệu cache, cùng hành vi khi không liên lạc được, phải được xác định rõ. Không tự vô hiệu hóa kiểm tra chứng thư để “đạt HA”.
+For PKI, check trust chains, target names, certificate distribution, and revocation status checks if configured. Online checking or cached CRL/OCSP behavior, plus behavior when unreachable, must be clearly defined. Never disable certificate validation to "achieve HA."
 
-### 4.6. Dịch vụ khóa, lưu trữ, recording và audit
+### 4.6. Key Services, Storage, Recording, and Audit
 
-Vault có dữ liệu nhưng không lấy được khóa giải mã vẫn có thể không phục vụ được. Kho recording hoạt động nhưng đường truy cập khóa hoặc index bị lỗi vẫn có thể khiến bằng chứng không truy xuất được.
+A vault holding data yet unable to reach decryption keys may still fail to serve. A functioning recording store whose key or index path fails can still render evidence unretrievable.
 
-Với audit hoặc recording, phân biệt:
+For audit or recording, distinguish:
 
-- Ghi nhận sự kiện hoặc dữ liệu phiên tại nguồn.
-- Lưu tạm bền vững tại nơi được phê duyệt.
-- Chuyển tiếp đến kho trung tâm.
-- Xác nhận dữ liệu đã được lưu.
-- Truy vấn, giải mã và phát lại bằng chứng.
+- Capturing events or session data at the source.
+- Durable temporary storage in an approved location.
+- Forwarding to central storage.
+- Confirming data persistence.
+- Querying, decrypting, and replaying evidence.
 
-Chuyển tiếp audit chậm có thể được chấp nhận nếu nguồn lưu tạm đáp ứng chính sách. Điều đó khác với mất recording bắt buộc. Nếu hệ thống có vùng đệm, cần giới hạn dung lượng, bảo vệ dữ liệu, phát hiện đầy, xử lý ghi trùng và xác minh chuyển tiếp sau phục hồi.
+Slow audit forwarding may be acceptable if local buffering satisfies policy. That differs from losing mandatory recordings. When buffering exists, bound capacity, protect data, detect saturation, handle duplicate writes, and verify post-recovery forwarding.
 
-## 5. Thiết kế dự phòng theo miền lỗi
+## 5. Designing Redundancy by Fault Domain
 
-### 5.1. Dự phòng chỉ có ý nghĩa khi lỗi đủ độc lập
+### 5.1. Redundancy Only Matters When Failures Are Sufficiently Independent
 
-Một miền lỗi có thể là máy chủ, rack, switch, cụm firewall, trung tâm dữ liệu, vùng hạ tầng, tuyến WAN, nền tảng DNS hoặc một thay đổi cấu hình dùng chung.
+A fault domain can be a server, rack, switch, firewall pair, data center, availability zone, WAN link, DNS platform, or shared configuration push.
 
-Hai kết nối khác tên có thể cùng bị cắt bởi một thay đổi ACL. Hai site có thể dùng chung một hệ thống định danh mà không có đường phục vụ khi liên kết giữa các site mất. Hai nhà cung cấp đường truyền vẫn có thể đi chung một đoạn tuyến vật lý.
+Two differently named links can both be severed by one ACL edit. Two sites can share one identity system with no surviving path when inter-site links break. Two carriers can still share a physical fiber segment.
 
-Khi đánh giá tính độc lập, cần cả bằng chứng kiến trúc và thử nghiệm phù hợp. Không dùng tên thiết bị hoặc nhãn “dual” làm bằng chứng duy nhất.
+Evaluating independence requires both architectural evidence and appropriate testing. Never rely on device names or "dual" labels as sole proof.
 
-### 5.2. Một ví dụ bố trí hai site
+### 5.2. Example Two-Site Placement
 
 ```mermaid
 flowchart LR
-    ENTRY[Điểm truy cập có cơ chế chuyển đích]
-    subgraph A[Miền lỗi A]
+    ENTRY[Entry point with target switching]
+    subgraph A[Fault domain A]
         GA[Gateway A]
-        PA[Dịch vụ PAM A]
-        RA[Resolver tại A]
-        TA[Đường đến target từ A]
+        PA[PAM service A]
+        RA[Resolver at A]
+        TA[Path to target from A]
     end
-    subgraph B[Miền lỗi B]
+    subgraph B[Fault domain B]
         GB[Gateway B]
-        PB[Dịch vụ PAM B]
-        RB[Resolver tại B]
-        TB[Đường đến target từ B]
+        PB[PAM service B]
+        RB[Resolver at B]
+        TB[Path to target from B]
     end
     ENTRY --> PA
     ENTRY --> PB
@@ -199,332 +199,332 @@ flowchart LR
     PB --> GB --> TB
     PA --> RA
     PB --> RB
-    PA <-->|Sao chép và điều phối theo cơ chế được hỗ trợ| PB
+    PA <-->|Replication and coordination per supported mechanism| PB
 ```
 
-Sơ đồ chỉ cho thấy ý tưởng phân bố. Còn phải kiểm tra endpoint IdP, vault, dịch vụ khóa, recording và quyền mạng của từng site. Hai site cùng truy cập được target cũng chưa có nghĩa cả hai được phép đồng thời thay đổi credential.
+The diagram shows placement concepts only. Each site's IdP, vault, key service, recording endpoints, and network permissions still require verification. Both sites reaching a target also does not mean both are permitted to rotate credentials simultaneously.
 
-Thiết kế dữ liệu và cơ chế điều phối phải theo khả năng được hỗ trợ của sản phẩm. Không tự thêm một witness rồi kết luận hệ thống đã chống split-brain; witness chỉ có tác dụng nếu tham gia đúng thuật toán và đáp ứng các điều kiện triển khai của cơ chế đó.
+Data design and coordination mechanisms must follow product-supported capabilities. Never add a witness node casually and claim split-brain protection; a witness works only if it participates properly in the algorithm and meets deployment constraints of that mechanism.
 
-### 5.3. Đường dự phòng phải đủ công suất
+### 5.3. Backup Paths Must Have Sufficient Capacity
 
-Sau khi mất một site, site còn lại có thể phải nhận phiên mới, tải recording, công việc rotation và lưu lượng reconnect cùng lúc. Một đường dự phòng chỉ đủ cho heartbeat nhưng thiếu băng thông nghiệp vụ sẽ không đáp ứng mục tiêu HA.
+After losing one site, the surviving site may simultaneously absorb new sessions, recording streams, rotation jobs, and reconnect storms. A backup link sized only for heartbeats without business bandwidth will fail HA targets.
 
-Lập ngân sách cho tải bình thường, tải dồn sau lỗi và tải đồng bộ lại. Có thể cần hạn chế tốc độ mở phiên, phân bổ ưu tiên cho tác vụ thu hồi khẩn cấp hoặc giãn công việc nền. Những biện pháp đó phải giữ nguyên điều kiện cấp quyền và được kiểm thử trước.
+Budget for normal load, post-failure surge load, and resynchronization traffic. Session-open rate limiting, priority queuing for emergency revocations, or deferring background jobs may be required. Such controls must preserve authorization conditions and be pre-tested.
 
-## 6. Đọc đúng các con số sẵn sàng
+## 6. Reading Availability Numbers Correctly
 
-### 6.1. Phụ thuộc nối tiếp làm giảm độ sẵn sàng của hành trình
+### 6.1. Serial Dependencies Reduce Journey Availability
 
-Trong một mô hình đơn giản, nếu hành trình luôn cần ba dịch vụ độc lập cùng sẵn sàng, mỗi dịch vụ có độ sẵn sàng `99,9%`, thì:
+In a simple model, if a journey always requires three independent services available simultaneously, each at `99.9%` availability:
 
 ```text
-A_hành_trình = 0,999 × 0,999 × 0,999
-             = 0,997002999
-             ≈ 99,7003%
+A_journey = 0.999 × 0.999 × 0.999
+          = 0.997002999
+          ≈ 99.7003%
 ```
 
-Đây là phép tính minh họa với các giả định mạnh: cùng cửa sổ đo, định nghĩa sẵn sàng phù hợp, mọi phụ thuộc đều bắt buộc cho mỗi yêu cầu và lỗi độc lập. Không lấy mọi thành phần trên sơ đồ rồi nhân cơ học. Cache, phiên tồn tại, hàng đợi hoặc phụ thuộc chỉ xuất hiện ở một số hành trình có thể làm mô hình khác đi.
+This is an illustrative calculation under strong assumptions: identical measurement windows, consistent availability definitions, all dependencies mandatory for every request, and independent failures. Never take every box on a diagram and multiply mechanically. Caching, surviving sessions, queues, or conditional dependencies alter the model.
 
-### 6.2. Hai đường dự phòng không luôn tạo ra mức cải thiện lý tưởng
+### 6.2. Two Redundant Paths Do Not Always Yield Ideal Gains
 
-Với hai đường độc lập, mỗi đường có xác suất không phục vụ được là `0,001`, và chỉ cần một đường đủ dùng:
+With two independent paths, each having unavailability probability `0.001`, where only one path is needed:
 
 ```text
-A_lý_tưởng = 1 - (0,001 × 0,001)
-           = 99,9999%
+A_ideal = 1 - (0.001 × 0.001)
+        = 99.9999%
 ```
 
-Con số đó không tính một firewall, cấu hình hay dịch vụ tên dùng chung. Nếu cả hai đường cùng phụ thuộc một thành phần không sẵn sàng, đường thứ hai không loại bỏ được phần lỗi chung ấy.
+That figure omits a shared firewall, configuration push, or naming service. If both paths depend on one unavailable component, the second path does not eliminate that shared failure term.
 
-Mục đích của phép tính là thấy tác động của cấu trúc phụ thuộc. Cam kết SLO phải dựa trên hành trình thực tế và bằng chứng đo được, không chỉ trên xác suất danh nghĩa của từng node.
+The calculation aims to show how dependency structure shapes outcomes. SLO commitments must rest on real journeys and measured evidence, not nominal per-node probabilities alone.
 
-### 6.3. Độ trễ có thể là một dạng mất sẵn sàng
+### 6.3. Latency Can Be a Form of Unavailability
 
-Đường mạng không cần đứt hoàn toàn mới gây sự cố. Kết nối chậm có thể giữ worker, connection pool và hàng đợi quá lâu, rồi làm cạn tài nguyên của cả cụm.
+A network link does not need to break completely to cause an outage. Slow connections can hold workers, connection pools, and queues too long, exhausting cluster resources.
 
-Vì thế, theo dõi ít nhất tỷ lệ thành công, độ trễ đuôi, số yêu cầu đang chờ, độ bão hòa pool và số lỗi theo phụ thuộc. Giá trị trung bình tốt có thể che các yêu cầu mở phiên bị chậm quá hạn.
+Therefore, monitor at least success rates, tail latency, queued request counts, pool saturation, and per-dependency errors. Good averages can hide session-open requests timing out.
 
-## 7. Timeout, deadline, retry và giới hạn tải
+## 7. Timeouts, Deadlines, Retries, and Load Limits
 
-### 7.1. Dùng ngân sách thời gian từ ngoài vào trong
+### 7.1. Using an Outside-In Time Budget
 
-Giả sử yêu cầu mở phiên phải trả kết quả trong khoảng thời gian đã định. Các bước xác thực, kiểm tra policy, lấy credential và kết nối target phải chia sẻ cùng ngân sách, kể cả thời gian xếp hàng và retry.
+Suppose a session-open request must return within a set interval. Authentication, policy checks, credential retrieval, and target connection must share that budget, including queuing and retries.
 
-Ví dụ minh họa cho một phần của hành trình:
+Illustrative example for part of a journey:
 
 ```text
-Deadline yêu cầu: 8 giây
-  Xếp hàng và kiểm tra đầu vào: ngân sách dự kiến 1 giây
-  Đọc quyết định policy:       ngân sách dự kiến 2 giây
-  Lấy credential:              ngân sách dự kiến 2 giây
-  Kết nối target:              ngân sách dự kiến 3 giây
+Request deadline: 8 seconds
+  Queuing and input validation: target budget 1 second
+  Read policy decision:         target budget 2 seconds
+  Retrieve credential:          target budget 2 seconds
+  Connect to target:            target budget 3 seconds
 ```
 
-Đây không phải cấu hình khuyến nghị chung. Khi một bước dùng nhiều thời gian hơn dự kiến, các bước sau phải nhìn thấy thời gian còn lại. Không để mỗi tầng tự đợi 8 giây rồi lặp lại nhiều lần, khiến thời gian tổng vượt xa deadline.
+This is not a universal recommended config. When an early step consumes extra time, downstream steps must see the remaining deadline. Never let each layer wait 8 seconds and retry multiple times, pushing total time far beyond the deadline.
 
-Phân biệt timeout thiết lập kết nối, timeout của thao tác và thời gian nhàn rỗi của phiên. Một giới hạn phù hợp cho API ngắn không tự phù hợp với phiên quản trị kéo dài.
+Distinguish connection-establishment timeouts, operation timeouts, and session idle timeouts. Limits appropriate for short APIs do not fit long-lived administrative sessions.
 
-### 7.2. Retry phải hiểu loại thao tác
+### 7.2. Retries Must Understand Operation Semantics
 
-Retry có thể giúp vượt lỗi tạm thời, nhưng cũng có thể nhân tải vào thành phần đang yếu. Nếu ba tầng đều tự thử tối đa ba lần, một yêu cầu ngoài có thể tạo tới `3 × 3 × 3 = 27` lần thử ở tầng sâu trong trường hợp xấu nhất.
+Retries can overcome transient glitches, yet can amplify load onto struggling components. If three layers each retry up to three times, one external request can trigger `3 × 3 × 3 = 27` deep attempts in the worst case.
 
-Với thao tác đọc, chỉ retry khi chính sách của API và loại lỗi cho phép. Dùng số lần hữu hạn, khoảng chờ có giãn cách và jitter, đồng thời không vượt deadline.
+For reads, retry only when API contracts and error classes permit. Use bounded counts, backoff intervals with jitter, and respect the deadline.
 
-Với thao tác làm thay đổi trạng thái, mất phản hồi tạo ra một trạng thái quan trọng: **chưa biết kết quả**. Target có thể đã đổi mật khẩu dù connector chưa nhận được xác nhận. Gửi lại thao tác một cách mù quáng có thể làm trạng thái khó phục hồi hơn.
+For state-mutating operations, losing a response creates a critical state: **unknown outcome**. The target may have changed the password even if the connector never received confirmation. Blindly resending makes state harder to recover.
 
-Cần cơ chế định danh thao tác, chống thực thi trùng hoặc đối soát kết quả tùy khả năng của hệ thống. Một mã request trong log không tự tạo tính idempotent; dịch vụ nhận phải thực sự hỗ trợ semantics tương ứng.
+Operation IDs, deduplication, or outcome reconciliation are required per system capabilities. Putting a request ID in a log does not create idempotency; the receiving service must genuinely enforce corresponding semantics.
 
-### 7.3. Cô lập lỗi của phụ thuộc
+### 7.3. Isolating Dependency Failures
 
-Các cơ chế hữu ích gồm:
+Useful mechanisms include:
 
-- Giới hạn số yêu cầu đồng thời đến từng phụ thuộc để một target lỗi không chiếm hết tài nguyên.
-- Giới hạn và giám sát hàng đợi thay vì để tăng không kiểm soát.
-- Tạm ngừng gọi một endpoint đang lỗi theo cơ chế circuit breaker được thiết kế.
-- Chuyển sang endpoint đã được xác thực là hợp lệ và đủ điều kiện phục vụ.
-- Giới hạn tốc độ nối lại sau phục hồi để tránh dồn tải đồng thời.
+- Concurrency limits per dependency so one failing target cannot starve all resources.
+- Bounded and monitored queues instead of unbounded growth.
+- Temporarily halting calls to a failing endpoint via designed circuit breakers.
+- Switching to endpoints verified as valid and eligible to serve.
+- Rate-limiting post-recovery reconnections to avoid thundering herds.
 
-Circuit breaker không phải một cơ chế bỏ qua kiểm tra quyền. Khi không xác minh được điều kiện bắt buộc, hệ thống phải trả trạng thái có lý do và giữ các ràng buộc bảo mật.
+A circuit breaker is not a permission-bypass mechanism. When mandatory conditions cannot be verified, the system must return a reasoned status and maintain security constraints.
 
-## 8. Mất kết nối một phần và bài toán trạng thái
+## 8. Partial Disconnection and the State Problem
 
-### 8.1. Partition khác với node chết
+### 8.1. Partitions Differ from Dead Nodes
 
-Khi mạng giữa hai site bị chia cắt, cả hai bên có thể còn chạy và vẫn nhận được người dùng cục bộ. Mỗi bên nhìn thấy bên kia không phản hồi, nhưng không biết bên kia đã dừng hay chỉ mất kết nối.
+When networking between two sites splits, both sides may stay alive serving local users. Each sees the other unresponsive, without knowing whether the peer stopped or merely disconnected.
 
-Với PAM, nếu cả hai cùng được phép thực hiện thao tác không tương thích, hệ quả có thể là:
+In PAM, if both sides are permitted to execute incompatible operations, consequences can include:
 
-- Hai tiến trình rotation cùng thay credential của một tài khoản.
-- Một site cấp quyền dựa trên trạng thái đã cũ trong khi site khác vừa thu hồi.
-- Quyền độc quyền hoặc giới hạn số phiên không còn được thực thi thống nhất.
-- Bằng chứng và trạng thái phiên không được đối soát đầy đủ.
+- Two rotation processes changing the same account's credential concurrently.
+- One site granting access based on stale state while the other just revoked it.
+- Exclusive locks or session-count caps no longer enforced consistently.
+- Evidence and session state left unreconciled.
 
-Không giải quyết bằng cách mở cả hai phía và hy vọng dữ liệu sẽ tự khớp sau này. Phải xác định thao tác nào yêu cầu một bên có quyền quyết định, điều kiện trở thành bên đó và cách ngăn bên cũ tiếp tục ghi.
+Do not solve this by letting both sides run and hoping data reconciles later. Identify which operations require a single decision authority, conditions to become that authority, and how the old side is stopped from writing.
 
-### 8.2. Quorum, fencing và giới hạn thực tế
+### 8.2. Quorum, Fencing, and Practical Limits
 
-Quorum có thể giúp một cơ chế phân tán xác định phía được phép tiếp tục quyết định. Fencing nhằm ngăn thành phần không còn quyền tiếp tục thực hiện thao tác có ảnh hưởng. Cả hai phải được thiết kế theo cơ chế cụ thể, không phải chỉ là nhãn trong sơ đồ.
+Quorum helps a distributed mechanism determine which side may keep making decisions. Fencing prevents a component that lost authority from continuing impactful operations. Both must be designed around concrete mechanisms, not diagram labels.
 
-Đối với credential rotation, một khóa điều phối ở tầng ứng dụng chỉ an toàn khi tiến trình mất khóa không thể tiếp tục tạo tác dụng ngoài ý muốn, hoặc có biện pháp kiểm soát và đối soát tương ứng. Target có thể không hiểu token fencing của PAM; phải đánh giá giới hạn đó thay vì giả định toàn bộ chuỗi đã được bảo vệ.
+For credential rotation, an application-layer lock is safe only if a process losing the lock cannot keep creating unintended external effects, or has corresponding controls and reconciliation. Targets may not understand PAM fencing tokens; evaluate that limitation rather than assuming the whole chain is protected.
 
-Trong một số tình huống, ngừng cấp quyền hoặc ngừng rotation ở phía thiếu trạng thái nhất quán là hành vi đúng. Hệ thống chưa đạt sẵn sàng cho thao tác ấy, nhưng tránh tạo quyền không kiểm soát hoặc làm hỏng credential.
+In some situations, halting grants or rotations on the side lacking consistent state is the right behavior. The system is unavailable for that operation, yet avoids creating unauthorized access or corrupting credentials.
 
-### 8.3. Phiên đang chạy và yêu cầu mới cần chính sách khác nhau
+### 8.3. Running Sessions and New Requests Need Different Policies
 
-Một gateway mất kết nối với control plane nhưng còn đường đến target có thể tiếp tục giữ kết nối phiên. Điều đó có được phép hay không phụ thuộc vào khả năng sản phẩm, dữ liệu policy còn hiệu lực và yêu cầu vận hành.
+A gateway disconnected from the control plane yet still reaching targets might keep open sessions alive. Whether that is permitted depends on product capabilities, remaining valid policy data, and operational requirements.
 
-Cần định nghĩa rõ:
+Clearly define:
 
-- Phiên có bắt buộc được giám sát liên tục không?
-- Recording còn hoạt động và còn nơi lưu được bảo vệ không?
-- Lease hoặc quyền JIT có thời hạn nào, được cưỡng chế ở đâu?
-- Khi không nhận được lệnh thu hồi, thời gian rủi ro tối đa là bao lâu?
-- Nếu mất điều kiện bắt buộc, phiên được kết thúc theo cách nào?
+- Does the session require continuous monitoring?
+- Is recording still working and storing to a protected location?
+- What TTLs govern leases or JIT grants, and where are they enforced?
+- When revocation commands cannot arrive, what is the maximum exposure window?
+- If mandatory conditions fail, how are sessions terminated?
 
-Không dùng việc một phiên cũ còn chạy để cho phép mở phiên mới từ policy cache không đủ độ mới. Ngược lại, cũng không mặc định mọi lỗi telemetry đều buộc đóng tất cả phiên nếu thiết kế đã có cơ chế lưu bằng chứng cục bộ được phê duyệt.
+Never use the fact that an old session keeps running as justification to open new sessions from an insufficiently fresh policy cache. Conversely, do not assume every telemetry hiccup must kill all sessions if an approved local evidence buffer exists.
 
-## 9. Thiết kế hành vi suy giảm theo từng lỗi
+## 9. Designing Degraded Behavior per Failure
 
-Ma trận dưới đây là một ví dụ để thảo luận thiết kế, không phải chính sách áp dụng chung:
+The matrix below is an example for design discussion, not a universal policy:
 
-| Sự cố | Yêu cầu mới | Phiên hoặc công việc đang chạy | Điều kiện phục hồi |
+| Incident | New Requests | Running Sessions or Jobs | Recovery Conditions |
 |---|---|---|---|
-| Không phân giải được tên vault | Không mở phiên cần credential mới nếu không có đường hợp lệ | Có thể khác nhau tùy phụ thuộc còn lại của phiên | Khôi phục phân giải, xác minh endpoint và khả năng phục vụ |
-| IdP/MFA không truy cập được | Không tự bỏ yếu tố xác thực bắt buộc | Áp dụng thời hạn và quy tắc xác thực lại đã định | Kiểm tra đăng nhập mới và các trường hợp hết hạn |
-| Mất đường đến một target | Từ chối hoặc giới hạn ở target đó | Xác định phiên nào thực sự mất kết nối | Kiểm tra đường từ từng gateway được phép |
-| Đường sao chép bị chia cắt | Chỉ phía đủ điều kiện nhận thao tác cần nhất quán | Rotation đang dở cần theo dõi trạng thái chưa biết kết quả | Xác minh quyền ghi, độ mới và đối soát trước mở lại |
-| Kho recording trung tâm không nhận | Chỉ tiếp tục nếu cơ chế lưu tạm đáp ứng chính sách | Theo dõi độ bền và dung lượng vùng đệm | Đối soát chuyển tiếp và khả năng phát lại |
-| Mất giám sát nhưng dịch vụ còn chạy | Tùy mức giám sát bắt buộc và kiểm soát thay thế | Ghi nhận khoảng thiếu quan sát, dùng kênh độc lập nếu có | Khôi phục tín hiệu và xác minh khoảng trống bằng chứng |
-| Đường chính phục hồi sau failover | Chưa tự đưa toàn bộ tải trở lại | Giữ trạng thái đang ổn định, đồng bộ theo kế hoạch | Đạt điều kiện ổn định, dữ liệu và công suất trước failback |
+| Cannot resolve vault name | Do not open sessions needing fresh credentials without valid path | May vary depending on remaining session dependencies | Restore resolution, verify endpoint and readiness |
+| IdP/MFA unreachable | Never silently drop mandatory auth factors | Apply defined lifetimes and re-auth rules | Test fresh logins and expired cases |
+| Path to one target lost | Deny or restrict for that target | Determine which sessions actually lost connectivity | Check paths from every authorized gateway |
+| Replication link partitioned | Only eligible side accepts consistency-sensitive writes | Track uncertain outcomes for in-flight rotations | Verify write authority, freshness, reconcile before reopening |
+| Central recording store down | Continue only if buffering meets policy | Monitor durability and buffer capacity | Reconcile forwarding and playback capability |
+| Monitoring lost while service runs | Per mandatory monitoring level and alternate controls | Record observation gap; use independent channel if available | Restore signals and document evidence gaps |
+| Primary path recovers post-failover | Do not auto-shift all load back immediately | Keep stable state; sync per plan | Meet stability, data, and capacity checks before failback |
 
-Ma trận cần có chủ sở hữu quyết định, ngưỡng cảnh báo, cách kiểm chứng và quyền kích hoạt chế độ khẩn cấp. “Fail-open cho thuận tiện” không phải một hành vi HA mặc định phù hợp cho quyền đặc biệt.
+The matrix needs decision owners, alert thresholds, verification steps, and authority to activate emergency procedures. "Fail-open for convenience" is not an acceptable default HA behavior for privileged access.
 
-## 10. Quan sát mạng từ góc nhìn nghiệp vụ
+## 10. Observing Networking from a Business Perspective
 
-### 10.1. Kết hợp kiểm tra nông và kiểm tra sâu
+### 10.1. Combining Shallow and Deep Checks
 
-Kiểm tra nông có thể trả lời node còn chạy hoặc cổng còn mở. Kiểm tra sâu trả lời node có đủ phụ thuộc để hoàn thành một hành trình cụ thể hay không.
+Shallow checks answer whether a node runs or a port listens. Deep checks answer whether a node has sufficient dependencies to complete a specific journey.
 
-Một tập kiểm tra có thể gồm:
+A test suite may include:
 
-- Từ từng site, phân giải tên qua resolver thực sự được cấu hình.
-- Kiểm tra kết nối được bảo vệ và danh tính của endpoint dự kiến.
-- Kiểm tra khả năng đọc trạng thái policy hoặc vault bằng quyền tối thiểu phù hợp.
-- Thử hành trình tổng hợp vào một target thử nghiệm bằng tài khoản chuyên dụng.
-- Xác minh sự kiện audit xuất hiện và recording thử nghiệm truy xuất được.
+- From each site, resolving names through the actually configured resolvers.
+- Testing protected connectivity and verifying expected endpoint identities.
+- Testing least-privilege reads of policy or vault state.
+- Running a synthetic journey against a test target using a dedicated account.
+- Verifying audit events appear and test recordings are retrievable.
 
-Probe phải có giới hạn tần suất, thông tin xác thực riêng, quyền tối thiểu và dữ liệu không nhạy cảm. Không dùng tài khoản quản trị thật hoặc tự tạo hàng loạt phiên sản xuất để chứng minh hệ thống khỏe.
+Probes must use bounded frequency, dedicated credentials, least privilege, and non-sensitive data. Never use real admin accounts or spawn production session floods to prove health.
 
-Liveness của tiến trình và readiness nhận yêu cầu không nên dùng chung một tiêu chí thiếu phân biệt. Khởi động lại liên tục node chỉ vì một phụ thuộc bên ngoài đang lỗi có thể làm sự cố nặng hơn.
+Process liveness and request-serving readiness must not share a single undifferentiated check. Continuously restarting a node just because an external dependency is down can worsen an outage.
 
-### 10.2. Chỉ số cần gắn với cạnh phụ thuộc
+### 10.2. Metrics Tied to Dependency Edges
 
-| Nhóm chỉ số | Câu hỏi vận hành |
+| Metric Group | Operational Question |
 |---|---|
-| Thành công theo hành trình | Đăng nhập, mở phiên, rotation và thu hồi có hoàn tất không? |
-| Độ trễ theo endpoint và site | Bước nào đang tiêu thụ deadline? |
-| DNS và kết nối | Lỗi xảy ra trước hay sau thiết lập kết nối? |
-| Kiểm tra TLS và danh tính | Đích có đúng danh tính và còn được tin cậy không? |
-| Pool, hàng đợi, retry | Có đang cạn tài nguyên hoặc tự khuếch đại tải không? |
-| Sao chép và quyền ghi | Site còn đủ điều kiện xử lý trạng thái hay không? |
-| Recording và audit | Có backlog, dữ liệu mất hoặc vùng đệm gần đầy không? |
-| Quyền JIT và thu hồi | Thời hạn có được cưỡng chế, lệnh thu hồi có đến đích không? |
+| Journey success | Do logins, session opens, rotations, and revocations complete? |
+| Per-endpoint/site latency | Which step is burning the deadline? |
+| DNS and connectivity | Do errors happen before or after connection setup? |
+| TLS and identity checks | Does the target have the right identity and remain trusted? |
+| Pools, queues, retries | Are resources saturating or amplifying load? |
+| Replication and write authority | Does the site remain eligible to handle state? |
+| Recording and audit | Is there backlog, dropped data, or near-full buffers? |
+| JIT grants and revocations | Are deadlines enforced and revocations reaching targets? |
 
-Đặt định nghĩa SLI trước khi đo. Tỷ lệ thành công của yêu cầu hợp lệ không nên bị trộn với các lần từ chối đúng policy. Tuy nhiên, cũng không được loại những yêu cầu hợp lệ thất bại do IdP hoặc vault khỏi mẫu đo chỉ để làm đẹp con số.
+Define SLI rules before measuring. Valid-request success rate must not mix in legitimate policy denials. However, do not exclude valid requests failing due to IdP or vault outages just to make numbers look prettier.
 
-### 10.3. Ghi nhận đủ để phân biệt nguyên nhân
+### 10.3. Logging Enough to Distinguish Causes
 
-Một sự kiện lỗi nên liên kết được request hoặc session, site, thành phần gọi, phụ thuộc logic, giai đoạn lỗi, thời gian đã dùng, lần thử và quyết định xử lý. Bảo vệ thông tin định danh và tránh ghi credential vào log.
+An error event should link request or session, site, caller, logical dependency, failure stage, elapsed time, attempt number, and handling decision. Protect identifiers and avoid logging credentials.
 
-Phân biệt các trạng thái như không phân giải được tên, kết nối bị từ chối, hết thời gian chờ, xác thực thất bại và thao tác chưa biết kết quả. Gom tất cả thành “network error” làm mất khả năng ra quyết định đúng, đặc biệt với rotation hoặc thu hồi.
+Distinguish name resolution failure, connection refused, timeout, authentication failure, and uncertain outcome. Collapsing everything into "network error" destroys decision-making accuracy, especially for rotation or revocation.
 
-## 11. Tình huống: ứng dụng còn khỏe nhưng không mở được phiên
+## 11. Scenario: Application Healthy, Yet Sessions Fail to Open
 
-### 11.1. Bối cảnh
+### 11.1. Context
 
-Một tổ chức triển khai PAM ở hai site. Mỗi site có gateway và dịch vụ ứng dụng. Vault có cơ chế phục vụ dự phòng đã được cấu hình. Người dùng đăng nhập được, nhưng khi mở phiên đến các máy chủ đích thì yêu cầu chờ lâu rồi thất bại.
+An organization deploys PAM across two sites. Each site has gateways and application services. Vault redundancy is configured. Users can log in, yet when opening sessions to target servers, requests hang and fail.
 
-Dashboard ứng dụng vẫn xanh vì chỉ kiểm tra tiến trình và cổng. Cả hai site dùng hai resolver có địa chỉ khác nhau, nhưng lưu lượng đến chúng đều đi qua cùng một cụm firewall đang có thay đổi cấu hình. Kết nối hiện hữu đến vault còn hoạt động một thời gian, còn các kết nối mới cần phân giải tên thì thất bại.
+Application dashboards stay green because they check only processes and ports. Both sites use two resolvers with distinct IP addresses, yet traffic to both traverses the same central firewall undergoing a config change. Existing connections to the vault survive for a while, while new connections needing name resolution fail.
 
-### 11.2. Trình tự xác định nguyên nhân
+### 11.2. Root-Cause Identification Sequence
 
-1. Xác định hành trình lỗi là mở phiên mới; không coi đăng nhập thành công là bằng chứng vault còn truy cập được.
-2. Theo request ID, thấy yêu cầu dừng trước khi kết nối endpoint vault.
-3. Từ ngữ cảnh mạng của từng gateway, kiểm tra phân giải tên và so sánh với node giám sát.
-4. Xác nhận hai địa chỉ resolver cùng chịu một miền lỗi của đường truy cập.
-5. Đối chiếu thay đổi firewall và khôi phục theo quy trình đã được phê duyệt.
-6. Sau khôi phục, thử mở phiên mới từ cả hai site và xác minh bằng chứng.
+1. Identify the failing journey as opening new sessions; do not treat login success as proof the vault is reachable.
+2. Follow request IDs to see requests stalling before reaching vault endpoints.
+3. From each gateway's network context, test name resolution and compare with monitoring nodes.
+4. Confirm both resolver IPs share a common network-path fault domain.
+5. Correlate firewall changes and restore per approved change procedures.
+6. After restoration, test opening new sessions from both sites and verify evidence.
 
-Nếu gateway chạy trong một môi trường mạng khác với máy quản trị, kiểm tra từ máy quản trị đơn thuần có thể cho kết quả gây hiểu nhầm. Vị trí thực hiện phép đo là một phần của bằng chứng.
+If gateways run in a different network segment from admin workstations, testing solely from an admin workstation misleads. Measurement vantage point is part of the evidence.
 
-### 11.3. Những điều cần sửa trong thiết kế
+### 11.3. Design Fixes Required
 
-Thay vì chỉ thêm gateway, nhóm vận hành cần cập nhật đồ thị phụ thuộc, kiểm tra tính độc lập của đường đến resolver, bổ sung probe từ mỗi site và mở rộng tiêu chí readiness phù hợp. Health check không nên tạo tải DNS hoặc vault quá mức, nên cần thiết kế tần suất và giới hạn.
+Rather than just adding gateways, operations must update dependency graphs, verify independence of resolver paths, add per-site probes, and refine readiness criteria. Health checks must not overload DNS or vault, so design frequency and limits carefully.
 
-Thử nghiệm tiếp theo phải bao gồm mất từng resolver, mất đường chung, cache hết hạn và hành vi với kết nối mới. Thành công ngay sau một lần thử có thể chỉ phản ánh dữ liệu cache vẫn còn.
+Follow-up testing must cover losing each resolver, losing shared paths, cache expiration, and new connection behavior. Immediate success on one attempt might merely reflect lingering cache entries.
 
-## 12. Tình huống: mất phản hồi trong lúc rotation
+## 12. Scenario: Lost Response During Rotation
 
-Một connector gửi yêu cầu đổi credential đến target. Target hoàn tất thay đổi, nhưng đường trả lời bị gián đoạn. Connector chỉ thấy timeout; vault vẫn giữ credential cũ vì chưa có xác nhận.
+A connector sends a credential-change request to a target. The target completes the change, yet the return path drops. The connector sees only a timeout; the vault retains the old credential because confirmation never arrived.
 
-Ở thời điểm này, “retry trên site B” không phải lúc nào cũng là câu trả lời đúng. Nếu một tiến trình thứ hai tiếp tục thay đổi trong khi tiến trình thứ nhất vẫn hoạt động hoặc trạng thái chưa được xác định, có thể tạo nhiều lần thay đổi cạnh tranh.
+At this moment, "retry on site B" is not always the right answer. If a second process keeps modifying while the first remains active or state is undetermined, competing changes can occur.
 
-Một quy trình phục hồi cần:
+A recovery workflow requires:
 
-1. Ghi trạng thái thao tác chưa biết kết quả và giữ định danh tương quan.
-2. Chặn tác vụ cạnh tranh trên cùng tài khoản theo cơ chế điều phối được hỗ trợ.
-3. Xác minh tác dụng thực tế bằng phương thức an toàn, có giới hạn và được thiết kế trước.
-4. Hoàn tất đồng bộ vault/target hoặc dùng quy trình phục hồi credential được kiểm soát.
-5. Ghi đầy đủ kết quả đối soát và chỉ mở lại tác vụ khi đạt điều kiện.
+1. Record uncertain operation status and retain correlation IDs.
+2. Block competing tasks on the same account via supported coordination mechanisms.
+3. Verify actual state safely with bounded, pre-designed methods.
+4. Complete vault/target sync or invoke a controlled credential recovery procedure.
+5. Record full reconciliation outcomes and re-enable tasks only when conditions pass.
 
-Chi tiết phục hồi phụ thuộc API target và chức năng PAM. Không thử liên tiếp mọi mật khẩu dự đoán để suy ra kết quả; cách đó có thể gây khóa tài khoản, tạo log nhạy cảm hoặc làm tăng rủi ro.
+Recovery details depend on target APIs and PAM features. Never brute-force guessed passwords sequentially to infer status; that risks account lockouts, sensitive logs, or heightened exposure.
 
-Tình huống cho thấy HA của network path và tính đúng đắn của trạng thái phải được thiết kế cùng nhau. Có thêm đường đến target không tự giải quyết được một giao dịch đang dở.
+This scenario shows that network path HA and state correctness must be co-designed. Extra network paths to targets do not resolve an in-flight partial transaction.
 
-## 13. Kế hoạch kiểm thử lỗi mạng
+## 13. Network Fault Testing Plan
 
-### 13.1. Thiết kế phép thử có thể kết luận
+### 13.1. Designing Conclusive Tests
 
-Mỗi phép thử cần có mục tiêu, phạm vi, người điều phối, điều kiện bắt đầu, cách tạo lỗi, tiêu chí dừng, cách phục hồi và bằng chứng cần thu. Với hệ thống sản xuất, chỉ thực hiện trong phạm vi đã được cho phép và có phương án phục hồi tương ứng.
+Each test needs a goal, scope, coordinator, entry conditions, fault injection method, stop criteria, recovery steps, and required evidence. On production systems, test only within authorized scope with corresponding recovery plans.
 
-Các lỗi nên mô phỏng không chỉ gồm ngắt hoàn toàn. Cần cân nhắc mất gói, tăng độ trễ, kết nối một chiều, lỗi chỉ với một loại lưu lượng và mất kết nối sau khi target đã thực hiện thao tác.
+Simulated faults must go beyond clean link drops. Include packet loss, added latency, asymmetric/one-way drops, traffic-class-specific failures, and disconnects right after a target executes an operation.
 
-| Phép thử | Điều cần quan sát | Ví dụ tiêu chí đạt |
+| Test | What to Observe | Example Pass Criteria |
 |---|---|---|
-| Mất resolver đang dùng | Cache, thời gian chuyển, lỗi từ từng site | Kết nối mới xử lý theo mục tiêu; không bỏ kiểm tra danh tính |
-| Mất tuyến từ site A đến target thử nghiệm | Gateway được chọn và ACL của site B | Chỉ target bị ảnh hưởng, đường hợp lệ còn phục vụ được |
-| Tăng độ trễ đến vault | Deadline, pool, hàng đợi, retry | Thời gian hữu hạn, không làm cạn tài nguyên toàn cụm |
-| Chia cắt liên kết giữa các site | Quyền quyết định và thao tác ghi | Không phát sinh hai tác vụ rotation cạnh tranh |
-| Mất phản hồi sau đổi credential | Trạng thái chưa biết kết quả, đối soát | Không báo thành công giả, có quy trình phục hồi rõ |
-| Mất kho recording trung tâm | Vùng đệm, dung lượng, policy phiên | Không mất bằng chứng bắt buộc; ngưỡng đầy được xử lý |
-| Mất IdP hoặc MFA | Đăng nhập mới, xác thực lại, luồng khẩn cấp | Giữ đúng yêu cầu xác thực và ghi nhận quyết định |
-| Khôi phục đường chính | Dồn reconnect, đồng bộ, failback | Không gây đợt quá tải hoặc đảo vai trò lặp lại |
+| Loss of active resolver | Cache, switchover time, errors per site | New connections handle per target; identity checks intact |
+| Loss of route from site A to test target | Selected gateway and site B ACLs | Only affected target impacted; valid path serves |
+| Increased latency to vault | Deadlines, pools, queues, retries | Bounded duration; no cluster-wide resource exhaustion |
+| Inter-site link partition | Decision authority and writes | No competing rotation tasks arise |
+| Lost response after credential change | Uncertain state, reconciliation | No false success; clear recovery workflow |
+| Loss of central recording store | Buffers, capacity, session policy | Mandatory evidence preserved; full-threshold handled |
+| Loss of IdP or MFA | New logins, re-auth, emergency flows | Auth requirements preserved and decisions logged |
+| Primary path restoration | Reconnect bursts, sync, failback | No overload spike or flapping role transitions |
 
-### 13.2. Đo thời gian phục hồi đúng phạm vi
+### 13.2. Measuring Recovery Time Across the Right Scope
 
-Thời gian chuyển endpoint không bằng thời gian phục hồi hành trình. Tổng thời gian có thể gồm phát hiện lỗi, ra quyết định, chuyển hướng, thiết lập kết nối, nạp trạng thái và hoàn thành yêu cầu đầu tiên.
+Endpoint switchover time does not equal journey recovery time. Total time may include failure detection, decision, rerouting, connection setup, state loading, and completing the first request.
 
-RTO cần gắn với hành trình: mở phiên mới, thu hồi quyền hay rotation có thể có mục tiêu khác nhau. Với dữ liệu, xác định loại trạng thái và mức mất mát hoặc chậm đồng bộ chấp nhận được. “RPO bằng 0” cho toàn bộ PAM là một tuyên bố chưa đủ rõ nếu chưa nói đến grant, trạng thái rotation, recording và audit.
+Tie RTO to journeys: opening sessions, revoking access, or rotating credentials may have different targets. For data, define state classes and acceptable loss or sync lag. "RPO = 0" for all of PAM is underspecified without addressing grants, rotation states, recordings, and audits.
 
-Ngoài thời gian phục hồi, phải kiểm tra tính đúng của trạng thái sau lỗi: không có quyền JIT quá hạn, không có credential lệch chưa xử lý, không thiếu bằng chứng bắt buộc và không có phiên bị bỏ quên ngoài giám sát.
+Beyond recovery time, verify post-fault state correctness: no expired JIT grants active, no unresolved skewed credentials, no missing mandatory evidence, and no orphaned unmonitored sessions.
 
-### 13.3. Lưu bằng chứng có thể tái kiểm tra
+### 13.3. Storing Re-Auditable Evidence
 
-Biên bản cần liên kết thời điểm tạo lỗi và phục hồi với chỉ số, request/session ID, hành vi thực tế và kết luận từng tiêu chí. Nếu có khoảng thiếu audit, phải chỉ rõ phạm vi và kết quả đối soát; không thay bằng nhận xét chung “failover thành công”.
+Reports must link fault-injection and recovery timestamps to metrics, request/session IDs, observed behavior, and per-criterion verdicts. Where audit gaps occurred, state scope and reconciliation outcomes rather than writing a vague "failover passed."
 
-Ghi cả các hành vi bị từ chối đúng thiết kế. Trong một partition, phía thiếu điều kiện nhất quán ngừng cấp quyền có thể là kết quả an toàn mong đợi, dù không phải thành công về sẵn sàng của yêu cầu đó.
+Also record policy-expected denials. During a partition, an out-of-quorum side refusing grants may be the expected safe outcome, even though those requests failed availability.
 
-## 14. Failback cũng là một lần thay đổi hệ thống
+## 14. Failback Is Also a System Change
 
-Khi mạng phục hồi, không mặc định chuyển tải ngay về site cũ. Trước failback cần xác minh:
+When networking recovers, do not shift traffic back to the old site immediately by default. Before failback, verify:
 
-- Endpoint và kết nối ổn định trong khoảng quan sát đã định.
-- Trạng thái sao chép, quyền ghi và cơ chế điều phối đã trở lại hợp lệ.
-- Các rotation chưa biết kết quả đã được đối soát hoặc tiếp tục bị cách ly.
-- Recording và audit trong vùng đệm đã được chuyển tiếp, kiểm tra theo chính sách.
-- Cấu hình route, ACL, DNS, TLS và công suất của site nhận tải đều đáp ứng.
-- Có kế hoạch thoát tải và xử lý phiên tồn tại phù hợp với khả năng sản phẩm.
+- Endpoints and connectivity stayed stable across the defined observation window.
+- Replication, write authority, and coordination mechanisms returned to valid state.
+- Uncertain-outcome rotations have been reconciled or remain isolated.
+- Buffered recordings and audits shipped and verified per policy.
+- Routes, ACLs, DNS, TLS, and capacity on the receiving site all pass checks.
+- Drain plans and active-session handling match product capabilities.
 
-Có thể đưa tải trở lại theo từng phần, quan sát rồi tăng dần. Cần cơ chế tránh chuyển qua chuyển lại liên tục khi đường mạng chập chờn. Sau failback, thử lại hành trình nghiệp vụ và truy xuất bằng chứng của cả giai đoạn sự cố.
+Traffic can be shifted gradually while observing before ramping further. Prevent rapid back-and-forth flipping on flapping links. Post-failback, re-test business journeys and retrieve evidence spanning the whole incident window.
 
-## 15. Bài thực hành thiết kế
+## 15. Design Practice Exercise
 
-### 15.1. Đề bài
+### 15.1. Prompt
 
-Bạn có hai site A và B. Mỗi site có dịch vụ PAM và gateway. Các đặc điểm hiện tại:
+You have two sites A and B. Each site has PAM services and gateways. Current characteristics:
 
-- Mọi node dùng hai resolver đi qua cùng một firewall trung tâm.
-- IdP nằm ở site A; site B truy cập IdP qua liên kết liên site.
-- Vault có cơ chế dự phòng, nhưng đường đến dịch vụ khóa chưa được kiểm kê.
-- Target chỉ cho phép địa chỉ nguồn NAT của gateway tại A.
-- Recording có vùng đệm cục bộ, chưa có cảnh báo dung lượng và chưa thử chuyển tiếp sau lỗi.
-- Rotation đang được thử lại khi timeout mà không phân biệt thao tác đã có tác dụng hay chưa.
+- All nodes use two resolvers passing through one central firewall.
+- IdP resides at site A; site B reaches IdP over the inter-site link.
+- Vault has redundancy, yet paths to the key service have not been inventoried.
+- Targets allow only the NAT source IP of gateway A.
+- Recording has a local buffer with no capacity alerts and untested post-outage forwarding.
+- Rotation retries on timeout without distinguishing whether the operation took effect.
 
-Hãy lập đồ thị phụ thuộc cho mở phiên mới và rotation. Chỉ ra ít nhất bốn điểm có thể làm thất bại tuyên bố “mất một site vẫn truy cập được”. Sau đó chọn ba phép thử và xác định bằng chứng cần thu.
+Map dependencies for opening a new session and rotation. Identify at least four points that could defeat the claim "losing one site still preserves access." Then choose three tests and specify required evidence.
 
-### 15.2. Gợi ý lời giải
+### 15.2. Solution Hints
 
-Các điểm cần xử lý gồm đường DNS dùng chung, IdP phụ thuộc site A, dịch vụ khóa chưa được nhận diện, ACL target chưa cho phép đường từ B, recording chưa đủ điều kiện vận hành vùng đệm và retry rotation có nguy cơ tạo trạng thái không rõ.
+Issues to address include shared DNS path, IdP dependency on site A, uninventoried key service, target ACLs missing site B's path, unprepared recording buffer operations, and rotation retries risking uncertain state.
 
-Ba phép thử có giá trị:
+Three valuable tests:
 
-1. **Mất site A:** từ B thử đăng nhập mới và mở phiên đến target thử nghiệm. Thu bằng chứng về IdP, phân giải tên, địa chỉ nguồn thực tế, kiểm tra TLS và quyết định policy. Nếu đăng nhập không hoàn tất thì ghi rõ điểm chặn; không coi gateway B còn chạy là đạt.
-2. **Mất kho recording trung tâm:** thử một phiên được phê duyệt, quan sát lưu tạm, cảnh báo, điều kiện dừng nhận phiên và khả năng phát lại sau chuyển tiếp. Không kéo dài phép thử vượt giới hạn dung lượng đã xác định.
-3. **Mất phản hồi rotation:** trong môi trường thử nghiệm, tạo tình huống target đã đổi nhưng connector không nhận xác nhận. Thu trạng thái thao tác, cơ chế ngăn tác vụ cạnh tranh, quá trình đối soát và kết quả khôi phục vault/target.
+1. **Loss of site A:** from B, attempt fresh login and opening a session to a test target. Gather evidence on IdP, name resolution, actual source IP, TLS checks, and policy decisions. If login fails, document the exact blocker; do not treat gateway B running as passing.
+2. **Loss of central recording store:** run an approved session and observe local buffering, alerts, admission-stop conditions, and replayability after forwarding. Do not run tests past defined capacity bounds.
+3. **Lost rotation response:** in a test environment, create a case where the target changed while the connector missed confirmation. Capture operation state, competing-task prevention, reconciliation flow, and vault/target recovery outcomes.
 
-Thứ tự khắc phục nên dựa trên hành trình bắt buộc và mức rủi ro. Việc thêm một đường mạng không đủ nếu endpoint dự phòng chưa được cấp quyền, chưa có danh tính hợp lệ hoặc thiếu trạng thái cần thiết.
+Fix order should reflect mandatory journeys and risk. Adding a network route helps little if standby endpoints lack permissions, valid identities, or required state.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Hai resolver có địa chỉ khác nhau đã đủ chứng minh DNS có HA chưa?**
+**1. Do two resolvers with different IP addresses suffice to prove DNS HA?**
 
-Chưa. Cần kiểm tra đường mạng, nền tảng phục vụ, cấu hình, miền lỗi dùng chung và cách client thực sự chuyển đổi. Hai địa chỉ có thể cùng mất do một thay đổi firewall.
+No. Network paths, underlying platforms, configs, shared fault domains, and actual client failover behavior must be checked. Two IPs can fail together from one firewall change.
 
-**2. Vì sao timeout khi đổi mật khẩu không đồng nghĩa thao tác thất bại?**
+**2. Why does a password-change timeout not mean the operation failed?**
 
-Vì target có thể đã thực hiện thay đổi trước khi phản hồi bị mất. Trạng thái đúng lúc đó là chưa biết kết quả; cần đối soát hoặc cơ chế chống lặp phù hợp trước khi thử lại.
+Because the target may have applied the change before the response dropped. The accurate state then is uncertain outcome; reconcile or use supported deduplication before retrying.
 
-**3. Có thể giữ phiên đang chạy khi control plane không truy cập được không?**
+**3. Can running sessions continue when the control plane is unreachable?**
 
-Chỉ khi khả năng sản phẩm và chính sách cho phép, đồng thời các điều kiện bắt buộc như thời hạn quyền, recording và kiểm soát phiên vẫn được đáp ứng. Phải xác định giới hạn rủi ro của việc không nhận được lệnh thu hồi.
+Only when product capabilities and policy allow, while mandatory conditions like grant expiration, recording, and session controls remain satisfied. Risk bounds for missed revocation commands must be defined.
 
-**4. Probe mở được TCP đến gateway có đủ để kết luận mở phiên quản trị thành công không?**
+**4. Is a probe opening TCP to the gateway enough to conclude admin session opening works?**
 
-Không. Hành trình còn có thể cần policy, vault, target, PKI và recording. Cần phép thử nghiệp vụ có quyền tối thiểu cùng chỉ số theo từng phụ thuộc.
+No. The journey may also require policy, vault, target, PKI, and recording. Least-privilege business probes with per-dependency metrics are needed.
 
-**5. Vì sao không dùng retry không giới hạn để tăng sẵn sàng?**
+**5. Why not use unlimited retries to boost availability?**
 
-Vì retry có thể giữ tài nguyên, khuếch đại tải, vượt deadline và làm lặp thao tác thay đổi trạng thái. Cần giới hạn, phân loại lỗi và xử lý riêng kết quả chưa biết.
+Because retries tie up resources, amplify load, blow past deadlines, and repeat state-mutating actions. Bound retries, classify errors, and handle uncertain outcomes explicitly.
 
-**6. Khi mạng giữa hai site bị chia cắt, vì sao ngừng cấp quyền ở một phía có thể là kết quả đúng?**
+**6. During an inter-site network partition, why might halting grants on one side be the right outcome?**
 
-Vì phía đó có thể không còn đủ trạng thái hoặc quyền quyết định để cấp quyền nhất quán. Tiếp tục ghi ở cả hai phía có thể tạo cấp quyền trái chính sách hoặc rotation cạnh tranh.
+Because that side may lack sufficient state or decision authority to grant consistently. Allowing writes on both sides risks out-of-policy grants or competing rotations.
 
-## 17. Những nguyên tắc cần mang vào thiết kế
+## 17. Principles to Bring into Design
 
-HA của PAM phải được đánh giá trên toàn bộ hành trình quản trị đặc biệt. Danh sách node không thay thế cho bản đồ DNS, định danh, policy, vault, khóa, mạng đến target và bằng chứng.
+PAM HA must be evaluated across the entire privileged management journey. Node lists do not replace maps of DNS, identity, policy, vault, keys, network paths to targets, and evidence.
 
-Mỗi đường dự phòng phải có danh tính, quyền mạng, công suất và trạng thái phù hợp. Mỗi lỗi phải dẫn đến một hành vi đã định nghĩa: tiếp tục trong giới hạn được phê duyệt, trì hoãn có kiểm soát, từ chối hoặc chuyển sang quy trình khẩn cấp được quản lý.
+Every standby path needs proper identity, network permissions, capacity, and state. Every fault must lead to defined behavior: continuing within approved bounds, controlled deferral, denial, or transitioning to managed emergency procedures.
 
-Bằng chứng thuyết phục nhất là kiểm thử có tạo lỗi, có quan sát hành trình thực tế và có đối soát sau phục hồi. Thiết kế tốt bảo vệ được cả khả năng truy cập hợp lệ lẫn tính đúng đắn của quyền, credential và dữ liệu kiểm toán trong lúc mạng hoạt động không hoàn hảo.
+The most convincing evidence comes from fault-injection testing, real journey observation, and post-recovery reconciliation. Good design protects both legitimate access availability and the correctness of privileges, credentials, and audit data when networks behave imperfectly.

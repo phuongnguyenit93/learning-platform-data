@@ -1,28 +1,28 @@
-# JWT tại API gateway và tại dịch vụ xử lý tài nguyên
+# JWT at the API Gateway and at the Resource Service
 
-Trong kiến trúc nhiều dịch vụ, API gateway thường là điểm tiếp nhận request từ client, còn các resource service mới là nơi đọc hoặc thay đổi dữ liệu nghiệp vụ. Cả gateway và service đều có thể tham gia kiểm soát truy cập, nhưng chúng đứng ở những ranh giới tin cậy khác nhau. Nếu chỉ gateway xác minh JWT rồi các service phía sau tin mọi request nội bộ, một đường truy cập vòng qua gateway hoặc một service bị xâm nhập có thể làm suy yếu toàn bộ hệ thống.
+In a multi-service architecture, the API gateway is typically the entry point that receives requests from clients, while resource services are where business data is read or modified. Both the gateway and the services can participate in access control, but they sit at different trust boundaries. If only the gateway verifies JWTs and downstream services trust every internal request, a path that bypasses the gateway or a compromised service can undermine the entire system.
 
-Bài học thuộc chương **Ranh giới dịch vụ** của module **Security – JSON Web Token (JWT)**. Nội dung giải thích cách phân chia trách nhiệm xác minh JWT và phân quyền giữa gateway với resource server, lựa chọn chuyển tiếp token hay tạo token dành riêng cho service, bảo vệ identity context nội bộ và kiểm thử các ranh giới tin cậy. Phạm vi áp dụng cho mọi nền tảng, ngôn ngữ và framework.
+This lesson belongs to the **Service Boundaries** chapter of the **Security – JSON Web Token (JWT)** module. It explains how to divide JWT verification and authorization responsibilities between the gateway and resource servers, choose between forwarding tokens or creating service-specific tokens, protect internal identity contexts, and test trust boundaries. Its scope applies across all platforms, languages, and frameworks.
 
-## 1. Gateway và resource service đứng ở đâu?
+## 1. Where do the gateway and resource service sit?
 
-API gateway là thành phần tiếp nhận request từ client, định tuyến tới API phù hợp và thường thực hiện các kiểm soát ở biên như TLS termination, giới hạn tốc độ, kiểm tra định dạng, xác thực sơ bộ và chính sách truy cập cấp API.
+The API gateway is the component that receives requests from clients, routes them to the appropriate API, and typically performs edge controls such as TLS termination, rate limiting, format validation, preliminary authentication, and API-level access policies.
 
-Resource service là dịch vụ sở hữu hoặc cung cấp một tài nguyên nghiệp vụ. Ví dụ:
+A resource service is a service that owns or provides a business resource. For example:
 
-- Billing service quản lý hóa đơn.
-- Order service quản lý đơn hàng.
-- Profile service quản lý hồ sơ người dùng.
-- Payment service thực hiện giao dịch thanh toán.
+- A billing service manages invoices.
+- An order service manages orders.
+- A profile service manages user profiles.
+- A payment service executes payment transactions.
 
-Resource service phải bảo vệ dữ liệu và hành động mà nó trực tiếp kiểm soát. Vì vậy, service cần có cách xác định request đến từ workload nào, đại diện cho chủ thể nào và chủ thể đó có quyền trên tài nguyên cụ thể hay không.
+A resource service must protect the data and actions it directly controls. Therefore, the service needs a way to determine which workload a request comes from, which principal it represents, and whether that principal has permissions on the specific resource.
 
 ~~~mermaid
 flowchart LR
     C["Client"] -->|"Access token"| G["API Gateway"]
-    G -->|"Request nội bộ"| O["Order Service"]
-    G -->|"Request nội bộ"| B["Billing Service"]
-    G -->|"Request nội bộ"| P["Profile Service"]
+    G -->|"Internal request"| O["Order Service"]
+    G -->|"Internal request"| B["Billing Service"]
+    G -->|"Internal request"| P["Profile Service"]
     O --> D1[("Order DB")]
     B --> D2[("Billing DB")]
     P --> D3[("Profile DB")]
@@ -32,30 +32,30 @@ flowchart LR
     I -. "Issuer, keys, metadata" .-> P
 ~~~
 
-Gateway là một lớp bảo vệ hữu ích, nhưng không mặc nhiên là nơi duy nhất có trách nhiệm bảo vệ mọi tài nguyên. Nếu service có thể được gọi trực tiếp, nó phải tự xác minh credential và quyền. Nếu service chỉ chấp nhận request từ một gateway được xác thực và nhận một security context nội bộ đáng tin cậy, kiến trúc phải bảo đảm ranh giới đó bằng danh tính workload, kênh truyền và chính sách mạng.
+The gateway is a useful protection layer, but it is not inherently the sole component responsible for protecting all resources. If a service can be called directly, it must verify credentials and permissions itself. If a service only accepts requests from an authenticated gateway and receives a trusted internal security context, the architecture must enforce that boundary through workload identity, transport channels, and network policies.
 
-## 2. Phân biệt xác thực token và phân quyền tài nguyên
+## 2. Distinguishing token authentication from resource authorization
 
-Hai quyết định thường bị gộp nhầm:
+Two decisions are frequently conflated:
 
-- **Authentication / token validation:** token có hợp lệ theo issuer, chữ ký, audience, thời hạn và profile được chấp nhận không?
-- **Authorization:** chủ thể hoặc workload có được phép thực hiện hành động trên tài nguyên cụ thể không?
+- **Authentication / token validation:** Is the token valid according to the accepted issuer, signature, audience, expiration, and profile?
+- **Authorization:** Is the subject or workload allowed to perform the action on the specific resource?
 
-Gateway có thể xác minh token và kiểm tra quyền gọi một route, ví dụ yêu cầu scope orders:read cho endpoint đọc đơn hàng. Tuy nhiên, gateway thường không sở hữu đầy đủ trạng thái nghiệp vụ để biết người dùng có được đọc đơn hàng số 42 hay đơn hàng đó thuộc tenant nào.
+The gateway can verify the token and check permission to call a route, for example requiring the `orders:read` scope for an order-reading endpoint. However, the gateway usually does not own sufficient business state to know whether the user is allowed to read order number 42 or which tenant that order belongs to.
 
-Resource service cần kiểm tra quyền ở cấp tài nguyên:
+The resource service needs to check permissions at the resource level:
 
-- Chủ thể có quyền đọc hoặc sửa bản ghi này không?
-- Tài nguyên có thuộc tenant trong ngữ cảnh đã xác minh không?
-- Đơn hàng có đang ở trạng thái cho phép hủy không?
-- Người dùng có quan hệ hợp lệ với tài khoản hoặc hồ sơ này không?
-- Request có vượt quá giới hạn quyền mà token được cấp không?
+- Does the subject have permission to read or modify this record?
+- Does the resource belong to the tenant in the verified context?
+- Is the order in a state that permits cancellation?
+- Does the user have a valid relationship with this account or profile?
+- Does the request exceed the permission limits granted to the token?
 
-Một token hợp lệ chỉ chứng minh credential được chấp nhận theo profile. Nó không đồng nghĩa mọi hành động hoặc mọi ID tài nguyên đều được phép.
+A valid token only proves that the credential is accepted according to the profile. It does not imply that every action or every resource ID is permitted.
 
-### 2.1. Ví dụ kiểm tra ở hai lớp
+### 2.1. Example of two-layer checking
 
-Client gửi request:
+The client sends a request:
 
 ~~~http
 GET /api/orders/order-42 HTTP/1.1
@@ -63,58 +63,58 @@ Host: api.example.org
 Authorization: Bearer <access-token>
 ~~~
 
-Gateway có thể kiểm tra:
+The gateway can check:
 
-1. Token có chữ ký hợp lệ và issuer nằm trong cấu hình tin cậy.
-2. Audience phù hợp với API hoặc mô hình gateway được thiết kế.
-3. Token chưa hết hạn và đúng loại access token.
-4. Token có scope orders:read.
-5. Route được phép truy cập từ client/application này.
+1. The token has a valid signature and the issuer is in the trusted configuration.
+2. The audience matches the API or the designed gateway model.
+3. The token is not expired and is the correct access token type.
+4. The token has the `orders:read` scope.
+5. The route is permitted to be accessed from this client/application.
 
-Order service tiếp tục kiểm tra:
+The order service then checks:
 
-1. Request đến từ workload/gateway được tin cậy theo kiến trúc.
-2. Identity context hoặc access token được xác minh theo hợp đồng nội bộ.
-3. Subject có quyền đọc order-42.
-4. Order thuộc tenant mà subject được phép truy cập.
-5. Không có quy tắc nghiệp vụ nào cấm hành động.
+1. The request comes from a workload/gateway trusted by the architecture.
+2. The identity context or access token is verified according to the internal contract.
+3. The subject has permission to read `order-42`.
+4. The order belongs to a tenant that the subject is permitted to access.
+5. No business rule prohibits the action.
 
-Nếu gateway chỉ kiểm tra scope nhưng service không kiểm tra quyền trên order-42, hệ thống có thể mắc lỗi Broken Object Level Authorization (BOLA), còn thường được gọi là IDOR trong một số ngữ cảnh.
+If the gateway only checks the scope while the service does not check permissions on `order-42`, the system can suffer from Broken Object Level Authorization (BOLA), also commonly referred to as IDOR in some contexts.
 
-## 3. Gateway nên kiểm tra những gì?
+## 3. What should the gateway check?
 
-Gateway là policy enforcement point ở biên. Các kiểm tra thường phù hợp với vị trí này gồm:
+The gateway is a policy enforcement point at the edge. Checks typically suited to this position include:
 
-| Kiểm tra | Mục đích |
+| Check | Purpose |
 | --- | --- |
-| TLS và client connection | Bảo vệ kênh truyền và xác thực endpoint theo cấu hình |
-| Cấu trúc và kích thước token | Loại request sai định dạng hoặc quá lớn |
-| Chữ ký/MAC và thuật toán | Chỉ nhận token được xác minh theo thuật toán cho phép |
-| Issuer | Chỉ chấp nhận nguồn phát hành đã đăng ký |
-| Audience hoặc resource | Tránh nhận token dành cho API khác |
-| Thời hạn và thời điểm hiệu lực | Từ chối token hết hạn hoặc chưa có hiệu lực |
-| Token type/profile | Phân biệt access token với ID token hoặc loại token khác |
-| Scope/route policy | Kiểm soát quyền truy cập ở mức API/operation |
-| Rate limit và quota | Hạn chế lạm dụng theo client, subject hoặc workload đã xác minh |
-| Request size/schema | Giảm bề mặt tấn công và lỗi đầu vào |
-| Audit metadata | Ghi nhận quyết định mà không lưu raw token |
+| TLS and client connection | Protect the transport channel and authenticate endpoints per configuration |
+| Token structure and size | Reject malformed or oversized requests |
+| Signature/MAC and algorithm | Accept only tokens verified under allowed algorithms |
+| Issuer | Accept only registered issuing authorities |
+| Audience or resource | Avoid accepting tokens intended for another API |
+| Expiration and validity timestamps | Reject expired or not-yet-valid tokens |
+| Token type/profile | Distinguish access tokens from ID tokens or other token types |
+| Scope/route policy | Control access at the API/operation level |
+| Rate limit and quota | Throttle abuse per verified client, subject, or workload |
+| Request size/schema | Reduce attack surface and input errors |
+| Audit metadata | Record decisions without storing raw tokens |
 
-Gateway không nên tự suy diễn issuer, khóa hoặc thuật toán từ dữ liệu tùy ý do token cung cấp. Cấu hình trust, allowlist thuật toán, nguồn JWKS và mapping route phải được quản trị ngoài token.
+The gateway should not infer the issuer, key, or algorithm from arbitrary data supplied by the token. Trust configuration, algorithm allowlists, JWKS sources, and route mappings must be governed outside the token.
 
-### 3.1. Gateway không thay thế xác minh ở resource service
+### 3.1. The gateway does not replace verification at the resource service
 
-Nếu resource service nhận trực tiếp bearer token, service phải xác minh token theo audience và profile mà service chấp nhận. Không nên coi các header như X-User, X-Role hoặc X-Authenticated-Subject do request gửi lên là bằng chứng danh tính.
+If a resource service receives a bearer token directly, the service must verify the token against the audience and profile it accepts. Headers such as `X-User`, `X-Role`, or `X-Authenticated-Subject` sent with a request should not be treated as proof of identity.
 
-Có hai mô hình chính:
+There are two main patterns:
 
-1. **Token được chuyển tiếp (token passthrough):** gateway chuyển access token tới service; service tự xác minh token và quyền.
-2. **Gateway kết thúc xác thực ở biên:** gateway xác minh token bên ngoài rồi tạo security context nội bộ; service chỉ tin context này khi request đến từ gateway/workload được xác thực và client không thể giả mạo đường truyền.
+1. **Token passthrough:** The gateway forwards the access token to the service; the service independently verifies the token and permissions.
+2. **Gateway edge authentication termination:** The gateway verifies the external token and constructs an internal security context; the service trusts this context only when the request comes from an authenticated gateway/workload and clients cannot spoof the path.
 
-Mô hình thứ hai có thể phù hợp, nhưng phải thiết kế một ranh giới tin cậy rõ ràng. Chỉ xóa Authorization header rồi thêm X-User là chưa đủ.
+The second pattern can be appropriate, but a clear trust boundary must be designed. Merely stripping the `Authorization` header and adding `X-User` is not enough.
 
-## 4. Mô hình A: chuyển tiếp access token tới resource service
+## 4. Pattern A: forwarding the access token to the resource service
 
-Trong mô hình token passthrough, client gửi access token đến gateway; gateway có thể xác minh sơ bộ rồi chuyển tiếp token gốc tới resource service. Service tự xác minh token và áp dụng quyền tài nguyên.
+In the token passthrough pattern, the client sends the access token to the gateway; the gateway can perform preliminary verification and then forward the original token to the resource service. The service verifies the token itself and enforces resource permissions.
 
 ~~~mermaid
 sequenceDiagram
@@ -123,44 +123,44 @@ sequenceDiagram
     participant AS as Authorization Server
     participant S as Resource Service
     C->>G: Request + Bearer access token
-    G->>G: Kiểm tra token và policy ở biên
+    G->>G: Validate token and edge policy
     G->>S: Forward request + access token
-    S->>S: Xác minh token theo audience/profile
-    S->>S: Kiểm tra quyền trên tài nguyên
-    S-->>G: Kết quả nghiệp vụ
+    S->>S: Verify token against audience/profile
+    S->>S: Check permissions on resource
+    S-->>G: Business result
     G-->>C: Response
-    Note over G,S: Service vẫn là nơi bảo vệ tài nguyên của chính nó
+    Note over G,S: The service remains responsible for protecting its own resources
 ~~~
 
-### 4.1. Ưu điểm
+### 4.1. Advantages
 
-- Resource service có thể xác minh độc lập và không cần tin gateway là thành phần duy nhất kiểm tra JWT.
-- Service có thể được gọi qua nhiều đường hợp lệ nếu mỗi đường đều tuân thủ cùng profile.
-- Claims và scope của người dùng được giữ trong token gốc, giảm việc tự tạo identity header.
-- Gateway có thể từ chối sớm request không hợp lệ để giảm tải cho service.
+- The resource service can verify independently and does not need to trust the gateway as the sole JWT checker.
+- The service can be called through multiple valid paths as long as each path complies with the same profile.
+- User claims and scopes remain in the original token, reducing the need to invent custom identity headers.
+- The gateway can reject invalid requests early to reduce load on the service.
 
-### 4.2. Điều kiện và giới hạn
+### 4.2. Conditions and limitations
 
-- Audience phải cho phép resource service nhận token đó.
-- Token chỉ được chuyển tới service đúng với audience và quyền đã cấp.
-- Mỗi service cần quản lý issuer, khóa, thuật toán, cache JWKS và rotation theo chính sách.
-- Việc nhiều service xác minh cùng token không làm token có quyền rộng hơn; mỗi service vẫn kiểm tra scope và tài nguyên của mình.
-- Nếu một token có audience quá rộng, token bị lộ ở một service có thể bị sử dụng ở nhiều service khác.
-- Gateway và service cần thống nhất profile, clock skew, loại token và cách xử lý lỗi.
+- The audience must allow the resource service to receive that token.
+- The token must only be forwarded to services matching its audience and granted permissions.
+- Each service must manage issuers, keys, algorithms, JWKS caching, and rotation according to policy.
+- Multiple services verifying the same token does not grant the token broader permissions; each service still checks its own scopes and resources.
+- If a token has an overly broad audience, a token leaked at one service can be used at many other services.
+- The gateway and services need to align on profile, clock skew, token type, and error handling.
 
-### 4.3. Khi nào không nên forward token gốc?
+### 4.3. When should the original token NOT be forwarded?
 
-Không forward token gốc chỉ vì service đích nằm trong cùng mạng nội bộ. Nếu token được cấp cho Billing API nhưng gateway gửi nó tới Payment API, Payment API phải từ chối vì audience không phù hợp.
+Do not forward the original token just because the target service resides in the same internal network. If a token was issued for the Billing API but the gateway sends it to the Payment API, the Payment API must reject it due to an audience mismatch.
 
-Khi một service cần gọi service khác thay mặt người dùng, hãy dùng delegation hoặc token exchange để nhận credential dành riêng cho resource đích. Nếu request chỉ là công việc nền của service và không đại diện cho người dùng, dùng workload identity/credential của service thay vì tái sử dụng user token.
+When a service needs to call another service on behalf of a user, use delegation or token exchange to obtain a credential dedicated to the target resource. If the request is purely background work by the service and does not represent a user, use the service's workload identity/credential instead of reusing a user token.
 
-## 5. Mô hình B: gateway xác minh rồi truyền security context nội bộ
+## 5. Pattern B: gateway verifies and passes an internal security context
 
-Trong mô hình này, gateway xác minh access token bên ngoài và tạo một context đã xác thực để service phía sau sử dụng. Context có thể chứa subject, issuer, client, scope, tenant và request ID theo hợp đồng nội bộ.
+In this pattern, the gateway verifies the external access token and creates an authenticated context for downstream services to consume. The context may contain the subject, issuer, client, scope, tenant, and request ID according to an internal contract.
 
-Mô hình chỉ an toàn nếu resource service có thể xác thực rằng context thực sự đến từ gateway đáng tin cậy và request không thể đi vòng qua gateway bằng một đường yếu hơn.
+This pattern is only secure if the resource service can authenticate that the context genuinely comes from a trusted gateway and requests cannot bypass the gateway via a weaker path.
 
-### 5.1. Luồng xử lý
+### 5.1. Processing flow
 
 ~~~mermaid
 sequenceDiagram
@@ -168,19 +168,19 @@ sequenceDiagram
     participant G as API Gateway
     participant S as Resource Service
     C->>G: Request + access JWT
-    G->>G: Xác minh chữ ký, iss, aud, exp, typ, scope
-    G->>G: Tạo identity context nội bộ
-    G->>S: Request + context qua mTLS
-    S->>S: Xác thực workload gateway
-    S->>S: Kiểm tra schema và nguồn context
-    S->>S: Phân quyền trên tài nguyên
-    S-->>G: Kết quả
+    G->>G: Verify signature, iss, aud, exp, typ, scope
+    G->>G: Build internal identity context
+    G->>S: Request + context over mTLS
+    S->>S: Authenticate gateway workload
+    S->>S: Validate context schema and origin
+    S->>S: Authorize on resource
+    S-->>G: Result
     G-->>C: Response
 ~~~
 
-### 5.2. Không tin header danh tính do client tự gửi
+### 5.2. Do not trust client-supplied identity headers
 
-Một request độc hại có thể tự thêm:
+A malicious request can add:
 
 ~~~http
 X-Authenticated-User: admin
@@ -188,61 +188,61 @@ X-Authenticated-Role: superuser
 X-Tenant-ID: company-7
 ~~~
 
-Nếu gateway giữ nguyên các header đó và service phía sau tin chúng, client có thể giả mạo danh tính hoặc tenant.
+If the gateway preserves those headers and the downstream service trusts them, the client can spoof identities or tenants.
 
-Gateway cần:
+The gateway must:
 
-1. Xóa hoặc ghi đè mọi header identity nội bộ có thể được client gửi từ bên ngoài.
-2. Tạo context chỉ từ token đã xác minh và policy đáng tin cậy.
-3. Gửi context qua kênh đã xác thực, thường là TLS/mTLS giữa gateway và service.
-4. Chỉ cho phép workload gateway đã đăng ký gọi endpoint nhận context.
-5. Không để service nhận cùng endpoint qua mạng công khai hoặc một đường không xác thực.
+1. Strip or overwrite all internal identity headers that could be sent by an external client.
+2. Construct the context exclusively from the verified token and trusted policies.
+3. Send the context over an authenticated channel, typically TLS/mTLS between the gateway and the service.
+4. Allow only registered gateway workloads to call the endpoint that accepts the context.
+5. Never expose the same endpoint on the public network or an unauthenticated path.
 
-Resource service cần:
+The resource service must:
 
-- Xác thực danh tính workload gọi đến, không chỉ kiểm tra IP hoặc tên header.
-- Chỉ nhận header/context theo schema đã định nghĩa.
-- Từ chối context thiếu trường bắt buộc, sai kiểu hoặc có nguồn không hợp lệ.
-- Không cho phép client truy cập trực tiếp endpoint nội bộ với header giả mạo.
-- Ghi nhận nguồn context và request ID để điều tra.
+- Authenticate the calling workload's identity, not merely check an IP address or header name.
+- Accept headers/context only according to a defined schema.
+- Reject contexts missing required fields, having wrong types, or coming from an invalid source.
+- Disallow direct client access to internal endpoints with spoofed headers.
+- Log the context origin and request ID for investigation.
 
-### 5.3. mTLS xác thực workload, không xác thực thay người dùng
+### 5.3. mTLS authenticates the workload, not the user
 
-mTLS có thể chứng minh kết nối đến từ workload gateway được cấp chứng chỉ phù hợp. Nó không tự chứng minh người dùng cuối có quyền đọc hóa đơn hay sửa đơn hàng.
+mTLS can prove that a connection comes from a gateway workload issued an appropriate certificate. It does not by itself prove that the end user has permission to read an invoice or modify an order.
 
-Service vẫn cần một identity context có nguồn gốc đáng tin và phải kiểm tra quyền tài nguyên. Hai lớp trả lời hai câu hỏi khác nhau:
+The service still needs an identity context from a trusted origin and must check resource permissions. The two layers answer two different questions:
 
-- mTLS/workload identity: **dịch vụ nào đang gọi tôi?**
-- user/delegation context: **dịch vụ đang đại diện cho ai và trong phạm vi nào?**
+- mTLS/workload identity: **which service is calling me?**
+- user/delegation context: **who is the service acting on behalf of, and within what scope?**
 
-Không suy ra user là admin chỉ vì request đến từ gateway.
+Do not infer that the user is an admin just because the request came from the gateway.
 
-### 5.4. Khi nào cần một assertion nội bộ có chữ ký?
+### 5.4. When is a signed internal assertion needed?
 
-Nếu context phải đi qua nhiều hop, queue hoặc miền vận hành mà mTLS không đủ để bảo vệ nguồn gốc xuyên suốt, có thể dùng một assertion nội bộ được ký, có thời hạn ngắn và audience dành riêng cho service nhận.
+If the context must traverse multiple hops, queues, or operational domains where mTLS is insufficient to protect origin end-to-end, a signed, short-lived internal assertion with an audience dedicated to the receiving service can be used.
 
-Assertion nội bộ cần:
+An internal assertion must have:
 
-- Issuer/workload phát hành được định danh và tin cậy.
-- Audience xác định đúng service nhận.
-- Subject và actor được phân biệt.
-- Scope/permission tối thiểu cho tác vụ.
-- Thời hạn ngắn, chống phát lại nếu yêu cầu.
-- Khóa ký và quy trình rotation được quản lý riêng.
+- An identified and trusted issuing issuer/workload.
+- An audience specifying the exact receiving service.
+- Distinguished subject and actor.
+- Minimal scopes/permissions for the task.
+- Short lifetime, with replay protection if required.
+- Separately managed signing keys and rotation procedures.
 
-Không tự tạo một định dạng header bí mật hoặc token nội bộ không có schema, vòng đời và quy trình xác minh. Khi cần token đại diện user cho service đích, OAuth Token Exchange thường là lựa chọn chuẩn hóa hơn.
+Do not invent a secret header format or an internal token without a schema, lifecycle, and verification procedure. When a token representing a user is needed for a target service, OAuth Token Exchange is usually a more standardized choice.
 
-## 6. Mô hình C: Token Exchange hoặc delegation cho downstream service
+## 6. Pattern C: Token Exchange or delegation for downstream services
 
-OAuth 2.0 Token Exchange (RFC 8693) cho phép một client hoặc service đổi một security token lấy token khác phù hợp với resource, audience hoặc phạm vi quyền tiếp theo.
+OAuth 2.0 Token Exchange (RFC 8693) enables a client or service to exchange one security token for another token suitable for the next resource, audience, or permission scope.
 
-Ví dụ:
+For example:
 
-- Client có access token dành cho API gateway hoặc một API tổng hợp.
-- Gateway/service cần gọi Billing service thay mặt user.
-- Gateway/service gửi subject token tới Authorization Server theo chính sách được cấp phép.
-- Authorization Server cấp token mới với audience là Billing service và scope hẹp hơn.
-- Billing service xác minh token mới và kiểm tra quyền trên hóa đơn.
+- A client has an access token intended for the API gateway or an aggregator API.
+- The gateway/service needs to call the Billing service on behalf of the user.
+- The gateway/service sends the subject token to the Authorization Server under a permitted policy.
+- The Authorization Server issues a new token with the Billing service as the audience and a narrower scope.
+- The Billing service verifies the new token and checks permissions on the invoice.
 
 ~~~mermaid
 sequenceDiagram
@@ -250,54 +250,54 @@ sequenceDiagram
     participant G as Gateway / Aggregator
     participant AS as Authorization Server
     participant B as Billing Service
-    C->>G: Request + token dành cho API đầu vào
+    C->>G: Request + token for entry API
     G->>AS: Token Exchange: subject token + resource/audience
-    AS->>AS: Kiểm tra quyền delegation và policy
-    AS-->>G: Access token dành cho Billing
+    AS->>AS: Validate delegation rights and policy
+    AS-->>G: Access token for Billing
     G->>B: Request + token audience=Billing
-    B->>B: Xác minh token và quyền tài nguyên
-    B-->>G: Kết quả
+    B->>B: Verify token and resource permissions
+    B-->>G: Result
     G-->>C: Response
 ~~~
 
-### 6.1. Vì sao token exchange hữu ích?
+### 6.1. Why is token exchange useful?
 
-- Token downstream có audience cụ thể, giảm việc dùng nhầm token ở service khác.
-- Scope có thể thu hẹp theo tác vụ.
-- Authorization Server kiểm soát service nào được phép đại diện cho user.
-- Có thể biểu diễn quan hệ subject/actor hoặc delegation theo profile.
-- Không cần chia sẻ token đầu vào cho mọi service.
+- Downstream tokens have a specific audience, reducing misuse of tokens at other services.
+- Scopes can be narrowed to the task.
+- The Authorization Server controls which services are allowed to act on behalf of a user.
+- Subject/actor or delegation relationships can be represented according to the profile.
+- The entry token does not need to be shared across all services.
 
-### 6.2. Phân biệt subject và actor
+### 6.2. Distinguishing subject and actor
 
-Trong delegation, cần phân biệt:
+In delegation, it is necessary to distinguish:
 
-- **Subject:** người dùng hoặc principal mà quyền/tác vụ đang hướng tới.
-- **Actor:** service/client thực hiện request thay mặt subject.
+- **Subject:** the user or principal to whom the permissions/task pertain.
+- **Actor:** the service/client executing the request on behalf of the subject.
 
-Ví dụ, subject là user-42 còn actor là order-orchestrator. Audit cần thể hiện cả hai để biết hành động được thực hiện thay mặt ai và service nào đã thực hiện.
+For example, the subject is `user-42` while the actor is `order-orchestrator`. Audits must reflect both to know on whose behalf the action was performed and which service performed it.
 
-Không thay subject bằng service identity rồi bỏ mất ngữ cảnh người dùng nếu chính sách nghiệp vụ cần biết người dùng cuối. Ngược lại, cũng không giả định mọi request service-to-service đều có user subject; tác vụ nền có thể chỉ đại diện cho workload.
+Do not replace the subject with the service identity and drop the user context if business policy requires knowing the end user. Conversely, do not assume every service-to-service request has a user subject; background tasks may only represent a workload.
 
-### 6.3. Không biến token exchange thành quyền tùy ý
+### 6.3. Do not turn token exchange into arbitrary privilege
 
-Authorization Server phải kiểm tra:
+The Authorization Server must verify:
 
-- Client/service yêu cầu exchange có được phép làm actor không.
-- Subject token có hợp lệ và còn hiệu lực không.
-- Resource/audience đích có được phép nhận token không.
-- Scope yêu cầu có nằm trong quyền được delegation không.
-- Chính sách tenant, user, client và loại grant có cho phép không.
+- Whether the client/service requesting the exchange is permitted to act as an actor.
+- Whether the subject token is valid and active.
+- Whether the target resource/audience is permitted to receive a token.
+- Whether the requested scopes fall within delegable permissions.
+- Whether tenant, user, client, and grant-type policies allow it.
 
-Token exchange không phải cách để một service nâng quyền hoặc lấy token cho bất kỳ API nào.
+Token exchange is not a way for a service to escalate privileges or obtain a token for any arbitrary API.
 
-## 7. Audience và scope phải khớp với ranh giới service
+## 7. Audience and scope must align with service boundaries
 
-### 7.1. Audience xác định người nhận
+### 7.1. Audience identifies the recipient
 
-Claim aud xác định một hoặc nhiều đối tượng nhận mà token được phát hành cho. Resource service phải kiểm tra token có audience phù hợp với chính service hoặc resource identifier đã cấu hình.
+The `aud` claim identifies one or more intended recipients for which the token was issued. A resource service must check that the token has an audience matching the service itself or its configured resource identifier.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -309,251 +309,251 @@ Ví dụ:
 }
 ~~~
 
-Billing service có thể chấp nhận token này nếu issuer, chữ ký, thời hạn, loại token và policy đều hợp lệ. Order service không nên chấp nhận chỉ vì token được cùng issuer ký.
+The Billing service can accept this token if the issuer, signature, lifetime, token type, and policy are all valid. The Order service should not accept it merely because the token was signed by the same issuer.
 
-### 7.2. Audience rộng làm tăng blast radius
+### 7.2. Broad audiences increase blast radius
 
-Một token có audience bao gồm nhiều service có thể thuận tiện cho việc forward, nhưng nếu token bị lộ ở một service thì nhiều service khác có thể chấp nhận cùng credential.
+A token with an audience covering multiple services can be convenient for forwarding, but if the token is leaked at one service, many other services may accept the same credential.
 
-Ưu tiên:
+Prefer:
 
-- Audience theo resource server hoặc resource set có ranh giới rõ.
-- Token riêng cho downstream service khi cần delegation.
-- Scope tối thiểu cho operation cụ thể.
-- Không dùng audience chung kiểu “mọi API nội bộ” nếu không có lý do và kiểm soát phù hợp.
+- Audiences scoped per resource server or well-bounded resource set.
+- Separate tokens for downstream services when delegation is required.
+- Minimal scopes for the specific operation.
+- Avoiding generic audiences like "all internal APIs" unless justified with proper controls.
 
-### 7.3. Scope không thay thế quyền trên object
+### 7.3. Scope does not replace object-level permissions
 
-Scope thường mô tả nhóm quyền hoặc operation mà client/token được cấp, ví dụ invoice:read. Nó không nhất thiết xác định người dùng được đọc mọi hóa đơn.
+Scope typically describes a group of permissions or operations granted to a client/token, such as `invoice:read`. It does not necessarily mean the user is allowed to read all invoices.
 
-Billing service vẫn phải kiểm tra:
+The Billing service must still check:
 
-- Hóa đơn thuộc subject hoặc tenant nào.
-- Subject có vai trò phù hợp với hóa đơn đó không.
-- Hóa đơn có bị hạn chế bởi trạng thái hoặc quy tắc nghiệp vụ không.
-- Có quyền đặc biệt cần xác nhận bổ sung không.
+- Which subject or tenant the invoice belongs to.
+- Whether the subject has the appropriate role for that invoice.
+- Whether the invoice is restricted by state or business rules.
+- Whether special permissions require additional confirmation.
 
-Scope là một điều kiện cần trong nhiều mô hình, không phải bằng chứng duy nhất cho phép truy cập mọi tài nguyên.
+Scope is a necessary condition in many models, not sole proof allowing access to all resources.
 
-## 8. Service-to-service: phân biệt user token và workload identity
+## 8. Service-to-service: distinguishing user tokens and workload identities
 
-Một request từ service A tới service B có thể chạy trong hai ngữ cảnh:
+A request from service A to service B can run in two contexts:
 
-1. **On behalf of a user:** service A đang thực hiện tác vụ thay mặt một người dùng đã xác thực.
-2. **Workload-to-workload:** service A thực hiện công việc của chính workload, không có người dùng cuối.
+1. **On behalf of a user:** service A is executing a task on behalf of an authenticated user.
+2. **Workload-to-workload:** service A is performing the workload's own work, with no end user involved.
 
-Hai trường hợp không nên dùng chung một mô hình credential.
+The two cases should not share the same credential model.
 
-| Bối cảnh | Credential phù hợp | Thông tin cần giữ |
+| Context | Appropriate credential | Information to preserve |
 | --- | --- | --- |
-| Service gọi thay mặt user | Token được delegation/token exchange cho service đích | Subject, actor, audience, scope |
-| Background job định kỳ | Workload identity hoặc client credential theo policy | Workload principal và quyền tác vụ |
-| Service gọi service khác bằng quyền riêng của nó | Access token dành cho workload/service đích | Client/workload identity, audience và scope |
-| Gateway chuyển tiếp request user | Token passthrough hoặc identity context được bảo vệ | User subject và nguồn xác thực |
+| Service calling on behalf of a user | Delegated/exchanged token for the target service | Subject, actor, audience, scope |
+| Periodic background job | Workload identity or client credential per policy | Workload principal and task permissions |
+| Service calling another service with its own authority | Access token for the target workload/service | Client/workload identity, audience, and scope |
+| Gateway forwarding a user request | Token passthrough or protected identity context | User subject and authentication origin |
 
-Không lấy access token của một user đang đăng nhập để làm credential cho mọi background job. Cũng không dùng token của service để giả định quyền của người dùng cuối.
+Do not take an active user's access token to use as the credential for all background jobs. Likewise, do not use a service's token to assume the permissions of an end user.
 
-### 8.1. Kiểm soát confused deputy
+### 8.1. Controlling confused deputy
 
-Confused deputy xảy ra khi service có quyền rộng bị caller lừa sử dụng quyền của chính service cho hành động caller không được phép.
+A confused deputy occurs when a service with broad permissions is tricked by a caller into using the service's own privileges for an action the caller is not authorized to perform.
 
-Ví dụ: Order service có credential gọi Payment service để hoàn tiền. Người dùng chỉ có quyền xem đơn hàng nhưng gửi request khiến Order service dùng credential nội bộ để hoàn tiền.
+Example: The Order service has a credential to call the Payment service to issue refunds. A user who only has permission to view orders sends a request that causes the Order service to use its internal credential to issue a refund.
 
-Để tránh:
+To prevent this:
 
-- Giữ subject/actor và ngữ cảnh delegation khi tác vụ thay mặt user.
-- Kiểm tra quyền người dùng trước khi dùng quyền workload.
-- Thu hẹp scope của workload credential.
-- Không để client quyết định service sẽ dùng quyền nào.
-- Payment service kiểm tra policy của chính nó, không tin mọi request đến từ Order service.
-- Audit cả user subject lẫn workload actor.
+- Preserve subject/actor and delegation context when tasks act on behalf of a user.
+- Check user permissions before exercising workload privileges.
+- Narrow the scopes of workload credentials.
+- Never let the client decide which privilege the service will use.
+- Have the Payment service enforce its own policy rather than trusting every request from the Order service.
+- Audit both the user subject and the workload actor.
 
-## 9. Bảo vệ đường đi nội bộ
+## 9. Protecting internal paths
 
-Ngay cả khi token được xác minh đúng, mạng nội bộ và các hop giữa service vẫn cần kiểm soát.
+Even when tokens are verified properly, the internal network and hops between services still require controls.
 
-### 9.1. TLS/mTLS giữa các workload
+### 9.1. TLS/mTLS between workloads
 
-- Dùng TLS cho request nội bộ mang token, identity context hoặc dữ liệu nhạy cảm.
-- Cân nhắc mTLS để xác thực workload hai chiều.
-- Quản lý cấp phát, rotation, thu hồi chứng chỉ và danh tính workload.
-- Không coi mạng private/VPC là đủ để tin mọi request.
-- Chặn đường truy cập trực tiếp không được phép tới service.
+- Use TLS for internal requests carrying tokens, identity contexts, or sensitive data.
+- Consider mTLS for mutual workload authentication.
+- Manage issuance, rotation, and revocation of certificates and workload identities.
+- Do not treat a private network/VPC as sufficient to trust every request.
+- Block unauthorized direct access paths to services.
 
-### 9.2. Network policy và service exposure
+### 9.2. Network policy and service exposure
 
-Resource service nên chỉ mở endpoint tới các caller cần thiết. Có thể dùng network policy, firewall, private endpoint hoặc service mesh để hạn chế đường đi. Nhưng kiểm soát mạng không thay thế xác minh workload hoặc authorization ở service.
+A resource service should expose endpoints only to necessary callers. Network policies, firewalls, private endpoints, or service meshes can be used to restrict paths. However, network controls do not replace workload verification or authorization at the service.
 
-Nếu gateway được xem là điểm vào duy nhất:
+If the gateway is considered the sole entry point:
 
-- Chỉ gateway/workload được phép mới truy cập endpoint nhận identity context.
-- Không expose cùng endpoint đó ra Internet.
-- Có kiểm thử đường gọi trực tiếp tới service.
-- Có kiểm tra khi gateway bị xâm nhập; không giả định gateway luôn an toàn.
+- Only permitted gateways/workloads may access endpoints accepting identity contexts.
+- Do not expose those same endpoints to the Internet.
+- Test direct-to-service call paths.
+- Test scenarios where the gateway is compromised; do not assume the gateway is always safe.
 
-### 9.3. Không tin header chỉ vì nó đến từ mạng nội bộ
+### 9.3. Do not trust headers just because they arrive from the internal network
 
-Header như X-User, X-Role, X-Tenant, X-Forwarded-User hoặc X-Authenticated-Client có thể bị giả mạo nếu service nhận request từ nguồn không đáng tin hoặc proxy không xóa header do client cung cấp.
+Headers such as `X-User`, `X-Role`, `X-Tenant`, `X-Forwarded-User`, or `X-Authenticated-Client` can be spoofed if a service receives requests from an untrusted source or a proxy fails to strip client-supplied headers.
 
-Hãy quy định:
+Specify:
 
-- Ai được phép tạo header/context.
-- Hop nào được phép truyền tiếp.
-- Cách xác thực workload gửi.
-- Header nào phải bị xóa ở edge.
-- Schema, kiểu dữ liệu và phiên bản của context.
-- Cách chống replay nếu context có thể được ghi lại và phát lại.
+- Who is allowed to create headers/contexts.
+- Which hops are allowed to forward them.
+- How the sending workload is authenticated.
+- Which headers must be stripped at the edge.
+- The schema, data types, and version of the context.
+- How replay is prevented if a context can be captured and replayed.
 
-## 10. Chọn mô hình theo kiến trúc
+## 10. Choosing a pattern by architecture
 
-| Tình huống | Mô hình thường phù hợp | Điểm cần kiểm soát |
+| Situation | Typically appropriate pattern | Control points |
 | --- | --- | --- |
-| Gateway và service đều có thể nhận request trực tiếp | Token passthrough; mỗi resource service tự xác minh | Audience đúng, issuer/keys thống nhất, quyền tài nguyên tại service |
-| Chỉ gateway được phép gọi service, service không nhận token ngoài | Gateway xác minh rồi truyền context nội bộ | mTLS/workload identity, header stripping, không có đường bypass |
-| Một service gọi service khác thay mặt user | OAuth Token Exchange/delegation | Subject/actor, audience và scope downstream |
-| Background job gọi API | Workload identity/client credential | Quyền workload tối thiểu, không giả danh user |
-| Nhiều API có yêu cầu thu hồi/quyền rất khác nhau | Token riêng theo resource hoặc opaque/introspection tùy yêu cầu | Trạng thái thu hồi, cache, SLA và ranh giới audience |
-| Service có dữ liệu/operation nhạy cảm | Service tự xác minh context và authorization tài nguyên | Không phụ thuộc duy nhất vào gateway route policy |
+| Both gateway and service can receive direct requests | Token passthrough; each resource service verifies independently | Correct audience, consistent issuer/keys, resource permissions at service |
+| Only the gateway may call the service; service does not accept external tokens | Gateway verifies and passes internal context | mTLS/workload identity, header stripping, no bypass paths |
+| One service calls another service on behalf of a user | OAuth Token Exchange/delegation | Subject/actor, downstream audience, and scope |
+| Background job calls an API | Workload identity/client credential | Minimal workload permissions, no user impersonation |
+| Multiple APIs have very different revocation/permission requirements | Per-resource tokens or opaque/introspection depending on requirements | Revocation state, cache, SLA, and audience boundaries |
+| Service handles sensitive data/operations | Service verifies context and resource authorization independently | Do not rely solely on gateway route policies |
 
-Không có một mô hình đúng cho mọi hệ thống. Chọn dựa trên khả năng truy cập trực tiếp, số lượng service, yêu cầu delegation, SLA thu hồi và mức độ độc lập của từng resource server.
+There is no single pattern right for every system. Choose based on direct reachability, number of services, delegation requirements, revocation SLAs, and the independence of each resource server.
 
-## 11. Quy trình thiết kế và triển khai
+## 11. Design and implementation workflow
 
-1. **Vẽ trust boundaries:** xác định client, edge, gateway, service, authorization server và các hop nội bộ.
-2. **Liệt kê đường truy cập:** request có thể tới resource service qua gateway, service mesh, job, admin tool hoặc endpoint nội bộ nào?
-3. **Xác định resource owner:** service nào sở hữu dữ liệu và chịu trách nhiệm cuối cùng cho quyết định truy cập?
-4. **Chọn mô hình token:** passthrough, internal context hay token exchange theo từng luồng.
-5. **Định nghĩa audience:** mỗi token được phát hành cho resource server hoặc resource set nào?
-6. **Định nghĩa scope:** scope nào cho phép gọi operation; quyền object/tenant được kiểm tra ở đâu?
-7. **Định nghĩa workload trust:** service xác thực gateway/caller bằng TLS, mTLS hoặc workload identity như thế nào?
-8. **Chuẩn hóa context:** nếu truyền identity context, quy định issuer, subject, actor, tenant, scope, request ID, kiểu dữ liệu và thời hạn.
-9. **Chặn spoofing/bypass:** strip header bên ngoài, đóng endpoint nội bộ và giới hạn network path.
-10. **Thiết kế lỗi:** xác định 401/403, lỗi token downstream, introspection timeout và hành vi khi nguồn khóa không sẵn sàng.
-11. **Thiết kế audit:** ghi subject, actor, client, audience, operation và kết quả; không ghi raw token.
-12. **Kiểm thử từng ranh giới:** token sai audience, gọi trực tiếp service, giả mạo header, service bị gọi từ workload không tin cậy và quyền object-level.
+1. **Map trust boundaries:** identify client, edge, gateway, services, authorization server, and internal hops.
+2. **List access paths:** through which gateway, service mesh, job, admin tool, or internal endpoint can requests reach the resource service?
+3. **Identify resource owners:** which service owns the data and bears ultimate responsibility for access decisions?
+4. **Select the token pattern:** passthrough, internal context, or token exchange per flow.
+5. **Define audiences:** for which resource server or resource set is each token issued?
+6. **Define scopes:** which scopes permit calling an operation; where are object/tenant permissions checked?
+7. **Define workload trust:** how does a service authenticate the gateway/caller using TLS, mTLS, or workload identity?
+8. **Standardize context:** if passing an identity context, specify issuer, subject, actor, tenant, scope, request ID, data types, and lifetime.
+9. **Block spoofing/bypass:** strip external headers, lock down internal endpoints, and restrict network paths.
+10. **Design error handling:** define 401/403 responses, downstream token failures, introspection timeouts, and behavior when key sources are unavailable.
+11. **Design auditing:** log subject, actor, client, audience, operation, and outcome; never log raw tokens.
+12. **Test each boundary:** wrong-audience tokens, direct service calls, header spoofing, calls from untrusted workloads, and object-level permissions.
 
-## 12. Tình huống thực tế
+## 12. Real-world scenarios
 
-### Tình huống A — Gateway xác minh nhưng service không xác minh
+### Scenario A — Gateway verifies, but the service does not
 
-Gateway kiểm tra chữ ký và scope rồi forward request. Một endpoint nội bộ của Billing service vô tình được expose qua mạng khác. Kẻ tấn công gọi trực tiếp endpoint đó với header X-Role: admin.
+The gateway checks the signature and scope and forwards the request. An internal endpoint of the Billing service is accidentally exposed on another network. An attacker calls that endpoint directly with the header `X-Role: admin`.
 
-**Bài học:** nếu service nhận bearer token, service tự xác minh. Nếu service nhận context từ gateway, phải xác thực workload và chặn mọi đường bypass.
+**Lesson:** if a service accepts bearer tokens, it must verify them itself. If a service accepts context from the gateway, it must authenticate the workload and block all bypass paths.
 
-### Tình huống B — Token có audience của Billing nhưng được forward tới Payment
+### Scenario B — Token has Billing's audience but is forwarded to Payment
 
-Gateway nhận token dành cho Billing API và forward nguyên token sang Payment service. Payment service xác minh chữ ký nhưng bỏ qua audience.
+The gateway receives a token intended for the Billing API and forwards the exact token to the Payment service. The Payment service verifies the signature but ignores the audience.
 
-**Bài học:** chữ ký hợp lệ không làm token phù hợp với mọi resource. Payment phải kiểm tra audience của chính nó và từ chối token sai người nhận.
+**Lesson:** a valid signature does not make a token suitable for every resource. Payment must verify its own audience and reject tokens intended for another recipient.
 
-### Tình huống C — Gateway thêm header nhưng không xóa header client gửi
+### Scenario C — Gateway adds headers without stripping client-sent headers
 
-Client gửi X-Authenticated-User: admin. Gateway thêm một header khác hoặc giữ header cũ; service phía sau chọn giá trị không đáng tin.
+A client sends `X-Authenticated-User: admin`. The gateway appends another header or leaves the old one intact; the downstream service picks the untrusted value.
 
-**Bài học:** edge phải xóa/ghi đè header identity do client cung cấp; service chỉ nhận context từ gateway được xác thực.
+**Lesson:** the edge must strip/overwrite client-supplied identity headers; services must only accept context from an authenticated gateway.
 
-### Tình huống D — Scope hợp lệ nhưng truy cập sai tenant
+### Scenario D — Valid scope, but cross-tenant access
 
-Token có scope invoice:read. Người dùng thay ID hóa đơn trong URL thành hóa đơn thuộc tenant khác. Gateway cho phép route vì scope hợp lệ.
+A token has the `invoice:read` scope. A user changes the invoice ID in the URL to an invoice belonging to another tenant. The gateway permits the route because the scope is valid.
 
-**Bài học:** Billing service kiểm tra tenant và quyền trên từng hóa đơn; scope không thay thế object-level authorization.
+**Lesson:** the Billing service checks tenant and permissions on each invoice; scope does not replace object-level authorization.
 
-### Tình huống E — Service dùng credential riêng để làm hành động ngoài quyền user
+### Scenario E — Service uses its own credential to act beyond user permissions
 
-Order service có quyền gọi Payment API để hoàn tiền. User chỉ được xem đơn hàng nhưng khai thác endpoint khiến Order service gọi refund bằng quyền workload.
+The Order service has permission to call the Payment API to issue refunds. A user who is only permitted to view orders exploits an endpoint to make the Order service call refund using its workload privilege.
 
-**Bài học:** giữ delegation context, kiểm tra quyền user trước khi dùng workload privilege và để Payment service tự thực thi policy.
+**Lesson:** preserve delegation context, check user permissions before exercising workload privileges, and let the Payment service enforce its own policies.
 
-### Tình huống F — Chia sẻ một token cho toàn bộ microservices
+### Scenario F — Sharing a single token across all microservices
 
-Issuer cấp token có audience chung cho mọi API nội bộ và scope rộng. Một service bị xâm nhập làm token bị lộ, kẻ tấn công dùng token gọi nhiều service.
+The issuer issues tokens with a shared audience for all internal APIs and broad scopes. A compromised service leaks the token, and the attacker uses it to call multiple services.
 
-**Bài học:** thu hẹp audience và scope, dùng token downstream riêng hoặc workload identity phù hợp, giới hạn blast radius.
+**Lesson:** narrow audience and scopes, use dedicated downstream tokens or appropriate workload identities, and limit blast radius.
 
-## 13. Checklist bảo mật ranh giới service
+## 13. Service boundary security checklist
 
 ### Gateway
 
-- [ ] Xác minh chữ ký/MAC, issuer, audience, thời hạn và token profile.
-- [ ] Chỉ chấp nhận thuật toán và issuer trong cấu hình tin cậy.
-- [ ] Kiểm tra scope/route policy ở mức API.
-- [ ] Không dùng claim chưa xác minh để định tuyến hoặc cấp quyền.
-- [ ] Strip/overwrite header identity do client gửi.
-- [ ] Không log raw token.
+- [ ] Verify signature/MAC, issuer, audience, expiration, and token profile.
+- [ ] Accept only algorithms and issuers in trusted configuration.
+- [ ] Enforce scope/route policies at the API level.
+- [ ] Do not use unverified claims for routing or granting permissions.
+- [ ] Strip/overwrite client-sent identity headers.
+- [ ] Do not log raw tokens.
 
 ### Resource service
 
-- [ ] Nếu nhận bearer token, tự xác minh theo audience/profile của service.
-- [ ] Nếu nhận identity context, xác thực workload gửi và kiểm tra schema context.
-- [ ] Không có đường bypass gateway không được bảo vệ.
-- [ ] Kiểm tra quyền trên object, tenant và trạng thái nghiệp vụ.
-- [ ] Không tin role/tenant header từ caller chưa xác thực.
-- [ ] Từ chối token sai audience hoặc sai loại.
+- [ ] If accepting bearer tokens, independently verify against the service's audience/profile.
+- [ ] If accepting an identity context, authenticate the sending workload and validate the context schema.
+- [ ] Ensure no unprotected gateway bypass paths exist.
+- [ ] Check permissions on object, tenant, and business state.
+- [ ] Do not trust role/tenant headers from unauthenticated callers.
+- [ ] Reject tokens with wrong audience or wrong type.
 
 ### Service-to-service
 
-- [ ] Phân biệt user delegation và workload identity.
-- [ ] Dùng token exchange khi cần token dành riêng cho downstream resource.
-- [ ] Giữ subject và actor trong audit/context khi đại diện user.
-- [ ] Giới hạn scope và audience của token downstream.
-- [ ] Dùng TLS/mTLS và network policy phù hợp.
-- [ ] Không chuyển tiếp token gốc tới service không nằm trong audience.
+- [ ] Distinguish user delegation from workload identity.
+- [ ] Use token exchange when a dedicated token for a downstream resource is needed.
+- [ ] Preserve subject and actor in audits/contexts when acting on behalf of a user.
+- [ ] Limit scope and audience of downstream tokens.
+- [ ] Use appropriate TLS/mTLS and network policies.
+- [ ] Do not forward original tokens to services outside the audience.
 
-### Vận hành
+### Operations
 
-- [ ] Có quy trình quản lý issuer/JWKS/rotation thống nhất.
-- [ ] Có SLA và cơ chế thu hồi phù hợp với từng service.
-- [ ] Có audit event liên kết request, subject, actor và service.
-- [ ] Có kiểm thử token sai audience, spoofed headers và direct-service access.
-- [ ] Có quy trình xử lý khi gateway hoặc một resource service bị xâm nhập.
+- [ ] Maintain a consistent issuer/JWKS/rotation management process.
+- [ ] Maintain SLAs and revocation mechanisms appropriate for each service.
+- [ ] Emit audit events linking request, subject, actor, and service.
+- [ ] Test wrong-audience tokens, spoofed headers, and direct-service access.
+- [ ] Maintain an incident procedure for when the gateway or a resource service is compromised.
 
-## 14. Kiểm thử ranh giới gateway và resource service
+## 14. Testing gateway and resource service boundaries
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Token chữ ký sai tại gateway | Gateway từ chối |
-| Token sai issuer hoặc audience tại gateway | Gateway từ chối theo policy |
-| Token hợp lệ tại gateway nhưng sai audience cho service đích | Service từ chối |
-| Gọi trực tiếp resource service bằng token hợp lệ đúng audience | Chỉ được xử lý nếu direct access là đường được cho phép và service tự xác minh |
-| Gọi trực tiếp service bằng header X-User giả mạo | Bị từ chối |
-| Gateway forward token tới API không nằm trong audience | Không thực hiện forward hoặc service đích từ chối |
-| Token có scope đúng nhưng user không sở hữu object | Service từ chối |
-| User thuộc tenant A truy cập dữ liệu tenant B | Service từ chối |
-| Workload không phải gateway gọi endpoint nhận internal context | Bị từ chối |
-| Gateway gửi context thiếu subject/actor hoặc sai kiểu | Service từ chối |
-| Client gửi header identity giả cùng header thật | Edge strip/overwrite; service chỉ thấy context đáng tin |
-| Service gọi downstream thay mặt user mà thiếu delegation | Authorization Server hoặc downstream từ chối |
-| Workload token được dùng thay user token | Không cấp quyền user nếu policy không cho phép |
-| Gateway bị timeout khi gọi Authorization Server/introspection | Xử lý theo fail-closed policy và SLA đã định nghĩa |
-| Raw token xuất hiện trong log của một hop | Kiểm thử thất bại; redaction phải được sửa |
+| Invalid token signature at gateway | Gateway rejects |
+| Wrong issuer or audience token at gateway | Gateway rejects per policy |
+| Token valid at gateway but wrong audience for target service | Service rejects |
+| Direct call to resource service with valid token of matching audience | Processed only if direct access is an allowed path and the service verifies independently |
+| Direct call to service with spoofed `X-User` header | Rejected |
+| Gateway forwards token to an API not in the audience | Forwarding not performed or target service rejects |
+| Token has valid scope but user does not own the object | Service rejects |
+| User in tenant A accesses tenant B data | Service rejects |
+| Non-gateway workload calls endpoint accepting internal context | Rejected |
+| Gateway sends context missing subject/actor or with wrong types | Service rejects |
+| Client sends fake identity header alongside legitimate flow | Edge strips/overwrites; service sees only trusted context |
+| Service calls downstream on behalf of user without delegation | Authorization Server or downstream rejects |
+| Workload token used in place of user token | User permissions not granted unless policy allows |
+| Gateway times out calling Authorization Server/introspection | Handled per fail-closed policy and defined SLA |
+| Raw token appears in logs of any hop | Test fails; redaction must be fixed |
 
-## 15. Tự kiểm tra
+## 15. Self-check
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| Gateway xác minh JWT có làm resource service tự động được phép tin request không? | **Không.** Service cần tự xác minh token hoặc xác thực một security context nội bộ theo ranh giới tin cậy rõ ràng. |
-| Resource service có cần kiểm tra audience không nếu gateway đã kiểm tra? | Nếu service nhận token và là resource server, **có**; audience phải phù hợp với service theo profile. |
-| mTLS giữa gateway và service có chứng minh người dùng cuối có quyền đọc dữ liệu không? | **Không.** mTLS xác thực workload/kênh; service vẫn cần user context và authorization tài nguyên. |
-| Scope invoice:read có cho phép đọc mọi hóa đơn không? | **Không.** Service còn phải kiểm tra tenant, ownership và policy trên hóa đơn cụ thể. |
-| Có nên forward token dành cho Billing sang Payment không? | **Không.** Cần token có audience phù hợp, thường qua token exchange/delegation. |
-| Có nên tin X-Authenticated-User từ request bên ngoài không? | **Không.** Edge phải strip/overwrite header và service phải xác thực nguồn context. |
-| Khi service gọi API thay mặt user, cần giữ thông tin nào? | Subject, actor, audience và scope/delegation phù hợp. |
-| Một background job có luôn cần access token của user không? | **Không.** Thường dùng workload identity với quyền tác vụ tối thiểu. |
-| Gateway có thể thay thế kiểm tra quyền object-level ở service không? | Thông thường **không**; resource owner cần kiểm tra quyền trên dữ liệu mà nó quản lý. |
+| Does gateway JWT verification automatically allow resource services to trust requests? | **No.** Services must independently verify tokens or authenticate an internal security context across a clear trust boundary. |
+| Does a resource service need to check audience if the gateway already checked it? | If the service receives the token and is a resource server, **yes**; the audience must match the service per profile. |
+| Does mTLS between gateway and service prove the end user is permitted to read data? | **No.** mTLS authenticates the workload/channel; the service still needs user context and resource authorization. |
+| Does the `invoice:read` scope allow reading all invoices? | **No.** The service must still check tenant, ownership, and policy on the specific invoice. |
+| Should a token intended for Billing be forwarded to Payment? | **No.** A token with an appropriate audience is required, typically via token exchange/delegation. |
+| Should `X-Authenticated-User` from an external request be trusted? | **No.** The edge must strip/overwrite headers and the service must authenticate the context origin. |
+| When a service calls an API on behalf of a user, what information must be preserved? | Subject, actor, audience, and appropriate scope/delegation. |
+| Does a background job always need a user's access token? | **No.** Typically it uses a workload identity with minimal task permissions. |
+| Can the gateway replace object-level permission checks at the service? | Usually **no**; the resource owner needs to check permissions on the data it manages. |
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-- Gateway và resource service nằm ở các ranh giới tin cậy khác nhau; gateway không mặc nhiên thay thế trách nhiệm bảo vệ tài nguyên của service.
-- Nếu service nhận bearer token, service phải xác minh token theo audience và profile mà nó chấp nhận.
-- Nếu gateway kết thúc xác thực và truyền identity context, phải xác thực workload, strip header giả mạo và chặn đường bypass.
-- mTLS xác thực workload/kênh truyền; nó không tự chứng minh user có quyền trên tài nguyên.
-- Audience giới hạn người nhận; không forward token tới service không nằm trong audience.
-- Scope kiểm soát operation ở mức token; resource service vẫn phải kiểm tra object, tenant và quy tắc nghiệp vụ.
-- Phân biệt user delegation với workload identity; dùng token exchange khi cần credential riêng cho downstream.
-- Giữ subject và actor để audit hành động thay mặt người dùng.
-- Kiểm thử direct-service access, spoofed headers, sai audience, cross-tenant và confused deputy.
+- The gateway and resource service sit at different trust boundaries; the gateway does not inherently replace a service's responsibility to protect its resources.
+- If a service accepts bearer tokens, it must verify them against its accepted audience and profile.
+- If the gateway terminates authentication and passes an identity context, it must authenticate workloads, strip spoofed headers, and block bypass paths.
+- mTLS authenticates the workload/channel; it does not prove that a user has permissions on a resource.
+- Audience restricts the recipient; do not forward tokens to services outside the audience.
+- Scope controls operations at the token level; resource services must still check object, tenant, and business rules.
+- Distinguish user delegation from workload identity; use token exchange when a separate downstream credential is needed.
+- Preserve subject and actor to audit actions performed on behalf of a user.
+- Test direct-service access, spoofed headers, wrong audiences, cross-tenant access, and confused deputy scenarios.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and references
 
 - [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)
 - [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)

@@ -1,73 +1,73 @@
-# Chạy assurance assessment: dự án thực hành từ yêu cầu đến kết luận có bằng chứng
+# Running an Assurance Assessment: Hands-on Project from Requirements to Evidence-Backed Conclusions
 
-## 1. Mục tiêu dự án và sản phẩm cuối cùng
+## 1. Project Objective and Final Deliverables
 
-**Chạy assurance assessment** là thực hiện một đợt đánh giá có kế hoạch để xác định **một hệ thống hoặc tập kiểm soát bảo mật có đáp ứng những yêu cầu áp dụng hay không**, trên cơ sở bằng chứng có thể truy vết. Đợt đánh giá không kết thúc khi thu đủ screenshot hoặc điền xong checklist; kết quả phải cho thấy **tiêu chí nào được thử, trên tập đối tượng nào, bằng nguồn gì, điều gì đạt, điều gì không đạt, điều gì chưa biết, và ai quyết định hành động tiếp theo**.
+**Running an assurance assessment** means executing a planned evaluation to determine **whether a system or set of security controls meets applicable requirements**, grounded in traceable evidence. An assessment does not end when enough screenshots are collected or a checklist is filled out; outcomes must show **which criteria were tested, over which target population, using which sources, what passed, what failed, what remains unknown, and who decides next actions**.
 
-Trong chương **Dự án thực hành** của module **SECURITY_SECURITY_ASSURANCE**, người học vận dụng toàn bộ chuỗi kỹ năng: phân tích rủi ro và yêu cầu, thiết kế security controls, đánh giá hoạt động, kiểm thử, audit evidence, quản lý finding, remediation và tổ chức assurance liên tục trong phát triển và vận hành.
+In the **Hands-on Project** chapter of the **SECURITY_SECURITY_ASSURANCE** module, learners integrate the full skill chain: analyzing risks and requirements, designing security controls, evaluating operations, testing, auditing evidence, managing findings, remediation, and organizing continuous assurance in development and operations.
 
-Dự án sử dụng **một nền tảng học trực tuyến giả định**, gồm đăng nhập, bài học, thanh toán, dữ liệu học viên, CI/CD, cloud và SaaS. Người học đóng vai **assurance assessor** được giao đánh giá một kỳ vận hành production. Dữ liệu, tài sản và mã định danh trong bài **đều là dữ liệu mô phỏng**, không phải kết quả đánh giá một hệ thống thật.
+The project uses a **fictional online learning platform** covering login, lessons, payments, student data, CI/CD, cloud, and SaaS. Learners play an **assurance assessor** tasked with evaluating one production operating period. All data, assets, and identifiers here **are simulated**, not an assessment of any real system.
 
-**Đầu ra bắt buộc:** một **assessment dossier** gồm kế hoạch, phạm vi, nguồn tiêu chí, inventory, risk/control mapping, yêu cầu bằng chứng, kết quả kiểm thử, bảng đối soát population, findings, đánh giá rủi ro, kết luận assurance, báo cáo cho chủ hệ thống và kế hoạch retest.
+**Required output:** an **assessment dossier** containing plan, scope, requirement sources, inventory, risk/control mappings, evidence requests, test results, population reconciliation, findings, risk assessments, assurance conclusions, system-owner reports, and retest plans.
 
-Sau dự án, người học có thể:
+After this project, learners can:
 
-1. Khởi tạo assessment với **objective, source requirements, scope, period, roles và thẩm quyền** rõ ràng.
-2. Lập **control test plan** từ risk scenarios, thay vì chỉ dùng các scanner presets.
-3. Thu bằng chứng có **provenance, thời gian, source, subject, phương pháp** và kiểm tra tính đầy đủ.
-4. Chạy và ghi các phép kiểm tra **design, operating effectiveness, positive, negative, bypass, regression** thích hợp.
-5. Phân loại **PASS, FAIL, INCONCLUSIVE, NOT_APPLICABLE**, không mặc định dữ liệu thiếu là đạt.
-6. Viết finding có **criterion, condition, cause, effect/risk và evidence**, không phóng đại kết luận.
-7. Phân biệt **biện pháp bù trừ, exception, risk acceptance** với remediation đã được xác minh.
-8. Trình bày một **assurance claim có phạm vi và mức tin cậy** cho người phê duyệt và auditor.
-9. Handoff kết quả sang **remediation, retest và continuous assurance**.
+1. Initiate an assessment with clear **objectives, source requirements, scope, period, roles, and authority**.
+2. Build a **control test plan** from risk scenarios rather than relying solely on scanner presets.
+3. Collect evidence with **provenance, timestamps, sources, subjects, and methods**, verifying completeness.
+4. Execute and document appropriate **design, operating effectiveness, positive, negative, bypass, and regression** checks.
+5. Classify **PASS, FAIL, INCONCLUSIVE, NOT_APPLICABLE**, never defaulting missing data to compliant.
+6. Write findings containing **criterion, condition, cause, effect/risk, and evidence** without exaggerating conclusions.
+7. Distinguish **compensating controls, exceptions, and risk acceptance** from verified remediation.
+8. Present a **scoped assurance claim and confidence level** to approvers and auditors.
+9. Hand off results into **remediation, retesting, and continuous assurance**.
 
-## 2. Điều kiện và giới hạn của phòng lab
+## 2. Lab Conditions and Boundaries
 
-Dự án có thể thực hiện trên **bảng dữ liệu giả lập** trong bài này. Không cần môi trường production, tài khoản cloud thật hay truy cập dữ liệu khách hàng.
+The project can be completed using the **fictional data tables** in this lesson. No production environment, real cloud accounts, or customer data access are needed.
 
-**Chuẩn bị cho người học:**
+**Learner preparation:**
 
-- Một trình soạn thảo Markdown hoặc hệ thống ghi workpapers.
-- Công cụ đọc YAML/CSV/SQL tùy chọn; các truy vấn trong bài là **minh họa**, không cần chạy nếu chưa có schema mẫu.
-- Một kho lưu trữ mô phỏng có khả năng tổ chức file, ID và phiên bản.
-- Hiểu cơ bản về IAM, CI/CD, logging, backup, vulnerability management và yêu cầu kiểm soát.
-- Phân vai giả lập: assessor, system owner, control owners, risk owner và reviewer độc lập.
+- A Markdown editor or workpaper note-taking system.
+- Optional YAML/CSV/SQL viewers; queries in this lesson are **illustrative** and need not execute without a sample schema.
+- A simulated repository capable of organizing files, IDs, and versions.
+- Basic familiarity with IAM, CI/CD, logging, backups, vulnerability management, and control requirements.
+- Simulated role-play: assessor, system owner, control owners, risk owner, and independent reviewer.
 
-**Quy tắc an toàn:** chỉ dùng dữ liệu giả, môi trường được cho phép và quyền tối thiểu. Không thử cấp quyền admin, tắt log, đổi ACL public, xóa dữ liệu hay chạy exploit trên production chỉ để hoàn thành bài. Nếu áp dụng tại nơi làm việc, mọi truy cập, pentest, negative test, incident simulation và change phải có phạm vi cho phép và phê duyệt phù hợp.
+**Safety rules:** use synthetic data, authorized environments, and least privilege only. Never attempt granting admin rights, disabling logs, opening public ACLs, deleting data, or running exploits in production just to finish exercises. When applying these practices at work, all access, pentests, negative tests, incident simulations, and changes require authorized scope and approval.
 
-Phân biệt rõ:
+Clearly distinguish:
 
-- **Dữ liệu phòng lab:** dùng để học quy trình, không hỗ trợ một kết luận tuân thủ của doanh nghiệp thật.
-- **Bằng chứng thật:** phải có nguồn được xác minh, scope, thời điểm, quyền truy cập và đánh giá phù hợp.
-- **Giả định nội bộ:** các yêu cầu, deadline và ngưỡng trong bài chỉ là thiết kế của tình huống, **không phải khẳng định về một luật, một chứng nhận hoặc một framework cụ thể**.
+- **Lab data:** for learning workflows; never supports real enterprise compliance claims.
+- **Real evidence:** requires verified sources, scope, timestamps, access controls, and proper reviews.
+- **Internal assumptions:** requirements, deadlines, and thresholds here are scenario designs, **not claims about specific laws, certifications, or frameworks**.
 
-## 3. Bối cảnh: nền tảng học trực tuyến giả định
+## 3. Context: Fictional Online Learning Platform
 
-Tổ chức **EduNova** cung cấp lớp học, quản lý bài thi và thanh toán khóa học. Hệ thống production được triển khai trên cloud và Kubernetes, dùng IdP cho đăng nhập và một SaaS hỗ trợ học viên.
+The organization **EduNova** delivers classes, exam management, and course payments. Production runs on cloud and Kubernetes, using an IdP for sign-in and a student-support SaaS.
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Chức năng | Rủi ro nổi bật |
+| Component | Function | Notable risks |
 |---|---|---|
-| Web/API gateway | Điều phối yêu cầu từ học viên và quản trị | Endpoint công khai, routing bypass |
-| Identity service | Đăng nhập, phiên, quyền giáo viên và admin | Credential theft, privileged grants |
-| Course service | Bài giảng, nộp bài, quản lý khóa học | Cross-tenant authorization |
-| Payment service | Thanh toán, trạng thái đơn hàng | Data integrity, availability |
-| Student database | Hồ sơ và kết quả học tập | Confidentiality, backup/restore |
-| Object storage | File bài học và tài liệu học viên | Public access, encryption |
-| Admin portal | Vận hành khóa học | MFA, audit, privileged access |
-| Build/release pipeline | Build, scan và deploy | Artifact substitution, approval bypass |
-| Central logging/SIEM | Audit events, detection, triage | Missing log, silent detection failure |
-| Backup/DR | Phục hồi dịch vụ và dữ liệu | Không đạt RPO/RTO |
-| Support SaaS | Hỗ trợ học viên | Vendor permissions, log coverage |
-| Cloud IAM/control plane | Quyền và cấu hình hạ tầng | Out-of-band changes, privilege escalation |
+| Web/API gateway | Routes student and admin requests | Public endpoints, routing bypass |
+| Identity service | Sign-in, sessions, teacher/admin privileges | Credential theft, privileged grants |
+| Course service | Lectures, submissions, course management | Cross-tenant authorization |
+| Payment service | Payments, order statuses | Data integrity, availability |
+| Student database | Records and academic results | Confidentiality, backup/restore |
+| Object storage | Course files and student documents | Public access, encryption |
+| Admin portal | Course operations | MFA, audit, privileged access |
+| Build/release pipeline | Build, scan, and deploy | Artifact substitution, approval bypass |
+| Central logging/SIEM | Audit events, detection, triage | Missing logs, silent detection failure |
+| Backup/DR | Service and data recovery | Failure to meet RPO/RTO |
+| Support SaaS | Student support | Vendor permissions, log coverage |
+| Cloud IAM/control plane | Infrastructure permissions and config | Out-of-band changes, privilege escalation |
 
-Sơ đồ quan hệ khái quát:
+High-level relationship diagram:
 
 ```mermaid
 flowchart LR
-    U["Học viên/Giáo viên"] --> W["Web + API gateway"]
+    U["Student/Teacher"] --> W["Web + API gateway"]
     AD["Admin / Support"] --> IDP["IdP"]
     IDP --> W
     W --> C["Course service"]
@@ -88,150 +88,150 @@ flowchart LR
     IAM --> DB
 ```
 
-Sơ đồ **không phải inventory hoàn chỉnh**; nó là điểm khởi đầu để assessor tìm những phụ thuộc, quyền và đường truy cập còn thiếu. Một kiểm tra tốt cần truy vấn nguồn thực tế thay vì tin rằng sơ đồ đã bao phủ mọi asset.
+This diagram is **not a complete inventory**; it is a starting point for the assessor to hunt down missing dependencies, permissions, and access paths. Thorough checks query actual sources rather than assuming the diagram covers all assets.
 
-## 4. Đề bài assessment và phạm vi đã được ủy quyền
+## 4. Assessment Brief and Authorized Scope
 
-**Yêu cầu từ sponsor giả định:**
+**Request from fictional sponsor:**
 
-> “Đánh giá mức đáp ứng các mục tiêu kiểm soát bảo mật đối với hệ thống EduNova trong kỳ 01/10/2026–31/10/2026, tập trung vào IAM đặc quyền, logging, change/release authorization, khả năng phục hồi, vulnerability handling và cấu hình dữ liệu nhạy cảm. Báo cáo các sai lệch được chứng minh, khoảng thiếu bằng chứng, rủi ro còn lại và đề xuất khắc phục.”
+> "Assess compliance with security control objectives for the EduNova system during 2026-10-01–2026-10-31, focusing on privileged IAM, logging, change/release authorization, recoverability, vulnerability handling, and sensitive data configurations. Report substantiated deviations, evidence gaps, residual risks, and remediation recommendations."
 
-Dùng cửa sổ thời gian chuẩn hóa:
+Use a standardized time window:
 
-- **Bắt đầu bao gồm:** `2026-10-01T00:00:00Z`.
-- **Kết thúc không bao gồm:** `2026-11-01T00:00:00Z`.
-- **Assessment as-of:** kết quả được tổng hợp sau khi đã khóa và kiểm tra độ trễ nguồn trong kỳ.
-- **Phạm vi:** production services, cloud accounts, identities, releases và recovery assets được định nghĩa dưới đây.
-- **Ngoài phạm vi mặc định:** kết luận pháp lý về SaaS, pentest khai thác thực trên production, đánh giá tài chính và mọi hệ thống không có thẩm quyền truy cập.
+- **Inclusive start:** `2026-10-01T00:00:00Z`.
+- **Exclusive end:** `2026-11-01T00:00:00Z`.
+- **Assessment as-of:** results aggregated after closing the window and checking source ingestion lag.
+- **Scope:** production services, cloud accounts, identities, releases, and recovery assets defined below.
+- **Default out-of-scope:** legal opinions on SaaS, live exploitation pentests on production, financial audits, and any systems lacking access authorization.
 
-**Không được tự thay đổi mục tiêu** từ “đánh giá mục tiêu security controls” thành “xác nhận compliance với mọi tiêu chuẩn”. Nếu phát hiện vấn đề ngoài phạm vi, ghi **out-of-scope observation / escalation**, không lặng lẽ thử nghiệm khi chưa được cho phép.
+**Never unilaterally alter the objective** from "assessing security control objectives" to "certifying compliance with all standards". If out-of-scope issues appear, log an **out-of-scope observation / escalation** rather than quietly testing without permission.
 
-### 4.1. Một assessment statement tốt phải ghi điều gì?
+### 4.1. What Must a Strong Assessment Statement Say?
 
-Một câu ngắn:
+A concise statement:
 
-> “Đợt ASMT-EDU-2026-10 đánh giá design và operating effectiveness của các controls C-IAM, C-LOG, C-REL, C-DR, C-VULN, C-DATA cho các production subjects được xác nhận trong kỳ tháng 10/2026, sử dụng các criteria nội bộ phiên bản giả định v3, evidence từ các nguồn đã kiểm tra và các phép thử được mô tả trong workpapers.”
+> "Assessment ASMT-EDU-2026-10 evaluates design and operating effectiveness of controls C-IAM, C-LOG, C-REL, C-DR, C-VULN, and C-DATA for confirmed production subjects during October 2026, against fictional internal criteria v3, using evidence from inspected sources and tests documented in workpapers."
 
-Câu này **chưa là kết luận**; nó định nghĩa **điều sẽ được đánh giá**. Kết luận chỉ được viết sau khi kiểm tra bằng chứng.
+This statement **is not yet a conclusion**; it defines **what will be assessed**. Conclusions are written only after examining evidence.
 
-## 5. Phân vai và kiểm soát tính độc lập
+## 5. Role Assignment and Independence Controls
 
-| Vai trò giả lập | Trách nhiệm |
+| Simulated role | Responsibility |
 |---|---|
-| **Assessment sponsor** | Phê duyệt mục đích, phạm vi, nguồn lực và nhận báo cáo |
-| **Lead assessor** | Lập kế hoạch, chọn tests, kiểm soát chất lượng workpapers và tổng hợp kết luận |
-| **Security assessor / tester** | Thu evidence, chạy test trong phạm vi được phép, ghi pass/fail/unknown |
-| **Control owner** | Giải thích thiết kế và vận hành của một control, cung cấp artifacts |
-| **System/application owner** | Xác nhận inventory, business impact, change windows và implementation |
-| **Risk owner** | Đánh giá hậu quả và quyết định rủi ro còn lại trong thẩm quyền |
-| **Data/evidence custodian** | Xuất dữ liệu, bảo vệ nguồn và access/retention |
-| **Compliance/Legal/contract owner** | Giải thích nguồn nghĩa vụ nếu có điều khoản bên ngoài |
-| **Independent reviewer** | Challenge phương pháp, evidence, kết luận và điều kiện đóng finding |
-| **Remediation owner** | Sửa, cung cấp implementation proof và phối hợp retest |
+| **Assessment sponsor** | Approves purpose, scope, resources, and receives the report |
+| **Lead assessor** | Plans, selects tests, controls workpaper quality, and synthesizes conclusions |
+| **Security assessor / tester** | Collects evidence, executes tests within authorized scope, records pass/fail/unknown |
+| **Control owner** | Explains control design and operation, supplies artifacts |
+| **System/application owner** | Confirms inventory, business impact, change windows, and implementation |
+| **Risk owner** | Assesses impact and decides residual risk within authority |
+| **Data/evidence custodian** | Exports data, protects sources, manages access/retention |
+| **Compliance/Legal/contract owner** | Clarifies obligation sources when external clauses apply |
+| **Independent reviewer** | Challenges methodology, evidence, conclusions, and closure conditions |
+| **Remediation owner** | Implements fixes, supplies implementation proof, coordinates retests |
 
-Assessor **không được tự giả mạo approval của control owner** hoặc tự nhận risk acceptance thay người có thẩm quyền. Với tổ chức nhỏ, có thể kết hợp vai trò theo mô hình quản trị, nhưng phải minh bạch xung đột lợi ích và áp dụng review phù hợp với mức rủi ro.
+Assessors **must never forge a control owner's approval** or self-grant risk acceptances on behalf of authorized roles. In small organizations, roles may combine under governance, yet conflicts of interest must be transparent with risk-appropriate reviews.
 
-### 5.1. Câu hỏi kickoff dành cho người học
+### 5.1. Kickoff Questions for Learners
 
-- Kỳ nào đang được đánh giá? Snapshot hay toàn bộ thời gian?
-- Control owner có thể tạo hoặc sửa evidence đang được dùng để kiểm tra chính họ không?
-- Có những phần nào do vendor hoặc cloud provider thực hiện?
-- Đội assessor có đủ quyền **chỉ đọc** để đối soát actual-state logs không?
-- Nếu phát hiện rủi ro đang gây hại, điểm kích hoạt incident/escalation nằm ở đâu?
+- Which period is assessed? Point-in-time snapshot or full interval?
+- Can control owners create or edit evidence used to test themselves?
+- Which parts are operated by vendors or cloud providers?
+- Does the assessor hold sufficient **read-only** access to reconcile actual-state logs?
+- If active harmful risk is found, where is the incident/escalation trigger?
 
-**Đầu ra 1:** bảng RACI với owner theo từng control, cách xử lý xung đột và quyền truy cập evidence.
+**Deliverable 1:** RACI table with per-control owners, conflict handling, and evidence access rights.
 
-## 6. Nguồn yêu cầu và tính áp dụng
+## 6. Requirement Sources and Applicability
 
-Trong phòng lab, giả định tổ chức đã phê duyệt **Security Assurance Control Baseline v3**. Các yêu cầu dưới đây là **tình huống học tập**, không phải trích dẫn quy phạm thực tế:
+In this lab, assume the organization approved **Security Assurance Control Baseline v3**. Requirements below are **learning scenarios**, not citations of real regulations:
 
-| Requirement ID | Criterion giả định | Applicability |
+| Requirement ID | Fictional criterion | Applicability |
 |---|---|---|
-| `REQ-IAM-01` | Mọi cấp quyền quản trị thông thường vào production có approval hợp lệ trước grant; emergency theo workflow khẩn | Privileged grant events trong kỳ |
-| `REQ-LOG-01` | Các tài sản trọng yếu được chỉ định có đủ loại audit event bắt buộc và khả năng truy xuất | 8 logging subjects trong scope |
-| `REQ-REL-01` | Release/deployment production có authorization phù hợp và đúng artifact/scope, gồm nhánh standard/emergency | 12 deployment events thuộc kỳ |
-| `REQ-DR-01` | Các dịch vụ trọng yếu đạt RPO không quá 15 phút và RTO không quá 120 phút trong bài thử được phê duyệt | 4 recovery service scenarios |
-| `REQ-VULN-01` | Không deploy artifact có blocking finding chưa được xử lý theo release policy; scan evidence phải gắn đúng artifact | 10 image/release subjects |
-| `REQ-DATA-01` | Storage chứa dữ liệu nhạy cảm không public trái chính sách và có encryption/key controls phù hợp | Storage resources được xác định qua inventory |
-| `REQ-EXC-01` | Ngoại lệ phải đúng thẩm quyền, scope, expiry, review và điều kiện bù trừ | Mọi exception được dùng để xử lý gap trong scope |
+| `REQ-IAM-01` | Normal privileged production grants require valid pre-grant approval; emergencies follow emergency workflow | Privileged grant events in period |
+| `REQ-LOG-01` | Designated critical assets emit mandatory audit event types and remain queryable | 8 in-scope logging subjects |
+| `REQ-REL-01` | Production releases/deployments hold proper authorization matching artifact/scope, including standard/emergency paths | 12 period deployment events |
+| `REQ-DR-01` | Critical services achieve RPO ≤ 15 minutes and RTO ≤ 120 minutes in approved drills | 4 recovery service scenarios |
+| `REQ-VULN-01` | Never deploy artifacts with unresolved blocking findings per release policy; scan evidence matches exact artifact | 10 image/release subjects |
+| `REQ-DATA-01` | Sensitive-data storage is not publicly exposed violating policy and enforces encryption/key controls | Storage resources from inventory |
+| `REQ-EXC-01` | Exceptions hold proper authority, scope, expiry, reviews, and compensating conditions | All exceptions applied to in-scope gaps |
 
-**Không biến một rule của scanner thành toàn bộ tiêu chí nguồn.** Ví dụ `encryption=true` chưa chứng minh key policy đúng, và một email “đã approve” chưa chứng minh approval hợp lệ trước grant.
+**Never turn one scanner rule into the entire source criterion.** For example, `encryption=true` does not prove key policies are sound, and an email saying "approved" does not prove pre-grant approval validity.
 
-### 6.1. Phải có applicability decision
+### 6.1. Applicability Decisions Are Mandatory
 
-Trước mỗi test, ghi:
+Before each test, record:
 
-- Quy định cụ thể và phiên bản ở thời điểm kỳ đánh giá.
-- Tập resource/identity/event mà requirement áp dụng.
-- Những trường hợp `not applicable` có **căn cứ và người phê duyệt**, không chỉ do chủ hệ thống đánh dấu.
-- Các nhánh standard, normal, emergency, exceptions và giới hạn.
-- Nguồn nào chứng minh population, ai chịu trách nhiệm completeness.
+- Exact rule and version effective during the assessment window.
+- Set of resources/identities/events covered by the requirement.
+- `not applicable` determinations with **rationale and approver**, never solely self-marked by system owners.
+- Standard, normal, emergency, exception paths, and limits.
+- Population provenance sources and who accounts for completeness.
 
-**Đầu ra 2:** Requirement/Applicability Register với `requirement_id, source_version, scope, applicable_from, applicable_to, control_owner, test_ref`.
+**Deliverable 2:** Requirement/Applicability Register with `requirement_id, source_version, scope, applicable_from, applicable_to, control_owner, test_ref`.
 
-## 7. Threat scenarios và control objectives
+## 7. Threat Scenarios and Control Objectives
 
-Để tránh kiểm tra theo checklist mà không biết mục tiêu, xây risk-to-control matrix:
+To avoid checklist testing devoid of purpose, build a risk-to-control matrix:
 
-| Risk scenario | Hậu quả | Control objective | Requirement/Test |
+| Risk scenario | Consequence | Control objective | Requirement/Test |
 |---|---|---|---|
-| Credential admin bị lộ và grant trái phép | Thay quyền, truy cập dữ liệu nhạy cảm | Chỉ grant được ủy quyền | REQ-IAM-01 / T-IAM |
-| Central logs mất nguồn | Không phát hiện/điều tra hành vi nguy hiểm | Audit đầy đủ, truy xuất được | REQ-LOG-01 / T-LOG |
-| Artifact bị đổi sau approval | Chạy bản chưa kiểm thử hoặc chưa được phép | Đúng subject được duyệt và deploy | REQ-REL-01 / T-REL |
-| Ransomware làm mất dữ liệu | Không khôi phục đúng điểm và thời gian | RPO/RTO theo BIA | REQ-DR-01 / T-DR |
-| Image có blocking vulnerability | Khai thác qua API production | Findings được xử lý trước release | REQ-VULN-01 / T-VULN |
-| Bucket public hoặc key permissions quá rộng | Lộ học viên và dữ liệu thanh toán | Data protection theo policy | REQ-DATA-01 / T-DATA |
+| Admin credential compromised and unauthorized grant | Privilege alteration, sensitive data access | Only authorized grants occur | REQ-IAM-01 / T-IAM |
+| Central logs drop source | Dangerous behavior undetectable/uninvestigable | Complete, retrievable audit trail | REQ-LOG-01 / T-LOG |
+| Artifact swapped after approval | Running untested or unauthorized builds | Approved subject matches deployment | REQ-REL-01 / T-REL |
+| Ransomware wipes data | Fails to recover right point on time | RPO/RTO per BIA | REQ-DR-01 / T-DR |
+| Image carries blocking vulnerability | Exploitation via production API | Findings handled pre-release | REQ-VULN-01 / T-VULN |
+| Public bucket or overly broad key rights | Student and payment data exposure | Policy-compliant data protection | REQ-DATA-01 / T-DATA |
 
-Những scenarios này chỉ là **khung threat modeling**; trong assessment thật cần xem exposure, trust boundaries, data flows và mục tiêu nghiệp vụ cụ thể. Không phải mọi điểm yếu đều có cùng xác suất/hậu quả.
+These scenarios are a **threat-modeling scaffold**; real assessments examine exposure, trust boundaries, data flows, and concrete business objectives. Not every weakness shares equal likelihood or impact.
 
-### 7.1. Claim–argument–evidence ở mức thực hành
+### 7.1. Practical Claim–Argument–Evidence
 
-Ví dụ claim:
+Example claim:
 
-> “Trong kỳ tháng 10/2026, mỗi grant privileged production thuộc phạm vi đã đi qua cơ chế ủy quyền phù hợp.”
+> "During October 2026, every in-scope production privileged grant passed through proper authorization."
 
-Argument cần chứng minh:
+Argument requiring proof:
 
-1. Population grant events **đầy đủ**.
-2. Mỗi grant được phân loại nhánh kiểm soát phù hợp.
-3. Approval đúng **permission delta, actor authority, scope và thời gian**.
-4. Exceptions/emergency không bị dùng để bỏ yêu cầu khác.
-5. Missing-data và bypass paths được đánh giá.
+1. Grant event population is **complete**.
+2. Every grant maps to the right control branch.
+3. Approval matches **permission delta, actor authority, scope, and timing**.
+4. Exceptions/emergencies weren't abused to skip other rules.
+5. Missing data and bypass paths were evaluated.
 
-Một danh sách ticket được duyệt chỉ hỗ trợ một phần điều (3), **không chứng minh (1)**. Học viên phải chủ động chỉ ra mắt xích thiếu, không làm đẹp kết luận.
+A list of approved tickets partially supports (3), **never proving (1)**. Learners must actively point out missing links rather than polishing conclusions.
 
-## 8. Kế hoạch assessment: scope, thời điểm và loại kiểm thử
+## 8. Assessment Plan: Scope, Timing, and Test Types
 
-Một assessment plan cần xác định:
+An assessment plan must specify:
 
-| Trường | Ví dụ trong lab |
+| Field | Lab example |
 |---|---|
 | `assessment_id` | `ASMT-EDU-2026-10` |
-| `objective` | Đánh giá các controls bảo vệ production theo baseline v3 |
+| `objective` | Evaluate production-protecting controls against baseline v3 |
 | `period` | 2026-10-01 (inclusive) → 2026-11-01 (exclusive), UTC |
-| `scope` | Định nghĩa ở phần 4 và inventory phần 10 |
+| `scope` | Defined in Section 4 and Section 10 inventory |
 | `criteria` | REQ-IAM/LOG/REL/DR/VULN/DATA/EXC |
-| `method` | Interview, evidence inspection, independent reconciliation, controlled test, observation |
+| `method` | Interviews, evidence inspection, independent reconciliation, controlled tests, observation |
 | `population_sources` | Cloud org inventory, IAM audit, orchestrator/CI events, CMDB, vendor register |
 | `data_quality` | Completeness, freshness, authenticity, time alignment, pagination |
-| `sampling` | Full-population ở các dataset nhỏ; risk-based deep review |
-| `roles` | Assessor, owners, reviewers, sponsor |
-| `escalation` | Confirmed critical exposure hoặc incident → đúng response authority |
+| `sampling` | Full-population on small datasets; risk-based deep dives |
+| `roles` | Assessors, owners, reviewers, sponsor |
+| `escalation` | Confirmed critical exposure or incident → proper response authority |
 | `deliverables` | Test workpapers, findings, assurance case, report, action tracker |
 
-**Assessment plan không cần một lịch cứng nếu dữ liệu chưa sẵn**. Nhưng phải có **mốc evidence cutoff, review và phương án xử lý late events** để báo cáo có thể tái kiểm toán.
+**An assessment plan does not require a rigid schedule before data is ready**, yet it needs **evidence cutoffs, review gates, and late-event policies** so reports remain re-auditable.
 
-### 8.1. Phân biệt design và operating effectiveness
+### 8.1. Distinguishing Design and Operating Effectiveness
 
-- **Design effectiveness:** Control được thiết kế đủ khả năng đạt mục tiêu trong threat scenario chưa?
-- **Operating effectiveness:** Control có hoạt động như thiết kế trong population/kỳ được đánh giá không?
-- **Evidence sufficiency:** Có thể chứng minh hai điều trên bằng nguồn có chất lượng không?
+- **Design effectiveness:** Is the control designed well enough to meet objectives under the threat scenario?
+- **Operating effectiveness:** Did the control operate as designed across the assessed population/period?
+- **Evidence sufficiency:** Can those two facts be proven using quality sources?
 
-Một approval workflow có thể thiết kế đúng nhưng 1 grant production đi ngoài workflow: **operating failure**. Một cloud logging control có thể chạy nhưng nguồn không được lưu: **evidence deficiency** hoặc thêm một control failure nếu requirement bắt buộc retention.
+An approval workflow may be well-designed while 1 production grant bypasses it: **operating failure**. A cloud logging control may run while its destination drops retention: **evidence deficiency** (plus a control failure if retention is required).
 
-## 9. Tạo Assessment Plan YAML
+## 9. Creating the Assessment Plan YAML
 
-Mẫu **học tập** sau là hồ sơ để người học tự điều chỉnh, không phải định dạng chuẩn GRC:
+The following **learning template** is for learners to adapt, not a standard GRC schema:
 
 ```yaml
 assessment:
@@ -276,15 +276,15 @@ assessment:
     closure_requires_retest: true
 ```
 
-Khi nộp, thay `planned` bằng trạng thái thật và liên kết tới workpapers thực. Không viết `assessment.status: passed` chỉ vì YAML đã được tạo.
+On submission, update `planned` to the actual status and link real workpapers. Never write `assessment.status: passed` just because the YAML exists.
 
-**Đầu ra 3:** Assessment Plan có reviewer và source requirement versions.
+**Deliverable 3:** Assessment Plan with reviewers and source requirement versions.
 
-## 10. Inventory giả lập: định nghĩa mẫu số và asset scope
+## 10. Simulated Inventory: Defining Denominators and Asset Scope
 
-Để chạy lab, dùng danh mục 12 assets sản xuất đã đăng ký:
+For the lab, use a catalog of 12 registered production assets:
 
-| Asset ID | Tên/loại | Criticality giả định | Owner |
+| Asset ID | Name/type | Fictional criticality | Owner |
 |---|---|---|---|
 | A01 | API gateway | High | Platform |
 | A02 | Identity service | Critical | IAM team |
@@ -299,81 +299,81 @@ Khi nộp, thay `planned` bằng trạng thái thật và liên kết tới work
 | A11 | Central log collector | High | Security operations |
 | A12 | Support SaaS tenant | Medium | Support owner |
 
-**Nguồn phụ giả lập:** cloud organization audit phát hiện **A13 – một account production mới cho bài thi**, chưa được đăng ký trong CMDB hoặc scanner. A13 có thể chứa tài nguyên/identities thuộc các requirements; thông tin còn thiếu.
+**Simulated secondary source:** cloud organization audit discovers **A13 – a new production account for exams**, unregistered in CMDB or scanners. A13 may hold resources/identities subject to requirements; details are missing.
 
-Cách xử lý đúng:
+Proper handling:
 
-1. Ghi A13 vào **discovery reconciliation** với nguồn và event ID.
-2. Xác minh owner, môi trường, dữ liệu và thời điểm bắt đầu.
-3. Đánh giá applicability cho từng requirement.
-4. Nếu chưa đủ dữ liệu, ghi `scope_incomplete` hoặc `unknown`, **không loại A13 để làm đẹp mẫu số**.
-5. Nếu tìm thấy exposure nghiêm trọng, escalation theo chính sách ngoài tiến độ assessment.
+1. Log A13 in **discovery reconciliation** with source and event ID.
+2. Verify owner, environment, data, and creation timestamp.
+3. Evaluate applicability for each requirement.
+4. While data is incomplete, mark `scope_incomplete` or `unknown`; **never drop A13 to flatter the denominator**.
+5. If severe exposure emerges, escalate per policy outside the assessment timeline.
 
-**Hai tập có ý nghĩa khác nhau:** 12 assets đã đăng ký là **documented inventory**; A13 là **discovered but unclassified production account**. Không tự tuyên bố “tất cả production assets = 12” khi có nguồn đáng tin cho thấy thêm đối tượng.
+**Two sets have distinct meanings:** 12 registered assets form the **documented inventory**; A13 is a **discovered but unclassified production account**. Never assert "all production assets = 12" when a reliable source reveals additional items.
 
-### 10.1. Một asset có thể có nhiều control instances
+### 10.1. One Asset Can Have Multiple Control Instances
 
-IAM test đo **grant events**, logging test đo **log sources**, release test đo **deployment events**, backup test đo **recovery scenarios**. Không được cộng chúng rồi gọi là “số hệ thống tuân thủ”. Chúng là **đơn vị đo khác nhau**.
+IAM tests measure **grant events**, logging tests measure **log sources**, release tests measure **deployment events**, backup tests measure **recovery scenarios**. Never sum them into "number of compliant systems"—they are **different units of measurement**.
 
-**Đầu ra 4:** Asset Population Register và bản đối chiếu `registered vs discovered vs eligible vs unknown`.
+**Deliverable 4:** Asset Population Register and reconciliation table `registered vs discovered vs eligible vs unknown`.
 
-## 11. Control Test Catalogue trước khi thu dữ liệu
+## 11. Control Test Catalogue Before Collecting Data
 
 | Test ID | Requirement | Population unit | Method | Expected result |
 |---|---|---|---|---|
-| T-IAM-01 | REQ-IAM-01 | Privileged grant event | Join grant–approval–scope/authority | Mỗi grant đạt nhánh áp dụng |
-| T-LOG-01 | REQ-LOG-01 | Log source/asset | Source→ingest→retrieval/alert test | Event bắt buộc có thể quan sát |
-| T-REL-01 | REQ-REL-01 | Deployment event | Approval + digest + runtime audit | Đúng bản/đúng scope được phép |
-| T-DR-01 | REQ-DR-01 | Recovery scenario | Restore exercise + data reconciliation | RPO ≤ 15m và RTO ≤ 120m |
-| T-VULN-01 | REQ-VULN-01 | Release image | Digest-based scan + disposition | Không có blocking finding chưa xử lý |
-| T-DATA-01 | REQ-DATA-01 | Sensitive data storage | Policy inspection + negative access | Encryption và quyền phù hợp |
-| T-EXC-01 | REQ-EXC-01 | Exception record | Authority, scope, expiry, test | Ngoại lệ hợp lệ và có quản lý |
+| T-IAM-01 | REQ-IAM-01 | Privileged grant event | Join grant–approval–scope/authority | Every grant meets applicable branch |
+| T-LOG-01 | REQ-LOG-01 | Log source/asset | Source→ingest→retrieval/alert test | Mandatory events observable |
+| T-REL-01 | REQ-REL-01 | Deployment event | Approval + digest + runtime audit | Approved version/scope matches runtime |
+| T-DR-01 | REQ-DR-01 | Recovery scenario | Restore exercise + data reconciliation | RPO ≤ 15m and RTO ≤ 120m |
+| T-VULN-01 | REQ-VULN-01 | Release image | Digest-based scan + disposition | No unresolved blocking findings |
+| T-DATA-01 | REQ-DATA-01 | Sensitive data storage | Policy inspection + negative access | Appropriate encryption and access rights |
+| T-EXC-01 | REQ-EXC-01 | Exception record | Authority, scope, expiry, tests | Valid, governed exceptions |
 
-### 11.1. Thiết kế test dựa trên những gì có thể bác bỏ claim
+### 11.1. Designing Falsification-Focused Tests
 
-Ví dụ T-IAM-01 cần thử:
+For example, T-IAM-01 should test:
 
-- **Positive:** grant có approval hợp lệ, đúng scope, trước event.
-- **Negative:** grant có approval cho quyền read-only nhưng thực tế cấp admin.
-- **Temporal:** approval sau grant không được coi là preapproval.
-- **Emergency:** xử lý theo rule emergency, không giả thành normal.
-- **Bypass:** grant qua cloud API/console không có ticket vẫn thuộc population.
-- **Data gap:** approval source log bị mất trong khoảng event → chưa đủ kết luận hoặc confirmed fail tùy chứng cứ đầy đủ.
+- **Positive:** grant with valid pre-grant approval matching scope.
+- **Negative:** grant approved for read-only yet actually granted admin.
+- **Temporal:** post-grant approval cannot pass as pre-approval.
+- **Emergency:** evaluated under emergency rules, never disguised as normal.
+- **Bypass:** grants via cloud API/console lacking tickets remain in population.
+- **Data gap:** approval source log dropped during event window → inconclusive or confirmed fail depending on full evidence.
 
-Phải ghi **expected/actual và evidence refs**, không chỉ đánh dấu “tested”.
+Record **expected/actual and evidence refs**, never just a "tested" checkbox.
 
-## 12. Evidence request list: hỏi đúng thông tin
+## 12. Evidence Request List: Asking for the Right Information
 
-Một **Evidence Request List (ERL/PBC list)** có thể gửi cho từng owner:
+An **Evidence Request List (ERL/PBC list)** can go to each owner:
 
-| Request ID | Nội dung yêu cầu | Nguồn chính | Kiểm tra chất lượng |
+| Request ID | Requested content | Primary source | Quality checks |
 |---|---|---|---|
-| EREQ-01 | Export mọi privileged IAM grant events kỳ tháng 10 | Cloud/IdP audit | Pagination, account coverage, event IDs |
-| EREQ-02 | Approval decisions và delegation history | Change/IAM workflow | Actor, authority, version, timestamp |
-| EREQ-03 | Log source inventory và dữ liệu ingest/retrieval | SIEM, agent health | Expected sources vs observed sources |
-| EREQ-04 | Production deployment events gồm manual/emergency | CI/CD, orchestrator/cloud audit | Digest, target, actor, sequence |
-| EREQ-05 | Source/build provenance, tests, scans theo digest | Registry, build system | Subject binding, signer/trust |
-| EREQ-06 | Restore test results và BIA objectives | Backup/DR team | RPO/RTO thực đo, integrity, dependencies |
-| EREQ-07 | Vulnerability reports và disposition | SCA/container scanner + GRC | Tool version, DB freshness, finding refs |
-| EREQ-08 | Storage/IAM configs và data classification | Cloud API + data inventory | Actual state, account/region completeness |
-| EREQ-09 | Exception approvals, conditions, expiry | GRC/exception register | Thẩm quyền, timebox, risk review |
-| EREQ-10 | Asset registry và independent discovery | CMDB + cloud org inventory | A13 reconciled, đúng effective dates |
+| EREQ-01 | Export all October privileged IAM grant events | Cloud/IdP audit | Pagination, account coverage, event IDs |
+| EREQ-02 | Approval decisions and delegation history | Change/IAM workflow | Actor, authority, version, timestamps |
+| EREQ-03 | Log source inventory and ingest/retrieval data | SIEM, agent health | Expected sources vs observed sources |
+| EREQ-04 | Production deployment events including manual/emergency | CI/CD, orchestrator/cloud audit | Digest, target, actor, sequence |
+| EREQ-05 | Source/build provenance, tests, scans by digest | Registry, build system | Subject binding, signer/trust |
+| EREQ-06 | Restore test results and BIA objectives | Backup/DR team | Measured RPO/RTO, integrity, dependencies |
+| EREQ-07 | Vulnerability reports and dispositions | SCA/container scanner + GRC | Tool version, DB freshness, finding refs |
+| EREQ-08 | Storage/IAM configs and data classification | Cloud API + data inventory | Actual state, account/region completeness |
+| EREQ-09 | Exception approvals, conditions, expiry | GRC/exception register | Authority, timebox, risk review |
+| EREQ-10 | Asset registry and independent discovery | CMDB + cloud org inventory | A13 reconciled, accurate effective dates |
 
-Cần định nghĩa **định dạng**, **period**, **time zone**, **subject IDs**, **người xuất**, **bộ lọc query** và **đường lưu an toàn**. Email có screenshot `APPROVED` không thay thế được event history của approval.
+Specify **format**, **period**, **time zone**, **subject IDs**, **exporter**, **query filters**, and **secure storage path**. An email screenshot saying `APPROVED` does not replace approval event history.
 
-### 12.1. Mẫu email yêu cầu bằng chứng (ngắn)
+### 12.1. Short Evidence Request Email Template
 
-> “Đối với REQ-IAM-01 trong ASMT-EDU-2026-10, vui lòng cung cấp export toàn bộ production privileged grant events trong khoảng [01/10, 01/11) UTC, gồm event ID, identity, resource, quyền trước/sau, actor, thời gian và source query; kèm approval events/delegation history tương ứng. Nếu nguồn có khoảng ngắt hoặc quyền truy cập bị giới hạn, đề nghị ghi rõ để assessor không suy ra dữ liệu trống là không có grant.”
+> "For REQ-IAM-01 in ASMT-EDU-2026-10, please export all production privileged grant events across [2026-10-01, 2026-11-01) UTC, including event ID, identity, resource, before/after privileges, actor, timestamp, and source query; along with matching approval events and delegation history. If the source experienced outage intervals or restricted permissions, explicitly note them so the assessor does not mistake empty data for zero grants."
 
-Trong tổ chức thật, **không đính kèm credential/PII hoặc thông tin bí mật không cần thiết**. Dùng kho evidence có phân quyền.
+In real organizations, **do not attach credentials/PII or unnecessary secrets**. Use an access-controlled evidence store.
 
-**Đầu ra 5:** Evidence Request List và sổ theo dõi `requested/received/validated/missing`.
+**Deliverable 5:** Evidence Request List and tracking ledger `requested/received/validated/missing`.
 
-## 13. Evidence manifest và bảo vệ tính truy vết
+## 13. Evidence Manifest and Protecting Traceability
 
-**Evidence manifest** là chỉ mục liên kết một chứng cứ với claim/test/subject và mốc thu thập.
+An **evidence manifest** indexes links between evidence and claims/tests/subjects along with collection timestamps.
 
-Ví dụ:
+Example:
 
 ```yaml
 evidence_manifest:
@@ -407,236 +407,236 @@ evidence_manifest:
   manifest_status: draft
 ```
 
-**Đây là mô phỏng**, không phải hồ sơ phát hành từ hệ thống thật. ID checksum là reference giả định, không tự chứng minh dữ liệu có tính toàn vẹn.
+**This is a simulation**, not a real production release record. The checksum ID is a fictional reference and does not prove data integrity by itself.
 
-Một evidence item nên lưu:
+An evidence item should record:
 
-- **Source system và identity/role** dùng để xuất.
-- Query/filter/pagination, scope, account/tenant/region.
-- `event_time`, `ingested_at`, `collected_at`, `evaluated_at` nếu phù hợp.
-- Subject: asset ID, identity ID, artifact digest, deployment ID hoặc test case ID.
+- **Source system and identity/role** used for export.
+- Query/filters/pagination, scope, account/tenant/region.
+- `event_time`, `ingested_at`, `collected_at`, `evaluated_at` where relevant.
+- Subject: asset ID, identity ID, artifact digest, deployment ID, or test case ID.
 - Tool, rule, schema, source policy versions.
-- Record ID và cách lấy lại nguồn gốc.
-- Integrity metadata/khả năng phát hiện chỉnh sửa theo mức đảm bảo.
-- Retention, quyền truy cập, lịch sử sử dụng evidence.
+- Record IDs and retrieval instructions.
+- Integrity metadata / tamper-detection commensurate with assurance level.
+- Retention, access permissions, evidence usage log.
 
-**Hash không chứng minh completeness.** Hash giúp kiểm tra một file có bị sửa sau thời điểm băm, nhưng một export thiếu cloud account vẫn có thể có hash hoàn toàn hợp lệ.
+**Hashes do not prove completeness.** A hash verifies a file wasn't altered post-hashing, yet an export missing a cloud account can still have a completely valid hash.
 
-## 14. Quy trình kiểm chứng chất lượng dữ liệu
+## 14. Data Quality Verification Workflow
 
-Trước khi chạy test, assessor cần đánh giá **độ tin cậy của evidence đầu vào**.
+Before running tests, the assessor evaluates **input evidence reliability**.
 
-| Kiểm tra | Câu hỏi | Fail mode thường gặp |
+| Check | Question | Common fail modes |
 |---|---|---|
-| Source authenticity | Dữ liệu có từ nguồn có thẩm quyền? | Screenshot/tệp tự tạo không có provenance |
-| Population completeness | Có đủ tài sản/events/account/region? | Scanner thiếu A13; API mất trang |
-| Schema | Field/version được diễn giải đúng? | Provider đổi enum hoặc tên field |
-| Uniqueness | Có trùng ID và double count? | Retry event được đếm thành hai grant |
-| Temporal integrity | Mốc giờ và thứ tự đáng tin? | Log lệch đồng hồ, late arrivals |
-| Relevance | Report có đúng subject và criterion? | Scan image A, deploy image B |
-| Freshness | Evidence có còn giá trị cho kỳ và mốc? | Chỉ có snapshot sau kỳ |
-| Access limitation | Exporter có đủ quyền? | API trả tập rỗng do token thiếu scope |
-| Control independence | Người sửa rule có tự chứng nhận pass? | Rule/gate bị đổi mà không có audit |
-| Retention/retrieval | Có thể mở lại sau kỳ audit? | Object link hết hạn, file bị xóa |
+| Source authenticity | Came from an authoritative source? | Unprovenanced self-made screenshots/files |
+| Population completeness | Covers all assets/events/accounts/regions? | Scanner misses A13; API drops pages |
+| Schema | Fields/versions interpreted correctly? | Provider altered enum or field names |
+| Uniqueness | Duplicate IDs and double-counting? | Retried event counted as two grants |
+| Temporal integrity | Clocks and ordering trustworthy? | Clock skew, late arrivals |
+| Relevance | Report matches subject and criterion? | Scanned image A, deployed image B |
+| Freshness | Evidence valid for period and point-in-time? | Snapshot taken only after period |
+| Access limitation | Did exporter have sufficient permissions? | API returned empty set due to missing token scope |
+| Control independence | Can rule editors self-certify PASS? | Rules/gates altered without audit |
+| Retention/retrieval | Can records reopen post-audit? | Expired object links, purged files |
 
-### 14.1. Dữ liệu thiếu không bằng dữ liệu bằng 0
+### 14.1. Missing Data Does Not Equal Zero Violations
 
-Nếu SIEM collector mất log trong 2 giờ, câu “không thấy hành vi bất thường trong hai giờ đó” **không chứng minh không có hành vi bất thường**. Phải ghi `INCONCLUSIVE` cho những claim phụ thuộc nguồn, mở finding về telemetry nếu requirement yêu cầu coverage, và đánh giá rủi ro bị mất quan sát.
+If the SIEM collector dropped logs for 2 hours, "saw no anomalies during those two hours" **does not prove zero anomalies occurred**. Record `INCONCLUSIVE` for dependent claims, open a telemetry finding if coverage is required, and assess blind-spot risk.
 
-Nếu cloud API trả 0 resources nhưng audit organization xác nhận có account hoạt động, cần kiểm tra **quyền và pagination** trước khi ghi “0 vi phạm”.
+If a cloud API returns 0 resources while the org audit confirms an active account, check **permissions and pagination** before logging "0 violations".
 
-### 14.2. Evidence cutoff và sự kiện đến muộn
+### 14.2. Evidence Cutoffs and Late-Arriving Events
 
-Mỗi dataset cần mốc kết thúc kỳ và **cutoff** để xác định dữ liệu thu đủ, ví dụ dùng `[2026-10-01, 2026-11-01)` theo UTC. Nếu nhận event tháng 10 sau khi báo cáo đã ký, phải có cơ chế **reconciliation/restate** với version và lý do, không ghi đè lịch sử âm thầm.
+Each dataset needs a period end and a **cutoff** for data completeness, e.g., `[2026-10-01, 2026-11-01)` UTC. If an October event arrives after report sign-off, apply a **reconciliation/restatement** process with versioning and rationale—never silently rewrite history.
 
-**Đầu ra 6:** Evidence Quality Checklist có kết quả `accepted`, `supplement_required`, `rejected`, hoặc `unknown`.
+**Deliverable 6:** Evidence Quality Checklist recording `accepted`, `supplement_required`, `rejected`, or `unknown`.
 
-## 15. Dataset thực hành A — 14 privileged grant events
+## 15. Practice Dataset A — 14 Privileged Grant Events
 
-Giả sử nguồn IAM audit xác nhận **14 grant events** thuộc phạm vi tháng 10 sau khi loại duplicates và kiểm tra source completeness. Kết quả giả định của phép đánh giá:
+Assume IAM audit sources confirm **14 in-scope grant events** in October after deduplication and completeness checks. Fictional evaluation outcomes:
 
-| Nhóm kết quả | Số | Nội dung |
+| Outcome group | Count | Details |
 |---|---:|---|
-| Normal grants với approval hợp lệ, đúng quyền/scope trước grant | 11 | PASS |
-| Emergency grant theo nhánh khẩn hợp lệ, có incident và hậu kiểm đúng hạn | 1 | PASS theo emergency policy |
-| Normal grant được cấp trước khi approval, sai yêu cầu | 1 | FAIL |
-| Grant nằm trong khoảng approval log thiếu nguồn | 1 | INCONCLUSIVE |
-| **Tổng** | **14** | **12 PASS / 1 FAIL / 1 UNKNOWN** |
+| Normal grants with valid, scope-matching pre-grant approval | 11 | PASS |
+| Emergency grant under valid emergency path with incident and timely post-review | 1 | PASS under emergency policy |
+| Normal grant issued before approval, violating requirement | 1 | FAIL |
+| Grant occurring during missing approval-log window | 1 | INCONCLUSIVE |
+| **Total** | **14** | **12 PASS / 1 FAIL / 1 UNKNOWN** |
 
-Một số record minh họa:
+Illustrative records:
 
-| Grant ID | Đối tượng/sự kiện | Approval/authority | Actual event | Kết quả |
+| Grant ID | Target/event | Approval/authority | Actual event | Outcome |
 |---|---|---|---|---|
-| PRV-001 | Cấp read cho admin-report | AP-001 đúng scope, 09:10 | Grant 09:20 | PASS |
-| PRV-002 | Tăng quyền vận hành giới hạn | AP-002 đúng policy/actor | Grant trong window | PASS |
-| PRV-012 | Grant admin qua workflow thường | AP-012 được ghi sau grant | Grant 10:05; duyệt 10:45 | **FAIL** |
-| PRV-013 | Emergency IR-029 | Actor quyền khẩn, log + review | Grant sau incident declaration | PASS theo nhánh khẩn |
-| PRV-014 | Grant trong thời gian source mất approval audit | Không thể xác minh đầy đủ | IAM grant event có thật | **INCONCLUSIVE** |
+| PRV-001 | Grant read to admin-report | AP-001 scoped, 09:10 | Grant 09:20 | PASS |
+| PRV-002 | Limited ops elevation | AP-002 matches policy/actor | Grant within window | PASS |
+| PRV-012 | Admin grant via normal flow | AP-012 recorded post-grant | Grant 10:05; approved 10:45 | **FAIL** |
+| PRV-013 | Emergency IR-029 | Emergency authority, log + review | Grant post incident declaration | PASS via emergency path |
+| PRV-014 | Grant during approval-audit outage | Cannot fully verify | Real IAM grant event exists | **INCONCLUSIVE** |
 
-Các ID ngoài những ví dụ trên được giả định đã đối soát, không cần tự bịa thêm records cho bài tập nếu không có evidence.
+IDs beyond these examples are assumed reconciled; do not invent extra records without evidence.
 
-### 15.1. Test execution cho IAM
+### 15.1. IAM Test Execution
 
-1. Tạo `POP-PRIV-GRANTS-2026-10` từ **cloud/IdP execution logs**, không phải từ những ticket đã lập.
-2. Xác minh account/region/source coverage và dữ liệu trễ.
-3. Đối chiếu `principal_id`, `resource_id`, `permission_delta`, `actor_id`.
-4. Phân nhánh normal/standard/emergency bằng sự kiện và policy.
-5. Kiểm tra approval `authorized_for_scope`, status, thời điểm, hết hạn và SoD.
-6. Xác định phần thiếu dữ liệu và **không tự suy ra không có approval** khi nguồn log mất.
-7. Kiểm tra quyền hiệu lực sau grant qua IAM snapshot hoặc test an toàn nếu requirement gồm operating effectiveness.
-8. Ghi những record không đạt/không xác định vào workpaper và finding.
+1. Build `POP-PRIV-GRANTS-2026-10` from **cloud/IdP execution logs**, not from created tickets.
+2. Verify account/region/source coverage and late data.
+3. Match `principal_id`, `resource_id`, `permission_delta`, `actor_id`.
+4. Classify normal/standard/emergency branches by events and policy.
+5. Check approval `authorized_for_scope`, status, timestamp, expiry, and SoD.
+6. Identify missing data and **never assume no approval existed** when audit logs dropped.
+7. Verify post-grant effective privileges via IAM snapshots or safe tests if operating effectiveness is in scope.
+8. Log failing/unknown records in workpapers and findings.
 
-**Nhận xét:** PRV-012 là một **confirmed deviation**; PRV-014 là **evidence gap** cho câu hỏi approval. Nếu có nguồn độc lập chứng minh không có approval nào hợp lệ, trạng thái PRV-014 có thể chuyển thành FAIL, nhưng chưa được làm như vậy khi chứng cứ còn thiếu.
+**Observation:** PRV-012 is a **confirmed deviation**; PRV-014 is an **evidence gap** regarding approval. If an independent source proves no valid approval ever existed, PRV-014 can transition to FAIL, yet never while evidence remains missing.
 
-## 16. Dataset thực hành B — 12 production deployments
+## 16. Practice Dataset B — 12 Production Deployments
 
-Tập `POP-DEPLOY-2026-10` lấy từ **orchestrator/cloud execution audit** và đối soát với CI/CD, change tracker.
+Population `POP-DEPLOY-2026-10` comes from **orchestrator/cloud execution audits** reconciled against CI/CD and change trackers.
 
-| Nhóm | Số | Kết quả |
+| Group | Count | Outcome |
 |---|---:|---|
-| Normal deployments có approval gắn đúng artifact/environment | 9 | PASS |
-| Emergency deployment có incident/authority và post-review hợp lệ | 1 | PASS theo nhánh khẩn |
-| Một deployment khác digest đã phê duyệt | 1 | FAIL |
-| Một direct deployment thiếu đủ log/manifest để kết luận | 1 | INCONCLUSIVE |
-| **Tổng** | **12** | **10 PASS / 1 FAIL / 1 UNKNOWN** |
+| Normal deployments with approval bound to exact artifact/environment | 9 | PASS |
+| Emergency deployment with valid incident/authority and post-review | 1 | PASS under emergency path |
+| Deployment digest mismatches approved digest | 1 | FAIL |
+| Direct deployment lacking sufficient logs/manifest to conclude | 1 | INCONCLUSIVE |
+| **Total** | **12** | **10 PASS / 1 FAIL / 1 UNKNOWN** |
 
-Case minh họa:
+Illustrative cases:
 
-- **DEP-010:** hotfix khẩn xử lý incident đang diễn ra; có runbook/incident ID và hậu kiểm theo policy → PASS **nhánh emergency**, không tuyên bố có normal preapproval.
-- **DEP-011:** approval cho image digest `D1`, runtime chạy `D2`. Mọi scan/test cho D1 **không tự hỗ trợ** D2 → FAIL.
-- **DEP-012:** cloud audit xác nhận một direct deployment nhưng không có mapping đầy đủ tới release manifest; nguồn approval đang gián đoạn → INCONCLUSIVE cho trạng thái authorization, cần điều tra bypass.
+- **DEP-010:** urgent hotfix for active incident; valid runbook/incident ID and post-review per policy → PASS **emergency path**, never claiming normal pre-approval.
+- **DEP-011:** approved for image digest `D1`, runtime runs `D2`. All scans/tests for D1 **do not automatically support** D2 → FAIL.
+- **DEP-012:** cloud audit confirms direct deployment lacking full mapping to release manifest; approval source interrupted → INCONCLUSIVE on authorization status, investigate bypass.
 
-### 16.1. Những bằng chứng phải có cho T-REL-01
+### 16.1. Required Links for T-REL-01
 
-| Mắt xích | Bằng chứng |
+| Link | Evidence |
 |---|---|
-| Change/request | Change ID, bản được duyệt, scope |
-| Source/build | Commit/repo và build provenance |
+| Change/request | Change ID, approved target, scope |
+| Source/build | Commit/repo and build provenance |
 | Artifact | Registry digest, release manifest |
-| Security tests | Test/scan results đúng digest và chính sách |
-| Approval | Actor, authority, decision, artifact binding, thời điểm |
-| Execution | Deployment ID, target, actor, thực tế đã chạy |
-| Runtime | Artifact digest và config sau rollout |
-| Emergency | Incident ID, quyền khẩn, lý do, hậu kiểm |
+| Security tests | Test/scan results matching exact digest and policy |
+| Approval | Actor, authority, decision, artifact binding, timestamp |
+| Execution | Deployment ID, target, actor, actual run |
+| Runtime | Artifact digest and config post-rollout |
+| Emergency | Incident ID, emergency authority, rationale, post-review |
 | Monitoring | Drift, post-release validation, negative tests |
 
-**Đừng chỉ lấy `Approved=true` từ ticket.** Cần kiểm tra artifact/scope và thời điểm hiệu lực.
+**Never stop at `Approved=true` in a ticket.** Verify artifact/scope binding and validity timing.
 
-## 17. Dataset thực hành C — 8 logging subjects
+## 17. Practice Dataset C — 8 Logging Subjects
 
-Đối với 8 nguồn log trọng yếu được xác định trong phạm vi `REQ-LOG-01`:
+For the 8 critical log sources defined under `REQ-LOG-01`:
 
-| Kết quả | Số | Giải thích |
+| Outcome | Count | Explanation |
 |---|---:|---|
-| Có event contract, ingest/retrieval và kiểm tra health đạt | 6 | PASS |
-| A04/payment mất loại audit event bắt buộc do parser filter | 1 | FAIL |
-| A08/admin portal mất collector telemetry trong khoảng đánh giá | 1 | INCONCLUSIVE |
-| **Tổng** | **8** | **6 PASS / 1 FAIL / 1 UNKNOWN** |
+| Event contract, ingest/retrieval, and health checks pass | 6 | PASS |
+| A04/payment drops mandatory audit event due to parser filter | 1 | FAIL |
+| A08/admin portal loses collector telemetry during window | 1 | INCONCLUSIVE |
+| **Total** | **8** | **6 PASS / 1 FAIL / 1 UNKNOWN** |
 
-**Test nên làm** (trên hệ thống giả định hoặc nguồn mô phỏng):
+**Recommended tests** (on fictional systems or simulated sources):
 
-1. Đọc danh mục nguồn log theo asset inventory.
-2. So expected event types với source log thực.
-3. Test **source → ingest → parse → detection → alert/case** nếu requirement liên quan detection.
-4. Kiểm tra khả năng truy xuất event trong kỳ, không chỉ kiểm tra `retention_days`.
-5. Quan sát log lag/drop counters và cảnh báo health.
-6. Ghi thời gian bị mất quan sát, owner và assessment impact.
+1. Read log-source catalog from asset inventory.
+2. Compare expected event types against actual source logs.
+3. Test **source → ingest → parse → detection → alert/case** if detection is in scope.
+4. Test event retrievability within the period, not just `retention_days`.
+5. Monitor log lag/drop counters and health alerts.
+6. Document blind windows, owners, and assessment impact.
 
-Đối với A04, có bằng chứng **parser filter làm thiếu audit event** → FAIL. Đối với A08, **collector bị lỗi** nên thiếu dữ liệu để kết luận các hành vi đã diễn ra trong khoảng mất log; không được ghi PASS vì `0 alerts`.
+For A04, evidence proves a **parser filter dropped audit events** → FAIL. For A08, the **collector erred**, leaving insufficient data to know what happened during the outage; never mark PASS because of `0 alerts`.
 
-## 18. Dataset thực hành D — 4 recovery scenarios
+## 18. Practice Dataset D — 4 Recovery Scenarios
 
-Theo BIA giả định, bốn dịch vụ quan trọng có mục tiêu **RPO ≤ 15 phút** và **RTO ≤ 120 phút** trong các kịch bản diễn tập được mô tả.
+Per the fictional BIA, four critical services target **RPO ≤ 15 minutes** and **RTO ≤ 120 minutes** in documented drill scenarios.
 
-| Service | RPO thực đo | RTO thực đo | Evidence | Kết quả |
+| Service | Measured RPO | Measured RTO | Evidence | Outcome |
 |---|---:|---:|---|---|
-| A02 / Identity | 9 phút | 72 phút | Restore + validation đạt | PASS |
-| A03 / Course API | 14 phút | 105 phút | Restore + validation đạt | PASS |
-| A04 / Payment | 23 phút | 90 phút | RPO vượt giới hạn | **FAIL** |
-| A05 / Student database | Chưa xác minh | 80 phút | Restore chưa đối soát consistency | **INCONCLUSIVE** |
+| A02 / Identity | 9 min | 72 min | Restore + validation pass | PASS |
+| A03 / Course API | 14 min | 105 min | Restore + validation pass | PASS |
+| A04 / Payment | 23 min | 90 min | RPO exceeds limit | **FAIL** |
+| A05 / Student database | Unverified | 80 min | Restore lacks consistency reconciliation | **INCONCLUSIVE** |
 
-**Không tính RPO bằng thời gian backup job gần nhất một cách máy móc.** RPO đánh giá lượng dữ liệu mất/điểm dữ liệu nhất quán có thể khôi phục so với thời điểm sự cố giả lập. RTO phải đo tới **trạng thái nghiệp vụ được định nghĩa là đã phục hồi**, không chỉ là process đã start.
+**Never compute RPO mechanically from the latest backup job timestamp.** RPO measures potential data loss / last consistent recoverable point relative to simulated failure time. RTO must measure to the **business-defined recovered operational state**, not merely process startup.
 
-### 18.1. Kịch bản kiểm thử khôi phục
+### 18.1. Recovery Test Procedure
 
-1. Xác định mốc sự cố giả định và expected dataset.
-2. Chọn điểm khôi phục thực sự có thể đọc và nhất quán.
-3. Restore vào môi trường được phê duyệt, tách rời production khi thích hợp.
-4. Kiểm tra DB integrity, key access, dependencies và API nghiệp vụ.
-5. Đo **tổn thất dữ liệu thực** và **thời gian đạt chức năng mục tiêu**.
-6. So với RPO/RTO theo BIA có hiệu lực.
-7. Lưu runbook, người thực hiện, timestamps, test data và limitations.
+1. Define simulated incident timestamp and expected dataset.
+2. Pick a genuinely readable, consistent recovery point.
+3. Restore into an authorized environment isolated from production where appropriate.
+4. Verify DB integrity, key access, dependencies, and business APIs.
+5. Measure **actual data loss** and **time to target functional state**.
+6. Compare against effective BIA RPO/RTO.
+7. Store runbooks, operators, timestamps, test data, and limitations.
 
-A04 cần finding về RPO. A05 cần bổ sung dữ liệu để chứng minh điểm phục hồi hợp lệ; không được coi RTO đạt là đủ để PASS cả requirement.
+A04 requires an RPO finding. A05 needs data proving a valid recovery point; passing RTO alone cannot pass the entire requirement.
 
-## 19. Dataset thực hành E — 10 production images
+## 19. Practice Dataset E — 10 Production Images
 
-Trong kỳ, tập 10 image/release subjects được xác nhận thuộc yêu cầu `REQ-VULN-01`.
+During the period, 10 image/release subjects fall under `REQ-VULN-01`.
 
-| Nhóm | Số | Kết quả |
+| Group | Count | Outcome |
 |---|---:|---|
-| Scan/triage có bằng chứng đầy đủ và không còn blocking finding chưa được xử lý | 7 | PASS theo release policy |
-| Có blocking finding chưa xử lý mà artifact đã deploy | 2 | **FAIL** |
-| Một image chưa có scan gắn đúng runtime digest | 1 | **INCONCLUSIVE** |
-| **Tổng** | **10** | **7 PASS / 2 FAIL / 1 UNKNOWN** |
+| Sufficient scan/triage evidence and zero unresolved blocking findings | 7 | PASS per release policy |
+| Unresolved blocking findings present on deployed artifact | 2 | **FAIL** |
+| One image lacks scan matching exact runtime digest | 1 | **INCONCLUSIVE** |
+| **Total** | **10** | **7 PASS / 2 FAIL / 1 UNKNOWN** |
 
-Một image báo `0 critical` có thể không đạt nếu scan sai digest hoặc tool lỗi. Một finding được đánh dấu `false_positive` chỉ có giá trị khi **có căn cứ, reviewer và evidence** theo chính sách. Một approved exception không tự biến lỗi phần mềm thành đã vá; cần phân biệt **technical finding** và **disposition/risk decision**.
+An image showing `0 critical` may still fail if scanned on the wrong digest or the tool erred. A `false_positive` flag is valid only with **policy-aligned rationale, reviewer, and evidence**. An approved exception never patches software flaws; separate **technical findings** from **disposition/risk decisions**.
 
-**Retest minh họa:** khi cập nhật dependency, phải xác minh image digest **đang chạy** có chứa phiên bản mới, scan đúng subject và có kiểm tra đường khai thác/hành vi có ý nghĩa khi phù hợp.
+**Illustrative retest:** after updating a dependency, verify the **running** image digest contains the new version, re-scan the exact subject, and verify relevant exploit/behavioral paths where appropriate.
 
-## 20. Dataset thực hành F — Data protection và exception
+## 20. Practice Dataset F — Data Protection and Exceptions
 
-T-DATA-01 kiểm tra cấu hình bảo vệ dữ liệu:
+T-DATA-01 inspects data-protection configurations:
 
-- **A07:** object storage có `encryption=true`, nhưng một policy chia sẻ public không phù hợp yêu cầu → **confirmed FAIL** trên kiểm soát truy cập, dù thuộc tính mã hóa đã bật.
-- **A05:** database dùng key encryption được duyệt ở config snapshot, nhưng chưa có evidence kiểm tra **quyền giải mã và key management** trong phạm vi claim rộng → chỉ kết luận về **encryption configuration snapshot**, chưa đủ cho toàn bộ key assurance.
-- **A13:** account production mới chưa xác minh dữ liệu và resource scope → **UNKNOWN applicability/coverage**, không phải `N/A`.
+- **A07:** object storage has `encryption=true`, yet a public-sharing policy violates requirements → **confirmed FAIL** on access control despite encryption being on.
+- **A05:** database uses approved key encryption in config snapshot, yet lacks evidence testing **decryption permissions and key management** under the broader claim → conclude solely on **encryption config snapshot**, insufficient for full key assurance.
+- **A13:** new production account has unverified data and resource scope → **UNKNOWN applicability/coverage**, not `N/A`.
 
-Đây là các **minh họa theo tài sản**, không cộng vào bảng 48 quan sát của năm test streams ở phần 28 vì **đơn vị đo và population khác**.
+These are **per-asset illustrations** and do not add into Section 27's 48 observations across the five test streams because **units and populations differ**.
 
-### 20.1. Hai ngoại lệ giả định
+### 20.1. Two Fictional Exceptions
 
-| Exception | Tình trạng | Ý nghĩa |
+| Exception | State | Meaning |
 |---|---|---|
-| EXC-001 | Approved có hạn cho ứng dụng legacy, nhưng bypass test bù trừ chưa hoàn tất | Có decision; **không thể khẳng định compensating control effective** |
-| EXC-002 | Đã hết hạn nhưng vẫn có finding chưa khắc phục | Không còn coi approved exception đang có hiệu lực |
+| EXC-001 | Time-bound approval for legacy app, yet compensating bypass tests incomplete | Decision exists; **cannot assert compensating control is effective** |
+| EXC-002 | Expired yet finding stays unresolved | No longer counts as an active approved exception |
 
-Cần kiểm tra nguồn nghĩa vụ có **cho phép ngoại lệ** hay không; có approval trong GRC không sửa luật/hợp đồng. Không xóa các technical FAIL chỉ vì có `exception_id`.
+Verify whether the obligation source **permits exceptions**; GRC approval never overrides laws/contracts. Never erase technical FAILs just because an `exception_id` exists.
 
-**Đầu ra 7:** Workpapers T-IAM/T-LOG/T-REL/T-DR/T-VULN/T-DATA/T-EXC, mỗi kết quả có source, subject và evidence.
+**Deliverable 7:** Workpapers T-IAM/T-LOG/T-REL/T-DR/T-VULN/T-DATA/T-EXC, each citing sources, subjects, and evidence.
 
-## 21. Các bước thực thi assessment theo thứ tự
+## 21. Executing the Assessment in Sequence
 
-Một runbook đơn giản, **không cần thao tác phá hoại production**:
+A simple runbook **requiring no destructive production actions**:
 
-1. **Kickoff:** xác minh phạm vi, source requirements và thẩm quyền.
-2. **Freeze criteria:** lưu requirement/rule versions và cách tính trạng thái.
-3. **Inventory reconciliation:** đối chiếu CMDB với cloud/IdP/orchestrator discovery, phân loại A13.
-4. **Evidence collection:** nhận exports có query/filter, nguồn, mốc và quyền.
-5. **Quality gate:** xác minh completeness, timestamps, duplicates, source health, access và integrity.
-6. **Design review:** xác định từng control có giải quyết đúng risk scenario không.
-7. **Operating tests:** chạy test catalog trên đúng population, không chỉ chọn ticket có sẵn.
-8. **Negative/bypass verification:** xác minh đường cấm, alternate paths và failure modes an toàn.
-9. **Record results:** ghi PASS/FAIL/INCONCLUSIVE/N/A theo assertion cụ thể.
-10. **Challenge:** trao đổi fact với owner, kiểm tra evidence mới nhưng không thay criterion sau khi thấy kết quả.
-11. **Risk/finding review:** phân tích impact, root-cause hypotheses, actions và owners.
-12. **Conclusion:** xác định claim nào được hỗ trợ và giới hạn còn lại.
-13. **Report/sign-off:** reviewer đánh giá workpapers và sponsor nhận kết luận.
-14. **Handoff:** remediation, exception, retest, continuous monitoring và mốc reassessment.
+1. **Kickoff:** confirm scope, requirement sources, and authority.
+2. **Freeze criteria:** lock requirement/rule versions and status logic.
+3. **Inventory reconciliation:** reconcile CMDB with cloud/IdP/orchestrator discovery, classify A13.
+4. **Evidence collection:** receive exports with queries/filters, sources, timestamps, and permissions.
+5. **Quality gate:** verify completeness, timestamps, duplicates, source health, access, and integrity.
+6. **Design review:** confirm each control mitigates the right risk scenario.
+7. **Operating tests:** execute test catalog across exact population rather than cherry-picking tickets.
+8. **Negative/bypass verification:** verify denial paths, alternate paths, and safe failure modes.
+9. **Record results:** log PASS/FAIL/INCONCLUSIVE/N/A per specific assertion.
+10. **Challenge:** review facts with owners and check new evidence, never shifting criteria after seeing results.
+11. **Risk/finding review:** analyze impact, root-cause hypotheses, actions, and owners.
+12. **Conclusion:** identify supported claims and remaining limitations.
+13. **Report/sign-off:** reviewer checks workpapers and sponsor receives conclusions.
+14. **Handoff:** remediation, exceptions, retests, continuous monitoring, and reassessment dates.
 
-### 21.1. Không đợi báo cáo mới xử lý critical exposure
+### 21.1. Never Wait for the Final Report to Handle Critical Exposure
 
-Nếu trong bước kiểm tra phát hiện một tài khoản root đang bị lạm dụng hoặc một storage bucket chứa dữ liệu nhạy cảm đang public có nguy cơ gây hại, thực hiện **escalation/incident workflow** có thẩm quyền ngay. Việc xác minh audit không có nghĩa trì hoãn containment đến khi toàn bộ report được ký.
+If checks reveal an abused root account or a public sensitive-data bucket risking active harm, trigger the authorized **escalation/incident workflow** immediately. Audit verification never justifies delaying containment until a final report is signed.
 
-## 22. SQL minh họa: đối soát grant và approval events
+## 22. Illustrative SQL: Reconciling Grants and Approval Events
 
-Để học logic, giả sử hệ thống đã chuẩn hóa ba bảng:
+To study the logic, suppose the system normalized three tables:
 
 - `grant_events(grant_id, principal_id, resource_id, permission_delta, event_time, grant_type)`.
 - `approval_events(approval_id, principal_id, resource_id, approved_permission_delta, approver_id, decision, approved_at, valid_until)`.
 - `delegations(approver_id, resource_id, role, effective_from, effective_until)`.
 
-Truy vấn sau **tìm ứng viên approval** cho các normal grants, không tự đủ để tuyên bố PASS vì thiếu rule về inherited permission, SoD, withdrawal và data completeness.
+This query **identifies candidate approvals** for normal grants; it is insufficient alone to declare PASS because it lacks rules for inherited permissions, SoD, withdrawals, and data completeness.
 
 ```sql
 WITH normal_grants AS (
@@ -672,20 +672,20 @@ WHERE rn = 1
 ORDER BY grant_id;
 ```
 
-**Giới hạn bắt buộc ghi trong workpaper:**
+**Mandatory limitations to record in workpapers:**
 
-- Chưa so approver với **delegation history**, risk tier hoặc SoD.
-- Chưa kiểm tra approval bị thu hồi, sửa sau quyết định, thay đổi scope hoặc permission inheritance.
-- `permission_delta` so bằng chuỗi có thể không biểu diễn đúng quyền thực tế; cần canonicalization.
-- Không chứng minh grant population đầy đủ; phải kiểm tra source audit và late events.
-- Một row không có approval có thể là **confirmed FAIL** nếu nguồn approval đầy đủ hoặc **INCONCLUSIVE** nếu nguồn mất; query này chưa biết được điều đó.
-- Phải xử lý emergency grants theo **policy riêng**, không đưa vào normal preapproval.
+- Does not yet check approvers against **delegation history**, risk tiers, or SoD.
+- Does not check revoked approvals, post-decision edits, scope changes, or permission inheritance.
+- String-comparing `permission_delta` may miss effective permission equivalents; needs canonicalization.
+- Does not prove grant population completeness; requires source audit and late-event checks.
+- A row lacking approval could be **confirmed FAIL** if approval sources are complete, or **INCONCLUSIVE** if sources dropped; this query alone cannot distinguish them.
+- Emergency grants must follow a **separate policy**, never lumped into normal pre-approvals.
 
-Người học nên viết một đoạn **pseudocode đánh giá** sau SQL để thêm authority, exception, data-quality và evidence result. Không sử dụng truy vấn này như rule production khi chưa review đầy đủ.
+Learners should write **evaluation pseudocode** downstream of SQL to add authority, exception, data-quality, and evidence logic. Never deploy this query as a production rule unreviewed.
 
-## 23. Kiểm tra manifest artifact và runtime
+## 23. Checking Artifact Manifests and Runtime
 
-Một bước an toàn trong lab là so những trường đã được export:
+A safe lab step is comparing exported fields:
 
 ```text
 RELEASE ID: REL-2026-011
@@ -702,47 +702,47 @@ Conclusion:
     Subject mismatch: cannot claim D2 was approved/scanned.
 ```
 
-Trong hệ thống thật, digest phải là định danh cryptographic đầy đủ và được xác minh từ registry/runtime. `D1`/`D2` ở đây là **ký hiệu giả lập**, không phải giá trị SHA-256.
+In real systems, digests must be full cryptographic identifiers verified from registry/runtime. `D1`/`D2` here are **fictional symbols**, not SHA-256 values.
 
-Có thể kiểm tra file minh họa bằng:
+You can check an illustrative file via:
 
 ```bash
 sha256sum release-manifest.json
 ```
 
-Lệnh chỉ cho ra **hash của file hiện tại**, không tự xác nhận nguồn, người phê duyệt, chữ ký hay tính an toàn của artifact. Việc đối chiếu có ý nghĩa khi có **digest chuẩn được bảo vệ và liên kết đúng subject**.
+This command outputs only the **current file's hash**, without authenticating origin, approver, signature, or artifact safety. Matching is meaningful only with **protected authoritative digests bound to exact subjects**.
 
-Đối với D2, cần đánh giá risk, có thể containment/redeploy và thu thêm test/scan/approval **đúng digest**, không sửa approval của D1 để hợp thức hóa D2.
+For D2, assess risk, consider containment/redeploy, and collect tests/scans/approvals **for the exact digest**—never edit D1's approval to rubber-stamp D2.
 
-## 24. Evidence quality: cách ghi PASS/FAIL/UNKNOWN
+## 24. Evidence Quality: Recording PASS/FAIL/UNKNOWN
 
-Không nên dùng một boolean `compliant=true/false` cho mọi trường hợp.
+Never use a single boolean `compliant=true/false` everywhere.
 
-| Trạng thái | Khi nào dùng | Ví dụ |
+| Status | When used | Example |
 |---|---|---|
-| **PASS** | Điều kiện cụ thể có bằng chứng đúng scope/kỳ và dữ liệu đủ | Grant có approval hợp lệ theo nhánh |
-| **FAIL** | Evidence khẳng định criterion bị vi phạm | DEP-011 chạy digest khác đã duyệt |
-| **INCONCLUSIVE** | Evidence thiếu/không đáng tin, chưa thể xác định condition | PRV-014 thiếu approval audit window |
-| **NOT_APPLICABLE** | Nghĩa vụ thật sự không áp dụng, có applicability record | Một requirement chỉ cho human identities không áp service account theo nguồn |
-| **EXCEPTION_MANAGED** | Governance disposition có hạn, không tự đổi technical FAIL | EXC-001 còn hiệu lực nhưng bù trừ chưa test |
-| **ERROR** | Collector/evaluator lỗi; không phải PASS | API permission denied |
+| **PASS** | Specific condition supported by scoped/timely evidence and complete data | Grant with valid branch-matching approval |
+| **FAIL** | Evidence confirms criterion violated | DEP-011 runs a digest different from approved |
+| **INCONCLUSIVE** | Missing/untrustworthy evidence prevents determining condition | PRV-014 lacks approval audit window |
+| **NOT_APPLICABLE** | Obligation genuinely does not apply, backed by applicability record | Human-only requirement inapplicable to service account per source |
+| **EXCEPTION_MANAGED** | Time-bound governance disposition; does not alter technical FAIL | EXC-001 active yet compensating controls untested |
+| **ERROR** | Collector/evaluator failed; never PASS | API permission denied |
 
-**Không đồng nhất "chưa thấy vi phạm" với "đã chứng minh đạt".** Một kết quả có evidence thiếu nhưng chỉ ghi PASS khiến report có thể dẫn tới quyết định sai.
+**Never equate "no violation observed" with "proven compliant".** Recording PASS when evidence is missing misleads decision-makers.
 
-### 24.1. Quy tắc tổng hợp theo requirement
+### 24.1. Requirement Aggregation Rules
 
-Nếu requirement có cấu trúc **AND** qua các subclaims bắt buộc:
+When a requirement represents an **AND** over mandatory subclaims:
 
-- Tất cả subclaims đạt với evidence đủ → có thể hỗ trợ PASS trong scope xác định.
-- Có subclaim FAIL → requirement không đạt theo criterion đó.
-- Không có FAIL, có subclaim UNKNOWN → top-level **INCONCLUSIVE**.
-- N/A chỉ loại khi được xác minh **applicability**.
+- All subclaims pass with sufficient evidence → supports PASS in defined scope.
+- Any subclaim FAILS → requirement unmet for that criterion.
+- Zero FAILs, some subclaim UNKNOWN → top-level **INCONCLUSIVE**.
+- N/A excludes items only upon verified **applicability**.
 
-Một kỹ thuật điểm trung bình đơn giản không thay được logic của một requirement “mọi trường hợp đều đáp ứng”.
+Simple averages never substitute for "every mandatory case satisfied".
 
-## 25. Workpaper template cho từng phép thử
+## 25. Per-Test Workpaper Template
 
-Một workpaper nên có ít nhất:
+A workpaper should contain at minimum:
 
 ```yaml
 workpaper:
@@ -788,44 +788,44 @@ workpaper:
   review_status: pending
 ```
 
-Mẫu giả định **đã có 14 events được xác nhận** và phần permission/authority trên các trường hợp khác đã được đánh giá; trong bài thực hành, người học phải giải thích **bằng chứng nào cho phép sự xác nhận đó**. Các refs không phải link tới nguồn thật; đây là mô hình hồ sơ.
+The sample assumes **14 events were confirmed** and permissions/authorities on remaining cases were checked; in practice, learners must explain **which evidence justified that confirmation**. Refs do not link to real sources; this is a record template.
 
-**Đầu ra 8:** tối thiểu 5 workpapers có result breakdown, 1 workpaper cho data/exception và 1 log quality/coverage.
+**Deliverable 8:** at least 5 workpapers with result breakdowns, 1 workpaper for data/exceptions, and 1 for log quality/coverage.
 
-## 26. Sampling và mức tự tin vào kết luận
+## 26. Sampling and Confidence in Conclusions
 
-Dataset nhỏ trong lab cho phép giả định **kiểm tra toàn population** đã nêu, nhưng trong doanh nghiệp có thể có hàng triệu events.
+Small lab datasets allow **full-population testing**, whereas enterprises may have millions of events.
 
-Một kế hoạch sampling phù hợp cần:
+A proper sampling plan must:
 
-- Xác định population đầy đủ theo source có thẩm quyền.
-- Phân tầng theo risk: production admin, cross-account grants, emergency, data exports, critical releases.
-- Chọn mẫu theo phương pháp ghi được và có thể tái hiện.
-- Chỉ rõ sample size, selection logic, exclusions và limitations.
-- Không chọn chỉ những tickets đã `Closed` hoặc deployments do team gửi.
-- Phân biệt **sample observations** với kết luận cho cả universe.
-- Khi cần thiết, chạy **automated reconciliation full population** trước rồi deep review mẫu có rủi ro.
+- Establish complete population from authoritative sources.
+- Stratify by risk: production admins, cross-account grants, emergencies, data exports, critical releases.
+- Draw samples using a documented, reproducible method.
+- State sample size, selection logic, exclusions, and limitations.
+- Avoid sampling solely from `Closed` tickets or team-submitted deployments.
+- Separate **sample observations** from universe-wide conclusions.
+- Where feasible, run **full-population automated reconciliation** first, then deep-review risky samples.
 
-Một mẫu 10 approvals pass **không tự chứng minh** 100% grants đã được duyệt, đặc biệt khi **grant ngoài workflow không được tạo ticket**.
+A sample of 10 passing approvals **does not prove** 100% of grants were approved, especially when **out-of-band grants create no tickets**.
 
-### 26.1. Không tạo con số confidence giả
+### 26.1. Never Invent Fake Confidence Numbers
 
-Có thể báo **confidence ở mức định tính** và lý do (ví dụ `moderate` vì population đã đối soát nhưng có một data gap). Không tự gán “assurance confidence 96,7%” nếu không có mô hình thống kê hoặc phương pháp tổ chức có căn cứ.
+Report **qualitative confidence** with rationale (e.g., `moderate` because population reconciled yet one data gap exists). Never state "96.7% assurance confidence" without a valid statistical model or approved organizational method.
 
-## 27. Kết quả tổng hợp theo test, không cộng bừa giữa controls
+## 27. Aggregating Results per Test Without Blindly Summing Across Controls
 
-Năm dòng dataset được thiết kế cho bài tính toán:
+Five dataset streams were designed for calculation practice:
 
-| Control test | Population unit | PASS | FAIL | INCONCLUSIVE | Tổng |
+| Control test | Population unit | PASS | FAIL | INCONCLUSIVE | Total |
 |---|---|---:|---:|---:|---:|
 | T-IAM-01 | Grant event | 12 | 1 | 1 | 14 |
 | T-REL-01 | Deployment event | 10 | 1 | 1 | 12 |
 | T-LOG-01 | Log source | 6 | 1 | 1 | 8 |
 | T-DR-01 | Recovery scenario | 2 | 1 | 1 | 4 |
 | T-VULN-01 | Image subject | 7 | 2 | 1 | 10 |
-| **Tổng quan sát (khác đơn vị)** | **Không phải một population chung** | **37** | **6** | **5** | **48** |
+| **Total observations (mixed units)** | **Not a single shared population** | **37** | **6** | **5** | **48** |
 
-Có thể tính tỷ lệ **riêng từng population**:
+Rates can be calculated **per individual population**:
 
 \[
 \begin{aligned}
@@ -837,26 +837,26 @@ Có thể tính tỷ lệ **riêng từng population**:
 \end{aligned}
 \]
 
-Nếu minh họa tổng 48 observations, 37/48 ≈ **77,08%** là **tỷ phần kết quả có evidence PASS trong một bộ quan sát dị loại**, **không phải “77,08% hệ thống compliant”**, không phải xác suất bảo mật hoặc thước đo rủi ro chung. Phải giữ số **6 FAIL và 5 INCONCLUSIVE**, cùng data/scope gap A13 ngoài năm population đã chốt.
+Illustrating across all 48 observations, 37/48 ≈ **77.08%** is the **share of PASS-evidenced results across a heterogeneous observation set**, **not "77.08% system compliant"**, security probability, or general risk score. Retain **6 FAIL and 5 INCONCLUSIVE**, alongside the A13 data/scope gap outside the five locked populations.
 
-**Kết luận:** với các requirements “mọi event/subject đều đạt”, mỗi dòng có FAIL nên không thể tuyên bố toàn bộ requirement đạt, ngay cả khi phần lớn quan sát là PASS.
+**Conclusion:** for requirements stating "all events/subjects comply", every row with a FAIL blocks declaring the overall requirement met, even when most observations pass.
 
-## 28. Chấm finding: criterion–condition–cause–effect–evidence
+## 28. Writing Findings: Criterion–Condition–Cause–Effect–Evidence
 
-Một finding nên gồm:
+A finding should contain:
 
-1. **ID và severity/prioritization** theo phương pháp tổ chức.
-2. **Criterion:** requirement và version có hiệu lực.
-3. **Condition:** thực trạng được quan sát, event/asset ID và thời gian.
-4. **Scope/population:** những đối tượng đã thử, phần bị ảnh hưởng và chưa biết.
-5. **Cause:** nguyên nhân đã xác minh hoặc **root-cause hypothesis** cần điều tra.
-6. **Effect/risk scenario:** hậu quả an ninh và nghiệp vụ có thể xảy ra.
-7. **Evidence:** source, query, run IDs, reviewer và các tham chiếu.
-8. **Immediate response:** containment nếu cần, escalation đúng role.
-9. **Recommendation/action:** bước sửa gốc và kiểm soát phòng ngừa.
-10. **Owner, due date và retest criteria:** người chịu trách nhiệm và điều kiện đóng.
+1. **ID and severity/prioritization** per organizational methodology.
+2. **Criterion:** effective requirement and version.
+3. **Condition:** observed state, event/asset ID, and timestamp.
+4. **Scope/population:** tested targets, affected subset, and unknowns.
+5. **Cause:** verified root cause or **root-cause hypothesis** to investigate.
+6. **Effect/risk scenario:** plausible security and business consequences.
+7. **Evidence:** sources, queries, run IDs, reviewers, and references.
+8. **Immediate response:** containment if needed, proper escalation.
+9. **Recommendation/action:** root fix and preventive controls.
+10. **Owner, due date, and retest criteria:** accountable person and closure bar.
 
-Ví dụ finding có cấu trúc:
+Structured finding example:
 
 ```yaml
 finding:
@@ -893,112 +893,112 @@ finding:
     closure_status: open
 ```
 
-`D1`/`D2` là ký hiệu mô phỏng. **Không khẳng định nguyên nhân là gate thiếu kiểm tra** khi chưa đọc cấu hình policy/gate; đó mới là giả thuyết có thể kiểm chứng.
+`D1`/`D2` are simulated symbols. **Never claim the cause is a missing gate check** before reading the gate/policy config; that remains a testable hypothesis.
 
-### 28.1. Finding về thiếu bằng chứng cũng cần quản lý
+### 28.1. Evidence-Gap Findings Also Require Management
 
-Đối với PRV-014 hoặc A08:
+For PRV-014 or A08:
 
-- Không có đủ dữ liệu để kết luận grant/logging outcome.
-- Cần xác định nguồn mất dữ liệu, thời gian, phạm vi ảnh hưởng.
-- Điều tra một nguồn bổ sung có thể hỗ trợ một phần nhưng không suy diễn quá mức.
-- Mở **data-quality issue** với owner và deadline.
-- Xem việc mất log **tự nó vi phạm** REQ-LOG-01 hay không.
+- Data is insufficient to conclude on grant/logging outcomes.
+- Identify the source of loss, duration, and affected scope.
+- Inspecting an alternate source may partially help without over-extrapolating.
+- Open a **data-quality issue** with owner and deadline.
+- Evaluate whether log loss **itself violates** REQ-LOG-01.
 
-**Một kết quả UNKNOWN không được mặc định đổi thành FAIL**, trừ khi requirement cụ thể quy định tính sẵn có của evidence là tiêu chí bắt buộc và có chứng cứ cho thấy vi phạm tiêu chí đó.
+**An UNKNOWN verdict must never default to FAIL**, unless the requirement explicitly mandates evidence availability as a required criterion and evidence proves that criterion was broken.
 
-## 29. Ví dụ findings có thể phát sinh từ lab
+## 29. Examples of Findings Arising from the Lab
 
-| Finding/Gap ID | Dữ kiện | Hướng xử lý |
+| Finding/Gap ID | Observation | Handling direction |
 |---|---|---|
-| FIND-IAM-01 | PRV-012 approval sau grant | Điều tra đường cấp quyền, SoD, sửa workflow, retest |
-| DG-IAM-01 | PRV-014 thiếu approval audit | Khôi phục nguồn, reconcile độc lập, đánh giá exposure |
-| FIND-REL-01 | DEP-011 digest mismatch | Kiểm tra release gate, artifact/provenance, containment |
-| DG-REL-01 | DEP-012 direct deployment không đối chiếu được | Kiểm tra bypass, logs và thẩm quyền |
-| FIND-LOG-01 | A04 parser thiếu audit event bắt buộc | Sửa parser/route, synthetic end-to-end test |
-| DG-LOG-01 | A08 collector mất telemetry | Sửa source health, kiểm tra khoảng không quan sát |
-| FIND-DR-01 | A04 RPO 23 phút > 15 phút | Xem backup/replication design, test điểm nhất quán |
-| DG-DR-01 | A05 chưa xác minh dữ liệu sau restore | Bổ sung consistency checks |
-| FIND-VULN-01/02 | Hai image có blocking findings chưa xử lý | Risk/impact, fix/rebuild/re-scan theo digest |
-| DG-VULN-01 | Một image thiếu scan gắn runtime | Thu provenance/scan đúng subject |
-| FIND-DATA-01 | A07 public access trái requirement | Containment, policy fix, negative test |
-| DG-SCOPE-01 | A13 chưa được kiểm kê đầy đủ | Reconcile account và applicability |
+| FIND-IAM-01 | PRV-012 post-grant approval | Investigate grant path, SoD, fix workflow, retest |
+| DG-IAM-01 | PRV-014 missing approval audit | Restore source, reconcile independently, assess exposure |
+| FIND-REL-01 | DEP-011 digest mismatch | Inspect release gate, artifact/provenance, containment |
+| DG-REL-01 | DEP-012 unreconcilable direct deploy | Inspect bypasses, logs, and authority |
+| FIND-LOG-01 | A04 parser drops mandatory event | Fix parser/route, end-to-end synthetic test |
+| DG-LOG-01 | A08 collector loses telemetry | Fix source health, inspect blind window |
+| FIND-DR-01 | A04 RPO 23 min > 15 min | Review backup/replication design, test consistent points |
+| DG-DR-01 | A05 unverified post-restore data | Add consistency checks |
+| FIND-VULN-01/02 | Two images carry unresolved blocking findings | Risk/impact, fix/rebuild/re-scan by digest |
+| DG-VULN-01 | One image lacks runtime-bound scan | Collect provenance/scan matching exact subject |
+| FIND-DATA-01 | A07 public access violates requirement | Containment, policy fix, negative tests |
+| DG-SCOPE-01 | A13 incompletely inventoried | Reconcile account and applicability |
 
-**Tất cả là bài tập giả định.** Trong assessment thật, không gán severity tùy ý chỉ từ mô tả; phải dùng risk criteria, asset criticality, exposure, exploitability, tác động và nguồn nghĩa vụ.
+**All items are fictional exercises.** Real assessments never assign severity arbitrarily from descriptions; apply risk criteria, asset criticality, exposure, exploitability, impact, and obligation sources.
 
-**Đầu ra 9:** Finding Register và Data Quality Register; không xóa các mục `unknown` khi soạn executive summary.
+**Deliverable 9:** Finding Register and Data Quality Register; never drop `unknown` items when writing executive summaries.
 
-## 30. Risk assessment và ưu tiên khắc phục
+## 30. Risk Assessment and Remediation Prioritization
 
-Từ một finding tới quyết định xử lý cần:
+Moving from a finding to a treatment decision requires weighing:
 
-| Câu hỏi | Cách đánh giá |
+| Question | How to assess |
 |---|---|
-| **Tài sản và dữ liệu** | Liên quan login, thanh toán, học viên, secrets hay log không? |
-| **Exposure** | Internet, nội bộ, vendor, API, service identity và trust boundary? |
-| **Exploitability** | Điều kiện khai thác, account/permission, đường bypass có thật? |
-| **Business impact** | BIA, gián đoạn, dữ liệu bị sửa/mất, khả năng phục hồi |
-| **Control coverage** | Có lớp preventive/detective/corrective nào thực sự hoạt động? |
-| **Detection capability** | Có nguồn log để quan sát hoặc đang có blind spot? |
-| **Time** | Lỗi tồn tại bao lâu, đã được khai thác, đến hạn nghĩa vụ nào? |
-| **Uncertainty** | Dữ liệu nào chưa kiểm chứng và hậu quả nếu giả định sai? |
-| **Decision authority** | Ai có quyền chấp nhận rủi ro hoặc dừng chức năng? |
+| **Assets and data** | Does it touch login, payments, students, secrets, or logs? |
+| **Exposure** | Internet, internal, vendor, API, service identity, and trust boundaries? |
+| **Exploitability** | Are exploit preconditions, accounts/permissions, bypass paths real? |
+| **Business impact** | BIA, disruption, data corruption/loss, recoverability |
+| **Control coverage** | Which preventive/detective/corrective layers actually work? |
+| **Detection capability** | Do log sources observe it or is there a blind spot? |
+| **Time** | How long has it existed, was it exploited, are obligation deadlines near? |
+| **Uncertainty** | What remains unverified and what happens if assumptions fail? |
+| **Decision authority** | Who can accept risk or halt the feature? |
 
-Ví dụ **FIND-DATA-01** về public bucket chứa dữ liệu nhạy cảm có thể cần **escalation ngay** theo quy trình; không nên xếp sau việc sửa metadata của dashboard chỉ vì dashboard có nhiều ticket nhỏ.
+For example, **FIND-DATA-01** on a public bucket holding sensitive data may demand **immediate escalation** per workflow—never queue it behind fixing dashboard metadata simply because the dashboard has more small tickets.
 
-Một risk score hoặc màu sắc có thể hỗ trợ ưu tiên, nhưng không tự thay phân tích tình huống. **Không tạo phần trăm giảm thiểu rủi ro** từ tỷ lệ asset PASS.
+Risk scores or colors aid prioritization, yet never replace contextual analysis. **Never fabricate a risk-reduction percentage** from asset PASS rates.
 
-### 30.1. Risk treatment và yêu cầu nguồn
+### 30.1. Risk Treatment and Source Requirements
 
-Có bốn cách xử lý phổ biến: **giảm rủi ro**, **tránh hoạt động**, **chuyển/chia sẻ theo cơ chế hợp lệ** và **chấp nhận trong thẩm quyền**. Không cách nào tự làm mất nghĩa vụ luật/hợp đồng. Nếu một điều khoản bắt buộc không cho phép ngoại lệ, nội bộ không thể ký giấy miễn để gọi nó là compliant.
+Four common treatments: **mitigate/reduce**, **avoid**, **transfer/share via valid mechanisms**, and **accept within authority**. None erases legal/contractual obligations. Where mandatory clauses forbid exceptions, internal sign-offs cannot declare compliance.
 
-## 31. Remediation, compensating controls và retest
+## 31. Remediation, Compensating Controls, and Retesting
 
-Khi owner đề xuất remediation, yêu cầu **điều kiện đóng** trước khi sửa:
+When an owner proposes remediation, define **closure conditions** beforehand:
 
-| Finding | Implementation proof | Retest cần thiết |
+| Finding | Implementation proof | Required retest |
 |---|---|---|
-| IAM approval sai thời điểm | Workflow change và deploy audit | Grant mới ngoài approval window phải bị chặn/detect; test SoD và direct API |
+| Out-of-order IAM approval | Workflow change and deploy audit | New unapproved normal grant blocked/detected; test SoD and direct API |
 | DEP-011 mismatch | Gate policy/manifest diff | Test approved D1, deploy D2 → deny; runtime digest reconciliation |
 | A04 logging parser | Parser config/version deploy | Synthetic event source→ingest→alert/case, historical retrieval |
-| A04 DR RPO | Thay backup/replication | Restore consistency và RPO ≤ 15 phút, RTO ≤ 120 phút |
-| Vulnerability image | Dependency fix, rebuild artifact digest | Re-scan đúng runtime digest, validation theo risk |
-| A07 public storage | ACL/policy fix và apply event | Negative access path + cross-account checks |
-| A13 coverage | Account onboarding, inventory pipeline | Account mới xuất hiện trong scanner theo SLA, unknown được báo |
+| A04 DR RPO | Backup/replication update | Restore consistency and RPO ≤ 15 min, RTO ≤ 120 min |
+| Vulnerable images | Dependency fix, rebuilt artifact digest | Re-scan exact runtime digest, risk-based validation |
+| A07 public storage | ACL/policy fix and apply event | Negative access paths + cross-account checks |
+| A13 coverage | Account onboarding, inventory pipeline | New account appears in scanner per SLA, unknowns flagged |
 
-**Remediation được triển khai** không có nghĩa **đã được xác minh**. Để đóng, cần evidence **trên runtime/subject và population đúng**, reviewer phù hợp và residual risk được nêu rõ.
+**Remediation deployed** does not equal **verified**. Closure needs evidence **on the exact runtime/subject and population**, an appropriate reviewer, and documented residual risk.
 
-### 31.1. Ngoại lệ không phải một cách viết lại PASS
+### 31.1. Exceptions Are Not a Way to Rewrite PASS
 
-Nếu hệ thống legacy chưa thể khắc phục, control owner có thể đề xuất **compensating control** và **exception có hạn** theo quy trình. Hồ sơ phải có:
+If a legacy system cannot fix immediately, the control owner may propose **compensating controls** and a **time-bound exception** per policy. Dossier must document:
 
-- Criterion/nguồn có cho phép ngoại lệ?
-- Reason, alternatives, risk scenario và business impact.
-- Scope, owner, người phê duyệt đúng thẩm quyền.
-- Kiểm soát bù trừ, test negative/bypass và limitations.
-- Expiry/review trigger, kế hoạch sửa gốc và tiêu chí exit.
+- Does the criterion/source permit exceptions?
+- Rationale, alternatives, risk scenario, and business impact.
+- Scope, owner, and properly authorized approver.
+- Compensating controls, negative/bypass tests, and limitations.
+- Expiry/review triggers, root-fix plan, and exit criteria.
 
-Ngay cả khi exception hợp lệ, **technical condition vẫn có thể FAIL**. Báo cáo phải tách `technical_status` và `governance_disposition`.
+Even with a valid exception, the **technical condition may still FAIL**. Reports must separate `technical_status` from `governance_disposition`.
 
-## 32. Assurance argument: kết luận claim nào được hỗ trợ?
+## 32. Assurance Argument: Which Claims Are Supported?
 
-Một assessment không chỉ là bảng status; cần liên kết các kết quả với **claim và argument**.
+An assessment is more than a status table; it links results to **claims and arguments**.
 
 ```mermaid
 flowchart TD
-    C["Claim tổng: controls đạt mục tiêu trong scope/kỳ"] --> I["Subclaim IAM authorization"]
+    C["Top claim: controls meet objectives in scope/period"] --> I["Subclaim IAM authorization"]
     C --> L["Subclaim logging observability"]
     C --> R["Subclaim release authorization"]
     C --> D["Subclaim recovery objectives"]
     C --> V["Subclaim vulnerability handling"]
     C --> S["Subclaim data protection"]
-    I --> E1["Events, approvals và authority evidence"]
+    I --> E1["Events, approvals and authority evidence"]
     L --> E2["Source/ingest/retrieval tests"]
     R --> E3["Digests, approvals, runtime events"]
-    D --> E4["Restore evidence và RPO/RTO"]
+    D --> E4["Restore evidence and RPO/RTO"]
     V --> E5["Scan + disposition + runtime digest"]
-    S --> E6["Cloud policy/IAM và negative access"]
-    E1 --> U["Findings và unknowns cần nêu"]
+    S --> E6["Cloud policy/IAM and negative access"]
+    E1 --> U["Findings and unknowns to disclose"]
     E2 --> U
     E3 --> U
     E4 --> U
@@ -1006,111 +1006,111 @@ flowchart TD
     E6 --> U
 ```
 
-Từ dataset lab:
+From the lab dataset:
 
 - IAM: **1 confirmed FAIL**, 1 INCONCLUSIVE.
 - Logging: **1 confirmed FAIL**, 1 INCONCLUSIVE.
 - Release: **1 confirmed FAIL**, 1 INCONCLUSIVE.
 - Recovery: **1 confirmed FAIL**, 1 INCONCLUSIVE.
 - Vulnerability: **2 confirmed FAIL**, 1 INCONCLUSIVE.
-- Data: A07 confirmed FAIL; A13 scope chưa rõ.
-- Exception: EXC-001 có bù trừ chưa test; EXC-002 đã hết hạn.
+- Data: A07 confirmed FAIL; A13 scope unclear.
+- Exceptions: EXC-001 has untested compensating controls; EXC-002 expired.
 
-Vì có nhiều subclaims bắt buộc chưa được chứng minh hoặc bị vi phạm, **không thể kết luận tất cả controls đã đạt**. Một kết luận đúng phải thể hiện **mức độ hỗ trợ của từng subclaim**, không lấy trung bình PASS để đưa ra lời xác nhận toàn diện.
+Because multiple mandatory subclaims are unproven or violated, **you cannot conclude all controls pass**. An accurate conclusion states **support levels per subclaim**, never averaging PASSES into a blanket endorsement.
 
-### 32.1. Ví dụ confidence statement
+### 32.1. Sample Confidence Statement
 
-> “Chúng tôi có bằng chứng đủ để xác định một số sai lệch cụ thể trong IAM, logging, release, recovery, vulnerability và data protection. Độ tin cậy của kết luận ‘toàn bộ production đã đáp ứng requirements’ bị giới hạn bởi các khoảng không đủ evidence và A13 chưa hoàn tất applicability. Các kết quả PASS chỉ áp dụng cho population/kỳ và phương pháp đã thử.”
+> "We hold sufficient evidence to identify specific deviations across IAM, logging, release, recovery, vulnerability, and data protection. Confidence in any claim that 'all of production meets requirements' is bounded by missing-evidence gaps and A13's incomplete applicability. PASS results apply strictly to the tested populations, periods, and methods."
 
-Đây là **mô tả về giới hạn suy luận**, không phải điểm số xác suất. Khi đưa ra một assurance rating theo framework nội bộ, phải dẫn **phương pháp và tiêu chí rating** đã được phê duyệt.
+This states **inferential limitations**, not a probability score. When issuing an internal assurance rating, cite the **approved rating methodology and criteria**.
 
-## 33. Viết executive report ngắn nhưng không che giới hạn
+## 33. Writing a Concise Executive Report Without Hiding Limitations
 
-Mẫu **bản báo cáo quản trị**:
+Sample **executive report**:
 
-> **Assessment:** ASMT-EDU-2026-10 — Security assurance của nền tảng EduNova.  
-> **Scope:** production systems và các test populations được định nghĩa; kỳ 01/10–31/10/2026 UTC.  
-> **Criteria:** Internal Security Assurance Control Baseline v3 (giả định).  
-> **Overall conclusion:** **Không đủ căn cứ xác nhận tất cả mục tiêu đã đáp ứng**. Có sai lệch được chứng minh và những khoảng thiếu evidence; không đánh đồng kết quả kiểm tra với chứng nhận tuân thủ.  
-> **Main facts:** T-IAM 12/14 PASS, T-REL 10/12, T-LOG 6/8, T-DR 2/4, T-VULN 7/10; có 6 FAIL và 5 UNKNOWN trên năm tập quan sát dị loại. A07 public policy không đạt; account A13 chưa được reconcile.  
-> **Immediate decisions:** ưu tiên đánh giá và containment các exposure ảnh hưởng dữ liệu/quyền, phân công risk owner và change authority.  
-> **Evidence limitation:** A08 mất telemetry, PRV-014 và DEP-012 có source gap, A05 restore consistency chưa chứng minh, một image thiếu scan đúng digest, A13 chưa có applicability hoàn chỉnh.  
-> **Next actions:** owner xác nhận findings, sửa gốc hoặc ghi exception hợp lệ, retest độc lập, theo dõi hạn và báo cáo lại.
+> **Assessment:** ASMT-EDU-2026-10 — EduNova platform security assurance.  
+> **Scope:** defined production systems and test populations; period 2026-10-01–2026-10-31 UTC.  
+> **Criteria:** Internal Security Assurance Control Baseline v3 (fictional).  
+> **Overall conclusion:** **Insufficient basis to confirm all objectives are met**. Substantiated deviations and evidence gaps exist; test results do not equate to compliance certification.  
+> **Main facts:** T-IAM 12/14 PASS, T-REL 10/12, T-LOG 6/8, T-DR 2/4, T-VULN 7/10; totaling 6 FAIL and 5 UNKNOWN across five heterogeneous observation sets. A07 public policy fails; account A13 awaits reconciliation.  
+> **Immediate decisions:** prioritize assessing and containing data/privilege exposures, assigning risk owners and change authorities.  
+> **Evidence limitations:** A08 lost telemetry, PRV-014 and DEP-012 have source gaps, A05 restore consistency unproven, one image lacks digest-matched scan, A13 lacks full applicability.  
+> **Next actions:** owners confirm findings, fix root causes or file valid exceptions, independent retests, track deadlines, and re-report.
 
-Với report thật, phần “main facts” phải đính kèm **evidence refs và executive appendix**; không chỉ là đoạn văn do người viết tự xác nhận.
+In real reports, "main facts" attach **evidence refs and technical appendices**, never relying solely on the writer's prose.
 
-### 33.1. Quy tắc báo cáo
+### 33.1. Reporting Rules
 
-- Nêu **đạt, không đạt và không thể kết luận**.
-- Nêu **kỳ, population, source versions, test limitations**.
-- Tách **đánh giá kỹ thuật** và **quyết định kinh doanh/risk**.
-- Không biến **approved exception** thành passed compliance.
-- Nêu **owner và quyết định cần thiết**, tránh báo cáo chỉ có màu sắc.
-- Nếu nguồn chưa đủ, không tạo **chữ ký phê duyệt giả** trong mẫu.
+- State **what passed, what failed, and what was inconclusive**.
+- State **period, population, source versions, and test limitations**.
+- Separate **technical assessments** from **business/risk decisions**.
+- Never convert **approved exceptions** into passed compliance.
+- Name **owners and needed decisions**, avoiding color-only traffic lights.
+- When sources are incomplete, never insert **fake approval signatures** in templates.
 
-**Đầu ra 10:** Executive Report, technical appendix và evidence index.
+**Deliverable 10:** Executive Report, technical appendix, and evidence index.
 
-## 34. Phê duyệt kết luận và quyền phản hồi findings
+## 34. Approving Conclusions and Right of Reply on Findings
 
-Sau khi assessor hoàn tất workpapers:
+Once the assessor finishes workpapers:
 
-1. **Fact check với control owners:** xác nhận resource, logs, thời điểm và tính chính xác.
-2. **Technical challenge:** kiểm tra queries, sources, sample, expected/actual và bypass.
-3. **Risk review:** business/risk owners xác nhận hậu quả và quyết định xử lý trong thẩm quyền.
-4. **Independent assurance review:** xem kết luận có vượt quá evidence không.
-5. **Management response:** owner đồng ý/không đồng ý, nêu bằng chứng phản hồi và remediation plan.
-6. **Report version/sign-off:** đóng phiên bản báo cáo, lưu thay đổi và approver identity.
-7. **Handoff action register:** findings, unknowns, exceptions và retests có owner/deadline.
+1. **Fact check with control owners:** verify resources, logs, timestamps, and accuracy.
+2. **Technical challenge:** inspect queries, sources, samples, expected/actual, and bypasses.
+3. **Risk review:** business/risk owners confirm impacts and decide treatments within authority.
+4. **Independent assurance review:** check conclusions do not exceed evidence.
+5. **Management response:** owners agree/disagree, supply counter-evidence and remediation plans.
+6. **Report version/sign-off:** lock report version, record diffs and approver identities.
+7. **Handoff action register:** findings, unknowns, exceptions, and retests with owners/deadlines.
 
-Một owner **phản đối finding** không tự khiến finding biến mất. Nếu đưa ra evidence mới có giá trị, assessor phải đánh giá và cập nhật workpaper/report với **revision history**. Nếu bất đồng chưa giải quyết, ghi disagreement và escalation theo quy trình.
+An owner **disputing a finding** does not make it vanish. If valid new evidence arrives, the assessor evaluates it and updates workpapers/reports with **revision history**. Unresolved disagreements are logged and escalated per process.
 
-### 34.1. Không phê duyệt thay nghĩa vụ
+### 34.1. Never Approve Beyond Authority on Obligations
 
-Risk owner có thể quyết định rủi ro còn lại được xử lý tạm theo chính sách, nhưng **không mặc nhiên có quyền miễn yêu cầu pháp lý/hợp đồng**. Assessment nên ghi căn cứ nguồn và đúng chủ thẩm quyền thay vì gộp mọi decision thành “CISO accepted”.
+Risk owners can decide temporary handling of residual risks per policy, yet **lack default authority to waive legal/contractual requirements**. Assessments should cite exact obligation sources and proper authorities rather than stamping "CISO accepted" on everything.
 
-## 35. Chuẩn bị retest plan và bàn giao continuous assurance
+## 35. Retest Planning and Continuous Assurance Handoff
 
-Một assessment có giá trị khi các kết luận đi vào **vòng khắc phục và giám sát**, chứ không kết thúc ở việc gửi PDF.
+An assessment pays off when findings feed **remediation and monitoring**, rather than ending with a PDF email.
 
-Một action tracker:
+An action tracker:
 
-| Action ID | Finding/Gap | Owner | Validation trigger | Tiêu chí đóng |
+| Action ID | Finding/Gap | Owner | Validation trigger | Closure criteria |
 |---|---|---|---|---|
-| ACT-01 | PRV-012 approval sau grant | IAM owner | Workflow/gate thay đổi | Test normal grant chưa duyệt bị chặn |
-| ACT-02 | DEP-011 D1/D2 mismatch | Release owner | Release gate deployed | Digest mismatch bị deny, logs đầy đủ |
-| ACT-03 | A04 thiếu logging | Security operations | Parser fix | Event synthetic đi qua full path |
-| ACT-04 | A04 RPO 23m | DR owner | Replication/backup update | Restore test đạt RPO/RTO |
-| ACT-05 | Blocking vulnerability images | App owners | New image built | Scan/retest đúng runtime digest |
-| ACT-06 | A07 public policy | Data/platform owner | Cloud policy fix | Negative access path bị chặn |
-| ACT-07 | A13 chưa được scan | Cloud governance | Inventory sync | Account discovered và evaluated |
-| ACT-08 | A08/PRV-014/DEP-012 data gaps | Evidence owners | Source restored | Population/evidence được đối soát |
+| ACT-01 | PRV-012 post-grant approval | IAM owner | Workflow/gate changed | Unapproved normal grant test blocked |
+| ACT-02 | DEP-011 D1/D2 mismatch | Release owner | Release gate deployed | Digest mismatch denied, logs complete |
+| ACT-03 | A04 missing logging | Security operations | Parser fix | Synthetic event traverses full path |
+| ACT-04 | A04 RPO 23m | DR owner | Replication/backup update | Restore test meets RPO/RTO |
+| ACT-05 | Blocking vulnerability images | App owners | New image built | Scan/retest matches exact runtime digest |
+| ACT-06 | A07 public policy | Data/platform owner | Cloud policy fix | Negative access paths blocked |
+| ACT-07 | A13 unscanned | Cloud governance | Inventory sync | Account discovered and evaluated |
+| ACT-08 | A08/PRV-014/DEP-012 data gaps | Evidence owners | Source restored | Population/evidence reconciled |
 
-Hệ thống cần ghi:
+The system should record:
 
-- `implemented_at` khi giải pháp được thực hiện.
-- `retested_at` khi kiểm chứng.
-- `verified_closed_at` khi reviewer đồng ý đủ điều kiện.
-- `reopened_at` khi regression hoặc evidence invalidated.
-- `exception_expires_at` khi chấp thuận tạm có hiệu lực.
+- `implemented_at` when fixes ship.
+- `retested_at` when verified.
+- `verified_closed_at` when reviewer agrees criteria are met.
+- `reopened_at` upon regression or invalidated evidence.
+- `exception_expires_at` when temporary approvals expire.
 
-**Không tự động đóng khi PR merge hoặc ticket Done**. Một change fix có thể tác động tới nhiều tài sản hoặc tạo failure mode mới; cần test theo scope và risk.
+**Never auto-close on PR merge or ticket Done.** A code fix can affect multiple assets or introduce new failure modes; test per scope and risk.
 
-### 35.1. Chuyển từ periodic sang continuous assessment
+### 35.1. Transitioning from Periodic to Continuous Assessment
 
-Từ các findings của lab, thiết kế:
+From the lab findings, design:
 
-- **Event-driven check** cho IAM grants, release/deployment digests và cloud policy changes.
-- **Scheduled health check** cho log collector và scan coverage.
-- **Periodic independent exercise** cho backup restore/RPO/RTO.
-- **Exception expiry alerts** và review hiệu lực compensating controls.
-- **Evidence retention/lineage** và query reproducibility.
-- **Drift/reassessment triggers** khi asset, requirement, dependency hoặc source schema đổi.
+- **Event-driven checks** for IAM grants, release/deployment digests, and cloud policy changes.
+- **Scheduled health checks** for log collectors and scan coverage.
+- **Periodic independent exercises** for backup restores and RPO/RTO.
+- **Exception expiry alerts** and compensating-control effectiveness reviews.
+- **Evidence retention/lineage** and query reproducibility.
+- **Drift/reassessment triggers** when assets, requirements, dependencies, or source schemas change.
 
-“Continuous” không có nghĩa mọi phép thử chạy mỗi giây. Thiết kế tần suất theo risk, hệ thống nguồn và khả năng phát hiện, ghi rõ **latency và blind spots**.
+"Continuous" does not mean running every check every second. Design cadences around risk, source systems, and detection capability, disclosing **latency and blind spots**.
 
-## 36. Tập hợp deliverables và cấu trúc hồ sơ đánh giá
+## 36. Assembling Deliverables and Assessment Dossier Structure
 
-Một cấu trúc hồ sơ **gợi ý cho người học** (không yêu cầu thực sự tạo file trong workspace của module):
+A **suggested dossier layout for learners** (without needing to create actual files in the module workspace):
 
 ```text
 ASMT-EDU-2026-10/
@@ -1145,110 +1145,110 @@ ASMT-EDU-2026-10/
     retest-plan.md
 ```
 
-**Các đường dẫn trong code block là bài tập giả định**. Theo quy trình phát triển nội dung của module, worker đang viết **duy nhất bài Markdown được giao**, không tạo những tệp này thực tế.
+**Paths in the code block are fictional exercise placeholders.** Under module content guidelines, workers author **only the assigned Markdown lesson**, without creating these files on disk.
 
-### 36.1. Tiêu chuẩn đặt tên và liên kết
+### 36.1. Naming and Linking Standards
 
-- Dùng ID bền vững: `ASMT`, `REQ`, `CTRL`, `POP`, `TEST`, `EV`, `FIND`, `ACT`.
-- Mỗi workpaper có link tới **criterion và evidence**.
-- Mỗi finding chỉ rõ **workpaper/test và affected subjects**.
-- Mỗi remediation có **change/deployment ID và retest evidence**.
-- Mỗi báo cáo có **version, issued_at, reviewers, scope limitations**.
-- Không ghi sensitive secrets, access tokens hoặc dữ liệu học viên thật vào package.
+- Use durable IDs: `ASMT`, `REQ`, `CTRL`, `POP`, `TEST`, `EV`, `FIND`, `ACT`.
+- Every workpaper links to **criteria and evidence**.
+- Every finding identifies **workpaper/test and affected subjects**.
+- Every remediation links **change/deployment ID and retest evidence**.
+- Every report records **version, issued_at, reviewers, scope limitations**.
+- Never place sensitive secrets, access tokens, or real student data in packages.
 
-## 37. Rubric tự đánh giá sản phẩm thực hành
+## 37. Self-Assessment Rubric for Practice Deliverables
 
-Có thể tự chấm theo **0–3 điểm** cho mỗi nhóm; đây là rubric học tập, không phải chuẩn audit hay chứng nhận.
+Self-score **0–3 points** per category; this is a learning rubric, not an audit standard or certification.
 
-| Tiêu chí | 0 — Chưa có | 1 — Sơ khai | 2 — Đủ cơ sở | 3 — Tốt |
+| Criterion | 0 — Missing | 1 — Basic | 2 — Well-grounded | 3 — Strong |
 |---|---|---|---|---|
-| **Scope/requirements** | Không rõ phạm vi | Có list nhưng không có nguồn | Có criteria, version, applicability | Có kiểm tra thay đổi scope và A13 |
-| **Threat/control mapping** | Chỉ checklist | Có control nhưng chưa có risk | Có scenarios và objectives | Có bypass và assumptions |
-| **Population** | Chỉ ticket/scanner rows | Có mẫu số không đối soát | Source và count rõ | Independent discovery + unknown |
-| **Evidence quality** | Screenshot rời rạc | Có ID nhưng thiếu lineage | Source/time/query và validation | Reproducible và gap management |
-| **Test design** | Chỉ positive/happy path | Một vài tests | Theo criterion, negative/bypass | Design + operating + data failures |
-| **Results** | PASS chung chung | Có counts nhưng mất UNKNOWN | PASS/FAIL/INCONCLUSIVE đúng | Scope/time và independent challenge |
-| **Findings/risk** | Không có căn cứ | Mô tả lỗi chung | Criterion/condition/evidence/impact | Root cause, alternatives, risk authority |
-| **Conclusion/report** | Khẳng định all compliant | Một kết luận thiếu giới hạn | Claim có evidence và limitation | Đủ decisions và disagreement history |
-| **Retest/handoff** | Không có | Chỉ remediation plan | Owner, due, tests và evidence | Reopen triggers và continuous monitoring |
+| **Scope/requirements** | Unclear scope | List without sources | Criteria, versions, applicability | Handles scope shifts and A13 |
+| **Threat/control mapping** | Checklist only | Controls without risk | Scenarios and objectives | Covers bypasses and assumptions |
+| **Population** | Ticket/scanner rows only | Unreconciled denominator | Clear sources and counts | Independent discovery + unknowns |
+| **Evidence quality** | Scattered screenshots | IDs lacking lineage | Sources/times/queries and validation | Reproducible with gap management |
+| **Test design** | Happy path only | A few tests | Criteria-aligned, negative/bypass | Design + operating + data failures |
+| **Results** | Blanket PASS | Counts dropping UNKNOWN | Accurate PASS/FAIL/INCONCLUSIVE | Scope/time and independent challenge |
+| **Findings/risk** | Unsubstantiated | Generic bug descriptions | Criterion/condition/evidence/impact | Root causes, alternatives, risk authority |
+| **Conclusion/report** | Claims all compliant | Conclusion lacks limits | Claims with evidence and limits | Complete decisions and disagreement trail |
+| **Retest/handoff** | None | Remediation plan only | Owners, due dates, tests, evidence | Reopen triggers and continuous monitoring |
 
-**Tổng tối đa 27 điểm** cho chín nhóm. Điểm cao **không thể bù một lỗi trọng yếu** như không có quyền truy cập evidence hoặc tuyên bố an toàn khi có finding critical đã xác nhận. Reviewer phải kiểm tra thực chất và thẩm quyền.
+**Maximum 27 points** across nine categories. High totals **cannot offset critical errors** like lacking evidence access rights or declaring safety despite confirmed critical findings. Reviewers must inspect substance and authority.
 
-### 37.1. Điều kiện không thể xem là hoàn thành
+### 37.1. Conditions Disqualifying Completion
 
-- Dùng dữ liệu lab để tuyên bố hệ thống thật compliant.
-- Bỏ A13 hoặc UNKNOWN ra khỏi scope không có applicability decision.
-- Không phân biệt approval trước và sau sự kiện.
-- Dùng scan của D1 chứng minh runtime D2.
-- Đổi exception/accepted risk thành technical PASS.
-- Đóng finding chỉ vì remediation ticket Done.
-- Tạo số % giảm rủi ro từ tỷ lệ PASS mà không có mô hình đáng tin.
-- Báo “toàn bộ yêu cầu đạt” dù có FAIL chưa xử lý.
+- Using lab data to declare a real system compliant.
+- Dropping A13 or UNKNOWN from scope without an applicability decision.
+- Failing to distinguish pre-event and post-event approvals.
+- Using D1's scan to prove runtime D2.
+- Turning exceptions/accepted risks into technical PASS.
+- Closing findings solely because remediation tickets are Done.
+- Inventing % risk-reduction figures from PASS ratios without valid models.
+- Reporting "all requirements met" while unresolved FAILs persist.
 
-## 38. Những lỗi hay gặp khi chạy assurance assessment
+## 38. Common Pitfalls When Running an Assurance Assessment
 
-| Anti-pattern | Hậu quả | Cách tránh |
+| Anti-pattern | Consequence | How to avoid |
 |---|---|---|
-| **Scope by convenience** | Chỉ đánh giá tài sản dễ lấy dữ liệu | Independent population reconciliation |
-| **Checklist without criteria** | Không biết PASS nghĩa gì | Source requirement và assertion rõ |
-| **Evidence pile** | Nhiều file nhưng không đúng subject | Manifest và traceability |
-| **Screenshot-only approval** | Không xác minh actor, authority, timing | Approval event/source history |
-| **Scan instead of exploitability analysis** | Đánh giá sai risk của finding | Threat scenario, context và expert review |
-| **Ticket-driven sampling** | Bỏ deployment/grant ngoài workflow | Start from execution events |
-| **Unknown as pass** | Assurance giả | Tách missing-data workflow |
-| **Current snapshot as period proof** | Bỏ drift trong kỳ | Event history, time semantics |
-| **Averaging control scores** | Che một failure critical | Requirement logic và severity |
-| **Approved exception as fix** | Technical gap bị giấu | Separate technical/disposition status |
-| **Retest by implementer only** | Thiếu challenge độc lập khi cần | Risk-based independent review |
-| **Silent report edits** | Không tái hiện kết luận kỳ cũ | Versioned report/restatement |
-| **Premature closure** | Lỗi tiếp tục tồn tại | Verify actual state before closure |
-| **Unsafe testing in production** | Tạo thêm sự cố | Authorization và isolated/synthetic tests |
-| **No business owner engagement** | Findings không được xử lý | RACI, risk decisions và accountability |
+| **Scope by convenience** | Evaluates only easy-to-pull assets | Independent population reconciliation |
+| **Checklist without criteria** | Unclear what PASS actually means | Clear requirement sources and assertions |
+| **Evidence pile** | Many files matching wrong subjects | Manifests and traceability |
+| **Screenshot-only approvals** | Unverified actor, authority, timing | Approval event/source history |
+| **Scan instead of exploitability analysis** | Misjudges finding risk | Threat scenarios, context, and expert review |
+| **Ticket-driven sampling** | Misses out-of-band deployments/grants | Start from execution events |
+| **Unknown as pass** | False assurance | Separate missing-data workflow |
+| **Current snapshot as period proof** | Misses mid-period drift | Event history, time semantics |
+| **Averaging control scores** | Masks critical failures | Requirement logic and severity |
+| **Approved exception as fix** | Technical gap concealed | Separate technical/disposition statuses |
+| **Retest by implementer only** | Lacks independent challenge when needed | Risk-based independent reviews |
+| **Silent report edits** | Cannot reproduce prior periods | Versioned reports/restatements |
+| **Premature closure** | Flaws remain live | Verify actual state pre-closure |
+| **Unsafe testing in production** | Causes new incidents | Authorization and isolated/synthetic tests |
+| **No business owner engagement** | Findings go unaddressed | RACI, risk decisions, and accountability |
 
-## 39. Bài tập mở rộng để tăng độ khó
+## 39. Extension Challenges to Increase Difficulty
 
-Sau khi hoàn tất assessment cơ bản, có thể chọn các thử thách:
+After completing the baseline assessment, try these challenges:
 
-1. **Late event:** sau báo cáo, cloud audit gửi thêm grant từ tháng 10. Viết revision policy và đánh giá tác động tới population/claim.
-2. **New cloud account:** A13 được xác định chứa dữ liệu học viên. Chọn requirement applicability và bộ tests cần bổ sung.
-3. **False positive:** scanner báo blocking CVE nhưng package không được load vào runtime; yêu cầu evidence chứng minh disposition mà không chỉ dựa vào comment.
-4. **Feature flag bypass:** release artifact D1 được duyệt nhưng một flag ở production bật chức năng nhạy cảm; xác định release assurance gap.
-5. **Emergency misuse:** một normal deploy được dán nhãn emergency để bỏ review; thiết kế thủ tục phát hiện và xử lý.
-6. **Vendor attestation:** SaaS cung cấp report chỉ bao phủ nền tảng chung, không bao phủ tenant config; bổ sung responsibility mapping.
-7. **Detection blind spot:** SIEM ingest được event nhưng case không tạo; thiết kế synthetic path, loại false negative và retest.
-8. **Rollback incompatibility:** code rollback nhưng schema dữ liệu đã thay; xác định recovery evidence và risk.
-9. **Examiner challenge:** reviewer yêu cầu giải thích vì sao `37 PASS / 48` không phải compliance rate; dùng population units để bảo vệ kết luận.
-10. **Assurance case:** viết một top-level claim có subclaims/evidence/counterevidence và quyết định không thể tuyên bố đạt.
-11. **Control redesign:** đề xuất một guardrail có thể ngăn DEP-011 và tìm ít nhất hai đường bypass còn cần giám sát.
-12. **Risk acceptance limits:** viết quyết định quản trị tạm cho một gap, ghi rõ source obligation nào chưa thể tự miễn và khi nào phải retest.
+1. **Late event:** post-report, cloud audit delivers an extra October grant. Write a revision policy and assess population/claim impact.
+2. **New cloud account:** A13 is found to hold student data. Determine requirement applicability and tests to add.
+3. **False positive:** scanner flags a blocking CVE while the package never loads at runtime; specify proving evidence beyond comments.
+4. **Feature flag bypass:** approved release artifact D1 has a production flag enabling a sensitive feature; identify the release assurance gap.
+5. **Emergency misuse:** a normal deploy is labeled emergency to skip reviews; design detection and response steps.
+6. **Vendor attestation:** SaaS report covers shared platform only, omitting tenant configs; expand responsibility mapping.
+7. **Detection blind spot:** SIEM ingests events yet fails to create cases; design synthetic paths, eliminate false negatives, and retest.
+8. **Rollback incompatibility:** code rolls back while DB schema already changed; define recovery evidence and risks.
+9. **Examiner challenge:** reviewer asks why `37 PASS / 48` isn't a compliance rate; defend conclusions using population units.
+10. **Assurance case:** write a top-level claim with subclaims/evidence/counterevidence concluding non-compliance.
+11. **Control redesign:** propose a guardrail preventing DEP-011 and find at least two remaining bypass paths to monitor.
+12. **Risk acceptance limits:** draft a temporary governance decision for a gap, citing which obligations cannot be self-waived and when retesting must occur.
 
-## 40. Checklist cuối trước khi gửi report
+## 40. Final Pre-Submission Checklist
 
-- [ ] Assessment ID, mục tiêu và thẩm quyền đánh giá rõ.
-- [ ] Nguồn requirement, version, applicability và kỳ đánh giá được ghi.
-- [ ] Population từ nguồn execution/asset discovery đã đối chiếu độc lập.
-- [ ] Những assets chưa xác định như A13 được ghi, không bị che.
-- [ ] Workpapers liên kết test IDs với evidence source, subject và thời gian.
-- [ ] Đã thử đúng positive/negative/bypass/failure modes theo rủi ro.
-- [ ] PASS, FAIL, INCONCLUSIVE và N/A được phân loại có căn cứ.
-- [ ] Không dùng exception để hợp thức hóa technical FAIL.
-- [ ] Findings có criterion, condition, scope, risk và evidence refs.
-- [ ] Risk severity được review theo bối cảnh, không chỉ theo số tool.
-- [ ] Reviewer kiểm tra data quality, sampling và kết luận không vượt evidence.
-- [ ] Management response và disagreement được xử lý có audit trail.
-- [ ] Remediation owner, thời hạn và tiêu chí retest được ghi.
-- [ ] Report có limitations, phần chưa biết và khả năng restatement.
-- [ ] Evidence được bảo vệ, không chứa secret/PII thật và có retention.
-- [ ] Các kiểm soát có thể được nối sang continuous assurance phù hợp.
+- [ ] Assessment ID, objectives, and assessment authority are explicit.
+- [ ] Requirement sources, versions, applicability, and period are recorded.
+- [ ] Populations from execution/asset discovery reconciled independently.
+- [ ] Unclassified assets like A13 are logged, never hidden.
+- [ ] Workpapers bind test IDs to evidence sources, subjects, and timestamps.
+- [ ] Risk-appropriate positive/negative/bypass/failure modes tested.
+- [ ] PASS, FAIL, INCONCLUSIVE, and N/A classified with justification.
+- [ ] Exceptions never used to legitimize technical FAILs.
+- [ ] Findings specify criteria, conditions, scope, risks, and evidence refs.
+- [ ] Risk severity reviewed in context, not solely from tool numbers.
+- [ ] Reviewer checked data quality, sampling, and avoided exceeding evidence.
+- [ ] Management responses and disagreements handled with audit trails.
+- [ ] Remediation owners, deadlines, and retest criteria recorded.
+- [ ] Report states limitations, unknowns, and restatement capability.
+- [ ] Evidence protected, free of real secrets/PII, with retention rules.
+- [ ] Controls link cleanly into ongoing continuous assurance.
 
-## 41. Ghi nhớ
+## 41. Key Takeaways
 
-**Chạy assurance assessment** không phải thực hiện thật nhiều phép quét rồi xuất báo cáo màu xanh. Đó là quy trình **đặt câu hỏi đúng về mục tiêu bảo mật, xác định tiêu chí và phạm vi, thu evidence đáng tin, thử các điều kiện có thể bác bỏ, phân loại kết quả trung thực và đưa ra quyết định có trách nhiệm**.
+**Running an assurance assessment** does not mean running tons of scans and exporting green reports. It means **asking the right questions about security objectives, setting clear criteria and scope, collecting trustworthy evidence, testing falsification conditions, classifying results honestly, and driving accountable decisions**.
 
-Chuỗi cốt lõi:
+Core chain:
 
-**Objectives + requirements → risk scenarios → scope/population → test plan → evidence request/quality → execution + negative/bypass tests → PASS/FAIL/INCONCLUSIVE → findings/risk → claim–argument–evidence → management decision → remediation/retest → continuous assurance.**
+**Objectives + requirements → risk scenarios → scope/population → test plan → evidence requests/quality → execution + negative/bypass tests → PASS/FAIL/INCONCLUSIVE → findings/risk → claim–argument–evidence → management decisions → remediation/retest → continuous assurance.**
 
-Trong **SECURITY_SECURITY_ASSURANCE**, một báo cáo tốt có thể nói **những gì đã chứng minh, những gì đã bị bác bỏ, những gì chưa đủ bằng chứng, vì sao các giới hạn đó quan trọng và ai sẽ xử lý tiếp**. Khi một phát hiện đã được khắc phục, hãy **kiểm tra lại trạng thái thực và lưu bằng chứng**, thay vì chỉ chấp nhận lời nói “đã sửa”.
+In **SECURITY_SECURITY_ASSURANCE**, a strong report articulates **what was proven, what was refuted, what lacked sufficient evidence, why those limitations matter, and who acts next**. Once a finding is fixed, **re-verify actual state and archive evidence**, rather than accepting "fixed" on faith.
 
-Đối với bài lab EduNova, các kết quả FAIL và UNKNOWN không phải thất bại của người học. **Nhận diện chính xác chúng, giữ đúng scope và đưa ra quyết định có bằng chứng mới là kết quả học tập quan trọng nhất.**
+For the EduNova lab, FAIL and UNKNOWN outcomes are not learner failures. **Identifying them accurately, bounding scope honestly, and making evidence-backed decisions are the primary learning outcomes.**

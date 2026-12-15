@@ -1,23 +1,23 @@
-# Kiểm tra relationship server-side — Thực thi phân quyền dựa trên quan hệ tại máy chủ
+# Server-side relationship checks — Enforcing relationship-based access control on the server
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, hệ thống cần quyết định một **principal** có được thực hiện **action** trên **resource** theo **context** hiện hành hay không. Bài **Kiểm tra relationship server-side**, thuộc chương **Relationship-based**, tập trung vào việc sử dụng các quan hệ giữa người dùng, nhóm, tổ chức, dự án và đối tượng để đưa ra quyết định quyền, rồi **thực thi quyết định tại server** thay vì tin giao diện hoặc dữ liệu do client tự khai.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, the system must decide whether a **principal** may perform an **action** on a **resource** under the current **context**. This lesson, **Server-side relationship checks**, belonging to the **Relationship-based** chapter, focuses on using relationships among users, groups, organizations, projects, and objects to reach an authorization decision, and then **enforcing that decision on the server** instead of trusting the UI or client-claimed data.
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích **Relationship-Based Access Control (ReBAC)** và phân biệt **quan hệ** với **permission/action** và **role binding**.
-2. Mô hình hóa quan hệ trực tiếp, gián tiếp, nhóm lồng nhau và kế thừa qua tài nguyên bằng graph hoặc relationship tuples có phạm vi tenant.
-3. Xây đường kiểm tra server-side từ xác thực chủ thể, tải resource thật, truy vấn relationship, đánh giá chính sách cho đến PEP chặn/thực thi.
-4. Nhận biết rủi ro khi tin **ownerId, memberIds, parentId, tenantId** từ client hoặc khi cho tự tạo relationship mà không kiểm tra quyền quản lý.
-5. Thiết kế đánh giá có giới hạn vòng lặp, chiều sâu, phiên bản dữ liệu và quy tắc xử lý quan hệ thiếu/cũ, đồng thời kết hợp RBAC, ABAC và DENY.
-6. Kiểm thử BOLA/IDOR, leo thang qua group/share, truy cập chéo tenant, vòng lặp graph, thu hồi quyền và TOCTOU trong API, batch, search và job bất đồng bộ.
+1. Explain **Relationship-Based Access Control (ReBAC)** and distinguish **relationships** from **permissions/actions** and **role bindings**.
+2. Model direct, indirect, nested-group, and resource-inherited relationships using graphs or tenant-scoped relationship tuples.
+3. Build a server-side check pipeline from subject authentication, loading real resources, querying relationships, and policy evaluation to PEP blocking/execution.
+4. Recognize risks when trusting **ownerId, memberIds, parentId, tenantId** from clients or allowing self-creation of relationships without management checks.
+5. Design bounded evaluation with cycle limits, depth limits, data versioning, and rules for missing/stale relationships while combining RBAC, ABAC, and DENY.
+6. Test BOLA/IDOR, escalation via groups/shares, cross-tenant access, graph cycles, permission revocation, and TOCTOU across APIs, batches, search, and async jobs.
 
-## 1. ReBAC trả lời câu hỏi nào?
+## 1. What question does ReBAC answer?
 
-**Relationship-Based Access Control (ReBAC)** quyết định quyền dựa trên **quan hệ được xác minh giữa chủ thể và tài nguyên**, có thể qua các nút trung gian như team, group, workspace, project hoặc folder.
+**Relationship-Based Access Control (ReBAC)** decides permissions based on **verified relationships between a subject and a resource**, possibly through intermediate nodes such as teams, groups, workspaces, projects, or folders.
 
-Ví dụ:
+Example:
 
 ~~~text
 usr-an --member_of--> group-finance
@@ -25,11 +25,11 @@ group-finance --viewer_of--> folder-budget
 folder-budget --parent_of--> document-budget-81
 ~~~
 
-Nếu chính sách định nghĩa **viewer trên folder** được quyền đọc tài liệu con, user An có thể đọc **document-budget-81** thông qua chuỗi quan hệ này. Tuy nhiên, graph chỉ cung cấp **bằng chứng về quan hệ**; quyền cuối cùng còn phụ thuộc action, tenant, trạng thái tài nguyên, điều kiện ABAC và chính sách kế thừa.
+If policy defines that **viewer on a folder** has read permission on child documents, user An can read **document-budget-81** through this relationship chain. However, the graph supplies only **relationship evidence**; the final permission also depends on action, tenant, resource state, ABAC conditions, and inheritance policy.
 
-ReBAC thường phù hợp với hệ thống cộng tác, chia sẻ tài liệu, quản lý dự án, tổ chức nhiều tầng và sản phẩm có quyền phát sinh từ những quan hệ động.
+ReBAC generally suits collaboration systems, document sharing, project management, multi-tier organizations, and products where permissions emerge from dynamic relationships.
 
-Một phép kiểm tra đúng cần biểu diễn đầy đủ:
+A proper check must express all parameters:
 
 ~~~text
 canAccess(
@@ -41,29 +41,29 @@ canAccess(
     -> PERMIT | DENY | NOT_APPLICABLE | INDETERMINATE
 ~~~
 
-**Quan hệ không đồng nghĩa permission.** User có quan hệ **member** với project không mặc nhiên được **delete** mọi tài liệu của project. Phải định nghĩa **relation nào cấp action nào**, trên phạm vi nào.
+**A relationship does not equal a permission.** A user with a **member** relationship to a project is not inherently allowed to **delete** every document in the project. You must specify **which relation grants which action**, and within what scope.
 
-### 1.1. So sánh ReBAC, RBAC và ABAC
+### 1.1. Comparing ReBAC, RBAC, and ABAC
 
-| Mô hình | Đặc điểm trung tâm | Ví dụ |
+| Model | Core characteristic | Example |
 | --- | --- | --- |
-| **RBAC** | Principal được gán role; role chứa permission | usr-an là project_editor tại project-7 |
-| **ABAC** | Quyền còn phụ thuộc thuộc tính và điều kiện | Chỉ export khi MFA hợp lệ, tài liệu không bị khóa |
-| **ReBAC** | Quyền được suy từ chuỗi quan hệ giữa các đối tượng | An là thành viên group được chia sẻ folder chứa tài liệu |
-| **ACL trực tiếp** | Liệt kê ai có quan hệ/permission trên object | doc-81 có viewer là usr-an |
-| **Scope** | Giới hạn tập tài nguyên mà grant/role/quan hệ bao phủ | Quyền viewer ở project-7 thuộc tenant north |
+| **RBAC** | Principal is assigned a role; role contains permissions | `usr-an` is `project_editor` on `project-7` |
+| **ABAC** | Permission also depends on attributes and conditions | Export only with valid MFA and unlocked document |
+| **ReBAC** | Permission derived from relationship chains among objects | An is a member of a group shared on the folder containing the doc |
+| **Direct ACL** | Lists who has a relationship/permission on an object | `doc-81` has viewer `usr-an` |
+| **Scope** | Bounds the set of resources covered by a grant/role/relation | Viewer permission on `project-7` in tenant `north` |
 
-Các mô hình có thể **kết hợp**. Một graph ReBAC có thể biểu diễn nhóm và tổ chức, rồi policy ABAC kiểm tra **classification**, **legalHold**, **MFA** hoặc **device posture** trước khi PERMIT.
+Models can **combine**. A ReBAC graph can represent groups and organizations, and then an ABAC policy checks **classification**, **legalHold**, **MFA**, or **device posture** before issuing PERMIT.
 
-## 2. Mô hình hóa relationship bằng tuple
+## 2. Modeling relationships with tuples
 
-Một cách phổ biến là biểu diễn quan hệ dưới dạng:
+A common approach represents relationships as:
 
 ~~~text
 object#relation@subject
 ~~~
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ~~~text
 group:finance#member@user:usr-an
@@ -73,19 +73,19 @@ document:doc-81#parent@folder:folder-7
 folder:folder-7#viewer@group:finance
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **group:finance#member@user:usr-an:** An là thành viên của nhóm finance.
-- **project:project-7#viewer@group:finance:** nhóm finance có quan hệ viewer tại project-7.
-- **document:doc-81#editor@user:usr-binh:** Bình có quan hệ editor trực tiếp trên doc-81.
-- **document:doc-81#parent@folder:folder-7:** doc-81 nằm dưới folder-7.
-- **folder:folder-7#viewer@group:finance:** group finance là viewer ở folder-7.
+- **group:finance#member@user:usr-an:** An is a member of the finance group.
+- **project:project-7#viewer@group:finance:** the finance group has a viewer relation on project-7.
+- **document:doc-81#editor@user:usr-binh:** Bình has a direct editor relation on doc-81.
+- **document:doc-81#parent@folder:folder-7:** doc-81 resides under folder-7.
+- **folder:folder-7#viewer@group:finance:** the finance group is a viewer on folder-7.
 
-Đây là **cú pháp học thuật** để minh họa tuple; không phải tuyên bố về DSL của một engine cụ thể. Những hệ thống graph authorization khác nhau có cú pháp, ngữ nghĩa userset, xử lý subject relation và consistency token riêng.
+This is an **academic syntax** to illustrate tuples; it is not a statement about the DSL of any specific engine. Different graph authorization systems have their own syntax, userset semantics, subject-relation handling, and consistency tokens.
 
-### 2.1. Một tuple chưa đủ mô tả toàn bộ quyền
+### 2.1. A bare tuple is insufficient to describe full permissions
 
-Một tuple chỉ có object, relation và subject thường chưa đủ cho môi trường đa tenant hoặc lifecycle. Bản ghi thực tế có thể cần:
+A tuple containing only object, relation, and subject is usually insufficient for multi-tenant environments or lifecycles. A real record may require:
 
 ~~~json
 {
@@ -108,70 +108,70 @@ Một tuple chỉ có object, relation và subject thường chưa đủ cho mô
 }
 ~~~
 
-Không nhất thiết mọi engine lưu những trường này cùng một bảng, nhưng **tenant, version, nguồn cấp, trạng thái và độ mới** phải có nguồn tin cậy để đánh giá và kiểm toán khi cần.
+Not every engine stores these fields in a single table, yet **tenant, version, grantor, status, and freshness** must come from trusted sources for evaluation and auditing when needed.
 
-**Không cho client tự gửi tuple rồi coi nó là relationship đang tồn tại.** Quan hệ cấp quyền cần được ghi và xác minh bởi hệ thống có thẩm quyền.
+**Never let clients submit tuples and treat them as existing relationships.** Permission-granting relationships must be written and verified by an authoritative system.
 
-## 3. Từ relationship sang permission cần chính sách tường minh
+## 3. From relationship to permission requires explicit policy
 
-Giả sử ứng dụng tài liệu định nghĩa bảng:
+Suppose a document app defines this table:
 
-| Relation đối với document/folder | document.read | document.update | document.delete |
+| Relation to document/folder | `document.read` | `document.update` | `document.delete` |
 | --- | --- | --- | --- |
-| **viewer** | Có thể cho phép | Không | Không |
-| **editor** | Có thể cho phép | Có thể cho phép | Không mặc định |
-| **owner** | Có thể cho phép | Có thể cho phép | Có thể cho phép theo policy |
-| **blocked** | Từ chối theo rule ưu tiên | Từ chối | Từ chối |
-| **parent** | Chỉ mô tả cấu trúc | Không tự cấp quyền | Không tự cấp quyền |
-| **member** của group | Chỉ là quan hệ thành viên | Phụ thuộc grant ở object/folder | Phụ thuộc grant ở object/folder |
+| **viewer** | May permit | No | No |
+| **editor** | May permit | May permit | Not by default |
+| **owner** | May permit | May permit | May permit per policy |
+| **blocked** | Denies per precedence rule | Denies | Denies |
+| **parent** | Structural description only | Does not grant access | Does not grant access |
+| **member** of group | Membership relation only | Depends on object/folder grants | Depends on object/folder grants |
 
-Từ **có thể cho phép** nhấn mạnh đây là **một nguồn ALLOW ứng viên**, chưa phải quyết định cuối. User có thể không còn active, resource có thể thuộc tenant khác, có rule DENY hoặc tài liệu đang chịu legal hold.
+The phrase **may permit** stresses that this is a **candidate ALLOW source**, not the final decision. The user might be inactive, the resource might belong to another tenant, a DENY rule might exist, or the document might be under legal hold.
 
-Ví dụ chính sách:
+Example policy:
 
 ~~~text
 PERMIT document.update WHEN
     principal.active
-    AND principal có membership tenant/resource hợp lệ
+    AND principal holds valid tenant/resource membership
     AND (
         direct_relation(document, principal, editor)
         OR direct_relation(document, principal, owner)
         OR allowed_inherited_relation(document.parent, principal, editor)
     )
     AND resource.locked == false
-    AND không có DENY áp dụng
+    AND no applicable DENY exists
 ~~~
 
-Đường quan hệ nào được chấp nhận, có kế thừa qua bao nhiêu cấp, **relation editor của folder** có áp dụng cho document con không đều phải được định nghĩa rõ.
+Which relationship paths are accepted, across how many levels they inherit, and whether a **folder editor relation** applies to child documents must all be explicitly defined.
 
-### 3.1. Tính kế thừa không phải mặc định
+### 3.1. Inheritance is not automatic by default
 
-Một tài liệu thuộc folder không tự có nghĩa mọi quyền folder đều được kế thừa. Phân biệt:
+A document belonging to a folder does not automatically mean every folder right is inherited. Distinguish:
 
-- **Containment:** folder chứa document.
-- **Relationship grant:** user hoặc group có quan hệ viewer/editor với folder.
-- **Inheritance rule:** policy cho phép quan hệ ở folder áp dụng xuống document con với những action nhất định.
+- **Containment:** folder contains document.
+- **Relationship grant:** user or group holds a viewer/editor relation to the folder.
+- **Inheritance rule:** policy allows folder relations to apply down to child documents for specific actions.
 
-Nếu thiếu **inheritance rule**, một tuple parent chỉ biểu diễn **cấu trúc dữ liệu**, không phải bằng chứng quyền.
+Without an **inheritance rule**, a parent tuple represents only **data structure**, not proof of permission.
 
-### 3.2. Direct relation và đường gián tiếp
+### 3.2. Direct relations and indirect paths
 
 ~~~mermaid
 flowchart TD
     U["User: usr-an"] -->|"member"| G["Group: finance"]
     G -->|"viewer"| F["Folder: budget"]
-    F -->|"parent của"| D["Document: doc-81"]
-    U -->|"owner trực tiếp"| D2["Document: doc-82"]
-    G -->|"member lồng"| G2["Group: department"]
+    F -->|"parent of"| D["Document: doc-81"]
+    U -->|"direct owner"| D2["Document: doc-82"]
+    G -->|"nested member"| G2["Group: department"]
     G2 -->|"editor"| P["Project: proj-7"]
-    P -->|"chứa theo model"| D3["Document: doc-83"]
+    P -->|"contains per model"| D3["Document: doc-83"]
 ~~~
 
-Một chính sách có thể chấp nhận cả đường trực tiếp và đường gián tiếp qua group/project/folder, nhưng phải xác định **loại cạnh** nào có tác dụng cấp quyền. Một liên kết **document references task** không thể tùy tiện được coi như quan hệ parent để mở quyền truy cập.
+A policy may accept both direct and indirect paths via groups/projects/folders, yet must specify **which edge types** grant permissions. A **document references task** link cannot arbitrarily be treated as a parent relationship to open access.
 
-## 4. Multi-tenant: quan hệ phải nằm đúng ranh giới
+## 4. Multi-tenant: relationships must stay inside boundaries
 
-Giả sử user An được gán viewer của group finance trong tenant **north**, còn document **doc-s-99** thuộc **south**. Một tìm kiếm graph trả thấy tên group giống nhau ở south không có nghĩa An được quyền tại south.
+Suppose user An is assigned viewer of the finance group in tenant **north**, while document **doc-s-99** belongs to **south**. A graph lookup finding an identical group name in south does not mean An has permissions in south.
 
 ~~~text
 tenant north:
@@ -179,25 +179,25 @@ tenant north:
   folder:budget#viewer@group:finance
 
 tenant south:
-  group:finance (ID hoặc tên hiển thị có thể trùng)
-  document:doc-s-99 thuộc tenant south
+  group:finance (ID or display name may collide)
+  document:doc-s-99 belongs to tenant south
 
-Không được ghép những cạnh ở hai tenant để tạo đường ALLOW.
+Never join edges across two tenants to form an ALLOW path.
 ~~~
 
-Yêu cầu tối thiểu:
+Minimum requirements:
 
-1. Principal được xác thực; membership tenant hiện hành được kiểm tra.
-2. **Tenant thực** của resource được tải từ database hoặc PIP có thẩm quyền.
-3. Các tuple được dùng để suy quyền có **tenant/scope nhất quán** với resource và relationship schema.
-4. Các ID được chuẩn hóa/kết hợp với namespace/tenant khi cần để tránh nhầm trùng ID.
-5. Nếu hỗ trợ chia sẻ **xuyên tenant**, phải có policy và loại cạnh riêng, không phải tự bỏ tenant filter để tiện truy vấn.
+1. Principal is authenticated; active tenant membership is verified.
+2. The resource's **actual tenant** is loaded from the database or an authoritative PIP.
+3. Tuples used to derive permissions have **consistent tenant/scope** with the resource and relationship schema.
+4. IDs are canonicalized/qualified with namespace/tenant where needed to prevent ID collisions.
+5. If **cross-tenant** sharing is supported, build dedicated policies and edge types instead of dropping tenant filters for query convenience.
 
-Một user có role **admin** tại north cũng không tự có quyền quản trị các relationship của south.
+A user with an **admin** role in north also does not inherently gain permission to manage south's relationships.
 
-### 4.1. Không tin tenantId hoặc ownerId trong request
+### 4.1. Never trust tenantId or ownerId in requests
 
-Ví dụ client gửi:
+Example client request:
 
 ~~~http
 GET /api/tenants/north/documents/doc-s-99 HTTP/1.1
@@ -206,36 +206,36 @@ X-Resource-Tenant: north
 X-Owner-Id: usr-an
 ~~~
 
-Đường dẫn và header là **dữ liệu do người gọi có thể điều khiển**, không chứng minh doc-s-99 thuộc north hoặc thuộc quyền sở hữu của An. Server phải tải metadata thật theo ID và tenant/ràng buộc có thẩm quyền, sau đó quyết định.
+Paths and headers are **caller-controlled data**, proving neither that `doc-s-99` belongs to north nor that An owns it. The server must load real metadata by ID and authoritative tenant/scope constraints, then decide.
 
-Nếu không được phép tiết lộ tài liệu tồn tại, endpoint có thể trả **404** thay vì **403** theo policy, nhưng vẫn phải bảo đảm không đọc/trả resource trái quyền.
+If disclosing document existence is disallowed, the endpoint may return **404** instead of **403** per policy, while still ensuring no unauthorized resource is read or returned.
 
-## 5. Quan hệ và trust boundary của client–server
+## 5. Relationships and the client–server trust boundary
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~typescript
-// SAI: caller tự khai mối quan hệ cấp quyền.
+// WRONG: caller self-declares permission-granting relationship.
 if (request.body.isOwner || request.body.relationship === "editor") {
   await updateDocument(request.body.documentId, request.body.patch);
 }
 ~~~
 
-Tương tự, việc UI hiển thị nút **Edit** vì đã tải một lần danh sách thành viên không phải quyết định phân quyền có thể tin cậy cho API ghi.
+Similarly, the UI displaying an **Edit** button because it once fetched a member list is not a trustworthy authorization decision for a write API.
 
-Nguyên tắc:
+Principles:
 
-- **Client chỉ yêu cầu action, chọn ID hoặc đề nghị tạo/xóa quan hệ**.
-- **Server xác thực actor**, xác minh resource thật và dữ liệu graph.
-- **PDP/authorization service** đánh giá policy và relation theo nguồn tin cậy.
-- **PEP/route handler** chỉ thực thi khi có **PERMIT hợp lệ cho đúng principal–action–resource–context**.
-- **Audit** ghi cả kết quả quyết định và kết quả thực thi/commit.
+- **Clients only request actions, select IDs, or propose creating/deleting relationships**.
+- **The server authenticates the actor**, verifies the real resource and graph data.
+- **The PDP/authorization service** evaluates policies and relations from trusted sources.
+- **The PEP/route handler** executes only with a **valid PERMIT for the exact principal–action–resource–context**.
+- **Auditing** records both the decision result and the execution/commit outcome.
 
-**Graph traverse phía client chỉ phục vụ UI/UX**, không phải lớp bảo vệ. Client có thể sửa JavaScript, gọi API trực tiếp, đổi object ID hoặc thao túng request body.
+**Client-side graph traversal serves UI/UX only**, not security protection. Clients can modify JavaScript, call APIs directly, swap object IDs, or tamper with request bodies.
 
-## 6. Vòng đời một request kiểm tra relationship tại server
+## 6. Lifecycle of a server-side relationship check request
 
-Một luồng an toàn:
+A secure flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -247,54 +247,54 @@ sequenceDiagram
     participant L as Audit
 
     C->>E: PATCH /documents/doc-81
-    E->>E: Xác thực principal từ session
-    E->>R: Tải doc-81 và tenant, parent, trạng thái thật
-    R-->>E: Resource metadata có thẩm quyền
+    E->>E: Authenticate principal from session
+    E->>R: Load doc-81 and real tenant, parent, state
+    R-->>E: Authoritative resource metadata
     E->>P: Check(user, document.update, doc-81, context)
-    P->>R: Relationship graph, group, policy, ABAC
-    R-->>P: Snapshot/version và các tuple liên quan
-    P-->>E: PERMIT hoặc không PERMIT
-    alt PERMIT hợp lệ
-        E->>D: Conditional UPDATE trong scope/transaction
-        D-->>E: committed hoặc conflict
+    P->>R: Relationship graph, groups, policy, ABAC
+    R-->>P: Snapshot/version and relevant tuples
+    P-->>E: PERMIT or non-PERMIT
+    alt Valid PERMIT
+        E->>D: Conditional UPDATE within scope/transaction
+        D-->>E: committed or conflict
     else DENY / NOT_APPLICABLE / INDETERMINATE
-        E->>E: Không thực thi mutation
+        E->>E: Do not execute mutation
     end
     E->>L: actor/action/resource/decision/outcome
-    E-->>C: Response theo hợp đồng API
+    E-->>C: Response per API contract
 ~~~
 
-Trong kiến trúc thực, **PIP** có thể là service tra resource/membership, còn relationship engine cũng có thể là PDP; không nhất thiết ba thành phần tồn tại ở ba process khác nhau. Điều quan trọng là **mỗi nguồn dữ liệu biết ai có quyền cung cấp và cập nhật nó**.
+In real architectures, **PIP** may be a resource/membership lookup service, and the relationship engine may also serve as the PDP; the three components need not run in three separate processes. What matters is that **each data source knows who is authorized to supply and update it**.
 
-### 6.1. Các bước bắt buộc ở PEP
+### 6.1. Mandatory steps at the PEP
 
-1. **Authenticate:** xác định principal từ token/session có issuer, audience, expiry và chữ ký hợp lệ hoặc cơ chế tương đương.
-2. **Resolve action:** ánh xạ **PATCH document** thành action cụ thể **document.update**, không tin chuỗi action tự khai trong body.
-3. **Resolve resource:** xác minh ID, tenant, parent, owner, trạng thái của đúng object từ nguồn server.
-4. **Evaluate:** hỏi PDP về quyền đối với principal, action, resource, context và scope.
-5. **Enforce:** chặn nếu kết quả không phải PERMIT đáng tin hoặc nghĩa vụ bắt buộc không thể thực hiện.
-6. **Execute safely:** dùng transaction/conditional write và kiểm tra lại các điều kiện liên quan ở điểm commit theo cam kết nhất quán.
-7. **Audit:** phân biệt authorization decision, enforcement outcome và business execution outcome.
+1. **Authenticate:** identify the principal from a token/session with valid issuer, audience, expiry, and signature, or an equivalent mechanism.
+2. **Resolve action:** map **PATCH document** to the specific action **document.update**, never trusting an action string claimed in the body.
+3. **Resolve resource:** verify ID, tenant, parent, owner, and state of the exact object from server sources.
+4. **Evaluate:** query the PDP regarding permission for principal, action, resource, context, and scope.
+5. **Enforce:** block if the result is not a trusted PERMIT or mandatory obligations cannot be fulfilled.
+6. **Execute safely:** use transactions/conditional writes and re-verify relevant conditions at commit time per consistency commitments.
+7. **Audit:** distinguish authorization decision, enforcement outcome, and business execution outcome.
 
-Điểm quan trọng: **một PERMIT cho document.read không dùng lại cho document.update**; một PERMIT cho doc-81 không tự cho phép sửa doc-82.
+Crucial point: **a PERMIT for `document.read` cannot be reused for `document.update`**; a PERMIT for `doc-81` never authorizes editing `doc-82`.
 
-### 6.2. PEP, PDP, PIP và PAP
+### 6.2. PEP, PDP, PIP, and PAP
 
-| Thành phần | Vai trò trong ReBAC |
+| Component | Role in ReBAC |
 | --- | --- |
-| **PEP** | Chặn/cho phép action tại server và thực thi các obligations |
-| **PDP** | Đánh giá liệu chuỗi relation hợp lệ có tạo permission cho action này không |
-| **PIP** | Cung cấp tuple, membership, ancestry, trạng thái object/tenant và thuộc tính ABAC |
-| **PAP** | Quy định và phát hành policy ánh xạ relation → permission; kiểm soát quyền thay đổi graph |
-| **Resource store** | Nguồn metadata thực của resource; có thể chính là một PIP |
-| **Relationship store** | Lưu quan hệ đã được cấp qua API/workflow có thẩm quyền |
-| **Audit pipeline** | Chứng minh quan hệ nào được dùng, policy version và kết quả đã thực thi |
+| **PEP** | Blocks/allows actions on the server and enforces obligations |
+| **PDP** | Evaluates whether a valid relation chain yields permission for this action |
+| **PIP** | Supplies tuples, memberships, ancestry, object/tenant state, and ABAC attributes |
+| **PAP** | Defines and publishes relation → permission policies; controls graph modification rights |
+| **Resource store** | Source of truth for resource metadata; can itself act as a PIP |
+| **Relationship store** | Stores relationships granted via authoritative APIs/workflows |
+| **Audit pipeline** | Proves which relationships were used, policy version, and execution outcome |
 
-Không suy rằng **relationship store** tự an toàn vì đang ở backend. Một API quản lý graph thiếu kiểm tra actor cũng có thể tạo quan hệ giả, rồi mọi request sau trở thành PERMIT “hợp lệ” theo dữ liệu đã bị đầu độc.
+Never assume the **relationship store** is automatically safe just because it runs on the backend. A graph-management API lacking actor checks can create forged relationships, making all subsequent requests "validly" PERMIT against poisoned data.
 
-## 7. Tạo/xóa relationship là hành động cần phân quyền riêng
+## 7. Creating/deleting relationships requires separate authorization
 
-Một endpoint quản lý chia sẻ:
+A sharing management endpoint:
 
 ~~~http
 POST /api/tenants/north/documents/doc-81/relationships HTTP/1.1
@@ -308,29 +308,29 @@ Content-Type: application/json
 }
 ~~~
 
-Không được tự động ghi tuple chỉ vì caller đã đăng nhập hoặc có quyền đọc document.
+Never automatically write a tuple merely because the caller is logged in or holds read access to the document.
 
-Server phải:
+The server must:
 
-1. Xác minh caller có **document.share** hoặc **relationship.manage** trong đúng scope doc-81, không chỉ có **document.read**.
-2. Tải doc-81 và tenant thực; kiểm tra subject được cấp có tồn tại và được phép nhận quyền theo policy.
-3. Kiểm tra relation được hỗ trợ, ví dụ viewer/editor, và actor có được cấp relation đó không; tránh editor tự cấp owner nếu không có quyền.
-4. Chặn việc tạo cạnh vượt tenant nếu không có cơ chế chia sẻ xuyên tenant được phê duyệt.
-5. Kiểm tra bất biến graph: không tạo parent cycle, không chuyển owner/tenant sai workflow, không vượt scope.
-6. Ghi tuple trong transaction có kiểm tra version/idempotency, audit actor–subject–object–relation–scope–reason.
-7. Phát sự kiện invalidation cho PDP/PEP/cache/search và kiểm tra trạng thái lan truyền theo SLA.
+1. Verify the caller has **document.share** or **relationship.manage** in the exact scope of `doc-81`, not merely **document.read**.
+2. Load `doc-81` and its real tenant; verify the target subject exists and is eligible to receive access per policy.
+3. Check that the relation is supported (e.g., viewer/editor) and the actor is allowed to grant that relation; prevent editors from granting `owner` without authority.
+4. Block creating cross-tenant edges unless an approved cross-tenant sharing mechanism applies.
+5. Check graph invariants: no parent cycles, no workflow-bypassing owner/tenant transfers, no scope violations.
+6. Write the tuple in a transaction with version/idempotency checks, auditing actor–subject–object–relation–scope–reason.
+7. Emit invalidation events for PDP/PEP/caches/search and monitor propagation state per SLA.
 
-**Quyền quản lý quan hệ thường khác quyền sử dụng tài nguyên.** Người có thể sửa nội dung document không mặc nhiên được cấp thêm owner, xóa toàn bộ ACL hoặc thay tenant.
+**Permission to manage relationships differs from permission to use resources.** Someone permitted to edit document content cannot automatically add owners, wipe all ACLs, or change tenants.
 
-### 7.1. Revoke và xóa group membership
+### 7.1. Revoking and removing group membership
 
-Thu hồi quan hệ:
+Revoking a relationship:
 
 ~~~text
 group:finance#member@user:usr-an   -> revoked
 ~~~
 
-có thể làm mất quyền qua nhiều document/project. Tuy nhiên user có thể vẫn nhận cùng permission từ:
+can remove permissions across many documents/projects. Yet the user may still receive the same permission from:
 
 ~~~text
 document:doc-81#viewer@user:usr-an
@@ -338,17 +338,17 @@ group:other-group#member@user:usr-an
 folder:budget#editor@group:other-group
 ~~~
 
-**Thu hồi một tuple không chắc đã làm mất effective permission.** Sau khi revoke phải đánh giá lại các đường quan hệ còn lại và kết quả PERMIT/DENY theo policy.
+**Revoking one tuple is not guaranteed to remove effective permission.** After revocation, re-evaluate remaining relationship paths and PERMIT/DENY results per policy.
 
-### 7.2. Không dùng quan hệ cấp quyền làm workflow cấp quyền mơ hồ
+### 7.2. Do not use relationship grants as ambiguous privilege workflows
 
-Ví dụ client muốn gán **owner** cho chính nó bằng API share, hoặc chuyển document vào folder mà user là viewer để tự tạo đường truy cập. Những hành động **share, move, reparent, transfer ownership, add group membership** đều có thể mở rộng tập quyền hiệu lực. Chúng phải có permission và kiểm soát nghiệp vụ riêng, không chỉ cập nhật một cột foreign key.
+For instance, a client tries assigning **owner** to itself via the share API, or moving a document into a folder where the user is a viewer to manufacture an access path. Actions like **share, move, reparent, transfer ownership, add group membership** can all widen effective permission sets. They require dedicated permissions and business controls, not just updating a foreign key column.
 
-## 8. Truy vấn graph: đúng đường quan hệ, đúng phạm vi
+## 8. Querying the graph: right relationship paths, right scope
 
-Một graph checker phải biết **quy tắc duyệt cạnh**, không chỉ “có đường đi từ user tới document”.
+A graph checker must know **edge-traversal rules**, not merely "does a path exist from user to document?".
 
-Ví dụ:
+For example:
 
 ~~~text
 user --member--> group
@@ -356,9 +356,9 @@ group --viewer--> folder
 folder --parent-of--> document
 ~~~
 
-được chấp nhận cho document.read **chỉ khi** policy định nghĩa phép kế thừa viewer từ folder xuống document.
+is accepted for `document.read` **only when** policy defines inheriting viewer from folder down to document.
 
-Nhưng:
+However:
 
 ~~~text
 user --member--> group
@@ -366,50 +366,50 @@ group --follows--> project
 project --references--> document
 ~~~
 
-không tự cấp quyền đọc document. Quan hệ **follows/references** không phải quan hệ grant nếu policy không định nghĩa chúng.
+does not automatically grant permission to read the document. **follows/references** relations are not grant relations unless policy defines them as such.
 
-### 8.1. Vòng lặp và giới hạn duyệt
+### 8.1. Cycles and traversal limits
 
-Một group có thể chứa group khác:
+One group can contain another group:
 
 ~~~text
 group:dept#member@group:team-a
 group:team-a#member@group:dept    (cycle)
 ~~~
 
-Nếu traversal đệ quy không phát hiện chu trình, checker có thể lặp vô hạn hoặc bị DoS.
+If recursive traversal lacks cycle detection, the checker can loop forever or suffer DoS.
 
-Cần:
+Required controls:
 
-- Theo dõi **visited set** cho node/edge đã xử lý.
-- Giới hạn chiều sâu, số node/cạnh, deadline và tài nguyên tính toán.
-- Đảm bảo mọi cạnh được duyệt thuộc relation type/tenant hợp lệ.
-- Có ngữ nghĩa rõ khi truy vấn vượt giới hạn: **không PERMIT**, thường INDETERMINATE và fail closed.
-- Dùng chỉ mục, cache hoặc adjacency query tối ưu cho đường quan hệ thông dụng.
-- Không để user đưa vào một traversal DSL tùy ý để đọc raw graph hoặc dò đối tượng ẩn.
+- Track a **visited set** of processed nodes/edges.
+- Bound depth, node/edge counts, deadlines, and compute resources.
+- Ensure every traversed edge matches valid relation types and tenant.
+- Define clear semantics when a query hits limits: **never PERMIT**, typically INDETERMINATE and fail closed.
+- Use indexes, caches, or optimized adjacency queries for common paths.
+- Never allow users to submit arbitrary traversal DSLs to read raw graphs or probe hidden objects.
 
-### 8.2. ReBAC không đồng nghĩa duyệt hết đồ thị
+### 8.2. ReBAC does not mean traversing the entire graph
 
-Nhiều hệ thống cho phép biểu thức permission như **viewer = direct viewer OR group member OR parent viewer**, nhưng chỉ các cạnh được chính sách cho phép. Việc tìm tất cả node có thể tới được không chứng minh một **permission** hợp lệ.
+Many systems allow permission expressions such as **viewer = direct viewer OR group member OR parent viewer**, restricted strictly to policy-approved edges. Finding every reachable node does not prove a valid **permission**.
 
-Một rule **deny-overrides** cũng có thể chặn một đường ALLOW hợp lệ, ví dụ document đã bị khóa hoặc bị đánh dấu không cho xuất dữ liệu. Cần định nghĩa thuật toán kết hợp thay vì giả định “thấy một đường ALLOW thì bỏ qua mọi DENY”.
+A **deny-overrides** rule can also block a valid ALLOW path, such as when a document is locked or marked non-exportable. Define combining algorithms explicitly instead of assuming "finding one ALLOW path ignores every DENY".
 
-## 9. Ví dụ TypeScript: evaluator quan hệ có giới hạn và fail closed
+## 9. TypeScript example: bounded, fail-closed relationship evaluator
 
-Ví dụ này triển khai một **mô hình ReBAC giản lược**:
+This example implements a **simplified ReBAC model**:
 
-- **Tenant** có membership đã xác minh; mọi tuple dùng để cấp quyền nằm trong cùng tenant.
-- **Group membership** cho phép nhóm chứa nhóm khác, với quan hệ **group:outer#member@group:inner**.
-- **Document** có một **folder cha** đã được xác minh bởi nguồn quản lý tài nguyên.
-- Viewer, editor và owner có thể được gán trực tiếp trên document hoặc trên folder chứa document.
-- **Blocked** ở document hoặc folder thắng mọi ALLOW theo quy tắc **deny-overrides** của ví dụ.
-- Read chấp nhận viewer/editor/owner; update chấp nhận editor/owner; delete chỉ chấp nhận **owner trực tiếp trên document**, không kế thừa owner của folder.
-- Với **document.delete**, legal hold phải là false.
-- Read đối với tài liệu restricted còn cần MFA đã được xác nhận theo policy.
+- **Tenant** has verified memberships; all grant-bearing tuples reside in the same tenant.
+- **Group membership** supports nested groups with **group:outer#member@group:inner**.
+- **Document** has one **parent folder** verified by the resource authority.
+- Viewer, editor, and owner can be assigned directly on the document or on its containing folder.
+- **Blocked** on the document or folder overrides all ALLOWs under this example's **deny-overrides** rule.
+- Read accepts viewer/editor/owner; update accepts editor/owner; delete accepts only **direct owner on the document**, without inheriting folder owner.
+- For **document.delete**, `legalHold` must be false.
+- Read on restricted documents additionally requires verified MFA per policy.
 
-Đây là **semantics do bài học tự định nghĩa**, không phải cú pháp hoặc logic mặc định của một sản phẩm relationship authorization cụ thể.
+These are **lesson-defined semantics**, not the syntax or default behavior of a specific relationship authorization product.
 
-### 9.1. Các kiểu dữ liệu đáng tin cậy
+### 9.1. Trusted data types
 
 ~~~typescript
 type Action =
@@ -470,8 +470,8 @@ type VerifiedGraphSnapshot = {
 };
 
 type RequestContext = {
-  nowMs: number;           // Đồng hồ server.
-  mfaVerified: boolean;    // Đã được xác thực từ session.
+  nowMs: number;           // Server clock.
+  mfaVerified: boolean;    // Verified from session.
 };
 
 type EvaluationInput = {
@@ -484,13 +484,13 @@ type EvaluationInput = {
 };
 ~~~
 
-**Điều kiện quan trọng:** chữ **Verified** trong tên kiểu chỉ mô tả hợp đồng. Nó **không chứng minh** đối tượng đã được xác thực. Các dữ liệu phải do adapter server kiểm tra nguồn, schema runtime, tenant, trạng thái, version và tính đầy đủ trước khi gọi evaluator.
+**Critical condition:** the word **Verified** in type names describes only a contract. It **does not prove** the object was verified. Data must be checked by a server adapter for source, runtime schema, tenant, state, version, and completeness before calling the evaluator.
 
-Nếu PIP chỉ trả **một phần graph** nhưng gắn **complete=true**, evaluator có thể đưa ra kết quả sai. **complete** phải là tính chất có bảo đảm của đường đọc, không được nhận từ body của client.
+If the PIP returns **only a partial graph** yet sets **complete=true**, the evaluator can yield wrong decisions. **complete** must be a guaranteed property of the read path, never accepted from a client body.
 
-### 9.2. Truy vết membership nhóm lồng nhau
+### 9.2. Resolving nested group membership
 
-Quan hệ group thành viên có thể là:
+Group membership relations can look like:
 
 ~~~text
 group:finance#member@user:usr-an
@@ -498,7 +498,7 @@ group:department#member@group:finance
 group:regional#member@group:department
 ~~~
 
-Khi đó user An là thành viên trực tiếp của finance và gián tiếp của department, regional **nếu** policy cho phép nested membership. Hàm bên dưới dùng visited set và giới hạn xử lý để không lặp vô hạn.
+User An is then a direct member of finance and an indirect member of department and regional **if** policy permits nested membership. The function below uses a visited set and processing cap to avoid infinite loops.
 
 ~~~typescript
 function tupleActive(
@@ -533,7 +533,7 @@ function resolveGroups(
 
   while (queue.length > 0) {
     if (++visited > MAX_VISITED) {
-      // Không cho phép khi traversal vượt giới hạn bảo vệ.
+      // Do not allow when traversal exceeds safety limit.
       return null;
     }
     const subject = queue.shift()!;
@@ -560,15 +560,15 @@ function resolveGroups(
 }
 ~~~
 
-Điểm cần nhớ:
+Key takeaways:
 
-- Hàm **không** cho phép nếu graph traverse quá giới hạn; null là **không thể kết luận**, không phải nhóm rỗng đã được chứng minh.
-- Phép duyệt chỉ đi qua quan hệ **member** trên object kiểu **group** trong đúng tenant; không duyệt mọi cạnh bất kỳ.
-- Hàm dùng vòng lặp đơn giản, quét tuples nhiều lần nên không tối ưu với graph lớn. Production nên dùng adjacency index, graph query hoặc engine chuyên dụng có deadline/limit.
-- **Vòng lặp group** được chặn bởi visited set. Điều này không thay thế kiểm tra tính hợp lệ của dữ liệu graph lúc cấp quan hệ.
-- Nếu graph snapshot bị phân trang thiếu, chưa giải quyết được consistency hoặc dữ liệu bị mất, phải xử lý **INDETERMINATE/fail closed**, không trả Set rỗng như một sự thật đầy đủ.
+- The function **does not** permit if graph traversal exceeds the limit; `null` means **inconclusive**, not a proven empty group set.
+- Traversal follows only **member** relations on **group** objects within the matching tenant; it does not follow arbitrary edges.
+- The function uses simple loops scanning tuples repeatedly, which is suboptimal for large graphs. Production should use adjacency indexes, graph queries, or dedicated engines with deadlines/limits.
+- **Group cycles** are halted by the visited set. This does not replace validating graph data integrity when granting relationships.
+- If the graph snapshot is under-paginated, lacks consistency guarantees, or lost data, handle as **INDETERMINATE/fail closed** rather than returning an empty `Set` as complete truth.
 
-### 9.3. Từ quan hệ đến quyết định trên document
+### 9.3. From relationships to document decisions
 
 ~~~typescript
 function subjectMatches(
@@ -595,7 +595,7 @@ function relationCanGrant(
     case "document.update":
       return relation === "editor" || relation === "owner";
     case "document.delete":
-      // Không kế thừa quyền xóa theo folder trong policy này.
+      // Do not inherit delete permission from folder in this policy.
       return !inheritedFromFolder && relation === "owner";
   }
 }
@@ -648,7 +648,7 @@ function evaluateRelationshipAccess(
       && subjectMatches(tuple, principal.id, groups);
   });
 
-  // DENY được định nghĩa là một rào chắn bao phủ cả object lẫn folder.
+  // DENY is defined as a guard spanning both object and folder.
   if (applicable.some(tuple => tuple.relation === "blocked")) {
     return "DENY";
   }
@@ -659,7 +659,7 @@ function evaluateRelationshipAccess(
   });
   if (!hasAllow) return "NOT_APPLICABLE";
 
-  // Rào chắn ABAC độc lập với đường quan hệ.
+  // ABAC guardrail independent of relationship path.
   if (document.classification === "restricted" && !context.mfaVerified) {
     return "DENY";
   }
@@ -668,36 +668,36 @@ function evaluateRelationshipAccess(
 }
 ~~~
 
-Các hành vi minh họa:
+Illustrative behaviors:
 
-| Điều kiện | Kết quả |
+| Condition | Result |
 | --- | --- |
-| An là member của group có viewer ở folder chứa doc-81 | Có thể PERMIT document.read |
-| Cùng quan hệ viewer nhưng gọi document.update | NOT_APPLICABLE, PEP chặn |
-| An có editor trực tiếp ở doc-81 | Có thể PERMIT read/update |
-| An là owner của folder, gọi delete doc-81 | Không tự được delete theo rule ví dụ |
-| An là owner trực tiếp của doc-81, không có legal hold | Có thể PERMIT delete nếu điều kiện khác thỏa |
-| Có blocked ở document hoặc folder | DENY dù còn ALLOW |
-| Document restricted nhưng chưa MFA | DENY |
-| Graph thiếu/snapshot hết hạn | INDETERMINATE, PEP chặn |
-| User có mọi quan hệ ở north nhưng document thuộc south | DENY |
+| An is member of group with viewer on folder containing doc-81 | Can PERMIT `document.read` |
+| Same viewer relationship yet calls `document.update` | `NOT_APPLICABLE`, PEP blocks |
+| An is direct editor on doc-81 | Can PERMIT read/update |
+| An is owner of folder, calls delete on doc-81 | Cannot delete automatically per example rule |
+| An is direct owner of doc-81, no legal hold | Can PERMIT delete if other conditions pass |
+| `blocked` exists on document or folder | DENY despite remaining ALLOW |
+| Restricted document without MFA | DENY |
+| Missing graph/expired snapshot | INDETERMINATE, PEP blocks |
+| User holds all relations in north while document is in south | DENY |
 
-### 9.4. Giới hạn của evaluator cần nêu rõ
+### 9.4. Evaluator limitations to state clearly
 
-Đoạn code trên **không phải engine production** vì:
+The code above **is not a production engine** because:
 
-1. Chỉ hỗ trợ một folder cha, không hỗ trợ **nhiều tầng folder/project** hoặc graph với nhiều parent.
-2. Giả định resource metadata, folderId và các tuple **đã được PIP/server xác minh**, có schema runtime đúng và toàn bộ cạnh không vượt tenant. Production phải xác minh quan hệ folder thuộc tenant của resource và không bị sửa trái phép.
-3. Snapshot **complete=true** chưa được hàm tự xác minh; adapter phải bảo đảm nó gồm đầy đủ các cạnh liên quan, kể cả blocked, group membership và grant.
-4. Chưa giải quyết **policy combining** của nhiều hệ thống/tenant hoặc kiểu deny khác; chỉ dùng deny-overrides theo định nghĩa bài.
-5. Chưa có grant cấp theo action trực tiếp ngoài quan hệ viewer/editor/owner; những permission khác cần được định nghĩa riêng.
-6. Không xử lý field-level projection, obligation, purpose-of-use, owner transfer và workflow approval.
-7. Graph membership thay đổi sau snapshot có thể khiến PERMIT cũ còn dùng trong cửa sổ freshness; phải đặt SLA và cơ chế đồng bộ cho revoke.
-8. Nếu dữ liệu được truyền từ API public, TypeScript không bảo vệ runtime khỏi JSON giả; cần validate nguồn, chữ ký/kênh và tenant isolation.
-9. Kiểm tra relation trả PERMIT không bảo đảm mutation diễn ra trước khi quyền thay đổi; cần xử lý **TOCTOU**.
-10. Vòng lặp tìm membership minh họa có chi phí lớn. Graph có quy mô cao nên dùng hệ thống tra cứu index và giới hạn complexity/deadline.
+1. It supports only one parent folder, not **multi-level folders/projects** or multi-parent graphs.
+2. It assumes resource metadata, `folderId`, and tuples **were verified by the PIP/server**, with valid runtime schemas and zero cross-tenant edges. Production must verify the folder belongs to the resource's tenant and was not modified unlawfully.
+3. Snapshot `complete=true` is not verified by the function itself; the adapter must ensure it includes all relevant edges, including `blocked`, group memberships, and grants.
+4. It does not handle **policy combining** across multiple systems/tenants or other deny styles; it applies only lesson-defined deny-overrides.
+5. It lacks direct per-action grants beyond viewer/editor/owner; other permissions need explicit definitions.
+6. It omits field-level projections, obligations, purpose-of-use, owner transfers, and approval workflows.
+7. Graph membership changes after snapshot capture could let stale PERMITs work during the freshness window; set SLAs and revocation sync mechanisms.
+8. If data arrives via public APIs, TypeScript does not protect runtime against spoofed JSON; validate sources, signatures/channels, and tenant isolation.
+9. A relationship check returning PERMIT does not guarantee a mutation happens before permissions change; address **TOCTOU**.
+10. The illustrative membership-lookup loop is expensive. Large-scale graphs require indexed lookups and complexity/deadline bounds.
 
-### 9.5. PEP chỉ thực thi khi PERMIT đúng request
+### 9.5. PEP executes only when PERMIT matches the exact request
 
 ~~~typescript
 async function updateProtectedDocument(
@@ -716,7 +716,7 @@ async function updateProtectedDocument(
 ): Promise<"committed" | "conflict" | "denied"> {
   const input = await services.loadResourceAndContext(documentId, principal);
 
-  // Không tin action từ body; action được server xác định.
+  // Do not trust action from body; action is determined server-side.
   input.action = "document.update";
   if (input.principal.id !== principal.id ||
       input.document.id !== documentId) {
@@ -726,8 +726,8 @@ async function updateProtectedDocument(
   const decision = evaluateRelationshipAccess(input);
   if (decision !== "PERMIT") return "denied";
 
-  // Ở production, updateAtVersion phải có cơ chế consistency cho cả
-  // relation/grant thay đổi đồng thời, không chỉ document.version.
+  // In production, updateAtVersion must enforce consistency for concurrent
+  // relation/grant changes as well, not just document.version.
   return services.updateAtVersion(
     input.document.id,
     input.document.tenantId,
@@ -737,13 +737,13 @@ async function updateProtectedDocument(
 }
 ~~~
 
-**Hàm chỉ minh họa enforcement**. Caller phải bảo đảm loadResourceAndContext lấy resource, tenant, membership, graph và MFA bằng nguồn có thẩm quyền; **không** tạo input từ request body. Trong triển khai thật, action, principal và resource binding nên là dữ liệu bất biến đã được server tạo, không sửa trực tiếp object policy input như ví dụ ngắn ở trên.
+**The function illustrates enforcement only.** Callers must ensure `loadResourceAndContext` fetches resource, tenant, membership, graph, and MFA from authoritative sources; **never** build inputs from the request body. In real implementations, action, principal, and resource bindings should be server-created immutable values rather than mutating the policy input object as in the short snippet above.
 
-Không nên triển khai **catch mọi lỗi -> return PERMIT**. Timeout graph service, lỗi truy vấn membership, snapshot không đầy đủ và quyết định INDETERMINATE phải **fail closed**.
+Never implement **catch all errors -> return PERMIT**. Graph service timeouts, membership query failures, incomplete snapshots, and `INDETERMINATE` decisions must **fail closed**.
 
-## 10. Ví dụ PostgreSQL: phân quyền quan hệ qua group lồng nhau
+## 10. PostgreSQL example: relationship authorization via nested groups
 
-Để thấy rõ cách quan hệ được truy vấn tại server, giả sử một ứng dụng lưu:
+To illustrate how relationships are queried server-side, assume an app stores:
 
 - **documents(id, tenant_id, folder_id, deleted_at)**.
 - **tenant_memberships(tenant_id, user_id, active)**.
@@ -751,14 +751,14 @@ Không nên triển khai **catch mọi lỗi -> return PERMIT**. Timeout graph s
 - **document_relations(tenant_id, document_id, relation, subject_type, subject_id, active, expires_at)**.
 - **folder_relations(tenant_id, folder_id, relation, subject_type, subject_id, active, expires_at)**.
 
-Những bảng relation chỉ cho phép subject type **user** hoặc **group** và relation **viewer/editor/owner/blocked**; group membership có thể tham chiếu group. Schema thật cần FK/check/index thích hợp để bảo vệ tenant và các loại quan hệ.
+Relation tables allow only subject types **user** or **group** and relations **viewer/editor/owner/blocked**; group memberships can reference groups. Real schemas need appropriate FKs/checks/indexes protecting tenants and relation types.
 
-Query minh họa **document.read** trên một document và tenant được server xác minh:
+Illustrative query for **document.read** on a server-verified document and tenant:
 
 ~~~sql
--- $1 = verified_user_id từ session
+-- $1 = verified_user_id from session
 -- $2 = verified_active_tenant_id
--- $3 = requested_document_id (client chọn, server vẫn kiểm tra)
+-- $3 = requested_document_id (client-chosen, still checked by server)
 WITH RECURSIVE member_groups(group_id) AS (
     SELECT gm.group_id
     FROM group_memberships AS gm
@@ -834,25 +834,25 @@ WHERE d.id = $3
   );
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **member_groups** tính tập group user thuộc trực tiếp/gián tiếp. Recursive **UNION** loại phần tử trùng, giúp các cycle đơn giản không sinh vô hạn bản sao group ID; vẫn cần giới hạn tài nguyên truy vấn.
-2. **authorized_subjects** gồm user trực tiếp và các group họ là thành viên.
-3. **applicable_relations** gom quyền từ document và folder cha; mô hình giả định quyền viewer/editor/owner ở folder kế thừa quyền đọc xuống document.
-4. **NOT EXISTS blocked** thực thi deny-overrides theo ví dụ.
-5. **Tenant membership và d.tenant_id** bắt buộc. Relation của tenant khác không thể cấp quyền cho document hiện tại.
-6. Nếu không tồn tại đường viewer/editor/owner, query không trả row => **không có bằng chứng PERMIT**.
+1. **member_groups** computes the set of groups to which the user belongs directly or indirectly. Recursive **UNION** deduplicates entries, preventing simple cycles from generating infinite group ID copies; query resource limits are still required.
+2. **authorized_subjects** includes the user directly and the groups they are members of.
+3. **applicable_relations** gathers permissions from the document and parent folder; the model assumes viewer/editor/owner on the folder inherits read permission down to documents.
+4. **NOT EXISTS blocked** enforces deny-overrides per the example.
+5. **Tenant membership and d.tenant_id** are mandatory. Relations in another tenant can never grant permissions on the current document.
+6. If no viewer/editor/owner path exists, the query returns 0 rows => **no PERMIT evidence**.
 
-**Giới hạn:** Đây chỉ là truy vấn học tập cho document.read. Nó không xử lý role group lồng theo chính sách tùy biến, resource hierarchy nhiều tầng, permission theo action khác, ABAC classification/MFA, legal hold, trạng thái user disabled, expiration của tenant membership, delegation, cross-tenant sharing hợp lệ, hoặc các rule deny khác. Không nên dùng trực tiếp thay authorization engine production.
+**Limitations:** This is solely an educational query for `document.read`. It does not handle custom nested-group role policies, multi-level resource hierarchies, other action permissions, ABAC classification/MFA, legal holds, disabled user states, tenant membership expiration, delegation, valid cross-tenant sharing, or other deny rules. Do not use it directly as a substitute for a production authorization engine.
 
-Cần **statement timeout, giới hạn complexity**, index theo tenant/object/relation/subject, schema validation, và kiểm tra tách biệt xem query trả về row có nhất quán với trạng thái grant hiện hành theo SLA hay không. Truy vấn này không thay thế transaction hoặc bảo đảm mạnh khi cập nhật đồng thời.
+Ensure **statement timeouts, complexity limits**, indexes on tenant/object/relation/subject, schema validation, and separate verification of whether query results match current grant state per SLA. This query does not replace transactions or strong guarantees under concurrent updates.
 
-### 10.1. Không cho client điều khiển relation query
+### 10.1. Never let clients control relation queries
 
-Sai:
+Wrong:
 
 ~~~typescript
-// SAI: client có thể tự chọn subject/relation và bỏ tenant filter.
+// WRONG: client can choose subject/relation and omit tenant filter.
 const allow = await graph.hasRelation({
   userId: request.body.userId,
   objectId: request.body.objectId,
@@ -860,7 +860,7 @@ const allow = await graph.hasRelation({
 });
 ~~~
 
-Nguyên tắc đúng:
+Right principle:
 
 ~~~typescript
 const allow = await authorization.check({
@@ -872,80 +872,80 @@ const allow = await authorization.check({
 });
 ~~~
 
-Đây là **pseudocode contract**. Việc đưa tham số theo đúng tên không đủ nếu **verifiedSession**, **verifiedDocument**, **authorization service** vẫn nhận dữ liệu giả mạo; cần kiểm chứng đúng nguồn, kết quả và ranh giới tin cậy.
+This is a **pseudocode contract**. Passing parameters with the right names is insufficient if `verifiedSession`, `verifiedDocument`, or `authorization` still receive forged data; verify exact sources, results, and trust boundaries.
 
-### 10.2. Relation store và resource store khác database
+### 10.2. Relation store and resource store in separate databases
 
-Một hệ thống có thể lưu relationship graph trong dịch vụ khác database chứa document. Khi đó không có transaction SQL duy nhất cho cả hai. Phải định nghĩa:
+A system may store the relationship graph in a service separate from the database holding documents. Then no single SQL transaction covers both. Define:
 
-- Nguồn nào là authority về parent, owner, tenant.
-- Khi tạo hoặc xóa resource, thứ tự cập nhật graph và data store.
-- Khi mất quyền share hoặc document bị chuyển folder, request trong khoảng propagation được xử lý thế nào.
-- Có **consistency token, graph revision, authz epoch** hoặc kiểm tra online đáp ứng nhu cầu hay không.
-- Khi một bước thất bại, hoạt động nào phải fail closed và phần nào cần retry/reconciliation.
+- Which source is authoritative for parent, owner, and tenant.
+- When creating or deleting a resource, the update order between graph and data store.
+- When share permissions lapse or a document moves folders, how in-flight requests during propagation are handled.
+- Whether **consistency tokens, graph revisions, authz epochs**, or online checks satisfy requirements.
+- When a step fails, which operations must fail closed and which require retry/reconciliation.
 
-Không thể suy **truy vấn graph trả ALLOW ở một snapshot** có nghĩa resource store vẫn ở trạng thái tương ứng ngay lúc mutation commit.
+You cannot infer from **a graph query returning ALLOW at one snapshot** that the resource store remains in that corresponding state when a mutation commits.
 
-## 11. Các thao tác thay đổi quan hệ cần workflow bảo vệ
+## 11. Relationship-changing operations require protected workflows
 
-Không phải mọi relationship write đều giống nhau:
+Not all relationship writes are equal:
 
-| Thay đổi | Rủi ro | Permission/workflow cần xét |
+| Change | Risk | Permission/workflow to examine |
 | --- | --- | --- |
-| Thêm viewer vào document | Mở quyền đọc tài liệu | document.share và giới hạn chủ thể nhận |
-| Thêm editor | Mở quyền sửa | Quyền share editor có thể khác share viewer |
-| Chuyển viewer thành owner | Leo thang quyền quản trị/chia sẻ | Ownership transfer riêng, phê duyệt nếu cần |
-| Thêm user vào group | User nhận quyền gián tiếp của group | group.member.manage và scope nhóm |
-| Gán group làm member group khác | Mở quyền theo nhiều cấp | Kiểm tra cycle, tenant, phạm vi ảnh hưởng |
-| Thay parent folder/project | Có thể chuyển quyền kế thừa | Move/reparent quyền ở nguồn lẫn đích |
-| Thêm relation blocked | Ngăn truy cập dù có ALLOW | Policy/ACL manage, audit tác động |
-| Xóa relation blocked | Có thể tái mở ALLOW tồn tại | Hành động mở quyền cần kiểm soát |
-| Thu hồi group membership | Mất quyền gián tiếp | Revoke + re-evaluate nhiều object liên quan |
-| Tách user khỏi tenant | Cần ngăn truy cập qua đường cũ | Membership/revoke/delegation/credential phối hợp |
+| Add viewer to document | Opens document read access | `document.share` and eligible recipient constraints |
+| Add editor | Opens edit access | Permission to share editor may differ from viewer |
+| Promote viewer to owner | Escalates admin/sharing rights | Dedicated ownership transfer, approval if needed |
+| Add user to group | User gains group's indirect rights | `group.member.manage` and group scope |
+| Assign group as member of another group | Opens multi-level permissions | Check cycles, tenant, blast radius |
+| Change parent folder/project | Can shift inherited permissions | Move/reparent rights on both source and destination |
+| Add `blocked` relation | Blocks access despite ALLOW | Policy/ACL management, impact audit |
+| Remove `blocked` relation | Can re-enable existing ALLOWs | Controlled privilege-opening action |
+| Revoke group membership | Removes indirect permissions | Revoke + re-evaluate many related objects |
+| Offboard user from tenant | Must stop access via old paths | Coordinated membership/revoke/delegation/credential handling |
 
-**Không được coi việc xóa DENY là hành động ít nhạy cảm hơn thêm ALLOW.** Trong deny-overrides, xóa blocked có thể làm các ALLOW cũ hoạt động trở lại.
+**Never treat deleting a DENY as less sensitive than adding an ALLOW.** Under deny-overrides, removing `blocked` can reactivate old ALLOWs.
 
-### 11.1. An toàn khi thêm một cạnh
+### 11.1. Safety when adding an edge
 
-Một chuỗi xử lý tốt:
+A solid processing pipeline:
 
 ~~~text
 REQUEST add document:doc-81#editor@user:usr-binh
   -> Authenticate actor
-  -> Resolve doc-81 + tenant thật
-  -> Check actor được phép grant editor ở scope này
-  -> Check subject được phép nhận trong đúng tenant
-  -> Validate relation type và graph invariants
-  -> Commit tuple + audit/outbox theo transaction có thể dùng
+  -> Resolve doc-81 + real tenant
+  -> Check actor is allowed to grant editor in this scope
+  -> Check subject is eligible to receive in exact tenant
+  -> Validate relation type and graph invariants
+  -> Commit tuple + audit/outbox in available transaction
   -> Propagate invalidation / update graph snapshot
-  -> Report committed, propagating hoặc verified theo trạng thái thật
+  -> Report committed, propagating, or verified per real status
 ~~~
 
-**Không chuyển tên relation do client gửi thành SQL/graph expression tùy ý**. Dùng enum/allowlist và policy riêng để xác định cấp nào được quản trị relation nào.
+**Never turn a client-sent relation name into an arbitrary SQL/graph expression.** Use enums/allowlists and dedicated policies defining which tier manages which relations.
 
-### 11.2. Eventual consistency và quyền bị thu hồi
+### 11.2. Eventual consistency and revoked permissions
 
-Khi một user bị gỡ khỏi group, quyền tại PDP có thể vẫn còn nếu cache snapshot cũ. Cần theo dõi:
+When a user is removed from a group, permissions at the PDP may linger if caches hold an old snapshot. Track:
 
-- **Revocation commit time:** nguồn quan hệ đã thay đổi khi nào?
-- **Propagation lag:** các PDP/PEP/cache đã nhận thay đổi chưa?
-- **Time to enforce:** request mới có còn nhận PERMIT qua đường quan hệ cũ không?
-- **Alternative grants:** quyền hiệu lực có còn qua relation khác không?
+- **Revocation commit time:** when did the relationship source change?
+- **Propagation lag:** have PDPs/PEPs/caches received the change?
+- **Time to enforce:** do new requests still receive PERMIT via the old relationship path?
+- **Alternative grants:** does effective permission remain via another relation?
 
-Không tuyên bố **revoke hoàn tất về quyền hiệu lực** chỉ vì đã xóa một tuple. Phải xét cả các đường quan hệ còn tồn tại và cơ chế cache/version.
+Never declare **effective permissions fully revoked** merely because one tuple was deleted. Account for remaining relationship paths and cache/version mechanisms.
 
-## 12. Cache và tính mới của quyết định relationship
+## 12. Caching and freshness of relationship decisions
 
-Ví dụ cache sai:
+Wrong cache examples:
 
 ~~~text
 cache["doc-81"] = PERMIT
 cache["document.read"] = true
 ~~~
 
-Hai key này không phân biệt **user, tenant, action, relationship revision hoặc context**. Có thể dẫn tới user B thừa hưởng quyền từ quyết định của user A.
+These two keys fail to separate **user, tenant, action, relationship revision, or context**. User B could inherit permissions from user A's decision.
 
-Các trường cần cân nhắc:
+Fields to consider:
 
 ~~~text
 principalId, effectivePrincipalId, action,
@@ -955,63 +955,63 @@ membershipVersion, relevantABACContext,
 delegationScope, authzEpoch
 ~~~
 
-Không phải mọi hệ thống đều lưu tất cả trường vào key; có thể thực hiện invalidation/revalidation thay thế. Nhưng **mọi thuộc tính ảnh hưởng tới quyết định** đều cần được bảo vệ trước tái sử dụng cache.
+Not every system puts every field into the key; invalidation/revalidation can substitute. However, **every attribute affecting the decision** must be protected from unsafe cache reuse.
 
-### 12.1. Group changes có phạm vi tác động lớn
+### 12.1. Group changes have a wide blast radius
 
-Khi group finance bị thay đổi membership, có thể ảnh hưởng hàng nghìn document. Chỉ invalidate cache cho một document hoặc một user không đủ nếu quan hệ group có nhiều người nhận quyền.
+When the finance group changes membership, thousands of documents may be affected. Invalidating cache entries for just one document or one user is insufficient when group relationships span many recipients.
 
-Cần dependency tracking hoặc version epoch tương ứng với group/tenant hoặc một lớp authorization service có thể đảm bảo độ mới. Nếu graph quá phức tạp để xác định chính xác tất cả cache key, có thể phải chọn **TTL ngắn hơn hoặc recheck online** cho action nhạy cảm.
+You need dependency tracking, group/tenant version epochs, or an authorization service layer guaranteeing freshness. If the graph is too complex to pinpoint all cache keys, consider **shorter TTLs or online rechecks** for sensitive actions.
 
-### 12.2. Quyết định PERMIT không phải bearer capability vô hạn
+### 12.2. A PERMIT decision is not an unbounded bearer capability
 
-Một kết quả PERMIT ở lúc t0 chỉ hợp lệ cho request/scope và các điều kiện đã đánh giá, trong cửa sổ nhất quán đã cam kết. Nó không được dùng lại để:
+A PERMIT at `t0` is valid only for the evaluated request/scope and conditions within the committed consistency window. It must never be reused to:
 
-- cập nhật resource khác;
-- tải file qua đường khác;
-- đổi relation;
-- thực thi job nhiều giờ sau mà không kiểm tra quyền/ủy quyền;
-- dùng ở tenant khác;
-- vượt một rule ABAC mới như legal hold hay classification.
+- update another resource;
+- download files through another path;
+- alter relationships;
+- execute a job hours later without checking permissions/delegation;
+- operate in another tenant;
+- bypass a new ABAC rule such as legal hold or classification.
 
-**Token xác thực hợp lệ** cũng không chứng minh group membership và grant bên dưới vẫn còn. Với thu hồi nhạy cảm, cần giải pháp cập nhật quyền hiện hành.
+**A valid authentication token** also does not prove underlying group memberships and grants remain valid. For sensitive revocations, maintain current entitlement resolution.
 
-## 13. TOCTOU: Quan hệ thay đổi khi hành động đang chạy
+## 13. TOCTOU: Relationships change while an action is running
 
-Một race điển hình:
+A classic race:
 
-1. Request PATCH doc-81 kiểm tra user An đang thuộc group finance.
-2. PDP dựa vào graph revision v45 trả PERMIT.
-3. Admin xóa An khỏi group; graph revision chuyển v46.
-4. Request dùng PERMIT v45 và vẫn ghi doc-81 sau khi revoke.
+1. A `PATCH doc-81` request checks that user An belongs to the finance group.
+2. Based on graph revision v45, the PDP returns PERMIT.
+3. Admin removes An from the group; graph revision advances to v46.
+4. The request uses PERMIT v45 and still writes `doc-81` after revocation.
 
-Đó là **time-of-check to time-of-use (TOCTOU)**. Điều kiện **document.version** tại DB chỉ giúp phát hiện resource đã đổi; không nhất thiết phát hiện graph membership đổi ở hệ thống khác.
+This is **time-of-check to time-of-use (TOCTOU)**. A `document.version` condition in the DB detects only resource edits; it does not necessarily detect graph membership changes in another system.
 
-Các mức bảo đảm cần phân biệt:
+Guarantee tiers to distinguish:
 
-| Cam kết | Cần gì | Hạn chế |
+| Commitment | Requirement | Limitation |
 | --- | --- | --- |
-| Quyền mới được áp dụng trong một khoảng tối đa | TTL, event invalidation, revalidation, giám sát lag | Có cửa sổ stale PERMIT |
-| Request bắt đầu sau khi revoke commit phải DENY | Kiểm tra revision mới/online graph ở đầu request | Cần đồng bộ graph/PEP |
-| Mutation commit sau revoke phải DENY | Phối hợp transaction, locking, authz epoch/check ở commit | Khó hơn khi graph và DB ở hai dịch vụ |
-| Job chạy sau revoke không được tiếp tục | Đánh giá lại quyền lúc chạy hoặc delegation có revoke rõ | Không tự suy từ enqueue PERMIT |
+| New permissions apply within a maximum lag | TTL, event invalidation, revalidation, lag monitoring | Window of stale PERMIT exists |
+| Requests starting after revoke commits must DENY | Fresh revision check/online graph at request start | Requires graph/PEP synchronization |
+| Mutations committing after revoke must DENY | Coordinated transactions, locking, commit-time authz epoch/check | Harder when graph and DB live in separate services |
+| Jobs running after revoke must not proceed | Re-evaluate permissions at run time or explicitly revocable delegation | Never infer from enqueue-time PERMIT |
 
-**Gọi PDP thêm một lần không bảo đảm không còn race** nếu revoke vẫn có thể xảy ra giữa lần kiểm tra cuối và commit. Hệ thống phải chọn mô hình nhất quán phù hợp với hành động và phát biểu đúng cam kết.
+**Calling the PDP a second time does not guarantee zero races** if revocation can still occur between the final check and commit. Choose a consistency model matching the action and state guarantees accurately.
 
-Khi cần độ nhất quán cao, có thể phải dùng cùng transaction domain cho quyền và dữ liệu hoặc một giao thức phối hợp có thể kiểm chứng. Nếu sản phẩm chỉ đảm bảo nhất quán cuối cùng, không được tuyên bố “thu hồi tức thì”.
+When high consistency is required, permissions and data may need to share the same transaction domain or use a verifiable coordination protocol. If the product guarantees only eventual consistency, never claim "immediate revocation".
 
-## 14. Service principal, delegation và tác vụ bất đồng bộ
+## 14. Service principals, delegation, and asynchronous tasks
 
-Trong môi trường backend, không phải request nào cũng đến trực tiếp từ trình duyệt người dùng. Một service có thể truy cập graph để chạy báo cáo, đồng bộ file hoặc gửi thông báo. Cần phân biệt:
+In backend environments, not every request arrives directly from a user's browser. A service may query the graph to run reports, sync files, or send notifications. Distinguish:
 
-- **Actor:** danh tính service thực thi, ví dụ **svc-export-worker**.
-- **Effective principal:** user mà service được phép hành động thay, ví dụ **usr-an**.
-- **Delegated scope:** action, resource/tenant, thời hạn và điều kiện được ủy quyền.
-- **Relationship evidence:** nhóm, owner, ACL và grant thuộc user hoặc workload mà policy yêu cầu.
+- **Actor:** executing service identity, e.g., **svc-export-worker**.
+- **Effective principal:** user on whose behalf the service is allowed to act, e.g., **usr-an**.
+- **Delegated scope:** delegated action, resource/tenant, duration, and conditions.
+- **Relationship evidence:** groups, owner, ACLs, and grants belonging to the user or workload required by policy.
 
-Một worker có quyền kỹ thuật đọc nhiều tài liệu để thực hiện công việc hệ thống **không được dùng quyền đó để thực hiện yêu cầu export cho user không có quyền**. Đây là nguy cơ **confused deputy**.
+A worker holding technical rights to read many documents for system tasks **must never use that privilege to run an export requested by an unauthorized user**. This is a **confused deputy** risk.
 
-Ví dụ:
+Example:
 
 ~~~text
 job-901:
@@ -1023,16 +1023,16 @@ job-901:
   submittedAt = t0
   executesAt = t1
 
-Policy phải xác định:
-  tại t1 cần kiểm tra quyền user hiện hành?
-  hay job có delegated grant được chốt trước, với scope/expiry/revocation?
+Policy must define:
+  at t1 check current user permissions?
+  or does the job carry a pre-locked delegated grant with scope/expiry/revocation?
 ~~~
 
-Nếu chính sách yêu cầu quyền **tại thời điểm thực thi**, user bị xóa khỏi group giữa t0 và t1 phải khiến worker **DENY**. Nếu tổ chức cho phép delegated grant được chốt lúc enqueue, phải có bằng chứng riêng về sự ủy quyền, thời hạn, khả năng revoke và giới hạn đúng object/action; không sử dụng một PERMIT cũ vô thời hạn.
+If policy requires permissions **at execution time**, removing the user from the group between `t0` and `t1` must cause the worker to **DENY**. If the organization allows pre-locked delegated grants at enqueue time, keep separate proof of delegation, duration, revocability, and exact object/action limits; never reuse an indefinite old PERMIT.
 
-### 14.1. Phân quyền trên batch và list
+### 14.1. Batch and list authorization
 
-Một API bulk download nhận mảng nhiều document:
+A bulk download API receives an array of documents:
 
 ~~~json
 {
@@ -1040,44 +1040,44 @@ Một API bulk download nhận mảng nhiều document:
 }
 ~~~
 
-Phải kiểm tra:
+Check:
 
-1. User/service có quyền gọi action **document.download** hoặc **document.export** không.
-2. Mỗi document có tenant, project, parent và trạng thái thực nào.
-3. Relationship graph tạo PERMIT cho từng document/action không.
-4. ABAC/field-level và policy phân loại dữ liệu có chặn item nào không.
-5. API xử lý toàn bộ batch **atomic** hay cho partial result theo hợp đồng, không âm thầm xuất item bị DENY.
+1. Does the user/service have permission to invoke **document.download** or **document.export**?
+2. What are each document's real tenant, project, parent, and state?
+3. Does the relationship graph yield PERMIT for each document/action?
+4. Do ABAC/field-level and classification policies block any item?
+5. Does the API process the batch **atomically** or allow partial results per contract, never silently exporting DENIED items?
 
-**Không được kiểm tra doc-81 rồi coi cả mảng đã được cấp quyền.** Một PERMIT cho một object không áp dụng sang object khác.
+**Never check `doc-81` and treat the entire array as authorized.** A PERMIT for one object does not apply to another.
 
-### 14.2. Search và quyền discover
+### 14.2. Search and discover permission
 
-API search có thể dùng quan hệ group/folder/project để lọc ứng viên nhưng **phải bảo vệ từng kết quả**, kể cả title, snippet, count, facet và autocomplete nếu các trường này có thể tiết lộ dữ liệu.
+Search APIs may use group/folder/project relationships to filter candidates, yet **must protect every result**, including titles, snippets, counts, facets, and autocomplete if those fields can leak data.
 
-Ví dụ:
+Example:
 
 ~~~text
 user -> member of group-finance
 group-finance -> viewer folder-budget
 folder-budget -> parent_of doc-81
 
-Search result doc-81 có thể hiển thị nếu chính sách discover/read hợp lệ.
-Search result doc-s-99 của tenant south phải bị chặn.
+Search result doc-81 may appear if discover/read policy passes.
+Search result doc-s-99 from tenant south must be blocked.
 ~~~
 
-Graph có thể đủ cho **permission discover** nhưng chưa đủ cho **document.read** hoặc **document.export**. Không lấy dữ liệu raw từ index rồi chỉ ẩn nút **Open**, vì title/snippet có thể đã lộ.
+The graph may suffice for **discover permission** yet be insufficient for **document.read** or **document.export**. Never pull raw records from an index and merely hide the **Open** button, because titles/snippets have already leaked.
 
-Nếu search index dùng snapshot ACL đã cũ sau khi group membership bị thu hồi, phải dùng prefilter/reauthorization/version hoặc hạn chế chức năng như exact count/facets khi không bảo đảm độ mới.
+If the search index uses a stale ACL snapshot after group membership revocation, apply prefiltering/reauthorization/versioning or restrict features like exact counts/facets when freshness cannot be guaranteed.
 
-### 14.3. Chia sẻ trực tiếp, signed URL và dữ liệu đã xuất
+### 14.3. Direct shares, signed URLs, and exported data
 
-Relation **viewer@user** chỉ là một trong nhiều đường truy cập. Một pre-signed URL tải file hoặc bản CSV đã gửi có thể tiếp tục được sử dụng trong thời hạn của URL dù tuple đã revoked.
+A **viewer@user** relation is only one of many access paths. A pre-signed file download URL or an already-sent CSV can remain usable for the URL's lifetime even after the tuple is revoked.
 
-Khi thiết kế revoke, cần biết những capability ngoài graph: signed URL, session, download token, cache trình duyệt, webhook, email và dữ liệu đã được tải. **Thu hồi relationship không tự vô hiệu mọi capability đã cấp**; phải quản lý TTL, revocation và phạm vi cam kết tương ứng.
+When designing revocation, account for off-graph capabilities: signed URLs, sessions, download tokens, browser caches, webhooks, emails, and downloaded data. **Revoking a relationship does not automatically invalidate every issued capability**; manage TTLs, revocation, and commitment scopes accordingly.
 
-## 15. Audit, truy vết quan hệ và quyền riêng tư
+## 15. Auditing, relationship tracing, and privacy
 
-Một quyết định dựa trên nhiều cạnh graph khó giải thích nếu chỉ ghi **allowed=true**. Audit có thể ghi **lý do và provenance** ở mức an toàn:
+A decision based on multiple graph edges is hard to explain if logged merely as **allowed=true**. Audits can record **reasons and provenance** safely:
 
 ~~~json
 {
@@ -1101,222 +1101,218 @@ Một quyết định dựa trên nhiều cạnh graph khó giải thích nếu 
 }
 ~~~
 
-**Không nhất thiết lưu toàn bộ graph path** nếu nó chứa dữ liệu nhạy cảm về thành viên, tổ chức hoặc hồ sơ cá nhân. Ghi ID tham chiếu hoặc reason code phù hợp; chỉ người có quyền kiểm toán mới được xem chi tiết provenance. Với một số use case, có thể cần bằng chứng đầy đủ trong kho audit riêng có bảo vệ mạnh hơn.
+**You do not need to log the entire graph path** if it contains sensitive details about members, organizations, or personal profiles. Log reference IDs or appropriate reason codes; restrict detailed provenance views to authorized auditors. For some use cases, store full evidence in a more strictly protected audit store.
 
-Audit cho hành động quản lý quan hệ cần thêm:
+Auditing relationship-management actions needs additional fields:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| **actorPrincipalId** | usr-admin | Người tạo/xóa relation |
-| **targetSubject** | user:usr-binh | Người/nhóm nhận hoặc mất quan hệ |
-| **object/relation** | document:doc-81#editor | Quyền được thay đổi |
-| **tenantId** | north | Scope đáng tin |
-| **operation** | relation.add / relation.revoke | Thao tác |
-| **authorizationDecision** | PERMIT | Actor có quyền quản lý relation không |
-| **graphRevision** | v146 → v147 | Theo dõi phiên bản graph |
-| **changeOutcome** | committed/pending/conflict | Phân biệt được duyệt và đã ghi |
-| **propagationStatus** | pending/acknowledged | Tình trạng đồng bộ |
-| **reason/approvalReference** | project_handover | Bằng chứng nghiệp vụ khi cần |
+| **actorPrincipalId** | `usr-admin` | Who created/deleted the relation |
+| **targetSubject** | `user:usr-binh` | Person/group gaining or losing the relation |
+| **object/relation** | `document:doc-81#editor` | Modified permission |
+| **tenantId** | `north` | Trusted scope |
+| **operation** | `relation.add` / `relation.revoke` | Operation |
+| **authorizationDecision** | `PERMIT` | Was actor permitted to manage the relation |
+| **graphRevision** | `v146 → v147` | Graph version tracking |
+| **changeOutcome** | `committed/pending/conflict` | Distinguishes authorized vs. persisted |
+| **propagationStatus** | `pending/acknowledged` | Synchronization status |
+| **reason/approvalReference** | `project_handover` | Business justification when needed |
 
-**PERMIT cho hành động relation.add không có nghĩa tuple đã commit.** Phải tách quyết định quyền, kết quả database và tình trạng lan truyền qua cache/PDP.
+**PERMIT for `relation.add` does not mean the tuple committed.** Separate the authorization decision, database result, and propagation status across caches/PDPs.
 
-### 15.1. Metrics và cảnh báo
+### 15.1. Metrics and alerts
 
-| Metric hoặc tín hiệu | Ý nghĩa |
+| Metric or signal | Meaning |
 | --- | --- |
-| **rebac_checks_total** theo action/decision | Số lần đánh giá quan hệ |
-| **rebac_indeterminate_total** | Graph/PIP lỗi, truy vấn quá giới hạn hoặc snapshot thiếu |
-| **rebac_traversal_depth** | Độ phức tạp đường quan hệ; giúp phát hiện graph bất thường |
-| **rebac_pdp_latency_ms** | Độ trễ quyết định |
-| **rebac_cache_stale_total** | Quyết định dùng revision cũ hoặc không thể xác minh |
-| **relationship_grants_total** | Số quan hệ quyền mới tạo theo loại relation |
-| **relationship_revocations_total** | Số lần thu hồi quan hệ |
-| **rebac_cross_tenant_denied_total** | Request bị chặn vì quan hệ/tenant không hợp lệ |
-| **rebac_enforcement_mismatch_total** | PDP DENY nhưng side effect vẫn xảy ra |
-| **graph_propagation_lag_seconds** | Độ trễ từ commit tới các điểm thực thi |
-| **sensitive_relation_changes_total** | Owner transfer, thêm group admin, bỏ blocked |
+| **rebac_checks_total** by action/decision | Relationship evaluation volume |
+| **rebac_indeterminate_total** | Graph/PIP errors, exceeded query limits, or missing snapshots |
+| **rebac_traversal_depth** | Complexity of relationship paths; helps detect abnormal graphs |
+| **rebac_pdp_latency_ms** | Decision latency |
+| **rebac_cache_stale_total** | Decisions using stale or unverifiable revisions |
+| **relationship_grants_total** | New permission relationships created by relation type |
+| **relationship_revocations_total** | Relationship revocation volume |
+| **rebac_cross_tenant_denied_total** | Requests blocked due to invalid cross-tenant relation/scope |
+| **rebac_enforcement_mismatch_total** | PDP returned DENY yet a side effect still occurred |
+| **graph_propagation_lag_seconds** | Lag from commit to enforcement points |
+| **sensitive_relation_changes_total** | Owner transfers, adding group admins, removing `blocked` |
 
-Không đưa **userId/groupId/documentId** không giới hạn thành label metrics nếu gây cardinality quá cao; chi tiết đó nên ở audit/log có quyền kiểm soát.
+Never use unbounded **userId/groupId/documentId** as metric labels if that causes cardinality explosion; keep such details in access-controlled audits/logs.
 
-Cảnh báo cần đặc biệt lưu ý:
+Alerts deserving special attention:
 
-- User tự thêm mình vào group quản trị rồi ngay lập tức dùng quyền nhạy cảm.
-- Một group bị gán vào group có phạm vi rộng hơn dự kiến.
-- Document được reparent vào folder mà actor có quyền, tạo đường đọc mới.
-- Grant đã revoked nhưng PERMIT vẫn xuất hiện qua snapshot cũ hoặc một đường quan hệ khác.
-- Một service principal liên tục kiểm tra hoặc tải object ngoài delegated scope.
-- Nhiều lần tra graph thất bại do quá chiều sâu hoặc cycle.
-- Sự kiện **DENY** nhưng database ghi action thành công: có khả năng PEP bypass.
+- User adds themselves to an admin group and immediately exercises sensitive privileges.
+- A group is attached to another group with broader scope than expected.
+- Document is reparented into a folder where the actor holds rights, creating a new read path.
+- Grant revoked yet PERMIT still appears via stale snapshots or another relationship path.
+- A service principal repeatedly checks or loads objects outside its delegated scope.
+- Repeated graph lookups failing due to depth caps or cycles.
+- **DENY** event yet database committed the action: potential PEP bypass.
 
-**Alert là tín hiệu điều tra, chưa phải kết luận tấn công**. Phải xem resource metadata, group membership, policy revision và các đường grant hiệu lực khác trước khi khẳng định vượt quyền.
+**An alert is an investigative signal, not proof of an attack.** Inspect resource metadata, group memberships, policy revisions, and other active grant paths before confirming a privilege escalation.
 
-## 16. Kiểm thử relationship server-side
+## 16. Testing server-side relationship checks
 
-Để thực hành, thiết lập:
+For hands-on testing, configure:
 
-- Tenant **north** và **south**.
-- User **usr-an**, **usr-binh**, **usr-chi** và service **svc-export**.
-- Group **finance** thuộc north và group **legal** thuộc south.
-- Group **finance** là thành viên của group **department** ở north.
-- Folder **budget** thuộc north; doc-81 nằm trong folder budget.
-- Document doc-82 thuộc project khác ở north; doc-s-99 thuộc south.
-- An là member của finance; finance có viewer trên folder budget.
-- Bình có editor trực tiếp trên doc-81.
-- Chi không có grant trên doc-81.
-- Một relation blocked được thêm riêng cho một user/group để kiểm tra deny-overrides.
+- Tenants **north** and **south**.
+- Users **usr-an**, **usr-binh**, **usr-chi**, and service **svc-export**.
+- Group **finance** in north and group **legal** in south.
+- Group **finance** is a member of group **department** in north.
+- Folder **budget** in north; `doc-81` sits inside folder budget.
+- Document `doc-82` belongs to another project in north; `doc-s-99` belongs to south.
+- An is a member of finance; finance holds viewer on folder budget.
+- Bình holds direct editor on `doc-81`.
+- Chi has no grant on `doc-81`.
+- A `blocked` relation added specifically for a user/group to test deny-overrides.
 
-Ma trận kiểm thử:
+Test matrix:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| An đọc doc-81 qua group finance và folder budget | Có thể PERMIT theo inheritance rule |
-| An sửa doc-81 khi chỉ là viewer | Không PERMIT |
-| Bình sửa doc-81 qua editor trực tiếp | Có thể PERMIT nếu điều kiện khác thỏa |
-| Chi đọc doc-81 khi không có quan hệ phù hợp | NOT_APPLICABLE, PEP chặn |
-| An thử đọc doc-s-99 thuộc south | DENY do tenant/scope không hợp lệ |
-| Client sửa header tenantId thành south | Không mở quyền; tenant thật từ server |
-| Client tự gửi isOwner=true | Không tạo PERMIT |
-| Client tự gửi graph tuple viewer | Không coi tuple từ body là nguồn có thẩm quyền |
-| Client đổi action read thành delete trong payload | Server vẫn xác định action từ endpoint nghiệp vụ |
-| User có group finance và department lồng nhau | Kết quả theo đúng đường membership đã định |
-| Graph có cycle finance ↔ department | Không lặp vô hạn; visited set/limit bảo vệ |
-| Graph traversal vượt giới hạn | INDETERMINATE/fail closed, có metric |
-| Quan hệ link/reference được thêm giữa document | Không tự mở quyền nếu policy không định nghĩa |
-| Folder là parent của document nhưng không có rule kế thừa | Parent không tự cấp quyền |
-| User có blocked và viewer trên cùng document | DENY theo policy deny-overrides |
-| Blocked tại folder và ALLOW trực tiếp tại document | Kết quả theo policy ưu tiên đã định, ví dụ DENY |
-| User owner folder cố delete document | Không tự có quyền delete nếu policy không kế thừa |
-| User owner trực tiếp document với legal hold | DENY delete |
-| Document restricted nhưng chưa MFA | DENY theo ABAC |
-| Tenant membership bị vô hiệu | DENY dù relation viewer vẫn tồn tại |
-| Account bị disabled | DENY dù group membership còn |
-| Quan hệ hết hạn đúng thời điểm expiresAt | Không PERMIT sau ranh giới hết hạn |
-| Group membership bị thu hồi nhưng cache chưa invalidate | Không dùng PERMIT cũ ngoài SLA revocation |
-| User còn direct viewer sau khi bị gỡ khỏi group | Kiểm tra effective permission từ grant còn lại |
-| Client cố thêm chính mình thành document owner | API share kiểm tra quyền relation.manage, không tự grant |
-| Editor chia sẻ owner cho người khác dù không có quyền | DENY |
-| Admin north quản lý relationship của tài liệu south | DENY |
-| Xóa blocked làm ALLOW cũ có hiệu lực trở lại | Coi là thay đổi mở quyền, cần authorization/audit |
-| Thêm group thành member group khác tạo cycle | Validation ngăn hoặc checker an toàn theo policy |
-| Reparent document sang folder khác | Tính lại scope/ACL và kiểm tra quyền ở nguồn/đích |
-| Graph snapshot không đầy đủ | INDETERMINATE, không suy PERMIT |
-| Relationship PDP timeout | PEP fail closed |
-| PDP PERMIT doc-81 được tái dùng cho doc-82 | Bị chặn, decision phải ràng buộc resource |
-| PDP PERMIT read bị dùng cho update | Bị chặn, action phải khớp |
-| Bulk request có doc-81 và doc-s-99 | Không xử lý doc-s-99, theo policy batch |
-| Search trả snippet của doc-s-99 | Bị chặn theo discover/read và tenant |
-| Worker dùng service grant để export thay user đã mất quyền | Không vượt delegated scope/ủy quyền tại thời điểm chạy |
-| Signed URL tiếp tục hoạt động sau revoke | Kiểm tra TTL/revocation theo hợp đồng capability |
-| Graph revision đổi giữa check và mutation | Xử lý TOCTOU theo SLA/transaction/version được xác định |
-| Audit thiếu principal, tenant, relation provenance | Test phát hiện thiếu bằng chứng điều tra |
-| UI ẩn nút Share nhưng API vẫn cho relation.add | Integration test phải phát hiện lỗ hổng server-side |
+| An reads doc-81 via group finance and folder budget | Can PERMIT per inheritance rule |
+| An edits doc-81 while only viewer | Do not PERMIT |
+| Bình edits doc-81 via direct editor | Can PERMIT if other conditions pass |
+| Chi reads doc-81 with no qualifying relationship | `NOT_APPLICABLE`, PEP blocks |
+| An attempts to read doc-s-99 in south | DENY due to invalid tenant/scope |
+| Client alters `tenantId` header to south | Does not open access; real tenant from server |
+| Client sends `isOwner=true` | Does not yield PERMIT |
+| Client sends `viewer` graph tuple in body | Never treat body tuples as authoritative |
+| Client swaps `read` action for `delete` in payload | Server still resolves action from business endpoint |
+| User has nested groups finance and department | Result matches defined membership path |
+| Graph has cycle finance ↔ department | No infinite loop; visited set/limit protects |
+| Graph traversal exceeds limit | INDETERMINATE/fail closed, metric emitted |
+| `link/reference` relation added between documents | Does not open access unless policy defines it |
+| Folder is parent of document without inheritance rule | Parent does not automatically grant access |
+| User has both `blocked` and `viewer` on same doc | DENY per deny-overrides policy |
+| `blocked` on folder and direct ALLOW on document | Result follows defined precedence, e.g., DENY |
+| Folder owner tries to delete document | Cannot automatically delete if policy forbids inheriting |
+| Direct document owner with legal hold | DENY delete |
+| Restricted document without MFA | DENY per ABAC |
+| Tenant membership disabled | DENY even if viewer relation still exists |
+| Account disabled | DENY even if group membership remains |
+| Relation expires at exact `expiresAt` boundary | No PERMIT past expiration boundary |
+| Group membership revoked while cache not invalidated | Must not reuse stale PERMIT past revocation SLA |
+| User retains direct viewer after removal from group | Verify effective permission from remaining grant |
+| Client attempts to add self as document owner | Share API checks `relation.manage`, rejects self-grant |
+| Editor shares owner with another user without authority | DENY |
+| North admin manages relationships of a south document | DENY |
+| Deleting `blocked` reactivates prior ALLOW | Treated as privilege-opening change; requires authz/audit |
+| Adding group as member of another creates a cycle | Validation blocks or safe checker handles per policy |
+| Reparent document to another folder | Recomputes scope/ACLs and checks source/dest permissions |
+| Incomplete graph snapshot | INDETERMINATE, never infer PERMIT |
+| Relationship PDP timeout | PEP fails closed |
+| PDP PERMIT for doc-81 reused for doc-82 | Blocked; decision must bind to resource |
+| PDP PERMIT for read reused for update | Blocked; action must match |
+| Bulk request includes doc-81 and doc-s-99 | Does not process doc-s-99 per batch policy |
+| Search returns snippet of doc-s-99 | Blocked per discover/read and tenant |
+| Worker uses service grant to export for user who lost rights | Cannot exceed delegated scope/authorization at run time |
+| Signed URL continues working after revocation | Check TTL/revocation per capability contract |
+| Graph revision changes between check and mutation | Handled per defined TOCTOU SLA/transaction/version |
+| Audit lacks principal, tenant, relation provenance | Test catches missing investigative evidence |
+| UI hides Share button yet API still allows `relation.add` | Integration test catches server-side vulnerability |
 
-**Không chỉ kiểm thử hàm evaluateRelationshipAccess riêng lẻ.** Hãy kiểm tra API thực, quyền truy cập DB, GraphQL, search, export, file storage, webhook và background job nếu chúng được dùng trong sản phẩm.
+**Do not test only `evaluateRelationshipAccess` in isolation.** Test real APIs, DB access, GraphQL, search, export, file storage, webhooks, and background jobs if used in the product.
 
-### 16.1. Negative tests và invariant về tenant
+### 16.1. Negative tests and tenant invariants
 
-Một bất biến cần giữ:
+An invariant to preserve:
 
 ~~~text
-Mỗi cạnh được dùng làm bằng chứng cho PERMIT:
-  phải hợp lệ theo relationship schema,
-  phải được lấy từ nguồn có thẩm quyền,
-  phải còn active tại thời điểm policy yêu cầu,
-  phải nằm trong scope/tenant được phép,
-  phải kết hợp đúng action và resource,
-  và không bị DENY có hiệu lực phủ quyết.
+Every edge used as evidence for PERMIT:
+  must be valid under the relationship schema,
+  must come from an authoritative source,
+  must still be active at the policy-required time,
+  must lie within the permitted scope/tenant,
+  must match the exact action and resource,
+  and must not be overridden by an active DENY.
 ~~~
 
-Trong kiểm thử sinh dữ liệu, có thể cố ý tạo **ID trùng giữa tenant**, graph cycle, parent relation trỏ sang tenant khác, permission hết hạn, hai đường ALLOW song song và dữ liệu PIP bị lỗi. Engine phải không tạo PERMIT từ cạnh sai hoặc dữ liệu unknown.
+In test data generation, intentionally construct **colliding IDs across tenants**, graph cycles, parent relations pointing across tenants, expired permissions, parallel ALLOW paths, and corrupted PIP responses. The engine must never produce PERMIT from invalid edges or unknown data.
 
-### 16.2. Thử điều kiện bất đồng bộ
+### 16.2. Testing asynchronous conditions
 
-Ví dụ job export được queue trước revoke:
+For example, an export job queued before revocation:
 
 ~~~text
-t0  usr-an có quan hệ viewer qua finance
-t1  API nhận yêu cầu, job được queue
-t2  admin revoke membership của usr-an
-t3  worker bắt đầu export
+t0  usr-an has viewer relationship via finance
+t1  API receives request, job is queued
+t2  admin revokes usr-an's membership
+t3  worker begins export
 ~~~
 
-Nếu chính sách yêu cầu permission tại t3, worker phải **kiểm tra lại** và DENY khi không còn đường ALLOW khác. Nếu dùng delegated authorization đã chốt tại t1, cần kiểm tra bằng chứng ủy quyền còn hạn, đúng action/resource và không bị revoke theo policy tương ứng.
+If policy requires permissions at `t3`, the worker must **re-check** and DENY when no other ALLOW path exists. If using delegated authorization locked at `t1`, verify delegation proof is unexpired, scoped to exact action/resource, and unrevoked under the corresponding policy.
 
-## 17. Bài tập tình huống: thành viên nhóm đọc tài liệu sai tenant
+## 17. Case study: team member reads cross-tenant document
 
-**Bối cảnh:** Một nền tảng tài liệu có hai tenant **atlas** và **nova**.
+**Context:** A document platform has two tenants, **atlas** and **nova**.
 
-- User An có membership atlas và thuộc group **finance** của atlas.
-- Group finance là viewer tại folder **budget** thuộc atlas.
-- Document **budget-2026** thuộc folder budget.
-- Document **acquisition-secret** thuộc tenant nova, có tên ID mà client có thể đoán.
-- User Bình là editor trực tiếp của budget-2026, không có quyền thay owner.
-- User Chi được chia sẻ document budget-2026 dưới relation viewer.
-- Folder budget và một group con được phép kế thừa viewer theo policy.
-- API **GET /documents/{id}** sử dụng thông tin tenantId và parentId do frontend truyền.
-- API **POST /relationships** cho user gửi relation và subject mà chưa kiểm tra relation.manage.
-- Một PDP cache PERMIT theo documentId, không gắn principal/tenant/action.
-- Job export được queue trước khi An bị gỡ khỏi group finance.
+- User An has atlas membership and belongs to atlas's **finance** group.
+- Group finance is viewer on folder **budget** in atlas.
+- Document **budget-2026** belongs to folder budget.
+- Document **acquisition-secret** belongs to tenant nova, with a guessable ID.
+- User Bình is direct editor of `budget-2026`, lacking permission to change owners.
+- User Chi is shared document `budget-2026` as viewer.
+- Folder budget and a child group are permitted to inherit viewer per policy.
+- API **GET /documents/{id}** uses `tenantId` and `parentId` supplied by the frontend.
+- API **POST /relationships** lets users submit `relation` and `subject` without checking `relation.manage`.
+- A PDP caches PERMIT by `documentId` alone, without binding principal/tenant/action.
+- An export job is queued before An is removed from group finance.
 
-**Câu hỏi:**
+**Questions:**
 
-1. An có thể đọc budget-2026 theo những quan hệ nào? Điều kiện nào còn phải kiểm tra?
-2. An có thể đọc acquisition-secret của nova chỉ vì client gửi tenantId=atlas không?
-3. Vì sao **parentId** từ frontend không phải chứng cứ cho phép kế thừa?
-4. Nếu Bình có editor, Bình có tự cấp mình owner bằng API relationship không?
-5. Chi được cấp viewer trực tiếp có quyền delete budget-2026 không?
-6. Nếu An bị gỡ khỏi group finance, kết quả quyền đọc có chắc trở thành DENY ngay không?
-7. Cache chỉ theo documentId tạo ra lỗ hổng gì?
-8. Nếu graph có vòng lặp group A → B → A, checker cần làm gì?
-9. Khi user chuyển tài liệu sang folder khác, permission nào cần kiểm tra và những quyền nào phải tính lại?
-10. Job export chạy sau revoke có thể dùng PERMIT lúc enqueue vô thời hạn không?
-11. Nếu graph PIP timeout, API có nên tin isOwner từ body để tiếp tục không?
-12. Một audit event cần những trường nào để tái dựng đường quan hệ đã cấp quyền?
-13. Nếu PDP trả PERMIT nhưng mutation commit sau khi quan hệ bị revoke, vấn đề nhất quán nào xuất hiện?
-14. Thử nghiệm nào chứng minh API relation.add không thể bị dùng để tự cấp quyền rộng?
+1. Via which relationships can An read `budget-2026`? Which other conditions must still be checked?
+2. Can An read nova's `acquisition-secret` merely because the client sent `tenantId=atlas`?
+3. Why is `parentId` from the frontend not evidence permitting inheritance?
+4. If Bình has editor, can Bình grant themselves owner via the relationship API?
+5. Does Chi, granted direct viewer, have permission to delete `budget-2026`?
+6. If An is removed from group finance, is the read decision guaranteed to become DENY immediately?
+7. What vulnerability does caching solely by `documentId` create?
+8. If the graph has a group loop A → B → A, what must the checker do?
+9. When a user moves a document to another folder, which permissions must be checked and what must be recomputed?
+10. Can an export job running after revocation use an enqueue-time PERMIT indefinitely?
+11. If the graph PIP times out, should the API trust `isOwner` from the body to proceed?
+12. Which fields does an audit event need to reconstruct the permission-granting relationship path?
+13. If PDP returns PERMIT yet the mutation commits after the relationship was revoked, what consistency issue arises?
+14. Which tests prove `relation.add` cannot be used for broad self-escalation?
 
-**Gợi ý lời giải:**
+**Suggested solutions:**
 
-1. Quan hệ **member finance → viewer folder budget → document trong folder** tạo một đường quyền đọc nếu policy cho kế thừa. Vẫn cần principal active, membership tenant, resource/parent thật và mọi ABAC/deny.
-2. **Không.** Resource thật thuộc nova, tenant từ client không quyết định phạm vi; An không có grant ở nova.
-3. Parent thuộc resource metadata có thẩm quyền; nếu tin client thì attacker có thể gắn tài liệu nhạy cảm vào folder mà mình được xem.
-4. **Không.** Quyền editor nội dung không đồng nghĩa **relationship.manage/ownership transfer**; phải có API riêng và policy.
-5. **Không**, viewer chỉ cung cấp ứng viên ALLOW cho read theo relation mapping ví dụ.
-6. **Không chắc** nếu An còn direct ACL viewer hoặc đường group/role khác. Ngoài ra cache/index có thể trễ; phải kiểm tra effective permission và SLA revoke.
-7. PERMIT của user/tenant/action này có thể bị dùng cho người khác hoặc action khác; cần binding và invalidate/revalidate.
-8. Theo dõi visited, giới hạn graph traversal; vượt giới hạn hoặc không thể đánh giá thì fail closed.
-9. Kiểm tra **move/reparent** tại nguồn và đích, tenant, quyền kế thừa, ACL, cache, index và audit; không suy rằng quyền cũ vẫn hợp lệ.
-10. **Không.** Cần chính sách về quyền lúc thực thi hoặc delegated grant chốt trước có scope/expiry/revocation rõ.
-11. **Không.** Dữ liệu PIP không xác minh được là tình trạng unknown/INDETERMINATE, PEP phải chặn.
-12. Principal/actor, tenant thực, action, resource, policy version, graph revision, relation reason/provenance, decision, enforcement outcome, execution outcome, timestamp và requestId.
-13. **TOCTOU**; cần transaction/version/authorization epoch hoặc giao thức phối hợp đạt cam kết nhất quán.
-14. Thử user chỉ có read/editor tự cấp owner, vượt tenant, thêm vào group admin, xóa blocked và tạo cycle; mọi hành động trái quyền phải bị chặn ở server, không ghi tuple.
+1. The **member finance → viewer folder budget → document in folder** chain forms a read path if policy allows inheritance. Still requires active principal, tenant membership, real resource/parent, and all ABAC/denies.
+2. **No.** The real resource belongs to nova; client-supplied tenant does not define scope; An has no grant in nova.
+3. Parent belongs to authoritative resource metadata; trusting the client lets an attacker attach a sensitive document to a folder they can view.
+4. **No.** Content editor permission does not equal **relationship.manage/ownership transfer**; dedicated APIs and policies are required.
+5. **No**, viewer only contributes a candidate ALLOW for read under the example relation mapping.
+6. **Not guaranteed** if An still holds a direct viewer ACL or another group/role path. Furthermore, caches/indexes may lag; check effective permissions and revocation SLAs.
+7. One user/tenant/action's PERMIT can be reused by another user or action; bind cache keys and invalidate/revalidate.
+8. Track visited nodes and bound graph traversal; fail closed when exceeding limits or unable to evaluate.
+9. Check **move/reparent** on source and destination, tenant, inherited rights, ACLs, caches, indexes, and audits; never assume old rights remain valid.
+10. **No.** Requires execution-time permission checks or pre-locked delegated grants with explicit scope/expiry/revocation.
+11. **No.** Unverifiable PIP data is unknown/`INDETERMINATE`; the PEP must block.
+12. Principal/actor, real tenant, action, resource, policy version, graph revision, relation reason/provenance, decision, enforcement outcome, execution outcome, timestamp, and `requestId`.
+13. **TOCTOU**; requires transactions/versions/authorization epochs or coordination protocols meeting consistency commitments.
+14. Test users with read/editor only trying to self-grant owner, cross tenants, add themselves to admin groups, remove `blocked`, and create cycles; every unauthorized attempt must be blocked server-side with zero tuples written.
 
-## 18. Checklist triển khai relationship server-side
+## 18. Server-side relationship check implementation checklist
 
-- [ ] Chủ thể được xác thực bởi server; không tin userId, role hoặc relation tự khai trong body/header.
-- [ ] Server/PIP tải **resource và tenant thật**, parent/owner và trạng thái từ nguồn có thẩm quyền.
-- [ ] Relationship schema quy định rõ object type, relation type, subject type và tenant scope.
-- [ ] Ánh xạ **relation → action** và quy tắc kế thừa được viết, review và kiểm thử.
-- [ ] Không coi mọi đường graph đều có nghĩa cấp quyền.
-- [ ] Kiểm tra group lồng, group membership, direct ACL và nguồn grant khác theo policy.
-- [ ] Có cycle detection, giới hạn số cạnh/nút, depth, deadline và chi phí truy vấn.
-- [ ] Dữ liệu graph thiếu, lỗi hoặc snapshot quá hạn không được tạo PERMIT.
-- [ ] Mọi quyết định phải ràng buộc **principal, action, resource, context, tenant, policy/revision**.
-- [ ] DENY/ABAC bắt buộc được áp dụng ngay cả khi tìm được đường ALLOW.
-- [ ] PEP thực thi ở server, không dựa vào UI hoặc kết quả client tự kiểm tra.
-- [ ] API share, membership, reparent, owner transfer và revoke đều được phân quyền riêng.
-- [ ] Thu hồi tuple được đối chiếu với các đường quyền hiệu lực khác và cache/graph freshness.
-- [ ] Mutation xử lý TOCTOU, resource version, graph revision và consistency theo yêu cầu.
-- [ ] List/search/bulk/export/download/job thực thi quyền trên từng object/action cần bảo vệ.
-- [ ] Service principal phải có delegated scope khi làm việc thay user; chống confused deputy.
-- [ ] Audit relation changes, authorization decisions và execution outcomes có quyền truy cập phù hợp.
-- [ ] Test cross-tenant, BOLA/IDOR, cycle, stale graph, explicit deny, cache, revoke và API bypass.
+- [ ] Subject authenticated by server; never trust self-claimed `userId`, role, or relation in body/headers.
+- [ ] Server/PIP loads **real resource and tenant**, parent/owner, and state from authoritative sources.
+- [ ] Relationship schema defines object types, relation types, subject types, and tenant scopes.
+- [ ] **Relation → action** mappings and inheritance rules are documented, reviewed, and tested.
+- [ ] Never assume every graph path implies authorization.
+- [ ] Evaluate nested groups, group memberships, direct ACLs, and other grant sources per policy.
+- [ ] Enforce cycle detection, node/edge caps, depth bounds, deadlines, and query cost limits.
+- [ ] Missing, erroneous, or expired-snapshot graph data never produces PERMIT.
+- [ ] Bind every decision to **principal, action, resource, context, tenant, policy/revision**.
+- [ ] Mandatory DENY/ABAC rules apply even when an ALLOW path is found.
+- [ ] PEP enforces on the server, never relying on UI or client-side checks.
+- [ ] Share, membership, reparent, owner transfer, and revoke APIs are authorized separately.
+- [ ] Tuple revocation is reconciled against remaining effective permission paths and cache/graph freshness.
+- [ ] Mutations handle TOCTOU, resource versions, graph revisions, and consistency as required.
+- [ ] List/search/bulk/export/download/jobs enforce permissions on every protected object/action.
+- [ ] Service principals require delegated scopes when acting on behalf of users; prevent confused deputy.
+- [ ] Audit relation changes, authorization decisions, and execution outcomes with appropriate access control.
+- [ ] Test cross-tenant, BOLA/IDOR, cycles, stale graphs, explicit denies, caches, revocations, and API bypasses.
 
-## Ghi nhớ
+## Key takeaways
 
-**Kiểm tra relationship server-side là việc chứng minh một principal có đường quan hệ được chính sách cho phép tới đúng resource, với action và context hiện hành, rồi thực thi kết quả tại PEP của server.** Relationship tuple, group membership, parent hierarchy và direct sharing chỉ là **nguồn dữ liệu cho quyết định**, không phải đặc quyền tự do. Server phải xác minh **tenant, resource, chủ thể, loại quan hệ, quyền quản lý graph, policy version và độ mới của dữ liệu**, kết hợp RBAC/ABAC, ACL, DENY và kiểm thử BOLA/IDOR. **Không có PERMIT đáng tin hoặc không thể xác minh graph thì deny by default/fail closed**. Cần đặc biệt kiểm soát việc tạo/thu hồi quan hệ, cache, vòng lặp, TOCTOU và tác vụ bất đồng bộ để một đường quan hệ hợp lệ ở thời điểm này không trở thành lỗ hổng ở thời điểm khác.
-
-
-
-
+**Server-side relationship checks prove that a principal holds a policy-permitted relationship path to the exact resource for the current action and context, and then enforce the outcome at the server's PEP.** Relationship tuples, group memberships, parent hierarchies, and direct sharing are only **data inputs to the decision**, never unrestricted privileges. The server must verify **tenant, resource, subject, relation type, graph-management authority, policy version, and data freshness**, combining RBAC/ABAC, ACLs, DENY, and BOLA/IDOR testing. **Without a trusted PERMIT or when the graph cannot be verified, deny by default and fail closed.** Control relationship creation/revocation, caching, cycles, TOCTOU, and asynchronous tasks carefully so a path valid at one moment never becomes a vulnerability at another.

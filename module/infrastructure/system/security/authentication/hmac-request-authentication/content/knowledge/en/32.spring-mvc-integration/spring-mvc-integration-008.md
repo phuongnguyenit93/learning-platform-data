@@ -1,58 +1,58 @@
-# MockMvc testing cho xác thực HTTP request bằng HMAC trong Spring MVC
+# `MockMvc` Testing for HMAC HTTP Request Authentication in Spring MVC
 
-## 1. Bài toán và kết quả cần đạt
+## 1. Problem and Target Outcomes
 
-Trong hệ thống máy gọi máy, client gửi request HTTP kèm chữ ký HMAC được tạo từ shared secret và một **canonical request** theo hợp đồng ký. Hợp đồng có thể bao gồm HTTP method, URI, query, header được chọn và body hoặc body digest. Server phải kiểm tra chữ ký, thời hạn của timestamp, nonce chống replay, trạng thái khóa trong lúc key rotation, sau đó mới xác định danh tính client và cấp quyền thực hiện nghiệp vụ.
+In machine-to-machine systems, clients send HTTP requests accompanied by an HMAC signature computed from a shared secret and a **canonical request** defined by the signing contract. The contract may include HTTP method, URI, query, selected headers, and body or body digest. The server must verify the signature, timestamp freshness, replay-preventing nonce, and key status during key rotation before establishing the client identity and authorizing business operations.
 
-Nếu chỉ kiểm thử hàm `hmacSha256()`, ta chưa biết filter có thật sự chặn request không hợp lệ, `SecurityContext` có được thiết lập đúng hay controller có nhận lại body sau khi filter đọc để ký hay không. **MockMvc testing** thuộc chương **Spring MVC integration** giúp kiểm tra tương tác giữa request HTTP mô phỏng, servlet filter, Spring Security và controller mà không cần chạy một HTTP server thực.
+If you only unit-test `hmacSha256()`, you still do not know whether the filter actually blocks invalid requests, whether `SecurityContext` is populated properly, or whether the controller still receives the body after the filter reads it for signing. **`MockMvc` testing** in the **Spring MVC integration** chapter verifies the interaction across simulated HTTP requests, servlet filters, Spring Security, and controllers without running a real HTTP server.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-- Phân biệt kiểm thử verifier riêng lẻ, kiểm thử tích hợp qua `MockMvc` và kiểm thử end-to-end qua proxy/gateway thật.
-- Cấu hình `MockMvc` sao cho `SecurityFilterChain` và filter HMAC thực sự được kích hoạt.
-- Tạo request đã ký bằng một test signer có canonicalization rõ ràng, seed key/policy và cố định thời gian để kết quả lặp lại được.
-- Kiểm tra các trường hợp `200/201`, `401`, `403`, sửa payload, replay nonce, key rotation và truy cập sai tenant.
-- Tránh kết quả kiểm thử dương tính giả khi dùng mock user, vô hiệu hóa security filters hoặc dùng chung logic canonicalization bị lỗi.
+- Distinguish standalone verifier tests, `MockMvc` integration tests, and end-to-end tests through a real proxy/gateway.
+- Configure `MockMvc` so `SecurityFilterChain` and the HMAC filter are genuinely active.
+- Build signed requests using a test signer with explicit canonicalization, seeded keys/policies, and a fixed clock for deterministic results.
+- Test `200/201`, `401`, `403`, payload tampering, nonce replay, key rotation, and cross-tenant access.
+- Avoid false-positive test results caused by mock users, disabled security filters, or reusing buggy canonicalization logic.
 
-Bài gắn trực tiếp với module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: một request được xác thực **đúng HMAC** vẫn có thể bị **từ chối phân quyền** vì thiếu authority hoặc vì muốn đọc dữ liệu của tenant khác.
+This lesson ties directly to module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: a request with a **valid HMAC signature** can still be **rejected by authorization** for lacking an authority or attempting to read another tenant's data.
 
-## 2. MockMvc kiểm tra được những gì?
+## 2. What Can `MockMvc` Verify?
 
-`MockMvc` mô phỏng việc xử lý request qua Spring MVC trong cùng tiến trình test. Nó cho phép gửi method, path, query, header, body và khẳng định status, response header, JSON, handler hoặc side effect của service.
+`MockMvc` simulates Spring MVC request handling inside the test process. It lets you send methods, paths, queries, headers, and bodies, and assert response statuses, headers, JSON payloads, handlers, or service side effects.
 
-Với cấu hình Spring Security phù hợp, request trong MockMvc có thể đi qua:
+With proper Spring Security configuration, a request in `MockMvc` traverses:
 
 ```mermaid
 flowchart TD
     T["JUnit + MockMvc.perform(request)"] --> S["Spring Security FilterChainProxy"]
     S --> F["Custom HMAC filter"]
     F --> P["AuthenticationManager / AuthenticationProvider"]
-    P --> V{"Canonical request, signature,\ntimestamp, nonce, key hợp lệ?"}
-    V -- "Không" --> U["401 Unauthorized\nKhông tới controller"]
-    V -- "Có" --> A["Authenticated principal + authorities"]
-    A --> Z{"Đủ authority?"}
-    Z -- "Không" --> D["403 Forbidden"]
-    Z -- "Có" --> M["DispatcherServlet / Controller"]
-    M --> B{"Đúng tenant và trạng thái tài nguyên?"}
-    B -- "Không" --> N["403/404 theo chính sách"]
-    B -- "Có" --> O["Response + business effects"]
+    P --> V{"Canonical request, signature,\ntimestamp, nonce, key valid?"}
+    V -- "No" --> U["401 Unauthorized\nNever reaches controller"]
+    V -- "Yes" --> A["Authenticated principal + authorities"]
+    A --> Z{"Sufficient authority?"}
+    Z -- "No" --> D["403 Forbidden"]
+    Z -- "Yes" --> M["DispatcherServlet / Controller"]
+    M --> B{"Valid tenant and resource state?"}
+    B -- "No" --> N["403/404 per policy"]
+    B -- "Yes" --> O["Response + business effects"]
 ```
 
-Đây là **kiểm thử tích hợp trong bộ nhớ**. MockMvc không tự chứng minh TLS, load balancer, đường truyền, proxy rewrite, giới hạn kích thước do web server hay cấu hình gateway thật đang hoạt động đúng.
+This is **in-memory integration testing**. `MockMvc` alone does not prove TLS, load balancers, network transport, proxy rewrites, web-server size limits, or real gateway configurations are working properly.
 
-| Mức kiểm thử | Đối tượng chính | Được gì | Giới hạn |
+| Test level | Primary target | What you gain | Limitations |
 | --- | --- | --- | --- |
-| Unit test `HmacVerifier` | Canonicalization, HMAC, timestamp, nonce | Chỉ rõ lỗi mật mã và dữ liệu đầu vào | Không chứng minh filter/authorization được gắn vào MVC |
-| `MockMvc` + security filters thật | HTTP, filter, provider, controller, lỗi `401/403` | Kiểm tra hành vi tích hợp nhanh, có thể cô lập dữ liệu | Không đi qua mạng hoặc gateway thật |
-| `@WebMvcTest` + cấu hình security chọn lọc | MVC slice và filter được import rõ | Test một controller với giả lập dependency | Dễ bỏ sót bean/filter hoặc mock chính verifier |
-| Embedded server + HTTP client | Servlet container, session/dispatcher thực | Gần với đường đi production hơn | Vẫn có thể chưa bao gồm reverse proxy |
-| E2E qua gateway | Path/header/body sau proxy, TLS và routing | Phát hiện biến đổi byte hoặc rule ngoài ứng dụng | Chậm và cần môi trường triển khai |
+| Unit test `HmacVerifier` | Canonicalization, HMAC, timestamp, nonce | Pinpoints cryptographic and input bugs | Does not prove filter/authorization are wired into MVC |
+| `MockMvc` + real security filters | HTTP, filter, provider, controller, `401/403` errors | Fast integration checks with isolated test data | Does not traverse real network or gateway |
+| `@WebMvcTest` + selective security config | MVC slice and explicitly imported filters | Tests one controller with mocked dependencies | Easy to omit beans/filters or mock out the verifier itself |
+| Embedded server + HTTP client | Real servlet container, sessions/dispatchers | Closer to production execution path | May still omit the reverse proxy |
+| E2E through gateway | Post-proxy path/header/body, TLS, and routing | Catches byte mutations or external routing rules | Slow and requires a deployed environment |
 
-Vì vậy, bài thực hành ưu tiên **`@SpringBootTest` + `@AutoConfigureMockMvc` + filter thật** để đảm bảo các rule HMAC và phân quyền cùng chạy.
+Accordingly, the practice exercises favor **`@SpringBootTest` + `@AutoConfigureMockMvc` + real filters** to ensure HMAC and authorization rules run together.
 
-## 3. Hợp đồng ký phải cố định trước khi viết test
+## 3. Signing Contract Must Be Fixed Before Writing Tests
 
-Giả sử API tích hợp sử dụng bốn header:
+Suppose the integration API uses four headers:
 
 ```http
 X-Key-Id: reporting-v1
@@ -61,7 +61,7 @@ X-Nonce: req-001
 X-Signature: <base64-hmac-sha256>
 ```
 
-Để bài học có một ví dụ nhất quán, quy ước canonical request **chỉ cho ví dụ này** gồm sáu dòng, UTF-8, nối bằng ký tự LF (`\n`), **không có newline cuối**:
+To keep this lesson's examples consistent, the canonical request convention **for this example only** consists of six UTF-8 lines joined by LF (`\n`), **with no trailing newline**:
 
 ```text
 UPPERCASE_HTTP_METHOD
@@ -72,7 +72,7 @@ NONCE
 LOWERCASE_SHA256_HEX_OF_RAW_BODY
 ```
 
-Ví dụ với GET không body:
+Example for a bodyless GET:
 
 ```text
 GET
@@ -83,22 +83,22 @@ req-001
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Giá trị dòng cuối là SHA-256 của mảng byte rỗng. Chữ ký = `Base64(HMAC-SHA256(sharedSecret, UTF8(canonicalRequest)))`.
+The final line is the SHA-256 of an empty byte array. Signature = `Base64(HMAC-SHA256(sharedSecret, UTF8(canonicalRequest)))`.
 
-Các điểm phải quy định trong hệ thống thật:
+Details that must be specified in real systems:
 
-- `RAW_PATH_AND_QUERY` là biểu diễn nào client ký và server nhìn thấy; xử lý percent-encoding, ký tự Unicode, dấu `?`, query trùng tên và thứ tự query phải được thống nhất.
-- Không tự sort query, decode rồi encode lại, hoặc serialize lại JSON nếu hợp đồng chưa cho phép. Nhiều lỗi xác thực là do hai phía ký **khác bytes**.
-- Key ID, timestamp và nonce **nằm trong dữ liệu được ký**; không chỉ đọc chúng để kiểm tra rồi bỏ ngoài chữ ký.
-- Nếu `Content-Type`, `Host` hoặc các header khác quyết định ý nghĩa request, xem xét đưa chúng vào hợp đồng ký. Ví dụ đơn giản ở đây chưa ký các header đó.
-- Body digest tính từ **bytes thực sự được bảo vệ bởi hợp đồng**, không phải từ object Jackson đã serialize lại.
-- Header `X-Key-Id` vẫn là dữ liệu chưa đáng tin cho tới khi verifier tìm được key phù hợp và xác thực MAC.
+- Which representation `RAW_PATH_AND_QUERY` uses on both the signing client and server; percent-encoding, Unicode characters, `?` handling, duplicate query keys, and parameter order must be agreed upon.
+- Never auto-sort queries, decode and re-encode, or re-serialize JSON unless allowed by the contract. Many authentication bugs arise because the two sides sign **different bytes**.
+- Key ID, timestamp, and nonce are **inside the signed data**; do not merely read and validate them outside the signature.
+- If `Content-Type`, `Host`, or other headers affect request semantics, consider covering them in the signing contract. The simplified example here does not sign those headers.
+- The body digest is computed over **the exact bytes protected by the contract**, not from a re-serialized Jackson object.
+- `X-Key-Id` remains untrusted input until the verifier resolves the matching key and validates the MAC.
 
-**Lưu ý test signer:** signer trong test phải mô tả độc lập hợp đồng ký. Nếu test gọi lại chính hàm canonicalization bị lỗi của server để tạo chữ ký, cả hai có thể sai giống nhau mà test vẫn xanh. Cần thêm test vector tĩnh hoặc vector liên ngôn ngữ đã được kiểm chứng cho các trường hợp quan trọng.
+**Test signer note:** the test signer must independently implement the signing contract. If tests call the server's own buggy canonicalization helper to sign requests, both can share the exact same bug while tests stay green. Add static or cross-language verified test vectors for critical cases.
 
-## 4. Chuẩn bị cấu hình Spring Boot và bộ dữ liệu test
+## 4. Preparing Spring Boot Configuration and Test Fixtures
 
-Sử dụng `@SpringBootTest` với `@AutoConfigureMockMvc(addFilters = true)` để khởi tạo ứng dụng và cho MockMvc dùng servlet filters đã đăng ký, bao gồm Spring Security:
+Use `@SpringBootTest` with `@AutoConfigureMockMvc(addFilters = true)` to boot the application and instruct `MockMvc` to run registered servlet filters, including Spring Security:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -123,30 +123,30 @@ class HmacMvcIntegrationTest {
         fixtures.resetAndSeed();
     }
 
-    // Các phương thức @Test được minh họa ở các phần tiếp theo.
+    // @Test methods are shown in the following sections.
 }
 ```
 
-`HmacTestFixtures` là helper test do dự án định nghĩa để seed và dọn key registry, quyền client, đơn hàng và nonce store trong môi trường test. Nó không phải API có sẵn của Spring Boot. Với JPA/Redis, dùng database hoặc namespace dành riêng cho test; đừng xóa dữ liệu production. Đối với nhiều test chạy song song, nonce store cần namespace riêng hoặc test isolation để tránh can thiệp lẫn nhau.
+`HmacTestFixtures` is a project-defined test helper that seeds and resets the key registry, client permissions, orders, and nonce store in tests. It is not a built-in Spring Boot API. With JPA/Redis, use a test-only database or namespace; never wipe production data. For parallel test execution, isolate nonce-store namespaces per test to prevent cross-test interference.
 
-Chọn một bộ dữ liệu rõ ràng:
+Pick a clear fixture dataset:
 
-| Test key | Test secret, chỉ dùng trong fixture | Client và tenant từ registry | Quyền |
+| Test key | Test secret, fixture use only | Client and tenant from registry | Permissions |
 | --- | --- | --- | --- |
 | `reporting-v1` | `test-secret-reporting-v1` | `partner-reporting` / `tenant-a` | `ORDER_READ` |
 | `fulfillment-v1` | `test-secret-fulfillment-v1` | `partner-fulfillment` / `tenant-b` | `ORDER_READ`, `ORDER_CREATE` |
-| `retired-v0` | `test-secret-retired-v0` | Key đã bị thu hồi | Không được xác thực |
+| `retired-v0` | `test-secret-retired-v0` | Revoked key | Must not authenticate |
 
-Giả sử fixture tạo sẵn đơn `O-17` thuộc `tenant-a` và controller có:
+Suppose the fixture pre-seeds order `O-17` under `tenant-a` and the controller exposes:
 
-- `GET /integrations/orders/{id}`: `ORDER_READ`, trả `200` nếu đơn hàng tồn tại trong tenant của principal.
-- `POST /integrations/orders`: `ORDER_CREATE`, trả `201` nếu body hợp lệ và tạo được đơn.
+- `GET /integrations/orders/{id}`: `ORDER_READ`, returns `200` if the order exists in the principal's tenant.
+- `POST /integrations/orders`: `ORDER_CREATE`, returns `201` if the body is valid and creates the order.
 
-Các tên key/secret trong bảng chỉ là dữ liệu giả cho test; không dùng secret thật và không ghi signature/secret production vào snapshot hay log.
+Key/secret names in the table are fake test data only; never use real secrets or commit production signatures/secrets into snapshots or logs.
 
-### 4.1. Cố định Clock ở cả verifier và test
+### 4.1. Fixing the `Clock` in both verifier and tests
 
-Timestamp hợp lệ phụ thuộc đồng hồ server. Để test chạy ổn định:
+Timestamp validity depends on the server clock. For deterministic tests:
 
 ```java
 import java.time.Clock;
@@ -169,13 +169,13 @@ class HmacTestClockConfiguration {
 }
 ```
 
-Verifier production nên lấy thời gian qua `Clock` được inject, thay vì gọi `Instant.now()` trực tiếp ở khắp nơi. Nếu test chỉ cố định đồng hồ phía signer mà verifier vẫn dùng đồng hồ hệ thống, test sẽ thất bại khi thời gian thực trôi.
+Production verifiers should read time from an injected `Clock` rather than calling `Instant.now()` directly everywhere. If tests fix only the signer's clock while the verifier uses the system clock, tests will fail as wall-clock time advances.
 
-Đối với cửa sổ chấp nhận ±5 phút, kiểm thử riêng cả hai biên và thời điểm nằm ngoài biên. Không nên để giá trị timestamp của request cố định trong test chạy với đồng hồ thực không kiểm soát.
+For a ±5-minute acceptance window, test both boundaries and timestamps just outside the boundaries. Avoid hardcoding fixed request timestamps in tests that run against an uncontrolled real clock.
 
-## 5. Test signer tạo HMAC từ HTTP evidence
+## 5. Test Signer Building HMAC from HTTP Evidence
 
-Helper sau tạo chữ ký theo đúng hợp đồng sáu dòng ở phần 3. Trong môi trường thật, nên thêm vector đối chiếu độc lập để phát hiện sai canonicalization.
+The helper below creates signatures following the six-line contract in section 3. In real systems, add independent reference vectors to detect canonicalization bugs.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -222,13 +222,13 @@ final class HmacTestSigner {
 }
 ```
 
-Trong helper, `method` cần được truyền theo dạng chữ hoa; `rawPathAndQuery` là request-target đã thỏa thuận, ví dụ `/integrations/orders/O-17`. Đây không phải hàm tự sửa path/query. Test phải đưa vào các bytes mà HTTP request thực sự mang theo.
+In this helper, `method` must be uppercase; `rawPathAndQuery` is the agreed request-target, such as `/integrations/orders/O-17`. This function does not auto-normalize paths or queries. Tests must pass the exact bytes carried by the HTTP request.
 
-Tại phía verifier, so sánh MAC cần thực hiện trên bytes bằng phép so sánh an toàn về thời gian, chẳng hạn `MessageDigest.isEqual(expected, actual)` sau khi decode định dạng chữ ký, cùng các kiểm tra độ dài/định dạng hợp lệ. Không dùng `String.equals` để so sánh signature trong implementation xác thực.
+On the verifier side, MAC comparison must operate on bytes using a timing-safe comparison such as `MessageDigest.isEqual(expected, actual)` after decoding the signature format, along with length/format checks. Never use `String.equals` to compare signatures in authentication code.
 
-### 5.1. Tạo request MockMvc đã ký
+### 5.1. Building a signed `MockMvc` request
 
-Helper dưới đây nhận builder để có thể dùng cho GET lẫn POST:
+The helper below accepts a builder so it works for both GET and POST:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -258,11 +258,11 @@ static MockHttpServletRequestBuilder signedRequest(
 }
 ```
 
-Các test dưới đây giả định `signedRequest(...)` là một static helper nằm trong lớp test hoặc được import tĩnh. Dùng lại cùng body byte array khi ký và gửi, kể cả khi đó là JSON. Nếu request có query, builder và tham số `rawPathAndQuery` phải biểu diễn **cùng query trên wire**; việc thêm query sau khi ký sẽ khiến chữ ký không còn phù hợp.
+The tests below assume `signedRequest(...)` is a static helper in the test class or statically imported. Reuse the exact same body byte array for signing and sending, including for JSON. When requests have query strings, the builder and `rawPathAndQuery` must represent **the exact same wire query**; adding query parameters after signing breaks the signature.
 
-## 6. Kiểm thử thành công và phân biệt 401 với 403
+## 6. Testing Success and Distinguishing 401 from 403
 
-### 6.1. Client có quyền đọc và ký đúng
+### 6.1. Client has read permission and signs properly
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -285,11 +285,11 @@ void signedReaderCanReadOwnTenantOrder() throws Exception {
 }
 ```
 
-Đây là phép kiểm thử **toàn đường xác thực** nếu fixture và context dùng verifier/provider thật. Test xanh khi chữ ký hợp lệ, key và nonce hợp lệ, client được cấp `ORDER_READ` và đơn `O-17` thuộc `tenant-a`.
+This tests the **entire authentication path** if the fixture and context run the real verifier/provider. The test passes when the signature, key, and nonce are valid, the client has `ORDER_READ`, and order `O-17` belongs to `tenant-a`.
 
-Để kiểm tra kết quả nghiệp vụ, nên thêm assertion trên JSON (ví dụ `jsonPath("$.id").value("O-17")`) và xác nhận tenant được trả về đúng dự liệu fixture.
+To verify business results, add JSON assertions (e.g., `jsonPath("$.id").value("O-17")`) and confirm the returned tenant matches the fixture data.
 
-### 6.2. Chữ ký đúng nhưng thiếu quyền phải trả 403
+### 6.2. Valid signature without permission must return 403
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -315,9 +315,9 @@ void signedReaderCannotCreateOrder() throws Exception {
 }
 ```
 
-Điều này chứng minh hai bước khác nhau: chữ ký HMAC xác thực thành công, nhưng `Authentication` của `partner-reporting` không có `ORDER_CREATE`. Ngoài status `403`, nên assert rằng số lượng đơn hàng trong fixture không tăng và service tạo đơn không được gọi.
+This proves two distinct steps: HMAC authentication succeeded, yet `partner-reporting`'s `Authentication` lacks `ORDER_CREATE`. In addition to status `403`, assert that the order count in the fixture did not increase and the order-creation service was not called.
 
-### 6.3. Chữ ký sai phải trả 401
+### 6.3. Invalid signature must return 401
 
 ```java
 @Test
@@ -331,15 +331,15 @@ void invalidSignatureIsUnauthorized() throws Exception {
 }
 ```
 
-Với HMAC-only API, request thiếu signature, signature không đúng, key hết hiệu lực hoặc replay thường phải bị xử lý như lỗi xác thực qua `AuthenticationEntryPoint`. Đừng dùng `403` cho mọi loại thất bại, vì như vậy khó phân biệt chứng thực và phân quyền.
+For an HMAC-only API, missing signatures, invalid signatures, expired keys, or replays should normally be handled as authentication failures via `AuthenticationEntryPoint`. Do not return `403` for all failure types, as that blurs authentication and authorization.
 
-**Không dùng `.with(user("partner-reporting"))` ở ba test trên.** Nó gắn sẵn một security principal vào request nhằm kiểm tra authorization, có thể khiến test vượt qua hoặc bỏ qua luồng xác thực HMAC thực sự. `@WithMockUser` và `SecurityMockMvcRequestPostProcessors.authentication(...)` phù hợp cho test controller/method authorization cô lập, nhưng không chứng minh signature đã được kiểm tra.
+**Do not use `.with(user("partner-reporting"))` in the three tests above.** It injects a pre-authenticated security principal for authorization testing, which can pass or bypass the real HMAC authentication flow. `@WithMockUser` and `SecurityMockMvcRequestPostProcessors.authentication(...)` suit isolated controller/method authorization tests, but do not prove signatures were verified.
 
-## 7. Kiểm thử sửa request sau khi ký
+## 7. Testing Request Tampering After Signing
 
-Đối với HMAC, một lỗi quan trọng là server xác minh chữ ký trên một tập byte khác tập byte thực thi nghiệp vụ.
+For HMAC, a critical bug occurs when the server verifies the signature over one set of bytes while executing business logic on a different set.
 
-### 7.1. Body đã bị sửa
+### 7.1. Tampered body
 
 ```java
 @Test
@@ -368,21 +368,21 @@ void modifiedBodyAfterSigningIsUnauthorized() throws Exception {
 }
 ```
 
-Test cần assert nghiệp vụ **không tạo đơn**. Nếu vẫn tạo đơn, có khả năng server bỏ qua body digest khi dựng canonical request hoặc controller đang nhận một body khác body đã được xác minh.
+The test must assert that business logic **creates no order**. If an order is still created, the server likely omitted the body digest when building the canonical request or the controller received a different body than the verifier checked.
 
-### 7.2. Method, path, query hoặc signed header bị sửa
+### 7.2. Tampered method, path, query, or signed headers
 
-Một nhóm test tương tự cần ký `GET /integrations/orders/O-17` nhưng gửi sang `GET /integrations/orders/O-18`; ký `GET` nhưng gửi `POST`; ký `?view=summary` nhưng gửi `?view=full`. Nếu các trường này nằm trong hợp đồng, request bị sửa phải trả `401`.
+A similar group of tests should sign `GET /integrations/orders/O-17` but send to `GET /integrations/orders/O-18`; sign `GET` but send `POST`; sign `?view=summary` but send `?view=full`. Whenever these fields are covered by the contract, modified requests must return `401`.
 
-Riêng việc sửa header **không nằm trong vùng được ký** không nhất thiết làm MAC sai. Chẳng hạn hợp đồng ví dụ chưa ký `Content-Type`: test không nên kỳ vọng thay `Content-Type` luôn gây `401`. Nếu ứng dụng sử dụng header đó để giải thích body hoặc quyết định nghiệp vụ, cần cập nhật hợp đồng ký để bảo vệ nó.
+Conversely, modifying a header **outside the signed scope** will not necessarily break the MAC. For example, the sample contract does not sign `Content-Type`: tests should not expect changing `Content-Type` to always produce `401`. If the application relies on that header to interpret the body or drive business decisions, update the signing contract to cover it.
 
-Nên có một bộ test canonicalization tập trung vào percent-encoding, Unicode, dấu `+`, query trùng khóa, dấu `/` cuối, tên header khác chữ hoa/thường, nhiều giá trị header và body rỗng. Dùng **test vector đã xác nhận** để tránh client/server cùng lặp một lỗi chuẩn hóa.
+Include a canonicalization test suite covering percent-encoding, Unicode, `+` signs, duplicate query keys, trailing `/` slashes, mixed-case header names, multi-valued headers, and empty bodies. Use **verified test vectors** so client and server do not share the same normalization bug.
 
-## 8. Kiểm thử timestamp, nonce và anti-replay
+## 8. Testing Timestamp, Nonce, and Anti-Replay
 
-`OncePerRequestFilter` chỉ hạn chế việc chạy filter lặp trong cùng servlet dispatch theo thiết kế; nó **không chặn hai HTTP request riêng biệt** được gửi cùng HMAC. Replay protection phải nằm trong verifier hoặc thành phần tương đương.
+`OncePerRequestFilter` only prevents duplicate filter execution within a single servlet dispatch by design; it **does not block two separate HTTP requests** sent with the same HMAC. Replay protection must live in the verifier or an equivalent component.
 
-### 8.1. Gửi lại cùng chữ ký và nonce
+### 8.1. Replaying the same signature and nonce
 
 ```java
 @Test
@@ -396,7 +396,7 @@ void sameSignedRequestCannotBeReplayed() throws Exception {
             NOW, nonce, new byte[0]))
         .andExpect(status().isOk());
 
-    // Tạo builder mới để mô phỏng một HTTP request thứ hai.
+    // Build a new request to simulate a second HTTP call.
     mockMvc.perform(signedRequest(
             get("/integrations/orders/O-17"),
             "GET", "/integrations/orders/O-17",
@@ -406,73 +406,73 @@ void sameSignedRequestCannotBeReplayed() throws Exception {
 }
 ```
 
-Với một nghiệp vụ có side effect, kiểm tra lần thứ hai không gọi service hoặc không tạo thêm dữ liệu. Tránh chỉ kiểm tra việc nonce đã tồn tại trong mock store; test nên chứng minh HTTP request thứ hai thật sự bị chặn.
+For mutating operations, assert the second call does not invoke the service or create extra records. Avoid only checking that the nonce exists in a mock store; the test should prove the second HTTP request is actually blocked.
 
-### 8.2. Đồng hồ bị lệch
+### 8.2. Clock skew
 
-Nếu giả định cửa sổ hợp lệ là ±5 phút so với `HmacTestClockConfiguration.NOW`, hãy tạo chữ ký đúng với một timestamp ngoài cửa sổ, ví dụ `2026-11-28T03:08:00Z`, và assert `401`. Test timestamp tương lai quá xa theo chính sách tương tự.
+Assuming a ±5-minute window relative to `HmacTestClockConfiguration.NOW`, generate a valid signature with an out-of-window timestamp such as `2026-11-28T03:08:00Z` and assert `401`. Test far-future timestamps similarly per policy.
 
-Kiểm tra hai biên của cửa sổ (`exact boundary` và một thời điểm ngay ngoài biên) theo quy tắc so sánh của ứng dụng. Không hardcode kết quả ở biên nếu hợp đồng chưa xác định dùng `<=` hay `<`.
+Verify both window boundaries (the `exact boundary` and one instant just outside) according to the application's comparison operator. Do not hardcode boundary results if the contract has not specified `<=` vs `<`.
 
-### 8.3. Race condition dùng cùng nonce
+### 8.3. Race conditions using the same nonce
 
-Nếu verifier chạy trên nhiều instance, check-then-set kiểu “đọc xem nonce có chưa, rồi mới ghi” không an toàn. Hai request đến đồng thời có thể cùng vượt qua. Nonce store nên dùng thao tác **ghi nếu chưa tồn tại một cách nguyên tử** với TTL bao phủ cửa sổ thời gian hợp lệ, ví dụ lệnh có semantics tương tự `SET NX EX` ở Redis.
+If the verifier runs across multiple instances, check-then-set ("read if nonce exists, then write") is unsafe. Two concurrent requests can both slip through. The nonce store must use an **atomic insert-if-absent** operation with a TTL covering the valid time window, such as semantics equivalent to Redis `SET NX EX`.
 
-MockMvc có thể dùng trong một concurrency integration test, nhưng test đơn luồng không chứng minh tính nguyên tử giữa các node. Với backend chống replay thật, tạo hai tác vụ đồng thời ký cùng `nonce`, bắt đầu gần cùng thời điểm, rồi kiểm tra số request được chấp nhận **không vượt quá một**. Kiểm tra kỹ phạm vi key nonce theo client/key và thời gian để tránh false positives khi hai client khác nhau dùng cùng chuỗi nonce theo chính sách được phép.
+`MockMvc` can run in a concurrency integration test, though single-threaded tests do not prove atomicity across nodes. Against a real anti-replay backend, launch two concurrent tasks signing the same `nonce` starting at nearly the same instant, and assert that **at most one** request succeeds. Carefully scope nonce keys by client/key and time to avoid false positives when two distinct clients legitimately pick the same nonce string.
 
-## 9. Kiểm thử phân quyền, principal và tenant
+## 9. Testing Authorization, Principal, and Tenant Isolation
 
-HMAC có thể đúng nhưng client vẫn không được phép gọi endpoint. Chính sách quyền phải lấy từ kho dữ liệu đáng tin cậy của server **sau khi** xác thực key, không lấy từ `X-Role`, `X-Permissions` hoặc body do client tự gửi.
+An HMAC can be valid while the client is still unauthorized to call the endpoint. Permission policies must come from a trusted server data store **after** key verification—never from client-sent `X-Role`, `X-Permissions`, or body fields.
 
-| Tình huống | Kết quả chính | Kiểm tra thêm |
+| Scenario | Primary outcome | Extra checks |
 | --- | --- | --- |
-| `partner-reporting` ký GET với `ORDER_READ` | `200` nếu đơn thuộc `tenant-a` | Response trả đúng đơn và tenant |
-| `partner-reporting` ký POST nhưng thiếu `ORDER_CREATE` | `403` | Service không ghi đơn |
-| `partner-fulfillment` ký POST với `ORDER_CREATE` | `201` nếu body hợp lệ | Dữ liệu được tạo dưới `tenant-b` |
-| Client `tenant-a` đọc ID đơn thuộc `tenant-b` | `403` hoặc `404` theo chính sách | Không lộ nội dung tenant khác |
-| Client ký hợp lệ, thêm `X-Role: ADMIN` | Quyền không thay đổi | Header tự khai không được sử dụng làm authority |
-| Client có authority nhưng đã bị vô hiệu hóa trong registry | `401` hoặc lỗi xác thực theo policy | Không tới controller |
+| `partner-reporting` signs GET with `ORDER_READ` | `200` if order belongs to `tenant-a` | Response returns right order and tenant |
+| `partner-reporting` signs POST without `ORDER_CREATE` | `403` | Service creates no order |
+| `partner-fulfillment` signs POST with `ORDER_CREATE` | `201` if body valid | Record created under `tenant-b` |
+| `tenant-a` client reads order ID belonging to `tenant-b` | `403` or `404` per policy | No content from the other tenant leaked |
+| Client signs validly, adds `X-Role: ADMIN` | Permissions unchanged | Self-declared header never used as authority |
+| Client has authority but is disabled in registry | `401` or auth failure per policy | Never reaches controller |
 
-Ví dụ test không cho client tenant A đọc đơn thuộc tenant B:
+Example test preventing a `tenant-a` client from reading a `tenant-b` order:
 
 ```java
 @Test
 void signedClientCannotReadAnotherTenantOrder() throws Exception {
-    // Fixture: O-22 thuộc tenant-b, reporting-v1 thuộc tenant-a.
+    // Fixture: O-22 belongs to tenant-b, reporting-v1 belongs to tenant-a.
     mockMvc.perform(signedRequest(
             get("/integrations/orders/O-22"),
             "GET", "/integrations/orders/O-22",
             "reporting-v1", "test-secret-reporting-v1",
             NOW, "nonce-cross-tenant-001", new byte[0]))
-        .andExpect(status().isNotFound()); // Nếu policy ẩn tài nguyên.
+        .andExpect(status().isNotFound()); // If policy hides resource existence.
 }
 ```
 
-`404` trong ví dụ là lựa chọn nếu service truy vấn theo `(orderId, tenantId của principal)` và trả “không tìm thấy”. Nếu ứng dụng định nghĩa `403` cho truy cập chéo tenant thì sửa assertion theo chính sách đã công bố; điều không đổi là không được trả dữ liệu tenant B.
+`404` in this example makes sense if the service queries by `(orderId, principal's tenantId)` and returns "not found." If the application defines `403` for cross-tenant access, adjust the assertion to match the published policy; what stays invariant is never returning tenant B's data.
 
-Tại tầng `SecurityContext` có thể assert rằng `Authentication.getPrincipal()` chứa `clientId`/`tenantId` từ registry và `getAuthorities()` đúng với policy. Hạn chế dùng principal do test cố ý inject bằng `@WithMockUser` trong bài test này vì như vậy mất ý nghĩa kiểm tra HMAC.
+At the `SecurityContext` layer, assert that `Authentication.getPrincipal()` holds the `clientId`/`tenantId` from the registry and `getAuthorities()` matches the policy. Avoid injecting principals with `@WithMockUser` in this test suite, as doing so defeats testing HMAC.
 
-## 10. Key rotation, key revocation và cấu hình theo thời điểm
+## 10. Key Rotation, Key Revocation, and Point-in-Time Configuration
 
-Key rotation thường cho phép một giai đoạn overlap giữa key cũ và key mới, sau đó vô hiệu hóa key cũ. MockMvc cần kiểm tra behavior theo trạng thái registry, không dựa vào tên key.
+Key rotation commonly allows an overlap period between old and new keys before retiring the old key. `MockMvc` tests should verify behavior based on registry state rather than key names.
 
-Một kế hoạch fixture:
+A fixture plan:
 
-1. Seed `fulfillment-v1` và `fulfillment-v2` cùng ánh xạ tới `partner-fulfillment` / `tenant-b`; cả hai còn hiệu lực trong thời gian overlap.
-2. Dùng signer với từng secret tương ứng; gửi hai request hợp lệ nhưng **nonce khác nhau**, assert đều xác thực theo cùng quyền client.
-3. Thu hồi `fulfillment-v1` trong registry test và vô hiệu hóa cache key nếu hệ thống cache. Gửi request mới ký bằng v1, assert `401`.
-4. Gửi request mới bằng v2, assert tiếp tục thành công với policy hiện tại.
-5. Đổi policy server, bỏ `ORDER_CREATE` rồi gửi `POST` ký đúng bằng v2, assert `403` theo hiệu lực cập nhật policy/cache.
+1. Seed `fulfillment-v1` and `fulfillment-v2` both mapped to `partner-fulfillment` / `tenant-b`, both active during the overlap window.
+2. Sign using each respective secret; send two valid requests with **different nonces**, asserting both authenticate with the same client permissions.
+3. Revoke `fulfillment-v1` in the test registry and invalidate any key cache. Send a new request signed with `v1`, asserting `401`.
+4. Send a new request with `v2`, asserting it still succeeds under current policy.
+5. Update server policy to remove `ORDER_CREATE`, send a validly signed `POST` with `v2`, and assert `403` once policy/cache updates take effect.
 
-Nếu key bị thu hồi nhưng HMAC vẫn pass trong test, cần kiểm tra cache key, lifecycle của bean registry hoặc việc verifier đang dựa vào cấu hình cũ. Nếu quyền vẫn còn sau khi đã thu hồi, kiểm tra cache authorities và token creation; **key rotation không được tự động cấp thêm quyền**.
+If a revoked key still passes HMAC in tests, inspect key caches, registry bean lifecycles, or stale configuration inside the verifier. If permissions persist after revocation, check authority caches and token construction; **key rotation must never automatically grant extra permissions**.
 
-Ở các hệ thống có cache phân tán, test trong cùng tiến trình không xác nhận toàn bộ node đã nhận thông báo invalidation. Nên bổ sung integration test riêng với hạ tầng gần production hoặc E2E khi yêu cầu thu hồi phải có hiệu lực tức thì.
+In systems with distributed caches, in-process tests do not verify that every node received invalidation messages. Add separate integration tests in a production-like environment or E2E tests when immediate revocation is required.
 
-## 11. Đảm bảo filter chạy đúng và controller nhận đúng body
+## 11. Ensuring the Filter Runs Properly and the Controller Receives the Exact Body
 
-### 11.1. Kiểm tra filter thật sự nằm trong chain
+### 11.1. Verifying the filter is truly in the chain
 
-`@AutoConfigureMockMvc(addFilters = true)` giúp đăng ký filters vào MockMvc, nhưng cần xác minh cấu hình bảo vệ đúng endpoint. Một sanity test:
+`@AutoConfigureMockMvc(addFilters = true)` registers filters with `MockMvc`, yet you must confirm the configuration protects the right endpoints. A sanity test:
 
 ```java
 @Test
@@ -482,32 +482,32 @@ void unsignedProtectedRequestIsUnauthorized() throws Exception {
 }
 ```
 
-Nếu test này trả `200`, có thể filter không được đăng ký, `securityMatcher` không khớp hoặc endpoint vô tình được `permitAll`. Nếu trả `403`, hãy kiểm tra entry point và cơ chế xác thực áp dụng; thiếu bằng chứng xác thực trong API HMAC-only thường được xử lý như `401`.
+If this test returns `200`, the filter may not be registered, `securityMatcher` failed to match, or the endpoint was accidentally marked `permitAll`. If it returns `403`, inspect the entry point and active authentication mechanism; missing authentication proof in an HMAC-only API is normally handled as `401`.
 
-Nếu filter là bean Spring Boot **và** được đưa vào `http.addFilterBefore(...)`, kiểm tra tránh đăng ký nó hai lần ở servlet container và trong SecurityFilterChain. Có thể dùng `FilterRegistrationBean` với `setEnabled(false)` khi bean chỉ nên chạy trong Spring Security. Một test HTTP status đơn lẻ khó nhận diện double registration vì `OncePerRequestFilter` có marker; cần bổ sung instrumentation hoặc assertion số lần provider được gọi.
+If the filter is a Spring Boot bean **and** added via `http.addFilterBefore(...)`, verify it is not registered twice—once in the servlet container and once in `SecurityFilterChain`. You can use `FilterRegistrationBean` with `setEnabled(false)` when the bean should run only inside Spring Security. A single HTTP status test rarely catches double registration because `OncePerRequestFilter` sets its marker; add instrumentation or assert provider invocation counts.
 
-### 11.2. Body được verifier đọc và controller đọc lại
+### 11.2. Body read by the verifier and re-read by the controller
 
-Nếu custom filter lấy body để tính SHA-256, stream Servlet có thể đã bị tiêu thụ; `@RequestBody` ở controller sau đó sẽ thấy body rỗng. Test POST có chữ ký hợp lệ cần xác minh **đồng thời**:
+If a custom filter reads the body to compute SHA-256, the Servlet stream may be exhausted; `@RequestBody` in the controller then sees an empty body. Validly signed POST tests must verify **simultaneously**:
 
-- Chữ ký được tạo trên đúng mảng byte JSON gửi đi.
-- Controller nhận đúng object Jackson parse từ cùng body và service lưu đúng giá trị.
-- Body bị sửa sau khi ký dẫn tới `401`; controller không chạy.
-- Request vượt kích thước giới hạn bị từ chối (thường `413 Payload Too Large`).
+- The signature is computed over the exact sent JSON byte array.
+- The controller receives the exact Jackson object parsed from that body and the service stores the expected values.
+- Modifying the body after signing yields `401`; the controller never runs.
+- Requests exceeding the size limit are rejected (typically `413 Payload Too Large`).
 
-`ContentCachingRequestWrapper` của Spring Web chỉ cache bytes đã được đọc; không tự đảm bảo khả năng đọc lại stream cho controller sau khi filter tiêu thụ. Nếu parser đọc body trước controller, cần wrapper có thể phát lại body hoặc thiết kế stream phù hợp và kiểm thử integration thật.
+Spring Web's `ContentCachingRequestWrapper` only caches bytes already read; it does not automatically ensure the controller can re-read the stream after a filter drains it. If the parser reads the body before the controller, use a replayable wrapper or proper stream design and verify with real integration tests.
 
-### 11.3. SecurityContext được dọn sau request
+### 11.3. `SecurityContext` is cleared after the request
 
-Trong test, có thể instrument provider, service hoặc filter để quan sát principal và authorities trong lúc xử lý. Sau request, không nên còn `Authentication` của client cũ trên thread request được tái sử dụng. Spring Security có cơ chế quản lý vòng đời `SecurityContextHolder`; custom filter cũng cần không để dữ liệu leak qua thread.
+In tests, instrument the provider, service, or filter to observe principal and authorities during processing. Afterward, no prior client's `Authentication` should remain on reused request threads. Spring Security manages `SecurityContextHolder` lifecycles, and custom filters must likewise avoid leaking context across threads.
 
-Với request async, `SecurityContext` không tự xuất hiện trên mọi thread tùy ý. Cần dùng cơ chế truyền context phù hợp (ví dụ các wrapper/executor của Spring Security), hoặc truyền danh tính đã xác thực một cách rõ ràng.
+For async requests, `SecurityContext` does not automatically appear on arbitrary threads. Use proper context propagation mechanisms (such as Spring Security's wrappers/executors) or pass the verified identity explicitly.
 
-## 12. `@WebMvcTest`, `standaloneSetup` và các bẫy dương tính giả
+## 12. `@WebMvcTest`, `standaloneSetup`, and False-Positive Traps
 
-`@WebMvcTest(OrderController.class)` chỉ tải phần MVC cần thiết. Khi cần kiểm tra chính filter HMAC, bạn phải đưa filter, security chain, provider và các dependency thích hợp vào test context bằng `@Import` hoặc cấu hình tương đương. Nếu mock `HmacVerifier` để luôn trả verified client, test chỉ kiểm tra **dây nối filter/provider/authorization**, chưa kiểm tra mật mã.
+`@WebMvcTest(OrderController.class)` loads only the MVC slice. To test the HMAC filter itself, explicitly import the filter, security chain, provider, and required dependencies into the test context via `@Import` or equivalent configuration. If you mock `HmacVerifier` to always return a verified client, the test verifies only **filter/provider/authorization wiring**, not cryptography.
 
-Trong test xây MockMvc thủ công:
+When building `MockMvc` manually:
 
 ```java
 MockMvc mvc = MockMvcBuilders
@@ -516,24 +516,24 @@ MockMvc mvc = MockMvcBuilders
         .build();
 ```
 
-`springSecurity()` là `SecurityMockMvcConfigurers.springSecurity()` trong `spring-security-test`. Cấu hình này giúp kết nối `FilterChainProxy` và test support phù hợp. Với `@SpringBootTest` + `@AutoConfigureMockMvc` như ví dụ chính, thường không cần tự dựng builder.
+`springSecurity()` is `SecurityMockMvcConfigurers.springSecurity()` from `spring-security-test`. This wires `FilterChainProxy` and test support properly. With `@SpringBootTest` + `@AutoConfigureMockMvc` as in the main example, manual builder setup is usually unnecessary.
 
-Các bẫy cần tránh:
+Traps to avoid:
 
-| Cách làm | Vì sao kết quả có thể sai | Cách kiểm tra |
+| Practice | Why results can be misleading | How to verify |
 | --- | --- | --- |
-| `@AutoConfigureMockMvc(addFilters = false)` | Tắt security filters, HMAC không chạy | Dùng `addFilters=true` cho integration test |
-| `@WithMockUser` trên test chữ ký | Principal được giả lập, HMAC có thể không được kiểm tra | Gửi HTTP headers ký thật |
-| `standaloneSetup(controller)` không thêm filter/security | Chỉ test MVC controller | Dùng context có security chain hoặc import filter rõ ràng |
-| Mock verifier luôn trả success | Không test signature, timestamp, nonce, rotation | Có một bộ integration test với verifier thật |
-| Dùng đúng một helper canonicalization của production | Cả signer lẫn verifier có thể sai giống nhau | Test vector độc lập theo hợp đồng |
-| Dùng timestamp thực và nonce trùng giữa các test | Flaky test hoặc phụ thuộc thứ tự chạy | Inject `Clock` và reset/isolate nonce store |
-| Kiểm tra mỗi HTTP status | Side effect có thể xảy ra trước khi trả lỗi | Assert repository/service không bị gọi |
-| Gửi JSON đã được serialize lại sau khi ký | Body bytes khác dẫn đến `401` khó hiểu | Ký và gửi cùng một `byte[]` |
+| `@AutoConfigureMockMvc(addFilters = false)` | Disables security filters; HMAC does not run | Use `addFilters=true` for integration tests |
+| `@WithMockUser` on signature tests | Synthesizes principal; HMAC may be skipped | Send real signed HTTP headers |
+| `standaloneSetup(controller)` without security filters | Tests MVC controller only | Use a context with security chain or explicitly import filters |
+| Mocking verifier to always succeed | Does not test signatures, timestamps, nonces, or rotation | Keep an integration suite with the real verifier |
+| Reusing the exact production canonicalization helper | Both signer and verifier can share the same bug | Independent test vectors matching the contract |
+| Using real clock timestamps and duplicate nonces across tests | Flaky or order-dependent tests | Inject `Clock` and reset/isolate the nonce store |
+| Asserting HTTP status only | Side effects may happen before returning an error | Assert repository/service was never invoked |
+| Re-serializing JSON after signing | Different body bytes cause confusing `401`s | Sign and send the exact same `byte[]` |
 
-## 13. Async dispatch, ERROR dispatch và giới hạn của MockMvc
+## 13. Async Dispatch, `ERROR` Dispatch, and `MockMvc` Limitations
 
-`OncePerRequestFilter` mặc định thường bỏ qua async và error dispatch theo cấu hình hook `shouldNotFilterAsyncDispatch()` và `shouldNotFilterErrorDispatch()`. Khi app có endpoint async, test có thể cần xác nhận:
+By default, `OncePerRequestFilter` skips async and error dispatches via `shouldNotFilterAsyncDispatch()` and `shouldNotFilterErrorDispatch()`. When an app has async endpoints, tests may need to verify:
 
 ```java
 MvcResult pending = mockMvc.perform(signedRequest(
@@ -548,70 +548,70 @@ mockMvc.perform(asyncDispatch(pending))
     .andExpect(status().isOk());
 ```
 
-Ví dụ giả định ứng dụng có endpoint `/integrations/async-report` hỗ trợ async và policy cho phép client này gọi endpoint đó. Cần import static các hàm `request()` và `asyncDispatch(...)` của `MockMvcResultMatchers`/`MockMvcRequestBuilders`.
+This example assumes the app exposes an async `/integrations/async-report` endpoint and policy permits the client to call it. Static-import `request()` and `asyncDispatch(...)` from `MockMvcResultMatchers`/`MockMvcRequestBuilders`.
 
-Không nên khẳng định “filter HMAC chạy chính xác một lần” chỉ vì test async trả `200`. Hãy gắn bộ đếm test tại verifier hoặc quan sát số lần provider được gọi, kiểm tra dispatcher mappings và các override. Nếu async dispatch tái xác thực cùng nonce, request có thể bị coi là replay do filter chạy sai dispatch.
+Do not conclude "the HMAC filter ran strictly once" merely because an async test returns `200`. Attach a test counter in the verifier or observe provider invocation counts, checking dispatcher mappings and overrides. If an async dispatch re-authenticates the same nonce, the request may be falsely flagged as a replay due to running on the wrong dispatch.
 
-MockMvc không thể thay thế test qua reverse proxy để đánh giá chuyển đổi path, query, `Host`, `Forwarded`/`X-Forwarded-*`, canonical bytes sau gateway, TLS termination hay behavior của servlet container khi truyền body streaming. Có thể mô phỏng header proxy trong MockMvc cho unit/integration, nhưng còn phải có test thật qua đường đi triển khai.
+`MockMvc` cannot replace tests through a reverse proxy for evaluating path/query transformations, `Host`, `Forwarded`/`X-Forwarded-*`, post-gateway canonical bytes, TLS termination, or servlet container behavior with streaming bodies. You can simulate proxy headers in `MockMvc` for unit/integration tests, but still run real tests through the deployment path.
 
-## 14. Ma trận kiểm thử HMAC dành cho MockMvc
+## 14. HMAC Test Matrix for `MockMvc`
 
-| Nhóm | Kịch bản | Kỳ vọng |
+| Group | Scenario | Expected outcome |
 | --- | --- | --- |
-| Happy path | GET ký đúng với key còn hiệu lực và authority đọc | `200`; đúng tenant, đúng dữ liệu |
-| Happy path | POST ký đúng, body hợp lệ, authority tạo | `201`; có side effect chính xác |
-| Authentication | Thiếu key ID, signature hoặc timestamp/nonce | `401`; không gọi controller |
-| Authentication | Signature sai định dạng hoặc sai MAC | `401`; không tiết lộ key/secret |
-| Integrity | Method/path/query/signed header bị sửa sau ký | `401` |
-| Integrity | JSON body bị sửa sau ký | `401`; không tạo dữ liệu |
-| Time | Timestamp quá cũ/quá xa tương lai | `401` |
-| Anti-replay | Hai request liên tiếp cùng nonce hợp lệ | Chỉ request đầu được chấp nhận |
-| Anti-replay | Hai request đồng thời cùng nonce | Tối đa một request thành công |
-| Authorization | Chữ ký đúng nhưng thiếu `ORDER_CREATE` | `403`; không ghi dữ liệu |
-| Tenant | Client A đọc dữ liệu tenant B | `403/404`; không lộ dữ liệu |
-| Privilege escalation | Header `X-Role: ADMIN` tự khai | Không được nâng quyền |
-| Key lifecycle | Key mới trong overlap | Được xác thực nếu policy cho phép |
-| Key lifecycle | Key cũ bị thu hồi | `401`; cache không trả quyền cũ |
-| Policy lifecycle | Client bị thu hồi quyền ghi | POST ký đúng vẫn `403` |
-| Body integration | Verifier và `@RequestBody` dùng cùng bytes | Không mất hoặc biến dạng body |
-| Filter wiring | Endpoint bảo vệ thiếu chữ ký | `401`; chứng minh chain có hiệu lực |
-| Error/async | Dispatch bất đồng bộ hoặc lỗi | Không xác thực lại ngoài dự kiến |
-| Gateway | Path/header/body thay đổi qua proxy | Kiểm tra riêng trên môi trường có gateway thật |
+| Happy path | Validly signed GET with active key and read authority | `200`; right tenant, right data |
+| Happy path | Validly signed POST, valid body, create authority | `201`; accurate side effects |
+| Authentication | Missing key ID, signature, or timestamp/nonce | `401`; controller not invoked |
+| Authentication | Malformed signature or MAC mismatch | `401`; no key/secret leakage |
+| Integrity | Method/path/query/signed header altered after signing | `401` |
+| Integrity | JSON body altered after signing | `401`; no data created |
+| Time | Timestamp too old or too far in future | `401` |
+| Anti-replay | Two consecutive requests with the same valid nonce | Only first request accepted |
+| Anti-replay | Two concurrent requests with the same nonce | At most one request succeeds |
+| Authorization | Valid signature but missing `ORDER_CREATE` | `403`; no data written |
+| Tenant | Client A reads tenant B data | `403/404`; no data leaked |
+| Privilege escalation | Self-declared `X-Role: ADMIN` header | Permissions not elevated |
+| Key lifecycle | New key during overlap | Authenticates if policy allows |
+| Key lifecycle | Old key revoked | `401`; cache does not grant old access |
+| Policy lifecycle | Client's write authority revoked | Validly signed POST still returns `403` |
+| Body integration | Verifier and `@RequestBody` use exact same bytes | No lost or corrupted body |
+| Filter wiring | Protected endpoint missing signature | `401`; proves chain is active |
+| Error/async | Async or error dispatch | No unintended re-authentication |
+| Gateway | Path/header/body transformed across proxy | Tested separately in an environment with a real gateway |
 
-Khi assert `401`, nên kiểm tra response không chứa stack trace, shared secret, signature đầy đủ hay dấu hiệu cho phép phân biệt key có tồn tại. Với `403`, xác minh client **đã xác thực** nhưng không có quyền và nghiệp vụ chưa được thực hiện.
+When asserting `401`, check that the response contains no stack traces, shared secrets, full signatures, or hints revealing key existence. For `403`, verify the client **authenticated** without permissions and business logic never ran.
 
-## 15. Bài thực hành tự triển khai
+## 15. Self-Directed Practice Exercise
 
-Hãy tạo một bộ test cho hai endpoint `GET /integrations/orders/{id}` và `POST /integrations/orders`, sử dụng hai client thuộc hai tenant khác nhau và một `HmacAuthenticationFilter` nằm trong `SecurityFilterChain`.
+Build a test suite for two endpoints `GET /integrations/orders/{id}` and `POST /integrations/orders`, using two clients in different tenants and an `HmacAuthenticationFilter` inside `SecurityFilterChain`.
 
-Các đầu việc theo thứ tự:
+Ordered tasks:
 
-1. Viết hợp đồng canonical request bằng các trường HTTP đã thống nhất; tạo test vector gồm GET rỗng body và POST có body.
-2. Cài `HmacTestSigner` độc lập theo hợp đồng ký; bảo đảm byte encoding, body digest, thứ tự trường và Base64 khớp.
-3. Seed key registry, key lifecycle, client policy, order fixture và nonce store test; inject `Clock.fixed(...)`.
-4. Thiết lập `@SpringBootTest` và `@AutoConfigureMockMvc(addFilters = true)`, dùng provider/verifier thật để xác minh chữ ký.
-5. Viết test `200`/`201`, `401` sai signature, `403` thiếu quyền; assert cả side effects.
-6. Viết test body tampering, timestamp ngoài cửa sổ, nonce replay, truy cập chéo tenant và key revocation.
-7. Kiểm tra `@RequestBody` nhận body đúng sau filter, quan sát số lần filter/provider được gọi, và thêm test proxy/gateway ở cấp môi trường tích hợp nếu có.
+1. Write the canonical request contract using the agreed HTTP fields; create test vectors including an empty-body GET and a POST with body.
+2. Implement an independent `HmacTestSigner` matching the signing contract; verify byte encoding, body digest, field order, and Base64 match.
+3. Seed key registry, key lifecycle, client policy, order fixtures, and test nonce store; inject `Clock.fixed(...)`.
+4. Configure `@SpringBootTest` and `@AutoConfigureMockMvc(addFilters = true)` using the real provider/verifier to validate signatures.
+5. Write tests for `200`/`201`, `401` bad signature, and `403` missing permission; also assert side effects.
+6. Write tests for body tampering, out-of-window timestamps, nonce replay, cross-tenant access, and key revocation.
+7. Verify `@RequestBody` receives the intact body after the filter, observe filter/provider invocation counts, and add proxy/gateway tests at the integration environment tier if available.
 
-Nếu test false-positive vì filter không được gắn vào chain, hãy sửa security configuration và matcher trước khi làm nhiều assertion nghiệp vụ. Nếu test thất bại do canonicalization, ghi log **cấu trúc, độ dài và hash** của từng thành phần ký trong test khi cần; không in secret hay signature thật vào log.
+If a test produces a false positive because the filter was not attached to the chain, fix the security configuration and matchers before writing more business assertions. When tests fail due to canonicalization, log the **structure, lengths, and hashes** of each signed component during debugging when needed; never print secrets or real signatures to logs.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Vì sao `@WithMockUser` không đủ cho integration test HMAC?** Vì annotation đưa principal giả lập vào security context, không chứng minh request đã được ký và verifier đã kiểm tra timestamp/nonce.
+**1. Why is `@WithMockUser` insufficient for HMAC integration tests?** Because it injects a synthetic principal into the security context without proving requests were signed or that the verifier checked timestamps/nonces.
 
-**2. Vì sao test phải có clock cố định?** Để request ký tại một timestamp biết trước luôn được đánh giá trong cùng cửa sổ hợp lệ; tránh phụ thuộc thời gian chạy thực tế.
+**2. Why must tests use a fixed clock?** So requests signed at a known timestamp are always evaluated against the same validity window, avoiding dependence on wall-clock execution time.
 
-**3. Hai request cùng nonce bị từ chối nhờ `OncePerRequestFilter` đúng không?** Không. Đó là hai HTTP request riêng biệt. Nonce store/verifier phải chống replay.
+**3. Are two requests with the same nonce rejected by `OncePerRequestFilter`?** No. They are two separate HTTP requests. The nonce store/verifier must enforce replay protection.
 
-**4. Ký body JSON bằng Jackson object rồi gửi string khác có vấn đề gì?** Có thể tạo bytes khác nhau (thứ tự field, dấu cách, encoding), dẫn tới signature không khớp hoặc nguy cơ xác minh sai dữ liệu mà controller xử lý.
+**4. What is the problem with signing a JSON body via a Jackson object and sending a different string?** It can produce different bytes (field order, whitespace, encoding), causing signature mismatches or risking verifying different data than the controller processes.
 
-**5. Test `403` khác gì test `401`?** `401` kiểm tra xác thực thất bại, ví dụ signature sai; `403` kiểm tra đã xác thực nhưng thiếu quyền.
+**5. How does a `403` test differ from a `401` test?** `401` tests authentication failure, such as a bad signature; `403` tests an authenticated caller lacking permission.
 
-**6. `MockMvc` kiểm tra được vấn đề path rewrite qua gateway chưa?** Chỉ có thể mô phỏng input; để xác minh rewrite thực tế cần test HTTP qua proxy/gateway đã triển khai.
+**6. Can `MockMvc` fully verify gateway path-rewrite issues?** It can only simulate inputs; verifying real rewrites requires HTTP tests through the deployed proxy/gateway.
 
-**7. Vì sao cần kiểm tra side effect khi response là lỗi?** Vì một lỗi bảo mật có thể xảy ra sau khi nghiệp vụ đã chạy; status đơn lẻ không chứng minh dữ liệu được bảo vệ.
+**7. Why must side effects be asserted when the response is an error?** Because a security check might happen after business logic already ran; status codes alone do not prove data was protected.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-MockMvc testing là bước kiểm tra trọng tâm khi tích hợp xác thực HMAC vào Spring MVC: nó chứng minh **HTTP request có signature đi qua filter và AuthenticationProvider thật**, tạo principal/authorities từ registry server, được xử lý đúng bởi Spring Security authorization và trả mã lỗi phù hợp. Bộ test đáng tin cậy cần hợp đồng canonical request được kiểm chứng độc lập, clock và nonce store cô lập, các kịch bản sửa dữ liệu/replay, kiểm tra key rotation, tenant và side effect. Với các yếu tố phụ thuộc mạng hoặc proxy/gateway, tiếp tục bổ sung integration/E2E test ngoài MockMvc.
+`MockMvc` testing is a core verification step when integrating HMAC authentication into Spring MVC: it proves **signed HTTP requests traverse the real filter and `AuthenticationProvider`**, derive principal/authorities from the server registry, are properly enforced by Spring Security authorization, and return accurate error codes. A trustworthy test suite requires an independently verified canonical request contract, an isolated clock and nonce store, tampering/replay scenarios, and checks for key rotation, tenant isolation, and side effects. For network- or proxy/gateway-dependent behavior, supplement `MockMvc` with integration/E2E tests.

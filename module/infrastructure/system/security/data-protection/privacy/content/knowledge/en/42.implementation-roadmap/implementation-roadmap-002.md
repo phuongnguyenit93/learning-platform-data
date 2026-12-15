@@ -1,81 +1,81 @@
-# Từ mục đích đến dữ liệu tối thiểu
+# From Purpose to Minimal Data
 
-Một sản phẩm thường bắt đầu bằng một nhu cầu hợp lý: giúp khách hàng đặt hàng nhanh hơn, hỗ trợ nhân viên xử lý yêu cầu hoặc cải thiện chất lượng dịch vụ. Sau vài vòng phát triển, biểu mẫu có thêm trường mới, ứng dụng tích hợp SDK, dữ liệu được chuyển sang kho phân tích và nhiều nhóm dùng lại cùng một hồ sơ. Dần dần, tổ chức có thể không còn trả lời chính xác vì sao từng trường được thu, ai cần dùng, dữ liệu được chia sẻ ở đâu và khi nào có thể xóa.
+A product often starts with a reasonable need: helping customers place orders faster, enabling staff to handle support requests, or improving service quality. After a few development cycles, forms gain new fields, the application integrates SDKs, data is sent to an analytics warehouse, and multiple teams reuse the same profile. Over time, the organization may no longer be able to answer accurately why each field is collected, who needs to use it, where the data is shared, and when it can be deleted.
 
-**Từ mục đích đến dữ liệu tối thiểu** là cách triển khai nguyên tắc giới hạn mục đích và giảm thiểu dữ liệu theo một trình tự có thể quản trị: xác định kết quả cần đạt, mô tả hoạt động xử lý, chọn dữ liệu thật sự cần, kiểm tra phương án ít xâm phạm hơn, triển khai kiểm soát và xác minh hành vi thực tế. Mục tiêu là để mỗi trường dữ liệu cá nhân có lý do rõ ràng, phạm vi sử dụng phù hợp và thời hạn tồn tại có kiểm soát.
+**From purpose to minimal data** is a way to implement the principles of purpose limitation and data minimization in a governable sequence: define the target outcome, describe the processing activity, select the data truly needed, evaluate less intrusive alternatives, implement controls, and verify actual behavior. The goal is for every personal data field to have a clear justification, an appropriate scope of use, and a controlled retention period.
 
-Trong chương **Tổng kết và lộ trình áp dụng** của học phần **Bảo vệ dữ liệu và quyền riêng tư**, lộ trình này kết nối Privacy by Design với các chủ đề đã học: xác định mục đích, giảm thu thập, minh bạch, quyền của chủ thể dữ liệu, chia sẻ, lưu giữ và xóa, quản lý nhà cung cấp, đánh giá tác động quyền riêng tư và kiểm toán. Bảo vệ quyền riêng tư không phải một bước rà soát cuối dự án; nó là chuỗi quyết định xuyên suốt từ ý tưởng đến vận hành và ngừng xử lý.
+In the **Summary and Implementation Roadmap** chapter of the **Data Protection and Privacy** module, this roadmap connects Privacy by Design with the topics already covered: purpose specification, collection minimization, transparency, data subject rights, sharing, retention and deletion, vendor management, privacy impact assessment, and auditing. Privacy protection is not a final review step at the end of a project; it is a chain of decisions spanning from ideation through operations and end of processing.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chuyển nhu cầu nghiệp vụ thành mục đích xử lý cụ thể, có thể kiểm tra.
-2. Lập bản đồ dữ liệu, luồng xử lý, chủ thể, hệ thống, bên nhận và owner.
-3. Đánh giá tính cần thiết, tương xứng và các phương án ít dữ liệu hơn.
-4. Xây dựng quy tắc thu thập tối thiểu, giới hạn sử dụng, lưu giữ và xóa.
-5. Lập kế hoạch triển khai theo giai đoạn, phân công trách nhiệm, KPI và điều kiện kiểm chứng.
+1. Translate a business need into a specific, verifiable processing purpose.
+2. Map data, processing flows, data subjects, systems, recipients, and owners.
+3. Assess necessity, proportionality, and less data-intensive alternatives.
+4. Establish rules for minimal collection, use limitation, retention, and deletion.
+5. Plan phased implementation with role assignments, KPIs, and verification criteria.
 
-## 1. Bắt đầu từ kết quả cần đạt, không bắt đầu từ biểu mẫu
+## 1. Start from the Target Outcome, Not from the Form
 
-Khi một nhóm đề xuất thu thập trường dữ liệu mới, câu hỏi đầu tiên không nên là “thêm trường này vào database ở đâu?”. Hãy hỏi **vấn đề nào cần giải quyết, ai hưởng lợi, kết quả nào chứng minh vấn đề đã được giải quyết và dữ liệu có vai trò gì trong kết quả đó**.
+When a team proposes collecting a new data field, the first question should not be "where do we add this column to the database?". Ask **what problem needs to be solved, who benefits, what outcome proves the problem is solved, and what role the data plays in that outcome**.
 
-Một mục đích đủ rõ cần:
+A sufficiently clear purpose must:
 
-- Mô tả hành động xử lý và kết quả cụ thể.
-- Xác định nhóm chủ thể dữ liệu và bối cảnh sử dụng.
-- Phân biệt mục đích chính với mục đích phụ/tùy chọn.
-- Nêu hệ thống, bên nhận và tác vụ liên quan.
-- Có owner chịu trách nhiệm, phiên bản và thời điểm xem lại.
-- Được đối chiếu với điều kiện/căn cứ xử lý, thông báo và yêu cầu pháp lý áp dụng.
+- Describe the processing action and specific outcome.
+- Identify the group of data subjects and the context of use.
+- Distinguish primary purposes from secondary/optional purposes.
+- State the systems, recipients, and actions involved.
+- Have an accountable owner, version, and review schedule.
+- Be checked against the applicable processing conditions/bases, notices, and legal requirements.
 
-### Viết lại mục đích từ chung chung thành cụ thể
+### Rewriting Purposes from Vague to Specific
 
-| Cách diễn đạt chưa đủ rõ | Mục đích cụ thể hơn | Câu hỏi tiếp theo |
+| Insufficiently clear phrasing | More specific purpose | Next question |
 |---|---|---|
-| “Cải thiện trải nghiệm” | “Đo thời gian tải trang và mã lỗi theo phiên bản ứng dụng để phát hiện lỗi làm gián đoạn thao tác đặt hàng.” | Có cần ID thiết bị ổn định hay chỉ mã phiên tạm thời? |
-| “Phục vụ khách hàng” | “Dùng mã đơn và thông tin liên hệ cần thiết để phản hồi yêu cầu hỗ trợ do khách hàng gửi.” | Có cần lưu toàn bộ lịch sử hội thoại không? |
-| “Phân tích hành vi” | “Đếm tỷ lệ hoàn tất bước thanh toán theo phiên để tìm điểm gây lỗi.” | Có thể dùng số liệu tổng hợp thay nội dung truy vấn hoặc định danh không? |
-| “Bảo đảm an toàn” | “Phát hiện đăng nhập bất thường bằng thời điểm, trạng thái xác thực và tín hiệu thiết bị đã giảm khả năng nhận dạng.” | Những trường nào thực sự cần cho phát hiện và điều tra? |
-| “Cá nhân hóa” | “Sắp xếp nội dung theo danh mục người dùng chủ động chọn trong cài đặt.” | Có cần suy luận sở thích từ toàn bộ lịch sử không? |
+| "Improve experience" | "Measure page load time and error codes by app version to detect errors that interrupt checkout." | Is a persistent device ID needed, or only a temporary session ID? |
+| "Serve customers" | "Use the order ID and necessary contact details to respond to support requests submitted by the customer." | Is it necessary to retain the entire conversation history? |
+| "Analyze behavior" | "Count payment-step completion rates by session to identify friction points." | Can aggregated counts be used instead of query contents or identifiers? |
+| "Ensure security" | "Detect anomalous logins using timestamp, authentication status, and reduced-identifiability device signals." | Which fields are actually needed for detection and investigation? |
+| "Personalization" | "Order content according to categories actively selected by the user in settings." | Is it necessary to infer interests from full history? |
 
-Một câu mục đích cụ thể không tự làm hoạt động xử lý hợp pháp. Tổ chức còn phải xác định căn cứ/điều kiện xử lý theo pháp luật áp dụng, mức độ cần thiết, sự tương xứng, quyền của cá nhân và các hạn chế khác.
+A specific purpose statement does not by itself make a processing activity lawful. The organization must still determine the processing basis/condition under applicable law, necessity, proportionality, individual rights, and other restrictions.
 
-### Tách mục đích khi một dữ liệu được dùng nhiều cách
+### Separate Purposes When One Data Item Is Used in Multiple Ways
 
-Email có thể được dùng để đăng nhập, gửi biên nhận, xử lý hỗ trợ và tiếp thị. Đừng gộp tất cả vào mục đích “quản lý tài khoản”. Tách các hoạt động khi chúng khác về người nhận, điều kiện xử lý, lựa chọn, retention hoặc tác động.
+An email address may be used for login, sending receipts, handling support, and marketing. Do not bundle all of these under the purpose "account management." Separate activities when they differ in recipients, processing conditions, choices, retention, or impact.
 
-Việc tách giúp tổ chức biết lựa chọn nào cần được quản lý riêng, consumer nào được nhận dữ liệu, khi nào một luồng phải dừng và thông báo nào cần cập nhật. Nó cũng ngăn mục đích phụ âm thầm mở rộng chỉ vì dữ liệu đã có sẵn.
+Separation helps the organization know which choice needs to be managed independently, which consumers may receive the data, when a flow must stop, and which notices need updating. It also prevents secondary purposes from silently expanding just because the data is already available.
 
-## 2. Lập bản đồ dữ liệu trước khi quyết định thu thập
+## 2. Map Data Before Deciding to Collect
 
-Một quyết định giảm dữ liệu chỉ đáng tin nếu tổ chức biết dữ liệu đi qua những đâu. Bản đồ cần bao gồm cả nguồn, xử lý trung gian, bản sao, đầu ra và bên nhận.
+A data minimization decision is only reliable if the organization knows everywhere the data goes. The map must include sources, intermediate processing, copies, outputs, and recipients.
 
-### Các câu hỏi để kiểm kê
+### Inventory Questions
 
-| Chiều kiểm kê | Câu hỏi |
+| Inventory dimension | Question |
 |---|---|
-| Chủ thể | Dữ liệu của khách hàng, nhân viên, trẻ em, ứng viên hay người liên hệ? |
-| Nguồn | Cá nhân cung cấp, thiết bị tự sinh, hệ thống nội bộ hay bên thứ ba? |
-| Loại dữ liệu | Định danh, liên hệ, vị trí, giao dịch, nội dung tự do, dữ liệu nhạy cảm hay suy luận? |
-| Hoạt động | Thu, ghi, đọc, phân tích, chia sẻ, hiển thị, suy luận, xuất, lưu hoặc xóa? |
-| Hệ thống | Web/mobile, API, microservice, database, event queue, cache, log, backup? |
-| Bên nhận | Nhóm nội bộ, SDK, đối tác, cloud, nhà cung cấp, bên xử lý phụ? |
-| Mục đích | Mỗi trường được dùng ở bước nào và để đạt kết quả gì? |
-| Vòng đời | Dữ liệu bắt đầu được lưu khi nào, hết hạn lúc nào, xóa ở đâu? |
-| Trách nhiệm | Owner, người phê duyệt, người vận hành và đầu mối xử lý quyền? |
+| Data subjects | Is the data about customers, employees, children, applicants, or contacts? |
+| Source | Provided by the individual, generated by a device, internal system, or third party? |
+| Data category | Identifiers, contact details, location, transactions, free-form content, sensitive data, or inferred data? |
+| Activity | Collect, record, read, analyze, share, display, infer, export, store, or delete? |
+| Systems | Web/mobile, API, microservice, database, event queue, cache, logs, backup? |
+| Recipients | Internal teams, SDKs, partners, cloud providers, vendors, sub-processors? |
+| Purpose | At which step is each field used, and to achieve what outcome? |
+| Lifecycle | When does storage begin, when does it expire, and where is it deleted? |
+| Accountability | Owner, approver, operator, and rights-handling contact? |
 
-Không chỉ xem data catalog hoặc sơ đồ được khai báo. Cần đối chiếu schema, API request/response, SDK, cấu hình, luồng mạng trên môi trường thử, báo cáo, file export và quy trình thủ công. Những bản sao ở bảng tính, notebook, support tool hoặc log thường không xuất hiện trong sơ đồ kiến trúc ban đầu.
+Do not look only at the data catalog or declared architecture diagrams. Cross-check schemas, API requests/responses, SDKs, configurations, network traffic in test environments, reports, export files, and manual workflows. Copies in spreadsheets, notebooks, support tools, or logs often do not appear in initial architecture diagrams.
 
-### Sơ đồ luồng dữ liệu minh họa
+### Illustrative Data Flow Diagram
 
 ```mermaid
 flowchart LR
-    A[Người dùng] --> B[Web / Mobile]
+    A[User] --> B[Web / Mobile]
     B --> C[API Gateway]
     C --> D[Profile / Order Service]
     D --> E[(Database)]
     D --> F[Event Queue]
     F --> G[Analytics]
-    D --> H[Nhà cung cấp giao hàng]
+    D --> H[Delivery Provider]
     E --> I[Backup]
     G --> J[Dashboard]
     K[Privacy policy / purpose registry] --> C
@@ -83,102 +83,102 @@ flowchart LR
     K --> H
 ```
 
-Sơ đồ chỉ mang tính minh họa. Bản đồ thực tế phải thể hiện loại dữ liệu, mục đích, vùng xử lý, quyền truy cập và bản sao ở mỗi mũi tên. Nếu chưa biết dữ liệu được gửi tới đâu, không thể kết luận đã giảm thu thập chỉ dựa trên form đầu vào.
+The diagram is illustrative only. An actual map must show data categories, purposes, processing regions, access permissions, and copies along each arrow. If you do not yet know where data is sent, you cannot conclude that collection has been minimized based solely on the input form.
 
-## 3. Phân loại và đánh giá mức độ nhạy cảm
+## 3. Classify Data and Assess Sensitivity
 
-Mục đích và trường dữ liệu phải được đánh giá theo **ngữ cảnh**, không chỉ tên cột.
+Purposes and data fields must be evaluated in **context**, not solely by column name.
 
-| Nhóm | Ví dụ | Điều cần lưu ý |
+| Category | Examples | Considerations |
 |---|---|---|
-| Định danh trực tiếp | Họ tên, email, số điện thoại, số giấy tờ | Có thể nhận dạng người ngay hoặc qua tài khoản. |
-| Định danh gián tiếp | Ngày giờ, địa chỉ, vị trí, nghề, tổ chức, mã thiết bị | Kết hợp dữ liệu khác có thể nhận dạng. |
-| Nội dung tự do | Hội thoại, ghi chú, ảnh, file đính kèm | Có thể chứa thông tin ngoài dự kiến, của cả người thứ ba. |
-| Dữ liệu nhạy cảm | Sức khỏe, sinh trắc, tài chính hoặc nhóm được bảo vệ theo luật áp dụng | Cần kiểm soát bổ sung và đánh giá rủi ro sâu hơn. |
-| Dữ liệu trẻ em | Hồ sơ học tập, hành vi, vị trí, thông tin gia đình | Xem xét lợi ích tốt nhất, cách thông báo, đại diện và điều kiện pháp lý. |
-| Dữ liệu suy luận | Sở thích, điểm rủi ro, khả năng, cảm xúc hoặc dự đoán | Có thể tác động tới cá nhân dù không được cung cấp trực tiếp. |
-| Bí mật xác thực | Mật khẩu, token, khóa API, OTP | Không thu hoặc ghi log như dữ liệu hồ sơ thông thường. |
+| Direct identifiers | Full name, email, phone number, ID document number | Can identify a person immediately or via an account. |
+| Indirect identifiers | Timestamp, address, location, occupation, organization, device ID | Can identify an individual when combined with other data. |
+| Free-form content | Conversations, notes, images, attachments | May contain unexpected information, including about third parties. |
+| Sensitive data | Health, biometrics, financial data, or categories protected under applicable law | Requires additional controls and deeper risk assessment. |
+| Children's data | Learning records, behavior, location, family information | Consider best interests, notice presentation, representation, and legal conditions. |
+| Inferred data | Interests, risk scores, abilities, emotions, or predictions | Can affect individuals even when not provided directly. |
+| Authentication secrets | Passwords, tokens, API keys, OTPs | Do not collect or log like ordinary profile data. |
 
-Một vài trường có vẻ ít nhạy cảm, như khu vực rộng và thời gian đăng nhập, khi ghép với lịch sử hoạt động có thể tạo hồ sơ rất chi tiết. Cần kiểm tra tổ hợp, tính hiếm, khả năng liên kết và hậu quả khi bị lộ hoặc sử dụng sai.
+Several fields that seem low in sensitivity—such as broad region and login timestamps—when combined with activity history can create a very detailed profile. Examine combinations, uniqueness, linkability, and consequences if exposed or misused.
 
-## 4. Áp dụng kiểm tra tính cần thiết
+## 4. Apply the Necessity Test
 
-Sau khi biết mục đích và luồng dữ liệu, hãy đánh giá từng trường theo nguyên tắc: **nếu bỏ trường này, kết quả cần đạt có còn thực hiện được với chất lượng chấp nhận được không?**
+Once the purpose and data flows are known, evaluate each field against the principle: **if this field is removed, can the target outcome still be achieved with acceptable quality?**
 
-Một quy trình có thể dùng:
+A process that can be used:
 
-1. Xác định chức năng hoặc quyết định cụ thể cần dữ liệu.
-2. Chỉ ra dữ liệu/đặc trưng đang được dùng ở bước nào.
-3. Nêu lý do dữ liệu đó đóng góp cần thiết cho kết quả.
-4. So sánh với cách ít dữ liệu hơn hoặc không xử lý dữ liệu cá nhân.
-5. Thử phương án thay thế bằng dữ liệu giả lập, tổng hợp hoặc giảm chi tiết.
-6. Ghi kết quả, giới hạn và người phê duyệt.
+1. Identify the specific feature or decision that needs the data.
+2. Point out at which step the data/feature is used.
+3. State why that data makes a necessary contribution to the outcome.
+4. Compare against approaches using less data or no personal data.
+5. Test alternatives using synthetic, aggregated, or reduced-granularity data.
+6. Record the result, limitations, and approver.
 
-### Ma trận đánh giá trường dữ liệu
+### Data Field Assessment Matrix
 
-| Trường | Nhu cầu được nêu | Phương án giảm | Quyết định minh họa |
+| Field | Stated need | Minimization alternative | Illustrative decision |
 |---|---|---|---|
-| Email | Xác nhận đơn và liên hệ khi giao hàng có vấn đề | Tách email giao dịch/tiếp thị; chỉ gửi cho dịch vụ cần | Giữ cho mục đích giao dịch; marketing quản lý riêng. |
-| Địa chỉ giao hàng | Tính phí và giao đơn | Chỉ dùng địa chỉ của đơn hiện tại; không chia sẻ lịch sử toàn bộ | Giữ ở dịch vụ đơn hàng, giới hạn consumer. |
-| GPS chính xác liên tục | Gợi ý cửa hàng gần | Vị trí gần đúng, xử lý tại thiết bị hoặc nhập khu vực thủ công | Không thu liên tục nếu không cần. |
-| Ngày sinh đầy đủ | Kiểm soát ngưỡng tuổi ở tính năng có yêu cầu | Token/nhãn kết quả xác minh tuổi hoặc nhóm tuổi phù hợp | Chọn giải pháp ít chi tiết nếu đáp ứng. |
-| Ghi chú hỗ trợ tự do | Hiểu vấn đề của khách hàng | Mã loại vấn đề, nội dung đã giảm dữ liệu, giới hạn quyền | Không đưa nguyên văn vào analytics nếu không cần. |
-| Device ID ổn định | Đếm lỗi ứng dụng | Mã phiên tạm thời hoặc thống kê tổng hợp | Loại định danh bền vững nếu không chứng minh được cần thiết. |
+| Email | Confirm orders and contact if delivery has issues | Separate transactional/marketing email; send only to services that need it | Keep for transactional purpose; manage marketing separately. |
+| Delivery address | Calculate fees and deliver the order | Use only the current order's address; do not share full history | Keep in the order service, limit consumers. |
+| Continuous precise GPS | Suggest nearby stores | Approximate location, on-device processing, or manual region entry | Do not collect continuously if unnecessary. |
+| Full date of birth | Enforce age thresholds on features that require it | Age-verification result token/label or appropriate age group | Choose the less granular solution if it meets requirements. |
+| Free-form support notes | Understand customer issues | Issue category code, minimized content, restricted access | Do not send raw text to analytics if unnecessary. |
+| Persistent Device ID | Count app crashes | Temporary session ID or aggregated statistics | Remove persistent identifier if necessity cannot be demonstrated. |
 
-Không phải lúc nào bỏ trường cũng đúng; cần xét yêu cầu dịch vụ, nghĩa vụ lưu giữ hoặc kiểm soát an toàn. Nhưng quyết định giữ phải có lý do cụ thể, giới hạn và kỳ xem lại, không phải “có thể hữu ích sau này”.
+Dropping a field is not always right; service requirements, retention obligations, or security controls must be considered. However, a decision to keep a field must have a specific justification, boundaries, and a review cycle—not "it might be useful later."
 
-## 5. So sánh phương án ít dữ liệu hơn
+## 5. Compare Less Data-Intensive Alternatives
 
-Đối với mỗi trường, xem xét nhiều lựa chọn thay vì chỉ có hai trạng thái “thu” hoặc “không thu”.
+For each field, consider multiple options instead of only two states: "collect" or "do not collect."
 
-| Cấp độ | Phương án | Ví dụ |
+| Level | Option | Example |
 |---|---|---|
-| 1 | Không thu | Không lấy ngày sinh nếu chức năng không cần tuổi. |
-| 2 | Người dùng tự cung cấp có chọn lọc | Cho nhập khu vực thay vì bật GPS. |
-| 3 | Giảm độ chi tiết | Dùng nhóm tuổi hoặc vùng địa lý rộng. |
-| 4 | Giảm thời gian/phạm vi | Chỉ xử lý trong phiên hoặc đơn hàng đang hoạt động. |
-| 5 | Tách/giả danh | Thay ID trực tiếp bằng token, khóa liên kết giữ riêng. |
-| 6 | Tổng hợp | Chỉ truyền số lượng lỗi theo phiên bản ứng dụng. |
-| 7 | Xử lý tại nguồn/thiết bị | Tính toán cục bộ, chỉ gửi kết quả cần thiết. |
-| 8 | Kiểm soát tăng cường | Phân quyền, mã hóa, audit, hạn chế export và xóa có kiểm chứng. |
+| 1 | Do not collect | Do not ask for date of birth if the feature does not require age. |
+| 2 | Selective user input | Allow entering a region instead of enabling GPS. |
+| 3 | Reduce granularity | Use age brackets or broad geographic areas. |
+| 4 | Reduce duration/scope | Process only within the active session or active order. |
+| 5 | Separate/pseudonymize | Replace direct IDs with tokens; keep linkage keys separate. |
+| 6 | Aggregate | Transmit only crash counts per app version. |
+| 7 | On-source/on-device processing | Compute locally and send only the required result. |
+| 8 | Enhanced controls | Access control, encryption, auditing, export restrictions, and verifiable deletion. |
 
-Các biện pháp ở cấp cao không thay thế việc xem xét bỏ dữ liệu. Mã hóa một trường không cần thiết không làm cho việc thu thập nó trở nên cần thiết; giả danh cũng không tự biến dữ liệu cá nhân thành dữ liệu vô danh.
+Measures at higher levels do not replace considering dropping the data. Encrypting an unnecessary field does not make collecting it necessary; pseudonymization also does not automatically turn personal data into anonymous data.
 
-### Chấm điểm phương án
+### Scoring Alternatives
 
-Có thể dùng ma trận định tính:
+A qualitative matrix can be used:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 |---|---|
-| Giá trị nghiệp vụ | Phương án có đáp ứng kết quả cần đạt không? |
-| Lượng dữ liệu | Cần bao nhiêu trường, độ chi tiết và khoảng thời gian? |
-| Tác động cá nhân | Có thể tạo hậu quả nào khi sử dụng sai hoặc lộ? |
-| Khả năng giải thích | Có thể nói rõ với người dùng dữ liệu được dùng ra sao không? |
-| Vận hành | Có thể thực thi quyền, retention và xóa trong mọi bản sao không? |
-| Chi phí/độ phức tạp | Có cần công nghệ hoặc quy trình không tương xứng không? |
+| Business value | Does the option achieve the target outcome? |
+| Data volume | How many fields, what granularity, and for how long? |
+| Individual impact | What consequences could arise from misuse or exposure? |
+| Explainability | Can you clearly explain to users how the data is used? |
+| Operations | Can rights, retention, and deletion be enforced across all copies? |
+| Cost/complexity | Does it require disproportionate technology or processes? |
 
-Không để tổng điểm tự động quyết định tính hợp pháp. Nếu phương án có tác động cao, dữ liệu nhạy cảm hoặc chủ thể dễ bị tổn thương, phải xem xét đánh giá tác động, tham vấn và phê duyệt theo yêu cầu áp dụng.
+Do not let an automatic total score determine lawfulness. If an option involves high impact, sensitive data, or vulnerable data subjects, impact assessment, consultation, and approval must be considered per applicable requirements.
 
-## 6. Chuyển quyết định thành quy tắc dữ liệu tối thiểu
+## 6. Turn Decisions into Minimal Data Rules
 
-Sau khi chọn phương án, cần biến nó thành **quy tắc mà kỹ sư, chủ dữ liệu và nhà cung cấp có thể thực thi**.
+After selecting an option, turn it into **rules that engineers, data owners, and vendors can enforce**.
 
-### Data contract tối thiểu
+### Minimal Data Contract
 
-Mỗi hoạt động xử lý có thể ghi:
+Each processing activity can record:
 
-- Use ID và owner.
-- Mục đích cụ thể và phiên bản phê duyệt.
-- Trường/nhóm dữ liệu được phép thu hoặc nhận.
-- Trường bị cấm hoặc không cần thiết.
-- Chủ thể và nguồn dữ liệu.
-- Consumer/bên nhận và mục đích của bên nhận.
-- Thời hạn hoặc điều kiện lưu giữ.
-- Điều kiện xử lý và tham chiếu thông báo phù hợp.
-- Kiểm soát truy cập, logging, chia sẻ và xóa.
-- Bằng chứng kiểm thử và ngày xác minh gần nhất.
+- Use ID and owner.
+- Specific purpose and approved version.
+- Allowed fields/data categories to collect or receive.
+- Prohibited or unnecessary fields.
+- Data subjects and data sources.
+- Consumers/recipients and each recipient's purpose.
+- Retention period or condition.
+- Processing condition and reference to the corresponding notice.
+- Access control, logging, sharing, and deletion controls.
+- Testing evidence and most recent verification date.
 
-Ví dụ metadata:
+Metadata example:
 
 ```yaml
 use_id: USE-ORDER-014
@@ -205,105 +205,105 @@ approval_ref: PRIVACY-REVIEW-014
 verification_status: approved
 ```
 
-Đây là định dạng minh họa do tổ chức tự thiết kế, không phải chuẩn pháp lý. Trạng thái approved chỉ có ý nghĩa nếu được gắn với người phê duyệt, phiên bản, điều kiện xử lý và bằng chứng thực tế.
+This is an illustrative organization-designed format, not a legal standard. The `approved` status is only meaningful when tied to an approver, version, processing conditions, and actual evidence.
 
-### Thực thi qua API và schema
+### Enforcement via API and Schema
 
-Một quy tắc tốt cần được kiểm tra ở nhiều lớp:
+A good rule should be checked across multiple layers:
 
-1. Form hoặc SDK chỉ yêu cầu trường cần.
-2. API validation từ chối trường không được phép.
-3. Service layer chỉ truy vấn field allowlist.
-4. Event chỉ phát dữ liệu cần cho consumer đã duyệt.
-5. Vendor integration giới hạn payload và quyền.
-6. Log/trace tránh ghi payload nhạy cảm.
-7. Retention job xử lý dữ liệu đúng thời điểm.
+1. Forms or SDKs request only necessary fields.
+2. API validation rejects disallowed fields.
+3. The service layer queries only the field allowlist.
+4. Events emit only necessary data to approved consumers.
+5. Vendor integrations restrict payloads and permissions.
+6. Logs/traces avoid recording sensitive payloads.
+7. Retention jobs process data at the right time.
 
-Không dựa vào frontend để bảo vệ dữ liệu. Client có thể bị sửa; backend và pipeline phải thực thi chính sách ở phía tin cậy.
+Do not rely on the frontend to protect data. Clients can be modified; the backend and pipeline must enforce policies on the trusted side.
 
-## 7. Quản lý mục đích và thay đổi trong vòng đời
+## 7. Manage Purposes and Changes Across the Lifecycle
 
-Mục đích có thể thay đổi khi sản phẩm bổ sung tính năng, kết nối vendor, chuyển môi trường hoặc kết hợp dữ liệu. Mỗi thay đổi cần một cổng review tương ứng.
+Purposes can drift as products add features, connect vendors, migrate environments, or combine datasets. Every change needs a corresponding review gate.
 
-### Trường hợp kích hoạt review
+### Review Triggers
 
-- Thêm trường vào form, API, event hoặc bảng dữ liệu.
-- Dùng dữ liệu cũ cho analytics, AI/ML, marketing hoặc quyết định mới.
-- Thêm SDK, nhà cung cấp, bên xử lý phụ hoặc quốc gia xử lý.
-- Thay thời hạn lưu hoặc bổ sung bản sao lưu.
-- Dùng dữ liệu suy luận, ghép nhiều nguồn hoặc mở rộng nhóm chủ thể.
-- Có khiếu nại, yêu cầu quyền, sự cố hoặc phát hiện audit cho thấy thực tế khác tài liệu.
+- Adding fields to forms, APIs, events, or database tables.
+- Reusing existing data for analytics, AI/ML, marketing, or new decisions.
+- Adding SDKs, vendors, sub-processors, or processing countries.
+- Changing retention periods or adding backup copies.
+- Using inferred data, joining multiple sources, or expanding data subject groups.
+- Receiving complaints, rights requests, incidents, or audit findings showing practice differs from documentation.
 
-### Quy trình change review
+### Change Review Workflow
 
 ```mermaid
 flowchart TD
-    A[Đề xuất thay đổi] --> B[So sánh mục đích và data map hiện tại]
-    B --> C{Có dữ liệu cá nhân mới hoặc mục đích mới?}
-    C -- Không --> D[Ghi quyết định và kiểm tra tác động phụ]
-    C -- Có --> E[Đánh giá tính cần thiết và điều kiện xử lý]
-    E --> F[Giảm trường / giới hạn bên nhận]
-    F --> G[PIA/DPIA và tham vấn nếu cần]
-    G --> H[Cập nhật notice, contract, policy]
-    H --> I[Kiểm thử và phê duyệt]
-    I --> J[Phát hành và giám sát]
+    A[Proposed change] --> B[Compare with current purposes and data map]
+    B --> C{New personal data or new purpose?}
+    C -- No --> D[Record decision and check side effects]
+    C -- Yes --> E[Assess necessity and processing conditions]
+    E --> F[Reduce fields / limit recipients]
+    F --> G[PIA/DPIA and consultation if needed]
+    G --> H[Update notice, contract, policy]
+    H --> I[Test and approve]
+    I --> J[Release and monitor]
     D --> J
 ```
 
-Một thay đổi được duyệt trong backlog không đồng nghĩa được phép triển khai ngay. Cần xác định điều kiện trước phát hành và kiểm chứng hành vi runtime.
+A change approved in the backlog does not mean it can be deployed immediately. Pre-release conditions must be defined and runtime behavior verified.
 
-## 8. Kết nối với minh bạch và quyền của chủ thể dữ liệu
+## 8. Connect to Transparency and Data Subject Rights
 
-Khi mục đích và tập dữ liệu đã rõ, tổ chức mới có thể giải thích chính xác:
+Only when the purpose and dataset are clear can the organization accurately explain:
 
-- Dữ liệu nào được thu và từ nguồn nào.
-- Vì sao dữ liệu cần thiết cho hoạt động cụ thể.
-- Bên nào nhận dữ liệu và vai trò của họ.
-- Dữ liệu được giữ trong bao lâu hoặc theo tiêu chí nào.
-- Lựa chọn nào tùy chọn, cách thay đổi và hệ quả.
-- Cách yêu cầu truy cập, sửa, xóa, phản đối hoặc quyền khác khi áp dụng.
+- What data is collected and from which sources.
+- Why the data is necessary for the specific activity.
+- Which parties receive the data and their roles.
+- How long data is kept or by what criteria.
+- Which choices are optional, how to change them, and the consequences.
+- How to request access, rectification, deletion, objection, or other rights where applicable.
 
-Thông báo phải phản ánh thực tế. Nếu API đã bỏ GPS liên tục nhưng SDK vẫn nhận tọa độ, nội dung minh bạch vẫn sai. Ngược lại, thông báo nói rõ mục đích không làm cho việc thu vượt mức trở nên chấp nhận được.
+Notices must reflect reality. If the API stopped collecting continuous GPS but the SDK still receives coordinates, transparency disclosures remain inaccurate. Conversely, clearly stating a purpose in a notice does not make over-collection acceptable.
 
-### Kiểm tra quyền dữ liệu từ đầu đến cuối
+### End-to-End Data Rights Checks
 
-| Quyền/yêu cầu | Kiểm soát liên quan đến tối thiểu hóa |
+| Right/request | Controls related to minimization |
 |---|---|
-| Truy cập | Xác định dữ liệu nào thuộc phạm vi và loại thông tin của người khác/bí mật hợp lệ. |
-| Sửa | Xác định nguồn chính, cập nhật các bản sao hoặc xử lý sự khác biệt có kiểm soát. |
-| Xóa | Map raw data, feature, cache, vector, backup và vendor; xử lý ngoại lệ hợp lệ. |
-| Phản đối/rút lựa chọn khi áp dụng | Ngừng mục đích tương ứng ở API, queue, chiến dịch và consumer. |
-| Hạn chế xử lý khi áp dụng | Đánh dấu trạng thái, chặn downstream và giữ bằng chứng. |
+| Access | Identify which data is in scope and exclude third-party data or legitimate secrets. |
+| Rectification | Identify the authoritative source, update copies, or handle discrepancies in a controlled way. |
+| Deletion | Map raw data, features, caches, vectors, backups, and vendors; handle legitimate exceptions. |
+| Objection/withdrawal of choice where applicable | Stop the corresponding purpose across APIs, queues, campaigns, and consumers. |
+| Restriction of processing where applicable | Mark status, block downstream processing, and retain evidence. |
 
-Không phải mọi yêu cầu đều dẫn đến xóa tất cả dữ liệu. Cần đánh giá quyền, ngoại lệ và thời hạn theo pháp luật áp dụng, sau đó giải thích kết quả phù hợp cho cá nhân.
+Not every request leads to deleting all data. Rights, exceptions, and timelines must be evaluated under applicable law, then the outcome explained appropriately to the individual.
 
-## 9. Lưu giữ và xóa là một phần của tối thiểu hóa
+## 9. Retention and Deletion Are Part of Minimization
 
-Dữ liệu thu ít nhưng giữ vô thời hạn vẫn tạo rủi ro. Mỗi use unit cần sự kiện bắt đầu tính thời hạn, thời điểm/điều kiện kết thúc, owner và phương pháp xử lý.
+Collecting minimal data but retaining it indefinitely still creates risk. Each use unit needs a retention start event, an end time/condition, an owner, and a disposal method.
 
-### Ví dụ lịch retention
+### Example Retention Schedule
 
-| Dữ liệu | Sự kiện kích hoạt | Xử lý khi hết hạn |
+| Data | Trigger event | Action upon expiration |
 |---|---|---|
-| Địa chỉ giao hàng gắn với đơn đang hoạt động | Đơn hoàn tất và hết nhu cầu vận hành | Xóa hoặc giới hạn lưu theo nghĩa vụ giao dịch áp dụng. |
-| Mã phiên phân tích lỗi | Kết thúc kỳ phân tích được duyệt | Xóa/ẩn danh hóa theo chính sách. |
-| Ticket hỗ trợ | Đóng ticket và hết thời hạn cần xử lý | Xóa, giảm dữ liệu hoặc lưu phần bắt buộc theo quy định. |
-| Consent/preference evidence | Hết mục đích chứng minh hoặc hết thời hạn áp dụng | Xử lý theo chính sách chứng cứ và nghĩa vụ. |
-| Audit log | Kết thúc thời hạn an ninh/giải trình được duyệt | Xóa an toàn hoặc giảm khả năng nhận dạng phù hợp. |
+| Delivery address tied to an active order | Order completed and operational need ended | Delete or restrict storage per applicable transactional obligations. |
+| Crash analytics session ID | End of approved analytics period | Delete/anonymize per policy. |
+| Support ticket | Ticket closed and handling period ended | Delete, minimize data, or retain mandatory portion per requirements. |
+| Consent/preference evidence | Proof purpose ended or applicable period expired | Handle per evidence policy and obligations. |
+| Audit logs | Approved security/accountability period ended | Securely delete or appropriately reduce identifiability. |
 
-Thời hạn trong bảng là mô tả loại sự kiện, **không đưa ra số ngày áp dụng chung**. Phải xác định theo mục đích, yêu cầu luật, hợp đồng và chính sách có hiệu lực. Ngoại lệ lưu giữ cần có căn cứ, dữ liệu tối thiểu, quyền truy cập và ngày xem lại.
+The periods in the table describe trigger event types and **do not prescribe universal day counts**. Periods must be determined by purpose, legal requirements, contracts, and effective policies. Retention exceptions must have a basis, minimal data, access controls, and a review date.
 
-### Xóa phải theo lineage
+### Deletion Must Follow Lineage
 
 ```mermaid
 flowchart LR
-    A[Hồ sơ nguồn] --> B[API / Event]
+    A[Source record] --> B[API / Event]
     B --> C[Cache / Search]
     B --> D[Warehouse]
     D --> E[Dashboard / Export]
     B --> F[Vendor]
     A --> G[Backup]
-    X[Yêu cầu xóa hợp lệ] --> A
+    X[Valid deletion request] --> A
     X --> C
     X --> D
     X --> E
@@ -311,202 +311,202 @@ flowchart LR
     X --> G
 ```
 
-Một yêu cầu xóa không thể được đánh dấu hoàn tất chỉ vì bản ghi đã biến mất khỏi màn hình hồ sơ. Cần kiểm tra các bản sao, backup, bên xử lý và khả năng dữ liệu được tạo lại. Nếu có ngoại lệ, phải ghi rõ vì sao giữ, giữ gì, trong bao lâu và ai được phép dùng.
+A deletion request cannot be marked complete just because the record disappeared from the profile screen. Copies, backups, processors, and the possibility of data being regenerated must be checked. If an exception applies, record why it is kept, what is kept, for how long, and who may use it.
 
-## 10. Vai trò và trách nhiệm triển khai
+## 10. Implementation Roles and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Product/Business Owner | Xác định kết quả, mục đích, trường cần và chấp nhận đánh đổi có căn cứ. |
-| Data Owner/Steward | Duy trì catalog, phân loại, lineage và chất lượng metadata. |
-| Engineering/Architecture | Thiết kế field allowlist, API, event, pipeline, retention và xóa. |
-| Privacy/DPO nếu có | Định nghĩa tiêu chí, xem xét quyền, tác động và giám sát quy trình. |
-| Legal/Compliance | Xác định yêu cầu pháp lý, hợp đồng và thủ tục áp dụng. |
-| Security/IAM | Kiểm soát truy cập, bảo vệ hệ thống, log và quản lý bí mật. |
-| Procurement/Vendor Owner | Quản lý nhà cung cấp, mục đích nhận, hợp đồng và bằng chứng xóa. |
-| Support/Operations | Phản ánh tác động thực tế, vận hành quyền chủ thể và xử lý ngoại lệ. |
-| Internal Audit/Risk | Kiểm chứng thiết kế và hiệu lực vận hành độc lập phù hợp. |
-| Lãnh đạo có thẩm quyền | Cung cấp nguồn lực, quyết định ưu tiên và xử lý rủi ro còn lại. |
+| Product/Business Owner | Define outcomes, purposes, required fields, and accept justified trade-offs. |
+| Data Owner/Steward | Maintain the catalog, classification, lineage, and metadata quality. |
+| Engineering/Architecture | Design field allowlists, APIs, events, pipelines, retention, and deletion. |
+| Privacy/DPO (if applicable) | Define criteria, review rights, impacts, and oversee processes. |
+| Legal/Compliance | Identify legal requirements, contracts, and applicable procedures. |
+| Security/IAM | Access control, system protection, logs, and secrets management. |
+| Procurement/Vendor Owner | Manage vendors, receiving purposes, contracts, and deletion evidence. |
+| Support/Operations | Reflect real-world impact, operate subject rights, and handle exceptions. |
+| Internal Audit/Risk | Independently verify design and operating effectiveness as appropriate. |
+| Authorized Leadership | Provide resources, prioritize, and decide on residual risk. |
 
-Một người có thể kiêm nhiệm nhiều vai trò ở tổ chức nhỏ, nhưng cần phân biệt người đề xuất, người phê duyệt và người kiểm chứng khi rủi ro đòi hỏi độc lập.
+One person may hold multiple roles in a small organization, but proposer, approver, and verifier should be separated when risk requires independence.
 
-## 11. Lộ trình triển khai theo giai đoạn
+## 11. Phased Implementation Roadmap
 
-Không cần thay đổi tất cả hệ thống cùng lúc. Hãy chọn phạm vi có giá trị và rủi ro cao, tạo phương pháp đo được, sau đó mở rộng.
+Not all systems need to change at once. Choose a high-value, high-risk scope, establish a measurable methodology, and then scale.
 
-| Giai đoạn | Công việc chính | Đầu ra cần có | Điều kiện chuyển bước |
+| Phase | Key activities | Required outputs | Gate criteria |
 |---|---|---|---|
-| **0. Khởi động** | Chốt sponsor, phạm vi, nhóm chủ thể, mục tiêu và tiêu chí ưu tiên. | Charter, owner, nguyên tắc, lịch và nguồn lực. | Có người chịu trách nhiệm và phạm vi rõ. |
-| **1. Khám phá** | Kiểm kê mục đích, trường dữ liệu, hệ thống, API, SDK và vendor. | Data map, purpose register, danh sách khoảng trống. | Xác định được luồng đang hoạt động và mẫu số ban đầu. |
-| **2. Đánh giá** | Xem tính cần thiết, tương xứng, tác động và phương án ít dữ liệu hơn. | Risk register, decision log, PIA/DPIA khi cần. | Mỗi trường trọng yếu có quyết định và owner. |
-| **3. Thiết kế** | Viết data contract, schema, policy, notice, retention và quyền. | Kiến trúc mục tiêu, backlog kiểm soát, test plan. | Control và communicate khớp với mục đích. |
-| **4. Thí điểm** | Triển khai ở một sản phẩm/luồng có đại diện, chạy test và đo KPI. | Kết quả pilot, lỗi, bằng chứng, bài học. | Kiểm soát chính có hiệu lực và rủi ro còn lại được xử lý. |
-| **5. Mở rộng** | Chuẩn hóa mẫu, tích hợp SDLC, vendor review và dashboard. | Quy trình tổ chức, catalog bao phủ rộng, training. | Các nhóm có thể duy trì mà không phụ thuộc một cá nhân. |
-| **6. Duy trì** | Giám sát thay đổi, audit, xử lý quyền, retention và cải tiến. | KPI theo kỳ, finding, remediation và quyết định cập nhật. | Có vòng phản hồi liên tục và chủ việc rõ. |
+| **0. Kickoff** | Finalize sponsor, scope, data subject groups, goals, and prioritization criteria. | Charter, owners, principles, schedule, and resources. | Accountable owners and clear scope in place. |
+| **1. Discovery** | Inventory purposes, data fields, systems, APIs, SDKs, and vendors. | Data map, purpose register, gap list. | Active flows and initial denominator identified. |
+| **2. Assessment** | Review necessity, proportionality, impact, and less data-intensive options. | Risk register, decision log, PIA/DPIA when needed. | Every material field has a decision and owner. |
+| **3. Design** | Write data contracts, schemas, policies, notices, retention, and rights workflows. | Target architecture, control backlog, test plan. | Controls and communications match purposes. |
+| **4. Pilot** | Deploy on a representative product/flow, run tests, and measure KPIs. | Pilot results, defects, evidence, lessons learned. | Primary controls are effective and residual risks addressed. |
+| **5. Scale** | Standardize templates, integrate into SDLC, vendor reviews, and dashboards. | Organizational processes, broad catalog coverage, training. | Teams can sustain operations without relying on one individual. |
+| **6. Sustain** | Monitor changes, audit, handle rights, retention, and continuously improve. | Periodic KPIs, findings, remediation, and update decisions. | Continuous feedback loop and clear task owners exist. |
 
-### Ví dụ phân bổ 90 ngày
+### Example 90-Day Allocation
 
-Mốc sau chỉ là **kịch bản lập kế hoạch minh họa**, không phải thời hạn chuẩn:
+The following milestones are an **illustrative planning scenario**, not standard deadlines:
 
-| Khoảng thời gian | Trọng tâm | Kết quả thực tế |
+| Timeframe | Focus | Practical outputs |
 |---|---|---|
-| Ngày 1–15 | Chọn một luồng: đăng ký và quản lý hồ sơ. | Owner, mục đích, data map sơ bộ, danh sách bên nhận. |
-| Ngày 16–30 | Đối chiếu schema/API/runtime và đánh giá tính cần thiết. | Danh sách trường cần/không cần, rủi ro và phương án thay thế. |
-| Ngày 31–45 | Thiết kế API/policy/notice và retention. | Data contract, field allowlist, bản notice và test cases. |
-| Ngày 46–60 | Triển khai thí điểm và kiểm thử quyền/xóa/log. | Bằng chứng kỹ thuật, finding, kết quả remediation. |
-| Ngày 61–75 | Đánh giá người dùng, hỗ trợ và bên xử lý. | Phản hồi, cập nhật luồng, bằng chứng vendor. |
-| Ngày 76–90 | Audit thí điểm, chốt KPI và kế hoạch mở rộng. | Baseline đã xác minh, quyết định ưu tiên, backlog giai đoạn sau. |
+| Days 1–15 | Choose one flow: registration and profile management. | Owners, purposes, initial data map, recipient list. |
+| Days 16–30 | Cross-check schemas/APIs/runtime and assess necessity. | Required/unnecessary field list, risks, and alternatives. |
+| Days 31–45 | Design APIs/policies/notices and retention. | Data contracts, field allowlists, draft notices, and test cases. |
+| Days 46–60 | Implement pilot and test rights/deletion/logs. | Technical evidence, findings, remediation results. |
+| Days 61–75 | Evaluate user experience, support, and processors. | Feedback, flow updates, vendor evidence. |
+| Days 76–90 | Audit pilot, finalize KPIs, and plan expansion. | Verified baseline, prioritization decisions, next-phase backlog. |
 
-Nếu có rủi ro đang gây hại hoặc một nghĩa vụ pháp lý cần xử lý ngay, không chờ tới mốc trong kế hoạch thí điểm. Kích hoạt quy trình phù hợp và ưu tiên khoanh vùng.
+If an actively harmful risk or an urgent legal obligation is discovered, do not wait for the planned pilot milestone. Trigger the appropriate process and prioritize containment.
 
-## 12. Đo lường tiến độ và hiệu quả
+## 12. Measuring Progress and Effectiveness
 
-KPI phải giúp ra quyết định, không tạo động lực điền hồ sơ hình thức. Nên kết hợp chỉ số **bao phủ**, **chất lượng**, **hiệu lực kiểm soát** và **tác động giảm dữ liệu**.
+KPIs must aid decision-making, not incentivize check-the-box paperwork. Combine metrics for **coverage**, **quality**, **control effectiveness**, and **data reduction impact**.
 
-| Chỉ số | Cách hiểu | Lưu ý |
+| Metric | Interpretation | Notes |
 |---|---|---|
-| Tỷ lệ data-use unit có mục đích verified | Số đơn vị có mục đích cụ thể và đối chiếu thực tế / tổng đơn vị trong scope. | Mẫu số phải bao gồm luồng chưa rõ. |
-| Mức bao phủ kiểm kê | Phần hệ thống, API, SDK, vendor đã đối soát. | Không coi catalog tự khai là toàn diện. |
-| Tỷ lệ trường dư được loại bỏ | Số trường không cần đã ngừng thu/chia sẻ / tổng trường dư xác nhận. | Cần bằng chứng runtime, không chỉ xóa khỏi biểu mẫu. |
-| Tỷ lệ endpoint có field/object authorization | Endpoint đã có kiểm soát và test đạt / endpoint trong scope. | Tách riêng rủi ro cao. |
-| Tỷ lệ yêu cầu quyền xử lý đúng | Mẫu yêu cầu end-to-end đáp ứng quy trình/hạn áp dụng. | Xem cả lỗi, ngoại lệ và downstream. |
-| Tỷ lệ dữ liệu quá hạn được xử lý | Dữ liệu vượt retention đã được xử lý hợp lệ. | Ngoại lệ phải ghi riêng. |
-| Tỷ lệ vendor được rà soát | Bên nhận có purpose, phạm vi, owner và bằng chứng còn hiệu lực. | Vendor mới không được bỏ qua. |
-| Thời gian khắc phục phát hiện | Thời gian từ finding tới bằng chứng đạt. | Không chỉ tính thời gian đóng ticket. |
-| Số luồng nhạy cảm chưa rõ mục đích | Khoảng trống ưu tiên cao đang tồn tại. | Không để tỷ lệ tổng che khuất. |
+| Verified purpose rate for data-use units | Units with a specific purpose cross-checked against reality / total units in scope. | Denominator must include unknown flows. |
+| Inventory coverage | Proportion of systems, APIs, SDKs, and vendors reconciled. | Do not treat self-declared catalogs as complete. |
+| Redundant field elimination rate | Unnecessary fields stopped from collection/sharing / total confirmed redundant fields. | Requires runtime evidence, not just removal from forms. |
+| Endpoints with field/object authorization | Endpoints with controls and passing tests / endpoints in scope. | Break out high-risk endpoints separately. |
+| Rights requests handled properly | Sample of end-to-end requests meeting applicable process/deadlines. | Include failures, exceptions, and downstream systems. |
+| Expired data disposal rate | Data past retention properly disposed of. | Exceptions must be tracked separately. |
+| Vendor review rate | Recipients with valid purpose, scope, owner, and evidence. | Do not overlook newly added vendors. |
+| Time to remediate findings | Time from finding to passing evidence. | Do not measure only ticket-closure time. |
+| Sensitive flows with unclear purpose | Existing high-priority gaps. | Do not let overall percentages mask these. |
 
-### Công thức ví dụ
+### Example Formula
 
-Tỷ lệ đơn vị có mục đích đã xác minh:
+Verified purpose rate:
 
 \[
 \text{Verified purpose rate} =
-\frac{\text{Số data-use unit đáp ứng đủ tiêu chí verified}}
-{\text{Tổng data-use unit đang hoạt động trong phạm vi}}
+\frac{\text{Data-use units meeting all verified criteria}}
+{\text{Total active data-use units in scope}}
 \times 100\%
 \]
 
-Ví dụ có 120 đơn vị; 84 đơn vị được xác minh đủ, 18 đơn vị chỉ có mô tả nhưng thiếu kiểm chứng, 18 đơn vị còn thiếu hoặc mơ hồ. KPI chính là 84/120 = 70%, không phải 85%. Cách tính phải được giữ ổn định và báo kèm độ bao phủ inventory để tránh tỷ lệ đẹp giả.
+For example, suppose there are 120 units: 84 are fully verified, 18 have descriptions but lack verification, and 18 are missing or vague. The primary KPI is 84/120 = 70%, not 85%. Calculation methods must remain consistent and be reported alongside inventory coverage to avoid artificially inflated rates.
 
-### Cân bằng mục tiêu số với rủi ro
+### Balancing Numeric Targets with Risk
 
-Một luồng chứa dữ liệu trẻ em, vị trí chính xác hoặc thông tin sức khỏe chưa rõ mục đích cần ưu tiên xử lý dù chỉ chiếm một tỷ lệ nhỏ. KPI tổng cao không tự động làm rủi ro đó chấp nhận được. Dashboard nên có phân tích theo nhóm dữ liệu, bên nhận, hệ thống và owner.
+A flow containing children's data, precise location, or health information without a clear purpose must be prioritized even if it represents a small percentage. A high overall KPI does not automatically make that risk acceptable. Dashboards should break down metrics by data category, recipient, system, and owner.
 
-## 13. Tình huống tổng hợp: cải tiến quy trình đăng ký thành viên
+## 13. Comprehensive Case Study: Improving Member Registration
 
-**Bối cảnh:** một nền tảng bán lẻ yêu cầu người dùng nhập họ tên, email, số điện thoại, ngày sinh đầy đủ, địa chỉ, giới tính và bật GPS ngay khi đăng ký. Các trường được lưu chung trong bảng người dùng và chuyển cho CRM, analytics cùng một nhà cung cấp quảng cáo. Nhóm sản phẩm cho rằng dữ liệu này giúp “cá nhân hóa và chăm sóc tốt hơn”.
+**Context:** A retail platform requires users to enter full name, email, phone number, full date of birth, address, gender, and enable GPS immediately upon registration. Fields are stored together in a users table and sent to CRM, analytics, and an advertising provider. The product team believes this data helps "personalize and serve customers better."
 
-### Bước 1 — Viết lại mục đích
+### Step 1 — Rewrite Purposes
 
-Tách nhu cầu:
+Separate the needs:
 
-- Tạo và bảo vệ tài khoản.
-- Gửi thông tin giao dịch.
-- Giao hàng theo đơn.
-- Gửi tiếp thị khi điều kiện/lựa chọn áp dụng cho phép.
-- Đo lỗi và hiệu năng ứng dụng.
-- Gợi ý cửa hàng gần khu vực người dùng khi họ chủ động yêu cầu.
+- Create and protect the account.
+- Send transactional information.
+- Deliver orders.
+- Send marketing when applicable conditions/choices permit.
+- Measure app errors and performance.
+- Suggest nearby stores when the user actively requests it.
 
-### Bước 2 — Xác định trường cần
+### Step 2 — Identify Necessary Fields
 
-| Trường hiện thu | Đánh giá | Hướng xử lý |
+| Currently collected field | Assessment | Action |
 |---|---|---|
-| Họ tên | Có thể cần cho hồ sơ/giao hàng | Tách tên hiển thị với tên nhận hàng nếu nghiệp vụ yêu cầu. |
-| Email | Cần cho một số tác vụ tài khoản/giao dịch | Tách mục đích tiếp thị và trạng thái lựa chọn. |
-| Số điện thoại | Chỉ cần cho tác vụ cần liên hệ hoặc xác minh | Đánh giá trường hợp nào thật sự bắt buộc. |
-| Ngày sinh đầy đủ | Chưa có lý do cho mọi người dùng | Bỏ hoặc dùng cơ chế xác minh tuổi ít dữ liệu hơn nếu cần. |
-| Giới tính | Không cần cho đăng ký cơ bản | Không thu nếu chưa chứng minh nhu cầu và điều kiện phù hợp. |
-| Địa chỉ | Chỉ cần khi đặt hàng/giao hàng | Thu theo giao dịch, không bắt buộc lúc đăng ký chung. |
-| GPS liên tục | Không cần cho đăng ký | Chỉ yêu cầu khi mở tính năng vị trí và giới hạn độ chi tiết/thời gian. |
+| Full name | May be needed for profile/delivery | Separate display name from recipient delivery name if business requires. |
+| Email | Needed for certain account/transactional tasks | Separate marketing purpose and choice state. |
+| Phone number | Needed only for tasks requiring contact or verification | Assess which cases truly require it. |
+| Full date of birth | Unjustified for all users | Drop or use a less data-intensive age-verification mechanism if needed. |
+| Gender | Unnecessary for basic registration | Do not collect without demonstrated need and proper conditions. |
+| Address | Needed only when ordering/delivering | Collect per transaction; do not require at general registration. |
+| Continuous GPS | Unnecessary for registration | Request only when opening location features and limit granularity/duration. |
 
-### Bước 3 — Kiểm tra consumer
+### Step 3 — Check Consumers
 
-CRM chỉ nhận trường cần cho chăm sóc khách hàng; analytics nhận event đã giảm dữ liệu; nhà cung cấp quảng cáo chỉ nhận dữ liệu được đánh giá, phê duyệt và minh bạch phù hợp. Nếu không thể giải thích mục đích và điều kiện cho một luồng, không chuyển dữ liệu chỉ để giữ tích hợp sẵn có.
+CRM receives only fields needed for customer care; analytics receives minimized events; the advertising provider receives only data that has been assessed, approved, and appropriately disclosed. If the purpose and conditions for a flow cannot be explained, do not transfer data merely to preserve an existing integration.
 
-### Bước 4 — Thiết kế lại
+### Step 4 — Redesign
 
-Đăng ký chỉ thu dữ liệu cần để tạo tài khoản. Địa chỉ được hỏi khi đặt hàng. Vị trí chỉ dùng khi người dùng chủ động mở tính năng gần đây, với lựa chọn thay thế. Email tiếp thị tách khỏi biên nhận. Schema, API và event được cập nhật; backend kiểm tra allowlist và consumer.
+Registration collects only the data needed to create an account. Address is requested at checkout. Location is used only when the user actively opens the nearby feature, with an alternative option. Marketing email is separated from receipts. Schemas, APIs, and events are updated; the backend enforces allowlists and consumer checks.
 
-### Bước 5 — Kiểm chứng
+### Step 5 — Verify
 
-Thử tạo tài khoản mới và quan sát payload, database, event, SDK, log và vendor. Xác nhận các trường đã bỏ không còn được gửi âm thầm từ client cũ. Kiểm tra người dùng có thể thay đổi lựa chọn và dữ liệu downstream phản ánh đúng; rà soát retention và xử lý dữ liệu cũ theo quyết định hợp lệ.
+Attempt creating a new account and inspect payloads, databases, events, SDKs, logs, and vendors. Confirm removed fields are no longer silently sent by older clients. Verify users can change choices and downstream data reflects changes accurately; review retention and handle legacy data per valid decisions.
 
-### Kết quả cần ghi
+### Outcomes to Record
 
-- Mục đích và use ID trước/sau.
-- Trường đã bỏ, trường giảm chi tiết và trường giữ lại cùng lập luận.
-- Bên nhận và payload được phép.
-- Cập nhật thông báo và lựa chọn.
-- Kết quả test, ngoại lệ và rủi ro còn lại.
-- Owner, deadline, bằng chứng đóng và ngày review tiếp theo.
+- Purposes and use IDs before/after.
+- Removed fields, reduced-granularity fields, and retained fields with rationale.
+- Approved recipients and allowed payloads.
+- Updates to notices and choices.
+- Test results, exceptions, and residual risks.
+- Owner, deadline, closure evidence, and next review date.
 
-Tình huống cho thấy tối thiểu hóa thường cần thay đổi **cả quy trình sản phẩm lẫn hạ tầng dữ liệu**. Chỉ ẩn một trường khỏi màn hình hoặc bỏ nó khỏi một bảng không đủ nếu dữ liệu vẫn được thu, log hoặc chuyển qua SDK.
+This scenario shows that minimization often requires changing **both the product workflow and the data infrastructure**. Simply hiding a field on the screen or dropping it from one table is insufficient if the data is still collected, logged, or sent via an SDK.
 
-## 14. Quản lý rủi ro và ngoại lệ trong lộ trình
+## 14. Managing Risks and Exceptions in the Roadmap
 
-| Rủi ro triển khai | Hệ quả | Hành động |
+| Implementation risk | Consequence | Action |
 |---|---|---|
-| Inventory thiếu SDK, log hoặc export | Mẫu số sai; luồng ẩn không được quản lý. | Đối chiếu runtime, procurement, network, source và đội vận hành. |
-| Mục đích viết quá rộng | Không thể biết dữ liệu nào thực sự cần. | Chuẩn hóa mô tả theo tác vụ, consumer và kết quả. |
-| Owner không rõ | Không ai duyệt thay đổi hoặc xử lý khi mục đích lệch. | Gán owner và người thay thế; đưa trách nhiệm vào quy trình. |
-| Hệ thống cũ khó xóa | Bản sao còn tồn tại ngoài kiểm soát. | Lập kế hoạch migration, cô lập, retention và xử lý ngoại lệ. |
-| Vendor không cung cấp bằng chứng | Không chứng minh được phạm vi lưu/chia sẻ/xóa. | Giảm dữ liệu, sửa hợp đồng, chọn nhà cung cấp khác hoặc dừng luồng. |
-| Chạy theo KPI | Gắn nhãn purpose hình thức để tăng tỷ lệ. | Audit mẫu, đo chất lượng, công bố độ bao phủ và rủi ro cao riêng. |
-| Không đồng bộ client/server | Trường đã bỏ ở UI nhưng vẫn vào API/SDK. | Test payload ở runtime và release gate. |
-| Thiếu nguồn lực | Backlog quyền riêng tư bị trì hoãn. | Ưu tiên theo tác động, giới hạn scope và báo cáo quyết định còn mở. |
+| Inventory missing SDKs, logs, or exports | Wrong denominator; shadow flows go unmanaged. | Cross-check runtime, procurement, network, source code, and ops teams. |
+| Overly broad purpose statements | Impossible to tell which data is truly needed. | Standardize descriptions by action, consumer, and outcome. |
+| Unclear owners | No one approves changes or handles purpose drift. | Assign owners and backups; embed accountability into workflows. |
+| Legacy systems hard to delete from | Copies persist out of control. | Plan migration, isolation, retention, and exception handling. |
+| Vendor fails to provide evidence | Cannot prove storage/sharing/deletion scope. | Minimize data, amend contract, pick another vendor, or stop the flow. |
+| Chasing KPIs | Superficially labeling purposes to boost percentages. | Audit samples, measure quality, publish coverage and high-risk items separately. |
+| Client/server mismatch | Fields removed in UI still reach APIs/SDKs. | Test payloads at runtime and release gates. |
+| Resource constraints | Privacy backlog gets delayed. | Prioritize by impact, limit scope, and report open decisions. |
 
-### Quản lý ngoại lệ
+### Exception Management
 
-Một số dữ liệu cần lưu theo nghĩa vụ pháp lý, hợp đồng hoặc nhu cầu bảo vệ quyền lợi. Ngoại lệ cần ghi:
+Some data must be retained for legal obligations, contracts, or protecting rights. Exceptions must record:
 
-- Dữ liệu và mục đích lưu tiếp.
-- Căn cứ/điều kiện và người xác nhận.
-- Phạm vi, người có thể truy cập và tác vụ được phép.
-- Ngày bắt đầu, hạn hoặc sự kiện xem lại.
-- Biện pháp ngăn dùng lại cho mục đích khác.
-- Cách xử lý khi hết ngoại lệ.
+- Data and purpose for continued storage.
+- Basis/condition and verifier.
+- Scope, who may access, and allowed actions.
+- Start date, expiration, or review trigger.
+- Measures preventing reuse for other purposes.
+- Disposal method when the exception ends.
 
-Không dùng “backup”, “có thể cần sau này” hoặc “phòng trường hợp tranh chấp” làm lý do chung để giữ mọi dữ liệu vô thời hạn.
+Do not use "backup," "might need later," or "just in case of disputes" as a blanket excuse to keep all data indefinitely.
 
-## 15. Checklist và cam kết vận hành
+## 15. Checklist and Operational Commitments
 
-### Checklist từ mục đích đến dữ liệu tối thiểu
+### Checklist: From Purpose to Minimal Data
 
-- [ ] Mục đích mô tả kết quả cụ thể, chủ thể, tác vụ và owner.
-- [ ] Các mục đích khác nhau được tách khi khác hoạt động, bên nhận, điều kiện hoặc retention.
-- [ ] Data map bao gồm nguồn, API, SDK, database, event, log, cache, export, backup và vendor.
-- [ ] Dữ liệu được phân loại theo khả năng nhận dạng, độ nhạy và tác động khi kết hợp.
-- [ ] Mỗi trường có lập luận cần thiết; đã thử phương án không thu hoặc ít dữ liệu hơn khi phù hợp.
-- [ ] Data contract quy định allowed fields, excluded fields, consumer, retention và bằng chứng.
-- [ ] API/pipeline thực thi allowlist ở backend, không dựa vào frontend.
-- [ ] Thông báo và lựa chọn phản ánh đúng hoạt động xử lý.
-- [ ] Quyền chủ thể có workflow và kiểm tra downstream.
-- [ ] Lịch lưu giữ, ngoại lệ và xóa bao phủ bản sao, nhà cung cấp và dữ liệu phát sinh.
-- [ ] PIA/DPIA/tham vấn được thực hiện khi điều kiện và rủi ro yêu cầu.
-- [ ] Có kiểm thử runtime, log, quyền, vendor, xóa và khả năng tái tạo dữ liệu.
-- [ ] KPI báo định nghĩa, scope, coverage, xu hướng và luồng rủi ro cao riêng.
-- [ ] Mỗi việc chưa đạt có owner, hạn, bằng chứng đóng và cơ chế nâng cấp.
-- [ ] Có trigger review khi thêm mục đích, dữ liệu, consumer hoặc thay đổi pháp luật.
+- [ ] Purposes describe specific outcomes, data subjects, actions, and owners.
+- [ ] Distinct purposes are separated when activities, recipients, conditions, or retention differ.
+- [ ] The data map covers sources, APIs, SDKs, databases, events, logs, caches, exports, backups, and vendors.
+- [ ] Data is classified by identifiability, sensitivity, and combined impact.
+- [ ] Each field has a necessity rationale; non-collection or less data-intensive options were tried where appropriate.
+- [ ] Data contracts specify allowed fields, excluded fields, consumers, retention, and evidence.
+- [ ] APIs/pipelines enforce allowlists on the backend without relying on the frontend.
+- [ ] Notices and choices accurately reflect actual processing activities.
+- [ ] Data subject rights have workflows and downstream checks.
+- [ ] Retention schedules, exceptions, and deletion cover copies, vendors, and derived data.
+- [ ] PIA/DPIA/consultation is conducted when conditions and risks require it.
+- [ ] Testing covers runtime, logs, rights, vendors, deletion, and data regeneration risks.
+- [ ] KPIs report definitions, scope, coverage, trends, and high-risk flows separately.
+- [ ] Every open item has an owner, deadline, closure evidence, and escalation path.
+- [ ] Review triggers exist when adding purposes, data, consumers, or when laws change.
 
-### Cam kết vận hành tối thiểu
+### Minimal Operational Commitments
 
-Mỗi đội sản phẩm cần trả lời được năm câu hỏi trước khi đưa một luồng dữ liệu cá nhân mới vào vận hành:
+Every product team should be able to answer five questions before putting a new personal data flow into production:
 
-1. **Vì sao cần dữ liệu này?**
-2. **Nếu thu ít hơn hoặc không thu thì điều gì không thể thực hiện?**
-3. **Ai được dùng, nhận và giữ dữ liệu?**
-4. **Người liên quan được thông tin và thực hiện lựa chọn/quyền ra sao?**
-5. **Bằng chứng nào cho thấy hệ thống thực hiện đúng quyết định?**
+1. **Why is this data needed?**
+2. **If less or no data is collected, what cannot be achieved?**
+3. **Who can use, receive, and retain the data?**
+4. **How are affected individuals informed and able to exercise choices/rights?**
+5. **What evidence shows the system enforces these decisions?**
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao cần định nghĩa mục đích trước khi thiết kế form và schema?
-2. Cùng một trường email dùng cho giao dịch và tiếp thị có cần tách hoạt động xử lý không? Giải thích.
-3. Những nguồn nào thường bị bỏ sót khi lập data map?
-4. Phân biệt giảm độ chi tiết, giả danh và ẩn danh hóa trong mục tiêu tối thiểu hóa.
-5. Tại sao mã hóa dữ liệu không thay thế câu hỏi về tính cần thiết?
-6. Khi nào cần mở lại đánh giá mục đích và rủi ro sau khi hệ thống đã phát hành?
-7. Một ngoại lệ lưu giữ hợp lệ cần giới hạn những gì?
-8. Làm sao chứng minh trường đã bỏ khỏi giao diện cũng không còn được gửi qua API hoặc SDK?
+1. Why should purposes be defined before designing forms and schemas?
+2. Should the same email field used for transactions and marketing be separated into distinct processing activities? Explain.
+3. Which sources are commonly missed when building a data map?
+4. Distinguish reducing granularity, pseudonymization, and anonymization in the context of minimization.
+5. Why does encrypting data not replace the necessity question?
+6. When should purpose and risk assessments be reopened after a system has shipped?
+7. What boundaries must a valid retention exception define?
+8. How can you prove a field removed from the UI is no longer sent via APIs or SDKs?
 
-**Lộ trình tốt bắt đầu từ lý do xử lý, đi qua từng trường và từng luồng, rồi kết thúc bằng kiểm chứng vận hành.** Khi mục đích rõ, dữ liệu được giảm đến mức cần thiết, bên nhận và thời hạn được kiểm soát, thông báo phản ánh đúng thực tế và mỗi quyết định có owner cùng bằng chứng, tổ chức có thể duy trì quyền riêng tư như một phần của cách thiết kế và vận hành sản phẩm.
+**A good roadmap starts from the reason for processing, walks through each field and flow, and ends with operational verification.** When purposes are clear, data is minimized to what is necessary, recipients and retention are controlled, notices match reality, and every decision has an owner and evidence, the organization can sustain privacy as part of how products are designed and operated.

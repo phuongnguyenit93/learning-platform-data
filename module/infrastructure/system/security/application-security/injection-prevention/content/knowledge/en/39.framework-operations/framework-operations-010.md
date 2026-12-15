@@ -1,75 +1,75 @@
-# Secure configuration review: rà soát cấu hình framework để giảm nguy cơ injection
+# Secure configuration review: auditing framework settings to reduce injection risk
 
-> **Chương:** Framework operations  
-> **Bài học:** Secure configuration review  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi. Nội dung liên hệ SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng kỹ thuật tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Framework operations  
+> **Lesson:** Secure configuration review  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — exploring injection vulnerabilities where untrusted data is interpreted as commands, queries, or executable syntax. Topics cover SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, alongside parameterization, output encoding, testing, and context-aware defense.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-1. Phân biệt **cấu hình an toàn** của framework, **mã ứng dụng an toàn** và **kiểm soát hạ tầng**, không coi bất kỳ lớp nào là biện pháp thay thế hoàn toàn cho các lớp còn lại.
-2. Lập danh mục cấu hình ảnh hưởng tới đường đi của dữ liệu không tin cậy: reverse proxy → request parser → schema validator → authorization → interpreter → response.
-3. Đọc **effective configuration** của môi trường chạy thực, xét thứ tự ưu tiên env variables, flags, config files, code defaults, gateway và chính sách triển khai.
-4. Kiểm tra parser, decoding, content-type, body/depth limits, duplicate keys, URL canonicalization và forwarded headers.
-5. Review cấu hình template/HTML, CSP, Trusted Types, cookies, sessions, CORS/CSRF, secure headers và quy tắc escaping phù hợp.
-6. Kiểm tra SQL/ORM, NoSQL, LDAP/XPath, XML/XXE, deserialization, OS command, file upload và URL fetch theo đúng trust boundary.
-7. Nhận diện sự khác biệt cấu hình giữa local, CI, staging, production và giữa nhiều replicas/regions.
-8. Thiết kế **negative tests** chứng minh input không hợp lệ bị chặn **trước sink và side effect**, không chỉ nhìn HTTP 4xx/5xx.
-9. Xây quy trình code/config review, policy-as-code, regression testing, rollout, monitoring và khôi phục có kiểm soát.
-10. Viết finding và checklist có thể áp dụng cho các framework phổ biến mà không tin tưởng mù quáng vào một flag hoặc middleware.
+1. Distinguish **framework secure configuration**, **secure application code**, and **infrastructure controls**, without treating any single layer as a full substitute for the others.
+2. Inventory configurations affecting the path of untrusted data: reverse proxy → request parser → schema validator → authorization → interpreter → response.
+3. Read **effective configuration** in the actual runtime environment, accounting for precedence across env variables, flags, config files, code defaults, gateways, and deployment policies.
+4. Inspect parsers, decoding, content types, body/depth limits, duplicate keys, URL canonicalization, and forwarded headers.
+5. Review template/HTML configuration, CSP, Trusted Types, cookies, sessions, CORS/CSRF, secure headers, and appropriate escaping rules.
+6. Audit SQL/ORM, NoSQL, LDAP/XPath, XML/XXE, deserialization, OS commands, file uploads, and URL fetches against the right trust boundaries.
+7. Identify configuration differences across local, CI, staging, production, and across multiple replicas/regions.
+8. Design **negative tests** proving invalid input is blocked **before sinks and side effects**, rather than checking HTTP 4xx/5xx alone.
+9. Establish workflows for code/config review, policy-as-code, regression testing, rollout, monitoring, and controlled recovery.
+10. Write findings and checklists applicable across common frameworks without blindly trusting a single flag or middleware.
 
-## 1. Secure configuration review là gì?
+## 1. What is secure configuration review?
 
-**Secure configuration review** là việc đối chiếu cấu hình **thực sự có hiệu lực khi chạy** với threat model, nguyên tắc thiết kế và yêu cầu vận hành của ứng dụng.
+**Secure configuration review** is verifying the settings **actually in effect at runtime** against the application's threat model, design principles, and operational requirements.
 
-Ví dụ câu hỏi:
+Example questions:
 
-- Framework nhận tối đa bao nhiêu bytes cho JSON request?
-- Khi JSON có unknown/duplicate fields, parser và validator xử lý ra sao?
-- API có tin header `X-Forwarded-For` từ mọi client không?
-- Khi policy service timeout, action được từ chối hay vẫn chạy?
-- Mẫu HTML có autoescape? Có callsite nào bypass bằng `safe`/raw HTML không?
-- XML parser có cho phép đọc external entities và DTD không?
-- DB role của service có quyền DDL/admin ngoài nhu cầu?
-- Các biến môi trường debug, logging, stack trace có bật trong production không?
-- Cấu hình running container có giống bản review trong Git không?
-- Khi config sai hoặc thiếu, service **fail closed** hay fallback sang giá trị mở rộng quyền?
+- How many bytes does the framework accept for a JSON request?
+- When JSON contains unknown or duplicate fields, how do the parser and validator handle them?
+- Does the API trust the `X-Forwarded-For` header from every client?
+- When the policy service times out, is the action denied or still executed?
+- Do HTML templates autoescape? Are there callsites bypassing it via `safe`/raw HTML?
+- Does the XML parser allow reading external entities and DTDs?
+- Does the service's DB role hold DDL/admin privileges beyond what it needs?
+- Are debug, logging, or stack-trace environment variables enabled in production?
+- Does the running container's configuration match what was reviewed in Git?
+- When config is malformed or missing, does the service **fail closed** or fall back to permissive values?
 
-Điều được review không chỉ là file cấu hình: nó còn là **cách framework, middleware, thư viện và deployment kết hợp** để quyết định hành vi khi nhận dữ liệu ít tin cậy.
+What is reviewed is not merely a config file: it is **how frameworks, middleware, libraries, and deployment combine** to determine behavior when receiving untrusted data.
 
-## 2. Cấu hình không thể thay mã nguồn an toàn
+## 2. Configuration cannot replace secure source code
 
-Một app có thể:
+An app might:
 
-- Tắt debug mode.
-- Bật security headers.
-- Giới hạn body size.
-- Chạy qua WAF và CDN.
-- Bật ORM và CSP.
+- Disable debug mode.
+- Enable security headers.
+- Enforce body size limits.
+- Sit behind a WAF and CDN.
+- Enable an ORM and CSP.
 
-Nhưng vẫn có SQL injection nếu dùng:
+Yet still suffer from SQL injection if it uses:
 
 ```python
 sql = "SELECT * FROM users WHERE name = '" + name + "'"
 cursor.execute(sql)
 ```
 
-Ngược lại, ứng dụng dùng SQL prepared statements nhưng bật XML external entity resolution hoặc ghi secrets vào logs cũng chưa an toàn.
+Conversely, an application using SQL prepared statements that still enables XML external entity resolution or writes secrets to logs is not secure either.
 
-**Các lớp bổ sung lẫn nhau**:
+**Layers complement each other**:
 
-| Lớp | Công việc chính | Không tự bảo đảm |
+| Layer | Primary job | Does not guarantee by itself |
 |---|---|---|
-| Framework configuration | Parser/limits/cookies/errors/middleware | Không tự parameterize mọi raw SQL |
-| Application code | Schema, authz, safe query and output APIs | Không tự cô lập filesystem/network |
-| Database/OS policy | Least privilege, resource quotas | Không ngăn mọi query được phép nhưng sai nghiệp vụ |
-| Edge/proxy | TLS, routing, request limits, filtering | Không hiểu mọi dữ liệu/resource authorization |
-| Test/operations | Phát hiện drift/regressions/incident | Không thay preventive controls |
+| Framework configuration | Parsers/limits/cookies/errors/middleware | Does not automatically parameterize raw SQL |
+| Application code | Schemas, authz, safe query and output APIs | Does not automatically isolate filesystem/network |
+| Database/OS policy | Least privilege, resource quotas | Does not block business-invalid allowed queries |
+| Edge/proxy | TLS, routing, request limits, filtering | Does not understand every data/resource authz rule |
+| Test/operations | Detects drift/regressions/incidents | Does not replace preventive controls |
 
-Khi viết kết luận review, nên nói: **“Cấu hình X hỗ trợ bất biến Y; code/test Z chứng minh phần còn lại.”**
+When writing review conclusions, state: **"Configuration X supports invariant Y; code/test Z proves the remainder."**
 
-## 3. Mô hình nhiều lớp của cấu hình
+## 3. Multi-layer configuration model
 
 ```mermaid
 flowchart TD
@@ -88,64 +88,64 @@ flowchart TD
     J -. affects .-> H
 ```
 
-Mỗi lớp có thể có **mặc định khác nhau, parser khác nhau và owner khác nhau**. Review cần xác định đâu là điểm đầu tiên áp giới hạn và đâu là điểm cuối cùng thật sự sử dụng dữ liệu.
+Each layer may have **different defaults, different parsers, and different owners**. A review must locate where limits are first applied and where data is finally consumed.
 
-Ví dụ gateway cap 1 MiB, nhưng service cho phép decompress thành 100 MiB; không thể kết luận hệ thống đã có **1 MiB decoded-body limit**.
+For instance, if the gateway caps bodies at 1 MiB, yet the service allows decompression up to 100 MiB, you cannot conclude the system enforces a **1 MiB decoded-body limit**.
 
-## 4. Threat model trước khi xem setting
+## 4. Threat modeling before inspecting settings
 
-Đặt câu hỏi:
+Ask:
 
-1. Ai gửi input? Anonymous, authenticated user, partner, internal service, worker, RAG document?
-2. Input đi vào parser nào? HTTP, JSON, XML, multipart, Protobuf, GraphQL?
-3. Input có thể thay đổi control flow, query structure hoặc tool arguments không?
-4. Tài sản nào cần bảo vệ? Customer data, tenant isolation, credentials, files, outbound network?
-5. Có những sink nào? SQL, NoSQL, LDAP, XPath, shell, template, browser, model/tool?
-6. Mục tiêu bảo mật là reject input sai grammar, giữ dữ liệu là data hay giới hạn resource?
-7. Khi lỗi xảy ra, hành vi an toàn là gì?
-8. Có nhiều môi trường, replicas hoặc codepaths tương đương không?
+1. Who sends input? Anonymous users, authenticated users, partners, internal services, workers, RAG documents?
+2. Which parser receives input? HTTP, JSON, XML, multipart, Protobuf, GraphQL?
+3. Can input alter control flow, query structure, or tool arguments?
+4. Which assets need protection? Customer data, tenant isolation, credentials, files, outbound network?
+5. What sinks exist? SQL, NoSQL, LDAP, XPath, shell, template, browser, model/tool?
+6. Is the security goal rejecting malformed grammar, keeping data as data, or bounding resources?
+7. When errors occur, what is the safe behavior?
+8. Are there multiple environments, replicas, or equivalent codepaths?
 
-Một setting **không được coi là an toàn** nếu chưa biết threat model. Ví dụ endpoint công khai hỗ trợ HTML rich text khác với endpoint chỉ chấp nhận plain username; vì vậy sanitizer/escaping policy cũng khác.
+A setting **cannot be deemed safe** without knowing the threat model. For example, a public endpoint supporting HTML rich text differs from one accepting only plain usernames; sanitizer/escaping policies differ accordingly.
 
-## 5. Bất biến bảo mật cần kiểm trước khi chọn cấu hình
+## 5. Security invariants to verify before picking settings
 
-Các bất biến phổ biến:
+Common invariants:
 
-- Malformed/oversized requests bị reject trước business sinks.
-- Không có raw untrusted data được dùng như SQL/NoSQL operator, XPath/template source hay shell code.
-- Chỉ verified identity có thể quyết định principal/tenant.
-- Chỉ có explicit Permit mới được thực hiện protected action.
-- XML documents không truy cập file/network qua external entity/resolver nếu không cần.
-- Không có raw request field trở thành HTML/JS source ngoài intended rich-text policy.
-- Một URL fetch chỉ được kết nối đến destination/redirect được policy cho phép.
-- Khi parser/authz/sanitizer lỗi, không fallback sang đường permissive.
-- Logs/error pages không tiết lộ tokens, PII, query values hoặc stack traces.
-- Tất cả replicas production có policy nhất quán hoặc versioned rollout rõ ràng.
+- Malformed/oversized requests are rejected before business sinks.
+- No raw untrusted data is used as SQL/NoSQL operators, XPath/template source, or shell code.
+- Only verified identity can determine principal/tenant.
+- Only an explicit Permit allows a protected action to run.
+- XML documents cannot access files/network via external entities/resolvers unless required.
+- No raw request field becomes HTML/JS source outside the intended rich-text policy.
+- URL fetches connect only to policy-approved destinations/redirects.
+- When parser/authz/sanitizer fails, execution never falls back to a permissive path.
+- Logs/error pages do not leak tokens, PII, query values, or stack traces.
+- All production replicas share a consistent policy or follow an explicit versioned rollout.
 
-Những bất biến này trở thành **test oracles** cho cấu hình, thay vì chỉ kiểm “flag đã bật”.
+These invariants serve as **test oracles** for configuration rather than simply checking "the flag is enabled."
 
-## 6. Lập danh mục effective configuration
+## 6. Inventorying effective configuration
 
-Nên liệt kê:
+List the sources:
 
-| Nguồn | Ví dụ | Rủi ro |
+| Source | Examples | Risk |
 |---|---|---|
-| Code defaults | `app.set(...)` | Thay đổi khi upgrade |
-| YAML/TOML/JSON files | `application.yml`, settings module | Secrets/drift |
-| Environment variables | `DEBUG`, proxy trust, credentials | Override không được review |
-| CLI arguments | `--port`, feature switches | Ưu tiên cao hơn config khác |
-| Kubernetes manifests | ConfigMap, Secret, env refs | Drift giữa deployments |
-| Reverse proxy | Nginx/Envoy/ingress config | Request normalization khác |
-| Managed platform | TLS termination, headers, egress | Không thể suy từ app code |
-| Database settings | Role grants, RLS, extensions | Quyền vượt phạm vi |
-| Feature flags | Strict validation on/off | Mở bypass path |
-| Runtime library versions | Parser/serializer defaults | Đổi behavior theo upgrade |
+| Code defaults | `app.set(...)` | Change on upgrade |
+| YAML/TOML/JSON files | `application.yml`, settings modules | Secrets/drift |
+| Environment variables | `DEBUG`, proxy trust, credentials | Unreviewed overrides |
+| CLI arguments | `--port`, feature switches | Higher precedence than other configs |
+| Kubernetes manifests | ConfigMap, Secret, env refs | Drift across deployments |
+| Reverse proxy | Nginx/Envoy/ingress config | Different request normalization |
+| Managed platform | TLS termination, headers, egress | Cannot be inferred from app code |
+| Database settings | Role grants, RLS, extensions | Overly broad permissions |
+| Feature flags | Strict validation on/off | Opens bypass paths |
+| Runtime library versions | Parser/serializer defaults | Behavior changes on upgrade |
 
-**Effective** nghĩa là cấu hình đang được áp dụng thật, không phải chỉ xuất hiện trong repository. Không cần xuất secrets để kiểm: có thể ghi boolean presence, source, checksum/version và policy result.
+**Effective** means the configuration actually applied at runtime, not merely what sits in the repository. You do not need to dump secrets to verify: record boolean presence, source, checksum/version, and policy outcome.
 
-## 7. Config precedence: cùng một key có thể nhiều giá trị
+## 7. Config precedence: one key can have multiple values
 
-Một framework thường kết hợp cấu hình từ nhiều nguồn, nhưng **thứ tự ưu tiên phụ thuộc framework và bootstrap code**.
+Frameworks often merge config from multiple sources, yet **precedence order depends on the framework and bootstrap code**.
 
 ```text
 Code default
@@ -157,32 +157,32 @@ Environment variable
 Command-line or deployment platform
 ```
 
-Đừng giả định sơ đồ này luôn đúng. Reviewer phải:
+Do not assume this diagram always holds. Reviewers must:
 
-1. Xác định thứ tự ưu tiên được framework/version hỗ trợ.
-2. Xem app có tự load `.env` hoặc config library trước/sau framework init.
-3. Kiểm profile/namespace của environment.
-4. Xem secrets/config maps có override sai.
-5. Kiểm feature flags ở thời điểm runtime.
-6. Đảm bảo không có code đổi setting sau khi middleware/router khởi tạo.
-7. Dùng tests hoặc config introspection **đã redacted** để chứng minh giá trị có hiệu lực.
+1. Determine the precedence order supported by the framework/version.
+2. Check whether the app loads `.env` or a config library before/after framework init.
+3. Check environment profiles/namespaces.
+4. Check whether secrets/config maps override incorrectly.
+5. Check feature flags at runtime.
+6. Ensure no code alters settings after middleware/router initialization.
+7. Use tests or **redacted** config introspection to prove the effective value.
 
-**Một file nói `debug=false` nhưng process chạy với `debug=true` vẫn là môi trường debug**.
+**A file saying `debug=false` while the process runs with `debug=true` is still a debug environment.**
 
-## 8. Secure-by-default và fail-closed
+## 8. Secure-by-default and fail-closed
 
-Khi một key cấu hình thiếu, app có thể:
+When a configuration key is missing, the app might:
 
-- Chạy với default an toàn.
-- Fail startup rõ ràng.
-- Chạy với default mở quyền.
-- Dùng legacy compatibility mode.
-- Tắt middleware bảo mật.
-- Bỏ một validator do dependency lỗi.
+- Run with a safe default.
+- Fail startup explicitly.
+- Run with a permissive default.
+- Use a legacy compatibility mode.
+- Disable security middleware.
+- Skip a validator due to a dependency failure.
 
-Security-critical settings nên có **safe defaults hoặc startup validation fail-fast**, tùy threat model.
+Security-critical settings should have **safe defaults or fail-fast startup validation**, depending on the threat model.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 if production and (missing AUTHZ_POLICY_ID or missing TRUSTED_PROXY_SET):
@@ -194,107 +194,107 @@ if authorization result != explicit Permit:
     do not execute protected action
 ```
 
-Không đổi sang `allow_all` để ứng dụng “sống” khi policy server chưa sẵn sàng. Availability incident và authorization decision là hai vấn đề khác nhau.
+Never switch to `allow_all` just to keep the app "alive" when the policy server is unavailable. An availability incident and an authorization decision are two separate concerns.
 
-## 9. Tách environment profiles nhưng không bỏ test
+## 9. Separating environment profiles without dropping tests
 
-Một hệ thống có thể có:
+A system may have:
 
-- Local: dummy accounts và localhost ports.
+- Local: dummy accounts and localhost ports.
 - CI: in-memory/mock databases.
-- Staging: gần giống production, dữ liệu giả.
-- Production: public/private endpoints, secrets và thực quyền.
+- Staging: near-production topology, synthetic data.
+- Production: public/private endpoints, real secrets, real privileges.
 
-Những khác biệt chấp nhận được phải được **ghi rõ**. Những điều không nên khác vô cớ:
+Acceptable differences must be **explicitly documented**. Things that should not diverge without strong justification:
 
-- Runtime input schema.
+- Runtime input schemas.
 - Authorization deny-by-default.
-- SQL parameterization path.
+- SQL parameterization paths.
 - XML external entity policy.
 - Template autoescape.
-- File/network egress constraints trên protected operations.
-- Exception handling không lộ secrets.
-- Output encoding và safe renderer APIs.
+- File/network egress constraints on protected operations.
+- Exception handling that avoids leaking secrets.
+- Output encoding and safe renderer APIs.
 
-Nếu staging tắt policy để test nhanh, CI có thể pass nhưng production path chưa bao giờ được kiểm. Dùng **test policy provider** mô phỏng Permit/Deny/Indeterminate thay vì bypass guard.
+If staging turns off policy for faster testing, CI may pass while production paths are never verified. Use a **test policy provider** simulating Permit/Deny/Indeterminate instead of bypassing the guard.
 
-## 10. Xác minh runtime, không chỉ grep config
+## 10. Runtime verification, not just grepping configs
 
-Một cách làm chặt chẽ:
+A rigorous approach:
 
-1. Đọc declaration của setting.
-2. Tìm mọi override.
-3. Xác minh framework version và semantic.
-4. Xác minh setting được áp **trước request handling**.
-5. Xác minh không bị middleware/route khác vượt qua.
-6. Quan sát effective value theo API introspection an toàn.
-7. Viết negative integration test cho tác động.
-8. Xem deploy manifest và running instance metadata.
-9. Kiểm các replicas và regions.
-10. Ghi evidence trong review: version, env, setting source, test ID.
+1. Read the setting declaration.
+2. Find all overrides.
+3. Verify the framework version and semantics.
+4. Verify the setting applies **before request handling**.
+5. Verify other middleware/routes cannot bypass it.
+6. Observe the effective value via safe API introspection.
+7. Write a negative integration test verifying the effect.
+8. Inspect deployment manifests and running instance metadata.
+9. Check across replicas and regions.
+10. Record evidence in review: version, env, setting source, test ID.
 
-**Không in connection strings, tokens hoặc raw secret values chỉ để chứng minh setting đã được load.**
+**Never print connection strings, tokens, or raw secret values just to prove a setting loaded.**
 
-## 11. Configuration-as-code và auditability
+## 11. Configuration-as-code and auditability
 
-Ưu tiên:
+Prefer:
 
 - Versioned configuration.
-- Immutable artifact/image digest.
-- Code review cho policy changes.
-- Signed/approved deployment artifacts khi phù hợp.
-- Secret references thay secret literals.
-- Diff rõ giữa staged/production values.
-- Change owner và rollback plan.
-- Deployment markers trong monitoring.
-- Machine-readable checks với bounded outputs.
-- Không sửa tay một setting production rồi để Git source-of-truth cũ.
+- Immutable artifact/image digests.
+- Code review for policy changes.
+- Signed/approved deployment artifacts where appropriate.
+- Secret references instead of secret literals.
+- Clear diffs between staged and production values.
+- Change owners and rollback plans.
+- Deployment markers in monitoring.
+- Machine-readable checks with bounded outputs.
+- Never hot-editing a production setting while leaving Git source-of-truth stale.
 
-Nếu emergency change là cần thiết, phải có **audit, expiration và reconciliation** về config-as-code sau incident.
+If an emergency change is needed, ensure **auditing, expiration, and reconciliation** back to config-as-code after the incident.
 
-## 12. Secrets không chỉ là `password`
+## 12. Secrets are not just `password`
 
-Secrets có thể gồm:
+Secrets can include:
 
-- Database DSN/credentials.
+- Database DSNs/credentials.
 - JWT/private signing keys.
-- API tokens, session signing keys.
-- Encryption keys và webhook signing secrets.
+- API tokens and session signing keys.
+- Encryption keys and webhook signing secrets.
 - Cloud service account keys.
 - Cookies/auth headers.
-- URLs có embedded access tokens.
+- URLs containing embedded access tokens.
 - Proxy credentials.
-- Connection strings có username/password.
+- Connection strings with username/password.
 
 Review:
 
-1. Dùng secret manager/keystore phù hợp.
-2. Không commit secrets vào source/config files.
-3. Tách identities theo environment.
-4. Rotation/revocation và short-lived credentials khi khả thi.
-5. Hạn chế secret hiển thị trong diagnostics, metrics và crash dumps.
-6. Không log full config object.
-7. Secret presence validation **không in giá trị**.
-8. Khi secret thiếu/invalid, không fallback `guest/admin`.
-9. Không trao secrets cho untrusted template/LLM/tool context.
+1. Use an appropriate secret manager/keystore.
+2. Never commit secrets into source/config files.
+3. Separate identities by environment.
+4. Enforce rotation/revocation and short-lived credentials where feasible.
+5. Restrict secret visibility in diagnostics, metrics, and crash dumps.
+6. Never log full config objects.
+7. Secret presence validation **never prints the value**.
+8. When secrets are missing/invalid, never fall back to `guest/admin`.
+9. Never pass secrets into untrusted template/LLM/tool contexts.
 
-**Một file settings “private” trong repository vẫn không phải nơi nên lưu secrets plaintext**.
+**Even a "private" settings file in a repository is not a safe place for plaintext secrets.**
 
-## 13. Request body size và decode limits
+## 13. Request body size and decode limits
 
-Một reverse proxy có thể cap **wire body bytes**, nhưng app parser còn có:
+A reverse proxy may cap **wire body bytes**, while app parsers also handle:
 
-- JSON nested objects.
+- Nested JSON objects.
 - Multipart parts.
 - XML entity expansion.
 - Compressed-to-decompressed ratio.
 - GraphQL depth/complexity.
-- Protobuf repeated fields.
-- Base64 decoded binaries.
+- Repeated Protobuf fields.
+- Base64-decoded binaries.
 - Image/document processing.
 - Unicode text normalization cost.
 
-Review cần định nghĩa:
+Review must define:
 
 - Max wire bytes.
 - Max decompressed/decoded bytes.
@@ -303,38 +303,38 @@ Review cần định nghĩa:
 - Max multipart parts/file sizes.
 - Max processing time/concurrency/queue depth.
 
-**Giới hạn ban đầu không đủ nếu một decoder phía sau có thể mở rộng dữ liệu không giới hạn**.
+**An initial cap is insufficient if a downstream decoder can expand data without bounds.**
 
-## 14. Content-Type và parser dispatch
+## 14. Content-Type and parser dispatch
 
-Ví dụ một API chỉ nhận JSON:
+Example of an API accepting JSON only:
 
 ```text
 POST /api/orders
 Content-Type: application/json
 ```
 
-Cần kiểm:
+Verify:
 
-- Unsupported content type trả 415 hoặc contract-specific reject.
-- Không tự parse request dưới một parser khác khi JSON lỗi.
-- Charset policy và invalid UTF-8 rõ ràng.
-- Content-Encoding được hỗ trợ có giới hạn giải nén.
-- Không cho application/octet-stream trở thành deserialized object tùy tiện.
-- Multipart/form-urlencoded chỉ bật ở routes thực sự cần.
-- Body parser không được sử dụng hai lần dẫn tới ambiguous views.
+- Unsupported content types return 415 or a contract-specific rejection.
+- Requests are not silently reparsed under another parser if JSON parsing fails.
+- Charset policy and invalid UTF-8 handling are explicit.
+- Supported Content-Encoding has decompression limits.
+- `application/octet-stream` cannot become an arbitrary deserialized object.
+- Multipart/form-urlencoded is enabled only on routes that genuinely need it.
+- Body parsers are not invoked twice leading to ambiguous views.
 
-Nhiều framework có routing/media type behavior khác nhau. **Review actual request path và middleware order**, không chỉ tên parser package.
+Frameworks vary in routing and media-type behavior. **Review the actual request path and middleware ordering**, not just parser package names.
 
-## 15. JSON unknown fields, duplicate keys và prototype-like names
+## 15. JSON unknown fields, duplicate keys, and prototype-like names
 
-Một JSON object có thể hợp lệ cú pháp nhưng không hợp lệ về contract:
+A JSON object can be syntactically valid yet invalid against the contract:
 
 ```json
 {"role":"viewer","role":"admin"}
 ```
 
-Hoặc:
+Or:
 
 ```json
 {"filter":{"unexpectedOperator":"value"}}
@@ -342,20 +342,20 @@ Hoặc:
 
 Review:
 
-- Schema có reject unknown fields?
-- Parser xử lý duplicate keys như thế nào?
-- Schema sau `JSON.parse` có còn nhìn thấy duplicate keys không? **Thường không**, vì parser đã gộp.
-- Nested objects có được xem là query/operator tree không?
-- Có field nào được spread/merge nguyên bản vào ORM/NoSQL filter?
-- Prototype-sensitive keys có được block khi merge vào objects thông thường không?
-- Type coercion có bị dùng để chọn quyền hay resource?
-- Error path có fallback raw parsed body không?
+- Does the schema reject unknown fields?
+- How does the parser handle duplicate keys?
+- Can schemas running after `JSON.parse` still see duplicate keys? **Usually not**, because the parser already collapsed them.
+- Are nested objects treated as query/operator trees?
+- Are fields spread/merged verbatim into ORM/NoSQL filters?
+- Are prototype-sensitive keys blocked when merging into regular objects?
+- Can type coercion select privileges or resources?
+- Does error handling fall back to raw parsed bodies?
 
-Nếu contract đòi reject duplicate keys, cần parser/streaming hook kiểm **trong lúc parse**, không chỉ post-schema validator.
+If the contract requires rejecting duplicate keys, a parser/streaming hook must check **during parsing**, not just in post-parse schema validation.
 
-## 16. Runtime schema phải được áp tại boundary
+## 16. Runtime schemas must be enforced at the boundary
 
-Trong TypeScript:
+In TypeScript:
 
 ```typescript
 interface SearchBody {
@@ -365,23 +365,23 @@ interface SearchBody {
 const body = req.body as SearchBody;
 ```
 
-Type assertion **không validate runtime JSON**. Một DTO runtime phải kiểm:
+A type assertion **does not validate JSON at runtime**. A runtime DTO must check:
 
-- Object shape đúng.
-- Types chính xác.
+- Exact object shape.
+- Exact types.
 - Unknown field policy.
 - Length/range/nesting.
 - Enum values.
 - Null/empty behaviors.
 - Array vs object.
-- JSON number bounds.
+- JSON numeric bounds.
 - Contextual domain validation.
 
-Sau validation, repository/worker phải dùng **approved DTO**, không quay lại `req.body`.
+After validation, repositories/workers must consume the **approved DTO**, never falling back to `req.body`.
 
-## 17. URL percent decoding và canonical resource ID
+## 17. URL percent decoding and canonical resource IDs
 
-Lỗi điển hình:
+Typical flaw:
 
 ```text
 Gateway validates a raw or once-decoded path
@@ -395,140 +395,140 @@ Handler resolves a different resource
 
 Review:
 
-- Gateway/framework có chính sách encoded slash/dot segments không?
-- Query `+` có ý nghĩa space ở form-urlencoded context không?
-- Header, URL, HTML entity và JSON decoders có bị dùng lẫn không?
-- Client-controlled tenant/resource ID được normalize ở đâu?
-- Authorization và actual resource lookup sử dụng **cùng canonical ID**?
-- Cache keys dùng cùng representation?
-- Invalid percent/UTF-8 sequences bị reject thế nào?
+- Do gateway/framework have policies for encoded slashes/dot segments?
+- Does `+` in query strings mean space in form-urlencoded contexts?
+- Are header, URL, HTML entity, and JSON decoders mixed up?
+- Where are client-controlled tenant/resource IDs normalized?
+- Do authorization and actual resource lookup use **the same canonical ID**?
+- Do cache keys use the same representation?
+- How are invalid percent/UTF-8 sequences rejected?
 
-**Canonicalization là domain/protocol rule, không phải một hàm “decode tất cả”**. Không decode lại sau authorization nếu điều đó thay resource semantics.
+**Canonicalization is a domain/protocol rule, not a "decode everything" helper.** Never decode again after authorization if doing so changes resource semantics.
 
-## 18. Reverse proxy: trust forwarded headers có phạm vi
+## 18. Reverse proxies: trust forwarded headers within strict scope
 
-Proxy thường thêm `X-Forwarded-For`, `X-Forwarded-Proto` hoặc chuẩn `Forwarded`. Nếu app tin chúng từ **mọi kết nối**:
+Proxies commonly add `X-Forwarded-For`, `X-Forwarded-Proto`, or the standard `Forwarded` header. If an app trusts them from **every connection**:
 
-- Client có thể giả IP nguồn.
-- App hiểu sai request scheme/host.
-- Secure redirect/cookie policy có thể lệch.
-- Rate limit hoặc audit sử dụng nguồn không đáng tin.
-- URL generation có thể sai host.
-- Authentication challenge/callback URL có thể bị ảnh hưởng nếu không có allowlist.
+- Clients can spoof source IP.
+- The app misreads request scheme/host.
+- Secure redirect/cookie policies can break.
+- Rate limits or audit logs rely on untrusted sources.
+- URL generation can produce the wrong host.
+- Authentication challenge/callback URLs may be affected if no allowlist exists.
 
 Review:
 
-1. Chỉ tin trusted proxy IPs/hops hoặc mTLS gateway có provenance.
-2. Ingress strip/overwrite các forwarded headers do client gửi.
-3. Framework trust proxy setting khớp topology.
-4. Không tin `Host` tùy tiện cho password reset links.
-5. Có allowed host/origin policy.
-6. Test client giả header trong staging.
-7. Không dùng client IP tự suy làm authorization identity.
+1. Trust only verified proxy IPs/hops or an mTLS gateway with provenance.
+2. Have ingress strip/overwrite client-sent forwarded headers.
+3. Match the framework trust-proxy setting to actual topology.
+4. Do not trust arbitrary `Host` headers for password reset links.
+5. Maintain an allowed host/origin policy.
+6. Test client header spoofing in staging.
+7. Never use inferred client IP as authorization identity.
 
-`trust proxy=true` không luôn phù hợp khi app có đường kết nối trực tiếp hoặc proxy path không cố định.
+`trust proxy=true` is often inappropriate when the app can be reached directly or proxy paths are unfixed.
 
-## 19. Path normalization và routing
+## 19. Path normalization and routing
 
-Kiểm:
+Check:
 
-- Multiple slash, dot segment, URL encoding.
-- Upper/lower-case policy cho routes và resource IDs.
-- Trailing slash và redirects.
-- Dynamic route IDs và wildcard routes.
-- Route order và catch-all handlers.
-- Static files path confinement.
-- API gateway rewrite/strip prefix behavior.
-- Encoded separators trong path params.
-- Normalization trước vs sau authorization.
+- Multiple slashes, dot segments, URL encoding.
+- Upper/lower-case policy for routes and resource IDs.
+- Trailing slashes and redirects.
+- Dynamic route IDs and wildcard routes.
+- Route ordering and catch-all handlers.
+- Static file path confinement.
+- API gateway rewrite/strip-prefix behavior.
+- Encoded separators inside path params.
+- Normalization before vs after authorization.
 
-Một route `/admin/{id}` được bảo vệ không có nghĩa mọi alias tới resource admin đều được bảo vệ nếu middleware gắn theo **raw prefix** còn router dùng canonical path khác.
+Protecting `/admin/{id}` does not mean every alias to the admin resource is protected if middleware matches a **raw prefix** while the router resolves a different canonical path.
 
-## 20. HTTP headers: field-value phải được serialize có cấu trúc
+## 20. HTTP headers: field values must be structured when serialized
 
-Các fields thường chứa metadata do user nhập:
+Fields often holding user-entered metadata:
 
-- Download filename trong `Content-Disposition`.
+- Download filename in `Content-Disposition`.
 - Redirect `Location`.
-- Custom tracing/request ID.
-- Email header qua một mail gateway.
+- Custom tracing/request IDs.
+- Email headers passed through a mail gateway.
 - Cookies.
 - CORS/Cache-Control metadata.
 
-Cần:
+Requirements:
 
-- Sử dụng framework header APIs thay raw concatenation.
-- Reject CR/LF/control chars không hợp lệ.
-- Hạn chế header counts/sizes.
-- Không cho caller override auth-related headers.
-- Chọn Content-Type/charset rõ.
-- Không echo raw stack/error input qua headers.
+- Use framework header APIs instead of raw concatenation.
+- Reject invalid CR/LF/control characters.
+- Limit header counts/sizes.
+- Prevent callers from overriding auth-related headers.
+- Set explicit Content-Type/charset.
+- Do not echo raw stacks/error input via headers.
 - Test duplicate security-critical headers.
 
-Header sanitization **không thay** URL validation cho `Location` hoặc filename/path policy cho download.
+Header sanitization **does not replace** URL validation for `Location` or filename/path policy for downloads.
 
-## 21. CORS: browser sharing policy, không phải server authorization
+## 21. CORS: browser sharing policy, not server authorization
 
-CORS kiểm trình duyệt có cho JavaScript ở origin khác đọc response không. CORS **không chặn mọi clients ngoài trình duyệt** gọi API và không thay authentication/authorization.
+CORS governs whether a browser lets JavaScript on another origin read a response. CORS **does not block non-browser clients** from calling an API and does not replace authentication/authorization.
 
 Review:
 
-- Origin allowlist cụ thể, không phản chiếu arbitrary Origin.
-- Credentials support có chủ ý và phù hợp allowlist.
-- Allowed methods/headers tối thiểu cần thiết.
-- Preflight và actual request behavior.
-- `Vary: Origin` khi response thực sự phụ thuộc Origin và cache cần phân biệt.
-- Không dùng CORS như lý do bỏ CSRF với cookie-auth endpoints.
-- Không phản chiếu requested headers/methods không kiểm soát.
-- CORS không làm dữ liệu an toàn trước SQL/HTML injection.
+- Explicit origin allowlist, never reflecting arbitrary Origins.
+- Credentials support is intentional and paired with the allowlist.
+- Minimal necessary allowed methods/headers.
+- Preflight and actual request behavior.
+- `Vary: Origin` when responses genuinely depend on Origin and caches must distinguish.
+- Never treat CORS as a reason to drop CSRF protection on cookie-authenticated endpoints.
+- Never reflect requested headers/methods unchecked.
+- CORS does not protect data from SQL/HTML injection.
 
-**Một CORS response nghiêm ngặt vẫn có thể chứa SQL injection hoặc BOLA ở backend**.
+**Even a strict CORS response can still have SQL injection or BOLA on the backend.**
 
-## 22. CSRF, cookies và session configuration
+## 22. CSRF, cookies, and session configuration
 
-Với ứng dụng dùng cookie-based authentication, rà soát:
+For applications using cookie-based authentication, audit:
 
-- CSRF protection cho các unsafe methods theo framework/threat model.
-- Cookie `Secure` khi dùng HTTPS.
-- `HttpOnly` cho session tokens khi không cần JS.
-- `SameSite` phù hợp flows và domain structure.
-- Session rotation/login/logout/revocation.
+- CSRF protection on unsafe methods per framework/threat model.
+- Cookie `Secure` when serving over HTTPS.
+- `HttpOnly` on session tokens when JS access is unnecessary.
+- `SameSite` aligned with user flows and domain layout.
+- Session rotation on login/logout/revocation.
 - Session signing/encryption secrets.
-- Session fixation và privilege changes.
-- Request origin/referer checks khi policy yêu cầu.
-- Trusted proxy scheme detection cho secure cookies.
-- Token-based APIs có thực sự không dựa vào ambient cookies không?
+- Session fixation and privilege changes.
+- Request origin/referer checks when required by policy.
+- Trusted proxy scheme detection for secure cookies.
+- Whether token-based APIs truly avoid relying on ambient cookies.
 
-CSRF là vấn đề **cấp quyền hành động từ browser context**, không phải injection vào query grammar, nhưng cấu hình sai có thể tạo side effect dù các giá trị đã được parameterize.
+CSRF is an issue of **authorizing actions from a browser context**, not injecting into query grammar, yet misconfiguration can trigger side effects even when query values are parameterized.
 
-## 23. Authorization: default-deny phải có hiệu lực ở mọi route
+## 23. Authorization: default-deny must hold on every route
 
-Framework thường cho cấu hình authentication ở router/middleware, nhưng authorization còn phải kiểm:
+Frameworks often let you configure authentication in routers/middleware, yet authorization must also verify:
 
 - Action/role.
 - Tenant/resource ownership.
 - Field-level permissions.
 - Batch operations.
 - Background tasks.
-- Cache-hit path.
+- Cache-hit paths.
 - Service-to-service calls.
-- Exception paths và policy timeouts.
+- Exception paths and policy timeouts.
 
 Review:
 
-1. Tất cả routes mới có policy rõ ràng?
-2. Endpoint public được cho phép **tường minh**, không bằng global allow?
-3. Handler có thể chạy trước middleware bảo vệ do router order không?
-4. Permit áp cho chính resolved resource, không chỉ route pattern?
-5. Deny và Indeterminate có được phân biệt khi báo lỗi?
-6. Nếu authz dependency lỗi, có fallback allow không?
-7. Worker/tool có guard riêng gần nơi side effect không?
+1. Do all new routes have explicit policies?
+2. Are public endpoints allowed **explicitly**, not via global allow?
+3. Can a handler run before protective middleware due to router ordering?
+4. Does Permit apply to the exact resolved resource rather than just the route pattern?
+5. Are Deny and Indeterminate distinguished in error reporting?
+6. If the authz dependency fails, does anything fall back to allow?
+7. Do workers/tools enforce independent guards close to side effects?
 
-**Authentication middleware chỉ chứng minh danh tính, không phải quyền đọc mọi bản ghi hay gọi mọi công cụ.**
+**Authentication middleware proves identity only, not permission to read every record or invoke every tool.**
 
-## 24. Policy timeout, caching và fail closed
+## 24. Policy timeouts, caching, and fail closed
 
-Một policy service có thể timeout:
+A policy service can time out:
 
 ```text
 Request
@@ -538,18 +538,18 @@ Request
   → execute only on explicit Permit
 ```
 
-Cấu hình cần review:
+Settings to review:
 
 - Timeout/retry budgets.
 - Cache TTL, policy version, revocation semantics.
-- Default decision khi policy unavailable.
+- Default decision when policy is unavailable.
 - Circuit breaker behavior.
 - Privileged-action safeguards.
-- Audit attribution của policy decision.
-- Request deadline và cancellation.
-- Last-known-good policy **chỉ nếu được thiết kế, ký xác thực, giới hạn thời gian và quyền phù hợp**.
+- Audit attribution of policy decisions.
+- Request deadlines and cancellation.
+- Last-known-good policy **only if explicitly designed, signed, time-bounded, and privilege-scoped**.
 
-Sai:
+Wrong:
 
 ```javascript
 if (decision !== "deny") {
@@ -557,7 +557,7 @@ if (decision !== "deny") {
 }
 ```
 
-Đúng hướng:
+Right direction:
 
 ```javascript
 if (decision === "permit") {
@@ -567,31 +567,31 @@ if (decision === "permit") {
 }
 ```
 
-Response có thể dùng 403 cho Deny, 503 cho unavailable; nhưng **cả hai không được thực thi protected action**.
+Responses may return 403 for Deny and 503 for unavailable, yet **neither may execute the protected action**.
 
-## 25. Database role, permissions và network reachability
+## 25. Database roles, permissions, and network reachability
 
 Review DB config:
 
-- Mỗi service có DB role riêng?
-- App role chỉ có SELECT/INSERT/UPDATE/DELETE trên objects cần?
-- Có quyền tạo bảng, extension, function, role, superuser không cần thiết?
-- Migration/admin credentials có tách khỏi runtime không?
-- Có Row Level Security/tenant isolation nếu phù hợp?
-- Session variables dùng cho RLS có do trusted service set đúng không?
-- Connection pool có reset tenant-related session state giữa requests không?
-- DB TLS và certificate verification có đáp ứng threat model không?
-- Secrets được rotate, không log DSN?
-- Query timeout, statement limits và result-size bounds?
-- Network policy giới hạn DB access?
+- Does each service have its own DB role?
+- Does the app role hold only SELECT/INSERT/UPDATE/DELETE on needed objects?
+- Are unnecessary privileges to create tables, extensions, functions, roles, or superuser absent?
+- Are migration/admin credentials separated from runtime?
+- Is Row Level Security/tenant isolation configured where appropriate?
+- Are session variables used for RLS set strictly by trusted service logic?
+- Does the connection pool reset tenant-related session state between requests?
+- Do DB TLS and certificate verification meet the threat model?
+- Are secrets rotated and DSNs kept out of logs?
+- Are query timeouts, statement limits, and result-size bounds enforced?
+- Do network policies restrict DB access?
 
-**Least privilege giảm blast radius của injection**, nhưng không làm câu truy vấn string-concatenated trở thành an toàn.
+**Least privilege limits injection blast radius**, yet does not make a string-concatenated query safe.
 
-## 26. SQL parameterization là lựa chọn ở code/API
+## 26. SQL parameterization is a code/API choice
 
-Một config `use_orm=true` không có nghĩa mọi SQL đều bind values.
+A setting like `use_orm=true` does not mean every SQL query binds values.
 
-An toàn với driver phù hợp:
+Safe with an appropriate driver:
 
 ```python
 cursor.execute(
@@ -601,7 +601,7 @@ cursor.execute(
 )
 ```
 
-Không an toàn:
+Unsafe:
 
 ```python
 cursor.execute(
@@ -609,47 +609,47 @@ cursor.execute(
 )
 ```
 
-Dù framework có input validation, **value phải được bound tại sink**. Cần kiểm placeholder syntax theo driver thực.
+Even with framework input validation, **values must be bound at the sink**. Verify placeholder syntax against the real driver.
 
-Với identifiers như `ORDER BY`, dùng **server-owned mapping**; không giả định bind placeholders có thể đại diện tùy ý cho SQL keyword/tên cột.
+For identifiers such as `ORDER BY`, use a **server-owned mapping**; never assume bind placeholders can represent arbitrary SQL keywords/column names.
 
-## 27. ORM defaults không bảo vệ raw-query escapes
+## 27. ORM defaults do not protect raw-query escapes
 
-Các lối thoát ORM phổ biến:
+Common ORM escape hatches:
 
-- Raw SQL API.
-- Native query/hql/jpql string interpolation.
+- Raw SQL APIs.
+- Native query/HQL/JPQL string interpolation.
 - Dynamic sort fragments.
 - Vendor-specific query expressions.
 - Unsafe where fragments.
-- Stored procedures có dynamic SQL nội bộ.
-- Custom query builder nhận identifier từ request.
+- Stored procedures containing internal dynamic SQL.
+- Custom query builders taking identifiers from requests.
 
-Một code review checklist:
+A code review checklist:
 
-1. Query API có bind values hay tự build source?
-2. Dynamic field/table/order names có allowlist?
-3. Tenant predicate có luôn được áp?
-4. Entity mass-assignment có giới hạn fields?
-5. ORM-generated query có thay đổi khi filter được gộp?
-6. Library update có thay escape/parameter semantics?
-7. Error handler có raw-query fallback không?
-8. SQL logs có in bind values/secrets không?
+1. Does the query API bind values or build raw source?
+2. Are dynamic field/table/order names allowlisted?
+3. Is the tenant predicate always applied?
+4. Is entity mass assignment field-restricted?
+5. Does the ORM-generated query change when filters combine?
+6. Did a library update alter escaping/parameter semantics?
+7. Does the error handler fall back to raw queries?
+8. Do SQL logs print bind values/secrets?
 
-**Framework configuration không thể cứu một repository chủ động dựng raw SQL từ input.**
+**Framework configuration cannot rescue a repository that actively builds raw SQL from input.**
 
-## 28. NoSQL: typed filter thay raw object
+## 28. NoSQL: typed filters instead of raw objects
 
-Một ứng dụng có thể parse JSON rồi đưa nguyên:
+An application might parse JSON and pass it straight in:
 
 ```javascript
-// Không an toàn nếu req.body.filter do client quyết định.
+// Unsafe if req.body.filter is client-controlled.
 const results = await collection.find(req.body.filter).toArray();
 ```
 
-Query operators/keys của NoSQL cũng là **cú pháp truy vấn**.
+NoSQL query operators/keys are also **query syntax**.
 
-Đúng hướng:
+Right direction:
 
 ```javascript
 const dto = validateSearch(req.body); // Strict runtime schema.
@@ -662,32 +662,32 @@ const results = await collection.find(query)
   .toArray();
 ```
 
-Cần kiểm:
+Verify:
 
-- Unknown fields/keys bị reject.
-- Nested objects không được spread vào query.
-- Status, range và sort operators do server tạo.
-- Tenant từ verified principal.
-- DB permissions/collection access có scope.
-- Regex/fulltext query costs bị giới hạn.
-- Error path không retry bằng raw filter.
+- Unknown fields/keys are rejected.
+- Nested objects are never spread into queries.
+- Status, range, and sort operators are server-constructed.
+- Tenant comes from the verified principal.
+- DB permissions/collection access are scoped.
+- Regex/fulltext query costs are bounded.
+- Error paths do not retry with raw filters.
 
-**Tắt vài ký tự đặc biệt trong JSON không thay strict DSL hoặc query builder an toàn.**
+**Disallowing a few special characters in JSON does not replace a strict DSL or safe query builder.**
 
-## 29. XML parser: ngăn XXE và resource expansion
+## 29. XML parsers: preventing XXE and resource expansion
 
-Một XML parser có thể xử lý:
+An XML parser may process:
 
 - DOCTYPE/DTD.
 - External general/parameter entities.
-- External schema/resources.
+- External schemas/resources.
 - XInclude.
-- XSLT imports hoặc extension functions.
-- Entity expansion và document depth.
+- XSLT imports or extension functions.
+- Entity expansion and document depth.
 
-Nếu không cần những khả năng này, policy nên **disable/reject** và giới hạn bytes/nodes/depth/time.
+If these capabilities are unnecessary, policy should **disable/reject** them and bound bytes/nodes/depth/time.
 
-Ví dụ cho Python khi nhận XML không tin cậy:
+Python example when receiving untrusted XML:
 
 ```python
 from defusedxml import ElementTree as SafeET
@@ -701,13 +701,13 @@ def parse_partner_xml(xml_bytes: bytes):
     return SafeET.fromstring(xml_bytes)
 ```
 
-`defusedxml` cung cấp các lớp phòng vệ khi parse XML; cần kiểm đúng parser/phiên bản và khả năng mở rộng của toàn pipeline, nhất là XSLT/XInclude ở bước sau. Kích thước 100.000 bytes chỉ là minh họa.
+`defusedxml` adds defense layers during XML parsing; confirm exact parser/version and expansion risks across the entire pipeline, especially downstream XSLT/XInclude steps. The 100,000-byte cap is illustrative.
 
-**Ngăn XXE không tự ngăn XPath injection**, vì XPath expression construction là boundary khác.
+**Preventing XXE does not automatically prevent XPath injection**, because XPath expression construction is a separate boundary.
 
-## 30. LDAP và XPath: kiểm expression construction
+## 30. LDAP and XPath: controlling expression construction
 
-Ví dụ lxml với XPath variable binding:
+Example using `lxml` with XPath variable binding:
 
 ```python
 from lxml import etree
@@ -724,51 +724,51 @@ def lookup(root, principal, name):
     )
 ```
 
-Khi review:
+When reviewing:
 
-- Expression source có constant/allowlisted không?
-- User text được bind dưới dạng string value?
-- Dynamic attribute/path names có được map sang server-owned templates?
-- Namespace resolution có cố định theo XML schema?
-- Không cho unrestricted XPath/XQuery source chạy với quyền file/network?
-- Error path không fallback broad search.
-- LDAP filter values được escape/bind **đúng LDAP grammar** hoặc dùng safe builder; không dùng SQL/HTML escaping thay thế.
-- Directory access cũng phải có authorization/resource scope.
+- Is the expression source constant/allowlisted?
+- Is user text bound as a string value?
+- Are dynamic attribute/path names mapped to server-owned templates?
+- Is namespace resolution fixed per XML schema?
+- Is unrestricted XPath/XQuery source prevented from running with file/network rights?
+- Do error paths avoid falling back to broad searches?
+- Are LDAP filter values escaped/bound **per LDAP grammar** or via a safe builder, rather than substituting SQL/HTML escaping?
+- Does directory access also enforce authorization/resource scope?
 
-**Parser flags bảo vệ document parsing; variable binding bảo vệ expression grammar.**
+**Parser flags protect document parsing; variable binding protects expression grammar.**
 
-## 31. Template autoescape: mặc định tốt nhưng cần context
+## 31. Template autoescape: good default, but requires context
 
-Các template engines khác nhau về:
+Template engines differ across:
 
-- Autoescape mặc định và tùy file extension.
+- Default autoescape and extension-dependent behavior.
 - SafeString/`mark_safe` helpers.
-- Custom filters và raw blocks.
+- Custom filters and raw blocks.
 - Template include/import paths.
-- Server-side template compilation từ strings.
-- Markdown-to-HTML pipeline.
-- HTML attributes, JavaScript, CSS và URL contexts.
+- Server-side template compilation from strings.
+- Markdown-to-HTML pipelines.
+- HTML attribute, JavaScript, CSS, and URL contexts.
 
 Review:
 
-1. Template source do server sở hữu?
-2. User text có chỉ được truyền như data?
-3. Autoescape có bật trong HTML templates?
-4. Có raw output escape hatches cần audit?
-5. URL attributes có thêm scheme/origin policy?
-6. Template loader có giới hạn search paths?
-7. Custom functions có quyền file/network/tool không?
-8. Rendering error có fallback raw HTML không?
-9. Browser-side DOM APIs có bypass server autoescape không?
+1. Are template sources server-owned?
+2. Is user text passed strictly as data?
+3. Is autoescape enabled in HTML templates?
+4. Are there raw output escape hatches needing audit?
+5. Do URL attributes enforce additional scheme/origin policies?
+6. Do template loaders restrict search paths?
+7. Do custom functions hold file/network/tool rights?
+8. Do rendering errors avoid falling back to raw HTML?
+9. Do browser-side DOM APIs bypass server autoescape?
 
-**Autoescape HTML không tự an toàn cho inline JavaScript hoặc URL schemes**; thiết kế template tránh nhúng untrusted strings trực tiếp vào executable contexts.
+**HTML autoescape is not automatically safe for inline JavaScript or URL schemes**; design templates to avoid embedding untrusted strings directly into executable contexts.
 
-## 32. Django: review settings quan trọng
+## 32. Django: reviewing critical settings
 
-Ví dụ production-oriented settings (giá trị phải khớp deployment):
+Production-oriented settings example (values must match deployment):
 
 ```python
-# settings.py — minh họa, không tự copy mà bỏ qua topology.
+# settings.py — illustrative; never copy blindly without checking topology.
 DEBUG = False
 
 ALLOWED_HOSTS = ["app.example.test"]
@@ -777,31 +777,31 @@ SESSION_COOKIE_SECURE = True
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SECURE = True
 
-SECURE_HSTS_SECONDS = 3600  # Chỉ khi HTTPS end-to-end đã được kiểm.
+SECURE_HSTS_SECONDS = 3600  # Only once end-to-end HTTPS has been verified.
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
-# Chỉ cấu hình nếu reverse proxy đáng tin đã strip/overwrite
-# header đầu vào của client và kết nối trực tiếp không được tin.
+# Configure only if a trusted reverse proxy strips/overwrites incoming
+# client headers and direct connections are untrusted.
 # SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 ```
 
-Những câu hỏi bổ sung:
+Additional questions:
 
-- `ALLOWED_HOSTS` có tránh wildcard không cần thiết?
-- `DEBUG=False` có thật sự có hiệu lực production?
-- `CSRF_TRUSTED_ORIGINS` có giới hạn origin hợp lý?
-- Django templates giữ autoescape và tránh `mark_safe` trên untrusted data?
-- ORM querysets có dùng safe filters, không raw SQL từ caller?
-- File uploads có limits ở proxy/app/storage?
-- `SECURE_SSL_REDIRECT`/TLS termination có tránh redirect loop?
-- `SECRET_KEY`/credentials lấy từ secret manager thay plaintext repository?
-- Error templates/logging có che PII và query values?
+- Does `ALLOWED_HOSTS` avoid unnecessary wildcards?
+- Is `DEBUG=False` truly effective in production?
+- Is `CSRF_TRUSTED_ORIGINS` scoped to valid origins?
+- Do Django templates keep autoescape on and avoid `mark_safe` on untrusted data?
+- Do ORM querysets use safe filters rather than raw SQL from callers?
+- Do file uploads enforce limits at proxy/app/storage?
+- Do `SECURE_SSL_REDIRECT`/TLS termination avoid redirect loops?
+- Are `SECRET_KEY`/credentials sourced from a secret manager rather than plaintext repository files?
+- Do error templates/logging mask PII and query values?
 
-`SECURE_HSTS_SECONDS` không nên tăng vô hạn khi chưa đánh giá domain/subdomain HTTPS readiness; HSTS là browser transport control, không sửa SQL injection.
+`SECURE_HSTS_SECONDS` should not be cranked up blindly before assessing domain/subdomain HTTPS readiness; HSTS is a browser transport control, not a fix for SQL injection.
 
-## 33. Django ORM và raw SQL cần review riêng
+## 33. Django ORM and raw SQL require separate review
 
-Django ORM filter thông thường:
+Standard Django ORM filter:
 
 ```python
 orders = Order.objects.filter(
@@ -810,20 +810,20 @@ orders = Order.objects.filter(
 )
 ```
 
-Query vẫn cần per-object authorization và business validation. Nguy hiểm xuất hiện khi dùng dynamic raw SQL hoặc chèn fragment:
+The query still needs per-object authorization and business validation. Danger arises when using dynamic raw SQL or injecting fragments:
 
 ```python
-# Anti-pattern: untrusted sort thành SQL syntax.
+# Anti-pattern: untrusted sort becomes SQL syntax.
 sql = "SELECT id FROM orders ORDER BY " + sort_text
 ```
 
-Django `order_by` cho phép field names như args; kiểm allowlist server-owned và không cho caller cung cấp arbitrary traversal/expressions nếu policy không cho.
+Django's `order_by` accepts field names as arguments; enforce a server-owned allowlist and prevent callers from supplying arbitrary traversals/expressions if policy forbids them.
 
-Review Django templates và HTML paths riêng với ORM; một field lưu qua ORM vẫn có thể thành stored XSS ở consumer sử dụng `mark_safe` hoặc DOM `innerHTML`.
+Review Django templates and HTML paths separately from the ORM; a field stored safely via the ORM can still become stored XSS in a consumer calling `mark_safe` or DOM `innerHTML`.
 
-## 34. Node.js/Express: middleware và proxy config
+## 34. Node.js/Express: middleware and proxy config
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```javascript
 const express = require("express");
@@ -833,8 +833,8 @@ const app = express();
 
 app.disable("x-powered-by");
 
-// Chỉ đúng nếu ứng dụng thực sự chỉ tin proxy ở loopback.
-// Thay bằng trusted hops/subnets đã được xác minh khi triển khai.
+// Accurate only if the app truly trusts proxies exclusively on loopback.
+// Replace with verified trusted hops/subnets upon deployment.
 app.set("trust proxy", "loopback");
 
 app.use(helmet());
@@ -852,27 +852,27 @@ app.post("/api/orders/search",
   searchHandler
 );
 
-// Handler lỗi phải ở sau routes.
+// Error handler must come after routes.
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
-  // Log reason code một cách an toàn, không log req.body.
+  // Log reason code safely, without logging req.body.
   res.status(500).json({ error: "INTERNAL_ERROR" });
 });
 ```
 
-Các hàm `authenticate`, `validateSearchBody`, `authorizeSearch` và `searchHandler` là application-specific, **không được cung cấp bởi Express**. Ví dụ chỉ minh họa thứ tự middleware.
+`authenticate`, `validateSearchBody`, `authorizeSearch`, and `searchHandler` are application-specific, **not provided by Express**. This example only illustrates middleware ordering.
 
-Caveats quan trọng:
+Important caveats:
 
-- `strict: true` chỉ yêu cầu JSON top-level array/object theo Express parser semantics thông thường; **không phải strict business schema**, không reject unknown/duplicate fields.
-- `type` kiểm media type được parser áp dụng; unsupported content types cần route-level policy 415, không mặc nhiên được Express từ chối mọi trường hợp.
-- Handler catch-all 500 ở đây đơn giản hóa; production cần phân loại parse errors 400, schema 422, authz 403 và dependency unavailable tương ứng.
-- `helmet()` là defense-in-depth headers; CSP policy cần thiết kế theo assets/scripts của ứng dụng.
-- `trust proxy` phải khớp topology, không blind `true` khi khách có đường connect trực tiếp.
+- `strict: true` requires a top-level JSON array/object per standard Express parser semantics; it is **not a strict business schema** and does not reject unknown/duplicate fields.
+- `type` selects which media type the parser handles; unsupported content types need an explicit route-level 415 policy rather than assuming Express rejects all cases by default.
+- The catch-all 500 handler here is simplified; production should classify parse errors as 400, schema errors as 422, authz as 403, and dependency unavailability appropriately.
+- `helmet()` provides defense-in-depth headers; CSP policies must be tailored to the app's assets/scripts.
+- `trust proxy` must match topology, never blindly `true` when clients have direct connection paths.
 
-## 35. Express: error handling không tự bỏ qua validate
+## 35. Express: error handling does not waive validation
 
-Một lỗi thường gặp:
+A common flaw:
 
 ```javascript
 app.use(express.json());
@@ -883,9 +883,9 @@ app.post("/api/search", async (req, res) => {
 });
 ```
 
-Parser chỉ chuyển JSON bytes thành object. Nó **không xác nhận rằng `filter` là scalar/allowed structure**.
+The parser only converts JSON bytes into an object. It **does not confirm that `filter` is a scalar/allowed structure**.
 
-Sửa theo contract:
+Fix per contract:
 
 ```javascript
 function parseSearchBody(body) {
@@ -918,11 +918,11 @@ app.post("/api/search",
 );
 ```
 
-Ở production cần middleware phân loại `INVALID_SEARCH_BODY` thành 400/422 (không phải 500), kết nối database đã khai báo, cấu trúc auth context đáng tin, và tests chứng minh invalid body không gọi `collection.find`.
+Production requires middleware classifying `INVALID_SEARCH_BODY` as 400/422 (not 500), a declared database connection, trustworthy auth context structure, and tests proving invalid bodies never invoke `collection.find`.
 
-## 36. FastAPI/Pydantic: schema strict theo Pydantic v2
+## 36. FastAPI/Pydantic: strict schemas in Pydantic v2
 
-Ví dụ FastAPI dùng Pydantic v2:
+FastAPI example using Pydantic v2:
 
 ```python
 from typing import Literal
@@ -940,9 +940,9 @@ app = FastAPI()
 
 @app.post("/api/orders/search")
 async def search_orders(body: SearchRequest):
-    # Ví dụ chỉ cho thấy typed input boundary.
-    # Actual handler phải lấy verified principal qua dependency,
-    # authorize resource rồi bind DB values/query identifiers.
+    # Example shows typed input boundary only.
+    # Actual handler must obtain verified principal via dependency,
+    # authorize resource, then bind DB values/query identifiers.
     return {
         "status": body.status,
         "sort": body.sort,
@@ -950,18 +950,18 @@ async def search_orders(body: SearchRequest):
     }
 ```
 
-Lưu ý:
+Notes:
 
-- `extra="forbid"` reject unknown fields theo schema này; `strict=True` hạn chế các phép ép kiểu runtime ngầm trong Pydantic v2. Cả hai không tự reject duplicate raw JSON keys đã bị parser gộp.
-- `Literal`/`Field` xác nhận domain values nhưng không thay SQL parameterization.
-- FastAPI tự có validation error response; không dùng generic 500 để che mọi input bug.
-- Framework request body limits còn phụ thuộc ASGI server, proxy và middleware; đặt explicit cap ở ingress và kiểm cả decoded bytes.
-- Route thực có protected data phải có authentication/authorization dependency và resource-scoped query. Code trên là demo parsing, không cung cấp protected endpoint production.
-- Pydantic v1 có API config khác; ghi rõ version khi áp dụng.
+- `extra="forbid"` rejects unknown fields under this schema; `strict=True` curbs implicit runtime type coercions in Pydantic v2. Neither automatically rejects duplicate raw JSON keys already collapsed by the parser.
+- `Literal`/`Field` verify domain values but do not replace SQL parameterization.
+- FastAPI provides validation error responses out of the box; do not mask every input error with a generic 500.
+- Framework request body limits also depend on the ASGI server, proxy, and middleware; place explicit caps at ingress and verify decoded bytes too.
+- Real routes serving protected data must include authentication/authorization dependencies and resource-scoped queries. The snippet above demonstrates parsing only, not a production-protected endpoint.
+- Pydantic v1 uses a different config API; state the exact version when applying.
 
-## 37. FastAPI: dependency guard phải bind đúng resource
+## 37. FastAPI: dependency guards must bind the right resource
 
-Một sketch về per-resource authorization:
+Sketch of per-resource authorization:
 
 ```python
 from typing import Annotated
@@ -992,13 +992,13 @@ async def get_order(
     )
 ```
 
-Các tên `current_authenticated_principal`, `policy_client` và `order_repo` là dependencies giả định. Handler phải dùng **chính `order_id` đã authorize**, và `get_scoped` phải cưỡng chế tenant/resource scope. Nếu policy unavailable, phải từ chối hoặc trả 503 theo contract, **không cho phép action**.
+`current_authenticated_principal`, `policy_client`, and `order_repo` are illustrative dependencies. The handler must use **the exact `order_id` that was authorized**, and `get_scoped` must enforce tenant/resource scope. If policy is unavailable, deny or return 503 per contract — **never permit the action**.
 
-Việc dùng `Depends` không chứng minh guard an toàn nếu dependency thiếu resource hoặc có đường gọi handler khác bỏ guard.
+Using `Depends` does not prove the guard is secure if the dependency omits the resource or if another path calls the handler bypassing the guard.
 
-## 38. Spring Security: cấu hình route authentication rõ
+## 38. Spring Security: configuring explicit route authentication
 
-Ví dụ dạng Spring Security hiện đại:
+Modern Spring Security style example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1016,24 +1016,24 @@ SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là **ví dụ authentication policy ở URL layer**, chưa đủ để cho phép đọc từng order. Cần method/service-level authorization hoặc policy check trên resolved resource.
+This is an **example of URL-layer authentication policy**, insufficient on its own to authorize reading individual orders. Method/service-level authorization or policy checks against the resolved resource are required.
 
 Review:
 
-- Public endpoints allowlisted chính xác.
-- Paths/methods/gateway rewrites không bypass filter chain.
-- Nếu ứng dụng dùng cookie authentication, CSRF handling phù hợp (không vô cớ disable).
-- CORS policy không thay auth.
-- Security filter chains có order/routing scope đúng.
-- Error handling không tạo Permit trên timeout.
-- Async methods/events/worker paths có guard thích hợp.
-- Session/authority mapping từ trusted identity.
+- Public endpoints are allowlisted precisely.
+- Paths/methods/gateway rewrites cannot bypass the filter chain.
+- If cookie authentication is used, CSRF handling is configured properly (not disabled casually).
+- CORS policies do not replace auth.
+- Security filter chains have proper ordering and routing scope.
+- Error handling never turns timeouts into Permit.
+- Async methods/events/worker paths have appropriate guards.
+- Session/authority mapping comes from a trusted identity.
 
-## 39. Spring Boot/Jackson: unknown fields và mass assignment
+## 39. Spring Boot/Jackson: unknown fields and mass assignment
 
-Một API Java có thể dùng DTO, nhưng behavior unknown fields phụ thuộc Jackson configuration và annotations.
+A Java API may use DTOs, yet unknown-field behavior depends on Jackson configuration and annotations.
 
-Ví dụ DTO:
+DTO example:
 
 ```java
 public record UpdateProfileRequest(
@@ -1044,28 +1044,28 @@ public record UpdateProfileRequest(
 
 Review:
 
-- Deserializer có reject unknown properties khi contract yêu cầu?
-- Code có map raw `Map<String,Object>`/`JsonNode` sang persistence entities không?
-- Unknown fields có bị ignore âm thầm, làm API contract bị lệch không?
-- Validation annotations (`@NotBlank`, `@Size`...) có được kích hoạt qua `@Valid`?
-- DTO chỉ chứa writable fields?
-- Field `role`, `tenantId`, `isAdmin` có bị mass-assigned không?
-- Jackson type metadata/polymorphic deserialization có bị bật với untrusted types không?
-- Duplicated JSON keys có parser policy? `FAIL_ON_UNKNOWN_PROPERTIES` không xử lý duplicate keys.
-- Controller/service có per-resource authorization?
-- Raw SQL/JPA native queries còn được review riêng?
+- Does the deserializer reject unknown properties when required by contract?
+- Does code map raw `Map<String,Object>`/`JsonNode` straight onto persistence entities?
+- Are unknown fields silently ignored, causing API contract drift?
+- Are validation annotations (`@NotBlank`, `@Size`, etc.) activated via `@Valid`?
+- Does the DTO expose only writable fields?
+- Can fields like `role`, `tenantId`, or `isAdmin` be mass-assigned?
+- Is Jackson type metadata/polymorphic deserialization enabled on untrusted types?
+- Does duplicated JSON keys have a parser policy? `FAIL_ON_UNKNOWN_PROPERTIES` does not handle duplicate keys.
+- Does the controller/service enforce per-resource authorization?
+- Are raw SQL/JPA native queries reviewed separately?
 
-Một cấu hình có thể là:
+A possible configuration:
 
 ```properties
 spring.jackson.deserialization.fail-on-unknown-properties=true
 ```
 
-Kiểm property binding và hành vi theo version thực tế; setting này không thay runtime business validation, authz hoặc binding SQL.
+Verify property binding and behavior on the exact version in use; this setting does not replace runtime business validation, authz, or SQL binding.
 
-## 40. ASP.NET Core: typed JSON contract và phiên bản
+## 40. ASP.NET Core: typed JSON contracts and versioning
 
-Với ASP.NET Core minimal APIs dùng .NET 8+:
+With ASP.NET Core minimal APIs on .NET 8+:
 
 ```csharp
 using System.Text.Json.Serialization;
@@ -1083,38 +1083,38 @@ app.MapGet("/health", () => Results.Ok("ok"));
 app.Run();
 ```
 
-Setting trên giúp reject JSON properties không khớp model ở **các API paths dùng options này**. Với MVC/controllers, JSON options có cấu hình riêng; cần test đúng pipeline.
+This setting rejects JSON properties that do not match the model on **API paths using these options**. For MVC/controllers, JSON options are configured separately; test the actual pipeline.
 
 Caveats:
 
-- Không tự reject duplicate keys nếu parser vẫn chọn một giá trị.
-- Không thay authorization/policy cho resources.
-- Không thay safe query construction.
-- Không nên bật broad polymorphic deserialization từ untrusted type names.
-- Kestrel/reverse proxy limits và forwarded-header trust là cấu hình riêng.
-- Cần tests cho các routes có custom model binders/converters.
+- Does not automatically reject duplicate keys if the parser still picks one value.
+- Does not replace authorization/policies on resources.
+- Does not replace safe query construction.
+- Broad polymorphic deserialization from untrusted type names must not be enabled.
+- Kestrel/reverse proxy limits and forwarded-header trust are configured separately.
+- Routes with custom model binders/converters require tests.
 
-## 41. CSP, Trusted Types và các điểm render HTML
+## 41. CSP, Trusted Types, and HTML rendering points
 
-**Content Security Policy (CSP)** và **Trusted Types** (nơi được browser hỗ trợ) có thể giảm khả năng thực thi XSS hoặc việc sử dụng DOM sinks nguy hiểm.
+**Content Security Policy (CSP)** and **Trusted Types** (where supported by browsers) can reduce XSS execution likelihood or dangerous DOM sink usage.
 
 Review:
 
-- CSP có đang ở enforce mode hay chỉ Report-Only?
-- Có dựa vào `unsafe-inline` rộng rãi không?
-- Nonce/hash generation có fresh và gắn đúng response không?
-- Script origins có allowlist quá rộng hoặc wildcard không?
-- Trusted Types policy nào được tạo, ai được phép dùng?
-- Có custom bypass wrapper chuyển untrusted text thành TrustedHTML không?
-- Violation reports có bị gửi raw sensitive URL/DOM data ra ngoài policy không?
-- Có browser support và fallback controls nào?
-- Framework templates có autoescape/JS embedding đúng context?
+- Is CSP running in enforce mode or only Report-Only?
+- Does it rely broadly on `unsafe-inline`?
+- Is nonce/hash generation fresh and tied accurately to each response?
+- Are script origin allowlists overly broad or wildcarded?
+- Which Trusted Types policies are created, and who is allowed to use them?
+- Is there a custom bypass wrapper turning untrusted text into TrustedHTML?
+- Do violation reports leak raw sensitive URLs/DOM data outside policy?
+- What browser support and fallback controls exist?
+- Do framework templates enforce autoescape/JS embedding per context?
 
-**CSP không thay output encoding**. Một DOM sink dùng `innerHTML` từ untrusted text vẫn là vấn đề source–sink phải sửa bằng safe DOM APIs hoặc sanitizer phù hợp.
+**CSP does not replace output encoding.** A DOM sink calling `innerHTML` on untrusted text remains a source–sink flaw that must be fixed with safe DOM APIs or an appropriate sanitizer.
 
-## 42. Uploads và multipart: cấu hình parser lẫn storage
+## 42. Uploads and multipart: configuring both parser and storage
 
-Một upload pipeline:
+An upload pipeline:
 
 ```text
 HTTP multipart
@@ -1128,22 +1128,22 @@ HTTP multipart
 
 Review:
 
-- Body/part count/file size/memory vs disk limits.
-- Allowed content type và content inspection.
-- Filename chỉ là **metadata**, không phải storage path.
-- Uploaded objects không có execute permission ngoài nhu cầu.
-- Archive extraction kiểm path/size/entry count/symlink.
-- Temporary files được cleanup khi lỗi.
-- Object ACL/tenant scope ở upload và download.
-- Background processing có quotas và least privilege.
-- Content-Disposition filename được serialize an toàn.
-- Không dùng user MIME type như bằng chứng file an toàn.
+- Limits on body/part count/file size/memory vs disk.
+- Allowed content types and content inspection.
+- Filename is **metadata only**, never a storage path.
+- Uploaded objects lack unnecessary execute permissions.
+- Archive extraction checks path/size/entry count/symlinks.
+- Temporary files are cleaned up on failure.
+- Object ACLs/tenant scopes enforced on both upload and download.
+- Background processing runs under quotas and least privilege.
+- `Content-Disposition` filenames are serialized safely.
+- User-supplied MIME types are never treated as proof a file is safe.
 
-Một multipart parser chấp nhận filename có slash không tự là bug; bug xuất hiện khi **app dùng metadata làm filesystem path có quyền**.
+A multipart parser accepting filenames containing slashes is not automatically a bug; the bug happens when **the app uses that metadata as a privileged filesystem path**.
 
-## 43. OS processes: hạn chế shell, quyền và tài nguyên
+## 43. OS processes: restricting shells, privileges, and resources
 
-Ví dụ Python:
+Python example:
 
 ```python
 import subprocess
@@ -1161,195 +1161,195 @@ def inspect_file(approved_path: str):
 
 Caveats:
 
-- `--` chỉ có tác dụng nếu executable hỗ trợ option terminator.
-- `approved_path` phải đến từ server-owned storage mapping/allowed path policy.
-- Command-line options có grammar riêng; argv array không tự chống **argument injection** nếu user kiểm soát flags.
-- Chạy service account/OS sandbox với quyền tối thiểu.
-- Có bounded stdout/stderr và max concurrency; `capture_output=True` trong ví dụ chưa có output-size limit và cần wrapper/runtime policy khi dùng production.
-- Không log raw stderr nếu chứa secrets/path/customer data.
-- Error path không fallback `shell=True`/elevated user.
+- `--` works only if the executable supports option terminators.
+- `approved_path` must come from a server-owned storage mapping/allowed path policy.
+- Command-line options have their own grammar; argv arrays do not prevent **argument injection** if users control flags.
+- Run the service account/OS sandbox with least privilege.
+- Bound stdout/stderr and max concurrency; `capture_output=True` in this example has no output-size limit and requires a wrapper/runtime policy in production.
+- Never log raw stderr if it may contain secrets/paths/customer data.
+- Error paths must never fall back to `shell=True`/elevated user privileges.
 
-**Giữ executable cố định và dùng argv arrays là biện pháp quan trọng nhưng chưa hoàn tất toàn bộ kiểm soát process execution.**
+**Keeping executables fixed and using argv arrays is an essential measure, yet does not cover all process execution controls.**
 
-## 44. SSRF: URL fetch policy và network egress
+## 44. SSRF: URL fetch policies and network egress
 
-Một framework HTTP client có thể:
+A framework HTTP client may:
 
-- Tự follow redirects.
-- Dùng system proxy.
-- Resolve DNS ở nhiều thời điểm.
-- Hỗ trợ schemes/ports khác mong đợi.
-- Bật cookies/credentials mặc định theo client context.
-- Xử lý response/decompression quá lớn.
-
-Review:
-
-1. Strict URL parse và scheme/origin/port allowlist.
-2. DNS/IP classification cho actual connection target.
-3. Chặn private/link-local/metadata endpoints theo policy.
-4. Revalidate mỗi redirect hop hoặc tắt redirect.
-5. Egress firewall/network policy phù hợp.
-6. Không gửi credentials đến origin ngoài policy.
-7. Timeout, max redirects, response byte cap.
-8. Domain canonicalization và IDNA policy.
-9. Tách trusted service URLs khỏi user-controlled URLs.
-10. Không fallback generic fetcher khi secure client lỗi.
-
-**Chỉ cấu hình allowed host không đủ nếu URL cuối cùng qua redirect/DNS/proxy có thể thoát phạm vi.**
-
-## 45. Deserialization: framework convenience không miễn đánh giá type
-
-Một số thư viện cho phép deserialize object với type metadata hoặc tạo objects phức tạp. Rủi ro tăng nếu:
-
-- Untrusted input chọn class/type.
-- Custom converters gọi code có side effects.
-- Unsafe binary object serialization format.
-- Polymorphic default typing có quyền rộng.
-- Object hooks/magic methods chạy trong decode path.
-- Payload quá sâu/lớn.
-- Error fallback dùng `eval`/`pickle`/unsafe YAML loader.
-
-Phòng vệ:
-
-- Ưu tiên JSON/Protobuf với strict typed DTO.
-- Chỉ cho allowed subtypes, không raw client class names.
-- Không deserialize arbitrary objects nếu thiếu trust.
-- Bounded bytes/depth/count.
-- Không invoke untrusted hooks trước validation.
-- Thư viện và version được pin/scan.
-- Test malformed/unknown type không sinh file/network/DB side effects.
-- Tách XML parser hardening khỏi XPath query construction.
-
-**Một setting “reject unknown field” không tự ngăn unsafe polymorphic type construction**; phải review capability thực tế của serializer và converters.
-
-## 46. Regex và parser resource budgets
-
-Các validator dùng regex cũng có thể bị quá tải nếu pattern gây catastrophic backtracking.
+- Follow redirects automatically.
+- Use system proxies.
+- Resolve DNS at multiple points in time.
+- Support unexpected schemes/ports.
+- Send cookies/credentials by default based on client context.
+- Process oversized responses/decompression.
 
 Review:
 
-- Regex engine, version và flags.
-- Pattern có nested ambiguous quantifiers không?
-- Input đã có max length trước regex?
-- Có dùng possessive quantifier/atomic group hoặc non-backtracking engine khi phù hợp?
-- Regex trên Unicode có semantics đúng policy?
-- Timeout/cancellation hoạt động thật ở runtime?
-- Một input lớn có thể chạy trên event loop đồng bộ và chặn tất cả requests không?
-- Error path không fallback sang validator yếu hơn.
+1. Strict URL parsing and scheme/origin/port allowlist.
+2. DNS/IP classification for the actual connection target.
+3. Block private/link-local/metadata endpoints per policy.
+4. Revalidate every redirect hop or disable redirects.
+5. Appropriate egress firewall/network policy.
+6. Never send credentials to origins outside policy.
+7. Timeouts, max redirects, response byte caps.
+8. Domain canonicalization and IDNA policy.
+9. Separate trusted service URLs from user-controlled URLs.
+10. Never fall back to a generic fetcher when the secure client fails.
 
-**Regex được compile thành công không chứng minh mọi chuỗi input chạy trong thời gian hữu hạn chấp nhận được**. Có performance test bounded và code review pattern độc lập.
+**Configuring allowed hosts alone is insufficient if the final URL can escape scope via redirects/DNS/proxies.**
 
-## 47. GraphQL: depth, complexity, aliases và resolver authorization
+## 45. Deserialization: framework convenience does not waive type review
 
-Một GraphQL server có parser grammar riêng. Cấu hình có thể cần:
+Some libraries deserialize objects carrying type metadata or instantiate complex graphs. Risk increases if:
 
-- Query depth/complexity budget.
+- Untrusted input selects the class/type.
+- Custom converters invoke code with side effects.
+- Unsafe binary object serialization formats are used.
+- Polymorphic default typing has broad capabilities.
+- Object hooks/magic methods run along the decode path.
+- Payloads are excessively deep/large.
+- Error fallbacks use `eval`/`pickle`/unsafe YAML loaders.
+
+Defenses:
+
+- Prefer JSON/Protobuf with strict typed DTOs.
+- Allow only approved subtypes, never raw client class names.
+- Never deserialize arbitrary objects when trust is absent.
+- Bound bytes/depth/count.
+- Do not invoke untrusted hooks prior to validation.
+- Pin/scan libraries and versions.
+- Test that malformed/unknown types trigger no file/network/DB side effects.
+- Keep XML parser hardening distinct from XPath query construction.
+
+**A "reject unknown fields" setting does not prevent unsafe polymorphic type construction**; the serializer and converters' real capabilities must be reviewed.
+
+## 46. Regex and parser resource budgets
+
+Regex-based validators can also be overloaded if patterns trigger catastrophic backtracking.
+
+Review:
+
+- Regex engine, version, and flags.
+- Do patterns contain nested ambiguous quantifiers?
+- Is input capped to a maximum length before regex evaluation?
+- Are possessive quantifiers/atomic groups or a non-backtracking engine used where suitable?
+- Does regex handling of Unicode match policy semantics?
+- Do timeouts/cancellations genuinely fire at runtime?
+- Can a large input run synchronously on an event loop and block all requests?
+- Error paths never fall back to a weaker validator.
+
+**Successful regex compilation does not prove every input string runs within acceptable bounded time.** Run bounded performance tests alongside independent pattern code reviews.
+
+## 47. GraphQL: depth, complexity, aliases, and resolver authorization
+
+A GraphQL server has its own parser grammar. Configuration may need:
+
+- Query depth/complexity budgets.
 - Alias/fragment/batching limits.
-- Introspection policy theo threat model.
-- Persisted/allowlisted operations nếu phù hợp.
+- Introspection policy aligned with the threat model.
+- Persisted/allowlisted operations where appropriate.
 - Per-field/per-object authorization.
-- Variables type coercion và input constraints.
+- Variable type coercion and input constraints.
 - Request body/decompression limits.
 - Resolver timeout/retry controls.
 - Error extensions redaction.
 - Observability per logical operation.
 
-Một response HTTP 200 có thể chứa field `errors` và partial `data`. Chỉ theo dõi 5xx có thể bỏ sót lỗi hoặc data exposure.
+An HTTP 200 response can carry an `errors` field and partial `data`. Monitoring 5xx alone can miss failures or data exposure.
 
-**GraphQL parser hợp lệ không bảo đảm mỗi resolver dùng parameterized SQL/NoSQL hoặc kiểm quyền tài nguyên**.
+**A valid GraphQL parser does not guarantee every resolver uses parameterized SQL/NoSQL or enforces resource permissions.**
 
-## 48. WebSocket và gRPC: cấu hình trạng thái, không chỉ handshake
+## 48. WebSocket and gRPC: configuring state, not just the handshake
 
-Với WebSocket:
+For WebSockets:
 
 - Handshake origin/subprotocol policy.
-- Message size và frame reassembly limits.
+- Message size and frame reassembly limits.
 - Authentication state transitions.
-- Authz ở **mỗi protected message**, không chỉ lúc connect.
+- Authz on **every protected message**, not only on connect.
 - Logout/token expiry/revocation.
 - Close/reset behavior.
 - Rate limits per session/principal.
-- JSON schema trên message payload.
-- Streaming uploads/subscriptions có scope.
+- JSON schemas on message payloads.
+- Scoped streaming uploads/subscriptions.
 
-Với gRPC:
+For gRPC:
 
 - Max received/decompressed message bytes.
 - Deadlines/cancellation.
 - Metadata/authn provenance.
-- Protobuf unknown fields/enum semantics theo contract.
-- Server interceptor order.
-- Unary và streaming message-level guards.
-- Retries/idempotency, nhất là writes.
-- Per-resource authorization tại handler/worker.
+- Protobuf unknown fields/enum semantics per contract.
+- Server interceptor ordering.
+- Unary and streaming message-level guards.
+- Retries/idempotency, especially for writes.
+- Per-resource authorization at handlers/workers.
 
-Một connection established **không đồng nghĩa Permit cho mọi message/action**. Với gRPC, typed Protobuf values vẫn có thể trở thành SQL/CLI syntax khi app ghép chúng vào nguồn lệnh.
+An established connection **does not equal Permit for every message/action**. With gRPC, typed Protobuf values can still become SQL/CLI syntax if the app concatenates them into command sources.
 
-## 49. Prompt injection và cấu hình AI/tool execution
+## 49. Prompt injection and AI/tool execution settings
 
-Hệ thống có LLM, RAG hoặc agent cần xem:
+Systems using LLMs, RAG, or agents must check:
 
-- Content từ user, webpage, email hoặc document có được đánh dấu là untrusted data?
-- System/developer policy có bị đặt chung trong chuỗi có thể bị sửa bởi content ngoài?
-- Tool schemas và allowlisted tool names/actions.
-- Verified principal/action/resource/destination ở **tool gateway**.
-- Permission check độc lập với nội dung model phát biểu.
-- User confirmation cho actions nhạy cảm khi policy yêu cầu.
+- Is content from users, webpages, emails, or documents marked as untrusted data?
+- Can system/developer policies be mixed into strings modifiable by external content?
+- Tool schemas and allowlisted tool names/actions.
+- Verified principal/action/resource/destination enforced at the **tool gateway**.
+- Permission checks independent of whatever the model claims.
+- User confirmation for sensitive actions when required by policy.
 - Tool-call rate/budget/depth/timeout limits.
-- Outbound URL restrictions cho browser/fetch tools.
-- Secret handling và prompt/log retention.
-- Khi policy unavailable có fail closed?
-- Có kiểm tra retrieval poisoning và tool output provenance?
+- Outbound URL restrictions for browser/fetch tools.
+- Secret handling and prompt/log retention.
+- Does it fail closed when policy is unavailable?
+- Are retrieval poisoning and tool output provenance checked?
 
-**Prompt template và guardrail cấu hình chỉ là một lớp**. Một model đề xuất gọi tool không tự mang quyền người dùng để thực thi tool; tools phải kiểm authorization bằng trusted context.
+**Prompt templates and guardrail configs are only one layer.** A model proposing a tool call does not carry the user's authority to execute it; tools must verify authorization against trusted context.
 
-## 50. Các HTTP security headers cần phân biệt chức năng
+## 50. Distinguishing functions of HTTP security headers
 
-| Header/policy | Hỗ trợ điều gì | Không thay thế |
+| Header/policy | What it helps with | What it does not replace |
 |---|---|---|
-| CSP | Hạn chế nguồn script và khả năng thực thi XSS | HTML context escaping/DOM safety |
-| `X-Content-Type-Options: nosniff` | Giảm MIME-sniffing ở một số browser contexts | Safe upload and response serialization |
-| HSTS | Yêu cầu browser dùng HTTPS cho host theo policy | SQL/NoSQL parameterization |
-| `Referrer-Policy` | Giảm lộ thông tin qua referrer | URL allowlist/SSRF controls |
-| `Permissions-Policy` | Hạn chế browser capabilities | Server authz |
-| `Content-Security-Policy: frame-ancestors` | Hạn chế embedding/clickjacking | CSRF/transaction authorization |
-| `Cache-Control` | Kiểm caching nhạy cảm | Tenant isolation nếu cache key sai |
-| `Content-Disposition` | Quy định handling downloads | Filesystem filename safety |
+| CSP | Restricts script sources and XSS execution surface | HTML context escaping/DOM safety |
+| `X-Content-Type-Options: nosniff` | Reduces MIME-sniffing in some browser contexts | Safe upload and response serialization |
+| HSTS | Instructs browsers to use HTTPS for the host per policy | SQL/NoSQL parameterization |
+| `Referrer-Policy` | Reduces leakage via referrer | URL allowlist/SSRF controls |
+| `Permissions-Policy` | Restricts browser capabilities | Server authz |
+| `Content-Security-Policy: frame-ancestors` | Restricts embedding/clickjacking | CSRF/transaction authorization |
+| `Cache-Control` | Controls sensitive caching | Tenant isolation if cache keys are wrong |
+| `Content-Disposition` | Governs download handling | Filesystem filename safety |
 
-Một security-header scan “đạt” **không chứng minh ứng dụng không có injection**. Review source, sink và route tương ứng.
+A "passing" security-header scan **does not prove the application has no injection**. Review sources, sinks, and corresponding routes.
 
-## 51. Error handling configuration và information disclosure
+## 51. Error handling config and information disclosure
 
-Một lỗi parser/driver có thể mang:
+A parser/driver error may carry:
 
-- SQL text, bind values.
-- Stack trace, file path.
+- SQL text and bind values.
+- Stack traces and file paths.
 - JWT/auth headers.
-- Connection string.
+- Connection strings.
 - XML document fragments.
 - LDAP/XPath expressions.
 - Template source.
-- Internal hostname/IP.
+- Internal hostnames/IPs.
 - Raw user input.
 
-Production error responses nên có stable codes và message đủ dùng, nhưng không lộ dữ liệu nội bộ.
+Production error responses should use stable codes and useful messages without exposing internal data.
 
 Review:
 
-1. `DEBUG`/developer exception page có bị bật không?
-2. Central exception mapping có rõ 400/401/403/404/422/429/5xx?
-3. Raw error message có bị echo vào body không?
-4. Logging có redaction + access control?
-5. Unknown errors có tạo safe 500 và giữ audit correlation không?
-6. Khi error handler lỗi, có alternate path lộ stack không?
-7. DB syntax errors có bị coi nhầm là confirmed injection attack không?
-8. 4xx rejection có được phân biệt khỏi server availability failure?
+1. Are `DEBUG`/developer exception pages enabled?
+2. Does central exception mapping cleanly distinguish 400/401/403/404/422/429/5xx?
+3. Are raw error messages echoed into the body?
+4. Does logging include redaction + access control?
+5. Do unknown errors return a safe 500 while preserving audit correlation?
+6. If the error handler itself fails, can an alternate path expose stack traces?
+7. Are DB syntax errors mistaken for confirmed injection attacks?
+8. Are 4xx rejections distinguished from server availability failures?
 
-**Một error response generic không thay chứng minh query/worker không thực hiện unauthorized side effect**.
+**A generic error response does not prove a query/worker failed to execute an unauthorized side effect.**
 
-## 52. Logging configuration: hữu ích nhưng không thu thập mọi thứ
+## 52. Logging config: useful, yet do not collect everything
 
-Nên log các fields server-owned:
+Log server-owned fields:
 
 ```json
 {
@@ -1362,45 +1362,45 @@ Nên log các fields server-owned:
 }
 ```
 
-Không log mặc định:
+Do not log by default:
 
-- Full request body/response chứa PII.
+- Full request bodies/responses containing PII.
 - Raw Authorization headers/cookies.
 - Raw SQL bind values.
-- Complete XML/GraphQL/LLM context.
+- Complete XML/GraphQL/LLM contexts.
 - Session tokens/API keys.
-- Signed URLs hoặc query parameters chứa credentials.
-- Exception text làm metric label.
-- User-supplied CR/LF chưa encode.
+- Signed URLs or query parameters holding credentials.
+- Exception text as metric labels.
+- Unencoded user-supplied CR/LF characters.
 
-Cấu hình logging phải xem **formatter/exporter/collector/dashboard cuối cùng**, không chỉ code `logger.info`. Structured log fields có thể vẫn chứa raw values nếu interceptor tự attach toàn bộ payload.
+Logging configuration must examine the **final formatter/exporter/collector/dashboard**, not just `logger.info` calls. Structured log fields can still capture raw values if an interceptor attaches the entire payload automatically.
 
-## 53. Metrics và audit: kiểm coverage nhưng tránh cardinality
+## 53. Metrics and auditing: check coverage while avoiding cardinality explosion
 
-Theo dõi riêng:
+Track separately:
 
 - 4xx validation rejects.
 - 401/403 authn/authz.
 - Indeterminate policy outcomes.
 - 5xx/latency/saturation.
 - SQL/NoSQL parser/query errors.
-- WAF blocks ở edge.
+- Edge WAF blocks.
 - XML DTD rejects.
 - Template compilation failures.
 - Tool policy denials.
 - DB role permission errors.
 - Telemetry drops/exporter health.
 
-Metrics labels nên là **bounded categories** (`routeId`, `errorClass`, `version`), không raw path, userId, token, SQL string.
+Metric labels should use **bounded categories** (`routeId`, `errorClass`, `version`), not raw paths, userIds, tokens, or SQL strings.
 
-Một fail-closed policy có thể làm 503 tăng khi policy engine outage; đó là **availability incident nhưng security enforcement đúng** nếu protected side effect không diễn ra.
+A fail-closed policy can spike 503s during a policy engine outage; that is an **availability incident with proper security enforcement** provided protected side effects do not happen.
 
-## 54. Dependency versions, framework defaults và supply chain
+## 54. Dependency versions, framework defaults, and supply chain
 
-Một cấu hình “an toàn” phụ thuộc:
+A "secure" configuration depends on:
 
 - Framework version.
-- Parser/security middleware version.
+- Parser/security middleware versions.
 - Runtime/JVM/.NET/Python/Node behavior.
 - Transitive libraries.
 - Proxy and gateway versions.
@@ -1410,37 +1410,37 @@ Một cấu hình “an toàn” phụ thuộc:
 
 Review:
 
-1. Chốt/pin dependencies phù hợp release process.
-2. Quét vulnerability advisories và supported versions.
-3. Có upgrade cadence/risk ownership.
-4. Đọc migration notes về **changed defaults**.
-5. Test unknown-field/duplicate-key/URL parser/cookie behaviors sau upgrade.
-6. Kiểm deprecated options còn thực sự có hiệu lực không.
-7. Không để một middleware bị removed silently trong dependency bump.
-8. Kiểm artifact integrity và quyền download packages.
-9. Có rollback plan và regression suite.
+1. Lock/pin dependencies per the release process.
+2. Scan vulnerability advisories and supported versions.
+3. Maintain an upgrade cadence and risk ownership.
+4. Read migration notes about **changed defaults**.
+5. Test unknown-field/duplicate-key/URL parser/cookie behaviors after upgrading.
+6. Verify deprecated options actually remain in effect.
+7. Ensure no middleware gets removed silently during a dependency bump.
+8. Verify artifact integrity and package download permissions.
+9. Maintain a rollback plan and regression suite.
 
-**Không chép nguyên một config snippet giữa major versions mà không xác minh API và semantic mới**.
+**Never copy a config snippet verbatim across major versions without verifying the new API and semantics.**
 
-## 55. Default drift: cùng tên option nhưng hành vi đổi
+## 55. Default drift: same option name, changed behavior
 
-Khi nâng framework:
+When upgrading a framework:
 
-- Default JSON/body size limit có thể đổi.
-- Parser có thể nhận/thải một encoding khác.
-- Cookies/SameSite/scheme detection có behavior khác.
-- HTML templates có autoescape khác khi chuyển engine.
-- Security filter order/router matching có thay đổi.
-- XML parser provider/JAXP feature support có khác.
-- CORS default hoặc error mapping có thay đổi.
-- Trust proxy handling có khác khi topology đổi.
-- DB driver placeholder syntax hoặc raw-query wrappers có thay đổi.
+- Default JSON/body size limits may change.
+- Parsers may accept/reject a different encoding.
+- Cookies/SameSite/scheme detection may behave differently.
+- HTML templates may autoescape differently across engines.
+- Security filter ordering/router matching may change.
+- XML parser provider/JAXP feature support may differ.
+- CORS defaults or error mappings may change.
+- Trust proxy handling may change when topology changes.
+- DB driver placeholder syntax or raw-query wrappers may change.
 
-Cần có **behavioral tests trên phiên bản mới**, không chỉ kiểm config key tồn tại. Test should fail nếu security-critical option bị ignore hoặc route chuyển sang permissive default.
+Run **behavioral tests on the new version**, not merely checking that a config key exists. Tests should fail if a security-critical option is ignored or a route shifts to a permissive default.
 
-## 56. Startup validation: phát hiện cấu hình nguy hiểm sớm
+## 56. Startup validation: catching dangerous configs early
 
-Một startup validator có thể kiểm:
+A startup validator can check:
 
 ```text
 production requires:
@@ -1455,51 +1455,51 @@ production requires:
   mandatory security middleware registered
 ```
 
-Nhưng startup checks là **policy assertions** và có thể khác deployment. Ví dụ một service không đứng sau reverse proxy có thể đặt proxy trust disabled, không yêu cầu một subnet.
+However, startup checks are **policy assertions** and can vary by deployment. For example, a service not sitting behind a reverse proxy may explicitly disable proxy trust rather than requiring a subnet.
 
-Khi không xác minh được security-critical setting, nên **fail startup** hoặc chặn protected capability theo thiết kế được duyệt; không âm thầm chuyển sang permissive default.
+When a security-critical setting cannot be verified, **fail startup** or block protected capabilities per approved design; never silently switch to a permissive default.
 
-## 57. Policy-as-code cho cấu hình
+## 57. Policy-as-code for configuration
 
-Một repository có thể lưu policy mô tả:
+A repository can store policies asserting:
 
-- Production không bật debug page.
-- Không chấp nhận origin wildcard với credentialed CORS.
-- Không dùng wildcard trusted proxies trong topology nhạy cảm.
-- Không cho container chạy privileged khi không cần.
-- Không expose metrics/admin/debug routes public.
-- Không cấp DB root account cho app.
-- Không cho network egress không kiểm soát tới metadata/private endpoints.
-- Không đưa secrets vào ConfigMaps/source.
-- Không dùng arbitrary type deserialization.
-- Không tắt authorization khi dependency lỗi.
+- Production does not enable debug pages.
+- Wildcard origins are disallowed with credentialed CORS.
+- Wildcard trusted proxies are disallowed in sensitive topologies.
+- Containers do not run privileged unnecessarily.
+- Metrics/admin/debug routes are not exposed publicly.
+- Apps are never granted DB root accounts.
+- Uncontrolled network egress to metadata/private endpoints is forbidden.
+- Secrets are absent from ConfigMaps/source.
+- Arbitrary type deserialization is forbidden.
+- Authorization cannot be disabled when dependencies fail.
 
-Có thể thực thi bằng policy engine cho YAML/IaC/Kubernetes/manifests phù hợp. **Policy-as-code phải có tests chống false positives và bypass**, và kiểm running deployment chứ không chỉ static YAML.
+Policies can be enforced via an appropriate policy engine for YAML/IaC/Kubernetes/manifests. **Policy-as-code must have tests against false positives and bypasses**, and inspect running deployments rather than static YAML alone.
 
-## 58. Kiểm thử black-box: từ setting đến hành vi
+## 58. Black-box testing: from settings to behavior
 
-Một bảng đơn giản:
+A simple matrix:
 
-| Cấu hình / contract | Test input | Oracle |
+| Configuration / contract | Test input | Oracle |
 |---|---|---|
-| Body cap | Body vượt limit | Reject trước query/worker |
-| Unknown fields | JSON có field lạ | 400/422 theo contract |
-| Duplicate keys | Duplicate security-critical JSON key | Reject trong parser nếu policy yêu cầu |
-| Debug disabled | Trigger safe exception | Generic error, không stack |
-| Authz default deny | Protected route không token | Không side effect |
-| Policy outage | Stub returns Indeterminate | Không protected action |
-| XML DTD disabled | Dummy DOCTYPE XML | Reject/no resolver calls |
-| Template autoescape | Plain text chứa `<`/`>` | DOM text, không active markup |
-| Upload path | Filename chứa separator | Server-owned storage key |
+| Body cap | Body exceeding limit | Rejected before query/worker |
+| Unknown fields | JSON with unknown field | 400/422 per contract |
+| Duplicate keys | Duplicate security-critical JSON key | Rejected in parser if policy requires |
+| Debug disabled | Trigger safe exception | Generic error, no stack trace |
+| Authz default deny | Protected route without token | No side effect |
+| Policy outage | Stub returns Indeterminate | No protected action |
+| XML DTD disabled | Dummy DOCTYPE XML | Rejected/no resolver calls |
+| Template autoescape | Plain text with `<`/`>` | DOM text, no active markup |
+| Upload path | Filename with separator | Server-owned storage key |
 | URL egress | Redirect to unapproved test host | No connection to unapproved destination |
-| DB role least privilege | Restricted test operation | Permission denied, không admin fallback |
-| Proxy trust | Fake forwarded header from untrusted source | Không thay trusted scheme/IP/host |
+| DB role least privilege | Restricted test operation | Permission denied, no admin fallback |
+| Proxy trust | Fake forwarded header from untrusted source | Does not alter trusted scheme/IP/host |
 
-**Test nên kiểm side effects** bằng spies/fake repositories/DB fixtures, không chỉ HTTP status code.
+**Tests should inspect side effects** using spies/fake repositories/DB fixtures, not just HTTP status codes.
 
-## 59. Ví dụ pytest: validation reject không chạm repository
+## 59. pytest example: validation rejection does not touch repository
 
-Ví dụ FastAPI-style integration test với fixtures do ứng dụng tạo:
+FastAPI-style integration test example using application-created fixtures:
 
 ```python
 from unittest.mock import AsyncMock
@@ -1525,13 +1525,13 @@ async def test_unknown_field_rejected_before_repo(
     repo_stub.search.assert_not_awaited()
 ```
 
-Các fixtures `api_client`/`repo_stub` là application-specific. Trong hệ thật cần đảm bảo `repo_stub` được inject vào dependency được handler sử dụng, không phải mock một object khác. Test còn cần authn fixture hợp lệ nếu route protected.
+`api_client`/`repo_stub` fixtures are application-specific. In a real system, ensure `repo_stub` is injected into the dependency actually used by the handler, rather than mocking an unrelated object. The test also needs valid authn fixtures if the route is protected.
 
-**Reject unknown field được coi là bảo vệ thành công chỉ khi request không lọt qua một sink khác**.
+**Rejecting an unknown field counts as successful protection only when the request cannot slip through another sink.**
 
-## 60. Ví dụ Node.js: parser/schema failure có test side effect
+## 60. Node.js example: parser/schema failure tests check side effects
 
-Sketch với test runner:
+Sketch with test runner:
 
 ```javascript
 const test = require("node:test");
@@ -1564,11 +1564,11 @@ test("untrusted sort does not create SQL fragment", () => {
 });
 ```
 
-Đây là unit test allowlist; **chưa xác minh middleware order, query driver bindings, CORS/cookies/proxy hoặc authz**. Cần integration tests thực cho những phần đó.
+This is an allowlist unit test; **it does not yet verify middleware order, query driver bindings, CORS/cookies/proxies, or authz**. Real integration tests are needed for those parts.
 
-## 61. Java/Spring tests: thứ tự security filters và DTO
+## 61. Java/Spring tests: security filter order and DTOs
 
-Test với MockMvc hoặc integration test stack phù hợp:
+Test with MockMvc or an appropriate integration test stack:
 
 ```text
 Given:
@@ -1596,127 +1596,127 @@ Then:
   no protected side effect
 ```
 
-Lưu ý trong nhiều framework, 401/403 có thể phụ thuộc exception translation/auth mechanism. **Điều không thể thay đổi là protected action không được thực hiện trái quyền**, không phải một status code cố định cho mọi deployment.
+Note that in many frameworks, 401 vs 403 depends on exception translation/auth mechanisms. **The invariant is that protected actions must never execute without authority**, rather than a single fixed status code across every deployment.
 
-## 62. Property-based và metamorphic tests
+## 62. Property-based and metamorphic tests
 
-Property hữu ích:
+Useful properties:
 
-- Mọi string được validator chấp nhận chỉ là **DB bound value**.
-- Mọi unknown sort field bị reject hoặc map theo server enum; không tạo new query identifier.
-- Đổi thứ tự JSON object fields không thay meaning khi protocol định nghĩa object order irrelevant.
-- Thay biểu diễn Unicode tương đương chỉ giữ identity nếu business canonicalization policy quy định.
-- Đổi raw client `tenant` không thể đổi verified tenant của action.
-- Đổi header `X-Forwarded-For` từ direct untrusted connection không thay principal.
-- Cùng URL được parser/gateway canonicalize nhất quán hoặc reject.
-- Policy Indeterminate không cho protected action.
-- Body vượt limit không tạo DB/job/file side effect.
-- HTTP errors không làm raw payload xuất hiện trong logs.
+- Every string accepted by a validator becomes only a **DB bound value**.
+- Every unknown sort field is rejected or mapped via a server enum; none creates a new query identifier.
+- Reordering JSON object fields does not change meaning when the protocol defines object order as irrelevant.
+- Swapping equivalent Unicode representations preserves identity only if business canonicalization policy specifies it.
+- Changing raw client `tenant` cannot alter the action's verified tenant.
+- Changing `X-Forwarded-For` from a direct untrusted connection does not alter the principal.
+- The same URL is canonicalized identically by parser and gateway or rejected.
+- Policy Indeterminate prevents any protected action.
+- Oversized bodies produce no DB/job/file side effects.
+- HTTP errors never cause raw payloads to appear in logs.
 
-Từ **property** và **test oracle**, sinh bounded cases với Hypothesis/fast-check/fuzz harness nếu phù hợp. Không đưa random payload không giới hạn vào production.
+From **properties** and **test oracles**, generate bounded cases with Hypothesis/fast-check/fuzz harnesses when suitable. Never send unbounded random payloads against production.
 
-## 63. Fuzz protocol/config boundaries trong sandbox
+## 63. Fuzzing protocol/config boundaries in a sandbox
 
-Các nhóm cần kiểm:
+Categories to check:
 
 - HTTP header CR/LF, duplicate critical headers.
-- Query percent encoding, plus/space và encoded delimiters.
-- JSON duplicate keys, wrong types và nesting.
-- XML malformed/DTD/depth.
+- Query percent encoding, plus/space, and encoded delimiters.
+- JSON duplicate keys, wrong types, and nesting.
+- Malformed/DTD/deep XML.
 - Multipart filenames/boundaries/truncation.
-- WebSocket action trước auth.
+- WebSocket actions before auth.
 - gRPC unknown/oversized fields.
 - GraphQL complexity/aliases/field authorization.
-- URL redirect/DNS classification tới **dummy local endpoints**.
-- Unicode normalization khác nhau giữa layers.
+- URL redirects/DNS classification toward **dummy local endpoints**.
+- Differing Unicode normalization across layers.
 
-Mục tiêu: thấy một parser/guard **diễn giải khác** với consumer hoặc một lỗi tạo bypass. Mismatch chưa tự chứng minh exploit; phải xác minh resource/action và side effects.
+Goal: find where one parser/guard **interprets input differently** from a consumer or where an error enables bypass. A mismatch does not prove exploitability on its own; verify the resource/action and side effects.
 
 ## 64. Configuration drift detection
 
-Một production deployment có thể bị lệch so với Git vì:
+A production deployment can drift from Git because of:
 
-- Manual hotfix.
-- Env variable không versioned.
-- Replica được deploy từ image cũ.
-- Sidecar/proxy config chưa cập nhật.
-- Platform default thay đổi.
-- Feature flag bật theo user cohort.
-- Database grants không được apply/rollback đồng bộ.
-- Secret rotation cập nhật thiếu region.
-- CSP/template setting khác giữa services.
+- Manual hotfixes.
+- Unversioned env variables.
+- Replicas deployed from old images.
+- Unupdated sidecar/proxy configs.
+- Changed platform defaults.
+- Feature flags enabled per user cohort.
+- Database grants not applied/rolled back in sync.
+- Secret rotations missing a region.
+- CSP/template settings differing across services.
 
-Cần:
+Requirements:
 
-1. So source-of-truth với effective config **đã che secrets**.
-2. Gắn deployment/config policy version vào telemetry.
-3. Kiểm tất cả replicas/regions hoặc đại diện có căn cứ.
-4. Báo khác biệt security-critical đúng owner.
-5. Có rollback và exception expiry.
-6. Không tự in/đồng bộ raw secrets vào logs.
-7. Kiểm end-to-end behavior sau reconciliation.
-8. Ghi audit thay đổi config.
+1. Compare source-of-truth with **redacted** effective config.
+2. Attach deployment/config policy versions to telemetry.
+3. Check all replicas/regions or a justified representative sample.
+4. Route security-critical differences to the right owner.
+5. Maintain rollback and exception expiry.
+6. Never auto-print/sync raw secrets into logs.
+7. Verify end-to-end behavior after reconciliation.
+8. Audit configuration changes.
 
-**Một tệp YAML đúng chưa có nghĩa mọi process production đang thực thi tệp đó**.
+**A correct YAML file does not mean every production process is executing that file.**
 
-## 65. Rollout: thay đổi cấu hình phải có canary và rollback
+## 65. Rollout: configuration changes require canary and rollback
 
-Một security setting mới có thể:
+A new security setting can:
 
-- Chặn client hợp lệ do API contract không tương thích.
-- Làm 400/422 tăng vì strict parser.
-- Làm 503 tăng do policy dependency.
-- Chặn third-party scripts khi CSP thay đổi.
-- Làm upload fail vì giảm giới hạn size.
-- Làm redirect/callback fail vì proxy TLS scheme sai.
-- Thay caching làm dữ liệu private bị xử lý khác.
+- Block valid clients due to API contract mismatch.
+- Spike 400/422 errors because of strict parsing.
+- Spike 503 errors due to policy dependencies.
+- Block third-party scripts when CSP changes.
+- Cause uploads to fail due to lowered size limits.
+- Break redirects/callbacks because of misconfigured proxy TLS scheme.
+- Alter caching so private data is handled differently.
 
-Kế hoạch rollout:
+Rollout plan:
 
-1. Mô tả rủi ro và expected behavior.
-2. Có automated tests trên staging tương đương production.
-3. Canary trên nhóm traffic có đủ coverage, với dữ liệu an toàn.
-4. Quan sát 4xx/5xx, latency, security rejections và data-safety signals.
-5. Không dùng `permitAll` hoặc bỏ validation để hạ error rate.
-6. Rollback về **last-known-good trusted configuration**, có approval/audit.
-7. Kiểm policy/resource constraints sau rollback.
-8. Theo dõi drift giữa replicas/config versions.
-9. Có owner, thời hạn và điều kiện kết thúc rollout.
+1. Document risks and expected behavior.
+2. Run automated tests in production-equivalent staging.
+3. Canary on traffic with sufficient coverage using safe data.
+4. Monitor 4xx/5xx, latency, security rejections, and data-safety signals.
+5. Never use `permitAll` or strip validation just to lower error rates.
+6. Roll back to a **last-known-good trusted configuration** with approval/audit.
+7. Verify policy/resource constraints after rollback.
+8. Monitor drift across replicas/config versions.
+9. Define owner, timeframe, and rollout completion criteria.
 
-**Một rollback an toàn không đồng nghĩa quay về phiên bản cũ có lỗ hổng**; cần đánh giá xem last-known-good có còn đạt yêu cầu bảo mật hiện tại không.
+**A safe rollback does not mean returning to an old vulnerable config**; evaluate whether last-known-good still meets current security requirements.
 
-## 66. Runbook khi cấu hình bảo mật gây incident
+## 66. Runbook when a security configuration causes an incident
 
-Khi hệ thống bất thường sau deploy config:
+When the system behaves abnormally after a config deploy:
 
-1. **Khoanh phạm vi:** môi trường, version, service, region, routes.
-2. **Kiểm effective state:** runtime settings, proxy config, authz policy version.
-3. **Kiểm telemetry health:** log exporter, metrics scrape, audit coverage.
-4. **Phân loại:** syntax/parser rejects, authz denies, policy indeterminate, 5xx.
-5. **Đo user impact:** affected actions/tenants, latency, backlog.
-6. **Xác định security invariants:** tài nguyên nào vẫn được bảo vệ?
-7. **Tìm change:** deploy, feature flag, secret rotation, policy migration.
-8. **Không fail open:** không bật unsafe parser hay global allow.
-9. **Khôi phục có kiểm soát:** fix/rollback trusted config với review.
-10. **Kiểm side effects:** DB transactions, export jobs, queue retries.
-11. **Bảo toàn evidence:** audit/version markers, không raw PII dump.
-12. **Chạy regression:** valid/invalid input, wrong tenant, policy unavailable.
+1. **Scope:** environment, version, service, region, routes.
+2. **Inspect effective state:** runtime settings, proxy config, authz policy version.
+3. **Check telemetry health:** log exporter, metrics scrape, audit coverage.
+4. **Classify:** syntax/parser rejects, authz denies, policy indeterminate, 5xx.
+5. **Measure user impact:** affected actions/tenants, latency, backlog.
+6. **Confirm security invariants:** which resources remain protected?
+7. **Locate change:** deploy, feature flag, secret rotation, policy migration.
+8. **Do not fail open:** never turn on unsafe parsers or global allow.
+9. **Controlled recovery:** fix/roll back to trusted config with review.
+10. **Verify side effects:** DB transactions, export jobs, queue retries.
+11. **Preserve evidence:** audit/version markers, no raw PII dump.
+12. **Run regression:** valid/invalid input, wrong tenant, policy unavailable.
 13. **Monitor recovery:** error ratios, no-data, security events.
-14. **Postmortem:** tại sao CI/drift detector bỏ sót, owner và deadline sửa.
+14. **Postmortem:** why CI/drift detection missed it, owner, and remediation deadline.
 
-**Mục tiêu là khôi phục an toàn, không chỉ làm dashboard chuyển màu xanh.**
+**The goal is safe recovery, not just turning dashboards green.**
 
-## 67. Case study 1: Express tin forwarded headers sai topology
+## 67. Case study 1: Express trusts forwarded headers in the wrong topology
 
-### Bối cảnh
+### Context
 
-Một Express service nằm sau một reverse proxy, nhưng cũng có thể được truy cập trực tiếp trên một network path phụ. Team bật:
+An Express service sits behind a reverse proxy, yet is also reachable directly over a secondary network path. The team enables:
 
 ```javascript
 app.set("trust proxy", true);
 ```
 
-Với cấu hình này, app có thể tin forwarded headers mà client tự khai trong topology không được bảo vệ đúng. Một số thành phần sử dụng `req.ip`/`req.protocol` cho audit, redirect hoặc rate limit.
+With this setting, the app may trust client-supplied forwarded headers in an unprotected topology. Several components rely on `req.ip`/`req.protocol` for auditing, redirects, or rate limiting.
 
 ### Dataflow
 
@@ -1730,78 +1730,78 @@ Untrusted client header
 
 ### Review/fix
 
-- Chặn đường trực tiếp tới app nếu kiến trúc yêu cầu.
-- Edge strip/overwrite forwarded headers từ clients.
-- Chọn trusted hops/subnet ranges phù hợp topology.
-- Không dùng client IP làm identity/authorization.
-- Có allowed hosts và trusted scheme policy.
-- Test forged header từ cả trusted và untrusted paths.
-- Kiểm secure cookies/HTTPS redirects và rate limiting.
-- Không chỉ kiểm setting tồn tại; test `req.ip` thực nhận identity từ hop nào.
+- Block direct paths to the app if architecture requires it.
+- Strip/overwrite client-sent forwarded headers at the edge.
+- Configure trusted hops/subnet ranges matching topology.
+- Never use client IP as identity/authorization.
+- Enforce allowed hosts and trusted scheme policies.
+- Test forged headers from both trusted and untrusted paths.
+- Check secure cookies/HTTPS redirects and rate limiting.
+- Never just verify the setting exists; test which hop `req.ip` actually resolves from.
 
-**Cấu hình `trust proxy` là một trust-boundary decision**, không phải mẹo sửa URL generation không cần review.
+**Configuring `trust proxy` is a trust-boundary decision**, not an unreviewed trick to fix URL generation.
 
-## 68. Case study 2: Django debug và raw template output
+## 68. Case study 2: Django debug and raw template output
 
-### Bối cảnh
+### Context
 
-Một Django app triển khai production với `DEBUG=True` do env override; đồng thời admin template sử dụng `mark_safe` trên trường mô tả do partner gửi.
+A Django app deploys to production with `DEBUG=True` via an env override; meanwhile an admin template uses `mark_safe` on a partner-submitted description field.
 
-### Hai rủi ro khác nhau
+### Two distinct risks
 
-- **Debug exposure:** lỗi app có thể hiển thị thông tin kỹ thuật/stack và configuration context không phù hợp public response.
-- **Output injection:** một text value được đánh dấu là safe HTML có thể trở thành active markup nếu không được sanitization/trust policy phù hợp.
+- **Debug exposure:** app errors can expose technical/stack information and configuration context inappropriate for public responses.
+- **Output injection:** a text value marked as safe HTML can become active markup without appropriate sanitization/trust policies.
 
 ### Review plan
 
-1. Xác minh effective `DEBUG=False` trên running instances.
-2. Kiểm `ALLOWED_HOSTS`/secret settings.
-3. Audit `mark_safe`, `safe` và custom template filters.
-4. Giữ autoescape cho HTML templates.
-5. Nếu chỉ cần text, không đánh dấu raw HTML safe.
-6. Nếu cần rich HTML, dùng content sanitizer được kiểm chứng theo policy.
-7. Test HTML output/DOM trên fixture text an toàn có dấu đặc biệt.
-8. Test generic error responses không lộ raw config/secrets.
-9. Kiểm logs/monitoring không chứa same sensitive stack data.
+1. Verify effective `DEBUG=False` across running instances.
+2. Check `ALLOWED_HOSTS`/secret settings.
+3. Audit `mark_safe`, `safe`, and custom template filters.
+4. Keep autoescape enabled for HTML templates.
+5. If only plain text is needed, never mark raw HTML safe.
+6. If rich HTML is required, use a policy-verified content sanitizer.
+7. Test HTML/DOM output with safe text fixtures containing special characters.
+8. Verify generic error responses leak no raw config/secrets.
+9. Verify logs/monitoring do not contain the same sensitive stack data.
 
-**Tắt debug không tự sửa XSS; bật autoescape không tự ngăn thông tin lộ từ debug error pages**.
+**Turning off debug does not fix XSS; enabling autoescape does not prevent leaks from debug error pages.**
 
-## 69. Case study 3: Spring/Jackson bỏ qua field đặc quyền
+## 69. Case study 3: Spring/Jackson drops privileged fields inconsistently
 
-### Bối cảnh
+### Context
 
-Endpoint cập nhật profile nhận DTO với `displayName`/`timezone`. Một controller khác lại map JSON raw fields sang persistence entity, trong đó có `isAdmin` và `tenantId`.
+A profile update endpoint accepts a DTO with `displayName`/`timezone`. Another controller maps raw JSON fields straight onto a persistence entity containing `isAdmin` and `tenantId`.
 
-Một team bật setting reject unknown properties và cho rằng đã chặn mass assignment.
+A team enables rejecting unknown properties and assumes mass assignment is blocked.
 
-### Chỗ cần review
+### Places to review
 
-- Cả hai endpoints có dùng cùng runtime DTO không?
-- Custom ObjectMapper/`JsonNode`/Map route có bỏ setting không?
-- Controller có lấy raw request fields rồi copy lên entity không?
-- DTO chỉ chứa các fields được phép edit?
-- Authorization cho target user/resource có đúng không?
-- Persistence update có field-level allowlist?
-- Unknown fields policy có được test với JSON arrays/nested objects?
-- Duplicate JSON keys có bị parser gộp trước validation?
-- Error handler có fallback raw mapping không?
+- Do both endpoints use the same runtime DTO?
+- Does a custom ObjectMapper/`JsonNode`/Map route bypass the setting?
+- Does the controller copy raw request fields onto the entity?
+- Does the DTO include only editable fields?
+- Is authorization for the target user/resource accurate?
+- Does persistence update enforce a field-level allowlist?
+- Is the unknown-fields policy tested with JSON arrays/nested objects?
+- Are duplicate JSON keys collapsed by the parser before validation?
+- Does error handling fall back to raw mapping?
 
 ### Tests
 
-- Body thêm `isAdmin`/`tenantId` → reject/ignore theo contract, nhưng **không nâng quyền**.
-- Different tenant profile ID → deny.
-- Valid displayName update → success.
-- Controller và direct service call có common authorization.
-- Audit ghi actor từ verified principal.
-- DB write spy xác nhận chỉ allowed columns thay đổi.
+- Body adding `isAdmin`/`tenantId` → rejected/ignored per contract, **no privilege escalation**.
+- Different tenant profile ID → denied.
+- Valid displayName update → succeeds.
+- Both controller and direct service calls share authorization.
+- Audit records actor from verified principal.
+- DB write spy confirms only allowed columns changed.
 
-**Một JSON deserialization setting không cứu được code tự map raw object vào entity hoặc thiếu per-resource authorization.**
+**A JSON deserialization setting cannot save code that manually maps raw objects onto entities or lacks per-resource authorization.**
 
-## 70. Case study 4: XML parser an toàn ở API nhưng worker dùng parser khác
+## 70. Case study 4: Safe XML parser at API while worker uses a different parser
 
-### Bối cảnh
+### Context
 
-Một API import XML đã disable DTD/external entities. Tuy nhiên worker nhận cùng XML qua queue rồi dùng một XML library khác có cấu hình mặc định.
+An XML import API disables DTD/external entities. However, a worker receives the same XML over a queue and parses it using a different XML library with default settings.
 
 ### Dataflow
 
@@ -1815,23 +1815,23 @@ Untrusted partner XML
 
 ### Fix
 
-- Có shared parser policy/approved library cho mọi ingestion paths.
-- Chỉ lưu validated typed representation khi phù hợp, hoặc worker **re-parse an toàn** trước khi xử lý raw bytes.
-- DTD/external resource access bị disable/reject ở mọi parser.
-- Kiểm XML bytes/depth/entities limits.
-- XPath dùng fixed expression/variables.
-- XSLT/XInclude/URI resolvers được hạn chế riêng.
-- Test worker trực tiếp với dummy DOCTYPE, không dùng network/file thật.
-- Queue failure path không fallback permissive parser.
-- Logs không chứa raw XML/partner credentials.
+- Enforce a shared parser policy/approved library across all ingestion paths.
+- Store only a validated typed representation when appropriate, or ensure the worker **re-parses safely** before touching raw bytes.
+- Disable/reject DTD/external resource access in every parser.
+- Enforce XML byte/depth/entity limits.
+- Use fixed expressions/variables for XPath.
+- Restrict XSLT/XInclude/URI resolvers separately.
+- Test the worker directly with dummy DOCTYPE without hitting real network/files.
+- Ensure queue failure paths never fall back to a permissive parser.
+- Ensure logs exclude raw XML/partner credentials.
 
-**Đã kiểm một parser không chứng minh tất cả consumers của cùng dữ liệu đã an toàn**.
+**Auditing one parser does not prove every consumer of the same data is safe.**
 
 ## 71. Case study 5: ORM raw-query compatibility fallback
 
-### Bối cảnh
+### Context
 
-Một phiên bản ORM mới thay đổi hành vi query builder. Một legacy mode để “giảm errors” tự dựng SQL khi prepared query ném exception.
+A new ORM version changes query-builder behavior. A legacy compatibility mode meant to "reduce errors" constructs SQL dynamically whenever a prepared query throws an exception.
 
 ```text
 Prepared query fails
@@ -1845,63 +1845,63 @@ Raw SQL execution
 
 ### Review/fix
 
-1. Xác định mọi raw-query call sites.
-2. Không dùng string concatenation fallback.
-3. Chọn server-owned sort/column mappings.
-4. Bind tất cả scalar values qua driver.
-5. Query lỗi trả generic 5xx/appropriate error và không mở rộng scope.
-6. Xem DB role least privilege và tenant predicates.
-7. Pin/upgrade ORM version sau regression tests.
-8. Test prepared-query exception không tạo một query rộng khác.
-9. Giám sát SQLSTATE, raw query family IDs, latency sau rollout.
-10. Không hiển thị SQL/bind values cho client.
+1. Locate all raw-query call sites.
+2. Remove string-concatenation fallbacks.
+3. Use server-owned sort/column mappings.
+4. Bind all scalar values through the driver.
+5. Failed queries return a generic 5xx/appropriate error without widening scope.
+6. Audit DB role least privilege and tenant predicates.
+7. Pin/upgrade the ORM version after regression tests.
+8. Test that prepared-query exceptions do not generate a broader query.
+9. Monitor SQLSTATE, raw query family IDs, and latency after rollout.
+10. Never show SQL/bind values to clients.
 
-**Giảm tỷ lệ lỗi bằng việc bỏ parameterization là chuyển availability regression thành injection vulnerability.**
+**Reducing error rates by dropping parameterization converts an availability regression into an injection vulnerability.**
 
-## 72. Case study 6: Tool policy mất tác dụng khi environment flag đổi
+## 72. Case study 6: Tool policy rendered ineffective by environment flag override
 
-### Bối cảnh
+### Context
 
-Một agent hỗ trợ báo cáo sử dụng LLM + API tools. Ở staging, tool policy được bật, nhưng production có một feature flag `TOOL_AUTHZ_ENABLED=false` từ legacy config override.
+A reporting assistant agent uses an LLM + API tools. In staging, tool policy is enabled, yet production carries a feature flag `TOOL_AUTHZ_ENABLED=false` from a legacy config override.
 
-Khi model đọc tài liệu bên ngoài, nó có thể đề xuất hành động không phù hợp. Nếu execution gateway cũng bypass authz, đây là **authority-flow failure**.
+When the model reads an external document, it can propose inappropriate actions. If the execution gateway also bypasses authz, this becomes an **authority-flow failure**.
 
 ### Fix
 
-- Tool authorization phải là bắt buộc cho protected actions.
-- Startup validation reject production nếu mandatory guard bị disable.
-- Verified user/action/resource/destination từ trusted context.
-- Model arguments chỉ là proposed data, không là grant.
-- Kết hợp confirmation policy nếu action nhạy cảm.
-- Bounded tool call counts/side effects.
-- Logs redact tool inputs/outputs có secrets.
-- Tests: forged tool arguments và policy timeout không tạo action.
-- Check effective flag trên mọi deployment và audit changes.
+- Tool authorization must be mandatory for protected actions.
+- Startup validation rejects production boot if mandatory guards are disabled.
+- Verified user/action/resource/destination come from trusted context.
+- Model arguments are only proposed data, never a grant.
+- Combine with a confirmation policy for sensitive actions.
+- Bound tool call counts/side effects.
+- Redact secrets from logged tool inputs/outputs.
+- Tests: forged tool arguments and policy timeouts execute no action.
+- Check effective flags across all deployments and audit changes.
 
-**Không dựa vào lời hứa của prompt hoặc config flag ở UI để thay guard tại tool executor**.
+**Do not rely on prompt promises or UI-level config flags to replace guards at the tool executor.**
 
-## 73. Case study 7: CSP thay đổi nhưng client vẫn dùng raw HTML
+## 73. Case study 7: CSP changes while client still uses raw HTML
 
-### Bối cảnh
+### Context
 
-Một web app triển khai CSP nghiêm ngặt, nhưng code cũ vẫn đưa user content vào `innerHTML`. Một số browsers/CSP modes có thể chặn vài kiểu execution, nhưng HTML markup vẫn bị diễn giải, và policy có thể bị nới cho compatibility.
+A web app deploys a strict CSP, yet legacy code still inserts user content into `innerHTML`. Some browsers/CSP modes may block certain execution vectors, yet HTML markup is still parsed and policies often get loosened for compatibility.
 
 ### Review
 
-- Dùng `textContent` hoặc safe framework text rendering khi nội dung là plain text.
-- Rich HTML phải qua sanitizer chính sách cụ thể.
-- Không dùng unsafe inline/Trusted Types bypass để “tắt lỗi”.
-- CSP là defense-in-depth, không thay context encoding.
-- URL-bearing attributes cần allowed schemes/origins.
-- CSP reports có privacy/retention controls.
-- Test DOM kết quả, không chỉ test header có mặt.
-- Test downgrade/cross-browser fallback.
+- Use `textContent` or safe framework text rendering for plain text.
+- Rich HTML must pass through a policy-specific sanitizer.
+- Never use unsafe-inline or Trusted Types bypasses to "silence errors."
+- CSP is defense-in-depth, not a replacement for context encoding.
+- URL-bearing attributes require allowed schemes/origins.
+- CSP reports require privacy/retention controls.
+- Test the resulting DOM, not merely header presence.
+- Test downgrade/cross-browser fallbacks.
 
-**Một CSP header tốt không chứng minh app đã loại bỏ DOM XSS sinks nguy hiểm**.
+**A good CSP header does not prove the app has eliminated dangerous DOM XSS sinks.**
 
-## 74. Worksheet: ghi nhận một cấu hình để review
+## 74. Worksheet: documenting a configuration for review
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Service/environment | `orders-api/production` |
 | Framework/runtime | `FastAPI + Python, version pinned` |
@@ -1916,199 +1916,199 @@ Một web app triển khai CSP nghiêm ngặt, nhưng code cũ vẫn đưa user 
 | Remaining risk | `Duplicate raw JSON keys not yet checked` |
 | Action | `Implement duplicate-key parser policy if required` |
 
-Mục đích worksheet là **gắn một setting với một behavior có thể kiểm chứng**, thay vì liệt kê nhiều checkbox không có chứng cứ.
+The worksheet's purpose is to **tie each setting to a verifiable behavior**, rather than listing unverified checkboxes.
 
-## 75. Mẫu nhận xét code/config review
+## 75. Sample code/config review comments
 
-Một nhận xét chưa đủ:
+An insufficient comment:
 
-> “Cấu hình chưa bảo mật, bật strict mode.”
+> "Configuration is insecure, enable strict mode."
 
-Nhận xét có ích:
+A useful comment:
 
-> “Endpoint `/api/orders/search` dùng Express JSON parser nhưng chưa có runtime schema reject unknown fields; handler đưa `req.body.filter` trực tiếp vào NoSQL query. `strict:true` của body parser không chặn nested operator objects. Đề nghị tạo DTO allowlisted, build filter từ các scalar fields và tenant lấy từ verified principal. Thêm integration test unknown nested object → 422/400 và `collection.find` không được gọi.”
+> "Endpoint `/api/orders/search` uses the Express JSON parser without a runtime schema rejecting unknown fields; the handler passes `req.body.filter` directly into the NoSQL query. The body parser's `strict:true` does not block nested operator objects. Recommend creating an allowlisted DTO, building filters from scalar fields, and reading tenant from the verified principal. Add an integration test verifying unknown nested objects → 422/400 and `collection.find` is not called."
 
-Một finding nên có:
+A finding should include:
 
 - Config/framework/version.
-- Nguồn input và sink.
-- Setting có hiệu lực thực hoặc thiếu điều kiện.
-- Security invariant bị vi phạm.
-- Hậu quả có căn cứ và confidence.
-- Fix ở đúng boundary.
-- Test và rollout/rollback criteria.
+- Input source and sink.
+- Actual effective setting or missing condition.
+- Violated security invariant.
+- Substantiated consequence and confidence.
+- Fix at the right boundary.
+- Tests and rollout/rollback criteria.
 
-**Không gọi “đã bị khai thác” khi chỉ tìm thấy một config gap chưa có chứng cứ outcome.**
+**Do not label something "exploited" when only an unverified config gap has been found.**
 
-## 76. Ma trận review theo framework
+## 76. Framework review matrix
 
-| Stack | Điểm kiểm chính | Điều không được giả định |
+| Stack | Key checkpoints | What must never be assumed |
 |---|---|---|
-| Django | DEBUG, allowed hosts, proxy, CSRF, templates, ORM, uploads | ORM/autoescape luôn bao phủ mọi raw path |
-| Flask/Jinja | JSON parsing, sessions, Jinja autoescape, routing, extensions | Tất cả template strings được trusted |
-| FastAPI/Starlette | Pydantic schema, dependencies, ASGI/proxy limits | Type annotations = authz và body cap |
+| Django | DEBUG, allowed hosts, proxy, CSRF, templates, ORM, uploads | ORM/autoescape cover every raw path |
+| Flask/Jinja | JSON parsing, sessions, Jinja autoescape, routing, extensions | All template strings are trusted |
+| FastAPI/Starlette | Pydantic schemas, dependencies, ASGI/proxy limits | Type annotations = authz and body cap |
 | Express/Node | Middleware order, trust proxy, JSON body, Helmet, sessions | `express.json` = strict domain validation |
-| NestJS | Validation pipes, guards, interceptors, DTO transformation | Decorators bảo vệ mọi direct worker calls |
+| NestJS | Validation pipes, guards, interceptors, DTO transformations | Decorators protect direct worker calls |
 | Spring Boot | SecurityFilterChain, Jackson, controllers, JPA/native SQL | `authenticated()` = per-object permission |
-| ASP.NET Core | Forwarded headers, JSON options, authz policies, MVC/minimal API | Một JsonOptions config áp cho mọi pipeline |
-| Rails | Strong Parameters, escaping, sessions, CSRF, ActiveRecord raw SQL | Strong Parameters bảo vệ raw SQL/HTML |
-| Go frameworks | HTTP parser, middleware, context deadlines, template, exec | Stdlib tự kiểm tenant/resource |
-| GraphQL/gRPC | Operation/stream limits, schema/field authz | Transport validation thay resolver/tool guards |
+| ASP.NET Core | Forwarded headers, JSON options, authz policies, MVC/minimal API | One JsonOptions config covers every pipeline |
+| Rails | Strong Parameters, escaping, sessions, CSRF, ActiveRecord raw SQL | Strong Parameters protect raw SQL/HTML |
+| Go frameworks | HTTP parser, middleware, context deadlines, templates, exec | Stdlib checks tenant/resource automatically |
+| GraphQL/gRPC | Operation/stream limits, schema/field authz | Transport validation replaces resolver/tool guards |
 
-Mỗi entry chỉ là **điểm bắt đầu**; phải xác minh actual version, custom plugins, deployment topology và side effects.
+Each entry is only a **starting point**; actual versions, custom plugins, deployment topology, and side effects must be verified.
 
-## 77. Ưu tiên remediation theo khả năng gây hại
+## 77. Remediation prioritization by harm potential
 
-Gợi ý:
+Suggestions:
 
-**Ưu tiên cao trước** khi:
+**Prioritize high first** when:
 
-- Production protected routes chạy không authorization.
-- App DB role có admin privileges không cần thiết và raw SQL path reachable.
-- Tool executor nhận model output thành action không kiểm quyền.
-- XML untrusted input có external file/network resolution capability.
-- Untrusted URL fetch có thể reach internal/metadata destinations.
-- Debug/error logging đang lộ credentials hoặc sensitive data.
-- Multi-tenant cache/query scope bị cấu hình nhầm.
+- Production protected routes run without authorization.
+- App DB roles hold unnecessary admin privileges alongside reachable raw SQL paths.
+- Tool executors turn model output into actions without permission checks.
+- Untrusted XML input has external file/network resolution enabled.
+- Untrusted URL fetches can reach internal/metadata destinations.
+- Debug/error logging exposes credentials or sensitive data.
+- Multi-tenant cache/query scopes are misconfigured.
 
-**Đồng thời xử lý**:
+**Address in parallel**:
 
-- Size/depth/time limits không rõ.
-- CORS/CSRF/cookie policy sai theo auth model.
-- Template autoescape/sanitizer bypass.
-- Unknown-field/duplicate-key parsing contract chưa nhất quán.
-- Log labels raw/high-cardinality hoặc thiếu audit provenance.
-- Production config drift không được phát hiện.
+- Unclear size/depth/time limits.
+- CORS/CSRF/cookie policies misaligned with auth model.
+- Template autoescape/sanitizer bypasses.
+- Inconsistent unknown-field/duplicate-key parsing contracts.
+- Raw/high-cardinality log labels or missing audit provenance.
+- Undetected production config drift.
 
-Severity phải xét actual reachability, assets, quyền và test evidence; không đánh giá bằng số lượng flags “tắt” đơn thuần.
+Severity must consider actual reachability, assets, privileges, and test evidence — never just counting "off" flags.
 
-## 78. Hiểu nhầm thường gặp
+## 78. Common misconceptions
 
-### “Đã bật strict JSON nên không thể NoSQL injection”
+### "Strict JSON is enabled, so NoSQL injection is impossible"
 
-Không. Strict JSON grammar không ngăn raw nested object được dùng làm NoSQL query operator tree.
+No. Strict JSON grammar does not stop a raw nested object from acting as a NoSQL query operator tree.
 
-### “Có ORM là đã có prepared statements cho mọi query”
+### "Using an ORM means all queries use prepared statements"
 
-Không. Raw/native queries và dynamic identifiers phải review riêng.
+No. Raw/native queries and dynamic identifiers must be reviewed separately.
 
-### “CSP tốt nghĩa là không thể XSS”
+### "A good CSP means XSS is impossible"
 
-Không. Output/DOM sinks vẫn phải encode/sanitize đúng context.
+No. Output/DOM sinks must still be encoded/sanitized for their context.
 
-### “Tắt debug là đủ để production an toàn”
+### "Disabling debug is enough to secure production"
 
-Không. Secrets, authz, parser, SQL/NoSQL và network vẫn cần kiểm.
+No. Secrets, authz, parsers, SQL/NoSQL, and network paths still need inspection.
 
-### “Chỉ cần đặt `trust proxy=true` khi sau load balancer”
+### "Just set `trust proxy=true` behind a load balancer"
 
-Không. Phải khớp proxy hops/subnets và chặn direct untrusted paths.
+No. Proxy hops/subnets must match topology and direct untrusted paths must be blocked.
 
-### “CORS chính là authorization”
+### "CORS is authorization"
 
-Không. CORS chủ yếu là browser sharing policy; API vẫn phải kiểm identity/resource quyền.
+No. CORS is primarily a browser sharing policy; APIs still need identity/resource checks.
 
-### “Bật CSRF chống SQL injection”
+### "Enabling CSRF prevents SQL injection"
 
-Không. CSRF và injection giải quyết hai ranh giới khác nhau.
+No. CSRF and injection address two separate boundaries.
 
-### “Framework mặc định an toàn ở mọi version”
+### "Framework defaults are safe in every version"
 
-Không. Defaults có thể đổi hoặc bị custom middleware/plugins bypass.
+No. Defaults can change or be bypassed by custom middleware/plugins.
 
-### “Một YAML đúng chứng minh production đang dùng nó”
+### "A valid YAML file proves production is using it"
 
-Không. Runtime overrides, feature flags, replicas và platform settings có thể khác.
+No. Runtime overrides, feature flags, replicas, and platform settings can differ.
 
-### “Đã parameterize SQL nên kết quả luôn đúng tenant”
+### "SQL is parameterized, so results always match the tenant"
 
-Không. BOLA/IDOR xảy ra nếu thiếu per-resource authorization.
+No. BOLA/IDOR occurs when per-resource authorization is missing.
 
-### “403/500 chứng minh không có side effects”
+### "403/500 proves no side effects happened"
 
-Không. DB commit, queue enqueue hay network call có thể đã xảy ra trước response.
+No. DB commits, queue enqueues, or network calls may already have run before the response.
 
-### “Logs càng chi tiết càng dễ phát hiện injection”
+### "More verbose logs make detecting injection easier"
 
-Không. Raw logs có thể làm lộ PII/secrets và tạo log forging/high-cardinality DoS.
+No. Raw logs can leak PII/secrets and enable log forging or high-cardinality DoS.
 
-### “Tắt XXE đồng nghĩa XPath expression an toàn”
+### "Disabling XXE means XPath expressions are safe"
 
-Không. Parser và evaluator có ranh giới riêng.
+No. Parsers and evaluators are separate boundaries.
 
-### “Một security scanner PASS nghĩa là đã review xong”
+### "A passing security scanner means the review is complete"
 
-Không. Tool chỉ thấy một phần config/source/sink; manual review và behavioral tests vẫn cần.
+No. Tools see only part of config/source/sink; manual review and behavioral tests remain essential.
 
-## 79. Checklist Secure configuration review
+## 79. Secure configuration review checklist
 
-- [ ] Framework, runtime, parser, middleware và phiên bản được ghi rõ.
-- [ ] Threat model cho ingress, parser, authz, interpreter, output và tool sink.
-- [ ] Có danh mục source-of-truth và effective config.
-- [ ] Đã xác minh thứ tự override giữa code/config/env/CLI/platform.
-- [ ] Mọi environment có security-critical defaults hoặc fail-fast.
-- [ ] Production debug/error detail được vô hiệu hóa an toàn.
-- [ ] Không secrets plaintext trong source/config; secret store/rotation đúng.
-- [ ] API ingress có request/header/body size limits.
-- [ ] Compressed/decoded input và nested parsers có budget riêng.
-- [ ] Content-Type/charset và unsupported-format behavior rõ.
-- [ ] JSON runtime schema reject wrong type/unknown fields theo contract.
-- [ ] Duplicate security-critical JSON keys có policy tại raw parsing boundary.
-- [ ] Không spread raw JSON filter/object vào NoSQL/ORM.
-- [ ] Dynamic SQL identifiers/sort fields dùng server-owned mapping.
-- [ ] SQL scalar values được parameterize ở driver/query API.
-- [ ] ORM raw/native queries có review riêng.
-- [ ] DB runtime role có quyền tối thiểu, migration role tách riêng.
-- [ ] DB connection pool/RLS tenant state không leak giữa requests.
-- [ ] LDAP/XPath expressions dùng safe builder/variables đúng grammar.
-- [ ] XML parser xử lý DTD/external entity/XInclude theo policy.
-- [ ] Unsafe type metadata/deserialization bị giới hạn.
-- [ ] Template source trusted; autoescape đúng context; không raw HTML bypass tùy ý.
-- [ ] Browser DOM uses safe text APIs cho plain text.
-- [ ] CSP/Trusted Types/headers là defense-in-depth, không thay escaping.
-- [ ] Redirect/header/filename APIs structured; CR/LF control validation.
-- [ ] URL fetch kiểm origin, scheme, IP, redirect và network egress.
-- [ ] Uploaded filename không làm filesystem storage path.
-- [ ] Archive extraction/path handling có containment và quotas.
-- [ ] CLI executable/argv/operands có allowlist và least privilege.
-- [ ] Regex input/pattern resource budgets đã được test.
-- [ ] WebSocket/gRPC/GraphQL có state/message/complexity limits và authz.
-- [ ] AI/LLM tool actions có verified principal/action/resource guard.
-- [ ] CORS không được dùng thay authz; CSRF theo browser auth model.
-- [ ] Cookies/sessions/TLS/proxy trust khớp deployment topology.
-- [ ] Host/origin controls không tin header từ untrusted clients.
-- [ ] URL path canonicalization giữa gateway/router/backend thống nhất.
-- [ ] Cache-hit/private resource path có authz/tenant scoping.
-- [ ] Policy errors/timeout trả no protected side effect, không fail-open.
-- [ ] Exception path không fallback raw SQL/HTML/NoSQL/CLI.
-- [ ] Logs, metrics, error responses không chứa raw secrets/PII.
-- [ ] Audit events có provenance và bounded labels.
-- [ ] Có telemetry health/ingest lag/drop alerts.
-- [ ] Cấu hình running replicas/regions được so với source-of-truth.
-- [ ] Parser/framework upgrades có review changed defaults.
-- [ ] CI config lint/policy-as-code có test bypass và exception expiry.
-- [ ] Có valid-request tests, negative-input tests và authz tests.
-- [ ] Security tests kiểm DB/job/file/network side effects, không chỉ HTTP status.
-- [ ] Có property/fuzz tests cho parser differences trong sandbox.
-- [ ] Có canary/rollout/rollback strategy và deployment markers.
-- [ ] Có incident runbook không mở rộng quyền để giảm error rate.
-- [ ] Finding mô tả source→sink, setting, effective behavior và remediation.
-- [ ] Không tuyên bố QA học thuật hoặc production validation khi mới hoàn thành bản thảo.
+- [ ] Framework, runtime, parsers, middleware, and versions are explicitly recorded.
+- [ ] Threat model covers ingress, parser, authz, interpreter, output, and tool sinks.
+- [ ] Inventory exists for both source-of-truth and effective config.
+- [ ] Precedence across code/config/env/CLI/platform is verified.
+- [ ] All environments enforce security-critical defaults or fail-fast.
+- [ ] Production debug/error details are safely disabled.
+- [ ] No plaintext secrets in source/config; secret store/rotation accurate.
+- [ ] API ingress enforces request/header/body size limits.
+- [ ] Compressed/decoded input and nested parsers have dedicated budgets.
+- [ ] Content-Type/charset and unsupported-format behavior are explicit.
+- [ ] JSON runtime schemas reject wrong types/unknown fields per contract.
+- [ ] Duplicate security-critical JSON keys have a policy at the raw parsing boundary.
+- [ ] Raw JSON filters/objects are never spread into NoSQL/ORM.
+- [ ] Dynamic SQL identifiers/sort fields use server-owned mappings.
+- [ ] SQL scalar values are parameterized at driver/query APIs.
+- [ ] ORM raw/native queries receive dedicated review.
+- [ ] DB runtime role has least privilege, with migration role separated.
+- [ ] DB connection pool/RLS tenant state cannot leak between requests.
+- [ ] LDAP/XPath expressions use safe builders/variables matching grammar.
+- [ ] XML parsers enforce policy on DTD/external entities/XInclude.
+- [ ] Unsafe type metadata/deserialization is restricted.
+- [ ] Template sources are trusted; autoescape matches context; no arbitrary raw HTML bypasses.
+- [ ] Browser DOM uses safe text APIs for plain text.
+- [ ] CSP/Trusted Types/headers serve as defense-in-depth, not escaping replacements.
+- [ ] Redirect/header/filename APIs are structured; CR/LF control validation present.
+- [ ] URL fetches check origin, scheme, IP, redirects, and network egress.
+- [ ] Uploaded filenames never become filesystem storage paths.
+- [ ] Archive extraction/path handling enforces confinement and quotas.
+- [ ] CLI executables/argv/operands use allowlists and least privilege.
+- [ ] Regex input/pattern resource budgets are tested.
+- [ ] WebSocket/gRPC/GraphQL enforce state/message/complexity limits and authz.
+- [ ] AI/LLM tool actions have verified principal/action/resource guards.
+- [ ] CORS is not used instead of authz; CSRF matches browser auth model.
+- [ ] Cookies/sessions/TLS/proxy trust match deployment topology.
+- [ ] Host/origin controls do not trust headers from untrusted clients.
+- [ ] URL path canonicalization matches across gateway/router/backend.
+- [ ] Cache-hit/private resource paths enforce authz/tenant scoping.
+- [ ] Policy errors/timeouts trigger no protected side effects (never fail open).
+- [ ] Exception paths never fall back to raw SQL/HTML/NoSQL/CLI.
+- [ ] Logs, metrics, and error responses contain no raw secrets/PII.
+- [ ] Audit events carry provenance and bounded labels.
+- [ ] Telemetry health/ingest lag/drop alerts exist.
+- [ ] Running replicas/regions match source-of-truth config.
+- [ ] Parser/framework upgrades review changed defaults.
+- [ ] CI config lint/policy-as-code tests cover bypasses and exception expiry.
+- [ ] Valid-request tests, negative-input tests, and authz tests exist.
+- [ ] Security tests inspect DB/job/file/network side effects, not just HTTP status.
+- [ ] Property/fuzz tests examine parser differences in a sandbox.
+- [ ] Canary/rollout/rollback strategy and deployment markers exist.
+- [ ] Incident runbooks never widen permissions to reduce error rates.
+- [ ] Findings document source→sink, setting, effective behavior, and remediation.
+- [ ] No claim of academic QA or production validation when only a draft is complete.
 
-## 80. Tổng kết
+## 80. Summary
 
-**Secure configuration review** là việc bảo đảm những cài đặt đang thực thi trong **framework, middleware, thư viện, proxy, database và deployment** cùng thực hiện một chính sách xử lý dữ liệu và quyền rõ ràng.
+**Secure configuration review** ensures that settings actively running across **frameworks, middleware, libraries, proxies, databases, and deployments** enforce one coherent data-handling and authorization policy.
 
-Sáu nguyên tắc quan trọng nhất:
+Six core principles:
 
-1. **Review effective config, không chỉ file.** Version, precedence, environment, flags và running replicas đều có thể đổi hành vi.
-2. **Bắt đầu từ trust boundaries.** Raw bytes đi qua parsers/normalization/validators/authorization trước khi tới SQL, NoSQL, XML, CLI, template, browser hoặc tool.
-3. **Không lẫn lộn controls.** Strict parser không thay SQL parameterization; autoescape không thay URL validation; authentication không thay per-resource authorization.
-4. **Fail closed và least privilege.** Nếu không xác minh được policy/config cần thiết, đừng thực hiện protected action; giữ quyền DB/OS/network ở mức tối thiểu.
-5. **Kiểm bằng hành vi và side effects.** Có positive/negative tests, kiểm canonical resource, DB/queue/file/tool calls, telemetry privacy và cross-environment drift.
-6. **Quản lý vòng đời cấu hình.** Version, review, test, canary, rollout, monitoring, rollback và postmortem giúp chống regression hoặc cấu hình lệch ở production.
+1. **Review effective config, not files alone.** Versions, precedence, environment, flags, and running replicas can all alter behavior.
+2. **Start from trust boundaries.** Raw bytes pass through parsers/normalization/validators/authorization before reaching SQL, NoSQL, XML, CLI, templates, browsers, or tools.
+3. **Never conflate controls.** Strict parsers do not replace SQL parameterization; autoescape does not replace URL validation; authentication does not replace per-resource authorization.
+4. **Fail closed and enforce least privilege.** If required policy/config cannot be verified, never execute the protected action; keep DB/OS/network permissions minimal.
+5. **Verify via behavior and side effects.** Use positive/negative tests, check canonical resources, DB/queue/file/tool calls, telemetry privacy, and cross-environment drift.
+6. **Manage the configuration lifecycle.** Versioning, review, testing, canaries, rollouts, monitoring, rollbacks, and postmortems prevent regressions or config drift in production.
 
-Một chu trình có thể áp dụng:
+An applicable workflow:
 
 ```text
 Threat model and protected invariants
@@ -2121,5 +2121,4 @@ Threat model and protected invariants
    → detect drift and retain regression tests
 ```
 
-Mục tiêu không phải bật càng nhiều security flags càng tốt, mà là **chứng minh cấu hình đang có hiệu lực thực sự giữ dữ liệu không tin cậy ở vai trò dữ liệu, không cấp quyền ngoài ý muốn, không mở rộng điểm thực thi và không tạo đường đi không an toàn trong lúc xảy ra lỗi**.
-
+The goal is not enabling as many security flags as possible, but **proving that the configuration actually in effect keeps untrusted data as data, grants no unintended authority, expands no execution surfaces, and creates no unsafe fallback paths during failures**.

@@ -1,256 +1,256 @@
 # Secure by default
 
-## 1. Trạng thái mặc định là một quyết định bảo mật
+## 1. Default state is a security decision
 
-Một hệ thống có thể hỗ trợ xác thực, phân quyền, mã hóa và logging nhưng vẫn khởi động với xác thực tắt, tài khoản quản trị dùng mật khẩu chung hoặc kho dữ liệu được mở công khai. Người vận hành phải tự biết và tự bật từng biện pháp trước khi sử dụng.
+A system may support authentication, authorization, encryption, and logging yet still start up with authentication disabled, admin accounts using shared passwords, or data stores left publicly open. Operators must know to turn on each control manually before use.
 
-Trong trường hợp đó, khả năng bảo vệ có tồn tại nhưng trạng thái ban đầu chưa bảo vệ người dùng theo mục tiêu đã đặt ra.
+In that case, protective capabilities exist, yet the initial state fails to protect users per established objectives.
 
-**Secure by default — an toàn theo mặc định** là nguyên tắc chọn trạng thái ban đầu và hành vi khi chưa có lựa chọn rõ ràng sao cho hệ thống duy trì mức bảo vệ phù hợp với bối cảnh, thay vì tự cấp quyền rộng hoặc làm lộ dữ liệu.
+**Secure by default** is the principle of choosing initial states and behaviors when no explicit choice exists so that the system maintains context-appropriate protection, rather than automatically granting broad permissions or exposing data.
 
-Một yêu cầu theo nguyên tắc này cần trả lời:
+A requirement following this principle must answer:
 
-- Khi cài mới, hệ thống tự bật hoặc tự tắt điều gì?
-- Khi tạo một tài khoản, tenant, tài nguyên hay giao diện mới, quyền và mức công khai ban đầu là gì?
-- Khi thiếu cấu hình, gặp lỗi hoặc khôi phục trạng thái, hệ thống xử lý thế nào?
-- Người vận hành có phải thực hiện một bước không được nhắc tới mới đạt mức bảo vệ cần thiết không?
-- Ai có thể thay đổi mặc định và thay đổi đó được quản lý ra sao?
+- On fresh installation, what does the system enable or disable automatically?
+- When creating a new account, tenant, resource, or interface, what are the initial permissions and visibility?
+- When configuration is missing, errors occur, or state is restored, how does the system respond?
+- Must operators perform an undocumented step just to achieve required protection?
+- Who can change defaults and how are those changes governed?
 
-Mặc định an toàn phải được thiết kế cho chức năng thực tế. Một hệ thống từ chối mọi hành động có thể tránh một số truy cập sai quyền nhưng không đáp ứng nhu cầu sử dụng. Cần cung cấp đường sử dụng hợp lệ rõ ràng, thuận tiện và được bảo vệ.
+Safe defaults must be designed for real functionality. A system denying every action may avoid certain unauthorized accesses yet fail usage needs. Clear, convenient, and protected valid usage paths must be provided.
 
-Bài học thuộc chương **Mục tiêu bảo mật**, tập trung vào cách chuyển nguyên tắc này thành yêu cầu có thể triển khai và kiểm chứng. Các cấu hình, mã yêu cầu và tình huống dưới đây là ví dụ giả định.
+This lesson belongs to the **Security Objectives** chapter, focusing on turning this principle into implementable and verifiable requirements. Configs, requirement IDs, and scenarios below are hypothetical examples.
 
-## 2. Phân biệt các nguyên tắc liên quan
+## 2. Distinguishing related principles
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
-| --- | --- | --- |
-| Secure by design | Kiến trúc và quy trình có đưa bảo mật vào từ đầu không? | Quyền được thực thi ở máy chủ trước khi trả dữ liệu |
-| Secure by default | Khi chưa tùy chỉnh, trạng thái sử dụng có được bảo vệ không? | Tài nguyên mới không tự công khai hoặc nhận quyền quá rộng |
-| Least privilege | Chủ thể được cấp ít quyền đến mức cần thiết nào? | Tài khoản tác vụ chỉ đọc tập dữ liệu phục vụ tác vụ đó |
-| Default deny | Khi không có quyết định cho phép hợp lệ, kết quả quyền là gì? | Giao diện không có chính sách cho phép không tự mở truy cập |
-| Fail-safe defaults | Khi thiếu điều kiện hoặc lỗi, hệ thống có giữ trạng thái bảo vệ không? | Không xác định được quyền thì không thực hiện thao tác nhạy cảm |
-| Hardening | Cần điều chỉnh gì để giảm bề mặt tấn công cho môi trường cụ thể? | Thu hẹp cổng, tính năng và quyền vận hành không cần thiết |
+| Concept | Key question | Example |
+|---|---|---|
+| Secure by design | Do architecture and processes build security in from the start? | Permissions are enforced server-side before returning data |
+| Secure by default | When uncustomized, is the operating state protected? | New resources do not auto-expose publicly or receive overly broad permissions |
+| Least privilege | How minimal are the permissions granted to principals for tasks? | Job accounts read only datasets serving that job |
+| Default deny | When no valid allow decision exists, what is the permission result? | Interfaces lacking allow policies do not auto-open access |
+| Fail-safe defaults | When conditions are missing or fail, does the system preserve protective states? | Undetermined permissions prevent executing sensitive operations |
+| Hardening | What adjustments reduce attack surface for a specific environment? | Narrowing unnecessary ports, features, and operational privileges |
 
-Các nguyên tắc hỗ trợ nhau nhưng không thay thế nhau.
+These principles support each other without replacing one another.
 
-Một kiến trúc có cơ chế phân quyền tốt vẫn có thể có mặc định xấu nếu mọi tài khoản mới đều được gán vai trò quản trị. Một bản hướng dẫn hardening không tự làm cài đặt ban đầu an toàn nếu người vận hành phải đọc tới cuối mới phát hiện cần tắt tài khoản dùng chung.
+An architecture with strong authorization mechanisms can still have bad defaults if every new account gets assigned an admin role. A hardening guide does not automatically make initial installations safe if operators must read to the end to discover they needed to disable shared accounts.
 
-### 2.1. “Mặc định” có nhiều thời điểm
+### 2.1. "Default" occurs at multiple points in time
 
-Không chỉ lúc chạy ứng dụng lần đầu. Cần xét:
+Not only when running the application the first time. Consider:
 
-1. Cài mới hoặc tạo môi trường.
-2. Tạo tài khoản, tenant, khóa, tệp hoặc nhóm quyền.
-3. Thêm endpoint, tác vụ hoặc tích hợp.
-4. Thiếu, sai hoặc mâu thuẫn cấu hình.
-5. Nâng cấp và di chuyển dữ liệu.
-6. Khôi phục sau sự cố hoặc đặt lại cấu hình.
-7. Hết hạn một ngoại lệ hoặc một quyền tạm thời.
+1. Fresh installation or environment creation.
+2. Creating accounts, tenants, keys, files, or permission groups.
+3. Adding endpoints, jobs, or integrations.
+4. Missing, invalid, or conflicting configurations.
+5. Upgrades and data migrations.
+6. Post-incident recovery or configuration resets.
+7. Expiration of an exception or temporary permission.
 
-Một trạng thái an toàn ở thời điểm cài mới có thể bị phá vỡ khi nâng cấp hoặc phục hồi. Phạm vi yêu cầu phải bao phủ các thời điểm có ảnh hưởng tới tài sản cần bảo vệ.
+A safe state at fresh install can be broken during upgrades or recovery. Requirements scope must cover all moments impacting assets needing protection.
 
-### 2.2. Không có một bộ giá trị phù hợp mọi sản phẩm
+### 2.2. No single set of values suits every product
 
-Một ứng dụng nội bộ, một dịch vụ công khai và một thư viện sẽ có các quyết định mặc định khác nhau.
+An internal app, a public service, and a library have different default decisions.
 
-Ví dụ, giao diện đăng nhập có thể cần công khai theo thiết kế, còn dữ liệu khách hàng phải có kiểm soát truy cập. Việc xác định rõ giao diện công khai là một quyết định có chủ đích; không nên mở toàn bộ API chỉ vì sản phẩm có một số chức năng công khai.
+For example, a login interface may need to be public by design, whereas customer data must have access controls. Explicitly identifying public interfaces is an intentional decision; do not open the entire API merely because the product has some public features.
 
-Các giá trị như thời hạn phiên, ngưỡng chống lạm dụng và thời gian lưu log phải xuất phát từ rủi ro, nghiệp vụ và nghĩa vụ áp dụng. Nguyên tắc không cung cấp một con số phổ quát để sao chép.
+Values such as session lifetimes, anti-abuse thresholds, and log retention periods must derive from risks, business needs, and applicable obligations. Principles do not supply a universal number to copy.
 
-## 3. Bối cảnh xuyên suốt: dịch vụ hóa đơn nhiều tenant
+## 3. End-to-end context: multi-tenant invoicing service
 
-Mỗi tenant là một tổ chức khách hàng có phạm vi dữ liệu và quyền riêng.
+Each tenant is a customer organization with its own data and permission boundaries.
 
-Ứng dụng cho phép:
+The application allows:
 
-- Khởi tạo tổ chức và người quản trị đầu tiên.
-- Thêm thành viên.
-- Đọc và phê duyệt hóa đơn.
-- Xuất dữ liệu ra tệp.
-- Gửi thông báo và ghi sự kiện kiểm toán.
-- Sao lưu, nâng cấp và phục hồi.
+- Initializing an organization and its first administrator.
+- Adding members.
+- Reading and approving invoices.
+- Exporting data to files.
+- Sending notifications and recording audit events.
+- Backing up, upgrading, and restoring.
 
-Tài sản cần bảo vệ gồm dữ liệu hóa đơn, thông tin cá nhân, quyền phê duyệt, tệp xuất, bí mật tích hợp và dấu vết kiểm toán.
+Assets to protect include invoice data, personal info, approval permissions, export files, integration secrets, and audit trails.
 
-Các rủi ro liên quan trực tiếp tới mặc định:
+Risks directly tied to defaults:
 
-| Mã | Tình huống | Hậu quả |
-| --- | --- | --- |
-| R-DEF-01 | Tài khoản mới tự có quyền quản trị hoặc phê duyệt | Người chưa được cấp quyền tạo tác động nhạy cảm |
-| R-DEF-02 | Tenant hoặc tệp mới tự có quyền truy cập rộng | Rò rỉ dữ liệu giữa các khách hàng |
-| R-DEF-03 | Thiếu cấu hình xác thực làm ứng dụng bỏ kiểm tra | Truy cập trái phép sau lỗi triển khai |
-| R-DEF-04 | Môi trường thật chạy bằng cấu hình mẫu có bí mật chung | Chiếm tài khoản hoặc tài nguyên tích hợp |
-| R-DEF-05 | Debug và dữ liệu lỗi chi tiết được bật sẵn | Lộ token, thông tin nội bộ hoặc dữ liệu khách hàng |
-| R-DEF-06 | Nâng cấp hoặc phục hồi đưa quyền và cấu hình về trạng thái yếu | Mở lại truy cập đã bị thu hồi hoặc tính năng đã bị tắt |
-| R-DEF-07 | Tích hợp mới tự chấp nhận nguồn hoặc quyền quá rộng | Dữ liệu bị gửi sai nơi hoặc thông điệp giả tạo tác động |
+| ID | Scenario | Consequence |
+|---|---|---|
+| R-DEF-01 | New accounts automatically get admin or approval permissions | Unauthorized persons create sensitive impacts |
+| R-DEF-02 | New tenants or files automatically get broad access rights | Data leaks across customers |
+| R-DEF-03 | Missing auth config causes app to skip checks | Unauthorized access after deployment errors |
+| R-DEF-04 | Production runs sample configs containing shared secrets | Compromise of accounts or integration resources |
+| R-DEF-05 | Debug mode and detailed error payloads enabled out of the box | Exposure of tokens, internal info, or customer data |
+| R-DEF-06 | Upgrades or restores revert permissions and configs to weak states | Reopening revoked access or disabled features |
+| R-DEF-07 | New integrations auto-accept overly broad sources or permissions | Data sent to wrong destinations or fake messages creating side effects |
 
-Những tình huống này giúp chuyển “an toàn theo mặc định” thành nghĩa vụ cụ thể. Chỉ ghi “mọi cấu hình phải secure” chưa đủ để thiết kế hoặc nghiệm thu.
+These scenarios help convert "secure by default" into concrete obligations. Writing only "all configs must be secure" is insufficient for design or acceptance.
 
-## 4. Bắt đầu bằng trạng thái bảo vệ và bất biến
+## 4. Starting with protective states and invariants
 
-**Bất biến bảo mật** là điều kiện cần được giữ trong những trạng thái thuộc phạm vi. Ví dụ:
+A **security invariant** is a condition that must hold across in-scope states. Examples:
 
-- Không trả dữ liệu hóa đơn khi chưa xác lập được quyền đọc phù hợp.
-- Không để tài khoản mới tự có quyền phê duyệt nếu chưa có quyết định cấp quyền hợp lệ.
-- Không gửi bí mật xác thực tới log.
-- Không xác nhận phục hồi hoàn tất khi các điều kiện về dữ liệu và quyền chưa đạt.
+- Never return invoice data without establishing appropriate read permission.
+- Never let new accounts automatically hold approval permission without valid grant decisions.
+- Never send authentication secrets to logs.
+- Never confirm recovery complete until data and permission conditions are satisfied.
 
-Bất biến khác với một giá trị cấu hình. Một cờ bật xác thực có thể góp phần thực hiện bất biến, nhưng không chứng minh mọi đường đọc dữ liệu đều đi qua xác thực và phân quyền.
+Invariants differ from configuration values. An auth-enabled flag can help realize invariants, yet does not prove every data-read path passes through authentication and authorization.
 
-### 4.1. Chọn đường sử dụng hợp lệ được bảo vệ
+### 4.1. Choosing protected valid usage paths
 
-Với tạo thành viên, có thể thiết kế:
+For member creation, design can follow:
 
 ```text
-Tạo lời mời có phạm vi tenant
-  -> người nhận hoàn tất điều kiện xác thực
-  -> tài khoản được kích hoạt theo chính sách
-  -> chỉ nhận vai trò cơ bản đã xác định
-  -> quyền nhạy cảm được cấp qua thao tác có thẩm quyền
+Create tenant-scoped invitation
+  -> recipient completes authentication conditions
+  -> account activated per policy
+  -> receives only defined basic role
+  -> sensitive permissions granted via authorized operations
 ```
 
-Không nên yêu cầu người vận hành nhớ hạ quyền cho từng tài khoản sau khi hệ thống đã tự cấp quyền quản trị.
+Do not expect operators to remember to downgrade every account after the system auto-grants admin permissions.
 
-Nếu sản phẩm cần cấp vai trò ban đầu để dùng được, phải định nghĩa chính xác tập quyền đó và kiểm chứng nó không bao gồm quyền ngoài mục đích.
+If the product must grant an initial role to be usable, precisely define that permission set and verify it includes no out-of-purpose permissions.
 
-### 4.2. Phân biệt mặc định và ràng buộc không được tùy ý hạ thấp
+### 4.2. Distinguishing defaults from constraints that must not be arbitrarily lowered
 
-Có hai dạng quyết định:
+There are two types of decisions:
 
-- **Mặc định có thể điều chỉnh:** giá trị ban đầu có thể thay đổi trong phạm vi chính sách, chẳng hạn thời gian lưu một loại sự kiện.
-- **Ràng buộc bắt buộc:** điều kiện phải được giữ trong môi trường hoặc chức năng đã xác định, chẳng hạn không bỏ kiểm tra quyền đối với dữ liệu khách hàng.
+- **Adjustable defaults:** initial values changeable within policy bounds, such as retention duration for an event type.
+- **Mandatory constraints:** conditions that must hold in defined environments or functions, such as never disabling permission checks on customer data.
 
-Nếu một ràng buộc bắt buộc có thể bị tắt bằng một giá trị môi trường không được kiểm tra, việc đặt mặc định đúng chưa đủ.
+If a mandatory constraint can be turned off via an unchecked environment variable, setting a good default is insufficient.
 
-Thiết kế cần xác định ai được thay đổi, phạm vi thay đổi và cơ chế từ chối cấu hình không hợp lệ. Một ngoại lệ, nếu được phép, phải được quản lý riêng theo thẩm quyền.
+Design must define who can make changes, change scope, and mechanisms rejecting invalid configs. Exceptions, if allowed, must be governed separately by authority.
 
-## 5. Các mặc định cần đặc tả theo nhóm yêu cầu
+## 5. Defaults to specify by requirement group
 
-### 5.1. Xác thực và khởi tạo quản trị
+### 5.1. Authentication and admin initialization
 
-Cài mới không được để tồn tại một thông tin xác thực quản trị dùng chung, có thể dự đoán và còn sử dụng được trong môi trường cần bảo vệ.
+Fresh installations must not leave shared, predictable, and usable administrative credentials in protected environments.
 
-Đường khởi tạo có thể sử dụng một cơ chế riêng biệt, có thời hạn và được bảo vệ. Cần đặc tả:
+Initialization paths can use a dedicated, time-bound, protected mechanism. Specify:
 
-- Ai được bắt đầu hoặc hoàn tất khởi tạo?
-- Kênh nào được dùng để chuyển thông tin khởi tạo?
-- Làm sao ngăn một người không có quyền chiếm bước “người quản trị đầu tiên”?
-- Cơ chế khởi tạo có bị vô hiệu hóa sau khi hoàn tất không?
-- Có thể tái sử dụng hoặc khởi tạo lại ngoài quy trình không?
-- Bí mật khởi tạo có bị đưa vào log hoặc tài liệu mẫu không?
+- Who may start or complete initialization?
+- Which channel delivers initialization credentials?
+- How to prevent unauthorized actors from seizing the "first administrator" step?
+- Is the initialization mechanism disabled upon completion?
+- Can it be reused or re-initialized outside workflow?
+- Do initialization secrets enter logs or sample docs?
 
-Không nên xử lý bằng cách phát hành tài khoản mặc định rồi chỉ thêm một câu “hãy đổi mật khẩu”. Nếu quy trình cho phép một thông tin khởi tạo tạm thời, phải kiểm soát việc cấp, sử dụng, thời hạn và vô hiệu hóa của chính nó.
+Do not handle this by shipping a default account and merely adding a sentence "please change password." If workflows allow temporary initialization credentials, control issuance, usage, expiration, and deactivation of those credentials themselves.
 
-MFA, khi bắt buộc với nhóm quản trị theo mô hình đã chọn, cần được áp dụng trong luồng khởi tạo và các đường truy cập quản trị liên quan. Không chỉ đặt một tùy chọn cho phép bật sau.
+MFA, when mandatory for admin groups under the chosen model, must apply during initialization flows and related admin access paths. Do not merely provide an option allowing it to be turned on later.
 
-### 5.2. Phân quyền và cách ly tenant
+### 5.2. Authorization and tenant isolation
 
-Mặc định cần tránh cấp quyền ngoài mục đích.
+Defaults must avoid granting out-of-purpose permissions.
 
-| Đối tượng mới | Trạng thái cần xác định |
-| --- | --- |
-| Thành viên | Chỉ có tập quyền cơ bản được phê duyệt |
-| Vai trò | Không ngầm nhận mọi quyền chưa liệt kê |
-| Tenant | Không tự nhận quan hệ chia sẻ dữ liệu với tenant khác |
-| Endpoint bảo vệ | Chỉ cho phép khi có chính sách phù hợp |
-| Danh tính máy | Chỉ được cấp tài nguyên và thao tác cần thiết |
-| Chức năng xuất dữ liệu | Không tự mở cho mọi vai trò nếu chưa có chính sách cấp quyền |
+| New object | State to define |
+|---|---|
+| Member | Holds only approved basic permission set |
+| Role | Does not implicitly receive unlisted permissions |
+| Tenant | Does not automatically establish data-sharing relationships with other tenants |
+| Protected endpoint | Allowed only with an appropriate policy |
+| Machine identity | Granted only required resources and operations |
+| Data export feature | Not auto-opened to all roles without granting policy |
 
-Một giao diện có thể được khai báo công khai nếu chức năng đòi hỏi. Danh sách và điều kiện công khai phải rõ ràng. Endpoint mới không nên tự kế thừa quyền công khai chỉ vì thiếu cấu hình.
+An interface may be declared public if functionality demands it. Public lists and conditions must be explicit. New endpoints must not automatically inherit public access merely due to missing configuration.
 
-Ẩn nút trên giao diện không thực hiện đầy đủ nghĩa vụ này. Máy chủ phải kiểm tra quyền trước khi trả dữ liệu hoặc tạo tác động.
+Hiding UI buttons does not fulfill this obligation. The server must verify permissions prior to returning data or creating side effects.
 
-### 5.3. Dữ liệu và tính công khai
+### 5.3. Data and public visibility
 
-Đối tượng chứa dữ liệu khách hàng không nên tự có quyền đọc công khai hoặc chia sẻ rộng.
+Objects containing customer data must not automatically receive public read permissions or broad sharing.
 
-Cần xét cả bản chính và các bản phát sinh:
+Consider both originals and derived artifacts:
 
-- Tệp tải lên và tệp xuất.
-- Bộ nhớ đệm và dữ liệu tạm.
-- Bản sao lưu.
-- Hàng đợi.
-- Chỉ mục tìm kiếm.
-- Dữ liệu lỗi và tracing.
+- Uploaded files and export files.
+- Caches and temporary data.
+- Backups.
+- Queues.
+- Search indexes.
+- Error and tracing data.
 
-Nếu sản phẩm có chức năng chia sẻ, hành động mở chia sẻ cần nêu rõ đối tượng, người nhận, phạm vi và thời hạn. Việc tạo tệp không nên âm thầm tương đương với công bố tệp.
+If the product includes sharing features, opening sharing must specify target object, recipients, scope, and expiration. Generating a file must not silently equal publishing that file.
 
-Mã hóa là một phần của bảo vệ dữ liệu trong bối cảnh phù hợp. Nó không thay thế kiểm tra quyền đối với ứng dụng có thể giải mã.
+Encryption is part of data protection in suitable contexts. It does not replace permission checks for applications capable of decrypting.
 
-### 5.4. Logging và dữ liệu lỗi
+### 5.4. Logging and error payloads
 
-Mặc định nên có các sự kiện cần thiết cho vận hành và kiểm toán theo phạm vi, đồng thời không tự thu thập bí mật hoặc nội dung quá mức.
+Defaults should emit events required for operations and auditing within scope, while never collecting secrets or excessive content by default.
 
-Cần quy định:
+Specify:
 
-- Sự kiện nào được bật.
-- Trường nào được phép và trường nào bị cấm.
-- Mức chi tiết lỗi trả cho người dùng.
-- Quyền truy xuất dữ liệu quan sát.
-- Hành vi của thư viện tự thu thập request, header hoặc stack trace.
-- Thời gian lưu theo loại dữ liệu và nguồn chính sách.
+- Which events are enabled.
+- Which fields are permitted and prohibited.
+- Error detail level returned to users.
+- Access permissions for observability data.
+- Behavior of libraries auto-collecting requests, headers, or stack traces.
+- Retention duration by data type and policy source.
 
-“Bật mọi log” không đồng nghĩa an toàn. “Tắt mọi log để khỏi lộ dữ liệu” cũng có thể làm mất nghĩa vụ truy vết. Cần chọn nội dung và quyền đúng mục đích.
+"Turn on all logs" does not mean safe. "Turn off all logs to avoid leaking data" can break traceability obligations. Select content and permissions aligned with purpose.
 
-### 5.5. Tích hợp và kết nối
+### 5.5. Integrations and connections
 
-Tích hợp mới không được tự mở rộng nguồn tin cậy hoặc quyền gọi.
+New integrations must not automatically expand trust sources or calling permissions.
 
-Ví dụ:
+Examples:
 
-- Nguồn phát hành danh tính được xác định bằng cấu hình tin cậy.
-- Dữ liệu máy khách gửi không tự trở thành địa chỉ nguồn khóa hoặc đích gửi bí mật.
-- Lỗi xác minh kết nối không làm hệ thống tự tắt kiểm tra chứng thư để thử lại.
-- Danh tính gọi đối tác không tự nhận quyền trên mọi tài khoản hay mọi tenant.
-- Webhook không được chấp nhận chỉ vì nội dung có trường “đã xác thực”.
+- Identity issuers are defined by trust configuration.
+- Client-supplied data never becomes key-source addresses or secret-delivery targets.
+- Connection verification failures never cause the system to disable certificate checks to retry.
+- Partner calling identities do not automatically receive permissions over all accounts or tenants.
+- Webhooks are never accepted merely because payloads contain an "authenticated" field.
 
-Mức công khai của cổng và giao diện quản trị phải phù hợp môi trường triển khai. Không thể chỉ nhìn địa chỉ bind của tiến trình mà kết luận toàn bộ đường truy cập đã được bảo vệ; cần xét lớp định tuyến, proxy và chính sách mạng liên quan.
+Public exposure of ports and admin interfaces must fit deployment environments. One cannot look solely at a process's bind address and conclude the whole access path is protected; consider routing layers, proxies, and related network policies.
 
-## 6. Cấu hình thiếu hoặc sai không được biến thành đường bỏ bảo vệ
+## 6. Missing or invalid configurations must not bypass protection
 
-Nhiều mặc định yếu không xuất phát từ một quyết định rõ ràng. Chúng xuất hiện do cách xử lý cấu hình:
+Many weak defaults stem not from explicit choices, but from how config is handled:
 
-- Không tìm thấy biến bật xác thực thì coi như tắt.
-- Không tìm được khóa mã hóa thì lưu dữ liệu không mã hóa.
-- Không gọi được dịch vụ quyền thì cho phép để tránh gián đoạn.
-- Gặp lỗi kết nối thì bỏ xác minh danh tính đích.
-- Một giá trị gõ sai bị bỏ qua rồi hệ thống chạy bằng chế độ mở.
+- Missing auth-enable variable treated as disabled.
+- Missing encryption key resulting in unencrypted storage.
+- Failing to reach permission service resulting in allow to avoid disruption.
+- Connection errors dropping target identity verification.
+- A typo ignored while the system runs in an open mode.
 
-Nếu trạng thái thiếu hoặc sai cấu hình có thể xảy ra, hành vi đó phải được đặc tả như một phần của yêu cầu.
+If missing or invalid configuration states can occur, that behavior must be specified as part of requirements.
 
-### 6.1. Xác định quy tắc ưu tiên và kiểm tra
+### 6.1. Defining precedence and validation rules
 
-Khi có cấu hình từ tệp, biến môi trường, tham số chạy và hệ thống quản lý bí mật, cần biết nguồn nào có quyền ghi đè nguồn nào.
+When config arrives from files, environment variables, runtime flags, and secret management systems, know which source may override which.
 
-Một quy trình khởi động có thể gồm:
+A startup flow may include:
 
 ```text
-Đọc các nguồn cấu hình được phép
-  -> tổng hợp theo thứ tự ưu tiên đã công bố
-  -> xác định hồ sơ triển khai
-  -> kiểm tra kiểu, giá trị và quan hệ giữa các trường
-  -> kiểm tra các ràng buộc bảo mật bắt buộc
-  -> chỉ mở chức năng khi điều kiện tương ứng đã đạt
+Read permitted config sources
+  -> merge per published precedence order
+  -> determine deployment profile
+  -> validate types, values, and cross-field relationships
+  -> validate mandatory security constraints
+  -> open features only when corresponding conditions hold
 ```
 
-Không nên có một nguồn cấu hình ít được chú ý có thể vô hiệu hóa các ràng buộc bắt buộc mà không bị phát hiện.
+No obscure config source should be able to silently disable mandatory constraints undetected.
 
-Các lỗi cấu hình cần được thông báo đủ để xử lý nhưng không in giá trị bí mật. Có thể ghi tên trường hoặc mã lỗi thay vì chép toàn bộ cấu hình đã tổng hợp vào log.
+Config errors must report enough to resolve without printing secret values. Field names or error codes may be logged instead of dumping the entire merged config into logs.
 
-### 6.2. Phân biệt giá trị mặc định với điều kiện bắt buộc
+### 6.2. Distinguishing defaults from mandatory conditions
 
-Ví dụ:
+Examples:
 
-- Nếu thiếu mức chi tiết log không nhạy cảm, ứng dụng có thể chọn mức mặc định đã phê duyệt.
-- Nếu thiếu thông tin cần để xác thực nguồn danh tính, ứng dụng không được tự chấp nhận mọi nguồn.
-- Nếu thiếu quyền giải mã cần thiết, đường chức năng cần giải mã không được tự chuyển sang lưu hoặc trả dữ liệu không được bảo vệ.
-- Nếu chưa có cấu hình chia sẻ tệp, tệp mới không được tự công khai.
+- If non-sensitive log verbosity is missing, the app may pick an approved default level.
+- If info needed to authenticate identity sources is missing, the app must never auto-accept all sources.
+- If required decryption permissions are missing, decryption-dependent feature paths must never switch to storing or returning unprotected data.
+- If file-sharing config is missing, new files must never auto-become public.
 
-Không phải mọi thiếu sót đều cần làm dừng toàn bộ tiến trình. Có thể không mở một chức năng phụ thuộc vào điều kiện đó, miễn các đường còn lại đáp ứng nghĩa vụ và trạng thái suy giảm được thể hiện đúng.
+Not every omission requires halting the entire process. Dependent features may remain closed, provided remaining paths meet obligations and degraded state is accurately reflected.
 
-### 6.3. Mô tả chính sách bằng cấu trúc rõ ràng
+### 6.3. Describing policies with explicit structure
 
-Ví dụ dưới đây là **mô hình chính sách minh họa**, không phải cấu hình của một framework cụ thể:
+The example below is an **illustrative policy model**, not configuration for a specific framework:
 
 ```yaml
 securityPolicy:
@@ -269,348 +269,348 @@ securityPolicy:
     rejectInvalidProtectedProfile: true
 ```
 
-Các tên trường chỉ giúp diễn đạt ý định. Hệ thống thật cần có cơ chế thực thi và kiểm thử tương ứng. Một tệp cấu hình đúng không chứng minh mã nguồn đã thực sự sử dụng từng trường.
+Field names merely express intent. Real systems need corresponding enforcement mechanisms and tests. A valid config file does not prove source code actually uses every field.
 
-Quyền truy cập giữa tenant, nếu là chức năng hợp lệ của sản phẩm, cần một chính sách cấp quyền rõ ràng thay vì sửa mặc định thành cho phép tất cả.
+Cross-tenant access, if a valid product feature, needs an explicit granting policy rather than changing defaults to allow everything.
 
-## 7. Chuyển nguyên tắc thành các yêu cầu có thể nghiệm thu
+## 7. Translating principles into acceptable requirements
 
-Mỗi yêu cầu nên có phạm vi, lý do từ rủi ro, chủ sở hữu, tiêu chí chấp nhận và bằng chứng. Các mã dưới đây chỉ là minh họa.
+Every requirement should state scope, risk rationale, owner, acceptance criteria, and evidence. IDs below are illustrative only.
 
-### 7.1. SR-DEF-AUTH-01 — Không có thông tin quản trị chung còn sử dụng được
+### 7.1. SR-DEF-AUTH-01 — No usable shared admin credentials
 
-Đối với cài đặt thuộc hồ sơ triển khai cần bảo vệ, hệ thống không được mở quyền quản trị bằng thông tin xác thực chung được đóng gói trong sản phẩm, cấu hình mẫu hoặc tài liệu.
+For installations under protected deployment profiles, the system must not open admin privileges using shared credentials packaged in the product, sample configs, or documentation.
 
-Nếu chưa khởi tạo quản trị, hệ thống chỉ được cung cấp các hành vi khởi tạo đã được bảo vệ theo chính sách. Sau khi hoàn tất, thông tin hoặc quyền khởi tạo tạm thời phải không còn sử dụng được ngoài quy trình được phép.
+If admin initialization is incomplete, the system must expose only policy-protected initialization actions. Upon completion, temporary initialization info or permissions must become unusable outside permitted workflows.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Cài mới không cho đăng nhập quản trị bằng thông tin chung từ gói phân phối.
-- Một chủ thể không có quyền khởi tạo không chiếm được vị trí quản trị đầu tiên.
-- Sử dụng lại cơ chế khởi tạo sau khi hoàn tất không mở quyền ngoài chính sách.
-- Bí mật khởi tạo không xuất hiện trong log hoặc phản hồi công khai.
-- Người được phép vẫn có đường hoàn tất khởi tạo hợp lệ.
+- Fresh installs disallow admin login using shared distribution credentials.
+- Principals lacking initialization permission cannot seize the first admin slot.
+- Reusing initialization mechanisms post-completion opens no out-of-policy permissions.
+- Initialization secrets never appear in logs or public responses.
+- Authorized users retain a valid path to complete initialization.
 
-### 7.2. SR-DEF-AUTHZ-01 — Endpoint bảo vệ không tự mở khi thiếu chính sách
+### 7.2. SR-DEF-AUTHZ-01 — Protected endpoints do not auto-open when policies are missing
 
-Với các API thuộc nhóm bảo vệ, máy chủ chỉ cho phép hành động khi có danh tính và quyết định quyền hợp lệ cho chủ thể, tenant, hành động và đối tượng tương ứng.
+For protected APIs, the server permits actions only with valid identity and permission decisions for the corresponding principal, tenant, action, and object.
 
-Nếu endpoint mới không có chính sách cho phép hoặc khai báo công khai hợp lệ, nó không được tự mở quyền truy cập.
+If a new endpoint lacks an allow policy or valid public declaration, it must not auto-open access.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Chủ thể đúng quyền sử dụng được chức năng.
-- Chủ thể chưa xác thực hoặc sai quyền không nhận dữ liệu và không tạo tác động.
-- Endpoint chưa có chính sách không kế thừa quyền công khai ngoài ý định.
-- Sửa tenant hoặc đối tượng ở máy khách không làm mở rộng quyền.
-- Việc thêm một vai trò mới không tự cấp mọi quyền chưa khai báo.
+- Properly authorized principals can use the feature.
+- Unauthenticated or unauthorized principals receive no data and cause no side effects.
+- Endpoints without policies do not unintentionally inherit public permissions.
+- Modifying tenant or object client-side does not expand permissions.
+- Adding a new role does not auto-grant unlisted permissions.
 
-### 7.3. SR-DEF-DATA-01 — Tài nguyên mới có phạm vi truy cập hạn chế
+### 7.3. SR-DEF-DATA-01 — New resources have restricted access scope
 
-Tệp xuất chứa dữ liệu hóa đơn phải được tạo trong phạm vi tenant và quyền đã xác định. Tạo tệp không tự cấp quyền đọc công khai hoặc quyền đọc cho tenant khác.
+Export files containing invoice data must be created within defined tenant and permission scopes. Creating files must not auto-grant public read access or read access to other tenants.
 
-Chia sẻ ra ngoài phạm vi đó, nếu được hỗ trợ, phải là hành động được cấp quyền riêng với điều kiện rõ ràng.
+Sharing beyond that scope, if supported, must be a separately authorized action with explicit conditions.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Sau khi tạo, chủ thể được phép tải được tệp qua đường đã thiết kế.
-- Truy cập ẩn danh hoặc từ tenant không được cấp quyền không lấy được nội dung.
-- Không có đường tải trực tiếp bỏ qua nghĩa vụ mà thiết kế đã đặt ra.
-- Thử lỗi khi cấp quyền hoặc lưu đối tượng không để lại tài nguyên công khai ngoài ý định.
-- Tệp tạm và bản sao nằm trong phạm vi cũng đáp ứng chính sách liên quan.
+- After creation, authorized principals can download files via designed paths.
+- Anonymous access or unauthorized tenants cannot obtain content.
+- No direct download paths bypass obligations set by design.
+- Injecting failures during permission assignment or object storage leaves no unintentionally public resources.
+- In-scope temp files and copies also satisfy related policies.
 
-### 7.4. SR-DEF-CONF-01 — Cấu hình không hợp lệ không làm yếu bảo vệ
+### 7.4. SR-DEF-CONF-01 — Invalid configuration does not weaken protection
 
-Trong hồ sơ triển khai cần bảo vệ, thiếu hoặc sai các cấu hình bắt buộc cho xác thực, phân quyền và bảo vệ dữ liệu không được dẫn tới bỏ kiểm tra hoặc mở truy cập rộng.
+Under protected deployment profiles, missing or invalid mandatory configs for authentication, authorization, and data protection must not skip checks or open broad access.
 
-Hệ thống phải từ chối khởi động phần chức năng liên quan hoặc duy trì trạng thái hạn chế đã đặc tả, đồng thời cung cấp chẩn đoán không chứa bí mật.
+The system must refuse to start affected features or maintain specified restricted states, while providing secret-free diagnostics.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Bỏ từng cấu hình bắt buộc không tạo đường bỏ bảo vệ.
-- Giá trị sai kiểu, không nhận diện hoặc mâu thuẫn được xử lý theo hợp đồng.
-- Không có nguồn ghi đè nào được phép âm thầm vô hiệu hóa ràng buộc bắt buộc.
-- Lỗi không làm ghi bí mật vào log.
-- Chức năng không phụ thuộc vẫn hoạt động nếu thiết kế cho phép và không làm sai nghĩa vụ.
+- Removing mandatory configs one by one creates no protection-bypass paths.
+- Wrong-typed, unrecognized, or conflicting values are handled per contract.
+- No override source may silently disable mandatory constraints.
+- Errors cause no secrets to enter logs.
+- Independent functions remain usable if design permits without violating obligations.
 
-### 7.5. SR-DEF-LOG-01 — Quan sát an toàn ngay từ cấu hình ban đầu
+### 7.5. SR-DEF-LOG-01 — Safe observability from initial configuration
 
-Cài đặt ban đầu phải ghi các sự kiện bắt buộc theo phạm vi, dùng tập trường được phép và không ghi mật khẩu, token truy cập hoặc bí mật tích hợp.
+Initial settings must record in-scope mandatory events using permitted field sets and never log passwords, access tokens, or integration secrets.
 
-Phản hồi lỗi cho máy khách không được chứa thông tin nội bộ bị cấm theo chính sách. Chi tiết phục vụ xử lý phải được chuyển tới kênh có quyền phù hợp.
+Client error responses must not contain internal info prohibited by policy. Details serving remediation must route to appropriately permissioned channels.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Các sự kiện đã liệt kê xuất hiện khi thực hiện hành vi tương ứng.
-- Dữ liệu thử chứa bí mật không bị lộ qua log, tracing, báo lỗi và phản hồi thuộc phạm vi.
-- Thư viện tích hợp không tự thu thập trường bị cấm ở cấu hình ban đầu.
-- Chủ thể không có quyền không truy xuất được dữ liệu quan sát nhạy cảm.
+- Listed events appear when executing corresponding actions.
+- Test payloads carrying secrets never leak through in-scope logs, tracing, error reports, or responses.
+- Integrated libraries do not auto-collect prohibited fields under initial configs.
+- Unauthorized principals cannot retrieve sensitive observability data.
 
-### 7.6. SR-DEF-LIFE-01 — Nâng cấp và phục hồi không tự hạ mức bảo vệ
+### 7.6. SR-DEF-LIFE-01 — Upgrades and recovery do not auto-downgrade protection
 
-Nâng cấp, di chuyển dữ liệu, đặt lại hoặc phục hồi phải giữ các ràng buộc bảo mật áp dụng. Không tự mở lại tài khoản, quyền chia sẻ hoặc đường truy cập đã bị vô hiệu hóa ngoài chính sách.
+Upgrades, data migrations, resets, or restores must preserve applicable security constraints. Never auto-reopen disabled accounts, sharing permissions, or access paths outside policy.
 
-Cấu hình cũ không tương thích cần được xử lý rõ, không tự chuyển thành một chế độ dễ dãi.
+Incompatible old configurations must be handled explicitly rather than falling back to permissive modes.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Thiết lập hạn chế hợp lệ được bảo toàn hoặc chuyển đổi theo chính sách đã mô tả.
-- Trường cấu hình mới có mặc định phù hợp thay vì tự mở tính năng.
-- Khôi phục dữ liệu cũ có bước xác minh quyền và trạng thái nhạy cảm trước khi mở lại.
-- Có thể phát hiện cấu hình không tương thích hoặc điều kiện phục hồi chưa đạt.
-- Không báo hoàn tất nếu nghĩa vụ bắt buộc vẫn bị vi phạm.
+- Valid restrictive settings are preserved or migrated per described policies.
+- New config fields carry safe defaults rather than auto-enabling features.
+- Restoring old data includes verifying permissions and sensitive states before reopening.
+- Incompatible configs or unmet recovery conditions are detectable.
+- Completion is not reported if mandatory obligations remain violated.
 
-## 8. Mặc định an toàn trong nâng cấp, phục hồi và thay đổi
+## 8. Safe defaults in upgrades, recovery, and changes
 
-### 8.1. Không ghi đè lựa chọn bảo vệ mạnh hơn
+### 8.1. Do not overwrite stronger protective choices
 
-Giả sử cấu hình mới có giá trị mặc định hạn chế hơn cấu hình cũ. Khi nâng cấp, phải có quy tắc chuyển đổi và thông tin tác động phù hợp.
+Suppose new configs have more restrictive defaults than old configs. Upon upgrade, migration rules and impact notices are needed.
 
-Cũng có trường hợp người vận hành đã đặt thiết lập mạnh hơn mặc định. Nâng cấp không nên tự đưa thiết lập đó về một giá trị yếu hơn chỉ vì viết lại tệp cấu hình từ mẫu.
+Conversely, operators may have configured stronger settings than defaults. Upgrades should not revert those settings to weaker values merely by overwriting config files from templates.
 
-Cần phân biệt:
+Distinguish:
 
-- Áp dụng mặc định cho trường chưa tồn tại.
-- Chuyển đổi trường cũ theo ngữ nghĩa tương đương.
-- Giữ lựa chọn hợp lệ đang có.
-- Từ chối hoặc yêu cầu xử lý cấu hình không còn đáp ứng ràng buộc.
+- Applying defaults to non-existent fields.
+- Migrating old fields with equivalent semantics.
+- Preserving valid existing choices.
+- Rejecting or requiring handling for configs no longer meeting constraints.
 
-Không thể giải quyết mọi trường hợp bằng quy tắc “luôn giữ nguyên” hoặc “luôn dùng mẫu mới”.
+Not every case can be solved by "always keep existing" or "always use new template."
 
-### 8.2. Phục hồi có thể làm sống lại trạng thái không còn hợp lệ
+### 8.2. Recovery can resurrect invalid state
 
-Một bản sao lưu cũ có thể chứa:
+An older backup may contain:
 
-- Tài khoản chưa bị khóa tại thời điểm sao lưu.
-- Quyền phê duyệt đã bị thu hồi sau đó.
-- Tệp hoặc liên kết chia sẻ đã bị xóa.
-- Bí mật hoặc cấu hình nguồn tin cậy đã thay đổi.
+- Accounts not yet locked at backup time.
+- Approval permissions revoked afterward.
+- Deleted files or sharing links.
+- Secrets or trust-source configs that changed.
 
-Khôi phục xong dữ liệu không tự đồng nghĩa trạng thái bảo vệ đã đúng.
+Completing data restoration does not automatically mean protective state is right.
 
-Quy trình cần xác định nguồn cập nhật, bước đối soát và điều kiện mở lại chức năng. Nếu chưa xác minh được quyền, không nên tự sử dụng quyền cũ cho thao tác nhạy cảm.
+Procedures must identify update sources, reconciliation steps, and feature-reopening conditions. If permissions remain unverified, old permissions should not automatically be used for sensitive operations.
 
-### 8.3. Đặt lại cấu hình phải có phạm vi rõ
+### 8.3. Config resets must have clear scope
 
-“Reset về mặc định” có thể tác động tới cả chức năng và bảo mật. Cần nêu:
+"Reset to defaults" can affect both functionality and security. Specify:
 
-- Reset phần nào?
-- Có xóa hoặc thay đổi bí mật không?
-- Tài khoản và quyền nào được giữ?
-- Tính công khai của dữ liệu có thay đổi không?
-- Có cần quay lại quy trình khởi tạo không?
-- Trạng thái reset có thể được truy cập từ xa trước khi hoàn tất bảo vệ không?
+- Which parts reset?
+- Are secrets deleted or rotated?
+- Which accounts and permissions remain?
+- Does data public visibility change?
+- Is returning to initialization workflows required?
+- Can the reset state be accessed remotely before protection finishes?
 
-Nếu mặc định ban đầu an toàn nhưng chức năng reset lại tạo một tài khoản chung, toàn bộ vòng đời chưa đáp ứng nguyên tắc.
+If initial defaults are safe yet reset creates a shared account, the overall lifecycle fails the principle.
 
-## 9. Môi trường phát triển và ngoại lệ
+## 9. Development environments and exceptions
 
-### 9.1. Đường phát triển thuận tiện cần ranh giới rõ
+### 9.1. Convenient development paths need clear boundaries
 
-Một sản phẩm có thể cung cấp chế độ phát triển cục bộ với dữ liệu giả và cách khởi tạo đơn giản. Chế độ đó cần được nhận diện rõ, không sử dụng dữ liệu thật và không vô tình trở thành cấu hình triển khai được bảo vệ.
+A product may offer a local development mode with dummy data and simplified setup. That mode must be clearly identified, use no real data, and never accidentally become a protected deployment configuration.
 
-Cần tránh:
+Avoid:
 
-- Cấu hình mẫu chứa bí mật dùng được ở nhiều môi trường.
-- Chế độ phát triển tự được chọn khi thiếu cấu hình môi trường.
-- Một cờ tiện lợi tắt đồng thời xác thực, phân quyền và kiểm tra kết nối mà không bị nhận diện.
-- Artifact hoặc mẫu triển khai mang cấu hình phát triển sang môi trường thật.
-- Dùng cùng thông tin xác thực có quyền cao cho phát triển và vận hành.
+- Sample configs holding secrets usable across environments.
+- Development mode auto-selected when environment configs are missing.
+- A convenience flag disabling authentication, authorization, and connection checks simultaneously undetected.
+- Artifacts or deployment templates carrying dev configs into real environments.
+- Reusing high-privilege credentials across development and operations.
 
-Không nên chỉ dựa vào tên tệp hoặc lời nhắc trong tài liệu. Quy trình triển khai và kiểm tra cấu hình cần thực thi ràng buộc tương ứng.
+Do not rely solely on file names or doc warnings. Deployment pipelines and config validation must enforce corresponding constraints.
 
-### 9.2. Thay đổi mặc định phải là hành động có chủ đích
+### 9.2. Changing defaults must be intentional
 
-Với thay đổi được chính sách cho phép, cần có:
+For policy-permitted changes, require:
 
-- Chủ thể có quyền thực hiện.
-- Phạm vi chức năng, dữ liệu và môi trường.
-- Lý do và đánh giá tác động.
-- Dấu vết thay đổi.
-- Thời hạn hoặc điều kiện kết thúc nếu là tạm thời.
-- Cách phát hiện cấu hình lệch khỏi đường bảo vệ đã chọn.
+- An authorized principal executing it.
+- Scope of functions, data, and environments.
+- Rationale and impact assessment.
+- Change audit trail.
+- Expiration or termination condition if temporary.
+- Methods to detect config drift away from chosen protection baselines.
 
-Nếu một yêu cầu bắt buộc không cho phép tắt phân quyền trong môi trường đó, một tùy chọn cấu hình không được tự biến thành quyền miễn nghĩa vụ.
+If a mandatory requirement prohibits disabling authorization in that environment, a config option must not turn into a privilege waiving that obligation.
 
-Một ngoại lệ cần quyết định đúng thẩm quyền. Trạng thái kỹ thuật chưa đáp ứng vẫn phải được ghi đúng, không đổi thành đạt chỉ vì có người đồng ý tiếp tục.
+Exceptions require proper authority. Unmet technical states must still be recorded accurately rather than marked passing merely because someone agreed to proceed.
 
-## 10. Hành vi khi lỗi: giữ nghĩa vụ, giới hạn phạm vi suy giảm
+## 10. Behavior on failure: preserve obligations, bound degradation scope
 
-Secure by default liên quan tới trạng thái ban đầu và lựa chọn ngầm định. Để bảo vệ được trong vận hành, cần kết hợp với hành vi an toàn khi điều kiện thay đổi.
+Secure by default concerns initial states and implicit choices. To protect during operations, combine it with safe behavior when conditions change.
 
-| Tình huống lỗi | Hành vi cần tránh | Hướng đặc tả |
-| --- | --- | --- |
-| Không xác lập được quyền | Cho phép để giữ tốc độ phản hồi | Từ chối thao tác cần quyền; mô tả đường còn có thể phục vụ hợp lệ |
-| Không có khóa cần thiết | Ghi dữ liệu nhạy cảm không mã hóa | Không thực hiện đường cần bảo vệ đó nếu chưa có cách hợp lệ |
-| Không xác minh được kết nối | Tự tắt kiểm tra danh tính đích | Giữ yêu cầu xác minh, xử lý lỗi theo phạm vi |
-| Kho nhận log gián đoạn | Âm thầm bỏ sự kiện bắt buộc | Dùng cơ chế lưu/đệm đáp ứng nghĩa vụ hoặc hạn chế thao tác liên quan |
-| Nhà cung cấp thanh toán timeout | Coi là chưa xử lý rồi tạo giao dịch mới | Giữ kết quả chưa xác định và đối soát theo thiết kế |
-| Cấu hình nâng cấp không hợp lệ | Chạy với chế độ mở để tương thích | Từ chối hoặc hạn chế phần chưa đáp ứng ràng buộc |
+| Failure scenario | Behavior to avoid | Specification direction |
+|---|---|---|
+| Unable to establish permission | Allowing to preserve response speed | Deny permission-requiring operations; describe paths still validly servable |
+| Missing required key | Writing sensitive data unencrypted | Do not execute that protected path without valid means |
+| Unable to verify connection | Disabling target identity checks | Keep verification requirements, handle failure within scope |
+| Log ingestion store disrupted | Silently dropping mandatory events | Use obligation-compliant storage/buffering or restrict related operations |
+| Payment provider times out | Treating as unprocessed and creating new transaction | Preserve undetermined state and reconcile per design |
+| Invalid upgrade config | Running in open mode for compatibility | Reject or restrict parts failing constraints |
 
-Mỗi hàng cần được đặc tả cho hệ thống thật. Không phải mọi lỗi đều cần dừng mọi chức năng. Cũng không thể dùng nhu cầu sẵn sàng để tự bỏ nghĩa vụ bảo mật.
+Every row must be specified for real systems. Not every failure requires halting every feature. Nor can availability needs be used to drop security obligations arbitrarily.
 
-### Logging cần một quyết định cụ thể
+### Logging needs an explicit decision
 
-Nếu một thay đổi quyền bắt buộc có dấu vết lưu bền vững, “kho log hỏng thì bỏ log” không đáp ứng yêu cầu.
+If a permission change requires a durable trail, "if the log store breaks, drop logs" fails the requirement.
 
-Có thể thiết kế lưu sự kiện cùng thay đổi hoặc một cơ chế khác có khả năng đối soát phù hợp. Nếu dùng bộ đệm, cần giới hạn, bảo vệ dữ liệu và hành vi khi đầy. “Có buffer” chưa đủ nếu mất tiến trình sẽ mất toàn bộ dấu vết bắt buộc.
+Design can persist events alongside changes or use another mechanism with appropriate reconciliation. If buffering is used, specify limits, data protection, and buffer-full behavior. "Having a buffer" is insufficient if losing the process loses all mandatory trails.
 
-### Phụ thuộc có thể thay đổi mức phục vụ nhưng không đổi chính sách ngầm
+### Dependencies can alter service levels without changing implicit policies
 
-Ví dụ, khi dịch vụ danh tính gián đoạn, một hệ thống có thể vẫn xác minh được phiên bằng dữ liệu đã lưu hợp lệ; hệ thống khác cần kiểm tra trực tuyến.
+For example, when an identity service is disrupted, one system may continue verifying sessions via valid stored data; another requires online checks.
 
-Cần đặc tả độ cũ được phép, điều kiện thu hồi và giới hạn chức năng. Không có quy tắc chung rằng mọi phiên đều phải được chấp nhận hoặc mọi chức năng đều phải dừng.
+Specify permitted staleness, revocation conditions, and feature limits. There is no universal rule that all sessions must be accepted or all features halted.
 
-## 11. Kiểm chứng mặc định an toàn
+## 11. Verifying safe defaults
 
-### 11.1. Dùng cài đặt sạch và đường sử dụng được công bố
+### 11.1. Use clean installs and published usage paths
 
-Nếu chỉ kiểm tra một môi trường đã được chuyên gia hardening thủ công, chưa biết sản phẩm có an toàn theo mặc định hay không.
+If only an environment manually hardened by experts is tested, it remains unknown whether the product is secure by default.
 
-Phép kiểm chứng cần bắt đầu từ gói, mẫu triển khai và quy trình được cung cấp cho người sử dụng. Cung cấp đầu vào bắt buộc qua đường đã thiết kế, chẳng hạn bí mật triển khai, nhưng không tự thêm các bước bảo vệ không được công bố rồi coi chúng là mặc định.
+Verification must begin from packages, deployment templates, and procedures provided to users. Supply mandatory inputs via designed paths, such as deployment secrets, without adding unpublished protective steps and treating them as defaults.
 
-Cần ghi lại:
+Record:
 
-- Phiên bản sản phẩm và mẫu triển khai.
-- Hồ sơ môi trường.
-- Đầu vào được cung cấp.
-- Cấu hình hiệu lực, với giá trị bí mật được bảo vệ.
-- Trạng thái dữ liệu và quyền ban đầu.
-- Các thao tác để hoàn tất khởi tạo.
-- Kết quả quan sát và giới hạn phép thử.
+- Product version and deployment template.
+- Environment profile.
+- Supplied inputs.
+- Effective configuration, with secret values protected.
+- Initial data and permission states.
+- Actions taken to finish initialization.
+- Observed results and test limitations.
 
-### 11.2. Ma trận kiểm chứng minh họa
+### 11.2. Illustrative verification matrix
 
-| Tình huống | Điều cần quan sát |
-| --- | --- |
-| Cài mới chưa hoàn tất khởi tạo | Không có quyền quản trị công khai hoặc thông tin chung dùng được |
-| Hoàn tất khởi tạo hợp lệ | Người có quyền sử dụng được; đường khởi tạo tạm thời bị giới hạn đúng |
-| Tạo thành viên | Chỉ nhận tập quyền mặc định đã phê duyệt |
-| Tạo tenant mới | Không đọc được dữ liệu tenant khác |
-| Tạo tệp xuất | Không có quyền đọc công khai ngoài chính sách |
-| Thêm endpoint chưa có chính sách | Không tự mở dữ liệu hoặc tác động |
-| Bỏ một cấu hình bắt buộc | Không rơi vào chế độ bỏ kiểm tra |
-| Đặt cấu hình mâu thuẫn từ nhiều nguồn | Áp dụng quy tắc ưu tiên và ràng buộc đã mô tả |
-| Kích hoạt lỗi với dữ liệu chứa token thử | Không lộ token qua các đầu ra thuộc phạm vi |
-| Nâng cấp từ cấu hình cũ | Không làm mất thiết lập bảo vệ hợp lệ hoặc mở tính năng ngoài ý định |
-| Phục hồi bản sao lưu cũ | Có bước xác minh quyền và trạng thái trước khi mở lại |
-| Đặt lại cấu hình | Không tạo lại tài khoản chung hoặc quyền công khai |
-| Hết hạn quyền hoặc ngoại lệ tạm thời | Không tiếp tục duy trì ngoài điều kiện đã quyết định |
+| Scenario | What to observe |
+|---|---|
+| Fresh install before initialization completes | No public admin rights or usable shared credentials |
+| Valid initialization completed | Authorized users work; temporary init path properly restricted |
+| Create member | Receives only approved default permission set |
+| Create new tenant | Cannot read other tenants' data |
+| Create export file | No public read permissions outside policy |
+| Add endpoint lacking policy | Does not auto-open data or side effects |
+| Omit a mandatory config | Never falls into check-skipping mode |
+| Supply conflicting configs from multiple sources | Described precedence and constraint rules apply |
+| Trigger errors with payloads holding test tokens | No tokens leak via in-scope outputs |
+| Upgrade from older config | Never drops valid protective settings or opens unintended features |
+| Restore old backup | Permission and state verification step runs before reopening |
+| Reset configuration | Recreates no shared accounts or public permissions |
+| Temporary permission or exception expires | Never persists beyond decided conditions |
 
-Các trường hợp trên là hướng xây dựng phép thử, không phải kết quả đã được thực hiện cho một hệ thống cụ thể.
+These cases are directions for building tests, not results executed for a concrete system.
 
-### 11.3. Kiểm tra cả chức năng hợp lệ
+### 11.3. Testing valid functionality too
 
-Một hệ thống từ chối mọi yêu cầu có thể vượt qua các phép thử chỉ kiểm tra “không được truy cập”.
+A system rejecting every request can pass tests checking only "cannot access."
 
-Cần có bằng chứng rằng:
+Evidence is needed that:
 
-- Người được phép có thể khởi tạo và sử dụng sản phẩm.
-- Thành viên cơ bản làm được nghiệp vụ được cấp.
-- Người có quyền phê duyệt thực hiện được đúng hành động.
-- Tệp được tải qua đường hợp lệ.
-- Chức năng công khai được chủ đích thiết kế vẫn hoạt động mà không làm lộ phần bảo vệ.
+- Authorized persons can initialize and use the product.
+- Basic members can perform granted business tasks.
+- Users with approval permissions execute exact actions.
+- Files download through valid paths.
+- Intentionally public features still work without exposing protected parts.
 
-Mục tiêu là thực thi đúng chính sách. Khả dụng và bảo vệ cần được thiết kế cùng nhau.
+The goal is enforcing policy accurately. Usability and protection must be designed together.
 
-### 11.4. Đánh giá từ hành vi, không chỉ từ cờ cấu hình
+### 11.4. Evaluating from behavior, not just config flags
 
-Tệp cấu hình có `authenticationRequired: true` chưa đủ nếu một đường xuất dữ liệu bỏ qua bộ lọc xác thực.
+A config file having `authenticationRequired: true` is insufficient if a data-export path bypasses the authentication filter.
 
-Cần kết hợp rà soát điểm thực thi với kiểm thử tích hợp và quan sát kết quả. Với quyền, kiểm tra tác động dữ liệu; với logging, kiểm tra dữ liệu thực sự được ghi; với phục hồi, kiểm tra điều kiện mở lại.
+Combine enforcement-point reviews with integration testing and outcome observation. For permissions, check data effects; for logging, inspect actually written data; for recovery, verify reopening conditions.
 
-Các kiểm tra tĩnh có thể phát hiện một phần sai cấu hình, nhưng không thay thế mọi bằng chứng hành vi.
+Static checks can catch part of misconfigurations, yet cannot replace all behavioral evidence.
 
-## 12. Liên kết với kiến trúc và vòng đời phát triển
+## 12. Linking with architecture and the development lifecycle
 
-| Giai đoạn | Quyết định cần thực hiện | Bằng chứng cần chuẩn bị |
-| --- | --- | --- |
-| Phân tích | Tài sản nào cần được bảo vệ trong trạng thái ban đầu và khi thay đổi? | Mô hình đe dọa, danh sách trạng thái và giả định |
-| Thiết kế | Điểm nào thực thi mặc định, điểm nào kiểm tra ràng buộc? | Chính sách quyền, sơ đồ khởi tạo, quy tắc cấu hình |
-| Triển khai | Endpoint, vai trò, dữ liệu mới nhận trạng thái nào? | Cơ chế dùng chung và phép thử cho đường mới |
-| Đóng gói | Mẫu cấu hình, tài liệu và artifact có cùng ý định không? | Kiểm chứng gói phân phối và cài đặt sạch |
-| Phát hành | Các hồ sơ môi trường đáp ứng điều kiện nào? | Kết quả kiểm chứng và phần chưa đạt |
-| Vận hành | Cấu hình có bị lệch, quyền có tự mở rộng không? | Theo dõi thay đổi, đối soát và đầu mối xử lý |
-| Nâng cấp/phục hồi | Trạng thái cũ được chuyển đổi ra sao? | Kiểm thử chuyển đổi và diễn tập phục hồi |
+| Phase | Decisions to make | Evidence to prepare |
+|---|---|---|
+| Analysis | Which assets need protection in initial states and during changes? | Threat model, state list, and assumptions |
+| Design | Which points enforce defaults, which points check constraints? | Permission policies, init diagrams, config rules |
+| Implementation | Which states do new endpoints, roles, and data receive? | Shared mechanisms and tests for new paths |
+| Packaging | Do sample configs, docs, and artifacts share the same intent? | Distribution package and clean-install verification |
+| Release | Which conditions do environment profiles meet? | Verification results and unmet items |
+| Operations | Has config drifted, have permissions auto-expanded? | Change tracking, reconciliation, and owners |
+| Upgrade/recovery | How are old states migrated? | Migration tests and recovery drills |
 
-Cơ chế dùng chung giúp giảm việc mỗi nhóm phải nhớ tự thêm bảo vệ. Ví dụ, một lớp thực thi chính sách có thể từ chối endpoint bảo vệ chưa có khai báo. Nhưng vẫn phải kiểm tra các đường không đi qua cơ chế đó như tác vụ nền, tệp xuất hoặc giao diện quản trị.
+Shared mechanisms reduce the burden on every team to remember adding protections manually. For instance, a policy-enforcement layer can deny protected endpoints lacking declarations. Yet paths bypassing that mechanism—such as background jobs, export files, or admin UIs—must still be checked.
 
-Một thay đổi nhỏ cũng có thể làm đổi mặc định: thêm vai trò, thêm trường cấu hình hoặc đổi thứ tự ưu tiên nguồn cấu hình. Việc rà soát cần theo tác động tới nghĩa vụ, không chỉ theo số dòng mã.
+Even a small change can alter defaults: adding roles, adding config fields, or altering config-source precedence. Reviews must follow impact on obligations, not just lines of code.
 
-### Chỉ số theo dõi cần phản ánh đúng điều được đo
+### Tracking metrics must reflect what is measured
 
-“Số endpoint đã khai báo chính sách” giúp quản lý độ bao phủ, nhưng không chứng minh chính sách đúng.
+"Number of endpoints with declared policies" helps manage coverage, yet does not prove policies are right.
 
-“Không có vi phạm quan sát được” không chứng minh không có đường bỏ qua nếu hệ thống không quan sát đường đó.
+"No observed violations" does not prove bypass paths do not exist if the system fails to observe those paths.
 
-Nên liên kết chỉ số với yêu cầu cụ thể và giữ các trạng thái: đã đặc tả, đã triển khai, đã kiểm chứng, chưa đủ bằng chứng hoặc có ngoại lệ. Không dùng một tỷ lệ tổng hợp để che một đường truy cập sai quyền.
+Link metrics to concrete requirements and maintain states: specified, implemented, verified, insufficient evidence, or excepted. Do not use one aggregate percentage to hide an unauthorized access path.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common confusions
 
-| Cách nghĩ | Vấn đề | Cách cải thiện |
-| --- | --- | --- |
-| “Có tính năng bảo mật là mặc định an toàn” | Tính năng có thể đang tắt hoặc không áp dụng cho mọi đường cần bảo vệ | Kiểm chứng trạng thái ban đầu và phạm vi thực thi |
-| “Người dùng sẽ đọc hướng dẫn rồi tự bật” | Bảo vệ phụ thuộc vào bước thủ công dễ bỏ sót | Chọn mặc định phù hợp và hướng dẫn phần tùy chỉnh thực sự cần thiết |
-| “Default deny nghĩa là đóng hết mọi API” | Không phân biệt chức năng công khai có chủ đích và chức năng bảo vệ | Khai báo chính sách cho từng nhóm giao diện |
-| “Tài khoản mới nên là admin để dễ dùng” | Tự cấp quyền vượt mục đích | Cấp tập quyền cơ bản và có đường cấp quyền nhạy cảm riêng |
-| “Thiếu secret thì dùng một giá trị mẫu” | Có thể tạo bí mật chung hoặc dự đoán được | Không mở chức năng cần bí mật khi chưa có đầu vào hợp lệ |
-| “Bật tất cả log là an toàn” | Có thể lộ dữ liệu và bí mật | Chọn sự kiện, trường và quyền theo mục đích |
-| “Khôi phục được dữ liệu là có thể mở dịch vụ” | Quyền, bí mật và chia sẻ có thể đã cũ | Kiểm tra điều kiện bảo vệ trước khi mở lại |
-| “Cờ cấu hình đúng nên không cần thử hành vi” | Mã có thể bỏ qua hoặc diễn giải khác | Kiểm tra điểm thực thi và kết quả thực tế |
-| “Chế độ phát triển không liên quan sản xuất” | Mẫu hoặc artifact có thể được đưa sang môi trường khác | Nhận diện hồ sơ, kiểm tra triển khai và tránh bí mật chung |
-| “Mặc định đúng rồi nên cho phép tắt mọi ràng buộc” | Cấu hình lại dễ làm mất nghĩa vụ bắt buộc | Phân biệt tùy chọn với điều kiện không được hạ thấp |
+| Mindset | Problem | How to improve |
+|---|---|---|
+| "Having security features means secure by default" | Features may be off or not apply to all protected paths | Verify initial states and enforcement scope |
+| "Users will read docs and turn it on themselves" | Protection relies on easily missed manual steps | Choose suitable defaults and document truly necessary customization |
+| "Default deny means closing all APIs" | Fails to distinguish intentionally public vs protected functions | Declare policies per interface group |
+| "New accounts should be admin for convenience" | Auto-grants permissions beyond purpose | Grant basic permission sets and separate sensitive grant paths |
+| "Missing secret so use a sample value" | Can create shared or predictable secrets | Keep secret-requiring features closed without valid inputs |
+| "Turning on all logs is safe" | Can expose data and secrets | Choose events, fields, and permissions by purpose |
+| "Restoring data means service can open" | Permissions, secrets, and shares may be stale | Verify protective conditions prior to reopening |
+| "Config flag is right so no behavioral tests needed" | Code may ignore or interpret differently | Inspect enforcement points and actual outcomes |
+| "Dev mode is unrelated to production" | Templates or artifacts can carry into other environments | Identify profiles, check deployments, and avoid shared secrets |
+| "Defaults are right so allow disabling any constraint" | Reconfiguring easily loses mandatory obligations | Separate options from non-downgradable conditions |
 
-## 14. Bài tập vận dụng
+## 14. Practice exercises
 
-### Bài 1: Phân biệt khả năng và mặc định
+### Exercise 1: Distinguishing capability from default
 
-Sản phẩm hỗ trợ phân quyền theo vai trò, nhưng mọi thành viên mới đều được gán vai trò quản trị.
+A product supports role-based access control, yet every new member is assigned the admin role.
 
-Sản phẩm đã an toàn theo mặc định về quyền chưa?
+Is the product secure by default regarding permissions?
 
-**Gợi ý:** chưa. Có cơ chế phân quyền không đủ khi trạng thái ban đầu cấp quyền quá rộng. Cần xác định tập quyền cơ bản và đường cấp quyền quản trị có thẩm quyền.
+**Hint:** no. Having authorization mechanisms is insufficient when initial state grants overly broad permissions. Define basic permission sets and authoritative admin-granting paths.
 
-### Bài 2: Thiếu cấu hình
+### Exercise 2: Missing configuration
 
-Khi không có địa chỉ nguồn khóa xác minh, ứng dụng đọc địa chỉ đó từ thông tin do máy khách gửi rồi chấp nhận khóa tương ứng.
+When no verification key-source address exists, the app reads that address from client-sent info and accepts the corresponding key.
 
-Vấn đề nằm ở đâu?
+Where is the problem?
 
-**Gợi ý:** dữ liệu không tin cậy đang tự quyết định nguồn tin cậy. Cần nguồn cấu hình đã được chấp thuận và hành vi hạn chế khi thiếu điều kiện xác minh, không tự mở rộng nguồn.
+**Hint:** untrusted data is determining the trust source. Approved config sources and restricted behavior when verification conditions are missing are needed, rather than auto-expanding sources.
 
-### Bài 3: Tệp mới và tính công khai
+### Exercise 3: New files and public visibility
 
-Chức năng xuất tạo tệp trong một nơi lưu có quyền đọc công khai. Giao diện ứng dụng chỉ hiển thị liên kết cho người có quyền.
+An export feature writes files into storage with public read permissions. The app UI displays links only to authorized users.
 
-Ẩn liên kết có đủ bảo vệ tệp không?
+Does hiding links sufficiently protect the files?
 
-**Gợi ý:** không. Cần kiểm soát đường tải và quyền thực tế của đối tượng. Tạo tệp không được tự công khai ngoài chính sách chỉ vì giao diện đã hạn chế hiển thị.
+**Hint:** no. Download paths and actual object permissions must be controlled. Creating files must not auto-expose publicly outside policy merely because the UI restricts display.
 
-### Bài 4: Nâng cấp và cấu hình mạnh hơn
+### Exercise 4: Upgrades and stronger configs
 
-Một tổ chức đã tắt chia sẻ ra ngoài. Bản nâng cấp viết lại cấu hình mẫu và bật chia sẻ.
+An organization disabled external sharing. An upgrade overwrites sample configs and re-enables sharing.
 
-Có thể nói cài mới vẫn an toàn nên không có vấn đề về mặc định không?
+Can it be said that fresh installs remain safe so no default problem exists?
 
-**Gợi ý:** không. Vòng đời còn gồm nâng cấp. Cần quy tắc bảo toàn hoặc chuyển đổi thiết lập và không hạ mức bảo vệ hợp lệ ngoài chính sách.
+**Hint:** no. The lifecycle also includes upgrades. Rules preserving or migrating settings without downgrading valid protections outside policy are needed.
 
-### Bài 5: Phục hồi quyền cũ
+### Exercise 5: Restoring old permissions
 
-Bản sao lưu chứa quyền phê duyệt của U, nhưng quyền đã bị thu hồi sau thời điểm sao lưu. Sau phục hồi, U lại phê duyệt được.
+A backup holds approval permissions for U, yet permissions were revoked after the backup point. After restore, U can approve again.
 
-**Gợi ý:** quy trình đang dùng trạng thái quyền cũ ngoài điều kiện đã đặt ra. Cần đối soát hoặc cập nhật quyền trước khi mở lại thao tác nhạy cảm, cùng tiêu chí phục hồi cụ thể.
+**Hint:** the procedure uses old permission state outside established conditions. Reconcile or update permissions before reopening sensitive operations, alongside concrete recovery criteria.
 
-## 15. Các câu hỏi trước khi chốt mục tiêu
+## 15. Questions before finalizing objectives
 
-- Trạng thái ban đầu của tài khoản, tenant, endpoint và dữ liệu mới đã rõ chưa?
-- Các quyền nhạy cảm có cần hành động cấp quyền có chủ đích không?
-- Cài đặt và khởi tạo có tránh thông tin xác thực chung không?
-- Thiếu hoặc sai cấu hình có giữ nghĩa vụ bảo vệ không?
-- Có tách tùy chọn điều chỉnh được khỏi ràng buộc bắt buộc không?
-- Logging mặc định có đủ sự kiện cần thiết và loại bỏ bí mật không?
-- Mẫu cấu hình, tài liệu và gói triển khai có nhất quán với yêu cầu không?
-- Nâng cấp, reset và phục hồi có thể làm yếu quyền hoặc tính công khai không?
-- Người được phép có đường sử dụng hợp lệ mà không phải tự tháo bỏ bảo vệ không?
-- Bằng chứng đã kiểm tra hành vi thực tế trong đúng hồ sơ môi trường chưa?
+- Are initial states of accounts, tenants, endpoints, and new data clear?
+- Do sensitive permissions require intentional granting actions?
+- Do installs and initialization avoid shared credentials?
+- Do missing or invalid configs preserve protective obligations?
+- Are adjustable options separated from mandatory constraints?
+- Does default logging capture required events while omitting secrets?
+- Are sample configs, docs, and deployment packages consistent with requirements?
+- Can upgrades, resets, and restores weaken permissions or visibility?
+- Do authorized users have valid paths without removing protections themselves?
+- Has evidence tested actual behavior in the exact environment profile?
 
-Secure by default có giá trị khi đường sử dụng bình thường đã đưa hệ thống vào trạng thái được bảo vệ, các lựa chọn chưa được khai báo không tự mở quyền và những thay đổi trong vòng đời không âm thầm làm mất nghĩa vụ. Yêu cầu cụ thể cùng phép kiểm chứng giúp nguyên tắc này trở thành thuộc tính vận hành của sản phẩm.
+Secure by default has value when normal usage paths place the system into a protected state, undeclared choices never auto-open permissions, and lifecycle changes never silently lose obligations. Concrete requirements plus verification checks turn this principle into an operational property of the product.

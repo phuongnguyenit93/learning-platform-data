@@ -1,102 +1,102 @@
-# Tenant deactivation
+# Tenant Deactivation
 
-Trong hệ thống multi-tenant, mỗi tenant là một phạm vi khách hàng hoặc tổ chức có dữ liệu, người dùng, cấu hình và quyền truy cập riêng. **Tenant deactivation** là quy trình chuyển một tenant sang trạng thái không còn được phép sử dụng dịch vụ. Khi tenant bị vô hiệu hóa, hệ thống phải ngăn việc tạo phiên mới, phát hành token mới và tiếp tục dùng token cũ để truy cập tài nguyên của tenant đó.
+In a multi-tenant system, each tenant represents a customer or organization boundary with its own data, users, configurations, and access rights. **Tenant deactivation** is the process of transitioning a tenant into a state where it is no longer permitted to use the service. Once a tenant is deactivated, the system must prevent creating new sessions, issuing new tokens, and continuing to use old tokens to access that tenant's resources.
 
-Đây là một quyết định về vòng đời tenant và chính sách authorization của ứng dụng. OAuth 2.0, JWT và OpenID Connect cung cấp các cơ chế token, introspection và revocation có thể dùng để triển khai, nhưng không định nghĩa một claim hoặc endpoint chuẩn mang tên `tenant_deactivation`. Vì vậy, hệ thống phải xác định rõ trạng thái tenant, phạm vi ảnh hưởng và cách mọi thành phần thực thi quyết định đó.
+This is an application tenant lifecycle and authorization policy decision. OAuth 2.0, JWT, and OpenID Connect provide token, introspection, and revocation mechanisms that can implement it, but they do not define a standard claim or endpoint named `tenant_deactivation`. Therefore, the system must explicitly define tenant states, scope of impact, and how every component enforces that decision.
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, chủ đề này liên kết vòng đời token với mô hình tin cậy và phân quyền: token chứng minh một lần cấp quyền đã xảy ra, còn trạng thái tenant hiện tại quyết định quyền đó có còn được sử dụng hay không.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this topic connects the token lifecycle with the trust model and authorization: a token proves that an authorization grant occurred in the past, whereas the current tenant status decides whether that authorization remains usable.
 
-## 1. Tenant deactivation là gì?
+## 1. What Is Tenant Deactivation?
 
-Tenant deactivation là hành động ngừng cho một tenant truy cập vào một phần hoặc toàn bộ nền tảng theo chính sách vận hành. Lý do có thể là khách hàng chấm dứt hợp đồng, vi phạm điều khoản, yêu cầu bảo mật, phát hiện xâm nhập, nợ thanh toán hoặc quyết định tạm ngưng của quản trị viên.
+Tenant deactivation is the act of stopping a tenant from accessing part or all of the platform under operational policy. Reasons may include customer contract termination, terms-of-service violations, security requests, breach detection, billing delinquency, or an administrator's suspension decision.
 
-Một tenant có thể có nhiều người dùng, nhiều ứng dụng OAuth client, API key, service account và tiến trình nền. Do đó, vô hiệu hóa tenant phải được áp dụng cho toàn bộ các đường truy cập gắn với tenant, chứ không chỉ ẩn tenant khỏi giao diện hoặc khóa một tài khoản người dùng.
+A single tenant can have multiple users, OAuth client applications, API keys, service accounts, and background processes. Consequently, deactivating a tenant must apply across every access path associated with that tenant, rather than merely hiding the tenant from the UI or locking a single user account.
 
-Ví dụ, Công ty A sử dụng một SaaS với tenant ID `tenant-a`. Người dùng Alice có thể thuộc `tenant-a` và `tenant-b`. Khi `tenant-a` bị vô hiệu hóa, Alice không còn được gọi API trong ngữ cảnh `tenant-a`. Nếu tài khoản Alice và membership của cô tại `tenant-b` vẫn hợp lệ, cô vẫn có thể làm việc trong `tenant-b`.
+For example, Company A uses a SaaS platform with tenant ID `tenant-a`. User Alice may belong to both `tenant-a` and `tenant-b`. When `tenant-a` is deactivated, Alice can no longer call APIs in the `tenant-a` context. If Alice's account and her membership in `tenant-b` remain valid, she can still work in `tenant-b`.
 
-Điều này đòi hỏi hệ thống phân biệt ba khái niệm:
+This requires the system to distinguish three concepts:
 
-- **User identity:** danh tính người dùng ở cấp nền tảng hoặc identity provider.
-- **Tenant membership:** quan hệ giữa người dùng và một tenant, bao gồm vai trò, trạng thái và quyền trong tenant đó.
-- **Tenant status:** trạng thái hoạt động của chính tenant, áp dụng cho mọi principal và ứng dụng hoạt động trong tenant.
+- **User identity:** the user's identity at the platform or identity provider level.
+- **Tenant membership:** the relationship between a user and a tenant, including role, status, and permissions within that tenant.
+- **Tenant status:** the operational status of the tenant itself, applying to all principals and applications operating within that tenant.
 
-Một user hợp lệ không đồng nghĩa mọi tenant mà user từng tham gia đều còn hoạt động. Tương tự, tenant còn hoạt động không đồng nghĩa mọi user hoặc service account trong tenant đều được phép truy cập.
+A valid user does not mean every tenant the user has joined is still active. Conversely, an active tenant does not mean every user or service account within it is permitted to access resources.
 
-## 2. Phân biệt deactivation, suspension và deletion
+## 2. Distinguishing Deactivation, Suspension, and Deletion
 
-Các trạng thái vòng đời cần có ý nghĩa rõ ràng để các service không tự diễn giải khác nhau. Một mô hình thường dùng:
+Lifecycle states need crisp definitions so services do not interpret them inconsistently. A commonly used model:
 
-| Trạng thái | Ý nghĩa | Quyền truy cập |
+| Status | Meaning | Access Rights |
 |---|---|---|
-| `ACTIVE` | Tenant đang hoạt động bình thường. | Cho phép đăng nhập, cấp token và gọi API nếu principal có quyền. |
-| `SUSPENDED` | Tenant bị tạm ngưng, có thể do rủi ro hoặc quyết định vận hành. | Từ chối truy cập thông thường; chỉ luồng quản trị được ủy quyền mới có thể hoạt động. |
-| `DEACTIVATING` | Đang thực hiện quy trình vô hiệu hóa, thu hồi thông tin xác thực và dừng tác vụ. | Từ chối yêu cầu mới; tiến trình dọn dẹp đang được thực hiện. |
-| `INACTIVE` | Tenant đã bị vô hiệu hóa hoàn tất. | Không phát hành token và không cho truy cập tài nguyên tenant. |
-| `DELETION_PENDING` | Đã lên lịch xóa dữ liệu sau thời gian lưu giữ hoặc kiểm tra pháp lý. | Không cho tenant hoạt động; dữ liệu được giữ theo chính sách lưu trữ. |
-| `DELETED` | Dữ liệu tenant đã được xóa hoặc xử lý theo chính sách. | Không còn tenant để sử dụng; việc khôi phục cần quy trình riêng nếu còn khả thi. |
+| `ACTIVE` | Tenant is operating normally. | Allows login, token issuance, and API calls if the principal has permission. |
+| `SUSPENDED` | Tenant is temporarily suspended, e.g., due to risk or operational decision. | Denies normal access; only authorized administrative workflows may operate. |
+| `DEACTIVATING` | Deactivation workflow in progress, revoking credentials and stopping tasks. | Denies new requests; cleanup processes are running. |
+| `INACTIVE` | Tenant has been completely deactivated. | No tokens issued and no access to tenant resources permitted. |
+| `DELETION_PENDING` | Scheduled for data deletion after a retention period or legal review. | Tenant cannot operate; data is retained per retention policy. |
+| `DELETED` | Tenant data has been deleted or disposed of per policy. | Tenant no longer exists for use; recovery requires a separate process if still possible. |
 
-`SUSPENDED` và `INACTIVE` có thể cùng chặn truy cập của khách hàng, nhưng khác nhau về mục đích và quy trình khôi phục. `DEACTIVATING` biểu thị trạng thái chuyển tiếp để hệ thống theo dõi công việc thu hồi. `DELETED` là trạng thái dữ liệu, không nên được xem như một cách khác để biểu thị khóa đăng nhập.
+`SUSPENDED` and `INACTIVE` may both block customer access, yet they differ in intent and recovery procedures. `DEACTIVATING` denotes a transitional state so the system can track revocation work. `DELETED` is a data lifecycle state and should not be used merely as another flag for locking login.
 
-Không nên xóa dữ liệu ngay khi quản trị viên bấm nút deactivate. Việc giữ, xuất, ẩn, lưu trữ hoặc xóa dữ liệu phải tuân theo hợp đồng, thời hạn lưu trữ, yêu cầu pháp lý và quy trình offboarding riêng.
+Data should not be deleted immediately when an administrator clicks deactivate. Retaining, exporting, masking, archiving, or deleting data must follow contracts, retention windows, legal requirements, and a dedicated offboarding workflow.
 
-### Mô hình chuyển trạng thái
+### State Transition Model
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> SUSPENDED: Tạm ngưng
-    SUSPENDED --> ACTIVE: Khôi phục có kiểm soát
-    ACTIVE --> DEACTIVATING: Bắt đầu vô hiệu hóa
-    SUSPENDED --> DEACTIVATING: Chấm dứt tenant
-    DEACTIVATING --> INACTIVE: Thu hồi và dừng truy cập hoàn tất
-    INACTIVE --> ACTIVE: Reactivation được phê duyệt
-    INACTIVE --> DELETION_PENDING: Bắt đầu thời hạn lưu trữ
-    DELETION_PENDING --> DELETED: Xóa theo chính sách
+    ACTIVE --> SUSPENDED: Suspend
+    SUSPENDED --> ACTIVE: Controlled restoration
+    ACTIVE --> DEACTIVATING: Start deactivation
+    SUSPENDED --> DEACTIVATING: Terminate tenant
+    DEACTIVATING --> INACTIVE: Revocation and access stop complete
+    INACTIVE --> ACTIVE: Approved reactivation
+    INACTIVE --> DELETION_PENDING: Start retention period
+    DELETION_PENDING --> DELETED: Delete per policy
 ```
 
-Chuyển trạng thái cần được kiểm soát bởi một service hoặc workflow có thẩm quyền. Không để mỗi microservice tự thay đổi trạng thái tenant trong cơ sở dữ liệu riêng mà không có nguồn sự thật thống nhất.
+State transitions must be controlled by an authoritative service or workflow. Do not let individual microservices mutate tenant status in their own databases without a unified source of truth.
 
-## 3. Những đường truy cập phải bị ảnh hưởng
+## 3. Access Paths That Must Be Affected
 
-Một tenant thường được truy cập thông qua nhiều loại principal và credential. Khi tenant bị vô hiệu hóa, cần lập danh sách các đường truy cập liên quan:
+A tenant is typically accessed through many types of principals and credentials. When deactivating a tenant, inventory all related access paths:
 
-| Đường truy cập | Hành động khi tenant bị vô hiệu hóa |
+| Access Path | Action on Tenant Deactivation |
 |---|---|
-| Đăng nhập người dùng | Không tạo phiên hoặc token có tenant context đó. |
-| Access token hiện có | Từ chối token khi tenant không còn hoạt động, kể cả chữ ký JWT còn hợp lệ. |
-| Refresh token | Thu hồi hoặc đánh dấu không còn được dùng để cấp access token mới. |
-| Token Exchange | Từ chối exchange nếu subject, actor hoặc tenant context gắn với tenant đã bị vô hiệu hóa. |
-| Opaque token | Introspection phải phản ánh token không còn active theo chính sách. |
-| API key | Vô hiệu hóa key thuộc tenant và từ chối xác thực bằng key đó. |
-| Client credentials/service account | Ngừng cấp token và chặn token hiện có của workload thuộc tenant. |
-| Session cookie | Hủy phiên phía server hoặc kiểm tra trạng thái phiên/tenant ở mỗi request. |
-| Background job | Dừng job mới và kiểm tra tenant status trước khi thực thi job đang chờ. |
-| Webhook hoặc integration | Ngừng gửi sự kiện ra ngoài và từ chối callback theo chính sách tenant. |
+| User login | Do not create sessions or tokens with that tenant context. |
+| Existing access tokens | Reject tokens once the tenant is no longer active, even if the JWT signature is still valid. |
+| Refresh tokens | Revoke or mark ineligible to obtain new access tokens. |
+| Token Exchange | Deny exchange if the subject, actor, or tenant context belongs to a deactivated tenant. |
+| Opaque tokens | Introspection must reflect that the token is no longer active per policy. |
+| API keys | Disable keys belonging to the tenant and reject authentication with them. |
+| Client credentials/service accounts | Stop issuing tokens and block existing tokens for workloads belonging to the tenant. |
+| Session cookies | Destroy server-side sessions or validate session/tenant status on every request. |
+| Background jobs | Stop scheduling new jobs and check tenant status before executing queued jobs. |
+| Webhooks or integrations | Stop outbound event delivery and reject callbacks per tenant policy. |
 
-Chỉ khóa trang đăng nhập là chưa đủ. Một service có thể tiếp tục chấp nhận access token đã cấp trước đó; một worker có thể tiếp tục xử lý message đã nằm trong queue; một API key cũ có thể vẫn xác thực thành công nếu không có kiểm tra trạng thái.
+Locking only the login page is insufficient. A service may keep accepting previously issued access tokens; a worker may continue processing messages already sitting in a queue; an old API key may still authenticate successfully if status checks are missing.
 
-## 4. Token vẫn còn hạn không có nghĩa tenant vẫn được truy cập
+## 4. An Unexpired Token Does Not Mean the Tenant Is Still Accessible
 
-Access token thường có thời hạn hữu hạn. Với JWT, resource server kiểm tra chữ ký, issuer, audience, thời điểm hiệu lực và claim `exp`. Nếu token chưa đến `exp`, nó có thể vượt qua kiểm tra thời hạn. Tuy nhiên, tenant có thể đã bị vô hiệu hóa sau thời điểm token được phát hành.
+Access tokens usually have a finite lifetime. With JWTs, the resource server verifies the signature, issuer, audience, validity timestamps, and the `exp` claim. If the token has not reached `exp`, it will pass expiration checks. However, the tenant may have been deactivated after the token was issued.
 
-Ví dụ:
+Example:
 
-1. Lúc 09:00, authorization server phát hành JWT access token cho `tenant-a`, hết hạn lúc 10:00.
-2. Lúc 09:15, quản trị viên vô hiệu hóa `tenant-a`.
-3. Lúc 09:20, client gửi JWT cũ đến Inventory API.
+1. At 09:00, the authorization server issues a JWT access token for `tenant-a`, expiring at 10:00.
+2. At 09:15, an administrator deactivates `tenant-a`.
+3. At 09:20, the client sends the old JWT to the Inventory API.
 
-Chữ ký JWT vẫn hợp lệ và `exp` còn ở tương lai. Nếu Inventory API chỉ kiểm tra chữ ký và `exp`, nó có thể tiếp tục cho phép truy cập trong 40 phút còn lại. Đây là khoảng thời gian mà trạng thái tenant đã thay đổi nhưng quyết định authorization chưa được cập nhật.
+The JWT signature is still valid and `exp` is still in the future. If the Inventory API only checks the signature and `exp`, it may continue granting access for the remaining 40 minutes. This creates a window where tenant status has changed while authorization decisions remain stale.
 
-Vì vậy, authorization phải kết hợp hai câu hỏi:
+Therefore, authorization must combine two questions:
 
-- Token có được phát hành hợp lệ và còn trong thời hạn không?
-- Tenant và membership liên quan có còn được phép hoạt động tại thời điểm request không?
+- Was the token validly issued and is it still within its lifetime?
+- Are the tenant and associated membership still permitted to operate at request time?
 
-Token là bằng chứng về một lần cấp quyền trong quá khứ. Nó không tự chứng minh rằng tenant vẫn hoạt động ở hiện tại.
+A token is proof of a past grant. It does not prove on its own that the tenant remains active in the present.
 
-## 5. Thiết kế claim tenant trong token
+## 5. Designing Tenant Claims in Tokens
 
-Access token dành cho hoạt động trong tenant thường cần mang tenant context. Ví dụ JWT minh họa:
+Access tokens for tenant operations generally need to carry a tenant context. Illustrative JWT example:
 
 ```json
 {
@@ -114,26 +114,26 @@ Access token dành cho hoạt động trong tenant thường cần mang tenant c
 }
 ```
 
-Đây là ví dụ về claim tùy chỉnh. `tenant_id`, `tenant_authz_version`, `membership_id` và `membership_version` không phải tên claim bắt buộc chung của OAuth 2.0 hoặc JWT. Hệ thống phải thống nhất tên, kiểu dữ liệu và ý nghĩa giữa authorization server và resource server.
+These are examples of custom claims. `tenant_id`, `tenant_authz_version`, `membership_id`, and `membership_version` are not universally required claim names in OAuth 2.0 or JWT. The system must agree on names, data types, and semantics between the authorization server and resource servers.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Tenant context phải do thành phần tin cậy xác định và được issuer ký trong token.
-- Không lấy tenant ID từ request body, query string hoặc header do client tự đặt rồi coi đó là bằng chứng authorization.
-- So khớp tenant trong token với tenant mà endpoint hoặc tài nguyên đang yêu cầu.
-- Kiểm tra membership và quyền của principal trong tenant, không chỉ kiểm tra `tenant_id` có tồn tại.
-- Không đặt thông tin nhạy cảm hoặc dữ liệu cá nhân không cần thiết vào token.
-- Chỉ phát hành token cho một tenant context cụ thể nếu client và người dùng đã được ủy quyền cho context đó.
+- Tenant context must be resolved by a trusted component and signed in the token by the issuer.
+- Never take a tenant ID from the request body, query string, or client-set header and treat it as authorization proof.
+- Match the token's tenant against the tenant requested by the endpoint or resource.
+- Check the principal's membership and permissions within the tenant, not just that `tenant_id` exists.
+- Do not place sensitive information or unnecessary personal data inside tokens.
+- Issue a token for a specific tenant context only when both the client and user are authorized for that context.
 
-Nếu người dùng thuộc nhiều tenant, client phải chọn tenant context thông qua luồng được server kiểm soát. Authorization server xác minh membership của người dùng trong tenant đã chọn rồi mới phát hành token. Không nên phát hành một access token chung chứa danh sách hàng trăm tenant để resource server tự quyết định quyền.
+If a user belongs to multiple tenants, the client must select a tenant context through a server-controlled flow. The authorization server verifies the user's membership in the chosen tenant before issuing the token. Avoid issuing a generic access token containing hundreds of tenants and leaving it to the resource server to sort out permissions.
 
-## 6. Các cách làm cho token cũ mất hiệu lực
+## 6. Techniques for Invalidating Old Tokens
 
-Không có một cơ chế duy nhất phù hợp với mọi hệ thống. Cần chọn dựa trên loại token, mức độ nhạy cảm của dữ liệu, yêu cầu thu hồi và độ trễ chấp nhận được.
+No single mechanism fits every system. Choose based on token type, data sensitivity, revocation requirements, and acceptable latency.
 
-### 6.1. Kiểm tra tenant status trực tuyến
+### 6.1. Online Tenant Status Check
 
-Resource server kiểm tra trạng thái tenant từ một authorization service hoặc tenant security service trong quá trình authorization. Nếu tenant không còn `ACTIVE`, request bị từ chối dù JWT còn hạn.
+The resource server checks tenant status from an authorization service or tenant security service during authorization. If the tenant is no longer `ACTIVE`, the request is denied even if the JWT is unexpired.
 
 ```text
 request = receive_api_request()
@@ -151,15 +151,15 @@ authorize_scope_and_resource(token, request)
 allow_request()
 ```
 
-Ưu điểm là trạng thái mới có thể có hiệu lực nhanh. Đổi lại, hệ thống thêm phụ thuộc mạng và tải đọc vào luồng request. Cần xác định timeout, retry và hành vi khi dịch vụ kiểm tra tenant không truy cập được. Với thao tác nhạy cảm, thường nên fail closed: không xác minh được tenant còn hoạt động thì không cho phép thao tác.
+The advantage is that status changes take effect quickly. In return, it adds a network dependency and read load to the request path. Define timeouts, retries, and behavior when the tenant check service is unreachable. For sensitive operations, usually fail closed: if you cannot verify the tenant is still active, do not allow the operation.
 
-Không nên để một lỗi kết nối tenant service tự động chuyển thành `ACTIVE`. Trạng thái không xác định không phải trạng thái cho phép.
+Never let a connection failure to the tenant service default to `ACTIVE`. Unknown status is not an allowed status.
 
-### 6.2. Opaque token và introspection
+### 6.2. Opaque Tokens and Introspection
 
-Opaque token không mang payload JWT có thể tự xác minh tại resource server. Resource server gọi authorization server qua endpoint introspection theo RFC 7662 để kiểm tra trạng thái token. Authorization server có thể kết hợp trạng thái token, tenant và membership để trả `active: false` khi tenant đã bị vô hiệu hóa.
+Opaque tokens do not carry a JWT payload that the resource server can verify locally. The resource server calls the authorization server's introspection endpoint per RFC 7662 to check token status. The authorization server can combine token, tenant, and membership states to return `active: false` when a tenant is deactivated.
 
-Ví dụ response minh họa:
+Illustrative response example:
 
 ```json
 {
@@ -167,63 +167,63 @@ Ví dụ response minh họa:
 }
 ```
 
-Nếu tenant còn hoạt động và token còn hợp lệ, introspection có thể trả thêm `sub`, `client_id`, `scope`, `aud`, `exp` và tenant context theo hợp đồng của hệ thống. Resource server phải từ chối khi `active` là `false`.
+If the tenant is active and the token is valid, introspection can also return `sub`, `client_id`, `scope`, `aud`, `exp`, and tenant context per the system contract. The resource server must deny when `active` is `false`.
 
-Introspection tập trung giúp thu hồi thuận tiện, nhưng cache response có thể làm trạng thái cũ tiếp tục được sử dụng. Nếu cache báo `active: true` trong 60 giây, việc vô hiệu hóa tenant có thể chưa được mọi resource server nhận biết ngay lập tức. TTL cache phải phù hợp với yêu cầu thu hồi.
+Centralized introspection simplifies revocation, though caching responses can allow stale state to persist. If a cache serves `active: true` for 60 seconds, tenant deactivation may not take effect across all resource servers immediately. Cache TTL must align with revocation requirements.
 
-### 6.3. Tenant authorization version
+### 6.3. Tenant Authorization Version
 
-Một cách tiếp cận với JWT là thêm một claim phiên bản bảo mật của tenant, ví dụ `tenant_authz_version`.
+One JWT approach is adding a tenant security version claim, such as `tenant_authz_version`.
 
-- Khi phát hành token, authorization server ghi phiên bản hiện tại của tenant vào claim.
-- Khi tenant bị vô hiệu hóa hoặc có sự kiện bảo mật cần thu hồi token, hệ thống tăng phiên bản tenant.
-- Resource server so sánh phiên bản trong token với phiên bản hiện tại được lấy từ kho trạng thái tin cậy.
-- Nếu hai giá trị khác nhau, resource server từ chối token.
+- When issuing a token, the authorization server writes the tenant's current version into the claim.
+- When a tenant is deactivated or a security event requires revoking tokens, the system increments the tenant version.
+- The resource server compares the version in the token against the current version fetched from a trusted state store.
+- If the two values differ, the resource server rejects the token.
 
-Ví dụ:
+Example:
 
 ```text
-Token được phát hành: tenant_authz_version = 12
-Tenant hiện tại:      tenant_authz_version = 13
-Kết quả:              từ chối token cũ
+Issued token:   tenant_authz_version = 12
+Current tenant: tenant_authz_version = 13
+Result:         reject old token
 ```
 
-Phiên bản tenant giúp vô hiệu hóa đồng loạt nhiều token mà không cần lưu từng `jti`. Có thể có thêm `membership_version` để thu hồi quyền của một người dùng trong một tenant mà không ảnh hưởng người dùng khác.
+Tenant versioning invalidates many tokens in bulk without storing every individual `jti`. You can also include `membership_version` to revoke one user's permissions within a tenant without affecting other users.
 
-Claim version không tự có tác dụng nếu resource server không kiểm tra nó với nguồn trạng thái hiện tại. Nếu resource server chỉ đọc giá trị version nằm trong JWT thì token cũ vẫn tự xác nhận chính nó. Cần cache có cơ chế invalidation hoặc một lần đọc trực tuyến; sự kiện cập nhật phải được truyền tới các instance đang xử lý request.
+A version claim does nothing unless the resource server checks it against a current state source. If the resource server only reads the version inside the JWT, the old token validates itself. You need a cache with invalidation or a live read; update events must reach all request-handling instances.
 
-Khi tenant được kích hoạt lại, không giảm version về giá trị cũ. Tiếp tục tăng version để token trước khi vô hiệu hóa không thể tự hợp lệ trở lại.
+When reactivating a tenant, never decrement the version back to an old value. Continue incrementing the version so pre-deactivation tokens cannot become valid again.
 
-### 6.4. JWT có thời hạn ngắn
+### 6.4. Short-Lived JWTs
 
-Nếu resource server xác minh JWT hoàn toàn offline, một phương án là dùng access token TTL ngắn. Khi tenant bị vô hiệu hóa, authorization server ngừng phát hành token và refresh token; token đã cấp sẽ tự hết hạn sau một khoảng thời gian giới hạn.
+If resource servers validate JWTs completely offline, one option is short access token TTLs. When a tenant is deactivated, the authorization server stops issuing tokens and refresh tokens; previously issued tokens expire naturally after a bounded time.
 
-Đây là cách giảm cửa sổ rủi ro, không phải thu hồi tức thời. Nếu token sống 10 phút, hệ thống có thể vẫn chấp nhận token cũ tối đa gần 10 phút sau khi tenant bị vô hiệu hóa, tùy thời điểm phát hành và độ trễ đồng hồ.
+This narrows the risk window rather than providing instant revocation. If a token lives for 10 minutes, the system may still accept old tokens for up to nearly 10 minutes after deactivation, depending on issuance time and clock skew.
 
-TTL ngắn cũng làm tăng số lần cấp token và tải lên authorization server. Cần cân bằng giữa hiệu năng, trải nghiệm và yêu cầu thu hồi. Với thao tác quản trị hoặc dữ liệu có rủi ro cao, nên kết hợp kiểm tra tenant status hoặc cơ chế thu hồi trực tuyến.
+Short TTLs also increase token issuance frequency and load on the authorization server. Balance performance, user experience, and revocation requirements. For administrative operations or high-risk data, combine this with online tenant status checks or revocation mechanisms.
 
-### 6.5. Denylist theo `jti`
+### 6.5. Denylist by `jti`
 
-JWT có thể chứa `jti` để định danh token. Khi cần thu hồi một token cụ thể, hệ thống thêm `jti` vào denylist cho đến khi token hết hạn. Resource server kiểm tra denylist trước khi cho phép request.
+JWTs can carry a `jti` to identify individual tokens. To revoke a specific token, add its `jti` to a denylist until the token expires. The resource server checks the denylist before allowing requests.
 
-Denylist hữu ích khi chỉ một số token cần bị thu hồi, nhưng thu hồi tất cả token của một tenant có thể tạo ra lượng bản ghi lớn. Có thể kết hợp denylist với tenant version để xử lý theo phạm vi: version cho toàn tenant hoặc membership; denylist cho ngoại lệ ở từng token.
+A denylist is useful when only a handful of tokens need revocation, whereas revoking all tokens for a tenant can produce a large number of entries. Denylists can be combined with tenant versioning for tiered scoping: versions for whole tenants or memberships, denylists for per-token exceptions.
 
-## 7. Thu hồi refresh token và ngăn phát hành token mới
+## 7. Revoking Refresh Tokens and Blocking New Issuance
 
-Nếu chỉ vô hiệu hóa access token hiện tại mà vẫn để refresh token hoạt động, client có thể nhận access token mới ngay sau đó. Vì vậy, quy trình deactivation phải xử lý refresh token và authorization grant gắn với tenant.
+Invalidating current access tokens is insufficient if old refresh tokens can still obtain new access tokens immediately afterward. Therefore, deactivation workflows must handle refresh tokens and authorization grants associated with the tenant.
 
-Các bước thường cần có:
+Steps typically required:
 
-1. Ngừng tạo authorization grant mới cho tenant.
-2. Đánh dấu refresh token, token family hoặc grant liên quan là revoked theo mô hình lưu trữ của authorization server.
-3. Từ chối refresh nếu tenant không còn `ACTIVE`, kể cả refresh token chưa đến hạn.
-4. Nếu có refresh token rotation, thu hồi cả token family khi phát hiện reuse theo chính sách bảo mật.
-5. Ngăn token exchange sử dụng subject token hoặc actor token thuộc tenant đã bị vô hiệu hóa.
-6. Ghi nhận kết quả thu hồi và xử lý các token access đang tồn tại bằng introspection, version, denylist hoặc TTL.
+1. Stop creating new authorization grants for the tenant.
+2. Mark associated refresh tokens, token families, or grants as revoked per the authorization server's storage model.
+3. Reject refresh requests if the tenant is no longer `ACTIVE`, even if the refresh token has not expired.
+4. With refresh token rotation, revoke the entire token family upon detecting reuse per security policy.
+5. Reject token exchanges using a subject token or actor token bound to the deactivated tenant.
+6. Record revocation results and handle existing access tokens via introspection, versioning, denylist, or TTL.
 
-RFC 7009 định nghĩa OAuth 2.0 Token Revocation Endpoint. Cơ chế revocation giúp client yêu cầu thu hồi token; authorization server cũng cần có chính sách nội bộ để thu hồi grant và các token liên quan. Không nên giả định mọi resource server sẽ biết token đã bị thu hồi nếu chúng chỉ xác minh JWT offline.
+RFC 7009 defines the OAuth 2.0 Token Revocation Endpoint. Revocation endpoints let clients request token revocation; the authorization server also needs internal policies to revoke grants and related tokens. Do not assume resource servers will automatically learn a token was revoked if they only validate JWTs offline.
 
-Ví dụ điều kiện ở authorization server:
+Example condition at the authorization server:
 
 ```text
 function refresh(refreshToken):
@@ -241,42 +241,42 @@ function refresh(refreshToken):
     return issueAccessToken(grant)
 ```
 
-Kiểm tra tenant status phải diễn ra trong mỗi lần refresh. Chỉ kiểm tra lúc đăng nhập ban đầu sẽ để refresh token trở thành đường vòng vượt qua deactivation.
+Checking tenant status must happen on every refresh. Checking only at initial login turns refresh tokens into a bypass around deactivation.
 
-## 8. Ngăn Token Exchange tạo lại quyền cho tenant đã tắt
+## 8. Preventing Token Exchange from Re-Minting Access for a Disabled Tenant
 
-Trong mô hình service-to-service, một gateway hoặc backend có thể dùng Token Exchange để nhận token dành cho resource server khác. Khi tenant bị vô hiệu hóa, authorization server phải kiểm tra tenant context ở mọi lần exchange.
+In service-to-service architectures, a gateway or backend may use Token Exchange to obtain a token for another resource server. When a tenant is deactivated, the authorization server must verify the tenant context on every exchange.
 
-Luồng kiểm tra nên bao gồm:
+Verification flow should include:
 
-- Xác minh chữ ký hoặc introspection của `subject_token` và `actor_token` nếu có.
-- Xác định tenant context từ claim đã được issuer tin cậy ký hoặc từ grant được lưu phía server.
-- Kiểm tra tenant đang `ACTIVE`.
-- Kiểm tra membership hoặc quan hệ delegation của subject và actor.
-- Kiểm tra client được phép exchange cho audience/resource đích.
-- Chỉ cấp scope cần thiết và gắn tenant context chính xác vào token mới.
+- Verify signatures or introspection of `subject_token` and `actor_token` (if present).
+- Resolve the tenant context from claims signed by a trusted issuer or server-stored grants.
+- Check that the tenant is `ACTIVE`.
+- Check membership or delegation relationships for the subject and actor.
+- Verify the client is permitted to exchange tokens for the target audience/resource.
+- Issue only necessary scopes and attach the exact tenant context to the new token.
 
-Không được chỉ kiểm tra `subject_token` còn hạn rồi phát hành token mới. Một subject token hợp lệ về mặt mật mã vẫn có thể thuộc tenant đã bị vô hiệu hóa.
+Never check only that `subject_token` is unexpired before issuing a new token. A cryptographically valid subject token can still belong to a deactivated tenant.
 
-Nếu actor là một service account cấp nền tảng có quyền truy cập nhiều tenant, chính sách phải xác định rõ actor có được phép hoạt động trong tenant đã tắt hay không. Quyền quản trị nền tảng phải là quyền đặc biệt, có phạm vi, phê duyệt và audit riêng; không được ngầm suy ra từ việc actor là service account.
+If the actor is a platform-level service account with multi-tenant access, policy must clearly state whether the actor is permitted to operate in a disabled tenant. Platform administrative privileges must be special, scoped, approved, and separately audited; never infer them implicitly just because the actor is a service account.
 
-## 9. Thực thi tenant status ở resource server
+## 9. Enforcing Tenant Status at the Resource Server
 
-Resource server là nơi cuối cùng bảo vệ dữ liệu và hành động nghiệp vụ. Mỗi request phải được ràng buộc với tenant context rõ ràng.
+The resource server is the final boundary protecting data and business actions. Every request must be bound to an explicit tenant context.
 
-Một thứ tự kiểm tra điển hình:
+A typical verification order:
 
-1. Xác minh credential: chữ ký JWT hoặc trạng thái opaque token.
-2. Xác minh `iss`, `aud`, thời hạn và loại token theo profile đã thống nhất.
-3. Xác định tenant từ claim hoặc mapping tin cậy.
-4. So khớp tenant context với tenant của tài nguyên đang truy cập.
-5. Kiểm tra trạng thái tenant và membership hiện tại.
-6. Kiểm tra scope, role và policy cho hành động cụ thể.
-7. Chỉ sau đó mới truy xuất hoặc thay đổi dữ liệu tenant.
+1. Verify credentials: JWT signature or opaque token status.
+2. Verify `iss`, `aud`, timestamps, and token type per agreed profile.
+3. Determine the tenant from a trusted claim or mapping.
+4. Match the tenant context against the accessed resource's tenant.
+5. Check current tenant status and membership.
+6. Check scope, role, and policy for the specific action.
+7. Only then read or modify tenant data.
 
-Không nên tải dữ liệu tenant rồi mới kiểm tra tenant status. Với các thao tác ghi, kiểm tra trạng thái và thực hiện thao tác cần có semantics nhất quán để tránh tenant bị vô hiệu hóa giữa hai bước. Có thể dùng transaction, version check hoặc authorization decision có thời hạn ngắn tùy kiến trúc.
+Never load tenant data first and check tenant status afterward. For write operations, status verification and execution need consistent semantics so the tenant cannot be deactivated mid-flight between the two steps. Depending on architecture, use transactions, version checks, or short-lived authorization decisions.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 function authorizeTenantRequest(request, token):
@@ -300,20 +300,20 @@ function authorizeTenantRequest(request, token):
     allow()
 ```
 
-Đây là logic minh họa. Hệ thống cần xử lý lỗi truy cập cache hoặc tenant security service theo chính sách fail closed phù hợp với mức độ nhạy cảm. Không được bỏ qua kiểm tra tenant status chỉ vì một dependency tạm thời không phản hồi.
+This is illustrative logic. The system must handle cache or tenant security service failures using a fail-closed policy matched to sensitivity. Never skip tenant status checks simply because a dependency temporarily fails to respond.
 
-## 10. Cache và truyền trạng thái deactivation
+## 10. Caching and Propagating Deactivation State
 
-Tenant status thường được cache để giảm truy vấn đến database hoặc authorization service. Cache giúp tăng hiệu năng nhưng có thể khiến một số instance tiếp tục nhìn thấy trạng thái `ACTIVE` cũ.
+Tenant status is often cached to reduce queries to databases or authorization services. Caching improves performance, yet can cause some instances to keep seeing an old `ACTIVE` status.
 
-Một kiến trúc phổ biến gồm:
+A common architecture includes:
 
-1. Tenant service ghi trạng thái mới và tăng `authz_version` trong transaction.
-2. Sau khi commit, phát sự kiện `TenantDeactivated` hoặc `TenantAuthorizationChanged`.
-3. Authorization server thu hồi grant/refresh token và ngừng phát token.
-4. Resource server nhận sự kiện, xóa cache hoặc cập nhật version.
-5. Worker và scheduler nhận sự kiện để dừng job của tenant.
-6. Các thành phần định kỳ đối chiếu trạng thái để phục hồi nếu sự kiện bị mất.
+1. The tenant service writes the new status and increments `authz_version` inside a transaction.
+2. After commit, it emits a `TenantDeactivated` or `TenantAuthorizationChanged` event.
+3. The authorization server revokes grants/refresh tokens and stops issuing tokens.
+4. Resource servers receive the event and clear caches or update versions.
+5. Workers and schedulers receive the event to halt tenant jobs.
+6. Components periodically reconcile state to recover from dropped events.
 
 ```mermaid
 sequenceDiagram
@@ -338,188 +338,188 @@ sequenceDiagram
     TS->>TS: Mark INACTIVE after required steps
 ```
 
-Sự kiện nên có `tenant_id`, `event_id`, `occurred_at`, `authz_version`, loại thay đổi và correlation ID. Không đưa access token, refresh token hoặc bí mật vào event payload.
+Events should include `tenant_id`, `event_id`, `occurred_at`, `authz_version`, change type, and correlation ID. Never include access tokens, refresh tokens, or secrets in event payloads.
 
-Event bus thường cung cấp giao nhận ít nhất một lần, vì vậy consumer cần idempotent. Nếu nhận lại cùng `event_id`, xử lý lặp không được làm trạng thái sai hoặc kích hoạt tenant trở lại. Có thể dùng transactional outbox để bảo đảm trạng thái tenant và sự kiện được ghi nhận nhất quán.
+Event buses typically provide at-least-once delivery, so consumers must be idempotent. Receiving the same `event_id` again must not corrupt state or re-enable the tenant. A transactional outbox can ensure tenant state changes and events are recorded consistently.
 
-Đặt TTL cache ngắn hơn giúp giới hạn độ trễ nhưng không thay thế invalidation. Cần đo thời gian từ lúc tenant service commit đến khi tất cả resource server áp dụng version mới. Với thao tác nhạy cảm, có thể yêu cầu kiểm tra trực tuyến thay vì chờ cache hết hạn.
+Shorter cache TTLs bound staleness, though they do not replace invalidation. Measure the time from when the tenant service commits until every resource server enforces the new version. For sensitive operations, require live checks instead of waiting for cache expiration.
 
-## 11. Xử lý request và job đang chạy
+## 11. Handling In-Flight Requests and Jobs
 
-Deactivation có thể xảy ra khi một request hoặc job đã bắt đầu. Chính sách cần xác định thời điểm nào được xem là điểm chặn:
+Deactivation can occur while a request or job is already underway. Policy must define what constitutes a blocking boundary:
 
-- **Request mới:** từ chối ngay sau khi trạng thái mới có hiệu lực.
-- **Request đang xử lý:** có thể hoàn tất nếu đã qua authorization checkpoint, hoặc bị hủy nếu thao tác kéo dài và có thể kiểm tra lại trạng thái.
-- **Job trong queue:** kiểm tra tenant status tại thời điểm worker lấy job và trước các bước ghi dữ liệu quan trọng.
-- **Job định kỳ:** không lập lịch lần chạy tiếp theo cho tenant không hoạt động.
-- **Message đã phát ra:** consumer downstream phải xác minh tenant status trước khi thực hiện side effect.
-- **Webhook:** ngừng gửi khi tenant bị tắt; nếu có retry, retry worker cũng phải kiểm tra trạng thái.
+- **New requests:** reject immediately once the new status takes effect.
+- **In-flight requests:** may complete if already past the authorization checkpoint, or be canceled if long-running and able to re-check status.
+- **Queued jobs:** check tenant status when the worker picks up the job and prior to major data writes.
+- **Scheduled jobs:** do not schedule subsequent runs for an inactive tenant.
+- **Emitted messages:** downstream consumers must verify tenant status before executing side effects.
+- **Webhooks:** stop sending when the tenant is disabled; if retries exist, retry workers must also verify status.
 
-Không thể đảm bảo mọi tác vụ đang chạy dừng tức thời chỉ bằng cách phát một sự kiện. Với tác vụ có side effect lớn, cần checkpoint hoặc cancellation token. Nếu nghiệp vụ yêu cầu tính nguyên tử, transaction phải bảo đảm trạng thái tenant và thao tác dữ liệu được kiểm tra trong cùng ranh giới nhất quán phù hợp.
+Emitting an event alone cannot guarantee every running task halts instantaneously. For tasks with major side effects, use checkpoints or cancellation tokens. Where business logic requires atomicity, transactions must ensure tenant status and data operations are checked within a consistent boundary.
 
-Ví dụ: một job xuất báo cáo đã nằm trong queue từ trước khi tenant bị vô hiệu hóa. Worker không được tin rằng job hợp lệ chỉ vì nó được tạo lúc tenant còn hoạt động. Khi bắt đầu chạy, worker đọc trạng thái tenant và từ chối job nếu tenant đã chuyển sang `INACTIVE` hoặc `DEACTIVATING` theo policy.
+For example: a report export job was queued before the tenant was deactivated. The worker must not assume the job is valid merely because it was created while the tenant was active. Upon starting, the worker reads tenant status and rejects the job if the tenant has transitioned to `INACTIVE` or `DEACTIVATING` per policy.
 
-## 12. Tenant deactivation và người dùng thuộc nhiều tenant
+## 12. Tenant Deactivation and Multi-Tenant Users
 
-Một user có thể có membership ở nhiều tenant. Do đó, không nên vô hiệu hóa tài khoản người dùng toàn nền tảng chỉ vì một tenant bị deactivation.
+A user may hold memberships across multiple tenants. Thus, deactivating one tenant should not disable the user's platform-wide account.
 
-Ví dụ:
+Example:
 
-| User | Tenant | Membership | Tenant status | Kết quả |
+| User | Tenant | Membership | Tenant Status | Result |
 |---|---|---|---|---|
-| Alice | `tenant-a` | `ACTIVE` | `INACTIVE` | Từ chối trong `tenant-a`. |
-| Alice | `tenant-b` | `ACTIVE` | `ACTIVE` | Có thể truy cập nếu các quyền khác hợp lệ. |
-| Bob | `tenant-a` | `ACTIVE` | `INACTIVE` | Từ chối trong `tenant-a`. |
-| Carol | `tenant-b` | `SUSPENDED` | `ACTIVE` | Từ chối do membership bị đình chỉ. |
+| Alice | `tenant-a` | `ACTIVE` | `INACTIVE` | Denied in `tenant-a`. |
+| Alice | `tenant-b` | `ACTIVE` | `ACTIVE` | Allowed if other permissions pass. |
+| Bob | `tenant-a` | `ACTIVE` | `INACTIVE` | Denied in `tenant-a`. |
+| Carol | `tenant-b` | `SUSPENDED` | `ACTIVE` | Denied due to suspended membership. |
 
-Khi phát hành token cho Alice trong `tenant-b`, authorization server phải tạo token với tenant context của `tenant-b`. Không tái sử dụng token của `tenant-a` hoặc đổi tenant bằng cách sửa header phía client.
+When issuing a token for Alice in `tenant-b`, the authorization server must mint a token with `tenant-b`'s context. Never reuse `tenant-a`'s token or switch tenants by modifying a client-side header.
 
-Nếu một người dùng chỉ có một tenant và tenant đó bị vô hiệu hóa, ứng dụng có thể hiển thị trạng thái tài khoản không còn quyền truy cập. Nhưng quyết định này nên xuất phát từ tenant context và membership, không nhất thiết thay đổi trạng thái danh tính toàn cục của user.
+If a user belongs to only one tenant and that tenant is deactivated, the application can display that the account no longer has access. Yet that decision should stem from tenant context and membership, without necessarily mutating the user's global identity status.
 
-## 13. Reactivation: kích hoạt lại tenant an toàn
+## 13. Reactivation: Safely Re-Enabling a Tenant
 
-Kích hoạt lại tenant không nên chỉ đổi `status` về `ACTIVE` rồi khôi phục mọi token cũ. Trong thời gian tenant bị vô hiệu hóa, có thể đã xảy ra thay đổi nhân sự, membership, client secret, API key hoặc chính sách bảo mật.
+Reactivating a tenant must not merely flip `status` back to `ACTIVE` and restore all old tokens. While the tenant was deactivated, staff, memberships, client secrets, API keys, or security policies may have changed.
 
-Quy trình reactivation có thể gồm:
+A reactivation workflow may include:
 
-1. Xác minh người yêu cầu có quyền kích hoạt lại tenant.
-2. Kiểm tra điều kiện hợp đồng, dữ liệu, cấu hình và các yêu cầu bảo mật.
-3. Xác minh hoặc đặt lại credential của service account, integration và client cần thiết.
-4. Khôi phục membership theo danh sách đã được phê duyệt; không tự động mở lại membership đã bị thu hồi.
-5. Tăng `tenant_authz_version` để mọi token cũ tiếp tục không hợp lệ.
-6. Chuyển trạng thái tenant sang `ACTIVE` và phát sự kiện trạng thái mới.
-7. Yêu cầu người dùng đăng nhập hoặc thực hiện luồng cấp token mới.
-8. Kiểm tra resource server, worker và cache đã nhận trạng thái mới.
+1. Verify the requester is authorized to reactivate the tenant.
+2. Check contract, data, configuration, and security prerequisites.
+3. Verify or rotate credentials for required service accounts, integrations, and clients.
+4. Restore memberships from an approved list; never automatically re-enable previously revoked memberships.
+5. Increment `tenant_authz_version` so all old tokens remain invalid.
+6. Transition the tenant status to `ACTIVE` and publish the new status event.
+7. Require users to log in again or run a new token issuance flow.
+8. Verify that resource servers, workers, and caches have picked up the new status.
 
-Sau reactivation, token mới được phát hành dựa trên trạng thái và quyền hiện tại. Không khôi phục refresh token hoặc session cũ nếu chính sách không cho phép rõ ràng.
+After reactivation, new tokens are issued based on current status and permissions. Never restore old refresh tokens or sessions unless explicitly allowed by policy.
 
-## 14. Quản trị nền tảng và quyền truy cập khẩn cấp
+## 14. Platform Administration and Emergency Access
 
-Một số SaaS cần nhân viên vận hành hoặc security engineer truy cập tenant để hỗ trợ, điều tra sự cố hoặc xuất dữ liệu theo yêu cầu hợp lệ. Đây là quyền quản trị nền tảng và cần được thiết kế riêng.
+Some SaaS platforms require operations staff or security engineers to access a tenant for support, incident investigation, or authorized data exports. This is platform administrative privilege and must be designed separately.
 
-Các nguyên tắc:
+Principles:
 
-- Tách platform administrator khỏi principal thông thường của tenant.
-- Yêu cầu quyền rõ ràng, có phạm vi và thời hạn cho từng hành động hỗ trợ.
-- Với thao tác nhạy cảm, áp dụng phê duyệt hai người hoặc quy trình break-glass.
-- Ghi audit đầy đủ: ai truy cập, tenant nào, lý do, thời điểm, hành động và kết quả.
-- Không dùng quyền platform admin để âm thầm bỏ qua trạng thái tenant trong các API nghiệp vụ thông thường.
-- Token quản trị phải có audience, scope và thời hạn riêng; không tái sử dụng token quản trị làm token người dùng tenant.
+- Separate platform administrators from regular tenant principals.
+- Require explicit, scoped, time-bound permissions for each support action.
+- For sensitive actions, apply two-person approval or a break-glass workflow.
+- Log full audits: who accessed, which tenant, reason, timestamp, action, and outcome.
+- Never use platform admin privileges to silently bypass tenant status in normal business APIs.
+- Administrative tokens must have separate audiences, scopes, and lifetimes; never reuse admin tokens as tenant user tokens.
 
-Nếu tenant bị vô hiệu hóa do nghi ngờ xâm nhập, việc hỗ trợ vẫn phải tuân theo chính sách incident response. Quyền break-glass không được trở thành đường vòng để tenant hoặc integration tiếp tục hoạt động.
+If a tenant was deactivated due to a suspected breach, support access must still adhere to incident response policies. Break-glass privileges must never become a backdoor allowing the tenant or its integrations to keep operating.
 
-## 15. Audit và quan sát quy trình
+## 15. Auditing and Process Observability
 
-Deactivation là một sự kiện bảo mật và vận hành quan trọng. Hệ thống nên ghi nhận tối thiểu:
+Deactivation is a critical security and operational event. The system should record at minimum:
 
-- `tenant_id` và trạng thái trước/sau.
-- Người hoặc service yêu cầu thay đổi, cùng quyền đã dùng để thực hiện.
-- Lý do, ticket hoặc mã phê duyệt liên quan.
-- Thời điểm yêu cầu, thời điểm commit và thời điểm hoàn tất thu hồi.
-- `authz_version` trước/sau và correlation ID.
-- Số lượng grant, refresh token family, API key hoặc session đã vô hiệu hóa nếu có thể thống kê.
-- Trạng thái xử lý của authorization server, resource server, worker và integration.
-- Lỗi hoặc thành phần chưa xác nhận đã áp dụng trạng thái mới.
+- `tenant_id` and before/after statuses.
+- The user or service requesting the change, plus the permissions used to perform it.
+- Reason, ticket, or associated approval ID.
+- Request timestamp, commit timestamp, and revocation completion timestamp.
+- Before/after `authz_version` and correlation ID.
+- Counts of invalidated grants, refresh token families, API keys, or sessions where measurable.
+- Processing status across authorization servers, resource servers, workers, and integrations.
+- Errors or components that have not yet acknowledged applying the new status.
 
-Không ghi nguyên văn access token, refresh token, cookie, client secret hoặc API key vào log. Dùng ID định danh, fingerprint không thể đảo ngược phù hợp hoặc metadata an toàn để điều tra.
+Never log raw access tokens, refresh tokens, cookies, client secrets, or API keys. Use identifiers, appropriate non-reversible fingerprints, or safe metadata for investigations.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Thời gian từ yêu cầu deactivation đến lúc tenant status được commit.
-- Thời gian truyền trạng thái tới authorization server và resource server cuối cùng.
-- Số lần refresh hoặc exchange bị từ chối do tenant không hoạt động.
-- Số request bị chặn do tenant status hoặc version không khớp.
-- Số worker/job còn chạy sau khi tenant chuyển sang trạng thái inactive.
-- Số consumer chưa xử lý sự kiện hoặc cache chưa được invalidation.
+- Time from deactivation request to tenant status commit.
+- Propagation time to the authorization server and the last resource server.
+- Number of refreshes or exchanges denied due to inactive tenant.
+- Number of requests blocked due to tenant status or version mismatch.
+- Number of workers/jobs still running after the tenant moved to inactive.
+- Number of consumers that have not processed events or caches pending invalidation.
 
-## 16. Các lỗi triển khai thường gặp
+## 16. Common Implementation Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ ẩn tenant khỏi giao diện | API và token cũ vẫn có thể truy cập dữ liệu. | Thực thi trạng thái ở authorization server, resource server và worker. |
-| Chỉ khóa đăng nhập | Refresh token hoặc access token cũ tiếp tục hoạt động. | Chặn refresh, exchange và request sử dụng token hiện có. |
-| Chỉ kiểm tra JWT signature và `exp` | Token còn hạn vẫn được chấp nhận sau deactivation. | Kiểm tra tenant status hoặc version hiện tại. |
-| Tin `tenant_id` từ header do client gửi | Người dùng có thể đổi tenant context và truy cập chéo tenant. | Dùng tenant context đã được issuer tin cậy ký và so khớp tài nguyên. |
-| Tăng version nhưng resource server không đọc version hiện tại | Token cũ vẫn tự vượt qua kiểm tra. | So sánh claim với kho trạng thái tin cậy hoặc cache được invalidation. |
-| Cache trạng thái `ACTIVE` quá lâu | Deactivation có hiệu lực chậm. | Đặt TTL phù hợp, phát sự kiện invalidation và đo propagation delay. |
-| Tenant service lỗi thì mặc định `ACTIVE` | Lỗi hạ tầng trở thành đường bypass authorization. | Với thao tác bảo vệ dữ liệu, fail closed khi không xác minh được trạng thái. |
-| Chỉ revoke access token mà quên refresh token | Client có thể nhận token mới sau khi tenant đã tắt. | Thu hồi grant/token family và kiểm tra tenant trong mỗi lần refresh. |
-| Không kiểm tra Token Exchange | Service có thể đổi token cũ thành token mới cho tenant đã tắt. | Kiểm tra tenant và membership ở authorization server trong mọi lần exchange. |
-| Chỉ dừng job mới | Job cũ trong queue vẫn ghi dữ liệu sau deactivation. | Kiểm tra trạng thái tại thời điểm thực thi và trước side effect. |
-| Reactivation giữ nguyên version cũ | Token trước deactivation có thể hoạt động trở lại. | Tăng version và yêu cầu cấp token mới. |
-| Xóa dữ liệu ngay khi deactivate | Có thể vi phạm retention, audit hoặc yêu cầu xuất dữ liệu. | Tách deactivation, offboarding, retention và deletion thành các quy trình riêng. |
+| Only hiding tenant from the UI | APIs and old tokens can still access data. | Enforce status at authorization server, resource servers, and workers. |
+| Only blocking login | Old refresh or access tokens keep working. | Block refreshes, exchanges, and requests using existing tokens. |
+| Checking only JWT signature and `exp` | Unexpired tokens keep getting accepted after deactivation. | Check current tenant status or authorization version. |
+| Trusting client-sent `tenant_id` header | Users can swap tenant context for cross-tenant access. | Use trusted issuer-signed tenant context and match resources. |
+| Incrementing version without resource servers reading current version | Old tokens self-validate indefinitely. | Compare claim against a trusted state store or invalidated cache. |
+| Caching `ACTIVE` status for too long | Deactivation takes effect slowly. | Set appropriate TTLs, emit invalidation events, and measure propagation delay. |
+| Defaulting to `ACTIVE` when tenant service fails | Infrastructure faults bypass authorization. | For data-protecting operations, fail closed when status cannot be verified. |
+| Revoking only access tokens while forgetting refresh tokens | Clients can mint new tokens after tenant is turned off. | Revoke grants/token families and check tenant on every refresh. |
+| Failing to check Token Exchange | Services can exchange old tokens for new ones in a disabled tenant. | Verify tenant and membership at the authorization server on every exchange. |
+| Stopping only new jobs | Pre-queued jobs still mutate data after deactivation. | Check status at execution time and before side effects. |
+| Keeping the old version during reactivation | Pre-deactivation tokens resume working. | Increment version and require new token issuance. |
+| Deleting data immediately on deactivation | May violate retention, audit, or data export obligations. | Separate deactivation, offboarding, retention, and deletion into distinct workflows. |
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-**Tenant service và workflow**
+**Tenant service and workflow**
 
-- Có state machine và định nghĩa rõ từng trạng thái tenant.
-- Chỉ principal có thẩm quyền mới được suspend, deactivate hoặc reactivate tenant.
-- Ghi trạng thái và tăng `authz_version` một cách nhất quán.
-- Phát sự kiện sau khi commit; consumer xử lý idempotent và có cơ chế đối soát.
-- Theo dõi tiến trình thu hồi và chỉ đánh dấu hoàn tất khi đạt điều kiện vận hành đã định nghĩa.
+- Maintain a state machine with clear definitions for every tenant state.
+- Only authorized principals may suspend, deactivate, or reactivate a tenant.
+- Write status changes and increment `authz_version` atomically.
+- Emit events after commit; consumers handle them idempotently with reconciliation.
+- Track revocation progress and mark completion only after operational criteria are met.
 
 **Authorization server**
 
-- Không cấp token mới cho tenant không hoạt động.
-- Kiểm tra tenant và membership trong đăng nhập, refresh và Token Exchange.
-- Thu hồi refresh token, token family hoặc grant theo chính sách.
-- Phát hành tenant context và version đáng tin cậy trong access token khi cần.
-- Có cách phản ánh trạng thái thu hồi cho opaque token/introspection.
+- Issue no new tokens for inactive tenants.
+- Check tenant and membership during login, refresh, and Token Exchange.
+- Revoke refresh tokens, token families, or grants per policy.
+- Include trusted tenant context and versions in access tokens when needed.
+- Reflect revocation state properly for opaque tokens/introspection.
 
 **Resource server**
 
-- Xác minh issuer, audience, chữ ký, thời hạn và profile token.
-- Ràng buộc token với đúng tenant của tài nguyên.
-- Kiểm tra tenant status và membership hiện tại theo mức độ rủi ro.
-- Từ chối token có authorization version cũ.
-- Không fail open khi không xác minh được trạng thái tenant.
-- Có cơ chế invalidation cache và đo độ trễ truyền trạng thái.
+- Verify issuer, audience, signature, expiration, and token profile.
+- Bind tokens to the resource's tenant.
+- Check current tenant status and membership proportional to risk.
+- Reject tokens with stale authorization versions.
+- Never fail open when tenant status cannot be verified.
+- Maintain cache invalidation and measure status propagation latency.
 
-**Worker và integration**
+**Workers and integrations**
 
-- Kiểm tra tenant status khi lấy job và trước side effect quan trọng.
-- Dừng lịch chạy, webhook và integration theo chính sách.
-- Không tin tenant status tại thời điểm message được tạo là còn đúng khi message được xử lý.
-- Có thể hủy hoặc checkpoint các tác vụ dài đang chạy.
+- Check tenant status when picking up jobs and before major side effects.
+- Halt schedules, webhooks, and integrations per policy.
+- Never assume tenant status at message creation time still holds at processing time.
+- Support canceling or checkpointing long-running tasks.
 
-**Reactivation và audit**
+**Reactivation and auditing**
 
-- Không khôi phục token/session cũ một cách tự động.
-- Tăng version khi tenant được kích hoạt lại.
-- Kiểm tra lại membership, service account, API key và client credential.
-- Ghi audit đầy đủ và không lưu token hoặc secret nguyên văn.
+- Never automatically restore old tokens/sessions.
+- Increment the version when a tenant is reactivated.
+- Re-verify memberships, service accounts, API keys, and client credentials.
+- Log complete audits without storing raw tokens or secrets.
 
-## 18. Ma trận kiểm thử tình huống
+## 18. Scenario Testing Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Tenant `ACTIVE`, JWT hợp lệ, scope đúng | Cho phép nếu membership và tài nguyên cũng hợp lệ. |
-| Tenant chuyển `INACTIVE`, JWT cũ chưa hết hạn | Từ chối theo tenant status/version hoặc cơ chế thu hồi đã chọn. |
-| Refresh token của tenant inactive | Từ chối và không phát access token mới. |
-| Token Exchange với subject token thuộc tenant inactive | Từ chối exchange. |
-| Opaque token introspection trả `active: false` | Resource server từ chối. |
-| JWT có `tenant_id` khác tenant của resource | Từ chối do tenant context mismatch. |
-| Alice thuộc hai tenant, một tenant inactive | Từ chối ở tenant inactive; tenant còn active vẫn được xét theo membership riêng. |
-| Cache còn trạng thái active cũ sau event | Invalidation/version check phải chặn token cũ trong giới hạn propagation đã cam kết. |
-| Tenant service không truy cập được | Thao tác nhạy cảm bị từ chối hoặc tạm dừng theo fail-closed policy. |
-| Job cũ được xử lý sau deactivation | Worker kiểm tra lại và không thực hiện side effect trái phép. |
-| Tenant reactivated nhưng token cũ còn lưu | Token cũ vẫn bị từ chối do version không khớp; client cần token mới. |
-| Event deactivation được giao lặp | Consumer xử lý idempotent, không tạo trạng thái sai. |
+| Tenant `ACTIVE`, valid JWT, right scope | Allow if membership and resource also pass. |
+| Tenant moves to `INACTIVE`, old JWT unexpired | Reject via tenant status/version or selected revocation mechanism. |
+| Refresh token for inactive tenant | Deny and issue no new access token. |
+| Token Exchange with subject token from inactive tenant | Deny exchange. |
+| Opaque token introspection returns `active: false` | Resource server denies. |
+| JWT `tenant_id` differs from resource's tenant | Deny due to tenant context mismatch. |
+| Alice belongs to two tenants, one inactive | Denied in the inactive tenant; active tenant still evaluated by its own membership. |
+| Cache holds stale active state after event | Invalidation/version check blocks old token within committed propagation SLA. |
+| Tenant service unreachable | Sensitive operations denied or paused per fail-closed policy. |
+| Pre-existing job processed after deactivation | Worker re-checks and performs no unauthorized side effects. |
+| Tenant reactivated while old token still cached | Old token still rejected due to version mismatch; client needs a new token. |
+| Deactivation event delivered twice | Consumer handles idempotently without corrupting state. |
 
-Nên kiểm thử cả luồng đồng bộ và bất đồng bộ: đăng nhập, refresh, exchange, API request, introspection, cache invalidation, queue consumer và reactivation. Kiểm thử cần xác nhận cả hành vi từ chối lẫn việc không làm lộ dữ liệu tenant trong response hoặc log.
+Test both synchronous and asynchronous flows: login, refresh, exchange, API requests, introspection, cache invalidation, queue consumers, and reactivation. Tests should verify both denial behavior and that no tenant data leaks in responses or logs.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Tenant deactivation phải được xem là thay đổi trạng thái authorization có ảnh hưởng đến toàn bộ credential và tiến trình của tenant. Việc token còn chữ ký hợp lệ hoặc chưa đến `exp` không đủ để cho phép truy cập khi tenant đã bị vô hiệu hóa. Hệ thống cần ngừng phát token, thu hồi refresh grant, kiểm tra tenant status tại resource server, xử lý cache và job đang chạy, đồng thời giữ ranh giới giữa tenant membership và danh tính người dùng toàn cục.
+Tenant deactivation must be treated as an authorization state change affecting every credential and process belonging to a tenant. A valid token signature or unexpired `exp` is insufficient to permit access once a tenant is deactivated. The system must stop issuing tokens, revoke refresh grants, verify tenant status at resource servers, handle caches and in-flight jobs, while preserving the boundary between tenant membership and global user identity.
 
-Một quy trình deactivation đáng tin cậy có trạng thái rõ ràng, cơ chế truyền thay đổi tới mọi thành phần, chính sách fail closed cho thao tác nhạy cảm, audit đầy đủ và quy trình reactivation cấp token mới. Nhờ đó, việc vô hiệu hóa một tenant không làm ảnh hưởng sai phạm vi tới tenant khác và không để token cũ trở thành đường truy cập ngoài ý muốn.
+A reliable deactivation workflow has explicit states, change propagation to every component, fail-closed policies for sensitive actions, thorough auditing, and a reactivation process that mints fresh tokens. That ensures disabling one tenant does not wrongly affect other tenants and prevents old tokens from remaining unintended access paths.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa JWT và các claim thời gian như `exp`, `iat`.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): định nghĩa endpoint kiểm tra trạng thái token và thuộc tính `active`.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): định nghĩa cơ chế thu hồi access token và refresh token.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): định nghĩa trao đổi token, subject token, actor token và token được phát hành.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): quy định profile JWT dành cho OAuth access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): hướng dẫn thực hành bảo mật OAuth 2.0 hiện hành, bao gồm bảo vệ refresh token và giảm rủi ro token.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): defines JWTs and time claims such as `exp` and `iat`.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): defines the endpoint for inspecting token status and the `active` attribute.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): defines revocation mechanisms for access and refresh tokens.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): defines token exchange, subject tokens, actor tokens, and issued tokens.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): specifies the JWT profile for OAuth access tokens.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): current OAuth 2.0 security best practices, including refresh token protection and token risk mitigation.

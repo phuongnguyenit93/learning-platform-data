@@ -1,85 +1,85 @@
-# Cấu hình bằng tệp, tham số hoặc biến môi trường
+# Configuring via Files, Arguments, or Environment Variables
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Keycloak có thể nhận cấu hình từ tệp, tham số dòng lệnh và biến môi trường. Sự linh hoạt này hữu ích cho máy chủ truyền thống, container và pipeline triển khai, nhưng cũng tạo lỗi khó thấy: một giá trị cũ ở nguồn ưu tiên cao có thể ghi đè file vừa sửa, hoặc một tùy chọn build được cấp nhầm lúc chạy.
+Keycloak can accept configuration from files, command-line arguments, and environment variables. This flexibility benefits traditional servers, containers, and deployment pipelines, but also introduces subtle errors: a stale value in a higher-precedence source can override a freshly edited file, or a build option may be supplied erroneously at runtime.
 
-Bài học thuộc chương **Dữ liệu và cấu hình**, giúp bạn:
+This lesson belongs to the **Data and Configuration** chapter and helps you:
 
-- Chuyển đúng tên tùy chọn giữa file, CLI và biến môi trường.
-- Xác định nguồn nào thắng khi cùng một tùy chọn xuất hiện nhiều nơi.
-- Tách cấu hình build, runtime và cấu hình tài nguyên realm.
-- Xử lý nội suy, quoting và secret mà không làm biến đổi hoặc lộ giá trị.
-- Thiết kế bộ cấu hình có thể tái tạo, kiểm tra và rollback.
+- Translate option names accurately across files, CLI, and environment variables.
+- Determine which source wins when the same option appears in multiple places.
+- Separate build configuration, runtime configuration, and realm resource configuration.
+- Handle interpolation, quoting, and secrets without mutating or leaking values.
+- Design reproducible, verifiable, and rollback-capable configuration sets.
 
-Ví dụ tập trung vận hành Keycloak như nền tảng danh tính tập trung cho nhiều ứng dụng. Nội dung áp dụng cho bảo mật chung, không đi vào framework của ứng dụng. Domain, đường dẫn và giá trị trong ví dụ là minh họa; lựa chọn tùy chọn phải đối chiếu release đang triển khai.
+Examples focus on operating Keycloak as a centralized identity platform for multiple applications. The content addresses general security without entering application frameworks. Domains, paths, and values in examples are illustrative; option selection must be verified against the deployed release.
 
-## 1. Trước hết xác định bạn đang cấu hình lớp nào
+## 1. First Identify Which Layer You Are Configuring
 
-| Lớp | Ví dụ | Nơi quản lý điển hình |
+| Layer | Examples | Typical Management Location |
 |---|---|---|
-| Hạ tầng/workload | CPU, bộ nhớ, volume, mạng, quyền truy cập secret | Nền tảng triển khai hoặc service manager |
-| Keycloak server | Database, hostname, listener, proxy headers, logging | File cấu hình server, CLI, biến môi trường hoặc nguồn được hỗ trợ |
-| Realm và tài nguyên danh tính | Client, user, role, group, flow, mapper, IdP | Admin Console/API, dữ liệu realm và quy trình quản lý tương ứng |
-| Ứng dụng sử dụng Keycloak | Issuer tin cậy, client ID, redirect URI, audience | Cấu hình của chính ứng dụng |
+| Infrastructure/workload | CPU, memory, volumes, networking, secret access permissions | Deployment platform or service manager |
+| Keycloak server | Database, hostname, listeners, proxy headers, logging | Server configuration file, CLI, environment variables, or supported sources |
+| Realm and identity resources | Clients, users, roles, groups, flows, mappers, IdPs | Admin Console/API, realm data, and corresponding management processes |
+| Applications using Keycloak | Trusted issuer, client ID, redirect URI, audience | The application's own configuration |
 
-Một biến môi trường tự đặt tên `KC_CLIENT_ID` không tự tạo client trong realm. Tương tự, đặt một trường của realm vào `keycloak.conf` không biến nó thành tùy chọn server.
+An arbitrarily named environment variable `KC_CLIENT_ID` does not automatically create a client inside a realm. Likewise, placing a realm field into `keycloak.conf` does not turn it into a server option.
 
-Hệ thống triển khai có thể dùng biến để dựng JSON realm hoặc gọi Admin API, nhưng đó là một bước xử lý khác, phải được quản lý và kiểm chứng riêng.
+A deployment system may use variables to render realm JSON or invoke the Admin API, but that is a separate processing step that must be managed and verified independently.
 
-## 2. Ba cách biểu diễn cùng một tùy chọn
+## 2. Three Ways to Express the Same Option
 
-### 2.1. Quy tắc thông thường
+### 2.1. Standard Naming Rules
 
-| Tùy chọn | File cấu hình | CLI | Biến môi trường |
+| Option | Configuration File | CLI | Environment Variable |
 |---|---|---|---|
-| Host database | `db-url-host=db.internal.example.org` | `--db-url-host=db.internal.example.org` | `KC_DB_URL_HOST=db.internal.example.org` |
-| Hostname công khai | `hostname=https://sso.example.org` | `--hostname=https://sso.example.org` | `KC_HOSTNAME=https://sso.example.org` |
-| Bật listener HTTP | `http-enabled=false` | `--http-enabled=false` | `KC_HTTP_ENABLED=false` |
-| Giới hạn pool database | `db-pool-max-size=25` | `--db-pool-max-size=25` | `KC_DB_POOL_MAX_SIZE=25` |
+| Database host | `db-url-host=db.internal.example.org` | `--db-url-host=db.internal.example.org` | `KC_DB_URL_HOST=db.internal.example.org` |
+| Public hostname | `hostname=https://sso.example.org` | `--hostname=https://sso.example.org` | `KC_HOSTNAME=https://sso.example.org` |
+| Enable HTTP listener | `http-enabled=false` | `--http-enabled=false` | `KC_HTTP_ENABLED=false` |
+| Database pool limit | `db-pool-max-size=25` | `--db-pool-max-size=25` | `KC_DB_POOL_MAX_SIZE=25` |
 
-Với các tùy chọn chuẩn trong bảng, file dùng tên có gạch nối, CLI thêm `--`, còn biến môi trường dùng tiền tố `KC_`, chữ hoa và gạch dưới. Tùy chọn có cấu trúc đặc biệt cần xem cách ánh xạ được tài liệu chỉ định, không suy quy tắc nối tên cho mọi trường hợp.
+For standard options in the table, files use hyphenated names, CLI adds `--`, and environment variables use the `KC_` prefix, uppercase, and underscores. Options with special structure require checking documented mapping rules rather than assuming simple name-joining rules for every case.
 
-Cú pháp và danh sách tùy chọn chính thức nằm trong [Configuring Keycloak](https://www.keycloak.org/server/configuration) và [All configuration](https://www.keycloak.org/server/all-config). Khi cần xác nhận trên artifact thực tế, xem trợ giúp của đúng bản đã cài.
+Official syntax and option lists reside in [Configuring Keycloak](https://www.keycloak.org/server/configuration) and [All configuration](https://www.keycloak.org/server/all-config). When verifying against an actual artifact, inspect the help output of the exact installed version.
 
-### 2.2. Không trộn định dạng
+### 2.2. Do Not Mix Formats
 
-Những ví dụ lỗi phổ biến:
+Common error examples:
 
 ```text
-Trong keycloak.conf: KC_HTTP_ENABLED=false
-Trong environment:  http-enabled=false
-Trên CLI:           KC_HOSTNAME=https://sso.example.org
+In keycloak.conf:   KC_HTTP_ENABLED=false
+In environment:     http-enabled=false
+On CLI:             KC_HOSTNAME=https://sso.example.org
 ```
 
-Tên biến môi trường không phải tên khóa của file. Một file mount vào container cũng không tự trở thành nguồn cấu hình chỉ vì tên nó chứa chữ `config`.
+An environment variable name is not a file key name. Nor does mounting a file into a container automatically make it a configuration source just because its filename contains `config`.
 
-Các giá trị boolean, số hoặc danh sách cũng cần đúng cú pháp của nguồn ngoài. Trong một manifest YAML, biến môi trường thường được biểu diễn bằng chuỗi; điều đó khác file `.conf` của Keycloak. Tách cú pháp của nền tảng bao ngoài khỏi cú pháp mà tiến trình cuối cùng nhận.
+Boolean, numeric, or list values must also follow the syntax of the outer source. Inside a YAML manifest, environment variables are typically represented as strings; that differs from Keycloak's `.conf` file. Separate the outer platform's syntax from the syntax the final process receives.
 
-## 3. Tệp cấu hình: phù hợp cho bộ giá trị có phiên bản
+## 3. Configuration Files: Suited for Versioned Option Sets
 
-### 3.1. File mặc định và file riêng
+### 3.1. Default File and Custom Files
 
-Keycloak mặc định đọc `conf/keycloak.conf`. Có thể chỉ định file khác bằng tùy chọn toàn cục `--config-file`, ví dụ Bash:
+Keycloak reads `conf/keycloak.conf` by default. Another file can be specified with the global `--config-file` option, for example in Bash:
 
 ```bash
 bin/kc.sh --config-file=/etc/keycloak/keycloak-prod.conf start
 ```
 
-Hoặc trên Windows, với bản phân phối có script tương ứng:
+Or on Windows, with distributions providing the corresponding script:
 
 ```powershell
 .\bin\kc.bat --config-file='C:/Keycloak/conf/keycloak-prod.conf' start
 ```
 
-File được chỉ định thay cho file cấu hình mặc định, không tự tạo một chuỗi merge nhiều file theo ý định của người vận hành. Nếu muốn overlay nhiều lớp, bộ dựng cấu hình của tổ chức phải thực hiện và kiểm tra bước đó rõ ràng. Hành vi `--config-file` được mô tả trong [hướng dẫn cấu hình Keycloak](https://www.keycloak.org/server/configuration).
+The specified file replaces the default configuration file; it does not automatically create a multi-file merge chain as an operator might intend. If layering multiple files is desired, the organization's configuration-rendering step must perform and test that step explicitly. `--config-file` behavior is described in the [Keycloak configuration guide](https://www.keycloak.org/server/configuration).
 
-Dùng đường dẫn tuyệt đối giúp giảm phụ thuộc vào thư mục làm việc của service hoặc container. Kiểm tra quyền đọc và bản mount thực tế; sửa một file trên máy host không chứng minh workload đang đọc đúng file đó.
+Using absolute paths reduces dependence on the service or container working directory. Check read permissions and actual mounts; editing a file on the host does not prove the workload reads that exact file.
 
-### 3.2. Ví dụ file không chứa mật khẩu
+### 3.2. Example Password-Free File
 
 ```properties
-# keycloak-prod.conf - phần cấu hình minh họa.
+# keycloak-prod.conf - illustrative configuration snippet.
 hostname=https://sso.example.org
 http-enabled=false
 https-certificate-file=/run/keycloak-tls/server-fullchain.pem
@@ -96,46 +96,46 @@ db-pool-max-size=25
 log-level=INFO
 ```
 
-Đây chỉ là một phần cấu hình. Phải bổ sung TLS database, secret, proxy/network và các yêu cầu tương ứng nếu thiết kế cần. Mục đích ví dụ là cấu trúc file, không phải một cấu hình production hoàn chỉnh.
+This is only a partial configuration. Database TLS, secrets, proxy/network settings, and corresponding requirements must be added if the design requires them. The example's purpose is file structure, not a complete production configuration.
 
-File nên chứa những giá trị được phép phiên bản hóa và các tham chiếu an toàn. Password, private key hoặc token thật cần được cấp qua cơ chế bí mật phù hợp. Bản thân file cũng cần bảo vệ tính toàn vẹn vì sửa endpoint, proxy hoặc nguồn tin cậy có thể ảnh hưởng an ninh.
+Files should contain versionable values and safe references. Real passwords, private keys, or tokens must be supplied via appropriate secret mechanisms. The file itself also requires integrity protection because modifying endpoints, proxies, or trust sources can impact security.
 
-### 3.3. Lợi ích và giới hạn
+### 3.3. Benefits and Limitations
 
-File dễ review, so sánh, gắn revision và tái tạo. Tuy nhiên, quá nhiều bản sao hoặc file tạm có thể gây sai lệch. Cần biết file nguồn được quản lý, file dựng ra và file workload đang đọc là gì.
+Files are easy to review, diff, revision-tag, and reproduce. However, too many copies or temporary files can introduce drift. Know which file is managed as source, which is rendered, and which the workload reads.
 
-Không đặt cùng một khóa nhiều lần trong file rồi dựa vào phỏng đoán về thứ tự đọc. Loại bỏ trùng lặp trong bước dựng/kiểm tra cấu hình và giữ mỗi tùy chọn một giá trị rõ ràng tại từng nguồn.
+Do not place the same key multiple times inside a file and rely on guesses about read order. Eliminate duplicates during build/validation steps and keep one clear value per option in each source.
 
-## 4. Tham số dòng lệnh: rõ ràng nhưng ưu tiên cao
+## 4. Command-Line Arguments: Explicit but High Precedence
 
-### 4.1. Dùng cho thao tác có chủ đích
+### 4.1. Use for Intentional Operations
 
-Ví dụ ghi đè một tùy chọn không nhạy cảm trong một lần thử có kiểm soát:
+Example overriding a non-sensitive option during a controlled test run:
 
 ```bash
 bin/kc.sh --config-file=/etc/keycloak/keycloak-test.conf start \
   --https-port=9443
 ```
 
-Lệnh này không ghi lại giá trị vào file. Lần chạy sau chỉ dùng file sẽ có thể quay về giá trị khác. Với service manager hoặc container, cần kiểm tra cả phần arguments/command được lưu trong deployment.
+This command does not persist the value back into the file. Subsequent runs using only the file may revert to another value. For service managers or containers, also inspect the arguments/command stored in the deployment definition.
 
-CLI hữu ích cho công cụ vận hành, kiểm tra và những lựa chọn cần xuất hiện rõ trong lệnh. Nhưng nó cũng dễ trở thành nguồn ghi đè bị quên sau xử lý sự cố.
+CLI arguments are useful for operational tools, checks, and choices that should appear explicitly in the invocation. Yet they easily become forgotten overrides left behind after incident handling.
 
-### 4.2. Không đặt secret thật vào tham số
+### 4.2. Never Put Real Secrets in Arguments
 
-Tham số lệnh có thể đi vào lịch sử shell, thông tin tiến trình, manifest, log CI hoặc công cụ giám sát. Dùng một biến shell trong tham số không bảo đảm bí mật: shell có thể mở rộng thành giá trị thật trước khi tạo tiến trình.
+Command-line arguments can enter shell history, process listings, manifests, CI logs, or monitoring tools. Using a shell variable inside an argument does not guarantee secrecy: the shell may expand it into the real value before spawning the process.
 
-Không truyền trực tiếp password production trong ví dụ lệnh vận hành lưu vào ticket hoặc tài liệu. Nên dùng nguồn bí mật được hỗ trợ và chỉ ghi tên tham chiếu/version vào bằng chứng triển khai.
+Never pass production passwords directly in example operational commands saved in tickets or docs. Use supported secret sources and record only reference names/versions in deployment evidence.
 
-### 4.3. Tránh chuỗi lệnh dựng từ dữ liệu tùy ý
+### 4.3. Avoid Building Command Strings from Arbitrary Data
 
-Nếu script ghép một chuỗi rồi đưa lại cho shell thực thi, ký tự trong dữ liệu có thể đổi ý nghĩa lệnh. Ưu tiên truyền danh sách đối số rõ ràng và dùng cơ chế quoting đúng shell.
+If a script concatenates a string and hands it back to a shell for execution, characters in data can alter command meaning. Prefer passing explicit argument arrays and shell-accurate quoting.
 
-Không dùng `eval` hoặc một shell thứ hai như cách chung để làm biến cấu hình “hoạt động”. Khi phải có wrapper, kiểm tra cả việc truyền tín hiệu kết thúc tiến trình và quyền truy cập các giá trị nó xử lý.
+Do not use `eval` or a secondary shell as a general trick to make configuration variables "work." When a wrapper is necessary, also check signal propagation for shutdown and permissions on values it handles.
 
-## 5. Biến môi trường: thuận tiện cho deployment và container
+## 5. Environment Variables: Convenient for Deployments and Containers
 
-### 5.1. Ví dụ không nhạy cảm
+### 5.1. Non-Sensitive Examples
 
 Bash:
 
@@ -153,297 +153,297 @@ $env:KC_DB_URL_HOST = 'db.staging.internal.example.org'
 .\bin\kc.bat start
 ```
 
-Những lệnh đặt biến trong phiên shell hiện tại và môi trường tiến trình con theo hành vi của shell; chúng không tự tạo cấu hình bền cho một service đang chạy ở nơi khác.
+These commands set variables in the current shell session and child process environment per shell behavior; they do not persist configuration for a service running elsewhere.
 
-Trong container hoặc hệ thống điều phối, environment được cấp trong cấu hình workload. Sửa một file `.env` ở thư mục làm việc không đồng nghĩa tiến trình Keycloak tự đọc file đó. Công cụ bên ngoài phải thực sự nạp và truyền biến.
+In containers or orchestrators, environment variables are supplied in workload configuration. Editing a `.env` file in the working directory does not mean the Keycloak process reads that file automatically. An external tool must actually load and pass the variables.
 
-### 5.2. Biến môi trường cũng là dữ liệu nhạy cảm khi chứa secret
+### 5.2. Environment Variables Are Also Sensitive Data When Carrying Secrets
 
-Environment không phải cơ chế mã hóa. Người có quyền điều khiển workload, xem runtime metadata hoặc dump có thể đọc dữ liệu. Cần hạn chế quyền đọc cấu hình, exec, debug và log.
+Environment variables are not an encryption mechanism. Anyone able to control the workload, inspect runtime metadata, or take dumps can read them. Restrict permissions for viewing configs, exec, debug, and logs.
 
-Không in toàn bộ environment để chẩn đoán. Không đặt secret ở biến build rồi để nó đi vào image hoặc artifact. Cấp giá trị production lúc triển khai qua cơ chế được quản lý và đúng namespace môi trường.
+Do not print the entire environment to diagnose issues. Do not place secrets in build variables where they leak into images or artifacts. Supply production values at deployment time via managed mechanisms in the proper environment namespace.
 
-### 5.3. Việc cập nhật không tự động là hot reload
+### 5.3. Updating Is Not Automatically a Hot Reload
 
-Biến của tiến trình đã khởi chạy thường không thay chỉ vì nguồn deployment được sửa. File hoặc volume có thể được cập nhật bởi nền tảng, nhưng Keycloak có đọc lại giá trị đó hay không phụ thuộc tùy chọn và cơ chế được hỗ trợ.
+Variables of an already-running process generally do not change simply because the deployment source was edited. Files or volumes may be updated by the platform, yet whether Keycloak re-reads those values depends on the option and supported mechanisms.
 
-Phần lớn thay đổi cấu hình server cần được áp dụng theo quy trình restart/rollout thích hợp; một số nhóm có cơ chế tải lại riêng. Không suy từ việc chứng thư có reload rằng mọi database option, password hoặc hostname đều được reload cùng cách.
+Most server configuration changes must be applied via an appropriate restart/rollout procedure; a few groups have dedicated reload mechanisms. Do not infer from certificate reloading that all database options, passwords, or hostnames reload the same way.
 
-## 6. Thứ tự ưu tiên và cách tìm giá trị có hiệu lực
+## 6. Precedence Order and Finding the Effective Value
 
-### 6.1. Quy tắc cho cùng một tùy chọn
+### 6.1. Rule for the Same Option
 
-Trong ba nguồn của bài học, thứ tự thông thường là:
+Among the three sources in this lesson, the standard order is:
 
 ```text
-CLI > biến môi trường > file cấu hình
+CLI > environment variables > configuration file
 ```
 
-Keycloak còn có nguồn cho cấu hình nhạy cảm được sản phẩm hỗ trợ; bài này không đi sâu cơ chế riêng đó. Khi dùng thêm nguồn, đối chiếu đầy đủ thứ tự trong [tài liệu cấu hình](https://www.keycloak.org/server/configuration), không tự suy nguồn bí mật luôn thắng mọi nguồn khác.
+Keycloak also supports product-specific sources for sensitive configurations; this lesson does not go deeply into that specific mechanism. When using additional sources, consult the full precedence order in the [configuration documentation](https://www.keycloak.org/server/configuration) rather than assuming a secret source always beats every other source.
 
-### 6.2. Ví dụ có ba giá trị
+### 6.2. Example with Three Values
 
-Giả sử file chứa:
+Suppose the file contains:
 
 ```properties
 db-url-host=db-from-file.internal.example.org
 ```
 
-Environment có:
+The environment has:
 
 ```text
 KC_DB_URL_HOST=db-from-env.internal.example.org
 ```
 
-Lệnh khởi chạy có:
+The launch command has:
 
 ```bash
 bin/kc.sh start --db-url-host=db-from-cli.internal.example.org
 ```
 
-Với cùng tùy chọn `db-url-host`, CLI là giá trị được chọn. Bỏ tham số CLI thì environment thắng file. Bỏ cả hai thì mới tới file, nếu không còn nguồn ghi đè khác.
+For the same `db-url-host` option, CLI wins. Removing the CLI argument lets environment beat the file. Removing both leaves the file, provided no other overriding source exists.
 
-| Nguồn đang có | Host theo ví dụ |
+| Active Sources | Resulting Host in Example |
 |---|---|
 | File + environment + CLI | `db-from-cli.internal.example.org` |
 | File + environment | `db-from-env.internal.example.org` |
 | File | `db-from-file.internal.example.org` |
 
-Sửa file mà không kiểm tra environment/arguments có thể không đổi hành vi gì. Một deployment có cùng image và cùng file vẫn khác môi trường khác nếu environment hoặc lệnh khởi chạy khác.
+Editing the file without checking environment/arguments may change nothing. A deployment with the same image and same file still differs from another environment if environment variables or launch commands differ.
 
-### 6.3. Ưu tiên không giải thích mọi xung đột
+### 6.3. Precedence Does Not Explain Every Conflict
 
-`db-url` và `db-url-host` là các tùy chọn khác nhau. URL đầy đủ có thể quyết định đích thay cho các thành phần host/port theo ngữ nghĩa tùy chọn; đây không đơn giản là cuộc so sánh nguồn của cùng một khóa.
+`db-url` and `db-url-host` are different options. A full URL may determine the destination in place of host/port components per option semantics; this is not simply a source comparison for the same key.
 
-Tương tự, một giá trị build đã được lưu trong artifact tối ưu không thể được thay tùy ý bằng CLI runtime chỉ dựa vào bảng ưu tiên trên. Phải xem cả vòng đời tùy chọn.
+Similarly, a build value stored inside an optimized artifact cannot be changed arbitrarily via runtime CLI solely by relying on the precedence table above. Option lifecycles must also be considered.
 
-Không dùng giá trị rỗng như một cách chung để “gỡ override”. Empty, absent và một giá trị mặc định có thể được xử lý khác nhau theo tùy chọn/nguồn. Khi cần bỏ ghi đè, loại nó khỏi nguồn triển khai theo quy trình và kiểm tra lại kết quả.
+Do not use empty values as a generic way to "clear an override." Empty, absent, and default values may be handled differently depending on option/source. When an override must be removed, remove it from the deployment source per procedure and re-verify.
 
-## 7. Build-time và runtime là hai thời điểm khác nhau
+## 7. Build-Time and Runtime Are Two Different Moments
 
-### 7.1. Build chuẩn bị artifact, start mở server
+### 7.1. Build Prepares the Artifact, Start Launches the Server
 
-Một số tùy chọn quyết định cách Keycloak được chuẩn bị. Những giá trị khác như endpoint/credential được cấp khi chạy. Tài liệu [All configuration](https://www.keycloak.org/server/all-config) đánh dấu nhóm build options; kiểm tra đúng phiên bản vì phân loại có thể thay đổi.
+Some options determine how Keycloak is prepared. Other values such as endpoints/credentials are supplied at runtime. [All configuration](https://www.keycloak.org/server/all-config) marks build options; check the exact version because classifications can change.
 
-Ví dụ giai đoạn build cho artifact dùng PostgreSQL và bật khả năng health/metrics theo release hỗ trợ:
+Example build phase for an artifact using PostgreSQL and enabling health/metrics capabilities per supported release:
 
 ```bash
 bin/kc.sh build --db=postgres --health-enabled=true --metrics-enabled=true
 ```
 
-Giai đoạn chạy artifact đã được chuẩn bị:
+Running the prepared artifact:
 
 ```bash
 bin/kc.sh --config-file=/etc/keycloak/keycloak-prod.conf start --optimized
 ```
 
-Đây là minh họa hai giai đoạn, chưa bao gồm mọi điều kiện triển khai. Nếu tùy chọn build khác với artifact, cần build lại theo quy trình; không coi `--optimized` là lệnh tự áp dụng mọi thay đổi build.
+This illustrates the two phases without covering all deployment conditions. If build options differ from the artifact, rebuild per procedure; do not treat `--optimized` as a command that automatically applies every build change.
 
-### 7.2. Không đưa secret runtime vào build
+### 7.2. Never Put Runtime Secrets into Build
 
-Image có thể chứa lựa chọn engine và các thành phần cần thiết, nhưng không nên chứa password database production, khóa riêng môi trường hoặc credential IdP thật.
+Images may include engine selections and required components, but must not include production database passwords, environment private keys, or real IdP credentials.
 
-Một artifact có thể được quảng bá qua staging và production khi thiết kế cho phép, còn endpoint và secret được cấp riêng tại mỗi môi trường. Nếu tùy chọn build khác giữa hai nơi, phải có artifact tương ứng hoặc chuẩn hóa lại có chủ đích.
+One artifact can be promoted across staging and production when design permits, while endpoints and secrets are supplied separately per environment. If build options differ between the two, separate artifacts or intentional standardization are required.
 
-Hướng dẫn [Running Keycloak in a container](https://www.keycloak.org/server/containers) mô tả quy trình tạo image tối ưu. Khi triển khai thật, pin phiên bản/digest được quản lý thay vì để tag trôi.
+[Running Keycloak in a container](https://www.keycloak.org/server/containers) describes building optimized images. In real deployments, pin managed versions/digests instead of leaving floating tags.
 
-### 7.3. Không thay đổi môi trường chạy bằng thao tác ngẫu nhiên trong container
+### 7.3. Never Alter Running Environments via Ad-Hoc Changes Inside Containers
 
-Sửa file trong một container đang chạy có thể mất khi tái tạo và chỉ ảnh hưởng một node. Build lại tại runtime ngoài kế hoạch có thể kéo dài startup hoặc làm artifact giữa node khác nhau.
+Editing files inside a running container can be lost on recreation and affects only one node. Unplanned runtime rebuilds can prolong startup or cause artifacts to diverge across nodes.
 
-Đưa thay đổi vào nguồn được quản lý, dựng đúng artifact/cấu hình, rồi rollout có kiểm chứng. Một shell đã sửa thành công không phải bằng chứng cụm đã có cấu hình nhất quán.
+Commit changes to managed sources, build the proper artifact/configuration, and roll out with verification. A successful manual edit in a shell is not proof the cluster holds consistent configuration.
 
-## 8. Nội suy biến và bảo toàn giá trị
+## 8. Variable Interpolation and Value Preservation
 
-### 8.1. Nội suy trong file cấu hình
+### 8.1. Interpolation in Configuration Files
 
-Ví dụ:
+Example:
 
 ```properties
 db-url-host=${APP_DB_HOST}
 db-pool-max-size=${APP_DB_POOL_MAX:25}
 ```
 
-Biểu thức thứ hai có fallback minh họa. `APP_DB_HOST` là biến do quy trình triển khai cấp; nó khác tên biến cấu hình chuẩn `KC_DB_URL_HOST` ở chỗ đang được file tham chiếu.
+The second expression shows an illustrative fallback. `APP_DB_HOST` is a variable supplied by the deployment process; it differs from the standard configuration variable name `KC_DB_URL_HOST` in that it is referenced inside the file.
 
-Fallback tiện cho giá trị có mặc định an toàn. Không dùng fallback password yếu, endpoint dev hoặc tắt TLS trong production khi một biến bắt buộc bị thiếu. Nên khiến bước kiểm tra triển khai thất bại rõ ràng nếu thiếu giá trị quan trọng.
+Fallbacks are handy for safe defaults. Never use fallbacks containing weak passwords, dev endpoints, or disabled TLS in production when a required variable is missing. Deployment checks should fail explicitly if critical values are absent.
 
-### 8.2. Nhiều lớp có thể cùng nội suy
+### 8.2. Multiple Layers Can Interpolate Concurrently
 
-Một `${...}` có thể được Helm/template engine, shell, công cụ dựng file hoặc Keycloak xử lý ở những thời điểm khác nhau. Cần xác định lớp nào sở hữu từng biểu thức.
+A `${...}` expression may be processed by Helm/template engines, shells, config-rendering tools, or Keycloak at different times. Identify which layer owns each expression.
 
 ```text
-Mẫu nguồn
-    -> dựng cấu hình theo môi trường
-    -> truyền qua shell/orchestrator
-    -> Keycloak đọc nguồn
-    -> tùy chọn được phân giải
+Source template
+    -> render environment config
+    -> pass via shell/orchestrator
+    -> Keycloak reads source
+    -> option resolved
 ```
 
-Nếu muốn Keycloak nhận một biểu thức nguyên văn, các lớp trước phải giữ nguyên nó. Nếu muốn công cụ ngoài dựng giá trị, đừng để biểu thức chưa xử lý lọt vào một trường không hỗ trợ.
+If Keycloak needs to receive an expression literally, preceding layers must preserve it. If an external tool renders the value, prevent unprocessed expressions from leaking into unsupported fields.
 
-### 8.3. Ký tự đặc biệt trong secret
+### 8.3. Special Characters in Secrets
 
-Password có `$`, `${...}`, nháy, gạch chéo hoặc xuống dòng có thể bị biến đổi nếu xử lý sai. Tài liệu Keycloak hiện hành mô tả tiền tố `KCRAW_` để giữ nguyên ký tự `$` trong biến môi trường, ví dụ `KCRAW_DB_PASSWORD`; chỉ dùng khi release đang chạy hỗ trợ cơ chế đó. Xem [Configuring Keycloak](https://www.keycloak.org/server/configuration).
+Passwords containing `$`, `${...}`, quotes, slashes, or newlines can be mangled if handled incorrectly. Current Keycloak docs describe the `KCRAW_` prefix to preserve `$` characters literally in environment variables, e.g., `KCRAW_DB_PASSWORD`; use only when the running release supports it. See [Configuring Keycloak](https://www.keycloak.org/server/configuration).
 
-Cơ chế giữ nguyên ở Keycloak không sửa một secret đã bị shell hoặc template biến đổi trước đó. Không giảm độ mạnh password chỉ để né lỗi quoting; hãy sửa đường truyền giá trị.
+Keycloak's literal-preservation mechanism cannot repair a secret already altered earlier by a shell or template. Do not weaken password strength just to dodge quoting bugs; fix the delivery pipeline.
 
-Với file secret, thống nhất encoding, quy tắc newline và cách cập nhật nguyên tử. Không tự trim khoảng trắng cho mọi bí mật. Kiểm thử bằng dữ liệu tổng hợp có ký tự đại diện, không in secret production để so từng ký tự.
+For secret files, standardize encoding, newline conventions, and atomic updates. Do not auto-trim whitespace on all secrets. Test with synthetic data containing representative characters without printing production secrets to compare character-by-character.
 
-### 8.4. Đường dẫn và danh sách
+### 8.4. Paths and Lists
 
-Dùng đường dẫn phù hợp môi trường chạy, không lấy đường host làm đường bên trong container nếu chưa mount đúng. Trên Windows có thể dùng slash xuôi ở những nguồn được hỗ trợ để giảm lỗi escaping, nhưng vẫn phải kiểm tra quy tắc của tùy chọn.
+Use paths valid for the execution environment, not host paths inside containers unless mounted identically. On Windows, forward slashes can be used in supported sources to reduce escaping errors, though option rules must still be verified.
 
-Tùy chọn danh sách có thể dùng dấu phẩy, khoảng trắng hoặc định dạng riêng. Không tự đưa một danh sách YAML vào một biến mà không biết chuỗi cuối cùng tiến trình nhận là gì. Tra mục `Type or Values` và ví dụ của đúng tùy chọn.
+List options may use commas, spaces, or custom formats. Do not blindly dump a YAML list into a variable without knowing the exact string the process receives. Consult `Type or Values` and examples for the specific option.
 
-## 9. Cấu hình server khác dữ liệu realm
+## 9. Server Configuration Differs from Realm Data
 
-### 9.1. Không coi environment là nguồn duy nhất của toàn hệ thống
+### 9.1. Do Not Treat Environment Variables as the Sole Source of the Whole System
 
-Client, role, flow, mapper, người dùng và nhiều cấu hình realm được lưu trong dữ liệu Keycloak. Thay `keycloak.conf` không tự xóa những thay đổi quản trị đã lưu ở database.
+Clients, roles, flows, mappers, users, and many realm settings live in Keycloak data. Changing `keycloak.conf` does not erase administrative changes stored in the database.
 
-Nếu cần quản lý realm bằng quy trình khai báo, phải có cách tạo/cập nhật tài nguyên phù hợp, kiểm soát quyền, so sánh trạng thái và xử lý drift. Đó là lớp quản lý riêng với nguồn cấu hình server.
+If declarative realm management is needed, implement proper resource creation/updating, access control, state comparison, and drift handling. That is a separate management layer from server configuration sources.
 
-### 9.2. Startup import không phải đồng bộ liên tục
+### 9.2. Startup Import Is Not Continuous Synchronization
 
-Keycloak có khả năng import realm lúc startup. Theo hướng dẫn hiện hành, realm đã tồn tại được bỏ qua trong cơ chế startup import tương ứng. Không coi sửa JSON rồi restart là cách mặc định để cập nhật mọi realm đang tồn tại. Xem [Importing and exporting realms](https://www.keycloak.org/server/importExport).
+Keycloak supports importing realms at startup. Per current guidance, existing realms are skipped by the corresponding startup import mechanism. Do not treat editing JSON and restarting as a default method to update existing realms. See [Importing and exporting realms](https://www.keycloak.org/server/importExport).
 
-Các lệnh import/export độc lập có yêu cầu nhất quán và ảnh hưởng riêng. Không dùng chúng tùy tiện để ghi đè một realm đang hoạt động chỉ để đồng bộ một field.
+Standalone import/export commands have specific consistency requirements and side effects. Do not use them casually to overwrite a live realm just to sync a single field.
 
-### 9.3. Phân biệt ba kiểu tham chiếu
+### 9.3. Distinguish Three Types of References
 
-| Biểu thức/cơ chế | Ý nghĩa cần xác định |
+| Expression/Mechanism | Meaning to Confirm |
 |---|---|
-| `${ENV_VAR}` trong cấu hình server | Tham chiếu biến môi trường theo cơ chế cấu hình server |
-| `${vault.<key>}` tại field realm hỗ trợ | Yêu cầu Vault resolver của Keycloak lấy secret |
-| Placeholder của công cụ triển khai | Được xử lý bởi công cụ đó trước khi Keycloak đọc |
+| `${ENV_VAR}` in server config | Environment variable reference per server config mechanism |
+| `${vault.<key>}` in supported realm fields | Invokes Keycloak's Vault resolver to fetch secret |
+| Deployment tool placeholder | Processed by that tool before Keycloak reads it |
 
-Không thay thế ba cơ chế cho nhau. Một trường không hỗ trợ Vault không tự tải secret chỉ vì chuỗi trông giống `${vault...}`. Một file JSON realm cũng không tự trở thành file server config.
+Do not interchange the three mechanisms. A field without Vault support will not load a secret simply because a string looks like `${vault...}`. Nor does a realm JSON file become a server config file.
 
-## 10. Chọn nguồn nào trong thực tế?
+## 10. Choosing the Right Source in Practice
 
-| Nhu cầu | Cách tổ chức thường phù hợp | Điểm cần kiểm soát |
+| Need | Commonly Suitable Structure | Control Points |
 |---|---|---|
-| Bộ cấu hình chuẩn cần review | File được phiên bản hóa | Tránh secret thật và trùng khóa |
-| Giá trị phụ thuộc deployment | Environment hoặc file được dựng riêng | Đúng namespace, revision và đường mount |
-| Thao tác tạm thời có chủ đích | CLI không chứa secret | Ghi lại override và gỡ khi hết mục đích |
-| Secret runtime | Nguồn bí mật được nền tảng/phiên bản hỗ trợ | Quyền đọc, bảo toàn giá trị và cơ chế áp dụng |
-| Lựa chọn build | Pipeline tạo artifact | Pin phiên bản và tách secret runtime |
-| Tài nguyên realm | Quy trình Admin API/Console hoặc công cụ khai báo phù hợp | Không nhầm với tham số server |
+| Standard config needing review | Versioned file | Avoid real secrets and duplicate keys |
+| Deployment-dependent values | Environment or separately rendered file | Correct namespace, revision, and mount path |
+| Intentional temporary action | Secret-free CLI | Record overrides and remove once done |
+| Runtime secrets | Platform/version-supported secret source | Read permissions, value preservation, and apply mechanism |
+| Build choices | Artifact build pipeline | Pin versions and separate runtime secrets |
+| Realm resources | Admin API/Console workflow or suitable declarative tool | Do not confuse with server parameters |
 
-Có thể kết hợp file và environment, nhưng nên có quy tắc rõ cho mỗi loại giá trị. Nếu hostname được quyết định bởi file, đừng đồng thời để một biến cũ và một tham số emergency cùng sở hữu nó mà không ai biết nguồn nào là chuẩn.
+Files and environment variables can be combined, provided clear ownership rules exist per value type. If hostname is governed by a file, do not leave an old environment variable and an emergency argument co-owning it with no one knowing the authoritative source.
 
-Một bảng quyền sở hữu cấu hình có thể ghi:
+A configuration ownership table entry might record:
 
 ```text
-Tùy chọn: hostname
-Nguồn chuẩn: cấu hình môi trường đã được review
-Nguồn cấp vào tiến trình: KC_HOSTNAME
-CLI override: chỉ trong thay đổi có thời hạn
-Build hay runtime: theo release đang dùng
-Chủ sở hữu: nhóm nền tảng danh tính
-Cách kiểm chứng: metadata issuer và URL giao thức
+Option: hostname
+Authoritative source: reviewed environment config
+Process delivery source: KC_HOSTNAME
+CLI override: only during time-bound changes
+Build or runtime: per release in use
+Owner: identity platform team
+Verification method: issuer metadata and protocol URLs
 ```
 
-## 11. Kiểm chứng cấu hình có hiệu lực
+## 11. Verifying Effective Configuration
 
-### 11.1. Kiểm tra trước khi start
+### 11.1. Pre-Start Checks
 
-Các lệnh trợ giúp không chứa secret:
+Help commands containing no secrets:
 
 ```bash
 bin/kc.sh start --help
 bin/kc.sh build --help
 ```
 
-Chúng giúp xác nhận tên tùy chọn và phạm vi của artifact đang dùng. Một tài liệu của release khác không thay thế kiểm tra tương thích trên bản được triển khai.
+These confirm option names and scope for the artifact in use. Documentation from another release does not replace checking compatibility against the deployed artifact.
 
-Bước kiểm tra cấu hình nên phát hiện:
+Configuration validation checks should detect:
 
-- Tùy chọn không có trong phiên bản hoặc không áp dụng ở giai đoạn đó.
-- Nguồn trùng và ghi đè ngoài ý định.
-- Biến bắt buộc thiếu hoặc có giá trị rỗng không hợp lệ.
-- Endpoint sai môi trường, TLS bị tắt hoặc trust material không tồn tại.
-- Secret nằm trong artifact, tham số hoặc dữ liệu log được lưu.
+- Options absent in the version or inapplicable in that phase.
+- Duplicate sources and unintended overrides.
+- Missing required variables or invalid empty values.
+- Wrong-environment endpoints, disabled TLS, or missing trust material.
+- Secrets inside artifacts, arguments, or stored logs.
 
-Không giả định một biến lạ luôn làm startup thất bại rõ ràng. Phải kiểm tra hành vi thật của phiên bản và công cụ bên ngoài.
+Do not assume an unrecognized variable always causes startup to fail cleanly. Verify actual behavior of both the version and external tools.
 
-### 11.2. Đọc giá trị an toàn và thử hành vi
+### 11.2. Reading Values Safely and Testing Behavior
 
-Nếu dùng lệnh hiển thị cấu hình hoặc công cụ chẩn đoán, xem trước khả năng che dữ liệu; không xuất toàn bộ đầu ra vào ticket công khai. Có thể ghi tập giá trị không nhạy cảm đã cho phép cùng nguồn, artifact revision và secret version ID.
+If using configuration display commands or diagnostic tools, check redaction capabilities first; never dump full output into public tickets. Record permitted non-sensitive values along with sources, artifact revisions, and secret version IDs.
 
-Sau start/rollout, thử điều được cấu hình:
+After start/rollout, verify what was configured:
 
-| Cấu hình | Bằng chứng hành vi |
+| Setting | Behavioral Evidence |
 |---|---|
-| Hostname | Issuer/endpoint công bố và redirect đúng |
-| TLS listener | Chứng thư, hostname, giao thức và đường truy cập đúng |
-| Proxy headers | Scheme/IP/host từ nguồn được tin, header giả không vượt chính sách |
-| Database | Kết nối mới tới đúng endpoint, TLS và quyền đúng |
-| Pool/queue | Quan sát giới hạn và hành vi dưới tải có kiểm soát |
-| Logging | Mức log đúng, không lộ secret |
-| Secret | Node mới/kết nối mới dùng version hiện hành |
+| Hostname | Published issuer/endpoints and redirects are correct |
+| TLS listener | Certificate, hostname, protocol, and access paths are correct |
+| Proxy headers | Scheme/IP/host from trusted sources; spoofed headers cannot bypass policy |
+| Database | New connections hit right endpoint, TLS, and permissions |
+| Pools/queues | Observe limits and behavior under controlled load |
+| Logging | Appropriate log level, no leaked secrets |
+| Secrets | New nodes/new connections use current version |
 
-Process đang chạy không chứng minh một tùy chọn đã có hiệu lực. Một kết nối pool cũ hoặc một phiên SSO có thể che cấu hình mới đang sai.
+A running process does not prove an option took effect. Old pooled connections or an existing SSO session can mask misconfigured new settings.
 
-### 11.3. Kiểm tra nhiều node và thời điểm cập nhật
+### 11.3. Checking Multiple Nodes and Update Timing
 
-Đối chiếu artifact, file revision, environment và arguments trên các nhóm node. Rolling update có thể tạm tạo hai bộ cấu hình; phải biết thay đổi nào cho phép trạng thái đó và khi nào kết thúc chuyển tiếp.
+Compare artifacts, file revisions, environments, and arguments across node groups. Rolling updates can temporarily create two configuration sets; know which changes allow that state and when transition ends.
 
-Nếu có yêu cầu restart, cập nhật file mà chưa rollout không được đánh dấu hoàn thành. Nếu có reload riêng, phải quan sát giá trị/hành vi mới bằng một kết nối hoặc thao tác thích hợp.
+If a restart is required, updating a file without rolling out must not be marked complete. If a separate reload exists, observe the new value/behavior using an appropriate connection or operation.
 
-## 12. Rollback và kiểm soát drift
+## 12. Rollback and Drift Control
 
-Một rollback đầy đủ có thể cần:
+A complete rollback may require:
 
 ```text
-Artifact tương thích
-+ file cấu hình đúng revision
-+ environment và arguments đúng
-+ secret version còn hợp lệ
-+ dữ liệu/schema tương thích
+Compatible artifact
++ configuration file at right revision
++ right environment and arguments
++ still-valid secret version
++ compatible data/schema
 ```
 
-Quay lại file cũ không có tác dụng nếu CLI vẫn ghi đè. Quay lại image cũ có thể không an toàn nếu schema đã được nâng. Quay lại tham chiếu secret cũ có thể làm kết nối lỗi vì giá trị đã bị nguồn thu hồi.
+Reverting an old file has no effect if CLI still overrides it. Reverting an old image may be unsafe if schema already upgraded. Reverting an old secret reference can break connections if the source already revoked that value.
 
-Theo dõi những override tạm thời, ai đặt, mục đích và hạn gỡ. Sau sự cố, chuyển thay đổi hợp lệ về nguồn được quản lý và loại bỏ phần tạm. Không để một lệnh sửa nhanh trở thành cấu hình production không có lịch sử.
+Track temporary overrides, who set them, purpose, and removal deadline. After incidents, move valid changes into managed sources and purge temporary overrides. Never let a quick-fix command become undocumented production configuration.
 
-Bảo vệ quyền sửa file, deployment arguments và environment như quyền sửa cấu hình an ninh. Người đổi được endpoint hoặc nguồn tin cậy có thể gây tác động lớn dù không đọc trực tiếp password.
+Protect permissions to modify files, deployment arguments, and environments like security configuration permissions. Someone able to alter endpoints or trust sources can cause severe impact without ever reading a password directly.
 
-## 13. Bài tập áp dụng
+## 13. Practical Exercise
 
-Một nhóm có file cấu hình ghi `db-url-host=db-new.internal.example.org`. Họ mount file vào container và restart một node, nhưng Keycloak vẫn kết nối database cũ. Deployment còn:
+A team has a configuration file containing `db-url-host=db-new.internal.example.org`. They mount the file into the container and restart one node, yet Keycloak still connects to the old database. The deployment also has:
 
 - Environment `KC_DB_URL_HOST=db-old.internal.example.org`.
-- Một tham số CLI `--db-url-host=db-emergency.internal.example.org` từ lần xử lý sự cố.
-- Image tối ưu được build với engine khác engine nhóm dự định sử dụng.
-- File JSON realm vừa sửa, nhưng realm đã tồn tại từ trước.
+- A CLI argument `--db-url-host=db-emergency.internal.example.org` from an incident response.
+- An optimized image built with a different engine than the team intends to use.
+- A recently edited realm JSON file, though the realm already existed beforehand.
 
-**Yêu cầu:** giải thích từng lớp gây nhầm và cách sửa có kiểm chứng.
+**Task:** Explain each layer causing confusion and propose a verifiable fix.
 
-**Hướng phân tích:**
+**Analysis approach:**
 
-1. Với cùng `db-url-host`, CLI emergency thắng environment và file. Cần xác định nguồn chuẩn, gỡ override hết hạn và sửa deployment được quản lý.
-2. Sau khi bỏ CLI, environment cũ vẫn thắng file. Chỉ sửa file không đủ; cần loại hoặc cập nhật environment theo quy tắc đã chọn.
-3. Engine là lựa chọn có liên quan build của artifact. Cần image đúng cấu hình và kiểm tra tùy chọn theo phiên bản, không chỉ thêm một tham số runtime.
-4. Mount phải trỏ đúng file mà server đọc; kiểm tra custom `--config-file` và đường bên trong container.
-5. Startup import của realm hiện hữu không phải cơ chế cập nhật liên tục. Cần một quy trình quản lý tài nguyên phù hợp, không dùng restart như lệnh đồng bộ tùy ý.
-6. Kiểm tra nhiều node, kết nối database mới, issuer/luồng đăng nhập và revision trước khi đóng thay đổi.
+1. For the same `db-url-host`, the emergency CLI beats environment and file. Identify the authoritative source, remove expired overrides, and fix the managed deployment.
+2. Once CLI is removed, the old environment still beats the file. Editing the file alone is insufficient; remove or update the environment per chosen rules.
+3. Engine is a build-related choice of the artifact. Produce a properly configured image and check options per version, rather than just adding a runtime argument.
+4. Mounts must point to the exact file the server reads; check custom `--config-file` and container-internal paths.
+5. Startup import of an existing realm is not a continuous update mechanism. Use an appropriate resource management workflow rather than treating restart as an arbitrary sync command.
+6. Verify across all nodes, new database connections, issuer/login flows, and revisions before closing the change.
 
-Mẫu bản ghi triển khai có thể gồm:
+A deployment record template may include:
 
 ```text
-Keycloak version và artifact digest:
-Danh sách build options:
-File cấu hình và revision:
-Environment theo allowlist không chứa secret:
-CLI arguments không chứa secret:
+Keycloak version and artifact digest:
+Build options list:
+Configuration file and revision:
+Allowlisted non-secret environment:
+Non-secret CLI arguments:
 Secret references/version IDs:
-Nguồn chuẩn và override được phép:
-Thay đổi cần restart/reload:
-Tài nguyên realm do quy trình nào quản lý:
-Bằng chứng cấu hình có hiệu lực trên các node:
-Phương án rollback và các phụ thuộc dữ liệu:
+Authoritative sources and permitted overrides:
+Changes requiring restart/reload:
+Workflow managing realm resources:
+Evidence of effective configuration across nodes:
+Rollback plan and data dependencies:
 ```
 
-Cấu hình dễ vận hành là cấu hình mà người khác có thể xác định **giá trị đến từ đâu**, **áp dụng lúc nào**, **đang có hiệu lực ở node nào** và **làm sao tái tạo nó**. Tệp, CLI và biến môi trường đều hữu ích khi có quyền sở hữu rõ, bí mật được tách đúng và hành vi sau triển khai được kiểm chứng.
+Operable configuration is configuration where others can determine **where a value came from**, **when it applies**, **which nodes currently enforce it**, and **how to reproduce it**. Files, CLI arguments, and environment variables all serve well when ownership is clear, secrets are cleanly separated, and post-deployment behavior is verified.

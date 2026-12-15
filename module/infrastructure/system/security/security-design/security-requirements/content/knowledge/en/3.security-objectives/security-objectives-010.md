@@ -1,321 +1,321 @@
 # Defense in depth
 
-## 1. Defense in depth là gì?
+## 1. What is Defense in depth?
 
-**Defense in depth — phòng thủ theo chiều sâu — là cách tổ chức nhiều biện pháp bảo vệ bổ sung cho nhau để một sai sót, một kiểm soát bị vượt qua hoặc một thành phần bị chiếm quyền không lập tức dẫn đến toàn bộ hậu quả cần ngăn chặn.** Các biện pháp có thể ngăn chặn, giới hạn tác động, phát hiện, hỗ trợ ứng phó và phục hồi.
+**Defense in depth is the organization of multiple complementary protective measures so that one mistake, one bypassed control, or one compromised component does not immediately lead to the full consequence to be prevented.** Measures can prevent, limit impact, detect, support response, and recover.
 
-Ví dụ, một nền tảng học tập kiểm tra đăng nhập trước khi cho người dùng gọi API xuất bảng điểm. Nếu tài khoản giảng viên bị chiếm, lớp đăng nhập có thể vẫn hoạt động đúng: người gọi đang sử dụng thông tin xác thực hợp lệ. Hệ thống còn cần giới hạn lớp mà tài khoản được xuất, phạm vi dữ liệu của tác vụ nền, quyền tải tệp, khả năng phát hiện hoạt động bất thường và quy trình thu hồi truy cập.
+For example, a learning platform verifies login before allowing users to call a gradebook-export API. If an instructor's account is compromised, the login layer may still work as designed: the caller is using valid credentials. The system still needs limits on which classes the account may export, background job data scope, file download permissions, anomaly detection capability, and access revocation procedures.
 
-Phòng thủ theo chiều sâu không được đánh giá bằng số sản phẩm bảo mật hoặc số bước người dùng phải đi qua. Câu hỏi có ích hơn là:
+Defense in depth is not evaluated by counting security products or steps users must click through. A more useful question is:
 
-> Nếu kiểm soát này không ngăn được kịch bản đang xét, kiểm soát nào tiếp tục ngăn chặn, giới hạn hoặc giúp xử lý hậu quả, và nó có phụ thuộc vào cùng nguyên nhân thất bại hay không?
+> If this control fails to stop the scenario under consideration, which control continues preventing, limiting, or helping handle the consequence, and does it depend on the same failure cause?
 
-Đây là một định hướng thiết kế. Để áp dụng trong phát triển phần mềm, nhóm phải chuyển nó thành các yêu cầu riêng, có phạm vi, điều kiện, trách nhiệm và bằng chứng kiểm chứng. Câu “hệ thống áp dụng defense in depth” chưa đủ để triển khai hoặc nghiệm thu.
+This is a design orientation. To apply it in software development, teams must turn it into distinct requirements with scope, conditions, responsibilities, and verification evidence. The sentence "the system applies defense in depth" is insufficient for implementation or acceptance.
 
-## 2. Bắt đầu từ tài sản và chuỗi rủi ro
+## 2. Starting from assets and risk chains
 
-### 2.1. Bảo vệ một kết quả nghiệp vụ cụ thể
+### 2.1. Protecting a concrete business outcome
 
-Một tài sản có thể là dữ liệu, chức năng đặc quyền, bí mật kỹ thuật hoặc khả năng cung cấp dịch vụ. Các mục tiêu thường gặp gồm:
+An asset can be data, a privileged function, a technical secret, or service delivery capability. Common objectives include:
 
-- **Bí mật:** dữ liệu chỉ được tiết lộ cho chủ thể được phép.
-- **Toàn vẹn:** dữ liệu và hành vi chỉ được thay đổi theo quyền và quy tắc hợp lệ.
-- **Sẵn sàng:** dịch vụ và dữ liệu sử dụng được theo nhu cầu đã thống nhất.
-- **Tính xác thực và khả năng truy vết:** có căn cứ về danh tính, nguồn và các hành động liên quan.
+- **Confidentiality:** data is disclosed only to authorized principals.
+- **Integrity:** data and behavior are modified only per valid permissions and rules.
+- **Availability:** services and data remain usable per agreed demand.
+- **Authenticity and traceability:** grounds exist for identity, origin, and related actions.
 
-Với bảng điểm, một mục tiêu là không để giảng viên truy cập dữ liệu ngoài lớp được phân công. Với thời hạn nộp bài, mục tiêu còn có thể là tiếp nhận bài hợp lệ trong điều kiện tải và sự cố đã xác định. Hai mục tiêu này cần các lớp bảo vệ khác nhau.
+For gradebooks, one objective is preventing instructors from accessing data outside assigned classes. For assignment deadlines, an objective may also be accepting valid submissions under defined load and incident conditions. These two objectives require different protective layers.
 
-Không nên bắt đầu bằng danh sách “tường lửa, mã hóa, log, sao lưu” rồi giả định mọi rủi ro đã được bao phủ. Phải biết các kiểm soát đó bảo vệ điều gì và đóng góp ở bước nào của kịch bản.
+Do not start with a list like "firewall, encryption, logs, backups" and assume all risks are covered. You must know what those controls protect and at which step of the scenario they contribute.
 
-### 2.2. Mô tả đường đi đến hậu quả
+### 2.2. Describing paths to consequences
 
-Một kịch bản minh họa:
+An illustrative scenario:
 
 ```text
-Thông tin xác thực của giảng viên bị chiếm
-    -> người gọi tạo yêu cầu xuất dữ liệu
-    -> thay mã trường hoặc lớp trong yêu cầu
-    -> tác vụ nền đọc quá phạm vi
-    -> báo cáo chứa dữ liệu của nhiều trường
-    -> tệp được tải hoặc chia sẻ ngoài quyền
+Instructor credentials compromised
+    -> caller creates data export request
+    -> swaps school ID or class ID in request
+    -> background job reads beyond scope
+    -> report contains multi-school data
+    -> file downloaded or shared without permission
 ```
 
-Chuỗi này giúp tìm nhiều điểm can thiệp. Giới hạn quyền theo lớp có thể chặn ở bước tạo yêu cầu; kiểm soát truy cập dữ liệu có thể giới hạn bước đọc; quyền kho tệp có thể ngăn một đường tải khác; audit và cảnh báo có thể giúp phát hiện; thu hồi truy cập và xử lý công việc đang chờ giúp ứng phó.
+This chain helps identify multiple intervention points. Class-scoped permissions can block at request creation; data access controls can bound reading; file-store permissions can block alternate download paths; audits and alerts can aid detection; access revocation and handling pending jobs aid response.
 
-Một kiểm soát không cần giải quyết toàn bộ chuỗi. Tuy nhiên, nếu không kiểm soát nào xử lý bước đọc dữ liệu vượt quyền, việc có cảnh báo và sao lưu không bù được khoảng trống đó.
+One control need not solve the entire chain. However, if no control handles the unauthorized data-read step, having alerts and backups does not compensate for that gap.
 
-## 3. “Nhiều lớp” không đồng nghĩa “nhiều lần làm cùng một việc”
+## 3. "Multiple layers" does not mean "doing the same thing multiple times"
 
-### 3.1. Lớp bảo vệ được phân biệt bằng nghĩa vụ và điểm thực thi
+### 3.1. Protective layers are distinguished by obligation and enforcement point
 
-Có thể tổ chức kiểm soát ở nhiều vị trí: thiết bị và kênh truy cập, danh tính, API, logic nghiệp vụ, dữ liệu, tác vụ nền, kho tệp, giám sát và vận hành. Đây là các điểm tìm kiểm soát, không phải một kiến trúc bắt buộc cho mọi hệ thống.
+Controls can be organized at multiple locations: devices and access channels, identity, APIs, business logic, data, background jobs, file stores, monitoring, and operations. These are places to look for controls, not a mandatory architecture for every system.
 
-Hai phép kiểm tra cùng gọi một hàm phân quyền có thể giúp tái sử dụng quy tắc hoặc tránh quên gọi ở một đường xử lý. Nhưng nếu hàm đó quyết định sai vì tin mã tenant do bên gọi tự khai, cả hai phép kiểm tra có thể thất bại cùng lúc. Không nên mặc định chúng tạo ra hai lớp độc lập.
+Two checks calling the same authorization function may help reuse rules or avoid forgetting checks in a processing path. Yet if that function decides wrongly because it trusts a caller-asserted tenant ID, both checks fail simultaneously. Do not assume they form two independent layers.
 
-Ngược lại, phân quyền theo đối tượng và giới hạn quyền của tài khoản dịch vụ bảo vệ những phạm vi khác nhau. Một bên quyết định người dùng có quyền làm gì; bên kia giới hạn tài nguyên mà thành phần thực thi có thể tác động khi có lỗi hoặc bị chiếm quyền.
+Conversely, object-level authorization and service-account privilege limits protect different scopes. One decides what the user is permitted to do; the other bounds which resources the executing component can affect when buggy or compromised.
 
-### 3.2. Độc lập có nghĩa tương đối với một kịch bản
+### 3.2. Independence is relative to a scenario
 
-Không có yêu cầu rằng mọi lớp phải hoàn toàn độc lập trong mọi tình huống. Điều cần phân tích là **một nguyên nhân cụ thể có thể làm mất tác dụng bao nhiêu lớp**.
+There is no requirement that every layer be completely independent in all situations. What must be analyzed is **how many layers a single concrete cause can defeat**.
 
-Ví dụ:
+Examples:
 
-| Hai kiểm soát | Điều cần kiểm tra về phụ thuộc |
-| --- | --- |
-| API kiểm tra tenant và truy vấn thêm điều kiện tenant | Cả hai có lấy tenant từ cùng một giá trị không được xác minh không? |
-| Tài khoản ứng dụng có quyền hạn chế và kho sao lưu được phân quyền riêng | Một danh tính quản trị hoặc bí mật dùng chung có thể mở cả hai không? |
-| Ứng dụng phát sinh audit và kho audit hạn chế sửa | Tài khoản ứng dụng có thể xóa hoặc sửa toàn bộ dấu vết đã gửi không? |
-| Chặn truy cập ở API và hạn chế tải tệp ở kho lưu trữ | Đường dẫn tải có bỏ qua API và còn hiệu lực sau thu hồi quyền không? |
-| Nhiều bản sao dữ liệu | Các bản sao có cùng bị xóa bởi một quyền quản trị hoặc cùng mất do một sự cố không? |
+| Two controls | Dependency question to check |
+|---|---|
+| API checks tenant and query adds tenant filter | Do both obtain the tenant from the same unverified value? |
+| Application account has restricted permissions and backup store is separately permissioned | Can one admin identity or shared secret open both? |
+| Application emits audits and audit store restricts edits | Can the application account delete or alter all trails it sent? |
+| Blocking API access and restricting storage file downloads | Does the download link bypass the API and stay valid after permission revocation? |
+| Multiple data copies | Can all copies be deleted by one admin privilege or lost to one outage? |
 
-Mục tiêu là hiểu những điểm còn phụ thuộc chung và quyết định mức rủi ro chấp nhận được. Phân tách quyền, nơi lưu, cách quản trị hoặc cơ chế kiểm tra có thể tăng khả năng chống một số lỗi chung, nhưng cũng phải được cân nhắc với chi phí và khả năng vận hành.
+The goal is understanding remaining shared dependencies and deciding acceptable risk levels. Separating permissions, storage locations, governance, or check mechanisms can increase resilience against certain common faults, yet must also be weighed against cost and operability.
 
-### 3.3. Kiến trúc nhiều tầng không tự tạo phòng thủ theo chiều sâu
+### 3.3. Layered architecture does not automatically create defense in depth
 
-Một ứng dụng có controller, service và repository chưa chắc có nhiều lớp bảo vệ. Nếu mọi đường xử lý đều dùng một tài khoản cơ sở dữ liệu toàn quyền và bỏ qua phân quyền theo đối tượng, việc tách mã thành ba tầng không tạo ra nghĩa vụ bảo mật mới.
+An application with controller, service, and repository layers does not necessarily have multiple protective layers. If every path uses one full-privilege database account and skips object authorization, splitting code into three layers creates no new security obligations.
 
-Tương tự, chia thành nhiều dịch vụ không tự làm hệ thống an toàn hơn. Nó có thể tạo thêm ranh giới, thông tin xác thực và kênh truyền cần quản lý. Phòng thủ theo chiều sâu được đánh giá qua các kiểm soát có hiệu lực, không qua số thành phần trên sơ đồ.
+Similarly, splitting into microservices does not automatically make a system safer. It can create extra boundaries, credentials, and transport channels to manage. Defense in depth is evaluated through effective controls, not component counts on a diagram.
 
-## 4. Kết hợp ngăn chặn, giới hạn, phát hiện, ứng phó và phục hồi
+## 4. Combining prevention, containment, detection, response, and recovery
 
-Một hệ thống có thể không ngăn được mọi sự cố ngay từ đầu. Phòng thủ theo chiều sâu cần xem cả hành vi trước, trong và sau sự cố.
+A system may not prevent every incident upfront. Defense in depth must examine behavior before, during, and after incidents.
 
-| Vai trò của kiểm soát | Mục đích | Ví dụ trên nền tảng học tập | Giới hạn cần nhớ |
-| --- | --- | --- | --- |
-| Ngăn chặn | Không cho hành vi không hợp lệ xảy ra | Kiểm tra quyền sửa điểm với lớp và trường cụ thể. | Có thể thiếu đường xử lý hoặc có lỗi trong quy tắc. |
-| Giới hạn tác động | Hạn chế phạm vi khi một kiểm soát bị vượt qua | Tài khoản tiến trình xuất chỉ có quyền cần thiết, giới hạn tập dữ liệu của từng công việc. | Quyền kỹ thuật vẫn phải đủ chặt để tạo ra giới hạn thực tế. |
-| Phát hiện | Nhận biết sự kiện hoặc dấu hiệu cần xử lý | Audit xuất báo cáo và cảnh báo theo quy tắc đã xác định. | Có log không đồng nghĩa có người hoặc hệ thống phát hiện kịp thời. |
-| Ứng phó | Dừng hoặc giảm tác động đang tiếp diễn | Thu hồi phiên, dừng công việc chưa chạy, vô hiệu hóa khả năng tải do nền tảng cấp. | Cần biết kiểm soát nào có thể thu hồi và độ trễ tác dụng. |
-| Phục hồi | Khôi phục dữ liệu và dịch vụ về trạng thái chấp nhận được | Khôi phục điểm từ bản sao đã kiểm chứng, đối soát trước khi mở lại dịch vụ. | Không thu hồi được dữ liệu đã bị người khác biết chỉ bằng việc khôi phục. |
+| Control role | Purpose | Example on learning platform | Limit to remember |
+|---|---|---|---|
+| Prevention | Prevent invalid behaviors from occurring | Check grade-edit permissions against specific class and school. | Paths may be missed or rules may contain bugs. |
+| Impact containment | Limit blast radius when a control is bypassed | Export process account holds only required permissions, bounding per-job datasets. | Technical permissions must be tight enough to create real limits. |
+| Detection | Recognize events or signals needing action | Report export audits and alerts per defined rules. | Having logs does not mean people or systems detect promptly. |
+| Response | Stop or reduce ongoing impacts | Revoke sessions, halt unstarted jobs, invalidate platform-issued download capabilities. | Must know which controls can be revoked and enforcement latency. |
+| Recovery | Restore data and services to acceptable states | Restore grades from verified backups, reconcile prior to reopening service. | Cannot retract data already learned by others merely by restoring. |
 
-Các vai trò có thể chồng lên nhau. Giới hạn tốc độ có thể giảm tác động của lạm dụng, đồng thời tạo tín hiệu phát hiện. Tuy nhiên, không nên tính nhiều vai trò của cùng một cơ chế thành nhiều lớp độc lập nếu chúng cùng mất tác dụng khi cơ chế đó hỏng.
+Roles can overlap. Rate limiting can reduce abuse impact while generating detection signals. However, do not count multiple roles of one mechanism as multiple independent layers if they all fail when that mechanism breaks.
 
-Đặc biệt, sao lưu hỗ trợ khả năng phục hồi nhưng không ngăn việc đọc trộm bảng điểm. Mã hóa lưu trữ bảo vệ trong mô hình truy cập nhất định, nhưng không thay thế phân quyền khi ứng dụng đã được phép giải mã. Đánh giá đúng đóng góp giúp tránh dùng một kiểm soát để biện minh cho khoảng trống khác.
+In particular, backups support recoverability yet do not stop unauthorized reading of gradebooks. Storage encryption protects within a specific access model, yet does not replace authorization once the application is permitted to decrypt. Assessing exact contributions avoids using one control to excuse another gap.
 
-## 5. Ví dụ xuyên suốt: xuất bảng điểm của nhiều trường
+## 5. End-to-end example: multi-school gradebook export
 
-### 5.1. Phạm vi và giả định
+### 5.1. Scope and assumptions
 
-Giả sử nền tảng phục vụ nhiều trường. Mỗi trường là một **tenant**, tức một phạm vi dữ liệu và quản trị cần được phân tách. Giảng viên được xuất bảng điểm của lớp được phân công; việc quản trị thành viên không tự cấp quyền xuất mọi bảng điểm.
+Suppose the platform serves multiple schools. Each school is a **tenant**, i.e., a data and governance boundary requiring separation. Instructors may export gradebooks for assigned classes; managing members does not automatically grant permission to export all gradebooks.
 
-Backend gồm API, hàng đợi, tiến trình tạo báo cáo, cơ sở dữ liệu và kho tệp. Tệp được tạo bất đồng bộ rồi cung cấp qua một luồng tải có kiểm soát. Các giả định này dùng để phân tích ví dụ, không phải một danh sách kiểm soát đầy đủ cho mọi nền tảng học tập.
+Backend comprises API, queue, report-generation process, database, and file store. Files are generated asynchronously and delivered via a controlled download flow. These assumptions serve example analysis, not a complete control list for every learning platform.
 
-Tình huống cần xem xét là người gọi có phiên hợp lệ nhưng thử xuất dữ liệu ngoài quyền. Phiên có thể thuộc người dùng đang lạm dụng quyền hoặc đã bị chiếm; yêu cầu bảo vệ dữ liệu cần hoạt động với cả hai trường hợp.
+The scenario to examine is a caller with a valid session attempting to export data beyond permissions. The session may belong to an abusing user or be compromised; data protection requirements must work in both cases.
 
-### 5.2. Lớp danh tính: thiết lập đúng principal
+### 5.2. Identity layer: establishing the right principal
 
-**Principal — chủ thể bảo mật —** là thực thể được hệ thống nhận diện để đánh giá quyền, như tài khoản giảng viên hoặc danh tính dịch vụ. API phải lấy principal từ ngữ cảnh xác thực đã được kiểm tra, không từ tham số `userId` do người gọi tự nhận.
+A **principal** is the entity recognized by the system to evaluate permissions, such as an instructor account or service identity. The API must obtain the principal from verified authentication context, not from a caller-asserted `userId` parameter.
 
-Lớp này giảm nguy cơ giả mạo danh tính bằng dữ liệu tự khai. Nó không giải quyết được mọi trường hợp dùng thông tin xác thực bị chiếm. Vì thế, vẫn cần các giới hạn đối với tài nguyên và hành động sau khi danh tính đã được thiết lập.
+This layer reduces identity spoofing via self-asserted inputs. It does not solve all cases using compromised credentials. Therefore, resource and action limits remain needed after identity is established.
 
-### 5.3. Lớp nghiệp vụ: kiểm tra hành động và đối tượng
+### 5.3. Business layer: checking action and object
 
-Trước khi tạo công việc xuất, hệ thống phải kiểm tra quyền xuất của principal đối với lớp và tenant chứa dữ liệu. Mã lớp hoặc mã trường trong yêu cầu chỉ là đối tượng được đề nghị, không phải bằng chứng về quyền.
+Before creating an export job, the system must check the principal's export permission for the class and tenant containing the data. Class ID or school ID in the request is only a proposed target, not proof of permission.
 
-Khi không xác định được quyền, chức năng xuất nhạy cảm phải xử lý theo quy tắc đã đặc tả, chẳng hạn từ chối tạo công việc và không cấp quyền tải. Không nên để lỗi của nguồn phân quyền làm hành vi chuyển thành cho phép toàn bộ.
+When permissions cannot be determined, sensitive export functions must follow specified behavior, such as refusing job creation and granting no download capability. Failures of the authorization source must not turn behavior into allowing everything.
 
-Kiểm tra này phải bao phủ các đường tạo báo cáo đã xác định: giao diện, API tích hợp và giao diện quản trị nếu có. Chỉ ẩn nút xuất trên màn hình không đáp ứng nghĩa vụ phía máy chủ.
+These checks must cover defined report-generation paths: UI, integration APIs, and admin interfaces if present. Hiding an export button on screen alone does not satisfy server-side obligations.
 
-### 5.4. Lớp xử lý nền và dữ liệu: giới hạn những gì thực sự được đọc
+### 5.4. Background processing and data layer: bounding what is actually read
 
-Công việc cần giữ người yêu cầu, tenant, lớp và bộ lọc đã được kiểm tra. Trong chính sách ví dụ, tiến trình nền kiểm tra lại quyền xuất hiện tại trước khi đọc dữ liệu. Nếu quyền bị thu hồi lúc công việc còn chờ, công việc không được tiếp tục xuất theo quyền cũ.
+Jobs must retain the verified requester, tenant, class, and filters. In the example policy, the background process rechecks current export permission before reading data. If permission was revoked while the job waited, the job must not proceed to export under old permissions.
 
-Một hệ thống khác có thể dùng ủy quyền có phạm vi và thời hạn riêng cho công việc. Khi đó, hiệu lực và thu hồi của ủy quyền phải được đặc tả rõ, thay vì mặc định rằng yêu cầu từng hợp lệ sẽ có quyền mãi mãi.
+Another system might use a scoped, time-bound delegation for the job. In that case, validity and revocation of the delegation must be explicitly specified rather than assuming a once-valid request retains permissions forever.
 
-Tại lớp truy cập dữ liệu, cần có giới hạn thực sự đối với tập dữ liệu và loại thao tác mà thành phần được phép thực hiện. Có thể dùng chính sách truy cập dữ liệu, danh tính có phạm vi hoặc cơ chế tương ứng với kiến trúc. Nếu thiết kế chỉ thêm điều kiện tenant vào truy vấn nhưng vẫn lấy tenant từ cùng đầu vào sai, đó chưa phải lớp bù đắp cho lỗi nguồn tenant.
+At the data access layer, genuine limits are needed on datasets and operation types the component may perform. Data access policies, scoped identities, or architecture-appropriate mechanisms can be used. If design merely adds a tenant filter to queries while still taking tenant from the same wrong input, that is not a compensating layer for tenant-source bugs.
 
-Danh tính của tiến trình xuất cũng không nên có quyền quản trị mọi tài sản chỉ để thuận tiện. Phạm vi quyền cần gắn với nhiệm vụ, ví dụ đọc dữ liệu phục vụ báo cáo và ghi vào nơi lưu kết quả đã được cho phép; quyền xóa bản sao lưu hoặc sửa dấu vết không phải hệ quả tự nhiên của nhiệm vụ đó.
+The export process identity should also not hold administrative permissions over all assets merely for convenience. Privilege scope must tie to the task, e.g., reading reporting data and writing to approved output storage; deleting backups or editing trails is not a natural consequence of that task.
 
-### 5.5. Lớp đầu ra và kho tệp: bảo vệ dữ liệu sau khi tạo
+### 5.5. Output and file-store layer: protecting data after creation
 
-Báo cáo chỉ nên chứa các trường phục vụ mẫu được chấp thuận. Nếu không cần email hoặc nội dung bài nộp, không đưa chúng vào tệp chỉ vì có thể truy vấn được.
+Reports should contain only fields serving approved templates. If emails or submission contents are unneeded, do not include them in files merely because they are queryable.
 
-Tệp và metadata cần gắn với người yêu cầu, tenant, lớp và chính sách tải. Kho tệp không được tạo một đường truy cập công khai ngoài ý muốn. Nếu cấp đường dẫn tải mang quyền truy cập tạm thời, phải xác định ai được cấp, hiệu lực đến khi nào và khả năng thu hồi của thiết kế.
+Files and metadata must bind to requester, tenant, class, and download policies. File storage must not create unintended public access paths. If issuing download links carrying temporary access rights, specify who receives them, expiration, and design revocation capabilities.
 
-Điểm kiểm tra lúc tạo công việc không tự kiểm soát được mọi lần tải sau đó. Cần theo dõi tài sản từ dữ liệu gốc đến tệp xuất và các cách truy cập tệp. Đồng thời, hệ thống phải nhìn nhận đúng giới hạn: không thể mặc định thu hồi được mọi bản đã tải xuống và lưu ngoài phạm vi kiểm soát.
+Checkpoints at job creation do not automatically control all subsequent downloads. Track assets from source data through export files and file access methods. Simultaneously recognize limits: one cannot assume every already-downloaded copy saved outside control bounds can be retracted.
 
-### 5.6. Lớp phát hiện và ứng phó: tạo hành động từ bằng chứng
+### 5.6. Detection and response layer: driving action from evidence
 
-Audit có thể ghi principal, tenant, lớp, mã công việc, thời điểm và kết quả xử lý. Không cần sao chép toàn bộ bảng điểm, mật khẩu hoặc token vào log để chứng minh một lần xuất đã xảy ra.
+Audits can record principal, tenant, class, job ID, timestamp, and processing outcome. It is unnecessary to copy entire gradebooks, passwords, or tokens into logs to prove an export occurred.
 
-Phát hiện cần có quy tắc và người hoặc hệ thống chịu trách nhiệm tiếp nhận. Một cảnh báo không có nơi nhận, không có thời gian xử lý và không có hành động được phép thực hiện chỉ là một đầu ra kỹ thuật.
+Detection needs rules and accountable people or systems to receive alerts. An alert without a destination, handling SLA, and authorized actions is merely technical output.
 
-Quy trình ứng phó phải làm rõ các tài sản liên quan: thu hồi phiên có dừng công việc đang chờ không, công việc đang chạy có bị hủy không và khả năng tải đã cấp còn hiệu lực bao lâu. Không nên đánh dấu “đã thu hồi quyền” khi chỉ cập nhật một bảng nhưng các đường truy cập khác tiếp tục hoạt động ngoài chính sách.
+Response procedures must clarify impacted assets: does revoking a session halt queued jobs, are running jobs cancelled, and how long do issued download capabilities remain valid? Do not mark "access revoked" after updating one table while other access paths keep operating outside policy.
 
-### 5.7. Lớp phục hồi: chuẩn bị cho sự cố toàn vẹn và sẵn sàng
+### 5.7. Recovery layer: preparing for integrity and availability incidents
 
-Nếu dữ liệu điểm bị sửa hoặc mất, nền tảng cần bản sao có thể khôi phục và cách đối soát trước khi mở lại nghiệp vụ. Bản sao cần được bảo vệ khỏi cùng quyền hoặc sự cố có thể phá hủy dữ liệu chính theo mô hình rủi ro đã chọn.
+If grade data is altered or lost, the platform needs recoverable copies and reconciliation methods prior to resuming business. Copies must be protected from the same privileges or incidents capable of destroying primary data under the chosen risk model.
 
-Hai mục tiêu thường dùng là **RPO — Recovery Point Objective**, giới hạn mất dữ liệu xét theo thời gian, và **RTO — Recovery Time Objective**, giới hạn thời gian phục hồi theo các mốc đã thống nhất. Các giá trị phải được nghiệp vụ và vận hành xác nhận, không suy ra chỉ từ việc có lịch sao lưu.
+Two common objectives are **RPO — Recovery Point Objective**, the time-based data loss limit, and **RTO — Recovery Time Objective**, the recovery time limit against agreed milestones. Values must be confirmed by business and operations, not inferred solely from having a backup schedule.
 
-Trong sự cố lộ dữ liệu, phục hồi vẫn có thể cần để đưa hệ thống về trạng thái sử dụng được, nhưng không làm người đã nhận dữ liệu quên nội dung đó. Yêu cầu bảo vệ bí mật và kế hoạch ứng phó phải phản ánh giới hạn này.
+In data-disclosure incidents, recovery may still be needed to return the system to usable state, yet cannot make recipients who received the data forget its content. Confidentiality requirements and response plans must reflect this limit.
 
-## 6. Vẽ các nghĩa vụ thay vì chỉ vẽ thiết bị
+## 6. Diagramming obligations rather than only boxes
 
-Một sơ đồ khái niệm cho ví dụ:
+A conceptual diagram for the example:
 
 ```mermaid
 flowchart LR
-    U[Người gọi có phiên hợp lệ] --> ID[Thiết lập principal]
-    ID --> PERM[Kiểm tra quyền xuất theo lớp và tenant]
-    PERM --> JOB[Công việc giữ phạm vi và người yêu cầu]
-    JOB --> WORKER[Kiểm tra quyền theo chính sách thực thi]
-    WORKER --> DATA[(Dữ liệu với giới hạn truy cập)]
-    WORKER --> FILE[(Tệp có phạm vi và hiệu lực tải)]
-    FILE --> DOWNLOAD[Kiểm soát cung cấp kết quả]
-    PERM --> AUDIT[Audit và phát hiện]
+    U[Caller with valid session] --> ID[Establish principal]
+    ID --> PERM[Check export permission by class and tenant]
+    PERM --> JOB[Job retains scope and requester]
+    JOB --> WORKER[Check permission per execution policy]
+    WORKER --> DATA[(Data with access limits)]
+    WORKER --> FILE[(File with scope and download validity)]
+    FILE --> DOWNLOAD[Control output delivery]
+    PERM --> AUDIT[Audit and detection]
     WORKER --> AUDIT
     DOWNLOAD --> AUDIT
-    AUDIT --> RESPONSE[Thu hồi, dừng tác động và điều tra]
-    DATA --> BACKUP[(Bản sao được bảo vệ)]
-    BACKUP --> RESTORE[Diễn tập và đối soát phục hồi]
+    AUDIT --> RESPONSE[Revoke, stop effects, and investigate]
+    DATA --> BACKUP[(Protected copies)]
+    BACKUP --> RESTORE[Recovery drills and reconciliation]
 ```
 
-Các ô trong sơ đồ là nghĩa vụ cần được thực hiện; chúng không tự chứng minh tính độc lập. Phân tích vẫn phải trả lời căn cứ quyền đến từ đâu, thành phần nào giữ bí mật, ai có quyền quản trị và những đường nào có thể bỏ qua từng ô.
+Boxes in the diagram are obligations to uphold; they do not automatically prove independence. Analysis must still answer where permission basis comes from, which components hold secrets, who holds admin permissions, and which paths might bypass each box.
 
-## 7. Phân tích lỗi chung giữa các lớp
+## 7. Analyzing common-cause failures across layers
 
-**Common-cause failure — thất bại do nguyên nhân chung —** xảy ra khi một nguyên nhân làm mất tác dụng của nhiều kiểm soát cùng lúc. Đây là điểm quan trọng khi đánh giá phòng thủ theo chiều sâu.
+**Common-cause failure** occurs when one cause disables multiple controls simultaneously. This is a critical point when evaluating defense in depth.
 
-| Nguyên nhân chung | Các lớp có thể cùng mất tác dụng | Hướng làm rõ yêu cầu |
-| --- | --- | --- |
-| Tin mã tenant do bên gọi tự khai | Phân quyền API, truy vấn, cache và công việc nền | Chỉ rõ nguồn ngữ cảnh tin cậy và kiểm tra quan hệ tài nguyên ở các điểm liên quan. |
-| Một danh tính quản trị dùng cho mọi tác vụ | Dữ liệu chính, tệp xuất, log và bản sao | Phân tách quyền theo nhiệm vụ và đánh giá những quyền vẫn có thể vượt qua nhiều lớp. |
-| Bí mật dùng chung cho nhiều thành phần | Xác thực dịch vụ và khả năng xác định nguồn | Xác định phạm vi thông tin xác thực và hậu quả khi một thành phần bị chiếm. |
-| Cấu hình chung chuyển sang cho phép khi lỗi | Nhiều điểm phân quyền | Đặc tả hành vi khi không đủ thông tin cho từng chức năng nhạy cảm. |
-| Ứng dụng có quyền xóa dấu vết đã gửi | Thực thi nghiệp vụ và bằng chứng phát hiện | Hạn chế sửa, xóa dấu vết theo mô hình quản trị đã thống nhất. |
-| Bản sao nằm cùng phạm vi phá hủy | Dữ liệu chính và phục hồi | Xác định sự cố cần chịu được và kiểm tra mức phân tách bản sao phù hợp. |
-| Quy trình khẩn cấp bỏ qua mọi giới hạn | Kiểm soát truy cập, phê duyệt và audit | Đặc tả quyền khẩn cấp, điều kiện dùng, thời hạn và bằng chứng bắt buộc. |
+| Common cause | Layers that may fail together | How to clarify requirements |
+|---|---|---|
+| Trusting caller-asserted tenant ID | API authorization, queries, caches, and background jobs | Specify trusted context source and check resource relationships at relevant points. |
+| One admin identity used for all jobs | Primary data, export files, logs, and backups | Separate privileges by task and evaluate privileges still able to cross layers. |
+| Shared secret across many components | Service authentication and source identification | Define credential scope and consequences if one component is compromised. |
+| Shared config failing open on errors | Multiple authorization points | Specify missing-info behavior for each sensitive function. |
+| Application allowed to delete sent trails | Business execution and detection evidence | Restrict trail edits/deletes per agreed governance model. |
+| Copies inside the same destruction scope | Primary data and recovery | Define incidents to withstand and check suitable copy separation levels. |
+| Emergency procedures bypassing all limits | Access controls, approvals, and audits | Specify emergency access, usage conditions, duration, and mandatory evidence. |
 
-Không thể loại bỏ mọi phụ thuộc. Điều cần có là mô hình rõ ràng để biết một lớp bù đắp cho loại lỗi nào, loại lỗi nào còn có thể vượt qua toàn bộ chuỗi và ai chấp nhận phần rủi ro còn lại.
+Not every dependency can be eliminated. What is needed is an explicit model showing which failure types a layer compensates for, which failure types can still traverse the entire chain, and who accepts residual risk.
 
-## 8. Chuyển defense in depth thành yêu cầu có thể kiểm chứng
+## 8. Translating defense in depth into verifiable requirements
 
-Một cách đặc tả hữu ích gồm ba phần:
+A useful specification template has three parts:
 
-> Để giảm **[rủi ro với tài sản]**, hệ thống phải thực hiện **[kiểm soát tại điểm xác định]**. Khi **[lớp trước không ngăn được kịch bản hoặc gặp lỗi]**, **[giới hạn hoặc phản ứng còn phải được bảo đảm]**. Kết quả được xác minh bằng **[bằng chứng]**.
+> To reduce **[risk to asset]**, the system must enforce **[control at defined point]**. When **[prior layer fails to stop scenario or encounters failure]**, **[remaining limit or response must still be guaranteed]**. Results are verified with **[evidence]**.
 
-Không nhất thiết đưa cả ba phần vào một câu dài. Có thể tách thành yêu cầu riêng rồi liên kết bằng mã rủi ro và mục tiêu chung.
+All three parts need not sit in one long sentence. They can be split into individual requirements and linked via risk IDs and shared objectives.
 
-### 8.1. Ma trận yêu cầu cho ví dụ xuất bảng điểm
+### 8.1. Requirements matrix for the gradebook export example
 
-| Mã | Yêu cầu minh họa | Vai trò trong phòng thủ | Bằng chứng xác minh |
-| --- | --- | --- | --- |
-| SR-IDENTITY-01 | API phải xác định principal từ ngữ cảnh xác thực đã kiểm tra; tham số tự khai không được dùng thay danh tính đó. | Ngăn giả mạo danh tính bằng đầu vào. | Đăng nhập bằng A nhưng gửi mã người dùng B; quyết định quyền vẫn dựa trên A hoặc yêu cầu bị từ chối theo đặc tả. |
-| SR-EXPORT-AUTHZ-01 | Mỗi yêu cầu tạo báo cáo phải kiểm tra quyền xuất đối với đúng lớp và tenant; thiếu quyền hoặc không xác định được quyền thì không tạo công việc và không cấp kết quả. | Chặn truy cập trái phép ngay tại luồng nghiệp vụ. | Các trường hợp có quyền, ngoài lớp, ngoài tenant và nguồn quyền không cung cấp đủ căn cứ. |
-| SR-WORKER-01 | Trước khi đọc dữ liệu tạo tệp, tiến trình nền phải kiểm tra lại quyền xuất hiện tại của người yêu cầu và giới hạn dữ liệu theo phạm vi công việc. | Bảo vệ khi quyền thay đổi hoặc đường tiếp nhận bỏ sót kiểm tra thuộc phạm vi thiết kế. | Thu hồi quyền khi công việc còn chờ; đưa công việc tham chiếu tài nguyên ngoài quyền và kiểm tra không sinh tệp trái phép. |
-| SR-PRIVILEGE-01 | Danh tính tiến trình xuất không được có quyền sửa điểm, sửa audit đã lưu hoặc xóa bản sao lưu. | Giới hạn hậu quả nếu tiến trình xuất bị chiếm. | Kiểm tra quyền và thử các thao tác bị cấm bằng danh tính thử tương ứng. |
-| SR-FILE-01 | Mọi đường tải do nền tảng cung cấp phải kiểm tra điều kiện cấp quyền tải đã đặc tả; khi không có quyền, không được trả nội dung hoặc khả năng tải dùng được. | Bảo vệ tài sản sau khi đã tạo tệp. | Thử truy cập chéo tài khoản, chéo tenant và các đường tải trực tiếp trong phạm vi. |
-| SR-OUTPUT-01 | Mẫu báo cáo trong ví dụ chỉ được xuất mã học viên, tên hiển thị và điểm thuộc tập dữ liệu được phép; không xuất email hoặc thông tin xác thực. | Giảm lượng dữ liệu có thể bị tiết lộ qua đầu ra. | Đối chiếu cấu trúc, tập dòng và nội dung tệp với dữ liệu thử đã biết. |
-| SR-AUDIT-01 | Các bước tạo, thực thi và tải báo cáo phải có dấu vết liên kết principal, tenant, tài nguyên, mã công việc, thời điểm và kết quả; loại bỏ token nguyên giá trị và nội dung bảng điểm khỏi log ứng dụng. | Phát hiện và điều tra mà không tạo bản sao nhạy cảm không cần thiết. | Đối chiếu một công việc qua các bước và kiểm tra các nhánh thành công, từ chối, lỗi. |
-| SR-RESPONSE-01 | Sau khi thao tác thu hồi quyền hoàn tất, yêu cầu tạo báo cáo và yêu cầu tải mới phải áp dụng quyền đã thu hồi; công việc chưa bắt đầu phải kiểm tra lại trước khi đọc dữ liệu. | Giảm tác động tiếp diễn sau phát hiện. | Thu hồi khi phiên còn tồn tại, công việc đang chờ và tệp đã được tạo; kiểm tra các yêu cầu mới. |
+| ID | Illustrative requirement | Role in defense | Verification evidence |
+|---|---|---|---|
+| SR-IDENTITY-01 | The API must determine the principal from verified authentication context; self-asserted parameters must not substitute for that identity. | Prevents identity spoofing via inputs. | Log in as A while sending user ID B; permission decisions still rely on A or the request is rejected per spec. |
+| SR-EXPORT-AUTHZ-01 | Every report-creation request must verify export permission for the exact class and tenant; if permission is missing or undeterminable, create no job and grant no result. | Blocks unauthorized access right at the business flow. | Authorized, out-of-class, out-of-tenant, and insufficient-basis authorization source cases. |
+| SR-WORKER-01 | Prior to reading data to build files, the background process must recheck the requester's current export permission and bound data to job scope. | Protects when permissions change or intake missed in-scope checks. | Revoke permission while job waits; inject jobs referencing out-of-scope resources and verify no unauthorized file is built. |
+| SR-PRIVILEGE-01 | The export process identity must lack permission to edit grades, alter stored audits, or delete backups. | Limits blast radius if export process is compromised. | Inspect permissions and attempt prohibited operations using a corresponding test identity. |
+| SR-FILE-01 | Every platform-provided download path must check specified download permission conditions; without permission, return no content or usable download capability. | Protects assets after file creation. | Attempt cross-account, cross-tenant, and in-scope direct download paths. |
+| SR-OUTPUT-01 | The example's report template may export only student ID, display name, and scores from the permitted dataset; do not export emails or credentials. | Reduces data volume exposable through outputs. | Compare file structure, row sets, and contents against known test data. |
+| SR-AUDIT-01 | Report creation, execution, and download steps must leave trails linking principal, tenant, resource, job ID, timestamp, and outcome; strip raw tokens and gradebook contents from application logs. | Enables detection and investigation without creating unnecessary sensitive copies. | Trace one job across steps and inspect success, denial, and error branches. |
+| SR-RESPONSE-01 | After permission revocation completes, new report-creation and download requests must enforce the revoked permission; unstarted jobs must recheck prior to reading data. | Reduces ongoing impact after detection. | Revoke while session lives, job queues, and file exists; test new requests. |
 
-Yêu cầu thu hồi trong bảng phân biệt yêu cầu mới và công việc chưa bắt đầu. Cách xử lý công việc đang chạy, luồng tải đang diễn ra và đường dẫn tải đã cấp cần được quyết định thêm nếu chúng nằm trong phạm vi rủi ro. Không thể suy ra những hành vi đó chỉ từ một thao tác cập nhật quyền.
+Revocation requirements in the table distinguish new requests from unstarted jobs. How running jobs, active download streams, and already-issued download links are handled must be decided separately if within risk scope. Those behaviors cannot be inferred solely from one permission-update operation.
 
-### 8.2. Ví dụ định lượng cho phát hiện và phục hồi
+### 8.2. Quantitative examples for detection and recovery
 
-Một số nghĩa vụ cần ngưỡng để nghiệm thu. Giả sử riêng ví dụ này chọn:
+Some obligations require thresholds for acceptance. Suppose this example specifically chooses:
 
-- Khi một principal gửi từ 20 yêu cầu tạo báo cáo trở lên trong một cửa sổ trượt 10 phút, hệ thống tạo một cảnh báo tới kênh vận hành được chỉ định không muộn hơn 60 giây sau lúc đạt ngưỡng.
-- Với kịch bản mất cơ sở dữ liệu chính đã xác định, dữ liệu điểm cần có RPO tối đa 15 phút và dịch vụ cần đạt RTO tối đa 2 giờ, theo mốc bắt đầu và kết thúc diễn tập đã thống nhất.
+- When a principal submits 20 or more report-creation requests within a sliding 10-minute window, the system generates an alert to the designated operations channel no later than 60 seconds after reaching the threshold.
+- For the defined primary database loss scenario, grade data requires an RPO of at most 15 minutes and the service must meet an RTO of at most 2 hours, measured against agreed drill start and end milestones.
 
-Các số trên chỉ là giả định học tập. Ngưỡng thực tế phải dựa trên hành vi hợp lệ, tác động, năng lực vận hành và rủi ro được chấp thuận. Một giảng viên có thể xuất nhiều báo cáo vì công việc chính đáng; cảnh báo không tự chứng minh có tấn công và cũng không tự ngăn rò rỉ.
+The numbers above are learning assumptions. Real thresholds must rest on legitimate behavior, impact, operational capacity, and accepted risks. An instructor may export many reports for legitimate work; an alert does not itself prove an attack nor automatically stop leaks.
 
-Tương tự, tần suất sao lưu chưa chứng minh đạt RPO và RTO. Bằng chứng cần đến từ diễn tập với dữ liệu sử dụng được, quyền và khóa cần thiết, cùng các mốc đo rõ ràng.
+Similarly, backup frequency does not prove RPO and RTO are met. Evidence must come from drills with usable data, required permissions and keys, and clear measurement milestones.
 
-## 9. Xác minh khi một lớp không bảo vệ được như dự kiến
+## 9. Verifying when a layer fails to protect as expected
 
-### 9.1. Kiểm tra từng nghĩa vụ và sự phối hợp
+### 9.1. Testing individual obligations and coordination
 
-Một bộ kiểm tra chỉ gọi luồng thành công không đủ đánh giá phòng thủ theo chiều sâu. Cần kiểm tra từng yêu cầu, các điểm chuyển giao và một số tình huống lớp trước không chặn được kịch bản.
+A test suite calling only the happy path is insufficient to evaluate defense in depth. Test individual requirements, handoff points, and selected scenarios where prior layers fail to block.
 
-Có thể thực hiện với danh tính, tài nguyên và dữ liệu thử trong môi trường kiểm thử đã được thiết kế cho tình huống đó. Mục đích là quan sát thuộc tính còn được bảo đảm, thay vì chỉ kiểm tra rằng có nhiều thành phần đang chạy.
+This can be done using test identities, resources, and test data in a test environment designed for that scenario. The purpose is observing properties that remain upheld, rather than merely checking that multiple components are running.
 
-| Tình huống giả lập | Thuộc tính cần quan sát | Điều không được kết luận quá mức |
-| --- | --- | --- |
-| Người gọi có phiên hợp lệ nhưng không có quyền lớp đích | API từ chối; không tạo công việc hoặc khả năng tải trái phép. | Không chứng minh đã ngăn mọi cách chiếm tài khoản. |
-| Công việc ngoài quyền lọt tới tiến trình nền | Tiến trình từ chối theo quyền hiện tại và phạm vi được đặc tả; không tạo tệp trái phép. | Không chứng minh hai lớp độc lập nếu chúng cùng có một lỗi quy tắc. |
-| Một tệp thử đã tồn tại nhưng người gọi không có quyền tải | Đường tải trong phạm vi không cung cấp nội dung hoặc khả năng tải dùng được. | Không chứng minh người từng có quyền chưa lưu một bản sao bên ngoài. |
-| Danh tính tiến trình xuất được sử dụng để thử sửa điểm, xóa audit hoặc xóa bản sao | Các thao tác bị từ chối bởi giới hạn quyền thực tế. | Không chứng minh mọi tài khoản quản trị cũng bị giới hạn như vậy. |
-| Kênh cảnh báo không nhận được sự kiện theo thiết kế | Hệ thống bộc lộ lỗi giám sát và có hành vi vận hành đã quy định. | Không thể coi việc có bản ghi log là đã cảnh báo thành công. |
-| Dữ liệu chính bị mất trong kịch bản diễn tập | Phục hồi đúng tập dữ liệu, đúng quan hệ tenant, đáp ứng mốc đo đã chọn. | Không chứng minh có thể khắc phục hậu quả bí mật của dữ liệu đã lộ. |
+| Simulated scenario | Property to observe | What must not be over-concluded |
+|---|---|---|
+| Caller has valid session yet lacks target class permission | API denies; no job or unauthorized download capability created. | Does not prove all account-takeover paths are prevented. |
+| Out-of-scope job slips through to background process | Process denies per current permissions and specified scope; no unauthorized file generated. | Does not prove two layers are independent if both share a rule bug. |
+| Test file already exists while caller lacks download permission | In-scope download paths provide no content or usable download capability. | Does not prove someone formerly authorized did not save an external copy. |
+| Export process identity used to attempt grade edits, audit deletion, or backup deletion | Operations denied by actual permission limits. | Does not prove all admin accounts are similarly restricted. |
+| Alert channel fails to receive events per design | System surfaces monitoring failure and follows defined operational behavior. | Having a log entry cannot be equated with successful alerting. |
+| Primary data lost in drill scenario | Restores right dataset, right tenant relationships, meeting chosen milestones. | Does not prove confidentiality harm of exposed data can be undone. |
 
-### 9.2. Ví dụ tiêu chí chấp nhận giữa API và tác vụ nền
+### 9.2. Example acceptance criteria between API and background job
 
 ```gherkin
-Feature: Giới hạn quyền ở thời điểm tạo báo cáo
+Feature: Restricting permissions at report-generation time
 
-  Scenario: Quyền bị thu hồi khi công việc còn chờ
-    Given giảng viên A có quyền xuất bảng điểm lớp X
-    And hệ thống đã nhận công việc J nhưng chưa bắt đầu đọc dữ liệu
-    When quyền xuất của A đối với lớp X bị thu hồi hoàn tất
-    And tiến trình nền bắt đầu xử lý J
-    Then tiến trình không tạo báo cáo lớp X theo quyền cũ của A
-    And không cấp khả năng tải dữ liệu của công việc đó
-    And audit liên kết J với kết quả từ chối theo quyền hiện tại
+  Scenario: Permission revoked while job is pending
+    Given instructor A has permission to export class X gradebook
+    And the system accepted job J but has not begun reading data
+    When A's export permission for class X is completely revoked
+    And the background process starts processing J
+    Then the process does not generate a class X report under A's old permissions
+    And no data download capability is issued for that job
+    And audits link J to a denial outcome under current permissions
 ```
 
-Đây là đặc tả hành vi kiểm thử, chưa phải bộ kiểm thử chạy được. Khi triển khai cần xác định thời điểm thu hồi hoàn tất, cách giữ công việc ở trạng thái chờ, nơi quan sát tệp và bằng chứng không có dữ liệu bị cung cấp.
+This is a behavioral test specification, not yet an executable test suite. When implementing, define when revocation completes, how jobs are held pending, where files are observed, and evidence that no data was supplied.
 
-### 9.3. Kết hợp kiểm thử, kiểm tra cấu hình và diễn tập
+### 9.3. Combining tests, config checks, and drills
 
-Một số thuộc tính không quan sát đủ qua API. Nhóm cần kiểm tra quyền kỹ thuật, nguồn cấu hình, quan hệ quản trị, đường truy cập kho tệp và nơi lưu bản sao. Phân tích phụ thuộc giúp chỉ ra các lớp có thể cùng mất tác dụng mà kiểm thử thông thường chưa chạm tới.
+Some properties are insufficiently observable via APIs. Teams must inspect technical permissions, config sources, admin relationships, file-store access paths, and backup locations. Dependency analysis highlights layers capable of failing together that routine testing misses.
 
-Không nên tạo hai bản triển khai quy tắc khác nhau chỉ để có vẻ độc lập nếu sự khác biệt làm chính sách mâu thuẫn. Có thể dùng chung định nghĩa quyền để thống nhất nghiệp vụ, đồng thời tăng khả năng chống lỗi qua giới hạn đặc quyền, phân tách quản trị, kiểm soát dữ liệu và bằng chứng từ những điểm khác nhau. Tính độc lập phải được phân tích theo loại lỗi, không phải qua việc mã có bị lặp hay không.
+Do not create two different rule implementations just to appear independent if divergence creates policy conflicts. Shared permission definitions can unify business semantics while increasing fault resistance through privilege limits, governance separation, data controls, and evidence from distinct points. Independence must be analyzed by failure type, not by whether code is duplicated.
 
-## 10. Cân bằng độ phức tạp, vận hành và rủi ro còn lại
+## 10. Balancing complexity, operations, and residual risk
 
-### 10.1. Thêm lớp phải có lý do
+### 10.1. Adding a layer must have a reason
 
-Mỗi lớp có chi phí: cấu hình, bí mật, độ trễ, xử lý lỗi, cảnh báo và trách nhiệm vận hành. Một lớp không rõ người phụ trách hoặc không được duy trì có thể tạo cảm giác an toàn mà không tạo bảo vệ tương ứng.
+Every layer has costs: config, secrets, latency, error handling, alerts, and operational duties. A layer lacking a clear owner or maintenance can create a false sense of security without corresponding protection.
 
-Trước khi thêm kiểm soát, cần hỏi:
+Before adding a control, ask:
 
-1. Nó xử lý bước nào của kịch bản và tài sản nào?
-2. Nếu lớp trước thất bại vì nguyên nhân đang xét, nó còn hiệu lực không?
-3. Nó giới hạn hậu quả hay chỉ tạo bằng chứng sau khi hậu quả đã xảy ra?
-4. Nó phụ thuộc vào danh tính, cấu hình, khóa hoặc quyền quản trị nào?
-5. Khi nó lỗi, hệ thống xử lý ra sao và người vận hành biết bằng cách nào?
-6. Có bằng chứng nào cho thấy nó hoạt động đúng trong điều kiện cần bảo vệ?
+1. Which scenario step and asset does it address?
+2. If the prior layer fails due to the cause under consideration, does it remain effective?
+3. Does it limit consequences or only create evidence after consequences occur?
+4. Which identities, configs, keys, or admin privileges does it depend on?
+5. When it fails, how does the system respond and how do operators know?
+6. What evidence shows it works properly under conditions requiring protection?
 
-Việc thu hẹp chức năng hoặc không tạo một bản xuất dữ liệu không cần thiết cũng có thể giảm rủi ro. Không phải mọi vấn đề đều cần thêm một công cụ.
+Narrowing features or avoiding creating an unnecessary data export can also reduce risk. Not every problem needs adding another tool.
 
-### 10.2. Làm rõ hành vi khi lỗi
+### 10.2. Clarifying failure behavior
 
-Với đọc dữ liệu riêng, hệ thống có thể cần từ chối khi không xác định được quyền. Với lỗi kho audit, nhóm phải quyết định trước giao dịch nhạy cảm có được tiếp tục hay không, bằng chứng được giữ ở đâu và cách xử lý tiếp theo. Với giám sát, lỗi đường cảnh báo cần có khả năng được phát hiện.
+For private data reads, the system may need to deny when permissions cannot be determined. For audit-store failures, teams must decide upfront whether sensitive transactions may continue, where evidence is held, and subsequent handling. For monitoring, alert-path failures must be detectable.
 
-Không có một hành vi duy nhất phù hợp cho mọi chức năng. Quyết định phải dựa trên hậu quả nghiệp vụ và mục tiêu bảo vệ, rồi được ghi thành yêu cầu. Tuy nhiên, không nên âm thầm biến lỗi kiểm soát thành quyền truy cập rộng hơn chỉ để tránh thông báo lỗi cho người dùng.
+No single behavior suits every function. Decisions must rest on business impact and protection goals, then be documented as requirements. However, do not silently turn control failures into broader access permissions merely to avoid showing error messages to users.
 
-### 10.3. Ghi nhận phần rủi ro còn lại
+### 10.3. Recording residual risk
 
-Phòng thủ theo chiều sâu không bảo đảm mọi chuỗi tấn công đều bị chặn. Một danh tính đặc quyền bị chiếm, một lỗi chung trong chính sách hoặc một quy trình khẩn cấp vẫn có thể vượt qua nhiều lớp.
+Defense in depth does not guarantee every attack chain is blocked. A compromised privileged identity, a shared policy bug, or an emergency procedure can still traverse multiple layers.
 
-Cần ghi rõ điều kiện giả định, kịch bản được bao phủ, giới hạn đã biết và người chịu trách nhiệm quyết định rủi ro còn lại. Một lớp phát hiện bổ sung không tự làm yêu cầu ngăn truy cập trái phép được xem là đã đạt nếu yêu cầu đó vẫn thất bại. Nếu dùng biện pháp bù đắp hoặc chấp nhận ngoại lệ, phải có quyết định rõ về phạm vi, điều kiện và thời hạn xem xét.
+Document assumed conditions, covered scenarios, known limits, and who owns residual risk decisions. An extra detection layer does not mark an unauthorized-access prevention requirement as passed if that requirement still fails. If using compensating controls or accepting exceptions, establish clear decisions on scope, conditions, and review deadlines.
 
-## 11. Duy trì trong vòng đời phát triển
+## 11. Maintaining across the development lifecycle
 
-Các yêu cầu cần được liên kết từ rủi ro đến thiết kế, triển khai và bằng chứng. Khi thêm API, đổi kho tệp, tách tiến trình nền hoặc thay quyền quản trị, phải xác định các lớp nào bị ảnh hưởng và có đường mới nào bỏ qua kiểm soát không.
+Requirements must trace from risks through design, implementation, and evidence. When adding APIs, changing file stores, splitting background processes, or altering admin permissions, identify impacted layers and whether new paths bypass controls.
 
-Bằng chứng vận hành nên phản ánh hiệu lực thực tế: các đường truy cập đã xác định có được kiểm tra, quyền kỹ thuật có còn đúng, cảnh báo có đến nơi nhận và phục hồi có đạt mục tiêu hay không. Số lượng kiểm soát hoặc số dòng log không đủ làm thước đo bảo mật.
+Operational evidence should reflect actual effectiveness: whether identified access paths are checked, technical permissions remain accurate, alerts reach recipients, and recovery meets targets. Control counts or log line counts are insufficient security metrics.
 
-Khi có sự cố, hãy tìm cả lớp bị vượt qua lẫn lý do các lớp sau không giới hạn được hậu quả. Nếu chỉ vá điểm đầu tiên mà bỏ qua lỗi chung, một đường khác có thể dẫn đến cùng hậu quả.
+When incidents occur, investigate both the bypassed layer and why subsequent layers failed to limit impact. Patching only the first point while ignoring shared bugs can let another path lead to the same consequence.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common confusions
 
-| Nhầm lẫn | Vì sao không đủ | Hướng làm rõ |
-| --- | --- | --- |
-| “Có nhiều công cụ là có nhiều lớp.” | Công cụ có thể bảo vệ cùng điểm và cùng thất bại. | Gắn từng kiểm soát với kịch bản, nghĩa vụ và phụ thuộc. |
-| “Đăng nhập đã bảo vệ mọi dữ liệu.” | Tài khoản hợp lệ vẫn có thể vượt quyền hoặc bị chiếm. | Giới hạn hành động, đối tượng và phạm vi dữ liệu. |
-| “Controller, service, repository là ba lớp bảo mật.” | Tách mã không tự tạo giới hạn quyền hay điểm kiểm soát. | Xác định các nghĩa vụ được thực thi thực sự tại từng nơi. |
-| “Có WAF thì không cần sửa phân quyền.” | Một lớp lọc lưu lượng không tự quyết định đúng quyền nghiệp vụ trên mọi tài nguyên. | Đặc tả phân quyền tại nơi biết chủ thể, hành động và đối tượng. |
-| “Có mã hóa thì không lo ứng dụng đọc sai dữ liệu.” | Ứng dụng được phép giải mã vẫn có thể trả dữ liệu ngoài quyền. | Kết hợp bảo vệ dữ liệu với kiểm soát truy cập. |
-| “Có log thì sẽ phát hiện.” | Có thể không có quy tắc, nơi nhận hoặc hành động tiếp theo. | Xác định sự kiện, thời gian, người phụ trách và phản ứng. |
-| “Có backup thì thiệt hại nào cũng phục hồi được.” | Dữ liệu đã bị tiết lộ không thể được giữ bí mật trở lại bằng khôi phục. | Nêu rõ loại hậu quả và mục tiêu mà phục hồi giải quyết. |
+| Confusion | Why it is insufficient | How to clarify |
+|---|---|---|
+| "Many tools means many layers." | Tools may protect the same point and fail together. | Tie each control to scenarios, obligations, and dependencies. |
+| "Login already protects all data." | Valid accounts can still exceed permissions or be compromised. | Constrain actions, objects, and data scope. |
+| "Controller, service, repository are three security layers." | Code separation does not itself create permission limits or checkpoints. | Identify obligations actually enforced at each place. |
+| "Having a WAF means no need to fix authorization." | A traffic-filtering layer cannot decide business permissions across all resources. | Specify authorization where principal, action, and object are known. |
+| "Having encryption means no worry about apps reading wrong data." | Apps permitted to decrypt can still return out-of-scope data. | Combine data protection with access controls. |
+| "Having logs means we will detect." | Rules, destinations, or follow-up actions may be missing. | Define events, timing, accountable owners, and responses. |
+| "Having backups means any damage can be recovered." | Exposed data cannot be made secret again by restoring. | Explicitly state types of consequences and objectives recovery addresses. |
 
-## 13. Các ý chính cần nhớ
+## 13. Key takeaways
 
-Defense in depth tổ chức các kiểm soát bổ sung để một thất bại không lập tức dẫn đến toàn bộ hậu quả. Giá trị nằm ở cách chúng chặn đường đi, giới hạn quyền, phát hiện, hỗ trợ ứng phó và phục hồi, cùng mức chống chịu trước nguyên nhân thất bại chung.
+Defense in depth organizes complementary controls so one failure does not immediately trigger full consequences. Value lies in how they block paths, limit privileges, detect, support response, and recover, alongside resilience against common-cause failures.
 
-Để biến định hướng này thành yêu cầu bảo mật, cần chỉ rõ **tài sản, rủi ro, vai trò của từng lớp, nơi thực hiện, phụ thuộc, hành vi khi lỗi và bằng chứng xác minh**. Kiểm thử phải bao gồm cả sự phối hợp và tình huống một lớp không bảo vệ được như dự kiến.
+To turn this orientation into security requirements, specify **assets, risks, each layer's role, enforcement locations, dependencies, failure behavior, and verification evidence**. Testing must cover coordination and scenarios where one layer fails to protect as expected.
 
-Câu hỏi dẫn đường là: **“Nếu lớp này không chặn được kịch bản đang xét, điều gì còn bảo vệ tài sản, giới hạn hậu quả hoặc giúp hệ thống xử lý sự cố?”** Trả lời bằng nghĩa vụ cụ thể và bằng chứng là cách đưa phòng thủ theo chiều sâu vào vòng đời phát triển.
+The guiding question is: **"If this layer fails to block the scenario under consideration, what still protects the asset, limits impact, or helps the system handle the incident?"** Answering with concrete obligations and evidence brings defense in depth into the development lifecycle.

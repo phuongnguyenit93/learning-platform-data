@@ -1,125 +1,125 @@
-# Static separation of duties — Phân tách nhiệm vụ tĩnh trong RBAC
+# Static separation of duties — Static separation of duties in RBAC
 
-## 1. Một người có nên vừa lập vừa duyệt lệnh thanh toán?
+## 1. Should one person both create and approve a payment order?
 
-Một hệ thống thanh toán có hai role:
+A payment system has two roles:
 
 ```text
-PAYMENT_MAKER     → lập lệnh thanh toán
-PAYMENT_APPROVER  → duyệt lệnh thanh toán
+PAYMENT_MAKER     → creates payment orders
+PAYMENT_APPROVER  → approves payment orders
 ```
 
-Nếu một người được gán cả hai role, người đó có khả năng vừa lập vừa duyệt lệnh. Mỗi permission riêng lẻ đều phục vụ một công việc hợp lệ, nhưng tổ hợp của chúng có thể phá vỡ cơ chế kiểm soát mà tổ chức mong muốn.
+If one person is assigned both roles, that person has the capability to both create and approve orders. Each permission individually serves a legitimate task, yet their combination can break the control mechanism the organization wants.
 
-**Static separation of duties**, viết tắt **SSD**, đặt ràng buộc lên việc gán role: một người dùng không được đồng thời được ủy quyền cho một tổ hợp role đã xác định là xung đột. Việc kiểm tra diễn ra khi trạng thái phân quyền được tạo hoặc thay đổi, trước khi người dùng thực hiện nghiệp vụ.
+**Static separation of duties**, abbreviated **SSD**, places constraints on role assignment: a user cannot simultaneously be authorized for a combination of roles defined as conflicting. The check runs when authorization state is created or modified, before the user executes business operations.
 
-NIST mô tả separation of duty là nguyên tắc phân tách khả năng để một người không tự nắm đủ đặc quyền nhằm lạm dụng hệ thống. SSD là một cách triển khai nguyên tắc đó trong RBAC. [NIST — Separation of Duty](https://csrc.nist.gov/glossary/term/separation_of_duty).
+NIST describes separation of duty as the principle of dividing capabilities so that one person does not possess enough privilege to misuse the system on their own. SSD is one way to implement that principle in RBAC. [NIST — Separation of Duty](https://csrc.nist.gov/glossary/term/separation_of_duty).
 
-Với ví dụ trên, hệ thống quản lý danh tính phải từ chối yêu cầu gán `PAYMENT_APPROVER` cho tài khoản đang có `PAYMENT_MAKER`, nếu cả hai role thuộc cùng phạm vi mà chính sách SSD áp dụng.
+In the example above, the identity management system must reject a request to assign `PAYMENT_APPROVER` to an account that already has `PAYMENT_MAKER`, if both roles fall within the same scope where the SSD policy applies.
 
-Trong bài này, bạn sẽ học cách mô tả ràng buộc SSD, xét role kế thừa, kiểm soát các đường cấp quyền và giữ ràng buộc đúng khi có thay đổi đồng thời. Những ví dụ là thiết kế minh họa cho một ứng dụng IAM; chúng không phải danh sách role bắt buộc cho mọi tổ chức.
+In this lesson, you will learn how to describe SSD constraints, account for inherited roles, control grant paths, and keep constraints valid under concurrent updates. The examples are illustrative designs for an IAM application; they are not a mandatory role list for every organization.
 
-## 2. “Tĩnh” nói về ràng buộc gán role
+## 2. "Static" refers to constraints on role assignment
 
-### 2.1. Ba trạng thái cần phân biệt
+### 2.1. Three states to distinguish
 
-Một người dùng có thể có:
+A user can have:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Role được gán trực tiếp | Role được liên kết trực tiếp với tài khoản |
-| Role được ủy quyền, kể cả kế thừa | Role tài khoản có thông qua gán trực tiếp và quan hệ role hierarchy |
-| Role đang được kích hoạt | Tập role đang sử dụng trong một phiên theo cơ chế của hệ thống |
+| Directly assigned roles | Roles directly linked to the account |
+| Authorized roles, including inheritance | Roles the account has through direct assignment and role hierarchy relationships |
+| Currently activated roles | Set of roles actively in use within a session per the system's mechanism |
 
-SSD quan tâm đến tập role mà người dùng được ủy quyền trong phạm vi chính sách. Việc người dùng đang kích hoạt role nào không làm một tổ hợp role xung đột trở nên hợp lệ.
+SSD concerns the set of roles a user is authorized for within policy scope. Which role the user is currently activating does not make a conflicting role combination valid.
 
-Ví dụ:
+For example:
 
 ```text
-Lan được gán:
+Lan is assigned:
   PAYMENT_MAKER
   PAYMENT_APPROVER
 
-Phiên hiện tại chỉ kích hoạt:
+Current session only activates:
   PAYMENT_MAKER
 ```
 
-Nếu hai role bị ràng buộc SSD, trạng thái gán của Lan đã vi phạm. Lời hứa “Lan sẽ không dùng hai role cùng lúc” không đáp ứng yêu cầu này.
+If the two roles are constrained by SSD, Lan's assignment state is already in violation. A promise that "Lan will not use both roles at the same time" does not satisfy this requirement.
 
-### 2.2. SSD khác với kiểm tra trên phiên và trên giao dịch
+### 2.2. SSD differs from session-level and transaction-level checks
 
-NIST phân biệt SSD ở quan hệ gán role với dynamic separation of duties, thường viết là DSD, ở quan hệ kích hoạt role trong phiên. [NIST — RBAC FAQ, Component summary](https://csrc.nist.gov/projects/role-based-access-control/faqs).
+NIST distinguishes SSD on the role assignment relation from dynamic separation of duties, often written DSD, on role activation within a session. [NIST — RBAC FAQ, Component summary](https://csrc.nist.gov/projects/role-based-access-control/faqs).
 
-Có thể so sánh ba yêu cầu độc lập:
+Three independent requirements can be compared:
 
-| Yêu cầu | Nơi kiểm tra chính | Dữ liệu cần biết | Ý nghĩa |
+| Requirement | Primary enforcement point | Data needed | Meaning |
 | --- | --- | --- | --- |
-| Không được đồng thời có role lập lệnh và duyệt lệnh | Khi cấp hoặc thay đổi quyền | Tập role được ủy quyền | SSD |
-| Có thể được gán hai role nhưng không được kích hoạt cả hai trong cùng phiên | Khi kích hoạt role | Role đang hoạt động trong phiên | DSD theo mô hình phiên |
-| Không được duyệt chính lệnh mà mình đã lập | Khi duyệt một lệnh cụ thể | Danh tính người lập và người duyệt, lịch sử đối tượng | Ràng buộc nghiệp vụ theo đối tượng hoặc lịch sử |
+| Cannot simultaneously hold maker and approver roles | When granting or changing permissions | Authorized role set | SSD |
+| May be assigned both roles, but cannot activate both in the same session | When activating roles | Active roles in session | Session-based DSD |
+| Cannot approve the exact order one created | When approving a specific order | Creator and approver identities, object history | Object-level or history-based business constraint |
 
-Cách dùng thuật ngữ dynamic SoD trong tài liệu tổng quát có thể rộng hơn DSD theo phiên của mô hình RBAC. Khi thiết kế, cần nói rõ đang chặn tổ hợp được gán, tổ hợp kích hoạt hay việc một người tham gia nhiều bước trên cùng đối tượng.
+General literature sometimes uses the term dynamic SoD more broadly than RBAC's session-based DSD. When designing, state explicitly whether you are blocking an assigned combination, an activated combination, or one person participating in multiple steps on the same object.
 
-Một kiểm tra `creatorId != approverId` không thay thế SSD nếu chính sách yêu cầu hai chức năng thuộc hai nhóm người dùng tách biệt. Ngược lại, SSD trên trạng thái hiện tại cũng không tự giải quyết mọi yêu cầu về lịch sử giao dịch.
+A `creatorId != approverId` check does not replace SSD if policy requires the two functions to belong to separate user populations. Conversely, SSD on current state does not by itself satisfy every transaction-history requirement.
 
-### 2.3. Tĩnh không có nghĩa là cấu hình bất biến
+### 2.3. Static does not mean immutable configuration
 
-Role, nhóm và tổ chức vẫn thay đổi. “Tĩnh” không có nghĩa chỉ kiểm tra một lần lúc tạo tài khoản, rồi bỏ qua mọi lần thay đổi sau.
+Roles, groups, and organizations still change. "Static" does not mean checking only once when creating an account and ignoring every subsequent change.
 
-SSD cần giữ đúng sau các thao tác có thể làm thay đổi tập role được ủy quyền: gán role, thêm thành viên nhóm, thay đổi role hierarchy, đồng bộ nguồn danh tính hoặc sửa chính ràng buộc SSD.
+SSD must remain valid after operations that can alter the authorized role set: assigning roles, adding group members, modifying role hierarchy, syncing identity sources, or editing SSD constraints themselves.
 
-## 3. Xác định tổ hợp nhiệm vụ xung đột
+## 3. Identifying conflicting duty combinations
 
-Không phải hai role khác nhau thì phải tách biệt. Một người có thể hợp lý khi vừa có `PROFILE_READER` vừa có `PROFILE_EDITOR`. Xung đột cần xuất phát từ quy trình và rủi ro cụ thể.
+Not every pair of distinct roles needs separation. One person can legitimately hold both `PROFILE_READER` and `PROFILE_EDITOR`. Conflicts must arise from concrete workflows and risks.
 
-Một số tình huống minh họa:
+Some illustrative scenarios:
 
-| Quy trình | Các chức năng cần xem xét tách biệt | Rủi ro khi cùng một chủ thể kiểm soát |
+| Workflow | Functions to consider separating | Risk when controlled by the same subject |
 | --- | --- | --- |
-| Thanh toán | Lập lệnh và duyệt lệnh | Tự tạo rồi tự phê duyệt giao dịch |
-| Quản lý nhà cung cấp | Thay tài khoản nhận tiền và phát lệnh thanh toán | Chuyển hướng tiền đến tài khoản không phù hợp |
-| Quản trị truy cập | Yêu cầu quyền và duyệt cấp quyền đặc biệt | Tự cấp tổ hợp quyền vượt thẩm quyền |
-| Vận hành và kiểm toán | Quản trị hệ thống và quản trị bằng chứng kiểm toán | Can thiệp hoạt động rồi sửa dấu vết |
-| Phát hành phần mềm | Tạo thay đổi và phê duyệt phát hành | Thiếu người kiểm tra độc lập trước triển khai |
+| Payments | Creating orders and approving orders | Self-creating and self-approving transactions |
+| Vendor management | Changing payout bank account and issuing payment | Redirecting funds to an unauthorized account |
+| Access administration | Requesting access and approving privileged grants | Self-granting unauthorized privilege combinations |
+| Operations and audit | System administration and audit evidence administration | Tampering with operations and altering trails |
+| Software release | Authoring changes and approving release | Lack of independent review prior to deployment |
 
-Bảng nêu các rủi ro để phân tích, chưa quyết định mọi cặp role phải áp dụng SSD toàn cục. Có tổ chức cần tách hẳn hai nhóm nhân sự; có tổ chức cho phép nhân viên làm cả hai chức năng nhưng trên các đối tượng khác nhau.
+The table lists risks for analysis; it does not dictate that every role pair must have global SSD. Some organizations require strictly separated staff groups; others allow staff to perform both functions on different objects.
 
-Trước khi viết policy, cần xác nhận:
+Before writing policy, confirm:
 
-1. Nhiệm vụ nào tạo ra khả năng gây hại khi kết hợp?
-2. Cần tách trong cùng tenant, cùng hệ thống hay trên nhiều hệ thống?
-3. Cần tách theo tài khoản hay theo con người đứng sau tài khoản?
-4. Cần cấm đồng thời giữ role hay chỉ cấm tự xử lý hai bước của cùng giao dịch?
-5. Ai là chủ sở hữu nghiệp vụ chịu trách nhiệm phê duyệt ranh giới này?
+1. Which duties create potential harm when combined?
+2. Must they be separated within the same tenant, the same system, or across multiple systems?
+3. Must separation be by account or by the human person behind accounts?
+4. Must holding the roles simultaneously be forbidden, or only handling two steps of the same transaction?
+5. Who is the business owner accountable for approving this boundary?
 
-Nếu quy trình chỉ yêu cầu “không duyệt lệnh mình đã lập”, một SSD cấm mọi nhân viên giữ cả hai role có thể gây hạn chế vượt nhu cầu. Ngược lại, nếu yêu cầu là hai bộ phận độc lập, chỉ kiểm tra người lập/người duyệt của từng lệnh có thể chưa đủ.
+If a workflow only requires "do not approve orders you created," an SSD rule forbidding any employee from holding both roles can be overly restrictive. Conversely, if the requirement is two independent departments, checking only the creator/approver of each order may be insufficient.
 
-## 4. Biểu diễn SSD bằng tập role và ngưỡng cấm
+## 4. Expressing SSD via role sets and exclusion thresholds
 
-### 4.1. Trường hợp đơn giản: một cặp role loại trừ nhau
+### 4.1. Simple case: a mutually exclusive role pair
 
-Đặt:
+Let:
 
 ```text
 S = {PAYMENT_MAKER, PAYMENT_APPROVER}
 n = 2
 ```
 
-Ý nghĩa: người dùng không được được ủy quyền cho từ hai role trở lên trong tập `S`.
+Meaning: a user may not be authorized for two or more roles in set `S`.
 
-Gọi `A(u)` là tập role được ủy quyền của người dùng `u`. Trạng thái hợp lệ khi:
+Let `A(u)` be the set of authorized roles for user `u`. The state is valid when:
 
 ```text
 |A(u) ∩ S| < n
 ```
 
-Với cặp role và `n = 2`, người dùng có thể có không role nào hoặc một role; có cả hai là vi phạm.
+For a two-role set and `n = 2`, a user may hold zero roles or one role; holding both is a violation.
 
-Cách biểu diễn SSD bằng cặp `(role set, n)`, trong đó cấm người dùng có từ `n` role của tập đó, được trình bày trong nghiên cứu Proposed NIST Standard for Role-Based Access Control. Bài học dùng ký hiệu này để giải thích mô hình, không khẳng định mọi sản phẩm IAM có cùng schema cấu hình. [Ferraiolo và cộng sự — Proposed NIST Standard for Role-Based Access Control](https://www.comp.nus.edu.sg/~tankl/cs5322/readings/nistrbac.pdf).
+Representing SSD as a pair `(role set, n)`, forbidding a user from holding `n` or more roles from that set, is presented in the Proposed NIST Standard for Role-Based Access Control. This lesson uses this notation to explain the model, without claiming every IAM product uses the same configuration schema. [Ferraiolo et al. — Proposed NIST Standard for Role-Based Access Control](https://www.comp.nus.edu.sg/~tankl/cs5322/readings/nistrbac.pdf).
 
-### 4.2. Ngưỡng cấm không phải số role tối đa được phép
+### 4.2. The forbidden threshold is not the maximum allowed count
 
-Giả sử quy trình có ba role:
+Suppose a workflow has three roles:
 
 ```text
 S = {
@@ -129,20 +129,20 @@ S = {
 }
 ```
 
-Hai chính sách sau có ý nghĩa khác nhau:
+The following two policies have different meanings:
 
-| Chính sách | Số role được phép trong S | Ví dụ |
+| Policy | Allowed roles in S | Example |
 | --- | --- | --- |
-| n = 2 | Tối đa 1 | Có MAKER thì không thể có thêm MAINTAINER hoặc RELEASER |
-| n = 3 | Tối đa 2 | Có thể giữ bất kỳ hai role; không được giữ cả ba |
+| n = 2 | At most 1 | Holding MAKER means cannot also hold MAINTAINER or RELEASER |
+| n = 3 | At most 2 | May hold any two roles; cannot hold all three |
 
-Trong cách ghi của bài, `n` là số lượng bắt đầu bị cấm. Nếu API của một sản phẩm dùng `maxAllowedRoles`, giá trị tương đương trong ví dụ sẽ là `n - 1`. Phải đọc đúng định nghĩa field, tránh nhầm một đơn vị.
+In this lesson's notation, `n` is the count at which exclusion begins. If a product's API uses `maxAllowedRoles`, the equivalent value in the example would be `n - 1`. Read field definitions carefully to avoid off-by-one mistakes.
 
-Khi `n = 3`, thay chính sách bằng ba cặp role cấm nhau sẽ làm policy mạnh hơn: nó cấm cả những tổ hợp hai role vốn được phép. Một ràng buộc theo tập không phải lúc nào cũng chuyển được thành các cặp loại trừ với cùng ý nghĩa.
+When `n = 3`, replacing the policy with three mutually exclusive pairs makes the policy stricter: it forbids two-role combinations that were meant to be allowed. A set-based constraint cannot always be converted into pairwise exclusions with the same meaning.
 
-### 4.3. Mỗi người có thể chịu nhiều ràng buộc
+### 4.3. One person can be subject to multiple constraints
 
-Ví dụ độc lập:
+Independent examples:
 
 ```text
 SSD-PAYMENT:
@@ -154,184 +154,184 @@ SSD-END-TO-END:
   n = 3
 ```
 
-Trạng thái gán phải thỏa cả hai. Người có `PAYMENT_MAKER` và `VENDOR_MAINTAINER` có thể chưa vi phạm hai rule trên. Thêm `PAYMENT_APPROVER` vi phạm rule thứ nhất; thêm `PAYMENT_RELEASER` vi phạm rule thứ hai.
+The assignment state must satisfy both. Someone holding `PAYMENT_MAKER` and `VENDOR_MAINTAINER` has not yet violated either rule. Adding `PAYMENT_APPROVER` violates the first rule; adding `PAYMENT_RELEASER` violates the second.
 
-Ngưỡng SSD đếm số role xung đột của một người dùng. Nó khác với giới hạn số người tối đa được gán một role, chẳng hạn “chỉ có ba người là quản trị viên”. Hai ràng buộc cùng liên quan đến số lượng nhưng kiểm soát hai quan hệ khác nhau.
+The SSD threshold counts conflicting roles for one user. It differs from cardinality limits on how many people may be assigned a role, such as "only three people may be administrators." Both constraints involve counts, yet govern different relationships.
 
-## 5. Role hierarchy có thể làm phát sinh xung đột gián tiếp
+## 5. Role hierarchy can introduce indirect conflicts
 
-### 5.1. Phải xét tập role sau kế thừa
+### 5.1. Post-inheritance role set must be checked
 
-Giả sử quan hệ kế thừa được định nghĩa như sau:
+Suppose inheritance is defined as follows:
 
 ```text
 FINANCE_MANAGER
-       │ kế thừa quyền của
+       │ inherits permissions of
        ▼
 PAYMENT_APPROVER
 ```
 
-Lan được gán trực tiếp:
+Lan is directly assigned:
 
 ```text
 PAYMENT_MAKER
 FINANCE_MANAGER
 ```
 
-Dù không có dòng gán trực tiếp `PAYMENT_APPROVER`, Lan vẫn được ủy quyền cho khả năng của role đó theo hierarchy đang xét. Tập role dùng để kiểm tra SSD phải bao gồm role kế thừa:
+Even without a direct assignment row for `PAYMENT_APPROVER`, Lan is still authorized for that role's capabilities under the hierarchy in question. The role set used for SSD checks must include inherited roles:
 
 ```text
-Gán trực tiếp:
+Direct assignments:
   {PAYMENT_MAKER, FINANCE_MANAGER}
 
-Sau mở rộng kế thừa:
+After hierarchy expansion:
   {PAYMENT_MAKER, FINANCE_MANAGER, PAYMENT_APPROVER}
 
-Giao với tập xung đột:
+Intersection with conflict set:
   {PAYMENT_MAKER, PAYMENT_APPROVER}
 
-Kết quả:
-  2 >= 2 → vi phạm
+Result:
+  2 >= 2 → violation
 ```
 
-Mô hình NIST chỉ ra rằng ràng buộc SSD phải được xét cùng quan hệ kế thừa để tránh việc role cấp trên mang theo role xung đột. [Sandhu, Ferraiolo và Kuhn — The NIST Model for Role-Based Access Control, mục 5.1](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=916402).
+The NIST model points out that SSD constraints must be evaluated together with inheritance relations so that a senior role does not bring along a conflicting role. [Sandhu, Ferraiolo, and Kuhn — The NIST Model for Role-Based Access Control, Section 5.1](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=916402).
 
-Hướng mũi tên trong ví dụ biểu diễn “role nguồn kế thừa role đích”. Một sản phẩm có thể hiển thị hierarchy theo hướng ngược lại; hãy xác định semantics thay vì suy từ vị trí trên sơ đồ.
+The arrow direction in the example represents "source role inherits target role." A product might display hierarchy in the opposite direction; verify semantics rather than guessing from diagram layout.
 
-### 5.2. Một role tổng hợp có thể tự mang tổ hợp bị cấm
+### 5.2. A composite role can itself carry a forbidden combination
 
-Xét một role mới:
+Consider a new role:
 
 ```text
 PAYMENT_SUPERUSER
-  ├── kế thừa PAYMENT_MAKER
-  └── kế thừa PAYMENT_APPROVER
+  ├── inherits PAYMENT_MAKER
+  └── inherits PAYMENT_APPROVER
 ```
 
-Nếu chính sách cấm một người có cả MAKER và APPROVER, việc gán riêng `PAYMENT_SUPERUSER` đã tạo xung đột.
+If policy forbids one person from having both MAKER and APPROVER, assigning `PAYMENT_SUPERUSER` alone already creates a conflict.
 
-Có thể phát hiện thiết kế role này ngay khi duyệt catalog. Nếu hệ thống vẫn cho phép tồn tại role đó như một cấu hình chưa sử dụng, mọi yêu cầu gán nó trong phạm vi SSD tương ứng phải bị chặn. Không thể kết luận “người dùng chỉ có một role nên hợp lệ”.
+This role design can be caught during catalog review. If the system still allows that role to exist as an unused configuration, any request to assign it within the applicable SSD scope must be blocked. One cannot conclude "the user only has one role, so it is valid."
 
-### 5.3. Đổi hierarchy cũng là đổi quyền
+### 5.3. Changing hierarchy is also changing permissions
 
-Một quản trị viên thêm quan hệ kế thừa vào role đã có nhiều người dùng. Không có thao tác gán mới cho từng người, nhưng tập role được ủy quyền của họ vẫn thay đổi.
+An administrator adds an inheritance edge to a role already held by many users. No new per-user assignment occurred, yet their authorized role sets still changed.
 
-Vì vậy, thay đổi hierarchy cần xác định các người dùng bị ảnh hưởng và kiểm tra trạng thái dự kiến trước khi áp dụng. Với cây hoặc đồ thị lớn, cần có cách tính tập ảnh hưởng; việc chỉ kiểm tra người đang thao tác quản trị không bảo vệ các thành viên còn lại.
+Therefore, hierarchy changes must identify affected users and check projected states before applying. For large trees or graphs, compute the affected population; checking only the administrator performing the change does not protect the remaining members.
 
-Hierarchy phải được kiểm tra chu trình. Quan hệ kế thừa vòng vừa gây khó hiểu về mô hình, vừa có thể làm thuật toán mở rộng role không dừng nếu triển khai thiếu bảo vệ.
+Hierarchies must be checked for cycles. Cyclic inheritance both confuses the model and can cause non-terminating role expansion algorithms if implementations lack guards.
 
-## 6. Xác định đúng danh tính và phạm vi chính sách
+## 6. Identifying the right identity and policy scope
 
-### 6.1. Một người có nhiều tài khoản
+### 6.1. One person with multiple accounts
 
-Giả sử hệ thống chỉ kiểm tra theo `userId`:
+Suppose the system only checks by `userId`:
 
 ```text
 account-lan-a → PAYMENT_MAKER
 account-lan-b → PAYMENT_APPROVER
 ```
 
-Mỗi tài khoản riêng lẻ không vi phạm, nhưng cả hai do cùng Lan kiểm soát. Nếu mục tiêu là tách hai con người, kết quả này không đạt mục tiêu nghiệp vụ.
+Each account individually does not violate the rule, yet both are controlled by Lan. If the goal is separating two humans, this result fails the business objective.
 
-Mô hình gán role theo user cần được kết nối với cơ chế quản lý danh tính đáng tin cậy. Có thể cần một định danh con người để xét nhiều tài khoản liên quan. Đây là mở rộng phạm vi thực thi theo chính sách của tổ chức, không phải tính năng tự có chỉ nhờ khai báo hai role xung đột.
+User-based role assignment must connect to trustworthy identity management. A human-person identifier may be needed to evaluate multiple linked accounts. This is a scope extension per organizational policy, not an automatic feature gained merely by declaring two conflicting roles.
 
-Không nên nối tài khoản chỉ bằng tên hiển thị hoặc email chưa được xác minh. Sai liên kết có thể vừa bỏ sót xung đột vừa chặn nhầm những người khác nhau.
+Accounts should not be linked solely by display name or unverified email. Wrong linkage can both miss conflicts and falsely block different people.
 
-### 6.2. Xung đột trong một tenant hay trên toàn tổ chức?
+### 6.2. Conflict within one tenant or organization-wide?
 
-Hai assignment sau có thể được coi là hợp lệ hoặc xung đột tùy chính sách:
+The following two assignments can be valid or conflicting depending on policy:
 
 ```text
 Lan → tenant-A / PAYMENT_MAKER
 Lan → tenant-B / PAYMENT_APPROVER
 ```
 
-Nếu hai tenant là các miền nghiệp vụ độc lập và yêu cầu chỉ tách trong từng tenant, cần đánh giá theo khóa `(subject, tenant)`.
+If the two tenants are independent business domains and separation is only required within each tenant, evaluate by `(subject, tenant)`.
 
-Nếu quy trình chuyển tiền hoặc dữ liệu liên quan giữa hai tenant, ranh giới kiểm soát có thể rộng hơn. Không nên tự động coi tenant là miền độc lập chỉ vì cơ sở dữ liệu có cột `tenant_id`.
+If workflows transfer funds or data across tenants, the control boundary may be broader. Do not automatically treat tenants as independent domains simply because the database has a `tenant_id` column.
 
-Một role assignment cần định vị rõ:
+A role assignment must clearly locate:
 
 ```text
-chủ thể + role + phạm vi + nguồn cấp
+subject + role + scope + grant source
 ```
 
-Nguồn cấp có thể là trực tiếp, nhóm, hệ thống nhân sự hoặc ủy quyền. Tập role kiểm tra phải phản ánh mọi nguồn mà ứng dụng thực sự sử dụng để cấp quyền.
+The grant source may be direct, group, HR system, or delegation. The checked role set must reflect every source the application actually uses to grant access.
 
-### 6.3. Credential dùng chung làm suy yếu sự phân tách
+### 6.3. Shared credentials undermine separation
 
-Hai nhân viên có role khác nhau nhưng dùng chung tài khoản đặc quyền có thể vượt qua ranh giới đã thiết kế. Tương tự, một người giữ credential của cả hai tài khoản thì việc tách tên tài khoản chưa tạo ra hai chủ thể độc lập.
+Two employees with different roles sharing a privileged account can bypass designed boundaries. Similarly, if one person holds credentials for both accounts, separating account names does not create two independent subjects.
 
-Với workload, cần xác định ai hoặc thành phần nào điều khiển được danh tính đó. Một người có quyền sửa chương trình chạy dưới service account có thể điều khiển các thao tác mà service account được phép thực hiện.
+For workloads, determine who or which component controls that identity. Someone permitted to modify code running under a service account can control the operations that service account is permitted to perform.
 
-SSD theo role là một phần của hệ thống kiểm soát. Nó cần đi cùng quản lý credential, truy vết danh tính thực và bảo vệ các đường ủy quyền.
+Role-based SSD is one piece of the control system. It must be paired with credential management, real-identity attribution, and protection of delegation paths.
 
-## 7. Thực thi tại thời điểm thay đổi phân quyền
+## 7. Enforcing at authorization-change time
 
-Một luồng gán role phù hợp cần đánh giá **trạng thái sau thay đổi**:
+A proper role assignment flow must evaluate the **post-change state**:
 
 ```mermaid
 flowchart TD
-    A["Nhận yêu cầu thay đổi role"] --> B["Xác minh người gọi được quản trị đúng phạm vi"]
-    B --> C["Đọc assignment và policy nhất quán"]
-    C --> D["Dựng tập role dự kiến sau toàn bộ thay đổi"]
-    D --> E["Mở rộng role kế thừa"]
-    E --> F{"Thỏa mọi ràng buộc SSD?"}
-    F -- "Không" --> G["Từ chối, giữ trạng thái cũ, ghi lý do"]
-    F -- "Có" --> H["Ghi thay đổi nguyên tử"]
-    H --> I["Cập nhật phiên, cache và bằng chứng kiểm toán theo thiết kế"]
+    A["Receive role change request"] --> B["Verify caller is authorized to administer right scope"]
+    B --> C["Read assignments and policy consistently"]
+    C --> D["Build projected role set after all changes"]
+    D --> E["Expand inherited roles"]
+    E --> F{"Satisfies all SSD constraints?"}
+    F -- "No" --> G["Reject, keep old state, log reason"]
+    F -- "Yes" --> H["Write changes atomically"]
+    H --> I["Update sessions, caches, and audit evidence per design"]
 ```
 
-Hai kiểm tra ở đây có chức năng khác nhau:
+The two checks here serve different purposes:
 
-- Authorization quản trị xác định người gọi có được phép thay assignment của chủ thể này không.
-- SSD xác định trạng thái phân quyền mà họ muốn tạo có hợp lệ không.
+- Administrative authorization determines whether the caller is allowed to change this subject's assignments.
+- SSD determines whether the authorization state they want to create is valid.
 
-Một quản trị viên có quyền gán role không mặc nhiên có quyền bỏ qua SSD.
+An administrator authorized to assign roles does not automatically have authority to bypass SSD.
 
-### 7.1. Kiểm tra cả batch
+### 7.1. Validate the entire batch
 
-Một batch có thể thêm nhiều role hoặc vừa xóa role cũ vừa thêm role mới. Cần áp dụng toàn bộ delta vào một trạng thái dự kiến rồi kiểm tra trạng thái đó.
+A batch may add multiple roles or remove an old role while adding a new one. Apply the entire delta to a projected state and then validate that state.
 
-Ví dụ chuyển Lan từ MAKER sang APPROVER:
+For example, transitioning Lan from MAKER to APPROVER:
 
 ```text
-Trạng thái cũ:       {PAYMENT_MAKER}
-Thay đổi dự kiến:    bỏ MAKER, thêm APPROVER
-Trạng thái cuối:     {PAYMENT_APPROVER}
+Old state:           {PAYMENT_MAKER}
+Proposed change:     remove MAKER, add APPROVER
+Final state:         {PAYMENT_APPROVER}
 ```
 
-Nếu chính sách cho phép việc chuyển chức năng này, thay đổi có thể thực hiện nguyên tử. Không được để lộ trạng thái trung gian có cả hai role. Các yêu cầu về lệnh Lan đã lập trước đây vẫn phải được xử lý bằng lịch sử nghiệp vụ.
+If policy allows this duty transition, the change can be applied atomically. No intermediate state containing both roles should be exposed. Requirements regarding orders Lan created earlier must still be handled via business history.
 
-Ngược lại, batch thêm đồng thời MAKER và APPROVER cho người chưa có role phải bị từ chối. Kiểm tra từng phần tử chỉ dựa trên snapshot ban đầu có thể để lọt tổ hợp cuối cùng.
+Conversely, a batch simultaneously adding MAKER and APPROVER to someone with no roles must be rejected. Checking each item only against the initial snapshot could let the final combination slip through.
 
-### 7.2. Bao phủ mọi đường cấp quyền
+### 7.2. Cover every grant path
 
-Nếu giao diện quản trị có kiểm tra SSD nhưng API import, job đồng bộ hoặc công cụ xử lý khẩn cấp bỏ qua, ràng buộc không còn được bảo toàn.
+If the admin UI checks SSD while the import API, sync job, or emergency tool skips it, the constraint is no longer preserved.
 
-Các đường cần được đưa về cùng cơ chế kiểm soát hoặc được kiểm tra tương đương gồm:
+Paths that must be brought under the same control mechanism or equivalent checks include:
 
 ```text
-Gán trực tiếp qua UI/API
-Thêm hoặc sửa membership của group
-Đồng bộ role từ nguồn ngoài
-Import hàng loạt
-Thay role hierarchy
-Sửa định nghĩa tập SSD hoặc ngưỡng cấm
-Ủy quyền hoặc kích hoạt quyền tạm thời có thể tạo cùng khả năng
+Direct assignment via UI/API
+Adding or modifying group membership
+Syncing roles from external sources
+Bulk imports
+Changing role hierarchy
+Modifying SSD set definitions or thresholds
+Delegation or activating temporary privileges that can create the same capability
 ```
 
-Với nguồn ngoài không thể kiểm soát nguyên tử, hệ thống đích cần quy tắc rõ về việc chấp nhận assignment. Không nên cấp ngay tổ hợp quyền xung đột rồi chỉ gửi cảnh báo để xử lý sau.
+For external sources that cannot be controlled atomically, the target system needs clear rules on accepting assignments. Do not immediately grant conflicting combinations and merely send an alert to clean up later.
 
-## 8. Ví dụ Java: kiểm tra trạng thái gán role dự kiến
+## 8. Java example: validating a projected role assignment state
 
-Đoạn mã sau dùng Java 17 trở lên và minh họa bộ kiểm tra SSD thuần trong bộ nhớ. Nó thực hiện ba việc:
+The following code uses Java 17 or later and illustrates a pure in-memory SSD checker. It performs three tasks:
 
-1. Chụp catalog hierarchy và các rule dưới dạng dữ liệu bất biến.
-2. Mở rộng tập role được gán thành tập role được ủy quyền, có phát hiện chu trình.
-3. Từ chối trạng thái có số role khớp một rule đạt ngưỡng cấm.
+1. Captures the hierarchy catalog and rules as immutable data.
+2. Expands assigned roles into authorized roles, with cycle detection.
+3. Rejects states where the number of roles matching a rule reaches the forbidden threshold.
 
-Các tên role và rule là ví dụ của bài. Đoạn mã không kết nối cơ sở dữ liệu, không cấp quyền quản trị cho người gọi và không thay thế cơ chế giao dịch.
+Role and rule names are lesson examples. The code does not connect to a database, does not authorize the caller's admin rights, and does not replace transactional mechanisms.
 
 ```java
 import java.util.EnumMap;
@@ -454,7 +454,7 @@ final class SsdChecker {
 }
 ```
 
-### 8.1. Khởi tạo hierarchy và rule
+### 8.1. Initializing hierarchy and rules
 
 ```java
 SsdChecker checker = new SsdChecker(
@@ -495,192 +495,192 @@ checker.validate(Set.of(
 ));
 ```
 
-Lời gọi cuối phát sinh `SsdViolationException`. Ứng dụng cần xử lý kết quả này như một yêu cầu thay đổi phân quyền bị từ chối và giữ assignment cũ.
+The final call throws `SsdViolationException`. The application must handle this result as a rejected authorization-change request and preserve the old assignments.
 
-### 8.2. Những điểm quan trọng của thuật toán
+### 8.2. Key points of the algorithm
 
-Tập role dùng cấu trúc set nên một role được thừa hưởng qua hai đường vẫn chỉ được đếm một lần. SSD đếm số role khác nhau trong tập xung đột, không đếm số đường dẫn trong đồ thị.
+The role collection uses a set structure so a role inherited via two paths is still counted only once. SSD counts distinct roles in the conflict set, not the number of paths in the graph.
 
-Thuật toán mở rộng đi hết các cạnh kế thừa trước khi thêm role vào tập đã hoàn tất. Tập `visiting` giúp nhận ra một role xuất hiện lại trên đường đi hiện tại, tức là có chu trình.
+The expansion algorithm traverses all inheritance edges before adding the role to the completed set. The `visiting` set detects when a role reappears on the current path, indicating a cycle.
 
-Catalog được sao chép cả map và các set bên trong. Điều này tránh việc một luồng khác sửa một tập con sau khi checker đã được khởi tạo. Tuy nhiên, tính bất biến trong bộ nhớ không đồng nghĩa với việc dữ liệu assignment và catalog trong cơ sở dữ liệu đã được đọc trong cùng một phiên bản.
+The catalog copies both the map and its inner sets. This prevents another thread from mutating a subset after the checker has been initialized. However, in-memory immutability does not guarantee that assignment data and catalog data in the database were read in the same version.
 
-Rule có `forbiddenCount = 3` chỉ bị vi phạm khi có đủ ba role trong tập của nó. Dùng điều kiện `matched.size() > forbiddenCount` sẽ làm lọt đúng trường hợp chạm ngưỡng; điều kiện phải là `>=`.
+A rule with `forbiddenCount = 3` is violated as soon as three roles in its set are present. Using `matched.size() > forbiddenCount` would let the exact threshold case slip through; the condition must be `>=`.
 
-### 8.3. Ranh giới của ví dụ
+### 8.3. Boundaries of the example
 
-Danh sách `candidateAssignedRoles` phải được dựng từ toàn bộ nguồn role có hiệu lực trong phạm vi đang kiểm tra. Nếu bên gọi chỉ truyền role trực tiếp và bỏ qua role đến từ group, thuật toán không thể tự biết phần dữ liệu bị thiếu.
+`candidateAssignedRoles` must be built from all effective role sources within the scope under check. If a caller only passes direct roles and omits roles from groups, the algorithm cannot detect the missing data on its own.
 
-Ví dụ dùng enum để đơn giản hóa catalog. Với role được lưu bằng ID trong cơ sở dữ liệu, cần kiểm tra ID tồn tại, phạm vi hợp lệ và mapping không bị nhầm giữa các tenant. Role không nhận diện được không nên bị âm thầm bỏ qua như thể không có quyền.
+The example uses an enum to simplify the catalog. For roles stored by ID in a database, verify ID existence, valid scope, and that mappings are not mixed across tenants. Unrecognized roles must not be silently ignored as if they carry no permissions.
 
-Đoạn mã không đọc lịch sử nghiệp vụ, không gộp các tài khoản của cùng một người và không thu hồi token. Những chức năng đó phải được thiết kế ở lớp phù hợp.
+The code does not read business history, merge multiple accounts belonging to one person, or revoke tokens. Those responsibilities must be designed in the appropriate layers.
 
-Thông báo lỗi chứa ID rule và tên role phục vụ xử lý nội bộ. API quản trị cần kiểm soát người được xem các chi tiết này, thay vì công bố catalog phân quyền cho mọi người gọi.
+The error message includes the rule ID and role names for internal handling. Admin APIs should control who can see these details rather than exposing the permission catalog to arbitrary callers.
 
-## 9. Kiểm tra đúng vẫn có thể thất bại khi cập nhật đồng thời
+## 9. Correct checks can still fail under concurrent updates
 
-Giả sử Lan chưa có role nào. Hai quản trị viên cùng lúc gửi hai yêu cầu:
+Suppose Lan has no roles yet. Two administrators send two requests at the same time:
 
 ```text
-Yêu cầu A: gán PAYMENT_MAKER
-Yêu cầu B: gán PAYMENT_APPROVER
+Request A: assign PAYMENT_MAKER
+Request B: assign PAYMENT_APPROVER
 ```
 
-Nếu kiểm tra và ghi là hai bước không được bảo vệ, diễn tiến có thể là:
+If checking and writing are two unprotected steps, the execution sequence can be:
 
-| Thời điểm | Yêu cầu A | Yêu cầu B |
+| Step | Request A | Request B |
 | --- | --- | --- |
-| 1 | Đọc tập role rỗng | |
-| 2 | | Đọc tập role rỗng |
-| 3 | Kiểm tra thêm MAKER: hợp lệ | |
-| 4 | | Kiểm tra thêm APPROVER: hợp lệ |
-| 5 | Ghi assignment MAKER | |
-| 6 | | Ghi assignment APPROVER |
+| 1 | Reads empty role set | |
+| 2 | | Reads empty role set |
+| 3 | Checks adding MAKER: valid | |
+| 4 | | Checks adding APPROVER: valid |
+| 5 | Writes MAKER assignment | |
+| 6 | | Writes APPROVER assignment |
 
-Trạng thái cuối có cả hai role. Mỗi phép kiểm tra riêng lẻ đều đúng với snapshot mà nó đọc, nhưng kết quả chung vi phạm SSD.
+The final state contains both roles. Each individual check was valid against the snapshot it read, yet the combined result violates SSD.
 
-### 9.1. Bảo vệ đơn vị thay đổi
+### 9.1. Protecting the unit of change
 
-Một giao thức cập nhật minh họa:
+An illustrative update protocol:
 
 ```text
 BEGIN
 
-  Xác minh quyền quản trị của người gọi
-  Khóa đơn vị assignment của (subject, scope)
-  Đọc assignment hiện tại và phiên bản policy hợp lệ
-  Áp dụng toàn bộ delta vào trạng thái dự kiến
-  Mở rộng role và kiểm tra mọi rule SSD
-  Ghi assignment cùng phiên bản thay đổi
-  Ghi sự kiện kiểm toán theo cơ chế nhất quán
+  Verify caller's administrative permissions
+  Lock the assignment unit for (subject, scope)
+  Read current assignments and valid policy version
+  Apply full delta to projected state
+  Expand roles and check all SSD rules
+  Write assignments along with change version
+  Write audit event under consistent mechanism
 
 COMMIT
 ```
 
-Đây là giả mã, không phải cú pháp giao dịch của một sản phẩm cụ thể.
+This is pseudocode, not transaction syntax for a specific product.
 
-Có thể triển khai bằng khóa phù hợp, kiểm soát phiên bản hoặc mức cô lập đáp ứng yêu cầu. Điều cốt yếu là không để hai thay đổi dựa trên cùng trạng thái cũ cùng được chấp nhận theo cách tạo ra tổ hợp bị cấm.
+It can be implemented using appropriate locks, version control, or isolation levels meeting the requirements. The essential point is preventing two changes based on the same old state from both being accepted in a way that creates a forbidden combination.
 
-Nếu dùng optimistic locking, lần ghi phải kiểm tra phiên bản đã đọc. Khi có xung đột, cần đọc lại và chạy lại kiểm tra SSD; việc chỉ thử lại câu lệnh ghi bỏ qua kiểm tra sẽ không giải quyết vấn đề.
+If using optimistic locking, the write must verify the read version. On conflict, re-read and re-run the SSD check; merely retrying the write while skipping the check will not solve the problem.
 
-### 9.2. Không chỉ khóa các dòng role hiện có
+### 9.2. Do not lock only existing role rows
 
-Người chưa có role có thể chưa có dòng nào trong bảng assignment. Một thiết kế chỉ khóa những dòng đã tồn tại có thể không bảo vệ được trường hợp này.
+Someone with no roles yet may have no rows in the assignments table. A design that only locks existing rows may fail to protect this case.
 
-Cần một đơn vị khóa hoặc cơ chế phiên bản bao phủ chính chủ thể và phạm vi cần cập nhật. Ràng buộc unique như `(user_id, role_id, scope_id)` chỉ chống assignment trùng; nó không cấm hai role khác nhau nhưng xung đột.
+A lock unit or versioning mechanism covering the subject and scope being updated is needed. A unique constraint such as `(user_id, role_id, scope_id)` only prevents duplicate assignments; it does not forbid two distinct yet conflicting roles.
 
-### 9.3. Thay policy và hierarchy cũng phải nhất quán
+### 9.3. Policy and hierarchy changes must also be consistent
 
-Khóa assignment của Lan chưa đủ nếu một tiến trình khác đồng thời thay hierarchy hoặc ngưỡng SSD. Bộ kiểm tra có thể chấp nhận trạng thái theo policy cũ trong khi hệ thống đã chuyển sang policy mới.
+Locking Lan's assignments is insufficient if another process concurrently alters the hierarchy or SSD thresholds. The checker could accept a state under the old policy while the system has already moved to a new policy.
 
-Quy trình cần xác định phiên bản policy mà giao dịch sử dụng và cách phối hợp với việc công bố phiên bản mới. Chẳng hạn, thay đổi catalog có thể phải chờ một hàng rào cập nhật, kiểm tra các chủ thể bị ảnh hưởng và được phát hành theo giao thức nhất quán.
+Workflows must determine which policy version a transaction uses and how it coordinates with publishing new versions. For example, catalog changes may need to wait on an update barrier, validate affected subjects, and be released under a consistent protocol.
 
-Một hệ thống phân tán không thể dựa vào khóa trong một process để bảo vệ mọi process còn lại. Cơ chế phối hợp cần nằm ở lớp mà mọi đường ghi phải tuân theo.
+A distributed system cannot rely on an in-process lock within one process to protect all other processes. Coordination mechanisms must live at a layer every write path must obey.
 
-## 10. Thay đổi policy trên hệ thống đang vận hành
+## 10. Changing policies on a running system
 
-### 10.1. Rule mới có thể xung đột với assignment cũ
+### 10.1. A new rule can conflict with old assignments
 
-Giả sử trước đây người dùng được phép có cả MAKER và APPROVER. Tổ chức quyết định áp dụng SSD từ kỳ vận hành tiếp theo.
+Suppose previously users were allowed to hold both MAKER and APPROVER. The organization decides to enforce SSD starting next operational period.
 
-Việc thêm rule vào catalog không tự xử lý những tài khoản đang có tổ hợp đó. Trước khi thực thi, cần đánh giá tập người dùng hiện có và xác định cách chuyển đổi.
+Adding the rule to the catalog does not automatically fix accounts already holding that combination. Before enforcing, assess existing users and define a transition plan.
 
-Một kế hoạch minh họa:
+An illustrative plan:
 
-1. Chốt phạm vi rule và owner nghiệp vụ.
-2. Tính tập role được ủy quyền hiện tại cho các chủ thể trong phạm vi.
-3. Lập danh sách xung đột, bao gồm nguồn cấp trực tiếp và gián tiếp.
-4. Quyết định vai trò cần giữ hoặc thay thế theo nhiệm vụ thực tế.
-5. Áp dụng thay đổi quyền cùng cơ chế xử lý phiên và cache.
-6. Xác minh trạng thái đích rồi mới công bố ràng buộc đã được thực thi đầy đủ.
+1. Finalize rule scope and business owner.
+2. Compute current authorized role sets for subjects in scope.
+3. Build the conflict list, including direct and indirect grant sources.
+4. Decide which role to retain or replace based on actual duties.
+5. Apply permission changes along with session and cache handling.
+6. Verify the target state before declaring the constraint fully enforced.
 
-Trong giai đoạn chỉ quan sát, hệ thống có thể phát hiện các xung đột dự kiến. Cần phân biệt rõ trạng thái “đang phát hiện” với “đã ngăn chặn”: một báo cáo cảnh báo không làm mất các quyền đang tồn tại.
+During an observe-only phase, the system can detect projected conflicts. Clearly distinguish "detecting" from "preventing": an alert report does not remove existing permissions.
 
-### 10.2. Thay permission của role có thể phá mục tiêu nghiệp vụ
+### 10.2. Changing role permissions can break business objectives
 
-Một rule cấm người dùng đồng thời có role `PAYMENT_MAKER` và `PAYMENT_APPROVER`. Sau đó, có người thêm permission duyệt lệnh trực tiếp vào role MAKER.
+A rule forbids a user from simultaneously holding `PAYMENT_MAKER` and `PAYMENT_APPROVER`. Later, someone adds the approval permission directly into the MAKER role.
 
-Về hình thức, người dùng chỉ có một role và có thể không vi phạm predicate SSD trên tên role. Nhưng mục tiêu tách chức năng lập và duyệt đã bị phá vỡ.
+Formally, the user holds only one role and might not violate an SSD predicate over role names. Yet the objective of separating creation and approval has been broken.
 
-Vì vậy, thiết kế cần bảo vệ cả mapping permission-role. Khi sửa permission của role, phải xem xét role đó có đang trở thành một gói quyền chứa các chức năng cần tách biệt hay không.
+Therefore, design must also protect permission-role mappings. When editing a role's permissions, check whether that role is turning into a bundle containing functions that must remain separated.
 
-Một role `SUPER_ADMIN` không kế thừa MAKER hoặc APPROVER nhưng có các permission tương đương cũng cần được xem xét. Các giới hạn của một rule trên ID role phải được hiểu rõ, tránh coi nó là bằng chứng đủ về mọi đường thực hiện nghiệp vụ.
+A `SUPER_ADMIN` role that does not inherit MAKER or APPROVER yet holds equivalent permissions must also be examined. The limits of a rule over role IDs must be understood clearly, avoiding treating it as sufficient proof covering every business execution path.
 
-### 10.3. Xóa một assignment chưa chắc hết quyền
+### 10.3. Deleting one assignment may not end the permission
 
-Nếu cùng role đến từ hai nguồn, xóa một nguồn vẫn có thể giữ nguyên quyền:
-
-```text
-Nguồn trực tiếp:      PAYMENT_MAKER
-Nhóm finance-legacy: PAYMENT_MAKER
-```
-
-Khi chuyển người dùng sang APPROVER, phải đánh giá tập role sau khi hợp nhất các nguồn. Không nên báo thành công chỉ vì đã xóa một dòng trực tiếp.
-
-Với job đồng bộ bất đồng bộ, cần xử lý rõ assignment bị từ chối, trạng thái cách ly hoặc quy trình khắc phục. Hệ thống không nên tự bỏ qua role xung đột rồi vẫn báo rằng đã đồng bộ đầy đủ mọi quyền được yêu cầu.
-
-## 11. Các giới hạn của SSD cần được thiết kế bổ sung
-
-### 11.1. SSD không ghi nhớ ai đã làm một bước trước đó
-
-Lan từng là MAKER và đã lập lệnh `PAY-731`. Sau khi chuyển bộ phận, Lan được gỡ MAKER và gán APPROVER. Trạng thái role hiện tại chỉ có APPROVER nên không vi phạm rule cặp role.
-
-Nếu Lan duyệt lại chính `PAY-731`, yêu cầu “người lập không được duyệt cùng lệnh” vẫn bị vi phạm.
-
-Luồng duyệt cần kiểm tra lịch sử chủ thể trên đối tượng, chẳng hạn:
+If the same role arrives from two sources, deleting one source can still leave the permission intact:
 
 ```text
-Người duyệt có quyền duyệt lệnh này
-VÀ người duyệt không phải người đã lập lệnh
-VÀ lệnh đang ở trạng thái có thể duyệt
-VÀ các điều kiện nghiệp vụ khác được đáp ứng
+Direct source:           PAYMENT_MAKER
+Group finance-legacy:    PAYMENT_MAKER
 ```
 
-Các điều kiện này phải được đánh giá tại điểm thực hiện nghiệp vụ. Chúng không thể suy ra chỉ từ assignment hiện tại.
+When transitioning a user to APPROVER, evaluate the role set after merging all sources. Do not report success merely because one direct row was deleted.
 
-### 11.2. SSD không tự bảo đảm có đủ người làm việc
+For asynchronous sync jobs, handle rejected assignments, quarantine states, or remediation workflows explicitly. The system must not silently drop a conflicting role and still report that all requested permissions were synced completely.
 
-Rule cấm tổ hợp có thể được thỏa dù toàn bộ tổ chức không còn người nào đủ quyền duyệt. Tính hợp lệ của assignment và khả năng vận hành quy trình là hai yêu cầu khác nhau.
+## 11. Limitations of SSD that require supplemental design
 
-Cần dự kiến người thay thế, bàn giao, nghỉ phép và xử lý sự cố theo quy trình đã phê duyệt. Nếu mỗi lần thiếu người lại cấp cả hai role cho cùng tài khoản, tổ chức đang dùng một đường vận hành đi ngược mục tiêu SSD.
+### 11.1. SSD does not remember who performed a prior step
 
-### 11.3. SSD không ngăn thông đồng giữa nhiều chủ thể
+Lan used to be MAKER and created order `PAY-731`. After transferring departments, Lan has MAKER removed and APPROVER assigned. Current role state has only APPROVER, so it does not violate the role-pair rule.
 
-Tách nhiệm vụ làm giảm khả năng một người tự hoàn tất toàn bộ chuỗi thao tác nhạy cảm. Hai người ở hai vai trò vẫn có thể phối hợp làm sai.
+If Lan goes on to approve `PAY-731` itself, the requirement "creator cannot approve the same order" is still violated.
 
-Kiểm soát nghiệp vụ, truy vết, rà soát và bảo vệ bằng chứng kiểm toán vẫn cần thiết. Không nên mô tả SSD như cơ chế loại bỏ hoàn toàn gian lận.
+The approval flow must check subject history on the object, for example:
 
-### 11.4. Token và cache cũ có thể giữ khả năng của role đã gỡ
+```text
+Approver has permission to approve this order
+AND approver is not the person who created the order
+AND order is in an approvable state
+AND other business conditions are satisfied
+```
 
-Khi chuyển Lan từ MAKER sang APPROVER, token cũ có thể còn mang thông tin MAKER nếu các dịch vụ chỉ dựa vào dữ liệu đã phát.
+These conditions must be evaluated at the business execution point. They cannot be inferred solely from current assignments.
 
-Assignment tại nguồn chỉ có một role, nhưng các đường truy cập thực tế có thể vẫn chấp nhận cả khả năng cũ lẫn mới trong một khoảng thời gian.
+### 11.2. SSD does not guarantee enough staff to operate
 
-Cần xác định cách cập nhật hoặc vô hiệu phiên, kiểm tra phiên bản quyền, làm mới cache hay giới hạn thời hạn token theo kiến trúc. Nếu yêu cầu không chấp nhận khoảng chồng quyền, quy trình chuyển đổi phải bảo đảm khả năng cũ đã bị chấm dứt trước khi khả năng mới được sử dụng.
+A combination-ban rule can be satisfied even if no one left in the entire organization has approval rights. Assignment validity and workflow operability are two separate requirements.
 
-Thời hạn ngắn có thể giới hạn khoảng tồn tại của quyền cũ; nó không chứng minh rằng việc thu hồi có hiệu lực ngay.
+Plan ahead for backups, handovers, leave coverage, and incident response per approved procedures. If every staffing shortage leads to granting both roles to the same account, the organization is running an operational path counter to SSD's goal.
 
-## 12. Quản trị chính ràng buộc SSD
+### 11.3. SSD does not prevent collusion between multiple subjects
 
-### 12.1. Ai được sửa rule?
+Separating duties reduces the chance that one person completes an entire sensitive chain alone. Two people in two roles can still collude to act improperly.
 
-Nếu người quản trị assignment có thể tự xóa rule SSD rồi gán role xung đột, ranh giới kiểm soát phụ thuộc vào chính quyền sửa policy đó.
+Business controls, traceability, reviews, and audit evidence protection remain necessary. SSD should not be described as a mechanism that eliminates fraud entirely.
 
-Tùy mô hình quản trị, có thể cần tách người yêu cầu thay đổi, người duyệt chính sách và người triển khai. Các thao tác sửa hierarchy, mapping permission-role và nguồn group cũng cần được đưa vào phạm vi quản trị tương ứng.
+### 11.4. Stale tokens and caches can preserve capabilities of removed roles
 
-Điều này không có nghĩa mọi tổ chức phải có cùng số lớp phê duyệt. Mục tiêu là xác định ai có thể thay đổi các điều kiện đang bảo vệ sự phân tách nhiệm vụ và cách truy vết thay đổi đó.
+When transitioning Lan from MAKER to APPROVER, old tokens may still carry MAKER claims if services rely solely on issued data.
 
-### 12.2. Ngoại lệ phải thể hiện đúng trạng thái kiểm soát
+Assignments at the source have only one role, yet real access paths may still accept both old and new capabilities for a window of time.
 
-Một nhu cầu khẩn cấp có thể yêu cầu xử lý ngoài quy trình thông thường. Nếu tổ chức cho phép ngoại lệ SSD, cần xác định rõ phạm vi, người chịu trách nhiệm, thời hạn và biện pháp bù đắp.
+Determine how to update or invalidate sessions, check permission versions, refresh caches, or bound token lifetimes according to the architecture. If requirements forbid an overlap window, the transition workflow must ensure the old capability is terminated before the new capability is used.
 
-Không nên chấp nhận tổ hợp bị cấm rồi vẫn ghi nhận rằng rule đã được thực thi bình thường. Khi có ngoại lệ được phê duyệt, đó là một quyết định quản trị rủi ro riêng cần được nhận diện.
+Short lifetimes limit how long stale permissions persist; they do not prove that revocation takes effect immediately.
 
-Quyền tạm thời cũng phải được xem xét theo semantics của chính sách. Nếu danh tính có thể dùng quyền tạm thời để kết hợp hai chức năng đang bị cấm, việc grant tự hết hạn về sau không làm tổ hợp hiện tại hợp lệ.
+## 12. Governing the SSD constraints themselves
 
-### 12.3. Dữ liệu kiểm toán cần giải thích được quyết định
+### 12.1. Who is allowed to edit rules?
 
-Một bản ghi từ chối minh họa:
+If an assignment administrator can delete an SSD rule and then assign conflicting roles, the control boundary depends on that policy-editing permission itself.
+
+Depending on the governance model, it may be necessary to separate policy change requesters, policy approvers, and deployers. Editing hierarchies, permission-role mappings, and group sources must also be placed under matching governance scopes.
+
+This does not mean every organization needs the same number of approval layers. The goal is determining who can alter the conditions protecting separation of duties and how those changes are traced.
+
+### 12.2. Exceptions must reflect true control status
+
+An urgent need may require handling outside normal workflow. If an organization allows SSD exceptions, explicitly define scope, accountable owner, duration, and compensating controls.
+
+Do not accept a forbidden combination and still report that the rule was enforced normally. When an exception is approved, it is a distinct risk-management decision that must remain identifiable.
+
+Temporary permissions must also be examined under policy semantics. If an identity can use temporary permissions to combine two forbidden functions, the fact that the grant later expires does not make the current combination valid.
+
+### 12.3. Audit data must be able to explain decisions
+
+An illustrative rejection record:
 
 ```json
 {
@@ -700,97 +700,97 @@ Một bản ghi từ chối minh họa:
 }
 ```
 
-Các dữ liệu quan trọng gồm người thay đổi, chủ thể nhận quyền, phạm vi, rule, phiên bản policy và kết quả ghi. Log cần đủ phân biệt yêu cầu bị từ chối với assignment thực sự đã được lưu.
+Key fields include the actor making the change, target subject, scope, rule, policy version, and write outcome. Logs must clearly distinguish rejected requests from assignments actually saved.
 
-Nếu thành công một phần trong một batch được cho phép theo contract quản trị, phải nêu rõ từng kết quả và bảo đảm không có trạng thái đã chấp nhận vi phạm SSD. Một batch được định nghĩa là nguyên tử phải giữ nguyên trạng thái cũ khi toàn bộ yêu cầu bị từ chối.
+If partial success within a batch is allowed by the administrative contract, report each item's outcome clearly and ensure no accepted state violates SSD. An atomic batch must preserve the old state when the entire request is rejected.
 
-Thông tin phân quyền cũng là dữ liệu cần kiểm soát truy cập. Log không được chứa mật khẩu, access token hoặc credential phục vụ việc quản trị.
+Authorization information is also data requiring access control. Logs must not contain passwords, access tokens, or credentials used for administration.
 
-## 13. Tình huống vận dụng: cấp role quản lý tài chính
+## 13. Applied scenario: granting a finance management role
 
-Giả sử hệ thống có:
+Suppose the system has:
 
 ```text
-FINANCE_MANAGER kế thừa PAYMENT_APPROVER
-PAYMENT_SUPERVISOR kế thừa PAYMENT_MAKER
+FINANCE_MANAGER inherits PAYMENT_APPROVER
+PAYMENT_SUPERVISOR inherits PAYMENT_MAKER
 
 SSD-PAYMENT:
   roles = {PAYMENT_MAKER, PAYMENT_APPROVER}
   forbiddenCount = 2
 ```
 
-Người dùng Minh đang được gán `PAYMENT_SUPERVISOR` thông qua group `payment-ops`. Một quản trị viên muốn thêm `FINANCE_MANAGER`.
+User Minh is currently assigned `PAYMENT_SUPERVISOR` via group `payment-ops`. An administrator wants to add `FINANCE_MANAGER`.
 
-Nếu chỉ đọc assignment trực tiếp, hệ thống có thể thấy Minh chưa có role thanh toán và cho phép gán. Nếu chỉ so hai tên cấp trên, nó cũng có thể bỏ sót xung đột.
+Reading only direct assignments might suggest Minh has no payment role and allow the grant. Comparing only the two senior role names can likewise miss the conflict.
 
-Đánh giá đầy đủ:
+Full evaluation:
 
 ```text
-Role từ group:
+Role from group:
   PAYMENT_SUPERVISOR
 
-Role mới:
+New role:
   FINANCE_MANAGER
 
-Sau kế thừa:
+After inheritance:
   PAYMENT_SUPERVISOR
   PAYMENT_MAKER
   FINANCE_MANAGER
   PAYMENT_APPROVER
 
-Giao với tập SSD:
+Intersection with SSD set:
   PAYMENT_MAKER
   PAYMENT_APPROVER
 
-Kết quả:
-  từ chối yêu cầu thêm FINANCE_MANAGER
+Result:
+  reject request to add FINANCE_MANAGER
 ```
 
-Nếu Minh thực sự chuyển sang chức năng mới, quy trình cần xác định việc rời group cũ, các nguồn MAKER khác, phiên đang hoạt động và lệnh Minh đã lập. Xóa riêng role trực tiếp không xử lý được role đến từ group.
+If Minh genuinely moves to the new function, the workflow must determine removal from the old group, other MAKER sources, active sessions, and orders Minh created. Deleting only a direct role does not handle roles coming from a group.
 
-Các tình huống cần chứng minh khi triển khai:
+Scenarios to demonstrate during implementation:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người chưa có role được gán riêng MAKER | Được chấp nhận nếu các điều kiện quản trị khác hợp lệ |
-| Người có MAKER được gán APPROVER cùng phạm vi | Bị từ chối |
-| Người có PAYMENT_SUPERVISOR được gán FINANCE_MANAGER | Bị từ chối sau khi xét kế thừa |
-| Một role kế thừa hai role bị cấm được yêu cầu gán | Bị từ chối |
-| Một role xuất hiện qua hai đường kế thừa | Chỉ đếm một lần |
-| Batch thêm hai role xung đột | Bị từ chối theo contract nguyên tử |
-| Hai yêu cầu đồng thời thêm hai role xung đột | Không được cùng tạo ra trạng thái cuối vi phạm |
-| Thêm quan hệ hierarchy làm người hiện có xung đột | Thay đổi phải đi qua kiểm tra tập ảnh hưởng |
-| Chuyển MAKER sang APPROVER nhưng còn token cũ | Phải xử lý khả năng cũ theo yêu cầu thu hồi |
-| Người từng lập lệnh nay có APPROVER | Luồng duyệt vẫn phải xét người lập nếu nghiệp vụ yêu cầu |
+| User with no roles is assigned MAKER alone | Accepted if other administrative conditions are valid |
+| User holding MAKER is assigned APPROVER in the same scope | Rejected |
+| User holding PAYMENT_SUPERVISOR is assigned FINANCE_MANAGER | Rejected after evaluating inheritance |
+| Assigning a role that inherits two forbidden roles is requested | Rejected |
+| A role appears along two inheritance paths | Counted only once |
+| Batch adding two conflicting roles | Rejected per atomic contract |
+| Two concurrent requests adding two conflicting roles | Must not combine into a violating final state |
+| Adding hierarchy edge causes existing users to conflict | Change must go through affected-population check |
+| Switching MAKER to APPROVER while old tokens remain | Must handle old capabilities per revocation requirements |
+| Person who once created orders now holds APPROVER | Approval flow still checks creator if business rules require |
 
-Bảng mô tả các ranh giới của thiết kế; nó không phải kết quả chạy kiểm thử trên một ứng dụng cụ thể.
+The table describes design boundaries; it is not test run output from a specific application.
 
-## 14. Những cách hiểu sai thường gặp
+## 14. Common misconceptions
 
-| Cách hiểu sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| SSD là không dùng hai role cùng lúc | SSD chặn tổ hợp role được ủy quyền; role activation thuộc cơ chế khác |
-| Có MFA thì có thể giữ cả hai role | MFA xác minh danh tính, không giải quyết xung đột nhiệm vụ |
-| Chỉ cần kiểm tra role gán trực tiếp | Cần xét role được ủy quyền qua kế thừa và các nguồn cấp thực tế |
-| forbiddenCount = 2 nghĩa là được giữ hai role | Trong mô hình của bài, từ hai role trở lên đã bị cấm |
-| Mọi rule theo tập đều có thể thay bằng cặp role cấm nhau | Rule cho phép hai trong ba role có semantics khác cấm từng cặp |
-| Đã có một user-role unique constraint là đủ | Nó chỉ chống dòng trùng, không bảo vệ tổ hợp role xung đột |
-| Gỡ role cũ rồi cấp role mới bảo đảm không tự duyệt | Còn phải kiểm tra lịch sử giao dịch và quyền cũ ở phiên/token |
-| Thêm rule SSD tự sửa hết dữ liệu cũ | Cần đánh giá và xử lý các assignment đã tồn tại |
-| Một role duy nhất luôn an toàn | Role có thể kế thừa hoặc chứa các khả năng cần tách biệt |
-| Job đồng bộ chỉ cần báo cảnh báo sau khi cấp | Cảnh báo sau cấp không tương đương ngăn trạng thái xung đột |
+| SSD means not using two roles at once | SSD blocks authorized role combinations; role activation belongs to a different mechanism |
+| Having MFA means holding both roles is fine | MFA verifies identity; it does not resolve duty conflicts |
+| Checking directly assigned roles is enough | Must check roles authorized through inheritance and all actual grant sources |
+| forbiddenCount = 2 means holding two roles is allowed | In this lesson's model, two or more roles is already forbidden |
+| Every set-based rule can be replaced by mutually exclusive pairs | A rule allowing two of three roles has different semantics than pairwise bans |
+| Having a user-role unique constraint is enough | It only prevents duplicate rows, not conflicting role combinations |
+| Removing old role and granting new role prevents self-approval | Still must check transaction history and old capabilities in sessions/tokens |
+| Adding an SSD rule automatically fixes old data | Existing assignments must be assessed and remediated |
+| A single role is always safe | A role can inherit or bundle capabilities that need separation |
+| Sync jobs only need to alert after granting | Alerting after grant is not equivalent to preventing conflicting states |
 
-## 15. Những điểm cần nắm vững
+## 15. Key takeaways
 
-SSD đặt giới hạn lên tổ hợp role mà một người dùng được ủy quyền trong phạm vi chính sách. Một ràng buộc phải mô tả được tập role xung đột, ngưỡng bắt đầu bị cấm và chủ thể cùng phạm vi được xét.
+SSD sets limits on combinations of roles a user is authorized to hold within policy scope. A constraint must specify the conflicting role set, the forbidden threshold, and the subject and scope being evaluated.
 
-Quyết định cấp quyền cần sử dụng trạng thái sau thay đổi, có role kế thừa và mọi nguồn cấp liên quan. Tính đúng của phép kiểm tra chỉ được bảo toàn khi thao tác đọc, kiểm tra và ghi phối hợp nhất quán với các thay đổi assignment, hierarchy và policy.
+Authorization-granting decisions must use the post-change state, including inherited roles and all relevant grant sources. Check correctness is preserved only when reads, checks, and writes coordinate consistently with assignment, hierarchy, and policy updates.
 
-SSD hỗ trợ phân tách nhiệm vụ nhưng vẫn cần kiểm soát lịch sử giao dịch, danh tính đứng sau nhiều tài khoản, khả năng của workload và hiệu lực thu hồi tại nơi thực thi. Các ranh giới này quyết định hệ thống có thực sự tách được khả năng của các chủ thể theo yêu cầu nghiệp vụ hay không.
+SSD supports separation of duties, yet still requires transaction history controls, tracking human identities across multiple accounts, workload capability controls, and effective revocation at enforcement points. These boundaries determine whether the system truly separates subject capabilities as business rules demand.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST CSRC — Separation of Duty](https://csrc.nist.gov/glossary/term/separation_of_duty): định nghĩa tổng quát về phân tách nhiệm vụ.
-- [NIST CSRC — RBAC FAQ](https://csrc.nist.gov/projects/role-based-access-control/faqs): các thành phần RBAC và sự phân biệt SSD, DSD.
-- [Sandhu, Ferraiolo và Kuhn — The NIST Model for Role-Based Access Control: Towards a Unified Standard](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=916402): mô hình ràng buộc và quan hệ với role hierarchy.
-- [Ferraiolo và cộng sự — Proposed NIST Standard for Role-Based Access Control](https://www.comp.nus.edu.sg/~tankl/cs5322/readings/nistrbac.pdf): nghiên cứu mô tả SSD theo tập role, ngưỡng và các chức năng quản trị liên quan.
+- [NIST CSRC — Separation of Duty](https://csrc.nist.gov/glossary/term/separation_of_duty): general definition of separation of duty.
+- [NIST CSRC — RBAC FAQ](https://csrc.nist.gov/projects/role-based-access-control/faqs): RBAC components and the distinction between SSD and DSD.
+- [Sandhu, Ferraiolo, and Kuhn — The NIST Model for Role-Based Access Control: Towards a Unified Standard](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=916402): constraint model and relationship to role hierarchy.
+- [Ferraiolo et al. — Proposed NIST Standard for Role-Based Access Control](https://www.comp.nus.edu.sg/~tankl/cs5322/readings/nistrbac.pdf): paper describing SSD in terms of role sets, thresholds, and related administrative functions.

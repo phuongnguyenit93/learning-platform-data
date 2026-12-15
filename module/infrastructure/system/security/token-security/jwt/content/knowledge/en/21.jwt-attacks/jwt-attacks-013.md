@@ -1,39 +1,39 @@
-# Rò rỉ dữ liệu qua lỗi, nhật ký, nén hoặc công cụ xem token
+# Data Leakage via Errors, Logs, Compression, or Token Viewers
 
-## 1. JWT có thể làm lộ dữ liệu ở những đâu?
+## 1. Where Can JWTs Leak Data?
 
-JWT thường được xem là một chuỗi credential gọn, nhưng trong vòng đời của nó có nhiều điểm dữ liệu có thể bị sao chép hoặc hiển thị ngoài dự kiến: request, response, log, trace, báo cáo lỗi, công cụ debug, trình duyệt, clipboard, hệ thống hỗ trợ và các công cụ trực tuyến.
+JWTs are often treated as compact credential strings, yet throughout their lifecycle data can be copied or exposed unexpectedly: requests, responses, logs, traces, error reports, debugging tools, browsers, clipboards, support systems, and online utilities.
 
-Một JWT có thể chứa thông tin nhận dạng, tenant, vai trò, scope, email, mã tài khoản hoặc metadata nội bộ. Ngoài dữ liệu trong payload, bản thân token còn có thể là **bearer credential**: ai lấy được token có thể thử sử dụng nó trong phạm vi và thời hạn mà Resource Server chấp nhận.
+A JWT may carry identity details, tenants, roles, scopes, email addresses, account numbers, or internal metadata. Beyond payload data, the token itself may be a **bearer credential**: anyone capturing the token can attempt to use it within the scope and lifetime accepted by the Resource Server.
 
-Các nguồn rò rỉ thường gặp:
+Common leak vectors:
 
-- **Lỗi xác minh:** response hoặc stack trace chứa nguyên token, payload đã decode, claim nhạy cảm, tên khóa nội bộ hoặc chi tiết cấu hình.
-- **Nhật ký và quan sát hệ thống:** access log, application log, WAF, API gateway, APM, distributed trace, crash dump và SIEM ghi lại Authorization header hoặc Cookie.
-- **Nén:** độ dài ciphertext hoặc response có thể tiết lộ thông tin về plaintext trong một số mô hình tấn công side-channel.
-- **Công cụ xem token:** token được dán vào website, browser extension, debugger, ticket hỗ trợ, chat hoặc công cụ không được phê duyệt.
-- **Thiết bị và thao tác vận hành:** DevTools, HAR export, screenshot, clipboard manager, shell history, process arguments và file tạm.
+- **Verification errors:** responses or stack traces leaking raw tokens, decoded payloads, sensitive claims, internal key names, or configuration details.
+- **Logs and observability systems:** access logs, application logs, WAFs, API gateways, APMs, distributed traces, crash dumps, and SIEMs capturing `Authorization` headers or Cookies.
+- **Compression:** ciphertext or response lengths leaking information about plaintext under certain side-channel attack models.
+- **Token viewer tools:** tokens pasted into websites, browser extensions, debuggers, support tickets, chats, or unapproved utilities.
+- **Endpoints and operational habits:** DevTools, HAR exports, screenshots, clipboard managers, shell histories, process arguments, and temporary files.
 
-Cần phân biệt hai loại dữ liệu bị lộ:
+Distinguish two categories of exposed data:
 
-1. **Nội dung claims:** có thể chứa dữ liệu cá nhân hoặc thông tin nội bộ.
-2. **Credential token:** có thể cho phép người khác sử dụng quyền của chủ thể, ngay cả khi payload không chứa dữ liệu bí mật.
+1. **Claim contents:** may contain personal data or internal information.
+2. **Credential token:** lets others exercise the subject's authority even if the payload holds no secret data.
 
-**Nguyên tắc:** không đưa token hoặc claims nhạy cảm vào nơi không cần chúng; lỗi và telemetry chỉ nên chứa thông tin tối thiểu để chẩn đoán mà không tiết lộ credential.
+**Principle:** never put tokens or sensitive claims where they are unnecessary; errors and telemetry should record only the minimum diagnostic info without leaking credentials.
 
-## 2. Chữ ký JWT không che giấu payload
+## 2. JWT Signatures Do Not Conceal Payloads
 
-### JWS chỉ bảo vệ tính toàn vẹn và nguồn phát hành
+### JWS Protects Integrity and Origin Only
 
-JWT thường được biểu diễn bằng JWS Compact:
+JWTs are commonly represented using JWS Compact serialization:
 
 ~~~text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ~~~
 
-Base64url là phép mã hóa biểu diễn dữ liệu, không phải mã hóa bảo mật. Bất kỳ ai có chuỗi JWS đều có thể decode protected header và payload mà không cần khóa ký. Chữ ký giúp phát hiện việc sửa đổi và xác minh bằng khóa phù hợp; nó không làm claims trở nên bí mật.
+Base64url is a data-representation encoding, not security encryption. Anyone possessing a JWS string can decode the protected header and payload without the signing key. Signatures detect tampering and verify against the proper key; they do not make claims confidential.
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -47,25 +47,25 @@ Ví dụ payload:
 }
 ~~~
 
-Nếu đây là JWS, người có token có thể đọc các giá trị trên. Không đưa mật khẩu, API key, số thẻ, bí mật nghiệp vụ hoặc dữ liệu cá nhân không cần thiết vào payload chỉ vì JWT đã được ký.
+If this is a JWS, anyone holding the token can read these values. Never put passwords, API keys, card numbers, business secrets, or unnecessary personal data into a payload merely because the JWT is signed.
 
-### JWE cung cấp tính bí mật nhưng vẫn là dữ liệu nhạy cảm
+### JWE Provides Confidentiality, Yet Remains Sensitive Data
 
-JWE mã hóa plaintext để chỉ bên có khóa phù hợp mới giải mã được. Điều đó bảo vệ nội dung trên đường truyền và tại các thành phần không có khóa giải mã, nhưng không loại bỏ mọi nguy cơ:
+JWE encrypts plaintext so only holders of the decryption key can read it. This protects contents in transit and across components lacking decryption keys, yet does not eliminate all risks:
 
-- Protected Header của JWE được Base64url encode và vẫn có thể đọc; unprotected header cũng không được mã hóa.
-- Người có khóa giải mã hoặc endpoint đã giải mã vẫn có thể ghi plaintext vào log.
-- JWE vẫn có thể là bearer credential và bị phát lại nếu bị đánh cắp.
-- Ciphertext length và metadata xung quanh có thể tiết lộ một số đặc điểm về thông điệp.
-- Công cụ xem token có quyền giải mã có thể làm lộ nội dung nếu được dùng không an toàn.
+- JWE Protected Headers are Base64url-encoded and remain readable; unprotected headers are unencrypted too.
+- Parties holding the decryption key or endpoints after decryption can still write plaintext to logs.
+- JWEs can still act as bearer credentials and be replayed if stolen.
+- Ciphertext length and surrounding metadata can leak traits about messages.
+- Token-viewing utilities with decryption access can expose contents if used unsafely.
 
-JWE không phải lý do để đưa mọi dữ liệu nhạy cảm vào token. Hãy giảm dữ liệu mang theo và chỉ giải mã tại thành phần thực sự cần nội dung đó.
+JWE is not an excuse to pack arbitrary sensitive data into tokens. Minimize carried data and decrypt only at components that genuinely require those contents.
 
-## 3. Rò rỉ qua thông báo lỗi và stack trace
+## 3. Leakage via Error Messages and Stack Traces
 
-Khi JWT sai định dạng, hết hạn, sai chữ ký hoặc không đáp ứng policy, thư viện và ứng dụng có thể tạo thông tin lỗi chi tiết. Nếu trả trực tiếp các chi tiết này cho client hoặc ghi nguyên exception vào log, dữ liệu có thể bị lộ.
+When a JWT is malformed, expired, fails signature checks, or violates policy, libraries and applications may generate detailed error information. Returning those details directly to clients or logging raw exceptions can leak sensitive data.
 
-Ví dụ phản hồi không an toàn:
+Unsafe response example:
 
 ~~~json
 {
@@ -77,11 +77,11 @@ Ví dụ phản hồi không an toàn:
 }
 ~~~
 
-Phản hồi này tiết lộ token, subject, issuer nội bộ và vị trí khóa. Một số chi tiết còn giúp attacker dò tìm cấu hình hoặc xác định token nào gần hợp lệ.
+This response leaks the token, subject, internal issuer, and key location. Some details also help attackers probe configuration or test how close a forged token came to passing.
 
-### Không phản chiếu token hoặc claims vào response
+### Never Echo Tokens or Claims in Responses
 
-Response cho client nên dùng mã lỗi ổn định và nội dung tổng quát, ví dụ:
+Client responses should use stable error codes and generic text, for example:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -94,11 +94,11 @@ Cache-Control: no-store
 }
 ~~~
 
-Nếu credential hợp lệ nhưng không đủ quyền, API có thể trả lỗi authorization phù hợp theo hợp đồng, thường là 403. Không cần tiết lộ claim nào thiếu, khóa nào được dùng hoặc bước mật mã cụ thể nào thất bại cho một caller không đáng tin.
+If a credential is valid yet lacks sufficient permissions, the API may return the appropriate authorization error per contract, typically `403`. Never reveal which claim was missing, which key was used, or which cryptographic check failed to an untrusted caller.
 
-### Chi tiết nội bộ vẫn cần được kiểm soát
+### Internal Details Still Require Control
 
-Đội vận hành cần biết nguyên nhân để xử lý. Hãy dùng reason code có giới hạn và log metadata an toàn, ví dụ:
+Operations teams need root causes for troubleshooting. Use bounded reason codes and safe metadata logs, such as:
 
 ~~~text
 TOKEN_MALFORMED
@@ -110,86 +110,86 @@ KEY_NOT_FOUND
 CLAIM_PROFILE_INVALID
 ~~~
 
-Reason code không cần kèm token hoặc toàn bộ claims. Log cần được giới hạn quyền truy cập, thời gian lưu và khả năng xuất dữ liệu. Stack trace nên được xử lý trong hệ thống nội bộ có kiểm soát; không trả nguyên stack trace cho client.
+Reason codes need not include the token or full claims. Restrict log access, retention, and export capabilities. Keep stack traces inside controlled internal systems; never return raw stack traces to clients.
 
-### Kiểm tra các đường lỗi ít được chú ý
+### Audit Overlooked Error Paths
 
-Rò rỉ có thể xuất hiện ở nhiều nhánh khác nhau:
+Leaks can hide across many branches:
 
-- Parser lỗi khi Base64url decode hoặc parse JSON.
-- Lỗi lấy JWKS hoặc tra cứu kid.
-- Lỗi xác minh chữ ký/MAC hoặc giải mã JWE.
-- Lỗi kiểm tra issuer, audience, thời gian và claim profile.
-- Lỗi refresh token, token exchange hoặc introspection.
-- Exception được serialize bởi middleware, gateway hoặc error tracker.
-- Debug page chỉ bật trong môi trường staging nhưng vô tình mở ra bên ngoài.
+- Parser errors during Base64url decoding or JSON parsing.
+- JWKS fetch or `kid` lookup failures.
+- Signature/MAC verification or JWE decryption failures.
+- Issuer, audience, expiration, and claim profile validation failures.
+- Refresh token, token exchange, or introspection errors.
+- Exceptions serialized by middleware, gateways, or error trackers.
+- Debug pages intended only for staging accidentally exposed externally.
 
-Mọi đường lỗi đều cần được kiểm tra xem có chứa raw token, payload, key material, secret hoặc dữ liệu cá nhân hay không.
+Audit every error branch to ensure none include raw tokens, payloads, key material, secrets, or personal data.
 
-## 4. Rò rỉ qua log, tracing và hệ thống giám sát
+## 4. Leakage via Logs, Tracing, and Monitoring Systems
 
-HTTP header thường được log để chẩn đoán request. Nếu cấu hình ghi toàn bộ headers, các credential có thể bị lưu lại mà người vận hành không nhận ra.
+HTTP headers are commonly logged for request diagnostics. Full-header logging can silently capture credentials without operators realizing it.
 
-Những trường cần được xem là nhạy cảm:
+Fields that must be treated as sensitive:
 
-- Authorization, đặc biệt là giá trị Bearer.
-- Cookie và Set-Cookie.
-- access_token, refresh_token, id_token.
-- assertion, client_assertion và DPoP proof.
-- Request/response body có chứa token hoặc claims.
-- Các trường sub, email, tenant, role hoặc dữ liệu nhận dạng tùy chính sách dữ liệu.
+- `Authorization`, especially `Bearer` values.
+- `Cookie` and `Set-Cookie`.
+- `access_token`, `refresh_token`, `id_token`.
+- `assertion`, `client_assertion`, and DPoP proofs.
+- Request/response bodies containing tokens or claims.
+- `sub`, `email`, `tenant`, `role`, or identifying fields per data policy.
 
-### Log có thể tồn tại ở nhiều hệ thống
+### Logs Can Persist Across Many Systems
 
-| Vị trí | Ví dụ dữ liệu có thể bị ghi |
+| Location | Example data that may be recorded |
 | --- | --- |
-| CDN / WAF | Request headers, cookie, rule match và mẫu request |
-| API Gateway / reverse proxy | Authorization header, cookie, upstream request |
-| Application log | Raw token, decoded claims, exception message |
-| APM / distributed tracing | Header attributes, span tags, baggage, request snapshot |
-| Error tracker | Local variables, stack trace, request context |
-| SIEM / log warehouse | Bản sao log, index, export và truy vấn điều tra |
-| Crash dump / diagnostic bundle | Memory snapshot, object chứa token hoặc plaintext |
-| CI/CD và test report | Test token, fixture, biến môi trường và output lệnh |
+| CDN / WAF | Request headers, cookies, rule matches, and request samples |
+| API Gateway / reverse proxy | `Authorization` headers, cookies, upstream requests |
+| Application logs | Raw tokens, decoded claims, exception messages |
+| APM / distributed tracing | Header attributes, span tags, baggage, request snapshots |
+| Error trackers | Local variables, stack traces, request context |
+| SIEM / log warehouse | Log replicas, indexes, exports, investigation queries |
+| Crash dumps / diagnostic bundles | Memory snapshots, objects holding tokens or plaintext |
+| CI/CD and test reports | Test tokens, fixtures, environment variables, command outputs |
 
-Xóa token khỏi application log không đủ nếu gateway hoặc APM đã ghi token trước đó. Cần kiểm tra toàn bộ đường đi từ ingress đến hệ thống lưu trữ và export.
+Scrubbing tokens from application logs is insufficient if the gateway or APM already captured them earlier. Audit the entire pipeline from ingress to storage and exports.
 
-### Không log nguyên request để tiện debug
+### Never Log Full Requests for Debugging Convenience
 
-Cấu hình “log all headers” hoặc “capture request/response body” có thể hữu ích khi debug ngắn hạn nhưng dễ biến telemetry thành kho bearer credential. Không bật mặc định trong production. Nếu cần bật tạm thời, phải có phê duyệt, phạm vi hẹp, redaction trước khi ghi, thời hạn tự tắt và kiểm soát quyền truy cập.
+Settings like "log all headers" or "capture request/response bodies" may help brief debugging yet easily turn telemetry into a bearer credential store. Keep them off by default in production. When temporary capture is required, enforce approval, narrow scope, pre-write redaction, automatic expiry, and strict access controls.
 
-## 5. Thiết kế logging an toàn cho JWT
+## 5. Designing Safe Logging for JWTs
 
-Một cách tiếp cận tốt là **allowlist dữ liệu được phép ghi**, thay vì ghi tất cả rồi cố gắng xóa một số trường nhạy cảm.
+A strong approach is **allowlisting permitted log fields**, rather than logging everything and trying to scrub sensitive ones afterward.
 
-### Những thông tin có thể hữu ích
+### Useful Information to Log
 
-Tùy chính sách dữ liệu, log có thể ghi:
+Depending on data policy, logs may capture:
 
 - Request/correlation ID.
-- Thời điểm, route, service và region.
-- Kết quả xác minh tổng quát và reason code.
-- Token profile hoặc loại credential.
-- Thuật toán đã được policy cho phép và kid nếu không nhạy cảm trong hệ thống.
-- Kích thước token theo byte, không ghi giá trị token.
-- Phiên bản JWKS/policy hoặc authorization decision version.
-- Thời gian xử lý và mã response.
+- Timestamp, route, service, and region.
+- High-level verification outcome and reason code.
+- Token profile or credential type.
+- Policy-permitted algorithm and `kid` if non-sensitive in your system.
+- Token size in bytes, without the token value.
+- JWKS/policy version or authorization decision version.
+- Processing latency and response status code.
 
-Không phải mọi hệ thống đều có thể log iss, sub, kid hoặc tenant ở dạng rõ. Hãy áp dụng phân loại dữ liệu và pseudonymization theo chính sách riêng.
+Not every system can log `iss`, `sub`, `kid`, or `tenant` in plaintext. Apply data classification and pseudonymization per policy.
 
-### Dữ liệu không nên ghi
+### Data Not to Log
 
-- Raw JWT hoặc JWE.
-- Refresh token và client assertion.
-- Private key, shared secret, decrypted key hoặc plaintext nhạy cảm.
-- Toàn bộ claims set.
-- Cookie header nguyên vẹn.
-- Nội dung request/response có chứa credential.
-- Dữ liệu cá nhân không cần cho mục đích điều tra.
+- Raw JWTs or JWEs.
+- Refresh tokens and client assertions.
+- Private keys, shared secrets, decrypted keys, or sensitive plaintext.
+- Full claim sets.
+- Unredacted `Cookie` headers.
+- Request/response bodies containing credentials.
+- Personal data unnecessary for investigation.
 
-### Redaction phải xảy ra trước khi ghi
+### Redaction Must Happen Before Writing
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 Authorization     -> [REDACTED]
@@ -200,38 +200,38 @@ refresh_token     -> [REDACTED]
 client_assertion  -> [REDACTED]
 ~~~
 
-Redaction cần áp dụng ở mọi lớp có thể ghi dữ liệu: gateway, proxy, ứng dụng, APM, error tracker và công cụ hỗ trợ. Kiểm tra cả tên field viết hoa/thường, header lặp, cấu trúc lồng nhau và cách middleware chuyển header thành thuộc tính trace.
+Apply redaction at every layer capable of recording data: gateways, proxies, applications, APMs, error trackers, and support tools. Account for case-insensitive field names, repeated headers, nested structures, and how middleware converts headers into trace attributes.
 
-Không nên chỉ dùng một regex đơn giản trên chuỗi log sau khi dữ liệu đã được ghi vào buffer, file tạm hoặc hệ thống telemetry. Hãy loại bỏ hoặc thay thế giá trị nhạy cảm ngay tại điểm thu thập.
+Do not rely solely on a simple regex over log strings after data has already hit buffers, temporary files, or telemetry pipelines. Strip or mask sensitive values at the point of collection.
 
-### Fingerprint để tương quan mà không lưu token
+### Fingerprints for Correlation Without Storing Tokens
 
-Nếu cần biết nhiều log có liên quan cùng một token hay không, có thể tạo fingerprint bằng HMAC với khóa bí mật riêng cho mục đích logging:
+If you need to correlate whether multiple log entries involve the same token, compute a fingerprint via HMAC using a dedicated logging secret:
 
 ~~~text
 tokenFingerprint = HMAC-SHA-256(loggingKey, rawToken)
 ~~~
 
-Fingerprint ổn định có thể hỗ trợ điều tra nhưng vẫn là dữ liệu có thể liên kết các lần sử dụng. Cần bảo vệ logging key, giới hạn quyền truy cập fingerprint, xoay khóa và đặt retention phù hợp. Không dùng raw token hash như một cách thay thế hoàn toàn cho redaction; cũng không đưa fingerprint vào public response.
+Stable fingerprints aid investigations, yet still link token usage across events. Protect the logging key, restrict access to fingerprints, rotate the key, and enforce retention limits. Never treat raw token hashes as a full replacement for redaction; never expose fingerprints in public responses.
 
-## 6. Nén có thể tạo side-channel làm lộ thông tin như thế nào?
+## 6. How Can Compression Create Information-Leaking Side Channels?
 
-Nén giảm kích thước dữ liệu bằng cách tận dụng mẫu lặp. Nếu secret và dữ liệu do attacker kiểm soát cùng tham gia một luồng nén, độ dài sau nén có thể thay đổi theo mức độ trùng khớp giữa chúng.
+Compression shrinks data by exploiting repeated patterns. If a secret and attacker-controlled data enter the same compression stream, the compressed size can vary depending on how closely they match.
 
-Trong một số mô hình tấn công, attacker có thể gửi nhiều đầu vào được lựa chọn, quan sát độ dài response hoặc ciphertext và suy luận dần nội dung bí mật. Đây là nhóm **compression side-channel**; các kỹ thuật nổi tiếng gồm CRIME và BREACH trong những bối cảnh cụ thể.
+In certain attack models, an attacker supplies chosen inputs, observes response or ciphertext lengths, and gradually infers secret contents. This is the **compression side-channel** class; well-known examples include CRIME and BREACH in specific contexts.
 
-Điều kiện tấn công thường cần nhiều yếu tố kết hợp:
+Exploitation typically requires several factors together:
 
-- Secret được đưa vào cùng một ngữ cảnh nén với dữ liệu attacker có thể kiểm soát.
-- Attacker có thể tạo nhiều request hoặc quan sát nhiều phản hồi.
-- Kích thước dữ liệu sau nén có thể quan sát được, trực tiếp hoặc qua kích thước TLS record/response.
-- Có đủ tín hiệu để phân biệt thay đổi độ dài do dữ liệu đoán đúng.
+- A secret shares a compression context with attacker-controlled input.
+- The attacker can trigger many requests or observe many responses.
+- Compressed sizes are observable directly or via TLS record/response sizes.
+- Enough signal exists to distinguish length variations from correct guesses.
 
-Không phải mọi hệ thống bật compression đều tự động bị khai thác. Rủi ro phụ thuộc vào nơi nén, dữ liệu được ghép chung, khả năng kiểm soát input và khả năng quan sát kích thước.
+Not every system enabling compression is automatically exploitable. Risk depends on where compression runs, what data is combined, input control, and size observability.
 
-## 7. Nén trong JWE và tham số zip
+## 7. Compression in JWE and the `zip` Parameter
 
-JWE có thể sử dụng tham số protected header zip để nén plaintext trước khi mã hóa. Ví dụ:
+JWE can use the `zip` protected header parameter to compress plaintext prior to encryption. Example:
 
 ~~~json
 {
@@ -241,203 +241,203 @@ JWE có thể sử dụng tham số protected header zip để nén plaintext tr
 }
 ~~~
 
-Trong ví dụ, plaintext được nén bằng DEFLATE trước khi mã hóa theo thuật toán JWE đã chọn. Ciphertext vẫn được bảo vệ mật mã, nhưng độ dài ciphertext phản ánh độ dài plaintext sau nén cùng các thành phần giao thức liên quan.
+Here plaintext is compressed with DEFLATE before encryption under the selected JWE algorithm. Ciphertext remains cryptographically protected, yet ciphertext length reflects compressed plaintext length alongside protocol framing.
 
-Nếu attacker có thể tác động một phần plaintext và quan sát nhiều ciphertext length, sự thay đổi độ dài có thể tiết lộ thông tin về phần bí mật được nén chung. Đây là lý do cần thận trọng khi nén dữ liệu chứa cả secret và input do attacker kiểm soát.
+If an attacker can influence part of the plaintext and observe multiple ciphertext lengths, length differences can reveal information about secrets compressed alongside it. This warrants caution whenever compressing mixed secrets and attacker-controlled input.
 
-RFC 8725 khuyến nghị tránh nén dữ liệu đầu vào của quá trình mã hóa khi chưa có biện pháp giảm thiểu phù hợp, vì độ dài sau nén có thể tạo side-channel. Với JWT, không nên bật tham số zip theo mặc định chỉ để tiết kiệm vài byte.
+RFC 8725 recommends avoiding compression of encryption inputs without adequate mitigations, because post-compression length can create side channels. For JWTs, do not enable `zip` by default merely to save a few bytes.
 
-### Cách giảm rủi ro với JWE compression
+### Reducing Risk with JWE Compression
 
-- Không bật zip chỉ để làm token ngắn hơn khi chưa có yêu cầu và đánh giá bảo mật.
-- Tránh nén chung dữ liệu bí mật với dữ liệu do attacker kiểm soát.
-- Nếu profile không cần compression, từ chối hoặc không phát hành JWE có zip.
-- Nếu bắt buộc dùng compression, đánh giá side-channel theo threat model và áp dụng biện pháp giảm thiểu phù hợp.
-- Giới hạn kích thước plaintext sau giải nén, tỷ lệ nén và tài nguyên CPU/bộ nhớ.
-- Không coi encryption là biện pháp che giấu độ dài.
+- Never enable `zip` merely to shorten tokens without a clear requirement and security review.
+- Avoid compressing secrets together with attacker-controlled data.
+- If a profile does not need compression, reject or stop issuing JWEs with `zip`.
+- Where compression is mandatory, assess side channels under your threat model and apply mitigations.
+- Bound decompressed plaintext size, compression ratio, and CPU/memory resources.
+- Never assume encryption hides data lengths.
 
-Compression không thay thế data minimization. Một JWT nhỏ hơn không nhất thiết là JWT an toàn hơn.
+Compression does not replace data minimization. A shorter JWT is not necessarily a safer JWT.
 
-## 8. Nén HTTP response và rủi ro kiểu BREACH
+## 8. HTTP Response Compression and BREACH-Style Risks
 
-Một tình huống khác là HTTP server nén response body bằng gzip hoặc Brotli trước khi gửi qua TLS. Nếu response chứa secret như CSRF token hoặc dữ liệu xác thực, đồng thời phản chiếu input do attacker kiểm soát, attacker có thể quan sát độ dài response qua nhiều lần thử.
+Another scenario occurs when an HTTP server compresses response bodies with gzip or Brotli before TLS transmission. If a response contains a secret such as a CSRF token or auth data while also reflecting attacker-controlled input, an attacker may observe response lengths across repeated probes.
 
-Đây là mô hình liên quan đến BREACH. Nó khác với việc chỉ đặt JWT trong Authorization header. Rủi ro phát sinh từ cách response được tạo và nén, đặc biệt khi secret và input attacker nằm trong cùng compression context.
+This is the BREACH-related model. It differs from placing a JWT in an `Authorization` header. Risk stems from how responses are constructed and compressed, particularly when secrets and attacker input share the same compression context.
 
-Các biện pháp có thể cân nhắc:
+Mitigations to consider:
 
-- Không nén response chứa secret nếu có thể kết hợp với input attacker kiểm soát.
-- Tách secret khỏi phần nội dung có thể bị phản chiếu và nén.
-- Tránh phản chiếu trực tiếp dữ liệu attacker vào response chứa secret.
-- Dùng token/nonce ngẫu nhiên theo từng response khi phù hợp với giao thức.
-- Giới hạn số lần thử và theo dõi hành vi đoán lặp bất thường.
-- Đánh giá padding hoặc biện pháp làm nhiễu kích thước chỉ khi hiểu rõ giới hạn của chúng; padding không phải bảo đảm tuyệt đối.
+- Avoid compressing responses containing secrets when combined with attacker-controlled input.
+- Separate secrets from reflectable, compressed response content.
+- Avoid reflecting attacker input directly into responses carrying secrets.
+- Use per-response randomized tokens/masks where compatible with the protocol.
+- Rate-limit probes and monitor repetitive guessing patterns.
+- Evaluate padding or length obfuscation only with clear awareness of its limits; padding provides no absolute guarantee.
 
-TLS mã hóa nội dung response nhưng không nhất thiết che giấu toàn bộ thông tin về kích thước và thời gian truyền. Chỉ bật HTTPS không loại bỏ mọi side-channel dựa trên độ dài.
+TLS encrypts response contents without necessarily concealing sizes and transmission timing. Enabling HTTPS alone does not eliminate length-based side channels.
 
-### Nén header trong HTTP/2 và HTTP/3
+### Header Compression in HTTP/2 and HTTP/3
 
-HTTP/2 dùng HPACK và HTTP/3 dùng QPACK để nén header fields. Đây là cơ chế khác với nén response body và tham số zip của JWE. Các header chứa credential cần được xử lý như dữ liệu nhạy cảm: RFC 9113 yêu cầu encoder không dùng indexed representation cho field Authorization; encoder phải dùng cách biểu diễn never-indexed tương ứng. QPACK cũng có biểu diễn never-indexed cho field nhạy cảm.
+HTTP/2 uses HPACK and HTTP/3 uses QPACK to compress header fields. These differ from response-body compression and JWE `zip`. Credential-bearing headers must be treated sensitively: RFC 9113 forbids encoders from using indexed representations for `Authorization`; encoders must use the corresponding never-indexed representation. QPACK likewise provides never-indexed representations for sensitive fields.
 
-Quy tắc never-indexed giúp tránh đưa giá trị Authorization vào dynamic compression table để tái sử dụng. Nó không ngăn ứng dụng, proxy hoặc APM ghi header vào log, cũng không bảo vệ token tại endpoint đã nhận được nó. Cần dùng thư viện HTTP tuân thủ giao thức và kiểm tra cấu hình của proxy/gateway; không tự triển khai header compression để xử lý credential.
+Never-indexed encoding keeps `Authorization` values out of dynamic compression tables where they could be reused. It does not prevent applications, proxies, or APMs from logging headers, nor protect tokens once received by endpoints. Use protocol-compliant HTTP libraries and inspect proxy/gateway settings; never hand-roll header compression for credentials.
 
-## 9. Giới hạn giải nén và nguy cơ tiêu thụ tài nguyên
+## 9. Decompression Limits and Resource Exhaustion Risk
 
-Compression còn tạo rủi ro availability. Dữ liệu nén nhỏ có thể giải nén thành dữ liệu rất lớn hoặc yêu cầu nhiều CPU, gây memory exhaustion hoặc CPU exhaustion.
+Compression also creates availability risks. Small compressed inputs can expand into massive payloads or burn heavy CPU, causing memory or CPU exhaustion.
 
-Với JWE có zip hoặc bất kỳ định dạng nén nào được chấp nhận, bên nhận cần:
+For JWE `zip` or any accepted compressed format, recipients must:
 
-- Giới hạn kích thước ciphertext và plaintext tối đa.
-- Giới hạn tỷ lệ giữa kích thước sau và trước giải nén.
-- Giới hạn thời gian/CPU giải nén.
-- Giải nén theo streaming với giới hạn output nếu thư viện hỗ trợ.
-- Từ chối dữ liệu vượt ngưỡng và không tiếp tục parse claims.
-- Không giải nén nội dung trước khi xác minh và giải mã JWE theo đúng quy trình mật mã.
-- Kiểm thử trường hợp dữ liệu nén phình lớn, bị cắt cụt và sai định dạng.
+- Cap maximum ciphertext and plaintext sizes.
+- Cap the decompressed-to-compressed size ratio.
+- Cap decompression time/CPU.
+- Stream decompression with output limits if supported by the library.
+- Reject over-threshold data without continuing to parse claims.
+- Never decompress content prior to JWE verification and cryptographic decryption.
+- Test inflating bombs, truncated streams, and malformed inputs.
 
-Không chỉ dựa vào kích thước token trên dây. Một JWE nhỏ có thể tạo ra plaintext lớn sau giải nén.
+Never rely solely on wire token size. A small JWE can expand into huge plaintext on decompression.
 
-## 10. Rò rỉ qua website và công cụ xem JWT
+## 10. Leakage via Websites and JWT Viewer Tools
 
-Nhiều công cụ cho phép dán JWT để decode header và payload. Việc decode có thể hữu ích trong môi trường phát triển, nhưng đưa token thật vào một website hoặc extension bên thứ ba tạo thêm một điểm xử lý dữ liệu.
+Many utilities allow pasting JWTs to decode headers and payloads. Decoding helps during development, yet pasting real tokens into third-party websites or extensions introduces another data-processing party.
 
-Rủi ro có thể gồm:
+Risks include:
 
-- Trang gửi token đến backend hoặc dịch vụ analytics.
-- JavaScript bên thứ ba, quảng cáo, extension hoặc script bị xâm nhập đọc nội dung trang.
-- Token còn trong browser history, cache, local storage, session restore hoặc crash report.
-- Clipboard manager lưu lịch sử token đã sao chép.
-- Screenshot hoặc video màn hình chứa token và claims.
-- Token bị lưu trong ticket hỗ trợ, chat, email hoặc tài liệu chia sẻ.
-- Người dùng nhầm chức năng decode với verify và tin rằng token hợp lệ chỉ vì payload hiển thị được.
+- The site sends the token to a backend or analytics service.
+- Third-party JavaScript, ads, extensions, or compromised scripts read page contents.
+- Tokens linger in browser history, cache, local storage, session restore, or crash reports.
+- Clipboard managers retain copied token histories.
+- Screenshots or screen recordings expose tokens and claims.
+- Tokens remain archived in support tickets, chats, emails, or shared docs.
+- Users confuse decoding with verification and assume a token is valid simply because its payload decodes cleanly.
 
-Ngay cả khi một website tuyên bố xử lý hoàn toàn trong trình duyệt, người dùng vẫn phải tin vào toàn bộ mã JavaScript, dependency, extension và phiên bản trang tại thời điểm sử dụng. Không nên dán production bearer token vào công cụ trực tuyến công cộng.
+Even when a website claims client-side-only processing, users are trusting all its JavaScript, dependencies, extensions, and live served version at that instant. Never paste production bearer tokens into public online tools.
 
-### Decode không phải verify
+### Decoding Is Not Verification
 
-Công cụ xem JWT thường có thể decode Base64url và hiển thị JSON. Việc đó không chứng minh:
+JWT viewers typically Base64url-decode and display JSON. Doing so does not verify:
 
-- Chữ ký hợp lệ.
-- Issuer đáng tin.
-- Audience đúng.
-- Token chưa hết hạn hoặc chưa bị thu hồi.
-- Claims đáp ứng profile của API.
-- Token an toàn để sử dụng.
+- Signature validity.
+- Trusted issuer.
+- Correct audience.
+- Unexpired or unrevoked status.
+- Claim compliance with the API profile.
+- Safety to accept the token.
 
-Chỉ verifier có cấu hình khóa, thuật toán và policy tin cậy mới có thể đưa ra quyết định xác minh phù hợp. Một token viewer không phải Authorization Server hay Resource Server.
+Only a verifier configured with trusted keys, algorithms, and policies can make a valid verification decision. A token viewer is neither an Authorization Server nor a Resource Server.
 
-## 11. Dùng công cụ debug an toàn
+## 11. Using Debugging Tools Safely
 
-Khi cần phân tích JWT, hãy ưu tiên môi trường và dữ liệu kiểm thử.
+When analyzing JWTs, prefer isolated environments and test data.
 
-### Thực hành an toàn
+### Safe Practices
 
-- Dùng token synthetic hoặc token test được phát hành riêng cho môi trường không production.
-- Nếu cần kiểm tra cấu trúc, dùng bản sao đã thay thế toàn bộ giá trị nhạy cảm và không còn giá trị xác thực.
-- Ưu tiên công cụ offline/local đã được tổ chức kiểm tra và phê duyệt.
-- Kiểm tra rõ công cụ chỉ decode hay thực sự verify; xác minh phải dùng đúng public key và policy.
-- Không nhập private key hoặc shared secret production vào website, extension hay công cụ không được quản lý.
-- Không để token trong URL, query string, shell command line hoặc file chia sẻ.
-- Xóa token khỏi clipboard, DevTools, HAR, screenshot, terminal transcript và ticket sau khi hoàn tất; xử lý các bản sao đã được đồng bộ theo quy trình dữ liệu của tổ chức.
-- Giới hạn quyền truy cập và thời gian lưu của diagnostic bundle.
+- Use synthetic or test tokens minted specifically for non-production environments.
+- To inspect structure, use copies with all sensitive values replaced and zero authentication validity.
+- Prefer offline/local utilities vetted and approved by your organization.
+- Verify whether a tool merely decodes or actually verifies; verification must use real public keys and policy.
+- Never enter production private keys or shared secrets into websites, extensions, or unmanaged tools.
+- Never leave tokens in URLs, query strings, shell command lines, or shared files.
+- Purge tokens from clipboards, DevTools, HARs, screenshots, terminal transcripts, and tickets once done; handle synced copies under organizational data policies.
+- Restrict access and retention on diagnostic bundles.
 
-### Cẩn trọng với terminal và script
+### Caution with Terminals and Scripts
 
-Token truyền qua command-line argument có thể xuất hiện trong shell history, process listing, audit log hoặc output của công cụ. Token trong environment variable cũng có thể bị lộ qua crash dump, debug endpoint hoặc process inspection tùy môi trường.
+Tokens passed as command-line arguments can enter shell history, process listings, audit logs, or tool outputs. Tokens in environment variables can also leak via crash dumps, debug endpoints, or process inspection depending on the platform.
 
-Nếu cần tự động hóa kiểm tra, dùng secret manager hoặc cơ chế truyền bí mật được nền tảng hỗ trợ; không hardcode token trong script, repository, CI variable output hoặc lệnh được ghi vào transcript. File tạm cần quyền truy cập chặt, thời gian sống ngắn và quy trình xóa phù hợp; xóa file không bảo đảm mọi bản sao trong backup hoặc filesystem journal đã biến mất.
+For test automation, use secret managers or platform-supported secret injection; never hardcode tokens in scripts, repositories, CI variable logs, or recorded command transcripts. Temporary files require tight permissions, short lifetimes, and proper deletion; deleting a file does not guarantee backups or filesystem journals have no remaining copies.
 
-## 12. Giảm lượng dữ liệu nhạy cảm ngay từ thiết kế token
+## 12. Minimize Sensitive Data at Token Design Time
 
-Phòng ngừa rò rỉ hiệu quả nhất là giảm dữ liệu cần bảo vệ.
+The most effective leak prevention is minimizing data requiring protection.
 
-- Chỉ đưa claims mà Resource Server cần để đưa ra quyết định.
-- Ưu tiên identifier ổn định, ít nhạy cảm thay cho hồ sơ người dùng đầy đủ.
-- Không đưa password, API key, refresh token khác hoặc secret vào claims.
-- Tránh đưa danh sách quyền rất lớn; cân nhắc tra cứu authorization ở server.
-- Dùng audience hẹp và token lifetime phù hợp.
-- Phân biệt access token, ID token, assertion và token nội bộ theo profile.
-- Dùng JWE khi thực sự cần bảo mật nội dung và có quản lý khóa giải mã phù hợp.
-- Không dùng JWE như lý do để log plaintext sau giải mã.
-- Cân nhắc opaque/reference token nếu cần giảm dữ liệu self-contained hoặc hỗ trợ thu hồi tập trung.
+- Include only claims Resource Servers need to make decisions.
+- Prefer stable, low-sensitivity identifiers over full user profiles.
+- Never embed passwords, API keys, other refresh tokens, or secrets in claims.
+- Avoid huge permission lists; consider server-side authorization lookups.
+- Use narrow audiences and appropriate token lifetimes.
+- Distinguish access tokens, ID tokens, assertions, and internal tokens by profile.
+- Use JWE when confidentiality is genuinely required with proper decryption key management.
+- Never treat JWE as license to log plaintext after decryption.
+- Consider opaque/reference tokens when minimizing self-contained data or supporting centralized revocation.
 
-Nếu một claim không cần thiết cho bên nhận, không nên đưa claim đó vào token chỉ vì tiện.
+If a claim is unnecessary for the recipient, omit it rather than including it out of convenience.
 
-## 13. Khi phát hiện token đã bị lộ
+## 13. When Token Exposure Is Detected
 
-Cách xử lý phụ thuộc loại dữ liệu bị lộ và phạm vi compromise.
+Response depends on what leaked and the compromise scope.
 
-### Chỉ một access token bị lộ
+### Single Access Token Exposed
 
-- Xác định issuer, subject, audience, scope, thời hạn và phạm vi sử dụng.
-- Thu hồi token/session/token family nếu hệ thống có cơ chế phù hợp.
-- Nếu không có thu hồi tức thời, đánh giá rủi ro trong thời gian token còn hiệu lực và áp dụng biện pháp hạn chế.
-- Kiểm tra refresh token có bị lộ hay không; nếu có, thu hồi hoặc rotate theo chính sách.
-- Điều tra log, trace, ticket, clipboard, HAR và các bản sao liên quan.
-- Không mặc định phải xoay signing key nếu private signing key không bị lộ.
+- Identify issuer, subject, audience, scope, expiration, and usage scope.
+- Revoke the token/session/token family if the system supports it.
+- If immediate revocation is unavailable, assess risk over remaining lifetime and apply compensating restrictions.
+- Check whether the refresh token was exposed; if so, revoke or rotate per policy.
+- Inspect logs, traces, tickets, clipboards, HARs, and related copies.
+- Do not rotate signing keys by default if the private signing key was not compromised.
 
-### Private signing key hoặc shared secret bị lộ
+### Private Signing Key or Shared Secret Exposed
 
-Đây là sự cố nghiêm trọng hơn token đơn lẻ bị lộ:
+This is far more severe than a single token leak:
 
-- Vô hiệu hóa quyền sử dụng khóa/secret bị compromise.
-- Phát hành khóa thay thế và cập nhật verifier theo quy trình khẩn cấp.
-- Đánh dấu kid hoặc key version bị thu hồi để verifier từ chối token liên quan.
-- Làm mới JWKS/cache và xác nhận mọi vùng đã áp dụng trạng thái mới.
-- Đánh giá token giả mạo có thể đã được phát hành trong cửa sổ compromise.
-- Thu hồi phiên hoặc yêu cầu xác thực lại theo mức độ ảnh hưởng.
+- Disable usage rights for the compromised key/secret.
+- Issue replacement keys and roll updates to verifiers on an emergency basis.
+- Mark the compromised `kid` or key version revoked so verifiers reject associated tokens.
+- Refresh JWKS/caches and confirm all regions enforce the updated state.
+- Assess forged tokens that may have been minted during the compromise window.
+- Revoke sessions or require re-authentication based on impact.
 
-Không thể phân biệt token thật với token giả được ký bằng cùng private key đã bị lộ chỉ bằng cách kiểm tra chữ ký. Cần xử lý toàn bộ phạm vi tin cậy của khóa.
+Valid signatures alone cannot separate real tokens from tokens forged with a compromised private key. Remediate the key's entire trust scope.
 
-### Claims nhạy cảm bị lộ nhưng token không còn dùng được
+### Sensitive Claims Exposed While Token Is No Longer Usable
 
-Nếu payload JWS chứa dữ liệu cá nhân, việc token hết hạn không làm dữ liệu đã bị sao chép biến mất. Cần đánh giá phạm vi dữ liệu, nơi lưu bản sao, yêu cầu thông báo sự cố và biện pháp giảm thiểu theo chính sách bảo vệ dữ liệu.
+If a JWS payload held personal data, token expiration does not erase copied records. Assess data scope, copy locations, incident-notification obligations, and mitigations per data-protection policy.
 
-## 14. Checklist ngăn rò rỉ JWT
+## 14. JWT Leakage Prevention Checklist
 
-**Lỗi và response**
+**Errors and responses**
 
-- Không phản chiếu raw token, decoded payload, secret hoặc key location vào response.
-- Dùng error code ổn định và request ID để tra cứu nội bộ.
-- Không trả stack trace hoặc exception message thô cho client.
-- Kiểm tra mọi nhánh lỗi parser, signature, JWKS, claims và decryption.
+- Never echo raw tokens, decoded payloads, secrets, or key locations in responses.
+- Use stable error codes and request IDs for internal lookup.
+- Never return stack traces or raw exception messages to clients.
+- Audit all parser, signature, JWKS, claim, and decryption error branches.
 
-**Log và telemetry**
+**Logs and telemetry**
 
-- Redact Authorization, Cookie, Set-Cookie, token fields và assertion trước khi ghi.
-- Dùng allowlist cho structured logging.
-- Kiểm tra CDN, WAF, gateway, proxy, application, APM, tracing, SIEM và crash reporting.
-- Không capture toàn bộ request/response mặc định trong production.
-- Giới hạn quyền truy cập, retention, export và backup.
-- Chỉ dùng fingerprint HMAC nếu thật sự cần tương quan token.
+- Redact `Authorization`, `Cookie`, `Set-Cookie`, token fields, and assertions prior to writing.
+- Use allowlists for structured logging.
+- Audit CDNs, WAFs, gateways, proxies, apps, APMs, tracing, SIEMs, and crash reporting.
+- Keep full request/response capture disabled by default in production.
+- Restrict access, retention, exports, and backups.
+- Use HMAC fingerprints only when token correlation is genuinely required.
 
 **Compression**
 
-- Đánh giá zip của JWE và không bật nếu không cần.
-- Không nén chung secret với dữ liệu attacker kiểm soát trong cùng context khi có thể quan sát độ dài.
-- Đánh giá HTTP response compression theo mô hình BREACH.
-- Đặt giới hạn kích thước sau giải nén, compression ratio và tài nguyên xử lý.
-- Không cho rằng TLS che giấu mọi side-channel về kích thước.
+- Evaluate JWE `zip` and keep it off unless necessary.
+- Never compress secrets together with attacker-controlled data in the same context when lengths are observable.
+- Assess HTTP response compression under BREACH-style models.
+- Cap decompressed size, compression ratio, and processing resources.
+- Never assume TLS hides all size side channels.
 
-**Công cụ và vận hành**
+**Tools and operations**
 
-- Không dán production token vào website decoder, extension, chat hoặc ticket công cộng.
-- Dùng synthetic token và công cụ offline được phê duyệt.
-- Không để token trong URL, shell history, command arguments, screenshot hoặc HAR.
-- Kiểm tra clipboard, browser DevTools và diagnostic bundles.
-- Khi lộ token, thu hồi credential theo phạm vi; chỉ xoay signing key nếu khóa ký/secret thực sự bị compromise.
-- Kiểm thử định kỳ để xác nhận token và claims không xuất hiện trong log hoặc response.
+- Never paste production tokens into public online decoders, extensions, chats, or tickets.
+- Use synthetic tokens and approved offline tools.
+- Keep tokens out of URLs, shell history, command arguments, screenshots, and HAR files.
+- Audit clipboards, browser DevTools, and diagnostic bundles.
+- On token leaks, revoke credentials within scope; rotate signing keys only when keys/secrets are actually compromised.
+- Test regularly to confirm tokens and claims stay out of logs and responses.
 
-**Ghi nhớ:** JWS payload có thể đọc được dù chữ ký hợp lệ; JWE bảo vệ nội dung nhưng không loại bỏ nguy cơ token bị lộ, log plaintext hoặc side-channel. Error response, log, trace, compression, token viewer và công cụ debug đều có thể trở thành đường rò rỉ. Hãy giảm claims, redaction trước khi ghi, tránh đưa token production vào công cụ bên thứ ba, đánh giá compression theo threat model và có quy trình thu hồi phù hợp khi credential bị lộ.
+**Remember:** JWS payloads are readable despite valid signatures; JWE protects contents yet does not eliminate token theft, plaintext logging, or side channels. Error responses, logs, traces, compression, token viewers, and debug utilities can all become leak paths. Minimize claims, redact prior to writing, keep production tokens out of third-party tools, evaluate compression against your threat model, and maintain proper revocation workflows for compromised credentials.
 
-### Tài liệu chuẩn để tra cứu
+### Reference Standards
 
-- **RFC 7515 — JSON Web Signature (JWS):** cấu trúc JWS Compact và protected header/payload/signature.
-- **RFC 7516 — JSON Web Encryption (JWE):** mã hóa JWE và tham số zip cho compression.
-- **RFC 7519 — JSON Web Token (JWT):** JWT claims và cách biểu diễn token.
-- **RFC 8725 — JSON Web Token Best Current Practices:** giảm rủi ro khi phát hành và xử lý JWT.
-- **RFC 9110 — HTTP Semantics:** HTTP fields và hành vi thông điệp HTTP.
-- **RFC 9111 — HTTP Caching:** lưu cache và các rủi ro liên quan đến dữ liệu nhạy cảm trong response.
-- **RFC 7541 — HPACK: Header Compression for HTTP/2:** cơ chế nén header HTTP/2.
-- **RFC 9113 — HTTP/2:** xử lý header fields nhạy cảm và quy tắc không index field Authorization.
-- **RFC 9204 — QPACK: Field Compression for HTTP/3:** nén header HTTP/3 và biểu diễn never-indexed.
+- **RFC 7515 — JSON Web Signature (JWS):** JWS Compact structure and protected header/payload/signature.
+- **RFC 7516 — JSON Web Encryption (JWE):** JWE encryption and the `zip` parameter for compression.
+- **RFC 7519 — JSON Web Token (JWT):** JWT claims and token representation.
+- **RFC 8725 — JSON Web Token Best Current Practices:** reducing risks when issuing and processing JWTs.
+- **RFC 9110 — HTTP Semantics:** HTTP fields and message behavior.
+- **RFC 9111 — HTTP Caching:** caching and risks around sensitive data in responses.
+- **RFC 7541 — HPACK: Header Compression for HTTP/2:** HTTP/2 header compression mechanics.
+- **RFC 9113 — HTTP/2:** handling sensitive header fields and rules against indexing `Authorization`.
+- **RFC 9204 — QPACK: Field Compression for HTTP/3:** HTTP/3 header compression and never-indexed representations.

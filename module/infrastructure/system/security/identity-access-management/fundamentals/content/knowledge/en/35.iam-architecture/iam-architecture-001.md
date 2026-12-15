@@ -1,306 +1,306 @@
 # Centralized IAM
 
-## 1. IAM tập trung là gì?
+## 1. What is centralized IAM?
 
-**Centralized IAM** là kiến trúc trong đó một tập năng lực quản lý danh tính và truy cập được tổ chức quanh các cơ quan có thẩm quyền chung: kho danh tính, dịch vụ xác thực, chính sách cấp quyền, quy trình vòng đời hoặc công cụ quản trị. Các ứng dụng sử dụng những năng lực này thay vì mỗi ứng dụng tự duy trì toàn bộ tài khoản, mật khẩu, MFA và quy trình cấp quyền riêng.
+**Centralized IAM** is an architecture in which a set of identity and access management capabilities is organized around shared authoritative components: an identity store, authentication services, authorization policies, lifecycle workflows, or administrative tooling. Applications consume these capabilities instead of each application independently maintaining its own full set of accounts, passwords, MFA, and entitlement workflows.
 
-Ví dụ, một tổ chức có cổng học, hệ thống tài liệu và công cụ hỗ trợ. Với IAM rời rạc, mỗi nơi có tài khoản và cơ chế khôi phục khác nhau; nhân viên nghỉ việc phải được xử lý ở nhiều nơi. Với IAM tập trung, các ứng dụng có thể dùng chung nguồn danh tính và dịch vụ đăng nhập, còn việc cấp phát, thu hồi và kiểm toán được điều phối theo quy trình thống nhất.
+For example, an organization has a learning portal, a documentation system, and a support tool. With fragmented IAM, each place has different accounts and recovery mechanisms; offboarding an employee must be handled in multiple places. With centralized IAM, applications can share an identity source and sign-in service, while provisioning, revocation, and auditing are coordinated through a unified process.
 
-Tập trung ở đây nói về **thẩm quyền, chính sách và trách nhiệm quản trị**, không nhất thiết nói về một máy chủ hoặc một database duy nhất. Một nền tảng IAM có thể có nhiều instance, nhiều vùng triển khai, các điểm xác minh cục bộ và cơ chế dự phòng nhưng vẫn được quản trị tập trung.
+Centralization here refers to **authority, policy, and governance responsibility**, not necessarily a single server or a single database. An IAM platform can have multiple instances, multiple deployment regions, local verification points, and failover mechanisms while still being centrally governed.
 
-Cũng không nên hiểu centralized IAM là “mọi yêu cầu đều phải gọi một máy chủ trung tâm” hoặc “IdP quyết định được mọi quyền của mọi tài nguyên”. Hai quyết định kiến trúc cần tách riêng là:
+Nor should centralized IAM be understood as "every request must call a central server" or "the IdP decides every permission on every resource." Two architectural decisions need to be kept separate:
 
-- Ai quản trị và phát hành thông tin danh tính, chính sách, quyền?
-- Quyết định và thực thi kiểm soát truy cập diễn ra ở đâu, vào lúc nào?
+- Who governs and issues identity information, policies, and entitlements?
+- Where and when do access control decisions and enforcement take place?
 
-## 2. Có thể tập trung những năng lực nào?
+## 2. Which capabilities can be centralized?
 
-| Năng lực | Phần có thể tập trung | Trách nhiệm vẫn cần ở hệ thống sử dụng |
+| Capability | Part that can be centralized | Responsibility still needed in consuming systems |
 | --- | --- | --- |
-| Kho danh tính | Định danh ổn định, thuộc tính, liên kết nguồn | Mapping đúng tài khoản, namespace và tenant |
-| Xác thực | Đăng nhập, MFA, khôi phục, mức bảo đảm | Xác minh kết quả và bảo vệ phiên ứng dụng |
-| SSO/federation | Trust, client registration, chính sách phát hành claims | Kiểm tra issuer, bên nhận và ràng buộc giao dịch phù hợp |
-| Cấp phát tài khoản | Quy trình tạo, cập nhật, vô hiệu hóa downstream | Áp dụng thay đổi và cung cấp kết quả xác minh |
-| Quản lý quyền | Role, entitlement, phê duyệt, access review | Quyền trên đối tượng và điều kiện nghiệp vụ của tài nguyên |
-| Chính sách | Quy tắc chung, phiên bản, phát hành và kiểm soát thay đổi | Thực thi đầy đủ tại đường truy cập cần bảo vệ |
-| Audit | Tập hợp sự kiện và điều tra thay đổi quyền | Phát sự kiện có ngữ nghĩa chính xác, bảo vệ dữ liệu nhạy cảm |
-| Danh tính workload | Cấp và quản lý vòng đời danh tính máy/dịch vụ | Xác minh caller, audience và quyền truy cập downstream |
+| Identity store | Stable identifiers, attributes, source linking | Correct mapping of accounts, namespaces, and tenants |
+| Authentication | Sign-in, MFA, recovery, assurance levels | Verifying results and protecting application sessions |
+| SSO/federation | Trust, client registration, claim issuance policies | Checking issuer, audience, and appropriate transaction bindings |
+| Account provisioning | Downstream create, update, and disable workflows | Applying changes and providing verification results |
+| Entitlement management | Roles, entitlements, approvals, access reviews | Object-level permissions and business conditions of resources |
+| Policy | Shared rules, versioning, publishing, and change control | Complete enforcement along protected access paths |
+| Audit | Event aggregation and entitlement change investigation | Emitting semantically accurate events and protecting sensitive data |
+| Workload identity | Issuing and managing lifecycle of machine/service identities | Verifying caller, audience, and downstream access permissions |
 
-Không bắt buộc mọi năng lực nằm trong một sản phẩm. Hệ thống nhân sự có thể là nguồn có thẩm quyền về tình trạng nhân viên, IdP quản lý xác thực và một hệ thống governance điều phối phê duyệt quyền. Kiến trúc vẫn có thể tập trung nếu quyền sở hữu dữ liệu, luồng đồng bộ và các ranh giới được xác định rõ.
+Not all capabilities are required to live inside a single product. An HR system can be the authoritative source for employment status, an IdP can manage authentication, and a governance system can coordinate entitlement approvals. The architecture can still be centralized if data ownership, synchronization flows, and boundaries are clearly defined.
 
-### 2.1. Phân biệt các mô hình thường bị gọi chung
+### 2.1. Distinguishing models that are often conflated
 
-| Mô hình | Đã tập trung | Chưa thể suy ra |
+| Model | What is centralized | What cannot yet be inferred |
 | --- | --- | --- |
-| Dùng chung thư mục | Một phần dữ liệu tài khoản | MFA, session và quyền ứng dụng đã thống nhất |
-| Xác thực tập trung/SSO | Đăng nhập và trust với IdP | Quyền đối tượng đã được kiểm tra đúng |
-| Quản trị quyền tập trung | Cấp quyền, phê duyệt và rà soát | Mọi quyết định runtime đều phải gọi PDP từ xa |
-| Quyết định quyền tập trung | Một dịch vụ quyết định chính sách chung | Điểm thực thi tại ứng dụng có thể được bỏ qua |
-| Vòng đời tập trung | Điều phối joiner, mover, leaver | Tất cả phiên và token cũ bị thu hồi tức thời |
+| Shared directory | Part of account data | That MFA, sessions, and application permissions are unified |
+| Centralized authentication/SSO | Sign-in and trust with the IdP | That object-level permissions are checked correctly |
+| Centralized entitlement governance | Granting, approving, and reviewing entitlements | That every runtime decision must call a remote PDP |
+| Centralized authorization decisions | A shared policy decision service | That enforcement points in applications can be skipped |
+| Centralized lifecycle | Joiner, mover, leaver orchestration | That all existing sessions and tokens are revoked immediately |
 
-Một hệ thống có SSO nhưng quyền quản trị bị gán thủ công và không được thu hồi ở ứng dụng vẫn chưa có vòng đời truy cập được quản lý đầy đủ.
+A system with SSO where administrative privileges are assigned manually and not revoked in the application still lacks a fully managed access lifecycle.
 
-## 3. Các thành phần trong kiến trúc tham chiếu
+## 3. Components in a reference architecture
 
-### 3.1. Nguồn danh tính và kho định danh
+### 3.1. Identity sources and identity store
 
-Nguồn có thẩm quyền cung cấp những thông tin thuộc phạm vi của mình: hệ thống nhân sự về quan hệ lao động, đối tác về một tập danh tính liên kết, nền tảng vận hành về workload. Kho danh tính chuẩn hóa định danh và liên kết các nguồn theo quy tắc đã thiết kế.
+Authoritative sources provide information within their scope: the HR system for employment relationships, partners for a set of federated identities, and operations platforms for workloads. The identity store normalizes identifiers and links sources according to designed rules.
 
-Không gộp hai tài khoản chỉ vì có cùng email hoặc tên. Mapping cần có bằng chứng, namespace và quy tắc xử lý xung đột. Một lỗi liên kết ở kho tập trung có thể lan sang nhiều ứng dụng.
+Do not merge two accounts simply because they share the same email or name. Mapping requires evidence, namespaces, and conflict-handling rules. A linking error in a central store can propagate across many applications.
 
-### 3.2. Identity Provider và dịch vụ xác thực
+### 3.2. Identity Provider and authentication services
 
-IdP thực hiện hoặc điều phối xác thực, áp dụng MFA/step-up theo chính sách và cung cấp kết quả cho ứng dụng. Các chức năng enrollment credential, khôi phục và quản trị phương thức xác thực cũng là phần quan trọng của miền bảo mật này.
+The IdP performs or orchestrates authentication, applies MFA/step-up according to policy, and delivers results to applications. Credential enrollment, recovery, and authentication method administration are also critical parts of this security domain.
 
-Tập trung xác thực giúp ứng dụng không phải nhận mật khẩu của người dùng để tự xác minh, nhưng tạo ra một vùng có độ nhạy cảm cao. Nếu quy trình khôi phục tại IdP yếu, MFA ở luồng đăng nhập chính có thể bị vượt qua bằng một đường khác.
+Centralizing authentication keeps applications from having to receive user passwords to verify them directly, but creates a high-sensitivity zone. If the recovery flow at the IdP is weak, MFA on the primary sign-in flow can be bypassed via another path.
 
-### 3.3. Quản lý entitlement và chính sách
+### 3.3. Entitlement and policy management
 
-Entitlement mô tả khả năng truy cập được cấp; RBAC và ABAC là những cách biểu diễn hoặc đánh giá quyền. Một nền tảng tập trung có thể quản lý role chung, quan hệ membership, quy trình phê duyệt và policy dành cho các miền tài nguyên.
+Entitlements describe granted access capabilities; RBAC and ABAC are ways of representing or evaluating permissions. A central platform can manage shared roles, membership relationships, approval workflows, and policies for resource domains.
 
-Phải phân biệt role theo ứng dụng, tenant và phạm vi. Chuỗi `admin` không nên có nghĩa là quản trị mọi hệ thống chỉ vì được phát hành từ một IdP chung. Nguồn phát hành đáng tin cậy không thay thế việc kiểm tra ý nghĩa và phạm vi của quyền.
+Roles must be scoped by application, tenant, and domain. The string `admin` should not mean administering every system merely because it was issued by a shared IdP. A trusted issuer does not replace checking the meaning and scope of a permission.
 
-### 3.4. Điểm quyết định và điểm thực thi
+### 3.4. Decision points and enforcement points
 
-**Policy Decision Point — PDP** đưa ra quyết định dựa trên chủ thể, hành động, tài nguyên, ngữ cảnh và chính sách. **Policy Enforcement Point — PEP** thực thi quyết định tại gateway, service, phương thức hoặc lớp truy cập dữ liệu phù hợp.
+The **Policy Decision Point — PDP** makes a decision based on subject, action, resource, context, and policy. The **Policy Enforcement Point — PEP** enforces the decision at the appropriate gateway, service, method, or data access layer.
 
-PDP có thể nằm tại dịch vụ trung tâm hoặc được triển khai cục bộ với chính sách do trung tâm phát hành. PEP phải hiện diện ở đường truy cập thực sự tới tài nguyên; một quyết định đúng nhưng không được thực thi vẫn không bảo vệ được hệ thống.
+The PDP can reside in a central service or be deployed locally with centrally published policies. The PEP must be present on the actual access path to the resource; a correct decision that is not enforced still fails to protect the system.
 
-### 3.5. Provisioning, governance và audit
+### 3.5. Provisioning, governance, and audit
 
-Provisioning tạo và đồng bộ tài khoản/membership với hệ thống đích. Governance xác định ai được yêu cầu, ai phê duyệt và khi nào cần rà soát quyền. Audit ghi nhận thay đổi và quyết định để giải thích việc truy cập.
+Provisioning creates and synchronizes accounts/memberships with target systems. Governance defines who can request, who approves, and when access reviews are needed. Audit records changes and decisions to explain access.
 
-Ba chức năng liên quan nhưng không thay thế nhau. Một sự kiện “đã gửi yêu cầu vô hiệu hóa” trong audit chưa chứng minh connector đã vô hiệu hóa tài khoản tại ứng dụng đích.
+The three functions are related but do not substitute for one another. A "disable request sent" event in the audit log does not prove that the connector actually disabled the account in the target application.
 
-## 4. Tách đường quản trị khỏi đường phục vụ truy cập
+## 4. Separating the administrative path from the access-serving path
 
-Một cách nhìn hữu ích là tách hai nhóm hoạt động:
+A useful lens is separating two groups of activities:
 
-| Nhóm hoạt động | Ví dụ | Yêu cầu thiết kế nổi bật |
+| Activity group | Examples | Key design requirements |
 | --- | --- | --- |
-| Quản trị và phân phối trạng thái | Tạo tài khoản, phê duyệt role, phát hành policy, thay trust, luân chuyển khóa | Thẩm quyền chặt, kiểm soát thay đổi, audit và tính nhất quán |
-| Phục vụ giao dịch truy cập | Đăng nhập, cấp token, xác minh token, quyết định quyền, thực thi quyền | Độ trễ, sẵn sàng, giới hạn tải, độ mới và xử lý sự cố |
+| Administration and state distribution | Creating accounts, approving roles, publishing policies, changing trust, rotating keys | Strict authority, change control, audit, and consistency |
+| Serving access transactions | Sign-in, token issuance, token verification, authorization decisions, enforcement | Latency, availability, load limits, freshness, and failure handling |
 
-Các hệ thống có thể dùng tên control plane/data plane khác nhau cho từng thành phần. Điều quan trọng là xác định thao tác nào phụ thuộc đồng bộ vào đâu và thao tác quản trị nào có thể thay đổi hiệu lực truy cập.
+Systems may use different control plane/data plane terminology for each component. What matters is identifying which operations depend synchronously on what, and which administrative operations can alter effective access.
 
-Ví dụ, ứng dụng đang xác minh token bằng tập khóa đã được tin cậy có thể tiếp tục xử lý một số request khi giao diện quản trị IAM ngừng hoạt động. Tuy nhiên, khả năng đăng nhập mới, refresh token hoặc cập nhật quyền có thể vẫn phụ thuộc vào dịch vụ trung tâm.
+For example, an application verifying tokens using an already-trusted key set may continue handling some requests when the IAM administrative UI is down. However, new sign-ins, token refreshes, or permission updates may still depend on central services.
 
-Tách triển khai và quyền quản trị của các đường này giúp giảm việc một sự cố giao diện quản trị làm dừng toàn bộ runtime, đồng thời hạn chế việc một ứng dụng nghiệp vụ có quyền sửa cấu hình IAM trung tâm.
+Separating deployment and administrative privileges for these paths helps reduce the risk of an administrative UI outage halting the entire runtime, while also limiting the ability of a business application to modify central IAM configuration.
 
-## 5. Luồng đăng nhập và truy cập API
+## 5. Sign-in and API access flows
 
-### 5.1. Luồng đăng nhập tập trung
+### 5.1. Centralized sign-in flow
 
-Ví dụ một ứng dụng dùng OIDC theo flow phù hợp:
+For example, an application using OIDC with an appropriate flow:
 
 ```text
-Người dùng → ứng dụng → IdP
-                         │
-                         ├─ xác thực và MFA theo chính sách
-                         └─ trả kết quả theo giao thức
+User → application → IdP
+                      │
+                      ├─ authentication and MFA per policy
+                      └─ return result per protocol
 
-Ứng dụng xác minh kết quả → gắn đúng tài khoản → tạo phiên cục bộ
+Application verifies result → binds to the right account → creates local session
 ```
 
-Ứng dụng phải dùng thư viện/giao thức đúng, kiểm tra nguồn phát hành, đối tượng nhận, thời hạn và các ràng buộc giao dịch tương ứng. Không chỉ giải mã một JWT rồi tin các trường trong payload.
+The application must use proper libraries/protocols and verify the issuer, audience, expiration, and corresponding transaction bindings. Do not merely decode a JWT and trust fields in the payload.
 
-OIDC cung cấp lớp danh tính trên nền OAuth 2.0; OAuth 2.0 tự nó không phải giao thức đăng nhập danh tính. SAML có thể phục vụ đăng nhập liên kết theo mô hình khác. Việc chọn một giao thức không tự giải quyết cấp phát tài khoản hoặc quyền đối tượng bên trong ứng dụng.
+OIDC provides an identity layer on top of OAuth 2.0; OAuth 2.0 itself is not an identity sign-in protocol. SAML can serve federated sign-in under a different model. Choosing a protocol does not automatically solve account provisioning or object-level permissions inside the application.
 
-### 5.2. Luồng gọi API
+### 5.2. API call flow
 
-Ở mức khái niệm:
+At a conceptual level:
 
 ```text
-Caller trình credential dành cho API
-  → API/gateway xác minh credential và ngữ cảnh
-  → service xác định tài nguyên, hành động và tenant thực tế
-  → áp dụng quyết định quyền
-  → chỉ thực hiện thao tác được phép
-  → phát sự kiện quan sát cần thiết
+Caller presents API credential
+  → API/gateway verifies credential and context
+  → service determines actual resource, action, and tenant
+  → applies authorization decision
+  → performs only permitted operations
+  → emits required observability events
 ```
 
-API cần loại credential phù hợp cho bên nhận; không dùng ID token của một ứng dụng như access token dùng chung cho mọi API. Nếu một service gọi service khác, phải phân biệt danh tính workload đang gọi với người dùng mà nó đang đại diện, nếu có.
+APIs require credentials appropriate for the recipient; do not use an application's ID token as a universal access token for all APIs. If one service calls another service, distinguish the calling workload's identity from the user it represents, if any.
 
-Chuyển nguyên token qua nhiều service không phải một thiết kế ủy quyền mặc định. Cần xác định audience, phạm vi delegation và quyền của từng chặng. Một workload hợp lệ cũng không tự có quyền đọc mọi tài nguyên trong mạng nội bộ.
+Forwarding the raw token across multiple services is not a default delegation design. Audience, delegation scope, and permissions at each hop must be defined. Nor does a valid workload automatically have permission to read every resource on the internal network.
 
-### 5.3. Gateway không thay thế quyền đối tượng
+### 5.3. Gateways do not replace object-level permissions
 
-Gateway có thể xác minh token và chặn route không được phép, nhưng thường không biết đầy đủ ai sở hữu một bản ghi hoặc bản ghi thuộc tenant nào. Service cần kiểm tra quyền trên tài nguyên thực tế, kể cả khi request đã qua gateway.
+A gateway can verify tokens and block unauthorized routes, but usually does not fully know who owns a record or which tenant a record belongs to. The service must check permissions on the actual resource, even when the request came through a gateway.
 
-Không tin một header như `X-User-Id` chỉ vì tên header có vẻ nội bộ. Nếu kiến trúc dùng header danh tính từ proxy, phải loại bỏ dữ liệu giả mạo từ bên ngoài, xác thực đường truyền/caller, giới hạn đường đi vòng và bảo vệ ngữ nghĩa của header. Các endpoint nội bộ, batch và consumer cũng cần ranh giới thực thi phù hợp.
+Do not trust a header like `X-User-Id` just because its name looks internal. If the architecture uses identity headers from a proxy, it must strip forged external data, authenticate the transport/caller, restrict bypass paths, and protect the header's semantics. Internal endpoints, batch jobs, and consumers also need appropriate enforcement boundaries.
 
-## 6. Chọn vị trí ra quyết định quyền
+## 6. Choosing where authorization decisions are made
 
-### 6.1. IdP phát hành claims, ứng dụng quyết định
+### 6.1. IdP issues claims, application decides
 
-IdP hoặc dịch vụ token phát hành một tập claims được giới hạn. Ứng dụng xác minh token và áp dụng policy cục bộ dựa trên claims cùng dữ liệu tài nguyên.
+The IdP or token service issues a bounded set of claims. The application verifies the token and applies local policies based on claims and resource data.
 
-Ưu điểm là request không nhất thiết phải gọi IAM trung tâm mỗi lần, độ trễ dễ kiểm soát và ứng dụng có thể dùng dữ liệu nghiệp vụ sẵn có. Đánh đổi là quyền trong token có thể cũ và logic ở nhiều ứng dụng cần được giữ nhất quán. Không phát hành toàn bộ group hay hồ sơ chỉ để mọi service tự suy luận.
+The advantage is that requests do not necessarily call central IAM every time, latency is easier to control, and the application can use readily available business data. The trade-off is that permissions in tokens can become stale and logic across multiple applications must be kept consistent. Do not emit all groups or full profiles just so every service can infer permissions on its own.
 
-### 6.2. PEP gọi PDP trung tâm
+### 6.2. PEP calls a central PDP
 
-Ứng dụng gửi yêu cầu quyết định đến PDP với dữ liệu cần thiết đã được xác minh. PDP dùng policy và nguồn thuộc tính phù hợp rồi trả quyết định, nghĩa vụ thực thi và metadata cần thiết.
+The application sends a decision request to the PDP with the required verified data. The PDP uses appropriate policies and attribute sources and returns a decision, enforcement obligations, and necessary metadata.
 
-Ưu điểm là quản lý policy và quan sát quyết định tập trung hơn, có thể sử dụng trạng thái mới. Đánh đổi là mỗi request phụ thuộc vào độ trễ, khả năng sẵn sàng và năng lực của PDP cùng các nguồn thuộc tính. PDP trung tâm vẫn không biết đúng tài nguyên nếu PEP gửi dữ liệu thiếu hoặc không đáng tin cậy.
+The advantage is more centralized policy management and decision observability, with the ability to use fresh state. The trade-off is that each request depends on the latency, availability, and capacity of the PDP and attribute sources. A central PDP still does not know the true resource if the PEP sends incomplete or untrusted data.
 
-### 6.3. Policy quản trị tập trung, đánh giá cục bộ
+### 6.3. Centrally governed policy, local evaluation
 
-Trung tâm phát hành policy/thuộc tính theo phiên bản tới một engine cục bộ, thư viện hoặc thành phần cạnh ứng dụng. Quyết định diễn ra gần tài nguyên, còn quy trình thay đổi và quản trị vẫn tập trung.
+The center publishes versioned policies/attributes to a local engine, library, or sidecar component near the application. Decisions happen close to the resource, while change processes and governance remain centralized.
 
-Ưu điểm là giảm số phụ thuộc mạng trên đường request. Đánh đổi là phải kiểm soát nguồn gói policy, phiên bản, độ mới, tính toàn vẹn và tình trạng phân phối. Một instance nhận policy muộn có thể cho kết quả khác instance đã cập nhật.
+The advantage is fewer network dependencies on the request path. The trade-off is needing to control policy bundle origin, versioning, freshness, integrity, and distribution status. An instance receiving policies late can produce different results from an already-updated instance.
 
-| Lựa chọn | Phụ thuộc trung tâm trên mỗi request | Thách thức nổi bật |
+| Option | Central dependency per request | Key challenges |
 | --- | --- | --- |
-| Claims và policy ứng dụng | Có thể thấp | Claims cũ, logic phân quyền phân tán |
-| PDP từ xa | Cao hơn | Độ trễ, tải, lỗi phụ thuộc, độ đầy đủ của đầu vào |
-| Engine cục bộ với policy được phân phối | Có thể thấp | Đồng bộ phiên bản, dữ liệu thuộc tính và invalidation |
+| Claims and application policy | Can be low | Stale claims, distributed authorization logic |
+| Remote PDP | Higher | Latency, load, dependency failures, input completeness |
+| Local engine with distributed policy | Can be low | Version synchronization, attribute data, and invalidation |
 
-Một tổ chức có thể kết hợp các lựa chọn theo rủi ro. Chẳng hạn, thao tác đọc ít nhạy cảm sử dụng trạng thái có thời hạn đã được xác minh, còn thay đổi đặc quyền cần quyết định với dữ liệu mới hơn. Điều kiện cụ thể phải được thiết kế rõ; không chuyển sang một đường cho phép rộng hơn khi đường chính gặp lỗi.
+An organization can combine options based on risk. For example, low-sensitivity reads use time-bounded verified state, while privileged changes require decisions with fresher data. Specific conditions must be clearly designed; do not fall back to a broader-permission path when the primary path fails.
 
-## 7. Vòng đời truy cập khi quản lý tập trung
+## 7. Access lifecycle under centralized management
 
-### 7.1. Joiner: cấp quyền cho người mới
+### 7.1. Joiner: granting access for newcomers
 
-Nguồn có thẩm quyền ghi nhận danh tính mới; IAM liên kết đúng subject, tạo tài khoản hoặc membership và cấp quyền theo quy trình. Các ứng dụng nhận dữ liệu cần thiết, không mặc định sao chép toàn bộ hồ sơ nguồn.
+The authoritative source records a new identity; IAM links the right subject, creates accounts or memberships, and grants entitlements per workflow. Applications receive needed data rather than copying the entire source profile by default.
 
-Role khởi đầu phải dựa trên chính sách và phê duyệt phù hợp. Tạo được tài khoản không có nghĩa đã có đủ quyền; cũng không nên cấp role rộng để tránh lỗi provisioning trong giai đoạn đầu.
+Initial roles must be based on policy and appropriate approvals. Successfully creating an account does not mean having sufficient permissions; nor should broad roles be granted just to avoid provisioning errors during onboarding.
 
-### 7.2. Mover: thay đổi vai trò hoặc đơn vị
+### 7.2. Mover: changing roles or organizational units
 
-Khi một người chuyển nhóm, hệ thống cần xem cả quyền mới phải cấp và quyền cũ phải thu hồi. Chỉ bổ sung role mới mà không gỡ quyền cũ sẽ tạo tích lũy đặc quyền dù danh tính được quản lý tập trung.
+When someone transfers teams, the system must consider both new permissions to grant and old permissions to revoke. Adding new roles without removing old ones creates privilege creep even when identities are centrally managed.
 
-Quyền trực tiếp tại ứng dụng, quyền sở hữu tài nguyên và các ngoại lệ phải được đưa vào quy trình rà soát. Nếu IAM chỉ quản lý role cấp qua một connector, cần biết những đường cấp quyền khác còn nằm ngoài khả năng quan sát của nó.
+Direct permissions in applications, resource ownership, and exceptions must be included in review processes. If IAM only manages roles provisioned through one connector, it must know which other permission-granting paths remain outside its visibility.
 
-### 7.3. Leaver: chấm dứt truy cập
+### 7.3. Leaver: terminating access
 
-Quy trình chấm dứt phải xử lý tài khoản, session, grant, credential cá nhân, membership và quyền downstream trong phạm vi quản lý. Trạng thái “disabled” ở thư mục không tự làm token tự chứa hoặc session ứng dụng cũ mất hiệu lực ngay.
+Termination workflows must handle accounts, sessions, grants, personal credentials, memberships, and downstream permissions within managed scope. A "disabled" status in a directory does not automatically invalidate self-contained tokens or existing application sessions immediately.
 
-Cần có mục tiêu về độ trễ thu hồi và bằng chứng tại từng đích. Event phát đi, queue đã nhận và connector đã gọi API là các mốc khác nhau với “ứng dụng đã từ chối truy cập”. Job phải phản ánh các đích còn chờ hoặc thất bại.
+Revocation latency targets and evidence at each target system are needed. Event emitted, queue accepted, and connector called API are different milestones from "application denied access." Jobs must surface pending or failed targets.
 
-## 8. Tính nhất quán, cache và thu hồi quyền
+## 8. Consistency, caching, and permission revocation
 
-### 8.1. Có nhiều đồng hồ hiệu lực
+### 8.1. Multiple effective clocks exist
 
-Một thay đổi quyền có thể đi qua nguồn danh tính, governance, kho IAM, quá trình phát token, cache PDP và cache/session ứng dụng. Độ mới nhìn thấy tại điểm thực thi phụ thuộc vào toàn bộ đường đi thực sự được sử dụng.
+A permission change can pass through the identity source, governance, IAM store, token issuance, PDP cache, and application cache/session. The freshness observed at the enforcement point depends on the entire path actually used.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-09:00:00  Quyền được thu hồi tại hệ thống quản lý
-09:00:10  Connector cập nhật membership ở ứng dụng
-09:01:00  Một cache quyết định hết hạn
-09:05:00  Access token cũ hết hiệu lực nếu không có kiểm tra thu hồi khác
+09:00:00  Permission revoked in the management system
+09:00:10  Connector updates membership in the application
+09:01:00  A decision cache expires
+09:05:00  Old access token expires if no other revocation check exists
 ```
 
-Các mốc là ví dụ, không phải thời hạn khuyến nghị. Nếu API chỉ dựa vào token cũ, việc connector cập nhật lúc 09:00:10 không tự làm API nhận biết thay đổi ngay ở thời điểm đó.
+These timestamps are examples, not recommended durations. If the API relies solely on the old token, the connector update at 09:00:10 does not make the API aware of the change at that moment.
 
-### 8.2. Cache cần có hợp đồng
+### 8.2. Caches need a contract
 
-Cache quyết định phải gắn với các dữ liệu làm thay đổi ý nghĩa của quyết định: subject, hành động, tài nguyên, tenant, ngữ cảnh liên quan và phiên bản policy/thuộc tính theo thiết kế. Một cache key chỉ chứa user ID có thể tái sử dụng `allow` cho sai tài nguyên.
+Decision caches must bind to the data that alters the meaning of the decision: subject, action, resource, tenant, relevant context, and policy/attribute version per design. A cache key containing only user ID can reuse `allow` for the wrong resource.
 
-Cần xác định thời hạn, invalidation, độ mới tối đa và cách xử lý khi không thể refresh. Không giữ một quyết định cho phép vô thời hạn vì PDP đang lỗi. Nếu dùng policy đã biết an toàn gần nhất, phải xác định nguồn tin cậy, phạm vi thao tác và thời gian cho phép sử dụng.
+Expiration, invalidation, maximum staleness, and handling when unable to refresh must be defined. Do not retain an allow decision indefinitely because the PDP is failing. If using a last-known-safe policy, define the trusted source, scope of operations, and allowed duration of use.
 
-### 8.3. Thu hồi không chỉ là token expiry
+### 8.3. Revocation is more than token expiry
 
-Token ngắn hạn có thể giảm cửa sổ thông tin cũ, nhưng không tự xử lý mọi session, refresh token, API key và cache. Cơ chế thu hồi có thể gồm tra cứu trạng thái, introspection khi phù hợp với loại token, phiên bản session/quyền hoặc các cơ chế được hệ thống hỗ trợ.
+Short-lived tokens can reduce the stale-information window, but do not automatically handle all sessions, refresh tokens, API keys, and caches. Revocation mechanisms may include state lookups, introspection when appropriate for the token type, session/permission versions, or other system-supported mechanisms.
 
-Phải đo được thời điểm thay đổi có hiệu lực tại điểm thực thi. Không tuyên bố thu hồi tức thời chỉ vì API quản trị trung tâm đã trả thành công.
+The time when a change takes effect at the enforcement point must be measurable. Do not claim instant revocation simply because a central admin API returned success.
 
-## 9. Độ sẵn sàng và phạm vi ảnh hưởng
+## 9. Availability and blast radius
 
-### 9.1. Tập trung thẩm quyền làm tăng tầm quan trọng của nền tảng
+### 9.1. Centralizing authority increases platform criticality
 
-Nếu nhiều ứng dụng phụ thuộc cùng IdP, sự cố IdP có thể làm đăng nhập mới thất bại trên diện rộng. Một cấu hình policy sai hoặc một tài khoản quản trị trung tâm bị chiếm quyền cũng có thể ảnh hưởng nhiều tài nguyên.
+If many applications depend on the same IdP, an IdP outage can cause widespread failures for new sign-ins. A misconfigured policy or a compromised central admin account can also impact many resources.
 
-Cần xem không chỉ tiến trình IAM mà cả database, cache, DNS, đồng bộ thời gian, khóa/chứng thư, mạng và các nguồn thuộc tính. Nhiều instance ứng dụng IAM cùng dùng một phụ thuộc duy nhất vẫn có thể có điểm lỗi chung.
+Not only IAM processes must be examined, but also databases, caches, DNS, time synchronization, keys/certificates, networking, and attribute sources. Multiple instances of an IAM application sharing a single dependency can still have a common point of failure.
 
-### 9.2. Xác định hành vi khi từng thành phần lỗi
+### 9.2. Defining behavior when individual components fail
 
-| Sự cố | Hành vi cần xác định trước |
+| Failure | Behavior to define in advance |
 | --- | --- |
-| IdP không đáp ứng | Luồng đăng nhập/refresh nào thất bại; phiên hiện có tiếp tục theo điều kiện nào |
-| PDP từ xa timeout | Từ chối hay dùng policy/cache còn hợp lệ trong phạm vi đã thiết kế |
-| Không tải được khóa mới | Dùng tập khóa tin cậy hiện có theo vòng đời đã định; xử lý khóa chưa biết an toàn |
-| Provisioning ngừng đồng bộ | Theo dõi backlog, giới hạn tác động và trạng thái thu hồi chưa hoàn tất |
-| Kho thuộc tính không sẵn sàng | Xử lý thuộc tính bắt buộc không xác định, không tự coi là thỏa điều kiện |
-| Pipeline audit lỗi | Cơ chế đệm, báo động và hành vi của thao tác cần bằng chứng bắt buộc |
+| IdP unresponsive | Which sign-in/refresh flows fail; under what conditions existing sessions continue |
+| Remote PDP timeout | Deny or use valid policy/cache within designed scope |
+| Unable to fetch new keys | Use existing trusted key set per defined lifecycle; handle unknown keys safely |
+| Provisioning out of sync | Monitor backlog, limit impact, and track incomplete revocation status |
+| Attribute store unavailable | Handle undetermined required attributes; do not treat as satisfied |
+| Audit pipeline failure | Buffering, alerting, and behavior for operations requiring mandatory evidence |
 
-Không có một lựa chọn fallback duy nhất cho mọi hành động. Tuy nhiên, lỗi phụ thuộc không được tự biến thành bằng chứng được phép. Nếu có chế độ suy giảm, nó phải được giới hạn theo loại hành động, độ mới và rủi ro đã được chấp nhận.
+There is no single fallback choice for every action. However, a dependency failure must never turn into proof of authorization. If a degraded mode exists, it must be bounded by action type, freshness, and accepted risk.
 
-### 9.3. Phục hồi và truy cập khẩn cấp
+### 9.3. Recovery and emergency access
 
-Kiến trúc cần kiểm thử failover, khôi phục dữ liệu, khôi phục khóa và kiểm tra các quyền đã thu hồi không bị sống lại từ snapshot cũ. Chính sách và danh tính được phục hồi phải đạt trạng thái đủ mới trước khi mở lại đường truy cập liên quan.
+The architecture must test failover, data recovery, key recovery, and verify that revoked permissions are not resurrected from old snapshots. Recovered policies and identities must reach a sufficiently fresh state before reopening related access paths.
 
-Cơ chế break-glass, nếu cần, phải được bảo vệ riêng, giới hạn quyền và thời gian, có kiểm soát sử dụng và audit. Không tạo một tài khoản quản trị dùng chung không được giám sát chỉ vì muốn có đường dự phòng khi IdP ngừng hoạt động.
+Break-glass mechanisms, if needed, must be separately protected, limited in scope and duration, with usage controls and audit. Do not create an unmonitored shared admin account just to have a backup path when the IdP is down.
 
-## 10. Bảo vệ miền quản trị và ranh giới tin cậy
+## 10. Protecting the administrative domain and trust boundaries
 
-Quyền sửa trust, cấp role, đặt lại MFA hoặc phát hành credential có thể làm thay đổi ai được vào nhiều hệ thống. Chúng phải được quản lý như đặc quyền, với xác thực mạnh, quyền tối thiểu, phân tách nhiệm vụ và kiểm soát thay đổi phù hợp.
+Permissions to modify trust, grant roles, reset MFA, or issue credentials can change who gets into many systems. They must be managed as privileged access, with strong authentication, least privilege, separation of duties, and appropriate change control.
 
-Một ứng dụng cần xác minh token không vì thế mà cần quyền đọc password hash, sửa người dùng hoặc lấy khóa ký. Connector chỉ nên có quyền trên đối tượng và thao tác mà nó quản lý. API quản trị cần được tách khỏi đường truy cập nghiệp vụ và có bằng chứng về người thực hiện.
+An application that needs to verify tokens does not thereby need permission to read password hashes, modify users, or fetch signing keys. A connector should only have permissions on the objects and operations it manages. Admin APIs must be separated from business access paths and have evidence of who acted.
 
-Trust giữa ứng dụng và IAM phải được cấu hình và xác minh rõ. Không tự tin một issuer tùy ý do request cung cấp; không chấp nhận mọi khóa công khai chỉ vì tải được qua mạng. Luân chuyển khóa, secret và metadata cần có quy trình tránh khoảng trống xác minh hoặc tiếp tục tin vật liệu đã bị thu hồi.
+Trust between applications and IAM must be explicitly configured and verified. Do not blindly trust an arbitrary issuer supplied by a request; do not accept any public key merely because it can be fetched over the network. Key, secret, and metadata rotation need procedures that prevent verification gaps or continued trust in revoked material.
 
-Trong hệ thống đa tenant, kiểm tra phạm vi phải tồn tại ở cả quản trị lẫn runtime. Quản trị viên của một tenant không được tự mở rộng quyền sang tenant khác bằng cách gửi một tenant ID khác trong request.
+In multi-tenant systems, scope checks must exist in both administration and runtime. An administrator of one tenant must not be able to escalate privileges into another tenant by sending a different tenant ID in the request.
 
-Với workload, dùng danh tính riêng cho dịch vụ hoặc tác vụ thay vì dùng tài khoản cá nhân của lập trình viên. Xác định nguồn cấp, thời hạn, quyền và chủ sở hữu; không dùng một secret toàn năng chung cho mọi service chỉ để giảm số lượng danh tính cần quản lý.
+For workloads, use dedicated identities for services or tasks rather than developers' personal accounts. Define issuer, lifetime, permissions, and owner; do not use a single omnipotent secret shared across all services just to reduce the number of identities to manage.
 
-## 11. Riêng tư và quan sát trong một nền tảng tập trung
+## 11. Privacy and observability in a centralized platform
 
-### 11.1. Tập trung không có nghĩa chia sẻ toàn bộ dữ liệu
+### 11.1. Centralization does not mean sharing all data
 
-IAM trung tâm có thể nhìn thấy quan hệ danh tính và hoạt động ở nhiều ứng dụng. Cần giới hạn phát hành claims theo bên nhận, tách định danh theo phạm vi khi phù hợp và không biến token thành bản sao hồ sơ.
+Central IAM can observe identity relationships and activity across many applications. Claim issuance must be restricted per recipient, identifiers scoped appropriately, and tokens must not become replicas of user profiles.
 
-Log tập trung nên giữ bằng chứng cần thiết cho sự kiện xác thực, thay đổi quyền và quyết định truy cập, tránh raw token, cookie, secret hoặc toàn bộ thuộc tính cá nhân. Định danh giả danh trong audit vẫn cần bảo vệ vì có thể liên kết hành vi qua thời gian.
+Centralized logs should retain necessary evidence for authentication events, permission changes, and access decisions, avoiding raw tokens, cookies, secrets, or full personal attributes. Pseudonymous identifiers in audit logs still require protection because they can correlate behavior over time.
 
-### 11.2. Quan sát kết quả, không chỉ quan sát tiến trình
+### 11.2. Observing outcomes, not just processes
 
-Những tín hiệu hữu ích gồm tỷ lệ đăng nhập hoàn tất, lỗi federation theo kết nối, độ trễ cấp token, lỗi đánh giá quyền, độ mới policy, độ trễ provisioning và thời gian từ yêu cầu thu hồi đến lúc bị từ chối tại ứng dụng.
+Useful signals include sign-in completion rate, federation errors by connection, token issuance latency, authorization evaluation errors, policy freshness, provisioning latency, and time from revocation request to denial at the application.
 
-Tách lỗi xác thực, deny đúng chính sách và lỗi phụ thuộc. Tỷ lệ deny tăng không tự động là sự cố; tỷ lệ deny giảm cũng không tự chứng minh policy tốt hơn, vì một thay đổi cấp quyền quá rộng có thể làm số lần từ chối giảm.
+Separate authentication failures, policy-compliant denies, and dependency errors. An increasing deny rate is not automatically an incident; nor does a decreasing deny rate automatically prove better policy, because an overly broad grant change can lower the number of denials.
 
-Liên kết sự kiện giữa nguồn thay đổi, IAM, connector và ứng dụng bằng tham chiếu nội bộ thích hợp. Metric cần nhãn hữu hạn như dịch vụ, môi trường và kết quả; user ID, email hoặc token không phù hợp làm nhãn tổng hợp.
+Correlate events across change sources, IAM, connectors, and applications using appropriate internal references. Metrics need bounded labels such as service, environment, and outcome; user ID, email, or tokens are unsuitable as aggregation labels.
 
-## 12. Tình huống kiến trúc: ba ứng dụng nội bộ
+## 12. Architecture scenario: three internal applications
 
-Một tổ chức triển khai cổng học, kho tài liệu và công cụ hỗ trợ. Cả ba dùng chung IdP để xác thực và áp dụng chính sách MFA. Nguồn nhân sự cập nhật tình trạng nhân viên vào hệ thống vòng đời; governance điều phối quyền ứng dụng và connector đồng bộ membership.
+An organization deploys a learning portal, a document repository, and a support tool. All three share an IdP for authentication and enforce MFA policies. The HR system updates employment status in the lifecycle system; governance coordinates application entitlements and connectors synchronize memberships.
 
-Cổng học tự kiểm tra quyền trên khóa học bằng dữ liệu tenant và entitlement được giới hạn. Kho tài liệu dùng engine đánh giá cục bộ với policy do trung tâm phát hành. Công cụ hỗ trợ gọi PDP cho thao tác thay đổi đặc quyền có yêu cầu dữ liệu mới hơn. Đây vẫn là kiến trúc IAM có quản trị tập trung dù cách đánh giá runtime khác nhau.
+The learning portal checks course permissions locally using tenant data and bounded entitlements. The document repository uses a local evaluation engine with centrally published policies. The support tool calls a PDP for privileged change operations requiring fresher data. This remains an IAM architecture with centralized governance even though runtime evaluation methods differ.
 
-Một nhân viên chuyển bộ phận. Quy trình xác định role mới và thu hồi role cũ, phát hành thay đổi, theo dõi connector và kiểm tra các điểm thực thi. Quyền gán trực tiếp ngoại lệ được rà soát riêng để tránh tích lũy đặc quyền.
+An employee transfers departments. The workflow determines new roles and revokes old roles, publishes changes, monitors connectors, and checks enforcement points. Exceptional directly assigned permissions are reviewed separately to avoid privilege creep.
 
-Sau đó PDP của công cụ hỗ trợ gặp lỗi. Thao tác cần quyết định mới không được tự động cho phép; giao diện có thể báo lỗi phù hợp. Các luồng khác chỉ tiếp tục nếu vẫn đáp ứng điều kiện xác minh và độ mới đã thiết kế. Khả năng tiếp tục của một ứng dụng không được suy diễn thành việc mọi loại truy cập đều an toàn.
+Later, the support tool's PDP fails. Operations requiring fresh decisions must not be automatically permitted; the interface can report an appropriate error. Other flows continue only if they still meet designed verification and freshness conditions. One application's ability to continue must not be extrapolated to mean all access types are safe.
 
-Khi IdP bị gián đoạn, hệ thống theo dõi riêng đăng nhập mới, refresh và session hiện có. Kịch bản này được kiểm thử để đội vận hành biết ứng dụng nào còn phục vụ được chức năng nào, thay vì mặc định mọi nơi cùng dừng hoặc cùng tiếp tục.
+When the IdP is disrupted, the system tracks new sign-ins, refreshes, and existing sessions separately. This scenario is tested so the operations team knows which applications can still serve which functions, rather than assuming everywhere stops or continues together.
 
-## 13. Đưa kiến trúc tập trung vào hệ thống hiện hữu
+## 13. Introducing a centralized architecture into existing systems
 
-Một quá trình chuyển đổi có thể đi theo các bước sau:
+A migration can follow these steps:
 
-1. Kiểm kê ứng dụng, nguồn tài khoản, credential, quyền và người chịu trách nhiệm.
-2. Thiết kế namespace và mapping danh tính; xử lý trùng và liên kết tài khoản có bằng chứng.
-3. Tích hợp đăng nhập cho một phạm vi thử nghiệm, kiểm tra phiên và ràng buộc giao thức.
-4. Xác định quyền vẫn nằm ở ứng dụng, quyền được quản trị tập trung và đường thực thi tương ứng.
-5. Đồng bộ vòng đời, gồm cả thu hồi và xử lý lỗi connector, không chỉ tạo tài khoản.
-6. Kiểm thử độ mới, cache, failover, khôi phục và quyền quản trị khẩn cấp.
-7. Chuyển đổi theo từng nhóm, theo dõi quyền hiệu lực và xử lý tài khoản/đường đăng nhập cũ theo kế hoạch.
+1. Inventory applications, account sources, credentials, permissions, and owners.
+2. Design namespaces and identity mapping; handle duplicates and link accounts with evidence.
+3. Integrate sign-in for a pilot scope, testing sessions and protocol bindings.
+4. Identify permissions remaining in applications, centrally governed permissions, and corresponding enforcement paths.
+5. Synchronize lifecycle, including revocation and connector error handling, not just account creation.
+6. Test freshness, caching, failover, recovery, and emergency administrative access.
+7. Cut over in batches, monitoring effective permissions and handling legacy accounts/sign-in paths per plan.
 
-Không nhập hàng loạt tài khoản rồi ghép theo email mà không xem xét xung đột và namespace. Không giữ đường đăng nhập cũ có mật khẩu yếu hoạt động vô thời hạn bên cạnh MFA mới; nếu còn đường tương thích, cần xác định phạm vi, thời hạn và mức bảo vệ của nó.
+Do not bulk-import accounts and match by email without examining conflicts and namespaces. Do not keep legacy weak-password sign-in paths active indefinitely alongside new MFA; if a compatibility path remains, define its scope, lifetime, and protection level.
 
-Các tích hợp có thể dùng giao thức như OIDC/SAML cho federation hoặc cơ chế provisioning như SCIM khi hệ thống hỗ trợ. Mỗi cơ chế phục vụ một phần bài toán; việc tích hợp một giao thức không chứng minh toàn bộ vòng đời IAM đã hoàn tất.
+Integrations may use protocols like OIDC/SAML for federation or provisioning mechanisms like SCIM when supported. Each mechanism solves part of the problem; integrating a protocol does not prove the entire IAM lifecycle is complete.
 
-## 14. Các câu hỏi cần trả lời khi đánh giá thiết kế
+## 14. Questions to answer during design review
 
-| Câu hỏi | Vì sao cần trả lời |
+| Question | Why it must be answered |
 | --- | --- |
-| Nguồn có thẩm quyền cho từng thuộc tính là gì? | Tránh dữ liệu xung đột và cấp quyền từ nguồn không đáng tin |
-| Điều gì được tập trung, điều gì vẫn do miền ứng dụng sở hữu? | Tránh khoảng trống trách nhiệm hoặc ôm quá nhiều quyền vào một nơi |
-| PEP nằm ở những đường truy cập nào? | Tránh API nội bộ, batch hoặc đường dữ liệu đi vòng kiểm soát |
-| Token/claim/policy có thể cũ tối đa bao lâu? | Đánh giá cửa sổ thu hồi và rủi ro cache |
-| Khi IdP/PDP/nguồn thuộc tính lỗi, từng thao tác sẽ ra sao? | Bảo đảm chế độ suy giảm có điều kiện rõ ràng |
-| Ai có thể sửa trust hoặc cấp đặc quyền? | Kiểm soát phạm vi ảnh hưởng của tài khoản quản trị |
-| Bằng chứng thu hồi tại ứng dụng là gì? | Phân biệt thay đổi đã gửi với quyền đã mất hiệu lực |
-| Phục hồi có làm sống lại tài khoản hoặc quyền cũ không? | Kiểm tra tính đúng của trạng thái sau sự cố |
-| Mỗi ứng dụng thật sự cần nhận thuộc tính nào? | Hạn chế dữ liệu danh tính lan rộng |
+| What is the authoritative source for each attribute? | Avoid conflicting data and granting access from untrusted sources |
+| What is centralized, and what remains owned by application domains? | Avoid responsibility gaps or concentrating too much power in one place |
+| Which access paths have PEPs? | Avoid internal APIs, batches, or data paths bypassing controls |
+| How stale can tokens/claims/policies be at most? | Assess revocation windows and cache risks |
+| When IdP/PDP/attribute source fails, what happens to each operation? | Ensure clearly conditioned degraded modes |
+| Who can modify trust or grant privileges? | Control blast radius of admin accounts |
+| What is the evidence of revocation at the application? | Distinguish sent changes from invalidated permissions |
+| Does recovery resurrect old accounts or permissions? | Verify state correctness after incidents |
+| Which attributes does each application truly need to receive? | Limit sprawling identity data |
 
-Centralized IAM mang lại khả năng quản trị danh tính và vòng đời truy cập nhất quán khi trách nhiệm và ranh giới được thiết kế rõ. Hiệu quả của kiến trúc nằm ở việc mỗi ứng dụng tin đúng nguồn, thực thi đúng quyền và phản ánh đúng thay đổi vòng đời, đồng thời nền tảng trung tâm được bảo vệ và vận hành tương xứng với phạm vi ảnh hưởng của nó.
+Centralized IAM provides consistent identity governance and access lifecycle management when responsibilities and boundaries are clearly designed. The architecture's effectiveness lies in each application trusting the right sources, enforcing the right permissions, and reflecting lifecycle changes accurately, while the central platform is protected and operated commensurately with its blast radius.

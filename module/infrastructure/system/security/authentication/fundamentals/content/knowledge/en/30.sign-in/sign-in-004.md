@@ -1,149 +1,149 @@
 # Successful login
 
-## 1. Successful login là gì?
+## 1. What is a successful login?
 
-**Successful login (đăng nhập thành công)** là kết quả của một quy trình trong đó hệ thống đã xác minh bằng chứng xác thực của người dùng, xác định đúng principal, áp dụng các kiểm tra trạng thái và chính sách cần thiết, rồi thiết lập hoặc tiếp tục một phiên làm việc có phạm vi rõ ràng.
+A **successful login** is the outcome of a workflow in which the system has verified a user's authentication proof, identified the correct principal, enforced required state and policy checks, and established or continued a clearly scoped session.
 
-Một màn hình hiển thị “Đăng nhập thành công” chưa đủ để chứng minh hệ thống đã hoàn tất đúng quy trình. Ở phía server, thành công phải có nghĩa là credential hoặc authentication response đã được xác minh, tài khoản được phép đăng nhập, kết quả được gắn với đúng client/session và trạng thái phiên được tạo an toàn.
+Merely displaying “Login successful” on a screen is insufficient to prove the system completed the workflow properly. On the server side, success must mean the credential or authentication response has been verified, the account is permitted to sign in, the result is bound to the right client/session, and session state was created securely.
 
-Ví dụ: người dùng đăng nhập cổng doanh nghiệp bằng passkey. Server xác minh challenge, origin, RP ID, chữ ký và trạng thái credential; kiểm tra tài khoản còn hoạt động; tạo session ID mới; lưu auth context; phát cookie phiên an toàn; rồi chuyển người dùng tới trang đích đã được kiểm tra. Chỉ sau các bước đó, ứng dụng mới có thể coi lần đăng nhập là thành công.
+For example: a user signs into an enterprise portal using a passkey. The server verifies the challenge, origin, RP ID, signature, and credential status; checks that the account is active; generates a fresh session ID; stores the auth context; issues a secure session cookie; and redirects the user to a validated destination page. Only after these steps may the application treat the login as successful.
 
-Trong module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, successful login là điểm nối giữa credential, MFA/passkey, identity, session, token và authorization. Kết quả xác thực cần được quản lý như một sự kiện bảo mật có thể truy vết, hết hạn và thu hồi.
+In the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, successful login bridges credentials, MFA/passkeys, identity, sessions, tokens, and authorization. Authentication outcomes must be managed as security events that are traceable, expirable, and revocable.
 
-## 2. Phân biệt xác thực thành công với truy cập được phép
+## 2. Distinguishing successful authentication from permitted access
 
-Authentication và authorization trả lời hai câu hỏi khác nhau:
+Authentication and authorization answer two different questions:
 
-| Giai đoạn | Câu hỏi | Ví dụ |
+| Stage | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Người đang trình credential có chứng minh được quyền kiểm soát phương thức đã đăng ký không? | Passkey assertion hợp lệ cho tài khoản. |
-| **Account/policy checks** | Tài khoản và ngữ cảnh có được phép tạo phiên không? | Tài khoản không bị khóa, tenant còn hoạt động. |
-| **Session establishment** | Server đã tạo trạng thái phiên an toàn chưa? | Session ID mới, cookie Secure/HttpOnly. |
-| **Authorization** | Chủ thể có được phép thực hiện hành động trên tài nguyên cụ thể không? | Có quyền xem báo cáo của tenant hiện tại. |
+| **Authentication** | Has the presenter of the credential proven control over the registered method? | Valid passkey assertion for the account. |
+| **Account/policy checks** | Are the account and context permitted to establish a session? | Account not locked, tenant still active. |
+| **Session establishment** | Has the server created secure session state? | Fresh session ID, Secure/HttpOnly cookie. |
+| **Authorization** | Is the principal permitted to perform the action on a specific resource? | Permitted to view reports for the current tenant. |
 
-Người dùng có thể đăng nhập thành công nhưng không có quyền truy cập một chức năng cụ thể. Ví dụ, nhân viên đã xác thực đúng nhưng không có role hoặc scope để quản lý người dùng. Ngược lại, giao diện ẩn nút quản trị không có nghĩa API đã thực thi authorization.
+A user can sign in successfully yet lack permission to access a particular feature. For instance, an employee authenticates properly but lacks the role or scope to manage users. Conversely, hiding an admin button in the UI does not mean the API enforces authorization.
 
-**Không cấp quyền quản trị chỉ vì login thành công.** Hệ thống phải đánh giá role, scope, tenant, resource ownership và policy ở mỗi thao tác cần bảo vệ.
+**Never grant administrative privileges solely because login succeeded.** The system must evaluate roles, scopes, tenants, resource ownership, and policies on every protected operation.
 
-## 3. Các điều kiện để kết luận login thành công
+## 3. Conditions for concluding a login succeeded
 
-Một quy trình đăng nhập thường cần kiểm tra:
+A sign-in workflow typically needs to verify:
 
-1. **Bằng chứng xác thực hợp lệ:** password hash khớp, OTP hợp lệ, passkey assertion hợp lệ, certificate được tin cậy hoặc authentication response từ IdP đã được xác minh.
-2. **Ràng buộc đúng flow:** challenge, nonce, state, PKCE hoặc request correlation gắn với phiên đăng nhập đang chờ.
-3. **Đúng principal:** credential được liên kết với đúng tài khoản, issuer, subject và tenant.
-4. **Credential còn hiệu lực:** không bị thu hồi, hết hạn, tạm khóa hoặc thay thế.
-5. **Tài khoản đủ điều kiện:** không bị disable, suspended hoặc yêu cầu bước xử lý bổ sung.
-6. **Policy được đáp ứng:** mức assurance, MFA, thiết bị, rủi ro và yêu cầu xác thực gần đây phù hợp.
-7. **Session được tạo an toàn:** session ID mới, trạng thái phía server được lưu và cookie/token được phát theo đúng cơ chế.
-8. **Kết quả được ghi nhận:** audit event không chứa secret, token hoặc dữ liệu xác thực thô.
+1. **Valid authentication proof:** matching password hash, valid OTP, valid passkey assertion, trusted certificate, or verified IdP authentication response.
+2. **Proper flow binding:** challenge, nonce, state, PKCE, or request correlation bound to the pending sign-in flow.
+3. **Correct principal:** credential linked to the right account, issuer, subject, and tenant.
+4. **Valid credential:** not revoked, expired, suspended, or superseded.
+5. **Eligible account:** not disabled, suspended, or requiring additional remediation steps.
+6. **Policy satisfied:** required assurance level, MFA, device, risk, and recency requirements met.
+7. **Session securely created:** fresh session ID, server-side state persisted, and cookie/token issued via the proper mechanism.
+8. **Outcome recorded:** audit event free of secrets, tokens, or raw authentication material.
 
-Không phải mọi ứng dụng đều có cùng bước kiểm tra, nhưng quyết định thành công phải được thực hiện ở server dựa trên bằng chứng đã xác minh. Client không thể tự đặt cờ `authenticated=true` trong request để tạo phiên.
+Not every application runs the exact same checks, yet the success decision must be made on the server based on verified proof. The client cannot set an `authenticated=true` flag in a request to establish a session.
 
-## 4. Luồng successful login tổng quát
+## 4. General successful login flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as Browser / Client
     participant A as Authentication service
     participant P as Policy / Account service
     participant S as Session store
-    U->>C: Gửi credential hoặc hoàn tất challenge
+    U->>C: Submit credential or complete challenge
     C->>A: Authentication response
-    A->>A: Xác minh credential, challenge và flow
-    A->>P: Kiểm tra principal, account và policy
-    P-->>A: Cho phép tạo session
-    A->>S: Tạo session ID mới + auth context
-    S-->>A: Session được lưu
-    A-->>C: Set-Cookie hoặc token response
-    C-->>U: Điều hướng tới trang đích hợp lệ
+    A->>A: Verify credential, challenge, and flow
+    A->>P: Check principal, account, and policy
+    P-->>A: Allow session creation
+    A->>S: Create fresh session ID + auth context
+    S-->>A: Session persisted
+    A-->>C: Set-Cookie or token response
+    C-->>U: Navigate to valid destination page
 ~~~
 
-Luồng thực tế có thể khác theo password login, WebAuthn, OIDC, SAML hoặc client native. Tuy nhiên, nguyên tắc chung là chỉ phát hành session/token sau khi xác minh xong bằng chứng và các điều kiện bắt buộc.
+Actual flows vary across password login, WebAuthn, OIDC, SAML, or native clients. Nevertheless, the universal rule is to issue sessions/tokens only after verifying proof and mandatory conditions.
 
-Nếu session store không ghi được hoặc policy service không trả được quyết định cần thiết, hệ thống không nên hiển thị thành công rồi để client tiếp tục với trạng thái không nhất quán. Với hệ thống nhạy cảm, hãy fail closed và cho người dùng thử lại sau khi dịch vụ phục hồi.
+If the session store fails to write or the policy service cannot return a required decision, the system should not display success and let the client proceed in an inconsistent state. For sensitive systems, fail closed and let the user retry once services recover.
 
-## 5. Xác minh credential trước khi tạo phiên
+## 5. Verifying credentials before creating a session
 
 ### 5.1. Password
 
-Với password, server tra tài khoản theo định danh đã chuẩn hóa theo policy, lấy password verifier và so sánh bằng password hashing scheme phù hợp như Argon2id, scrypt hoặc một cấu hình bcrypt được duy trì. Không lưu mật khẩu plaintext và không so sánh bằng cách tự viết thuật toán hash.
+For passwords, the server looks up the account using the policy-normalized identifier, retrieves the password verifier, and compares via an appropriate password hashing scheme such as Argon2id, scrypt, or a maintained bcrypt configuration. Never store plaintext passwords and never compare using custom-written hash logic.
 
-Khi password đúng, server vẫn phải kiểm tra:
+When the password is correct, the server must still verify:
 
-- Tài khoản có đang hoạt động không.
-- Có yêu cầu MFA hoặc step-up không.
-- Password có bị yêu cầu đổi do chính sách hoặc sự cố không.
-- Có dấu hiệu credential stuffing, brute force hoặc đăng nhập bất thường không.
-- Có phải luồng đăng nhập được bắt đầu từ browser/session hợp lệ không.
+- Whether the account is active.
+- Whether MFA or step-up is required.
+- Whether a password change is required due to policy or an incident.
+- Whether there are signs of credential stuffing, brute force, or anomalous sign-in.
+- Whether the login flow originated from a valid browser/session.
 
-Password đúng chỉ xác minh một yếu tố knowledge. Nếu policy yêu cầu MFA, chưa được kết luận login thành công cho tới khi factor bổ sung cũng được xác minh.
+A correct password only proves one knowledge factor. If policy requires MFA, the login cannot be considered successful until the additional factor is also verified.
 
 ### 5.2. OTP/MFA
 
-Với TOTP, server kiểm tra mã dựa trên secret đã đăng ký và cửa sổ thời gian cho phép. Với push approval hoặc security key, server xác minh phản hồi theo giao thức tương ứng.
+For TOTP, the server validates the code against the registered secret and allowed time window. For push approvals or security keys, the server verifies the response per the corresponding protocol.
 
-Mã OTP cần được kiểm soát replay: sau khi một mã được chấp nhận, không nên chấp nhận lại cùng mã trong cùng cửa sổ theo policy. Challenge push cần gắn với đúng lần đăng nhập, tránh chấp thuận nhầm prompt hoặc bị fatigue attack.
+OTP codes need replay protection: once a code is accepted, it should not be accepted again within the same window per policy. Push challenges must be bound to the exact login attempt to prevent mistaken prompt approvals or fatigue attacks.
 
-MFA thành công chỉ khi tất cả yếu tố bắt buộc đã được xác minh. Ghi nhận chính xác phương thức đã dùng và mức assurance; không gộp mọi loại OTP, push, passkey và security key thành cùng một mức bảo đảm.
+MFA succeeds only when all mandatory factors are verified. Record the exact method used and assurance level; do not lump all OTPs, pushes, passkeys, and security keys into one identical assurance level.
 
 ### 5.3. Passkey/WebAuthn
 
-Với passkey, server cần xác minh challenge, origin, RP ID hash, credential ID, chữ ký assertion và các cờ user presence/user verification theo policy. Credential phải thuộc đúng tài khoản và còn trạng thái Active.
+For passkeys, the server must verify the challenge, origin, RP ID hash, credential ID, assertion signature, and user presence/user verification flags per policy. The credential must belong to the right account and remain Active.
 
-Không coi việc browser trả về một object WebAuthn là bằng chứng thành công. Server phải xác minh dữ liệu đã ký bằng public key đã đăng ký và bảo đảm challenge chưa dùng, chưa hết hạn, gắn với đúng flow.
+Do not treat the browser returning a WebAuthn object as proof of success. The server must verify the signed data against the registered public key and ensure the challenge is unused, unexpired, and bound to the right flow.
 
 ### 5.4. Federation
 
-Với OIDC hoặc SAML, ứng dụng không tự tin vào việc browser được chuyển hướng về callback. RP/SP phải xác minh chữ ký, issuer, audience, thời hạn, nonce/state hoặc request correlation và các điều kiện của giao thức trước khi tạo local session.
+For OIDC or SAML, the application must not blindly trust that the browser was redirected back to the callback. The RP/SP must verify signature, issuer, audience, expiry, nonce/state or request correlation, and protocol conditions before creating a local session.
 
-ID Token OIDC là bằng chứng authentication dành cho client theo OIDC; access token dành cho resource server. Không dùng ID Token thay access token để gọi API.
+An OIDC ID Token is authentication proof intended for the client per OIDC; access tokens are for resource servers. Never use an ID Token in place of an access token to call APIs.
 
-## 6. Xác định principal và liên kết danh tính
+## 6. Resolving the principal and identity linking
 
-Sau khi credential được xác minh, hệ thống phải ánh xạ kết quả sang một principal nội bộ ổn định. Trong federation, định danh an toàn thường là cặp issuer và subject, không chỉ là email hoặc display name.
+Once credentials are verified, the system must map the outcome to a stable internal principal. In federation, the safe identifier is generally the `issuer` and `subject` pair, not merely email or display name.
 
-Các điểm cần kiểm tra:
+Checkpoints:
 
-- Credential thuộc đúng account record.
-- Issuer là nguồn danh tính đã được cấu hình tin cậy.
-- Subject được liên kết với đúng tài khoản nội bộ và tenant.
-- Không tự động ghép hai tài khoản chỉ vì email giống nhau nếu chưa có quy trình account linking an toàn.
-- Tài khoản không bị xóa, khóa hoặc đánh dấu cần xử lý.
-- Thông tin profile được cập nhật theo chính sách nguồn dữ liệu, không dùng profile claim làm quyền truy cập.
+- Credential belongs to the right account record.
+- Issuer is a configured trusted identity source.
+- Subject is linked to the correct internal account and tenant.
+- Do not automatically merge two accounts solely because emails match without a secure account-linking workflow.
+- Account is not deleted, locked, or flagged for remediation.
+- Profile info is updated per data-source policy; never treat profile claims as access permissions.
 
-Ví dụ: cùng một địa chỉ email có thể xuất hiện ở hai IdP hoặc hai tenant. Nếu hệ thống chỉ dùng email để xác định principal, người dùng có thể bị liên kết nhầm tài khoản. Cặp issuer/subject và quy tắc linking rõ ràng giúp tránh nhầm danh tính.
+Example: the same email address can appear across two IdPs or two tenants. If the system uses only email to resolve the principal, users may be linked to the wrong account. The `issuer/subject` pair and clear linking rules prevent identity confusion.
 
-## 7. Tạo session mới sau đăng nhập
+## 7. Creating a fresh session after login
 
-Sau khi xác minh thành công, ứng dụng web thường tạo session mới ở server và phát một session cookie cho browser.
+Upon successful verification, web applications typically create a new server-side session and issue a session cookie to the browser.
 
-Các yêu cầu quan trọng:
+Essential requirements:
 
-- Tạo session ID ngẫu nhiên bằng CSPRNG, đủ entropy và không suy ra từ user ID hoặc timestamp.
-- **Xoay session ID sau authentication** để giảm session fixation.
-- Vô hiệu hóa session ID trước đăng nhập nếu flow yêu cầu thay thế.
-- Lưu session ở server-side store hoặc dùng cơ chế token được thiết kế phù hợp.
-- Gắn principal, tenant, authentication time, assurance và factor đã dùng vào auth context.
-- Đặt idle timeout và absolute timeout theo mức rủi ro.
-- Có cơ chế revoke session khi logout, đổi credential hoặc phát hiện chiếm tài khoản.
+- Generate the session ID randomly using a CSPRNG with sufficient entropy, never derived from user ID or timestamp.
+- **Rotate the session ID after authentication** to mitigate session fixation.
+- Invalidate the pre-login session ID if the flow requires replacement.
+- Store sessions in a server-side store or use a properly designed token mechanism.
+- Attach principal, tenant, authentication time, assurance, and factors used to the auth context.
+- Set idle and absolute timeouts commensurate with risk.
+- Support session revocation on logout, credential changes, or detected takeover.
 
-Ví dụ cookie phiên:
+Example session cookie:
 
 ~~~http
 Set-Cookie: __Host-SessionID=opaque-random-session-id; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-`Secure` yêu cầu browser chỉ gửi cookie qua kênh an toàn; `HttpOnly` ngăn JavaScript thông thường đọc cookie; `SameSite` hạn chế một số request cross-site. Cookie cần host-only scope phù hợp; prefix `__Host-` yêu cầu Secure, Path=/ và không có Domain trên browser hỗ trợ prefix.
+`Secure` instructs the browser to send the cookie only over secure channels; `HttpOnly` prevents ordinary JavaScript from reading it; `SameSite` restricts certain cross-site requests. Cookies need appropriate host-only scoping; the `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute in supporting browsers.
 
-Không đưa session ID vào URL, query string, log hoặc analytics. Cookie chỉ là phương tiện mang session identifier; server vẫn phải kiểm tra trạng thái session ở mỗi request được bảo vệ.
+Never place session IDs in URLs, query strings, logs, or analytics. The cookie is merely a carrier for the session identifier; the server must still validate session state on every protected request.
 
-## 8. Auth context: ghi nhận cách người dùng đã đăng nhập
+## 8. Auth context: recording how the user signed in
 
-Một lần đăng nhập thành công không chỉ cần biết principal là ai. Hệ thống còn cần biết lần xác thực diễn ra khi nào và bằng phương thức nào để áp dụng policy về freshness và assurance.
+A successful login needs to know more than just who the principal is. The system also needs to know when authentication occurred and by what method in order to enforce freshness and assurance policies.
 
-Ví dụ session context:
+Example session context:
 
 ~~~json
 {
@@ -158,23 +158,23 @@ Ví dụ session context:
 }
 ~~~
 
-Đây là schema ứng dụng minh họa, không phải định dạng chuẩn. Chỉ lưu các thuộc tính có nguồn đáng tin và cần cho policy:
+This is an illustrative application schema, not a standard format. Store only attributes from trusted sources needed for policy:
 
-- `authTime`: thời điểm xác thực thực sự đã được xác minh.
-- `amr`: phương thức authentication đã dùng theo profile/issuer.
-- `acr` hoặc assurance: mức/ngữ cảnh xác thực do issuer hoặc hệ thống xác nhận.
-- `credentialRef`: tham chiếu credential đã sử dụng nếu cần điều tra/thu hồi.
-- `sessionVersion`: hỗ trợ vô hiệu hóa session cũ.
+- `authTime`: timestamp when authentication was genuinely verified.
+- `amr`: authentication methods used per profile/issuer.
+- `acr` or assurance: authentication level/context attested by the issuer or system.
+- `credentialRef`: reference to the credential used for investigation/revocation.
+- `sessionVersion`: supports invalidating older sessions.
 
-Không cập nhật `authTime` khi chỉ refresh token, tải trang, gia hạn cookie hoặc có hoạt động người dùng thông thường. Những sự kiện này không chứng minh người dùng vừa xác thực lại.
+Do not update `authTime` simply on token refresh, page load, cookie renewal, or ordinary user activity. Those events do not prove the user just re-authenticated.
 
-## 9. Trả kết quả thành công cho client
+## 9. Returning the success result to the client
 
-Phản hồi cần phù hợp với loại client:
+Responses must match the client type:
 
 ### 9.1. Browser session
 
-Với ứng dụng web dùng session cookie, server phát `Set-Cookie` và chuyển hướng tới trang đích hợp lệ. Không gửi session ID trong response body hoặc URL.
+For web apps using session cookies, the server sets `Set-Cookie` and redirects to a validated destination page. Never send the session ID in the response body or URL.
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -184,59 +184,59 @@ Cache-Control: no-store
 Pragma: no-cache
 ~~~
 
-`Location` phải được xác định từ route nội bộ hoặc redirect URI đã allowlist. Không phản chiếu tham số `returnUrl` tùy ý từ request vì có thể tạo open redirect.
+`Location` must come from an internal route or an allowlisted redirect URI. Never reflect an arbitrary `returnUrl` parameter from the request, as it can introduce an open redirect.
 
 ### 9.2. OAuth/OIDC client
 
-Trong Authorization Code Flow, đăng nhập tại OP thường trả authorization code về redirect URI đã đăng ký. Client đổi code lấy token qua token endpoint, xác minh ID Token theo OIDC và thiết lập session cục bộ nếu là confidential web client.
+In the Authorization Code Flow, login at the OP typically returns an authorization code to the registered redirect URI. The client exchanges the code for tokens at the token endpoint, verifies the ID Token per OIDC, and establishes a local session if it is a confidential web client.
 
-Không trả access token hoặc refresh token vào URL fragment/query của trang web thông thường. Với public client, dùng Authorization Code + PKCE; bảo vệ token theo nền tảng và không nhúng client secret vào ứng dụng native/browser.
+Never return access tokens or refresh tokens in URL fragments/queries of ordinary web pages. For public clients, use Authorization Code + PKCE; protect tokens per platform and never embed client secrets in native/browser apps.
 
-### 9.3. API hoặc native client
+### 9.3. API or native client
 
-API có thể trả token theo giao thức đã thỏa thuận. Native client cần lưu token trong secure storage của nền tảng, hạn chế thời gian sống và bảo vệ refresh token. Không ghi token vào console, crash report, clipboard hoặc log HTTP.
+APIs may return tokens per the agreed protocol. Native clients must store tokens in platform secure storage, bound lifetimes, and protect refresh tokens. Never write tokens to console logs, crash reports, clipboards, or HTTP logs.
 
-## 10. Điều hướng sau đăng nhập
+## 10. Post-login navigation
 
-Sau khi thành công, ứng dụng thường chuyển người dùng tới trang họ yêu cầu trước đó hoặc trang mặc định. Redirect phải được kiểm soát:
+Upon success, applications commonly direct users to their previously requested page or a default page. Redirects must be controlled:
 
-- Chỉ chấp nhận đường dẫn nội bộ hoặc URI đã đăng ký.
-- Chuẩn hóa và kiểm tra host, scheme, path theo allowlist.
-- Không cho phép scheme không mong muốn hoặc host ngoài danh sách.
-- Ràng buộc return target với login transaction/state để tránh thay đổi giữa các bước.
-- Không dùng thông tin redirect để quyết định principal hoặc quyền.
+- Accept only internal paths or registered URIs.
+- Normalize and validate host, scheme, and path against an allowlist.
+- Disallow unexpected schemes or unlisted hosts.
+- Bind the return target to the login transaction/state to prevent tampering between steps.
+- Never use redirect data to determine principal or permissions.
 
-Nếu người dùng mở một trang cần đăng nhập, ứng dụng có thể lưu đường dẫn đích trong session login transaction. Sau khi authentication thành công, server kiểm tra lại route và authorization trước khi điều hướng. Người dùng không được tự động cấp quyền chỉ vì họ đã yêu cầu một URL.
+If a user opens a page requiring login, the application can store the target path inside the login transaction session. After authentication succeeds, the server re-validates the route and authorization before redirecting. Users must not automatically gain permissions just because they requested a URL.
 
-## 11. Phản hồi lỗi và tránh account enumeration
+## 11. Error responses and preventing account enumeration
 
-Thông báo đăng nhập nên cung cấp đủ thông tin để người dùng khắc phục nhưng không tiết lộ trạng thái tài khoản cho attacker.
+Login messages should give users enough guidance to recover without disclosing account states to attackers.
 
-Ví dụ, khi username không tồn tại hoặc password sai, có thể dùng phản hồi chung như “Thông tin đăng nhập không hợp lệ”. Tránh thông báo phân biệt “email không tồn tại”, “mật khẩu sai”, “tài khoản có MFA” nếu những khác biệt đó cho phép enumeration.
+For instance, when a username does not exist or a password is wrong, use a generic response like “Invalid login credentials.” Avoid distinguishing “email does not exist”, “wrong password”, or “account has MFA” if those differences allow enumeration.
 
-Tuy nhiên, sau khi đã xác minh danh tính trong một kênh đáng tin, ứng dụng có thể hiển thị hướng dẫn cụ thể hơn, ví dụ tài khoản cần đổi password hoặc liên hệ quản trị viên. Cần phân biệt phản hồi trước và sau authentication.
+However, once identity is verified over a trusted channel, the application can display more specific guidance, such as requiring a password change or contacting an administrator. Distinguish pre-authentication and post-authentication responses.
 
-Các lỗi như credential sai, account disabled, factor revoked, challenge hết hạn hoặc policy từ chối cần được ghi nhận nội bộ với mã lý do phù hợp, nhưng không đưa chi tiết nhạy cảm ra client.
+Failures such as invalid credential, account disabled, factor revoked, expired challenge, or policy denial should be logged internally with appropriate reason codes, without exposing sensitive details to the client.
 
-## 12. Kiểm soát sau khi xác thực thành công
+## 12. Controls after successful authentication
 
-Login thành công không có nghĩa bỏ qua giám sát. Ngay sau khi tạo session, hệ thống có thể:
+A successful login does not mean skipping monitoring. Immediately after creating a session, the system can:
 
-- Gửi thông báo đăng nhập mới nếu policy yêu cầu.
-- Ghi nhận thiết bị và vị trí ở mức tín hiệu rủi ro, không coi IP là bằng chứng danh tính.
-- Kiểm tra đăng nhập bất thường hoặc hành vi credential stuffing.
-- Yêu cầu đổi password nếu có bằng chứng password bị lộ.
-- Áp dụng hạn chế tạm thời hoặc step-up trước hành động nhạy cảm.
-- Cập nhật `lastLoginAt` hoặc lịch sử đăng nhập theo chính sách.
-- Cấp session assurance phù hợp với factor thực tế.
+- Send a new-login notification if required by policy.
+- Record device and location as risk signals, without treating IP as proof of identity.
+- Check for anomalous logins or credential stuffing behavior.
+- Require a password change if there is evidence the password was breached.
+- Apply temporary restrictions or step-up before sensitive actions.
+- Update `lastLoginAt` or login history per policy.
+- Assign session assurance matching the actual factors used.
 
-Không nên tự động tin thiết bị chỉ vì nó vừa đăng nhập thành công. Device trust cần quy trình đăng ký và đánh giá riêng.
+Do not automatically trust a device merely because it just completed a successful login. Device trust requires separate enrollment and evaluation.
 
-## 13. Audit event cho successful login
+## 13. Audit events for successful login
 
-Audit event cần giúp trả lời: ai đăng nhập, lúc nào, qua phương thức nào, vào tenant/client nào và quyết định dựa trên policy nào.
+Audit events should answer: who signed in, when, via which method, into which tenant/client, and under which policy decision.
 
-Ví dụ event khái niệm:
+Conceptual event example:
 
 ~~~json
 {
@@ -254,45 +254,45 @@ Ví dụ event khái niệm:
 }
 ~~~
 
-Không ghi password, OTP, private key, assertion thô, session cookie, access token hoặc refresh token. IP address, user agent và thông tin thiết bị cũng cần được giới hạn theo mục đích, quyền truy cập và retention policy.
+Never log passwords, OTPs, private keys, raw assertions, session cookies, access tokens, or refresh tokens. IP addresses, user agents, and device details must also be limited by purpose, access control, and retention policy.
 
-Tách audit event khỏi application debug log. Audit cần kiểm soát tính toàn vẹn, quyền truy cập, thời hạn lưu giữ và khả năng truy vấn khi điều tra sự cố.
+Separate audit events from application debug logs. Audit logs require integrity controls, access controls, retention periods, and queryability during incident investigations.
 
-## 14. Mối đe dọa sau login và biện pháp bảo vệ
+## 14. Post-login threats and defenses
 
-| Mối đe dọa | Tác động | Kiểm soát |
+| Threat | Impact | Control |
 | --- | --- | --- |
-| Session fixation | Attacker tiếp tục dùng session ID được biết trước đăng nhập. | Xoay session ID sau authentication và vô hiệu hóa ID cũ. |
-| Session theft | Attacker dùng cookie/token bị đánh cắp. | TLS, Secure/HttpOnly, bảo vệ thiết bị, session expiry/revoke và phát hiện bất thường. |
-| Login CSRF | Nạn nhân bị đăng nhập vào tài khoản của attacker. | State/CSRF protection, ràng buộc login transaction và kiểm tra flow. |
-| Open redirect | Người dùng bị chuyển tới website giả sau login. | Redirect allowlist và kiểm tra scheme/host/path. |
-| Account enumeration | Attacker xác định tài khoản tồn tại. | Thông báo chung, rate limit và phản hồi có thời gian hợp lý. |
-| Token leakage | Token bị lộ qua URL, log hoặc storage yếu. | Không đưa token vào URL/log; secure storage và TTL phù hợp. |
-| Stale authentication context | Session cũ được coi là mới hoặc mạnh hơn thực tế. | Lưu auth time/assurance riêng, re-authentication và step-up. |
-| Account linking confusion | Danh tính từ issuer khác bị gắn nhầm tài khoản. | Dùng issuer + subject và quy trình linking có xác minh. |
-| Race condition | Hai flow cùng tạo hoặc thay thế session không nhất quán. | Transaction, versioning, idempotency và session state rõ. |
+| Session fixation | Attacker continues using a session ID known before login. | Rotate session ID after authentication and invalidate old ID. |
+| Session theft | Attacker uses stolen cookie/token. | TLS, Secure/HttpOnly, device protection, session expiry/revocation, and anomaly detection. |
+| Login CSRF | Victim is logged into the attacker's account. | State/CSRF protection, login transaction binding, and flow validation. |
+| Open redirect | User is redirected to a phishing site after login. | Redirect allowlist and scheme/host/path validation. |
+| Account enumeration | Attacker determines whether an account exists. | Generic messages, rate limits, and reasonable timing behavior. |
+| Token leakage | Tokens exposed via URLs, logs, or weak storage. | Keep tokens out of URLs/logs; secure storage and proper TTL. |
+| Stale authentication context | Old session treated as fresh or stronger than reality. | Store auth time/assurance separately; re-authentication and step-up. |
+| Account linking confusion | Identity from another issuer linked to wrong account. | Use `issuer + subject` and verified linking flows. |
+| Race condition | Two flows concurrently create or overwrite sessions inconsistently. | Transactions, versioning, idempotency, and clear session state. |
 
-## 15. Login transaction và chống nhầm luồng
+## 15. Login transactions and preventing flow confusion
 
-Một login transaction nên có định danh ngẫu nhiên, thời hạn ngắn và trạng thái rõ. Nó liên kết browser/session bắt đầu đăng nhập với callback hoặc credential response cuối cùng.
+A login transaction should have a random identifier, short lifetime, and explicit state. It links the browser/session that started login with the final callback or credential response.
 
-Các trường khái niệm:
+Conceptual fields:
 
 - Transaction ID.
 - Browser/session binding.
-- Principal hoặc account hint nếu đã có.
-- Client ID, redirect target và tenant.
-- State, nonce, PKCE verifier/challenge khi giao thức cần.
-- Challenge WebAuthn hoặc MFA flow ID.
-- Thời điểm tạo, hết hạn và trạng thái đã dùng.
+- Principal or account hint if already known.
+- Client ID, redirect target, and tenant.
+- State, nonce, PKCE verifier/challenge when required by the protocol.
+- WebAuthn challenge or MFA flow ID.
+- Creation time, expiry, and consumed status.
 
-Mỗi callback chỉ được hoàn tất transaction tương ứng một lần. Nếu transaction đã hết hạn hoặc đã tiêu thụ, từ chối và yêu cầu bắt đầu flow mới. Không cho phép response từ flow A tạo session cho browser/session B.
+Each callback may complete its corresponding transaction only once. If a transaction is expired or already consumed, reject it and require starting a new flow. Never allow a response from flow A to create a session for browser/session B.
 
-Với OIDC, `state` bảo vệ tương quan authorization response; `nonce` ràng buộc ID Token với authentication request; PKCE ràng buộc authorization code với client giữ code verifier. Chúng giải quyết các mục tiêu khác nhau và không nên bỏ một giá trị chỉ vì đã dùng giá trị khác.
+In OIDC, `state` protects authorization response correlation; `nonce` binds the ID Token to the authentication request; PKCE binds the authorization code to the client holding the code verifier. They address different goals and must not be dropped simply because another value is present.
 
-## 16. Ví dụ pseudocode tạo session
+## 16. Pseudocode example for session creation
 
-Đoạn mã sau minh họa các bước phía server sau khi credential đã được xác minh:
+The following snippet illustrates server-side steps after credentials are verified:
 
 ~~~ts
 async function completeLogin(input) {
@@ -343,58 +343,58 @@ async function completeLogin(input) {
 }
 ~~~
 
-Đây là pseudocode, không phải implementation dùng trực tiếp. `consumeOnce` cần nguyên tử; `verifyAuthenticationEvidence` phải dùng verifier phù hợp cho password, WebAuthn, MFA, OIDC hoặc SAML; session ID phải được sinh bằng CSPRNG; cookie phải được phát qua HTTPS với thuộc tính phù hợp. Không ghi session ID hoặc evidence thô vào audit.
+This is pseudocode, not a drop-in implementation. `consumeOnce` must be atomic; `verifyAuthenticationEvidence` must use the proper verifier for password, WebAuthn, MFA, OIDC, or SAML; `sessionId` must be generated by a CSPRNG; cookies must be issued over HTTPS with proper attributes. Never write session IDs or raw evidence into audits.
 
-## 17. Ví dụ: đăng nhập nhân viên bằng passkey
+## 17. Example: employee login with passkey
 
-Một nhân viên truy cập cổng nội bộ:
+An employee accesses the internal portal:
 
-1. Browser mở trang đăng nhập và server tạo login transaction cùng challenge WebAuthn ngẫu nhiên, có thời hạn.
-2. Browser gọi authenticator bằng `navigator.credentials.get()`.
-3. Authenticator xác minh người dùng cục bộ theo policy và ký assertion.
-4. Browser gửi assertion cùng transaction ID về server.
-5. Server kiểm tra transaction còn hiệu lực, challenge chưa dùng, origin/RP ID đúng, credential thuộc nhân viên, chữ ký hợp lệ và cờ UP/UV đáp ứng policy.
-6. Server kiểm tra tài khoản còn hoạt động, đúng tenant và policy login cho phép.
-7. Server tạo session ID mới, lưu principal và auth context, phát cookie `Secure; HttpOnly; SameSite=Lax`.
-8. Server ghi audit event và chuyển người dùng tới trang nội bộ đã allowlist.
+1. The browser opens the login page and the server creates a login transaction with a random, time-limited WebAuthn challenge.
+2. The browser invokes the authenticator via `navigator.credentials.get()`.
+3. The authenticator verifies the user locally per policy and signs the assertion.
+4. The browser sends the assertion and transaction ID back to the server.
+5. The server checks that the transaction is valid, the challenge is unused, origin/RP ID match, the credential belongs to the employee, the signature is valid, and UP/UV flags meet policy.
+6. The server checks that the account is active, matches the tenant, and login policy permits access.
+7. The server generates a fresh session ID, saves principal and auth context, and issues a `Secure; HttpOnly; SameSite=Lax` cookie.
+8. The server writes an audit event and redirects the user to an allowlisted internal page.
 
-Nếu credential vừa bị thu hồi hoặc tài khoản đã bị disable, server từ chối tạo session dù chữ ký assertion vẫn hợp lệ về mặt mật mã. Trạng thái credential và tài khoản là một phần của quyết định login.
+If the credential was just revoked or the account is disabled, the server refuses to create a session even though the assertion signature is cryptographically valid. Credential and account state are part of the login decision.
 
-## 18. Các lỗi triển khai thường gặp
+## 18. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tin client báo login thành công | Attacker có thể tự tạo trạng thái authenticated. | Server tự xác minh bằng chứng và quyết định. |
-| Tạo session trước khi hoàn tất MFA | Session một yếu tố có thể bị dùng để truy cập tài nguyên. | Chỉ cấp session đầy đủ sau mọi factor bắt buộc; nếu cần, dùng pre-auth session giới hạn. |
-| Không xoay session ID sau login | Session fixation. | Tạo ID mới và vô hiệu hóa ID cũ. |
-| Dùng email làm principal duy nhất trong federation | Liên kết nhầm issuer/tenant hoặc email thay đổi. | Dùng issuer + subject ổn định và account linking có xác minh. |
-| Coi login thành công là có quyền mọi chức năng | Authorization bị bỏ qua. | Kiểm tra scope, role, tenant và resource ở server. |
-| Coi refresh token là lần xác thực mới | Auth time và assurance bị nâng sai. | Giữ nguyên auth context trừ khi có re-authentication thực sự. |
-| Redirect tới URL tùy ý | Open redirect/phishing. | Allowlist và ràng buộc return target với login transaction. |
-| Log credential hoặc token | Tạo đường lộ bí mật mới. | Redact và chỉ log metadata cần thiết. |
-| Không kiểm tra credential/account status | Credential đã revoke hoặc tài khoản bị khóa vẫn đăng nhập được. | Kiểm tra registry và account state trước khi tạo session. |
-| Dùng một thông báo lỗi cho mọi giai đoạn mà không audit | Khó điều tra tấn công và lỗi vận hành. | Phản hồi chung cho client, mã lý do chi tiết trong audit có kiểm soát. |
-| Không xử lý callback lặp | Một response có thể tạo nhiều session hoặc side effect. | Login transaction one-time, idempotency và state machine rõ. |
-| Coi cookie tồn tại là session còn hợp lệ | Session đã revoke vẫn được chấp nhận. | Kiểm tra session store/version/status ở server. |
+| Trusting client claims of login success | Attackers can forge authenticated state. | Server verifies proof and decides independently. |
+| Creating session before completing MFA | Single-factor session can access resources. | Issue full session only after all required factors; use restricted pre-auth session if needed. |
+| Not rotating session ID after login | Session fixation. | Generate a new ID and invalidate the old ID. |
+| Using email as sole principal in federation | Mis-linked across issuers/tenants or breaks on email change. | Use stable `issuer + subject` and verified account linking. |
+| Treating successful login as access to all features | Authorization bypassed. | Enforce scope, role, tenant, and resource checks on the server. |
+| Treating token refresh as fresh authentication | Auth time and assurance falsely elevated. | Preserve original auth context unless genuine re-authentication occurs. |
+| Redirecting to arbitrary URLs | Open redirect/phishing. | Allowlist and bind return target to login transaction. |
+| Logging credentials or tokens | Creates new secret exposure path. | Redact and log only needed metadata. |
+| Skipping credential/account status checks | Revoked credentials or locked accounts still sign in. | Check registry and account state prior to session creation. |
+| Using one generic error across stages without audit | Hard to investigate attacks and ops issues. | Generic client response, detailed internal reason codes in controlled audits. |
+| Not handling repeated callbacks | One response can create multiple sessions or side effects. | One-time login transactions, idempotency, and clear state machine. |
+| Treating cookie presence as valid session | Revoked sessions remain accepted. | Check session store/version/status on the server. |
 
-## 19. Checklist xác nhận successful login
+## 19. Successful login verification checklist
 
-Trước khi đưa luồng đăng nhập vào production, hãy kiểm tra:
+Before shipping a sign-in flow to production, verify:
 
-1. Credential hoặc authentication response có được xác minh ở server bằng verifier đúng giao thức không?
-2. Challenge, state, nonce, PKCE và request correlation có được ràng buộc với đúng login transaction không?
-3. Principal có được ánh xạ bằng định danh ổn định, đúng issuer và tenant không?
-4. Credential có còn Active và tài khoản có được phép đăng nhập không?
-5. MFA/step-up có hoàn tất đầy đủ theo policy trước khi cấp session không?
-6. Freshness và assurance có được ghi nhận từ bằng chứng đã xác minh không?
-7. Session ID có được tạo mới bằng CSPRNG và xoay sau authentication không?
-8. Cookie có Secure, HttpOnly, SameSite và phạm vi host/path phù hợp không?
-9. Token có đúng loại, audience, thời hạn và nơi lưu trữ an toàn không?
-10. Redirect sau login có được allowlist và gắn với transaction không?
-11. Authorization có tiếp tục được kiểm tra ở từng API/resource không?
-12. Login transaction có one-time, timeout, chống replay và xử lý callback lặp không?
-13. Audit event có đủ thông tin điều tra mà không ghi secret/token/evidence thô không?
-14. Có thông báo login mới, giám sát bất thường, rate limit và quy trình revoke session không?
-15. Có kiểm thử password sai, MFA thiếu, credential revoked, account disabled, issuer sai, callback replay, session fixation và open redirect không?
+1. Are credentials or authentication responses verified server-side with protocol-appropriate verifiers?
+2. Are challenge, state, nonce, PKCE, and request correlation bound to the right login transaction?
+3. Is the principal mapped using a stable identifier, correct issuer, and tenant?
+4. Is the credential still Active and the account permitted to sign in?
+5. Are MFA/step-up checks fully completed per policy before issuing a session?
+6. Are freshness and assurance recorded from verified evidence?
+7. Is the session ID freshly generated with a CSPRNG and rotated after authentication?
+8. Do cookies have Secure, HttpOnly, SameSite, and appropriate host/path scoping?
+9. Are tokens of the right type, audience, lifetime, and stored securely?
+10. Are post-login redirects allowlisted and bound to the transaction?
+11. Is authorization still enforced on every API/resource?
+12. Are login transactions single-use, timed out, replay-protected, and safe against duplicate callbacks?
+13. Do audit events capture sufficient investigative data without logging secrets/tokens/raw evidence?
+14. Are new-login notifications, anomaly monitoring, rate limiting, and session revocation workflows in place?
+15. Have wrong password, missing MFA, revoked credential, disabled account, wrong issuer, callback replay, session fixation, and open redirect been tested?
 
-**Kết luận:** Successful login chỉ xảy ra khi server xác minh được bằng chứng, ánh xạ đúng principal, kiểm tra credential/tài khoản/policy và tạo session hoặc token an toàn. Authentication thành công không tự cấp mọi quyền; authorization vẫn phải được thực thi trên từng tài nguyên. Session cần ID mới, auth context đáng tin, thời hạn và khả năng thu hồi. Kết quả login nên được audit mà không lưu secret, đồng thời ràng buộc callback và redirect với đúng transaction để chống replay, session fixation và nhầm luồng.
+**Conclusion:** A successful login occurs only when the server verifies proof, maps the right principal, validates credential/account/policy checks, and creates a secure session or token. Successful authentication does not grant unrestricted permissions; authorization must still be enforced per resource. Sessions require fresh IDs, trusted auth context, lifetimes, and revocation capabilities. Login outcomes should be audited without storing secrets, while callbacks and redirects must be bound to the right transaction to prevent replay, session fixation, and flow confusion.

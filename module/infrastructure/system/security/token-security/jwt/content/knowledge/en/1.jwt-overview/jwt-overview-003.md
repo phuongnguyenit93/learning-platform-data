@@ -1,126 +1,126 @@
-# Luồng tin cậy từ cấp phát đến sử dụng và hết hiệu lực
+# Trust Flow from Issuance to Usage and Expiration
 
-## 1. Bài toán: JWT được tin ở thời điểm nào, bởi ai và vì sao?
+## 1. The Problem: When Is a JWT Trusted, by Whom, and Why?
 
-Một hệ thống phân tán có thể dùng **JSON Web Token (JWT)** để chuyển các khẳng định (*claims*) từ dịch vụ phát hành sang API, thông qua một ứng dụng khách. JWT có thể được ký để bảo vệ tính toàn vẹn và cho phép bên nhận xác minh nguồn phát hành theo khóa đáng tin cậy. Tuy nhiên, một token **không được tin chỉ vì có ba đoạn ngăn bởi dấu chấm, giải mã được JSON hay có chữ ký khớp với một khóa bất kỳ**.
+A distributed system may use **JSON Web Token (JWT)** to transfer assertions (*claims*) from an issuing service to an API via a client application. A JWT can be signed to protect integrity and allow the recipient to verify the origin according to a trusted key. However, a token **is not trusted merely because it has three dot-separated segments, decodes as JSON, or has a signature matching an arbitrary key**.
 
-Hãy xét tình huống:
+Consider the scenario:
 
-- Một dịch vụ danh tính cấp JWT cho ứng dụng mua hàng.
-- Ứng dụng chuyển token đến API đơn hàng để xem dữ liệu.
-- API phải xác định token do **issuer được tin cậy** phát hành, **dành cho chính API**, **chưa hết hiệu lực** và **có đủ điều kiện** cho thao tác đang yêu cầu.
-- Sau đó tài khoản có thể bị khóa, phạm vi quyền thay đổi, khóa ký bị luân chuyển, hoặc token đến hạn hết hiệu lực.
+- An identity service issues a JWT to a shopping application.
+- The application sends the token to the orders API to view data.
+- The API must determine that the token was issued by a **trusted issuer**, is **intended for the API itself**, **has not expired**, and **meets the conditions** for the requested operation.
+- Later, the account may be locked, permission scopes may change, the signing key may be rotated, or the token may reach expiration.
 
-Để trả lời “API còn nên tin token này không?”, ta phải nhìn JWT như **một luồng tin cậy có vòng đời**, gồm cả các quyết định **trước khi cấp**, **trong khi token lưu chuyển**, **khi xác minh**, **khi sử dụng claims** và **khi quyền sử dụng kết thúc**.
+To answer "Should the API still trust this token?", we must view JWT as **a trust flow with a lifecycle**, encompassing decisions **before issuance**, **while the token is in transit**, **during verification**, **when using claims**, and **when usage authority ends**.
 
-> **Nguyên tắc xuyên suốt:** JWT mang theo một tập claims có thể được bảo vệ bằng cơ chế mật mã. Quyền tin và quyền sử dụng claims thuộc về **chính sách của bên nhận trong ngữ cảnh cụ thể**, không tự phát sinh từ bản thân chuỗi token.
+> **Overarching Principle:** A JWT carries a set of claims that can be protected by a cryptographic mechanism. The right to trust and use claims belongs to **the recipient's policy in a specific context**, and does not arise automatically from the token string itself.
 
-Nội dung thuộc phạm vi **Security - JSON Web Token (JWT)**, tập trung vào nguyên lý bảo mật chung giữa các hệ thống, không phụ thuộc ngôn ngữ lập trình hay framework.
+This content falls under the **Security - JSON Web Token (JWT)** domain, focusing on general security principles across systems, independent of programming languages or frameworks.
 
-## 2. Những vai trò và ranh giới tin cậy
+## 2. Roles and Trust Boundaries
 
-| Thành phần | Trách nhiệm trong vòng đời | Không được suy diễn |
+| Component | Lifecycle responsibility | Must not be inferred |
 | --- | --- | --- |
-| **Issuer (bên phát hành)** | Kiểm tra điều kiện cấp, quyết định claims, thời hạn, audience và bảo vệ JWT bằng khóa phù hợp | Issuer không tự buộc mọi dịch vụ khác phải chấp nhận token |
-| **Holder (bên giữ token)** | Nhận, lưu giữ an toàn và trình token đến nơi được phép | Holder có token không có nghĩa là holder có quyền sửa claims hoặc tự cấp quyền |
-| **Verifier (bên xác minh)** | Xác minh bảo vệ mật mã, issuer, audience, thời gian, loại token và điều kiện sử dụng | Đọc được payload hoặc xác minh chữ ký đơn lẻ chưa đủ để cho phép truy cập |
-| **Subject (chủ thể)** | Đối tượng mà các claims nói đến, ví dụ một tài khoản hoặc danh tính dịch vụ | Subject không nhất thiết là holder đang trình token |
-| **Nguồn chính sách và trạng thái** | Xác định quyền hiện tại, tình trạng tài khoản, thu hồi và ràng buộc nghiệp vụ | Thông tin nằm trong JWT không tự cập nhật khi nguồn này thay đổi |
+| **Issuer** | Verify issuance conditions, decide claims, expiration, audience, and protect the JWT with an appropriate key | The issuer does not automatically force every other service to accept the token |
+| **Holder** | Receive, store securely, and present the token to permitted destinations | Possessing the token does not mean the holder has the right to alter claims or self-grant permissions |
+| **Verifier** | Verify cryptographic protection, issuer, audience, time, token type, and usage conditions | Reading the payload or verifying a signature alone is not enough to allow access |
+| **Subject** | The entity the claims refer to, such as an account or a service identity | The subject is not necessarily the holder presenting the token |
+| **Policy and state source** | Determine current permissions, account status, revocation, and business constraints | Information inside a JWT does not automatically update when this source changes |
 
-### Hai dòng thông tin khác nhau
+### Two Distinct Information Flows
 
-**Đường đi của token** thường là `issuer → holder → verifier`; bên giữ chuyển token đến API. **Đường hình thành tin cậy** là quy trình mà verifier đã cấu hình issuer, thuật toán, khóa, audience và quy tắc xác minh được phép từ trước.
+**The token path** is typically `issuer → holder → verifier`; the holder forwards the token to the API. **The trust establishment path** is the process by which the verifier has preconfigured permitted issuers, algorithms, keys, audiences, and verification rules.
 
 ```mermaid
 flowchart LR
-    I["Issuer<br/>cấp JWT"] -->|"JWT"| H["Holder<br/>giữ và trình token"]
-    H -->|"Yêu cầu + JWT"| V["Verifier<br/>API nhận token"]
-    T["Cấu hình tin cậy<br/>issuer, khóa, thuật toán, audience"] -.->|"Quy tắc xác minh"| V
-    P["Chính sách / trạng thái hiện tại"] -.->|"Quyền và ràng buộc"| V
-    V --> D{"Xác minh và chính sách đạt?"}
-    D -->|"Có"| A["Cho phép thao tác"]
-    D -->|"Không"| R["Từ chối"]
+    I["Issuer<br/>issues JWT"] -->|"JWT"| H["Holder<br/>holds and presents token"]
+    H -->|"Request + JWT"| V["Verifier<br/>API receiving token"]
+    T["Trust configuration<br/>issuer, keys, algorithms, audience"] -.->|"Verification rules"| V
+    P["Current policy / state"] -.->|"Permissions and constraints"| V
+    V --> D{"Verification and policy pass?"}
+    D -->|"Yes"| A["Allow operation"]
+    D -->|"No"| R["Reject"]
 ```
 
-Điều quan trọng là **verifier không được lấy quyết định tin cậy hoàn toàn từ dữ liệu do chính token tự khai báo**. Claim `iss` hoặc header `kid` có thể hỗ trợ định tuyến đến một tập cấu hình/khóa đã được phê duyệt, nhưng không thể tự cấp quyền tin cậy cho nguồn khóa hoặc thuật toán tùy ý.
+Crucially, **the verifier must not derive trust decisions solely from data self-declared by the token**. The `iss` claim or `kid` header can help route to an approved configuration/key set, but cannot on their own grant trust to an arbitrary key source or algorithm.
 
-## 3. Toàn cảnh vòng đời một JWT
+## 3. Overview of a JWT's Lifecycle
 
-Vòng đời có thể chia thành bảy chặng:
+The lifecycle can be divided into seven stages:
 
-1. **Thiết lập tin cậy:** xác định issuer, khóa, thuật toán, đối tượng nhận, loại token và chính sách chấp nhận.
-2. **Cấp phát:** issuer xác thực hoặc đánh giá điều kiện cấp, tạo claims, ký hoặc mã hóa token theo mục đích.
-3. **Bàn giao và bảo quản:** token đến holder qua kênh an toàn và được lưu với mức bảo vệ phù hợp.
-4. **Trình token:** holder gửi token trong một yêu cầu đến dịch vụ dự kiến.
-5. **Xác minh:** verifier kiểm tra định dạng, bảo vệ mật mã, nguồn phát hành, audience, thời gian và các ràng buộc.
-6. **Sử dụng:** verifier kết hợp claims đã được chấp nhận với chính sách và trạng thái để quyết định thao tác.
-7. **Kết thúc hiệu lực:** token hết hạn, chưa đến thời điểm được dùng, bị thu hồi, không còn được chính sách chấp nhận hoặc không còn đạt điều kiện tin cậy.
+1. **Trust establishment:** define trusted issuers, keys, algorithms, intended recipients, token types, and acceptance policies.
+2. **Issuance:** the issuer authenticates or evaluates grant conditions, creates claims, and signs or encrypts the token according to purpose.
+3. **Delivery and storage:** the token reaches the holder over a secure channel and is stored with appropriate protection.
+4. **Presentation:** the holder sends the token in a request to the intended service.
+5. **Verification:** the verifier checks format, cryptographic protection, origin, audience, time, and constraints.
+6. **Usage:** the verifier combines accepted claims with policy and state to decide on the operation.
+7. **End of validity:** the token expires, has not yet reached its valid-from time, is revoked, is no longer accepted by policy, or no longer meets trust conditions.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant T as Cấu hình tin cậy
+    participant T as Trust Configuration
     participant I as Issuer
     participant H as Holder
     participant V as Verifier / API
-    participant P as Nguồn chính sách / trạng thái
-    T-->>I: Quy định cấp token, khóa và thời hạn
-    T-->>V: Issuer, thuật toán, nguồn khóa và audience hợp lệ
-    H->>I: Yêu cầu token theo giao thức
-    I->>P: Kiểm tra điều kiện cấp (khi cần)
-    P-->>I: Thông tin và quyền được phép
-    I->>I: Tạo claims và ký JWT
-    I-->>H: Phát JWT qua kênh được bảo vệ
-    H->>V: Yêu cầu API kèm JWT
-    V->>V: Kiểm tra chữ ký và các ràng buộc token
-    V->>P: Kiểm tra quyền / trạng thái hiện tại (nếu cần)
-    P-->>V: Kết quả theo chính sách
-    alt Token hợp lệ và đủ quyền
-        V-->>H: Trả kết quả được phép
-    else Token không hợp lệ hoặc không đủ quyền
-        V-->>H: Từ chối
+    participant P as Policy / State Source
+    T-->>I: Issuance rules, keys, and lifetime
+    T-->>V: Valid issuers, algorithms, key sources, and audience
+    H->>I: Request token per protocol
+    I->>P: Check issuance conditions (when needed)
+    P-->>I: Permitted info and permissions
+    I->>I: Create claims and sign JWT
+    I-->>H: Issue JWT over protected channel
+    H->>V: API request with JWT
+    V->>V: Verify signature and token constraints
+    V->>P: Check current permissions / state (if needed)
+    P-->>V: Result per policy
+    alt Token valid and authorized
+        V-->>H: Return permitted result
+    else Token invalid or unauthorized
+        V-->>H: Reject
     end
 ```
 
-Sơ đồ mô tả trách nhiệm logic, **không bắt buộc phải gọi đến nguồn chính sách trong mọi yêu cầu**. Một số hệ thống xác minh JWT và áp dụng chính sách cục bộ; những hệ thống yêu cầu thu hồi tức thì hoặc dữ liệu quyền mới nhất có thể cần truy vấn hoặc đồng bộ thêm trạng thái.
+The diagram illustrates logical responsibilities; **it does not require calling the policy source on every request**. Some systems verify JWTs and apply policies locally; systems requiring immediate revocation or up-to-date permission data may need additional state lookups or synchronization.
 
-## 4. Chặng 1 — Thiết lập tin cậy trước khi cấp phát
+## 4. Stage 1 — Establishing Trust Before Issuance
 
-Một chữ ký chỉ có ý nghĩa khi verifier biết **khóa xác minh thuộc về issuer nào**, thuật toán nào được chấp nhận và token nào được phép dùng. Vì thế, cấu hình tin cậy phải có trước, hoặc được hình thành qua một cơ chế phân phối metadata/khóa đã xác thực.
+A signature is meaningful only when the verifier knows **which issuer the verification key belongs to**, which algorithms are accepted, and which tokens are permitted. Therefore, trust configuration must exist beforehand, or be established through an authenticated metadata/key distribution mechanism.
 
-Các bên cần thống nhất:
+Parties must agree on:
 
-| Hạng mục | Câu hỏi thiết kế | Rủi ro nếu bỏ qua |
+| Item | Design question | Risk if omitted |
 | --- | --- | --- |
-| **Issuer tin cậy** | Bên nhận cho phép issuer nào? | Kẻ tấn công tự dựng issuer nhưng vẫn được tiếp nhận |
-| **Khóa xác minh** | Khóa được lấy từ nguồn nào, thuộc issuer nào, luân chuyển ra sao? | Xác minh bằng khóa do token hoặc attacker tùy ý cung cấp |
-| **Thuật toán** | Thuật toán nào được phép cho từng issuer/loại token? | Lỗi nhầm lẫn thuật toán hoặc chấp nhận chế độ không bảo vệ |
-| **Audience** | Dịch vụ nào được dùng token? | Token của API này được chấp nhận ở API khác |
-| **Loại và mục đích token** | Access token, ID token hay loại thông điệp nào? | Dùng sai loại token cho một thao tác |
-| **Thời hạn và độ lệch đồng hồ** | Token tối đa sống bao lâu, chấp nhận lệch giờ ở mức nào? | Token tồn tại quá lâu hoặc bị chấp nhận sai thời gian |
-| **Hợp đồng claims** | Claim nào bắt buộc, định dạng và ý nghĩa ra sao? | Diễn giải sai danh tính, quyền hoặc ngữ cảnh |
-| **Thu hồi và sự cố** | Ai thông báo khóa lộ, tài khoản khóa, quyền bị gỡ? | Tiếp tục tin token trong khi điều kiện thực tế đã thay đổi |
+| **Trusted issuers** | Which issuers does the recipient allow? | An attacker stands up their own issuer yet still gets accepted |
+| **Verification keys** | From what source are keys obtained, whom do they belong to, and how are they rotated? | Verifying with a key arbitrarily supplied by the token or attacker |
+| **Algorithms** | Which algorithms are allowed per issuer/token type? | Algorithm confusion bugs or accepting unprotected modes |
+| **Audience** | Which service is allowed to use the token? | A token from one API gets accepted by another API |
+| **Token type and purpose** | Access token, ID token, or what message type? | Using the wrong token type for an operation |
+| **Lifetime and clock skew** | What is the maximum token lifetime, and how much clock skew is tolerated? | Tokens live too long or are accepted at the wrong time |
+| **Claims contract** | Which claims are required, and what are their format and meaning? | Misinterpreting identity, permissions, or context |
+| **Revocation and incidents** | Who notifies of leaked keys, locked accounts, or removed permissions? | Continuing to trust tokens when actual conditions have changed |
 
-Ví dụ, API đơn hàng chỉ tin JWT access token được issuer `https://identity.example.org` phát hành, có audience `orders-api`, và được bảo vệ bằng thuật toán nằm trong danh sách cho phép của API. Việc token tự đặt `iss` thành issuer này **không đủ**; nó còn phải xác minh được bằng khóa được liên kết tin cậy với issuer ấy.
+For example, the orders API trusts only JWT access tokens issued by `https://identity.example.org`, with audience `orders-api`, and protected by an algorithm on the API's allowlist. Having the token set `iss` to this issuer is **not enough**; it must also verify against a key trust-linked to that issuer.
 
-**JWS và JWE không đồng nghĩa:** JWT dạng **JWS** cung cấp cơ chế chữ ký hoặc MAC để kiểm tra tính toàn vẹn và nguồn gốc theo khóa; phần payload của JWS compact thông thường vẫn đọc được. JWT dạng **JWE** dùng mã hóa để bảo vệ bí mật nội dung và tính toàn vẹn của dữ liệu mã hóa. Một hệ thống có thể dùng cấu trúc lồng nhau nếu cần cả xác minh nguồn phát hành và bí mật nội dung.
+**JWS and JWE are not synonymous:** a **JWS**-formatted JWT provides a signature or MAC mechanism to verify integrity and origin by key; the payload of an ordinary compact JWS remains readable. A **JWE**-formatted JWT uses encryption to protect content confidentiality and integrity of the encrypted data. A system may use a nested structure if both origin verification and content confidentiality are required.
 
-## 5. Chặng 2 — Cấp phát: từ điều kiện tin cậy thành claims
+## 5. Stage 2 — Issuance: From Trust Conditions to Claims
 
-### 5.1. Cấp token là một quyết định bảo mật
+### 5.1. Token Issuance Is a Security Decision
 
-Issuer không nên ký nguyên trạng những gì holder yêu cầu. Trước khi cấp, issuer phải xác định căn cứ cho danh tính hoặc quyền, kiểm tra phạm vi mà holder được yêu cầu, gắn token với đúng audience và thời hạn.
+The issuer must not blindly sign whatever the holder requests. Before issuing, the issuer must establish the basis for the identity or permissions, validate the scope requested by the holder, and bind the token to the correct audience and expiration.
 
-Một quy trình logic:
+A logical flow:
 
-1. Nhận yêu cầu hoặc kết quả từ cơ chế cấp token được hỗ trợ.
-2. Xác minh bằng chứng và điều kiện phát hành theo chính sách hiện hành.
-3. Xác định chủ thể `sub`, issuer `iss`, bên nhận `aud`, quyền/phạm vi được phép và thời hạn.
-4. Giảm claims xuống mức cần thiết; tránh đặt bí mật hoặc dữ liệu nhạy cảm không cần thiết vào payload.
-5. Chọn khóa và thuật toán theo cấu hình; tạo JWT được bảo vệ.
-6. Chuyển token cho holder qua kênh an toàn và ghi nhận sự kiện phát hành khi chính sách vận hành yêu cầu.
+1. Receive a request or result from a supported token issuance mechanism.
+2. Verify evidence and issuance conditions under current policy.
+3. Determine subject `sub`, issuer `iss`, recipient `aud`, permitted permissions/scope, and expiration.
+4. Minimize claims to what is needed; avoid putting secrets or unnecessary sensitive data in the payload.
+5. Select key and algorithm per configuration; generate the protected JWT.
+6. Deliver the token to the holder over a secure channel and log issuance events when operational policy requires.
 
-Ví dụ payload của một JWT dùng để đọc đơn hàng:
+Example payload of a JWT used to read orders:
 
 ```json
 {
@@ -135,38 +135,38 @@ Ví dụ payload của một JWT dùng để đọc đơn hàng:
 }
 ```
 
-Các giá trị thời gian là **NumericDate**, biểu diễn số giây theo Unix epoch; ở đây khoảng từ lúc phát hành đến hết hạn là **900 giây (15 phút)**. `jti` là định danh token có thể hỗ trợ nhận diện hoặc cơ chế chống phát lại/thu hồi nếu hệ thống thiết kế thêm nơi lưu trạng thái. `scope` là claim theo hồ sơ token hoặc hợp đồng giao thức, **không phải registered claim bắt buộc của JWT cốt lõi**.
+The time values are **NumericDate**, representing seconds since the Unix epoch; here the span from issuance to expiration is **900 seconds (15 minutes)**. `jti` is a token identifier that can support identification or anti-replay/revocation mechanisms if the system designs additional state storage. `scope` is a claim per token profile or protocol contract, **not a mandatory core JWT registered claim**.
 
-Nếu issuer dùng JWS compact, token thường có ba đoạn:
+If the issuer uses compact JWS, the token typically has three segments:
 
 ```text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Chữ ký được tính trên cách biểu diễn được tiêu chuẩn JWS quy định, không chỉ trên đối tượng JSON đã được parse. Người nhận phải dùng cơ chế xác minh JWS đúng chuẩn. Việc giải mã Base64url **không phải** xác minh chữ ký và **không che giấu** nội dung.
+The signature is computed over the representation specified by the JWS standard, not merely over the parsed JSON object. Recipients must use a standards-compliant JWS verification mechanism. Base64url decoding is **not** signature verification and **does not conceal** content.
 
-### 5.2. Ý nghĩa của các mốc thời gian
+### 5.2. Meaning of Time Milestones
 
-| Claim | Vai trò trong vòng đời | Nguyên tắc |
+| Claim | Role in lifecycle | Principle |
 | --- | --- | --- |
-| `iat` | Thời điểm phát hành | Hỗ trợ tính tuổi token và ràng buộc bổ sung; không tự tạo hạn dùng |
-| `nbf` | Thời điểm sớm nhất token được chấp nhận | Trước mốc này, verifier không được chấp nhận token |
-| `exp` | Thời điểm hết hạn | Tại hoặc sau mốc này, verifier không được chấp nhận token; có thể áp dụng khoảng lệch đồng hồ nhỏ theo chính sách |
-| `jti` | Định danh phân biệt token | Tự thân `jti` không làm token trở thành dùng một lần hoặc có khả năng thu hồi |
+| `iat` | Issuance time | Supports calculating token age and additional constraints; does not create an expiration on its own |
+| `nbf` | Earliest time the token is accepted | Before this milestone, the verifier must not accept the token |
+| `exp` | Expiration time | At or after this milestone, the verifier must not accept the token; a small clock skew leeway may apply per policy |
+| `jti` | Unique token identifier | `jti` alone does not make a token single-use or revocable |
 
-Theo RFC 7519, `exp`, `nbf` và `iat` là claims **tùy chọn ở mức tiêu chuẩn lõi**. Một API bảo mật có thể, và thường nên, yêu cầu `exp` cùng các ràng buộc riêng trong hợp đồng sử dụng. Việc chấp nhận token thiếu `exp` không được quyết định tùy tiện chỉ vì thư viện cho phép parse.
+Under RFC 7519, `exp`, `nbf`, and `iat` are **optional at the core standard level**. A secure API can, and usually should, require `exp` along with specific constraints in its usage contract. Accepting a token missing `exp` must not be decided arbitrarily simply because a library allows parsing it.
 
-### 5.3. Phát hành đúng không bảo đảm claims đúng mãi
+### 5.3. Proper Issuance Does Not Guarantee Claims Remain True Forever
 
-Giả sử tại thời điểm cấp, tài khoản có quyền `orders:read`. Sau 5 phút, quản trị viên thu hồi quyền. JWT đã ký trước đó **không tự biến đổi**; chữ ký và `exp` có thể vẫn hợp lệ trong 10 phút còn lại.
+Suppose at issuance time, an account has permission `orders:read`. After 5 minutes, an administrator revokes the permission. The previously signed JWT **does not mutate on its own**; its signature and `exp` may remain valid for the remaining 10 minutes.
 
-Issuer cần xác định thời hạn và cơ chế phản ánh thay đổi quyền dựa trên yêu cầu hệ thống. Verifier phải hiểu rằng **claims mô tả một khẳng định tại thời điểm cấp**, không nhất thiết phản ánh trạng thái mới nhất trong mọi thời điểm.
+The issuer must determine lifetimes and mechanisms to reflect permission changes based on system requirements. The verifier must understand that **claims describe an assertion at issuance time**, and do not necessarily reflect the latest state at every moment.
 
-## 6. Chặng 3 — Bàn giao, lưu giữ và trình token
+## 6. Stage 3 — Delivery, Storage, and Presentation of the Token
 
-Holder nhận JWT từ issuer và dùng trong phạm vi được cấp. Quá trình vận chuyển là một phần của luồng tin cậy vì JWT bị đánh cắp có thể bị trình lại, đặc biệt khi đó là **bearer token**.
+The holder receives the JWT from the issuer and uses it within the granted scope. Transit is part of the trust flow because a stolen JWT can be replayed, especially when it is a **bearer token**.
 
-Một cách phổ biến để trình access token trong HTTP:
+A common way to present an access token in HTTP:
 
 ```http
 GET /orders HTTP/1.1
@@ -174,66 +174,66 @@ Host: api.example.org
 Authorization: Bearer <access-token>
 ```
 
-Đây là cách sử dụng **bearer access token** trong một số giao thức, không phải định nghĩa bắt buộc của JWT; không phải mọi bearer token đều là JWT, và không phải JWT nào cũng là access token.
+This is how a **bearer access token** is used in some protocols, not a mandatory definition of JWT; not every bearer token is a JWT, and not every JWT is an access token.
 
-Holder cần:
+The holder needs to:
 
-- Dùng **HTTPS/TLS** và chỉ gửi token đến đúng endpoint dự kiến; không chủ động chuyển cho dịch vụ có audience khác.
-- Hạn chế quyền đọc token bằng cơ chế lưu trữ phù hợp với nền tảng, tuổi thọ của token và mô hình đe dọa.
-- Tránh để token xuất hiện trong URL, log, thông báo lỗi, dữ liệu phân tích và các kênh không được bảo vệ.
-- Không suy luận rằng tự giải mã payload nghĩa là token đã được xác thực.
-- Không tự sửa claims của JWT đã ký; mọi thay đổi đòi hỏi quy trình cấp lại hoặc trao đổi token được cho phép.
-- Ngừng sử dụng token sau khi hết hạn, bị thu hồi hoặc sau khi phiên/ngữ cảnh sử dụng kết thúc theo chính sách.
+- Use **HTTPS/TLS** and send the token only to the intended endpoint; do not proactively forward it to services with a different audience.
+- Restrict read access to the token using storage mechanisms suited to the platform, token lifetime, and threat model.
+- Avoid exposing tokens in URLs, logs, error messages, analytics data, and unprotected channels.
+- Not infer that decoding the payload on its own means the token is authenticated.
+- Not modify claims of a signed JWT; any change requires an authorized re-issuance or token exchange flow.
+- Stop using the token after expiration, revocation, or once the session/usage context ends per policy.
 
-**Bearer token:** người nào có được token thường có thể trình token. **Sender-constrained token:** một số giao thức ràng buộc token với khóa hoặc kênh của bên trình, ví dụ DPoP hoặc mutual TLS trong bối cảnh thích hợp. Khi đó verifier phải kiểm tra cả bằng chứng ràng buộc. Đây là cơ chế bổ sung của giao thức, **không phải thuộc tính mặc định của JWT**.
+**Bearer token:** whoever possesses the token can usually present it. **Sender-constrained token:** some protocols bind the token to a presenter's key or channel, such as DPoP or mutual TLS in appropriate contexts. In that case, the verifier must also verify the binding proof. This is an additional protocol mechanism, **not a default property of JWT**.
 
-Giảm thời hạn và bảo vệ nơi lưu giúp hạn chế rủi ro, nhưng không thay thế việc kiểm tra quyền và trạng thái ở verifier khi cần.
+Shortening lifetimes and protecting storage help limit risk, but do not replace checking permissions and state at the verifier when required.
 
-## 7. Chặng 4 — Verifier xác minh JWT như thế nào?
+## 7. Stage 4 — How Does the Verifier Verify a JWT?
 
-Trong ví dụ access token **được ký dưới dạng JWS**, verifier thực hiện các bước sau. Thứ tự chi tiết có thể khác theo thư viện và hồ sơ token, nhưng **mọi điều kiện áp dụng đều phải đạt trước khi chấp nhận**:
+In the example of an access token **signed as JWS**, the verifier performs the following steps. Exact ordering may differ by library and token profile, but **every applicable condition must pass before acceptance**:
 
-1. **Kiểm tra cấu trúc và giới hạn đầu vào.** Chỉ chấp nhận định dạng và loại token được hỗ trợ; giới hạn kích thước, độ phức tạp và lỗi parse.
-2. **Xác định issuer theo tập cấu hình đáng tin cậy.** `iss` từ token chỉ được dùng để đối chiếu hoặc chọn cấu hình đã được cho phép; nó không tự động làm mọi nguồn khóa trở nên đáng tin.
-3. **Áp đặt thuật toán được chấp nhận.** Không để token tự đổi sang `alg: none`, chuyển kiểu khóa hoặc chọn thuật toán ngoài chính sách.
-4. **Chọn khóa trong tập khóa đáng tin cậy và xác minh chữ ký/MAC.** `kid` có thể hỗ trợ tìm khóa nhưng không được dùng để tải hoặc tin một khóa tùy ý.
-5. **Kiểm tra ngữ cảnh token.** Đối chiếu `iss`, `aud`, mục đích và loại token; token được cấp cho API A không hợp lệ đối với API B nếu không có quy tắc cấp/trao đổi tương ứng.
-6. **Kiểm tra thời gian.** Kiểm tra `nbf`, `exp`, và `iat`/tuổi token theo yêu cầu. Sai lệch đồng hồ chỉ được phép trong khoảng nhỏ, có giới hạn rõ ràng.
-7. **Kiểm tra hợp đồng claims.** Đảm bảo claims bắt buộc có mặt, đúng kiểu, đúng giá trị và không mâu thuẫn với hợp đồng.
-8. **Đánh giá quyền và trạng thái thực tế.** Kiểm tra thao tác, tài nguyên, tình trạng chủ thể, ràng buộc người gửi và thu hồi nếu áp dụng.
+1. **Check structure and input limits.** Accept only supported formats and token types; limit size, complexity, and parsing errors.
+2. **Identify issuer against trusted configuration.** `iss` from the token is used only to match or select an approved configuration; it does not automatically make any key source trustworthy.
+3. **Enforce accepted algorithms.** Do not allow the token to switch to `alg: none`, change key types, or select algorithms outside policy.
+4. **Select key from trusted key set and verify signature/MAC.** `kid` can assist in locating a key, but must not be used to fetch or trust an arbitrary key.
+5. **Check token context.** Match `iss`, `aud`, purpose, and token type; a token issued for API A is invalid for API B unless a corresponding issuance/exchange rule exists.
+6. **Check time.** Check `nbf`, `exp`, and `iat`/token age as required. Clock skew is permitted only within a small, clearly bounded window.
+7. **Check claims contract.** Ensure required claims are present, of the right type, have valid values, and do not conflict with the contract.
+8. **Evaluate actual permissions and state.** Check operation, resource, subject status, sender constraints, and revocation where applicable.
 
-Luồng quyết định ở mức khái niệm:
+Conceptual decision flow:
 
 ```text
-nhận yêu cầu + JWT
-  ├─ sai định dạng/loại token?                       → TỪ CHỐI
-  ├─ issuer hoặc khóa không nằm trong cấu hình tin?  → TỪ CHỐI
-  ├─ thuật toán không được phép/chữ ký không hợp lệ?  → TỪ CHỐI
-  ├─ sai audience/mục đích?                          → TỪ CHỐI
-  ├─ chưa đến hạn dùng hoặc đã hết hạn?              → TỪ CHỐI
-  ├─ thiếu claims bắt buộc/sai hợp đồng?             → TỪ CHỐI
-  ├─ bị thu hồi/thiếu quyền trên tài nguyên?         → TỪ CHỐI
-  └─ mọi điều kiện đạt                              → CHO PHÉP
+receive request + JWT
+  ├─ invalid format/token type?                      → REJECT
+  ├─ issuer or key not in trust configuration?       → REJECT
+  ├─ disallowed algorithm/invalid signature?         → REJECT
+  ├─ wrong audience/purpose?                         → REJECT
+  ├─ not yet valid or expired?                       → REJECT
+  ├─ missing required claims/contract violation?     → REJECT
+  ├─ revoked/insufficient resource permissions?      → REJECT
+  └─ all conditions met                              → ALLOW
 ```
 
-Trong thực tế, một số điều kiện có thể được kiểm tra song song hoặc bởi các thành phần khác nhau. Mô hình này nhấn mạnh **mặc định từ chối** nếu không đủ bằng chứng để chấp nhận.
+In practice, some conditions may be checked in parallel or by different components. This model emphasizes **fail-closed (deny by default)** if there is insufficient evidence to accept.
 
-### Tính toàn vẹn, tính bí mật và tính hợp lệ là ba khái niệm khác nhau
+### Integrity, Confidentiality, and Validity Are Three Distinct Concepts
 
-| Thuộc tính | Cơ chế / kiểm tra | Điều không được kết luận |
+| Property | Mechanism / check | What must not be concluded |
 | --- | --- | --- |
-| **Toàn vẹn và nguồn gốc theo khóa** | Xác minh JWS với khóa được tin cậy | Claims hiện tại, đúng về nghiệp vụ hoặc đủ quyền |
-| **Bí mật nội dung** | Mã hóa JWE và kiểm tra bảo vệ dữ liệu mã hóa | Nội dung do một issuer cụ thể phát hành nếu không có bảo đảm nguồn gốc phù hợp |
-| **Phù hợp ngữ cảnh** | Kiểm tra issuer, audience, loại token, thời gian và hồ sơ token | Người giữ token chắc chắn là subject |
-| **Quyền trên thao tác** | Chính sách ủy quyền, dữ liệu tài nguyên và trạng thái hiện tại | Chữ ký hợp lệ đồng nghĩa được truy cập mọi tài nguyên |
+| **Integrity and origin by key** | JWS verification with a trusted key | Claims are current, business-accurate, or sufficient for access |
+| **Content confidentiality** | JWE encryption and encrypted-data integrity check | Content was issued by a specific issuer without appropriate origin assurance |
+| **Context appropriateness** | Checking issuer, audience, token type, time, and token profile | The token holder is definitely the subject |
+| **Operation permissions** | Authorization policy, resource data, and current state | A valid signature equals access to all resources |
 
-Với JWT là JWE, verifier phải xử lý giải mã và kiểm tra ràng buộc theo cấu trúc JWE, sau đó còn phải quyết định cách tin cậy nội dung theo yêu cầu giao thức. Không áp dụng máy móc quy tắc “JWT luôn ba phần”: **JWS compact thường ba phần; JWE compact có năm phần**.
+When a JWT is a JWE, the verifier must handle decryption and constraint verification according to JWE structure, and then still decide how to trust the contents per protocol requirements. Do not mechanically apply the rule "a JWT always has three parts": **compact JWS usually has three parts; compact JWE has five parts**.
 
-## 8. Chặng 5 — Sử dụng claims để quyết định truy cập
+## 8. Stage 5 — Using Claims to Make Access Decisions
 
-Sau khi token vượt qua các kiểm tra cần thiết, API có thể sử dụng claims làm **đầu vào đáng tin có giới hạn** cho quyết định ủy quyền.
+After the token passes the necessary checks, the API can use the claims as **bounded trusted input** for the authorization decision.
 
-Ví dụ, JWT dành cho `orders-api` chứa:
+For example, a JWT intended for `orders-api` contains:
 
 ```json
 {
@@ -245,206 +245,206 @@ Ví dụ, JWT dành cho `orders-api` chứa:
 }
 ```
 
-API nhận yêu cầu `GET /orders/987`. Việc có `scope: "orders:read"` chỉ có thể là **một điều kiện**. API còn phải xác định tài khoản `account-42` có quyền xem **đơn hàng 987** hay không, ví dụ theo quyền sở hữu, tổ chức hoặc quy tắc nghiệp vụ.
+The API receives the request `GET /orders/987`. Having `scope: "orders:read"` can only be **one condition**. The API must still determine whether account `account-42` has permission to view **order 987**, for example based on ownership, organization, or business rules.
 
-Hai yêu cầu với cùng một JWT có thể đưa đến hai quyết định khác nhau:
+Two requests with the same JWT can lead to two different decisions:
 
-| Yêu cầu | Xác minh JWT | Kiểm tra nghiệp vụ | Kết quả |
+| Request | JWT verification | Business check | Result |
 | --- | --- | --- | --- |
-| Xem đơn hàng của chính tài khoản | Đạt | Được phép | Có thể chấp nhận |
-| Xem đơn hàng thuộc tài khoản khác | Đạt | Không được phép | Từ chối |
-| Ghi thay đổi đơn hàng khi token chỉ có `orders:read` | Đạt | Không đủ phạm vi | Từ chối |
-| Dùng token đơn hàng tại API thanh toán | Sai `aud` | Không đến bước cấp quyền | Từ chối |
+| View an order belonging to the account itself | Pass | Allowed | May be accepted |
+| View an order belonging to another account | Pass | Not allowed | Rejected |
+| Write changes to an order when token has only `orders:read` | Pass | Insufficient scope | Rejected |
+| Use orders token at payments API | Wrong `aud` | Never reaches authorization step | Rejected |
 
-**Xác thực danh tính**, **xác minh token** và **ủy quyền truy cập** là các bước khái niệm khác nhau. JWT có thể mang thông tin liên quan đến một bước xác thực trước đó, nhưng không tự thực hiện đăng nhập, không thay thế hoàn toàn chính sách truy cập và không tự cấp quyền chỉ vì holder hiển thị một claim.
+**Identity authentication**, **token validation**, and **access authorization** are conceptually distinct steps. A JWT can carry information related to a prior authentication step, but it does not perform login on its own, does not fully replace access policy, and does not grant permissions merely because the holder displays a claim.
 
-## 9. Chặng 6 — Hết hiệu lực: thời gian, thu hồi và thay đổi tin cậy
+## 9. Stage 6 — Expiration and Loss of Validity: Time, Revocation, and Trust Changes
 
-Một JWT có thể **không còn được chấp nhận** vì nhiều lý do, ngay cả khi chuỗi token không bị sửa. Cần phân biệt các trường hợp:
+A JWT can **cease to be acceptable** for many reasons, even when the token string has not been altered. Distinguish the following cases:
 
-### 9.1. Hết hạn theo `exp`
+### 9.1. Expiration via `exp`
 
-Theo RFC 7519, nếu thời điểm hiện tại **không còn trước** `exp` thì verifier không được chấp nhận token, trừ khoảng leeway nhỏ được quy định để xử lý lệch đồng hồ. Token hết hạn không được sử dụng tiếp chỉ vì holder vẫn còn giữ nó.
+Under RFC 7519, if the current time is **no longer before** `exp`, the verifier must reject the token, aside from a small defined leeway to handle clock skew. An expired token must not continue to be used merely because the holder still possesses it.
 
 ```text
-Ví dụ một token có hiệu lực dự kiến trong 15 phút
+Example of a token with an intended 15-minute validity
 
-T0                     T0 + 15 phút
+T0                     T0 + 15 minutes
 |----------------------------|
 iat, nbf                      exp
 ^                             ^
-Có thể được chấp nhận         Hết hạn theo thời gian
-(nếu mọi kiểm tra khác đạt)   (bị từ chối)
+May be accepted               Expired by time
+(if all other checks pass)    (rejected)
 ```
 
-`exp` **không tự xóa token khỏi thiết bị**. Bên giữ có thể vẫn thấy chuỗi token, nhưng verifier phải từ chối khi token không còn đạt điều kiện thời gian.
+`exp` **does not delete the token from the device**. The holder may still see the token string, but the verifier must reject it once the token no longer meets time conditions.
 
-### 9.2. Chưa có hiệu lực theo `nbf`
+### 9.2. Not Yet Valid via `nbf`
 
-Một token có `nbf` trong tương lai chưa được phép dùng trước mốc đó. Đây là trạng thái **chưa có hiệu lực**, không phải “đã hết hạn”. Nếu `nbf` vượt quá `exp`, token không có khoảng thời gian sử dụng hợp lệ theo các kiểm tra thời gian thông thường.
+A token with `nbf` in the future is not permitted for use before that timestamp. This is a **not-yet-valid** state, not "expired". If `nbf` exceeds `exp`, the token has no valid usage window under standard time checks.
 
-### 9.3. Thu hồi trước hạn
+### 9.3. Early Revocation
 
-Thu hồi (*revocation*) là quyết định không còn chấp nhận token **trước khi `exp` đến**, ví dụ khi người dùng đăng xuất toàn bộ thiết bị, tài khoản bị khóa hoặc phát hiện token bị lộ.
+Revocation is the decision to stop accepting a token **before `exp` is reached**, for example when a user signs out of all devices, an account is locked, or a token compromise is detected.
 
-JWT được ký không có cơ chế thu hồi tức thì chung nằm sẵn trong chuỗi. Hệ thống có thể áp dụng một hoặc kết hợp nhiều cách:
+A signed JWT has no universal immediate revocation mechanism built into the string. A system may apply one or a combination of approaches:
 
-| Cơ chế | Cách hoạt động | Đánh đổi |
+| Mechanism | How it works | Trade-offs |
 | --- | --- | --- |
-| **Access token sống ngắn** | Giảm thời gian token cũ còn dùng được | Không bảo đảm thu hồi tức thì trong khoảng còn hạn |
-| **Danh sách thu hồi / denylist theo `jti` hoặc dấu vết token** | Verifier tra cứu token bị chặn | Cần lưu trữ, đồng bộ, dọn dữ liệu và đảm bảo sẵn sàng |
-| **Kiểm tra trạng thái phiên/tài khoản/quyền** | Verifier xét trạng thái mới nhất khi cần | Tăng phụ thuộc và chi phí tra cứu; cần chính sách khi nguồn trạng thái không sẵn sàng |
-| **Introspection hoặc xác minh tập trung** | Bên nhận hỏi dịch vụ có thẩm quyền về token theo giao thức phù hợp | Giảm tính độc lập của kiểm tra cục bộ; cần quản lý độ trễ và khả dụng |
-| **Đổi khóa hoặc ngừng tin khóa ký** | Verifier không còn chấp nhận chữ ký từ khóa bị loại | Có thể làm vô hiệu nhiều token cùng được ký bằng khóa đó; chủ yếu là biện pháp sự cố hoặc vòng đời khóa |
+| **Short-lived access tokens** | Reduces how long an old token remains usable | Does not guarantee immediate revocation within the remaining window |
+| **Revocation list / denylist by `jti` or token fingerprint** | Verifier checks blocked tokens | Requires storage, synchronization, cleanup, and availability guarantees |
+| **Session/account/permission status checks** | Verifier checks latest state when needed | Increases dependency and lookup cost; requires policy when state source is unavailable |
+| **Introspection or centralized verification** | Recipient queries an authoritative service about the token via an appropriate protocol | Reduces independence of local checks; requires latency and availability management |
+| **Rotating or distrusting the signing key** | Verifier stops accepting signatures from the removed key | Can invalidate many tokens signed with the same key; primarily an incident or key lifecycle measure |
 
-**Đăng xuất ở holder chỉ xóa token tại nơi holder kiểm soát**; nếu token bearer đã bị sao chép, việc xóa cục bộ không tự khiến bản sao mất hiệu lực ở mọi verifier. Cần chính sách thu hồi hoặc cơ chế giảm rủi ro tương ứng.
+**Signing out on the holder only deletes the token where the holder controls it**; if a bearer token has been copied, local deletion does not automatically invalidate copies across all verifiers. Corresponding revocation policies or risk-reduction mechanisms are needed.
 
-### 9.4. Quyền hoặc trạng thái nghiệp vụ thay đổi
+### 9.4. Permissions or Business State Change
 
-Trong khi JWT chưa hết hạn, quyền trong hệ thống có thể đã thay đổi. Ví dụ:
+While a JWT has not expired, permissions in the system may have changed. For example:
 
-- `10:00`: issuer cấp token `orders:read`, hết hạn `10:15`.
-- `10:05`: quyền đọc đơn hàng bị thu hồi.
-- `10:06`: holder trình JWT cũ với chữ ký và thời hạn vẫn hợp lệ.
+- `10:00`: issuer issues a token with `orders:read`, expiring at `10:15`.
+- `10:05`: order-reading permission is revoked.
+- `10:06`: holder presents the old JWT with signature and expiration still valid.
 
-Nếu verifier **chỉ tin claim quyền đã cấp và không kiểm tra tình trạng cập nhật**, yêu cầu có thể được tiếp tục chấp nhận cho đến `10:15`. Nếu yêu cầu nghiệp vụ là chặn ngay lúc `10:05`, hệ thống phải có cơ chế để verifier nhận biết thay đổi đó. Thời gian sống ngắn chỉ làm **ngắn cửa sổ rủi ro**, không khiến claims tự cập nhật.
+If the verifier **trusts only the issued permission claim and does not check updated status**, the request may continue to be accepted until `10:15`. If the business requirement is to block immediately at `10:05`, the system must have a mechanism for the verifier to learn of that change. Short lifetimes only **shorten the risk window**, they do not cause claims to self-update.
 
-### 9.5. Khóa ký bị thu hồi hoặc luân chuyển
+### 9.5. Signing Key Revocation or Rotation
 
-Issuer thường luân chuyển khóa theo quy trình có kiểm soát:
+Issuers typically rotate keys under a controlled process:
 
-1. Cung cấp khóa xác minh mới qua nguồn đáng tin cậy.
-2. Bắt đầu ký token mới bằng khóa mới.
-3. Trong khoảng chuyển tiếp, verifier có thể vẫn cần xác minh các token hợp lệ đã ký bằng khóa cũ.
-4. Ngừng tin khóa cũ khi hết cửa sổ dự kiến hoặc sớm hơn khi có sự cố bảo mật.
+1. Provide the new verification key via a trusted source.
+2. Begin signing new tokens with the new key.
+3. During the transition window, verifiers may still need to verify valid tokens signed with the old key.
+4. Stop trusting the old key when the planned window ends, or sooner during a security incident.
 
-**Luân chuyển khóa thông thường** không nhất thiết khiến mọi token cũ vô hiệu ngay. **Khóa bị lộ** là tình huống khác: phải đánh giá phạm vi ảnh hưởng, dừng phát hành bằng khóa bị lộ và điều phối verifier ngừng tin khóa ấy theo mức độ khẩn cấp.
+**Routine key rotation** does not necessarily invalidate all old tokens immediately. **Key compromise** is a different situation: scope of impact must be assessed, issuance with the compromised key halted, and verifiers coordinated to stop trusting that key according to urgency.
 
-Một `kid` trong header chỉ là **gợi ý chọn khóa**, không chứng minh khóa thuộc issuer hay còn đáng tin. Verifier phải chọn trong tập khóa đã thiết lập tin cậy.
+A `kid` in the header is only a **key-selection hint**, not proof that the key belongs to the issuer or remains trusted. The verifier must select from keys within the established trust set.
 
-### 9.6. Token không còn đúng ngữ cảnh sử dụng
+### 9.6. Token No Longer Matches Usage Context
 
-Token chưa hết `exp` vẫn bị từ chối nếu:
+A token that has not passed `exp` is still rejected if:
 
-- Được gửi đến API không nằm trong `aud`.
-- Verifier thay đổi chính sách và không còn tin issuer, thuật toán hoặc loại token ấy.
-- Các claims bắt buộc không còn đáp ứng hợp đồng được áp dụng.
-- Token cần bằng chứng ràng buộc với bên gửi nhưng holder không chứng minh được.
+- It is sent to an API not included in `aud`.
+- The verifier updates its policy and no longer trusts that issuer, algorithm, or token type.
+- Required claims no longer satisfy the enforced contract.
+- The token requires sender-binding proof, but the holder fails to prove it.
 
-Vì vậy, **“hết hiệu lực” trong thực tế rộng hơn “đã qua `exp`”**.
+Therefore, **"loss of validity" in practice is broader than "past `exp`"**.
 
-## 10. Làm mới token và tiếp tục phiên: vòng đời mới, quyết định mới
+## 10. Token Refresh and Session Continuation: New Lifecycle, New Decision
 
-Trong một số hệ thống, sau khi access token hết hạn, ứng dụng có thể xin access token mới thông qua cơ chế **refresh token** hoặc quy trình cấp phát lại. Đây là chức năng của **giao thức và chính sách quản lý phiên**, không phải khả năng mặc định của JWT.
+In some systems, after an access token expires, an application can request a new access token via a **refresh token** mechanism or re-issuance flow. This is a function of **session management protocols and policies**, not a built-in capability of JWT.
 
 ```mermaid
 sequenceDiagram
     participant H as Holder
     participant I as Issuer / Authorization Server
     participant V as API
-    H->>V: Gửi access token đã hết hạn
-    V-->>H: Từ chối token hết hạn
-    H->>I: Xin token mới qua cơ chế được cho phép
-    I->>I: Kiểm tra refresh credential và chính sách hiện tại
-    alt Yêu cầu hợp lệ
-        I-->>H: Access token mới, hạn và claims mới
-        H->>V: Gửi access token mới
-        V-->>H: Kết quả theo xác minh và quyền
-    else Không hợp lệ
-        I-->>H: Từ chối cấp mới
+    H->>V: Send expired access token
+    V-->>H: Reject expired token
+    H->>I: Request new token via permitted mechanism
+    I->>I: Verify refresh credential and current policy
+    alt Valid request
+        I-->>H: New access token, new expiration and claims
+        H->>V: Send new access token
+        V-->>H: Result per verification and permissions
+    else Invalid
+        I-->>H: Deny re-issuance
     end
 ```
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Access token và refresh token **có mục đích khác nhau**. Refresh token không nhất thiết là JWT, và thông thường không dùng refresh token để gọi API tài nguyên.
-- JWT mới mang **thời hạn, mã định danh và claims mới** theo chính sách lúc cấp; không phải “gia hạn chữ ký” trên token cũ.
-- Issuer có thể từ chối cấp mới nếu phiên bị đóng, tài khoản bị khóa hoặc refresh credential không hợp lệ.
-- Refresh token thường cần được bảo vệ nghiêm ngặt vì có thể được dùng để lấy thêm access token; cơ chế xoay vòng và phát hiện sử dụng lại có thể phù hợp tùy mô hình.
+- Access tokens and refresh tokens **have different purposes**. A refresh token is not necessarily a JWT, and typically refresh tokens are not used to call resource APIs.
+- A new JWT carries **new expiration, identifier, and claims** per policy at issuance time; it is not "extending the signature" on the old token.
+- The issuer can deny re-issuance if the session is closed, the account is locked, or the refresh credential is invalid.
+- Refresh tokens typically require strict protection because they can be used to obtain additional access tokens; rotation and reuse detection mechanisms may be appropriate depending on the model.
 
-## 11. Mô hình trạng thái theo vòng đời
+## 11. Lifecycle State Model
 
-Có thể diễn đạt vòng đời thành một mô hình trạng thái giúp phân tích sự kiện:
+The lifecycle can be expressed as a state model to aid event analysis:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> DuocPhatHanh: Issuer cấp JWT
-    state "Được phát hành" as DuocPhatHanh
-    state "Chưa có hiệu lực" as ChuaHieuLuc
-    state "Có thể được chấp nhận" as CoTheChapNhan
-    state "Bị từ chối" as BiTuChoi
-    DuocPhatHanh --> ChuaHieuLuc: nbf ở tương lai
-    DuocPhatHanh --> CoTheChapNhan: Đủ thời gian và điều kiện
-    ChuaHieuLuc --> CoTheChapNhan: Đến nbf, các điều kiện còn đạt
-    DuocPhatHanh --> BiTuChoi: Sai chữ ký / issuer / aud / chính sách
-    ChuaHieuLuc --> BiTuChoi: Hết hạn hoặc bị thu hồi
-    CoTheChapNhan --> BiTuChoi: Hết hạn / thu hồi / mất tin cậy
+    [*] --> DuocPhatHanh: Issuer issues JWT
+    state "Issued" as DuocPhatHanh
+    state "Not yet valid" as ChuaHieuLuc
+    state "Potentially acceptable" as CoTheChapNhan
+    state "Rejected" as BiTuChoi
+    DuocPhatHanh --> ChuaHieuLuc: nbf in the future
+    DuocPhatHanh --> CoTheChapNhan: Time and conditions met
+    ChuaHieuLuc --> CoTheChapNhan: nbf reached, conditions still met
+    DuocPhatHanh --> BiTuChoi: Invalid signature / issuer / aud / policy
+    ChuaHieuLuc --> BiTuChoi: Expired or revoked
+    CoTheChapNhan --> BiTuChoi: Expired / revoked / trust lost
     BiTuChoi --> [*]
 ```
 
-Sơ đồ chỉ là **mô hình khái niệm**. JWT không mang một trường trạng thái sống liên tục. Trên thực tế, verifier **đánh giá lại tại từng lần sử dụng**. Đặc biệt, “có thể được chấp nhận” không có nghĩa chắc chắn được cấp quyền với mọi tài nguyên; quyết định còn phụ thuộc yêu cầu và bối cảnh mới.
+The diagram is only a **conceptual model**. A JWT does not carry a live, continuously updated status field. In practice, the verifier **re-evaluates on each use**. In particular, "potentially acceptable" does not guarantee access is granted for every resource; the decision still depends on the request and current context.
 
-Trong một hệ thống thiếu cơ chế thu hồi/trạng thái cập nhật, token có thể tiếp tục vượt qua các kiểm tra cục bộ sau khi tài khoản bị khóa. Đây là giới hạn của thiết kế cần giải quyết ở tầng chính sách, không phải một bước tự động của JWT.
+In a system lacking revocation or updated-status mechanisms, a token may continue passing local checks after an account is locked. This is a design limitation that must be addressed at the policy layer, not an automatic step of JWT.
 
-## 12. Các tình huống mất tin cậy và cách phản ứng
+## 12. Loss-of-Trust Scenarios and Responses
 
-| Tình huống | Dấu hiệu | Mắt xích cần xử lý |
+| Scenario | Indicator | Link to address |
 | --- | --- | --- |
-| Token bị chỉnh sửa payload sau khi ký | Chữ ký/MAC không hợp lệ | Verifier từ chối; holder không được sửa token |
-| Token do issuer không được tin cậy ký | `iss` hoặc khóa không đạt cấu hình | Verifier từ chối ngay cả khi chữ ký khớp với một khóa khác |
-| Token từ dịch vụ A được dùng ở dịch vụ B | `aud` không phù hợp | Verifier B từ chối; issuer cấp đúng audience nếu được phép |
-| Token còn hạn nhưng subject không còn quyền | Claims cũ khác chính sách mới | Verifier tra cứu hoặc nhận cập nhật trạng thái nếu yêu cầu tức thì |
-| Token bị lộ trên thiết bị người dùng | Holder không còn kiểm soát độc quyền | Bảo vệ/làm sạch nơi lưu; thu hồi và giảm phạm vi/tuổi token theo mô hình |
-| Khóa ký bị lộ | Có nguy cơ xuất hiện token giả hợp lệ | Issuer thay khóa; verifier ngừng tin khóa bị lộ; xử lý phiên/token liên quan |
-| Hệ thống phân phối khóa tạm thời không truy cập được | Không lấy được khóa cần thiết | Chỉ dùng khóa đã cache còn được chính sách tin cậy cho phép; không tin khóa tùy ý |
-| Đồng hồ ở verifier lệch quá mức | Token bị nhận sai `nbf` hoặc `exp` | Đồng bộ thời gian; cấu hình leeway nhỏ, có giới hạn |
-| Access token hết hạn | `exp` đã tới | Verifier từ chối; holder xin token mới theo giao thức nếu được phép |
+| Token payload altered after signing | Invalid signature/MAC | Verifier rejects; holder must not modify token |
+| Token signed by an untrusted issuer | `iss` or key fails configuration | Verifier rejects even if signature matches another key |
+| Token from service A used at service B | Mismatched `aud` | Verifier B rejects; issuer issues proper audience if allowed |
+| Token still valid in time, but subject no longer has permission | Old claims differ from new policy | Verifier looks up or receives status updates if immediate effect required |
+| Token exposed on user device | Holder no longer has exclusive control | Protect/wipe storage; revoke and narrow scope/lifetime per model |
+| Signing key compromised | Risk of forged valid-looking tokens | Issuer rotates key; verifier stops trusting compromised key; handle related sessions/tokens |
+| Key distribution system temporarily unreachable | Unable to fetch needed key | Use only cached keys still permitted by trust policy; do not trust arbitrary keys |
+| Verifier clock skewed excessively | Token misjudged on `nbf` or `exp` | Synchronize time; configure small, bounded leeway |
+| Access token expired | `exp` reached | Verifier rejects; holder requests new token via protocol if allowed |
 
-### Vì sao “fail closed” quan trọng?
+### Why "Fail Closed" Matters
 
-Nếu verifier không xác minh được một điều kiện bắt buộc — ví dụ không có khóa tin cậy, nguồn thu hồi bắt buộc không truy cập được, hoặc không kiểm tra được bằng chứng sender-constrained — cách xử lý an toàn mặc định là **không cấp quyền**. Hệ thống cần quy định rõ hành vi khi dịch vụ phụ trợ gặp sự cố, thay vì âm thầm bỏ qua bước kiểm tra.
+If a verifier cannot verify a mandatory condition — such as lacking a trusted key, an unreachable required revocation source, or inability to verify sender-constrained proof — the safe default handling is **do not grant access**. The system must explicitly define behavior when auxiliary services fail, rather than silently skipping checks.
 
-Điều này không đồng nghĩa phải gọi mạng trong mọi yêu cầu; có thể thiết kế cache khóa công khai, dữ liệu chính sách hoặc cơ chế tra cứu phù hợp. Nhưng cache phải có giới hạn và nguồn gốc đáng tin cậy.
+This does not imply making network calls on every request; public keys, policy data, or lookup mechanisms can be appropriately cached. However, caches must have bounds and trusted origins.
 
-## 13. Ví dụ đối chiếu: ba yêu cầu, cùng một JWT
+## 13. Comparative Example: Three Requests, Same JWT
 
-Giả sử JWT được phát hành lúc `10:00`, `nbf = 10:00`, `exp = 10:15`, audience `orders-api`, scope `orders:read`, và issuer đã được API tin cậy.
+Suppose a JWT is issued at `10:00`, `nbf = 10:00`, `exp = 10:15`, audience `orders-api`, scope `orders:read`, and the issuer is trusted by the API.
 
-| Thời điểm/yêu cầu | Trạng thái token ở verifier | Kết luận |
+| Time / request | Token status at verifier | Conclusion |
 | --- | --- | --- |
-| **10:02**, `GET /orders/123`, đúng audience và đủ quyền sở hữu | Chữ ký, thời gian, issuer, audience đều đạt; chính sách tài nguyên cho phép | Chấp nhận |
-| **10:06**, cùng JWT gửi `payments-api` | Chữ ký và thời gian có thể vẫn đạt, nhưng audience không khớp | Từ chối |
-| **10:16**, `GET /orders/123` tại `orders-api` | Token đã tới `exp` | Từ chối |
+| **10:02**, `GET /orders/123`, right audience and ownership permission | Signature, time, issuer, audience all pass; resource policy allows | Accepted |
+| **10:06**, same JWT sent to `payments-api` | Signature and time may still pass, but audience does not match | Rejected |
+| **10:16**, `GET /orders/123` at `orders-api` | Token has reached `exp` | Rejected |
 
-Một biến thể: quyền bị rút tại `10:04`, truy cập lúc `10:05`. Nếu cần chặn ngay, `orders-api` phải có cơ chế biết quyền đã bị thu hồi **trước khi JWT tự hết hạn**. Token không thể tự truyền thông tin về sự kiện mới xảy ra sau khi được cấp.
+A variant: permission is revoked at `10:04`, access attempted at `10:05`. If immediate blocking is needed, `orders-api` must have a mechanism to know the permission was revoked **before the JWT expires on its own**. The token cannot transmit information about new events occurring after it was issued.
 
-## 14. Checklist thiết kế và vận hành
+## 14. Design and Operations Checklist
 
-Trước khi cho một JWT đi từ phát hành đến sử dụng, nhóm thiết kế nên trả lời:
+Before letting a JWT go from issuance to usage, the design team should answer:
 
-1. **Phát hành:** Issuer chứng minh điều gì và lấy căn cứ ở đâu? Có giới hạn claims, phạm vi, audience và TTL không?
-2. **Tin cậy:** Verifier biết issuer, nguồn khóa, thuật toán và loại token được cho phép bằng cách nào?
-3. **Vận chuyển:** Holder lưu và trình token ra sao? Có bảo vệ TLS, tránh lộ log và hạn chế phát lại không?
-4. **Thẩm định:** Verifier có kiểm tra chữ ký/MAC, `iss`, `aud`, `exp`, `nbf`, claims bắt buộc và chính sách về `iat` không?
-5. **Ủy quyền:** Claims có được dùng cùng chính sách theo thao tác và tài nguyên, thay vì coi token hợp lệ là đủ quyền không?
-6. **Thu hồi:** Nếu token bị lộ, tài khoản bị khóa hoặc quyền thay đổi, bao lâu verifier biết điều đó?
-7. **Vòng đời khóa:** Có kế hoạch công bố, luân chuyển, ngừng tin khóa cũ và xử lý khóa bị lộ không?
-8. **Tiếp tục phiên:** Khi access token hết hạn, việc cấp mới dựa trên điều kiện nào? Refresh credential được bảo vệ và thu hồi ra sao?
-9. **Sự cố:** Khi thiếu khóa, đồng hồ sai hoặc dịch vụ trạng thái không có sẵn, verifier có chính sách từ chối rõ ràng không?
-10. **Giám sát:** Có ghi nhận lỗi xác minh và các sự kiện bất thường ở mức cần thiết mà không đưa token nguyên văn vào log không?
+1. **Issuance:** What does the issuer assert and on what basis? Are claims, scopes, audience, and TTL constrained?
+2. **Trust:** How does the verifier know which issuers, key sources, algorithms, and token types are allowed?
+3. **Transport:** How does the holder store and present the token? Are TLS protection, log avoidance, and replay limits in place?
+4. **Validation:** Does the verifier check signature/MAC, `iss`, `aud`, `exp`, `nbf`, required claims, and `iat` policy?
+5. **Authorization:** Are claims used alongside per-operation and per-resource policies, rather than treating a valid token as sufficient permission?
+6. **Revocation:** If a token is leaked, an account is locked, or permissions change, how soon does the verifier know?
+7. **Key lifecycle:** Is there a plan for publishing, rotating, retiring old keys, and handling key compromise?
+8. **Session continuation:** When an access token expires, on what conditions is re-issuance based? How are refresh credentials protected and revoked?
+9. **Failures:** When keys are missing, clocks are off, or status services are unavailable, does the verifier have a clear rejection policy?
+10. **Monitoring:** Are verification errors and anomalous events logged at an appropriate level without placing raw tokens in logs?
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Tin cậy trong JWT là quá trình được thiết lập, kiểm tra và có thể chấm dứt theo thời gian.** Issuer chỉ nên phát hành claims có căn cứ; holder phải bảo vệ token khi lưu giữ và truyền; verifier phải dựa vào khóa và chính sách đã tin cậy để kiểm tra token, rồi đánh giá quyền trong ngữ cảnh yêu cầu.
+**Trust in JWT is a process that is established, verified, and can terminate over time.** The issuer must issue only well-founded claims; the holder must protect the token during storage and transit; the verifier must rely on trusted keys and policies to check the token, then evaluate permissions in the context of the request.
 
-**Hết hạn** theo `exp` là một cơ chế quan trọng nhưng không giải quyết mọi trường hợp: **thu hồi trước hạn, quyền thay đổi, khóa bị lộ và audience không đúng** đều có thể khiến token phải bị từ chối. JWT giúp chuyển claims đã được bảo vệ giữa các bên; độ mới của thông tin, ủy quyền và quản lý phiên vẫn cần được thiết kế rõ ràng.
+**Expiration** via `exp` is an important mechanism, but it does not solve every case: **early revocation, changed permissions, compromised keys, and wrong audience** can all require a token to be rejected. JWT helps convey protected assertions between parties; information freshness, authorization, and session management still need explicit design.
 
-## Tài liệu chuẩn để đọc tiếp
+## Standards for Further Reading
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims, thời gian hiệu lực và cách biểu diễn JWT.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): xác minh chữ ký/MAC, protected header và dạng compact.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): mã hóa và bảo vệ dữ liệu.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành bảo mật trong xác minh, khóa và chống nhầm ngữ cảnh token.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền bearer token và các rủi ro liên quan.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): endpoint thu hồi token trong những hệ thống sử dụng OAuth 2.0.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): cơ chế hỏi trạng thái token trong những hệ thống hỗ trợ.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims, validity times, and JWT representation.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): signature/MAC verification, protected header, and compact form.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): encryption and data protection.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security practices in verification, keys, and preventing token context confusion.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): transmitting bearer tokens and associated risks.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): token revocation endpoint in systems using OAuth 2.0.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): mechanism to query token status in supporting systems.

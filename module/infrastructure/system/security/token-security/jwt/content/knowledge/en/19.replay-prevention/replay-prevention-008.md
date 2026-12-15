@@ -1,37 +1,37 @@
-# DPoP và mTLS trong các hồ sơ hỗ trợ ràng buộc token
+# DPoP and mTLS in Profiles Supporting Token Binding
 
-## 1. Vì sao cần ràng buộc token với người gửi?
+## 1. Why Bind Tokens to the Sender?
 
-Access token kiểu bearer có một đặc điểm quan trọng: bên nào sở hữu chuỗi token đều có thể thử sử dụng nó tại resource server, miễn là token còn hợp lệ và request đáp ứng các điều kiện khác. Nếu token bị lộ trong log, bộ nhớ, trình duyệt, thiết bị hoặc đường truyền, attacker có thể phát lại token từ một client khác.
+Bearer-style access tokens have an important characteristic: any party holding the token string can attempt to use it at a resource server, provided the token remains valid and the request meets other conditions. If the token is exposed in logs, memory, browsers, devices, or transit, an attacker can replay the token from another client.
 
-Ví dụ:
+Example:
 
 ~~~text
-1. Client hợp pháp nhận access token A1.
-2. A1 bị sao chép từ một nơi lưu trữ hoặc log.
-3. Attacker gửi A1 tới API từ thiết bị của mình.
-4. API chỉ xác minh chữ ký, issuer, audience và exp.
-5. API chấp nhận A1 vì không biết người gửi hiện tại có phải client đã nhận token hay không.
+1. Legitimate client receives access token A1.
+2. A1 is copied from a storage location or log.
+3. Attacker sends A1 to the API from their own device.
+4. The API only verifies signature, issuer, audience, and exp.
+5. The API accepts A1 because it does not know whether the current sender is the client that received the token.
 ~~~
 
-TLS bảo vệ dữ liệu khi truyền qua một kết nối, nhưng bản thân bearer token vẫn có thể bị sử dụng lại nếu bị đánh cắp ở endpoint, log hoặc nơi lưu trữ. Một cách giảm rủi ro là **sender-constrained token**: token được ràng buộc với một khóa hoặc chứng thư của client. Khi sử dụng token, client phải chứng minh đang sở hữu khóa tương ứng.
+TLS protects data in transit over a single connection, yet a bearer token itself can still be reused if stolen at an endpoint, in logs, or from storage. One way to reduce this risk is **sender-constrained tokens**: the token is bound to a client key or certificate. When using the token, the client must prove possession of the corresponding key.
 
-Hai cơ chế OAuth phổ biến hỗ trợ mô hình này là:
+Two common OAuth mechanisms supporting this model are:
 
-- **DPoP (Demonstrating Proof of Possession):** client ký một proof JWT cho từng request bằng khóa bất đối xứng; token được ràng buộc với thumbprint của public key.
-- **mTLS certificate-bound access token:** access token được ràng buộc với chứng thư client; resource server xác minh chứng thư được dùng trong kết nối TLS có khớp với token hay không.
+- **DPoP (Demonstrating Proof of Possession):** the client signs a proof JWT for each request using an asymmetric key; the token is bound to the public key's thumbprint.
+- **mTLS certificate-bound access token:** the access token is bound to a client certificate; the resource server verifies whether the certificate used on the TLS connection matches the token.
 
-Nguyên tắc cốt lõi:
+Core principle:
 
-> **Sender constraint biến việc sở hữu token thành chưa đủ: client còn phải chứng minh quyền sở hữu khóa hoặc chứng thư đã được gắn với token.**
+> **Sender constraints make mere token possession insufficient: the client must also prove possession of the key or certificate attached to the token.**
 
-Bài này thuộc phạm vi Security chung của OAuth 2.0, JWT và chống replay. DPoP và mTLS có thể áp dụng cho nhiều loại access token; token có thể là JWT hoặc opaque tùy profile. Nội dung không phụ thuộc ngôn ngữ lập trình hoặc framework cụ thể.
+This article falls within general OAuth 2.0, JWT, and anti-replay Security. DPoP and mTLS can apply to various types of access tokens; tokens may be JWT or opaque depending on the profile. The content is independent of any specific programming language or framework.
 
-## 2. Bearer token và sender-constrained token
+## 2. Bearer Tokens and Sender-Constrained Tokens
 
-### 2.1. Bearer token
+### 2.1. Bearer Tokens
 
-Với bearer token, client thường gửi:
+With a bearer token, the client typically sends:
 
 ~~~http
 GET /accounts/ACC-100 HTTP/1.1
@@ -39,11 +39,11 @@ Host: api.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Resource server kiểm tra token và quyết định quyền. Nếu attacker lấy được token, họ có thể gửi cùng token từ một thiết bị khác.
+The resource server checks the token and determines permissions. If an attacker obtains the token, they can send the exact same token from another device.
 
-### 2.2. Sender-constrained token
+### 2.2. Sender-Constrained Tokens
 
-Với sender-constrained token, Authorization Server gắn token với một bằng chứng mật mã của client:
+With a sender-constrained token, the Authorization Server attaches the token to a cryptographic credential of the client:
 
 ~~~text
 Access token T
@@ -55,53 +55,53 @@ Request:
     + proof of possession of K
 ~~~
 
-Resource server kiểm tra cả token lẫn bằng chứng sở hữu. Một bản sao token bị đánh cắp riêng lẻ không đủ để vượt qua kiểm tra này.
+The resource server verifies both the token and the proof of possession. An isolated stolen token copy is not enough to pass this check.
 
-### 2.3. Sender constraint không thay thế authorization
+### 2.3. Sender Constraints Do Not Replace Authorization
 
-Ràng buộc token với khóa chỉ trả lời câu hỏi “request có chứng minh được quyền sở hữu khóa đã gắn với token không?”. API vẫn phải kiểm tra:
+Binding a token to a key only answers the question "does the request prove possession of the key attached to the token?". The API must still verify:
 
-- Chữ ký hoặc trạng thái token.
-- Issuer và audience.
-- Thời hạn và token profile.
-- Scope hoặc permission.
-- Tenant, owner và quyền trên object cụ thể.
-- Trạng thái nghiệp vụ của tài nguyên.
+- Token signature or active status.
+- Issuer and audience.
+- Expiration and token profile.
+- Scopes or permissions.
+- Tenant, owner, and permissions on the specific object.
+- Business state of the resource.
 
-Một client sở hữu đúng khóa vẫn có thể gửi request đọc tài nguyên mà user không có quyền đọc. Sender constraint chống việc dùng lại token từ bên không sở hữu khóa; nó không tự cấp quyền truy cập.
+A client holding the right key can still send a request to read a resource the user is not authorized to read. Sender constraints prevent token reuse by parties lacking the key; they do not automatically grant access rights.
 
-## 3. DPoP hoạt động như thế nào?
+## 3. How Does DPoP Work?
 
-DPoP là cơ chế proof-of-possession ở tầng ứng dụng được định nghĩa trong RFC 9449. Client tạo một cặp khóa bất đối xứng và dùng private key để ký một JWT proof cho request. Public key được đưa vào JOSE header của proof để server có thể xác minh chữ ký.
+DPoP is an application-layer proof-of-possession mechanism defined in RFC 9449. The client generates an asymmetric key pair and uses the private key to sign a JWT proof for the request. The public key is placed in the proof's JOSE header so the server can verify the signature.
 
-Khi cấp access token, Authorization Server ràng buộc token với thumbprint của public key. Khi client gọi resource server, client gửi access token cùng DPoP proof mới. Resource server kiểm tra proof và xác nhận public key trong proof đúng là khóa đã gắn với token.
+When issuing an access token, the Authorization Server binds the token to the public key's thumbprint. When calling the resource server, the client sends the access token alongside a fresh DPoP proof. The resource server checks the proof and confirms the public key inside the proof is the exact key bound to the token.
 
-Luồng tổng quát:
+High-level flow:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant AS as Authorization Server
     participant RS as Resource Server
-    C->>C: Tạo key pair Kpriv/Kpub
-    C->>AS: Token request + DPoP proof ký bằng Kpriv
-    AS->>AS: Xác minh proof và client/grant
-    AS->>AS: Tính JWK thumbprint của Kpub
-    AS-->>C: Access token có cnf.jkt + token_type DPoP
-    C->>C: Tạo proof mới cho từng API request
+    C->>C: Generate key pair Kpriv/Kpub
+    C->>AS: Token request + DPoP proof signed with Kpriv
+    AS->>AS: Verify proof and client/grant
+    AS->>AS: Compute JWK thumbprint of Kpub
+    AS-->>C: Access token with cnf.jkt + token_type DPoP
+    C->>C: Create fresh proof for each API request
     C->>RS: Authorization: DPoP token + DPoP proof
-    RS->>RS: Xác minh proof, ath, htm, htu, iat, jti
-    RS->>RS: So khớp thumbprint với cnf.jkt
-    RS-->>C: Kết quả nếu token và authorization policy hợp lệ
+    RS->>RS: Verify proof, ath, htm, htu, iat, jti
+    RS->>RS: Match thumbprint against cnf.jkt
+    RS-->>C: Result if token and authorization policy are valid
 ~~~
 
-### 3.1. Key pair của DPoP
+### 3.1. DPoP Key Pair
 
-Client giữ private key và công bố public key trong proof. DPoP sử dụng thuật toán ký bất đối xứng; không dùng shared secret HMAC làm khóa proof chung giữa client và server.
+The client holds the private key and publishes the public key in the proof. DPoP uses asymmetric signing algorithms; never use a shared HMAC secret as a joint proof key between client and server.
 
-Public key phải được biểu diễn trong JWK. Private key material không được đưa vào proof.
+The public key must be represented as a JWK. Private key material must not be included in the proof.
 
-Ví dụ header minh họa:
+Illustrative header example:
 
 ~~~json
 {
@@ -116,13 +116,13 @@ Ví dụ header minh họa:
 }
 ~~~
 
-Đây là dữ liệu minh họa, không phải một proof JWT có chữ ký thực. typ nhận diện DPoP proof; alg là thuật toán bất đối xứng được hỗ trợ; jwk chứa public key dùng xác minh chữ ký.
+This is illustrative data, not a real signed proof JWT. `typ` identifies a DPoP proof; `alg` is a supported asymmetric algorithm; `jwk` holds the public key used to verify the signature.
 
-### 3.2. Access token được gắn với public key
+### 3.2. Access Token Bound to the Public Key
 
-Authorization Server tính JWK thumbprint theo RFC 7638 và gắn giá trị đó vào confirmation claim cnf.jkt của access token.
+The Authorization Server computes the JWK thumbprint per RFC 7638 and embeds that value into the access token's `cnf.jkt` confirmation claim.
 
-Ví dụ payload access token:
+Illustrative access token payload:
 
 ~~~json
 {
@@ -137,19 +137,19 @@ Ví dụ payload access token:
 }
 ~~~
 
-cnf.jkt là thumbprint của public key được dùng để ký DPoP proof. Nó ràng buộc access token với key pair đó. Với opaque access token, resource server có thể nhận thông tin cnf qua introspection hoặc cơ chế xác minh tương ứng.
+`cnf.jkt` is the thumbprint of the public key used to sign the DPoP proof. It binds the access token to that key pair. With opaque access tokens, the resource server can obtain `cnf` details via introspection or an equivalent verification mechanism.
 
-### 3.3. Thumbprint không phải fingerprint tùy ý
+### 3.3. A Thumbprint Is Not an Arbitrary Fingerprint
 
-JWK thumbprint phải được tính theo quy tắc chuẩn RFC 7638 trên các thành phần public key bắt buộc của loại khóa. Không hash toàn bộ JSON JWK theo thứ tự byte tùy ý vì thứ tự thuộc tính hoặc trường không liên quan có thể làm kết quả khác nhau.
+The JWK thumbprint must be computed per the RFC 7638 standard rules over the required public key members for that key type. Do not hash raw JWK JSON in an arbitrary byte order, because property ordering or extraneous fields can change the output.
 
-Authorization Server và resource server phải dùng cùng quy tắc thumbprint. Nếu tính khác nhau, client hợp pháp có thể bị từ chối hoặc token có thể bị gắn nhầm khóa.
+The Authorization Server and resource server must apply identical thumbprint rules. If they compute differently, legitimate clients may be rejected or tokens bound to the wrong key.
 
-## 4. Cấu trúc DPoP proof JWT
+## 4. Structure of a DPoP Proof JWT
 
-DPoP proof là một JWT được client ký cho một HTTP request cụ thể. Proof không phải access token và không thay thế access token.
+A DPoP proof is a JWT signed by the client for a specific HTTP request. The proof is not an access token and does not replace an access token.
 
-Một proof cho request tới resource server có thể có payload:
+A proof for a request to a resource server might have the payload:
 
 ~~~json
 {
@@ -162,42 +162,42 @@ Một proof cho request tới resource server có thể có payload:
 }
 ~~~
 
-Các claim chính:
+Key claims:
 
-| Claim | Ý nghĩa |
+| Claim | Meaning |
 | --- | --- |
-| jti | Định danh duy nhất của proof để hỗ trợ phát hiện replay. |
-| htm | HTTP method mà proof được tạo cho, ví dụ GET hoặc POST. |
-| htu | HTTP URI của endpoint đích theo quy tắc DPoP; không bao gồm query và fragment. |
-| iat | Thời điểm proof được tạo. |
-| ath | Hash của access token được gửi tới resource server. |
-| nonce | Nonce do Authorization Server hoặc resource server cấp nếu server yêu cầu. |
+| `jti` | Unique identifier of the proof to assist replay detection. |
+| `htm` | HTTP method the proof was created for, e.g., GET or POST. |
+| `htu` | HTTP URI of the target endpoint per DPoP rules; excludes query and fragment. |
+| `iat` | Timestamp when the proof was created. |
+| `ath` | Hash of the access token sent to the resource server. |
+| `nonce` | Nonce issued by the Authorization Server or resource server if required by the server. |
 
-ath được yêu cầu khi DPoP proof đi cùng access token tới resource server. Tại token endpoint, proof không gắn với access token đang được trình bày nên thông thường không có ath.
+`ath` is required when a DPoP proof accompanies an access token to a resource server. At the token endpoint, the proof is not paired with a presented access token, so `ath` is normally absent.
 
-### 4.1. jti: định danh proof duy nhất
+### 4.1. jti: Unique Proof Identifier
 
-Client tạo jti mới cho mỗi proof. Không tái sử dụng một proof JWT cho nhiều request.
+The client generates a fresh `jti` for every proof. Never reuse a single proof JWT across multiple requests.
 
-Server có thể lưu cặp thumbprint và jti đã chấp nhận trong một khoảng thời gian:
+The server can record accepted thumbprint and `jti` pairs for a period of time:
 
 ~~~text
 replay_cache_key = (jkt, jti)
 ~~~
 
-Khi cùng proof xuất hiện lần thứ hai trong thời gian còn hiệu lực, server từ chối vì proof đã được sử dụng. Việc ghi vào replay cache cần atomic để hai request đồng thời không cùng vượt qua kiểm tra.
+When the same proof appears a second time while still valid, the server rejects it because the proof has already been used. Writing to the replay cache must be atomic so two concurrent requests cannot both pass the check.
 
-### 4.2. htm: ràng buộc HTTP method
+### 4.2. htm: Binding the HTTP Method
 
-htm phải khớp method của request thực tế. Proof được tạo cho GET không thể được dùng lại cho POST.
+`htm` must match the actual request method. A proof generated for GET cannot be reused for POST.
 
-Server cần so khớp chính xác theo quy tắc DPoP và không tự chuẩn hóa method theo cách làm thay đổi ngữ nghĩa request.
+The server must match exactly per DPoP rules and never normalize methods in a way that alters request semantics.
 
-### 4.3. htu: ràng buộc URI đích
+### 4.3. htu: Binding the Target URI
 
-htu xác định URI của endpoint đích. Theo DPoP, query và fragment không nằm trong giá trị htu. Vì vậy, proof gắn với method và URI endpoint theo định nghĩa của chuẩn, nhưng không phải chữ ký toàn bộ HTTP message.
+`htu` identifies the target endpoint URI. Under DPoP, query strings and fragments are excluded from `htu`. Thus, the proof binds to the method and endpoint URI per the standard's definition, though it is not a signature over the full HTTP message.
 
-Ví dụ:
+Example:
 
 ~~~text
 Request URL:
@@ -207,37 +207,37 @@ DPoP htu:
 https://api.example.test/accounts/ACC-100
 ~~~
 
-Resource server cần áp dụng cùng cách xác định URI đích mà client và proxy đã thống nhất. Không tin forwarded host/scheme do client tự gửi khi API nằm sau reverse proxy.
+The resource server must determine the target URI using the exact method agreed upon by client and proxy. Never trust client-supplied forwarded host/scheme headers when the API sits behind a reverse proxy.
 
-### 4.4. iat: giới hạn tuổi proof
+### 4.4. iat: Limiting Proof Age
 
-iat cho biết proof được tạo lúc nào. Server cần giới hạn khoảng thời gian chấp nhận để proof cũ không thể được phát lại vô thời hạn.
+`iat` indicates when the proof was created. The server must bound the acceptance window so old proofs cannot be replayed indefinitely.
 
-Đồng hồ client và server có thể lệch nhau, vì vậy cần clock skew hợp lý. Cửa sổ chấp nhận càng rộng thì proof bị đánh cắp càng có thời gian bị thử lại; cửa sổ quá hẹp lại làm client hợp pháp bị lỗi do clock drift hoặc mạng chậm.
+Client and server clocks can drift, requiring reasonable clock skew. A wider acceptance window gives stolen proofs longer to be retried; too narrow a window causes legitimate clients to fail due to clock drift or slow networks.
 
-### 4.5. ath: gắn proof với đúng access token
+### 4.5. ath: Attaching the Proof to the Right Access Token
 
-Khi gọi resource server, proof chứa ath được tính từ access token:
+When calling a resource server, the proof includes `ath` computed from the access token:
 
 \[
 ath = BASE64URL(SHA256(ASCII(access\_token)))
 \]
 
-Server tính lại giá trị từ token nhận được và so khớp. Điều này ngăn attacker lấy một DPoP proof hợp lệ rồi ghép nó với một access token khác.
+The server recomputes this value from the received token and matches it. This stops an attacker from taking a valid DPoP proof and pairing it with another access token.
 
-ath là hash của chuỗi access token được gửi, không phải hash của payload JWT đã giải mã.
+`ath` is the hash of the transmitted access token string, not the hash of a decoded JWT payload.
 
-### 4.6. nonce: thách thức do server cấp
+### 4.6. nonce: Server-Issued Challenge
 
-Authorization Server hoặc resource server có thể yêu cầu client đưa nonce vào proof. Server gửi nonce qua response header DPoP-Nonce; client phải tạo proof mới có claim nonce tương ứng.
+The Authorization Server or resource server can require the client to include a nonce in the proof. The server sends the nonce via the `DPoP-Nonce` response header; the client must generate a fresh proof containing the matching `nonce` claim.
 
-Nonce giúp server yêu cầu proof gắn với một thách thức gần đây, giảm khả năng attacker chuẩn bị trước proof hoặc phát lại proof cũ ngoài ngữ cảnh. Nonce không thay thế việc kiểm tra jti, thời gian, method, URI và token binding.
+Nonces allow the server to demand proofs tied to a recent challenge, reducing the attacker's ability to pre-compute proofs or replay old proofs out of context. Nonces do not replace checking `jti`, time, method, URI, and token binding.
 
-## 5. DPoP tại token endpoint
+## 5. DPoP at the Token Endpoint
 
-Client có thể gửi DPoP proof tới Authorization Server khi xin access token. Authorization Server xác minh proof, tính thumbprint của public key và ràng buộc access token được cấp với key đó.
+A client can send a DPoP proof to the Authorization Server when requesting an access token. The Authorization Server verifies the proof, computes the public key's thumbprint, and binds the issued access token to that key.
 
-Request minh họa:
+Illustrative request:
 
 ~~~http
 POST /token HTTP/1.1
@@ -250,7 +250,7 @@ code=<authorization-code>&
 redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -260,25 +260,25 @@ Phản hồi minh họa:
 }
 ~~~
 
-Token endpoint vẫn phải kiểm tra grant, client authentication nếu có, redirect URI và các điều kiện OAuth khác. DPoP proof chứng minh client đang sở hữu private key tương ứng; nó không thay thế mọi phương thức xác thực client.
+The token endpoint must still verify the grant, client authentication if applicable, redirect URI, and other OAuth conditions. The DPoP proof proves the client holds the corresponding private key; it does not replace all client authentication methods.
 
-### 5.1. Proof cho token endpoint
+### 5.1. Proof for the Token Endpoint
 
-Proof cần ràng buộc với method và URI của token endpoint. Authorization Server xác minh chữ ký bằng public JWK trong header, kiểm tra typ, alg, jti, htm, htu, iat và nonce nếu đã yêu cầu.
+The proof must bind to the token endpoint's method and URI. The Authorization Server verifies the signature with the public JWK in the header and checks `typ`, `alg`, `jti`, `htm`, `htu`, `iat`, and `nonce` if required.
 
-Nếu token endpoint cấp token gắn với DPoP key, nó đưa thumbprint tương ứng vào cnf.jkt. Client phải tiếp tục dùng đúng key pair khi gọi resource server.
+If the token endpoint issues a token bound to the DPoP key, it puts the corresponding thumbprint into `cnf.jkt`. The client must continue using the same key pair when calling the resource server.
 
-### 5.2. DPoP không đồng nghĩa client authentication
+### 5.2. DPoP Does Not Equal Client Authentication
 
-Một public client có thể dùng DPoP để chứng minh đang giữ key đã ràng buộc với token. Điều đó không biến public client thành confidential client và không tạo ra một client secret.
+A public client can use DPoP to prove it holds the key bound to the token. That does not turn a public client into a confidential client and does not create a client secret.
 
-Với confidential client, DPoP có thể bổ sung cho client authentication. Authorization Server vẫn xác thực client theo phương thức đã đăng ký và kiểm tra DPoP proof theo policy.
+For confidential clients, DPoP can complement client authentication. The Authorization Server still authenticates the client per its registered method and verifies the DPoP proof per policy.
 
-## 6. DPoP tại resource server
+## 6. DPoP at the Resource Server
 
-Khi gọi API, client tạo một proof mới cho request đó và gửi cùng access token.
+When calling an API, the client creates a fresh proof for that request and sends it alongside the access token.
 
-Request minh họa:
+Illustrative request:
 
 ~~~http
 GET /accounts/ACC-100 HTTP/1.1
@@ -287,42 +287,42 @@ Authorization: DPoP <access-token>
 DPoP: <new-signed-dpop-proof>
 ~~~
 
-Với DPoP-bound access token, client dùng authentication scheme DPoP để trình bày access token. Không đổi thành Bearer rồi bỏ proof.
+With a DPoP-bound access token, the client uses the `DPoP` authentication scheme to present the access token. Never switch to `Bearer` and drop the proof.
 
-Resource server cần:
+The resource server must:
 
-1. Xác minh access token theo issuer, audience, thời gian, profile và chữ ký/introspection.
-2. Xác định cnf.jkt của token.
-3. Đọc DPoP proof trong header DPoP.
-4. Kiểm tra typ là dpop+jwt và thuật toán nằm trong allowlist bất đối xứng.
-5. Xác minh proof signature bằng public JWK trong header.
-6. Tính thumbprint của public JWK và so với cnf.jkt.
-7. Kiểm tra htm và htu khớp request.
-8. Kiểm tra iat, jti, nonce nếu được yêu cầu.
-9. Tính lại ath và so với claim trong proof.
-10. Chỉ sau đó mới đánh giá scope, tenant và quyền trên resource.
+1. Validate the access token by issuer, audience, lifetime, profile, and signature/introspection.
+2. Identify the token's `cnf.jkt`.
+3. Read the DPoP proof from the `DPoP` header.
+4. Verify `typ` is `dpop+jwt` and the algorithm is in the asymmetric allowlist.
+5. Verify the proof signature using the public JWK in the header.
+6. Compute the public JWK thumbprint and compare against `cnf.jkt`.
+7. Verify `htm` and `htu` match the request.
+8. Verify `iat`, `jti`, and `nonce` if required.
+9. Recompute `ath` and compare against the claim in the proof.
+10. Only then evaluate scopes, tenant, and permissions on the resource.
 
-### 6.1. Không chấp nhận public key không khớp token
+### 6.1. Do Not Accept a Public Key That Does Not Match the Token
 
-Attacker có thể tự tạo key pair của họ và ký proof hợp lệ bằng private key của họ. Chữ ký proof tự nó chưa đủ. Thumbprint của public key phải khớp cnf.jkt đã gắn trong access token.
+An attacker can generate their own key pair and sign a valid proof with their own private key. A valid proof signature alone is insufficient. The public key's thumbprint must match `cnf.jkt` embedded in the access token.
 
-Nếu không khớp, request bị từ chối dù proof có chữ ký hợp lệ.
+If they do not match, the request is rejected even though the proof has a valid signature.
 
-### 6.2. Không tái sử dụng proof
+### 6.2. Do Not Reuse Proofs
 
-Mỗi HTTP request cần proof mới, với jti mới và method/URI phù hợp. Không cache một proof rồi gửi lại cho các request khác.
+Each HTTP request requires a fresh proof with a new `jti` and matching method/URI. Never cache one proof and re-send it across multiple requests.
 
-### 6.3. DPoP proof không ký toàn bộ request body
+### 6.3. DPoP Proofs Do Not Sign the Entire Request Body
 
-Các claim cơ bản của DPoP ràng buộc method, URI endpoint, thời điểm và access token. Chúng không phải cơ chế ký mọi header hoặc body. Nếu ứng dụng cần bảo vệ tính toàn vẹn nội dung body, cần một cơ chế phù hợp khác và một hợp đồng rõ ràng.
+Core DPoP claims bind method, endpoint URI, timestamp, and access token. They are not a mechanism for signing every header or body. If the application needs body content integrity protection, use an appropriate mechanism and an explicit contract.
 
-## 7. Phát hiện replay của DPoP proof
+## 7. Replay Detection for DPoP Proofs
 
-DPoP hỗ trợ phát hiện replay bằng jti, thời gian và nonce. Một triển khai nên kết hợp các yếu tố này.
+DPoP supports replay detection using `jti`, timestamps, and nonces. An implementation should combine these elements.
 
-### 7.1. Replay cache
+### 7.1. Replay Cache
 
-Resource server có thể lưu proof đã chấp nhận:
+The resource server can store accepted proofs:
 
 ~~~text
 key = (jkt, jti)
@@ -330,57 +330,57 @@ value = accepted_at
 TTL = proof_acceptance_window + clock_skew
 ~~~
 
-Thao tác phải tương đương insert-if-absent. Nếu key đã tồn tại, proof bị từ chối.
+The operation must be equivalent to insert-if-absent. If the key already exists, the proof is rejected.
 
-Không dùng cache chỉ trong bộ nhớ của một instance nếu cùng API chạy trên nhiều instance/region và attacker có thể phát lại sang instance khác. Cần replay store dùng chung hoặc một kiến trúc bảo đảm request có cùng key luôn được xử lý tại vùng có trạng thái nhất quán.
+Do not use a single-instance in-memory cache if the same API runs across multiple instances/regions and an attacker can replay to another instance. A shared replay store or an architecture ensuring requests with the same key always hit a consistent state zone is required.
 
-### 7.2. Nonce và jti bổ sung cho nhau
+### 7.2. Nonces and jti Complement Each Other
 
-- jti giúp phát hiện cùng một proof đã được dùng.
-- iat giới hạn tuổi proof.
-- nonce cho phép server đưa ra thách thức mới.
-- htm, htu và ath gắn proof với request và token cụ thể.
+- `jti` helps detect that the exact same proof was already used.
+- `iat` bounds proof age.
+- `nonce` enables the server to issue fresh challenges.
+- `htm`, `htu`, and `ath` tie the proof to a specific request and token.
 
-Không nên coi một nonce cố định, tồn tại vô thời hạn là biện pháp chống replay đầy đủ. Nonce cần được quản lý theo policy về thời hạn, phạm vi và khả năng sử dụng lại.
+Do not treat a static, indefinitely valid nonce as complete replay protection. Nonces must be managed under policies governing lifetime, scope, and reusability.
 
-### 7.3. Unknown nonce hoặc proof thiếu nonce
+### 7.3. Unknown Nonce or Proof Missing Nonce
 
-Nếu server đã yêu cầu nonce, proof không có nonce hoặc dùng nonce sai phải bị từ chối. Server có thể trả response yêu cầu nonce mới để client tạo proof khác.
+If the server requires a nonce, a proof missing a nonce or carrying a wrong nonce must be rejected. The server can return a response requesting a fresh nonce so the client creates another proof.
 
-Client không nên sửa claim trong proof cũ vì chữ ký sẽ không còn hợp lệ. Nó phải tạo và ký một proof JWT mới.
+The client must not edit claims inside an old proof because doing so invalidates the signature. It must build and sign a brand-new proof JWT.
 
-### 7.4. Replay store và tính nhất quán
+### 7.4. Replay Stores and Consistency
 
-Với hệ thống phân tán:
+For distributed systems:
 
-- jti phải được ghi atomic trước khi request được cho phép.
-- Các instance phải dùng cùng namespace key và quy tắc TTL.
-- Cache phải tồn tại ít nhất trong cửa sổ proof có thể được chấp nhận.
-- Đồng bộ thời gian giữa các node.
-- Có rate limit cho proof sai và nonce challenge.
-- Không để cache outage tự động biến replay check thành ALLOW.
+- `jti` must be recorded atomically before allowing the request.
+- Instances must share the same key namespace and TTL rules.
+- Cache retention must cover at least the window during which proofs can be accepted.
+- Synchronize clocks across nodes.
+- Rate-limit invalid proofs and nonce challenges.
+- Never let a cache outage automatically turn replay checks into `ALLOW`.
 
-## 8. DPoP với refresh token
+## 8. DPoP with Refresh Tokens
 
-DPoP không chỉ hữu ích cho access token. Authorization Server có thể ràng buộc refresh token với DPoP key và yêu cầu proof khi client sử dụng refresh token.
+DPoP is not only useful for access tokens. The Authorization Server can bind a refresh token to a DPoP key and demand a proof when the client uses the refresh token.
 
-Khi refresh:
+When refreshing:
 
-- Client gửi refresh token tới token endpoint.
-- Client gửi DPoP proof mới được ký bằng key đã ràng buộc.
-- Authorization Server kiểm tra proof và key binding.
-- Server kiểm tra refresh token, client/grant và scope theo policy.
-- Nếu rotation được áp dụng, server phát hành refresh token kế tiếp với ràng buộc phù hợp.
+- Client sends the refresh token to the token endpoint.
+- Client sends a fresh DPoP proof signed with the bound key.
+- Authorization Server verifies the proof and key binding.
+- Server checks the refresh token, client/grant, and scopes per policy.
+- If rotation is enabled, the server issues the next refresh token with appropriate binding.
 
-Nếu refresh token bị đánh cắp nhưng attacker không có private key, sender constraint làm giảm khả năng attacker sử dụng token. Nếu attacker lấy được cả token và khả năng sử dụng private key, hệ thống vẫn cần rotation, reuse detection và incident response.
+If a refresh token is stolen while the attacker lacks the private key, sender constraints reduce the attacker's ability to use the token. If an attacker obtains both the token and the ability to use the private key, the system still needs rotation, reuse detection, and incident response.
 
-DPoP key rotation cần được thiết kế cẩn thận: token đang ràng buộc với thumbprint cũ không tự chuyển sang key mới. Client cần quy trình cấp token mới hoặc một luồng thay đổi binding được Authorization Server hỗ trợ.
+DPoP key rotation must be designed carefully: a token bound to an old thumbprint does not automatically migrate to a new key. Clients need a re-issuance process or a binding transition flow supported by the Authorization Server.
 
-## 9. mTLS certificate-bound access token hoạt động như thế nào?
+## 9. How Do mTLS Certificate-Bound Access Tokens Work?
 
-Mutual TLS (mTLS) là TLS trong đó client và server xác thực chứng thư của nhau. Trong OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens (RFC 8705), Authorization Server có thể ràng buộc access token với chứng thư X.509 mà client sử dụng.
+Mutual TLS (mTLS) is TLS where client and server authenticate each other's certificates. In OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens (RFC 8705), the Authorization Server can bind an access token to the X.509 certificate used by the client.
 
-Luồng tổng quát:
+High-level flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -389,20 +389,20 @@ sequenceDiagram
     participant RS as Resource Server
     C->>AS: TLS handshake + client certificate
     C->>AS: Token request
-    AS->>AS: Xác minh client/certificate và grant
-    AS->>AS: Tính SHA-256 thumbprint của certificate
-    AS-->>C: Access token có cnf.x5t#S256
-    C->>RS: TLS handshake + cùng client certificate
+    AS->>AS: Verify client/certificate and grant
+    AS->>AS: Compute SHA-256 thumbprint of certificate
+    AS-->>C: Access token with cnf.x5t#S256
+    C->>RS: TLS handshake + same client certificate
     C->>RS: Authorization: Bearer access token
-    RS->>RS: So certificate thumbprint với cnf.x5t#S256
-    RS-->>C: Chấp nhận nếu binding và policy hợp lệ
+    RS->>RS: Match certificate thumbprint against cnf.x5t#S256
+    RS-->>C: Accept if binding and policy are valid
 ~~~
 
-Khác với DPoP, bằng chứng sở hữu trong mTLS đến từ TLS handshake và private key của chứng thư client. Client không cần tạo một DPoP proof JWT riêng cho từng HTTP request.
+Unlike DPoP, proof of possession in mTLS comes from the TLS handshake and the client certificate's private key. The client does not need to generate a separate DPoP proof JWT for each HTTP request.
 
-### 9.1. Confirmation claim cnf.x5t#S256
+### 9.1. Confirmation Claim cnf.x5t#S256
 
-Access token certificate-bound có thể chứa:
+A certificate-bound access token may contain:
 
 ~~~json
 {
@@ -416,245 +416,245 @@ Access token certificate-bound có thể chứa:
 }
 ~~~
 
-x5t#S256 là SHA-256 thumbprint của chứng thư X.509 client theo cách biểu diễn được RFC 8705 quy định. Nó được tính từ DER encoding của chứng thư, sau đó mã hóa base64url không padding.
+`x5t#S256` is the SHA-256 thumbprint of the client's X.509 certificate formatted per RFC 8705. It is computed from the certificate's DER encoding and then Base64url-encoded without padding.
 
-Resource server lấy chứng thư client đã được xác minh trong TLS connection, tính thumbprint và so khớp với giá trị trong cnf.x5t#S256.
+The resource server extracts the verified client certificate from the TLS connection, computes its thumbprint, and compares it against `cnf.x5t#S256`.
 
-### 9.2. Token có thể là JWT hoặc opaque
+### 9.2. Tokens May Be JWT or Opaque
 
-Certificate binding không bắt buộc access token phải là JWT. Nếu token opaque, resource server có thể dùng introspection hoặc cơ chế được Authorization Server hỗ trợ để lấy confirmation claim và trạng thái token.
+Certificate binding does not require the access token to be a JWT. If the token is opaque, the resource server can use introspection or an Authorization Server-supported mechanism to fetch the confirmation claim and token status.
 
-Nếu token là JWT, resource server phải xác minh chữ ký, issuer, audience và các claim thông thường trước khi tin cnf.
+If the token is a JWT, the resource server must verify its signature, issuer, audience, and standard claims before trusting `cnf`.
 
-### 9.3. Cách trình bày access token
+### 9.3. How the Access Token Is Presented
 
-Với certificate-bound access token, client vẫn có thể sử dụng phương thức trình bày access token OAuth thông thường, thường là:
+With a certificate-bound access token, the client can still use the normal OAuth access token presentation method, typically:
 
 ~~~http
 Authorization: Bearer <certificate-bound-access-token>
 ~~~
 
-Điểm ràng buộc nằm ở TLS client certificate của kết nối. Token không được chấp nhận nếu chứng thư được dùng trong kết nối không khớp với thumbprint đã gắn trong token.
+The binding check rests on the connection's TLS client certificate. The token must not be accepted if the certificate used on the connection does not match the thumbprint bound inside the token.
 
-## 10. Phân biệt mTLS client authentication và certificate-bound token
+## 10. Distinguishing mTLS Client Authentication from Certificate-Bound Tokens
 
-Hai chức năng này liên quan nhưng không đồng nghĩa.
+These two features are related but not synonymous.
 
-### 10.1. mTLS client authentication tại token endpoint
+### 10.1. mTLS Client Authentication at the Token Endpoint
 
-Authorization Server có thể dùng chứng thư client để xác thực confidential client. Trong OAuth, các phương thức như tls_client_auth và self_signed_tls_client_auth được định nghĩa cho client authentication.
+The Authorization Server can use a client certificate to authenticate a confidential client. In OAuth, methods like `tls_client_auth` and `self_signed_tls_client_auth` are defined for client authentication.
 
-Mục đích là trả lời:
+Its purpose is to answer:
 
-> Client nào đang gọi token endpoint?
+> Which client is calling the token endpoint?
 
-### 10.2. Certificate-bound access token
+### 10.2. Certificate-Bound Access Tokens
 
-Authorization Server có thể gắn access token với chứng thư. Resource server kiểm tra client đang trình token có dùng đúng chứng thư hay không.
+The Authorization Server can bind an access token to a certificate. The resource server checks whether the client presenting the token is using that exact certificate.
 
-Mục đích là trả lời:
+Its purpose is to answer:
 
-> Bên đang sử dụng access token có chứng minh được quyền sở hữu chứng thư đã gắn với token không?
+> Does the party using the access token prove possession of the certificate bound to the token?
 
-### 10.3. Có thể dùng một chức năng mà không dùng chức năng kia
+### 10.3. Using One Without the Other Is Possible
 
-Một client có thể được xác thực bằng mTLS tại token endpoint nhưng access token được cấp không có certificate binding. Khi đó, việc xác thực client lúc cấp token không tự làm access token trở thành sender-constrained.
+A client might authenticate with mTLS at the token endpoint while receiving an access token without certificate binding. In that case, authenticating the client at issuance does not automatically make the access token sender-constrained.
 
-Ngược lại, Authorization Server có thể cấp certificate-bound token theo một policy phù hợp; resource server vẫn phải kiểm tra chứng thư trong kết nối khi token được sử dụng.
+Conversely, the Authorization Server may issue a certificate-bound token under an appropriate policy; the resource server must still check the certificate on the connection when the token is used.
 
-Khi thiết kế, phải cấu hình và kiểm thử riêng hai hành vi. Không suy luận certificate-bound access token chỉ từ việc token endpoint có TLS client authentication.
+During design, configure and test both behaviors separately. Do not infer certificate-bound access tokens solely because the token endpoint performs TLS client authentication.
 
-## 11. Kiểm tra certificate binding tại resource server
+## 11. Verifying Certificate Binding at the Resource Server
 
-Một resource server nhận certificate-bound token cần:
+A resource server accepting certificate-bound tokens must:
 
-1. Thiết lập TLS với client và yêu cầu client certificate theo cấu hình.
-2. Xác minh certificate chain, validity, key usage, extended key usage và trust policy.
-3. Xác định chính xác chứng thư client được dùng trong TLS connection.
-4. Xác minh access token theo profile, issuer, audience và thời hạn.
-5. Đọc cnf.x5t#S256 từ token đã xác minh hoặc introspection response tin cậy.
-6. Tính SHA-256 thumbprint của client certificate.
-7. So khớp chính xác hai giá trị.
-8. Tiếp tục kiểm tra scope, tenant và resource authorization.
+1. Establish TLS with the client and require a client certificate per configuration.
+2. Verify certificate chain, validity, key usage, extended key usage, and trust policy.
+3. Identify the exact client certificate used on the TLS connection.
+4. Validate the access token per profile, issuer, audience, and lifetime.
+5. Read `cnf.x5t#S256` from the verified token or trusted introspection response.
+6. Compute the SHA-256 thumbprint of the client certificate.
+7. Perform an exact match between both values.
+8. Proceed to check scopes, tenant, and resource authorization.
 
-Nếu thiếu client certificate hoặc thumbprint không khớp, request bị từ chối dù bearer token có chữ ký hợp lệ.
+If the client certificate is missing or the thumbprint mismatches, reject the request even if the bearer token has a valid signature.
 
-### 11.1. Chứng thư nào được dùng để tính thumbprint?
+### 11.1. Which Certificate Is Used to Compute the Thumbprint?
 
-Binding áp dụng với client certificate được dùng theo cơ chế RFC 8705. Không tự chọn một intermediate CA hoặc root CA thay cho leaf certificate của client. Cần dùng đúng certificate object mà TLS authentication xác định là chứng thư client.
+Binding applies to the client certificate used under RFC 8705. Never select an intermediate CA or root CA in place of the client's leaf certificate. Use the exact certificate object identified by TLS authentication as the client certificate.
 
-### 11.2. Kiểm tra chain và binding là hai việc khác nhau
+### 11.2. Chain Validation and Binding Are Two Separate Tasks
 
-- Certificate path validation trả lời chứng thư có được tin theo PKI/trust configuration không.
-- Certificate thumbprint comparison trả lời chứng thư được dùng có đúng chứng thư đã gắn với token không.
+- Certificate path validation answers whether the certificate is trusted per PKI/trust settings.
+- Certificate thumbprint comparison answers whether the presented certificate is the exact certificate bound to the token.
 
-Chỉ so thumbprint mà không xác minh chứng thư theo trust policy là chưa đủ. Ngược lại, chứng thư hợp lệ do CA tin cậy cấp cũng chưa đủ nếu thumbprint không khớp token.
+Comparing only the thumbprint without validating the certificate under trust policy is insufficient. Conversely, a valid CA-issued certificate is insufficient if its thumbprint mismatches the token.
 
-### 11.3. Không dùng subject DN làm binding duy nhất
+### 11.3. Never Use Subject DN as the Sole Binding
 
-Subject Distinguished Name có thể trùng, thay đổi hoặc được cấp lại. Certificate-bound token dùng thumbprint để ràng buộc với chứng thư cụ thể. Không thay thế bằng so khớp chuỗi CN, SAN hoặc tên service nếu hợp đồng yêu cầu certificate thumbprint.
+A Subject Distinguished Name can collide, change, or be reissued. Certificate-bound tokens use thumbprints to bind to a specific certificate. Never replace it with matching CN, SAN, or service name strings when the contract requires certificate thumbprints.
 
-## 12. mTLS khi có reverse proxy hoặc TLS termination
+## 12. mTLS Behind Reverse Proxies or TLS Termination
 
-mTLS có một yêu cầu triển khai quan trọng: resource server phải biết chứng thư nào thực sự được dùng bởi client trên kết nối đã được xác thực.
+mTLS has an important deployment requirement: the resource server must know which certificate the client actually used on the authenticated connection.
 
-Nếu TLS kết thúc ở API Gateway hoặc load balancer, kết nối từ Gateway tới API backend là một TLS connection khác. Backend thường chỉ nhìn thấy chứng thư của Gateway, không tự động nhìn thấy chứng thư client ban đầu.
+If TLS terminates at an API Gateway or load balancer, the connection from Gateway to backend API is a separate TLS connection. The backend typically sees only the Gateway's certificate, not automatically the original client's certificate.
 
-### 12.1. Rủi ro forwarded certificate header
+### 12.1. Forwarded Certificate Header Risks
 
-Một proxy có thể chuyển thông tin chứng thư qua header:
+A proxy might pass certificate details via a header:
 
 ~~~http
 X-Client-Cert: <certificate-information>
 ~~~
 
-Nếu backend tin header này mà không xác thực nguồn, client có thể tự gửi header giả để mạo danh một certificate thumbprint.
+If the backend trusts this header without verifying its source, a client can send a forged header to impersonate any certificate thumbprint.
 
-### 12.2. Các cách triển khai
+### 12.2. Deployment Patterns
 
-- **TLS passthrough:** giữ kết nối TLS đến thành phần cần xác minh client certificate, nếu kiến trúc hỗ trợ.
-- **Gateway thực hiện binding check:** Gateway xác minh token và client certificate, sau đó chuyển kết quả qua kênh nội bộ đã xác thực; backend chỉ tin Gateway theo một hợp đồng rõ.
-- **Trusted certificate forwarding:** proxy xóa header do client gửi, tự thêm dữ liệu đã xác minh và backend chỉ chấp nhận kết nối từ proxy qua mTLS hoặc cơ chế service identity tương đương.
+- **TLS passthrough:** keep the TLS connection intact all the way to the component verifying client certificates, if the architecture allows.
+- **Gateway enforces binding checks:** the Gateway verifies both the token and client certificate, then forwards the verified result over an authenticated internal channel; the backend trusts only the Gateway under an explicit contract.
+- **Trusted certificate forwarding:** the proxy strips client-supplied headers, inserts verified metadata itself, and the backend accepts connections exclusively from the proxy via mTLS or equivalent service identity.
 
-Không để backend có đường truy cập trực tiếp từ client nếu nó dựa vào header do proxy thêm. Cần bảo vệ tính toàn vẹn của header, giới hạn nguồn và ngăn spoofing.
+Never leave a direct access path from clients to the backend if it relies on proxy-injected headers. Protect header integrity, restrict origins, and prevent spoofing.
 
-### 12.3. Service mesh không tự giải quyết user binding
+### 12.3. Service Mesh Does Not Automatically Solve User Binding
 
-Service mesh có thể dùng mTLS để xác thực workload giữa các service. Điều đó chứng minh service caller theo workload identity, nhưng không tự chứng minh access token của user được ràng buộc với chứng thư client tương ứng.
+A service mesh may use mTLS to authenticate workloads between services. That proves the calling service's workload identity, but does not automatically prove a user's access token is bound to the matching client certificate.
 
-Phải phân biệt:
+Distinguish:
 
-- Chứng thư workload của service-to-service connection.
-- Chứng thư client gắn với access token.
-- Subject/user được token đại diện.
+- The workload certificate of a service-to-service connection.
+- The client certificate bound to an access token.
+- The subject/user represented by the token.
 
-Nếu dùng cùng một lớp mTLS cho nhiều mục đích, hợp đồng phải chỉ rõ certificate nào được dùng để kiểm tra cnf.x5t#S256.
+If the same mTLS layer serves multiple purposes, the contract must specify which certificate is checked against `cnf.x5t#S256`.
 
-## 13. Vòng đời khóa DPoP và chứng thư mTLS
+## 13. Lifecycle of DPoP Keys and mTLS Certificates
 
-Sender-constrained token chỉ hoạt động khi client giữ được khóa hoặc chứng thư phù hợp trong suốt thời gian token còn hiệu lực.
+Sender-constrained tokens work only while the client retains the matching key or certificate throughout the token's lifetime.
 
-### 13.1. DPoP key lifecycle
+### 13.1. DPoP Key Lifecycle
 
-Client cần:
+The client must:
 
-- Sinh key pair bằng thuật toán và độ dài khóa được hỗ trợ.
-- Giữ private key trong vùng lưu trữ phù hợp.
-- Không gửi private key lên Authorization Server.
-- Dùng đúng key pair cho token đã ràng buộc.
-- Xử lý khi key bị mất, xóa hoặc compromise.
-- Cấp token mới nếu cần đổi sang key pair khác.
+- Generate a key pair using supported algorithms and key lengths.
+- Store the private key in appropriate storage.
+- Never transmit the private key to the Authorization Server.
+- Use the matching key pair for the bound token.
+- Handle lost, deleted, or compromised keys.
+- Obtain a new token if switching to another key pair.
 
-Nếu token có cnf.jkt gắn với key A, proof ký bằng key B không hợp lệ dù cả hai key đều do cùng ứng dụng tạo.
+If a token carries `cnf.jkt` bound to key A, a proof signed with key B is invalid even if both keys were generated by the same application.
 
-### 13.2. DPoP key có thể không exportable nhưng không tuyệt đối an toàn
+### 13.2. Non-Exportable DPoP Keys Are Not Invulnerable
 
-Lưu private key trong secure hardware hoặc keystore không exportable giúp giảm khả năng attacker lấy raw private key. Tuy nhiên, malware hoặc XSS có thể tìm cách yêu cầu môi trường client ký proof nếu nó kiểm soát được ứng dụng hoặc có quyền gọi thao tác ký.
+Storing private keys in secure hardware or non-exportable keystores reduces the chance an attacker extracts raw private keys. However, malware or XSS can still try to ask the client environment to sign proofs if it controls the application or holds permissions to invoke signing operations.
 
-Vì vậy, bảo vệ key cần đi cùng:
+Therefore, key protection must pair with:
 
-- Giảm bề mặt XSS và malware.
-- Giới hạn quyền gọi key operation.
-- Kiểm tra origin/application context nếu nền tảng hỗ trợ.
-- Rotation và revoke khi thiết bị bị compromise.
-- Thời hạn token phù hợp.
+- Minimizing XSS and malware attack surfaces.
+- Restricting permissions to invoke key operations.
+- Checking origin/application context if supported by the platform.
+- Rotation and revocation when a device is compromised.
+- Appropriate token lifetimes.
 
-### 13.3. Certificate rotation
+### 13.3. Certificate Rotation
 
-Với mTLS certificate-bound token, thumbprint gắn với chứng thư cụ thể. Khi chứng thư được cấp lại, thumbprint thường thay đổi ngay cả khi cùng public key được giữ lại, vì chứng thư DER đã thay đổi.
+With mTLS certificate-bound tokens, the thumbprint ties to a specific certificate. When a certificate is reissued, its thumbprint normally changes even if the same public key is kept, because the DER-encoded certificate changed.
 
-Vì vậy:
+Therefore:
 
-1. Cấp hoặc đăng ký chứng thư mới.
-2. Lấy access token mới được ràng buộc với thumbprint mới.
-3. Cho phép token cũ dùng chứng thư cũ trong khoảng chuyển tiếp nếu policy cho phép.
-4. Chuyển traffic sang chứng thư mới.
-5. Ngừng chứng thư cũ và thu hồi token cũ theo policy.
+1. Issue or register the new certificate.
+2. Acquire a new access token bound to the new thumbprint.
+3. Allow old tokens to use the old certificate during a transition window if policy permits.
+4. Shift traffic to the new certificate.
+5. Retire the old certificate and revoke old tokens per policy.
 
-Không giả định chứng thư mới tự dùng được với token đã bound vào chứng thư cũ.
+Never assume a new certificate automatically works with tokens bound to an old certificate.
 
-### 13.4. Mất hoặc compromise private key
+### 13.4. Private Key Loss or Compromise
 
-Nếu private key DPoP hoặc private key chứng thư mTLS bị lộ, attacker có thể tạo proof hoặc thiết lập TLS client authentication tương ứng. Cần:
+If a DPoP private key or mTLS certificate private key is exposed, an attacker can forge proofs or establish corresponding TLS client authentication. You must:
 
-- Thu hồi token/grant gắn với key.
-- Đánh dấu key/certificate bị compromise.
-- Phát hành key/certificate mới.
-- Vô hiệu hóa binding cũ theo khả năng hệ thống.
-- Kiểm tra access token đã cấp và phạm vi sử dụng.
-- Ghi audit và thực hiện incident response.
+- Revoke tokens/grants bound to the key.
+- Mark the key/certificate compromised.
+- Issue a new key/certificate.
+- Invalidate old bindings to the extent supported by the system.
+- Audit issued access tokens and usage scope.
+- Log audit trails and execute incident response.
 
-## 14. So sánh DPoP và mTLS
+## 14. Comparing DPoP and mTLS
 
-| Tiêu chí | DPoP | mTLS certificate-bound token |
+| Criterion | DPoP | mTLS Certificate-Bound Token |
 | --- | --- | --- |
-| Cơ chế proof | JWT proof ký bằng private key cho request. | Client certificate trong TLS handshake. |
-| Token binding | cnf.jkt chứa JWK thumbprint. | cnf.x5t#S256 chứa certificate thumbprint. |
-| Proof ở API request | Header DPoP mới cho mỗi request. | Client certificate được xác thực trên TLS connection. |
-| Authorization header | DPoP <access-token>. | Thông thường Bearer <access-token> cùng mTLS connection. |
-| Ràng buộc method/URI | Proof có htm và htu. | Không có claim method/URI riêng trong certificate binding. |
-| Replay detection | jti, iat, nonce và replay cache. | TLS proof-of-possession và bảo vệ TLS; không có DPoP-style jti cho từng HTTP request. |
-| Phụ thuộc TLS client certificate | Không. Vẫn cần TLS thông thường. | Có. |
-| Client phù hợp | Public client, mobile, browser hoặc client khó quản lý certificate. | Confidential client, workload/service hoặc môi trường quản lý PKI tốt. |
-| Triển khai proxy | Cần xử lý URI bên ngoài và forwarded headers đáng tin. | Cần bảo toàn hoặc chuyển tiếp danh tính certificate đã xác minh. |
-| Vòng đời credential | Quản lý key pair và thumbprint. | Quản lý certificate, chain, private key và thumbprint. |
-| Giới hạn chính | Ai kiểm soát được thao tác ký có thể tạo proof; proof không ký toàn bộ body. | TLS termination và certificate lifecycle phức tạp; private key compromise vẫn nguy hiểm. |
+| Proof mechanism | JWT proof signed with private key per request. | Client certificate in TLS handshake. |
+| Token binding | `cnf.jkt` containing JWK thumbprint. | `cnf.x5t#S256` containing certificate thumbprint. |
+| Proof on API request | Fresh `DPoP` header per request. | Client certificate authenticated on TLS connection. |
+| Authorization header | `DPoP <access-token>`. | Typically `Bearer <access-token>` over mTLS connection. |
+| Method/URI binding | Proof includes `htm` and `htu`. | No dedicated per-method/URI claims inside certificate binding. |
+| Replay detection | `jti`, `iat`, `nonce`, and replay cache. | TLS proof-of-possession and TLS protections; no DPoP-style per-HTTP-request `jti`. |
+| TLS client cert dependency | No. Standard TLS is still required. | Yes. |
+| Suitable clients | Public clients, mobile, browsers, or clients struggling with cert management. | Confidential clients, workloads/services, or environments with mature PKI. |
+| Proxy deployment | Needs external URI handling and trusted forwarded headers. | Needs preserving or securely forwarding verified certificate identity. |
+| Credential lifecycle | Manage key pairs and thumbprints. | Manage certificates, chains, private keys, and thumbprints. |
+| Main limitation | Anyone controlling signing ops can create proofs; proofs do not sign full bodies. | Complex TLS termination and certificate lifecycles; private key compromise remains dangerous. |
 
-### 14.1. Khi nào nên chọn DPoP?
+### 14.1. When to Choose DPoP?
 
-DPoP thường phù hợp khi:
+DPoP is typically suitable when:
 
-- Client là public client và khó triển khai client certificate.
-- Cần binding ở tầng ứng dụng mà không phụ thuộc mTLS client authentication.
-- Client có thể giữ private key an toàn tương đối.
-- Hệ thống có khả năng tạo và kiểm tra proof cho từng request.
-- Có thể triển khai replay cache, nonce và clock policy.
+- Clients are public clients where deploying client certificates is difficult.
+- Application-layer binding is needed without relying on mTLS client authentication.
+- Clients can keep private keys reasonably secure.
+- The system can generate and validate per-request proofs.
+- Replay caches, nonces, and clock policies can be operated.
 
-### 14.2. Khi nào nên chọn mTLS?
+### 14.2. When to Choose mTLS?
 
-mTLS thường phù hợp khi:
+mTLS is typically suitable when:
 
-- Client là backend service hoặc workload được quản lý.
-- Tổ chức có PKI và quy trình cấp/thu hồi certificate.
-- Có thể yêu cầu client certificate end-to-end hoặc có proxy tin cậy xử lý binding.
-- Hệ thống cần xác thực workload ở tầng kết nối.
-- Certificate private key có thể được bảo vệ bằng HSM, TPM hoặc keystore phù hợp.
+- Clients are managed backend services or workloads.
+- The organization has PKI and certificate issuance/revocation workflows.
+- Client certificates can be enforced end-to-end or handled via trusted proxies.
+- Connection-layer workload authentication is desired.
+- Certificate private keys can be protected via HSM, TPM, or appropriate keystores.
 
-### 14.3. Có thể kết hợp cả hai không?
+### 14.3. Can Both Be Combined?
 
-Một hệ thống có thể dùng mTLS để xác thực kết nối service-to-service và DPoP để ràng buộc access token với client key. Tuy nhiên, cần xác định rõ từng cơ chế bảo vệ điều gì và tránh tạo nhiều binding khó vận hành.
+A system can use mTLS to authenticate service-to-service connections and DPoP to bind access tokens to client keys. However, clearly define what each mechanism protects and avoid creating overlapping bindings that are hard to operate.
 
-Kết hợp chỉ có ích khi threat model yêu cầu và các bên thực sự xác minh cả hai. Việc bật hai cơ chế nhưng một tầng proxy bỏ qua binding sẽ tạo cảm giác an toàn giả.
+Combining helps only when the threat model demands it and all parties genuinely verify both. Enabling both while a proxy layer skips binding creates a false sense of security.
 
-## 15. Những gì DPoP và mTLS không giải quyết
+## 15. What DPoP and mTLS Do Not Solve
 
-Sender constraint giảm khả năng sử dụng token bị đánh cắp riêng lẻ, nhưng không loại bỏ mọi kiểu tấn công.
+Sender constraints reduce the usability of an isolated stolen token, but do not eliminate all attack vectors.
 
-### 15.1. Attacker kiểm soát client
+### 15.1. Attacker Controls the Client
 
-Nếu attacker kiểm soát thiết bị, tiến trình hoặc ứng dụng có quyền dùng private key, họ có thể yêu cầu client ký proof hoặc dùng certificate để thiết lập kết nối. Non-exportable key làm khó việc trích xuất nhưng không ngăn mọi thao tác ký trái phép.
+If an attacker controls the device, process, or application authorized to use the private key, they can instruct the client to sign proofs or use the certificate to establish connections. Non-exportable keys complicate extraction but do not prevent unauthorized signing calls.
 
-### 15.2. Token và private key cùng bị lộ
+### 15.2. Both Token and Private Key Exposed
 
-Nếu attacker lấy được cả token và private key, sender constraint có thể không còn bảo vệ. Cần revoke token/key, rotate credential và điều tra phạm vi compromise.
+If an attacker obtains both the token and the private key, sender constraints may no longer protect. Revoke tokens/keys, rotate credentials, and investigate the scope of compromise.
 
-### 15.3. Replay trong cửa sổ chấp nhận
+### 15.3. Replay Within the Acceptance Window
 
-DPoP proof có thể bị replay nếu server không kiểm tra jti, tuổi proof hoặc nonce. mTLS cung cấp proof-of-possession ở TLS layer, nhưng không ngăn một client hợp pháp có quyền gửi cùng một thao tác nghiệp vụ hai lần.
+DPoP proofs can be replayed if the server skips checking `jti`, proof age, or nonces. mTLS provides proof-of-possession at the TLS layer, yet does not stop an authorized client from submitting the same business operation twice.
 
-Với giao dịch có side effect, API vẫn cần idempotency key, transaction control hoặc nghiệp vụ chống xử lý lặp.
+For side-effecting transactions, APIs still need idempotency keys, transaction controls, or business deduplication.
 
-### 15.4. Compromise của Authorization Server hoặc issuer
+### 15.4. Compromise of Authorization Server or Issuer
 
-Nếu attacker kiểm soát issuer hoặc khóa ký access token, họ có thể phát hành token có binding tới key do họ kiểm soát. Sender constraint không thay thế bảo vệ Authorization Server, signing keys và trust configuration.
+If an attacker compromises the issuer or access token signing key, they can mint tokens bound to keys they control. Sender constraints do not replace protecting the Authorization Server, signing keys, and trust settings.
 
-### 15.5. Authorization sai
+### 15.5. Broken Authorization
 
-Một token được ràng buộc đúng key vẫn có thể chứa scope quá rộng hoặc được dùng trên object không thuộc quyền. API vẫn phải thực hiện object-level authorization.
+A token bound to the right key may still carry overly broad scopes or be used against unauthorized objects. The API must still perform object-level authorization.
 
-## 16. Pseudocode: xác minh DPoP-bound access token
+## 16. Pseudocode: Verifying a DPoP-Bound Access Token
 
-Ví dụ dưới đây mô tả các bước logic tại resource server. Các hàm JWT, JWK, hash, URI và replay store là khái niệm; triển khai thực tế phải dùng thư viện chuẩn đã được kiểm chứng.
+The example below illustrates logical steps at the resource server. JWT, JWK, hash, URI, and replay store functions are conceptual; production implementations must use vetted standard libraries.
 
 ~~~text
 function verifyDpopRequest(request):
@@ -711,9 +711,9 @@ function verifyDpopRequest(request):
     return VERIFIED_SENDER_AND_TOKEN(token)
 ~~~
 
-Sau khi proof và token hợp lệ, resource server vẫn phải đánh giá scope, tenant, owner, action và resource policy. canonicalDpopTargetUri phải sử dụng thông tin URI bên ngoài đã được xác minh nếu request đi qua proxy; không lấy forwarded header tùy ý từ client.
+Once proof and token pass, the resource server must still evaluate scopes, tenant, owner, action, and resource policies. `canonicalDpopTargetUri` must use verified external URI info if requests pass through a proxy; never rely on arbitrary client-sent forwarded headers.
 
-## 17. Pseudocode: xác minh mTLS certificate-bound token
+## 17. Pseudocode: Verifying an mTLS Certificate-Bound Token
 
 ~~~text
 function verifyMtlsBoundRequest(request, tlsConnection):
@@ -746,129 +746,129 @@ function verifyMtlsBoundRequest(request, tlsConnection):
     return VERIFIED_SENDER_AND_TOKEN(token)
 ~~~
 
-Nếu TLS kết thúc tại proxy, verifiedClientCertificate chỉ đáng tin khi backend nhận được thông tin đã xác minh qua một kênh nội bộ được xác thực, proxy xóa mọi header giả mạo và backend không thể bị gọi vòng qua proxy. Sau bước binding, API vẫn phải thực hiện authorization trên tài nguyên.
+If TLS terminates at a proxy, `verifiedClientCertificate` is trustworthy only when the backend receives verified details over an authenticated internal channel, the proxy strips any forged headers, and the backend cannot be reached directly bypassing the proxy. After binding succeeds, the API must still enforce resource authorization.
 
-## 18. Lỗi thường gặp khi triển khai
+## 18. Common Implementation Mistakes
 
-| Sai lầm | Rủi ro | Cách phòng tránh |
+| Mistake | Risk | Prevention |
 | --- | --- | --- |
-| Dùng DPoP proof như access token | Proof không mang quyền truy cập API thay cho token. | Gửi access token và proof theo đúng giao thức. |
-| Trình DPoP-bound token bằng Bearer | Bỏ qua sender proof và sai authentication scheme. | Dùng Authorization: DPoP cùng header proof. |
-| Tái sử dụng một proof cho nhiều request | Replay proof hoặc method/URI không khớp. | Tạo proof mới và jti mới cho mỗi request. |
-| Không kiểm tra cnf.jkt | Attacker ký proof bằng key của họ rồi ghép token bị đánh cắp. | So thumbprint public JWK với token binding. |
-| Không kiểm tra ath | Proof hợp lệ có thể bị ghép với access token khác. | Tính lại hash của access token. |
-| Bỏ qua htm hoặc htu | Proof có thể được dùng cho request khác. | So khớp method và URI theo RFC 9449. |
-| Không có replay cache cho jti | Cùng proof có thể được gửi lại trong cửa sổ thời gian. | Atomic replay detection và TTL phù hợp. |
-| Dùng nonce cố định vô thời hạn | Thách thức không còn đủ mới. | Quản lý nonce theo policy và vòng đời ngắn. |
-| Tin public JWK có private material | Key leakage hoặc sai định dạng proof. | Chỉ chấp nhận public JWK trong proof. |
-| Cho phép thuật toán tùy ý từ header | Algorithm confusion hoặc thuật toán yếu. | Allowlist thuật toán bất đối xứng độc lập. |
-| Không tính đến reverse proxy khi kiểm tra htu | Client hợp pháp bị từ chối hoặc URI spoofing. | Dùng external URI từ proxy đã xác thực và cấu hình chuẩn hóa thống nhất. |
-| Coi mTLS client authentication là certificate-bound token | Access token có thể vẫn là bearer. | Kiểm tra cnf.x5t#S256 và certificate ở resource server. |
-| Tin certificate header do client gửi | Mạo danh chứng thư. | Proxy xóa header client, backend xác thực proxy. |
-| So khớp subject DN thay thumbprint | Chứng thư khác có thể cùng tên. | So khớp certificate thumbprint theo RFC 8705. |
-| Không quản lý certificate rotation | Token cũ không khớp chứng thư mới. | Cấp token mới và có overlap chuyển đổi. |
-| Coi sender constraint thay authorization | User có key vẫn truy cập object ngoài quyền. | Kiểm tra scope, tenant và object policy. |
+| Using a DPoP proof as an access token | Proofs do not carry API access permissions instead of tokens. | Send access token and proof per protocol. |
+| Presenting a DPoP-bound token with `Bearer` | Skips sender proof and violates authentication scheme. | Use `Authorization: DPoP` alongside the proof header. |
+| Reusing one proof across multiple requests | Proof replay or method/URI mismatch. | Generate a fresh proof and fresh `jti` per request. |
+| Failing to verify `cnf.jkt` | Attacker signs proof with their key and pairs a stolen token. | Compare public JWK thumbprint against token binding. |
+| Failing to verify `ath` | Valid proof can be paired with a different access token. | Recompute hash of the access token. |
+| Ignoring `htm` or `htu` | Proof can be used for a different request. | Match method and URI per RFC 9449. |
+| No replay cache for `jti` | Same proof can be re-sent within the time window. | Atomic replay detection and appropriate TTL. |
+| Using a static indefinite nonce | Challenge loses freshness. | Manage nonces with policies and short lifecycles. |
+| Accepting public JWKs containing private material | Key leakage or malformed proof. | Accept only public JWKs in proofs. |
+| Allowing arbitrary algorithms from header | Algorithm confusion or weak algorithms. | Independent allowlist of asymmetric algorithms. |
+| Ignoring reverse proxies when checking `htu` | Legitimate clients rejected or URI spoofing. | Use external URI from authenticated proxies and unified canonicalization. |
+| Treating mTLS client authentication as certificate-bound tokens | Access tokens may remain plain bearer tokens. | Verify `cnf.x5t#S256` and certificates at the resource server. |
+| Trusting client-supplied certificate headers | Certificate impersonation. | Proxy strips client headers; backend authenticates proxy. |
+| Matching Subject DN instead of thumbprint | Different certificates can share the same name. | Match certificate thumbprints per RFC 8705. |
+| Failing to manage certificate rotation | Old tokens mismatch new certificates. | Issue new tokens and allow controlled overlap. |
+| Treating sender constraints as authorization | Key-holding users access unauthorized objects. | Verify scopes, tenant, and object policies. |
 
-## 19. Kịch bản kiểm thử DPoP và mTLS
+## 19. DPoP and mTLS Testing Scenarios
 
-### 19.1. Kiểm thử DPoP proof cơ bản
+### 19.1. Basic DPoP Proof Tests
 
 ~~~text
-Access token cnf.jkt khớp proof public JWK
-    -> tiếp tục kiểm tra proof
+Access token cnf.jkt matches proof public JWK
+    -> proceed with proof validation
 
-Proof ký bằng key khác
-    -> từ chối
+Proof signed with a different key
+    -> reject
 
-typ không phải dpop+jwt
-    -> từ chối
+typ is not dpop+jwt
+    -> reject
 
-alg không nằm trong allowlist
-    -> từ chối
+alg not in allowlist
+    -> reject
 
-Proof có private key material trong jwk
-    -> từ chối
+Proof has private key material in jwk
+    -> reject
 
-Proof htm hoặc htu không khớp request
-    -> từ chối
+Proof htm or htu mismatches request
+    -> reject
 
-ath không khớp access token
-    -> từ chối
+ath mismatches access token
+    -> reject
 ~~~
 
-### 19.2. Kiểm thử replay và nonce
+### 19.2. Replay and Nonce Tests
 
-- Cùng jti và cùng key được gửi hai lần.
-- Hai request đồng thời dùng cùng proof.
-- Proof cũ ngoài cửa sổ iat.
-- Nonce thiếu khi server yêu cầu.
-- Nonce sai hoặc đã hết hạn.
-- Client nhận DPoP-Nonce rồi tạo proof mới.
-- Replay cache mất kết nối hoặc hai region chưa đồng bộ.
+- Same `jti` and same key sent twice.
+- Two concurrent requests using the same proof.
+- Stale proof outside the `iat` window.
+- Missing nonce when required by the server.
+- Wrong or expired nonce.
+- Client receives `DPoP-Nonce` and builds a fresh proof.
+- Replay cache loses connection or two regions are out of sync.
 
-Xác minh proof không được chấp nhận lần thứ hai và lỗi replay store không biến thành ALLOW.
+Verify that a proof is never accepted a second time and replay store failures never silently turn into `ALLOW`.
 
-### 19.3. Kiểm thử token endpoint và refresh
+### 19.3. Token Endpoint and Refresh Tests
 
-- Token request có DPoP proof hợp lệ.
-- Proof dùng sai method hoặc URI token endpoint.
-- Refresh token bound với key A nhưng request ký bằng key B.
-- Access token mới có cnf.jkt đúng key đã dùng.
-- Rotation refresh token vẫn giữ binding theo policy.
-- Key bị revoke hoặc client mất key phải đi qua quy trình cấp token mới.
+- Token request with a valid DPoP proof.
+- Proof using the wrong token endpoint method or URI.
+- Refresh token bound to key A while request is signed with key B.
+- New access token carries `cnf.jkt` matching the key used.
+- Refresh token rotation preserves binding per policy.
+- Revoked key or lost client key triggers the re-issuance flow.
 
-### 19.4. Kiểm thử mTLS
+### 19.4. mTLS Tests
 
-- Client dùng đúng certificate bound với token.
-- Client dùng certificate khác nhưng cùng subject DN.
-- Certificate hết hạn hoặc chain không tin cậy.
-- Token thiếu cnf.x5t#S256 trong endpoint bắt buộc certificate-bound.
-- Certificate được cấp lại với DER khác.
-- Proxy kết thúc TLS nhưng forwarded certificate header bị client giả mạo.
-- Backend bị gọi trực tiếp mà không qua trusted proxy.
-- Certificate rotation trong giai đoạn overlap.
+- Client uses the exact certificate bound to the token.
+- Client uses a different certificate sharing the same Subject DN.
+- Expired certificate or untrusted chain.
+- Token missing `cnf.x5t#S256` on an endpoint requiring certificate-bound tokens.
+- Certificate reissued with a different DER encoding.
+- Proxy terminates TLS while client spoofs forwarded certificate header.
+- Backend called directly bypassing the trusted proxy.
+- Certificate rotation during overlap period.
 
-### 19.5. Kiểm thử authorization sau binding
+### 19.5. Post-Binding Authorization Tests
 
-- Token và key/certificate đều hợp lệ nhưng thiếu scope.
-- Token/key hợp lệ nhưng tenant không đúng.
-- User có quyền đọc nhưng gọi action delete.
-- Resource thuộc owner khác.
-- Token hết hạn hoặc audience không phù hợp.
+- Both token and key/certificate valid, yet missing scope.
+- Valid token/key, yet wrong tenant.
+- User has read permission but invokes a delete action.
+- Resource belongs to another owner.
+- Expired token or mismatched audience.
 
-Sender proof hợp lệ không được làm các request trên tự động được phép.
+Valid sender proofs must never cause any of these requests to succeed automatically.
 
-## 20. Checklist lựa chọn và vận hành
+## 20. Selection and Operations Checklist
 
-Trước khi áp dụng DPoP hoặc mTLS, hãy trả lời:
+Before adopting DPoP or mTLS, answer:
 
-1. **Threat model:** cần ngăn token bị đánh cắp riêng lẻ, replay request hay cả compromise client?
-2. **Client type:** client là public hay confidential; có quản lý được private key/certificate không?
-3. **Token binding:** dùng cnf.jkt hay cnf.x5t#S256; issuer và resource server đã hỗ trợ profile tương ứng chưa?
-4. **Key lifecycle:** key được sinh, lưu, rotate, revoke và khôi phục như thế nào?
-5. **Proof validation:** DPoP có kiểm tra typ, alg, jwk, jti, htm, htu, iat, ath và nonce không?
-6. **Replay state:** replay cache có atomic và dùng chung giữa các instance/region không?
-7. **Nonce:** server có cần nonce; nonce có thời hạn và scope rõ không?
-8. **TLS:** mọi token và proof có được truyền qua TLS không?
-9. **Proxy:** URI bên ngoài và certificate identity có được chuyển tiếp qua trust boundary an toàn không?
-10. **Refresh token:** refresh token có được sender-constrain hoặc rotation/reuse detection theo policy không?
-11. **Rotation:** key/certificate mới có quy trình chuyển đổi mà không tạo cửa sổ không bảo vệ không?
-12. **Authorization:** sau khi binding thành công, API có tiếp tục kiểm tra scope, tenant và object policy không?
-13. **Failure handling:** proof sai, nonce thiếu, replay cache lỗi hoặc certificate không khớp được xử lý thế nào?
-14. **Observability:** có metric/audit cho proof failure, replay, thumbprint mismatch và key/cert rotation không?
-15. **Testing:** có kiểm thử attacker chỉ có token, attacker có token và key, proxy spoofing, race và multi-region replay không?
+1. **Threat model:** do you need to mitigate isolated token theft, request replay, or full client compromise?
+2. **Client type:** is the client public or confidential; can it manage private keys/certificates?
+3. **Token binding:** use `cnf.jkt` or `cnf.x5t#S256`; do both issuer and resource server support the corresponding profile?
+4. **Key lifecycle:** how are keys generated, stored, rotated, revoked, and recovered?
+5. **Proof validation:** does DPoP verify `typ`, `alg`, `jwk`, `jti`, `htm`, `htu`, `iat`, `ath`, and `nonce`?
+6. **Replay state:** is the replay cache atomic and shared across instances/regions?
+7. **Nonce:** does the server need nonces; do nonces have explicit lifetimes and scopes?
+8. **TLS:** are all tokens and proofs transmitted over TLS?
+9. **Proxy:** are external URIs and certificate identities forwarded across a secure trust boundary?
+10. **Refresh token:** are refresh tokens sender-constrained or protected by rotation/reuse detection per policy?
+11. **Rotation:** do new keys/certificates have a transition workflow without leaving unprotected gaps?
+12. **Authorization:** after binding succeeds, does the API continue checking scopes, tenants, and object policies?
+13. **Failure handling:** how are invalid proofs, missing nonces, replay cache errors, or certificate mismatches handled?
+14. **Observability:** do metrics/audits exist for proof failures, replays, thumbprint mismatches, and key/cert rotations?
+15. **Testing:** are there tests for attackers holding only the token, attackers holding both token and key, proxy spoofing, races, and multi-region replays?
 
-## 21. Ghi nhớ trọng tâm
+## 21. Core Takeaways
 
-- Bearer token có thể được sử dụng bởi bên nào sở hữu token; sender constraint yêu cầu thêm bằng chứng sở hữu khóa hoặc chứng thư.
-- DPoP dùng proof JWT ký bằng private key cho từng request và ràng buộc access token với cnf.jkt.
-- DPoP proof cần được kiểm tra typ, alg, public jwk, jti, htm, htu, iat, ath và nonce khi được yêu cầu.
-- Resource server phải so JWK thumbprint với cnf.jkt; chữ ký proof hợp lệ bằng một key bất kỳ là chưa đủ.
-- Replay cache và nonce bổ sung cho nhau; cache cần atomic và hoạt động nhất quán trên các instance.
-- mTLS certificate-bound token dùng cnf.x5t#S256 để ràng buộc token với client certificate đã xác minh trong TLS.
-- mTLS client authentication tại token endpoint không tự động có nghĩa access token đã được certificate-bound.
-- TLS termination và forwarded certificate headers cần một trust boundary được bảo vệ.
-- DPoP và mTLS giảm nguy cơ token bị đánh cắp riêng lẻ, nhưng không thay thế bảo vệ endpoint, private key, Authorization Server và authorization policy.
-- Public client cần cơ chế phát hiện replay refresh token theo OAuth Security BCP; rotation và sender constraint là các lựa chọn được RFC 9700 nêu.
+- Bearer tokens can be used by whoever holds them; sender constraints additionally require proof of possessing a key or certificate.
+- DPoP uses per-request private-key-signed proof JWTs and binds access tokens via `cnf.jkt`.
+- DPoP proofs must be checked for `typ`, `alg`, public `jwk`, `jti`, `htm`, `htu`, `iat`, `ath`, and `nonce` when required.
+- The resource server must compare the JWK thumbprint against `cnf.jkt`; a valid proof signature from an arbitrary key is insufficient.
+- Replay caches and nonces complement each other; caches must be atomic and consistent across instances.
+- mTLS certificate-bound tokens use `cnf.x5t#S256` to bind tokens to client certificates authenticated in TLS.
+- mTLS client authentication at the token endpoint does not automatically mean issued access tokens are certificate-bound.
+- TLS termination and forwarded certificate headers require a protected trust boundary.
+- DPoP and mTLS mitigate isolated token theft, but do not replace endpoint protection, private key protection, Authorization Server hardening, and authorization policies.
+- Public clients require refresh token replay detection per OAuth Security BCP; rotation and sender constraints are the options highlighted in RFC 9700.
 
-**Tài liệu tham khảo kỹ thuật:** RFC 9449 (OAuth 2.0 Demonstrating Proof of Possession, DPoP); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 7638 (JSON Web Key Thumbprint); RFC 7517 (JSON Web Key); RFC 7519 (JSON Web Token); RFC 9700 (Best Current Practice for OAuth 2.0 Security); RFC 6750 (The OAuth 2.0 Authorization Framework: Bearer Token Usage). Các chuẩn này định nghĩa cơ chế binding và cách trình bày token; quản lý key/certificate, replay store, proxy trust và quy trình incident response cần được triển khai theo threat model cụ thể.
+**Technical references:** RFC 9449 (OAuth 2.0 Demonstrating Proof of Possession, DPoP); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 7638 (JSON Web Key Thumbprint); RFC 7517 (JSON Web Key); RFC 7519 (JSON Web Token); RFC 9700 (Best Current Practice for OAuth 2.0 Security); RFC 6750 (The OAuth 2.0 Authorization Framework: Bearer Token Usage). These standards define binding mechanisms and token presentation; key/certificate management, replay stores, proxy trust, and incident response must be implemented according to your specific threat model.

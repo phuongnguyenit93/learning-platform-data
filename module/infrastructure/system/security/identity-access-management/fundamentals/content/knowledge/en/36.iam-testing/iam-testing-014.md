@@ -1,67 +1,67 @@
-# Audit event test
+# Audit Event Test
 
-## 1. Kiểm thử sự kiện kiểm toán nhằm chứng minh điều gì?
+## 1. What Does Audit Event Testing Prove?
 
-**Audit event test** là kiểm thử việc hệ thống tạo, lưu, chuyển tiếp và cho phép khai thác các sự kiện kiểm toán theo đúng hợp đồng. Trong IAM, sự kiện phải giúp giải thích ai đã thực hiện hoặc thử thực hiện hành động nào, lên đối tượng nào, trong phạm vi nào và với kết quả gì.
+An **audit event test** checks that the system creates, persists, forwards, and exposes audit events according to its contract. In IAM, events must explain who performed or attempted which action, on which object, in which scope, and with what outcome.
 
-Ví dụ, một quản trị viên cấp role cho người dùng. Kiểm tra API trả thành công và role xuất hiện trong database mới chứng minh thay đổi nghiệp vụ. Cần kiểm tra thêm bằng chứng audit có đúng người thực hiện, đúng người nhận quyền, đúng phạm vi và đúng kết quả đã cam kết hay không.
+For example, an administrator grants a role to a user. Checking that the API returned success and the role appeared in the database only proves the business change. You must also verify audit evidence records the right actor, right recipient, right scope, and right committed outcome.
 
-Ngược lại, một dòng log “grant role success” không chứng minh role thật sự được cấp. Giao dịch có thể đã rollback sau khi dòng log được ghi, sự kiện có thể gắn nhầm actor hoặc dữ liệu có thể không bao giờ tới kho audit.
+Conversely, a log line reading "grant role success" does not prove the role was actually granted. The transaction may have rolled back after logging, the event may cite the wrong actor, or the data may never reach the audit store.
 
-Bộ test cần bao phủ **tính đúng về ngữ nghĩa, độ đầy đủ, độ bền, khả năng liên kết và kiểm soát truy cập**, đồng thời bảo đảm chính đường audit không làm lộ credential hoặc tạo tác động nghiệp vụ ngoài ý muốn.
+Test suites must cover **semantic accuracy, completeness, durability, correlation, and access control**, while ensuring the audit pipeline itself neither leaks credentials nor causes unintended business side effects.
 
-## 2. Phân biệt audit, log chẩn đoán và metric
+## 2. Distinguishing Audits, Diagnostic Logs, and Metrics
 
-| Loại dữ liệu | Mục đích điển hình | Điều không tự thay thế được |
+| Data Type | Typical Purpose | What It Cannot Replace Alone |
 | --- | --- | --- |
-| Audit event | Giải thích thao tác, chủ thể, phạm vi và kết quả có ý nghĩa kiểm toán | Toàn bộ chi tiết debug của tiến trình |
-| Log chẩn đoán | Tìm nguyên nhân kỹ thuật, lỗi và trạng thái xử lý | Bằng chứng đầy đủ cho từng thay đổi quyền |
-| Metric | Quan sát tỷ lệ, số lượng, độ trễ và sức khỏe tổng hợp | Đối soát chính xác ai thay đổi quyền của ai |
-| Trace | Theo dõi một đường xử lý qua các thành phần | Độ bền và phạm vi lưu giữ của audit |
+| Audit event | Explains operations, subjects, scope, and audit-relevant outcomes | Full process-level debug details |
+| Diagnostic log | Investigates technical root causes, errors, and execution state | Complete evidence for every privilege change |
+| Metric | Observes rates, counts, latency, and aggregate health | Exact reconciliation of who changed whose permissions |
+| Trace | Follows one execution path across components | Durability and retention guarantees of audits |
 
-Một hệ thống có thể sử dụng chung hạ tầng thu thập cho một số loại, nhưng hợp đồng và vòng đời vẫn khác nhau. Metric đếm 10 lần cấp quyền không cho biết 10 thay đổi cụ thể. Trace lấy mẫu cũng không chứng minh mọi thao tác đặc quyền đã có bằng chứng.
+A system might share collection infrastructure across types, yet contracts and lifecycles still differ. A metric counting 10 role grants does not identify the 10 specific changes. Sampled traces also do not prove every privileged operation left evidence.
 
-Không coi việc gọi một logger ở mức `INFO` là đã hoàn thành audit. Cần biết sự kiện được phân loại thế nào, có thể bị tắt bởi cấu hình log không, lưu bền ở đâu và ai được truy cập.
+Never treat calling a logger at `INFO` level as complete auditing. Know how events are classified, whether log configs can suppress them, where they are durably stored, and who may access them.
 
-## 3. Xây dựng danh mục sự kiện từ hành vi IAM
+## 3. Building an Event Catalog from IAM Behavior
 
-Trước khi viết assertion, xác định những hành vi nào cần sự kiện và ngữ nghĩa của từng sự kiện.
+Before writing assertions, identify which behaviors require events and the semantics of each event.
 
-| Hành vi | Những kết quả cần xem xét | Chi tiết quan trọng trong test |
+| Behavior | Outcomes to Consider | Critical Details in Tests |
 | --- | --- | --- |
-| Đăng nhập | Thành công, thất bại, lỗi phụ thuộc | Không gắn danh tính đã xác thực cho dữ liệu tự khai chưa được chấp nhận |
-| Đăng ký/gỡ MFA | Yêu cầu, hoàn tất, bị từ chối | Đúng actor, tài khoản đích và kết quả thay đổi |
-| Tạo/thu hồi credential | Hoàn tất, không được phép, lỗi | Không ghi giá trị credential hoặc secret |
-| Cấp/thu hồi role | Thay đổi đã cam kết, từ chối, không thay đổi | Đúng role và phạm vi, không ghi success khi rollback |
-| Vô hiệu hóa tài khoản | Yêu cầu, áp dụng, kết quả tại đích | Không coi gửi event là mọi nơi đã chặn truy cập |
-| Quyết định truy cập | Allow/deny theo nhu cầu, lỗi đánh giá | Phân biệt policy deny với lỗi hệ thống |
-| Thay policy/trust | Yêu cầu, phê duyệt, phát hành, thất bại | Đúng phiên bản, phạm vi và người có thẩm quyền |
-| Truy cập/xuất audit | Thành công hoặc bị từ chối theo chính sách | Không làm lộ dữ liệu tenant khác |
+| Login | Success, failure, dependency error | Never attach verified identity to unaccepted self-declared data |
+| Enroll/remove MFA | Request, completion, rejection | Right actor, target account, and outcome |
+| Create/revoke credential | Completion, unauthorized, error | Never log credential values or secrets |
+| Grant/revoke role | Committed change, denial, no-op | Right role and scope; never log success on rollback |
+| Disable account | Request, target application, outcome | Never equate emitting an event with blocking access everywhere |
+| Access decision | Allow/deny as needed, evaluation error | Distinguish policy denial from system error |
+| Policy/trust change | Request, approval, publish, failure | Right version, scope, and authorized actor |
+| Audit access/export | Success or denial per policy | Never leak data from other tenants |
 
-Tên và số lượng sự kiện phụ thuộc thiết kế. Không phải một request luôn phải tạo đúng một audit event. Một thao tác bất đồng bộ có thể có sự kiện nhận yêu cầu, áp dụng tại từng đích và hoàn tất, miễn là các trạng thái không bị nhầm lẫn.
+Event names and counts depend on design. One request need not emit exactly one audit event. An asynchronous operation may emit request-received, per-target applied, and completion events, provided states are never conflated.
 
-Danh mục cần là đầu vào được quản lý của bộ test. Không lấy danh sách log mà implementation hiện tại tình cờ phát ra rồi coi đó là đặc tả đầy đủ.
+The catalog must be a governed input to the test suite. Never capture whatever log lines the current implementation happens to emit and treat that as the complete specification.
 
-## 4. Định nghĩa hợp đồng cho một sự kiện
+## 4. Defining the Contract for an Event
 
-### 4.1. Những trường cần xét
+### 4.1. Fields to Consider
 
-Một hợp đồng sự kiện nên nêu các trường bắt buộc, trường tùy chọn, kiểu dữ liệu, giới hạn kích thước và nguồn tạo giá trị.
+An event contract should specify required fields, optional fields, data types, size limits, and value sources.
 
-| Nhóm trường | Ví dụ | Điều cần chứng minh |
+| Field Group | Examples | What to Prove |
 | --- | --- | --- |
-| Định danh sự kiện | `event_id`, `schema_version`, `event_type` | Có thể phân loại, đối soát và chống trùng theo thiết kế |
-| Thời gian | `occurred_at`, `received_at` | Phân biệt thời điểm hành vi và thời điểm collector tiếp nhận |
-| Nguồn | Service, môi trường, instance hoặc nguồn đã được xác thực | Không để client tự giả mạo hệ thống phát hành |
-| Chủ thể | `actor_ref`, loại actor, ngữ cảnh đại diện | Đúng principal đã được xác minh, không nhầm người thực hiện với đối tượng |
-| Đối tượng/phạm vi | `target_ref`, tenant, resource scope | Gắn với đúng mục tiêu đã xử lý |
-| Hành động/kết quả | Action, outcome, reason class | Phản ánh trạng thái thật, không suy từ mã HTTP đơn lẻ |
-| Liên kết | Request/job/decision reference | Có thể ghép những bước liên quan mà không chứa credential |
-| Thay đổi tối thiểu | Quyền được thêm/gỡ hoặc phiên bản liên quan | Đủ giải thích nghiệp vụ, không dump toàn bộ hồ sơ |
+| Event identity | `event_id`, `schema_version`, `event_type` | Classifiable, reconcilable, and deduplicatable per design |
+| Timestamps | `occurred_at`, `received_at` | Distinguish action time from collector ingestion time |
+| Source | Service, environment, instance, or authenticated origin | Prevent clients from spoofing the issuing system |
+| Subject | `actor_ref`, actor type, delegation context | Exact verified principal without confusing actor and target |
+| Target/scope | `target_ref`, tenant, resource scope | Tied to the exact processed target |
+| Action/outcome | Action, outcome, reason class | Reflects real state rather than inferred from HTTP status alone |
+| Correlation | Request/job/decision reference | Links related steps without carrying credentials |
+| Minimal delta | Permissions added/removed or relevant version | Explains business change without dumping full profiles |
 
-Đây là cách tổ chức hợp đồng minh họa, không phải schema bắt buộc cho mọi hệ thống. OWASP cũng khuyến khích xác định dữ liệu sự kiện theo mục đích và kiểm thử cả cơ chế logging, lỗi hệ thống log và quyền truy cập dữ liệu. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+This illustrates contract structure, not a mandatory schema for every system. OWASP also recommends defining event data by purpose and testing logging mechanisms, log-system failures, and log data access controls. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 
-### 4.2. Sự kiện minh họa cho thay đổi role
+### 4.2. Illustrative Event for a Role Change
 
 ```json
 {
@@ -84,187 +84,187 @@ Một hợp đồng sự kiện nên nêu các trường bắt buộc, trường
 }
 ```
 
-Trong ví dụ, `SUCCESS` nghĩa là thay đổi role đã được cam kết tại hệ thống nguồn. Nó không có nghĩa mọi ứng dụng downstream đã nhận và áp dụng quyền đó. Nếu cần theo dõi các đích, dùng sự kiện/trạng thái có ngữ nghĩa riêng.
+In this example, `SUCCESS` means the role change committed in the source system. It does not mean every downstream app has received and applied that privilege. If downstream tracking is needed, use events/states with distinct semantics.
 
-Các định danh thử giúp trình bày quan hệ actor và target. Trong hệ thống thật, những tham chiếu này vẫn có thể liên kết tới một cá nhân và cần được bảo vệ; dùng tham chiếu không tự làm dữ liệu ẩn danh.
+Test identifiers illustrate actor and target relationships. In real systems, such references can still link to individuals and require protection; using references does not automatically anonymize data.
 
-## 5. Kiểm tra nguồn gốc của actor, target và kết quả
+## 5. Verifying the Provenance of Actor, Target, and Outcome
 
-### 5.1. Không lấy actor từ body hoặc header tự khai
+### 5.1. Never Take Actor from Self-Declared Body or Headers
 
-Một request có thể chứa `actorId` hoặc tên người dùng trong dữ liệu đầu vào. Test cần chứng minh giá trị đó không thay thế principal đã xác minh khi tạo audit event.
+A request might include `actorId` or a username in input data. Tests must prove those values do not replace the verified principal when constructing audit events.
 
-Ví dụ, quản trị viên A gửi yêu cầu cấp role với body chứa `actorId=B`. Nếu thao tác được phép thực hiện, sự kiện vẫn phải phản ánh actor A theo security context có thẩm quyền, hoặc request phải bị từ chối theo hợp đồng. Không được gắn B là người thực hiện chỉ vì client đề xuất.
+For instance, admin A submits a role-grant request with `actorId=B` in the body. If permitted to run, the event must still reflect actor A from the authoritative security context, or the request must be rejected per contract. Never credit B as the actor merely because the client proposed it.
 
-Thông tin proxy như địa chỉ nguồn cũng cần phân loại độ tin cậy. Không coi một header chuyển tiếp tùy ý là bằng chứng chắc chắn về thiết bị hoặc người dùng.
+Proxy metadata such as source IP also requires trust classification. Never treat an arbitrary forwarded header as definitive proof of a device or user.
 
-### 5.2. Đăng nhập thất bại chưa có danh tính được chấp nhận
+### 5.2. Failed Logins Have No Accepted Identity Yet
 
-Khi xác thực chưa thành công, hệ thống có thể chỉ biết một định danh được khai báo. Nếu cần ghi nhận để điều tra, phải biểu diễn rõ trạng thái chưa xác minh và giới hạn dữ liệu theo chính sách.
+When authentication fails, the system knows only a claimed identifier. If recorded for investigation, represent its unverified status clearly and bound data per policy.
 
-Không gán `authenticated=true` hoặc liên kết một tài khoản có quyền chỉ từ claim trong token bị từ chối. Nếu test sửa `sub` của token không hợp lệ, audit không được dùng `sub` đó như actor đã được chứng minh.
+Never mark `authenticated=true` or link a privileged account solely from claims inside a rejected token. If a test alters `sub` in an invalid token, the audit must never treat that `sub` as a proven actor.
 
-### 5.3. Phân biệt actor, subject và mục tiêu
+### 5.3. Distinguishing Actor, Subject, and Target
 
-Trong thao tác quản trị, actor là người quản trị, target là người nhận thay đổi. Trong service đại diện người dùng, actor có thể là workload và subject được đại diện là người dùng theo một quan hệ đã xác minh.
+In admin operations, the actor is the administrator and the target receives the change. In services acting on a user's behalf, the actor may be a workload while the represented subject is the user per a verified relationship.
 
-Test cần kiểm tra các quan hệ này độc lập. Một thay đổi không nên được ghi như chính người nhận quyền đã tự thực hiện nếu thực tế do quản trị viên hoặc quy trình tự động áp dụng.
+Tests must verify these roles independently. A change must never be recorded as self-executed by the recipient when actually applied by an administrator or automated workflow.
 
-Với target được client yêu cầu nhưng chưa tìm thấy hoặc chưa được phép xác minh, không biến dữ liệu tự khai thành metadata có thẩm quyền. Cần schema/phân loại phù hợp cho “mục tiêu được yêu cầu” và “mục tiêu đã xử lý” nếu sự khác nhau có ý nghĩa.
+For client-requested targets not found or unverified, never turn self-declared input into authoritative metadata. Use schemas/categories separating "requested target" from "processed target" where that distinction matters.
 
-## 6. Thành công, thất bại và rollback phải có ngữ nghĩa đúng
+## 6. Success, Failure, and Rollback Must Carry Accurate Semantics
 
-### 6.1. Không ghi thay đổi thành công trước khi commit
+### 6.1. Never Record Committed Success Before Commit
 
-Một lỗi phổ biến là phát `role_assignment_changed: SUCCESS` ngay sau khi kiểm tra quyền, trước khi transaction cập nhật role hoàn tất. Nếu database rollback, audit tạo ra lịch sử sai.
+A common bug emits `role_assignment_changed: SUCCESS` right after permission checks, before the role-update transaction finishes. If the database rolls back, the audit creates false history.
 
-Một ca kiểm thử nên cố ý làm bước ghi thất bại hoặc transaction rollback và kiểm tra:
+A test case should intentionally fail the write step or roll back the transaction and verify:
 
-- Role không được thêm vào trạng thái nghiệp vụ.
-- Không có sự kiện tuyên bố thay đổi đã cam kết thành công.
-- Có sự kiện thử thực hiện/thất bại nếu hợp đồng yêu cầu, với outcome và reason phù hợp.
+- The role is absent from business state.
+- No event claims the change committed successfully.
+- An attempt/failure event exists if required by contract, with matching outcome and reason.
 
-Sự kiện về attempt có thể cần tồn tại dù transaction nghiệp vụ rollback. Cơ chế ghi attempt phải được thiết kế riêng; đặt mọi loại sự kiện vào cùng transaction rồi rollback có thể làm mất bằng chứng về hành động thất bại.
+Attempt events may need to persist even when business transactions roll back. Attempt recording must be designed separately; placing every event inside the same rolled-back transaction can erase evidence of failed attempts.
 
-### 6.2. Denied khác error
+### 6.2. Denied Differs from Error
 
-Một actor không có quyền cấp role phải nhận kết quả từ chối chính sách. Database không đáp ứng sau khi actor đã được phép là lỗi xử lý. Hai trường hợp đều không hoàn tất thay đổi, nhưng audit cần phân biệt nguyên nhân ở mức phù hợp.
+An actor lacking permission to grant roles should yield a policy denial. A database outage after the actor was authorized is a processing error. Both fail to complete the change, yet audits must distinguish root causes appropriately.
 
-Tương tự, job được tiếp nhận không được ghi như đã áp dụng ở mọi đích. Test nên kiểm tra các mốc `REQUESTED`, `ACCEPTED`, `APPLIED`, `FAILED` theo hợp đồng được sử dụng, thay vì gom tất cả phản hồi thành công thành `SUCCESS` toàn bộ quy trình.
+Similarly, an accepted async job must never log as applied across all targets. Tests should verify `REQUESTED`, `ACCEPTED`, `APPLIED`, and `FAILED` milestones per contract rather than collapsing every positive API reply into end-to-end `SUCCESS`.
 
-### 6.3. Thao tác không làm thay đổi dữ liệu
+### 6.3. No-Op Operations
 
-Cấp lại một role đã tồn tại có thể được thiết kế là thao tác idempotent thành công nhưng không tạo thay đổi mới. Hợp đồng cần quy định có sự kiện attempt, no-op hoặc chỉ giữ sự kiện thay đổi đầu tiên.
+Re-granting an existing role may be designed as an idempotent success producing no new change. The contract must define whether to emit an attempt event, no-op event, or retain only the initial change event.
 
-Không yêu cầu mọi retry tạo một sự kiện “đã thêm role” mới nếu role không thay đổi. Cũng không bỏ qua mọi request lặp nếu tổ chức cần bằng chứng về các lần thử. Điều cần kiểm tra là ngữ nghĩa và khóa liên kết đúng cho từng loại sự kiện.
+Do not demand every retry emit a new "role added" event when nothing changed. Nor silently drop all repeated requests if the organization needs attempt evidence. Check exact semantics and correlation keys per event type.
 
-## 7. Kiểm thử độ bền và đường đi của sự kiện
+## 7. Testing Durability and Event Pipelines
 
-### 7.1. Tách các mốc thay vì gọi chung là “đã log”
+### 7.1. Separating Milestones Instead of Saying "Logged"
 
 ```text
-Thao tác được đánh giá/thực hiện
-  → tạo event theo hợp đồng
-  → lưu bền tại điểm cam kết đã chọn
-  → chuyển tiếp qua pipeline
-  → collector tiếp nhận và lưu
-  → sự kiện xuất hiện qua truy vấn được phép
+Operation evaluated/executed
+  → event constructed per contract
+  → durably persisted at chosen commit point
+  → forwarded through pipeline
+  → collector ingests and stores
+  → event queryable via authorized access
 ```
 
-Test spy nhìn thấy lời gọi `recordAudit()` chỉ chứng minh lời gọi đã được thực hiện. Nó chưa chứng minh sự kiện còn tồn tại sau khi tiến trình chết, được collector lưu hoặc có thể truy vấn qua bộ lọc tenant chính xác.
+A test spy seeing a `recordAudit()` call proves only that the call ran. It does not prove the event survives process crashes, reaches the collector, or queries cleanly under exact tenant filters.
 
-Mỗi lớp test nên ghi rõ mốc được chứng minh. Những lời khẳng định như “audit end-to-end đạt” chỉ phù hợp khi đã kiểm tra đủ đường đi và điều kiện thời gian của hợp đồng.
+Each test layer must state which milestone it proves. Claims like "end-to-end audit passes" apply only after testing the full path and contract timing requirements.
 
-### 7.2. Transactional outbox và kết quả nghiệp vụ
+### 7.2. Transactional Outbox and Business Outcomes
 
-Nếu thiết kế dùng outbox, thay đổi nghiệp vụ và ý định phát sự kiện thành công có thể được lưu trong cùng transaction cục bộ. Test cần kiểm tra tính nguyên tử: commit có cả hai; rollback không để lại một outbox event tuyên bố thay đổi thành công.
+If using an outbox, business changes and success-event intent can persist within the same local transaction. Tests must verify atomicity: commit saves both; rollback leaves no outbox event claiming success.
 
-Sau đó dispatcher có thể phát lại event khi lỗi. Lưu outbox bền không tự chứng minh collector đã nhận; cần các ca riêng cho chuyển tiếp và xác minh cuối cùng. Outbox cũng không phải bằng chứng cho mọi loại attempt nếu attempt bị rollback theo cùng transaction.
+Dispatchers then retry forwarding on failure. Durable outbox storage alone does not prove collector ingestion; separate cases must test forwarding and final verification. Nor does an outbox capture all attempt types if attempts roll back with the transaction.
 
-### 7.3. Điểm crash và mất phản hồi
+### 7.3. Crash Points and Lost Responses
 
-Một ma trận lỗi minh họa:
+An illustrative failure matrix:
 
-| Thời điểm lỗi | Điều cần kiểm chứng |
+| Failure Point | What to Verify |
 | --- | --- |
-| Trước commit nghiệp vụ/outbox | Không có thay đổi hoặc event success đã cam kết |
-| Sau commit, trước dispatcher gửi | Event vẫn còn để được chuyển tiếp khi khôi phục |
-| Collector đã lưu nhưng phản hồi bị mất | Gửi lại không biến thành hai thay đổi logic khác nhau |
-| Dispatcher restart | Tiếp tục từ trạng thái bền, không bỏ sót công việc |
-| Collector nhận nhưng index chậm | Phân biệt lưu bền và độ trễ truy vấn; không báo mất dữ liệu chỉ vì index chưa hội tụ |
-| Payload không hợp lệ | Có đường xử lý/cảnh báo, không âm thầm bỏ sự kiện bắt buộc |
+| Before business/outbox commit | No committed business change or success event |
+| After commit, before dispatcher sends | Event remains intact for forwarding on recovery |
+| Collector stored, response lost | Redelivery does not create two distinct logical changes |
+| Dispatcher restarts | Resumes from durable state without dropping events |
+| Collector ingested, indexing lags | Distinguish durable storage from query lag; do not report lost data prematurely |
+| Invalid payload | Defined error/alert path rather than silently dropping mandatory events |
 
-Các ca này giúp xác định nơi nào cần xác nhận, idempotency hoặc cơ chế đối soát. Không suy ra khả năng chịu crash chỉ từ việc chạy nhiều lần happy path đều thành công.
+These cases pinpoint where acknowledgments, idempotency, or reconciliation are required. Never infer crash resilience simply from repeated happy-path runs passing.
 
-## 8. Retry, trùng sự kiện và thứ tự
+## 8. Retries, Duplicate Events, and Ordering
 
-### 8.1. Chống trùng theo đúng đơn vị logic
+### 8.1. Deduplicating by the Right Logical Unit
 
-Một pipeline giao ít nhất một lần có thể chuyển cùng event nhiều lần. `event_id` ổn định cho cùng sự kiện logic giúp consumer chống trùng. Test nên mô phỏng việc giao lại và xác minh kết quả truy vấn/đối soát theo hợp đồng.
+At-least-once delivery pipelines can deliver the same event multiple times. Stable `event_id` values per logical event enable consumer deduplication. Tests should simulate redelivery and verify query/reconciliation results per contract.
 
-Một lần đăng nhập thất bại mới là một sự kiện mới, dù cùng người khai báo và cùng nguyên nhân. Không chống trùng bằng username và action rồi làm mất các lần thử thật. Tương tự, một request quản trị lặp có thể tạo attempt riêng nhưng chỉ một thay đổi role đã cam kết.
+Each new failed login is a new event, even with the same claimed user and reason. Never deduplicate on username and action in ways that drop genuine attempts. Likewise, repeated admin requests may create distinct attempt records alongside a single committed role change.
 
-Nếu cùng `event_id` đến với nội dung khác, không mặc định ghi đè bản trước. Cần xử lý như xung đột hoặc điều kiện cần điều tra theo thiết kế; test phải chứng minh cơ chế chống trùng không trở thành đường sửa bằng chứng.
+If the same `event_id` arrives with altered contents, never silently overwrite the earlier record. Handle as a conflict or investigable anomaly per design; tests must prove deduplication cannot become an evidence-tampering vector.
 
-### 8.2. Không ép thứ tự toàn cục từ timestamp
+### 8.2. Do Not Force Global Ordering from Timestamps
 
-Sự kiện của nhiều service có thể đến lệch thứ tự, đồng hồ có sai lệch và index có độ trễ. Giữ rõ thời điểm xảy ra, thời điểm tiếp nhận và quan hệ nhân quả cần thiết.
+Events from multiple services arrive out of order, clocks drift, and indexes lag. Keep occurrence time, receipt time, and causal links distinct.
 
-Nếu hợp đồng cần thứ tự theo một tài khoản, có thể sử dụng version/sequence trong phạm vi được quản lý. Test nên kiểm tra cấp role rồi thu hồi role vẫn có thể được giải thích đúng khi transport giao đảo thứ tự, thay vì sắp xếp theo thời điểm collector nhận và kết luận quyền đã được cấp lại.
+If per-account ordering is required by contract, use managed versions/sequences. Tests should prove a role grant followed by a role revocation remains interpretable when transport reverses order, rather than sorting by collector ingestion time and misreading permissions as re-granted.
 
-Không dùng thứ tự trong một mảng log của test đơn luồng làm bằng chứng rằng hệ thống phân tán sẽ luôn phát ra cùng thứ tự đó.
+Never treat array order in a single-threaded unit test as proof distributed systems will always emit identical ordering.
 
-## 9. Kiểm thử khi đường audit gặp sự cố
+## 9. Testing When the Audit Path Fails
 
-### 9.1. Hành vi cần được định nghĩa theo loại thao tác
+### 9.1. Behavior Must Match Operation Type
 
-Không có một lựa chọn duy nhất cho mọi lỗi logging. Với thao tác yêu cầu bằng chứng bền trước khi chấp nhận thay đổi, thiết kế có thể yêu cầu commit nguyên tử với audit/outbox và từ chối hoặc rollback nếu không thể lưu.
+There is no single response to every logging failure. For operations requiring durable proof before accepting changes, design may mandate atomic commit with audit/outbox and rejection or rollback if persistence fails.
 
-Với đường chuyển tiếp bất đồng bộ đã có dữ liệu bền, collector tạm lỗi có thể cho phép xử lý tiếp trong giới hạn buffer, thời gian và dung lượng đã xác định. Phải phân biệt collector chưa nhận với việc hệ thống không còn khả năng giữ bằng chứng mới.
+For async forwarding of already durable records, temporary collector outages may allow continued processing within defined buffer, time, and capacity bounds. Distinguish collector lag from losing capacity to persist new evidence.
 
-Bộ test cần lấy expected từ hợp đồng của thao tác. Không mặc định tắt mọi chức năng khi log lỗi, cũng không mặc định bỏ audit bắt buộc để tiếp tục cấp đặc quyền.
+Suites must pull expectations from each operation's contract. Never assume all functionality stops on log errors, nor assume mandatory audits drop silently to keep granting privileges.
 
-### 9.2. Các lỗi nên mô phỏng
+### 9.2. Failures to Simulate
 
-| Lỗi | Assertion quan trọng |
+| Failure | Critical Assertion |
 | --- | --- |
-| Không ghi được điểm lưu bền bắt buộc | Không có thay đổi đặc quyền thiếu bằng chứng theo hợp đồng |
-| Collector không đáp ứng | Retry và queue có giới hạn, có quan sát backlog |
-| Hết dung lượng/pool | Hành vi quá tải rõ ràng, không làm rơi event âm thầm |
-| Serializer lỗi ở một field | Không dump raw payload nhạy cảm vào fallback log |
-| Một event bị lỗi lặp | Không chặn vô hạn mọi event khác; có trạng thái điều tra được |
-| Chứng thư/kết nối collector không hợp lệ | Không tự chuyển sang endpoint hoặc kênh không đáng tin |
+| Required durable write fails | No un-evidenced privilege change per contract |
+| Collector unresponsive | Bounded retries and queues with observable backlog |
+| Capacity/pool exhausted | Explicit overload behavior without silently dropping events |
+| Serializer fails on one field | Never dump raw sensitive payloads into fallback logs |
+| Repeatedly failing event | Does not block all other events indefinitely; investigable state exists |
+| Invalid collector cert/connection | Never fails over to untrusted endpoints or channels |
 
-Một cảnh báo lỗi pipeline chỉ được gửi vào chính pipeline đang hỏng có thể không đến được ai. Cần kiểm tra đường quan sát lỗi phù hợp và có giới hạn, không tạo vòng lặp log lỗi sinh thêm log lỗi vô hạn.
+Pipeline-failure alerts sent only into the broken pipeline itself may reach nobody. Test appropriate, bounded error-observability paths that avoid infinite log-on-log-error loops.
 
-## 10. Dữ liệu nhạy cảm và log injection
+## 10. Sensitive Data and Log Injection
 
-### 10.1. Kiểm tra theo giá trị bí mật, không chỉ theo tên field
+### 10.1. Check by Secret Value, Not Just Field Name
 
-Dùng các giá trị giả lập riêng làm sentinel trong môi trường thử, đặt chúng vào credential hoặc phần dữ liệu không được phép ghi. Sau thao tác, kiểm tra chúng không xuất hiện nguyên dạng trong audit, error log, trace hoặc dead-letter payload thuộc phạm vi test.
+Place synthetic canary values into credentials or non-loggable fields in the test environment. After operations, verify those values never appear verbatim in audits, error logs, traces, or test-scope dead-letter payloads.
 
-Không chỉ tìm field tên `password`, vì secret có thể bị nhúng trong URL, thông báo lỗi hoặc chuỗi mô tả. Ngược lại, event type `password_reset_requested` có thể hợp lệ dù chứa từ “password”; assertion cấm từ khóa chung dễ tạo kết quả sai.
+Never search only for fields named `password`, because secrets can leak inside URLs, error strings, or descriptions. Conversely, event type `password_reset_requested` is legitimate despite containing the word "password"; broad keyword bans easily create false positives.
 
-Không đưa mật khẩu thật, token người dùng thật, MFA seed hoặc khóa riêng thật vào bộ test. Sentinel phải có thể nhận diện mà không có khả năng truy cập tài nguyên thực.
+Never put real passwords, real user tokens, MFA seeds, or real private keys into suites. Canaries must be recognizable without granting access to real resources.
 
-### 10.2. Đầu vào không được tạo sự kiện giả
+### 10.2. Inputs Must Not Forge Events
 
-Kiểm tra các field có nguồn từ client, chẳng hạn tên hiển thị hoặc mô tả yêu cầu, với ký tự xuống dòng, dấu phân cách, ký tự điều khiển và nội dung dài. Mục tiêu là một đầu vào không thể tách thành nhiều bản ghi, sửa `outcome`, giả mạo actor hoặc phá parser phía collector.
+Test client-supplied fields like display names or request descriptions with newlines, delimiters, control characters, and oversized strings. The goal is ensuring input cannot split into multiple records, overwrite `outcome`, spoof actors, or break collector parsers.
 
-Structured logging không tự loại bỏ mọi rủi ro: serializer, định dạng transport, bước chuyển đổi và giao diện hiển thị đều cần xử lý đúng dữ liệu. Nội dung hiển thị trong trang xem audit cũng không được thực thi như HTML/script do client cung cấp.
+Structured logging does not automatically eliminate every risk: serializers, transport formats, transformations, and viewers must all handle data properly. Content rendered in audit UIs must never execute as client-supplied HTML/script.
 
-Giới hạn kích thước phải giữ được phần ngữ nghĩa bắt buộc. Không cắt một chuỗi JSON giữa chừng rồi làm mất toàn bộ sự kiện, và không để một field quá dài làm che actor, action hoặc outcome trong kết quả tra cứu.
+Size limits must preserve mandatory semantics. Never truncate a JSON string mid-payload and lose the whole event, nor let one oversized field obscure actor, action, or outcome in query results.
 
-### 10.3. Tối thiểu hóa có mục đích
+### 10.3. Purposeful Minimization
 
-Chỉ giữ thuộc tính cần để giải thích sự kiện. Có thể dùng tham chiếu thay cho email hoặc toàn bộ hồ sơ, nhưng cần xét khả năng liên kết và quyền truy cập ánh xạ. Dữ liệu đã băm cũng không tự trở thành ẩn danh hoặc hết nhạy cảm.
+Retain only attributes needed to explain the event. References can substitute for emails or full profiles, considering linkability and access controls on mapping tables. Hashed data does not automatically become anonymous or non-sensitive.
 
-Với thay đổi quyền, ghi quyền/phạm vi được thêm hoặc gỡ thường hữu ích hơn dump nguyên principal. Với thay đổi credential, ghi loại và tham chiếu credential phù hợp thay vì nội dung bí mật của nó.
+For privilege changes, logging added/removed permissions and scope is usually far more useful than dumping the entire principal. For credential changes, log type and safe credential references rather than secret contents.
 
-## 11. Quyền đọc, ghi, xuất và bảo vệ bằng chứng
+## 11. Read, Write, Export Rights, and Evidence Protection
 
-### 11.1. Ma trận truy cập audit
+### 11.1. Audit Access Matrix
 
-| Chủ thể | Hành vi cần thử | Kết quả theo mô hình minh họa |
+| Subject | Behavior to Test | Result Under Illustrative Model |
 | --- | --- | --- |
-| Người dùng ứng dụng thông thường | Truy vấn audit quản trị | Không được tự động đọc |
-| Người xem audit tenant A | Đọc/xuất sự kiện tenant A trong phạm vi được cấp | Chỉ nhận dữ liệu được phép |
-| Người xem audit tenant A | Đổi bộ lọc sang tenant B | Không làm lộ sự kiện, thống kê hoặc tệp xuất của B |
-| Service phát event | Gửi sự kiện trong namespace được quản lý | Chỉ được phát trong phạm vi cho phép |
-| Service phát event | Sửa/xóa sự kiện lịch sử | Không được mặc định có quyền này |
-| Quản trị vòng đời lưu trữ | Thực hiện tác vụ đã phê duyệt | Theo quyền và điều kiện lưu giữ được thiết kế |
+| Regular app user | Query admin audits | Not permitted to read by default |
+| Tenant A audit viewer | Read/export tenant A events in granted scope | Receives only permitted data |
+| Tenant A audit viewer | Change filter to tenant B | Leaks no B events, stats, or exports |
+| Event-emitting service | Send events in managed namespace | Can emit only within allowed scope |
+| Event-emitting service | Edit/delete historical events | Does not hold this permission by default |
+| Retention admin | Execute approved lifecycle jobs | Per designed privileges and retention rules |
 
-Ma trận thật phụ thuộc tổ chức. Cần kiểm tra cả API, trang xem, tìm kiếm, aggregation và export; một endpoint chi tiết có kiểm tra tenant không bảo đảm tệp export cũng được lọc đúng.
+Real matrices depend on the organization. Test APIs, viewer UIs, search, aggregations, and exports; tenant filtering on a detail endpoint does not guarantee export files are filtered properly.
 
-### 11.2. Tính toàn vẹn có mô hình đe dọa
+### 11.2. Integrity with a Threat Model
 
-Nếu hệ thống có cơ chế append-only, chữ ký, MAC, chuỗi băm hoặc checkpoint bên ngoài, test cần nêu loại thay đổi nào phải phát hiện: sửa nội dung, thay actor, xóa event, chèn event hoặc đổi thứ tự trong phạm vi được bảo vệ.
+If the system uses append-only stores, signatures, MACs, hash chains, or external checkpoints, tests must specify which tampering must be detected: content edits, actor swaps, deletions, insertions, or reordering within protected scope.
 
-Một checksum lưu cạnh event không tự chống được kẻ có quyền sửa cả event lẫn checksum. Một chuỗi băm cũng không tự chứng minh mọi hành vi thật đều được phát thành sự kiện ở nguồn. Phải xét quyền sửa kho, quyền dùng khóa và nơi neo bằng chứng độc lập.
+A checksum stored alongside an event cannot stop someone permitted to edit both the event and checksum. A hash chain does not prove every real action emitted an event at source. Consider store edit rights, key access, and independent evidence anchoring.
 
-Không gọi audit là “không thể chối bỏ” chỉ vì có timestamp hoặc chữ ký. Test chỉ chứng minh các thuộc tính trong phạm vi cơ chế và mô hình đe dọa đã kiểm tra; không tự chứng minh người thật đã chủ ý làm mọi thao tác hoặc nguồn chưa từng bị chiếm quyền.
+Never call audits "non-repudiable" merely because they carry timestamps or signatures. Tests only prove properties within tested mechanisms and threat models; they do not prove a human intentionally acted or that a source was never compromised.
 
-## 12. Mẫu ca test từ thay đổi quyền đến truy vấn audit
+## 12. Sample Case from Privilege Change to Audit Query
 
 ```yaml
 id: AUDIT_ROLE_GRANT_SUCCESS
@@ -290,54 +290,54 @@ expected:
     queryableWithin: test_contract_deadline
 ```
 
-Schema là minh họa dữ liệu ca test, không phải cấu hình chuẩn. Deadline phải là giá trị cụ thể từ hợp đồng của môi trường test, không phải một trạng thái chờ vô thời hạn.
+This schema illustrates test case data only, not standard configuration. Deadlines must be concrete values from the test environment contract, not unbounded waits.
 
-Trình tự thực hiện về mặt thiết kế:
+Conceptual execution flow:
 
 ```text
-given: fixture, policy và danh tính thử được kiểm soát
-given: mốc/namespace test để tách khỏi sự kiện khác
-when:  thực hiện thao tác qua đường cần kiểm tra
-then:  đọc lại thay đổi nghiệp vụ
-then:  xác minh event ở điểm lưu bền cần chứng minh
-then:  chờ có giới hạn và truy vấn bằng quyền audit phù hợp
-then:  đối chiếu actor, target, scope, outcome và dữ liệu bị cấm
+given: controlled fixture, policy, and test identities
+given: test marker/namespace to isolate from other events
+when:  execute action via path under test
+then:  read back business state change
+then:  verify event at required durable storage point
+then:  wait bounded time and query with appropriate audit permissions
+then:  reconcile actor, target, scope, outcome, and forbidden data
 ```
 
-Thêm biến thể request không có quyền, transaction rollback, gửi lại cùng event và collector tạm lỗi. Các biến thể phải kiểm tra kết quả riêng, không chỉ thay tên case trong khi vẫn đi cùng một đường happy path.
+Add variants for unauthorized requests, transaction rollbacks, redelivering the same event, and temporary collector outages. Variants must verify distinct outcomes rather than merely renaming cases along the same happy path.
 
-## 13. Tránh test bất đồng bộ không ổn định hoặc đạt giả
+## 13. Avoiding Flaky or False-Passing Async Tests
 
-### 13.1. Đối chứng và namespace riêng
+### 13.1. Controls and Isolated Namespaces
 
-Một truy vấn “có event cấp role” có thể đọc nhầm event của test trước hoặc của một worker chạy song song. Gắn ca với request/job reference do test quản lý và dùng dữ liệu tách biệt. Không chỉ lọc theo action chung.
+A query checking "role-grant event exists" might accidentally read an event from an earlier test or parallel worker. Tag cases with test-managed request/job references and isolated data rather than filtering solely by generic action names.
 
-Không phụ thuộc vào một buffer log tĩnh dùng chung mà không có cơ chế cô lập. Actor của ca A và target của ca B xuất hiện trong cùng collector không được xem là một bằng chứng ghép hợp lệ.
+Do not rely on a shared static log buffer without isolation. Case A's actor and case B's target appearing in the same collector do not constitute a valid matched pair.
 
-### 13.2. Chờ theo điều kiện với thời hạn hữu hạn
+### 13.2. Bounded Condition Waits
 
-Ở lớp có đồng hồ điều khiển được, kiểm tra thời gian và retry bằng clock thử. Ở integration test, chờ điều kiện truy vấn với deadline hữu hạn và báo rõ mốc nào chưa đạt: chưa lưu, chưa gửi, chưa nhận hay chưa index.
+Where controllable clocks exist, test timing and retries via test clocks. In integration tests, wait on query conditions up to a finite deadline and report exactly which milestone missed: unpersisted, unsent, uningested, or unindexed.
 
-Một lần ngủ cố định không chứng minh pipeline đã hội tụ. Hết timeout cũng không nên được ghi đơn giản là “event không tồn tại vĩnh viễn”; nó cho biết chưa đáp ứng điều kiện trong cửa sổ test và cần bằng chứng trạng thái hỗ trợ.
+A single fixed sleep does not prove pipeline convergence. Timing out also should not simply be reported as "event permanently missing"; it indicates unmet conditions within the test window and needs supporting state evidence.
 
-### 13.3. Kiểm tra sự vắng mặt đúng phạm vi
+### 13.3. Scoped Absence Checks
 
-Để khẳng định không có event success sau rollback, cần xác định tập event liên quan và mốc xử lý đã ổn định hoặc checkpoint phù hợp. Truy vấn quá sớm có thể cho kết quả rỗng dù một success sai đang nằm trong queue.
+To assert no success event exists after rollback, identify the relevant event set and a settled processing point or checkpoint. Querying too early can yield empty results even while an erroneous success sits in a queue.
 
-Với pipeline giao lại, kiểm tra tính duy nhất logic theo `event_id` và hợp đồng chống trùng, không yêu cầu số lần truyền vật lý luôn bằng một. Ngược lại, không dùng việc chống trùng để bỏ qua các attempt thật có định danh khác.
+With redelivering pipelines, test logical uniqueness by `event_id` and deduplication contracts rather than insisting physical deliveries always equal one. Conversely, never let deduplication drop genuine attempts bearing distinct IDs.
 
-## 14. Những lỗi mà bộ test cần phát hiện
+## 14. Bugs the Suite Must Catch
 
-- Có dòng log nhưng không có bản ghi bền hoặc không truy vấn được ở đích.
-- Actor lấy từ request body, target và actor bị đảo hoặc tenant lấy từ nguồn không đáng tin.
-- Ghi success trước commit, sau đó transaction rollback.
-- Ghi toàn bộ quy trình đã hoàn tất khi mới tiếp nhận job hoặc gửi lệnh downstream.
-- Retry tạo hai thay đổi logic hoặc chống trùng làm mất các lần thử thật.
-- Dựa vào thứ tự timestamp nhận để giải thích sai cấp rồi thu hồi quyền.
-- Collector lỗi làm mất event âm thầm hoặc kích hoạt vòng lặp log không giới hạn.
-- Fallback log và dead-letter queue chứa raw token, secret hoặc toàn bộ hồ sơ.
-- Bộ lọc tenant đúng ở trang xem nhưng sai ở tìm kiếm, thống kê hoặc export.
-- Tài khoản ghi event có quyền sửa/xóa bằng chứng lịch sử không cần thiết.
-- Test đọc nhầm sự kiện cũ, mock mất điểm cần kiểm tra hoặc truy vấn quá sớm.
+- Log lines emitted without durable records or queryability at destination.
+- Actor taken from request body, actor/target swapped, or tenant taken from untrusted source.
+- Success recorded before commit, followed by transaction rollback.
+- Whole workflow marked complete when only queued or sent downstream.
+- Retries creating two logical changes or deduplication dropping real attempts.
+- Relying on ingestion timestamps to misinterpret grant-then-revoke sequences.
+- Collector failures silently dropping events or triggering unbounded log loops.
+- Fallback logs and dead-letter queues containing raw tokens, secrets, or full profiles.
+- Tenant filters working in viewer UIs but missing in search, analytics, or exports.
+- Event-emitting accounts holding unnecessary rights to edit/delete historical evidence.
+- Tests reading stale events, mocking away target checks, or querying too early.
 
-Audit event test hiệu quả nối trạng thái nghiệp vụ với bằng chứng đúng ngữ nghĩa và có vòng đời rõ ràng. Kiểm tra cả nguồn sự kiện, commit, chuyển tiếp, truy vấn, quyền truy cập và dữ liệu nhạy cảm giúp hệ thống IAM tạo được lịch sử có thể sử dụng để điều tra thay vì chỉ tạo thêm các dòng log.
+Effective audit event tests link business state to semantically accurate evidence with a clear lifecycle. Testing event provenance, commits, forwarding, querying, access rights, and sensitive data hygiene enables IAM systems to build actionable investigative history rather than merely producing more log lines.

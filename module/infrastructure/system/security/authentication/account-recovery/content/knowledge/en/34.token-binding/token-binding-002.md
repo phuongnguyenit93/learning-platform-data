@@ -1,61 +1,61 @@
 # Binding token to transaction
 
-## 1. Ràng buộc token với một giao dịch khôi phục
+## 1. Binding a token to a recovery transaction
 
-Trong khôi phục tài khoản, một token không nên mang ý nghĩa chung chung là “đã xác minh người dùng”. Nó cần chỉ rõ bằng chứng này được cấp cho lần khôi phục nào, tài khoản nào và hành động nào. Binding token to transaction là việc lưu và kiểm tra mối liên hệ đó tại máy chủ trước khi cho phép chuyển bước hoặc thay đổi thông tin bảo mật.
+In account recovery, a token should not carry a generic meaning of "user verified." It must specify which recovery attempt, which account, and which action this proof was issued for. Binding token to transaction means storing and verifying that relationship on the server before allowing step transitions or security-sensitive changes.
 
-Ví dụ, cùng một tài khoản có thể đang có yêu cầu đặt lại mật khẩu `R1` và yêu cầu khôi phục MFA `R2`. Người dùng nhận token `T1` cho `R1`. Kể cả `T1` đúng và còn hạn, hệ thống không được dùng nó để hoàn tất `R2`, đổi địa chỉ khôi phục hoặc đăng ký passkey mới ngoài phạm vi đã được cho phép.
+For example, the same account might simultaneously have a password reset request `R1` and an MFA recovery request `R2`. The user receives token `T1` for `R1`. Even if `T1` is valid and unexpired, the system must not use it to complete `R2`, change a recovery address, or enroll a new passkey outside the authorized scope.
 
-OWASP nhấn mạnh việc thực thi ủy quyền giao dịch tại máy chủ, bảo vệ dữ liệu giao dịch khỏi bị thay đổi và kiểm tra ủy quyền trước khi thực thi. Bài này áp dụng các nguyên tắc đó vào account recovery; các trường dữ liệu và trạng thái bên dưới là một mô hình minh họa. [Nguồn: OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP emphasizes enforcing transaction authorization on the server, protecting transaction data from tampering, and verifying authorization before execution. This article applies those principles to account recovery; the data fields and states below form an illustrative model. [Source: OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 2. Phân biệt giao dịch nghiệp vụ và giao dịch cơ sở dữ liệu
+## 2. Distinguishing business transactions from database transactions
 
-Từ “transaction” có hai nghĩa cần tách biệt:
+The word "transaction" has two meanings that must be kept separate:
 
-| Khái niệm | Ví dụ | Thời gian tồn tại |
+| Concept | Example | Lifetime |
 | --- | --- | --- |
-| Giao dịch khôi phục nghiệp vụ | Yêu cầu `R1` cho phép đặt lại mật khẩu của tài khoản A | Có thể kéo dài nhiều phút, qua nhiều HTTP request |
-| Giao dịch cơ sở dữ liệu | Khối cập nhật mật khẩu và đánh dấu token đã dùng | Ngắn, giới hạn trong một lần xử lý |
+| Business recovery transaction | Request `R1` authorizing password reset for account A | Can span several minutes across multiple HTTP requests |
+| Database transaction | Block updating the password and marking the token consumed | Short, scoped to a single processing step |
 
-Token được ràng buộc với giao dịch nghiệp vụ bằng định danh và ngữ cảnh do máy chủ quản lý. Giao dịch cơ sở dữ liệu giúp bảo đảm việc kiểm tra và tiêu thụ quyền diễn ra nguyên tử. Chỉ thêm `@Transactional` vào một method không tự tạo ra ràng buộc nghiệp vụ giữa token và yêu cầu khôi phục.
+A token is bound to a business transaction via server-managed identifiers and context. A database transaction ensures that permission checks and consumption occur atomically. Simply adding `@Transactional` to a method does not automatically create a business binding between a token and a recovery request.
 
-Không giữ giao dịch cơ sở dữ liệu mở trong lúc chờ người dùng đọc email, nhập mật khẩu hoặc cung cấp tài liệu xác minh. Lưu tiến trình thành dữ liệu bền vững, rồi kiểm tra lại ở mỗi thao tác nhạy cảm.
+Do not hold a database transaction open while waiting for the user to read an email, enter a password, or submit verification documents. Persist progress as durable data, then re-verify at each sensitive operation.
 
-## 3. Rủi ro khi token chỉ được kiểm tra “đúng hay sai”
+## 3. Risks when a token is only checked as "valid or invalid"
 
-Một cách xử lý thiếu ràng buộc thường có dạng:
+An implementation lacking binding often looks like:
 
 ```text
 if verifyToken(input.token):
     resetPassword(input.accountId, input.newPassword)
 ```
 
-Ở đây, token có thể hợp lệ cho A nhưng `accountId` trong request lại là B. Endpoint đang dùng kết quả xác minh của một đối tượng để cho phép thay đổi đối tượng khác.
+Here, the token may be valid for A while `accountId` in the request is B. The endpoint is using the verification result of one target to authorize modifying another target.
 
-Một lỗi khác vẫn xảy ra khi hai yêu cầu thuộc cùng tài khoản: backend lưu `verified = true` ở session chung sau khi xác minh token của `R1`, rồi cho mọi endpoint recovery đi tiếp. Người gọi có thể chuyển từ đặt lại mật khẩu sang khôi phục MFA, hoặc áp dụng bằng chứng cũ vào một yêu cầu có mục đích mới.
+Another bug still occurs when two requests belong to the same account: the backend stores `verified = true` in a shared session after verifying `R1`'s token, and then lets any recovery endpoint proceed. A caller can switch from password reset to MFA recovery, or apply old proof to a request with a new purpose.
 
-Ràng buộc đúng cần trả lời đồng thời:
+Proper binding must answer all of the following simultaneously:
 
-- Token thuộc đúng giao dịch khôi phục đang được xử lý hay không?
-- Giao dịch đó thuộc đúng tài khoản và tenant hay không?
-- Bằng chứng này cho phép đúng mục đích và đúng bước hiện tại hay không?
-- Phiên bản ý định, lần phát hành, thời hạn và trạng thái còn phù hợp hay không?
-- Quyết định bảo mật cuối cùng có dùng chính ngữ cảnh đã được kiểm tra hay không?
+- Does the token belong to the exact recovery transaction being processed?
+- Does that transaction belong to the exact account and tenant?
+- Does this proof authorize the exact purpose and current step?
+- Are the intent version, generation, expiration, and state still valid?
+- Does the final security decision use the exact context that was checked?
 
-Định danh khó đoán giúp giảm khả năng dò tìm, nhưng không thay thế kiểm tra quyền trên đối tượng. [Nguồn: OWASP IDOR Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html).
+Unpredictable identifiers help reduce enumeration, but they do not replace object-level authorization checks. [Source: OWASP IDOR Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html).
 
-## 4. Mô hình dữ liệu cho ràng buộc phía máy chủ
+## 4. Data model for server-side binding
 
-Có thể dùng hai bản ghi riêng: giao dịch khôi phục và token của giao dịch.
+Two separate records can be used: the recovery transaction and the transaction's token.
 
-| Đối tượng | Các trường minh họa |
+| Object | Illustrative fields |
 | --- | --- |
 | `RecoveryTransaction` | `id`, `tenant_id`, `account_id`, `purpose`, `intent_version`, `state`, `expires_at`, `version` |
 | `RecoveryToken` | `id`, `token_digest`, `transaction_id`, `intent_version`, `generation`, `allowed_step`, `expires_at`, `status` |
 
-`transaction_id` là định danh tiến trình, không phải bí mật đủ để cấp quyền. `token_digest` là giá trị kiểm chứng chuỗi bí mật mà người dùng nhận. Không dùng `transaction_id`, email hoặc số thứ tự tăng dần thay cho token bí mật.
+`transaction_id` is a workflow identifier, not a secret sufficient to grant permission. `token_digest` is the verifier for the secret string the user receives. Do not use `transaction_id`, email, or an auto-incrementing sequence number in place of a secret token.
 
-Ví dụ dữ liệu phía máy chủ:
+Example server-side data:
 
 ```yaml
 transaction:
@@ -77,39 +77,39 @@ token:
   expires_at: '2026-11-23T10:15:00Z'
 ```
 
-Ví dụ cố ý không hiển thị token thô hoặc digest. Mốc thời gian chỉ để diễn giải, không phải khuyến nghị TTL áp dụng cho mọi hệ thống.
+The example intentionally omits the raw token or digest. Timestamps are for illustration only, not a recommended TTL for every system.
 
-Với hệ thống nhiều tenant, khóa ngoại và truy vấn cần giữ đúng phạm vi tenant. Nếu có lặp lại `account_id` hoặc `purpose` trên bảng token để truy vấn nhanh, phải có cách duy trì sự nhất quán với giao dịch nguồn. Dữ liệu lặp lại mâu thuẫn không được giải quyết bằng cách chọn giá trị từ request.
+In multi-tenant systems, foreign keys and queries must preserve tenant scope. If `account_id` or `purpose` is denormalized onto the token table for fast lookup, there must be a way to keep it consistent with the source transaction. Conflicting duplicated data must not be resolved by picking the value from the request.
 
-## 5. Tạo ràng buộc trước khi gửi token
+## 5. Establishing the binding before sending the token
 
-Một luồng phát hành minh họa:
+An illustrative issuance flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Recovery API
-    participant D as Kho dữ liệu
-    participant C as Kênh đã xác lập
-    U->>A: Yêu cầu khôi phục mật khẩu
-    A->>A: Xác định tài khoản, tenant, mục đích theo chính sách
-    A->>D: Lưu giao dịch R1 và token T1 gắn với R1
-    D-->>A: Commit thành công
-    A->>C: Gửi liên kết có token T1
-    C-->>U: Nhận liên kết khôi phục
+    participant D as Data Store
+    participant C as Established Channel
+    U->>A: Request password recovery
+    A->>A: Determine account, tenant, and purpose per policy
+    A->>D: Persist transaction R1 and token T1 bound to R1
+    D-->>A: Commit succeeded
+    A->>C: Send link containing token T1
+    C-->>U: Receive recovery link
 ```
 
-Máy chủ tạo giao dịch và gắn token với nó trước khi token có thể được sử dụng. Mục đích và quyền của token được quyết định từ endpoint cùng chính sách máy chủ. Người gọi không thể thêm `purpose=MFA_RECOVERY` hoặc `skipVerification=true` để thay đổi yêu cầu xác minh.
+The server creates the transaction and binds the token to it before the token can be used. The token's purpose and permissions are determined by the endpoint and server policy. Callers cannot append `purpose=MFA_RECOVERY` or `skipVerification=true` to alter verification requirements.
 
-Kênh nhận token phải được lựa chọn theo chính sách khôi phục đã được xác lập. Địa chỉ email mới do người chưa được xác minh nhập vào không tự trở thành nơi đáng tin để nhận token cấp quyền cho tài khoản.
+The token delivery channel must be selected according to established recovery policy. A new email address entered by an unverified user does not automatically become a trusted destination for receiving an authorization token for the account.
 
-Nếu cần gửi bất đồng bộ, cơ chế giao nhận phải chịu được retry và bảo vệ bí mật trong dữ liệu chờ gửi. Không đưa token thô vào log vận hành hoặc event thông thường chỉ để tiện theo dõi việc phát hành.
+If asynchronous delivery is required, the delivery mechanism must tolerate retries and protect secrets in pending delivery queues. Do not put raw tokens into operational logs or routine events merely for convenient issuance tracking.
 
-OWASP yêu cầu token khôi phục gắn với một người dùng, được lưu an toàn, dùng một lần và có thời hạn phù hợp. Ràng buộc thêm với giao dịch giúp thu hẹp phạm vi sử dụng trong thiết kế này. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
+OWASP requires recovery tokens to be bound to a single user, stored securely, single-use, and appropriately time-limited. Additional binding to the transaction further narrows the usage scope in this design. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#general-security-practices).
 
-## 6. Endpoint phải lấy đối tượng thay đổi từ ngữ cảnh đã kiểm chứng
+## 6. Endpoints must derive the modification target from verified context
 
-Một request có thể có dạng:
+A request might look like:
 
 ```http
 POST /recovery/recovery_R1/password
@@ -121,11 +121,11 @@ Content-Type: application/json
 }
 ```
 
-Đường dẫn `recovery_R1` do client gửi vẫn là dữ liệu không đáng tin. Máy chủ dùng nó để tìm giao dịch, sau đó phải chứng minh token thuộc chính giao dịch này. Biết được ID hoặc mở đúng URL chưa đủ tạo quyền.
+The client-supplied path `recovery_R1` remains untrusted data. The server uses it to locate the transaction, and then must prove that the token belongs to this exact transaction. Knowing the ID or opening the right URL is not enough to establish permission.
 
-Không cần nhận `accountId` từ body để chọn tài khoản cần đổi mật khẩu. Tài khoản đích được lấy từ giao dịch đã kiểm chứng. Nếu giao thức có gửi lại account hoặc tenant ID, chỉ coi chúng là giá trị cần đối chiếu; không dùng chúng ghi đè ngữ cảnh nguồn.
+There is no need to accept `accountId` from the body to pick the account whose password is changed. The target account is taken from the verified transaction. If the protocol echoes back an account or tenant ID, treat them strictly as values to verify against; do not use them to override the source context.
 
-Một điều kiện chấp nhận minh họa:
+An illustrative acceptance condition:
 
 ```text
 token.transaction_id == transaction.id
@@ -141,13 +141,13 @@ AND now < transaction.expires_at
 AND required_recovery_evidence_is_satisfied
 ```
 
-Điều kiện về generation phụ thuộc chính sách: hệ thống có thể chỉ cho token mới nhất dùng được hoặc giữ nhiều token còn hiệu lực trong một khoảng có kiểm soát. Phải chọn và thực thi rõ ràng, không để endpoint tự áp dụng mỗi nơi một cách.
+The generation condition depends on policy: the system may allow only the latest token to work or keep multiple tokens valid within a controlled window. This must be explicitly chosen and enforced, rather than letting each endpoint apply a different rule.
 
-Ngữ cảnh tenant phải được xác định qua cấu hình định tuyến hoặc cơ chế đã được máy chủ kiểm chứng. Header hay trường body do client tự khai không tự trở thành nguồn tin cậy chỉ vì được đặt tên `tenantId`.
+The tenant context must be determined through routing configuration or a server-verified mechanism. A client-declared header or body field does not become a trusted source merely because it is named `tenantId`.
 
-## 7. Kiểm tra và thực thi trong cùng quyết định nguyên tử
+## 7. Checking and executing within the same atomic decision
 
-Mã giả dưới đây minh họa phương án dùng token để hoàn tất đặt lại mật khẩu trực tiếp. Các helper là hợp đồng nghiệp vụ, không phải một thư viện cụ thể:
+The pseudocode below illustrates an approach that uses the token to complete password reset directly. The helpers represent a business contract, not a specific library:
 
 ```text
 validate_request_shape_and_password_policy(input)
@@ -177,93 +177,93 @@ commit
 return PASSWORD_RESET_COMPLETED
 ```
 
-Mã giả giả định các bản ghi quyết định cấp quyền và mật khẩu có thể cập nhật trong cùng kho giao dịch. Nếu một điều kiện `require` thất bại, rollback và trả kết quả không tiết lộ chi tiết. Không tiếp tục thực thi sau khi ghi nhận lỗi ràng buộc.
+The pseudocode assumes that the authorization decision records and password can be updated in the same transactional store. If any `require` condition fails, roll back and return a non-disclosing result. Do not continue executing after recording a binding error.
 
-Việc băm mật khẩu có thể thực hiện trước khi giữ khóa để rút ngắn giao dịch, nhưng đây chưa phải ủy quyền thay đổi tài khoản. Sau khi lấy khóa vẫn phải kiểm tra lại chính sách liên quan, trạng thái tài khoản và toàn bộ ràng buộc còn hiệu lực. Giới hạn tần suất và tài nguyên cần được đặt trước tác vụ tốn CPU này.
+Password hashing can be performed before acquiring locks to shorten the transaction, though hashing is not yet authorization to modify the account. After acquiring locks, relevant policies, account state, and all active bindings must still be re-verified. Rate and resource limits must be placed ahead of this CPU-intensive operation.
 
-Nếu phải khóa thêm tài khoản hoặc đối tượng bảo mật khác, mọi luồng liên quan cần thứ tự khóa thống nhất. Việc hủy yêu cầu, gửi lại token, thay đổi ý định và hoàn tất recovery phải cùng tuân thủ giao thức khóa hoặc phiên bản có điều kiện.
+If additional accounts or security objects must be locked, all related flows need a consistent lock order. Request cancellation, token resend, intent change, and recovery completion must all adhere to the same locking protocol or conditional versioning.
 
-Trong kiến trúc có dịch vụ mật khẩu nằm ở hệ thống khác, một giao dịch cơ sở dữ liệu cục bộ không bao phủ được lời gọi mạng. Cần thiết kế quyền thực thi bền vững gắn với giao dịch, trạng thái trung gian và thao tác từ xa có idempotency; không giả định một annotation cục bộ tạo ra atomicity xuyên dịch vụ.
+In an architecture where the password service resides in another system, a local database transaction cannot span network calls. Durable execution permissions bound to the transaction, intermediate states, and idempotent remote operations must be designed; do not assume a local annotation provides cross-service atomicity.
 
-## 8. Ràng buộc ý định và xử lý thay đổi dữ liệu
+## 8. Intent binding and handling data mutations
 
-Chỉ kiểm tra `transaction_id` vẫn chưa đủ nếu nội dung giao dịch có thể bị sửa sau khi token được cấp. Ví dụ, giao dịch ban đầu chỉ đặt lại mật khẩu nhưng sau đó bị đổi `purpose` thành gỡ MFA trong khi vẫn giữ nguyên ID.
+Checking only `transaction_id` is still insufficient if transaction contents can be modified after a token is issued. For example, a transaction initially meant only for password reset might later have its `purpose` changed to MFA removal while keeping the same ID.
 
-Một cách xử lý là giữ bất biến các trường quyết định quyền sau khi bắt đầu xác minh:
+One way to handle this is to keep authorization-determining fields immutable after verification starts:
 
-| Dữ liệu | Cách xử lý khi thay đổi |
+| Data | Handling when changed |
 | --- | --- |
-| Tài khoản hoặc tenant | Tạo giao dịch khác; không chuyển token sang chủ thể mới |
-| Mục đích khôi phục | Tạo ý định mới và yêu cầu bằng chứng phù hợp |
-| Phạm vi yếu tố được phép thay thế | Tăng phiên bản ý định, vô hiệu bằng chứng không còn phù hợp |
-| Đích nhận thông báo hoặc bằng chứng nhạy cảm | Xét lại chính sách, không tin giá trị client tự thay |
-| Gửi lại cho cùng ý định | Áp dụng chính sách generation đã công bố |
+| Account or tenant | Create a separate transaction; do not transfer tokens to a new subject |
+| Recovery purpose | Create a new intent and require corresponding proof |
+| Scope of replaceable factors | Increment intent version and invalidate obsolete proofs |
+| Notification target or sensitive evidence | Re-evaluate policy; do not trust client-modified values |
+| Resend for the same intent | Apply the published generation policy |
 
-`intent_version` mô tả phiên bản ý định bảo mật. Nó khác `version` dùng chống cập nhật đồng thời, vì những thay đổi như số lần thử hoặc thời điểm đọc cuối không nhất thiết đổi ý định. Token phải gắn với phiên bản ý định phù hợp, không chỉ với một con số phiên bản bất kỳ.
+`intent_version` describes the security intent version. It differs from `version` used for optimistic concurrency control, because updates like attempt count or last-read timestamp do not necessarily alter intent. A token must be bound to the matching intent version, not merely an arbitrary row version number.
 
-Hệ thống cũng có thể lưu fingerprint của tập dữ liệu ý định đã chuẩn hóa để phát hiện thay đổi. Tập trường, cách mã hóa và nguồn dữ liệu phải rõ ràng; không băm tùy tiện JSON từ client rồi coi đó là bằng chứng đã ủy quyền.
+The system can also store a fingerprint of the canonicalized intent dataset to detect changes. The field set, encoding scheme, and data source must be explicit; do not arbitrarily hash client JSON and treat it as authorized proof.
 
-Không đưa mật khẩu mới, mã khôi phục hoặc tài liệu danh tính vào fingerprint công khai, token hoặc log. Với đặt lại mật khẩu thông thường, token có thể cấp quyền chọn mật khẩu mới cho đúng tài khoản; nó không cần chứa giá trị mật khẩu tương lai. Chính sách mật khẩu vẫn được thực thi lúc người dùng gửi giá trị mới.
+Do not include new passwords, recovery codes, or identity documents in public fingerprints, tokens, or logs. For standard password reset, the token can authorize choosing a new password for the right account; it does not need to contain the future password value. Password policy is still enforced when the user submits the new value.
 
-## 9. Nhiều bước và quyền khôi phục tạm
+## 9. Multi-step flows and temporary recovery grants
 
-Một số luồng đổi token một lần lấy recovery grant tạm để người dùng thực hiện bước kế tiếp. Khi đó, ràng buộc phải được truyền sang grant:
+Some flows exchange a single-use token for a temporary recovery grant so the user can perform the next step. In that case, the binding must carry over into the grant:
 
 ```text
 Email token T1
-  → kiểm chứng đúng R1, đúng ý định, đúng bước
-  → tiêu thụ T1 và cấp grant G1 nguyên tử
-  → G1 chỉ cho phép bước tiếp theo của R1
+  → verify exact R1, exact intent, exact step
+  → consume T1 and issue grant G1 atomically
+  → G1 permits only the next step of R1
 ```
 
-Grant cần mang hoặc tham chiếu `transaction_id`, tài khoản, tenant, mục đích, bước được phép, phiên bản ý định và thời hạn. Lưu `recoveryVerified=true` vào một session có nhiều chức năng sẽ làm mất phần lớn giới hạn này.
+The grant must carry or reference `transaction_id`, account, tenant, purpose, allowed step, intent version, and expiration. Storing `recoveryVerified=true` in a general-purpose session removes most of these constraints.
 
-Endpoint sử dụng grant vẫn đọc trạng thái hiện tại của giao dịch, kiểm tra hủy yêu cầu và giới hạn thời gian. Cần quy định grant chịu hạn riêng hay bị chặn bởi hạn của giao dịch gốc; không gia hạn quyền vô tình bằng việc liên tục chuyển token qua các bước.
+Endpoints accepting the grant must still read the current transaction state, check for cancellation, and enforce time limits. It must be specified whether the grant has its own deadline or is bounded by the original transaction's deadline; do not accidentally extend permissions by repeatedly exchanging tokens across steps.
 
-Recovery session có quyền hạn chế không tự trở thành phiên đăng nhập đầy đủ. Đối với luồng đặt lại mật khẩu, OWASP khuyến nghị người dùng đăng nhập theo cơ chế thông thường sau khi hoàn tất, tránh tự động đăng nhập vì các rắc rối về session. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
+A restricted-privilege recovery session must not automatically become a full login session. For password reset flows, OWASP recommends having the user log in through the normal mechanism after completion, avoiding automatic login due to session complications. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password).
 
-Nếu dùng cookie cho recovery grant, cơ chế bảo vệ request thay đổi trạng thái phải phù hợp với cookie đó, bao gồm chống CSRF. Ràng buộc token với giao dịch không tự loại bỏ mọi tấn công qua trình duyệt.
+If a cookie is used for the recovery grant, state-changing request protections must match that cookie, including CSRF protection. Binding a token to a transaction does not automatically eliminate all browser-based attacks.
 
-## 10. Hai tab, gửi lại và request đồng thời
+## 10. Two tabs, resends, and concurrent requests
 
-| Tình huống | Hành vi cần thiết |
+| Scenario | Required behavior |
 | --- | --- |
-| Tab A mở `R1`, tab B mở `R2` | Token hoặc grant của R1 không áp dụng cho R2 |
-| Client đổi transaction ID trong URL | Kiểm tra quan hệ token–transaction và từ chối nếu không khớp |
-| Token đúng giao dịch nhưng sai endpoint | Kiểm tra `purpose` và `allowed_step` |
-| Gửi lại token cùng giao dịch | Generation cũ theo chính sách rõ ràng, không dựa vào email đến trước hay sau |
-| Hủy giao dịch khi token còn hạn | Trạng thái giao dịch chặn token và grant liên quan |
-| Hai request dùng cùng token | Chỉ một lần chuyển trạng thái và một tác dụng nghiệp vụ được commit |
-| Client retry sau khi mất phản hồi thành công | Không lặp lại thay đổi bảo mật bằng cùng token |
+| Tab A opens `R1`, Tab B opens `R2` | Token or grant of R1 does not apply to R2 |
+| Client changes transaction ID in URL | Verify token–transaction relationship and reject on mismatch |
+| Token matches transaction but wrong endpoint | Verify `purpose` and `allowed_step` |
+| Resending token for the same transaction | Obsolete older generations per explicit policy, not based on email arrival order |
+| Canceling transaction while token is unexpired | Transaction state blocks associated tokens and grants |
+| Two requests using the same token | Only one state transition and one business effect are committed |
+| Client retries after losing success response | Do not repeat the security change with the same token |
 
-Binding hạn chế token sang đúng giao dịch; dùng một lần ngăn thực thi lại trong chính giao dịch đó. Hai cơ chế bổ sung cho nhau. Một token gắn rất chặt với `R1` nhưng được dùng lại nhiều lần vẫn có thể gây thay đổi mật khẩu ngoài ý muốn.
+Binding restricts a token to the exact transaction; single-use prevents replay within that same transaction. The two mechanisms complement each other. A token tightly bound to `R1` that can be reused multiple times can still cause unintended password changes.
 
-Nếu hỗ trợ idempotency key, khóa này cần gắn với giao dịch, hành động và ngữ cảnh quyền phù hợp. Nó không thay thế token và không được cho phép người chỉ biết key đọc lại dữ liệu nhạy cảm của một lần xử lý trước. Kết quả retry có thể chỉ xác nhận trạng thái đã hoàn tất theo phạm vi được phép.
+If idempotency keys are supported, the key must be bound to the transaction, action, and appropriate authorization context. It does not replace the token and must not allow someone who only knows the key to read back sensitive data from a prior run. A retry response may only confirm completion status within the permitted scope.
 
-## 11. Phạm vi bảo vệ và giới hạn còn lại
+## 11. Scope of protection and remaining limits
 
-Ràng buộc giao dịch giúp chống việc lấy token hợp lệ của yêu cầu này để dùng cho yêu cầu khác. Nó không làm một bearer token bị đánh cắp mất khả năng sử dụng trong chính giao dịch đã cấp cho token đó. Vẫn cần bảo vệ kênh gửi, HTTPS, tránh lộ token qua log hoặc nội dung bên thứ ba và kiểm soát các dấu hiệu lạm dụng.
+Transaction binding helps prevent taking a valid token from one request and using it for another request. It does not prevent a stolen bearer token from being used in the very transaction it was issued for. Delivery channel protection, HTTPS, avoiding token leakage in logs or third-party content, and abuse monitoring are still necessary.
 
-Ràng buộc với trình duyệt hoặc thiết bị là quyết định riêng. Bắt buộc trình duyệt khởi tạo và trình duyệt mở email phải giống nhau có thể làm người dùng mất thiết bị không khôi phục được. Cho phép chuyển thiết bị cần giao thức tiếp tục tiến trình được thiết kế rõ, giữ nguyên chủ thể và mục đích. IP hoặc User-Agent không nên được coi là bằng chứng mật mã về quyền sở hữu token.
+Binding to a browser or device is a separate decision. Requiring the initiating browser and the email-opening browser to match can prevent users who lost a device from recovering. Allowing device switching requires a well-designed continuation protocol that preserves the subject and purpose. IP or User-Agent should not be treated as cryptographic proof of token ownership.
 
-Đối với MFA và passkey, một token email gắn đúng giao dịch không tự nâng mức bảo đảm xác minh. Cho phép gỡ yếu tố cũ hoặc cấp quyền đăng ký yếu tố mới phải căn cứ vào chính sách khôi phục, bằng chứng bổ sung và rủi ro của tài khoản. Ràng buộc kỹ thuật không hợp thức hóa một chính sách xác minh quá yếu.
+For MFA and passkeys, an email token bound to the right transaction does not automatically elevate verification assurance. Allowing removal of an old factor or enrollment of a new factor must rely on recovery policy, additional proof, and account risk. Technical binding does not validate an overly weak verification policy.
 
-Nếu token có cấu trúc được ký thay cho token opaque, các trường transaction, chủ thể, mục đích và hạn phải nằm trong phần được bảo vệ và được kiểm tra. Chữ ký hợp lệ vẫn không chứng minh giao dịch chưa bị hủy hoặc token chưa dùng; các yêu cầu đó thường cần trạng thái máy chủ hoặc cơ chế tương đương.
+If a signed structured token is used instead of an opaque token, the transaction, subject, purpose, and expiration fields must reside inside the protected portion and be verified. A valid signature still does not prove the transaction has not been canceled or the token has not been used; those requirements generally need server state or an equivalent mechanism.
 
-## 12. Phản hồi và dấu vết xử lý
+## 12. Responses and audit trail
 
-Phản hồi công khai nên tránh tiết lộ token đúng cho tài khoản nào hoặc giao dịch nào khi ràng buộc thất bại. Có thể dùng thông báo “Yêu cầu khôi phục không còn sử dụng được. Vui lòng bắt đầu lại.” Trong luồng đã đủ xác minh, giao diện có thể đưa chỉ dẫn tiếp tục phù hợp mà không hiển thị bí mật.
+Public responses should avoid disclosing which account or transaction a token is valid for when binding fails. A message like "Recovery request can no longer be used. Please start over." may be used. In a sufficiently verified flow, the UI may provide appropriate continuation guidance without exposing secrets.
 
-Bên trong hệ thống, cần phân biệt các nguyên nhân để điều tra:
+Internally, causes must be distinguished for investigation:
 
-- Không tìm thấy token hoặc giao dịch trong đúng phạm vi.
-- Token không khớp giao dịch hoặc phiên bản ý định.
-- Sai mục đích, sai bước hoặc bằng chứng bổ sung chưa đủ.
-- Giao dịch đã hủy, hoàn tất, hết hạn hoặc token đã dùng.
-- Xung đột đồng thời, lỗi đọc trạng thái hoặc lỗi commit.
+- Token or transaction not found in the proper scope.
+- Token does not match the transaction or intent version.
+- Wrong purpose, wrong step, or insufficient additional proof.
+- Transaction canceled, completed, expired, or token already consumed.
+- Concurrency conflict, state-read error, or commit failure.
 
-Không đánh dấu token của giao dịch khác là đã dùng chỉ vì một request ghép sai token với ID. Các bộ đếm và giới hạn thử cần được thiết kế theo phạm vi thích hợp để chống dò tìm mà không tạo cách khóa tài khoản tùy ý cho người ngoài.
+Do not mark another transaction's token as consumed simply because a request paired the wrong token with an ID. Attempt counters and rate limits must be scoped appropriately to prevent guessing without giving outsiders a way to arbitrarily lock accounts.
 
-Audit có thể ghi transaction ID nội bộ, token ID nội bộ, bước xử lý, kết quả, phiên bản ý định và correlation ID được kiểm soát. Không ghi token thô, digest, mật khẩu mới hoặc URL chứa bí mật. Quyền xem audit cần tính đến việc các định danh và lịch sử khôi phục cũng là dữ liệu nhạy cảm.
+Audits may record internal transaction ID, internal token ID, processing step, outcome, intent version, and a controlled correlation ID. Do not log raw tokens, digests, new passwords, or URLs containing secrets. Audit viewing permissions must account for the fact that recovery identifiers and history are also sensitive data.
 
-Trong ví dụ R1/R2, kết quả đúng là T1 chỉ có thể cấp quyền theo hợp đồng của R1; việc xác minh thành công không tạo quyền chung cho R2 hoặc toàn bộ tài khoản. Endpoint cuối phải dùng chính tài khoản, mục đích và trạng thái đã được kiểm chứng khi thực hiện thay đổi.
+In the R1/R2 example, the right outcome is that T1 can only grant authority under R1's contract; successful verification does not grant general authority over R2 or the entire account. The final endpoint must use the exact verified account, purpose, and state when applying the change.

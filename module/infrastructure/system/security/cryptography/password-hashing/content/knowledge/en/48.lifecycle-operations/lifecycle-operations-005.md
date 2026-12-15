@@ -1,363 +1,363 @@
-# Review benchmark
+# Benchmark Review
 
-Review benchmark là hoạt động đánh giá lại hiệu năng và cấu hình của password hashing theo vòng đời vận hành. Một cấu hình từng phù hợp khi hệ thống có ít người dùng có thể trở nên quá chậm khi lưu lượng đăng nhập tăng. Ngược lại, máy chủ mới hoặc thư viện được tối ưu có thể cho phép tăng chi phí tính toán để làm chậm dò đoán ngoại tuyến. Vì vậy, benchmark không nên chỉ được thực hiện một lần khi triển khai; kết quả cần được xem xét lại khi phần cứng, phần mềm, tải và yêu cầu bảo mật thay đổi.
+Benchmark review is the practice of re-evaluating password hashing performance and configuration across the operational lifecycle. A configuration that worked well when a system had few users can become too slow as login traffic grows. Conversely, newer servers or optimized libraries may allow increasing computational cost to slow down offline guessing. Therefore, benchmarking should not be a one-time deployment task; results must be revisited as hardware, software, traffic, and security requirements evolve.
 
-Mục tiêu của review benchmark là tìm cấu hình có chi phí đủ cao để bảo vệ mật khẩu, đồng thời đáp ứng thời gian phản hồi và ngân sách tài nguyên của hệ thống. Việc rà soát cần đo cả thao tác tạo hash và xác minh hash, trên phần cứng gần với production, ở tải đơn lẻ và tải đồng thời. Kết quả phải gắn với phiên bản thư viện, tham số thuật toán, loại máy, giới hạn tài nguyên và đặc điểm lưu lượng để có thể so sánh ở lần rà soát sau.
+The goal of a benchmark review is to find a configuration with high enough cost to protect passwords while still meeting the system's response-time and resource budgets. Reviews must measure both hash generation and hash verification on production-like hardware under single-request and concurrent load. Results must be tied to library versions, algorithm parameters, machine types, resource limits, and traffic characteristics so they can be compared in subsequent reviews.
 
-Trong module password hashing, các thuật toán như Argon2id, scrypt, bcrypt và PBKDF2 có tham số chi phí khác nhau. Không thể chọn cấu hình chỉ dựa trên một con số thời gian hoặc kết quả benchmark trên máy phát triển. Cần hiểu mỗi tham số tiêu thụ CPU, bộ nhớ và mức song song ra sao, rồi kiểm tra ảnh hưởng đến toàn bộ dịch vụ xác thực khi nhiều yêu cầu đến cùng lúc.
+In the password hashing module, algorithms such as Argon2id, scrypt, bcrypt, and PBKDF2 have different cost parameters. You cannot pick a configuration based solely on a single latency number or a developer-laptop benchmark. You must understand how each parameter consumes CPU, memory, and parallelism, and then examine the impact on the entire authentication service when many requests arrive simultaneously.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định thời điểm cần review lại benchmark và cấu hình password hashing.
-- Xây dựng baseline có thể so sánh qua các lần đo.
-- Đo latency, throughput, CPU, bộ nhớ và hành vi dưới tải đồng thời.
-- Đánh giá tham số của Argon2id, scrypt, bcrypt và PBKDF2 theo chi phí và rủi ro.
-- Quyết định giữ, tăng hoặc thay đổi cấu hình dựa trên bằng chứng bảo mật và vận hành.
-- Triển khai thay đổi có kiểm soát, theo dõi kết quả và lưu hồ sơ review.
+- Identify when password hashing benchmarks and configurations need to be reviewed.
+- Establish a baseline comparable across measurement cycles.
+- Measure latency, throughput, CPU, memory, and behavior under concurrent load.
+- Evaluate parameters for Argon2id, scrypt, bcrypt, and PBKDF2 by cost and risk.
+- Decide to retain, increase, or change configurations based on security and operational evidence.
+- Roll out changes safely, monitor outcomes, and archive review records.
 
-## 1. Vì sao phải review benchmark trong suốt vòng đời?
+## 1. Why Review Benchmarks Throughout the Lifecycle?
 
-Password hashing cố ý tiêu tốn tài nguyên để mỗi lần thử mật khẩu đều có chi phí. Khi database bị lấy cắp, kẻ tấn công có thể dùng hash để đoán mật khẩu ngoại tuyến. Chi phí tính toán và bộ nhớ càng cao trong phạm vi hệ thống có thể vận hành ổn định, tốc độ thử đoán thường càng giảm.
+Password hashing intentionally consumes resources so each password guess carries a cost. When a database is stolen, attackers can use hashes to guess passwords offline. The higher the computational and memory cost within what the system can stably operate, the lower the guessing rate typically becomes.
 
-Tuy nhiên, cùng một chi phí cũng được áp dụng khi người dùng đăng nhập hợp lệ. Nếu cấu hình quá nặng, thời gian xác minh tăng, CPU hoặc bộ nhớ bị chiếm dụng và dịch vụ có thể mất khả năng đáp ứng khi nhiều người đăng nhập đồng thời. Nếu cấu hình quá nhẹ, trải nghiệm có thể nhanh nhưng hash trở nên rẻ hơn đối với kẻ tấn công.
+However, that same cost applies when legitimate users log in. If the configuration is too heavy, verification time rises, CPU or memory saturates, and the service can become unresponsive during concurrent logins. If too light, the UX may be fast, but hashes become cheaper for attackers.
 
-Review benchmark giúp cân bằng hai yêu cầu này theo điều kiện thực tế hiện tại. Nó cũng phát hiện các thay đổi âm thầm: phiên bản thư viện mới có thể thay đổi hiệu năng; container có thể bị giới hạn CPU thấp hơn; máy chủ có thể chuyển sang kiến trúc khác; hoặc một nhánh xác thực cũ vẫn dùng tham số thấp hơn cấu hình chuẩn.
+Benchmark reviews balance these two demands against current real-world conditions. They also uncover silent shifts: a new library version can alter performance; containers may receive tighter CPU limits; servers may move to another architecture; or a legacy auth branch may still use lower parameters than the standard configuration.
 
-### Các sự kiện nên kích hoạt review
+### Events that should trigger a review
 
-| Sự kiện | Vì sao cần đo lại |
+| Event | Why re-measurement is needed |
 | --- | --- |
-| Thay đổi loại CPU, số core hoặc kiến trúc máy | Tốc độ xử lý và mức song song có thể thay đổi |
-| Thay đổi RAM, giới hạn container hoặc cấu hình Kubernetes | Thuật toán memory-hard có thể chịu tác động rõ rệt |
-| Nâng cấp runtime, hệ điều hành hoặc thư viện KDF | Tối ưu hóa, cách cấp phát bộ nhớ và hành vi triển khai có thể đổi |
-| Tăng người dùng hoặc lưu lượng đăng nhập | Tải đồng thời có thể gây tranh chấp CPU và bộ nhớ |
-| Thay đổi mô hình triển khai hoặc autoscaling | Số instance, giới hạn tài nguyên và phân bố tải thay đổi |
-| Thay đổi SLO hoặc yêu cầu trải nghiệm | Ngân sách latency cho bước xác minh có thể khác |
-| Phát hiện credential stuffing, brute force hoặc database leak | Cần đánh giá lại mức bảo vệ và khả năng chịu tải của luồng xác thực |
-| Thay đổi thuật toán hoặc tham số mục tiêu | Phải đo hiệu năng và kiểm tra tương thích trước rollout |
-| Tái cấu trúc luồng đăng nhập, MFA hoặc xác minh danh tính | Số lần gọi KDF và vị trí gọi trong luồng có thể thay đổi |
-| Định kỳ theo chính sách nội bộ | Giúp phát hiện cấu hình lỗi thời dù chưa có thay đổi rõ ràng |
+| Change in CPU type, core count, or machine architecture | Processing speed and parallelism capacity can change |
+| Change in RAM, container limits, or Kubernetes configuration | Memory-hard algorithms can be significantly impacted |
+| Runtime, OS, or KDF library upgrades | Optimizations, memory allocation, and implementation behavior may change |
+| Growth in users or login traffic | Concurrent load can cause CPU and memory contention |
+| Changes in deployment model or autoscaling | Instance counts, resource limits, and load distribution shift |
+| Changes in SLOs or UX requirements | Latency budget for the verification step may differ |
+| Detection of credential stuffing, brute force, or database leaks | Protection levels and auth flow resilience need reassessment |
+| Changes to target algorithm or parameters | Performance and compatibility must be measured before rollout |
+| Refactoring of login flow, MFA, or identity verification | Number of KDF calls and where they run in the flow may change |
+| Periodic schedule per internal policy | Helps catch outdated configs even without obvious changes |
 
-Tổ chức nên đặt chu kỳ review dựa trên mức độ nhạy cảm của hệ thống và tốc độ thay đổi hạ tầng. Hệ thống xác thực quan trọng có thể cần review thường xuyên hơn các dịch vụ nội bộ ít thay đổi. Bất kỳ thay đổi lớn nào về phần cứng, runtime hoặc lưu lượng đều nên được xem xét ngoài lịch.
+Organizations should set review cadences based on system sensitivity and infrastructure churn. Critical authentication systems may need more frequent reviews than static internal services. Any major change in hardware, runtime, or traffic should trigger an out-of-band review.
 
-## 2. Xác định baseline trước khi benchmark
+## 2. Establishing a Baseline Before Benchmarking
 
-Một lần đo chỉ có ý nghĩa khi biết nó đang được so sánh với điều gì. Baseline là bộ dữ liệu mô tả cấu hình và điều kiện đo đã được xác nhận, dùng làm mốc cho các lần review sau.
+A measurement is only meaningful when you know what it is being compared against. A baseline is a verified dataset describing the configuration and measurement conditions, serving as a reference point for future reviews.
 
-Một baseline hữu ích cần ghi:
+A useful baseline should record:
 
-- Thuật toán và định dạng hash được sử dụng.
-- Tham số đầy đủ của thuật toán, gồm phiên bản hoặc biến thể nếu có.
-- Tên thư viện, phiên bản, cấu hình build và runtime.
-- Hệ điều hành, kiến trúc CPU, số core, RAM và giới hạn tài nguyên của container hoặc máy ảo.
-- Cấu hình concurrency, worker, queue và giới hạn số phép xác minh đồng thời.
-- Thời gian tạo hash và xác minh hash ở tải đơn lẻ.
-- Phân vị latency như p50, p95 và p99 dưới tải đại diện.
-- Throughput, CPU utilization, memory usage và tỷ lệ lỗi hoặc timeout.
-- Cách tạo dữ liệu thử nghiệm, số lần lặp, thời gian warm-up và cách tổng hợp kết quả.
-- Ngày đo, người thực hiện, môi trường và mã phiên bản ứng dụng.
+- Algorithm and hash format used.
+- Full algorithm parameters, including version or variant if applicable.
+- Library name, version, build configuration, and runtime.
+- OS, CPU architecture, core count, RAM, and container or VM resource limits.
+- Concurrency, worker, and queue settings, plus max concurrent verification limits.
+- Hash generation and verification times under single-request load.
+- Latency percentiles such as p50, p95, and p99 under representative load.
+- Throughput, CPU utilization, memory usage, and error or timeout rates.
+- Test data generation method, iteration counts, warm-up time, and aggregation method.
+- Measurement date, operator, environment, and application version ID.
 
-Không chỉ ghi một giá trị trung bình. Trung bình có thể che khuất các yêu cầu chậm ở đuôi phân phối. Người dùng thường cảm nhận những yêu cầu có độ trễ cao, vì vậy p95 và p99 hữu ích để đánh giá trải nghiệm. Cũng cần ghi độ phân tán hoặc khoảng dao động giữa các lần chạy để nhận biết kết quả thiếu ổn định.
+Do not record only an average value. Averages hide slow requests in the tail of the distribution. Users often notice high-latency requests, making p95 and p99 useful for evaluating UX. Also record variance or spread across runs to spot unstable results.
 
-Baseline cần được lưu cùng cấu hình đã đo và mã benchmark. Không ghi mật khẩu thật, hash thật, salt thật hoặc token production vào bộ dữ liệu benchmark. Dùng dữ liệu giả lập; nếu cần kiểm tra luồng xác thực tích hợp, tạo tài khoản thử nghiệm và quản lý vòng đời dữ liệu theo quy trình an toàn.
+Baselines should be stored alongside measured configs and benchmark code. Never record real passwords, real hashes, real salts, or production tokens in benchmark datasets. Use synthetic data; if testing integrated auth flows, create test accounts and manage data lifecycles securely.
 
-## 3. Xác định câu hỏi và tiêu chí trước khi đo
+## 3. Defining Questions and Criteria Before Measuring
 
-Trước khi chạy benchmark, hãy xác định quyết định mà kết quả cần hỗ trợ. Ví dụ:
+Before running a benchmark, define the decision the results must support. Examples:
 
-- Cấu hình hiện tại còn đáp ứng SLO khi lưu lượng tăng gấp đôi không?
-- Có thể tăng memory cost của Argon2id mà vẫn giữ p95 trong ngân sách không?
-- Phiên bản thư viện mới có cải thiện throughput hoặc giảm memory allocation không?
-- Một container có thể xử lý bao nhiêu lần xác minh đồng thời trước khi p99 vượt ngưỡng?
-- Việc đổi cấu hình có làm tăng nguy cơ cạn bộ nhớ hoặc gây ảnh hưởng đến dịch vụ khác không?
+- Can the current configuration still meet SLOs if traffic doubles?
+- Can Argon2id memory cost be increased while keeping p95 within budget?
+- Does the new library version improve throughput or reduce memory allocation?
+- How many concurrent verifications can one container handle before p99 crosses the threshold?
+- Does changing config increase out-of-memory risk or impact co-located services?
 
-Đặt tiêu chí chấp nhận trước khi đo để tránh chọn kết quả theo cảm tính. Tiêu chí thường gồm:
+Set acceptance criteria before measuring to avoid cherry-picking results. Criteria typically include:
 
-| Nhóm tiêu chí | Ví dụ cách xác định |
+| Criterion group | Example specification |
 | --- | --- |
-| Bảo mật | Thuật toán được phê duyệt; tham số không thấp hơn ngưỡng nội bộ; salt riêng cho từng mật khẩu |
-| Trải nghiệm | p95/p99 của luồng đăng nhập nằm trong ngân sách latency |
-| Năng lực | Throughput đáp ứng tải dự kiến và tải đỉnh có biên dự phòng |
-| Tài nguyên | CPU và RAM không vượt giới hạn an toàn; không gây OOM hoặc throttling kéo dài |
-| Ổn định | Tỷ lệ timeout, lỗi và retry ở mức chấp nhận được |
-| Khả năng phục hồi | Hệ thống vẫn phục vụ được khi một instance mất hoặc một vùng tăng tải |
-| Vận hành | Có thể quan sát, rollback và nâng cấp hash cũ theo kế hoạch |
+| Security | Approved algorithm; parameters not below internal floor; unique salt per password |
+| User experience | p95/p99 of the login flow within latency budget |
+| Capacity | Throughput meets expected and peak load with headroom |
+| Resources | CPU and RAM stay within safe limits; no OOMs or sustained throttling |
+| Stability | Timeout, error, and retry rates within acceptable bounds |
+| Resilience | System keeps serving if one instance is lost or one region spikes |
+| Operations | Observable, rollback-capable, and supports planned legacy hash upgrades |
 
-Không đặt ngưỡng latency riêng cho KDF mà bỏ qua toàn bộ luồng đăng nhập. Người dùng trải nghiệm tổng thời gian từ khi gửi biểu mẫu đến khi nhận kết quả, bao gồm mạng, truy vấn database, xác minh mật khẩu, MFA và tạo phiên. Benchmark KDF giúp tách phần chi phí của thuật toán, còn kiểm thử tích hợp xác nhận tác động lên SLO thực.
+Do not set a latency threshold for the KDF in isolation while ignoring the entire login flow. Users experience total time from form submission to response, including network, database queries, password verification, MFA, and session creation. KDF benchmarks isolate algorithm cost, while integration tests confirm impact on real SLOs.
 
-## 4. Thiết kế phép đo có thể lặp lại
+## 4. Designing Repeatable Measurements
 
-### Phân biệt hash generation và verify
+### Distinguishing hash generation and verification
 
-Khi tạo tài khoản hoặc đổi mật khẩu, hệ thống tạo hash mới với salt và tham số cấu hình. Khi đăng nhập, hệ thống đọc định dạng hash đã lưu rồi thực hiện verify bằng thuật toán và tham số tương ứng. Hai thao tác cần được đo riêng vì đường thực thi và tần suất có thể khác nhau.
+When creating an account or changing a password, the system generates a new hash with a salt and configured parameters. At login, the system reads the stored hash format and runs verification using its corresponding algorithm and parameters. Both operations must be measured separately because execution paths and frequencies differ.
 
-Nếu hệ thống hỗ trợ nhiều định dạng hash cũ, cần benchmark từng nhóm định dạng. Một luồng đăng nhập có thể gặp tài khoản dùng Argon2id, tài khoản cũ dùng bcrypt và một nhóm legacy dùng PBKDF2. Đo chỉ cấu hình mới sẽ không phản ánh toàn bộ tải thực tế trong giai đoạn di trú.
+If the system supports multiple legacy hash formats, benchmark each format group. A login flow might encounter accounts on Argon2id, older accounts on bcrypt, and a legacy cohort on PBKDF2. Measuring only the new configuration will not reflect total actual load during migration.
 
-### Chuẩn bị môi trường
+### Preparing the environment
 
-Môi trường benchmark nên tương đương production về CPU, RAM, giới hạn container, runtime, thư viện và cách triển khai. Nếu không thể dùng môi trường giống hệt, ghi rõ khác biệt và tránh suy rộng kết quả vượt quá bằng chứng.
+The benchmark environment should match production in CPU, RAM, container limits, runtime, libraries, and deployment topology. If an exact match is impossible, document the differences and avoid extrapolating results beyond the evidence.
 
-Trước khi đo:
+Before measuring:
 
-1. Khóa phiên bản ứng dụng, thư viện và cấu hình thuật toán.
-2. Ghi nhận loại máy, giới hạn CPU/RAM và các workload chạy đồng thời.
-3. Chọn dữ liệu giả lập đại diện cho các loại hash và tham số hiện hữu.
-4. Xác định số lần warm-up, số lượt đo và thời lượng mỗi đợt.
-5. Đồng bộ thời gian và bật thu thập metric cần thiết.
-6. Chạy thử để xác nhận công cụ đo không trở thành nút thắt.
-7. Lặp lại phép đo để phát hiện dao động do tải nền hoặc trạng thái máy.
+1. Lock application version, libraries, and algorithm configuration.
+2. Record machine type, CPU/RAM limits, and co-located workloads.
+3. Choose synthetic data representative of existing hash types and parameters.
+4. Define warm-up iterations, measurement iterations, and duration per run.
+5. Synchronize clocks and enable required metric collection.
+6. Dry-run to ensure the load generator itself is not a bottleneck.
+7. Repeat measurements to detect variance from background load or machine state.
 
-Không chạy benchmark nặng trực tiếp trên production trong giờ cao điểm nếu chưa có kế hoạch kiểm soát. Nếu cần đo trong môi trường production-like hoặc canary, giới hạn concurrency, theo dõi tài nguyên và có điều kiện dừng rõ ràng.
+Do not run heavy benchmarks directly on production during peak hours without a control plan. If measuring in a production-like or canary environment, cap concurrency, monitor resources, and define clear stop conditions.
 
-### Đo ở nhiều mức tải
+### Measuring at multiple load levels
 
-Một lần xác minh đơn lẻ trả lời câu hỏi về latency của một yêu cầu khi máy rảnh. Nó không cho biết hệ thống sẽ hoạt động ra sao khi hàng trăm yêu cầu đến cùng lúc. Cần đo ít nhất:
+A single verification answers what one request's latency is on an idle machine. It does not reveal how the system behaves when hundreds of requests arrive together. Measure at least:
 
-- **Tải đơn lẻ:** thời gian tạo hash và verify khi không có tranh chấp đáng kể.
-- **Tải đồng thời ổn định:** nhiều yêu cầu cùng lúc trong thời gian đủ dài để quan sát CPU và RAM.
-- **Tải đỉnh dự kiến:** lưu lượng đăng nhập ở giờ cao điểm hoặc sau một sự kiện khiến nhiều người đăng nhập.
-- **Tải tăng dần:** tăng concurrency theo từng nấc để tìm điểm p95/p99 bắt đầu vượt SLO hoặc tài nguyên tiến gần giới hạn.
-- **Tải phục hồi:** quan sát hệ thống khi lưu lượng giảm sau một đợt cao điểm, bảo đảm queue và memory được giải phóng.
+- **Single-request load:** hash creation and verification time with negligible contention.
+- **Sustained concurrent load:** multiple simultaneous requests over enough duration to observe CPU and RAM.
+- **Expected peak load:** login traffic during peak hours or after a spike event causing many users to log in.
+- **Ramping load:** step up concurrency incrementally to find where p95/p99 breaches SLOs or resources near limits.
+- **Recovery load:** observe the system as traffic subsides after a spike, ensuring queues and memory drain properly.
 
-Nếu dịch vụ dùng autoscaling, đo cả thời gian khởi động instance và thời gian cần để hệ thống mở rộng. Không giả định autoscaling giải quyết tức thời một đợt tăng tải; KDF tiêu thụ CPU và RAM ngay trong lúc các instance mới đang khởi tạo.
+If the service uses autoscaling, also measure instance startup time and time needed for the system to scale out. Do not assume autoscaling instantly absorbs a load spike; the KDF consumes CPU and RAM while new instances are still initializing.
 
-### Kiểm soát yếu tố gây nhiễu
+### Controlling noise factors
 
-CPU throttling, garbage collection, cache, NUMA, tranh chấp bộ nhớ, background job, nhiệt độ CPU và tốc độ lưu trữ có thể ảnh hưởng kết quả. Ghi lại những yếu tố có liên quan. Dùng cùng cách warm-up và cùng điều kiện cho các cấu hình cần so sánh. Nếu môi trường thay đổi giữa hai lần đo, ghi nhận để người đọc không coi chênh lệch là do tham số KDF.
+CPU throttling, garbage collection, caches, NUMA, memory contention, background jobs, CPU thermals, and storage speed can skew results. Record relevant factors. Use identical warm-up and conditions for compared configurations. If the environment changes between two runs, document it so readers do not attribute differences to KDF parameters.
 
-## 5. Chọn metric cần theo dõi
+## 5. Selecting Metrics to Track
 
-Không có một metric đơn lẻ mô tả đầy đủ hiệu năng password hashing.
+No single metric captures password hashing performance completely.
 
-| Metric | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | Usage |
 | --- | --- | --- |
-| Latency p50 | Thời gian của yêu cầu ở giữa phân phối | Theo dõi trải nghiệm điển hình |
-| Latency p95/p99 | Thời gian của nhóm yêu cầu chậm hơn | Phát hiện đuôi latency và tranh chấp dưới tải |
-| Throughput | Số lần hash/verify hoàn thành trong một đơn vị thời gian | Đánh giá năng lực xử lý |
-| CPU utilization | Mức sử dụng CPU của tiến trình và node | Phát hiện bão hòa hoặc throttling |
-| Memory usage | Bộ nhớ thực tế và đỉnh cấp phát | Quan trọng với Argon2id và scrypt |
-| Queue depth | Số yêu cầu đang chờ xử lý | Phát hiện KDF trở thành nút thắt |
-| Timeout/error rate | Tỷ lệ yêu cầu không hoàn thành đúng hạn | Đánh giá ổn định và trải nghiệm |
-| OOM/restart | Sự kiện hết bộ nhớ hoặc tiến trình bị khởi động lại | Phát hiện cấu hình gây rủi ro vận hành |
-| CPU throttling | Thời gian bị giới hạn CPU | Giải thích latency tăng trong container |
-| Cost per verification | Tài nguyên hoặc chi phí hạ tầng cho một lần verify | Đánh giá khả năng vận hành lâu dài |
+| Latency p50 | Median request time | Track typical experience |
+| Latency p95/p99 | Duration of slower tail requests | Detect latency tails and contention under load |
+| Throughput | Completed hashes/verifies per unit time | Evaluate processing capacity |
+| CPU utilization | Process and node CPU usage | Detect saturation or throttling |
+| Memory usage | Actual and peak allocated memory | Critical for Argon2id and scrypt |
+| Queue depth | Requests waiting to process | Detect KDF becoming a bottleneck |
+| Timeout/error rate | Share of requests failing to finish on time | Assess stability and UX |
+| OOM/restarts | Out-of-memory events or process restarts | Spot operationally risky configurations |
+| CPU throttling | Time spent CPU-throttled | Explain latency spikes in containers |
+| Cost per verification | Resources or infra cost per verify | Assess long-term operational viability |
 
-Đối với thuật toán memory-hard, bộ nhớ là một phần của chi phí bảo vệ. Nếu chỉ đo CPU và latency, có thể bỏ qua nguy cơ một số lượng lớn yêu cầu đồng thời chiếm hết RAM. Cần đo memory peak trên mỗi instance và ước lượng số phép verify đồng thời an toàn.
+For memory-hard algorithms, memory is part of the protective cost. Measuring only CPU and latency risks missing how a burst of concurrent requests can exhaust RAM. Measure peak memory per instance and estimate safe concurrent verifications.
 
-Ví dụ, nếu mỗi phép xác minh cần một lượng bộ nhớ đáng kể, giới hạn concurrency không thể chỉ dựa trên số core. Cần tính đến bộ nhớ của ứng dụng, cache, sidecar, hệ điều hành và biên dự phòng. Không nên cho phép số phép verify đồng thời tăng không giới hạn chỉ vì request queue còn chỗ.
+For instance, if each verification requires substantial memory, concurrency limits cannot rely solely on core counts. Account for application memory, caches, sidecars, OS, and safety headroom. Do not allow concurrent verifications to grow unbounded just because the request queue still has room.
 
-## 6. Review tham số theo từng thuật toán
+## 6. Reviewing Parameters by Algorithm
 
-Benchmark phải gắn với đúng ý nghĩa tham số của thuật toán. Các tham số có tên giống nhau không nhất thiết có tác động giống nhau.
+Benchmarks must align with each algorithm's parameter semantics. Identically named parameters do not necessarily have identical impacts.
 
 ### Argon2id
 
-Argon2id có các tham số quan trọng:
+Argon2id has key parameters:
 
-- **Memory cost:** lượng bộ nhớ dùng cho một lần tính hash. Tăng memory cost làm tăng yêu cầu RAM và khiến việc chạy nhiều phép đoán song song tốn tài nguyên hơn.
-- **Time cost:** số lượt xử lý bộ nhớ. Tăng tham số này thường làm tăng thời gian tính toán.
-- **Parallelism:** mức song song được cấu hình cho thuật toán. Cần xem xét cùng số core thực có thể cấp cho tiến trình và tải đồng thời.
+- **Memory cost:** memory consumed for a single hash computation. Increasing memory cost increases RAM needs and makes parallel guessing attempts more expensive.
+- **Time cost:** number of passes over memory. Increasing this usually increases computation time.
+- **Parallelism:** configured parallelism for the algorithm. Must be considered alongside real cores allocatable to the process and concurrent load.
 
-Khi review, không chỉ đo một lần verify mà cần quan sát nhiều yêu cầu cùng lúc. Memory cost cao có thể làm latency đơn lẻ chấp nhận được nhưng gây áp lực RAM khi nhiều đăng nhập đồng thời. Parallelism cao cũng không đồng nghĩa luôn nhanh hơn nếu CPU bị giới hạn hoặc nhiều yêu cầu cạnh tranh cùng tài nguyên.
+During review, do not measure just a single verify; observe multiple concurrent requests. High memory cost might yield acceptable single-request latency while causing RAM pressure under many concurrent logins. High parallelism also does not guarantee faster execution if CPU is constrained or multiple requests compete for resources.
 
-Ghi đầy đủ phiên bản định dạng, memory cost, time cost và parallelism trong hồ sơ. Khi thư viện cung cấp encoded hash chứa tham số, vẫn cần kiểm tra parser và giới hạn tham số để một bản ghi bị sửa không thể yêu cầu cấp phát bộ nhớ hoặc thời gian vô hạn.
+Record complete format version, memory cost, time cost, and parallelism in the dossier. When libraries supply encoded hashes containing parameters, still validate parsers and parameter bounds so a modified record cannot request unbounded memory or time.
 
 ### scrypt
 
-scrypt sử dụng các tham số như:
+scrypt uses parameters such as:
 
-- **N:** chi phí CPU và bộ nhớ liên quan đến kích thước công việc.
-- **r:** kích thước block và ảnh hưởng đến bộ nhớ.
-- **p:** mức song song của công việc.
-- **dkLen:** độ dài đầu ra.
+- **N:** CPU and memory cost tied to work size.
+- **r:** block size, affecting memory.
+- **p:** work parallelization level.
+- **dkLen:** derived output length.
 
-Khi thay đổi N, r hoặc p, cần tính lại cả bộ nhớ và thời gian theo cách triển khai cụ thể. Không so sánh hai cấu hình chỉ bằng một tham số; cùng một thay đổi có thể tác động đồng thời đến CPU, RAM và khả năng song song.
+When changing N, r, or p, recalculate both memory and time for the specific implementation. Do not compare two configurations on a single parameter alone; a single change can simultaneously impact CPU, RAM, and parallelism.
 
 ### bcrypt
 
-bcrypt có cost factor điều khiển số vòng công việc theo cấp số nhân. Tăng cost thường làm thời gian tính toán tăng đáng kể. Review cần đo trên phần cứng thực tế và ghi phiên bản thư viện, định dạng hash cùng cách xử lý đầu vào.
+bcrypt has a cost factor controlling work rounds exponentially. Raising cost usually increases compute time markedly. Reviews must measure on real hardware and record library version, hash format, and input handling.
 
-Một số triển khai bcrypt có giới hạn độ dài đầu vào, thường được mô tả theo byte. Cần kiểm tra tài liệu của thư viện đang dùng, đặc biệt với mật khẩu Unicode hoặc mật khẩu dài do password manager tạo ra. Không tự cắt mật khẩu im lặng khi vượt giới hạn vì hai chuỗi khác nhau có thể bị xử lý như nhau. Nếu cần thay đổi hành vi, phải có kế hoạch tương thích và kiểm thử tài khoản hiện hữu.
+Some bcrypt implementations enforce an input length limit, commonly described in bytes. Check the library's docs, especially for Unicode or long passwords generated by password managers. Never silently truncate passwords past the limit because two distinct strings could be treated as equal. If behavior must change, build a compatibility plan and test existing accounts.
 
 ### PBKDF2
 
-PBKDF2 có tham số số vòng lặp, PRF và độ dài đầu ra. Số vòng lặp càng cao thường làm tăng thời gian tính toán. Review phải ghi rõ PRF, số vòng, phiên bản thư viện và cách lưu metadata.
+PBKDF2 parameters include iteration count, PRF, and output length. Higher iteration counts usually increase compute time. Reviews must specify PRF, iteration count, library version, and metadata storage.
 
-PBKDF2 thường tiêu thụ CPU và có đặc tính khác với các KDF memory-hard như Argon2id và scrypt. Khi so sánh, không dùng latency bằng nhau để kết luận mức chống tấn công tương đương. Cần xét yêu cầu bảo mật, khuyến nghị hiện hành, phần cứng của đối thủ và mục tiêu triển khai.
+PBKDF2 primarily consumes CPU and has different characteristics from memory-hard KDFs like Argon2id and scrypt. When comparing, do not treat equal latency as equivalent attack resistance. Consider security requirements, current guidance, adversary hardware, and deployment targets.
 
-### Không so sánh cấu hình khác mục tiêu
+### Do not compare configurations with different goals
 
-Benchmark có thể giúp trả lời “cấu hình nào đáp ứng ngân sách latency tốt hơn”, nhưng không tự chứng minh hai cấu hình có mức bảo vệ tương đương. Khi so sánh thuật toán, cần ghi rõ mục tiêu bảo mật, tham số, đặc tính bộ nhớ và giới hạn tương thích. Ưu tiên cấu hình đáp ứng yêu cầu bảo mật trước, sau đó tối ưu trong tập cấu hình đạt yêu cầu.
+Benchmarks can answer "which config fits the latency budget better," but cannot prove two configs offer equivalent protection. When comparing algorithms, state security objectives, parameters, memory characteristics, and compatibility constraints. Prioritize configs meeting security requirements first, then optimize within that compliant set.
 
-## 7. Đọc kết quả và đưa ra quyết định
+## 7. Interpreting Results and Making Decisions
 
-Kết quả benchmark cần được đánh giá theo cả bảo mật, trải nghiệm và năng lực. Một cấu hình có latency thấp nhất chưa chắc là cấu hình phù hợp nếu nó làm giảm chi phí chống dò đoán dưới mức được phê duyệt. Một cấu hình có chi phí cao nhất cũng chưa chắc phù hợp nếu gây timeout hoặc làm sập dịch vụ trong giờ cao điểm.
+Benchmark results must be assessed across security, UX, and capacity. The lowest-latency config is rarely right if it drops offline guessing resistance below approved levels. Likewise, the highest-cost config is unsuitable if it causes timeouts or service outages during peak hours.
 
-Có thể phân loại kết quả như sau:
+Outcomes can be categorized as follows:
 
-| Kết quả | Hướng quyết định |
+| Result | Decision direction |
 | --- | --- |
-| Cấu hình đạt yêu cầu bảo mật, latency và tài nguyên ổn định | Giữ cấu hình; lưu baseline mới và ngày review tiếp theo |
-| Còn dư ngân sách latency/RAM và cấu hình thấp hơn mức mục tiêu | Đánh giá tăng chi phí KDF, benchmark lại và thử nghiệm rollout |
-| Latency p95/p99 vượt SLO hoặc tài nguyên gần bão hòa | Tìm nguyên nhân, kiểm tra concurrency và capacity; không vội hạ chi phí bảo mật |
-| Tham số không còn đạt chính sách bảo mật | Lập kế hoạch nâng cấp, di trú hash và xử lý tài khoản không hoạt động |
-| Kết quả dao động lớn hoặc không tái lập | Cải thiện môi trường và phương pháp đo trước khi ra quyết định |
-| Thư viện hoặc thuật toán không còn được chấp nhận | Chọn định dạng đích, kiểm thử tương thích và lập kế hoạch chuyển đổi |
+| Config meets security, latency, and stable resource targets | Keep config; save new baseline and next review date |
+| Headroom remains in latency/RAM and config is below target | Evaluate raising KDF cost, re-benchmark, and test rollout |
+| p95/p99 latency breaches SLO or resources near saturation | Investigate root cause, concurrency, and capacity; do not rush to lower security cost |
+| Parameters no longer meet security policy | Plan upgrade, hash migration, and inactive account handling |
+| Results fluctuate widely or are non-reproducible | Fix measurement environment and methodology before deciding |
+| Library or algorithm no longer acceptable | Pick target format, test compatibility, and plan migration |
 
-Nếu cần giảm tham số vì giới hạn vận hành, đây phải là ngoại lệ có đánh giá rủi ro, người phê duyệt và thời hạn. Trước tiên, kiểm tra khả năng tối ưu số instance, concurrency, queue, rate limit, cache dữ liệu không nhạy cảm và giới hạn tài nguyên. Không hạ tham số chỉ để che một vấn đề capacity chưa được điều tra.
+If operational constraints force lowering parameters, this must be a risk-assessed exception with an approver and expiration date. First explore optimizing instance counts, concurrency, queues, rate limits, non-sensitive caches, and resource limits. Never lower parameters merely to mask an uninvestigated capacity issue.
 
-## 8. Ví dụ phân tích một lần review
+## 8. Sample Analysis of a Review
 
-Một dịch vụ đăng nhập hiện dùng Argon2id. Lần benchmark trước được thực hiện trên máy 8 core và 16 GB RAM. Hạ tầng mới chuyển sang container có giới hạn 2 core và 4 GB RAM, trong khi lưu lượng đăng nhập cao điểm tăng gấp ba. Sau triển khai, p99 của endpoint đăng nhập tăng và một số instance ghi nhận memory pressure.
+A login service currently uses Argon2id. The previous benchmark ran on an 8-core, 16 GB RAM machine. New infrastructure moved to containers limited to 2 cores and 4 GB RAM, while peak login traffic tripled. Post-deployment, login endpoint p99 rose and some instances logged memory pressure.
 
-Nhóm vận hành không nên kết luận ngay rằng memory cost phải giảm. Họ cần:
+The operations team should not immediately conclude that memory cost must be reduced. They should:
 
-1. Xác nhận tham số Argon2id và phiên bản thư viện hiện tại có giống baseline không.
-2. Đo riêng thời gian verify, thời gian truy vấn database và tổng latency endpoint.
-3. Ghi nhận CPU throttling, memory peak, queue depth, concurrency và số instance.
-4. Chạy benchmark ở container có cùng giới hạn tài nguyên với production.
-5. Đo tải đơn lẻ, tải ổn định và tải đỉnh đại diện.
-6. Thử các cấu hình nằm trong ngưỡng bảo mật đã được phê duyệt và so sánh p95/p99 cùng memory peak.
-7. Kiểm tra giới hạn số phép verify đồng thời và khả năng autoscaling.
+1. Confirm current Argon2id parameters and library version match the baseline.
+2. Separately measure verification time, database query time, and total endpoint latency.
+3. Record CPU throttling, peak memory, queue depth, concurrency, and instance count.
+4. Run benchmarks in containers matching production resource limits.
+5. Measure single-request, sustained, and representative peak load.
+6. Test configurations within the approved security floor and compare p95/p99 alongside peak memory.
+7. Review max concurrent verification limits and autoscaling behavior.
 
-Giả sử kết quả cho thấy từng phép verify vẫn đáp ứng latency khi chạy đơn lẻ, nhưng khi concurrency cao thì RAM tiến gần giới hạn và queue tăng. Nhóm có thể giữ nguyên tham số KDF, giới hạn số phép verify đồng thời trên mỗi instance, điều chỉnh số instance và kiểm tra lại năng lực. Nếu benchmark vẫn cho thấy cấu hình không thể đáp ứng SLO, nhóm cần đánh giá các lựa chọn trong chính sách bảo mật, ghi nhận rủi ro và phê duyệt ngoại lệ có thời hạn nếu phải thay đổi tham số.
+Suppose results show individual verifications still meet latency in isolation, but under high concurrency RAM approaches limits and queues grow. The team can retain KDF parameters, cap concurrent verifications per instance, scale instance counts, and re-verify capacity. If benchmarks still show the configuration cannot meet SLOs, the team evaluates policy-compliant alternatives, documents risk, and approves a time-bounded exception if parameters must change.
 
-Sau điều chỉnh, cần chạy lại cùng bộ đo và so sánh với baseline. Không kết luận thành công chỉ vì p99 giảm; phải xác nhận memory peak, error rate, timeout, throughput và mức bảo vệ vẫn đạt tiêu chí.
+After tuning, re-run the same benchmark suite and compare against the baseline. Do not declare success merely because p99 dropped; confirm peak memory, error rate, timeouts, throughput, and protection levels still meet criteria.
 
-## 9. Triển khai thay đổi benchmark có kiểm soát
+## 9. Deploying Benchmark-Driven Changes Safely
 
-Khi review dẫn đến thay đổi tham số hoặc thư viện, cần có kế hoạch rollout và tương thích với hash đã lưu.
+When a review leads to changing parameters or libraries, a rollout and compatibility plan for stored hashes is required.
 
-### Chuẩn bị
+### Preparation
 
-- Chọn định dạng hash đích và tham số đã được benchmark.
-- Xác nhận thư viện có thể verify các định dạng cũ cần hỗ trợ.
-- Lưu metadata thuật toán và tham số trong định dạng hash có version.
-- Đặt giới hạn cho tham số đọc từ hash để tránh bản ghi độc hại gây tiêu thụ tài nguyên bất thường.
-- Xác định ngưỡng latency, CPU, RAM, error rate và điều kiện rollback.
-- Chuẩn bị dashboard, cảnh báo và hướng dẫn cho người trực.
+- Choose target hash format and benchmarked parameters.
+- Verify the library can verify legacy formats needing support.
+- Store algorithm and parameter metadata in a versioned hash format.
+- Bound parameters read from hashes so tampered records cannot trigger abnormal resource usage.
+- Define latency, CPU, RAM, error rate thresholds, and rollback conditions.
+- Prepare dashboards, alerts, and on-call guidance.
 
-### Triển khai theo giai đoạn
+### Phased rollout
 
-1. Cập nhật tạo tài khoản và đổi mật khẩu để sử dụng cấu hình mới.
-2. Triển khai verify có khả năng đọc cả định dạng cũ và mới.
-3. Với đăng nhập thành công, kiểm tra hash có cần nâng cấp không; nếu cần, tạo salt mới và lưu định dạng mới.
-4. Triển khai cho một nhóm nhỏ hoặc một phần traffic trước.
-5. Theo dõi latency, throughput, CPU, memory, queue, timeout và lỗi xác minh.
-6. Mở rộng dần khi kết quả ổn định và các tiêu chí chấp nhận đạt.
-7. Đặt thời hạn cho định dạng cũ; theo dõi số tài khoản chưa di trú và kế hoạch xử lý.
+1. Update account creation and password change to use the new configuration.
+2. Deploy verification capable of reading both old and new formats.
+3. On successful login, check if the hash needs upgrading; if so, generate a fresh salt and save in the new format.
+4. Roll out to a small cohort or traffic slice first.
+5. Monitor latency, throughput, CPU, memory, queues, timeouts, and verify errors.
+6. Expand gradually while metrics stay within approved bounds.
+7. Set a deadline for old formats; monitor un-migrated account counts and remediation plans.
 
-Không thể tự động nâng cấp hash nếu người dùng không cung cấp mật khẩu hợp lệ. Với tài khoản không đăng nhập, tổ chức có thể tiếp tục hỗ trợ định dạng cũ trong thời hạn được kiểm soát, yêu cầu đặt lại mật khẩu hoặc áp dụng quy trình khác đã được đánh giá. Nếu hash bị lộ trong sự cố, rehash bằng mật khẩu cũ không loại bỏ nguy cơ mật khẩu đã bị đoán; cần xử lý đặt lại mật khẩu theo phạm vi ảnh hưởng.
+Hashes cannot be upgraded automatically unless users supply a valid password. For inactive accounts, the organization can keep supporting old formats for a controlled period, require password resets, or apply another evaluated workflow. If hashes were exposed in an incident, rehashing with the old password does not eliminate the risk of the password having been cracked; enforce password resets based on impact scope.
 
-### Rollback và tương thích
+### Rollback and compatibility
 
-Rollback ứng dụng không nhất thiết phải đảo ngược mọi hash đã được nâng cấp. Thiết kế verify cần hỗ trợ định dạng mới và cũ trong giai đoạn chuyển đổi. Nếu phiên bản ứng dụng cũ không hiểu định dạng mới, rollout có thể làm người dùng không đăng nhập được. Vì vậy, triển khai theo thứ tự tương thích: đưa khả năng đọc định dạng mới vào trước, sau đó mới bắt đầu ghi định dạng mới.
+Rolling back an application does not necessarily revert all upgraded hashes. Verification design must support both old and new formats during transition. If an older app version does not understand the new format, rollout issues could lock users out. Therefore, deploy in compatibility order: introduce the ability to read the new format first, then start writing the new format.
 
-Nếu phải rollback tham số vì lỗi hiệu năng, cần xác định cách xử lý hash đã được tạo với tham số mới. Không hạ giới hạn parser đến mức không thể verify các hash hợp lệ đã ghi. Kế hoạch rollback phải bao gồm ứng dụng, định dạng hash, cấu hình và dữ liệu; không chỉ là thao tác quay lại phiên bản binary.
+If parameters must be rolled back due to performance bugs, determine how to handle hashes already created with the new parameters. Do not tighten parser bounds so much that valid newly written hashes become unverifiable. Rollback plans must cover application, hash format, configuration, and data—not just reverting a binary version.
 
-## 10. Bảo vệ hệ thống trước tải xác minh bất thường
+## 10. Protecting the System Against Abnormal Verification Load
 
-KDF tiêu tốn tài nguyên có thể trở thành mục tiêu gây cạn tài nguyên nếu endpoint đăng nhập cho phép gửi số lượng lớn yêu cầu. Review benchmark phải xem xét khả năng chống lạm dụng của toàn bộ luồng.
+Resource-intensive KDFs can become resource-exhaustion targets if login endpoints accept high request volumes. Benchmark reviews must examine abuse resistance across the whole flow.
 
-Các biện pháp cần phối hợp:
+Measures to combine:
 
-- Rate limit theo tài khoản, nguồn và tín hiệu rủi ro; tránh chỉ giới hạn theo IP vì nhiều người có thể dùng chung mạng.
-- Giới hạn concurrency của phép xác minh và dùng queue có kích thước hữu hạn.
-- Đặt timeout và cơ chế từ chối có kiểm soát khi quá tải.
-- Theo dõi số yêu cầu verify đang chạy, số yêu cầu chờ và memory peak.
-- Dùng thông báo lỗi đăng nhập không tiết lộ tài khoản có tồn tại hay không.
-- Giám sát credential stuffing và brute force, đồng thời tránh khóa tài khoản theo cách dễ bị lợi dụng để từ chối dịch vụ.
-- Kiểm tra giới hạn kích thước đầu vào và hành vi thư viện với mật khẩu rất dài.
-- Giới hạn tham số KDF được đọc từ dữ liệu lưu trữ để bản ghi bị sửa không thể yêu cầu chi phí tùy ý.
+- Rate limiting by account, source, and risk signals; avoid IP-only limits since many users share networks.
+- Concurrency limits for verifications and bounded queues.
+- Timeouts and controlled rejection mechanisms under overload.
+- Tracking in-flight verifications, queued requests, and peak memory.
+- Login error messages that do not reveal account existence.
+- Monitoring for credential stuffing and brute force while avoiding account lockouts easily abused for denial of service.
+- Checking input size limits and library behavior with very long passwords.
+- Bounding KDF parameters read from stored data so tampered records cannot trigger arbitrary cost.
 
-Rate limit trực tuyến không bảo vệ hash đã bị lấy đi để dò đoán ngoại tuyến. Ngược lại, KDF có chi phí cao cũng không thay thế rate limit vì endpoint xác minh có thể bị lạm dụng để tiêu thụ tài nguyên. Hai lớp kiểm soát giải quyết hai bề mặt khác nhau và cần được đánh giá cùng nhau.
+Online rate limits do not protect hashes stolen for offline guessing. Conversely, high-cost KDFs do not replace rate limits because the verification endpoint can be abused to exhaust resources. Both control layers address different surfaces and must be evaluated together.
 
-## 11. Hồ sơ và bằng chứng của một lần review
+## 11. Records and Evidence of a Review
 
-Một review có thể kiểm tra lại cần lưu quyết định và điều kiện tạo ra quyết định. Hồ sơ tối thiểu gồm:
+An auditable review must preserve decisions and the conditions behind them. Minimum dossier contents:
 
-| Thành phần | Nội dung |
+| Component | Content |
 | --- | --- |
-| Mục tiêu review | Sự kiện kích hoạt, câu hỏi cần trả lời và phạm vi hệ thống |
-| Baseline | Thuật toán, tham số, thư viện, runtime, phần cứng và kết quả lần trước |
-| Phương pháp | Dữ liệu thử, warm-up, số lần lặp, concurrency, thời lượng và công cụ |
-| Kết quả | p50/p95/p99, throughput, CPU, RAM, queue, timeout, lỗi và OOM |
-| Đánh giá bảo mật | Ngưỡng tối thiểu, đặc tính KDF, định dạng hash và rủi ro của cấu hình |
-| Quyết định | Giữ, tăng, thay đổi, di trú hoặc ngoại lệ có thời hạn |
-| Phê duyệt | Owner dịch vụ, bảo mật, vận hành và người phê duyệt ngoại lệ |
-| Kế hoạch rollout | Giai đoạn, canary, giám sát, điều kiện dừng và rollback |
-| Xác minh | Kết quả sau triển khai, chênh lệch với baseline và ngày review tiếp theo |
+| Review objective | Trigger event, questions to answer, and system scope |
+| Baseline | Algorithm, parameters, library, runtime, hardware, and prior results |
+| Methodology | Test data, warm-up, iterations, concurrency, duration, and tooling |
+| Results | p50/p95/p99, throughput, CPU, RAM, queue, timeouts, errors, and OOMs |
+| Security evaluation | Minimum floor, KDF characteristics, hash format, and config risks |
+| Decision | Keep, increase, change, migrate, or time-bounded exception |
+| Approval | Service owner, security, operations, and exception approver |
+| Rollout plan | Phases, canary, monitoring, stop conditions, and rollback |
+| Verification | Post-deployment results, delta from baseline, and next review date |
 
-Không lưu mật khẩu thật hoặc hash người dùng vào báo cáo benchmark. Kết quả có thể chứa thông tin về cấu hình hạ tầng hoặc bảo mật nội bộ, vì vậy cần kiểm soát quyền truy cập, thời hạn lưu và tính toàn vẹn. Nếu cần đính kèm log, hãy loại bỏ token, secret và dữ liệu nhận dạng không cần thiết.
+Do not store real passwords or user hashes in benchmark reports. Results may expose internal infrastructure or security configurations, so enforce access control, retention periods, and integrity checks. If attaching logs, strip tokens, secrets, and unnecessary identifiers.
 
-### Mẫu kết luận review
+### Review conclusion template
 
 ~~~text
 Review ID:
-Ngày và người thực hiện:
-Sự kiện kích hoạt:
-Phạm vi và môi trường:
-Thuật toán / phiên bản thư viện:
-Tham số hiện tại:
-Tham số đề xuất:
-Phần cứng và giới hạn tài nguyên:
+Date and operator:
+Trigger event:
+Scope and environment:
+Algorithm / library version:
+Current parameters:
+Proposed parameters:
+Hardware and resource limits:
 Latency p50 / p95 / p99:
 Throughput:
 CPU / memory peak:
 Queue / timeout / error rate:
-Tiêu chí bảo mật:
-Tiêu chí hiệu năng:
-Quyết định:
-Rủi ro còn lại:
-Người phê duyệt:
-Kế hoạch rollout / rollback:
-Kết quả xác minh:
-Ngày review tiếp theo:
+Security criteria:
+Performance criteria:
+Decision:
+Residual risk:
+Approver:
+Rollout / rollback plan:
+Verification results:
+Next review date:
 ~~~
 
-## 12. Những sai lầm thường gặp khi review benchmark
+## 12. Common Mistakes in Benchmark Reviews
 
-- **Chỉ đo trên máy phát triển.** Kết quả không phản ánh giới hạn CPU/RAM và tải production.
-- **Chỉ đo một yêu cầu.** Bỏ qua tranh chấp tài nguyên khi nhiều đăng nhập đồng thời.
-- **Chỉ ghi thời gian trung bình.** Không thấy p95/p99, timeout hoặc các đợt latency tăng đột biến.
-- **So sánh cấu hình có mức bảo mật khác nhau như thể tương đương.** Latency thấp hơn không tự chứng minh khả năng chống dò đoán tương đương.
-- **Tăng tham số mà không tính concurrency.** Memory-hard KDF có thể gây cạn RAM khi nhiều phép verify chạy cùng lúc.
-- **Giảm tham số ngay khi endpoint chậm.** Có thể che khuất nguyên nhân ở database, CPU throttling, queue hoặc autoscaling.
-- **Bỏ qua hash cũ.** Tải thực tế có thể còn bao gồm nhiều định dạng và tham số khác nhau.
-- **Nâng cấp thư viện nhưng không kiểm thử tương thích.** Hash cũ hoặc định dạng mới có thể không được verify đúng.
-- **Không giới hạn tham số đọc từ hash.** Một bản ghi bị sửa có thể kích hoạt cấp phát bộ nhớ hoặc thời gian xử lý quá lớn.
-- **Không lưu điều kiện đo.** Lần review sau không thể so sánh kết quả hoặc xác định nguyên nhân chênh lệch.
-- **Coi rollback là quay lại binary.** Dữ liệu hash đã được ghi theo định dạng mới có thể vẫn tồn tại.
+- **Measuring only on developer machines.** Results fail to reflect production CPU/RAM limits and load.
+- **Measuring only a single request.** Ignores resource contention during concurrent logins.
+- **Recording only average times.** Misses p95/p99, timeouts, or latency spikes.
+- **Comparing configs of differing security levels as equivalent.** Lower latency does not prove equivalent guessing resistance.
+- **Raising parameters without accounting for concurrency.** Memory-hard KDFs can exhaust RAM when many verifies run concurrently.
+- **Lowering parameters immediately when an endpoint is slow.** Can mask database, CPU throttling, queue, or autoscaling issues.
+- **Ignoring legacy hashes.** Production load may still include varied formats and parameters.
+- **Upgrading libraries without compatibility tests.** Old hashes or new formats may fail verification.
+- **Failing to bound parameters read from hashes.** A tampered record can trigger excessive memory allocation or compute time.
+- **Not saving measurement conditions.** Future reviews cannot compare results or pinpoint variance causes.
+- **Treating rollback as merely reverting a binary.** Hashes written in the new format may still exist in storage.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercise
 
-Một dịch vụ xác thực đang dùng Argon2id với cấu hình đã được benchmark cách đây một năm. Hiện hệ thống chuyển sang container có giới hạn RAM thấp hơn, số lượt đăng nhập giờ cao điểm tăng gấp đôi và p99 của endpoint đăng nhập bắt đầu vượt SLO. Dashboard cho thấy CPU throttling và memory pressure, nhưng chưa có dữ liệu riêng cho thời gian verify.
+An authentication service runs Argon2id with a configuration benchmarked a year ago. The system has now moved to containers with lower RAM limits, peak login traffic doubled, and login endpoint p99 has begun breaching SLOs. Dashboards show CPU throttling and memory pressure, though no separate data exists for verification duration.
 
-Hãy lập kế hoạch review benchmark:
+Plan the benchmark review:
 
-1. Những thông tin baseline nào cần thu thập lại trước khi chạy đo?
-2. Cần đo riêng những thao tác và mức tải nào?
-3. Vì sao chỉ giảm memory cost có thể là quyết định sai?
-4. Những metric nào giúp phân biệt KDF chậm với database chậm hoặc CPU bị throttling?
-5. Nếu đề xuất thay đổi tham số, cần rollout và kiểm chứng những gì?
+1. Which baseline details must be re-collected before running measurements?
+2. Which operations and load levels must be measured separately?
+3. Why might merely lowering memory cost be the wrong decision?
+4. Which metrics distinguish a slow KDF from a slow database or CPU throttling?
+5. If a parameter change is proposed, what must be rolled out and verified?
 
-**Gợi ý trả lời:** Thu thập thuật toán, tham số, phiên bản thư viện, runtime, CPU/RAM, giới hạn container, concurrency và baseline p50/p95/p99. Đo hash generation, verify đơn lẻ, tải đồng thời ổn định, tải đỉnh và tải tăng dần. Theo dõi thời gian verify tách khỏi truy vấn database, CPU throttling, memory peak, queue depth, throughput, timeout và lỗi. Giảm memory cost có thể làm giảm chi phí chống dò đoán ngoại tuyến; cần thử các lựa chọn trong ngưỡng bảo mật được duyệt và xem xét concurrency, capacity, số instance trước. Rollout theo canary, hỗ trợ verify hash cũ/mới, theo dõi metric, đặt điều kiện dừng và xác minh kết quả trước khi mở rộng.
+**Suggested answer:** Collect algorithm, parameters, library version, runtime, CPU/RAM, container limits, concurrency, and baseline p50/p95/p99. Measure hash generation, single verify, sustained concurrent load, peak load, and ramping load. Track verify time separately from database queries, CPU throttling, memory peak, queue depth, throughput, timeouts, and errors. Lowering memory cost can reduce offline guessing resistance; evaluate options within the approved security floor and examine concurrency, capacity, and instance counts first. Roll out via canary, support verifying old/new hashes, monitor metrics, set stop conditions, and verify outcomes before expanding.
 
-## 14. Checklist hoàn tất một lần review
+## 14. Review Completion Checklist
 
-- [ ] Có lý do và phạm vi review rõ ràng.
-- [ ] Baseline ghi đủ thuật toán, tham số, thư viện, runtime và phần cứng.
-- [ ] Môi trường đo đại diện cho production hoặc ghi rõ khác biệt.
-- [ ] Đã đo riêng hash generation và verify.
-- [ ] Đã đo tải đơn lẻ, tải đồng thời và tải đỉnh dự kiến.
-- [ ] Có p50, p95, p99, throughput, CPU, RAM và queue.
-- [ ] Đã kiểm tra timeout, error rate, throttling và OOM.
-- [ ] Đã đánh giá đặc tính tham số theo từng thuật toán.
-- [ ] Cấu hình đề xuất đáp ứng yêu cầu bảo mật trước khi tối ưu hiệu năng.
-- [ ] Đã xem xét concurrency, rate limit và khả năng chịu tải bất thường.
-- [ ] Đã kiểm tra tương thích hash cũ và định dạng mới.
-- [ ] Có kế hoạch rollout, canary, điều kiện dừng và rollback.
-- [ ] Có người phê duyệt, rủi ro còn lại và ngày review tiếp theo.
-- [ ] Bằng chứng không chứa mật khẩu, hash người dùng hoặc secret thật.
+- [ ] Rationale and review scope are clearly defined.
+- [ ] Baseline records algorithm, parameters, library, runtime, and hardware.
+- [ ] Measurement environment represents production or explicitly documents differences.
+- [ ] Hash generation and verification are measured separately.
+- [ ] Single-request, concurrent, and expected peak loads are measured.
+- [ ] p50, p95, p99, throughput, CPU, RAM, and queues are recorded.
+- [ ] Timeouts, error rates, throttling, and OOMs are checked.
+- [ ] Parameter characteristics are evaluated per algorithm.
+- [ ] Proposed configuration meets security requirements before optimizing performance.
+- [ ] Concurrency, rate limiting, and abnormal load resilience are reviewed.
+- [ ] Compatibility of legacy hashes and new formats is verified.
+- [ ] Rollout, canary, stop conditions, and rollback plans exist.
+- [ ] Approver, residual risk, and next review date are recorded.
+- [ ] Evidence contains no passwords, user hashes, or real secrets.
 
-Review benchmark là một phần của vận hành an toàn password hashing. Khi điều kiện đo được ghi lại, tải đồng thời được kiểm tra và quyết định dựa trên cả yêu cầu bảo mật lẫn SLO, tổ chức có thể duy trì chi phí KDF phù hợp theo thời gian. Kết quả review cần dẫn đến cấu hình có thể vận hành, có thể quan sát và có kế hoạch nâng cấp hash hiện hữu, thay vì chỉ là một con số thời gian trên máy benchmark.
+Benchmark review is part of safely operating password hashing. When measurement conditions are recorded, concurrent load is tested, and decisions weigh both security requirements and SLOs, organizations can maintain appropriate KDF costs over time. Review outcomes should yield an operable, observable configuration with a clear upgrade plan for existing hashes—not just a timing number on a benchmark box.

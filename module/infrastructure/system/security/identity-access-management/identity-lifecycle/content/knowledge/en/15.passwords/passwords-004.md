@@ -1,210 +1,210 @@
-# Đổi mật khẩu trong quản lý vòng đời danh tính IAM
+# Password Change in IAM Identity Lifecycle Management
 
-## 1. Đổi mật khẩu là gì?
+## 1. What Is a Password Change?
 
-**Đổi mật khẩu (password change)** là hoạt động thay thế một **bí mật xác thực đang được sử dụng** bằng bí mật mới, thông thường do chính người dùng đã có tài khoản chủ động thực hiện khi họ vẫn biết mật khẩu hiện tại. Trong **Identity and Access Management (IAM)**, đây là một thao tác thay đổi **authenticator**, không phải tự động thay đổi danh tính, vai trò hay mọi quyền truy cập.
+A **password change** is the operation of replacing an **actively used authentication secret** with a new secret, typically initiated proactively by an existing account holder who still knows their current password. In **Identity and Access Management (IAM)**, this is an **authenticator** change operation, not an automatic change to identity, roles, or all access permissions.
 
-Ví dụ: một nhân viên đăng nhập vào cổng quản lý tài khoản của **Identity Provider (IdP)**, nhập mật khẩu hiện tại, chọn mật khẩu mới và nhận xác nhận sau khi hệ thống cập nhật thành công. Từ lần xác thực mật khẩu tiếp theo, IdP phải kiểm tra với bí mật mới; mật khẩu cũ không được tiếp tục hợp lệ tại kho thông tin xác thực đó.
+For example, an employee signs in to the account management portal of an **Identity Provider (IdP)**, enters their current password, chooses a new password, and receives confirmation once the system updates it successfully. On subsequent password authentications, the IdP must verify against the new secret; the old password must no longer be accepted by that credential store.
 
-Đổi mật khẩu an toàn phải đáp ứng đồng thời:
+A secure password change must satisfy all of the following simultaneously:
 
-- **Đúng chủ thể:** người yêu cầu có quyền thay đổi bí mật của tài khoản cụ thể.
-- **Đúng điều kiện bảo mật:** hệ thống xác thực lại phù hợp rủi ro, không chỉ dựa vào một phiên đã tồn tại rất lâu.
-- **Bí mật mới phù hợp chính sách:** đủ mạnh, không nằm trong danh sách mật khẩu phổ biến hoặc đã lộ theo khả năng kiểm tra.
-- **Cập nhật an toàn:** thay đổi verifier theo cơ chế có bảo vệ, không để lộ mật khẩu thô hoặc tạo trạng thái nửa cũ nửa mới.
-- **Kiểm soát phiên:** xử lý session, refresh token và đường đăng nhập khác theo chính sách, đặc biệt khi nghi ngờ bị chiếm tài khoản.
-- **Có thể truy vết:** ghi ai đổi, lúc nào, qua phương thức nào, kết quả ra sao; không ghi nội dung mật khẩu.
+- **Right subject:** the requester is authorized to change the secret of that specific account.
+- **Proper security conditions:** the system re-authenticates appropriately for the risk level rather than relying solely on a long-lived session.
+- **Policy-compliant new secret:** sufficiently strong and absent from common or compromised password lists as checkable.
+- **Secure update:** replaces the verifier through a protected mechanism without exposing raw passwords or leaving a half-old, half-new state.
+- **Session control:** handles sessions, refresh tokens, and other login paths per policy, especially when account compromise is suspected.
+- **Traceability:** logs who changed it, when, by which method, and the outcome; never logs password contents.
 
-Mật khẩu là **một phương thức xác thực**, không phải toàn bộ hệ thống IAM. **IdP, SSO, SCIM, RBAC/ABAC, quản lý vòng đời Joiner–Mover–Leaver (JML)** phối hợp để xác định ai được đăng nhập và được sử dụng tài nguyên nào.
+A password is **one authentication method**, not the entire IAM system. **IdP, SSO, SCIM, RBAC/ABAC, and Joiner–Mover–Leaver (JML) lifecycle management** work together to determine who can sign in and which resources they may use.
 
-## 2. Phân biệt đổi mật khẩu, đặt lại và thu hồi quyền
+## 2. Distinguishing Password Change, Reset, and Access Revocation
 
-Các luồng có vẻ tương tự trên giao diện nhưng có điều kiện tin cậy khác nhau:
+Workflows that look similar in the UI carry different trust conditions:
 
-| Thao tác | Điều kiện khởi đầu | Mục tiêu | Điểm kiểm soát |
+| Operation | Starting Condition | Goal | Control Points |
 |---|---|---|---|
-| **Password change** | Người dùng biết mật khẩu hiện tại và có phiên hợp lệ | Thay bí mật đang dùng bằng bí mật mới | Xác thực lại, kiểm tra chính sách, thông báo và xử lý phiên |
-| **Password reset** | Người dùng quên mật khẩu hoặc mật khẩu không dùng được | Khôi phục khả năng thiết lập bí mật mới | Xác minh khôi phục độc lập, token một lần, chống chiếm tài khoản |
-| **Admin-initiated reset** | Bộ phận hỗ trợ/an ninh có yêu cầu hợp lệ | Buộc thay bí mật khi xử lý sự cố hoặc hỗ trợ | Phê duyệt, phân quyền người thực hiện, audit và điều kiện xác minh |
-| **Forced change at next login** | Tài khoản được cấp tạm bí mật hoặc chính sách yêu cầu | Buộc người dùng tự thiết lập mật khẩu lâu dài | Không dùng mật khẩu mặc định dùng chung; bảo vệ kênh cấp ban đầu |
-| **Credential rotation** | Chính sách bảo mật hoặc nghi ngờ bí mật bị lộ | Đổi bí mật được hệ thống hoặc ứng dụng dùng | Đặc biệt quan trọng với tài khoản dịch vụ, secret, API key |
-| **Disable/deprovision** | Quan hệ hoặc quyền truy cập không còn hợp lệ | Ngăn đăng nhập và thu hồi truy cập | Khóa tài khoản, phiên/token, entitlement và ứng dụng đích |
+| **Password change** | User knows the current password and holds a valid session | Replace the active secret with a new one | Re-authentication, policy check, notification, and session handling |
+| **Password reset** | User forgot the password or the password no longer works | Restore ability to set a new secret | Independent recovery verification, single-use token, anti-takeover controls |
+| **Admin-initiated reset** | Support/security holds a valid request | Force secret replacement during incident handling or support | Approval, operator authorization, audit, and verification conditions |
+| **Forced change at next login** | Account issued a temporary secret or policy requires it | Force the user to set their own long-term password | Avoid shared default passwords; protect initial issuance channel |
+| **Credential rotation** | Security policy or suspected secret exposure | Replace secrets used by systems or applications | Especially critical for service accounts, secrets, API keys |
+| **Disable/deprovision** | Relationship or access is no longer valid | Block login and revoke access | Lock account, sessions/tokens, entitlements, and target apps |
 
-**Đổi mật khẩu không đồng nghĩa thu hồi quyền.** Nếu một nhân viên đã nghỉ việc, đổi mật khẩu của họ không bảo đảm mọi phiên cũ, tài khoản SaaS, token API, nhóm hoặc quyền trực tiếp đã mất hiệu lực. **Leaver cần quy trình offboarding riêng**.
+**Changing a password does not mean revoking permissions.** If an employee has left, changing their password does not guarantee old sessions, SaaS accounts, API tokens, groups, or direct permissions have been invalidated. **Leaver requires a dedicated offboarding workflow.**
 
-**Đặt lại mật khẩu không nên được mô tả như đổi mật khẩu thông thường.** Khi người dùng đã quên mật khẩu, không thể dùng việc biết mật khẩu cũ làm bằng chứng; cần phương thức khôi phục đã thiết kế và xác minh đủ mạnh.
+**Password reset should not be framed like an ordinary password change.** Once a user has forgotten their password, knowing the old password cannot serve as proof; a properly designed, strongly verified recovery method is required.
 
-## 3. Mật khẩu được quản lý ở đâu?
+## 3. Where Are Passwords Managed?
 
-Trước khi đổi, IAM phải xác định **hệ thống nào thực sự xác minh mật khẩu**.
+Before changing a password, IAM must identify **which system actually verifies the password**.
 
-| Kiến trúc | Nơi thường kiểm tra mật khẩu | Cách thực hiện đổi mật khẩu |
+| Architecture | Where Password Is Typically Verified | How Password Change Is Performed |
 |---|---|---|
-| **IdP tập trung** | IdP hoặc kho danh tính mà IdP sử dụng | Dẫn người dùng đến cơ chế thay đổi chính thức tại IdP |
-| **Directory có tích hợp xác thực** | Directory hoặc dịch vụ mật khẩu được ủy quyền | Dùng giao thức/API và chính sách bảo vệ của hệ thống nguồn |
-| **Ứng dụng có mật khẩu local** | Cơ sở thông tin xác thực riêng của ứng dụng | Đổi tại ứng dụng đó nếu không có quan hệ quản lý tập trung |
-| **SAML/OIDC federation** | IdP/OP phát hành bằng chứng xác thực | Đổi tại bên thực sự nắm quyền xác thực, không tự sửa token |
-| **Passwordless** | Passkey, khóa bảo mật hoặc phương thức khác | Quản lý authenticator tương ứng; có thể không có mật khẩu để đổi |
-| **Tài khoản dịch vụ/workload** | Vault, secret manager, nền tảng hoặc dịch vụ đích | Rotation có kiểm soát, thường không dùng giao diện đổi mật khẩu cá nhân |
+| **Centralized IdP** | The IdP or the identity store it uses | Direct user to the official change mechanism at the IdP |
+| **Directory with integrated auth** | Directory or delegated password service | Use the source system's protocol/API and protection policies |
+| **Application with local password** | The application's own credential store | Change inside that application if not centrally managed |
+| **SAML/OIDC federation** | IdP/OP issuing authentication proof | Change at the authoritative authenticator, never by editing tokens |
+| **Passwordless** | Passkey, security key, or other method | Manage corresponding authenticators; there may be no password to change |
+| **Service/workload account** | Vault, secret manager, platform, or target service | Controlled rotation, usually not via a personal password-change UI |
 
-**SSO (Single Sign-On)** không có nghĩa tất cả ứng dụng cùng lưu một mật khẩu. Một ứng dụng SAML/OIDC có thể chỉ tin kết quả xác thực từ IdP, trong khi ứng dụng khác vẫn tồn tại tài khoản local độc lập.
+**SSO (Single Sign-On)** does not mean every application stores the same password. A SAML/OIDC application may simply trust authentication outcomes from the IdP, while another application still maintains independent local accounts.
 
-**SCIM (System for Cross-domain Identity Management)** chủ yếu dùng cho quản lý người dùng, nhóm và thuộc tính. Dù mô hình SCIM có khả năng biểu diễn một số thuộc tính liên quan mật khẩu, **không được mặc định mọi ứng dụng hỗ trợ, không nên truyền mật khẩu thô hàng loạt và không coi SCIM là cơ chế đồng bộ mật khẩu phổ quát**.
+**SCIM (System for Cross-domain Identity Management)** is primarily for managing users, groups, and attributes. Although the SCIM model can represent certain password-related attributes, **do not assume every application supports it, never bulk-transmit raw passwords, and do not treat SCIM as a universal password-sync mechanism**.
 
-### 3.1. Sơ đồ trách nhiệm
+### 3.1. Responsibility Diagram
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] -->|"Yêu cầu đổi mật khẩu"| P["Cổng quản lý tài khoản"]
-    P -->|"Phiên được bảo vệ, xác thực lại"| I["IdP / Credential Service"]
-    I -->|"Xác minh bí mật cũ"| V["Kho password verifier"]
-    I -->|"Lưu verifier mới an toàn"| V
-    I -->|"Sự kiện credential changed"| A["Audit / Risk Engine"]
-    I -->|"Chính sách xử lý phiên"| S["SSO / Session Control"]
-    S -->|"Phiên hoặc token liên quan"| R["Ứng dụng tin cậy IdP"]
-    H["HRIS / IAM JML"] -->|"Trạng thái danh tính và quyền hợp lệ"| I
-    H -->|"Provision/deprovision qua SCIM/API"| R
+    U["User"] -->|"Request password change"| P["Account Management Portal"]
+    P -->|"Protected session, re-auth"| I["IdP / Credential Service"]
+    I -->|"Verify old secret"| V["Password Verifier Store"]
+    I -->|"Securely store new verifier"| V
+    I -->|"Credential changed event"| A["Audit / Risk Engine"]
+    I -->|"Session handling policy"| S["SSO / Session Control"]
+    S -->|"Related sessions or tokens"| R["Applications trusting IdP"]
+    H["HRIS / IAM JML"] -->|"Valid identity status & permissions"| I
+    H -->|"Provision/deprovision via SCIM/API"| R
 ```
 
-Hai đường quản trị cần tách biệt: **thay đổi bí mật xác thực** tại nguồn quản lý mật khẩu và **cấp/thu hồi tài khoản, quyền** theo nguồn nghiệp vụ cùng chính sách IAM.
+Two governance tracks must remain distinct: **changing the authentication secret** at the password authority and **granting/revoking accounts and permissions** based on authoritative business sources and IAM policies.
 
-## 4. Khi nào cần đổi mật khẩu?
+## 4. When Is a Password Change Needed?
 
-Đổi mật khẩu phải được đặt trong **chính sách dựa trên rủi ro**, không chỉ là lịch nhắc cơ học.
+Password changes must sit within a **risk-based policy**, not merely a mechanical reminder calendar.
 
-| Tình huống | Đánh giá | Hành động phù hợp |
+| Scenario | Assessment | Appropriate Action |
 |---|---|---|
-| Người dùng muốn đổi do nghi ngờ bí mật đã lộ | Có thể có nguy cơ chiếm tài khoản | Cho đổi qua quy trình bảo vệ; đánh giá phiên và sự kiện đáng ngờ |
-| Hệ thống phát hiện mật khẩu xuất hiện trong danh sách đã lộ | Dấu hiệu bí mật không còn an toàn | Yêu cầu thay, tăng xác minh theo chính sách, xử lý phiên/token |
-| Hỗ trợ xác nhận sự cố chiếm tài khoản | Nguy cơ attacker vẫn có phiên hợp lệ | Reset có kiểm soát, thu hồi phiên, rà soát MFA và quyền |
-| Mật khẩu ban đầu chỉ dùng tạm thời | Phải chuyển sang bí mật do người dùng kiểm soát | Buộc đặt mới sau khi người dùng xác minh danh tính |
-| Người dùng đổi vai trò (Mover) | Quyền đổi nhưng mật khẩu chưa chắc bị lộ | Tập trung thu hồi/cấp role; đổi mật khẩu nếu có căn cứ |
-| Người dùng nghỉ việc (Leaver) | Tài khoản không còn được phép truy cập | Disable/deprovision, thu hồi phiên/token/quyền; không chỉ đổi mật khẩu |
-| Tài khoản dịch vụ có secret bị lộ | Bí mật có thể bị sử dụng ngoài kiểm soát | Rotation và xử lý credential cũ theo quy trình workload |
-| Chính sách đề xuất đổi định kỳ với mọi người | Không phải lúc nào cũng mang lại lợi ích | Xem lại theo tiêu chuẩn/chính sách hiện hành và rủi ro thực tế |
+| User wants to change due to suspected exposure | Potential account takeover risk | Allow change via protected flow; review sessions and suspicious events |
+| System detects password in breached lists | Signal that secret is no longer safe | Require replacement, step up verification per policy, handle sessions/tokens |
+| Support confirms an account takeover incident | Attacker may still hold valid sessions | Controlled reset, revoke sessions, review MFA and permissions |
+| Initial password was temporary only | Must transition to user-controlled secret | Force new password after user verifies identity |
+| User changes role (Mover) | Permissions change, password not necessarily exposed | Focus on revoking/granting roles; change password only if warranted |
+| User leaves company (Leaver) | Account is no longer permitted access | Disable/deprovision, revoke sessions/tokens/permissions; not just password change |
+| Service account secret exposed | Secret may be used outside control | Rotate and handle old credential per workload workflow |
+| Policy proposes periodic change for all | Does not always provide security benefit | Re-evaluate against current standards/policies and actual risk |
 
-Một thực hành bảo mật hiện đại là **không ép người dùng thay mật khẩu vô cớ theo chu kỳ ngắn** nếu không có căn cứ về rủi ro hoặc yêu cầu kiểm soát cụ thể. Việc ép đổi quá thường xuyên có thể khiến người dùng chọn mẫu dễ đoán hoặc lưu trữ không an toàn. Khi **có dấu hiệu mật khẩu bị lộ**, việc buộc thay là hợp lý và cần đi kèm kiểm soát phiên.
+A modern security practice is **not forcing users to change passwords arbitrarily on short cycles** without risk justification or specific control requirements. Overly frequent forced changes push users toward predictable patterns or unsafe storage. When **signs of password exposure exist**, forcing a change is warranted and must include session controls.
 
-## 5. Điều kiện trước khi cho phép đổi mật khẩu
+## 5. Preconditions Before Allowing a Password Change
 
-Thao tác đổi mật khẩu có tác động đến khả năng đăng nhập, nên không thể chỉ tin một request HTTP nói rằng “hãy đổi mật khẩu”.
+Changing a password alters sign-in capability, so the system cannot blindly trust an HTTP request saying "change the password."
 
-### 5.1. Xác định đúng tài khoản và quyền thao tác
+### 5.1. Identify the Right Account and Action Authority
 
-- Xác thực yêu cầu qua một **phiên hợp lệ** hoặc kênh được IdP cho phép.
-- Lấy **account ID từ ngữ cảnh xác thực phía máy chủ**, không mặc nhiên tin một trường `user_id` do trình duyệt gửi để đổi cho người khác.
-- Kiểm tra tài khoản đang ở trạng thái phù hợp với luồng đổi; nếu bị khóa do rủi ro hoặc Leaver, không tự kích hoạt lại bằng việc đổi mật khẩu.
-- Phân biệt **người dùng đổi bí mật của mình** với **quản trị viên yêu cầu reset**; áp dụng chính sách ủy quyền khác nhau.
+- Authenticate the request via a **valid session** or an IdP-approved channel.
+- Derive the **account ID from the server-side authentication context**, never trusting a browser-submitted `user_id` field to change someone else's password.
+- Verify the account is in an eligible state for changing; if locked due to risk or Leaver, never auto-reactivate via a password change.
+- Distinguish **a user changing their own secret** from **an administrator requesting a reset**; apply distinct authorization policies.
 
-### 5.2. Xác minh mật khẩu hiện tại
+### 5.2. Verify the Current Password
 
-Trong luồng đổi mật khẩu thông thường, người dùng cung cấp **mật khẩu hiện tại** để hệ thống kiểm tra bằng verifier được lưu. Kiểm tra này giảm nguy cơ một phiên đã bị đánh cắp đủ để đổi bí mật.
+In a normal password change flow, the user supplies their **current password** so the system checks it against the stored verifier. This check reduces the risk that a stolen session alone suffices to change the secret.
 
-Tuy nhiên, nếu chính mật khẩu hiện tại đã bị lộ thì việc biết nó **không bảo đảm người yêu cầu là chủ tài khoản**. Với quyền nhạy cảm, dấu hiệu bất thường hoặc phiên quá cũ, có thể cần **step-up authentication** bằng một yếu tố độc lập, ví dụ passkey hoặc MFA phù hợp.
+However, if the current password itself has been exposed, knowing it **does not guarantee the requester is the account owner**. For sensitive privileges, anomalous signals, or stale sessions, **step-up authentication** with an independent factor—such as a passkey or appropriate MFA—may be needed.
 
-### 5.3. Bảo vệ phiên và request
+### 5.3. Protect the Session and Request
 
-- Dùng HTTPS/TLS đúng cấu hình; không truyền mật khẩu qua query string hoặc URL.
-- Xác thực lại khi thao tác rủi ro, kiểm tra tính mới của xác thực theo chính sách.
-- Với giao diện dùng cookie, áp dụng **chống CSRF** phù hợp cùng SameSite và chính sách phiên.
-- Giới hạn thử mật khẩu cũ, áp dụng rate limit hoặc biện pháp chống brute-force nhưng không tạo điều kiện từ chối dịch vụ dễ dàng.
-- Không đưa mật khẩu vào log, analytics, telemetry, trang lỗi hoặc thông điệp gửi qua URL.
-- Không dựa duy nhất vào fingerprint thiết bị, địa chỉ IP hoặc việc đã có session để bỏ các kiểm soát cần thiết.
+- Use properly configured HTTPS/TLS; never transmit passwords in query strings or URLs.
+- Re-authenticate on risky operations; verify authentication freshness per policy.
+- For cookie-based UIs, enforce proper **CSRF protection** alongside SameSite and session policies.
+- Limit current-password attempts using rate limits or anti-brute-force controls without creating trivial denial-of-service vectors.
+- Never put passwords into logs, analytics, telemetry, error pages, or URL messages.
+- Never rely solely on device fingerprints, IP addresses, or existing session presence to bypass required controls.
 
-### 5.4. Người dùng đã mất mật khẩu hiện tại
+### 5.4. User Has Lost the Current Password
 
-Nếu không thể chứng minh biết mật khẩu cũ, không nên làm một “đổi mật khẩu” giả có bước kiểm tra bị bỏ qua. Phải dùng **luồng password reset/account recovery**, với bằng chứng và cơ chế chống chiếm tài khoản riêng.
+If the user cannot prove knowledge of the old password, do not create a fake "password change" that skips verification. Use a dedicated **password reset/account recovery flow** with its own proof and anti-takeover mechanisms.
 
-## 6. Quy trình đổi mật khẩu an toàn
+## 6. Secure Password Change Workflow
 
-Một luồng self-service điển hình:
+A typical self-service flow:
 
-1. Người dùng vào **trang quản lý tài khoản chính thức** từ ứng dụng hoặc IdP.
-2. Hệ thống xác thực phiên và xác định account ID đúng.
-3. Người dùng được yêu cầu nhập mật khẩu hiện tại; với rủi ro cao có thể cần MFA hoặc xác thực lại gần đây.
-4. Hệ thống **xác minh mật khẩu hiện tại ở phía máy chủ**, có giới hạn thử và thông báo lỗi an toàn.
-5. Người dùng nhập mật khẩu mới và xác nhận; hệ thống kiểm tra chính sách bí mật.
-6. Cập nhật password verifier **một cách nguyên tử** và ghi phiên bản credential mới.
-7. Áp dụng chính sách xử lý những phiên/token cũ; luân chuyển phiên hiện tại khi phù hợp.
-8. Gửi thông báo bảo mật đến kênh đã được xác minh, **không đính kèm mật khẩu**.
-9. Ghi audit metadata và trả kết quả rõ ràng, không khẳng định đã thu hồi mọi phiên nếu hệ thống chưa làm được.
+1. User visits the **official account management page** from the application or IdP.
+2. System validates the session and determines the correct account ID.
+3. User is prompted for the current password; high-risk scenarios may require MFA or recent re-authentication.
+4. System **verifies the current password server-side**, with attempt limits and safe error messages.
+5. User enters and confirms the new password; system validates secret policy.
+6. Atomically update the password verifier and record the new credential version.
+7. Apply policy to handle old sessions/tokens; rotate the current session when appropriate.
+8. Send a security notification to a verified channel **without attaching the password**.
+9. Log audit metadata and return a clear outcome without claiming every session was revoked if the system cannot guarantee it.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
-    participant UI as Trang quản lý tài khoản
+    actor User as User
+    participant UI as Account Management UI
     participant IAM as IdP / Credential Service
     participant DB as Credential Store
     participant Sess as Session Control
     participant Log as Audit
-    User->>UI: Yêu cầu đổi mật khẩu
-    UI->>IAM: Phiên và yêu cầu được bảo vệ
-    IAM->>IAM: Xác minh quyền đổi và điều kiện phiên
-    IAM-->>UI: Yêu cầu mật khẩu hiện tại và xác minh bổ sung nếu cần
-    User->>UI: Nhập mật khẩu cũ và mới
-    UI->>IAM: Gửi qua TLS
-    IAM->>DB: Xác minh verifier của mật khẩu hiện tại
-    DB-->>IAM: Kết quả
-    IAM->>IAM: Kiểm tra chính sách mật khẩu mới
-    IAM->>DB: Thay verifier và credential version nguyên tử
-    DB-->>IAM: Đã ghi nhận phiên bản mới
-    IAM->>Sess: Thu hồi/giới hạn phiên và token theo policy
-    IAM->>Log: Credential changed (không chứa secret)
-    IAM-->>UI: Kết quả và hướng dẫn an toàn
-    UI-->>User: Thông báo hoàn tất
+    User->>UI: Request password change
+    UI->>IAM: Protected session and request
+    IAM->>IAM: Verify change authority and session conditions
+    IAM-->>UI: Require current password and extra verification if needed
+    User->>UI: Enter old and new passwords
+    UI->>IAM: Submit over TLS
+    IAM->>DB: Verify current password verifier
+    DB-->>IAM: Result
+    IAM->>IAM: Check new password policy
+    IAM->>DB: Atomically replace verifier and credential version
+    DB-->>IAM: New version recorded
+    IAM->>Sess: Revoke/restrict sessions and tokens per policy
+    IAM->>Log: Credential changed (no secrets)
+    IAM-->>UI: Result and security guidance
+    UI-->>User: Completion notice
 ```
 
-Nếu bước xử lý phiên thất bại sau khi mật khẩu đã đổi, hệ thống phải **ghi rõ thất bại và xử lý tiếp**, không được lặng lẽ thông báo rằng mọi phiên đã được chấm dứt. Không thể rollback mật khẩu một cách tùy tiện chỉ vì một ứng dụng không hỗ trợ logout.
+If session handling fails after the password has changed, the system must **explicitly record the failure and continue remediation**, never silently claiming all sessions were terminated. You cannot arbitrarily roll back a password merely because one application does not support logout.
 
-## 7. Kiểm tra mật khẩu mới: ưu tiên độ khó đoán và khả năng sử dụng
+## 7. Validating the New Password: Prioritizing Unpredictability and Usability
 
-Mục tiêu của chính sách mật khẩu là giảm khả năng đoán được hoặc tái sử dụng bí mật đã lộ, đồng thời hỗ trợ người dùng tạo mật khẩu đủ mạnh.
+The goal of password policy is to reduce guessability or reuse of exposed secrets while helping users choose sufficiently strong passwords.
 
-| Chính sách | Cách hiểu phù hợp |
+| Policy | Appropriate Understanding |
 |---|---|
-| **Độ dài đủ lớn** | Khuyến khích mật khẩu dài hoặc passphrase; giới hạn cụ thể theo mức assurance và chính sách áp dụng |
-| **Không nằm trong danh sách phổ biến/đã lộ** | Chặn những bí mật đã biết dễ đoán, kể cả mẫu có tên công ty hoặc tên người dùng |
-| **Cho phép password manager** | Hỗ trợ tạo mật khẩu ngẫu nhiên, độc nhất cho từng tài khoản |
-| **Cho phép dán mật khẩu** | Hạn chế cản trở password manager và người dùng |
-| **Hỗ trợ ký tự hợp lệ rộng rãi** | Không tùy ý hạn chế ký tự hoặc rút ngắn bí mật mà người dùng không biết |
-| **Chặn dùng lại khi có căn cứ** | Có thể kiểm tra verifier lịch sử theo chính sách mà không lưu plaintext |
-| **Không áp dụng quy tắc hình thức máy móc** | Ép một chữ hoa, một số, một ký tự đặc biệt có thể dẫn đến các mẫu đoán được |
-| **Không ép đổi định kỳ không có lý do** | Ưu tiên đổi khi bị lộ, nghi ngờ lộ hoặc có yêu cầu kiểm soát hợp lý |
+| **Sufficient length** | Encourage long passwords or passphrases; specific limits follow assurance level and applicable policy |
+| **Not in common/compromised lists** | Block known easy-to-guess secrets, including patterns with company name or username |
+| **Allow password managers** | Support generating long, random, unique secrets per account |
+| **Allow pasting passwords** | Avoid obstructing password managers and users |
+| **Broad valid character support** | Do not arbitrarily restrict characters or truncate secrets unknown to the user |
+| **Block reuse when warranted** | Can check historical verifiers per policy without storing plaintext |
+| **Avoid mechanical formal rules** | Forcing one uppercase, one digit, one symbol can yield predictable patterns |
+| **Avoid unmotivated periodic rotation** | Prioritize changing upon exposure, suspected exposure, or justified control mandates |
 
-Ví dụ **không an toàn**: mật khẩu dựa trên tên công ty và năm hiện tại hoặc mẫu `Password123!`. Một chuỗi trông có đủ loại ký tự nhưng phổ biến vẫn dễ bị đoán.
+**Unsafe** example: passwords based on company name and current year or patterns like `Password123!`. A string appearing to have all character classes yet common remains easy to guess.
 
-Ví dụ **định hướng**: dùng password manager tạo một bí mật ngẫu nhiên dài, duy nhất cho tài khoản; hoặc dùng passphrase dài, không dựa trên câu phổ biến hay dữ kiện dễ tìm về bản thân.
+**Recommended** example: using a password manager to create a long, random, unique secret for the account; or a long passphrase not drawn from popular quotes or easily discoverable personal facts.
 
-### 7.1. Mật khẩu mới không được giống bí mật cũ
+### 7.1. New Password Must Not Match Old Secret
 
-Ít nhất, nếu người dùng nhập mật khẩu mới **trùng chính xác** mật khẩu cũ, luồng đổi nên từ chối vì không tạo thay đổi bảo mật. Chính sách kiểm tra lịch sử mật khẩu phải được thực hiện bằng cách so sánh verifier an toàn hoặc cơ chế phù hợp; **không cần và không được lưu danh sách mật khẩu thô trong cơ sở dữ liệu**.
+At minimum, if the user enters a new password **identical** to the old one, the change flow should reject it since it produces no security change. Password history policies must verify against secure historical verifiers or an equivalent mechanism; **plaintext password lists must never be stored in the database**.
 
-### 7.2. Vấn đề Unicode và chuẩn hóa
+### 7.2. Unicode and Normalization Issues
 
-Nếu hệ thống hỗ trợ ký tự Unicode, các lớp frontend, API và backend phải xử lý **nhất quán** về encoding, so sánh và quy tắc chuẩn hóa theo chính sách. Không được âm thầm cắt chuỗi, đổi chữ hoặc tự loại ký tự ở một bước mà người dùng không biết: điều đó có thể làm mật khẩu đăng nhập sau này khác với mật khẩu họ tưởng đã lưu.
+If the system supports Unicode characters, frontend, API, and backend layers must apply **consistent** encoding, comparison, and normalization rules per policy. Never silently trim strings, change case, or strip characters at one stage unbeknownst to the user: doing so can cause future sign-in passwords to differ from what the user thinks was saved.
 
-Mọi giới hạn độ dài phải được diễn đạt rõ và phù hợp khả năng của bộ kiểm tra mật khẩu. Không log nội dung bí mật nhằm debug lỗi encoding.
+All length limits must be clearly stated and aligned with the password checker's capabilities. Never log secret contents to debug encoding errors.
 
-## 8. Lưu mật khẩu an toàn: không bao giờ lưu plaintext
+## 8. Secure Password Storage: Never Store Plaintext
 
-Ứng dụng quản lý mật khẩu phải lưu **password verifier** chứ không lưu lại mật khẩu thô để đem so sánh trực tiếp.
+Password-managing applications must store a **password verifier** rather than retaining raw passwords for direct comparison.
 
-Một mô hình phổ biến là dùng hàm **password hashing chuyên dụng có thể điều chỉnh chi phí** như Argon2id, scrypt hoặc PBKDF2 với cấu hình đáp ứng yêu cầu môi trường và tiêu chuẩn áp dụng. Cần **salt riêng và duy nhất đủ ngẫu nhiên** cho từng bí mật; có thể dùng thêm pepper được bảo vệ ở nơi riêng nếu kiến trúc và quy trình vận hành phù hợp.
+A common pattern is a **dedicated, tunable-cost password hashing function** such as Argon2id, scrypt, or PBKDF2 configured to meet environment and standard requirements. A **unique, sufficiently random salt per secret** is required; a separately protected pepper may be added if architecture and operational procedures support it.
 
-Tránh dùng trực tiếp các hàm băm nhanh như SHA-256 thuần túy cho mật khẩu người dùng: chúng không được thiết kế để làm tốn tài nguyên đoán mật khẩu theo cách mà password hashing chuyên dụng cung cấp.
+Avoid using fast hashes like plain SHA-256 directly for user passwords: they are not designed to make guessing resource-intensive the way dedicated password hashing does.
 
-### 8.1. Quy tắc cập nhật verifier
+### 8.1. Verifier Update Rules
 
-1. Kiểm tra mật khẩu cũ thông qua verifier đang lưu và thuật toán cấu hình.
-2. Đánh giá bí mật mới theo chính sách và danh sách chặn.
-3. Sinh salt mới phù hợp, tính verifier mới với tham số chi phí đã duyệt.
-4. **Thay thế nguyên tử** bản ghi verifier/phiên bản credential; không để hai bí mật cùng được dùng ngoài kế hoạch.
-5. Sau thành công, làm mất hiệu lực mật khẩu cũ trong nguồn xác thực đó.
-6. Không trả verifier, salt nhạy cảm của chính sách nội bộ hoặc bí mật mới trong response.
-7. Ghi sự kiện thay đổi credential, không ghi plaintext, hash hoặc nội dung bí mật vào log.
+1. Verify the old password against the stored verifier and configured algorithm.
+2. Evaluate the new secret against policy and blocklists.
+3. Generate a suitable fresh salt and compute the new verifier with approved cost parameters.
+4. **Atomically replace** the verifier record/credential version; do not let two secrets work simultaneously outside design.
+5. Upon success, invalidate the old password in that authentication source.
+6. Never return verifiers, sensitive internal policy salts, or the new secret in responses.
+7. Log the credential change event without logging plaintext, hashes, or secret contents.
 
-Ví dụ **mã giả**, không phải triển khai bảo mật hoàn chỉnh:
+**Pseudocode** example, not a complete production implementation:
 
 ```text
 function change_password(session, current_password, new_password):
@@ -245,164 +245,164 @@ function change_password(session, current_password, new_password):
     return success()
 ```
 
-Thứ tự cụ thể của phát sự kiện và cập nhật phiên phải được thiết kế chịu lỗi: trong thực tế có thể cần **outbox hoặc hàng đợi bền vững** để không mất sự kiện thu hồi phiên khi tiến trình chết sau khi đã thay verifier. Không triển khai mã giả này nguyên dạng nếu chưa giải quyết quản lý phiên, lỗi giao dịch và API thực tế.
+The exact order of event emission and session updates must be fault-tolerant: production systems may need an **outbox or durable queue** so session revocation events are not lost if a process crashes after updating the verifier. Never deploy this pseudocode verbatim without handling session management, transaction failures, and real APIs.
 
-### 8.2. Vì sao cần cập nhật nguyên tử và versioning?
+### 8.2. Why Are Atomic Updates and Versioning Needed?
 
-Hai tab hoặc hai thiết bị có thể cùng gửi yêu cầu đổi mật khẩu. Nếu đều kiểm tra verifier cũ rồi lần lượt ghi đè không kiểm soát, trạng thái cuối có thể khó dự đoán và mất tác dụng của lần đổi trước.
+Two browser tabs or two devices might submit password change requests concurrently. If both verify the old verifier and then overwrite unchecked, the final state becomes unpredictable and one change can silently clobber the other.
 
-**Optimistic concurrency**, versioning hoặc cơ chế giao dịch phù hợp giúp bảo đảm chỉ một cập nhật dựa trên một phiên bản verifier cụ thể được chấp nhận. Nếu thấy xung đột, hệ thống cần yêu cầu xác thực lại theo trạng thái mới thay vì ghi đè im lặng.
+**Optimistic concurrency**, versioning, or appropriate transactional mechanisms ensure only one update against a specific verifier version succeeds. On conflict, the system should require re-authentication against the new state instead of silently overwriting.
 
-## 9. Session, token và MFA sau khi đổi mật khẩu
+## 9. Sessions, Tokens, and MFA After a Password Change
 
-Một trong những nhầm lẫn nguy hiểm nhất là: **“Mật khẩu đã đổi nên mọi phiên khác tự động mất hiệu lực.”** Điều này không đúng trong nhiều kiến trúc.
+One of the most dangerous misconceptions is: **"The password changed, so every other session automatically expires."** That is untrue in many architectures.
 
-| Đường truy cập | Đổi mật khẩu có thể ảnh hưởng gì? | Kiểm soát bổ sung |
+| Access Path | What Might a Password Change Affect? | Additional Controls |
 |---|---|---|
-| **Đăng nhập mới bằng mật khẩu** | Verifier mới được dùng, mật khẩu cũ bị từ chối | Xác minh đổi thành công |
-| **SSO session tại IdP** | Có thể vẫn tồn tại tùy chính sách | Thu hồi hoặc tái xác thực phiên theo rủi ro |
-| **Session cookie của ứng dụng** | Ứng dụng có thể giữ session riêng | Logout/revocation của ứng dụng hoặc cơ chế phối hợp |
-| **OIDC access token đã phát hành** | Nội dung token không tự đổi | TTL, introspection, revocation khi hỗ trợ, kiểm tra quyền động |
-| **Refresh token** | Có thể tiếp tục lấy token mới nếu không thu hồi | Thu hồi/rotate theo khả năng của authorization server |
-| **API key / SSH key / PAT** | Thường độc lập với mật khẩu tương tác | Kiểm kê và thu hồi khi có dấu hiệu nguy cơ |
-| **MFA authenticator** | Thường vẫn liên kết với tài khoản | Rà soát thiết bị lạ hoặc thay MFA khi nghi chiếm tài khoản |
+| **New password logins** | New verifier is used, old password rejected | Verify successful change |
+| **SSO session at IdP** | May persist depending on policy | Revoke or re-authenticate sessions per risk |
+| **Application session cookies** | Apps may maintain independent sessions | Application logout/revocation or coordinated mechanism |
+| **Issued OIDC access tokens** | Token contents do not change automatically | TTL, introspection, revocation where supported, dynamic permission checks |
+| **Refresh tokens** | May continue obtaining new tokens if unrevoked | Revoke/rotate per authorization server capabilities |
+| **API keys / SSH keys / PATs** | Typically independent of interactive passwords | Inventory and revoke upon signs of risk |
+| **MFA authenticators** | Usually remain bound to the account | Review unfamiliar devices or replace MFA if takeover is suspected |
 
-### 9.1. Xử lý theo rủi ro
+### 9.1. Risk-Based Handling
 
-- **Đổi tự nguyện, phiên tin cậy:** chính sách có thể cho phép giữ phiên hiện tại sau khi tái xác thực, nhưng thường nên kiểm soát hoặc thu hồi các phiên khác tùy rủi ro.
-- **Nghi ngờ chiếm tài khoản:** ưu tiên thu hồi tất cả những phiên và token có thể thu hồi, xem xét MFA, recovery factor và các thay đổi quyền bất thường.
-- **Đổi do sự cố hệ thống/bí mật bị lộ diện rộng:** thực hiện quy trình ứng phó sự cố và bảo vệ session/token tương ứng.
-- **Tài khoản đặc quyền:** có thể yêu cầu xác thực mạnh hơn, thu hồi các phiên quản trị và kiểm tra PAM.
+- **Voluntary change, trusted session:** policy may keep the current session after re-authentication, while usually controlling or revoking other sessions based on risk.
+- **Suspected account takeover:** prioritize revoking all revocable sessions and tokens, reviewing MFA, recovery factors, and anomalous permission changes.
+- **Change due to system incident/widespread leak:** execute incident response procedures and protect corresponding sessions/tokens.
+- **Privileged accounts:** may require stronger authentication, revoking admin sessions, and checking PAM.
 
-Không nên tuyên bố “đăng xuất khỏi mọi thiết bị” nếu hệ thống không thể kiểm soát các phiên ứng dụng độc lập. Giao diện và audit cần phản ánh đúng những gì đã thực hiện.
+Do not claim "signed out of all devices" if the system cannot control independent application sessions. UI and audits must accurately reflect what was actually performed.
 
-### 9.2. Đổi mật khẩu khác hủy MFA
+### 9.2. Changing a Password Does Not Remove MFA
 
-Nếu một attacker đã đăng ký thiết bị MFA của họ vào tài khoản, chỉ đổi mật khẩu sẽ **không tự động xóa thiết bị đó**. Khi có nghi ngờ chiếm tài khoản, phải rà soát **authenticator đã đăng ký, kênh recovery, thiết bị tin cậy và phiên đang hoạt động** theo quy trình an ninh.
+If an attacker already enrolled their own MFA device onto the account, changing the password alone will **not automatically remove that device**. When takeover is suspected, **registered authenticators, recovery channels, trusted devices, and active sessions** must all be reviewed per security procedures.
 
-## 10. Đổi mật khẩu trong môi trường SSO và federation
+## 10. Password Changes in SSO and Federation Environments
 
-Một doanh nghiệp có thể sử dụng IdP tập trung cho nhân viên, ứng dụng SaaS với SAML/OIDC và một số ứng dụng local legacy.
+An enterprise may use a centralized IdP for employees, SaaS apps via SAML/OIDC, and some legacy local apps.
 
-### 10.1. Mật khẩu tại IdP tập trung
+### 10.1. Password at Centralized IdP
 
-Khi người dùng thay mật khẩu ở IdP, ứng dụng chỉ dùng SAML/OIDC để xác thực **thường không cần nhận mật khẩu mới**. Ứng dụng tiếp tục tin assertion/token được IdP phát hành theo cấu hình; điều cần đánh giá là **phiên cũ, claim quyền và cơ chế logout**.
+When a user changes their password at the IdP, applications using only SAML/OIDC for authentication **usually do not need to receive the new password**. Applications continue trusting assertions/tokens issued by the IdP per configuration; what must be evaluated are **existing sessions, permission claims, and logout mechanisms**.
 
-### 10.2. Ứng dụng có mật khẩu local
+### 10.2. Applications with Local Passwords
 
-Nếu ứng dụng có **cơ sở mật khẩu riêng**, việc thay ở IdP **không nhất thiết đổi mật khẩu local**. Tổ chức cần nhận diện tài khoản local và quyết định có thể tắt đăng nhập bằng mật khẩu local, liên kết SSO hoặc quản lý thay đổi riêng theo chính sách.
+If an application maintains its **own password store**, changing the password at the IdP **does not necessarily change the local password**. Organizations must identify local accounts and decide whether to disable local password login, bind to SSO, or manage changes separately per policy.
 
-**Không đồng bộ một mật khẩu chung dạng plaintext tới nhiều ứng dụng** như giải pháp mặc định. Việc chia sẻ bí mật rộng làm tăng bề mặt tấn công, phụ thuộc vào connector và tạo rủi ro lưu/truyền bí mật.
+**Do not sync a shared plaintext password to multiple applications** as a default solution. Broadly sharing secrets expands the attack surface, creates connector dependencies, and introduces secret storage/transit risks.
 
-### 10.3. Liên kết với bên thứ ba
+### 10.3. Third-Party Federation
 
-Với **federated identity**, tài khoản nhà thầu có thể được xác thực tại IdP của đối tác. Tổ chức cung cấp tài nguyên **không có quyền và không nên tự sửa mật khẩu ở IdP đối tác** nếu không có cơ chế được thỏa thuận rõ. Điều họ kiểm soát là điều kiện truy cập, local account, nhóm, role và phiên của chính hệ thống mình.
+With **federated identity**, contractor accounts may be authenticated at a partner's IdP. The resource-providing organization **lacks authority and should not try to alter passwords at a partner IdP** without an explicitly agreed mechanism. What it controls are access conditions, local accounts, groups, roles, and sessions in its own systems.
 
-## 11. Đổi mật khẩu và vòng đời Joiner–Mover–Leaver
+## 11. Password Changes and the Joiner–Mover–Leaver Lifecycle
 
-### 11.1. Joiner: mật khẩu đầu tiên và kích hoạt tài khoản
+### 11.1. Joiner: Initial Password and Account Activation
 
-Khi nhân viên mới gia nhập:
+When a new employee joins:
 
-1. **HRIS hoặc nguồn có thẩm quyền** xác nhận quan hệ và ngày hiệu lực.
-2. **Identity proofing** liên kết đúng con người với danh tính được cấp.
-3. IAM/IdP tạo tài khoản hoặc chuẩn bị tài khoản chưa kích hoạt.
-4. Người mới **tự thiết lập** bí mật đầu tiên qua luồng an toàn; nếu dùng bí mật tạm, phải giới hạn và yêu cầu thay.
-5. IdP thiết lập MFA, passkey hoặc authenticator theo chính sách.
-6. RBAC/ABAC và phê duyệt quyết định quyền; SCIM/API provision tài khoản/nhóm đến ứng dụng.
-7. IAM xác minh trạng thái tài khoản và quyền theo thời điểm hợp lệ.
+1. **HRIS or authoritative source** confirms the relationship and effective date.
+2. **Identity proofing** binds the right human to the provisioned identity.
+3. IAM/IdP creates the account or prepares an unactivated account.
+4. The new hire **sets their own** first secret via a secure flow; any temporary secret must be restricted and require change.
+5. The IdP sets up MFA, passkeys, or authenticators per policy.
+6. RBAC/ABAC and approvals determine permissions; SCIM/API provisions accounts/groups to apps.
+7. IAM verifies account and permission status at the eligible effective time.
 
-Không nên cấp **mật khẩu dùng chung mặc định** cho hàng loạt nhân viên. Nếu có invitation hoặc bootstrap token, chúng cần thời hạn, phạm vi, chống phát lại và chỉ dùng theo kênh đã được kiểm soát.
+Do not issue a **shared default password** across cohorts of employees. Any invitation or bootstrap token needs expiration, scoping, replay protection, and delivery solely over controlled channels.
 
-### 11.2. Mover: thay đổi vai trò không tự bắt buộc thay mật khẩu
+### 11.2. Mover: Role Changes Do Not Automatically Mandate Password Changes
 
-Một nhân viên chuyển từ Sales sang Finance thường cần:
+An employee transferring from Sales to Finance typically needs:
 
-- Cập nhật quyền theo role/department/project hiện tại.
-- **Thu hồi quyền cũ**, kể cả quyền gán trực tiếp và quyền có thời hạn.
-- Cấp quyền mới sau phê duyệt, kiểm tra Separation of Duties (SoD).
-- Đánh giá session/token cũ nếu quyền nhạy cảm thay đổi.
+- Permission updates based on current role/department/project.
+- **Revocation of old permissions**, including directly assigned and time-bound grants.
+- Granting new permissions after approval, checking Separation of Duties (SoD).
+- Evaluating old sessions/tokens if sensitive permissions changed.
 
-**Chuyển vai trò không nhất thiết khiến mật khẩu bị lộ.** Không nên dùng đổi mật khẩu thay cho việc thu hồi entitlement. Tuy nhiên, nếu thay đổi quyền đặc quyền hoặc có sự cố, tổ chức có thể yêu cầu **step-up authentication** hoặc rotation credential cụ thể.
+**Role transfers do not inherently expose passwords.** Never use password changes as a substitute for revoking entitlements. However, if privileged access changes or an incident occurred, the organization may require **step-up authentication** or rotation of specific credentials.
 
-### 11.3. Leaver: disable và deprovision, không chỉ đổi mật khẩu
+### 11.3. Leaver: Disable and Deprovision, Do Not Merely Change Passwords
 
-Khi người dùng nghỉ việc hoặc hợp đồng kết thúc, phải xử lý:
+When a user leaves or a contract ends, process:
 
-1. Disable hoặc chặn đăng nhập IdP theo thời điểm và rủi ro.
-2. Thu hồi các session và token phù hợp với khả năng hệ thống.
-3. Gỡ group membership, role và quyền trực tiếp.
-4. Deprovision ở ứng dụng qua SCIM/API hoặc workflow có kiểm soát.
-5. Thu hồi credential độc lập (PAT, SSH key, tài khoản local hoặc secret cá nhân) khi liên quan.
-6. Đối soát quyền hiệu lực và ghi bằng chứng hoàn tất theo từng đích.
+1. Disable or block IdP login based on effective time and risk.
+2. Revoke sessions and tokens as supported by system capabilities.
+3. Remove group memberships, roles, and direct permissions.
+4. Deprovision at applications via SCIM/API or controlled workflows.
+5. Revoke independent credentials (PATs, SSH keys, local accounts, or personal secrets) as relevant.
+6. Reconcile effective permissions and record completion evidence per target.
 
-**Đổi mật khẩu khi Leaver** có thể là một hành động kỹ thuật bổ sung trong tình huống đặc biệt, nhưng **không thể thay thế** disable và thu hồi quyền. Trong hệ thống có nhiều hợp đồng/assignment, phải xác định còn quan hệ hợp lệ khác trước khi khóa toàn bộ danh tính.
+**Changing a password at Leaver** can be a supplementary technical action in special cases, but **cannot replace** disabling accounts and revoking permissions. In systems with multiple contracts/assignments, verify whether other valid relationships remain before locking the entire identity.
 
-## 12. Tài khoản dịch vụ và mật khẩu không tương tác
+## 12. Service Accounts and Non-Interactive Passwords
 
-Với **service account, bot, CI/CD runner và workload identity**, bí mật có thể là password, client secret, API key, khóa riêng hoặc chứng thư. Quá trình thay bí mật thường gọi là **credential rotation**, không nên bắt chước giao diện đổi mật khẩu của nhân viên.
+For **service accounts, bots, CI/CD runners, and workload identities**, secrets may be passwords, client secrets, API keys, private keys, or certificates. Secret replacement is normally called **credential rotation**, and should not mimic an employee password-change UI.
 
-Một quy trình rotation có kiểm soát:
+A controlled rotation workflow:
 
-1. Xác nhận workload, owner và phạm vi quyền tại **service catalog/CMDB hoặc nguồn kỹ thuật có thẩm quyền**.
-2. Kiểm kê những thành phần đang dùng credential cũ, môi trường và ứng dụng phụ thuộc.
-3. Tạo credential mới bằng phương thức an toàn, giữ trong **secret manager/vault** phù hợp.
-4. Phân phối qua kênh bảo mật và cập nhật người tiêu thụ; kiểm tra workload hoạt động bằng credential mới.
-5. Thu hồi credential cũ đúng thời điểm, không giữ vô hạn hai bí mật song song.
-6. Ghi audit, xác minh không còn client lệ thuộc secret cũ và cập nhật owner/lịch rotation.
+1. Confirm workload, owner, and permission scope in the **service catalog/CMDB or authoritative technical source**.
+2. Inventory components using the old credential, environments, and dependent apps.
+3. Generate a new credential securely and store it in an appropriate **secret manager/vault**.
+4. Distribute via a secure channel and update consumers; verify the workload operates using the new credential.
+5. Revoke the old credential on schedule, never leaving two secrets active indefinitely.
+6. Audit, verify no clients depend on the old secret, and update owner/rotation schedules.
 
-Nếu hệ thống đích **chỉ cho phép một credential hoạt động**, cần kế hoạch chuyển đổi hoặc thời gian bảo trì phù hợp để tránh gián đoạn. Nếu hỗ trợ **hai credential trong khoảng chuyển tiếp**, thời hạn chồng lấn phải ngắn và được kiểm soát.
+If a target system **allows only one active credential**, schedule a cutover or maintenance window to prevent outages. If **two credentials are supported during transition**, the overlap window must be short and controlled.
 
-Khi nhân viên sở hữu workload **chuyển vai trò hoặc nghỉ việc**, IAM cần bàn giao owner, rà soát quyền và cân nhắc rotation secret nếu nguy cơ còn truy cập cá nhân. **Không tự xóa workload còn hoạt động chỉ vì owner nhân sự đã Leaver**.
+When an employee owning a workload **changes roles or leaves**, IAM must transfer ownership, review permissions, and consider secret rotation if personal access risk remains. **Never automatically delete an active workload merely because its human owner became a Leaver.**
 
-## 13. Luồng đặt lại và khôi phục khi người dùng không biết mật khẩu cũ
+## 13. Reset and Recovery Flows When the User Does Not Know the Old Password
 
-Dù bài học tập trung vào **đổi mật khẩu**, cần hiểu ranh giới với **password reset/account recovery**.
+Although this lesson focuses on **password change**, understanding the boundary with **password reset/account recovery** is essential.
 
-Một luồng reset an toàn thường:
+A secure reset flow typically:
 
-- Cho phép người dùng khởi tạo yêu cầu mà không tiết lộ tài khoản có tồn tại hay không qua thông báo dễ bị khai thác.
-- Xác minh người yêu cầu qua **phương thức khôi phục đã được đăng ký và kiểm soát**, với mức bảo đảm phù hợp rủi ro.
-- Nếu dùng token khôi phục, token phải **khó đoán, có thời hạn, một lần sử dụng và gắn đúng tài khoản/mục đích**.
-- Không gửi mật khẩu mới qua email hoặc kênh hỗ trợ; cho người dùng thiết lập trực tiếp tại nơi tin cậy.
-- Giới hạn yêu cầu thử lại, không cho token bị phát lại sau khi hoàn tất.
-- Kiểm soát session, MFA và recovery factor theo chính sách ứng phó chiếm tài khoản.
-- Ghi audit và thông báo an ninh qua kênh đã được xác minh, không chứa bí mật.
+- Allows users to initiate requests without revealing whether an account exists via exploitable messages.
+- Verifies the requester via **registered, controlled recovery methods**, with risk-appropriate assurance.
+- If using a recovery token, ensures it is **unpredictable, time-limited, single-use, and bound to the right account/purpose**.
+- Never sends a new password via email or support channels; lets the user set it directly in a trusted interface.
+- Throttles retry attempts and prevents token replay after completion.
+- Controls sessions, MFA, and recovery factors per takeover-response policies.
+- Logs audits and security notifications over verified channels without secrets.
 
-**Email hoặc số điện thoại không phải bằng chứng tuyệt đối của danh tính.** Nếu kênh recovery đã bị attacker chiếm, luồng reset có thể trở thành đường chiếm tài khoản. Tài khoản đặc quyền và trường hợp có tín hiệu gian lận thường cần quy trình khôi phục mạnh hơn, có thể yêu cầu kiểm tra danh tính độc lập.
+**Email or phone number is not absolute proof of identity.** If an attacker compromised the recovery channel, the reset flow can become an account takeover path. Privileged accounts and fraud-flagged cases normally require stronger recovery workflows, potentially including independent identity checks.
 
-## 14. Xử lý lỗi, trải nghiệm người dùng và bảo vệ dữ liệu
+## 14. Error Handling, User Experience, and Data Protection
 
-### 14.1. Trạng thái lỗi nên phân biệt
+### 14.1. Error States to Distinguish
 
-| Tình huống | Cách phản hồi phù hợp |
+| Scenario | Appropriate Response |
 |---|---|
-| Mật khẩu hiện tại không đúng | Báo không xác minh được bí mật hiện tại; không cung cấp chi tiết verifier |
-| Bí mật mới không đạt chính sách | Giải thích điều kiện chính sách hữu ích mà không hiển thị lại mật khẩu |
-| Người dùng chưa xác thực lại khi policy yêu cầu | Điều hướng sang luồng reauthentication/step-up chính thức |
-| Hai request đổi đồng thời | Chặn ghi đè; yêu cầu thao tác lại theo credential version mới |
-| Request timeout sau khi DB đã cập nhật | Kiểm tra trạng thái nghiệp vụ an toàn; tránh trả kết quả sai hoặc tự khôi phục mật khẩu cũ |
-| Đã cập nhật verifier nhưng thu hồi session lỗi | Ghi lỗi rõ, tiếp tục tác vụ thu hồi và thông báo phù hợp |
-| IdP tạm thời không khả dụng | Không lưu bí mật tạm trong log/queue; cho thử lại an toàn |
-| Tài khoản bị khóa do sự cố hoặc Leaver | Không tự kích hoạt bằng thao tác đổi mật khẩu |
-| Chính sách xác thực bị chặn do thử sai nhiều lần | Thông báo có thể phục hồi và kênh hỗ trợ an toàn, tránh khóa vô hạn |
+| Current password is incorrect | Report failure to verify current secret; disclose no verifier details |
+| New secret fails policy | Explain helpful policy rules without echoing back the password |
+| User has not re-authenticated when policy requires | Redirect to official re-authentication/step-up flow |
+| Two concurrent change requests | Block overwrite; prompt retry against the new credential version |
+| Request timeout after DB already updated | Safely verify business state; avoid wrong responses or auto-restoring the old password |
+| Verifier updated but session revocation failed | Log the error clearly, continue revocation tasks, and notify appropriately |
+| IdP temporarily unavailable | Do not buffer temporary secrets in logs/queues; allow safe retry |
+| Account locked due to incident or Leaver | Never reactivate via a password change action |
+| Auth policy blocked due to repeated failures | Provide recoverable notice and safe support channel, avoiding permanent lockout |
 
-Một giao diện tốt cho phép người dùng **dùng password manager, dán mật khẩu, hiển thị/ẩn ký tự và nhận phản hồi rõ ràng**. Cần chú ý khả năng tiếp cận, giới hạn thử hợp lý và quy trình khi mất MFA; không khuyến khích người dùng gửi mật khẩu cho bộ phận hỗ trợ.
+A good UI lets users **use password managers, paste passwords, toggle character visibility, and receive clear feedback**. Pay attention to accessibility, reasonable attempt limits, and lost-MFA procedures; discourage users from sending passwords to support staff.
 
-### 14.2. Không để lộ bí mật trong hệ thống phụ trợ
+### 14.2. Never Expose Secrets in Supporting Systems
 
-Không ghi mật khẩu vào:
+Never log passwords into:
 
-- Server access log, URL query, error trace hoặc APM attribute.
-- Event queue, dead-letter queue, message bus hoặc webhook sự kiện đổi mật khẩu.
-- Audit log, phân tích trải nghiệm, màn hình hỗ trợ hoặc chat nội bộ.
-- Email thông báo, thông báo đẩy và báo cáo kiểm toán.
+- Server access logs, URL queries, error traces, or APM attributes.
+- Event queues, dead-letter queues, message buses, or password-change webhooks.
+- Audit logs, experience analytics, support screens, or internal chats.
+- Notification emails, push notifications, and audit reports.
 
-Sự kiện `PASSWORD_CHANGED` chỉ cần mã tài khoản, thời gian, phương pháp, mức rủi ro, kết quả và correlation ID; không nên chứa plaintext, verifier hay mật khẩu cũ.
+A `PASSWORD_CHANGED` event needs only account ID, timestamp, method, risk level, outcome, and correlation ID; it must never contain plaintext, verifiers, or old passwords.
 
-## 15. Thiết kế API và giao dịch đổi mật khẩu
+## 15. Password Change API and Transaction Design
 
-Một API tự phục vụ có thể nhận mật khẩu cũ và mới trong **request body gửi qua TLS**, sau khi phiên và CSRF được kiểm soát. Dưới đây là **mẫu giao diện khái niệm**, không phải hợp đồng API chuẩn:
+A self-service API can accept the old and new passwords in a **request body sent over TLS**, after session and CSRF checks pass. Below is a **conceptual interface sample**, not a standard API contract:
 
 ```http
 POST /api/v1/me/change-password HTTP/1.1
@@ -417,64 +417,64 @@ X-CSRF-Token: <valid-csrf-token>
 }
 ```
 
-Các giá trị trong ví dụ là **placeholder**, không được sao chép thành secret thực tế.
+Values in the example are **placeholders**; never copy them as real secrets.
 
-### 15.1. Những điều server phải tự quyết
+### 15.1. What the Server Must Decide Independently
 
-- Tài khoản đích được lấy từ **phiên đã xác thực**, không nhận `accountId` tùy ý từ client.
-- Chỉ chấp nhận qua HTTPS và kênh/endpoint đã được bảo vệ.
-- Kiểm tra current password, session freshness/MFA và chính sách mật khẩu mới ở phía server.
-- Rate limit theo ngữ cảnh phù hợp, lưu bản ghi audit không chứa secret.
-- Ghi verifier mới nguyên tử và chống cạnh tranh cập nhật.
-- Thu hồi hoặc giới hạn session/token theo chính sách; dùng cơ chế retry bền vững cho phần hậu xử lý thất bại.
-- Không trả về plaintext, hash/verifier hoặc thông tin giúp suy đoán bí mật.
+- Derive the target account from the **authenticated session**, never accepting an arbitrary `accountId` from the client.
+- Accept requests only over HTTPS and protected channels/endpoints.
+- Validate current password, session freshness/MFA, and new password policy server-side.
+- Rate limit by context appropriately; write audit records without secrets.
+- Write the new verifier atomically and prevent update races.
+- Revoke or restrict sessions/tokens per policy; use durable retries for failed post-processing.
+- Never return plaintext, hashes/verifiers, or information aiding secret guessing.
 
-**Không nên cố làm một API “đổi mật khẩu của bất kỳ user nào”** rồi chỉ ẩn trường account ID ở giao diện. Tách API self-service và API quản trị có xác thực, ủy quyền, phê duyệt và kiểm toán riêng.
+**Avoid building a single "change any user's password" API** and merely hiding the account ID field in the UI. Separate self-service APIs from administrative APIs with distinct authentication, authorization, approvals, and auditing.
 
-## 16. Ví dụ xuyên suốt: nhân viên chủ động đổi mật khẩu
+## 16. End-to-End Example: Employee Proactively Changing Password
 
-Giả sử **Hà** là nhân viên đang có tài khoản `identity-2051` tại IdP doanh nghiệp và sử dụng SSO để vào ứng dụng tài liệu.
+Suppose **Ha** is an employee with account `identity-2051` at the corporate IdP and uses SSO to access a document application.
 
-### 16.1. Trước khi đổi
+### 16.1. Before Changing
 
-Hà nhận được cảnh báo rằng một mật khẩu cũ có thể đã xuất hiện trong sự cố lộ dữ liệu ở dịch vụ khác. Hà mở **cổng quản lý tài khoản chính thức** từ đường dẫn tổ chức đã biết, tránh truy cập link lạ.
+Ha receives an alert that an old password may have appeared in a data breach at another service. Ha opens the **official account management portal** from a known corporate URL, avoiding unfamiliar links.
 
-IdP kiểm tra phiên, yêu cầu mật khẩu hiện tại và một phương thức MFA phù hợp vì đây là tình huống có rủi ro. Hà dùng password manager tạo một mật khẩu ngẫu nhiên, duy nhất và đáp ứng chính sách.
+The IdP checks her session and prompts for her current password and an appropriate MFA method because this is a risk-flagged situation. Ha uses a password manager to generate a random, unique password meeting policy.
 
-### 16.2. Thay đổi credential
+### 16.2. Replacing the Credential
 
-IdP xác minh mật khẩu hiện tại, chặn mẫu bí mật mới đã biết yếu và lưu verifier mới với salt/thuật toán password hashing phù hợp. Mật khẩu cũ không còn đăng nhập được vào IdP.
+The IdP verifies the current password, rejects known-weak patterns, and stores the new verifier with an appropriate salt and password hashing algorithm. The old password can no longer sign in to the IdP.
 
-IdP ghi nhận sự kiện `PASSWORD_CHANGED`, xử lý phiên cũ và thông báo cho Hà qua kênh đã xác minh. Hà được hướng dẫn kiểm tra những phiên lạ và authenticator đã đăng ký nếu có nghi ngờ chiếm tài khoản.
+The IdP logs a `PASSWORD_CHANGED` event, handles old sessions, and notifies Ha via a verified channel. Ha is instructed to review unfamiliar sessions and registered authenticators if account takeover is suspected.
 
-### 16.3. Tác động đến SSO và ứng dụng
+### 16.3. Impact on SSO and Applications
 
-Ứng dụng tài liệu dùng SSO **không cần nhận mật khẩu mới**. Tuy nhiên, một phiên tài liệu đã mở trước đó có thể còn hiệu lực tùy cơ chế session của ứng dụng. IAM/IdP cần áp dụng logout/revocation và đánh giá rủi ro tồn dư theo khả năng của các thành phần.
+The SSO-enabled document application **does not need to receive the new password**. However, an already open document session might remain valid depending on the app's session mechanism. IAM/IdP must enforce logout/revocation and assess residual risk according to component capabilities.
 
-Quyền xem tài liệu của Hà **không thay đổi** chỉ vì mật khẩu đã được đổi. RBAC/ABAC vẫn dựa trên vai trò, assignment và phê duyệt nghiệp vụ.
+Ha's permission to view documents **does not change** simply because her password changed. RBAC/ABAC continues relying on roles, assignments, and business approvals.
 
-### 16.4. Nếu Hà chuyển phòng hoặc nghỉ việc
+### 16.4. If Ha Transfers Departments or Leaves
 
-Khi Hà trở thành **Mover**, IAM cập nhật role/nhóm và thu hồi quyền cũ theo sự kiện HR; mật khẩu mới vẫn có thể tiếp tục được dùng nếu an toàn. Khi Hà trở thành **Leaver**, IAM disable tài khoản và thu hồi quyền/phiên ở các đích; **không coi việc Hà từng đổi mật khẩu là lý do giữ quyền sau khi nghỉ việc**.
+When Ha becomes a **Mover**, IAM updates roles/groups and revokes old permissions based on the HR event; the new password can continue being used if still safe. When Ha becomes a **Leaver**, IAM disables the account and revokes permissions/sessions across targets; **never treat Ha having changed her password as a reason to retain access after departure**.
 
-## 17. Kiểm toán sự kiện đổi mật khẩu
+## 17. Auditing Password Change Events
 
-Thông tin kiểm toán cần hỗ trợ phát hiện gian lận, điều tra sự cố và chứng minh tuân thủ mà không tạo thêm kho bí mật.
+Audit information must support fraud detection, incident investigation, and compliance proof without creating another secret store.
 
-| Trường audit | Ý nghĩa |
+| Audit Field | Meaning |
 |---|---|
-| `event_id` | Định danh sự kiện đổi mật khẩu |
-| `identity_id` / `account_id` | Chủ thể và tài khoản được thay đổi |
-| `event_type` | Ví dụ `PASSWORD_CHANGED` hoặc `PASSWORD_CHANGE_FAILED` |
-| `initiator_type` | Người dùng tự đổi, quản trị viên reset, hệ thống cưỡng chế |
-| `auth_context` | Loại bước xác thực lại/MFA đã dùng, không chứa secret |
-| `credential_version` | Phiên bản mới sau thay đổi, nếu hệ thống hỗ trợ |
-| `occurred_at` | Thời điểm xử lý |
-| `session_action` | Phiên/token đã thu hồi hoặc chưa thể thu hồi theo policy |
-| `risk_reason` | Tự nguyện, nghi lộ, recovery, phản ứng sự cố |
-| `result` / `correlation_id` | Kết quả và khả năng liên kết với sự kiện khác |
+| `event_id` | Identifier of the password change event |
+| `identity_id` / `account_id` | Subject and account modified |
+| `event_type` | E.g., `PASSWORD_CHANGED` or `PASSWORD_CHANGE_FAILED` |
+| `initiator_type` | Self-service user change, admin reset, system-enforced |
+| `auth_context` | Type of re-authentication/MFA used, containing no secrets |
+| `credential_version` | New version after change, if supported by the system |
+| `occurred_at` | Processing timestamp |
+| `session_action` | Sessions/tokens revoked or not yet revocable per policy |
+| `risk_reason` | Voluntary, suspected exposure, recovery, incident response |
+| `result` / `correlation_id` | Outcome and correlation with other events |
 
-Ví dụ JSON **chỉ có metadata**:
+**Metadata-only** JSON example:
 
 ```json
 {
@@ -493,79 +493,79 @@ Ví dụ JSON **chỉ có metadata**:
 }
 ```
 
-`session_action_verified=true` trong ví dụ **chỉ xác nhận phạm vi được IdP kiểm tra**, không chứng minh mọi phiên ứng dụng độc lập trên toàn hệ thống đã bị hủy.
+`session_action_verified=true` in the example **confirms only the scope verified by the IdP**; it does not prove every independent application session across the entire system was destroyed.
 
-### 17.1. Chỉ số theo dõi
+### 17.1. Metrics to Monitor
 
-- **Password change success rate:** tỷ lệ thao tác được xác minh thành công.
-- **Failed current-password attempts:** số lần nhập sai bí mật hiện tại trước khi đổi.
-- **Suspicious change attempts:** những lần đổi với tín hiệu bất thường cần đánh giá.
-- **Session revocation coverage:** phạm vi phiên/token được thu hồi hoặc kiểm soát sau đổi.
-- **Recovery vs change ratio:** tỷ lệ đặt lại do mất bí mật so với đổi khi còn biết bí mật.
-- **Helpdesk override rate:** số tác vụ reset do quản trị viên, kèm lý do/phê duyệt.
-- **Credential-related incident follow-up:** sự kiện đổi trong bối cảnh lộ mật khẩu có được điều tra và khép lại không.
+- **Password change success rate:** percentage of verified operations succeeding.
+- **Failed current-password attempts:** number of wrong current-secret entries prior to change.
+- **Suspicious change attempts:** changes exhibiting anomalous signals requiring review.
+- **Session revocation coverage:** scope of sessions/tokens revoked or controlled after change.
+- **Recovery vs change ratio:** ratio of resets due to lost secrets vs. changes while knowing the secret.
+- **Helpdesk override rate:** number of admin resets, with reason/approval.
+- **Credential-related incident follow-up:** whether change events in exposure contexts are investigated and closed.
 
-Không đặt KPI “càng đổi mật khẩu nhiều càng an toàn”. Cần đo **chất lượng bảo vệ tài khoản và khả năng xử lý sự cố**, không phải số lần thay bí mật thuần túy.
+Never set a KPI of "more password changes equals greater security." Measure **account protection quality and incident handling**, not raw secret replacement counts.
 
-## 18. Các trường hợp kiểm thử quan trọng
+## 18. Key Test Cases
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Người dùng hợp lệ, biết mật khẩu cũ, bí mật mới đạt policy | Đổi thành công, mật khẩu cũ không còn xác thực được |
-| Nhập sai mật khẩu hiện tại | Từ chối, rate limit phù hợp và không đổi verifier |
-| Phiên bị đánh cắp nhưng không biết mật khẩu cũ | Không thể đổi qua luồng thông thường; có step-up theo rủi ro |
-| Mật khẩu mới trùng mật khẩu hiện tại | Không coi là thay đổi hợp lệ |
-| Mật khẩu mới phổ biến hoặc nằm trong danh sách lộ | Từ chối theo chính sách |
-| Người dùng dùng password manager và dán chuỗi dài | Hệ thống xử lý nhất quán, không cắt bí mật ngầm |
-| Hai tab đồng thời gửi yêu cầu | Không ghi đè không kiểm soát; credential version nhất quán |
-| DB đổi thành công nhưng response timeout | Hệ thống không tự khôi phục verifier cũ hoặc lưu plaintext |
-| Đổi thành công nhưng session revocation lỗi | Có trạng thái/cảnh báo rõ và xử lý tiếp |
-| Session app vẫn còn sau khi đổi ở IdP | Không giả định đã thu hồi; kiểm tra khả năng ứng dụng |
-| Recovery token được dùng lại | Từ chối, không đặt lại lần thứ hai |
-| Người dùng quên mật khẩu cũ | Chuyển sang reset/recovery có xác minh, không bỏ qua current-password check |
-| Người dùng đã Leaver | Không cho đổi làm tài khoản active trở lại |
-| Mover đổi bộ phận | Đổi role/quyền theo IAM; không coi password change là giải pháp phân quyền |
-| Tài khoản có MFA lạ do attacker thêm | Quy trình phản ứng kiểm tra và thu hồi authenticator đáng ngờ |
-| Ứng dụng dùng SSO và không có mật khẩu local | Không yêu cầu đồng bộ password vào ứng dụng |
-| Một ứng dụng legacy còn mật khẩu local | Ghi nhận nguồn credential độc lập, không hứa đổi IdP đã đổi app |
-| Service account rotation sau nghi lộ secret | Consumer chuyển sang secret mới, thu hồi secret cũ có kiểm chứng |
-| API log hoặc error chứa secret | Kiểm thử phát hiện và chặn việc ghi lộ |
-| Admin reset không có quyền/approval | Từ chối và ghi audit |
-| HTTP request dùng ID tài khoản người khác | Server không cho phép đổi chéo tài khoản |
+| Valid user, knows old password, new secret meets policy | Succeeds; old password can no longer authenticate |
+| Incorrect current password entered | Rejected, appropriately rate-limited, verifier unchanged |
+| Stolen session without knowing old password | Cannot change via standard flow; risk-based step-up enforced |
+| New password matches current password | Not accepted as a valid change |
+| New password is common or in breached list | Rejected per policy |
+| User pastes long string from password manager | System processes consistently without silent truncation |
+| Two tabs submit concurrent requests | No unchecked overwrite; consistent credential version |
+| DB update succeeds but response times out | System does not auto-restore old verifier or store plaintext |
+| Change succeeds but session revocation fails | Clear error state/alert and continued remediation |
+| App session persists after IdP change | Do not assume revoked; verify application capabilities |
+| Recovery token reused | Rejected; cannot reset a second time |
+| User forgot old password | Redirect to verified reset/recovery, never skip current-password check |
+| Leaver user | Cannot change password to reactivate account |
+| Mover transfers departments | Change roles/permissions via IAM; do not treat password change as authorization |
+| Account has rogue MFA added by attacker | Response workflow inspects and revokes suspicious authenticators |
+| App uses SSO with no local password | Do not push password sync into the app |
+| Legacy app still has local password | Record independent credential source; do not promise IdP change updated app |
+| Service account rotation after suspected exposure | Consumers cut over to new secret; old secret revocation verified |
+| API logs or errors contain secrets | Tests detect and block exposure |
+| Admin reset lacks authority/approval | Rejected and audited |
+| HTTP request uses someone else's account ID | Server prevents cross-account change |
 
-## 19. Những lỗi thường gặp cần tránh
+## 19. Common Mistakes to Avoid
 
-| Sai lầm | Tác động | Cách khắc phục |
+| Mistake | Impact | Remediation |
 |---|---|---|
-| Cho đổi mật khẩu chỉ vì có cookie phiên lâu ngày | Phiên bị chiếm có thể đổi bí mật | Xác thực lại và step-up theo rủi ro |
-| Bỏ qua mật khẩu hiện tại trong luồng change | Nhầm sang reset yếu bảo mật | Tách change và recovery với tiêu chuẩn riêng |
-| Chỉ áp dụng quy tắc ký tự cứng nhắc | Người dùng chọn mẫu dễ đoán | Khuyến khích chiều dài, chặn mật khẩu phổ biến/đã lộ |
-| Ép đổi rất thường xuyên không có lý do | Tăng gánh nặng, hành vi không an toàn | Chính sách dựa trên rủi ro và yêu cầu kiểm soát |
-| Lưu hoặc gửi mật khẩu plaintext | Lộ bí mật trên nhiều hệ thống | Password hashing chuyên dụng, TLS và redaction |
-| Dùng SHA-256 thuần cho mật khẩu | Tăng tốc độ thử đoán offline nếu verifier bị lộ | Password hashing có cost thích hợp và salt riêng |
-| Cập nhật verifier không nguyên tử | Ghi đè do thao tác đồng thời hoặc trạng thái bất định | Versioning, transactional/CAS update |
-| Giữ tất cả phiên cũ sau sự cố | Kẻ tấn công có thể duy trì truy cập | Revoke session/token và rà soát recovery/MFA |
-| Tưởng SSO đồng bộ mật khẩu đến mọi app | Bỏ sót tài khoản local độc lập | Kiểm kê hệ thống sở hữu credential |
-| Đổi mật khẩu thay cho Leaver | Role, session, PAT và nhóm vẫn còn | Disable/deprovision và đối soát quyền |
-| Admin reset qua ticket không xác minh | Dễ bị social engineering và chiếm tài khoản | Phê duyệt, xác minh danh tính và audit |
-| Ép gửi mật khẩu mới cho helpdesk | Tạo thêm bên biết bí mật | Self-service và kênh reset an toàn |
-| Rotation service account thiếu kiểm soát consumer | Gián đoạn workload hoặc vẫn dùng secret cũ | Vault, phân phối, xác minh và hủy secret theo kế hoạch |
+| Allowing password change solely via an old session cookie | Hijacked session can change the secret | Re-authenticate and step up by risk |
+| Skipping current password in change flow | Blurs into weak recovery | Separate change and recovery with distinct standards |
+| Enforcing only rigid character rules | Users pick predictable patterns | Encourage length, block common/compromised passwords |
+| Forcing frequent changes without reason | Adds burden and unsafe behaviors | Risk-based and control-mandated policy |
+| Storing or sending plaintext passwords | Secret exposed across multiple systems | Dedicated password hashing, TLS, and redaction |
+| Using plain SHA-256 for passwords | Speeds offline guessing if verifier leaks | Password hashing with proper cost and unique salt |
+| Non-atomic verifier updates | Concurrent overwrites or undefined states | Versioning, transactional/CAS updates |
+| Keeping all old sessions after an incident | Attacker can maintain access | Revoke sessions/tokens and review recovery/MFA |
+| Assuming SSO syncs passwords to every app | Misses independent local accounts | Inventory credential-owning systems |
+| Changing passwords instead of Leaver offboarding | Roles, sessions, PATs, and groups remain | Disable/deprovision and reconcile permissions |
+| Admin reset via unverified tickets | Vulnerable to social engineering and takeover | Approvals, identity verification, and audit |
+| Forcing new passwords through helpdesk | Adds another party knowing the secret | Self-service and secure reset channels |
+| Service account rotation without consumer control | Workload outage or continued old-secret use | Vault, distribution, verification, and planned secret revocation |
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Principles to Remember
 
-**Đổi mật khẩu là thay đổi một bí mật xác thực của tài khoản**, không phải thay đổi danh tính hay tự động thu hồi mọi quyền IAM.
+**Changing a password is changing one account authentication secret**, not changing an identity or automatically revoking all IAM permissions.
 
-Để triển khai đúng trong hệ thống doanh nghiệp:
+To implement properly in enterprise systems:
 
-1. **Xác định nguồn quản lý mật khẩu:** IdP, directory, ứng dụng local hoặc secret manager; không đồng nhất với SSO/SCIM.
-2. **Phân biệt password change, reset và account recovery:** mỗi luồng cần bằng chứng xác minh và quyền thao tác khác nhau.
-3. **Bảo vệ bước thay đổi:** phiên an toàn, kiểm tra mật khẩu hiện tại, reauthentication, MFA/step-up, CSRF và rate limit theo rủi ro.
-4. **Ưu tiên bí mật mới khó đoán:** đủ dài, không phổ biến/đã lộ, hỗ trợ password manager; tránh các quy tắc hình thức phản tác dụng.
-5. **Lưu verifier chứ không lưu plaintext:** dùng password hashing chuyên dụng, salt riêng, cập nhật nguyên tử và versioning.
-6. **Xử lý phiên/token đúng thực tế:** thay password ở IdP không tự hủy mọi cookie ứng dụng, access token và credential độc lập.
-7. **Gắn vào JML:** Joiner thiết lập bí mật ban đầu; Mover cập nhật quyền; Leaver disable/deprovision và thu hồi đường truy cập.
-8. **Quản lý tài khoản dịch vụ bằng rotation thích hợp**, có owner và kế hoạch chuyển đổi consumer, không sử dụng máy móc luồng của con người.
-9. **Lưu audit an toàn:** chỉ lưu metadata cần thiết, không ghi mật khẩu, verifier hoặc secret trong log.
-10. **Kiểm tra cả trường hợp lỗi:** thay đổi đồng thời, timeout, session revocation thất bại, ứng dụng local và quyền tồn dư.
+1. **Identify the password authority:** IdP, directory, local app, or secret manager; never equate with SSO/SCIM.
+2. **Distinguish password change, reset, and account recovery:** each flow requires different verification proof and action authority.
+3. **Protect the change step:** secure session, current password verification, re-authentication, MFA/step-up, CSRF, and risk-based rate limits.
+4. **Prioritize unpredictable new secrets:** long enough, not common/breached, password-manager friendly; avoid counterproductive formal rules.
+5. **Store verifiers, never plaintext:** dedicated password hashing, unique salts, atomic updates, and versioning.
+6. **Handle sessions/tokens realistically:** changing an IdP password does not automatically destroy all app cookies, access tokens, and independent credentials.
+7. **Integrate with JML:** Joiners establish initial secrets; Movers update permissions; Leavers disable/deprovision and revoke access paths.
+8. **Manage service accounts via proper rotation**, with owners and consumer cutover plans, never mechanically copying human workflows.
+9. **Log audits safely:** store only necessary metadata; never log passwords, verifiers, or secrets.
+10. **Test failure modes:** concurrent changes, timeouts, failed session revocation, local apps, and residual access.
 
-**Kết luận:** một quy trình đổi mật khẩu tốt phải bảo vệ người dùng khỏi việc kẻ khác chiếm bí mật, cập nhật thông tin xác thực an toàn và phối hợp với IdP cùng các cơ chế kiểm soát phiên. Để giảm **quyền truy cập tồn dư**, vẫn cần đầy đủ quản lý vòng đời danh tính, RBAC/ABAC, provisioning, đối soát và thu hồi quyền theo sự kiện JML.
+**Conclusion:** a solid password-change workflow protects users from secret hijacking, updates authentication credentials securely, and coordinates with the IdP and session controls. To reduce **residual access**, full identity lifecycle management, RBAC/ABAC, provisioning, reconciliation, and JML event-driven revocation remain essential.

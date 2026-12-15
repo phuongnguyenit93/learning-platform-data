@@ -1,282 +1,282 @@
-# Chuẩn bảo mật theo hệ thống: từ yêu cầu chung đến kiểm soát có bằng chứng
+# System-Specific Security Standards: From General Requirements to Evidence-Backed Controls
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **chuẩn bảo mật theo hệ thống (system-specific security standard)** và phân biệt nó với chính sách, khung tham chiếu, baseline dùng chung, quy trình vận hành và hướng dẫn kỹ thuật.
-2. Xác định phạm vi một hệ thống, các môi trường, loại dữ liệu, ranh giới tin cậy và **phần trách nhiệm của hệ thống so với nền tảng hoặc nhà cung cấp**.
-3. Chuyển yêu cầu cấp tổ chức và kết quả đánh giá rủi ro thành **điều khoản bắt buộc, có tiêu chí đạt/trượt và có người chịu trách nhiệm** đối với hệ thống cụ thể.
-4. Liên kết mỗi điều khoản với **security control, cách triển khai, kiểm thử, bằng chứng audit, phát hiện và kế hoạch khắc phục**.
-5. Lập một mẫu chuẩn riêng cho ứng dụng/API, bao gồm phân quyền, mã hóa, quản lý bí mật, logging, phát hành và khôi phục.
-6. Quản lý ngoại lệ, sự khác biệt giữa các môi trường, thay đổi kiến trúc, kiểm soát dùng chung và **rủi ro còn lại** theo đúng thẩm quyền.
-7. Thiết kế cơ chế kiểm tra tuân thủ **trước phát hành và liên tục trong vận hành**, đồng thời diễn đạt kết luận assurance không vượt quá bằng chứng.
+1. Explain a **system-specific security standard** and distinguish it from policies, reference frameworks, shared baselines, operational procedures, and technical guidelines.
+2. Define a system's scope, environments, data types, trust boundaries, and **the system's share of responsibility versus the platform or provider**.
+3. Translate organization-level requirements and risk assessment results into **mandatory clauses with pass/fail criteria and accountable owners** for a specific system.
+4. Link each clause to a **security control, implementation approach, testing, audit evidence, findings, and remediation plans**.
+5. Draft a system-specific standard template for an application/API covering authorization, cryptography, secrets management, logging, release, and recovery.
+6. Manage exceptions, environmental differences, architectural changes, shared controls, and **residual risk** under proper authority.
+7. Design **pre-release and continuous operational** compliance checks, while stating assurance conclusions without overclaiming beyond the evidence.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không dừng ở việc đưa ra yêu cầu bảo mật. Hệ thống phải **chứng minh có cơ sở** rằng các yêu cầu đó được thực hiện thông qua phân tích rủi ro, security controls, kiểm thử, audit và khắc phục các phát hiện. Chuẩn theo hệ thống là lớp nối quan trọng giữa chính sách cấp tổ chức và những kiểm soát **thực sự có thể đánh giá trên một hệ thống, phiên bản và môi trường cụ thể**.
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal does not stop at writing security requirements. A system must **substantiate with evidence** that those requirements are met through risk analysis, security controls, testing, auditing, and finding remediation. A system-specific standard forms the vital bridge between organization-level policy and controls **that can actually be assessed on a concrete system, version, and environment**.
 
-## 1. “Chuẩn theo hệ thống” có nghĩa là gì?
+## 1. What does "system-specific standard" mean?
 
-**Chuẩn bảo mật theo hệ thống** là một tập yêu cầu kỹ thuật và vận hành **được xác định cho một hệ thống hoặc một lớp hệ thống có đặc tính rõ ràng**, dựa trên chính sách tổ chức, yêu cầu nghiệp vụ, pháp lý/hợp đồng, dữ liệu, kiến trúc và kết quả đánh giá rủi ro.
+A **system-specific security standard** is a set of technical and operational requirements **defined for a specific system or a clearly characterized class of systems**, derived from organizational policies, business needs, legal/contractual requirements, data, architecture, and risk assessment results.
 
-Chuẩn trả lời: **“Trong phạm vi hệ thống này, tối thiểu phải đáp ứng những điều gì, ai chịu trách nhiệm, và kiểm tra bằng cách nào?”**
+The standard answers: **"Within this system's scope, what must be met at a minimum, who is accountable, and how is it verified?"**
 
-Ví dụ, chính sách tổ chức nêu:
+For example, an organizational policy states:
 
-> Dịch vụ xử lý dữ liệu khách hàng nhạy cảm phải có cơ chế kiểm soát truy cập phù hợp và kiểm chứng được.
+> Services processing sensitive customer data must enforce appropriate, verifiable access controls.
 
-Chuẩn riêng cho hệ thống **Partner Invoice API** có thể diễn giải thành:
+The system-specific standard for **Partner Invoice API** might translate this into:
 
-> Mọi thao tác đọc, xuất và sửa hóa đơn phải kiểm tra quyền đối với **đúng tài nguyên và tenant ở phía server**; kiểm thử âm phải chứng minh tài khoản của tenant A không thể truy cập dữ liệu tenant B trên tất cả tuyến API đang được sử dụng.
+> Every invoice read, export, and edit operation must check permissions against the **exact resource and tenant server-side**; negative tests must prove a tenant A account cannot access tenant B data across all active API routes.
 
-Một câu là **nguyên tắc bảo vệ rộng**; câu kia là **yêu cầu có phạm vi, hành vi kiểm chứng và tiêu chí đạt**. Việc ban hành yêu cầu thứ hai không tự chứng minh đã tuân thủ: phải có kiểm soát đang chạy, bài kiểm thử và bằng chứng tương ứng.
+One statement is a **broad protective principle**; the other is a **requirement with scope, verifiable behavior, and pass criteria**. Issuing the second statement does not prove compliance by itself: running controls, tests, and corresponding evidence are required.
 
-### 1.1. Các lớp tài liệu không nên nhập làm một
+### 1.1. Document layers that should not be conflated
 
-| Lớp | Câu hỏi trả lời | Ví dụ |
+| Layer | Question answered | Example |
 |---|---|---|
-| **Chính sách bảo mật (policy)** | Tổ chức bắt buộc hoặc cam kết điều gì? | Dữ liệu khách hàng phải được bảo vệ khỏi truy cập ngoài quyền |
-| **Khung tham chiếu (framework/catalog)** | Có những nhóm mục tiêu và kiểm soát nào để lựa chọn, đánh giá? | Nhóm yêu cầu kiểm soát truy cập, nhật ký, khôi phục |
-| **Tiêu chuẩn/baseline dùng chung** | Mức kỹ thuật tối thiểu áp dụng cho một loại tài sản/công nghệ là gì? | Cấu hình TLS được phê duyệt; quy tắc quản lý secrets |
-| **Chuẩn theo hệ thống** | Hệ thống cụ thể phải thực hiện yêu cầu nào, ở thành phần/luồng nào? | Object-level authorization cho tất cả đường đọc hóa đơn |
-| **Quy trình/runbook** | Ai thực hiện từng thao tác và xử lý lỗi thế nào? | Cách cấp quyền service account, luân chuyển khóa, xử lý phát hiện |
-| **Implementation/configuration** | Hệ thống thực sự vận hành ra sao? | IAM policy, middleware kiểm tra quyền, cấu hình gateway |
-| **Assurance evidence** | Có gì chứng minh kiểm soát đang hoạt động đúng phạm vi? | Test IDOR, cấu hình production, bản ghi triển khai, access review |
+| **Security policy** | What does the organization mandate or commit to? | Customer data must be protected from unauthorized access |
+| **Reference framework/catalog** | Which objective and control groups exist to select from and evaluate? | Access control, logging, and recovery requirement groups |
+| **Shared standard/baseline** | What is the minimum technical bar for an asset/technology class? | Approved TLS configs; secrets management rules |
+| **System-specific standard** | Which requirements must a specific system satisfy, on which components/flows? | Object-level authorization across all invoice read paths |
+| **Procedure/runbook** | Who executes each step and how are errors handled? | Provisioning service accounts, rotating keys, handling findings |
+| **Implementation/configuration** | How does the system actually operate? | IAM policies, authorization middleware, gateway configs |
+| **Assurance evidence** | What proves the control operates within scope? | IDOR tests, production configs, deployment records, access reviews |
 
-Một tổ chức có thể tham khảo các họ tài liệu như **ISO/IEC 27001/27002, NIST SP 800-53 hoặc OWASP ASVS** để xây dựng phương pháp hoặc danh mục yêu cầu. Tuy nhiên, **tham khảo khung không đồng nghĩa đã đạt chứng nhận, đáp ứng toàn bộ tiêu chuẩn hoặc đã kiểm soát an toàn**. Khi viện dẫn một phiên bản cụ thể, cần kiểm tra phiên bản và phạm vi áp dụng thực tế trong quy chế nội bộ.
+An organization may reference document families such as **ISO/IEC 27001/27002, NIST SP 800-53, or OWASP ASVS** to build its methodology or requirement catalog. However, **referencing a framework does not mean certification is achieved, the entire standard is satisfied, or controls are secure**. When citing a specific edition, check the active version and real scope in internal governance rules.
 
-### 1.2. “Theo hệ thống” không chỉ là “theo hệ điều hành”
+### 1.2. "System-specific" does not mean only "OS-specific"
 
-Tên gọi này có thể bị hiểu thành chuẩn cấu hình Linux hoặc Windows. Trong bài này, nó có nghĩa rộng hơn: chuẩn cho **một service, ứng dụng, nền tảng, hệ thống dữ liệu hoặc hệ thống tích hợp được định danh rõ**.
+This phrasing can be misunderstood as a Linux or Windows configuration standard. Here it carries a broader meaning: a standard for a **clearly identified service, application, platform, data system, or integration system**.
 
-Chuẩn theo hệ thống thường **kế thừa**:
+A system-specific standard typically **inherits**:
 
-- Yêu cầu của tổ chức áp dụng cho tất cả hệ thống.
-- Baseline theo loại công nghệ: ứng dụng web, API, database, container, endpoint, hạ tầng cloud.
-- Yêu cầu tăng cường do **mức quan trọng của hệ thống, phân loại dữ liệu và kịch bản rủi ro đặc thù**.
+- Organization-wide requirements applicable to all systems.
+- Technology-type baselines: web apps, APIs, databases, containers, endpoints, cloud infrastructure.
+- Enhanced requirements driven by **system criticality, data classification, and unique risk scenarios**.
 
-Ví dụ, một hệ thống tra cứu thông tin công khai và hệ thống thực thi chuyển tiền đều có thể áp dụng baseline API, nhưng hệ thống chuyển tiền cần thêm **bất biến nghiệp vụ, phân quyền duyệt và thực thi, chống xử lý lặp, đối soát và khả năng truy vết quyết định**. Không thể chỉ sao chép checklist hardening của máy chủ để khẳng định đã bảo vệ nghiệp vụ chuyển tiền.
+For example, a public lookup service and a funds transfer execution system may both apply an API baseline, yet the transfer system needs **business invariants, separation between approval and execution, duplicate-processing prevention, reconciliation, and decision traceability**. One cannot copy a server hardening checklist and claim the funds transfer workflow is protected.
 
-## 2. Bắt đầu bằng phạm vi hệ thống và mục tiêu bảo mật
+## 2. Starting with system scope and security objectives
 
-Một chuẩn không có phạm vi rõ sẽ dẫn đến hai nguy cơ: **kiểm thử sai đối tượng** hoặc **đưa ra kết luận quá rộng**. Trước khi viết điều khoản, cần xác định hệ thống là gì và hệ thống phụ thuộc những gì.
+A standard lacking clear scope creates two hazards: **testing the wrong subject** or **drawing overly broad conclusions**. Before writing clauses, define what the system is and what it depends on.
 
-### 2.1. Hồ sơ nhận diện hệ thống
+### 2.1. System identification profile
 
-| Thông tin | Câu hỏi kiểm tra | Ví dụ minh họa |
+| Information | Verification question | Illustrative example |
 |---|---|---|
-| **System ID và mục đích** | Hệ thống nào, đáp ứng mục tiêu gì? | `SYS-INVOICE-01` – Partner Invoice API |
-| **Chủ sở hữu hệ thống** | Ai chịu trách nhiệm tổng thể về phạm vi và bằng chứng? | Head of Billing Platform |
-| **Chủ sở hữu dữ liệu/nghiệp vụ** | Ai xác định giá trị, phân loại và hậu quả? | Billing Business Owner |
-| **Dữ liệu và mức quan trọng** | Có dữ liệu khách hàng, hóa đơn, khóa, chứng cứ nào? | Hóa đơn nhạy cảm, quyền xuất dữ liệu theo tenant |
-| **Thành phần** | API, DB, cache, queue, worker, batch, pipeline nào? | API v2, export worker, DB, object storage |
-| **Môi trường** | Production, staging, sandbox và dữ liệu thật ở đâu? | Production và staging có dữ liệu giả lập |
-| **Ranh giới tin cậy** | Ai có thể tác động đầu vào, truyền dữ liệu, cấp quyền? | Đối tác → API → DB; API → export storage |
-| **Phụ thuộc** | IdP, KMS, cloud, vendor và nền tảng dùng chung nào? | Identity service, managed DB, object storage |
-| **Chuẩn kế thừa** | Baseline/chính sách chung nào áp dụng? | Baseline API, IAM, storage, logging |
-| **Thời điểm** | Chuẩn áp dụng từ bản nào, xem lại khi nào? | Release 2026-11 trở đi; review khi có thay đổi |
+| **System ID and purpose** | Which system, serving what goal? | `SYS-INVOICE-01` – Partner Invoice API |
+| **System owner** | Who bears overall accountability for scope and evidence? | Head of Billing Platform |
+| **Data/business owner** | Who defines value, classification, and consequences? | Billing Business Owner |
+| **Data and criticality** | Which customer, invoice, key, or audit data exists? | Sensitive invoices, tenant-scoped data exports |
+| **Components** | Which APIs, DBs, caches, queues, workers, batches, pipelines? | API v2, export worker, DB, object storage |
+| **Environments** | Production, staging, sandbox, and where does real data live? | Production, plus staging using synthetic data |
+| **Trust boundaries** | Who can influence inputs, transmit data, or grant permissions? | Partner → API → DB; API → export storage |
+| **Dependencies** | Which IdP, KMS, cloud, vendor, and shared platforms? | Identity service, managed DB, object storage |
+| **Inherited standards** | Which shared baselines/policies apply? | API, IAM, storage, and logging baselines |
+| **Timeframe** | From which version does the standard apply, when reviewed? | Release 2026-11 onward; reviewed on changes |
 
-### 2.2. Sơ đồ ranh giới minh họa
+### 2.2. Illustrative boundary diagram
 
 ```mermaid
 flowchart LR
-    P["Đối tác bên ngoài"] -->|"HTTPS / token"| G["API Gateway"]
+    P["External partner"] -->|"HTTPS / token"| G["API Gateway"]
     G --> A["Invoice API"]
     A --> I["Identity service"]
     A --> D[("Invoice DB")]
     A --> Q["Export queue"]
     Q --> W["Export worker"]
     W --> O[("Object storage")]
-    O --> R["Người tải báo cáo"]
+    O --> R["Report downloader"]
     A --> L[("Audit / monitoring")]
     W --> L
     C["CI/CD"] -. "Deploy" .-> A
     C -. "Deploy" .-> W
 ```
 
-Sơ đồ cho thấy chuẩn phải bao phủ nhiều **đường truy cập**. TLS từ đối tác tới gateway không tự bảo đảm quyền đọc dữ liệu tại API. Quy tắc phân quyền trên API cũng không tự bảo vệ **file báo cáo đã xuất** khi đi qua object storage và đường tải riêng.
+The diagram shows the standard must cover multiple **access paths**. TLS from partner to gateway does not automatically enforce data read authorization at the API. API permission checks also do not automatically protect **exported report files** flowing through object storage and a separate download path.
 
-### 2.3. Phạm vi phải gồm tài sản và luồng phụ
+### 2.3. Scope must include secondary assets and flows
 
-Khi xác định yêu cầu, cần xem:
+When defining requirements, examine:
 
-1. **Đường chính:** Request/response, tạo/sửa/xem tài nguyên, thực thi thao tác nghiệp vụ.
-2. **Đường nền:** Batch job, message queue, scheduled task, đồng bộ dữ liệu và xử lý retry.
-3. **Bản sao:** Cache, log, export, snapshot, backup, dữ liệu kiểm thử, hệ thống phân tích.
-4. **Quyền và khả năng thao tác:** Tài khoản người dùng, service account, token, khóa, vai trò quản trị và quyền deploy.
-5. **Nhà cung cấp/phần kế thừa:** Cloud, identity provider, HSM/KMS, CDN, email hoặc báo cáo.
-6. **Vòng đời:** Tạo, truyền, lưu, xử lý, chia sẻ, khôi phục, lưu giữ và xóa dữ liệu.
+1. **Primary paths:** Request/response, resource create/edit/view, executing business actions.
+2. **Background paths:** Batch jobs, message queues, scheduled tasks, data syncs, and retry handling.
+3. **Copies:** Caches, logs, exports, snapshots, backups, test data, analytics systems.
+4. **Permissions and capabilities:** User accounts, service accounts, tokens, keys, admin roles, and deploy rights.
+5. **Providers/inherited parts:** Cloud, identity provider, HSM/KMS, CDN, email, or reporting.
+6. **Lifecycle:** Data creation, transmission, storage, processing, sharing, recovery, retention, and deletion.
 
-Chuẩn theo hệ thống có thể ghi rõ phần **không áp dụng** nhưng phải kèm lý do, phạm vi và người phê duyệt theo quy trình. **Không tìm thấy một thành phần trong sơ đồ không phải bằng chứng nó không tồn tại.**
+A system-specific standard may explicitly mark items **not applicable**, but must include rationale, scope, and workflow approval. **Omitting a component from a diagram is not proof that it does not exist.**
 
-## 3. Chọn yêu cầu dựa trên chính sách và rủi ro
+## 3. Selecting requirements based on policy and risk
 
-Không nên bắt đầu bằng việc sao chép hàng trăm điều khoản mẫu. Hãy chọn yêu cầu bằng cách kết hợp:
+Do not start by copying hundreds of template clauses. Select requirements by combining:
 
-- **Chính sách cấp tổ chức** và tiêu chuẩn kỹ thuật đã được phê duyệt.
-- **Mục tiêu nghiệp vụ:** Giao dịch đúng người, số tiền đúng, dữ liệu không lộ, dịch vụ đáp ứng mục tiêu hoạt động.
-- **Phân loại dữ liệu:** Mức nhạy cảm, quyền riêng tư, thời hạn lưu giữ và vị trí xử lý.
-- **Threat model và risk scenarios:** Lỗi phân quyền cấp đối tượng, replay, mất log, sai cấu hình, mất khóa và không thể restore.
-- **Kiến trúc và công nghệ:** API, JVM/Java backend, queue, database, hạ tầng cloud, storage và CI/CD.
-- **Cam kết hợp đồng hoặc yêu cầu bắt buộc:** Chỉ xác định các nghĩa vụ **thực sự áp dụng** sau khi được bộ phận có thẩm quyền đánh giá.
-- **Điều kiện vận hành và nguồn lực:** Phụ thuộc nền tảng, quyền của vendor, mức tự động hóa, khả năng kiểm thử và khôi phục.
+- **Organization-level policies** and approved technical standards.
+- **Business objectives:** Right recipient, right amount, no data leaks, service meets operational targets.
+- **Data classification:** Sensitivity, privacy, retention periods, and processing locations.
+- **Threat model and risk scenarios:** Object-level auth flaws, replay, lost logs, misconfigurations, lost keys, inability to restore.
+- **Architecture and technology:** APIs, JVM/Java backends, queues, databases, cloud infra, storage, and CI/CD.
+- **Contractual commitments or mandatory rules:** Identify only obligations **that truly apply** after review by authorized functions.
+- **Operational constraints and resources:** Platform dependencies, vendor rights, automation level, testing and recovery capabilities.
 
-### 3.1. Ba nhóm yêu cầu
+### 3.1. Three requirement categories
 
-| Nhóm | Đặc trưng | Ví dụ |
+| Category | Characteristics | Example |
 |---|---|---|
-| **Bắt buộc kế thừa** | Áp dụng từ chính sách hoặc baseline chung | Quản lý secrets qua hệ thống được phê duyệt, không hardcode |
-| **Tăng cường theo rủi ro** | Bổ sung vì hệ thống có giá trị/hành vi đặc thù | Hai vai trò độc lập cho duyệt và thực thi hoàn tiền |
-| **Điều chỉnh hoặc không áp dụng có căn cứ** | Yêu cầu chung không phù hợp hoặc cần biện pháp tương đương được phê duyệt | Không có tài khoản người dùng trực tiếp nên kiểm soát phiên người dùng được thay bằng kiểm soát danh tính service phù hợp |
+| **Mandatory inherited** | Applies from shared policies or baselines | Manage secrets through approved system; no hardcoding |
+| **Risk-based enhancement** | Added due to system-specific value/behavior | Dual independent roles for approving and executing refunds |
+| **Justified tailoring or N/A** | General requirement unsuitable, or approved equivalent safeguard needed | No direct user accounts, so user session controls replaced with appropriate service-identity controls |
 
-Không được tùy tiện gán *not applicable* cho điều khoản khó thực hiện. Phải có **lý do kỹ thuật/nghiệp vụ, người thẩm định, quyết định, ngày xem lại và bằng chứng hỗ trợ**. Nếu tổ chức không có quyền miễn trừ một yêu cầu bắt buộc theo pháp luật/hợp đồng, ghi “ngoại lệ” nội bộ không làm yêu cầu đó biến mất.
+Do not arbitrarily assign *not applicable* to difficult clauses. There must be **technical/business rationale, an assessor, a decision, a review date, and supporting evidence**. If the organization lacks authority to waive a legal/contractual mandate, recording an internal "exception" does not make that obligation disappear.
 
-### 3.2. Ví dụ đi từ kịch bản tới yêu cầu
+### 3.2. Example moving from scenarios to requirements
 
-| Kịch bản rủi ro | Mục tiêu bảo mật | Yêu cầu cần có trong chuẩn |
+| Risk scenario | Security objective | Requirement needed in standard |
 |---|---|---|
-| Đối tác thay ID để tải hóa đơn của tenant khác | Bí mật và đúng thẩm quyền | Mọi đường xem/xuất dữ liệu phải kiểm tra object-level authorization |
-| Hai worker xử lý lại cùng sự kiện thanh toán | Toàn vẹn giao dịch | Một business request chỉ tạo tối đa một hiệu ứng thanh toán hợp lệ; retry/replay phải được kiểm thử |
-| Tài khoản ứng dụng giải mã dữ liệu toàn bộ tenant | Hạn chế phạm vi dữ liệu và khóa | IAM/KMS phải giới hạn khả năng decrypt theo đúng mục đích và phạm vi |
-| Pipeline triển khai image ngoài quy trình phê duyệt | Toàn vẹn phần mềm | Artifact và cấu hình production phải truy vết được tới nguồn/build/change đã phê duyệt |
-| DB mất dữ liệu và backup không mở được | Khả năng phục hồi | Phải kiểm thử restore kèm quyền khóa, đạt mục tiêu RPO/RTO được chấp thuận |
-| Không thể xác định ai sửa thông tin người nhận | Trách nhiệm giải trình | Sự kiện nhạy cảm phải có audit trail được bảo vệ, liên kết định danh và giao dịch |
+| Partner alters ID to download another tenant's invoice | Confidentiality and proper authority | All data view/export paths must enforce object-level authorization |
+| Two workers reprocess the same payment event | Transaction integrity | One business request produces at most one valid payment effect; retries/replays must be tested |
+| App account can decrypt all tenants' data | Bound data and key scope | IAM/KMS must restrict decrypt capability by exact purpose and scope |
+| Pipeline deploys an image bypassing approval | Software integrity | Production artifacts and configs must trace to approved source/build/change |
+| DB loses data and backups cannot be opened | Resilience | Must test restores including key access, meeting approved RPO/RTO |
+| Unable to tell who modified recipient details | Accountability | Sensitive events need a protected audit trail linking identity and transaction |
 
-Chuẩn nên nêu rõ **trường hợp kiểm chứng**, không chỉ yêu cầu cấu hình. Chẳng hạn, “có MFA” không chứng minh API kiểm tra quyền trên từng hóa đơn; “có backup” không chứng minh khả năng phục hồi đúng thời hạn.
+The standard should state **verification cases**, not just configuration rules. For instance, "MFA enabled" does not prove the API checks per-invoice rights; "backups exist" does not prove timely recovery.
 
-## 4. Viết điều khoản chuẩn có thể kiểm chứng
+## 4. Writing verifiable standard clauses
 
-Một điều khoản tốt là **cụ thể, áp dụng được, có người chịu trách nhiệm, có tiêu chí đạt/trượt và có bằng chứng**.
+A good clause is **specific, enforceable, owned, has pass/fail criteria, and produces evidence**.
 
-### 4.1. Cấu trúc đề xuất
+### 4.1. Recommended structure
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| **Requirement ID** | Mã ổn định, ví dụ `SYS-INV-AUTHZ-01` |
-| **Mục tiêu và lý do** | Tài sản/rủi ro nào làm phát sinh yêu cầu |
-| **Phát biểu bắt buộc** | Hành vi hoặc trạng thái phải có, tránh “an toàn”, “mạnh”, “đầy đủ” không định nghĩa |
-| **Phạm vi áp dụng** | Thành phần, dữ liệu, vai trò, môi trường, phiên bản và đường xử lý |
-| **Tiêu chí đạt** | Điều kiện và kết quả phải thấy; nếu có ngưỡng phải định nghĩa đơn vị/nguồn |
-| **Cách xác minh** | Kiểm tra cấu hình, test âm/dương, review, scan, restore drill hoặc log quan sát |
-| **Control owner** | Người vận hành/thiết kế security control |
-| **System/risk owner** | Người chịu trách nhiệm phạm vi và rủi ro liên quan |
-| **Bằng chứng** | Định danh kết quả, build/config, ngày chạy, kết quả và giới hạn |
-| **Ngoại lệ hoặc điều kiện phụ thuộc** | Căn cứ not applicable, inherited control, chấp nhận rủi ro hoặc thời hạn |
-| **Chu kỳ/trigger đánh giá lại** | Khi thay đổi nào hoặc đến kỳ nào phải xác minh lại |
+| **Requirement ID** | Stable code, e.g., `SYS-INV-AUTHZ-01` |
+| **Objective and rationale** | Which asset/risk motivates the requirement |
+| **Mandatory statement** | Required behavior or state; avoid undefined "secure", "strong", "adequate" |
+| **Scope of applicability** | Components, data, roles, environments, versions, and processing paths |
+| **Pass criteria** | Observable conditions and results; if thresholds exist, define units/source |
+| **Verification method** | Config inspection, negative/positive tests, reviews, scans, restore drills, or log observation |
+| **Control owner** | Who operates/designs the security control |
+| **System/risk owner** | Who owns the related scope and risk |
+| **Evidence** | Result ID, build/config, run date, outcome, and limitations |
+| **Exceptions or dependencies** | Basis for N/A, inherited controls, risk acceptance, or deadlines |
+| **Reassessment cycle/triggers** | Which changes or intervals trigger re-verification |
 
-### 4.2. Chuyển câu mơ hồ thành câu kiểm tra được
+### 4.2. Turning vague sentences into testable clauses
 
-| Câu chưa đủ | Câu được chuẩn hóa |
+| Insufficient statement | Standardized statement |
 |---|---|
-| “API phải an toàn” | “Mọi endpoint trả dữ liệu theo tenant phải kiểm tra quyền đối với resource ở server; test yêu cầu tenant A truy cập resource tenant B phải bị từ chối và không lộ dữ liệu” |
-| “Mã hóa tốt” | “Các luồng chứa dữ liệu nhạy cảm được bảo vệ bằng cấu hình truyền dữ liệu thuộc baseline mật mã đã phê duyệt, có xác minh đúng endpoint và test từ chối cấu hình bị cấm” |
-| “Có log đầy đủ” | “Các thao tác phê duyệt, sửa, xuất dữ liệu và thay quyền phải ghi được actor, action, target, thời điểm, kết quả, correlation ID và log phải có quyền xóa/sửa giới hạn” |
-| “Backup thường xuyên” | “Hệ thống phải hoàn thành bài restore định kỳ và chứng minh dữ liệu/khả năng truy cập khóa đáp ứng RPO/RTO đã được business owner phê duyệt” |
-| “Không có lỗ hổng” | “Các findings thuộc mức nghiêm trọng đã định được triage, xử lý/đưa ra quyết định theo thẩm quyền và retest trước mốc phát hành tương ứng” |
-| “Dependency đã kiểm tra” | “SBOM/dependency inventory phải tương ứng build đang chạy; các kết quả kiểm tra được triage và những rủi ro còn lại được xử lý theo tiêu chí release” |
+| "APIs must be secure" | "All tenant-scoped endpoints must check resource permissions server-side; tests requesting tenant B resources as tenant A must be denied without disclosing data" |
+| "Strong encryption" | "Flows carrying sensitive data are protected using transport configurations from the approved cryptographic baseline, with endpoint verification and tests rejecting prohibited configs" |
+| "Adequate logging" | "Approval, edit, export, and permission-change operations must log actor, action, target, timestamp, outcome, and correlation ID, with restricted delete/modify access on logs" |
+| "Regular backups" | "The system must complete periodic restore exercises proving data and key access meet RPO/RTO approved by the business owner" |
+| "No vulnerabilities" | "Findings of defined severity levels are triaged, remediated or formally decided under authority, and retested before the corresponding release gate" |
+| "Dependencies checked" | "SBOM/dependency inventory must match the running build; check results are triaged and remaining risks handled per release criteria" |
 
-**Lưu ý:** Một ngưỡng cụ thể như “RPO 15 phút”, “log giữ 180 ngày” hoặc “khóa luân chuyển sau 90 ngày” chỉ trở thành yêu cầu thực tế khi **đã được đánh giá và phê duyệt cho hệ thống/đối tượng đó**. Không có một bộ số cố định đúng cho tất cả hệ thống.
+**Note:** Concrete thresholds such as "15-minute RPO", "180-day log retention", or "90-day key rotation" become actual requirements only once **evaluated and approved for that specific system/asset**. No single set of numbers fits every system.
 
-### 4.3. Chuẩn phải tách thiết kế, triển khai và hiệu quả
+### 4.3. Standards must separate design, implementation, and effectiveness
 
-Ba câu khẳng định khác nhau:
+Three distinct assertions:
 
-1. **Control defined:** Đã ban hành yêu cầu kiểm tra quyền theo tenant.
-2. **Control implemented:** Có middleware và policy trên đường API cụ thể của bản đang chạy.
-3. **Control effective:** Kiểm thử trái quyền, đường export và hoạt động thực tế cho thấy người dùng không đọc được dữ liệu ngoài phạm vi trong các trường hợp đã định nghĩa.
+1. **Control defined:** Tenant authorization requirement has been issued.
+2. **Control implemented:** Middleware and policies exist on the specific API paths of the running build.
+3. **Control effective:** Unauthorized-access tests, export paths, and live operations demonstrate users cannot read out-of-scope data in defined scenarios.
 
-Chỉ đánh dấu **đạt chuẩn** khi có căn cứ tương ứng với loại kiểm soát và mức bảo đảm mong muốn. Một tài liệu thiết kế hay ticket `Done` không chứng minh đầy đủ hiệu quả của việc triển khai.
+Only mark **compliant** when evidence matches the control type and desired assurance level. A design doc or a `Done` ticket does not fully prove operational effectiveness.
 
-## 5. Danh mục điều khoản theo hệ thống
+## 5. System-specific clause catalog
 
-Tùy phạm vi, chuẩn có thể chia thành nhóm; đây là gợi ý cho một hệ thống API xử lý dữ liệu nhạy cảm, **không phải checklist áp dụng máy móc**.
+Depending on scope, standards can be grouped by domain; below are suggestions for an API system handling sensitive data, **not a mechanical checklist**.
 
-### 5.1. Định danh, xác thực và phân quyền
+### 5.1. Identity, authentication, and authorization
 
-Các câu hỏi:
+Questions:
 
-- Người dùng và dịch vụ được định danh thế nào? Ai có quyền cấp, sửa, thu hồi?
-- Có kiểm soát **đúng đối tượng dữ liệu**, chứ không chỉ vai trò chung?
-- Các thao tác quản trị, duyệt và thực thi có được phân tách thích hợp?
-- Service account chỉ có quyền tối thiểu theo nhiệm vụ? Có tài khoản không còn chủ sở hữu?
-- Thu hồi quyền có hiệu lực với token hoặc phiên còn tồn tại theo yêu cầu hệ thống?
+- How are users and services identified? Who can grant, edit, and revoke access?
+- Is authorization enforced on **exact data objects**, not just generic roles?
+- Are administrative, approval, and execution actions appropriately separated?
+- Do service accounts hold only task-minimal privileges? Are there ownerless accounts?
+- Does permission revocation take effect on existing tokens or sessions per system requirements?
 
-Điều khoản ví dụ:
+Example clause:
 
-> `SYS-INV-AUTHZ-01`: Mọi đường API, export và batch truy xuất hóa đơn phải xác minh quyền của chủ thể đối với **từng hóa đơn và tenant** ở phía server trước khi tiết lộ nội dung; test ngoài quyền phải trả kết quả từ chối mà không trả dữ liệu nhạy cảm.
+> `SYS-INV-AUTHZ-01`: All API, export, and batch paths retrieving invoices must verify subject permissions on **each invoice and tenant** server-side prior to revealing content; unauthorized tests must return denial without sensitive data.
 
-Bằng chứng: access-control matrix, test âm giữa tenant, review code/policy, deployment record, access review và kết quả thử thu hồi quyền.
+Evidence: access-control matrix, cross-tenant negative tests, code/policy reviews, deployment records, access reviews, and revocation test results.
 
-### 5.2. Mã hóa, dữ liệu và secrets
+### 5.2. Cryptography, data, and secrets
 
-Điều khoản nên xác định:
+Clauses should specify:
 
-- Nơi dữ liệu nhạy cảm xuất hiện: DB, queue, backup, cache, log, export, thiết bị, vendor.
-- Luồng nào cần bảo vệ khi truyền, nơi kết thúc TLS, chính sách xác minh endpoint.
-- Nơi nào cần bảo vệ khi lưu, ai có quyền decrypt, key lifecycle và thử khôi phục.
-- Secrets có bị đưa vào repository, log, CI artifact hay thông báo lỗi?
-- Các đường xuất và xóa dữ liệu đáp ứng yêu cầu phân loại/retention không?
+- Where sensitive data appears: DBs, queues, backups, caches, logs, exports, devices, vendors.
+- Which flows need protection in transit, where TLS terminates, and endpoint verification rules.
+- Where at-rest protection is needed, who can decrypt, key lifecycle, and recovery testing.
+- Whether secrets ever enter repositories, logs, CI artifacts, or error messages.
+- Whether export and deletion paths satisfy classification/retention requirements.
 
-Ví dụ:
+Example:
 
-> `SYS-INV-DATA-02`: File hóa đơn xuất ra object storage phải được bảo vệ tại nơi lưu, có kiểm tra quyền tải theo tenant và có thời hạn truy cập/lưu giữ được quy định; test tải trái quyền và kiểm tra quyền service account là bằng chứng bắt buộc.
+> `SYS-INV-DATA-02`: Invoice files exported to object storage must be protected at rest, enforce tenant-scoped download authorization, and carry defined access/retention expirations; unauthorized download tests and service-account permission checks are mandatory evidence.
 
-Mã hóa tại storage **không tự thay thế** phân quyền tải file. Một client đã được quyền giải mã nhưng sai tenant vẫn có thể gây rò rỉ nếu API không kiểm tra đối tượng.
+Storage encryption **does not replace** download authorization. A client authorized to decrypt under the wrong tenant can still cause leakage if the API omits object checks.
 
-### 5.3. Toàn vẹn nghiệp vụ và API
+### 5.3. Business and API integrity
 
-Chuẩn phải bao gồm **bất biến nghiệp vụ**, không chỉ security headers hoặc scanner.
+Standards must cover **business invariants**, not merely security headers or scanners.
 
-Ví dụ:
+Example:
 
-> `SYS-INV-STATE-03`: Một hóa đơn ở trạng thái đã phát hành không được thay đổi số tiền/người nhận bởi đường cập nhật thông thường; mọi điều chỉnh phải theo luồng có phê duyệt và audit trail.
+> `SYS-INV-STATE-03`: An invoice in issued state must not have its amount or recipient changed through normal update paths; adjustments must follow an approved flow with an audit trail.
 
-Đối với hệ thống thanh toán có retry:
+For payment systems with retries:
 
-> `SYS-PAY-IDEMP-01`: Giao lại một business request không được tạo thêm hiệu ứng thanh toán hợp lệ; phải có test replay và đồng thời ở đường chính cũng như đường khôi phục.
+> `SYS-PAY-IDEMP-01`: Re-delivering a business request must not create additional valid payment effects; replay and concurrency tests are required on both primary and recovery paths.
 
-Bằng chứng: state-machine tests, integration tests, concurrency/replay tests, DB constraints, kết quả đối soát và xác minh trên phiên bản đã triển khai.
+Evidence: state-machine tests, integration tests, concurrency/replay tests, DB constraints, reconciliation results, and verification on the deployed version.
 
-### 5.4. Hạ tầng, cấu hình và chuỗi cung ứng
+### 5.4. Infrastructure, configuration, and supply chain
 
-Các nhóm yêu cầu có thể gồm:
+Requirement groups may include:
 
-- Cấu hình mặc định an toàn, hạn chế cổng mạng và quyền quản trị.
-- Secrets và môi trường được phân tách theo chính sách.
-- Dependency inventory, kết quả đánh giá lỗ hổng và quy trình khắc phục.
-- Kiểm soát quyền CI/CD, xây dựng artifact, lưu provenance hoặc digest.
-- Kiểm tra IaC/configuration drift, quyền sửa feature flag, thay đổi qua quy trình.
-- Baseline hardening đối với OS/container/DB/cloud service thuộc trách nhiệm của hệ thống.
+- Secure defaults, restricted network ports, and administrative privileges.
+- Policy-compliant isolation of secrets and environments.
+- Dependency inventory, vulnerability assessment results, and remediation workflows.
+- CI/CD permission controls, artifact builds, and provenance/digest storage.
+- IaC/configuration drift checks, feature-flag modification permissions, controlled changes.
+- Hardening baselines for OS/containers/DB/cloud services within system responsibility.
 
-Ví dụ:
+Example:
 
-> `SYS-INV-DEPLOY-04`: Production chỉ nhận artifact được tạo từ pipeline đã phê duyệt; deployment record phải liên kết tới version, artifact digest, commit và người/quy trình cho phép phát hành.
+> `SYS-INV-DEPLOY-04`: Production accepts only artifacts built by an approved pipeline; deployment records must link to version, artifact digest, commit, and release approver/workflow.
 
-Một container image đã được scan không có nghĩa **chính image đó** đang chạy trên production; cần nối kết quả scan với định danh artifact và bản triển khai thực tế.
+A scanned container image does not prove **that exact image** is running in production; scan results must link to artifact identity and the actual deployment.
 
-### 5.5. Logging, phát hiện và ứng phó
+### 5.5. Logging, detection, and response
 
-Chuẩn cần nêu **sự kiện nào phải ghi**, **trường tối thiểu nào cần có**, **ai truy cập được**, **cách bảo vệ log**, **cách phát hiện mất log** và **các trường hợp cảnh báo phải thử**.
+Standards need to state **which events must be logged**, **minimum required fields**, **who can access them**, **how logs are protected**, **how log loss is detected**, and **which alert scenarios must be tested**.
 
-Ví dụ:
+Example:
 
-> `SYS-INV-AUDIT-05`: Hệ thống phải tạo audit event cho thao tác export hóa đơn và thay quyền, bao gồm actor, action, target, thời điểm, kết quả và correlation ID; tài khoản ứng dụng thông thường không được tự ý xóa log đã chuyển vào kho lưu trữ.
+> `SYS-INV-AUDIT-05`: The system must emit audit events for invoice export and permission changes containing actor, action, target, timestamp, outcome, and correlation ID; ordinary application accounts must not be able to arbitrarily delete archived logs.
 
-Log chứa dữ liệu nhạy cảm cũng cần được phân loại, hạn chế quyền, che các trường không cần thiết và quản lý lưu giữ. Không được chép secret hoặc toàn bộ dữ liệu khách hàng vào log chỉ để “đủ chứng cứ”.
+Logs containing sensitive data also require classification, restricted access, masking of unneeded fields, and retention management. Do not copy secrets or full customer payloads into logs just to have "enough evidence."
 
-### 5.6. Sẵn sàng, sao lưu và phục hồi
+### 5.6. Availability, backup, and recovery
 
-- Mục tiêu **RPO/RTO** phải được xác lập theo tác động nghiệp vụ; không tự đặt bằng con số chung.
-- Sao lưu cần bảo vệ quyền và khóa, đồng thời có kiểm thử restore thực tế.
-- Với queue/job nền cần xác minh retry, xử lý thông điệp trùng, tình huống phục hồi sau gián đoạn.
-- Kế hoạch incident/rollback phải nêu quyền quyết định và cách xác minh trạng thái sau khôi phục.
+- **RPO/RTO** targets must reflect business impact; never pick arbitrary generic numbers.
+- Backups need permission and key protections alongside real restore tests.
+- Queues/background jobs need verification of retries, duplicate messages, and post-outage recovery.
+- Incident/rollback plans must specify decision authority and post-recovery state verification.
 
-> `SYS-INV-RECOVERY-06`: Trong bài phục hồi định kỳ, nhóm vận hành phải chứng minh có thể khôi phục dữ liệu hóa đơn với các khóa và cấu hình cần thiết, đối chiếu tính nhất quán và đáp ứng RPO/RTO đã được phê duyệt.
+> `SYS-INV-RECOVERY-06`: During periodic recovery drills, operations must demonstrate invoice data can be restored with required keys and configs, reconciled for consistency, and meet approved RPO/RTO.
 
-“Có file backup” chưa phải bằng chứng phục hồi thành công.
+"Having backup files" is not proof of successful recovery.
 
-## 6. Mẫu chuẩn theo hệ thống: Partner Invoice API
+## 6. System-specific standard template: Partner Invoice API
 
-Ví dụ sau mô tả **một chuẩn nội bộ giả lập** cho bài học, không phải cấu hình máy chủ có thể áp dụng trực tiếp hoặc chứng nhận theo một bộ tiêu chuẩn bên ngoài. Các giá trị như thời hạn và lịch kiểm tra chỉ là ví dụ; tổ chức phải xác định bằng phương pháp quản trị riêng.
+The following example illustrates a **hypothetical internal standard** for learning purposes, not a server config directly deployable or a certification against an external standard. Values like deadlines and check schedules are illustrative; organizations must establish them via their own governance.
 
 ```yaml
 standard:
@@ -365,17 +365,17 @@ exceptionRegister: SYS-INVOICE-EXCEPTIONS
 nextReview: 2026-12-20
 ```
 
-Điểm quan trọng trong mẫu:
+Key takeaways from the template:
 
-1. **Chuẩn có phiên bản, chủ sở hữu, phạm vi và trạng thái quản trị.**
-2. Một điều khoản có **ID ổn định, mục tiêu, thành phần áp dụng, control owner, tiêu chí đạt và cách xác minh**.
-3. Những kiểm soát dùng chung được **tham chiếu**, nhưng không biến thành một kết luận tự động.
-4. Có **giới hạn đã biết** và tài liệu ngoại lệ được quản lý riêng.
-5. Danh sách `evidenceIds` chỉ là tham chiếu; phải đọc **bằng chứng thực tế** để quyết định đạt/trượt.
+1. **The standard has a version, owner, scope, and governance status.**
+2. Each clause has a **stable ID, objective, applicable components, control owner, pass criteria, and verification method**.
+3. Shared controls are **referenced**, without turning into an automatic pass conclusion.
+4. **Known limitations** are listed and exceptions managed separately.
+5. `evidenceIds` are references only; **actual evidence** must be inspected to judge pass/fail.
 
-### 6.1. Ví dụ tiêu chí chấp nhận dưới dạng Gherkin
+### 6.1. Example acceptance criteria in Gherkin
 
-Một hệ thống Java/Spring hoặc bất kỳ backend khác có thể dùng tiêu chí hành vi tương đương để xây integration/security tests:
+A Java/Spring system or any backend can use equivalent behavioral criteria to build integration/security tests:
 
 ```gherkin
 Feature: System standard - tenant authorization for invoices
@@ -401,325 +401,325 @@ Feature: System standard - tenant authorization for invoices
     Then authorization must follow the revocation requirement
 ```
 
-**Điểm cần lưu ý khi thử:** Trường hợp cuối cần chỉ rõ **thời hạn có hiệu lực của việc thu hồi** do chuẩn quy định; không nên ngầm giả định mọi hệ thống có cơ chế vô hiệu hóa token tức thì. Các trường hợp test nên kiểm tra kết quả nghiệp vụ và dữ liệu trả về, không chỉ một mã HTTP cố định.
+**Testing note:** The last scenario must specify the **effective timeframe for revocation** mandated by the standard; never implicitly assume every system has instant token invalidation. Test cases should verify business outcomes and returned payloads, not solely a fixed HTTP status code.
 
-### 6.2. Những trường dữ liệu không nên nhét vào chuẩn
+### 6.2. Data fields that do not belong inside the standard
 
-Chuẩn không nên lưu **mật khẩu, private key, access token thực, dữ liệu cá nhân không cần thiết** hoặc chi tiết tấn công nhạy cảm không phục vụ việc triển khai. Nên lưu **tham chiếu tới kho bằng chứng có phân quyền** thay vì sao chép toàn bộ chứng cứ vào một tệp chuẩn.
+A standard should not store **passwords, private keys, live access tokens, unnecessary personal data**, or sensitive exploit details that do not aid implementation. Store **references to access-controlled evidence repositories** rather than copying full evidence into a standard file.
 
-Giá trị như API URL hoặc cổng mạng cụ thể có thể đặt trong phụ lục/hồ sơ cấu hình được kiểm soát phiên bản. Tránh khiến chuẩn trở thành bản sao của cấu hình dễ lỗi thời; chuẩn phải ổn định ở **mức yêu cầu**, còn hiện trạng triển khai được ghi ở inventory, configuration và evidence.
+Values such as specific API URLs or network ports can live in version-controlled configuration appendices/records. Avoid turning the standard into an easily outdated configuration copy; keep the standard stable at the **requirement level**, while implementation state lives in inventories, configurations, and evidence.
 
-## 7. Liên kết chuẩn với security assurance
+## 7. Linking the standard to security assurance
 
-### 7.1. Chuỗi truy vết từ mục tiêu tới kết luận
+### 7.1. Traceability chain from objectives to conclusions
 
 ```mermaid
 flowchart TD
-    A["Mục tiêu nghiệp vụ<br/>và mục tiêu bảo mật"] --> B["Risk scenario,<br/>data classification"]
-    B --> C["Policy + baseline<br/>được áp dụng"]
-    C --> D["System-specific standard<br/>và tiêu chí đạt"]
-    D --> E["Security controls<br/>có owner"]
-    E --> F["Triển khai bản/cấu hình<br/>đúng phạm vi"]
-    F --> G["Kiểm thử, audit,<br/>bằng chứng vận hành"]
-    G --> H{"Đủ căn cứ đạt?"}
-    H -- "Chưa" --> I["Finding / exception / remediation<br/>và retest"]
+    A["Business objectives<br/>and security objectives"] --> B["Risk scenarios,<br/>data classification"]
+    B --> C["Applied policies<br/>+ baselines"]
+    C --> D["System-specific standard<br/>and pass criteria"]
+    D --> E["Security controls<br/>with owners"]
+    E --> F["In-scope release/config<br/>deployment"]
+    F --> G["Testing, auditing,<br/>operational evidence"]
+    G --> H{"Sufficient basis to pass?"}
+    H -- "Not yet" --> I["Finding / exception / remediation<br/>and retest"]
     I --> E
-    H -- "Có" --> J["Assurance conclusion<br/>có scope & limitations"]
-    J --> K["Change, drift, incident<br/>kích hoạt rà soát"]
+    H -- "Yes" --> J["Assurance conclusion<br/>with scope & limitations"]
+    J --> K["Change, drift, incident<br/>triggers review"]
     K --> B
 ```
 
-Chuẩn có thể **phù hợp chính sách trên giấy** nhưng không phù hợp thực tế vận hành; cũng có thể có kiểm soát kỹ thuật hoạt động tốt nhưng **không đáp ứng một nghĩa vụ bắt buộc khác**. Vì vậy cần đánh giá **cả thiết kế chuẩn lẫn việc thực hiện và hiệu quả**.
+A standard may **align with policy on paper** yet fail operational reality; technical controls may also work properly while **failing another mandatory obligation**. Hence both **standard design and actual execution/effectiveness** must be evaluated.
 
-### 7.2. Ma trận kiểm soát và bằng chứng
+### 7.2. Control and evidence matrix
 
-| Requirement | Control cần tồn tại | Xác minh cần thực hiện | Bằng chứng phù hợp |
+| Requirement | Required control | Required verification | Suitable evidence |
 |---|---|---|---|
-| `SYS-INV-AUTHZ-01` | Server-side object/tenant authorization ở API và export | Thử truy cập chéo tenant, đường cũ và quyền đã thu hồi | Kết quả test âm, policy/code review, bản triển khai |
-| `SYS-INV-DATA-02` | Bảo vệ storage và quyền tải file xuất | Test tải trái quyền, kiểm tra phạm vi storage/KMS và retention | Config snapshot, IAM review, test report |
-| `SYS-INV-STATE-03` | State machine và kiểm tra biến đổi dữ liệu | Test cập nhật bất hợp lệ, đồng thời và đường batch | Integration test, DB constraint, change record |
-| `SYS-INV-DEPLOY-04` | Pipeline chỉ deploy artifact được duyệt | Đối chiếu digest với build và production | Build provenance, artifact ID, deployment record |
-| `SYS-INV-AUDIT-05` | Audit events và kho log tách quyền | Test event, thử quyền sửa/xóa, cảnh báo mất log | Log mẫu đã che dữ liệu, access review, alert test |
-| `SYS-INV-RECOVERY-06` | Backup, khóa và runbook khôi phục | Restore drill và đối soát kết quả | Exercise record, RPO/RTO đo thực tế, reconciliation |
+| `SYS-INV-AUTHZ-01` | Server-side object/tenant authorization in API and exports | Test cross-tenant, legacy paths, and revoked permissions | Negative test results, policy/code reviews, deployment records |
+| `SYS-INV-DATA-02` | Storage protection and export download authorization | Test unauthorized downloads, check storage/KMS scope and retention | Config snapshots, IAM reviews, test reports |
+| `SYS-INV-STATE-03` | State machine and mutation guards | Test invalid updates, concurrency, and batch paths | Integration tests, DB constraints, change records |
+| `SYS-INV-DEPLOY-04` | Pipeline deploys only approved artifacts | Reconcile digest against build and production | Build provenance, artifact ID, deployment record |
+| `SYS-INV-AUDIT-05` | Audit events and privilege-separated log store | Test events, test edit/delete permissions, log-loss alerts | Masked log samples, access reviews, alert tests |
+| `SYS-INV-RECOVERY-06` | Backups, keys, and recovery runbooks | Restore drills and result reconciliation | Exercise records, measured RPO/RTO, reconciliation |
 
-Một cách đặt câu hỏi cho từng hàng: **“Nếu kiểm soát thất bại, bằng chứng nào sẽ cho phép chúng ta nhận biết đúng thất bại đó?”** Nếu câu trả lời chỉ là “tool chạy xanh”, cần bổ sung tiêu chí hành vi và phạm vi.
+A good question for each row: **"If this control fails, what evidence would allow us to detect that exact failure?"** If the answer is merely "the tool ran green," add behavioral and scope criteria.
 
-### 7.3. Phân biệt các mức đánh giá
+### 7.3. Distinguishing assessment levels
 
-| Trạng thái | Cần khẳng định điều gì? | Chưa được tự suy ra |
+| Status | What can be claimed? | Must not be inferred |
 |---|---|---|
-| **Specified** | Yêu cầu đã được phê duyệt và gán owner | Hệ thống đã triển khai |
-| **Implemented** | Control có mặt trên môi trường/phiên bản được nêu | Control hiệu quả trong mọi trường hợp |
-| **Tested** | Bộ test được chỉ định đã chạy và có kết quả | Mọi trường hợp hoặc đường xử lý đều đạt |
-| **Verified / effective trong phạm vi** | Có bằng chứng phù hợp cho yêu cầu và scope đã xác định | Toàn bộ hệ thống an toàn tuyệt đối |
-| **Exception accepted** | Người đủ thẩm quyền chấp nhận rủi ro còn lại trong điều kiện xác định | Yêu cầu kỹ thuật đã được đáp ứng |
-| **Not applicable có căn cứ** | Không áp dụng theo quyết định/đánh giá phù hợp | Không cần xem lại khi scope thay đổi |
+| **Specified** | Requirement approved and owner assigned | System has implemented it |
+| **Implemented** | Control exists on the stated environment/version | Control is effective in all cases |
+| **Tested** | Designated test suite executed with results | All scenarios or processing paths pass |
+| **Verified / effective within scope** | Appropriate evidence exists for the defined requirement and scope | Entire system is unconditionally secure |
+| **Exception accepted** | Authorized person accepts residual risk under defined conditions | Technical requirement was met |
+| **Justified Not Applicable** | Does not apply per valid decision/assessment | Never needs rechecking when scope changes |
 
-**Tuân thủ chuẩn** và **mức rủi ro bảo mật** liên quan nhưng không đồng nhất. Một chuẩn có thể chưa bao phủ đe dọa mới; một ngoại lệ được phê duyệt có thể hợp lệ về quản trị nhưng **không biến kiểm soát chưa đạt thành kiểm soát đạt**.
+**Standard compliance** and **security risk level** are related but not identical. A standard might not yet cover a new threat; an approved exception may be valid in governance yet **does not turn an unmet control into a met control**.
 
-### 7.4. Cấu trúc hồ sơ bằng chứng
+### 7.4. Evidence record structure
 
-Đối với mỗi kết quả kiểm thử/audit nên lưu:
+For each test/audit result, retain:
 
-- **Requirement/Control ID** cùng bản tiêu chuẩn áp dụng.
-- **System, component, endpoint, tenant/role, environment và release/build/config**.
-- **Ngày giờ, người thực hiện, nguồn công cụ và cách tiến hành**.
-- **Expected vs actual result**, kết luận đạt/trượt và giới hạn độ bao phủ.
-- **Liên kết tới finding, risk ID, change request và retest** nếu có.
-- **Tính toàn vẹn/khả năng truy xuất** của bằng chứng: phân quyền, lưu giữ, lịch sử sửa đổi thích hợp.
+- **Requirement/Control ID** and applicable standard edition.
+- **System, component, endpoint, tenant/role, environment, and release/build/config**.
+- **Timestamp, performer, tool source, and execution method**.
+- **Expected vs. actual result**, pass/fail determination, and coverage limitations.
+- **Links to findings, risk IDs, change requests, and retests** if any.
+- **Evidence integrity/traceability**: access controls, retention, appropriate modification history.
 
-Không chép secret hoặc dữ liệu khách hàng thô vào báo cáo để làm “bằng chứng”. Cần che thông tin nhạy cảm mà vẫn giữ được khả năng xác minh.
+Do not copy raw secrets or customer data into reports as "evidence." Redact sensitive data while preserving verifiability.
 
-## 8. Kiểm soát kế thừa và trách nhiệm chia sẻ
+## 8. Inherited controls and shared responsibility
 
-Một hệ thống hiếm khi sở hữu toàn bộ kiểm soát. Identity, logging, database platform, CI/CD, cloud và KMS thường là **shared services**. Chuẩn theo hệ thống phải biết **được kế thừa điều gì và phần nào vẫn cần kiểm tra ở lớp ứng dụng**.
+A system rarely owns all controls. Identity, logging, database platforms, CI/CD, cloud, and KMS are often **shared services**. System-specific standards must specify **what is inherited and what still requires verification at the application layer**.
 
-### 8.1. Ma trận shared control
+### 8.1. Shared control matrix
 
-| Kiểm soát | Owner của kiểm soát dùng chung | System owner cần kiểm chứng thêm |
+| Control | Shared control owner | Additional checks by system owner |
 |---|---|---|
-| MFA cho tài khoản quản trị IdP | Identity team | Tài khoản của hệ thống có thực sự thuộc policy, không có đường bypass |
-| TLS ở API gateway | Platform networking | Kết nối giữa gateway và backend, certificate verification của client |
-| Encryption at rest của DB | Data platform/cloud control owner | Các bản sao export/log/backup, quyền decrypt và IAM của ứng dụng |
-| Backup do đội DB vận hành | Database reliability | Restore **dữ liệu ứng dụng** và kiểm tra bất biến/RPO/RTO nghiệp vụ |
-| Logging tập trung | Observability | Ứng dụng gửi đủ sự kiện cần audit và có kiểm soát mất log |
-| Container scanning trong CI | DevSecOps platform | Artifact thực tế được triển khai có trùng build đã scan, finding được triage |
+| MFA for IdP admin accounts | Identity team | Confirm system accounts are actually covered by policy with no bypass paths |
+| TLS at API gateway | Platform networking | Gateway-to-backend connections, client certificate verification |
+| DB encryption at rest | Data platform/cloud control owner | Export/log/backup copies, decrypt rights, and application IAM |
+| Backups operated by DB team | Database reliability | Restore **application data** and check business invariants/RPO/RTO |
+| Centralized logging | Observability | Application emits required audit events and detects log loss |
+| Container scanning in CI | DevSecOps platform | Deployed artifact matches scanned build; findings are triaged |
 
-Ví dụ: Vendor cloud cung cấp managed database và báo cáo đánh giá kiểm soát hạ tầng. Điều đó **không** chứng minh quyền của service account ứng dụng được cấu hình tối thiểu hay bản xuất CSV được kiểm soát đúng tenant.
+Example: a cloud vendor provides a managed database and infrastructure control assessment reports. That **does not** prove the application's service account permissions are least-privilege or CSV exports are properly tenant-scoped.
 
-### 8.2. Điều khoản cho kiểm soát kế thừa
+### 8.2. Clause for inherited controls
 
-Thay vì ghi “IAM: covered by platform”, nên ghi:
+Instead of writing "IAM: covered by platform," write:
 
-> `SYS-INV-IAM-07`: Hệ thống sử dụng cơ chế danh tính từ Identity Service theo baseline IAM; System owner phải xác minh mọi tài khoản quản trị thuộc scope của policy liên quan, các service identities có quyền theo nhiệm vụ và những trường hợp ngoại lệ được theo dõi.
+> `SYS-INV-IAM-07`: The system uses identity mechanisms from Identity Service per the IAM baseline; the System owner must verify all admin accounts fall within policy scope, service identities hold task-scoped permissions, and exceptions are tracked.
 
-Bằng chứng có thể chia:
+Evidence can be split:
 
-- **Nền tảng cung cấp:** Policy, cấu hình, báo cáo vận hành, kết quả kiểm thử của Identity Service.
-- **Hệ thống cung cấp:** Danh sách identity thực tế đang dùng, mapping quyền, test tích hợp và bằng chứng không có đường bypass.
+- **Platform provides:** Policies, configs, operational reports, and test results of Identity Service.
+- **System provides:** List of active identities used, permission mappings, integration tests, and proof of no bypass paths.
 
-**Giới hạn hiệu lực:** Bằng chứng chung chỉ có giá trị khi **đúng dịch vụ, phiên bản, thời hạn và phạm vi sử dụng**. Nếu nền tảng đổi chính sách hoặc thành phần phụ thuộc thay đổi, hệ thống cần đánh giá lại.
+**Validity limits:** Shared evidence holds only when **matching the exact service, version, period, and usage scope**. If platform policies or dependent components change, the system needs reassessment.
 
-## 9. Quản trị chuẩn: trách nhiệm, phê duyệt và ngoại lệ
+## 9. Standard governance: accountability, approvals, and exceptions
 
-### 9.1. Ai làm gì?
+### 9.1. Who does what?
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 |---|---|
-| **Policy/standard owner cấp tổ chức** | Duy trì quy định chung, baseline, cơ chế phê duyệt và rà soát |
-| **Business/data owner** | Xác định mục tiêu, phân loại, mức ảnh hưởng và nghĩa vụ đối với dữ liệu |
-| **System owner** | Xác định scope, điều phối các điều khoản và chịu trách nhiệm về trạng thái quản trị/bằng chứng của hệ thống |
-| **Security architect / GRC** | Hỗ trợ chọn yêu cầu theo rủi ro, chất vấn sự phù hợp và đánh giá ngoại lệ |
-| **Control owner** | Thiết kế, triển khai, vận hành và cung cấp bằng chứng cho một control |
-| **Risk owner** | Quản lý một rủi ro cụ thể, quyết định xử lý hoặc chuyển cấp khi vượt thẩm quyền |
-| **Action owner** | Sửa một phát hiện theo tiêu chí và hạn được giao |
-| **Security assurance / QA** | Xác minh/đánh giá theo phạm vi, lập findings và kiểm tra lại |
-| **Internal audit** | Đánh giá độc lập theo phạm vi được giao, không tự chịu trách nhiệm triển khai |
-| **Người chấp nhận rủi ro có thẩm quyền** | Phê duyệt giữ rủi ro còn lại trong giới hạn ủy quyền và điều kiện xác định |
+| **Organizational policy/standard owner** | Maintain general rules, baselines, approval workflows, and reviews |
+| **Business/data owner** | Define objectives, classification, impact levels, and data obligations |
+| **System owner** | Define scope, coordinate clauses, and own system governance/evidence state |
+| **Security architect / GRC** | Help choose risk-based requirements, challenge suitability, and assess exceptions |
+| **Control owner** | Design, implement, operate, and provide evidence for a control |
+| **Risk owner** | Manage a specific risk, decide treatment, or escalate when exceeding authority |
+| **Action owner** | Remediate a finding per assigned criteria and deadline |
+| **Security assurance / QA** | Verify/assess within scope, log findings, and retest |
+| **Internal audit** | Independently assess within assigned scope without owning implementation |
+| **Authorized risk acceptor** | Approve retaining residual risk within delegated limits and defined conditions |
 
-Một người có thể kiêm vai trò trong tổ chức nhỏ, nhưng **thẩm quyền chấp nhận ngoại lệ** và **tính độc lập của đánh giá** không được tự suy ra từ tên chức danh.
+One person may wear multiple hats in small organizations, yet **exception approval authority** and **assessment independence** must not be inferred solely from job titles.
 
-### 9.2. RACI minh họa
+### 9.2. Illustrative RACI
 
-RACI: **R** = Responsible (thực hiện), **A** = Accountable (chịu trách nhiệm cuối cùng cho hoạt động), **C** = Consulted (tham vấn), **I** = Informed (được thông báo).
+RACI: **R** = Responsible (executes), **A** = Accountable (ultimately accountable for the activity), **C** = Consulted, **I** = Informed.
 
-| Hoạt động | System owner | Control/engineering owner | Security/GRC | Risk owner | Cấp duyệt |
+| Activity | System owner | Control/engineering owner | Security/GRC | Risk owner | Approver |
 |---|---|---|---|---|---|
-| Định nghĩa phạm vi hệ thống và bản tiêu chuẩn áp dụng | **A/R** | R | C | C | I |
-| Chọn kiểm soát theo threat model và policy | **A** | R | R/C | C | I |
-| Triển khai/cấu hình kiểm soát | A | **R** | C | I | I |
-| Tổ chức thu thập bằng chứng | **A/R** | R | C | I | I |
-| Đánh giá rủi ro của finding | C | C | R/C | **A/R** | I |
-| Quyết định chấp nhận ngoại lệ vượt ủy quyền | R | C | C | R | **A** |
-| Xác nhận một đợt đánh giá độc lập đạt phạm vi | C | C | **A/R** | I | I |
+| Define system scope and applicable standard version | **A/R** | R | C | C | I |
+| Select controls per threat model and policy | **A** | R | R/C | C | I |
+| Implement/configure controls | A | **R** | C | I | I |
+| Organize evidence collection | **A/R** | R | C | I | I |
+| Assess finding risk | C | C | R/C | **A/R** | I |
+| Decide exception exceeding delegation | R | C | C | R | **A** |
+| Confirm an independent assessment meets scope | C | C | **A/R** | I | I |
 
-Ma trận là ví dụ tổ chức công việc, không phải phân quyền cố định. Đối với từng hoạt động cần có **một đầu mối A thực sự có quyền**, không ép System owner phê duyệt rủi ro mà họ không được ủy quyền.
+This matrix is a work-organization example, not fixed delegation. Each activity needs **one single A who actually holds authority**, rather than forcing a System owner to approve risks outside their delegation.
 
-### 9.3. Ngoại lệ phải có vòng đời
+### 9.3. Exceptions must have a lifecycle
 
-Khi một hệ thống legacy không thể thực hiện đầy đủ chuẩn, hồ sơ ngoại lệ cần:
+When a legacy system cannot fully implement the standard, the exception record needs:
 
-1. **Requirement ID, hệ thống, component, môi trường và data flow** không đạt.
-2. **Nguyên nhân và bằng chứng** cho thấy không đáp ứng; không dùng mô tả chung “không khả thi”.
-3. **Rủi ro còn lại:** sự kiện, khả năng, tác động, độ bất định và đối tượng chịu ảnh hưởng.
-4. **Lựa chọn thay thế:** nâng cấp, tắt đường cũ, giới hạn scope, kiểm soát bù trừ, chuyển vendor.
-5. **Kế hoạch xử lý:** action owner, mốc khắc phục, nguồn lực và tiêu chí retest.
-6. **Quyết định đúng thẩm quyền:** ai phê duyệt, trong điều kiện nào, thời hạn hiệu lực.
-7. **Trigger đánh giá lại:** sự cố, khai thác mới, thay đổi dữ liệu, expiry hoặc thay đổi thiết kế.
-8. **Bằng chứng kiểm soát bù trừ:** logging, phân đoạn, hạn chế quyền, đối soát hoặc cơ chế phòng ngừa khác.
+1. Unmet **Requirement ID, system, component, environment, and data flow**.
+2. **Root cause and evidence** demonstrating non-compliance; avoid generic statements like "infeasible."
+3. **Residual risk:** event, likelihood, impact, uncertainty, and affected subjects.
+4. **Alternatives:** upgrade, disable legacy path, narrow scope, compensating controls, migrate vendor.
+5. **Remediation plan:** action owner, milestones, resources, and retest criteria.
+6. **Authorized decision:** who approved, under what conditions, expiration date.
+7. **Reassessment triggers:** incident, new exploit, data change, expiry, or design change.
+8. **Compensating control evidence:** logging, segmentation, restricted permissions, reconciliation, or other preventive mechanisms.
 
-**Không được đánh dấu “compliant” vì ngoại lệ đã được ký.** Có thể dùng các trạng thái khác nhau như *Noncompliant—Accepted exception* và *Noncompliant—Remediation in progress* để giữ nguyên sự thật kỹ thuật.
+**Never mark "compliant" just because an exception was signed.** Use distinct statuses like *Noncompliant—Accepted exception* and *Noncompliant—Remediation in progress* to preserve technical truth.
 
-## 10. Kiểm tra trước release và theo dõi trong vận hành
+## 10. Pre-release checks and operational monitoring
 
-Chuẩn có hiệu lực khi được đưa vào **chuỗi thay đổi và giám sát thường xuyên**, không chỉ khi đến kỳ audit.
+A standard stays effective when embedded in the **change and ongoing monitoring pipeline**, not just during audit season.
 
-### 10.1. Kiểm tra ở những thời điểm khác nhau
+### 10.1. Checks at different stages
 
-| Thời điểm | Việc cần thực hiện | Đầu ra |
+| Stage | Activities required | Output |
 |---|---|---|
-| **Khởi tạo/mua hệ thống** | Xác định scope, dữ liệu, baseline và chủ sở hữu | System-specific standard ban đầu |
-| **Thiết kế kiến trúc** | Threat modeling, chọn controls, phân chia trách nhiệm | DFD, risk mapping, control matrix |
-| **Phát triển** | Kiểm tra code, cấu hình, dependency, unit/integration security tests | PR review, test result, scan findings |
-| **Trước release** | Đối chiếu bắt buộc áp dụng, kết quả test và ngoại lệ | Release security evidence package |
-| **Triển khai** | Xác minh đúng artifact/config/environment | Build digest, deployment/change record |
-| **Vận hành** | Giám sát drift, phân quyền, lỗ hổng, backup, audit logs | Dashboards, access reviews, alerts |
-| **Sau sự cố/finding** | Đánh giá lại kịch bản, kiểm soát và giả định | Risk update, remediation, retest |
-| **Thay đổi lớn/ngừng hệ thống** | Rà soát scope, phụ thuộc, retention, quyền và bằng chứng | Standard revision, decommission evidence |
+| **System initiation/acquisition** | Define scope, data, baselines, and owners | Initial system-specific standard |
+| **Architecture design** | Threat modeling, control selection, responsibility split | DFD, risk mapping, control matrix |
+| **Development** | Code, config, dependency checks; unit/integration security tests | PR reviews, test results, scan findings |
+| **Pre-release** | Reconcile mandatory applicability, test results, and exceptions | Release security evidence package |
+| **Deployment** | Verify exact artifact/config/environment | Build digest, deployment/change record |
+| **Operations** | Monitor drift, permissions, vulnerabilities, backups, audit logs | Dashboards, access reviews, alerts |
+| **Post-incident/finding** | Reassess scenarios, controls, and assumptions | Risk updates, remediation, retests |
+| **Major change/decommission** | Review scope, dependencies, retention, permissions, and evidence | Standard revision, decommission evidence |
 
-### 10.2. Chuyển các yêu cầu thành kiểm tra tự động khi phù hợp
+### 10.2. Turning requirements into automated checks where appropriate
 
-Có thể dùng pipeline/IaC policy checks để:
+Pipeline/IaC policy checks can:
 
-- Từ chối một cấu hình object storage công khai khi bucket chứa dữ liệu nhạy cảm, theo chính sách đã định.
-- Phát hiện service account được cấp quyền quá rộng.
-- Kiểm tra các điều kiện bắt buộc đối với artifact, phiên bản image hoặc thay đổi production.
-- Đối chiếu secrets không được đưa vào mã nguồn, container image hoặc log.
-- Liên kết test kết quả phân quyền/API vào release gate.
-- Phát hiện thay đổi cấu hình thực tế so với baseline đã được phê duyệt.
+- Reject a public object storage configuration when the bucket holds sensitive data, per defined policy.
+- Detect service accounts granted overly broad privileges.
+- Enforce mandatory conditions on artifacts, image versions, or production changes.
+- Verify secrets are absent from source code, container images, or logs.
+- Tie authorization/API test results to release gates.
+- Detect actual configuration changes relative to approved baselines.
 
-Tuy nhiên, **không phải điều khoản nào cũng phù hợp cho một linter**. Tính đúng đắn của nghiệp vụ (chẳng hạn mỗi lần duyệt chỉ chi đúng người) cần **test hành vi, integration test, đối soát và đánh giá hệ thống thực tế**. Scanner không thay thế phân tích rủi ro hoặc assurance chuyên môn.
+However, **not every clause fits a linter**. Business correctness (e.g., each approval pays only the rightful recipient) requires **behavioral tests, integration tests, reconciliation, and assessment of the real system**. Scanners do not replace risk analysis or expert assurance.
 
-### 10.3. Mô hình trạng thái đánh giá
+### 10.3. Assessment status model
 
-Nên theo dõi từng requirement ID theo những trạng thái có nghĩa rõ:
+Track each requirement ID using clear, meaningful statuses:
 
-| Trạng thái minh họa | Điều kiện |
+| Illustrative status | Condition |
 |---|---|
-| **NOT_ASSESSED** | Chưa có kết quả phù hợp với kỳ/bản triển khai đang đánh giá |
-| **PASS** | Có bằng chứng mới, đúng scope và đáp ứng tiêu chí |
-| **FAIL** | Có bằng chứng cho thấy không đạt |
-| **IN_PROGRESS** | Đang sửa hoặc chờ retest; chưa đủ điều kiện PASS |
-| **EXCEPTION_ACTIVE** | Chưa đáp ứng nhưng được phê duyệt ngoại lệ có điều kiện/thời hạn |
-| **NOT_APPLICABLE** | Có căn cứ/duyệt rằng yêu cầu không áp dụng cho scope hiện tại |
-| **EXPIRED_EVIDENCE** | Kết quả cũ không còn đủ tin cậy sau thay đổi/kỳ đánh giá |
+| **NOT_ASSESSED** | No result matching the evaluated period/deployment |
+| **PASS** | Fresh, in-scope evidence satisfies criteria |
+| **FAIL** | Evidence shows non-compliance |
+| **IN_PROGRESS** | Fixing or awaiting retest; not eligible for PASS |
+| **EXCEPTION_ACTIVE** | Unmet yet covered by conditional/time-bound approved exception |
+| **NOT_APPLICABLE** | Justified/approved that requirement does not apply to current scope |
+| **EXPIRED_EVIDENCE** | Prior results no longer reliable after changes/assessment window |
 
-Một sản phẩm có thể hiển thị tên trạng thái khác; điều cốt yếu là **không biến “chưa đánh giá” thành “đã đạt” và không che giấu các ngoại lệ**.
+A product may display different status names; the essence is **never converting "unassessed" into "passed" and never hiding exceptions**.
 
-### 10.4. Tính tỷ lệ tuân thủ không gây hiểu nhầm
+### 10.4. Calculating compliance rates without misleading
 
-Ví dụ giả định: Một chuẩn có **20 điều khoản áp dụng** cho production; 14 điều khoản có bằng chứng PASS, 3 FAIL, 2 có ngoại lệ còn hiệu lực và 1 chưa được đánh giá. Khi chỉ đo *tỷ lệ PASS có chứng cứ* trên tất cả điều khoản áp dụng:
+Hypothetical example: A standard has **20 applicable clauses** for production; 14 have PASS evidence, 3 FAIL, 2 have active exceptions, and 1 is unassessed. Measuring *evidence-backed PASS rate* across all applicable clauses:
 
 ```text
 Evidence-backed PASS rate = 14 / 20 = 70%
 ```
 
-Không được ghi “80% đạt” bằng cách cộng hai ngoại lệ như thể đã đạt kỹ thuật. Có thể báo cáo **riêng** ngoại lệ được quản trị và độ bao phủ đánh giá. Nếu số điều khoản *NOT_APPLICABLE* bị loại khỏi mẫu số, phải công bố **tiêu chí loại trừ và bằng chứng**.
+Do not report "80% compliant" by adding the two exceptions as if technically met. Report governed exceptions and assessment coverage **separately**. If *NOT_APPLICABLE* items are excluded from the denominator, disclose **exclusion criteria and evidence**.
 
-Tỷ lệ PASS cũng không thể thay thế đánh giá **mức nghiêm trọng của điều khoản thất bại**: một lỗi truy cập trái tenant có thể đáng xử lý hơn nhiều PASS ở những kiểm soát ít quan trọng.
+The PASS rate also cannot replace evaluating **severity of failed clauses**: one cross-tenant access flaw may outweigh passing many low-impact controls.
 
-## 11. Tình huống: chuẩn API chung không bao phủ đường xuất dữ liệu cũ
+## 11. Scenario: General API standard misses legacy export path
 
-Một công ty triển khai **Partner Invoice API** với các thành phần: API v2, worker xuất CSV, object storage và một đường batch legacy. Chuẩn chung dành cho API yêu cầu TLS, authentication và logging. Sau một đợt kiểm thử, team phát hành báo cáo “hệ thống đạt chuẩn API”.
+A company operates **Partner Invoice API** with: API v2, CSV export worker, object storage, and a legacy batch path. The shared API standard requires TLS, authentication, and logging. After testing, the release team reports "system passes API standard."
 
-Đợt đánh giá bảo đảm tiếp theo phát hiện:
+The follow-up assurance assessment finds:
 
-- API v2 kiểm tra quyền theo tenant, nhưng **endpoint v1 cũ** chỉ kiểm tra người dùng đã đăng nhập.
-- Worker tạo **CSV nhiều hóa đơn**, rồi lưu trong object storage có URL tải tồn tại lâu và không kiểm tra lại tenant khi tải.
-- Dữ liệu nhạy cảm được mã hóa trong DB chính, nhưng **đường xuất báo cáo** chưa có bằng chứng phân quyền phù hợp.
-- Pipeline có kết quả scan source, nhưng **chưa liên kết kết quả với artifact đang chạy** và feature flag hiện tại.
+- API v2 checks tenant permissions, yet **legacy v1 endpoints** check only whether the user is logged in.
+- The worker creates **multi-invoice CSVs**, storing them in object storage with long-lived download URLs and no tenant re-check on download.
+- Sensitive data is encrypted in the main DB, yet the **report export path** lacks appropriate authorization evidence.
+- The pipeline has source scan results, yet **fails to link results to the running artifact** and current feature flags.
 
-### 11.1. Vì sao báo cáo ban đầu chưa đủ?
+### 11.1. Why was the initial report insufficient?
 
-Baseline API chung chủ yếu có **kiểm soát ở lớp giao tiếp/ứng dụng**; nó chưa quy định đầy đủ **điều kiện phân quyền cho dữ liệu hóa đơn của hệ thống cụ thể**. Kể cả khi tất cả mục baseline chung đạt, một đường nghiệp vụ vẫn có thể gây lộ dữ liệu.
+The shared API baseline primarily held **transport/application-layer controls**; it did not fully prescribe **invoice-data authorization conditions for this specific system**. Even when every shared baseline item passes, a business path can still leak data.
 
-Điều này thể hiện ba khoảng trống:
+This reveals three gaps:
 
-1. **Khoảng trống lựa chọn yêu cầu:** Chưa bổ sung điều khoản kiểm tra quyền theo tenant và toàn bộ đường xuất.
-2. **Khoảng trống phạm vi:** Đã bỏ sót API v1, object storage và download flow.
-3. **Khoảng trống bằng chứng:** Test/scan không được liên kết đầy đủ với bản triển khai production và feature flag.
+1. **Requirement selection gap:** Failed to add tenant authorization clauses covering all export paths.
+2. **Scope gap:** Omitted API v1, object storage, and the download flow.
+3. **Evidence gap:** Tests/scans were not properly linked to the production deployment and feature flags.
 
-### 11.2. Điều khoản chuẩn được bổ sung
+### 11.2. Added system-specific clauses
 
-| ID | Điều khoản theo hệ thống | Cách xác minh |
+| ID | System-specific clause | Verification method |
 |---|---|---|
-| `SYS-INV-AUTHZ-01` | Mọi đường đọc/xuất hóa đơn phải kiểm tra quyền theo tenant và đối tượng | Test chéo tenant trên v1/v2, batch, export và download |
-| `SYS-INV-EXPORT-08` | File xuất phải có quyền truy cập và retention theo phân loại dữ liệu | Test link hết hạn, tải trái quyền, IAM/storage review |
-| `SYS-INV-DEPLOY-04` | Kết quả scan và phê duyệt phải gắn với artifact/config đang chạy | Build/deploy identity, digest, feature-flag snapshot |
-| `SYS-INV-AUDIT-05` | Export và truy cập bị từ chối phải được ghi sự kiện theo yêu cầu | Log mẫu, test gửi log, thử cảnh báo khi pipeline mất log |
+| `SYS-INV-AUTHZ-01` | All invoice read/export paths must check tenant and object permissions | Cross-tenant tests on v1/v2, batch, export, and download |
+| `SYS-INV-EXPORT-08` | Exported files must enforce access controls and retention per data classification | Expired-link tests, unauthorized downloads, IAM/storage reviews |
+| `SYS-INV-DEPLOY-04` | Scan results and approvals must bind to running artifact/config | Build/deploy identity, digest, feature-flag snapshot |
+| `SYS-INV-AUDIT-05` | Exports and denied accesses must log required events | Sample logs, log emission tests, log-pipeline-loss alert tests |
 
-### 11.3. Phân công và xử lý
+### 11.3. Assignment and handling
 
-**System owner** rà soát scope và theo dõi mức đáp ứng; **business/data owner** nêu hậu quả nếu lộ hóa đơn; **control owner** của API/worker/storage sửa điểm yếu và cung cấp bằng chứng; **risk owner** đánh giá và quyết định xử lý hoặc chuyển cấp. Bộ phận security assurance kiểm thử lại theo phạm vi xác định và ghi rõ điều còn chưa bao phủ.
+The **System owner** reviews scope and tracks fulfillment; **business/data owner** states impact of invoice exposure; **control owners** for API/worker/storage remediate weaknesses and provide evidence; **risk owner** evaluates and decides treatment or escalation. Security assurance retests within defined scope and states remaining uncovered areas.
 
-Nếu không thể sửa v1 ngay, nhóm phải cân nhắc **đóng endpoint, hạn chế truy cập, giảm phạm vi dữ liệu hoặc ngoại lệ có thời hạn được phê duyệt đúng quyền**. Việc ghi “v1 legacy” không tự tạo quyền bỏ qua kiểm soát phân quyền bắt buộc.
+If v1 cannot be fixed immediately, the team must consider **disabling the endpoint, restricting access, reducing data scope, or a time-bound exception approved by proper authority**. Writing "legacy v1" does not grant permission to bypass mandatory authorization controls.
 
-### 11.4. Một kết luận assurance có trách nhiệm
+### 11.4. A responsible assurance conclusion
 
-> **Claim:** API v2 đáp ứng điều khoản phân quyền theo tenant đối với các tuyến và vai trò đã được kiểm thử trên bản triển khai được xác định.
+> **Claim:** API v2 meets tenant authorization clauses for the tested routes and roles on the specified deployment.
 >
-> **Evidence:** Test âm cross-tenant, review policy, định danh build và xác nhận cấu hình.
+> **Evidence:** Negative cross-tenant tests, policy reviews, build identifier, and config confirmation.
 >
-> **Limitation:** Chưa thể kết luận toàn bộ Partner Invoice System đạt chuẩn cho truy cập dữ liệu vì đường v1 và export/download vẫn có findings đang xử lý.
+> **Limitation:** Cannot conclude the entire Partner Invoice System complies for data access because v1 paths and export/download still have open findings under remediation.
 >
-> **Follow-up:** Risk owner quản lý quyết định còn lại; các control owners khắc phục; assurance thực hiện retest và cập nhật phạm vi kết luận.
+> **Follow-up:** Risk owner manages remaining decisions; control owners remediate; assurance performs retests and updates conclusion scope.
 
-Một kết luận có giới hạn rõ **giá trị hơn** dấu “PASS” chung chung không được bằng chứng hỗ trợ.
+A conclusion with clear limitations is **far more valuable** than a generic "PASS" unsupported by evidence.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Vì sao gây rủi ro | Cách cải thiện |
+| Mistake | Why it creates risk | Improvement |
 |---|---|---|
-| Sao chép nguyên checklist chung cho mọi hệ thống | Bỏ sót bất biến nghiệp vụ và đường dữ liệu đặc thù | Bổ sung yêu cầu từ threat model và business objectives |
-| Viết câu “bảo mật tốt”, “mã hóa mạnh” | Không có tiêu chí đạt/trượt | Nêu scope, hành vi, phương pháp xác minh và baseline được duyệt |
-| Đồng nhất policy, standard và implementation | Không biết đang đánh giá tài liệu hay kiểm soát chạy thực tế | Tách lớp tài liệu và liên kết evidence |
-| Không ghi phiên bản/tenant/environment | Dùng test staging kết luận cho production | Gắn kết quả với build/config, môi trường và đường xử lý |
-| Mặc định control do cloud cung cấp bao phủ mọi thứ | Phần ứng dụng/khách hàng có thể chưa được kiểm tra | Quản lý inherited controls và consumer-side verification |
-| Đánh dấu PASS vì đã merge code | Chưa có kiểm chứng trong bản chạy | Test, deploy verification, monitoring và retest |
-| Dùng scan như bằng chứng toàn bộ tính đúng đắn | Scanner không kiểm tra mọi bất biến nghiệp vụ | Kết hợp unit/integration/security test và đánh giá chuyên môn |
-| Đánh dấu ngoại lệ thành tuân thủ | Che giấu tình trạng chưa đạt và rủi ro còn lại | Báo cáo trạng thái ngoại lệ riêng, hạn và thẩm quyền |
-| Bỏ qua phần NOT_APPLICABLE | Dễ loại nhầm kiểm soát cần áp dụng | Ghi lý do và duyệt, xem lại khi phạm vi thay đổi |
-| Chỉ báo tỷ lệ PASS không tính mức quan trọng | Nhiều PASS không bù được một lỗi nghiêm trọng | Phân theo mức độ rủi ro, kiểm soát trọng yếu và độ phủ |
-| Không cập nhật chuẩn khi phát hành hoặc thêm vendor | Yêu cầu không còn khớp hiện trạng | Thiết lập review trigger trong change/incident workflow |
-| Không có control owner và đầu mối khắc phục | Không ai cung cấp bằng chứng hoặc xử lý finding | Gán system/risk/control/action owner và cơ chế chuyển cấp |
+| Copying a general checklist verbatim for every system | Misses business invariants and system-specific data paths | Add requirements from threat models and business objectives |
+| Writing "good security", "strong encryption" | No pass/fail criteria | State scope, behavior, verification method, and approved baseline |
+| Conflating policy, standard, and implementation | Unclear whether reviewing documents or live controls | Separate document layers and link evidence |
+| Omitting version/tenant/environment | Using staging tests to conclude for production | Tie results to build/config, environment, and processing paths |
+| Assuming cloud-provided controls cover everything | App/customer responsibilities may go unverified | Manage inherited controls and consumer-side verification |
+| Marking PASS because code merged | Unverified in the running build | Testing, deploy verification, monitoring, and retesting |
+| Using scans as proof of total correctness | Scanners miss business invariants | Combine unit/integration/security tests and expert assessment |
+| Marking exceptions as compliant | Conceals unmet state and residual risk | Report exception status separately with expiry and authority |
+| Skipping NOT_APPLICABLE reviews | Easy to mis-exclude needed controls | Record rationale and approval; revisit when scope changes |
+| Reporting PASS rates without criticality | Many passes do not offset one critical flaw | Segment by risk level, critical controls, and coverage |
+| Failing to update standards on releases or new vendors | Requirements diverge from reality | Establish review triggers in change/incident workflows |
+| Lacking control owners and remediation leads | Nobody supplies evidence or fixes findings | Assign system/risk/control/action owners and escalation paths |
 
-## 13. Bài tập thực hành
+## 13. Practical exercises
 
-### Bài tập 1 — Chuyển từ policy chung sang chuẩn riêng
+### Exercise 1 — Translating general policy into a specific standard
 
-Một hệ thống **HR Payroll Service** lưu bảng lương, nhận dữ liệu chấm công, gửi file thanh toán cho ngân hàng và có báo cáo cho phòng nhân sự. Chính sách tổ chức nêu “Dữ liệu nhạy cảm phải được kiểm soát quyền và được bảo vệ trong lưu trữ, truyền tải”.
+An **HR Payroll Service** stores salary tables, receives attendance data, sends payment files to banks, and serves HR reports. Corporate policy states "Sensitive data must have access controls and protection at rest and in transit."
 
-**Yêu cầu:** Viết ít nhất **sáu điều khoản system-specific** có ID, scope, tiêu chí đạt, control owner và bằng chứng. Cần bao phủ phân quyền bảng lương, kênh gửi dữ liệu, file xuất, quyền ngân hàng, logging, khôi phục hoặc thay đổi quy trình duyệt.
+**Requirement:** Write at least **six system-specific clauses** with ID, scope, pass criteria, control owner, and evidence. Cover salary-table authorization, data ingest channels, export files, bank credentials, logging, recovery, or approval workflow changes.
 
-**Gợi ý:** Phải phân biệt quyền của HR xem lương, quyền của kế toán xuất báo cáo, tài khoản dịch vụ gửi ngân hàng và quyền thay đổi kết quả chi trả. Không thể dùng một tiêu chí “đã đăng nhập” cho toàn bộ.
+**Hint:** Distinguish HR's right to view salaries, accounting's right to export reports, the service account sending to the bank, and permissions to alter payout results. A single "logged in" criterion cannot apply to all.
 
-### Bài tập 2 — Phân tích inherited control
+### Exercise 2 — Analyzing inherited controls
 
-Order API sử dụng nền tảng Identity chung có MFA, hệ thống logging dùng chung và database managed có encryption at rest.
+Order API uses a shared Identity platform with MFA, shared logging, and a managed database with encryption at rest.
 
-**Yêu cầu:** Lập bảng gồm **Control kế thừa – Owner phía nền tảng – Điều hệ thống còn phải kiểm chứng – Bằng chứng cần thu – Giới hạn kết luận**. Đề xuất một phép thử âm để chứng minh ứng dụng không dùng sai hoặc bypass kiểm soát Identity.
+**Requirement:** Build a table with **Inherited control – Platform owner – What the system must still verify – Evidence to collect – Conclusion limitations**. Propose one negative test proving the app does not misuse or bypass Identity controls.
 
-**Gợi ý:** Bằng chứng MFA của Identity không chứng minh object-level authorization của Order API.
+**Hint:** Identity MFA evidence does not prove Order API's object-level authorization.
 
-### Bài tập 3 — Đánh giá ngoại lệ
+### Exercise 3 — Assessing an exception
 
-API v1 cần hoạt động thêm hai tháng nhưng không thực hiện được kiểm tra quyền theo tenant. System owner đề nghị “đánh dấu compliant vì có ticket sửa trong sprint sau”. Hệ thống xử lý dữ liệu khách hàng nhạy cảm.
+API v1 must stay live for two more months without tenant-level authorization. The System owner suggests "marking compliant since a fix ticket is planned for next sprint." The system handles sensitive customer data.
 
-**Yêu cầu:** Xác định trạng thái chính xác, người cần ra quyết định, rủi ro còn lại, những lựa chọn xử lý ngay và những điều kiện bắt buộc để một ngoại lệ có thời hạn có thể được xem xét.
+**Requirement:** Determine the accurate status, required decision-maker, residual risk, immediate mitigation options, and mandatory conditions before considering a time-bound exception.
 
-**Gợi ý:** Ticket theo kế hoạch **không phải bằng chứng kiểm soát đã hiệu quả**; rủi ro phải được đánh giá và chuyển cấp đúng phạm vi thẩm quyền.
+**Hint:** A planned ticket **is not evidence of an effective control**; risk must be assessed and escalated within proper authority.
 
-### Bài tập 4 — Kiểm chứng kết luận assurance
+### Exercise 4 — Verifying an assurance conclusion
 
-Một bản báo cáo ghi “100% hệ thống đạt chuẩn” dựa trên scan TLS và dependency của API v2. Production còn một batch worker, object storage và một luồng khôi phục DB không có trong scan.
+A report claims "100% system complies with standard" based on TLS and dependency scans of API v2. Production also runs a batch worker, object storage, and a DB recovery flow excluded from the scan.
 
-**Yêu cầu:** Viết lại **claim đúng phạm vi**, chỉ ra ba nguồn bằng chứng còn thiếu, đề xuất test/kiểm tra bổ sung và cách điều chỉnh mẫu số của báo cáo tuân thủ.
+**Requirement:** Rewrite the **properly scoped claim**, identify three missing evidence sources, propose additional tests/checks, and explain how to adjust the compliance report's denominator.
 
-**Gợi ý:** Phải biết **tổng số điều khoản áp dụng cho toàn hệ thống**, phần đã có bằng chứng PASS, ngoại lệ và phần chưa được đánh giá. Không được tự coi thành phần chưa scan là đã đạt.
+**Hint:** Know the **total number of applicable clauses for the whole system**, those with PASS evidence, exceptions, and unassessed parts. Never assume unscanned components passed.
 
-## 14. Checklist trước khi ban hành hoặc xác nhận đạt chuẩn
+## 14. Pre-issuance or compliance confirmation checklist
 
-- **Phạm vi:** System ID, chủ sở hữu, data flows, môi trường, bản triển khai, API cũ và phụ thuộc đã rõ chưa?
-- **Nguồn yêu cầu:** Có truy vết policy, baseline dùng chung, phân loại dữ liệu, nghĩa vụ và threat model không?
-- **Tùy biến:** Các rủi ro/bất biến đặc thù hệ thống đã được chuyển thành điều khoản riêng chưa?
-- **Đo lường:** Mỗi điều khoản có ID, tiêu chí đạt/trượt, owner và cách kiểm tra phù hợp không?
-- **Kế thừa:** Với shared controls, có biết bên cung cấp chứng minh gì và phía hệ thống còn phải xác minh gì?
-- **Triển khai:** Điều khoản có map tới security controls và đúng thành phần/phiên bản đang chạy không?
-- **Kiểm chứng:** Đã có test âm, test nghiệp vụ, kiểm tra cấu hình và bằng chứng vận hành theo loại kiểm soát chưa?
-- **Giới hạn:** Có biết những đường, tenant, vùng, bản sao, vendor hoặc dữ liệu còn ngoài scope không?
-- **Ngoại lệ:** Có phân biệt FAIL, IN_PROGRESS, EXCEPTION_ACTIVE và NOT_APPLICABLE có căn cứ không?
-- **Rủi ro:** Risk owner có thấy findings, đánh giá phần rủi ro còn lại và chuyển cấp đúng thẩm quyền không?
-- **Audit:** Có thể đi từ mục tiêu → requirement ID → control owner → test/audit → evidence → finding/remediation/retest không?
-- **Liên tục:** Release, incident, IAM/config drift, thay vendor hoặc thay dữ liệu có kích hoạt đánh giá lại không?
+- **Scope:** Are System ID, owners, data flows, environments, deployments, legacy APIs, and dependencies clear?
+- **Requirement sources:** Is there traceability to policies, shared baselines, data classification, obligations, and threat models?
+- **Customization:** Have system-specific risks/invariants been converted into dedicated clauses?
+- **Measurability:** Does every clause have an ID, pass/fail criteria, owner, and appropriate verification method?
+- **Inheritance:** For shared controls, is it clear what the provider proves vs. what the system must verify?
+- **Implementation:** Do clauses map to security controls and the exact running components/versions?
+- **Verification:** Are negative tests, business tests, configuration checks, and operational evidence aligned with control types?
+- **Limitations:** Are out-of-scope paths, tenants, regions, copies, vendors, or data known?
+- **Exceptions:** Are FAIL, IN_PROGRESS, EXCEPTION_ACTIVE, and justified NOT_APPLICABLE properly separated?
+- **Risk:** Do risk owners see findings, assess residual risk, and escalate under proper authority?
+- **Auditing:** Can one trace objective → requirement ID → control owner → test/audit → evidence → finding/remediation/retest?
+- **Continuity:** Do releases, incidents, IAM/config drift, vendor changes, or data changes trigger reassessment?
 
-**Ghi nhớ:** **Chuẩn bảo mật theo hệ thống** không phải bản sao của checklist hay bằng chứng rằng hệ thống an toàn tuyệt đối. Nó là **bộ yêu cầu có trách nhiệm, phạm vi và tiêu chí kiểm chứng cụ thể**, được rút ra từ mục tiêu, chính sách và rủi ro của chính hệ thống. Trong security assurance, giá trị của chuẩn chỉ được chứng minh khi **security controls đang hoạt động, bằng chứng đúng phạm vi và các khoảng trống được quản lý đến khi khắc phục hoặc quyết định hợp lệ**.
+**Remember:** A **system-specific security standard** is neither a copied checklist nor proof of absolute security. It is a **concrete set of accountable, scoped, and verifiable requirements** derived from the system's own objectives, policies, and risks. In security assurance, a standard's value is proven only when **security controls operate, evidence matches scope, and gaps are managed through remediation or valid governance decisions**.

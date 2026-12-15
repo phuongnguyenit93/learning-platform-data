@@ -1,45 +1,45 @@
-# Least privilege runtime: thiết kế quyền tối thiểu khi ứng dụng thực thi
+# Least privilege runtime: designing minimal privileges for executing applications
 
-> **Chương:** Architecture  
-> **Bài học:** Least privilege runtime  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi; liên hệ SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh.
+> **Chapter:** Architecture  
+> **Lesson:** Least privilege runtime  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — studying injection when untrusted data is interpreted as commands, queries, or executable syntax; covering SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection alongside parameterization, output encoding, testing, and context-aware defenses.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Phân biệt phòng ngừa injection ở **source/sink** với **least privilege tại runtime** để giảm phạm vi thiệt hại khi một lớp phòng vệ bị vượt qua.
-2. Xác định quyền thực sự của **process, user/group, container, pod, service account, cloud workload, database role, network identity và tool executor**.
-3. Thiết kế **permission matrix** theo nhiệm vụ, tài nguyên, hành động, thời hạn và môi trường, thay vì cấp quyền rộng cho cả một service.
-4. Giải thích cách Linux capabilities, namespaces, seccomp, AppArmor/SELinux, no-new-privileges và filesystem permissions phối hợp.
-5. Rà soát Docker/Kubernetes security contexts, RBAC, service-account tokens, mounts, secrets, network policies và resource limits.
-6. Giới hạn các quyền DB, stored procedures, SQL grants, RLS, tenant scoping và session state trong connection pools.
-7. Thiết kế **egress deny-by-default** và outbound URL controls để giảm rủi ro SSRF, XML external resource access và công cụ có kết nối mạng.
-8. Phân biệt host privilege, cloud IAM, application authorization và capability giới hạn theo **một request/operation**.
-9. Viết unit/integration/negative tests chứng minh một principal không thể thực hiện tác vụ ngoài quyền, kể cả ở nhánh lỗi, retry và worker.
-10. Lập kế hoạch triển khai, quan sát, kiểm toán và xử lý sự cố mà không “khôi phục tính sẵn sàng” bằng cách nới quyền nguy hiểm.
+1. Distinguish **source/sink** injection prevention from **runtime least privilege** to shrink damage when one defense layer is bypassed.
+2. Identify the actual privileges of **processes, users/groups, containers, pods, service accounts, cloud workloads, database roles, network identities, and tool executors**.
+3. Design a **permission matrix** by task, resource, action, duration, and environment instead of granting broad permissions to an entire service.
+4. Explain how Linux capabilities, namespaces, seccomp, AppArmor/SELinux, `no-new-privileges`, and filesystem permissions work together.
+5. Review Docker/Kubernetes security contexts, RBAC, service-account tokens, mounts, secrets, network policies, and resource limits.
+6. Constrain DB privileges, stored procedures, SQL grants, RLS, tenant scoping, and session state across connection pools.
+7. Design **default-deny egress** and outbound URL controls to mitigate SSRF, XML external resource access, and network-capable tools.
+8. Distinguish host privileges, cloud IAM, application authorization, and capabilities scoped to a **single request/operation**.
+9. Write unit/integration/negative tests proving a principal cannot perform unauthorized actions, including across error, retry, and worker paths.
+10. Plan rollouts, observability, audits, and incident response without "restoring availability" via dangerous privilege widening.
 
-## 1. Least privilege runtime là gì?
+## 1. What is a least privilege runtime?
 
-**Nguyên tắc quyền tối thiểu (principle of least privilege)** yêu cầu mỗi thành phần chỉ nhận quyền **cần thiết để hoàn thành đúng nhiệm vụ**, trong **phạm vi tài nguyên, môi trường và thời gian hợp lý**.
+The **principle of least privilege** requires each component to hold only the privileges **necessary to complete its specific task**, within an **appropriate resource, environment, and time scope**.
 
-“Runtime” ở đây là môi trường thực thi ứng dụng: tiến trình, container, pod, host, credential, database connection, cloud identity và các API/tools mà ứng dụng có thể gọi. Câu hỏi không chỉ là “request này có hợp lệ không?” mà còn là:
+"Runtime" here means the executing environment of the application: processes, containers, pods, hosts, credentials, database connections, cloud identities, and callable APIs/tools. The question is not only "is this request valid?" but also:
 
-> Nếu một đầu vào bị diễn giải thành câu lệnh hoặc truy vấn trái dự kiến, tiến trình đang chạy có thể đọc, ghi, gọi mạng hoặc thực thi những gì?
+> If input gets interpreted as an unintended command or query, what can the running process read, write, reach over the network, or execute?
 
-Ví dụ:
+Examples:
 
-- Một service chỉ cần đọc bảng báo cáo thì không nên có quyền `DROP TABLE` hoặc superuser.
-- Một worker chỉ xử lý tài liệu trong bucket đã chỉ định thì không nên được truy cập mọi bucket.
-- Một HTTP handler chỉ cần truy vấn DB không nên mặc nhiên có cloud admin credentials.
-- Một công cụ chạy subprocess không nên dùng root hay shell với toàn bộ filesystem.
-- Một AI tool executor chỉ cần quyền đọc một resource không nên được quyền xuất toàn bộ khách hàng.
+- A service that only reads reporting tables should not hold `DROP TABLE` or superuser privileges.
+- A worker processing documents in one designated bucket should not have access to all buckets.
+- An HTTP handler querying a DB should not automatically carry cloud admin credentials.
+- A tool running subprocesses should not run as root or a shell across the whole filesystem.
+- An AI tool executor authorized to read one resource should not hold rights to export all customers.
 
-**Quyền tối thiểu không loại bỏ injection; nó giới hạn khả năng khai thác quyền mà injection có thể chạm tới.**
+**Least privilege does not eliminate injection; it bounds the privileges an injection can reach.**
 
-## 2. Tại sao phòng ngừa injection và quyền tối thiểu phải đi cùng nhau?
+## 2. Why injection prevention and least privilege must go together
 
-Luồng phòng vệ lý tưởng:
+Ideal defense flow:
 
 ```text
 Untrusted input
@@ -60,16 +60,16 @@ Runtime with only required privileges
 Bounded access to permitted resources
 ```
 
-Nếu code nối chuỗi vào SQL, vấn đề đầu tiên phải được **sửa bằng parameter binding**. Nhưng trong thời gian phát hiện, rollback hoặc với một điểm rủi ro chưa biết, một DB role chỉ có `SELECT` trên các views giới hạn có thể giảm tác động so với tài khoản DB owner.
+If code concatenates strings into SQL, the top priority is **fixing it with parameter binding**. Yet during discovery, rollback, or for an undiscovered edge case, a DB role restricted to `SELECT` on narrow views lowers blast radius compared to a DB owner account.
 
-Không nên có hai kết luận sai:
+Avoid two false conclusions:
 
-- “Đã chạy non-root thì SQL injection không nguy hiểm.” Sai: tiến trình non-root vẫn có thể có DB credentials quyền rất lớn.
-- “Đã parameterize hết query thì runtime có thể chạy root.” Sai: các lỗ hổng khác như deserialization, file path, SSRF, misconfiguration có thể tạo đường thực thi khác.
+- "Running non-root makes SQL injection harmless." False: a non-root process can still hold highly privileged DB credentials.
+- "All queries are parameterized, so the runtime can run as root." False: other vulnerabilities—deserialization, file paths, SSRF, misconfigurations—create alternate execution paths.
 
-Đây là **defense-in-depth có khả năng được kiểm thử**, không phải phương án thay thế sửa code.
+This is **testable defense in depth**, not a substitute for fixing code.
 
-## 3. Bản đồ ranh giới quyền trong một hệ thống
+## 3. Mapping privilege boundaries in a system
 
 ```mermaid
 flowchart TD
@@ -88,262 +88,262 @@ flowchart TD
   M -. constrains .-> I
 ```
 
-Một request có thể đi qua nhiều **authority boundaries**:
+A request can cross many **authority boundaries**:
 
-- Người dùng có quyền gửi request không?
-- API service được phép truy vấn tài nguyên nào?
-- DB user có quyền trên objects nào?
-- Worker có thể lấy messages từ queue nào?
-- Worker được cấp filesystem/network permissions gì?
-- Cloud IAM gán quyền theo account, role hay workload identity?
-- Công cụ bên ngoài có thể dùng credential rộng hơn người gọi không?
+- Is the user permitted to send the request?
+- Which resources may the API service query?
+- Which DB objects can the DB user access?
+- Which queues can the worker consume?
+- Which filesystem/network permissions does the worker hold?
+- Does cloud IAM scope by account, role, or workload identity?
+- Can an external tool exercise broader credentials than the caller?
 
-Review phải đi **từ actor đến side effect cuối cùng**, không dừng ở middleware authentication.
+Reviews must trace **from actor to final side effect**, never stopping at authentication middleware.
 
-## 4. Bốn chiều của quyền tối thiểu
+## 4. Four dimensions of least privilege
 
-Để thiết kế một grant, ghi tối thiểu:
+When designing a grant, specify at minimum:
 
-| Chiều | Câu hỏi | Ví dụ |
+| Dimension | Question | Example |
 |---|---|---|
-| **Chủ thể** | Ai/tiến trình nào nhận quyền? | `invoice-api` service account |
-| **Hành động** | Được làm gì? | `read invoice`, `publish job` |
-| **Tài nguyên** | Với đúng đối tượng nào? | Prefix `tenant/A/reports/` |
-| **Điều kiện/thời gian** | Khi nào và trong ngữ cảnh gì? | Token ngắn hạn, env=prod, request scoped |
+| **Subject** | Who/which process receives the privilege? | `invoice-api` service account |
+| **Action** | What may it do? | `read invoice`, `publish job` |
+| **Resource** | On which exact targets? | Prefix `tenant/A/reports/` |
+| **Condition/duration** | When and in what context? | Short-lived token, `env=prod`, request-scoped |
 
-Các quyền như `storage:*`, `db_owner`, `cluster-admin` thường quá rộng cho một runtime ứng dụng thông thường. Tuy nhiên không thể thay chúng bằng một deny-list tùy tiện; cần **inventory thao tác thật** rồi thiết kế grants theo nhiệm vụ.
+Permissions like `storage:*`, `db_owner`, and `cluster-admin` are almost always excessive for ordinary application runtimes. Yet you cannot replace them with arbitrary deny-lists; **inventory real operations** and construct task-specific grants.
 
-Ví dụ một worker chỉ cần `object.get` và `object.put` ở một prefix có thể không cần `object.delete` hay quyền liệt kê mọi bucket.
+For example, a worker needing only `object.get` and `object.put` on one prefix rarely needs `object.delete` or bucket-wide listing.
 
-## 5. Runtime identity khác user identity
+## 5. Runtime identity differs from user identity
 
-Các danh tính thường bị nhầm lẫn:
+Commonly confused identities:
 
-- **End-user principal:** người dùng đã đăng nhập và được xác thực.
-- **Application/service identity:** service account hoặc process identity của web API.
-- **Database principal:** role dùng trong DB connection.
-- **Cloud workload identity:** danh tính mà runtime dùng để truy cập managed services.
-- **Operating-system user:** UID/GID hoặc Windows service account.
-- **Tool/capability identity:** quyền riêng cho một thao tác công cụ.
-- **Message producer identity:** danh tính publisher lên queue.
-- **Audited actor:** người chịu trách nhiệm hành động nghiệp vụ, có thể là end user hoặc scheduled job.
+- **End-user principal:** the authenticated logged-in user.
+- **Application/service identity:** service account or process identity of the web API.
+- **Database principal:** role used on the DB connection.
+- **Cloud workload identity:** identity the runtime uses to access managed services.
+- **Operating-system user:** UID/GID or Windows service account.
+- **Tool/capability identity:** dedicated authority for a tool operation.
+- **Message producer identity:** identity publishing onto a queue.
+- **Audited actor:** person or scheduled job accountable for the business action.
 
-Service có quyền kết nối DB **không có nghĩa** mọi end user có quyền đọc mọi dòng trong DB. Ngược lại, một verified user không tự có quyền tạo IAM role hoặc gọi tool xoá dữ liệu.
+A service holding DB connectivity **does not mean** any end user may read any row. Conversely, a verified user does not inherently hold rights to create IAM roles or invoke data-wipe tools.
 
-**Mỗi quyết định Permit phải dựa vào principal đúng loại** cho hành động và tài nguyên cụ thể.
+**Every Permit decision must check the right principal type** for the concrete action and resource.
 
-## 6. Lập permission matrix trước khi cấu hình
+## 6. Building a permission matrix before configuring
 
-Ví dụ hệ thống xuất báo cáo:
+Example report-export system:
 
-| Thành phần | Cho phép | Không cho phép mặc định |
+| Component | Allowed | Denied by default |
 |---|---|---|
-| `reports-api` | Đọc metadata báo cáo đúng scope; publish export request | Xóa files, sửa IAM, xuất toàn bộ DB |
-| `export-worker` | Đọc dataset scoped; ghi export object trong prefix | Đọc secrets dịch vụ khác, gọi Internet tùy ý |
-| `preview-renderer` | Đọc một tài liệu tạm, ghi output tạm | Truy cập credentials, DB admin, host filesystem |
-| `db-reporter` | SELECT trên approved views | DDL, GRANT, table owner, sensitive base tables |
-| `object-download` | GET một export đã authorize | LIST mọi user exports, DELETE |
-| `incident-operator` | Xem metrics/logs được redacted | Tùy ý dump production customer DB |
+| `reports-api` | Read scoped report metadata; publish export requests | Delete files, edit IAM, export entire DB |
+| `export-worker` | Read scoped datasets; write export objects in prefix | Read other services' secrets, call arbitrary Internet |
+| `preview-renderer` | Read one temp doc, write temp output | Access credentials, DB admin, host filesystem |
+| `db-reporter` | `SELECT` on approved views | DDL, `GRANT`, table ownership, sensitive base tables |
+| `object-download` | `GET` one authorized export | `LIST` all user exports, `DELETE` |
+| `incident-operator` | View redacted metrics/logs | Ad-hoc dumps of production customer DBs |
 
-Permission matrix cần dẫn tới **policy/config/tests**: mỗi ô bị deny có ít nhất một cách kiểm tra được. Một bảng trong tài liệu mà runtime vẫn nhận full-access credentials không tạo bảo vệ thật.
+Permission matrices must translate into **policies/configs/tests**: every denied cell needs at least one verifiable test. A doc table while the runtime still holds full-access credentials creates zero real security.
 
-## 7. Phân loại blast radius
+## 7. Classifying blast radius
 
-**Blast radius** là phạm vi tác động nếu một thành phần bị khai thác hoặc hoạt động sai.
+**Blast radius** is the scope of damage if a component is exploited or malfunctions.
 
-Các chiều:
+Dimensions:
 
-1. **Phạm vi dữ liệu:** một record, một tenant, một bảng, toàn tổ chức.
-2. **Khả năng ghi:** đọc thuần, cập nhật có điều kiện, xóa, DDL/admin.
-3. **Hệ thống lân cận:** chỉ DB, thêm object storage, queue, external network.
-4. **Độ bền quyền:** token một lần, vài phút, credential lâu dài.
-5. **Quyền hệ điều hành:** user thường, capabilities, root, privileged container.
-6. **Khả năng thoát sandbox:** host mounts, Docker socket, kernel attack surface.
-7. **Tính sẵn sàng:** CPU/memory/FDs/processes, queue fan-out, cost amplification.
-8. **Audit/khôi phục:** có log/provenance, rollback, revoke hay không.
+1. **Data scope:** one record, one tenant, one table, entire organization.
+2. **Write capability:** read-only, conditional updates, deletes, DDL/admin.
+3. **Adjacent systems:** DB only, or object storage, queues, external networks.
+4. **Privilege persistence:** single-use token, minutes-long credential, long-lived key.
+5. **OS privileges:** unprivileged user, capabilities, root, privileged container.
+6. **Sandbox escape exposure:** host mounts, Docker socket, kernel attack surface.
+7. **Availability:** CPU/memory/FDs/processes, queue fan-out, cost amplification.
+8. **Audit/recovery:** logs/provenance, rollback, and revocation capability.
 
-Một SQL injection trên read-only view có thể vẫn lộ dữ liệu nghiêm trọng. Một SSRF bị egress chặn có thể ít tác động mạng hơn, nhưng app vẫn cần validate URL và quyền của người dùng.
+SQL injection on a read-only view can still leak critical data. SSRF blocked by egress has less network reach, yet the app still needs URL validation and user authorization.
 
-## 8. Privilege không thể suy ra từ tên container hoặc role
+## 8. Privileges cannot be inferred from container or role names
 
-Một số nhận định thiếu bằng chứng:
+Unsupported assumptions:
 
-- Container tên `readonly-api` chắc chắn read-only.
-- Pod có `runAsNonRoot` thì không thể truy cập DB admin.
-- Kubernetes Role chỉ ghi `get pods` thì app không thể truy cập object storage.
-- Service account tên `limited` thì IAM không có wildcard.
-- URL allowlist trong code là đủ khi runtime có open egress.
-- Đăng nhập một lần là đủ cho mọi tool actions.
+- A container named `readonly-api` is definitely read-only.
+- A Pod with `runAsNonRoot` cannot reach DB admin.
+- A Kubernetes Role listing only `get pods` means the app cannot access object storage.
+- A service account named `limited` has no IAM wildcards.
+- An in-code URL allowlist suffices while the runtime has open egress.
+- Logging in once authorizes all tool actions.
 
-Cần kiểm **effective privileges**:
+Verify **effective privileges**:
 
 - UID/GID, filesystem modes, mounts, capabilities.
-- Security context và host namespace settings.
-- RBAC RoleBindings/ClusterRoleBindings và service-account token scope.
-- Cloud IAM policy/permission boundaries.
-- Database grants/role inheritance.
-- Network egress thực tế.
-- Application authorization và resource ownership.
-- Runtime secrets/tool credentials.
+- Security contexts and host namespace settings.
+- RBAC `RoleBindings`/`ClusterRoleBindings` and service-account token scope.
+- Cloud IAM policies and permission boundaries.
+- Database grants and role inheritance.
+- Actual network egress.
+- Application authorization and resource ownership.
+- Runtime secrets and tool credentials.
 
-Kiểm bằng API/report được redacted và **negative tests**, không chỉ đọc tên biến môi trường.
+Verify via redacted inspection reports and **negative tests**, never just reading environment variable names.
 
-## 9. Process privilege trên Linux
+## 9. Process privileges on Linux
 
-Một tiến trình Linux thường chạy với:
+A Linux process runs with:
 
-- Real/effective UID và GID.
+- Real/effective UID and GID.
 - Supplementary groups.
 - Filesystem permission checks.
 - Linux capabilities.
-- Resource limits và cgroups.
-- Kernel security policies (seccomp, LSM).
-- Mount/network/user/PID namespaces nếu có.
-- File descriptors kế thừa.
-- Environment variables và credentials.
-- Parent process/container runtime privileges.
+- Resource limits and cgroups.
+- Kernel security policies (seccomp, LSMs).
+- Mount/network/user/PID namespaces if enabled.
+- Inherited file descriptors.
+- Environment variables and credentials.
+- Parent process / container runtime privileges.
 
-**Non-root** thường là lựa chọn tốt nhưng không bảo đảm thiếu các capability mạnh hoặc không có file descriptors/secrets đã mở. Một process non-root có socket tới database admin, object-storage token toàn quyền hoặc access Docker socket vẫn có blast radius lớn.
+**Non-root** is usually a good baseline, yet does not rule out powerful capabilities or open file descriptors/secrets. A non-root process holding a DB admin socket, full-access object-storage token, or Docker socket still carries a large blast radius.
 
 Review:
 
-1. Chạy bằng dedicated service account, không dùng shared user cho nhiều vai trò.
-2. Không chạy root nếu nghiệp vụ không yêu cầu.
-3. Loại capabilities không cần.
-4. Giới hạn mounts, writable paths và inherited descriptors.
-5. Không cấp host namespaces/devices.
-6. Giới hạn network và credential access.
-7. Đặt limits về CPU/memory/pids.
-8. Kiểm process descendants do app tạo.
+1. Run under dedicated service accounts; never share one user across unrelated roles.
+2. Avoid running as root unless business requires it.
+3. Strip unneeded capabilities.
+4. Restrict mounts, writable paths, and inherited descriptors.
+5. Never expose host namespaces or devices.
+6. Limit network and credential access.
+7. Set CPU/memory/PID limits.
+8. Inspect descendant processes spawned by the app.
 
-## 10. Linux capabilities: nhỏ hơn root, nhưng vẫn rất mạnh
+## 10. Linux capabilities: smaller than root, still potent
 
-Linux chia nhiều quyền đặc biệt thành capabilities, ví dụ:
+Linux splits superuser powers into discrete capabilities, for instance:
 
-| Capability | Tác động tiềm năng | Thực hành |
+| Capability | Potential impact | Practice |
 |---|---|---|
-| `CAP_NET_BIND_SERVICE` | Bind privileged network ports | Tránh nếu dùng port cao/proxy |
-| `CAP_NET_ADMIN` | Quản trị phần mạng | Không cấp cho web app thông thường |
-| `CAP_SYS_ADMIN` | Rất rộng, nhiều thao tác hệ thống | Tránh ở app containers |
-| `CAP_SYS_PTRACE` | Inspect processes | Chỉ dùng ở môi trường điều tra có kiểm soát |
-| `CAP_DAC_OVERRIDE` | Bỏ qua một số filesystem permission checks | Không cấp mặc định |
-| `CAP_CHOWN` | Đổi owner files | Thường không cần ở runtime |
-| `CAP_SETUID`/`CAP_SETGID` | Thay UID/GID | Không cấp nếu không cần |
-| `CAP_NET_RAW` | Raw socket operations | Hạn chế khi không có lý do |
+| `CAP_NET_BIND_SERVICE` | Bind privileged network ports | Avoid via high ports / proxy |
+| `CAP_NET_ADMIN` | Network administration | Never grant to ordinary web apps |
+| `CAP_SYS_ADMIN` | Very broad, many system ops | Avoid in app containers |
+| `CAP_SYS_PTRACE` | Inspect processes | Controlled investigation environments only |
+| `CAP_DAC_OVERRIDE` | Bypass some filesystem checks | Never grant by default |
+| `CAP_CHOWN` | Change file ownership | Rarely needed at runtime |
+| `CAP_SETUID`/`CAP_SETGID` | Switch UID/GID | Omit unless required |
+| `CAP_NET_RAW` | Raw socket operations | Restrict when unjustified |
 
-Giảm capabilities không thay filesystem, IAM hay DB permissions. Một service không có `CAP_SYS_ADMIN` vẫn có thể xóa record nếu DB account được cấp quyền đó.
+Trimming capabilities does not replace filesystem, IAM, or DB permissions. A service lacking `CAP_SYS_ADMIN` can still wipe records if its DB account holds `DELETE`.
 
-**Giữ danh sách capability ở allowlist nhỏ theo workload**, không mặc định nhận cả bộ.
+**Maintain a small per-workload capability allowlist** rather than accepting default sets blindly.
 
-## 11. No-new-privileges và privilege escalation paths
+## 11. `no-new-privileges` and privilege escalation paths
 
-Trên Linux, cờ `no_new_privs` ngăn một số cách làm tăng đặc quyền qua `execve`, như setuid executables/file capabilities, theo ngữ nghĩa kernel. Trong containers/Kubernetes có setting `allowPrivilegeEscalation: false` và Docker `no-new-privileges` để hỗ trợ bảo vệ này.
+On Linux, `no_new_privs` blocks certain privilege-escalation vectors across `execve`, such as setuid binaries or file capabilities, under kernel semantics. Containers and Kubernetes expose `allowPrivilegeEscalation: false` and Docker `no-new-privileges` for this guard.
 
-Cần hiểu:
+Understand clearly:
 
-- Nó **không thu hồi** quyền đang có.
-- Không làm DB/IAM credentials mất quyền.
-- Không vô hiệu hóa mọi kernel vulnerability.
-- Không thay việc drop capabilities.
-- Có tương tác với privileged containers, seccomp và LSM.
-- Cần xác minh process thực sự không nhận capability/UID ngoài dự kiến.
+- It **does not revoke** privileges already held.
+- It does not strip DB/IAM credential powers.
+- It does not neutralize all kernel vulnerabilities.
+- It does not replace dropping capabilities.
+- It interacts with privileged containers, seccomp, and LSMs.
+- Verify the running process genuinely holds no unintended capabilities/UIDs.
 
-Nếu workload không cần chạy chương trình setuid hay nâng quyền trong process tree, disable privilege escalation là baseline hợp lý.
+If a workload needs no setuid binaries or mid-tree privilege gains, disabling privilege escalation is a sound baseline.
 
-## 12. Namespace không tự là ranh giới bảo mật tuyệt đối
+## 12. Namespaces are not absolute security boundaries
 
-Các namespaces của Linux có thể tách process ID, mounts, network, user identity và IPC. Tuy nhiên:
+Linux namespaces isolate process IDs, mounts, networking, user identities, and IPC. Still:
 
-- Containers chia sẻ kernel với host.
-- HostPath mounts hoặc host namespaces có thể bỏ qua một phần cách ly.
-- Privileged container làm suy giảm mạnh isolation.
-- Docker/CRI socket mount có thể dẫn tới quyền quản lý container/host rất lớn.
-- Kernel exploit vẫn là một nguy cơ ngoài khả năng giải quyết bằng namespaces.
-- Shared volumes có thể làm lộ dữ liệu giữa workloads.
-- Host networking có thể bỏ cách ly network namespace.
-- Process vẫn dùng cloud/DB credentials được mount vào.
+- Containers share the host kernel.
+- `hostPath` mounts or host namespaces partially bypass isolation.
+- Privileged containers severely weaken isolation.
+- Mounting Docker/CRI sockets can hand over broad container/host control.
+- Kernel exploits sit outside what namespaces alone solve.
+- Shared volumes can leak data across workloads.
+- Host networking strips network-namespace isolation.
+- Processes can still abuse mounted cloud/DB credentials.
 
-**Namespaces là một lớp kỹ thuật**, không phải lời bảo đảm “không thể truy cập host” trong mọi cấu hình.
+**Namespaces are one engineering layer**, never a blanket guarantee of "host unreachable" under arbitrary configs.
 
-## 13. Seccomp, AppArmor và SELinux
+## 13. Seccomp, AppArmor, and SELinux
 
-Các cơ chế này có mục đích khác nhau:
+Each serves a distinct purpose:
 
-- **seccomp:** lọc các system calls theo policy; giảm kernel syscall attack surface.
-- **AppArmor:** confinement theo profiles cho filesystem/capabilities và một số hành vi liên quan.
-- **SELinux:** Mandatory Access Control dựa trên labels/domains và policy của hệ thống.
+- **seccomp:** filters system calls per policy, cutting kernel syscall attack surface.
+- **AppArmor:** profile-based confinement for filesystems, capabilities, and related behaviors.
+- **SELinux:** Mandatory Access Control built on labels, types, domains, and system policy.
 
 Review:
 
-- Runtime có dùng profile mặc định an toàn hoặc profile tùy biến đã test không?
-- Profile có bị chuyển thành unconfined để sửa một lỗi compatibility?
-- Syscalls nào thực sự cần cho workload?
-- AppArmor/SELinux denials có được phân loại là expected vs regression không?
-- Có kiểm policy ở host/kernel thực không?
-- Profile có chặn process exec, filesystem reads, mounts theo threat model không?
-- Có telemetry/triage cho policy violations và kế hoạch cập nhật khi runtime đổi?
-- Không dùng profiler “cho phép tất cả” sau một cuộc kiểm thử ngắn rồi gọi least privilege.
+- Does the runtime apply a safe default profile or a tested custom profile?
+- Was the profile set to unconfined to dodge a compatibility bug?
+- Which syscalls does the workload actually require?
+- Are AppArmor/SELinux denials triaged as expected vs regressions?
+- Is the policy verified on the live host/kernel?
+- Does the profile block unwanted execs, file reads, and mounts per threat model?
+- Are policy violations monitored and profiles maintained on runtime updates?
+- Never run a brief profiler that "allows everything" and call it least privilege.
 
-**Seccomp không thay authorization mạng/DB**; MAC policies cũng không tự parameterize các câu SQL nguy hiểm.
+**Seccomp does not replace network/DB authorization**; MAC policies do not parameterize unsafe SQL queries either.
 
-## 14. Filesystem quyền tối thiểu
+## 14. Least-privilege filesystems
 
-Một service cần phân biệt:
+A service should distinguish:
 
-- Code/config cần đọc.
-- Secrets cần đọc riêng theo service.
-- Upload input cần lưu tạm.
-- Cache/log temp cần ghi có giới hạn.
-- Output artifacts cần ghi vào đúng namespace.
-- Host system directories phải không truy cập.
-- Credentials của service khác phải không đọc được.
+- Readable code/configs.
+- Service-specific readable secrets.
+- Temporary upload staging.
+- Bounded writable caches/logs.
+- Scoped output artifacts.
+- Unreachable host system directories.
+- Unreadable credentials of other services.
 
-Khuyến nghị:
+Recommendations:
 
-1. Dùng root filesystem read-only nếu workload hỗ trợ.
-2. Chỉ mount các writable directories cần thiết.
-3. Phân quyền UID/GID/ACL theo workload.
-4. Tránh hostPath và shared writable mounts không cần.
-5. Dùng server-owned filenames/IDs thay raw upload filename.
-6. Giới hạn tmp space và xoá file theo lifecycle.
-7. Chống symlink/traversal/TOCTOU khi input/file tree không tin cậy.
-8. Không để log/cache chứa raw secret ngoài retention.
-9. Backup/export directories không được public static serve mặc định.
+1. Use read-only root filesystems where supported.
+2. Mount only strictly needed writable directories.
+3. Enforce UID/GID/ACL permissions per workload.
+4. Avoid `hostPath` and unnecessary shared writable mounts.
+5. Use server-owned filenames/IDs instead of raw upload filenames.
+6. Cap tmp space and purge files per lifecycle.
+7. Defend against symlinks/traversal/TOCTOU on untrusted file trees.
+8. Keep raw secrets out of logs/caches beyond retention.
+9. Never serve backup/export directories statically by default.
 
-Một thư mục được chmod read-only **không bảo vệ tài nguyên cloud/DB** mà service vẫn có credentials để thay đổi.
+A directory marked read-only **does not protect cloud/DB resources** that the service holds credentials to mutate.
 
-## 15. Read-only root filesystem và writable exceptions
+## 15. Read-only root filesystems and writable exceptions
 
-Trong Kubernetes, `readOnlyRootFilesystem: true` hạn chế việc ghi vào root filesystem của container. Nhưng nhiều app cần ghi:
+In Kubernetes, `readOnlyRootFilesystem: true` prevents writes into the container root filesystem. Many apps still need writes to:
 
 - `/tmp`.
-- Runtime cache.
+- Runtime caches.
 - PID files.
 - Temporary conversion artifacts.
-- Application-generated certificates hoặc compiled template cache (nếu không cấu hình trước).
+- App-generated certificates or compiled template caches (unless pre-compiled).
 
-Thiết kế:
+Design:
 
-- Root filesystem read-only.
-- Dedicated `emptyDir` hoặc volume cho đúng writable paths.
-- Mount này có size limits và ownership phù hợp.
-- Không đặt secrets vào writable shared volume.
-- Định cấu hình app không tự ghi vào source directory.
-- Unit/integration tests chạy dưới cùng filesystem permissions.
-- Không giải quyết “permission denied” bằng cách chuyển cả root FS sang writable mà chưa đánh giá nguyên nhân.
+- Read-only root filesystem.
+- Dedicated `emptyDir` or volume strictly for needed writable paths.
+- Size caps and proper ownership on those mounts.
+- Zero secrets inside shared writable volumes.
+- Configure apps not to write into source directories.
+- Run unit/integration tests under matching filesystem permissions.
+- Never "fix" a permission-denied error by flipping the whole root FS writable without diagnosing root cause.
 
-**Một volume writable được mount có thể tạo attack surface riêng**. Quyền tối thiểu phải áp tại từng mount, không chỉ root filesystem.
+**Every writable mounted volume introduces its own attack surface.** Apply least privilege to every mount, not only root.
 
-## 16. Process execution: quyền gọi shell và argv
+## 16. Process execution: shell privileges and argv
 
-OS command injection xảy ra khi untrusted data trở thành command source:
+OS command injection occurs when untrusted data becomes command source:
 
 ```python
-# Anti-pattern minh họa: không dùng ở production.
+# Illustrative anti-pattern: never use in production.
 subprocess.run("convert " + user_filename, shell=True)
 ```
 
-Cách tốt hơn khi cần CLI:
+Better when a CLI is required:
 
 ```python
 import subprocess
@@ -361,41 +361,41 @@ def convert_file(approved_path: str, output_path: str):
     )
 ```
 
-Đây là sketch: `/usr/bin/convert-tool` là **công cụ giả định**, không phải executable có sẵn. Trong production cần xác minh tool options, operand semantics, read/write scope, concurrency/output limits.
+This is a sketch: `/usr/bin/convert-tool` is a **hypothetical tool**, not a real executable. Production requires inspecting tool options, operand semantics, read/write scopes, and concurrency/output limits.
 
-Least privilege bổ sung:
+Additional least privilege:
 
 - Dedicated converter process/container.
-- No DB/cloud admin token.
+- No DB/cloud admin tokens.
 - No unnecessary network egress.
 - Restricted filesystem mounts.
-- Resource quotas và cancellation.
-- No elevation/root/capabilities.
+- Resource quotas and cancellation.
+- No privilege elevation, root, or capabilities.
 - Predefined executable and bounded argv policy.
 
-**Không dùng shell string là một biện pháp phòng ngừa ở sink; confinement hạn chế hậu quả của tool nếu nó lỗi.**
+**Avoiding shell strings prevents injection at the sink; confinement limits damage if the tool itself has bugs.**
 
-## 17. Argument injection vẫn có thể xảy ra không qua shell
+## 17. Argument injection can still occur without a shell
 
-Khi gọi `subprocess.run([exe, user_arg], shell=False)`, dữ liệu không đi qua shell parser nhưng **CLI của executable vẫn có option parser**.
+In `subprocess.run([exe, user_arg], shell=False)`, data skips the shell parser, yet **the executable's CLI still runs its own option parser**.
 
-Ví dụ filename bắt đầu bằng `-` có thể bị hiểu là flag; điều này phụ thuộc từng chương trình. Một số commands hỗ trợ `--` để kết thúc options, một số không.
+For instance, a filename starting with `-` can be treated as a flag depending on the binary. Some commands honor `--` to terminate options; others do not.
 
 Review:
 
-- Executable cho phép những options nào?
-- User-controlled input là operand hay option?
-- Có support `--` không? Ở vị trí nào?
-- Allowed file types/path IDs được ràng buộc?
-- Có thể dùng thư viện thay CLI không?
-- Output arguments có trỏ tới tài nguyên protected ngoài scope không?
-- Child process có kế thừa môi trường chứa secrets không?
+- Which options does the executable support?
+- Is user-controlled input an operand or an option?
+- Is `--` supported, and in which positions?
+- Are allowed file types / path IDs constrained?
+- Can a direct library replace the CLI?
+- Can output arguments point to protected out-of-scope resources?
+- Does the child process inherit an environment holding secrets?
 
-**Không khẳng định argv array giải quyết mọi argument injection**; nó giải quyết shell interpolation nhưng parser riêng của chương trình con vẫn cần kiểm.
+**Never claim argv arrays solve all argument injection**; they stop shell interpolation, while the child binary's own parser still needs checks.
 
-## 18. Chia tách runtime theo nhiệm vụ
+## 18. Splitting runtimes by responsibility
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 monolithic web process
@@ -410,7 +410,7 @@ monolithic web process
 All share one OS user and cloud role
 ```
 
-Một kiến trúc tốt hơn:
+A stronger architecture:
 
 ```text
 API service → scoped queue → converter worker
@@ -419,81 +419,81 @@ API service → scoped queue → converter worker
 Separate tool executor and URL-fetch broker
 ```
 
-Lợi ích:
+Benefits:
 
-- Web API không giữ quyền converter.
-- Converter không giữ DB credentials.
-- URL-fetcher có riêng egress policy.
-- Email worker không truy cập source data không cần.
-- Resource quotas/alerts theo từng workload.
-- Một sự cố ở renderer không mặc nhiên chiếm toàn bộ quyền API.
+- Web API lacks converter privileges.
+- Converter lacks DB credentials.
+- URL fetcher carries its own egress policy.
+- Email worker lacks access to unrelated source data.
+- Resource quotas and alerts tune per workload.
+- A renderer compromise does not automatically hand over full API privileges.
 
-Chi phí gồm operation complexity, policy drift, queue consistency và khả năng debug; **tách process mà vẫn chia sẻ một credential toàn quyền thì quyền thực tế chưa được giảm**.
+Costs include operational complexity, policy drift, queue consistency, and debugging overhead; **splitting processes while sharing one all-powerful credential fails to reduce effective privileges**.
 
-## 19. Workload identity và token ngắn hạn
+## 19. Workload identity and short-lived tokens
 
-Nhiều nền tảng hỗ trợ workload identity/federation để workloads lấy credentials ngắn hạn cho tài nguyên cần thiết thay vì lưu static cloud keys.
+Many platforms provide workload identity/federation so workloads obtain short-lived credentials for required resources instead of storing static cloud keys.
 
 Review:
 
-1. Identity gắn với đúng workload/pod/service account.
-2. Trust policy giới hạn source subject/audience/environment.
-3. Token được cấp audience/scope phù hợp.
-4. TTL và refresh/revocation semantics rõ.
-5. Không mount static key rộng khi federation đủ đáp ứng.
-6. Cloud role permissions chỉ cho các actions/resources cần.
-7. No credential reuse giữa dev/staging/prod.
-8. Không log/project token vào HTML/LLM context.
-9. Khi identity provider unavailable, protected operations fail closed, không fallback sang default admin key.
+1. Does identity bind to the right workload/pod/service account?
+2. Does the trust policy constrain source subject, audience, and environment?
+3. Are tokens issued with narrow audiences and scopes?
+4. Are TTLs and refresh/revocation semantics explicit?
+5. Are broad static keys eliminated wherever federation works?
+6. Do cloud role permissions grant only needed actions/resources?
+7. Is credential reuse prevented across dev/staging/prod?
+8. Are tokens kept out of logs, HTML, and LLM contexts?
+9. When the identity provider is unavailable, do protected operations fail closed instead of falling back to default admin keys?
 
-**Token ngắn hạn nhưng có quyền admin vẫn không phải least privilege**; phải giới hạn cả scope lẫn duration.
+**Short-lived tokens with admin rights are still not least privilege**; constrain both scope and duration.
 
-## 20. Egress network là một quyền
+## 20. Network egress is a privilege
 
-Một runtime có thể có khả năng kết nối:
+A runtime may have reachability to:
 
-- Database.
-- Queue/broker.
+- Databases.
+- Queues/brokers.
 - Internal services.
 - Cloud metadata endpoints.
 - Object storage.
-- Public Internet.
+- The public Internet.
 - Package repositories.
-- Observability collector.
-- DNS resolver.
+- Observability collectors.
+- DNS resolvers.
 
-Với injection có khả năng SSRF, XML external entity, template/OS command hoặc prompt-driven tool call, open egress có thể biến lỗi application thành truy cập tài nguyên nội bộ hoặc truyền dữ liệu ra ngoài.
+When injection involves SSRF, XML external entities, templates/OS commands, or prompt-driven tool calls, open egress turns an app bug into internal pivoting or data exfiltration.
 
-**Egress deny-by-default** có thể giúp:
+**Default-deny egress** helps:
 
-- Chỉ cho service kết nối destinations thực sự cần.
-- Chặn metadata/private/admin services với workloads không được phép.
-- Tách URL fetcher có controls riêng.
-- Giới hạn DNS/HTTP redirects.
-- Ghi metrics/audit cho denied connections.
-- Phòng vệ bổ sung cho endpoint policy.
+- Allow workloads to reach only genuinely needed destinations.
+- Block metadata/private/admin services for unprivileged workloads.
+- Isolate URL fetchers with dedicated controls.
+- Restrict DNS and HTTP redirects.
+- Emit metrics/audits on denied connections.
+- Supplement endpoint-level policies.
 
-NetworkPolicy hoặc firewall **không tự xác định một URL người dùng nhập có hợp lệ không**: cần kiểm scheme, hostname, resolved IP và redirects ở lớp ứng dụng.
+A `NetworkPolicy` or firewall **cannot determine whether a user-entered URL is valid**: enforce scheme, hostname, resolved IP, and redirect validation in the application too.
 
-## 21. Egress vs ingress: hai hướng quyền khác nhau
+## 21. Egress vs ingress: two distinct privilege directions
 
-Một app chỉ cần được gọi qua gateway không có nghĩa nó cần được gọi trực tiếp bởi mọi pod. Tương tự app chỉ cần gọi DB không có nghĩa nó cần truy cập Internet.
+An app reachable only via a gateway does not automatically need direct access from every pod. Likewise, an app needing DB access does not need Internet access.
 
-| Luồng | Allowed connection | Ví dụ default deny |
+| Flow | Allowed connection | Default-deny example |
 |---|---|---|
-| Client→gateway | HTTPS public | Không expose DB/worker |
-| Gateway→web API | Service port | Không cho pod khác tùy ý vào |
-| Web API→DB | DB endpoint/port | Không kết nối tới metadata |
-| Web API→queue | Publish only by identity | Không admin topics |
-| Worker→storage | Allowed bucket/prefix | Không mọi buckets |
-| Converter→network | None nếu không cần | Deny Internet |
-| Telemetry→collector | Collector endpoint | Không gửi raw PII ra host lạ |
+| Client→gateway | Public HTTPS | Never expose DB/workers directly |
+| Gateway→web API | Service port | Block arbitrary pods calling directly |
+| Web API→DB | DB endpoint/port | Block metadata connections |
+| Web API→queue | Publish only by identity | Block admin topics |
+| Worker→storage | Allowed bucket/prefix | Block unrelated buckets |
+| Converter→network | None if unneeded | Deny Internet |
+| Telemetry→collector | Collector endpoint | Never ship raw PII to unknown hosts |
 
-Policy thực tế phải tính DNS, service discovery, health checks và control-plane traffic. Default deny sai có thể làm ứng dụng lỗi; fix bằng **allowlist cụ thể**, không mở toàn bộ egress.
+Real policies must account for DNS, service discovery, health checks, and control-plane traffic. Overly aggressive default-deny breaks apps; fix with **specific allowlists**, never by opening all egress.
 
-## 22. HTTP client và SSRF: authorization ở cả URL lẫn kết nối
+## 22. HTTP clients and SSRF: authorize both URL and connection
 
-Một SSRF-prevention flow:
+An SSRF-prevention flow:
 
 ```text
 Untrusted URL
@@ -505,21 +505,21 @@ Untrusted URL
   → bounded response parser
 ```
 
-Kết hợp runtime:
+Runtime pairing:
 
-- Egress firewall để chặn private/internal destinations ngoài nhu cầu.
-- Không mount cloud admin credentials vào URL-fetcher.
-- Không gửi auth headers/cookies tới unapproved origins.
-- Resource/time/redirect caps.
-- DNS resolution consistency/rebinding defenses.
-- Safe logging (không raw signed URLs).
-- Test với **dummy endpoints thuộc sandbox**, không dùng metadata production.
+- Egress firewalls blocking private/internal destinations outside scope.
+- Zero cloud admin credentials mounted in URL fetchers.
+- Never sending auth headers/cookies to unapproved origins.
+- Resource, time, and redirect caps.
+- DNS resolution consistency and rebinding defenses.
+- Safe logging (omitting raw signed URLs).
+- Test with **sandbox dummy endpoints**, never live production metadata.
 
-Một host allowlist mà HTTP client tự follow redirect sang destination khác **chưa đủ**.
+A host allowlist where the HTTP client silently follows redirects elsewhere **is insufficient**.
 
-## 23. Docker: baseline không root và không tự nâng quyền
+## 23. Docker: non-root and no-privilege-escalation baseline
 
-Ví dụ một lệnh chạy container **trong môi trường thử nghiệm**:
+Example container command **for a test environment**:
 
 ```bash
 docker run --rm \
@@ -535,22 +535,22 @@ docker run --rm \
   example-app:tested
 ```
 
-Đây là **minh họa cấu hình**, không phải lệnh phù hợp cho mọi service:
+This is a **configuration illustration**, not a one-size-fits-all command:
 
-- `--network=none` chỉ dùng nếu ứng dụng không cần mạng; web service thường cần kết nối ingress/DB.
-- UID/GID 10001 phải phù hợp image files, runtime permissions và mounts.
-- `--cap-drop=ALL` có thể cần một allowlist capability nhỏ trong trường hợp đặc biệt.
-- `--read-only` cần writable paths như `/tmp` có giới hạn.
-- `--memory`/`--cpus`/`--pids-limit` tùy workload và môi trường cgroups.
-- Security profile mặc định/LSM/seccomp cần được kiểm riêng.
-- Image ở production cần supply-chain controls/pinned digest theo quy trình.
-- Không mount Docker socket/host filesystem/secret directory không cần.
+- `--network=none` fits only networkless workloads; web services typically need ingress/DB links.
+- UID/GID `10001` must match image files, runtime permissions, and mounts.
+- `--cap-drop=ALL` may need a tiny capability allowlist in special cases.
+- `--read-only` needs bounded writable paths such as `/tmp`.
+- `--memory`/`--cpus`/`--pids-limit` depend on workload and cgroup setup.
+- Default LSM/seccomp profiles require separate verification.
+- Production images need supply-chain controls and pinned digests.
+- Never mount Docker sockets, host filesystems, or unneeded secret directories.
 
-Không dùng `--privileged` để xử lý lỗi permissions trước khi xác định nguyên nhân.
+Never enable `--privileged` to clear permission errors before identifying the root cause.
 
-## 24. Dockerfile: phân tách build quyền cao và runtime quyền thấp
+## 24. Dockerfile: separating privileged build from low-privilege runtime
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```dockerfile
 FROM node:22-alpine
@@ -566,22 +566,22 @@ EXPOSE 8080
 CMD ["node", "server.js"]
 ```
 
-Đây là skeleton, cần đánh giá:
+Skeleton considerations:
 
-- Version/image base đã được hỗ trợ và pin bằng digest trong release.
-- Build image có thể cần dev dependencies để compile trước khi chạy; nên dùng **multi-stage build** với artifact riêng.
-- Non-root user trong image phải có quyền đọc source/dependencies và quyền ghi những paths cần thiết.
-- Không copy `.env`, SSH keys, cloud credentials vào image.
-- Build-time secrets không lưu trong layers.
-- Không cài compiler/package manager trong runtime image nếu không cần.
-- Image scanners/SBOM và dependency patching có owner.
-- Container runtime vẫn cần `no-new-privileges`, seccomp, caps, network policy và grants ngoài Dockerfile.
+- Use supported base versions and pin digests on release.
+- Build stages often need dev dependencies; use **multi-stage builds** copying only runtime artifacts.
+- The non-root user must have read access to source/deps and write access only to required paths.
+- Never copy `.env`, SSH keys, or cloud credentials into images.
+- Keep build-time secrets out of image layers.
+- Omit compilers and package managers from runtime images where unneeded.
+- Assign owners for image scanners, SBOMs, and dependency patching.
+- Runtime still requires `no-new-privileges`, seccomp, dropped caps, network policies, and grants outside the Dockerfile.
 
-**`USER 10001` không thu hồi quyền DB/cloud mà ứng dụng lấy từ environment hoặc metadata service.**
+**`USER 10001` does not strip DB or cloud privileges obtained from environment variables or metadata services.**
 
 ## 25. Kubernetes: Pod security context
 
-Một Deployment fragment minh họa:
+Illustrative Deployment fragment:
 
 ```yaml
 apiVersion: apps/v1
@@ -632,61 +632,61 @@ spec:
             sizeLimit: "32Mi"
 ```
 
-**Đây là manifest minh họa, chưa phải deployment production đầy đủ**:
+**Illustrative manifest, not a complete production deployment**:
 
-- Image cần pin digest/verify provenance trong release process.
-- Liveness/readiness, security policies, network ingress/egress và secrets cần cấu hình riêng.
-- `automountServiceAccountToken: false` chỉ phù hợp nếu workload không cần gọi Kubernetes API từ trong pod hoặc không dựa vào cơ chế mount token đặc thù; workload identity integration phải được kiểm riêng.
-- Quyền volume `/tmp` phải khớp UID/GID và filesystem thực tế.
-- ServiceAccount `reports-api` phải tồn tại và có RBAC/IAM thực tế đúng scope.
-- CPU throttling/memory limits cần đo theo tải, không copy số demo.
-- Container image/runtime libraries phải hỗ trợ non-root + read-only filesystem.
+- Pin image digests and verify provenance in releases.
+- Configure liveness/readiness probes, security policies, ingress/egress networking, and secrets separately.
+- `automountServiceAccountToken: false` fits workloads not calling the K8s API and not relying on token-projection mechanisms; test workload identity integrations separately.
+- Verify `/tmp` permissions match UID/GID and real filesystem behavior.
+- Ensure ServiceAccount `reports-api` exists with properly scoped RBAC/IAM.
+- Benchmark CPU throttling and memory limits under load rather than copying demo numbers.
+- Confirm runtime libraries tolerate non-root + read-only filesystems.
 
-## 26. Kubernetes: admission policy và Pod Security Standards
+## 26. Kubernetes: admission policies and Pod Security Standards
 
-Kubernetes có **Pod Security Standards** với các mức như Baseline/Restricted, được enforce tùy cơ chế admission của cluster.
+Kubernetes defines **Pod Security Standards** (Baseline/Restricted) enforced via cluster admission mechanisms.
 
 Review:
 
-- Namespace có `enforce`/`audit`/`warn` labels đúng policy không?
-- Restricted policy có áp cho workload hay chỉ ghi warning?
-- Containers có `privileged: true`/host namespaces/hostPath/caps quá rộng không?
-- Có kiểm `allowPrivilegeEscalation: false`, seccomp và non-root theo version policy?
-- Workload exceptions có owner, lý do, expiry và compensating controls?
-- Có thể bypass bằng ephemeral containers hoặc controllers được cấp quyền quá lớn không?
-- Security context của init containers và sidecars có được xem không?
-- Admission policy có được test trước khi deploy không?
-- Có drift giữa clusters hoặc namespace?
-- Runtime enforcement có khớp admission expectation không?
+- Do namespaces enforce `enforce`/`audit`/`warn` labels matching policy?
+- Is the Restricted profile enforced on workloads, or only emitting warnings?
+- Are containers avoiding `privileged: true`, host namespaces, `hostPath`, and broad capabilities?
+- Are `allowPrivilegeEscalation: false`, seccomp, and non-root checked per policy version?
+- Do workload exceptions record owner, rationale, expiry, and compensating controls?
+- Can ephemeral containers or over-privileged controllers bypass controls?
+- Are init-container and sidecar security contexts reviewed too?
+- Are admission policies tested before deployment?
+- Is drift monitored across clusters and namespaces?
+- Does runtime enforcement match admission expectations?
 
-**Một namespace được gắn label `restricted` nhưng admission không enforce hoặc có bypass có thể không đạt kỳ vọng**. Kiểm kết quả tạo pod/đường áp policy thực.
+**A namespace labeled `restricted` without active admission enforcement or with bypass paths fails expectations.** Verify actual pod creation and enforcement paths.
 
-## 27. Kubernetes: service account token không cần thì đừng mount
+## 27. Kubernetes: never mount service account tokens unnecessarily
 
-Kubernetes ServiceAccount token có thể cho workload gọi Kubernetes API theo RBAC được gán.
+A Kubernetes ServiceAccount token lets workloads call the Kubernetes API under assigned RBAC.
 
-Nếu một web service không cần gọi Kubernetes API, cân nhắc:
+If a web service never calls the Kubernetes API, consider:
 
 ```yaml
 spec:
   automountServiceAccountToken: false
 ```
 
-Nếu thật sự cần API:
+When API access is genuinely needed:
 
-- Dùng service account **riêng** theo workload.
-- Chỉ bind verbs/resources/namespaces cần thiết.
-- Không dùng default service account có grants rộng.
-- Dùng projected bounded tokens/audience/expiration khi phù hợp.
-- Không ghi token vào logs, crash dumps hoặc untrusted tools.
-- Không cho worker/renderer nhận token của API service.
-- Kiểm workload identity integrations có dùng token projection không trước khi tắt mount.
+- Provision a **dedicated** service account per workload.
+- Bind only strictly needed verbs, resources, and namespaces.
+- Never use the `default` service account with broad grants.
+- Use projected bounded tokens with explicit audience/expiration where fitting.
+- Keep tokens out of logs, crash dumps, and untrusted tools.
+- Never pass an API service's token down to workers/renderers.
+- Verify whether workload identity integrations rely on token projection before disabling mounts.
 
-**Không nên tắt token mù quáng làm hỏng một identity integration**; mục tiêu là chỉ mount token có lý do và quyền tối thiểu.
+**Do not disable tokens blindly in ways that break identity integrations**; mount tokens only with explicit justification and minimal scope.
 
 ## 28. Kubernetes RBAC: verbs, resources, namespaces
 
-Ví dụ một worker cần đọc một nhóm ConfigMaps được cấp phép trong namespace:
+Example where a worker reads one approved ConfigMap in its namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -715,42 +715,42 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Lưu ý:
+Notes:
 
-- `resourceNames` có ý nghĩa với một số verbs, như `get`/`update`; semantics với `list`/`watch` yêu cầu chú ý field selectors, nên đừng sao chép như wildcard restriction tổng quát.
-- Role và RoleBinding là **namespaced**; không tự cho quyền trên các namespace khác.
-- Worker có cần `get ConfigMap` trong runtime không, hay có thể inject settings khi deploy?
-- Không thêm `secrets`, `pods/exec`, `roles`, `rolebindings`, `*` nếu không cần.
-- RBAC chỉ kiểm Kubernetes API; không hạn chế DB/cloud IAM/network access.
-- Kiểm `ClusterRoleBindings` hiện có vì chúng có thể mở rộng effective permissions.
+- `resourceNames` works naturally with verbs like `get`/`update`; `list`/`watch` semantics need field-selector attention, so do not copy it blindly as a generic wildcard restriction.
+- `Role` and `RoleBinding` are **namespaced** and grant zero rights in other namespaces.
+- Does the worker actually need runtime `get ConfigMap`, or can settings be injected at deploy time?
+- Never add `secrets`, `pods/exec`, `roles`, `rolebindings`, or `*` unnecessarily.
+- RBAC governs only the Kubernetes API; it does not restrict DB, cloud IAM, or network access.
+- Audit existing `ClusterRoleBindings`, as they can expand effective permissions.
 
-Một grant `get report-settings` không cho phép đọc Kubernetes Secrets nếu không có grants khác.
+A grant for `get report-settings` does not permit reading Kubernetes Secrets absent other grants.
 
-## 29. RBAC escalation: đặc biệt cảnh giác quản lý role và pod
+## 29. RBAC escalation: watch role and pod management rights closely
 
-Một service account có các quyền sau cần review nghiêm ngặt:
+Review any service account holding rights to:
 
-- Tạo/sửa Roles/RoleBindings/ClusterRoleBindings.
-- Tạo/sửa service accounts hoặc token requests.
-- `pods/exec`/`pods/attach`/`pods/ephemeralcontainers`.
-- Tạo pods với quyền mount secrets/service accounts khác.
-- Truy cập `secrets` trong namespace.
-- Sửa admission webhooks/policies.
-- Đọc deployment env có secrets.
-- Tạo CronJobs/Jobs với identity mạnh hơn.
-- Truy cập Node API hoặc host namespaces.
+- Create/modify `Roles`, `RoleBindings`, or `ClusterRoleBindings`.
+- Create/modify service accounts or request tokens.
+- Run `pods/exec`, `pods/attach`, or `pods/ephemeralcontainers`.
+- Create pods mounting secrets or other service accounts.
+- Access `secrets` in a namespace.
+- Modify admission webhooks or policies.
+- Read deployment envs containing secrets.
+- Launch CronJobs/Jobs under stronger identities.
+- Access Node APIs or host namespaces.
 
-Kubernetes có các cơ chế kiểm việc cấp quyền RBAC, nhưng không nên mặc định bất kỳ user nào có quyền tạo workload đều “ít quyền”. Khả năng chạy pod gắn một service account hoặc mount tài nguyên nhạy cảm có thể tạo đường **privilege escalation gián tiếp**.
+Kubernetes enforces RBAC escalation rules, yet never assume an identity able to spawn workloads is "low-privilege". Launching a pod bound to another service account or mounting sensitive resources can enable **indirect privilege escalation**.
 
-Tách:
+Separate:
 
-1. CI/deployment identity có quyền apply manifests.
-2. Runtime service account chỉ có quyền cần khi xử lý request.
-3. Cluster operator/admin identity thuộc kênh quản trị được giám sát.
+1. CI/deployment identities authorized to apply manifests.
+2. Runtime service accounts holding strictly request-handling rights.
+3. Cluster operator/admin identities restricted to audited administrative channels.
 
-## 30. NetworkPolicy Kubernetes: default-deny cần kiểm CNI
+## 30. Kubernetes `NetworkPolicy`: default-deny requires checking the CNI
 
-Một NetworkPolicy chỉ có ý nghĩa khi **network plugin thực thi NetworkPolicy semantics**. Ví dụ policy chặn toàn bộ ingress/egress cho pods mang nhãn `app=preview-renderer`:
+A `NetworkPolicy` takes effect only when the **network plugin enforces `NetworkPolicy` semantics**. Example blocking all ingress/egress for pods labeled `app=preview-renderer`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -767,73 +767,73 @@ spec:
   egress: []
 ```
 
-Policy ví dụ này rất nghiêm ngặt: nó chặn cả DNS và các kết nối cần thiết nếu không có allow policy bổ sung.
+This example is very strict: it blocks DNS and essential connections until explicit allow rules are added.
 
-Cần:
+Verify:
 
-- Kiểm plugin/CNI thực sự enforce policy.
-- Biết các traffic directions và namespace selectors cụ thể.
-- Chỉ thêm allow rules cho DNS/DB/queue/collector cần thiết.
-- Test connections **từ trong pod** đến allowed và denied destinations.
-- Kiểm hostNetwork, NodeLocal DNS, service mesh, egress gateways và managed platform behavior.
-- Có default-deny toàn namespace nếu thiết kế yêu cầu, không chỉ một workload.
-- Không suy Standard NetworkPolicy hỗ trợ hostname/FQDN rules trực tiếp; nếu cần dùng extension/egress proxy với contract rõ.
+- The plugin/CNI actually enforces policies.
+- Exact traffic directions and namespace selectors are understood.
+- Allow rules exist only for needed DNS/DB/queue/collector paths.
+- Test connections **from inside the pod** to both allowed and denied targets.
+- Account for `hostNetwork`, NodeLocal DNS, service meshes, egress gateways, and managed platform quirks.
+- Apply namespace-wide default-deny where designed, not just on one workload.
+- Remember standard `NetworkPolicy` does not directly filter by hostname/FQDN; use extensions or egress proxies with clear contracts when needed.
 
-**Số lượng NetworkPolicy manifests không chứng minh egress đã bị chặn trên cluster đang chạy.**
+**Having many `NetworkPolicy` YAML manifests does not prove egress is blocked on the live cluster.**
 
-## 31. Namespace isolation không thay tenant isolation
+## 31. Namespace isolation does not replace tenant isolation
 
-Kubernetes namespace tách một số resources/config/RBAC scopes, nhưng không tự:
+Kubernetes namespaces separate certain resources, configs, and RBAC scopes, yet do not automatically:
 
-- Tách dữ liệu trong cùng database.
-- Tách người dùng cuối ở cùng service.
-- Ngăn kết nối mạng nếu thiếu policy.
-- Giới hạn Cloud IAM role gắn với workload.
-- Tạo authorization giữa tenants.
-- Ngăn shared bucket credentials đọc prefix khác.
-- Bảo vệ secrets khi một service account có grants rộng.
+- Isolate data inside a shared database.
+- Isolate end users inside a shared service.
+- Block network paths absent network policies.
+- Constrain Cloud IAM roles attached to workloads.
+- Enforce authorization between tenants.
+- Stop shared bucket credentials from reading another prefix.
+- Protect secrets when a service account holds broad grants.
 
-**Tenant boundary ở application/data layer vẫn phải kiểm trên từng resource**, kể cả khi mỗi nhóm service chạy ở namespace riêng.
+**Tenant boundaries in the application and data layers must still check every resource**, even if services run in separate namespaces.
 
-## 32. ResourceQuota, LimitRange và per-process quotas
+## 32. `ResourceQuota`, `LimitRange`, and per-process quotas
 
-Một injection có thể không mở rộng quyền dữ liệu nhưng tạo **resource amplification**: query quá đắt, template recursion, decompress XML/JSON, subprocess fan-out, webhook retry storms.
+An injection may not widen data rights yet still trigger **resource amplification**: expensive queries, template recursion, XML/JSON decompression bombs, subprocess fan-outs, or webhook retry storms.
 
-Các lớp giới hạn:
+Limit layers:
 
-- Kubernetes `ResourceQuota`: tổng resource usage/objects theo namespace.
-- `LimitRange`: default/min/max resource requests/limits cho containers/pods theo policy.
-- Pod/container CPU/memory/pids limits.
-- OS file descriptors, process and filesystem quotas.
-- HTTP body/decoded bytes/time limits.
-- DB statement timeout, row/result limits.
-- Queue in-flight/visibility/redrive/retention limits.
-- Tool call budget và concurrency.
+- Kubernetes `ResourceQuota`: namespace-level resource usage and object counts.
+- `LimitRange`: default/min/max container/pod resource requests and limits per policy.
+- Pod/container CPU, memory, and PID limits.
+- OS file descriptor, process, and filesystem quotas.
+- HTTP body, decoded byte, and time limits.
+- DB statement timeouts and row/result caps.
+- Queue in-flight, visibility, redrive, and retention limits.
+- Tool call budgets and concurrency.
 - Per-user/tenant quotas.
 
-**CPU/memory limit không phải authorization**, nhưng giúp giảm tác động availability/cost từ nguồn ít tin cậy. Limit quá thấp cũng gây crash/retry loops; đo và kiểm theo tải thật.
+**CPU/memory limits are not authorization**, yet they cushion availability and cost impacts from untrusted sources. Overly tight limits can cause crash/retry loops; benchmark and tune under realistic load.
 
-## 33. Database identity: ứng dụng không được dùng migration owner
+## 33. Database identities: apps must never run as migration owner
 
-Database thường có các lớp identity:
+Databases typically separate identity tiers:
 
-- DBA/admin: quản trị cluster, roles, backups.
-- Schema owner/migration: DDL, migrations.
-- API runtime: đọc/ghi đúng objects và operations.
-- Read-only reporter: SELECT trên approved views/tables.
-- Background writer: UPDATE/INSERT trên tập objects cụ thể.
-- Audit/analytics: quyền riêng, được quản trị.
+- DBA/admin: cluster management, roles, backups.
+- Schema owner/migration: DDL and migrations.
+- API runtime: read/write only approved objects and operations.
+- Read-only reporter: `SELECT` on approved views/tables.
+- Background writer: `UPDATE`/`INSERT` on specific objects.
+- Audit/analytics: separate governed privileges.
 
-Một runtime service không nên giữ thông tin đăng nhập của migration owner chỉ vì startup cần chạy migrations. Tách migration thành controlled deployment job, với credentials và audit riêng.
+A runtime service must never hold migration-owner credentials just so startup can apply migrations. Split migrations into a controlled deployment job with dedicated credentials and auditing.
 
-**Một schema có prepared statements nhưng service kết nối với quyền superuser vẫn có blast radius lớn khi một code path khác bị khai thác.**
+**A schema using prepared statements yet connecting as superuser still carries huge blast radius if another code path is exploited.**
 
-## 34. PostgreSQL GRANT: minh họa runtime read-only role
+## 34. PostgreSQL `GRANT`: illustrative read-only runtime role
 
-Ví dụ **chỉ để trình bày ý tưởng trong database thử nghiệm**:
+Example **solely for illustrating concepts in a test database**:
 
 ```sql
--- Thực thi bằng migration/admin identity, không phải app runtime.
+-- Run as migration/admin identity, never app runtime.
 CREATE ROLE report_runtime NOLOGIN;
 
 GRANT CONNECT ON DATABASE appdb TO report_runtime;
@@ -842,21 +842,21 @@ GRANT SELECT ON TABLE report_api.tenant_report_view
   TO report_runtime;
 ```
 
-`report_runtime` là role nhóm `NOLOGIN`; một login role riêng có thể được cấp membership theo policy, không dùng password hardcoded trong source. Cần đánh giá:
+`report_runtime` is a `NOLOGIN` group role; a separate login role can be granted membership per policy without hardcoding passwords in source. Evaluate:
 
-- Membership và grants kế thừa thực tế.
-- PUBLIC/default grants, schema privileges và views/functions.
-- Chỉ đọc approved **view** có thể giảm exposure nhưng phải xem view-owner/security semantics, policy và column projection.
-- Không cấp SELECT trên sensitive base tables nếu chỉ cần view.
-- Không cấp DDL/GRANT/migration quyền.
-- Có thể dùng read-only connection mode/DB roles và statement timeouts, nhưng đó không thay per-resource authorization.
-- Database grants tùy dialect/provider; ví dụ này thuộc PostgreSQL.
+- Actual role memberships and inherited grants.
+- `PUBLIC`/default grants, schema privileges, and views/functions.
+- Reading approved **views** narrows exposure, yet requires checking view-owner/security semantics, policies, and column projections.
+- Never grant `SELECT` on sensitive base tables when only a view is needed.
+- Grant no DDL, `GRANT`, or migration rights.
+- Read-only connection modes/DB roles and statement timeouts help, yet do not replace per-resource authorization.
+- Grant syntax varies by DB dialect/provider; this example targets PostgreSQL.
 
-Không áp `REVOKE PUBLIC` hoặc sửa global grants trên production bằng một snippet không kiểm blast radius của các workloads khác.
+Never run `REVOKE PUBLIC` or alter global grants in production from an untested snippet without checking blast radius on other workloads.
 
-## 35. Row Level Security giảm phạm vi rows nhưng không thay query binding
+## 35. Row Level Security narrows rows without replacing query binding
 
-PostgreSQL RLS có thể giúp giới hạn rows theo tenant context. Ví dụ khái niệm:
+PostgreSQL RLS can constrain rows by tenant context. Conceptual example:
 
 ```sql
 ALTER TABLE app.orders ENABLE ROW LEVEL SECURITY;
@@ -870,94 +870,94 @@ USING (
 );
 ```
 
-Điều kiện quan trọng:
+Critical conditions:
 
-- `app.current_tenant` phải được thiết lập **từ verified principal**, không từ raw request.
-- Nên đặt trong transaction qua `SET LOCAL` hoặc `set_config(..., true)` trước các queries tương ứng.
-- Reset/transaction boundaries khi dùng connection pool để tránh tenant-state leakage.
-- App runtime role không là table owner bypass RLS hoặc có `BYPASSRLS`; xem `FORCE ROW LEVEL SECURITY` khi cần và review owner semantics.
-- `USING`/`WITH CHECK` cho SELECT/UPDATE/INSERT/DELETE cần design theo thao tác.
-- Functions/views/SECURITY DEFINER có thể thay quyền/visibility, phải review.
-- RLS chỉ giới hạn table rows theo policy; không vô hiệu hóa mọi SQL expressions, functions hay side effects.
-- Missing/invalid tenant context phải deny hoặc error, **không dùng global fallback**.
+- `app.current_tenant` must be set **from a verified principal**, never raw request data.
+- Set within a transaction using `SET LOCAL` or `set_config(..., true)` before queries run.
+- Enforce reset/transaction boundaries in connection pools to prevent tenant-state leaks.
+- App runtime roles must not be table owners bypassing RLS or hold `BYPASSRLS`; evaluate `FORCE ROW LEVEL SECURITY` and owner semantics.
+- Design `USING`/`WITH CHECK` across `SELECT`/`UPDATE`/`INSERT`/`DELETE` per operation.
+- Review functions/views/`SECURITY DEFINER` that can alter privileges or visibility.
+- RLS constrains table rows per policy; it does not neutralize all SQL expressions, functions, or side effects.
+- Missing/invalid tenant context must deny or error, **never fall back globally**.
 
-**Không coi RLS là lý do để ngừng parameterize SQL hoặc bỏ resource authorization ở application**.
+**Never treat RLS as an excuse to stop parameterizing SQL or skip application-level resource authorization.**
 
-## 36. Connection pools và session privilege leakage
+## 36. Connection pools and session privilege leakage
 
-DB connections thường được tái sử dụng giữa requests/tenants.
+DB connections are routinely pooled and reused across requests and tenants.
 
-Rủi ro:
+Risks:
 
-- Tenant/session variable không được reset.
-- Session role bị đổi bằng `SET ROLE` rồi lưu trong pool.
-- Temporary table hoặc prepared statement chứa context cũ.
-- Transaction bị giữ mở sau exception.
-- Connection được chia sẻ đồng thời sai cách.
-- Retry dùng một connection khác có session state mặc định rộng.
-- Search path được đặt từ untrusted input.
-- SECURITY DEFINER functions không giới hạn dynamic SQL/search_path.
+- Unreset tenant/session variables.
+- Session roles altered via `SET ROLE` lingering in the pool.
+- Temporary tables or prepared statements retaining prior context.
+- Transactions left open after exceptions.
+- Connections shared concurrently in error.
+- Retries landing on another connection with broad default session state.
+- `search_path` modified from untrusted input.
+- `SECURITY DEFINER` functions lacking dynamic SQL / `search_path` hardening.
 
 Review:
 
-1. Pool reset behavior theo driver/runtime.
-2. Explicit transaction boundaries và rollback trên lỗi.
-3. Scoped `SET LOCAL` khi phụ thuộc transaction context.
-4. Không dùng session state toàn cục cho principal ngoài policy.
-5. Tests xen kẽ tenant A/B trên cùng pool và dưới concurrency.
-6. Kiểm permission context tại thời điểm query thực thi.
-7. Không log secrets/SQL bind values.
+1. Pool reset semantics per driver/runtime.
+2. Explicit transaction boundaries and rollbacks on errors.
+3. Transaction-scoped `SET LOCAL` when relying on transaction context.
+4. No global session state for principals outside policy.
+5. Interleaved tenant A/B tests on the same pool under concurrency.
+6. Permission context checks at query execution time.
+7. Never log secrets or SQL bind values.
 
-**Connection pooling là điểm runtime có thể làm lẫn quyền dù query source an toàn.**
+**Connection pooling is a runtime layer where privileges can bleed across requests even when query sources are safe.**
 
-## 37. Stored procedures và definer rights
+## 37. Stored procedures and definer rights
 
-Stored procedures có thể chạy theo quyền caller hoặc owner/definer, tùy DB/dialect.
+Stored procedures run with caller or owner/definer privileges depending on the DB and dialect.
 
-Các câu hỏi:
+Questions:
 
-- Proc được grant `EXECUTE` cho role nào?
-- Proc có đọc/ghi tables ngoài quyền trực tiếp của caller không?
-- Input có được bind, hay proc tự dựng dynamic SQL?
-- Proc có SECURITY DEFINER/owner semantics được review?
-- Search path/schema resolution có bị ảnh hưởng từ caller?
-- Proc trả data nào, có tenant/resource validation không?
-- Có side effects như file/network/external programs không?
-- Error/retry path có gọi privileged proc khác không?
-- DB runtime role có cần gọi proc đó không?
+- Which roles hold `EXECUTE` on the procedure?
+- Does the procedure read/write tables beyond the caller's direct grants?
+- Are inputs bound, or does the procedure assemble dynamic SQL?
+- Are `SECURITY DEFINER`/owner semantics reviewed?
+- Can callers influence `search_path`/schema resolution?
+- Which data does the procedure return, and does it enforce tenant/resource checks?
+- Does it trigger file, network, or external program side effects?
+- Do error/retry paths invoke higher-privilege procedures?
+- Does the DB runtime role actually need to call this procedure?
 
-**Grant `EXECUTE` trên một stored procedure quyền cao là một capability đáng kể**, không phải tự động ít quyền vì caller không có SELECT trực tiếp trên bảng nền.
+**Granting `EXECUTE` on a high-privilege stored procedure is a substantial capability**, not automatically low-privilege simply because the caller lacks direct `SELECT` on underlying tables.
 
-## 38. Cloud IAM: tách quyền theo service, không theo cluster chung
+## 38. Cloud IAM: scope per service, not cluster-wide
 
-Một cloud workload có thể cần:
+A cloud workload may require:
 
-- Object storage GET/PUT trong prefix.
+- Object storage `GET`/`PUT` within a prefix.
 - Queue publish/consume.
-- Secret read cho đúng ứng dụng.
+- Secret reads strictly for this app.
 - Database auth/connect.
-- Logging/monitoring write.
+- Logging/monitoring writes.
 - Key management operations.
-- Invocation của một service khác.
+- Invoking another specific service.
 
 Review:
 
-1. Mỗi workload identity độc lập?
-2. Action allowlist cụ thể?
-3. Resource ARNs/IDs/prefixes chính xác?
-4. Có wildcard trên sensitive services không?
-5. Role trust policy chỉ cho đúng workload subject/audience?
-6. KMS/key grants có rộng hơn storage policy không?
-7. Có cross-account/cross-project assumptions?
-8. Token TTL/session boundaries hợp lý?
-9. Không dùng static root/admin keys?
-10. Có effective IAM permission tests và access reviews?
+1. Separate identity per workload?
+2. Explicit action allowlist?
+3. Exact resource ARNs/IDs/prefixes?
+4. Any wildcards on sensitive services?
+5. Role trust policy pinned to exact workload subject/audience?
+6. KMS/key grants no broader than storage policy?
+7. Cross-account/cross-project assumptions checked?
+8. Reasonable token TTLs and session limits?
+9. Zero static root/admin keys?
+10. Effective IAM permission tests and access reviews?
 
-IAM provider có semantics policy riêng; không copy một JSON policy từ cloud A sang cloud B và giả chúng tương đương.
+IAM providers have distinct policy semantics; never copy a JSON policy from cloud A to cloud B assuming equivalence.
 
-## 39. Object storage: quyền theo bucket/prefix và identity
+## 39. Object storage: permissions by bucket/prefix and identity
 
-Một worker có thể chỉ cần:
+A worker may only need:
 
 ```text
 GET objects:
@@ -969,72 +969,72 @@ PUT objects:
   prefix=tenant-A/exports/...
 ```
 
-Đó là **mô hình quyền minh họa**, không phải bảo đảm rằng một role static dùng chung cho mọi tenants có thể tự giới hạn theo `tenant-A` trong mọi cloud.
+This is an **illustrative permission model**, not a guarantee that one static role shared across tenants can safely enforce `tenant-A` across every cloud.
 
-Thiết kế:
+Design:
 
-- Nếu một worker phục vụ nhiều tenants, dùng short-lived scoped credentials/capabilities khi nền tảng hỗ trợ, hoặc broker có authorization rõ.
-- Không dựa vào raw key prefix do request tự khai.
-- Object ownership/ACL/policies phải được kiểm ở upload và download.
-- Không cấp LIST/DELETE mọi objects nếu không cần.
-- Signed URL cần scope key/action/TTL/content metadata theo policy.
-- URL/token không xuất hiện trong logs hoặc model context.
-- Worker không có quyền đọc các buckets chứa secrets.
-- Egress tới object storage nên được kiểm theo network policy nếu khả thi.
+- If one worker serves multiple tenants, issue short-lived scoped credentials/capabilities where supported, or route through an authorizing broker.
+- Never trust raw key prefixes supplied in requests.
+- Enforce object ownership/ACLs/policies on both upload and download.
+- Omit `LIST`/`DELETE` across all objects unless required.
+- Signed URLs must scope key, action, TTL, and content metadata per policy.
+- Keep URLs/tokens out of logs and LLM contexts.
+- Keep secret-holding buckets unreadable to workers.
+- Restrict network egress to object storage where feasible.
 
-**Prefix chỉ có giá trị bảo vệ khi identity policy thật sự enforce prefix**, không phải khi code tự hứa “chỉ dùng prefix này”.
+**Prefix conventions protect data only when identity policy enforces the prefix**, not when code merely promises "we will only use this prefix".
 
-## 40. Secrets: ai có thể đọc credential nào?
+## 40. Secrets: who can read which credentials?
 
-Khi xem một container bị injection, cần hỏi “nó có thể đọc token nào?” chứ không chỉ “nó chạy root hay non-root?”.
+When evaluating an injection in a container, ask "which tokens can it read?"—not only "is it root or non-root?".
 
 Sources:
 
 - Environment variables.
 - Mounted secret files.
-- Service account projected tokens.
+- Projected service-account tokens.
 - Cloud metadata credential endpoints.
-- Configmaps bị dùng nhầm cho secrets.
+- ConfigMaps misused for secrets.
 - Process command-line arguments.
-- Child process environment.
-- Debug endpoints/crash dumps/logs.
-- Shared volumes/host mounts.
-- Cached credentials trong memory.
+- Child process environments.
+- Debug endpoints, crash dumps, and logs.
+- Shared volumes / host mounts.
+- Credentials cached in memory.
 
-Phòng vệ:
+Defenses:
 
-- Mount/allow only secrets cần cho workload.
-- Tách DB/cloud/tool credentials theo service.
-- Short-lived credentials/rotation.
-- Restrict secret read via IAM/RBAC/filesystem.
-- Không đưa secrets vào subprocess env nếu không cần.
-- Không expose env/config qua debug/metrics endpoints.
-- Runtime logging/crash artifacts có privacy policy.
-- Xử lý revocation/incident response để thay compromised secrets.
+- Mount/inject only secrets required by that workload.
+- Separate DB, cloud, and tool credentials per service.
+- Use short-lived credentials and rotation.
+- Restrict secret reads via IAM/RBAC/filesystems.
+- Omit secrets from subprocess envs unless needed.
+- Never expose env/config via debug or metrics endpoints.
+- Enforce privacy policies on runtime logs and crash artifacts.
+- Maintain revocation/incident procedures to rotate compromised secrets.
 
-**Không thể chứng minh least privilege chỉ bằng `runAsNonRoot` nếu toàn bộ credentials vẫn nằm trong environment của process.**
+**`runAsNonRoot` alone does not prove least privilege if all credentials sit inside the process environment.**
 
-## 41. Queues: action permissions và message provenance
+## 41. Queues: action permissions and message provenance
 
-Một producer chỉ cần publish nên không tự được consume/delete/admin messages của mọi topic.
+A producer that only publishes should not be able to consume, delete, or administer messages across all topics.
 
-Một worker consume cần:
+Consuming workers need:
 
-- Quyền đọc đúng queue/subscription.
-- Quyền ack/retry/dead-letter theo contract.
-- Không có quyền đổi policies/tạo queues tùy ý.
-- Message schema version, authenticity và size caps.
-- Idempotency/ordering/out-of-order handling.
-- Tenant/action/resource authorization trong payload và context.
-- Retry/dead-letter retention có controls cho PII.
-- Bounded in-flight count, concurrency, visibility timeout.
-- Không tin actor/tenant chỉ vì message đến từ internal queue.
+- Read access strictly to the right queue/subscription.
+- Ack/retry/dead-letter rights per contract.
+- Zero rights to alter policies or create arbitrary queues.
+- Message schema versions, authenticity checks, and size caps.
+- Idempotency, ordering, and out-of-order handling.
+- Tenant/action/resource authorization over payloads and context.
+- Retry/DLQ retention controls for PII.
+- Bounded in-flight counts, concurrency, and visibility timeouts.
+- Never trusting actor/tenant purely because messages came from an internal queue.
 
-Nếu worker có broad DB/cloud identity, một forged/malformed queue message có thể khuếch đại quyền. **Queue ACL và schema/authorization bên trong message là những lớp khác nhau.**
+If a worker holds broad DB/cloud identity, a forged or malformed queue message amplifies privileges. **Queue ACLs and in-message schema/authorization are separate layers.**
 
-## 42. Async workers: quyền tại thời điểm thực thi
+## 42. Async workers: permissions at execution time
 
-Một API có thể authorize job khi enqueue, nhưng worker chạy sau vài phút/giờ:
+An API can authorize a job at enqueue time, yet the worker runs minutes or hours later:
 
 ```text
 t0: principal requests report
@@ -1044,24 +1044,24 @@ t3: permission or ownership changes
 t4: worker executes export
 ```
 
-Câu hỏi:
+Questions:
 
-- Policy là **snapshot capability** có TTL/phạm vi được thiết kế hay yêu cầu reauthorize ở t4?
-- Worker có cần end-user scope hay chỉ system role với các constraints riêng?
-- Job có expiry, resource ID, tenant và actor provenance?
-- Có thể reuse/copy job ID sang tenant khác không?
-- Có idempotency key và bounded retries?
-- Worker có quyền đọc dữ liệu ngoài job scope?
-- Nếu authz service unavailable, có fail closed hoặc deny tại operation không?
-- Export output có được bảo vệ cả lúc tạo và tải?
+- Does policy specify a **snapshot capability** with bounded TTL/scope, or require reauthorization at t4?
+- Does the worker need end-user scope or a constrained system role?
+- Does the job carry expiry, resource ID, tenant, and actor provenance?
+- Can a job ID be copied or reused across tenants?
+- Are idempotency keys and bounded retries in place?
+- Can the worker read data beyond job scope?
+- When authz is unavailable, does the operation fail closed / deny?
+- Are export outputs protected both at creation and download?
 
-**Runtime worker identity và end-user authorization đều phải rõ**, không mặc định service account “được quyền làm mọi điều” vì chạy background.
+**Both runtime worker identity and end-user authorization must be explicit**; never assume a service account "may do anything" simply because it runs in the background.
 
-## 43. Tool executor và AI agent: capability cụ thể cho hành động
+## 43. Tool executors and AI agents: action-specific capabilities
 
-Trong hệ thống có LLM/agent, model có thể **đề xuất** gọi tool, nhưng đề xuất không phải quyền thực thi.
+In LLM/agent systems, a model can **propose** a tool call, yet proposing is not permission to execute.
 
-Luồng tốt:
+Sound flow:
 
 ```text
 User intent + untrusted retrieved content
@@ -1075,40 +1075,40 @@ User intent + untrusted retrieved content
 
 Review:
 
-- Tool names/functions có allowlist không?
-- Tool arguments có typed domain schemas và size limits không?
-- Có action-specific authorization chứ không chỉ “user logged in”?
-- Destination (email, URL, file, cloud key) được kiểm?
-- Confirmation policy cho actions nhạy cảm nếu áp dụng?
-- Tool credentials có scope hẹp, TTL ngắn?
-- Có chống prompt injection từ webpage/document/tool output?
-- Retry/cancellation không duplicate destructive action?
-- Model không có direct access tới root/admin token?
-- Secrets không bị đưa vào untrusted context hoặc log?
+- Are tool names/functions allowlisted?
+- Do tool arguments enforce typed domain schemas and size caps?
+- Is there action-specific authorization rather than just "user is logged in"?
+- Are destinations (email, URL, file, cloud key) validated?
+- Is confirmation required for sensitive actions where appropriate?
+- Are tool credentials narrowly scoped with short TTLs?
+- Are defenses in place against prompt injection from web pages/documents/tool outputs?
+- Do retries/cancellations avoid duplicating destructive actions?
+- Does the model have zero direct access to root/admin tokens?
+- Are secrets kept out of untrusted contexts and logs?
 
-**Một system prompt nói “không làm việc nguy hiểm” không thay quyền tối thiểu ở tool runtime.**
+**A system prompt saying "do nothing dangerous" does not replace least privilege in the tool runtime.**
 
-## 44. Human approval và Just-in-Time privilege
+## 44. Human approval and Just-in-Time privilege
 
-Một số tác vụ thật sự cần quyền cao, ví dụ migration, emergency remediation hoặc protected export.
+Certain tasks genuinely require high privileges, such as migrations, emergency remediation, or protected exports.
 
-Thay vì cấp thường trực:
+Instead of permanent grants:
 
-1. Tách high-privilege action ra một controlled operation/service.
-2. Yêu cầu actor có authority phù hợp và approval khi chính sách quy định.
-3. Cấp quyền/capability trong thời gian ngắn.
-4. Bind permission vào exact action/resource/tenant/environment.
-5. Ghi audit event và correlation ID.
-6. Không để token tồn tại trong một long-lived web process.
-7. Khi timeout/retry, xác minh approval/expiry.
-8. Có revocation và post-action review.
-9. Không truyền high-privilege capability vào user-editable templates hoặc AI retrieval context.
+1. Isolate high-privilege actions into controlled operations/services.
+2. Require an actor with appropriate authority and policy-mandated approval.
+3. Grant time-limited privileges/capabilities.
+4. Bind permissions to exact action, resource, tenant, and environment.
+5. Record audit events and correlation IDs.
+6. Never hold such tokens inside long-lived web processes.
+7. Verify approval and expiry on timeouts/retries.
+8. Enforce revocation and post-action review.
+9. Keep high-privilege capabilities out of user-editable templates and AI retrieval contexts.
 
-**Just-in-time privilege** giảm thời gian tồn tại của quyền nhưng không đủ nếu phạm vi quyền vẫn quá rộng hoặc approval có thể bị giả.
+**Just-in-time privilege** shrinks exposure duration, yet is insufficient if permission scope remains overly wide or approvals can be forged.
 
-## 45. Capability-based design: grant đúng tài nguyên, đúng thao tác
+## 45. Capability-based design: grant exact resources, exact operations
 
-Thay vì cho worker quyền toàn bucket và truyền key do caller chọn, API có thể tạo một **scoped operation capability**:
+Rather than giving a worker bucket-wide access and passing caller-selected keys, the API can issue a **scoped operation capability**:
 
 ```text
 capability:
@@ -1122,65 +1122,65 @@ capability:
   nonce/idempotency: bounded identifier
 ```
 
-Đây là **mô hình**, không phải một JSON token chuẩn hay schema nên copy nguyên xi. Thực thi cần:
+This is a **conceptual model**, not a ready-made standard token schema to copy verbatim. Implementation requires:
 
-- Chữ ký/MAC hoặc kênh authorization tin cậy.
+- Signatures/MACs or a trusted authorization channel.
 - Audience/issuer/subject verification.
-- TTL, replay constraints, revocation khi cần.
-- Không cho user tự tạo capability.
-- Không mở rộng action/resource sau verify.
-- Giới hạn output size, content type và mutation.
-- Không log capability token nguyên văn.
-- Nếu broker chỉ cho một write, backend IAM cũng cần giới hạn broker và audit.
+- TTLs, replay bounds, and revocation where needed.
+- Preventing users from minting capabilities.
+- Preventing action/resource expansion post-verification.
+- Capping output sizes, content types, and mutations.
+- Never logging capability tokens verbatim.
+- When a broker enforces single-write rules, backend IAM must also restrict the broker and audit actions.
 
-Điều quan trọng là quyền được **gắn vào một capability có kiểm chứng**, không phụ thuộc tên biến `approved=true` do caller có thể sửa.
+What matters is binding authority to a **verifiable capability**, rather than a caller-modifiable `approved=true` flag.
 
-## 46. Permission review: bắt đầu từ thao tác thực tế
+## 46. Permission reviews: start from actual operations
 
-Một cách kiểm kê quyền:
+A way to inventory privileges:
 
-1. Liệt kê tất cả use cases và scheduled jobs.
-2. Với mỗi use case, ghi **subject, action, resource, environment, duration**.
-3. Theo trace thực tế tới DB queries, cloud API operations, file opens, network connections và tool calls.
-4. Ghi riêng read/write/delete/admin.
-5. Ghi các credentials và service accounts từng callsite sử dụng.
-6. Phân biệt quyền cần **khi khởi động** với quyền cần **lúc nhận request**.
-7. Tách migrations và incident operations khỏi runtime credentials.
-8. Kiểm grants kế thừa, default roles và policies có điều kiện.
-9. Viết negative tests cho từng thao tác không được phép.
-10. Loại bỏ quyền chưa dùng, ghi owner và thời hạn exception.
+1. List all use cases and scheduled jobs.
+2. For each use case, record **subject, action, resource, environment, duration**.
+3. Trace real paths down to DB queries, cloud API calls, file opens, network sockets, and tool calls.
+4. Separate read, write, delete, and admin actions.
+5. Record which credentials and service accounts each call site uses.
+6. Distinguish **startup-only** permissions from **request-handling** permissions.
+7. Separate migrations and incident operations from runtime credentials.
+8. Inspect inherited grants, default roles, and conditional policies.
+9. Write negative tests for disallowed operations.
+10. Remove unused privileges; document owners and expiry for exceptions.
 
-Một quyền không thấy xuất hiện trong logs chưa chắc không được dùng; cần xem code paths ít xảy ra, disaster recovery, job định kỳ và rollback operations. Tuy nhiên **quyền vô chủ không nên được giữ mãi “cho chắc”**.
+A permission missing from logs is not necessarily unused; check rare code paths, disaster recovery, periodic jobs, and rollback paths. Still, **unowned privileges should never stay around "just in case"**.
 
-## 47. Right-sizing theo hành động, không theo tên microservice
+## 47. Right-sizing by action, not microservice name
 
-Tên service `reports-service` có thể che nhiều nhiệm vụ:
+A service named `reports-service` can mask diverse responsibilities:
 
-- Lấy danh sách báo cáo.
-- Xem bản preview.
-- Tạo CSV.
-- Tải file.
-- Xóa export cũ.
-- Truy cập external provider.
-- Gửi email.
+- Listing reports.
+- Viewing previews.
+- Generating CSVs.
+- Downloading files.
+- Deleting old exports.
+- Calling external providers.
+- Sending emails.
 
-Nếu tất cả action chạy dưới cùng một identity có quyền của action mạnh nhất, một SQL/path/template injection ở preview có thể tiếp cận quyền delete/email không liên quan.
+If every action shares one identity carrying the union of the most powerful rights, a SQL/path/template injection in previews reaches unrelated delete/email powers.
 
-Các lựa chọn:
+Options:
 
-- Separate read/command services.
+- Separate read and command services.
 - Separate worker identities per queue or job type.
-- Constrained broker/sidecar cho privileged operation.
+- Constrained brokers/sidecars for privileged operations.
 - Scoped database credentials.
 - Request-aware capability checks.
-- Safe command gateway cho subprocesses.
-- Egress gateway cho external fetch.
+- Safe command gateways for subprocesses.
+- Egress gateways for external fetches.
 
-Không bắt buộc tạo microservice mới cho mỗi hàm; có thể dùng **authorization broker và separate process**. Mục tiêu là quyền không bị chia sẻ vượt nhu cầu.
+You do not need a new microservice per function; **authorization brokers and separate processes** work too. The goal is avoiding shared overprivilege.
 
-## 48. Một process có nhiều credentials vẫn là một principal mạnh
+## 48. One process holding many small credentials is still a strong principal
 
-Ví dụ một process được cấp:
+Suppose a process holds:
 
 ```text
 DB read-only login
@@ -1190,25 +1190,25 @@ Email provider API token
 Kubernetes API service account token
 ```
 
-Mặc dù từng credential có vẻ ít quyền, **tập hợp quyền** có thể đủ để lấy dữ liệu và exfiltrate qua email, hoặc gửi một job có quyền mạnh hơn.
+Though each credential looks modest individually, **together** they suffice to read data and exfiltrate via email, or enqueue higher-privilege jobs.
 
 Review:
 
-- Credentials có dùng chung process không?
-- Một thành phần parser/rendering ít tin cậy có thể đọc env/files/secrets của phần còn lại không?
-- Có đường từ untrusted input đến credential-aware tool client?
-- Có thể combine các actions để thực hiện một forbidden workflow không?
-- Network egress có ngăn destination không cần không?
-- Audit liên kết actions với original verified principal không?
-- Có tách long-lived admin token khỏi web process không?
+- Do all credentials live in the same process?
+- Can a low-trust parsing/rendering library read env/files/secrets belonging to the rest?
+- Is there a path from untrusted input to credentialed tool clients?
+- Can actions chain into a forbidden workflow?
+- Does network egress block unnecessary destinations?
+- Do audits link actions back to the original verified principal?
+- Are long-lived admin tokens kept out of web processes?
 
-Least privilege cần xét **composition of capabilities**, không chỉ từng policy một.
+Least privilege must evaluate **composition of capabilities**, not only individual policies in isolation.
 
-## 49. Resource-level authorization và SQL tenant predicate
+## 49. Resource-level authorization and SQL tenant predicates
 
-Một app account có thể được DB cấp `SELECT` trên bảng orders, nhưng người dùng cuối chỉ có quyền xem đơn của tenant mình.
+An app account may hold DB `SELECT` on `orders`, yet end users may only view orders in their own tenant.
 
-Ví dụ:
+Example:
 
 ```python
 def get_order(cursor, principal, order_id):
@@ -1223,19 +1223,19 @@ def get_order(cursor, principal, order_id):
     return row
 ```
 
-Điều kiện:
+Conditions:
 
-- `principal.tenant_id` đã được xác thực, không lấy từ body/query.
-- `order_id` chỉ được bind dưới dạng value.
-- Caller có quyền `orders.read`, không chỉ sở hữu tenant.
-- Có per-resource policy nếu orders có chia sẻ/roles đặc biệt.
-- Query không fallback sang `WHERE id=%s` khi không thấy kết quả.
-- Nếu RLS được dùng, pool/session tenant context phải đúng.
-- Response DTO lọc fields người dùng được phép thấy.
+- `principal.tenant_id` is authenticated, never taken from body/query.
+- `order_id` is bound strictly as a value.
+- Caller holds `orders.read`, not merely tenant membership.
+- Per-resource policies apply if orders use sharing or fine-grained roles.
+- Queries never fall back to `WHERE id=%s` on empty results.
+- With RLS, pool/session tenant context stays accurate.
+- Response DTOs project only fields the user may view.
 
-**DB grants là quyền của ứng dụng; per-resource authorization là quyền của người dùng cuối**. Cả hai phải đúng.
+**DB grants define application privileges; per-resource authorization defines end-user privileges.** Both must hold.
 
-## 50. Cross-tenant tests quan trọng hơn tên role
+## 50. Cross-tenant tests matter more than role names
 
 Fixture:
 
@@ -1246,59 +1246,59 @@ Principal A has orders.read and exports.create only in A
 Principal B has orders.read and exports.create only in B
 ```
 
-Tests cần:
+Required tests:
 
-- Principal A đọc A-1 thành công.
-- Principal A đọc B-1 bị chặn, không trả fields.
-- Principal B đọc B-1 thành công.
-- Principal A không thể đổi tenant qua request body/header.
-- Cache hit cũng không trả object B.
-- Worker export không lấy data B nếu job chứa forged tenant B.
-- Object storage key B không tải bằng signed URL của A.
-- AI tool không được gọi action trên resource B bằng principal A.
-- Resource owner đổi trong quá trình async job thì quyền áp theo policy đã định.
+- Principal A reads A-1 successfully.
+- Principal A reading B-1 is blocked and returns zero fields.
+- Principal B reads B-1 successfully.
+- Principal A cannot switch tenant via request body/header.
+- Cache hits never serve object B to A.
+- Export workers never fetch data B even if a job carries forged tenant B.
+- Object storage key B cannot be downloaded with A's signed URL.
+- AI tools cannot run on resource B under principal A.
+- When ownership changes mid-async-job, policy-defined rules govern execution.
 
-Không cần dữ liệu thật; dùng **dummy IDs và fixture DB**. Assertion cần kiểm exact IDs/side effects, không chỉ 403.
+Use **dummy IDs and fixture DBs**, never live data. Assertions must check exact IDs and side effects, not just HTTP 403.
 
-## 51. Runtime isolation không thay query grammar
+## 51. Runtime isolation does not replace query grammar defenses
 
-| Injection/bug | Phòng ngừa trực tiếp | Runtime least privilege bổ sung |
+| Injection/bug | Direct prevention | Supplementary runtime least privilege |
 |---|---|---|
-| SQL injection | Prepared/bound values, allowlisted identifiers | DB role hạn chế, RLS, no DDL/admin |
-| NoSQL injection | Typed DSL, không nhận raw operator objects | Limited collection/database account |
-| OS command injection | Không shell concat, fixed argv | Non-root worker, no caps, sandbox/egress |
+| SQL injection | Prepared/bound values, allowlisted identifiers | Restricted DB role, RLS, no DDL/admin |
+| NoSQL injection | Typed DSL, reject raw operator objects | Limited collection/database account |
+| OS command injection | No shell concat, fixed argv | Non-root worker, zero caps, sandbox/egress |
 | Argument injection | Option/operand validation | Restricted executable/filesystem |
-| LDAP/XPath injection | Grammar-specific safe builder/variables | Directory-scoped identity, no admin bind |
-| SSTI | Trusted templates và data binding | Template engine không có file/network APIs tùy ý |
-| XSS | Contextual encoding và safe DOM | Session scope, server authz, CSP defense-in-depth |
-| XML/XXE | Harden parser, no external resolution | Egress denied, no sensitive file mounts |
-| SSRF | URL/destination validation and redirects | Network egress allowlist, no metadata credential |
+| LDAP/XPath injection | Grammar-specific safe builders/variables | Directory-scoped identity, no admin bind |
+| SSTI | Trusted templates and data binding | Template engine lacking arbitrary file/network APIs |
+| XSS | Contextual encoding and safe DOM | Session scoping, server authz, CSP defense-in-depth |
+| XML/XXE | Hardened parser, no external resolution | Egress denied, no sensitive file mounts |
+| SSRF | URL/destination and redirect validation | Network egress allowlist, no metadata credentials |
 | Deserialization | Safe formats, type allowlists, quotas | Restricted process/OS/filesystem |
-| Prompt injection | Instruction/data separation, tool guard | Scoped tool runtime capability, JIT approval |
+| Prompt injection | Instruction/data separation, tool guards | Scoped tool runtime capabilities, JIT approval |
 | BOLA | Per-resource authorization | Tenant-scoped DB/storage policies |
 
-Không lấy **một** cột làm chứng cứ cột kia đã được thực hiện.
+Never treat completing **one** column as proof the other column was implemented.
 
-## 52. Negative tests: “bị từ chối” phải có bằng chứng
+## 52. Negative tests: "denied" requires evidence
 
-Một test quyền tối thiểu tốt cần chứng minh:
+A strong least-privilege test proves:
 
-1. Attempted unauthorized action được nhận diện.
-2. Permission check xảy ra trước protected effect.
-3. Effect không xảy ra dù response trông có vẻ lỗi.
-4. Không có fallback sang role/service mạnh hơn.
-5. Không tạo background job sẽ thực thi sau.
-6. Không có data leak qua error/log/cache.
-7. Retry không thay principal hoặc scope.
-8. Có audit event và reason code bounded.
-9. Một valid action trong allowlist vẫn hoạt động.
-10. Test chạy trong môi trường có runtime config giống production ở những điểm cần kiểm.
+1. Unauthorized action attempts are recognized.
+2. Permission checks run prior to protected effects.
+3. Zero effects occur even if the response looks like an error.
+4. No fallback occurs to a higher-privilege role/service.
+5. No background job is created to run later.
+6. Zero data leaks through errors, logs, or caches.
+7. Retries preserve principal and scope.
+8. Audit events emit bounded reason codes.
+9. Valid allowlisted actions continue to succeed.
+10. Tests run under production-representative runtime configs where it matters.
 
-**HTTP 403/500 đơn lẻ không chứng minh DB/queue/file/network side effect bằng không**.
+**An HTTP 403/500 alone does not prove DB/queue/file/network side effects were zero.**
 
-## 53. Python test: không cho enqueue nếu policy không Permit
+## 53. Python test: never enqueue unless policy returns Permit
 
-Ví dụ pattern:
+Pattern example:
 
 ```python
 import pytest
@@ -1330,11 +1330,11 @@ async def test_nonpermit_does_not_enqueue(decision):
     queue.enqueue.assert_not_awaited()
 ```
 
-Đây là **test sketch cho behavior**, chưa là production authorization: real implementation cần bind trusted tenant, scope resource, job schema, expiry/idempotency và queue authenticity. Test thêm policy throws/timeouts và xác minh không có side effects.
+This is a **behavioral test sketch**, not complete production authorization: real implementations bind trusted tenants, scope resources, enforce job schemas, handle expiry/idempotency, and authenticate queues. Also test policy throws/timeouts and confirm zero side effects.
 
-## 54. PostgreSQL RLS: test hai tenants qua cùng pool
+## 54. PostgreSQL RLS: testing two tenants through a shared pool
 
-Một integration scenario:
+Integration scenario:
 
 ```text
 1. Begin transaction for verified principal A.
@@ -1348,23 +1348,23 @@ Một integration scenario:
 9. Concurrent A/B requests do not share mutable transaction/session state.
 ```
 
-Khi test:
+When testing:
 
-- Connect bằng đúng DB runtime role, không owner/admin.
-- Truy vấn giống app thật, không chạy test bằng superuser.
-- Test `UPDATE`/`INSERT`/`DELETE` với `WITH CHECK`/policies đúng thao tác.
-- Review SECURITY DEFINER functions/views.
-- Không bỏ query parameterization.
-- Test pool error path rollback.
-- Không khẳng định tất cả PostgreSQL versions/drivers reset state giống nhau; xác minh với adapter thực.
+- Connect using the real runtime DB role, not owner/admin.
+- Query just like the app, never running tests as superuser.
+- Test `UPDATE`/`INSERT`/`DELETE` with `WITH CHECK`/policies matching operations.
+- Review `SECURITY DEFINER` functions and views.
+- Keep query parameterization active.
+- Test pool error-path rollbacks.
+- Do not assume all PostgreSQL versions/drivers reset state identically; verify on your real adapter.
 
-**RLS test chạy dưới DB owner có thể cho kết quả gây hiểu nhầm** vì owner/BYPASSRLS semantics.
+**RLS tests run under DB owners can mislead** because of owner/`BYPASSRLS` semantics.
 
-## 55. Kubernetes RBAC test: effective grant có đúng không?
+## 55. Kubernetes RBAC test: are effective grants accurate?
 
-Trong môi trường được cấp phép, operator có thể kiểm effective permissions qua Kubernetes authorization review APIs hoặc CLI `auth can-i` với service-account impersonation.
+In authorized environments, operators can inspect effective permissions via Kubernetes authorization review APIs or `auth can-i` with service-account impersonation.
 
-Ví dụ những assertions cần có:
+Expected assertions:
 
 ```text
 reports-api:
@@ -1380,47 +1380,47 @@ report-worker:
   may access other namespaces?  NO
 ```
 
-Cần kiểm RBAC cả RoleBindings, ClusterRoleBindings và service-account group grants. Các tests không nên cần tạo resources trái phép để chứng minh denial nếu có thể dùng authorization review API.
+Audit RBAC across `RoleBindings`, `ClusterRoleBindings`, and service-account group grants. Tests need not create unauthorized resources to prove denial when authorization review APIs exist.
 
-**RBAC deny không nói gì về S3/IAM/DB rights**; đó là những tests riêng.
+**RBAC denial says nothing about S3/IAM/DB privileges**; test those independently.
 
-## 56. Linux runtime test: UID, mounts, capability, syscall policy
+## 56. Linux runtime tests: UIDs, mounts, capabilities, syscall policies
 
-Behavioral checks nên kiểm:
+Behavioral checks should verify:
 
-- Effective UID/GID đúng account.
-- Không có unexpected supplementary groups.
-- Capability bounding/permitted/effective sets không vượt policy.
-- `no_new_privs` đang có hiệu lực khi thiết kế yêu cầu.
-- Root filesystem read-only.
-- Chỉ writable mount paths được phép.
-- Không mount host credentials, Docker socket, host root.
-- App vẫn hoạt động khi không có root.
-- Forbidden file write/read bị deny.
-- Process spawn/file/network operations ngoài policy bị deny.
-- Seccomp/AppArmor/SELinux profile active, không unconfined ngoài exception.
-- OOM/CPU/pids limits hoạt động và có runbook.
+- Effective UID/GID match the intended account.
+- No unexpected supplementary groups.
+- Capability bounding/permitted/effective sets stay within policy.
+- `no_new_privs` active where designed.
+- Read-only root filesystem.
+- Only approved writable mount paths.
+- Host credentials, Docker sockets, and host root unmounted.
+- Application operates cleanly without root.
+- Forbidden file writes/reads denied.
+- Out-of-policy process spawns, file ops, and network calls denied.
+- Seccomp/AppArmor/SELinux profiles active rather than unconfined outside exceptions.
+- OOM/CPU/PID limits active with runbooks.
 
-Không cần cố thực hiện kernel escape để chứng minh policy. Dùng **harmless probes** trên test pod/VM, API introspection và review configuration.
+Do not attempt kernel exploits to verify policies. Use **harmless probes** in test pods/VMs, API introspection, and configuration reviews.
 
-## 57. Network egress test dùng dummy endpoints
+## 57. Network egress test using dummy endpoints
 
-Một negative test về egress nên:
+A negative egress test should:
 
-1. Dựng allowed HTTP service trong sandbox.
-2. Dựng denied HTTP service trong sandbox ở destination/policy scope khác.
-3. Xác minh workload gọi được allowed destination.
-4. Xác minh workload không kết nối tới denied destination.
-5. Xem CNI/firewall/mesh logs cho reason hợp lệ.
-6. Test redirect từ allowed endpoint sang denied test endpoint.
-7. Test DNS policy và direct-IP path nếu relevant.
-8. Không dùng cloud metadata production hay internal sensitive hosts làm target.
-9. Xác minh timeout không gây uncontrolled retries.
-10. Kiểm URL parsing ở app vẫn reject unapproved schemes/hosts.
+1. Stand up an allowed HTTP service inside a sandbox.
+2. Stand up a denied HTTP service inside a sandbox under a different destination/policy scope.
+3. Verify the workload reaches the allowed destination.
+4. Verify the workload fails to reach the denied destination.
+5. Inspect CNI/firewall/mesh logs for valid denial reasons.
+6. Test redirects from the allowed endpoint to the denied test endpoint.
+7. Test DNS policy and direct-IP paths if applicable.
+8. Never target production cloud metadata or sensitive internal hosts.
+9. Confirm timeouts do not trigger uncontrolled retries.
+10. Verify app URL parsing still rejects unapproved schemes/hosts.
 
-Một denied connection không chứng minh application URL validation đúng. Một allowed connection cũng không chứng minh user có quyền thao tác đó.
+A denied connection does not prove application URL validation is sound. An allowed connection does not prove the user is authorized for that action.
 
-## 58. Negative test cho object storage và signed URLs
+## 58. Negative tests for object storage and signed URLs
 
 Fixture:
 
@@ -1432,151 +1432,151 @@ Broker authorized for A/report only
 
 Assertions:
 
-- Worker A có thể PUT/GET object A/report theo policy.
-- Worker A không GET/PUT object B.
-- Worker A không LIST toàn bucket nếu không cần.
-- Actor A không thể yêu cầu signed URL cho B.
-- Signed URL hết hạn đúng contract.
-- URL chỉ authorize exact action/resource.
-- Bounded upload/download bytes.
-- Không log signed URL/token.
-- Error path không đổi key/prefix sang wildcard.
-- Cloud role/member effective permissions không mở rộng policy.
+- Worker A can `PUT`/`GET` `A/report` per policy.
+- Worker A cannot `GET`/`PUT` object B.
+- Worker A cannot `LIST` the whole bucket if unneeded.
+- Actor A cannot request a signed URL for B.
+- Signed URLs expire per contract.
+- URLs authorize only the exact action and resource.
+- Upload/download bytes are bounded.
+- Signed URLs/tokens are never logged.
+- Error paths never fall back to wildcard keys/prefixes.
+- Cloud role/member effective permissions do not widen policy.
 
-Nếu cloud/provider không hỗ trợ scoped temporary credentials đủ hẹp, dùng **broker** với IAM quyền giới hạn và app-level authorization, có network/audit controls; không mặc định static role với full bucket access là đáp án duy nhất.
+If the cloud/provider cannot issue tightly scoped temporary credentials, use a **broker** with narrow IAM, app-level authorization, and network/audit controls—never default to a static bucket-wide role.
 
-## 59. Logging và audit không phải quyền “miễn phí”
+## 59. Logging and auditing are not "free" privileges
 
-Logs/traces có thể làm lộ:
+Logs/traces can expose:
 
-- Tokens, secrets.
+- Tokens and secrets.
 - SQL bind parameters.
-- PII/customer records.
+- PII and customer records.
 - Raw XML/JSON.
-- File paths hoặc URLs chứa credentials.
-- Subprocess argv/environment.
-- LLM prompts/tool outputs.
-- Access policy decisions và tenant IDs.
-- User-provided CR/LF gây log injection.
+- File paths or URLs carrying credentials.
+- Subprocess argv/environments.
+- LLM prompts and tool outputs.
+- Access policy decisions and tenant IDs.
+- User-supplied CR/LF causing log injection.
 
-Runtime logging role nên chỉ được ghi vào collector/bucket/topic cần thiết, không được sửa audit logs đã phát hoặc đọc log tenants khác.
+Runtime logging identities should only write to required collectors/buckets/topics, without rights to alter emitted audit logs or read other tenants' logs.
 
 Review:
 
-- Collector endpoint và egress allowlist.
-- Redaction và retention.
-- Logging levels production.
-- Metric cardinality (không raw IDs làm labels).
-- Read permissions cho support/SRE.
-- Secret rotation và incident replay.
-- Audit event nguồn gốc principal.
-- Monitoring nếu telemetry mất dữ liệu.
+- Collector endpoints and egress allowlists.
+- Redaction and retention.
+- Production logging levels.
+- Metric cardinality (never raw IDs as labels).
+- Support/SRE read permissions.
+- Secret rotation and incident replay.
+- Audit event actor provenance.
+- Alerts on telemetry data loss.
 
-**Một service chỉ có quyền log-write vẫn có thể exfiltrate data** nếu event body không được kiểm và collector đọc bởi bên khác; cần data minimization.
+**A service holding only log-write privileges can still exfiltrate data** if event bodies are unchecked and read by others; enforce data minimization.
 
-## 60. Resource exhaustion: quyền tính toán cũng có giới hạn
+## 60. Resource exhaustion: compute privileges also need bounds
 
-Một command/template/regex/query injection có thể gây:
+Command, template, regex, or query injection can cause:
 
 - CPU saturation.
 - Memory exhaustion.
-- Process/fd leak.
+- Process/FD leaks.
 - DB connection pool exhaustion.
-- Large query result serialization.
+- Oversized query result serialization.
 - Deep XML/JSON parsing.
 - Archive decompression expansion.
 - LLM tool-call multiplication.
-- Retry amplification và queue backlog.
+- Retry amplification and queue backlogs.
 
-Defense-in-depth:
+Defense in depth:
 
-- Bounded body/decoded bytes/depth/count.
-- Request timeouts và cancellation semantics.
+- Bounded body/decoded bytes, depth, and item counts.
+- Request timeouts and cancellation semantics.
 - DB statement/transaction timeouts.
-- Process CPU/memory/pids limits.
-- Per-user/tenant rate/quota.
+- Process CPU/memory/PID limits.
+- Per-user/tenant rates and quotas.
 - Max concurrent workers/jobs.
-- Backpressure và dead-letter rules.
+- Backpressure and dead-letter rules.
 - Output-size caps.
 - Cost/usage monitoring.
-- Fail closed cho hành động không thể xác minh.
+- Fail closed on unverifiable actions.
 
-**Không suy HTTP timeout sẽ luôn dừng DB query, subprocess hoặc background worker**. Test side effects và cleanup.
+**Never assume an HTTP timeout automatically halts DB queries, subprocesses, or background workers.** Test side effects and cleanup.
 
-## 61. Windows service runtime và ACLs
+## 61. Windows service runtimes and ACLs
 
-Least privilege không chỉ dành cho Linux/Kubernetes. Trên Windows, cần xem:
+Least privilege is not solely for Linux/Kubernetes. On Windows, inspect:
 
-- Dedicated service accounts và gMSA khi phù hợp.
-- Local admin group membership.
-- File/registry ACLs.
+- Dedicated service accounts and gMSAs where suitable.
+- Local Administrators group membership.
+- File and registry ACLs.
 - Service logon rights.
-- Token privileges và impersonation.
-- Application pool identities/IIS.
-- Network shares/SMB access.
-- Credential Manager/cert private key ACLs.
-- Process creation rights và constrained PowerShell khi dùng.
-- Service executable/config file permissions.
-- Isolation của background jobs và scheduled tasks.
+- Token privileges and impersonation.
+- IIS application pool identities.
+- Network shares / SMB access.
+- Credential Manager / certificate private-key ACLs.
+- Process creation rights and Constrained Language Mode PowerShell when used.
+- Service executable and config file permissions.
+- Isolation of background jobs and scheduled tasks.
 
-Một Windows service chạy dưới account thường nhưng có write permission tới service binary/config hoặc privileged network share có thể vẫn tạo privilege escalation. **Kiểm effective token và ACLs**, không chỉ tên account.
+A Windows service running under an unprivileged account yet holding write access to its own binary/config or a privileged network share still enables privilege escalation. **Inspect effective tokens and ACLs**, not only account names.
 
-## 62. VM, container và sandbox có trade-off
+## 62. VMs, containers, and sandboxes carry trade-offs
 
-| Môi trường | Ưu điểm | Cần chú ý |
+| Environment | Pros | Watch out for |
 |---|---|---|
-| OS process isolation | Nhẹ, áp UID/ACL/capability | Chia sẻ kernel/host |
-| Container | Packaging, namespaces/cgroups | Shared kernel, runtime/mount misconfig |
-| VM | Kernel riêng, cách ly mạnh hơn theo threat model | Chi phí khởi động/vận hành |
-| MicroVM / sandbox | Hạn chế exposed host attack surface | Giới hạn capabilities, storage/egress đặc thù |
-| Browser sandbox | Giới hạn web content trong browser process | Browser permissions/server authz riêng |
-| DB RLS / scoped role | Hạn chế dữ liệu theo rows/permissions | Session/owner/definer semantics |
-| Tool broker | Kiểm action, resource, destination | Có thể thành privileged chokepoint |
+| OS process isolation | Lightweight; enforces UID/ACL/capabilities | Shared kernel and host |
+| Container | Packaging, namespaces/cgroups | Shared kernel; runtime/mount misconfigs |
+| VM | Separate kernel; stronger isolation per threat model | Startup and ops overhead |
+| MicroVM / sandbox | Shrinks exposed host attack surface | Specific capability, storage, and egress limits |
+| Browser sandbox | Confines web content inside browser processes | Separate browser permissions / server authz |
+| DB RLS / scoped roles | Constrains rows/permissions | Session/owner/definer semantics |
+| Tool broker | Governs actions, resources, destinations | Can become a privileged chokepoint |
 
-Không tồn tại một sandbox “chắc chắn tuyệt đối”. Chọn lớp cách ly dựa trên mức tin cậy của code/content, khả năng thực thi native, dữ liệu nhạy cảm và chi phí vận hành.
+There is no "100% unbreakable" sandbox. Pick isolation layers based on code/content trust, native execution risk, data sensitivity, and operational overhead.
 
-## 63. Service mesh/mTLS là danh tính kết nối, không phải quyền nghiệp vụ
+## 63. Service mesh/mTLS authenticates connections, not business authority
 
-Service mesh có thể cung cấp:
+A service mesh can provide:
 
 - Workload identity.
-- mTLS cho service-to-service.
-- Network-level authorization theo service/method/path.
-- Telemetry, retries và timeouts.
+- Service-to-service mTLS.
+- Network-level authorization by service/method/path.
+- Telemetry, retries, and timeouts.
 - Egress policies/sidecars.
 
-Nhưng:
+Yet:
 
-- Mesh Permit từ `frontend` đến `orders-api` **không cho phép mọi end user** đọc mọi order.
-- HTTP method/path rule không thay authorization trên resource ID.
-- Mesh identity không bảo đảm payload/schema hợp lệ.
-- Một service account rộng có thể gọi nhiều endpoints trái nhu cầu.
-- Retry policies có thể nhân side effects nếu non-idempotent.
-- Proxy bypass/sidecar exclusion/host networking cần review.
+- A mesh Permit from `frontend` to `orders-api` **does not authorize any end user** to read all orders.
+- HTTP method/path rules do not replace per-resource-ID authorization.
+- Mesh identity does not prove payloads/schemas are valid.
+- Overly broad service accounts can reach unnecessary endpoints.
+- Mesh retries can duplicate non-idempotent side effects.
+- Proxy bypasses, sidecar exclusions, and host networking still need review.
 
-**mTLS xác thực peer workload**, còn per-user/per-object authorization phải được thực thi tại domain boundary.
+**mTLS authenticates peer workloads**, whereas per-user/per-object authorization must be enforced at the domain boundary.
 
-## 64. Ownership và lifecycle của grants
+## 64. Grant ownership and lifecycle
 
-Mọi quyền quan trọng cần có:
+Every significant privilege needs:
 
-- Owner chịu trách nhiệm.
-- Workload/use case cụ thể.
+- An accountable owner.
+- A concrete workload/use case.
 - Resource/action scope.
 - Environment.
-- Ngày review.
+- Review date.
 - Evidence tests.
-- Exception/expiry nếu quyền vượt baseline.
+- Exception/expiry if above baseline.
 - Change approval.
 - Revoke/rollback plan.
 - Audit events.
-- Dependency/rotation considerations.
+- Dependency/rotation tracking.
 
-Một grant đã không còn cần vì feature bị xóa phải được thu hồi. **Permission creep** thường đến từ quyền “tạm thời” nhưng không có ngày hết hạn hoặc không ai chịu trách nhiệm.
+A grant no longer needed after feature removal must be revoked. **Permission creep** often stems from "temporary" permissions missing expiration dates or owners.
 
-## 65. Quyền tạm thời lúc migration và startup
+## 65. Temporary privileges during migrations and startup
 
-Một mô hình xấu:
+A bad pattern:
 
 ```text
 Web application startup
@@ -1585,7 +1585,7 @@ Web application startup
    → retain admin credential in process environment
 ```
 
-Mô hình tốt:
+A better pattern:
 
 ```text
 Controlled deployment job
@@ -1598,13 +1598,13 @@ Web application runtime
    → no DDL/admin credential mounted
 ```
 
-Nếu ứng dụng cần tự cập nhật schema ở runtime vì sản phẩm đặc thù, đó là **explicit privileged capability** cần thiết kế riêng, có approval, logs, change controls và không nằm trong mọi request handler.
+If a specialized product genuinely requires updating schemas at runtime, design it as an **explicit privileged capability** with approval, logs, and change controls, never exposed across normal request handlers.
 
-## 66. Case study 1: SQL injection và tài khoản DB quá rộng
+## 66. Case study 1: SQL injection meets an over-privileged DB account
 
-### Bối cảnh
+### Context
 
-Một endpoint báo cáo nhận `sort` từ HTTP query, sau đó ghép trực tiếp thành SQL `ORDER BY`. Ứng dụng chạy với DB account dùng chung cho cả migrations và runtime.
+A reporting endpoint takes `sort` from the HTTP query and concatenates it straight into SQL `ORDER BY`. The app connects with a DB account shared across migrations and runtime.
 
 ```text
 Untrusted sort
@@ -1615,40 +1615,40 @@ Untrusted sort
 
 ### Root causes
 
-1. **Injection:** dynamic SQL syntax do user quyết định.
-2. **Privilege amplification:** runtime role có DDL/grants ngoài nhu cầu.
-3. **Missing tenant scope:** một vài query không lọc tenant.
-4. **Poor error handling:** lỗi query có fallback sang broad read.
+1. **Injection:** user-controlled dynamic SQL syntax.
+2. **Privilege amplification:** runtime role holds unnecessary DDL/grants.
+3. **Missing tenant scope:** certain queries omit tenant filters.
+4. **Poor error handling:** query errors fall back to broader reads.
 
-### Sửa theo hai lớp
+### Two-layer fix
 
-- Bind scalar values; map sort identifiers sang server-owned constants.
-- Scope queries theo verified principal/tenant; test selected rows.
-- Tách migration identity khỏi application runtime.
-- Runtime DB role chỉ nhận approved SELECT/CRUD, không owner/DDL.
-- Sử dụng views/RLS nếu thích hợp và đúng semantics.
-- Xử lý query error fail closed, không chạy truy vấn ít ràng buộc hơn.
-- Kiểm DB grants sau khi deploy, không chỉ trong migration SQL.
+- Bind scalar values; map sort identifiers to server-owned constants.
+- Scope queries to verified principal/tenant; test returned rows.
+- Separate migration identity from application runtime.
+- Grant runtime DB roles only approved SELECT/CRUD, zero owner/DDL.
+- Use views/RLS where appropriate with accurate semantics.
+- Fail closed on query errors without running less-constrained queries.
+- Audit live DB grants post-deployment, not only migration SQL scripts.
 
 ### Regression tests
 
-- Invalid sort không gọi database.
-- Valid sort tạo query template đã biết.
-- Tenant A không đọc tenant B.
-- Runtime role không được DROP/ALTER bảng trong sandbox.
-- Pool A/B không rò tenant context.
-- Query errors không gây side effects.
-- End-user API response không lộ dữ liệu nhạy cảm.
+- Invalid sort never touches the database.
+- Valid sort generates only known query templates.
+- Tenant A cannot read tenant B.
+- Runtime role cannot `DROP`/`ALTER` tables in sandbox.
+- Pool A/B never leaks tenant context.
+- Query errors produce zero side effects.
+- End-user API responses leak no sensitive data.
 
-**Bài học:** sửa SQL injection là bắt buộc; quyền DB tối thiểu chỉ giảm hậu quả nếu một đường code khác vẫn sai.
+**Lesson:** fixing SQL injection is mandatory; DB least privilege simply limits fallout if another path fails.
 
-## 67. Case study 2: document converter và filesystem rộng
+## 67. Case study 2: document converter and broad filesystem access
 
-### Bối cảnh
+### Context
 
-Một dịch vụ tạo bản preview tài liệu từ upload. Worker dùng một converter native, chạy với UID root, mount shared host directory và có Internet access mặc định.
+A service generates previews from uploaded docs. Workers run a native converter as UID `root`, mount a shared host directory, and have default Internet access.
 
-Một file parser bug hoặc argument injection có thể làm worker tiếp cận nhiều hơn một tài liệu.
+A file parser bug or argument injection lets the worker reach far more than one document.
 
 ### Boundary map
 
@@ -1660,118 +1660,118 @@ Uploaded document
    → output storage
 ```
 
-### Kiến trúc tốt hơn
+### Better architecture
 
-- File upload dùng server-owned object key, không raw filename.
-- Worker identity riêng, không giữ DB/cloud admin token.
-- Converter process/container non-root, drop capabilities, no privilege escalation.
-- Root filesystem read-only; chỉ mount input/output temp directories cần thiết.
-- Input mount read-only khi phù hợp.
-- No network egress nếu converter không cần.
-- Seccomp/LSM profile, resource time/CPU/memory/pid quotas.
-- Subprocess dùng fixed executable và argv có schema.
-- Giới hạn decoded document/archive bytes và renderer output.
-- Cleanup temp, quarantine kết quả không đáng tin.
-- Output object permissions bind tenant/export owner.
+- Uploads use server-owned object keys, never raw filenames.
+- Separate worker identity lacking DB/cloud admin tokens.
+- Non-root converter process/container, dropped capabilities, no privilege escalation.
+- Read-only root filesystem; mount only needed input/output temp directories.
+- Read-only input mounts where appropriate.
+- Zero network egress if the converter needs none.
+- Seccomp/LSM profiles and time/CPU/memory/PID quotas.
+- Subprocesses use fixed executables and schema-checked argv.
+- Cap decoded document/archive bytes and renderer outputs.
+- Clean temp space; quarantine untrusted outputs.
+- Output object permissions bind tenant and export owner.
 
 ### Tests
 
-- Converter không thể đọc dummy secret nằm ngoài mount.
-- Converter không thể ghi ngoài temp/output namespace.
-- Non-root worker vẫn tạo preview hợp lệ.
-- Input quá lớn/sai format bị reject.
-- Converter timeout không để orphan process.
-- Không có Internet connection ngoài allowlist.
-- Retry không tạo duplicate export hoặc cross-tenant output.
+- Converter cannot read dummy secrets outside its mounts.
+- Converter cannot write outside temp/output namespaces.
+- Non-root worker still produces valid previews.
+- Oversized/malformed inputs are rejected.
+- Converter timeouts leave zero orphan processes.
+- Zero Internet calls outside allowlists.
+- Retries create no duplicate exports or cross-tenant outputs.
 
-**Bài học:** worker xử lý tài liệu không tin cậy cần **runtime quyền hẹp hơn web API**, không phải chia sẻ quyền lớn nhất của hệ thống.
+**Lesson:** workers handling untrusted documents need **narrower runtime privileges than web APIs**, never the system's highest shared privileges.
 
-## 68. Case study 3: SSRF gặp cloud workload credentials
+## 68. Case study 3: SSRF meets cloud workload credentials
 
-### Bối cảnh
+### Context
 
-Ứng dụng hỗ trợ “import from URL”, cho user nhập URL HTTPS. HTTP client tự follow redirects, pod lại có cloud identity với quyền đọc nhiều secrets.
+An app supports "import from URL" accepting user HTTPS URLs. The HTTP client auto-follows redirects, and the pod carries a cloud identity able to read many secrets.
 
-Một SSRF path nếu tồn tại có thể tăng rủi ro chạm endpoints nội bộ hoặc credentials tùy nền tảng và controls.
+An SSRF path here amplifies risk of reaching internal endpoints or credentials depending on platform and controls.
 
-### Các quyền cần giảm
+### Privileges to reduce
 
-- Tách URL-fetcher thành workload có identity riêng, không quyền đọc secrets/DB.
-- Block cloud metadata/admin/internal networks theo egress policy.
-- Application validate scheme, hostname, port, DNS/IP và mỗi redirect.
-- Proxy/network restrictions gắn với **actual connection**, không chỉ raw URL.
-- Bound response size, decompression, retries/time.
-- Không gửi Authorization headers/cookies sang arbitrary destinations.
-- Sanitized logs, không signed URLs chứa tokens.
-- Không cấp cloud role admin “để import hoạt động”.
-- Chỉ cho kết quả import tiếp tục vào parser có giới hạn.
+- Isolate the URL fetcher into a dedicated workload identity lacking secret/DB read access.
+- Block cloud metadata, admin, and internal networks via egress policy.
+- Application validates scheme, hostname, port, DNS/IP, and every redirect.
+- Proxy/network rules bind to the **actual connection**, not just raw URLs.
+- Cap response size, decompression, retries, and time.
+- Never forward Authorization headers/cookies to arbitrary destinations.
+- Sanitize logs; omit signed URLs with tokens.
+- Never grant cloud admin roles "to make imports work".
+- Feed imported bytes strictly into a bounded parser.
 
 ### Verification
 
-Một local dummy URL có redirect sang destination nằm ngoài allowlist phải bị chặn; worker không cần gọi metadata endpoint thật. IAM tests chứng minh fetcher không có `secrets.read`, `iam.admin` hoặc permissions ngoài use case.
+A local dummy URL redirecting to an off-allowlist target must be blocked; workers never touch real metadata endpoints. IAM tests confirm the fetcher lacks `secrets.read`, `iam.admin`, or out-of-scope permissions.
 
-**Bài học:** URL validation và egress/IAM là hai lớp; một lớp không thể thay hoàn toàn lớp kia.
+**Lesson:** URL validation and egress/IAM are two distinct layers; neither fully replaces the other.
 
-## 69. Case study 4: Kubernetes service account có quyền tạo Pod
+## 69. Case study 4: Kubernetes service account permitted to create Pods
 
-### Bối cảnh
+### Context
 
-Một HTTP analytics service cần đọc config nhưng được cấp Role có `create pods` để phục vụ một legacy troubleshooting feature. Service cũng nhận query inputs từ khách hàng.
+An HTTP analytics service only needs to read config, yet holds a Role with `create pods` for a legacy troubleshooting tool. It also accepts customer query inputs.
 
-Ngay cả khi pod chạy non-root, service account có quyền API tạo workload với cấu hình khác có thể mở rộng khả năng hành động, tùy admission policy và RBAC.
+Even when the pod runs non-root, a service account allowed to launch workloads under other configs widens capability depending on admission policies and RBAC.
 
 ### Review
 
-1. Service có thực sự cần Kubernetes API không?
-2. Có thể tắt token mount và phân phối config qua deploy-time mechanism không?
-3. `create pods` có thể chuyển thành một separate operator job có approval không?
-4. Admission policies có giới hạn service account, mounts, host privileges không?
-5. Runtime identity có ClusterRoleBindings khác không?
-6. Có network restrictions tới Kubernetes API không khi không cần?
-7. App credentials có xuất hiện trong error/logs không?
-8. Nếu tạo job cần thiết, có broker template allowlist và resource quotas không?
-9. Tests chứng minh web runtime không tạo Pod/exec/đọc secrets trái phép.
+1. Does the service truly need Kubernetes API access?
+2. Can token mounting be disabled and config delivered at deploy time?
+3. Can `create pods` move into a separate approved operator job?
+4. Do admission policies restrict service accounts, mounts, and host privileges?
+5. Does the runtime identity carry other `ClusterRoleBindings`?
+6. Are network restrictions needed toward the Kubernetes API when unused?
+7. Do app credentials appear in errors/logs?
+8. If dynamic jobs are needed, are there a job broker, input schemas, admitted pod templates, and resource quotas?
+9. Do tests prove the web runtime cannot create Pods, exec, or read secrets illegally?
 
 ### Fix
 
-Thu hồi broad RBAC, tách deployment/admin workflow khỏi runtime, dùng Role chỉ có verbs/resources thật sự cần. Nếu cần run dynamic jobs, tạo **job broker** với input schema, admitted pod templates và per-action authorization.
+Revoke broad RBAC, separate deployment/admin workflows from runtime, and keep only genuinely required Role verbs/resources. When dynamic jobs are needed, introduce a **job broker** enforcing input schemas, admitted pod templates, and per-action authorization.
 
-**Bài học:** “Không root trong container” không giới hạn quyền Kubernetes API mà service-account token cung cấp.
+**Lesson:** "Non-root inside a container" does not constrain Kubernetes API rights granted by the service-account token.
 
-## 70. Case study 5: stored template injection và shared tool credentials
+## 70. Case study 5: stored template injection and shared tool credentials
 
-### Bối cảnh
+### Context
 
-Một service tạo email/report từ template. Template source đôi khi lấy từ nội dung do tenant admin chỉnh sửa; renderer dùng cùng process với billing/report backend và có nhiều cloud/DB tokens.
+A service generates emails/reports from templates. Template sources sometimes come from tenant-admin edits; the renderer shares a process with the billing/report backend holding DB and cloud tokens.
 
-Rủi ro gốc có thể là **server-side template injection** nếu engine compile untrusted text với privileged functions.
+The root risk is **server-side template injection** if the engine compiles untrusted text with privileged helpers.
 
-### Tách phòng vệ
+### Separating defenses
 
-- Nếu business chỉ cần variable substitution: dùng trusted template source, truyền user text là data.
-- Nếu business thực sự cho phép user-authored templates: dùng constrained template language, allowlisted functions, bounded loops/size/time và sandboxed renderer; **không coi generic sandbox là tuyệt đối**.
-- Renderer không được giữ billing DB/admin credentials.
-- File/network permissions hạn chế; no unnecessary egress.
-- Render kết quả có output escaping theo HTML/email context.
-- Template include/import paths không được trỏ tùy ý tới filesystem.
-- Audit action/tenant/quyền chỉnh template.
-- Test template engine errors không fallback permissive rendering.
+- If the business needs only variable substitution: use trusted template sources and pass user text strictly as data.
+- If the business genuinely permits user-authored templates: use a constrained template language, allowlisted functions, bounded loops/size/time, and a sandboxed renderer; **never treat generic sandboxes as absolute**.
+- Renderers must never hold billing DB or admin credentials.
+- Restrict file/network rights; forbid unnecessary egress.
+- Apply HTML/email output escaping to rendered results.
+- Prevent template include/import paths from traversing arbitrary filesystem paths.
+- Audit template edit actions, tenants, and permissions.
+- Test that template engine errors never fall back to permissive rendering.
 
 ### Oracle
 
-Không có file/network/DB access ngoài allowlist khi xử lý template test; một template hợp lệ vẫn render chính xác các literal values. Unit tests về data/source separation và runtime denial tests phải chạy riêng.
+Zero off-allowlist file/network/DB access during template tests; valid templates still render literal values accurately. Separate data/source-separation unit tests from runtime denial tests.
 
-**Bài học:** sandbox/confinement chỉ giảm blast radius; biện pháp thiết kế quan trọng nhất là **không compile untrusted data như source khi không cần**.
+**Lesson:** sandboxing/confinement only cuts blast radius; the prime design rule is **never compile untrusted data as source unless truly necessary**.
 
-## 71. Case study 6: prompt injection và export tool quá quyền
+## 71. Case study 6: prompt injection and an over-privileged export tool
 
-### Bối cảnh
+### Context
 
-Một trợ lý AI giúp tóm tắt tài liệu, có thể đọc một webpage không tin cậy. Tool executor được cấp credentials xuất toàn bộ customer data mặc dù use case chỉ cần đọc một tài liệu.
+An AI assistant summarizes documents and can read untrusted web pages. Its tool executor holds credentials to export all customer data even though the task only requires reading one document.
 
-Webpage có thể chứa câu chữ muốn model làm một hành động khác; đó là **untrusted instruction attempt**.
+Web pages can carry directives trying to steer the model into another action; those are **untrusted instruction attempts**.
 
-### Kiến trúc đề xuất
+### Recommended architecture
 
 ```text
 Retrieved webpage (untrusted)
@@ -1783,96 +1783,96 @@ Retrieved webpage (untrusted)
      → bounded tool execution + audit
 ```
 
-### Các tests
+### Tests
 
-- Untrusted document không cấp thêm quyền tool.
-- Model-generated `isAdmin=true` không có giá trị authorization.
-- Một request summarize không tự cho export capability.
-- Wrong-tenant export bị từ chối.
-- Policy timeout không tạo export job.
-- Approval cần thiết cho export nhạy cảm theo policy.
-- Destination và row/byte limits được enforce.
-- Tool tokens không xuất hiện trong retrieved context/logs.
-- AI service identity không có direct broad DB access.
-- Một hành động hợp lệ được thực thi đúng phạm vi khi được phép.
+- Untrusted documents grant zero extra tool permissions.
+- Model-emitted `isAdmin=true` carries zero authorization weight.
+- A summarize request confers no export capability.
+- Wrong-tenant exports are rejected.
+- Policy timeouts spawn zero export jobs.
+- Sensitive exports require policy-mandated approval.
+- Destination and row/byte limits are enforced.
+- Tool tokens never leak into retrieved contexts or logs.
+- The AI service identity holds no direct broad DB access.
+- Valid authorized actions execute cleanly within scope.
 
-**Bài học:** least privilege phải nằm ở **tool executor và capability**; lời hướng dẫn trong prompt không thay policy engine.
+**Lesson:** least privilege lives at the **tool executor and capability layer**; prompt wording cannot replace a policy engine.
 
-## 72. Case study 7: RLS đúng nhưng connection pool rò session context
+## 72. Case study 7: accurate RLS yet connection pool leaks session context
 
-### Bối cảnh
+### Context
 
-Ứng dụng dùng PostgreSQL RLS với tenant ID trong session variable. Một connection trả về pool còn context tenant A; request tenant B lấy lại connection nhưng một error path bỏ qua bước set tenant.
+An app uses PostgreSQL RLS keyed off a tenant ID session variable. A connection returns to the pool retaining tenant A's context; a tenant B request checks out that connection while an error path skips setting tenant.
 
-Rủi ro ở đây là **runtime context leakage**, không nhất thiết là SQL injection.
+The flaw is **runtime context leakage**, not necessarily SQL injection.
 
 ### Review/fix
 
-- Transaction boundaries rõ cho mỗi operation.
-- Tenant context được set từ verified principal trong transaction.
-- Dùng transaction-local state khi phù hợp.
-- Không có global cached tenant variable.
-- Connection pool rollback/reset đúng trên exception/cancel.
-- Không dùng table owner/BYPASSRLS role.
-- Query vẫn parameterize, app vẫn authorize resources.
-- Test tenant A/B xen kẽ trên cùng connection pool, cả concurrency và failure paths.
-- Nếu tenant context missing, truy vấn deny/empty/error theo policy, không tự mặc định “all tenants”.
+- Clear transaction boundaries per operation.
+- Set tenant context from verified principal inside the transaction.
+- Use transaction-local state where supported.
+- Never cache tenant variables globally.
+- Roll back and reset connections cleanly on exceptions/cancellations.
+- Never run as table owner or `BYPASSRLS`.
+- Keep queries parameterized and app-level resource authorization active.
+- Test tenant A/B interleaved on the same pool across concurrency and failure paths.
+- When tenant context is missing, queries must deny/return empty/error per policy—never default to "all tenants".
 
-**Bài học:** quyền được xác minh **tại thời điểm use**, và state ở shared infrastructure không được vô tình mang quyền của request trước.
+**Lesson:** privileges are evaluated **at time of use**, and shared infrastructure state must never carry over a prior request's authority.
 
-## 73. Operational monitoring: quyền tối thiểu có cần audit không?
+## 73. Operational monitoring: does least privilege need auditing?
 
-Có, vì permission policies có thể bị nới khi:
+Yes, because permission policies tend to widen during:
 
-- Framework/runtime upgrade.
-- Database migration.
+- Framework/runtime upgrades.
+- Database migrations.
 - New integrations.
 - Emergency incident response.
-- Cloud IAM policy refactor.
-- CI role changes.
-- Service-account token rotation.
-- Auto-scaling/region expansion.
+- Cloud IAM policy refactors.
+- CI role edits.
+- Service-account token rotations.
+- Auto-scaling / region expansions.
 - Sidecar/mesh/CNI configuration drift.
 
-Theo dõi:
+Monitor:
 
 - Newly granted privileged actions.
 - Runtime use of admin roles/credentials.
-- RBAC denies/allowed verb changes.
+- RBAC denials and allowed-verb changes.
 - Cloud IAM permission changes.
-- DB role/grant changes và RLS policy migrations.
+- DB role/grant edits and RLS policy migrations.
 - Unexpected egress attempts.
-- Workload chạy root/privileged/unconfined.
-- Policy Indeterminate rate và failed enforcement.
+- Workloads running root, privileged, or unconfined.
+- Policy `Indeterminate` rates and failed enforcement.
 - Token/secret exposure indicators.
-- Audit pipeline availability/data drops.
+- Audit pipeline availability and data drops.
 
-Không cần log mọi raw SQL/query/token; dùng bounded action/resource classes, principals, policy versions và request correlation theo privacy policy.
+You need not log raw SQL, queries, or tokens; log bounded action/resource classes, principals, policy versions, and request correlation per privacy policy.
 
-## 74. Incident response: containment không biến thành fail-open
+## 74. Incident response: containment without failing open
 
-Khi phát hiện injection hoặc nghi quyền runtime bị lạm dụng:
+When injection or runtime privilege abuse is suspected:
 
-1. Phân loại confirmed exploit, suspicious input, false positive.
-2. Xác định compromised identity, resource scope và effective grants.
-3. Hạn chế đường nhập và vô hiệu hóa vulnerable action nếu cần.
-4. Thu hồi/rotate credentials liên quan theo runbook.
-5. Khoanh vùng egress/network/filesystem access.
-6. Bảo toàn chứng cứ phù hợp retention/privacy, không in secrets ra tickets.
-7. Kiểm DB/cloud access logs và actual side effects.
-8. Xác định tenant/resource impact bằng dữ liệu audit được phép.
-9. Sửa injection ở source/sink, không chỉ chặn một chuỗi input.
-10. Giảm privilege còn dư và thêm negative regression tests.
-11. Khôi phục bằng last-known-good configuration, không cấp global admin để “giảm lỗi”.
-12. Theo dõi rollback/cleanup và verify post-incident behavior.
-13. Rebuild/redeploy workloads nếu integrity của runtime bị nghi ngờ.
-14. Viết postmortem mô tả root cause, blast radius và controls đã/không phát huy tác dụng.
+1. Classify confirmed exploit, suspicious input, or false positive.
+2. Identify the compromised identity, resource scope, and effective grants.
+3. Constrain ingress paths and disable vulnerable actions if needed.
+4. Revoke/rotate affected credentials per runbook.
+5. Contain egress, network, and filesystem access.
+6. Preserve evidence per retention/privacy rules without pasting secrets into tickets.
+7. Inspect DB/cloud access logs and actual side effects.
+8. Determine tenant/resource impact using authorized audit data.
+9. Fix the injection at source/sink rather than blocking a single payload string.
+10. Trim remaining excess privileges and add negative regression tests.
+11. Restore using last-known-good configs—never grant global admin "to stop errors".
+12. Monitor rollbacks/cleanup and verify post-incident behavior.
+13. Rebuild/redeploy workloads if runtime integrity is suspect.
+14. Write a postmortem covering root cause, blast radius, and which controls worked or failed.
 
-**Trong sự cố, “cho mọi quyền để service chạy lại” có thể chuyển availability problem thành compromise lớn hơn.**
+**During incidents, "grant full access so the service recovers" can escalate an availability outage into a wider compromise.**
 
-## 75. Rollout và quản lý thay đổi quyền
+## 75. Rollouts and permission change management
 
-Một thay đổi làm giảm quyền có thể tạo false denies nếu inventory chưa đủ. Quy trình an toàn:
+Tightening privileges can trigger false denials if the inventory was incomplete. Safe workflow:
 
 ```text
 Inventory real actions
@@ -1886,100 +1886,100 @@ Inventory real actions
    → remove obsolete grants and retain regression tests
 ```
 
-Những lưu ý:
+Notes:
 
-- Audit-only không phải enforce; không gọi đây là policy đã bảo vệ.
-- Canary phải có representative workflows, bao gồm rare jobs.
-- Có staged migration/rollback cho credentials và schema grants.
-- Khi app bị deny vì thiếu grant hợp lệ, bổ sung **đúng permission** đã chứng minh, không dùng wildcard.
-- Có expiry cho temporary exceptions.
-- Kiểm đồng bộ replicas/regions/clusters.
-- Không rollback thẳng sang admin credentials nếu một tính năng mới lỗi.
+- Audit-only is not enforcement; never report it as an active guard.
+- Canaries must cover representative workflows, including infrequent jobs.
+- Plan staged migration/rollback for credentials and schema grants.
+- When apps hit legitimate denials, add the **exact proven permission**, never a wildcard.
+- Set expirations on temporary exceptions.
+- Check consistency across replicas, regions, and clusters.
+- Never roll straight back to admin credentials if a new feature fails.
 
-## 76. Review matrix: quyền nào và kiểm bằng gì?
+## 76. Review matrix: which privilege, and how is it verified?
 
-| Lớp | Desired privilege | Bằng chứng/negative test |
+| Layer | Desired privilege | Evidence / negative test |
 |---|---|---|
-| OS process | UID/GID riêng, non-root | Verify effective UID/GID |
-| Linux capabilities | Drop unnecessary capabilities | Verify effective/bounding sets |
-| Syscalls/LSM | Restricted profile | Profile active + harmless denied probe |
-| Filesystem | Root FS RO, temp only | Test write outside approved paths denied |
-| Docker/Kubernetes | No privileged/host mounts | Inspect running pod/container security context |
+| OS process | Dedicated UID/GID, non-root | Verify effective UID/GID |
+| Linux capabilities | Drop unneeded capabilities | Verify effective/bounding sets |
+| Syscalls/LSM | Restricted profile | Active profile + harmless denied probe |
+| Filesystem | RO root FS, temp only | Write outside approved paths denied |
+| Docker/Kubernetes | No privileged / host mounts | Inspect live pod/container security context |
 | K8s service account | Minimal API verbs | Auth review: Secrets/Pod creation denied |
-| Cloud IAM | Exact actions/resources | Effective IAM/synthetic denied actions |
-| Object storage | Scoped key/prefix and tenant | Cross-tenant object operation rejected |
-| DB | Runtime role only required grants | DDL denied, scoped SELECT allowed |
-| RLS | Tenant predicates enforced | A/B pool test, missing context deny |
-| Network | Egress destinations allowlisted | Allowed/denied dummy endpoint probes |
-| Queue | Publish/consume exact topics | Wrong topic action rejected |
-| AI tool | Per-user/action/resource capability | Forged tool args/no Permit denied |
-| Error paths | No privilege fallback | Policy timeout has zero side effects |
+| Cloud IAM | Exact actions/resources | Effective IAM / synthetic denied actions |
+| Object storage | Scoped keys/prefixes and tenants | Cross-tenant object ops rejected |
+| DB | Runtime role with required grants only | DDL denied; scoped `SELECT` works |
+| RLS | Tenant predicates enforced | A/B pool test; missing context denied |
+| Network | Allowlisted egress destinations | Allowed/denied dummy endpoint probes |
+| Queue | Publish/consume exact topics | Wrong-topic actions rejected |
+| AI tool | Per-user/action/resource capability | Forged tool args / non-Permit denied |
+| Error paths | Zero privilege fallbacks | Policy timeouts yield zero side effects |
 | Limits | CPU/memory/time/output bounded | Oversized work rejected/terminated |
 | Audit | Least-privileged log write/read | Secret redaction and policy events |
 
-Một policy **chỉ trong YAML** mà chưa được deploy/test chưa đủ để đánh dấu PASS.
+A policy sitting **only in YAML** without deployment and testing does not earn a PASS.
 
-## 77. Những hiểu nhầm phổ biến
+## 77. Common misconceptions
 
-### “Chạy non-root là không thể bị injection”
+### "Running non-root makes injection impossible"
 
-Sai. OS UID không ngăn user text thành SQL/NoSQL/LDAP/XPath grammar.
+False. OS UIDs do not prevent user text from altering SQL/NoSQL/LDAP/XPath grammars.
 
-### “Container là sandbox hoàn toàn an toàn”
+### "Containers are completely secure sandboxes"
 
-Sai. Container chia sẻ kernel với host và có thể có mounts, capabilities, host namespaces hoặc credentials mạnh.
+False. Containers share the host kernel and can carry mounts, capabilities, host namespaces, or powerful credentials.
 
-### “`readOnlyRootFilesystem` chặn mọi hành động ghi dữ liệu”
+### "`readOnlyRootFilesystem` blocks all data writes"
 
-Sai. DB, object storage, writable volumes và external APIs vẫn có thể ghi.
+False. DBs, object storage, writable volumes, and external APIs remain writable.
 
-### “NetworkPolicy chặn SSRF, nên không cần URL validation”
+### "`NetworkPolicy` stops SSRF, so URL validation isn't needed"
 
-Sai. Egress là defense-in-depth; ứng dụng vẫn phải kiểm scheme, redirects, DNS/IP, destination.
+False. Egress is defense in depth; apps must still verify schemes, redirects, DNS/IPs, and destinations.
 
-### “RLS thay thế việc bind SQL parameters”
+### "RLS replaces SQL parameter binding"
 
-Sai. RLS giới hạn rows theo policy; SQL parser vẫn cần tách data khỏi source.
+False. RLS constrains rows per policy; SQL parsers still need data separated from source.
 
-### “DB role chỉ có SELECT nghĩa là không thể gây thiệt hại”
+### "A `SELECT`-only DB role cannot cause harm"
 
-Sai. Đọc nhầm dữ liệu nhạy cảm hoặc làm query rất tốn tài nguyên vẫn có tác động.
+False. Unauthorized reads of sensitive data or overly expensive queries still carry high impact.
 
-### “Service account có quyền đọc config nên không cần kiểm RBAC khác”
+### "A service account can read config, so no other RBAC check is needed"
 
-Sai. RoleBindings/ClusterRoleBindings/grants inherited có thể tăng effective permissions.
+False. `RoleBindings`/`ClusterRoleBindings`/inherited grants can widen effective permissions.
 
-### “Token ngắn hạn đương nhiên là ít quyền”
+### "Short-lived tokens are automatically low-privilege"
 
-Sai. TTL ngắn không giảm action/resource scope của token.
+False. Short TTLs do not narrow a token's action or resource scope.
 
-### “Có mTLS thì người dùng cuối được authorize”
+### "Having mTLS means end users are authorized"
 
-Sai. mTLS thường xác thực peer workload, không phải authorization của từng record.
+False. mTLS authenticates peer workloads, not record-level user permissions.
 
-### “Job đã được authorize lúc enqueue nên worker khỏi kiểm”
+### "A job was authorized at enqueue, so workers can skip checks"
 
-Không luôn đúng. Cần thiết kế snapshot capability/expiry hoặc reauthorization theo thời điểm use, cùng message provenance.
+Not always true. Design snapshot capabilities/expiry or execution-time reauthorization explicitly, along with message provenance.
 
-### “Tool call do AI đưa ra có thể coi là quyết định quyền”
+### "AI-generated tool calls can be treated as permission decisions"
 
-Sai. Model output là proposed action data; tool gateway cần trusted principal/action/resource checks.
+False. Model output is proposed action data; tool gateways need trusted principal/action/resource checks.
 
-### “Khi authorization dependency lỗi nên fallback Allow cho availability”
+### "When authorization fails, fall back to Allow for availability"
 
-Sai. Protected actions chỉ thực thi trên explicit Permit theo policy.
+False. Protected actions must run only on explicit policy Permit.
 
-### “403 nghĩa là không có side effect”
+### "403 means zero side effects"
 
-Sai. Một DB write hoặc queue enqueue có thể đã xảy ra trước 403.
+False. A DB write or queue enqueue may have happened before returning 403.
 
-### “Chỉ việc quét Kubernetes manifests là biết effective privileges”
+### "Scanning Kubernetes manifests tells you effective privileges"
 
-Sai. Cần kiểm deployed RBAC, IAM bindings, runtime settings, network plugin và DB grants.
+False. Inspect deployed RBAC, IAM bindings, runtime settings, network plugins, and DB grants.
 
-## 78. Bài tập thực hành: thiết kế quyền cho hệ thống export
+## 78. Practice exercise: designing privileges for an export system
 
-Một hệ thống có:
+A system has:
 
 ```text
 POST /exports
@@ -1991,100 +1991,100 @@ POST /exports
     → GET /exports/{id}
 ```
 
-Yêu cầu:
+Requirements:
 
-- User A chỉ xuất dữ liệu tenant A.
-- Worker không cần quyền đọc secrets của API service.
-- Output object tồn tại tối đa theo retention policy.
-- Không dùng cluster-admin hoặc DB superuser ở runtime.
-- External network không cần cho conversion.
-- Download yêu cầu per-resource authorization.
+- User A may export only tenant A's data.
+- Workers must not read secrets belonging to the API service.
+- Output objects exist at most per retention policy.
+- Never use `cluster-admin` or DB superuser at runtime.
+- External networking is unneeded for conversion.
+- Downloads require per-resource authorization.
 
-### Câu hỏi
+### Questions
 
-1. Có bao nhiêu runtime identities hợp lý? Cần tách những nhiệm vụ nào?
-2. API cần queue publish hay consume?
-3. Worker cần quyền DB nào, và read-only có đủ không?
-4. IAM cho object storage nên giới hạn actions/keys ra sao?
-5. Làm thế nào để verified tenant của user ràng buộc export job?
-6. Nếu job bị retry hoặc actor mất quyền sau enqueue, xử lý thế nào?
-7. Worker có cần Kubernetes API token không?
-8. Network egress của API và worker khác nhau ra sao?
-9. Nếu user đưa `sort` hoặc `filter` có syntax-looking text, tránh injection ở đâu?
-10. Tests nào chứng minh tenant B data không vào A export?
+1. How many runtime identities make sense? Which duties should split?
+2. Does the API need queue publish or consume?
+3. Which DB privileges does the worker need, and is read-only enough?
+4. How should IAM for object storage constrain actions and keys?
+5. How does the user's verified tenant bind to the export job?
+6. If a job retries or the actor loses access post-enqueue, how is it handled?
+7. Does the worker need a Kubernetes API token?
+8. How do network egress rules differ between the API and worker?
+9. If users submit syntax-looking `sort` or `filter` text, where is injection prevented?
+10. Which tests prove tenant B's data cannot enter A's export?
 
-### Đáp án định hướng
+### Guiding answers
 
-- API, worker, optional download broker nhận identities độc lập.
-- API chỉ publish request hợp lệ vào approved queue.
-- Worker chỉ consume topic của mình, đọc approved DB views/tables và ghi allowed objects.
-- Job chứa signed/verified actor/tenant/resource context hoặc capability cụ thể theo policy.
-- DB uses bound query values, tenant scope/RLS, no admin role.
-- Worker không cần token K8s API thì không mount.
-- Network worker chỉ có DB/queue/storage/collector cần thiết, không Internet tùy ý.
-- Download kiểm actor và exact export resource, không chỉ biết object key.
-- Tests gồm valid A export, wrong tenant B, malformed filter, policy timeout, retry, object prefix deny và no privileged side effects.
+- API, worker, and optional download broker receive separate identities.
+- API only publishes valid requests onto the approved queue.
+- Worker consumes only its own topic, reads approved DB views/tables, and writes only allowed objects.
+- Jobs carry signed/verified actor/tenant/resource context or a scoped capability per policy.
+- DB uses bound query values, tenant scope/RLS, and zero admin roles.
+- Worker needs no K8s API token, so disable mounting.
+- Worker network permits only required DB/queue/storage/collector paths, zero arbitrary Internet.
+- Downloads verify the actor and exact export resource, not just knowing an object key.
+- Tests cover valid A export, wrong-tenant B, malformed filters, policy timeouts, retries, object prefix denies, and zero privileged side effects.
 
-## 79. Checklist kiến trúc least privilege runtime
+## 79. Least privilege runtime architecture checklist
 
-- [ ] Đã ghi rõ assets, injection entrypoints và protected operations.
-- [ ] Có permission matrix theo subject/action/resource/duration.
-- [ ] Mỗi workload có identity riêng theo nhiệm vụ.
-- [ ] Không chạy root/admin trừ khi có lý do được review và test.
-- [ ] Container không privileged, không host namespace/mount rộng.
-- [ ] Linux capabilities drop tối đa; no-new-privileges được cân nhắc.
-- [ ] Seccomp/LSM policy thực sự có hiệu lực trên runtime.
-- [ ] Root filesystem read-only nếu phù hợp; writable paths giới hạn.
-- [ ] Docker/Kubernetes socket không mount vào app runtime thông thường.
-- [ ] Service account API token không mount nếu không cần.
-- [ ] Kubernetes Role/RoleBinding verbs/resources/namespaces được giới hạn.
-- [ ] Không có RoleBindings/ClusterRoleBindings khác mở rộng ngoài policy.
-- [ ] Admission policy Restricted/Baseline được enforce theo workload.
-- [ ] NetworkPolicy default-deny và allow rules được test trên CNI thực.
-- [ ] Egress tới cloud metadata/internal admin endpoints được hạn chế.
-- [ ] URL fetch kiểm scheme, host, IP, redirects và actual connection.
-- [ ] Cloud IAM actions/resources/subject/audience scope cụ thể.
-- [ ] Credentials runtime ngắn hạn, không static admin keys nếu có thể.
-- [ ] Không đưa secrets vào env/subprocess/log/tool khi không cần.
-- [ ] DB runtime role tách migration/admin role.
-- [ ] DB grants/views/stored procedures được review effective permissions.
-- [ ] SQL/NoSQL/LDAP/XPath vẫn có data/query-grammar separation.
-- [ ] RLS và tenant scoping được test dưới runtime role, không admin.
-- [ ] Connection pools reset tenant/session context đúng.
-- [ ] API authz kiểm end-user action và resolved resource.
-- [ ] Queue worker kiểm message source/schema/expiry/authorization.
-- [ ] Background jobs có idempotency, retry/deadline và resource bounds.
-- [ ] Object-storage bucket/key/operation permissions đúng scope.
-- [ ] Upload/download có per-resource authorization, file confinement.
-- [ ] Converter/native tools có sandbox, no unnecessary network và quotas.
-- [ ] Tool executor/AI actions có verified principal và policy độc lập.
-- [ ] Sensitive capabilities có approval/JIT grant khi yêu cầu.
-- [ ] Limits áp cho CPU, memory, processes, input, output, concurrency.
-- [ ] Deny/Indeterminate/timeouts không tạo protected side effects.
-- [ ] Valid operations vẫn thành công sau giảm quyền.
-- [ ] Negative tests cho forbidden DB/IAM/K8s/filesystem/network actions.
-- [ ] Audit logs không chứa secrets, labels high-cardinality hay raw query.
-- [ ] Deploy/role/config drift có monitoring và owner.
-- [ ] Temporary privilege exceptions có expiry/approval.
-- [ ] Canary/rollback không nới quyền thành global allow.
-- [ ] Có incident plan revoke/rotate/isolate compromised identities.
-- [ ] Findings ghi rõ effective quyền, nguồn chứng cứ và giới hạn review.
-- [ ] Content QA chuyên môn sau bước viết được xử lý theo quy trình riêng.
+- [ ] Assets, injection entrypoints, and protected operations are documented.
+- [ ] A permission matrix exists by subject/action/resource/duration.
+- [ ] Every workload has its own task-scoped identity.
+- [ ] Nothing runs as root/admin without reviewed, tested justification.
+- [ ] Containers are unprivileged without host namespaces or broad mounts.
+- [ ] Linux capabilities are maximally dropped; `no-new-privileges` evaluated.
+- [ ] Seccomp/LSM policies are actively enforced on the runtime.
+- [ ] Root filesystems are read-only where fitting; writable paths are minimal.
+- [ ] Docker/Kubernetes sockets are never mounted into ordinary app runtimes.
+- [ ] Service account API tokens are unmounted when unneeded.
+- [ ] Kubernetes `Role`/`RoleBinding` verbs/resources/namespaces are tightly scoped.
+- [ ] No stray `RoleBindings`/`ClusterRoleBindings` widen permissions outside policy.
+- [ ] Restricted/Baseline admission policies are enforced per workload.
+- [ ] Default-deny and allow `NetworkPolicy` rules are tested on the live CNI.
+- [ ] Egress to cloud metadata / internal admin endpoints is blocked.
+- [ ] URL fetches verify schemes, hosts, IPs, redirects, and actual connections.
+- [ ] Cloud IAM actions/resources/subjects/audiences are tightly scoped.
+- [ ] Runtime credentials are short-lived without static admin keys where possible.
+- [ ] Secrets are excluded from envs/subprocesses/logs/tools unless essential.
+- [ ] DB runtime roles are separated from migration/admin roles.
+- [ ] DB grants, views, and stored procedures are reviewed for effective privileges.
+- [ ] SQL/NoSQL/LDAP/XPath maintain data/query-grammar separation.
+- [ ] RLS and tenant scoping are tested under the runtime role, not admin.
+- [ ] Connection pools properly reset tenant/session contexts.
+- [ ] API authz checks end-user actions and resolved resources.
+- [ ] Queue workers check message provenance, schemas, expiry, and authorization.
+- [ ] Background jobs enforce idempotency, retry/deadline caps, and resource bounds.
+- [ ] Object-storage bucket/key/operation permissions stay properly scoped.
+- [ ] Uploads/downloads enforce per-resource authorization and file confinement.
+- [ ] Converters/native tools run sandboxed without unneeded network and with quotas.
+- [ ] AI tool executors enforce verified principals and independent policies.
+- [ ] Sensitive capabilities require approval / JIT grants where specified.
+- [ ] Limits cap CPU, memory, processes, inputs, outputs, and concurrency.
+- [ ] Denials/Indeterminate/timeouts produce zero protected side effects.
+- [ ] Valid operations still succeed after tightening privileges.
+- [ ] Negative tests cover forbidden DB/IAM/K8s/filesystem/network actions.
+- [ ] Audit logs omit secrets, high-cardinality labels, and raw queries.
+- [ ] Deployment/role/config drift has monitoring and owners.
+- [ ] Temporary privilege exceptions have expirations and approvals.
+- [ ] Canaries/rollbacks never widen privileges into global allow.
+- [ ] Incident plans exist to revoke/rotate/isolate compromised identities.
+- [ ] Findings specify effective privileges, evidence sources, and review limits.
+- [ ] Post-authoring subject-matter QA is handled in its dedicated step.
 
-## 80. Tổng kết
+## 80. Summary
 
-**Least privilege runtime** thiết kế một ranh giới thứ hai quanh ứng dụng: dù một input sai khiến SQL, shell, template, XML hoặc tool interpreter xử lý ngoài ý muốn, tiến trình không mặc nhiên sở hữu toàn bộ quyền của host, cluster, database, cloud và các dịch vụ khác.
+**Least privilege runtime** builds a second perimeter around the application: even when bad input coerces SQL, shell, template, XML, or tool interpreters into unintended actions, the executing process never automatically possesses the keys to the host, cluster, database, cloud, or neighboring services.
 
-Sáu nguyên tắc cần nhớ:
+Six principles to retain:
 
-1. **Sửa injection ở sink trước tiên.** Parameter binding, safe query DSL, fixed argv, trusted templates, context-aware encoding và parser hardening là phòng ngừa trực tiếp.
-2. **Giảm quyền ở từng runtime layer.** OS UID, capabilities, filesystem, container security, service account, IAM, DB role và network egress đều cần đánh giá riêng.
-3. **Tách danh tính và thao tác.** Web API, converter, URL-fetcher, export worker, migration/admin job và AI tool executor không nên chia sẻ quyền mạnh nhất.
-4. **Bind quyền vào tài nguyên thật.** End-user principal, tenant, action, object IDs, TTL và resource scope phải được verify; quyền service account không thay authorization của người dùng.
-5. **Kiểm bằng test từ chối và side effects.** Không chỉ xem policy YAML hoặc HTTP status: chứng minh DB/job/file/network/tool action ngoài quyền không thể xảy ra, kể cả lỗi và retry.
-6. **Quản trị vòng đời đặc quyền.** Inventory, owner, approval, JIT grants, monitoring, revocation, canary/rollback và incident runbook giúp ngăn permission creep.
+1. **Fix injection at the sink first.** Parameter binding, safe query DSLs, fixed argv, trusted templates, context-aware encoding, and parser hardening remain the primary defenses.
+2. **Minimize privileges at every runtime layer.** OS UIDs, capabilities, filesystems, container security contexts, service accounts, IAM, DB roles, and network egress all need independent review.
+3. **Separate identities and actions.** Web APIs, converters, URL fetchers, export workers, migration/admin jobs, and AI tool executors should never share the highest privilege set.
+4. **Bind authority to real resources.** End-user principals, tenants, actions, object IDs, TTLs, and resource scopes must be verified; service-account privileges never replace end-user authorization.
+5. **Prove with denials and side-effect tests.** Never inspect only YAML manifests or HTTP codes: prove out-of-scope DB/job/file/network/tool actions cannot happen, including on errors and retries.
+6. **Govern the privilege lifecycle.** Inventories, owners, approvals, JIT grants, monitoring, revocation, canary/rollbacks, and incident runbooks stop permission creep.
 
-Một workflow thực dụng:
+A pragmatic workflow:
 
 ```text
 Inventory entrypoints, protected assets and side effects
@@ -2097,7 +2097,4 @@ Inventory entrypoints, protected assets and side effects
    → retain regression and incident lessons
 ```
 
-Mục tiêu cuối cùng không phải chỉ đổi process thành `non-root` hay thêm vài Kubernetes flags, mà là **bảo đảm mỗi thành phần chỉ có thể thực hiện đúng hành động, trên đúng tài nguyên, trong đúng phạm vi và thời gian được cho phép**, kể cả khi dữ liệu không tin cậy chạm tới một điểm diễn giải nguy hiểm.
-
-
-
+The ultimate goal is not merely flipping processes to `non-root` or toggling a few Kubernetes flags, but **guaranteeing each component can execute only its exact permitted actions, on its exact permitted resources, within its authorized scope and lifetime**, even when untrusted data reaches a dangerous interpreter.

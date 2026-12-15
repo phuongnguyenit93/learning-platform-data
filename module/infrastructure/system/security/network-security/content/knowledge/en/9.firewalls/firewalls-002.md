@@ -1,51 +1,51 @@
-# Stateful firewall: kiểm soát kết nối dựa trên trạng thái phiên
+# Stateful firewall: controlling connections based on session state
 
-**Stateful firewall** là tường lửa theo dõi ngữ cảnh của những luồng kết nối đã đi qua nó để quyết định gói tin tiếp theo có thuộc một trao đổi hợp lệ hay không. Thay vì chỉ so khớp từng gói độc lập với địa chỉ IP, giao thức và cổng, thiết bị duy trì một **bảng trạng thái kết nối (state table/connection tracking table)**. Nhờ vậy, nó có thể cho phép lưu lượng phản hồi của một kết nối đã được chấp nhận mà không cần mở một quy tắc cho phép vô điều kiện đối với toàn bộ các cổng phản hồi.
+A **stateful firewall** is a firewall that tracks the context of connection flows passing through it to decide whether subsequent packets belong to a valid exchange. Instead of matching each packet independently only against IP addresses, protocols, and ports, the device maintains a **connection state table (state table / connection tracking table)**. As a result, it can permit return traffic for an accepted connection without opening an unconditional allow rule for all return ports.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, stateful firewall là một lớp phòng vệ quan trọng khi xây dựng phân đoạn mạng, quản lý kết nối qua VPN, bảo vệ DNS, kiểm soát mạng Wi-Fi và cloud, cũng như cung cấp log để phân tích lưu lượng và hỗ trợ IDS/IPS. Tuy nhiên, tường lửa có trạng thái không tự chứng minh danh tính người dùng, tính an toàn của ứng dụng hay tính vô hại của nội dung được mã hóa. Bài học tập trung vào cách nó hoạt động, các chính sách có thể thiết kế và những giả định cần kiểm tra.
+In the **SECURITY_NETWORK_SECURITY** module, stateful firewalls are a vital defensive layer when building network segmentation, managing VPN connections, protecting DNS, controlling Wi-Fi and cloud networks, and providing logs for traffic analysis and IDS/IPS support. However, a stateful firewall does not by itself verify user identity, application safety, or the benign nature of encrypted content. This lesson focuses on how it operates, the policies you can design, and the assumptions that must be verified.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. So sánh **stateless packet filtering**, **stateful inspection** và các khả năng phân tích ứng dụng mở rộng.
-2. Giải thích cách firewall tạo, tra cứu, cập nhật và xóa bản ghi trong **connection tracking table**.
-3. Diễn giải lưu lượng hai chiều của **TCP**, cơ chế theo dõi UDP không có bắt tay và các thông điệp ICMP liên quan.
-4. Thiết kế quy tắc **cho phép kết nối mới từ nguồn được ủy quyền và chỉ cho phản hồi tương ứng đi ngược lại**.
-5. Nhận diện ảnh hưởng của **NAT, phân mảnh IP, IPv6, định tuyến bất đối xứng, HA và timeout**.
-6. Sử dụng log và phép thử được phép để phân biệt lỗi định tuyến, lỗi chính sách và lỗi trạng thái phiên.
+1. Compare **stateless packet filtering**, **stateful inspection**, and extended application analysis capabilities.
+2. Explain how a firewall creates, looks up, updates, and removes entries in the **connection tracking table**.
+3. Interpret bidirectional **TCP** traffic, handshake-less UDP tracking mechanisms, and related ICMP messages.
+4. Design rules that **permit new connections from authorized sources and allow only corresponding responses back**.
+5. Identify the impact of **NAT, IP fragmentation, IPv6, asymmetric routing, HA, and timeouts**.
+6. Use logs and authorized tests to distinguish between routing errors, policy errors, and session-state errors.
 
-## 2. Stateless và stateful khác nhau ở quyết định nào?
+## 2. How do stateless and stateful decisions differ?
 
-Một **stateless firewall** thường áp dụng các quy tắc cho từng gói, chẳng hạn địa chỉ nguồn/đích, protocol, cổng nguồn/đích, hướng và giao diện. Nó không dựa vào bản ghi trạng thái của một trao đổi trước đó để xác định gói mới có phải phản hồi hợp lệ hay không.
+A **stateless firewall** typically applies rules to individual packets based on fields such as source/destination addresses, protocol, source/destination ports, direction, and interface. It does not rely on a state record from an earlier exchange to determine whether a new packet is a valid response.
 
-Một **stateful firewall** cũng cần chính sách cho phép hoặc từ chối luồng **khởi tạo**, nhưng sau khi luồng được chấp nhận, nó có thể nhận diện các gói **thuộc cùng trao đổi** thông qua connection tracking và áp dụng chính sách dành cho lưu lượng phản hồi.
+A **stateful firewall** also requires policies to permit or deny **initiating** flows, but once a flow is accepted, it can identify packets **belonging to the same exchange** via connection tracking and apply return-traffic policy.
 
-| Tiêu chí | Stateless packet filter | Stateful firewall |
+| Criterion | Stateless packet filter | Stateful firewall |
 |---|---|---|
-| Dữ liệu dùng ra quyết định | Thông tin của gói hiện tại và quy tắc ACL | Thông tin gói, quy tắc và trạng thái luồng đã ghi nhớ |
-| Kết nối TCP trả lời | Thường cần quy tắc riêng cho lưu lượng ngược hoặc quy tắc phù hợp ở từng hướng | Có thể tự động cho phép gói thuộc phiên đã được cấp quyền |
-| UDP | So khớp riêng từng datagram | Có thể theo dõi một trao đổi UDP bằng địa chỉ/cổng và timeout |
-| Bảng trạng thái phiên | Không cần bảng theo dõi cho phép | Cần tài nguyên lưu trạng thái và cơ chế hết hạn |
-| Lỗi/rủi ro điển hình | ACL quá rộng cho cổng nguồn tạm thời; khó gắn phản hồi với yêu cầu | Bảng trạng thái đầy, mất đồng bộ HA, timeout, định tuyến bất đối xứng |
-| Khả năng nhìn nội dung ứng dụng | Không mặc nhiên có | Cũng **không mặc nhiên** giải mã hay hiểu tầng ứng dụng |
+| Data used for decisions | Current packet fields and ACL rules | Packet fields, rules, and recorded flow state |
+| TCP return traffic | Usually requires separate return-direction rules or matching rules in each direction | Can automatically permit packets belonging to an authorized session |
+| UDP | Matches each datagram independently | Can track a UDP exchange using addresses/ports and timeouts |
+| Session state table | No state tracking table required | Requires state storage resources and expiration mechanisms |
+| Typical errors/risks | Overly broad ACLs for ephemeral source ports; difficult to bind responses to requests | State table exhaustion, HA desynchronization, timeouts, asymmetric routing |
+| Application content visibility | Not inherently available | Also **does not inherently** decrypt or understand the application layer |
 
-**Ví dụ:** Máy nhân viên tại **10.10.10.25** mở kết nối HTTPS tới **10.20.20.10:443**. Máy nhân viên dùng một cổng nguồn tạm thời, ví dụ **51524**. Nếu chính sách cho phép kết nối TCP mới từ mạng nhân viên tới TCP/443 của ứng dụng, firewall stateful có thể cho phản hồi từ **10.20.20.10:443** về **10.10.10.25:51524** đi qua vì thuộc kết nối được phép. Không cần tạo quy tắc cho phép mọi máy ở server zone khởi tạo lưu lượng tới toàn bộ cổng cao trên mạng nhân viên.
+**Example:** An employee host at **10.10.10.25** opens an HTTPS connection to **10.20.20.10:443**. The employee host uses an ephemeral source port, such as **51524**. If policy permits new TCP connections from the employee network to the application's TCP/443, a stateful firewall can allow responses from **10.20.20.10:443** back to **10.10.10.25:51524** because they belong to a permitted connection. There is no need to create a rule allowing any host in the server zone to initiate traffic to all high ports on the employee network.
 
-**Cần phân biệt:** “Được phép phản hồi” không có nghĩa firewall mặc định cho phép **server khởi tạo mọi phiên ngược về client**. Đó là một hướng kết nối mới, phải qua chính sách riêng.
+**Important distinction:** "Permitting responses" does not mean the firewall allows **the server to initiate arbitrary new sessions back to the client by default**. That is a new connection direction and must go through its own policy.
 
-## 3. Connection tracking table lưu những gì?
+## 3. What does the connection tracking table store?
 
-Tùy hệ điều hành và nhà sản xuất, một bản ghi có thể lưu:
+Depending on the operating system and vendor, a state entry may store:
 
-- Giao thức tầng vận chuyển, ví dụ TCP hoặc UDP, cùng địa chỉ IP nguồn/đích và cổng nguồn/đích.
-- Thông tin về hai chiều của luồng để nhận biết gói yêu cầu và gói phản hồi.
-- Giao diện, zone, ngữ cảnh định tuyến, rule/policy đã áp dụng hoặc các thuộc tính gắn với phiên.
-- Tiến triển TCP hoặc trạng thái trừu tượng của cơ chế connection tracking, timeout và thời điểm hoạt động gần nhất.
-- Thông tin NAT nếu thiết bị có dịch địa chỉ/cổng, bao gồm ánh xạ trước và sau khi dịch.
-- Bộ đếm gói/byte, logging hoặc metadata khác nếu nền tảng hỗ trợ.
+- Transport-layer protocol, such as TCP or UDP, along with source/destination IP addresses and source/destination ports.
+- Information about both directions of the flow to identify request and response packets.
+- Interface, zone, routing context, applied rule/policy, or session-bound attributes.
+- TCP progression or abstract connection-tracking state, timeout, and last-activity timestamp.
+- NAT information if the device performs address/port translation, including pre- and post-translation mappings.
+- Packet/byte counters, logging flags, or other metadata if supported by the platform.
 
-Với TCP và UDP, một luồng thường được nhận diện ban đầu bằng bộ thông tin tương đương **5-tuple**:
+For TCP and UDP, a flow is typically initially identified by information equivalent to a **5-tuple**:
 
 ~~~text
 (
@@ -57,7 +57,7 @@ Với TCP và UDP, một luồng thường được nhận diện ban đầu b�
 )
 ~~~
 
-**Ví dụ bản ghi TCP (minh họa, không phải định dạng log chuẩn của thiết bị):**
+**Example TCP entry (illustrative, not a standard vendor log format):**
 
 ~~~text
 Original:
@@ -67,111 +67,111 @@ Reply:
 Policy:
   employee-to-app-https = ALLOW
 Tracking:
-  Luồng đã nhận phản hồi; timer tiếp tục cập nhật theo hoạt động
+  Flow has received a reply; timer continues updating with activity
 ~~~
 
-Các giao thức không có cổng TCP/UDP, chẳng hạn ICMP, sử dụng thêm thông tin riêng phù hợp giao thức (ví dụ loại thông điệp và identifier khi áp dụng). Vì thế **không nên khẳng định mọi bản ghi firewall đều có 5-tuple TCP/UDP giống nhau**. Hai luồng có các trường giống nhau trong từng ngữ cảnh nhưng khác VRF, network namespace hoặc zone cũng có thể được hệ thống xử lý độc lập tùy nền tảng.
+Protocols without TCP/UDP ports, such as ICMP, use additional protocol-appropriate fields (for example, message type and identifier where applicable). Therefore, **do not claim that every firewall state entry shares an identical TCP/UDP 5-tuple**. Two flows with identical fields within their respective contexts but in different VRFs, network namespaces, or zones may also be handled independently depending on the platform.
 
-**Bảng trạng thái không phải nhật ký lịch sử vĩnh viễn.** Khi phiên đóng, bị reset, không hoạt động quá timeout, hết hạn hoặc bị người quản trị xóa, bản ghi có thể biến mất. Log và connection tracking table khác nhau: bảng theo dõi trạng thái đang hoạt động, còn nhật ký được ghi theo chính sách và cấu hình lưu trữ.
+**The state table is not a permanent historical log.** When a session closes, is reset, remains idle past its timeout, expires, or is cleared by an administrator, the entry may disappear. Logs and the connection tracking table serve different purposes: the table tracks active state, whereas logs are recorded according to policy and retention settings.
 
-## 4. Firewall theo dõi vòng đời kết nối TCP ra sao?
+## 4. How does a firewall track the TCP connection lifecycle?
 
-TCP có cơ chế thiết lập kết nối ba bước **SYN → SYN-ACK → ACK**, sau đó trao đổi dữ liệu, rồi đóng bằng FIN hoặc RST tùy tình huống. Một stateful firewall có thể dùng tín hiệu TCP này để kiểm tra mức hợp lệ của gói theo trạng thái quan sát.
+TCP uses a three-way handshake **SYN → SYN-ACK → ACK**, followed by data exchange, and then closes via FIN or RST depending on the situation. A stateful firewall can use these TCP signals to validate packet legitimacy against observed state.
 
 ~~~text
-Máy khách                            Firewall                         Server HTTPS
-10.10.10.25                         stateful                        10.20.20.10:443
+Client host                          Firewall                         HTTPS Server
+10.10.10.25                          stateful                        10.20.20.10:443
      |                                  |                                   |
      |  SYN (51524 -> 443)              |                                   |
-     |--------------------------------->|  Kiểm tra rule NEW                |
-     |                                  |  ALLOW, tạo trạng thái            |
+     |--------------------------------->|  Check NEW rule                   |
+     |                                  |  ALLOW, create state              |
      |                                  |---------------------------------->|
      |                                  |          SYN-ACK (443 -> 51524)   |
      |                                  |<----------------------------------|
-     |<---------------------------------|  Khớp phản hồi của phiên          |
+     |<---------------------------------|  Match session reply              |
      |  ACK                             |                                   |
      |--------------------------------->|---------------------------------->|
-     |        Trao đổi HTTPS            |         Gói cùng phiên           |
+     |        HTTPS exchange            |         Same-session packets      |
      |<================================>|<=================================>|
      |                                  |                                   |
-     | FIN/RST, idle timeout hoặc chính sách thu hồi -> xóa trạng thái      |
+     | FIN/RST, idle timeout, or administrative eviction -> remove state    |
 ~~~
 
-Một quy trình khái quát:
+A generalized workflow:
 
-1. **Gói khởi tạo đến firewall:** xác định nguồn/đích, zone, giao thức, cổng và chính sách áp dụng.
-2. **Nếu được phép:** tạo hoặc cập nhật bản ghi để nhận diện các gói thuộc cùng trao đổi; trong một số triển khai còn thiết lập ánh xạ NAT.
-3. **Gói chiều về:** đối chiếu khóa luồng/ánh xạ và tiến triển giao thức, rồi áp dụng quy tắc cho lưu lượng phản hồi.
-4. **Gói tiếp theo:** cập nhật thông tin trạng thái, bộ đếm và timer tùy cấu hình.
-5. **Kết thúc:** sau đóng phiên, timeout hoặc tác động quản trị, trạng thái được giải phóng.
+1. **Initiating packet arrives at the firewall:** identify source/destination, zone, protocol, port, and applicable policy.
+2. **If permitted:** create or update an entry to recognize packets belonging to the same exchange; in some implementations, establish NAT mappings as well.
+3. **Return-direction packet:** match flow keys/mappings and protocol progression, then apply return-traffic rules.
+4. **Subsequent packets:** update state information, counters, and timers as configured.
+5. **Termination:** after session closure, timeout, or administrative action, the state entry is released.
 
-Không phải mọi firewall đều kiểm tra TCP với cùng mức chặt chẽ. Một số theo dõi trình tự bắt tay, cờ TCP và cửa sổ sequence; một số có chế độ kiểm tra lỏng hơn để xử lý luồng có điểm bắt đầu đã diễn ra trước khi firewall thấy gói. Những khác biệt này làm thay đổi cả độ an toàn và khả năng tương thích.
+Not all firewalls enforce TCP checks with the same strictness. Some track handshake sequencing, TCP flags, and sequence windows; others offer looser modes to handle flows whose start occurred before the firewall saw packets. These differences affect both security and compatibility.
 
-### “ESTABLISHED” của connection tracking khác trạng thái TCP ở endpoint
+### Connection tracking "ESTABLISHED" differs from endpoint TCP state
 
-Trong các hệ thống như Linux conntrack, trạng thái **ESTABLISHED** của công cụ theo dõi luồng mang ý nghĩa **đã quan sát được lưu lượng phản hồi phù hợp**, không phải luôn tương đương với TCP socket state **ESTABLISHED** của hệ điều hành. Nó cũng có thể áp dụng cho trao đổi UDP hoặc ICMP được theo dõi. Khi đọc rule và log cần phân biệt loại trạng thái mà công cụ đang báo.
+In systems such as Linux conntrack, the flow-tracking **ESTABLISHED** state means **matching return traffic has been observed**, which is not always identical to the operating system's TCP socket state **ESTABLISHED**. It can also apply to tracked UDP or ICMP exchanges. When reading rules and logs, distinguish which type of state the tool is reporting.
 
-Ví dụ, một TCP SYN mới thường được phân loại **NEW**. Khi firewall nhận phản hồi SYN-ACK phù hợp, hệ thống theo dõi có thể xem đó là luồng đã có phản hồi, dù phía client chưa hoàn tất mọi bước của bắt tay TCP. Vì vậy không suy diễn chính xác trạng thái socket của hai máy chỉ từ nhãn conntrack.
+For instance, a new TCP SYN is typically classified as **NEW**. Once the firewall observes a matching SYN-ACK reply, the tracking system may treat the flow as having received a reply even if the client has not yet completed every step of the TCP handshake. Therefore, do not infer exact socket states on either endpoint solely from a conntrack label.
 
-## 5. UDP không bắt tay: stateful firewall theo dõi thế nào?
+## 5. Handshake-less UDP: how does a stateful firewall track it?
 
-**UDP** không có SYN, FIN hay trạng thái kết nối như TCP. Tuy vậy, firewall vẫn có thể tạo một **bản ghi trao đổi UDP tạm thời** khi nó cho phép gói khởi tạo. Phản hồi được ghép theo địa chỉ/cổng và thời gian hợp lệ.
+**UDP** has no SYN, FIN, or connection state like TCP. Even so, a firewall can create a **temporary UDP exchange record** when it permits an initiating packet. Replies are matched by address/port and valid timing.
 
 ~~~text
 Client 10.10.10.25:53000                    DNS resolver 10.20.30.53:53
         |                                              |
         |  UDP query -> 53                             |
-        |------ Firewall cho phép, tạo UDP state ------>|
+        |------ Firewall allows, creates UDP state --->|
         |                                              |
         |  UDP response:53 -> 53000                    |
-        |<----- Khớp UDP state đang còn hiệu lực -------|
+        |<----- Matches active UDP state --------------|
         |                                              |
-        |             Idle timeout -> xóa state         |
+        |             Idle timeout -> delete state     |
 ~~~
 
-Cơ chế này có giới hạn:
+This mechanism has limitations:
 
-- Firewall không thể dựa vào TCP handshake để xác nhận một UDP peer đã thiết lập phiên.
-- UDP **timeout** thường ngắn hơn kết nối TCP đã thiết lập, nhưng con số cụ thể do nền tảng và cấu hình quyết định.
-- **DNS, VoIP, video, game và QUIC** có hành vi UDP khác nhau; không thể chọn một timeout tối ưu cho mọi ứng dụng.
-- Chỉ có bản ghi UDP không chứng minh nội dung phản hồi đúng nghiệp vụ hoặc server đã được xác thực. Với DNS, cần thêm bảo vệ resolver/DNSSEC phù hợp; với QUIC, cần xác thực TLS trong giao thức.
+- The firewall cannot rely on a TCP handshake to confirm that a UDP peer has established a session.
+- UDP **timeouts** are typically shorter than established TCP connections, though exact values depend on the platform and configuration.
+- **DNS, VoIP, video, gaming, and QUIC** exhibit different UDP behaviors; a single timeout cannot be optimal for every application.
+- Simply having a UDP state entry does not prove response content is business-valid or that the server is authenticated. For DNS, appropriate resolver/DNSSEC protections are still needed; for QUIC, protocol-level TLS authentication is needed.
 
-**ICMP** cũng có thể được theo dõi theo cặp yêu cầu/phản hồi, ví dụ Echo Request/Echo Reply. Một số thông báo lỗi ICMP/ICMPv6 được liên hệ với phiên khác, chẳng hạn thông báo không tới được đích hoặc **Packet Too Big** phục vụ Path MTU Discovery. Chặn toàn bộ ICMP/ICMPv6 vì cho rằng “không phải phiên đã thiết lập” có thể gây lỗi kết nối, đặc biệt trong IPv6.
+**ICMP** can also be tracked by request/reply pairs, such as Echo Request/Echo Reply. Certain ICMP/ICMPv6 error messages are associated with another session, such as Destination Unreachable or **Packet Too Big** for Path MTU Discovery. Blocking all ICMP/ICMPv6 under the assumption that it is "not an established session" can break connectivity, especially in IPv6.
 
-## 6. Các trạng thái NEW, ESTABLISHED, RELATED và INVALID
+## 6. NEW, ESTABLISHED, RELATED, and INVALID states
 
-Nhiều tài liệu về Linux connection tracking và tường lửa dựa trên conntrack sử dụng bốn trạng thái phổ biến:
+Many guides on Linux connection tracking and conntrack-based firewalls use four common states:
 
-| Trạng thái | Cách hiểu khi áp chính sách | Ví dụ |
+| State | How to interpret in policy | Examples |
 |---|---|---|
-| **NEW** | Gói thuộc một trao đổi mới hoặc chưa thấy phản hồi phù hợp theo bộ theo dõi | TCP SYN từ client đến server; yêu cầu UDP đầu tiên |
-| **ESTABLISHED** | Lưu lượng thuộc trao đổi đã có phản hồi phù hợp trong bảng tracking | Gói phản hồi TCP/UDP của kết nối được chấp nhận |
-| **RELATED** | Lưu lượng không phải bản thân trao đổi ban đầu nhưng được tracker xác định là liên quan | Một số thông báo lỗi ICMP/ICMPv6 cho phiên đang theo dõi |
-| **INVALID** | Gói không thể được xếp hợp lệ vào phiên theo cơ chế tracking đang dùng | Gói lỗi, thiếu ngữ cảnh hoặc không phù hợp trạng thái quan sát |
+| **NEW** | Packet belongs to a new exchange or has not yet seen a matching reply per the tracker | TCP SYN from client to server; first UDP request |
+| **ESTABLISHED** | Traffic belongs to an exchange that already has a matching reply in the tracking table | TCP/UDP reply packets of an accepted connection |
+| **RELATED** | Traffic not part of the original exchange itself but identified by the tracker as associated | Certain ICMP/ICMPv6 error messages for a tracked session |
+| **INVALID** | Packet cannot be validly mapped to a session under the active tracking mechanism | Malformed packets, missing context, or mismatch with observed state |
 
-Đây là **thuật ngữ cụ thể của hệ thống tracking phổ biến**, không phải hệ thống nhãn thống nhất cho mọi sản phẩm firewall. Ngoài ra, phân loại INVALID có thể xuất hiện do **định tuyến bất đối xứng, mất state hoặc timeout**, chứ không nhất thiết do hành vi tấn công. Khi điều tra phải xét bối cảnh.
+This is **terminology specific to a common tracking system**, not a uniform labeling scheme across all firewall products. In addition, an INVALID classification can result from **asymmetric routing, lost state, or timeouts**, rather than necessarily indicating an attack. Context must be examined during investigation.
 
-Một chính sách thường có cấu trúc:
+A policy is commonly structured as:
 
 ~~~text
-1. Drop những gói INVALID theo chính sách và ngữ cảnh phù hợp.
-2. Accept những gói ESTABLISHED, RELATED hợp lệ.
-3. Với luồng NEW: áp allowlist theo nguồn, đích, dịch vụ, zone.
-4. Nếu không khớp quy tắc cho phép: deny/drop theo chính sách mặc định.
-5. Ghi log và theo dõi các quyết định cần điều tra.
+1. Drop INVALID packets according to appropriate policy and context.
+2. Accept valid ESTABLISHED, RELATED packets.
+3. For NEW flows: apply an allowlist by source, destination, service, and zone.
+4. If no allow rule matches: deny/drop per default policy.
+5. Log and monitor decisions needing investigation.
 ~~~
 
-**Thứ tự và vị trí áp dụng cực kỳ quan trọng.** Một quy tắc cho phép mọi kết nối mới trước quy tắc hạn chế sẽ làm hỏng mục tiêu phân đoạn. Ngược lại, quy tắc deny bao trùm đặt quá sớm có thể chặn cả lưu lượng cần thiết, tùy semantics của platform.
+**Rule order and placement are critical.** A rule permitting all new connections before restrictive rules undermines segmentation. Conversely, an overly broad deny rule placed too early can block necessary traffic, depending on platform semantics.
 
-## 7. Ví dụ chính sách stateful cho ba vùng mạng
+## 7. Example stateful policy for three network zones
 
-Giả sử có ba security zone:
+Suppose there are three security zones:
 
-- **Employee:** subnet **10.10.10.0/24**, máy người dùng.
-- **Application:** subnet **10.20.20.0/24**, API nội bộ với máy chủ **10.20.20.10**.
+- **Employee:** subnet **10.10.10.0/24**, user workstations.
+- **Application:** subnet **10.20.20.0/24**, internal API with host **10.20.20.10**.
 - **Database:** subnet **10.30.30.0/24**, database **10.30.30.10**.
 
-Ứng dụng được thiết kế để nhận HTTPS từ người dùng và kết nối database trên TCP/5432. Máy nhân viên **không** được mở kết nối tới database trực tiếp.
+The application is designed to accept HTTPS from users and connect to the database on TCP/5432. Employee workstations must **not** open direct connections to the database.
 
 ~~~text
                     [Employee 10.10.10.0/24]
@@ -184,30 +184,30 @@ Giả sử có ba security zone:
        [Application 10.20.20.10]    [Database 10.30.30.10]
                         |               ^
                         +-- TCP/5432 ---+
-                          NEW: Allow theo
-                          nguồn ứng dụng
+                          NEW: Allow from
+                          application source
 
        Employee -> Database TCP/5432: DENY
-       Các gói phản hồi của luồng hợp lệ: tra state table
+       Return packets of valid flows: state table lookup
 ~~~
 
-### Ma trận các phiên được phép khởi tạo
+### Matrix of permitted session initiations
 
-| Nguồn khởi tạo | Đích | Dịch vụ | Quyết định cho NEW | Phản hồi |
+| Initiating source | Destination | Service | Decision for NEW | Return traffic |
 |---|---|---|---|---|
-| Employee | API **10.20.20.10** | TCP/443 | Allow | Được nhận theo state nếu hợp lệ |
-| Application **10.20.20.10** | DB **10.30.30.10** | TCP/5432 | Allow | Được nhận theo state nếu hợp lệ |
-| Employee | DB **10.30.30.10** | TCP/5432 | Deny | Không tạo phiên được phép |
-| Database | Employee | TCP/51524 khởi tạo mới | Deny | Không tự được phép vì trùng cổng tạm của client |
-| Zone khác | API/DB | Mọi dịch vụ không khai báo | Deny theo mặc định | Không tạo phiên |
+| Employee | API **10.20.20.10** | TCP/443 | Allow | Accepted by state if valid |
+| Application **10.20.20.10** | DB **10.30.30.10** | TCP/5432 | Allow | Accepted by state if valid |
+| Employee | DB **10.30.30.10** | TCP/5432 | Deny | No permitted session created |
+| Database | Employee | New TCP/51524 initiation | Deny | Not auto-permitted just because it matches a client ephemeral port |
+| Other zones | API/DB | Any undeclared service | Default deny | No session created |
 
-Ví dụ **TCP/51524** là cổng tạm mang tính minh họa, không phải cổng cố định của nhân viên. Khi một luồng đã được chấp nhận, thiết bị có thể quản lý phản hồi theo trạng thái thay vì tạo ACL cho mọi cổng nguồn tạm.
+The example **TCP/51524** is an illustrative ephemeral port, not a fixed employee port. Once a flow is accepted, the device can manage replies by state instead of writing ACLs for every ephemeral source port.
 
-### Pseudocode chính sách
+### Policy pseudocode
 
 ~~~text
 IF packet matches invalid tracking state:
-    DROP (sau khi tính các trường hợp ngoại lệ theo nền tảng)
+    DROP (after accounting for platform-specific exceptions)
 ELSE IF packet matches established or related state:
     ACCEPT
 ELSE IF packet starts a new flow AND
@@ -224,11 +224,11 @@ ELSE:
     DROP or REJECT according to policy
 ~~~
 
-Pseudocode chỉ minh họa **logic quyết định**, chưa bao gồm tất cả thông tin interface, zone, IPv6, NAT, IPsec, quản trị, DNS, NTP, health check hoặc ngoại lệ của hệ thống thật. Không dùng trực tiếp để thay thế một rule set đang chạy.
+This pseudocode illustrates only **decision logic** and omits interfaces, zones, IPv6, NAT, IPsec, administration, DNS, NTP, health checks, or real-world exceptions. Do not use it directly to replace a running ruleset.
 
-## 8. Thực hành đọc chính sách bằng Linux nftables
+## 8. Hands-on policy reading with Linux nftables
 
-Linux có cơ chế **netfilter/conntrack**, thường được điều khiển bằng **nftables**. Đoạn dưới đây mô tả cú pháp của một rule set đơn giản để học cách kết hợp trạng thái với địa chỉ và cổng. Đây là **ví dụ minh họa**, không phải cấu hình hoàn chỉnh để triển khai vào gateway production.
+Linux provides **netfilter/conntrack**, typically managed with **nftables**. The snippet below illustrates the syntax of a simple ruleset for learning how to combine state with addresses and ports. This is an **illustrative example**, not a complete configuration for a production gateway.
 
 ~~~nft
 table inet learning_filter {
@@ -247,17 +247,17 @@ table inet learning_filter {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **table inet:** trong nftables, họ bảng inet có thể phục vụ quy tắc IPv4 và IPv6; các điều kiện **ip saddr/ip daddr** trong ví dụ chỉ khớp **IPv4**, không tạo tương đương IPv6.
-- **hook forward:** xử lý gói được chuyển tiếp giữa các giao diện qua máy Linux làm router/firewall; **không tự áp dụng cho lưu lượng đến tiến trình của chính máy firewall** (đó là input) hoặc lưu lượng máy firewall tự gửi (output).
-- **policy drop:** các gói chuyển tiếp không được cho phép theo rule sẽ bị chặn.
-- **ct state established,related accept:** cho phép những gói có trạng thái phù hợp đã được ghi nhận; cần xem chính sách toàn hệ thống để hiểu nguồn tạo phiên.
-- **ct state new** cộng nguồn/đích/cổng: giới hạn việc khởi tạo phiên mới.
+- **table inet:** in nftables, the `inet` table family can serve both IPv4 and IPv6 rules; the **`ip saddr`/`ip daddr`** conditions in the example match **IPv4 only** and do not create IPv6 equivalents.
+- **hook forward:** processes packets forwarded between interfaces through a Linux host acting as a router/firewall; **it does not automatically apply to traffic destined for processes on the firewall host itself** (`input`) or traffic generated by the firewall host (`output`).
+- **policy drop:** forwarded packets not permitted by a rule are blocked.
+- **ct state established,related accept:** permits packets matching recorded tracked states; the full system policy must be reviewed to understand which sources can create sessions.
+- **ct state new** combined with source/destination/port: restricts initiating new sessions.
 
-Trong môi trường thực tế, phải đánh giá thêm **thứ tự các base chain**, NAT, anti-spoofing, địa chỉ/giao diện thực, logging, ICMP/ICMPv6, dịch vụ phụ trợ và chính sách IPv6 tương ứng. Chỉ với đoạn trên, DNS hoặc cập nhật phần mềm cần thiết có thể bị chặn; vì vậy không nên sao chép và áp dụng ngay trên gateway đang vận hành.
+In a real environment, you must also evaluate **base chain ordering**, NAT, anti-spoofing, actual addresses/interfaces, logging, ICMP/ICMPv6, supporting services, and corresponding IPv6 policies. With the snippet above alone, required DNS or software updates may be blocked; therefore, do not copy and apply it directly to a production gateway.
 
-**Các lệnh quan sát chỉ đọc trên Linux được phép quản trị:**
+**Read-only observation commands on an authorized Linux system:**
 
 ~~~bash
 sudo nft list ruleset
@@ -265,37 +265,37 @@ sudo conntrack -L
 ss -nt
 ~~~
 
-Tùy hệ thống, cần cài tiện ích **conntrack** và có quyền phù hợp để xem bảng; trên máy không sử dụng nftables/netfilter hoặc chạy trong container có namespace khác, kết quả có thể thiếu hoặc không phản ánh firewall biên thực sự. Không nên dùng các lệnh thay đổi state table trên hệ thống đang chạy khi chưa đánh giá ảnh hưởng.
+Depending on the system, the **conntrack** utility must be installed and appropriate privileges are required to view the table; on machines not using nftables/netfilter or inside containers with separate namespaces, output may be incomplete or fail to reflect the real perimeter firewall. Never run commands that alter the state table on a live system without assessing the impact.
 
-## 9. Stateful firewall và NAT có mối quan hệ gì?
+## 9. How do stateful firewalls and NAT relate?
 
-**Network Address Translation (NAT)** thay đổi địa chỉ IP hoặc cổng theo quy tắc. Trong nhiều hệ thống, NAT và connection tracking phối hợp để nhận diện phản hồi và áp ánh xạ ngược.
+**Network Address Translation (NAT)** modifies IP addresses or ports according to rules. In many systems, NAT and connection tracking coordinate to recognize replies and apply reverse translation.
 
-Ví dụ máy nhân viên dùng địa chỉ private **10.10.10.25:51524**, truy cập dịch vụ Internet **198.51.100.20:443** qua thiết bị NAT với IP công khai giả định **203.0.113.5**:
+For example, an employee host uses private address **10.10.10.25:51524** to access Internet service **198.51.100.20:443** through a NAT device with an illustrative public IP **203.0.113.5**:
 
 ~~~text
-Trước khi qua NAT:
+Before NAT:
   10.10.10.25:51524  ->  198.51.100.20:443  TCP
 
-Sau khi qua SNAT/PAT:
+After SNAT/PAT:
   203.0.113.5:62001 ->  198.51.100.20:443  TCP
 
-Phản hồi trở về:
+Return response:
   198.51.100.20:443 -> 203.0.113.5:62001
 
-NAT state khớp -> dịch về 10.10.10.25:51524
-Firewall state -> kiểm tra phản hồi thuộc phiên được phép
+NAT state matches -> translates back to 10.10.10.25:51524
+Firewall state -> verifies reply belongs to an allowed session
 ~~~
 
-Các dải **198.51.100.0/24** và **203.0.113.0/24** ở đây được dành cho tài liệu, **không phải địa chỉ Internet để thực hành kết nối**. Giá trị cổng NAT là ví dụ; thực tế thiết bị có thể giữ nguyên hoặc đổi cổng dựa trên cấu hình và xung đột.
+The **198.51.100.0/24** and **203.0.113.0/24** ranges here are reserved for documentation, **not public Internet addresses for live connection exercises**. The NAT port value is an example; real devices may preserve or remap ports based on configuration and port collisions.
 
-**NAT và stateful firewall là hai chức năng khác nhau.** Một NAT có thể sử dụng tracking mà không tạo chính sách hạn chế quyền đủ mạnh; một stateful firewall cũng có thể hoạt động **không NAT**, chẳng hạn giữa VLAN hoặc với IPv6. **NAT không phải cơ chế mã hóa, xác thực hoặc phân quyền ứng dụng**. Chính sách firewall phải được kiểm tra độc lập với việc địa chỉ có bị dịch hay không.
+**NAT and stateful firewalling are two distinct functions.** A NAT device can use tracking without enforcing sufficiently restrictive access policies; likewise, a stateful firewall can operate **without NAT**, such as between VLANs or with IPv6. **NAT is not an encryption, authentication, or application authorization mechanism.** Firewall policy must be verified independently of whether addresses are translated.
 
-Khi phân tích log trên thiết bị có NAT, cần xác định log ghi địa chỉ **trước hay sau dịch**, và có mã phiên/ánh xạ giúp đối chiếu hay không. Nhầm địa chỉ trong log có thể dẫn tới nhận định sai nguồn kết nối hoặc vị trí áp dụng rule.
+When analyzing logs on a NAT-enabled device, determine whether logs record **pre- or post-translation** addresses and whether session IDs or mappings are available for correlation. Confusing addresses in logs can lead to misidentifying connection sources or rule enforcement points.
 
-## 10. Định tuyến bất đối xứng và tính sẵn sàng cao
+## 10. Asymmetric routing and high availability
 
-Stateful firewall cần thấy **đủ gói cần thiết của phiên** để duy trì trạng thái phù hợp. Khi gói đi và gói về qua các thiết bị khác nhau, một firewall chỉ thấy phản hồi có thể không có bản ghi của yêu cầu ban đầu.
+A stateful firewall must see **enough of a session's packets** to maintain accurate state. When outbound and return packets traverse different devices, a firewall seeing only the response may have no record of the initial request.
 
 ~~~text
                          [Client]
@@ -306,68 +306,68 @@ Stateful firewall cần thấy **đủ gói cần thiết của phiên** để d
                           v    ^
                          [Server]
 
-    FW-A thấy hướng đi; FW-B thấy hướng về.
-    Nếu không chia sẻ state và chính sách phù hợp,
-    FW-B có thể đánh giá gói phản hồi là không thuộc phiên đã biết.
+    FW-A sees the forward path; FW-B sees the return path.
+    Without proper state sharing and matching policy,
+    FW-B may classify the return packet as not belonging to a known session.
 ~~~
 
-**Asymmetric routing** có thể đến từ định tuyến nhiều đường, load balancing, policy-based routing, đường dự phòng, SD-WAN hoặc một số thiết kế kết nối cloud/VPN. Cần phân biệt:
+**Asymmetric routing** can result from multi-path routing, load balancing, policy-based routing, backup links, SD-WAN, or certain cloud/VPN topologies. Distinguish among:
 
-- **Một firewall quan sát hai chiều:** khả năng theo dõi trạng thái thường đơn giản hơn.
-- **Một cụm HA có state synchronization:** các thiết bị có thể chia sẻ thông tin phiên tùy sản phẩm và cấu hình; không đảm bảo đồng bộ mọi trạng thái hoặc mọi giao thức trong tất cả tình huống.
-- **Hai firewall độc lập không chia sẻ state:** gói chiều về có thể bị coi là NEW/INVALID hoặc bị từ chối theo chính sách.
+- **Single firewall observing both directions:** state tracking is generally simpler.
+- **HA cluster with state synchronization:** devices can share session information depending on product and configuration; synchronization is not guaranteed for every state or protocol in all scenarios.
+- **Two independent firewalls without state sharing:** return-direction packets may be treated as NEW/INVALID or denied by policy.
 
-Trong quá trình failover, các kết nối đang tồn tại **có thể** bị gián đoạn nếu trạng thái chưa đồng bộ, NAT mapping đổi, hoặc đường đi khác đi. Không nên mặc định “có HA” tương đương “mọi phiên được giữ nguyên” mà không thử các kịch bản lỗi.
+During failover, existing connections **may** be disrupted if state has not yet synchronized, NAT mappings change, or paths shift. Do not assume "having HA" equals "all sessions remain uninterrupted" without testing failure scenarios.
 
-### Khi trạng thái hết hạn trước ứng dụng
+### When state expires before the application
 
-Ứng dụng có thể giữ kết nối TCP/UDP lâu nhưng ít gửi dữ liệu. Nếu idle timeout của firewall ngắn hơn khoảng im lặng, bản ghi bị xóa; gói tiếp theo có thể không phù hợp với chính sách dành cho phiên mới, dẫn tới mất kết nối.
+Applications may keep TCP/UDP connections open for long periods while sending little data. If the firewall's idle timeout is shorter than the quiet interval, the state entry is deleted; the next packet may fail to match policy for a new session, causing a dropped connection.
 
-Khi điều tra cần đối chiếu **timeout ứng dụng, TCP keepalive/heartbeat, timeout conntrack, NAT timeout và thời gian thực tế giữa các gói**. Tăng timeout quá cao cũng có thể làm bảng trạng thái giữ nhiều phiên không còn cần thiết, tăng áp lực tài nguyên; cần lựa chọn theo loại ứng dụng và năng lực thiết bị.
+When investigating, compare **application timeouts, TCP keepalive/heartbeats, conntrack timeouts, NAT timeouts, and actual inter-packet intervals**. Setting timeouts too high can also keep unnecessary entries in the state table, increasing resource pressure; select values based on application type and device capacity.
 
-## 11. Bảng trạng thái có giới hạn: hiệu năng và các rủi ro
+## 11. Finite state tables: performance and risks
 
-Vì firewall phải ghi nhớ phiên, **tài nguyên CPU, bộ nhớ và số mục conntrack** giới hạn khả năng xử lý lưu lượng. Rủi ro đáng chú ý:
+Because firewalls must remember sessions, **CPU, memory, and conntrack entry limits** constrain traffic handling capacity. Notable risks include:
 
-| Rủi ro | Biểu hiện | Hướng xử lý |
+| Risk | Symptom | Mitigation approach |
 |---|---|---|
-| **State table exhaustion** | Không thể thêm phiên mới, kết nối bị lỗi dù rule allow | Theo dõi số phiên hiện tại và giới hạn, phân tích tăng đột biến, điều chỉnh công suất/chính sách |
-| **SYN flood / nhiều nửa phiên TCP** | Nhiều phiên khởi tạo nhưng không hoàn tất đúng mức mong đợi | Giới hạn tốc độ phù hợp, SYN proxy/cơ chế chống flood nếu nền tảng hỗ trợ, bảo vệ DDoS theo kiến trúc |
-| **UDP flow churn** | Hàng loạt trao đổi UDP ngắn tạo/xóa state liên tục | Theo dõi loại traffic, timeout, giới hạn nguồn và khả năng xử lý |
-| **Timeout không phù hợp** | Ứng dụng idle bị ngắt, NAT mapping mất; hoặc state tồn quá lâu | Điều chỉnh theo ứng dụng, kiểm tra heartbeat/keepalive và cấu hình HA |
-| **Rule stateful quá rộng** | Phiên không cần thiết vẫn được khởi tạo rồi cho phản hồi qua | Thu hẹp nguồn/đích/dịch vụ của **NEW**, không chỉ nhìn quy tắc ESTABLISHED |
-| **Không thấy đủ lưu lượng** | Phản hồi bị chặn do route asymmetry hoặc luồng đi đường khác | Kiểm tra tuyến hai chiều, state sync hoặc kiến trúc thực thi |
-| **IP fragmentation/extension headers** | Khó phân loại L4 hoặc mất ngữ cảnh trước khi tái lắp ghép | Kiểm tra khả năng xử lý fragment, IPv6 extension header, PMTUD và chính sách |
-| **Thiếu log/giới hạn log** | Khó biết rule nào cho phép/chặn; ghi quá nhiều gây mất hiệu năng | Logging chọn lọc, lưu thông tin phiên, giám sát sức khỏe và dung lượng |
+| **State table exhaustion** | Cannot add new sessions; connections fail despite allow rules | Monitor active session count and limits, analyze spikes, adjust capacity/policy |
+| **SYN flood / many half-open TCP sessions** | Numerous initiated sessions not completing as expected | Appropriate rate limiting, SYN proxy/flood protection if supported, architectural DDoS defense |
+| **UDP flow churn** | Bursts of short UDP exchanges continuously creating/deleting state | Monitor traffic types, timeouts, source limits, and processing capacity |
+| **Misaligned timeouts** | Idle applications disconnect or NAT mappings vanish; or stale state lingers too long | Tune per application, verify heartbeats/keepalives, and check HA settings |
+| **Overly broad stateful rules** | Unnecessary sessions get initiated and then receive permitted replies | Narrow source/destination/service on **NEW**, rather than looking only at ESTABLISHED rules |
+| **Insufficient traffic visibility** | Replies blocked due to route asymmetry or flows taking alternate paths | Verify bidirectional routing, state sync, or enforcement architecture |
+| **IP fragmentation/extension headers** | Difficulty classifying L4 or losing context prior to reassembly | Verify fragment handling, IPv6 extension header support, PMTUD, and policy |
+| **Missing or throttled logs** | Hard to determine which rule allowed/blocked traffic; excessive logging degrades performance | Selective logging, session logging, health and capacity monitoring |
 
-**Đừng lấy việc cho phép trạng thái ESTABLISHED làm chứng cứ tuyệt đối về an toàn.** Nếu một máy đã bị xâm nhập khởi tạo kết nối tới đích mà policy cho phép, firewall có thể tiếp tục cho gói phản hồi đi qua. Để phát hiện hành vi xấu bên trong luồng đã được phép cần các lớp bảo vệ bổ sung như IDS/IPS, EDR, kiểm soát DNS, proxy, TLS kiểm chứng danh tính và log ứng dụng.
+**Never treat permitting ESTABLISHED state as absolute proof of safety.** If a compromised host initiates a connection to a destination permitted by policy, the firewall may continue passing reply packets. Detecting malicious activity inside permitted flows requires additional layers such as IDS/IPS, EDR, DNS controls, proxies, identity-verifying TLS, and application logs.
 
-## 12. Vai trò trong thiết kế phòng vệ nhiều lớp
+## 12. Role in defense-in-depth design
 
-| Thành phần | Vai trò phối hợp với stateful firewall | Giới hạn của firewall |
+| Component | Coordinating role with stateful firewall | Firewall limitation |
 |---|---|---|
-| **Phân đoạn VLAN/VRF/zone** | Quy định tài sản nào có thể khởi tạo phiên giữa các miền | Nếu traffic không đi qua điểm đặt firewall, rule không kiểm soát được luồng đó |
-| **Network Access Control / 802.1X** | Xác thực và xếp thiết bị/người dùng vào role/VLAN ban đầu | Chỉ dựa IP chưa chắc xác minh được ai đang dùng thiết bị |
-| **VPN/IPsec** | Bảo vệ kênh truyền và xác thực các peer theo cấu hình | Tunnel mã hóa không tự giới hạn mọi dịch vụ được phép trong tunnel |
-| **IDS/IPS** | Giám sát hoặc chặn dấu hiệu xâm nhập trong lưu lượng thấy được | Stateful inspection L3/L4 không mặc nhiên phát hiện hành vi ứng dụng độc hại |
-| **DNS security** | Giảm rủi ro phân giải sai hoặc truy vấn tới resolver không được phép | Cho phép DNS theo state không chứng minh bản ghi DNS chính xác |
-| **Wi-Fi/guest isolation** | Kết hợp SSID/role với policy kết nối ra ngoài hoặc tới nội bộ | Cùng SSID hoặc VLAN không tự bảo đảm mọi thiết bị đều an toàn |
-| **Cloud security groups** | Nhiều nền tảng áp dụng quy tắc có trạng thái tại interface/workload | Mô hình cụ thể, nguồn log, timeout và quy tắc khác nhau giữa nhà cung cấp |
-| **TLS/mTLS/identity-aware gateway** | Xác thực ứng dụng hoặc workload và bảo vệ dữ liệu | Firewall thấy phiên TCP/UDP hợp lệ không đồng nghĩa xác minh nội dung TLS hoặc danh tính ứng dụng |
+| **VLAN/VRF/zone segmentation** | Defines which assets can initiate sessions across domains | If traffic bypasses the firewall placement point, rules cannot control that flow |
+| **Network Access Control / 802.1X** | Authenticates and assigns devices/users to initial roles/VLANs | IP alone does not reliably verify who is using a device |
+| **VPN/IPsec** | Protects transport channel and authenticates peers per configuration | An encrypted tunnel does not automatically restrict every service inside the tunnel |
+| **IDS/IPS** | Monitors or blocks intrusion signatures in observed traffic | L3/L4 stateful inspection does not inherently detect malicious application behavior |
+| **DNS security** | Reduces risk of spoofed resolution or queries to unauthorized resolvers | Allowing DNS statefully does not prove DNS records are authentic |
+| **Wi-Fi/guest isolation** | Combines SSIDs/roles with outbound or internal access policies | Sharing an SSID or VLAN does not guarantee all devices are safe |
+| **Cloud security groups** | Many platforms enforce stateful rules at interfaces/workloads | Specific models, log sources, timeouts, and rules vary by provider |
+| **TLS/mTLS/identity-aware gateway** | Authenticates applications or workloads and protects data | Observing a valid TCP/UDP session does not mean TLS content or app identity is verified |
 
-Một sai lầm thường gặp là cho rằng firewall có trạng thái đồng nghĩa với **Next-Generation Firewall (NGFW)**. NGFW là tên nhóm khả năng thương mại có thể gồm nhận diện ứng dụng, phân tích nội dung, threat intelligence, ngăn xâm nhập và kiểm soát chính sách nâng cao. **Stateful inspection là một khả năng**, không tự bao gồm toàn bộ tính năng của NGFW.
+A common misconception is equating a stateful firewall with a **Next-Generation Firewall (NGFW)**. NGFW is a commercial capability group that may include application identification, content analysis, threat intelligence, intrusion prevention, and advanced policy controls. **Stateful inspection is one capability**, not the entirety of NGFW features.
 
-### Lưu lượng mã hóa
+### Encrypted traffic
 
-Với HTTPS hoặc VPN, firewall có thể thấy một phần metadata mạng như IP, port, giao thức, kích thước và thời gian lưu lượng, tùy vị trí, tunnel và công nghệ sử dụng. Firewall **không mặc nhiên thấy nội dung HTTP bên trong TLS hoặc payload của IPsec**. Muốn thực hiện kiểm soát sâu hơn cần thiết kế điểm giải mã hoặc phân tích ở lớp tương ứng, xem xét bảo vệ khóa, quyền riêng tư, hiệu năng và chính sách của tổ chức.
+For HTTPS or VPN traffic, a firewall may observe partial network metadata such as IP, port, protocol, packet size, and timing, depending on placement, tunnels, and technology. A firewall **cannot inherently read HTTP content inside TLS or IPsec payloads**. Deeper inspection requires designing decryption or analysis points at the appropriate layer, accounting for key protection, privacy, performance, and organizational policy.
 
-## 13. Cách kiểm tra chính sách stateful trong lab
+## 13. Testing stateful policies in a lab
 
-Mục tiêu bài thực hành là **quan sát chiều khởi tạo và chiều phản hồi** của kết nối được phép, rồi kiểm tra một kết nối mới trái chính sách có bị chặn hay không. Dùng lab được phép, tránh thử lên hạ tầng đang phục vụ sản xuất khi chưa có kế hoạch thay đổi.
+The goal of the lab exercise is to **observe both the initiating and return directions** of an allowed connection, and then verify whether an unauthorized new connection is blocked. Use an authorized lab and avoid testing on production infrastructure without a change plan.
 
-### 13.1. Xác định sơ đồ và kỳ vọng
+### 13.1. Define topology and expectations
 
-Giả sử lab đã có firewall giữa hai vùng thử nghiệm:
+Suppose the lab has a firewall between two test zones:
 
 ~~~text
 Client: 10.10.10.25
@@ -381,26 +381,26 @@ Expected:
   DB -> Client   new TCP session DENY
 ~~~
 
-Đây là địa chỉ nội bộ **giả định** cho lab, cần thay bằng sơ đồ được quản trị cho phép. Đầu tiên phải bảo đảm dịch vụ đích thực sự đang lắng nghe và có định tuyến hai chiều; nếu ứng dụng không chạy, một kết nối thất bại không chứng minh firewall đang chặn đúng rule.
+These are **illustrative** internal lab addresses and should be replaced with an approved topology. First ensure the target service is actually listening and bidirectional routing exists; if the application is not running, a failed connection does not prove the firewall is blocking via the intended rule.
 
-### 13.2. Quan sát gói và trạng thái
+### 13.2. Observing packets and state
 
-Trên máy Linux được phép bắt gói, có thể xem lưu lượng liên quan tới app:
+On a Linux host authorized for packet capture, observe traffic related to the app:
 
 ~~~bash
 sudo tcpdump -nni any 'host 10.20.20.10 and tcp port 443'
 ~~~
 
-Trên máy Linux đóng vai firewall có sử dụng conntrack và có quyền xem bảng:
+On a Linux firewall host using conntrack where viewing the table is authorized:
 
 ~~~bash
 sudo conntrack -L -p tcp
 sudo nft list ruleset
 ~~~
 
-**Chỉ đọc, không xóa state hay thay rule** trong bước quan sát. Khi hệ thống đã có nhiều luồng, có thể cần lọc dữ liệu xuất ra theo IP/port được phép xem và tránh ghi thông tin nhạy cảm vào báo cáo.
+**Read only—do not flush state or modify rules** during observation. When the system carries many flows, filter output to authorized IPs/ports and avoid recording sensitive information in reports.
 
-Các bộ lọc **Wireshark** phù hợp cho file PCAP hợp lệ:
+Useful **Wireshark** display filters for valid PCAP files:
 
 ~~~text
 ip.addr == 10.20.20.10
@@ -410,89 +410,89 @@ tcp.flags.reset == 1
 icmp || icmpv6
 ~~~
 
-Bắt được **SYN và SYN-ACK** là bằng chứng về lưu lượng đã được nhìn thấy tại **điểm bắt gói**, không đủ để suy ra mọi hop trên đường đi cũng đã nhận. Nếu ứng dụng nằm sau proxy, cần xác định vị trí bắt gói so với proxy/NAT.
+Capturing **SYN and SYN-ACK** proves traffic was seen at the **capture point**, not that every hop along the path received it. If the application sits behind a proxy, determine where the capture point sits relative to the proxy/NAT.
 
-### 13.3. Kiểm chứng có hệ thống
+### 13.3. Systematic verification
 
-| Test ID | Luồng cần thử | Expected | Cần đối chiếu |
+| Test ID | Flow to test | Expected | What to correlate |
 |---|---|---|---|
-| FW-01 | Client → API TCP/443 | Allow | TCP handshake, TLS/app success, rule allow và state được tạo |
-| FW-02 | API → Client, phản hồi của FW-01 | Allow theo state | Bản ghi conntrack, hướng phản hồi, rule/metric phù hợp |
-| FW-03 | Client → DB TCP/5432 | Deny | Log rule deny tại firewall và service/route đã xác minh |
-| FW-04 | DB → Client, phiên khởi tạo mới | Deny | Không nhầm với phản hồi cũ; rule cho NEW |
-| FW-05 | Ngắt/khôi phục đường dự phòng trong lab | Phù hợp thiết kế HA | State sync, route hai chiều, tác động lên phiên |
+| FW-01 | Client → API TCP/443 | Allow | TCP handshake, TLS/app success, allow rule, and created state |
+| FW-02 | API → Client, reply to FW-01 | Allow by state | Conntrack entry, return direction, matching rule/metrics |
+| FW-03 | Client → DB TCP/5432 | Deny | Firewall deny log and verified service/routing |
+| FW-04 | DB → Client, new initiated session | Deny | Not confused with old reply; rule for NEW |
+| FW-05 | Disconnect/restore backup link in lab | Matches HA design | State sync, bidirectional routing, session impact |
 
-**Kết quả “timeout” không tự chứng minh FW-03 được chặn đúng chính sách.** Cần đọc log tại điểm thực thi, bảng định tuyến và trạng thái server. Nếu host không có dịch vụ hoặc sai route thì phép thử cần được đánh dấu **INCONCLUSIVE**, thay vì PASS.
+**A "timeout" result does not by itself prove FW-03 was blocked by the intended policy.** Read logs at the enforcement point, routing tables, and server status. If the host has no service running or routing is broken, mark the test **INCONCLUSIVE** rather than PASS.
 
-### Mẫu biên bản
+### Test record template
 
 ~~~text
 Test ID:             [FW-01..FW-05]
-Time / timezone:     [thời gian thực tế]
-Source zone / IP:    [giá trị xác minh]
-Destination / port:  [giá trị xác minh]
+Time / timezone:     [actual timestamp]
+Source zone / IP:    [verified value]
+Destination / port:  [verified value]
 Protocol:            [TCP / UDP / ICMP]
 Expected:            [ALLOW / DENY]
-Observed:            [kết quả thu được]
-Connection state:    [bản ghi trạng thái nếu có]
-Policy / rule ID:    [ID thực thi]
-NAT mapping:         [trước / sau NAT nếu có]
+Observed:            [observed outcome]
+Connection state:    [state entry if available]
+Policy / rule ID:    [enforcing ID]
+NAT mapping:         [pre / post NAT if applicable]
 Evidence:            [PCAP/log/route/app check]
 Result:              [PASS / FAIL / INCONCLUSIVE]
 ~~~
 
-## 14. Tình huống xử lý sự cố: HTTPS đi được một lúc rồi treo
+## 14. Troubleshooting scenario: HTTPS works briefly then hangs
 
-**Bối cảnh giả định:** Một nhân viên kết nối qua VPN vào ứng dụng nội bộ. Firewall cho phép TCP/443. Kết nối HTTPS đầu tiên thành công, nhưng nếu người dùng để tab trình duyệt không hoạt động lâu, lần gửi yêu cầu tiếp theo có thể treo hoặc phải kết nối lại.
+**Hypothetical scenario:** An employee connects over VPN to an internal application. The firewall allows TCP/443. The initial HTTPS connection succeeds, but if the user leaves the browser tab idle for a long time, the next request hangs or has to reconnect.
 
-**Các giả thuyết cần kiểm tra:**
+**Hypotheses to test:**
 
-1. **Idle timeout của firewall/NAT:** trạng thái bị xóa trong khi phía ứng dụng tin kết nối vẫn còn.
-2. **Đường đi chiều về đổi:** gói phản hồi từ server qua firewall khác, không nhìn thấy state của yêu cầu.
-3. **VPN reconnect/đổi IP nguồn:** tunnel được thiết lập lại, IP hoặc cổng NAT thay đổi khiến luồng cũ không còn khớp.
-4. **Ứng dụng/proxy/server timeout:** API gateway, load balancer hoặc server chủ động đóng phiên; không nhất thiết do firewall.
-5. **MTU/PMTUD, mất gói:** tunnel overhead hoặc ICMP thiết yếu bị chặn làm một số gói không truyền được, có thể tạo biểu hiện tương tự.
+1. **Firewall/NAT idle timeout:** the state entry is removed while the application assumes the connection is still open.
+2. **Return path changed:** reply packets from the server traverse a different firewall lacking state for the request.
+3. **VPN reconnect / source IP change:** the tunnel re-establishes and the client IP or NAT port changes, invalidating old flow matches.
+4. **Application/proxy/server timeout:** an API gateway, load balancer, or server actively closes idle sessions; not necessarily the firewall.
+5. **MTU/PMTUD or packet loss:** tunnel overhead or blocked essential ICMP prevents certain packets from passing, producing similar symptoms.
 
-**Quy trình điều tra:**
+**Investigation steps:**
 
-- Ghi lại timestamp, IP/cổng trước và sau NAT, VPN session và log của firewall/ứng dụng.
-- Quan sát ở cả hai phía firewall xem gói nào được gửi, gói nào bị chặn và trạng thái phiên còn hay đã mất.
-- Kiểm tra conntrack timeout của giao thức liên quan, log HA/failover và tuyến đường hai chiều.
-- Đối chiếu ứng dụng/proxy trước khi thay đổi firewall; nếu xác nhận timeout, điều chỉnh theo yêu cầu ứng dụng và năng lực bảng trạng thái.
-- Kiểm tra lại một phiên hoạt động lâu với đúng thời gian nghỉ từng gây lỗi, đồng thời theo dõi số lượng state và tác động hệ thống.
+- Record timestamps, pre- and post-NAT IPs/ports, VPN session details, and firewall/application logs.
+- Observe both sides of the firewall to see which packets are sent, which are dropped, and whether session state remains or vanished.
+- Check protocol-specific conntrack timeouts, HA/failover logs, and bidirectional routes.
+- Cross-check application/proxy settings before modifying the firewall; if timeout is confirmed, tune based on application requirements and state-table capacity.
+- Retest a long-lived session across the exact idle duration that previously failed while monitoring state counts and system impact.
 
-**Điều không nên làm:** mở rộng một rule thành allow-any-any chỉ vì ứng dụng bị timeout. Cách này có thể che dấu nguyên nhân, làm tăng bề mặt tấn công mà chưa sửa được vấn đề trạng thái.
+**What not to do:** widen a rule to allow-any-any simply because an application timed out. This can mask the root cause and expand the attack surface without fixing the state issue.
 
-## 15. Sai lầm phổ biến
+## 15. Common misconceptions
 
-| Nhận định sai | Vì sao không chính xác | Cách tiếp cận đúng |
+| Misconception | Why it is inaccurate | Correct approach |
 |---|---|---|
-| Có stateful firewall thì không cần xác thực ứng dụng | Theo dõi luồng không xác thực người dùng/peer ở cấp ứng dụng | Kết hợp TLS/mTLS, IAM, phân quyền và chính sách mạng |
-| Cho phép ESTABLISHED đồng nghĩa cho phép mọi chiều | Phản hồi phải liên hệ tới phiên đã được theo dõi | Chỉ cho phép NEW theo nguồn/đích/dịch vụ, kiểm tra state |
-| UDP không có kết nối nên firewall không thể có state | Firewall có thể ghi nhớ trao đổi UDP bằng khóa luồng và timeout | Hiểu cơ chế pseudo-state và giới hạn của UDP |
-| TCP conntrack ESTABLISHED luôn bằng TCP socket ESTABLISHED | Hai khái niệm theo dõi khác nhau | Đọc trạng thái theo ngữ nghĩa của nền tảng |
-| NAT tự chặn các kết nối trái phép | NAT là dịch địa chỉ/cổng, không thay thế policy | Cấu hình explicit allow/deny và kiểm thử |
-| Tăng timeout càng cao càng tốt | Giữ state lâu gây tốn tài nguyên và ảnh hưởng khi tải lớn | Đặt timeout theo loại ứng dụng và quan sát thực tế |
-| Firewall HA chắc chắn giữ nguyên mọi phiên | State sync và NAT/routing có thể chưa đầy đủ | Thử failover, kiểm tra đồng bộ và xử lý phiên |
-| IPv4 rule sẽ tự bảo vệ IPv6 | IPv6 có địa chỉ, route và yêu cầu ICMPv6 riêng | Tạo chính sách dual-stack được kiểm chứng |
-| Không kết nối được nghĩa là firewall chặn đúng | Có thể thiếu route hoặc dịch vụ không lắng nghe | Dùng log, bắt gói và kiểm tra server để xác minh |
-| IDS/IPS chỉ cần đặt ở Internet edge | Lưu lượng east–west có thể không qua edge | Xác định điểm quan sát theo luồng thực tế |
+| Having a stateful firewall removes the need for app auth | Flow tracking does not authenticate users/peers at the application layer | Combine TLS/mTLS, IAM, authorization, and network policy |
+| Permitting ESTABLISHED means permitting all directions | Replies must correspond to a tracked session | Permit NEW only by source/destination/service and verify state |
+| UDP is connectionless so firewalls cannot track state | Firewalls can remember UDP exchanges via flow keys and timeouts | Understand UDP pseudo-state and its limitations |
+| Linux conntrack ESTABLISHED always equals TCP socket ESTABLISHED | They represent two different tracking concepts | Interpret states according to platform semantics |
+| NAT automatically blocks unauthorized connections | NAT translates addresses/ports and does not replace policy | Configure explicit allow/deny rules and test |
+| Higher timeouts are always better | Retaining state too long consumes resources and hurts under heavy load | Set timeouts per application type and observe behavior |
+| HA firewalls always preserve every session | State sync and NAT/routing may be incomplete | Test failover, verify sync, and observe session handling |
+| IPv4 rules automatically protect IPv6 | IPv6 has separate addresses, routes, and ICMPv6 requirements | Create and verify dual-stack policies |
+| Connection failure means the firewall blocked properly | Could be missing routes or no listening service | Use logs, packet captures, and server checks to verify |
+| IDS/IPS only needs to sit at the Internet edge | East–west traffic may never cross the edge | Place observation points along actual traffic flows |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Một TCP SYN mới từ mạng nhân viên đến API thường được phân loại **NEW**. Vì sao firewall có thể cho phép SYN-ACK quay về mà không mở quyền để API khởi tạo bất kỳ kết nối nào tới client?
-2. Một stateful firewall lưu những thông tin gì để ghép gói TCP/UDP vào đúng luồng?
-3. Vì sao một phản hồi UDP không đủ chứng minh DNS resolver trả dữ liệu tin cậy?
-4. Trong Linux conntrack, **ESTABLISHED** khác gì với TCP socket state ESTABLISHED?
-5. Nếu một đường truyền đi qua FW-A và quay về qua FW-B, rủi ro nào xảy ra khi chúng không đồng bộ trạng thái?
-6. NAT có phải một hình thức xác thực hoặc mã hóa không? Tại sao?
-7. Vì sao không nên chặn mọi ICMPv6 khi xây dựng rule set cho IPv6?
-8. Khi một ứng dụng HTTPS idle lâu rồi bị ngắt, cần kiểm tra ít nhất ba nguồn bằng chứng nào trước khi tăng timeout?
-9. Một kết nối được stateful firewall cho qua đã đủ chứng minh ứng dụng và dữ liệu an toàn chưa?
-10. Làm cách nào để xác minh một luồng DENY bị chặn đúng rule thay vì thất bại do route hoặc server?
+1. A new TCP SYN from the employee network to the API is usually classified as **NEW**. Why can the firewall allow SYN-ACK back without allowing the API to initiate arbitrary connections to clients?
+2. What information does a stateful firewall store to match TCP/UDP packets to the right flow?
+3. Why is a UDP response insufficient to prove a DNS resolver returned trustworthy data?
+4. In Linux conntrack, how does **ESTABLISHED** differ from the TCP socket state ESTABLISHED?
+5. If traffic goes outbound through FW-A and returns through FW-B, what risk arises when they do not synchronize state?
+6. Is NAT a form of authentication or encryption? Why or why not?
+7. Why should you avoid blocking all ICMPv6 when building an IPv6 ruleset?
+8. When an HTTPS application drops after prolonged idle time, what at least three evidence sources should be checked before increasing timeouts?
+9. Does a connection passed by a stateful firewall prove the application and data are safe?
+10. How can you verify that a DENY flow was blocked by the intended rule rather than failing due to routing or server state?
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key takeaways
 
-**Stateful firewall** kiểm soát các luồng bằng cách kết hợp **chính sách cho phép kết nối mới** với **connection tracking** cho các gói thuộc trao đổi đã được chấp nhận. Với TCP, thiết bị có thể quan sát tiến triển bắt tay và đóng kết nối; với UDP/ICMP, nó dùng cơ chế theo dõi theo ngữ cảnh và thời hạn thích hợp. Nhờ vậy, việc cho phép traffic phản hồi không đồng nghĩa với mở toàn bộ kết nối ngược chiều.
+A **stateful firewall** controls flows by combining **policies for initiating new connections** with **connection tracking** for packets belonging to accepted exchanges. For TCP, it can observe handshake and teardown progression; for UDP/ICMP, it uses contextual tracking with appropriate lifetimes. Thus, permitting return traffic does not mean opening all reverse-direction connections.
 
-Thiết kế hiệu quả cần **rule NEW theo quyền tối thiểu**, xử lý trạng thái ESTABLISHED/RELATED/INVALID phù hợp nền tảng, xác minh tuyến đường hai chiều, NAT, timeout, IPv6, phân mảnh và khả năng HA. **Một phiên hợp lệ về mặt mạng chưa chắc hợp lệ về mặt ứng dụng**; firewall stateful phải phối hợp với phân đoạn, NAC, VPN, DNS security, IDS/IPS, TLS và xác thực ứng dụng. Kết luận chính sách hoạt động đúng chỉ nên đưa ra sau khi có **bằng chứng từ rule, bảng trạng thái, route và lưu lượng thực tế**.
+Effective design requires **least-privilege NEW rules**, platform-appropriate handling of ESTABLISHED/RELATED/INVALID states, and verification of bidirectional routes, NAT, timeouts, IPv6, fragmentation, and HA behavior. **A network-valid session is not necessarily application-valid**; stateful firewalls must work alongside segmentation, NAC, VPN, DNS security, IDS/IPS, TLS, and application authentication. Policy correctness should be concluded only after gathering **evidence from rules, state tables, routes, and live traffic**.

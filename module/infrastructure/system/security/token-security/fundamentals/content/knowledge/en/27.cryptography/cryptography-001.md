@@ -1,41 +1,41 @@
-# Hash, MAC và digital signature
+# Hash, MAC, and digital signature
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **cryptographic hash**, **Message Authentication Code (MAC)** và **digital signature**; phân biệt toàn vẹn, chứng thực nguồn gốc thông điệp, xác minh bằng khóa công khai và giới hạn của tính không thể phủ nhận.
-- Mô tả **SHA-256**, các thuộc tính kháng tiền ảnh, tiền ảnh thứ hai, va chạm; không nhầm hash với encryption hay authentication.
-- Hiểu **HMAC-SHA-256** dùng khóa bí mật chung và được xác minh thế nào; phân biệt nó với việc tự nối secret và message để hash.
-- Phân biệt **HS256** (HMAC), **RS256**, **PS256**, **ES256** và các thuật toán bất đối xứng như EdDSA theo profile.
-- Mô tả JWT/JWS signing input, việc bảo vệ chữ ký và vì sao **Base64URL encoding, hash payload hoặc chữ ký hợp lệ không tự cấp quyền API**.
-- Nhận diện **alg=none, HS/RS algorithm confusion, key confusion, kid/jku misuse, JWT substitution** và rủi ro dùng chung secret ký cho nhiều Resource Server.
-- Áp dụng chính sách khóa ký, JWKS/rotation, quản lý HMAC secret và các yếu tố chống replay.
-- Sử dụng sơ đồ Mermaid, ví dụ HTTP/Java, negative tests và checklist an toàn cho hệ thống token.
+- Explain **cryptographic hash**, **Message Authentication Code (MAC)**, and **digital signature**; distinguish integrity, message origin authentication, public-key verification, and the limits of non-repudiation.
+- Describe **SHA-256**, preimage resistance, second-preimage resistance, and collision resistance; avoid confusing hashing with encryption or authentication.
+- Understand how **HMAC-SHA-256** uses a shared secret key and how it is verified; distinguish it from naively concatenating a secret and a message to hash.
+- Distinguish **HS256** (HMAC), **RS256**, **PS256**, **ES256**, and asymmetric algorithms such as EdDSA by profile.
+- Describe JWT/JWS signing input, signature protection, and why **Base64URL encoding, payload hashing, or a valid signature does not automatically grant API authorization**.
+- Recognize **alg=none, HS/RS algorithm confusion, key confusion, kid/jku misuse, JWT substitution**, and the risk of sharing a signing secret across multiple Resource Servers.
+- Apply signing-key policies, JWKS/rotation, HMAC secret management, and anti-replay controls.
+- Use Mermaid diagrams, HTTP/Java examples, negative tests, and a security checklist for token systems.
 
-## 1. Ba câu hỏi mật mã trong hệ thống token
+## 1. Three cryptographic questions in token systems
 
-Giả sử **Authorization Server (AS)** cấp access token để Dashboard gọi **Orders API**.
+Suppose the **Authorization Server (AS)** issues an access token for Dashboard to call the **Orders API**.
 
-Một Resource Server nhận token từ mạng cần biết:
+A Resource Server receiving a token over the network needs to know:
 
-1. **Token có bị sửa không?** Đây là bài toán **integrity**.
-2. **Token có xuất phát từ nguồn phát hành được tin cậy không?** Đây là **origin authentication**, theo khóa/issuer trust.
-3. **Token có được dùng tại Orders API, ngay lúc này, để làm hành động cụ thể không?** Đây là **authorization**, vượt khỏi phạm vi của riêng mật mã.
+1. **Was the token modified?** This is the **integrity** problem.
+2. **Did the token originate from a trusted issuer?** This is **origin authentication**, according to key/issuer trust.
+3. **Is the token allowed to be used at the Orders API, right now, to perform a specific action?** This is **authorization**, which goes beyond cryptography alone.
 
-Ba công cụ có ý nghĩa khác nhau:
+The three primitives have different meanings:
 
-| Công cụ | Có khóa bí mật? | Đầu ra | Bảo đảm chính |
+| Primitive | Has a secret key? | Output | Primary guarantee |
 | --- | --- | --- | --- |
-| **Cryptographic hash** | Không. | Digest có độ dài cố định. | Dấu vân tay dữ liệu; integrity khi digest tham chiếu được lấy từ **nguồn đã tin cậy**. |
-| **MAC/HMAC** | Có một **secret key chung**. | Authentication tag. | Integrity và origin authentication trong **nhóm các bên biết secret**. |
-| **Digital signature** | **Private key để ký**, **public key để xác minh**. | Signature. | Integrity và nguồn ký theo khóa bất đối xứng/trust configuration. |
+| **Cryptographic hash** | No. | Fixed-length digest. | Data fingerprint; integrity when the reference digest is obtained from a **trusted source**. |
+| **MAC/HMAC** | Has a **shared secret key**. | Authentication tag. | Integrity and origin authentication within the **group of parties that know the secret**. |
+| **Digital signature** | **Private key to sign**, **public key to verify**. | Signature. | Integrity and signing source according to asymmetric key / trust configuration. |
 
-**Mật mã chỉ là một lớp kiểm tra.** Dù hash, MAC hoặc signature hợp lệ, RS vẫn cần kiểm issuer, token type, audience, expiration, scope và permission.
+**Cryptography is only one validation layer.** Even if a hash, MAC, or signature is valid, the RS still needs to check the issuer, token type, audience, expiration, scope, and permissions.
 
-### Ví dụ sửa scope
+### Scope tampering example
 
-Token ban đầu có payload:
+The original token has the payload:
 
 ~~~json
 {
@@ -45,7 +45,7 @@ Token ban đầu có payload:
 }
 ~~~
 
-Attacker muốn đổi thành:
+An attacker wants to change it to:
 
 ~~~json
 {
@@ -55,19 +55,19 @@ Attacker muốn đổi thành:
 }
 ~~~
 
-Nếu API chỉ Base64URL-decode rồi đọc scope, dữ liệu bị sửa có thể được chấp nhận.
+If the API merely Base64URL-decodes and reads the scope, modified data can be accepted.
 
-- Hash không khóa do client tự gửi không ngăn attacker tính lại digest.
-- HMAC đúng khóa ngăn attacker không biết secret tạo tag hợp lệ cho payload đã sửa.
-- Chữ ký số đúng private key ngăn attacker chỉ biết public key tạo signature hợp lệ.
+- An unkeyed hash sent by the client does not prevent the attacker from recomputing the digest.
+- An HMAC with the proper key prevents an attacker who does not know the secret from creating a valid tag for the modified payload.
+- A digital signature with the proper private key prevents an attacker who only knows the public key from creating a valid signature.
 
-**Tuy nhiên, access token thực sự được AS cấp scope orders:approve vẫn chưa tự cho phép duyệt mọi order**: RS phải kiểm tenant và business policy.
+**However, an access token genuinely issued by the AS with the `orders:approve` scope still does not automatically allow approving every order**: the RS must check tenant and business policy.
 
-## 2. Cryptographic hash là gì?
+## 2. What is a cryptographic hash?
 
-Một hàm hash mật mã nhận byte sequence có độ dài tùy ý và trả một digest cố định.
+A cryptographic hash function takes an arbitrary-length byte sequence and returns a fixed-length digest.
 
-Ví dụ **SHA-256**:
+For example, **SHA-256**:
 
 ~~~text
 message = UTF8("orders:read")
@@ -78,57 +78,57 @@ Output length:
     64 hexadecimal characters
 ~~~
 
-Một digest SHA-256 có thể được encode ở dạng hex hoặc Base64URL, nhưng encoding không làm tăng mức bảo mật.
+A SHA-256 digest can be encoded in hex or Base64URL, but encoding does not increase security strength.
 
-### Những thuộc tính quan trọng
+### Important properties
 
-| Thuộc tính | Diễn giải |
+| Property | Interpretation |
 | --- | --- |
-| **Deterministic** | Cùng input bytes tạo cùng digest. |
-| **Preimage resistance** | Từ một digest cho trước, khó tìm một input tương ứng. |
-| **Second-preimage resistance** | Với một input cho trước, khó tìm input thứ hai khác nhưng cùng digest. |
-| **Collision resistance** | Khó tìm hai input khác nhau có cùng digest. |
-| **Avalanche behavior** | Thay đổi nhỏ ở input thường đổi nhiều bit đầu ra; đây không tự là chứng minh security. |
+| **Deterministic** | The same input bytes produce the same digest. |
+| **Preimage resistance** | Given a digest, it is hard to find a corresponding input. |
+| **Second-preimage resistance** | Given an input, it is hard to find a different second input with the same digest. |
+| **Collision resistance** | It is hard to find two different inputs that have the same digest. |
+| **Avalanche behavior** | A small change in input typically flips many output bits; this is not by itself a security proof. |
 
-**Hash cố định độ dài vẫn có collision theo nguyên lý pigeonhole.** Đối với SHA-256 lý tưởng, tấn công birthday tổng quát tìm collision cần khoảng **2^128** công việc, trong khi tìm preimage tổng quát khoảng **2^256**.
+**Fixed-length hashes still have collisions by the pigeonhole principle.** For ideal SHA-256, a generic birthday attack to find a collision requires about **2^128** work, whereas finding a generic preimage requires about **2^256**.
 
-### Hash không phải encryption
+### Hashing is not encryption
 
 ~~~text
-SHA256(message) -> digest không được thiết kế để giải mã
+SHA256(message) -> digest is not designed to be decrypted
 
 AES-GCM_encrypt(key, nonce, plaintext) -> ciphertext + auth tag
-AES-GCM_decrypt(key, nonce, ciphertext, tag) -> plaintext hoặc fail
+AES-GCM_decrypt(key, nonce, ciphertext, tag) -> plaintext or fail
 ~~~
 
-Hash không giúp khôi phục plaintext đã băm. Encryption có khóa giữ **confidentiality** và khi là AEAD như AES-GCM còn có **integrity/authenticity** theo khóa encryption. Đừng dùng SHA-256 để thay encryption cho dữ liệu cần giải mã.
+Hashing does not allow recovering the hashed plaintext. Keyed encryption preserves **confidentiality**, and when it is AEAD like AES-GCM it also provides **integrity/authenticity** under the encryption key. Do not use SHA-256 instead of encryption for data that needs to be decrypted.
 
-### Hash không có khóa xác thực
+### An unkeyed hash does not authenticate
 
-Nếu client tự gửi:
+If a client sends:
 
 ~~~json
 {
   "payload": "scope=orders:approve",
-  "digest": "HASH_DO_CLIENT_TU_TINH"
+  "digest": "CLIENT_COMPUTED_HASH"
 }
 ~~~
 
-thì client có thể thay cả payload lẫn digest. API chỉ kiểm hai trường khớp nhau **không chứng minh AS đã cấp quyền đó**.
+then the client can replace both the payload and the digest. An API that only checks whether the two fields match **does not prove that the AS granted that permission**.
 
-Hash hữu ích khi digest chuẩn được **ký, MAC, truyền qua kênh đã tin cậy hoặc lấy từ kho metadata đáng tin**.
+A hash is useful when the canonical digest is **signed, MACed, transmitted over a trusted channel, or retrieved from a trusted metadata store**.
 
-## 3. Byte-level signing và encoding
+## 3. Byte-level signing and encoding
 
-Hash/MAC/chữ ký số đều hoạt động trên **bytes**, không ký một ý nghĩa JSON trừ khi protocol định nghĩa canonicalization.
+Hashes, MACs, and digital signatures all operate on **bytes**, not on a JSON meaning unless the protocol defines canonicalization.
 
-Ví dụ:
+For example:
 
 ~~~json
 {"sub":"user-42","scope":"orders:read"}
 ~~~
 
-và:
+and:
 
 ~~~json
 {
@@ -137,23 +137,23 @@ và:
 }
 ~~~
 
-Hai đoạn có thể cùng nội dung về mặt JSON, nhưng khác byte sequence do whitespace và thứ tự property.
+The two snippets may carry the same content semantically as JSON, but they have different byte sequences due to whitespace and property ordering.
 
-### Quy tắc quan trọng
+### Key rules
 
-- **Không parse JWT rồi serialize JSON lại trước khi verify chữ ký.** Cần kiểm đúng JWS signing input.
-- Nêu rõ UTF-8 và encoding được chuẩn/profile quy định.
-- Với HMAC protocol tự thiết kế, xác định độ dài/trường/phân cách/version để ngăn ambiguity.
-- Khi nhiều hệ thống ký/xác minh tài liệu, dùng **canonical serialization** theo chuẩn liên quan; không tự giả định JSON luôn có cách biểu diễn duy nhất.
-- **Base64URL chỉ là encoding** để byte data đi qua URL/JSON thuận tiện, không mã hóa giữ bí mật và không chứng minh nguồn gốc.
+- **Do not parse a JWT and re-serialize its JSON before verifying the signature.** You must check the exact JWS signing input.
+- Explicitly specify UTF-8 and the encoding mandated by the standard/profile.
+- For a custom-designed HMAC protocol, define lengths, fields, delimiters, and versions to prevent ambiguity.
+- When multiple systems sign/verify documents, use **canonical serialization** per the relevant standard; do not assume JSON always has a single representation.
+- **Base64URL is only an encoding** so byte data passes through URLs/JSON conveniently; it neither encrypts for confidentiality nor proves origin.
 
-## 4. Hash trong lưu trữ và tra cứu token
+## 4. Hashing in token storage and lookup
 
-Hash có ích trong token storage, nhưng **token có entropy cao** khác **mật khẩu của người dùng**.
+Hashing is useful in token storage, but **high-entropy tokens** differ from **user passwords**.
 
-### 4.1 Opaque token ngẫu nhiên
+### 4.1 High-entropy opaque tokens
 
-AS có thể tạo opaque access token từ CSPRNG đủ mạnh, rồi chỉ lưu lookup digest:
+An AS can generate an opaque access token from a sufficiently strong CSPRNG, and then store only a lookup digest:
 
 ~~~text
 AS:
@@ -168,91 +168,91 @@ Introspection:
     find record and verify status
 ~~~
 
-Đây là mô hình khái niệm, chưa đủ mọi yêu cầu đồng thời, lưu trữ an toàn và truy vấn thực tế. Với **token đủ entropy và phát ngẫu nhiên**, hash lookup có thể giảm mức lộ raw token trong database.
+This is a conceptual model and does not yet cover all concurrency, secure storage, and practical query requirements. For **randomly generated tokens with sufficient entropy**, hash lookup can reduce raw token exposure in the database.
 
-### 4.2 Không hash mật khẩu bằng SHA-256 đơn thuần
+### 4.2 Do not hash passwords with plain SHA-256
 
-Mật khẩu con người thường dễ đoán. SHA-256(password) không cung cấp công việc tính toán cố ý đủ tốn kém để chống offline dictionary attacks.
+Human passwords are often guessable. `SHA-256(password)` does not impose intentionally expensive computational work to resist offline dictionary attacks.
 
-Với password, dùng **Argon2id** hoặc KDF/password hashing chuyên dụng theo platform/chính sách như scrypt/PBKDF2, salt duy nhất và tham số chi phí phù hợp.
+For passwords, use **Argon2id** or a dedicated KDF/password-hashing algorithm per platform/policy such as scrypt/PBKDF2, with a unique salt and appropriate cost parameters.
 
-| Loại giá trị | Cách tiếp cận |
+| Value type | Approach |
 | --- | --- |
-| Opaque token CSPRNG entropy cao | Hash/HMAC lookup key có thể phù hợp. |
-| Password người dùng | Password KDF với salt/cost parameters. |
-| Client secret entropy thấp | Không mặc định raw SHA-256 đủ; cần thiết kế credential phù hợp. |
-| Token cần khôi phục để gọi API | Hash không khôi phục được; dùng secure storage/encryption có xác thực nếu thật cần lưu raw token. |
+| High-entropy CSPRNG opaque token | Hash/HMAC lookup key can be appropriate. |
+| User password | Password KDF with salt/cost parameters. |
+| Low-entropy client secret | Do not assume raw SHA-256 is sufficient; design appropriate credentials. |
+| Token that must be recovered to call an API | A hash cannot be reversed; use secure storage/authenticated encryption if storing the raw token is truly necessary. |
 
-### 4.3 Token fingerprints cho audit/logs
+### 4.3 Token fingerprints for audit/logs
 
-Một số hệ thống cần đối chiếu các lần token bị dùng lại. Có thể tạo **fingerprint không tiết lộ raw token** bằng HMAC với khóa riêng cho logging:
+Some systems need to correlate repeated uses of a token. You can generate a **fingerprint that does not reveal the raw token** using HMAC with a dedicated logging key:
 
 ~~~text
 fingerprint = HMAC_SHA256(loggingSecret, tokenBytes)
 log: requestId, eventType, truncatedFingerprint
 ~~~
 
-Fingerprint có thể vẫn là dữ liệu **liên kết hành vi người dùng**, cần giới hạn retention, quyền đọc và việc chia sẻ. Không dùng fingerprint làm Bearer credential. Không tái sử dụng HMAC secret ký JWT để tạo fingerprint.
+A fingerprint may still constitute data that **links user behavior**, requiring limits on retention, read permissions, and sharing. Do not use a fingerprint as a Bearer credential. Do not reuse the JWT-signing HMAC secret to generate fingerprints.
 
-**Không log raw access token, refresh token, ID token hay signing secret** dưới danh nghĩa “debug”.
+**Never log raw access tokens, refresh tokens, ID tokens, or signing secrets** in the name of "debugging".
 
 ## 5. MAC: Message Authentication Code
 
-**MAC** nhận một message và một secret key, tạo authentication tag:
+A **MAC** takes a message and a secret key and produces an authentication tag:
 
 ~~~text
 tag = MAC(K, message)
 valid = VerifyMAC(K, message, tag)
 ~~~
 
-Nếu attacker không biết K, nó không thể dễ dàng tạo tag hợp lệ cho message đã bị sửa khi thuật toán và khóa được dùng đúng.
+If an attacker does not know K, they cannot easily produce a valid tag for a modified message when the algorithm and key are used properly.
 
-### MAC bảo vệ gì?
+### What does a MAC protect?
 
-- Phát hiện sửa đổi message (**integrity**).
-- Chứng minh bên tạo tag **biết shared secret K** (**origin authentication trong nhóm biết K**).
-- Không phân biệt tuyệt đối bên nào trong nhóm biết K đã tạo tag, vì verifier cũng biết K và có thể sinh tag.
+- Detects message tampering (**integrity**).
+- Proves the tag creator **knows the shared secret K** (**origin authentication within the group that knows K**).
+- Does not strictly distinguish which party in the group knowing K created the tag, because the verifier also knows K and can generate tags.
 
-Điểm này khác chữ ký số: một RS có public key để verify signature **không có khả năng ký lại** nếu không có private key.
+This differs from a digital signature: an RS holding a public key to verify a signature **cannot re-sign** without the private key.
 
-### MAC không mã hóa message
+### A MAC does not encrypt the message
 
 ~~~text
 message = {"sub":"user-42","scope":"orders:read"}
 tag = MAC(secretKey, UTF8(message))
 ~~~
 
-Ai có message vẫn có thể đọc sub/scope. Nếu cần **confidentiality**, dùng TLS, JWE hoặc AEAD/encryption phù hợp, không coi MAC là encryption.
+Anyone who sees the message can still read `sub`/`scope`. If **confidentiality** is required, use TLS, JWE, or appropriate AEAD/encryption; do not treat a MAC as encryption.
 
-## 6. HMAC-SHA-256 và công thức đúng
+## 6. HMAC-SHA-256 and the proper construction
 
-**HMAC**, được định nghĩa trong RFC 2104, là MAC dựa trên hash function. **HMAC-SHA256** sử dụng SHA-256.
+**HMAC**, defined in RFC 2104, is a hash-based MAC. **HMAC-SHA256** uses SHA-256.
 
-Biểu diễn khái quát:
+General representation:
 
 \[
 \operatorname{HMAC}_K(m) =
 H\big((K' \oplus opad)\,\Vert\,H((K'\oplus ipad)\,\Vert\,m)\big)
 \]
 
-Trong đó:
+Where:
 
-- **K** là khóa bí mật.
-- **m** là message bytes.
-- **H** là SHA-256 khi dùng HMAC-SHA256.
-- **ipad/opad** là các hằng/padding theo chuẩn HMAC.
-- K' được chuẩn hóa theo block size của H.
-- \(\Vert\) là phép nối byte sequences.
+- **K** is the secret key.
+- **m** is the message bytes.
+- **H** is SHA-256 when using HMAC-SHA256.
+- **ipad/opad** are the constants/padding defined by the HMAC standard.
+- K' is normalized according to the block size of H.
+- \(\Vert\) denotes concatenation of byte sequences.
 
-**HMAC không phải phép SHA256(secret + message) tự chế**. Cấu trúc đơn giản đó dễ bị thiết kế sai, ambiguity hoặc length-extension attack theo điều kiện. Luôn dùng **thư viện HMAC chuẩn**, không tự cài công thức.
+**HMAC is not a homemade `SHA256(secret + message)` construction.** That naive construct is prone to design flaws, ambiguity, or length-extension attacks under certain conditions. Always use a **standard HMAC library**; do not implement the formula yourself.
 
-### Đầu ra HMAC-SHA256
+### HMAC-SHA-256 output
 
-HMAC-SHA256 thường có tag **256 bit**. Trong JWS HS256, tag được Base64URL-encode làm phần signature. Security thực tế còn phụ thuộc secret entropy, bảo vệ key, tần suất thử và việc verify đúng.
+HMAC-SHA-256 typically has a **256-bit** tag. In JWS HS256, the tag is Base64URL-encoded as the signature segment. Practical security still depends on secret entropy, key protection, attempt rate, and proper verification.
 
-### Replay không được HMAC giải quyết
+### Replay is not solved by HMAC
 
-Một request webhook có:
+A webhook request has:
 
 ~~~text
 body = {"event":"order.approved","orderId":"123"}
@@ -261,132 +261,132 @@ requestId = "evt-123"
 tag = HMAC_SHA256(K, canonicalRequest)
 ~~~
 
-Attacker có thể phát lại **y nguyên message, timestamp và tag** nếu recipient không kiểm freshness và replay. Nên kết hợp **timestamp window, nonce/requestId store và idempotency**. HMAC chống sửa nội dung, không tự chống replay.
+An attacker can replay the **exact same message, timestamp, and tag** if the recipient does not check freshness and replay. Combine it with a **timestamp window, nonce/requestId store, and idempotency**. HMAC prevents content modification; it does not by itself prevent replay.
 
-## 7. HS256 của JWS là HMAC
+## 7. JWS HS256 is HMAC
 
-Theo JSON Web Algorithms, **HS256 = HMAC using SHA-256**:
+According to JSON Web Algorithms, **HS256 = HMAC using SHA-256**:
 
 ~~~text
 AS:
-    giữ secret K
-    tạo HS256 JWS signature/tag bằng HMAC(K, signingInput)
+    holds secret K
+    creates HS256 JWS signature/tag using HMAC(K, signingInput)
 
 Resource Server:
-    cũng giữ secret K
-    dùng HMAC(K, signingInput) để verify
+    also holds secret K
+    uses HMAC(K, signingInput) to verify
 ~~~
 
-**Bất kỳ verifier nào biết K đều có khả năng tạo HS256 JWT hợp lệ**. Đây là vấn đề về **trust boundary và secret distribution**, không có nghĩa HMAC-SHA256 tự thân là thuật toán yếu.
+**Any verifier that knows K has the capability to create a valid HS256 JWT.** This is a **trust boundary and secret distribution** issue; it does not mean HMAC-SHA-256 itself is a weak algorithm.
 
 ~~~mermaid
 flowchart TD
-    AS["Authorization Server giữ secret K"] --> O["Orders API cũng giữ K"]
-    AS --> P["Payments API cũng giữ K"]
-    AS --> R["Reports API cũng giữ K"]
-    O -.->|"Nếu K bị lộ từ Orders, kẻ tấn công có thể forge token cho nơi cùng tin K"| P
+    AS["Authorization Server holds secret K"] --> O["Orders API also holds K"]
+    AS --> P["Payments API also holds K"]
+    AS --> R["Reports API also holds K"]
+    O -.->|"If K leaks from Orders, an attacker can forge tokens for any service trusting K"| P
 ~~~
 
-Với nhiều RS, đối tác hoặc nhiều trust domains, chia sẻ signing secret ra mọi verifier làm tăng **blast radius**. Cần đánh giá sử dụng chữ ký bất đối xứng: issuer giữ private key, RS chỉ có public key.
+With multiple RSs, partners, or multiple trust domains, sharing a signing secret across every verifier increases the **blast radius**. Evaluate using asymmetric signatures: the issuer holds the private key, and the RS only holds the public key.
 
-### Quản lý khóa HS256
+### HS256 key management
 
-- Sinh secret từ **cryptographically secure random number generator**, đủ entropy theo profile/chính sách; không dùng password, tên công ty hoặc chuỗi dễ đoán.
-- Lưu trong KMS/secret manager; không hardcode vào repository, image hoặc build artifact.
-- Phân tách secret theo issuer, environment và token purpose nếu trust model đòi hỏi.
-- Kiểm soát key retrieval, rotation, audit và quyền truy cập của mỗi RS.
-- Không dùng secret ký JWT cho cả HMAC logging fingerprint hoặc webhook khác mục đích.
-- Khi secret bị lộ, rotate/disable secret cũ và xem xét các JWT vẫn được RS chấp nhận.
-- Không chọn JWT algorithm theo header một cách tùy tiện; HS256 chỉ được phép khi verifier **có đúng HMAC secret dành cho mục đích đó**.
+- Generate the secret from a **cryptographically secure random number generator** with sufficient entropy per profile/policy; never use a password, company name, or guessable string.
+- Store it in a KMS/secret manager; never hardcode it into a repository, image, or build artifact.
+- Separate secrets by issuer, environment, and token purpose if the trust model requires it.
+- Control key retrieval, rotation, auditing, and access permissions for each RS.
+- Do not reuse the JWT-signing secret for HMAC logging fingerprints or unrelated webhooks.
+- When a secret is compromised, rotate/disable the old secret and review JWTs still accepted by RSs.
+- Do not choose a JWT algorithm arbitrarily from the header; HS256 should only be allowed when the verifier **has the exact HMAC secret intended for that purpose**.
 
-## 8. Digital signature sử dụng hai loại khóa
+## 8. Digital signatures use two types of keys
 
-**Chữ ký số bất đối xứng** phân tách:
+**Asymmetric digital signatures** separate:
 
-- **Private key**: chỉ issuer/signing service giữ để tạo chữ ký.
-- **Public key**: được phân phối qua trust configuration/JWKS để RS verify.
+- **Private key**: held only by the issuer/signing service to create signatures.
+- **Public key**: distributed via trust configuration/JWKS so RSs can verify.
 
 ~~~text
 signature = Sign(privateKey, messageBytes)
 valid = Verify(publicKey, messageBytes, signature)
 ~~~
 
-Với algorithm/key an toàn, public key **không cho phép tạo chữ ký hợp lệ**.
+With a secure algorithm/key, the public key **does not allow creating a valid signature**.
 
 ~~~mermaid
 flowchart LR
-    AS["Authorization Server giữ private signing key"] -->|"JWT đã ký"| C["OAuth Client"]
+    AS["Authorization Server holds private signing key"] -->|"Signed JWT"| C["OAuth Client"]
     C -->|"Bearer JWT"| RS["Orders Resource Server"]
     JWKS["Trusted JWKS / public verification key"] --> RS
-    RS --> CHECK["Verify chữ ký và token claims"]
+    RS --> CHECK["Verify signature and token claims"]
 ~~~
 
-**Bên verify bằng public key không cần biết private key.** Đây là lợi thế quan trọng khi nhiều API cùng cần xác minh token nhưng chỉ AS có quyền phát hành.
+**A party verifying with a public key does not need to know the private key.** This is an important advantage when multiple APIs need to verify tokens while only the AS has issuance authority.
 
-### Non-repudiation có tuyệt đối không?
+### Is non-repudiation absolute?
 
-Chữ ký số có thể hỗ trợ bằng chứng rằng **khóa riêng đã được sử dụng để ký dữ liệu**, nhưng không tự chứng minh người cụ thể đã chủ ý ký hoặc tạo ra non-repudiation pháp lý tuyệt đối.
+A digital signature can support evidence that **the private key was used to sign the data**, but it does not by itself prove a specific person intentionally signed it or establish absolute legal non-repudiation.
 
-Cần thêm certificate/issuer trust, key custody, audit, timestamp, quy trình quản trị và đánh giá key compromise.
+You also need certificate/issuer trust, key custody, auditing, timestamps, governance processes, and key-compromise assessment.
 
-Trong JWT, mục đích chính là **integrity và origin authentication dựa vào issuer/key trust**. Nó không tự xác nhận hành động của End-User.
+In JWTs, the primary goal is **integrity and origin authentication based on issuer/key trust**. It does not by itself confirm an End-User's action.
 
-## 9. RS256, PS256, ES256 và EdDSA
+## 9. RS256, PS256, ES256, and EdDSA
 
-Một số thuật toán JOSE thường gặp:
+Common JOSE algorithms:
 
-| JWS alg | Họ thuật toán | Điểm cần nhớ |
+| JWS alg | Algorithm family | Key points to remember |
 | --- | --- | --- |
-| **HS256** | HMAC-SHA256. | **MAC đối xứng**, verifier biết secret có thể forge. |
-| **RS256** | RSASSA-PKCS1-v1_5 với SHA-256. | Chữ ký RSA bất đối xứng; verify padding/algorithm strict. |
-| **PS256** | RSASSA-PSS với SHA-256. | RSA-PSS khác RS256, tham số PSS tuân JWA profile. |
-| **ES256** | ECDSA P-256 với SHA-256. | Signature trong JWS dùng fixed-width r||s, không tự nhầm DER. |
-| **ES384** | ECDSA P-384 với SHA-384. | Profile và key/curve phải phù hợp. |
-| **EdDSA** | Edwards-curve signature như Ed25519 khi profile hỗ trợ. | Thuật toán/curve/JWK support phải tương thích profile. |
+| **HS256** | HMAC-SHA-256. | **Symmetric MAC**; any verifier knowing the secret can forge. |
+| **RS256** | RSASSA-PKCS1-v1_5 with SHA-256. | Asymmetric RSA signature; verify padding/algorithm strictly. |
+| **PS256** | RSASSA-PSS with SHA-256. | RSA-PSS differs from RS256; PSS parameters follow JWA profile. |
+| **ES256** | ECDSA P-256 with SHA-256. | Signature in JWS uses fixed-width r\|\|s, do not confuse with DER. |
+| **ES384** | ECDSA P-384 with SHA-384. | Profile and key/curve must match. |
+| **EdDSA** | Edwards-curve signature such as Ed25519 when profile supports it. | Algorithm/curve/JWK support must be profile-compatible. |
 
-### RS256 khác PS256
+### RS256 differs from PS256
 
-Hai thuật toán đều dùng RSA nhưng khác sơ đồ padding/chữ ký. Verifier không được âm thầm “thử mọi RSA algorithm” đến khi có cái pass. **Cho phép chính xác thuật toán được cấu hình và kiểm đúng profile**.
+Both algorithms use RSA but differ in padding/signature schemes. A verifier must not silently "try every RSA algorithm" until one passes. **Allow the exact configured algorithm and validate the proper profile.**
 
-### ECDSA cần nonce/k an toàn
+### ECDSA requires a secure nonce/k
 
-ECDSA đòi hỏi xử lý nonce/k theo thuật toán đúng; dùng lại hoặc tạo yếu có thể làm lộ private key. Dùng thư viện mật mã uy tín hoặc HSM, **không tự chọn random k**.
+ECDSA requires proper algorithmic handling of the nonce/k; reuse or weak generation can leak the private key. Use a reputable cryptographic library or HSM; **never pick a random k yourself**.
 
-Ed25519 có thiết kế chữ ký riêng; đừng áp cách tính nonce ECDSA cho Ed25519.
+Ed25519 has its own signature design; do not apply ECDSA nonce rules to Ed25519.
 
-### Chọn thuật toán theo kiến trúc
+### Choosing an algorithm by architecture
 
-Cân nhắc:
+Consider:
 
-- Thuật toán/curve được AS, RS, JOSE library và môi trường chạy hỗ trợ.
-- Quy định bảo mật của tổ chức.
-- Trust boundary: ai được phép ký, ai chỉ cần verify.
-- Quản lý khóa: HSM/KMS, rotation, kid, JWKS cache.
-- Token size/performance theo đo đạc, không phỏng đoán.
-- Tương thích ecosystem và kiểm thử negative cases.
+- Algorithms/curves supported by the AS, RS, JOSE library, and runtime environment.
+- Organizational security regulations.
+- Trust boundaries: who is allowed to sign and who only needs to verify.
+- Key management: HSM/KMS, rotation, `kid`, JWKS cache.
+- Token size/performance based on measurement, not guesswork.
+- Ecosystem compatibility and negative test coverage.
 
-Không có thuật toán nào tự cứu hệ thống nếu **private key hoặc HMAC secret bị lộ**, hoặc RS bỏ qua issuer/audience.
+No algorithm saves a system if the **private key or HMAC secret is leaked**, or if the RS ignores issuer/audience checks.
 
-## 10. So sánh thuộc tính bảo mật
+## 10. Comparing security properties
 
-| Thuộc tính | Hash không khóa | HMAC/MAC | Digital signature |
+| Property | Unkeyed hash | HMAC/MAC | Digital signature |
 | --- | --- | --- | --- |
-| **Integrity khi có expected digest/tag/signature đáng tin** | Có. | Có. | Có. |
-| **Chứng thực bên biết shared secret** | Không. | Có. | Không theo cơ chế shared secret. |
-| **Xác minh bằng public key** | Không. | Không. | Có. |
-| **RS không thể mint token khi chỉ giữ verify material** | Không áp dụng. | Không nếu RS biết MAC secret. | Có nếu RS chỉ giữ public key. |
-| **Confidentiality của payload** | Không. | Không. | Không. |
-| **Chống phát lại token** | Không. | Không. | Không. |
-| **Tự kiểm audience, scope, exp** | Không. | Chỉ bảo vệ claims, RS vẫn cần kiểm. | Chỉ bảo vệ claims, RS vẫn cần kiểm. |
-| **Tự cấp quyền trên một bản ghi** | Không. | Không. | Không. |
+| **Integrity with a trusted expected digest/tag/signature** | Yes. | Yes. | Yes. |
+| **Authenticates a party knowing the shared secret** | No. | Yes. | No (not via shared-secret mechanism). |
+| **Public-key verification** | No. | No. | Yes. |
+| **RS cannot mint tokens when holding only verification material** | Not applicable. | No if the RS knows the MAC secret. | Yes if the RS holds only the public key. |
+| **Payload confidentiality** | No. | No. | No. |
+| **Prevents token replay** | No. | No. | No. |
+| **Automatically checks audience, scope, exp** | No. | Only protects claims; RS must still check. | Only protects claims; RS must still check. |
+| **Automatically grants permission on a record** | No. | No. | No. |
 
-**Chữ ký hợp lệ không phải kết luận authorization.** Một token đúng chữ ký nhưng sai audience, quá hạn hoặc bị thu hồi vẫn phải bị từ chối.
+**A valid signature is not an authorization decision.** A token with a valid signature but the wrong audience, expired lifetime, or revoked status must still be rejected.
 
-## 11. JWT/JWS ký những bytes nào?
+## 11. Which bytes does JWT/JWS sign?
 
-**JWT** là một định dạng biểu diễn claims; **JWS** là cơ chế bảo vệ integrity/authenticity thường dùng cho signed JWT.
+**JWT** is a format for representing claims; **JWS** is the integrity/authenticity protection mechanism commonly used for signed JWTs.
 
-JWS Compact Serialization thông thường có **ba phần**:
+Standard JWS Compact Serialization has **three parts**:
 
 ~~~text
 BASE64URL(UTF8(protectedHeaderJson))
@@ -396,9 +396,9 @@ BASE64URL(payloadBytes)
 BASE64URL(signatureBytes)
 ~~~
 
-Các phần được **Base64URL encode**, không tự được mã hóa giữ bí mật.
+The segments are **Base64URL encoded**, not encrypted for confidentiality.
 
-Header minh họa:
+Illustrative header:
 
 ~~~json
 {
@@ -408,7 +408,7 @@ Header minh họa:
 }
 ~~~
 
-Payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -424,11 +424,11 @@ Payload minh họa:
 }
 ~~~
 
-NumericDate trong ví dụ là dữ liệu giả trong quá khứ; đây chưa phải token đã ký.
+The NumericDate values in the example are dummy past data; this is not yet a signed token.
 
 ### Signing input
 
-Với Compact JWS thông thường:
+For standard Compact JWS:
 
 ~~~text
 signingInput =
@@ -439,7 +439,7 @@ signingInput =
     )
 ~~~
 
-Tùy thuật toán:
+Depending on the algorithm:
 
 ~~~text
 HS256:
@@ -455,13 +455,13 @@ ES256:
     signature = ECDSA_SIGN(privateP256Key, signingInput, SHA256, JOSE encoding)
 ~~~
 
-Đây là **pseudocode**, không phải công thức tự triển khai trong controller. Thư viện JOSE xử lý signing input, encoding, padding, signature format và các lỗi mật mã.
+This is **pseudocode**, not a formula to implement yourself in a controller. The JOSE library handles signing input, encoding, padding, signature format, and cryptographic errors.
 
-**Không parse JSON rồi reserialize để kiểm chữ ký.** Một payload JSON có thể có cùng nghĩa nhưng bytes khác nhau. Cần verify đúng bytes JWS theo profile.
+**Do not parse JSON and re-serialize it to check the signature.** A JSON payload can share the same semantics with different bytes. You must verify the exact JWS bytes per profile.
 
-Những extension như unencoded payload theo RFC 7797 phải được bật/kiểm **chỉ khi profile cho phép**; không mặc định áp cho JWT access token.
+Extensions such as unencoded payload per RFC 7797 should be enabled/checked **only when permitted by the profile**; do not apply them by default to JWT access tokens.
 
-## 12. Pipeline phát hành và xác minh token
+## 12. Token issuance and verification pipeline
 
 ~~~mermaid
 sequenceDiagram
@@ -471,26 +471,26 @@ sequenceDiagram
     participant RS as Orders Resource Server
     participant J as Trusted JWKS
 
-    AS->>AS: Kiểm client, grant, audience, scope và policy
-    AS->>AS: Tạo header và claims theo JWT profile
-    AS->>K: Ký JWS signing input
+    AS->>AS: Check client, grant, audience, scope, and policy
+    AS->>AS: Build header and claims per JWT profile
+    AS->>K: Sign JWS signing input
     K-->>AS: Signature bytes
     AS-->>C: Signed JWT access token
-    C->>RS: Bearer JWT qua HTTPS
-    RS->>J: Lấy public key theo trusted issuer/kid
+    C->>RS: Bearer JWT over HTTPS
+    RS->>J: Fetch public key by trusted issuer/kid
     J-->>RS: Verification JWK
     RS->>RS: Verify signature/alg/key
-    RS->>RS: Kiểm issuer/audience/time/type/scope/permission
-    RS-->>C: Cho phép hoặc từ chối
+    RS->>RS: Check issuer/audience/time/type/scope/permission
+    RS-->>C: Allow or deny
 ~~~
 
-Nếu AS dùng KMS, việc private key không thể xuất ra ngoài là ưu điểm lớn, nhưng **KMS có thể không tự biết claims/scope nào hợp lệ**. AS phải kiểm issuance policy trước khi yêu cầu ký.
+If the AS uses KMS, having a non-exportable private key is a major advantage, but **KMS may not know on its own which claims/scopes are valid**. The AS must enforce issuance policy before requesting a signature.
 
-**Một signing service được phép ký payload bất kỳ vẫn có thể bị lạm dụng dù private key nằm an toàn trong HSM.**
+**A signing service permitted to sign arbitrary payloads can still be abused even when the private key sits safely inside an HSM.**
 
-## 13. Cryptographic validation khác authorization
+## 13. Cryptographic validation differs from authorization
 
-Một access token ký hợp lệ có thể có:
+A validly signed access token might contain:
 
 ~~~json
 {
@@ -501,20 +501,20 @@ Một access token ký hợp lệ có thể có:
 }
 ~~~
 
-Orders API phải từ chối vì aud không dành cho Orders.
+The Orders API must reject it because `aud` is not intended for Orders.
 
-| Nhóm kiểm tra | Điều kiện cần |
+| Check group | Required condition |
 | --- | --- |
-| **Mật mã** | Signature đúng, thuật toán allowlist, key type và key trust đúng. |
-| **Issuer** | iss khớp trusted issuer của RS. |
-| **Type/profile** | Là OAuth access token theo profile RS hỗ trợ. |
-| **Audience** | aud khớp exact resource identifier của Orders. |
-| **Time** | exp chưa qua, nbf/iat theo profile và clock-skew policy. |
-| **Scope** | Scope được cấp chính xác cho endpoint/method. |
-| **Principal** | Client/user/service identity đúng grant và context. |
-| **State** | Chưa bị revoke/deny theo SLA nếu có cơ chế trạng thái. |
-| **Proof** | DPoP/mTLS proof nếu token bị sender-constrained. |
-| **Resource policy** | Quyền trên order, tenant, ownership và business state. |
+| **Cryptographic** | Valid signature, allowlisted algorithm, correct key type and key trust. |
+| **Issuer** | `iss` matches the RS's trusted issuer. |
+| **Type/profile** | It is an OAuth access token conforming to the profile supported by the RS. |
+| **Audience** | `aud` matches the exact resource identifier of Orders. |
+| **Time** | `exp` has not passed, `nbf`/`iat` follow profile and clock-skew policy. |
+| **Scope** | Exact granted scope for the endpoint/method. |
+| **Principal** | Client/user/service identity matches grant and context. |
+| **State** | Not revoked/denied within SLA if a state mechanism exists. |
+| **Proof** | DPoP/mTLS proof if the token is sender-constrained. |
+| **Resource policy** | Permission on the order, tenant, ownership, and business state. |
 
 ~~~text
 function allowOrdersAccess(jwt, request):
@@ -533,11 +533,11 @@ function allowOrdersAccess(jwt, request):
     return PROCESS_REQUEST
 ~~~
 
-**Chữ ký hợp lệ là điều kiện cần, không đủ để authorization.**
+**A valid signature is a necessary condition, not sufficient for authorization.**
 
-## 14. Algorithm confusion và alg=none
+## 14. Algorithm confusion and alg=none
 
-Header JWT có **alg**, nhưng header đến từ token **chưa được xác minh**. Thiết kế sai:
+A JWT header contains **alg**, but the header comes from an **unverified** token. Flawed design:
 
 ~~~text
 algorithm = untrustedJwtHeader.alg
@@ -546,31 +546,31 @@ verifyWithAnyAlgorithm(algorithm, configuredKey)
 
 ### HS256/RS256 confusion
 
-Một lớp lỗi xảy ra khi verifier:
+A class of vulnerabilities occurs when a verifier:
 
-1. Được thiết kế chấp nhận **RS256**, có RSA public key.
-2. Attacker biết public key, vốn không bí mật.
-3. Attacker tạo header **alg=HS256**, dùng public-key bytes như HMAC secret.
-4. Verifier cấu hình sai dùng cùng public-key bytes để verify HS256.
-5. Một JWT giả có thể bị chấp nhận.
+1. Is designed to accept **RS256**, holding an RSA public key.
+2. The attacker knows the public key, which is not secret.
+3. The attacker crafts a header with **alg=HS256**, using the public-key bytes as an HMAC secret.
+4. A misconfigured verifier uses the same public-key bytes to verify HS256.
+5. A forged JWT may be accepted.
 
-Thư viện hiện đại thường giúp ngăn nhóm lỗi này, nhưng điều kiện là **cấu hình đúng thuật toán và key type**.
+Modern libraries typically help prevent this class of bug, provided **the algorithm and key type are properly configured**.
 
-### Các quy tắc phòng chống
+### Prevention rules
 
-- **Allowlist chính xác alg** theo issuer/profile, không tin alg trong header làm policy.
-- **Ràng alg với key type**: HS256 chỉ dùng symmetric secret, RS/PS dùng RSA public key, ES dùng EC key/curve đúng.
-- Không tự thử mọi thuật toán cho đến khi thấy một cái pass.
-- Khi migration giữa thuật toán, quản lý chính sách khóa/issuer/alg rõ ràng.
-- Không chấp nhận **alg=none** cho API yêu cầu access token đã được xác thực mật mã.
-- Từ chối các JOSE critical headers/extension ngoài profile hỗ trợ.
-- **Tách validator** theo token type để ngăn dùng ID token thay access token.
+- **Explicitly allowlist `alg`** per issuer/profile; never trust `alg` in the header as policy.
+- **Bind `alg` to key type**: HS256 only uses a symmetric secret, RS/PS use an RSA public key, ES uses the proper EC key/curve.
+- Never try all algorithms until one passes.
+- During algorithm migrations, manage key/issuer/`alg` policies explicitly.
+- Never accept **alg=none** for APIs requiring cryptographically authenticated access tokens.
+- Reject JOSE critical headers/extensions outside the supported profile.
+- **Separate validators** by token type to prevent using an ID token in place of an access token.
 
-JOSE có unsecured JWT trong các tình huống đặc thù, nhưng **parse được token alg=none không có nghĩa API được phép chấp nhận**.
+JOSE includes unsecured JWTs for specialized scenarios, but **being able to parse an `alg=none` token does not mean an API is allowed to accept it**.
 
-## 15. kid, JWKS và lựa chọn nguồn khóa
+## 15. kid, JWKS, and key source selection
 
-Header JWS có thể chứa:
+A JWS header may contain:
 
 ~~~json
 {
@@ -580,11 +580,11 @@ Header JWS có thể chứa:
 }
 ~~~
 
-**kid là identifier do token gửi**, chỉ nên dùng để tìm trong **trusted issuer-specific JWKS/key registry**. Nó không tự xác nhận khóa đáng tin.
+**`kid` is a token-supplied identifier**, and should only be used to look up keys in a **trusted issuer-specific JWKS/key registry**. It does not by itself prove the key is trustworthy.
 
 ### Trusted JWKS
 
-RS cấu hình issuer:
+RS issuer configuration:
 
 ~~~text
 expectedIssuer:
@@ -595,11 +595,11 @@ trustedMetadata:
     jwks_uri = https://identity.example.test/.well-known/jwks.json
 ~~~
 
-RS cần issuer binding, TLS/hostname verification, algorithm allowlist, key use/curve và cache policy. Không lấy JWKS URL từ query, client HTTP header hoặc claims không tin cậy.
+The RS needs issuer binding, TLS/hostname verification, algorithm allowlisting, key use/curve checks, and a cache policy. Do not take the JWKS URL from query parameters, client HTTP headers, or untrusted claims.
 
-### jku và embedded jwk tấn công trust boundary
+### jku and embedded jwk trust-boundary attacks
 
-Một attacker có thể tự đặt:
+An attacker can supply:
 
 ~~~json
 {
@@ -609,80 +609,80 @@ Một attacker có thể tự đặt:
 }
 ~~~
 
-Nếu verifier tải khóa từ URL trên và tin nó, attacker có thể tạo JWT với private key riêng. **Chữ ký đúng với public key attacker không chứng minh AS đã phát token.**
+If the verifier fetches keys from that URL and trusts them, the attacker can mint JWTs with their own private key. **A valid signature against an attacker's public key does not prove the AS issued the token.**
 
-Tương tự, cần policy rõ cho **jwk/x5u/x5c**: không tin tùy ý URL/certificate do token đề xuất.
+Similarly, enforce explicit policies for **jwk/x5u/x5c**: do not arbitrarily trust URLs or certificates proposed by the token.
 
-### kid injection và multi-issuer
+### kid injection and multi-issuer
 
-Không ghép kid vào filesystem path hoặc câu SQL chưa parameterize:
+Do not concatenate `kid` into filesystem paths or unparameterized SQL statements:
 
 ~~~text
 readFile("/keys/" + jwt.header.kid)
 lookupSQL("... WHERE kid = '" + jwt.header.kid + "'")
 ~~~
 
-Cần giới hạn kid format/length, dùng trusted key map/JWKS đã parse, xử lý unknown kid/duplicate IDs và không fallback sang key khác issuer. **kid không unique toàn cầu**; hai issuer có thể đặt cùng kid.
+Restrict `kid` format/length, use a parsed trusted key map/JWKS, handle unknown `kid`/duplicate IDs, and never fall back to keys from another issuer. **`kid` is not globally unique**; two issuers can assign the same `kid`.
 
-## 16. Key rotation: bình thường khác khẩn cấp
+## 16. Key rotation: planned vs. emergency
 
-### Rotate có kế hoạch
+### Planned rotation
 
-Giả sử issuer chuyển từ **K-old** sang **K-new**.
+Suppose the issuer transitions from **K-old** to **K-new**.
 
 ~~~text
 K-new:
-    AS dùng private key để ký token mới
-    RS lấy public key từ trusted JWKS
+    AS uses private key to sign new tokens
+    RS fetches public key from trusted JWKS
 
 K-old:
-    có thể tiếp tục được tin để verify token cũ còn hạn
-    chỉ khi K-old không bị compromise
+    may continue to be trusted to verify unexpired old tokens
+    only when K-old is not compromised
 ~~~
 
-Một rollout an toàn:
+A safe rollout:
 
-1. Sinh K-new trong KMS/HSM hoặc key store đáng tin.
-2. Công bố public key K-new qua JWKS trước hoặc đồng thời bắt đầu ký, theo kế hoạch triển khai.
-3. AS ký token mới bằng private key K-new, dùng kid tương ứng.
-4. RS refresh trusted JWKS, kiểm issuer/key type/allowed algorithm.
-5. Nếu K-old không bị lộ, giữ public key cũ đủ để verify các token hợp lệ chưa hết hạn.
-6. Loại K-old theo TTL và kiểm mọi RS đã cập nhật.
-7. Theo dõi unknown kid, signature failures, JWT issuer/type/audience mismatches.
+1. Generate K-new in KMS/HSM or a trusted key store.
+2. Publish public key K-new via JWKS before or concurrently with starting to sign, per the rollout plan.
+3. AS signs new tokens with private key K-new using the corresponding `kid`.
+4. RS refreshes trusted JWKS and checks issuer/key type/allowed algorithms.
+5. If K-old is not compromised, retain the old public key long enough to verify valid unexpired tokens.
+6. Remove K-old per TTL and verify all RSs have updated.
+7. Monitor unknown `kid`, signature failures, and JWT issuer/type/audience mismatches.
 
-### Khi private key bị compromise
+### When a private key is compromised
 
-Attacker có thể tự ký JWT giả. **Denylist vài jti đã biết không đủ**, vì attacker có thể tạo jti khác.
+An attacker can sign forged JWTs on their own. **Denylisting a few known `jti` values is insufficient**, because the attacker can generate different `jti` values.
 
-Cần emergency response:
+An emergency response is required:
 
-- Ngừng ký bằng K-old, tạo key mới trong môi trường sạch.
-- Loại **K-old khỏi trust set** của mọi RS/gateway, xử lý JWKS cache và RS offline.
-- Kiểm lại các token hợp pháp cùng key có thể bị ảnh hưởng; chuẩn bị cấp lại token.
-- Đo propagation SLO; không tuyên bố xong chỉ vì JWKS endpoint đã xóa key.
-- Điều tra dấu hiệu forged tokens, hậu quả với tài nguyên và nguyên nhân lộ khóa.
+- Stop signing with K-old and generate a new key in a clean environment.
+- Remove **K-old from the trust set** of all RSs/gateways, handling JWKS caches and offline RSs.
+- Re-evaluate legitimate tokens under the same key that may be affected; prepare to reissue tokens.
+- Measure propagation SLO; do not declare completion just because the JWKS endpoint removed the key.
+- Investigate signs of forged tokens, resource impact, and the root cause of key exposure.
 
-### Nếu HS256 secret bị lộ
+### If an HS256 secret is leaked
 
-Mỗi verifier giữ cùng HMAC secret có khả năng ký token. Lộ secret ở một RS có thể ảnh hưởng mọi nơi cùng tin K. Phải rotate/disable secret cũ, kiểm distribution và đánh giá chuyển sang asymmetric signing cho nhiều RS.
+Every verifier holding the same HMAC secret has the capability to sign tokens. A secret leak at one RS can affect every service trusting K. You must rotate/disable the old secret, audit distribution, and evaluate migrating to asymmetric signing for multiple RSs.
 
-## 17. JWS, JWE và TLS không hoán đổi nhau
+## 17. JWS, JWE, and TLS are not interchangeable
 
-| Công cụ | Bảo vệ chính | Không tự bảo vệ |
+| Tool | Primary protection | Does not automatically protect against |
 | --- | --- | --- |
-| **JWS** | Integrity và authenticity theo chữ ký/MAC. | Confidentiality, expiry, replay, business authorization. |
-| **JWE** | Confidentiality/integrity theo encryption profile. | Issuer trust và quyền API khi không có kiểm phù hợp. |
-| **TLS** | Transport được xác thực giữa các endpoints. | Claims/token type/audience và token theft từ storage. |
-| **AES-GCM at rest** | Authenticated encryption cho dữ liệu/token được lưu. | Thu hồi Bearer token đã bị copy. |
-| **Hash lookup** | Giảm raw opaque token lưu ở database nếu đủ entropy. | Khôi phục token hoặc chứng thực issuer. |
+| **JWS** | Integrity and authenticity via signature/MAC. | Confidentiality, expiry, replay, business authorization. |
+| **JWE** | Confidentiality/integrity per encryption profile. | Issuer trust and API authorization without proper checks. |
+| **TLS** | Authenticated transport between endpoints. | Claims/token type/audience issues and token theft from storage. |
+| **AES-GCM at rest** | Authenticated encryption for stored data/tokens. | Revoking a copied Bearer token. |
+| **Hash lookup** | Reduces raw opaque tokens stored in DB if entropy is sufficient. | Recovering tokens or authenticating the issuer. |
 
-JWT/JWS payload được Base64URL encode thường **đọc được**, nên không cho PII/secret không cần thiết vào JWT.
+Base64URL-encoded JWT/JWS payloads are normally **readable**, so do not put unnecessary PII or secrets into a JWT.
 
-Một signed Bearer token vẫn phải đi qua HTTPS. TLS không chống được việc token lộ từ XSS, extension, logs hoặc malware; cần storage hygiene, hạn quyền và revocation policy.
+A signed Bearer token must still travel over HTTPS. TLS does not prevent token leakage from XSS, extensions, logs, or malware; storage hygiene, least privilege, and revocation policies are required.
 
-## 18. MAC/chữ ký hợp lệ không ngăn token replay
+## 18. Valid MAC/signature does not prevent token replay
 
-Giả sử attacker có một JWT T:
+Suppose an attacker obtains a JWT T:
 
 ~~~text
 T.signature = valid
@@ -691,89 +691,89 @@ T.scope = orders:read
 T.exp = future
 ~~~
 
-Attacker có thể gửi **nguyên T** đến Orders API nếu T là Bearer và chưa bị vô hiệu hóa. Không cần phá SHA-256/RSA hay sửa payload.
+The attacker can send **T as-is** to the Orders API if T is a Bearer token and has not been invalidated. There is no need to break SHA-256/RSA or modify the payload.
 
-Các biện pháp:
+Countermeasures:
 
-- Access token ngắn hạn, scope/audience hẹp, TLS và log redaction.
-- Bảo vệ client token storage; không đưa bearer tokens vào URLs.
-- Revocation/denylist/introspection nếu cần chặn trước exp.
-- Phân quyền theo tenant/resource và anomaly monitoring.
-- **DPoP hoặc mTLS-bound AT** nếu threat model cần proof of possession.
+- Short-lived access tokens, narrow scopes/audiences, TLS, and log redaction.
+- Protect client token storage; never put bearer tokens in URLs.
+- Revocation/denylist/introspection when blocking before `exp` is needed.
+- Tenant/resource-level authorization and anomaly monitoring.
+- **DPoP or mTLS-bound AT** if the threat model requires proof of possession.
 
-### DPoP proof là chữ ký khác chữ ký AS
+### DPoP proof is a different signature from the AS signature
 
 ~~~mermaid
 sequenceDiagram
     participant AS as Authorization Server
-    participant C as Client giữ DPoP private key
+    participant C as Client holding DPoP private key
     participant RS as Resource Server
 
-    AS-->>C: Access token gắn DPoP key thumbprint
-    C->>C: Ký proof theo method, URI, thời gian, jti
-    C->>RS: Bearer/bound AT + DPoP proof theo profile
-    RS->>RS: Verify token của AS và audience/scope
-    RS->>RS: Verify proof signature, binding và replay guard
-    RS-->>C: Cho phép hoặc từ chối
+    AS-->>C: Access token bound to DPoP key thumbprint
+    C->>C: Sign proof with method, URI, timestamp, jti
+    C->>RS: Bearer/bound AT + DPoP proof per profile
+    RS->>RS: Verify AS token and audience/scope
+    RS->>RS: Verify proof signature, binding, and replay guard
+    RS-->>C: Allow or deny
 ~~~
 
-Token signature chứng minh AS đã ký claims. DPoP proof chứng minh bên gọi có private key ràng với token **trong request hiện tại**. Hai cơ chế không thay nhau.
+The token signature proves the AS signed the claims. The DPoP proof proves the caller possesses the private key bound to the token **in the current request**. The two mechanisms do not replace each other.
 
-## 19. ID token và access token: cùng khóa, khác mục đích
+## 19. ID token and access token: same key, different purpose
 
-Trong OIDC, **ID token** dành cho Relying Party/client để xác minh authentication; trong OAuth, **access token** dành cho Resource Server.
+In OIDC, an **ID token** is intended for the Relying Party/client to verify authentication; in OAuth, an **access token** is intended for a Resource Server.
 
 ~~~text
 ID token:
     aud = dashboard-web
-    dành cho RP login context
+    intended for RP login context
 
 Access token:
     aud = https://orders.example.test/api
     scope = orders:read
-    dành cho Orders API
+    intended for Orders API
 ~~~
 
-Một OP/AS có thể dùng cùng signing key cho cả hai. Nếu RS chỉ kiểm chữ ký mà không kiểm **type/audience**, ID token có thể bị chấp nhận sai như AT (**cross-JWT confusion**).
+An OP/AS may use the same signing key for both. If an RS only checks the signature without checking **type/audience**, an ID token can be wrongly accepted as an AT (**cross-JWT confusion**).
 
-Biện pháp:
+Countermeasures:
 
-1. Tách ID-token validator của RP và access-token validator của RS.
-2. Kiểm issuer, aud, thời gian, type/profile và các claims bắt buộc **theo từng mục đích**.
-3. JWT access token profile RFC 9068 có explicit typing như **at+jwt** theo quy tắc profile.
-4. Không coi ID token chứa custom role là token có quyền gọi API.
-5. Không chuyển AT của Payments sang Orders vì cùng issuer/sub.
-6. Khi nhiều token types dùng chung key, áp rules loại trừ nhau để chống cross-JWT confusion theo RFC 8725.
+1. Separate the RP's ID-token validator and the RS's access-token validator.
+2. Check issuer, `aud`, time, type/profile, and required claims **per purpose**.
+3. The RFC 9068 JWT access token profile includes explicit typing such as **at+jwt** per profile rules.
+4. Never treat an ID token containing a custom role as a token authorized to call APIs.
+5. Never forward a Payments AT to Orders just because they share the same issuer/`sub`.
+6. When multiple token types share a key, enforce mutually exclusive rules to prevent cross-JWT confusion per RFC 8725.
 
-Header **typ=at+jwt** không thay việc verify chữ ký, issuer và audience.
+The **`typ=at+jwt` header** does not replace verifying the signature, issuer, and audience.
 
-## 20. Crypto đúng nhưng issuance policy sai
+## 20. Valid crypto with flawed issuance policy
 
-Một AS có thể có bug:
+An AS might have a bug:
 
 ~~~text
 Client = reporting-bot
 Requested scope = payments:approve
-AS grant policy = sai, cấp nhầm toàn bộ requested scope
-Signature = hoàn toàn hợp lệ
+AS grant policy = buggy, mistakenly grants the entire requested scope
+Signature = completely valid
 ~~~
 
-Chữ ký chỉ bảo vệ **bytes mà AS đã ký**; không bảo đảm claims được cấp đúng theo quy tắc nghiệp vụ.
+The signature only protects the **bytes the AS signed**; it does not ensure the claims were granted properly under business rules.
 
-Cần phòng ở nhiều lớp:
+Defense in depth is needed across layers:
 
-- AS kiểm **client–resource–scope allowlist**, consent, grant, audience.
-- Signing service có quyền gọi hạn chế, audit và bảo vệ private key.
-- RS kiểm issuer, audience, type, exp, scope, client/principal và quyền trên tài nguyên/tenant.
-- Monitoring bất thường khi cấp quyền nhạy cảm.
-- Khi cấp sai, chặn issuance mới, revoke token/grant liên quan và đo RS enforcement.
-- Kiểm thử negative cases về over-privilege/cross-resource token forwarding.
+- AS checks **client–resource–scope allowlists**, consent, grant, and audience.
+- The signing service has restricted invocation permissions, auditing, and private-key protection.
+- RS checks issuer, audience, type, `exp`, scope, client/principal, and resource/tenant permissions.
+- Anomaly monitoring on sensitive permission issuance.
+- When mis-issued, block new issuance, revoke related tokens/grants, and measure RS enforcement.
+- Negative test coverage for over-privilege and cross-resource token forwarding.
 
-**Một MAC/chữ ký đúng không thể thay policy authorization đúng.**
+**A valid MAC/signature cannot substitute for a sound authorization policy.**
 
-## 21. Java: SHA-256 và HMAC-SHA256 đúng API
+## 21. Java: SHA-256 and HMAC-SHA256 with standard APIs
 
-Java có **MessageDigest** cho SHA-256 và **Mac** cho HMAC. Mã sau minh họa sử dụng JCA, không tự hiện thực HMAC.
+Java provides **MessageDigest** for SHA-256 and **Mac** for HMAC. The following code demonstrates using JCA rather than implementing HMAC manually.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -812,8 +812,8 @@ public final class HashAndHmacDemo {
         byte[] message =
                 "orders:read".getBytes(StandardCharsets.UTF_8);
 
-        // Demo: credential lấy từ nguồn bí mật được kiểm soát.
-        // Không hardcode khóa trong mã nguồn.
+        // Demo: credential retrieved from a controlled secret source.
+        // Never hardcode keys in source code.
         String encoded = System.getenv("EXAMPLE_HMAC_KEY_B64");
 
         if (encoded == null) {
@@ -835,30 +835,30 @@ public final class HashAndHmacDemo {
                 + verifyHmacSha256(key, message, tag)
         );
 
-        // Không log key hoặc tag của credential thật.
+        // Never log real credential keys or tags.
         java.util.Arrays.fill(key, (byte) 0);
     }
 }
 ~~~
 
-### Nhận xét bảo mật
+### Security remarks
 
-1. **MessageDigest** chỉ tính digest, không có secret key. Nó không tự xác thực issuer.
-2. **Mac** dùng HMAC-SHA256 với key bí mật. Đảm bảo key đủ entropy, được lấy từ secret manager hoặc cơ chế quản lý khóa đáng tin.
-3. **StandardCharsets.UTF_8** bảo đảm bytes đồng nhất; đừng phụ thuộc default charset.
-4. **MessageDigest.isEqual** nên được dùng thay cách tự so sánh ngây thơ theo từng byte rồi trả về ngay khi gặp khác biệt. Dù vậy, ứng dụng còn cần xử lý độ dài tag/profile đúng.
-5. Ví dụ chỉ trả tag HMAC, **không mã hóa message**.
-6. Mã tự xóa byte[] chỉ giảm thời gian sống của một bản key, không bảo đảm secret biến mất khỏi mọi bản sao JVM/OS; nên ưu tiên KMS hoặc secret manager có boundary phù hợp.
-7. Biến môi trường cũng có rủi ro bị lộ qua process dump/config; secret injection phải theo security policy.
-8. Nếu dùng HMAC để ký JWT, **không tự ghép JWS và verify trong controller**. Nên dùng thư viện JOSE/JWT có kiểm tra header, alg, issuer và claims.
+1. **MessageDigest** only computes a digest with no secret key. It does not by itself authenticate the issuer.
+2. **Mac** uses HMAC-SHA256 with a secret key. Ensure the key has sufficient entropy and is retrieved from a secret manager or trusted key-management mechanism.
+3. **StandardCharsets.UTF_8** ensures consistent bytes; never rely on the default charset.
+4. **MessageDigest.isEqual** should be used instead of naively comparing byte by byte and returning immediately on mismatch. Even so, the application still needs to handle tag length/profile properly.
+5. The example only produces an HMAC tag and **does not encrypt the message**.
+6. Zeroing out `byte[]` only reduces the lifetime of one key copy and does not guarantee the secret disappears from every JVM/OS copy; prefer a KMS or secret manager with appropriate boundaries.
+7. Environment variables also carry exposure risks via process dumps/configs; secret injection must follow security policy.
+8. When using HMAC to sign JWTs, **do not manually assemble and verify JWS in a controller**. Use a JOSE/JWT library that validates headers, `alg`, issuer, and claims.
 
-### Không dùng hash như mật khẩu verifier cho token entropy thấp
+### Do not use hashes as password verifiers for low-entropy tokens
 
-Với opaque token do CSPRNG sinh đủ mạnh, hash lookup có thể hợp lý. Với password, API phải dùng password KDF như Argon2id, không chỉ SHA-256. Với client secret không đủ entropy hoặc đã lộ, hashing không thể thay credential rotation.
+For opaque tokens generated by a strong CSPRNG, hash lookup can be reasonable. For passwords, the API must use a password KDF like Argon2id, not plain SHA-256. For client secrets lacking sufficient entropy or already leaked, hashing cannot replace credential rotation.
 
-## 22. Java: ký và xác minh RSA-PSS
+## 22. Java: RSA-PSS signing and verification
 
-**RSASSA-PSS** là chữ ký bất đối xứng; Java JCA cung cấp **Signature**. Ví dụ dưới đây sinh key **chỉ trong bộ nhớ để học**, ký một message và verify bằng public key.
+**RSASSA-PSS** is an asymmetric signature scheme; Java JCA provides **Signature**. The example below generates an **in-memory key strictly for learning**, signs a message, and verifies with the public key.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -882,8 +882,8 @@ public final class RsaPssDemo {
                 "example-signed-message".getBytes(
                         StandardCharsets.UTF_8);
 
-        // Tham số phù hợp ý tưởng PS256 theo JOSE:
-        // SHA-256, MGF1(SHA-256), salt length 32 bytes.
+        // Parameters aligned with JOSE PS256 design:
+        // SHA-256, MGF1(SHA-256), 32-byte salt length.
         PSSParameterSpec pss = new PSSParameterSpec(
                 "SHA-256",
                 "MGF1",
@@ -914,28 +914,28 @@ public final class RsaPssDemo {
 }
 ~~~
 
-### Vì sao đây chưa phải code tạo PS256 JWT?
+### Why is this not yet PS256 JWT generation code?
 
-- **Message** ở ví dụ là chuỗi tự định nghĩa, chưa phải **JWS signing input**.
-- Chưa tạo protected header, payload, Base64URL compact serialization, kid hoặc JWKS.
-- Chưa có issuer/audience/exp/scope và access-token profile.
-- Sinh private key mỗi lần chạy **không phù hợp production**; signing key phải có lifecycle, security boundary, backup/rotation và audit đúng.
-- RSA-PSS có những tham số bắt buộc theo JWA; ở trên chỉ minh họa đúng nhóm tham số SHA-256/MGF1-SHA256/saltLen 32 cho PS256. Dùng thư viện JOSE kiểm protocol, không tự đoán.
-- Provider/JDK có thể có yêu cầu API khác nhau về init/setParameter; luôn kiểm thử trên runtime thực tế.
+- The **message** in the example is an arbitrary string, not a **JWS signing input**.
+- It does not construct a protected header, payload, Base64URL compact serialization, `kid`, or JWKS.
+- It lacks issuer/audience/`exp`/scope and an access-token profile.
+- Generating a private key on every run is **unsuitable for production**; signing keys must have a proper lifecycle, security boundary, backup/rotation, and auditing.
+- RSA-PSS has mandatory parameters per JWA; the snippet only illustrates the SHA-256/MGF1-SHA256/saltLen 32 parameter set for PS256. Use a JOSE library to handle protocol checks rather than guessing.
+- Providers/JDKs may have different API requirements for `init`/`setParameter`; always test on the target runtime.
 
-### ES256 không phải RSA-PSS
+### ES256 is not RSA-PSS
 
-ES256 dùng ECDSA P-256. JWS representation của ECDSA signature là dạng fixed-width **R || S**, trong khi một số API JCA dùng ASN.1 DER cho chữ ký ECDSA.
+ES256 uses ECDSA P-256. The JWS representation of an ECDSA signature is fixed-width **R || S**, whereas some JCA APIs use ASN.1 DER for ECDSA signatures.
 
-**Không copy trực tiếp ECDSA DER signature vào compact JWS** mà không chuyển đúng định dạng theo JWA. Tốt hơn là dùng thư viện JOSE có hỗ trợ thuật toán được chọn thay vì tự triển khai chuyển đổi.
+**Never copy an ECDSA DER signature directly into a compact JWS** without converting properly per JWA. It is better to use a JOSE library supporting the chosen algorithm rather than writing conversion logic manually.
 
-### Chữ ký số khác TLS client authentication
+### Digital signatures differ from TLS client authentication
 
-Chữ ký của AS trên JWT không tự chứng minh client đang kết nối có private key hay certificate liên quan. Với DPoP/mTLS-bound tokens, RS phải kiểm thêm proof/certificate của HTTP request theo token binding.
+The AS's signature on a JWT does not prove the connecting client holds an associated private key or certificate. For DPoP/mTLS-bound tokens, the RS must additionally verify the HTTP request's proof/certificate against the token binding.
 
-## 23. Spring Security: JWT decoder với issuer/audience/algorithm policy
+## 23. Spring Security: JWT decoder with issuer/audience/algorithm policy
 
-Ví dụ cấu hình Resource Server cho một issuer và **RS256**. Đây là minh họa về nơi gắn validator, cần điều chỉnh theo Spring Security version và profile đang triển khai.
+Example Resource Server configuration for a single issuer and **RS256**. This illustrates where to attach validators and must be adapted to your Spring Security version and deployed profile.
 
 ~~~java
 import java.util.List;
@@ -995,7 +995,7 @@ public class OrdersJwtValidationConfig {
                     ? (String) jwt.getHeaders().get("typ")
                     : null;
 
-            // RFC 9068 explicit typing theo profile.
+            // RFC 9068 explicit typing per profile.
             if ("at+jwt".equals(typ)
                     || "application/at+jwt".equals(typ)) {
                 return OAuth2TokenValidatorResult.success();
@@ -1023,277 +1023,277 @@ public class OrdersJwtValidationConfig {
 }
 ~~~
 
-### Những giới hạn của ví dụ
+### Limitations of the example
 
-- **Không phải một cấu hình production hoàn chỉnh**: cần cấu hình SecurityFilterChain, routes/methods, authorities/scopes và business permission.
-- **Issuer/JWKS URI** là giá trị tin cậy từ cấu hình, không lấy từ JWT header jku hoặc user request.
-- **RS256** là allowlist minh họa. Với PS256/ES256/EdDSA phải dùng API thư viện hỗ trợ đúng profile/algorithms và key type.
-- **audience contains** phù hợp một số profiles; nếu RS yêu cầu **single audience**, phải từ chối multi-aud ngoài policy.
-- **typ** có thể được JOSE library/decoder diễn giải hoặc xử lý nội bộ khác nhau tùy phiên bản Spring; cần kiểm supported API, behavior thật và profile RFC 9068, không giả định dòng kiểm string ở ví dụ đủ cho mọi môi trường.
-- Các yêu cầu khác của **JWT AT profile RFC 9068** còn cần được kiểm; typ alone không đủ. Phải phân biệt client_credentials và user grant theo subject/client/policy.
-- **exp, nbf, issuer validators** được gắn theo thư viện, nhưng cần xác nhận actual behavior và allowed clock skew/version.
-- Quyền **orders:read** và tenant/ownership phải được kiểm ở RS; signing key không nói gì về business permission.
-- Với token bị revoke trước exp, cần state lookup/denylist/introspection theo thiết kế; signature validation offline không tự biết revoke.
-- Không bật fallback decoder cho alg=none, HS256 hoặc issuer khác khi RS256 validation thất bại.
+- **Not a complete production configuration**: you also need `SecurityFilterChain`, routes/methods, authorities/scopes, and business permissions.
+- **Issuer/JWKS URI** are trusted values from configuration, not taken from the JWT header `jku` or user request.
+- **RS256** is an illustrative allowlist. For PS256/ES256/EdDSA, use library APIs supporting the exact profile/algorithms and key type.
+- **Audience `contains`** fits some profiles; if the RS requires a **single audience**, reject multi-`aud` tokens outside policy.
+- **`typ`** may be interpreted or handled internally differently by JOSE libraries/decoders depending on the Spring version; verify supported APIs, actual behavior, and RFC 9068 profile rather than assuming the example's string check suffices for every environment.
+- Other **RFC 9068 JWT AT profile** requirements still need checking; `typ` alone is not enough. You must distinguish `client_credentials` from user grants via subject/client/policy.
+- **`exp`, `nbf`, and issuer validators** are wired via the library, but verify actual behavior and allowed clock skew/version.
+- **`orders:read` permissions** and tenant/ownership must be enforced at the RS; the signing key says nothing about business permissions.
+- For tokens revoked before `exp`, you need state lookup/denylist/introspection by design; offline signature validation does not automatically know about revocation.
+- Never enable a fallback decoder for `alg=none`, HS256, or another issuer when RS256 validation fails.
 
-### Tại sao không dựa hoàn toàn vào JWT header?
+### Why not rely entirely on the JWT header?
 
-Header typ/alg/kid là **dữ liệu nằm trong token cần được kiểm mật mã**. Thư viện được cấu hình với issuer/keys/algorithms tin cậy phải xử lý header theo policy, không để token tự quyết định trust anchor.
+Headers like `typ`/`alg`/`kid` are **data inside the token that must be cryptographically verified**. The library configured with trusted issuers/keys/algorithms must process headers per policy rather than letting the token dictate the trust anchor.
 
-### So sánh HMAC và RSA verifier trong Java
+### Comparing HMAC and RSA verifiers in Java
 
-- **HMAC**: bên verify có secret dùng để tạo MAC; không cấp secret bừa bãi cho mọi service.
-- **RSA/ECDSA/EdDSA**: bên verify có public key; chỉ signing service có private key.
-- **JWT signing**: tạo signature cho JWS signing input, không phải chỉ ký một chuỗi user role tự định nghĩa.
-- **JWT authorization**: sau verify còn kiểm issuer, audience, type, exp, scope và permission.
+- **HMAC**: the verifier holds a secret that can also create MACs; do not distribute the secret indiscriminately to every service.
+- **RSA/ECDSA/EdDSA**: the verifier holds the public key; only the signing service holds the private key.
+- **JWT signing**: produces a signature over the JWS signing input, not just signing an arbitrary user-role string.
+- **JWT authorization**: after verification, still check issuer, audience, type, `exp`, scope, and permissions.
 
-**Cấu hình thư viện đúng thường quan trọng hơn việc tự viết thêm một hàm RSA.verify() trong controller.**
+**Configuring the library properly usually matters far more than writing an extra `RSA.verify()` method in a controller.**
 
-## 24. Những nhầm lẫn mật mã dẫn đến lỗ hổng token
+## 24. Cryptographic misconceptions leading to token vulnerabilities
 
-| Sai lầm | Vì sao sai? | Cách làm đúng |
+| Misconception | Why is it wrong? | Right approach |
 | --- | --- | --- |
-| **SHA-256(payload) được coi là chữ ký** | Attacker có thể tính digest cho payload mới. | Dùng JWS HMAC hoặc chữ ký số với key tin cậy. |
-| **Base64URL là mã hóa** | Encoding không bảo vệ confidentiality hay integrity. | JWS cho integrity; JWE/TLS/AEAD cho confidentiality theo đúng lớp. |
-| **Hash token entropy thấp** | Dễ offline brute-force bằng dictionary. | Token CSPRNG entropy cao; password dùng KDF với salt/cost. |
-| **SHA256(secret + message) là HMAC** | Cấu trúc tự chế có thể lỗi/length-extension/ambiguity. | Dùng HMAC chuẩn qua thư viện. |
-| **RS có HS256 secret vẫn không thể ký** | Verifier HMAC giữ secret có thể tự sinh tag. | Phân tách trust, cân nhắc asymmetric signatures. |
-| **RS256 và PS256 là một** | RSA signature schemes khác padding/parameters. | Allowlist và verify đúng algorithm. |
-| **ES256 signature DER luôn là JWS signature** | JOSE dùng dạng r||s cố định. | Dùng JOSE library xử lý chuyển đổi. |
-| **Chỉ đọc JWT claims không verify** | Payload có thể tự sửa. | Verify JOSE signature/alg/key trước khi tin. |
-| **Dùng alg header làm policy** | Header trước verify do attacker điều khiển. | Allowlist alg theo issuer/profile. |
-| **Chấp nhận alg=none** | Không có chứng thực mật mã cho JWT yêu cầu signed. | Từ chối theo access-token profile. |
-| **Lấy public key từ jku bất kỳ** | Attacker tự cung cấp khóa để verify token tự ký. | Trusted issuer-specific JWKS. |
-| **Tin kid là nguồn gốc khóa** | kid chỉ là hint/ID, có thể trùng giữa issuer. | Ràng issuer, key type, use và alg. |
-| **JWT signature đúng nghĩa API được phép** | Token có thể sai aud/scope/time/type/tenant. | Cryptographic + semantic + business validation. |
-| **Dùng ID token như access token** | ID token dành cho RP; audience/mục đích khác. | RS chỉ nhận AT đúng profile/aud. |
-| **Một AS ký mọi thứ nên dùng một validator** | Dễ cross-JWT confusion. | Validators riêng theo token purpose. |
-| **Chữ ký bảo vệ khỏi replay** | Attacker có thể trình nguyên Bearer token. | TTL, audience, TLS, sender-constraining và revocation. |
-| **Rotate key là RS ngừng tin key cũ ngay** | JWKS key có thể được cache. | Đo propagation, emergency trust removal khi compromise. |
-| **Denylist jti đã biết giải quyết signing key leak** | Attacker tạo JWT giả với jti mới. | Loại trust với private key bị xâm phạm. |
-| **HMAC compare bằng string == / so byte sớm** | Có thể tạo timing/encoding ambiguity. | Kiểm length/profile và constant-time compare của thư viện. |
-| **JWS giữ bí mật sub/email** | Payload thường có thể decode. | Hạn chế claims, dùng JWE/other confidentiality controls khi cần. |
-| **Client secret trong JWT payload vẫn an toàn vì token ký** | Signature không mã hóa secret. | Không cho credential vào token payload. |
-| **KMS bảo vệ khóa nên AS không thể phát sai quyền** | KMS có thể ký payload do AS bị compromise yêu cầu. | Issuance policy, ACL, approval và monitoring. |
+| **`SHA-256(payload)` counts as a signature** | An attacker can compute the digest for a modified payload. | Use JWS HMAC or digital signature with a trusted key. |
+| **Base64URL is encryption** | Encoding protects neither confidentiality nor integrity. | JWS for integrity; JWE/TLS/AEAD for confidentiality at the proper layer. |
+| **Hashing low-entropy tokens** | Vulnerable to offline dictionary brute-force. | High-entropy CSPRNG tokens; passwords use KDF with salt/cost. |
+| **`SHA256(secret + message)` is HMAC** | Homemade constructs suffer from flaws/length-extension/ambiguity. | Use standard HMAC via a library. |
+| **An RS holding an HS256 secret cannot sign** | An HMAC verifier holding the secret can generate tags. | Separate trust; consider asymmetric signatures. |
+| **RS256 and PS256 are the same** | RSA signature schemes differ in padding/parameters. | Allowlist and verify the exact algorithm. |
+| **A DER ECDSA signature is always a JWS ES256 signature** | JOSE uses fixed-width `r\|\|s`. | Let a JOSE library handle conversion. |
+| **Just read JWT claims without verifying** | Payload can be forged/modified. | Verify JOSE signature/`alg`/key before trusting. |
+| **Use `alg` header as policy** | Header before verification is attacker-controlled. | Allowlist `alg` by issuer/profile. |
+| **Accept `alg=none`** | No cryptographic authentication for JWTs requiring signatures. | Reject per access-token profile. |
+| **Fetch public key from arbitrary `jku`** | Attacker supplies their own key to verify self-signed tokens. | Trusted issuer-specific JWKS. |
+| **Trust `kid` as the key's origin** | `kid` is just a hint/ID and can collide across issuers. | Bind issuer, key type, use, and `alg`. |
+| **Valid JWT signature means API access is allowed** | Token may have wrong `aud`/scope/time/type/tenant. | Cryptographic + semantic + business validation. |
+| **Use an ID token as an access token** | ID token is for the RP; audience/purpose differs. | RS accepts only AT matching profile/`aud`. |
+| **One AS signs everything so use one validator** | Risks cross-JWT confusion. | Separate validators per token purpose. |
+| **Signatures prevent replay** | Attacker can present the exact Bearer token. | TTL, audience, TLS, sender-constraining, and revocation. |
+| **Rotating keys immediately stops RS from trusting old keys** | JWKS keys may be cached. | Measure propagation; emergency trust removal on compromise. |
+| **Denylisting known `jti`s solves a signing key leak** | Attacker mints forged JWTs with new `jti`s. | Remove trust in the compromised private key. |
+| **Comparing HMAC with string `==` / early byte exit** | May introduce timing/encoding ambiguity. | Validate length/profile and use library constant-time compare. |
+| **JWS keeps `sub`/`email` secret** | Payload is normally decodable. | Minimize claims; use JWE/other confidentiality controls when needed. |
+| **A client secret in JWT payload is safe because it is signed** | Signature does not encrypt the secret. | Never put credentials in token payloads. |
+| **KMS protects the key so the AS cannot issue wrong permissions** | KMS will sign payloads requested by a compromised AS. | Issuance policy, ACLs, approvals, and monitoring. |
 
-### Một lỗi đặc biệt: hash để tạo “signed JWT” tự chế
+### A specific pitfall: hashing to make a homemade "signed JWT"
 
-Sai:
+Wrong:
 
 ~~~text
 header.payload.SHA256(header + "." + payload)
 ~~~
 
-Không có secret hoặc private key, attacker có thể tạo header/payload mới rồi tính lại hash. Không dùng dạng này làm token authentication.
+Without a secret or private key, an attacker can craft a new header/payload and recompute the hash. Never use this pattern for token authentication.
 
-### Một lỗi đặc biệt: so sánh HMAC tag bằng chuỗi văn bản
+### A specific pitfall: comparing HMAC tags as text strings
 
-Tag là **bytes**. Nếu bên tạo dùng Base64URL nhưng verifier giải mã Base64 thường, hoặc có padding/normalization khác profile, có thể lỗi logic hoặc chấp nhận biểu diễn không chuẩn.
+A tag is **bytes**. If the producer uses Base64URL while the verifier decodes standard Base64, or if padding/normalization differs from the profile, logic errors or acceptance of non-canonical representations can occur.
 
-Nên:
+You should:
 
-1. Parse token/tag strict theo encoding.
-2. Kiểm độ dài tag và thuật toán mong đợi.
-3. Tính expected tag bằng thư viện HMAC chuẩn.
-4. Dùng primitive so sánh phù hợp nhằm giảm timing leaks.
-5. Fail closed với malformed encoding hoặc tag sai.
+1. Parse the token/tag strictly per the encoding.
+2. Check expected tag length and algorithm.
+3. Compute the expected tag with a standard HMAC library.
+4. Use an appropriate comparison primitive to reduce timing leaks.
+5. Fail closed on malformed encoding or mismatched tags.
 
-Không tự viết vòng lặp trả false ở byte đầu tiên khác rồi coi là constant time.
+Do not write your own loop returning `false` on the first differing byte and consider it constant-time.
 
-## 25. Tình huống tổng hợp trong hệ thống OAuth
+## 25. Integrated scenarios in OAuth systems
 
-### Case A — Orders API và Payments API cùng verify JWT
+### Case A — Orders API and Payments API both verify JWTs
 
-**Bối cảnh:**
+**Context:**
 
 ~~~text
 AS:
-    phát AT cho Orders và Payments bằng private RSA key
+    issues ATs for Orders and Payments using a private RSA key
 
 Orders:
-    giữ public key
+    holds public key
     aud = orders-api
 
 Payments:
-    giữ public key
+    holds public key
     aud = payments-api
 ~~~
 
-Attacker đánh cắp AT có aud=Orders rồi gửi sang Payments.
+An attacker steals an AT with `aud=Orders` and sends it to Payments.
 
-**Kết quả đúng:** Payments có thể verify chữ ký thành công nhưng **phải từ chối** vì aud sai. Việc dùng RSA không thay audience restriction.
+**Correct outcome:** Payments may verify the signature successfully, **but must reject it** because `aud` is wrong. Using RSA does not replace audience restriction.
 
-**Bài học:** chữ ký chứng minh AS phát claims; RS phải xét intended recipient và quyền API.
+**Lesson:** The signature proves the AS issued the claims; the RS must enforce intended recipient and API permissions.
 
-### Case B — HS256 secret dùng chung giữa ba service
+### Case B — HS256 secret shared across three services
 
-AS, Orders và Payments cùng giữ HMAC secret K. Orders bị compromise và K xuất hiện trong log memory dump.
+AS, Orders, and Payments all hold the HMAC secret K. Orders is compromised and K appears in a memory dump log.
 
-**Rủi ro:** attacker có K và có thể tạo tag HMAC cho token mới, không chỉ đọc token cũ. Tác động có thể lan sang Payments nếu cùng tin K.
+**Risk:** The attacker has K and can create HMAC tags for new tokens, not just read old ones. Impact can spread to Payments because it also trusts K.
 
 **Containment:**
 
-1. Disable/rotate K theo incident playbook.
-2. Phân phối secret mới an toàn, đo trạng thái các RS đã ngừng tin K cũ.
-3. Kiểm JWT giả được dùng, scope/audience và dữ liệu bị tác động.
-4. Xem xét tách trust domains hoặc chuyển sang asymmetric signing để RS chỉ có public verification keys.
-5. Khắc phục nguồn lộ K và tăng controls về memory/log/secret retrieval.
+1. Disable/rotate K per incident playbook.
+2. Securely distribute the new secret and measure when RSs stop trusting old K.
+3. Audit forged JWTs used, scopes/audiences, and affected data.
+4. Consider isolating trust domains or migrating to asymmetric signing so RSs only hold public verification keys.
+5. Remediate the source of K leakage and harden memory/log/secret retrieval controls.
 
-**Không khẳng định đã xử lý xong** chỉ vì đổi secret ở AS mà các RS vẫn dùng secret cũ trong cache/config.
+**Do not declare the incident resolved** just because the AS changed the secret while RSs still use the old secret from cache/config.
 
-### Case C — Token giả có alg=HS256 trong một RS kỳ vọng RS256
+### Case C — Forged token with alg=HS256 sent to an RS expecting RS256
 
-Attacker biết public RSA key của issuer và tạo JWT HS256 dùng key bytes đó như HMAC secret.
+An attacker knows the issuer's public RSA key and constructs an HS256 JWT using those key bytes as the HMAC secret.
 
-**Kết quả đúng:** Verifier đã được cấu hình RS256 và RSA public key **từ chối alg=HS256 ngay theo algorithm policy**. Không chuyển sang HMAC verifier.
+**Correct outcome:** The verifier configured for RS256 and an RSA public key **rejects `alg=HS256` immediately per algorithm policy**. It does not switch to an HMAC verifier.
 
-**Negative test:** header alg=HS256 với signature HMAC đúng theo public-key bytes vẫn không được RS chấp nhận.
+**Negative test:** An `alg=HS256` header with a mathematically valid HMAC signature under the public-key bytes is still rejected by the RS.
 
-### Case D — Signing key bị lộ nhưng JWT cũ chưa hết hạn
+### Case D — Signing key leaked while old JWTs have not expired
 
-Một backup chứa signing private key K-old bị công khai. AS đã rotate sang K-new nhưng RS vẫn cache K-old trong JWKS.
+A backup containing the signing private key K-old becomes public. The AS rotates to K-new, but RSs still cache K-old in JWKS.
 
-**Rủi ro:** attacker ký JWT giả với K-old. Các RS còn tin K-old có thể nhận token giả, kể cả khi AS không phát token đó.
+**Risk:** The attacker signs forged JWTs with K-old. RSs still trusting K-old may accept forged tokens, even though the AS never issued them.
 
-**Containment:** emergency remove K-old trust ở các RS, kiểm cache/edge/replicas, đánh giá token hợp pháp cùng key bị ảnh hưởng, đo SLO và audit bất thường.
+**Containment:** Emergency-remove trust in K-old across RSs, check caches/edges/replicas, assess legitimate tokens under the affected key, measure SLOs, and audit anomalies.
 
-### Case E — Claims được ký hợp lệ nhưng quyền sai
+### Case E — Validly signed claims with wrong permissions
 
-AS cấp nhầm scope payments:approve cho reporting-bot vì một policy bug. JWT được ký đúng PS256.
+The AS mistakenly grants `scope=payments:approve` to `reporting-bot` due to a policy bug. The JWT is properly signed with PS256.
 
-**Kết quả đúng về kiến trúc:**
+**Correct architectural outcome:**
 
-- AS sửa allowlist để không phát token mới sai.
-- Revoke token/grant bị ảnh hưởng theo policy.
-- Payments API kiểm **client/principal permission**, không chỉ scope/signature.
-- Điều tra hành động đã thực hiện trước containment.
+- The AS fixes the allowlist to stop issuing improper new tokens.
+- Revoke affected tokens/grants per policy.
+- The Payments API enforces **client/principal permissions**, not only scope/signature.
+- Investigate actions taken prior to containment.
 
-**Chữ ký số không sửa sai policy**.
+**Digital signatures do not fix flawed policy.**
 
-### Case F — DPoP access token bị sao chép
+### Case F — DPoP access token copied
 
-Attacker sao chép một access token được ràng với public key DPoP nhưng không sở hữu private key tương ứng.
+An attacker copies an access token bound to a DPoP public key but does not possess the corresponding private key.
 
-**Kết quả mong đợi:** RS xác minh token của AS nhưng **từ chối request không có DPoP proof hợp lệ** hoặc proof không khớp key/method/URI/time/replay constraints.
+**Expected outcome:** The RS verifies the AS token but **rejects requests lacking a valid DPoP proof** or when the proof fails key/method/URI/time/replay constraints.
 
-Nếu client runtime bị chiếm, attacker có thể vẫn yêu cầu client hợp pháp ký proof; cần kết hợp bảo vệ client, scope hạn chế và monitoring.
+If the client runtime itself is compromised, the attacker may still ask the legitimate client to sign proofs; combine client protection, limited scopes, and monitoring.
 
-## 26. Negative tests cho hash, HMAC và digital signature
+## 26. Negative tests for hashes, HMACs, and digital signatures
 
-Các test sau dùng **test keys và tokens giả trong môi trường được phép**, không cần truy cập signing secret production.
+The following tests use **test keys and synthetic tokens in an authorized environment**, without needing access to production signing secrets.
 
-| Test | Đầu vào/tình huống | Kết quả mong đợi |
+| Test | Input/scenario | Expected result |
 | --- | --- | --- |
-| **SHA-256 deterministic** | Cùng bytes đầu vào. | Cùng digest. |
-| **Hash khác bytes** | Thay một byte input. | Digest khác trong ca kiểm cụ thể. |
-| **Hash-only giả chữ ký** | Attacker sửa payload và tự tính lại SHA-256. | RS từ chối vì không có MAC/signature hợp lệ. |
-| **Hash vs encryption** | Cố decode digest để lấy plaintext. | Không tồn tại decrypt tương ứng. |
-| **Mật khẩu SHA-256 thuần** | Password storage chỉ SHA256(password). | Security review từ chối; dùng password KDF. |
-| **Opaque token yếu** | Token là chuỗi dễ đoán. | Phát hiện thiếu entropy; yêu cầu CSPRNG. |
-| **HMAC đúng secret** | Message và tag hợp lệ. | Verify thành công. |
-| **HMAC sai secret** | Cùng message, key khác. | Verify fail. |
-| **HMAC message bị sửa** | Thay scope, giữ tag cũ. | Verify fail. |
-| **HMAC tag bị sửa** | Flip bit trong tag. | Verify fail. |
-| **HMAC tag bị cắt ngắn** | Tag ngắn hơn profile cho phép. | Fail strict policy. |
-| **HMAC encoding mơ hồ** | Base64URL malformed/extra bytes. | Parser/verifier từ chối. |
-| **Timing-sensitive compare** | So sánh tag bằng code return-early. | Test/review phát hiện và sửa theo primitive an toàn. |
-| **HMAC secret dễ đoán** | Secret là password nhỏ. | Phát hiện khóa yếu, không triển khai. |
-| **HMAC secret lộ ở RS** | Attacker có secret chung. | Incident response rotate và đánh giá forging scope. |
-| **RSA signature hợp lệ** | Đúng key/message/alg. | Verify thành công. |
-| **RSA payload sửa** | Thay bytes sau khi ký. | Verify fail. |
-| **RSA signature giả** | Ký bằng private key của attacker. | RS từ chối theo trusted public key. |
-| **Public key issuer khác** | Token ký bởi issuer B gửi RS tin issuer A. | Từ chối. |
-| **RS256 token ở PS256-only RS** | Header/alg RS256. | Từ chối theo allowlist. |
-| **PS256 tham số sai** | PSS salt/hash/MGF parameters lệch. | Verify fail. |
-| **ECDSA signature sai encoding** | JWS signature bị đưa dưới dạng DER không đúng profile. | Từ chối. |
-| **ECDSA wrong curve** | EC key/curve ngoài allowed profile. | Từ chối. |
-| **alg=none** | JWT không chữ ký. | RS từ chối. |
-| **HS/RS confusion** | HS256 tag dùng RSA public key bytes. | RS256 verifier từ chối. |
-| **Unknown alg** | Header đề xuất thuật toán không hỗ trợ. | Từ chối, không fallback. |
-| **Unknown kid** | kid không tồn tại trong trusted JWKS. | Từ chối/refresh theo policy an toàn. |
-| **kid thuộc issuer khác** | Hai issuer dùng cùng key ID. | Không dùng key sai issuer. |
-| **kid injection** | Path traversal/SQL fragment trong kid. | Không đọc file hoặc chạy query nguy hiểm. |
-| **Untrusted jku** | Token trỏ JWKS attacker. | RS không fetch/tin URL này. |
-| **Embedded jwk attacker** | Token mang public key tự khai. | Không coi là issuer trust anchor. |
-| **Key use sai** | JWK không dành cho signing/alg phù hợp. | Từ chối theo profile. |
-| **JWKS cache key compromised** | K-old đã bị loại nhưng RS vẫn cache. | Phát hiện/chặn, không báo containment sớm. |
-| **JWT payload đúng nhưng chữ ký sai** | Claims hợp lệ, signature invalid. | Từ chối. |
-| **JWT signature đúng nhưng iss sai** | Issuer khác trust config. | Từ chối. |
-| **JWT signature đúng nhưng aud sai** | Payments AT gửi Orders. | Từ chối. |
-| **JWT signature đúng nhưng exp qua** | Token hết hạn. | Từ chối. |
-| **JWT signature đúng nhưng nbf tương lai** | Token chưa có hiệu lực. | Từ chối. |
-| **JWT đúng nhưng scope thiếu** | AT chỉ read gọi approve. | Từ chối authorization. |
-| **ID token làm AT** | ID token đúng chữ ký đưa tới RS. | Từ chối type/audience. |
-| **Wrong typ** | JWT không mang profile được RS chấp nhận. | Từ chối. |
-| **Token bị revoke** | JWT còn hạn nhưng jti/grant bị revoked theo policy. | RS chặn theo SLA. |
-| **Bearer replay** | Gửi lại nguyên token còn hạn. | Cho thấy signature alone không chống replay; áp chính sách sender/replay tương ứng. |
-| **DPoP proof không có** | AT ràng DPoP nhưng request thiếu proof. | Từ chối. |
-| **DPoP key khác** | Proof ký bằng key không khớp token binding. | Từ chối. |
-| **DPoP replay** | Reuse proof jti/time theo chính sách. | Từ chối. |
-| **JWE parse sai** | JWE bị coi là JWS signed AT. | Từ chối hoặc xử lý đúng profile. |
-| **Token lộ qua log** | Logging ghi raw Authorization header. | Test phát hiện leakage, redaction bắt buộc. |
-| **Signing key leak** | Token giả ký K-old sau rotation. | Tất cả RS đã rút trust K-old phải từ chối. |
-| **AS overgrant** | JWT ký hợp lệ nhưng scope vượt policy. | Kiểm issuer/AS issuance và RS permission; không chỉ signature. |
-| **Cross-tenant** | AT đúng chữ ký/scope nhưng tài nguyên tenant khác. | RS từ chối. |
+| **SHA-256 deterministic** | Same input bytes. | Same digest. |
+| **Hash different bytes** | Change one input byte. | Different digest in the test case. |
+| **Hash-only forged signature** | Attacker modifies payload and recomputes SHA-256. | RS rejects due to lack of valid MAC/signature. |
+| **Hash vs encryption** | Attempt to decode digest to recover plaintext. | No corresponding decrypt operation exists. |
+| **Plain SHA-256 password** | Password storage using only `SHA256(password)`. | Security review rejects; require password KDF. |
+| **Weak opaque token** | Token is a guessable string. | Detected as lacking entropy; require CSPRNG. |
+| **HMAC correct secret** | Valid message and tag. | Verification succeeds. |
+| **HMAC wrong secret** | Same message, different key. | Verification fails. |
+| **HMAC modified message** | Change scope, keep old tag. | Verification fails. |
+| **HMAC modified tag** | Flip a bit in tag. | Verification fails. |
+| **HMAC truncated tag** | Tag shorter than profile permits. | Fails strict policy. |
+| **HMAC ambiguous encoding** | Malformed Base64URL/extra bytes. | Parser/verifier rejects. |
+| **Timing-sensitive compare** | Tag compared using early-return code. | Test/review detects and replaces with safe primitive. |
+| **Guessable HMAC secret** | Secret is a short password. | Weak key detected; blocked from deployment. |
+| **HMAC secret leaked at RS** | Attacker obtains shared secret. | Incident response rotates and evaluates forgery scope. |
+| **Valid RSA signature** | Matching key/message/`alg`. | Verification succeeds. |
+| **Modified RSA payload** | Change bytes after signing. | Verification fails. |
+| **Forged RSA signature** | Signed with attacker's private key. | RS rejects against trusted public key. |
+| **Different issuer public key** | Token signed by issuer B sent to RS trusting issuer A. | Rejected. |
+| **RS256 token on PS256-only RS** | Header/`alg` is RS256. | Rejected per allowlist. |
+| **PS256 wrong parameters** | Mismatched PSS salt/hash/MGF parameters. | Verification fails. |
+| **ECDSA wrong signature encoding** | JWS signature supplied as DER outside profile. | Rejected. |
+| **ECDSA wrong curve** | EC key/curve outside allowed profile. | Rejected. |
+| **alg=none** | Unsigned JWT. | RS rejects. |
+| **HS/RS confusion** | HS256 tag using RSA public key bytes. | RS256 verifier rejects. |
+| **Unknown alg** | Header proposes unsupported algorithm. | Rejected, no fallback. |
+| **Unknown kid** | `kid` absent from trusted JWKS. | Rejected/refreshed under safe policy. |
+| **kid from another issuer** | Two issuers share the same key ID. | Does not use wrong issuer's key. |
+| **kid injection** | Path traversal/SQL fragment in `kid`. | Does not read files or execute dangerous queries. |
+| **Untrusted jku** | Token points to attacker JWKS. | RS neither fetches nor trusts that URL. |
+| **Attacker embedded jwk** | Token carries self-asserted public key. | Not treated as an issuer trust anchor. |
+| **Wrong key use** | JWK not designated for appropriate signing/`alg`. | Rejected per profile. |
+| **Cached compromised JWKS key** | K-old removed but RS still caches it. | Detected/blocked; do not report early containment. |
+| **Valid JWT payload, invalid signature** | Valid claims, invalid signature. | Rejected. |
+| **Valid JWT signature, wrong iss** | Issuer differs from trust config. | Rejected. |
+| **Valid JWT signature, wrong aud** | Payments AT sent to Orders. | Rejected. |
+| **Valid JWT signature, expired exp** | Token expired. | Rejected. |
+| **Valid JWT signature, future nbf** | Token not yet valid. | Rejected. |
+| **Valid JWT, insufficient scope** | Read-only AT calls approve. | Authorization denied. |
+| **ID token as AT** | Validly signed ID token sent to RS. | Rejected on type/audience. |
+| **Wrong typ** | JWT lacks RS-accepted profile. | Rejected. |
+| **Revoked token** | Unexpired JWT but `jti`/grant revoked per policy. | RS blocks within SLA. |
+| **Bearer replay** | Exact unexpired token resent. | Demonstrates signature alone does not prevent replay; apply sender/replay policy. |
+| **Missing DPoP proof** | DPoP-bound AT request lacks proof. | Rejected. |
+| **Wrong DPoP key** | Proof signed by key not matching token binding. | Rejected. |
+| **DPoP replay** | Proof `jti`/time reused per policy. | Rejected. |
+| **Wrong JWE parsing** | JWE treated as signed JWS AT. | Rejected or handled per profile. |
+| **Token leaked in logs** | Logging records raw Authorization header. | Leakage test detects; redaction mandatory. |
+| **Signing key leak** | Forged token signed with K-old after rotation. | All RSs with K-old distrusted must reject. |
+| **AS overgrant** | Validly signed JWT with excessive scope. | Verify issuer/AS issuance and RS permissions; not just signature. |
+| **Cross-tenant** | Valid signature/scope AT accessing another tenant's resource. | RS rejects. |
 
-### Ma trận năm phép kiểm bắt buộc
+### Five-check mandatory matrix
 
 ~~~text
-1. Payload sửa + chữ ký cũ -> DENY cryptographic verification.
-2. alg HS256 trong RS256-only verifier -> DENY algorithm policy.
-3. Signature đúng nhưng aud sai -> DENY recipient validation.
-4. Signature đúng nhưng scope/permission thiếu -> DENY authorization.
-5. Bearer token bị copy -> đánh giá replay risk, sender binding và revocation.
+1. Modified payload + old signature -> DENY cryptographic verification.
+2. alg HS256 in RS256-only verifier -> DENY algorithm policy.
+3. Valid signature but wrong aud -> DENY recipient validation.
+4. Valid signature but missing scope/permission -> DENY authorization.
+5. Copied Bearer token -> assess replay risk, sender binding, and revocation.
 ~~~
 
-## 27. Checklist thiết kế và triển khai
+## 27. Design and implementation checklist
 
-1. **Mục đích:** Đã phân biệt hash, MAC và digital signature trong kiến trúc?
-2. **Hash:** Có dùng SHA-256 hoặc primitive được policy chấp nhận, không coi hash là authentication?
-3. **Password:** Không lưu password bằng SHA-256 thuần; dùng password KDF đúng chuẩn?
-4. **Opaque token:** Token được sinh bằng CSPRNG đủ entropy; lookup digest/HMAC được thiết kế an toàn?
-5. **Hash logs:** Không log raw tokens; fingerprint nếu cần có privacy/retention policy?
-6. **MAC:** Có dùng HMAC chuẩn thay vì SHA256(secret+message)?
-7. **HMAC keys:** Secret đủ mạnh, không hardcode, được quản lý bằng secret manager/KMS?
-8. **Key separation:** Khóa JWT, webhook và logging fingerprint không bị dùng chéo mục đích?
-9. **HS256 trust:** Chỉ các bên thực sự được phép có signing power mới nhận secret?
-10. **Asymmetric:** RS chỉ có public key; private key được giữ tại signing authority?
-11. **Algorithm:** Có allowlist alg rõ ràng theo issuer/profile, không tự tin header?
-12. **Key type:** HMAC secret không bị dùng như RSA verification key và ngược lại?
-13. **Unsigned:** alg=none không được chấp nhận ở OAuth API cần signed tokens?
-14. **JWS signing input:** Dùng thư viện JOSE đúng bytes, không reserialize JSON để verify?
-15. **Key lookup:** kid chỉ tra trusted issuer-specific JWKS; unknown/duplicate kid xử lý an toàn?
-16. **Remote key:** Không fetch jku/x5u do token tự chỉ định khi không có trust contract?
-17. **Issuer:** JWT được ràng với issuer tin cậy, không trộn keys giữa nhiều AS?
-18. **Token purpose:** ID token, access token, logout token và client assertions có validator riêng?
-19. **Audience:** RS kiểm exact resource identifier, không chỉ kiểm chữ ký?
-20. **Time:** exp/nbf/iat được kiểm theo profile, có clock skew hợp lý?
-21. **Scope/permission:** RS kiểm scope endpoint và resource/tenant policy?
-22. **Revocation:** Với JWT offline, có TTL/denylist/version/introspection theo threat model?
-23. **Replay:** AT ngắn hạn, TLS, không lộ token; DPoP/mTLS khi cần sender proof?
-24. **JWE:** Nếu cần bảo mật claims, có encryption profile đúng; không coi JWS là mã hóa?
-25. **Key rotation:** Có kế hoạch prepublish, JWKS cache, old key retire và negative tests?
-26. **Key compromise:** Có emergency playbook loại bỏ key khỏi trusted RS và đo propagation?
-27. **ECDSA/PS256:** Library xử lý curve, encoding và PSS parameters theo JOSE?
-28. **Constant-time:** HMAC verification/tag comparison dùng primitive phù hợp, không tự viết so sánh dễ rò thời gian?
-29. **Authorization:** Không coi chữ ký hợp lệ là quyền làm mọi hành động?
-30. **Monitoring:** Theo dõi alg mismatch, unknown kid, bad signatures, wrong audience, replay, key retrieval và cache lag?
-31. **Incident response:** Có thể rotate/revoke và xác minh enforcement khi secret/private key bị lộ?
-32. **Negative tests:** Có bộ test tampering, alg confusion, kid/jku, signature errors, wrong token type/aud và replay?
+1. **Purpose:** Have hash, MAC, and digital signature been clearly distinguished in the architecture?
+2. **Hash:** Are SHA-256 or policy-approved primitives used without treating a hash as authentication?
+3. **Passwords:** Are passwords never stored as plain SHA-256, using a standard password KDF instead?
+4. **Opaque tokens:** Are tokens generated with sufficient CSPRNG entropy, and are lookup digests/HMACs designed safely?
+5. **Hash logs:** Are raw tokens excluded from logs, with any needed fingerprints governed by privacy/retention policies?
+6. **MAC:** Is standard HMAC used instead of `SHA256(secret+message)`?
+7. **HMAC keys:** Are secrets strong, never hardcoded, and managed via secret manager/KMS?
+8. **Key separation:** Are JWT, webhook, and logging fingerprint keys kept separate from cross-purpose reuse?
+9. **HS256 trust:** Do only parties truly authorized to have signing power receive the secret?
+10. **Asymmetric:** Do RSs hold only the public key while the private key stays with the signing authority?
+11. **Algorithms:** Is there an explicit `alg` allowlist per issuer/profile rather than trusting the header?
+12. **Key type:** Are HMAC secrets prevented from being used as RSA verification keys and vice versa?
+13. **Unsigned:** Is `alg=none` rejected on OAuth APIs requiring signed tokens?
+14. **JWS signing input:** Does a JOSE library verify the exact bytes rather than re-serializing JSON?
+15. **Key lookup:** Does `kid` only look up keys in trusted issuer-specific JWKS, handling unknown/duplicate `kid` safely?
+16. **Remote keys:** Does the verifier refuse to fetch token-specified `jku`/`x5u` without an explicit trust contract?
+17. **Issuer:** Are JWTs bound to trusted issuers without mixing keys across multiple ASs?
+18. **Token purpose:** Do ID tokens, access tokens, logout tokens, and client assertions have separate validators?
+19. **Audience:** Does the RS validate the exact resource identifier rather than just the signature?
+20. **Time:** Are `exp`/`nbf`/`iat` validated per profile with reasonable clock skew?
+21. **Scope/permission:** Does the RS enforce endpoint scopes and resource/tenant policies?
+22. **Revocation:** For offline JWTs, are TTL/denylist/version/introspection aligned with the threat model?
+23. **Replay:** Short-lived ATs, TLS, no token leakage; DPoP/mTLS when sender proof is needed?
+24. **JWE:** If claim confidentiality is required, is a proper encryption profile used rather than mistaking JWS for encryption?
+25. **Key rotation:** Is there a plan for pre-publishing, JWKS caching, retiring old keys, and negative tests?
+26. **Key compromise:** Is there an emergency playbook to remove compromised keys from trusted RSs and measure propagation?
+27. **ECDSA/PS256:** Does the library handle curves, encoding, and PSS parameters per JOSE?
+28. **Constant-time:** Does HMAC/tag verification use an appropriate comparison primitive instead of timing-leaky custom comparisons?
+29. **Authorization:** Is a valid signature never treated as permission for any action?
+30. **Monitoring:** Are `alg` mismatches, unknown `kid`, bad signatures, wrong audiences, replays, key retrieval, and cache lag monitored?
+31. **Incident response:** Can secrets/private keys be rotated/revoked and enforcement verified upon exposure?
+32. **Negative tests:** Is there a suite for tampering, `alg` confusion, `kid`/`jku`, signature errors, wrong token type/`aud`, and replay?
 
-## Kết luận
+## Conclusion
 
-**Hash, MAC và digital signature là ba công cụ mật mã khác nhau**, không thể thay thế tùy ý:
+**Hash, MAC, and digital signature are three distinct cryptographic tools**, not arbitrarily interchangeable:
 
-- **Cryptographic hash**, chẳng hạn SHA-256, tạo digest không khóa để biểu diễn dấu vân tay dữ liệu; **không tự chứng thực issuer hay người gửi**.
-- **MAC/HMAC**, chẳng hạn HMAC-SHA256 hay **HS256 trong JWS**, bảo vệ integrity và origin authentication giữa các bên biết **cùng secret**; bất kỳ verifier giữ secret cũng có năng lực tạo tag hợp lệ.
-- **Digital signature**, chẳng hạn **RS256, PS256, ES256 hoặc EdDSA theo profile**, cho phép issuer giữ **private signing key** còn Resource Server chỉ cần **public verification key**, giúp phân tách quyền phát hành và xác minh.
+- **Cryptographic hash**, such as SHA-256, produces an unkeyed digest as a data fingerprint; **it does not by itself authenticate the issuer or sender**.
+- **MAC/HMAC**, such as HMAC-SHA256 or **HS256 in JWS**, protects integrity and origin authentication among parties knowing **the same secret**; any verifier holding the secret can also generate a valid tag.
+- **Digital signature**, such as **RS256, PS256, ES256, or EdDSA per profile**, allows the issuer to keep the **private signing key** while Resource Servers only need the **public verification key**, separating issuance authority from verification.
 
-Khi áp dụng cho JWT/OAuth, **chữ ký/MAC hợp lệ chỉ là điểm bắt đầu của validation**. Resource Server còn phải kiểm **issuer, audience, token type/profile, expiration, scope, principal, trạng thái thu hồi, sender proof khi áp dụng và permission trên tài nguyên**. Không có primitive nào tự giải quyết token theft/replay hay policy cấp quyền sai.
+When applied to JWT/OAuth, **a valid signature/MAC is only the starting point of validation**. The Resource Server must still check **issuer, audience, token type/profile, expiration, scope, principal, revocation status, sender proof when applicable, and resource-level permissions**. No primitive by itself resolves token theft/replay or flawed authorization policies.
 
-Đầu tư vào **thuật toán chuẩn, thư viện JOSE đáng tin, key management, JWT profile isolation, kiểm thử âm tính và revocation/incident response** mới tạo nên một hệ thống token có ranh giới tin cậy vững chắc.
+Investing in **standard algorithms, trusted JOSE libraries, key management, JWT profile isolation, negative testing, and revocation/incident response** is what builds a token system with solid trust boundaries.
 
-### Tài liệu tham khảo
+### References
 
 - [FIPS 180-4 — Secure Hash Standard](https://csrc.nist.gov/pubs/fips/180-4/upd1/final)
 - [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104)
@@ -1315,8 +1315,3 @@ Khi áp dụng cho JWT/OAuth, **chữ ký/MAC hợp lệ chỉ là điểm bắt
 - [NIST SP 800-57 Part 1 — Key Management Guidance](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
 - [OWASP JSON Web Token Cheat Sheet for Java](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_for_Java_Cheat_Sheet.html)
 - [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html)
-
-
-
-
-

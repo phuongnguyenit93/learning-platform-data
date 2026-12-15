@@ -1,261 +1,261 @@
-# Business continuity là gì? Nền tảng duy trì hoạt động kinh doanh và Security Assurance
+# What is Business Continuity? Foundations of Maintaining Business Operations and Security Assurance
 
-## 1. Bắt đầu từ câu hỏi: khi hệ thống gặp sự cố, doanh nghiệp còn hoạt động được không?
+## 1. Starting from the Question: When a System Fails, Can the Business Still Operate?
 
-Một ứng dụng có thể được thiết kế bảo mật tốt, có backup mỗi ngày và có hạ tầng dự phòng nhưng vẫn không thể phục vụ khách hàng khi gặp sự cố. Nguyên nhân có thể là nhân viên không biết ai có quyền tuyên bố tình trạng khẩn cấp, dịch vụ thanh toán phụ thuộc một nhà cung cấp duy nhất, dữ liệu dự phòng không khôi phục được, hoặc quy trình hỗ trợ khách hàng không có cách làm thủ công khi nền tảng dừng.
+An application may be well-designed for security, have daily backups, and have standby infrastructure, yet still fail to serve customers when an incident occurs. The cause may be that staff do not know who has authority to declare an emergency, the payment service depends on a single provider, backup data cannot be restored, or the customer support process has no manual workaround when the platform goes down.
 
-**Business continuity (BC – duy trì hoạt động kinh doanh)** là khả năng của tổ chức **tiếp tục cung cấp sản phẩm và dịch vụ ở mức chấp nhận được, trong khoảng thời gian chấp nhận được, khi xảy ra gián đoạn**. Nó quan tâm đến **giá trị kinh doanh và khả năng phục vụ**, không chỉ trạng thái “server đã chạy lại”.
+**Business continuity (BC)** is an organization's capability to **continue delivering products and services at an acceptable level, within an acceptable timeframe, when a disruption occurs**. It focuses on **business value and serviceability**, not merely the state of "the server is back up."
 
-Trong chương **Business continuity** của module **SECURITY_SECURITY_ASSURANCE**, nội dung cần gắn với mục tiêu security assurance: **đánh giá có bằng chứng** rằng tổ chức đáp ứng các mục tiêu bảo mật và tính liên tục, từ phân tích rủi ro, yêu cầu, security controls đến kiểm thử, audit, xử lý phát hiện và cải tiến trong phát triển lẫn vận hành.
+Within the **Business continuity** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the material must align with the goal of security assurance: **evidence-based evaluation** that the organization meets security and continuity objectives—from risk analysis, requirements, and security controls to testing, auditing, finding remediation, and improvement across both development and operations.
 
-Hãy xét một cửa hàng trực tuyến:
+Consider an online store:
 
-- Cơ sở dữ liệu vẫn chạy, nhưng cổng thanh toán bên thứ ba ngừng hoạt động: khách hàng **không thể hoàn thành giao dịch**.
-- Đã chuyển sang region dự phòng, nhưng khóa giải mã không khả dụng tại đó: hệ thống **không đọc được dữ liệu**.
-- Nhóm vận hành khôi phục được API, nhưng đội chăm sóc khách hàng không có kênh thông báo và danh sách đơn cần xử lý: việc **phục vụ khách hàng vẫn gián đoạn**.
-- Một phần website được duy trì để tiếp nhận đơn ngoại tuyến và xác nhận sau: doanh nghiệp có thể **tiếp tục hoạt động ở mức tối thiểu** dù hệ thống chính chưa phục hồi.
+- The database is still running, but the third-party payment gateway goes down: customers **cannot complete transactions**.
+- Traffic has failed over to the standby region, but the decryption keys are not available there: the system **cannot read the data**.
+- Operations has restored the API, but the customer support team has no communication channel and no list of orders to handle: **customer service remains disrupted**.
+- Part of the website is kept available to accept offline orders and confirm them later: the business can **continue operating at a minimum level** even though the primary system has not recovered.
 
-Điều quan trọng là xác định **đâu là hoạt động cần tiếp tục**, **tiếp tục đến mức nào**, **trong bao lâu**, **với dữ liệu còn mới đến mức nào**, và **bằng chứng nào chứng minh được điều đó**.
+The critical task is determining **which activities must continue**, **to what extent**, **for how long**, **with how recent data**, and **what evidence proves it**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích BC, business continuity management, BCP, disaster recovery, incident response và crisis management.
-2. Sử dụng kết quả **Business Impact Analysis (BIA)** và đánh giá rủi ro để xác định hoạt động ưu tiên.
-3. Diễn giải đúng **MTPD, RTO, RPO** và mức dịch vụ tối thiểu được chấp nhận.
-4. Nhận diện phụ thuộc con người, quy trình, công nghệ, dữ liệu và nhà cung cấp trong một chiến lược continuity.
-5. Hiểu vòng đời lập kế hoạch, kích hoạt, vận hành chế độ dự phòng, phục hồi và quay lại trạng thái bình thường.
-6. Thiết kế các tiêu chí kiểm thử và **evidence package** để đánh giá khả năng continuity thay vì chỉ kiểm tra tài liệu.
+1. Explain BC, business continuity management, BCP, disaster recovery, incident response, and crisis management.
+2. Use **Business Impact Analysis (BIA)** results and risk assessment to identify priority activities.
+3. Correctly interpret **MTPD, RTO, RPO**, and minimum acceptable service levels.
+4. Identify people, process, technology, data, and supplier dependencies in a continuity strategy.
+5. Understand the lifecycle of planning, activation, operating in fallback mode, recovery, and returning to normal operations.
+6. Design test criteria and an **evidence package** to evaluate continuity capability rather than only reviewing documentation.
 
-## 2. Business continuity không chỉ là sao lưu hay hạ tầng dự phòng
+## 2. Business Continuity Is More Than Backups or Standby Infrastructure
 
-Có nhiều thuật ngữ liên quan nhưng không đồng nhất.
+Several related terms exist, and they are not identical.
 
-| Khái niệm | Câu hỏi trung tâm | Ví dụ |
+| Concept | Core Question | Example |
 |---|---|---|
-| **Business continuity (BC)** | Doanh nghiệp tiếp tục thực hiện hoạt động trọng yếu thế nào khi gián đoạn? | Duy trì nhận đơn, thanh toán, hỗ trợ khách hàng ở mức chấp nhận |
-| **Business Continuity Management (BCM)** | Tổ chức quản trị khả năng continuity liên tục như thế nào? | Chính sách, phân vai, BIA, rủi ro, kế hoạch, diễn tập, cải tiến |
-| **Business Continuity Plan (BCP)** | Khi gián đoạn, ai làm gì, theo trình tự và điều kiện nào? | Runbook chuyển sang xử lý đơn hạn chế, liên lạc khẩn cấp |
-| **Disaster Recovery (DR)** | Khôi phục năng lực CNTT, dữ liệu và hạ tầng thế nào? | Restore database, failover region, phục hồi cluster |
-| **Disaster Recovery Plan (DRP)** | Quy trình chi tiết để thực hiện DR là gì? | Danh sách bước restore, quyền thực thi, kiểm tra sau khôi phục |
-| **Incident Response (IR)** | Phát hiện, phân tích, cô lập và xử lý sự cố an ninh ra sao? | Khoanh vùng ransomware, thu bằng chứng, ngăn lan truyền |
-| **Crisis Management** | Ai quyết định ở cấp tổ chức khi sự cố vượt khả năng xử lý thông thường? | Kích hoạt ban chỉ huy, quyết định ưu tiên, thông báo đối tác |
-| **High Availability (HA)** | Hạn chế gián đoạn bằng cơ chế chịu lỗi tự động như thế nào? | Replica, load balancer, failover một node |
-| **Resilience** | Tổ chức/hệ thống chịu đựng, thích ứng và hồi phục trước gián đoạn đến mức nào? | Vận hành giảm tính năng, chuyển nhà cung cấp và phục hồi có kiểm soát |
+| **Business continuity (BC)** | How does the business continue critical activities during a disruption? | Maintain order intake, payment, and customer support at an acceptable level |
+| **Business Continuity Management (BCM)** | How does the organization continuously govern continuity capability? | Policy, role assignment, BIA, risk, plans, exercises, improvement |
+| **Business Continuity Plan (BCP)** | During a disruption, who does what, in what sequence, and under what conditions? | Runbook for switching to restricted order processing, emergency communications |
+| **Disaster Recovery (DR)** | How are IT capabilities, data, and infrastructure restored? | Restore database, region failover, cluster recovery |
+| **Disaster Recovery Plan (DRP)** | What are the detailed procedures to execute DR? | Restore step checklist, execution permissions, post-recovery verification |
+| **Incident Response (IR)** | How are security incidents detected, analyzed, contained, and handled? | Isolate ransomware, preserve evidence, prevent propagation |
+| **Crisis Management** | Who makes organization-level decisions when an incident exceeds normal handling capacity? | Activate command team, set priorities, notify partners |
+| **High Availability (HA)** | How is disruption minimized through automated fault-tolerance mechanisms? | Replicas, load balancer, single-node failover |
+| **Resilience** | To what extent can the organization/system withstand, adapt to, and recover from disruption? | Operate with degraded features, switch suppliers, and recover in a controlled manner |
 
-**BC là phạm vi kinh doanh rộng hơn DR.** DR là một phần quan trọng của continuity khi hoạt động phụ thuộc CNTT, nhưng một bản sao database không giải quyết được thiếu nhân sự, đường truyền của đối tác, trung tâm chăm sóc khách hàng, quy trình phê duyệt hoặc rủi ro pháp lý.
+**BC is a broader business scope than DR.** DR is an important part of continuity when operations depend on IT, but a database replica does not solve staff shortages, partner connectivity loss, call center operations, approval workflows, or legal obligations.
 
-**IR và BC/DR cần phối hợp.** Với ransomware, nhóm an ninh có thể yêu cầu cô lập tài khoản, giữ forensic evidence và tránh bật lại hệ thống chưa sạch. Nhóm continuity lại có nhiệm vụ duy trì dịch vụ thiết yếu. Phải có cơ chế phối hợp để không khôi phục từ dữ liệu nhiễm độc hoặc phá hủy chứng cứ trong lúc chạy theo RTO.
+**IR and BC/DR must coordinate.** In a ransomware incident, the security team may require isolating accounts, preserving forensic evidence, and avoiding bringing uncleaned systems back online. Meanwhile, the continuity team is responsible for maintaining essential services. Coordination mechanisms must exist so teams do not restore from infected data or destroy evidence while racing toward an RTO.
 
-**HA không thay cho backup và DR.** Lỗi logic, xóa nhầm, ransomware hoặc cấu hình xấu có thể được đồng bộ sang tất cả replica. Hệ thống có khả năng chịu lỗi node vẫn có thể không chịu được lỗi dữ liệu hoặc sự cố vùng.
+**HA does not replace backups and DR.** Logic errors, accidental deletion, ransomware, or bad configuration can replicate to every replica. A system capable of tolerating a node failure may still fail under data corruption or a regional outage.
 
-## 3. Những mục tiêu của business continuity
+## 3. Objectives of Business Continuity
 
-Business continuity là việc chấp nhận có thể **không phục hồi 100% ngay lập tức**, nhưng bảo vệ những yếu tố quan trọng nhất:
+Business continuity is about accepting that **100% immediate recovery may not happen**, while protecting what matters most:
 
-- **Con người và an toàn:** bảo đảm an toàn nhân sự, khách hàng và bên liên quan trước mục tiêu kỹ thuật.
-- **Dịch vụ trọng yếu:** duy trì quy trình tạo giá trị quan trọng nhất; xác định mức dịch vụ tối thiểu có thể chấp nhận.
-- **Dữ liệu và tính toàn vẹn:** tránh mất dữ liệu vượt khả năng chấp nhận và không vận hành trên dữ liệu sai lệch.
-- **Tuân thủ và nghĩa vụ:** đáp ứng nghĩa vụ hợp đồng, thông báo, bảo mật, lưu vết và các yêu cầu pháp lý áp dụng.
-- **Niềm tin khách hàng:** thông báo minh bạch, nhất quán và duy trì các kênh hỗ trợ.
-- **Nguồn lực khan hiếm:** phân bổ nhân lực, năng lực máy chủ, mạng, đối tác và ngân sách cho hoạt động ưu tiên.
-- **Phục hồi có trật tự:** bảo vệ dữ liệu/forensic evidence, đưa hệ thống trở lại trạng thái ổn định và giảm rủi ro tái phát.
+- **People and safety:** ensure the safety of staff, customers, and stakeholders ahead of technical objectives.
+- **Critical services:** sustain the most important value-creating processes; define the minimum acceptable level of service.
+- **Data and integrity:** prevent data loss beyond acceptable limits and avoid operating on corrupted or inconsistent data.
+- **Compliance and obligations:** satisfy contractual, notification, security, audit-trail, and applicable legal/regulatory requirements.
+- **Customer trust:** communicate transparently and consistently, and maintain support channels.
+- **Scarce resources:** allocate staff, server capacity, network bandwidth, partners, and budget to priority activities.
+- **Orderly recovery:** protect data/forensic evidence, return systems to a stable state, and reduce recurrence risk.
 
-Một kế hoạch tốt phải chỉ ra **mức độ phục vụ kỳ vọng**. Ví dụ trong hai giờ đầu, nền tảng chỉ tiếp nhận đơn và cấp mã theo dõi, chưa cần xử lý hoàn tiền tự động. Nếu hoạt động kinh doanh chấp nhận trạng thái này, đó có thể là một chiến lược continuity hợp lệ. Nếu nghĩa vụ thanh toán buộc xác nhận thời gian thực, chiến lược đó cần được đánh giá lại.
+A sound plan must specify the **expected level of service**. For example, during the first two hours, the platform only accepts orders and issues tracking IDs without needing automated refund processing. If the business accepts this state, it can be a valid continuity strategy. If payment obligations mandate real-time confirmation, that strategy must be re-evaluated.
 
-## 4. Business Impact Analysis (BIA): xác định điều quan trọng
+## 4. Business Impact Analysis (BIA): Determining What Matters
 
-**BIA – phân tích tác động kinh doanh** là quá trình xác định các hoạt động, sản phẩm và dịch vụ quan trọng, tác động theo thời gian nếu chúng gián đoạn, phụ thuộc của chúng và các yêu cầu ưu tiên phục hồi.
+**BIA — Business Impact Analysis** is the process of identifying critical activities, products, and services, how the impact of their disruption escalates over time, their dependencies, and their recovery priority requirements.
 
-BIA khác với **risk assessment**:
+BIA differs from **risk assessment**:
 
-- BIA chủ yếu trả lời: *“Nếu chức năng này không thể vận hành trong 15 phút, 2 giờ hay 1 ngày thì hậu quả tăng ra sao?”*
-- Risk assessment trả lời: *“Những tình huống nào có thể gây gián đoạn, mức độ khả thi/tác động là gì, và kiểm soát cần thiết là gì?”*
+- BIA primarily answers: *"If this function cannot operate for 15 minutes, 2 hours, or 1 day, how do the consequences escalate?"*
+- Risk assessment answers: *"What scenarios could cause disruption, what are their likelihood and impact, and what controls are needed?"*
 
-BIA **không chỉ là bảng xếp hạng máy chủ quan trọng**. Một dịch vụ API có thể quan trọng vì hỗ trợ thanh toán; ngược lại, hệ thống được gọi là “core” có thể có phương án thủ công cho phép chịu gián đoạn lâu hơn. Phải bắt đầu từ hoạt động kinh doanh.
+BIA **is not simply a ranking table of important servers**. An API service may be critical because it supports payments; conversely, a system labeled "core" may have a manual workaround that allows it to tolerate a longer outage. Analysis must start from business activities.
 
-### 4.1. Cách thực hiện BIA
+### 4.1. How to Conduct a BIA
 
-1. **Định danh sản phẩm, dịch vụ và quy trình:** ai sử dụng, giá trị gì được tạo, có ràng buộc hợp đồng/pháp lý nào.
-2. **Mô tả tác động theo thời gian:** doanh thu, khách hàng, an toàn, nghĩa vụ, tính toàn vẹn, danh tiếng và chi phí.
-3. **Xác định mức dịch vụ tối thiểu:** khối lượng cần duy trì, chức năng nào có thể tạm hoãn, thời gian chuyển sang phương án thủ công.
-4. **Xác lập mục tiêu thời gian/dữ liệu:** RTO, RPO và giới hạn chịu gián đoạn theo ngữ cảnh, được chủ sở hữu kinh doanh phê duyệt.
-5. **Lập sơ đồ phụ thuộc:** con người, quy trình, ứng dụng, dữ liệu, hạ tầng, địa điểm, đối tác, danh tính và bảo mật.
-6. **Xếp ưu tiên và xác nhận giả định:** khả năng của nhà cung cấp, chi phí, chu kỳ cao điểm, giờ làm việc và nhân sự thay thế.
-7. **Ban hành BIA có phiên bản:** người duyệt, ngày hiệu lực, ngày xem lại, trigger cập nhật.
+1. **Identify products, services, and processes:** who uses them, what value is created, and what contractual/legal constraints apply.
+2. **Describe impact over time:** revenue, customers, safety, obligations, integrity, reputation, and cost.
+3. **Define minimum service levels:** volume to maintain, which functions can be deferred, and time to switch to manual workarounds.
+4. **Establish time/data objectives:** RTO, RPO, and disruption tolerance limits in context, approved by business owners.
+5. **Map dependencies:** people, processes, applications, data, infrastructure, locations, partners, identity, and security.
+6. **Prioritize and validate assumptions:** supplier capabilities, cost, peak cycles, operating hours, and alternate personnel.
+7. **Publish a versioned BIA:** approver, effective date, review date, and update triggers.
 
-### 4.2. Ví dụ BIA rút gọn
+### 4.2. Abbreviated BIA Example
 
-| Hoạt động kinh doanh | Tác động nếu gián đoạn | Mức dịch vụ tối thiểu gợi ý | Phụ thuộc tiêu biểu |
+| Business Activity | Impact if Disrupted | Suggested Minimum Service Level | Typical Dependencies |
 |---|---|---|---|
-| **Tiếp nhận đơn** | Không ghi được giao dịch, mất doanh thu | Nhận đơn mới, xác nhận và đối chiếu sau | Web/API, identity, order DB, DNS |
-| **Xử lý thanh toán** | Không hoàn tất đơn, phát sinh tranh chấp | Có đối soát và quản lý giao dịch chờ | Payment gateway, tokenization, network, ledger |
-| **Hỗ trợ khách hàng** | Khiếu nại tăng, mất kênh hỗ trợ | Hotline/email và truy xuất lịch sử cơ bản | CRM, tổng đài, nhân viên, dữ liệu khách hàng |
-| **Phân tích kinh doanh** | Báo cáo chậm, quyết định kém kịp thời | Báo cáo tổng hợp thủ công cuối ngày | Data warehouse, ETL, BI |
-| **Đối soát cuối ngày** | Rủi ro tài chính và sai số giao dịch | Đối soát có kiểm soát trước thời hạn bắt buộc | Sổ cái, file từ đối tác, đội tài chính |
+| **Order intake** | Unable to record transactions, revenue loss | Accept new orders, confirm and reconcile later | Web/API, identity, order DB, DNS |
+| **Payment processing** | Orders cannot complete, disputes arise | Support reconciliation and pending transaction management | Payment gateway, tokenization, network, ledger |
+| **Customer support** | Rising complaints, loss of support channels | Hotline/email and basic history lookup | CRM, call center, staff, customer data |
+| **Business analytics** | Delayed reporting, slower decisions | Manual end-of-day summary report | Data warehouse, ETL, BI |
+| **End-of-day reconciliation** | Financial risk and transaction discrepancies | Controlled reconciliation before mandatory cutoff | Ledger, partner files, finance team |
 
-Dữ liệu trong bảng là **ví dụ**, không phải mức ưu tiên mặc định cho mọi doanh nghiệp. Quy trình đối soát có thể quan trọng hơn giao diện khách hàng trong tổ chức chịu nghĩa vụ quyết toán nghiêm ngặt.
+The entries in this table are **examples**, not default priorities for every enterprise. Reconciliation may be more critical than a customer-facing UI in an organization subject to strict settlement obligations.
 
-## 5. Các mốc thời gian: MTPD, RTO, RPO và MBCO
+## 5. Timeframes: MTPD, RTO, RPO, and MBCO
 
-Ba mốc thời gian thường gây nhầm lẫn. Chúng mô tả các yêu cầu khác nhau và phải được đặt trong bối cảnh BIA.
+Three timeframes are frequently confused. They describe different requirements and must be placed within the BIA context.
 
-| Thuật ngữ | Ý nghĩa | Đơn vị | Câu hỏi |
+| Term | Meaning | Unit | Question |
 |---|---|---|---|
-| **MTPD** – Maximum Tolerable Period of Disruption | Thời lượng tối đa một hoạt động có thể bị gián đoạn trước khi tác động trở nên không thể chấp nhận | Phút, giờ, ngày | “Gián đoạn tối đa bao lâu?” |
-| **RTO** – Recovery Time Objective | Mục tiêu thời gian để khôi phục hoạt động/dịch vụ đến mức đã định sau gián đoạn | Phút, giờ | “Phải khôi phục kịp khi nào?” |
-| **RPO** – Recovery Point Objective | Mức mất dữ liệu theo *khoảng thời gian* được chấp nhận khi khôi phục | Phút, giờ | “Dữ liệu có thể lùi tối đa bao xa?” |
-| **MBCO** – Minimum Business Continuity Objective | Mức dịch vụ/sản phẩm tối thiểu phải duy trì trong điều kiện gián đoạn | Năng lực, chức năng, số lượng | “Ít nhất còn làm được gì và bao nhiêu?” |
-| **Actual recovery time** | Thời gian đo thực tế trong diễn tập/sự cố | Phút, giờ | “Mất bao lâu để đạt mức phục vụ đã định?” |
-| **Actual data loss window** | Chênh lệch giữa thời điểm gián đoạn và điểm dữ liệu có thể phục hồi, theo cách đo đã xác nhận | Phút, giờ | “Mất/thiếu dữ liệu thực tế bao nhiêu?” |
+| **MTPD** – Maximum Tolerable Period of Disruption | Maximum duration an activity can be disrupted before impacts become unacceptable | Minutes, hours, days | "What is the maximum tolerable outage?" |
+| **RTO** – Recovery Time Objective | Target time to restore an activity/service to a defined level after disruption | Minutes, hours | "By when must it be restored?" |
+| **RPO** – Recovery Point Objective | Acceptable data loss measured as a *time interval* upon recovery | Minutes, hours | "How far back can data go at most?" |
+| **MBCO** – Minimum Business Continuity Objective | Minimum level of service/product that must be maintained during disruption | Capacity, functions, volume | "At minimum, what can we still do and how much?" |
+| **Actual recovery time** | Actual duration measured during an exercise or incident | Minutes, hours | "How long did it take to reach the defined service level?" |
+| **Actual data loss window** | Difference between the disruption time and the recoverable data point, per validated measurement | Minutes, hours | "How much data was actually lost/missing?" |
 
-**MTPD và RTO không giống nhau.** Trong một thiết kế hợp lý, RTO thường phải nằm trong giới hạn chịu gián đoạn và chừa dư địa thực tế để xử lý; không lấy bằng MTPD một cách máy móc.
+**MTPD and RTO are not the same.** In a sound design, RTO must usually fall within the disruption tolerance limit and leave practical margin for handling; it should not be set mechanically equal to MTPD.
 
-**RPO không phải khoảng cách giữa hai lần backup.** Backup mỗi 15 phút chỉ là một thiết kế nhằm đáp ứng RPO tương ứng; nếu backup thất bại, không nhất quán hoặc không restore được, RPO thực tế có thể tệ hơn rất nhiều. Với database, cần xét cả transaction commit, replication lag, consistency, tính toàn vẹn và phụ thuộc của các thành phần khác.
+**RPO is not the interval between two backups.** Backing up every 15 minutes is only a design intended to meet a corresponding RPO; if backups fail, are inconsistent, or cannot be restored, actual RPO can be much worse. For databases, one must consider transaction commits, replication lag, consistency, integrity, and dependencies on other components.
 
-### 5.1. Ví dụ định lượng
+### 5.1. Quantitative Example
 
-Giả sử chủ quy trình thanh toán duyệt các yêu cầu *minh họa*:
+Suppose the payment process owner approves the following *illustrative* requirements:
 
-- MTPD: **8 giờ**.
-- RTO: **2 giờ** để khôi phục **chức năng thanh toán quan trọng**.
-- RPO: **15 phút** cho dữ liệu giao dịch, kèm quy trình đối soát.
-- MBCO: **ít nhất 30% công suất giao dịch bình thường** và lưu được lịch sử thao tác bắt buộc.
+- MTPD: **8 hours**.
+- RTO: **2 hours** to restore **critical payment functionality**.
+- RPO: **15 minutes** for transaction data, accompanied by a reconciliation procedure.
+- MBCO: **at least 30% of normal transaction capacity** while recording required operation history.
 
-Sự cố bắt đầu lúc **10:00 UTC**. Dịch vụ dự phòng đạt mức MBCO vào **11:40 UTC**; bản dữ liệu nhất quán mới nhất có thể phục hồi ở **09:40 UTC**.
+The incident starts at **10:00 UTC**. The standby service reaches MBCO at **11:40 UTC**; the latest recoverable consistent data snapshot is at **09:40 UTC**.
 
-| Tiêu chí | Mục tiêu | Quan sát | Kết luận |
+| Criterion | Target | Observed | Conclusion |
 |---|---|---|---|
-| Thời gian phục hồi tới mức MBCO | ≤ 2 giờ | 1 giờ 40 phút | **Đạt RTO** |
-| Khoảng lùi dữ liệu ở mốc sự cố | ≤ 15 phút | 20 phút | **Không đạt RPO** |
-| Mức công suất | ≥ 30% | Giả sử phép đo xác nhận 35% | **Đạt MBCO** trong mẫu đo |
-| Giới hạn chịu gián đoạn tối đa | ≤ 8 giờ | Khôi phục hoạt động tối thiểu sau 1 giờ 40 phút | Không vượt MTPD đối với mức phục vụ nêu trên |
+| Recovery time to MBCO | ≤ 2 hours | 1 hour 40 minutes | **RTO Met** |
+| Data rollback at incident mark | ≤ 15 minutes | 20 minutes | **RPO Not Met** |
+| Capacity level | ≥ 30% | Assume measurement confirms 35% | **MBCO Met** in test sample |
+| Maximum tolerable disruption limit | ≤ 8 hours | Minimum operations restored after 1 hour 40 minutes | Did not exceed MTPD for the stated service level |
 
-Một kết luận “DR test PASS” chung cho cả kịch bản là **không chính xác** khi RPO không đạt. Cần ghi thành công và thất bại theo từng control, phát hiện điểm yếu sao lưu/replication và tổ chức retest sau khắc phục.
+An overall "DR test PASS" conclusion for the entire scenario is **inaccurate** when RPO is not met. Success and failure must be recorded per control, backup/replication weaknesses identified, and a retest scheduled after remediation.
 
-**Chú ý:** nếu dữ liệu 09:40 đã bị lệch với hệ thống thanh toán/ledger hoặc không thể đối soát an toàn, “20 phút” chưa mô tả đầy đủ tổn thất. RPO chỉ là một chiều đo, phải đi kèm kiểm chứng **data correctness và consistency**.
+**Note:** if the 09:40 data is already out of sync with the payment/ledger system or cannot be safely reconciled, "20 minutes" does not fully capture the loss. RPO is only one dimension and must be paired with **data correctness and consistency** verification.
 
-## 6. Các kịch bản gián đoạn cần chuẩn bị
+## 6. Disruption Scenarios to Prepare For
 
-Chiến lược BC nên dựa trên mối đe dọa, phơi nhiễm, khả năng thay thế và các phụ thuộc chung (*common-mode failure*).
+A BC strategy should be grounded in threats, exposure, substitutability, and shared dependencies (*common-mode failure*).
 
-| Kịch bản | Điều gì có thể xảy ra | Hướng continuity cần cân nhắc |
+| Scenario | What Could Happen | Continuity Direction to Consider |
 |---|---|---|
-| **Ransomware** | Dữ liệu bị mã hóa/sửa, tài khoản bị chiếm | Cô lập môi trường, khôi phục từ bản sạch, chứng minh integrity |
-| **Mất cloud region/zone** | API, storage, identity hoặc network suy giảm | Phân vùng lỗi, failover/DR site và đo RTO/RPO |
-| **Mất KMS key/secret/identity provider** | Có dữ liệu nhưng không decrypt/xác thực được | Khôi phục quyền và vật liệu khóa được phép, giải pháp truy cập khẩn cấp |
-| **Lỗi cấu hình hoặc rollout** | Tất cả replica nhận cấu hình sai | Rollback, canary, quy trình change freeze và khôi phục config |
-| **DDoS hoặc mất đường mạng** | Hệ thống còn chạy nhưng khách hàng không truy cập | Bảo vệ lưu lượng, kênh thay thế, CDN/DNS và communication plan |
-| **Mất dữ liệu hoặc sai logic** | Replica đồng bộ lỗi, backup cũng có thể bị ảnh hưởng | Point-in-time recovery, kiểm tra consistency và đối soát |
-| **Đứt dịch vụ bên thứ ba** | Payment, email, SMS, SaaS phụ thuộc ngừng | Đối tác thay thế, chế độ xử lý chờ, manual workaround |
-| **Sự cố vật lý/mất điện** | Văn phòng hoặc data center không khả dụng | Địa điểm khác, làm việc từ xa, di tản và khôi phục năng lực vận hành |
-| **Thiếu nhân sự chủ chốt** | Chỉ một người nắm quyền hoặc runbook | Phân quyền, thay ca, đào tạo chéo, tài liệu offline |
-| **Sai phạm hoặc mất niềm tin dữ liệu** | Không biết dữ liệu nào đúng sau sự cố | Khoanh vùng nguồn, audit trails, reconcile trước khi mở lại |
+| **Ransomware** | Data encrypted/altered, accounts compromised | Isolate environment, restore from clean copy, prove integrity |
+| **Cloud region/zone outage** | API, storage, identity, or network degraded | Fault isolation, failover/DR site, and RTO/RPO measurement |
+| **Loss of KMS key/secret/identity provider** | Data exists but cannot be decrypted/authenticated | Restore authorized permissions and key material, emergency access procedure |
+| **Configuration error or bad rollout** | All replicas receive faulty configuration | Rollback, canary, change freeze process, and config recovery |
+| **DDoS or network link loss** | Systems still run but customers cannot reach them | Traffic protection, alternate channels, CDN/DNS, and communication plan |
+| **Data loss or logic corruption** | Replicas propagate errors; backups may also be affected | Point-in-time recovery, consistency checks, and reconciliation |
+| **Third-party service outage** | Dependent payment, email, SMS, or SaaS goes down | Alternate partner, queued processing mode, manual workaround |
+| **Physical incident/power outage** | Office or data center unavailable | Alternate site, remote work, evacuation, and operations recovery |
+| **Key personnel unavailable** | Only one person holds privileges or runbook knowledge | Role delegation, shift rotation, cross-training, offline documentation |
+| **Data corruption or loss of data trust** | Unknown which records are valid after an incident | Isolate sources, audit trails, reconcile before reopening |
 
-**Không chỉ thử mất một server.** Những trường hợp nghiêm trọng thường đồng thời ảnh hưởng nhiều vùng/đội/nhà cung cấp. Ví dụ failover dựa vào cùng một identity provider, DNS hoặc KMS với region chính chưa thực sự tách biệt rủi ro.
+**Do not test only a single-server failure.** Severe incidents often affect multiple regions, teams, or providers simultaneously. For example, failover that relies on the same identity provider, DNS, or KMS as the primary region has not truly isolated risk.
 
-## 7. Sơ đồ phụ thuộc: từ hoạt động kinh doanh tới thành phần kỹ thuật
+## 7. Dependency Mapping: From Business Activities to Technical Components
 
-Một sơ đồ phụ thuộc giúp nhìn thấy điểm hỏng chung và thứ tự phục hồi.
+A dependency map reveals single points of failure and the required recovery sequence.
 
 ```mermaid
 flowchart TD
-  A["Khách hàng hoàn tất đơn hàng"] --> B["Tiếp nhận đơn"]
-  A --> C["Thanh toán"]
+  A["Customer completes order"] --> B["Order intake"]
+  A --> C["Payment"]
   B --> D["API / orchestration"]
   B --> E["Order database"]
   C --> F["Payment gateway"]
-  C --> G["Ledger / đối soát"]
-  D --> H["Cloud / mạng / DNS"]
+  C --> G["Ledger / reconciliation"]
+  D --> H["Cloud / network / DNS"]
   E --> I["Backup + KMS keys"]
-  F --> J["Nhà cung cấp ngoài"]
+  F --> J["External provider"]
   G --> I
-  B --> K["Nhân sự / hỗ trợ / quy trình thủ công"]
+  B --> K["Staff / support / manual process"]
   C --> K
 ```
 
-Phân tích theo hướng **điểm thất bại và trách nhiệm**:
+Analyze from the perspective of **failure points and accountability**:
 
-- Quy trình có thể yêu cầu nhiều thành phần cùng hoạt động; phục hồi từng server độc lập chưa đủ.
-- Mỗi phụ thuộc phải có owner, mức độ trọng yếu, năng lực thay thế và điều kiện khôi phục.
-- Nếu nhiều dịch vụ cùng phụ thuộc một KMS key hoặc một nhà cung cấp identity, đó là rủi ro tập trung.
-- Những thành phần cho phép công việc thủ công cần có quy trình đối soát sau khi hệ thống trở lại.
-- Các thành phần bảo mật như IAM, KMS, logging, network controls phải tồn tại cả ở môi trường dự phòng; nếu tạm giảm kiểm soát để duy trì hoạt động phải có phê duyệt và biện pháp bù trừ.
+- A process may require multiple components to operate together; restoring each server independently is insufficient.
+- Every dependency must have an owner, criticality tier, substitutability, and recovery conditions.
+- If multiple services depend on a single KMS key or a single identity provider, that constitutes concentration risk.
+- Components that allow manual operation need a reconciliation procedure once systems return.
+- Security components such as IAM, KMS, logging, and network controls must also exist in the standby environment; if controls are temporarily reduced to sustain operations, approval and compensating controls are required.
 
-**Định nghĩa khôi phục ở cấp quy trình:** “API trả HTTP 200” chưa đủ nếu không tạo được đơn hợp lệ, không gửi được xác nhận, không ghi giao dịch đúng và không hỗ trợ được khách hàng.
+**Process-level definition of recovery:** "API returns HTTP 200" is not enough if valid orders cannot be created, confirmations cannot be sent, transactions are not recorded accurately, and customers cannot be supported.
 
-## 8. Business Continuity Management: chu trình quản trị liên tục
+## 8. Business Continuity Management: Continuous Governance Cycle
 
-BCM là chương trình quản trị mang tính chu kỳ, không phải một file kế hoạch được tạo một lần và cất vào kho tài liệu.
+BCM is a cyclical governance program, not a plan file created once and filed away in a document repository.
 
 ```mermaid
 flowchart LR
-  A["Bối cảnh & mục tiêu<br/>chính sách BCM"] --> B["BIA + đánh giá rủi ro"]
-  B --> C["Chọn chiến lược<br/>continuity"]
-  C --> D["Xây dựng BCP / DRP<br/>runbook + phân vai"]
-  D --> E["Đào tạo, diễn tập,<br/>đo kết quả"]
-  E --> F["Finding + hành động khắc phục"]
-  F --> G["Review, cập nhật<br/>baseline và kế hoạch"]
+  A["Context & objectives<br/>BCM policy"] --> B["BIA + risk assessment"]
+  B --> C["Select continuity<br/>strategy"]
+  C --> D["Build BCP / DRP<br/>runbooks + role assignment"]
+  D --> E["Training, exercises,<br/>measure results"]
+  E --> F["Findings + corrective actions"]
+  F --> G["Review, update<br/>baseline and plans"]
   G --> B
 ```
 
-### 8.1. Các đầu ra cần có
+### 8.1. Required Outputs
 
-| Giai đoạn | Đầu ra tối thiểu | Bằng chứng có thể đánh giá |
+| Stage | Minimum Output | Auditable Evidence |
 |---|---|---|
-| Chính sách và phạm vi | Bối cảnh tổ chức, mục tiêu, owner, loại dịch vụ được bao phủ | Policy được duyệt, danh sách hoạt động/trách nhiệm |
-| BIA | Phân tích tác động, MTPD, RTO, RPO, MBCO và phụ thuộc | BIA version, giả định và quyết định chủ sở hữu kinh doanh |
-| Risk assessment | Kịch bản gián đoạn, mức rủi ro và biện pháp | Risk register, threat scenarios, risk treatment |
-| Chiến lược continuity | Phương án duy trì/tạm thay thế và nguồn lực cần có | Thiết kế, hợp đồng, ngân sách, quyết định chấp nhận rủi ro |
-| Kế hoạch và runbook | Vai trò, điều kiện kích hoạt, trình tự, rollback, contact | Tài liệu phiên bản, quyền truy cập, review/approval |
-| Diễn tập/kiểm thử | Kịch bản, tiêu chí đạt, dữ liệu quan sát | Test plan, timestamps, test artifacts, kết quả so với mục tiêu |
-| Khắc phục và cải tiến | Finding, owner, hạn, thay đổi và retest | Ticket, risk decision, evidence trước/sau |
-| Giám sát vòng đời | Thay đổi service/vendor, plan freshness, overdue actions | Change log, review history, scorecard |
+| Policy and scope | Organizational context, objectives, owners, covered service categories | Approved policy, list of activities/responsibilities |
+| BIA | Impact analysis, MTPD, RTO, RPO, MBCO, and dependencies | BIA version, assumptions, and business owner decisions |
+| Risk assessment | Disruption scenarios, risk levels, and treatment controls | Risk register, threat scenarios, risk treatment |
+| Continuity strategy | Maintenance/temporary substitution options and required resources | Designs, contracts, budget, risk acceptance decisions |
+| Plans and runbooks | Roles, activation conditions, sequences, rollback, contacts | Versioned documents, access rights, review/approval |
+| Exercises/testing | Scenarios, pass criteria, observed data | Test plan, timestamps, test artifacts, results vs. targets |
+| Remediation and improvement | Findings, owners, deadlines, changes, and retests | Tickets, risk decisions, before/after evidence |
+| Lifecycle monitoring | Service/vendor changes, plan freshness, overdue actions | Change log, review history, scorecard |
 
-Từng hoạt động cần có **nhịp đánh giá theo rủi ro** và điều kiện xem lại khi có thay đổi lớn: kiến trúc, nhà cung cấp, quy trình kinh doanh, vị trí làm việc, nhân sự, yêu cầu pháp lý và các sự cố thực tế.
+Each activity requires a **risk-based review cadence** and review triggers upon major changes: architecture, vendors, business processes, work locations, personnel, legal requirements, and real incidents.
 
-## 9. Chọn chiến lược continuity: kỹ thuật và phi kỹ thuật
+## 9. Selecting a Continuity Strategy: Technical and Non-Technical
 
-Chiến lược phải đạt mục tiêu BIA với chi phí, rủi ro và vận hành chấp nhận được.
+The strategy must achieve BIA objectives at acceptable cost, risk, and operational overhead.
 
-| Chiến lược | Có thể hỗ trợ | Giới hạn và điều cần chứng minh |
+| Strategy | What It Can Support | Limitations and What Must Be Proven |
 |---|---|---|
-| **Active-active / multi-site** | Duy trì dịch vụ khi một thành phần/địa điểm suy giảm | Consistency, routing, lỗi dùng chung, năng lực xử lý khi mất một site |
-| **Active-passive / warm standby** | Chuyển sang năng lực dự phòng khi sự cố | Thời gian kích hoạt, đồng bộ dữ liệu, DNS/IAM/KMS, quyền thực thi |
-| **Cold standby / rebuild** | Khôi phục từ template/backup với chi phí thấp hơn | Build time, phụ thuộc hạ tầng, backup integrity, thời gian khôi phục |
-| **Backup + point-in-time restore** | Phục hồi dữ liệu bị xóa hoặc bị sửa hỏng | Khả năng restore, dữ liệu mới nhất, độ nhất quán, quyền và khóa |
-| **Manual workaround** | Duy trì một phần hoạt động khi ứng dụng ngừng | Công suất tối thiểu, bảo vệ dữ liệu, nhập lại và đối soát |
-| **Alternative supplier/channel** | Tiếp tục giao dịch khi đối tác chính ngừng | Hợp đồng, tích hợp sẵn, thử chuyển đổi, rủi ro pháp lý |
-| **Remote/alternative work site** | Duy trì năng lực con người khi không thể tới văn phòng | Thiết bị, kết nối, hỗ trợ, danh tính và an toàn thông tin |
-| **Graceful degradation** | Tắt tính năng thứ yếu để giữ chức năng trọng yếu | Định nghĩa chức năng tối thiểu, kiểm thử tải và trải nghiệm khách hàng |
+| **Active-active / multi-site** | Sustain service when one component/location degrades | Consistency, routing, shared failures, capacity when one site is lost |
+| **Active-passive / warm standby** | Switch to standby capacity during an incident | Activation time, data sync, DNS/IAM/KMS, execution permissions |
+| **Cold standby / rebuild** | Restore from templates/backups at lower cost | Build time, infrastructure dependencies, backup integrity, recovery duration |
+| **Backup + point-in-time restore** | Recover deleted or corrupted data | Restore capability, data recency, consistency, permissions, and keys |
+| **Manual workaround** | Maintain partial operations when applications are down | Minimum throughput, data protection, re-entry, and reconciliation |
+| **Alternative supplier/channel** | Continue transactions when primary partner goes down | Contracts, pre-built integration, switchover test, legal risks |
+| **Remote/alternative work site** | Sustain workforce capacity when offices are inaccessible | Devices, connectivity, support, identity, and information security |
+| **Graceful degradation** | Disable secondary features to preserve critical functions | Definition of minimum functions, load testing, and customer experience |
 
-Một hệ thống có **multi-region** chưa chắc đạt RTO nếu chuyển DNS thủ công mất lâu, quyền KMS chưa sẵn hoặc dữ liệu bị lệch. Một phương án **manual workaround** chưa chắc đạt MBCO nếu nhân viên không được đào tạo hoặc lượng đơn vượt khả năng xử lý thủ công.
+A **multi-region** system may still miss RTO if manual DNS cutover takes too long, KMS permissions are not ready, or data is out of sync. A **manual workaround** may still miss MBCO if staff are untrained or order volume exceeds manual capacity.
 
-**Nguyên tắc bảo mật:** không đánh đổi vô thời hạn quyền truy cập, log audit, mã hóa hay xác thực để “khôi phục nhanh”. Trường hợp buộc giảm kiểm soát trong thời gian khẩn cấp cần giới hạn rõ, phê duyệt có thẩm quyền, giám sát và khôi phục kiểm soát sau sự cố.
+**Security principle:** do not indefinitely trade away access controls, audit logs, encryption, or authentication for "fast recovery." Where controls must be temporarily reduced in an emergency, clearly bound the scope, obtain authorized approval, monitor closely, and restore controls after the incident.
 
-## 10. Một BCP cần chứa những thông tin gì?
+## 10. What Information Should a BCP Contain?
 
-BCP cần **có thể thực thi**, không chỉ mô tả “sẽ sử dụng máy chủ dự phòng”.
+A BCP must be **executable**, not merely state "we will use standby servers."
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to Answer |
 |---|---|
-| Mục đích và scope | Kế hoạch áp dụng cho sản phẩm, quy trình, site, khách hàng nào? |
-| Điều kiện kích hoạt | Sự kiện nào, ngưỡng nào hoặc quyết định nào để kích hoạt BCP? |
-| Quyền quyết định | Ai tuyên bố khủng hoảng, ưu tiên quy trình, cho phép failover và chi phí? |
-| Vai trò thay thế | Nếu primary owner không có mặt, ai thay? |
-| Cấp liên lạc | Kênh chính/dự phòng, danh sách nội bộ, khách hàng, nhà cung cấp, cơ quan liên quan |
-| Hoạt động tối thiểu | MBCO, chức năng được duy trì, dữ liệu, công suất, giới hạn vận hành |
-| Thứ tự khôi phục | Phụ thuộc phải khôi phục trước, các checkpoint xác nhận |
-| Phương án thao tác | BCP runbook, DRP runbook, manual workaround, rollback |
-| Bảo mật và bằng chứng | Ai được truy cập key, log, backup; giữ audit/forensic evidence ra sao? |
-| Tiêu chí hoàn tất | Khi nào được kết luận dịch vụ phục hồi, ai xác nhận từ phía kinh doanh? |
-| Quay về bình thường | Cách xử lý dữ liệu phát sinh trong thời gian dự phòng và đối soát |
-| Bảo trì kế hoạch | Phiên bản, owner, ngày review, test gần nhất, findings còn mở |
+| Purpose and scope | Which products, processes, sites, and customers does the plan cover? |
+| Activation conditions | Which events, thresholds, or decisions trigger BCP activation? |
+| Decision authority | Who declares a crisis, prioritizes processes, and authorizes failover and expenditures? |
+| Alternate roles | If the primary owner is unavailable, who steps in? |
+| Communication tiers | Primary/backup channels, internal, customer, supplier, and relevant regulatory contacts |
+| Minimum operations | MBCO, maintained functions, data, throughput, and operational limits |
+| Recovery sequence | Dependencies that must recover first, verification checkpoints |
+| Operational procedures | BCP runbooks, DRP runbooks, manual workarounds, rollback |
+| Security and evidence | Who can access keys, logs, and backups; how are audit/forensic evidence preserved? |
+| Completion criteria | When is the service declared recovered, and who confirms from the business side? |
+| Return to normal | How is data generated during standby processed and reconciled? |
+| Plan maintenance | Version, owner, review date, latest test, open findings |
 
-**Các chi tiết dễ bị quên:** cách truy cập BCP khi hệ thống lưu tài liệu bị lỗi; thông tin liên hệ không phụ thuộc email tổ chức; quyền emergency access có thời hạn; danh sách service dependencies; yêu cầu phối hợp vendor; phương án chuyển ca nếu sự cố kéo dài qua nhiều giờ.
+**Easily forgotten details:** how to access the BCP when the document repository fails; contact details independent of corporate email; time-bound emergency access permissions; service dependency lists; vendor coordination requirements; shift-handover plans if an incident spans many hours.
 
-Một ví dụ cấu trúc hồ sơ ở mức khái niệm:
+A conceptual record structure example:
 
 ```yaml
 plan_id: BCP-ORDERING-01
@@ -294,127 +294,127 @@ review:
   next_review_on_change: true
 ```
 
-*Đây là bản ghi mô phỏng.* Những ngưỡng và vai trò cần được doanh nghiệp thống nhất. YAML chỉ diễn đạt cấu trúc kế hoạch; không chứng minh tổ chức có thể thực hiện được các bước tương ứng.
+*This is an illustrative record.* Thresholds and roles must be agreed upon by the enterprise. YAML only expresses plan structure; it does not prove the organization can execute the corresponding steps.
 
-## 11. Trình tự ứng phó khi một gián đoạn xảy ra
+## 11. Response Sequence When a Disruption Occurs
 
-BCP không phải chạy tất cả thao tác ngay lập tức. Cần đặt **điểm quyết định** và mốc đo lường.
+A BCP is not about running every action immediately. It requires **decision gates** and measurement milestones.
 
-### Giai đoạn 1 — Phát hiện và đánh giá tác động
+### Phase 1 — Detection and Impact Assessment
 
-Xác định sản phẩm/quy trình nào đang bị ảnh hưởng, phạm vi khách hàng, tác động bảo mật và thời điểm gián đoạn. Thu nhận bằng chứng ban đầu, đồng bộ với incident response nếu có dấu hiệu tấn công, và xác định khả năng xử lý bằng vận hành bình thường.
+Identify which products/processes are affected, customer scope, security impact, and time of disruption. Collect initial evidence, coordinate with incident response if signs of an attack exist, and assess whether normal operations can handle the issue.
 
-### Giai đoạn 2 — Kích hoạt kế hoạch và chỉ huy
+### Phase 2 — Plan Activation and Command
 
-Người có thẩm quyền quyết định kích hoạt BCP/DRP dựa trên mức tác động và dự báo vượt giới hạn. Tổ chức kênh chỉ huy, phân vai, xác định dịch vụ ưu tiên, thông báo tới chủ quy trình và lưu decision log.
+Authorized personnel decide whether to activate the BCP/DRP based on impact severity and projected threshold breaches. Establish command channels, assign roles, identify priority services, notify process owners, and maintain a decision log.
 
-### Giai đoạn 3 — Duy trì mức phục vụ tối thiểu
+### Phase 3 — Maintain Minimum Service Level
 
-Chuyển sang hạ tầng dự phòng, nhà cung cấp thay thế hoặc manual workaround theo thứ tự phụ thuộc. Kiểm soát truy cập, mã hóa, audit và các chính sách xử lý dữ liệu tiếp tục có hiệu lực ở mức được duyệt.
+Transition to standby infrastructure, alternate suppliers, or manual workarounds following dependency order. Access controls, encryption, auditing, and data-handling policies remain in effect at approved levels.
 
-### Giai đoạn 4 — Kiểm chứng bằng giao dịch kinh doanh
+### Phase 4 — Verification via Business Transactions
 
-Không chỉ xem container running hoặc database connected. Thử các giao dịch đại diện, xác minh đầu ra kinh doanh, mức công suất, tính nhất quán của dữ liệu và phản hồi từ người sử dụng. Ghi thời điểm đạt MBCO và trạng thái các mục tiêu khác.
+Do not stop at checking "container running" or "database connected." Run representative transactions, verify business outputs, throughput levels, data consistency, and user feedback. Record the timestamp when MBCO is achieved and the status of other objectives.
 
-### Giai đoạn 5 — Phục hồi đầy đủ và quay về trạng thái bình thường
+### Phase 5 — Full Recovery and Return to Normal Operations
 
-Xác minh nguyên nhân và tình trạng an toàn của môi trường chính, chuẩn bị chuyển trở lại theo change control, đối soát dữ liệu phát sinh trong chế độ dự phòng, gỡ các quyền tạm thời và cập nhật thông tin khách hàng.
+Verify root cause and security posture of the primary environment, prepare cutback under change control, reconcile data generated during fallback mode, revoke temporary permissions, and update customers.
 
-### Giai đoạn 6 — Post-incident review
+### Phase 6 — Post-Incident Review
 
-Thu thập timeline, evidence của RTO/RPO/MBCO, những quyết định khó, trường hợp plan không khả thi, năng lực của đối tác và hành động khắc phục có owner/hạn. Không coi việc dịch vụ “đã chạy lại” là hoàn thành công việc assurance.
+Gather timelines, RTO/RPO/MBCO evidence, difficult decisions, cases where the plan proved infeasible, partner performance, and remediation actions with owners/deadlines. Do not treat "the service is back up" as completing assurance work.
 
 ```mermaid
 flowchart TD
-  A["Phát hiện gián đoạn"] --> B["Đánh giá tác động + bảo toàn chứng cứ"]
-  B --> C{"Kích hoạt BCP?"}
-  C -->|"Chưa"| D["Xử lý vận hành, theo dõi ngưỡng"]
+  A["Detect disruption"] --> B["Assess impact + preserve evidence"]
+  B --> C{"Activate BCP?"}
+  C -->|"Not yet"| D["Handle operationally, monitor thresholds"]
   D --> B
-  C -->|"Có"| E["Chỉ huy + thông báo + ưu tiên"]
-  E --> F["Duy trì mức phục vụ tối thiểu<br/>DR / workaround / nhà cung cấp thay thế"]
-  F --> G{"Đạt MBCO và tiêu chí an toàn?"}
-  G -->|"Chưa"| H["Khắc phục, bổ sung nguồn lực, cập nhật quyết định"]
+  C -->|"Yes"| E["Command + notify + prioritize"]
+  E --> F["Maintain minimum service level<br/>DR / workaround / alternate supplier"]
+  F --> G{"MBCO and safety criteria met?"}
+  G -->|"Not yet"| H["Remediate, add resources, update decisions"]
   H --> F
-  G -->|"Đạt"| I["Phục hồi đầy đủ / đối soát"]
-  I --> J["Review bằng chứng, findings và retest"]
+  G -->|"Met"| I["Full recovery / reconciliation"]
+  I --> J["Review evidence, findings, and retest"]
 ```
 
-## 12. Vai trò và trách nhiệm trong BCM
+## 12. Roles and Responsibilities in BCM
 
-Không thể giả định đội SRE hoặc IT sẽ tự quyết mọi ưu tiên kinh doanh.
+One cannot assume the SRE or IT team will make every business priority decision on its own.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Lãnh đạo/BCM sponsor** | Phê duyệt mục tiêu continuity, nguồn lực, mức rủi ro chấp nhận và chính sách |
-| **Business process owner** | Xác nhận BIA, tác động, RTO/RPO/MBCO, mức dịch vụ tối thiểu và tiêu chí phục hồi |
-| **BCM/continuity coordinator** | Điều phối chương trình, kế hoạch, cập nhật, đào tạo, diễn tập và báo cáo |
-| **Incident commander / crisis leader** | Điều phối quyết định và ưu tiên trong sự cố; kích hoạt/đóng pha khẩn cấp theo quyền hạn |
-| **IT/Platform/SRE owner** | Thiết kế/khôi phục hệ thống kỹ thuật, đo thời gian, tính nhất quán, năng lực hạ tầng |
-| **Security/IR owner** | Đánh giá an toàn môi trường phục hồi, bảo vệ chứng cứ, giám sát và rủi ro tái xâm nhập |
-| **Data owner** | Xác định tính đúng đắn dữ liệu, quy tắc đối soát, quyền truy cập và hạn lưu trữ |
-| **Communications/Legal/Compliance** | Thông báo đúng đối tượng, đúng thông tin và nghĩa vụ theo quy định áp dụng |
-| **Vendor management** | Xác minh cam kết, điểm liên hệ, kế hoạch thay thế và bằng chứng diễn tập của đối tác |
-| **Assurance/Audit** | Đánh giá mức đủ của bằng chứng, phát hiện thiếu sót, theo dõi remediation/retest |
+| **Executive / BCM sponsor** | Approve continuity objectives, resources, risk appetite, and policy |
+| **Business process owner** | Validate BIA, impact, RTO/RPO/MBCO, minimum service level, and recovery criteria |
+| **BCM / continuity coordinator** | Coordinate the program, plans, updates, training, exercises, and reporting |
+| **Incident commander / crisis leader** | Coordinate decisions and priorities during incidents; activate/close emergency phases per authority |
+| **IT / Platform / SRE owner** | Design/restore technical systems, measure timings, consistency, and infrastructure capacity |
+| **Security / IR owner** | Assess safety of recovered environment, preserve evidence, monitor, and manage re-compromise risk |
+| **Data owner** | Define data correctness, reconciliation rules, access rights, and retention limits |
+| **Communications / Legal / Compliance** | Notify appropriate audiences accurately and fulfill applicable regulatory/contractual obligations |
+| **Vendor management** | Verify partner commitments, contact points, alternate plans, and exercise evidence |
+| **Assurance / Audit** | Evaluate sufficiency of evidence, identify gaps, track remediation/retesting |
 
-Một người có thể kiêm nhiều vai trò trong doanh nghiệp nhỏ, nhưng phải nêu rõ **ai quyết định, ai thực thi, ai kiểm tra và ai phê duyệt đóng finding**. Khi rủi ro cao, cần tách người trực tiếp sửa hệ thống với người xác nhận kết quả, hoặc có cơ chế rà soát độc lập phù hợp.
+One person may wear multiple hats in a small enterprise, but it must be explicit **who decides, who executes, who verifies, and who approves finding closure**. Where risk is high, separate the person making system changes from the person validating results, or apply appropriate independent review.
 
-## 13. Kiểm thử và diễn tập: “kế hoạch có” khác “kế hoạch chạy được”
+## 13. Testing and Exercises: "Having a Plan" vs. "An Executable Plan"
 
-Việc kiểm thử BC cần có tính tăng dần về độ thực tế và mức rủi ro.
+BC testing should progress incrementally in realism and risk.
 
-| Hình thức | Thực hiện | Có thể chứng minh | Giới hạn |
+| Format | Execution | What It Can Prove | Limitations |
 |---|---|---|---|
-| **Review tài liệu** | Kiểm tra phiên bản, contact, owner, dependency, runbook | Kế hoạch có nội dung và được rà soát | Không chứng minh vận hành thực tế |
-| **Tabletop exercise** | Các vai trò thảo luận kịch bản và quyết định | Mức hiểu biết, phân vai, escalation và khoảng trống quy trình | Không đo được toàn bộ thời gian failover/restore |
-| **Walkthrough/technical rehearsal** | Chạy thử từng bước trong môi trường kiểm soát | Trình tự, quyền truy cập, điều kiện tiên quyết | Có thể bỏ qua lỗi tích hợp và tải thực tế |
-| **Functional exercise** | Khôi phục/đổi tuyến một phần với dữ liệu thử | Khả năng một số thành phần hoạt động | Chưa chắc đạt mức dịch vụ end-to-end |
-| **Parallel recovery exercise** | Khôi phục hệ thống song song nhưng chưa chuyển dịch vụ thật | Restore và một số bài test độc lập | Không chứng minh đầy đủ đường khách hàng thực |
-| **Controlled failover/interrupt test** | Chuyển sang phương án dự phòng trong phạm vi được duyệt | Khả năng continuity và đo RTO/RPO gần thực tế hơn | Có thể gây gián đoạn; cần phê duyệt, canary, rollback |
-| **Post-incident evaluation** | Đánh giá sự cố thực dựa trên timeline và dữ liệu | Hành vi thực tế dưới điều kiện sự cố đã xảy ra | Không có điều kiện test/lặp lại có kiểm soát |
+| **Document review** | Check version, contacts, owners, dependencies, runbooks | The plan has content and was reviewed | Does not prove real-world operability |
+| **Tabletop exercise** | Roles walk through scenarios and decisions verbally | Comprehension, role clarity, escalation, and process gaps | Cannot measure full failover/restore duration |
+| **Walkthrough / technical rehearsal** | Step through actions in a controlled environment | Sequence, access permissions, prerequisites | May miss integration errors and production load |
+| **Functional exercise** | Partial recovery/rerouting using test data | Capability of selected components to function | May not prove end-to-end service levels |
+| **Parallel recovery exercise** | Restore systems in parallel without shifting live traffic | Restore execution and some independent tests | Does not fully prove real customer traffic paths |
+| **Controlled failover / interrupt test** | Switch to standby within approved scope | Continuity capability and more realistic RTO/RPO measurement | Can cause disruption; requires approval, canary, rollback |
+| **Post-incident evaluation** | Assess a real incident using timelines and telemetry | Actual behavior under real incident conditions | Lacks controlled test/repeatability conditions |
 
-**Không sử dụng phép thử phá hoại trong production chỉ để có bằng chứng** nếu chưa được thẩm định và phê duyệt. Có thể bắt đầu bằng tabletop, dùng môi trường thử có cấu trúc tương đương và kiểm thử chức năng, rồi tăng độ thực tế khi có phương án an toàn.
+**Do not run destructive tests in production solely to generate evidence** without thorough assessment and approval. Start with tabletops, production-like test environments, and functional tests, then increase realism once safe controls are in place.
 
-### 13.1. Tiêu chí một lần diễn tập
+### 13.1. Criteria for an Exercise
 
-Mỗi exercise nên có:
+Each exercise should specify:
 
-1. **Exercise ID**, phiên bản BCP/DRP, phạm vi, người duyệt và mục đích.
-2. **Kịch bản gián đoạn**, điều kiện kích hoạt và các giả định được thông báo trước.
-3. **Mục tiêu đo** từ BIA, gồm RTO/RPO/MBCO và yêu cầu bảo mật/tính toàn vẹn.
-4. **Sơ đồ phụ thuộc** và tài nguyên được phép thay đổi.
-5. **Người thực hiện/quan sát**, tuyến giao tiếp, thời gian bắt đầu, checkpoint.
-6. **Bài kiểm tra nghiệp vụ** từ góc nhìn khách hàng và cơ chế đo công suất.
-7. **Cách đánh giá** PASS/FAIL/INCONCLUSIVE theo từng control, không chỉ “test thành công”.
-8. **Rollback và stop criteria**, phương án bảo vệ hệ thống đang vận hành.
-9. **Raw evidence**, finding, owner, hạn khắc phục và điều kiện retest.
+1. **Exercise ID**, BCP/DRP version, scope, approver, and purpose.
+2. **Disruption scenario**, activation conditions, and pre-announced assumptions.
+3. **Measurement targets** from the BIA, including RTO/RPO/MBCO and security/integrity requirements.
+4. **Dependency map** and resources authorized for modification.
+5. **Executors/observers**, communication channels, start time, and checkpoints.
+6. **Business tests** from the customer perspective and capacity measurement mechanisms.
+7. **Evaluation method:** PASS/FAIL/INCONCLUSIVE per control, not merely "test succeeded."
+8. **Rollback and stop criteria**, plus safeguards for running systems.
+9. **Raw evidence**, findings, owners, remediation deadlines, and retest conditions.
 
-### 13.2. Negative test và điều kiện hủy diễn tập
+### 13.2. Negative Testing and Exercise Abort Conditions
 
-Trong điều kiện được phép, có thể kiểm thử trường hợp DNS cập nhật chậm, credential dự phòng hết hạn, thiếu quyền đọc backup hoặc nhóm on-call primary không phản hồi. Những tình huống này thường phát hiện các “phụ thuộc ẩn”. Tuy nhiên, hoạt động giả lập mất khóa mã hóa hoặc xóa backup production là nguy hiểm; thay bằng môi trường thử, mô phỏng/chaos experiment được kiểm soát và kiểm tra quyền đọc bằng biện pháp không phá hoại.
+Under authorized conditions, teams can test slow DNS propagation, expired standby credentials, missing backup read permissions, or an unresponsive primary on-call team. These cases frequently uncover "hidden dependencies." However, simulating loss of encryption keys or deleting production backups is dangerous; instead, use test environments, controlled simulation/chaos experiments, and non-destructive read-permission checks.
 
-## 14. Assurance: chứng minh continuity bằng bằng chứng nào?
+## 14. Assurance: What Evidence Proves Continuity?
 
-Bằng chứng BC cần liên kết yêu cầu kinh doanh với kết quả diễn tập. Phải tách **văn bản được phê duyệt**, **khả năng đã triển khai** và **hành vi kiểm chứng**.
+BC evidence must link business requirements to exercise outcomes. Distinguish **approved documentation**, **deployed capability**, and **verified behavior**.
 
-| Mệnh đề cần chứng minh | Bằng chứng thiết kế | Bằng chứng triển khai | Bằng chứng hành vi |
+| Claim to Prove | Design Evidence | Implementation Evidence | Behavioral Evidence |
 |---|---|---|---|
-| Quy trình trọng yếu có mục tiêu khôi phục | BIA, owner sign-off, RTO/RPO/MBCO | Kế hoạch/strategy phù hợp, runbook có hiệu lực | Diễn tập đạt mục tiêu, giao dịch nghiệp vụ thành công |
-| Có môi trường dự phòng | Thiết kế DR và danh mục dependency | Resource inventory, cấu hình backup/replication | Kết quả failover/restore trong phạm vi được duyệt |
-| Khôi phục dữ liệu đúng | Chính sách retention/consistency, RPO | Backup job, restore procedure, KMS access | Restore, so sánh dữ liệu, đối soát và checkpoint |
-| Nhân sự có khả năng vận hành BCP | Role assignment, đào tạo, contact tree | Kênh liên lạc, alternate owner, credential readiness | Tabletop, decision log, acknowledgement và timing |
-| Nhà cung cấp hỗ trợ kế hoạch | Hợp đồng, risk assessment, RTO expectation | Các kênh escalation, điều kiện hỗ trợ | Vendor exercise hoặc bằng chứng hoạt động có phạm vi |
-| Kiểm soát bảo mật vẫn được duy trì | Security requirements cho chế độ dự phòng | IAM, encryption, logging, network policies dự phòng | Kiểm tra effective access, key availability và event audit |
-| Finding được xử lý | Remediation plan | Change record, owner, version mới | Retest bằng scenario liên quan và kết quả mới |
+| Critical processes have recovery targets | BIA, owner sign-off, RTO/RPO/MBCO | Matching plan/strategy, active runbook | Exercise meets targets, business transactions succeed |
+| Standby environment exists | DR design and dependency catalog | Resource inventory, backup/replication config | Failover/restore results within approved scope |
+| Data recovers accurately | Retention/consistency policy, RPO | Backup jobs, restore procedure, KMS access | Restore, data comparison, reconciliation, and checkpoints |
+| Staff can execute the BCP | Role assignments, training, contact tree | Communication channels, alternate owners, credential readiness | Tabletop, decision log, acknowledgements, and timing |
+| Vendors support the plan | Contracts, risk assessment, RTO expectations | Escalation paths, support terms | Vendor exercise or scoped operational evidence |
+| Security controls remain enforced | Security requirements for fallback mode | Standby IAM, encryption, logging, network policies | Effective access checks, key availability, and audit events |
+| Findings are resolved | Remediation plan | Change records, owner, updated version | Retest under relevant scenario and updated results |
 
-**Điều không thể kết luận:** một backup job trả “successful” không chứng minh restore đạt RPO/RTO; một policy đã ký không chứng minh con người nhớ quy trình; báo cáo của vendor về kiểm thử chung không chứng minh đúng tenant hoặc workload của tổ chức.
+**What cannot be concluded:** a backup job returning "successful" does not prove restores meet RPO/RTO; a signed policy does not prove personnel remember the procedure; a vendor's generic test report does not prove your specific tenant or workload works.
 
-Cần công bố rõ **các giới hạn**: thử trên staging, ít dữ liệu, tải nhỏ, không thử khôi phục đầy đủ, chưa kiểm tra nhà cung cấp hoặc chưa xác minh tính nhất quán liên vùng. Những giới hạn này không làm bằng chứng vô giá trị, nhưng ngăn suy diễn quá mức.
+State **limitations** explicitly: tested on staging, small dataset, low load, full recovery not tested, vendor not exercised, or cross-region consistency unverified. These limitations do not make evidence worthless, but prevent over-extrapolation.
 
-## 15. Thiết kế evidence package cho một bài diễn tập BC
+## 15. Designing an Evidence Package for a BC Exercise
 
-Một bản ghi đánh giá nên cho phép người khác dựng lại **điều kiện thử, mục tiêu, kết quả quan sát và căn cứ kết luận**.
+An assessment record should allow another reviewer to reconstruct **test conditions, objectives, observed results, and the basis for conclusions**.
 
-### Ví dụ YAML evidence (mô phỏng)
+### Illustrative YAML Evidence Example
 
 ```yaml
 assessment_id: bc-assurance-20261128-001
@@ -457,129 +457,129 @@ finding:
   reason: "Observed data loss window exceeds approved RPO"
 ```
 
-**Lưu ý:** ví dụ giả định đã xác minh một tập 20 giao dịch đại diện và 35% công suất trong môi trường thử; nó **không chứng minh** môi trường production đạt cùng kết quả. Chỉ ghi `overall: PASS` khi toàn bộ tiêu chí bắt buộc đã đạt, theo quy tắc được duyệt.
+**Note:** this example assumes verification of 20 representative transactions and 35% capacity in a test environment; it **does not prove** production achieves the same result. Only record `overall: PASS` when all mandatory criteria are met under approved evaluation rules.
 
-### Các trường tối thiểu
+### Minimum Fields
 
-| Nhóm | Thông tin |
+| Category | Information |
 |---|---|
-| **Scope** | Business process, service ID, môi trường, location, phụ thuộc, customer segment |
-| **Policy** | Control ID, BIA/baseline version, RTO/RPO/MBCO, rule evaluation |
-| **Exercise** | ID, người phê duyệt, scenario, mức thử, ngày/giờ, assumptions |
-| **Evidence** | Raw logs, transaction IDs, metrics, restore point, checksum/integrity, decision log |
-| **Timing** | UTC của gián đoạn giả định, kích hoạt, bắt đầu restore, đạt MBCO, full recovery |
-| **Decision** | PASS/FAIL/INCONCLUSIVE từng tiêu chí và reason, limitations |
-| **Follow-up** | Finding, owner, severity, due date, exception/acceptance và retest reference |
+| **Scope** | Business process, service ID, environment, location, dependencies, customer segment |
+| **Policy** | Control ID, BIA/baseline version, RTO/RPO/MBCO, evaluation rules |
+| **Exercise** | ID, approver, scenario, test level, date/time, assumptions |
+| **Evidence** | Raw logs, transaction IDs, metrics, restore point, checksums/integrity, decision log |
+| **Timing** | UTC timestamps of simulated disruption, activation, restore start, MBCO achieved, full recovery |
+| **Decision** | PASS/FAIL/INCONCLUSIVE per criterion with reason and limitations |
+| **Follow-up** | Finding, owner, severity, due date, exception/acceptance, and retest reference |
 
-Bảo vệ evidence: bản sao backup, cấu hình key, số liệu khách hàng và thông tin liên hệ khẩn cấp có thể rất nhạy cảm. Chỉ lưu dữ liệu cần thiết, phân quyền đọc/ghi, dùng kho có lịch sử thay đổi, retention phù hợp và không đưa secret vào báo cáo công khai.
+Protect evidence: backup copies, key configurations, customer metrics, and emergency contact details can be highly sensitive. Store only necessary data, enforce read/write access controls, use a repository with change history, apply appropriate retention, and never include secrets in public reports.
 
-**Hash/checksum không thay thế xác thực nguồn.** Hash có thể phát hiện dữ liệu đã bị sửa nếu manifest được bảo vệ tin cậy; vẫn cần chứng minh collector lấy đúng dữ liệu từ đúng hệ thống, đúng thời điểm và điều kiện.
+**Hashes/checksums do not replace source authentication.** A hash can detect tampering if the manifest is reliably protected; you must still prove the collector retrieved the right data from the right system at the right time and under the right conditions.
 
-## 16. Tiêu chí PASS, FAIL và khoảng trống bằng chứng
+## 16. PASS, FAIL, and Evidence Gap Criteria
 
-Một lượt đánh giá security assurance không chỉ có “đã diễn tập” và “chưa diễn tập”.
+A security assurance review is not merely "exercised" vs. "not exercised."
 
-| Trạng thái | Điều kiện | Hành động |
+| Status | Condition | Action |
 |---|---|---|
-| **PASS** | Control áp dụng; dữ liệu đủ tin cậy, đủ mới và đáp ứng tiêu chí đã phê duyệt | Lưu evidence, tiếp tục quan sát và thử lại theo rủi ro |
-| **FAIL** | Quan sát hợp lệ nhưng vượt RTO/RPO, không đạt MBCO, thao tác lỗi hoặc control khác không đạt | Finding, đánh giá tác động, owner, remediation, retest |
-| **INCONCLUSIVE** | Thiếu dữ liệu, phép thử không thực hiện đúng scope, clock/timestamp không tin cậy hoặc không thể xác minh khôi phục | Ghi khoảng trống, thu lại và cải thiện test method |
-| **NOT_APPLICABLE** | Control không áp dụng theo điều kiện scope BIA đã được duyệt | Giữ lý do loại trừ và nguồn phê duyệt |
-| **Accepted exception** | Rủi ro chưa xử lý được phê duyệt hữu hạn với biện pháp bù trừ | Theo dõi riêng exception ID; không sửa kết quả FAIL thành PASS |
+| **PASS** | Control applies; data is trustworthy, sufficiently fresh, and meets approved criteria | Retain evidence, continue monitoring, and retest according to risk |
+| **FAIL** | Valid observation shows exceeded RTO/RPO, missed MBCO, failed execution, or other control failure | Log finding, assess impact, assign owner, remediate, retest |
+| **INCONCLUSIVE** | Missing data, test did not cover proper scope, untrusted clocks/timestamps, or recovery cannot be verified | Record gap, re-collect evidence, and improve test method |
+| **NOT_APPLICABLE** | Control does not apply under approved BIA scope conditions | Keep exclusion rationale and approval reference |
+| **Accepted exception** | Unresolved risk is time-bound approved with compensating controls | Track separately by exception ID; do not alter FAIL to PASS |
 
-**Ví dụ:** không chạy được restore vì chưa được cấp quyền cho môi trường thử. Với control “tính sẵn sàng của quyền thực hiện restore”, nếu policy yêu cầu quyền phải sẵn có và đã có bằng chứng không đáp ứng, kết luận có thể là **FAIL**. Với control “RPO thực tế khi restore”, nếu restore chưa chạy và chưa có điểm dữ liệu để đo, kết luận thường là **INCONCLUSIVE**. Phải nêu rõ *claim* nào được đánh giá.
+**Example:** a restore could not run because permissions were not granted in the test environment. For the control "availability of permissions to perform restore," if policy requires permissions to be pre-provisioned and evidence confirms they are missing, the conclusion may be **FAIL**. For the control "actual RPO upon restore," if the restore never ran and there is no data point to measure, the conclusion is typically **INCONCLUSIVE**. State clearly which *claim* is being evaluated.
 
-**Độ phủ diễn tập** cần công bố theo tập hoạt động ưu tiên, không chỉ đếm số kịch bản. Nếu có 12 quy trình trọng yếu, 9 quy trình có cuộc diễn tập hợp lệ trong chu kỳ và chỉ 7 đạt, báo:
+**Exercise coverage** must be reported against the priority activity inventory, not just by counting scenarios. If there are 12 critical processes, 9 had valid exercises in the cycle, and only 7 passed, report:
 
-- Coverage diễn tập hợp lệ: **9/12 = 75%**.
-- Pass rate trong tập đã thử hợp lệ: **7/9 ≈ 77,8%**.
-- 3 quy trình chưa thử và 2 quy trình FAIL cần được trình bày riêng; không ghi “77,8% toàn bộ hoạt động đạt continuity”.
+- Valid exercise coverage: **9/12 = 75%**.
+- Pass rate among validly tested processes: **7/9 ≈ 77.8%**.
+- The 3 untested processes and 2 FAIL processes must be reported separately; do not write "77.8% of all operations achieved continuity."
 
-## 17. Tình huống thực hành: failover nhanh nhưng business continuity vẫn thất bại
+## 17. Practical Scenario: Fast Failover, Failed Business Continuity
 
-**Bối cảnh:** một nền tảng bán hàng có chính sách khôi phục order API trong 30 phút, dữ liệu không được lùi quá 10 phút. Đội kỹ thuật diễn tập chuyển region và báo “thành công trong 18 phút”.
+**Context:** an e-commerce platform has a policy to restore the order API within 30 minutes, with data rollback no older than 10 minutes. The engineering team runs a region failover drill and reports "succeeded in 18 minutes."
 
-Kết quả kiểm tra sâu hơn:
+Deeper inspection reveals:
 
-| Quan sát | Bằng chứng | Tác động |
+| Observation | Evidence | Impact |
 |---|---|---|
-| API phía dự phòng trả HTTP 200 sau 18 phút | Health-check và timestamp | Mới chứng minh endpoint sẵn sàng bề mặt |
-| Dịch vụ identity của khu vực chính không khả dụng | Log xác thực, dependency mapping | Người dùng không đăng nhập được |
-| KMS key của order DB chưa có quyền tại vùng dự phòng | Error log và key access | Dữ liệu không thể đọc/ghi hợp lệ |
-| Payment gateway cần whitelist IP mới | Kết quả giao dịch thử | Đơn không thể hoàn tất |
-| Chưa có đối soát các đơn phát sinh trong thời gian chuyển | Transaction log/ledger chưa xác minh | Nguy cơ sai dữ liệu và ảnh hưởng khách hàng |
+| Standby API returns HTTP 200 after 18 minutes | Health-check and timestamp | Proves only surface endpoint availability |
+| Primary region's identity service is unavailable | Auth logs, dependency mapping | Users cannot log in |
+| Order DB KMS key lacks permissions in standby region | Error logs and key access | Data cannot be validly read/written |
+| Payment gateway requires new IP allowlisting | Test transaction results | Orders cannot complete |
+| No reconciliation for orders created during switchover | Unverified transaction log/ledger | Risk of data mismatch and customer impact |
 
-**Đánh giá:** “API health-check đạt trong 18 phút” là evidence của một thành phần, **không đủ** để đánh giá RTO của **quy trình đặt hàng**. Nếu tiêu chí là tạo đơn và thanh toán thành công thì chưa đạt mức dịch vụ tối thiểu; phải ghi FAIL theo tiêu chí nghiệp vụ hoặc INCONCLUSIVE khi phép thử không đo được đủ chức năng. Chưa thể kết luận RPO khi không có dữ liệu nhất quán để so sánh.
+**Assessment:** "API health-check passed in 18 minutes" is evidence for one component, **insufficient** to evaluate RTO for the **ordering process**. If the criterion is successful order creation and payment, minimum service was not achieved; record FAIL against the business criterion or INCONCLUSIVE if the test could not measure full functionality. RPO cannot be concluded without consistent data for comparison.
 
-**Hướng khắc phục:** cập nhật dependency inventory và DR runbook: identity, KMS, mạng/whitelist, payment gateway, đối soát và tuyến giao tiếp. Phân công owner, thử quyền key và kết nối trong môi trường an toàn, định nghĩa giao dịch end-to-end, đo công suất tối thiểu, thử rollback và retest. Mọi kết luận phải tham chiếu BIA được duyệt.
+**Remediation path:** update dependency inventory and DR runbook: identity, KMS, network/allowlist, payment gateway, reconciliation, and communication paths. Assign owners, verify key access and connectivity in a safe environment, define end-to-end transactions, measure minimum capacity, test rollback, and retest. Every conclusion must reference the approved BIA.
 
-**Bài học:** continuity đo từ **khả năng vận hành kinh doanh**, không đo bằng thời gian khởi động một service. Công tác security assurance cần chỉ ra thiếu bằng chứng, không chỉ xác nhận thao tác kỹ thuật.
+**Lesson:** continuity is measured by **business operational capability**, not by how fast a service starts up. Security assurance must surface missing evidence, not merely rubber-stamp technical actions.
 
-## 18. Những sai lầm phổ biến
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Có backup được coi là có BC | Không biết dịch vụ/dữ liệu khôi phục được không | Restore thử, đo RTO/RPO, kiểm tra consistency |
-| Chỉ đo uptime của server | Bỏ qua khả năng xử lý giao dịch và phục vụ khách hàng | Đo business transaction và MBCO |
-| RTO/RPO do IT tự đặt mà không hỏi kinh doanh | Mục tiêu không phù hợp tác động thực | BIA có chủ quy trình phê duyệt |
-| Nhầm RPO với tần suất backup | Đánh giá sai mất dữ liệu thực tế | Đo last recoverable consistent point và restore |
-| Coi HA là DR | Replica đồng bộ lỗi cũng mất dữ liệu | Thiết kế backup độc lập, ranh giới lỗi, recovery test |
-| Kế hoạch chỉ lưu trên hệ thống có thể bị ảnh hưởng | Mất đường truy cập trong sự cố | Kênh lưu và thông tin liên hệ khẩn cấp dự phòng |
-| Không liệt kê identity, DNS, KMS, vendor | Failover tồn tại nhưng không thể hoạt động | Dependency mapping và kịch bản mất phụ thuộc chung |
-| Chỉ tabletop rồi kết luận đạt RTO | Không đo được thời gian thực | Phân cấp test và nêu giới hạn rõ |
-| Chỉ thử thành phần không thử nghiệp vụ | False assurance ở mức business | Giao dịch end-to-end và đối soát |
-| Không có quyền quyết định và người thay thế | Chậm kích hoạt và phối hợp | RACI, incident commander, diễn tập contact tree |
-| Vội khôi phục môi trường nhiễm độc | Tái lây nhiễm, mất forensic evidence | IR phối hợp BC, xác minh bản sạch và quyền |
-| Ghi nhận “successful” khi chỉ một tiêu chí đạt | Che RPO/MBCO hoặc nghĩa vụ khác FAIL | Đánh giá theo từng control, kết luận tổng phù hợp |
-| Không theo dõi finding hoặc thử lại | Kế hoạch lặp lại điểm yếu cũ | Owner, hạn, evidence trước/sau và retest |
-| Đổi kiến trúc/nhà cung cấp nhưng không cập nhật BIA/BCP | Runbook lỗi thời và thiếu phụ thuộc mới | Review dựa trên thay đổi và định kỳ |
+| Equating backups with having BC | Unknown whether services/data actually restore | Run restore tests, measure RTO/RPO, check consistency |
+| Measuring only server uptime | Ignores transaction processing and customer service | Measure business transactions and MBCO |
+| IT sets RTO/RPO without asking business | Targets misalign with real business impact | Conduct BIA approved by process owners |
+| Confusing RPO with backup frequency | Underestimates actual data loss | Measure last recoverable consistent point and restore |
+| Treating HA as DR | Synced replicas also propagate data corruption | Design independent backups, fault boundaries, recovery tests |
+| Storing plans only on systems that may fail | Loss of access during an incident | Maintain backup storage and emergency contact channels |
+| Omitting identity, DNS, KMS, vendors | Failover exists but cannot operate | Dependency mapping and shared-dependency outage scenarios |
+| Concluding RTO met from a tabletop alone | Actual recovery time is never measured | Tiered testing and explicit limitation reporting |
+| Testing components without business flow | False assurance at the business level | End-to-end transactions and reconciliation |
+| Missing decision authority and alternates | Slow activation and coordination | RACI, incident commander, contact tree drills |
+| Restoring hastily into an infected environment | Reinfection and loss of forensic evidence | Coordinate IR with BC, verify clean copies and access |
+| Marking "successful" when only one criterion passes | Masks RPO/MBCO or other control failures | Evaluate per control with an accurate overall conclusion |
+| Not tracking findings or retesting | Plans repeat the same weaknesses | Assign owner, deadline, before/after evidence, and retest |
+| Changing architecture/vendors without updating BIA/BCP | Stale runbooks and missing new dependencies | Change-driven and periodic reviews |
 
-## 19. Bài tập thiết kế continuity cho một nền tảng học trực tuyến
+## 19. Exercise: Designing Continuity for an Online Learning Platform
 
-**Bối cảnh giả định:** một nền tảng học trực tuyến có các chức năng đăng nhập, xem bài học, làm bài kiểm tra, chấm điểm, thanh toán khóa học và gửi email. Doanh nghiệp cần tiếp tục phục vụ học viên khi cloud region chính không khả dụng.
+**Hypothetical context:** an online learning platform supports login, lesson viewing, taking quizzes, grading, course payments, and sending emails. The business must keep serving learners if the primary cloud region becomes unavailable.
 
-Giả sử chủ quy trình đề xuất yêu cầu *để thảo luận*, chưa phải mục tiêu được phê duyệt:
+Suppose the process owner proposes draft requirements *for discussion*, not yet approved targets:
 
-- Đăng nhập và xem bài học: RTO 2 giờ; RPO 30 phút cho dữ liệu tiến độ.
-- Làm bài kiểm tra và lưu kết quả: RTO 4 giờ; RPO 5 phút, không được ghi nhận sai điểm.
-- Thanh toán khóa học: có thể chuyển vào hàng đợi đối soát nếu gateway bị gián đoạn.
-- Mức phục vụ tối thiểu: học viên vẫn truy cập bài đã đăng ký và không bị mất điểm đã xác nhận.
+- Login and lesson viewing: RTO 2 hours; RPO 30 minutes for progress data.
+- Taking quizzes and saving results: RTO 4 hours; RPO 5 minutes, with no misrecorded grades.
+- Course payments: can be queued for reconciliation if the gateway is disrupted.
+- Minimum service level: learners can still access enrolled lessons and do not lose confirmed grades.
 
-### Yêu cầu học viên
+### Learner Tasks
 
-1. Xác định quy trình nào thực sự **trọng yếu theo thời gian**, và tác động khi gián đoạn 15 phút, 2 giờ, 8 giờ.
-2. Làm BIA rút gọn: xác định MTPD, RTO, RPO, MBCO và các giả định cần phê duyệt.
-3. Vẽ dependency map cho identity, content storage, database, KMS, DNS/CDN, email, payment và nhân sự hỗ trợ.
-4. Đề xuất chiến lược duy trì dịch vụ khi mất region và khi bị ransomware; chỉ rõ vì sao hai kịch bản cần biện pháp khác nhau.
-5. Viết điều kiện kích hoạt BCP, vai trò quyết định, các kênh liên lạc, quy trình manual workaround và tiêu chí kết thúc.
-6. Lập kế hoạch tabletop và một functional recovery test an toàn, có stop/rollback.
-7. Tạo bảng bằng chứng để đánh giá thực tế: timestamp phục hồi, điểm dữ liệu, kết quả một bài kiểm tra hoàn chỉnh, số liệu công suất, audit và đối soát.
-8. Phân loại PASS, FAIL, INCONCLUSIVE nếu đạt RTO xem bài nhưng không khôi phục được dữ liệu điểm, hoặc không có quyền thử restore.
+1. Identify which processes are genuinely **time-critical**, and the impact of disruptions at 15 minutes, 2 hours, and 8 hours.
+2. Produce an abbreviated BIA: define MTPD, RTO, RPO, MBCO, and assumptions requiring approval.
+3. Draw a dependency map covering identity, content storage, database, KMS, DNS/CDN, email, payment, and support staff.
+4. Propose service continuity strategies for a region outage and for ransomware; explain why the two scenarios require different measures.
+5. Write BCP activation conditions, decision roles, communication channels, manual workaround procedures, and exit criteria.
+6. Plan a tabletop and a safe functional recovery test with stop/rollback criteria.
+7. Build an evidence table for realistic evaluation: recovery timestamps, data point, end-to-end quiz result, throughput metrics, audit, and reconciliation.
+8. Classify PASS, FAIL, or INCONCLUSIVE if lesson-viewing RTO passes while grade data fails to recover, or if restore permissions were missing.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Business continuity khác disaster recovery ở phạm vi nào?
-- Vì sao backup thành công không chứng minh đạt RPO?
-- Khi nào việc khôi phục API không đủ để tuyên bố đạt RTO của quy trình kinh doanh?
-- Trong BIA, vai trò của business process owner khác vai trò platform engineer như thế nào?
-- Nếu hệ thống dự phòng vẫn phụ thuộc KMS hoặc identity của khu vực chính, rủi ro nào còn tồn tại?
-- Một bài tabletop có thể chứng minh điều gì và không chứng minh được điều gì?
-- Khi nào nên kết luận FAIL thay vì INCONCLUSIVE trong một cuộc diễn tập BC?
-- Nếu đổi nhà cung cấp thanh toán hoặc quy trình chấm điểm, những phần nào của BIA/BCP cần được xem lại?
+- How does business continuity differ in scope from disaster recovery?
+- Why does a successful backup job not prove RPO compliance?
+- When is restoring an API insufficient to declare a business process's RTO met?
+- In a BIA, how does the business process owner's role differ from the platform engineer's role?
+- If the standby system still depends on the primary region's KMS or identity, what risks remain?
+- What can a tabletop exercise prove, and what can it not prove?
+- When should a BC exercise conclude FAIL rather than INCONCLUSIVE?
+- If a payment provider or grading workflow changes, which parts of the BIA/BCP need review?
 
-## 20. Checklist đánh giá một chương trình business continuity
+## 20. Checklist for Evaluating a Business Continuity Program
 
-Trước khi công bố “đã có khả năng duy trì hoạt động”, cần kiểm tra:
+Before declaring "business continuity capability established," verify:
 
-- **Phạm vi có chủ sở hữu:** những sản phẩm/dịch vụ và quy trình trọng yếu nào được BIA bao phủ; những gì chưa được phân tích?
-- **Các mục tiêu được phê duyệt:** MTPD, RTO, RPO, MBCO và giả định có nguồn từ phía kinh doanh.
-- **Rủi ro và phụ thuộc:** mối đe dọa, các điểm lỗi chung, nhân sự/địa điểm/vendor/identity/KMS/data/logging.
-- **Chiến lược có thể triển khai:** đủ người, quyền, hạ tầng, ngân sách, công suất và cơ chế vận hành thay thế.
-- **BCP/DRP thực thi được:** activation, command structure, liên lạc, bước hành động, an toàn, rollback và return-to-normal.
-- **Bằng chứng vận hành:** restore/failover/transaction test, timestamps, data consistency, mức công suất, decision log.
-- **Kết luận đúng phạm vi:** tách PASS/FAIL/INCONCLUSIVE theo từng mục tiêu; công bố test coverage, dữ liệu quá cũ và giới hạn mô phỏng.
-- **Finding và ngoại lệ được quản lý:** owner, mức ưu tiên, hạn xử lý, biện pháp bù trừ, quyết định chấp nhận rủi ro và retest.
-- **Cải tiến liên tục:** xem lại BIA/plan sau thay đổi quan trọng, diễn tập theo rủi ro, huấn luyện nhân sự và đánh giá nhà cung cấp.
-- **Bảo mật vẫn được kiểm soát:** giữ audit, bảo vệ dữ liệu và khóa, bảo toàn chứng cứ, loại quyền khẩn cấp sau khôi phục.
+- **Owned scope:** which products/services and critical processes are covered by the BIA; what remains unanalyzed?
+- **Approved targets:** MTPD, RTO, RPO, MBCO, and assumptions originate from the business side.
+- **Risks and dependencies:** threats, common failure points, staff/site/vendor/identity/KMS/data/logging dependencies.
+- **Implementable strategy:** sufficient personnel, permissions, infrastructure, budget, capacity, and alternate operating mechanisms.
+- **Executable BCP/DRP:** activation, command structure, communications, action steps, security, rollback, and return-to-normal.
+- **Operational evidence:** restore/failover/transaction tests, timestamps, data consistency, capacity metrics, decision logs.
+- **Scoped conclusions:** separate PASS/FAIL/INCONCLUSIVE per objective; disclose test coverage, stale data, and simulation limits.
+- **Managed findings and exceptions:** owners, priorities, due dates, compensating controls, risk acceptance decisions, and retests.
+- **Continuous improvement:** BIA/plan review after major changes, risk-based drills, staff training, and vendor evaluation.
+- **Controlled security:** maintain auditing, protect data and keys, preserve evidence, and revoke emergency permissions after recovery.
 
-**Business continuity** là năng lực **duy trì hoạt động kinh doanh quan trọng ở mức có thể chấp nhận khi xảy ra gián đoạn**, không chỉ khôi phục một máy chủ. Trong chương trình security assurance, năng lực này chỉ đáng tin khi các mục tiêu được chủ quy trình xác nhận, chiến lược có khả năng thực thi, các kế hoạch được thử nghiệm và kết quả được chứng minh bằng **bằng chứng có thể tái kiểm tra**, với những khoảng trống được xử lý tới khi khắc phục xong.
+**Business continuity** is the capability to **sustain critical business operations at an acceptable level during a disruption**, not merely bringing a server back up. In a security assurance program, this capability is trustworthy only when targets are validated by process owners, strategies are executable, plans are tested, and results are proven by **re-verifiable evidence**, with gaps tracked through to remediation.

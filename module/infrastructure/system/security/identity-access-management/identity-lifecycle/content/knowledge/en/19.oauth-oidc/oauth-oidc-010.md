@@ -1,106 +1,106 @@
-# OIDC discovery: tìm cấu hình OpenID Provider an toàn trong IAM lifecycle
+# OIDC Discovery: Finding OpenID Provider Configuration Safely in the IAM Lifecycle
 
-**OIDC discovery** là cơ chế cho phép một **Relying Party (RP)** — ứng dụng sử dụng OpenID Connect (OIDC) — lấy và hiểu **metadata do OpenID Provider (OP)** công bố, thay vì phải cấu hình thủ công từng endpoint và khả năng hỗ trợ. Metadata thường được cung cấp dưới dạng JSON qua địa chỉ `/.well-known/openid-configuration` được hình thành từ **issuer**. Từ đó, RP biết nơi bắt đầu luồng xác thực, nơi đổi authorization code lấy token, nơi nhận khóa công khai để kiểm chứng chữ ký và những tính năng OP công bố.
+**OIDC discovery** is the mechanism enabling a **Relying Party (RP)** — an application using OpenID Connect (OIDC) — to fetch and understand **metadata published by an OpenID Provider (OP)** instead of manually configuring every endpoint and capability. Metadata is typically served as JSON at `/.well-known/openid-configuration` constructed from the **issuer**. From this, the RP learns where to start authentication, where to exchange authorization codes for tokens, where to fetch public keys to verify signatures, and which capabilities the OP advertises.
 
-Ví dụ: công ty có IdP với **issuer** là `https://login.example.invalid/workforce`. RP được cấu hình tin cậy issuer này, truy vấn metadata OIDC ở `https://login.example.invalid/workforce/.well-known/openid-configuration`, kiểm tra trường `issuer` có khớp chính xác không, rồi dùng các endpoint phù hợp. Khi IdP xoay vòng khóa ký, metadata chỉ dẫn tới **JWKS URI**, nơi RP tải bộ khóa công khai hiện hành để kiểm chứng ID token. Tuy nhiên, **tải metadata thành công không tự động có nghĩa mọi URL hoặc token trả về đều đáng tin**.
+For example, a company runs an IdP with **issuer** `https://login.example.invalid/workforce`. The RP is configured to trust this issuer, queries OIDC metadata at `https://login.example.invalid/workforce/.well-known/openid-configuration`, checks that the `issuer` field matches exactly, and then uses the appropriate endpoints. When the IdP rotates signing keys, metadata points to the **JWKS URI**, where the RP downloads current public keys to validate ID tokens. However, **fetching metadata successfully does not automatically mean every returned URL or token is trustworthy**.
 
-Bài học thuộc chương **OAuth và OIDC** của module **quản lý vòng đời danh tính IAM** theo mô hình **Joiner–Mover–Leaver (JML)**. Trọng tâm là cơ chế discovery, **ranh giới tin cậy**, **kiểm chứng issuer/khóa/token**, vận hành nhiều IdP/tenant, cùng việc kết nối **IdP, SSO, SCIM, RBAC/ABAC**, tài khoản dịch vụ, kiểm toán và kiểm soát quyền truy cập tồn dư. Mục tiêu không chỉ là “biết URL well-known”, mà là **biết khi nào có thể dùng thông tin tìm được và khi nào bắt buộc phải từ chối**.
+This lesson belongs to the **OAuth and OIDC** chapter of the **IAM identity lifecycle management** module under the **Joiner–Mover–Leaver (JML)** model. The focus is the discovery mechanism, **trust boundaries**, **verifying issuers/keys/tokens**, operating multiple IdPs/tenants, and connecting **IdP, SSO, SCIM, RBAC/ABAC**, service accounts, auditing, and residual access control. The goal is not merely “knowing the well-known URL,” but **knowing when discovered data can be used and when it must be rejected**.
 
-> **Luận điểm nền tảng:** Discovery cung cấp **thông tin cấu hình về một OP đã được chọn theo chính sách**; nó không tự xác minh danh tính người dùng, không tự đăng ký client, không tạo account ở ứng dụng và không chứng minh người dùng được phép truy cập tài nguyên.
+> **Foundational thesis:** Discovery supplies **configuration details about an OP already selected by policy**; it does not verify user identities, register clients, create application accounts, or prove a user is permitted to access resources.
 
-## 1. Những khái niệm phải tách biệt
+## 1. Concepts That Must Be Separated
 
-| Khái niệm | Trách nhiệm | Không nên nhầm với |
+| Concept | Responsibility | Do Not Confuse With |
 | --- | --- | --- |
-| **OpenID Provider (OP)** | Dịch vụ xác thực người dùng và cung cấp kết quả định danh OIDC. | Ứng dụng sử dụng OIDC. |
-| **Issuer (`iss`)** | Định danh của OP, dùng để kiểm chứng nơi đã phát hành ID token. | Tên hiển thị hoặc email domain của công ty. |
-| **Relying Party (RP)** | Ứng dụng OIDC yêu cầu và kiểm chứng kết quả xác thực. | Resource server bất kỳ chỉ xác minh access token. |
-| **OIDC Provider Discovery** | Lấy metadata của OP tại well-known URL dựa trên issuer. | Tìm kiếm tùy ý mọi IdP trên Internet. |
-| **Issuer discovery / WebFinger** | Có thể giúp tìm issuer từ một thông tin đầu vào trong những mô hình cho phép. | Bằng chứng người khai thông tin là chủ account đó. |
-| **Home realm/IdP discovery** | Quyết định người dùng/tenant được định tuyến tới IdP nào. | Metadata discovery sau khi đã chọn issuer. |
-| **OIDC client registration** | Đăng ký client, redirect URI, phương thức xác thực client và chính sách. | Tự động diễn ra chỉ vì có metadata. |
-| **JWKS** | JSON Web Key Set, tập khóa công khai OP công bố cho chức năng phù hợp. | Secret của người dùng, mã nhân viên hay access token. |
-| **SCIM provisioning** | Tạo/cập nhật/vô hiệu hóa User/Group ở hệ thống đích khi được hỗ trợ. | OIDC login hoặc OIDC discovery. |
-| **Authorization (RBAC/ABAC)** | Quyết định chủ thể đã được xác thực có được làm gì trên tài nguyên. | Kiểm tra chữ ký ID token. |
+| **OpenID Provider (OP)** | Service authenticating users and supplying OIDC identity results. | Applications consuming OIDC. |
+| **Issuer (`iss`)** | Identifier of the OP, used to verify where an ID token was issued. | Company display name or email domain. |
+| **Relying Party (RP)** | OIDC application requesting and verifying authentication results. | Any resource server verifying only access tokens. |
+| **OIDC Provider Discovery** | Fetching OP metadata at a well-known URL derived from the issuer. | Searching arbitrarily across Internet IdPs. |
+| **Issuer discovery / WebFinger** | Can help locate an issuer from an input identifier in permitted models. | Proof that the person supplying the input owns that account. |
+| **Home realm / IdP discovery** | Decides which IdP a user/tenant is routed to. | Metadata discovery after selecting an issuer. |
+| **OIDC client registration** | Registering client, redirect URIs, client auth method, and policies. | Happening automatically merely because metadata exists. |
+| **JWKS** | JSON Web Key Set, public keys published by the OP for supported functions. | User secrets, employee IDs, or access tokens. |
+| **SCIM provisioning** | Creating/updating/disabling Users/Groups in target systems when supported. | OIDC login or OIDC discovery. |
+| **Authorization (RBAC/ABAC)** | Deciding what an authenticated subject may do on resources. | Verifying an ID token signature. |
 
-### 1.1. OIDC và OAuth 2.0 khác nhau ở đâu?
+### 1.1. Where Do OIDC and OAuth 2.0 Differ?
 
-**OAuth 2.0** chủ yếu là khuôn khổ ủy quyền: client lấy quyền truy cập tài nguyên thông qua authorization server theo một grant phù hợp. **OIDC** bổ sung lớp định danh trên OAuth 2.0: RP yêu cầu scope `openid`, nhận và kiểm chứng **ID token** theo quy tắc OIDC, có thể dùng thêm UserInfo nếu được hỗ trợ.
+**OAuth 2.0** is primarily an authorization framework: a client obtains resource access via an authorization server under an appropriate grant. **OIDC** adds an identity layer over OAuth 2.0: the RP requests the `openid` scope, receives and validates an **ID token** per OIDC rules, and may additionally call UserInfo if supported.
 
-**OIDC discovery** mô tả **metadata của OpenID Provider**. Một **OAuth 2.0 Authorization Server** cũng có thể công bố metadata theo **RFC 8414**. Hai tài liệu và các quy tắc tạo well-known URI có quan hệ nhưng **không được tự coi là đồng nhất**, đặc biệt khi issuer chứa path; xem phần 3.
+**OIDC discovery** describes **OpenID Provider metadata**. An **OAuth 2.0 Authorization Server** may also publish metadata under **RFC 8414**. The two documents and well-known URI construction rules are related yet **must not be assumed identical**, especially when the issuer contains a path; see section 3.
 
-### 1.2. Địa chỉ issuer là danh tính của OP
+### 1.2. The Issuer Address Is the OP's Identity
 
-Issuer có thể là một URL HTTPS với path, ví dụ `https://login.example.invalid/workforce`. Một sản phẩm nhiều tenant có thể công bố issuer khác nhau cho từng tenant. Trong OIDC, RP phải kiểm tra **issuer trong metadata** đúng bằng issuer đã được xác định, và **`iss` trong ID token** phải đúng với issuer RP đang tin cậy cho giao dịch.
+An issuer can be an HTTPS URL with a path, such as `https://login.example.invalid/workforce`. A multi-tenant product may publish distinct issuers per tenant. In OIDC, the RP must verify that **the `issuer` in metadata** equals the designated issuer, and **`iss` in the ID token** matches the issuer the RP trusts for that transaction.
 
-Không nên rút gọn issuer thành hostname hoặc so khớp gần đúng. Hai issuer sau không tự động giống nhau:
+Do not shorten an issuer to its hostname or do fuzzy matching. The following two issuers are not automatically equivalent:
 
 ~~~text
 https://login.example.invalid/tenant-a
 https://login.example.invalid/tenant-b
 ~~~
 
-Ngay cả khi cùng hostname và cùng OP software, chúng có thể đại diện **hai ranh giới danh tính khác nhau**. Tránh chấp nhận token từ tenant B chỉ vì khóa ký hoặc tên miền trông giống tenant A.
+Even with the same hostname and OP software, they can represent **two distinct identity boundaries**. Avoid accepting tokens from tenant B merely because signing keys or domain names resemble tenant A.
 
-## 2. Luồng discovery từ issuer tới phiên đăng nhập
+## 2. Discovery Flow from Issuer to Login Session
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant RP as Ứng dụng / RP
+    participant RP as Application / RP
     participant REG as Tenant / Issuer Registry
     participant OP as OpenID Provider
     participant JWKS as JWKS Endpoint
-    participant USER as Trình duyệt người dùng
-    RP->>REG: Chọn issuer đã được cho phép cho tenant
+    participant USER as User's Browser
+    RP->>REG: Select permitted issuer for tenant
     REG-->>RP: https://login.example.invalid/workforce
     RP->>OP: GET issuer + /.well-known/openid-configuration
-    OP-->>RP: JSON Provider Metadata
-    RP->>RP: Kiểm tra issuer chính xác, endpoint và khả năng
-    RP->>JWKS: GET jwks_uri khi cần
+    OP-->>RP: Provider Metadata JSON
+    RP->>RP: Validate exact issuer, endpoints, and capabilities
+    RP->>JWKS: GET jwks_uri when needed
     JWKS-->>RP: Public JSON Web Keys
-    RP->>RP: Chọn thuật toán/key theo policy
-    USER->>RP: Bắt đầu đăng nhập
-    RP-->>USER: Redirect tới authorization_endpoint với state + PKCE
-    USER->>OP: Xác thực, MFA, consent/policy theo luồng
-    OP-->>USER: Callback với authorization code + state
-    USER->>RP: Trả callback
-    RP->>OP: Token request hợp lệ + code_verifier
-    OP-->>RP: ID token và các token tùy luồng
-    RP->>RP: Kiểm tra chữ ký, iss, aud, exp, nonce khi cần
-    RP->>RP: Liên kết identity/account, kiểm tra vòng đời và quyền
+    RP->>RP: Select algorithm/key per policy
+    USER->>RP: Start login
+    RP-->>USER: Redirect to authorization_endpoint with state + PKCE
+    USER->>OP: Authenticate, MFA, consent/policy per flow
+    OP-->>USER: Callback with authorization code + state
+    USER->>RP: Deliver callback
+    RP->>OP: Valid token request + code_verifier
+    OP-->>RP: ID token and tokens per flow
+    RP->>RP: Validate signature, iss, aud, exp, nonce when needed
+    RP->>RP: Link identity/account, check lifecycle and permissions
 ~~~
 
-Các điểm kiểm tra trong sơ đồ thuộc **nhiều giai đoạn**: chọn OP; tải/kiểm tra cấu hình; xác thực; kiểm chứng ID token; rồi mới liên kết account và phân quyền. **Không bỏ qua bước kiểm chứng token** vì đã thấy metadata lấy qua HTTPS.
+Checkpoints in the diagram span **multiple stages**: choosing the OP; loading/validating config; authenticating; verifying the ID token; and only then linking accounts and authorizing. **Never skip token validation** merely because metadata was fetched over HTTPS.
 
-### 2.1. Các trách nhiệm ở mỗi lớp
+### 2.1. Responsibilities at Each Layer
 
-1. **Identity/tenant registry:** quyết định issuer nào được phép dùng cho ứng dụng/đơn vị. Đây là **quyết định tin cậy**.
-2. **Discovery client:** lấy metadata đúng issuer và kiểm tra cấu hình đã công bố. Đây là **khám phá khả năng**.
-3. **OIDC client:** tạo authorization request và hoàn tất luồng, chống CSRF/replay theo profile. Đây là **thực hiện xác thực**.
-4. **Token verifier:** kiểm tra ID token từ OP đã tin cậy theo policy. Đây là **xác minh bằng chứng định danh**.
-5. **IAM/ứng dụng:** liên kết subject với account, kiểm tra trạng thái JML và quyền theo RBAC/ABAC. Đây là **quản trị vòng đời và phân quyền**.
-6. **Kiểm toán/đối soát:** chứng minh quyết định cấp/thu hồi quyền đã được phản ánh tại các hệ thống đích.
+1. **Identity/tenant registry:** decides which issuer is allowed for an app/unit. This is a **trust decision**.
+2. **Discovery client:** fetches metadata for the right issuer and validates published config. This is **capability discovery**.
+3. **OIDC client:** builds authorization requests and completes flows, preventing CSRF/replay per profile. This is **executing authentication**.
+4. **Token verifier:** validates ID tokens from a trusted OP per policy. This is **verifying identity proof**.
+5. **IAM/application:** links subjects to accounts, checks JML status and RBAC/ABAC rights. This is **lifecycle governance and authorization**.
+6. **Auditing/reconciliation:** proves grant/revocation decisions are reflected across target systems.
 
-Nếu một lớp bị lỗi, không nên chữa bằng cách bỏ kiểm tra ở lớp khác.
+If one layer fails, never compensate by disabling checks at another layer.
 
-## 3. Well-known URL: cách tạo địa chỉ OIDC discovery
+## 3. Well-Known URL: Constructing the OIDC Discovery Address
 
-Trong **OpenID Connect Discovery 1.0**, metadata được truy cập từ issuer bằng cách **nối hậu tố `/.well-known/openid-configuration` vào đường dẫn issuer** theo quy tắc của đặc tả.
+In **OpenID Connect Discovery 1.0**, metadata is accessed from an issuer by **appending `/.well-known/openid-configuration` to the issuer path** per specification rules.
 
-| Issuer đã được chấp thuận | URL OIDC discovery |
+| Approved Issuer | OIDC Discovery URL |
 | --- | --- |
 | `https://id.example.invalid` | `https://id.example.invalid/.well-known/openid-configuration` |
 | `https://id.example.invalid/workforce` | `https://id.example.invalid/workforce/.well-known/openid-configuration` |
 | `https://id.example.invalid/tenant-a` | `https://id.example.invalid/tenant-a/.well-known/openid-configuration` |
 
-**Lưu ý:** Các URL trên là **ví dụ minh họa**, không phải endpoint đang tồn tại. Không đoán issuer chỉ từ mẫu URL, hostname hoặc email domain; chọn issuer có thẩm quyền trước, rồi mới xây URL discovery.
+**Note:** These URLs are **illustrative examples**, not live endpoints. Never guess an issuer from a URL pattern, hostname, or email domain alone; choose an authoritative issuer first, then construct the discovery URL.
 
-### 3.1. Không nhầm quy tắc OIDC Discovery với RFC 8414
+### 3.1. Do Not Confuse OIDC Discovery Rules with RFC 8414
 
-**OAuth 2.0 Authorization Server Metadata (RFC 8414)** dùng một mẫu well-known khác. Đặc biệt khi issuer có path, vị trí hậu tố well-known trong URL OAuth metadata **có thể khác** cách OIDC Discovery 1.0 đặt `openid-configuration`.
+**OAuth 2.0 Authorization Server Metadata (RFC 8414)** uses a different well-known pattern. Particularly when an issuer has a path, where the well-known segment sits in an OAuth metadata URL **can differ** from how OIDC Discovery 1.0 places `openid-configuration`.
 
-Ví dụ với issuer `https://id.example.invalid/workforce`:
+Example with issuer `https://id.example.invalid/workforce`:
 
 ~~~text
 OIDC Discovery 1.0:
@@ -110,46 +110,46 @@ RFC 8414 OAuth Authorization Server Metadata:
 https://id.example.invalid/.well-known/oauth-authorization-server/workforce
 ~~~
 
-**Không tráo hai địa chỉ chỉ vì chúng đều là well-known metadata.** Một OP có thể cung cấp nhiều endpoint metadata theo khả năng, nhưng RP phải chọn **cơ chế và địa chỉ** đúng với giao thức/client đang dùng, kiểm tra issuer và không chấp nhận metadata của tenant sai.
+**Do not swap the two addresses merely because both are well-known metadata.** An OP may serve multiple metadata endpoints per capability, yet the RP must pick the **mechanism and address** matching the active protocol/client, validate `issuer`, and reject wrong-tenant metadata.
 
-### 3.2. Yêu cầu cơ bản khi tải metadata
+### 3.2. Baseline Requirements When Fetching Metadata
 
-- Dùng **HTTPS/TLS** theo mô hình tin cậy phù hợp, không cho phép HTTP không bảo vệ cho issuer OIDC thông thường.
-- Giới hạn nguồn tải theo **issuer được cấu hình hoặc chọn từ tenant registry tin cậy**.
-- Kiểm tra URL, host, redirect và chính sách truy cập mạng để tránh **Server-Side Request Forgery (SSRF)** từ input người dùng.
-- Kiểm tra HTTP response, kiểu dữ liệu JSON, giới hạn kích thước/thời gian, lỗi parse và trường bắt buộc.
-- Không chấp nhận metadata `issuer` khác issuer yêu cầu, kể cả khác tenant/path, scheme hoặc hostname.
-- Không giả định mọi endpoint phải nằm cùng hostname; nếu OP công bố endpoint khác host, cần kiểm tra theo hợp đồng tin cậy và policy bảo mật của tổ chức.
-- Có giới hạn cache, xử lý outage và quan sát sự thay đổi metadata.
+- Use **HTTPS/TLS** under an appropriate trust model; disallow unprotected HTTP for ordinary OIDC issuers.
+- Restrict fetch targets to **configured issuers or those selected from a trusted tenant registry**.
+- Validate URLs, hosts, redirects, and network access policies to prevent **Server-Side Request Forgery (SSRF)** from user input.
+- Verify HTTP status, JSON content type, size/time limits, parsing errors, and required fields.
+- Reject metadata whose `issuer` differs from the requested issuer, even across tenant/path, scheme, or hostname.
+- Do not assume all endpoints share the same hostname; if the OP advertises a different-host endpoint, verify it against trust contracts and security policies.
+- Implement cache bounds, outage handling, and monitoring for metadata changes.
 
-**Đặc biệt với multi-tenant:** Không nên cho người dùng nhập `issuer=https://arbitrary.example/` rồi để backend tự truy vấn, coi bất kỳ JSON nào trả về là nguồn tin cậy. Thao tác đó có thể tạo cả **SSRF** lẫn **issuer mix-up/token confusion**.
+**Especially in multi-tenant setups:** Never let users submit `issuer=https://arbitrary.example/` and have the backend fetch it, treating any returned JSON as trusted. That introduces both **SSRF** and **issuer mix-up / token confusion**.
 
-## 4. Provider metadata gồm những gì?
+## 4. What Does Provider Metadata Contain?
 
-Một tài liệu OIDC Discovery chứa các trường quy định bởi OpenID Connect Discovery 1.0, cùng thuộc tính tùy chọn hoặc extension của nhà cung cấp. RP cần xác định rõ trường nào **bắt buộc cho profile đang hỗ trợ**, trường nào dùng cho tính năng tùy chọn.
+An OIDC Discovery document includes fields defined by OpenID Connect Discovery 1.0 alongside optional attributes or vendor extensions. The RP must specify which fields are **mandatory for its supported profile** and which are optional features.
 
-### 4.1. Những trường đặc biệt quan trọng
+### 4.1. Particularly Important Fields
 
-| Trường metadata | Vai trò | Điều cần kiểm tra |
+| Metadata Field | Role | What to Verify |
 | --- | --- | --- |
-| `issuer` | Định danh OP. | **Khớp chính xác** issuer RP đã chấp thuận; ID token `iss` cũng phải khớp. |
-| `authorization_endpoint` | Nơi browser gửi authorization request. | URL hợp lệ, phù hợp HTTPS và policy trust. |
-| `token_endpoint` | Nơi client đổi authorization code hoặc thực hiện grant được hỗ trợ. | Cần cho Authorization Code; kiểm tra client authentication và TLS. |
-| `jwks_uri` | Địa chỉ bộ khóa JSON Web Key công khai. | Nguồn tin cậy, quản lý cache/rotation; chỉ dùng khóa phù hợp. |
-| `response_types_supported` | Các `response_type` mà OP công bố. | Có `code` nếu RP dùng Authorization Code flow. |
-| `subject_types_supported` | Các loại subject identifier hỗ trợ, như public/pairwise. | Hiểu thay đổi `sub` theo client/sector khi pairwise. |
-| `id_token_signing_alg_values_supported` | Các thuật toán ký ID token OP hỗ trợ. | Giao với **allowlist thuật toán** của RP; không tự chấp nhận `none`. |
-| `scopes_supported` | Những scope OP công bố hỗ trợ. | Chỉ là thông tin khả năng; không chứng minh client đã được cấp scope. |
-| `claims_supported` | Những claim OP công bố có thể cung cấp. | Không bảo đảm mọi claim luôn có hoặc được trả cho mọi user. |
-| `userinfo_endpoint` | Endpoint lấy claim về user khi tính năng được hỗ trợ. | Quyền scope/token phù hợp, đối chiếu `sub` theo yêu cầu OIDC. |
-| `token_endpoint_auth_methods_supported` | Cách client xác thực tới token endpoint. | Dùng phương thức client đã đăng ký/được cho phép. |
-| `code_challenge_methods_supported` | Các phương pháp PKCE OP công bố khi hỗ trợ metadata này. | Nếu dùng PKCE, ưu tiên `S256` theo profile bảo mật phù hợp. |
-| `acr_values_supported` | Những giá trị Authentication Context Class có thể hỗ trợ. | Ngữ nghĩa do OP/policy định nghĩa; không coi chuỗi là bảo đảm nếu chưa đánh giá. |
-| `end_session_endpoint` | Một endpoint logout có thể được công bố theo extension. | Không mặc định mọi OP hỗ trợ logout liên kết cùng cách. |
+| `issuer` | OP identifier. | **Exact match** with RP-approved issuer; ID token `iss` must also match. |
+| `authorization_endpoint` | Where browsers send authorization requests. | Valid URL, compliant with HTTPS and trust policy. |
+| `token_endpoint` | Where clients exchange authorization codes or execute supported grants. | Required for Authorization Code; verify client authentication and TLS. |
+| `jwks_uri` | Location of public JSON Web Key Set. | Trusted source, cache/rotation governance; use only permitted keys. |
+| `response_types_supported` | `response_type` values advertised by the OP. | Includes `code` if the RP uses Authorization Code flow. |
+| `subject_types_supported` | Supported subject identifier types, such as `public`/`pairwise`. | Understand client/sector-specific `sub` variations under pairwise. |
+| `id_token_signing_alg_values_supported` | ID token signing algorithms supported by the OP. | Intersect with RP's **algorithm allowlist**; never auto-accept `none`. |
+| `scopes_supported` | Scopes advertised as supported by the OP. | Capability info only; does not prove the client was granted scopes. |
+| `claims_supported` | Claims the OP advertises it may provide. | Does not guarantee every claim is always present or returned to every user. |
+| `userinfo_endpoint` | Endpoint to fetch user claims when supported. | Appropriate scope/token rights; match `sub` per OIDC rules. |
+| `token_endpoint_auth_methods_supported` | How clients authenticate to the token endpoint. | Use the method registered/allowed for the client. |
+| `code_challenge_methods_supported` | PKCE methods advertised when this metadata is supported. | If using PKCE, prefer `S256` per security profile. |
+| `acr_values_supported` | Authentication Context Class values potentially supported. | Semantics defined by OP/policy; do not treat strings as assurance without evaluation. |
+| `end_session_endpoint` | Logout endpoint potentially advertised by extension. | Do not assume all OPs support federated logout identically. |
 
-**Lưu ý về tính bắt buộc:** các trường như `issuer`, `authorization_endpoint`, `jwks_uri`, `response_types_supported`, `subject_types_supported`, `id_token_signing_alg_values_supported` là cốt lõi theo OIDC Discovery; yêu cầu với `token_endpoint` phụ thuộc luồng được hỗ trợ, và với **Authorization Code** chắc chắn phải có token endpoint dùng được. Không tự xem mọi trường trong bảng đều bắt buộc ở mọi provider hoặc mọi giao thức.
+**Note on mandatory status:** fields like `issuer`, `authorization_endpoint`, `jwks_uri`, `response_types_supported`, `subject_types_supported`, and `id_token_signing_alg_values_supported` are core under OIDC Discovery; `token_endpoint` necessity depends on supported flows, and **Authorization Code** definitely requires a usable token endpoint. Never assume every row in the table is mandatory across every provider or protocol.
 
-### 4.2. Ví dụ JSON metadata tối giản cho Authorization Code
+### 4.2. Minimal Metadata JSON Example for Authorization Code
 
 ~~~json
 {
@@ -168,34 +168,34 @@ Một tài liệu OIDC Discovery chứa các trường quy định bởi OpenID 
 }
 ~~~
 
-Đây là **ví dụ giáo dục**, không phải metadata được lấy từ một IdP thực tế. Một provider có thể công bố nhiều thuật toán, grant, response type, endpoint, loại subject và extension khác. RP phải đánh giá **sự tương thích giữa metadata, client registration và security policy**, không chọn “phương thức yếu nhất để dễ đăng nhập”.
+This is an **educational example**, not metadata pulled from a real IdP. A provider may advertise additional algorithms, grants, response types, endpoints, subject types, and extensions. The RP must verify **compatibility across metadata, client registration, and security policy**, rather than picking “the weakest method so login works.”
 
-### 4.3. Metadata mô tả khả năng, không cấp quyền
+### 4.3. Metadata Describes Capabilities, Not Grants
 
-- OP công bố `scopes_supported` chứa `email` **không có nghĩa** mọi RP được truy xuất email của mọi người.
-- OP công bố `userinfo_endpoint` **không có nghĩa** user có quyền tới mọi API.
-- OP công bố `response_types_supported` chứa `code` **không có nghĩa** client đã được đăng ký redirect URI đúng.
-- OP công bố `claims_supported` chứa `groups` (nếu là extension) **không có nghĩa** mọi role ở ứng dụng tự được cấp qua claim.
-- Có `jwks_uri` **không có nghĩa** mọi JWT sử dụng khóa tìm được đều có issuer/audience hợp lệ.
+- OP advertising `email` in `scopes_supported` **does not mean** every RP may fetch everyone's email.
+- OP advertising `userinfo_endpoint` **does not mean** users hold rights to every API.
+- OP advertising `code` in `response_types_supported` **does not mean** the client registered a valid redirect URI.
+- OP advertising `groups` in `claims_supported` (as an extension) **does not mean** all application roles come automatically from claims.
+- Having `jwks_uri` **does not mean** every JWT signed by a key found there has a valid issuer/audience.
 
-**Discovery ≠ registration ≠ authentication ≠ authorization.** Đây là cách phân biệt quan trọng nhất để tránh ứng dụng cấu hình “chạy được” nhưng thiếu kiểm soát.
+**Discovery ≠ registration ≠ authentication ≠ authorization.** This is the single most critical distinction to prevent “working” configurations that lack real controls.
 
-## 5. JWKS URI và kiểm chứng chữ ký ID token
+## 5. `jwks_uri` and ID Token Signature Verification
 
-### 5.1. JWKS là gì?
+### 5.1. What Is JWKS?
 
-**JSON Web Key Set (JWKS)** là tài liệu có thể chứa một hoặc nhiều JWK. Với OP ký ID token bằng thuật toán bất đối xứng, RP thường tải các **khóa công khai** từ `jwks_uri` và dùng chúng để kiểm tra chữ ký. Những thuộc tính JWK thường gặp:
+A **JSON Web Key Set (JWKS)** is a document containing one or more JWKs. When an OP signs ID tokens with asymmetric algorithms, the RP typically downloads **public keys** from `jwks_uri` and uses them to verify signatures. Common JWK attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `kid` | Key ID, giúp chọn khóa phù hợp trong một key set; không phải định danh issuer. |
-| `kty` | Loại khóa như RSA hoặc EC. |
-| `use` | Mục đích sử dụng khóa, nếu được công bố (ví dụ `sig`). |
-| `alg` | Thuật toán sử dụng dự kiến, nếu được công bố. |
-| `n`, `e` | Thành phần khóa RSA công khai trong JWK phù hợp. |
-| `crv`, `x`, `y` | Thành phần khóa EC công khai trong JWK phù hợp. |
+| `kid` | Key ID, helps select the matching key in a key set; not an issuer identifier. |
+| `kty` | Key type such as `RSA` or `EC`. |
+| `use` | Intended key usage if published (e.g., `sig`). |
+| `alg` | Intended algorithm if published. |
+| `n`, `e` | Public RSA key components in matching JWKs. |
+| `crv`, `x`, `y` | Public EC key components in matching JWKs. |
 
-Ví dụ JWKS **rút gọn để giải thích cấu trúc** (khóa không có kích thước hợp lệ, không dùng kiểm chứng thật):
+**Abbreviated** JWKS example explaining structure (invalid key size, unusable for real verification):
 
 ~~~json
 {
@@ -212,58 +212,58 @@ Ví dụ JWKS **rút gọn để giải thích cấu trúc** (khóa không có k
 }
 ~~~
 
-**Không chép mẫu này vào production**. Hệ thống thực cần khóa hợp lệ do OP cung cấp, xác minh TLS/trust, tương thích thuật toán và cập nhật khi có rotation. Private key của OP **không** được công bố ở JWKS.
+**Never copy this sample into production.** Real systems require valid OP-provided keys, TLS/trust verification, algorithm compatibility, and rotation updates. The OP's private key is **never** published in JWKS.
 
-### 5.2. Chọn khóa đúng chưa đủ để chấp nhận token
+### 5.2. Picking the Right Key Is Not Enough to Accept a Token
 
-Khi RP nhận ID token, cần kiểm tra theo OIDC Core và profile đang dùng, bao gồm ít nhất:
+When the RP receives an ID token, it must validate per OIDC Core and the active profile, including at minimum:
 
-1. Token thuộc **loại dự kiến** (ID token) và được xử lý trong đúng luồng/đối tượng.
-2. Chữ ký được xác minh bằng khóa có **nguồn gốc gắn với issuer đã tin cậy** và thuật toán được phép.
-3. `iss` của token **khớp chính xác** issuer RP chọn cho giao dịch.
-4. `aud` chứa **client ID** của RP; khi có nhiều audience, kiểm tra các quy tắc liên quan như `azp` khi áp dụng.
-5. `exp` chưa hết hiệu lực; các trường thời gian khác như `iat` và `auth_time` được kiểm tra khi profile/chính sách yêu cầu.
-6. `nonce` khớp nếu RP đã gửi nonce và profile yêu cầu kiểm chứng.
-7. Subject `sub` được liên kết với đúng application account/identity theo nguồn dữ liệu có thẩm quyền.
+1. Token is the **expected type** (ID token) processed in the right flow/object.
+2. Signature verifies with a key **bound to the trusted issuer** and an allowed algorithm.
+3. Token's `iss` **matches exactly** the issuer selected by the RP for the transaction.
+4. `aud` contains the RP's **client ID**; when multiple audiences exist, check associated rules such as `azp` when applicable.
+5. `exp` is unexpired; other time fields like `iat` and `auth_time` are checked when required by profile/policy.
+6. `nonce` matches if the RP sent a nonce and the profile requires verification.
+7. Subject `sub` links to the right application account/identity per authoritative data sources.
 
-**Lưu ý:** `kid` chỉ giúp tìm khóa trong một JWKS. Nếu hai issuer tình cờ có `kid` giống nhau, **không được lấy khóa của issuer khác**. Không tải một địa chỉ `jku`, `x5u` hoặc bất kỳ key URL nào từ JWT header do phía không tin cậy tự đưa ra, trừ khi có thiết kế và allowlist được kiểm soát nghiêm ngặt.
+**Note:** `kid` only helps look up a key within a single JWKS. If two issuers happen to share a `kid`, **never borrow another issuer's key**. Never fetch a `jku`, `x5u`, or arbitrary key URL from an untrusted JWT header unless governed by strict design and allowlists.
 
-### 5.3. Khả năng xoay vòng khóa (key rotation)
+### 5.3. Key Rotation Readiness
 
-OP có thể thêm khóa ký mới trước khi sử dụng, tiếp tục duy trì khóa cũ trong giai đoạn token cũ còn hiệu lực, rồi gỡ khóa cũ theo chính sách. RP cần:
+An OP can add a new signing key before switching to it, retain the old key while old tokens remain valid, and then remove the old key per policy. The RP must:
 
-- Cache JWKS có thời hạn, tránh fetch mỗi request gây tăng tải hoặc tạo đường DoS.
-- Làm mới có kiểm soát khi xuất hiện `kid` chưa biết, có giới hạn tốc độ và tránh đồng thời fetch ồ ạt.
-- Giữ ràng buộc **issuer → metadata → jwks_uri → JWKS** khi refresh.
-- Không chấp nhận token thiếu chữ ký hợp lệ khi JWKS endpoint lỗi.
-- Theo dõi trường hợp metadata/JWKS đổi bất thường, certificate/trust lỗi hoặc tất cả token bắt đầu bị từ chối.
-- Kiểm thử rotation với **giai đoạn chồng lấn khóa** và cache thực tế của RP.
+- Cache JWKS with bounded lifetimes to avoid per-request fetches that add load or create DoS vectors.
+- Perform bounded refreshes upon encountering an unknown `kid`, rate-limiting to prevent thundering-herd fetches.
+- Preserve the **`issuer → metadata → jwks_uri → JWKS`** binding during refreshes.
+- Never accept tokens lacking valid signatures when the JWKS endpoint fails.
+- Monitor abnormal metadata/JWKS changes, certificate/trust errors, or sudden widespread token rejections.
+- Test rotation with **key overlap windows** and the RP's actual caching behavior.
 
-**Không nên khắc phục lỗi “unknown kid” bằng cách tắt kiểm tra chữ ký**. Cần điều tra JWKS URI, key ID, cache, issuer, thời gian rotation và kế hoạch phân phối khóa giữa OP và RP.
+**Never fix an “unknown `kid`” error by turning off signature validation.** Investigate the JWKS URI, key ID, cache, issuer, rotation timing, and key distribution plan between OP and RP.
 
-## 6. Khởi tạo OIDC Authorization Code sau discovery
+## 6. Initiating OIDC Authorization Code After Discovery
 
-Khi metadata và client configuration đã hợp lệ, RP có thể bắt đầu luồng OIDC qua `authorization_endpoint`. Với ứng dụng hiện đại, thông thường sử dụng **Authorization Code flow** và **PKCE** theo cấu hình bảo mật áp dụng.
+Once metadata and client configuration are valid, the RP can start the OIDC flow via `authorization_endpoint`. Modern apps typically use **Authorization Code flow** with **PKCE** under applicable security configs.
 
 ~~~mermaid
 flowchart TD
-    A["Issuer/tenant được cấu hình tin cậy"] --> B["Tải và kiểm tra OIDC metadata"]
-    B --> C["Kiểm tra authorization/token/JWKS và thuật toán cho phép"]
-    C --> D["RP tạo state, nonce khi cần, PKCE challenge"]
-    D --> E["Browser tới authorization_endpoint"]
+    A["Issuer/tenant configured as trusted"] --> B["Fetch and validate OIDC metadata"]
+    B --> C["Verify authorization/token/JWKS and allowed algorithms"]
+    C --> D["RP generates state, nonce when needed, PKCE challenge"]
+    D --> E["Browser visits authorization_endpoint"]
     E --> F["IdP: account, MFA, conditional access"]
-    F --> G["Redirect về redirect_uri đăng ký kèm code/state"]
-    G --> H{"State và phiên ban đầu hợp lệ?"}
-    H -->|Không| DENY["Từ chối, ghi audit"]
-    H -->|Có| I["Đổi code tại token_endpoint + code_verifier"]
-    I --> J{"ID token validation thành công?"}
-    J -->|Không| DENY
-    J -->|Có| K["Liên kết iss + sub tới identity/account"]
-    K --> L["Kiểm tra JML state và RBAC/ABAC"]
-    L --> M["Tạo session/cho truy cập theo quyền"]
+    F --> G["Redirect to registered redirect_uri with code/state"]
+    G --> H{"State and initial session valid?"}
+    H -->|No| DENY["Reject, write audit"]
+    H -->|Yes| I["Exchange code at token_endpoint + code_verifier"]
+    I --> J{"ID token validation passed?"}
+    J -->|No| DENY
+    J -->|Yes| K["Link iss + sub to identity/account"]
+    K --> L["Check JML state and RBAC/ABAC"]
+    L --> M["Create session/grant scoped access"]
 ~~~
 
-### 6.1. Ví dụ request logic
+### 6.1. Logical Request Example
 
 ~~~text
 GET https://login.example.invalid/workforce/oauth2/authorize
@@ -277,31 +277,31 @@ GET https://login.example.invalid/workforce/oauth2/authorize
   &code_challenge_method=S256
 ~~~
 
-Đây là minh họa tham số, **không phải URL chạy được**. RP phải quản lý `state`, `nonce` và `code_verifier` theo đúng phiên và profile; token endpoint/client authentication và redirect URI phải khớp dữ liệu **client đã đăng ký**. Endpoint discovery **không tạo ra client ID, client secret hoặc redirect URI thay cho tổ chức**.
+This is a parameter illustration, **not a runnable URL**. The RP must manage `state`, `nonce`, and `code_verifier` per session and profile; token endpoint, client authentication, and redirect URIs must match **registered client data**. Discovery endpoints **do not create client IDs, client secrets, or redirect URIs on an organization's behalf**.
 
-### 6.2. Phân biệt từng loại token
+### 6.2. Distinguishing Token Types
 
-| Đối tượng | Mục đích | Cảnh báo |
+| Artifact | Purpose | Warning |
 | --- | --- | --- |
-| **ID token** | RP nhận kết quả định danh của OP. | Không dùng như access token gọi API; kiểm chứng theo OIDC. |
-| **Access token** | Client gọi resource server theo scope/quyền được cấp. | Có thể là JWT hoặc opaque tùy triển khai; không áp dụng máy móc quy tắc ID token cho mọi access token. |
-| **Refresh token** | Xin token mới theo grant/chính sách và điều kiện bảo vệ. | Có vòng đời và chính sách revocation riêng. |
-| **RP session cookie** | Duy trì phiên ứng dụng sau login. | Có thể tồn tại sau khi nhóm/role thay đổi nếu không được đánh giá lại. |
-| **SCIM provisioning token** | Connector quản trị User/Group tại target theo API bảo vệ. | Là credential kỹ thuật riêng, không phải ID token của nhân viên. |
+| **ID token** | RP receives OP's identity result. | Never use as an access token for APIs; validate per OIDC. |
+| **Access token** | Client calls resource server per granted scope/rights. | May be JWT or opaque depending on setup; do not mechanically apply ID token rules to all access tokens. |
+| **Refresh token** | Request new tokens per grant/policy and protection rules. | Has its own lifecycle and revocation policy. |
+| **RP session cookie** | Maintain app session after login. | May outlive group/role changes unless re-evaluated. |
+| **SCIM provisioning token** | Connector managing Users/Groups at targets via protected API. | Separate technical credential, not an employee ID token. |
 
-Discovery không xác nhận liệu một access token dành cho API khác có thể sử dụng ở đây. **Resource server** phải áp dụng kiểm chứng token và authorization phù hợp với loại token/API, audience và issuer nó chấp nhận.
+Discovery does not confirm whether an access token meant for another API works here. The **Resource Server** must enforce token validation and authorization matching its accepted token/API types, audience, and issuer.
 
-## 7. Hai bước discovery: chọn issuer và lấy metadata
+## 7. Two Steps of Discovery: Selecting the Issuer and Fetching Metadata
 
-Trong thực tế, người dùng thường nghe “OIDC discovery” cho hai vấn đề khác nhau:
+In practice, “OIDC discovery” often refers to two distinct steps:
 
 ### 7.1. Provider Configuration Discovery
 
-RP **đã biết issuer** hoặc chọn issuer từ danh mục đáng tin. Nó dùng `/.well-known/openid-configuration` để biết các endpoint, thuật toán và khả năng. Đây là trọng tâm triển khai cho hầu hết ứng dụng doanh nghiệp: **Issuer đã tin cậy trước, metadata được tải sau.**
+The RP **already knows the issuer** or picks it from a trusted catalog. It uses `/.well-known/openid-configuration` to discover endpoints, algorithms, and capabilities. This is the core pattern for most enterprise applications: **trusted issuer first, metadata fetched second.**
 
-### 7.2. Issuer Discovery qua WebFinger trong mô hình hỗ trợ
+### 7.2. Issuer Discovery via WebFinger in Supported Models
 
-OIDC Discovery cũng mô tả một cơ chế sử dụng **WebFinger** để tìm issuer từ một thông tin người dùng như `acct:an@example.invalid` khi mô hình, IdP và policy cho phép. Ví dụ response mô tả cấu trúc khái niệm:
+OIDC Discovery also describes using **WebFinger** to locate an issuer from a user hint such as `acct:an@example.invalid` when architecture, IdP, and policy permit. Conceptual response structure:
 
 ~~~json
 {
@@ -315,106 +315,106 @@ OIDC Discovery cũng mô tả một cơ chế sử dụng **WebFinger** để t�
 }
 ~~~
 
-**WebFinger không phải bằng chứng người nhập identifier sở hữu account**, cũng không có nghĩa RP có thể tin mọi URL issuer được phát hiện. Việc chọn issuer phải được ràng buộc bởi **tenant allowlist, verified domain mapping, chính sách đối tác và giới hạn truy cập mạng**. Nếu nguồn discovery bị điều khiển bởi người ngoài hoặc trả một issuer lạ, không tự động chuyển sang trust issuer đó.
+**WebFinger is neither proof that the person typing the identifier owns the account**, nor permission for the RP to trust any discovered issuer URL. Issuer selection must still be bounded by a **tenant allowlist, verified domain mapping, partner policy, and network access limits**. If an external discovery source returns an unfamiliar issuer, never auto-trust it.
 
-### 7.3. Home realm discovery và multi-tenant registry
+### 7.3. Home Realm Discovery and Multi-Tenant Registry
 
-Trong một hệ thống phục vụ nhiều doanh nghiệp, quá trình thường như sau:
+In a multi-organization system, the process typically follows:
 
 ~~~text
-1. Xác định tenant được phép (ví dụ tenant ID từ cấu hình ứng dụng).
-2. Chọn issuer đã đăng ký cho tenant đó.
-3. Tải metadata OIDC của issuer.
-4. Kiểm tra metadata.issuer === issuer đã chọn.
-5. Dùng endpoints/keys tương ứng với issuer.
-6. Tạo login transaction bound với tenant + issuer + client ID.
-7. Khi callback: kiểm chứng state, iss, aud và client context.
-8. Chỉ sau đó liên kết (iss, sub) với target account.
+1. Identify permitted tenant (e.g., tenant ID from app configuration).
+2. Select registered issuer for that tenant.
+3. Fetch OIDC metadata for that issuer.
+4. Verify metadata.issuer === selected issuer.
+5. Use endpoints/keys tied to that issuer.
+6. Create login transaction bound to tenant + issuer + client ID.
+7. On callback: verify state, iss, aud, and client context.
+8. Only then link (iss, sub) to target account.
 ~~~
 
-**Domain email được nhập trên màn hình đăng nhập là tín hiệu định tuyến, không phải tín hiệu xác thực.** Trong B2B/đa tenant, cần quy trình xác minh domain và quan hệ tổ chức; không tự coi bất kỳ email domain nào là một OP hợp lệ.
+**An email domain typed on a login screen is a routing hint, not an authentication signal.** In B2B/multi-tenant setups, enforce domain verification and organizational mapping; never treat any arbitrary email domain as a valid OP.
 
-## 8. Issuer và subject: liên kết người dùng an toàn
+## 8. Issuer and Subject: Safe User Linking
 
-### 8.1. Dùng `(iss, sub)` thay vì chỉ email
+### 8.1. Use `(iss, sub)` Instead of Email Alone
 
-Trong OIDC, `sub` xác định subject **trong phạm vi issuer**. Một ứng dụng nên lưu account correlation với cặp **`(iss, sub)`** (hoặc ánh xạ tương đương có cùng ranh giới), không chỉ dựa trên email, họ tên hoặc mã nhân viên.
+In OIDC, `sub` identifies a subject **within an issuer's scope**. Applications should store account correlations keyed by **`(iss, sub)`** (or an equivalent mapping with the same boundary), never relying solely on email, full name, or employee ID.
 
-Ví dụ:
+Example:
 
-| Thông tin | Giá trị minh họa | Ý nghĩa |
+| Info | Illustrative Value | Meaning |
 | --- | --- | --- |
-| `iss` | `https://login.example.invalid/workforce` | OP/tenant đã xác thực. |
-| `sub` | `sub-A8192` | Subject do OP định nghĩa trong phạm vi issuer. |
-| IAM identity ID | `person-2048` | Bản ghi identity nội bộ của IAM/IGA. |
-| Employee identifier | `004281` | Khóa nhân sự theo HRIS và phạm vi xác định. |
-| Application account ID | `finance-user-882` | Account đích của Finance Portal. |
-| SCIM User.id | `scim-user-342` | ID tài nguyên do SCIM service provider cấp. |
+| `iss` | `https://login.example.invalid/workforce` | Authenticating OP/tenant. |
+| `sub` | `sub-A8192` | OP-defined subject within issuer scope. |
+| IAM identity ID | `person-2048` | Internal IAM/IGA identity record. |
+| Employee identifier | `004281` | HR key per HRIS and defined scope. |
+| Application account ID | `finance-user-882` | Target account in Finance Portal. |
+| SCIM `User.id` | `scim-user-342` | Resource ID issued by the SCIM service provider. |
 
-Các trường này có thể liên kết tới cùng một nhân viên nhưng **không tự đồng nghĩa**. Email có thể thay đổi; employee identifier có thể khác giữa lần tái tuyển hoặc pháp nhân; `sub` có thể khác khi người dùng tương tác với các RP khác nhau nếu provider sử dụng **pairwise subject**.
+These fields may point to the same employee yet **are not synonymous**. Emails can change; employee identifiers may differ across rehires or legal entities; `sub` can vary across RPs if the provider uses **pairwise subjects**.
 
-### 8.2. Public subject và pairwise subject
+### 8.2. Public Subject vs. Pairwise Subject
 
-- **Public subject:** OP có thể sử dụng cùng `sub` cho một người ở những client thuộc cấu hình phù hợp.
-- **Pairwise subject:** OP tạo các `sub` khác nhau theo cơ chế/sector của RP để giảm khả năng liên kết hoạt động người dùng giữa các RP.
+- **Public subject:** OP may emit the same `sub` for a person across appropriately configured clients.
+- **Pairwise subject:** OP generates different `sub` values per RP mechanism/sector to hinder cross-RP user correlation.
 
-Metadata `subject_types_supported` cho biết OP có khả năng hỗ trợ loại nào; **không xác định duy nhất `sub` sẽ có giá trị gì** cho một user cụ thể. Khi thay đổi client registration, issuer, sector hoặc chính sách pairwise, cần đánh giá tác động tới account linking trước khi triển khai.
+`subject_types_supported` metadata reveals which types the OP can support; it **does not uniquely determine what `sub` value** a given user will receive. Before changing client registrations, issuers, sectors, or pairwise policies, assess impacts on account linking.
 
-**Không tự merge** hai subject chỉ vì cùng email. Nếu cần liên kết person-level xuyên ứng dụng, IAM phải dùng nguồn có thẩm quyền và bước kiểm chứng có kiểm soát, giữ audit trail.
+**Never auto-merge** two subjects solely by matching email. Cross-application person-level linking must use authoritative IAM sources and controlled verification with an audit trail.
 
-## 9. OIDC discovery trong Joiner–Mover–Leaver
+## 9. OIDC Discovery in Joiner–Mover–Leaver
 
-### 9.1. Joiner: OP đã phát hiện nhưng account có thể chưa tồn tại
+### 9.1. Joiner: OP Discovered, Yet Account May Not Exist
 
-Khi HRIS tạo hồ sơ người mới, IAM thực hiện proofing/enrollment và account provisioning theo policy. **Discovery có thể hoạt động hoàn hảo**, nhưng login vẫn lỗi vì:
+When HRIS creates a new hire record, IAM runs proofing/enrollment and account provisioning per policy. **Discovery can work flawlessly**, yet login still fails because:
 
-- IdP account chưa được tạo hoặc chưa active.
-- Người dùng chưa hoàn tất MFA.
-- SSO client/redirect URI chưa được cấu hình đúng.
-- Ứng dụng chưa nhận SCIM/API provisioning User.
-- `(iss, sub)` chưa được ánh xạ tới account đích.
-- Entitlement của ứng dụng chưa được phê duyệt.
+- IdP account is not created or not yet active.
+- User has not completed MFA.
+- SSO client/redirect URI is misconfigured.
+- Application has not received SCIM/API User provisioning.
+- `(iss, sub)` is not mapped to the target account.
+- Application entitlements are not yet approved.
 
-Vì vậy, trong Joiner cần kiểm tra **metadata/trust**, **login flow**, **account binding** và **quyền** như các phần tách biệt. Không dùng cách tắt token validation hoặc tự gán role để khắc phục lỗi “user not found”.
+Thus, during Joiner, treat **metadata/trust**, **login flow**, **account binding**, and **permissions** as separate checks. Never disable token validation or self-grant roles to work around a “user not found” error.
 
-### 9.2. Mover: issuer có thể giữ nguyên, entitlement thay đổi
+### 9.2. Mover: Issuer May Stay the Same While Entitlements Change
 
-Người chuyển từ Operations sang Finance thường vẫn có cùng OP và issuer, nhưng role/department/group ở HR/IdP/ứng dụng thay đổi:
+Someone transferring from Operations to Finance usually retains the same OP and issuer, while roles/departments/groups in HR/IdP/apps change:
 
-1. HRIS gửi Mover event có hiệu lực.
-2. IAM tính **desired access** theo RBAC/ABAC, assignment và ngoại lệ.
-3. Provisioning/SCIM cập nhật nhóm/role ở ứng dụng.
-4. RP tiếp tục dùng discovery của **issuer cũ** nếu danh tính không đổi OP.
-5. Ứng dụng phải rà soát quyền truy cập cũ và session/token còn hiệu lực.
+1. HRIS sends an effective Mover event.
+2. IAM computes **desired access** per RBAC/ABAC, assignments, and exceptions.
+3. Provisioning/SCIM updates application groups/roles.
+4. RP keeps using discovery from the **existing issuer** if the identity stays on the same OP.
+5. Applications must review old access rights and live sessions/tokens.
 
-**OIDC discovery không “tự phát hiện người dùng đã đổi vai trò”.** Nó chỉ cập nhật metadata của OP. Việc cập nhật quyền cần dữ liệu nghiệp vụ, event JML, provisioning, policy evaluation và reconciliation.
+**OIDC discovery does not “automatically detect that a user changed roles.”** It only refreshes OP metadata. Updating permissions requires business data, JML events, provisioning, policy evaluation, and reconciliation.
 
-### 9.3. Leaver: discovery vẫn thành công dù account bị khóa
+### 9.3. Leaver: Discovery Still Succeeds When Accounts Are Locked
 
-Sau khi HR xác nhận Leaver, IdP có thể tiếp tục phục vụ cùng URL metadata và JWKS cho các khách hàng khác. Điều này **hoàn toàn bình thường**. RP không được diễn giải `openid-configuration` trả HTTP 200 là tài khoản của một nhân viên nghỉ việc vẫn được phép đăng nhập.
+After HR confirms Leaver, the IdP continues serving the exact same metadata and JWKS URLs for everyone else. This is **completely normal**. An RP must never interpret `openid-configuration` returning HTTP 200 as meaning a departed employee's account may log in.
 
-Quy trình Leaver cần:
-- Disable/chặn account IdP đúng thời điểm.
-- Thu hồi group/entitlement và account tại ứng dụng đích theo chính sách.
-- Đánh giá local login, session, access/refresh token, API key, credential riêng.
-- Kiểm chứng trạng thái thực tế ở target; không chỉ nhìn login denial tại IdP.
-- Lưu bằng chứng và remediation owner cho target còn quyền tồn dư.
+Leaver workflows must:
+- Disable/block the IdP account on time.
+- Revoke groups/entitlements and target application accounts per policy.
+- Assess local logins, sessions, access/refresh tokens, API keys, and standalone credentials.
+- Verify actual state at targets; never rely solely on IdP login denial.
+- Record evidence and assign remediation owners for targets retaining residual access.
 
-**Từ chối đăng nhập người đã nghỉ việc là kết quả mong đợi**, nhưng cần tiếp tục đóng những đường truy cập tồn dư.
+**Blocking a leaver's login is expected**, yet remaining residual access paths must still be closed.
 
-### 9.4. Rehire và chuyển issuer
+### 9.4. Rehire and Issuer Migration
 
-Nếu người dùng được tái tuyển, IAM phải xác minh person/employment history và quyết định có tái sử dụng account hay tạo account mới theo policy. Một trường hợp phức tạp hơn là **chuyển IdP/issuer** khi công ty hợp nhất hoặc chuyển tenant.
+If a user is rehired, IAM must verify person/employment history and decide whether to reuse or create an account per policy. A trickier case is **switching IdP/issuer** during mergers or tenant migrations.
 
-**Đổi issuer có thể làm thay đổi `(iss, sub)`**, ngay cả với cùng một người. Không tự ánh xạ subject mới với account cũ bằng email. Cần một kế hoạch migration có:
-- Mapping từ nguồn nhân sự/identity đã xác minh.
-- Quy tắc cấp mới và thu hồi account/subject ở OP cũ.
-- Duy trì lịch sử audit và account bindings.
-- Cập nhật client registration, redirect URI/trust/issuer và metadata cho RP.
-- Kiểm tra session/token của issuer cũ còn hiệu lực theo chính sách.
-- Đối soát entitlement, không khôi phục quyền không còn căn cứ.
+**Changing issuers can change `(iss, sub)`**, even for the same human. Never map new subjects to old accounts via email alone. A migration plan needs:
+- Mapping from verified HR/identity sources.
+- Rules for issuing new and retiring old OP accounts/subjects.
+- Preserving audit history and account bindings.
+- Updating client registrations, redirect URIs/trust/issuers, and RP metadata.
+- Checking remaining live sessions/tokens from the old issuer per policy.
+- Reconciling entitlements without reviving ungrounded old rights.
 
-## 10. IdP, SSO, SCIM, RBAC/ABAC và discovery phối hợp thế nào?
+## 10. How IdP, SSO, SCIM, RBAC/ABAC, and Discovery Work Together
 
 ~~~mermaid
 flowchart LR
@@ -422,7 +422,7 @@ flowchart LR
     IAM --> IDP["IdP/OP: accounts, AuthN, MFA"]
     IAM --> SCIM["SCIM/API/manual provisioning"]
     SCIM --> APP["Application accounts, groups, roles"]
-    RP["Ứng dụng / RP"] --> META["OIDC discovery metadata"]
+    RP["Application / RP"] --> META["OIDC discovery metadata"]
     META --> IDP
     RP --> JWKS["jwks_uri + trusted public keys"]
     JWKS --> IDP
@@ -434,97 +434,97 @@ flowchart LR
     AUDIT --> IAM
 ~~~
 
-Sơ đồ là khái niệm, không phải mô tả định tuyến mạng chính xác. Các giao tiếp có thể dùng nhiều connector, client và tenant riêng biệt.
+The diagram is conceptual, not a literal network routing chart. Interfaces may use separate connectors, clients, and tenants.
 
-| Phần | Giải quyết | Không giải quyết |
+| Piece | Solves | Does Not Solve |
 | --- | --- | --- |
-| **OIDC Discovery** | OP công bố issuer, endpoint, algorithm và key location. | Không cấp quyền nghiệp vụ và không khóa Leaver. |
-| **OIDC Authentication** | OP xác thực; RP kiểm chứng ID token/đăng nhập. | Không đảm bảo đã provision User ở mọi ứng dụng. |
-| **SSO** | Người dùng dùng phiên xác thực tập trung ở các ứng dụng liên kết. | Không tự thu hồi session, token hoặc credential local ở mọi đích. |
-| **SCIM** | Quản lý tài nguyên User/Group theo provider capability. | Không thay thế token validation hoặc chứng minh identity proofing. |
-| **RBAC/ABAC** | Quyết định có cho phép hành động/tài nguyên theo role/thuộc tính/ngữ cảnh. | Không thay thế xác thực danh tính. |
-| **Access review/reconciliation** | Kiểm tra quyền còn hợp lệ và trạng thái thực tế khớp policy. | Không tự sửa trust/metadata nếu chưa có quy trình thay đổi. |
+| **OIDC Discovery** | OP advertises issuer, endpoints, algorithms, and key locations. | Does not grant business rights or lock Leavers. |
+| **OIDC Authentication** | OP authenticates; RP validates ID token/login. | Does not ensure User provisioning across all apps. |
+| **SSO** | Users reuse centralized authentication sessions across federated apps. | Does not automatically revoke local sessions, tokens, or credentials everywhere. |
+| **SCIM** | Manages User/Group resources per provider capability. | Does not replace token validation or prove identity proofing. |
+| **RBAC/ABAC** | Decides whether actions/resources are permitted by roles/attributes/context. | Does not replace identity authentication. |
+| **Access review/reconciliation** | Verifies permissions remain valid and observed state matches policy. | Does not fix trust/metadata automatically without change control. |
 
-### 10.1. Tài khoản dịch vụ và workload
+### 10.1. Service Accounts and Workloads
 
-Một **workload identity/service account** có thể dùng OAuth 2.0 client credentials, private key JWT, mTLS hoặc cơ chế workload federation; đó **không mặc nhiên là luồng xác thực người dùng OIDC với ID token**. Authorization server có thể công bố OAuth metadata, nhưng không vì thế kết luận mỗi service account có `sub` người dùng hoặc cần SSO portal.
+A **workload identity/service account** can use OAuth 2.0 client credentials, private-key JWT, mTLS, or workload federation; that **is not automatically an OIDC human login flow with an ID token**. An authorization server may publish OAuth metadata, yet that does not mean every service account has a human `sub` or needs an SSO portal.
 
-Với non-human identity:
-- Có workload owner, mục đích, quyền, secret/certificate và trust binding rõ ràng.
-- Chọn đúng authorization server/issuer và audience theo hợp đồng API.
-- Kiểm chứng access token đúng loại và chính sách resource server.
-- Quản lý rotation/revocation và deprovisioning theo vòng đời workload.
-- Khi nhân viên owner Mover/Leaver, bàn giao ownership và thu hồi khả năng quản trị cá nhân; không tự xóa credential workload đang cần cho dịch vụ.
+For non-human identities:
+- Establish a clear workload owner, purpose, rights, secrets/certificates, and trust bindings.
+- Pick the right authorization server/issuer and audience per API contract.
+- Validate access tokens for the right token type and resource server policy.
+- Manage rotation/revocation and deprovisioning across the workload lifecycle.
+- When a human owner becomes a Mover/Leaver, transfer ownership and revoke personal admin rights rather than blindly deleting needed service credentials.
 
-## 11. Bảo mật discovery: những lỗi nguy hiểm dễ bị bỏ sót
+## 11. Discovery Security: Dangerous Mistakes Easily Overlooked
 
-| Rủi ro | Cách xảy ra | Kiểm soát |
+| Risk | How It Happens | Control |
 | --- | --- | --- |
-| **SSRF từ issuer URL tùy ý** | Backend fetch metadata từ URL do người dùng cung cấp, có thể trỏ vào mạng nội bộ. | Issuer allowlist/tenant registry, kiểm soát mạng và redirect, giới hạn host/scheme. |
-| **Issuer mix-up** | RP lấy metadata/token từ tenant khác nhưng chấp nhận như issuer mong đợi. | So khớp chính xác issuer metadata và ID token `iss`, bind login transaction với tenant. |
-| **Algorithm confusion** | RP chấp nhận thuật toán do token tự khai hoặc `none` trái policy. | Allowlist algorithm, xác minh JWS đúng key type/policy, không tùy tiện hạ bảo đảm. |
-| **JWKS trust confusion** | Dùng `kid` mà không ràng buộc issuer, hoặc tải `jku` từ JWT header. | Mỗi issuer có tập khóa tin cậy riêng, chỉ tải từ JWKS URI đã được kiểm soát. |
-| **Untrusted metadata redirect** | Well-known endpoint chuyển hướng tới nơi chưa được đánh giá. | Kiểm soát redirect/TLS/domain, không để đổi trust âm thầm. |
-| **Cấu hình endpoint bị thay đổi** | OP hoặc thiết lập bị can thiệp, metadata trỏ tới token endpoint lạ. | Giám sát thay đổi, owner approval, policy đối với endpoint khác miền. |
-| **Stale JWKS/cache** | Rotation khóa khiến RP từ chối token mới hoặc giữ khóa cũ quá lâu. | TTL/refresh có giới hạn, overlap rotation, fallback an toàn. |
-| **Account linking bằng email** | RP tự hợp nhất tài khoản có cùng email từ issuer khác. | Bind bằng `(iss, sub)`; identity linking theo nguồn xác minh. |
-| **Metadata bị lạm dụng như cấp quyền** | RP thấy scope/claim hỗ trợ rồi tự cấp role. | Phân biệt metadata, client grants và RBAC/ABAC ở ứng dụng. |
-| **Không xử lý outage an toàn** | Khi endpoint lỗi, app bỏ chữ ký/issuer validation để duy trì login. | Fail-safe, last-known-good có thời hạn/phạm vi khi được phê duyệt; không fail-open. |
-| **Secret/token trong debug log** | Ghi toàn bộ OAuth response/header/credential. | Log reason code/correlation ID, redaction và retention thích hợp. |
+| **SSRF from arbitrary issuer URL** | Backend fetches metadata from a user-supplied URL, potentially targeting internal networks. | Issuer allowlist/tenant registry, network and redirect controls, host/scheme restrictions. |
+| **Issuer mix-up** | RP pulls metadata/tokens from another tenant yet accepts them as the expected issuer. | Exact match between metadata issuer and ID token `iss`; bind login transaction to tenant. |
+| **Algorithm confusion** | RP accepts token-declared algorithms or `none` against policy. | Algorithm allowlist, JWS verification matching key type/policy, never arbitrarily downgrade assurance. |
+| **JWKS trust confusion** | Using `kid` without issuer binding, or fetching `jku` from JWT headers. | Separate trusted key set per issuer; fetch only from controlled JWKS URIs. |
+| **Untrusted metadata redirect** | Well-known endpoint redirects to an unvetted destination. | Control redirects/TLS/domains; prevent silent trust shifts. |
+| **Tampered endpoint config** | OP or config compromised, metadata points to rogue token endpoint. | Change monitoring, owner approvals, policy on cross-domain endpoints. |
+| **Stale JWKS/cache** | Key rotation causes RP to reject new tokens or honor retired keys too long. | Bounded TTL/refresh, overlapping rotation, safe fallback. |
+| **Account linking via email** | RP auto-merges accounts sharing an email across issuers. | Bind via `(iss, sub)`; identity linking from verified sources. |
+| **Misusing metadata as authorization** | RP sees supported scopes/claims and auto-grants roles. | Separate metadata, client grants, and app-side RBAC/ABAC. |
+| **Unsafe outage handling** | Endpoint failure leads app to bypass signature/issuer validation to keep logins up. | Fail-safe; bounded last-known-good only when approved; never fail-open. |
+| **Secrets/tokens in debug logs** | Logging full OAuth responses/headers/credentials. | Log reason codes/correlation IDs; redact and enforce retention. |
 
-### 11.1. “Có HTTPS” không đủ bảo đảm tin cậy
+### 11.1. “Has HTTPS” Is Not Enough for Trust
 
-HTTPS giúp bảo vệ kênh và xác minh danh tính máy chủ theo cấu hình TLS, nhưng **bất kỳ website nào có HTTPS hợp lệ cũng có thể công bố JSON**. RP chỉ nên tin metadata khi issuer **đã được chính sách cho phép** và metadata đáp ứng yêu cầu kiểm tra.
+HTTPS protects the channel and verifies server identity under TLS config, yet **any website with a valid HTTPS cert can serve JSON**. The RP should trust metadata only when the issuer **is allowed by policy** and the metadata passes validation checks.
 
-Nếu ứng dụng hỗ trợ nhiều tổ chức, sử dụng tenant registry hoặc cơ chế discovery có kiểm soát; không bật chế độ “nhận mọi issuer với cert hợp lệ”.
+If an application supports multiple organizations, use a tenant registry or controlled discovery mechanism; never enable “accept any issuer with a valid cert.”
 
-### 11.2. Không dùng metadata để thay đổi client trust tự động vô hạn
+### 11.2. Do Not Let Metadata Mutate Client Trust Unboundedly
 
-OIDC discovery có thể tự động hóa **phát hiện endpoints** hoặc **xoay vòng khóa công khai**. Nhưng thay đổi root issuer, client registration, redirect URI hoặc chính sách thuật toán có thể cần quản trị/phê duyệt theo mức độ rủi ro. Việc OP công bố một thuật toán mới không có nghĩa RP phải lập tức chấp nhận nó.
+OIDC discovery can automate **endpoint discovery** or **public key rotation**. Yet changing root issuers, client registrations, redirect URIs, or algorithm policies may require governance/approval based on risk. An OP advertising a new algorithm does not mean the RP should immediately accept it.
 
-## 12. Cache, outage và rotation: vận hành discovery bền vững
+## 12. Caching, Outages, and Rotation: Resilient Discovery Operations
 
-### 12.1. Metadata cache và JWKS cache là hai phần khác nhau
+### 12.1. Metadata Cache and JWKS Cache Are Two Separate Layers
 
-| Cache | Nội dung | Lý do tồn tại | Rủi ro |
+| Cache | Contents | Purpose | Risk |
 | --- | --- | --- | --- |
-| **Provider metadata cache** | Issuer, endpoint URL, khả năng, thuật toán công bố. | Tránh gọi well-known ở mọi login và giảm phụ thuộc mạng. | Metadata cũ khiến redirect/token endpoint sai khi cấu hình thay đổi. |
-| **JWKS cache** | Khóa công khai của OP. | Kiểm chứng token nhanh và giảm tải JWKS endpoint. | Unknown `kid` trong rotation hoặc chấp nhận khóa không còn theo chính sách. |
-| **Session/token cache** | Phiên và thông tin token theo kiến trúc. | Duy trì đăng nhập, hiệu năng. | Session có thể sống sau thay đổi role/Leaver nếu không có revocation policy. |
+| **Provider metadata cache** | Issuer, endpoint URLs, capabilities, advertised algorithms. | Avoid calling well-known on every login and reduce network dependency. | Stale metadata points to outdated redirect/token endpoints after config changes. |
+| **JWKS cache** | OP's public keys. | Fast token validation and reduced load on JWKS endpoint. | Unknown `kid` during rotation or honoring keys past policy. |
+| **Session/token cache** | Sessions and token info per architecture. | Maintain login state and performance. | Sessions outlive role changes/Leaver without a revocation policy. |
 
-**Không trộn logic:** refresh JWKS có thể giải quyết unknown `kid`, nhưng không sửa account chưa provision; làm mới metadata có thể phát hiện endpoint mới, nhưng không tự khóa session người nghỉ việc.
+**Do not conflate logic:** refreshing JWKS solves unknown `kid` errors, not unprovisioned accounts; refreshing metadata discovers new endpoints, not locking a departed user's session.
 
-### 12.2. Khi provider metadata không khả dụng
+### 12.2. When Provider Metadata Is Unavailable
 
-Hệ thống có thể gặp timeout, lỗi TLS/DNS, 5xx hoặc JSON bị hỏng. Cách phản ứng tùy chính sách và mức độ rủi ro:
+Systems can hit timeouts, TLS/DNS errors, 5xx responses, or corrupt JSON. Responses depend on policy and risk tier:
 
-1. **Không thay issuer** sang một provider lạ để tiếp tục login.
-2. **Không tắt chữ ký, audience hoặc issuer validation**.
-3. Nếu thiết kế cho phép, dùng **last-known-good metadata/JWKS** đã được xác minh trong **phạm vi và thời hạn kiểm soát**, không vô hạn.
-4. Nếu thiếu thông tin tin cậy cần thiết, **từ chối luồng mới an toàn** hoặc hiển thị lỗi dịch vụ, tránh cho phép đăng nhập “không xác thực”.
-5. Cảnh báo operator, ghi correlation ID, kiểm tra dependency và certificate/network.
-6. Sau khi phục hồi, refresh có kiểm soát, kiểm tra thay đổi và chạy smoke test phù hợp.
+1. **Never switch issuers** to an unfamiliar provider just to keep logins flowing.
+2. **Never disable signature, audience, or issuer validation**.
+3. If permitted by design, rely on **previously verified last-known-good metadata/JWKS** within **controlled scope and duration**, never indefinitely.
+4. If essential trust info is missing, **fail closed on new flows cleanly** or show a service error instead of allowing “unverified” logins.
+5. Alert operators, log correlation IDs, and inspect dependencies and certificates/networks.
+6. After recovery, refresh under control, inspect diffs, and run appropriate smoke tests.
 
-Mục tiêu là cân bằng **availability** với **security assurance**, không để outage biến thành đường bypass token validation.
+The objective is balancing **availability** with **security assurance**, preventing outages from turning into token-validation bypasses.
 
-### 12.3. Khi provider xoay vòng signing key
+### 12.3. When the Provider Rotates Signing Keys
 
-Ví dụ trình tự đáng mong đợi:
+Expected sequence example:
 
 ~~~text
-T0  OP công bố khóa K_old trong JWKS và dùng ký ID token.
-T1  OP thêm K_new vào JWKS (giữ K_old trong giai đoạn chồng lấn).
-T2  OP bắt đầu ký ID token mới bằng K_new.
-T3  RP gặp kid mới -> refresh JWKS có kiểm soát -> xác minh bằng K_new.
-T4  Token cũ còn hiệu lực có thể tiếp tục xác minh với K_old theo policy.
-T5  Sau giai đoạn phù hợp, OP loại K_old và RP làm mới cache.
+T0  OP publishes key K_old in JWKS and signs ID tokens with it.
+T1  OP adds K_new to JWKS (keeping K_old during overlap).
+T2  OP begins signing new ID tokens with K_new.
+T3  RP sees new kid -> bounded JWKS refresh -> verifies with K_new.
+T4  Unexpired old tokens continue verifying with K_old per policy.
+T5  After an appropriate window, OP removes K_old and RP refreshes cache.
 ~~~
 
-Đây là **kịch bản tham khảo**, không phải lịch rotation bắt buộc của mọi provider. Nếu OP loại K_old quá sớm hoặc RP cache K_old quá lâu, việc xác thực có thể gặp gián đoạn. Cần phối hợp cấu hình TTL, thời lượng token, quy trình thay đổi và quan sát `kid`/verification error.
+This is a **reference scenario**, not a mandatory rotation schedule for every provider. If the OP removes `K_old` too early or the RP caches `K_old` too long, logins may fail transiently. Coordinate TTLs, token lifetimes, change procedures, and monitoring of `kid`/verification errors.
 
-## 13. Pseudocode triển khai RP discovery an toàn
+## 13. Pseudocode for Safe RP Discovery Implementation
 
-Pseudocode dưới đây mô tả cách **khởi tạo cấu hình** và **kiểm chứng ID token**; không phải mã production hoặc lời khuyên tự viết crypto library. Trong thực tế, nên dùng thư viện OIDC đã được kiểm thử và duy trì.
+The pseudocode below illustrates **configuration initialization** and **ID token validation**; it is not production code or advice to build custom crypto libraries. In practice, use tested, maintained OIDC libraries.
 
 ~~~text
 function initializeTrustedProvider(tenantId):
@@ -575,118 +575,118 @@ function validateIdToken(tenantId, originalLoginTransaction, idToken):
     return establishApplicationSessionSubjectToAuthorization(binding)
 ~~~
 
-Các bước production còn cần: lưu `state`/PKCE an toàn; xác thực client tại token endpoint theo profile; kiểm tra `azp`, `auth_time` và các claim khác khi phù hợp; chống replay; quản lý cache/key rotation/concurrency; xử lý lỗi về network; phân quyền từng request; bảo vệ session. **Không dùng một hàm tự so chữ ký minh họa để thay OIDC library chuẩn**.
+Production steps also require: secure `state`/PKCE storage; client authentication at the token endpoint per profile; checking `azp`, `auth_time`, and other claims as appropriate; replay defenses; cache/key-rotation/concurrency management; network error handling; per-request authorization; and session protection. **Never replace a standard OIDC library with a toy signature helper.**
 
-### 13.1. Tập hợp bất biến cần duy trì
+### 13.1. Set of Invariants to Maintain
 
 - **Trust invariant:** `metadata.issuer === configuredIssuer`.
-- **Token invariant:** `token.iss === configuredIssuer` và `token.aud` dành cho client đang xử lý.
-- **Key invariant:** khóa xác minh thuộc **provider đã tin cậy** và thuật toán được RP cho phép.
-- **Account invariant:** `(iss, sub)` ánh xạ đến đúng target identity/account đã được xác minh.
-- **Lifecycle invariant:** trạng thái nhân sự/account và thời điểm hiệu lực cho phép truy cập hiện tại.
-- **Authorization invariant:** quyền với tài nguyên được kiểm tra riêng, không chỉ dựa trên login success.
+- **Token invariant:** `token.iss === configuredIssuer` and `token.aud` targets the handling client.
+- **Key invariant:** verification keys belong to the **trusted provider** and algorithms permitted by the RP.
+- **Account invariant:** `(iss, sub)` maps to the right verified target identity/account.
+- **Lifecycle invariant:** workforce/account state and effective timestamps permit current access.
+- **Authorization invariant:** resource rights are checked separately, not inferred from login success alone.
 
-## 14. Troubleshooting: đọc lỗi đúng lớp
+## 14. Troubleshooting: Reading Errors at the Right Layer
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Kiểm tra đúng hướng |
+| Symptom | Possible Cause | Right Investigation Path |
 | --- | --- | --- |
-| `404` khi gọi well-known | Dùng sai path, provider không hỗ trợ OIDC Discovery ở URL đó, issuer sai. | So sánh issuer đã đăng ký, quy tắc tạo URL và tài liệu cấu hình OP. |
-| Metadata có `issuer` khác | Chọn nhầm tenant/path, redirect hoặc trust config sai. | Từ chối; xác minh tenant registry và issuer, không “chấp nhận gần đúng”. |
-| Metadata parse lỗi | Response HTML/proxy, JSON hỏng, service đang lỗi. | HTTP status, content type, proxy/routing, giới hạn parse và log. |
-| Thiếu `authorization_endpoint`/`jwks_uri` | Metadata không đúng profile hoặc provider công bố thiếu. | Kiểm tra hợp đồng OIDC và cấu hình nguồn, không bịa URL. |
-| Không có `code` trong response types | Provider/profile không hỗ trợ flow đang dùng. | Đánh giá khả năng và chọn phương án được phép, không tắt bảo vệ. |
-| `unknown kid` | Key rotation, JWKS cache cũ hoặc dùng sai issuer. | Refresh có giới hạn, kiểm tra `jwks_uri` và signing key. |
-| `invalid signature` | Sai khóa, sai thuật toán, token không từ OP mong đợi. | Kiểm chứng đúng issuer/key, không bỏ signature validation. |
-| `invalid issuer` | ID token thuộc tenant khác hoặc OP đã đổi issuer. | Chặn token, điều tra registry/migration và thay đổi trust. |
-| `invalid audience` | Token dành cho client khác. | Kiểm tra client ID và luồng, không tái dùng ID token của ứng dụng khác. |
-| `state/nonce mismatch` | Callback không gắn với login transaction, session/cookie lỗi hoặc tấn công. | Kiểm tra state, nonce, cookie/session, không bỏ anti-CSRF. |
-| IdP login thành công, ứng dụng báo user not found | Account chưa provision, sai `(iss,sub)` mapping, SCIM lỗi. | IAM identity binding, target account, provisioning readback. |
-| OIDC login thành công nhưng API 403 | Thiếu scope/entitlement hoặc RBAC/ABAC từ chối. | Điều tra AuthZ ở resource server; không reset credential. |
-| Leaver vẫn mở được app qua session cũ | App session/token chưa thu hồi hoặc local account còn. | Deprovisioning ở target, session/credential review, reconciliation. |
+| `404` calling well-known | Wrong path, provider lacks OIDC Discovery at that URL, wrong issuer. | Compare registered issuer, URL construction rule, and OP docs. |
+| Metadata has different `issuer` | Wrong tenant/path chosen, bad redirect or trust config. | Reject; check tenant registry and issuer rather than “fuzzy accepting.” |
+| Metadata parse error | HTML/proxy response, corrupt JSON, service down. | HTTP status, content type, proxy/routing, parse bounds, and logs. |
+| Missing `authorization_endpoint`/`jwks_uri` | Metadata breaks profile or provider omitted fields. | Check OIDC contract and source config; never invent URLs. |
+| Missing `code` in response types | Provider/profile does not support active flow. | Assess capabilities and pick an allowed flow rather than disabling checks. |
+| `unknown kid` | Key rotation, stale JWKS cache, or wrong issuer. | Bounded refresh; inspect `jwks_uri` and signing keys. |
+| `invalid signature` | Wrong key, wrong algorithm, token not from expected OP. | Verify right issuer/keys; never drop signature validation. |
+| `invalid issuer` | ID token belongs to another tenant or OP changed issuer. | Block token; investigate registry/migration and trust changes. |
+| `invalid audience` | Token meant for another client. | Check client ID and flow; never reuse another app's ID token. |
+| `state`/`nonce` mismatch | Callback unbound to login transaction, broken session/cookie, or attack. | Check `state`, `nonce`, cookies/sessions; never drop anti-CSRF. |
+| IdP login succeeds, app reports user not found | Account unprovisioned, wrong `(iss,sub)` mapping, SCIM error. | IAM identity binding, target account, provisioning readback. |
+| OIDC login succeeds, yet API returns 403 | Missing scope/entitlement or RBAC/ABAC denial. | Investigate AuthZ at resource server; do not reset credentials. |
+| Leaver opens app via old session | App session/token unrevoked or local account remains. | Target deprovisioning, session/credential review, reconciliation. |
 
-### 14.1. Cách điều tra theo correlation ID
+### 14.1. Investigating by Correlation ID
 
-Một luồng đăng nhập có thể đi qua RP → tenant registry → discovery cache → authorization endpoint → token endpoint → JWKS → account mapping → AuthZ. Nên lưu **request/correlation ID, issuerRef, clientId, metadata version/refresh time, `kid`, outcome và target account ID**, nhưng không ghi access token, refresh token, client secret, private key hoặc full ID token vào log.
+A login flow may traverse RP → tenant registry → discovery cache → authorization endpoint → token endpoint → JWKS → account mapping → AuthZ. Log **request/correlation ID, `issuerRef`, `clientId`, metadata version/refresh time, `kid`, outcome, and target account ID**, without writing access tokens, refresh tokens, client secrets, private keys, or full ID tokens to logs.
 
-Một correlation ID **không tự động được mọi hệ thống chia sẻ**; khi cần, vận hành phải nối event qua request ID, timestamp, client ID và account/identity reference theo chính sách bảo vệ dữ liệu.
+A single correlation ID **is not automatically propagated across every system**; when needed, operations must stitch events via request ID, timestamp, client ID, and account/identity references under data protection policies.
 
-## 15. Kiểm toán, giám sát và trách nhiệm giải trình
+## 15. Auditing, Monitoring, and Accountability
 
-### 15.1. Bằng chứng cần lưu
+### 15.1. Evidence to Retain
 
-| Sự kiện | Nội dung audit phù hợp | Câu hỏi được giải đáp |
+| Event | Appropriate Audit Content | Question Answered |
 | --- | --- | --- |
-| **Issuer được đăng ký/thay đổi** | Tenant, issuer trước/sau, owner, approval, thời điểm. | Ai cho phép RP tin một IdP? |
-| **Discovery fetch/cache update** | IssuerRef, well-known URL, status, metadata fingerprint/version, thời gian. | RP đang dựa vào cấu hình nào? |
-| **Endpoint/algorithm change** | Giá trị trước/sau được kiểm soát, policy outcome, reviewer. | Vì sao RP đổi nguồn token/JWKS hoặc khả năng ký? |
-| **JWKS refresh/rotation** | IssuerRef, `kid`, kết quả tải/kiểm chứng, cache state. | Token lỗi vì key rotation hay vì trust? |
-| **OIDC login outcome** | Correlation ID, client, issuer, category lý do, subject ref khi có. | Luồng có hoàn tất AuthN/validation không? |
-| **Account binding** | IAM identity ID, `(iss,sub)`, target account ID, nguồn xác minh. | Ai đang truy cập account nào? |
-| **JML change and readback** | HR event, effective time, SCIM/API job, actual entitlement. | Vai trò/quan hệ thay đổi đã được phản ánh ở target chưa? |
+| **Issuer registered/modified** | Tenant, before/after issuer, owner, approval, timestamp. | Who authorized the RP to trust an IdP? |
+| **Discovery fetch/cache update** | `IssuerRef`, well-known URL, status, metadata fingerprint/version, timestamp. | Which configuration is the RP relying on? |
+| **Endpoint/algorithm change** | Controlled before/after values, policy outcome, reviewer. | Why did the RP alter token/JWKS sources or signing capabilities? |
+| **JWKS refresh/rotation** | `IssuerRef`, `kid`, fetch/validation result, cache state. | Did tokens fail due to key rotation or trust issues? |
+| **OIDC login outcome** | Correlation ID, client, issuer, reason category, subject ref when present. | Did the flow complete AuthN/validation? |
+| **Account binding** | IAM identity ID, `(iss,sub)`, target account ID, verification source. | Who is accessing which account? |
+| **JML change and readback** | HR event, effective time, SCIM/API job, actual entitlements. | Were role/relationship changes reflected at targets? |
 
-**Bảo vệ log:** metadata/JWKS công khai không biến mọi trace OAuth thành thông tin công khai. Token, secret, mã khôi phục, giấy tờ identity proofing và dữ liệu riêng tư không nên đưa nguyên bản vào log. Retention và quyền truy cập log cần tuân theo chính sách áp dụng.
+**Protect logs:** public metadata/JWKS do not make all OAuth traces public information. Tokens, secrets, recovery codes, identity-proofing docs, and private data must not go verbatim into logs. Retention and log access must follow applicable policies.
 
-### 15.2. Một số chỉ số vận hành
+### 15.2. Operational Metrics
 
-| Chỉ số | Gợi ý định nghĩa | Không nên suy luận |
+| Metric | Suggested Definition | What Not to Infer |
 | --- | --- | --- |
-| **Discovery success rate** | Lượt fetch metadata hợp lệ ÷ tổng fetch trong phạm vi. | Không bằng tỷ lệ login success. |
-| **Issuer mismatch count** | Số lần metadata/token issuer không khớp cấu hình tin cậy. | Không phải mọi mismatch đều là attack; có thể cấu hình sai nhưng luôn cần xem xét. |
-| **JWKS refresh failure** | Tỷ lệ refresh JWKS lỗi hoặc quá hạn. | Không cho phép bỏ signature validation khi tăng cao. |
-| **Unknown-kid recovery time** | Thời gian từ phát hiện key mới đến lúc RP kiểm chứng thành công theo policy. | Không có nghĩa token của issuer khác sẽ được chấp nhận. |
-| **Federation login error rate** | Lỗi token/callback/config ÷ luồng OIDC trong phạm vi. | Không gộp AuthZ 403 với AuthN failure. |
-| **Provisioning-related login failure** | Login đã xác thực nhưng app account/mapping chưa sẵn sàng. | Sửa bằng reset mật khẩu không giải quyết SCIM lỗi. |
-| **JML residual-access closure** | Các đường truy cập phải chặn đã được xác minh bị chặn đúng hạn. | Metadata vẫn hoạt động không có nghĩa Leaver vẫn được phép. |
-| **Unreviewed issuer change** | Thay đổi trust/endpoint/algorithm thiếu owner hoặc approval theo policy. | Không chỉ là lỗi vận hành; có thể là rủi ro trust boundary. |
+| **Discovery success rate** | Valid metadata fetches ÷ total fetches in scope. | Does not equal login success rate. |
+| **Issuer mismatch count** | Times metadata/token issuer mismatched trusted config. | Not every mismatch is an attack; may be misconfig, yet always investigate. |
+| **JWKS refresh failure** | Rate of failed or overdue JWKS refreshes. | Never justifies dropping signature validation when elevated. |
+| **Unknown-kid recovery time** | Time from new key appearance until RP validates cleanly per policy. | Does not mean another issuer's tokens would be accepted. |
+| **Federation login error rate** | Token/callback/config errors ÷ OIDC flows in scope. | Do not lump AuthZ 403s into AuthN failures. |
+| **Provisioning-related login failure** | Authenticated logins where app account/mapping isn't ready. | Password resets will not fix broken SCIM. |
+| **JML residual-access closure** | Access paths slated for blocking verified blocked on time. | Working metadata does not mean Leavers retain permission. |
+| **Unreviewed issuer change** | Trust/endpoint/algorithm changes lacking policy-required owner or approval. | Not merely an ops bug; potential trust boundary risk. |
 
-## 16. Tình huống xuyên suốt: hai tenant và một lần đổi vai trò
+## 16. End-to-End Scenario: Two Tenants and a Role Change
 
-**Bối cảnh:** Công ty vận hành Finance Portal và một IdP đa tenant:
-- **Tenant A** dùng issuer `https://login.example.invalid/tenant-a`.
-- **Tenant B** dùng issuer `https://login.example.invalid/tenant-b`.
-- Finance Portal hỗ trợ OIDC Authorization Code, PKCE, IdP SSO và nhận thông tin account từ IAM/SCIM.
-- Nhân viên **Mai** thuộc Tenant A, IAM identity `person-2048`, target account `finance-user-882`.
+**Context:** A company runs Finance Portal and a multi-tenant IdP:
+- **Tenant A** uses issuer `https://login.example.invalid/tenant-a`.
+- **Tenant B** uses issuer `https://login.example.invalid/tenant-b`.
+- Finance Portal supports OIDC Authorization Code, PKCE, IdP SSO, and receives account data from IAM/SCIM.
+- Employee **Mai** belongs to Tenant A, IAM identity `person-2048`, target account `finance-user-882`.
 
-### 16.1. Joiner: login đã đúng issuer nhưng thiếu account
+### 16.1. Joiner: Right Issuer Login, Missing Account
 
-1. IAM chọn issuer Tenant A từ cấu hình nhân sự/tenant registry.
-2. RP tải `/tenant-a/.well-known/openid-configuration`, kiểm tra `issuer` và tải JWKS.
-3. Mai xác thực qua IdP và hoàn tất MFA.
-4. RP kiểm chứng ID token với `iss=.../tenant-a`, audience và chữ ký đúng.
-5. Finance Portal vẫn báo **“user not provisioned”** do một tác vụ SCIM tạo User chưa thành công.
+1. IAM picks Tenant A's issuer from HR/tenant registry configuration.
+2. RP fetches `/tenant-a/.well-known/openid-configuration`, checks `issuer`, and downloads JWKS.
+3. Mai authenticates via IdP and completes MFA.
+4. RP validates the ID token with `iss=.../tenant-a`, matching audience and signature.
+5. Finance Portal still reports **“user not provisioned”** because a SCIM User-creation job failed.
 
-**Chẩn đoán:** OIDC discovery và AuthN hoạt động; lỗi nằm ở **SCIM/account binding**. IAM cần sửa provisioning, xác nhận User tại target và quyền được duyệt. Không tắt chữ ký, không đổi issuer sang B và không tự cấp role ngoài chính sách.
+**Diagnosis:** OIDC discovery and AuthN worked; the failure is in **SCIM/account binding**. IAM must fix provisioning and confirm the target User and approved rights. Never disable signatures, switch issuer to B, or grant out-of-policy roles.
 
-### 16.2. Mover: đổi vai trò nhưng issuer không đổi
+### 16.2. Mover: Role Change Without Issuer Change
 
-Mai chuyển từ kế toán tổng hợp sang kiểm toán. Tenant A và OP không thay đổi, vì vậy **OIDC discovery metadata không nhất thiết đổi**. Tuy nhiên:
-- IAM phải gỡ entitlement kế toán cũ.
-- Cấp quyền kiểm toán mới theo RBAC/ABAC và phê duyệt/SoD.
-- Reconciliation phải tìm quyền trực tiếp còn tồn dư ở ứng dụng.
-- Session/token đã phát hành cần được đánh giá theo chính sách khi vai trò nhạy cảm thay đổi.
+Mai moves from general accounting to auditing. Tenant A and the OP do not change, so **OIDC discovery metadata does not necessarily change**. However:
+- IAM must remove old accounting entitlements.
+- Grant new auditing rights per RBAC/ABAC and approvals/SoD.
+- Reconciliation must locate lingering direct rights in the app.
+- Issued sessions/tokens must be evaluated per policy when sensitive roles shift.
 
-Nếu Mai vẫn dùng bookmark để vào báo cáo kế toán cũ, đó là vấn đề **authorization và residual access**, không phải lỗi discovery.
+If Mai can still use a bookmark to open old accounting reports, that is an **authorization and residual access** failure, not a discovery bug.
 
-### 16.3. Leaver: OP vẫn công bố metadata
+### 16.3. Leaver: OP Still Publishes Metadata
 
-Mai nghỉ việc, IdP account bị disable. URL `openid-configuration` Tenant A vẫn truy cập được vì phục vụ **toàn tenant**. Từ điều này không thể suy ra tài khoản của Mai còn active. IAM phải:
-1. Chặn AuthN đúng thời điểm.
-2. Deprovision app group/role và local account.
-3. Kiểm tra session, token và đường API khác.
-4. Readback actual state, lưu bằng chứng và owner của lỗi còn lại.
+Mai leaves and her IdP account is disabled. Tenant A's `openid-configuration` URL remains reachable because it serves the **entire tenant**. One cannot infer from this that Mai's account remains active. IAM must:
+1. Block AuthN on time.
+2. Deprovision app groups/roles and local accounts.
+3. Check sessions, tokens, and other API paths.
+4. Read back actual state, preserving evidence and owners for remaining gaps.
 
-### 16.4. Sự cố sai issuer trong multi-tenant
+### 16.4. Multi-Tenant Wrong-Issuer Incident
 
-Sau một bản thay đổi, RP tải metadata Tenant B nhưng login transaction vẫn được gắn Tenant A. Nếu RP chỉ kiểm tra hostname và chấp nhận token `iss=.../tenant-b`, một user ở Tenant B có thể bị **liên kết sai trust/account** với Tenant A.
+After a change, the RP fetches Tenant B's metadata while keeping the login transaction bound to Tenant A. If the RP checks only hostname and accepts a `iss=.../tenant-b` token, a Tenant B user could be **mis-bound across trust/accounts** into Tenant A.
 
-Kiểm soát bắt buộc:
+Mandatory controls:
 - Bind **tenant → issuer → metadata → key set**.
-- Từ chối metadata issuer không khớp.
-- Kiểm tra ID token `iss`, `aud`, chữ ký và request context.
-- Liên kết subject bằng **`(iss,sub)`**, không dùng email làm căn cứ duy nhất.
-- Ghi audit cấu hình, triển khai và sự kiện mismatch.
+- Reject mismatched metadata issuers.
+- Verify ID token `iss`, `aud`, signature, and request context.
+- Link subjects by **`(iss,sub)`**, never using email as sole basis.
+- Audit configurations, deployments, and mismatch events.
 
-### 16.5. Một event audit minh họa
+### 16.5. Illustrative Audit Event
 
 ~~~json
 {
@@ -716,70 +716,69 @@ Kiểm soát bắt buộc:
 }
 ~~~
 
-Đây là **schema minh họa**. Một sự kiện cấu hình discovery thành công không đồng nghĩa một login cụ thể đã thành công hoặc tài khoản có đủ quyền. Trong audit thực tế, nên tách **metadata verification** khỏi **authentication event** và **entitlement reconciliation**.
+This is an **illustrative schema**. A successful discovery config check does not mean a specific login succeeded or an account holds sufficient permissions. In real auditing, separate **metadata verification** from **authentication events** and **entitlement reconciliation**.
 
-## 17. Các sai lầm phổ biến và cách tránh
+## 17. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tự đoán issuer từ hostname/email. | Chọn sai OP/tenant, truy cập nhầm trust boundary. | Tenant registry và verified issuer. |
-| Fetch well-known ở URL tùy ý từ input client. | SSRF hoặc nhận metadata của bên không tin cậy. | Allowlist issuer, kiểm soát request và redirects. |
-| Nhầm OIDC path rule với RFC 8414. | 404 hoặc lấy metadata khác profile. | Tạo URI theo đúng đặc tả dùng và issuer path. |
-| Chỉ kiểm tra HTTPS, bỏ so khớp `issuer`. | Có thể chấp nhận metadata của provider/tenant khác. | Exact issuer validation. |
-| Dùng khóa JWKS của issuer khác vì cùng `kid`. | Chấp nhận hoặc từ chối token sai. | Ràng buộc JWKS theo issuer, kiểm tra alg/key. |
-| Chấp nhận bất kỳ `alg` token tự khai. | Nguy cơ algorithm confusion hoặc hạ chính sách. | Explicit allowlist, signature verification đúng profile. |
-| Gặp unknown `kid` liền bỏ validation. | Mở nguy cơ chấp nhận token giả. | Refresh JWKS an toàn, điều tra rotation. |
-| Coi `claims_supported` là quyền/claim luôn được cấp. | Mapping quyền sai hoặc lộ dữ liệu. | Phân biệt metadata, scope, consent, RBAC/ABAC. |
-| Coi WebFinger response là bằng chứng danh tính. | Liên kết account sai người hoặc trust issuer tùy ý. | Discovery có kiểm soát, identity proofing và mapping được xác minh. |
-| Ánh xạ account bằng email thay vì `(iss,sub)`. | Account takeover/mismatch khi đổi email hoặc issuer. | Trusted subject binding và audit. |
-| Coi discovery thành công là Leaver đã bị khóa. | Không phát hiện session/local token còn hiệu lực. | JML deprovisioning và readback target riêng. |
-| Coi OIDC metadata là công cụ tạo SCIM account. | User login nhưng app báo not provisioned. | Triển khai provisioning đúng và reconcile. |
-| Service account dùng ID token của người làm credential API. | Sai loại token, phá vỡ workload lifecycle. | OAuth/workload identity flow và permission riêng. |
+| Guessing issuer from hostname/email. | Picks wrong OP/tenant, crosses trust boundaries. | Tenant registry and verified issuers. |
+| Fetching well-known at arbitrary URL from client input. | SSRF or ingesting untrusted metadata. | Issuer allowlist; control requests and redirects. |
+| Confusing OIDC path rules with RFC 8414. | 404 or pulling wrong profile metadata. | Build URIs per active spec and issuer path. |
+| Checking HTTPS only, skipping `issuer` match. | Could accept another provider/tenant's metadata. | Exact `issuer` validation. |
+| Using another issuer's JWKS key on matching `kid`. | Accepts or rejects wrong tokens. | Scope JWKS per issuer; verify `alg`/key. |
+| Accepting any token-declared `alg`. | Algorithm confusion or policy downgrade risk. | Explicit allowlist; profile-compliant signature verification. |
+| Dropping validation on unknown `kid`. | Opens risk of accepting forged tokens. | Bounded JWKS refresh; investigate rotation. |
+| Treating `claims_supported` as always-granted claims/rights. | Mis-mapped permissions or data leaks. | Separate metadata, scopes, consent, and RBAC/ABAC. |
+| Treating WebFinger responses as identity proof. | Wrong-person linking or trusting arbitrary issuers. | Controlled discovery, identity proofing, and verified mapping. |
+| Mapping accounts by email instead of `(iss,sub)`. | Account takeover/mismatch when email or issuer changes. | Trusted subject binding and auditing. |
+| Treating successful discovery as Leaver locked. | Misses live sessions/local tokens. | Separate JML deprovisioning and target readback. |
+| Treating OIDC metadata as an SCIM account creator. | User logs in yet app says not provisioned. | Implement proper provisioning and reconcile. |
+| Service account using human ID token as API credential. | Wrong token type, breaks workload lifecycle. | OAuth/workload identity flow and dedicated permissions. |
 
-## 18. Checklist triển khai và câu hỏi thực hành
+## 18. Implementation Checklist and Practice Questions
 
-### 18.1. Checklist trước khi đưa một RP vào production
+### 18.1. Pre-Production Checklist for an RP
 
-- [ ] Issuer được chọn từ **nguồn cấu hình/tenant registry tin cậy**, không từ URL tùy ý.
-- [ ] URL `/.well-known/openid-configuration` được tạo theo **OIDC Discovery 1.0** và issuer path thực tế.
-- [ ] Metadata tải bằng HTTPS với giới hạn network/size/timeout; xử lý redirect an toàn.
-- [ ] `metadata.issuer` được so **chính xác** với issuer đã cho phép.
-- [ ] `authorization_endpoint`, `token_endpoint`, `jwks_uri` và các trường cần cho flow được kiểm tra.
-- [ ] `response_types_supported` có kiểu RP dùng; thuật toán nằm trong policy allowlist.
-- [ ] JWKS được tải/cached riêng theo issuer, hỗ trợ key rotation có kiểm soát.
-- [ ] RP kiểm chứng ID token: signature, issuer, audience, thời gian, nonce/azp khi áp dụng.
-- [ ] Authorization Code flow có state/PKCE và client registration/redirect URI phù hợp.
-- [ ] Không coi discovery, client registration, SCIM provisioning và RBAC/ABAC là một việc.
-- [ ] Liên kết application account với **`(iss,sub)`** hoặc mapping đã xác minh cùng ngữ nghĩa.
-- [ ] Hỗ trợ nhiều issuer/tenant không gây mix-up hoặc tin token sai tổ chức.
-- [ ] Có chính sách cache/last-known-good/outage không bỏ kiểm tra token.
-- [ ] Joiner tạo/liên kết account đúng lúc; Mover gỡ quyền cũ; Leaver chặn access paths cần thiết.
-- [ ] Audit có owner, issuer, phiên bản cấu hình/khóa, correlation và outcome; không log secret/full token.
-- [ ] Đã kiểm thử key rotation, mismatch issuer, invalid signature/audience, SCIM failure và Leaver session.
+- [ ] Issuer is selected from a **trusted configuration/tenant registry**, never an arbitrary URL.
+- [ ] `/.well-known/openid-configuration` URL is constructed per **OIDC Discovery 1.0** and actual issuer path.
+- [ ] Metadata is fetched via HTTPS with network/size/timeout limits and safe redirect handling.
+- [ ] `metadata.issuer` matches the allowed issuer **exactly**.
+- [ ] `authorization_endpoint`, `token_endpoint`, `jwks_uri`, and flow-required fields are verified.
+- [ ] `response_types_supported` includes the RP's type; algorithms fall within policy allowlist.
+- [ ] JWKS is fetched/cached per issuer, supporting controlled key rotation.
+- [ ] RP validates ID tokens: signature, issuer, audience, timing, `nonce`/`azp` when applicable.
+- [ ] Authorization Code flow uses `state`/PKCE and proper client registration/redirect URIs.
+- [ ] Discovery, client registration, SCIM provisioning, and RBAC/ABAC are not conflated.
+- [ ] Application accounts link via **`(iss,sub)`** or an equivalent verified mapping.
+- [ ] Multi-issuer/multi-tenant support prevents mix-ups or trusting cross-organization tokens.
+- [ ] Cache/last-known-good/outage policies never bypass token checks.
+- [ ] Joiner creates/links accounts on time; Mover removes old rights; Leaver closes required access paths.
+- [ ] Audit retains owner, issuer, config/key versions, correlation, and outcomes without logging secrets/full tokens.
+- [ ] Tested against key rotation, issuer mismatch, invalid signature/audience, SCIM failure, and Leaver sessions.
 
-### 18.2. Tình huống A — Well-known URL của issuer có path
+### 18.2. Scenario A — Well-Known URL of a Path-Based Issuer
 
-RP tin issuer `https://id.example.invalid/office`, nhưng operator cấu hình metadata URL `https://id.example.invalid/.well-known/openid-configuration/office`. Hãy xác định vì sao có thể sai với OIDC Discovery 1.0, viết lại địa chỉ đúng, phân biệt quy tắc RFC 8414 và mô tả cách xác minh `issuer` trong JSON.
+An RP trusts issuer `https://id.example.invalid/office`, yet an operator configures metadata URL `https://id.example.invalid/.well-known/openid-configuration/office`. Identify why this can break OIDC Discovery 1.0, write the correct address, distinguish RFC 8414 rules, and describe how to verify `issuer` inside the JSON.
 
-### 18.3. Tình huống B — Multi-tenant issuer mix-up
+### 18.3. Scenario B — Multi-Tenant Issuer Mix-Up
 
-Ứng dụng phục vụ Tenant A và B. Cả hai OP đều dùng hostname `login.example.invalid` nhưng issuer path khác nhau. Có được chấp nhận ID token của B cho login request thuộc A nếu chữ ký kiểm chứng được và email trùng không? Hãy mô tả các bất biến **issuer, audience, key set và `(iss,sub)`**.
+An application serves Tenants A and B. Both OPs share hostname `login.example.invalid` with different issuer paths. Should B's ID token be accepted for A's login request if its signature verifies and emails match? Describe the invariants for **issuer, audience, key set, and `(iss,sub)`**.
 
-### 18.4. Tình huống C — Key rotation gây lỗi đăng nhập
+### 18.4. Scenario C — Key Rotation Causes Login Failures
 
-IdP vừa chuyển sang `kid` mới. RP báo “unknown key ID”. Hãy trình bày quy trình kiểm tra JWKS, cache TTL, issuer, alg policy, retry có giới hạn và cách tránh DoS/không bỏ signature validation.
+The IdP just switched to a new `kid`. The RP reports “unknown key ID.” Outline the procedure to check JWKS, cache TTL, issuer, `alg` policy, bounded retries, and how to avoid DoS without disabling signature validation.
 
-### 18.5. Tình huống D — OIDC login thành công nhưng thiếu tài khoản ứng dụng
+### 18.5. Scenario D — OIDC Login Succeeds, Missing App Account
 
-Nhân viên Joiner hoàn tất MFA, RP xác minh ID token thành công, nhưng Finance Portal báo “user not found”. Vì sao sửa URL well-known không giải quyết được? Hãy xác định dữ liệu IAM identity, `(iss,sub)` mapping, SCIM task và quyền cần đọc lại.
+A Joiner completes MFA and the RP validates the ID token cleanly, yet Finance Portal reports “user not found.” Why won't editing the well-known URL fix this? Identify the IAM identity data, `(iss,sub)` mapping, SCIM tasks, and permissions to read back.
 
-### 18.6. Tình huống E — Leaver và token còn sống
+### 18.6. Scenario E — Leaver and Live Tokens
 
-IdP khóa account của nhân viên nghỉ việc, nhưng một API còn chấp nhận access token phát hành trước đó. Hãy phân biệt **OIDC discovery/JWKS** với **token authorization/enforcement**, xác định cách đánh giá session/token revocation và bằng chứng hoàn tất offboarding.
+The IdP locks a departing employee's account, yet an API still accepts a previously issued access token. Distinguish **OIDC discovery/JWKS** from **token authorization/enforcement**, and explain how to evaluate session/token revocation and offboarding completion evidence.
 
-### 18.7. Tình huống F — WebFinger từ email tự khai
+### 18.7. Scenario F — WebFinger from Self-Declared Email
 
-Một client nhận email `user@unknown.example.invalid`, tra WebFinger thấy một issuer chưa đăng ký và muốn tự động tin cậy provider đó. Phân tích rủi ro SSRF, issuer trust, account linking và thiết kế một policy chọn OP an toàn.
+A client receives `user@unknown.example.invalid`, queries WebFinger, discovers an unregistered issuer, and wants to trust that provider automatically. Analyze SSRF, issuer trust, and account linking risks, and design a safe OP selection policy.
 
-**Điểm cần ghi nhớ:** **OIDC discovery cho RP biết OP đã được chọn công bố cấu hình gì**, thông qua metadata `/.well-known/openid-configuration` và liên kết tới JWKS. Bảo mật đến từ **chọn issuer có thẩm quyền, kiểm tra chính xác metadata/ID token, ràng buộc issuer–key–client–subject, quản lý cache/rotation và từ chối cấu hình không đáng tin**. Trong vòng đời IAM, discovery phối hợp nhưng **không thay thế** identity proofing, SSO AuthN, SCIM account provisioning, RBAC/ABAC, rà soát và thu hồi quyền theo Joiner–Mover–Leaver.
-
+**Key Takeaway:** **OIDC discovery tells the RP what configuration a pre-selected OP advertises**, via `/.well-known/openid-configuration` metadata and links to JWKS. Security comes from **selecting authoritative issuers, validating metadata/ID tokens strictly, binding issuer–key–client–subject, managing caches/rotation, and rejecting untrusted configs**. In the IAM lifecycle, discovery coordinates with—yet **never replaces**—identity proofing, SSO AuthN, SCIM account provisioning, RBAC/ABAC, access reviews, and Joiner–Mover–Leaver revocation.

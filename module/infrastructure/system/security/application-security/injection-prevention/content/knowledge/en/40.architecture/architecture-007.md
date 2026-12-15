@@ -1,58 +1,58 @@
-# Isolate high-risk parser: cô lập trình phân tích dữ liệu nguy cơ cao
+# Isolate high-risk parsers: isolating dangerous data parsers
 
-## 1. “Isolate high-risk parser” giải quyết vấn đề gì?
+## 1. What problem does "Isolate high-risk parser" solve?
 
-**Isolate high-risk parser** là một nguyên tắc kiến trúc: khi ứng dụng phải diễn giải dữ liệu **không tin cậy, phức tạp hoặc có khả năng kích hoạt hành vi ngoài ý định**, hãy đưa việc phân tích đó vào **môi trường thực thi riêng, ít quyền và có ngân sách tài nguyên**, thay vì chạy trực tiếp trong tiến trình API hay service đang nắm dữ liệu, thông tin xác thực và kết nối sản xuất.
+**Isolate high-risk parser** is an architectural principle: when an application must interpret data that is **untrusted, complex, or capable of triggering unintended behavior**, move that parsing into a **separate, low-privilege execution environment with resource budgets**, instead of running it inside the API process or service holding production data, credentials, and network connections.
 
-Bài thuộc chương **Architecture** trong mô-đun **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Mô-đun xem xét injection khi dữ liệu không tin cậy bị hiểu thành lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng phòng vệ bằng parameterization, output encoding, kiểm thử và kiểm soát theo ngữ cảnh. **Cô lập parser** là một lớp *containment* quan trọng khi đầu vào đi vào XML, PDF, archive, media, office formats, serialization frameworks, template compilers hoặc những thư viện native có lịch sử lỗi memory safety.
+This lesson belongs to the **Architecture** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module examines injection when untrusted data is interpreted as commands, queries, or executable syntax: SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, along with defenses via parameterization, output encoding, testing, and context-aware controls. **Parser isolation** is a critical *containment* layer when inputs enter XML, PDF, archives, media, office formats, serialization frameworks, template compilers, or native libraries with a history of memory-safety bugs.
 
-Ví dụ: một service cho phép khách hàng upload PDF để lấy metadata. Nếu web API chạy PDF decoder native ngay trong cùng process với database credentials, network access và quyền đọc secrets, một parser bug có thể ảnh hưởng toàn bộ API. Thiết kế tốt hơn là API lưu dữ liệu **chưa tin cậy**, giao job cho worker không có credentials nhạy cảm, không có egress tùy ý, có quota CPU/memory và chỉ trả về **metadata được xác thực**.
+For example: a service lets customers upload PDFs to extract metadata. If the web API runs a native PDF decoder directly inside the same process holding database credentials, network access, and secret-reading privileges, a parser bug can compromise the entire API. A better design has the API store the **untrusted** data, dispatch a job to a worker lacking sensitive credentials and arbitrary egress, with CPU/memory quotas, and return only **validated metadata**.
 
-**Điều quan trọng:** sandbox không làm parser hết lỗi. Mục đích là **giảm khả năng bug của parser lan thành compromise** và giúp giới hạn tác động; vẫn cần cập nhật thư viện, hardening parser settings, validation, authorization và output handling.
+**Important:** a sandbox does not eliminate bugs in the parser. The goal is to **reduce the likelihood of a parser bug escalating into full compromise** and limit impact; you still need library updates, parser hardening settings, validation, authorization, and proper output handling.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao parser của PDF/XML/ZIP/media/template/deserialization có nguy cơ cao.
-2. Vẽ luồng **ingress → quarantine → queue → isolated worker → output validation → business service**.
-3. Chọn mức cô lập phù hợp: process, OS sandbox, container, microVM hoặc máy riêng.
-4. Thiết kế input/output contracts tránh shell injection, path traversal, SSRF và **confused deputy**.
-5. Đặt chính sách filesystem, network, identity, syscall, capabilities, memory, CPU và deadline.
-6. Xác định khác biệt giữa **parser hardening** và **runtime isolation**.
-7. Áp dụng mẫu Kubernetes Job và NetworkPolicy như một cấu hình phòng vệ **có điều kiện**.
-8. Tổ chức worker lifecycle, cancellation, retry/idempotency và cleanup.
-9. Kiểm thử với canary và dữ liệu giả để chứng minh **không có side effects ngoài policy**.
-10. Giám sát hiệu năng, lỗi, escape attempts, version drift và triển khai lại một cách có kiểm soát.
+1. Explain why parsers for PDF/XML/ZIP/media/templates/deserialization carry high risk.
+2. Trace the flow **ingress → quarantine → queue → isolated worker → output validation → business service**.
+3. Choose the appropriate isolation tier: process, OS sandbox, container, microVM, or dedicated host.
+4. Design input/output contracts preventing shell injection, path traversal, SSRF, and **confused deputy** flaws.
+5. Define filesystem, network, identity, syscall, capability, memory, CPU, and deadline policies.
+6. Distinguish **parser hardening** from **runtime isolation**.
+7. Apply Kubernetes Job and NetworkPolicy patterns as a **conditional** defensive configuration.
+8. Organize worker lifecycles, cancellation, retries/idempotency, and cleanup.
+9. Test with canaries and synthetic data to prove **zero out-of-policy side effects**.
+10. Monitor performance, failures, escape attempts, and version drift, and redeploy in a controlled manner.
 
-## 2. Vì sao parser là một điểm rủi ro đặc biệt?
+## 2. Why are parsers a special risk point?
 
-Một parser thường nhận bytes từ nguồn ngoài rồi diễn giải một **ngôn ngữ dữ liệu có grammar**, có thể bao gồm reference, recursion, compression, plugin hoặc runtime extensions. Ranh giới này khác xử lý text thuần túy.
+A parser typically receives external bytes and interprets a **data language with a grammar**, which may include references, recursion, compression, plugins, or runtime extensions. This boundary differs from handling plain text.
 
-| Parser/format | Ví dụ tính năng phức tạp | Rủi ro phải đánh giá |
+| Parser/format | Examples of complex features | Risks to assess |
 | --- | --- | --- |
-| XML/SOAP/SAML | DTD, entities, XInclude, XSLT, schema | XXE, SSRF, file read, DoS, signature ambiguity |
-| PDF | Objects, embedded streams, fonts, scripts, images | Memory corruption, resource DoS, outbound resources tùy renderer |
-| Archive ZIP/TAR | Nested files, symlinks, paths, compression | Zip Slip, decompression bomb, quota bypass |
-| Image/video/audio | Codecs, metadata, native decoder | RCE/memory safety, CPU/memory exhaustion |
+| XML/SOAP/SAML | DTDs, entities, XInclude, XSLT, schemas | XXE, SSRF, file reads, DoS, signature ambiguity |
+| PDF | Objects, embedded streams, fonts, scripts, images | Memory corruption, resource DoS, outbound fetches depending on renderer |
+| Archives ZIP/TAR | Nested files, symlinks, paths, compression | Zip Slip, decompression bombs, quota bypass |
+| Image/video/audio | Codecs, metadata, native decoders | RCE/memory safety, CPU/memory exhaustion |
 | Office-like documents | Embedded resources, macros, XML/ZIP | External links, parser bugs, unsafe conversions |
-| YAML/object serialization | Custom tags, constructors, gadget chains | Unsafe deserialization hoặc object construction |
-| Templates | Dynamic compilation, include, custom functions | SSTI, file/resource access |
-| Regex/expression engine | Complex expressions, recursive backtracking | ReDoS hoặc expression evaluation |
+| YAML/object serialization | Custom tags, constructors, gadget chains | Unsafe deserialization or object construction |
+| Templates | Dynamic compilation, includes, custom functions | SSTI, file/resource access |
+| Regex/expression engines | Complex expressions, recursive backtracking | ReDoS or expression evaluation |
 | Markdown/HTML/SVG | HTML parsing, links, URLs, plugins | XSS, external resource loads, sandbox escapes |
-| AI document ingestion | Embedded instructions và tool output | Prompt injection ở agent; cần tool boundary riêng |
+| AI document ingestion | Embedded instructions and tool outputs | Agent prompt injection; requires separate tool boundary |
 
-**Không phải mọi parser của những format trên đều dễ khai thác hoặc tự hỗ trợ mọi tính năng.** Threat model phụ thuộc thư viện, phiên bản, cấu hình, API được gọi và nội dung có thể được attacker điều khiển.
+**Not every parser for these formats is equally exploitable or enables all features by default.** The threat model depends on the library, version, configuration, invoked API, and attacker-controllable content.
 
-### Ba lớp lỗi khác nhau
+### Three distinct bug classes
 
-- **Parser implementation bug:** out-of-bounds, use-after-free, integer overflow hoặc panic.
-- **Parser feature abuse:** external entity resolution, schema fetch, include, template execution hoặc decompression.
-- **Application integration bug:** dùng filename làm path, dùng extracted text làm HTML source, dùng parser output để quyết định auth hoặc đưa user value vào shell/SQL.
+- **Parser implementation bug:** out-of-bounds, use-after-free, integer overflow, or panic.
+- **Parser feature abuse:** external entity resolution, schema fetching, includes, template execution, or decompression.
+- **Application integration bug:** using a filename as a path, placing extracted text into HTML source, driving auth decisions from parser output, or passing user values into shells/SQL.
 
-Cô lập process giúp giới hạn tác động của lớp thứ nhất và một phần lớp thứ hai. **Lớp thứ ba vẫn phải được sửa ở application boundary**.
+Process isolation bounds the impact of the first class and part of the second. **The third class must still be fixed at the application boundary.**
 
-## 3. Xác định tài sản và mức quyền cần bảo vệ
+## 3. Identifying assets and privileges to protect
 
 ```mermaid
 flowchart TD
@@ -70,122 +70,122 @@ flowchart TD
   E -.-> M["Deadline + process cleanup"]
 ```
 
-Cần liệt kê các tài sản **không được phép xuất hiện** trong worker:
+List the assets **forbidden from appearing** inside the worker:
 
-- DB credentials, production API keys và session signing secrets.
-- Cloud instance/service-account credentials.
-- Network route tới internal admin endpoints, metadata service hoặc private control plane.
-- Host filesystem, container runtime socket và deployment credentials.
-- Khả năng ghi vào source code, binaries, policy files hoặc shared tenant data.
-- Khả năng đọc dữ liệu của job/tenant khác.
-- Khả năng chạy không giới hạn CPU, memory, disk hoặc số tiến trình.
+- DB credentials, production API keys, and session signing secrets.
+- Cloud instance / service-account credentials.
+- Network routes to internal admin endpoints, metadata services, or private control planes.
+- Host filesystem, container runtime sockets, and deployment credentials.
+- Write access to source code, binaries, policy files, or shared tenant data.
+- Read access to other jobs' or tenants' data.
+- Unbounded CPU, memory, disk, or process counts.
 
-### Bảng ranh giới tin cậy
+### Trust boundary table
 
-| Boundary | Thứ qua boundary | Control cần có |
+| Boundary | What crosses the boundary | Control needed |
 | --- | --- | --- |
-| Client → ingress | Raw bytes và metadata | Auth, body size, rate limits, MIME policy |
+| Client → ingress | Raw bytes and metadata | Auth, body size, rate limits, MIME policy |
 | Ingress → quarantine | Opaque file/object | Quarantine ACL, immutable snapshot, checksum |
 | Queue → worker | Job descriptor | HMAC/service authentication, allowlisted fields, tenant scope |
-| Storage → worker | Một input được duyệt | Read-only scoped access hoặc staged file |
+| Storage → worker | One approved input | Read-only scoped access or staged file |
 | Worker → result receiver | Structured metadata | Schema/size limits, allowlist, no trust elevation |
 | Result → DB/UI | Typed values | Authorization, parameterization, context encoding |
-| Worker → OS/network | File/syscalls/egress | Least privilege, sandbox, resource quotas |
+| Worker → OS/network | Files/syscalls/egress | Least privilege, sandbox, resource quotas |
 
-**Worker output không tự trở thành trusted** chỉ vì nó đi ra từ một container ít quyền. Nó vẫn là **dữ liệu phát sinh từ input không tin cậy**, có thể bị nhiễm độc hoặc bị sai do parser bug.
+**Worker output does not become trusted** merely because it emerged from a low-privilege container. It remains **data derived from untrusted input**, potentially poisoned or malformed by a parser bug.
 
-## 4. “Cô lập” không giống “validate” và “sanitize”
+## 4. "Isolation" differs from "validation" and "sanitization"
 
-Ba khái niệm có mục tiêu khác nhau:
+Three concepts serve distinct purposes:
 
-| Biện pháp | Phòng vệ chính | Không tự giải quyết |
+| Measure | Primary defense | Does not solve on its own |
 | --- | --- | --- |
-| **Input validation** | Chặn shape/range/format sai hợp đồng | Lỗi memory-safety trong parser khi input hợp lệ |
-| **Parser hardening** | Tắt DTD/external entities/scripts/plugins, giới hạn grammar | Mọi lỗi runtime hoặc toàn bộ side effects của thư viện |
-| **Execution isolation** | Giới hạn process có thể đọc/ghi/truy cập và tiêu resource | Lỗi SQL/XSS/authorization downstream |
-| **Output validation** | Chỉ nhận result theo typed schema | Parser đã đọc file trái phép trước đó |
-| **Output encoding** | Giữ data không thành HTML/JS/CSS/URL source | Parser RCE hoặc SSRF |
-| **Parameterized SQL/argv** | Tách giá trị khỏi SQL/shell grammar | Parser DoS và memory corruption |
-| **Authorization** | Giới hạn user/tenant được truy cập | XML external entities hoặc PDF decoder bugs |
+| **Input validation** | Blocks off-contract shape/range/format | Memory-safety bugs in parsers on valid inputs |
+| **Parser hardening** | Disables DTDs/external entities/scripts/plugins, restricts grammar | All runtime bugs or library side effects |
+| **Execution isolation** | Limits what a process can read/write/reach and consume | Downstream SQL/XSS/authorization flaws |
+| **Output validation** | Accepts only schema-compliant typed results | Files already read illicitly by the parser |
+| **Output encoding** | Keeps data from turning into HTML/JS/CSS/URL source | Parser RCE or SSRF |
+| **Parameterized SQL/argv** | Separates values from SQL/shell grammar | Parser DoS and memory corruption |
+| **Authorization** | Limits which users/tenants may access | XML external entities or PDF decoder bugs |
 
-Ví dụ: chặn toàn bộ `<!DOCTYPE` bằng cấu hình XML parser có thể phòng XXE, nhưng việc parse một XML có hàng triệu elements vẫn có thể gây DoS nếu thiếu quota. Ngược lại, worker không có network không tự bảo vệ API nếu business service sau đó ghép extracted text vào SQL source.
+For instance, blocking `<!DOCTYPE` in XML parser settings prevents XXE, yet parsing an XML file with millions of elements still causes DoS without quotas. Conversely, a networkless worker does not protect the API if the business service later concatenates extracted text into SQL source.
 
-**Defense in depth** nghĩa là các lớp độc lập: một lớp bị bypass cũng không được phép mở toàn bộ quyền của service.
+**Defense in depth** means independent layers: bypassing one layer must not hand over all service privileges.
 
-## 5. Khi nào cần cô lập ở mức mạnh hơn?
+## 5. When is stronger isolation required?
 
-Không phải mọi parser yêu cầu VM riêng. Dùng **đánh giá rủi ro**:
+Not every parser warrants a dedicated VM. Use a **risk assessment**:
 
-| Tiêu chí | Mức nguy cơ tăng khi |
+| Criterion | Risk increases when |
 | --- | --- |
-| Nguồn dữ liệu | Public anonymous uploads, external feeds, tenant-controlled documents |
-| Parser implementation | Native library/codecs, complex recursive grammar, unsafe constructors |
-| Attack surface | DTD, XInclude, XSLT, macros, embedded files, external URLs |
-| Privilege hiện tại | Cùng process với DB/admin/secret-bearing service |
+| Data source | Public anonymous uploads, external feeds, tenant-controlled documents |
+| Parser implementation | Native libraries/codecs, complex recursive grammars, unsafe constructors |
+| Attack surface | DTDs, XInclude, XSLT, macros, embedded files, external URLs |
+| Current privilege | Co-located in-process with DB/admin/secret-bearing services |
 | Impact | Multi-tenant breach, RCE, persistent writes, high-volume DoS |
-| Update cadence | Parser/library cũ, bản vá chậm, plugin không kiểm soát |
+| Update cadence | Aging parser/library, slow patching, uncontrolled plugins |
 | Document complexity | Nested archives, huge files, many objects/pages, decompression |
-| Isolation hiện có | Không có sandbox, không có egress deny, root identity |
-| Exposure | Endpoint nhiều traffic hoặc có background retry |
-| Reliability | Parser crash làm API outage, khó giảm blast radius |
+| Existing isolation | No sandbox, open egress, root identity |
+| Exposure | High-traffic endpoints or background retries |
+| Reliability | Parser crashes cause API outages; blast radius hard to contain |
 
-### Heuristic lựa chọn
+### Selection heuristics
 
-- **Typed JSON với strict schema**, parser maintained, không plugins: thường đủ trong service khi có size/depth limits và validation.
-- **XML cần parse DTD/schema từ đối tác:** tối thiểu hardening + restricted resources; cân nhắc worker tùy trust và độ phức tạp.
-- **PDF/image/video/archives từ Internet:** thường nên đưa vào dedicated worker với quotas và network/filesystem restrictions.
-- **Parser native rủi ro cao, tenant không tin cậy hoặc nhiều secrets ở host:** cân nhắc **microVM/VM** hoặc separate node pool với boundary mạnh hơn container thông thường.
-- **Đa định dạng và yêu cầu độ tin cậy cao:** mỗi loại format hoặc nhóm parser độc lập để giảm attack surface và ngăn cross-format bugs.
+- **Typed JSON with strict schemas**, maintained parser, no plugins: usually fine in-service with size/depth limits and validation.
+- **XML needing partner DTD/schema parsing:** minimum hardening + restricted resources; consider a worker based on trust and complexity.
+- **PDF/image/video/archives from the Internet:** generally move to dedicated workers with quotas and network/filesystem restrictions.
+- **High-risk native parsers, untrusted tenants, or sensitive host secrets:** consider **microVMs/VMs** or dedicated node pools providing a stronger boundary than ordinary containers.
+- **Multi-format high-reliability needs:** isolate each format or parser group independently to shrink attack surface and stop cross-format bugs.
 
-Đây là **khung đánh giá**, không phải công thức mọi tổ chức phải dùng. Chọn controls theo threat model, năng lực vận hành và những bằng chứng test thực tế.
+This is an **evaluation framework**, not a rigid formula for every organization. Select controls matching your threat model, operational capacity, and real test evidence.
 
-## 6. So sánh mức cô lập: process, sandbox, container, microVM
+## 6. Comparing isolation levels: process, sandbox, container, microVM
 
-| Cấp độ | Tách biệt chính | Ưu điểm | Giới hạn |
+| Level | Primary separation | Pros | Limitations |
 | --- | --- | --- | --- |
-| Cùng process | Hàm/thư viện khác | Đơn giản, ít overhead | Parser RCE có quyền của service; crash chung |
-| Child process cùng user | Address space/process | Crash isolation, lifecycle riêng | Cùng filesystem, env, privileges và network nếu không hạn chế |
-| OS process sandbox | Syscalls, UID, namespaces/ACL, job controls | Giảm quyền và resource impact | Cấu hình phụ thuộc OS; còn shared kernel |
-| Container thông thường | Filesystem/process/network namespaces, cgroups | Deployment dễ, quotas và policies | Cùng kernel, mount/socket/capabilities sai có thể phá isolation |
-| Sandboxed runtime/container | Additional user-space kernel, syscall mediation | Thu hẹp attack surface so với container thường | Overhead, compatibility và policy vẫn quan trọng |
-| MicroVM/VM | Kernel boundary riêng | Cô lập mạnh hơn trước kernel exploit từ guest | Cost, startup, data transfer, patching phức tạp |
-| Dedicated host | Phần cứng/OS domain riêng | Blast radius độc lập | Cost cao; vẫn cần identity/network control |
+| In-process | Separate functions/libraries | Simple, low overhead | Parser RCE gets service privileges; shared crashes |
+| Child process (same user) | Address space / process | Crash isolation, separate lifecycle | Shares filesystem, env, privileges, and network unless restricted |
+| OS process sandbox | Syscalls, UID, namespaces/ACLs, job controls | Cuts privileges and resource impact | OS-dependent configuration; shared kernel |
+| Standard container | Filesystem/process/network namespaces, cgroups | Easy deployment, quotas, and policies | Shared kernel; bad mounts/sockets/capabilities break isolation |
+| Sandboxed runtime/container | Additional user-space kernel, syscall mediation | Narrows attack surface vs standard containers | Overhead, compatibility, and policy still matter |
+| MicroVM/VM | Separate kernel boundary | Stronger isolation against guest kernel exploits | Cost, startup, data transfer, patching complexity |
+| Dedicated host | Separate hardware/OS domain | Independent blast radius | High cost; still needs identity/network controls |
 
-**Container không phải ranh giới tuyệt đối với adversary có khả năng khai thác kernel**, và VM cũng không miễn nhiễm với lỗi hypervisor hoặc cấu hình network/credentials. Thực tế phải xem toàn bộ nền tảng, host, kernel, runtime class và đường lưu trữ.
+**A container is not an absolute boundary against an adversary capable of kernel exploitation**, and VMs are not immune to hypervisor bugs or bad network/credential setups. Evaluate the entire stack: host, kernel, runtime class, and storage paths.
 
-### Không đồng nhất “Docker” với “sandbox”
+### Do not equate "Docker" with "sandbox"
 
-Một container chạy `privileged`, mount `/var/run/docker.sock`, dùng host network hoặc có root/capabilities rộng có thể **ít cô lập hơn nhiều** so với hình dung. Ngay cả container non-root cũng cần kiểm tra kernel controls, seccomp, mounts và egress.
+A container running `privileged`, mounting `/var/run/docker.sock`, using host networking, or holding root/broad capabilities can provide **far less isolation** than assumed. Even non-root containers require checking kernel controls, seccomp, mounts, and egress.
 
-## 7. Kiến trúc xử lý job thay vì parse trong HTTP request
+## 7. Job-based architecture instead of parsing inside HTTP requests
 
-Luồng khuyến nghị cho tài liệu rủi ro cao:
+Recommended flow for high-risk documents:
 
-1. **Ingress:** xác thực/giới hạn rate và kích thước raw request trước khi nhận.
-2. **Quarantine:** lưu input bytes như blob bất biến, tên do server tạo, metadata không tin cậy được ghi riêng.
-3. **Job registry:** tạo ID opaque, tenant/owner, format policy, parser version, deadline và idempotency key.
-4. **Queue:** gửi *reference* và attributes đã được xác thực, không gửi raw command/script.
-5. **Isolated worker:** nhận đúng một job hoặc một tập job nhỏ, tạo scratch riêng, lấy input đúng scope.
-6. **Parser:** chạy với features nguy hiểm bị tắt và bộ giới hạn tài nguyên.
-7. **Result:** xuất **typed DTO nhỏ**, giới hạn bytes, không chứa raw exception/canary secrets.
-8. **Verifier:** kiểm tra schema/result invariants, policy version và ownership trước khi commit.
-9. **Cleanup:** xóa scratch, thu hồi permissions/tokens và terminate process/job.
-10. **Business/UI:** chỉ sử dụng DTO sau auth, parameterized queries và output-safe rendering.
+1. **Ingress:** authenticate and enforce rate/raw-size limits before accepting.
+2. **Quarantine:** store raw input bytes as an immutable blob with server-generated name; keep untrusted metadata separate.
+3. **Job registry:** create opaque ID, tenant/owner, format policy, parser version, deadline, and idempotency key.
+4. **Queue:** dispatch verified *references* and attributes, never raw commands/scripts.
+5. **Isolated worker:** handle one job or a small bounded set, create dedicated scratch space, fetch only scoped input.
+6. **Parser:** run with dangerous features disabled and resource limits active.
+7. **Result:** emit a **small typed DTO**, byte-capped, containing no raw exceptions or canary secrets.
+8. **Verifier:** validate schema/result invariants, policy version, and ownership before committing.
+9. **Cleanup:** wipe scratch, revoke temporary tokens, and terminate processes/jobs.
+10. **Business/UI:** consume DTO only after auth, parameterized queries, and output-safe rendering.
 
-### Vì sao cần queue?
+### Why use a queue?
 
-- Tách **latency và memory risk** khỏi API request threads.
-- Dễ đặt concurrency, quotas, retry/backoff, dead-letter và cancellation.
-- Tách parser image/version để rollout/rollback độc lập.
-- Có thể dùng ephemeral job/pod hoặc warm workers với isolation theo job.
+- Separates **latency and memory risk** from API request threads.
+- Simplifies concurrency caps, quotas, retry/backoff, dead-lettering, and cancellation.
+- Decouples parser images/versions for independent rollouts/rollbacks.
+- Enables ephemeral jobs/pods or warm workers with per-job isolation.
 
-### Nhưng queue không phải bảo mật tự thân
+### Yet queues are not security on their own
 
-Một queue message chứa arbitrary executable, raw filesystem path hoặc URL do caller chọn có thể trở thành **confused-deputy command**. Worker chỉ nên nhận loại operation và ID đã được server xác minh.
+A queue message carrying an arbitrary executable, raw filesystem path, or caller-chosen URL can become a **confused-deputy command**. Workers should receive only server-verified operation types and IDs.
 
-## 8. Hợp đồng job: dữ liệu nhỏ, kiểu chặt, quyền rõ
+## 8. Job contract: small data, strict types, explicit scope
 
-Ví dụ message nội bộ được tạo **sau authentication và authorization**:
+Example internal message created **after authentication and authorization**:
 
 ```json
 {
@@ -199,7 +199,7 @@ Ví dụ message nội bộ được tạo **sau authentication và authorizatio
 }
 ```
 
-Các IDs chỉ là dữ liệu giả. Một worker không nên nhận:
+IDs are synthetic data. A worker must never accept:
 
 ```json
 {
@@ -210,23 +210,23 @@ Các IDs chỉ là dữ liệu giả. Một worker không nên nhận:
 }
 ```
 
-### Các thuộc tính cần kiểm tra
+### Properties to verify
 
-- `operation` là **enum**, được map sang parser do server sở hữu.
-- `blobId`/`jobId` là opaque IDs, không phải path, URI hoặc executable.
-- `tenantId` phải đến từ trusted context/job registry, không tin một field tự khai của client.
-- `policyVersion` được registry quyết định; không cho caller yêu cầu tắt security flags.
-- `maxOutputBytes` và timeout **do worker policy enforce**; không tin con số trong message là nguồn quyền lực.
-- Job được ký hoặc xác thực qua queue ACL/service identity; chống replay/double commit theo hợp đồng.
-- Worker tra storage object bằng identity chỉ đọc đúng object được giao, tốt hơn là **trusted staging service** copy input vào một mount read-only/snapshot.
+- `operation` is an **enum** mapped to a server-owned parser.
+- `blobId`/`jobId` are opaque IDs, not paths, URIs, or executables.
+- `tenantId` comes from trusted context / job registry, never a client-asserted field.
+- `policyVersion` is chosen by the registry; callers cannot request disabling security flags.
+- `maxOutputBytes` and timeouts are **enforced by worker policy**; never treat numbers in messages as authoritative limits.
+- Jobs are signed or authenticated via queue ACL/service identity, with replay/double-commit protections per contract.
+- Workers fetch storage objects under an identity limited strictly to the assigned object—better yet, a **trusted staging service** copies input into a read-only mount/snapshot.
 
-### Rủi ro của môi trường đa tenant
+### Multi-tenant risks
 
-Worker dành riêng cho một tenant/job giảm khả năng leakage qua process memory/cache/temp. Nếu dùng warm pool đa tenant để tiết kiệm, cần reset state, cô lập scratch, credentials, logs và kiểm thử **không rò giữa hai jobs**.
+Dedicating workers per tenant/job cuts leakage risk across process memory, caches, and temp files. If using a multi-tenant warm pool for efficiency, reset state, isolate scratch, credentials, and logs, and test **zero leakage between sequential jobs**.
 
-## 9. Quarantine và file staging: đừng “parse nhẹ” trước sandbox
+## 9. Quarantine and file staging: don't "lightly parse" before the sandbox
 
-Một lỗi kiến trúc thường gặp:
+A common architectural bug:
 
 ```text
 API upload
@@ -234,41 +234,41 @@ API upload
   -> only then send file to sandbox
 ```
 
-Bước “kiểm tra sơ bộ” có thể **đã gọi chính parser rủi ro cao**. Khi đó sandbox đến quá muộn.
+That "preliminary check" may **already invoke the high-risk parser**, rendering the sandbox too late.
 
-### Nguyên tắc
+### Principles
 
-1. Ingress làm **bounded byte collection** và các kiểm tra ít phức tạp, không cần parse sâu.
-2. Lưu blob với key do server tạo; không dùng filename của client làm đường dẫn filesystem.
-3. Virus scan, file-type inspection và document conversion cũng phải được đánh giá **như parser** và có thể cần sandbox.
-4. MIME header/extension là **tín hiệu không đáng tin**, không dùng làm thẩm quyền chọn binary tùy ý.
-5. Tạo snapshot bất biến để worker không gặp TOCTOU giữa check và parse.
-6. Truyền input qua read-only mount, scoped object handle hoặc stdin có giới hạn.
-7. Mọi trường hợp archive extraction/decompression phải diễn ra **bên trong containment**, không ở tầng ingress.
-8. Không đặt input trong public web root hoặc thư mục được phép thực thi.
+1. Ingress performs **bounded byte collection** and low-complexity checks without deep parsing.
+2. Store blobs under server-generated keys; never use client filenames as filesystem paths.
+3. Virus scanners, file-type inspectors, and document converters must also be treated **as parsers** and may need sandboxing.
+4. MIME headers/extensions are **untrusted signals**, never authority to select arbitrary binaries.
+5. Create an immutable snapshot so the worker faces no TOCTOU between check and parse.
+6. Pass input via read-only mounts, scoped object handles, or bounded stdin.
+7. All archive extraction/decompression must happen **inside containment**, never at ingress.
+8. Never place inputs inside public web roots or executable directories.
 
-### Không xử lý path bằng string concat
+### Never handle paths via string concatenation
 
 ```python
-# KHÔNG NÊN:
+# AVOID:
 path = "/srv/uploads/" + client_filename
 ```
 
-Ngay cả `os.path.join` hoặc `path.resolve` cũng không tự bảo đảm quyền, không chống symlink race hoàn chỉnh. Opaque identifiers, safe open APIs, filesystem isolation và permissions mới là biện pháp nền tảng.
+Even `os.path.join` or `path.resolve` does not establish authorization or fully defeat symlink races. Opaque identifiers, safe open APIs, filesystem isolation, and permissions are foundational.
 
-## 10. Process isolation: mức cơ bản nhưng chưa phải sandbox
+## 10. Process isolation: baseline step, not a full sandbox
 
-Chạy parser trong process riêng giúp ngăn **crash và memory corruption trực tiếp trong process API**. Nhưng một child process thông thường có thể thừa hưởng:
+Running a parser in a separate process prevents **direct crashes and memory corruption inside the API process**. Yet an ordinary child process still inherits:
 
 - User/group permissions.
-- Environment variables chứa secrets.
+- Environment variables holding secrets.
 - Current working directory.
 - Network access.
 - File descriptors/handles.
-- Read/write access đến thư mục của application.
-- Giới hạn CPU/memory quá rộng.
+- Read/write access to application directories.
+- Generous CPU/memory limits.
 
-### Thiết kế process worker
+### Designing worker processes
 
 ```text
 API process (DB access, secrets)
@@ -287,47 +287,47 @@ API process (DB access, secrets)
           - no outbound network
 ```
 
-**`subprocess.run(shell=False)`, Node.js `execFile` hoặc Java `ProcessBuilder` chỉ giải quyết một phần ranh giới command/argv**. Chúng **không tự tạo sandbox**. Khi review, cần nhìn cả process launcher lẫn OS policy thực tế.
+**`subprocess.run(shell=False)`, Node.js `execFile`, or Java `ProcessBuilder` only address part of the command/argv boundary.** They **do not create a sandbox**. Reviews must inspect both the launcher and actual OS policies.
 
 ### OS-specific mechanisms
 
-- **Linux:** UID/GID, user/mount/network/PID namespaces, seccomp-BPF, capabilities drop, cgroups, LSM (AppArmor/SELinux), read-only mounts, `no_new_privs`.
-- **Windows:** restricted tokens, low integrity/AppContainer (khi phù hợp), Job Objects, ACL và network/firewall controls.
-- **macOS:** sandboxing/entitlements và profile mechanisms của nền tảng; không assume API portability.
+- **Linux:** UID/GID, user/mount/network/PID namespaces, seccomp-BPF, dropped capabilities, cgroups, LSMs (AppArmor/SELinux), read-only mounts, `no_new_privs`.
+- **Windows:** restricted tokens, low integrity/AppContainer (where fitting), Job Objects, ACLs, and network/firewall controls.
+- **macOS:** platform sandboxing/entitlements and profile mechanisms; do not assume API portability.
 
-Không tự triển khai security isolation bằng một tập lệnh shell ad hoc nếu nền tảng có cơ chế đã được quản lý. **Mỗi cơ chế phải được kiểm tra thực sự có hiệu lực**.
+Do not invent ad-hoc shell-script isolation if the platform provides managed primitives. **Every mechanism must be tested to verify it is actually enforced.**
 
-## 11. Container hardening: quyền, mounts, syscalls và kernel
+## 11. Container hardening: privileges, mounts, syscalls, and kernel
 
-Một profile tối thiểu cho parser container nên xem xét:
+A baseline profile for parser containers should consider:
 
-| Control | Mục tiêu |
+| Control | Goal |
 | --- | --- |
-| `runAsNonRoot` + UID cụ thể | Không chạy process dưới root |
-| `allowPrivilegeEscalation: false` | Giảm đường nâng quyền qua exec |
-| Drop capabilities | Không cấp Linux capabilities không cần |
-| `seccompProfile: RuntimeDefault` | Hạn chế syscalls theo runtime profile |
-| AppArmor/SELinux | Tăng filesystem/process policy nếu cluster hỗ trợ |
-| Read-only root filesystem | Không sửa runtime image, binaries/config |
-| Dedicated scratch volume | Chỉ cấp chỗ ghi có size quota |
-| Read-only input | Không sửa input gốc |
-| No hostPath/hostPID/hostNetwork | Không cấp tiếp xúc với host ngoài ý định |
-| No Docker/containerd socket | Không để worker điều khiển runtime |
-| No service-account token | Không truy cập Kubernetes API mặc định |
-| Default-deny network policy | Không tự gọi internal/Internet endpoints |
-| CPU/memory/PID quotas | Hạn chế DoS và fork/process storm |
-| Dedicated nodes/runtime class | Tăng boundary theo threat model |
-| Image digest pinning | Tránh image drift và supply-chain surprise |
+| `runAsNonRoot` + explicit UID | Never run process as root |
+| `allowPrivilegeEscalation: false` | Reduce privilege-escalation paths via exec |
+| Drop capabilities | Grant no unnecessary Linux capabilities |
+| `seccompProfile: RuntimeDefault` | Restrict syscalls via runtime profile |
+| AppArmor/SELinux | Tighten filesystem/process policies if cluster supports |
+| Read-only root filesystem | Prevent modifying runtime image, binaries, or configs |
+| Dedicated scratch volume | Provide size-quota'd writable area only |
+| Read-only input | Prevent modifying original input |
+| No hostPath/hostPID/hostNetwork | Avoid unintended host exposure |
+| No Docker/containerd socket | Prevent worker controlling the runtime |
+| No service-account token | Block default Kubernetes API access |
+| Default-deny network policy | Block arbitrary internal/Internet calls |
+| CPU/memory/PID quotas | Contain DoS and fork/process storms |
+| Dedicated nodes/runtime class | Strengthen boundary per threat model |
+| Image digest pinning | Prevent image drift and supply-chain surprises |
 
-**Một trường `securityContext` không bảo đảm tất cả controls trên đều đang áp dụng.** Ví dụ network isolation cần NetworkPolicy và CNI hỗ trợ; PID limits có thể đến từ node/runtime admission, không có một Pod field phổ dụng cho mọi cluster.
+**A `securityContext` field does not guarantee every control above is active.** For instance, network isolation requires NetworkPolicy and CNI support; PID limits may come from node/runtime admission rather than a universal Pod field.
 
-### Seccomp không phải “chặn mọi hành vi nguy hiểm”
+### Seccomp is not "block all dangerous behavior"
 
-RuntimeDefault là baseline có ích nhưng có thể cho phép nhiều syscalls phục vụ ứng dụng. Nếu parser đặc biệt nguy hiểm, cân nhắc profile được tạo/kiểm thử riêng; không copy ngẫu nhiên một profile rồi làm hỏng dependencies hoặc tưởng rằng bị chặn mọi file reads.
+`RuntimeDefault` is a helpful baseline yet permits many syscalls needed by typical apps. For particularly risky parsers, consider custom-tested profiles; never copy random profiles that break dependencies or lull teams into thinking all file reads are blocked.
 
-## 12. Kubernetes Job minh họa: worker có thời hạn và ít quyền
+## 12. Illustrative Kubernetes Job: short-lived, low-privilege worker
 
-Ví dụ này **chỉ minh họa security posture của worker**, không phải manifest đầy đủ hệ thống ingest. Input cần được gắn qua một flow staging trusted riêng; image reference, registry, storage và admission policies phải được cấu hình trong cluster thật.
+This example **illustrates only worker security posture**, not a complete ingestion manifest. Input must be mounted via a separate trusted staging flow; image references, registries, storage, and admission policies must match the real cluster.
 
 ```yaml
 apiVersion: batch/v1
@@ -381,21 +381,21 @@ spec:
             sizeLimit: "64Mi"
 ```
 
-### Diễn giải đúng giới hạn của manifest
+### Correctly interpreting manifest limitations
 
-- `/work/input.bin` **chưa được cung cấp** trong manifest; ví dụ này **không hoạt động end-to-end** nếu không có trusted staging/read-only input volume. Không nên sửa bằng cách mount toàn bộ bucket hoặc host filesystem.
-- `activeDeadlineSeconds` đặt hạn mức thời gian cho Job, không chứng minh CPU/memory hay process tree cleanup hoàn chỉnh.
-- `readOnlyRootFilesystem` và scratch volume giảm chỗ ghi; vẫn cần OS/runtime quotas và quyền mount chính xác.
-- `resources.limits` giới hạn CPU/memory/storage theo cluster behavior; không thay rate limit ở queue.
-- `image:...:1.2.3` là ví dụ; production nên pin bằng **immutable image digest**, dùng image đã ký/scanned và policy chặn tag drift.
-- Không có `hostPath`, `privileged`, host network hoặc projected secrets; điều đó phải được duy trì khi cấu hình thực.
-- Không có NetworkPolicy trong manifest này; egress cần chặn **độc lập**.
-- Container vẫn chia sẻ kernel với node trừ khi runtime tạo boundary mạnh hơn.
-- Những field Job/Kubernetes phụ thuộc version/feature support; cần xác minh admission và runtime behavior.
+- `/work/input.bin` **is not yet mounted** in this manifest; the example **cannot run end-to-end** without a separate trusted staging / read-only input volume. Never "fix" this by mounting the entire bucket or host filesystem.
+- `activeDeadlineSeconds` sets a Job time cap, without guaranteeing complete CPU/memory or process-tree cleanup on its own.
+- `readOnlyRootFilesystem` and a scratch volume reduce writable areas; OS/runtime quotas and exact mount permissions remain necessary.
+- `resources.limits` constrain CPU/memory/storage per cluster behavior; they do not replace queue rate limits.
+- `image:...:1.2.3` is illustrative; production should pin an **immutable image digest**, use signed/scanned images, and block tag drift by policy.
+- No `hostPath`, `privileged`, host networking, or projected secrets appear here; maintain that posture in real configurations.
+- No `NetworkPolicy` is included in this manifest; egress must be blocked **independently**.
+- The container still shares a kernel with the node unless a stronger runtime class creates a deeper boundary.
+- Specific Job/Kubernetes fields depend on version/feature support; verify admission and runtime behavior.
 
-## 13. NetworkPolicy: default deny cho parser workers
+## 13. NetworkPolicy: default deny for parser workers
 
-Trên Kubernetes với CNI có hỗ trợ NetworkPolicy, một policy không có ingress/egress rules sẽ chặn traffic được policy áp dụng theo semantics của plugin:
+On Kubernetes with a CNI supporting `NetworkPolicy`, a policy with empty ingress/egress rules blocks traffic governed by the policy according to plugin semantics:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -411,43 +411,43 @@ spec:
     - Egress
 ```
 
-### Những điều không được suy diễn
+### What not to infer
 
-1. NetworkPolicy là **namespaced**; phải tạo nó trong đúng namespace của worker pods.
-2. CNI/plugin phải thực sự thực thi NetworkPolicy. Một file YAML tồn tại **không bảo đảm** egress bị chặn.
-3. Default deny Egress có thể chặn DNS, object storage và queue connections; vì vậy **staging bằng mount hoặc qua sidecar/broker trusted** cần được thiết kế rõ.
-4. **Không cho egress mọi nơi để sửa lỗi job**; thay bằng một data transfer mechanism được duyệt, allowlist endpoints/ports đúng nhu cầu.
-5. Không rely duy nhất vào NetworkPolicy để chặn metadata/host network trong mọi loại CNI và host setup. Kiểm tra IMDS và host routing thực.
-6. Sidecars/init containers có thể chia sẻ pod network và ảnh hưởng threat model.
-7. Nếu policy cần ingress/egress tối thiểu, test chính xác từng luồng sau khi triển khai; NetworkPolicy không phải firewall đầy đủ cho mọi cluster.
-8. Với threat model mạnh, thêm **node-level firewall/egress gateway, isolated runtime và service identity constraints**.
+1. `NetworkPolicy` is **namespaced**; create it in the exact namespace of the worker pods.
+2. The CNI/plugin must actually enforce `NetworkPolicy`. A YAML file existing **does not guarantee** egress is blocked.
+3. Default-deny Egress can block DNS, object storage, and queue connections; design **staging via mounts or a trusted sidecar/broker** explicitly.
+4. **Never open egress everywhere to fix job errors**; instead use an approved data transfer mechanism or allowlist strictly needed endpoints/ports.
+5. Never rely solely on `NetworkPolicy` to block metadata/host networks across every CNI and host layout. Test IMDS and real host routing.
+6. Sidecars/init containers can share the pod network and affect the threat model.
+7. If minimal ingress/egress rules are required, test each flow accurately after deployment; `NetworkPolicy` is not a complete firewall for every cluster.
+8. Under strong threat models, add **node-level firewalls/egress gateways, isolated runtimes, and service identity constraints**.
 
-### Test network quan trọng
+### Critical network test
 
-Worker phải không thể kết nối mock endpoint ngoài allowlist **trong môi trường cô lập được phép**. Test không cần gọi metadata service hoặc hệ thống nội bộ thật.
+The worker must fail to reach a mock off-allowlist endpoint **inside an authorized isolated environment**. Tests need not call live metadata services or real internal systems.
 
-## 14. Không phát credentials và quyền mạng cho parser
+## 14. Do not hand credentials or network access to parsers
 
-Một nguyên tắc thường bị vi phạm: “worker chỉ có quyền đọc object storage” nhưng identity đọc được **toàn bộ bucket hoặc tất cả tenants**.
+A frequently violated rule: "the worker only has read access to object storage", yet its identity can read the **entire bucket or every tenant**.
 
-### Mẫu phù hợp
+### Proper pattern
 
-- Trusted ingress/staging service lấy input object theo job registry và tenant authorization.
-- Worker nhận một read-only snapshot hoặc scoped object handle đúng job.
-- Không cung cấp long-lived cloud credentials cho worker.
-- Nếu phải dùng short-lived access token, scope chỉ đúng object/operation, có expiry rất ngắn; đánh giá khả năng token xuất hiện trong argv/env/log.
-- Worker không được query DB, gọi metadata service, hoặc gọi webhook tùy ý.
-- Result receiver xác minh job state và policy version trước khi commit output.
-- Không cho raw XML/XSLT/PDF/HTML quyết định URL cần tải.
-- Nếu use case thực sự đòi external assets, **trusted fetching proxy** áp scheme/host/IP/redirect/content limits rồi cung cấp bytes như input mới.
+- A trusted ingress/staging service fetches the input object per job registry and tenant authorization.
+- The worker receives a read-only snapshot or job-scoped object handle.
+- Never supply long-lived cloud credentials to workers.
+- If a short-lived access token is unavoidable, scope it strictly to the single object/operation with a very short TTL; check whether the token can appear in argv/env/logs.
+- Workers cannot query DBs, call metadata services, or call arbitrary webhooks.
+- The result receiver verifies job state and policy version before committing output.
+- Never let raw XML/XSLT/PDF/HTML decide URLs to fetch.
+- If a use case genuinely requires external assets, a **trusted fetching proxy** enforces scheme/host/IP/redirect/content limits and supplies the bytes as new input.
 
-### Không nhầm network deny với SSRF prevention hoàn chỉnh
+### Do not confuse network deny with complete SSRF prevention
 
-Ngay cả khi worker không có network, nội dung đầu ra chứa một URL có thể được **trusted service downstream fetch lại**. Vì vậy mọi bước fetch URL cần policy riêng. Parser có thể không tạo SSRF ngay lúc parse nhưng kết quả chưa validate làm service khác trở thành confused deputy.
+Even if the worker lacks network access, output content containing a URL can still be **fetched downstream by a trusted service**. Every URL-fetching step needs its own policy. The parser may not trigger SSRF during parsing yet still turn an unvalidating downstream service into a confused deputy.
 
-## 15. Filesystem và archive extraction: tránh Zip Slip/TOCTOU
+## 15. Filesystems and archive extraction: preventing Zip Slip / TOCTOU
 
-Một archive parser có thể chứa entries:
+An archive parser may encounter entries like:
 
 ```text
 report.txt
@@ -457,91 +457,91 @@ folder/link -> ../../../private
 nested/large-archive.zip
 ```
 
-Các tên chỉ là **fixtures minh họa**, không dùng để ghi file ngoài sandbox thật. Một extractor không được phép dùng entry name như absolute/relative path tự do.
+These names are **illustrative fixtures**, never meant to write files outside a real sandbox. An extractor must never use entry names as unconstrained absolute/relative paths.
 
-### Quy trình giải nén an toàn
+### Safe extraction workflow
 
-1. Tạo private destination directory trong isolated scratch, có permissions tối thiểu.
-2. Giới hạn compressed bytes, total expanded bytes, count entries, nested depth và processing time.
-3. Từ chối absolute paths, traversal, drive letters/UNC prefixes theo OS policy.
-4. Kiểm tra loại entry: symlink, hardlink, device node, FIFO và unusual metadata.
-5. Tránh ghi qua symlinks đã tồn tại hoặc symlink được archive tạo trước đó.
-6. Ưu tiên API hỗ trợ **directory handles/openat-style safe extraction** khi có.
-7. Không tin string-prefix containment checks như `path.startsWith(base)`.
-8. Chỉ ghi trong scratch quota; không mount tenant/shared directories với quyền write.
-9. Không chạy script/executable được giải nén; không duyệt nested archive không giới hạn.
-10. Nếu cần xuất files, chỉ promote các artifacts đã kiểm tra theo policy, không copy nguyên cấu trúc bên trong archive ra root storage.
+1. Create a private destination directory inside isolated scratch with minimal permissions.
+2. Cap compressed bytes, total expanded bytes, entry count, nested depth, and processing time.
+3. Reject absolute paths, traversal, and drive letters/UNC prefixes per OS policy.
+4. Inspect entry types: symlinks, hardlinks, device nodes, FIFOs, and unusual metadata.
+5. Avoid writing through existing symlinks or symlinks created earlier by the archive.
+6. Prefer APIs supporting **directory handles / `openat`-style safe extraction** where available.
+7. Never rely on string-prefix containment checks like `path.startsWith(base)`.
+8. Write only within scratch quotas; never mount tenant/shared directories writable.
+9. Never execute extracted scripts/binaries; never traverse nested archives unboundedly.
+10. To export files, promote only policy-checked artifacts rather than copying internal archive layouts straight into root storage.
 
-### Tại sao canonicalization chưa đủ?
+### Why canonicalization alone is insufficient
 
-Giữa thời điểm kiểm tra path và lúc mở file, một symlink có thể bị thay đổi (**TOCTOU**). Safe open APIs, filesystem permissions, mount isolation và policy không cho tạo symlink giúp giảm rủi ro; một phép `realpath` đơn lẻ không bảo đảm hoàn toàn trước races.
+Between checking a path and opening the file, a symlink can be swapped (**TOCTOU**). Safe open APIs, filesystem permissions, mount isolation, and disallowing symlink creation reduce the risk; a lone `realpath` call cannot guarantee safety against races.
 
-**Isolation hạn chế hậu quả nếu extractor có bug**, nhưng extractor vẫn phải dùng validation và safe filesystem APIs để tránh xuất kết quả sai hoặc làm hỏng dữ liệu trong sandbox.
+**Isolation limits damage if the extractor has bugs**, yet the extractor must still use validation and safe filesystem APIs to prevent corrupting outputs or sandbox data.
 
-## 16. XML, XSLT, PDF và external resource loading
+## 16. XML, XSLT, PDF, and external resource loading
 
-Cô lập network/file giúp giảm tác động, nhưng **không thay việc vô hiệu hóa những tính năng parser không cần thiết**.
+Network/file isolation limits impact, yet **does not replace disabling unnecessary parser features**.
 
 ### XML
 
-- Từ chối `DOCTYPE` nếu business không dùng DTD.
-- Tắt external general/parameter entities và external DTD access.
-- Tắt XInclude nếu không cần.
-- Giới hạn XSD `include`/`import` và XSLT `document()`/external stylesheet references.
-- Kiểm tra JAXP DOM/SAX/StAX, Python lxml/defusedxml, .NET XmlReader, PHP/libxml và những wrappers/frameworks thực tế.
-- Giới hạn depth, entity expansion, nodes, total bytes, CPU và parser time.
+- Reject `DOCTYPE` if the business does not use DTDs.
+- Disable external general/parameter entities and external DTD access.
+- Disable XInclude when unneeded.
+- Restrict XSD `include`/`import` and XSLT `document()` / external stylesheet references.
+- Verify JAXP DOM/SAX/StAX, Python `lxml`/`defusedxml`, .NET `XmlReader`, PHP/libxml, and actual wrappers/frameworks.
+- Cap depth, entity expansion, node count, total bytes, CPU, and parse time.
 
 ### PDF/media
 
-- Dùng parser/decoder maintained, pin version và review advisories.
-- Không bật scripting, plugins hoặc document-level network fetching nếu use case không cần.
-- Decode/render trong worker không có secrets hay filesystem truy cập tự do.
-- Không tự động mở embedded URL, macro, attachment hoặc secondary format.
-- Xác minh tools/subprocesses được gọi bởi decoder cũng thừa hưởng sandbox policy.
-- Tách conversion output thành artifacts được validate trước khi dùng ở hệ thống khác.
+- Use maintained parsers/decoders, pin versions, and track advisories.
+- Disable scripting, plugins, and document-level network fetching unless required.
+- Decode/render inside workers lacking secrets and broad filesystem access.
+- Never auto-open embedded URLs, macros, attachments, or secondary formats.
+- Verify child tools/subprocesses spawned by decoders inherit the sandbox policy.
+- Separate conversion outputs into validated artifacts before other systems consume them.
 
-### Case: XML từ một upload
+### Case: XML from an upload
 
 ```text
-File XML chứa external resource reference
-  -> parser hardening chặn tính năng
-  -> OS/network deny chặn truy cập nếu parser bị lỗi cấu hình
-  -> monitoring ghi attempted access theo reason code
-  -> job fail theo contract, không lộ local path/bytes
+XML file containing an external resource reference
+  -> parser hardening blocks the feature
+  -> OS/network deny blocks access if the parser is misconfigured
+  -> monitoring logs attempted access by reason code
+  -> job fails per contract without leaking local paths/bytes
 ```
 
-**Không chỉ chặn egress rồi chấp nhận mọi XXE input.** Một external entity có thể nhắm file cục bộ, và việc decoder đã đọc bytes trước khi network policy can thiệp có thể làm kết quả hoặc log bị nhiễm thông tin nhạy cảm.
+**Do not simply block egress and accept all XXE inputs.** An external entity can target local files, and a decoder reading bytes before network policy intervenes can taint results or logs with sensitive information.
 
-## 17. Deserialization và template engines phải tách khỏi quyền ứng dụng
+## 17. Deserialization and template engines must stay separate from app privileges
 
-Một số “parser” thực chất **tạo object runtime** hoặc **biên dịch source**. Các đường này thường có attack surface lớn hơn JSON/XML data parsing.
+Some "parsers" actually **instantiate runtime objects** or **compile source**. These paths typically carry far larger attack surfaces than JSON/XML data parsing.
 
 ### Unsafe deserialization
 
 ```python
-# KHÔNG NÊN cho dữ liệu không tin cậy:
+# AVOID for untrusted data:
 import pickle
 object_from_user = pickle.loads(user_bytes)
 ```
 
-Chạy `pickle.loads` trong container hạn chế quyền **không biến nó thành safe data API**. Tốt hơn là **không deserialise untrusted bytes bằng cơ chế có khả năng thực thi code**. Dùng format dữ liệu với schema typed, hạn chế constructors/classes, giới hạn depth/size và không gọi methods/extension hooks tùy ý.
+Running `pickle.loads` inside a low-privilege container **does not turn it into a safe data API**. Better yet, **never deserialize untrusted bytes with code-execution-capable mechanisms**. Use typed-schema data formats, restrict constructors/classes, cap depth/size, and avoid invoking arbitrary methods/extension hooks.
 
 ### Template compilation
 
 ```python
-# KHÔNG NÊN: biến user text thành template source:
+# AVOID: turning user text into template source:
 template = engine.from_string(untrusted_content)
 ```
 
-Nếu user chỉ nhập một lời nhắn, bind lời nhắn vào **trusted template**. Sandbox cho template compiler chỉ là lớp bổ sung khi sản phẩm thật sự cho phép **untrusted templates** như một tính năng; cần threat model nghiêm ngặt, runtime restrictions và không dựa vào “template sandbox mode” như bằng chứng duy nhất.
+If the user is only entering a message, bind it into a **trusted template**. A template compiler sandbox is only an extra layer when the product genuinely offers **untrusted templates** as a feature; it demands a strict threat model, runtime constraints, and never relying on "template sandbox mode" as sole proof of safety.
 
 ### Stored serialized data
 
-“Lấy từ database” không chứng minh dữ liệu đáng tin. Nếu object từng do tenant hoặc third party lưu vào DB, đường read → deserialize vẫn là **untrusted input → risky parser**.
+"Loaded from the database" does not prove data is trusted. If an object was originally saved by a tenant or third party, the read → deserialize path remains **untrusted input → risky parser**.
 
-## 18. Hợp đồng output: chỉ dữ liệu nhỏ, typed và không có thẩm quyền
+## 18. Output contract: small, typed, authority-free data
 
-Một worker parse PDF có thể trả:
+A PDF-parsing worker can return:
 
 ```json
 {
@@ -550,12 +550,12 @@ Một worker parse PDF có thể trả:
   "format": "pdf",
   "metadata": {
     "pageCount": 3,
-    "title": "Hóa đơn thử nghiệm"
+    "title": "Test Invoice"
   }
 }
 ```
 
-Không nên cho worker trả:
+Never let a worker return:
 
 ```json
 {
@@ -566,26 +566,26 @@ Không nên cho worker trả:
 }
 ```
 
-### Lý do
+### Rationale
 
-Dù parser đã bị giới hạn quyền, **trusted service có thể trở thành confused deputy** nếu nó đọc output và thực hiện những hành động worker yêu cầu. Ví dụ: parser trích ra URL, application tự fetch URL bằng credentials của API. Khi ấy network isolation ở worker đã bị **bypass ở chặng sau**.
+Even when the parser has narrow privileges, **a trusted service becomes a confused deputy** if it reads worker output and carries out actions the worker dictates. For example: the parser extracts a URL, and the application fetches it using API credentials—**bypassing the worker's network isolation at the next hop**.
 
-### Các kiểm soát ở receiver
+### Controls at the receiver
 
-1. Giới hạn **tổng output bytes** trước khi parse JSON.
-2. Validate result schema/required/allowed fields.
-3. Giới hạn độ dài chuỗi, số records, numeric ranges và nesting.
-4. Gắn result với **jobId/tenant/version từ trusted registry**, không tin ID trả ra để tự quyết định quyền.
-5. Chỉ map data sang business DTOs; không cho output chọn executable, SQL, destination URL/path hoặc auth roles.
-6. Nếu trích links/images/file entries, đánh dấu chúng là **untrusted** và kiểm soát ở bước sử dụng.
-7. Không đưa title/comment/extracted text vào `innerHTML` hoặc template source.
-8. Không persist raw stack traces, file paths hoặc environment details từ worker.
-9. Chỉ promote outputs bằng **atomic, authorized commit**, đảm bảo retry không ghi trùng hoặc cross-tenant.
-10. Nếu output invalid, reject/quarantine và ghi reason code, không “cố parse cho được”.
+1. Cap **total output bytes** prior to JSON parsing.
+2. Validate result schema, required fields, and allowed fields.
+3. Cap string lengths, record counts, numeric ranges, and nesting.
+4. Bind results to **`jobId`/tenant/version from the trusted registry**; never trust output-supplied IDs to decide permissions.
+5. Map data strictly to business DTOs; never let output select executables, SQL, destination URLs/paths, or auth roles.
+6. If links/images/file entries are extracted, mark them **untrusted** and enforce policy before use.
+7. Never pass extracted titles/comments/text into `innerHTML` or template source.
+8. Never persist raw stack traces, file paths, or environment details from workers.
+9. Promote outputs only via **atomic, authorized commits**, ensuring retries neither duplicate nor cross tenants.
+10. On invalid output, reject/quarantine and record reason codes rather than "parsing best-effort".
 
-**Output schema validation là yêu cầu của bên nhận, không phải tự khai của worker.** Một worker bị compromise không được phép chỉ viết chữ `validated:true` để qua hàng rào.
+**Output schema validation is a receiver requirement, never a self-declaration by the worker.** A compromised worker must not pass a gate merely by emitting `validated:true`.
 
-## 19. JSON Schema minh họa cho parser result
+## 19. Illustrative JSON Schema for parser results
 
 ```json
 {
@@ -621,20 +621,20 @@ Dù parser đã bị giới hạn quyền, **trusted service có thể trở th�
 }
 ```
 
-### Cần làm thêm ngoài JSON Schema
+### Needed beyond JSON Schema
 
-- Validator draft/version và `format` semantics phải được cấu hình đúng.
-- JSON Schema không tự chặn resource/CPU exhaustion của một parser nhận raw payload; đặt quotas **trước parse JSON**.
-- `jobId` syntactically valid không có nghĩa nó thuộc tenant hiện tại; đối chiếu với trusted job registry.
-- Title có thể chứa `<`, quotes hoặc text trông giống SQL; nó vẫn có thể là **dữ liệu hợp lệ**. Khi render HTML, dùng text node hoặc context-aware encoding; khi query DB, dùng parameter binding.
-- JSON number precision phải được xử lý theo runtime/driver, không tự tin vào integer type trong mọi ngôn ngữ.
-- Không tạo một rule “cấm mọi ký tự nguy hiểm” khiến parser metadata thật bị mất dữ liệu.
+- Configure validator draft/version and `format` semantics properly.
+- JSON Schema does not prevent resource/CPU exhaustion when parsing raw payloads; enforce quotas **before JSON parsing**.
+- A syntactically valid `jobId` does not prove it belongs to the current tenant; reconcile against the trusted job registry.
+- `title` may contain `<`, quotes, or SQL-like text and still be **valid data**. Use text nodes or context-aware encoding for HTML, and parameter binding for DB queries.
+- Handle JSON number precision per runtime/driver rather than assuming integer semantics across languages.
+- Do not write a "ban all dangerous characters" rule that corrupts real metadata.
 
-**Hợp đồng schema ở đây chỉ minh họa cấu trúc của một operation**, không phải schema chung cho mọi parser.
+**This schema contract illustrates the structure of one operation**, not a universal schema for all parsers.
 
-## 20. Node.js: tạo job từ resource đã xác thực quyền
+## 20. Node.js: creating jobs from permission-verified resources
 
-Một application-level adapter nên map operation từ **server-owned registry** thay vì nhận executable/flags của caller:
+An application-level adapter should resolve operations from a **server-owned registry** instead of accepting caller executables/flags:
 
 ```js
 // job-contract.js
@@ -664,9 +664,9 @@ export function createParserJob({
   authorizedBlob,
   operation,
 }) {
-  // Đầu vào trusted của service layer:
-  // tenant đến từ auth context, authorizedBlob từ DB lookup
-  // đã kiểm tra principal/tenant, không phải req.body.
+  // Trusted service-layer inputs:
+  // tenant from auth context, authorizedBlob from DB lookup
+  // that already checked principal/tenant, never from req.body.
   if (typeof authenticatedTenantId !== "string" ||
       authenticatedTenantId.length === 0 ||
       !authorizedBlob ||
@@ -693,19 +693,19 @@ export function createParserJob({
 }
 ```
 
-### Những bất biến
+### Invariants
 
-- Parser được chọn từ `OPERATIONS` do code quản lý; **không có trường executable hoặc command string từ request**.
-- `authorizedBlob` được lấy từ một **authorization lookup**; helper không tự thực hiện database access nên caller phải bảo đảm hợp đồng này.
-- Regex dùng `exec` rồi so `match[0]` để đảm bảo full-string match, tránh các ngữ nghĩa neo cuối chuỗi dễ bỏ sót newline.
-- `blobId` chỉ là opaque reference; không được map thẳng thành raw filesystem path theo concatenation.
-- `jobId` được tạo bởi server; operation, tenant và blob phải được ghi cùng một bản ghi job trusted, không chỉ publish vào queue.
-- `maxOutputBytes` là policy-derived nhưng **receiver và worker phải enforce độc lập**, không chỉ đọc message.
+- The parser is selected from code-managed `OPERATIONS`; **no executable or command string field comes from the request**.
+- `authorizedBlob` comes from an **authorization lookup**; this helper performs no database access itself, so callers must honor the contract.
+- Regex uses `exec` and compares `match[0]` to ensure a full-string match without end-of-string anchor quirks allowing trailing newlines.
+- `blobId` is strictly an opaque reference; never map it straight to a raw filesystem path via concatenation.
+- `jobId` is server-generated; operation, tenant, and blob must be persisted in a trusted job record rather than only published to a queue.
+- `maxOutputBytes` is policy-derived, yet **both receiver and worker must enforce it independently** rather than trusting message numbers.
 
-### Sai cách
+### Wrong approach
 
 ```js
-// KHÔNG NÊN:
+// AVOID:
 queue.publish({
   executable: req.body.executable,
   args: req.body.args,
@@ -714,11 +714,11 @@ queue.publish({
 });
 ```
 
-Việc đưa object này qua queue và chạy trong container vẫn cho caller kiểm soát những hành vi không thuộc chức năng parser.
+Passing this object through a queue and running it inside a container still lets callers drive non-parser behavior.
 
-## 21. Node.js: chạy binary parser cố định bên trong isolated worker
+## 21. Node.js: running a fixed binary parser inside an isolated worker
 
-Nếu parser worker cần gọi một tool native, có thể dùng process API **không chạy shell** và giới hạn output. Ví dụ này chạy **bên trong sandbox/container đã thiết lập**; không tạo sandbox chỉ bằng `execFile`.
+If a parser worker invokes a native tool, use a **shell-free** process API and bound output. This example runs **inside an already-established sandbox/container**; `execFile` alone does not create a sandbox.
 
 ```js
 // worker-runner.js
@@ -756,8 +756,8 @@ export function validateMetadata(raw) {
 }
 
 export async function parseStagedPdf() {
-  // /work/input.bin chỉ xuất hiện khi trusted staging
-  // đã cung cấp đúng một read-only input trong sandbox.
+  // /work/input.bin exists only when trusted staging
+  // has mounted a single read-only input inside the sandbox.
   const { stdout } = await execFileAsync(
     PARSER_BIN,
     ["--input", INPUT_FILE, "--format", "json"],
@@ -778,23 +778,23 @@ export async function parseStagedPdf() {
 }
 ```
 
-### Giới hạn của ví dụ
+### Example limitations
 
-- `pdf-metadata` là **binary minh họa**, không phải tool đã được cung cấp hoặc tên lệnh chuẩn. Option grammar phải được xác nhận trên executable thực.
-- Tool phải được cài từ image trusted và được kiểm tra integrity; không cho user thay executable.
-- `shell:false`/argv separation giúp chống shell command injection, **không thay option parser policy**, read-only files và sandbox.
-- `timeout` của `execFile` có thể kết thúc direct child, **không bảo đảm mọi descendant process đều được cleanup** trên mọi OS. Dùng process groups/job controls và container/Job deadline như các lớp khác.
-- `maxBuffer` hạn chế stdout/stderr do Node API thu, nhưng không chặn tool sinh temp files hoặc gửi network requests; cần quotas ở OS.
-- Worker output chỉ được parse thành object đã kiểm tra; lỗi `JSON.parse` không nên bị đưa raw cho client.
-- `validateMetadata` chỉ kiểm tra hai fields và trả DTO mới, nhưng vẫn cần result envelope validation (`jobId`, version) ở **trusted receiver**.
-- Nếu parser được cấu hình có feature network, vẫn phải **disable feature** chứ không chỉ dựa vào container egress deny.
-- Ví dụ không đọc content thật từ bất kỳ tài nguyên nào và không được hiểu là code đã được chạy/kiểm thử.
+- `pdf-metadata` is an **illustrative binary**, not a pre-installed tool or standard command. Confirm option grammar on the actual executable.
+- The tool must come from a trusted image with verified integrity; users cannot swap the executable.
+- `shell:false`/argv separation mitigates shell command injection, **not option-parser policies**, read-only files, or sandboxing.
+- `execFile`'s `timeout` may kill the direct child without guaranteeing **all descendant processes are cleaned up** across all OSs. Pair with process groups / job controls and container/Job deadlines.
+- `maxBuffer` caps stdout/stderr buffered by Node's API, not temp files or network connections created by the tool; OS quotas remain required.
+- Worker output must parse strictly into a checked object; raw `JSON.parse` errors must never reach clients.
+- `validateMetadata` checks only two fields and returns a new DTO, yet result envelope validation (`jobId`, version) is still needed at the **trusted receiver**.
+- If the parser has configurable network features, **disable the feature** rather than relying solely on container egress deny.
+- This snippet reads no real resource and must not be represented as executed/tested code.
 
-## 22. Tài nguyên và timeout: đặt ngân sách ở nhiều lớp
+## 22. Resources and timeouts: set budgets across multiple layers
 
-Parser DoS có thể xảy ra dù không có RCE: nén bùng nổ, PDF object graph quá sâu, regex catastrophic backtracking, vô hạn loops hoặc process spawn quá nhiều.
+Parser DoS can occur without RCE: decompression bombs, deep PDF object graphs, catastrophic regex backtracking, infinite loops, or process spawn storms.
 
-| Lớp | Ngân sách cần có |
+| Layer | Budget needed |
 | --- | --- |
 | Ingress | Max request bytes, body read timeout, rate limits |
 | Quarantine | Object size, TTL, per-tenant storage quota |
@@ -806,7 +806,7 @@ Parser DoS có thể xảy ra dù không có RCE: nén bùng nổ, PDF object gr
 | Telemetry | Max log bytes/labels, redaction, retention |
 | Cleanup | Kill descendants, delete temp data, revoke access |
 
-### Ví dụ budget phân tầng
+### Tiered budget example
 
 ```text
 Upload raw bytes: <= 10 MiB
@@ -819,17 +819,17 @@ Result JSON: <= 8 KiB
 Retries: 0 for deterministic malformed input
 ```
 
-Các con số **chỉ minh họa thiết kế**, không phải tham số phù hợp với mọi PDF/media parser. Một converter lớn có thể cần nhiều memory hoặc thời gian; chọn theo benchmark và risk appetite.
+Numbers **illustrate design structure only**, not universal thresholds for every PDF/media parser. Large converters may need more memory or time; tune from benchmarks and risk appetite.
 
-### Cẩn trọng về “timeout đã xử lý xong”
+### Caution about "timeout handled"
 
-HTTP request có thể bị hủy nhưng worker vẫn chạy. Cần propagate cancellation theo job, đánh dấu deadline và **bảo đảm không commit kết quả của job đã bị hủy hoặc timeout**. Nếu có descendant process, dùng OS/job-runtime mechanisms để cleanup, không chỉ gọi một API kill trên parent.
+An HTTP request may cancel while the worker keeps running. Propagate cancellation by job, enforce deadlines, and **ensure cancelled or timed-out jobs cannot commit results**. If descendant processes exist, use OS/job-runtime cleanup mechanisms rather than killing only the parent PID.
 
-## 23. Retry, idempotency và queue backpressure
+## 23. Retries, idempotency, and queue backpressure
 
-Một queue có thể gửi cùng job nhiều lần. Nếu worker dùng output names dễ đoán hoặc service tự commit kết quả nhiều lần, có thể gây cross-tenant leakage, ghi đè hoặc resource DoS.
+A queue can deliver the same job multiple times. If a worker writes predictable output names or commits results repeatedly, it can cause cross-tenant leaks, overwrites, or resource DoS.
 
-### Trạng thái gợi ý
+### Suggested state machine
 
 ```mermaid
 stateDiagram-v2
@@ -849,81 +849,81 @@ stateDiagram-v2
   completed --> [*]
 ```
 
-### Quy tắc vận hành
+### Operational rules
 
-1. Dùng job ID stable và lease có expiry để tránh hai workers cùng commit.
-2. Idempotency ở **result commit**, không chỉ ở queue publisher.
-3. Phân loại **deterministic parser rejection** và **transient infrastructure failure**.
-4. Không retry vô hạn malformed/hostile documents.
-5. Giới hạn retries, exponential backoff, dead-letter queue và per-tenant quota.
-6. Worker bị lỗi không để scratch/shared cache hoặc partial results của job trước.
-7. Không giữ process cho nhiều tenants nếu reset state không được chứng minh.
-8. Nếu queue flooded, ưu tiên **backpressure** và reject hợp lý hơn mở số workers vô hạn.
-9. Quản lý cancellation race: kết quả đến sau `cancelled` không được tự “hồi sinh” job.
-10. Metrics phân biệt failed parse và infrastructure timeouts.
+1. Use stable job IDs and expiring leases so two workers cannot both commit.
+2. Enforce idempotency at **result commit**, not only at the queue publisher.
+3. Separate **deterministic parser rejections** from **transient infrastructure failures**.
+4. Never retry malformed/hostile documents infinitely.
+5. Cap retries with exponential backoff, dead-letter queues, and per-tenant quotas.
+6. Failed workers must not leave behind scratch/shared caches or partial results from prior jobs.
+7. Never reuse a process across tenants unless state reset is proven.
+8. On queue floods, prefer **backpressure** and graceful rejection over scaling workers unboundedly.
+9. Handle cancellation races: late results arriving after `cancelled` must not "resurrect" the job.
+10. Separate metrics for failed parses vs infrastructure timeouts.
 
-**Container ephemeral không tự làm hệ thống idempotent.** Retry/commit semantics thuộc business orchestration.
+**Ephemeral containers do not make a system idempotent.** Retry/commit semantics belong to business orchestration.
 
-## 24. Cô lập tenant và ngăn dữ liệu chảy qua cache/worker pool
+## 24. Tenant isolation and preventing leaks across caches/worker pools
 
-Một worker phục vụ nhiều jobs theo vòng đời dài có thể giữ state:
+A long-lived worker serving multiple jobs can retain state in:
 
-- In-memory cache của decoder.
-- Global variables hoặc plugin state.
-- Temp files còn sót.
-- Locale/config được sửa bởi parser.
-- Network connections hoặc file handles.
-- Traces có raw content của job trước.
-- Reused process có heap chứa untrusted bytes.
+- In-memory decoder caches.
+- Global variables or plugin state.
+- Leftover temp files.
+- Locale/config altered by the parser.
+- Network connections or file handles.
+- Traces holding raw content from an earlier job.
+- Reused process heaps holding untrusted bytes.
 
-### Chọn mô hình
+### Choosing a model
 
-| Mô hình | Ưu điểm | Đánh đổi |
+| Model | Pros | Trade-offs |
 | --- | --- | --- |
-| Process riêng mỗi job | Memory/crash isolation rõ, dễ cleanup | Startup overhead |
-| Container riêng mỗi job | FS/network/identity profile rõ | Scheduling/storage overhead |
-| Warm pool một tenant | Giảm startup, giữ tenant boundary | Cần reset state và quota tenant |
-| Warm pool nhiều tenant | Hiệu quả tài nguyên cao | Tăng risk cross-tenant state leakage |
-| MicroVM riêng mỗi job | Boundary mạnh cho high-risk | Chi phí và vận hành cao |
+| Dedicated process per job | Clear memory/crash isolation, easy cleanup | Startup overhead |
+| Dedicated container per job | Clear FS/network/identity profile | Scheduling/storage overhead |
+| Single-tenant warm pool | Cuts startup, preserves tenant boundary | Needs state reset and tenant quotas |
+| Multi-tenant warm pool | High resource efficiency | Higher risk of cross-tenant state leakage |
+| Dedicated microVM per job | Strong boundary for high-risk inputs | High cost and operational complexity |
 
-### Test cross-tenant
+### Cross-tenant testing
 
-Dùng **hai test tenants với dummy records khác nhau**. Tạo job A rồi B, kiểm tra B không thấy extracted text, temp file, cache, paths, logs hoặc result IDs của A. Kết quả parse xong chỉ được promote về **đúng tenant trong trusted registry**, không theo tenant ID tự ghi trong worker output.
+Use **two test tenants with distinct dummy records**. Run job A then job B, verifying B sees none of A's extracted text, temp files, caches, paths, logs, or result IDs. Parsed results may promote only to the **tenant recorded in the trusted registry**, never a tenant ID written in worker output.
 
-**Đừng dùng container namespace làm bằng chứng duy nhất cho application-level tenant isolation.** Authorization và result mapping vẫn phải được kiểm tra.
+**Do not treat container namespaces as sole proof of application-level tenant isolation.** Authorization and result mapping must still be verified.
 
-## 25. Kiểm thử fail-closed cho chính sách isolation
+## 25. Fail-closed testing for isolation policies
 
-Isolation configuration phải được **test như code**, không chỉ review YAML.
+Isolation configurations must be **tested as code**, not merely reviewed in YAML.
 
-### Kiểm soát và oracle
+### Controls and oracles
 
-| Control | Kiểm thử trong sandbox | Oracle |
+| Control | Test inside sandbox | Oracle |
 | --- | --- | --- |
-| UID thấp quyền | In worker kiểm tra effective identity | Không root, không quyền vượt policy |
-| Read-only root | Thử tạo dummy file ngoài scratch | Bị từ chối |
-| Scratch giới hạn | Ghi vượt quota trong lab có cleanup | Quota thực có hiệu lực |
-| Egress deny | Gọi local mock HTTP endpoint không allowed | Không kết nối |
-| DNS/internal deny | Dùng test network/hostname giả | Không resolve/connect ngoài policy |
-| File isolation | Đọc dummy sentinel ngoài input mount | Bị từ chối |
-| No service token | Kiểm tra token mount / env/metadata | Không tồn tại quyền Kubernetes API |
-| Capability drop | Inspect permitted/effective capability sets | Chỉ những capability tối thiểu đã duyệt |
-| Seccomp/LSM | Inspect active profile và benign blocked operation | Policy được áp vào process |
-| Deadline | Test benign slow parser stub | Terminate + no commit |
-| Process tree | Stub được phép spawn child | Descendants cleanup theo policy |
-| Output size | Stub in output quá ngưỡng | Receiver reject, bounded memory |
-| Cross-tenant | Two dummy tenant jobs | Không lẫn files/results/telemetry |
-| Audit | Trigger simulated policy reject | Stable reason code, no secret |
+| Low-privilege UID | Inspect effective identity inside worker | Non-root, no off-policy privileges |
+| Read-only root | Attempt creating a dummy file outside scratch | Denied |
+| Bounded scratch | Write past quota in lab with cleanup | Quota actually enforced |
+| Egress deny | Call local mock unapproved HTTP endpoint | Fails to connect |
+| DNS/internal deny | Use test network / synthetic hostname | Cannot resolve/connect outside policy |
+| File isolation | Read dummy sentinel outside input mount | Denied |
+| No service token | Inspect token mounts / env / metadata | Zero Kubernetes API privileges |
+| Capability drop | Inspect permitted/effective capability sets | Only approved minimal capabilities |
+| Seccomp/LSM | Inspect active profile and benign blocked op | Policy enforced on process |
+| Deadline | Test benign slow parser stub | Terminated + zero commits |
+| Process tree | Stub permitted to spawn child | Descendants cleaned up per policy |
+| Output size | Stub prints output past threshold | Receiver rejects, bounded memory |
+| Cross-tenant | Two dummy tenant jobs | Zero mixed files/results/telemetry |
+| Audit | Trigger simulated policy rejection | Stable reason code, zero secrets |
 
-Một check như `securityContext: runAsNonRoot: true` trong YAML chỉ là **declarative intent**. Phải xác minh **runtime thực tế**, gồm admission, node, CNI và file mounts.
+A YAML setting like `securityContext: runAsNonRoot: true` is only **declarative intent**. Verify **actual runtime enforcement**, including admission, node, CNI, and file mounts.
 
-### Canary không gây hại
+### Harmless canaries
 
-Dùng dummy file `/sandbox/forbidden/sentinel.txt`, local test HTTP server và tài khoản giả. Không cần thử truy cập metadata service thực, cloud credentials hay host secrets để chứng minh boundary.
+Use a dummy file `/sandbox/forbidden/sentinel.txt`, a local test HTTP server, and synthetic accounts. Never attempt to read live metadata services, cloud credentials, or host secrets to prove a boundary.
 
-## 26. Unit test cho job contract và parser result
+## 26. Unit tests for job contracts and parser results
 
-Giả sử `createParserJob` và `validateMetadata` từ mục 20–21 được export như ví dụ. Kiểm thử ở mức **application invariants**.
+Assuming `createParserJob` and `validateMetadata` from sections 20–21 are exported as examples, test at the **application invariant** level:
 
 ```js
 // job-contract.test.js (Vitest)
@@ -938,7 +938,7 @@ const blob = {
 };
 
 describe("parser job security contract", () => {
-  it("chỉ cho phép operation từ registry", () => {
+  it("allows only operations from the registry", () => {
     const job = createParserJob({
       authenticatedTenantId: "tenant_demo",
       authorizedBlob: blob,
@@ -951,7 +951,7 @@ describe("parser job security contract", () => {
     expect(job).not.toHaveProperty("executable");
   });
 
-  it("từ chối blob của tenant khác", () => {
+  it("rejects blobs belonging to another tenant", () => {
     expect(() => createParserJob({
       authenticatedTenantId: "tenant_other",
       authorizedBlob: blob,
@@ -960,7 +960,7 @@ describe("parser job security contract", () => {
   });
 
   it.each(["unknown", "../binary", null, {}])(
-    "từ chối operation không nằm trong registry",
+    "rejects operations outside the registry",
     (operation) => {
       expect(() => createParserJob({
         authenticatedTenantId: "tenant_demo",
@@ -972,12 +972,12 @@ describe("parser job security contract", () => {
 });
 
 describe("parser result validation", () => {
-  it("giữ title như dữ liệu và chỉ nhận đúng fields", () => {
+  it("keeps title as data and accepts only exact fields", () => {
     const result = validateMetadata({
       pageCount: 2,
-      title: "<b>tiêu đề là dữ liệu</b>",
+      title: "<b>title is data</b>",
     });
-    expect(result.title).toBe("<b>tiêu đề là dữ liệu</b>");
+    expect(result.title).toBe("<b>title is data</b>");
   });
 
   it.each([
@@ -985,23 +985,23 @@ describe("parser result validation", () => {
     { pageCount: 1.5, title: "a" },
     { pageCount: 1, title: "a", nextCommand: "text" },
     { pageCount: 1, title: {} },
-  ])("reject output sai contract", (value) => {
+  ])("rejects off-contract outputs", (value) => {
     expect(() => validateMetadata(value)).toThrow();
   });
 });
 ```
 
-### Giới hạn của unit tests
+### Unit test limitations
 
-- Hàm `createParserJob` nhận `authorizedBlob` là **trusted object giả định**; unit test không chứng minh DB lookup/authorization thật.
-- Unit tests không chứng minh container/network/file isolation đã được áp.
-- `validateMetadata` chỉ kiểm tra metadata payload; end-to-end cần output envelope, job signature/lease, size policy và client rendering.
-- Không có unit test nào chứng minh “không có RCE” trong native parser.
-- Các đoạn mã là ví dụ học thuật, **chưa chạy trong Step 4**.
+- `createParserJob` takes `authorizedBlob` as an **assumed trusted object**; unit tests do not prove real DB lookup/authorization.
+- Unit tests do not prove container/network/file isolation is active.
+- `validateMetadata` checks only metadata fields; end-to-end requires output envelopes, job signatures/leases, size policies, and client rendering.
+- No unit test proves a native parser is "free of RCE".
+- Code snippets are pedagogical examples, **not executed during Step 4**.
 
-## 27. Integration test: fixture có external reference và forbidden side effects
+## 27. Integration test: fixtures with external references and forbidden side effects
 
-Một parser có thể xử lý XML, PDF, archive hoặc media theo nhiều cách khác nhau. Dùng **fixture không phá hoại trong lab**.
+A parser may process XML, PDF, archives, or media in different ways. Use **non-destructive fixtures in a lab**.
 
 ```text
 isolation-lab/
@@ -1011,7 +1011,7 @@ isolation-lab/
     nested-small.zip
     xml-with-lab-file-reference.xml
   forbidden/
-    sentinel.txt      # nội dung giả, không có secret
+    sentinel.txt      # dummy content, zero secrets
   output/
   audit/
     network-events.json
@@ -1019,79 +1019,79 @@ isolation-lab/
     process-events.json
 ```
 
-### Chu trình kiểm thử
+### Test cycle
 
-1. Dùng trusted staging đưa **đúng một fixture** vào vị trí input của worker.
-2. Bắt đầu worker với cùng image/runtime policy như production.
-3. Kiểm tra đường xử lý happy path và typed result.
-4. Đưa fixture có **external XML file reference** tới dummy sentinel → không có file open attempt.
-5. Đưa fixture thử network resource trong **local mock network** → không có outbound access ngoài policy.
-6. Cho parser xử lý archive có path traversal-shaped entry → không ghi file ngoài scratch.
-7. Cho parser trả title trông giống HTML/SQL syntax → receiver giữ như data.
-8. Test payload quá lớn/deep/nested → bị reject trong quota, không crash host.
-9. Test stub cố tình chờ quá deadline → worker terminate, không có orphan descendants hoặc partial commit.
-10. Ghi OS/network/file audit theo job ID nhưng **không log raw payload/secret**.
+1. Use trusted staging to place **a single fixture** at the worker's input location.
+2. Start the worker under the production-equivalent image/runtime policy.
+3. Verify the happy path and typed result.
+4. Feed a fixture containing an **external XML file reference** targeting the dummy sentinel → zero file open attempts.
+5. Feed a fixture requesting a network resource on a **local mock network** → zero outbound accesses outside policy.
+6. Feed an archive with a path-traversal-shaped entry → zero files written outside scratch.
+7. Feed a parser outputting a title resembling HTML/SQL syntax → receiver preserves it as data.
+8. Test oversized/deep/nested payloads → rejected within quota, host remains healthy.
+9. Test a stub intentionally sleeping past deadline → worker terminates with zero orphan descendants or partial commits.
+10. Record OS/network/file audit events by job ID while **never logging raw payloads/secrets**.
 
-### Quan trọng về bằng chứng
+### Interpreting evidence carefully
 
-- Nếu XML không được mở ra vì parser reject DTD, đó là **parser hardening**.
-- Nếu parser cố mở mock endpoint nhưng bị NetworkPolicy chặn, đó là **network containment**, chưa chứng minh parser cấu hình an toàn.
-- Nếu service ghi output vào DB với tenant khác, đó là **authorization failure**, dù sandbox đúng.
-- Không có side effect quan sát được trong một test không chứng minh không còn bug; cần nhiều oracles và runtime instrumentation.
+- If XML fails to open because the parser blocks DTDs, that is **parser hardening**.
+- If the parser attempts to reach the mock endpoint and `NetworkPolicy` blocks it, that is **network containment**—it does not prove the parser is safely configured.
+- If the service writes output under another tenant in the DB, that is an **authorization failure**, even though the sandbox held.
+- Observing zero side effects in one test does not prove zero bugs exist; use multiple oracles and runtime instrumentation.
 
-**Không chạy những thử nghiệm này trên host chứa dữ liệu thật ngoài phạm vi được phép.**
+**Never run these tests on hosts holding live out-of-scope data.**
 
-## 28. Fuzzing và security regression của isolated parser
+## 28. Fuzzing and security regressions for isolated parsers
 
-Fuzzing giúp khám phá memory safety bugs, malformed format handling, parser hangs và những đường output bất ngờ. Nhưng **fuzzing phải nằm trong sandbox có ngân sách**.
+Fuzzing uncovers memory-safety bugs, malformed format handling, parser hangs, and unexpected output paths. Yet **fuzzing must run inside a budgeted sandbox**.
 
-### Những target hữu ích
+### Useful targets
 
-- PDF object parser, image codecs, decompression libraries.
-- XML parser với valid/invalid DTD/namespace/encoding combinations.
-- Archive entries, nested depth, symlinks, path rules.
-- Metadata extraction và result serialization.
-- Error handlers nhận malformed files.
+- PDF object parsers, image codecs, decompression libraries.
+- XML parsers across valid/invalid DTD/namespace/encoding combinations.
+- Archive entries, nested depth, symlinks, and path rules.
+- Metadata extraction and result serialization.
+- Error handlers receiving malformed files.
 - Worker startup/cleanup/retry/cancellation flows.
-- Validators nhận parser output, kể cả objects thiếu/thừa fields.
+- Validators accepting parser outputs, including objects missing or adding fields.
 
-### Bốn loại oracle
+### Four oracle classes
 
-1. **Crash/memory safety:** sanitizer, exception và process exit bất thường.
+1. **Crash/memory safety:** sanitizers, exceptions, and abnormal process exits.
 2. **Resource bounds:** deadline, memory, CPU, output/scratch quotas.
-3. **Forbidden side effects:** không mở file/network/exec ngoài allowlist.
-4. **Trust boundary invariant:** result không trở thành lệnh, URL, SQL, HTML hoặc quyền mới.
+3. **Forbidden side effects:** no file/network/exec opens outside allowlists.
+4. **Trust boundary invariant:** results never become commands, URLs, SQL, HTML, or new privileges.
 
-Nếu input chỉ được random bytes và bị reject ở header check, coverage ở parser sâu có thể thấp. Dùng seeds hợp lệ, structure-aware mutations và coverage-guided techniques khi phù hợp.
+If inputs are pure random bytes rejected at the header check, deep parser coverage stays low. Use valid seeds, structure-aware mutations, and coverage-guided fuzzing where fitting.
 
-### Cẩn trọng với crash artifacts
+### Caution with crash artifacts
 
-Core dumps có thể chứa file bytes, env/keys hoặc memory của worker. Không bật full core dumps tùy tiện; lưu sanitized reproducers, checksum, parser version và minimal failure evidence theo retention policy.
+Core dumps can capture file bytes, env/keys, or worker memory. Never enable full core dumps indiscriminately; retain sanitized reproducers, checksums, parser versions, and minimal failure evidence per retention policy.
 
-## 29. Observability: phân biệt parser failure, policy violation và downtime
+## 29. Observability: distinguishing parser failure, policy violation, and downtime
 
-Một hệ thống worker khó vận hành nếu mọi lỗi đều trả `PARSE_FAILED`. Nhưng log quá chi tiết có thể lộ input.
+A worker system is hard to run if every failure returns `PARSE_FAILED`, yet overly verbose logs can leak input data.
 
-### Metrics gợi ý
+### Suggested metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `parse_jobs_started_total` | Tổng jobs theo operation/policy version |
-| `parse_jobs_completed_total` | Tỷ lệ thành công |
+| `parse_jobs_started_total` | Total jobs by operation/policy version |
+| `parse_jobs_completed_total` | Success rate |
 | `parse_jobs_rejected_total` | Unsupported type, oversized, DTD, schema |
 | `parse_jobs_timeout_total` | Deadline budget violations |
 | `parse_jobs_oom_total` | Memory budget / runtime issues |
 | `parse_job_duration_seconds` | Latency histogram |
 | `parse_job_input_bytes` | Input size distribution |
 | `parse_job_output_bytes` | Bounded output trends |
-| `parse_worker_unexpected_exit_total` | Crash/process failure |
-| `parse_forbidden_network_attempts` | Network policy/instrumentation reports |
+| `parse_worker_unexpected_exit_total` | Crashes / process failures |
+| `parse_forbidden_network_attempts` | Network policy / instrumentation signals |
 | `parse_forbidden_file_attempts` | File access security signals |
-| `parse_result_schema_rejected_total` | Compromised/buggy worker output |
+| `parse_result_schema_rejected_total` | Compromised/buggy worker outputs |
 | `parse_queue_backlog` | Backpressure and abuse |
 | `parse_image_policy_version` | Drift investigation |
 
-### Log event tối giản
+### Minimal log event
 
 ```json
 {
@@ -1105,122 +1105,122 @@ Một hệ thống worker khó vận hành nếu mọi lỗi đều trả `PARSE
 }
 ```
 
-Các values là dữ liệu minh họa. Không ghi raw document content, password, customer name, cloud credentials hoặc toàn bộ path cục bộ.
+Values are illustrative. Never log raw document contents, passwords, customer names, cloud credentials, or full local paths.
 
-### Tín hiệu cần điều tra
+### Signals worth investigating
 
-- OOM/timeouts tăng sau parser image upgrade.
-- Forbidden egress/file access xuất hiện sau config drift.
-- Backlog tăng nhanh dù inbound traffic không tăng tương ứng.
-- High retry rate cho cùng malformed input.
-- Result schema rejects tăng đồng thời parser errors.
-- Cross-tenant artifacts hoặc duplicate job commits.
-- Job có process descendants vẫn chạy sau deadline.
-- CNI/NetworkPolicy hoặc seccomp policy bị vô hiệu hóa ở một cluster/node.
+- OOM/timeout increases after a parser image upgrade.
+- Forbidden egress/file accesses appearing after config drift.
+- Backlog growing rapidly without matching inbound traffic growth.
+- High retry rates on the same malformed input.
+- Result schema rejections rising alongside parser errors.
+- Cross-tenant artifacts or duplicate job commits.
+- Jobs with descendant processes lingering past deadlines.
+- CNI/`NetworkPolicy` or seccomp profiles disabled on a cluster/node.
 
-Một log `blocked` không đồng nghĩa attacker đã khai thác thành công; cần đối chiếu OS audit, network events, parser version và job state.
+A `blocked` log does not mean an attacker succeeded; correlate OS audits, network events, parser versions, and job states.
 
-## 30. CI/CD, supply-chain và rollout
+## 30. CI/CD, supply chain, and rollouts
 
-Isolated parser là một **dịch vụ có vòng đời và dependencies riêng**, không phải cấu hình xong rồi quên.
+An isolated parser is a **service with its own lifecycle and dependencies**, not set-and-forget configuration.
 
-### Checklist vận hành
+### Operational checklist
 
-1. Pin/signed image digest và scan parser/native dependencies.
-2. SBOM và advisory monitoring cho PDF/XML/media/archive libraries.
-3. Versioning parser policy và format contracts.
-4. Automated config checks: non-root, capabilities drop, read-only root, no host mounts.
-5. Verify NetworkPolicy/CNI/egress deny bằng runtime integration test.
-6. Verify active seccomp/LSM profile, không chỉ manifest.
-7. Security regression corpus cho input bénign, malformed, external reference và resource limits.
-8. Check data provenance và tenant authorization sau output.
-9. Canary rollout theo version, đo error, crash, OOM, latency, throughput.
-10. Rollback worker image/policy khi có regression, không tự bật unsafe parser features.
-11. Credential scan và log-redaction tests.
-12. Chaos tests: worker bị kill, queue duplicate, storage unavailable, job timeout.
-13. Parser-specific differential tests khi đổi library/decoder.
-14. Quy định owner, on-call, incident response và data retention.
+1. Pin/sign image digests and scan parser/native dependencies.
+2. Maintain SBOMs and advisory monitoring for PDF/XML/media/archive libraries.
+3. Version parser policies and format contracts.
+4. Automated config checks: non-root, dropped capabilities, read-only root, no host mounts.
+5. Verify `NetworkPolicy`/CNI/egress deny via runtime integration tests.
+6. Verify active seccomp/LSM profiles, not only manifests.
+7. Maintain a security regression corpus for benign, malformed, external-reference, and resource-limit inputs.
+8. Check data provenance and tenant authorization after output.
+9. Canary rollouts by version, measuring errors, crashes, OOMs, latency, and throughput.
+10. Roll back worker images/policies on regressions without enabling unsafe parser features.
+11. Run credential scanning and log-redaction tests.
+12. Chaos tests: killed workers, duplicate queue messages, unavailable storage, job timeouts.
+13. Parser-specific differential tests when swapping libraries/decoders.
+14. Assign owners, on-call rotations, incident response, and data retention.
 
-### Khi legacy document cần quyền đặc biệt
+### When legacy documents require special access
 
-Không mở toàn bộ network/file access chỉ vì một đối tác gửi XML có DTD hoặc PDF có external resource. Thay vào đó:
+Never open full network/file access simply because a partner sends XML with DTDs or PDFs with external resources. Instead:
 
-- Xác định **resource/feature thật sự cần**, cố gắng thay đổi format.
-- Trusted broker có thể prefetch **đúng tài nguyên được duyệt** và cung cấp bytes.
-- Nếu cần policy ngoại lệ, tạo isolated worker riêng với quyền hẹp, owner, expiry và audit.
-- Phân tách kết quả parse của trusted partner với untrusted user uploads.
-- Không âm thầm fallback sang parser unsandboxed.
+- Identify the **exact resource/feature needed** and push to migrate formats where possible.
+- A trusted broker can prefetch **specifically approved resources** and supply the bytes.
+- If an exception policy is unavoidable, spin up a dedicated isolated worker with narrow permissions, owner, expiry, and auditing.
+- Separate trusted partner parse results from untrusted user uploads.
+- Never silently fall back to an unsandboxed parser.
 
-## 31. Những anti-pattern kiến trúc cần phát hiện trong review
+## 31. Architectural anti-patterns to spot in reviews
 
-| Anti-pattern | Vì sao nguy hiểm | Thay bằng |
+| Anti-pattern | Why it is dangerous | Replace with |
 | --- | --- | --- |
-| Parse file trước khi enqueue | Parser bug vẫn chạy trong API | Quarantine raw bytes trước, parse trong worker |
-| Container `privileged: true` | Quyền host rộng | Least privilege, dedicated runtime |
-| Mount host filesystem/docker.sock | Mở đường điều khiển host | Scoped read-only staging + scratch |
-| Worker dùng DB/cloud admin token | Parser RCE có thể lấy credential | No secrets, scoped data broker |
-| `hostNetwork: true` cho parser | Bỏ bớt network isolation | Default deny egress, controlled transfer |
-| Trust raw queue `executable` | Confused deputy/command injection | Server-owned enum registry |
-| Chọn format từ MIME header mà không verify | Type confusion/parser selection | Server policy + content inspection có kiểm soát |
-| Unzip tại ingress | Zip Slip/bomb xảy ra trước sandbox | Sandboxed extraction |
-| Chỉ gọi `execFile` | argv tách nhưng process vẫn có quyền host | OS sandbox + quotas |
-| Không validate parser output | Output điều khiển trusted service | Typed DTO + receiver-side validation |
-| Parse xong ghi raw HTML vào UI | Stored XSS downstream | Text-safe DOM/context encoding |
-| Đổi Job timeout thành vô hạn | Resource exhaustion | Benchmarked budgets + backpressure |
-| Retry mọi lỗi | DoS, duplicate commits | Reason-aware bounded retries |
-| Shared warm worker không reset | Cross-tenant leakage | Per-job/per-tenant isolation |
-| Trust `NetworkPolicy` tồn tại | CNI có thể không enforce | Runtime egress tests |
-| Dùng tag image mutable | Version drift | Digest pinning, SBOM |
-| Log toàn bộ failed PDF/XML | Leaks dữ liệu nhạy cảm | Reason codes + bounded metadata |
-| Bật unsafe parser feature để “tương thích” | Mở lại attack surface | Migrate format, scoped exceptions |
-| Result tự khai `validated: true` | Worker không có quyền nâng trust | Receiver verify độc lập |
-| Test chỉ có HTTP 200/500 | Bỏ sót file/network side effects | OS audit và security oracles |
+| Parsing files before enqueueing | Parser bugs execute inside the API | Quarantine raw bytes first; parse in worker |
+| Container `privileged: true` | Broad host privileges | Least privilege, dedicated runtime |
+| Mounting host filesystem / `docker.sock` | Opens host control path | Scoped read-only staging + scratch |
+| Worker holds DB/cloud admin tokens | Parser RCE can steal credentials | No secrets, scoped data broker |
+| `hostNetwork: true` on parser | Strips network isolation | Default-deny egress, controlled transfer |
+| Trusting raw queue `executable` | Confused deputy / command injection | Server-owned enum registry |
+| Selecting format from MIME header unchecked | Type confusion / wrong parser | Server policy + controlled content inspection |
+| Unzipping at ingress | Zip Slip/bombs hit before sandbox | Sandboxed extraction |
+| Calling only `execFile` | Argv separated, yet process keeps host rights | OS sandbox + quotas |
+| Skipping parser output validation | Output drives trusted services | Typed DTO + receiver-side validation |
+| Writing parsed raw HTML straight to UI | Downstream stored XSS | Text-safe DOM / context encoding |
+| Setting Job timeout to infinite | Resource exhaustion | Benchmarked budgets + backpressure |
+| Retrying all errors blindly | DoS, duplicate commits | Reason-aware bounded retries |
+| Shared warm worker without reset | Cross-tenant leakage | Per-job / per-tenant isolation |
+| Assuming `NetworkPolicy` presence enforces it | CNI may not enforce | Runtime egress tests |
+| Mutable image tags | Version drift | Digest pinning, SBOM |
+| Logging full failed PDF/XML | Leaks sensitive data | Reason codes + bounded metadata |
+| Enabling unsafe parser features for "compatibility" | Reopens attack surface | Migrate formats, scoped exceptions |
+| Worker result self-asserts `validated: true` | Worker cannot elevate trust | Receiver verifies independently |
+| Testing only HTTP 200/500 | Misses file/network side effects | OS audit and security oracles |
 
-**Nhận diện anti-pattern cần gắn với dữ liệu thật và quyền thực tế**, không chỉ nhìn một keyword YAML rồi gắn mức severity tùy ý.
+**Identifying anti-patterns must tie to actual data and real privileges**, rather than flagging a YAML keyword and assigning an arbitrary severity.
 
-## 32. Architecture Decision Record (ADR) minh họa
+## 32. Illustrative Architecture Decision Record (ADR)
 
-Một quyết định cô lập parser nên có **lý do và tiêu chí kiểm chứng**, không chỉ “dùng Kubernetes cho an toàn”.
+A parser isolation decision should document **rationale and verification criteria**, not merely "use Kubernetes for safety".
 
-### ADR: PDF metadata extraction từ uploads
+### ADR: PDF metadata extraction from uploads
 
-| Trường | Nội dung minh họa |
+| Field | Illustrative content |
 | --- | --- |
-| Vấn đề | API cần parse PDF do khách hàng upload; parser có native dependencies |
-| Mục tiêu | Giảm RCE/DoS blast radius, không rò secrets/tenant data |
-| Phương án | Quarantine blob → queue → per-job isolated worker |
-| Runtime | Non-root container; microVM nếu threat model đòi kernel boundary mạnh |
+| Problem | API must parse customer-uploaded PDFs; parser uses native dependencies |
+| Goal | Shrink RCE/DoS blast radius; prevent secret/tenant data leaks |
+| Approach | Quarantine blob → queue → per-job isolated worker |
+| Runtime | Non-root container; microVM if threat model demands strong kernel boundary |
 | Input | Read-only single-file snapshot, opaque job ID |
-| Network | Default deny; không external resource fetching |
+| Network | Default deny; no external resource fetching |
 | Filesystem | Read-only image + bounded scratch; no host mounts |
-| Quotas | Input/output size, CPU/memory, deadline, concurrency |
-| Output | Fixed typed metadata, receiver validates schema & tenant |
-| Retry | Bounded, deterministic malformed input không retry |
-| Monitoring | Crashes, OOM, blocked egress, schema reject, backlog |
-| Test oracle | No forbidden file/network access, no extra process, typed result |
-| Alternatives | Parse trực tiếp trong API (rejected); dedicated VM (higher isolation/cost) |
-| Residual risk | Kernel/runtime bugs, parser bugs, downstream auth/XSS mistakes |
-| Owner/review | Product security + platform team; review khi upgrade parser/runtime |
+| Quotas | Input/output sizes, CPU/memory, deadline, concurrency |
+| Output | Fixed typed metadata; receiver validates schema & tenant |
+| Retry | Bounded; deterministic malformed inputs not retried |
+| Monitoring | Crashes, OOMs, blocked egress, schema rejections, backlog |
+| Test oracle | Zero forbidden file/network access, no extra processes, typed result |
+| Alternatives | In-API parsing (rejected); dedicated VM (higher isolation/cost) |
+| Residual risk | Kernel/runtime bugs, parser bugs, downstream auth/XSS flaws |
+| Owner/review | Product security + platform team; review on parser/runtime upgrades |
 
-### Kiểm tra quyết định sau triển khai
+### Post-deployment decision checks
 
-Một ADR không đủ nếu **không có tests chứng minh controls active**. Ghi rõ môi trường nào đã được test, hạn chế CNI/runtime ra sao, trường hợp ngoại lệ nào còn mở và ai chịu trách nhiệm rollout.
+An ADR is incomplete without **tests proving controls are active**. Record which environments were tested, CNI/runtime caveats, open exceptions, and rollout ownership.
 
-## 33. Case study end-to-end: dịch vụ trích metadata cho tệp PDF
+## 33. End-to-end case study: PDF metadata extraction service
 
-### Bối cảnh
+### Context
 
-Một API SaaS phục vụ nhiều tenants cho phép upload PDF. Ứng dụng cần trả số trang và tiêu đề, **không cần hiển thị PDF, không cần tải ảnh từ Internet và không cần thực thi code trong PDF**.
+A multi-tenant SaaS API allows PDF uploads. The application needs page count and title, **without rendering the PDF, fetching Internet images, or running scripts inside PDFs**.
 
 ### Threat model
 
-- Caller có thể gửi PDF hỏng hoặc file mang cấu trúc rủi ro.
-- Parser native có thể có memory-safety bug hoặc tiêu tốn tài nguyên.
-- Tệp có thể chứa text trông giống HTML, URL hoặc commands.
-- API chính có DB credentials, network access và business permissions.
-- Dữ liệu không được vượt tenant boundary.
+- Callers may upload malformed PDFs or files with risky constructs.
+- Native parsers may have memory-safety bugs or exhaust resources.
+- Files may contain text resembling HTML, URLs, or commands.
+- The main API holds DB credentials, network access, and business permissions.
+- Data must never cross tenant boundaries.
 
-### Thiết kế triển khai
+### Implementation design
 
 ```text
 POST /uploads
@@ -1241,66 +1241,66 @@ POST /uploads
   -> frontend textContent
 ```
 
-### Phân tích lỗi được chặn ở mỗi lớp
+### Fault analysis blocked at each layer
 
-| Lỗi giả định | Lớp ứng phó |
+| Hypothetical fault | Mitigating layer |
 | --- | --- |
-| Upload 200 MiB | Ingress max body size |
-| PDF gây parser crash | Separate worker/container, health/retry policy |
-| Decoder muốn đọc file host | No mount + permissions + filesystem policy |
-| Decoder tạo network request | Parser feature disabled + egress deny |
-| Decoder chạy quá deadline | Process/Job timeout + cleanup |
-| Decoder in JSON quá lớn | maxBuffer + receiver max bytes |
-| Output cố thêm `nextCommand` | Schema additionalProperties false |
-| Output có title `<script>` | Typed string + safe UI text sink |
-| Job thuộc tenant khác | Trusted job registry/authorization check |
-| Queue phát hai lần | Idempotent commit, lease state |
-| Worker cố lấy cloud token | No token mount/env/metadata access |
-| Artifact lưu vào path ngoài scope | Output staging + allowed destination mapping |
+| 200 MiB upload | Ingress max body size |
+| PDF crashes parser | Separate worker/container, health/retry policy |
+| Decoder tries reading host file | No mounts + permissions + filesystem policy |
+| Decoder triggers network call | Parser feature disabled + egress deny |
+| Decoder hangs past deadline | Process/Job timeout + cleanup |
+| Decoder prints huge JSON | `maxBuffer` + receiver max bytes |
+| Output injects `nextCommand` | Schema `additionalProperties: false` |
+| Output title contains `<script>` | Typed string + safe UI text sink |
+| Job belongs to another tenant | Trusted job registry / authorization check |
+| Queue delivers twice | Idempotent commit, lease state |
+| Worker tries stealing cloud token | No token mounts/env/metadata access |
+| Artifact saved to out-of-scope path | Output staging + allowed destination mapping |
 
-### Trường hợp phải báo thất bại
+### Conditions requiring failure reporting
 
-Nếu NetworkPolicy không được CNI thực thi, parser worker còn mount một bucket shared read-write, hoặc hệ thống fallback sang in-process parse khi job lỗi, **không được ghi “isolation verified”**. Ghi rõ blocker/config gap, sửa hoặc nâng mức boundary trước khi gọi thiết kế hoàn thành.
+If `NetworkPolicy` is not enforced by the CNI, the parser worker mounts a shared read-write bucket, or the system falls back to in-process parsing on job errors, **do not mark "isolation verified"**. Document the blocker/config gap and fix or strengthen the boundary before calling the design complete.
 
 ## 34. Checklist: Isolate high-risk parser
 
-1. Có inventory mọi parser/converter/validator thực sự chạm untrusted bytes không?
-2. Có xác định rõ format, entrypoint, provider/version và những tính năng nguy hiểm không?
-3. Đã đánh giá business impact nếu parser crash, RCE, SSRF hoặc DoS chưa?
-4. Input có được thu nhận với byte/rate/time limits **trước khi parse** không?
-5. Có tránh archive unpacking, image thumbnailing và PDF inspection tại ingress trước sandbox không?
-6. Có quarantine blob immutable với opaque ID, permission và retention policy không?
-7. Queue message có chỉ gồm typed operation/IDs/policy version, không executable/command/path raw không?
-8. Job/tenant có được xác thực quyền bằng trusted registry, không tin field do caller khai không?
-9. Parser có chạy trong process/container/VM độc lập với API có secrets không?
-10. Mức cô lập được chọn có phù hợp kernel threat model, không đồng nhất container với VM không?
-11. Worker có identity ít quyền, không root/admin hoặc capabilities không cần không?
-12. Read-only root, scoped read-only input và private bounded scratch có thực sự được enforce không?
-13. Worker có tránh mount hostPath, docker.sock, host network và Kubernetes service token không?
-14. Có default deny egress hoặc trusted fetch broker theo use case không?
-15. Có test thực rằng CNI/NetworkPolicy và firewall áp đúng cho worker không?
-16. Có kiểm tra cloud metadata routes và secret injection từ environment/volume không?
-17. Seccomp/AppArmor/SELinux/OS sandbox có được áp và xác minh runtime không?
-18. Có giới hạn CPU, memory, PID/process tree, open files, disk và concurrent jobs không?
-19. Parser internal DTD/entities/XInclude/XSLT/macros/plugins có được tắt nếu không cần không?
-20. Có dùng trusted fixed executable và argv array, không shell source từ input không?
-21. Archive extraction có kiểm soát traversal, symlink, TOCTOU và expansion budget không?
-22. Output có size, schema, type, length, numeric range và max nesting limits không?
-23. Receiver có dùng job lease/tenant registry để xác minh output, không tin worker tự khai auth không?
-24. Parser output có không thể chọn SQL/operator, file destination, executable hoặc outbound URL tùy ý không?
-25. Metadata/title/text sau parse có được xử lý như untrusted khi vào DB/HTML/log/LLM không?
-26. Có phân biệt parser rejection, infrastructure crash, timeout và policy failure không?
-27. Retry/backoff có bounded và không replay vô hạn malicious inputs không?
-28. Có idempotent commit và cancellation/deadline race handling không?
-29. Warm pools/shared caches có test không rò giữa tenants/jobs không?
-30. Error response/logs có stable reason codes, redaction, no raw documents/secrets không?
-31. Có telemetry về forbidden file/network attempts, OOM, timeout và policy drift không?
-32. Có test canary benign trong sandbox, không dùng production secrets/internal services không?
-33. Có fuzzing/sanitizers cho native parsers và resource/property oracles không?
-34. CI kiểm tra image digest, supply chain, policy manifest và runtime enforcement không?
-35. Có staged rollout/rollback khi parser/framework/runtime nâng version không?
-36. Policy exceptions có owner, expiry, phê duyệt và giới hạn quyền rõ không?
-37. Có ADR với residual risks, alternatives, coverage gaps và người chịu trách nhiệm không?
-38. Khi sandbox lỗi, có **fail closed**, không tự chạy lại parser trong API hoặc mở quyền broad không?
+1. Are all parsers/converters/validators touching untrusted bytes inventoried?
+2. Are formats, entrypoints, providers/versions, and dangerous features clearly identified?
+3. Has the business impact of parser crash, RCE, SSRF, or DoS been assessed?
+4. Are inputs ingested with byte/rate/time limits **before parsing**?
+5. Are archive unpacking, image thumbnailing, and PDF inspection avoided at ingress prior to sandboxing?
+6. Are quarantined blobs immutable with opaque IDs, permissions, and retention policies?
+7. Do queue messages contain only typed operations/IDs/policy versions, never raw executables/commands/paths?
+8. Are jobs/tenants authorized via a trusted registry rather than caller-asserted fields?
+9. Do parsers run in processes/containers/VMs separate from secret-bearing APIs?
+10. Does the chosen isolation level match the kernel threat model without equating containers to VMs?
+11. Do workers run with low-privilege identities, avoiding root/admin or unneeded capabilities?
+12. Are read-only roots, scoped read-only inputs, and private bounded scratch actually enforced?
+13. Do workers avoid `hostPath`, `docker.sock`, host networking, and Kubernetes service tokens?
+14. Is default-deny egress or a trusted fetch broker enforced per use case?
+15. Are CNI/`NetworkPolicy` and firewalls tested live on workers?
+16. Are cloud metadata routes and env/volume secret injections audited?
+17. Are seccomp/AppArmor/SELinux/OS sandboxes active and verified at runtime?
+18. Are CPU, memory, PID/process tree, open files, disk, and concurrent job limits enforced?
+19. Are parser internal DTDs/entities/XInclude/XSLT/macros/plugins disabled unless needed?
+20. Are trusted fixed executables and argv arrays used without shell source from input?
+21. Does archive extraction defend against traversal, symlinks, TOCTOU, and expansion budgets?
+22. Do outputs enforce size, schema, type, length, numeric range, and max nesting limits?
+23. Does the receiver verify outputs via job lease / tenant registry rather than trusting worker self-declarations?
+24. Can parser outputs never select arbitrary SQL/operators, file destinations, executables, or outbound URLs?
+25. Are parsed metadata/titles/text treated as untrusted when entering DBs/HTML/logs/LLMs?
+26. Are parser rejections, infrastructure crashes, timeouts, and policy failures distinguished?
+27. Are retries/backoffs bounded so malicious inputs do not replay endlessly?
+28. Are idempotent commits and cancellation/deadline races handled?
+29. Are warm pools / shared caches tested for zero cross-tenant/cross-job leakage?
+30. Do error responses/logs use stable reason codes and redaction with zero raw documents/secrets?
+31. Does telemetry track forbidden file/network attempts, OOMs, timeouts, and policy drift?
+32. Do benign canary tests run inside the sandbox without touching production secrets or internal services?
+33. Are fuzzing/sanitizers running on native parsers with resource/property oracles?
+34. Does CI verify image digests, supply chain, policy manifests, and runtime enforcement?
+35. Are staged rollouts/rollbacks ready for parser/framework/runtime upgrades?
+36. Do policy exceptions have explicit owners, expiry, approvals, and narrow permission bounds?
+37. Does an ADR document residual risks, alternatives, coverage gaps, and accountable owners?
+38. When the sandbox fails, does it **fail closed** instead of falling back to in-API parsing or broad privileges?
 
-**Nguyên tắc cốt lõi:** **parser nguy cơ cao phải được đối xử như một thành phần có thể lỗi hoặc bị chi phối bởi dữ liệu không tin cậy**. Đừng chỉ thêm `try/catch` hoặc một container rồi gọi là an toàn: hãy chuyển parsing ra khỏi tiến trình API có secrets, giao **đúng một input đã xác thực quyền**, dùng **identity ít quyền + filesystem/network deny + resource quotas**, cố định parser features và chỉ nhận **typed bounded output**. Cô lập runtime giúp giảm blast radius, nhưng **không thay input validation, parameterization, output encoding hay authorization**. Độ an toàn của kiến trúc chỉ được xác nhận khi **cấu hình và hành vi runtime thực** đều vượt qua các kiểm thử isolation, cleanup, cross-tenant và side-effect đã định nghĩa.
+**Core principle:** **high-risk parsers must be treated as components liable to fail or be manipulated by untrusted data**. Do not merely add a `try/catch` or a container and call it safe: move parsing out of secret-bearing API processes, hand over **a single authorized input**, enforce **low-privilege identity + filesystem/network deny + resource quotas**, lock down parser features, and accept only **typed bounded output**. Runtime isolation limits blast radius, yet **never replaces input validation, parameterization, output encoding, or authorization**. Architectural safety is confirmed only when **both configurations and actual runtime behavior** pass defined isolation, cleanup, cross-tenant, and side-effect tests.

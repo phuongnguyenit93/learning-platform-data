@@ -1,115 +1,115 @@
-# Kiểm tra health trước session
+# Pre-Session Health Checks
 
-## 1. Kiểm tra health phục vụ quyết định mở phiên
+## 1. Health checks serve the session-opening decision
 
-Kiểm tra health trước session là bước xác minh máy trạm quản trị có đáp ứng các điều kiện cần thiết trước khi mở một phiên truy cập đặc quyền hay không. Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), bước này giúp tránh đưa credential hoặc quyền nhạy cảm vào một thiết bị chưa được xác minh phù hợp.
+A pre-session health check is the step that verifies whether an administrative workstation meets necessary conditions before opening a privileged access session. In Privileged Access Management (PAM), this step helps prevent introducing credentials or sensitive privileges onto an insufficiently verified device.
 
-Kết quả phải gắn với đúng thiết bị, người dùng, loại phiên, tài nguyên và thời điểm. Một lần kiểm tra đạt vào đầu ngày không mặc nhiên cho phép mọi phiên sau đó.
+Results must bind to the exact device, user, session type, resource, and timestamp. Passing a check at the start of the day does not inherently authorize every subsequent session.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Tổ chức quy trình preflight trước phiên quản trị.
-- Chọn bằng chứng về endpoint và phân biệt health với khả năng kết nối.
-- Nhận biết dữ liệu thiếu, cũ, sai thiết bị hoặc nguồn báo cáo không hoạt động.
-- Liên kết kết quả kiểm tra với lần mở phiên cụ thể.
-- Xử lý trường hợp cần khắc phục, lỗi nguồn và thay đổi trạng thái sau khi phiên đã mở.
+- Organize a preflight workflow before an administrative session.
+- Select endpoint evidence and distinguish health from network reachability.
+- Recognize missing, stale, wrong-device data, or non-reporting sources.
+- Bind check results to a specific session-opening attempt.
+- Handle remediation, source failures, and status changes after a session has opened.
 
-Kiểm tra health không phải phép chứng minh tuyệt đối rằng máy không có mã độc. Nó xác nhận các điều kiện quan sát được theo một profile đã định nghĩa. Microsoft nhấn mạnh trong hướng dẫn thiết bị truy cập đặc quyền rằng mức bảo đảm của máy nguồn ảnh hưởng đến các lớp tài khoản, trung gian và tài nguyên phía sau. [Hướng dẫn về privileged access devices](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-devices).
+A health check is not an absolute proof that a machine is malware-free. It confirms observable conditions against a defined profile. Microsoft emphasizes in its privileged access devices guidance that the assurance of the source machine affects downstream account, intermediary, and resource layers. [Guidance on privileged access devices](https://learn.microsoft.com/en-us/security/privileged-access-workstations/privileged-access-devices).
 
-## 2. Tình huống: máy có mạng nhưng chưa đủ an toàn để quản trị
+## 2. Scenario: machine has network access yet is unsafe to administer
 
-An cần mở phiên quản trị vào app-pay-01 để đọc trạng thái dịch vụ. Máy trạm truy cập được cổng PAM và đăng nhập thành công, nhưng sensor bảo vệ đã ngừng gửi dữ liệu. Dashboard compliance vẫn hiển thị kết quả từ lần đánh giá cũ.
+An needs to open an administrative session to `app-pay-01` to read service status. The workstation reaches the PAM portal and signs in successfully, yet the protection sensor stopped sending data. The compliance dashboard still shows results from an older assessment.
 
-Có ba câu hỏi khác nhau:
+There are three separate questions:
 
-1. Máy có kết nối được dịch vụ cần thiết không?
-2. Có đủ bằng chứng hiện tại để đánh giá trạng thái bảo mật không?
-3. Các bằng chứng đó có đáp ứng profile cho loại phiên đang yêu cầu không?
+1. Can the machine reach the necessary services?
+2. Is there sufficient current evidence to assess security posture?
+3. Does that evidence satisfy the profile for the requested session type?
 
-Câu trả lời “cổng PAM mở được” chỉ giải quyết một phần câu hỏi đầu. Nó không chứng minh sensor hoạt động hoặc máy đáp ứng baseline quản trị.
+The answer “the PAM portal opens” resolves only part of the first question. It does not prove the sensor is active or the machine meets the administrative baseline.
 
-Một quy trình phù hợp sẽ tạm chưa mở phiên, xác định nguồn chưa đủ bằng chứng và hướng dẫn khắc phục. Sau khi có kết quả mới đáng tin, hệ thống đánh giá lại. Không chữa tình huống này bằng cách cho người dùng nhận trước mật khẩu đích để tiếp tục làm việc ngoài PAM.
+An appropriate workflow pauses opening the session, identifies the source lacking sufficient evidence, and guides remediation. Once trustworthy fresh results arrive, the system re-evaluates. Do not cure this situation by giving the user the target password upfront to continue working outside PAM.
 
-## 3. Phạm vi preflight gồm những gì?
+## 3. What does preflight scope include?
 
-Nên tách các nhóm kiểm tra để biết cần sửa ở đâu khi thất bại.
+Check groups should be separated to know where to fix failures.
 
-| Nhóm | Điều cần xác minh | Ví dụ bằng chứng |
+| Group | What needs verification | Example evidence |
 |---|---|---|
-| Danh tính thiết bị | Đúng máy đang yêu cầu và còn được phép dùng | Danh tính thiết bị, liên kết khóa hoặc kết quả xác minh tương ứng |
-| Trạng thái bảo mật | Đáp ứng profile của công việc | Compliance, bảo vệ endpoint, baseline và trạng thái rủi ro |
-| Độ mới và nguồn | Bằng chứng còn hiệu lực và có nguồn đáng tin | Thời điểm quan sát, provider, phiên bản baseline |
-| Môi trường thực hiện | Client và công cụ nằm trong phạm vi được hỗ trợ | Phiên bản client được quản lý, cấu hình đường truy cập |
-| Điều kiện xác thực | Chủ thể và mức xác thực đáp ứng yêu cầu | Bằng chứng MFA, độ mới nếu cần |
-| Sẵn sàng của đường phiên | Gateway và bằng chứng phiên có thể hoạt động theo yêu cầu | Kết quả chuẩn bị phiên, audit/recording readiness nếu bắt buộc |
-| Quyền và công việc | Đúng phạm vi, tài khoản và thời hạn | Request, phê duyệt, capability, grant hoặc lease |
+| Device identity | Exact requesting machine and still permitted for use | Device identity, key binding, or corresponding verification result |
+| Security state | Meets the task's profile | Compliance, endpoint protection, baseline, and risk state |
+| Freshness and origin | Evidence still valid and from trusted source | Observation timestamp, provider, baseline version |
+| Execution environment | Client and tools within supported scope | Managed client version, access-path configuration |
+| Authentication conditions | Subject and auth strength meet requirements | MFA evidence, freshness if required |
+| Session-path readiness | Gateway and session evidence can function as required | Session-preparation outcome, audit/recording readiness if mandatory |
+| Privileges and work | Exact scope, account, and duration | Request, approval, capability, grant, or lease |
 
-Health của endpoint là trọng tâm của bài. Các nhóm còn lại là điều kiện liên quan của luồng mở phiên, không nên gộp tất cả thành một cờ “máy khỏe”.
+Endpoint health is the focus of this lesson. The remaining groups are related conditions of the session-opening flow and should not all be collapsed into one “machine healthy” flag.
 
-Ví dụ, gateway tạm không sẵn sàng không chứng minh endpoint bị xâm nhập. Ngược lại, endpoint không đạt không thể được bỏ qua chỉ vì gateway đang hoạt động tốt.
+For example, a temporarily unavailable gateway does not prove endpoint compromise. Conversely, a failing endpoint cannot be waived merely because the gateway is running fine.
 
-## 4. Profile kiểm tra cho một phiên cụ thể
+## 4. Check profile for a specific session
 
-Một profile minh họa cho phiên quản trị production có thể yêu cầu:
+An illustrative profile for a production administrative session may require:
 
-- Thiết bị thuộc nhóm máy trạm quản trị được phép và chưa bị thu hồi.
-- Hệ điều hành, cấu hình bảo vệ và client đáp ứng baseline được chọn.
-- Bảo vệ endpoint được đánh giá theo nguồn phù hợp, không có trạng thái bị cấm.
-- Các quan sát bắt buộc còn đủ mới.
-- Có thể liên kết bằng chứng với đúng thiết bị đang yêu cầu.
-- Có khả năng thực thi phạm vi, thời hạn và bằng chứng phiên bắt buộc.
+- Device belongs to the permitted admin workstation group and is not revoked.
+- Operating system, protection configuration, and client meet the chosen baseline.
+- Endpoint protection evaluated via a suitable source, with no prohibited state.
+- Mandatory observations remain fresh enough.
+- Ability to bind evidence to the exact requesting device.
+- Ability to enforce scope, duration, and mandatory session evidence.
 
-Không áp mọi kiểm tra cho mọi nền tảng mà không biết cách đo. Một điều kiện không được hỗ trợ phải có cách xử lý rõ, chẳng hạn profile riêng hoặc giới hạn loại phiên, thay vì tự đánh dấu đạt.
+Do not apply every check to every platform without knowing how to measure it. An unsupported condition must have explicit handling, such as a separate profile or restricting session types, rather than auto-marking it as passing.
 
-Profile cũng cần tương xứng với công việc. Đọc dữ liệu không nhạy cảm trong lab và mở phiên quản trị nền tảng PAM có thể cần các điều kiện khác nhau. Tuy nhiên, “chỉ đọc” không tự đồng nghĩa rủi ro thấp nếu dữ liệu có credential hoặc thông tin nhạy cảm.
+Profiles must also be proportional to the task. Reading non-sensitive lab data and opening a PAM-platform admin session may need different conditions. However, “read-only” does not automatically mean low risk if the data contains credentials or sensitive information.
 
-Nếu tổ chức dùng compliance từ hệ thống quản lý thiết bị, phải biết policy nào tạo ra kết quả. Intune, chẳng hạn, đánh giá cấu hình theo compliance policy và nền tảng; nhịp đánh giá còn liên quan đến việc thiết bị check-in và chu kỳ cập nhật. Không nên coi một trạng thái compliant là kết quả đo lại tức thì mọi tín hiệu tại lúc mở phiên. [Tài liệu về compliance policy](https://learn.microsoft.com/en-us/intune/device-security/compliance/overview).
+If the organization uses compliance from a device management system, know which policy produces the result. Intune, for example, evaluates configurations per compliance policy and platform; evaluation cadence also relates to device check-in and update cycles. A compliant state should not be treated as an instantaneous re-measurement of every signal at session open. [Documentation on compliance policy](https://learn.microsoft.com/en-us/intune/device-security/compliance/overview).
 
-## 5. Quy trình preflight trước khi nhận quyền đích
+## 5. Preflight workflow before receiving target privileges
 
-Có thể tổ chức quy trình thành sáu bước:
+The workflow can be organized into six steps:
 
-1. **Xác định lần yêu cầu:** người dùng, thiết bị, đích, loại phiên, tài khoản/capability và request revision.
-2. **Thu thập bằng chứng:** lấy dữ liệu cần thiết từ các nguồn có thẩm quyền.
-3. **Kiểm tra chất lượng:** đúng thiết bị, đúng schema, đủ mới, baseline phù hợp và nguồn được xác minh.
-4. **Đánh giá profile:** phân loại đạt, không đạt hoặc chưa xác minh được.
-5. **Kiểm tra lại khi mở:** bảo đảm kết quả còn hiệu lực và phạm vi không bị thay đổi.
-6. **Mở phiên đúng điều kiện:** chỉ sau khi mọi điều kiện bắt buộc của luồng được đáp ứng.
+1. **Identify the attempt:** user, device, target, session type, account/capability, and request revision.
+2. **Collect evidence:** retrieve required data from authoritative sources.
+3. **Check quality:** exact device, right schema, sufficient freshness, matching baseline, and verified origin.
+4. **Evaluate profile:** classify as passing, failing, or unverified.
+5. **Re-check at open:** ensure results remain valid and scope has not changed.
+6. **Open session conditionally:** only after all mandatory conditions of the flow are satisfied.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu mở phiên cụ thể] --> B[Xác minh thiết bị và thu thập bằng chứng]
-    B --> C{Bằng chứng đủ và còn mới?}
-    C -->|Không| D[Chờ xác minh hoặc khắc phục nguồn]
-    C -->|Có| E{Đáp ứng health profile?}
-    E -->|Không| F[Không mở phiên và hướng dẫn khắc phục]
-    E -->|Có| G[Đối chiếu quyền, MFA và điều kiện phiên]
-    G --> H{Kết quả còn hiệu lực lúc mở?}
-    H -->|Không| B
-    H -->|Có| I[Cấp quyền hoặc credential đúng phạm vi và mở phiên]
+    A[Specific session-open request] --> B[Verify device and collect evidence]
+    B --> C{Evidence sufficient and fresh?}
+    C -->|No| D[Wait for verification or remediate source]
+    C -->|Yes| E{Meets health profile?}
+    E -->|No| F[Do not open session and guide remediation]
+    E -->|Yes| G[Reconcile privileges, MFA, and session conditions]
+    G --> H{Result still valid at open?}
+    H -->|No| B
+    H -->|Yes| I[Grant scoped privilege or credential and open session]
 ```
 
-Luồng không yêu cầu mọi phép đo đều phải thực hiện mới từ đầu cho từng lần. Có thể dùng bằng chứng còn hợp lệ theo profile, nhưng việc dùng lại cần được giới hạn và giải thích được.
+The flow does not require running every measurement from scratch each time. Evidence still valid per profile can be reused, yet reuse must be bounded and explainable.
 
-Không nạp thêm credential đích hoặc mở phiên đặc quyền trước khi gate tương ứng hoàn tất. Một phiên đăng nhập vào portal để gửi yêu cầu không nên bị coi là phiên quản trị đích đã được cho phép.
+Do not load target credentials or open privileged sessions before the corresponding gate completes. Logging into a portal to submit a request should not be treated as an already-authorized target administrative session.
 
-## 6. Phân biệt health của bảo vệ endpoint với việc có phần mềm cài đặt
+## 6. Distinguishing endpoint protection health from installed software
 
-Một biểu tượng ứng dụng xuất hiện hoặc một service tồn tại chưa đủ để chứng minh toàn bộ khả năng bảo vệ và quan sát đang hoạt động.
+An application icon appearing or a service existing is insufficient to prove all protection and observation capabilities are working.
 
-Cần tách ít nhất các câu hỏi: phần mềm có được cài không, chức năng cần thiết có bật không, sensor có báo cáo không và nguồn trung tâm có đủ dữ liệu để đánh giá rủi ro không.
+Separate at least these questions: is the software installed, are required features enabled, is the sensor reporting, and does the central source have enough data to assess risk?
 
-Trong Microsoft Defender for Endpoint, thông tin device health phản ánh khả năng cung cấp sensor data và giao tiếp với dịch vụ. Trạng thái có thể cho thấy thiết bị đang báo cáo, cấu hình có vấn đề hoặc không còn báo cáo. Vì vậy, “không thấy cảnh báo mới” không tự đồng nghĩa thiết bị sạch nếu sensor đang mất khả năng quan sát. [Tài liệu kiểm tra sensor health](https://learn.microsoft.com/en-us/defender-endpoint/check-sensor-status).
+In Microsoft Defender for Endpoint, device health info reflects sensor data delivery and service communication. States may indicate the device is reporting, has configuration issues, or is no longer reporting. Thus, “no new alerts seen” does not automatically mean the device is clean if the sensor has lost observability. [Sensor health check documentation](https://learn.microsoft.com/en-us/defender-endpoint/check-sensor-status).
 
-Không áp nhãn và ngưỡng mặc định của một dashboard làm điều kiện cho mọi phiên nhạy cảm mà chưa đánh giá. Profile PAM có thể cần giới hạn độ mới hoặc tín hiệu cụ thể khác với cách một màn hình tổng hợp phân loại thiết bị.
+Do not apply default labels and thresholds from a dashboard as conditions for every sensitive session without evaluation. A PAM profile may require different freshness bounds or specific signals than how an overview screen classifies devices.
 
-Nếu nguồn quản lý và nguồn bảo vệ đưa kết quả khác nhau, dùng quy tắc giải quyết nguồn đã được định nghĩa. Không chọn kết quả thuận lợi nhất chỉ để hoàn thành preflight.
+If management and protection sources return conflicting results, apply a defined source-resolution rule. Do not pick the most favorable result merely to pass preflight.
 
-## 7. Quan sát local hỗ trợ chẩn đoán, không thay bằng chứng đáng tin
+## 7. Local observation aids diagnostics, does not replace trusted evidence
 
-Người vận hành có thể thực hiện một số kiểm tra chỉ đọc trong môi trường được cho phép để hiểu vì sao preflight chưa đạt. Các lệnh và công cụ phải phù hợp với nền tảng cùng sản phẩm đang dùng.
+Operators can run read-only checks in an authorized environment to understand why preflight failed. Commands and tools must match the platform and product in use.
 
-Ví dụ trên một máy lab Windows có module Defender phù hợp:
+Example on a Windows lab machine with the appropriate Defender module:
 
 ```powershell
 Get-MpComputerStatus |
@@ -119,58 +119,58 @@ Get-MpComputerStatus |
                   AntivirusSignatureLastUpdated
 ```
 
-`Get-MpComputerStatus` trả trạng thái phần mềm antimalware trên máy. Ví dụ chỉ chọn một số thuộc tính để quan sát, không thay cấu hình và không tạo kết luận tổng hợp cho toàn bộ health profile. [Tài liệu Get-MpComputerStatus](https://learn.microsoft.com/en-us/powershell/module/defender/get-mpcomputerstatus?view=windowsserver2025-ps).
+`Get-MpComputerStatus` returns antimalware software status on the machine. The example selects only a few attributes to observe, changes no configuration, and forms no composite conclusion for the entire health profile. [Get-MpComputerStatus documentation](https://learn.microsoft.com/en-us/powershell/module/defender/get-mpcomputerstatus?view=windowsserver2025-ps).
 
-Cần hiểu giới hạn của output:
+Limitations of the output must be understood:
 
-- Các thuộc tính này không tự chứng minh sensor EDR đang giao tiếp bình thường.
-- Trạng thái antivirus không đại diện mọi kiểm tra như baseline hệ điều hành hoặc quản lý thiết bị.
-- Nếu lệnh không tồn tại hoặc lỗi, chưa thể suy ra máy không có bảo vệ; có thể đang dùng sản phẩm khác hoặc môi trường không hỗ trợ.
-- Một ảnh chụp hoặc đoạn output người dùng gửi không nên được dùng thay toàn bộ pipeline bằng chứng đã xác minh.
+- These attributes do not automatically prove the EDR sensor is communicating normally.
+- Antivirus status does not represent all checks such as OS baseline or device management.
+- If the command does not exist or errors, one cannot infer the machine lacks protection; another product may be in use or the environment unsupported.
+- A screenshot or output snippet sent by a user should not replace the entire verified evidence pipeline.
 
-Không chạy lệnh sửa cấu hình, tắt bảo vệ, cài công cụ tùy ý hoặc cấp local admin rộng chỉ để làm các ô kiểm tra chuyển xanh. Việc khắc phục cần đi qua công cụ và thẩm quyền quản lý thiết bị phù hợp.
+Do not run commands altering configuration, disabling protections, installing arbitrary tools, or granting broad local admin merely to turn check boxes green. Remediation must pass through appropriate device-management tools and authority.
 
-## 8. Độ mới: kiểm tra sát lúc mở session
+## 8. Freshness: check close to session open
 
-Có ba thời điểm nên lưu riêng: lúc nguồn quan sát, lúc hệ thống nhận dữ liệu và lúc PAM đánh giá. Một bản ghi vừa đến có thể chứa quan sát đã cũ.
+Three timestamps should be stored separately: when the source observed, when the system ingested data, and when PAM evaluated. A newly arrived record may contain a stale observation.
 
-Ví dụ giả lập:
+Simulated example:
 
-| Thời điểm | Sự kiện | Ý nghĩa |
+| Time | Event | Meaning |
 |---|---|---|
-| T0 | Nguồn quan sát trạng thái đáp ứng | Tạo căn cứ cho một khoảng hiệu lực được định nghĩa |
-| T0 + 1 phút | PAM đánh giá preflight đạt | Chưa đồng nghĩa phiên đã mở |
-| T0 + 12 phút | Người dùng mới bấm mở phiên | Phải kiểm tra kết quả cũ còn đủ mới hay không |
-| Sau khi mở | Nguồn báo trạng thái rủi ro mới | Cần xử lý theo chính sách phiên đang chạy |
+| T0 | Source observes compliant state | Establishes basis for a defined validity window |
+| T0 + 1 min | PAM evaluates preflight passing | Does not yet mean session is opened |
+| T0 + 12 min | User finally clicks open session | Must check whether the old result is still fresh enough |
+| After open | Source reports new risk state | Must handle per running-session policy |
 
-Nếu profile chỉ chấp nhận bằng chứng trong năm phút của lab, kết quả ở T0 không thể dùng vô hạn cho hành động ở T0 + 12 phút. Con số này chỉ minh họa cách kiểm thử, không phải chuẩn chung.
+If the profile accepts evidence only within five minutes in the lab, the T0 result cannot be used indefinitely for an action at T0 + 12 minutes. This number illustrates how to test, not a universal standard.
 
-Độ mới của một bản tổng hợp cũng chưa đủ nếu một tín hiệu bắt buộc bên trong được đo từ lâu. Cần định nghĩa cách kiểm tra từng tín hiệu hoặc cách nguồn tổng hợp bảo đảm điều đó.
+Freshness of an aggregate record is also insufficient if a mandatory signal inside was measured long ago. Define how individual signals are checked or how the aggregator guarantees it.
 
-Khi nhận sự kiện không theo thứ tự, đừng để một bản ghi cũ đến muộn ghi đè trạng thái mới một cách không kiểm soát. Thời điểm tương lai bất thường hoặc không xác minh được cũng cần được phân loại, không làm kéo dài hiệu lực.
+When receiving events out of order, do not let a late-arriving stale record overwrite newer state uncontrollably. Abnormal future or unverifiable timestamps must also be classified rather than extending validity.
 
-## 9. Kết quả preflight và hướng xử lý
+## 9. Preflight outcomes and handling paths
 
-Một mô hình có thể dùng:
+A usable model:
 
-| Kết quả | Ý nghĩa | Hành vi trước phiên |
+| Outcome | Meaning | Pre-session behavior |
 |---|---|---|
-| `READY` | Các điều kiện health đã được xác minh và đáp ứng | Tiếp tục kiểm tra điều kiện cấp quyền và mở phiên |
-| `REMEDIATION_REQUIRED` | Có bằng chứng xác nhận không đạt một yêu cầu | Chưa mở phiên; hướng dẫn khắc phục phù hợp |
-| `UNVERIFIED` | Chưa đủ dữ liệu đáng tin hoặc dữ liệu quá hạn | Chờ, thử lại có giới hạn hoặc theo nhánh ngoại lệ được phép |
-| `PRECHECK_ERROR` | Lỗi kỹ thuật khiến quy trình kiểm tra không hoàn tất | Không coi là đạt; ghi lỗi và điều phối hỗ trợ |
+| `READY` | Health conditions verified and satisfied | Proceed to check authorization and open session |
+| `REMEDIATION_REQUIRED` | Evidence confirms a requirement failed | Do not open session; guide suitable remediation |
+| `UNVERIFIED` | Insufficient trustworthy data or data expired | Wait, bounded retry, or follow permitted exception branch |
+| `PRECHECK_ERROR` | Technical failure preventing check completion | Do not treat as passing; log error and coordinate support |
 
-Tên trạng thái là quy ước thiết kế. Điều quan trọng là phân biệt không đạt với chưa biết, đồng thời không cấp quyền chỉ vì hệ thống gặp lỗi.
+State names are a design convention. What matters is distinguishing failed from unknown, while never granting privileges merely because the system hit an error.
 
-Thông báo nên chỉ ra việc cần làm: thiết bị chưa nhận baseline, bằng chứng quá hạn, sensor chưa báo cáo hoặc nguồn xác minh đang lỗi. Không yêu cầu người dùng tự nhập một cờ “đã kiểm tra” để thay kết quả hệ thống.
+Messages should indicate what must be done: device missing baseline, evidence expired, sensor not reporting, or verification source failing. Do not ask users to enter a “checked” flag manually to override system results.
 
-Phê duyệt công việc và preflight health là hai điều kiện độc lập. Một request được duyệt có thể chờ thiết bị khắc phục; việc chủ dịch vụ đã duyệt không tự có thẩm quyền bỏ qua mọi yêu cầu bảo mật endpoint.
+Work approval and preflight health are independent conditions. An approved request may wait for device remediation; approval by a service owner does not inherently grant authority to bypass all endpoint security requirements.
 
-## 10. Ràng buộc kết quả với đúng lần mở phiên
+## 10. Binding results to the exact session-opening attempt
 
-Một kết quả health tổng quát dễ bị dùng nhầm cho người, máy hoặc phạm vi khác. Hệ thống cần giữ liên kết giữa precheck và lần mở session.
+A generic health result is easily misapplied to another person, machine, or scope. The system must maintain linkage between precheck and session open.
 
-Mô hình bản ghi minh họa:
+Illustrative record model:
 
 ```json
 {
@@ -189,15 +189,15 @@ Mô hình bản ghi minh họa:
 }
 ```
 
-Đây là dữ liệu phía hệ thống sau xác minh, không phải JSON tự khai từ client để được tin. Cách biểu diễn thời hạn và bảo vệ kết quả phải theo tích hợp thực tế.
+This is server-side verified data, not self-asserted JSON from a client to be trusted. How expiration and result integrity are represented must follow real integration.
 
-Trước mở phiên, kiểm tra lại chủ thể, thiết bị, request revision, đích, tài khoản và hiệu lực. Không dùng kết quả dành cho máy A để cấp phiên máy B. Nếu người dùng sửa đích hoặc loại phiên, phải đánh giá điều kiện tương ứng cho phạm vi mới.
+Before opening the session, re-verify subject, device, request revision, target, account, and validity. Do not use a result meant for machine A to grant a session on machine B. If the user alters target or session type, evaluate conditions corresponding to the new scope.
 
-Nếu dùng cache, khóa và thời hạn cache phải phản ánh các điều kiện ảnh hưởng kết quả. Cache theo username đơn lẻ không đủ khi cùng người có nhiều thiết bị hoặc loại công việc khác nhau.
+If caching is used, cache keys and TTLs must reflect conditions affecting outcomes. Caching by username alone is insufficient when the same person has multiple devices or task types.
 
-## 11. Mã giả điều phối gate mở phiên
+## 11. Pseudocode coordinating the session-open gate
 
-Đoạn sau mô tả trách nhiệm của luồng, không phải chương trình hoàn chỉnh hoặc verifier mật mã:
+The following describes flow responsibilities, not a complete program or cryptographic verifier:
 
 ```text
 function openPrivilegedSession(request, authenticatedContext):
@@ -234,94 +234,94 @@ function openPrivilegedSession(request, authenticatedContext):
     return createScopedSessionAndRecordOutcome(request, healthDecision)
 ```
 
-Việc ghi kết quả và mở phiên cần được thiết kế để không dùng một quyết định hết hạn hoặc sai phạm vi. Nếu các bước thực hiện bất đồng bộ, giữ đủ trạng thái để đối chiếu khi retry, tránh tạo thêm phiên ngoài ý định.
+Recording results and opening sessions must be designed so an expired or out-of-scope decision cannot be used. If steps execute asynchronously, keep enough state to reconcile upon retry, avoiding creating unintended extra sessions.
 
-Nếu tạo phiên trả timeout, không mặc định chắc chắn chưa có phiên. Đối soát kết quả bằng định danh được quản lý trước khi thử mở tiếp. Preflight đạt không loại bỏ các vấn đề nhất quán của luồng cấp quyền.
+If session creation times out, do not assume for certain no session was created. Reconcile outcome by managed identifier before retrying. A passing preflight does not eliminate consistency issues in the authorization flow.
 
-Không đưa credential vào log lỗi hoặc output debug của bước mở phiên. Tham chiếu tài khoản và lease thường phù hợp hơn giá trị bí mật.
+Do not place credentials into error logs or debug outputs of the session-opening step. Account and lease references are generally more appropriate than secret values.
 
-## 12. Khắc phục và thực hiện lại
+## 12. Remediation and retrying
 
-Một luồng khắc phục có thể bắt đầu bằng xác định nguyên nhân, giao đúng đội hỗ trợ, thực hiện thay đổi được cho phép và chờ bằng chứng mới. Không đánh dấu đạt chỉ vì người dùng nói đã khởi động lại máy hoặc đã bấm đồng bộ.
+A remediation flow can start by identifying root cause, routing to the right support team, making authorized changes, and waiting for fresh evidence. Do not mark passing merely because the user says they rebooted or clicked sync.
 
-Phân biệt các loại công việc:
+Distinguish task types:
 
-- Cập nhật hoặc cấu hình thiết bị theo công cụ quản lý.
-- Sửa onboarding, mapping định danh hoặc giao tiếp của sensor.
-- Xử lý dấu hiệu xâm nhập theo quy trình ứng phó.
-- Sửa policy hoặc nguồn đánh giá khi có lỗi đã được xác nhận.
+- Updating or configuring the device via management tools.
+- Fixing onboarding, identity mapping, or sensor communication.
+- Handling compromise indicators per response procedure.
+- Fixing policies or evaluation sources when a bug is confirmed.
 
-Nếu có nghi ngờ thiết bị bị kiểm soát, không tiếp tục dùng nó để nạp credential đặc quyền chỉ nhằm hoàn thành tác vụ đang gấp. Điều phối sang thiết bị quản trị khác đáp ứng yêu cầu hoặc dùng quy trình khẩn cấp đã thiết kế.
+If device compromise is suspected, do not continue using it to load privileged credentials merely to finish an urgent task. Pivot to another qualifying admin device or use a designed emergency procedure.
 
-Đường khắc phục nên hoạt động mà không yêu cầu trước quyền production đang bị chặn. Nếu không, người dùng có thể bị mắc vòng lặp phải có quyền mới sửa được điều kiện để nhận quyền.
+Remediation paths should work without first requiring the blocked production privileges. Otherwise, users can get trapped in a loop needing privileges to fix the condition to get privileges.
 
-Sau khắc phục, thực hiện lại gate và liên kết kết quả mới với request. Giữ lịch sử thất bại cần thiết để giải thích sự kiện, không sửa kết quả cũ thành đạt như thể lần đầu chưa từng có vấn đề.
+After remediation, re-run the gate and link the new result to the request. Preserve necessary failure history to explain events, rather than overwriting the old result to passing as if no problem ever occurred.
 
-## 13. Trạng thái thay đổi sau khi session đã mở
+## 13. Status changes after a session has opened
 
-Preflight là kiểm tra trước phiên, không phải lời hứa trạng thái sẽ giữ nguyên trong toàn bộ phiên. Cần có chính sách cho tín hiệu mới sau khi quyền đã được cấp.
+Preflight is a pre-session check, not a promise that state remains unchanged for the entire session. A policy is needed for new signals arriving after privileges are granted.
 
-Hệ thống có thể chặn phiên mới, chặn hoạt động bổ sung, thu hồi lease hoặc đóng phiên qua cơ chế được hỗ trợ. Lựa chọn cần dựa trên rủi ro và tác động vận hành; không để từng node tự suy đoán.
+The system may block new sessions, block additional activities, revoke leases, or close sessions via supported mechanisms. Choices must rest on risk and operational impact; do not let individual nodes guess.
 
-Đóng session không tự bảo đảm dừng mọi tiến trình nền hoặc vô hiệu hóa mọi credential đã được tiết lộ. Nếu người dùng đã nhận mật khẩu có thể dùng ngoài proxy, cần đánh giá khả năng sử dụng tiếp và cơ chế thu hồi hoặc luân chuyển tương ứng.
+Closing a session does not automatically guarantee stopping all background processes or invalidating all disclosed credentials. If the user received a password usable outside the proxy, assess continued usability and corresponding revocation or rotation mechanisms.
 
-Đo độ trễ từ nguồn quan sát đến quyết định và thực thi. Nếu thiết kế chỉ kiểm tra khi tạo phiên, phải nói rõ giới hạn đó thay vì mô tả như đã kiểm soát liên tục.
+Measure latency from observation source to decision and enforcement. If the design checks only at session creation, state that limitation clearly rather than describing it as continuous control.
 
-Cũng cần xử lý trường hợp chỉ mất kết nối nguồn posture. Một lần timeout ngắn và một bằng chứng xác nhận rủi ro nghiêm trọng có thể dẫn đến các hành vi khác nhau, nhưng mọi nhánh đều cần chính sách có trách nhiệm và bằng chứng.
+Also handle mere connectivity loss to the posture source. A brief timeout and confirmed high-risk evidence may lead to different actions, yet every branch needs accountable policy and evidence.
 
-## 14. Ngoại lệ và sự cố nền tảng kiểm tra
+## 14. Exceptions and check-platform outages
 
-Dịch vụ preflight có thể gặp lỗi trong lúc đội vận hành cần xử lý sự cố khác. Cần chuẩn bị cách duy trì khả năng quản trị mà không biến lỗi kiểm tra thành cho phép mặc định.
+The preflight service may fail while operations teams must handle another incident. Ways to sustain administration without turning check failures into default approval must be prepared.
 
-Một ngoại lệ có thể chỉ cho phép chủ thể và thiết bị nhất định thực hiện tác vụ hẹp trong thời gian xác định, với kiểm soát bù đắp và người có thẩm quyền. Không dùng ngoại lệ chung không hết hạn cho mọi quản trị viên.
+An exception may permit only specific subjects and devices to perform narrow tasks for a defined duration, with compensating controls and an authorized party. Do not use blanket non-expiring exceptions for all administrators.
 
-Tài khoản hoặc đường break-glass phải có quy trình riêng, bao gồm xác thực, nơi giữ credential, phạm vi, cảnh báo và đối chiếu sau sử dụng. Việc dùng khẩn cấp không có nghĩa xóa dấu vết hoặc biến thiết bị chưa rõ trạng thái thành đạt profile thông thường.
+Break-glass accounts or paths must have dedicated procedures, including authentication, credential storage, scope, alerts, and post-use reconciliation. Emergency use does not mean erasing traces or turning an unknown-state device into passing the normal profile.
 
-Nếu cho phép dùng cache trong một sự cố nguồn, cần giới hạn rõ loại bằng chứng còn hợp lệ và điều kiện không được dùng cache. Không áp dụng một quy tắc “lấy bản tốt cuối cùng” vô thời hạn.
+If caching is permitted during a source outage, clearly bound which evidence remains valid and when caching cannot be used. Do not apply a “take last known good” rule indefinitely.
 
-Sau khi dịch vụ hồi phục, đối soát những phiên đã mở, ngoại lệ còn tồn tại và credential cần xử lý. Chỉ đóng incident của pipeline chưa chứng minh mọi quyền tạm đã được thu hồi.
+Once services recover, reconcile opened sessions, remaining exceptions, and credentials needing handling. Closing the pipeline incident alone does not prove all temporary privileges were revoked.
 
-## 15. Bằng chứng, chỉ số và trách nhiệm vận hành
+## 15. Evidence, metrics, and operational accountability
 
-Một hồ sơ preflight cần giải thích được ai yêu cầu, dùng thiết bị nào, đánh giá profile nào, dựa trên nguồn nào, lúc nào và kết quả ra sao. Khi có phiên, nối tới tài nguyên, tài khoản đích, grant hoặc lease và kết quả kết thúc.
+A preflight record must explain who requested, which device was used, which profile was evaluated, based on which sources, when, and with what outcome. When a session exists, link to resource, target account, grant or lease, and termination result.
 
-Không lưu toàn bộ dữ liệu endpoint nếu không cần. Giới hạn thông tin nhạy cảm, quyền đọc và thời hạn giữ theo mục đích; tuyệt đối không cần private key, password hay token đầy đủ để chứng minh health đã được kiểm tra.
+Do not store full endpoint data if unnecessary. Limit sensitive details, read permissions, and retention per purpose; private keys, passwords, or full tokens are never needed to prove health was checked.
 
-Có thể theo dõi tỷ lệ READY, cần khắc phục, chưa xác minh và lỗi kỹ thuật; thời gian từ yêu cầu đến kết quả; độ trễ từng nguồn; số phiên mở bằng ngoại lệ; và số phiên không nối được precheck.
+One can track rates of `READY`, remediation required, unverified, and technical errors; time from request to result; per-source latency; sessions opened under exception; and sessions not linked to a precheck.
 
-Tỷ lệ READY cao không tự chứng minh kiểm soát tốt. Nó có thể tăng do baseline bị nới hoặc parser bỏ qua kiểm tra bắt buộc. Theo dõi thay đổi profile, nguồn dữ liệu và đường truy cập để hiểu kết quả.
+A high `READY` rate does not automatically prove strong control. It could rise because baselines were loosened or parsers skipped mandatory checks. Monitor profile changes, data sources, and access paths to understand outcomes.
 
-Phân công rõ đội quản lý endpoint, đội vận hành PAM, chủ công việc và đội ứng phó. Người duyệt nghiệp vụ không nhất thiết là người có thẩm quyền sửa baseline hoặc chấp thuận ngoại lệ an toàn thiết bị.
+Clearly divide responsibilities across endpoint management, PAM operations, work owners, and response teams. Business approvers do not necessarily hold authority to modify baselines or approve device-security exceptions.
 
-## 16. Bộ kiểm thử chấp nhận trong lab
+## 16. Lab acceptance test suite
 
-Chuẩn bị tài khoản, endpoint và đích giả lập được phép. Dùng bộ bằng chứng hoặc nguồn thử nghiệm để tạo nhánh lỗi, không tắt bảo vệ production chỉ để kiểm thử gate.
+Prepare authorized test accounts, endpoints, and simulated targets. Use test evidence sets or sources to trigger failure branches; do not disable production protections merely to test the gate.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Đúng thiết bị, đủ bằng chứng mới và đạt profile | Tiếp tục kiểm tra quyền rồi mở đúng phiên |
-| Cổng PAM truy cập được nhưng sensor chưa báo cáo | Không suy từ kết nối mạng thành health đạt |
-| Bản ghi mới nhận chứa quan sát cũ | Xử lý theo độ mới của quan sát bắt buộc |
-| Bằng chứng thuộc thiết bị khác | Không dùng để mở phiên từ thiết bị hiện tại |
-| Một kiểm tra bắt buộc thất bại | Cần khắc phục, chưa mở phiên |
-| Nguồn bị timeout hoặc trả schema không hợp lệ | UNVERIFIED hoặc lỗi kỹ thuật theo thiết kế, không mặc định đạt |
-| Preflight đạt nhưng mở phiên sau khi hết hiệu lực | Kiểm tra lại |
-| Sửa target hoặc request revision sau preflight | Kết quả cũ không mở cho phạm vi mới |
-| MFA hoặc phê duyệt thiếu dù health đạt | Không cấp quyền chỉ dựa vào health |
-| Audit/recording bắt buộc chưa sẵn sàng | Không mở phiên thiếu điều kiện bắt buộc |
-| Retry sau timeout tạo session | Đối soát để tránh tạo phiên ngoài ý định |
-| Nguồn báo rủi ro mới khi session đang mở | Thực thi đúng hành vi và độ trễ đã cam kết |
-| Ngoại lệ hết hạn | Không tiếp tục mở phiên bằng ngoại lệ đó |
-| Gọi API mở session ngoài UI | Vẫn qua gate tương ứng |
+| Exact device, sufficient fresh evidence, meets profile | Proceeds to check privileges then opens exact session |
+| PAM portal reachable yet sensor not reporting | Does not infer healthy from network connectivity |
+| Newly received record contains stale observation | Handled per freshness of mandatory observations |
+| Evidence belongs to a different device | Not used to open session from current device |
+| A mandatory check fails | Remediation required, session not opened |
+| Source times out or returns invalid schema | `UNVERIFIED` or technical error per design, not passing by default |
+| Preflight passes yet session opened after expiration | Re-checked |
+| Target or request revision modified after preflight | Old result does not open for new scope |
+| MFA or approval missing despite passing health | Privileges not granted based on health alone |
+| Mandatory audit/recording not ready | Session not opened missing mandatory condition |
+| Retry after session-creation timeout | Reconciled to avoid creating unintended sessions |
+| Source reports new risk while session open | Enforces committed behavior and latency |
+| Exception expired | Cannot continue opening sessions via that exception |
+| Calling open-session API outside UI | Still passes through corresponding gate |
 
-Kiểm thử cả kết quả ở broker và trạng thái thực tế tại đích. Một thông báo “đã chặn” chưa đủ nếu phiên hoặc credential đã được tạo trước khi bước kiểm tra hoàn tất.
+Test both broker outcomes and actual target-side state. A “blocked” message is insufficient if a session or credential was already created before checks finished.
 
-## 17. Thực hành hoàn thiện runbook trước phiên
+## 17. Practice completing a pre-session runbook
 
-Chọn một phiên lab cụ thể, chẳng hạn SSH qua proxy đến tài nguyên giả lập production. Xác định profile, nguồn dữ liệu, giới hạn độ mới và cách liên kết thiết bị.
+Pick a concrete lab session, such as SSH via proxy to a simulated production resource. Define the profile, data sources, freshness limits, and device-binding method.
 
-Viết runbook gồm các bước xác định yêu cầu, thu thập, đánh giá, xử lý không đạt và kiểm tra lại ngay trước mở. Ghi riêng những phép quan sát local phục vụ chẩn đoán với bằng chứng mà hệ thống dùng để thực thi.
+Write a runbook covering request identification, collection, evaluation, handling failures, and re-checking right before open. Document local diagnostic observations separately from the evidence the system uses for enforcement.
 
-Sau đó chuẩn bị ba ca: đủ điều kiện, sensor mất khả năng báo cáo và kết quả hết hạn trước khi bấm mở. Đối chiếu trạng thái phiên, quyền hoặc credential đã tạo cùng log tương ứng.
+Then prepare three cases: eligible, sensor losing reporting capability, and result expiring before clicking open. Reconcile session status, created privileges or credentials, and corresponding logs.
 
-Runbook đạt yêu cầu khi có thể chứng minh rằng đúng thiết bị đã được đánh giá theo đúng profile cho lần truy cập đó, các điều kiện thiếu không bị biến thành đạt và chỉ sau khi hoàn tất gate hệ thống mới mở quyền đặc biệt trong phạm vi được cho phép.
+The runbook is satisfactory when it can prove the exact device was evaluated against the exact profile for that access attempt, missing conditions were not turned into passing, and only after completing the gate did the system open special privileges within permitted scope.

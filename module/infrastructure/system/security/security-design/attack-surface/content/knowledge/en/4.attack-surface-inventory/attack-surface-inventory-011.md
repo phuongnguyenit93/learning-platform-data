@@ -1,469 +1,469 @@
-# Shadow asset
+# Shadow Asset
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích shadow asset là gì và phân biệt nó với tài sản chưa được ghi nhận hoặc tài sản ngoài phạm vi.
-- Nhận diện nguyên nhân khiến ứng dụng, API, cloud resource, danh tính, thiết bị mạng và thành phần chuỗi cung ứng xuất hiện ngoài quy trình quản lý.
-- Khám phá dấu hiệu shadow asset từ nguồn dữ liệu nội bộ và quan sát bên ngoài.
-- Xác minh quyền sở hữu, mục đích, trạng thái, mức độ phơi lộ và dữ liệu liên quan.
-- Đánh giá rủi ro dựa trên criticality, exposure, quyền truy cập, lỗ hổng và quan hệ phụ thuộc.
-- Xử lý shadow asset theo quy trình an toàn, có chủ sở hữu và bằng chứng.
-- Thiết lập kiểm soát giúp ngăn tài sản mới phát sinh ngoài danh mục.
+- Explain what a shadow asset is and distinguish it from an unregistered asset or an out-of-scope asset.
+- Identify why applications, APIs, cloud resources, identities, network devices, and supply chain components appear outside governance processes.
+- Discover shadow asset signals from internal data sources and external observations.
+- Verify ownership, purpose, status, exposure level, and related data.
+- Assess risk based on criticality, exposure, access permissions, vulnerabilities, and dependencies.
+- Handle shadow assets through a safe, owner-assigned, evidence-backed process.
+- Establish controls to prevent new assets from emerging outside the catalog.
 
-## 1. Shadow asset là gì?
+## 1. What Is a Shadow Asset?
 
-**Shadow asset (tài sản ngoài danh mục quản lý)** là tài sản công nghệ đang được tạo, sử dụng hoặc duy trì trong môi trường của tổ chức nhưng chưa được ghi nhận, phê duyệt hoặc quản lý đầy đủ theo quy trình kiểm kê và quản trị tài sản.
+A **shadow asset (an asset outside managed inventory)** is a technology asset created, used, or maintained in the organization's environment without being fully recorded, approved, or governed under asset inventory and management processes.
 
-Tài sản có thể được một nhóm tạo ra để giải quyết nhu cầu công việc cấp bách, do nhà cung cấp triển khai, được tự động tạo bởi nền tảng cloud hoặc còn sót lại sau khi dự án kết thúc. Nó vẫn có thể hoạt động, lưu dữ liệu, có danh tính và kết nối với hệ thống quan trọng dù không xuất hiện trong CMDB hoặc danh mục attack surface chính thức.
+An asset may be created by a team to meet an urgent business need, deployed by a vendor, provisioned automatically by a cloud platform, or left behind after a project ends. It can still run, store data, hold identities, and connect to critical systems even though it is absent from the CMDB or official attack surface catalog.
 
-Ví dụ:
+Examples:
 
-- Một máy chủ thử nghiệm được dựng nhanh trên cloud bằng tài khoản cá nhân.
-- Một tên miền phụ được tạo cho chiến dịch marketing nhưng không được bàn giao.
-- Một API mới được triển khai để tích hợp đối tác nhưng chưa có hồ sơ owner.
-- Một bucket lưu trữ công khai được tạo để chia sẻ tệp và bị quên sau dự án.
-- Một tài khoản dịch vụ hoặc OAuth application có quyền truy cập dữ liệu nhưng không được đăng ký.
-- Một VPN gateway, dashboard quản trị hoặc thiết bị mạng được nhà thầu lắp đặt ngoài quy trình.
-- Một package, container image hoặc pipeline CI/CD được nhóm phát triển sử dụng mà đội bảo mật chưa biết.
-- Một workspace SaaS lưu dữ liệu doanh nghiệp được tạo bằng tài khoản không thuộc quản lý tập trung.
+- A test server spun up quickly in the cloud using an individual account.
+- A subdomain created for a marketing campaign that was never handed over.
+- A new API deployed for a partner integration without an owner record.
+- A public storage bucket created to share files and forgotten after the project.
+- A service account or OAuth application with data access permissions that was never registered.
+- A VPN gateway, admin dashboard, or network device installed by a contractor outside standard processes.
+- A package, container image, or CI/CD pipeline used by a development team without the security team's knowledge.
+- A SaaS workspace storing corporate data created with an account outside centralized management.
 
-Shadow asset không nhất thiết được tạo với ý định xấu. Phần lớn có thể bắt nguồn từ nhu cầu hợp lệ và áp lực giao hàng. Rủi ro xuất hiện khi tổ chức không biết tài sản tồn tại, không xác định được người chịu trách nhiệm hoặc không áp dụng kiểm soát phù hợp.
+Shadow assets are not necessarily created with malicious intent. Most originate from legitimate needs and delivery pressure. Risk arises when the organization does not know the asset exists, cannot identify who is accountable, or fails to apply appropriate controls.
 
-## 2. Phân biệt shadow asset với các trạng thái tài sản khác
+## 2. Distinguishing Shadow Assets from Other Asset States
 
-Không phải mọi tài sản chưa xuất hiện trong CMDB đều là shadow asset. Cần xác định trạng thái bằng cách đối chiếu mục đích, quyền sở hữu và mức độ quản lý.
+Not every asset absent from the CMDB is a shadow asset. Determine status by cross-checking purpose, ownership, and governance level.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Managed asset | Tài sản đã được ghi nhận, có owner và được quản lý theo quy trình | API production có hồ sơ, phân loại dữ liệu và giám sát |
-| Shadow asset | Tài sản đang được sử dụng hoặc vận hành nhưng thiếu ghi nhận hoặc kiểm soát chính thức | Máy ảo cloud do nhóm dự án tự tạo |
-| Orphaned asset | Tài sản còn tồn tại nhưng không có owner hoặc mục đích vận hành rõ ràng | Tên miền phụ còn hoạt động sau khi nhóm phụ trách giải thể |
-| Unauthorized asset | Tài sản được tạo hoặc sử dụng trái với quyền, chính sách hoặc quy trình đã quy định | Dịch vụ lưu trữ cá nhân dùng để đưa dữ liệu công ty ra ngoài |
-| Out-of-scope asset | Tài sản không được phép kiểm thử trong một hoạt động đánh giá cụ thể | Hạ tầng nhà cung cấp không có ủy quyền kiểm thử |
-| Unknown asset | Tài sản vừa được phát hiện và chưa đủ bằng chứng để phân loại | Một public IP chưa xác định được owner |
+| Managed asset | Asset is recorded, has an owner, and is governed under processes | Production API with documentation, data classification, and monitoring |
+| Shadow asset | Asset is used or operated while lacking official recording or controls | Cloud VM provisioned independently by a project team |
+| Orphaned asset | Asset still exists without a clear owner or operational purpose | Active subdomain after its responsible team dissolved |
+| Unauthorized asset | Asset created or used in violation of established authority, policy, or process | Personal cloud storage used to move company data outside |
+| Out-of-scope asset | Asset disallowed from testing within a specific assessment activity | Vendor infrastructure lacking testing authorization |
+| Unknown asset | Newly discovered asset with insufficient evidence to classify | A public IP whose owner has not yet been identified |
 
-Các trạng thái có thể giao nhau. Một shadow asset có thể đồng thời là orphaned asset nếu không còn người chịu trách nhiệm. Một tài sản ngoài danh mục có thể hợp lệ về quyền sử dụng nhưng chưa được đưa vào quy trình kiểm kê. Tài sản chưa xác minh phải giữ trạng thái unknown cho tới khi có bằng chứng.
+States can overlap. A shadow asset can simultaneously be an orphaned asset if no one remains accountable. An uncataloged asset may be legitimately authorized for use yet still absent from inventory processes. Unverified assets must retain `unknown` status until evidence is obtained.
 
-Điều quan trọng là không kết luận quyền sở hữu hoặc quyền kiểm thử chỉ từ việc tài sản có tên miền, địa chỉ IP hay logo giống tổ chức.
+Importantly, do not infer ownership or testing authorization merely because an asset shares a domain name, IP address, or logo resembling the organization.
 
-## 3. Vì sao shadow asset xuất hiện?
+## 3. Why Do Shadow Assets Appear?
 
-### 3.1. Nhu cầu triển khai nhanh
+### 3.1. Need for Rapid Deployment
 
-Nhóm phát triển hoặc vận hành có thể tạo môi trường mới để thử nghiệm, demo hoặc xử lý sự cố. Nền tảng cloud cho phép tạo tài nguyên trong vài phút, trong khi quy trình phê duyệt và cập nhật CMDB có thể mất nhiều thời gian hơn.
+Development or operations teams may spin up new environments for testing, demos, or incident troubleshooting. Cloud platforms provision resources in minutes, whereas formal approvals and CMDB updates may take much longer.
 
-Nếu quy trình chính thức không đáp ứng được nhu cầu thực tế, nhóm có thể chọn con đường nhanh hơn và quên bàn giao tài sản sau đó.
+If formal processes do not match real-world agility, teams may take faster paths and forget to hand off the asset afterward.
 
-### 3.2. Phân tán trách nhiệm quản lý
+### 3.2. Fragmented Management Accountability
 
-Tổ chức có thể có nhiều nhóm sở hữu ứng dụng, cloud account, tenant SaaS, tên miền và thiết bị mạng. Nếu không có quy định rõ ai đăng ký tài sản và ai cập nhật danh mục, mỗi nhóm có thể nghĩ rằng nhóm khác đang quản lý.
+An organization may have multiple teams owning applications, cloud accounts, SaaS tenants, domains, and network devices. Without clear rules defining who registers assets and who updates catalogs, each team may assume another team is managing it.
 
-Các tài sản tích hợp giữa nhiều nhóm thường dễ bị bỏ sót nhất vì không có một owner duy nhất chịu trách nhiệm đầu cuối.
+Assets integrated across multiple teams are most easily missed because no single owner holds end-to-end accountability.
 
-### 3.3. Quy trình mua sắm và sử dụng SaaS không đồng bộ
+### 3.3. Unsynchronized SaaS Procurement and Usage
 
-Nhân viên có thể đăng ký công cụ cộng tác, lưu trữ, phân tích hoặc quản lý dự án bằng thẻ cá nhân để phục vụ công việc. Dữ liệu doanh nghiệp sau đó được tải lên dịch vụ mà bộ phận IT và bảo mật chưa đánh giá.
+Employees may sign up for collaboration, storage, analytics, or project management tools with personal cards to get work done. Corporate data is then uploaded to services IT and security have not evaluated.
 
-Việc một dịch vụ có thương hiệu uy tín không tự động bảo đảm tenant, quyền chia sẻ, vị trí dữ liệu hoặc cơ chế tích hợp phù hợp với yêu cầu của tổ chức.
+A reputable brand name does not guarantee the tenant, sharing permissions, data residency, or integration mechanisms meet organizational requirements.
 
-### 3.4. Tự động hóa tạo tài nguyên
+### 3.4. Automated Resource Provisioning
 
-Pipeline CI/CD, Infrastructure as Code, autoscaling, Kubernetes operator và serverless deployment có thể tạo ra nhiều tài nguyên mới. Nếu hệ thống tự động không gắn metadata, owner và môi trường, tài sản có thể xuất hiện mà không được liên kết với danh mục.
+CI/CD pipelines, Infrastructure as Code, autoscaling, Kubernetes operators, and serverless deployments can create numerous new resources. If automation omits metadata, owner, and environment tags, assets can emerge without being linked to the catalog.
 
-Tài nguyên tạm thời cũng có thể tồn tại lâu hơn dự kiến nếu job dọn dẹp thất bại hoặc tài khoản triển khai bị mất quyền.
+Temporary resources can also persist longer than intended if cleanup jobs fail or deployment accounts lose permissions.
 
-### 3.5. Mua lại, hợp nhất và thay đổi tổ chức
+### 3.5. Acquisitions, Mergers, and Organizational Changes
 
-Khi tổ chức mua lại công ty, mở văn phòng hoặc hợp nhất hệ thống, danh mục tài sản có thể chưa theo kịp môi trường mới. Tên miền, cloud tenant, tài khoản đặc quyền và tích hợp cũ tiếp tục hoạt động trong khi trách nhiệm quản lý đang được chuyển giao.
+When an organization acquires a company, opens an office, or consolidates systems, asset catalogs may lag behind new environments. Domains, cloud tenants, privileged accounts, and legacy integrations continue running while management responsibility shifts.
 
-### 3.6. Kết thúc dự án không hoàn tất
+### 3.6. Incomplete Project Wind-Down
 
-Dự án có thể đóng nhưng các tài sản phụ trợ vẫn còn: staging, database thử nghiệm, bucket, khóa API, tài khoản nhà thầu, DNS record, VPN user hoặc pipeline build. Nếu checklist kết thúc dự án chỉ tập trung vào mã nguồn và nhân sự, những thành phần này dễ bị quên.
+A project may close while auxiliary assets remain: staging environments, test databases, buckets, API keys, contractor accounts, DNS records, VPN users, or build pipelines. If project-closure checklists focus only on source code and personnel, these components are easily forgotten.
 
-## 4. Shadow asset có thể xuất hiện ở đâu?
+## 4. Where Can Shadow Assets Appear?
 
-### 4.1. Ứng dụng web và API
+### 4.1. Web Applications and APIs
 
-Các dấu hiệu thường gặp:
+Common signs:
 
-- Subdomain mới không có trong danh mục ứng dụng.
-- Trang demo, staging, debug hoặc dashboard quản trị.
-- API endpoint do nhóm sản phẩm tạo nhưng chưa đăng ký.
-- Webhook và callback kết nối tới hệ thống bên ngoài.
-- Phiên bản API cũ vẫn phản hồi sau khi ứng dụng mới phát hành.
-- Ứng dụng nội bộ được đưa ra Internet để hỗ trợ làm việc từ xa.
+- New subdomains absent from the application catalog.
+- Demo, staging, debug pages, or admin dashboards.
+- API endpoints created by product teams without registration.
+- Webhooks and callbacks connecting to external systems.
+- Legacy API versions still responding after new application releases.
+- Internal applications exposed to the Internet to support remote work.
 
-Cần xác định ứng dụng thuộc môi trường nào, ai sở hữu, dữ liệu gì được xử lý và endpoint có yêu cầu xác thực phù hợp hay không.
+Determine which environment the application belongs to, who owns it, what data is processed, and whether endpoints require appropriate authentication.
 
-### 4.2. Cloud và container
+### 4.2. Cloud and Containers
 
-Shadow asset có thể là:
+Shadow assets may include:
 
-- Virtual machine, public IP, load balancer hoặc storage bucket.
-- Database, cache, message broker hoặc dashboard có endpoint công khai.
-- Kubernetes namespace, ingress, service account và container registry.
-- Serverless function, API gateway hoặc cloud function.
-- Snapshot, backup, image và tài nguyên thử nghiệm không có lịch thu hồi.
+- Virtual machines, public IPs, load balancers, or storage buckets.
+- Databases, caches, message brokers, or dashboards with public endpoints.
+- Kubernetes namespaces, ingresses, service accounts, and container registries.
+- Serverless functions, API gateways, or cloud functions.
+- Snapshots, backups, images, and test resources lacking retirement schedules.
 
-Một cloud resource có thể được tạo bởi tài khoản tự động hoặc tài khoản cá nhân. Vì vậy, cần đối chiếu cloud inventory với tài khoản, project, subscription, billing và Infrastructure as Code.
+A cloud resource may be created by automated accounts or individual accounts. Thus, reconcile cloud inventories across accounts, projects, subscriptions, billing, and Infrastructure as Code.
 
-### 4.3. Danh tính và quyền truy cập
+### 4.3. Identities and Access Permissions
 
-Các tài sản danh tính thường bị bỏ sót gồm:
+Identity assets frequently overlooked include:
 
-- Tài khoản nhân viên, nhà thầu hoặc tài khoản khẩn cấp.
-- Service principal, service account và workload identity.
-- OAuth application, API token, access key và chứng thư.
-- Nhóm đặc quyền hoặc role được tạo trực tiếp trên tenant.
-- Tài khoản cũ chưa bị thu hồi sau khi dự án kết thúc.
-- Tích hợp SSO hoặc ứng dụng bên thứ ba được cấp quyền truy cập dữ liệu.
+- Employee, contractor, or emergency accounts.
+- Service principals, service accounts, and workload identities.
+- OAuth applications, API tokens, access keys, and certificates.
+- Privileged groups or roles created directly inside a tenant.
+- Legacy accounts unrevoked after project completion.
+- SSO integrations or third-party apps granted data access permissions.
 
-Danh tính là tài sản có thể tạo đường vào nhiều hệ thống. Cần ghi nhận owner, mục đích, quyền, thời hạn và cách thu hồi.
+Identities are assets that can open pathways into many systems. Record owner, purpose, permissions, expiration, and revocation method.
 
-### 4.4. Mạng và truy cập từ xa
+### 4.4. Networks and Remote Access
 
-Các ví dụ gồm:
+Examples include:
 
-- VPN gateway hoặc remote access service do nhà thầu triển khai.
-- Firewall rule mở tạm thời nhưng không được đóng.
-- Thiết bị mạng, access point hoặc router không có trong sơ đồ.
-- Cổng quản trị và giao thức quản lý được mở ra ngoài.
-- Tunnel kết nối giữa cloud và văn phòng không có owner rõ ràng.
-- DNS resolver, proxy hoặc hệ thống chuyển tiếp được dựng riêng.
+- VPN gateways or remote access services deployed by contractors.
+- Temporarily opened firewall rules never closed.
+- Network appliances, access points, or routers absent from diagrams.
+- Administrative ports and management protocols exposed externally.
+- Tunnels connecting cloud and offices without a clear owner.
+- Standalone DNS resolvers, proxies, or forwarding systems.
 
-Tài sản mạng có thể ảnh hưởng tới ranh giới tin cậy và đường đi tới nhiều hệ thống. Cần kiểm tra cả cấu hình và luồng kết nối, không chỉ địa chỉ IP.
+Network assets affect trust boundaries and paths to many systems. Inspect both configurations and connection flows, not just IP addresses.
 
-### 4.5. SaaS và dịch vụ bên thứ ba
+### 4.5. SaaS and Third-Party Services
 
-Shadow SaaS có thể chứa dữ liệu khách hàng, tài liệu nội bộ, thông tin xác thực hoặc bản sao dữ liệu vận hành. Ví dụ gồm dịch vụ chia sẻ tệp, khảo sát, CRM, chatbot, phân tích, quản lý mã nguồn và nền tảng AI bên ngoài.
+Shadow SaaS can hold customer data, internal documents, credentials, or operational data copies. Examples include file-sharing services, surveys, CRMs, chatbots, analytics, code hosting, and external AI platforms.
 
-Kiểm kê cần nhận diện tenant, chủ tài khoản, phương thức thanh toán, dữ liệu được chia sẻ, quyền tích hợp và điều kiện hợp đồng.
+Inventorying must identify tenants, account owners, payment methods, shared data, integration permissions, and contractual terms.
 
-### 4.6. Chuỗi cung ứng phần mềm
+### 4.6. Software Supply Chain
 
-Các tài sản dễ bị bỏ quên gồm:
+Easily forgotten assets include:
 
-- Repository cá nhân chứa mã nguồn tổ chức.
-- Package registry hoặc container registry không thuộc tổ chức.
-- Pipeline CI/CD sử dụng runner bên ngoài.
-- Công cụ ký artifact và khóa phát hành.
-- Dependency hoặc package mirror được nhóm tự vận hành.
-- Tài khoản bot và token có quyền publish package.
+- Personal repositories holding organizational source code.
+- External package registries or container registries outside the organization.
+- CI/CD pipelines using external runners.
+- Artifact signing tools and release keys.
+- Team-operated dependency or package mirrors.
+- Bot accounts and tokens with package-publishing permissions.
 
-Một tài sản trong chuỗi cung ứng có thể ảnh hưởng tới nhiều ứng dụng. Cần hiểu đường đi từ mã nguồn tới build, ký, phát hành và triển khai.
+A supply chain asset can impact multiple applications. Understand the path from source code through build, signing, release, and deployment.
 
-## 5. Tác động bảo mật của shadow asset
+## 5. Security Impact of Shadow Assets
 
-### 5.1. Điểm vào không được bảo vệ đầy đủ
+### 5.1. Inadequately Protected Entry Points
 
-Tài sản chưa được quản lý có thể không được cập nhật bản vá, không có MFA, không có WAF, không giới hạn mạng hoặc sử dụng cấu hình mặc định. Kẻ tấn công có thể tìm thấy điểm vào mà đội bảo mật không theo dõi.
+Unmanaged assets may lack patches, MFA, WAFs, network restrictions, or use default configurations. Attackers can discover entry points the security team does not monitor.
 
-### 5.2. Không có owner để xử lý
+### 5.2. No Owner to Remediate
 
-Khi phát hiện lỗ hổng, đội bảo mật có thể không biết ai chịu trách nhiệm. Phát hiện bị treo, bản vá không được triển khai và dịch vụ vẫn tiếp tục phơi lộ.
+When vulnerabilities are found, the security team may not know who is accountable. Findings stall, patches go unapplied, and services remain exposed.
 
-### 5.3. Dữ liệu đi qua kênh không được kiểm soát
+### 5.3. Data Traversing Uncontrolled Channels
 
-Shadow SaaS hoặc bucket có thể lưu dữ liệu nhạy cảm mà không có phân loại, mã hóa, kiểm soát chia sẻ, thời hạn lưu giữ hoặc cơ chế xóa.
+Shadow SaaS or buckets may store sensitive data lacking classification, encryption, sharing controls, retention limits, or deletion mechanisms.
 
-### 5.4. Danh tính và bí mật không được thu hồi
+### 5.4. Unrevoked Identities and Secrets
 
-Token, access key hoặc service account có thể tiếp tục hoạt động sau khi người tạo đã rời dự án. Nếu quyền rộng và không có log, một sự cố có thể khó phát hiện và khó khoanh vùng.
+Tokens, access keys, or service accounts can remain active after their creator leaves a project. With broad permissions and no logging, an incident becomes hard to detect and scope.
 
-### 5.5. Đường tấn công mở rộng
+### 5.5. Expanded Attack Paths
 
-Một máy chủ thử nghiệm có thể dùng chung thông tin xác thực với production, kết nối tới mạng quản trị hoặc lưu khóa truy cập. Dù máy chủ có criticality thấp, nó vẫn có thể trở thành điểm bắt đầu để tiếp cận tài sản quan trọng hơn.
+A test server might share credentials with production, connect to management networks, or store high-privilege access keys. Even with low criticality, it can become a starting point to reach higher-value assets.
 
-### 5.6. Điểm mù trong giám sát và ứng phó
+### 5.6. Monitoring and Response Blind Spots
 
-Tài sản không gửi log về hệ thống tập trung có thể không xuất hiện trong cảnh báo. Khi xảy ra sự cố, đội ứng phó thiếu dữ liệu để xác định phạm vi ảnh hưởng, thời điểm xâm nhập và các tài sản liên quan.
+Assets not forwarding logs to central systems will not appear in alerts. During an incident, responders lack data to scope impact, entry timing, and affected assets.
 
-## 6. Khám phá shadow asset từ nhiều nguồn
+## 6. Discovering Shadow Assets from Multiple Sources
 
-Không có một công cụ hoặc nguồn dữ liệu duy nhất có thể tìm thấy mọi shadow asset. Nên kết hợp nguồn nội bộ, dữ liệu cloud, danh tính, DNS, mạng, mua sắm và quan sát bên ngoài.
+No single tool or data source can find every shadow asset. Combine internal sources, cloud data, identities, DNS, networks, procurement, and external observations.
 
-| Nguồn | Dấu hiệu có thể phát hiện | Giới hạn |
+| Source | Discoverable Signals | Limitations |
 |---|---|---|
-| CMDB và danh mục ứng dụng | Tài sản đã đăng ký, owner, môi trường | Có thể thiếu tài sản mới hoặc tự tạo |
-| Cloud inventory/API | Resource, public IP, bucket, role, endpoint | Chỉ thấy tài khoản và tenant có quyền truy cập |
-| DNS và quản lý tên miền | Subdomain, CNAME, record cũ | Không chứng minh dịch vụ còn hoạt động hoặc owner |
-| Certificate Transparency | Tên miền xuất hiện trong chứng thư | Có thể chứa tên miền cũ hoặc không còn sử dụng |
-| Network inventory và firewall | Thiết bị, luồng mạng, rule mới | Có thể không nhận diện được ứng dụng logic |
-| Identity provider và IAM | Tài khoản, ứng dụng OAuth, service principal | Có thể thiếu danh tính ở tenant khác |
-| SaaS administration | Tenant, ứng dụng và hoạt động chia sẻ | Dịch vụ chưa được tích hợp có thể không hiển thị |
-| Procurement và expense | Thanh toán, hợp đồng, nhà cung cấp | Không phản ánh đầy đủ tài sản kỹ thuật |
-| EDR và endpoint management | Máy chủ, thiết bị, phần mềm cài đặt | Thiết bị không được quản lý có thể bị bỏ sót |
-| Repository và CI/CD | Repo, runner, package, artifact | Có thể thiếu kho mã nguồn cá nhân hoặc bên ngoài |
-| Quan sát Internet có kiểm soát | Domain, IP, cổng và dịch vụ phản hồi | Phải xác minh quyền sở hữu và phạm vi |
+| CMDB and application catalogs | Registered assets, owners, environments | May miss new or self-provisioned assets |
+| Cloud inventory/APIs | Resources, public IPs, buckets, roles, endpoints | Sees only accessible accounts and tenants |
+| DNS and domain management | Subdomains, CNAMEs, legacy records | Does not prove the service is active or identify owner |
+| Certificate Transparency | Domains appearing in certificates | May contain old or retired domain names |
+| Network inventory and firewalls | Appliances, network flows, new rules | May not recognize logical applications |
+| Identity provider and IAM | Accounts, OAuth apps, service principals | May miss identities in other tenants |
+| SaaS administration | Tenants, apps, and sharing activity | Unintegrated services may not appear |
+| Procurement and expenses | Payments, contracts, vendors | Does not fully reflect technical assets |
+| EDR and endpoint management | Servers, devices, installed software | Unmanaged devices may be missed |
+| Repositories and CI/CD | Repos, runners, packages, artifacts | May miss personal or external code repos |
+| Controlled Internet observation | Responding domains, IPs, ports, and services | Must verify ownership and scope |
 
-### 6.1. Đối chiếu danh mục với môi trường thực tế
+### 6.1. Reconciling Catalogs with Actual Environments
 
-Một phương pháp hữu ích là so sánh những gì các hệ thống quản lý ghi nhận với những gì các nguồn khám phá quan sát được.
+A useful method is comparing what governance systems record against what discovery sources observe.
 
-Ví dụ:
+For example:
 
-1. Xuất danh sách ứng dụng và hostname từ CMDB.
-2. Thu thập hostname từ DNS, chứng thư và cloud inventory.
-3. Chuẩn hóa tên miền, địa chỉ IP, định danh cloud và môi trường.
-4. Đối chiếu để tìm tài sản có trong nguồn khám phá nhưng chưa có trong danh mục.
-5. Gắn nguồn, thời điểm và độ tin cậy cho từng phát hiện.
-6. Chuyển tài sản mới sang hàng đợi xác minh owner.
+1. Export application and hostname lists from the CMDB.
+2. Collect hostnames from DNS, certificates, and cloud inventories.
+3. Normalize domains, IP addresses, cloud identifiers, and environments.
+4. Reconcile to find assets present in discovery sources but missing from the catalog.
+5. Attach source, timestamp, and confidence to each finding.
+6. Route new assets to an owner-verification queue.
 
-Không nên kết luận một tài sản là shadow chỉ vì hai nguồn có số lượng khác nhau. Có thể có sai lệch do thời gian đồng bộ, tài nguyên tạm thời, dữ liệu trùng hoặc tài sản thuộc bên thứ ba.
+Do not conclude an asset is a shadow asset simply because two sources show different counts. Discrepancies can stem from sync lag, ephemeral resources, duplicate data, or third-party assets.
 
-### 6.2. Khám phá thụ động và xác minh chủ động
+### 6.2. Passive Discovery and Active Verification
 
-**Khám phá thụ động** sử dụng dữ liệu sẵn có như CMDB, DNS, cloud inventory, log, chứng thư công khai và hồ sơ mua sắm. Phương pháp này phù hợp để tạo danh sách ứng viên và hạn chế tác động tới hệ thống.
+**Passive discovery** uses existing data such as CMDB, DNS, cloud inventories, logs, public certificates, and procurement records. This suits generating candidate lists while minimizing system impact.
 
-**Xác minh chủ động** tương tác với tài sản để kiểm tra trạng thái hoặc dịch vụ. Ví dụ: xác nhận HTTP response, chứng thư TLS hoặc cấu hình endpoint trên tài sản đã được phép kiểm tra.
+**Active verification** interacts with assets to check status or services—for example, confirming HTTP responses, TLS certificates, or endpoint configs on assets authorized for testing.
 
-Chỉ thực hiện xác minh chủ động khi tài sản và phương pháp nằm trong phạm vi được ủy quyền. Nếu phát hiện một mục tiêu chưa rõ quyền sở hữu, giữ trạng thái unknown và chuyển cho người điều phối xác minh.
+Perform active verification only when the asset and method are within authorized scope. When encountering a target with unclear ownership, retain `unknown` status and escalate to a coordinator to verify.
 
-## 7. Quy trình xác minh một shadow asset
+## 7. Process for Verifying a Shadow Asset
 
-### Bước 1: Ghi nhận phát hiện
+### Step 1: Record the Finding
 
-Tạo một bản ghi ban đầu với các trường:
+Create an initial record with these fields:
 
-- Tên, loại và định danh quan sát được.
-- Nguồn phát hiện và thời điểm.
-- Môi trường hoặc vị trí có khả năng liên quan.
-- Địa chỉ, hostname, tenant hoặc endpoint.
-- Bằng chứng quan sát tối thiểu.
-- Trạng thái ban đầu là unknown.
+- Observed name, type, and identifier.
+- Discovery source and timestamp.
+- Likely environment or location.
+- Address, hostname, tenant, or endpoint.
+- Minimum observed evidence.
+- Initial status set to `unknown`.
 
-Không đưa mật khẩu, token hoặc dữ liệu cá nhân vào ghi chú phát hiện.
+Do not include passwords, tokens, or personal data in finding notes.
 
-### Bước 2: Xác minh quyền sở hữu
+### Step 2: Verify Ownership
 
-Đối chiếu với:
+Reconcile against:
 
-- Chủ sở hữu tên miền và hồ sơ đăng ký.
-- Cloud account, project, subscription và billing owner.
-- Repository, pipeline và nhóm phát triển.
-- Danh sách nhà cung cấp, hợp đồng và bộ phận mua sắm.
-- Chủ sở hữu nghiệp vụ, kỹ thuật và người yêu cầu triển khai.
+- Domain owners and registration records.
+- Cloud account, project, subscription, and billing owners.
+- Repositories, pipelines, and development teams.
+- Vendor lists, contracts, and procurement departments.
+- Business owners, technical owners, and deployment requesters.
 
-Một hostname trỏ tới cloud provider không chứng minh tài sản thuộc tổ chức. Cần tìm bằng chứng về tenant, tài khoản hoặc người chịu trách nhiệm.
+A hostname pointing to a cloud provider does not prove the asset belongs to the organization. Find evidence of the tenant, account, or accountable person.
 
-### Bước 3: Xác minh mục đích và trạng thái
+### Step 3: Verify Purpose and Status
 
-Hỏi tài sản được tạo để làm gì, ai đang sử dụng, môi trường nào, còn cần thiết hay không và thời điểm dự kiến kết thúc.
+Determine why the asset was created, who uses it, which environment it belongs to, whether it is still needed, and its expected end date.
 
-Các trạng thái có thể gồm:
+Possible statuses include:
 
-- Active: đang phục vụ nhu cầu đã xác nhận.
-- Temporary: tài sản tạm thời có thời hạn.
-- Retired: đã ngừng sử dụng và chờ thu hồi hoàn tất.
-- Orphaned: không còn owner hoặc mục đích rõ ràng.
-- Unknown: chưa đủ bằng chứng.
+- Active: serving a confirmed need.
+- Temporary: time-bounded temporary asset.
+- Retired: decommissioned and awaiting final teardown.
+- Orphaned: no clear owner or purpose remains.
+- Unknown: insufficient evidence.
 
-### Bước 4: Xác minh phơi lộ và quyền truy cập
+### Step 4: Verify Exposure and Access Permissions
 
-Từ nguồn dữ liệu được phép, xác định:
+From authorized data sources, determine:
 
-- Có thể truy cập từ Internet, mạng nội bộ hay VPN?
-- Có endpoint công khai hoặc cổng quản trị không?
-- Cơ chế xác thực và phân quyền là gì?
-- Danh tính nào sở hữu hoặc vận hành tài sản?
-- Tài sản có kết nối tới database, API, cloud control plane hoặc mạng quản trị không?
-- Log và cảnh báo có được gửi về hệ thống tập trung không?
+- Reachable from the Internet, internal network, or VPN?
+- Are there public endpoints or administrative ports?
+- What are the authentication and authorization mechanisms?
+- Which identities own or operate the asset?
+- Does the asset connect to databases, APIs, cloud control planes, or management networks?
+- Are logs and alerts forwarded to central systems?
 
-Không thực hiện thử đăng nhập, quét cổng hoặc kiểm thử lỗ hổng trên tài sản chưa được phép.
+Do not attempt logins, port scans, or vulnerability tests on unauthorized assets.
 
-### Bước 5: Xác định dữ liệu và criticality
+### Step 5: Identify Data and Criticality
 
-Xem xét loại dữ liệu, số lượng người dùng, vai trò nghiệp vụ, tác động nếu gián đoạn và các hệ thống phụ thuộc.
+Examine data types, user counts, business role, outage impact, and dependent systems.
 
-Một tài nguyên thử nghiệm có thể trở thành tài sản quan trọng nếu đang lưu bản sao dữ liệu production hoặc chứa khóa truy cập có quyền cao.
+A test resource can become a critical asset if it stores a copy of production data or contains high-privilege access keys.
 
-### Bước 6: Phân loại và giao owner
+### Step 6: Classify and Assign Owner
 
-Sau khi có đủ bằng chứng, xác định tài sản là:
+Once sufficient evidence exists, determine whether the asset is:
 
-- Tài sản hợp lệ cần đăng ký.
-- Tài sản cần chuyển vào quy trình phê duyệt.
-- Tài sản không được phép sử dụng.
-- Tài sản mồ côi cần xử lý.
-- Tài sản thuộc bên thứ ba hoặc ngoài phạm vi.
+- A valid asset needing registration.
+- An asset needing routing into an approval process.
+- An unauthorized asset.
+- An orphaned asset needing handling.
+- A third-party or out-of-scope asset.
 
-Ghi owner nghiệp vụ, owner kỹ thuật, người phê duyệt và hạn xử lý. Nếu chưa xác minh được, tiếp tục giữ trạng thái unknown và đặt thời hạn điều tra.
+Record business owner, technical owner, approver, and remediation deadline. If still unverified, maintain `unknown` status and set an investigation deadline.
 
-## 8. Đánh giá và ưu tiên rủi ro
+## 8. Assessing and Prioritizing Risk
 
-Không phải mọi shadow asset đều có cùng mức độ rủi ro. Nên xem xét nhiều yếu tố:
+Not all shadow assets carry identical risk. Consider multiple factors:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| Exposure | Tài sản có thể truy cập từ Internet hoặc nguồn không tin cậy không? |
-| Criticality | Hậu quả nếu tài sản bị xâm phạm hoặc ngừng hoạt động lớn đến đâu? |
-| Data | Có dữ liệu cá nhân, tài chính, bí mật hoặc dữ liệu production không? |
-| Identity | Có tài khoản đặc quyền, token hoặc quyền truy cập liên hệ thống không? |
-| Vulnerability | Có lỗ hổng, cấu hình yếu hoặc thành phần lỗi thời không? |
-| Dependency | Tài sản có đường kết nối tới hệ thống quan trọng không? |
-| Monitoring | Có log, cảnh báo và khả năng ứng phó không? |
-| Ownership | Có owner xác nhận và quy trình vận hành không? |
-| Confidence | Phát hiện đã được xác minh bằng bằng chứng đáng tin cậy chưa? |
+| Exposure | Is the asset reachable from the Internet or untrusted sources? |
+| Criticality | How severe are consequences if the asset is compromised or disrupted? |
+| Data | Does it contain personal, financial, secret, or production data? |
+| Identity | Does it hold privileged accounts, tokens, or cross-system access? |
+| Vulnerability | Are there known vulnerabilities, weak configs, or outdated components? |
+| Dependency | Does the asset have connection paths to critical systems? |
+| Monitoring | Are logs, alerts, and incident response capabilities present? |
+| Ownership | Is there a confirmed owner and operational procedure? |
+| Confidence | Has the finding been verified with reliable evidence? |
 
-Một số tình huống cần ưu tiên xử lý:
+Situations needing urgent prioritization:
 
-- Dịch vụ quản trị công khai không có MFA.
-- Bucket công khai chứa dữ liệu nhạy cảm.
-- Tài khoản dịch vụ không rõ owner có quyền quản trị cloud.
-- Repository công khai chứa bí mật còn hiệu lực.
-- VPN hoặc thiết bị mạng không rõ chủ sở hữu kết nối tới mạng trọng yếu.
-- Pipeline phát hành không được quản lý có quyền ký hoặc publish artifact.
-- Tài sản mồ côi có dấu hiệu bị truy cập trái phép.
+- Public administrative services lacking MFA.
+- Public buckets containing sensitive data.
+- Unowned service accounts with cloud admin permissions.
+- Public repositories containing active secrets.
+- Unowned VPNs or network devices connected to critical networks.
+- Unmanaged release pipelines with signing or artifact publishing rights.
+- Orphaned assets showing signs of unauthorized access.
 
-### Ma trận ưu tiên tham khảo
+### Reference Prioritization Matrix
 
-| Criticality | Exposure | Gợi ý ưu tiên |
+| Criticality | Exposure | Suggested Priority |
 |---|---|---|
-| Cao | Internet công khai | Khẩn cấp hoặc cao, xác minh ngay và giảm phơi lộ theo quy trình |
-| Cao | Mạng giới hạn | Cao nếu quyền rộng hoặc có đường tới hệ thống trọng yếu |
-| Thấp | Internet công khai | Đánh giá cấu hình, dữ liệu và khả năng bị lạm dụng |
-| Chưa rõ | Chưa rõ | Giữ unknown, hạn chế tương tác và xác minh owner |
+| High | Public Internet | Urgent or high; verify immediately and reduce exposure per procedure |
+| High | Restricted network | High if permissions are broad or paths reach critical systems |
+| Low | Public Internet | Assess configuration, data, and abuse potential |
+| Unknown | Unknown | Keep unknown, limit interaction, and verify owner |
 
-Đây là hướng dẫn phân loại ban đầu. Mức xử lý cuối cùng cần xét khả năng khai thác, dấu hiệu đe dọa, hiệu lực kiểm soát và bằng chứng thực tế.
+This is initial triage guidance. Final priority must weigh exploitability, threat signals, control effectiveness, and actual evidence.
 
-## 9. Xử lý shadow asset sau khi xác minh
+## 9. Handling Shadow Assets After Verification
 
-### 9.1. Đăng ký và đưa vào quản lý
+### 9.1. Register and Bring Under Governance
 
-Nếu tài sản hợp lệ và còn cần thiết:
+If the asset is valid and still required:
 
-- Tạo bản ghi trong CMDB hoặc hệ thống inventory chính thức.
-- Gắn owner nghiệp vụ và kỹ thuật.
-- Phân loại dữ liệu và criticality.
-- Ghi endpoint, môi trường, tài khoản cloud và quan hệ phụ thuộc.
-- Áp dụng xác thực, phân quyền, mã hóa và giám sát.
-- Đưa tài sản vào quy trình vá lỗi, backup và rà soát định kỳ.
-- Đặt ngày rà soát hoặc ngày hết hạn nếu tài sản tạm thời.
+- Create a record in the CMDB or official inventory system.
+- Assign business and technical owners.
+- Classify data and criticality.
+- Record endpoints, environment, cloud account, and dependencies.
+- Apply authentication, authorization, encryption, and monitoring.
+- Enroll the asset in patching, backups, and periodic reviews.
+- Set a review date or expiration date if temporary.
 
-Đăng ký vào CMDB không tự động làm tài sản an toàn. Cần hoàn tất các kiểm soát cần thiết trước khi tiếp tục sử dụng trong môi trường phù hợp.
+Registering in the CMDB does not automatically secure an asset. Complete required controls before continuing use in the appropriate environment.
 
-### 9.2. Gia cố và giới hạn phơi lộ
+### 9.2. Harden and Restrict Exposure
 
-Nếu tài sản cần duy trì nhưng đang có rủi ro:
+If the asset must stay active but currently poses risk:
 
-- Hạn chế truy cập theo nguồn hoặc chuyển sang mạng riêng.
-- Bật MFA và thu hẹp quyền.
-- Xoay vòng token hoặc khóa có nguy cơ lộ.
-- Cập nhật hệ điều hành, thư viện và image.
-- Tắt endpoint, cổng và chức năng không cần thiết.
-- Bổ sung log, cảnh báo và giám sát.
-- Xem lại kết nối tới hệ thống quan trọng.
-- Xác minh lại cấu hình sau khi thay đổi.
+- Restrict access by source or move to a private network.
+- Enable MFA and narrow permissions.
+- Rotate potentially exposed tokens or keys.
+- Update the OS, libraries, and images.
+- Disable unnecessary endpoints, ports, and features.
+- Add logging, alerting, and monitoring.
+- Review connections to critical systems.
+- Re-verify configurations after changes.
 
-### 9.3. Thu hồi tài sản không còn cần thiết
+### 9.3. Decommission Unneeded Assets
 
-Trước khi thu hồi, xác định phụ thuộc, dữ liệu cần lưu giữ và chủ sở hữu có thẩm quyền. Quy trình có thể gồm:
+Before decommissioning, identify dependencies, data needing retention, and the authorized owner. A workflow can include:
 
-1. Xác nhận tài sản không còn phục vụ nghiệp vụ.
-2. Kiểm tra DNS, redirect, API consumer và kết nối mạng phụ thuộc.
-3. Sao lưu hoặc xử lý dữ liệu theo chính sách lưu giữ.
-4. Thu hồi tài khoản, token, chứng thư và quyền truy cập.
-5. Gỡ endpoint, IP, DNS record, firewall rule và tích hợp.
-6. Dừng hoặc xóa tài nguyên cloud theo quy trình thay đổi.
-7. Xác minh từ góc nhìn phù hợp rằng tài sản không còn phơi lộ.
-8. Cập nhật trạng thái retired và lưu bằng chứng hoàn tất.
+1. Confirm the asset no longer serves business operations.
+2. Check DNS, redirects, API consumers, and dependent network connections.
+3. Back up or dispose of data per retention policies.
+4. Revoke accounts, tokens, certificates, and access permissions.
+5. Remove endpoints, IPs, DNS records, firewall rules, and integrations.
+6. Stop or delete cloud resources through change management.
+7. Verify from an appropriate vantage point that the asset is no longer exposed.
+8. Update status to `retired` and store completion evidence.
 
-Không tự ý xóa tài sản chỉ vì chưa tìm được owner. Trước hết cần xác minh tác động và có người chịu trách nhiệm phê duyệt việc thu hồi.
+Do not arbitrarily delete an asset simply because an owner has not been found yet. First verify impact and obtain approval from an accountable decision-maker.
 
-### 9.4. Xử lý tài sản có dấu hiệu bị xâm phạm
+### 9.4. Handling Assets Showing Signs of Compromise
 
-Nếu phát hiện dấu hiệu truy cập trái phép, bí mật bị lộ hoặc dữ liệu bị chia sẻ sai:
+If unauthorized access, leaked secrets, or improper data sharing is detected:
 
-- Thông báo theo quy trình ứng phó sự cố.
-- Bảo toàn bằng chứng và log cần thiết.
-- Hạn chế truy cập hoặc cô lập theo chỉ đạo của người có thẩm quyền.
-- Thu hồi hoặc xoay vòng thông tin xác thực liên quan.
-- Xác định dữ liệu và hệ thống có thể bị ảnh hưởng.
-- Kiểm tra các tài sản phụ thuộc và đường tấn công liên quan.
-- Chỉ đưa tài sản trở lại hoạt động sau khi đáp ứng điều kiện khôi phục.
+- Report under the incident response process.
+- Preserve required evidence and logs.
+- Restrict access or isolate under authorized direction.
+- Revoke or rotate involved credentials.
+- Determine potentially affected data and systems.
+- Check dependent assets and related attack paths.
+- Return the asset to service only after meeting recovery criteria.
 
-Việc phát hiện shadow asset không tự động chứng minh đã xảy ra sự cố. Cần phân biệt thiếu kiểm soát với bằng chứng xâm phạm.
+Discovering a shadow asset does not automatically prove an incident occurred. Distinguish missing controls from evidence of compromise.
 
-## 10. Ngăn shadow asset phát sinh
+## 10. Preventing Shadow Assets from Emerging
 
-### 10.1. Làm cho quy trình đăng ký dễ sử dụng
+### 10.1. Make Registration Processes Usable
 
-Cung cấp quy trình yêu cầu tài nguyên có thời gian phản hồi phù hợp, mẫu thông tin rõ ràng và hướng dẫn chọn dịch vụ đã được phê duyệt. Nếu quy trình quá phức tạp, người dùng có xu hướng tìm cách khác.
+Provide resource request workflows with reasonable turnaround times, clear templates, and guidance for selecting approved services. When processes are overly cumbersome, users tend to work around them.
 
-### 10.2. Áp dụng guardrail trên cloud
+### 10.2. Enforce Cloud Guardrails
 
-- Dùng account, project và subscription tập trung.
-- Yêu cầu tag owner, môi trường, cost center và ngày hết hạn.
-- Áp dụng policy chặn cấu hình công khai không được phép.
-- Giới hạn quyền tạo resource và cấp IAM.
-- Dùng template và module Infrastructure as Code đã được kiểm tra.
-- Phát hiện tài nguyên không có tag hoặc không có owner.
-- Tự động thông báo khi có public IP, bucket hoặc security rule mới.
+- Use centralized accounts, projects, and subscriptions.
+- Require owner, environment, cost center, and expiration tags.
+- Apply policies blocking unauthorized public configurations.
+- Restrict permissions to create resources and grant IAM rights.
+- Use vetted Infrastructure as Code templates and modules.
+- Detect untagged or unowned resources.
+- Automatically alert on new public IPs, buckets, or security rules.
 
-Guardrail nên có cơ chế ngoại lệ có thời hạn để hỗ trợ nhu cầu hợp lệ mà vẫn giữ khả năng truy vết.
+Guardrails should include time-bounded exception mechanisms to support valid needs while preserving traceability.
 
-### 10.3. Quản lý SaaS và ứng dụng bên thứ ba
+### 10.3. Govern SaaS and Third-Party Applications
 
-- Duy trì danh mục SaaS được phép và người phê duyệt.
-- Kết nối dữ liệu đăng ký, thanh toán và tenant administration khi phù hợp.
-- Theo dõi OAuth application và quyền truy cập dữ liệu.
-- Hạn chế chia sẻ dữ liệu qua tài khoản cá nhân.
-- Rà soát nhà cung cấp, điều khoản dữ liệu và khả năng xuất/xóa dữ liệu.
-- Thu hồi tenant và tích hợp khi kết thúc nhu cầu.
+- Maintain an approved SaaS catalog and approvers.
+- Integrate sign-up, billing, and tenant administration data where appropriate.
+- Monitor OAuth applications and data access permissions.
+- Restrict sharing corporate data via personal accounts.
+- Review vendors, data terms, and data export/deletion capabilities.
+- Decommission tenants and integrations when needs end.
 
-### 10.4. Quản lý vòng đời danh tính
+### 10.4. Govern Identity Lifecycles
 
-- Cấp service account và workload identity theo quy trình.
-- Gắn owner và mục đích cho mỗi danh tính máy.
-- Giới hạn quyền và thời hạn token.
-- Rà soát ứng dụng OAuth, API key và khóa truy cập.
-- Thu hồi danh tính khi nhân sự hoặc nhà thầu kết thúc nhiệm vụ.
-- Gửi log tạo, sửa và xóa quyền về hệ thống giám sát.
+- Provision service accounts and workload identities through defined workflows.
+- Assign an owner and purpose to every machine identity.
+- Constrain permissions and token lifetimes.
+- Review OAuth apps, API keys, and access keys.
+- Revoke identities when employees or contractors conclude engagements.
+- Forward identity creation, modification, and deletion logs to monitoring.
 
-### 10.5. Tích hợp inventory vào CI/CD
+### 10.5. Integrate Inventorying into CI/CD
 
-Mỗi lần triển khai nên tạo hoặc cập nhật bản ghi tài sản với metadata như owner, môi trường, repository, pipeline, cloud resource ID và ngày triển khai.
+Every deployment should create or update asset records with metadata such as owner, environment, repository, pipeline, cloud resource ID, and deployment date.
 
-Có thể kiểm tra policy trước khi deploy để phát hiện thiếu owner, cấu hình public không hợp lệ hoặc secret được nhúng vào artifact. Khi tài nguyên bị xóa, pipeline cần cập nhật trạng thái inventory và kiểm tra các phụ thuộc còn sót.
+Pre-deploy policy checks can catch missing owners, invalid public configs, or secrets embedded in artifacts. When resources are deleted, pipelines should update inventory state and check for remaining dependencies.
 
-### 10.6. Kiểm soát khi kết thúc dự án
+### 10.6. Project-Closure Controls
 
-Checklist kết thúc dự án cần bao gồm:
+Project-closure checklists should cover:
 
-- Tài nguyên cloud và môi trường thử nghiệm.
-- DNS, chứng thư, public IP và endpoint.
-- Tài khoản, nhóm, service principal và OAuth app.
-- Token, API key, SSH key và secret.
-- VPN, firewall rule và kết nối đối tác.
-- Repository, runner, registry và artifact.
-- SaaS tenant, workspace và quyền chia sẻ.
-- Dữ liệu, backup và bản sao thử nghiệm.
-- Owner tiếp nhận hoặc bằng chứng thu hồi.
+- Cloud resources and test environments.
+- DNS, certificates, public IPs, and endpoints.
+- Accounts, groups, service principals, and OAuth apps.
+- Tokens, API keys, SSH keys, and secrets.
+- VPNs, firewall rules, and partner connections.
+- Repositories, runners, registries, and artifacts.
+- SaaS tenants, workspaces, and sharing permissions.
+- Data, backups, and test copies.
+- Receiving owner or decommissioning evidence.
 
-## 11. Theo dõi liên tục và đo lường
+## 11. Continuous Monitoring and Measurement
 
-Danh mục attack surface cần được cập nhật theo sự kiện và rà soát định kỳ. Nguồn phát hiện nên được đồng bộ để đội bảo mật biết tài sản nào mới, thay đổi hoặc biến mất.
+The attack surface catalog should update on events and be reviewed periodically. Discovery sources must sync so security teams know which assets are new, changed, or gone.
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Shadow asset mới phát hiện | Số tài sản mới chưa có trong danh mục chính thức |
-| Tỷ lệ shadow asset đã xác minh | Số tài sản đã có kết luận owner/trạng thái trên tổng số phát hiện |
-| Tỷ lệ tài sản có owner | Mức độ rõ ràng về trách nhiệm quản lý |
-| Thời gian xác minh owner | Thời gian từ phát hiện tới khi xác định người chịu trách nhiệm |
-| Thời gian xử lý shadow asset | Thời gian từ xác nhận tới đăng ký, gia cố hoặc thu hồi |
-| Tài sản public không có tag | Tài nguyên công khai thiếu metadata bắt buộc |
-| Tài sản mồ côi quá hạn | Tài sản không có owner hoặc mục đích sau thời hạn xác minh |
-| Tỷ lệ tái xuất hiện | Tài sản đã xử lý nhưng lại phát sinh ngoài quy trình |
+| Newly discovered shadow assets | Count of new assets absent from the official catalog |
+| Verified shadow asset rate | Assets with confirmed owner/status over total findings |
+| Asset ownership rate | Clarity of management accountability |
+| Owner verification time | Time from discovery to identifying the accountable party |
+| Shadow asset resolution time | Time from confirmation to registration, hardening, or decommissioning |
+| Untagged public assets | Public resources missing mandatory metadata |
+| Overdue orphaned assets | Assets lacking owners or purposes past verification deadlines |
+| Recurrence rate | Already-remediated assets re-emerging outside workflows |
 
-Cần định nghĩa nguồn dữ liệu, cách tính và chu kỳ báo cáo. Số shadow asset tăng có thể do khả năng khám phá được cải thiện, không nhất thiết có nghĩa môi trường vừa xấu đi. Hãy xem thêm thời gian xác minh, mức độ rủi ro và tỷ lệ xử lý đúng hạn.
+Define data sources, formulas, and reporting cadences. Increasing shadow asset counts may reflect improved discovery rather than a worsening environment. Examine verification times, risk severity, and on-time remediation rates alongside counts.
 
-### 11.1. Quy trình xử lý phát hiện theo hàng đợi
+### 11.1. Queue-Based Finding Workflow
 
-Có thể tổ chức hàng đợi theo trạng thái:
+Organize a state-driven queue:
 
 ~~~text
 Detected
@@ -482,28 +482,28 @@ Unknown / Pending verification
    +--> False positive ----------> Record evidence / Close
 ~~~
 
-Mỗi chuyển trạng thái cần có người thực hiện, thời điểm, bằng chứng và lý do. Không đóng một phát hiện chỉ vì không tìm thấy tài sản trong lần kiểm tra tiếp theo; cần xác minh nó đã được thu hồi hoặc không còn liên quan.
+Every state transition requires an actor, timestamp, evidence, and rationale. Do not close a finding simply because an asset disappears on the next scan; verify it was retired or is no longer relevant.
 
-## 12. Ví dụ thực tế: máy chủ cloud thử nghiệm không có owner
+## 12. Real-World Example: Unowned Test Cloud Server
 
-Một nhóm dự án tạo máy ảo trên cloud để kiểm thử tích hợp API. Máy ảo được cấp public IP và có service account truy cập một bucket dùng chung. Dự án kết thúc nhưng máy ảo vẫn hoạt động, không có tag owner và không xuất hiện trong CMDB.
+A project team creates a cloud VM to test an API integration. The VM gets a public IP and a service account accessing a shared bucket. The project ends, yet the VM keeps running without an owner tag and absent from the CMDB.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. **Phát hiện:** cloud inventory ghi nhận một máy ảo có public IP nhưng thiếu owner và cost center.
-2. **Xác minh:** đối chiếu project, billing, repository và nhóm phát triển để xác định người tạo và mục đích.
-3. **Đánh giá:** xác nhận môi trường thử nghiệm, kiểm tra dữ liệu trong bucket, quyền của service account và các kết nối mạng theo nguồn được phép.
-4. **Ưu tiên:** đánh giá mức phơi lộ, criticality của dữ liệu và quyền truy cập. Nếu service account có quyền rộng, xử lý quyền đó trước.
-5. **Quyết định:** chủ sở hữu xác nhận dự án đã kết thúc và máy ảo không còn cần thiết.
-6. **Thu hồi:** sao lưu hoặc xử lý dữ liệu theo chính sách, thu hồi service account, xóa máy ảo và public IP, rà soát DNS và firewall rule.
-7. **Xác minh:** kiểm tra lại inventory và cấu hình cloud để xác nhận tài nguyên đã được thu hồi.
-8. **Ngăn tái diễn:** bắt buộc tag owner, ngày hết hạn và ticket phê duyệt khi tạo máy ảo; cảnh báo khi resource thiếu metadata.
+1. **Discovery:** cloud inventory flags a VM with a public IP lacking owner and cost-center tags.
+2. **Verification:** reconcile project, billing, repository, and development team to identify the creator and purpose.
+3. **Assessment:** confirm test environment, check bucket data, service account permissions, and network connections using authorized sources.
+4. **Prioritization:** assess exposure, data criticality, and access permissions. If the service account holds broad rights, address those permissions first.
+5. **Decision:** the owner confirms the project ended and the VM is no longer needed.
+6. **Decommissioning:** back up or dispose of data per policy, revoke the service account, delete the VM and public IP, and review DNS and firewall rules.
+7. **Verification:** re-check the inventory and cloud configuration to confirm resources are retired.
+8. **Prevent recurrence:** enforce owner tags, expiration dates, and approval tickets on VM creation; alert when resources lack metadata.
 
-Ví dụ này cho thấy tài sản có thể phát sinh từ nhu cầu hợp lệ nhưng trở thành rủi ro khi không có quy trình bàn giao và thu hồi.
+This example shows how assets can emerge from legitimate needs yet turn into risks without handover and decommissioning workflows.
 
-## 13. Mẫu bản ghi shadow asset
+## 13. Shadow Asset Record Template
 
-Một bản ghi phát hiện ban đầu nên hỗ trợ điều tra mà không giả định tài sản đã được xác minh.
+An initial finding record should support investigation without assuming the asset is verified.
 
 ~~~yaml
 finding_id: SHADOW-2026-0042
@@ -532,64 +532,63 @@ evidence:
   - cloud_account_reference
 ~~~
 
-Đây là ví dụ minh họa. Không đưa thông tin xác thực hoặc dữ liệu nhạy cảm vào bản ghi. Khi có kết quả xác minh, cập nhật trạng thái, owner, criticality, exposure và quyết định xử lý cùng bằng chứng tương ứng.
+This is an illustrative example. Do not place credentials or sensitive data in the record. Once verification results arrive, update status, owner, criticality, exposure, and remediation decisions with matching evidence.
 
-## 14. Checklist quản lý shadow asset
+## 14. Shadow Asset Management Checklist
 
-Dùng checklist này khi vận hành chương trình attack surface inventory:
+Use this checklist when operating an attack surface inventory program:
 
-- [ ] Có nguồn dữ liệu từ CMDB, cloud, DNS, IAM, SaaS, mạng và CI/CD.
-- [ ] Danh sách được chuẩn hóa và đối chiếu để phát hiện tài sản mới.
-- [ ] Mỗi phát hiện có nguồn, thời điểm và độ tin cậy.
-- [ ] Tài sản chưa xác minh được giữ trạng thái unknown.
-- [ ] Quyền sở hữu được xác minh bằng bằng chứng phù hợp.
-- [ ] Tài sản có owner nghiệp vụ và owner kỹ thuật.
-- [ ] Mục đích, môi trường và thời hạn sử dụng được ghi nhận.
-- [ ] Exposure, dữ liệu, criticality và phụ thuộc được đánh giá.
-- [ ] Tài sản ngoài phạm vi được xử lý theo đúng quyền kiểm thử.
-- [ ] Tài sản hợp lệ được đăng ký và áp dụng kiểm soát.
-- [ ] Tài sản không cần thiết được thu hồi theo quy trình có phê duyệt.
-- [ ] Danh tính, token, khóa và tích hợp liên quan được rà soát.
-- [ ] Có log, cảnh báo và người tiếp nhận phát hiện.
-- [ ] Có quy trình kết thúc dự án và thu hồi tài nguyên.
-- [ ] Có chỉ số theo dõi thời gian xác minh và xử lý.
-- [ ] Danh mục được rà soát theo lịch và theo sự kiện.
+- [ ] Data sources span CMDB, cloud, DNS, IAM, SaaS, networks, and CI/CD.
+- [ ] Lists are normalized and reconciled to detect new assets.
+- [ ] Each finding has source, timestamp, and confidence level.
+- [ ] Unverified assets remain in `unknown` status.
+- [ ] Ownership is verified using appropriate evidence.
+- [ ] Assets have business and technical owners.
+- [ ] Purpose, environment, and usage lifetime are recorded.
+- [ ] Exposure, data, criticality, and dependencies are assessed.
+- [ ] Out-of-scope assets are handled within testing authorization rules.
+- [ ] Valid assets are registered and controls applied.
+- [ ] Unneeded assets are retired through an approved process.
+- [ ] Related identities, tokens, keys, and integrations are reviewed.
+- [ ] Logs, alerts, and finding assignees are established.
+- [ ] Project-closure and resource-retirement workflows exist.
+- [ ] Metrics track verification and resolution times.
+- [ ] The catalog is reviewed on schedule and upon events.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-**Coi mọi tài sản chưa có trong CMDB là tài sản độc hại:** một số tài sản có thể hợp lệ nhưng chưa đồng bộ dữ liệu. Cần xác minh trước khi kết luận.
+**Treating every asset missing from the CMDB as malicious:** some assets are legitimate but lack data synchronization. Verify before concluding.
 
-**Chỉ tìm máy chủ và địa chỉ IP:** cách này bỏ sót SaaS, OAuth app, service account, API, bucket, repository và pipeline.
+**Searching only for servers and IP addresses:** this misses SaaS, OAuth apps, service accounts, APIs, buckets, repositories, and pipelines.
 
-**Chỉ dựa vào một nguồn khám phá:** DNS, cloud inventory hoặc EDR đều có điểm mù riêng. Nên đối chiếu nhiều nguồn.
+**Relying on a single discovery source:** DNS, cloud inventory, or EDR each have blind spots. Reconcile multiple sources.
 
-**Không gắn owner cho phát hiện:** phát hiện không có người chịu trách nhiệm sẽ dễ bị tồn đọng.
+**Failing to assign owners to findings:** unowned findings accumulate unresolved.
 
-**Tự ý tắt tài sản chưa rõ chủ sở hữu:** việc thu hồi có thể làm gián đoạn nghiệp vụ hoặc gây mất dữ liệu. Cần xác minh và phê duyệt.
+**Arbitrarily shutting down unowned assets:** premature shutdowns can disrupt business operations or cause data loss. Verify and get approval.
 
-**Không xử lý danh tính liên quan:** xóa máy ảo nhưng để lại token, service account hoặc firewall rule có thể giữ nguyên đường tấn công.
+**Failing to clean up associated identities:** deleting a VM while leaving tokens, service accounts, or firewall rules preserves attack paths.
 
-**Đóng phát hiện khi tài sản tạm thời biến mất:** cần kiểm tra trạng thái thực tế và phụ thuộc trước khi đóng.
+**Closing findings when assets temporarily disappear:** check actual state and dependencies before closing.
 
-**Đếm số lượng mà bỏ qua mức rủi ro:** một tài khoản đặc quyền hoặc khóa ký bị bỏ quên có thể quan trọng hơn hàng trăm tài sản demo ít tác động.
+**Counting volume while ignoring risk level:** one forgotten privileged account or signing key can matter more than hundreds of low-impact demo assets.
 
-**Không đưa quy trình vào vòng đời phát triển:** nếu chỉ quét sau khi tài sản đã tồn tại, shadow asset sẽ tiếp tục phát sinh.
+**Not embedding workflows into development lifecycles:** scanning only after assets exist lets shadow assets keep appearing.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Shadow asset tạo ra điểm mù trong attack surface vì tài sản có thể hoạt động, xử lý dữ liệu và kết nối tới hệ thống quan trọng mà không có owner hoặc kiểm soát tương xứng. Quản lý hiệu quả cần kết hợp khám phá nhiều nguồn, xác minh quyền sở hữu, đánh giá exposure và criticality, sau đó đăng ký, gia cố hoặc thu hồi theo quy trình có trách nhiệm.
+Shadow assets create blind spots in the attack surface because they can operate, process data, and connect to critical systems without owners or commensurate controls. Effective management combines multi-source discovery, ownership verification, exposure and criticality assessment, and accountable registration, hardening, or decommissioning.
 
-Việc ngăn tài sản ngoài danh mục phát sinh cần gắn với cloud guardrail, quản lý SaaS, vòng đời danh tính, CI/CD và checklist kết thúc dự án. Danh mục phải được cập nhật liên tục để mọi điểm vào, luồng dữ liệu và quan hệ phụ thuộc quan trọng đều có người chịu trách nhiệm.
+Preventing uncataloged assets from emerging requires tying into cloud guardrails, SaaS governance, identity lifecycles, CI/CD, and project-closure checklists. The catalog must be continuously updated so every critical entry point, data flow, and dependency has an accountable owner.
 
-## Thuật ngữ cần nhớ
+## Key Terms to Remember
 
-- **Shadow asset:** tài sản công nghệ đang được sử dụng hoặc vận hành nhưng chưa được ghi nhận hoặc quản lý đầy đủ.
-- **Shadow IT:** việc sử dụng hệ thống hoặc dịch vụ công nghệ ngoài quy trình quản lý chính thức.
-- **Orphaned asset:** tài sản không còn owner hoặc mục đích vận hành rõ ràng.
-- **Unknown asset:** tài sản mới phát hiện chưa đủ bằng chứng để phân loại.
-- **Asset inventory:** danh mục tài sản có định danh, owner, trạng thái và thông tin rủi ro.
-- **Cloud guardrail:** chính sách và cơ chế kỹ thuật giới hạn cách tạo, cấu hình và sử dụng tài nguyên cloud.
-- **Service identity:** danh tính máy hoặc dịch vụ dùng để truy cập tài nguyên.
-- **Attack path:** chuỗi điểm vào, quyền và quan hệ có thể dẫn tới tác động bảo mật.
-- **False positive:** phát hiện không phản ánh một tài sản hoặc rủi ro thực tế sau khi xác minh.
-
+- **Shadow asset:** a technology asset in use or operation without complete recording or governance.
+- **Shadow IT:** using technology systems or services outside official IT governance processes.
+- **Orphaned asset:** an asset lacking a clear owner or operational purpose.
+- **Unknown asset:** a newly discovered asset lacking sufficient evidence for classification.
+- **Asset inventory:** an asset catalog recording identifiers, owners, status, and risk details.
+- **Cloud guardrail:** policies and technical mechanisms constraining how cloud resources are created, configured, and used.
+- **Service identity:** a machine or service identity used to access resources.
+- **Attack path:** a chain of entry points, permissions, and relationships that can lead to security impact.
+- **False positive:** a finding that does not reflect an actual asset or risk after verification.

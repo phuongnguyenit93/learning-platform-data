@@ -1,374 +1,374 @@
-# Attack surface review
+# Attack Surface Review
 
-Attack surface review là hoạt động đánh giá có hệ thống các tài sản, điểm vào, luồng dữ liệu, identity, trust boundary, cấu hình và quan hệ phụ thuộc để xác định nơi hệ thống có thể bị tiếp cận hoặc bị tác động. Review kết hợp inventory, discovery, kiến trúc, threat modeling, kiểm tra cấu hình, bằng chứng vận hành và kiểm thử có phạm vi để đánh giá bề mặt tấn công thực tế.
+An attack surface review is a systematic evaluation of assets, entry points, data flows, identities, trust boundaries, configurations, and dependencies to identify where a system can be reached or impacted. A review combines inventory, discovery, architecture, threat modeling, configuration checks, operational evidence, and scoped testing to assess the actual attack surface.
 
-Một lần review không chỉ hỏi “có lỗ hổng nào?” mà còn hỏi “những gì đang được expose, ai có thể truy cập, đường đi tới tài nguyên quan trọng là gì, kiểm soát nào đang bảo vệ từng boundary và thay đổi nào làm rủi ro tăng lên?”. Kết quả cần chỉ ra tài sản chưa được quản lý, exposure ngoài dự kiến, quyền quá rộng, luồng dữ liệu không được bảo vệ, control không hoạt động và những điểm chưa có bằng chứng.
+A review does not only ask "what vulnerabilities exist?" but also asks "what is exposed, who can access it, what are the paths to critical resources, what controls protect each boundary, and what changes increase risk?". The results should identify unmanaged assets, unintended exposure, overly broad permissions, unprotected data flows, non-functioning controls, and areas lacking evidence.
 
-Mục tiêu là tạo một bức tranh có thể kiểm chứng về attack surface tại một thời điểm, xác định ưu tiên theo tác động và khả năng khai thác, giao owner khắc phục, kiểm tra lại và cập nhật inventory. Review phải lặp lại theo lịch và được kích hoạt bởi thay đổi kiến trúc, deployment, identity, network, cloud, đối tác hoặc sự cố.
+The goal is to produce a verifiable picture of the attack surface at a point in time, prioritize by impact and exploitability, assign remediation owners, retest, and update the inventory. Reviews must repeat on a schedule and be triggered by changes in architecture, deployment, identity, network, cloud, partners, or incidents.
 
-## 1. Attack surface review là gì?
+## 1. What is an attack surface review?
 
-Attack surface review là quy trình xem xét phạm vi hệ thống từ góc nhìn của các đường mà attacker có thể dùng để tiếp cận, đọc, thay đổi hoặc làm gián đoạn tài sản. Nó bao gồm cả tài sản public và internal, control plane và data plane, human identity và workload, ứng dụng và hạ tầng.
+An attack surface review is the process of examining a system's scope from the perspective of the paths an attacker could use to reach, read, modify, or disrupt assets. It covers both public and internal assets, the control plane and data plane, human identities and workloads, and applications and infrastructure.
 
-Một review cần trả lời:
+A review must answer:
 
-- Tài sản nào đang tồn tại và ai sở hữu?
-- Tài sản được truy cập qua endpoint, protocol, identity hoặc network path nào?
-- Dữ liệu nào đi qua từng trust boundary?
-- Principal nào có thể thực hiện action trên resource?
-- Có đường gián tiếp để nâng quyền hoặc di chuyển ngang không?
-- Kiểm soát nào đang ngăn hoặc phát hiện từng đường?
-- Bằng chứng nào xác nhận cấu hình và hành vi runtime?
-- Thay đổi nào đã xảy ra kể từ lần review trước?
+- What assets exist and who owns them?
+- Through which endpoints, protocols, identities, or network paths are assets accessed?
+- What data crosses each trust boundary?
+- Which principals can perform actions on resources?
+- Are there indirect paths for privilege escalation or lateral movement?
+- Which controls prevent or detect each path?
+- What evidence confirms configuration and runtime behavior?
+- What changes have occurred since the previous review?
 
-Review là hoạt động đánh giá và quản lý rủi ro liên tục. Một bản scan hoặc một lần penetration test chỉ cung cấp một phần bằng chứng cho review.
+A review is a continuous risk evaluation and management activity. A single scan or penetration test provides only a portion of the evidence for a review.
 
-## 2. Mục tiêu và đầu ra
+## 2. Objectives and outputs
 
-Đầu ra hữu ích của attack surface review gồm:
+Useful outputs of an attack surface review include:
 
-- Inventory tài sản có owner và trạng thái xác minh.
-- Danh sách entry point, exposure và endpoint.
-- Sơ đồ data flow, trust boundary và control plane.
-- Danh sách identity, role, service account và external trust.
-- Attack path có evidence và điều kiện thực tế.
-- Finding được ưu tiên theo risk và blast radius.
-- Remediation plan có owner, deadline và verification.
-- Exception có compensating control, expiry và approver.
-- Coverage gap và kế hoạch bổ sung telemetry/discovery.
+- An asset inventory with owners and verification status.
+- A list of entry points, exposures, and endpoints.
+- Diagrams of data flows, trust boundaries, and the control plane.
+- A list of identities, roles, service accounts, and external trusts.
+- Attack paths with evidence and realistic preconditions.
+- Findings prioritized by risk and blast radius.
+- A remediation plan with owners, deadlines, and verification.
+- Exceptions with compensating controls, expiry, and approvers.
+- Coverage gaps and plans to add telemetry/discovery.
 
-Không đo thành công bằng số lượng finding. Một review tốt giúp hiểu phần nào đã được kiểm tra, phần nào chưa có bằng chứng và rủi ro nào cần xử lý trước.
+Do not measure success by the number of findings. A good review clarifies which parts have been verified, which parts lack evidence, and which risks need to be addressed first.
 
-## 3. Phân biệt review, discovery, vulnerability scan và penetration test
+## 3. Distinguishing review, discovery, vulnerability scan, and penetration test
 
-| Hoạt động | Câu hỏi chính | Đầu ra |
+| Activity | Primary Question | Output |
 |---|---|---|
-| Asset discovery | Những tài sản nào tồn tại? | Inventory và coverage gap |
-| Attack surface review | Các đường tiếp cận và kiểm soát đang ra sao? | Risk assessment, attack path, remediation |
-| Vulnerability scanning | Có dấu hiệu lỗ hổng đã biết không? | Scan finding và evidence |
-| Configuration review | Cấu hình có theo baseline không? | Drift, misconfiguration và exception |
-| Penetration test | Trong scope được phép, có thể khai thác đường nào? | Exploit validation và impact |
-| Architecture/threat review | Thiết kế có trust boundary và control phù hợp không? | Threat scenario và design action |
+| Asset discovery | What assets exist? | Inventory and coverage gaps |
+| Attack surface review | What is the state of access paths and controls? | Risk assessment, attack paths, remediation |
+| Vulnerability scanning | Are there signs of known vulnerabilities? | Scan findings and evidence |
+| Configuration review | Does configuration follow the baseline? | Drift, misconfigurations, and exceptions |
+| Penetration test | Within the authorized scope, which paths can be exploited? | Exploit validation and impact |
+| Architecture/threat review | Does the design have appropriate trust boundaries and controls? | Threat scenarios and design actions |
 
-Các hoạt động bổ trợ nhau. Scan không phát hiện mọi lỗi logic hoặc quyền gián tiếp; penetration test không chứng minh toàn bộ inventory đã được bao phủ; architecture review không chứng minh cấu hình runtime đúng.
+These activities complement one another. Scanning does not detect every logic flaw or indirect permission; penetration testing does not prove the entire inventory is covered; architecture review does not prove runtime configuration is correct.
 
-## 4. Xác định scope và boundary
+## 4. Defining scope and boundaries
 
-Scope cần mô tả rõ:
+The scope must clearly describe:
 
-- Module, application, service, tenant, account và environment.
-- Domain, hostname, IP range, API và network zone.
-- Cloud project/subscription/account và cluster.
-- Repository, pipeline, registry và deployment system.
-- Identity provider, federation và third-party integration.
-- Data class, business process và resource quan trọng.
-- Hành động read-only, kiểm tra chủ động hoặc thay đổi được phép.
-- Thời gian, giới hạn tải, điều kiện dừng và contact.
+- Modules, applications, services, tenants, accounts, and environments.
+- Domains, hostnames, IP ranges, APIs, and network zones.
+- Cloud projects/subscriptions/accounts and clusters.
+- Repositories, pipelines, registries, and deployment systems.
+- Identity providers, federation, and third-party integrations.
+- Data classes, business processes, and critical resources.
+- Read-only actions, active checks, or permitted changes.
+- Timeframe, load limits, stop conditions, and contacts.
 
-Ghi rõ cả phần nằm ngoài scope và lý do. Nếu một service ngoài scope là dependency của tài sản trong scope, ghi nhận quan hệ và giới hạn kiểm tra; không tự mở rộng sang hệ thống khác.
+Explicitly document out-of-scope items and the rationale. If an out-of-scope service is a dependency of an in-scope asset, record the relationship and testing limits; do not expand into other systems on your own.
 
-## 5. Xác định crown jewel và business impact
+## 5. Identifying crown jewels and business impact
 
-Trước khi đánh giá exposure, xác định tài sản có giá trị cao:
+Before evaluating exposure, identify high-value assets:
 
-- Identity provider, IAM, signing key và secret manager.
-- Production database, object storage và backup.
-- Payment, payroll, customer data hoặc business-critical record.
-- Source repository, build system và artifact signing.
-- Cloud management plane, Kubernetes control plane và audit platform.
-- DNS, network control và certificate authority.
+- Identity providers, IAM, signing keys, and secret managers.
+- Production databases, object storage, and backups.
+- Payment, payroll, customer data, or business-critical records.
+- Source repositories, build systems, and artifact signing.
+- Cloud management plane, Kubernetes control plane, and audit platforms.
+- DNS, network controls, and certificate authorities.
 
-Với mỗi tài sản, ghi confidentiality, integrity, availability, regulatory/business impact, owner và recovery objective. Attack path tới tài sản có blast radius lớn cần ưu tiên hơn endpoint ít nhạy cảm dù cả hai đều có finding.
+For each asset, record confidentiality, integrity, availability, regulatory/business impact, owner, and recovery objectives. Attack paths to assets with a large blast radius must take priority over less sensitive endpoints even if both have findings.
 
-## 6. Asset inventory và ownership
+## 6. Asset inventory and ownership
 
-Inventory nên bao gồm:
+The inventory should include:
 
-- Host, VM, container, cluster, serverless function và appliance.
-- Web app, API, mobile app, admin portal và endpoint.
-- Database, cache, broker, storage, queue và data pipeline.
-- Domain, DNS zone, certificate, public IP và load balancer.
-- User, group, service account, workload identity và vendor principal.
-- Repository, package, image, pipeline, runner và integration.
-- SaaS tenant, OAuth app, webhook và external connection.
+- Hosts, VMs, containers, clusters, serverless functions, and appliances.
+- Web apps, APIs, mobile apps, admin portals, and endpoints.
+- Databases, caches, brokers, storage, queues, and data pipelines.
+- Domains, DNS zones, certificates, public IPs, and load balancers.
+- Users, groups, service accounts, workload identities, and vendor principals.
+- Repositories, packages, images, pipelines, runners, and integrations.
+- SaaS tenants, OAuth apps, webhooks, and external connections.
 
-Mỗi asset cần unique ID, owner, environment, location, purpose, exposure, data classification, dependencies, lifecycle state và last verified. Asset không owner hoặc không biết trạng thái cần được đánh dấu là coverage gap.
+Each asset needs a unique ID, owner, environment, location, purpose, exposure, data classification, dependencies, lifecycle state, and last verified timestamp. Assets without an owner or with unknown status must be flagged as coverage gaps.
 
-## 7. Discovery và đối chiếu nhiều nguồn
+## 7. Discovery and multi-source reconciliation
 
-Không dựa vào một nguồn duy nhất. Kết hợp:
+Do not rely on a single source. Combine:
 
-- CMDB/asset inventory và cloud resource API.
-- DNS, certificate transparency và domain registry trong phạm vi được phép.
-- Network flow, firewall, load balancer và gateway configuration.
-- Kubernetes API, container registry và orchestration metadata.
-- Repository, IaC, pipeline và deployment manifest.
-- Identity directory, IAM export và SaaS admin inventory.
-- Vulnerability scanner và endpoint management.
-- Logs, telemetry, service catalog và owner attestation.
+- CMDB/asset inventory and cloud resource APIs.
+- DNS, certificate transparency, and domain registries within authorized scope.
+- Network flows, firewalls, load balancers, and gateway configurations.
+- Kubernetes APIs, container registries, and orchestration metadata.
+- Repositories, IaC, pipelines, and deployment manifests.
+- Identity directories, IAM exports, and SaaS admin inventories.
+- Vulnerability scanners and endpoint management.
+- Logs, telemetry, service catalogs, and owner attestations.
 
-So sánh desired state với runtime state. Nguồn khác nhau có thể chậm đồng bộ hoặc dùng identifier khác nhau; ghi timestamp, confidence và cách reconcile.
+Compare desired state with runtime state. Different sources may synchronize with delays or use different identifiers; record timestamps, confidence, and reconciliation methods.
 
-## 8. Entry point và exposed service
+## 8. Entry points and exposed services
 
-Liệt kê điểm có thể nhận request hoặc kết nối:
+List points capable of receiving requests or connections:
 
-- Public web/API endpoint.
-- Admin console, management API và remote access.
-- VPN, SSH, RDP, database listener và broker listener.
-- Webhook, callback, file upload và import endpoint.
-- Email gateway, identity endpoint và federation callback.
-- Cloud metadata/service endpoint.
-- Partner integration, vendor access và support channel.
+- Public web/API endpoints.
+- Admin consoles, management APIs, and remote access.
+- VPN, SSH, RDP, database listeners, and broker listeners.
+- Webhooks, callbacks, file upload, and import endpoints.
+- Email gateways, identity endpoints, and federation callbacks.
+- Cloud metadata/service endpoints.
+- Partner integrations, vendor access, and support channels.
 
-Với mỗi entry point, ghi protocol, port, authentication, authorization, rate limit, TLS, owner, network source và data handled. Xác minh endpoint thực tế, không chỉ dựa vào cấu hình source.
+For each entry point, record protocol, port, authentication, authorization, rate limit, TLS, owner, network source, and data handled. Verify the actual endpoint rather than relying solely on source configuration.
 
-## 9. External và internal attack surface
+## 9. External and internal attack surface
 
-External attack surface gồm tài sản có thể tiếp cận từ Internet hoặc đối tác ngoài trust boundary. Internal attack surface gồm service, port, control plane, identity và data path có thể tiếp cận sau khi attacker có foothold.
+The external attack surface consists of assets reachable from the Internet or partners outside the trust boundary. The internal attack surface consists of services, ports, control planes, identities, and data paths reachable after an attacker gains a foothold.
 
-Rà soát cả hai:
+Review both:
 
-- Public exposure ngoài dự kiến.
-- Private service có thể truy cập từ nhiều subnet/tenant.
-- Lateral movement giữa workload.
-- Management port hoặc metadata endpoint.
-- Shared cluster và shared identity.
-- Partner/VPN route và cross-account trust.
-- Internal DNS và service discovery.
+- Unintended public exposure.
+- Private services accessible from multiple subnets/tenants.
+- Lateral movement between workloads.
+- Management ports or metadata endpoints.
+- Shared clusters and shared identities.
+- Partner/VPN routes and cross-account trusts.
+- Internal DNS and service discovery.
 
-Không bỏ qua internal exposure chỉ vì firewall perimeter tồn tại. Một workload bị compromise có thể tận dụng service nội bộ và quyền được cấp sẵn.
+Do not ignore internal exposure simply because a perimeter firewall exists. A compromised workload can leverage internal services and pre-granted permissions.
 
-## 10. Data flow và trust boundary
+## 10. Data flows and trust boundaries
 
-Vẽ đường dữ liệu từ source tới destination, bao gồm:
+Map data paths from source to destination, including:
 
-- Producer, consumer, API, broker và storage.
-- Proxy, gateway, service mesh và connector.
-- Encryption termination và plaintext processing point.
-- Tenant, account, region và external organization.
-- Retry, DLQ, cache, archive, backup và export.
-- Identity/authorization decision ở từng hop.
+- Producers, consumers, APIs, brokers, and storage.
+- Proxies, gateways, service meshes, and connectors.
+- Encryption termination and plaintext processing points.
+- Tenants, accounts, regions, and external organizations.
+- Retries, DLQs, caches, archives, backups, and exports.
+- Identity/authorization decisions at each hop.
 
-Ghi dữ liệu nhạy cảm, purpose, retention, encryption, owner và access control. Đánh dấu boundary nơi dữ liệu chuyển sang trust domain khác hoặc nơi một service có thể đọc plaintext.
+Record sensitive data, purpose, retention, encryption, owner, and access controls. Mark boundaries where data crosses into a different trust domain or where a service can read plaintext.
 
-## 11. Identity và access review
+## 11. Identity and access review
 
-Rà soát human, workload, service, device và external identity:
+Review human, workload, service, device, and external identities:
 
-- Principal nào có quyền truy cập tài sản?
-- Role assignment trực tiếp hay qua group/inheritance?
-- Có nested group hoặc federation không?
-- Scope có rộng hơn nhu cầu?
-- Có quyền tạo role, credential hoặc policy mới?
-- Token, session và key có expiry/revocation?
-- Service account có owner và consumer?
-- Vendor/support access có JIT, approval và expiry?
+- Which principals have access to the asset?
+- Are role assignments direct or via groups/inheritance?
+- Are there nested groups or federation?
+- Is the scope broader than needed?
+- Are there permissions to create new roles, credentials, or policies?
+- Do tokens, sessions, and keys have expiry/revocation?
+- Do service accounts have owners and consumers?
+- Does vendor/support access have JIT, approval, and expiry?
 
-Tính effective access thay vì chỉ đọc direct assignment. Tìm đường privilege escalation qua group membership, role assignment, impersonation, token exchange và secret access.
+Compute effective access instead of only reading direct assignments. Look for privilege escalation paths through group membership, role assignment, impersonation, token exchange, and secret access.
 
-## 12. Web, API và application review
+## 12. Web, API, and application review
 
-Kiểm tra:
+Check:
 
-- Hostname, route, endpoint và version đang exposed.
-- Authentication, session, authorization và tenant binding.
-- Input validation, upload, parser và deserialization.
-- CORS, CSRF, security header và redirect.
-- API schema, rate limit, object-level access và error handling.
-- Admin/debug endpoint, health check và feature flag.
-- Secret, token và PII trong URL, log, trace hoặc response.
-- Dependency, framework, runtime và build artifact.
+- Exposed hostnames, routes, endpoints, and versions.
+- Authentication, sessions, authorization, and tenant binding.
+- Input validation, uploads, parsers, and deserialization.
+- CORS, CSRF, security headers, and redirects.
+- API schemas, rate limits, object-level access, and error handling.
+- Admin/debug endpoints, health checks, and feature flags.
+- Secrets, tokens, and PII in URLs, logs, traces, or responses.
+- Dependencies, frameworks, runtimes, and build artifacts.
 
-Review logic nghiệp vụ và object ownership bên cạnh scan kỹ thuật. Một endpoint có TLS và authentication vẫn có thể cho phép truy cập object của tenant khác nếu authorization sai.
+Review business logic and object ownership alongside technical scanning. An endpoint with TLS and authentication can still allow access to another tenant's objects if authorization is flawed.
 
-## 13. Network và remote access review
+## 13. Network and remote access review
 
-Rà soát:
+Review:
 
-- Public IP, listener, port và route.
-- Firewall/security group/network policy.
-- VPN, bastion, ZTNA và remote administration.
-- DNS zone, record, resolver và split-horizon.
-- Peering, transit gateway, NAT và egress.
-- Management network và data network separation.
-- Plaintext protocol và TLS termination.
-- Rule tạm thời hoặc exception hết hạn.
+- Public IPs, listeners, ports, and routes.
+- Firewalls/security groups/network policies.
+- VPN, bastion, ZTNA, and remote administration.
+- DNS zones, records, resolvers, and split-horizon.
+- Peering, transit gateways, NAT, and egress.
+- Separation between management networks and data networks.
+- Plaintext protocols and TLS termination.
+- Temporary rules or expired exceptions.
 
-Đối chiếu flow thực tế với intended path. Một firewall rule có thể được tạo bởi automation hoặc inherited từ scope cha; cần biết actor và nguồn policy.
+Compare actual flows with intended paths. A firewall rule may be created by automation or inherited from a parent scope; it is necessary to know the actor and policy source.
 
-## 14. Cloud, container và orchestration review
+## 14. Cloud, container, and orchestration review
 
-Kiểm tra:
+Check:
 
-- Public storage, snapshot, image và backup.
-- IAM role, trust policy, managed identity và metadata access.
-- Cloud management API và delegated admin.
-- Kubernetes RBAC, service account, Secret và admission policy.
-- Pod security, host network, privileged container và volume mount.
-- Registry permission, image provenance và digest pinning.
-- Controller/operator và cluster-wide permission.
-- Multi-region replication và cross-account sharing.
+- Public storage, snapshots, images, and backups.
+- IAM roles, trust policies, managed identities, and metadata access.
+- Cloud management APIs and delegated admins.
+- Kubernetes RBAC, service accounts, Secrets, and admission policies.
+- Pod security, host network, privileged containers, and volume mounts.
+- Registry permissions, image provenance, and digest pinning.
+- Controllers/operators and cluster-wide permissions.
+- Multi-region replication and cross-account sharing.
 
-Review cả control plane lẫn data plane. Một quyền tạo Pod hoặc sửa deployment có thể mở đường tới Secret hoặc workload identity nếu các boundary liên quan không được giới hạn.
+Review both the control plane and the data plane. A permission to create Pods or modify deployments can open a path to Secrets or workload identities if the relevant boundaries are not restricted.
 
-## 15. Supply chain và CI/CD review
+## 15. Supply chain and CI/CD review
 
-Rà soát:
+Review:
 
-- Source repository, protected branch và code owner.
-- Build runner, workflow permission và secret exposure.
-- Dependency, package registry và container registry.
-- Artifact signing, provenance và deployment source.
-- Environment approval và production promotion.
-- OIDC federation, client secret và deploy role.
-- Plugin/action/connector bên thứ ba.
-- IaC state, plan output và configuration artifact.
+- Source repositories, protected branches, and code owners.
+- Build runners, workflow permissions, and secret exposure.
+- Dependencies, package registries, and container registries.
+- Artifact signing, provenance, and deployment sources.
+- Environment approvals and production promotion.
+- OIDC federation, client secrets, and deploy roles.
+- Third-party plugins/actions/connectors.
+- IaC state, plan output, and configuration artifacts.
 
-Xác định code không tin cậy có thể chạy ở đâu và identity nào được cấp cho job. Tách build/test khỏi publish/sign/deploy và kiểm tra trust condition của workload federation.
+Identify where untrusted code can run and which identities are granted to jobs. Separate build/test from publish/sign/deploy and inspect trust conditions for workload federation.
 
-## 16. Configuration và hardening review
+## 16. Configuration and hardening review
 
-So sánh cấu hình runtime với baseline:
+Compare runtime configurations against baselines:
 
-- Default account và default credential.
-- TLS, certificate, cipher và plaintext fallback.
-- Security header, CORS và debug mode.
-- IAM policy, wildcard permission và public access.
-- Logging, audit retention và alert.
-- Secret reference, key storage và rotation.
-- Backup, restore, replication và encryption.
-- Unused service, listener, plugin và feature.
+- Default accounts and default credentials.
+- TLS, certificates, ciphers, and plaintext fallbacks.
+- Security headers, CORS, and debug mode.
+- IAM policies, wildcard permissions, and public access.
+- Logging, audit retention, and alerts.
+- Secret references, key storage, and rotation.
+- Backups, restores, replication, and encryption.
+- Unused services, listeners, plugins, and features.
 
-Mỗi exception cần owner, lý do, compensating control và expiry. Không coi một baseline chung là phù hợp mọi loại endpoint; profile phải theo chức năng và trust boundary.
+Every exception requires an owner, rationale, compensating controls, and expiry. Do not treat one generic baseline as suitable for every type of endpoint; profiles must match function and trust boundaries.
 
-## 17. Attack path và relationship analysis
+## 17. Attack path and relationship analysis
 
-Attack path là chuỗi quan hệ cho phép một principal đi từ entry point tới tài sản mục tiêu. Review cần nối:
+An attack path is a chain of relationships that allows a principal to move from an entry point to a target asset. The review must connect:
 
-- Initial access và session.
-- Identity/group/role assignment.
+- Initial access and sessions.
+- Identity/group/role assignments.
 - Secret/key access.
-- API, controller và management action.
-- Network route và service reachability.
+- API, controller, and management actions.
+- Network routes and service reachability.
 - Deployment/artifact trust.
-- Data access hoặc control plane change.
+- Data access or control plane changes.
 
-Với mỗi edge, ghi precondition, permission, scope, condition, evidence và owner. Phân loại confirmed, inferred hoặc unknown; không coi node tồn tại là bằng chứng đường tấn công khả thi.
+For each edge, record preconditions, permissions, scope, conditions, evidence, and owner. Classify as confirmed, inferred, or unknown; do not treat the mere existence of a node as proof of a feasible attack path.
 
-## 18. Control effectiveness và defense in depth
+## 18. Control effectiveness and defense in depth
 
-Đánh giá control ở nhiều lớp:
+Evaluate controls across multiple layers:
 
 - Prevent: MFA, least privilege, segmentation, validation, encryption.
-- Detect: audit, alert, anomaly detection, configuration drift.
+- Detect: auditing, alerting, anomaly detection, configuration drift.
 - Respond: revoke, isolate, rollback, rotate.
 - Recover: restore, rebuild, verify, post-incident review.
 
-Kiểm tra control đang hoạt động ở runtime và có thể bị bypass qua path khác không. Ví dụ, MFA ở admin portal không bảo vệ API key cũ; TLS ở gateway không bảo vệ backend plaintext; deny policy không giúp nếu principal có quyền sửa policy.
+Verify that controls operate at runtime and cannot be bypassed via another path. For example, MFA on an admin portal does not protect legacy API keys; TLS at a gateway does not protect plaintext backend traffic; a deny policy does not help if the principal has permission to edit the policy.
 
-## 19. Review theo thay đổi và theo lịch
+## 19. Change-driven and scheduled reviews
 
-Attack surface thay đổi khi:
+The attack surface changes when:
 
-- Thêm domain, endpoint, service hoặc tenant.
-- Mở listener, route hoặc external integration.
-- Thay IdP, role, group, federation hoặc service account.
-- Deploy image, pipeline, controller hoặc plugin mới.
-- Thay schema, data flow, broker hoặc storage.
-- Nâng cấp firmware, runtime hoặc platform.
-- M&A, vendor onboarding hoặc chuyển region.
-- Incident, credential compromise hoặc policy exception.
+- Adding domains, endpoints, services, or tenants.
+- Opening listeners, routes, or external integrations.
+- Changing IdPs, roles, groups, federation, or service accounts.
+- Deploying new images, pipelines, controllers, or plugins.
+- Changing schemas, data flows, brokers, or storage.
+- Upgrading firmware, runtimes, or platforms.
+- M&A, vendor onboarding, or region migrations.
+- Incidents, credential compromises, or policy exceptions.
 
-Review định kỳ giúp tìm drift; review theo change giúp phát hiện rủi ro trước khi thay đổi đi production. Tần suất phụ thuộc criticality, exposure và tốc độ thay đổi.
+Periodic reviews uncover drift; change-driven reviews detect risks before changes reach production. Frequency depends on criticality, exposure, and rate of change.
 
-## 20. Continuous discovery và drift detection
+## 20. Continuous discovery and drift detection
 
-Continuous discovery so sánh inventory và runtime state theo chu kỳ hoặc event. Theo dõi:
+Continuous discovery compares inventory and runtime state periodically or on events. Monitor:
 
-- Asset mới, asset mất và owner thay đổi.
-- Domain/certificate/IP mới.
-- Listener/public access mới.
-- Role, policy, group và federation change.
-- Service account/key/secret mới.
-- Connector, webhook và cross-account trust.
-- Runtime image, deployment và network path.
+- New assets, missing assets, and owner changes.
+- New domains/certificates/IPs.
+- New listeners/public access.
+- Role, policy, group, and federation changes.
+- New service accounts/keys/secrets.
+- Connectors, webhooks, and cross-account trusts.
+- Runtime images, deployments, and network paths.
 
-Không tự động coi mọi drift là malicious. Gắn change record, actor và context; ưu tiên xác minh drift ảnh hưởng public exposure, identity, data hoặc control plane.
+Do not automatically treat all drift as malicious. Attach change records, actors, and context; prioritize verifying drift that affects public exposure, identity, data, or the control plane.
 
-## 21. Evidence và confidence
+## 21. Evidence and confidence
 
-Mỗi finding cần evidence đủ để người khác tái kiểm tra:
+Each finding needs sufficient evidence for others to re-verify:
 
-- Source và timestamp.
-- Asset ID, endpoint hoặc principal.
-- Cấu hình hoặc log liên quan.
-- Test method và expected/observed result.
-- Environment và scope.
-- Confidence: confirmed, likely hoặc unknown.
-- Owner xác nhận và limitation.
+- Source and timestamp.
+- Asset ID, endpoint, or principal.
+- Relevant configurations or logs.
+- Test method and expected/observed results.
+- Environment and scope.
+- Confidence: confirmed, likely, or unknown.
+- Owner confirmation and limitations.
 
-Không đưa secret, token hoặc dữ liệu cá nhân không cần thiết vào evidence. Mask giá trị nhạy cảm nhưng giữ identifier đủ để liên kết.
+Do not include unnecessary secrets, tokens, or personal data in evidence. Mask sensitive values while retaining enough identifiers for correlation.
 
-## 22. Risk scoring và prioritization
+## 22. Risk scoring and prioritization
 
-Ưu tiên không chỉ dựa trên severity của scanner. Xét:
+Prioritization should not rely solely on scanner severity. Consider:
 
-- Exposure: public, partner, internal hoặc isolated.
-- Asset criticality và data classification.
-- Exploitability và điều kiện cần.
-- Privilege và blast radius.
-- Attack path tới crown jewel.
-- Control effectiveness và detection.
-- Age, exploit evidence và change context.
-- Recovery difficulty và business impact.
+- Exposure: public, partner, internal, or isolated.
+- Asset criticality and data classification.
+- Exploitability and preconditions.
+- Privilege and blast radius.
+- Attack paths to crown jewels.
+- Control effectiveness and detection.
+- Age, exploit evidence, and change context.
+- Recovery difficulty and business impact.
 
-Finding trên tài sản critical hoặc có đường privilege escalation có thể cần ưu tiên cao dù scanner đánh giá medium. Ghi rõ lý do và nguồn dữ liệu cho quyết định.
+A finding on a critical asset or one with a privilege escalation path may require high priority even if a scanner rates it medium. Document the rationale and data sources for the decision.
 
-## 23. Remediation và verification
+## 23. Remediation and verification
 
-Remediation cần:
+Remediation must include:
 
-- Mô tả root cause và behavior mong muốn.
-- Owner chịu trách nhiệm và deadline.
-- Control thay thế hoặc thay đổi cấu hình.
-- Dependency và impact analysis.
+- Description of the root cause and desired behavior.
+- Accountable owner and deadline.
+- Replacement controls or configuration changes.
+- Dependency and impact analysis.
 - Rollback/recovery plan.
-- Evidence sau khi triển khai.
-- Retest cùng điều kiện ban đầu.
-- Cập nhật inventory và attack path.
+- Post-deployment evidence.
+- Retest under the original conditions.
+- Updates to the inventory and attack paths.
 
-Đóng finding khi có bằng chứng control hoạt động. Nếu chỉ sửa một endpoint nhưng image, template hoặc automation vẫn tạo lại cấu hình cũ, remediation chưa bền vững.
+Close a finding when there is evidence that the control is functioning. If only one endpoint is patched while the image, template, or automation continues to recreate the old configuration, the remediation is not durable.
 
-## 24. Exception và risk acceptance
+## 24. Exceptions and risk acceptance
 
-Exception cần được quản trị khi không thể khắc phục ngay:
+Exceptions must be governed when immediate remediation is not possible:
 
-- Asset, flow hoặc control cụ thể.
-- Lý do kỹ thuật/nghiệp vụ.
-- Risk owner và approver.
-- Compensating control.
-- Giới hạn exposure và dữ liệu.
+- Specific asset, flow, or control.
+- Technical/business justification.
+- Risk owner and approver.
+- Compensating controls.
+- Exposure and data limits.
 - Expiry/review date.
 - Remediation roadmap.
-- Trigger thu hồi exception.
+- Triggers to revoke the exception.
 
-Không dùng exception để thay thế inventory hoặc review. Exception hết hạn phải được đánh giá lại, không tự động gia hạn.
+Do not use exceptions as a substitute for inventory or review. Expired exceptions must be re-evaluated, not automatically renewed.
 
-## 25. Review governance và stakeholder
+## 25. Review governance and stakeholders
 
-Attack surface review thường cần phối hợp:
+An attack surface review typically requires coordination among:
 
-- Application/service owner.
-- Security architecture và AppSec.
-- IAM/identity platform.
-- Cloud/platform/network team.
-- DevOps/CI/CD và supply chain.
-- Data owner và privacy.
-- Operations/SRE và incident response.
-- Vendor/partner owner khi có external trust.
+- Application/service owners.
+- Security architecture and AppSec.
+- IAM/identity platform teams.
+- Cloud/platform/network teams.
+- DevOps/CI/CD and supply chain teams.
+- Data owners and privacy teams.
+- Operations/SRE and incident response.
+- Vendor/partner owners when external trust exists.
 
-Mỗi finding cần một owner duy nhất chịu trách nhiệm remediation. Security team điều phối và xác minh, nhưng owner của tài sản phải xác nhận purpose, dependency và business impact.
+Each finding needs a single accountable owner for remediation. The security team coordinates and verifies, while asset owners must confirm purpose, dependencies, and business impact.
 
 ## 26. Review workflow
 
@@ -384,73 +384,73 @@ flowchart TD
     H --> I[Update inventory and schedule next review]
 ```
 
-Nếu phát hiện scope thiếu hoặc asset không có owner, ghi thành coverage gap và xin điều chỉnh scope qua quy trình quản trị. Không tự chuyển sang hệ thống ngoài phạm vi.
+If missing scope or ownerless assets are discovered, record them as coverage gaps and request a scope adjustment through governance processes. Do not pivot into out-of-scope systems on your own.
 
-## 27. Kiểm thử attack surface review có phạm vi
+## 27. Scoped attack surface review testing
 
-Review có thể dùng read-only inspection, policy simulation, config scan và test chủ động trong phạm vi được phép.
+Reviews can use read-only inspection, policy simulation, configuration scanning, and active testing within authorized scope.
 
-Kế hoạch nên ghi:
+The plan should document:
 
-- Module, tenant, account, cluster, domain và environment.
-- Asset, endpoint, identity và data flow trong scope.
-- Phương pháp: inventory, config review, scan, policy simulation hoặc test.
-- Giới hạn tải, thời gian và request.
-- Thao tác có thể thay đổi trạng thái.
-- Không truy cập dữ liệu ngoài scope hoặc tạo persistence.
-- Điều kiện dừng và contact.
-- Evidence và cách bảo vệ dữ liệu.
+- Modules, tenants, accounts, clusters, domains, and environments.
+- In-scope assets, endpoints, identities, and data flows.
+- Methods: inventory, config review, scanning, policy simulation, or testing.
+- Load, time, and request limits.
+- Operations that may alter state.
+- Prohibition on accessing out-of-scope data or establishing persistence.
+- Stop conditions and contacts.
+- Evidence and data protection measures.
 
-Các bước:
+Steps:
 
-1. Xác nhận scope và owner.
-2. Đối chiếu asset inventory với runtime.
-3. Kiểm tra entry point và exposure.
-4. Review identity, effective permission và external trust.
-5. Trace data flow và trust boundary.
-6. Xây dựng attack path dựa trên permission/evidence.
-7. Kiểm tra control bằng test an toàn hoặc simulator.
-8. Ghi finding, confidence và business impact.
-9. Retest sau remediation.
-10. Cập nhật inventory, exception và review date.
+1. Confirm scope and owners.
+2. Reconcile asset inventory against runtime.
+3. Check entry points and exposure.
+4. Review identities, effective permissions, and external trusts.
+5. Trace data flows and trust boundaries.
+6. Construct attack paths based on permissions/evidence.
+7. Verify controls using safe tests or simulators.
+8. Record findings, confidence, and business impact.
+9. Retest after remediation.
+10. Update inventory, exceptions, and review dates.
 
-Không quét hoặc khai thác hệ thống ngoài scope. Mọi test gây tải, thay đổi policy hoặc có side effect cần approval riêng.
+Do not scan or exploit out-of-scope systems. Any test that generates load, modifies policies, or has side effects requires separate approval.
 
-## 28. Báo cáo review
+## 28. Review reporting
 
-Một báo cáo review nên có:
+A review report should contain:
 
-- Executive summary và scope.
-- Assets/entry points đã xác minh.
-- Coverage gap và limitation.
-- Data flow/trust boundary.
-- Identity và attack path đáng chú ý.
-- Findings có evidence, impact và confidence.
+- Executive summary and scope.
+- Verified assets/entry points.
+- Coverage gaps and limitations.
+- Data flows/trust boundaries.
+- Notable identities and attack paths.
+- Findings with evidence, impact, and confidence.
 - Prioritized remediation.
-- Exception và risk acceptance.
-- Owner, deadline và retest criteria.
-- Inventory snapshot và review date.
+- Exceptions and risk acceptances.
+- Owners, deadlines, and retest criteria.
+- Inventory snapshot and review date.
 
-Phân biệt finding đã xác minh với giả định hoặc đề xuất. Không gộp nhiều nguyên nhân khác nhau thành một finding khó giao owner.
+Distinguish verified findings from assumptions or recommendations. Do not bundle unrelated root causes into a single finding that is hard to assign to an owner.
 
-## 29. Inventory cho attack surface review
+## 29. Inventory for attack surface reviews
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field Group | Suggested Fields | Purpose |
 |---|---|---|
-| Review | Review ID, date, scope, reviewer | Nhận diện lần review |
-| Asset | ID, type, owner, environment, criticality | Tài sản |
-| Exposure | Endpoint, protocol, network, public/internal | Điểm vào |
-| Data | Classification, source, destination, retention | Luồng dữ liệu |
-| Identity | Principal, role, scope, external trust | Quyền |
-| Control | MFA, TLS, ACL, logging, segmentation | Bảo vệ |
-| Attack path | Entry, edge, target, precondition | Đường tấn công |
-| Finding | Risk, evidence, confidence, status | Kết quả |
-| Remediation | Owner, action, deadline, retest | Khắc phục |
-| Exception | Reason, approver, control, expiry | Chấp nhận rủi ro |
-| Coverage | Source, last observed, unknown area | Mức bao phủ |
-| Governance | Change reference, next review | Vòng đời |
+| Review | Review ID, date, scope, reviewer | Identify the review instance |
+| Asset | ID, type, owner, environment, criticality | Asset details |
+| Exposure | Endpoint, protocol, network, public/internal | Entry point |
+| Data | Classification, source, destination, retention | Data flow |
+| Identity | Principal, role, scope, external trust | Permissions |
+| Control | MFA, TLS, ACL, logging, segmentation | Protection |
+| Attack path | Entry, edge, target, precondition | Attack path |
+| Finding | Risk, evidence, confidence, status | Results |
+| Remediation | Owner, action, deadline, retest | Fix tracking |
+| Exception | Reason, approver, control, expiry | Risk acceptance |
+| Coverage | Source, last observed, unknown area | Coverage level |
+| Governance | Change reference, next review | Lifecycle |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 review_id: orders-production-surface-review
@@ -482,81 +482,81 @@ next_review:
   trigger: major-network-or-identity-change
 ```
 
-Các giá trị chỉ minh họa. Không lưu credential hoặc payload nhạy cảm vào review inventory; dùng reference và evidence đã mask.
+Values are illustrative only. Do not store credentials or sensitive payloads in the review inventory; use references and masked evidence.
 
-## 30. Metrics và coverage
+## 30. Metrics and coverage
 
-Chỉ số có thể theo dõi:
+Trackable metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ asset có owner và last verified | Đo inventory quality |
-| Tỷ lệ public endpoint đã được review | Đo external coverage |
-| Tỷ lệ data flow có owner và classification | Đo flow coverage |
-| Số asset không owner hoặc không nguồn xác minh | Đo blind spot |
-| Số attack path tới crown jewel đã xác minh | Đo path visibility |
-| Tỷ lệ finding có evidence và retest | Đo quality |
-| Tỷ lệ remediation đúng hạn | Đo execution |
-| Số exception quá hạn | Theo dõi accepted risk |
-| Thời gian từ change tới review | Đo change responsiveness |
-| Số drift ngoài workflow | Đo continuous monitoring |
+| Percentage of assets with an owner and last verified timestamp | Measures inventory quality |
+| Percentage of public endpoints reviewed | Measures external coverage |
+| Percentage of data flows with an owner and classification | Measures flow coverage |
+| Number of assets without an owner or verification source | Measures blind spots |
+| Number of verified attack paths to crown jewels | Measures path visibility |
+| Percentage of findings with evidence and retest | Measures quality |
+| On-time remediation rate | Measures execution |
+| Number of overdue exceptions | Tracks accepted risk |
+| Time from change to review | Measures change responsiveness |
+| Number of out-of-workflow drifts | Measures continuous monitoring |
 
-Mỗi metric cần định nghĩa mẫu số, nguồn dữ liệu, owner và chu kỳ. Coverage cao không tự động đồng nghĩa an toàn; cần đánh giá chất lượng evidence và control effectiveness.
+Each metric must define its denominator, data source, owner, and cadence. High coverage does not automatically mean safety; evidence quality and control effectiveness must still be evaluated.
 
-## 31. Ví dụ thực hành: review attack surface của một API platform
+## 31. Practical example: reviewing the attack surface of an API platform
 
-Một nền tảng API có public gateway, hai backend service, database, message broker và CI/CD pipeline. Inventory cũ chỉ liệt kê gateway và database; không có service identity, broker consumer, pipeline runner hoặc backend hop.
+An API platform has a public gateway, two backend services, a database, a message broker, and a CI/CD pipeline. The old inventory listed only the gateway and database; it omitted service identities, broker consumers, pipeline runners, and backend hops.
 
-Review phát hiện:
+The review discovered:
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation Approach |
 |---|---|---|
-| Backend service không có owner trong inventory | Không rõ trách nhiệm và exposure | Bổ sung owner và dependency |
-| Gateway-to-backend dùng HTTP | Payload plaintext trong subnet | Bật TLS re-encryption |
-| Broker ACL dùng shared principal | Consumer compromise mở rộng phạm vi đọc | Tách identity và topic ACL |
-| CI runner có deploy role rộng | Pipeline compromise có thể thay workload | Giới hạn federation và deploy scope |
-| Không có review trigger khi thêm API | Endpoint mới có thể không được đánh giá | Gắn review vào change workflow |
+| Backend service lacks an owner in inventory | Unclear accountability and exposure | Add owner and dependencies |
+| Gateway-to-backend uses HTTP | Plaintext payloads inside subnet | Enable TLS re-encryption |
+| Broker ACL uses a shared principal | Consumer compromise expands read scope | Separate identities and topic ACLs |
+| CI runner has a broad deploy role | Pipeline compromise can replace workloads | Restrict federation and deploy scope |
+| No review trigger when adding APIs | New endpoints may go unassessed | Integrate review into change workflow |
 
-Nhóm bổ sung asset/flow inventory, tách principal, bật TLS backend, thu hẹp deploy role và yêu cầu review trước khi public API mới. Retest xác nhận các edge đã được giới hạn và evidence được lưu theo asset.
+The team expanded the asset/flow inventory, separated principals, enabled backend TLS, narrowed the deploy role, and required review before exposing new public APIs. Retesting confirmed the edges were restricted and evidence was recorded per asset.
 
-Ví dụ cho thấy attack surface review cần bao gồm tài sản trung gian và control plane, không chỉ endpoint người dùng nhìn thấy.
+This example shows that an attack surface review must include intermediate assets and the control plane, not only user-facing endpoints.
 
-## 32. Sai lầm thường gặp
+## 32. Common mistakes
 
-- **Chỉ dùng scanner:** bỏ sót identity, logic, trust và dependency.
-- **Chỉ review public asset:** bỏ qua internal lateral movement.
-- **Inventory không có owner:** finding không thể được xử lý bền vững.
-- **Chỉ xem desired state:** runtime có thể đã drift.
-- **Chỉ kiểm tra direct permission:** bỏ sót group, federation và delegation.
-- **Không vẽ retry/DLQ/archive:** bỏ sót bản sao dữ liệu.
-- **Đóng finding sau khi sửa config source:** runtime hoặc template vẫn sai.
-- **Không ghi limitation:** tạo cảm giác coverage đầy đủ giả tạo.
-- **Dùng severity scanner làm thứ tự duy nhất:** bỏ qua business impact và blast radius.
-- **Exception không expiry:** rủi ro tồn tại vô thời hạn.
-- **Không retest:** không biết control đã hoạt động chưa.
-- **Không gắn review với change:** attack surface nhanh chóng lỗi thời.
+- **Using scanners only:** misses identity, logic, trust, and dependencies.
+- **Reviewing only public assets:** overlooks internal lateral movement.
+- **Inventory without owners:** findings cannot be remediated durably.
+- **Inspecting only desired state:** runtime may have drifted.
+- **Checking only direct permissions:** misses groups, federation, and delegation.
+- **Not mapping retries/DLQs/archives:** misses copies of data.
+- **Closing findings after editing source config:** runtime or templates may still be misconfigured.
+- **Not documenting limitations:** creates a false sense of complete coverage.
+- **Using scanner severity as the sole priority:** ignores business impact and blast radius.
+- **Exceptions without expiry:** risks persist indefinitely.
+- **Not retesting:** no confirmation that controls actually work.
+- **Not tying reviews to changes:** the attack surface quickly becomes stale.
 
-## 33. Checklist attack surface review
+## 33. Attack surface review checklist
 
-- [ ] Scope, owner, environment và hành động được phép được xác định.
-- [ ] Crown jewel và business impact được ghi.
-- [ ] Inventory có asset ID, owner, criticality và last verified.
-- [ ] Discovery đối chiếu nhiều nguồn và desired/runtime state.
-- [ ] Entry point, protocol, exposure và authentication được kiểm tra.
-- [ ] External và internal attack surface được xem xét.
-- [ ] Data flow và trust boundary được vẽ, bao gồm các hop phụ.
-- [ ] Identity, effective permission và external trust được review.
-- [ ] Web/API, network, cloud, container và supply chain được xem xét.
-- [ ] Configuration baseline, default account và exception được kiểm tra.
-- [ ] Attack path có precondition, edge, evidence và confidence.
-- [ ] Control effectiveness được xác minh, không chỉ ghi theo cấu hình.
-- [ ] Findings có risk, owner, deadline và remediation.
-- [ ] Exception có approver, compensating control và expiry.
-- [ ] Kiểm thử có scope và không tạo tác động ngoài phép.
-- [ ] Báo cáo nêu coverage gap và limitation.
-- [ ] Retest xác nhận remediation.
-- [ ] Inventory và review date được cập nhật.
-- [ ] Change trigger và continuous discovery được thiết lập.
-- [ ] Metrics có nguồn, mẫu số, owner và chu kỳ.
+- [ ] Scope, owners, environments, and permitted actions are defined.
+- [ ] Crown jewels and business impact are documented.
+- [ ] Inventory includes asset ID, owner, criticality, and last verified timestamp.
+- [ ] Discovery reconciles multiple sources and desired/runtime state.
+- [ ] Entry points, protocols, exposure, and authentication are verified.
+- [ ] External and internal attack surfaces are examined.
+- [ ] Data flows and trust boundaries are mapped, including secondary hops.
+- [ ] Identities, effective permissions, and external trusts are reviewed.
+- [ ] Web/API, network, cloud, container, and supply chain layers are examined.
+- [ ] Configuration baselines, default accounts, and exceptions are checked.
+- [ ] Attack paths include preconditions, edges, evidence, and confidence.
+- [ ] Control effectiveness is verified, not just assumed from configuration.
+- [ ] Findings include risk, owner, deadline, and remediation.
+- [ ] Exceptions have approvers, compensating controls, and expiry.
+- [ ] Testing is scoped and causes no unauthorized impact.
+- [ ] Reports state coverage gaps and limitations.
+- [ ] Retesting confirms remediation.
+- [ ] Inventory and review dates are updated.
+- [ ] Change triggers and continuous discovery are established.
+- [ ] Metrics have sources, denominators, owners, and cadences.
 
-Attack surface review tạo ra bức tranh có thể kiểm chứng về tài sản, điểm vào, identity, data flow, trust boundary và đường tấn công của hệ thống. Khi review kết hợp discovery nhiều nguồn, evidence runtime, attack path analysis, risk prioritization, remediation ownership và retest, tổ chức có thể phát hiện thay đổi làm tăng exposure trước khi chúng trở thành đường khai thác thực tế.
+An attack surface review produces a verifiable picture of a system's assets, entry points, identities, data flows, trust boundaries, and attack paths. When reviews combine multi-source discovery, runtime evidence, attack path analysis, risk prioritization, remediation ownership, and retesting, organizations can detect changes that increase exposure before they become real exploitation paths.

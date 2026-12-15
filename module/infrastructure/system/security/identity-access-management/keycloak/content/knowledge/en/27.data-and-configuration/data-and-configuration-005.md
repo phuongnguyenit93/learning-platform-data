@@ -1,120 +1,120 @@
-# Build options, runtime options và ảnh container được tối ưu
+# Build Options, Runtime Options, and Optimized Container Images
 
-Một cấu hình có trong biến môi trường chưa chắc được áp dụng tại thời điểm container khởi động. Keycloak phân biệt những tùy chọn tham gia bước chuẩn bị/build server với những tùy chọn được đọc khi chạy. Nếu nhầm hai nhóm này, một bản triển khai có thể dùng cấu hình cũ, tự thực hiện thêm công việc lúc startup hoặc không khởi động theo kỳ vọng.
+A setting present in an environment variable is not guaranteed to take effect when a container starts. Keycloak distinguishes options participating in the server preparation/build step from options read at runtime. Confusing these two groups can cause a deployment to use stale settings, perform extra work unexpectedly at startup, or fail to start as intended.
 
-Ảnh container được tối ưu giúp chuyển phần chuẩn bị có thể làm trước sang pipeline, tạo artifact nhất quán và giảm công việc tại thời điểm chạy. Mục tiêu không chỉ là startup nhanh hơn, mà còn là biết chính xác mỗi replica đang chạy cùng mã, provider và tập khả năng nào.
+Optimized container images move preparable work into the pipeline, producing consistent artifacts and reducing work at runtime. The goal is not just faster startup, but knowing precisely which code, providers, and capabilities every replica runs.
 
-Bài học thuộc chương **Dữ liệu và cấu hình**, tập trung vào quy trình đóng gói/vận hành Keycloak production, không phụ thuộc ngôn ngữ hay framework của các ứng dụng tích hợp.
+This lesson belongs to the **Data and Configuration** chapter and focuses on packaging/operating production Keycloak, independent of the language or framework of integrated applications.
 
-## 1. Ba giai đoạn cần phân biệt
+## 1. Three Phases to Distinguish
 
-### 1.1. Chuẩn bị artifact và build server
+### 1.1. Artifact Preparation and Server Build
 
-Tại giai đoạn này, pipeline lựa chọn phiên bản Keycloak, database vendor, feature tùy chọn, provider và những tùy chọn được phiên bản đánh dấu là build-time. Keycloak chuẩn bị server theo các lựa chọn đó.
+In this phase, the pipeline selects the Keycloak version, database vendor, optional features, providers, and options marked as build-time by that release. Keycloak prepares the server according to those choices.
 
-Đây không phải quá trình phát hành token hoặc tạo realm. Nó là một giai đoạn tạo server artifact sẵn sàng để chạy.
+This is not the process of issuing tokens or creating realms. It is a phase for building a ready-to-run server artifact.
 
-### 1.2. Khởi động runtime
+### 1.2. Runtime Startup
 
-Tại runtime, server cần thông tin môi trường thực tế: kết nối database, credential, hostname công khai, thông số proxy và các tùy chọn runtime được hỗ trợ.
+At runtime, the server needs environment-specific inputs: database connection details, credentials, public hostname, proxy parameters, and supported runtime options.
 
-Những giá trị này thường khác giữa staging và production, hoặc thay đổi khi rotation credential. Chúng không nên bị đóng cứng vào image chỉ vì có thể biểu diễn bằng `ENV` trong Dockerfile.
+These values typically differ between staging and production, or change during credential rotation. They should not be hardcoded into the image merely because they can be written using `ENV` in a Dockerfile.
 
-### 1.3. Cấu hình dữ liệu của realm/client
+### 1.3. Realm/Client Data Configuration
 
-Realm, client, role, group, authentication flow và nhiều cấu hình nghiệp vụ danh tính được quản lý trong dữ liệu Keycloak. Đây là một lớp khác với build/runtime options của server.
+Realms, clients, roles, groups, authentication flows, and many identity business configurations are managed in Keycloak data. This is a different layer from server build/runtime options.
 
 ```mermaid
 flowchart LR
-    SRC[Phiên bản Keycloak và provider] --> BUILD[Build với các lựa chọn build-time]
-    BUILD --> IMG[Image bất biến theo digest]
-    IMG --> RUN[Khởi động runtime]
-    ENV[Cấu hình và secret của môi trường] --> RUN
-    RUN --> DATA[(Database: realm, client, người dùng, quyền)]
+    SRC[Keycloak version and providers] --> BUILD[Build with build-time options]
+    BUILD --> IMG[Digest-pinned immutable image]
+    IMG --> RUN[Runtime startup]
+    ENV[Environment config and secrets] --> RUN
+    RUN --> DATA[(Database: realms, clients, users, permissions)]
 ```
 
-Một image giống nhau không chứng minh hai môi trường có cùng realm policy. Ngược lại, import cùng realm không chứng minh hai server có cùng feature/provider.
+Using the same image does not prove two environments share the same realm policies. Conversely, importing the same realm does not prove two servers share the same features/providers.
 
-## 2. Phân loại build options và runtime options
+## 2. Classifying Build Options and Runtime Options
 
-Các tùy chọn chính xác cần được kiểm tra theo phiên bản Keycloak đang dùng. Không suy rằng tên bắt đầu bằng `KC_` thì chắc chắn là runtime; biến môi trường chỉ là một cách cấp giá trị.
+Exact options must be checked against the Keycloak version in use. Do not assume that any name starting with `KC_` is runtime; environment variables are just one delivery mechanism.
 
-| Nhóm | Ví dụ thường gặp trong mô hình tương ứng | Lý do phân loại |
+| Category | Typical Examples in Corresponding Model | Classification Rationale |
 |---|---|---|
-| Build-time | Database vendor, một số feature, bật khả năng health/metrics theo phiên bản | Tác động tới server được chuẩn bị ở bước build |
-| Runtime | Địa chỉ database, username/password, hostname và proxy options được hỗ trợ | Phụ thuộc môi trường chạy |
-| Artifact cần có trước build | Provider tùy chỉnh và dependency liên quan | Server cần chuẩn bị với đúng tập artifact |
-| Dữ liệu realm | Client, role, authentication flow, identity provider | Thuộc trạng thái/cấu hình danh tính trong dữ liệu |
+| Build-time | Database vendor, certain features, enabling health/metrics capabilities per version | Affects the server prepared during the build step |
+| Runtime | Database address, username/password, hostname, and supported proxy options | Depends on the execution environment |
+| Pre-build artifacts | Custom providers and related dependencies | Server must be prepared with the right artifact set |
+| Realm data | Clients, roles, authentication flows, identity providers | Belongs to identity state/configuration in data |
 
-Ví dụ về ý định:
+Example of intent:
 
 ```text
 Build:
   Database vendor = PostgreSQL
-  Health capability = enabled theo thiết kế
-  Metrics capability = enabled theo thiết kế
-  Provider set = phiên bản đã kiểm chứng
+  Health capability = enabled per design
+  Metrics capability = enabled per design
+  Provider set = verified versions
 
 Runtime:
-  Database endpoint = database của môi trường tương ứng
-  Database credential = lấy từ secret manager
-  Public hostname = địa chỉ chuẩn của môi trường
-  Proxy/TLS configuration = phù hợp topology thực tế
+  Database endpoint = corresponding environment's database
+  Database credential = fetched from secret manager
+  Public hostname = canonical address of the environment
+  Proxy/TLS configuration = matches actual topology
 ```
 
-### Thay đổi một build option cần một artifact phù hợp
+### Changing a Build Option Requires an Appropriate Artifact
 
-Nếu image đã được build cho một database vendor hoặc một tập feature, không giả định đặt một giá trị khác lúc `start --optimized` sẽ tái cấu hình đầy đủ server.
+If an image was built for one database vendor or feature set, do not assume supplying a different value during `start --optimized` will fully reconfigure the server.
 
-Tùy phiên bản và tùy chọn, sự không khớp có thể dẫn đến cảnh báo, lỗi hoặc giá trị không có hiệu lực như mong đợi. Quy tắc vận hành là: thay đổi có ý nghĩa build-time phải đi qua bước build và kiểm chứng artifact mới.
+Depending on the version and option, mismatches can cause warnings, errors, or values failing to take effect as expected. The operational rule is: changes with build-time meaning must go through the build step and verification of a new artifact.
 
-Không chỉ quan sát biến môi trường trong manifest rồi kết luận server đã dùng giá trị đó.
+Do not just check an environment variable in a manifest and conclude the server used that value.
 
-## 3. `start`, `start --optimized` và `start-dev`
+## 3. `start`, `start --optimized`, and `start-dev`
 
 ### `start`
 
-Lệnh chạy production theo mô hình được hỗ trợ có thể kiểm tra hoặc thực hiện bước chuẩn bị cần thiết khi cấu hình build thay đổi. Hành vi cụ thể phụ thuộc phiên bản và trạng thái server artifact.
+The supported production launch command may check or perform necessary preparation work when build configurations change. Specific behavior depends on the version and server artifact state.
 
-Điều này thuận tiện trong một số tình huống nhưng không nên trở thành cách vô tình build lại trên từng replica mà không được quản lý. Công việc phát sinh lúc startup có thể ảnh hưởng thời gian khởi động và tính nhất quán triển khai.
+While convenient in some scenarios, this should not turn into unmanaged implicit rebuilding on every replica. Extra startup work can impact boot time and deployment consistency.
 
 ### `start --optimized`
 
-Chế độ optimized sử dụng server đã được chuẩn bị và bỏ qua những công việc build/check tương ứng theo cơ chế của phiên bản. Pipeline phải bảo đảm artifact đã được build đúng từ trước.
+Optimized mode uses the already-prepared server and skips the corresponding build/check work per version mechanisms. The pipeline must ensure the artifact was built properly beforehand.
 
-Nếu thiếu provider hoặc lựa chọn build-time sai, `--optimized` không tự sửa thiết kế. Nó dựa trên giả định người triển khai đang cung cấp đúng server artifact.
+If a provider is missing or build-time options are wrong, `--optimized` does not fix the design automatically. It assumes the deployer is supplying the right server artifact.
 
 ### `start-dev`
 
-Development mode phục vụ phát triển và thử nghiệm, với những mặc định/hành vi khác production. Không dùng nó làm đường tắt để tránh cấu hình hostname, TLS, database hoặc các điều kiện production.
+Development mode serves development and experimentation, with defaults/behaviors differing from production. Never use it as a shortcut to bypass configuring hostnames, TLS, databases, or production requirements.
 
-Một container khởi động được bằng development mode chưa chứng minh nó đáp ứng yêu cầu vận hành thực tế.
+A container booting in development mode does not prove it meets real operational requirements.
 
-## 4. Ảnh tối ưu cần chứa gì và không nên chứa gì?
+## 4. What Should and Should Not Be Inside an Optimized Image?
 
-### Nên chứa
+### Should Contain
 
-- Một phiên bản Keycloak đã được chọn và kiểm chứng.
-- Server artifact sau bước build với các lựa chọn phù hợp.
-- Provider, theme và dependency cần thiết, có nguồn và phiên bản rõ ràng.
-- Cấu hình chung không bí mật thực sự thuộc artifact.
-- Thông tin truy vết build, kiểm kê dependency hoặc bằng chứng tương ứng theo quy trình tổ chức.
+- A selected and verified Keycloak version.
+- The post-build server artifact with appropriate options.
+- Necessary providers, themes, and dependencies with clear provenance and versions.
+- Non-secret common configuration that genuinely belongs to the artifact.
+- Build provenance, dependency inventory, or corresponding evidence per organizational process.
 
-### Không nên đóng gói như cấu hình cố định
+### Should Not Be Packaged as Static Config
 
-- Database password, client secret, token hoặc credential quản trị.
-- Private key sản xuất hoặc bản sao lưu nhạy cảm không thuộc thiết kế artifact.
-- Database dump hay realm export chứa credential thật.
-- Địa chỉ/credential chỉ cần trong bước tải artifact từ kho riêng.
-- Cấu hình development tạm thời không phục vụ production.
+- Database passwords, client secrets, tokens, or administrative credentials.
+- Production private keys or sensitive backups not belonging to the artifact design.
+- Database dumps or realm exports containing real credentials.
+- Addresses/credentials only needed while fetching artifacts from private registries.
+- Temporary development settings not meant for production.
 
-Image có thể được sao chép, cache hoặc quét ở nhiều nơi. Một secret đã nằm trong layer có thể tiếp tục tồn tại dù một bước Dockerfile sau đó xóa file chứa nó.
+Images may be copied, cached, or scanned in many places. A secret placed in a layer can persist even if a subsequent Dockerfile step deletes the file containing it.
 
-Build argument cũng không mặc nhiên là kênh bí mật. Nếu bước build cần truy cập kho riêng, dùng cơ chế cấp secret tạm phù hợp với công cụ build và kiểm tra nó không đi vào layer, log, cache hoặc artifact cuối.
+Build arguments are not an inherently secret channel either. If the build step requires accessing a private repository, use a temporary secret mechanism supported by the build tool and verify it never enters layers, logs, caches, or the final artifact.
 
-## 5. Ví dụ multi-stage image
+## 5. Multi-Stage Image Example
 
-Dockerfile minh họa sau cần được cấp `KEYCLOAK_IMAGE` bằng một image reference đã phê duyệt, tốt nhất gắn digest. Cùng một reference được dùng cho cả hai stage để tránh trộn các phiên bản/phần phân phối không tương thích.
+The illustrative Dockerfile below must receive `KEYCLOAK_IMAGE` as an approved image reference, preferably pinned by digest. The same reference is used for both stages to avoid mixing incompatible versions/distributions.
 
 ```dockerfile
 ARG KEYCLOAK_IMAGE
@@ -127,8 +127,8 @@ ENV KC_DB=postgres \
     KC_HEALTH_ENABLED=true \
     KC_METRICS_ENABLED=true
 
-# Nếu có provider tùy chỉnh, COPY artifact đã kiểm chứng vào
-# thư mục providers trước lệnh build, với quyền đọc phù hợp.
+# If custom providers exist, COPY verified artifacts into
+# the providers directory before the build command, with appropriate read permissions.
 
 RUN /opt/keycloak/bin/kc.sh build
 
@@ -140,29 +140,29 @@ ENTRYPOINT ["/opt/keycloak/bin/kc.sh"]
 CMD ["start", "--optimized"]
 ```
 
-Đây là mẫu về trình tự đóng gói, chưa phải toàn bộ cấu hình triển khai production. Các build option minh họa phải được xác nhận là phù hợp với phiên bản đã chọn.
+This is a packaging sequence template, not a complete production deployment configuration. The illustrative build options must be confirmed compatible with the chosen version.
 
-### Vì sao hai stage cùng base reference?
+### Why Use the Same Base Reference for Both Stages?
 
-Server được chuẩn bị ở builder cần được chạy trên nền tương thích. Dùng base tag trôi hoặc hai tag khác nhau có thể tạo artifact mà thành phần được build và môi trường chạy không khớp.
+The server prepared in builder must run on a compatible base. Using a floating base tag or two different tags can yield an artifact whose built components and runtime environment mismatch.
 
-Digest giúp xác định nội dung cụ thể. Nó không thay thế kiểm chứng nguồn cung cấp, kiểm thử, cập nhật bảo mật hoặc quản lý vòng đời image.
+Digests pin exact content. They do not replace supply-chain verification, testing, security patching, or image lifecycle management.
 
-### Vì sao provider phải có trước build?
+### Why Must Providers Be Present Before Build?
 
-Nếu thêm hoặc thay provider sau bước build rồi chạy optimized, phần chuẩn bị server có thể không phản ánh đúng artifact cuối. Thay provider cần trở lại bước build và kiểm thử tương ứng.
+If a provider is added or swapped after the build step and then run in optimized mode, server preparation may not reflect the final artifact. Changing providers requires returning to the build step and corresponding verification.
 
-Một số quy trình copy/container filesystem có thể làm thay đổi metadata của file provider. Nếu phiên bản phát hiện artifact khác với lúc build, cần bảo đảm quá trình đóng gói giữ trạng thái/metadata nhất quán hoặc dùng cách xử lý được tài liệu phiên bản hỗ trợ. Không bỏ qua cảnh báo về provider chỉ vì nội dung file nhìn có vẻ giống nhau.
+Some copy/container filesystem operations can alter provider file metadata. If the version detects that artifacts differ from build time, ensure packaging preserves consistent state/metadata or follow handling supported by version documentation. Do not ignore provider warnings simply because file contents look identical.
 
-### Multi-stage không tự loại bỏ bí mật
+### Multi-Stage Does Not Automatically Strip Secrets
 
-Nếu builder chép secret vào `/opt/keycloak` rồi stage cuối copy toàn bộ thư mục đó, secret vẫn được đưa sang image cuối. Cả intermediate image, cache và log build cũng cần được quản lý.
+If the builder copies a secret into `/opt/keycloak` and the final stage copies that entire directory, the secret still lands in the final image. Intermediate images, caches, and build logs must also be managed.
 
-Review đường copy và nội dung artifact, không chỉ kiểm tra số lượng stage trong Dockerfile.
+Review copy paths and artifact contents rather than just counting stages in the Dockerfile.
 
-## 6. Runtime configuration được cấp từ môi trường
+## 6. Runtime Configuration Supplied by the Environment
 
-Ví dụ triển khai có thể cấp các giá trị riêng môi trường như sau. Đây là một đoạn cấu hình minh họa, không phải manifest đầy đủ:
+A deployment example may provide environment-specific values as follows. This is an illustrative snippet, not a complete manifest:
 
 ```yaml
 args:
@@ -192,197 +192,197 @@ env:
         key: database-password
 ```
 
-Ví dụ giả định entrypoint là công cụ khởi động Keycloak như trong Dockerfile. Nền tảng thật cần cấu hình thêm mạng, TLS/proxy, volume, tài nguyên, health checks và những thành phần tương ứng.
+The example assumes the entrypoint is the Keycloak launch binary as in the Dockerfile. Real platforms need additional configuration for networking, TLS/proxies, volumes, resources, health checks, and related components.
 
-Tên `Secret` không bảo đảm mọi dữ liệu bên trong được mã hóa và phân quyền đúng. Nền tảng điều phối/secret manager vẫn phải có kiểm soát đọc, audit và chính sách lưu trữ phù hợp.
+Naming an object `Secret` does not guarantee all contents are properly encrypted and access-controlled. The orchestration platform/secret manager still requires read controls, auditing, and appropriate storage policies.
 
-### Secret rotation không đồng nghĩa process đọc lại ngay
+### Secret Rotation Does Not Mean Immediate Process Re-Read
 
-Nếu credential được truyền qua biến môi trường, process đang chạy thường không tự nhận giá trị mới chỉ vì secret store đã thay đổi. Cần biết cơ chế reload/restart và vòng đời connection pool.
+If credentials are passed via environment variables, running processes generally do not automatically receive new values simply because the secret store changed. Understand reload/restart mechanisms and connection pool lifecycles.
 
-Với file mount hoặc secret agent cũng vậy: file đổi không chứng minh Keycloak tự đọc lại mọi tùy chọn. Dùng phương thức được hỗ trợ và kiểm chứng hành vi cụ thể.
+The same applies to mounted files or secret agents: a changed file does not prove Keycloak automatically reloads every option. Use supported methods and verify specific behavior.
 
-### Không cần rebuild chỉ để thay một runtime secret
+### No Rebuild Needed Just to Change a Runtime Secret
 
-Tách đúng runtime secret giúp rotation credential không buộc phát hành một image chứa bí mật mới. Tuy nhiên, rollout/reload phù hợp vẫn có thể cần thiết để process nhận giá trị mới.
+Separating runtime secrets properly ensures credential rotation does not force releasing a new image carrying new secrets. However, an appropriate rollout/reload may still be required for the process to pick up new values.
 
-## 7. Một image hay nhiều image cho nhiều môi trường?
+## 7. One Image or Multiple Images Across Environments?
 
-Một image có thể được promote từ thử nghiệm sang production nếu các môi trường dùng cùng lựa chọn build-time, phiên bản và tập provider. Các giá trị runtime và dữ liệu realm vẫn được cấp riêng.
+One image can be promoted from test to production if environments share the same build-time options, version, and provider set. Runtime values and realm data are still supplied separately.
 
-Nếu môi trường cần database vendor hoặc tập feature khác nhau, cần artifact build phù hợp. Không dùng khẩu hiệu “một image cho mọi nơi” để bỏ qua khác biệt build-time có thật.
+If environments require different database vendors or feature sets, produce matching build artifacts. Do not invoke "one image everywhere" to ignore real build-time differences.
 
-Một bản kê artifact có thể ghi:
+An artifact manifest can record:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| Base image digest | Nội dung Keycloak gốc đã dùng |
-| Server build options | Các lựa chọn tham gia chuẩn bị server |
-| Provider/theme version | Tập artifact bổ sung |
-| Image digest đầu ra | Định danh artifact được triển khai |
-| Test evidence | Kết quả startup, flow và tích hợp đã kiểm chứng |
-| Runtime contract | Nhóm tùy chọn/secret cần được cấp khi chạy |
+| Base image digest | Exact base Keycloak content used |
+| Server build options | Options participating in server preparation |
+| Provider/theme versions | Additional artifact set |
+| Output image digest | Identifier of the deployed artifact |
+| Test evidence | Verified startup, flows, and integration results |
+| Runtime contract | Options/secrets required at runtime |
 
-Không ghi giá trị credential thật vào bản kê. Runtime contract mô tả điều kiện cần, không trở thành nơi chứa secret.
+Never record real credential values in the manifest. The runtime contract describes prerequisites, not a place to store secrets.
 
-## 8. Tránh nhầm lẫn do nhiều nguồn cấu hình
+## 8. Avoiding Confusion from Multiple Configuration Sources
 
-Keycloak có thể nhận cấu hình từ tham số lệnh, biến môi trường, file cấu hình và những cơ chế được phiên bản hỗ trợ. Giá trị hiệu lực phụ thuộc thứ tự ưu tiên và, với build options, trạng thái đã được chuẩn bị.
+Keycloak can accept configuration from command-line arguments, environment variables, configuration files, and version-supported mechanisms. Effective values depend on precedence and, for build options, prepared state.
 
-Những lỗi thường gặp:
+Common mistakes:
 
-- Dockerfile có một giá trị, manifest có giá trị khác và người review chỉ nhìn một nơi.
-- Tham số command line ghi đè cấu hình mà đội vận hành tưởng đang dùng.
-- Một biến build-time được thêm ở runtime nhưng artifact chưa được rebuild.
-- Mount volume lên một thư mục lớn làm che khuất nội dung server/config/provider trong image.
-- Template triển khai thêm development option ngoài ý muốn.
+- The Dockerfile has one value, the manifest has another, and a reviewer checks only one place.
+- Command-line arguments override settings the operations team thought were active.
+- A build-time variable is added at runtime without rebuilding the artifact.
+- Mounting a volume over a large directory obscures server/config/provider contents inside the image.
+- Deployment templates inject development options unintentionally.
 
-Duy trì một nguồn ý định rõ ràng cho từng nhóm cấu hình và kiểm tra giá trị hiệu lực trong môi trường kiểm soát. Có thể dùng công cụ hiển thị cấu hình mà phiên bản cung cấp, nhưng phải rà soát/che dữ liệu nhạy cảm trong output thay vì mặc định mọi thứ đều an toàn để đưa vào log.
+Maintain one clear source of intent per configuration group and inspect effective values in a controlled environment. Configuration inspection tools provided by the release can be used, provided sensitive data in output is reviewed/redacted rather than assumed safe to dump into logs.
 
-Không in toàn bộ biến môi trường hoặc mọi file cấu hình để chẩn đoán một lỗi startup đơn lẻ.
+Do not print all environment variables or every configuration file just to diagnose a single startup failure.
 
-## 9. Tối ưu image và hardening container là hai công việc liên quan
+## 9. Image Optimization and Container Hardening Are Related Tasks
 
-Bước `build` và `--optimized` không tự thực hiện mọi yêu cầu bảo vệ container.
+Running `build` and `--optimized` does not automatically satisfy all container hardening requirements.
 
-Cần đánh giá riêng:
+Evaluate separately:
 
-- Process chạy bằng user không đặc quyền phù hợp với base image.
-- Quyền đọc/ghi của artifact, secret mount và thư mục runtime.
-- Capability, privilege escalation và những quyền container không cần.
-- Cổng được xuất bản và nguồn có thể truy cập.
-- Volume và filesystem writable thực sự cần cho phiên bản/cấu hình.
-- Tài nguyên, startup timeout và cơ chế dừng process.
+- Process running as a non-privileged user compatible with the base image.
+- Read/write permissions on artifacts, secret mounts, and runtime directories.
+- Capabilities, privilege escalation, and unnecessary container permissions.
+- Exposed ports and reachable sources.
+- Volumes and writable filesystems genuinely needed for the version/configuration.
+- Resources, startup timeouts, and process shutdown handling.
 
-Không bật read-only filesystem rồi giả định mọi đường ghi đã được loại bỏ. Xác định các đường tạm/runtime cần thiết và kiểm thử, tránh cấp quyền ghi cho toàn bộ image chỉ để sửa một lỗi nhỏ.
+Do not enable a read-only filesystem and assume all write paths are eliminated. Identify necessary temporary/runtime paths and test them, avoiding granting write access to the whole image just to patch a minor error.
 
-Image có khai báo cổng không tự tạo firewall. Ngược lại, không có khai báo cổng cũng không chứng minh process không nhận kết nối nếu nền tảng vẫn route tới nó.
+Declaring a port in an image does not create a firewall. Conversely, omitting a port declaration does not prove the process cannot receive connections if the platform routes traffic to it.
 
-### Health và metrics
+### Health and Metrics
 
-Bật khả năng health/metrics trong build không đồng nghĩa phải công bố endpoint đó ra Internet. Listener, interface và route cần được bảo vệ theo thiết kế của phiên bản.
+Enabling health/metrics capabilities during build does not mean exposing those endpoints to the Internet. Listeners, interfaces, and routes must be protected per the version's design.
 
-Probe phải gọi đúng endpoint/cổng đang phục vụ và phù hợp vòng đời startup. Một liveness probe quá sớm có thể liên tục giết server đang khởi động hợp lệ; một probe quá lỏng có thể báo khỏe khi server chưa sẵn sàng nhận lưu lượng.
+Probes must target the right serving endpoint/port and fit the startup lifecycle. An overly eager liveness probe can repeatedly kill a server validly starting up; an overly lax probe can report healthy before the server is ready for traffic.
 
-## 10. Quy trình CI/CD cho optimized image
+## 10. CI/CD Workflow for Optimized Images
 
-### Bước 1: Chọn đầu vào có thể truy vết
+### Step 1: Select Traceable Inputs
 
-Chốt phiên bản/base digest, tập provider và build options. Không lấy ngẫu nhiên tag trôi hoặc provider không có nguồn trong mỗi lần build.
+Pin the version/base digest, provider set, and build options. Do not pull arbitrary floating tags or unverified providers on every build.
 
-### Bước 2: Chuẩn bị artifact
+### Step 2: Prepare Artifacts
 
-Xác minh nội dung, dependency và quyền file cần thiết. Đảm bảo không đưa database dump, file export chứa credential hoặc secret của môi trường vào build context ngoài nhu cầu.
+Verify contents, dependencies, and required file permissions. Ensure database dumps, credential-bearing exports, or environment secrets do not enter the build context unnecessarily.
 
-Một file bị loại khỏi image cuối nhưng vẫn được gửi vào build context có thể đã đi qua hệ thống build/cache. Giới hạn context và dùng cơ chế ignore phù hợp.
+A file excluded from the final image yet sent into the build context may already traverse the build system/cache. Scope the context and use proper ignore rules.
 
-### Bước 3: Build và ghi nhận kết quả
+### Step 3: Build and Record Results
 
-Chạy bước chuẩn bị Keycloak theo đúng tập tùy chọn, tạo image và ghi digest đầu ra. Kiểm tra log theo mục tiêu, không bật debug có thể làm lộ credential ngoài ý muốn.
+Run Keycloak's preparation step with the exact option set, produce the image, and record the output digest. Inspect logs purposefully without enabling debug output that could accidentally expose credentials.
 
-### Bước 4: Kiểm thử image bằng runtime configuration thử nghiệm
+### Step 4: Test the Image with Test Runtime Configuration
 
-Dùng secret và database thử riêng. Khởi động bằng optimized mode để kiểm tra chính artifact sẽ được triển khai, thay vì dùng một lệnh khác âm thầm build lại rồi kết luận image đúng.
+Use separate test secrets and a test database. Boot in optimized mode to verify the exact artifact to be deployed, rather than running a different command that silently rebuilds and falsely validates the image.
 
-### Bước 5: Kiểm chứng chức năng và phụ thuộc
+### Step 5: Verify Functionality and Dependencies
 
-Kiểm thử startup, kết nối database/TLS, hostname/issuer, provider, login, MFA, token và các flow quan trọng. Với thay đổi ảnh hưởng schema, đưa migration vào kế hoạch nâng cấp được hỗ trợ.
+Test startup, database/TLS connectivity, hostname/issuer, providers, login, MFA, tokens, and critical flows. For changes affecting schema, include migrations in a supported upgrade plan.
 
-### Bước 6: Promote cùng artifact
+### Step 6: Promote the Same Artifact
 
-Triển khai digest đã kiểm chứng. Đảm bảo mọi replica cùng digest và đúng runtime contract của môi trường, không rebuild riêng trên từng node.
+Deploy the verified digest. Ensure every replica runs the same digest and the environment's runtime contract, without rebuilding individually on each node.
 
-### Bước 7: Theo dõi rollout
+### Step 7: Monitor Rollout
 
-Quan sát startup, readiness, lỗi kết nối, issuer, provider và những lần lấy token mới. Xác nhận replica cũ được dừng đúng cách và không có một nhóm chạy artifact ngoài kế hoạch.
+Observe startup, readiness, connection errors, issuer, providers, and fresh token acquisitions. Confirm old replicas stop cleanly and no group runs an unplanned artifact.
 
-## 11. Ma trận kiểm chứng build/runtime
+## 11. Build/Runtime Verification Matrix
 
-| Thay đổi | Cách xử lý dự kiến | Điều cần kiểm chứng |
+| Change | Expected Handling | What to Verify |
 |---|---|---|
-| Database password | Cập nhật secret/runtime theo cơ chế được hỗ trợ | Kết nối mới dùng credential mới, không chỉ pool cũ còn sống |
-| Public hostname | Cập nhật runtime và kế hoạch quan hệ tin cậy liên quan | Discovery, issuer, redirect và phía client/API |
-| Database vendor | Build artifact phù hợp và kế hoạch dữ liệu riêng | Driver/cấu hình/build khớp, dữ liệu được chuyển theo quy trình |
-| Tập feature build-time | Rebuild | Feature hiệu lực đúng trên image mới |
-| Thêm/thay provider | Đưa artifact trước build rồi rebuild | Startup, flow liên quan và metadata artifact |
-| Cập nhật theme | Đóng gói/kiểm thử theo kiểu theme và quy trình tương ứng | Rendering, CSP, tài nguyên và các flow |
-| Chỉ đổi role/client trong realm | Quản lý dữ liệu/configuration phù hợp | Quyền và hành vi token, không suy từ image digest |
-| Cập nhật phiên bản Keycloak | Image mới cùng kế hoạch nâng cấp | Schema, provider, compatibility và phục hồi |
+| Database password | Update secret/runtime via supported mechanism | New connections use new credential, not just surviving old pools |
+| Public hostname | Update runtime and related trust relationship plan | Discovery, issuer, redirects, and client/API sides |
+| Database vendor | Build matching artifact and separate data plan | Driver/config/build match; data migrated per procedure |
+| Build-time feature set | Rebuild | Features effective properly on new image |
+| Add/replace provider | Stage artifact pre-build then rebuild | Startup, related flows, and artifact metadata |
+| Update theme | Package/test per theme type and workflow | Rendering, CSP, assets, and flows |
+| Only realm role/client changes | Appropriate data/configuration management | Permissions and token behavior, not inferred from image digest |
+| Keycloak version update | New image alongside upgrade plan | Schema, providers, compatibility, and recovery |
 
-Tập tùy chọn nào là build-time phải dựa trên phiên bản thật. Bảng này giúp đặt câu hỏi đúng, không thay thế kiểm tra tùy chọn được hỗ trợ.
+Which options are build-time must be determined from the actual version. This table frames the right questions; it does not replace checking supported options.
 
-## 12. Rollback không chỉ là đổi image tag
+## 12. Rollback Is Not Just Switching Image Tags
 
-Nếu rollout chỉ thay một thành phần runtime không làm đổi dữ liệu/schema, phương án quay lại có thể đơn giản hơn. Nếu phiên bản mới đã cập nhật schema hoặc dữ liệu, chạy lại image cũ có thể không được hỗ trợ hoặc không an toàn.
+If a rollout only altered a runtime component without touching data/schema, rollback may be simpler. If the new version already updated the schema or data, running the old image again may be unsupported or unsafe.
 
-Kế hoạch rollback cần xét:
+A rollback plan must assess:
 
-- Đường nâng cấp và khả năng tương thích giữa các phiên bản.
-- Migration nào đã thực hiện và tác động đến dữ liệu.
-- Provider/theme có tương thích với image cũ không.
-- Runtime secret hoặc hostname đã thay đổi chưa.
-- Các thay đổi thu hồi credential/quyền có được giữ lại không.
+- Upgrade paths and inter-version compatibility.
+- Which migrations executed and their data impact.
+- Whether providers/themes are compatible with the old image.
+- Whether runtime secrets or hostnames changed.
+- Whether credential/privilege revocations are preserved.
 
-Không để rollback image kéo theo khôi phục cấu hình chứa secret đã bị lộ. Không coi restore database cũ là một thao tác vô hại vì nó có thể làm mất thay đổi bảo mật gần đây hoặc làm sống lại credential cũ.
+Never let an image rollback drag back configurations containing leaked secrets. Never treat restoring an old database as harmless, because it can erase recent security changes or revive old credentials.
 
-Nếu cần restore, phải có RPO, môi trường, thứ tự và kiểm chứng rõ ràng. Thực hiện theo quy trình khôi phục đã được thử, thay vì ứng biến bằng cách trộn image cũ với database mới.
+If a restore is needed, establish clear RPO, environment, sequence, and verification criteria. Follow a tested recovery workflow rather than improvising by mixing an old image with a newer database.
 
-## 13. Chẩn đoán các lỗi thường gặp
+## 13. Diagnosing Common Failures
 
-### “Đã đổi biến môi trường nhưng server vẫn dùng lựa chọn cũ”
+### "Changed the environment variable but the server still uses the old option"
 
-Xác định đó là build option hay runtime option, xem nguồn cấu hình ghi đè và artifact đã được chuẩn bị với giá trị nào. Nếu thuộc build-time, tạo image mới theo quy trình thay vì sửa thêm nhiều biến không rõ hiệu lực.
+Determine whether it is a build or runtime option, check overriding configuration sources, and check what values the artifact was built with. If build-time, produce a new image per workflow rather than piling on unclear variables.
 
-### “Optimized mode không nhận provider mới”
+### "Optimized mode does not pick up the new provider"
 
-Kiểm tra provider có tồn tại trước bước build không, image cuối có copy đúng server artifact không và metadata file có giữ được trạng thái cần thiết không. Không thêm provider trực tiếp vào container đang chạy rồi coi đó là phát hành hoàn chỉnh.
+Verify the provider existed before the build step, the final image copied the right server artifact, and file metadata preserved required state. Never drop a provider straight into a running container and treat it as a complete release.
 
-### “Mỗi replica khởi động khác nhau”
+### "Every replica boots differently"
 
-So sánh image digest, build provenance, runtime contract và volume mount. Tag giống nhau không chắc có cùng nội dung nếu registry tag bị cập nhật.
+Compare image digests, build provenance, runtime contracts, and volume mounts. Identical tags do not guarantee identical contents if a registry tag was overwritten.
 
-### “Image nhỏ hơn nhưng không khởi động”
+### "Image is smaller but fails to start"
 
-Kiểm tra quá trình thu gọn có bỏ file, quyền hoặc thành phần runtime cần thiết không. Không thay base image hoặc cắt thư mục theo phỏng đoán chỉ để giảm dung lượng.
+Check whether slimming removed needed files, permissions, or runtime components. Do not swap base images or strip directories by guesswork just to save space.
 
-### “Build thành công nhưng không kết nối được database”
+### "Build succeeded but cannot connect to the database"
 
-Build không chứng minh endpoint, credential, TLS, firewall, schema hoặc pool runtime đúng. Kiểm tra tầng kết nối thực tế và không đưa secret production vào build để làm cho phép thử build vượt qua.
+Building does not verify runtime endpoints, credentials, TLS, firewalls, schemas, or pools. Inspect the real connectivity layer, and never inject production secrets into build just to make a build check pass.
 
-### “Health đã bật nhưng probe lỗi”
+### "Health enabled but probe fails"
 
-Kiểm tra đúng cổng/interface/path, thời điểm readiness và chính sách mạng. Việc bật khả năng không tự cấu hình đường probe của orchestrator.
+Verify exact port/interface/path, readiness timing, and network policies. Enabling the capability does not automatically configure orchestrator probe paths.
 
-### “Start chạy được nhưng optimized start lỗi”
+### "Regular start works but optimized start fails"
 
-Có thể lệnh không optimized đã thực hiện phần chuẩn bị mà artifact thiếu. Kiểm tra build pipeline và thử lại chính optimized image từ môi trường sạch, tránh dựa vào trạng thái đã bị thay đổi của một container cũ.
+Non-optimized start may have performed preparation missing from the artifact. Inspect the build pipeline and re-test the optimized image from a clean environment rather than relying on a mutated state inside an old container.
 
-## 14. Ví dụ pipeline cho nền tảng học tập
+## 14. Learning Platform Pipeline Example
 
-Một nền tảng dùng cùng database vendor và provider ở staging/production. Pipeline tạo một image với:
+A platform uses the same database vendor and providers across staging and production. The pipeline builds one image with:
 
-- Phiên bản Keycloak và base digest đã chọn.
-- Các provider cần thiết được đặt trước bước build.
-- Khả năng health/metrics theo thiết kế.
-- Không có credential, realm export nhạy cảm hoặc hostname production đóng cứng.
+- Selected Keycloak version and base digest.
+- Required providers staged before the build step.
+- Health/metrics capabilities per design.
+- No credentials, sensitive realm exports, or hardcoded production hostnames.
 
-Image được khởi động ở staging bằng `start --optimized`, dùng database/secret thử và hostname staging. Sau kiểm thử, cùng digest được promote sang production với runtime configuration riêng.
+The image boots in staging with `start --optimized`, using test database/secrets and the staging hostname. After testing, the exact same digest is promoted to production with separate runtime configuration.
 
-Trong một lần thay provider, đội chỉ copy file vào stage cuối. Kiểm thử optimized phát hiện server artifact không được chuẩn bị với provider đó. Đội sửa thứ tự đóng gói rồi rebuild, thay vì cho production tự chạy một lệnh build khi khởi động.
+During one provider change, the team copied the file only into the final stage. Optimized testing detected that the server artifact had not been prepared with that provider. The team fixed packaging order and rebuilt, rather than letting production run a build command at startup.
 
-Trong một lần rotation database password, không có image mới được tạo. Secret được cập nhật và workload được thực hiện cơ chế nhận cấu hình mới theo kế hoạch. Phép thử mở kết nối mới xác nhận credential mới hoạt động; pool cũ không được dùng làm bằng chứng duy nhất.
+During a database password rotation, no new image was built. The secret was updated and workloads followed the planned mechanism to pick up new settings. A new-connection test confirmed the new credential worked; old pools were not accepted as sole proof.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-Một optimized image và quy trình vận hành phù hợp cần có bằng chứng rằng:
+An appropriate optimized image and operational workflow need evidence that:
 
-- Build options và runtime options đã được phân loại theo phiên bản.
-- Provider và artifact cần thiết có trước bước build.
-- Image được nhận diện bằng nội dung cụ thể và có nguồn có thể truy vết.
-- Secret môi trường không nằm trong layer, log, cache hoặc artifact ngoài thiết kế.
-- Server được kiểm thử bằng chính chế độ optimized dự kiến dùng khi triển khai.
-- Runtime configuration, TLS/database, hostname và health checks được kiểm chứng riêng.
-- Mọi replica chạy đúng digest và không tự thay artifact ngoài pipeline.
-- Rollback/nâng cấp xét cả schema, dữ liệu và thay đổi bảo mật gần đây.
+- Build options and runtime options are classified per version.
+- Required providers and artifacts are present before the build step.
+- Images are identified by exact content and have traceable provenance.
+- Environment secrets do not reside in layers, logs, caches, or unintended artifacts.
+- The server is tested in the exact optimized mode intended for deployment.
+- Runtime configuration, TLS/database, hostname, and health checks are verified separately.
+- All replicas run the exact digest and do not alter artifacts outside the pipeline.
+- Rollback/upgrades account for schemas, data, and recent security changes.
 
-Ranh giới build/runtime rõ ràng giúp mỗi image mô tả đúng khả năng của server, còn mỗi môi trường cung cấp đúng cấu hình và credential cần để chạy. Tối ưu startup chỉ là một kết quả của quá trình đóng gói có thể kiểm soát và kiểm chứng này.
+A clean build/runtime boundary ensures every image accurately describes server capabilities, while every environment provides the exact configuration and credentials needed to run. Faster startup is simply one outcome of a controlled, verifiable packaging process.

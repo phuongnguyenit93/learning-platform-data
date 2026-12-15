@@ -1,158 +1,158 @@
-# Cross service consistency: tính nhất quán xuyên dịch vụ trong account recovery
+# Cross service consistency in account recovery
 
-## 1. Một lần recovery có thể đi qua nhiều nguồn trạng thái
+## 1. A recovery flow can span multiple state sources
 
-Người dùng hoàn tất xác minh danh tính, thay mật khẩu và nhận thông báo thành công. Nhưng dịch vụ session chưa thu hồi refresh token cũ, dịch vụ risk vẫn giữ một yêu cầu chặn và worker đang chuẩn bị phát lại email chứa link recovery trước đó. Mỗi thành phần có thể báo thành công theo góc nhìn riêng, trong khi kết quả toàn hệ thống chưa đáp ứng điều kiện bảo mật.
+A user completes identity verification, changes their password, and receives a success notification. Yet the session service has not revoked old refresh tokens, the risk service still holds a blocking request, and a worker is preparing to resend an email containing the previous recovery link. Each component may report success from its own perspective while the overall system outcome fails to satisfy security conditions.
 
-**Cross service consistency** là việc giữ đúng các quan hệ và điều kiện nghiệp vụ khi một quy trình được thực thi qua nhiều dịch vụ, database, message và cache. Trong account recovery, điều quan trọng không chỉ là dữ liệu cuối cùng giống nhau, mà là không xuất hiện một cửa sổ khiến token dùng lại được, credential bị thay hai lần hoặc phiên cũ tiếp tục có quyền ngoài chính sách.
+**Cross service consistency** is maintaining proper business relationships and conditions when a workflow executes across multiple services, databases, messages, and caches. In account recovery, what matters is not merely that final data looks alike, but that no window opens allowing a token to be reused, a credential to be changed twice, or an old session to retain unauthorized access outside policy.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, chuỗi này có thể gồm xác minh danh tính khi mất mật khẩu, MFA, passkey hoặc thiết bị; đánh giá rủi ro; token dùng một lần; chống lạm dụng; thay credential và kiểm soát phiên. Không thể giả định một transaction local bao trùm tất cả các bước đó.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, this chain can include identity verification when a password, MFA, passkey, or device is lost; risk evaluation; single-use tokens; abuse prevention; credential changes; and session control. A single local transaction cannot be assumed to cover all these steps.
 
-Thiết kế cần trả lời: dịch vụ nào có thẩm quyền với từng trạng thái, thời điểm nào một quyết định được xem là có hiệu lực và bằng chứng nào đủ để công bố recovery hoàn tất?
+The design must answer: which service holds authority over each state, when is a decision considered effective, and what evidence suffices to declare recovery complete?
 
-## 2. Bắt đầu bằng bất biến, không bắt đầu bằng message broker
+## 2. Start with invariants, not with the message broker
 
-Các bất biến xác định phần nào cần nhất quán chặt và phần nào có thể cập nhật trễ.
+Invariants determine which parts need strong consistency and which parts can update lazily.
 
-| Bất biến | Điều phải bảo vệ | Hệ quả thiết kế |
-| --- | --- | --- |
-| Một capability không tạo nhiều thao tác độc lập | Token hoặc code dùng một lần | Tiêu thụ gắn nguyên tử với một operation bền vững |
-| Một operation không thay credential nhiều lần | Retry và message trùng | Idempotency tại dịch vụ thực thi, không chỉ gateway |
-| Không áp lệnh cho sai chủ thể | Tenant, account, factor và purpose | Ràng buộc scope trên command và kiểm tra tại nơi nhận |
-| Lệnh cũ không vượt qua quyết định mới hơn | Thu hồi, hủy, thay phiên bản | Version hoặc fencing được thực thi tại nguồn có thẩm quyền |
-| Không báo hoàn tất khi điều kiện bảo mật chưa đạt | Factor mới, phiên cũ, restriction | Cổng hoàn tất dựa trên trạng thái và receipt cụ thể |
-| Không mất dấu thay đổi đã commit | Credential đã đổi nhưng event chưa gửi | Audit hoặc outbox ghi cùng transaction phù hợp |
-| Không làm sống lại credential nguy hiểm khi bù trừ | Xử lý lỗi giữa chừng | Chuyển tiếp tới trạng thái an toàn thay vì rollback mù quáng |
+| Invariant | What must be protected | Design consequence |
+|---|---|---|
+| One capability does not produce multiple independent actions | Single-use tokens or codes | Consumption atomically bound to a durable operation |
+| One operation does not change credentials multiple times | Retries and duplicate messages | Idempotency at the executing service, not just the gateway |
+| Commands are not applied to the wrong subject | Tenant, account, factor, and purpose | Scope binding on commands and validation at the receiver |
+| Stale commands do not bypass newer decisions | Revocation, cancellation, version changes | Versioning or fencing enforced at the authoritative source |
+| Completion is not reported before security conditions are met | New factor, old sessions, restrictions | Completion gate based on specific states and receipts |
+| Committed changes are not lost track of | Credential changed but event unsent | Audit or outbox written in the same appropriate transaction |
+| Compensation does not revive dangerous credentials | Mid-flow error handling | Forward transition to a safe state rather than blind rollback |
 
-Các projection phục vụ giao diện, thống kê hoặc nội dung thông báo thường có thể cập nhật trễ trong giới hạn đã định. Quyết định chấp nhận token hoặc cho phép một phiên cũ truy cập dữ liệu nhạy cảm không nên dựa vào cùng giả định trễ đó nếu chính sách đòi hiệu lực ngay.
+Projections serving UI, analytics, or notification content can usually update with bounded lag. Decisions to accept a token or allow an old session to access sensitive data should not rely on that same lag assumption if policy requires immediate effect.
 
-“Eventual consistency” không phải lời giải thích đủ cho một token dùng hai lần. Cần chỉ rõ bất biến nào vẫn được giữ trong thời gian các thành phần chưa đồng bộ.
+"Eventual consistency" is not a sufficient explanation for a token being used twice. It must be made explicit which invariants still hold while components are not yet synchronized.
 
-## 3. Chỉ định nguồn có thẩm quyền cho từng trạng thái
+## 3. Assign an authoritative source for each state
 
-Một cách phân công trách nhiệm minh họa:
+An illustrative division of responsibilities:
 
-| Thành phần | Trạng thái có thẩm quyền |
-| --- | --- |
-| Recovery coordinator | Case, bằng chứng được chấp nhận, operation và tiến độ điều phối |
-| Authentication service | Credential, factor, authentication epoch và fencing liên quan |
-| Session service | Refresh token family, phiên và trạng thái thu hồi thuộc phạm vi của nó |
-| Risk service | Tín hiệu hoặc quyết định rủi ro theo giao thức đã định |
-| Authorization service | Membership, role, grant và security hold thuộc nguồn đó |
-| Notification service | Trạng thái bàn giao thông báo, không quyết định recovery hợp lệ |
+| Component | Authoritative state |
+|---|---|
+| Recovery coordinator | Case, accepted evidence, operations, and orchestration progress |
+| Authentication service | Credentials, factors, authentication epoch, and related fencing |
+| Session service | Refresh token families, sessions, and revocation state within its scope |
+| Risk service | Risk signals or decisions per defined protocol |
+| Authorization service | Memberships, roles, grants, and security holds belonging to that source |
+| Notification service | Notification handoff status; does not decide recovery validity |
 
-Đây là cách phân chia khái niệm, không bắt buộc phải tách thành từng microservice. Nếu một số trạng thái cùng nằm trong một transaction có thẩm quyền, thiết kế có thể đơn giản hơn.
+This is a conceptual division, not a mandate to split into separate microservices. If several states reside within one authoritative transaction, the design can be simpler.
 
-Không để hai dịch vụ cùng tự nhận quyền quyết định một factor đang hoạt động. Một bản cache trong coordinator có thể nói “pending” trong khi authentication service đã commit; cần có giao thức lấy kết quả từ nguồn chuẩn thay vì ghi ngược để ép chúng giống nhau.
+Do not let two services independently claim authority to decide whether a factor is active. A cache in the coordinator might say "pending" while the authentication service has already committed; there must be a protocol to fetch the result from the canonical source rather than writing backward to force them to match.
 
-Lệnh giữa dịch vụ phải được xác thực cả danh tính máy lẫn quyền thực hiện trên tài nguyên. Một service account hợp lệ không mặc nhiên được reset mọi tài khoản hoặc bỏ qua tenant scope. Command cần gắn với purpose, case, operation, account và phiên bản đã được cho phép.
+Inter-service commands must authenticate both machine identity and permission to act on the resource. A valid service account does not implicitly get permission to reset any account or bypass tenant scope. Commands must be bound to the authorized purpose, case, operation, account, and version.
 
-## 4. Tiêu thụ token gắn với operation bền vững
+## 4. Bind token consumption to a durable operation
 
-Một lỗi phổ biến là đánh dấu token đã dùng, gọi authentication service, gặp timeout rồi không biết tiếp tục thế nào. Nếu cho token dùng lại, có thể tạo thêm thao tác; nếu bỏ luôn, người dùng có thể bị kẹt dù credential chưa đổi.
+A common mistake is marking a token as used, calling the authentication service, hitting a timeout, and not knowing how to proceed. Allowing the token to be reused may create another action; abandoning it entirely may leave the user stuck even though the credential did not change.
 
-Giải pháp là chuyển quyền dùng một lần thành **một operation có thể theo dõi và retry**, thay vì coi mỗi request mạng là một thao tác mới.
+The solution is converting the single-use grant into **an operation that can be tracked and retried**, rather than treating each network request as a new action.
 
 ```text
-Transaction tại nguồn quản lý capability:
-  xác minh token, purpose, tenant, account, hạn và phiên bản
-  kiểm tra token chưa bị tiêu thụ hoặc thu hồi
-  tạo operation O gắn với đúng phạm vi recovery
-  đánh dấu token đã được tiêu thụ cho O
-  ghi command cần gửi vào outbox
+Transaction at the capability-managing source:
+  verify token, purpose, tenant, account, expiration, and version
+  check token is neither consumed nor revoked
+  create operation O bound to the exact recovery scope
+  mark token consumed for O
+  write command to be sent into outbox
   commit
 ```
 
-Sau commit, token không được tạo operation khác. Mọi retry tiếp tục theo O và kết quả của O. Nếu token và operation nằm ở hai nguồn không có cùng transaction, cần một giao thức có thẩm quyền để giữ quan hệ này; không giả vờ hai lệnh ghi tuần tự là nguyên tử.
+After commit, the token must not create another operation. All retries continue with O and O's outcome. If the token and operation live in two sources without a shared transaction, an authoritative protocol is needed to preserve this relationship; do not pretend two sequential writes are atomic.
 
-Điểm tuyến tính hóa quan trọng ở đây là lúc hệ thống chấp nhận một operation duy nhất. Nó không có nghĩa credential đã được đổi hoặc recovery đã hoàn tất.
+The critical linearization point here is when the system accepts a single operation. It does not mean the credential has been changed or recovery is complete.
 
-Một request retry phải được xử lý theo quyền truy cập trạng thái hiện hành. Không trả toàn bộ case hoặc bí mật mới chỉ vì client biết operation ID. Token hết hạn sau khi operation đã được chấp nhận cũng không tự quyết định operation đang chạy bị hủy; thời hạn tiếp tục và điều kiện thực thi cần được định nghĩa riêng.
+A retry request must be processed according to current status access permissions. Do not return the entire case or a new secret just because the client knows the operation ID. Token expiration after an operation has been accepted also does not automatically cancel an in-flight operation; continuation deadlines and execution conditions must be defined separately.
 
-## 5. Idempotency phải tồn tại tại nơi tạo tác động
+## 5. Idempotency must exist where effects occur
 
-Gateway giữ idempotency key không đủ nếu worker hoặc dịch vụ downstream có thể gửi lại cùng lệnh. Dịch vụ thay credential cần biết operation nào đã được áp dụng.
+Keeping an idempotency key at the gateway is insufficient if workers or downstream services can resend the same command. The credential-changing service needs to know which operations have already been applied.
 
-Một khóa có thể bao gồm phạm vi:
+A key may include the scope:
 
 ```text
 tenantId + accountId + operationId
 ```
 
-Kèm theo đó là fingerprint của nội dung đã cho phép: purpose, factor đích hoặc candidate factor, expected version, case version và các trường quyết định có liên quan. Không đưa bí mật vào log hoặc sự kiện chỉ để tính fingerprint; có thể dùng tham chiếu credential material được bảo vệ theo thiết kế.
+Alongside this is a fingerprint of the authorized content: purpose, target factor or candidate factor, expected version, case version, and relevant decision fields. Do not put secrets in logs or events just to compute a fingerprint; protected references to credential material can be used per design.
 
-Các quy tắc:
+Rules:
 
-- Cùng operation và cùng nội dung: trả kết quả đã lưu, không thay credential lần nữa.
-- Cùng operation nhưng nội dung khác: từ chối xung đột và tạo dấu vết.
-- Operation mới: kiểm tra quyền, phiên bản, thời hạn và trạng thái trước khi tạo tác động.
-- Kết quả thành công đã commit: không bị đổi thành thất bại chỉ vì phản hồi mạng bị mất.
+- Same operation and same content: return stored result; do not change credential again.
+- Same operation but different content: reject conflict and leave a trace.
+- New operation: verify permissions, version, expiration, and state before creating an effect.
+- Committed success result: must not be turned into failure just because a network response was lost.
 
-Một transaction tại authentication service có thể tổ chức:
-
-```text
-BEGIN TRANSACTION
-  khóa trạng thái security của tài khoản theo scope
-  tra kết quả operation đã áp dụng
-  nếu đã có, kiểm tra fingerprint và trả kết quả đã lưu
-  xác minh command, candidate factor, version và fence hiện hành
-  áp dụng thay credential được phép
-  tăng authentication epoch và đặt restriction cần thiết
-  ghi kết quả operation
-  ghi audit hoặc outbox của thay đổi
-COMMIT
-```
-
-Bản ghi operation và thay đổi credential cần cùng ranh giới nguyên tử hoặc cơ chế tương đương. Nếu đánh dấu “đã xử lý” trước nhưng credential update thất bại ở transaction khác, retry có thể bỏ mất tác động cần thiết. Nếu chỉ ghi kết quả sau một tác động không được bảo vệ, retry có thể tạo tác động lần hai.
-
-## 6. Transactional outbox và inbox giải quyết phần nào?
-
-Outbox giúp nối một thay đổi local với ý định phát message. Ví dụ, credential đã được cập nhật và sự kiện `CredentialRecoveryApplied` được ghi trong cùng transaction. Một relay gửi sự kiện từ outbox ra broker.
-
-Relay có thể gửi thành công rồi lỗi trước khi đánh dấu đã gửi. Vì vậy consumer phải xử lý message trùng. Một broker có tính năng chống trùng không tự bảo đảm mọi tác động ở database hoặc dịch vụ bên ngoài đều chỉ xảy ra một lần.
-
-Inbox hoặc bảng kết quả đã xử lý ở consumer cần được cập nhật nguyên tử với tác động local tương ứng:
+A transaction at the authentication service can be structured as:
 
 ```text
 BEGIN TRANSACTION
-  nhận diện source, tenant và event ID
-  nếu sự kiện đã được xử lý với cùng nội dung: không tạo tác động mới
-  kiểm tra scope, version và điều kiện áp dụng
-  cập nhật trạng thái local
-  ghi inbox hoặc receipt
+  lock account security state by scope
+  look up applied operation result
+  if already exists, verify fingerprint and return stored result
+  verify command, candidate factor, version, and current fence
+  apply permitted credential change
+  increment authentication epoch and set required restrictions
+  record operation result
+  record audit or outbox of the change
 COMMIT
 ```
 
-Khóa deduplication phải có namespace phù hợp. Cùng ID nhưng nội dung khác cần được xử lý như sai lệch, không ghi đè lịch sử. Nếu consumer còn gọi một API bên ngoài, transaction local không bao trùm tác động đó; API bên ngoài cần idempotency hoặc một cách đối soát riêng.
+The operation record and credential change need the same atomic boundary or an equivalent mechanism. If marked "processed" first while the credential update fails in a separate transaction, retries may drop the necessary effect. If the result is only recorded after an unprotected effect, retries may apply the effect a second time.
 
-Outbox không giải quyết mọi vấn đề thứ tự, thu hồi hoặc an ninh. Nó không chứng minh session service đã áp dụng epoch mới, và không ngăn một command cũ được nhận sau khi case đã bị hủy nếu nơi nhận không kiểm tra fence.
+## 6. What do transactional outbox and inbox solve?
 
-## 7. Timeout là kết quả chưa biết, không mặc nhiên là thất bại
+An outbox helps connect a local change with the intent to emit a message. For example, a credential is updated and a `CredentialRecoveryApplied` event is written in the same transaction. A relay publishes events from the outbox to the broker.
 
-Một tình huống thường gặp:
+The relay may send successfully and fail before marking the event as sent. Thus consumers must handle duplicate messages. A broker with deduplication features does not by itself guarantee every effect in databases or external services happens only once.
+
+An inbox or processed-results table at the consumer must be updated atomically with the corresponding local effect:
 
 ```text
-T0: Coordinator gửi operation O.
-T1: Authentication service commit credential mới và kết quả O.
-T2: Phản hồi bị mất trên mạng.
-T3: Coordinator hết thời gian chờ.
+BEGIN TRANSACTION
+  identify source, tenant, and event ID
+  if event already processed with same content: create no new effect
+  check scope, version, and application conditions
+  update local state
+  record inbox or receipt
+COMMIT
 ```
 
-Ở T3, coordinator không biết kết quả; nó không có bằng chứng rằng authentication service chưa làm gì. Cách đúng là giữ O ở trạng thái cần xác nhận, truy vấn kết quả hoặc gửi lại cùng O theo giao thức idempotent.
+The deduplication key must have an appropriate namespace. Same ID with different content must be treated as a discrepancy, not by overwriting history. If a consumer also calls an external API, the local transaction does not cover that effect; the external API needs idempotency or a separate reconciliation mechanism.
 
-Không tạo O2 chỉ vì O timeout. Không tự đưa token về chưa dùng. Không khôi phục credential cũ để làm giao diện quay về trạng thái ban đầu.
+Outbox does not solve all ordering, revocation, or security issues. It does not prove the session service has applied the new epoch, and does not stop a stale command from being accepted after a case is cancelled if the receiver does not check the fence.
 
-API người dùng có thể trả trạng thái “đang xử lý” và một tham chiếu theo dõi có kiểm soát truy cập. Thông báo “thất bại, hãy bắt đầu lại” chỉ phù hợp khi đã biết operation không tạo tác động hoặc đã có quy trình kết thúc rõ ràng.
+## 7. Timeout is an unknown outcome, not a default failure
 
-Retry cần có giới hạn, backoff và khả năng quan sát. Khi chưa thể xác định kết quả, chuyển sang reconciliation có người hoặc tác vụ chịu trách nhiệm; không retry vô hạn mà không biết trạng thái.
+A common scenario:
 
-## 8. Version và fencing ngăn lệnh cũ tạo tác động mới
+```text
+T0: Coordinator sends operation O.
+T1: Authentication service commits new credential and result O.
+T2: Response is lost on the network.
+T3: Coordinator times out.
+```
 
-Idempotency chặn lặp lại cùng operation, nhưng không đủ để ngăn một operation cũ chưa từng được áp dụng vượt qua một quyết định mới hơn.
+At T3, the coordinator does not know the outcome; it has no evidence that the authentication service did nothing. The right approach is to hold O in a confirmation-needed state, query the result, or resend the same O per the idempotent protocol.
 
-Ví dụ, O1 được tạo khi case ở phiên bản 4. Sau đó hồ sơ bị thu hồi và một recovery mới được mở. Nếu O1 đến muộn, authentication service cần phát hiện rằng phạm vi hoặc quyền thực thi không còn phù hợp.
+Do not create O2 just because O timed out. Do not reset the token to unused. Do not restore the old credential just to return the UI to its initial state.
 
-Command có thể chứa:
+The user-facing API can return an "in progress" state and an access-controlled tracking reference. A "failed, please start over" message is only appropriate when it is known the operation produced no effect or there is a clear termination procedure.
+
+Retries need limits, backoff, and observability. When an outcome cannot be determined, escalate to reconciliation with a responsible person or task; do not retry indefinitely without knowing the state.
+
+## 8. Versions and fencing prevent stale commands from creating new effects
+
+Idempotency stops repeating the same operation, but is insufficient to prevent an unapplied stale operation from bypassing a newer decision.
+
+For example, O1 was created when the case was at version 4. Later the case was revoked and a new recovery opened. If O1 arrives late, the authentication service needs to detect that the scope or execution authority is no longer valid.
+
+A command may contain:
 
 ```yaml
 operationId: operation_example
@@ -166,26 +166,26 @@ candidateFactorReference: candidate_reference
 scopeDigest: approved_scope_digest
 ```
 
-Các trường được máy chủ phát và kiểm tra theo giao thức, không phải quyền mà client tự khai.
+Fields are server-issued and verified by protocol, not self-declared permissions from the client.
 
-`expectedCredentialVersion` giúp phát hiện credential đã thay đổi. `recoveryFence` giúp phân biệt quyền thực thi cũ với thế hệ quyết định mới. Fence chỉ có tác dụng khi nơi tạo tác động so sánh nó với trạng thái có thẩm quyền ngay tại ranh giới áp dụng.
+`expectedCredentialVersion` helps detect that the credential has changed. `recoveryFence` helps distinguish old execution authority from a new decision generation. Fencing only works when the party producing the effect compares it against authoritative state right at the boundary of application.
 
-Nếu coordinator tăng fence nhưng chỉ phát event bất đồng bộ, authentication service chưa nhận event có thể vẫn áp O1. Do đó, không được hứa “hủy có hiệu lực tức thời” chỉ bằng việc đổi trạng thái ở coordinator.
+If the coordinator increments the fence but only emits an asynchronous event, an authentication service that has not received the event may still apply O1. Therefore, "immediate cancellation" must not be promised solely by changing state in the coordinator.
 
-Một cách thiết kế là đặt fence thực thi tại authentication service. Lệnh áp dụng và lệnh hủy hoặc tăng fence cạnh tranh qua cùng trạng thái có kiểm soát đồng thời. Nếu hủy thắng trước, lệnh cũ bị từ chối. Nếu áp dụng đã commit trước, hủy không thể giả vờ credential chưa đổi; nó phải nhận kết quả và chuyển sang bảo vệ hoặc khắc phục theo chính sách.
+One design places the execution fence at the authentication service. The apply command and the cancel or fence-increment command compete over the same concurrency-controlled state. If cancel wins first, the old command is rejected. If apply committed first, cancel cannot pretend the credential did not change; it must accept the result and transition to protection or remediation per policy.
 
-Nguồn quyết định rủi ro hoặc security hold khác cũng cần giao thức hiệu lực rõ ràng. Một cache rủi ro cũ không thể cung cấp bảo đảm thu hồi ngay mà hệ thống chưa thiết kế.
+Other risk decision or security hold sources also need clear validity protocols. A stale risk cache cannot provide an immediate revocation guarantee that the system has not been designed to deliver.
 
-## 9. Event đến trễ và không đúng thứ tự
+## 9. Late and out-of-order events
 
-Projection có thể nhận event phiên bản 15 trước phiên bản 14. Cách xử lý phụ thuộc event là snapshot đầy đủ hay delta.
+A projection may receive event version 15 before version 14. Handling depends on whether the event is a full snapshot or a delta.
 
-- Với snapshot đầy đủ cho một aggregate, có thể chỉ nhận snapshot mới hơn theo revision có thẩm quyền.
-- Với delta, bỏ event cũ có thể làm mất một phần thay đổi chưa được thể hiện trong event mới; cần kiểm tra sequence, xử lý theo thứ tự hoặc đọc lại nguồn chuẩn.
+- For full snapshots of an aggregate, it may accept only newer snapshots according to authoritative revision.
+- For deltas, dropping an older event may lose a portion of changes not represented in the newer event; sequence checking, ordered processing, or re-reading the canonical source is required.
 
-Không dùng timestamp client làm phiên bản. Đồng hồ lệch hoặc message chậm có thể khiến sự kiện cũ trông mới hơn. Revision cần có ngữ nghĩa rõ trong phạm vi aggregate và nguồn phát.
+Do not use client timestamps as versions. Clock skew or delayed messages can make an old event look newer. Revisions need clear semantics within the scope of the aggregate and producer.
 
-Ví dụ Java dưới minh họa một cổng nhận **snapshot đầy đủ** của trạng thái security. Nó chưa ghi database, chưa xác thực producer và chưa triển khai inbox. Các bước đó phải được thực hiện trong cơ chế ghi local phù hợp.
+The Java example below illustrates a gate receiving a **full snapshot** of security state. It does not yet write to a database, authenticate the producer, or implement an inbox. Those steps must be performed in the appropriate local write mechanism.
 
 ```java
 import java.util.Objects;
@@ -239,100 +239,100 @@ public final class SecuritySnapshotGate {
 }
 ```
 
-Digest phải được tạo và kiểm tra từ biểu diễn chuẩn hóa của toàn snapshot liên quan, không tin một chuỗi client gửi là đúng. Trường hợp chưa có projection vẫn phải xác thực nguồn và scope trước khi áp dụng.
+The digest must be generated and verified from a canonical representation of the entire relevant snapshot, without trusting a client-sent string as accurate. Even when no projection exists yet, the source and scope must still be authenticated before applying.
 
-Sau khi hàm quyết định `APPLY`, ghi projection cần kiểm tra revision một cách nguyên tử. Nếu hai consumer cùng đọc revision cũ rồi ghi không có điều kiện, snapshot thấp hơn vẫn có thể ghi đè snapshot cao hơn.
+After the decision function returns `APPLY`, writing the projection must check the revision atomically. If two consumers both read an old revision and write unconditionally, a lower snapshot can still overwrite a higher snapshot.
 
-Revision của một aggregate cũng không tự sắp xếp được mọi dịch vụ. Nếu kết quả phụ thuộc cả trạng thái session và credential, coordinator cần receipt hoặc kiểm tra điều kiện của từng nguồn, không so hai con số revision không cùng ý nghĩa.
+An aggregate's revision also does not automatically order all services. If an outcome depends on both session and credential states, the coordinator needs receipts or condition checks from each source rather than comparing two revision numbers with unrelated meanings.
 
-## 10. Thu hồi phiên là một cổng thực thi, không chỉ một event
+## 10. Session revocation is an enforcement gate, not just an event
 
-Credential đã đổi không tự vô hiệu hóa refresh token hoặc access token cũ ở mọi dịch vụ. Hệ thống cần định nghĩa chính sách thu hồi và cách các verifier thực thi.
+A changed credential does not automatically invalidate old refresh tokens or access tokens across every service. The system must define revocation policy and how verifiers enforce it.
 
-Các lựa chọn có thể gồm introspection, kiểm tra epoch có thẩm quyền, danh sách thu hồi hoặc cơ chế phân phối trạng thái với giới hạn độ trễ rõ ràng. Nếu một dịch vụ chỉ kiểm tra chữ ký token cũ và không biết epoch mới, event “sessions revoked” ở coordinator không làm token đó tự mất hiệu lực.
+Options may include introspection, authoritative epoch checks, revocation lists, or state distribution mechanisms with explicit latency bounds. If a service only checks old token signatures and knows nothing of the new epoch, a "sessions revoked" event at the coordinator does not invalidate that token.
 
-Một thiết kế cần hiệu lực ngay cho thao tác nhạy cảm có thể yêu cầu verifier kiểm tra trạng thái hiện hành trước khi cho phép hành động. Nếu nguồn đó không truy cập được, hành vi phải theo chính sách và không tự mở quyền bằng cache cũ.
+A design needing immediate effect for sensitive actions may require verifiers to check current state before permitting the action. If that source is unreachable, behavior must follow policy and not automatically grant access via a stale cache.
 
-Một thiết kế chấp nhận độ trễ thu hồi có giới hạn phải công bố và kiểm soát giới hạn đó bằng cơ chế thực tế. Không gọi nó là thu hồi tức thời. Việc chưa đánh dấu recovery `COMPLETED` cũng không tự ngăn kẻ đang giữ token cũ; tài nguyên phải có cổng chặn thật.
+A design accepting bounded revocation delay must declare and enforce that bound using real mechanisms. Do not call it immediate revocation. Leaving recovery unmarked as `COMPLETED` also does not automatically stop someone holding an old token; resources must have real blocking gates.
 
-Receipt có thể cần ràng buộc:
+A receipt may need to bind:
 
 ```text
 operationId + tenantId + accountId
-authenticationEpoch được áp dụng
-token family hoặc phạm vi phiên đã xử lý
-verifier hoặc nguồn có thẩm quyền phát receipt
-revision và kết quả thực thi
+applied authenticationEpoch
+processed token family or session scope
+verifier or authoritative source issuing receipt
+revision and execution result
 ```
 
-Không cần đợi mọi cache thống kê nếu các cổng truy cập đã thực thi trạng thái đúng. Ngược lại, nhận đủ message không chứng minh truy cập cũ đã bị chặn nếu các consumer chỉ cập nhật dashboard.
+There is no need to wait for every analytics cache if access gates already enforce the correct state. Conversely, receiving all messages does not prove old access is blocked if consumers only update dashboards.
 
-## 11. State machine toàn quy trình và điều kiện hoàn tất
+## 11. End-to-end workflow state machine and completion conditions
 
-Một coordinator có thể biểu diễn:
+A coordinator can represent:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PROOF_ACCEPTED
-    PROOF_ACCEPTED --> APPLY_REQUESTED: tạo operation và tiêu thụ capability
-    APPLY_REQUESTED --> CREDENTIAL_APPLIED: xác nhận kết quả có thẩm quyền
-    APPLY_REQUESTED --> RECONCILIATION_REQUIRED: chưa biết kết quả
-    RECONCILIATION_REQUIRED --> CREDENTIAL_APPLIED: tìm được kết quả commit
+    PROOF_ACCEPTED --> APPLY_REQUESTED: create operation and consume capability
+    APPLY_REQUESTED --> CREDENTIAL_APPLIED: confirm authoritative result
+    APPLY_REQUESTED --> RECONCILIATION_REQUIRED: outcome unknown
+    RECONCILIATION_REQUIRED --> CREDENTIAL_APPLIED: committed result found
     CREDENTIAL_APPLIED --> SECURITY_PENDING
-    SECURITY_PENDING --> SECURITY_READY: các cổng bắt buộc đã đạt
+    SECURITY_PENDING --> SECURITY_READY: required gates satisfied
     SECURITY_READY --> COMPLETED
 ```
 
-Các nhánh từ chối, hủy và hết hạn cần được định nghĩa theo giai đoạn trong triển khai thực tế. Không dùng một nhãn `FAILED` cho cả “chưa gửi lệnh” và “credential đã đổi nhưng session service chưa xác nhận”.
+Rejection, cancellation, and expiration branches must be defined per stage in the actual implementation. Do not use a single `FAILED` label for both "command not yet sent" and "credential changed but session service has not confirmed."
 
-Điều kiện hoàn tất có thể yêu cầu:
+Completion conditions may require:
 
-- Operation đúng phạm vi đã được áp dụng hoặc đạt kết quả hợp lệ được định nghĩa.
-- Factor mới đã hoàn thành kiểm chứng cần thiết.
-- Cơ chế chống dùng lại capability và phiên cũ đã có hiệu lực theo chính sách.
-- Security hold, restriction và authorization hiện hành được tôn trọng.
-- Audit bắt buộc đã được ghi bền vững tại ranh giới yêu cầu.
+- The properly scoped operation has been applied or reached a defined valid outcome.
+- The new factor has completed required verification.
+- Mechanisms preventing reuse of the capability and old sessions are effective per policy.
+- Current security holds, restrictions, and authorizations are respected.
+- Mandatory audits have been durably written at required boundaries.
 
-Thông báo thường là tác vụ có thể retry sau thay đổi bảo mật. Nếu chính sách yêu cầu một thông báo hoặc khoảng chờ trước bước cụ thể, điều kiện đó phải nằm trong state machine. Không để gửi email thất bại làm hệ thống tự khôi phục credential bị nghi lộ.
+Notifications are typically retryable tasks after security changes. If policy requires a notification or waiting period prior to a specific step, that condition must reside in the state machine. Do not let a failed email cause the system to restore a suspected compromised credential.
 
-## 12. Saga và bù trừ: ưu tiên chuyển tiếp an toàn
+## 12. Sagas and compensation: prefer safe forward transition
 
-Một saga chia quy trình thành các bước local và cách xử lý khi bước sau không hoàn tất. Tuy nhiên, bù trừ trong recovery không giống hoàn tác một phép tính.
+A saga breaks a workflow into local steps and defines how to handle when a later step fails to complete. However, compensation in recovery is not like undoing an arithmetic operation.
 
-Ví dụ, factor cũ đã bị thu hồi vì nghi lộ và factor mới đã được đăng ký. Session service tạm ngừng hoạt động không phải lý do tự kích hoạt lại factor cũ. Email thông báo chưa gửi được cũng không có nghĩa mật khẩu mới phải bị đổi về mật khẩu trước đó.
+For example, an old factor was revoked due to suspected compromise and a new factor was enrolled. Temporary unavailability of the session service is no reason to reactivate the old factor. An undelivered notification email also does not mean the new password should be reverted to the previous password.
 
-Các hành động phù hợp hơn có thể là:
+More appropriate actions may include:
 
-- Giữ tài khoản trong trạng thái hạn chế với credential mới đã commit.
-- Retry thu hồi phiên bằng cùng operation và phạm vi.
-- Thu hồi capability chưa sử dụng còn sót.
-- Chuyển case sang reconciliation với người chịu trách nhiệm.
-- Yêu cầu xác minh bổ sung nếu trạng thái hoặc bằng chứng không còn đáng tin.
+- Keep the account in a restricted state with the committed new credential.
+- Retry session revocation using the same operation and scope.
+- Revoke any remaining unused capabilities.
+- Escalate the case to reconciliation with a responsible party.
+- Require additional verification if state or evidence is no longer trustworthy.
 
-Orchestration giúp một coordinator biểu diễn tiến độ và điều kiện hoàn tất rõ ràng. Choreography giảm điều phối tập trung nhưng dễ khó theo dõi khi mỗi consumer tự quyết định bước tiếp theo. Dù dùng cách nào, cần một nguồn hoặc giao thức xác định được trạng thái recovery có thẩm quyền, tránh vòng event kích hoạt lẫn nhau vô hạn.
+Orchestration helps a coordinator clearly express progress and completion conditions. Choreography reduces centralized coordination but easily becomes hard to trace when each consumer independently decides the next step. Whichever approach is used, an authoritative source or protocol determining recovery state is needed to avoid infinite mutually triggering event loops.
 
-Không có phép bù trừ nào xóa được dữ liệu đã bị xem hoặc một token đã được bên ngoài sử dụng. Audit phải giữ dấu vết tác động đã biết, không viết lại lịch sử để run trông như chưa từng bắt đầu.
+No compensation can erase data that was already viewed or a token already used externally. Audits must preserve traces of known effects rather than rewriting history to make a run look as if it never started.
 
-## 13. Phân vùng mạng, retry và reconciliation
+## 13. Network partitions, retries, and reconciliation
 
-Khi một dịch vụ phụ thuộc không truy cập được, hệ thống phải chọn hành vi theo bất biến đang bảo vệ. Có thể tiếp tục nhận hồ sơ hoặc lưu bằng chứng, nhưng chặn cấp quyền recovery nếu không xác minh được điều kiện bắt buộc.
+When a dependent service is unreachable, the system must choose behavior according to the invariant being protected. It may continue accepting cases or storing evidence, while blocking issuance of recovery grants if required conditions cannot be verified.
 
-Các quy tắc vận hành hữu ích:
+Useful operational rules:
 
-- Phân biệt lỗi chắc chắn không tạo tác động với lỗi chưa biết kết quả.
-- Giữ operation ID ổn định qua retry cùng một thao tác.
-- Tách lỗi có thể retry, lỗi scope hoặc policy và lỗi cần điều tra.
-- Đặt thời hạn công việc và backoff, tránh retry storm.
-- Theo dõi operation bị kẹt cùng nguồn trạng thái cần đối soát.
-- Không cho dead-letter queue trở thành nơi tác vụ bảo vệ tài khoản bị bỏ quên.
+- Distinguish errors guaranteed to have produced no effect from errors with unknown outcomes.
+- Keep the operation ID stable across retries of the same action.
+- Separate retryable errors, scope or policy errors, and errors requiring investigation.
+- Set job deadlines and backoff to avoid retry storms.
+- Track stuck operations alongside the state source needing reconciliation.
+- Do not let dead-letter queues become a place where account-protection tasks are forgotten.
 
-Reconciliation có thể đọc kết quả từ authentication service, trạng thái thu hồi từ session service và trạng thái case từ coordinator rồi xác định bước còn thiếu. Nó không nên ghi đè mọi nơi bằng snapshot của coordinator vì một thành phần khác có thể đã có trạng thái mới hơn.
+Reconciliation can read results from the authentication service, revocation state from the session service, and case state from the coordinator to determine missing steps. It should not overwrite everywhere with the coordinator's snapshot because another component may already hold newer state.
 
-Nếu dữ liệu không đủ để xác định trạng thái an toàn, giữ hạn chế và chuyển xử lý theo chính sách. Không suy ra “không thấy result event” đồng nghĩa credential chưa đổi; event có thể bị trễ trong khi transaction đã commit.
+If data is insufficient to determine a safe state, maintain restrictions and escalate per policy. Do not infer "no result event seen" means the credential did not change; the event may be delayed while the transaction already committed.
 
-## 14. Audit và quan sát phải nối được toàn operation
+## 14. Audits and observability must link the entire operation
 
-Mỗi thành phần cần giữ các tham chiếu đủ để đối soát:
+Each component needs to preserve sufficient references for reconciliation:
 
 ```text
 tenantId, accountId, recoveryCaseId, caseVersion
@@ -343,22 +343,22 @@ stateBefore, stateAfter, resultCode, receiptReference
 occurredAt, receivedAt, retryAttempt
 ```
 
-Không ghi token, password hash, secret factor hoặc toàn bộ evidence vào message và log chỉ để dễ debug. Các dữ liệu nhạy cảm cần kênh và kho chuyên biệt; event thường chỉ giữ tham chiếu có phạm vi.
+Do not log tokens, password hashes, factor secrets, or full evidence in messages and logs just for debugging convenience. Sensitive data requires dedicated channels and stores; events typically carry only scoped references.
 
-Các chỉ số cần quan sát có thể gồm tuổi operation pending, độ trễ outbox, số message trùng, xung đột fingerprint, lệnh bị chặn bởi fence, thời gian áp dụng thu hồi và số case cần reconciliation. Một operation commit thành công nhưng chưa đạt security gate cần xuất hiện như một trạng thái cần xử lý.
+Observable metrics may include pending operation age, outbox lag, duplicate message count, fingerprint conflicts, fence-blocked commands, revocation application time, and cases requiring reconciliation. An operation that committed successfully without passing the security gate must surface as a state needing attention.
 
-Thời gian không thay thế quan hệ nhân quả. Dùng operation, version và receipt để nối quyết định, rồi dùng timestamp cho quan sát và điều tra. Các event từ tenant khác hoặc nguồn không đủ quyền phải bị chặn theo phạm vi ngay cả khi correlation ID trông đúng.
+Time does not replace causal relationships. Use operation, version, and receipt to link decisions, and use timestamps for observation and investigation. Events from other tenants or under-privileged sources must be blocked by scope even if the correlation ID looks right.
 
-## 15. Ví dụ xuyên suốt: mất phản hồi sau khi thay factor
+## 15. End-to-end example: lost response after replacing a factor
 
-An mất thiết bị MFA và hoàn tất bằng chứng recovery. Coordinator tiêu thụ capability cho operation O, lưu phạm vi và ghi command vào outbox trong cùng transaction. Authentication service xác nhận quyền thực thi, candidate factor và fence, rồi đổi factor, tăng epoch, lưu kết quả O và outbox của nó.
+An loses their MFA device and completes recovery evidence. The coordinator consumes the capability for operation O, stores the scope, and writes the command to the outbox in the same transaction. The authentication service validates execution authority, candidate factor, and fence, then replaces the factor, increments the epoch, and stores O's result and its own outbox entry.
 
-Phản hồi mạng bị mất. Coordinator không tạo operation mới hoặc mở lại capability. Nó giữ O ở trạng thái chưa xác nhận và gửi lại O. Authentication service tìm kết quả đã commit, kiểm tra fingerprint và trả lại kết quả mà không đổi factor lần hai.
+The network response is lost. The coordinator does not create a new operation or reopen the capability. It holds O in an unconfirmed state and resends O. The authentication service finds the committed result, verifies the fingerprint, and returns the result without changing the factor a second time.
 
-Trong khi đó, session service đang chậm. Các cổng truy cập nhạy cảm theo thiết kế vẫn kiểm tra trạng thái có thẩm quyền và không cho phiên cũ vượt restriction. Coordinator chờ các điều kiện bắt buộc, thay vì coi việc đã phát event là thu hồi hoàn tất.
+Meanwhile, the session service is slow. Sensitive access gates by design still check authoritative state and prevent old sessions from bypassing restrictions. The coordinator waits for required conditions rather than treating event emission as completed revocation.
 
-Một event snapshot revision thấp đến muộn không được hạ epoch hoặc ghi đè trạng thái mới. Các consumer dùng đúng quy tắc snapshot, version và giao dịch ghi projection. Nếu sự kiện là delta, họ không áp dụng quy tắc bỏ qua tùy tiện mà phải xử lý khoảng thiếu theo giao thức.
+A late lower-revision snapshot event must not lower the epoch or overwrite newer state. Consumers follow proper snapshot rules, versions, and projection write transactions. If events are deltas, they do not apply arbitrary ignore rules, but handle missing gaps per protocol.
 
-Khi xác nhận thu hồi và những điều kiện còn lại đạt, coordinator chuyển tới `SECURITY_READY` rồi `COMPLETED`. Thông báo được gửi theo cơ chế retry riêng. Nếu cần hủy sau khi credential đã commit, hệ thống xử lý tác động và bảo vệ tài khoản; không giả vờ O chưa từng xảy ra.
+Once revocation and remaining conditions are confirmed, the coordinator transitions to `SECURITY_READY` and then `COMPLETED`. Notifications are sent via a separate retry mechanism. If cancellation is needed after the credential has committed, the system handles the effects and protects the account; it does not pretend O never occurred.
 
-Tính nhất quán xuyên dịch vụ trong recovery được tạo bởi các ranh giới có thẩm quyền, operation bền vững, idempotency tại nơi thực thi, version và fencing đúng chỗ, cùng cổng hoàn tất dựa trên bằng chứng. Message đáng tin cậy giúp vận chuyển thay đổi, nhưng chính các bất biến và cách thực thi chúng mới giữ quy trình an toàn khi có trễ, trùng, lỗi và retry.
+Cross-service consistency in recovery is achieved through authoritative boundaries, durable operations, idempotency at execution, properly placed versions and fencing, and evidence-based completion gates. Reliable messaging helps transport changes, but invariants and their enforcement are what keep the workflow safe amid delays, duplicates, failures, and retries.

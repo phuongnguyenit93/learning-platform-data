@@ -1,135 +1,135 @@
-# Điểm giống và khác giữa security và privacy
+# Similarities and Differences Between Security and Privacy
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích được **security (an toàn, bảo mật thông tin)** và **privacy (quyền riêng tư, bảo vệ dữ liệu cá nhân)** bằng ngôn ngữ dễ hiểu.
-2. Phân biệt rủi ro bảo mật với rủi ro quyền riêng tư, kể cả tình huống hệ thống không bị tấn công hay rò rỉ dữ liệu.
-3. Nhận diện phần việc chung và phần việc riêng của hai lĩnh vực khi thu thập, sử dụng, chia sẻ, lưu giữ và xóa dữ liệu cá nhân.
-4. Đưa ra quyết định thiết kế cơ bản theo hướng **Security by Design** và **Privacy by Design**, đồng thời biết khi nào cần đánh giá tác động quyền riêng tư.
+1. Explain **security (information security and safety)** and **privacy (privacy and personal data protection)** in plain, accessible language.
+2. Distinguish security risks from privacy risks, including scenarios where a system is neither attacked nor suffers a data breach.
+3. Identify shared responsibilities and distinct responsibilities of the two domains when collecting, using, sharing, retaining, and deleting personal data.
+4. Make foundational design decisions aligned with **Security by Design** and **Privacy by Design**, and know when a privacy impact assessment is needed.
 
-> **Ý chính:** Security bảo vệ dữ liệu, hệ thống và dịch vụ trước truy cập, thay đổi hoặc gián đoạn không được phép. Privacy đặt câu hỏi dữ liệu cá nhân **có nên được xử lý hay không, vì mục đích gì, ở mức độ nào, bởi ai, trong bao lâu và với sự minh bạch, kiểm soát nào dành cho con người**. Một hệ thống có thể rất an toàn về kỹ thuật nhưng vẫn xâm phạm quyền riêng tư.
+> **Key takeaway:** Security protects data, systems, and services against unauthorized access, modification, or disruption. Privacy asks **whether personal data should be processed at all, for what purpose, to what extent, by whom, for how long, and with what transparency and control for individuals**. A system can be technically very secure and still violate privacy.
 
-## 2. Khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Security là gì?
+### 2.1. What Is Security?
 
-Security là tập hợp nguyên tắc, biện pháp kỹ thuật, quy trình và con người nhằm bảo vệ tài sản thông tin và hệ thống. Ba thuộc tính thường dùng để mô tả mục tiêu bảo mật là **CIA**:
+Security is the set of principles, technical measures, processes, and people aimed at protecting information assets and systems. Three properties commonly used to describe security objectives are **CIA**:
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ kiểm soát |
+| Property | Question to Answer | Example Controls |
 | --- | --- | --- |
-| **Confidentiality — Tính bí mật** | Người không có quyền có đọc được thông tin không? | Phân quyền, mã hóa, xác thực nhiều yếu tố, quản lý khóa |
-| **Integrity — Tính toàn vẹn** | Dữ liệu có bị thay đổi, giả mạo hoặc phá hủy trái phép không? | Kiểm tra tính toàn vẹn, nhật ký kiểm toán, kiểm soát ghi |
-| **Availability — Tính sẵn sàng** | Dịch vụ và dữ liệu có sẵn khi người có quyền cần dùng không? | Sao lưu, dự phòng, giám sát, kế hoạch khôi phục |
+| **Confidentiality** | Can unauthorized parties read the information? | Access control, encryption, multi-factor authentication, key management |
+| **Integrity** | Can data be altered, forged, or destroyed without authorization? | Integrity checks, audit logs, write controls |
+| **Availability** | Are services and data available when authorized users need them? | Backups, redundancy, monitoring, recovery plans |
 
-Ngoài CIA, hoạt động bảo mật còn chú trọng xác thực danh tính, ủy quyền, truy vết hành động, quản lý lỗ hổng, phát hiện và ứng phó sự cố. Đối tượng cần bảo vệ không chỉ là dữ liệu cá nhân mà còn có mã nguồn, bí mật kinh doanh, cơ sở hạ tầng và tính liên tục của dịch vụ.
+Beyond CIA, security operations also focus on identity authentication, authorization, action traceability, vulnerability management, and incident detection and response. The assets to be protected include not only personal data, but also source code, trade secrets, infrastructure, and service continuity.
 
-**Ví dụ:** Một cơ sở dữ liệu hồ sơ khách hàng được mã hóa khi lưu trữ, chỉ nhân viên được cấp quyền mới truy cập được, mọi lần đọc đều có nhật ký. Những điều này làm giảm nguy cơ bị truy cập trái phép. Tuy nhiên, chúng chưa trả lời liệu doanh nghiệp có cần lưu toàn bộ hồ sơ đó hay không.
+**Example:** A customer profile database is encrypted at rest, only authorized employees can access it, and every read is logged. These measures reduce the risk of unauthorized access. However, they do not answer whether the business actually needs to store that entire profile.
 
-### 2.2. Privacy là gì?
+### 2.2. What Is Privacy?
 
-Privacy liên quan đến quyền, lợi ích và kỳ vọng chính đáng của một cá nhân trong việc thông tin về họ được thu thập, liên kết, suy luận, sử dụng, công bố, lưu giữ và xóa như thế nào. Trong thiết kế sản phẩm số, privacy thường được cụ thể hóa thành **bảo vệ dữ liệu cá nhân trong toàn bộ vòng đời xử lý**.
+Privacy concerns an individual's rights, interests, and legitimate expectations regarding how information about them is collected, linked, inferred, used, disclosed, retained, and deleted. In digital product design, privacy is typically operationalized as **protecting personal data throughout the entire processing lifecycle**.
 
-Dữ liệu cá nhân không chỉ là họ tên, số điện thoại hoặc số định danh. Tùy ngữ cảnh, địa chỉ IP, mã thiết bị, vị trí, lịch sử giao dịch, hành vi sử dụng, bản ghi âm hoặc tập hợp nhiều thuộc tính cũng có thể nhận diện trực tiếp hay gián tiếp một người. Dữ liệu được gắn mã thay tên vẫn có thể là dữ liệu cá nhân nếu có thể liên kết lại với người cụ thể.
+Personal data is not limited to full name, phone number, or identification number. Depending on context, an IP address, device ID, location, transaction history, usage behavior, audio recording, or a combination of multiple attributes can also directly or indirectly identify a person. Data assigned a pseudonym instead of a name can still be personal data if it can be linked back to a specific individual.
 
-Các câu hỏi trung tâm của privacy gồm:
+Core privacy questions include:
 
-- **Mục đích:** Thu thập và xử lý để giải quyết nhu cầu cụ thể nào? Có mục đích khác được bổ sung sau đó không?
-- **Cơ sở xử lý:** Có căn cứ phù hợp theo quy định áp dụng và bối cảnh xử lý không? Nếu phải xin đồng ý, việc đồng ý có hợp lệ và có thể quản lý được không?
-- **Tối thiểu hóa:** Có cần tất cả trường dữ liệu, độ chính xác, tần suất và thời gian lưu giữ đó không?
-- **Minh bạch:** Người liên quan có hiểu dữ liệu nào đang được xử lý, bởi ai và vì sao không?
-- **Kiểm soát và quyền:** Có cách tiếp nhận, xác minh và giải quyết các yêu cầu truy cập, chỉnh sửa, rút lại đồng ý, xóa hoặc các quyền khác khi áp dụng không?
-- **Chia sẻ và giới hạn:** Dữ liệu có được dùng cho mục đích ngoài dự kiến, chia sẻ sang đối tác hoặc chuyển sang môi trường khác mà thiếu bảo đảm thích hợp không?
+- **Purpose:** What specific need is the collection and processing solving? Are other purposes added later?
+- **Lawful basis / grounds for processing:** Is there an appropriate basis under applicable regulations and the processing context? If consent is required, is the consent valid and manageable?
+- **Minimization:** Are all of those data fields, level of precision, frequency, and retention period truly necessary?
+- **Transparency:** Do the individuals concerned understand what data is being processed, by whom, and why?
+- **Control and rights:** Is there a way to receive, verify, and fulfill requests for access, rectification, withdrawal of consent, erasure, or other rights where applicable?
+- **Sharing and limits:** Is data used for unintended purposes, shared with partners, or transferred to other environments without appropriate safeguards?
 
-Privacy không chỉ là ẩn danh hay giữ bí mật: một hoạt động xử lý có thể hoàn toàn bí mật đối với người ngoài nhưng lại quá mức, thiếu minh bạch hoặc đi ngược kỳ vọng hợp lý của chính người có dữ liệu.
+Privacy is not merely anonymity or secrecy: a processing activity can be completely secret from outsiders yet still be excessive, lack transparency, or run counter to the reasonable expectations of the data subject.
 
-### 2.3. Hai khái niệm liên hệ với nhau như thế nào?
+### 2.3. How Do the Two Concepts Relate to Each Other?
 
-Hãy hình dung dữ liệu là một hồ sơ được đặt trong tủ:
+Imagine data as a file placed inside a cabinet:
 
-- **Security** hỏi: Tủ có khóa tốt không? Ai có chìa khóa? Có phát hiện được người mở trái phép không?
-- **Privacy** hỏi: Vì sao hồ sơ được tạo? Có cần giữ từng thông tin trong hồ sơ không? Người có hồ sơ đã được thông báo chưa? Ai được phép sử dụng, để làm gì và khi nào phải hủy?
+- **Security** asks: Does the cabinet have a good lock? Who holds the keys? Can unauthorized opening be detected?
+- **Privacy** asks: Why was the file created? Is it necessary to keep every piece of information in the file? Has the person the file is about been informed? Who is permitted to use it, for what purpose, and when must it be destroyed?
 
-Khóa tủ là cần thiết nhưng không tự chứng minh rằng việc lập, sao chép hoặc lưu hồ sơ là phù hợp.
+Locking the cabinet is necessary, but it does not by itself prove that creating, copying, or storing the file is appropriate.
 
-## 3. Điểm giống và khác nhau
+## 3. Similarities and Differences
 
-### 3.1. Điểm giống
+### 3.1. Similarities
 
-Security và privacy có phần giao nhau lớn:
+Security and privacy share a significant overlap:
 
-1. **Cùng giảm rủi ro gây hại:** Mất kiểm soát dữ liệu cá nhân có thể dẫn đến lừa đảo, phân biệt đối xử, mất an toàn, tổn thất tài chính hoặc mất niềm tin.
-2. **Cùng yêu cầu quản trị dữ liệu:** Cần hiểu đang giữ dữ liệu nào, nằm ở đâu, ai truy cập được, đi qua dịch vụ nào và khi nào được xóa.
-3. **Cùng cần thiết kế sớm:** Vá thêm kiểm soát sau khi sản phẩm đã thu thập quá nhiều dữ liệu sẽ tốn kém và có thể không giải quyết triệt để rủi ro.
-4. **Cùng phụ thuộc vào con người và quy trình:** Phân quyền kỹ thuật không thay thế đào tạo, chính sách, giám sát đối tác và trách nhiệm giải trình.
-5. **Cùng sử dụng một số biện pháp:** Mã hóa, phân quyền tối thiểu, phân tách môi trường, ghi nhật ký phù hợp, quản lý nhà cung cấp và ứng phó sự cố có ích cho cả hai.
+1. **Both reduce the risk of harm:** Losing control over personal data can lead to fraud, discrimination, safety risks, financial loss, or loss of trust.
+2. **Both require data governance:** You need to understand what data is held, where it resides, who can access it, which services it passes through, and when it is deleted.
+3. **Both need early design:** Patching controls on after a product has already collected excessive data is costly and may not fully eliminate the risk.
+4. **Both depend on people and processes:** Technical permissions do not replace training, policies, partner oversight, and accountability.
+5. **Both share certain measures:** Encryption, least-privilege access control, environment separation, appropriate logging, vendor management, and incident response benefit both.
 
-### 3.2. Bảng so sánh theo quyết định thực tế
+### 3.2. Comparison Table by Practical Decisions
 
-| Góc nhìn | Security | Privacy |
+| Perspective | Security | Privacy |
 | --- | --- | --- |
-| **Mục tiêu trọng tâm** | Bảo đảm bí mật, toàn vẹn, sẵn sàng của dữ liệu và hệ thống | Bảo đảm xử lý dữ liệu cá nhân có mục đích, giới hạn, minh bạch và tôn trọng quyền, lợi ích của cá nhân |
-| **Đối tượng** | Mọi tài sản thông tin, dịch vụ, hạ tầng và người dùng | Dữ liệu gắn với hoặc có thể liên quan đến cá nhân, cùng tác động của việc xử lý đến cá nhân |
-| **Câu hỏi đầu tiên** | “Ai có thể xâm nhập, lấy cắp, sửa hoặc làm gián đoạn?” | “Có nên thu thập, dùng, chia sẻ dữ liệu này theo cách đó không?” |
-| **Rủi ro tiêu biểu** | Lộ thông tin, chiếm tài khoản, sửa dữ liệu, gián đoạn dịch vụ | Theo dõi quá mức, sử dụng sai mục đích, lập hồ sơ không phù hợp, lưu quá lâu, từ chối quyền hợp lệ |
-| **Dấu hiệu sự cố** | Có truy cập bất thường, cấu hình sai, phần mềm độc hại hoặc mất sẵn sàng | Có thể có xử lý không phù hợp **ngay cả khi không xảy ra tấn công** |
-| **Kiểm soát thường gặp** | MFA, mã hóa, quản lý bản vá, phân quyền, sao lưu, giám sát | Giới hạn mục đích, tối thiểu hóa, thông báo, lựa chọn, quy định thời hạn lưu, đáp ứng quyền chủ thể |
-| **Đánh giá rủi ro** | Mối đe dọa, lỗ hổng, khả năng xảy ra và tác động lên tài sản/hệ thống | Mục đích xử lý, tính cần thiết, khả năng ảnh hưởng đến cá nhân, phạm vi, ngữ cảnh và biện pháp giảm thiểu |
-| **Thước đo tham khảo** | Sự cố, thời gian phát hiện/khắc phục, độ phủ bản vá, quyền truy cập sai | Dữ liệu thu thập vượt nhu cầu, thời gian lưu quá hạn, yêu cầu quyền chưa giải quyết, mục đích thiếu minh bạch |
-| **Câu hỏi khi xóa dữ liệu** | Xóa có làm mất bằng chứng hoặc khả năng khôi phục cần thiết không? | Khi hết mục đích hoặc đến hạn, có tiếp tục giữ dữ liệu cá nhân khi không còn căn cứ phù hợp không? |
+| **Core objective** | Ensure confidentiality, integrity, and availability of data and systems | Ensure personal data processing is purposeful, limited, transparent, and respects individual rights and interests |
+| **Scope / Subject** | All information assets, services, infrastructure, and users | Data tied to or relatable to individuals, along with the impact of processing on individuals |
+| **First question** | "Who could intrude, steal, modify, or disrupt?" | "Should we collect, use, and share this data in that way?" |
+| **Typical risks** | Information exposure, account takeover, data tampering, service disruption | Excessive tracking, misuse of purpose, inappropriate profiling, over-retention, denial of valid rights |
+| **Incident indicators** | Anomalous access, misconfiguration, malware, or loss of availability | Inappropriate processing can occur **even without any attack** |
+| **Common controls** | MFA, encryption, patch management, access control, backups, monitoring | Purpose limitation, minimization, notice, choice, retention limits, data subject rights fulfillment |
+| **Risk assessment** | Threats, vulnerabilities, likelihood, and impact on assets/systems | Processing purpose, necessity, potential impact on individuals, scope, context, and mitigations |
+| **Reference metrics** | Incidents, detection/remediation time, patch coverage, misconfigured permissions | Data collected beyond need, overdue data past retention, unresolved rights requests, opaque purposes |
+| **Question on data deletion** | Will deletion destroy needed evidence or recovery capability? | Once the purpose ends or retention expires, is personal data still kept without an appropriate basis? |
 
-**Lưu ý:** Đây là các trọng tâm để phân biệt, không phải hai bộ phận tách rời. Chẳng hạn, sự cố lộ dữ liệu cá nhân là vấn đề bảo mật **và** có thể là sự cố quyền riêng tư. Ngược lại, một chiến dịch theo dõi người dùng thiếu mục đích rõ ràng có thể gây rủi ro privacy dù mọi máy chủ đều được bảo vệ tốt.
+**Note:** These are areas of emphasis to distinguish the two, not two separate silos. For example, a personal data exposure incident is a security issue **and** can also be a privacy incident. Conversely, a user tracking campaign without a clear purpose can create privacy risk even if every server is well protected.
 
-### 3.3. Bốn tình huống để phân biệt
+### 3.3. Four Scenarios to Distinguish Them
 
-| Tình huống | Security | Privacy | Kết luận |
+| Scenario | Security | Privacy | Conclusion |
 | --- | --- | --- | --- |
-| Dữ liệu tài khoản bị đánh cắp do API không kiểm tra quyền | Có lỗ hổng nghiêm trọng | Có thể gây tổn hại cho cá nhân và kích hoạt nghĩa vụ xử lý sự cố | **Cả hai** đều bị ảnh hưởng |
-| Ứng dụng thu thập vị trí chính xác liên tục để cung cấp dự báo thời tiết theo thành phố; dữ liệu được mã hóa và không rò rỉ | Biện pháp kỹ thuật có thể tốt | Cần xem xét tính cần thiết, mục đích, tần suất và minh bạch | **Rủi ro privacy** dù security tốt |
-| Dịch vụ không lưu tên nhưng máy chủ ngừng hoạt động do tấn công từ chối dịch vụ | Có vấn đề về tính sẵn sàng | Chưa đủ thông tin để kết luận vi phạm quyền riêng tư | Chủ yếu là **security** |
-| Sản phẩm thông báo rõ mục đích, chỉ lấy dữ liệu tối thiểu nhưng lưu mật khẩu dạng văn bản thuần | Security yếu, nguy cơ chiếm đoạt tài khoản | Các nguyên tắc về mục đích/minh bạch chưa đủ bảo vệ con người | **Không thể coi là privacy tốt** nếu thiếu bảo mật cần thiết |
+| Account data is stolen because an API fails to check authorization | Severe vulnerability exists | Can harm individuals and trigger incident response obligations | **Both** are affected |
+| An app continuously collects precise location to provide city-level weather forecasts; data is encrypted and never leaked | Technical controls may be strong | Necessity, purpose, frequency, and transparency must be examined | **Privacy risk** despite strong security |
+| A service stores no names, but servers go down due to a denial-of-service attack | Availability issue exists | Insufficient information to conclude a privacy violation | Primarily **security** |
+| A product clearly states its purpose and collects only minimal data, but stores passwords in plaintext | Weak security, account takeover risk | Purpose/transparency principles alone do not adequately protect people | **Cannot be considered good privacy** without necessary security |
 
-## 4. Vì sao security tốt chưa đủ để bảo vệ privacy?
+## 4. Why Is Good Security Not Enough to Protect Privacy?
 
-Xét một ứng dụng mua sắm có cơ sở dữ liệu mã hóa, truy cập nội bộ được kiểm soát và không có sự cố rò rỉ. Ứng dụng vẫn có thể xử lý dữ liệu cá nhân không phù hợp nếu:
+Consider a shopping app with an encrypted database, controlled internal access, and no breach incidents. The app can still process personal data inappropriately if it:
 
-- Buộc người dùng cung cấp ngày sinh chính xác dù đơn hàng không cần thông tin này.
-- Thu thập liên tục tọa độ GPS dù chỉ cần địa chỉ giao hàng trong từng đơn.
-- Kết hợp lịch sử mua hàng với nguồn dữ liệu ngoài để suy luận đặc điểm nhạy cảm ngoài mục đích đã thông báo.
-- Giữ bản sao hành vi người dùng vô thời hạn vì “biết đâu sau này cần”.
-- Chia sẻ danh sách người mua với nhà quảng cáo khi chưa đánh giá mục đích, căn cứ xử lý, thông báo và thỏa thuận thích hợp.
+- Forces users to provide their exact date of birth even though orders do not require this information.
+- Continuously collects GPS coordinates even though it only needs a delivery address per order.
+- Combines purchase history with external data sources to infer sensitive characteristics outside the disclosed purpose.
+- Keeps copies of user behavior indefinitely "just in case we need it later."
+- Shares buyer lists with advertisers without evaluating purpose, processing basis, notice, and appropriate agreements.
 
-Ở đây, câu hỏi privacy xuất hiện **trước** câu hỏi mã hóa: có cần xử lý dữ liệu đó không? Nếu câu trả lời là không, giải pháp ưu tiên là **không thu thập hoặc ngừng xử lý** dữ liệu không cần thiết. Mã hóa dữ liệu dư thừa vẫn để lại rủi ro về mục đích, thời hạn, khả năng suy luận và quyền của cá nhân.
+Here, the privacy question comes **before** the encryption question: does that data need to be processed at all? If the answer is no, the preferred solution is **not to collect or to stop processing** unnecessary data. Encrypting excessive data still leaves risks around purpose, retention limits, inference capabilities, and individual rights.
 
-Điều ngược lại cũng đúng: một chính sách quyền riêng tư được soạn cẩn thận không có giá trị bảo vệ đầy đủ nếu hệ thống cho phép truy cập trái phép. Vì vậy, privacy cần các bảo đảm security phù hợp, song phạm vi privacy rộng hơn việc chống xâm nhập.
+The reverse is also true: a carefully drafted privacy policy provides no adequate protection if the system permits unauthorized access. Therefore, privacy requires appropriate security safeguards, yet the scope of privacy is broader than preventing intrusion.
 
-## 5. Security by Design và Privacy by Design
+## 5. Security by Design and Privacy by Design
 
-### 5.1. Hai cách tiếp cận từ đầu vòng đời phát triển
+### 5.1. Two Approaches from the Start of the Development Lifecycle
 
-**Security by Design** yêu cầu tích hợp an toàn hệ thống vào kiến trúc, mã nguồn, triển khai và vận hành. Ví dụ: xác thực và phân quyền ngay từ thiết kế API, lưu bí mật đúng cách, kiểm tra đầu vào, mã hóa, giám sát, lập kế hoạch phục hồi.
+**Security by Design** requires integrating system security into architecture, source code, deployment, and operations. Examples: authentication and authorization from the API design stage, proper secret storage, input validation, encryption, monitoring, and recovery planning.
 
-**Privacy by Design** yêu cầu đặt tác động đến con người vào các quyết định sản phẩm và kỹ thuật ngay từ đầu. Ví dụ: chọn mặc định ít thu thập, chỉ dùng dữ liệu cho mục đích xác định, tránh lưu dữ liệu định danh khi không cần, cung cấp thông báo dễ hiểu, thiết kế luồng thực hiện quyền và kế hoạch xóa ngay khi mô hình dữ liệu được tạo.
+**Privacy by Design** requires embedding human impact considerations into product and technical decisions from the very beginning. Examples: privacy-protective defaults with minimal collection, using data only for specified purposes, avoiding storing identifying data when unnecessary, providing understandable notices, and designing rights-fulfillment flows and deletion plans as soon as the data model is created.
 
-Không nên hiểu Privacy by Design là “thêm hộp chọn đồng ý” ở cuối dự án. Tính riêng tư được quyết định bởi những lựa chọn trước đó: có bật tính năng theo dõi hay không, kiến trúc có cho phép tách danh tính khỏi phân tích hay không, dữ liệu được lưu ở đâu, ai được truy cập và thời điểm hết hạn.
+Privacy by Design should not be understood as "adding a consent checkbox" at the end of a project. Privacy is determined by earlier choices: whether tracking features are enabled, whether the architecture allows separating identity from analytics, where data is stored, who can access it, and when it expires.
 
-### 5.2. Ví dụ thiết kế cùng một tính năng
+### 5.2. Example: Designing the Same Feature
 
-**Yêu cầu:** Đội sản phẩm muốn đo tỷ lệ hoàn tất bước đăng ký tài khoản.
+**Requirement:** The product team wants to measure the completion rate of the account registration step.
 
-| Quyết định | Giải pháp thiên về security | Bổ sung privacy phù hợp |
+| Decision | Security-oriented solution | Appropriate privacy addition |
 | --- | --- | --- |
-| Dữ liệu gửi về hệ thống đo lường | Truyền qua kết nối bảo mật, xác thực nguồn gửi | Gửi sự kiện `signup_completed` và thời gian tổng quát nếu đủ; tránh gửi tên, email, mật khẩu, số điện thoại |
-| Người có quyền xem | Chỉ tài khoản phân tích được cấp quyền | Ưu tiên số liệu tổng hợp, giới hạn truy vấn theo cá nhân nếu không cần |
-| Nhật ký | Chống sửa/xóa trái phép, giám sát truy cập | Không ghi giá trị nhạy cảm vào log; gán thời hạn lưu và giới hạn mục đích |
-| Nhà cung cấp phân tích | Quản lý khóa API, đánh giá an toàn tích hợp | Kiểm tra điều kiện chia sẻ, vai trò của bên nhận, phạm vi dữ liệu và thời gian lưu |
-| Kết thúc nhu cầu phân tích | Bảo đảm xóa không phá hủy tính ổn định dịch vụ | Xóa hoặc tổng hợp dữ liệu theo lịch đã định; rà soát bản sao và nơi nhận dữ liệu |
+| Data sent to the analytics system | Transmit over a secure connection, authenticate the sender | Send a `signup_completed` event and coarse timestamp if sufficient; avoid sending name, email, password, or phone number |
+| Who has view access | Only authorized analytics accounts | Prefer aggregated metrics; restrict individual-level queries when unnecessary |
+| Logs | Tamper/deletion resistance, access monitoring | Do not log sensitive values; assign retention limits and purpose restrictions |
+| Analytics vendor | API key management, integration security review | Verify sharing conditions, recipient role, data scope, and retention period |
+| End of analytics need | Ensure deletion does not break service stability | Delete or aggregate data on a defined schedule; review copies and data recipients |
 
-Minh họa bằng mã giả cho nguyên tắc **chỉ phát dữ liệu cần thiết**:
+Pseudocode illustration of the **emit only necessary data** principle:
 
 ```javascript
-// Ví dụ minh họa: dữ liệu sự kiện phục vụ tỷ lệ hoàn tất đăng ký.
+// Illustrative example: event payload for measuring signup completion rate.
 function buildSignupMetric(eventTime) {
   return {
     event: 'signup_completed',
@@ -137,144 +137,144 @@ function buildSignupMetric(eventTime) {
   };
 }
 
-// Không đưa email, mật khẩu, số điện thoại hoặc địa chỉ IP
-// vào payload khi phép đo chỉ cần tổng số sự kiện theo ngày.
+// Do not include email, password, phone number, or IP address
+// in the payload when the measurement only needs daily event totals.
 ```
 
-Mã trên minh họa **tối thiểu hóa payload**, không tự bảo đảm tính riêng tư của cả hệ thống: server, SDK, proxy và nhật ký vẫn có thể xử lý IP, cookie hoặc định danh thiết bị. Cần đánh giá cả những luồng dữ liệu phát sinh gián tiếp.
+The code above illustrates **payload minimization** and does not by itself guarantee the privacy of the entire system: servers, SDKs, proxies, and logs may still process IP addresses, cookies, or device identifiers. Indirectly generated data flows must also be assessed.
 
-## 6. Áp dụng vào toàn bộ vòng đời dữ liệu cá nhân
+## 6. Applying Both Across the Personal Data Lifecycle
 
 ```mermaid
 flowchart LR
-    A[Định nghĩa mục đích] --> B[Thu thập tối thiểu]
-    B --> C[Sử dụng có giới hạn]
-    C --> D[Chia sẻ có kiểm soát]
-    D --> E[Lưu giữ theo thời hạn]
-    E --> F[Xóa hoặc ẩn danh phù hợp]
-    C -. Yêu cầu của chủ thể dữ liệu .-> G[Tiếp nhận và xử lý quyền]
-    E -. Yêu cầu của chủ thể dữ liệu .-> G
+    A[Define Purpose] --> B[Minimal Collection]
+    B --> C[Limited Use]
+    C --> D[Controlled Sharing]
+    D --> E[Time-Bound Retention]
+    E --> F[Appropriate Deletion or Anonymization]
+    C -. Data subject request .-> G[Receive and Process Rights]
+    E -. Data subject request .-> G
 ```
 
-Sơ đồ mô tả luồng đơn giản; thực tế dữ liệu có thể được sử dụng, chia sẻ và cập nhật nhiều lần. Các nghĩa vụ về minh bạch, quyền cá nhân và bảo mật cần được thực hiện xuyên suốt các giai đoạn.
+The diagram depicts a simplified flow; in practice, data may be used, shared, and updated multiple times. Transparency, individual rights, and security obligations must be carried out across all stages.
 
-| Giai đoạn | Câu hỏi privacy phải hỏi | Kiểm soát security hỗ trợ |
+| Stage | Privacy Questions to Ask | Supporting Security Controls |
 | --- | --- | --- |
-| **1. Xác định mục đích** | Mục đích có cụ thể và phù hợp không? Trường nào thật sự cần? | Phân loại tài sản và mức độ nhạy cảm để chọn bảo vệ phù hợp |
-| **2. Thu thập** | Đã thông báo rõ ràng và có căn cứ xử lý thích hợp chưa? Có thể giảm trường hoặc tần suất thu thập không? | Bảo vệ biểu mẫu, kết nối, khóa và xác thực nguồn dữ liệu |
-| **3. Sử dụng/phân tích** | Việc sử dụng có đúng mục đích không? Có suy luận, kết hợp dữ liệu vượt kỳ vọng không? | Kiểm soát truy cập, giám sát truy vấn, tách quyền, bảo vệ môi trường phân tích |
-| **4. Chia sẻ** | Bên nhận là ai, dùng làm gì, có nhận lượng dữ liệu cần thiết thôi không? | Bảo mật kênh truyền, quản lý nhà cung cấp, giới hạn quyền và ghi vết |
-| **5. Lưu giữ** | Thời hạn gắn với mục đích/nghĩa vụ nào? Có rà soát khi hết hạn không? | Mã hóa, sao lưu, kiểm soát truy cập và thời hạn nhật ký |
-| **6. Đáp ứng quyền** | Có cơ chế để cá nhân yêu cầu và nhận phản hồi theo quy định áp dụng không? | Xác minh người yêu cầu; tránh lộ dữ liệu cho người mạo danh |
-| **7. Xóa hoặc ẩn danh** | Đã hết mục đích/căn cứ giữ chưa? Có dữ liệu ở bản sao, log hoặc bên nhận không? | Xóa an toàn, quản lý bản sao, ngăn khôi phục trái phép khi phù hợp |
+| **1. Define purpose** | Is the purpose specific and appropriate? Which fields are truly necessary? | Asset and sensitivity classification to select appropriate protection |
+| **2. Collection** | Has clear notice been given and is there an appropriate processing basis? Can fields or collection frequency be reduced? | Securing forms, connections, keys, and data source authentication |
+| **3. Use / Analysis** | Does usage match the stated purpose? Is data inferred or combined beyond expectations? | Access control, query monitoring, privilege separation, securing analytics environments |
+| **4. Sharing** | Who is the recipient, what will they use it for, and are they receiving only the necessary data? | Transport channel security, vendor management, permission limits, and audit trails |
+| **5. Retention** | Which purpose or obligation is the retention period tied to? Is it reviewed upon expiration? | Encryption, backups, access control, and log retention limits |
+| **6. Rights fulfillment** | Is there a mechanism for individuals to submit requests and receive responses under applicable rules? | Requester verification; preventing disclosure to impersonators |
+| **7. Deletion or anonymization** | Has the purpose or retention basis ended? Does data remain in copies, logs, or recipients? | Secure deletion, copy management, preventing unauthorized restoration where appropriate |
 
-**Một quyết định cần cân bằng:** Nhật ký kỹ thuật hữu ích cho phát hiện tấn công và điều tra. Nhưng log có thể chứa mã người dùng, IP, URL chứa thông tin cá nhân hoặc dữ liệu nhập vào. Thiết kế tốt sẽ xác định log nào thật sự cần, che hoặc loại bỏ thông tin không cần thiết, hạn chế người đọc và tự động hết hạn theo lịch hợp lý. Không nên chọn cực đoan “ghi tất cả mãi mãi” hay “không ghi gì”.
+**A balancing decision:** Technical logs are useful for attack detection and investigation. However, logs can contain user IDs, IP addresses, URLs containing personal data, or user input. Good design identifies which logs are truly needed, masks or strips unnecessary details, restricts who can read them, and automatically expires them on a reasonable schedule. Avoid the extremes of "log everything forever" or "log nothing."
 
-### 6.1. Chia sẻ dữ liệu: an toàn đường truyền chưa đủ
+### 6.1. Data Sharing: Transport Security Alone Is Not Enough
 
-Khi gửi dữ liệu khách hàng cho đối tác giao hàng, kênh API được mã hóa mới giải quyết việc bảo vệ trong truyền tải. Cần đồng thời đánh giá: đối tác có thực sự cần trường dữ liệu nào, mục đích xử lý, khả năng dùng lại, thời hạn lưu, nhà thầu phụ, vùng xử lý, quyền truy cập, trách nhiệm khi xảy ra sự cố và cơ chế xóa/hoàn trả khi kết thúc hợp tác.
+When sending customer data to a delivery partner, an encrypted API channel only addresses protection in transit. You must also assess: which fields the partner actually needs, processing purpose, reuse restrictions, retention period, subprocessors, processing region, access rights, incident responsibilities, and deletion/return mechanisms when the partnership ends.
 
-Nếu đối tác chỉ cần tên người nhận, số liên hệ và địa điểm giao trong thời gian xử lý đơn, việc gửi toàn bộ lịch sử mua hàng cùng các trường hồ sơ khác là vượt nhu cầu, dù API được bảo vệ bằng TLS và khóa mạnh.
+If the partner only needs the recipient name, contact number, and delivery location while fulfilling the order, sending the entire purchase history and other profile fields goes beyond necessity, even if the API is protected by TLS and strong keys.
 
-### 6.2. Lưu giữ và xóa: phải thiết kế từ đầu
+### 6.2. Retention and Deletion: Must Be Designed from the Start
 
-Chính sách lưu giữ cần gắn **loại dữ liệu → mục đích → căn cứ/nhu cầu giữ → thời điểm hết hạn → hành động tiếp theo → người chịu trách nhiệm**. Một số dữ liệu có thể phải giữ theo nghĩa vụ pháp lý hoặc để giải quyết tranh chấp; điều này cần được xác định cụ thể, giới hạn sử dụng trong thời gian giữ, thay vì hứa xóa ngay mọi bản sao trong mọi trường hợp.
+A retention policy should map **data category → purpose → retention basis/need → expiration point → next action → accountable owner**. Some data may need to be retained under legal obligations or to resolve disputes; this must be specifically identified and usage-restricted during retention, rather than promising immediate deletion of every copy in all circumstances.
 
-Khi xóa cần xem xét cơ sở dữ liệu chính, chỉ mục tìm kiếm, kho phân tích, log, bản xuất dữ liệu, bộ nhớ đệm, bản sao lưu và bên thứ ba. Với bản sao lưu không thể xóa riêng tức thời, cần chính sách vòng đời rõ ràng, bảo vệ bản sao và bảo đảm dữ liệu đã xóa không tự tái xuất hiện khi khôi phục. “Ẩn trên giao diện” chưa có nghĩa là “đã xóa khỏi các hệ thống”.
+When deleting, consider primary databases, search indexes, analytics warehouses, logs, data exports, caches, backups, and third parties. For backups where immediate per-record deletion is not feasible, establish a clear lifecycle policy, protect the backups, and ensure deleted data does not silently reappear upon restoration. "Hidden in the UI" does not mean "deleted from all systems."
 
-### 6.3. Ẩn danh và bút danh hóa không giống nhau
+### 6.3. Anonymization and Pseudonymization Are Not the Same
 
-- **Bút danh hóa (pseudonymization):** Thay tên hoặc định danh trực tiếp bằng mã khác, nhưng vẫn có khả năng liên kết lại thông qua khóa, bảng ánh xạ hoặc dữ liệu phụ trợ. Đây thường vẫn là dữ liệu cá nhân và cần bảo vệ.
-- **Ẩn danh hóa (anonymization):** Xử lý sao cho không còn khả năng nhận diện cá nhân bằng các phương tiện hợp lý trong bối cảnh liên quan. Phải xem xét rủi ro tái nhận diện từ các tập dữ liệu khác; chỉ đổi tên thành mã không đủ để tuyên bố đã ẩn danh.
-- **Mã hóa (encryption):** Giúp bảo mật dữ liệu khi có khóa phù hợp, nhưng không tự làm mất tính cá nhân của dữ liệu; người có quyền giải mã vẫn có thể nhận diện cá nhân.
+- **Pseudonymization:** Replacing a name or direct identifier with another code, while still allowing re-linking via a key, mapping table, or auxiliary data. This generally remains personal data and requires protection.
+- **Anonymization:** Processing data so that individuals can no longer be identified using reasonable means in the relevant context. Re-identification risk from other datasets must be evaluated; merely replacing names with IDs is not enough to claim anonymization.
+- **Encryption:** Helps protect data confidentiality when keys are properly managed, but does not remove the personal nature of the data; authorized parties who can decrypt it can still identify individuals.
 
-## 7. Cách đánh giá rủi ro: Threat Modeling và Privacy Impact Assessment
+## 7. How to Assess Risk: Threat Modeling and Privacy Impact Assessment
 
-Hai hoạt động bổ sung cho nhau và có thể dùng chung sơ đồ luồng dữ liệu.
+The two activities complement each other and can share the same data flow diagrams.
 
-**Threat Modeling — Mô hình hóa mối đe dọa** hỏi: Tài sản nào cần bảo vệ, ai có thể tấn công hoặc dùng sai quyền, điểm tin cậy ở đâu, lỗ hổng nào dẫn đến lộ/sửa dữ liệu hoặc gián đoạn, và cần biện pháp kỹ thuật nào?
+**Threat Modeling** asks: Which assets need protection, who might attack or misuse privileges, where are the trust boundaries, which vulnerabilities lead to exposure/tampering or disruption, and what technical controls are needed?
 
-**Privacy Impact Assessment (PIA) — Đánh giá tác động quyền riêng tư** hỏi: Hoạt động xử lý có cần thiết và tương xứng không, ai chịu tác động, dữ liệu nhạy cảm ra sao, có giám sát/lập hồ sơ hay quyết định tự động không, các quyền và kỳ vọng bị ảnh hưởng thế nào, và có cách giảm phạm vi xử lý không?
+**Privacy Impact Assessment (PIA)** asks: Is the processing necessary and proportionate, who is affected, how sensitive is the data, does it involve monitoring/profiling or automated decisions, how are rights and expectations impacted, and can processing scope be reduced?
 
-Trong một số hệ thống pháp luật hoặc chính sách nội bộ, hình thức đánh giá có tên riêng và có thể bắt buộc với loại xử lý nhất định. **DPIA** thường chỉ một dạng đánh giá tác động bảo vệ dữ liệu theo chế độ pháp lý tương ứng. Việc có nghĩa vụ lập PIA/DPIA, thời hạn và nội dung hồ sơ cụ thể cần đối chiếu với quy định hiện hành áp dụng cho tổ chức và hoạt động xử lý; bài học này không thay thế tư vấn pháp lý.
+In some legal systems or internal policies, the assessment has a specific name and may be mandatory for certain types of processing. **DPIA** typically refers to a data protection impact assessment under the corresponding legal regime. Whether a PIA/DPIA is mandatory, along with specific timelines and documentation requirements, must be checked against applicable regulations governing the organization and processing activity; this lesson does not substitute for legal advice.
 
-**Ví dụ: Tính năng gợi ý địa điểm dựa trên vị trí**
+**Example: Location-Based Place Recommendation Feature**
 
-| Câu hỏi | Threat Modeling | Privacy Impact Assessment |
+| Question | Threat Modeling | Privacy Impact Assessment |
 | --- | --- | --- |
-| Dữ liệu vị trí có thể bị lộ ở đâu? | API, ứng dụng, log, tài khoản quản trị, dịch vụ bên thứ ba | Nếu lộ hoặc bị kết hợp với lịch sử, cá nhân có thể bị theo dõi như thế nào? |
-| Có cần vị trí chính xác không? | Nếu lưu, phải bảo vệ độ nhạy cao | Có thể dùng vị trí gần đúng hoặc xử lý trên thiết bị thay thế không? |
-| Ai truy cập dữ liệu? | Kiểm tra quyền của dịch vụ, nhân viên và nhà cung cấp | Mỗi vai trò có cần biết dữ liệu định danh hoặc lịch sử dài hạn không? |
-| Giữ bao lâu? | Cấu hình kiểm soát truy cập, sao lưu, xóa an toàn | Thời gian giữ nào phù hợp với mục đích gợi ý hiện tại? |
+| Where could location data be exposed? | APIs, apps, logs, admin accounts, third-party services | If exposed or combined with history, how could an individual be tracked? |
+| Is precise location needed? | If stored, it must be protected at high sensitivity | Can approximate location or on-device processing be used instead? |
+| Who accesses the data? | Check permissions of services, staff, and vendors | Does each role need identifying data or long-term history? |
+| How long is it kept? | Configure access controls, backups, and secure deletion | What retention period fits the current recommendation purpose? |
 
-Một quy trình thực hành ngắn: (1) vẽ luồng dữ liệu và bên nhận; (2) liệt kê mục đích và loại dữ liệu; (3) xác định cả mối đe dọa bảo mật lẫn tác động quyền riêng tư; (4) thử cách **giảm hoặc loại bỏ xử lý** trước khi bổ sung kiểm soát; (5) giao chủ sở hữu, lưu quyết định và rà soát khi chức năng thay đổi.
+A short practical workflow: (1) map data flows and recipients; (2) list purposes and data types; (3) identify both security threats and privacy impacts; (4) try **reducing or eliminating processing** before adding controls; (5) assign an owner, document decisions, and review when the feature changes.
 
-## 8. Tình huống thực hành: Ứng dụng giao hàng
+## 8. Practical Scenario: Delivery App
 
-Một ứng dụng thu thập tên, số điện thoại, địa chỉ, vị trí trực tiếp, lịch sử đơn và mã thiết bị. Đội kỹ thuật triển khai mã hóa khi truyền/lưu, phân quyền cho nhân viên và sao lưu định kỳ. Sau đó đội tăng trưởng đề xuất giữ lịch sử vị trí 24 tháng để phân tích quảng cáo, đồng thời gửi dữ liệu cho một đối tác phân tích mới.
+An app collects names, phone numbers, addresses, live location, order history, and device IDs. The engineering team implements encryption in transit/at rest, staff access controls, and scheduled backups. Later, the growth team proposes keeping 24 months of location history for ad targeting analysis while also sending data to a new analytics partner.
 
-**Đánh giá security:** Các biện pháp hiện có có ích nhưng cần kiểm tra độ rộng phân quyền, khóa và nhật ký, đường truyền và bảo mật của đối tác, khả năng truy vấn dữ liệu lịch sử, quản lý sao lưu và phản ứng sự cố.
+**Security assessment:** Existing measures help, but you still need to check permission breadth, keys and logs, transport and partner security, historical data query access, backup management, and incident response.
 
-**Đánh giá privacy:** Mục đích giao hàng không tự động cho phép thu thập vị trí liên tục hoặc dùng lịch sử vị trí cho quảng cáo. Cần hỏi liệu tính năng có thể dùng địa chỉ giao hàng và vị trí tại thời điểm cần thiết, thay vì lịch sử chi tiết; đánh giá căn cứ xử lý, nội dung thông báo, quyền/lựa chọn thích hợp và thời hạn lưu; xem xét tác động của việc chia sẻ với đối tác.
+**Privacy assessment:** The delivery purpose does not automatically permit continuous location collection or using location history for advertising. You must ask whether the feature can use the delivery address and point-in-time location when needed rather than detailed history; evaluate processing basis, notice content, appropriate rights/choices, and retention limits; and examine the impact of sharing with the partner.
 
-**Phương án điều chỉnh đề xuất:**
+**Proposed adjustments:**
 
-1. Chỉ truy cập vị trí khi người dùng chọn tính năng cần vị trí, ở độ chính xác và tần suất phù hợp; ưu tiên nhập địa chỉ thủ công khi đáp ứng nhu cầu.
-2. Tách dữ liệu phục vụ hoàn thành đơn hàng khỏi dữ liệu phân tích; dùng chỉ số tổng hợp hoặc dữ liệu đã giảm khả năng định danh khi có thể.
-3. Chỉ giữ thông tin theo chính sách thời hạn gắn với mục đích và nghĩa vụ áp dụng; cài đặt cơ chế hết hạn, xóa và kiểm tra bản sao.
-4. Trước khi tích hợp đối tác mới, xác định trường dữ liệu tối thiểu, mục đích, vai trò/trách nhiệm các bên, điều kiện sử dụng lại, bảo mật, thời hạn lưu và cách xử lý yêu cầu quyền, sự cố.
-5. Cập nhật thông báo và trải nghiệm kiểm soát của người dùng phù hợp với hoạt động xử lý thực tế; tiến hành đánh giá tác động khi cần.
+1. Access location only when the user selects a location-dependent feature, at appropriate precision and frequency; prefer manual address entry when it meets the need.
+2. Separate order-fulfillment data from analytics data; use aggregated metrics or data with reduced identifiability where possible.
+3. Retain information only under a retention policy tied to applicable purposes and obligations; implement expiration, deletion, and copy checks.
+4. Before integrating a new partner, define minimal fields, purposes, party roles/responsibilities, reuse conditions, security, retention limits, and how rights requests and incidents are handled.
+5. Update notices and user control experiences to match actual processing; conduct an impact assessment where needed.
 
-**Bài học từ tình huống:** Mã hóa và phân quyền xử lý rủi ro truy cập trái phép, còn tối thiểu hóa, giới hạn mục đích, minh bạch và quản lý chia sẻ xử lý rủi ro quyền riêng tư do chính quyết định sản phẩm tạo ra. Cần cả hai nhóm giải pháp.
+**Lesson from the scenario:** Encryption and access control address unauthorized access risks, whereas minimization, purpose limitation, transparency, and sharing governance address privacy risks created by product decisions themselves. Both sets of solutions are needed.
 
-## 9. Phối hợp vai trò trong tổ chức
+## 9. Cross-Functional Coordination in an Organization
 
-| Vai trò | Đóng góp chính |
+| Role | Key Contribution |
 | --- | --- |
-| **Sản phẩm/nghiệp vụ** | Nêu mục đích sử dụng, nhu cầu dữ liệu thật sự, giá trị cho người dùng và các lựa chọn ít xâm lấn hơn |
-| **Kỹ sư/kiến trúc sư** | Lập luồng dữ liệu, thiết kế giới hạn thu thập và quyền truy cập, cơ chế lưu giữ/xóa, kiểm soát an toàn kỹ thuật |
-| **Security** | Đánh giá đe dọa, bảo vệ hệ thống, kiểm thử/giám sát và phản ứng sự cố kỹ thuật |
-| **Privacy/pháp chế/tuân thủ** | Đánh giá căn cứ và phạm vi xử lý, minh bạch, quyền cá nhân, chia sẻ, chuyển dữ liệu và đánh giá tác động theo yêu cầu áp dụng |
-| **Vận hành/hỗ trợ khách hàng** | Tiếp nhận yêu cầu dữ liệu, xử lý theo quy trình được phê duyệt, báo cáo sự cố và phản hồi đúng người |
+| **Product / Business** | Define processing purposes, genuine data needs, user value, and less intrusive alternatives |
+| **Engineering / Architecture** | Map data flows, design collection limits and access controls, retention/deletion mechanisms, and technical security controls |
+| **Security** | Assess threats, secure systems, test/monitor, and handle technical incident response |
+| **Privacy / Legal / Compliance** | Assess processing basis and scope, transparency, individual rights, sharing, data transfers, and impact assessments as required |
+| **Operations / Customer Support** | Receive data requests, process them under approved procedures, report incidents, and respond to the right individual |
 
-Trách nhiệm có thể phân bổ khác nhau ở từng tổ chức. Điểm cốt lõi là **người quyết định mục đích xử lý và người xây hệ thống phải phối hợp với nhau**, không chuyển toàn bộ trách nhiệm privacy sang bộ phận bảo mật hoặc một bản chính sách.
+Responsibilities may be distributed differently across organizations. The core point is that **those who decide the purpose of processing and those who build the system must collaborate**, rather than offloading all privacy responsibility onto the security team or a policy document.
 
-### Checklist ngắn trước khi đưa tính năng xử lý dữ liệu cá nhân vào sử dụng
+### Short Pre-Launch Checklist for Features Processing Personal Data
 
-- [ ] Có mô tả rõ mục đích, loại dữ liệu, nguồn thu thập, người sử dụng và các bên nhận.
-- [ ] Mỗi trường dữ liệu, độ chính xác và tần suất được giải thích theo nhu cầu; đã xem xét phương án thu thập ít hơn.
-- [ ] Có căn cứ xử lý và thông báo phù hợp; trải nghiệm lựa chọn hoặc đồng ý được thiết kế khi cần.
-- [ ] Đã phân loại dữ liệu, xác định quyền truy cập, biện pháp bảo vệ truyền/lưu và cách giám sát phù hợp.
-- [ ] Có chính sách lưu giữ, hết hạn, xóa/ẩn danh và xử lý dữ liệu trong sao lưu, log và hệ thống đối tác.
-- [ ] Có khả năng tiếp nhận, xác minh và đáp ứng các quyền của chủ thể dữ liệu theo quy định áp dụng.
-- [ ] Hoạt động chia sẻ hoặc dùng cho mục đích mới đã được rà soát; đánh giá tác động khi thuộc trường hợp cần thực hiện.
-- [ ] Có chủ sở hữu kiểm soát, cách phát hiện/báo cáo sự cố và lịch rà soát sau khi tính năng thay đổi.
+- [ ] Clearly describe purposes, data categories, collection sources, users, and recipients.
+- [ ] Justify every data field, precision level, and frequency against need; consider less data-intensive options.
+- [ ] Establish an appropriate processing basis and notice; design choice or consent flows where needed.
+- [ ] Classify data, define access permissions, transport/storage protections, and appropriate monitoring.
+- [ ] Establish policies for retention, expiration, deletion/anonymization, and handling data in backups, logs, and partner systems.
+- [ ] Support receiving, verifying, and fulfilling data subject rights under applicable rules.
+- [ ] Review sharing or secondary-purpose uses; conduct an impact assessment where required.
+- [ ] Assign a control owner, incident detection/reporting path, and a review schedule when the feature changes.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**“Dữ liệu đã mã hóa thì không còn là dữ liệu cá nhân.”** Sai. Mã hóa bảo vệ tính bí mật nhưng không xóa mối liên hệ với cá nhân nếu vẫn có thể giải mã hoặc liên kết.
+**"Encrypted data is no longer personal data."** False. Encryption protects confidentiality but does not sever the link to an individual if it can still be decrypted or linked.
 
-**“Không bị hack nghĩa là không có vấn đề privacy.”** Sai. Thu thập vượt mức, giữ quá hạn, theo dõi không phù hợp hoặc dùng sai mục đích vẫn có thể gây hại mà không có kẻ tấn công.
+**"Not getting hacked means there are no privacy issues."** False. Overcollection, over-retention, inappropriate tracking, or misuse of purpose can still cause harm without an attacker.
 
-**“Người dùng đã đồng ý thì có thể sử dụng dữ liệu cho mọi thứ.”** Sai. Phạm vi, mục đích và điều kiện của sự đồng ý (khi đây là căn cứ áp dụng) phải được tôn trọng; việc xử lý còn phải đáp ứng các yêu cầu khác. Không nên coi đồng ý là giải pháp mặc định cho mọi trường hợp.
+**"Once users consent, we can use the data for anything."** False. The scope, purpose, and conditions of consent (when consent is the applicable basis) must be respected; processing must also satisfy other requirements. Consent should not be treated as a default blanket solution for every case.
 
-**“Dữ liệu nội bộ không cần quan tâm privacy.”** Sai. Quyền truy cập nội bộ hợp lệ về kỹ thuật không tự cho phép nhân viên dùng dữ liệu cá nhân cho bất kỳ mục đích nào.
+**"Internal data doesn't need privacy consideration."** False. Technically valid internal access does not automatically authorize employees to use personal data for any purpose.
 
-**“Xóa tài khoản là đủ để xóa mọi dữ liệu.”** Chưa chắc. Phải đánh giá dữ liệu còn ở log, sao lưu, công cụ phân tích và bên nhận; đồng thời đối chiếu nghĩa vụ lưu giữ được áp dụng.
+**"Deleting the account is enough to delete all data."** Not necessarily. You must evaluate data remaining in logs, backups, analytics tools, and recipients, while checking applicable retention obligations.
 
-**“Ẩn tên và thay bằng user ID nghĩa là dữ liệu đã ẩn danh.”** Sai trong nhiều trường hợp. ID có thể liên kết lại hoặc kết hợp với dữ liệu khác để nhận diện cá nhân; đó có thể chỉ là bút danh hóa.
+**"Hiding the name and replacing it with a user ID means the data is anonymized."** False in many cases. The ID can be linked back or combined with other data to identify an individual; that may only be pseudonymization.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Một hệ thống ghi lại vị trí chi tiết của khách hàng nhiều năm, được mã hóa và chỉ cấp quyền cho hai quản trị viên. Những câu hỏi nào thuộc security, những câu hỏi nào thuộc privacy?
-2. Bạn cần đo số người bấm nút “Hoàn tất”. Có cần đưa email và số điện thoại vào mỗi sự kiện phân tích không? Có nguồn dữ liệu định danh gián tiếp nào khác cần kiểm tra?
-3. Khi gửi dữ liệu cho nhà cung cấp, tại sao kiểm tra TLS và khóa API vẫn chưa đủ?
-4. Vì sao việc xóa dữ liệu cần được xem xét từ khi thiết kế kiến trúc lưu trữ?
+1. A system logs detailed customer locations for many years, encrypted and accessible only to two administrators. Which questions belong to security, and which belong to privacy?
+2. You need to measure how many people click the "Complete" button. Do you need to include email and phone number in every analytics event? What other indirect identifying sources need checking?
+3. When sending data to a vendor, why are checking TLS and API keys still not enough?
+4. Why must data deletion be considered when designing the storage architecture?
 
-**Gợi ý trả lời:** (1) Security xem xét phân quyền, mã hóa, nhật ký và đe dọa; privacy xem xét mục đích, nhu cầu vị trí chính xác, thời gian lưu và tác động theo dõi. (2) Thường không cần thông tin liên hệ nếu chỉ đếm sự kiện; cần kiểm tra IP, cookie, SDK và log. (3) Phải làm rõ mục đích, lượng dữ liệu, quyền sử dụng, thời hạn lưu và trách nhiệm của bên nhận. (4) Dữ liệu có nhiều bản sao và luồng truyền; thiếu thiết kế từ đầu khiến việc tìm, hết hạn và xóa đúng trở nên khó khăn.
+**Answer hints:** (1) Security examines access control, encryption, logs, and threats; privacy examines purpose, necessity of precise location, retention period, and tracking impact. (2) Contact details are usually unnecessary if only counting events; check IPs, cookies, SDKs, and logs. (3) Purpose, data volume, usage rights, retention period, and recipient responsibilities must be clarified. (4) Data exists across many copies and transmission paths; lacking upfront design makes locating, expiring, and properly deleting data difficult.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- **Security** chủ yếu trả lời: *Dữ liệu và hệ thống có được bảo vệ trước truy cập, thay đổi hoặc gián đoạn trái phép không?*
-- **Privacy** chủ yếu trả lời: *Việc xử lý dữ liệu cá nhân có cần thiết, phù hợp mục đích, minh bạch, giới hạn và tôn trọng quyền của cá nhân không?*
-- **Security là điều kiện hỗ trợ quan trọng cho privacy, nhưng không tự bảo đảm privacy.** Để thiết kế hệ thống xử lý dữ liệu cá nhân có trách nhiệm, hãy đồng thời bảo vệ dữ liệu, giảm thu thập, quản lý chia sẻ, xác định thời hạn lưu/xóa, tạo cơ chế thực hiện quyền và đánh giá tác động từ đầu.
+- **Security** primarily answers: *Are data and systems protected against unauthorized access, modification, or disruption?*
+- **Privacy** primarily answers: *Is personal data processing necessary, purposeful, transparent, limited, and respectful of individual rights?*
+- **Security is a critical enabler for privacy, but does not by itself guarantee privacy.** To build systems that process personal data responsibly, simultaneously protect data, minimize collection, govern sharing, define retention/deletion limits, enable rights fulfillment, and assess impact from the start.

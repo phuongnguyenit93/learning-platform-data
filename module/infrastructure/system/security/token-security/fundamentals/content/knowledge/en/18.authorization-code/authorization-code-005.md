@@ -1,58 +1,58 @@
 # User authentication at authorization endpoint
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, chúng ta nghiên cứu mô hình tin cậy và vòng đời token: phân biệt JWT với opaque token, access token với refresh token, phát hành và kiểm tra claims, scope, audience, nơi lưu, thu hồi và phòng chống token bị đánh cắp hoặc phát lại trong OAuth 2.0/OIDC. Bài thuộc chương **Authorization Code** này tập trung vào một nguyên lý thiết kế quan trọng: **người dùng được xác thực dưới sự kiểm soát của Authorization Server (AS) tại bước authorization, thay vì đưa mật khẩu của mình cho OAuth client**.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, we study trust models and the token lifecycle: distinguishing JWTs from opaque tokens, access tokens from refresh tokens, issuing and validating claims, scope, audience, storage, revocation, and preventing token theft or replay in OAuth 2.0/OIDC. This lesson in the **Authorization Code** chapter focuses on a fundamental design principle: **the user is authenticated under the control of the Authorization Server (AS) during the authorization step, rather than handing their password to the OAuth client**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò **authorization endpoint**, **authentication UI/Identity Provider**, **token endpoint** và **Resource Server**.
-- Mô tả khi nào AS yêu cầu login mới, dùng lại phiên SSO, yêu cầu MFA/passkey hoặc điều hướng tới IdP liên kết.
-- Phân biệt **user authentication**, **AS session**, **consent**, **OAuth authorization grant**, **client authentication** và **phân quyền API**.
-- Giải thích lý do client nhận **authorization code**, không nhận mật khẩu người dùng; mô tả Authorization Code + PKCE.
-- Sử dụng đúng `state`, `code_challenge`/`code_verifier`, redirect URI và biện pháp chống AS mix-up/code injection.
-- Hiểu vai trò của OIDC `nonce`, `prompt`, `max_age`, `auth_time`, `acr` và `amr` khi client cần xác minh danh tính/độ mới của lần đăng nhập.
-- Theo dõi code exchange đến access token JWT/opaque, ID Token và refresh token; biết Resource Server vẫn kiểm tra `iss`, `aud`, `scope`, thời hạn và quyền đối tượng.
-- So sánh public client, confidential client, BFF, xây dựng ma trận test và xử lý lỗi an toàn.
+- Distinguish the roles of the **authorization endpoint**, **authentication UI/Identity Provider**, **token endpoint**, and **Resource Server**.
+- Describe when the AS prompts for a new login, reuses an SSO session, requires MFA/passkey, or redirects to a federated IdP.
+- Distinguish **user authentication**, **AS session**, **consent**, **OAuth authorization grant**, **client authentication**, and **API authorization**.
+- Explain why the client receives an **authorization code** instead of the user's password; describe Authorization Code + PKCE.
+- Properly use `state`, `code_challenge`/`code_verifier`, redirect URIs, and defenses against AS mix-up/code injection.
+- Understand the role of OIDC `nonce`, `prompt`, `max_age`, `auth_time`, `acr`, and `amr` when the client must verify identity or login freshness.
+- Trace code exchange to JWT/opaque access tokens, ID Tokens, and refresh tokens; recognize that the Resource Server still checks `iss`, `aud`, `scope`, expiration, and object permissions.
+- Compare public clients, confidential clients, and BFFs, build a test matrix, and handle errors safely.
 
-> **Điểm cốt lõi:** Authorization endpoint **điều phối việc xác thực và ủy quyền ở ranh giới tin cậy của AS**. Client nhận kết quả ủy quyền (authorization code), sau đó đổi code lấy token bằng token endpoint. Client **không thu hoặc chuyển tiếp password của Resource Owner**.
+> **Core takeaway:** The authorization endpoint **orchestrates authentication and authorization within the AS's trust boundary**. The client receives an authorization outcome (an authorization code) and then exchanges the code for tokens at the token endpoint. The client **never collects or forwards the Resource Owner's password**.
 
-## 1. Authorization endpoint đứng ở đâu?
+## 1. Where does the authorization endpoint sit?
 
-OAuth 2.0 định nghĩa các vai trò:
+OAuth 2.0 defines the roles:
 
-| Vai trò | Nhiệm vụ | Ví dụ |
+| Role | Responsibility | Example |
 | --- | --- | --- |
-| **Resource Owner (RO)** | Chủ thể có thẩm quyền cho phép hoặc từ chối việc truy cập tài nguyên theo policy. | User được phép xem đơn hàng của mình. |
-| **OAuth Client** | Ứng dụng yêu cầu quyền và dùng access token để gọi API. | `sales-portal` hoặc ứng dụng mobile. |
-| **Authorization Server (AS)** | Xác thực theo ngữ cảnh, kiểm tra grant/policy, phát hành code và token. | `https://identity.example.com`. |
-| **Resource Server (RS)** | API tiếp nhận access token và kiểm tra quyền trên dữ liệu. | Orders API, audience `api://orders`. |
+| **Resource Owner (RO)** | Entity with authority to allow or deny access to resources per policy. | User permitted to view their own orders. |
+| **OAuth Client** | Application requesting permissions and using access tokens to call APIs. | `sales-portal` or mobile app. |
+| **Authorization Server (AS)** | Authenticates in context, verifies grants/policies, issues codes and tokens. | `https://identity.example.com`. |
+| **Resource Server (RS)** | API accepting access tokens and enforcing data permissions. | Orders API, audience `api://orders`. |
 
-AS thường cung cấp những giao diện khác mục đích:
+An AS typically exposes interfaces with distinct purposes:
 
-| Giao diện | Ai gọi? | Kết quả |
+| Interface | Who calls it? | Outcome |
 | --- | --- | --- |
-| **Authorization endpoint** (ví dụ `/authorize`) | Browser/user-agent theo redirect từ client. | AS xác thực user khi cần, đánh giá authorization/consent rồi redirect về client với **code** hoặc lỗi. |
-| **Authentication UI/IdP** | User theo điều phối của AS hoặc OP. | Nhập credential/đăng nhập bằng passkey, MFA, SSO hoặc federation; cập nhật session xác thực. |
-| **Token endpoint** (ví dụ `/token`) | Client trao đổi authorization code theo giao thức. | AS kiểm tra code, PKCE, client binding và grant rồi phát hành token. |
-| **Resource endpoint** (ví dụ `/orders`) | Client với OAuth access token. | Trả tài nguyên nếu token và object-level authorization đều hợp lệ. |
+| **Authorization endpoint** (e.g. `/authorize`) | Browser/user-agent redirected from client. | AS authenticates user as needed, evaluates authorization/consent, then redirects back to client with **code** or error. |
+| **Authentication UI/IdP** | User orchestrated by the AS or OP. | Enters credentials/signs in via passkey, MFA, SSO, or federation; updates authentication session. |
+| **Token endpoint** (e.g. `/token`) | Client exchanging authorization code per protocol. | AS checks code, PKCE, client binding, and grant, then issues tokens. |
+| **Resource endpoint** (e.g. `/orders`) | Client presenting OAuth access token. | Returns resource if both token and object-level authorization are valid. |
 
-Các đường dẫn trên chỉ minh họa: URI thực tế do AS cung cấp qua cấu hình/discovery. Khi hỗ trợ **OpenID Connect (OIDC)**, AS đóng vai trò **OpenID Provider (OP)** và client có thể xác minh kết quả authentication qua **ID Token** theo profile OIDC.
+The paths above are illustrative: actual URIs are provided by the AS via configuration/discovery. When supporting **OpenID Connect (OIDC)**, the AS acts as an **OpenID Provider (OP)** and the client can verify authentication results via an **ID Token** per the OIDC profile.
 
-### “Xác thực tại authorization endpoint” có bắt buộc gửi password tới `GET /authorize` không?
+### Does "authentication at the authorization endpoint" mean sending the password to `GET /authorize`?
 
-**Không.** Authorization endpoint nhận yêu cầu ủy quyền, **không phải nơi OAuth client đính kèm password của user vào query string**. AS quyết định:
+**No.** The authorization endpoint receives an authorization request, **not an OAuth client appending the user's password to a query string**. The AS decides:
 
-- Đã có browser session đủ hợp lệ? Có thể dùng SSO session.
-- Chưa có session? Hiển thị login page do AS/IdP kiểm soát.
-- Cần authentication mạnh hơn? Hướng tới MFA/passkey/step-up.
-- Dùng federation? Chuyển đến IdP được tin cậy rồi kiểm chứng assertion/response.
+- Is there already a sufficiently valid browser session? It can reuse the SSO session.
+- No session? Display a login page controlled by the AS/IdP.
+- Stronger authentication required? Direct to MFA/passkey/step-up.
+- Using federation? Redirect to a trusted IdP and verify the assertion/response.
 
-Form xác thực có thể nằm ở đường dẫn login **khác** với `/authorize`. Ranh giới tin cậy là **client không tự thu password**, không phải việc hai endpoint dùng chung path. Đây là lý do Authorization Code khác với **Resource Owner Password Credentials (ROPC)**, luồng cũ yêu cầu client nhận username/password và bị RFC 9700 khuyến nghị **không sử dụng**.
+The authentication form may reside at a login path **separate** from `/authorize`. The trust boundary is that **the client never collects the password itself**, not whether two endpoints share a path. This is why Authorization Code differs from **Resource Owner Password Credentials (ROPC)**, a legacy flow requiring the client to collect username/password that RFC 9700 recommends **not using**.
 
-## 2. Luồng tổng thể: user xác thực với AS, client nhận code
+## 2. Overall flow: user authenticates with AS, client receives code
 
-Giả sử `sales-portal` muốn xem đơn hàng của user qua Orders API. AS hỗ trợ Authorization Code + PKCE và OIDC khi cần login.
+Suppose `sales-portal` wants to view a user's orders via the Orders API. The AS supports Authorization Code + PKCE and OIDC when login is needed.
 
 ```mermaid
 sequenceDiagram
@@ -62,89 +62,89 @@ sequenceDiagram
     participant B as Browser
     participant AS as Authorization Server / OP
     participant RS as Orders API
-    U->>C: Chọn Đăng nhập / Xem đơn
-    C->>C: Tạo state, code_verifier và challenge S256
-    C-->>B: Redirect đến authorization endpoint
+    U->>C: Select Sign in / View orders
+    C->>C: Generate state, code_verifier, and S256 challenge
+    C-->>B: Redirect to authorization endpoint
     B->>AS: GET /authorize?response_type=code...
-    alt Không có AS session phù hợp
-        AS-->>B: Login UI hoặc redirect tới IdP tin cậy
-        U->>AS: Xác thực tại AS/IdP
-        AS->>AS: MFA/passkey/risk policy nếu yêu cầu
-    else AS session còn đủ hiệu lực/assurance
-        AS->>AS: Tái sử dụng phiên SSO
+    alt No suitable AS session
+        AS-->>B: Login UI or redirect to trusted IdP
+        U->>AS: Authenticate at AS/IdP
+        AS->>AS: MFA/passkey/risk policy if required
+    else AS session still valid with sufficient assurance
+        AS->>AS: Reuse SSO session
     end
-    AS->>AS: Kiểm tra client, scope, resource, consent
-    AS-->>B: Redirect callback với code + state
+    AS->>AS: Check client, scope, resource, consent
+    AS-->>B: Redirect callback with code + state
     B->>C: Callback code + state
-    C->>C: So khớp state và giao dịch ban đầu
-    C->>AS: POST /token: code + verifier + client auth nếu cần
-    AS->>AS: Code một-lần-dùng, redirect/client/PKCE
-    AS-->>C: Access token; ID Token/RT nếu đủ điều kiện
-    C->>RS: Authorization: Bearer AT qua HTTPS
-    RS->>RS: Xác minh token, audience, scope, object policy
-    RS-->>C: Dữ liệu được phép
+    C->>C: Match state and original transaction
+    C->>AS: POST /token: code + verifier + client auth if needed
+    AS->>AS: Single-use code, redirect/client/PKCE checks
+    AS-->>C: Access token; ID Token/RT if eligible
+    C->>RS: Authorization: Bearer AT over HTTPS
+    RS->>RS: Verify token, audience, scope, object policy
+    RS-->>C: Permitted data
 ```
 
-**Sáu mốc quyết định:**
+**Six decision milestones:**
 
-1. **Authorization request:** client khởi động giao dịch xin quyền, chưa có token API.
-2. **User authentication:** AS/IdP xác thực hoặc sử dụng session có sẵn phù hợp. User **không nhất thiết nhìn thấy trang login ở mỗi lần authorization**.
-3. **Authorization decision/consent:** AS đánh giá client, resource, scope, user và policy. Xác thực user thành công **không đồng nghĩa cấp mọi quyền**.
-4. **Authorization response:** AS chuyển **code** về redirect URI tin cậy, không gửi password cho client.
-5. **Code exchange:** client chứng minh mình thuộc giao dịch bằng PKCE, client authentication nếu yêu cầu; AS cấp token sau khi kiểm tra.
-6. **Resource access:** Resource Server kiểm chứng access token và quyền đối tượng; việc user đã login ở AS **chưa đủ** để API cho truy cập.
+1. **Authorization request:** client starts a permission transaction, without an API token yet.
+2. **User authentication:** AS/IdP authenticates or reuses a suitable existing session. The user **does not necessarily see a login screen on every authorization**.
+3. **Authorization decision/consent:** AS evaluates client, resource, scope, user, and policy. Successful user authentication **does not mean granting every permission**.
+4. **Authorization response:** AS returns a **code** to the trusted redirect URI without sending any password to the client.
+5. **Code exchange:** client proves it owns the transaction using PKCE and client authentication if required; AS issues tokens after validation.
+6. **Resource access:** Resource Server verifies the access token and object permissions; the user having logged in at the AS **is not enough** for the API to grant access.
 
-### Hai con đường xác thực ở AS
+### Two authentication paths at the AS
 
 ```text
 Client -> AS authorization endpoint
                   |
-                  +-- Session hợp lệ và đủ assurance
-                  |        -> tiếp tục ủy quyền
+                  +-- Valid session with sufficient assurance
+                  |        -> continue authorization
                   |
-                  +-- Chưa có session / session quá cũ / chưa đủ assurance
+                  +-- No session / session too old / insufficient assurance
                            |
-                           +-- Password + MFA tại AS/IdP
+                           +-- Password + MFA at AS/IdP
                            +-- Passkey / WebAuthn
                            +-- SSO / IdP federation
-                           +-- Step-up theo chính sách rủi ro
+                           +-- Step-up per risk policy
 
-AS đánh giá consent, scope, resource -> phát hành code hoặc lỗi.
+AS evaluates consent, scope, resource -> issues code or error.
 ```
 
-Authorization Code **không bắt buộc người dùng phải có password**. AS/OP có thể sử dụng passkeys, MFA hoặc federation mà OAuth client không cần hiểu cách kiểm chứng credential.
+Authorization Code **does not require the user to even have a password**. The AS/OP can use passkeys, MFA, or federation without the OAuth client needing to understand credential verification.
 
-## 3. Authorization request gồm những gì?
+## 3. What does an authorization request contain?
 
-Ví dụ Authorization Code + PKCE với **OIDC** (các giá trị trong dấu ngoặc nhọn là placeholder):
+Example Authorization Code + PKCE with **OIDC** (values in angle brackets are placeholders):
 
 ```http
 GET /authorize?response_type=code&client_id=sales-portal&redirect_uri=https%3A%2F%2Fportal.example.com%2Fcallback&scope=openid%20orders%3Aread&state=<unguessable-state>&code_challenge=<s256-challenge>&code_challenge_method=S256&nonce=<unguessable-nonce> HTTP/1.1
 Host: identity.example.com
 ```
 
-Request **không chứa** `username`, `password`, `refresh_token` hoặc `access_token`. Dùng SDK OAuth/OIDC đã được kiểm chứng để dựng request, quản lý phiên và xác minh callback thay vì tự ghép URL không kiểm soát.
+The request **does not contain** `username`, `password`, `refresh_token`, or `access_token`. Use a vetted OAuth/OIDC SDK to construct requests, manage state, and verify callbacks instead of concatenating URLs unchecked.
 
-| Tham số | Mục đích | Bảo mật cần lưu ý |
+| Parameter | Purpose | Security notes |
 | --- | --- | --- |
-| `response_type=code` | Chọn Authorization Code flow. | Không trả access token qua browser front-channel như implicit flow cũ. |
-| `client_id` | Định danh client registration. | **Không phải** secret hoặc bằng chứng client đã xác thực. |
-| `redirect_uri` | URI nhận authorization response. | So khớp chặt với giá trị đã đăng ký; không open redirect. |
-| `scope` | Quyền client yêu cầu; `openid` là yêu cầu OIDC. | Scope yêu cầu không tự bằng scope được cấp. |
-| `state` | Liên kết response với giao dịch được client khởi tạo. | Tạo khó đoán, kiểm tra đúng request, chống reuse/login CSRF. |
-| `code_challenge` | Giá trị dẫn xuất từ `code_verifier` (PKCE). | Gửi challenge ở authorization request; không đưa verifier lên front-channel. |
-| `code_challenge_method=S256` | Phương pháp PKCE. | Ưu tiên `S256`; không hạ cấp/bỏ PKCE khi lỗi. |
-| `nonce` (OIDC) | Liên kết ID Token với authentication request. | Client đối chiếu giá trị khi ID Token có yêu cầu `nonce` theo profile. |
-| `resource` (RFC 8707) | Resource Server đích client muốn xin token khi AS hỗ trợ. | AS phải kiểm tra client/permission; không cấp audience theo request tùy ý. |
-| `prompt` / `max_age` (OIDC) | Tương tác/độ mới authentication mong muốn. | Không tự chứng minh MFA; cần xác minh kết quả và claims. |
-| `login_hint` (OIDC) | Gợi ý username/account cho OP. | Không phải chứng cứ user đã được xác thực. |
-| `acr_values` (OIDC) | Authentication context client mong muốn. | Cần hiểu/kiểm tra assurance OP thực sự đạt. |
+| `response_type=code` | Selects the Authorization Code flow. | Does not return access token over browser front-channel like legacy implicit flow. |
+| `client_id` | Identifies client registration. | **Not** a secret or proof of client authentication. |
+| `redirect_uri` | URI receiving the authorization response. | Strictly matched against registered value; no open redirects. |
+| `scope` | Permissions requested by client; `openid` requests OIDC. | Requested scope does not automatically equal granted scope. |
+| `state` | Binds response to the client-initiated transaction. | Unpredictable, matched to exact request, prevents reuse/login CSRF. |
+| `code_challenge` | Value derived from `code_verifier` (PKCE). | Sent in authorization request; never put verifier on front-channel. |
+| `code_challenge_method=S256` | PKCE method. | Prefer `S256`; do not downgrade/drop PKCE on errors. |
+| `nonce` (OIDC) | Binds ID Token to authentication request. | Client matches value when ID Token requires `nonce` per profile. |
+| `resource` (RFC 8707) | Target Resource Server for requested token when AS supports it. | AS must check client/permission; never issue audience from arbitrary requests. |
+| `prompt` / `max_age` (OIDC) | Desired interaction/authentication freshness. | Does not itself prove MFA; results and claims must be verified. |
+| `login_hint` (OIDC) | Hints username/account to OP. | Not proof that the user is authenticated. |
+| `acr_values` (OIDC) | Desired authentication context. | Must understand/verify actual assurance achieved by OP. |
 
-**Không truyền bearer token hoặc password qua query.** `state`, `nonce` và code challenge không phải access token nhưng vẫn gắn với giao dịch bảo mật; tránh đưa các giá trị không cần thiết/nhạy cảm vào analytics, logs và URL tự động chia sẻ.
+**Never pass bearer tokens or passwords in query strings.** `state`, `nonce`, and code challenges are not access tokens yet still belong to security transactions; avoid exposing unnecessary/sensitive values in analytics, logs, and auto-shared URLs.
 
-### Audience của access token được quyết định sau authorization
+### Access token audience is decided after authorization
 
-Giả sử Orders API yêu cầu `aud=api://orders`. Với RFC 8707, client có thể đề xuất:
+Suppose the Orders API requires `aud=api://orders`. Under RFC 8707, the client may suggest:
 
 ```text
 client_id=sales-portal
@@ -152,100 +152,100 @@ scope=openid orders:read
 resource=https://api.example.com/orders
 ```
 
-AS sẽ xác định audience/scope cuối cùng dựa trên registration, authorization grant và policy. Không có quy tắc rằng `aud` trong token **bắt buộc bằng nguyên văn** tham số `resource` nếu AS/RS dùng identifier khác như `api://orders`. User login thành công không tự tạo quyền `orders:admin` hoặc quyền gọi Billing API.
+The AS determines the final audience/scope based on registration, authorization grant, and policy. There is no rule that `aud` inside the token **must verbatim equal** the `resource` parameter if the AS/RS uses another identifier such as `api://orders`. Successful user login does not create `orders:admin` rights or permission to call the Billing API.
 
-## 4. AS thực hiện user authentication như thế nào?
+## 4. How does the AS perform user authentication?
 
-Authorization endpoint thường **điều phối** authentication:
+The authorization endpoint typically **orchestrates** authentication:
 
-1. **Kiểm tra authorization request:** client registration, redirect URI, PKCE, scope/resource, response type.
-2. **Kiểm tra AS browser session:** session nào đang active, tài khoản nào, tuổi xác thực, trạng thái revoke, mức assurance?
-3. **Chọn biện pháp xác thực:** dùng SSO, login mới, reauthentication, MFA, passkey hoặc IdP federation.
-4. **Xác minh danh tính:** chống password spraying/brute force, xử lý các bước challenge và risk policy của AS.
-5. **Kiểm tra ủy quyền:** consent nếu cần, quyền của user, resource/scope client được phép nhận.
-6. **Cấp code một-lần-dùng hoặc lỗi:** chỉ sau khi điều kiện authentication và authorization thỏa.
+1. **Validate the authorization request:** client registration, redirect URI, PKCE, scope/resource, response type.
+2. **Inspect the AS browser session:** which session is active, which account, authentication age, revocation status, assurance level?
+3. **Select authentication action:** reuse SSO, fresh login, reauthentication, MFA, passkey, or IdP federation.
+4. **Verify identity:** defend against password spraying/brute force, enforce challenge steps and AS risk policies.
+5. **Check authorization:** consent if needed, user entitlements, and resource/scope the client is permitted to receive.
+6. **Issue a single-use code or error:** only after both authentication and authorization conditions pass.
 
-### 4.1. SSO session không đồng nghĩa vừa nhập password
+### 4.1. An SSO session does not mean a password was just entered
 
 ```text
-09:00  User đăng nhập tại AS, hoàn thành MFA theo policy
-09:10  Client A xin authorization code -> dùng session hiện tại
-09:20  Client B xin authorization code -> có thể dùng SSO session
-10:00  Client yêu cầu login đủ mới cho thao tác nhạy cảm
-       -> AS có thể yêu cầu xác thực lại
+09:00  User logs in at AS, completes MFA per policy
+09:10  Client A requests authorization code -> reuses current session
+09:20  Client B requests authorization code -> may reuse SSO session
+10:00  Client requires sufficiently fresh login for sensitive action
+       -> AS may require re-authentication
 ```
 
-Đây là mốc minh họa. Session có thể hết hạn do inactivity/absolute TTL, bị revoke, không đủ assurance hoặc bị ảnh hưởng bởi chính sách tổ chức. **Nhận code lúc 09:20 không chứng minh user vừa được xác thực lúc 09:20**.
+These are illustrative timestamps. A session may expire due to inactivity/absolute TTL, be revoked, lack sufficient assurance, or be affected by organizational policy. **Receiving a code at 09:20 does not prove the user authenticated at 09:20.**
 
-### 4.2. Cookie phiên AS
+### 4.2. AS session cookie
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: __Host-as-session=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Các thuộc tính:
+Attributes:
 
-- `Secure` chỉ gửi cookie qua kênh bảo mật theo quy tắc trình duyệt.
-- `HttpOnly` hạn chế JavaScript đọc trực tiếp cookie, **không ngăn XSS gửi request bằng phiên**.
-- `SameSite` giảm một số CSRF nhưng không thay CSRF protection; cấu hình cần xét redirect/federation.
-- Tiền tố `__Host-` yêu cầu `Secure`, `Path=/` và không dùng `Domain` ở browser hỗ trợ.
-- Session **server-side** vẫn phải có expiry, inactivity/revocation policy và quản lý fixation/hijacking.
+- `Secure` transmits the cookie only over a secure channel per browser rules.
+- `HttpOnly` prevents JavaScript from directly reading the cookie, **but does not prevent XSS from issuing requests within the session**.
+- `SameSite` reduces certain CSRF vectors without replacing CSRF protection; configuration must account for redirects/federation.
+- The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute in supporting browsers.
+- The **server-side** session must still enforce expiry, inactivity/revocation policies, and fixation/hijacking protections.
 
-**AS cookie và BFF/client session cookie là hai phiên khác nhau.** Có session OP hợp lệ chưa làm client tự đăng nhập: client phải nhận callback, xác minh giao dịch và các token liên quan trước khi tạo session ứng dụng.
+**The AS cookie and BFF/client session cookie are two distinct sessions.** Having a valid OP session does not automatically sign the user into the client: the client must receive the callback, verify the transaction and relevant tokens before creating an application session.
 
-### 4.3. MFA, passkey và step-up
+### 4.3. MFA, passkeys, and step-up
 
-AS/OP có thể chọn phương thức xác thực phù hợp với rủi ro:
+The AS/OP may select an authentication method suited to risk:
 
-- **Authorization Code không tự bắt buộc MFA**; lựa chọn authentication phụ thuộc policy AS/OP.
-- `prompt=login` trong OIDC yêu cầu OP thực hiện reauthentication theo profile, không có nghĩa tự chứng minh passkey/MFA.
-- `max_age` yêu cầu độ mới xác thực; OIDC client kiểm tra `auth_time` từ **ID Token đã verify** khi dùng tham số này.
-- `acr_values` thể hiện authentication contexts mong muốn; client phải biết OP hỗ trợ gì và kiểm chứng kết quả theo hợp đồng.
-- `amr` có thể phản ánh phương thức xác thực; không dùng giá trị chưa verify để ra quyết định.
-- Resource Server cần một nguồn bằng chứng assurance **được tin cậy** nếu API thực thi step-up policy, bên cạnh scope/audience.
+- **Authorization Code does not automatically mandate MFA**; authentication choices depend on AS/OP policy.
+- `prompt=login` in OIDC asks the OP to perform reauthentication per profile, which does not automatically prove passkey/MFA.
+- `max_age` requires authentication freshness; an OIDC client checks `auth_time` from a **verified ID Token** when using this parameter.
+- `acr_values` expresses desired authentication contexts; the client must know what the OP supports and verify the outcome per contract.
+- `amr` may reflect authentication methods used if supplied by the OP; never rely on unverified values for decisions.
+- The Resource Server needs a **trusted source of assurance evidence** if the API enforces step-up policy, alongside scope and audience.
 
-Không nên quyết định “cho phép phê duyệt thanh toán vì vừa có access token mới”: token có thể được cấp qua **SSO session cũ**. Yêu cầu độ mới/assurance cần policy rõ và bằng chứng phù hợp.
+Do not decide "allow payment approval because a fresh access token was just issued": the token could have been issued over an **old SSO session**. Freshness/assurance requirements need explicit policies and proper evidence.
 
-## 5. Authentication khác authorization và consent
+## 5. Authentication differs from authorization and consent
 
-Một user được AS xác thực thành công **không đồng nghĩa client được cấp tất cả scope hoặc mọi API**.
+A user successfully authenticating at the AS **does not mean the client is granted every scope or every API**.
 
-| Bước | Câu hỏi | Nguồn quyết định |
+| Step | Question | Source of decision |
 | --- | --- | --- |
-| **User authentication** | User là ai, có session/xác thực đủ mạnh và đủ mới? | AS session, IdP, MFA/passkey, auth policy. |
-| **Client registration/authentication** | Client nào yêu cầu, có được đăng ký và xác thực nếu cần? | Client ID, registration, credential của confidential client. |
-| **Authorization request validation** | Redirect, PKCE, scope/resource và response type hợp lệ? | AS protocol/policy. |
-| **Consent/authorization grant** | Client có được cấp quyền đối với tài nguyên của subject? | Consent khi áp dụng, policy tổ chức và quyền RO. |
-| **Token issuance** | Phát hành AT/RT/ID Token nào, audience/scope/TTL ra sao? | Grant, issuer, resource, client/user bindings. |
-| **Resource Server authorization** | User/client có quyền trên bản ghi/tenant/hành động cụ thể? | API scope và object-level policy. |
+| **User authentication** | Who is the user, and is their session/auth strong and fresh enough? | AS session, IdP, MFA/passkey, auth policy. |
+| **Client registration/authentication** | Which client is requesting, is it registered and authenticated if required? | Client ID, registration, confidential client credentials. |
+| **Authorization request validation** | Are redirect, PKCE, scope/resource, and response type valid? | AS protocol/policy. |
+| **Consent/authorization grant** | Is the client granted permission to the subject's resources? | Consent when applicable, org policy, and RO rights. |
+| **Token issuance** | Which AT/RT/ID Token to issue, and with what audience/scope/TTL? | Grant, issuer, resource, client/user bindings. |
+| **Resource Server authorization** | Does the user/client have permission on the specific record/tenant/action? | API scope and object-level policy. |
 
-Ví dụ:
+Example:
 
 ```text
-User xác thực tại AS: PASS
+User authenticates at AS: PASS
 Client: sales-portal
-Scope yêu cầu: orders:read orders:admin
-Scope AS cho phép: orders:read
+Requested scope: orders:read orders:admin
+AS allowed scope: orders:read
 Access token audience: api://orders
 ```
 
-AS có thể cấp scope đọc hoặc từ chối tùy policy; client không tự thêm `orders:admin` vào JWT và RS không cho phép admin chỉ vì user đã login.
+The AS may grant only the read scope or deny per policy; the client cannot inject `orders:admin` into a JWT and the RS does not grant admin rights merely because the user logged in.
 
-### Consent có phải luôn xuất hiện?
+### Does consent always appear?
 
-Không. AS có thể yêu cầu consent tương tác, dùng consent đã tồn tại, hoặc quyết định theo policy của tổ chức và loại client. **Consent khác authentication**: user có thể login nhưng từ chối cấp quyền. Khi authorization thất bại, AS không nên phát hành code dùng được; có thể redirect về client cùng lỗi như `access_denied` nếu redirect URI tin cậy.
+No. The AS may prompt interactive consent, reuse prior consent, or decide based on organizational policy and client type. **Consent differs from authentication**: a user may sign in yet decline to grant permissions. When authorization fails, the AS must not issue a usable code; it may redirect back to the client with an error such as `access_denied` if the redirect URI is trusted.
 
-### Nhiều tài khoản trong một browser
+### Multiple accounts in one browser
 
-AS có thể có session của user A, trong khi client kỳ vọng user B. Nếu client chọn tài khoản dựa trên `login_hint` hoặc email chưa verify, có thể xảy ra **account confusion/login CSRF**. Khi dùng OIDC, client cần verify ID Token, đối chiếu subject với session/identity policy; `prompt=select_account` có thể hỗ trợ UI chọn user nếu OP hỗ trợ nhưng **không phải bằng chứng account đúng**.
+The AS may hold a session for user A while the client expects user B. If the client selects accounts based on an unverified `login_hint` or email, **account confusion/login CSRF** can occur. When using OIDC, the client must verify the ID Token and compare the subject against session/identity policies; `prompt=select_account` can assist account-selection UI if supported by the OP, yet **is not proof of the right account**.
 
-## 6. OAuth 2.0 khác OpenID Connect ở điểm nào?
+## 6. How does OAuth 2.0 differ from OpenID Connect?
 
-**OAuth 2.0** chủ yếu chuẩn hóa ủy quyền truy cập tài nguyên, không định nghĩa đầy đủ cơ chế xác minh user login ở OAuth client chỉ bằng access token. **OIDC** bổ sung lớp identity trên OAuth để client/Relying Party xác minh việc xác thực.
+**OAuth 2.0** primarily standardizes resource access delegation and does not fully define how an OAuth client verifies user login using only an access token. **OIDC** adds an identity layer on top of OAuth so a client/Relying Party can verify authentication.
 
-Ví dụ token response trong Authorization Code + OIDC:
+Illustrative token response in Authorization Code + OIDC:
 
 ```json
 {
@@ -258,7 +258,7 @@ Ví dụ token response trong Authorization Code + OIDC:
 }
 ```
 
-Payload ID Token **minh họa**, chỉ được tin sau khi verify:
+**Illustrative** ID Token payload, trusted only after verification:
 
 ```json
 {
@@ -274,64 +274,64 @@ Payload ID Token **minh họa**, chỉ được tin sau khi verify:
 }
 ```
 
-Claims `acr`/`amr` là giá trị ví dụ do OP/profile định nghĩa, không phải một mức bảo đảm chung cho mọi hệ thống.
+Claims `acr`/`amr` are example values defined by an OP/profile, not a universal assurance level across all systems.
 
-| Credential | Bên nhận và mục đích | Cần kiểm tra |
+| Credential | Recipient and purpose | What to verify |
 | --- | --- | --- |
-| **ID Token** | **OIDC client** xác minh authentication của user. | Chữ ký, issuer, audience = client, `exp`/`iat`, `nonce` khi yêu cầu, `auth_time`/assurance theo profile. |
-| **Access token** | **Resource Server** truy cập API. | Chữ ký JWT hoặc introspection opaque, `iss`, `aud` API, `exp`, token type, scope và object policy. |
-| **Refresh token** | AS token endpoint xin token mới. | Client/grant binding, TTL, rotation/reuse detection, revocation, sender proof nếu dùng. |
-| **Authorization code** | OAuth client đổi token với AS. | Một-lần-dùng, TTL ngắn, redirect/client binding và PKCE. |
+| **ID Token** | **OIDC client** verifying user authentication. | Signature, issuer, audience = client, `exp`/`iat`, `nonce` when requested, `auth_time`/assurance per profile. |
+| **Access token** | **Resource Server** accessing APIs. | JWT signature or opaque introspection, `iss`, API `aud`, `exp`, token type, scope, and object policy. |
+| **Refresh token** | AS token endpoint requesting new tokens. | Client/grant binding, TTL, rotation/reuse detection, revocation, sender proof if used. |
+| **Authorization code** | OAuth client exchanging for tokens at AS. | Single-use, short TTL, redirect/client binding, and PKCE. |
 
-**Không dùng ID Token gọi Orders API.** ID Token `aud=sales-portal` không phải access token `aud=api://orders` dù được cùng OP ký. Refresh token/authorization code cũng không phải access token.
+**Never use an ID Token to call the Orders API.** An ID Token with `aud=sales-portal` is not an access token with `aud=api://orders` even if signed by the same OP. Refresh tokens and authorization codes are also not access tokens.
 
-### OIDC `auth_time`, `acr` và `amr`
+### OIDC `auth_time`, `acr`, and `amr`
 
-- `auth_time` là thời điểm OP xác thực user (NumericDate), **khác `iat` của access token**. Khi dùng `max_age`, client cần kiểm tra `auth_time` theo OIDC profile.
-- `acr` là authentication context class do OP định nghĩa; phải thống nhất ý nghĩa với tổ chức trước khi áp step-up authorization.
-- `amr` liệt kê phương thức được sử dụng nếu OP cung cấp. Không suy mọi OP có cùng giá trị/mức bảo đảm.
-- `nonce` giúp liên kết ID Token với authentication request, cần đối chiếu khi client gửi yêu cầu theo profile.
+- `auth_time` is the time the OP authenticated the user (NumericDate), **distinct from the access token's `iat`**. When using `max_age`, the client must check `auth_time` per OIDC profile.
+- `acr` is an OP-defined authentication context class; its meaning must be agreed upon within the organization before enforcing step-up authorization.
+- `amr` lists authentication methods used if provided by the OP. Never assume all OPs share identical values or assurance guarantees.
+- `nonce` helps bind the ID Token to the authentication request and must be verified when sent by the client per profile.
 
-Một API yêu cầu “MFA gần đây” không thể chỉ kiểm tra `scope=payments:approve` rồi kết luận đủ assurance; cần policy rõ và chứng cứ identity đáng tin đến điểm ra quyết định.
+An API requiring "recent MFA" cannot simply inspect `scope=payments:approve` and conclude assurance is sufficient; it needs explicit policy and trusted identity evidence reaching the decision point.
 
-## 7. Bảo vệ authorization response: `state`, PKCE và issuer
+## 7. Protecting the authorization response: `state`, PKCE, and issuer
 
-Authorization response đi qua browser trở về client. Cần chống **code injection**, **login CSRF**, **AS mix-up** và redirect không đáng tin.
+The authorization response travels back to the client via the browser. You must defend against **code injection**, **login CSRF**, **AS mix-up**, and untrusted redirects.
 
-### 7.1. `state` ràng buộc callback với request ban đầu
+### 7.1. `state` binds the callback to the original request
 
-Client tạo `state` khó đoán riêng cho từng giao dịch và liên kết nó với **browser session/transaction**. Khi callback tới, cần:
+The client generates a unique unpredictable `state` per transaction and binds it to the **browser session/transaction**. When the callback arrives, it must:
 
-1. Kiểm tra có giao dịch authorization hợp lệ đang chờ.
-2. Đối chiếu `state` từ response với `state` đã lưu cho chính giao dịch ấy.
-3. Từ chối thiếu/sai/reused `state`; không tạo session từ một code “trông hợp lệ” nhưng không có request gốc.
-4. Đánh dấu giao dịch consumed khi xử lý xong.
+1. Verify that a valid pending authorization transaction exists.
+2. Compare `state` from the response against the `state` stored for that exact transaction.
+3. Reject missing/wrong/reused `state`; never create a session from a "valid-looking" code lacking an originating request.
+4. Mark the transaction consumed once processed.
 
-Không nhét access token, refresh token, password hoặc session secret vào `state`. Nếu cần mang return URL, lưu server-side hoặc kiểm tra allowlist/format để không biến callback thành open redirect.
+Do not place access tokens, refresh tokens, passwords, or session secrets in `state`. If a return URL is needed, store it server-side or check an allowlist/format so the callback does not become an open redirect.
 
-### 7.2. PKCE bảo vệ code exchange
+### 7.2. PKCE protects the code exchange
 
 ```text
-code_verifier  = chuỗi ngẫu nhiên độ entropy cao theo RFC 7636
+code_verifier  = high-entropy random string per RFC 7636
 code_challenge = BASE64URL-ENCODE(SHA256(ASCII(code_verifier)))
 method         = S256
 
-Authorization request: gửi code_challenge, KHÔNG gửi code_verifier.
-Token request:         gửi code_verifier, AS tự tính challenge và so khớp.
+Authorization request: send code_challenge, DO NOT send code_verifier.
+Token request:         send code_verifier, AS recomputes challenge and compares.
 ```
 
-Nếu attacker chỉ đánh cắp authorization code nhưng không có verifier, họ **không nên đổi được code thành token**. PKCE không thay `state`/issuer/redirect validation và không bảo vệ bearer token **sau issuance** khỏi XSS.
+If an attacker steals only the authorization code without the verifier, they **should not be able to exchange the code for tokens**. PKCE does not replace `state`/issuer/redirect validation and does not protect bearer tokens **after issuance** from XSS.
 
-### 7.3. Chống code injection và login CSRF
+### 7.3. Preventing code injection and login CSRF
 
-- `state` phải ràng buộc với browser transaction, không phải một hằng số toàn app.
-- AS và client đều thực thi PKCE và binding client/redirect URI.
-- AS kiểm tra redirect URI đã đăng ký, không cho wildcard/open redirect tùy ý.
-- Client hoàn thành callback validation/code exchange và **ID Token verification nếu login OIDC** trước khi tạo session.
-- Nếu client dùng nhiều AS/OP, ràng buộc **expected issuer** với giao dịch; RFC 9207 hoặc biện pháp mix-up protection theo profile có thể giúp kiểm chứng issuer trong authorization response.
-- Không tin `iss` hoặc URL endpoint tự khai chưa được xác minh làm nguồn lựa chọn JWKS/token endpoint bất kỳ.
+- `state` must bind to a browser transaction, not an app-wide constant.
+- Both AS and client enforce PKCE and client/redirect URI binding.
+- AS validates registered redirect URIs and forbids arbitrary wildcards/open redirects.
+- Client completes callback validation/code exchange and **ID Token verification if OIDC login** before creating a session.
+- If the client uses multiple AS/OPs, bind the **expected issuer** to the transaction; RFC 9207 or profile-appropriate mix-up protections help verify the issuer in the authorization response.
+- Never trust an unverified self-declared `iss` or endpoint URL to pick an arbitrary JWKS/token endpoint.
 
-### 7.4. Authorization code trong query không phải access token trong query
+### 7.4. Authorization code in query is not an access token in query
 
 ```http
 HTTP/1.1 302 Found
@@ -339,11 +339,11 @@ Location: https://portal.example.com/callback?code=<one-time-code>&state=<origin
 Cache-Control: no-store
 ```
 
-`code` được giao thức thiết kế như một credential **ngắn hạn, dùng một lần để đổi token tại AS**. Nó vẫn nhạy cảm: không log code, không copy callback query sang redirect ngoài, dùng referrer policy và URL redaction phù hợp. Access/refresh token không được đặt vào URL query để gọi API, và fragment cũng không phải giải pháp an toàn trước XSS.
+`code` is designed by the protocol as a **short-lived, single-use credential for exchanging tokens at the AS**. It remains sensitive: do not log codes, do not copy callback queries into external redirects, and apply proper referrer policies and URL redaction. Access/refresh tokens must never be put in URL query parameters to call APIs, and fragments are not a safe solution against XSS either.
 
-## 8. Token endpoint: kiểm chứng giao dịch trước khi cấp token
+## 8. Token endpoint: verifying the transaction before issuing tokens
 
-Khi nhận authorization code, client cần **đổi token theo giao thức**, không dùng code trực tiếp tại API. Ví dụ confidential BFF `portal-bff`:
+Upon receiving the authorization code, the client must **exchange it for tokens per protocol**, rather than sending the code directly to an API. Example for confidential BFF `portal-bff`:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -354,68 +354,68 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=<one-time-code>&redirect_uri=https%3A%2F%2Fportal.example.com%2Fcallback&code_verifier=<original-code-verifier>
 ```
 
-Đây là request minh họa. **Public client** không dùng `client_secret` nhúng sẵn vào SPA/native app; nó gửi `client_id`, `code_verifier` và các tham số theo profile/registration. **Client authentication** ở token endpoint chứng minh danh tính confidential client, **không phải user authentication**.
+This is an illustrative request. A **public client** does not embed a `client_secret` in an SPA/native app; it sends `client_id`, `code_verifier`, and parameters per profile/registration. **Client authentication** at the token endpoint proves the confidential client's identity, **not user authentication**.
 
-### 8.1. Checklist phía AS trước khi phát hành token
+### 8.1. AS-side checklist before issuing tokens
 
-1. **Code tồn tại, còn hạn và chưa được dùng**; token endpoint phải ngăn hai request song song cùng dùng code thành công.
-2. **Code thuộc đúng client** và redirect URI đã gắn với authorization request.
-3. **PKCE chính xác:** `code_verifier` phải tạo ra challenge trùng với `code_challenge` đã lưu; không bỏ PKCE khi client gửi thiếu.
-4. **Client authentication** hợp lệ khi registration yêu cầu; không coi `client_id` tự khai là shared secret.
-5. **Grant/consent vẫn hợp lệ**; scope và resource đã được phê duyệt, không cho client tự thêm quyền qua token request.
-6. **Token được tạo đúng purpose:** JWT hoặc opaque access token gắn issuer/audience/scope/expiry, ID Token nếu dùng OIDC, refresh token nếu grant/policy cho phép.
-7. **Dùng code một lần có tính nguyên tử**, ghi issuance metadata/audit phù hợp nhưng không lưu raw credential trong log.
-8. **Response an toàn:** dùng HTTPS, `Cache-Control: no-store`, không trả token sang URL hoặc log body.
+1. **Code exists, is unexpired, and unused**; the token endpoint must prevent two parallel requests from both redeeming the code successfully.
+2. **Code belongs to the right client** and the redirect URI attached to the authorization request.
+3. **PKCE matches:** `code_verifier` produces a challenge matching the stored `code_challenge`; never skip PKCE if a client omits it.
+4. **Valid client authentication** when required by registration; never treat a self-declared `client_id` as a shared secret.
+5. **Grant/consent still valid**; scopes and resources were approved, never letting the client add permissions in the token request.
+6. **Tokens created for their exact purpose:** JWT or opaque access token carrying issuer/audience/scope/expiry, ID Token if using OIDC, refresh token if grant/policy permits.
+7. **Atomically consume the code once**, recording appropriate issuance metadata/audit without logging raw credentials.
+8. **Secure response:** use HTTPS, `Cache-Control: no-store`, never return tokens in URLs or log response bodies.
 
 ```mermaid
 flowchart TD
-    A["POST /token<br/>code + verifier"] --> B{"Code còn hạn,<br/>chưa dùng?"}
-    B -- Không --> X["Từ chối invalid_grant"]
-    B -- Có --> C{"Đúng client,<br/>redirect và PKCE?"}
-    C -- Không --> X
-    C -- Có --> D{"Client auth nếu cần,<br/>grant/policy còn hợp lệ?"}
-    D -- Không --> Y["OAuth error phù hợp"]
-    D -- Có --> E["Consume code nguyên tử<br/>và phát hành token"]
-    E --> F["AT đúng audience/scope;<br/>ID Token/RT nếu đủ điều kiện"]
+    A["POST /token<br/>code + verifier"] --> B{"Code unexpired,<br/>unused?"}
+    B -- No --> X["Reject invalid_grant"]
+    B -- Yes --> C{"Right client,<br/>redirect, and PKCE?"}
+    C -- No --> X
+    C -- Yes --> D{"Client auth if needed,<br/>grant/policy still valid?"}
+    D -- No --> Y["Appropriate OAuth error"]
+    D -- Yes --> E["Atomically consume code<br/>and issue tokens"]
+    E --> F["AT with matching audience/scope;<br/>ID Token/RT if eligible"]
 ```
 
-**Đăng nhập thành công tại AS không bảo đảm token request sẽ thành công.** Nếu authorization code hết hạn, bị dùng lại, sai redirect URI, sai PKCE hoặc client authentication thất bại, AS vẫn phải từ chối.
+**Successful login at the AS does not guarantee the token request will succeed.** If the authorization code expired, was reused, had a mismatched redirect URI, failed PKCE, or failed client authentication, the AS must still reject it.
 
-### 8.2. Lỗi tại token endpoint
+### 8.2. Errors at the token endpoint
 
-| Tình huống | OAuth error thường gặp | Điều cần hiểu |
+| Scenario | Common OAuth error | Key insight |
 | --- | --- | --- |
-| Code sai, hết hạn, đã sử dụng, client/redirect binding sai. | `invalid_grant` | Không có authorization grant hợp lệ để đổi. |
-| Confidential client xác thực thất bại. | `invalid_client` | Không xác lập được client theo phương thức đã đăng ký. |
-| Client không được phép dùng loại grant này. | `unauthorized_client` | Đúng loại grant nhưng không cho phép client cụ thể. |
-| Request thiếu/sai tham số. | `invalid_request` | Sai cấu trúc hoặc điều kiện request. |
-| AS không hỗ trợ loại grant. | `unsupported_grant_type` | Grant type không được AS hỗ trợ. |
+| Wrong, expired, or already-used code; wrong client/redirect binding. | `invalid_grant` | No valid authorization grant to exchange. |
+| Confidential client authentication failed. | `invalid_client` | Client identity not established per registered method. |
+| Client not permitted to use this grant type. | `unauthorized_client` | Valid grant type but disallowed for this specific client. |
+| Request missing/malformed parameters. | `invalid_request` | Structural or precondition error in request. |
+| AS does not support the grant type. | `unsupported_grant_type` | Grant type unsupported by AS. |
 
-Mã lỗi cụ thể tuân thủ RFC 6749, PKCE và profile triển khai; không tiết lộ authorization code, verifier, session secret hoặc thông tin nội bộ không cần thiết qua error message.
+Specific error codes follow RFC 6749, PKCE, and the deployment profile; never leak authorization codes, verifiers, session secrets, or unnecessary internal details in error messages.
 
-## 9. Public client, confidential client và BFF
+## 9. Public clients, confidential clients, and BFFs
 
-Việc **user xác thực tại AS** là nguyên tắc chung, nhưng **ai giữ code, token và client credential** phụ thuộc kiến trúc.
+**User authentication at the AS** is a shared principle, but **who holds codes, tokens, and client credentials** depends on architecture.
 
-| Kiến trúc | Client type điển hình | Điểm cần bảo vệ |
+| Architecture | Typical client type | Key protections |
 | --- | --- | --- |
-| **SPA browser-only** | Public client. | Authorization Code + PKCE, `state`, chống XSS, lưu token an toàn tương đối, TTL/scope hẹp. |
-| **Native/mobile/desktop** | Public client thông thường. | External user-agent, PKCE, redirect mechanism phù hợp, secure storage của nền tảng. |
-| **Server-side web app** | Confidential client nếu AS đăng ký/xác thực phù hợp. | Client credentials server-side, callback/session, token vault. |
-| **SPA + BFF** | **BFF** là confidential OAuth client; browser không phải nơi giữ shared secret. | Token nằm server-side; browser dùng session, chống XSS/CSRF và backend compromise. |
+| **Browser-only SPA** | Public client. | Authorization Code + PKCE, `state`, XSS defense, relatively safe token storage, narrow TTL/scopes. |
+| **Native/mobile/desktop** | Typical public client. | External user-agent, PKCE, appropriate redirect mechanism, platform secure storage. |
+| **Server-side web app** | Confidential client if registered/authenticated appropriately at AS. | Server-side client credentials, callback/session, token vault. |
+| **SPA + BFF** | **BFF** is the confidential OAuth client; browser is no place for shared secrets. | Tokens stay server-side; browser uses session, defend against XSS/CSRF and backend compromise. |
 
-### 9.1. SPA browser-only
+### 9.1. Browser-only SPA
 
-SPA có thể bắt đầu redirect, nhận authorization code, so `state` rồi đổi code tại AS token endpoint nếu CORS/registration và profile cho phép. PKCE là cần thiết, nhưng:
+An SPA can initiate redirects, receive authorization codes, check `state`, and exchange codes at the AS token endpoint if CORS/registration and profile permit. PKCE is necessary, yet:
 
-- `localStorage`, `sessionStorage`, IndexedDB đều có thể được đọc bởi JavaScript cùng origin; XSS có thể đánh cắp bearer token.
-- Access token chỉ trong memory giảm persistence nhưng **không ngăn XSS đang hoạt động sử dụng token**.
-- Nếu public client được cấp refresh token, AS cần rotation hoặc sender-constraining theo OAuth Security BCP (RFC 9700) và policy phù hợp.
-- SPA không thành confidential bằng cách hard-code `client_secret` trong bundle/minified code.
+- `localStorage`, `sessionStorage`, and IndexedDB are all readable by same-origin JavaScript; XSS can steal bearer tokens.
+- Keeping access tokens only in memory reduces persistence, **but does not stop active XSS from using the token**.
+- If a public client is issued a refresh token, the AS needs rotation or sender-constraining per OAuth Security BCP (RFC 9700) and suitable policy.
+- An SPA does not become confidential by hardcoding `client_secret` in the bundle or minified code.
 
-### 9.2. BFF giữ token server-side
+### 9.2. BFF keeps tokens server-side
 
-Trong mô hình **Backend for Frontend**, browser không cần nhận access/refresh token:
+In the **Backend for Frontend** model, the browser never needs to receive access/refresh tokens:
 
 ```mermaid
 sequenceDiagram
@@ -427,60 +427,60 @@ sequenceDiagram
     participant RS as Orders API
     U->>B: GET /login
     B-->>U: Redirect /authorize + state/PKCE
-    U->>AS: Xác thực/SSO, consent theo policy
-    AS-->>U: Redirect callback với code + state
+    U->>AS: Auth/SSO, consent per policy
+    AS-->>U: Redirect callback with code + state
     U->>B: GET /callback?code=...&state=...
     B->>B: Validate transaction + state/issuer
     B->>AS: POST /token + code + verifier + client auth
-    AS-->>B: AT / ID Token / RT nếu được cấp
-    B->>B: Verify ID Token nếu dùng OIDC login
-    B->>V: Lưu AT/RT + metadata grant
+    AS-->>B: AT / ID Token / RT if granted
+    B->>B: Verify ID Token if OIDC login
+    B->>V: Store AT/RT + grant metadata
     B-->>U: Set-Cookie session (Secure, HttpOnly)
     U->>B: GET /bff/orders, session cookie
-    B->>RS: Bearer AT đúng audience qua server-to-server
-    RS-->>B: Dữ liệu được phép
-    B-->>U: JSON không chứa AT/RT
+    B->>RS: Bearer AT with matching audience server-to-server
+    RS-->>B: Permitted data
+    B-->>U: JSON without AT/RT
 ```
 
-**Lợi ích:** XSS trong browser không thể đơn giản đọc raw refresh token từ `localStorage` vì token không nằm ở JS runtime. **Giới hạn:** script XSS vẫn có thể gọi BFF bằng session đang hoạt động và đọc response cùng origin; cần kiểm tra CSRF, chống session fixation/hijacking, Origin policy, XSS và object authorization tại API.
+**Benefit:** XSS in the browser cannot simply read a raw refresh token from `localStorage` because tokens never enter the JS runtime. **Limitation:** an XSS script can still call the BFF using the active session and read same-origin responses; you must still enforce CSRF checks, prevent session fixation/hijacking, enforce Origin policies, prevent XSS, and enforce API object authorization.
 
-### 9.3. Native app và external user-agent
+### 9.3. Native apps and external user-agents
 
-Theo RFC 8252, native app nên dùng **external user-agent** (browser hoặc cơ chế authentication tab do hệ điều hành hỗ trợ) thay vì embedded webview do app kiểm soát hoàn toàn.
+Per RFC 8252, native apps should use an **external user-agent** (the system browser or OS-supported authentication tab) rather than an embedded webview fully controlled by the app.
 
-- Authorization Code + PKCE; redirect URI theo nền tảng: claimed HTTPS/app links, loopback URI hoặc custom scheme theo profile.
-- Tránh app khác chiếm callback; state/PKCE/issuer binding phải có hiệu lực.
-- Không nhúng shared client secret trong APK/IPA/Desktop bundle; dùng secure storage bảo vệ token theo khả năng nền tảng.
-- OIDC client xác minh ID Token/subject và chính sách session nếu dùng để đăng nhập.
+- Authorization Code + PKCE; platform-appropriate redirect URI: claimed HTTPS/app links, loopback URI, or custom scheme per profile.
+- Prevent other apps from hijacking callbacks; state/PKCE/issuer binding must be enforced.
+- Never embed shared client secrets in APK/IPA/Desktop bundles; use platform-appropriate secure storage for tokens.
+- OIDC clients verify ID Token/subject and session policy when used for sign-in.
 
-## 10. Threat model tại authorization endpoint
+## 10. Threat model at the authorization endpoint
 
-| Rủi ro | Kịch bản | Biện pháp |
+| Risk | Scenario | Mitigation |
 | --- | --- | --- |
-| **Phishing** | User bị đưa đến website giả OP để nhập mật khẩu. | Chỉ dùng issuer/domain tin cậy, bảo vệ redirect, MFA chống phishing/passkeys và biện pháp tổ chức. |
-| **ROPC / client thu password** | Client nhận username/password rồi POST `grant_type=password`. | Loại bỏ password grant, dùng AS-controlled login qua Authorization Code. |
-| **Authorization/login CSRF** | Victim browser nhận callback do attacker khởi tạo. | `state` ràng buộc session, PKCE, xử lý callback chặt. |
-| **Code injection/substitution** | Code của giao dịch khác bị gắn vào callback. | PKCE, code một-lần-dùng, client/redirect/state binding. |
-| **AS mix-up** | Client nhiều AS gửi code hoặc nhận response từ sai issuer. | RFC 9207 hoặc biện pháp chống mix-up theo profile, allowlist endpoint/issuer. |
-| **Open redirect** | `redirect_uri` hoặc `next` đưa code sang host tùy ý. | Exact redirect matching, cấm open redirect ở callback. |
-| **Session fixation** | User tiếp tục dùng session ID do attacker gán trước login. | Đổi session ID khi đăng nhập/nâng quyền, cookie scope và server-side state. |
-| **SSO stale** | AS session cũ được dùng cho thao tác cần assurance cao. | `max_age`/`auth_time`, `acr` và step-up policy. |
-| **Account confusion** | Client mong user B, AS session lại là user A. | Verify ID Token subject, account-binding và chọn tài khoản theo policy. |
-| **Consent phishing/scope escalation** | Client xin `orders:admin` để thực hiện thao tác đọc. | AS giới hạn scope, resource, consent/policy và RS kiểm tra quyền. |
-| **Code/token rò qua URL/log** | Callback được ghi vào APM hoặc redirect không tin. | Redact code/query, giảm referrer, không để raw AT/RT vào URL/log. |
-| **Cross-token confusion** | API chấp nhận ID Token hoặc client assertion thay access token. | Token type và audience validator theo profile. |
-| **JWT/opaque validation yếu** | RS chỉ xem chữ ký hay `active=true` mà bỏ `aud`. | Verify issuer/audience/scope/expiry và resource policy. |
-| **Refresh token replay** | Bản sao RT được dùng lại hoặc dùng ở client khác. | Rotation/reuse detection, client binding, sender-constraining khi hỗ trợ. |
+| **Phishing** | User is directed to a fake OP website to enter password. | Use only trusted issuer/domains, protect redirects, phishing-resistant MFA/passkeys, and organizational controls. |
+| **ROPC / client collects password** | Client collects username/password and POSTs `grant_type=password`. | Eliminate password grant; use AS-controlled login via Authorization Code. |
+| **Authorization/login CSRF** | Victim browser receives a callback initiated by attacker. | Session-bound `state`, PKCE, strict callback handling. |
+| **Code injection/substitution** | Code from another transaction is injected into callback. | PKCE, single-use code, client/redirect/state binding. |
+| **AS mix-up** | Multi-AS client sends code or accepts response from wrong issuer. | RFC 9207 or profile-appropriate mix-up defenses, endpoint/issuer allowlist. |
+| **Open redirect** | `redirect_uri` or `next` sends code to arbitrary host. | Exact redirect matching, prohibit open redirects on callbacks. |
+| **Session fixation** | User continues using a session ID planted by attacker before login. | Rotate session ID upon login/privilege elevation, cookie scoping, and server-side state. |
+| **Stale SSO** | Old AS session is reused for a high-assurance operation. | `max_age`/`auth_time`, `acr`, and step-up policy. |
+| **Account confusion** | Client expects user B, AS session is user A. | Verify ID Token subject, account-binding, and account selection per policy. |
+| **Consent phishing/scope escalation** | Client requests `orders:admin` to perform read action. | AS restricts scope, resource, consent/policy; RS enforces permissions. |
+| **Code/token leaked via URL/log** | Callback recorded in APM or untrusted redirect. | Redact code/query, restrict referrer, keep raw AT/RT out of URLs/logs. |
+| **Cross-token confusion** | API accepts ID Token or client assertion as access token. | Token type and audience validators per profile. |
+| **Weak JWT/opaque validation** | RS checks only signature or `active=true` and skips `aud`. | Verify issuer/audience/scope/expiry and resource policy. |
+| **Refresh token replay** | Copied RT is reused or used on another client. | Rotation/reuse detection, client binding, sender-constraining when supported. |
 
-Không tin `login_hint=user@example.com`, email trong query hoặc `client_id` tự khai là bằng chứng danh tính đã được xác thực.
+Never trust `login_hint=user@example.com`, an email in a query string, or a self-declared `client_id` as proof of an authenticated identity.
 
-## 11. Authorization endpoint trả lỗi an toàn
+## 11. Returning errors safely from the authorization endpoint
 
-Không phải request nào đến authorization endpoint cũng trả code. AS có thể yêu cầu login, consent hoặc từ chối theo policy.
+Not every request to the authorization endpoint yields a code. The AS may prompt for login, prompt for consent, or reject per policy.
 
-### 11.1. Lỗi authorization response
+### 11.1. Authorization error responses
 
-Nếu redirect URI đã được xác minh và được phép gửi response đến client, AS có thể chuyển lỗi kèm `state` gốc:
+If the redirect URI is verified and permitted to receive responses for the client, the AS may return an error with the original `state`:
 
 ```http
 HTTP/1.1 302 Found
@@ -488,51 +488,51 @@ Location: https://portal.example.com/callback?error=access_denied&state=<origina
 Cache-Control: no-store
 ```
 
-| Tình huống | Error OAuth thường gặp | Lưu ý |
+| Scenario | Common OAuth error | Notes |
 | --- | --- | --- |
-| User từ chối authorization/consent. | `access_denied` | Không phát hành code/token. |
-| Unsupported response type. | `unsupported_response_type` | Request không phù hợp flow. |
-| Scope không hợp lệ. | `invalid_scope` | Không tự cấp scope bằng cách sửa request. |
-| Authorization request sai định dạng. | `invalid_request` | Không phản chiếu nội dung nhạy cảm. |
-| AS lỗi tạm thời. | `server_error` / `temporarily_unavailable` | Trả lỗi theo protocol, không lộ stack trace. |
+| User denies authorization/consent. | `access_denied` | Do not issue code/token. |
+| Unsupported response type. | `unsupported_response_type` | Request does not match supported flow. |
+| Invalid scope. | `invalid_scope` | Do not self-grant scopes by mutating request. |
+| Malformed authorization request. | `invalid_request` | Do not echo sensitive contents. |
+| Temporary AS failure. | `server_error` / `temporarily_unavailable` | Return protocol error without exposing stack traces. |
 
-**Nếu redirect URI sai hoặc chưa đăng ký, AS không được redirect lỗi tới URI tùy ý do request cung cấp**, vì có thể thành open redirect hoặc rò code.
+**If the redirect URI is wrong or unregistered, the AS must never redirect errors to an arbitrary request-supplied URI**, as this could become an open redirect or leak codes.
 
 ### 11.2. OIDC `prompt=none`
 
-Client OIDC có thể yêu cầu giải quyết authentication/authorization không tương tác:
+An OIDC client may request non-interactive resolution of authentication/authorization:
 
 ```text
 GET /authorize?...&scope=openid&prompt=none
 ```
 
-Nếu OP không thể hoàn tất mà không tương tác, nó có thể trả những lỗi OIDC như:
+If the OP cannot complete without user interaction, it may return OIDC errors such as:
 
-- `login_required`: cần người dùng đăng nhập/tái xác thực.
-- `consent_required`: cần bước consent.
-- `interaction_required`: cần tương tác bổ sung.
-- `account_selection_required`: cần user chọn tài khoản.
+- `login_required`: user needs to log in / re-authenticate.
+- `consent_required`: consent step is needed.
+- `interaction_required`: additional interaction is needed.
+- `account_selection_required`: user needs to pick an account.
 
-Đây là **tín hiệu về tương tác cần thiết**, không nhất thiết nghĩa mật khẩu sai hoặc người dùng không tồn tại. Client không nên retry `prompt=none` vô hạn hoặc fallback sang ROPC để tránh trang đăng nhập.
+These are **signals about required interaction**, not necessarily meaning a wrong password or nonexistent user. The client should not retry `prompt=none` infinitely or fall back to ROPC to bypass the login screen.
 
-### 11.3. Tách public response và audit nội bộ
+### 11.3. Separating public responses from internal audit logs
 
-Không trả password, OTP, secret, raw authorization code, code verifier, AT/RT, session cookie, full ID Token, stack trace, claims cá nhân hoặc chi tiết policy nhạy cảm trong lỗi công khai.
+Never expose passwords, OTPs, secrets, raw authorization codes, code verifiers, AT/RT, session cookies, full ID Tokens, stack traces, personal claims, or sensitive policy details in public error responses.
 
-Audit nội bộ có thể ghi `AUTHENTICATION_COMPLETED`, `AUTHORIZATION_DENIED`, `CODE_ISSUED`, `CODE_EXCHANGED`, correlation ID, client ID đã xác thực và subject reference được bảo vệ. Đừng coi user ID/email do request chưa verify tự khai là một identity đã được chứng minh.
+Internal audit logs may record `AUTHENTICATION_COMPLETED`, `AUTHORIZATION_DENIED`, `CODE_ISSUED`, `CODE_EXCHANGED`, correlation IDs, verified client IDs, and protected subject references. Never treat an unverified request-supplied user ID or email as a proven identity.
 
-## 12. Pseudocode: trách nhiệm client và AS
+## 12. Pseudocode: client and AS responsibilities
 
-Hai đoạn sau chỉ minh họa **trình tự kiểm soát**, không phải thư viện Java/Spring Security có thể sao chép vào production. Dùng OAuth/OIDC SDK đã được kiểm chứng thay vì tự viết protocol khi triển khai.
+The two snippets below illustrate only the **control sequence**, not production Java/Spring Security code to copy as-is. Use a vetted OAuth/OIDC SDK instead of hand-rolling the protocol in production.
 
-### 12.1. Callback handler ở OIDC BFF
+### 12.1. Callback handler in an OIDC BFF
 
 ```java
 void handleOidcCallback(HttpRequest request) {
     PendingAuthorization tx = pendingStore.forBrowserSession(request);
     requireNotExpiredAndUnused(tx);
 
-    // Callback phải gắn với request thật do client khởi tạo.
+    // Callback must tie back to a genuine client-initiated request.
     requireEqual(tx.state(), request.query("state"));
     requireExpectedTrustedIssuer(tx.expectedIssuer(), request);
 
@@ -550,7 +550,7 @@ void handleOidcCallback(HttpRequest request) {
         tx.confidentialClientAuthIfRequired()
     );
 
-    // Chỉ với OIDC login: xác minh bằng khóa/issuer/nonce tin cậy.
+    // Only for OIDC login: verify with trusted keys/issuer/nonce.
     VerifiedIdToken idToken = oidcVerifier.verify(
         tokens.idToken(),
         tx.expectedIssuer(),
@@ -561,14 +561,14 @@ void handleOidcCallback(HttpRequest request) {
 
     pendingStore.consume(tx);
     Session session = sessionStore.createWithFreshId(idToken.subject());
-    tokenVault.store(session.id(), tokens); // Không trả raw AT/RT cho JS.
+    tokenVault.store(session.id(), tokens); // Never expose raw AT/RT to JS.
     sendProtectedSessionCookie(session.id());
 }
 ```
 
-Lưu ý: `expectedIssuer` phải đến từ **giao dịch/cấu hình tin cậy**, không tin URL `iss` bất kỳ trong callback. Nếu client chỉ dùng **OAuth authorization** mà không phải OIDC login, không bắt buộc có ID Token; ứng dụng không được tự suy user identity từ access token tùy ý. Các thao tác consume giao dịch, tạo phiên và lưu token cần tính nguyên tử hoặc phương án lỗi phù hợp để chống callback replay/session fixation.
+Note: `expectedIssuer` must come from **the trusted transaction/configuration**, never trusting an arbitrary `iss` URL in the callback. If the client uses **OAuth authorization only** without OIDC login, an ID Token is not required; the application must not arbitrarily infer user identity from an access token. Consuming the transaction, creating the session, and storing tokens need atomicity or safe error handling to prevent callback replay and session fixation.
 
-### 12.2. Authorization Server xử lý `/authorize`
+### 12.2. Authorization Server handling `/authorize`
 
 ```java
 AuthorizationOutcome authorize(AuthorizationRequest req, BrowserSession browser) {
@@ -576,7 +576,7 @@ AuthorizationOutcome authorize(AuthorizationRequest req, BrowserSession browser)
     validateRedirectAndResponseType(client, req);
     validatePkceChallengeAndRequestedResources(client, req);
 
-    // Có thể dùng SSO session hoặc yêu cầu tương tác login/step-up.
+    // May reuse SSO session or require interactive login/step-up.
     AuthenticatedUser user = authenticationService
         .requireAppropriateAuthentication(browser, req.oidcRequirements());
 
@@ -597,11 +597,11 @@ AuthorizationOutcome authorize(AuthorizationRequest req, BrowserSession browser)
 }
 ```
 
-AS không cần yêu cầu nhập password trong mỗi request; `requireAppropriateAuthentication` có thể dùng session hợp lệ hoặc yêu cầu reauthentication. **Chỉ sau authentication và authorization thành công mới cấp code**. Việc kiểm tra PKCE tại authorization stage và code exchange cần nhất quán; secret/code/token không được đưa vào log.
+The AS does not need to prompt for a password on every request; `requireAppropriateAuthentication` can reuse a valid session or demand reauthentication. **Issue the code only after both authentication and authorization succeed**. PKCE validation at the authorization stage and during code exchange must be consistent; secrets, codes, and tokens must never enter logs.
 
-## 13. Kịch bản thực hành: Login, SSO và step-up
+## 13. Practical scenarios: Login, SSO, and step-up
 
-Hệ thống mẫu:
+Sample system:
 
 ```text
 AS/OP:                 https://identity.example.com
@@ -612,116 +612,116 @@ Scopes:                orders:read, orders:write, billing:approve
 Flow:                  authorization_code + PKCE
 ```
 
-### 13.1. User lần đầu mở Portal
+### 13.1. User opens Portal for the first time
 
-Client tạo `state`, `code_verifier`/challenge rồi redirect. AS chưa có session, yêu cầu user xác thực theo policy, có thể là passkey/MFA. Khi consent/authorization hợp lệ, AS trả code, BFF đổi code, verify ID Token nếu OIDC, tạo session ứng dụng và dùng access token `aud=api://orders` để xem Orders.
+The client generates `state` and `code_verifier`/challenge, then redirects. The AS has no session and prompts the user to authenticate per policy, potentially via passkey/MFA. Once consent/authorization is valid, the AS returns a code; the BFF exchanges the code, verifies the ID Token if OIDC, creates an application session, and uses an access token with `aud=api://orders` to view Orders.
 
-**Portal không nhận password hoặc OTP của user.**
+**Portal never receives the user's password or OTP.**
 
-### 13.2. User đã có SSO session
+### 13.2. User already has an SSO session
 
-AS có thể cấp code không cần login UI vì session vẫn đủ hiệu lực. Client **không được** suy “vừa dùng MFA” chỉ vì nhận được code mới. Nếu yêu cầu độ mới, sử dụng OIDC `max_age`/`auth_time` và policy tương ứng.
+The AS may issue a code without displaying a login UI because the session remains valid. The client **must not** assume "MFA was just completed" simply because a fresh code arrived. If freshness is required, use OIDC `max_age`/`auth_time` and corresponding policies.
 
-### 13.3. User phê duyệt hóa đơn nhạy cảm
+### 13.3. User approves a sensitive invoice
 
-Ứng dụng có thể yêu cầu step-up tại AS với assurance đủ mạnh, xác minh kết quả theo profile. **Xác thực mạnh không đồng nghĩa được duyệt mọi hóa đơn**: Billing API vẫn phải kiểm chứng access token `aud=api://billing`, `billing:approve` và owner/tenant/object policy.
+The application can request step-up at the AS with strong assurance and verify the result per profile. **Strong authentication does not mean permission to approve every invoice**: the Billing API must still verify an access token with `aud=api://billing`, `billing:approve`, and owner/tenant/object policies.
 
-### 13.4. Login bị hủy hoặc callback cũ
+### 13.4. Login is cancelled or an old callback arrives
 
-User hủy consent hoặc đóng tab. Client phải hết hạn giao dịch authorization đang chờ, không chấp nhận code cũ, không tạo phiên “nửa đăng nhập” có quyền cao và không fallback `grant_type=password` để cố đăng nhập.
+The user cancels consent or closes the tab. The client must expire the pending authorization transaction, reject old codes, avoid creating a "half-logged-in" privileged session, and never fall back to `grant_type=password` to force login.
 
-## 14. Bảng kiểm thử bảo mật
+## 14. Security testing checklist
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Chưa có AS session, request Authorization Code + PKCE hợp lệ. | AS yêu cầu login/IdP theo policy; chưa cấp code trước khi authentication/authorization hoàn thành. |
-| AS có SSO session còn hiệu lực. | Có thể dùng session theo policy; client không mặc định authentication vừa mới xảy ra. |
-| Session cũ hơn yêu cầu `max_age`. | OP yêu cầu authentication đủ mới hoặc lỗi thích hợp; client kiểm tra `auth_time` đã verify. |
-| Client gửi `prompt=login`. | OP xử lý reauthentication theo OIDC; không coi là bằng chứng MFA nếu không kiểm tra. |
-| `prompt=none` nhưng cần login/consent. | OP trả `login_required`/`consent_required`/`interaction_required` phù hợp; không phát code trái policy. |
-| User từ chối consent. | Không cấp code; trả `access_denied` qua redirect hợp lệ khi được phép. |
-| Redirect URI không đăng ký. | AS từ chối, không redirect tới URI tùy ý. |
-| Callback thiếu `state` hoặc sai phiên. | Client từ chối; không tạo session user. |
-| Code từ transaction A bị đưa vào callback B. | Chặn bằng state, PKCE, client/redirect binding và kiểm tra issuer. |
-| Authorization code đã dùng/hết hạn. | Token endpoint từ chối `invalid_grant`. |
-| `code_verifier` sai. | AS từ chối token issuance theo PKCE. |
-| Confidential client gửi secret sai khi exchange. | AS từ chối client authentication; không cấp AT/RT. |
-| SPA cố dùng shared secret hard-code. | Kiểm tra thiết kế nhận diện sai; chuyển sang public client flow. |
-| OIDC ID Token `aud` thuộc client khác. | Client verifier từ chối; không lập session. |
-| OIDC ID Token `nonce` sai với giao dịch. | Client verifier từ chối theo profile. |
-| Client nhiều AS nhận response issuer sai. | Chặn mix-up, không gửi code tới token endpoint sai. |
-| User login thành công nhưng xin `orders:admin` vượt quyền. | AS từ chối/giới hạn scope theo policy; RS không tự cấp admin. |
-| AT cho Orders gửi tới Billing. | Billing từ chối do sai audience dù issuer/chữ ký đúng. |
-| ID Token/refresh token được dùng gọi Orders API. | Resource Server từ chối sai token purpose. |
-| Script lộ callback query hoặc browser lưu code trong telemetry. | Test fail; khắc phục URL/log redaction, CSP và ứng dụng. |
-| Token endpoint/log ghi code_verifier hoặc token response. | Test fail; mask/allowlist telemetry từ tầng đầu. |
-| User xác thực qua passkey/MFA. | AS quyết định theo policy; OAuth client không tự nhận password hay MFA secret. |
-| Token đủ scope nhưng order thuộc tenant khác. | RS từ chối object authorization, không lộ dữ liệu. |
-| Logout BFF chỉ xóa cookie, refresh family còn active. | Phải xét revocation/session cleanup theo yêu cầu; không tự coi JWT cũ vô hiệu. |
+| No AS session, valid Authorization Code + PKCE request. | AS requires login/IdP per policy; never issues code before authentication/authorization completes. |
+| AS has a valid SSO session. | May reuse session per policy; client does not assume authentication just occurred. |
+| Session older than `max_age` requirement. | OP requires sufficiently fresh authentication or appropriate error; client checks verified `auth_time`. |
+| Client sends `prompt=login`. | OP handles reauthentication per OIDC; not treated as proof of MFA without verification. |
+| `prompt=none` when login/consent is needed. | OP returns `login_required`/`consent_required`/`interaction_required` appropriately; never issues code against policy. |
+| User denies consent. | No code issued; returns `access_denied` via valid redirect when permitted. |
+| Unregistered Redirect URI. | AS rejects without redirecting to arbitrary URI. |
+| Callback missing `state` or wrong session. | Client rejects; does not create user session. |
+| Code from transaction A injected into callback B. | Blocked by state, PKCE, client/redirect binding, and issuer check. |
+| Used or expired authorization code. | Token endpoint rejects `invalid_grant`. |
+| Wrong `code_verifier`. | AS rejects token issuance per PKCE. |
+| Confidential client sends wrong secret at exchange. | AS rejects client authentication; issues no AT/RT. |
+| SPA attempts to use hardcoded shared secret. | Design check detects misclassification; switch to public client flow. |
+| OIDC ID Token `aud` belongs to another client. | Client verifier rejects; no session created. |
+| OIDC ID Token `nonce` mismatches transaction. | Client verifier rejects per profile. |
+| Multi-AS client receives wrong issuer in response. | Mix-up blocked; code not sent to wrong token endpoint. |
+| User logs in successfully yet requests unauthorized `orders:admin`. | AS denies/narrows scope per policy; RS does not self-grant admin. |
+| AT for Orders sent to Billing. | Billing rejects due to wrong audience even with valid issuer/signature. |
+| ID Token/refresh token used to call Orders API. | Resource Server rejects wrong token purpose. |
+| Script leaks callback query or browser stores code in telemetry. | Test fails; fix URL/log redaction, CSP, and app code. |
+| Token endpoint/logs record `code_verifier` or token response. | Test fails; mask/allowlist telemetry from the earliest layer. |
+| User authenticates via passkey/MFA. | AS decides per policy; OAuth client never collects password or MFA secrets. |
+| Token has sufficient scope but order belongs to another tenant. | RS denies object authorization without leaking data. |
+| BFF logout only clears cookie while refresh family stays active. | Must address revocation/session cleanup per requirements; never assume old JWTs are invalidated. |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. “User authentication at authorization endpoint” có nghĩa user gửi password vào `GET /authorize` của client không?
-2. Vì sao AS có thể cấp code mà không hiển thị login UI lần thứ hai?
-3. `state`, PKCE và OIDC `nonce` khác nhau thế nào?
-4. User đã xác thực tại AS thì có được cấp mọi scope không?
-5. Token endpoint kiểm tra gì trước khi đổi code?
-6. OAuth access token có tự đủ để một client chứng minh user đã login như OIDC ID Token không?
-7. `prompt=login` có tự chứng minh MFA? Độ mới authentication kiểm tra từ đâu?
-8. SPA có `client_secret` trong JavaScript có trở thành confidential client không?
-9. Cookie AS session và cookie BFF session khác nhau thế nào?
-10. Code trong callback query có cần bảo vệ dù không phải access token không?
-11. User đã login OIDC, sao RS vẫn kiểm tra `aud`, `scope` và owner/tenant?
-12. Hệ thống có nhiều AS có rủi ro gì nếu client không kiểm tra issuer của authorization response?
+1. Does "user authentication at the authorization endpoint" mean the user sends their password to the client's `GET /authorize`?
+2. Why can the AS issue a code without showing a login UI a second time?
+3. How do `state`, PKCE, and OIDC `nonce` differ?
+4. If a user authenticated at the AS, are they granted every scope?
+5. What does the token endpoint check before exchanging a code?
+6. Is an OAuth access token sufficient on its own for a client to prove a user logged in like an OIDC ID Token?
+7. Does `prompt=login` prove MFA on its own? Where is authentication freshness checked?
+8. Does an SPA with `client_secret` in JavaScript become a confidential client?
+9. How do an AS session cookie and a BFF session cookie differ?
+10. Does a code in a callback query still need protection even though it is not an access token?
+11. If a user already logged in via OIDC, why does the RS still check `aud`, `scope`, and owner/tenant?
+12. What risk arises in a multi-AS system if the client does not verify the authorization response issuer?
 
-**Gợi ý trả lời:**
+**Answer hints:**
 
-1. Không. AS điều phối authentication ở login UI/IdP/SSO; OAuth client không thu password.
-2. Vì AS có thể dùng session SSO còn đủ hiệu lực và assurance.
-3. `state` ràng buộc authorization response với request, PKCE ràng buộc code exchange, `nonce` ràng buộc ID Token với authentication request theo profile.
-4. Không. AS kiểm tra policy, client registration, scope/resource và consent.
-5. Code một-lần-dùng/còn hạn, client và redirect binding, PKCE, client auth khi cần, trạng thái grant.
-6. Không. OAuth chủ yếu là ủy quyền; OIDC ID Token được client verify để xác thực identity theo profile.
-7. Không. Xem `auth_time`, `acr`/`amr` đã verify và policy OP.
-8. Không. Secret trong client public có thể bị trích xuất.
-9. AS session là trạng thái xác thực tại OP; BFF session được lập sau callback và token/ID Token validation.
-10. Có. Code là credential dùng một lần vẫn có thể bị lấy trước khi trao đổi; không log/referrer tùy tiện.
-11. Authentication không tự trao quyền gọi mọi API hoặc xem mọi bản ghi.
-12. AS mix-up/cross-issuer confusion có thể làm client đổi code sai endpoint hoặc nhận nhầm kết quả.
+1. No. The AS orchestrates authentication in its login UI/IdP/SSO; the OAuth client never collects passwords.
+2. Because the AS can reuse an SSO session that still has valid lifetime and assurance.
+3. `state` binds the authorization response to the request, PKCE binds the code exchange, and `nonce` binds the ID Token to the authentication request per profile.
+4. No. The AS checks policy, client registration, scope/resource, and consent.
+5. Single-use/unexpired code, client and redirect binding, PKCE, client auth when needed, and grant state.
+6. No. OAuth is primarily authorization; an OIDC ID Token is verified by the client for identity authentication per profile.
+7. No. Check verified `auth_time`, `acr`/`amr`, and OP policy.
+8. No. Secrets inside public clients can be extracted.
+9. The AS session is authentication state at the OP; the BFF session is created after callback and token/ID Token validation.
+10. Yes. A code is a single-use credential that can still be stolen prior to exchange; never log or leak via referrer.
+11. Authentication does not grant permission to call every API or read every record.
+12. AS mix-up/cross-issuer confusion can cause the client to exchange a code at the wrong endpoint or accept mismatched results.
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-- [ ] Client bắt đầu Authorization Code bằng redirect đến AS/OP **được cấu hình tin cậy**; không trực tiếp thu password user để xin token.
-- [ ] Request dùng `response_type=code`, redirect đã đăng ký, `state` ngẫu nhiên và **PKCE `S256`**.
-- [ ] AS xác thực user dưới ranh giới của mình, dùng SSO/passkey/MFA/federation theo policy; không coi mọi authorization là đăng nhập mới.
-- [ ] AS tách authentication, consent/authorization, client registration, scope/resource và token issuance.
-- [ ] Client lưu và đối chiếu transaction, `state`, expected issuer, chống code injection, login CSRF và AS mix-up.
-- [ ] AS kiểm tra redirect URI chặt, không open redirect; không gửi code/lỗi tới URL attacker tự chọn.
-- [ ] Token endpoint kiểm chứng code một-lần-dùng, TTL, client/redirect/PKCE, client auth nếu yêu cầu và grant.
-- [ ] OIDC client verify ID Token: issuer, audience client, chữ ký, `exp`, `nonce` khi yêu cầu và `auth_time`/assurance theo policy.
-- [ ] Không dùng ID Token, refresh token, client assertion hoặc authorization code thay OAuth access token tại RS.
-- [ ] RS xác minh JWT hoặc introspect opaque token đúng `iss`, `aud`, thời hạn, token type, `scope` và object-level permission.
-- [ ] Với SPA public client, áp biện pháp XSS/token storage, refresh rotation hoặc sender-constraining; không hard-code shared secret.
-- [ ] Với BFF, browser giữ cookie session phù hợp, token ở server; chống CSRF/XSS/session fixation và bảo vệ token vault.
-- [ ] Không log raw authorization code, verifier, AT/RT, password, OTP, session cookie hoặc client secret trong URL/tracing/analytics.
-- [ ] Khi cần reauthentication/step-up, dùng `prompt`, `max_age`, `acr` theo OIDC và **xác minh kết quả**, không suy MFA từ PKCE.
-- [ ] Xử lý authorization error, `prompt=none` và callback lỗi đúng giao thức; không fallback ROPC.
-- [ ] Logout/revoke refresh family/session theo policy, đánh giá JWT access token còn hiệu lực tại RS.
-- [ ] Kiểm thử login mới, SSO session, consent denied, wrong state, replay code, sai verifier/redirect/issuer/audience và quyền cross-tenant.
+- [ ] Client initiates Authorization Code via redirect to a **trusted configured AS/OP**; never directly collects user passwords to obtain tokens.
+- [ ] Request uses `response_type=code`, registered redirect, random `state`, and **PKCE `S256`**.
+- [ ] AS authenticates users within its own boundary using SSO/passkey/MFA/federation per policy; never treats every authorization as a fresh login.
+- [ ] AS separates authentication, consent/authorization, client registration, scope/resource, and token issuance.
+- [ ] Client stores and matches transaction, `state`, and expected issuer, defending against code injection, login CSRF, and AS mix-up.
+- [ ] AS strictly validates redirect URIs with no open redirects; never sends codes/errors to attacker-chosen URLs.
+- [ ] Token endpoint validates single-use code, TTL, client/redirect/PKCE, client auth if required, and grant.
+- [ ] OIDC client verifies ID Token: issuer, client audience, signature, `exp`, `nonce` when requested, and `auth_time`/assurance per policy.
+- [ ] Never use ID Tokens, refresh tokens, client assertions, or authorization codes in place of OAuth access tokens at an RS.
+- [ ] RS verifies JWT or introspects opaque tokens for `iss`, `aud`, timestamps, token type, `scope`, and object-level permissions.
+- [ ] For public SPA clients, apply XSS/token storage protections, refresh rotation or sender-constraining; never hardcode shared secrets.
+- [ ] For BFFs, browser keeps suitable session cookie while tokens stay on the server; defend against CSRF/XSS/session fixation and protect the token vault.
+- [ ] Never log raw authorization codes, verifiers, AT/RT, passwords, OTPs, session cookies, or client secrets in URLs/tracing/analytics.
+- [ ] When reauthentication/step-up is needed, use `prompt`, `max_age`, and `acr` per OIDC and **verify the result**, never inferring MFA from PKCE.
+- [ ] Handle authorization errors, `prompt=none`, and error callbacks per protocol; never fall back to ROPC.
+- [ ] Logout/revoke refresh families/sessions per policy, accounting for still-valid JWT access tokens at the RS.
+- [ ] Test fresh login, SSO sessions, consent denied, wrong state, code replay, wrong verifier/redirect/issuer/audience, and cross-tenant access.
 
-## Tài liệu nền tảng
+## Foundational references
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** authorization endpoint, Authorization Code grant, token endpoint, các vai trò và lỗi OAuth.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** `code_verifier`, `code_challenge`, `S256` và ràng buộc code exchange.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** PKCE, chống CSRF/mix-up, loại bỏ ROPC, bảo vệ refresh token.
-- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** issuer trong authorization response giúp giảm AS mix-up.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** lựa chọn Resource Server đích khi AS hỗ trợ.
-- **RFC 8252 — OAuth 2.0 for Native Apps:** external user-agent và redirect URI native client.
-- **RFC 7519 / RFC 9068:** JWT và JWT Profile for OAuth 2.0 Access Tokens, issuer/audience/time/token type.
-- **RFC 7662 / RFC 7009:** Token Introspection và Token Revocation.
-- **RFC 9449 / RFC 8705:** DPoP và mTLS sender-constrained token khi hệ thống hỗ trợ.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** authorization endpoint, Authorization Code grant, token endpoint, roles, and OAuth errors.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** `code_verifier`, `code_challenge`, `S256`, and code exchange binding.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** PKCE, anti-CSRF/mix-up, deprecation of ROPC, refresh token protection.
+- **RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification:** issuer in authorization responses to mitigate AS mix-up.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** selecting target Resource Servers when supported by the AS.
+- **RFC 8252 — OAuth 2.0 for Native Apps:** external user-agent and native client redirect URIs.
+- **RFC 7519 / RFC 9068:** JWT and JWT Profile for OAuth 2.0 Access Tokens, issuer/audience/time/token type.
+- **RFC 7662 / RFC 7009:** Token Introspection and Token Revocation.
+- **RFC 9449 / RFC 8705:** DPoP and mTLS sender-constrained tokens when supported by the system.
 - **OpenID Connect Core 1.0:** OIDC Authorization Code, ID Token, `nonce`, `prompt`, `max_age`, `auth_time`, `acr`, `amr`.
-- **OpenID Connect Discovery 1.0:** issuer và OP metadata/configuration đáng tin.
-- **OWASP OAuth 2.0 Cheat Sheet / Browser-Based Apps guidance:** chống login CSRF, bảo vệ redirect, BFF, session và token storage.
+- **OpenID Connect Discovery 1.0:** trusted issuer and OP metadata/configuration.
+- **OWASP OAuth 2.0 Cheat Sheet / Browser-Based Apps guidance:** login CSRF prevention, redirect protection, BFF, session, and token storage.
 
-**Ghi nhớ:** Trong **Authorization Code flow**, **AS/IdP chịu trách nhiệm xác thực người dùng** hoặc dùng phiên SSO đủ điều kiện; OAuth client **không cần và không nên biết password**. AS chỉ cấp code sau khi xem xét **authentication, client request, consent và policy**. Client kiểm tra `state`/issuer rồi đổi code với **PKCE** tại token endpoint; OIDC client xác minh **ID Token** nếu cần login identity. Resource Server vẫn phải kiểm tra **access token đúng issuer, audience, thời hạn, loại token, scope và quyền trên từng resource**: user đăng nhập thành công **không tự đồng nghĩa** được truy cập mọi API.
+**Remember:** In the **Authorization Code flow**, **the AS/IdP is responsible for authenticating the user** or reusing an eligible SSO session; the OAuth client **does not need and must not know the password**. The AS issues a code only after evaluating **authentication, client request, consent, and policy**. The client verifies `state`/issuer and exchanges the code with **PKCE** at the token endpoint; an OIDC client verifies the **ID Token** if login identity is needed. The Resource Server must still verify an **access token with the right issuer, audience, timestamps, token type, scope, and per-resource permissions**: successful user login **does not automatically grant** access to every API.

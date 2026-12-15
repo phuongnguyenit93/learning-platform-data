@@ -1,79 +1,79 @@
-# Environment attributes — Thuộc tính môi trường trong ABAC
+# Environment Attributes — Environment Attributes in ABAC
 
-## 1. Cùng một người, cùng một tài nguyên, vì sao quyết định có thể khác?
+## 1. Same Person, Same Resource, Why Can the Decision Differ?
 
-Lan có quyền xuất báo cáo hóa đơn của tenant đang phụ trách. Lúc 09:00, Lan gửi yêu cầu từ thiết bị được quản lý qua đường truy cập mà tổ chức cho phép. Hệ thống chấp nhận.
+Lan has permission to export invoice reports for the tenant she manages. At 09:00, Lan sends a request from a managed device over an access path permitted by the organization. The system accepts it.
 
-Lúc 23:30, cùng tài khoản yêu cầu xuất báo cáo từ một kết nối khác, trong khi không có bằng chứng trạng thái thiết bị còn hiệu lực. Tùy chính sách đã thiết kế, hệ thống có thể từ chối hoặc yêu cầu hoàn tất một điều kiện bổ sung.
+At 23:30, the same account requests to export the report from a different connection, without valid device-status evidence. Depending on the designed policy, the system may deny the request or require completing an additional condition.
 
-Danh tính và tên báo cáo không nhất thiết thay đổi. **Ngữ cảnh thực hiện thao tác** đã thay đổi.
+The identity and report name have not necessarily changed. The **execution context of the operation** has changed.
 
-Trong ABAC, quyết định truy cập được đánh giá từ thuộc tính của chủ thể, tài nguyên, thao tác và, khi phù hợp, điều kiện môi trường. NIST SP 800-162 trình bày các nhóm thông tin này như đầu vào của việc đánh giá policy. [NIST SP 800-162 — ABAC Definition and Considerations](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
+In ABAC, access decisions are evaluated from attributes of the subject, resource, operation, and, when appropriate, environmental conditions. NIST SP 800-162 presents these information groups as inputs to policy evaluation. [NIST SP 800-162 — ABAC Definition and Considerations](https://csrc.nist.gov/pubs/sp/800/162/upd2/final).
 
-**Environment attributes**, hay thuộc tính môi trường, mô tả điều kiện bao quanh một yêu cầu truy cập: thời điểm đánh giá, ngữ cảnh mạng, trạng thái vận hành hoặc các tín hiệu ngữ cảnh liên quan mà policy sử dụng.
+**Environment attributes** describe the conditions surrounding an access request: evaluation time, network context, operational state, or relevant contextual signals that policies use.
 
-Bài học tập trung vào cách xác định, thu thập và sử dụng những thuộc tính đó. Điểm cần nắm là một giá trị phù hợp trong request chưa đủ để trở thành bằng chứng đáng tin cậy cho authorization.
+This lesson focuses on how to define, collect, and use those attributes. The key point to grasp is that an appropriate value in the request is insufficient by itself to become trustworthy evidence for authorization.
 
-## 2. Phân biệt thuộc tính môi trường với các nhóm khác
+## 2. Distinguishing Environment Attributes from Other Groups
 
-Một yêu cầu truy cập có thể được mô hình hóa như sau:
+An access request can be modeled as follows:
 
-| Nhóm | Câu hỏi | Ví dụ |
+| Group | Question | Examples |
 | --- | --- | --- |
-| Subject | Ai hoặc workload nào đang yêu cầu? | subjectId, tenant membership, chức năng được cấp |
-| Resource | Muốn truy cập đối tượng nào? | reportId, tenant sở hữu, độ nhạy dữ liệu |
-| Action | Muốn thực hiện thao tác gì? | read-summary, export, refund |
-| Environment | Yêu cầu đang diễn ra trong điều kiện nào? | Thời điểm, vùng mạng được quan sát, điều kiện vận hành |
+| Subject | Who or which workload is requesting? | subjectId, tenant membership, granted capabilities |
+| Resource | Which object is targeted for access? | reportId, owning tenant, data sensitivity |
+| Action | What operation is desired? | read-summary, export, refund |
+| Environment | Under what conditions is the request occurring? | Timestamp, observed network zone, operational condition |
 
-Ví dụ:
+Example:
 
 ```text
 subject:
-  user-lan, đang hoạt động, có chức năng xuất báo cáo
+  user-lan, active, has report export capability
 
 resource:
-  report-731, thuộc tenant acme
+  report-731, belongs to tenant acme
 
 action:
   export
 
 environment:
-  thời điểm đánh giá 09:00 theo múi giờ nghiệp vụ
-  yêu cầu đi qua đường truy cập đã được xác minh
-  có tín hiệu thiết bị đáp ứng chính sách và còn mới
+  evaluation time 09:00 in business time zone
+  request arrived through a verified access path
+  device signal satisfies policy and is fresh
 ```
 
-### 2.1. Không phải mọi thuộc tính thay đổi đều là environment attribute
+### 2.1. Not Every Changing Attribute Is an Environment Attribute
 
-Phòng ban của người dùng có thể thay đổi nhưng vẫn thường được mô hình hóa là thuộc tính subject. Độ nhạy của tài liệu có thể được cập nhật nhưng vẫn là thuộc tính resource.
+A user's department may change yet is still typically modeled as a subject attribute. A document's sensitivity may be updated yet remains a resource attribute.
 
-Môi trường triển khai `production` có thể là thuộc tính của tài nguyên hoặc dịch vụ đích. Trạng thái bảo mật của thiết bị có thể được mô hình hóa trong nhóm device, subject thiết bị hoặc context của phiên tùy hệ thống.
+Deployment environment `production` may be an attribute of the resource or target service. Device security posture may be modeled under device, device subject, or session context depending on the system.
 
-Không có lợi ích khi chỉ đổi tên nhóm mà làm mơ hồ ý nghĩa. Cần ghi rõ thuộc tính đang mô tả đối tượng nào, lấy từ đâu và được ràng buộc với yêu cầu nào.
+There is no benefit in merely renaming a group and blurring its meaning. Document clearly which object an attribute describes, where it comes from, and which request it is bound to.
 
-Trong các ví dụ của bài, trạng thái thiết bị được đưa vào context để dễ trình bày. Điều này không có nghĩa mọi mô hình ABAC đều phải xếp nó vào một category môi trường giống nhau.
+In this lesson's examples, device posture is placed in context for clarity of presentation. This does not mean every ABAC model must categorize it in the exact same environment category.
 
-### 2.2. Ngữ cảnh phù hợp không tự cấp quyền nghiệp vụ
+### 2.2. A Suitable Context Does Not Automatically Grant Business Permissions
 
-Một người ở mạng công ty trong giờ làm việc chưa chắc được xem báo cáo của mọi tenant.
+A person on the corporate network during business hours is not necessarily permitted to view reports for every tenant.
 
-Điều kiện môi trường thường bổ sung vào các điều kiện chủ thể, tài nguyên và thao tác:
+Environmental conditions typically supplement subject, resource, and action conditions:
 
 ```text
-Có quyền export báo cáo
-VÀ báo cáo thuộc phạm vi tenant được phép
-VÀ thời điểm nằm trong khoảng được phép
-VÀ ngữ cảnh mạng đáp ứng điều kiện
-VÀ có bằng chứng thiết bị phù hợp
+Has report export permission
+AND report is within permitted tenant scope
+AND timestamp is within permitted window
+AND network context meets conditions
+AND suitable device evidence exists
 ```
 
-Nếu một điều kiện nghiệp vụ không được đáp ứng, việc các điều kiện môi trường đều tốt không tự bù lại được, trừ khi policy có một luồng ngoại lệ được định nghĩa rõ.
+If a business condition is not met, favorable environmental conditions do not compensate for it, unless the policy defines an explicit exception flow.
 
-## 3. Các thuộc tính môi trường thường gặp
+## 3. Common Environment Attributes
 
-### 3.1. Thời điểm và lịch thực hiện
+### 3.1. Time and Execution Schedule
 
-Ví dụ:
+Examples:
 
 ```text
 evaluationTime
@@ -82,88 +82,88 @@ businessHours
 maintenanceWindow
 ```
 
-Có thể dùng để giới hạn thao tác theo một khoảng thời gian, lịch vận hành hoặc thời hạn được phê duyệt.
+These can restrict operations to a time window, operational schedule, or approved timeframe.
 
-Cần phân biệt:
+Distinguish among:
 
-- Thời điểm server đánh giá policy.
-- Thời điểm một hệ thống khác quan sát tín hiệu.
-- Thời điểm người dùng đăng nhập.
-- Thời điểm client tự khai báo.
-- Thời điểm một job được lên lịch và thời điểm nó thực sự chạy.
+- The time the server evaluates the policy.
+- The time another system observed a signal.
+- The time the user logged in.
+- The time self-reported by the client.
+- The time a job was scheduled versus when it actually runs.
 
-Những thời điểm này có ý nghĩa khác nhau. Trường `clientTime` trong request không nên được dùng để người gọi tự chứng minh rằng thao tác đang nằm trong giờ được phép.
+These timestamps carry different meanings. A `clientTime` field in the request should not be used by the caller to self-prove the operation falls within allowed hours.
 
-### 3.2. Ngữ cảnh mạng
+### 3.2. Network Context
 
-Các tín hiệu có thể bao gồm địa chỉ nguồn đã được xác định qua hạ tầng tin cậy, điểm truy cập riêng, vùng mạng hoặc đường truy cập từ xa được quản lý.
+Signals may include source address determined via trusted infrastructure, private access endpoint, network zone, or managed remote access path.
 
-Ví dụ:
+Examples:
 
 ```text
 sourceNetworkZone = APPROVED_REMOTE_ACCESS
 privateEndpointId = endpoint-billing-prod
 ```
 
-Một địa chỉ IP có thể đại diện cho NAT, proxy hoặc cổng VPN dùng chung. Nó chưa xác nhận người ngồi sau thiết bị là ai, thiết bị có an toàn không hoặc yêu cầu có quyền nghiệp vụ hay không.
+An IP address may represent a shared NAT, proxy, or VPN gateway. It does not yet confirm who sits behind the device, whether the device is secure, or whether the request has business permission.
 
-NIST SP 800-207 nêu rằng không nên mặc nhiên tin cậy tài sản hay tài khoản chỉ dựa trên vị trí mạng hoặc vị trí vật lý. Vì vậy, “đến từ mạng nội bộ” cần được hiểu là một điều kiện có phạm vi, không phải giấy phép truy cập mọi tài nguyên. [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final).
+NIST SP 800-207 states that assets or accounts should not be implicitly trusted solely based on network or physical location. Therefore, "coming from the internal network" must be understood as a scoped condition, not a license to access every resource. [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final).
 
-### 3.3. Tín hiệu thiết bị và phiên
+### 3.3. Device and Session Signals
 
-Một policy có thể yêu cầu thiết bị được quản lý, đáp ứng chính sách bảo mật hoặc có trạng thái kiểm tra còn hiệu lực. Các bằng chứng này cần được gắn với đúng thiết bị và phiên hoặc yêu cầu đang xét.
+A policy may require a managed device, compliance with security policies, or a valid check status. This evidence must be bound to the exact device and session or request being evaluated.
 
-Ví dụ:
+Examples:
 
 ```text
 devicePosture = COMPLIANT
-devicePostureObservedAt = thời điểm đã đo
-devicePostureIssuer = dịch vụ quản lý thiết bị được phép
+devicePostureObservedAt = measured timestamp
+devicePostureIssuer = permitted device management service
 ```
 
-Một cookie `managedDevice=true` do client tự tạo không có cùng giá trị với kết quả từ nguồn quản lý thiết bị đã được xác minh. Tương tự, tên trình duyệt hoặc hệ điều hành trong User-Agent không đủ để chứng minh thiết bị được quản lý.
+A `managedDevice=true` cookie created by the client does not carry the same value as a result from a verified device management source. Similarly, browser name or operating system in User-Agent is insufficient to prove a device is managed.
 
-“Compliant” là kết quả theo bộ kiểm tra và phiên bản chính sách cụ thể. Nó không bảo đảm thiết bị hoàn toàn không có rủi ro.
+"Compliant" is an outcome against a specific check suite and policy version. It does not guarantee the device is completely risk-free.
 
-### 3.4. Tín hiệu rủi ro và bất thường
+### 3.4. Risk and Anomaly Signals
 
-Một hệ thống có thể sử dụng kết quả phát hiện bất thường của phiên, cảnh báo về thiết bị hoặc một mức rủi ro được tính từ nguồn đã quy định.
+A system may use session anomaly detection results, device alerts, or a risk level computed from a specified source.
 
-Trước khi dùng, cần biết:
+Before using them, know:
 
-| Nội dung | Câu hỏi |
+| Aspect | Question |
 | --- | --- |
-| Ý nghĩa | Giá trị low/high được định nghĩa theo mô hình nào? |
-| Chủ thể | Rủi ro thuộc người dùng, thiết bị, phiên hay yêu cầu? |
-| Thời gian | Được tính lúc nào và còn giá trị đến khi nào? |
-| Độ phủ | Nguồn dữ liệu đã quan sát những gì? |
-| Xử lý lỗi | Không lấy được tín hiệu có bị hiểu nhầm thành low không? |
+| Meaning | Under which model are low/high values defined? |
+| Subject | Does risk belong to user, device, session, or request? |
+| Time | When was it computed and until when is it valid? |
+| Coverage | What did the data source observe? |
+| Error handling | Is failure to fetch the signal misinterpreted as low risk? |
 
-Không nên mặc định risk score bằng 0 khi API rủi ro timeout. Giá trị “không có thông tin” phải khác với kết quả được nguồn tin cậy xác nhận là mức thấp.
+Do not default risk score to 0 when the risk API times out. "No information available" must differ from a result confirmed as low risk by a trusted source.
 
-### 3.5. Điều kiện vận hành và workload
+### 3.5. Operational and Workload Conditions
 
-Đối với workload, context có thể liên quan đến môi trường chạy, cửa sổ triển khai, trạng thái một đợt xử lý được phê duyệt hoặc thông tin nền tảng đã xác minh.
+For workloads, context can relate to runtime environment, deployment window, status of an approved batch run, or verified platform info.
 
-Một job đối soát ban đêm không nên bị áp dụng lịch làm việc của nhân viên chỉ vì cùng gọi một dịch vụ. Cần có policy theo đúng loại chủ thể và nhiệm vụ, đồng thời bảo đảm người dùng không thể tự khai mình là workload để đi vào nhánh dễ hơn.
+An overnight reconciliation job should not be subjected to employee business-hours schedules just because it calls the same service. Policies must match the subject type and task, while ensuring users cannot self-claim to be a workload to take an easier branch.
 
-## 4. Một thuộc tính cần nhiều hơn tên và giá trị
+## 4. An Attribute Needs More Than a Name and Value
 
-Khi policy đọc `devicePosture = COMPLIANT`, hệ thống cần trả lời được ít nhất:
+When a policy reads `devicePosture = COMPLIANT`, the system must be able to answer at least:
 
 ```text
-Ai tạo ra giá trị?
-Nguồn đó có thẩm quyền cung cấp thuộc tính này không?
-Giá trị nói về chủ thể, thiết bị hoặc yêu cầu nào?
-Được quan sát vào lúc nào?
-Còn được sử dụng trong bao lâu?
-Dữ liệu có bị sửa trong quá trình truyền không?
-Có thay đổi hoặc thu hồi mới hơn không?
+Who created the value?
+Does that source have authority to provide this attribute?
+Which subject, device, or request does the value describe?
+When was it observed?
+How long can it still be used?
+Was the data modified in transit?
+Is there a newer change or revocation?
 ```
 
-NIST SP 800-205 dành riêng cho các vấn đề triển khai và chuẩn hóa thuộc tính trong hệ thống kiểm soát truy cập. Tài liệu này giúp đặt trọng tâm vào hệ thống thuộc tính, thay vì xem policy chỉ là phép so sánh chuỗi. [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final).
+NIST SP 800-205 is dedicated to implementation and standardization issues for attributes in access control systems. This document helps focus on the attribute system rather than viewing policy merely as string comparisons. [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final).
 
-Một mô hình bằng chứng minh họa:
+An illustrative evidence model:
 
 ```json
 {
@@ -178,55 +178,55 @@ Một mô hình bằng chứng minh họa:
 }
 ```
 
-Đây là dữ liệu giả định để giải thích mô hình, không phải schema của một sản phẩm.
+This is hypothetical data to explain the model, not a product schema.
 
-### 4.1. Có issuer không có nghĩa đã tin cậy
+### 4.1. Having an Issuer Does Not Mean It Is Trusted
 
-Người gọi có thể tự viết trường `issuer` bất kỳ trong JSON. Hệ thống cần xác minh nguồn bằng cơ chế phù hợp, chẳng hạn kênh được xác thực, danh tính dịch vụ hoặc bằng chứng có tính toàn vẹn được kiểm tra.
+A caller can write any `issuer` field in JSON. The system must verify the source through an appropriate mechanism, such as an authenticated channel, service identity, or integrity-checked evidence.
 
-Nếu dùng bằng chứng có chữ ký, việc xác minh còn cần kiểm tra các điều kiện của cơ chế đó, như nguồn phát, đối tượng nhận và thời hạn. Chữ ký hợp lệ không tự chứng minh giá trị còn mới hoặc được gắn với đúng request hiện tại.
+If signed evidence is used, verification must also check that mechanism's conditions, such as issuer, audience, and expiration. A valid signature does not by itself prove the value is fresh or bound to the current request.
 
-### 4.2. Ràng buộc bằng chứng với đúng đối tượng
+### 4.2. Binding Evidence to the Exact Target
 
-Một bằng chứng trạng thái tốt của thiết bị A không nên được dùng để cấp quyền cho request từ thiết bị B. Một tín hiệu rủi ro của phiên cũ không thể tự động đại diện cho phiên mới.
+Good posture evidence from device A should not grant permission for a request from device B. A risk signal from an old session cannot automatically represent a new session.
 
-Cần xác định khóa liên kết phù hợp: subject, device, session, request, workload hoặc tài nguyên. Cơ chế liên kết phải được phía tin cậy xác minh; so sánh hai chuỗi do cùng client gửi lên chưa tạo ra ràng buộc đáng tin cậy.
+Identify the right binding keys: subject, device, session, request, workload, or resource. The binding mechanism must be verified by a trusted party; comparing two strings sent together by the client does not create a trustworthy binding.
 
-### 4.3. Giá trị chuẩn hóa phải giữ nguyên ý nghĩa
+### 4.3. Normalized Values Must Preserve Meaning
 
-Các chuỗi `true`, `TRUE`, `1` và boolean `true` không nên bị chuyển đổi tùy tiện trong những lớp khác nhau. Tương tự, `internal`, `trusted` và `private` có thể đang được các đội dùng với ý nghĩa khác nhau.
+Strings `true`, `TRUE`, `1`, and boolean `true` should not be arbitrarily converted across layers. Similarly, `internal`, `trusted`, and `private` may be used by different teams with different meanings.
 
-Nên định nghĩa kiểu dữ liệu, tập giá trị hợp lệ và schema. Khi dữ liệu sai kiểu hoặc không nhận diện được, cần xử lý rõ thay vì tự coi nó là trường hợp an toàn.
+Define data types, valid value sets, and schemas. When data has the wrong type or is unrecognized, handle it explicitly rather than treating it as the safe case.
 
-## 5. Thu thập context tại ranh giới tin cậy
+## 5. Collecting Context at the Trust Boundary
 
-Một kiến trúc minh họa:
+An illustrative architecture:
 
 ```mermaid
 flowchart LR
-    C["Client gửi yêu cầu"] --> E["Edge hoặc API đã xác thực"]
-    E --> PEP["Điểm thực thi policy"]
-    CLK["Đồng hồ server"] --> CTX["Tập hợp context đã xác minh"]
-    NET["Quan sát mạng tin cậy"] --> CTX
-    DEV["Nguồn trạng thái thiết bị"] --> CTX
+    C["Client sends request"] --> E["Authenticated edge or API"]
+    E --> PEP["Policy enforcement point"]
+    CLK["Server clock"] --> CTX["Verified context assembly"]
+    NET["Trusted network observation"] --> CTX
+    DEV["Device posture source"] --> CTX
     PEP --> CTX
-    CTX --> PDP["Bộ đánh giá policy"]
-    PDP --> RES["Quyết định và lý do"]
+    CTX --> PDP["Policy decision point"]
+    PDP --> RES["Decision and reasons"]
     RES --> PEP
-    PEP --> APP["Thực hiện thao tác nếu được phép"]
+    PEP --> APP["Execute operation if permitted"]
 ```
 
-Các thuật ngữ thường gặp:
+Common terminology:
 
-- **PEP — Policy Enforcement Point**: nơi chặn hoặc cho thực hiện thao tác.
-- **PDP — Policy Decision Point**: nơi đánh giá policy từ các đầu vào.
-- **PIP — Policy Information Point**: nguồn hoặc cơ chế cung cấp thông tin thuộc tính.
+- **PEP — Policy Enforcement Point**: where the operation is blocked or allowed to execute.
+- **PDP — Policy Decision Point**: where policies are evaluated from inputs.
+- **PIP — Policy Information Point**: source or mechanism providing attribute information.
 
-Một hệ thống nhỏ có thể đặt các thành phần này trong cùng process. Việc tách vai trò giúp xác định nơi nào chịu trách nhiệm về nguồn dữ liệu, đánh giá và thực thi.
+A small system may place these components in the same process. Separating roles helps clarify who is responsible for data sources, evaluation, and enforcement.
 
-### 5.1. Không đọc thẳng header do client tự khai thành context tin cậy
+### 5.1. Do Not Directly Read Self-Asserted Client Headers as Trusted Context
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```http
 X-Device-Compliant: true
@@ -234,41 +234,41 @@ X-Network-Zone: corporate
 X-Current-Time: 2026-11-26T09:00:00+07:00
 ```
 
-Nếu backend trực tiếp sử dụng các header này mà không có cơ chế bảo vệ, người gọi có thể tự chọn dữ liệu thuận lợi cho policy.
+If the backend directly uses these headers without protection mechanisms, callers can pick values favorable to the policy.
 
-Trong một kiến trúc có gateway, có thể dùng metadata do gateway bổ sung sau khi xác minh, nhưng phải bảo vệ cả đường truy cập và cách xử lý header. Backend cần nhận biết nguồn gọi tin cậy; những giá trị từ request bên ngoài không được chen vào cùng vùng tin cậy.
+In an architecture with a gateway, metadata added by the gateway after verification can be used, provided both the access path and header handling are protected. The backend must identify trusted calling sources; values from external requests must not enter the same trust zone.
 
-### 5.2. Cẩn thận với X-Forwarded-For
+### 5.2. Be Careful with X-Forwarded-For
 
-Sau reverse proxy, địa chỉ peer trực tiếp thường là proxy. Tuy nhiên, lấy phần tử đầu tiên của X-Forwarded-For cũng không tự động cho ra IP đáng tin cậy.
+Behind a reverse proxy, the direct peer address is usually the proxy. However, taking the first element of X-Forwarded-For does not automatically yield a trustworthy IP.
 
-MDN lưu ý rằng các giá trị không được thêm bởi proxy tin cậy có thể bị giả mạo; sử dụng header này cho kiểm soát truy cập cần hiểu chuỗi proxy và các đường kết nối trực tiếp đến server. [MDN — X-Forwarded-For, Security and privacy concerns](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For#security_and_privacy_concerns).
+MDN notes that values not added by a trusted proxy can be spoofed; using this header for access control requires understanding the proxy chain and direct connection paths to the server. [MDN — X-Forwarded-For, Security and privacy concerns](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For#security_and_privacy_concerns).
 
-Thiết kế cần xác định proxy nào được tin, proxy xử lý các header đầu vào ra sao, cách chọn địa chỉ nguồn và liệu backend có bị truy cập vòng qua proxy không.
+The design must specify which proxies are trusted, how proxies handle incoming headers, how the source address is selected, and whether the backend can be reached bypassing the proxy.
 
-### 5.3. Tín hiệu cloud có semantics riêng
+### 5.3. Cloud Signals Have Specific Semantics
 
-AWS IAM cung cấp condition context keys như `aws:CurrentTime` và `aws:SourceIp`. Tài liệu AWS nêu rõ sự hiện diện và kiểu của từng key; chẳng hạn SourceIp có trường hợp không xuất hiện khi gọi qua VPC endpoint.
+AWS IAM provides condition context keys such as `aws:CurrentTime` and `aws:SourceIp`. AWS documentation specifies each key's presence and type; for instance, SourceIp may be absent when calling through a VPC endpoint.
 
-Cùng tài liệu cũng cảnh báo UserAgent do caller cung cấp nên không phù hợp làm bằng chứng ngăn người không được phép tự gửi request. [AWS IAM — Global condition context keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html).
+The same documentation warns that UserAgent is caller-provided and therefore unsuitable as evidence preventing unauthorized callers from sending requests. [AWS IAM — Global condition context keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html).
 
-Khi áp dụng một sản phẩm, cần đọc đúng semantics của key và operator. Không thể suy ra “không có trường này thì tự động deny” cho mọi ngôn ngữ policy hoặc mọi operator.
+When applying a product, read the exact semantics of keys and operators. One cannot infer "absent field means automatic deny" for every policy language or operator.
 
-## 6. Thời gian phải có semantics rõ ràng
+## 6. Time Must Have Clear Semantics
 
-### 6.1. Dùng thời điểm đánh giá từ nguồn server
+### 6.1. Use Evaluation Time from a Server Source
 
-Một policy “chỉ export từ 08:00 đến trước 18:00” phải xác định thời điểm nào là đầu vào. Thông thường, có thể lấy một `Instant` từ đồng hồ server tại lúc đánh giá và dùng nhất quán trong toàn quyết định.
+A policy "export only from 08:00 to before 18:00" must specify which timestamp is the input. Typically, capture one `Instant` from the server clock at evaluation time and use it consistently throughout the decision.
 
-Nếu mỗi điều kiện tự đọc thời gian riêng, request ở gần ranh giới có thể được đánh giá bằng hai thời điểm khác nhau. Một snapshot thời gian giúp giải thích và tái hiện quyết định.
+If each condition reads time separately, a request near a boundary could be evaluated with two different timestamps. A single time snapshot helps explain and reproduce decisions.
 
-Đồng hồ server và các nguồn tín hiệu cũng cần được vận hành để có sai lệch trong giới hạn mà hệ thống chấp nhận.
+Server clocks and signal sources must also be operated so skew stays within limits accepted by the system.
 
-### 6.2. Phân biệt Instant với giờ địa phương
+### 6.2. Distinguish Instant from Local Time
 
-Một `Instant` xác định một thời điểm trên dòng thời gian. Điều kiện “08:00” cần thêm múi giờ nghiệp vụ.
+An `Instant` identifies a point on the timeline. A condition like "08:00" also needs a business time zone.
 
-Ví dụ:
+Example:
 
 ```text
 evaluationTime = 2026-11-26T02:00:00Z
@@ -276,78 +276,78 @@ businessZone   = Asia/Ho_Chi_Minh
 localTime      = 09:00
 ```
 
-Không nên phụ thuộc múi giờ mặc định của máy chạy ứng dụng, vì môi trường phát triển và production có thể khác nhau. Múi giờ do client gửi cũng không nên tự thay đổi cửa sổ quyền của tổ chức.
+Do not depend on the host machine's default time zone, as development and production environments may differ. A client-sent time zone should also not alter the organization's permission window.
 
-Nếu nghiệp vụ sử dụng một vùng có chuyển giờ theo mùa, cần quy định cách xử lý giờ không tồn tại hoặc xuất hiện hai lần. Một offset cố định không phải lúc nào cũng tương đương một múi giờ có quy tắc lịch sử.
+If the business operates in a region with daylight saving transitions, define how nonexistent or repeated local times are handled. A fixed offset is not always equivalent to a time zone with historical rules.
 
-### 6.3. Quy định biên khoảng thời gian
+### 6.3. Define Interval Boundaries
 
-Bài dùng khoảng nửa mở:
+This lesson uses a half-open interval:
 
 ```text
 [08:00, 18:00)
 ```
 
-Nghĩa là đúng 08:00 được xét trong giờ, còn đúng 18:00 đã ra ngoài giờ.
+Meaning exact 08:00 is considered within hours, while exact 18:00 is outside hours.
 
-Lịch từ thứ Hai đến thứ Sáu chưa mô tả ngày nghỉ hoặc ngoại lệ đặc biệt. Nếu policy yêu cầu lịch làm việc chính thức, cần có nguồn lịch và cơ chế cập nhật phù hợp.
+A Monday-to-Friday schedule does not describe holidays or special exceptions. If a policy requires an official working calendar, a calendar source and appropriate update mechanism are needed.
 
-Một cửa sổ qua nửa đêm, ví dụ 22:00–02:00, cần thêm quy tắc ngày áp dụng. Thời điểm 01:00 thứ Bảy thuộc ca bắt đầu thứ Sáu hay bị cấm theo lịch thứ Bảy phải được xác định trước khi viết điều kiện.
+An overnight window, such as 22:00–02:00, needs an additional rule for applicable days. Whether Saturday 01:00 belongs to Friday's shift or is blocked under Saturday's schedule must be decided before writing conditions.
 
-## 7. Độ mới, dữ liệu thiếu và lỗi nguồn thuộc tính
+## 7. Freshness, Missing Data, and Attribute Source Errors
 
-### 7.1. Thời điểm nhận không thay thế thời điểm quan sát
+### 7.1. Receipt Time Does Not Replace Observation Time
 
-Một dịch vụ trả kết quả ngay lúc 09:00 nhưng dữ liệu posture được đo từ tuần trước. Trường `receivedAt = 09:00` không làm trạng thái đó trở thành dữ liệu mới.
+A service might return a result right at 09:00 while posture data was measured last week. `receivedAt = 09:00` does not make that state fresh data.
 
-Có thể cần xét:
+It may be necessary to consider:
 
 ```text
-observedAt  → khi sự kiện hoặc trạng thái được quan sát
-receivedAt  → khi hệ thống hiện tại nhận dữ liệu
-validUntil  → thời điểm nguồn hoặc hợp đồng không cho dùng tiếp
-policyTTL   → giới hạn tuổi dữ liệu mà policy chấp nhận
+observedAt  -> when the event or state was observed
+receivedAt  -> when the current system received the data
+validUntil  -> when the source or contract stops allowing use
+policyTTL   -> maximum data age accepted by the policy
 ```
 
-Độ mới tối đa do policy chấp nhận có thể nhỏ hơn thời hạn mà nguồn cung cấp. Bằng chứng còn hạn theo nguồn chưa chắc đáp ứng yêu cầu của một thao tác nhạy cảm.
+The maximum age accepted by the policy may be shorter than the validity window offered by the source. Evidence still valid per the source may fail requirements for a sensitive operation.
 
-### 7.2. Missing, unknown, false và error không giống nhau
+### 7.2. Missing, Unknown, False, and Error Are Not the Same
 
-| Trạng thái | Ý nghĩa minh họa |
+| Status | Illustrative meaning |
 | --- | --- |
-| Known-compliant | Nguồn hợp lệ xác nhận thiết bị đáp ứng điều kiện |
-| Known-noncompliant | Nguồn hợp lệ xác nhận thiết bị không đáp ứng |
-| Missing | Không có thuộc tính cần thiết |
-| Unknown | Nguồn chưa xác định được trạng thái |
-| Stale | Có dữ liệu nhưng quá cũ theo chính sách |
-| Error | Không lấy hoặc không đánh giá được dữ liệu |
+| Known-compliant | Valid source confirms device meets conditions |
+| Known-noncompliant | Valid source confirms device does not meet conditions |
+| Missing | Required attribute is absent |
+| Unknown | Source has not determined status |
+| Stale | Data exists but is too old per policy |
+| Error | Unable to fetch or evaluate data |
 
-Nếu policy yêu cầu bằng chứng thiết bị compliant, các trạng thái missing, unknown hoặc stale chưa đáp ứng yêu cầu đó. Không nên chuyển chúng thành compliant để tránh lỗi kỹ thuật.
+If a policy requires compliant device evidence, missing, unknown, or stale states do not satisfy that requirement. Do not turn them into compliant to avoid technical errors.
 
-Hệ thống có thể phân biệt quyết định **Deny** với **Indeterminate** để vận hành và giải thích nguyên nhân. Dù vậy, điểm thực thi của thao tác nhạy cảm chỉ nên tiếp tục khi đã có kết quả cho phép theo contract.
+The system can distinguish **Deny** from **Indeterminate** decisions for operations and explaining root causes. Nevertheless, enforcement points for sensitive operations should proceed only upon receiving a permit result per contract.
 
-Các tên quyết định trong ví dụ là mô hình giải thích của bài; ngôn ngữ policy cụ thể có thể định nghĩa thêm kết quả và thuật toán kết hợp riêng.
+Decision names in the example are an explanatory model for this lesson; specific policy languages may define additional outcomes and combining algorithms.
 
-### 7.3. Lỗi tín hiệu không nên tự làm điều kiện biến mất
+### 7.3. Signal Errors Should Not Make Conditions Disappear
 
-Một policy yêu cầu trạng thái thiết bị, nhưng khi dịch vụ posture timeout lại bỏ hẳn điều kiện đó, sẽ mở một đường truy cập khác đúng lúc thiếu bằng chứng.
+A policy requiring device posture that drops that condition altogether when the posture service times out opens an alternate access path precisely when evidence is missing.
 
-Có thể thiết kế tính khả dụng bằng cache còn hiệu lực, dự phòng nguồn hoặc luồng khác có điều kiện được phê duyệt. Những lựa chọn đó cần có semantics rõ, thay vì dùng một nhánh mặc định cho phép khi có exception.
+Availability can be designed using still-valid caches, redundant sources, or an approved fallback flow with explicit conditions. Those choices must have clear semantics, rather than a default allow branch on exceptions.
 
-## 8. Thiết kế một policy export có điều kiện môi trường
+## 8. Designing an Export Policy with Environmental Conditions
 
-Xét một ứng dụng báo cáo hóa đơn. Policy minh họa yêu cầu:
+Consider an invoice reporting application. The illustrative policy requires:
 
-1. Chủ thể đang hoạt động và có chức năng export.
-2. Báo cáo thuộc tenant mà chủ thể đang được phép thao tác.
-3. Action là export.
-4. Thời điểm đánh giá nằm từ 08:00 đến trước 18:00, thứ Hai đến thứ Sáu, theo Asia/Ho_Chi_Minh.
-5. Request đi qua vùng mạng được phê duyệt theo kết quả quan sát đã xác minh.
-6. Thiết bị đáp ứng điều kiện theo bằng chứng đã xác minh và còn đủ mới.
+1. Subject is active and has the export capability.
+2. Report belongs to a tenant the subject is permitted to operate on.
+3. Action is export.
+4. Evaluation time is from 08:00 to before 18:00, Monday through Friday, in Asia/Ho_Chi_Minh.
+5. Request traverses an approved network zone per verified observation.
+6. Device meets requirements per verified and sufficiently fresh evidence.
 
-Trong ví dụ, tín hiệu mạng có tuổi tối đa hai phút và tín hiệu posture có tuổi tối đa năm phút. Các con số phục vụ tình huống giảng dạy; chúng không phải mức chuẩn chung.
+In the example, the network signal has a maximum age of two minutes and the posture signal has a maximum age of five minutes. Numbers serve the teaching scenario; they are not universal baselines.
 
-Một mô tả policy ở mức khái niệm:
+A conceptual policy description:
 
 ```yaml
 policyId: billing-report-export
@@ -372,20 +372,20 @@ requirements:
 onMissingRequiredEvidence: no-permit
 ```
 
-Đây là YAML minh họa cách diễn đạt, không phải cấu hình chạy trực tiếp trong một policy engine. Cần chuyển nó thành semantics cụ thể của hệ thống được chọn, bao gồm cách kết hợp với policy khác.
+This is illustrative YAML showing how to express intent, not a configuration runnable directly in a policy engine. It must be translated into the chosen system's semantics, including how it combines with other policies.
 
-## 9. Ví dụ Java: đánh giá trên một snapshot thời gian
+## 9. Java Example: Evaluating Against a Time Snapshot
 
-Đoạn mã dùng Java 17 trở lên và không phụ thuộc framework.
+The snippet uses Java 17+ with no framework dependencies.
 
-Các giả định quan trọng:
+Key assumptions:
 
-- Subject và report được tạo từ dữ liệu phía server đã xác minh.
-- `exportAllowed` là kết quả từ cơ chế quản lý quyền của ứng dụng, không phải boolean do client gửi.
-- Context được một thành phần tin cậy tập hợp sau khi kiểm tra nguồn, tính toàn vẹn và ràng buộc thiết bị/phiên.
-- Request ID là giá trị nội bộ được truyền nhất quán trong luồng xử lý.
-- Đồng hồ đánh giá được tiêm qua `Clock`.
-- Ví dụ không cache quyết định và không triển khai thu thập hoặc xác minh bằng chứng.
+- Subject and report are constructed from verified server-side data.
+- `exportAllowed` is the outcome of the application's permission-management mechanism, not a client-sent boolean.
+- Context is assembled by a trusted component after verifying source, integrity, and device/session binding.
+- Request ID is an internal value passed consistently through the processing flow.
+- The evaluation clock is injected via `Clock`.
+- The example does not cache decisions and does not implement evidence collection or verification.
 
 ```java
 import java.time.Clock;
@@ -572,27 +572,27 @@ final class ReportExportPolicy {
 }
 ```
 
-### 9.1. Điều được thể hiện trong đoạn mã
+### 9.1. What Is Demonstrated in the Code
 
-Mọi phép so sánh sử dụng cùng một `now`. Điều kiện thời gian không bị phụ thuộc timezone mặc định của máy chạy.
+All comparisons use the same `now`. Time conditions do not depend on the host machine's default time zone.
 
-Tín hiệu được chấp nhận khi thời điểm quan sát không nằm sau lúc đánh giá, chưa hết `validUntil` và chưa chạm tuổi tối đa của policy. Tại đúng mốc hết hạn, điều kiện trả về false.
+A signal is accepted when observation time is not after evaluation time, `validUntil` has not been reached, and the policy's maximum age has not been hit. At exact expiration, the condition returns false.
 
-Trong ví dụ, tín hiệu có thời điểm quan sát ở tương lai bị coi là chưa dùng được. Một hệ thống cho phép sai lệch đồng hồ nhỏ có thể thiết kế tolerance riêng; tolerance phải có giới hạn rõ, thay vì bỏ kiểm tra thời gian.
+In the example, a signal with an observation time in the future is treated as unusable. A system allowing small clock skew can design a separate tolerance; tolerance must have an explicit limit, rather than skipping time checks.
 
-Nếu input nghiệp vụ đã cho biết yêu cầu không được phép, policy trả Deny mà không cần gọi thêm nguồn tín hiệu. Vì vậy, khi cùng lúc có nhiều vấn đề, reason thể hiện nhánh kiểm tra đã quyết định kết quả, không phải danh sách đầy đủ mọi vấn đề.
+If business inputs already show the request is not allowed, the policy returns Deny without calling additional signal sources. Therefore, when multiple issues exist simultaneously, the reason reflects the check branch that decided the outcome, not an exhaustive list of every issue.
 
-### 9.2. Kiểu dữ liệu không tự tạo ra độ tin cậy
+### 9.2. Data Types Do Not Automatically Create Trust
 
-Việc đặt tên class là `EnvironmentContext` hoặc dùng enum không xác thực nguồn phát. Nếu controller nhận JSON của client rồi tạo thẳng các record này, những điều kiện trong giả định đầu vào chưa được đáp ứng.
+Naming a class `EnvironmentContext` or using enums does not authenticate the issuer. If a controller receives client JSON and constructs these records directly, the input assumptions are violated.
 
-Đoạn mã chỉ so binding theo request và subject đã có trong context. Việc posture thực sự thuộc `deviceId` nào và thiết bị đó thuộc request hiện tại phải được thành phần tập hợp context xác minh trước đó.
+The code only checks binding by request and subject already present in context. Which `deviceId` the posture actually belongs to and whether that device belongs to the current request must be verified earlier by the context-assembly component.
 
-Tương tự, `Report.tenantId` phải đến từ bản ghi tài nguyên được server lấy đúng cách, không phải một tenantId client tự điền để khớp với subject.
+Similarly, `Report.tenantId` must come from the resource record properly fetched by the server, not a tenantId filled in by the client to match the subject.
 
-### 9.3. Điểm thực thi chỉ tiếp tục khi có Permit
+### 9.3. Enforcement Point Proceeds Only on Permit
 
-Luồng gọi cần kiểm tra effect cụ thể:
+The calling flow must check the exact effect:
 
 ```java
 Decision decision = policy.evaluate(
@@ -610,167 +610,171 @@ if (decision.effect() != Effect.PERMIT) {
 // Perform only the authorized export operation here.
 ```
 
-Không nên viết “nếu effect khác DENY thì cho phép”, vì cách đó sẽ cho cả Indeterminate đi qua.
+Do not write "if effect is not DENY then permit," because that would let Indeterminate pass through.
 
-Ứng dụng cần ánh xạ lỗi và log theo contract của mình. Không nên trả toàn bộ reason nội bộ cho người không có quyền biết cấu hình hoặc trạng thái kiểm soát.
+Applications must map errors and logs per their contract. Do not return all internal reasons to parties not authorized to know configuration or control state.
 
-### 9.4. Phạm vi chưa triển khai
+### 9.4. Scope Not Yet Implemented
 
-Ví dụ chưa hỗ trợ lịch nghỉ, cửa sổ qua nửa đêm, nguồn rủi ro, kiểm tra xác thực tăng cường, policy combining hoặc những điều kiện chi tiết hơn của từng báo cáo.
+The example does not yet support holiday calendars, overnight windows, risk sources, step-up authentication checks, policy combining, or more granular per-report conditions.
 
-Nếu đưa vào một hệ thống có nhiều policy, cần xác định rõ kết quả từ policy này kết hợp với các policy còn lại thế nào. Một Deny có bị một Permit khác vượt qua hay không phụ thuộc semantics được chọn; không nên mặc định mọi engine có cùng quy tắc.
+If placed in a multi-policy system, specify clearly how results from this policy combine with remaining policies. Whether a Deny can be overridden by another Permit depends on chosen semantics; do not assume every engine shares the same rules.
 
-Một lỗi ngoài dự kiến khi đánh giá cũng phải được điểm thực thi xử lý theo contract. Bắt exception rồi chạy tiếp thao tác export sẽ phá vỡ giới hạn mà policy dự định tạo ra.
+An unexpected evaluation error must also be handled by the enforcement point per contract. Catching an exception and continuing the export breaks the boundaries the policy intends to enforce.
 
-## 10. Cache và quyết định có thời hạn
+## 10. Caching and Time-Bounded Decisions
 
-### 10.1. Không cache chỉ theo userId
+### 10.1. Do Not Cache Solely by userId
 
-Giả sử Lan được Permit khi dùng thiết bị A qua đường truy cập hợp lệ. Nếu cache theo userId, một request từ thiết bị B hoặc cho tài nguyên khác có thể vô tình nhận lại quyết định đó.
+Suppose Lan receives Permit when using device A over a valid access path. If cached by userId, a request from device B or for another resource could inadvertently receive that decision again.
 
-Một khóa cache cần phản ánh mọi đầu vào có ảnh hưởng đến quyết định trong mô hình cụ thể, chẳng hạn chủ thể, tài nguyên, action, phạm vi tenant, phiên, thiết bị và phiên bản policy.
+A cache key must reflect all inputs affecting the decision in the specific model, such as subject, resource, action, tenant scope, session, device, and policy version.
 
-Với thuộc tính thay đổi theo từng request như quan sát đường mạng, không phải lúc nào một quyết định trước đó cũng có thể tái sử dụng. Có thể chọn chỉ cache bằng chứng trong giới hạn được cho phép, rồi đánh giá policy lại cho từng request.
+For attributes changing per request such as network observations, a prior decision cannot always be reused. One option is caching only evidence within allowed limits, then re-evaluating the policy for each request.
 
-### 10.2. Thời hạn cache cần tôn trọng ranh giới sớm nhất
+### 10.2. Cache Expiration Must Respect the Earliest Boundary
 
-Một Permit lúc 17:59:50 không nên được giữ mười phút nếu policy dừng cho phép lúc 18:00.
+A Permit at 17:59:50 should not be kept for ten minutes if the policy stops permitting at 18:00.
 
-Một giới hạn khái niệm cho thời điểm hết hiệu lực:
-
-```text
-decisionExpiresAt không được muộn hơn các mốc liên quan:
-
-  evaluatedAt + giới hạn tuổi quyết định
-  observedAt + giới hạn tuổi từng tín hiệu
-  validUntil của từng bằng chứng
-  ranh giới thời gian tiếp theo của policy
-  thời điểm hết hạn quyền hoặc phiên mà quyết định phụ thuộc
-```
-
-Chọn mốc sớm nhất chỉ giải quyết giới hạn thời gian đã biết. Một sự kiện mới như thu hồi quyền, thiết bị chuyển sang noncompliant hoặc policy đổi có thể yêu cầu vô hiệu cache sớm hơn.
-
-Cần xác định độ trễ thu hồi chấp nhận được và cơ chế cập nhật. TTL không phải bằng chứng rằng mọi thay đổi có hiệu lực tức thì.
-
-### 10.3. Snapshot nhất quán không đồng nghĩa còn đúng mãi
-
-Một snapshot giúp giải thích trạng thái được dùng tại lúc đánh giá. Sau đó, người dùng có thể đổi mạng, thiết bị phát cảnh báo hoặc quyền nghiệp vụ bị thu hồi.
-
-Với thao tác nhanh, policy có thể được định nghĩa để quyết định tại thời điểm thực hiện. Với phiên dài, stream hoặc tác vụ nền, cần xác định điểm nào phải đánh giá lại và điều gì xảy ra khi điều kiện không còn thỏa.
-
-Không nên dùng một Permit từ đầu phiên như quyền thực hiện mọi thao tác về sau nếu contract không cho phép như vậy.
-
-## 11. Tác vụ bất đồng bộ cần xác định ngữ cảnh đang nói về ai
-
-Một yêu cầu export có thể đi qua hàng đợi:
+A conceptual bound for expiration time:
 
 ```text
-Người dùng yêu cầu export
-        ↓
-Hệ thống ghi job
-        ↓
-Worker chạy sau đó
-        ↓
-Tạo file báo cáo
-        ↓
-Người dùng tải file
+decisionExpiresAt must not be later than any relevant milestone:
+
+  evaluatedAt + decision age limit
+  observedAt + age limit of each signal
+  validUntil of each piece of evidence
+  next policy time boundary
+  expiration of permissions or sessions the decision depends on
 ```
 
-Mỗi bước có ngữ cảnh khác nhau:
+Picking the earliest milestone handles only known time limits. New events such as permission revocation, device becoming noncompliant, or policy change may require invalidating the cache earlier.
 
-| Bước | Điều cần xác định |
+Specify acceptable revocation latency and update mechanisms. A TTL is not proof that every change takes effect immediately.
+
+### 10.3. A Consistent Snapshot Does Not Mean Forever Accurate
+
+A snapshot helps explain the state used at evaluation time. Afterward, the user may change networks, the device may raise an alert, or business permissions may be revoked.
+
+For fast operations, policies can be defined to decide at execution time. For long sessions, streams, or background tasks, specify at which points re-evaluation is required and what happens when conditions cease to hold.
+
+Do not use a Permit from the start of a session as permission for every subsequent operation unless the contract permits it.
+
+## 11. Asynchronous Tasks Need to Identify Whose Context Applies
+
+An export request can pass through a queue:
+
+```text
+User requests export
+        |
+        v
+System records job
+        |
+        v
+Worker runs later
+        |
+        v
+Creates report file
+        |
+        v
+User downloads file
+```
+
+Each step has a different context:
+
+| Step | What must be determined |
 | --- | --- |
-| Nhận yêu cầu | Người dùng có được yêu cầu export lúc này không? |
-| Chạy job | Workload được phép xử lý tài nguyên nào, thay ai, trong thời hạn nào? |
-| Tạo kết quả | Nội dung báo cáo có nằm trong phạm vi được duyệt không? |
-| Tải kết quả | Người tải hiện còn quyền nhận dữ liệu và đáp ứng điều kiện cần thiết không? |
+| Receive request | Is the user allowed to request export right now? |
+| Run job | Which resources may the workload process, on whose behalf, within what timeframe? |
+| Create output | Is report content within approved scope? |
+| Download output | Does the downloader still have permission to receive the data and meet required conditions? |
 
-IP của worker không phải IP của người đã yêu cầu export. Tín hiệu thiết bị của người dùng lúc gửi job cũng không tự đại diện cho lần tải file nhiều giờ sau.
+The worker's IP is not the IP of the person who requested the export. The user's device signal when submitting the job also does not automatically represent the file download hours later.
 
-Thiết kế có thể dùng một cơ chế ủy quyền tác vụ có phạm vi và thời hạn rõ. Phải quy định điều kiện nào được kiểm tra lúc gửi, lúc chạy và lúc nhận kết quả, thay vì sao chép context cũ vào job rồi coi nó là context hiện tại.
+The design can use a task delegation mechanism with explicit scope and expiration. Specify which conditions are checked at submission, execution, and result retrieval, rather than copying old context into the job and treating it as current context.
 
-Một URL tải file có thời hạn cần được đánh giá theo khả năng mà nó thực sự trao. Nếu người giữ URL có thể tải mà không qua policy môi trường, ranh giới bảo vệ lúc export và lúc phân phối kết quả đã khác nhau.
+A time-limited download URL must be evaluated by the capability it actually grants. If anyone holding the URL can download without passing environmental policies, protection boundaries at export time and result distribution time have diverged.
 
-## 12. Tình huống vận dụng và các ranh giới cần chứng minh
+## 12. Practical Scenarios and Boundaries to Prove
 
-### 12.1. Request hợp lệ trong tình huống minh họa
+### 12.1. Valid Request in the Illustrative Scenario
 
-Giả sử:
+Suppose:
 
 ```text
-Chủ thể: user-lan, hoạt động, có quyền export
-Báo cáo: report-731, tenant acme
-Tenant được phép của Lan: acme
+Subject: user-lan, active, has export permission
+Report: report-731, tenant acme
+Lan's permitted tenant: acme
 
-Thời điểm đánh giá:
+Evaluation time:
   2026-11-26T02:00:00Z
-  tương ứng 09:00 ở Asia/Ho_Chi_Minh
+  corresponding to 09:00 in Asia/Ho_Chi_Minh
 
-Tín hiệu mạng:
+Network signal:
   APPROVED
-  được quan sát 30 giây trước
+  observed 30 seconds ago
 
-Tín hiệu thiết bị:
+Device signal:
   COMPLIANT
-  được quan sát 2 phút trước
+  observed 2 minutes ago
 
-Bằng chứng:
-  nguồn và binding đã được xác minh
-  validUntil chưa đến
+Evidence:
+  source and binding verified
+  validUntil not yet reached
 ```
 
-Trong phạm vi policy ví dụ, request có thể nhận Permit. Điều đó không tạo quyền export báo cáo của tenant khác hoặc quyền gọi action hoàn tiền.
+Within the example policy scope, the request can receive Permit. That does not create permission to export reports of another tenant or call a refund action.
 
-### 12.2. Thay đổi một điều kiện
+### 12.2. Changing One Condition
 
-| Thay đổi | Kết quả theo ví dụ |
+| Change | Result per example |
 | --- | --- |
-| Đánh giá đúng 08:00 ngày làm việc, các điều kiện khác hợp lệ | Nằm trong cửa sổ |
-| Đánh giá đúng 18:00 | Deny vì ngoài cửa sổ |
-| Đánh giá vào cuối tuần | Deny theo lịch minh họa |
-| Report thuộc tenant khác | Deny vì điều kiện nghiệp vụ không đáp ứng |
-| Client tự gửi header compliant nhưng không có bằng chứng đã xác minh | Không đủ đầu vào để Permit |
-| Tín hiệu mạng chạm tuổi tối đa hai phút | Indeterminate do bằng chứng không còn dùng được |
-| Bằng chứng còn mới nhưng nguồn xác nhận NON_COMPLIANT | Deny |
-| Nguồn posture trả UNKNOWN | Indeterminate |
-| Dịch vụ posture timeout và không có bằng chứng còn hiệu lực | Không Permit |
-| Context thuộc request hoặc subject khác | Deny do binding không khớp |
-| Đồng hồ bằng chứng ở tương lai theo quy tắc của ví dụ | Indeterminate |
-| Permit cũ được dùng lại sau ranh giới 18:00 | Cache không được vượt ranh giới policy |
+| Evaluated at exact 08:00 on a workday, other conditions valid | Within window |
+| Evaluated at exact 18:00 | Deny due to outside window |
+| Evaluated on weekend | Deny per illustrative schedule |
+| Report belongs to another tenant | Deny because business condition is unmet |
+| Client sends compliant header without verified evidence | Insufficient input to Permit |
+| Network signal hits two-minute max age | Indeterminate because evidence is no longer usable |
+| Evidence is fresh, but source confirms NON_COMPLIANT | Deny |
+| Posture source returns UNKNOWN | Indeterminate |
+| Posture service times out with no valid evidence | Do not Permit |
+| Context belongs to another request or subject | Deny due to binding mismatch |
+| Evidence timestamp is in the future per example rules | Indeterminate |
+| Old Permit reused past the 18:00 boundary | Cache must not cross policy boundary |
 
-Bảng mô tả các kết quả thiết kế cần chứng minh. Nó không phải báo cáo đã chạy kiểm thử một ứng dụng cụ thể.
+The table describes design outcomes to prove. It is not a test execution report for a specific application.
 
-### 12.3. GeoIP và thiết bị cần được đọc đúng mức
+### 12.3. GeoIP and Device Must Be Read at the Right Assurance Level
 
-Nếu hệ thống thêm một tín hiệu vị trí suy ra từ IP, cần hiểu đó là kết quả suy luận của nguồn, có thể bị ảnh hưởng bởi proxy, VPN hoặc dữ liệu định vị chưa cập nhật.
+If the system adds a location signal derived from IP, understand that it is a source inference affected by proxies, VPNs, or outdated geolocation data.
 
-Không nên đồng nhất “IP ở một vùng” với “người dùng đang có mặt tại vị trí vật lý đó”. Một policy phụ thuộc vị trí cần xác định loại bằng chứng và mức chắc chắn được yêu cầu.
+Do not equate "IP in a region" with "user is physically present at that location." A location-dependent policy must specify the type of evidence and required assurance level.
 
-Tương tự, một tín hiệu thiết bị compliant không thay thế kiểm tra quyền tài nguyên. Kết hợp nhiều điều kiện chỉ có ý nghĩa khi từng điều kiện được hiểu đúng và có nguồn phù hợp.
+Similarly, a compliant device signal does not replace resource permission checks. Combining multiple conditions is meaningful only when each condition is properly understood and backed by an appropriate source.
 
-## 13. Vận hành hệ thống thuộc tính môi trường
+## 13. Operating the Environment Attribute System
 
-### 13.1. Có chủ sở hữu cho từng thuộc tính
+### 13.1. Assign an Owner for Each Attribute
 
-Một catalog thuộc tính có thể ghi nhận:
+An attribute catalog can record:
 
 ```text
-Tên và mô tả
-Kiểu dữ liệu, đơn vị và tập giá trị
-Đối tượng được mô tả
-Nguồn có thẩm quyền
-Cách xác minh và ràng buộc
-Ý nghĩa các timestamp
-Tuổi dữ liệu tối đa
-Hành vi khi missing, stale hoặc error
-Phiên bản schema và owner
+Name and description
+Data type, unit, and value set
+Described object
+Authoritative source
+Verification and binding method
+Timestamp semantics
+Maximum data age
+Behavior when missing, stale, or error
+Schema version and owner
 ```
 
-Khi thay cách tính network zone hoặc đổi chuẩn posture, cần biết policy nào phụ thuộc. Nếu ý nghĩa của một giá trị thay đổi nhưng tên vẫn giữ nguyên, quyết định có thể thay đổi mà người viết policy không nhận ra.
+When changing network zone calculation or changing posture standards, know which policies depend on them. If a value's meaning changes while its name remains the same, decisions can shift without policy authors noticing.
 
-### 13.2. Log đủ giải thích nhưng giới hạn dữ liệu nhạy cảm
+### 13.2. Logs Sufficient to Explain Yet Limiting Sensitive Data
 
-Một log quyết định minh họa:
+An illustrative decision log:
 
 ```json
 {
@@ -787,46 +791,46 @@ Một log quyết định minh họa:
 }
 ```
 
-Có thể cần dữ liệu chi tiết hơn để điều tra, nhưng không nên ghi toàn bộ token, credential hoặc mọi thông tin thiết bị vào log quyết định.
+More detailed data may be needed for investigations, but do not write full tokens, credentials, or all device details into decision logs.
 
-Địa chỉ IP, vị trí và thông tin thiết bị có thể bộc lộ hoạt động của người dùng. Cần giới hạn người đọc, thời gian lưu và mức dữ liệu phù hợp với mục đích vận hành.
+IP addresses, locations, and device info can reveal user activity. Restrict readers, retention periods, and data detail appropriately for operational purposes.
 
-### 13.3. Theo dõi lỗi dữ liệu riêng với vi phạm policy
+### 13.3. Track Data Errors Separately from Policy Violations
 
-Các tín hiệu có ích gồm tỷ lệ thiếu thuộc tính bắt buộc, lỗi nguồn posture, độ trễ thu thập, số bằng chứng bị coi là stale và số request bị từ chối do điều kiện thực sự không phù hợp.
+Useful metrics include missing required attribute rate, posture source errors, collection latency, count of evidence marked stale, and requests denied due to genuinely unmet conditions.
 
-Nếu gộp tất cả vào một lý do “không có quyền”, đội vận hành khó phân biệt policy đang chặn đúng với nguồn dữ liệu đang hỏng.
+If all are lumped into one "unauthorized" reason, operations teams struggle to distinguish policies blocking rightly from broken data sources.
 
-Khi điều chỉnh TTL để giảm lỗi, cần đánh giá khoảng thời gian hệ thống chấp nhận trạng thái cũ. Tăng TTL chỉ thay đổi mức chịu dữ liệu cũ; nó không sửa nguyên nhân nguồn cung cấp bị chậm.
+When adjusting TTLs to reduce errors, evaluate how long the system accepts stale state. Increasing TTL only changes stale-data tolerance; it does not fix slow provisioning sources.
 
-## 14. Những cách hiểu sai thường gặp
+## 14. Common Misconceptions
 
-| Cách hiểu sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| Environment attribute là mọi field không thuộc user | Cần mô hình hóa đúng đối tượng, ý nghĩa và nguồn dữ liệu |
-| Ở mạng nội bộ thì được truy cập | Mạng chỉ là một điều kiện; còn quyền subject, resource và action |
-| User-Agent chứng minh thiết bị được quản lý | Đây là giá trị caller có thể tự cung cấp |
-| Có header IP thì đã biết nguồn đáng tin | Phải xét proxy, đường truy cập và cách chọn địa chỉ |
-| Có chữ ký thì dữ liệu chắc chắn còn mới | Tính toàn vẹn, độ mới và binding là các yêu cầu khác nhau |
-| Không có risk score thì coi là rủi ro thấp | Missing hoặc error chưa phải kết quả low |
-| Token còn hạn nghĩa là posture còn hợp lệ | Thời hạn token và tuổi tín hiệu có semantics riêng |
-| Permit được giữ đến hết phiên | Phải theo contract, ranh giới thời gian và thay đổi thuộc tính |
-| Giờ của máy chủ luôn là giờ nghiệp vụ | Cần xác định rõ múi giờ trong policy |
-| Worker chạy job có cùng context với người gửi | Đây là hai giai đoạn và có thể là hai chủ thể khác nhau |
-| Indeterminate không phải Deny nên có thể cho qua | Điểm thực thi cần Permit rõ ràng để tiếp tục thao tác được bảo vệ |
+| Environment attributes are any fields not belonging to the user | Must properly model object, meaning, and data source |
+| Being on the internal network grants access | Network is just one condition; subject, resource, and action permissions still apply |
+| User-Agent proves a managed device | This is a value callers can self-supply |
+| Having an IP header means knowing the trusted source | Must examine proxies, access paths, and address selection |
+| Having a signature means data is definitely fresh | Integrity, freshness, and binding are distinct requirements |
+| No risk score means low risk | Missing or error is not a low result |
+| An unexpired token means posture is still valid | Token lifetime and signal age have separate semantics |
+| Permit lasts for the whole session | Must follow contracts, time boundaries, and attribute changes |
+| Server local time is always business time | Must specify time zone explicitly in policies |
+| A worker running a job has the same context as the submitter | These are two stages and potentially two different subjects |
+| Indeterminate is not Deny so it can pass | Enforcement points need an explicit Permit to proceed with protected operations |
 
-## 15. Những điểm cần nắm vững
+## 15. Key Takeaways
 
-Thuộc tính môi trường giúp ABAC xét điều kiện quanh yêu cầu thay vì chỉ nhìn danh tính hoặc tên role. Giá trị của chúng phụ thuộc vào nguồn có thẩm quyền, cách ràng buộc, độ mới và semantics mà policy đã định nghĩa.
+Environment attributes enable ABAC to inspect conditions around a request rather than looking only at identity or role names. Their value depends on authoritative sources, binding methods, freshness, and policy-defined semantics.
 
-Khi thiết kế một điều kiện, hãy xác định thuộc tính nói về ai hoặc điều gì, được đo lúc nào, dùng được trong bao lâu và xử lý thế nào khi không có bằng chứng phù hợp. Với thời gian, cần nêu múi giờ và biên khoảng; với mạng và thiết bị, cần bảo vệ ranh giới thu thập dữ liệu.
+When designing a condition, specify who or what the attribute describes, when it is measured, how long it remains usable, and how to handle missing suitable evidence. For time, specify time zones and interval boundaries; for network and device, protect data collection boundaries.
 
-Một quyết định cho phép cần gắn với đúng chủ thể, tài nguyên, action và context đã được đánh giá. Cache, phiên dài và tác vụ nền phải giữ được các giới hạn đó tại từng điểm thực thi liên quan.
+A permit decision must bind to the exact subject, resource, action, and context evaluated. Caches, long-lived sessions, and background tasks must preserve those bounds at every relevant enforcement point.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-162 — Guide to Attribute Based Access Control Definition and Considerations](https://csrc.nist.gov/pubs/sp/800/162/upd2/final): mô hình ABAC và các nhóm thuộc tính đầu vào.
-- [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final): các vấn đề về thiết kế và triển khai hệ thống thuộc tính.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): vai trò của danh tính, tài sản và ngữ cảnh trong kiểm soát truy cập.
-- [MDN — X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For): ý nghĩa header và rủi ro khi dùng cho quyết định bảo mật.
-- [AWS IAM — Global condition context keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html): ví dụ context key có kiểu, điều kiện hiện diện và giới hạn sử dụng cụ thể.
+- [NIST SP 800-162 — Guide to Attribute Based Access Control Definition and Considerations](https://csrc.nist.gov/pubs/sp/800/162/upd2/final): ABAC model and input attribute groups.
+- [NIST SP 800-205 — Attribute Considerations for Access Control Systems](https://csrc.nist.gov/pubs/sp/800/205/final): issues in designing and implementing attribute systems.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): roles of identity, assets, and context in access control.
+- [MDN — X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For): header meaning and risks when used for security decisions.
+- [AWS IAM — Global condition context keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html): examples of context keys with specific types, presence conditions, and usage limits.

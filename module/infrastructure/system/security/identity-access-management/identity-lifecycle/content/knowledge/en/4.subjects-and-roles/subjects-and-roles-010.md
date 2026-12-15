@@ -1,80 +1,80 @@
-# Identity owner trong quản lý chủ thể và vai trò IAM
+# Identity Owner in IAM Subject and Role Management
 
-## 1. Identity owner là ai và vì sao cần xác định?
+## 1. Who Is an Identity Owner and Why Must One Be Designated?
 
-Trong Identity and Access Management (IAM), **identity owner** là cá nhân hoặc đơn vị được chỉ định **chịu trách nhiệm về vòng đời và tính hợp lệ của một danh tính số**, bao gồm việc xác nhận danh tính đó còn cần tồn tại, có quan hệ nghiệp vụ hợp lệ với tổ chức và được quản lý theo chính sách. Tùy mô hình quản trị, vai trò này có thể được gọi là *identity custodian*, *account sponsor* hoặc *responsible owner*, nhưng các tên gọi không luôn đồng nghĩa; tổ chức phải quy định rõ trách nhiệm tương ứng.
+In Identity and Access Management (IAM), an **identity owner** is the designated individual or unit **accountable for the lifecycle and validity of a digital identity**, including confirming that the identity still needs to exist, has a valid business relationship with the organization, and is governed per policy. Depending on governance models, this role may be called *identity custodian*, *account sponsor*, or *responsible owner*, though the names are not always synonymous; organizations must clearly define corresponding responsibilities.
 
-Ví dụ: một tài khoản tích hợp `svc-payment-export` chạy hằng đêm để gửi tệp đối soát. Tài khoản có thể vẫn đăng nhập được nhiều năm sau khi người tạo chuyển công tác. Nếu không có người chịu trách nhiệm hiện tại, không ai xác nhận có nên tiếp tục duy trì quyền, ai được phê duyệt thay đổi và khi ngừng dịch vụ phải thu hồi tài khoản ra sao. **Identity owner** giải quyết lỗ hổng trách nhiệm đó.
+Example: an integration account `svc-payment-export` runs nightly to transmit reconciliation files. The account may continue logging in for years after its creator transfers roles. Without a current accountable person, nobody confirms whether permissions should persist, who can approve changes, or how to revoke the account when the service retires. The **identity owner** closes that accountability gap.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, vai trò này gắn trực tiếp với quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**: từ xác minh, tạo tài khoản, phân quyền đến rà soát, điều chuyển và thu hồi. Identity owner phối hợp với IdP, SSO, SCIM, IGA và các chính sách RBAC/ABAC để giảm danh tính mồ côi và quyền truy cập tồn dư; họ không nhất thiết tự vận hành những hệ thống kỹ thuật đó.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, this role ties directly to identity lifecycle management under **Joiner–Mover–Leaver (JML)**: from verification, account creation, and authorization to review, transfer, and revocation. Identity owners coordinate with IdP, SSO, SCIM, IGA, and RBAC/ABAC policies to reduce orphaned identities and residual access permissions; they do not necessarily operate those technical systems themselves.
 
-**Mục tiêu bài học:** sau khi đọc, người học có thể xác định đúng identity owner cho từng loại chủ thể; phân biệt owner với chủ thể, người quản lý và chủ tài nguyên; thiết kế việc gắn/chuyển giao owner; mô tả trách nhiệm trong JML; và kiểm tra bằng chứng quản trị cho tài khoản người dùng lẫn danh tính dịch vụ.
+**Lesson objective:** after reading, learners can identify the right identity owner for each subject type; distinguish owner from subject, manager, and resource owner; design owner assignment/handover; describe responsibilities in JML; and inspect governance evidence for both user accounts and service identities.
 
-## 2. Phân biệt identity owner với các vai trò liên quan
+## 2. Distinguishing Identity Owner from Related Roles
 
-Một điểm dễ nhầm là từ *owner* xuất hiện trong nhiều vị trí của IAM. Để tránh phê duyệt sai thẩm quyền, cần xác định **owner của đối tượng nào**.
+A common source of confusion is that *owner* appears in many places in IAM. To avoid misdirected approvals, clarify **owner of which object**.
 
-| Vai trò | Đối tượng chịu trách nhiệm | Ví dụ quyết định hoặc hành động | Điều không mặc nhiên thuộc vai trò |
+| Role | Accountable Object | Example Decisions or Actions | What Does Not Automatically Belong to the Role |
 | --- | --- | --- | --- |
-| **Identity owner** | Tính hợp lệ, người chịu trách nhiệm và vòng đời của một danh tính | Xác nhận danh tính còn cần thiết, định kỳ tái xác nhận sponsor, phối hợp khi nghỉ việc hoặc ngừng dịch vụ | Không được tự cấp mọi quyền lên mọi ứng dụng |
-| **Identity subject** | Chủ thể được danh tính đại diện | Nhân viên sử dụng tài khoản, workload gọi API | Là chủ thể không tự động có thẩm quyền sửa quan hệ lao động hay duyệt quyền của mình |
-| **Manager / line manager** | Quan hệ quản lý và nhu cầu công việc của nhân viên | Xác nhận vai trò công việc, phê duyệt nhu cầu theo chính sách | Không nhất thiết là chủ hệ thống hoặc chủ dữ liệu |
-| **Sponsor** | Quan hệ bảo trợ của nhà thầu, khách B2B hoặc danh tính đặc thù | Xác nhận hợp đồng, dự án, thời hạn và việc tiếp tục sử dụng | Không mặc nhiên là người vận hành IdP |
-| **Application owner** | Ứng dụng, chức năng và quyền trong ứng dụng | Định nghĩa vai trò ứng dụng, duyệt quyền đặc biệt | Không là nguồn sự thật về tình trạng làm việc của mọi người dùng |
-| **Data / resource owner** | Tập dữ liệu, tài nguyên hoặc phân loại nhạy cảm | Quyết định điều kiện ai được đọc/sửa dữ liệu | Không mặc nhiên quản lý hồ sơ danh tính |
-| **Entitlement owner** | Một vai trò, nhóm hoặc quyền cụ thể | Đánh giá rủi ro và chấp thuận cấp quyền nhạy cảm | Không nhất thiết quyết định việc tạo danh tính |
-| **IAM/IGA administrator** | Nền tảng, quy trình cấp phát và chính sách vận hành | Cấu hình workflow, thực thi provisioning, theo dõi lỗi | Không nên là người duyệt toàn bộ yêu cầu chỉ vì có quyền kỹ thuật |
-| **Source-of-truth owner** | Nguồn dữ liệu có thẩm quyền và chất lượng dữ liệu | Duy trì HRIS, danh mục nhà thầu hoặc service registry | Không đồng nghĩa owner của từng danh tính cụ thể |
+| **Identity owner** | Validity, accountability, and lifecycle of an identity | Confirm identity is still needed, periodically recertify sponsor, coordinate upon departure or service retirement | Cannot self-grant any permission on every application |
+| **Identity subject** | Entity represented by the identity | Employee using an account, workload calling an API | Being the subject does not grant authority to edit employment status or approve one's own rights |
+| **Manager / line manager** | Reporting line and employee job needs | Confirm job role, approve needs per policy | Not necessarily system owner or data owner |
+| **Sponsor** | Sponsorship relationship for contractors, B2B guests, or special identities | Confirm contract, project, duration, and continued use | Not automatically an IdP operator |
+| **Application owner** | Application, features, and in-app permissions | Define app roles, approve special privileges | Not the source of truth on employment status for all users |
+| **Data / resource owner** | Dataset, resource, or sensitivity classification | Decide conditions for who can read/edit data | Does not automatically manage identity profiles |
+| **Entitlement owner** | A specific role, group, or permission | Assess risk and approve sensitive permission grants | Does not necessarily decide identity creation |
+| **IAM/IGA administrator** | Platform, provisioning workflows, and operational policies | Configure workflows, execute provisioning, track errors | Should not approve all requests merely due to technical privilege |
+| **Source-of-truth owner** | Authoritative data source and data quality | Maintain HRIS, contractor catalog, or service registry | Not synonymous with owner of each individual identity |
 
-Một nhân viên thường trực tiếp dùng tài khoản của mình, nhưng vòng đời nhân sự do HR và quản lý nghiệp vụ xác nhận. Một ứng dụng có *application owner* chịu trách nhiệm hệ thống, trong khi tài khoản dịch vụ của ứng dụng có *identity owner* là chủ dịch vụ được tổ chức chỉ định. Hai vai trò có thể do cùng người đảm nhiệm nhưng vẫn cần tách **trách nhiệm** trong thiết kế.
+An employee typically uses their account directly, while HR and business management confirm the employment lifecycle. An application has an *application owner* responsible for the system, while the application's service account has an *identity owner* designated as the service owner by the organization. The same person may hold both roles, yet **responsibilities** must still be separated in design.
 
-> Quy tắc hữu ích: **Identity owner chịu trách nhiệm danh tính có còn hợp lệ và được quản trị hay không; resource/entitlement owner quyết định danh tính được phép làm gì trên tài nguyên của họ.** Chính sách IGA có thể yêu cầu nhiều người cùng phê duyệt.
+> Useful rule: **The identity owner is accountable for whether the identity remains valid and governed; the resource/entitlement owner decides what the identity may do on their resources.** IGA policies may require multiple approvers together.
 
-### “Owner” có nghĩa là sở hữu danh tính của người khác không?
+### Does "Owner" Mean Owning Another Person's Identity?
 
-Không nên hiểu identity owner là người sở hữu con người hoặc có toàn quyền đối với dữ liệu cá nhân của họ. Vai trò này là **trách nhiệm quản trị và đầu mối giải trình**, chịu giới hạn bởi chính sách an ninh, bảo vệ dữ liệu và quyền của chủ thể dữ liệu. Các quyền truy cập vào thông tin cá nhân, thao tác khóa tài khoản, xem log hoặc phê duyệt quyền đều phải được cấp riêng theo nguyên tắc đặc quyền tối thiểu.
+Do not interpret identity owner as owning a human being or holding full rights over their personal data. This role is **governance accountability and a point of escalation**, bounded by security policies, data protection, and data subject rights. Permissions to access personal data, lock accounts, view logs, or approve access must all be granted separately under least privilege.
 
-## 3. Xác định owner theo loại chủ thể
+## 3. Determining Owner by Subject Type
 
-Không thể áp đặt một quy tắc `owner = manager` cho tất cả danh tính. Chủ thể khác nhau đòi hỏi bằng chứng và cách xác định owner khác nhau.
+A single `owner = manager` rule cannot be imposed on all identities. Different subjects require different evidence and owner assignment rules.
 
-| Loại danh tính | Ai thường là identity owner hoặc đầu mối chịu trách nhiệm? | Dữ liệu có thẩm quyền hỗ trợ quyết định | Kích hoạt cần chú ý |
+| Identity Type | Who Is Typically the Identity Owner or Accountable Contact? | Authoritative Data Supporting Decision | Triggers to Watch |
 | --- | --- | --- | --- |
-| Nhân viên (*workforce*) | Người quản lý/bộ phận được giao theo chính sách; HR chịu trách nhiệm trạng thái nhân sự | HRIS, hệ thống điều chuyển nhân sự | Tuyển dụng, chuyển bộ phận, nghỉ việc, đổi quản lý |
-| Thực tập sinh, cộng tác viên, nhà thầu | Sponsor hoặc quản lý hợp đồng bên trong tổ chức | Vendor management, hợp đồng, hệ thống quản lý dự án | Hết hạn hợp đồng, thay sponsor, ngừng dự án |
-| Đối tác B2B/guest | Sponsor nội bộ hoặc nhóm quản lý quan hệ đối tác | Hợp đồng đối tác, yêu cầu cấp quyền đã được duyệt | Hết thời hạn truy cập, đối tác ngừng hợp tác |
-| Khách hàng B2C | Quy trình quản trị CIAM/khách hàng được phân công; không gán một nhân viên làm owner từng khách nếu không có lý do nghiệp vụ | CIAM/CRM, quy trình đăng ký, yêu cầu pháp lý | Đóng tài khoản, gian lận, yêu cầu quản lý dữ liệu |
-| Service account / bot | Chủ dịch vụ, nhóm vận hành ứng dụng hoặc nhóm kỹ thuật chịu trách nhiệm | Service registry, CMDB, danh mục ứng dụng | Đổi owner, ngừng dịch vụ, ngừng tích hợp |
-| Workload identity trên cloud | Nhóm sở hữu workload, service owner, nhóm vận hành được chỉ định | Cloud inventory, IaC, service catalog | Xóa workload, thay môi trường, thay phương thức xác thực |
-| Tài khoản khẩn cấp (*break-glass*) | Nhóm bảo mật hoặc vai trò quản lý đặc quyền được quy định | PAM, quy trình kiểm soát truy cập khẩn cấp | Đổi người giữ trách nhiệm, sự kiện sử dụng, rà soát khóa |
-| Tài khoản chia sẻ còn tồn tại | Một owner chịu trách nhiệm rõ ràng, đồng thời có kế hoạch thay thế khi có thể | Danh mục tài khoản ngoại lệ và PAM | Người dùng nhóm thay đổi, cần rotate secret, dừng ngoại lệ |
+| Employee (*workforce*) | Assigned manager/unit per policy; HR owns employment status | HRIS, personnel transfer system | Hiring, department transfer, departure, manager change |
+| Intern, contingent worker, contractor | Internal sponsor or contract manager | Vendor management, contracts, project management system | Contract expiration, sponsor change, project end |
+| B2B partner/guest | Internal sponsor or partner relationship team | Partner agreement, approved access requests | Access expiry, partner termination |
+| B2C customer | Assigned CIAM/customer governance process; do not assign an employee as owner of each customer without business reason | CIAM/CRM, registration flows, legal requests | Account closure, fraud, data management requests |
+| Service account / bot | Service owner, app ops team, or accountable engineering team | Service registry, CMDB, application catalog | Owner change, service retirement, integration stop |
+| Cloud workload identity | Workload-owning team, service owner, designated ops group | Cloud inventory, IaC, service catalog | Workload deletion, environment change, auth change |
+| Emergency (*break-glass*) account | Security team or designated privileged management role | PAM, emergency access control procedures | Custodian change, usage event, key review |
+| Remaining shared account | One explicit accountable owner, alongside a replacement plan when feasible | Exception account catalog and PAM | User group change, need to rotate secrets, end exception |
 
-**Quy tắc chọn owner nên dựa vào vị trí chịu trách nhiệm thực tế, không dựa vào người đầu tiên tạo tài khoản.** Kỹ sư tạo service account trong lúc triển khai có thể nghỉ việc; người chịu trách nhiệm lâu dài phải là chủ dịch vụ hoặc vai trò có khả năng tiếp nhận khi nhân sự thay đổi.
+**Owner selection rules should rest on real operational accountability, not on whoever first created the account.** An engineer creating a service account during deployment may leave; the durable owner must be the service owner or a role capable of assuming responsibility upon staff changes.
 
-Một số tổ chức gán một **cá nhân chịu trách nhiệm chính** và một **nhóm nhận thông báo/dự phòng**. Với tài khoản quan trọng, chỉ gán tên một nhóm chung mà không có đầu mối vận hành có thể tạo khoảng trống xử lý; ngược lại, chỉ gán một người mà không có đường bàn giao cũng rủi ro. Hợp đồng quản trị cần quy định rõ trách nhiệm, quyền quyết định và người thay thế.
+Some organizations assign a **primary accountable individual** and a **notification/backup group**. For critical accounts, naming only a generic group without an operational point of contact can create handling gaps; conversely, naming only one individual without a handover path is also risky. Governance agreements must clarify accountability, decision authority, and replacements.
 
-## 4. Identity owner liên quan đến nguồn sự thật như thế nào?
+## 4. How Does Identity Owner Relate to the Source of Truth?
 
-**Nguồn sự thật** (*source of truth*) lưu hoặc xác nhận dữ liệu có thẩm quyền; **identity owner** chịu trách nhiệm ở cấp danh tính hoặc quan hệ nghiệp vụ. Có những thuộc tính do owner đề xuất nhưng phải được một nguồn khác xác nhận.
+The **source of truth** stores or confirms authoritative data; the **identity owner** holds accountability at the identity or business-relationship level. Some attributes are proposed by the owner yet must be confirmed by another source.
 
-Ví dụ, quản lý trực tiếp biết nhân viên sắp chuyển phòng ban; HRIS vẫn phải cập nhật tình trạng nhân sự theo quy trình trước khi thay đổi đó trở thành dữ liệu đáng tin cậy cho cấp quyền. Tương tự, sponsor xác nhận chuyên gia bên ngoài còn tham gia dự án nhưng hợp đồng đã hết hạn; hệ thống phải áp dụng chính sách về hạn hợp đồng thay vì tự động kéo dài quyền chỉ dựa trên lời khẳng định.
+For example, a line manager knows an employee is about to switch departments; HRIS must still update the HR status through workflow before that change becomes trusted input for provisioning. Likewise, a sponsor may assert an external specialist is still on a project while the contract has expired; the system must enforce contract expiration policies rather than auto-extending access based solely on verbal confirmation.
 
-| Thuộc tính | Nguồn có thẩm quyền thường gặp | Identity owner đóng vai trò gì? |
+| Attribute | Common Authoritative Source | What Role Does Identity Owner Play? |
 | --- | --- | --- |
-| `employeeStatus`, `department`, `managerId` | HRIS | Xác nhận nhu cầu nghiệp vụ, báo sai lệch cho HR; không tự sửa trạng thái đã chốt nếu không có quyền |
-| `contractId`, `contractEndAt`, `sponsorId` | Danh mục hợp đồng/nhà thầu, quy trình bảo trợ | Xác nhận người bảo trợ hiện tại, đề nghị gia hạn có phê duyệt |
-| `identityId`, liên kết IdP và tài khoản | Kho danh tính chuẩn/IAM | Cung cấp bằng chứng xác minh khi liên kết hoặc giải quyết danh tính trùng |
-| `ownerId`, `ownerGroupId`, `ownershipStatus` | Identity governance/service registry theo phân công | Tiếp nhận hoặc bàn giao trách nhiệm, xác nhận định kỳ |
-| `approvedEntitlements` | IGA, phê duyệt theo chính sách ứng dụng/dữ liệu | Yêu cầu và giải trình nhu cầu; không mặc nhiên tự duyệt quyền mình quản lý |
-| `actualEntitlements`, `accountEnabled` ở ứng dụng | Ứng dụng đích hoặc hệ thống xác thực | Phối hợp xử lý khi trạng thái thực tế lệch quyết định đã được duyệt |
+| `employeeStatus`, `department`, `managerId` | HRIS | Confirm business need, report discrepancies to HR; do not edit finalized status without authorization |
+| `contractId`, `contractEndAt`, `sponsorId` | Contract/contractor catalog, sponsorship workflow | Confirm current sponsor, request approved extensions |
+| `identityId`, IdP and account links | Authoritative identity store/IAM | Supply verification evidence when linking or resolving duplicate identities |
+| `ownerId`, `ownerGroupId`, `ownershipStatus` | Identity governance/service registry per assignment | Accept or hand over accountability, periodically recertify |
+| `approvedEntitlements` | IGA, approvals per app/data policy | Request and justify need; do not self-approve rights one manages |
+| `actualEntitlements`, `accountEnabled` in apps | Target application or authentication system | Coordinate remediation when actual state drifts from approved decisions |
 
-Một kiến trúc tốt tránh để owner tự thay đổi tất cả các trường ảnh hưởng đến quyền. Nếu thuộc tính `department` tạo quyền qua ABAC, quyền sửa thuộc tính ấy phải bị kiểm soát. Nếu chủ dịch vụ muốn tăng quyền cho một tài khoản có đặc quyền, chính sách có thể buộc thêm owner của tài nguyên hoặc bên quản lý an ninh duyệt.
+Good architecture prevents owners from freely editing every field that drives access. If `department` grants access via ABAC, write access to that attribute must be controlled. If a service owner wants to raise permissions on a privileged account, policy may require additional approval from the resource owner or security.
 
-## 5. Mô hình dữ liệu ghi nhận owner và bằng chứng
+## 5. Data Model for Recording Owners and Evidence
 
-Một hệ thống IAM/IGA cần trả lời được: **ai sở hữu trách nhiệm hiện tại, vì sao, từ khi nào, đến khi nào, và ai đã chấp thuận việc thay đổi?** Chỉ có trường `ownerEmail` chưa đủ vì email có thể đổi hoặc tài khoản người đó có thể bị vô hiệu hóa.
+An IAM/IGA system must be able to answer: **who holds current accountability, why, from when, until when, and who approved the change?** Having only an `ownerEmail` field is insufficient because email can change or the person's account may be disabled.
 
-Ví dụ bản ghi giản lược của một service account:
+Simplified example record of a service account:
 
 ```json
 {
@@ -101,121 +101,121 @@ Ví dụ bản ghi giản lược của một service account:
 }
 ```
 
-Đây là **schema minh họa để giải thích nguyên tắc**, không phải định dạng bắt buộc của SCIM, IdP hoặc sản phẩm IGA. Trong thực tế, có thể tách quan hệ sở hữu ra bảng riêng để lưu nhiều owner theo vai trò, thời hạn và lịch sử thay đổi.
+This is an **illustrative schema to explain principles**, not a mandatory format for SCIM, IdP, or IGA products. In practice, ownership relationships may be split into a separate table to record multiple owners by role, durations, and change history.
 
-Nên thiết kế các trường hoặc cấu trúc tương đương:
+Design equivalent fields or structures for:
 
-- **Định danh ổn định:** `identityId`, `serviceRef`, định danh owner bằng ID nội bộ bất biến theo chính sách; email chỉ để liên hệ.
-- **Phạm vi trách nhiệm:** owner của danh tính nào, tài khoản nào, trong môi trường hay hợp đồng nào.
-- **Hiệu lực:** `effectiveFrom`, ngày rà soát hoặc hạn sử dụng; nếu quyền sở hữu bị thu hồi, phải có cách gán owner tiếp theo.
-- **Nguồn gốc quyết định:** ai đề xuất, ai phê duyệt, cơ sở nghiệp vụ, phiên bản/quy tắc.
-- **Trạng thái xác nhận:** đã xác nhận, chờ chuyển giao, mất owner, đang rà soát.
-- **Bằng chứng:** lịch sử owner trước và sau, biên bản rà soát, ticket thay đổi, kết quả provisioning và đối soát.
+- **Stable identifiers:** `identityId`, `serviceRef`, referencing owners via policy-immutable internal IDs; email is only for contact.
+- **Scope of accountability:** owner of which identity, which account, in which environment or contract.
+- **Validity:** `effectiveFrom`, review date, or expiration; if ownership is revoked, provide a path to assign the next owner.
+- **Decision origin:** who proposed, who approved, business basis, policy/rule version.
+- **Confirmation state:** confirmed, awaiting handover, unowned, under review.
+- **Evidence:** before/after owner history, review logs, change tickets, provisioning and reconciliation outcomes.
 
-**Lưu lịch sử thay đổi owner** thay vì ghi đè làm mất dấu vết. Khi kiểm toán một quyền được cấp sáu tháng trước, cần biết owner **ở thời điểm phê duyệt**, không chỉ tên owner hiện tại.
+**Retain owner change history** rather than overwriting and losing the trail. When auditing an entitlement granted six months ago, you need to know who the owner was **at the time of approval**, not just today's owner.
 
-## 6. Trách nhiệm theo vòng đời Joiner–Mover–Leaver
+## 6. Responsibilities Across the Joiner–Mover–Leaver Lifecycle
 
-Identity owner là một mắt xích quản trị trong JML. Họ có thể đề xuất hoặc xác nhận nhu cầu, nhưng việc tạo/vô hiệu hóa tài khoản và cấp quyền được hệ thống IAM/IGA, IdP, SCIM/API hoặc quản trị ứng dụng thực thi theo chính sách.
+The identity owner is a governance link in JML. They can propose or confirm needs, while creating/disabling accounts and granting permissions are executed by IAM/IGA, IdP, SCIM/API, or application administration per policy.
 
-| Giai đoạn | Điều identity owner phải xác nhận | Hệ thống/chủ thể phối hợp | Điều kiện đóng việc |
+| Stage | What Identity Owner Must Confirm | Coordinating Systems/Subjects | Closure Criteria |
 | --- | --- | --- | --- |
-| **Joiner** | Danh tính hợp lệ, mục đích sử dụng, quan hệ nghiệp vụ, owner được chỉ định và hạn dùng | HRIS/vendor system, IGA, IdP, application owner | Có liên kết đúng chủ thể, quyền tối thiểu, owner chịu trách nhiệm và bằng chứng cấp quyền |
-| **Mover** | Quan hệ mới, owner cũ/mới, quyền cần giữ và quyền phải thu hồi | HR/contract manager, IGA, entitlement owner | Ownership chuyển giao xong; quyền cũ không còn nếu hết lý do; quyền mới được duyệt |
-| **Leaver** | Chủ thể/dịch vụ đã kết thúc hay chưa, tài nguyên cần bàn giao, danh sách truy cập phải thu hồi | HRIS, sponsor, IdP, PAM, ứng dụng | Đã chặn truy cập theo chính sách, có kết quả đối soát và xử lý ngoại lệ |
-| **Rà soát định kỳ** | Danh tính còn cần thiết, owner còn đúng người, quyền thực tế hợp lệ | IGA, application/data owner, kiểm toán | Có quyết định và bằng chứng; phát hiện lệch đã được theo dõi đến khi khắc phục |
+| **Joiner** | Valid identity, usage purpose, business relationship, assigned owner, and expiry | HRIS/vendor system, IGA, IdP, application owner | Correct subject link, least privilege, accountable owner, and grant evidence |
+| **Mover** | New relationship, old/new owner, rights to keep and rights to revoke | HR/contract manager, IGA, entitlement owner | Ownership handed over; old rights gone if unjustified; new rights approved |
+| **Leaver** | Whether subject/service ended, resources to hand over, access list to revoke | HRIS, sponsor, IdP, PAM, applications | Access blocked per policy, reconciliation outcomes recorded, exceptions handled |
+| **Periodic review** | Identity still needed, owner still right, actual rights valid | IGA, application/data owner, audit | Decisions and evidence recorded; drift findings tracked to remediation |
 
-### 6.1 Joiner: owner là điều kiện quản trị khi tạo danh tính
+### 6.1 Joiner: Owner as a Governance Prerequisite When Creating Identities
 
-Nhân viên mới được HRIS xác nhận và cấp `identityId`. Quy tắc quản trị có thể tự xác định người quản lý là identity owner để hỗ trợ rà soát; những quyền chuyên biệt vẫn phải qua phê duyệt tương ứng. Với nhà thầu, một sponsor được chỉ định trước khi cấp quyền, gắn ngày hết hạn hợp đồng; với tài khoản dịch vụ, cần có chủ dịch vụ và mục đích rõ ràng.
+A new employee is confirmed by HRIS and issued an `identityId`. Governance rules may automatically designate the manager as identity owner for review purposes; specialized permissions still go through corresponding approvals. For contractors, a sponsor is assigned before granting access, bound to the contract end date; for service accounts, a service owner and clear purpose are required.
 
-Một bước onboard nên kiểm tra:
+An onboarding step should verify:
 
-1. Có **sự kiện/quan hệ nghiệp vụ hợp lệ** từ nguồn có thẩm quyền.
-2. Có **identity owner hoặc mô hình trách nhiệm tương đương** phù hợp với loại danh tính.
-3. Có **quyền tối thiểu cần thiết**, hạn sử dụng và tuyến phê duyệt theo mức nhạy cảm.
-4. Có **liên kết định danh đúng** giữa hồ sơ IAM, IdP và tài khoản ứng dụng; không dựa một mình vào email.
-5. Có **audit trail** để giải trình ai yêu cầu, ai duyệt, ai thực thi và kết quả thực tế.
+1. A **valid business event/relationship** from an authoritative source.
+2. An **identity owner or equivalent accountability model** appropriate for the identity type.
+3. **Least-privilege permissions**, expiration, and sensitivity-based approval routing.
+4. **Accurate identity linking** across IAM profile, IdP, and application accounts; never rely solely on email.
+5. An **audit trail** proving who requested, who approved, who executed, and actual outcomes.
 
-### 6.2 Mover: chuyển vai trò phải xử lý cả ownership
+### 6.2 Mover: Role Changes Must Also Address Ownership
 
-Khi nhân viên chuyển từ nhóm Kinh doanh sang Tài chính, người quản lý cũ có thể không còn phù hợp làm đầu mối chịu trách nhiệm. Quy trình phải xem xét cả ba biến đổi: **thay đổi thuộc tính nhân sự**, **thay đổi quan hệ owner/manager**, và **thay đổi quyền**.
+When an employee transfers from Sales to Finance, the former manager may no longer be appropriate as the accountable contact. The workflow must address all three transitions: **HR attribute changes**, **owner/manager relationship changes**, and **permission changes**.
 
-Owner mới xác nhận nhu cầu công việc; owner cũ bàn giao danh tính hoặc các tài nguyên được giao theo quy trình. IGA tính lại quyền dựa trên RBAC/ABAC và chính sách ngoại lệ, thu hồi quyền gắn với vai trò cũ nếu không còn được phê duyệt. Trường hợp một số quyền cần giữ trong thời gian bàn giao, yêu cầu phải có thời hạn, lý do và người phê duyệt riêng.
+The new owner confirms job needs; the former owner hands over identities or assigned resources per process. IGA recomputes permissions using RBAC/ABAC and exception policies, revoking permissions tied to the old role if no longer approved. Where certain rights must be kept during handover, the request requires its own expiration, justification, and approver.
 
-**Không biến mover thành thao tác cộng thêm nhóm mới.** Giữ nhóm cũ sau khi chuyển phòng ban là nguồn phổ biến của *permission creep* và truy cập tồn dư.
+**Never turn Mover into simply adding new groups.** Keeping old groups after transferring departments is a common source of *permission creep* and residual access.
 
-### 6.3 Leaver: thu hồi trách nhiệm và quyền truy cập đúng cách
+### 6.3 Leaver: Properly Revoking Responsibilities and Access
 
-Khi HRIS xác nhận nhân viên nghỉ việc, IAM phải chặn những con đường truy cập theo chính sách. Identity owner hoặc manager có thể hỗ trợ kiểm kê tài nguyên bàn giao, nhưng **không được dùng việc chưa bàn giao xong để giữ nguyên truy cập không còn được phép**. Trường hợp khẩn cấp cần có quyền khóa theo quy trình phản ứng sự cố, không phụ thuộc việc owner có mặt.
+When HRIS confirms an employee departure, IAM must block access paths per policy. The identity owner or manager can help inventory resources for handover, yet **incomplete handover must never be used to keep unauthorized access open**. Emergencies require lock authority under incident response procedures without depending on owner availability.
 
-Đối với service account, người chịu trách nhiệm có thể nghỉ việc trong khi dịch vụ vẫn hoạt động. Đây là sự kiện **đổi owner**, chưa nhất thiết là **xóa danh tính dịch vụ**: cần tìm người/nhóm tiếp nhận và kiểm tra tiếp tục duy trì account có chính đáng không. Nếu chính dịch vụ dừng hoạt động, mới chuyển sang quy trình thu hồi danh tính và credential, xử lý quyền, bí mật và tài nguyên liên quan.
+For service accounts, an accountable person may leave while the service remains active. This is an **owner-change** event, not necessarily **service identity deletion**: find a successor person/team and verify whether continuing the account remains justified. Only when the service itself stops running should the workflow proceed to revoking identity and credentials and handling related permissions, secrets, and resources.
 
-### 6.4 Rà soát: kiểm tra tính tồn tại và mức quyền riêng biệt
+### 6.4 Review: Checking Identity Existence and Permission Level Separately
 
-Một owner có thể xác nhận rằng tài khoản vẫn cần tồn tại mà **không có thẩm quyền** quyết định mọi quyền ứng dụng. Vì vậy, rà soát nên tách ít nhất hai câu hỏi:
+An owner may confirm an account still needs to exist while **lacking authority** to decide all application permissions. Therefore, reviews should separate at least two questions:
 
-- **Identity certification:** danh tính còn hợp lệ, owner đúng, mục đích và thời hạn sử dụng còn đúng không?
-- **Access certification:** quyền được cấp và quyền thực tế còn đáp ứng nhu cầu, nguyên tắc tối thiểu và chính sách ứng dụng/dữ liệu không?
+- **Identity certification:** is the identity still valid, is the owner right, and do purpose and duration remain accurate?
+- **Access certification:** do granted and actual permissions still match needs, least privilege, and app/data policies?
 
-Quyết định giữ tài khoản không tự động đồng nghĩa giữ toàn bộ quyền đang có.
+Deciding to keep an account does not automatically mean keeping all its existing permissions.
 
-## 7. Chuyển giao identity owner an toàn
+## 7. Safe Identity Owner Handover
 
-Việc owner đổi do chuyển nhóm, luân chuyển dự án hoặc nghỉ việc cần được thực hiện bằng một quy trình có thể truy vết. Ví dụ dịch vụ `payment-export` đổi từ chị Lan sang anh Minh:
+Owner changes due to team transfers, project rotation, or departures require a traceable workflow. For example, service `payment-export` transfers from Lan to Minh:
 
 ```mermaid
 flowchart TD
-    A["Phát hiện owner rời nhóm / nghỉ việc"] --> B["Xác định danh tính và tài khoản chịu ảnh hưởng"]
-    B --> C{"Đã có owner mới hợp lệ?"}
-    C -->|Có| D["Kiểm tra tư cách, trách nhiệm, xung đột lợi ích"]
-    C -->|Chưa| E["Giao owner tạm thời có kiểm soát và cảnh báo"]
+    A["Detect owner leaving team / departing org"] --> B["Identify affected identities and accounts"]
+    B --> C{"Valid new owner available?"}
+    C -->|Yes| D["Verify eligibility, duties, conflicts of interest"]
+    C -->|No| E["Assign controlled interim owner and alert"]
     E --> D
-    D --> F["Chấp thuận chuyển giao theo chính sách"]
-    F --> G["Ghi lịch sử owner, hiệu lực và người phê duyệt"]
-    G --> H["Đánh giá lại mục đích, quyền, credential và tài nguyên"]
-    H --> I["Thông báo và xác nhận nhận trách nhiệm"]
-    I --> J["Đặt lịch rà soát / đóng cảnh báo"]
+    D --> F["Approve handover per policy"]
+    F --> G["Record owner history, effective date, and approver"]
+    G --> H["Re-evaluate purpose, rights, credentials, and resources"]
+    H --> I["Notify and confirm acceptance of accountability"]
+    I --> J["Schedule review / close alert"]
 ```
 
-Một quá trình bàn giao tốt cần xử lý đồng thời **trách nhiệm nghiệp vụ** và **đặc quyền kỹ thuật**. Nếu owner cũ từng có quyền quản trị ứng dụng, quyền đó được rà soát riêng. Việc cập nhật trường `ownerIdentityId` không tự động thu hồi token cá nhân, vai trò cloud hay khóa truy cập đã cấp cho người cũ.
+A thorough handover handles **business accountability** and **technical privileges** together. If the outgoing owner held application admin rights, review those rights separately. Updating `ownerIdentityId` does not automatically revoke personal tokens, cloud roles, or access keys previously issued to the former owner.
 
-**Khi không tìm được owner hợp lệ:** đánh dấu `ORPHANED_OWNER` hoặc trạng thái tương đương, chuyển cho nhóm chịu trách nhiệm xử lý, đánh giá rủi ro và hạn hoàn tất. Với tài khoản có rủi ro cao hoặc không có căn cứ nghiệp vụ, có thể áp dụng biện pháp hạn chế/vô hiệu hóa theo quy trình. Không được tạo cảm giác đã giải quyết vấn đề bằng cách tự gán một tên bất kỳ chỉ để hồ sơ có giá trị không rỗng.
+**When no valid owner is found:** flag `ORPHANED_OWNER` or equivalent status, route to the responsible team, assess risk, and set a resolution deadline. For high-risk accounts or accounts lacking business basis, apply restriction/disablement measures per procedure. Never create an illusion of resolution by populating an arbitrary name merely to make the field non-null.
 
-### Quy tắc phân công owner dự phòng
+### Backup Owner Assignment Rules
 
-Với các danh tính quan trọng, có thể định nghĩa `primaryOwner`, `backupOwner` và `owningTeam`. Cần ghi rõ ai **chịu trách nhiệm cuối cùng** và ai là người xử lý khi primary vắng mặt. Nếu tất cả chỉ là “đồng owner” không phân định, khi sự cố xảy ra mỗi người có thể cho rằng người khác sẽ thực hiện.
+For critical identities, define `primaryOwner`, `backupOwner`, and `owningTeam`. Document who bears **final accountability** and who acts when the primary is absent. If everyone is merely an undifferentiated "co-owner," during an incident each person may assume someone else will act.
 
-## 8. Ma trận RACI minh họa
+## 8. Illustrative RACI Matrix
 
-RACI giúp làm rõ ai **Responsible** (thực hiện), **Accountable** (chịu trách nhiệm cuối cùng), **Consulted** (được tham vấn) và **Informed** (được thông báo). Đây là **ví dụ cho một tổ chức**; cần điều chỉnh theo quyền hạn thực tế, chính sách phân tách nhiệm vụ và sản phẩm IAM.
+RACI clarifies who is **Responsible**, **Accountable**, **Consulted**, and **Informed**. This is an **example for one organization**; adjust to actual authorities, separation-of-duties policies, and IAM tooling.
 
-| Hoạt động | Identity owner / sponsor | HR hoặc quản lý hợp đồng | IAM/IGA team | Application/data owner |
+| Activity | Identity owner / sponsor | HR or contract manager | IAM/IGA team | Application/data owner |
 | --- | --- | --- | --- | --- |
-| Xác nhận trạng thái quan hệ lao động/hợp đồng | C | **A/R** | I | I |
-| Xác nhận mục đích và người chịu trách nhiệm cho danh tính | **A/R** | C | C | I |
-| Tạo/liên kết danh tính chuẩn và tài khoản kỹ thuật | C | C | **A/R** | I |
-| Đánh giá nhu cầu truy cập nghiệp vụ | **A/R** | C | C | C |
-| Phê duyệt quyền nhạy cảm trên ứng dụng/dữ liệu | C | I | C | **A/R** |
-| Thực thi provisioning/deprovisioning theo workflow | C | I | **A/R** | C |
-| Tái xác nhận owner và nhu cầu còn tồn tại | **A/R** | C | C | I |
-| Xác nhận quyền thực tế và xử lý sai lệch trong ứng dụng | C | I | R | **A/R** |
+| Confirm employment/contract status | C | **A/R** | I | I |
+| Confirm purpose and accountable person for identity | **A/R** | C | C | I |
+| Create/link canonical identity and technical accounts | C | C | **A/R** | I |
+| Evaluate business access needs | **A/R** | C | C | C |
+| Approve sensitive permissions on apps/data | C | I | C | **A/R** |
+| Execute provisioning/deprovisioning via workflow | C | I | **A/R** | C |
+| Recertify owner and continued need | **A/R** | C | C | I |
+| Confirm actual permissions and remediate app drift | C | I | R | **A/R** |
 
-Một quyết định có thể có nhiều bước phê duyệt. Ma trận cố gắng chỉ định **một vai trò A cho mỗi hoạt động**, nhưng trong hệ thống thật, trách nhiệm vận hành hoặc xử lý sự cố có thể được phân rã thành những hoạt động nhỏ hơn để bảo đảm điều đó. Đối với nhân viên, việc xác nhận chủ thể còn là nhân viên thuộc nguồn có thẩm quyền như HRIS; quản lý không tự quyết trạng thái `ACTIVE` nếu quy trình HR chưa chốt.
+A decision can involve multiple approval steps. The matrix aims to assign **one A role per activity**, though in real systems operational or incident-handling duties may be decomposed into smaller activities to preserve that rule. For employees, confirming the subject remains employed belongs to authoritative sources such as HRIS; a manager cannot unilaterally set status to `ACTIVE` if HR processes have not finalized it.
 
-## 9. Identity owner trong IdP, SSO, SCIM và RBAC/ABAC
+## 9. Identity Owner Across IdP, SSO, SCIM, and RBAC/ABAC
 
-Vai trò owner liên quan đến các công nghệ IAM, nhưng **không thay thế** chức năng của chúng.
+The owner role connects to IAM technologies, yet **does not replace** their functions.
 
-**IdP và SSO.** IdP quản lý phiên đăng nhập, MFA và thông tin xác thực; SSO giúp người dùng vào ứng dụng thông qua quan hệ tin cậy, thường là OIDC hoặc SAML. Identity owner giúp xác nhận danh tính được phép hoạt động theo quy trình, nhưng họ không nắm giữ mật khẩu hay token của chủ thể. Nếu owner bị đổi, không nên ngầm sửa các thông tin xác thực nếu không có sự kiện thực tế yêu cầu.
+**IdP and SSO.** The IdP manages sign-in sessions, MFA, and authentication credentials; SSO lets users enter applications via trust relationships, typically OIDC or SAML. Identity owners help confirm identities are authorized to operate per workflow, yet they do not hold the subject's passwords or tokens. Changing an owner should not silently alter authentication credentials unless an actual event requires it.
 
-**SCIM/API provisioning.** Sau khi phê duyệt, hệ thống cấp phát có thể tạo, cập nhật, vô hiệu hóa tài khoản hoặc nhóm. Owner là đầu mối giải trình khi có sai lệch; kết quả `HTTP 200` hay `204` của một API **chưa đủ chứng minh** tất cả quyền và phiên truy cập liên quan đã hết hiệu lực. Cần đọc lại trạng thái ứng dụng khi cần và đối soát theo rủi ro.
+**SCIM/API provisioning.** After approval, provisioning systems can create, update, or disable accounts or groups. The owner is the accountability contact when discrepancies arise; an API response of `HTTP 200` or `204` **does not prove** all related permissions and active sessions have expired. Read back application state when needed and reconcile by risk.
 
-**RBAC.** Vai trò `finance-analyst` hoặc `service-reader` ánh xạ tới quyền. Identity owner xác nhận mục đích nghiệp vụ và yêu cầu vai trò phù hợp; chủ sở hữu quyền hoặc chính sách duyệt vai trò nhạy cảm. Owner đổi không phải lý do tự động cấp quyền quản trị mới.
+**RBAC.** Roles like `finance-analyst` or `service-reader` map to permissions. The identity owner confirms business purpose and requests appropriate roles; entitlement owners or policies approve sensitive roles. An owner change is not a reason to automatically grant new admin permissions.
 
-**ABAC.** Thuộc tính như `department`, `partnerId`, `employmentType`, `environment` hoặc `dataClassification` tham gia quyết định ủy quyền. Thuộc tính ảnh hưởng đến quyền phải có nguồn đáng tin cậy riêng. Không tin một giá trị `owner=admin` hoặc `role=privileged` tự khai từ client để cấp quyền.
+**ABAC.** Attributes like `department`, `partnerId`, `employmentType`, `environment`, or `dataClassification` participate in authorization decisions. Attributes affecting permissions must have their own trusted sources. Never trust self-declared values like `owner=admin` or `role=privileged` from a client to grant access.
 
-Giả mã một chính sách yêu cầu cấp quyền dịch vụ:
+Pseudocode for a service-access request policy:
 
 ```text
 requestServiceAccess(identity, entitlement, purpose):
@@ -233,101 +233,101 @@ requestServiceAccess(identity, entitlement, purpose):
         verifyTargetStateAndRecordAudit(identity, entitlement)
 ```
 
-Đây là giả mã minh họa logic kiểm soát, không phải một API cụ thể. Trên thực tế cần thêm cách xử lý xung đột lợi ích, điều kiện phê duyệt nhiều cấp, mã tương quan, retry và rollback/khắc phục khi ứng dụng đích thất bại.
+This is pseudocode illustrating control logic, not a specific API. In practice, add conflict-of-interest checks, multi-tier approval conditions, correlation IDs, retries, and rollback/remediation when target applications fail.
 
-## 10. Service account và workload identity: trường hợp cần owner rõ nhất
+## 10. Service Accounts and Workload Identities: Where Clear Ownership Matters Most
 
-Tài khoản dịch vụ dễ trở thành **danh tính mồ côi** (*orphan identity*) vì chúng không tự nghỉ việc như nhân viên. Kỹ sư tạo tài khoản có thể rời dự án, hệ thống đổi kiến trúc hoặc ứng dụng ngừng chạy; bản thân tài khoản vẫn tồn tại cho đến khi có quy trình thu hồi.
+Service accounts easily become **orphan identities** because they do not resign like employees. The engineer who created an account may leave the project, architecture may change, or an app may stop running; the account itself remains until a revocation workflow runs.
 
-Một owner chịu trách nhiệm cho danh tính dịch vụ nên biết:
+An owner accountable for a service identity should know:
 
-1. **Tài khoản phục vụ workload nào?** Có `serviceId`, môi trường, repo/ứng dụng hoặc workload được định danh rõ không?
-2. **Quyền và tài nguyên có hợp lý không?** Chỉ được truy cập hàng đợi, bucket, API và phạm vi thực sự cần thiết?
-3. **Thông tin xác thực được quản lý ra sao?** Ưu tiên workload federation, managed identity hoặc credential ngắn hạn nếu có thể; với secret dài hạn, cần kho quản lý, luân chuyển và lịch thu hồi.
-4. **Ai đang vận hành và nhận cảnh báo?** Có owner chính, nhóm dự phòng và tuyến xử lý sự cố?
-5. **Khi nào xét lại?** Khi ngừng dịch vụ, đổi người vận hành, đổi API, hết hợp đồng hoặc đến chu kỳ rà soát.
-6. **Phạm vi kỹ thuật được kiểm tra thế nào?** Có đối soát quyền cloud, local service account, access key, token, chứng chỉ, và tích hợp thủ công?
+1. **Which workload does the account serve?** Are `serviceId`, environment, repo/app, or workload clearly identified?
+2. **Are permissions and resources justified?** Does it access only truly needed queues, buckets, APIs, and scopes?
+3. **How are credentials managed?** Prefer workload federation, managed identity, or short-lived credentials where possible; for long-lived secrets, enforce vaulting, rotation, and revocation schedules.
+4. **Who operates it and receives alerts?** Are there a primary owner, backup group, and incident escalation path?
+5. **When should it be revisited?** Upon service retirement, maintainer change, API change, contract end, or review cycle.
+6. **How is technical scope verified?** Are cloud permissions, local service accounts, access keys, tokens, certificates, and manual integrations reconciled?
 
-Không nên dùng tài khoản người dùng cá nhân để chạy tác vụ hệ thống dài hạn. Nếu ứng dụng buộc sử dụng tài khoản kiểu người dùng, trường hợp đó cần được quản lý như ngoại lệ rõ owner, mục đích, phương án thay thế và hạn rà soát.
+Do not use personal user accounts to run long-lived system jobs. If an application forces a user-type account, manage it as an exception with explicit owner, purpose, replacement plan, and review deadline.
 
-### Kịch bản: chủ dịch vụ nghỉ việc nhưng ứng dụng vẫn hoạt động
+### Scenario: Service Owner Leaves While the Application Continues Running
 
-- Nhân viên Phong tạo `svc-monthly-report` khi triển khai báo cáo. Tài khoản có quyền đọc bảng dữ liệu và ghi sang hệ thống lưu trữ.
-- Phong nghỉ việc. HRIS kích hoạt leaver cho **danh tính của Phong**; hệ thống inventory tìm thấy Phong đang là owner của **danh tính dịch vụ**.
-- Đội sở hữu ứng dụng xác nhận dịch vụ vẫn cần chạy, chỉ định owner mới là trưởng nhóm vận hành và có người dự phòng. IGA ghi lịch sử chuyển giao.
-- Nhóm IAM rà soát quyền thực tế của `svc-monthly-report`; thu hồi quyền không còn cần, kiểm tra credential, thay thế bí mật hoặc liên kết workload theo thiết kế nếu cần.
-- Nếu không ai nhận trách nhiệm hoặc không còn bằng chứng dịch vụ tồn tại, account được chuyển vào luồng đánh giá/rà soát thu hồi theo mức rủi ro. Không mặc định để chạy vô thời hạn.
+- Employee Phong created `svc-monthly-report` when deploying reporting. The account has read access to database tables and write access to storage.
+- Phong leaves. HRIS triggers Leaver for **Phong's identity**; inventory detects Phong is the owner of the **service identity**.
+- The application-owning team confirms the service must keep running and designates the ops team lead as new owner with a backup. IGA records handover history.
+- IAM reviews actual permissions of `svc-monthly-report`; removes unneeded rights, checks credentials, rotates secrets or binds workload identity per design as needed.
+- If nobody accepts accountability or no evidence of the service remains, the account enters a risk-based revocation review workflow. Never leave it running indefinitely by default.
 
-Điểm quan trọng: **leaver của người sở hữu và leaver của workload là hai sự kiện khác nhau**, nhưng phải được liên kết để không bỏ sót account do người cũ quản lý.
+Key point: **owner Leaver and workload Leaver are two different events**, yet they must be linked so accounts managed by departing staff are never overlooked.
 
-## 11. Rà soát định kỳ và kiểm toán identity owner
+## 11. Periodic Reviews and Auditing of Identity Owners
 
-Quản trị owner chỉ đáng tin khi có **bằng chứng xác nhận định kỳ** và **kiểm tra sai lệch tự động**. Không nên coi việc thêm trường `ownerId` vào database là hoàn thành quản lý danh tính.
+Owner governance is trustworthy only with **periodic confirmation evidence** and **automated drift detection**. Simply adding an `ownerId` column to a database is not complete identity management.
 
-| Kiểm soát | Câu hỏi cần kiểm chứng | Bằng chứng phù hợp |
+| Control | Question to Verify | Appropriate Evidence |
 | --- | --- | --- |
-| Tính đầy đủ owner | Danh tính nào chưa có owner hoặc sponsor khi chính sách yêu cầu? | Báo cáo identity không có owner, hàng đợi xử lý |
-| Tính hiệu lực owner | Owner hiện còn thuộc tổ chức/đơn vị có thẩm quyền không? | Đối soát owner với HRIS và service registry |
-| Mục đích tồn tại | Owner xác nhận danh tính còn mục đích, hợp đồng/dịch vụ còn hoạt động? | Quyết định tái chứng nhận, hạn và lý do |
-| Tách biệt phê duyệt | Người yêu cầu có tự duyệt quyền nhạy cảm của mình hay không? | Workflow phê duyệt, chính sách SoD |
-| Quyền thực tế | Tài khoản/nhóm ở ứng dụng có khớp quyền đã được duyệt? | Báo cáo reconciliation từ IdP và ứng dụng |
-| Kết thúc vòng đời | Danh tính leaver có còn phiên, khóa hoặc tài khoản ngoài luồng? | Kết quả deprovisioning, rà soát token/khóa |
-| Lịch sử trách nhiệm | Ai là owner khi quyết định được đưa ra và khi quyền được sử dụng? | Immutable/auditable history hoặc bản ghi thay đổi có bảo vệ |
-| Rà soát quá hạn | Các yêu cầu chứng nhận owner/quyền bị treo bao lâu? | Dashboard kỳ hạn, mức độ rủi ro, escalation |
+| Owner completeness | Which identities lack an owner or sponsor when required by policy? | Missing-owner identity report, remediation queue |
+| Owner validity | Does the current owner still belong to an authoritative org/unit? | Reconciliation of owners against HRIS and service registry |
+| Purpose of existence | Does the owner confirm the identity still has a purpose and active contract/service? | Recertification decision, expiry, and justification |
+| Approval separation | Did a requester self-approve their own sensitive permissions? | Approval workflows, SoD policies |
+| Actual permissions | Do app accounts/groups match approved permissions? | Reconciliation reports from IdP and applications |
+| End of lifecycle | Do Leaver identities retain sessions, keys, or out-of-band accounts? | Deprovisioning outcomes, token/key reviews |
+| Accountability history | Who was owner when the decision was made and when access was used? | Immutable/auditable history or protected change logs |
+| Overdue reviews | How long have owner/access certification items been pending? | Due-date dashboard, risk levels, escalation |
 
-Một audit trail hữu ích cần ghi: định danh chủ thể và owner, nguồn sự kiện, quyết định và lý do, người yêu cầu/người duyệt, hiệu lực trước–sau, thay đổi tài khoản/quyền, kết quả từng đích cấp phát, thời điểm thực thi và mã tương quan. Cần bảo vệ nhật ký và dữ liệu cá nhân theo chính sách; **không ghi mật khẩu, token hay bí mật vào log**.
+A useful audit trail records: subject and owner IDs, event source, decision and reason, requester/approver, before–after validity, account/permission changes, per-target provisioning outcomes, execution timestamps, and correlation IDs. Protect logs and personal data per policy; **never log passwords, tokens, or secrets**.
 
-Chỉ số vận hành có thể dùng:
+Usable operational metrics:
 
-- **Tỷ lệ danh tính thiếu owner** = số danh tính bắt buộc có owner nhưng chưa có owner hợp lệ / tổng danh tính thuộc diện kiểm soát.
-- **Tỷ lệ owner hết hiệu lực** = số danh tính gắn owner đã nghỉ việc hoặc không còn tư cách / số danh tính có owner.
-- **Thời gian xử lý chuyển giao owner** = thời gian từ lúc phát hiện sự kiện chuyển giao đến khi owner mới được chấp thuận.
-- **Tỷ lệ rà soát owner đúng hạn** = số kỳ xác nhận hoàn thành trước hạn / tổng kỳ đến hạn.
-- **Tỷ lệ sai lệch quyền tồn dư** = số danh tính có quyền thực tế ngoài phê duyệt / số danh tính đã đối soát.
+- **Missing-owner identity rate** = identities requiring an owner without a valid owner / total governed identities.
+- **Invalid-owner rate** = identities tied to departed or ineligible owners / total owned identities.
+- **Owner handover turnaround time** = time from detecting handover trigger until new owner acceptance.
+- **On-time owner review rate** = certification cycles completed before deadline / total due cycles.
+- **Residual access drift rate** = identities holding actual permissions outside approvals / total reconciled identities.
 
-Giá trị mục tiêu cho các chỉ số phụ thuộc mức độ rủi ro, hệ thống và quy định của tổ chức; không thể áp một SLA chung cho mọi danh tính người dùng, đối tác và tài khoản dịch vụ.
+Target thresholds depend on risk level, systems, and organizational regulations; a single SLA cannot apply identically across all workforce, partner, and service identities.
 
-## 12. Tình huống tổng hợp: quyền trách nhiệm và quyền truy cập phải đi cùng nhau
+## 12. Integrated Scenario: Accountability and Access Rights Must Move Together
 
-Một doanh nghiệp có ứng dụng quản lý đơn hàng. Đội Logistics sở hữu dịch vụ `delivery-sync` với danh tính `svc-delivery-sync`. Ban đầu, owner là trưởng nhóm Trang; tài khoản có quyền đọc đơn hàng của một đối tác và ghi trạng thái giao hàng.
+An enterprise has an order management application. The Logistics team owns the `delivery-sync` service with identity `svc-delivery-sync`. Initially, team lead Trang is the owner; the account can read a partner's orders and write delivery status.
 
-**Giai đoạn Joiner.** Khi khởi tạo dịch vụ, quản trị ứng dụng đăng ký `serviceId`, mục đích tích hợp và owner. Trang xác nhận nhu cầu; entitlement owner chỉ duyệt quyền đọc/ghi cần thiết; IAM cấp workload identity, tạo liên kết đến ứng dụng và ghi bằng chứng.
+**Joiner stage.** When initializing the service, app admin registers `serviceId`, integration purpose, and owner. Trang confirms the need; entitlement owners approve only required read/write rights; IAM provisions the workload identity, links it to the app, and records evidence.
 
-**Giai đoạn Mover.** Tổ chức chuyển dịch vụ sang đội Platform. Việc chỉ đổi nhãn sở hữu của repository chưa đủ: owner của danh tính phải được chuyển cho một người có trách nhiệm ở Platform, các cảnh báo vận hành được cập nhật và quyền theo phạm vi mới được đánh giá. Một quyền truy cập staging cũ không còn dùng được thu hồi; quyền production hợp lệ được giữ theo phê duyệt.
+**Mover stage.** The organization moves the service to the Platform team. Simply changing the repository ownership label is not enough: the identity's owner must transfer to an accountable person in Platform, operational alerts must update, and permissions for the new scope must be evaluated. An unused old staging access is revoked; valid production rights are kept upon approval.
 
-**Giai đoạn Leaver.** Sau vài tháng, dịch vụ `delivery-sync` được thay bằng giải pháp khác. Owner thông báo ngừng workload; quản trị ứng dụng xác nhận không còn luồng nghiệp vụ phụ thuộc; IAM vô hiệu hóa danh tính dịch vụ, thu hồi các quyền, token/credential và tài khoản tích hợp liên quan, rồi đối soát trạng thái đích. Nhật ký cho biết ai phê duyệt việc kết thúc và thành phần nào xác nhận thu hồi thành công.
+**Leaver stage.** Months later, `delivery-sync` is replaced by another solution. The owner notifies of workload retirement; app admin confirms no dependent business flows remain; IAM disables the service identity and revokes related permissions, tokens/credentials, and integration accounts, then reconciles target state. Logs show who approved termination and which components confirmed successful revocation.
 
-Giả sử giữa giai đoạn Mover, owner cũ Trang nghỉ việc trước khi Platform nhận bàn giao. Đây là **điểm cần escalation**, không phải lý do giữ trạng thái “owner = Trang” mãi mãi. Tổ chức có thể chỉ định owner tạm thời đã được ủy quyền và mở tác vụ khẩn để xác nhận chính thức. Việc đổi owner phải để lại dấu vết, đồng thời rà soát quyền của Trang đối với kho mã và hệ thống quản trị dịch vụ.
+Suppose midway through Mover, outgoing owner Trang leaves before Platform accepts handover. This is an **escalation trigger**, not a reason to leave "owner = Trang" forever. The organization can assign an authorized interim owner and open an urgent task for formal confirmation. Owner changes must leave an audit trail while also reviewing Trang's permissions in repositories and service management systems.
 
-## 13. Những lỗi thiết kế phổ biến
+## 13. Common Design Mistakes
 
-**Lỗi 1 — Coi người tạo tài khoản là owner vĩnh viễn.** Người tạo có thể chỉ thực hiện lệnh kỹ thuật. Gán owner dựa trên service catalog, trách nhiệm nghiệp vụ và quy trình bàn giao sẽ bền vững hơn.
+**Mistake 1 — Treating the account creator as permanent owner.** The creator may only have executed a technical command. Assigning owners from a service catalog, business accountability, and handover processes is far more durable.
 
-**Lỗi 2 — Coi owner là người có quyền phê duyệt mọi thứ.** Owner xác nhận nhu cầu danh tính; quyền đặc biệt có thể cần resource owner, chủ dữ liệu, an ninh hoặc quy trình SoD phê duyệt riêng.
+**Mistake 2 — Treating the owner as authorized to approve everything.** The owner confirms identity need; special permissions may require separate approval from resource owners, data owners, security, or SoD workflows.
 
-**Lỗi 3 — Không phản ứng khi owner nghỉ việc.** HRIS/IdP ghi người đó leaver, nhưng các service account do họ quản lý vẫn hoạt động. Cần truy ngược quan hệ `ownedIdentities` để kích hoạt chuyển giao hoặc rà soát.
+**Mistake 3 — Failing to react when an owner leaves.** HRIS/IdP marks the person as Leaver, yet service accounts they managed keep running. Query `ownedIdentities` in reverse to trigger handover or review.
 
-**Lỗi 4 — Owner là một hộp thư nhóm không ai nhận trách nhiệm.** Hộp thư có thể dùng để nhận thông báo nhưng cần một vai trò/cá nhân chịu trách nhiệm và cơ chế dự phòng rõ ràng.
+**Mistake 4 — Assigning a group mailbox nobody owns as owner.** A mailbox can receive notifications, yet an accountable role/individual and clear backup mechanism are still needed.
 
-**Lỗi 5 — Chỉ rà soát quyền mà không rà soát sự tồn tại của danh tính.** Một danh tính không còn mục đích có thể giữ một tập quyền nhỏ và vẫn gây rủi ro. Kiểm soát *identity certification* và *access certification* cần bổ trợ nhau.
+**Mistake 5 — Reviewing only permissions without reviewing identity existence.** An identity with no remaining purpose can hold a small permission set and still pose risk. *Identity certification* and *access certification* controls must complement each other.
 
-**Lỗi 6 — Chỉ vô hiệu hóa SSO khi leaver.** Ứng dụng có thể còn tài khoản cục bộ, phiên cũ, API key hoặc quyền chia sẻ. Chủ thể có thể mất khả năng đăng nhập qua IdP nhưng quyền tồn dư chưa được dọn hết.
+**Mistake 6 — Disabling only SSO on Leaver.** Applications may retain local accounts, old sessions, API keys, or shared access. The subject may lose IdP login while residual access remains uncleaned.
 
-**Lỗi 7 — Tự động đổi thuộc tính owner bằng dữ liệu không có thẩm quyền.** Nếu client tự gửi `ownerId` hoặc `department`, đó là dữ liệu chưa được duyệt. Thuộc tính ảnh hưởng quyền phải kiểm tra nguồn, actor và chính sách thay đổi.
+**Mistake 7 — Auto-updating owner attributes from unauthoritative data.** If a client self-submits `ownerId` or `department`, that data is unapproved. Attributes affecting permissions must validate source, actor, and change policies.
 
-## 14. Checklist để áp dụng trong dự án IAM
+## 14. Checklist for Applying in an IAM Project
 
-Khi thiết kế quản trị identity owner cho một loại chủ thể hoặc ứng dụng mới, cần trả lời được các câu hỏi sau:
+When designing identity owner governance for a new subject type or application, answer:
 
-1. **Định nghĩa:** Identity owner chịu trách nhiệm những quyết định nào? Vai trò phân biệt ra sao với manager, sponsor, application owner, entitlement owner và người vận hành IAM?
-2. **Phạm vi:** Các loại identity nào bắt buộc có owner? Với người dùng B2C, chủ thể phi con người và tài khoản khẩn cấp, mô hình trách nhiệm thay thế là gì?
-3. **Nguồn sự thật:** Owner được xác định từ hệ thống nào, theo chính sách nào? Ai có quyền thay đổi và phê duyệt owner?
-4. **Tính bền vững:** Liên kết owner bằng khóa định danh nào? Có backup owner, lịch sử thay đổi, thời hạn và khả năng phát hiện owner không còn hợp lệ không?
-5. **Joiner:** Có owner/sponsor và mục đích nghiệp vụ hợp lệ trước khi cấp quyền, đồng thời bảo đảm liên kết danh tính đúng với tài khoản ứng dụng không?
-6. **Mover:** Có tự đánh giá lại trách nhiệm và quyền, thu hồi quyền cũ và quản lý ngoại lệ có thời hạn không?
-7. **Leaver:** Có phát hiện người owner nghỉ việc và danh tính được sở hữu bị bỏ sót không? Có kịch bản ngừng dịch vụ, kết thúc hợp đồng và khóa truy cập khẩn cấp không?
-8. **Quyền:** Có tách người yêu cầu, người phê duyệt và người thực thi phù hợp với phân tách nhiệm vụ, nhất là đối với quyền cao không?
-9. **Đối soát:** Có kiểm tra trạng thái thực tế ở IdP/ứng dụng/SCIM và credential ngoài SSO, xử lý tài khoản mồ côi, quyền vượt chuẩn không?
-10. **Kiểm toán:** Có truy được ai chịu trách nhiệm tại thời điểm thay đổi và kết quả đã thực thi, với lịch sử và bằng chứng được bảo vệ không?
+1. **Definition:** Which decisions is the identity owner accountable for? How does the role differ from manager, sponsor, application owner, entitlement owner, and IAM operators?
+2. **Scope:** Which identity types require an owner? For B2C users, non-human subjects, and break-glass accounts, what is the alternative accountability model?
+3. **Source of truth:** From which system and policy is the owner determined? Who can change and approve owners?
+4. **Durability:** Which identifier key links owners? Are there backup owners, change history, expirations, and detection of invalid owners?
+5. **Joiner:** Are owner/sponsor and valid business purpose present before granting access, along with accurate identity linking to app accounts?
+6. **Mover:** Are responsibilities and permissions automatically re-evaluated, old permissions revoked, and time-bound exceptions managed?
+7. **Leaver:** Are departing owners detected so owned identities are never overlooked? Are there procedures for service retirement, contract termination, and emergency access locking?
+8. **Authorization:** Are requester, approver, and executor separated in line with SoD, especially for high privileges?
+9. **Reconciliation:** Is actual state verified across IdP/apps/SCIM and non-SSO credentials, handling orphaned accounts and excessive rights?
+10. **Auditing:** Can you trace who was accountable at change time and what actually executed, with protected history and evidence?
 
-**Identity owner là điểm chịu trách nhiệm xuyên suốt vòng đời một danh tính**, giúp kết nối chủ thể, mục đích kinh doanh, nguồn sự thật và quyết định truy cập. Khi vai trò này được xác định rõ và được tích hợp với JML, RBAC/ABAC, IdP, SSO, SCIM, quản lý tài khoản dịch vụ và đối soát kiểm toán, tổ chức có thể xử lý cả hai câu hỏi cốt lõi: “**Danh tính này có còn lý do hợp lệ để tồn tại không?**” và “**Quyền thực tế của nó có còn đúng phạm vi đã được phê duyệt không?**”
+**An identity owner is the point of accountability throughout an identity's lifecycle**, connecting subject, business purpose, source of truth, and access decisions. When this role is clearly defined and integrated with JML, RBAC/ABAC, IdP, SSO, SCIM, service account management, and audit reconciliation, organizations can address both core questions: "**Does this identity still have a valid reason to exist?**" and "**Do its actual permissions remain within approved scope?**"

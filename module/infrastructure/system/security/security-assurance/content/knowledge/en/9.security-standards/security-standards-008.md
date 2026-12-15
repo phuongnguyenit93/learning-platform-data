@@ -1,233 +1,233 @@
-# Chuẩn vận hành
+# Operational Standards
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **chuẩn vận hành bảo mật (operational security standard)**, phân biệt với policy, baseline, quy trình, runbook và từng security control.
-- Viết một yêu cầu vận hành có **phạm vi, điều kiện bắt buộc, chủ sở hữu, tiêu chí kiểm chứng và bằng chứng** thay vì chỉ nêu khẩu hiệu “vận hành an toàn”.
-- Ánh xạ chuẩn vận hành với mục tiêu **confidentiality, integrity, availability, accountability** và các rủi ro cụ thể của hệ thống.
-- Tổ chức thực hiện chuẩn qua **triển khai, thay đổi, giám sát, kiểm tra drift, xử lý phát hiện, audit và tái đánh giá**.
-- Xây dựng lập luận **Claim – Argument – Evidence** để đánh giá một yêu cầu chuẩn đang được đáp ứng trên phiên bản và môi trường xác định.
-- Phân tích ví dụ vận hành Java/Spring Boot, lựa chọn bằng chứng thực tế và xử lý trường hợp thiếu bằng chứng, control thất bại hoặc cần ngoại lệ đúng thẩm quyền.
+- Explain what an **operational security standard** is, distinguishing it from policies, baselines, procedures, runbooks, and individual security controls.
+- Write an operational requirement with **scope, mandatory conditions, owner, verification criteria, and evidence** rather than slogans like "secure operations."
+- Map operational standards to **confidentiality, integrity, availability, accountability** objectives and specific system risks.
+- Operationalize standards across **deployment, change, monitoring, drift checking, finding handling, auditing, and reassessment**.
+- Construct a **Claim – Argument – Evidence** rationale to assess whether a standard requirement is met on a defined version and environment.
+- Analyze a Java/Spring Boot operational scenario, select real-world evidence, and handle missing evidence, failing controls, or properly authorized exceptions.
 
-## 1. Chuẩn vận hành là gì?
+## 1. What is an operational standard?
 
-**Chuẩn vận hành bảo mật** là tập hợp các **yêu cầu cụ thể, có tính bắt buộc trong phạm vi áp dụng**, quy định cách tổ chức duy trì các tính chất bảo mật khi hệ thống thực sự hoạt động: cấu hình runtime, quản lý quyền và secrets, triển khai thay đổi, lưu nhật ký, giám sát, sao lưu, xử lý lỗ hổng, phản ứng sự cố và khả năng kiểm chứng.
+An **operational security standard** is a set of **concrete requirements, mandatory within an applicability scope**, governing how an organization maintains security properties while a system actually runs: runtime configuration, access and secrets management, change deployment, logging, monitoring, backups, vulnerability handling, incident response, and verifiability.
 
-Chuẩn vận hành trả lời một câu hỏi thực tế: **đội vận hành phải duy trì trạng thái tối thiểu nào và làm cách nào chứng minh trạng thái đó còn đúng?**
+Operational standards answer a practical question: **what minimum state must operations maintain, and how do we prove that state still holds?**
 
-Ví dụ, câu “phải bảo vệ dữ liệu học viên” là định hướng quan trọng nhưng chưa đủ để audit. Một yêu cầu chuẩn có thể cụ thể hơn:
+For example, "protect student data" is important guidance yet insufficient for auditing. A standard requirement can be much clearer:
 
-> Tất cả workload production xử lý dữ liệu học viên phải sử dụng tài khoản dịch vụ có quyền tối thiểu được phê duyệt; việc thay quyền đặc quyền phải có hồ sơ thay đổi và được kiểm tra lại trên môi trường triển khai.
+> All production workloads processing student data must run under approved least-privilege service accounts; privileged permission changes must have change records and be re-verified in the deployed environment.
 
-Yêu cầu này còn cần định nghĩa thế nào là quyền cần thiết, tài sản nào thuộc phạm vi, ai duyệt, khi nào kiểm tra và bằng chứng nào được chấp nhận. Một chuẩn có hiệu lực **không phải tự động là một control đang hoạt động**: nó đặt ra điều phải đạt; triển khai, kiểm thử và giám sát mới tạo căn cứ đánh giá.
+This requirement still needs definitions of necessary permissions, in-scope assets, approvers, verification timing, and acceptable evidence. An active standard **is not automatically an operating control**: it sets what must be achieved; implementation, testing, and monitoring supply the basis for assessment.
 
-### 1.1. Phân biệt các tầng tài liệu và hiện thực
+### 1.1. Distinguishing document layers and implementation
 
-| Thành phần | Mục đích | Ví dụ trong nền tảng học tập | Vai trò với security assurance |
+| Component | Purpose | Example in a learning platform | Role in security assurance |
 | --- | --- | --- | --- |
-| **Security policy** | Đặt mục tiêu, nguyên tắc và trách nhiệm ở cấp quản trị. | “Mọi truy cập đặc quyền phải được kiểm soát và truy vết.” | Căn cứ phê duyệt, giới hạn và trách nhiệm. |
-| **Security standard** | Quy định **yêu cầu tối thiểu có thể kiểm tra** cho phạm vi xác định. | “Quyền production chỉ được cấp qua cơ chế được duyệt; quyền tạm phải có hạn và kiểm tra thu hồi.” | Tạo tiêu chí đạt/không đạt rõ ràng. |
-| **Baseline** | Mô tả cấu hình/trạng thái chuẩn được phê duyệt cho loại tài sản hoặc môi trường. | Bộ chính sách IAM, ingress, logging và phiên bản container cho production. | Điểm so sánh với cấu hình thực và drift. |
-| **Procedure/SOP** | Trình tự thực hiện công việc thường lệ. | Cách yêu cầu cấp quyền, review và thu hồi tài khoản. | Cho thấy tổ chức thực hiện yêu cầu bằng quy trình nào. |
-| **Runbook/Playbook** | Hướng dẫn thao tác theo tình huống, nhất là lỗi hoặc sự cố. | Khi log audit ngừng gửi, ai nhận cảnh báo, cách xác minh và chuyển cấp. | Giúp kiểm tra khả năng phản ứng, không chỉ cấu hình tĩnh. |
-| **Security control** | Cơ chế kỹ thuật, tổ chức hoặc quy trình để giảm rủi ro. | Phân quyền phía server, IAM, hạn quyền mạng, audit logging. | Đối tượng cần đánh giá hiệu quả thiết kế và vận hành. |
-| **Evidence/record** | Kết quả quan sát, kiểm thử, phê duyệt, thay đổi, giám sát. | Kết quả test, snapshot runtime, log triển khai, hồ sơ review quyền. | Hỗ trợ hoặc bác bỏ claim về mức đáp ứng. |
+| **Security policy** | Sets governance objectives, principles, and accountability. | "All privileged access must be controlled and traced." | Basis for approvals, boundaries, and accountability. |
+| **Security standard** | Defines **verifiable minimum requirements** for a defined scope. | "Production access is granted only via approved mechanisms; temporary access must expire and be verified revoked." | Creates unambiguous pass/fail criteria. |
+| **Baseline** | Describes approved standard config/state for an asset class or environment. | IAM, ingress, logging, and container version policies for production. | Reference point for actual configs and drift. |
+| **Procedure/SOP** | Step-by-step sequence for routine operations. | How to request, review, and revoke account access. | Shows which process fulfills the requirement. |
+| **Runbook/Playbook** | Situational operational instructions, especially for failures or incidents. | When audit logs stop arriving, who gets paged, how to verify and escalate. | Enables testing response capability beyond static configs. |
+| **Security control** | Technical, organizational, or procedural safeguard reducing risk. | Server-side authorization, IAM, network restrictions, audit logging. | Subject assessed for design and operating effectiveness. |
+| **Evidence/record** | Observed, tested, approved, changed, or monitored results. | Test results, runtime snapshots, deploy logs, access review records. | Supports or refutes compliance claims. |
 
-Một tài liệu có thể mang tên khác trong từng tổ chức; điều quan trọng là **quan hệ giữa yêu cầu, triển khai, bằng chứng và quyền quyết định** được định nghĩa rõ. Một checklist cũng không tự trở thành security standard nếu thiếu phạm vi, quyền phê duyệt, phiên bản và tiêu chí.
+Documents may bear different names across organizations; what matters is clearly defining the **relationship among requirements, implementation, evidence, and decision authority**. Nor does a checklist automatically become a security standard if it lacks scope, approval authority, version, and criteria.
 
-### 1.2. Chuẩn vận hành không đồng nghĩa với compliance tuyệt đối
+### 1.2. Operational standards do not mean absolute compliance
 
-Một cuộc kiểm toán có thể kết luận các yêu cầu chuẩn đã được đáp ứng **trong phạm vi và thời điểm đánh giá**. Kết luận đó không chứng minh hệ thống không còn lỗ hổng chưa biết hoặc không bao giờ có sự cố.
+An audit may conclude standard requirements are met **within the assessed scope and period**. That conclusion does not prove the system has zero unknown flaws or will never suffer an incident.
 
-Ngược lại, việc một yêu cầu chuẩn không có bằng chứng **chưa tự chứng minh hệ thống đã bị khai thác**: nó cho thấy khoảng trống assurance cần xử lý. Vì thế báo cáo phải phân biệt **control thất bại**, **thiếu bằng chứng** và **rủi ro còn lại được quyết định hợp lệ**.
+Conversely, a standard requirement lacking evidence **does not prove the system was exploited**: it highlights an assurance gap needing resolution. Thus reports must distinguish **control failure**, **missing evidence**, and **validly decided residual risk**.
 
-## 2. Chuẩn vận hành liên kết với rủi ro và mục tiêu bảo mật thế nào?
+## 2. How do operational standards tie to risks and security objectives?
 
-Chuẩn không nên hình thành bằng cách sao chép danh sách công nghệ hoặc mẫu cấu hình rồi áp dụng cho mọi hệ thống. Trước tiên cần xác định **tài sản, security objectives, risk scenarios, risk appetite và môi trường vận hành**.
+Standards should not be built by copying technology lists or config templates across all systems. Start by identifying **assets, security objectives, risk scenarios, risk appetite, and operational environments**.
 
-Ví dụ:
+Examples:
 
-| Mục tiêu | Kịch bản rủi ro | Yêu cầu chuẩn vận hành hỗ trợ | Phương pháp chứng minh |
+| Objective | Risk scenario | Supporting operational standard requirement | Proof method |
 | --- | --- | --- | --- |
-| **Confidentiality** | Tài khoản ứng dụng được phép đọc ngoài phạm vi dữ liệu học viên. | Tài khoản runtime theo least privilege; quyền đặc quyền được review và thu hồi. | Đối chiếu IAM thực tế, thử truy cập từ vai trò không được phép, hồ sơ review. |
-| **Integrity** | Điểm số bị thay đổi không có dấu vết hoặc thay đổi ngoài quy trình. | Thay đổi production theo approval, audit trail và kiểm chứng sau deploy. | Change ticket, log thay đổi, kết quả test nghiệp vụ và review sự kiện. |
-| **Availability** | Backup đã chạy nhưng không thể phục hồi khi cơ sở dữ liệu lỗi. | Có lịch backup và **diễn tập restore** theo RPO/RTO được phê duyệt. | Biên bản restore, dữ liệu kiểm thử, thời gian phục hồi đo được. |
-| **Accountability** | Không biết ai sửa quyền giáo viên hoặc tải dữ liệu hàng loạt. | Ghi nhận sự kiện bảo mật cần thiết, định danh và dấu thời gian; bảo vệ log. | Test tạo sự kiện và truy vấn end-to-end, quyền truy cập log, thời hạn lưu. |
-| **Privacy** | Dữ liệu cá nhân bị lưu quá lâu trong log hoặc bản export. | Giảm thiểu dữ liệu log, phân loại và lưu giữ/xóa theo chính sách áp dụng. | Kiểm tra payload/log, lịch xử lý dữ liệu và bằng chứng thực thi. |
+| **Confidentiality** | Application account can read student data out of scope. | Runtime accounts follow least privilege; privileged access reviewed and revoked. | Reconcile effective IAM, probe from unauthorized roles, review records. |
+| **Integrity** | Grades modified without trace or outside workflow. | Production changes require approval, audit trails, and post-deploy checks. | Change tickets, change logs, business test results, event reviews. |
+| **Availability** | Backups ran yet fail to restore when database crashes. | Maintain backup schedules and **restore drills** per approved RPO/RTO. | Drill records, test data, measured recovery times. |
+| **Accountability** | Unable to tell who edited teacher rights or bulk-exported data. | Log required security events with identity and timestamps; protect logs. | End-to-end event creation/query tests, log access rights, retention. |
+| **Privacy** | Personal data retained too long in logs or exports. | Minimize logged data; classify and retain/delete per policy. | Payload/log inspection, data-handling job schedules, execution evidence. |
 
-Chuẩn vận hành là **một phương tiện thực thi risk treatment**, không phải đích tự thân. Nếu một yêu cầu không còn phục vụ mục tiêu bảo vệ hoặc gây tác động phụ lớn, cần đánh giá và thay đổi chuẩn **theo quy trình có thẩm quyền**, thay vì từng Operator âm thầm bỏ qua.
+Operational standards are **a vehicle for executing risk treatment**, not an end in themselves. If a requirement no longer serves protection goals or causes major side effects, evaluate and update the standard **through authorized processes**, rather than operators silently bypassing it.
 
-### 2.1. Các yếu tố quyết định phạm vi
+### 2.1. Factors determining scope
 
-Khi xây chuẩn cần nói rõ:
+When authoring standards, clarify:
 
-1. **Tài sản:** ứng dụng, cluster, cơ sở dữ liệu, thiết bị người dùng, account đặc quyền hay đối tác.
-2. **Môi trường:** development, test, staging, production; mức độ nhạy cảm và trust boundary.
-3. **Dữ liệu:** dữ liệu công khai, nội bộ, dữ liệu cá nhân, dữ liệu nhạy cảm hoặc dữ liệu có giá trị nghiệp vụ cao.
-4. **Mô hình trách nhiệm:** on-premises, cloud managed service, SaaS hoặc vận hành bởi nhà cung cấp.
-5. **Hệ thống quản lý:** service owner, control owner, Operator, security/risk và người kiểm chứng.
-6. **Nguồn yêu cầu:** policy nội bộ, risk limit, cam kết hợp đồng, tiêu chuẩn ngành hay nghĩa vụ pháp lý áp dụng.
+1. **Assets:** apps, clusters, databases, user devices, privileged accounts, or partners.
+2. **Environments:** development, test, staging, production; sensitivity levels and trust boundaries.
+3. **Data:** public, internal, personal, sensitive, or high-business-value data.
+4. **Responsibility model:** on-premises, cloud managed services, SaaS, or vendor-operated.
+5. **Management structure:** service owners, control owners, operators, security/risk, and verifiers.
+6. **Requirement sources:** internal policy, risk limits, contracts, industry standards, or legal obligations.
 
-Không nên nói “mọi server phải có cùng chính sách” nếu một số workload đã được nhà cung cấp quản lý ở tầng hệ điều hành và trách nhiệm của tổ chức nằm tại IAM, cấu hình dịch vụ và giám sát. Cần xác định **shared responsibility**, ai nắm bằng chứng và phần nào nằm ngoài quyền vận hành trực tiếp.
+Avoid saying "all servers must share one policy" if providers manage OS layers for some workloads and your responsibility sits at IAM, service config, and monitoring. Define **shared responsibility**, who holds evidence, and what lies outside direct operational control.
 
-## 3. Đặc tính của một chuẩn có thể thực thi và audit
+## 3. Characteristics of an enforceable and auditable standard
 
-Một quy định như “log phải đủ”, “phân quyền phải an toàn” hoặc “cập nhật thường xuyên” khó dùng để kiểm chứng. Câu văn chuẩn nên có các thành phần:
+Rules like "logs must suffice", "authorization must be secure", or "patch regularly" are hard to verify. Standard clauses should contain:
 
 ```text
-[Đối tượng và phạm vi]
-PHẢI [hành vi/trạng thái bắt buộc có điều kiện cụ thể]
-trong [thời điểm hoặc điều kiện kích hoạt],
-được kiểm chứng bằng [phương pháp, tiêu chí chấp nhận],
-do [vai trò] chịu trách nhiệm,
-và lưu [bằng chứng, thời hạn/nguồn tham chiếu].
+[Subject and scope]
+MUST [mandatory behavior/state with concrete conditions]
+at [timing or trigger condition],
+verified by [method, acceptance criteria],
+owned by [role],
+retaining [evidence, retention/reference source].
 ```
 
-**Ví dụ tốt hơn:**
+**Better example:**
 
-> Trên các ứng dụng production xử lý dữ liệu người học, mỗi thay đổi quyền của tài khoản dịch vụ phải được đối chiếu với yêu cầu quyền đã phê duyệt; sau triển khai, kết quả kiểm tra quyền thực tế phải được liên kết với change ID và phiên bản cấu hình. Sai lệch phải tạo finding có owner và hạn xử lý theo mức rủi ro.
+> On production applications processing learner data, every service-account permission change must reconcile against an approved access request; post-deployment, actual permission check results must link to the change ID and config version. Deviations must raise a finding with owner and risk-aligned deadline.
 
-Yêu cầu này cho phép trả lời: **cái gì, ở đâu, khi nào, ai và kiểm tra bằng gì**. Không nên nhồi tất cả quy trình triển khai vào câu chuẩn; các bước cụ thể có thể nằm trong SOP/runbook mà chuẩn tham chiếu.
+This answers **what, where, when, who, and how verified**. Avoid stuffing detailed implementation steps into the standard statement; step-by-step details belong in referenced SOPs/runbooks.
 
-### 3.1. Từ ngữ bắt buộc và ngoại lệ
+### 3.1. Normative terms and exceptions
 
-Các quy định có thể dùng hệ thống từ ngữ như:
+Rules may use conventions such as:
 
-- **PHẢI (MUST):** yêu cầu bắt buộc trong phạm vi đã công bố.
-- **KHÔNG ĐƯỢC (MUST NOT):** hành vi bị cấm trong phạm vi áp dụng.
-- **NÊN (SHOULD):** khuyến nghị ưu tiên nhưng có thể cần đánh giá các trường hợp không áp dụng.
-- **CÓ THỂ (MAY):** lựa chọn tùy điều kiện/thiết kế.
+- **MUST:** mandatory requirement within the published scope.
+- **MUST NOT:** prohibited behavior within the applicable scope.
+- **SHOULD:** priority recommendation requiring evaluation if not applied.
+- **MAY:** optional depending on conditions/design.
 
-Đây là **quy ước soạn chuẩn nội bộ minh họa**; mỗi tổ chức nên định nghĩa cách hiểu và cơ chế ngoại lệ chính thức. Nếu một yêu cầu là bắt buộc, không được dùng từ mơ hồ như “cố gắng đảm bảo” rồi xem việc không đạt là hợp lệ mặc định.
+This is an **illustrative internal drafting convention**; each organization should formally define meanings and exception mechanisms. When a requirement is mandatory, avoid vague phrasing like "strive to ensure" that treats failure as acceptable by default.
 
-### 3.2. Kiểm tra chất lượng trước khi ban hành
+### 3.2. Pre-issuance quality checks
 
-| Câu hỏi | Dấu hiệu quy định tốt | Dấu hiệu cần sửa |
+| Question | Sign of a good rule | Sign needing revision |
 | --- | --- | --- |
-| Ai phải làm? | Role và người phụ trách có thể gán được cho tài sản. | “Bộ phận liên quan chịu trách nhiệm”. |
-| Áp dụng ở đâu? | Có môi trường, loại hệ thống, nhóm dữ liệu. | “Áp dụng toàn bộ” nhưng không rõ tài sản và ngoại lệ. |
-| Đạt nghĩa là gì? | Có điều kiện và kết quả kiểm chứng quan sát được. | “An toàn”, “đủ mạnh”, “tối ưu”. |
-| Khi nào kiểm tra? | Trước/sau deploy, định kỳ, sau sự cố/thay đổi quan trọng. | Không có lịch hay trigger. |
-| Bằng chứng ở đâu? | Artifact gắn build/môi trường/timestamp và phân quyền lưu trữ. | Chỉ lời cam kết của người vận hành. |
-| Sai lệch xử lý ra sao? | Finding, ưu tiên, owner, re-test, chuyển cấp và ngoại lệ. | Ticket đóng chỉ vì công việc đã được giao. |
-| Khi nào xem lại chuẩn? | Version, ngày có hiệu lực, chủ phê duyệt, trigger rà soát. | Không có lịch sử sửa đổi hoặc ai cũng được đổi. |
+| Who must act? | Assignable roles and owners mapped to assets. | "Relevant teams are responsible." |
+| Where does it apply? | Clear environments, system types, data tiers. | "Applies everywhere" lacking asset clarity and exclusions. |
+| What does pass mean? | Observable conditions and verification outcomes. | "Secure", "strong enough", "optimal." |
+| When checked? | Pre/post-deploy, periodically, after incidents/major changes. | No schedule or triggers. |
+| Where is evidence? | Artifacts tied to build/env/timestamp with access control. | Mere verbal assurance from an operator. |
+| How are deviations handled? | Findings, priority, owner, retests, escalation, and exceptions. | Tickets closed merely because work was assigned. |
+| When is standard reviewed? | Version, effective date, approver, review triggers. | No revision history or anyone can edit it. |
 
-## 4. Các nhóm chuẩn vận hành bảo mật quan trọng
+## 4. Major operational security standard domains
 
-Các yêu cầu dưới đây là **ví dụ thực hành**, không phải danh sách bắt buộc chung cho mọi tổ chức. Cần căn chỉnh với hệ thống cụ thể, mức rủi ro, nghĩa vụ và ngưỡng đã được phê duyệt.
+The requirements below are **practical examples**, not a universal mandatory checklist for every organization. Calibrate to concrete systems, risks, obligations, and approved thresholds.
 
-| Nhóm chuẩn | Ví dụ yêu cầu có thể kiểm chứng | Chủ vận hành điển hình | Bằng chứng liên quan |
+| Standard domain | Example verifiable requirement | Typical operational owner | Related evidence |
 | --- | --- | --- | --- |
-| **Định danh và quyền truy cập** | Tài khoản production được cấp theo phê duyệt; quyền đặc quyền được rà soát, thu hồi khi không còn cần. | IAM/Platform Operator. | Review IAM, lịch sử cấp/thu hồi, test quyền. |
-| **Secrets và khóa** | Không lưu bí mật vào mã nguồn, image công khai, ticket hoặc log; xoay/thu hồi khi nghi lộ theo quy trình. | App/Platform Operator, secret owner. | Metadata phiên bản secret, event rotation, kiểm tra phân quyền kho khóa. |
-| **Cấu hình an toàn** | Workload/ingress/storage khớp baseline đã phê duyệt; sai lệch trọng yếu phải được phát hiện. | Platform/Cloud Operator. | IaC diff, runtime snapshot, drift check, change record. |
-| **Vulnerability/patch** | Finding đã xác nhận được đánh giá theo độ phơi bày và tác động; patch/mitigation có owner và re-test. | Service owner, Developer, Operator. | SCA/SAST/scan output, dependency inventory, build deploy, re-test. |
-| **Release và thay đổi** | Thay đổi security quan trọng có review, phương án rollback và kiểm tra sau deploy. | Engineering, Release/Platform team. | Pull request, approval, pipeline gate, deployment record. |
-| **Logging/audit** | Sự kiện trọng yếu có định danh, thời gian, trạng thái; log được bảo vệ và lưu trong thời hạn quy định. | App/SOC/Logging Operator. | Test end-to-end, log pipeline health, access/retention config. |
-| **Monitoring và cảnh báo** | Cảnh báo trọng yếu có người trực, tuyến dự phòng, runbook và diễn tập xác nhận đã nhận. | SOC/SRE/on-call. | Alert rules, kết quả thử paging, incident ticket. |
-| **Backup/restore** | Bản sao bảo vệ theo chính sách; khôi phục được kiểm thử theo RPO/RTO của hệ thống. | Database/SRE Operator. | Restore report, thời gian và dữ liệu phục hồi, kết quả review. |
-| **Network/service exposure** | Đường truy cập quản trị chỉ mở theo phạm vi cho phép và có kiểm chứng sau deploy. | Network/Cloud Operator. | Firewall/ingress policy, thử kết nối từ vùng đúng/sai, topology. |
-| **Dữ liệu và privacy** | Dữ liệu log/export/backup giới hạn quyền, mục đích và thời hạn được duyệt. | Data/Service owner, Operator. | Data flow, retention job results, audit bên nhận. |
-| **Incident response** | Sự cố được ghi nhận, phân loại, chuyển cấp, khắc phục và hậu kiểm theo playbook. | Incident commander, SOC, các đội xử lý. | Timeline, ticket, evidence bảo toàn, post-incident review. |
-| **Nhà cung cấp/bên thứ ba** | Thành phần do đối tác vận hành có chủ trách nhiệm và nguồn chứng cứ phù hợp phần kiểm soát được giao. | Vendor/Service owner, Security/Risk. | Hồ sơ thẩm định, cam kết, báo cáo kiểm tra, exception. |
+| **Identity and access** | Production accounts granted per approval; privileged rights reviewed and revoked when unneeded. | IAM/Platform Operator. | IAM reviews, grant/revoke history, permission tests. |
+| **Secrets and keys** | No secrets in source, public images, tickets, or logs; rotate/revoke per playbook if suspected leaked. | App/Platform Operator, secret owner. | Secret version metadata, rotation events, vault permission checks. |
+| **Secure configuration** | Workloads/ingress/storage match approved baselines; critical drift detected. | Platform/Cloud Operator. | IaC diffs, runtime snapshots, drift checks, change records. |
+| **Vulnerability/patching** | Confirmed findings assessed by exposure and impact; patches/mitigations have owners and retests. | Service owner, Developer, Operator. | SCA/SAST/scan outputs, dependency inventory, deployed builds, retests. |
+| **Release and change** | Security-critical changes undergo review, rollback planning, and post-deploy checks. | Engineering, Release/Platform team. | Pull requests, approvals, pipeline gates, deploy records. |
+| **Logging/auditing** | Critical events carry identity, time, status; logs protected and retained for required period. | App/SOC/Logging Operator. | End-to-end tests, log pipeline health, access/retention configs. |
+| **Monitoring and alerting** | Critical alerts have on-call coverage, backup routes, runbooks, and delivery drills. | SOC/SRE/on-call. | Alert rules, paging test results, incident tickets. |
+| **Backup/restore** | Copies protected per policy; recovery tested against system RPO/RTO. | Database/SRE Operator. | Restore reports, measured times and restored data, review results. |
+| **Network/service exposure** | Admin paths open only within permitted scope and verified post-deploy. | Network/Cloud Operator. | Firewall/ingress policies, probes from right/wrong zones, topology. |
+| **Data and privacy** | Log/export/backup data bound by approved permissions, purposes, and retention. | Data/Service owner, Operator. | Data flows, retention job outputs, recipient audits. |
+| **Incident response** | Incidents logged, triaged, escalated, contained, and reviewed per playbook. | Incident commander, SOC, response teams. | Timelines, tickets, preserved evidence, post-incident reviews. |
+| **Vendors/third parties** | Partner-operated components have accountable owners and matching control evidence. | Vendor/Service owner, Security/Risk. | Due-diligence files, SLAs/commitments, audit reports, exceptions. |
 
-Không thể kết luận “đã tuân thủ chuẩn vận hành” chỉ từ một nhóm controls. Ví dụ, bật audit logging ở ứng dụng có ích nhưng chưa chứng minh log đến hệ thống tập trung, có người theo dõi, không ghi secrets hoặc có thể truy vấn lại khi điều tra.
+Compliance with operational standards cannot be concluded from a single control group. For instance, enabling app audit logging helps, yet does not prove logs reach central storage, are monitored, omit secrets, or remain queryable during investigations.
 
-## 5. Ví dụ bộ chuẩn vận hành cho ứng dụng học tập
+## 5. Example operational standard set for a learning application
 
-Giả sử một nền tảng Java/Spring Boot xử lý điểm và tiến độ người học, chạy sau ingress trên môi trường production. Bộ mẫu bên dưới tập trung vào yêu cầu **nhỏ nhưng kiểm tra được**, dễ liên kết tới risk và audit.
+Suppose a Java/Spring Boot platform processes learner grades and progress behind ingress in production. The sample set below focuses on **small, testable requirements** easily linked to risks and audits.
 
-### 5.1. Danh mục yêu cầu mẫu
+### 5.1. Sample requirement catalog
 
-| Requirement ID | Yêu cầu vận hành | Tiêu chí chấp nhận minh họa | Kích hoạt kiểm chứng |
+| Requirement ID | Operational requirement | Illustrative acceptance criteria | Verification triggers |
 | --- | --- | --- | --- |
-| `OPS-ACC-01` | Tài khoản dịch vụ không có quyền ngoài tài nguyên cần thiết cho ứng dụng. | Quyền runtime khớp danh sách đã phê duyệt; test truy cập trái phạm vi bị từ chối. | Cấp/đổi quyền, định kỳ và sau sự cố. |
-| `OPS-CONF-02` | Ingress và management endpoints chỉ phơi bày theo danh mục được duyệt. | Đường cho phép truy cập được; đường không cho phép không truy cập được từ nguồn đã kiểm. | Mỗi deploy tác động ingress/Spring config và khi drift. |
-| `OPS-LOG-03` | Các thao tác đổi quyền và truy cập quản trị tạo audit event có thể truy vấn. | Test event từ nguồn đến nơi nhận đạt; payload không chứa bí mật ngoài yêu cầu. | Thay ứng dụng/pipeline log; kiểm tra theo kỳ. |
-| `OPS-CHG-04` | Thay đổi cấu hình production liên quan security có hồ sơ phê duyệt và kiểm chứng sau triển khai. | Change ID khớp build/config và post-deploy checks. | Mỗi thay đổi thuộc phạm vi. |
-| `OPS-RES-05` | Có bằng chứng phục hồi từ backup theo mục tiêu được chủ dịch vụ phê duyệt. | Restore drill hoàn tất và đo được RPO/RTO trong phạm vi test. | Theo lịch/đổi kiến trúc backup. |
-| `OPS-SEC-06` | Secret nghi bị lộ được thu hồi hoặc xoay theo playbook có dấu vết. | Metadata phiên bản và bằng chứng ứng dụng dùng secret mới; quyền cũ bị vô hiệu. | Phát hiện lộ, thay owner hoặc policy rotation. |
-| `OPS-OBS-07` | Cảnh báo control trọng yếu không hoạt động được chuyển tới người trực. | Alert phát sinh, được nhận và tạo ticket/escalation đúng flow kiểm tra. | Sau thay alert rule, lịch trực và diễn tập định kỳ. |
-| `OPS-FIND-08` | Mọi sai lệch mức ưu tiên cao có owner, hạn xử lý và bằng chứng re-test trước khi đóng. | Risk/finding tracker có chuỗi phát hiện → sửa → kiểm tra → kết luận. | Khi test, audit hoặc monitoring phát hiện vấn đề. |
+| `OPS-ACC-01` | Service accounts hold no rights beyond resources needed by the app. | Runtime rights match approved list; out-of-scope access tests fail. | Access grant/change, periodic, and post-incident. |
+| `OPS-CONF-02` | Ingress and management endpoints expose only the approved allowlist. | Allowed paths work; disallowed paths unreachable from tested origins. | Every deploy affecting ingress/Spring config and on drift. |
+| `OPS-LOG-03` | Permission changes and admin accesses emit queryable audit events. | Test event travels source-to-sink cleanly; payload omits disallowed secrets. | App/log-pipeline changes; periodic checks. |
+| `OPS-CHG-04` | Security-impacting production config changes hold approvals and post-deploy verification. | Change ID matches deployed build/config and post-deploy checks. | Every in-scope change. |
+| `OPS-RES-05` | Backup recovery evidence meets service-owner-approved objectives. | Restore drill completes with RPO/RTO measured within test scope. | Scheduled / backup architecture changes. |
+| `OPS-SEC-06` | Suspected exposed secrets are revoked or rotated with audit trail per playbook. | Version metadata and proof app uses new secret; old credential invalidated. | Exposure discovery, owner change, or rotation policy. |
+| `OPS-OBS-07` | Alerts for silent/broken critical controls route to on-call responders. | Test alert fires, is received, and generates ticket/escalation cleanly. | Alert rule updates, on-call shifts, and periodic drills. |
+| `OPS-FIND-08` | High-priority deviations hold an owner, deadline, and retest evidence before closure. | Risk/finding tracker shows discovery → fix → check → conclusion chain. | When tests, audits, or monitoring surface issues. |
 
-**Các mã ID, tiêu chí và tần suất ở đây là ví dụ.** Khi tổ chức chọn ngưỡng cụ thể (ví dụ kiểm tra drift mỗi 24 giờ hoặc diễn tập restore mỗi quý), ngưỡng đó phải được phê duyệt và phù hợp rủi ro; không nên coi số liệu minh họa là quy định chung cho mọi môi trường.
+**These IDs, criteria, and frequencies are illustrative.** When an organization picks concrete thresholds (e.g., 24-hour drift checks or quarterly restore drills), they must be approved and risk-aligned; do not treat sample figures as universal mandates.
 
-### 5.2. Từ câu chuẩn đến control và phép kiểm
+### 5.2. From standard statement to control and check
 
-Xét `OPS-CONF-02`: “management endpoints chỉ phơi bày theo danh mục được duyệt”.
+Consider `OPS-CONF-02`: "management endpoints expose only the approved allowlist."
 
-| Thành phần | Câu hỏi/đầu ra |
+| Element | Question/output |
 | --- | --- |
-| Rủi ro | Endpoint quản trị phơi bày thông tin hoặc chức năng nhạy cảm cho nguồn không có quyền. |
-| Mục tiêu | Giới hạn truy cập dữ liệu và khả năng điều khiển ứng dụng. |
-| Control thiết kế | Phân tách vùng quản trị; cấu hình Spring Boot Actuator và Spring Security; giới hạn ingress/network. |
-| Chủ thực thi | Developer thiết kế cấu hình/ủy quyền; Operator triển khai ingress và kiểm tra runtime. |
-| Tiêu chí | Endpoint được duyệt hoạt động theo vai trò/vùng cho phép; endpoint khác không được expose hoặc bị từ chối phù hợp thiết kế. |
-| Bằng chứng | Cấu hình được duyệt, bản build, kiểm thử từ vùng mạng hợp lệ/không hợp lệ, trạng thái deployment và review. |
-| Trigger xem lại | Đổi version Spring Boot/Security, ingress, reverse proxy, network policy, profile hoặc Actuator config. |
+| Risk | Management endpoints leak sensitive info or expose privileged actions to unauthorized sources. |
+| Objective | Restrict data access and application control surfaces. |
+| Control design | Segregate admin zones; configure Spring Boot Actuator and Spring Security; restrict ingress/network. |
+| Execution owner | Developers design app configs/authorization; Operators deploy ingress and verify runtime. |
+| Criteria | Approved endpoints work for authorized roles/zones; others are unexposed or denied per design. |
+| Evidence | Approved configs, build info, probes from valid/invalid network zones, deploy state, and reviews. |
+| Review triggers | Changes to Spring Boot/Security versions, ingress, reverse proxies, network policies, profiles, or Actuator configs. |
 
-Một **control ở ứng dụng** không thay thế **control ở mạng** và ngược lại. Nếu frontend proxy mới bỏ qua policy ingress, kết luận trước đó có thể mất hiệu lực dù không có dòng Java nào thay đổi.
+An **application-layer control** does not replace a **network-layer control**, and vice versa. If a new frontend proxy bypasses ingress rules, prior conclusions become invalid even without a single Java line changing.
 
-## 6. Chuẩn vận hành phải sống trong vòng đời phát triển và vận hành
+## 6. Operational standards must live across the dev and ops lifecycle
 
-Quy trình chỉ kiểm tra trước go-live sẽ bỏ qua **configuration drift**, thay đổi thủ công, nâng cấp dependency, người dùng mới và sự cố sau phát hành. Chuẩn vận hành cần có vòng đời đánh giá liên tục.
+Checking only before go-live misses **configuration drift**, manual edits, dependency upgrades, new users, and post-release incidents. Operational standards need a continuous assessment lifecycle.
 
 ```mermaid
 flowchart TD
-    A["Risk / policy / security objectives"]
-    B["Chuẩn vận hành có scope và owner"]
-    C["Baseline, control, SOP và runbook"]
-    D["Triển khai qua IaC/CI/CD và approval"]
-    E["Kiểm chứng build, config, runtime"]
-    F["Monitoring, drift detection, audit"]
-    G{"Đáp ứng chuẩn và evidence còn hiệu lực?"}
-    H["Ghi kết luận trong phạm vi; tiếp tục theo dõi"]
-    I["Finding / thiếu evidence / chuyển cấp"]
-    J["Khắc phục hoặc xử lý ngoại lệ có thẩm quyền"]
-    K["Re-test, cập nhật rủi ro và chuẩn"]
+    A["Risks / policies / security objectives"]
+    B["Operational standard with scope and owners"]
+    C["Baselines, controls, SOPs, and runbooks"]
+    D["Deploy via IaC/CI/CD and approvals"]
+    E["Verify build, config, and runtime"]
+    F["Monitoring, drift detection, auditing"]
+    G{"Meets standard and evidence valid?"}
+    H["Record scoped conclusion; continue monitoring"]
+    I["Finding / missing evidence / escalate"]
+    J["Remediate or handle via authorized exception"]
+    K["Re-test, update risks and standard"]
     A --> B --> C --> D --> E --> F --> G
-    G -->|Có| H --> F
-    G -->|Không hoặc chưa rõ| I --> J --> K --> E
+    G -->|Yes| H --> F
+    G -->|No or unclear| I --> J --> K --> E
 ```
 
-### 6.1. Trước khi triển khai
+### 6.1. Pre-deployment
 
-Xác định những tiêu chí chuẩn áp dụng, thay đổi nào ảnh hưởng security, hệ thống nào phải được test và ai duyệt. Đối chiếu:
+Confirm applicable standard criteria, which changes impact security, which systems need testing, and who approves. Reconcile:
 
-- Phiên bản cấu hình chuẩn và version ứng dụng.
-- Danh mục endpoint, quyền, dữ liệu, bí mật và tài khoản dịch vụ mới.
-- Kết quả CI/security tests có phạm vi đúng.
-- Rủi ro đang mở, finding có ngoại lệ hợp lệ và điều kiện phát hành.
-- Phương án rollback và rủi ro của rollback (ví dụ bản cũ có lỗ hổng).
+- Standard config revision and application version.
+- Inventory of new endpoints, permissions, data, secrets, and service accounts.
+- Scoped CI/security test results.
+- Open risks, validly excepted findings, and release gates.
+- Rollback plan and rollback risks (e.g., rolling back to a vulnerable build).
 
-### 6.2. Trong và sau triển khai
+### 6.2. During and post-deployment
 
-Ghi lại build/image, config revision, người thực thi, change approval và thời gian. Xác minh **trạng thái thực**, không chỉ “pipeline completed”:
+Record build/image, config revision, executor, change approval, and timestamp. Verify **real state**, beyond "pipeline completed":
 
-- Các instance có thực sự chạy đúng phiên bản?
-- Đường quản trị có bị mở rộng ngoài danh mục cho phép?
-- Quyền IAM/secret/network có khớp baseline?
-- Log/audit/alert có hoạt động từ nguồn đến người trực?
-- Hệ thống có trở về trạng thái bình thường nếu test bảo mật phát hiện lỗi?
+- Do running instances actually execute the intended version?
+- Did admin paths expand beyond the approved allowlist?
+- Do IAM/secret/network rights match the baseline?
+- Do logs/audits/alerts flow end-to-end to on-call staff?
+- Can the system return safely if post-deploy security checks fail?
 
-### 6.3. Trong vận hành
+### 6.3. In ongoing operations
 
-Thiết lập người chịu trách nhiệm, kiểm tra theo chu kỳ hoặc sự kiện và độ mới của bằng chứng. Khi monitor thấy log ngừng gửi, chứng chỉ sắp hết hạn, ingress mở rộng hoặc backup fail, hệ thống phải tạo tín hiệu đến đúng người và **không âm thầm coi control đạt**.
+Maintain owners, periodic or event-driven checks, and evidence freshness. When monitoring spots silent logs, expiring certs, widened ingress, or failed backups, it must alert the right owner and **never silently keep reporting controls as passing**.
 
-### 6.4. Khi chuẩn hoặc hệ thống thay đổi
+### 6.4. When standards or systems change
 
-Thay đổi yêu cầu chuẩn cũng là thay đổi phải quản lý: ai phê duyệt, version nào có hiệu lực, tài sản nào cần migration, deadline nào, test nào phải cập nhật, ngoại lệ cũ có còn hợp lệ không. Nếu policy mới bắt buộc kiểm soát mạnh hơn, các bản đánh giá cũ cần xem lại theo phạm vi.
+Updating standard clauses is itself a managed change: approvers, effective version, systems needing migration, deadlines, test updates, and validity of old exceptions. If new policies tighten controls, prior assessments require scoped re-evaluation.
 
-## 7. Ví dụ Java/Spring Boot: chuẩn giới hạn Actuator và đường quản trị
+## 7. Java/Spring Boot example: standard restricting Actuator and management paths
 
-Giả sử `learning-progress-api` chạy Spring Boot, có chức năng xem tiến độ học viên. Một yêu cầu chuẩn vận hành là **không công khai các management endpoints ngoài danh mục phê duyệt**. Bài tập dùng `health` làm endpoint được phép, những endpoint còn lại phải bị hạn chế theo kiến trúc thực.
+Suppose `learning-progress-api` runs Spring Boot to serve learner progress. An operational standard requires **not exposing management endpoints outside the approved allowlist**. The exercise allows `health`, while restricting all other endpoints per real architecture.
 
-### 7.1. Cấu hình ứng dụng minh họa
+### 7.1. Illustrative application configuration
 
 ```yaml
-# application-prod.yml - cấu hình minh họa, không phải toàn bộ cấu hình production
+# application-prod.yml - illustrative snippet, not complete production config
 management:
   endpoints:
     web:
@@ -238,9 +238,9 @@ management:
       show-details: "never"
 ```
 
-Cấu hình này chỉ giới hạn danh mục Actuator HTTP endpoints được expose trong application context theo điều kiện cấu hình phù hợp. Nó **không** thay thế việc kiểm soát ingress, quyền mạng, authentication, các API tự tạo hoặc management server chạy trên cổng riêng. Trong Spring Boot, những cấu hình khác, biến môi trường hoặc profile có thể ghi đè giá trị trên; Operator phải kiểm tra **effective runtime configuration**.
+This restricts exposed Actuator HTTP endpoints inside the application context under matching config rules. It **does not** replace ingress controls, network restrictions, authentication, custom-built APIs, or management servers running on separate ports. In Spring Boot, external configs, environment variables, or profiles can override these values; Operators must inspect **effective runtime configuration**.
 
-Một lớp cấu hình Spring Security có thể thêm giới hạn truy cập cho web routes trong cùng ngữ cảnh:
+A Spring Security configuration class can add access restrictions for web routes in the same context:
 
 ```java
 @Configuration
@@ -259,11 +259,11 @@ class WebSecurityConfiguration {
 }
 ```
 
-Đây là **minh họa định tuyến quyền**, chưa gồm cơ chế xác thực thực tế, chính sách CSRF phù hợp, quyền của từng API, authorization ở tầng service và cấu hình management context tách biệt nếu có. Khi áp dụng phải review theo phiên bản Spring Boot/Security đang dùng, cấu trúc route và hệ thống proxy. Nếu hệ thống dùng management context/port riêng, lớp filter này chưa chắc bao phủ đường đó.
+This is an **illustrative route-permission snippet**, omitting real authentication mechanisms, appropriate CSRF policies, per-API permissions, service-layer authorization, or separate management contexts if configured. When implementing, review against your active Spring Boot/Security version, route structure, and proxy setup. If a separate management context/port is enabled, this filter chain might not cover that path.
 
-### 7.2. Phép kiểm bổ trợ
+### 7.2. Supporting verification checks
 
-Ở môi trường integration test có cấu hình tương ứng, có thể xây test về hành vi endpoint:
+In an appropriately configured integration test environment, test endpoint behavior:
 
 ```java
 @SpringBootTest
@@ -286,43 +286,43 @@ class ManagementExposureIT {
 }
 ```
 
-Test trên giả định `health` được expose/cho phép và `env` không được công khai theo cấu hình của trường hợp học. **Một mã 4xx đơn lẻ chưa chứng minh nguyên nhân bảo vệ**, vì endpoint có thể không tồn tại hoặc đường kiểm thử sai; cần đối chiếu route thực, authentication, response và cấu hình chạy thật. Ngoài ra, MockMvc không đi qua ingress, load balancer hay network policy nên phải có phép kiểm bổ sung trên đường mạng của môi trường triển khai.
+The test assumes `health` is exposed/permitted and `env` is non-public per the study scenario. **A lone 4xx code does not prove the cause of protection**, since the route might simply not exist or the test path might be wrong; verify actual routes, authentication, responses, and live runtime configs. Furthermore, MockMvc bypasses ingress, load balancers, and network policies, requiring additional probes across the deployed network path.
 
-Điều quan trọng là **không tắt security filters trong test** để đạt kết quả mong muốn. Một bài test luôn trả 403 do cấu hình bị lỗi khác cũng không đủ làm bằng chứng hiệu lực control; phải có đối chứng cho đường được phép và đường bị từ chối trong điều kiện xác định.
+Critically, **never disable security filters in tests** just to pass. A test returning 403 due to an unrelated broken config is also insufficient proof; verify both permitted and denied paths under well-defined preconditions.
 
-### 7.3. Kiểm chứng sau deploy cần nhìn ngoài mã Java
+### 7.3. Post-deploy verification must look beyond Java code
 
-| Phép kiểm | Vì sao cần | Bằng chứng |
+| Check | Why needed | Evidence |
 | --- | --- | --- |
-| So sánh profile, biến cấu hình và phiên bản đang chạy | Cấu hình runtime có thể khác file trong repo. | Config revision, deployment record, danh mục profile và review. |
-| Thử endpoint từ vùng public và vùng quản trị được phép | Kiểm tra ingress/network và cách expose thực tế. | Kết quả request có nguồn, thời gian, endpoint, trạng thái và trace. |
-| Kiểm tra quyền của workload đối với secrets và storage | API không công khai chưa đủ nếu service account có quyền quá rộng. | IAM policy, kiểm tra quyền, review yêu cầu. |
-| Test log và cảnh báo khi truy cập endpoint không được phép | Phát hiện và điều tra đường truy cập đáng ngờ. | Audit event, log sink, alert delivery test. |
-| Kiểm tra drift sau thay đổi ingress hoặc Spring Boot | Nguy cơ kết luận cũ mất hiệu lực. | Drift report, change ID, test chạy lại. |
+| Compare running profile, config vars, and version | Runtime configs can differ from repo files. | Config revision, deploy record, active profiles, and reviews. |
+| Probe endpoints from public and approved admin zones | Verifies real ingress/network and exposure behavior. | Request outputs with origin, time, endpoint, status, and trace. |
+| Inspect workload permissions on secrets and storage | Non-public APIs are insufficient if service accounts are over-privileged. | IAM policies, permission checks, requirement reviews. |
+| Test logs and alerts on unauthorized endpoint probes | Detects and supports investigation of suspicious access. | Audit events, log sinks, alert delivery tests. |
+| Check drift after ingress or Spring Boot changes | Prevents stale prior conclusions from masking regressions. | Drift reports, change IDs, re-executed tests. |
 
-Không ghi giá trị bí mật vào bằng chứng. Snapshot cấu hình nên được lọc/chia quyền phù hợp để artifact kiểm toán không biến thành nguồn rò rỉ mới.
+Never write secret values into evidence. Redact/scope config snapshots appropriately so audit artifacts never become a new leak vector.
 
-## 8. Claim – Argument – Evidence cho một chuẩn vận hành
+## 8. Claim – Argument – Evidence for an operational standard
 
-Một báo cáo có giá trị phải trả lời **“vì sao có thể tin rằng chuẩn đang được thực thi?”** thay vì “tài liệu chuẩn đã được ký”.
+A valuable report answers **"why can we trust the standard is actually enforced?"** rather than "the standard document was signed."
 
-### 8.1. Ví dụ một claim có phạm vi
+### 8.1. Example scoped claim
 
-**Claim:** “Trên phiên bản `release-R` của `learning-progress-api` tại môi trường production, các đường quản trị HTTP chỉ được expose/truy cập theo danh mục và chính sách đã phê duyệt của `OPS-CONF-02`.”
+**Claim:** "On version `release-R` of `learning-progress-api` in production, HTTP management paths are exposed and accessible solely per the approved allowlist and policy of `OPS-CONF-02`."
 
 **Argument:**
 
-1. Chuẩn và baseline mô tả các management endpoints được phép và các vùng mạng có quyền truy cập.
-2. Cấu hình ứng dụng, ingress và quyền mạng triển khai các giới hạn tương ứng.
-3. Test ứng dụng và kiểm tra từ các vị trí mạng thực tế chứng minh trường hợp cho phép/từ chối đã định.
-4. Deployment, post-deploy verification và drift monitoring tạo bằng chứng về trạng thái đúng ở phiên bản/môi trường được đánh giá.
-5. Những phát hiện còn mở, sai lệch và ngoại lệ được ghi nhận riêng, không bị che bởi một tuyên bố PASS chung.
+1. Standards and baselines define permitted management endpoints and authorized network origins.
+2. Application, ingress, and network configs implement those restrictions.
+3. App tests and probes from actual network locations confirm permitted and denied cases.
+4. Deployment, post-deploy verification, and drift monitoring supply evidence of accurate state in the evaluated version/environment.
+5. Open findings, deviations, and exceptions are tracked separately without being concealed under a blanket PASS.
 
-**Evidence:** policy/baseline revision, approved change, config diff, artifact CI, kiểm tra đường mạng, bản build đang chạy, danh sách runtime routes, kết quả drift scan, log/cảnh báo và đánh giá reviewer.
+**Evidence:** policy/baseline revision, approved change, config diffs, CI artifacts, network probes, running build ID, runtime route inventory, drift scans, logs/alerts, and reviewer sign-offs.
 
-**Giới hạn:** claim không chứng minh toàn bộ hệ thống an toàn, không bao phủ tất cả API nghiệp vụ và có thể mất hiệu lực khi routing, Spring Boot, profile, IAM hoặc hạ tầng thay đổi.
+**Limitations:** the claim does not prove total system security, omits business APIs, and expires if routing, Spring Boot, profiles, IAM, or infrastructure change.
 
-### 8.2. Mẫu bản ghi đối chiếu chuẩn
+### 8.2. Sample standard reconciliation record
 
 ```yaml
 requirement_id: "OPS-CONF-02"
@@ -357,130 +357,130 @@ reassess_on:
   - "Ingress, identity, Spring Boot or management configuration changes"
 ```
 
-Mẫu này **không phải kết quả thực tế**. Đừng đặt `PASS` chỉ vì trường `evidence_ref` có chuỗi ký tự hoặc đã chạy một lệnh cấu hình. Artifact phải tồn tại, có dấu thời gian, nguồn gốc, môi trường, phương pháp và kết quả quan sát để người khác đánh giá được.
+This template **is not an actual result**. Never set `PASS` merely because `evidence_ref` holds a string or a config command ran. Artifacts must exist with timestamps, provenance, environment, method, and observable outcomes so others can evaluate them.
 
-### 8.3. Ba trạng thái kết luận nên phân biệt
+### 8.3. Three conclusion states to distinguish
 
-| Kết luận | Khi nào dùng | Hành động tiếp theo |
+| Conclusion | When used | Next action |
 | --- | --- | --- |
-| **PASS trong phạm vi** | Các tiêu chí đã được kiểm chứng với bằng chứng phù hợp và còn hiệu lực. | Ghi phiên bản/phạm vi và duy trì giám sát. |
-| **FAIL** | Một yêu cầu đã được thử và không đạt; ví dụ endpoint bị cấm truy cập được từ vùng public. | Tạo finding, đánh giá rủi ro, khắc phục, chuyển cấp và re-test. |
-| **INSUFFICIENT_EVIDENCE** | Không chạy được phép kiểm, thiếu quan sát runtime hoặc không rõ cấu hình. | Bổ sung bằng chứng; không tuyên bố đạt/không có rủi ro. |
+| **PASS within scope** | Criteria verified with appropriate, valid evidence. | Record version/scope and maintain monitoring. |
+| **FAIL** | Tested requirement failed—e.g., prohibited endpoint reachable publicly. | Open finding, assess risk, remediate, escalate, and re-test. |
+| **INSUFFICIENT_EVIDENCE** | Check failed to run, runtime observation missing, or config unclear. | Gather missing evidence; never declare pass or no risk. |
 
-Ngoại lệ được duyệt hợp lệ phải được hiển thị bằng trạng thái hoặc liên kết riêng, chẳng hạn `EXCEPTION_APPLIED`, kèm rủi ro còn lại, người phê duyệt, hạn và biện pháp bù trừ. **Ngoại lệ không biến control FAIL thành PASS.**
+Validly approved exceptions must show a separate status or link, e.g., `EXCEPTION_APPLIED`, with residual risk, approver, deadline, and compensating controls. **Exceptions do not turn a FAILing control into PASS.**
 
-## 9. Quản trị vòng đời chuẩn và quản lý sai lệch
+## 9. Standard lifecycle governance and deviation handling
 
-Một security standard cần được vận hành như tài sản quản trị có phiên bản:
+A security standard must operate as a versioned governance asset:
 
-1. **Soạn thảo:** xác định mục tiêu, nguồn yêu cầu, scope, thuật ngữ, phép kiểm và người chịu trách nhiệm.
-2. **Review:** đối chiếu với risk appetite, kiến trúc, khả năng triển khai, dữ liệu và nghĩa vụ áp dụng.
-3. **Phê duyệt/ban hành:** định danh version, ngày hiệu lực, quyền quyết định và quy trình truyền đạt tới các nhóm.
-4. **Chuyển đổi thành baseline/SOP/tests:** không để chuẩn chỉ tồn tại trong PDF hoặc wiki.
-5. **Triển khai và theo dõi:** chủ dịch vụ/Operator bảo đảm cấu hình chạy, evidence có nguồn gốc.
-6. **Xử lý sai lệch:** ghi finding, mức độ, root cause, owner, remediation plan, thời hạn và cách kiểm chứng.
-7. **Audit và sửa chuẩn:** rút kinh nghiệm, đánh giá ngoại lệ lặp lại, làm rõ requirement mơ hồ hoặc không khả thi.
+1. **Draft:** define objectives, requirement sources, scope, terminology, checks, and accountable roles.
+2. **Review:** align with risk appetite, architecture, feasibility, data, and applicable obligations.
+3. **Approve/issue:** assign version, effective date, authority, and communication plan to teams.
+4. **Translate into baselines/SOPs/tests:** never leave standards trapped in PDFs or wikis.
+5. **Operate and monitor:** service owners/Operators maintain running configs and provenance-backed evidence.
+6. **Handle deviations:** log findings, severity, root cause, owner, remediation plan, deadline, and verification method.
+7. **Audit and refine:** apply lessons learned, examine recurring exceptions, clarify ambiguous or unworkable clauses.
 
-### 9.1. Phân biệt sai lệch, finding và exception
+### 9.1. Distinguishing deviation, finding, and exception
 
-| Thuật ngữ | Ví dụ | Cần làm |
+| Term | Example | Action needed |
 | --- | --- | --- |
-| **Deviation/nonconformity** | Runtime ingress mở endpoint ngoài baseline. | Xác nhận và đánh giá mức độ ảnh hưởng. |
-| **Finding** | Test/review/audit có bằng chứng sai lệch `OPS-CONF-02`. | Gắn ID, owner, risk, remediation và re-test. |
-| **Exception** | Cấp có thẩm quyền cho phép tạm áp dụng sai khác **đúng phạm vi và thời gian**, có điều kiện. | Lưu decision, residual risk, bù trừ, expiry và trigger thu hồi. |
-| **False positive/not applicable** | Scan kết luận sai do asset không tồn tại hoặc không thuộc phạm vi. | Ghi bằng chứng xác minh, không tạo ngoại lệ vô cớ. |
-| **Policy/standard revision** | Tổ chức chính thức thay chuẩn sau đánh giá/duyệt. | Quản lý version, ngày hiệu lực, migration và re-assessment. |
+| **Deviation/nonconformity** | Runtime ingress opens a non-baseline endpoint. | Confirm and assess impact level. |
+| **Finding** | Test/review/audit produces evidence violating `OPS-CONF-02`. | Assign ID, owner, risk, remediation, and re-test. |
+| **Exception** | Authorized level permits temporary variance within **exact scope and timeframe**, conditionally. | Record decision, residual risk, compensating controls, expiry, and revocation triggers. |
+| **False positive/not applicable** | Scanner misfires on non-existent or out-of-scope asset. | Record verification evidence; never create pointless exceptions. |
+| **Policy/standard revision** | Organization formally changes standard after review/approval. | Manage versions, effective dates, migrations, and re-assessments. |
 
-Đặc biệt, một finding chưa được khắc phục **không được tự đóng** chỉ vì có ngoại lệ; phải có trạng thái hiển thị rõ nó đang được xử lý bằng ngoại lệ trong thời hạn. Khi ngoại lệ hết hạn, không được âm thầm gia hạn hoặc giữ kết quả audit cũ mà thiếu kiểm tra lại.
+Specifically, an unresolved finding **must not be closed** simply because an exception exists; show clearly that it is managed under an active, time-bound exception. When an exception expires, never silently extend it or keep stale audit passes without re-verification.
 
-### 9.2. Điều kiện chuyển cấp
+### 9.2. Escalation conditions
 
-Chuyển cấp theo chính sách khi control trọng yếu thất bại, dấu hiệu khai thác xuất hiện, không có owner, finding quá hạn, evidence thiếu khi sắp phát hành, biện pháp bù trừ không còn hiệu lực hoặc một bên tìm cách tự bỏ qua chuẩn. **Risk owner** quyết định residual risk trong thẩm quyền; việc phê duyệt policy exception còn phụ thuộc policy owner và nghĩa vụ liên quan.
+Escalate per policy when critical controls fail, signs of exploitation appear, owners are missing, findings go overdue, evidence is absent near release, compensating controls fail, or anyone tries to bypass standards. The **Risk owner** decides residual risk within authority; policy exceptions also depend on policy owners and relevant obligations.
 
-Một chuẩn vận hành tốt cần có **đường dây báo cáo** từ Operator và CI tới security/risk và lãnh đạo khi vượt giới hạn. Chỉ một dashboard màu xanh không thay thế việc có người nhận trách nhiệm.
+A sound operational standard requires **reporting lines** from Operators and CI to security/risk and leadership when thresholds are breached. A green dashboard does not substitute for accountable ownership.
 
-## 10. Audit chuẩn vận hành: xem tài liệu và kiểm tra thực tế
+## 10. Auditing operational standards: reviewing docs and inspecting reality
 
-Một cuộc audit hiệu quả cần đối chiếu **thiết kế, triển khai, vận hành, kết quả và quyết định**. Ví dụ kiểm toán `OPS-LOG-03` (audit event):
+An effective audit reconciles **design, implementation, operation, outcomes, and decisions**. Example audit of `OPS-LOG-03` (audit events):
 
-| Bước audit | Câu hỏi | Bằng chứng mẫu |
+| Audit step | Question | Sample evidence |
 | --- | --- | --- |
-| Xác định tiêu chí | Yêu cầu ghi sự kiện nào, định danh nào, lưu trong bao lâu, áp dụng ở đâu? | Standard revision, audit-event catalog, owner. |
-| Đánh giá thiết kế | Ứng dụng phát event ở đúng đường nhạy cảm chưa? Có che token và dữ liệu cá nhân không cần thiết? | Design review, code mapping, event schema. |
-| Kiểm tra hoạt động | Thao tác đổi quyền thử nghiệm có tạo log, chuyển đến hệ thống tập trung và truy vấn được không? | Test run, correlation ID, timestamp, log sink evidence. |
-| Kiểm tra quyền và toàn vẹn | Ai có thể đọc/sửa/xóa log? Có phát hiện đường ghi log gián đoạn không? | IAM/retention config, access test, alert check. |
-| Kiểm tra biến động | Sau deploy mới hoặc sự cố log pipeline, sự kiện còn được ghi đầy đủ không? | Drift report, incident/change ticket, re-test. |
-| Kết luận và follow-up | Claim nào đạt, thiếu evidence nào, finding nào chưa đóng? | Audit report, risk register, remediation & reviewer sign-off. |
+| Establish criteria | Which events, identifiers, retention, and scope are required? | Standard revision, audit-event catalog, owners. |
+| Assess design | Does the app emit events at sensitive paths while redacting tokens/unneeded PII? | Design reviews, code mappings, event schemas. |
+| Test operation | Does a test role change emit a log reaching central storage and remain queryable? | Test runs, correlation IDs, timestamps, log sink evidence. |
+| Check permissions and integrity | Who can read/edit/delete logs? Are pipeline interruptions detected? | IAM/retention configs, access tests, alert checks. |
+| Check stability across change | After new deploys or pipeline outages, are events still captured completely? | Drift reports, incident/change tickets, re-tests. |
+| Conclude and follow up | Which claims pass, what evidence is missing, which findings stay open? | Audit report, risk register, remediation & reviewer sign-offs. |
 
-**Lấy mẫu không chứng minh mọi sự kiện ở mọi thời điểm đều đúng.** Báo cáo phải nêu phạm vi mẫu, cách chọn mẫu, phiên bản và giới hạn quan sát. Tổ chức không nên công bố “tuân thủ 100%” khi còn requirements chưa được kiểm tra hoặc ngoại lệ đang tồn tại.
+**Sampling does not prove every event at all times is intact.** Reports must state sample scope, sampling method, version, and observation limits. Never publish "100% compliance" while requirements remain untested or exceptions stay open.
 
-## 11. Đo lường mức hiệu quả của chuẩn vận hành
+## 11. Measuring operational standard effectiveness
 
-Chỉ số phải phản ánh **chuẩn có thực thi và rủi ro có được kiểm soát hay không**, không chỉ số lượng bản checklist.
+Metrics must reflect **whether standards are enforced and risks controlled**, not merely checklist counts.
 
-| KRI/KPI gợi ý | Câu hỏi trả lời được | Rủi ro diễn giải |
+| Suggested KRI/KPI | Question answered | Interpretation risk |
 | --- | --- | --- |
-| Tỷ lệ controls trọng yếu có evidence runtime còn hiệu lực | Tổ chức kiểm chứng được những yêu cầu nào? | Có artifact không đồng nghĩa artifact đúng nội dung. |
-| Số sai lệch cấu hình trọng yếu đang mở | Baseline có giữ được khi hệ thống thay đổi không? | Số giảm có thể do công cụ không còn quét. |
-| Thời gian từ phát hiện đến xác nhận/khắc phục được xác minh | Chủ trách nhiệm có phản ứng đúng mức rủi ro? | Ticket “Closed” chưa chắc đã re-test đạt. |
-| Tỷ lệ thay đổi production có kiểm chứng sau deploy | Có khoảng trống giữa CI và runtime không? | Checklist có thể thiếu tiêu chí attack path. |
-| Tỷ lệ backup restore drill đạt mục tiêu | Có khả năng phục hồi đo được không? | Cần nêu phạm vi dữ liệu, thời điểm và điều kiện thử. |
-| Số lần mất log/alert delivery và thời gian phục hồi | Monitoring có phát hiện được chính sự mất hiệu lực của nó? | Không có alert có thể do log và alert đồng thời hỏng. |
-| Ngoại lệ còn hiệu lực/quá hạn theo mức rủi ro | Những sai lệch tạm đang tích tụ ở đâu? | Ít ngoại lệ có thể do không được ghi nhận đầy đủ. |
-| Tỷ lệ release cần chạy lại security check do thay đổi | Evidence có được làm mới khi claim bị ảnh hưởng? | Chạy lại nhiều không bằng bao phủ đúng những thay đổi quan trọng. |
+| % of critical controls with valid runtime evidence | Which requirements can the organization substantiate? | Having an artifact does not mean content is accurate. |
+| Open critical configuration deviations | Does the baseline hold as systems change? | Dropping counts may mean scanners stopped scanning. |
+| Time from finding discovery to verified remediation | Do owners respond commensurate with risk? | Ticket "Closed" does not guarantee passing re-tests. |
+| % of production changes with post-deploy checks | Are gaps closed between CI and runtime? | Checklists may omit attack-path criteria. |
+| % of backup restore drills meeting targets | Is recoverability measurably proven? | Must state data scope, timing, and test conditions. |
+| Log/alert delivery drops and recovery time | Can monitoring detect its own failure? | Zero alerts may mean logs and alerts broke together. |
+| Active/overdue exceptions by risk tier | Where is temporary variance accumulating? | Few exceptions may reflect under-reporting. |
+| % of releases re-running security checks on change | Is evidence refreshed when claims are impacted? | Frequent re-runs matter less than covering critical changes. |
 
-Chọn **số ít chỉ số gắn quyết định cụ thể**, có nguồn dữ liệu, chủ tính toán, kỳ cập nhật và ngưỡng cảnh báo. Khi kết quả không đo được do pipeline lỗi, hiển thị **`UNKNOWN/INSUFFICIENT_EVIDENCE`** thay vì giữ giá trị xanh của kỳ trước.
+Select **a small set of decision-linked metrics** with data sources, owners, cadences, and alert thresholds. When pipeline errors block measurement, display **`UNKNOWN/INSUFFICIENT_EVIDENCE`** instead of keeping last period's green number.
 
-## 12. Tình huống thực hành: chuẩn vận hành mất hiệu lực sau deploy
+## 12. Practical scenario: operational standard fails post-deploy
 
-**Bối cảnh:** một nền tảng Java/Spring Boot dùng `learning-progress-api` để phục vụ học viên và giáo viên. Chuẩn nội bộ giả định có ba yêu cầu:
+**Context:** a Java/Spring Boot platform runs `learning-progress-api` for learners and teachers. The hypothetical internal standard has three requirements:
 
-- `OPS-CONF-02`: không công khai Actuator ngoài `health` từ vùng public.
-- `OPS-LOG-03`: mọi lần thay quyền giáo viên phải được ghi vào audit log tập trung.
-- `OPS-CHG-04`: thay đổi cấu hình production phải được review và kiểm chứng sau triển khai.
+- `OPS-CONF-02`: do not expose Actuator beyond `health` publicly.
+- `OPS-LOG-03`: log all teacher permission changes to centralized audit logs.
+- `OPS-CHG-04`: production config changes require review and post-deploy verification.
 
-Đội phát hành bật một profile mới cho production. Pipeline CI xanh. Một Operator phát hiện `/actuator/env` có thể truy cập từ mạng ngoài qua ingress. Đồng thời log pipeline ngừng nhận audit event sau khi đổi endpoint gửi log; dashboard vẫn hiển thị trạng thái `PASS` từ đợt kiểm thử trước. Người phụ trách release muốn đóng ticket vì “đã sửa cấu hình trong Git”.
+The release team activates a new production profile. CI is green. An Operator discovers `/actuator/env` is reachable externally via ingress. Simultaneously, the log pipeline stops receiving audit events after a log-sink endpoint change; the dashboard still shows `PASS` from a previous test run. The release lead wants to close the ticket because "the config was fixed in Git."
 
-### 12.1. Phân tích theo security assurance
+### 12.1. Security assurance analysis
 
-1. **Yêu cầu bị ảnh hưởng:** `OPS-CONF-02` có dấu hiệu `FAIL` nếu kết quả kiểm thử truy cập được xác nhận đúng đường và phạm vi; `OPS-LOG-03` cần test end-to-end và có thể `FAIL`; `OPS-CHG-04` không đạt nếu thiếu review/kiểm chứng sau deploy.
-2. **Bằng chứng cũ:** kết quả CI trước khi bật profile không tự chứng minh runtime sau thay đổi; dấu `PASS` cũ cần được đánh dấu **không còn hiệu lực** với các claim bị ảnh hưởng.
-3. **Hành động trước mắt:** đánh giá mức độ phơi bày và dữ liệu có thể truy cập, kích hoạt tuyến sự cố nếu có dấu hiệu truy cập trái phép; áp dụng rollback/giới hạn đường truy cập theo runbook và thẩm quyền.
-4. **Khắc phục:** sửa nguồn cấu hình và pipeline, xác nhận không còn instance cũ, đưa log về đúng sink và kiểm tra sự kiện quản trị được ghi nhận.
-5. **Kiểm chứng:** test từ nguồn public/allowed; kiểm tra build và runtime config; tạo sự kiện audit thử và truy vấn ở log sink, có dấu thời gian và correlation ID.
-6. **Đóng finding:** reviewer xác minh bằng chứng đúng bản deploy, đánh giá các khoảng thời gian bị mất log và rủi ro còn lại; chỉ kết luận đạt với phạm vi đã được kiểm tra.
+1. **Affected requirements:** `OPS-CONF-02` indicates `FAIL` once route/scope probing confirms exposure; `OPS-LOG-03` needs end-to-end testing and likely `FAIL`s; `OPS-CHG-04` fails if review/post-deploy checks were skipped.
+2. **Stale evidence:** CI results prior to activating the profile do not prove post-change runtime; old `PASS` badges must be marked **invalidated** for affected claims.
+3. **Immediate action:** assess exposure and accessible data, engage incident response if unauthorized access is suspected; execute rollback/access restriction per runbook and authority.
+4. **Remediation:** fix config source and pipeline, verify no old instances remain, restore log delivery to the right sink, and confirm admin events record cleanly.
+5. **Verification:** probe from public/allowed zones; inspect build and runtime configs; emit synthetic audit events and query the log sink with timestamp and correlation ID.
+6. **Closure:** reviewer verifies evidence on the exact deployed build, evaluates the log-gap window and residual risk, and concludes compliance strictly for verified scope.
 
-Nếu chưa có evidence về thời gian log bị gián đoạn, không thể đơn giản kết luận toàn bộ hoạt động trong khoảng đó đã được ghi nhận. Cần xác định phần dữ liệu có thể phục hồi từ nguồn khác, giới hạn quan sát và liệu có phải điều tra sự cố hay không.
+Without evidence covering the log outage window, one cannot simply assume all activities during that interval were recorded. Determine whether data can be reconstructed from other sources, state observation limits, and assess whether incident investigation is needed.
 
-### 12.2. Bài tập tự luyện
+### 12.2. Practice exercises
 
-Hãy hoàn thành:
+Complete the following:
 
-1. Viết lại **ba yêu cầu vận hành** theo mẫu có phạm vi, chủ sở hữu, điều kiện kiểm chứng và artifact, tránh câu diễn đạt chung chung.
-2. Phân biệt `FAIL`, `INSUFFICIENT_EVIDENCE` và `PASS` cho mỗi yêu cầu trong tình huống; chỉ rõ điều kiện nào làm thay đổi trạng thái.
-3. Xây chuỗi **risk → standard ID → control → test → evidence → finding → remediation → re-test** cho việc lộ `/actuator/env`.
-4. Chỉ ra vì sao test MockMvc trong CI **không đủ** làm bằng chứng về network policy và ingress runtime.
-5. Đề xuất đường chuyển cấp, cách giữ bằng chứng nhạy cảm và người có thẩm quyền quyết định nếu muốn tạm không đáp ứng chuẩn.
-6. Xác định ba trigger khiến bằng chứng cần được chạy lại: thay đổi Spring Boot, profile, IAM, ingress hoặc log sink.
-7. Đề xuất hai chỉ số để đo chuẩn vận hành đang được duy trì, kèm giới hạn khi dữ liệu giám sát bị mất.
+1. Rewrite **three operational requirements** using the template with scope, owner, verification conditions, and artifacts, avoiding generic phrasing.
+2. Distinguish `FAIL`, `INSUFFICIENT_EVIDENCE`, and `PASS` for each requirement in the scenario; state exact conditions changing each status.
+3. Build the chain **risk → standard ID → control → test → evidence → finding → remediation → re-test** for `/actuator/env` exposure.
+4. Explain why CI MockMvc tests are **insufficient** as evidence for network policies and runtime ingress.
+5. Propose an escalation path, how to safeguard sensitive evidence, and who holds decision authority for a temporary standard variance.
+6. Identify three triggers requiring evidence re-execution: changes to Spring Boot, profiles, IAM, ingress, or log sinks.
+7. Propose two metrics tracking sustained operational standards, including limitations when monitoring telemetry drops.
 
-**Gợi ý tự đối chiếu:** Yêu cầu `OPS-CONF-02` cần phép thử từ vùng ngoài và vùng được phép, kết hợp config runtime và route thực tế. `OPS-LOG-03` cần theo dõi sự kiện từ nguồn đến sink, không chỉ bật logging trong cấu hình. `OPS-CHG-04` cần liên kết approval, build và post-deploy verification. Cấu hình đã sửa trong Git chưa đủ để đóng finding; phải xác minh trạng thái trên môi trường đích và nguy cơ instance còn bản cũ. Ngoại lệ không tự sửa control và phải theo thẩm quyền, phạm vi, thời hạn.
+**Self-check hints:** `OPS-CONF-02` needs probes from external and permitted zones paired with runtime configs and live routes. `OPS-LOG-03` requires tracing events source-to-sink, not merely turning on logging configs. `OPS-CHG-04` links approvals, builds, and post-deploy verification. Fixing config in Git is insufficient to close a finding; verify target runtime state and check for stale instances. Exceptions never fix controls and must follow authority, scope, and deadlines.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Có tài liệu standard là đã đạt bảo mật.” | Standard là yêu cầu; hiệu lực cần được chứng minh bằng thiết kế, triển khai và kiểm thử vận hành. |
-| “Policy, standard và runbook là một.” | Chúng có chức năng khác nhau: định hướng, yêu cầu tối thiểu và hướng dẫn thực thi. |
-| “Áp một cấu hình cho mọi hệ thống sẽ an toàn hơn.” | Cần xét loại tài sản, cloud shared responsibility, dữ liệu và rủi ro; quy tắc chung phải có scope rõ. |
-| “Pipeline xanh nghĩa là production đạt chuẩn.” | Runtime, ingress, IAM, feature flag và profile có thể khác CI; phải kiểm chứng sau deploy. |
-| “Backup chạy thành công là phục hồi đạt.” | Cần restore drill, đo mục tiêu và phạm vi dữ liệu thực tế. |
-| “Bật audit log trong Spring Boot là đủ.” | Sự kiện cần được tạo, chuyển, bảo vệ, truy vấn và giám sát mất log. |
-| “Không thấy alert tức không có drift.” | Detection có thể thiếu độ bao phủ hoặc đã ngừng hoạt động. |
-| “Có ngoại lệ thì finding thành PASS.” | Ngoại lệ là quyết định xử lý sai lệch có điều kiện, không biến control thất bại thành đạt. |
-| “Mọi chuẩn phải giữ nguyên mãi mãi.” | Rủi ro, kiến trúc, nghĩa vụ và cách vận hành thay đổi thì chuẩn và bằng chứng phải được xem lại. |
-| “Audit chỉ cần ảnh chụp màn hình cấu hình.” | Cần xem bản chạy, nguồn gốc, thời điểm, phép kiểm, giới hạn và lịch sử thay đổi. |
+| "Having a standard doc means security is achieved." | Standards state requirements; effectiveness requires design, implementation, and operational testing. |
+| "Policy, standard, and runbook are the same." | They serve distinct roles: direction, minimum requirements, and execution instructions. |
+| "One config across all systems is safer." | Consider asset types, cloud shared responsibility, data, and risks; shared rules need clear scope. |
+| "Green pipeline means production complies." | Runtime, ingress, IAM, feature flags, and profiles can differ from CI; verify post-deploy. |
+| "Backups ran green, so recovery passes." | Run restore drills measuring targets and real data scope. |
+| "Enabling audit logs in Spring Boot suffices." | Events must be emitted, shipped, protected, queried, and monitored against log loss. |
+| "No alerts means no drift." | Detection may lack coverage or be silently broken. |
+| "An exception turns a finding into PASS." | Exceptions are conditional deviation decisions, not passes for failed controls. |
+| "All standards stay frozen forever." | When risks, architecture, obligations, and operations evolve, standards and evidence must be revisited. |
+| "Audits only need config screenshots." | Inspect running builds, provenance, timestamps, tests, limits, and change history. |
 
-## Tổng kết
+## Summary
 
-**Chuẩn vận hành** chuyển mục tiêu bảo mật và khẩu vị rủi ro thành **yêu cầu tối thiểu có thể triển khai, kiểm tra và truy vết** trong hoạt động hằng ngày. Trong chương trình **security assurance**, chuẩn phải đi cùng **scope và owner → baseline/controls → thực thi → kiểm thử và bằng chứng runtime → monitoring/audit → phát hiện → khắc phục/ngoại lệ đúng thẩm quyền → re-test và tái đánh giá**. Chỉ khi phân biệt rõ quy định trên giấy với trạng thái hệ thống thực tế, tổ chức mới có cơ sở đáng tin để đánh giá mức đáp ứng security objectives qua các lần phát hành và thay đổi vận hành.
+**Operational standards** turn security objectives and risk appetite into **implementable, verifiable, and traceable minimum requirements** in daily operations. Within a **security assurance** program, standards must connect **scope and owners → baselines/controls → execution → runtime testing and evidence → monitoring/audits → findings → remediation/authorized exceptions → re-testing and reassessment**. Only by separating paper rules from live system state does an organization gain a trustworthy basis for evaluating security objectives across releases and operational changes.

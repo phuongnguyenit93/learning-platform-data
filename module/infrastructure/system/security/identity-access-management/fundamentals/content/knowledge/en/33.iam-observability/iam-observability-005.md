@@ -1,25 +1,25 @@
 # Authorization denial rate
 
-## 1. Tỷ lệ từ chối cấp quyền cho biết điều gì?
+## 1. What does authorization denial rate tell us?
 
-**Authorization denial rate** là tỷ lệ quyết định từ chối trên tổng số quyết định cấp quyền hợp lệ trong một phạm vi và khoảng thời gian xác định. Chỉ số này giúp đội vận hành IAM quan sát cách các chính sách quyền tác động đến hoạt động thực tế: ai đang không thực hiện được hành động mong muốn, phần nào của hệ thống xuất hiện nhiều yêu cầu vượt quyền, và thay đổi chính sách có tạo ra gián đoạn hay không.
+**Authorization denial rate** is the proportion of denial decisions out of the total valid authorization decisions within a defined scope and time interval. This metric helps IAM operations teams observe how permission policies impact real operations: who is unable to perform intended actions, which parts of the system see many over-privileged requests, and whether policy changes cause disruptions.
 
-Một người dùng đã đăng nhập bằng MFA vẫn có thể bị từ chối khi sửa hóa đơn của bộ phận khác. Một workload có danh tính hợp lệ vẫn có thể bị từ chối khi đọc secret ngoài namespace được cấp. Đây là kết quả của **authorization**, không tự động có nghĩa là xác thực thất bại hoặc hệ thống IAM bị lỗi.
+A user who signed in with MFA can still be denied when editing another department's invoice. A workload with a valid identity can still be denied when reading a secret outside its granted namespace. This is an outcome of **authorization**, and does not automatically mean authentication failed or the IAM system is broken.
 
-Tỷ lệ từ chối cũng không phải thước đo càng thấp càng tốt. Chính sách ít quyền nhất cần chặn những yêu cầu không được phép. Một đợt dò quét bị chặn có thể làm tỷ lệ tăng trong khi cơ chế bảo vệ hoạt động đúng. Ngược lại, tỷ lệ giảm đột ngột có thể xuất phát từ việc vô tình cấp quyền quá rộng, bỏ qua điểm kiểm tra quyền hoặc mất dữ liệu giám sát.
+The denial rate is also not a “lower is always better” metric. Least-privilege policies must block unauthorized requests. A blocked scan can push the rate up while protections are working properly. Conversely, a sudden drop can stem from accidentally granting overly broad permissions, bypassing enforcement points, or losing monitoring telemetry.
 
-Mục tiêu khi theo dõi chỉ số là **giải thích được biến động và tác động**, không phải giảm mọi quyết định từ chối bằng cách nới quyền.
+The goal of tracking this metric is to **explain fluctuations and impact**, not to reduce every denial by loosening permissions.
 
-## 2. Định nghĩa công thức và phạm vi đo
+## 2. Defining the formula and measurement scope
 
-Trong cửa sổ thời gian `W`, đặt:
+In time window `W`, let:
 
-- `A(W)`: số quyết định cuối cùng cho phép, ký hiệu `allow`.
-- `D(W)`: số quyết định cuối cùng từ chối theo chính sách, ký hiệu `deny`.
-- `E(W)`: số lần đánh giá gặp lỗi kỹ thuật, ký hiệu `error`.
-- `I(W)`: số lần đánh giá không xác định được quyết định theo hợp đồng của hệ thống, ký hiệu `indeterminate`.
+- `A(W)`: number of final allow decisions, denoted `allow`.
+- `D(W)`: number of final policy-based denial decisions, denoted `deny`.
+- `E(W)`: number of evaluations encountering a technical error, denoted `error`.
+- `I(W)`: number of evaluations unable to determine a decision under the system's contract, denoted `indeterminate`.
 
-Trong bài này, tỷ lệ từ chối cấp quyền được định nghĩa là:
+In this lesson, authorization denial rate is defined as:
 
 ```text
 authorization_denial_rate(W) = D(W) / [A(W) + D(W)]
@@ -27,83 +27,83 @@ authorization_denial_rate(W) = D(W) / [A(W) + D(W)]
 authorization_denial_percent(W) = authorization_denial_rate(W) × 100%
 ```
 
-Mẫu số gồm các quyết định `allow` và `deny` hợp lệ. `error` và `indeterminate` được theo dõi bằng chỉ số riêng để tránh gộp lỗi vận hành với kết quả chính sách. Một hệ thống có thể chọn định nghĩa khác, nhưng tên chỉ số, tài liệu và dashboard phải công bố rõ mẫu số; không so sánh hai tỷ lệ có hợp đồng đo khác nhau.
+The denominator consists of valid `allow` and `deny` decisions. `error` and `indeterminate` are tracked via separate metrics to avoid mixing operational errors with policy outcomes. A system may choose a different definition, but the metric name, documentation, and dashboard must explicitly publish the denominator; do not compare two ratios with different measurement contracts.
 
-Ví dụ, trong 5 phút tại điểm kiểm tra quyền của dịch vụ hóa đơn:
+For example, in 5 minutes at the authorization check point of an invoice service:
 
-| Kết quả | Số lượng |
+| Outcome | Count |
 | --- | ---: |
-| `allow` | 9.600 |
+| `allow` | 9,600 |
 | `deny` | 400 |
 | `error` | 50 |
 | `indeterminate` | 50 |
 
-Tỷ lệ từ chối theo định nghĩa trên là `400 / 10.000 = 4%`. Tỷ lệ đánh giá lỗi hoặc không xác định là `100 / 10.100 ≈ 0,99%` nếu mẫu số của chỉ số thứ hai gồm cả bốn nhóm.
+The denial rate under the definition above is `400 / 10,000 = 4%`. The error or indeterminate evaluation rate is `100 / 10,100 ≈ 0.99%` if the second metric's denominator includes all four groups.
 
-Nếu cả 100 kết quả lỗi/không xác định đều bị chặn theo cơ chế fail closed, số lần thực thi bị chặn là 500. Tỷ lệ bị chặn khi thực thi khi đó là `500 / 10.100 ≈ 4,95%`. Con số này trả lời câu hỏi khác với tỷ lệ `deny` theo chính sách.
+If all 100 error/indeterminate results are blocked by a fail-closed mechanism, the number of blocked executions is 500. The execution-blocked rate is then `500 / 10,100 ≈ 4.95%`. This figure answers a different question than the policy `deny` rate.
 
-Khi `A(W) + D(W) = 0`, tỷ lệ từ chối là **không xác định**, không phải 0%. Dashboard cần thể hiện không có quyết định hợp lệ, đồng thời kiểm tra lưu lượng và độ đầy đủ của telemetry.
+When `A(W) + D(W) = 0`, the denial rate is **undefined**, not 0%. Dashboards should indicate no valid decisions while checking traffic and telemetry completeness.
 
-### 2.1. Phân biệt các loại thất bại
+### 2.1. Distinguishing failure types
 
-| Tình huống | Nhóm quan sát phù hợp | Có tính vào `D` trong bài này? |
+| Scenario | Appropriate observation group | Counted in `D` in this lesson? |
 | --- | --- | --- |
-| Token hết hạn, yêu cầu dừng trước bước kiểm tra quyền | Lỗi xác thực/token | Không |
-| Người dùng đã xác thực nhưng thiếu quyền `invoice.approve` | Từ chối theo chính sách | Có |
-| Thuộc tính phòng ban hợp lệ không thỏa điều kiện ABAC | Từ chối theo chính sách | Có |
-| Không có grant phù hợp và quy tắc mặc định của chính sách là deny | Từ chối theo chính sách | Có |
-| PDP timeout, PEP chặn yêu cầu theo fail closed | Lỗi đánh giá và kết quả thực thi bị chặn | Không; ghi `error` cùng thông tin fail closed |
-| Thiếu thuộc tính bắt buộc | Phụ thuộc hợp đồng đánh giá | Chỉ có nếu chính sách định nghĩa đây là một `deny` hợp lệ |
-| WAF chặn mẫu tấn công trước khi vào luồng IAM | Chỉ số bảo vệ biên | Không, trừ khi phạm vi đo đã quy định rõ bao gồm lớp này |
+| Expired token, request stops before permission check | Authentication/token error | No |
+| Authenticated user lacks `invoice.approve` permission | Policy-based denial | Yes |
+| Valid department attribute does not satisfy ABAC condition | Policy-based denial | Yes |
+| No matching grant and policy default rule is deny | Policy-based denial | Yes |
+| PDP timeout, PEP blocks request via fail-closed | Evaluation error and blocked execution outcome | No; record `error` with fail-closed info |
+| Missing required attribute | Depends on evaluation contract | Only if policy defines this as a valid `deny` |
+| WAF blocks attack pattern before entering IAM flow | Edge protection metric | No, unless measurement scope explicitly includes this layer |
 
-`PDP` là nơi đưa ra quyết định chính sách; `PEP` là nơi thực thi quyết định. Cần thống nhất cách ánh xạ kết quả của engine chính sách vào các nhóm quan sát. Chẳng hạn, cùng một tình huống thiếu thuộc tính có thể được engine này biểu diễn là `deny`, engine khác biểu diễn là `indeterminate`. Không tự phân loại lại chỉ để làm đẹp tỷ lệ.
+`PDP` is where policy decisions are made; `PEP` is where decisions are enforced. Mapping from the policy engine's output into observation groups must be consistent. For example, the same missing-attribute case might be represented as `deny` by one engine and `indeterminate` by another. Do not reclassify them arbitrarily just to make ratios look better.
 
-Mã HTTP là tín hiệu hỗ trợ, không thay thế hợp đồng trên. `401` thường liên quan xác thực và `403` thường liên quan từ chối truy cập, nhưng ứng dụng có thể dùng `404` để che giấu sự tồn tại của tài nguyên hoặc dùng `403` cho một giới hạn nghiệp vụ. Đếm mọi `403` thành authorization deny sẽ làm sai chỉ số nếu chưa xác minh nguồn phát sinh.
+HTTP status codes are supporting signals, not substitutes for the contract above. `401` typically relates to authentication and `403` to access denial, yet applications may use `404` to hide resource existence or `403` for a business limit. Counting every `403` as an authorization deny will skew the metric if the emitting source is not verified.
 
-## 3. Chọn đơn vị đếm trước khi tạo dashboard
+## 3. Choosing the counting unit before building dashboards
 
-### 3.1. Một quyết định không nhất thiết là một API request
+### 3.1. One decision is not necessarily one API request
 
-Một API có thể kiểm tra quyền ở gateway, ở service và trên từng đối tượng dữ liệu. Một yêu cầu đọc danh sách 100 hóa đơn có thể tạo nhiều quyết định quyền ở mức đối tượng. Vì vậy:
+An API may check permissions at the gateway, at the service, and per data object. A request reading a list of 100 invoices can generate many object-level authorization decisions. Therefore:
 
 ```text
-Tỷ lệ quyết định bị từ chối ≠ tỷ lệ API request bị từ chối
+Decision denial rate ≠ API request denial rate
 ```
 
-Nếu muốn đo trải nghiệm của người gọi, cần thêm chỉ số ở mức request: số request cuối cùng bị chặn vì authorization chia cho số request thuộc phạm vi có kiểm tra authorization. Chỉ số này phải có quy tắc riêng cho phản hồi một phần, xử lý hàng loạt và nhiều lần kiểm tra trong cùng request.
+To measure caller experience, add a request-level metric: requests ultimately blocked due to authorization divided by requests within the authorization-checked scope. This metric needs its own rules for partial responses, batch processing, and multiple checks within one request.
 
-Trong phần còn lại, đơn vị đếm là **một quyết định cuối cùng tại một điểm thực thi quyền xác định**. Một request có hai phép kiểm tra quyền thực sự khác nhau được tính thành hai quyết định nếu chúng đều thuộc phạm vi quan sát.
+In the remainder of this lesson, the counting unit is **one final decision at a defined authorization enforcement point**. A request containing two genuinely distinct permission checks counts as two decisions if both fall within the observed scope.
 
-### 3.2. Không cộng trùng các bản ghi của cùng một quyết định
+### 3.2. Do not double-count records of the same decision
 
-PDP có thể ghi log khi tính toán, PEP ghi log khi thực thi, gateway ghi access log và ứng dụng ghi audit log. Bốn bản ghi không có nghĩa là bốn quyết định độc lập.
+The PDP may log when evaluating, the PEP logs when enforcing, the gateway writes access logs, and the application writes audit logs. Four records do not mean four independent decisions.
 
-Nên chọn nguồn đếm chính, chẳng hạn metric tại PEP sau khi đã xác định kết quả cuối cùng. PDP vẫn có metric riêng cho tải đánh giá và độ trễ, nhưng không cộng trực tiếp metric PDP với metric PEP để tính tỷ lệ chung.
+Choose a primary counting source, such as a metric at the PEP after the final outcome is determined. The PDP still has its own metrics for evaluation load and latency, but do not directly add PDP metrics to PEP metrics to compute a combined ratio.
 
 ```text
 Request
-  → PEP yêu cầu đánh giá quyền
-  → PDP xử lý, có thể retry nội bộ
-  → PEP nhận hoặc xác lập kết quả cuối cùng
-  → tăng counter một lần cho phép kiểm tra quyền đó
-  → cho phép hoặc chặn thao tác
+  → PEP requests permission evaluation
+  → PDP processes, possibly with internal retries
+  → PEP receives or establishes final outcome
+  → increment counter once for that permission check
+  → allow or block operation
 ```
 
-Retry kỹ thuật bên trong một lần đánh giá không làm tăng counter quyết định cuối cùng nhiều lần. Nếu client gửi lại request và hệ thống thực hiện một lần kiểm tra mới, đó có thể là một quyết định mới theo đơn vị đếm đã chọn. Khi cần đo tác động lên thao tác nghiệp vụ duy nhất, phải xây thêm phép đo có quy tắc chống trùng ở mức nghiệp vụ.
+Internal technical retries within a single evaluation do not increment the final-decision counter multiple times. If a client resends a request and the system performs a new check, that may be a new decision under the chosen counting unit. When measuring impact on a unique business operation, build an additional measurement with business-level deduplication rules.
 
-`decision_id` có thể hỗ trợ liên kết hoặc chống trùng sự kiện. Không dùng nó làm nhãn metric. Nếu tổng hợp từ event stream có khả năng giao lại sự kiện, pipeline cần chống trùng theo định danh và quy tắc lưu giữ phù hợp.
+`decision_id` can help correlate or deduplicate events. Do not use it as a metric label. If aggregating from an event stream capable of redelivery, the pipeline needs deduplication by identifier and appropriate retention rules.
 
-### 3.3. Cache cũng cần giữ nguyên ý nghĩa đo
+### 3.3. Caching must also preserve measurement meaning
 
-Nếu PEP dùng quyết định từ cache, vẫn tính kết quả cuối cùng được thực thi cho phép kiểm tra đó. Chỉ đếm cache miss sẽ khiến tỷ lệ thay đổi theo hit rate, dù trải nghiệm thực tế không đổi.
+If the PEP uses a cached decision, still count the final outcome enforced for that check. Counting only cache misses makes the rate fluctuate with the cache hit rate, even when actual experience has not changed.
 
-Có thể phân biệt nguồn quyết định trong dữ liệu chẩn đoán để kiểm tra cache và khả năng thu hồi quyền. Tuy nhiên, cache hit không được tự động hiểu là một lần PDP vừa đánh giá lại chính sách mới.
+Decision source can be distinguished in diagnostic data to check caching and revocation propagation. However, a cache hit must not be automatically interpreted as the PDP having just re-evaluated a new policy.
 
-## 4. Thiết kế telemetry đủ để giải thích biến động
+## 4. Designing telemetry to explain fluctuations
 
-### 4.1. Metric tổng hợp dùng tập nhãn hữu hạn
+### 4.1. Aggregate metrics with a bounded label set
 
-Một counter minh họa:
+An illustrative counter:
 
 ```text
 iam_authorization_decisions_total{
@@ -115,17 +115,17 @@ iam_authorization_decisions_total{
 }
 ```
 
-Các giá trị của `result` trong hợp đồng này là `allow`, `deny`, `error`, `indeterminate`. Counter tăng theo số quyết định cuối cùng, không đặt lại về 0 sau mỗi chu kỳ thu thập; công cụ giám sát tính chênh lệch theo thời gian và xử lý counter reset khi tiến trình khởi động lại.
+The values of `result` in this contract are `allow`, `deny`, `error`, `indeterminate`. The counter increments by the number of final decisions and does not reset to 0 after each collection interval; the monitoring tool computes differences over time and handles counter resets on process restarts.
 
-Những chiều thường có ích là môi trường, dịch vụ, điểm thực thi và nhóm hành động. Có thể bổ sung loại danh tính như người dùng/workload khi đã đánh giá chi phí chuỗi thời gian. Mỗi nhãn cần có tập giá trị hữu hạn, được kiểm soát.
+Commonly useful dimensions are environment, service, enforcement point, and action group. Identity type such as human/workload can be added once time-series cost is evaluated. Each label needs a finite, controlled set of values.
 
-Không đặt user ID, token, email, `request_id`, `decision_id`, resource ID hoặc đường dẫn URL chứa ID động vào nhãn. Các giá trị đó tạo số lượng chuỗi thời gian rất lớn và có thể làm lộ dữ liệu. `tenant_id` cũng không nên mặc định trở thành nhãn toàn hệ thống; khi cần phân tích theo tenant, dùng hệ thống log có phân quyền hoặc một cơ chế tổng hợp đã giới hạn số lượng và phạm vi truy cập.
+Do not put user ID, token, email, `request_id`, `decision_id`, resource ID, or URL paths containing dynamic IDs into labels. Those values create vast numbers of time series and can expose data. `tenant_id` should also not become a system-wide label by default; when per-tenant analysis is needed, use access-controlled logging systems or an aggregation mechanism with bounded cardinality and access scope.
 
-Phiên bản chính sách và nguyên nhân chi tiết thường phù hợp với event/log hơn. Nếu đưa vào metric, phải kiểm soát số giá trị, vòng đời và khả năng kết hợp với các nhãn khác. Chỉ một tập nhãn nhỏ ở từng chiều cũng có thể tạo nhiều chuỗi khi nhân với nhau.
+Policy versions and detailed reasons usually fit events/logs better. If placed in metrics, control value count, lifecycle, and combinations with other labels. Even a small set of labels per dimension can generate many series when multiplied together.
 
-### 4.2. Sự kiện chẩn đoán giữ ngữ cảnh của một quyết định
+### 4.2. Diagnostic events preserve context of a decision
 
-Một sự kiện minh họa, dùng định danh giả:
+An illustrative event using dummy identifiers:
 
 ```json
 {
@@ -149,21 +149,21 @@ Một sự kiện minh họa, dùng định danh giả:
 }
 ```
 
-`reason_class` nên thuộc danh mục ổn định như `missing_permission`, `attribute_mismatch`, `explicit_deny`, `default_deny`, `dependency_timeout`. Danh mục thực tế phải phù hợp với hệ thống. Tránh ghi nguyên văn biểu thức chính sách, token, cookie, secret hoặc toàn bộ hồ sơ thuộc tính chỉ để giải thích một lần từ chối.
+`reason_class` should belong to a stable catalog such as `missing_permission`, `attribute_mismatch`, `explicit_deny`, `default_deny`, `dependency_timeout`. The actual catalog must fit the system. Avoid logging verbatim policy expressions, tokens, cookies, secrets, or entire attribute profiles just to explain one denial.
 
-Định danh giả vẫn có thể liên kết tới một người hoặc workload, vì vậy cần phân quyền truy cập, thời hạn lưu giữ và kiểm soát truy vấn. Nội dung trả về cho client cũng không nhất thiết phải tiết lộ chi tiết giống log nội bộ.
+Pseudonymous identifiers can still link to a human or workload, so enforce access controls, retention periods, and query governance. Content returned to clients also does not need to reveal the same level of detail as internal logs.
 
-### 4.3. Đo cả độ đầy đủ của dữ liệu
+### 4.3. Measuring data completeness as well
 
-Một tỷ lệ đẹp từ pipeline bị mất sự kiện không phản ánh đúng tình trạng hệ thống. Cần quan sát thêm lỗi xuất telemetry, số sự kiện bị loại, độ trễ pipeline và tình trạng thu thập metric.
+A great-looking ratio from a pipeline dropping events does not reflect actual system health. Also monitor telemetry export errors, dropped event counts, pipeline latency, and metric scraping status.
 
-Metric tổng hợp và log có thể có mức độ lấy mẫu khác nhau. Nếu giữ tất cả log deny nhưng chỉ giữ một phần log allow, không được tính tỷ lệ bằng số log thô đã lưu. Sử dụng counter đầy đủ là lựa chọn dễ giải thích hơn; nếu phải ước lượng từ mẫu thì cần biết xác suất lấy mẫu, trọng số và giới hạn sai số.
+Aggregate metrics and logs can have different sampling rates. If keeping all deny logs but only a fraction of allow logs, do not calculate ratios from raw stored log counts. Using full counters is easier to explain; if estimating from samples, you must know sampling probabilities, weights, and error bounds.
 
-## 5. Ví dụ tính bằng PromQL
+## 5. PromQL calculation examples
 
-Các truy vấn dưới đây giả định counter được phát tại nguồn đếm đã chọn và có các nhãn nêu trên. Mỗi phép tổng hợp giữ cùng tập nhãn ở tử và mẫu.
+The queries below assume counters are emitted at the chosen counting source with the labels shown above. Each aggregation preserves the same label set across numerator and denominator.
 
-### 5.1. Tỷ lệ từ chối theo dịch vụ trong 5 phút
+### 5.1. Denial rate by service over 5 minutes
 
 ```promql
 100 *
@@ -176,11 +176,11 @@ sum by (service, environment) (
 )
 ```
 
-Kết quả có đơn vị phần trăm. Lấy `rate()` trên từng counter rồi mới `sum()` giúp xử lý reset của các tiến trình riêng biệt trước khi cộng.
+The result is in percent. Applying `rate()` to each counter before `sum()` handles individual process resets before summing.
 
-Nếu cần so sánh gateway với service, thêm `enforcement_point` vào **cả hai** mệnh đề `sum by`. Chỉ thêm vào tử sẽ gây lệch chiều hoặc lỗi ghép chuỗi thời gian. Không cộng hai điểm kiểm tra để diễn giải thành tỷ lệ request nếu cùng một request có thể qua cả hai.
+To compare gateway vs. service, add `enforcement_point` to **both** `sum by` clauses. Adding it only to the numerator causes dimension mismatches or series-matching errors. Do not sum two checkpoints to interpret as a request ratio if the same request can pass through both.
 
-Truy vấn cần được hiển thị cùng số quyết định hợp lệ trong cửa sổ:
+Display the query alongside valid decision volume in the window:
 
 ```promql
 sum by (service, environment) (
@@ -188,9 +188,9 @@ sum by (service, environment) (
 )
 ```
 
-`increase()` là ước lượng theo dữ liệu scrape và có thể cho số không nguyên. Nó thích hợp cho dashboard/cảnh báo vận hành, không thay thế sổ audit cần đối soát từng sự kiện.
+`increase()` extrapolates from scrape data and can yield non-integer values. It is suitable for operational dashboards/alerts and does not replace audit logs requiring exact per-event reconciliation.
 
-### 5.2. Theo dõi lỗi đánh giá riêng
+### 5.2. Tracking evaluation errors separately
 
 ```promql
 100 *
@@ -203,11 +203,11 @@ sum by (service, environment) (
 )
 ```
 
-Phần mẫu số bao gồm bốn nhóm kết quả của counter. Nếu hệ thống bổ sung nhóm mới, cần cập nhật hợp đồng và truy vấn; không để thay đổi schema làm tỷ lệ âm thầm đổi nghĩa.
+The denominator includes all four outcome groups of the counter. If the system adds a new group, update the contract and queries; do not let schema changes silently alter the meaning of the ratio.
 
-### 5.3. Cảnh báo minh họa có điều kiện lưu lượng
+### 5.3. Illustrative alert with traffic condition
 
-Giả sử một dịch vụ đã thống nhất ngưỡng minh họa: tỷ lệ deny lớn hơn 5% và có hơn 1.000 quyết định hợp lệ trong cửa sổ 5 phút. Biểu thức có thể là:
+Suppose a service agrees on an illustrative threshold: denial rate greater than 5% with more than 1,000 valid decisions in a 5-minute window. The expression can be:
 
 ```promql
 (
@@ -228,140 +228,140 @@ and on (service, environment)
 )
 ```
 
-Ngưỡng `0.05` dùng tỷ lệ từ 0 đến 1, vì biểu thức cảnh báo chưa nhân 100. Có thể đặt thời gian duy trì như `for: 10m` trong rule để tránh cảnh báo vì một biến động ngắn. Điều này nghĩa là điều kiện phải liên tục đúng trong thời gian đó, không phải tự động thay cửa sổ tính toán thành 10 phút.
+The threshold `0.05` uses a 0-to-1 ratio because the alert expression does not multiply by 100. A persistence duration like `for: 10m` can be set in the rule to avoid alerting on brief spikes. This means the condition must hold continuously for that time, not that the calculation window automatically changes to 10 minutes.
 
-Các số 5%, 1.000 và 10 phút chỉ minh họa cơ chế. Ngưỡng thực tế phụ thuộc lưu lượng, hành động, mức độ quan trọng và baseline. Với thao tác đặc quyền ít được gọi, điều kiện 1.000 có thể che mất một vấn đề nghiêm trọng; khi đó cần rule riêng dựa trên số lần thất bại, tổng hợp thời gian dài hơn hoặc tín hiệu nghiệp vụ.
+The numbers 5%, 1,000, and 10 minutes only illustrate the mechanism. Real thresholds depend on traffic, action, criticality, and baseline. For rarely invoked privileged actions, a 1,000-decision condition can hide a serious issue; use separate rules based on failure counts, longer aggregation windows, or business signals.
 
-Nếu một kết quả chưa từng xuất hiện, thư viện metric có thể chưa tạo chuỗi tương ứng. Có thể khởi tạo trước các tổ hợp nhãn hữu hạn cần thiết hoặc xử lý rõ trường hợp thiếu chuỗi. Không dùng một giá trị 0 mặc định không có nhãn để che tình trạng mất dữ liệu; đồng thời phải cảnh báo riêng khi mất thu thập hoặc khi mẫu số bằng 0 trong lúc hệ thống đáng lẽ có tải.
+If an outcome has never occurred, the metric library may not have created that series yet. Necessary bounded label combinations can be pre-initialized or missing series handled explicitly. Do not use a label-less default 0 to mask data loss; simultaneously alert separately when collection stops or when the denominator is 0 during expected load.
 
-## 6. Đọc tỷ lệ cùng với số lượng và thành phần lưu lượng
+## 6. Reading ratios alongside volume and traffic mix
 
-### 6.1. Tỷ lệ tăng chưa chắc số lần từ chối tăng
+### 6.1. Rising ratio does not necessarily mean rising denials
 
-| Cửa sổ | Allow | Deny | Denial rate |
+| Window | Allow | Deny | Denial rate |
 | --- | ---: | ---: | ---: |
-| Trước | 9.900 | 100 | 1% |
-| Sau | 900 | 100 | 10% |
+| Before | 9,900 | 100 | 1% |
+| After | 900 | 100 | 10% |
 
-Số deny vẫn là 100; tỷ lệ tăng vì lượng allow giảm. Có thể một luồng nghiệp vụ hợp lệ dừng hoạt động hoặc cấu trúc lưu lượng thay đổi. Nếu chỉ nhìn phần trăm, đội vận hành dễ kết luận nhầm rằng số lượt vượt quyền tăng gấp mười.
+The deny count stays at 100; the ratio rises because allow volume dropped. Perhaps a valid business flow stopped working or the traffic mix shifted. Looking only at percentages, operations can easily misjudge that over-privilege attempts increased tenfold.
 
-### 6.2. Không lấy trung bình đơn giản của các phần trăm
+### 6.2. Do not take a simple average of percentages
 
-Giả sử dịch vụ A có 1 deny trong 10 quyết định, dịch vụ B có 90 deny trong 990 quyết định. Tỷ lệ toàn bộ là:
+Suppose service A has 1 deny in 10 decisions, and service B has 90 denies in 990 decisions. The overall ratio is:
 
 ```text
-(1 + 90) / (10 + 990) = 9,1%
+(1 + 90) / (10 + 990) = 9.1%
 ```
 
-Không lấy `(10% + 9,09%) / 2` để tính tỷ lệ tổng. Cần cộng số lượng tử và mẫu rồi mới chia. Đây cũng là lý do nên giữ counter gốc thay vì chỉ lưu một gauge phần trăm đã tính sẵn.
+Do not take `(10% + 9.09%) / 2` to get the overall rate. Sum numerators and denominators first, then divide. This is also why raw counters should be kept rather than storing only a precomputed percentage gauge.
 
-### 6.3. Tỷ lệ tổng có thể che khuất một nhóm bị ảnh hưởng
+### 6.3. An overall rate can hide an affected group
 
-Nếu phần lớn lưu lượng là đọc tài liệu công khai, một lỗi làm nhóm kế toán không duyệt được hóa đơn có thể không làm tỷ lệ toàn hệ thống thay đổi đáng kể. Cần phân tách theo nhóm hành động và dịch vụ quan trọng trước khi kết luận hệ thống bình thường.
+If most traffic consists of reading public documents, a bug preventing accounting from approving invoices may not noticeably move the system-wide ratio. Slice by critical action group and service before concluding the system is normal.
 
-Khi tỷ lệ biến động, kiểm tra xem thành phần lưu lượng có thay đổi không: tỷ trọng người dùng/workload, hành động đọc/ghi, API mới, kiểm thử âm tính, giờ làm việc hoặc tác vụ batch. Chỉ so sánh những cửa sổ có ý nghĩa tương đồng, đồng thời đánh dấu thời điểm triển khai ứng dụng, đổi chính sách và đồng bộ quyền.
+When the rate fluctuates, check whether traffic mix changed: human/workload share, read/write actions, new APIs, negative testing, business hours, or batch jobs. Compare only meaningfully similar windows, and annotate application deployments, policy changes, and permission syncs.
 
-## 7. Những nguyên nhân thường gặp trong IAM
+## 7. Common root causes in IAM
 
-| Mẫu quan sát | Giả thuyết cần kiểm chứng | Dữ liệu đối chiếu |
+| Observed pattern | Hypothesis to verify | Cross-check data |
 | --- | --- | --- |
-| Deny tăng ngay sau thay đổi RBAC | Mapping role/permission thiếu hoặc thay đổi có chủ đích | Phiên bản chính sách, lịch sử gán role, nhóm hành động |
-| Một nhóm người dùng mới bị deny | Cấp phát tài khoản hoặc đồng bộ group chưa hoàn tất | Sự kiện provisioning, trạng thái membership, thời điểm đồng bộ |
-| Chỉ hành động ABAC bị ảnh hưởng | Thuộc tính sai, thiếu hoặc cũ | Nguồn thuộc tính, thời điểm cập nhật, lớp nguyên nhân |
-| Workload vừa triển khai bị deny | Binding service identity hoặc quyền tài nguyên sai | Danh tính workload thực tế, namespace, cấu hình binding |
-| Error tăng, deny theo chính sách ổn định | PDP hoặc nguồn dữ liệu quyền gặp lỗi | Timeout, độ trễ, sức khỏe phụ thuộc, kết quả fail closed |
-| Deny tăng trên nhiều tài nguyên không liên quan | Dò quét hoặc hành vi vượt quyền | Mẫu hành động, trace, audit, ngữ cảnh nguồn gọi đã được kiểm soát |
-| Deny tăng sau thu hồi quyền | Có thể là kết quả mong muốn | Yêu cầu thu hồi, thời điểm hiệu lực, cache và phiên còn sử dụng |
-| Deny giảm mạnh sau deploy | Có thể do cấp quyền rộng hoặc bỏ qua kiểm tra | Độ phủ kiểm tra, phiên bản ứng dụng, policy, telemetry |
+| Denies rise right after RBAC change | Missing role/permission mapping or intentional change | Policy version, role assignment history, action group |
+| A group of new users gets denied | Account provisioning or group sync incomplete | Provisioning events, membership state, sync timestamps |
+| Only ABAC actions affected | Incorrect, missing, or stale attributes | Attribute source, update timestamp, reason class |
+| Newly deployed workload denied | Wrong service identity binding or resource permission | Actual workload identity, namespace, binding config |
+| Errors rise while policy denies stay flat | PDP or permission data source failing | Timeouts, latency, dependency health, fail-closed outcomes |
+| Denies rise across many unrelated resources | Scanning or privilege-escalation probing | Action patterns, traces, audits, controlled caller context |
+| Denies rise after permission revocation | May be expected outcome | Revocation request, effective time, caches and active sessions |
+| Denies drop sharply after deploy | Possible overly broad grant or bypassed check | Check coverage, application version, policy, telemetry |
 
-Mỗi hàng là một giả thuyết, không phải kết luận tự động. Chẳng hạn, thu hồi quyền đúng có thể tạo deny nhưng cũng có thể bộc lộ ứng dụng tiếp tục dùng một credential đáng lẽ đã được thay. Cần ghép dấu vết quyết định với vòng đời danh tính và thay đổi quyền.
+Each row is a hypothesis, not an automatic conclusion. For instance, proper permission revocation can generate denies, or it can reveal an application still using a credential that should have been rotated. Tie decision traces to identity lifecycle and permission changes.
 
-## 8. Phân biệt deny đúng với deny gây gián đoạn
+## 8. Distinguishing legitimate denies from disruptive denies
 
-Trong vận hành có ít nhất hai câu hỏi khác nhau:
+In operations there are at least two different questions:
 
-1. Hệ thống có đang chặn những gì chính sách yêu cầu phải chặn không?
-2. Người dùng hoặc workload đáng lẽ được phép có đang bị chặn không?
+1. Is the system blocking what policy requires it to block?
+2. Are users or workloads that should be permitted being blocked?
 
-Metric deny thô trả lời về tần suất kết quả, chưa trả lời đầy đủ hai câu hỏi này. Để xác định một deny gây gián đoạn, cần bằng chứng độc lập: yêu cầu nghiệp vụ được phê duyệt, trạng thái role hợp lệ, chính sách dự kiến, ca kiểm thử hoặc xác nhận của chủ tài nguyên.
+Raw deny metrics answer outcome frequency, not those two questions completely. Determining a disruptive deny requires independent evidence: approved business requests, valid role status, intended policy, test cases, or resource owner confirmation.
 
-Không suy ra “đáng lẽ phải được phép” chỉ vì cùng người dùng đó từng được phép trước đây. Quyền có thể vừa bị thu hồi đúng quy trình, tài nguyên đã chuyển chủ sở hữu hoặc điều kiện truy cập đã thay đổi.
+Do not infer “should be allowed” merely because the same user was allowed previously. Permission may just have been legitimately revoked, resource ownership transferred, or access conditions changed.
 
-Một bộ kiểm tra tổng hợp có thể gồm:
+A synthetic test suite can include:
 
-- Danh tính kiểm thử được phép đọc tài nguyên thử nghiệm và phải nhận allow.
-- Danh tính kiểm thử không có quyền ghi và phải nhận deny.
-- Tình huống qua ranh giới tenant phải bị chặn.
-- Tình huống phụ thuộc đánh giá quyền gặp lỗi phải tuân thủ chế độ thực thi đã được thiết kế.
+- A test identity permitted to read a test resource must receive allow.
+- A test identity lacking write permission must receive deny.
+- Cross-tenant scenarios must be blocked.
+- Scenarios where an authorization dependency fails must obey the designed enforcement mode.
 
-Các phép thử cần dùng dữ liệu và tài khoản chuyên dụng. Gắn dấu hiệu kiểm thử bằng cách có thể phân biệt trong phân tích, tránh để số lần deny chủ động làm thay đổi ý nghĩa dashboard người dùng thực. Không mở quyền chỉ để phép thử luôn xanh.
+Tests must use dedicated data and accounts. Tag synthetic traffic in a way that can be separated in analysis so active test denies do not distort real-user dashboards. Do not open up permissions just to keep tests green.
 
-Nếu xây dựng SLI cho “quyết định sai gây gián đoạn”, phải định nghĩa được nguồn xác nhận quyền dự kiến và độ phủ của phép đo. Không lấy `1 - denial_rate` rồi gọi đó là độ sẵn sàng IAM: nhiều deny là kết quả bảo vệ đúng, trong khi lỗi đánh giá bị chặn có thể không nằm trong tử số deny của định nghĩa này.
+If building an SLI for “disruptive false denials,” define the source of truth for expected permissions and measurement coverage. Do not take `1 - denial_rate` and call it IAM availability: many denies are proper protective outcomes, while blocked evaluation errors may not sit in the deny numerator of this definition.
 
-## 9. Thiết kế dashboard và cảnh báo có thể hành động
+## 9. Designing actionable dashboards and alerts
 
-Một dashboard vận hành nên đặt cạnh nhau các thông tin sau:
+An operational dashboard should place the following information side by side:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to answer |
 | --- | --- |
-| Tỷ lệ deny theo thời gian | Có biến động so với hành vi bình thường không? |
-| Số allow, deny và tổng quyết định hợp lệ | Tỷ lệ thay đổi do tử số hay mẫu số? |
-| Tỷ lệ error/indeterminate và kết quả thực thi bị chặn | Có sự cố đánh giá quyền hoặc fail closed không? |
-| Phân tách theo service, điểm thực thi, nhóm hành động | Phạm vi ảnh hưởng nằm ở đâu? |
-| Mốc thay đổi ứng dụng, policy và provisioning | Biến động có đi cùng một thay đổi không? |
-| Trạng thái thu thập và độ trễ telemetry | Dữ liệu hiện tại có đủ để tin cậy không? |
+| Denial rate over time | Is there a deviation from normal behavior? |
+| Allow, deny, and total valid decisions | Did the ratio change due to numerator or denominator? |
+| Error/indeterminate rate and blocked execution outcomes | Is there an authorization evaluation outage or fail-closed event? |
+| Breakdown by service, enforcement point, action group | Where is the impact located? |
+| App, policy, and provisioning change markers | Did the fluctuation accompany a change? |
+| Telemetry collection status and latency | Is current data reliable enough? |
 
-Nên kết hợp cửa sổ ngắn để phát hiện nhanh với cửa sổ dài để nhìn xu hướng. Với tải thấp, một deny trên một quyết định tạo ra 100% nhưng chưa đủ để suy ra xu hướng; với hành động đặc quyền, chính một sự kiện đó vẫn có thể cần điều tra. Mức độ quan trọng phải đến từ ngữ cảnh, không chỉ cỡ mẫu.
+Combine short windows for fast detection with long windows for trends. Under low load, one deny out of one decision yields 100% yet is insufficient to infer a trend; for privileged actions, that single event may still warrant investigation. Severity must come from context, not sample size alone.
 
-Tách cảnh báo trải nghiệm truy cập, cảnh báo lỗi hạ tầng đánh giá và cảnh báo nghi vấn vượt quyền khi chúng có người xử lý khác nhau. Cảnh báo cần có phạm vi, số lượng, thời gian bắt đầu, nhóm nguyên nhân, liên kết truy vấn nội bộ và runbook. Tránh đính kèm token, dữ liệu nhạy cảm hoặc danh sách định danh người dùng vào kênh cảnh báo rộng.
+Separate access-experience alerts, evaluation-infrastructure error alerts, and suspected unauthorized-access alerts when they have different responders. Alerts should include scope, counts, start time, reason group, internal query links, and runbooks. Avoid attaching tokens, sensitive data, or user-identifier lists in broad alert channels.
 
-## 10. Quy trình điều tra một đợt tăng denial rate
+## 10. Workflow for investigating a denial rate spike
 
-### Bước 1: Xác minh tín hiệu
+### Step 1: Verify the signal
 
-Kiểm tra cửa sổ thời gian, mẫu số, số deny tuyệt đối, counter reset, chuỗi thời gian bị thiếu và lỗi thu thập. Xác nhận dashboard đang đo quyết định quyền tại đúng điểm thực thi, không đếm tất cả mã HTTP lỗi.
+Check the time window, denominator, absolute deny count, counter resets, missing time series, and collection errors. Confirm the dashboard measures authorization decisions at the right enforcement point rather than counting all HTTP error codes.
 
-### Bước 2: Khoanh vùng ảnh hưởng
+### Step 2: Isolate impact
 
-Tách theo dịch vụ, nhóm hành động, loại danh tính và điểm thực thi. Từ dữ liệu có quyền truy cập phù hợp, xác định liệu nhiều người dùng hợp lệ bị ảnh hưởng hay chủ yếu một nguồn gọi đang thử các thao tác không được cấp.
+Slice by service, action group, identity type, and enforcement point. Using data with appropriate access controls, determine whether many legitimate users are impacted or primarily one caller is probing ungranted actions.
 
-### Bước 3: Đọc nguyên nhân và tương quan thay đổi
+### Step 3: Read reasons and correlate changes
 
-Lấy một tập sự kiện đại diện, liên kết bằng trace/decision ID và đối chiếu phiên bản chính sách. Kiểm tra lịch sử cấp phát, thay đổi group/role, thuộc tính ABAC, binding workload, cache và độ trễ đồng bộ. Đối chiếu phiên bản thực sự được đánh giá thay vì chỉ xem phiên bản đã khai báo trong hệ thống quản lý.
+Pull a representative set of events, link via trace/decision ID, and cross-check policy version. Check provisioning history, group/role changes, ABAC attributes, workload bindings, caches, and sync lag. Verify the version actually evaluated rather than looking only at the version declared in the management system.
 
-### Bước 4: Xác định kết quả mong muốn
+### Step 4: Confirm intended outcome
 
-Chủ tài nguyên hoặc nguồn quản trị quyền xác nhận những hành động nào phải được phép. Phân biệt thay đổi từ chối có chủ đích, cấu hình sai và lỗi phụ thuộc. Kiểm tra cả deny đúng để tránh sửa lỗi bằng cách mở rộng quyền cho mọi người.
+Resource owners or permission governance sources confirm which actions must be allowed. Distinguish intentional denial changes, misconfigurations, and dependency errors. Also check legitimate denies so you do not fix an issue by granting everyone access.
 
-### Bước 5: Khắc phục đúng phạm vi
+### Step 5: Remediate within proper scope
 
-Tùy nguyên nhân, có thể sửa mapping role, khôi phục nguồn thuộc tính, hoàn tất provisioning, sửa binding workload hoặc phục hồi PDP. Rollback chính sách phải theo quy trình thay đổi và không vô tình phục hồi quyền vừa được thu hồi hợp lệ. Không tắt authorization hoặc chuyển sang fail open chỉ vì cần hạ tỷ lệ deny.
+Depending on the cause, fix role mappings, restore attribute sources, complete provisioning, fix workload bindings, or restore the PDP. Policy rollbacks must follow change procedures and must not accidentally restore legitimately revoked permissions. Never disable authorization or switch to fail-open just to lower the denial rate.
 
-### Bước 6: Xác nhận tác động sau sửa
+### Step 6: Verify post-fix impact
 
-Kiểm tra các hành động hợp lệ đã hoạt động lại, các hành động vượt quyền vẫn bị chặn, tỷ lệ lỗi đánh giá giảm và telemetry đầy đủ. Theo dõi cả cửa sổ sau sửa đủ dài để thấy tác động của cache hoặc đồng bộ, rồi ghi lại nguyên nhân và phạm vi ảnh hưởng.
+Verify legitimate actions work again, unauthorized actions remain blocked, evaluation error rates drop, and telemetry is complete. Monitor over a post-fix window long enough to see cache or sync effects, then document root cause and impact scope.
 
-## 11. Tình huống minh họa: người duyệt hóa đơn bị từ chối
+## 11. Illustrative scenario: invoice approvers denied
 
-Dịch vụ hóa đơn có baseline khoảng 1% deny ở nhóm `invoice_write`. Sau một lần cập nhật chính sách, cửa sổ 5 phút ghi nhận 8.800 allow và 1.200 deny, tương ứng 12%. Lưu lượng hợp lệ cộng deny vẫn là 10.000, còn error/indeterminate không tăng.
+An invoice service has a baseline of around 1% deny in the `invoice_write` group. After a policy update, a 5-minute window records 8,800 allow and 1,200 deny, corresponding to 12%. Valid traffic plus deny remains 10,000, while error/indeterminate does not rise.
 
-Phân tích theo nhóm hành động cho thấy phần tăng tập trung vào `invoice.approve`; các thao tác đọc vẫn bình thường. Sự kiện có lớp nguyên nhân `missing_permission` và cùng phiên bản policy mới. Trace cho thấy người dùng đã xác thực thành công, bao gồm MFA theo yêu cầu, nên việc đăng nhập lại không giải quyết được nguyên nhân quyền.
+Action-group analysis shows the increase is concentrated in `invoice.approve`; read operations remain normal. Events have reason class `missing_permission` and share the new policy version. Traces show users authenticated successfully, including required MFA, so re-logging in will not solve a permission cause.
 
-Đối chiếu nguồn quản trị quyền cho thấy nhóm người duyệt đã được phê duyệt, nhưng mapping từ role kế toán sang `invoice.approve` bị thiếu trong bản chính sách mới. Đội vận hành sửa đúng mapping và kiểm tra hai phía: người duyệt hợp lệ được allow; người cùng phòng ban nhưng không có role duyệt vẫn bị deny.
+Cross-checking the permission governance source shows the approver group is approved, but the mapping from the accounting role to `invoice.approve` was omitted in the new policy release. Operations fixes that exact mapping and verifies both sides: valid approvers receive allow; users in the same department without the approver role still receive deny.
 
-Sau sửa, trong cửa sổ tương đương có 9.900 allow và 100 deny, tỷ lệ trở về 1%. Điều này củng cố kết quả khắc phục khi đi cùng ca kiểm thử và log quyết định. Chỉ nhìn tỷ lệ giảm sẽ chưa đủ, vì một cấu hình cho phép toàn bộ cũng có thể tạo ra biểu đồ tương tự.
+After the fix, an equivalent window shows 9,900 allow and 100 deny, returning the rate to 1%. This confirms remediation when paired with test cases and decision logs. Looking only at a dropping rate would not suffice, because an allow-all config could produce a similar chart.
 
-## 12. Những cách diễn giải dễ gây sai lệch
+## 12. Common misinterpretations
 
-- Xem mọi deny là sự cố: bỏ qua mục tiêu ít quyền nhất và các lần chặn đúng chính sách.
-- Gộp timeout PDP vào policy deny: che khuất sự cố phụ thuộc và làm mất tín hiệu fail closed.
-- Đếm cả log PDP lẫn log PEP: cộng trùng cùng một quyết định.
-- Chỉ đếm cache miss: đo cách dùng cache thay vì toàn bộ quyết định được thực thi.
-- Trung bình các tỷ lệ của nhiều dịch vụ: làm nhóm lưu lượng nhỏ có trọng số sai.
-- So sánh hai khoảng thời gian có cơ cấu hành động khác nhau: quy nhầm biến động lưu lượng thành thay đổi chất lượng chính sách.
-- Tính tỷ lệ từ log được lấy mẫu không đồng đều: làm mẫu số thiếu các quyết định allow.
-- Ghi user/resource ID vào metric: tạo cardinality lớn và tăng phạm vi lộ dữ liệu.
-- Coi mẫu số 0 là tỷ lệ 0%: báo bình thường khi thực tế không có dữ liệu đủ để tính.
-- Hạ tỷ lệ bằng cách cấp quyền rộng: cải thiện con số nhưng làm suy yếu kiểm soát truy cập.
+- Treating every deny as an incident: ignores least-privilege goals and proper policy blocks.
+- Folding PDP timeouts into policy denies: hides dependency outages and loses the fail-closed signal.
+- Counting both PDP and PEP logs: double-counts the same decision.
+- Counting only cache misses: measures cache behavior rather than all enforced decisions.
+- Averaging rates across multiple services: gives small-traffic groups disproportionate weight.
+- Comparing two periods with different action mixes: mistakes traffic shifts for policy-quality changes.
+- Computing ratios from unequally sampled logs: undercounts allow decisions in the denominator.
+- Putting user/resource IDs into metrics: creates high cardinality and expands data-exposure scope.
+- Treating a zero denominator as a 0% rate: reports normal when data is actually insufficient to compute.
+- Lowering the rate by granting broad permissions: improves numbers while weakening access controls.
 
-Authorization denial rate hữu ích khi định nghĩa đơn vị đếm, kết quả và mẫu số được giữ nhất quán. Kết hợp tỷ lệ với số lượng, nguyên nhân, độ đầy đủ của telemetry và quyền dự kiến giúp người vận hành phân biệt một cơ chế bảo vệ đang chặn đúng với một thay đổi IAM đang cản trở công việc hợp lệ.
+Authorization denial rate is useful when definitions of counting unit, outcomes, and denominator are kept consistent. Combining the ratio with counts, reasons, telemetry completeness, and expected permissions helps operators distinguish a protective control blocking properly from an IAM change disrupting legitimate work.

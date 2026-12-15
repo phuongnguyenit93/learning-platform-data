@@ -1,26 +1,26 @@
-# Tạo Authorization header khi ký HTTP request bằng HMAC
+# Creating the Authorization Header When Signing HTTP Requests with HMAC
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **`Authorization` header** là nơi client gửi **thông tin xác thực** theo một *authentication scheme*, và phân biệt nó với HTTP status `401 Unauthorized` hay thao tác phân quyền của backend.
-- Đề xuất **một định dạng Authorization có phiên bản rõ ràng** để mang client ID, key ID, timestamp, nonce và HMAC signature mà **không gửi shared secret**.
-- Hiểu tại sao **không thể ký toàn bộ Authorization header một cách đệ quy** khi chính header chứa signature; thay vào đó, ký các claim đã parse và thuật toán/phiên bản theo một canonical request đã đặc tả.
-- Tạo Authorization header **sau khi chốt** method, request-target, header nghiệp vụ và raw body bytes; kiểm tra Base64URL, ký tự, dấu nháy, duplicate parameter và key lookup.
-- Viết ví dụ Java/JCA dùng `javax.crypto.Mac` và `MessageDigest.isEqual` để xây dựng và kiểm tra header HMAC-SHA256, với một hợp đồng canonical HTTP cụ thể.
-- Phân tích lỗi qua proxy/gateway, header `Authorization` trùng, lộ secret trong log/redirect và khác biệt giữa xác thực, chống replay, idempotency, key rotation và authorization.
-- Thiết kế bộ kiểm thử cho cả **định dạng header** lẫn **HMAC thực tế**, bao gồm request bị sửa và giả mạo danh tính.
+- Explain that the **`Authorization` header** is where the client sends **authentication credentials** under an *authentication scheme*, and distinguish it from the HTTP `401 Unauthorized` status or backend authorization checks.
+- Design **an explicitly versioned Authorization format** carrying client ID, key ID, timestamp, nonce, and HMAC signature **without sending the shared secret**.
+- Understand why you **cannot recursively sign the entire Authorization header** when the header itself contains the signature; instead, sign parsed claims and the algorithm/version inside a specified canonical request.
+- Construct the Authorization header **after freezing** the method, request-target, business headers, and raw body bytes; validate Base64URL, character allowlists, quotes, duplicate parameters, and key lookup.
+- Write a Java/JCA example using `javax.crypto.Mac` and `MessageDigest.isEqual` to build and verify an HMAC-SHA256 header under a concrete HTTP canonical contract.
+- Analyze proxy/gateway failures, duplicate `Authorization` headers, secret leakage in logs/redirects, and differences among authentication, replay protection, idempotency, key rotation, and authorization.
+- Design test suites covering both **header formatting** and **actual HMAC verification**, including tampered requests and identity spoofing.
 
-**Bối cảnh:** Bài thuộc chương **Ký request** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module xây dựng xác thực HTTP request bằng HMAC với **shared secret** và **canonical request** gồm method, URI, header hoặc body theo hợp đồng ký. Sau khi ký còn phải xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt authentication với authorization. Chủ đề của bài là bước **tạo Authorization header** để mang chữ ký và các thông tin cần thiết tới verifier.
+**Context:** This lesson belongs to the **Signing Requests** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module builds HTTP request authentication with HMAC using a **shared secret** and a **canonical request** covering method, URI, headers, or body per signing contract. After signing, systems must still verify signatures, prevent replay via timestamp/nonce, manage key rotation, test proxies/gateways, and distinguish authentication from authorization. This lesson focuses on **creating the Authorization header** to carry the signature and required metadata to the verifier.
 
-> **Phạm vi:** `HMAC-V1` và các tham số `client`, `keyid`, `ts`, `nonce`, `sig` dưới đây là một **authentication scheme tự định nghĩa cho bài thực hành**, không phải định dạng tiêu chuẩn dùng chung như AWS Signature Version 4. Không được giả định một server bất kỳ sẽ hiểu header này nếu chưa được cấu hình đúng hợp đồng.
+> **Scope:** `HMAC-V1` and the parameters `client`, `keyid`, `ts`, `nonce`, and `sig` below are a **custom authentication scheme defined for this lab**, not a universal standard like AWS Signature Version 4. Never assume an arbitrary server understands this header unless configured with the matching contract.
 
-## 1. Authorization header có vai trò gì?
+## 1. What role does the Authorization header play?
 
-`Authorization` là trường HTTP thường được client sử dụng để gửi **credentials** cho server theo một authentication scheme, ví dụ `Basic` hoặc `Bearer`. Một giao thức dùng HMAC cũng có thể định nghĩa scheme riêng để mang chữ ký của **chính request đang gửi**.
+`Authorization` is the standard HTTP header field clients use to send **credentials** to a server under an authentication scheme such as `Basic` or `Bearer`. An HMAC-based protocol can likewise define its own scheme to carry the signature of **the exact request being sent**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -31,36 +31,36 @@ Authorization: HMAC-V1 client="partner-17", keyid="k2", ts="<unix-seconds>", non
 {"orderId":"O-42","amount":120000}
 ```
 
-Các mục trong dấu `<...>` là placeholder; đây chưa phải request có signature hợp lệ.
+Items in `<...>` are placeholders; this is not yet a request with a valid signature.
 
-| Thành phần | Ý nghĩa | Có phải secret? |
+| Component | Meaning | Is it a secret? |
 |---|---|---|
-| `Authorization` | Tên HTTP header mang credential của scheme | Không |
-| `HMAC-V1` | Tên scheme/phiên bản hợp đồng ký | Không |
-| `client="partner-17"` | Client ID **tự khai**, giúp chọn scope tra khóa | Không |
-| `keyid="k2"` | Mã phiên bản khóa HMAC thuộc client/môi trường | Không |
-| `ts="..."` | Timestamp được client đưa vào thông điệp ký | Không |
-| `nonce="..."` | Giá trị dùng một lần để chống replay, cũng được ký | Không |
-| `sig="..."` | HMAC tag đã encode để truyền trong header | Không phải secret; tag có thể bị quan sát hoặc phát lại |
-| Shared secret `K` | Dữ liệu khóa dùng cho HMAC, lưu ở client/verifier | **Có**; tuyệt đối không gửi trong Authorization |
+| `Authorization` | HTTP header name carrying scheme credentials | No |
+| `HMAC-V1` | Scheme name / signing contract version | No |
+| `client="partner-17"` | **Self-declared** client ID used to scope key lookup | No |
+| `keyid="k2"` | HMAC key version identifier for that client/environment | No |
+| `ts="..."` | Timestamp included by the client in the signed message | No |
+| `nonce="..."` | Single-use anti-replay value, also signed | No |
+| `sig="..."` | Encoded HMAC tag transmitted in the header | Not a secret; tags can be observed or replayed |
+| Shared secret `K` | Key material used for HMAC, stored on client/verifier | **Yes**; must never be sent in Authorization |
 
-Khi nhận header, server **chưa tin bất cứ claim nào**. Nó cần parse theo hợp đồng, tra đúng secret, **tự dựng lại canonical request từ HTTP request thực nhận**, tính HMAC và so tag. Chỉ sau bước đó client mới có thể được gắn **principal đã xác thực**.
+Upon receiving the header, the server **does not trust any claim yet**. It parses per contract, looks up the right secret, **independently reconstructs the canonical request from the actually received HTTP request**, computes HMAC, and compares tags. Only after that step passes can the client be assigned an **authenticated principal**.
 
-### Authorization không có nghĩa "đã được phân quyền"
+### Authorization does not mean "authorized"
 
-Tên header dễ gây nhầm: trong HTTP, `Authorization` mang thông tin **xác thực**. Một chữ ký đúng không chứng minh client có quyền cập nhật mọi đơn hàng, mọi tenant hay mọi tài nguyên. **Authentication** trả lời “request được ký bởi bên có thể dùng khóa nào?”, còn **authorization** trả lời “principal ấy được thực hiện thao tác này lên tài nguyên này không?”.
+The header name is famously misleading: in HTTP, `Authorization` carries **authentication** credentials. A valid signature does not prove the client has permission to update every order, tenant, or resource. **Authentication** answers "which key holder signed this request?", whereas **authorization** answers "is that principal permitted to perform this action on this resource?"
 
-Ví dụ đối tác A tự ký chính xác một request nhắm tới đơn hàng của B. Server có thể xác thực A thành công, nhưng backend vẫn phải **từ chối thao tác lên tài nguyên của B**.
+For instance, partner A can validly sign a request targeting partner B's order. The server may authenticate A successfully, yet the backend must still **deny the operation on B's resource**.
 
-## 2. Vì sao chọn Authorization thay vì một header X-Signature?
+## 2. Why choose Authorization instead of an X-Signature header?
 
-Cùng một giá trị HMAC có thể được đặt ở nhiều vị trí khác nhau nếu giao thức quy định:
+The same HMAC value can sit in different places if the protocol specifies it:
 
 ```http
 Authorization: HMAC-V1 ...
 ```
 
-hoặc:
+or:
 
 ```http
 X-Client-Id: partner-17
@@ -70,54 +70,54 @@ X-Nonce: <nonce>
 X-Signature: <signature>
 ```
 
-Hai cách này **không tự tương thích**; chúng chỉ là hai hình thức vận chuyển credentials. Lựa chọn `Authorization` có một số điểm thuận tiện:
+These two forms are **not automatically compatible**; they are simply two transport layouts for credentials. Choosing `Authorization` brings several conveniences:
 
-- Có một vị trí chuẩn mà nhiều HTTP client/framework và gateway đã nhận biết là nơi chứa credentials.
-- Có thể khai báo *authentication scheme* để phân biệt HMAC với `Basic`, `Bearer` hoặc một phiên bản giao thức khác.
-- Dễ định nghĩa một parser chung trả về `clientId`, `keyId`, timestamp, nonce và signature từ một header.
-- Một số hạ tầng đã có quy tắc **redact/log-scrubbing** với `Authorization`; tuy nhiên không được **giả định** hạ tầng tự bảo vệ, chuyển tiếp hay xác minh header đúng cách.
+- A standard location recognized by many HTTP clients, frameworks, and gateways as credential-bearing.
+- Explicit declaration of an *authentication scheme* to distinguish HMAC from `Basic`, `Bearer`, or another protocol version.
+- Easy definition of a unified parser extracting `clientId`, `keyId`, timestamp, nonce, and signature from a single header.
+- Some infrastructure already applies **redaction/log-scrubbing** rules to `Authorization`; however, never **assume** infrastructure automatically protects, forwards, or verifies the header properly.
 
-Đổi lại, các hệ thống web có thể:
+On the flip side, web infrastructure can:
 
-- Bỏ hoặc biến đổi `Authorization` ở reverse proxy, middleware, load balancer.
-- Có filter khác ưu tiên `Bearer`/`Basic` hoặc trả lỗi trước HMAC verifier.
-- Bị cấu hình logging ghi nguyên header chứa tag, client ID và metadata.
-- Vô tình chuyển credential sang một domain khác khi HTTP client tự động follow redirect.
-- Cho phép header trùng hoặc gộp nhiều field values, khiến các tầng parse khác nhau.
+- Strip or mutate `Authorization` in reverse proxies, middleware, or load balancers.
+- Run another filter prioritizing `Bearer`/`Basic` or failing before the HMAC verifier.
+- Have logging misconfigurations that print the full header containing tag, client ID, and metadata.
+- Accidentally forward credentials to another domain when an HTTP client automatically follows redirects.
+- Permit duplicate headers or merge multiple field values, causing layers to parse differently.
 
-**Nguyên tắc:** vị trí đặt chữ ký trong `Authorization` không thay đổi tính chất của HMAC. Server vẫn phải xác minh **cùng một tập canonical bytes**, chống replay và phân quyền riêng.
+**Principle:** placing the signature inside `Authorization` does not change HMAC properties. The server must still verify the **exact same canonical bytes**, block replays, and enforce separate authorization.
 
-## 3. Định nghĩa một format `HMAC-V1` chặt chẽ
+## 3. Defining a strict `HMAC-V1` format
 
-Một Authorization header tự định nghĩa cần **wire grammar rõ ràng**. Hợp đồng của bài chọn:
+A custom Authorization header needs an **unambiguous wire grammar**. This lesson's contract selects:
 
 ```text
 Authorization: HMAC-V1 client="<clientId>", keyid="<keyId>", ts="<unixSeconds>", nonce="<base64urlNonce>", sig="<base64urlHmac>"
 ```
 
-Trong đó:
+Where:
 
-| Thuộc tính | Hợp đồng `HMAC-V1` của bài |
+| Property | Lesson `HMAC-V1` contract |
 |---|---|
-| Header | **Đúng một** `Authorization` tại điểm HTTP parser/ingress |
-| Scheme | `HMAC-V1`; so tên scheme **không phân biệt hoa/thường** theo HTTP, chuẩn hóa thành `hmac-v1` khi ký |
-| Parameter names | `client`, `keyid`, `ts`, `nonce`, `sig`; tên không phân biệt hoa/thường, canonical hóa về tên chữ thường |
-| Số lượng tham số | **Chính xác năm**; không thiếu, không thêm, không có duplicate kể cả khác case |
-| Thứ tự/format client tạo | `client` → `keyid` → `ts` → `nonce` → `sig`, mỗi field là `name="value"`, phân cách bằng `, ` |
-| Parsing tại verifier trong profile | Chấp nhận tên scheme/parameter khác case nhưng **không chấp nhận thứ tự, dấu phẩy/space, quoting biến thể** ngoài grammar |
-| `clientId`, `keyId` | ASCII `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, phân biệt hoa/thường ở **giá trị** |
-| `ts` | Unix seconds dạng số thập phân chuẩn, 1–12 chữ số, không leading zero, không dấu `+`/`-` |
-| `nonce` | Base64URL không padding của 16 byte CSPRNG: **22 ký tự**, decode/re-encode phải canonical |
-| `sig` | Base64URL không padding của **32 byte HMAC-SHA256**: **43 ký tự**, decode/re-encode canonical |
-| Quoted values | Chỉ ký tự ASCII theo allowlist; **không chấp nhận** `\"`, escape `\`, dấu xuống dòng, control char hoặc dấu phẩy bên trong giá trị |
-| Thuật toán | HMAC-SHA256 **do server cấu hình**, không có tham số `alg=none` |
-| Secret | Không xuất hiện trên wire; tra từ hệ thống quản lý khóa qua `(environment, clientId, keyId, audience)` |
+| Header | **Exactly one** `Authorization` at the HTTP parser/ingress boundary |
+| Scheme | `HMAC-V1`; scheme name matched **case-insensitively** per HTTP, canonicalized to `hmac-v1` when signing |
+| Parameter names | `client`, `keyid`, `ts`, `nonce`, `sig`; case-insensitive names, canonicalized to lowercase |
+| Parameter count | **Exactly five**; none missing, none extra, no duplicates even with differing case |
+| Client serialization order/format | `client` → `keyid` → `ts` → `nonce` → `sig`, each field as `name="value"`, separated by `, ` |
+| Verifier parsing in this profile | Accepts case variations in scheme/parameter names, yet **rejects any ordering, comma/space, or quoting variants** outside the grammar |
+| `clientId`, `keyId` | ASCII `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, **case-sensitive** values |
+| `ts` | Canonical decimal Unix seconds, 1–12 digits, no leading zeros, no `+`/`-` signs |
+| `nonce` | Unpadded Base64URL of 16 CSPRNG bytes: **22 chars**, decode/re-encode must be canonical |
+| `sig` | Unpadded Base64URL of **32-byte HMAC-SHA256**: **43 chars**, canonical decode/re-encode |
+| Quoted values | ASCII allowlist characters only; **forbids** `\"`, `\` escapes, newlines, control chars, or commas inside values |
+| Algorithm | **Server-configured** HMAC-SHA256; no `alg=none` parameter |
+| Secret | Never appears on the wire; looked up from key management via `(environment, clientId, keyId, audience)` |
 
-Về mặt cú pháp HTTP authentication, các tham số theo dạng `name="value"` tương thích ý tưởng `auth-param`. **Tên scheme và auth-param là case-insensitive**, nhưng **giá trị** client ID, key ID và Base64URL signature **không** tự chuyển case. Trong một triển khai hỗ trợ nhiều cách biểu diễn header hợp lệ, parser phải chuẩn hóa một cách nhất quán và phát hiện duplicate. Bài chọn **profile serialization hạn chế** để tránh nhập nhằng; đây là một lựa chọn triển khai, không phải khẳng định HTTP nói chung cấm mọi biến thể khoảng trắng hoặc thứ tự tham số.
+Syntactically in HTTP authentication, `name="value"` parameters follow the `auth-param` model. **Scheme and auth-param names are case-insensitive**, whereas `clientId`, `keyId`, and Base64URL signature **values** are **never** case-folded. In an implementation supporting multiple valid header layouts, the parser must normalize consistently and detect duplicates. This lesson picks a **restricted serialization profile** to eliminate ambiguity; that is an implementation choice, not a claim that HTTP in general forbids all whitespace or parameter-order variants.
 
-### Không bao giờ giải mã header theo cách "đoán"
+### Never parse headers by "guessing"
 
-Các input sau phải bị từ chối theo profile bài học:
+The following inputs must be rejected under the lesson profile:
 
 ```http
 Authorization: HMAC-V1 client="partner-17", client="admin", keyid="k2", ts="123", nonce="...", sig="..."
@@ -126,35 +126,35 @@ Authorization: HMAC-V1 client="partner-17", keyid="k2", ts="123", nonce="...", s
 Authorization: Bearer <some-token>
 ```
 
-Giá trị `...` chỉ minh họa cú pháp sai, không phải signature thật. Không được:
+The `...` values merely illustrate bad syntax, not real signatures. Never:
 
-- Tự chọn `client` đầu hoặc cuối khi xuất hiện trùng.
-- Tách header chỉ bằng dấu phẩy nếu không có parser biết quoted-string; trong profile hạn chế này, mọi dấu phẩy chỉ xuất hiện tại đúng các vị trí cố định.
-- Suy client ID đã xác thực chỉ vì chuỗi `client="admin"` có trong header.
-- Thử ngẫu nhiên tất cả key ID hoặc toàn bộ secret để tìm tag khớp.
-- Fallback từ HMAC sang Bearer/Basic hoặc thuật toán yếu vì một input không parse được.
+- Pick the first or last `client` when duplicates appear.
+- Split the header on commas without a quoted-string-aware parser; in this restricted profile, commas occur only at fixed positions.
+- Infer an authenticated client ID merely because `client="admin"` appears in the header.
+- Brute-force all key IDs or all secrets to find a matching tag.
+- Fall back from HMAC to Bearer/Basic or a weaker algorithm because an input fails to parse.
 
-## 4. Những gì nằm trong chữ ký khi Authorization chứa chính signature?
+## 4. What goes into the signature when Authorization contains the signature itself?
 
-**Bẫy quan trọng:** không thể xây dựng một công thức trực tiếp kiểu:
+**Critical trap:** you cannot write a naive formula like:
 
 ```text
 signature = HMAC(K, method + URI + rawAuthorizationHeader)
 ```
 
-nếu `rawAuthorizationHeader` đã chứa **chính giá trị signature đang được tạo**. Công thức trở nên tự tham chiếu: muốn tính tag phải biết tag trước.
+if `rawAuthorizationHeader` already contains **the exact signature value being computed**. The formula becomes self-referential: to compute the tag you would already need the tag.
 
-Giải pháp là định nghĩa **các metadata được ký** riêng biệt, không đưa tham số `sig` vào thông điệp ký. Hợp đồng `hmac-v1` trong bài tạo canonical string từ:
+The solution is to define **signed metadata** separately, excluding the `sig` parameter from the signed message. The lesson's `hmac-v1` contract builds the canonical string from:
 
-1. HTTP method thực tế.
-2. Raw request-target gồm path/query theo quy ước của endpoint.
-3. Host/authority công khai đã được ingress kiểm tra.
-4. Content-Type và các signed headers có ý nghĩa nghiệp vụ.
+1. Actual HTTP method.
+2. Raw request-target including path/query per endpoint convention.
+3. Public Host/authority verified by ingress.
+4. Content-Type and business-significant signed headers.
 5. Scheme/contract version **hmac-v1**.
-6. `clientId`, `keyId`, `ts`, `nonce` lấy từ các claim đã parse.
-7. SHA-256 của **chính raw body bytes**.
+6. `clientId`, `keyId`, `ts`, and `nonce` from the parsed claims.
+7. SHA-256 of the **exact raw body bytes**.
 
-Ví dụ canonical string:
+Example canonical string:
 
 ```text
 POST
@@ -170,51 +170,51 @@ nonce:<base64url-nonce-128-bit>
 body-sha256:<base64url-sha256-of-exact-body>
 ```
 
-Quy tắc:
+Rules:
 
-- Các dòng có thứ tự cố định, nối bằng **LF (0x0A)** và không có LF cuối; encode canonical text bằng **UTF-8 không BOM**.
-- Version `hmac-v1` được ràng buộc vào phần ký để tránh diễn giải lại tag theo giao thức hoặc scheme khác.
-- `client` và `keyid` được ký như **giá trị**, không bao gồm dấu nháy, dấu phẩy và tên parameter ở wire format.
-- `ts` và `nonce` được ký để attacker không thể thay metadata chống replay rồi giữ signature cũ.
-- Dòng `body-sha256` là Base64URL của SHA-256 trên **raw body bytes**, không phải JSON được parse rồi serialize lại.
-- `Idempotency-Key` (được yêu cầu trong ví dụ tạo đơn) cũng được ký để attacker không thể sửa chính sách khử trùng lặp nghiệp vụ.
-- **Không đưa `sig` vào dữ liệu ký**. Server tính expected MAC bằng dữ liệu còn lại, rồi so với `sig` nhận được.
+- Lines have a fixed order, joined by **LF (0x0A)** with no trailing LF; encode canonical text as **UTF-8 without BOM**.
+- Version `hmac-v1` is bound into the signed data to prevent cross-protocol or cross-scheme tag confusion.
+- `client` and `keyid` are signed as **values**, excluding quotes, commas, and wire-format parameter names.
+- `ts` and `nonce` are signed so an attacker cannot modify anti-replay metadata while retaining an old signature.
+- The `body-sha256` line is the Base64URL of SHA-256 over **raw body bytes**, not JSON parsed and re-serialized.
+- `Idempotency-Key` (required in the order-creation example) is also signed so an attacker cannot alter business deduplication rules.
+- **Never include `sig` in the signed input.** The server computes the expected MAC from the remaining data and compares it against the received `sig`.
 
-**Đừng nhầm:** server không tin các giá trị `client`/`keyid` trước khi HMAC đúng. Việc dùng chúng để **chọn khóa ứng viên** chỉ là lookup có kiểm soát, chưa phải xác thực danh tính.
+**Do not confuse lookup with trust:** the server does not trust `client`/`keyid` before HMAC passes. Using them to **select candidate keys** is only a controlled lookup, not identity authentication.
 
-## 5. Quy trình client tạo Authorization header
+## 5. Client workflow for creating the Authorization header
 
-Thứ tự thao tác quan trọng vì HMAC gắn với **một request cụ thể**, không gắn với một object nghiệp vụ có thể được HTTP client serialize lại.
+Operation order matters because HMAC binds to **one concrete request**, not a business object that an HTTP client might re-serialize later.
 
 ```mermaid
 flowchart TD
-    A["Chọn endpoint HTTPS tin cậy và request method/target"] --> B["Chốt Content-Type, Idempotency-Key, raw body bytes"]
-    B --> C["Chọn clientId/keyId và secret đã provision"]
-    C --> D["Lấy timestamp + nonce 128 bit mới"]
-    D --> E["Dựng canonical bytes có hmac-v1 và claims (trừ sig)"]
+    A["Select trusted HTTPS endpoint and request method/target"] --> B["Freeze Content-Type, Idempotency-Key, raw body bytes"]
+    B --> C["Select provisioned clientId/keyId and secret"]
+    C --> D["Capture timestamp + fresh 128-bit nonce"]
+    D --> E["Build canonical bytes with hmac-v1 and claims (excluding sig)"]
     E --> F["HMAC-SHA256(secret, canonicalBytes)"]
-    F --> G["Base64URL tag 32 byte -> 43 ký tự"]
+    F --> G["Base64URL 32-byte tag -> 43 chars"]
     G --> H["Serialize Authorization: HMAC-V1 ... sig=..."]
-    H --> I["Gửi chính request đã ký qua HTTPS"]
+    H --> I["Send exact signed request over HTTPS"]
 ```
 
-### Từng bước cụ thể
+### Step-by-step details
 
-**Bước 1 – chốt endpoint.** Chọn `https://api.example.test/v1/orders` từ cấu hình client đáng tin. Đừng ký một host rồi tự cho phép HTTP library follow redirect tới host không liên quan và mang theo credential. Nếu cần redirect sang authority khác, phải đánh giá đích, xây dựng lại request và **ký lại theo chính sách**.
+**Step 1 – freeze the endpoint.** Select `https://api.example.test/v1/orders` from trusted client configuration. Never sign for one host and let the HTTP library automatically follow redirects to an unrelated host carrying the credential. If redirecting to another authority is required, validate the destination, rebuild the request, and **re-sign per policy**.
 
-**Bước 2 – chốt bytes nghiệp vụ.** Chọn `POST`, request-target `/v1/orders`, `Content-Type: application/json`, `Idempotency-Key` và body JSON UTF-8. Serialize body thành `byte[]` **một lần**. Nếu interceptor thay header/body sau khi ký, signature cũ không được tái sử dụng.
+**Step 2 – freeze business bytes.** Choose `POST`, request-target `/v1/orders`, `Content-Type: application/json`, `Idempotency-Key`, and the UTF-8 JSON body. Serialize the body to `byte[]` **once**. If an interceptor mutates headers or body after signing, the old signature must not be reused.
 
-**Bước 3 – chọn khóa và metadata.** Client đã có `clientId` và `keyId`, cùng shared secret bytes nhận qua kênh bảo mật. Sinh timestamp theo Unix seconds và nonce mới bằng **CSPRNG**. Không lấy secret từ request hoặc tự đưa secret vào URL/header.
+**Step 3 – select key and metadata.** The client holds `clientId` and `keyId` plus shared secret bytes received over a secure channel. Generate Unix seconds timestamp and a fresh **CSPRNG** nonce. Never derive the secret from the request or put the secret into URLs or headers.
 
-**Bước 4 – tính HMAC.** Xây dựng canonical string đã công bố, đổi thành UTF-8 bytes, tính `HMAC-SHA256`. Đầu ra là tag **32 byte**.
+**Step 4 – compute HMAC.** Assemble the published canonical string, convert to UTF-8 bytes, and compute `HMAC-SHA256`. Output is a **32-byte** tag.
 
-**Bước 5 – serialize header.** Base64URL-encode tag **không padding** thành chuỗi 43 ký tự rồi gắn vào `sig`, cùng bốn tham số còn lại. Đừng biến raw HMAC bytes thành `String` bằng UTF-8 hoặc Base64 thường nếu contract đòi Base64URL.
+**Step 5 – serialize the header.** Base64URL-encode the tag **without padding** into a 43-character string and place it in `sig` alongside the other four parameters. Never convert raw HMAC bytes into a `String` via UTF-8 or standard Base64 when the contract requires Base64URL.
 
-**Bước 6 – gửi qua TLS.** Dùng HTTPS; bảo đảm request được gửi có cùng method, target, signed headers và **raw body bytes** mà HMAC vừa tính. Không để URL builder tự sort query hoặc form serializer tự bỏ field rỗng sau bước ký.
+**Step 6 – transmit over TLS.** Use HTTPS; ensure the transmitted request carries the exact same method, target, signed headers, and **raw body bytes** hashed into HMAC. Do not let URL builders sort queries or form serializers drop empty fields after signing.
 
-## 6. HTTP request hoàn chỉnh và canonical string
+## 6. Complete HTTP request and canonical string
 
-Request minh họa:
+Illustrative request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -226,9 +226,9 @@ Authorization: HMAC-V1 client="partner-17", keyid="k2", ts="<unix-seconds>", non
 {"orderId":"O-42","amount":120000}
 ```
 
-**Các mục trong `<...>` là placeholder.** Trong request thực tế, cả `ts`, `nonce` và `sig` phải là giá trị hợp lệ, `ts` còn trong cửa sổ chấp nhận. Body đã ký là **chính xác chuỗi bytes** UTF-8 của JSON hiển thị, không có newline cuối.
+**Items in `<...>` are placeholders.** In a real request, `ts`, `nonce`, and `sig` must all be valid values, with `ts` within the acceptance window. The signed body is the **exact UTF-8 byte sequence** of the displayed JSON with no trailing newline.
 
-Ví dụ:
+Example:
 
 ```text
 canonical =
@@ -245,21 +245,21 @@ canonical =
 "body-sha256:<base64url-sha256-of-raw-utf8-json>"
 ```
 
-- Byte `LF` được viết minh họa là `\n` trong chuỗi ở trên.
-- Dòng cuối **không thêm `\n`**.
-- Digest của body là một phần của canonical message nên HMAC ràng buộc body, dù không chèn nguyên body JSON vào canonical text.
-- Header `Authorization` được tạo **sau** khi đã tính tag; verifier parse header ra claims và signature rồi dựng lại **chính canonical bytes ấy**.
-- Bản thân HTTP authorization scheme không tự cấp quyền; backend vẫn kiểm tra principal với order/tenant.
+- `LF` bytes are written illustratively as `\n` above.
+- The last line has **no trailing `\n`**.
+- The body digest is part of the canonical message so HMAC binds the body without embedding the entire JSON payload in the canonical text.
+- The `Authorization` header is assembled **after** computing the tag; the verifier parses claims and signature out of the header and reconstructs **these exact canonical bytes**.
+- The HTTP authorization scheme itself grants no permissions; the backend still checks the principal against the order/tenant.
 
-### Nếu muốn ký thêm header thì sao?
+### What if more headers need to be signed?
 
-Nếu hệ thống bổ sung `X-Tenant-Id`, `If-Match` hoặc tham số query có ý nghĩa nghiệp vụ, những trường ấy cũng phải được ràng buộc bằng hợp đồng ký **có phiên bản**. Nếu backend xử lý một trường do client tự gửi **ngoài thông điệp đã ký**, việc sửa nó có thể không làm HMAC thay đổi.
+If a system adds `X-Tenant-Id`, `If-Match`, or business-significant query parameters, those fields must also be bound by a **versioned** signing contract. If the backend acts on a client-supplied field **outside the signed message**, modifying it will leave the HMAC valid.
 
-Không thêm hoặc bỏ signed header theo cảm tính chỉ tại một phía. Một phiên bản hợp đồng mới cần test client/verifier đồng bộ, và giới hạn nơi nào được phép dùng phiên bản cũ trong giai đoạn chuyển đổi.
+Never add or remove signed headers ad hoc on one side only. A new contract version requires synchronized client/verifier tests and limits on where older versions remain permitted during transitions.
 
-## 7. Server parse và xác minh Authorization theo trình tự nào?
+## 7. In what order should the server parse and verify Authorization?
 
-Verifier không nên gọi `split(",")` rồi tùy ý xử lý mọi input. Nó phải có **parser chính thức** với giới hạn chiều dài, số lượng header, duplicate detection, cú pháp scheme và giá trị.
+The verifier must not call `split(",")` and accept arbitrary formatting. It needs a **formal parser** enforcing length bounds, header counts, duplicate detection, scheme syntax, and value rules.
 
 ```mermaid
 sequenceDiagram
@@ -270,26 +270,26 @@ sequenceDiagram
     participant K as Key Store
     participant N as Shared Nonce Store
     participant B as Backend
-    C->>C: Serialize body và Authorization HMAC-V1
+    C->>C: Serialize body and HMAC-V1 Authorization
     C->>G: HTTPS POST + signed fields + Authorization
     G->>G: Header/body size limits; reject duplicate Authorization
-    G->>V: Request với Host/target/body tin cậy qua nội bộ
-    V->>V: Parse scheme/claims/tag; validate format và timestamp window
+    G->>V: Request with trusted internal Host/target/body
+    V->>V: Parse scheme/claims/tag; validate format and timestamp window
     V->>K: Lookup(env, clientId, keyId, audience)
     K-->>V: Key state + secret + principal
-    V->>V: Rebuild canonical request từ HTTP thực nhận
+    V->>V: Rebuild canonical request from received HTTP
     V->>V: HMAC-SHA256, constant-time style tag comparison
-    alt Key không hợp lệ hoặc signature sai
+    alt Invalid key or bad signature
         V-->>G: Reject authentication
         G-->>C: Error response
-    else Chữ ký hợp lệ
+    else Valid signature
         V->>N: Atomic insert-if-absent(principal, nonce)
-        alt Nonce cũ hoặc store không hoạt động
+        alt Reused nonce or store unavailable
             V-->>G: Reject replay / fail closed
             G-->>C: Error response
-        else Nonce mới
+        else Fresh nonce
             N-->>V: Inserted
-            V->>B: Principal đã xác thực + body/request context
+            V->>B: Authenticated principal + body/request context
             B->>B: Authorization + idempotency + transaction
             B-->>G: Business response
             G-->>C: HTTPS response
@@ -297,20 +297,20 @@ sequenceDiagram
     end
 ```
 
-### Những điều kiện kiểm tra quan trọng
+### Critical verification checks
 
-1. **HTTP parser/ingress:** đúng một `Authorization`; giới hạn chiều dài, số lượng header, body size; từ chối header bị gộp hoặc có ký tự CR/LF/control không hợp lệ. Với HTTP/1.1 và HTTP/2 phải kiểm soát Host/`:authority` nhất quán.
-2. **Format:** đúng `HMAC-V1`, đủ và đúng tên năm parameter, không duplicate, đúng quoting, chữ ký Base64URL 43 ký tự decode 32 byte, nonce Base64URL 22 ký tự decode 16 byte, re-encode canonical.
-3. **Time policy:** từ chối timestamp quá cũ/quá xa tương lai theo clock server. Đây là bộ lọc sớm; chỉ sau HMAC đúng mới kết luận timestamp thực sự được bên có khóa ký.
-4. **Key lookup:** tra đúng `(environment, clientId, keyId, audience)` và kiểm tra owner/state/time; không thử chéo tenant, không tự chọn thuật toán theo input không đáng tin.
-5. **Canonical request:** dựng từ method, target, host và raw body **thực nhận**, không từ một `canonical` string do client gửi. Sử dụng claims đã parse, chuẩn hóa tên scheme/field theo contract.
-6. **MAC:** tính HMAC-SHA256 bằng secret đúng, decode tag và so bytes bằng `MessageDigest.isEqual` (hoặc primitive thích hợp). Format hợp lệ chưa chứng minh MAC đúng.
-7. **Replay:** chỉ sau khi MAC hợp lệ mới ghi nonce bằng **insert-if-absent nguyên tử** vào kho dùng chung; nonce trùng bị từ chối.
-8. **Principal và authorization:** principal đến từ bản ghi khóa đã verify; backend kiểm tra quyền theo tenant/resource/action và xử lý idempotency riêng.
+1. **HTTP parser/ingress:** exactly one `Authorization`; enforce length, header count, and body size limits; reject coalesced headers or invalid CR/LF/control characters. Handle Host/`:authority` consistently across HTTP/1.1 and HTTP/2.
+2. **Format:** exact `HMAC-V1`, all five parameter names present and exact, no duplicates, strict quoting, 43-char Base64URL signature decoding to 32 bytes, 22-char Base64URL nonce decoding to 16 bytes, canonical re-encoding.
+3. **Time policy:** reject timestamps too old or too far in the future relative to the server clock. This acts as an early filter; only after HMAC passes is the timestamp confirmed to have been signed by the key holder.
+4. **Key lookup:** look up `(environment, clientId, keyId, audience)` and check owner/state/validity window; never search across tenants or let untrusted input pick the algorithm.
+5. **Canonical request:** build from the **actually received** method, target, host, and raw body—never from a client-sent `canonical` string. Use parsed claims and canonicalize scheme/field names per contract.
+6. **MAC:** compute HMAC-SHA256 with the right secret, decode the tag, and compare bytes with `MessageDigest.isEqual` (or an equivalent primitive). Valid syntax does not prove a valid MAC.
+7. **Replay:** only after HMAC succeeds, record the nonce via **atomic insert-if-absent** in a shared store; reject duplicate nonces.
+8. **Principal and authorization:** principal comes from the verified key record; backend enforces tenant/resource/action permissions and handles idempotency separately.
 
-### Error response và challenge
+### Error responses and challenges
 
-Khi request không có credential hoặc HMAC không hợp lệ, API có thể dùng **`401 Unauthorized`**; về ngữ nghĩa HTTP, phản hồi 401 phải kèm **`WWW-Authenticate`** với ít nhất một challenge áp dụng cho tài nguyên. Với scheme riêng, một ví dụ là:
+When a request lacks credentials or fails HMAC, an API may return **`401 Unauthorized`**; per HTTP semantics, a 401 response must include **`WWW-Authenticate`** with at least one challenge applicable to the resource. For a custom scheme, an example is:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -321,11 +321,11 @@ Content-Type: application/json
 {"error":"authentication_failed"}
 ```
 
-`403 Forbidden` dùng khi đã xác thực nhưng không có quyền theo chính sách; một số API có thể dùng mã khác cho format sai hoặc replay theo hợp đồng. Không đưa secret, key existence, canonical request chứa dữ liệu nhạy cảm hoặc phân tích HMAC từng byte vào lỗi công khai. Không bao giờ echo nguyên `Authorization` trong response.
+`403 Forbidden` applies when authenticated yet unauthorized per policy; some APIs use other codes for malformed formats or replays per contract. Never expose secrets, key existence, canonical requests containing sensitive data, or byte-level HMAC diagnostics in public errors. Never echo the raw `Authorization` header in responses.
 
-## 8. Java 17+: tạo và parse Authorization HMAC-V1
+## 8. Java 17+: creating and parsing HMAC-V1 Authorization
 
-Đoạn mã dưới đây tự chứa phần **serializer, parser, canonical request và HMAC-SHA256**. Nó **không** giả vờ là toàn bộ HTTP authentication middleware: HTTP adapter cần kiểm tra duplicate header, route/host đáng tin, key lookup, timestamp/nonce và authorization riêng.
+The code below is self-contained for the **serializer, parser, canonical request, and HMAC-SHA256**. It does **not** pretend to be a full HTTP authentication middleware: an HTTP adapter must still enforce duplicate header checks, trusted route/host, key lookup, timestamp/nonce checks, and separate authorization.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -355,8 +355,8 @@ public final class HmacAuthorizationV1 {
     private static final Pattern SIG =
             Pattern.compile("[A-Za-z0-9_-]{43}");
 
-    // Tên scheme/parameter được parse case-insensitively theo HTTP.
-    // Giá trị và dấu phân cách phải khớp profile minh họa.
+    // Scheme/parameter names are parsed case-insensitively per HTTP.
+    // Values and separators must match the illustrative profile.
     private static final Pattern AUTH = Pattern.compile(
             "(?i:HMAC-V1) (?i:client)=\"([A-Za-z0-9][A-Za-z0-9._-]{0,63})\", " +
             "(?i:keyid)=\"([A-Za-z0-9][A-Za-z0-9._-]{0,63})\", " +
@@ -405,7 +405,7 @@ public final class HmacAuthorizationV1 {
         decodeCanonical(c.nonce(), NONCE, 16);
     }
 
-    // Giá trị Authorization header đã qua bước check cardinality HTTP.
+    // Authorization header value after HTTP cardinality check.
     public static ParsedAuthorization parse(String headerValue) {
         if (headerValue == null || headerValue.length() > 512) {
             throw new IllegalArgumentException("Invalid Authorization");
@@ -443,7 +443,7 @@ public final class HmacAuthorizationV1 {
                 "host:" + HOST,
                 "content-type:" + CONTENT_TYPE,
                 "idempotency-key:" + r.idempotencyKey(),
-                "auth-scheme:hmac-v1",  // Scheme chuẩn hóa, được ký
+                "auth-scheme:hmac-v1",  // Canonicalized scheme, signed
                 "client:" + c.clientId(),
                 "keyid:" + c.keyId(),
                 "ts:" + c.timestamp(),
@@ -461,7 +461,7 @@ public final class HmacAuthorizationV1 {
         return hmac.doFinal(canonicalBytes);
     }
 
-    // Client: ký đúng request đã chốt, sau đó mới gắn Authorization.
+    // Client: sign the finalized request first, then attach Authorization.
     public static String createAuthorization(
             byte[] secret, RequestData request, Claims claims)
             throws GeneralSecurityException {
@@ -474,7 +474,7 @@ public final class HmacAuthorizationV1 {
                "\", sig=\"" + sig + "\"";
     }
 
-    // Verifier gọi SAU KHI đã tra đúng secret của (env, client, keyid).
+    // Verifier calls AFTER looking up the secret for (env, client, keyid).
     public static boolean verifyWithKey(
             byte[] storedSecret, RequestData request,
             ParsedAuthorization auth) throws GeneralSecurityException {
@@ -494,7 +494,7 @@ public final class HmacAuthorizationV1 {
 
     public static void main(String[] args)
             throws GeneralSecurityException {
-        // Demo local: production không tạo key mới tại verifier mỗi request.
+        // Local demo: production does not generate a new key per request at verifier.
         byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
         byte[] nonce = new byte[16];
@@ -518,7 +518,7 @@ public final class HmacAuthorizationV1 {
             throw new AssertionError("Valid Authorization rejected");
         }
 
-        // Chỉ đổi body, giữ nguyên Authorization chứa sig cũ.
+        // Alter only the body while keeping Authorization with old sig.
         RequestData tampered = new RequestData(
                 request.method(), request.rawTarget(),
                 request.effectiveHost(), request.contentType(),
@@ -529,7 +529,7 @@ public final class HmacAuthorizationV1 {
             throw new AssertionError("Tampered body was accepted");
         }
 
-        // Đổi keyid nhưng giữ sig cũ; claim này được HMAC bảo vệ.
+        // Alter keyid while keeping old sig; this claim is protected by HMAC.
         String changedKeyId = header.replace(
                 "keyid=\"k2\"", "keyid=\"k3\"");
         if (verifyWithKey(secret, request, parse(changedKeyId))) {
@@ -541,152 +541,152 @@ public final class HmacAuthorizationV1 {
 }
 ```
 
-### Cách sử dụng đúng trong ứng dụng HTTP thực tế
+### Proper usage in a real HTTP application
 
-**Client:** tạo `RequestData` từ method, target, Host, Content-Type, Idempotency-Key và **byte[] body đã finalize**; tạo `Claims` bằng client/key ID đã provision và timestamp/nonce mới; gọi `createAuthorization()` rồi đặt kết quả vào **một** `Authorization` header. Sau đó gửi **cùng bytes** đã ký qua HTTPS.
+**Client:** build `RequestData` from method, target, Host, Content-Type, Idempotency-Key, and **finalized `byte[]` body**; create `Claims` using provisioned client/key IDs and a fresh timestamp/nonce; call `createAuthorization()` and put the output in **one** `Authorization` header. Then send the **exact signed bytes** over HTTPS.
 
-**Server:** đọc toàn bộ header instances từ HTTP parser để bảo đảm `Authorization` chỉ xuất hiện một lần; gọi `parse(headerValue)`. Dùng `claims.clientId` và `claims.keyId` chỉ để **lookup key candidate** theo scope; kiểm tra key state, audience, time window, rồi dựng `RequestData` từ **request thực nhận**. Sau đó gọi `verifyWithKey()`. Chỉ khi tag khớp, verifier mới kiểm tra nonce atomically và gắn principal thuộc key record vào context.
+**Server:** read all header instances from the HTTP parser to confirm `Authorization` appears only once; call `parse(headerValue)`. Use `claims.clientId` and `claims.keyId` solely to **look up the key candidate** within scope; check key state, audience, and time window; then build `RequestData` from the **actually received request**. Next call `verifyWithKey()`. Only when the tag matches does the verifier atomically record the nonce and bind the key record's principal into the context.
 
-**Giới hạn mã:** class này chưa tự kiểm tra timestamp theo đồng hồ server, chưa ghi nonce vào store, chưa thực hiện lookup key hay nhận biết header trùng, chưa kiểm tra HTTP framing/host public, cũng chưa xử lý authorization. `validateClaims` chỉ kiểm tra **format** timestamp/nonce, không chứng minh nonce mới hoặc timestamp đang hợp lệ. Với ứng dụng production, cần HTTP filter và persistence policy riêng.
+**Code boundaries:** this class does not yet check the timestamp against the server clock, record nonces in a store, perform key lookups, detect duplicate headers, validate HTTP framing/public host, or enforce authorization. `validateClaims` only checks timestamp/nonce **syntax**, not that a nonce is fresh or a timestamp is currently valid. Production applications require dedicated HTTP filters and persistence policies.
 
-### Vì sao không parse bằng `String.split(",")`?
+### Why not parse using `String.split(",")`?
 
-Trong giao thức HTTP authentication tổng quát, giá trị tham số có thể được viết dưới dạng quoted-string và có quy tắc escaping. Một chuỗi chứa dấu phẩy bên trong quoted-string có thể khiến `split(",")` chia sai. Ví dụ lớp `HMAC-V1` **cố tình cấm** escape và các ký tự ngoài allowlist, dùng **một regex toàn chuỗi** để parse grammar đơn giản. Khi thiết kế scheme linh hoạt hơn, nên dùng parser authentication chuẩn hoặc một grammar parser thật, **không** tự vá nhiều nhánh `split`.
+In general HTTP authentication syntax, parameter values can be quoted-strings with escaping rules. A comma inside a quoted-string breaks `split(",")`. The `HMAC-V1` example **deliberately forbids** escapes and off-allowlist characters, using a **single full-string regex** to parse a strict grammar. When designing a more flexible scheme, use a proper standards-compliant authentication parser or grammar parser—**never** patch around with ad-hoc `split` branches.
 
-## 9. Những lỗi thường gặp khi tạo Authorization
+## 9. Common mistakes when creating Authorization headers
 
-| Tình huống | Hậu quả | Hướng xử lý |
+| Scenario | Consequence | Fix |
 |---|---|---|
-| Client ký **toàn bộ** header gồm cả `sig` | Signature tự tham chiếu, không có quy trình một-pass rõ | Ký riêng scheme/claims và request; không đưa `sig` vào canonical |
-| Gửi `key`/`secret` trong Authorization | Lộ credential dùng để tạo chữ ký vô hạn | Chỉ gửi key ID, không gửi raw secret |
-| Chỉ gửi `client` và `sig`, không có timestamp/nonce | Dễ phát lại request cũ | Ký timestamp và nonce, dùng shared replay store |
-| `sig` là raw binary chuyển thành Java String | Mất byte hoặc xuất ký tự không hợp lệ | Encode Base64URL/hex theo contract |
-| Client dùng Base64 có `+`, `/`, `=` | Format sai so với Base64URL unpadded | Dùng đúng alphabet, length, re-encode check |
-| Key ID không được ký | Khó ràng buộc phiên bản/audience, nguy cơ key confusion | Đưa `keyid` và `client` vào canonical request |
-| Chọn key theo client ID chưa xác thực và coi là principal | Giả mạo danh tính | Chỉ tạo principal sau khi MAC đúng |
-| Không ký `Idempotency-Key` nhưng backend dùng header này | Có thể sửa tiêu chí khử trùng lặp mà tag không đổi | Ký header nghiệp vụ quan trọng |
-| Chỉ ký body, không ký method/URI/Host | Signature có thể được dùng sai hành động/đích | Canonical request phải bao phủ các trường có ý nghĩa |
-| Ký rồi để HTTP client serialize lại body | Digest khác hoặc request bị đổi nghĩa | Serialize body một lần, ký đúng bytes gửi |
-| Fallback sang `Bearer` nếu `HMAC-V1` parse lỗi | Authentication downgrade | Scheme allowlist do endpoint/server quyết định |
-| Duplicate `Authorization` hoặc parameter trùng | Parser/gateway và backend chọn khác giá trị | Reject ngay từ ingress và parser |
-| Không redact Authorization trong log | Lộ tag, client metadata; hỗ trợ replay trong cửa sổ | Redact header, hạn chế log signed fields |
-| Tự follow redirect sang authority khác | Credential có thể bị chuyển tiếp sai nơi | Không forward Authorization sang origin lạ; re-sign có kiểm soát |
-| Proxy xóa Authorization | Request thất bại dù client ký đúng | Cấu hình đường truyền bảo toàn header, xác minh tại trust boundary |
-| Khi verifier nhận chữ ký đúng thì bỏ qua quyền | Request cross-tenant có thể gây hại | Authorization theo principal/action/resource |
+| Client signs the **entire** header including `sig` | Self-referential signature; no clean single-pass flow | Sign scheme/claims and request separately; exclude `sig` from canonical input |
+| Sending `key`/`secret` in Authorization | Exposes credential allowing unlimited forgery | Send only key ID, never raw secret |
+| Sending only `client` and `sig` without timestamp/nonce | Vulnerable to request replay | Sign timestamp and nonce; enforce shared replay store |
+| Converting raw binary `sig` directly into a Java String | Byte corruption or invalid characters | Encode as Base64URL/hex per contract |
+| Client uses Base64 with `+`, `/`, `=` | Format fails unpadded Base64URL rules | Enforce exact alphabet, length, and re-encode check |
+| Key ID left unsigned | Weak version/audience binding; key confusion risk | Include `keyid` and `client` in canonical request |
+| Trusting unverified client ID as principal | Identity spoofing | Create principal only after MAC succeeds |
+| Omitting `Idempotency-Key` when backend relies on it | Deduplication criteria can be altered without breaking tag | Sign business-critical headers |
+| Signing only body without method/URI/Host | Signature can be replayed against wrong action or target | Canonical request must cover all meaningful fields |
+| Signing then letting HTTP client re-serialize body | Digest mismatch or altered semantics | Serialize body once; sign the exact bytes transmitted |
+| Falling back to `Bearer` when `HMAC-V1` fails to parse | Authentication downgrade | Endpoint/server controls scheme allowlist |
+| Duplicate `Authorization` or duplicate parameters | Parser/gateway and backend pick different values | Reject right at ingress and parser |
+| Failing to redact Authorization in logs | Leaks tag and client metadata; aids replay within window | Redact header; restrict logging of signed fields |
+| Auto-following redirects to another authority | Credentials forwarded to unintended destination | Never forward Authorization to foreign origins; re-sign with controls |
+| Proxy strips Authorization | Requests fail even when client signs properly | Configure transport to preserve header; verify at trust boundary |
+| Skipping permission checks once signature verifies | Cross-tenant requests can cause harm | Enforce authorization by principal, action, and resource |
 
-## 10. Proxy/gateway và các trust boundary của Authorization
+## 10. Proxy/gateway and Authorization trust boundaries
 
-Trong hệ thống nhiều hop:
+In a multi-hop architecture:
 
 ```mermaid
 flowchart LR
-    C["Client ký HTTP request"] --> G["CDN / Gateway<br/>TLS termination"]
+    C["Client signs HTTP request"] --> G["CDN / Gateway<br/>TLS termination"]
     G --> V["HMAC verifier<br/>parse Authorization + HMAC"]
     V --> B["Backend<br/>authorization + idempotency"]
 ```
 
-Có những thay đổi cần tính đến:
+Transformations to account for:
 
-- **Host/authority:** client ký `api.example.test` nhưng gateway chuyển tới `orders.internal`. Verifier phải ký public authority **được ingress tin cậy xác lập**, hoặc verify trước rewrite. Không tự tin `X-Forwarded-Host` từ client.
-- **Path/query:** proxy có thể bỏ prefix, decode percent-encoding, thay thứ tự query. Phải có hợp đồng xác định **request-target ký ở đâu**; tuyệt đối không để backend thực thi resource khác với resource đã verify.
-- **Body:** gateway hoặc framework có thể nén/giải nén, parse JSON rồi serialize lại, thay charset hoặc body newline. Với hợp đồng ký raw body, các thao tác đó làm HMAC mismatch hoặc tạo parser differential.
-- **Authorization:** reverse proxy có thể strip header, filter auth khác có thể đọc `Bearer` trước, hoặc nhiều header `Authorization` có thể bị gộp. Phải kiểm soát cardinality và đường đi; backend không tự tin claims do client đặt.
-- **HTTP framing:** xác định điểm body digest là **representation bytes sau khi tách framing** (không gồm các byte chunk-size), đồng thời xử lý `Content-Length`/`Transfer-Encoding` nhất quán để không phát sinh request smuggling.
-- **Identity propagation:** verifier chuyển principal qua context nội bộ/mTLS hoặc header **chỉ gateway được phép tạo**; loại bỏ/ghi đè mọi `X-Authenticated-*` do client tự chèn.
+- **Host/authority:** client signs `api.example.test`, yet gateway forwards to `orders.internal`. Verifier must sign the public authority **established by trusted ingress**, or verify before rewrites. Never blindly trust `X-Forwarded-Host` from clients.
+- **Path/query:** proxies may strip prefixes, decode percent-encoding, or reorder queries. Define **where the signed request-target is captured**; never let the backend execute a different resource than what was verified.
+- **Body:** gateways or frameworks may compress/decompress, parse and re-serialize JSON, or alter charset or trailing newlines. Under raw-body contracts, those cause HMAC mismatches or parser differentials.
+- **Authorization:** reverse proxies may strip the header, another auth filter may inspect `Bearer` first, or multiple `Authorization` headers may be merged. Control cardinality and routing; backends must never trust client-supplied identity claims.
+- **HTTP framing:** define the body digest target as **representation bytes after removing framing** (excluding chunk-size bytes), while handling `Content-Length`/`Transfer-Encoding` consistently to prevent request smuggling.
+- **Identity propagation:** the verifier passes the principal via internal context/mTLS or a header **only the gateway can set**; strip/overwrite any client-injected `X-Authenticated-*` headers.
 
-**Điểm kiến trúc:** nếu verifier nằm ở gateway, hãy giới hạn truy cập trực tiếp backend. Nếu verifier nằm sau gateway, hãy bảo đảm signed fields (method, target, host, headers, body) và **Authorization** được chuyển tới nó **không bị biến đổi ngoài hợp đồng**.
+**Architectural point:** if the verifier lives at the gateway, block direct access to the backend. If the verifier sits behind the gateway, ensure signed fields (method, target, host, headers, body) and **Authorization** arrive **free of out-of-contract mutations**.
 
-### Logging và privacy
+### Logging and privacy
 
-Nên dùng cơ chế redact `Authorization` hoàn toàn trước khi log request. Kể cả signature chỉ là tag chứ không phải secret, nó có thể **được phát lại** trong cửa sổ timestamp nếu nonce chưa được tiêu thụ, hoặc bị sử dụng trong các cuộc tấn công phối hợp. Không ghi shared secret, raw body chứa dữ liệu cá nhân, thông tin tenant nhạy cảm hay canonical request đầy đủ vào log production nếu không cần thiết.
+Redact `Authorization` completely before logging requests. Even though a signature is a tag rather than a secret, it can **be replayed** within the timestamp window if the nonce has not yet been consumed, or abused in coordinated attacks. Never log shared secrets, raw bodies containing personal data, sensitive tenant info, or full canonical requests in production unless strictly necessary.
 
-## 11. Replay, rotation, idempotency và authorization
+## 11. Replay, rotation, idempotency, and authorization
 
-### 11.1. Chống replay là bước riêng sau xác minh HMAC
+### 11.1. Anti-replay is a separate step after HMAC verification
 
-Một request có Authorization hợp lệ vẫn có thể bị ghi lại và gửi lần nữa. Nếu verifier chỉ so HMAC, tag không thay đổi khi gửi lại nguyên request.
+A request with a valid Authorization header can still be captured and re-sent. If the verifier only checks HMAC, the tag stays unchanged when replaying the exact request.
 
-- Ký `ts` và `nonce` trong canonical request.
-- Kiểm tra timestamp theo **clock server**, ví dụ cửa sổ ±300 giây; đồng bộ đồng hồ giữa hệ thống.
-- Chỉ **sau khi tag HMAC hợp lệ**, ghi `(principal/clientId, nonce)` bằng **insert-if-absent nguyên tử** vào kho chia sẻ giữa mọi replica.
-- TTL phải bao phủ thời gian timestamp đó còn có thể được chấp nhận, kể cả request đến sớm trong cửa sổ.
-- Endpoint nhạy cảm nên **fail closed** nếu nonce store không khả dụng.
+- Sign `ts` and `nonce` in the canonical request.
+- Check timestamp against the **server clock**, e.g., a ±300-second window; synchronize system clocks.
+- Only **after the HMAC tag passes**, record `(principal/clientId, nonce)` via **atomic insert-if-absent** in a store shared across all replicas.
+- TTL must cover the full time that timestamp remains acceptable, including requests arriving early in the window.
+- Sensitive endpoints should **fail closed** if the nonce store is unavailable.
 
-Nếu client retry với **nonce mới**, nó tạo request và signature mới hợp lệ. Đây không phải replay theo định nghĩa nonce store; backend vẫn cần **Idempotency-Key** đã ký và transaction để tránh tạo hai đơn khi response đầu tiên bị mất.
+If a client retries with a **fresh nonce**, it produces a valid new request and signature. That is not a replay per the nonce store; the backend still needs a signed **Idempotency-Key** and database transaction to prevent creating duplicate orders when the first response is lost.
 
-### 11.2. Key ID và rotation
+### 11.2. Key ID and rotation
 
-Verifier dùng `client` + `keyid` trong header để tra `(environment, clientId, keyId, audience)`. Các giá trị này chưa được tin trước khi xác minh, nhưng phục vụ lookup. Trong giai đoạn rotation có thể:
+The verifier uses `client` + `keyid` from the header to look up `(environment, clientId, keyId, audience)`. These values are untrusted prior to verification, yet drive the lookup. During rotation you can:
 
-1. Provision khóa `k2` mới cho client với secret mới, giữ `k1` ở trạng thái tạm được verify.
-2. Client chuyển sang tạo Authorization với `keyid="k2"` và ký bằng secret mới.
-3. Verifier chấp nhận đúng các key đang cho phép theo policy; theo dõi tỷ lệ `k1` còn xuất hiện.
-4. Thu hồi `k1` và đồng bộ trạng thái cache/replica để ngăn chấp nhận tag tính bằng khóa cũ.
+1. Provision a new key `k2` with a new secret for the client while keeping `k1` temporarily verifiable.
+2. Have the client switch to generating Authorization with `keyid="k2"` and signing with the new secret.
+3. Have the verifier accept permitted keys per policy while monitoring remaining `k1` traffic.
+4. Revoke `k1` and synchronize cache/replica state to stop accepting tags computed with the old key.
 
-Không tái sử dụng một key ID cho secret khác và không thử mọi secret khi `keyid` không tìm được. Nếu secret bị lộ, attacker có thể tự ký request **mới** với ts/nonce mới; replay gate không giải quyết vấn đề key compromise, phải thu hồi và rotation.
+Never reuse a key ID for a different secret and never try every secret when `keyid` is missing. If a secret is compromised, an attacker can sign **new** requests with fresh `ts`/`nonce`; the replay gate cannot mitigate key compromise—you must revoke and rotate.
 
-### 11.3. Xác thực không bằng quyền truy cập
+### 11.3. Authentication does not equal access permission
 
-Một request có `Authorization: HMAC-V1 ...` và tag khớp với khóa `partner-17` có thể nhắm tới đơn hàng của `partner-42`. Backend phải kiểm tra **principal đã xác thực** có quyền với order/tenant mục tiêu hay không. Không lấy `client` tự khai trong Authorization làm role, không lấy `Host` làm bằng chứng caller là admin, không chấp nhận signed request như một chứng nhận toàn quyền.
+A request bearing `Authorization: HMAC-V1 ...` whose tag matches `partner-17`'s key may still target `partner-42`'s order. The backend must verify that the **authenticated principal** has permission on the target order/tenant. Never treat self-declared `client` in Authorization as a role, never treat `Host` as proof of admin privileges, and never treat a signed request as blanket authorization.
 
-## 12. Ma trận kiểm thử Authorization header đã ký
+## 12. Test matrix for signed Authorization headers
 
-| Kiểm thử | Input hoặc thao tác | Kết quả cần có |
+| Test | Input or action | Expected result |
 |---|---|---|
-| Happy path | Header đúng format, key đúng, body/headers không đổi, nonce mới | MAC đúng, principal được xác thực |
-| Thiếu Authorization | Không có header | Reject authentication |
-| Duplicate Authorization | Hai header cùng tên, kể cả khác case | Reject trước parser |
-| Scheme khác | `Bearer ...` hoặc `Basic ...` trên endpoint chỉ hỗ trợ HMAC-V1 | Reject, không fallback |
-| Scheme khác case | `hmac-v1` thay `HMAC-V1` | Có thể pass theo case-insensitive scheme; canonical scheme vẫn `hmac-v1` |
-| Parameter khác case | `CLIENT` thay `client` | Có thể pass theo parser đã định nghĩa; giá trị không đổi |
-| Sai thứ tự param | Đưa `sig` lên trước `nonce` | Reject theo strict profile |
-| Param trùng hoặc thiếu | Hai `keyid` hoặc không có `ts` | Reject format |
-| Thêm tham số không định nghĩa | `alg="none"` | Reject; không đàm phán thuật toán không an toàn |
-| Dấu nháy/escape sai | Thiếu quote, dấu phẩy, backslash, ký tự control | Reject format |
-| Nonce quá ngắn | Base64URL không decode ra 16 byte | Reject |
-| Noncanonical nonce | Decode rồi encode lại khác chuỗi gốc | Reject |
-| Signature có padding | `sig` có dấu `=` cuối | Reject theo Base64URL unpadded |
-| Tag sai chiều dài | Khác 43 ký tự hoặc decode không ra 32 byte | Reject |
-| Noncanonical tag | Pad bits tạo nhiều biểu diễn cùng MAC bytes | Reject |
-| Sửa `client` sau ký | `partner-17` → `partner-42` | MAC không khớp hoặc scope lookup fail |
-| Sửa `keyid` sau ký | `k2` → `k1` | MAC không khớp hoặc key state reject |
-| Sửa timestamp/nonce | Giữ tag cũ nhưng đổi claims | HMAC fail |
-| Đổi method/URI/Host | Ký `POST /v1/orders` rồi gửi target khác | HMAC fail hoặc reject contract |
-| Sửa raw JSON body | Đổi `amount` hoặc whitespace sau ký | HMAC fail do body digest |
-| Sửa Idempotency-Key | Đổi key nhưng giữ Authorization cũ | HMAC fail |
-| Header bị proxy strip | Gateway xóa Authorization | Reject; cần sửa cấu hình hạ tầng |
-| Header qua redirect | Tự gửi credential sang host không thuộc allowlist | Không được gửi; client re-sign có kiểm soát |
-| Replay qua hai replica | Hai request cùng nonce và signature | Tối đa một request qua nonce gate |
-| Key bị thu hồi | HMAC đúng với `k1` đã revoke | Reject theo key lifecycle |
-| HMAC đúng nhưng vượt tenant | Principal A nhắm tài nguyên B | Authn pass, authz deny |
-| Retry với nonce mới | Cùng Idempotency-Key, chữ ký mới | Idempotency nghiệp vụ không tạo đơn trùng |
+| Happy path | Valid header format, right key, unchanged body/headers, fresh nonce | MAC passes, principal authenticated |
+| Missing Authorization | No header present | Reject authentication |
+| Duplicate Authorization | Two headers with same name, even different casing | Reject before parser |
+| Wrong scheme | `Bearer ...` or `Basic ...` on an HMAC-V1-only endpoint | Reject; no fallback |
+| Scheme case variation | `hmac-v1` instead of `HMAC-V1` | May pass under case-insensitive scheme; canonical scheme remains `hmac-v1` |
+| Parameter case variation | `CLIENT` instead of `client` | May pass per parser rules; value unchanged |
+| Wrong parameter order | Put `sig` before `nonce` | Reject per strict profile |
+| Duplicate or missing param | Two `keyid` params or missing `ts` | Reject format |
+| Undefined extra parameter | `alg="none"` | Reject; never negotiate insecure algorithms |
+| Bad quoting/escaping | Missing quotes, commas, backslashes, control chars | Reject format |
+| Nonce too short | Base64URL does not decode to 16 bytes | Reject |
+| Noncanonical nonce | Decode then re-encode differs from original string | Reject |
+| Padded signature | `sig` ends with `=` | Reject per unpadded Base64URL |
+| Wrong tag length | Not 43 chars or does not decode to 32 bytes | Reject |
+| Noncanonical tag | Pad bits allow multiple encodings for same MAC bytes | Reject |
+| Alter `client` after signing | `partner-17` → `partner-42` | MAC mismatch or scope lookup fails |
+| Alter `keyid` after signing | `k2` → `k1` | MAC mismatch or key state rejects |
+| Alter timestamp/nonce | Keep old tag while mutating claims | HMAC fails |
+| Alter method/URI/Host | Sign `POST /v1/orders` then send another target | HMAC fails or contract rejects |
+| Alter raw JSON body | Change `amount` or whitespace after signing | HMAC fails due to body digest |
+| Alter Idempotency-Key | Change key while keeping old Authorization | HMAC fails |
+| Proxy strips header | Gateway deletes Authorization | Reject; fix infrastructure config |
+| Header leaked on redirect | Automatically sends credentials to non-allowlisted host | Must not send; client re-signs with controls |
+| Replay across two replicas | Two requests with same nonce and signature | At most one passes nonce gate |
+| Revoked key | Valid HMAC under revoked `k1` | Reject per key lifecycle |
+| Valid HMAC across tenants | Principal A targets resource B | Authn passes, authz denies |
+| Retry with fresh nonce | Same Idempotency-Key, new signature | Business idempotency avoids duplicate orders |
 
-Bộ test phải có **unit tests** cho serializer/parser/HMAC và **integration tests** qua HTTP client, proxy/gateway, verifier, shared nonce store, backend. Unit test `HmacAuthorizationV1` không chứng minh header trùng đã bị chặn hoặc body/Host không đổi khi đi qua proxy.
+The test suite must cover **unit tests** for serializer/parser/HMAC and **integration tests** across HTTP client, proxy/gateway, verifier, shared nonce store, and backend. Unit-testing `HmacAuthorizationV1` does not prove duplicate headers are blocked or that body/Host survive proxies unchanged.
 
-### Gợi ý test format riêng biệt với HMAC
+### Tip for testing format separately from HMAC
 
-Để kiểm tra format validator, tạo chuỗi signature có 43 chữ `A` (decode ra 32 byte `0x00`). Chuỗi 42 chữ `A` và chữ `B` cuối có thể được một số Base64URL decoder giải thành **cùng bytes** nếu không kiểm tra pad bits. `decodeCanonical` ở ví dụ sẽ **từ chối** biến thể này khi re-encode không khớp. Đây chỉ là **format test**, không phải test HMAC hợp lệ cho một request.
+To test the format validator, construct a signature string of 43 `A` characters (decoding to 32 `0x00` bytes). A string of 42 `A`s ending with `B` can decode to the **exact same bytes** under some Base64URL decoders that ignore pad bits. `decodeCanonical` in the example **rejects** that variant when re-encoding fails to match. This is a **format test** only, not a valid HMAC test for a request.
 
-## 13. Bài tập thực hành
+## 13. Practice exercise
 
-Hệ thống `orders-api` nhận `POST /v1/orders` từ nhiều đối tác, sử dụng HMAC-SHA256, HTTPS và một API gateway. Mỗi đối tác có `clientId`, `keyId`, shared secret riêng; verifier có ba replica dùng chung nonce store.
+The `orders-api` system receives `POST /v1/orders` from multiple partners over HTTPS behind an API gateway using HMAC-SHA256. Each partner has its own `clientId`, `keyId`, and shared secret; the verifier runs three replicas sharing a nonce store.
 
-Hãy thiết kế và thực hiện:
+Design and implement:
 
-1. **Wire contract:** mô tả `Authorization: HMAC-V1 ...` với chính xác năm tham số, quy tắc quote/comma/space, case của scheme và tham số, ID, timestamp, nonce và chữ ký Base64URL.
-2. **Canonical request:** ràng buộc method, raw request-target, public Host, Content-Type, Idempotency-Key, scheme `hmac-v1`, client/key ID, timestamp, nonce và SHA-256 raw body. Nêu rõ UTF-8/LF và vì sao không đưa `sig` vào message ký.
-3. **Java client:** serialize JSON một lần, sinh timestamp và nonce CSPRNG, tính HMAC-SHA256 bằng `javax.crypto.Mac`, Base64URL-encode tag và tạo Authorization **sau khi finalize request**.
-4. **Java verifier:** kiểm tra chính xác một Authorization header, parse strict profile, tra key đúng scope `(env, clientId, keyId, audience)`, kiểm tra key status, dựng canonical bytes từ request thực nhận và so MAC bằng `MessageDigest.isEqual`.
-5. **Replay protection:** kiểm tra timestamp trong cửa sổ; chỉ sau HMAC hợp lệ mới insert nonce nguyên tử vào kho dùng chung; thử phát lại cùng nonce qua ba replica.
-6. **Idempotency:** mô tả vì sao retry với nonce mới vẫn có thể tạo tác vụ trùng; dùng Idempotency-Key đã ký và ràng buộc nó với principal + nội dung thao tác.
-7. **Proxy/gateway:** chạy test Host rewrite, duplicate Authorization, Bearer fallback, body reserialization, query normalize và redirect sang host khác.
-8. **Rotation:** chuyển `k1 → k2` với overlapping verify có hạn; thu hồi `k1` và kiểm thử cache stale.
-9. **Authorization:** cho partner A gửi request HMAC đúng đến đơn của partner B; yêu cầu backend từ chối theo quyền tài nguyên.
+1. **Wire contract:** specify `Authorization: HMAC-V1 ...` with exactly five parameters, quoting/comma/space rules, scheme and parameter casing, IDs, timestamp, nonce, and Base64URL signature.
+2. **Canonical request:** bind method, raw request-target, public Host, Content-Type, Idempotency-Key, scheme `hmac-v1`, client/key ID, timestamp, nonce, and SHA-256 of raw body. Specify UTF-8/LF and explain why `sig` is omitted from the signed message.
+3. **Java client:** serialize JSON once, generate timestamp and CSPRNG nonce, compute HMAC-SHA256 with `javax.crypto.Mac`, Base64URL-encode the tag, and assemble Authorization **after finalizing the request**.
+4. **Java verifier:** enforce exactly one Authorization header, parse the strict profile, look up the key scoped to `(env, clientId, keyId, audience)`, check key status, build canonical bytes from the actually received request, and compare MACs with `MessageDigest.isEqual`.
+5. **Replay protection:** validate timestamp within window; only after valid HMAC, atomically insert the nonce into the shared store; test replaying the same nonce across three replicas.
+6. **Idempotency:** explain why retrying with a fresh nonce can still duplicate operations; use a signed Idempotency-Key bound to principal + operation payload.
+7. **Proxy/gateway:** test Host rewrites, duplicate Authorization, Bearer fallback, body re-serialization, query normalization, and redirects to foreign hosts.
+8. **Rotation:** transition `k1 → k2` with bounded overlapping verification; revoke `k1` and test stale caches.
+9. **Authorization:** have partner A send a validly signed request targeting partner B's order; require the backend to deny based on resource permissions.
 
-**Tiêu chí hoàn thành:** Người học trình bày được chuỗi **canonical request bytes → HMAC tag → Authorization string** và quy trình xác minh tương ứng, chứng minh header không chứa secret, metadata được ký (trừ tham số `sig`), không có đường fallback bypass, replay bị chặn và principal không tự động có quyền với mọi tài nguyên.
+**Completion criteria:** learners demonstrate the full flow **canonical request bytes → HMAC tag → Authorization string** and its matching verification pipeline, proving the header carries no secret, metadata (except `sig`) is signed, no fallback bypass exists, replays are blocked, and principals do not gain blanket access to all resources.
 
 ---
 
-## Ghi nhớ
+## Key takeaways
 
-Trong `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, tạo **Authorization header** là bước **đóng gói phiên bản scheme, danh tính/phiên bản khóa, timestamp, nonce và HMAC tag** sau khi client đã chốt HTTP request và tính chữ ký. Header mang **thông tin để server xác minh**, không mang **shared secret**, và bản thân nó không chứng minh client đã được xác thực cho tới khi verifier kiểm tra HMAC đúng scope. Hãy ký các claim (trừ `sig`) cùng method, URI, header/body theo hợp đồng; kiểm tra định dạng nghiêm ngặt, bảo toàn dữ liệu qua proxy, kết hợp **nonce chống replay, key rotation, idempotency và authorization**.
+In `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, creating the **Authorization header** is the step of **packaging scheme version, identity/key version, timestamp, nonce, and HMAC tag** after the client has finalized the HTTP request and computed its signature. The header carries **verification inputs for the server**, never the **shared secret**, and by itself does not prove authentication until the verifier checks the HMAC within scope. Sign the claims (excluding `sig`) alongside method, URI, headers, and body per contract; enforce strict format parsing, preserve data across proxies, and combine **anti-replay nonces, key rotation, idempotency, and authorization**.

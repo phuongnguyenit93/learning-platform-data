@@ -1,230 +1,230 @@
-# Từ chính sách đến bằng chứng thực thi
+# From Policy to Implementation Evidence
 
-## 1. Khoảng cách giữa điều tổ chức nói và điều hệ thống làm
+## 1. The Gap Between What the Organization Says and What Systems Do
 
-Một chính sách có thể cam kết rằng tổ chức chỉ thu thập dữ liệu cần thiết, chỉ chia sẻ với bên được phép và xóa khi hết thời hạn. Những câu này xác định định hướng, nhưng chưa trả lời được các câu hỏi vận hành: trường nào là cần thiết, ai phê duyệt người nhận, thời hạn được tính từ sự kiện nào, dữ liệu ở đâu và bằng chứng nào cho thấy tác vụ xóa đã có hiệu lực.
+A policy may commit that the organization collects only necessary data, shares only with authorized parties, and deletes data upon expiration. Those statements set direction, but fail to answer operational questions: which fields are necessary, who approves recipients, which event starts the retention clock, where the data resides, and what evidence shows deletion took effect.
 
-Chương trình bảo vệ quyền riêng tư có hiệu lực khi các cam kết được chuyển thành hành vi có thể quan sát và kiểm tra trong toàn bộ vòng đời dữ liệu cá nhân. Điều đó đòi hỏi sự kết nối giữa chính sách, quyết định sản phẩm, cấu hình hệ thống, công việc của con người và cách lưu bằng chứng.
+A privacy protection program is effective when commitments translate into observable, testable behavior across the personal data lifecycle. That requires connecting policies, product decisions, system configurations, human tasks, and how evidence is stored.
 
-Ví dụ, cam kết “tôn trọng yêu cầu xóa dữ liệu” cần được cụ thể hóa thành nhiều phần:
+For example, the commitment "honor data deletion requests" must be broken down into multiple parts:
 
-- Có kênh tiếp nhận và cách xác minh người yêu cầu phù hợp với rủi ro.
-- Xác định đúng các dữ liệu và hệ thống thuộc phạm vi yêu cầu.
-- Xác định phần dữ liệu được xóa, phần cần hạn chế xử lý hoặc tiếp tục lưu theo căn cứ áp dụng.
-- Thực thi quyết định trên hệ thống nội bộ và các bên nhận có liên quan.
-- Kiểm tra kết quả, xử lý lỗi và trả lời chính xác cho người yêu cầu.
-- Lưu dấu vết cần thiết để giải thích quyết định mà không giữ lại toàn bộ dữ liệu đã yêu cầu xóa.
+- Intake channels and requester verification proportionate to risk.
+- Accurate identification of data and systems within request scope.
+- Determining which data is deleted, restricted, or retained under applicable bases.
+- Executing the decision on internal systems and relevant recipients.
+- Verifying outcomes, handling errors, and responding accurately to the requester.
+- Retaining necessary traces to explain the decision without keeping the entire dataset requested for deletion.
 
-Bài học này hướng dẫn xây dựng chuỗi liên kết đó. Đích đến là khả năng trả lời câu hỏi: **với một cam kết quyền riêng tư cụ thể, tổ chức đã làm gì, ở đâu, khi nào, ai chịu trách nhiệm và dựa vào đâu để biết việc đó có hiệu lực?**
+This lesson guides building that linkage chain. The destination is the ability to answer: **for a specific privacy commitment, what did the organization do, where, when, who is accountable, and on what basis do we know it is effective?**
 
-## 2. Xây dựng chuỗi truy vết từ cam kết đến kiểm tra
+## 2. Building Traceability from Commitment to Verification
 
-Có thể hình dung chuỗi thực thi như sau:
+The execution chain can be visualized as follows:
 
 ```text
-Cam kết hoặc yêu cầu áp dụng
+Commitment or applicable requirement
           ↓
-Yêu cầu vận hành có phạm vi rõ ràng
+Operational requirement with clear scope
           ↓
-Kiểm soát và người chịu trách nhiệm
+Controls and accountable owners
           ↓
-Hoạt động thực tế trên luồng dữ liệu
+Actual activity on data flows
           ↓
-Bằng chứng về hoạt động và kết quả
+Evidence of activity and outcome
           ↓
-Kiểm tra hiệu lực, phát hiện khoảng trống
+Effectiveness checks, gap detection
           ↓
-Cải tiến chính sách, thiết kế hoặc vận hành
+Policy, design, or operational improvement
 ```
 
-Mỗi mắt xích giải quyết một câu hỏi khác nhau:
+Each link answers a different question:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 |---|---|---|
-| Cam kết | Tổ chức muốn bảo đảm điều gì? | Dữ liệu được giới hạn theo mục đích cung cấp khóa học |
-| Yêu cầu vận hành | Trong trường hợp nào phải làm gì? | Biểu mẫu đăng ký chỉ dùng các trường đã được phê duyệt cho mục đích đăng ký |
-| Kiểm soát | Cơ chế nào ngăn hoặc phát hiện sai lệch? | Danh mục trường dữ liệu, rà soát thay đổi và kiểm tra dữ liệu thực tế |
-| Trách nhiệm | Ai thiết kế, ai thực hiện, ai xử lý sai lệch? | Chủ sản phẩm, nhóm phát triển và đầu mối quyền riêng tư theo phân công |
-| Bằng chứng | Dấu vết nào cho thấy việc thực hiện? | Phiếu phê duyệt trường, phiên bản biểu mẫu, kết quả kiểm tra luồng gửi dữ liệu |
-| Kiểm tra hiệu lực | Bằng chứng có chứng minh đúng điều cần chứng minh không? | Đối chiếu trường đã phê duyệt với dữ liệu thực sự tới máy chủ và bên thứ ba |
+| Commitment | What does the organization want to ensure? | Data is limited to the purpose of delivering courses |
+| Operational requirement | Under what conditions must what be done? | Registration forms use only fields approved for registration |
+| Control | What mechanism prevents or detects deviation? | Approved field list, change review, and actual data checks |
+| Accountability | Who designs, who executes, who handles deviations? | Product owner, engineering team, and privacy lead per assignment |
+| Evidence | What trace shows execution occurred? | Field approval record, form version, outbound flow test results |
+| Effectiveness check | Does the evidence prove what needs to be proven? | Cross-check approved fields against data actually reaching servers and third parties |
 
-Chuỗi này cần truy vết theo cả hai hướng. Từ chính sách phải tìm được kiểm soát và bằng chứng. Từ một log hoặc phiếu công việc cũng phải biết nó phục vụ yêu cầu nào. Một thư mục chứa nhiều tệp nhưng không liên kết với yêu cầu cụ thể sẽ khó giúp người kiểm tra kết luận điều gì.
+This chain must be traceable in both directions. From a policy, you should find controls and evidence. From a log or work ticket, you should also know which requirement it serves. A folder full of files not linked to specific requirements rarely helps an auditor conclude anything.
 
-## 3. Chuyển cam kết khái quát thành yêu cầu có thể thực hiện
+## 3. Turning High-Level Commitments into Actionable Requirements
 
-### 3.1. Viết yêu cầu theo tình huống, hành động và kết quả
+### 3.1. Write Requirements by Trigger, Action, and Outcome
 
-Một yêu cầu vận hành tốt thường xác định được:
+A good operational requirement typically defines:
 
-1. **Phạm vi:** dịch vụ, quy trình, nhóm dữ liệu và đối tượng liên quan.
-2. **Điều kiện kích hoạt:** khi tạo chức năng mới, chia sẻ dữ liệu, nhận yêu cầu quyền hoặc đến hạn lưu giữ.
-3. **Hành động bắt buộc:** đánh giá, phê duyệt, giới hạn, thông báo, thực thi hoặc kiểm tra.
-4. **Chủ sở hữu:** người hoặc vai trò có trách nhiệm và quyền xử lý vấn đề.
-5. **Kết quả chấp nhận:** trạng thái hoặc hành vi có thể quan sát.
-6. **Bằng chứng cần thiết:** dấu vết đủ để kiểm tra kết quả.
-7. **Xử lý ngoại lệ và lỗi:** trường hợp không đáp ứng thì ai quyết định, xử lý thế nào và xem xét lại khi nào.
+1. **Scope:** services, processes, data categories, and affected subjects.
+2. **Trigger condition:** when building a new feature, sharing data, receiving a rights request, or reaching retention expiration.
+3. **Mandatory action:** assess, approve, restrict, notify, execute, or verify.
+4. **Owner:** person or role with responsibility and authority to resolve issues.
+5. **Acceptance outcome:** observable state or behavior.
+6. **Required evidence:** sufficient trace to verify the outcome.
+7. **Exception and error handling:** when unmet, who decides, how it is handled, and when it is reviewed.
 
-So sánh hai cách diễn đạt:
+Compare two phrasings:
 
-> “Dữ liệu cá nhân phải được xóa đúng hạn.”
+> "Personal data must be deleted on time."
 
-với:
+versus:
 
-> “Với hồ sơ đăng ký thuộc nhóm đã xác định, khi mốc bắt đầu tính thời hạn lưu giữ được ghi nhận và thời hạn đã phê duyệt kết thúc, dịch vụ lưu giữ phải xác định các bản sao trong phạm vi, thực hiện hành động đã quy định và đưa lỗi vào hàng đợi xử lý. Chủ sở hữu quy trình xem xét kết quả, đối chiếu các bản sao liên quan và lưu bằng chứng kiểm tra.”
+> "For registration records in the defined category, when the retention start milestone is recorded and the approved period expires, the retention service must identify in-scope copies, execute the prescribed action, and route failures to a handling queue. The process owner reviews results, reconciles relevant copies, and stores verification evidence."
 
-Cách thứ hai chưa thay thế thiết kế chi tiết, nhưng đã tạo được điểm bắt đầu cho công việc có thể giao, triển khai và nghiệm thu. Thời hạn cụ thể, sự kiện bắt đầu tính hạn và các trường hợp giữ lại phải được xác định theo bối cảnh áp dụng, không suy ra từ một câu chung trong chính sách.
+The second phrasing does not replace detailed design, yet establishes a clear starting point for assignable, implementable, and testable work. Specific periods, start triggers, and retention exceptions must be determined by applicable context, not inferred from a generic policy sentence.
 
-### 3.2. Phân rã theo vòng đời dữ liệu
+### 3.2. Decomposing Across the Data Lifecycle
 
-Một chính sách thường được tổ chức theo nguyên tắc; hệ thống lại vận hành theo luồng dữ liệu. Cần nối hai cách nhìn này:
+A policy is usually organized by principle; systems operate along data flows. Connect these two views:
 
-| Chủ đề quyền riêng tư | Yêu cầu thực thi gợi ý | Bằng chứng có thể sử dụng |
+| Privacy topic | Suggested operational requirement | Usable evidence |
 |---|---|---|
-| Xác định mục đích | Mỗi hoạt động xử lý có mục đích được xác định và được xem xét khi thay đổi | Hồ sơ hoạt động xử lý, quyết định thay đổi mục đích, phiên bản phê duyệt |
-| Giảm thu thập | Mỗi trường có lý do cần thiết và lựa chọn bắt buộc hoặc tùy chọn phù hợp | Danh mục trường, kết quả rà soát, kiểm tra biểu mẫu và luồng gửi thực tế |
-| Minh bạch | Thông báo phù hợp được cung cấp tại thời điểm và ngữ cảnh cần thiết | Phiên bản nội dung, bản phát hành, kiểm tra giao diện theo hành trình người dùng |
-| Lựa chọn xử lý | Lựa chọn của người dùng được truyền và thực thi trong các hệ thống liên quan | Sự kiện lựa chọn có phiên bản, kết quả kiểm tra sau thay đổi lựa chọn |
-| Quyền của chủ thể dữ liệu | Yêu cầu được tiếp nhận, xác minh, quyết định, thực thi và trả lời nhất quán | Hồ sơ vụ việc tối thiểu, trạng thái thực thi theo hệ thống, kết quả kiểm tra |
-| Chia sẻ | Người nhận, mục đích, dữ liệu và điều kiện chia sẻ được xác định trước khi truyền | Hồ sơ phê duyệt, cấu hình quyền, dấu vết truyền và rà soát bên nhận |
-| Lưu giữ và xóa | Thời hạn và hành động sau thời hạn được thực thi theo nhóm dữ liệu | Lịch lưu giữ, kết quả tác vụ, đối chiếu dữ liệu còn lại và ngoại lệ |
-| Privacy by Design | Rủi ro và yêu cầu quyền riêng tư được giải quyết trước và trong thay đổi sản phẩm | Hồ sơ thiết kế, tiêu chí nghiệm thu, kết quả kiểm thử, quyết định rủi ro còn lại |
-| Đánh giá tác động | Thay đổi có rủi ro được sàng lọc và đánh giá theo quy trình áp dụng | Kết quả sàng lọc, đánh giá tác động, hành động giảm thiểu và lần xem xét lại |
+| Purpose specification | Every processing activity has a defined purpose reviewed on change | Processing records, purpose-change decisions, approval versions |
+| Collection minimization | Every field has a necessity justification and appropriate mandatory/optional setting | Field catalog, review results, form and actual transmission checks |
+| Transparency | Appropriate notices are provided at the right time and context | Content versions, releases, UI journey checks |
+| Processing choices | User choices are propagated and enforced in relevant systems | Versioned choice events, post-change test results |
+| Data subject rights | Requests are received, verified, decided, executed, and answered consistently | Minimal case records, per-system execution status, test results |
+| Sharing | Recipients, purposes, data, and sharing conditions are defined before transmission | Approval records, permission configs, transfer traces, recipient reviews |
+| Retention and deletion | Retention periods and post-expiration actions are enforced by data category | Retention schedules, job outcomes, remaining-data reconciliation, and exceptions |
+| Privacy by Design | Privacy risks and requirements are addressed before and during product changes | Design docs, acceptance criteria, test results, residual risk decisions |
+| Impact assessment | Risky changes are screened and assessed per applicable process | Screening results, impact assessments, mitigations, and re-reviews |
 
-Bảng này là khung liên kết. Nó không có nghĩa mọi quy trình phải tạo tất cả các loại tệp. Chỉ chọn bằng chứng phù hợp để chứng minh yêu cầu trong đúng phạm vi.
+This table is a linking framework. It does not mean every process must produce every file type. Select only the evidence appropriate to prove requirements within the exact scope.
 
-## 4. Thiết kế kiểm soát trước khi thiết kế bộ hồ sơ
+## 4. Design Controls Before Designing Evidence Folders
 
-### 4.1. Kết hợp kiểm soát phòng ngừa, phát hiện và khắc phục
+### 4.1. Combine Preventive, Detective, and Corrective Controls
 
-Một bộ hồ sơ tốt không bù được cho một kiểm soát không tồn tại. Cần thiết kế cách hệ thống và con người hành động trước, rồi xác định dấu vết cần giữ.
+A well-organized evidence folder cannot make up for a missing control. Design how systems and people act first, then determine what traces to keep.
 
-Ví dụ với chia sẻ báo cáo học tập:
+Example for sharing learning reports:
 
-- **Phòng ngừa:** chỉ tạo báo cáo chứa dữ liệu thuộc phạm vi người nhận; kiểm tra quyền tại thời điểm truy cập; giới hạn thời hạn chia sẻ.
-- **Phát hiện:** rà soát quyền quá rộng, theo dõi lỗi xác định người nhận và kiểm tra mẫu các lượt chia sẻ.
-- **Khắc phục:** thu hồi quyền, dừng luồng chia sẻ sai, đánh giá tác động và sửa cơ chế gây lỗi.
+- **Preventive:** generate reports containing only data within the recipient's scope; check permissions at access time; limit sharing duration.
+- **Detective:** review overly broad permissions, monitor recipient-resolution errors, and spot-check sharing events.
+- **Corrective:** revoke permissions, stop erroneous sharing flows, assess impact, and fix the root cause.
 
-Bằng chứng tương ứng có thể gồm cấu hình đã triển khai, kết quả kiểm tra quyền, dấu vết chia sẻ tối thiểu và hồ sơ xử lý sai lệch. Một phiếu phê duyệt trước khi triển khai chỉ chứng minh quyết định đã được đưa ra; nó chưa chứng minh cấu hình đúng đã được đưa vào môi trường thực tế hoặc luôn vận hành hiệu quả.
+Corresponding evidence may include deployed configurations, permission test results, minimal sharing traces, and deviation handling records. A pre-deployment approval ticket only proves a decision was made; it does not prove the right configuration reached production or always operates effectively.
 
-### 4.2. Gắn kiểm soát vào công việc sẵn có
+### 4.2. Embed Controls into Existing Workflows
 
-Nếu mọi kiểm soát quyền riêng tư đều nằm ngoài quy trình sản phẩm, các nhóm sẽ dễ bỏ sót hoặc chỉ tạo hồ sơ khi bị kiểm tra. Nên gắn kiểm soát vào những điểm quyết định đã có:
+If every privacy control sits outside product workflows, teams easily miss them or generate paperwork only when audited. Embed controls at existing decision points:
 
-- Khi thêm trường dữ liệu: yêu cầu mô tả mục đích, sự cần thiết và thời hạn lưu giữ.
-- Khi thay đổi luồng gửi dữ liệu: xem xét bên nhận, phạm vi dữ liệu và tác động đối với người dùng.
-- Khi phát hành: kiểm tra thông báo, lựa chọn, quyền truy cập và hành vi của các luồng liên quan.
-- Khi thêm nhà cung cấp: xác định dữ liệu chia sẻ, điều kiện sử dụng và cách kết thúc xử lý.
-- Khi ngừng dịch vụ: kiểm kê dữ liệu, xử lý thời hạn lưu giữ và xác minh kết quả xóa hoặc chuyển giao.
+- When adding a data field: require purpose, necessity, and retention period.
+- When changing an outbound flow: review recipients, data scope, and user impact.
+- At release: check notices, choices, access control, and related flow behavior.
+- When adding a vendor: define shared data, usage conditions, and end-of-processing steps.
+- When retiring a service: inventory data, handle retention periods, and verify deletion or transfer outcomes.
 
-Mức độ tham gia của đầu mối quyền riêng tư nên phù hợp với rủi ro. Các thay đổi nhỏ có thể đi theo tiêu chí và kiểm tra đã thống nhất; các thay đổi nhạy cảm hoặc khác mục đích cần mức đánh giá sâu hơn. Không biến mọi việc thành một bước ký duyệt hình thức của cùng một người.
+Privacy lead involvement should match risk. Minor changes can follow agreed criteria and checks; sensitive or purpose-changing updates need deeper review. Do not turn everything into a rubber-stamp sign-off by the same person.
 
-### 4.3. Xác định quyền quyết định và đường xử lý vướng mắc
+### 4.3. Define Decision Authority and Escalation Paths
 
-Vai trò “chịu trách nhiệm” phải đi kèm khả năng thực hiện. Người vận hành tác vụ xóa cần có quyền xem lỗi hoặc đường yêu cầu nhóm hệ thống xử lý. Người phê duyệt ngoại lệ cần hiểu mục đích, phạm vi và hậu quả của quyết định.
+"Accountable" roles must have the capability to act. Operators of deletion jobs need visibility into failures or a path to ask system teams to remediate. Exception approvers must understand purpose, scope, and consequences of the decision.
 
-Với mỗi kiểm soát, nên phân biệt:
+For each control, distinguish:
 
-- Người sở hữu kết quả và xử lý các vấn đề chưa được giải quyết.
-- Người thực hiện công việc thường xuyên.
-- Người cung cấp dữ liệu hoặc hỗ trợ kỹ thuật.
-- Người kiểm tra hoặc xem xét hiệu lực ở mức độc lập phù hợp.
+- Owner of outcomes who resolves unresolved issues.
+- Operator performing routine tasks.
+- Data provider or technical support.
+- Reviewer or effectiveness tester with appropriate independence.
 
-Một cá nhân có thể đảm nhiệm nhiều vai trò trong nhóm nhỏ, nhưng việc tự thực hiện và tự kiểm tra cần được nhận diện. Với quyết định quan trọng, có thể bổ sung người xem xét khác hoặc một cơ chế kiểm tra chéo phù hợp.
+One individual may hold multiple roles in a small team, yet self-execution and self-review must be recognized. For critical decisions, add another reviewer or an appropriate cross-check mechanism.
 
-## 5. Hiểu đúng các lớp bằng chứng
+## 5. Understanding the Layers of Evidence
 
-### 5.1. Bằng chứng thiết kế
+### 5.1. Design Evidence
 
-Lớp này cho thấy tổ chức đã xác định cách kiểm soát sẽ hoạt động: chính sách, tiêu chuẩn, sơ đồ luồng dữ liệu, quy trình, cấu hình dự kiến, tiêu chí kiểm thử hoặc trách nhiệm.
+This layer shows the organization has defined how a control will operate: policies, standards, data flow diagrams, procedures, planned configurations, test criteria, or responsibilities.
 
-Ví dụ, lịch lưu giữ quy định nhóm dữ liệu và thời hạn là bằng chứng thiết kế. Nó không tự chứng minh các bản ghi đã đến hạn thực sự được xử lý.
+For example, a retention schedule specifying data categories and periods is design evidence. It does not itself prove expired records are actually processed.
 
-### 5.2. Bằng chứng triển khai
+### 5.2. Implementation Evidence
 
-Lớp này cho thấy kiểm soát đã được đưa vào môi trường hoặc quy trình được sử dụng: bản phát hành, cấu hình thực tế, thay đổi quyền, tác vụ được kích hoạt, kênh yêu cầu quyền đã hoạt động.
+This layer shows the control has been put into the active environment or workflow: releases, live configurations, permission changes, scheduled jobs enabled, rights intake channels live.
 
-Một tác vụ xóa được triển khai nhưng chưa từng chạy chỉ cho thấy khả năng thực thi đã được thiết lập. Cần lớp bằng chứng tiếp theo để đánh giá hoạt động trong khoảng thời gian cần kiểm tra.
+A deployed deletion job that has never run only shows capability has been established. The next layer of evidence is needed to evaluate activity over the review period.
 
-### 5.3. Bằng chứng vận hành
+### 5.3. Operating Evidence
 
-Lớp này cho thấy kiểm soát đã thực hiện trong thực tế: kết quả chạy tác vụ, các yêu cầu đã xử lý, quyết định chia sẻ, cảnh báo và cách xử lý lỗi.
+This layer shows the control executed in practice: job run results, handled requests, sharing decisions, alerts, and error handling.
 
-Không phải sự kiện “tác vụ thành công” nào cũng chứng minh mục tiêu quyền riêng tư đã đạt được. Tác vụ có thể kết thúc bình thường nhưng chỉ chạm đến một cơ sở dữ liệu, trong khi bản sao ở kho phân tích vẫn chưa được xử lý.
+Not every "job succeeded" event proves the privacy objective was met. A job may finish normally while touching only one database, leaving copies in the analytics warehouse unaddressed.
 
-### 5.4. Bằng chứng hiệu lực
+### 5.4. Effectiveness Evidence
 
-Lớp này đối chiếu hoạt động với kết quả mong muốn: dữ liệu đến hạn không còn được dùng trong phạm vi phải xóa, quyền đã bị thu hồi thật sự ngăn truy cập, lựa chọn từ chối thật sự dừng luồng xử lý liên quan.
+This layer reconciles activity against desired outcomes: due data is no longer used within deletion scope, revoked permissions actually block access, opt-out choices actually stop relevant flows.
 
-Cần phân biệt ba câu kết luận:
+Distinguish three conclusions:
 
-1. “Có quy trình xóa được phê duyệt.”
-2. “Tác vụ xóa đã chạy trong kỳ.”
-3. “Đối chiếu trong phạm vi đã nêu cho thấy dữ liệu thuộc diện xóa được xử lý đúng, các lỗi đã được nhận diện và theo dõi.”
+1. "There is an approved deletion procedure."
+2. "The deletion job ran during the period."
+3. "Reconciliation within the stated scope shows data subject to deletion was properly handled, with errors identified and tracked."
 
-Mỗi câu cần bằng chứng khác nhau. Sức mạnh của kết luận không được vượt quá điều bằng chứng có thể hỗ trợ.
+Each statement requires different evidence. The strength of a conclusion must not exceed what the evidence supports.
 
-## 6. Đánh giá chất lượng và giới hạn của bằng chứng
+## 6. Assessing Evidence Quality and Limitations
 
-### 6.1. Những thuộc tính cần xem xét
+### 6.1. Attributes to Examine
 
-| Thuộc tính | Câu hỏi kiểm tra |
+| Attribute | Verification question |
 |---|---|
-| Liên quan | Bằng chứng có trực tiếp hỗ trợ yêu cầu đang được đánh giá không? |
-| Phạm vi | Bao phủ dịch vụ, nhóm dữ liệu, khoảng thời gian và phiên bản nào? |
-| Nguồn gốc | Ai hoặc hệ thống nào tạo ra, bằng cách nào và từ nguồn nào? |
-| Tính toàn vẹn | Có biện pháp hạn chế sửa trái phép và truy vết thay đổi không? |
-| Tính kịp thời | Nó phản ánh trạng thái hiện tại hay một thời điểm đã cũ? |
-| Độ đầy đủ | Có phần nào bị bỏ sót, không ghi log hoặc chỉ được ước tính không? |
-| Khả năng kiểm tra lại | Người có thẩm quyền khác có thể hiểu và kiểm tra cách tạo bằng chứng không? |
-| Tính tương xứng | Có thu thập và giữ quá nhiều dữ liệu cá nhân so với mục đích chứng minh không? |
+| Relevance | Does the evidence directly support the requirement being evaluated? |
+| Scope | Which services, data categories, time windows, and versions does it cover? |
+| Provenance | Who or what system produced it, how, and from what source? |
+| Integrity | Are there measures restricting unauthorized edits and tracking changes? |
+| Timeliness | Does it reflect current state or an outdated point in time? |
+| Completeness | Is anything omitted, unlogged, or merely estimated? |
+| Reproducibility | Can another qualified person understand and re-verify how the evidence was generated? |
+| Proportionality | Is excessive personal data collected and kept for the purpose of proving compliance? |
 
-Một ảnh chụp cấu hình có thể hữu ích để thể hiện trạng thái tại thời điểm cụ thể. Nó khó chứng minh rằng trạng thái đó được duy trì suốt sáu tháng. Một truy vấn chỉ hữu ích khi biết nguồn dữ liệu, bộ lọc, thời điểm chạy và phần dữ liệu bị loại trừ.
+A configuration screenshot helps show state at one point in time. It struggles to prove that state held continuously for six months. A query is only useful when you know the data source, filters, run timestamp, and excluded data.
 
-### 6.2. Sử dụng nhiều nguồn để củng cố kết luận
+### 6.2. Using Multiple Sources to Strengthen Conclusions
 
-Không cần đòi hỏi mọi bằng chứng đều hoàn hảo; cần hiểu điểm yếu của từng nguồn. Ví dụ:
+Not every piece of evidence needs to be perfect; understand each source's weaknesses. For example:
 
-- Hồ sơ thay đổi cho biết nhóm đã dự định triển khai giới hạn chia sẻ.
-- Cấu hình môi trường cho biết giới hạn đang được thiết lập.
-- Kiểm tra bằng tài khoản phù hợp cho biết người ngoài phạm vi bị từ chối.
-- Dấu vết vận hành và rà soát ngoại lệ cho biết điều gì đã xảy ra trong kỳ.
+- Change records show the team intended to deploy sharing limits.
+- Environment configs show limits are configured.
+- Testing with appropriate accounts shows out-of-scope users are denied.
+- Operational trails and exception reviews show what happened during the period.
 
-Sự kết hợp này hỗ trợ một kết luận rộng hơn so với chỉ dựa vào ảnh chụp hoặc lời xác nhận của người thực hiện.
+This combination supports a broader conclusion than relying solely on a screenshot or an operator's assertion.
 
-Nếu thiếu bằng chứng, không mặc nhiên kết luận kiểm soát đã thất bại; có thể là thiếu khả năng chứng minh. Tuy nhiên, cũng không được đánh dấu kiểm soát có hiệu lực chỉ vì không tìm thấy lỗi. Cần ghi rõ khoảng trống, hệ quả của khoảng trống và cách bổ sung bằng chứng hoặc kiểm tra thay thế.
+If evidence is missing, do not automatically conclude the control failed; it may be an inability to demonstrate compliance. However, never mark a control effective merely because no defects were found. Record the gap, its implications, and how to supply evidence or perform alternative checks.
 
-### 6.3. Kiểm tra bằng mẫu với phạm vi được công bố
+### 6.3. Sampling with Disclosed Scope
 
-Khi không thể kiểm tra toàn bộ, chọn mẫu phù hợp với câu hỏi: theo thời gian, loại trường hợp, hệ thống hoặc mức rủi ro. Bao gồm cả trường hợp ngoại lệ và lỗi, vì mẫu chỉ gồm các vụ thành công dễ tạo kết luận thiên lệch.
+When full testing is impossible, sample appropriately for the question: by time, case type, system, or risk level. Include exceptions and failures, because sampling only successful cases easily biases conclusions.
 
-Ví dụ, kiểm tra 12 yêu cầu xóa trong một quý có thể giúp đánh giá những vụ đã chọn, nhưng chưa đủ để khẳng định mọi yêu cầu trong quý đều được xử lý đúng. Cần nêu cách chọn, tổng số trường hợp, các hệ thống bao phủ và giới hạn của kết luận. Với luồng rủi ro cao hoặc có sai lệch, có thể cần mở rộng phạm vi hoặc thực hiện đối chiếu toàn bộ.
+For example, checking 12 deletion requests in a quarter helps evaluate the selected cases, yet cannot prove every request that quarter was handled properly. State the selection method, total population, covered systems, and conclusion limits. For high-risk flows or observed deviations, expand scope or perform full reconciliation.
 
-## 7. Ví dụ xuyên suốt: chứng minh việc xóa dữ liệu đã có hiệu lực
+## 7. End-to-End Example: Proving Data Deletion Is Effective
 
-Giả sử một nền tảng học tập cam kết xử lý dữ liệu tài khoản theo lịch lưu giữ và yêu cầu hợp lệ của chủ thể dữ liệu. Tổ chức chọn luồng xóa tài khoản làm quy trình thí điểm.
+Suppose a learning platform commits to processing account data per its retention schedule and valid data subject requests. The organization chooses the account deletion flow as a pilot process.
 
-### Bước 1: xác định phạm vi và quyết định xử lý
+### Step 1: Define Scope and Processing Decisions
 
-Lập danh sách các nơi có dữ liệu liên quan: dịch vụ tài khoản, hồ sơ học tập, tệp tải lên, kho phân tích, chỉ mục tìm kiếm và bên nhận dữ liệu. Xác định dữ liệu nào thuộc yêu cầu, hành động nào áp dụng và phần nào có lý do tiếp tục lưu trong phạm vi xác định.
+List places holding relevant data: account service, learning profile, uploaded files, analytics warehouse, search index, and data recipients. Determine which data falls under the request, which action applies, and which parts have a basis for continued retention within a defined scope.
 
-Không xem “xóa tài khoản đăng nhập” là đồng nghĩa với “xóa mọi dữ liệu liên quan”. Cũng không hứa xóa ngay tất cả dữ liệu nếu thiết kế lưu giữ, nghĩa vụ áp dụng hoặc cơ chế bản sao lưu chưa cho phép lời hứa đó.
+Do not equate "delete login account" with "delete all related data." Nor promise immediate deletion of all data if retention design, applicable obligations, or backup mechanisms do not permit that promise.
 
-### Bước 2: thiết kế trạng thái và kiểm soát
+### Step 2: Design States and Controls
 
-Quy trình có thể có các trạng thái:
+The process may have states:
 
 ```text
-Tiếp nhận → Xác minh → Xác định phạm vi → Quyết định xử lý
-          → Thực thi theo hệ thống → Kiểm tra kết quả → Phản hồi
+Intake → Verification → Scope determination → Processing decision
+      → Per-system execution → Outcome verification → Response
 ```
 
-Lỗi ở một hệ thống phải dẫn đến trạng thái cần xử lý tiếp thay vì tự động hoàn tất toàn bộ yêu cầu. Các lần thử lại cần được thiết kế để không tạo hiệu ứng không mong muốn. Nếu có dữ liệu phải giữ lại, cần xác định giới hạn sử dụng và quyền truy cập phù hợp.
+A failure in one system must lead to a follow-up state rather than auto-completing the whole request. Retries must be designed not to create unintended side effects. If some data must be kept, define appropriate usage limits and access permissions.
 
-### Bước 3: xác định bằng chứng tối thiểu
+### Step 3: Define Minimal Evidence
 
-Có thể lưu mã yêu cầu, căn cứ quyết định ở mức cần thiết, các hệ thống thuộc phạm vi, kết quả từng bước, thời điểm, người hoặc dịch vụ thực hiện và kết quả kiểm tra. Không cần giữ bản sao toàn bộ hồ sơ cá nhân chỉ để chứng minh rằng hồ sơ đã được xóa.
+Store request ID, decision basis at the necessary level, in-scope systems, per-step outcomes, timestamps, executing person or service, and verification results. There is no need to retain a copy of the entire personal profile just to prove the profile was deleted.
 
-Một bản ghi tóm tắt có thể có cấu trúc khái niệm:
+A summary record may follow a conceptual structure:
 
 ```yaml
 request_reference: ER-1042
@@ -241,117 +241,117 @@ verification:
 owner_role: privacy-operations
 ```
 
-Đây là ví dụ cấu trúc bằng chứng, không phải lược đồ bắt buộc. Mã tham chiếu vẫn có thể liên kết với một cá nhân trong hệ thống khác, nên cần được bảo vệ như dữ liệu có khả năng nhận diện trong bối cảnh tương ứng.
+This is an example evidence structure, not a mandatory schema. Reference IDs can still link to an individual in other systems, so they must be protected as potentially identifiable data in the relevant context.
 
-### Bước 4: kiểm tra hiệu lực và phát hiện giới hạn
+### Step 4: Verify Effectiveness and Surface Limitations
 
-Đối chiếu các hệ thống trong phạm vi, kiểm tra hành vi truy cập hoặc sử dụng dữ liệu sau xử lý và xem xét các bản sao. Nếu dữ liệu trong kho phân tích chưa được xử lý, kết quả phải phản ánh chưa hoàn tất trong phạm vi đó.
+Reconcile in-scope systems, test post-processing data access or usage, and inspect copies. If data in the analytics warehouse has not been processed, the result must reflect incomplete status within that scope.
 
-Với bản sao lưu, cần hiểu dữ liệu được giữ đến khi nào, ai có thể sử dụng, cơ chế phục hồi có đưa dữ liệu đã xử lý quay lại hệ thống hoạt động không và cách ngăn việc đó. Chỉ có một lịch hết hạn bản sao lưu chưa chứng minh được toàn bộ cơ chế phục hồi phù hợp với cam kết.
+For backups, understand how long data is kept, who can access it, whether restore mechanisms bring processed data back into live systems, and how that is prevented. Having a backup expiration schedule alone does not prove the entire restore mechanism aligns with commitments.
 
-### Bước 5: trả lời chính xác và cải tiến
+### Step 5: Respond Accurately and Improve
 
-Phản hồi phải phù hợp với quyết định và kết quả đã xác minh. Nếu có phần còn xử lý hoặc phần tiếp tục lưu, cần diễn đạt theo quy trình và thông tin áp dụng cho trường hợp đó. Không dùng trạng thái “thành công” của một tác vụ để tạo tuyên bố rộng hơn kết quả thực tế.
+Responses must align with verified decisions and outcomes. If parts remain in progress or continue to be retained, phrase this according to applicable procedures and information for the case. Never use a "success" status of one job to make claims broader than actual outcomes.
 
-Khoảng trống phát hiện được trở thành hành động cải tiến: bổ sung kho phân tích vào bản đồ dữ liệu, thêm cơ chế đối chiếu và cập nhật tiêu chí hoàn tất. Khi sửa xong, kiểm tra lại trường hợp liên quan và xem xét các yêu cầu trước đó có thể chịu cùng thiếu sót.
+Discovered gaps become improvement actions: add the analytics warehouse to the data map, add reconciliation checks, and update completion criteria. Once fixed, re-test the affected case and review prior requests that might share the same gap.
 
-## 8. Lập ma trận truy vết phục vụ triển khai
+## 8. Building a Traceability Matrix for Execution
 
-Một ma trận nhỏ, dùng được trong công việc, thường có giá trị hơn một danh mục rất dài không được cập nhật. Ví dụ:
+A small, working matrix is usually worth more than an exhaustive catalog that goes stale. Example:
 
-| Mã yêu cầu | Yêu cầu vận hành | Chủ sở hữu | Kiểm soát và bằng chứng chính | Tiêu chí kiểm tra | Trạng thái |
+| Requirement ID | Operational requirement | Owner | Primary controls & evidence | Test criteria | Status |
 |---|---|---|---|---|---|
-| MIN-01 | Trường đăng ký phải có mục đích và lý do cần thiết | Chủ sản phẩm | Danh mục trường; rà soát thay đổi; kiểm tra dữ liệu gửi | Trường thực tế khớp trường đã phê duyệt | Cần kiểm tra lại |
-| TRN-01 | Thông báo phù hợp xuất hiện trong luồng đăng ký | Chủ trải nghiệm người dùng | Phiên bản nội dung; bản phát hành; kiểm tra hành trình | Người dùng tiếp cận đúng nội dung trong ngữ cảnh đã xác định | Đã xác minh trong phạm vi |
-| SHR-01 | Báo cáo chỉ được truy cập bởi người trong phạm vi | Chủ dịch vụ báo cáo | Chính sách quyền; cấu hình; kiểm tra vai trò; rà soát ngoại lệ | Tài khoản ngoài phạm vi bị từ chối | Có sai lệch đang xử lý |
-| RET-01 | Dữ liệu đến hạn được xử lý trên các kho đã xác định | Chủ vòng đời dữ liệu | Lịch lưu giữ; kết quả tác vụ; đối chiếu các kho | Không còn dữ liệu đến hạn chưa được giải thích trong phạm vi kiểm tra | Thiếu bằng chứng |
+| MIN-01 | Registration fields must have a purpose and necessity rationale | Product Owner | Field catalog; change review; outbound data check | Actual fields match approved fields | Re-verification needed |
+| TRN-01 | Appropriate notice appears in registration flow | User Experience Owner | Content versions; releases; journey checks | Users encounter accurate content in defined context | Verified in scope |
+| SHR-01 | Reports accessible only by in-scope users | Reporting Service Owner | Permission policy; config; role tests; exception review | Out-of-scope accounts are denied | Deviation being remediated |
+| RET-01 | Due data is processed across defined stores | Data Lifecycle Owner | Retention schedule; job results; cross-store reconciliation | No unexplained due data remains in checked scope | Evidence missing |
 
-Nên có đường dẫn tới bằng chứng gốc thay vì sao chép cùng một tệp vào nhiều nơi. Các trạng thái như “đã có tài liệu”, “đã triển khai” và “đã xác minh hiệu lực” cần được phân biệt.
+Link to source evidence instead of copying the same file into multiple places. Statuses such as "documented," "implemented," and "effectiveness verified" must be kept distinct.
 
-Ma trận cần có người duy trì và được cập nhật khi sản phẩm, nhà cung cấp hoặc mục đích xử lý thay đổi. Nếu bản đồ dữ liệu đã cũ, một ma trận đầy đủ về hình thức vẫn có thể bỏ sót phần xử lý quan trọng.
+The matrix needs a maintainer and updates whenever products, vendors, or processing purposes change. If the data map is stale, a formally complete matrix can still miss critical processing.
 
-## 9. Lộ trình áp dụng theo phạm vi nhỏ rồi mở rộng
+## 9. Phased Rollout: Start Small, Then Scale
 
-### Giai đoạn 1: chọn luồng dữ liệu ưu tiên
+### Phase 1: Pick Priority Data Flows
 
-Chọn một hành trình có phạm vi đủ rõ và có ý nghĩa đối với con người, chẳng hạn đăng ký khóa học, chia sẻ tiến độ hoặc xử lý yêu cầu xóa. Xem xét độ nhạy cảm, quy mô, nhóm chịu ảnh hưởng, các sự cố trước đây và mức thay đổi của hệ thống.
+Select a journey with a clear scope meaningful to people, such as course registration, progress sharing, or deletion request handling. Consider sensitivity, scale, affected groups, past incidents, and system change rate.
 
-Kết quả cần có là phạm vi, chủ sở hữu, sơ đồ dữ liệu hiện tại và danh sách cam kết cần chứng minh. Chưa cần tạo bộ bằng chứng cho toàn bộ tổ chức cùng lúc.
+Required outputs are scope, owners, current data flow diagram, and the list of commitments to prove. You do not need to build an organization-wide evidence pack all at once.
 
-### Giai đoạn 2: làm rõ yêu cầu và khoảng trống
+### Phase 2: Clarify Requirements and Gaps
 
-Đối chiếu cam kết với luồng thực tế. Xác định nơi chưa có kiểm soát, nơi kiểm soát tồn tại nhưng chưa triển khai đủ và nơi đang vận hành nhưng thiếu bằng chứng đáng tin cậy.
+Compare commitments against actual flows. Identify where controls are missing, where controls exist but are under-deployed, and where operations run without reliable evidence.
 
-Ưu tiên khoảng trống theo tác động đối với cá nhân và khả năng phát sinh sai lệch. Một báo cáo đẹp về luồng ít rủi ro không bù cho luồng chia sẻ nhạy cảm chưa được kiểm soát.
+Prioritize gaps by impact on individuals and likelihood of deviation. A polished report on a low-risk flow does not compensate for an uncontrolled sensitive sharing flow.
 
-### Giai đoạn 3: triển khai và thu bằng chứng tại nguồn
+### Phase 3: Deploy and Capture Evidence at the Source
 
-Gắn kiểm soát và dấu vết vào các công việc thường ngày. Tự động hóa khi phù hợp, đặc biệt với mốc thời gian, trạng thái tác vụ và liên kết phiên bản. Vẫn cần kiểm tra nội dung và giới hạn của bằng chứng tự động; tự động hóa một nguồn thiếu phạm vi chỉ tạo ra nhiều dấu vết chưa đủ ý nghĩa.
+Embed controls and traces into daily work. Automate where appropriate, especially timestamps, job statuses, and version links. Still verify content and limits of automated evidence; automating an incomplete source only generates more insufficient traces.
 
-Tiêu chí chuyển giai đoạn là kiểm soát đã hoạt động trong phạm vi chọn, lỗi có người xử lý và bằng chứng có thể truy xuất được.
+Stage gate criteria: controls are active in the chosen scope, errors have owners, and evidence is retrievable.
 
-### Giai đoạn 4: kiểm tra hiệu lực và điều chỉnh
+### Phase 4: Test Effectiveness and Adjust
 
-Thực hiện kiểm tra theo tiêu chí đã thống nhất. Ghi kết quả, giới hạn và sai lệch; xác định người sửa và thời điểm kiểm tra lại. Dùng kết quả để sửa cả thiết kế hệ thống lẫn cách diễn đạt cam kết nếu cam kết chưa phản ánh đúng hành vi cần đạt.
+Test against agreed criteria. Record outcomes, limitations, and deviations; assign owners and re-test dates. Use findings to adjust both system design and commitment wording if commitments fail to reflect intended behavior.
 
-Không đơn giản hạ thấp cam kết để hợp thức hóa một thực hành không phù hợp. Cần đánh giá mục đích, yêu cầu áp dụng và tác động trước khi thay đổi chính sách hoặc quy trình.
+Do not simply water down commitments to legitimize improper practice. Assess purpose, applicable requirements, and impact before changing policies or procedures.
 
-### Giai đoạn 5: mở rộng và duy trì
+### Phase 5: Expand and Sustain
 
-Áp dụng những mẫu kiểm soát đã được kiểm chứng cho các luồng tương tự, đồng thời giữ các khác biệt quan trọng về dữ liệu và người dùng. Đưa việc xem xét vào chu kỳ thay đổi sản phẩm, rà soát nhà cung cấp, sự cố và đánh giá tác động.
+Apply proven control patterns to similar flows while preserving important differences in data and users. Embed reviews into product change cycles, vendor reviews, incidents, and impact assessments.
 
-Lộ trình hoàn thành ở một thời điểm không có nghĩa chương trình kết thúc. Bằng chứng cần được cập nhật khi điều kiện vận hành thay đổi, chứ không chỉ trước một đợt kiểm tra.
+Completing the roadmap at one point in time does not end the program. Evidence must be updated as operating conditions change, not merely right before an audit.
 
-## 10. Quản lý ngoại lệ và bằng chứng một cách có trách nhiệm
+## 10. Managing Exceptions and Evidence Responsibly
 
-### 10.1. Ngoại lệ phải có phạm vi và điểm xem xét lại
+### 10.1. Exceptions Must Have Scope and Re-review Points
 
-Có trường hợp một kiểm soát chưa thể thực hiện đầy đủ ngay. Ngoại lệ cần nêu rõ yêu cầu bị ảnh hưởng, lý do, phạm vi dữ liệu, hậu quả có thể xảy ra, biện pháp giảm thiểu, người quyết định và thời điểm hết hạn hoặc xem xét lại.
+Sometimes a control cannot be fully implemented immediately. Exceptions must state the affected requirement, reason, data scope, potential consequences, interim mitigations, decision-maker, and expiration or review date.
 
-Một phiếu chấp nhận rủi ro là bằng chứng về quyết định, không phải bằng chứng rằng rủi ro đã biến mất. Chữ ký nội bộ cũng không tự tạo quyền bỏ qua yêu cầu bắt buộc đang áp dụng. Nếu điều kiện làm căn cứ cho ngoại lệ thay đổi, phải đánh giá lại thay vì tiếp tục dùng phê duyệt cũ.
+A risk-acceptance form is evidence of a decision, not evidence that the risk disappeared. Internal sign-offs also do not create authority to bypass applicable mandatory requirements. If the conditions supporting an exception change, reassess instead of relying on an old approval.
 
-### 10.2. Bộ bằng chứng cũng cần bảo vệ quyền riêng tư
+### 10.2. Evidence Repositories Also Need Privacy Protection
 
-Log, phiếu yêu cầu và hồ sơ điều tra có thể chứa dữ liệu nhạy cảm. Việc chứng minh thực thi không nên tạo một kho dữ liệu cá nhân mới không được quản lý.
+Logs, tickets, and investigation files may contain sensitive data. Proving execution must not create a new unmanaged store of personal data.
 
-Cần xác định:
+Determine:
 
-- Những trường thực sự cần giữ để giải thích hành động và kết quả.
-- Người được xem dữ liệu tổng hợp và người được xem chi tiết.
-- Thời hạn lưu giữ bằng chứng theo mục đích và yêu cầu áp dụng.
-- Cách che bớt hoặc tách thông tin định danh khỏi báo cáo.
-- Cách bảo vệ tính toàn vẹn và theo dõi thay đổi.
-- Cách xử lý bằng chứng khi không còn cần thiết.
+- Which fields truly need retention to explain actions and outcomes.
+- Who can view aggregate data versus detailed records.
+- Evidence retention periods per purpose and applicable requirements.
+- How to mask or separate identifying details from reports.
+- How to protect integrity and track changes.
+- How to dispose of evidence when no longer needed.
 
-Có thể lưu kết quả kiểm tra và liên kết kiểm soát truy cập tới nguồn gốc thay vì tạo thêm nhiều bản sao. Khi dùng dữ liệu giả lập để kiểm tra, cần bảo đảm nó không vô tình chứa dữ liệu thật và ghi rõ kết quả chỉ áp dụng cho môi trường, phiên bản và tình huống đã kiểm tra.
+Store test results and access-controlled links to authoritative sources instead of creating extra copies. When using synthetic test data, ensure it does not accidentally include real data and state clearly that results apply only to the tested environment, version, and scenario.
 
-## 11. Đo tiến bộ bằng kết quả có thể giải thích
+## 11. Measuring Progress with Explainable Outcomes
 
-Đừng chỉ đo số tài liệu được phê duyệt hoặc số bằng chứng được tải lên. Các chỉ số hữu ích hơn có thể gồm:
+Do not measure only approved documents or uploaded evidence files. More useful metrics include:
 
-- Tỷ lệ yêu cầu ưu tiên có kiểm soát, chủ sở hữu và tiêu chí kiểm tra rõ ràng.
-- Tỷ lệ kiểm soát đã được xác minh trong đúng phạm vi và kỳ cần đánh giá.
-- Số khoảng trống nghiêm trọng còn mở và thời gian tồn đọng.
-- Số sai lệch tái diễn sau khi đã triển khai biện pháp khắc phục.
-- Tỷ lệ thay đổi sản phẩm có cập nhật luồng dữ liệu và yêu cầu liên quan.
-- Số trường hợp bằng chứng cho thấy thực tế khác với cam kết và kết quả xử lý.
+- Percentage of priority requirements with clear controls, owners, and test criteria.
+- Percentage of controls verified within the proper scope and review period.
+- Number of open critical gaps and backlog age.
+- Number of recurring deviations after remediation was deployed.
+- Percentage of product changes with updated data flows and related requirements.
+- Number of cases where evidence shows reality differs from commitments and handling outcomes.
 
-Mỗi tỷ lệ cần mẫu số rõ ràng. “90% kiểm soát đã kiểm tra” có thể gây hiểu nhầm nếu 10% còn lại chứa các luồng nhạy cảm nhất. Vì vậy, nên đọc mức bao phủ cùng với mức rủi ro, chất lượng bằng chứng và các ngoại lệ chưa giải quyết.
+Every ratio needs a clear denominator. "90% of controls tested" can mislead if the remaining 10% contains the most sensitive flows. Therefore, read coverage alongside risk levels, evidence quality, and unresolved exceptions.
 
-Việc phát hiện thêm khoảng trống trong giai đoạn đầu có thể phản ánh khả năng quan sát tốt hơn. Cần theo dõi cách chúng được xử lý và có tái diễn hay không, thay vì xem số lượng phát hiện tăng là dấu hiệu duy nhất của suy giảm.
+Discovering more gaps early on may reflect better visibility. Track how they are handled and whether they recur, rather than treating rising finding counts as the sole sign of regression.
 
-## 12. Những dấu hiệu cho thấy chuỗi thực thi còn đứt đoạn
+## 12. Signs the Execution Chain Is Broken
 
-| Dấu hiệu | Vấn đề ẩn phía sau | Hướng sửa |
+| Symptom | Hidden underlying issue | Remediation direction |
 |---|---|---|
-| Có chính sách nhưng không biết hệ thống nào chịu ảnh hưởng | Thiếu chuyển đổi từ nguyên tắc sang phạm vi vận hành | Lập bản đồ luồng và gắn yêu cầu với dịch vụ cụ thể |
-| Mỗi lần kiểm tra mới đi tìm bằng chứng | Bằng chứng chưa được tạo và quản lý trong công việc thường ngày | Thu dấu vết tại nguồn, xác định nơi lưu và người sở hữu |
-| Có nhiều log nhưng không thể trả lời yêu cầu nào đã được đáp ứng | Thiếu liên kết giữa bằng chứng và mục tiêu kiểm soát | Xây ma trận truy vết và tiêu chí kết luận |
-| Tác vụ báo thành công nhưng dữ liệu vẫn còn được sử dụng | Đang kiểm tra trạng thái kỹ thuật thay cho hiệu lực | Đối chiếu kết quả trên toàn bộ phạm vi cần kiểm tra |
-| Mọi trường hợp đều là ngoại lệ kéo dài | Kiểm soát hoặc kế hoạch thực thi chưa phù hợp | Đánh giá lại rủi ro, thiết kế và trách nhiệm; đặt điểm xem xét lại |
-| Báo cáo ghi hoàn tất dù còn nguồn dữ liệu chưa kiểm tra | Kết luận vượt quá bằng chứng | Thu hẹp kết luận và nêu rõ phần chưa xác minh |
-| Hồ sơ bằng chứng chứa quá nhiều dữ liệu thật | Mục đích chứng minh đang tạo thêm rủi ro | Giảm dữ liệu, phân quyền và áp dụng thời hạn lưu giữ |
+| Policy exists, but unclear which systems are affected | Missing translation from principles to operational scope | Map flows and tie requirements to specific services |
+| Hunting for evidence only when an audit arrives | Evidence not generated and managed in daily operations | Capture traces at the source; define storage and owners |
+| Lots of logs, yet unable to answer which requirements are met | Missing link between evidence and control objectives | Build traceability matrix and conclusion criteria |
+| Job reports success, yet data remains in use | Checking technical status instead of effectiveness | Reconcile outcomes across the full scope to be verified |
+| Everything becomes a long-running exception | Controls or execution plan unsuitable | Reassess risks, design, and accountability; set re-review points |
+| Report marks complete despite unchecked data sources | Conclusion exceeds evidence | Narrow conclusion and explicitly list unverified portions |
+| Evidence files contain excessive real data | Proof purpose is creating additional risk | Minimize data, restrict access, and apply retention limits |
 
-Để tự kiểm tra, hãy chọn một câu trong chính sách hiện tại và thử lần theo chuỗi: yêu cầu vận hành, chủ sở hữu, kiểm soát, bằng chứng gần nhất, kết quả kiểm tra và hành động sau sai lệch. Nếu không đi hết được chuỗi, điểm đứt đó là một công việc cụ thể cho lộ trình áp dụng.
+To self-test, pick one sentence from the current policy and trace the chain: operational requirement, owner, control, latest evidence, test result, and post-deviation action. If you cannot trace the chain to the end, that break is a concrete work item for the implementation roadmap.
 
-Khả năng chứng minh thực thi không đến từ số lượng giấy tờ. Nó đến từ việc cam kết được chuyển thành hành vi rõ ràng, hành vi để lại dấu vết phù hợp, và dấu vết được kiểm tra đủ để kết luận đúng phạm vi. Khi chuỗi này được duy trì, chính sách trở thành một phần của cách sản phẩm và tổ chức bảo vệ quyền riêng tư hằng ngày.
+The ability to prove execution does not come from paperwork volume. It comes from turning commitments into clear behavior, behavior leaving appropriate traces, and traces being tested thoroughly enough to support properly scoped conclusions. When this chain is maintained, policy becomes part of how the product and organization protect privacy every day.

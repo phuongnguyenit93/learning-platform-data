@@ -1,42 +1,42 @@
-# Audit rotation: kiểm toán vòng đời và thay đổi khóa HMAC
+# Audit Rotation: Auditing Lifecycle and Changes of HMAC Keys
 
-## 1. Audit rotation giải quyết vấn đề gì?
+## 1. What Problem Does Audit Rotation Solve?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client xác thực HTTP request bằng **HMAC với shared secret**. Chữ ký được tính trên **canonical request** theo hợp đồng thống nhất giữa client và server: method, URI/query, header và/hoặc digest của body. Verifier còn phải kiểm timestamp/nonce chống replay, trạng thái key, chính sách key rotation, các biến đổi từ proxy/gateway và quyền của client sau khi xác thực.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, clients authenticate HTTP requests using **HMAC with a shared secret**. Signatures are computed over a **canonical request** agreed between client and server: method, URI/query, headers, and/or body digest. The verifier also checks timestamp/nonce against replay, key state, key rotation policy, proxy/gateway transformations, and client permissions after authentication.
 
-Shared secret có vòng đời: được cấp phát, phân phối an toàn, kích hoạt, thay thế, ngừng chấp nhận và thu hồi. Một lần **rotation** không chỉ là “đổi giá trị secret” trong cấu hình. Đây là một **thay đổi bảo mật có tác động đến request đang chạy**, nhiều service/client, cache, gateway và đôi khi cả các tenant khác nhau. Nếu không có audit trail, nhóm vận hành rất khó trả lời:
+Shared secrets have a lifecycle: provisioned, securely distributed, activated, replaced, retired, and revoked. A **rotation** is more than "swapping a secret value" in configuration. It is a **security-sensitive change affecting in-flight requests**, multiple services/clients, caches, gateways, and sometimes distinct tenants. Without an audit trail, operations teams struggle to answer:
 
-- Ai yêu cầu và ai phê duyệt việc xoay key? Thay đổi nào đã thực sự được áp dụng?
-- Key nào được kích hoạt, key nào bắt đầu ngừng sử dụng, key nào đã bị thu hồi?
-- Thời điểm có hiệu lực và cửa sổ chấp nhận key cũ/mới là gì?
-- Vì sao tỷ lệ `401` tăng ngay sau một đợt rotation?
-- Có key bị kích hoạt ngoài quy trình hoặc được chấp nhận sau khi đã bị revoke không?
-- Khi một node/gateway cập nhật chậm, audit nào giúp tìm đúng thay đổi gây lỗi?
+- Who requested and who approved the key rotation? Which changes were actually applied?
+- Which key was activated, which key started retiring, and which key was revoked?
+- What is the effective time and acceptance overlap window for old/new keys?
+- Why did `401` rates spike immediately after a rotation?
+- Was a key activated outside procedure or accepted after being revoked?
+- When one node or gateway updates slowly, which audit record pinpoints the offending change?
 
-**Audit rotation** là việc tạo lịch sử kiểm toán **có cấu trúc, có thể truy vết và được bảo vệ** cho quá trình thay đổi vòng đời HMAC key. Nó khác với **log rotation** (xoay file log, thay file khi đầy): log rotation là việc quản lý nơi lưu log, còn audit rotation ở đây ghi nhận những thay đổi key/secret. Hai chủ đề có liên quan đến retention và độ bền lưu trữ, nhưng không được nhầm lẫn.
+**Audit rotation** means producing a **structured, traceable, protected** audit history of HMAC key lifecycle changes. It differs from **log rotation** (rolling log files when full): log rotation manages log storage files, whereas audit rotation records key/secret changes. Both touch retention and durability, yet they must not be confused.
 
-Bài thuộc chương **Security logging**, với chủ đề **Audit rotation**. Sau bài học, người học có thể:
+This lesson belongs to the **Security logging** chapter on the **Audit rotation** topic. After this lesson, learners will be able to:
 
-1. Mô tả state machine của HMAC key và các sự kiện audit tương ứng.
-2. Tách audit **key lifecycle** khỏi log từng lần xác thực HTTP và khỏi authorization denial.
-3. Thiết kế schema audit không rò shared secret, raw signature hoặc dữ liệu được ký.
-4. Ghi audit và cập nhật metadata key nhất quán bằng transaction/outbox.
-5. Theo dõi rotation nhiều instance/client/gateway, xử lý rollback và emergency revoke.
-6. Kiểm thử khả năng truy vết, tính đầy đủ, chống log giả và tác động lên xác thực/replay.
+1. Describe the HMAC key state machine and corresponding audit events.
+2. Separate **key lifecycle** audits from per-request HTTP authentication logs and authorization denials.
+3. Design audit schemas that never leak shared secrets, raw signatures, or signed data.
+4. Persist audits and key metadata updates consistently using transactions/outboxes.
+5. Track rotation across multiple instances/clients/gateways, handling rollbacks and emergency revocations.
+6. Test traceability, completeness, resistance to forged logs, and effects on authentication/replay.
 
-> **Phạm vi:** Ví dụ dùng Java và Spring Security theo phong cách Spring Boot 3.x/Spring Security 6.x. Trạng thái key, thời gian chấp nhận và yêu cầu phê duyệt dưới đây là **một mô hình minh họa**; sản phẩm thực tế phải xác lập chính sách quản lý key riêng. Không có `SPECIAL_NOTE` bổ sung cho bài này.
+> **Scope:** Examples use Java and Spring Security in Spring Boot 3.x/Spring Security 6.x style. Key states, acceptance windows, and approval rules below form an **illustrative model**; production systems must establish their own key-management policies. No extra `SPECIAL_NOTE` applies to this lesson.
 
-## 2. Phân biệt ba loại sự kiện trong hệ thống HMAC
+## 2. Distinguishing Three Event Types in an HMAC System
 
-Một ứng dụng có thể phát ba loại sự kiện khác nhau trong cùng một lần thay key:
+An application can emit three distinct event types during the same key change:
 
-| Nhóm sự kiện | Khi nào phát | Câu hỏi được trả lời |
+| Event Category | When Emitted | Questions Answered |
 | --- | --- | --- |
-| **Rotation/lifecycle audit** | Thay đổi trạng thái, lịch chấp nhận hoặc policy của key | Ai đổi key nào, từ trạng thái nào sang trạng thái nào, khi nào, vì lý do gì? |
-| **Authentication event** | Mỗi lần verifier kết luận chữ ký HMAC được chấp nhận/từ chối/lỗi | Request này có key, canonical request, timestamp và nonce hợp lệ không? |
-| **Authorization event** | Sau khi đã xác thực, kiểm quyền endpoint/tenant/resource | Danh tính đã xác thực có được phép thực hiện hành động này không? |
+| **Rotation/lifecycle audit** | Change in key state, acceptance schedule, or policy | Who changed which key, from what state to what state, when, and why? |
+| **Authentication event** | Each time verifier accepts/rejects/errors on an HMAC signature | Did this request carry a valid key, canonical request, timestamp, and nonce? |
+| **Authorization event** | Post-authentication check of endpoint/tenant/resource permissions | Is the authenticated identity permitted to perform this action? |
 
-Ví dụ:
+Example:
 
 ```text
 2026-11-28 02:00 UTC  KEY_ACTIVATED          key_ref=key_v3
@@ -46,96 +46,96 @@ Ví dụ:
 2026-11-28 04:00 UTC  KEY_REVOKED           key_ref=key_v2
 ```
 
-Các dòng trên là minh họa **diễn biến và mã sự kiện**, không phải format log bắt buộc. Rotation audit được ghi **một lần cho một thay đổi trạng thái có hiệu lực**, không ghi lại toàn bộ sự kiện rotation trên từng request HTTP. Ngược lại, authentication event có thể ghi thống kê key family/version đã được xác minh mà không dump key material.
+These lines illustrate **timeline progression and event codes**, not a mandatory log format. Rotation audits are emitted **once per effective state change**, not repeated for every HTTP request. Conversely, authentication events may record verified key family/version stats without dumping key material.
 
-Khi một request HMAC hợp lệ nhưng client thiếu authority, kết quả là **authentication success và authorization denial (thường HTTP 403)**. Không gán lỗi này cho key rotation chỉ vì nó xảy ra trong cùng thời điểm. Khi một request có chữ ký sai hoặc key bị thu hồi, đây là thất bại xác thực (**thường HTTP 401**), và rotation audit giúp giải thích thay đổi key liên quan.
+When an HMAC request is valid yet lacks authority, the result is **authentication success and authorization denial (typically HTTP 403)**. Do not blame key rotation simply because it happened concurrently. When a request has a bad signature or revoked key, that is an authentication failure (**typically HTTP 401**), and rotation audits help explain the associated key change.
 
-## 3. Mô hình vòng đời key có thể kiểm toán
+## 3. An Auditable Key Lifecycle Model
 
-### 3.1. Trạng thái key và ranh giới chấp nhận
+### 3.1. Key States and Acceptance Boundaries
 
-Một hệ thống có thể dùng các trạng thái:
+A system may use the following states:
 
-| Trạng thái | Ý nghĩa | Verifier có chấp nhận để xác minh request mới? |
+| State | Meaning | Does Verifier Accept It for New Requests? |
 | --- | --- | --- |
-| `STAGED` | Key version đã được tạo và phân phối theo quy trình nhưng chưa được phép dùng | **Không**, trừ một chế độ thử nghiệm được tách biệt và định nghĩa rõ |
-| `ACTIVE` | Key được phép dùng theo policy hiện tại | **Có**, sau khi mọi kiểm tra HMAC/freshness/scope đều qua |
-| `RETIRING` | Key cũ đang trong giai đoạn chuyển tiếp, có deadline ngừng chấp nhận | **Có thể có**, chỉ trong khoảng và phạm vi được quy định |
-| `REVOKED` | Key đã bị thu hồi, không được chấp nhận | **Không** |
-| `DESTROYED` (tùy thiết kế) | Key material đã được hủy/khóa vĩnh viễn theo quy trình | **Không**; metadata/audit cần được lưu theo retention policy |
+| `STAGED` | New key version created and distributed per procedure, not yet permitted | **No**, except under an isolated, explicitly defined test mode |
+| `ACTIVE` | Key permitted under current policy | **Yes**, once all HMAC/freshness/scope checks pass |
+| `RETIRING` | Old key in transition window with an explicit stop deadline | **Possibly**, strictly within configured window and scope |
+| `REVOKED` | Key revoked and unacceptable | **No** |
+| `DESTROYED` (design-dependent) | Key material permanently destroyed/locked per procedure | **No**; metadata/audit retained per retention policy |
 
-**Không coi `RETIRING` đồng nghĩa được phép sử dụng vô hạn.** Verifier phải kiểm thời gian có hiệu lực, thời hạn `acceptUntil`, trạng thái revoke, key owner/scope và phiên bản chính sách. Audit phải nêu rõ lúc nào key cũ không còn được chấp nhận, không chỉ có dòng “đã rotate”.
+**Do not treat `RETIRING` as permitted indefinitely.** The verifier must check effective time, `acceptUntil` deadline, revocation status, key owner/scope, and policy version. Audits must make clear when the old key stops being accepted—not just state "rotated."
 
 ```mermaid
 flowchart TD
-    A["Tạo key version mới"] --> B["STAGED"]
-    B --> C{"Đã kiểm phân phối / phê duyệt?"}
-    C -- "Chưa" --> B
-    C -- "Đạt" --> D["ACTIVE"]
+    A["Create new key version"] --> B["STAGED"]
+    B --> C{"Distribution / approval verified?"}
+    C -- "Not yet" --> B
+    C -- "Passed" --> D["ACTIVE"]
     D --> E["RETIRING"]
     E --> F["REVOKED"]
-    B --> G["REVOKED: hủy key chưa kích hoạt"]
+    B --> G["REVOKED: cancel unactivated key"]
     D --> H["REVOKED: emergency revoke"]
-    F --> I["DESTROYED: nếu có cơ chế hủy key material"]
+    F --> I["DESTROYED: if key material destruction exists"]
     H --> I
     G --> I
 ```
 
-Mỗi mũi tên thay đổi trạng thái nên có ít nhất: **actor đã được xác thực**, quyền/phê duyệt, transition trước/sau, key reference, thời điểm có hiệu lực, rotation ID và audit event ID.
+Every state transition edge should record at least: **authenticated actor**, authorization/approval, before/after state transition, key reference, effective timestamp, rotation ID, and audit event ID.
 
-### 3.2. Đừng gộp mọi bước thành KEY_ROTATED
+### 3.2. Do Not Collapse Every Step into `KEY_ROTATED`
 
-Một mã sự kiện `KEY_ROTATED` duy nhất không cho biết key mới đã sẵn sàng hay chỉ mới được tạo. Danh mục sự kiện nên phân biệt:
+A single `KEY_ROTATED` event code does not reveal whether the new key is ready or merely created. Event catalogs should distinguish:
 
-| `event_action` | Sự kiện thực tế | Lưu ý |
+| `event_action` | Actual Event | Notes |
 | --- | --- | --- |
-| `ROTATION_REQUESTED` | Một yêu cầu thay key được ghi nhận | Chưa thay đổi key đang được verifier chấp nhận |
-| `ROTATION_APPROVED` | Yêu cầu được chủ thể có thẩm quyền duyệt | Phải ghi approval reference và actor khác nếu policy yêu cầu dual control |
-| `KEY_STAGED` | Key version mới đã được lưu ở kho an toàn | **Không** ghi key material vào audit |
-| `KEY_ACTIVATED` | Key mới trở thành ACTIVE theo policy | Ghi transition và effective time |
-| `KEY_RETIREMENT_STARTED` | Key cũ chuyển RETIRING | Ghi `acceptUntil` nếu có |
-| `KEY_REVOKED` | Key bị ngừng chấp nhận | Phân biệt planned retirement và emergency revoke bằng reason |
-| `ROTATION_COMPLETED` | Điều kiện hoàn tất rollout đã được xác nhận | Không suy ra từ việc chỉ tạo key mới |
-| `ROTATION_FAILED` | Một bước thất bại, chưa đạt kết quả mong đợi | Cần tách attempted/committed state |
-| `ROTATION_CANCELLED` | Yêu cầu chưa áp dụng bị hủy có chủ đích | Phải nêu actor và lý do được duyệt |
-| `ROTATION_POLICY_CHANGED` | Thay đổi thời hạn overlap, scope hoặc điều kiện chấp nhận key | Đây cũng là một security-sensitive change |
-| `EMERGENCY_KEY_REVOKED` | Key bị thu hồi khẩn cấp do nghi lộ/vi phạm | Ưu tiên chặn sử dụng trên toàn hệ thống |
+| `ROTATION_REQUESTED` | Key change request recorded | Has not yet changed keys accepted by verifier |
+| `ROTATION_APPROVED` | Authorized principal approved request | Must record approval reference and distinct actor if dual control applies |
+| `KEY_STAGED` | New key version stored in secure store | **Never** record key material in audit |
+| `KEY_ACTIVATED` | New key becomes `ACTIVE` per policy | Record transition and effective time |
+| `KEY_RETIREMENT_STARTED` | Old key moves to `RETIRING` | Record `acceptUntil` if applicable |
+| `KEY_REVOKED` | Key no longer accepted | Distinguish planned retirement from emergency revocation via reason |
+| `ROTATION_COMPLETED` | Rollout completion criteria confirmed | Do not infer solely from creating a new key |
+| `ROTATION_FAILED` | Step failed before reaching expected state | Separate attempted vs. committed state |
+| `ROTATION_CANCELLED` | Unapplied request intentionally cancelled | Must cite actor and approved reason |
+| `ROTATION_POLICY_CHANGED` | Overlap duration, scope, or acceptance rules changed | Also a security-sensitive change |
+| `EMERGENCY_KEY_REVOKED` | Key urgently revoked due to suspected leak/breach | Prioritize blocking usage system-wide |
 
-Một lần rotation có thể tạo **nhiều audit events** cùng `rotation_id`, nhưng từng event phải chỉ ra chính xác thay đổi nào đã xảy ra.
+One rotation can produce **multiple audit events** sharing a `rotation_id`, with each event naming the exact change that occurred.
 
-## 4. Schema của rotation audit event
+## 4. Schema of a Rotation Audit Event
 
-### 4.1. Các trường đề xuất
+### 4.1. Recommended Fields
 
-Một event nên có schema được quản lý bằng version và allowlist:
+An event should follow a versioned, allowlisted schema:
 
-| Trường | Ví dụ | Ghi chú bảo mật |
+| Field | Example | Security Notes |
 | --- | --- | --- |
-| `event_id` | UUID do server sinh | Dùng idempotency/dedup khi gửi đến audit sink |
-| `event_version` | `1` | Version của schema audit |
-| `event_type` | `hmac.key_rotation` | Phân loại event cố định |
-| `action` | `KEY_ACTIVATED` | Enum phía server, không lấy nguyên văn user input |
-| `outcome` | `SUCCEEDED`, `DENIED`, `FAILED` | **SUCCEEDED** nghĩa là thay đổi đã commit; không ghi trước khi DB commit |
-| `rotation_id` | Opaque rotation identifier | Kết nối các bước trong một đợt |
-| `occurred_at` | UTC instant phía server | Khi transition commit/có hiệu lực theo contract |
-| `actor_ref` | Principal vận hành đã xác thực hoặc workload identity | Phân biệt người/automation; không lấy từ header chưa tin cậy |
-| `actor_type` | `HUMAN`, `SERVICE`, `SCHEDULER` | Giá trị allowlist |
-| `approval_ref` | Change ticket/approval ID đã kiểm soát | Không dump nội dung ticket nhạy cảm |
-| `key_ref` | Opaque key version reference | Không bao giờ là raw secret hoặc fingerprint kém an toàn |
-| `key_family_ref` | Opaque family reference | Liên kết các phiên bản key thuộc cùng client/scope |
-| `client_ref` | Opaque identity reference phía registry | Không dùng client ID tự khai báo khi chưa xác thực |
-| `tenant_ref` | Mã tenant đã kiểm soát/giảm nhạy cảm | Chỉ khi cần điều tra và có phân quyền đọc audit |
-| `state_before` / `state_after` | `STAGED` → `ACTIVE` | Thể hiện transition thực tế |
-| `valid_from` / `accept_until` | UTC instants | Thể hiện cửa sổ được phép xác minh |
-| `policy_version` | `rotation-policy-v4` | Giải thích quyết định dựa trên policy nào |
-| `config_revision` | Số revision tăng đơn điệu | Đối chiếu giữa control plane và data plane |
-| `correlation_id` | Request ID/trace ID đã chuẩn hóa | Kết nối với change job, gateway và verifier |
-| `reason_code` | `SCHEDULED_ROTATION`, `COMPROMISE_SUSPECTED` | Chỉ từ allowlist; chi tiết mật nằm ở hệ thống điều tra riêng |
-| `service` / `environment` | `hmac-key-control` / `prod` | Dùng xác định nguồn đã phát event |
+| `event_id` | Server-generated UUID | Used for idempotency/deduplication at audit sink |
+| `event_version` | `1` | Audit schema version |
+| `event_type` | `hmac.key_rotation` | Fixed event classification |
+| `action` | `KEY_ACTIVATED` | Server-side enum, never verbatim user input |
+| `outcome` | `SUCCEEDED`, `DENIED`, `FAILED` | **SUCCEEDED** means change committed; never log prior to DB commit |
+| `rotation_id` | Opaque rotation identifier | Joins steps within a single rotation |
+| `occurred_at` | Server UTC instant | When transition committed/took effect per contract |
+| `actor_ref` | Authenticated operator principal or workload identity | Distinguishes humans vs. automation; never from untrusted headers |
+| `actor_type` | `HUMAN`, `SERVICE`, `SCHEDULER` | Allowlisted value |
+| `approval_ref` | Controlled change ticket/approval ID | Never dump sensitive ticket text |
+| `key_ref` | Opaque key version reference | Never raw secrets or weak fingerprints |
+| `key_family_ref` | Opaque family reference | Links key versions belonging to the same client/scope |
+| `client_ref` | Registry opaque identity reference | Never self-asserted client ID prior to verification |
+| `tenant_ref` | Controlled/sanitized tenant code | Only when needed for investigations and protected by audit read ACLs |
+| `state_before` / `state_after` | `STAGED` → `ACTIVE` | Reflects actual state transition |
+| `valid_from` / `accept_until` | UTC instants | Expresses allowed verification window |
+| `policy_version` | `rotation-policy-v4` | Explains which policy governed the decision |
+| `config_revision` | Monotonically increasing revision number | Reconciles control plane and data plane |
+| `correlation_id` | Normalized Request ID/Trace ID | Links change job, gateway, and verifier |
+| `reason_code` | `SCHEDULED_ROTATION`, `COMPROMISE_SUSPECTED` | Strictly from allowlist; confidential details stay in separate investigation system |
+| `service` / `environment` | `hmac-key-control` / `prod` | Identifies emitting source |
 
-Tùy quy mô, có thể dùng **`effective_at`** (thời điểm dự kiến áp dụng) và **`committed_at`** (thời điểm ghi trạng thái), nhưng không dùng thay thế nhau. Một event `ROTATION_REQUESTED` có thể có effective time trong tương lai; nó **không phải bằng chứng** rằng verifier đã chấp nhận key tại thời điểm đó.
+Depending on scale, you can distinguish **`effective_at`** (intended activation time) from **`committed_at`** (when state persisted), without conflating them. A `ROTATION_REQUESTED` event may carry a future effective time; it **is not proof** that verifiers accepted the key at that instant.
 
-### 4.2. Ví dụ JSON chỉ chứa metadata
+### 4.2. Metadata-Only JSON Example
 
 ```json
 {
@@ -162,66 +162,66 @@ Tùy quy mô, có thể dùng **`effective_at`** (thời điểm dự kiến áp
 }
 ```
 
-Tất cả ID ở đây là dữ liệu giả minh họa. Đặc biệt, `key_ref` phải là **opaque reference** được phép đưa vào audit theo chính sách, không chứa secret và không đóng vai trò credential. Không sử dụng toàn bộ giá trị key trong tên field, trace ID, exception message, metric label hay URL.
+All IDs here are synthetic illustrative values. Specifically, `key_ref` must be an **opaque reference** permitted by audit policy, containing no secrets and acting as no credential. Never embed raw key material in field names, trace IDs, exception messages, metric labels, or URLs.
 
-### 4.3. Tuyệt đối không log các giá trị sau
+### 4.3. Values That Must Never Be Logged
 
-- Shared secret HMAC cũ hoặc mới, key material đã giải mã, secret được bọc/encrypted blob và key-derivation input.
-- Request HMAC signature, expected signature, canonical request toàn vẹn hoặc raw request body chứa dữ liệu nghiệp vụ.
-- Nội dung secret delivery: response cấp key cho client, token truy cập vault, đường dẫn nội bộ có secret, export cấu hình chứa credential.
-- Raw nonce, raw header `Authorization`, session cookie và forwarded authentication assertion chưa được tin cậy.
-- Stack trace/exception message có thể chứa nội dung key registry, secret-store request hoặc thông tin tenant nhạy cảm.
-- Tên đầy đủ của người/tenant/client nếu chỉ cần một opaque reference để kiểm toán.
+- Old or new HMAC shared secrets, decrypted key material, wrapped/encrypted secret blobs, and key-derivation inputs.
+- Request HMAC signatures, expected signatures, full canonical requests, or raw request bodies holding business data.
+- Secret delivery contents: key provisioning responses to clients, vault access tokens, internal paths containing secrets, config exports holding credentials.
+- Raw nonces, raw `Authorization` headers, session cookies, and untrusted forwarded authentication assertions.
+- Stack traces/exception messages that might expose key registry contents, secret-store requests, or sensitive tenant data.
+- Full names of people/tenants/clients when an opaque reference suffices for auditing.
 
-**Không đưa secret vào log rồi trông chờ bước masking.** Thiết kế DTO audit có allowlist ngay từ điểm tạo, đồng thời kiểm thử output cuối của JSON encoder để chặn các field nhạy cảm bị in từ logger/MDC.
+**Never log secrets expecting masking to catch them.** Design audit DTOs with allowlists at creation time, and test final JSON encoder outputs to block sensitive fields emitted by loggers or MDC.
 
-## 5. Ai được phép thay key, và danh tính actor lấy từ đâu?
+## 5. Who Is Authorized to Rotate Keys, and Where Does Actor Identity Come From?
 
-Rotation là thao tác **control plane**; verifier xử lý request HMAC hàng ngày thuộc **data plane**. Một client có key để ký API nghiệp vụ **không mặc nhiên có quyền tự thay đổi** toàn bộ key của hệ thống.
+Rotation is a **control-plane** operation; the verifier processing daily HMAC requests sits in the **data plane**. A client holding a key to sign business API calls **is not automatically authorized to rotate** system keys.
 
-| Tác nhân | Ví dụ | Quyền cần kiểm |
+| Actor | Example | Required Permission Check |
 | --- | --- | --- |
-| Operator | Nhân sự SRE/Security đã đăng nhập bằng cơ chế quản trị | Được quyền tạo/yêu cầu/duyệt thay đổi trong scope phù hợp |
-| Rotation controller | Workload identity của job xoay key | Chỉ được thao tác key family/tenant và bước quy trình được phân quyền |
-| Client sở hữu key | Service machine-to-machine | Chỉ được thực hiện API key self-service nếu policy có thiết kế riêng |
-| Auditor | Security/compliance reviewer | Đọc audit theo scope, không được sửa lịch sử |
-| Emergency responder | Chủ thể được ủy quyền xử lý incident | Quyền revoke khẩn cấp có kiểm soát và hậu kiểm |
+| Operator | SRE/Security staff logged in via admin auth | Authorized to create/request/approve changes within scope |
+| Rotation controller | Workload identity of key-rotation job | Scoped strictly to authorized key families/tenants and workflow steps |
+| Key-owning client | Machine-to-machine service | Allowed self-service rotation API only if explicitly designed by policy |
+| Auditor | Security/compliance reviewer | Read-only scoped audit access; cannot alter history |
+| Emergency responder | Principal authorized for incident response | Controlled emergency revocation with post-incident review |
 
-Các nguyên tắc:
+Principles:
 
-1. **Xác thực actor bằng cơ chế control plane đáng tin** (SSO/MFA, workload identity, mTLS hoặc hình thức phù hợp). Không tin `X-Operator-Id` hoặc `X-Approved-By` do client internet tự gửi.
-2. **Phân quyền theo key family/tenant**: quyền xoay key cho tenant A không được tác động key tenant B.
-3. **Tách nhiệm vụ (separation of duties)** nếu mức rủi ro yêu cầu: người yêu cầu không phải người duyệt; automation chỉ thực hiện sau approval còn hiệu lực.
-4. **Ghi cả attempt bị từ chối** (denied) bằng reason code và actor/reference tối thiểu, nhưng không ghi raw dữ liệu đầu vào.
-5. **Không biến audit log thành quyền lực thay đổi key**: audit là bằng chứng, việc thực thi cần transaction/authorization độc lập.
+1. **Authenticate actors via trusted control-plane mechanisms** (SSO/MFA, workload identity, mTLS, etc.). Never trust client-supplied `X-Operator-Id` or `X-Approved-By` headers from the Internet.
+2. **Scope authorization by key family/tenant**: permission to rotate keys for tenant A must not affect tenant B's keys.
+3. **Separation of duties** when risk warrants it: the requester must not be the approver; automation proceeds only with a valid approval.
+4. **Log denied attempts too** using a reason code and minimal actor/reference without logging raw inputs.
+5. **Never treat audit logs as authorization to change keys**: auditing is evidence; execution requires independent transaction and authorization enforcement.
 
-Ví dụ request không có quyền đổi key là sự kiện `ROTATION_ACTIVATION_DENIED` hoặc `ROTATION_REQUEST_DENIED`, **không** được ghi là `KEY_ACTIVATED`. Khi control-plane authentication sai, actor chưa được xác minh: trường actor_ref phải bỏ trống hoặc là giá trị không định danh theo chính sách.
+For instance, an unauthorized rotation call must log `ROTATION_ACTIVATION_DENIED` or `ROTATION_REQUEST_DENIED`—**never** `KEY_ACTIVATED`. When control-plane authentication fails, the actor is unverified: leave `actor_ref` empty or set a policy-defined unattributed value.
 
-### 5.1. HMAC và giới hạn không thể chối bỏ
+### 5.1. HMAC and Non-Repudiation Limits
 
-HMAC dùng **shared secret**: nhiều chủ thể có cùng secret đều có thể tính chữ ký hợp lệ. Chữ ký HMAC chứng minh request đến từ một bên biết key theo hợp đồng, **không tạo bằng chứng không thể chối bỏ mạnh như một cơ chế chữ ký số với private key được quản lý riêng**.
+HMAC uses a **shared secret**: any party holding the same secret can compute a valid signature. An HMAC signature proves the request came from *some* holder of the key per contract, **not strong non-repudiation like a digital signature with a separately held private key**.
 
-Vì vậy audit “actor đã làm rotation” phải dựa vào **control-plane identity, phê duyệt, trust boundary và log integrity**, không chỉ dựa vào việc một request có HMAC đúng. Một event `actor_ref=alice` không có giá trị nếu được gán từ header `X-User` chưa được xác minh.
+Therefore, auditing "which actor performed a rotation" must rely on **control-plane identity, approvals, trust boundaries, and log integrity**, not merely on a request having a valid HMAC. An event showing `actor_ref=alice` is worthless if copied from an unverified `X-User` header.
 
-## 6. Quy trình rotation an toàn và những mốc bắt buộc audit
+## 6. Safe Rotation Workflow and Mandatory Audit Milestones
 
-### 6.1. Giai đoạn 1 — yêu cầu và chuẩn bị
+### 6.1. Phase 1 — Request and Preparation
 
-1. Xác nhận key family, client/tenant scope, mục tiêu rotation và policy đang có.
-2. Xác thực actor yêu cầu; áp dụng approval workflow theo policy, ví dụ hai người duyệt khi thay đổi nhạy cảm.
-3. Sinh secret mới bằng nguồn entropy được chấp nhận; cất tại vault/KMS/secret store có kiểm soát.
-4. Cấp **key ID/version mới**, không overwrite secret cũ dưới cùng một ID nếu giao thức dùng key ID để chọn secret.
-5. Tạo `ROTATION_REQUESTED`, `ROTATION_APPROVED` và `KEY_STAGED` khi từng bước thực sự xảy ra.
+1. Confirm key family, client/tenant scope, rotation goal, and active policy.
+2. Authenticate the requesting actor; enforce approval workflows per policy, such as two-person approval for sensitive changes.
+3. Generate the new secret with approved entropy; store it in a controlled vault/KMS/secret store.
+4. Assign a **new key ID/version**; never overwrite the old secret under the same ID if the protocol selects secrets by key ID.
+5. Emit `ROTATION_REQUESTED`, `ROTATION_APPROVED`, and `KEY_STAGED` as each step actually commits.
 
-Audit ghi **metadata của key** và change ticket, không ghi bytes của secret hay nội dung secret-delivery message. Nếu cần phân phối secret cho client, dùng kênh cấp phát riêng có TLS và quyền truy cập chặt chẽ; audit chỉ ghi **delivery attempt/result metadata** theo mức cần thiết.
+Audits record **key metadata** and change tickets, never secret bytes or secret-delivery payloads. When distributing secrets to clients, use a separate TLS-secured, tightly access-controlled provisioning channel; audit only **delivery attempt/result metadata** as needed.
 
-### 6.2. Giai đoạn 2 — kích hoạt key mới và overlap
+### 6.2. Phase 2 — Activating the New Key and Overlap
 
-Trong một kế hoạch zero-downtime điển hình, backend chấp nhận key mới từ thời điểm đã thỏa thuận, còn key cũ chuyển sang `RETIRING` trong khoảng overlap ngắn có giới hạn.
+In a typical zero-downtime plan, the backend accepts the new key from an agreed effective time while moving the old key to `RETIRING` for a short, bounded overlap window.
 
 ```mermaid
 gantt
-    title Minh họa cửa sổ chấp nhận HMAC key
+    title Illustrative HMAC Key Acceptance Window
     dateFormat YYYY-MM-DD
     section Old key v2
     ACTIVE            :done, 2026-11-20, 8d
@@ -234,9 +234,9 @@ gantt
     KEY_REVOKED (v2)  :milestone, 2026-12-01, 0d
 ```
 
-Các mốc thời gian trong sơ đồ chỉ để giải thích, không phải khuyến nghị độ dài overlap cố định. Khoảng chấp nhận key cũ phải dựa trên client rollout, độ lệch đồng hồ, RTO, khả năng thu hồi cache và mức độ rủi ro của secret.
+Timelines in the diagram are illustrative only, not a prescribed overlap duration. Overlap length must reflect client rollout speed, clock skew, RTO, cache invalidation latency, and secret exposure risk.
 
-Mỗi transition cần audit **trạng thái đã commit**:
+Each transition must audit the **committed state**:
 
 ```text
 KEY_ACTIVATED:
@@ -253,90 +253,90 @@ KEY_RETIREMENT_STARTED:
   config_revision = 187
 ```
 
-Không gọi một đợt rotation là hoàn tất chỉ vì key mới đã ACTIVE. Nếu vẫn có client chưa nhận key mới, key cũ chưa bị thu hồi hoặc một gateway còn cache policy cũ, rollout vẫn cần theo dõi.
+Do not declare a rotation complete simply because the new key is `ACTIVE`. While clients still rely on the old key, the old key remains unrevoked, or gateways cache stale policies, rollout monitoring must continue.
 
-### 6.3. Giai đoạn 3 — ngừng chấp nhận key cũ
+### 6.3. Phase 3 — Stopping Acceptance of the Old Key
 
-Trước deadline, theo dõi số request được xác minh bằng từng key version/key family thông qua **metrics có cardinality được kiểm soát** và audit metadata phù hợp. Khi key cũ hết thời hạn, phải:
+Before the deadline, track requests verified per key version/family via **bounded-cardinality metrics** and appropriate audit metadata. When the old key expires:
 
-- Chuyển `RETIRING` → `REVOKED` hoặc trạng thái tương đương.
-- Phát audit `KEY_REVOKED` với thời điểm và config revision chính xác.
-- Làm mất hiệu lực các cache verifier/gateway theo cơ chế đủ nhanh.
-- Kiểm tra trên các backend instance rằng key cũ không còn được chấp nhận.
-- Theo dõi `401` sau revoke để phát hiện client cũ hoặc cấu hình bỏ sót.
+- Transition `RETIRING` → `REVOKED` (or equivalent).
+- Emit `KEY_REVOKED` with exact timestamp and config revision.
+- Invalidate verifier/gateway caches promptly via an adequately fast mechanism.
+- Verify across backend instances that the old key is no longer accepted.
+- Monitor `401`s post-revocation to catch straggler clients or missed configurations.
 
-**Không chấp nhận một chữ ký bằng key đã revoke chỉ vì timestamp trong request là thời điểm trước revoke.** Client có thể gửi lại request cũ trong cửa sổ timestamp/nonce. Cần áp dụng chính sách hiệu lực/revocation ở **thời điểm xác minh**, đồng thời thực hiện replay check.
+**Never accept a signature from a revoked key simply because the request timestamp predates revocation.** A client could replay an old request inside a timestamp/nonce window. Enforce validity/revocation policy at **verification time** alongside replay checks.
 
-### 6.4. Emergency revoke khác scheduled rotation
+### 6.4. Emergency Revocation Differs from Scheduled Rotation
 
-Khi nghi ngờ shared secret bị lộ, không tiếp tục overlap theo mặc định để “giữ ổn định traffic”. Incident response có thể yêu cầu revoke ngay, cập nhật policy trên toàn cụm và vô hiệu hóa đường bypass tại gateway.
+When shared-secret compromise is suspected, do not retain an overlap window by default just to "keep traffic smooth." Incident response may require immediate revocation, cluster-wide policy updates, and disabling gateway bypasses.
 
-Audit nên phân biệt:
+Audits should distinguish:
 
-- `reason_code=COMPROMISE_SUSPECTED` hoặc mã incident nội bộ an toàn.
-- Ai đã kích hoạt quy trình khẩn cấp, lúc nào, dưới policy/phê duyệt nào.
-- `effective_at`, `config_revision` và thời điểm từng khu vực xác nhận đã áp dụng.
-- Tác động tới client/key family, các sự kiện không thể xác minh trong khoảng sự cố.
+- `reason_code=COMPROMISE_SUSPECTED` or a safe internal incident code.
+- Who triggered the emergency procedure, when, and under which policy/approval.
+- `effective_at`, `config_revision`, and when each region confirmed enforcement.
+- Impacted clients/key families and unverified events during the incident window.
 
-Đừng ghi nội dung forensic hoặc chi tiết secret bị lộ trực tiếp trong audit event phổ thông. Liên kết tới hồ sơ incident được kiểm soát quyền truy cập nếu cần.
+Do not embed forensic details or leaked secret fragments directly inside routine audit events. Link to an access-controlled incident record when needed.
 
-## 7. Tính nhất quán giữa state thay đổi và audit
+## 7. Consistency Between State Changes and Audits
 
-### 7.1. Lỗi “log đã xoay key nhưng database chưa đổi”
+### 7.1. The "Logged Key Rotation Without Database Change" Bug
 
-Ví dụ thiếu an toàn:
+Unsafe example:
 
 ```java
 auditLogger.info("KEY_ACTIVATED");
-keyRepository.activate(newKeyId); // Có thể thất bại/rollback
+keyRepository.activate(newKeyId); // Might fail or roll back
 ```
 
-Nếu lệnh cập nhật key lỗi, audit đã tuyên bố thành công dù không có thay đổi nào được commit. Chiều ngược lại cũng nguy hiểm:
+If the key update fails, the audit claims success even though nothing committed. The reverse order is also dangerous:
 
 ```java
 keyRepository.activate(newKeyId);
-auditLogger.info("KEY_ACTIVATED"); // Có thể bị mất nếu process crash
+auditLogger.info("KEY_ACTIVATED"); // Lost if process crashes
 ```
 
-Nếu hệ thống crash sau commit trước khi ghi audit, một thay đổi bảo mật tồn tại **không có bản ghi audit**.
+If the process crashes after commit before logging, a security change exists **with no audit record**.
 
-### 7.2. Transactional outbox
+### 7.2. Transactional Outbox
 
-Nếu key metadata và outbox audit nằm trong **cùng một database có transaction thực**, có thể cập nhật cả hai nguyên tử:
+When key metadata and the audit outbox reside in the **same database supporting real transactions**, both can update atomically:
 
 ```mermaid
 flowchart LR
     A["Rotation service / policy check"] --> B["DB transaction"]
     B --> C["Update key metadata & revision"]
     B --> D["Insert audit outbox event"]
-    C --> E["COMMIT cùng transaction"]
+    C --> E["COMMIT same transaction"]
     D --> E
     E --> F["Outbox dispatcher"]
     F --> G["Audit sink: append-only / durable"]
     G --> H["Reader/Alert/Compliance"]
 ```
 
-Transaction commit bảo đảm: **khi thay đổi metadata đã commit, sự kiện tương ứng được ghi bền trong outbox**. Sau đó một publisher chuyển event sang audit sink:
+Transaction commit guarantees: **whenever metadata changes commit, the corresponding event is durably recorded in the outbox**. A publisher then relays events to the audit sink:
 
-- Publisher cần retry khi sink lỗi và giữ trạng thái chưa giao.
-- Delivery thực tế thường là **at-least-once**, vì publisher có thể crash sau gửi thành công nhưng trước khi đánh dấu đã gửi.
-- Audit sink/consumer dùng `event_id` duy nhất để **deduplicate**, không dựa vào “exactly-once” giả định.
-- Outbox record không được xóa trước khi có chính sách xác nhận/lưu trữ phù hợp.
-- Nếu key material được quản lý trong **vault bên ngoài database**, DB transaction không tự bao trùm lệnh tạo/rotate tại vault. Thiết kế **workflow/saga + reconcile** giữa vault state, metadata, revision và audit; chỉ phát event “đã kích hoạt” khi thực sự đạt điều kiện commit được xác định.
+- The publisher retries when the sink fails, keeping events marked undelivered.
+- Real-world delivery is usually **at-least-once**, since a publisher can crash after sending but before marking sent.
+- The audit sink/consumer uses unique `event_id` to **deduplicate**, never assuming idealized "exactly-once" delivery.
+- Outbox records must not be deleted prior to durable acknowledgment/retention rules.
+- When key material lives in an **external vault outside the database**, a single DB transaction does not cover vault creation/rotation. Design a **workflow/saga + reconciliation** across vault state, metadata, revision, and audit; emit "activated" only when defined commit conditions actually hold.
 
-**Một event SUCCEEDED phải mô tả transition đã commit**, còn một yêu cầu thử nhưng bị từ chối/rollback phải có event riêng với outcome `DENIED`/`FAILED`. Đừng ghi `SUCCEEDED` trong cùng transaction rồi sau đó rollback, cũng đừng phát nó qua một logger ngoài transaction trước commit.
+**A `SUCCEEDED` event must describe a committed transition**, while a rejected/rolled-back attempt emits a separate `DENIED`/`FAILED` event. Never log `SUCCEEDED` inside a transaction that later rolls back, nor emit it to an external logger before commit.
 
-### 7.3. Sự kiện thất bại và transaction rollback
+### 7.3. Failure Events and Transaction Rollbacks
 
-Một transaction bị rollback sẽ xóa cả outbox insert trong transaction đó. Vì thế audit cho **attempt bị từ chối** hoặc **transaction failed** cần được ghi **sau khi biết kết quả thất bại**, qua một kênh audit riêng có chính sách rõ (ví dụ một transaction tách biệt với dữ liệu tối thiểu).
+A rolled-back transaction erases any outbox insert inside that transaction. Consequently, audits for **rejected attempts** or **failed transactions** must be recorded **after learning of the failure**, via a separate audit channel with an explicit policy (e.g., an isolated transaction with minimal metadata).
 
-Không dùng `@Transactional` ở phương thức ghi event lỗi nếu nó vẫn tham gia cùng transaction đang rollback và kỳ vọng event còn tồn tại. Không bắt lỗi rồi trả HTTP 200 vì audit thất bại; xác định chính sách **fail closed** cho điều khiển key và cơ chế emergency nếu audit sink không sẵn sàng.
+Do not mark an error-auditing method `@Transactional` if it joins the rolling-back transaction and still expects the event to survive. Never swallow errors and return HTTP 200 if auditing fails; define **fail-closed** rules for key control and emergency procedures when the audit sink is unavailable.
 
-## 8. Java/Spring: ví dụ cập nhật state và lưu audit outbox
+## 8. Java/Spring: Example Updating State and Saving to Audit Outbox
 
-Ví dụ này tập trung vào **transition metadata và audit**. Việc sinh/distribute secret qua vault/KMS, xác thực operator, kiểm approvals và propagate tới gateway là các thành phần độc lập. Các type giao tiếp dưới đây là hợp đồng tối thiểu, có thể hiện thực bằng Spring Data/JPA/JDBC.
+This example focuses on **metadata transitions and auditing**. Vault/KMS secret generation/distribution, operator authentication, approval checks, and gateway propagation are independent components. The interfaces below define minimal contracts implementable with Spring Data/JPA/JDBC.
 
-### 8.1. Model và repository interfaces
+### 8.1. Models and Repository Interfaces
 
 ```java
 import java.time.Instant;
@@ -382,20 +382,20 @@ record RotationAuditOutboxEvent(
 ) {}
 
 interface HmacKeyMetadataRepository {
-    // Database adapter giữ row lock hoặc CAS phù hợp trong transaction.
+    // Database adapter holds row lock or CAS inside the transaction.
     HmacKeyMetadata lockByRef(String keyRef);
     void changeState(String keyRef, HmacKeyState next, long newRevision);
 }
 
 interface RotationAuditOutboxRepository {
-    // Cùng transaction/database với key metadata.
+    // Same transaction/database as key metadata.
     void insert(RotationAuditOutboxEvent event);
 }
 ```
 
-Lưu ý: `oldKeyAcceptUntil` là deadline đã được tính/duyệt bởi policy; ví dụ tiếp theo không trình bày đầy đủ code ghi deadline trong storage vì tùy schema. Trong hệ thống thật phải ghi deadline và key state atomically; audit cần thể hiện cùng policy/effective time, không chỉ tên trạng thái.
+Note: `oldKeyAcceptUntil` is a policy-calculated/approved deadline; the code below omits persisting the deadline field since that depends on storage schema. In production systems, persist the deadline and key state atomically; the audit must reflect the same policy/effective time, not just state names.
 
-### 8.2. Use case kích hoạt version mới
+### 8.2. Activating a New Key Version Use Case
 
 ```java
 import java.time.Clock;
@@ -430,8 +430,8 @@ public final class ActivateHmacRotationService {
         if (actor == null || !actor.canActivate()) {
             throw new AccessDeniedException("Rotation denied");
         }
-        // Trong ứng dụng thật: đối chiếu approval_ref, rotation_id,
-        // key-family scope và idempotency record từ control plane.
+        // In a real app: verify approval_ref, rotation_id,
+        // key-family scope, and idempotency record from control plane.
         if (actor.approvedChangeRef() == null) {
             throw new AccessDeniedException("Approval required");
         }
@@ -451,7 +451,7 @@ public final class ActivateHmacRotationService {
             Math.max(oldKey.revision(), newKey.revision()) + 1;
         Instant now = clock.instant();
 
-        // Adapter phải ghi đồng thời acceptUntil đã được phê duyệt.
+        // Adapter must simultaneously persist the approved acceptUntil.
         keys.changeState(newKey.keyRef(), HmacKeyState.ACTIVE, revision);
         keys.changeState(oldKey.keyRef(), HmacKeyState.RETIRING, revision);
 
@@ -487,19 +487,19 @@ public final class ActivateHmacRotationService {
 }
 ```
 
-Các lưu ý triển khai **bắt buộc** cho ví dụ:
+**Mandatory implementation notes** for this example:
 
-1. `@Transactional` chỉ bảo vệ khi repository key metadata và outbox **tham gia cùng transaction manager/database**, và adapter thực sự khóa hàng hoặc dùng CAS với kiểm revision. Không có row locking/CAS, hai request rotation song song có thể ghi đè nhau.
-2. Phương thức `lockByRef(...)` và `changeState(...)` là **abstraction của ví dụ**, không phải method có sẵn của Spring Data. Thứ tự khóa cần ổn định hoặc có deadlock retry phù hợp.
-3. Code minh họa chưa ghi `acceptUntil`. Hệ thống thật cần kiểm deadline hợp lệ, persist nó trong cùng transaction và thêm field vào audit event. Không triển khai literal snippet này làm rotation production nếu thiếu bước đó.
-4. `TrustedRotationActor` chỉ được tạo từ control-plane authentication và authorization đã kiểm tra, không bind trực tiếp từ JSON request. `approvedChangeRef` không được coi là hợp lệ chỉ vì là chuỗi khác `null`; phải kiểm approval thực tế, actor, hạn dùng và scope.
-5. `rotationId` phải có **idempotency uniqueness** và policy để retry không tạo hai lần activation/outbox event. Một constraint duy nhất hoặc state transition guard là cần thiết; ví dụ chỉ tập trung vào luồng thành công.
-6. Audit chỉ ghi **key reference/metadata**, không có field nào giữ secret. Access tới event/audit store vẫn cần phân quyền, retention và redaction.
-7. Nếu transaction rollback vì bất cứ lỗi nào, cả state update và outbox insert phải bị rollback. Sự kiện `ROTATION_FAILED` để điều tra phải được ghi ngoài transaction thất bại theo chính sách đã thiết kế.
+1. `@Transactional` protects atomicity only when key metadata and outbox repositories **share the same transaction manager/database**, and the adapter actually locks rows or uses CAS with revision checks. Without row locking/CAS, concurrent rotation requests can overwrite each other.
+2. `lockByRef(...)` and `changeState(...)` are **example abstractions**, not built-in Spring Data methods. Locking order should be consistent or backed by appropriate deadlock retries.
+3. The illustrative snippet does not persist `acceptUntil`. Production systems must validate the deadline, persist it in the same transaction, and include it in the audit event. Never deploy this literal snippet to production without that step.
+4. `TrustedRotationActor` must be built strictly from verified control-plane authentication and authorization, never bound directly from a JSON request. `approvedChangeRef` is not valid merely by being non-null; validate the real approval, actor, expiry, and scope.
+5. `rotationId` needs **idempotency uniqueness** and policies preventing retries from emitting duplicate activations/outbox events. A unique constraint or state-transition guard is required; this example focuses on the happy path.
+6. Audits record only **key references/metadata**, with zero secret fields. Access to the event/audit store still requires RBAC, retention, and redaction.
+7. If the transaction rolls back on any error, both state updates and outbox inserts must roll back. `ROTATION_FAILED` events for investigation must be recorded outside the failed transaction per design policy.
 
-### 8.3. Xuất audit event từ outbox
+### 8.3. Dispatching Audit Events from the Outbox
 
-Một dispatcher có thể đọc các outbox record chưa gửi, serialize thành JSON theo schema allowlist và gửi đến audit sink. Dispatcher cần:
+A dispatcher reads unshipped outbox rows, serializes them as allowlisted JSON, and sends them to the audit sink:
 
 ```text
 for each unshipped event ordered by stable cursor:
@@ -513,170 +513,170 @@ on delivery failure:
   retry with bounded backoff and dead-letter policy
 ```
 
-Mẫu trên là pseudocode về giao thức delivery. Không gọi `delete(event)` ngay sau khi enqueue bất đồng bộ nếu chưa có durable ack. Vì có thể gửi lại cùng event, audit consumer phải **dedup theo `event_id`**. Thứ tự giữa các phân vùng/instance không tự được bảo đảm; muốn tái tạo timeline theo một key family, dùng `config_revision`, `rotation_id` và `committed_at` đáng tin, không chỉ dựa vào thời điểm collector nhận được.
+This is delivery-protocol pseudocode. Never call `delete(event)` right after an async enqueue before receiving a durable acknowledgment. Because events may redeliver, the audit consumer must **deduplicate by `event_id`**. Cross-partition/instance ordering is not automatic; to reconstruct a key family's timeline, rely on `config_revision`, `rotation_id`, and trusted `committed_at` rather than collector ingestion timestamps alone.
 
-## 9. Audit qua nhiều backend instance, gateway và cache
+## 9. Auditing Across Backend Instances, Gateways, and Caches
 
-Một hệ thống HMAC thường có nhiều lớp có khả năng cache key/policy:
+An HMAC architecture typically has multiple layers caching keys and policies:
 
 ```mermaid
 flowchart TD
     A["Control plane: rotate key metadata + outbox"] --> B["Key registry / secret store"]
-    B --> C["Key cache của verifier node A"]
-    B --> D["Key cache của verifier node B"]
-    B --> E["Gateway HMAC verifier (nếu có)"]
+    B --> C["Key cache of verifier node A"]
+    B --> D["Key cache of verifier node B"]
+    B --> E["Gateway HMAC verifier (if any)"]
     A --> F["Rotation audit + config revision"]
     C --> G["HTTP authn events / key accept metrics"]
     D --> G
     E --> G
-    G --> H["So sánh adoption, lỗi 401, stale-key alerts"]
+    G --> H["Compare adoption, 401 errors, stale-key alerts"]
     F --> H
 ```
 
-### 9.1. Control-plane commit khác data-plane propagation
+### 9.1. Control-Plane Commit Differs from Data-Plane Propagation
 
-`KEY_REVOKED` trong control plane **không tự chứng minh** mọi verifier node đã ngừng chấp nhận key cũ. Một node có cache quá hạn hoặc mất kết nối có thể tiếp tục dùng dữ liệu cũ nếu cơ chế invalidation không đủ chặt.
+`KEY_REVOKED` in the control plane **does not prove** every verifier node has stopped accepting the old key. A node with a stale cache or lost connectivity can continue trusting old data if invalidation is loose.
 
-Nên theo dõi hai lớp bằng audit/telemetry:
+Track two layers via audits and telemetry:
 
-- **Lifecycle state committed:** Key đã đổi trạng thái tại registry; event có revision và thời điểm commit.
-- **Propagation observed:** Từng thành phần quan trọng đã tải/áp dụng revision mới, hoặc hết hạn cache theo chính sách chặt.
+- **Lifecycle state committed:** Key changed state in the registry; event carries revision and commit timestamp.
+- **Propagation observed:** Each critical component loaded/applied the new revision, or expired cache under strict policy.
 
-Ví dụ một sự kiện `KEY_POLICY_REVISION_APPLIED` ở verifier/gateway chỉ được phát sau khi node **thực sự** áp dụng revision, không phải khi vừa nhận notification. Nếu yêu cầu revoke có hiệu lực gần như tức thời, policy phải có cơ chế giảm/làm mất hiệu lực cache, kiểm trực tiếp hoặc fail closed khi không thể xác định tình trạng key.
+For example, a `KEY_POLICY_REVISION_APPLIED` event at a verifier/gateway must emit only after the node **actually applies** the revision, not upon merely receiving a notification. When near-instant revocation is required, the policy must shrink/invalidate caches, query directly, or fail closed if key freshness cannot be proven.
 
-### 9.2. Key ID và canonical request sau proxy
+### 9.2. Key IDs and Canonical Requests Behind Proxies
 
-Client có thể gửi `X-Hmac-Key-Id` và signature, nhưng gateway có thể làm thay đổi URI, Host, header casing, signed-header values hoặc body. Không kết luận “key rotation lỗi” từ một đợt `401` nếu thực tế canonicalization lệch giữa client và backend.
+A client sends `X-Hmac-Key-Id` and signature, yet a gateway may alter the URI, `Host`, header casing, signed-header values, or body. Do not conclude "key rotation broke" from a `401` spike if canonicalization actually drifted between client and backend.
 
-Điều tra cần kết nối:
+Investigations should correlate:
 
-1. Rotation ID và revision của key family.
-2. Phiên bản canonical request mà client/backend sử dụng.
-3. Route template và request ID đáng tin qua gateway.
-4. Key version được verifier **xác nhận** hoặc key candidate đã che giá trị ở rejection event.
-5. Lý do `SIGNATURE_INVALID`, `KEY_NOT_ACCEPTED`, `TIMESTAMP_OUT_OF_WINDOW` hay `NONCE_REPLAY` được phân tách.
+1. Rotation ID and key-family revision.
+2. Canonical request version used by client and backend.
+3. Route template and trusted request ID across the gateway.
+4. Key version **verified** by the verifier or masked candidate key in rejection events.
+5. Distinct reasons: `SIGNATURE_INVALID`, `KEY_NOT_ACCEPTED`, `TIMESTAMP_OUT_OF_WINDOW`, or `NONCE_REPLAY`.
 
-Không ghi raw full canonical request hoặc raw signed headers để debug, nhất là khi chứa query/body nhạy cảm. Có thể dùng test vectors trong môi trường không có dữ liệu thật và metrics/opaque refs trong production.
+Never log raw full canonical requests or raw signed headers for debugging, especially when they carry sensitive queries/bodies. Use test vectors in non-production environments and metrics/opaque references in production.
 
-### 9.3. Rotation và chống replay là hai chính sách độc lập
+### 9.3. Rotation and Replay Protection Are Independent Policies
 
-Trong overlap, old key và new key có thể được verifier chấp nhận. Hệ thống vẫn phải:
+During overlap, both old and new keys may be accepted by the verifier. The system must still:
 
-- Kiểm timestamp/nonce trên **từng request**.
-- Dùng nonce store có **atomic check-and-record** giữa nhiều instance.
-- Xác định scope nonce rõ (thường theo client/key theo hợp đồng).
-- Không xóa nonce store chỉ vì thực hiện key rotation, nếu việc đó cho phép phát lại request đã ký trong cửa sổ cũ.
-- Xem xét khi key mới mang cùng client identity: một lần duplicate request có thể được ký bằng hai key khác nhau; replay cache theo key đơn thuần không thay thế **idempotency/business deduplication** cho thao tác ghi.
+- Verify timestamp/nonce on **every request**.
+- Use a nonce store with **atomic check-and-record** across all instances.
+- Define nonce scope explicitly (typically per client/key per contract).
+- Never flush the nonce store solely because key rotation occurred if doing so allows replaying requests signed under the old window.
+- Consider cases where the new key shares the same client identity: duplicate requests could be signed under two different keys; a per-key replay cache does not replace **business idempotency/deduplication** on writes.
 
-Audit rotation không phải bộ chống replay. Một request bị từ chối vì `NONCE_REPLAY` là **authentication event**, còn việc đổi key là **lifecycle event**; cần phân biệt để alert không sai nguyên nhân.
+Audit rotation is not an anti-replay store. A request rejected for `NONCE_REPLAY` is an **authentication event**, whereas changing a key is a **lifecycle event**; keep them distinct so alerts point to the right root cause.
 
-## 10. Bảo vệ độ tin cậy của audit trail
+## 10. Protecting Audit Trail Integrity
 
-### 10.1. Append-only, retention và phân quyền
+### 10.1. Append-Only, Retention, and Access Control
 
-Audit về key lifecycle đặc biệt nhạy cảm: nó cho biết cấu trúc key family, thời gian rotation và thay đổi kiểm soát truy cập. Cần:
+Key lifecycle audits are especially sensitive: they reveal key-family structures, rotation schedules, and access-control changes. You should:
 
-- Giữ audit **append-only** ở tầng nghiệp vụ; mọi chỉnh sửa/hủy bỏ phải tạo event bù trừ hoặc record mới, không sửa sự kiện cũ âm thầm.
-- Phân quyền tách biệt cho operator, auditor, administrator của secret store và người quản lý logging pipeline.
-- Mã hóa khi truyền và lưu, với retention rõ theo chính sách tổ chức.
-- Giới hạn export/download, tìm kiếm và truy vấn theo tenant/scope.
-- Có cơ chế phát hiện event mất, không đúng thứ tự hoặc bị sửa theo yêu cầu compliance/risk của hệ thống.
-- Không dựa vào log local file vốn có thể mất khi pod/container được thay thế làm nguồn audit duy nhất.
+- Keep audits **append-only** at the business layer; corrections/cancellations emit compensating events or new records rather than silently editing old records.
+- Segregate permissions across operators, auditors, secret-store administrators, and logging-pipeline admins.
+- Encrypt in transit and at rest with explicit retention aligned to organizational policy.
+- Restrict exports/downloads, queries, and searches by tenant/scope.
+- Support detecting missing, out-of-order, or altered events matching compliance/risk requirements.
+- Never rely on ephemeral local pod/container files as the sole audit source.
 
-Nếu cần bảo vệ tính toàn vẹn mạnh hơn, có thể dùng storage bất biến, hash chain hoặc chữ ký của **hệ thống audit riêng** và neo/checkpoint ở nơi độc lập. **Hash chain đơn thuần** không giúp chống người có quyền sửa được toàn bộ chuỗi rồi tính lại hash nếu không có anchor/trust boundary phù hợp.
+For stronger integrity guarantees, use immutable storage, hash chains, or signatures issued by a **separate audit system** anchored/checkpointed independently. A **bare hash chain** alone cannot stop someone with permission to rewrite the entire chain and recompute hashes without an external anchor/trust boundary.
 
-### 10.2. Sự kiện audit không phải credential
+### 10.2. Audit Events Are Not Credentials
 
-Một event ghi `KEY_ACTIVATED` không phải chứng từ cho phép một verifier chấp nhận key ngoài policy. Data plane vẫn phải kiểm current key state, effective time, client scope, signature và replay. Tuyệt đối không dùng “đã có event activation trong log” làm cách **bypass kiểm key registry**.
+A `KEY_ACTIVATED` log event does not authorize a verifier to accept a key outside policy. The data plane must still check current key state, effective time, client scope, signature, and replay. Never use "an activation event exists in logs" to **bypass key registry checks**.
 
-Tương tự, một service có quyền ghi audit không tự có quyền rotate key. Nếu event publisher bị compromise, nó có thể ghi event giả nhưng không nên thay đổi được key state; hệ thống cần kiểm đối soát giữa committed state và audit history.
+Similarly, a service authorized to write audit events does not automatically hold permission to rotate keys. If an event publisher is compromised, it might emit fake events yet must be unable to mutate key state; reconcile committed state against audit history regularly.
 
-### 10.3. Đối soát định kỳ
+### 10.3. Periodic Reconciliation
 
-Một tiến trình reconciliation có thể so sánh:
+A reconciliation process can cross-check:
 
-| Nguồn dữ liệu | Điều được đối soát |
+| Data Source | What Is Reconciled |
 | --- | --- |
-| Key registry | State/revision hiện tại của từng key family |
+| Key registry | Current state/revision of each key family |
 | Rotation metadata | Rotation ID, approvals, effective time, deadline |
-| Audit outbox | Có event cho mọi transition commit không? |
-| Audit sink | Có đủ `event_id` tương ứng outbox, không bị sửa/thiếu không? |
-| Gateway/verifier telemetry | Revision được áp dụng, số lần old-key acceptance sau revoke |
-| Client adoption metrics | Mức độ chuyển từ key cũ sang key mới |
+| Audit outbox | Does an event exist for every committed transition? |
+| Audit sink | Are all `event_id`s from the outbox present without tampering or gaps? |
+| Gateway/verifier telemetry | Applied revisions, count of old-key acceptances post-revocation |
+| Client adoption metrics | Migration progress from old key to new key |
 
-Khi phát hiện metadata có revision mới nhưng không có audit event tương ứng, phải đánh dấu sự cố kiểm toán để điều tra; đừng tự thêm `KEY_ACTIVATED` giả với timestamp cũ mà không ghi rõ đó là **reconciliation/backfill**. Nếu cần backfill, phải có event riêng `AUDIT_GAP_RECONCILED` liên kết evidence và actor đã thực hiện.
+When metadata shows a newer revision lacking a matching audit event, flag an audit incident for investigation; never fabricate a backdated `KEY_ACTIVATED` event pretending it fired on time. If backfilling is required, emit a distinct `AUDIT_GAP_RECONCILED` event linking evidence and the performing actor.
 
-## 11. Trường hợp đặc biệt: rollback, retry, concurrency và sự cố
+## 11. Edge Cases: Rollback, Retries, Concurrency, and Incidents
 
-### 11.1. Rollback khác “khôi phục secret cũ”
+### 11.1. Rollback Is Not "Restoring the Old Secret"
 
-Nếu key mới gây lỗi do client rollout chưa hoàn tất, có thể cần dừng activation, gia hạn overlap **nếu policy cho phép**, hoặc chuyển traffic theo kế hoạch xử lý sự cố. Nhưng:
+If a new key causes errors because client rollout is incomplete, you may need to pause activation, extend overlap **if policy permits**, or shift traffic per incident plans. However:
 
-- Key đã được xác định là **compromised/revoked** không được tự động kích hoạt lại chỉ vì rollback.
-- Mọi thay đổi deadline hoặc trạng thái đều phải có audit transition mới, approver và lý do.
-- Không sửa event activation cũ từ `SUCCEEDED` thành `FAILED` để “xóa lịch sử”.
-- Nếu rollback cần tạo một key version khác, đó là một rotation mới, có rotation ID và state transitions riêng.
+- Keys marked **compromised/revoked** must never be auto-reactivated for rollback.
+- Any deadline or state change requires a new audit transition, approver, and reason.
+- Never overwrite an old activation event from `SUCCEEDED` to `FAILED` to "erase history."
+- If rolling back requires creating another key version, execute it as a new rotation with its own rotation ID and state transitions.
 
-### 11.2. Retry phải idempotent
+### 11.2. Retries Must Be Idempotent
 
-Control plane có thể timeout sau khi transaction commit; client quản trị retry cùng request. Nếu không có `rotation_id`/idempotency key và kiểm trạng thái, có thể tạo thêm phiên bản key, ghi đôi audit hoặc thay đổi chồng lấn.
+The control plane may time out after transaction commit, prompting admin clients to retry the same request. Without a `rotation_id`/idempotency key and state checks, retries could mint extra key versions, double-log audits, or corrupt overlap windows.
 
-Thiết kế:
+Design:
 
-- Áp unique constraint cho rotation request theo scope và idempotency key.
-- Khi retry, trả lại trạng thái/tham chiếu của operation đã commit thay vì tạo sự kiện activation mới.
-- Nếu command khác dữ liệu nhưng trùng idempotency key, từ chối xung đột thay vì sửa lịch sử.
-- Audit attempt retry chỉ khi thật sự cần vận hành, nhưng không được nhân đôi **business transition event**.
+- Enforce unique constraints on rotation requests by scope and idempotency key.
+- On retry, return the state/reference of the already-committed operation instead of emitting new activation events.
+- If a command carries different parameters under the same idempotency key, reject the conflict rather than rewriting history.
+- Audit retry attempts only when operationally necessary, never duplicating **business transition events**.
 
-### 11.3. Hai operator cùng rotate một key family
+### 11.3. Two Operators Rotating the Same Key Family Concurrently
 
-Nếu hai luồng cùng thấy old key ACTIVE, mỗi luồng có thể định kích hoạt new key khác nhau. Dùng row lock/CAS, config revision hoặc một lease có kiểm soát. Luồng thất bại ghi outcome `DENIED`/`FAILED` ở kênh phù hợp, không ghi `SUCCEEDED` cho transition không commit.
+If two threads both observe the old key as `ACTIVE`, each might try activating a different new key. Use row locks/CAS, config revisions, or controlled leases. The losing thread records `DENIED`/`FAILED` in the appropriate channel—never `SUCCEEDED` for an uncommitted transition.
 
-Không dùng mutex trong memory một instance để giả định toàn cụm đã serialize rotation. Version monotonic và log transitions giúp hậu kiểm khi có race.
+Never rely on an in-memory mutex on one instance assuming it serializes rotation cluster-wide. Monotonic versions and transition logs enable post-hoc race detection.
 
-### 11.4. Clock skew, effective time và event order
+### 11.4. Clock Skew, Effective Time, and Event Order
 
-Timestamp client chống replay không phải đồng hồ dùng để xác định key rotation đã commit. Event `occurred_at` nên dùng đồng hồ server tin cậy; transaction revision/order là nguồn tốt hơn để xác định thứ tự khi nhiều node có clock skew.
+Client anti-replay timestamps are not the clock determining when key rotation committed. Event `occurred_at` must use a trusted server clock; transaction revisions/sequence numbers provide a better ordering source across nodes with clock skew.
 
-Nếu một job đặt `effective_at` trong tương lai, phải phân biệt:
+If a job schedules `effective_at` in the future, distinguish:
 
-- `ROTATION_SCHEDULED` — mới ghi lịch.
-- `KEY_ACTIVATED` — activation thực sự có hiệu lực theo chính sách.
+- `ROTATION_SCHEDULED` — merely scheduled.
+- `KEY_ACTIVATED` — activation actually in effect per policy.
 
-Một log collector có thể nhận event muộn hoặc out-of-order; auditor cần xem `rotation_id`, `config_revision` và mốc commit/effective time, không chỉ sort theo timestamp collector.
+A log collector may receive events late or out of order; auditors should examine `rotation_id`, `config_revision`, and commit/effective timestamps rather than sorting solely by collector arrival time.
 
-## 12. Kiểm thử audit rotation từ service đến verifier
+## 12. Testing Audit Rotation from Service to Verifier
 
-### 12.1. Ma trận kiểm thử nghiệp vụ và audit
+### 12.1. Business and Audit Test Matrix
 
-| Tình huống | Key state/authorization mong đợi | Rotation audit mong đợi |
+| Scenario | Expected Key State/Authorization | Expected Rotation Audit |
 | --- | --- | --- |
-| Operator hợp lệ tạo yêu cầu rotation | Chưa đổi key đang được chấp nhận | `ROTATION_REQUESTED` một lần |
-| Yêu cầu cần approval nhưng chưa được duyệt | Không activate | Denied/attempt event, không có `KEY_ACTIVATED` |
-| Approved job stage version mới | New key `STAGED`, chưa được chấp nhận | `KEY_STAGED` đã commit |
-| Activate new key thành công | New `ACTIVE`; old `RETIRING` đúng deadline | `KEY_ACTIVATED` + `KEY_RETIREMENT_STARTED`, chung rotation ID/revision |
-| Transaction update state lỗi/rollback | State cũ không đổi | **Không có** success outbox event đã commit; có failure audit riêng nếu policy |
-| Outbox publisher gửi lại một event | Không đổi state | Audit sink chỉ hiển thị một logical event theo `event_id` |
-| Hai operator activate đồng thời | Chỉ một transition hợp lệ theo version | Không có hai success transition trái ngược |
-| Retry cùng rotation id sau timeout | Không tạo thêm key/transition | Không thêm business success event mới |
-| Key cũ hết thời hạn và revoke | Old key không được verifier chấp nhận | `KEY_REVOKED` với metadata đúng |
-| Cache node chưa tải revision revoke | Phải phát hiện, xử lý theo fail-safe policy | Alert về propagation lag và revision cũ |
-| Rotation do compromise | Không kéo dài overlap tùy tiện | `EMERGENCY_KEY_REVOKED`, actor/incident ref |
-| Key đã revoke bị yêu cầu “rollback” | Không tự re-activate | Denial hoặc workflow mới được audit |
-| HMAC đúng nhưng client thiếu authority | HMAC thành công, HTTP 403 | Authentication/authorization event, **không phải** rotation failure |
-| HMAC sai vì proxy rewrite URI | HTTP 401 hoặc lỗi gateway theo contract | Không giả tạo lifecycle event; quan sát authn signature error |
-| Replay nonce trong overlap | Request replay bị từ chối | Authentication replay event, không ghi sai key rotation |
-| Secret sentinel xuất hiện trong input | Audit không chứa secret | Redaction/allowlist test PASS |
-| Audit sink gián đoạn | Outbox giữ pending/retry | Monitoring/audit-delivery error theo policy |
+| Authorized operator requests rotation | Accepted key unchanged | `ROTATION_REQUESTED` once |
+| Request requires approval but lacks it | Not activated | Denied/attempt event, no `KEY_ACTIVATED` |
+| Approved job stages new version | New key `STAGED`, not yet accepted | Committed `KEY_STAGED` |
+| Activate new key succeeds | New `ACTIVE`; old `RETIRING` with deadline | `KEY_ACTIVATED` + `KEY_RETIREMENT_STARTED`, sharing rotation ID/revision |
+| State update transaction fails/rolls back | Old state unchanged | **No** committed success outbox event; separate failure audit if policy requires |
+| Outbox publisher redelivers an event | State unchanged | Audit sink displays single logical event per `event_id` |
+| Two operators activate concurrently | Exactly one valid transition per version | No two conflicting success transitions |
+| Retry same rotation ID after timeout | No extra keys/transitions created | No new business success event |
+| Old key expires and is revoked | Old key rejected by verifier | `KEY_REVOKED` with accurate metadata |
+| Node cache lacks revocation revision | Detected and handled per fail-safe policy | Alert on propagation lag and stale revision |
+| Compromise-driven rotation | Overlap not extended arbitrarily | `EMERGENCY_KEY_REVOKED`, actor/incident ref |
+| Rollback requested on revoked key | Not auto-reactivated | Audited denial or new rotation workflow |
+| Valid HMAC, client lacks authority | HMAC succeeds, HTTP 403 | Authentication/authorization events, **not** rotation failure |
+| Invalid HMAC due to proxy URI rewrite | HTTP 401 or gateway error per contract | No fabricated lifecycle event; authn signature error observed |
+| Nonce replay during overlap | Replayed request rejected | Authentication replay event, no false key rotation log |
+| Secret sentinel injected into input | Audit contains no secret | Redaction/allowlist test PASS |
+| Audit sink disrupted | Outbox remains pending/retrying | Monitoring/audit-delivery error per policy |
 
-### 12.2. Test transition và outbox atomicity
+### 12.2. Testing Transitions and Outbox Atomicity
 
-Ví dụ kiểm tra ở mức ý tưởng với JUnit/Spring transaction test:
+Conceptual test with JUnit/Spring transaction testing:
 
 ```java
 @Test
 void activationCommitsTwoTransitionsAndTwoOutboxEvents() {
-    // given: old ACTIVE, new STAGED, approval hợp lệ
+    // given: old ACTIVE, new STAGED, valid approval
     rotationService.activate(command, trustedActor);
 
     assertThat(keyStore.stateOf(command.newKeyRef()))
@@ -692,13 +692,13 @@ void activationCommitsTwoTransitionsAndTwoOutboxEvents() {
 }
 ```
 
-Đây là đoạn trong một test class có fixture `rotationService`, `keyStore`, `outbox`, `command` và `trustedActor` do dự án định nghĩa. Test **phải chạy với DB transaction thật** và kiểm kết quả sau commit, không chỉ mock repository rồi giả định tính nguyên tử. Nếu test class bọc `@Transactional` và tự rollback, cần một test với transaction boundary thực tế hoặc `TestTransaction`/kiểm sau commit để chứng minh outbox durability.
+This snippet belongs to a test class with project-defined fixtures `rotationService`, `keyStore`, `outbox`, `command`, and `trustedActor`. Tests **must run against real DB transactions** and check post-commit state rather than mocking repositories and assuming atomicity. If a test class uses auto-rolling-back `@Transactional`, run a real transaction boundary or `TestTransaction`/post-commit check to prove outbox durability.
 
-Ca rollback cần mô phỏng `outbox.insert(...)` bị lỗi và bảo đảm **không có key state mới được commit**; ca commit-success-crash cần mô phỏng dispatcher lỗi và bảo đảm outbox record vẫn còn để retry.
+A rollback test must simulate `outbox.insert(...)` failing and verify **no new key state committed**; a post-commit crash test must simulate dispatcher failure and confirm the outbox record persists for retry.
 
-### 12.3. Kiểm sentinel: secret không xuất hiện trong bất kỳ event nào
+### 12.3. Sentinel Check: Secrets Never Appear in Any Event
 
-Tạo một secret giả có dấu hiệu nhận dạng:
+Create a synthetic secret with an identifiable sentinel:
 
 ```text
 SECRET_MATERIAL_DO_NOT_LOG_ROTATION_TEST
@@ -706,75 +706,75 @@ EXPECTED_HMAC_SIGNATURE_DO_NOT_LOG
 RAW_BODY_WITH_PRIVATE_DATA_DO_NOT_LOG
 ```
 
-Cho fixture cấp secret qua vault adapter, chạy rotation và thu **serialized audit event từ encoder cuối**. Assertion cần bao gồm:
+Have the fixture provide the secret via the vault adapter, run rotation, and capture **serialized audit events from the final encoder**. Assertions should confirm:
 
-- Không có secret/signed request body/signature trong event payload, MDC, exception message hoặc transport headers gửi đến audit sink.
-- Key reference trong event là opaque ID, không phải secret/trích đoạn secret.
-- Actor được lấy từ trusted control-plane principal, không lấy từ header `X-Operator` của request chưa được xác minh.
-- Event denied không tự gán success/approval khi thao tác bị từ chối.
-- Khi hai rotation jobs chạy đồng thời, mỗi committed state transition có audit event tương ứng và `config_revision` nhất quán.
-- Khi publisher retry, audit sink vẫn deduplicate đúng theo `event_id`.
+- No secret/signed request body/signature appears in event payloads, MDC, exception messages, or transport headers sent to the audit sink.
+- Key references in events are opaque IDs, not secrets or secret substrings.
+- Actor comes from the trusted control-plane principal, never an unverified `X-Operator` header.
+- Denied events never claim success/approval when operations are rejected.
+- Under concurrent rotation jobs, each committed state transition has a matching audit event and consistent `config_revision`.
+- When the publisher retries, the audit sink deduplicates accurately by `event_id`.
 
-### 12.4. End-to-end qua gateway và data plane
+### 12.4. End-to-End Across Gateway and Data Plane
 
-Một test integration mạnh cần:
+A robust integration test should:
 
-1. Phát hành key mới bằng quy trình kiểm thử có audit.
-2. Trong trạng thái `STAGED`, request ký bằng key mới bị từ chối.
-3. Sau activation, request ký bằng key mới thành công nếu timestamp/nonce và quyền hợp lệ.
-4. Trong overlap, kiểm key cũ chỉ còn được dùng đúng cửa sổ.
-5. Sau revoke, key cũ bị từ chối trên **mọi verifier/gateway instance**, kể cả node vừa khởi động lại hoặc còn cache.
-6. So sánh rotation events, policy revision, authentication success/rejected metrics và response 401/403.
-7. Lặp lại qua proxy có path rewrite/header normalization để tách lỗi canonicalization khỏi lỗi key lifecycle.
-8. Bảo đảm status 403 khi thiếu authority không tạo nhầm `KEY_REVOKED` hoặc `ROTATION_FAILED`.
+1. Issue a new key through the audited provisioning workflow.
+2. Verify requests signed with the `STAGED` key are rejected.
+3. After activation, verify requests signed with the new key succeed when timestamp/nonce and permissions are valid.
+4. During overlap, verify the old key works strictly within its window.
+5. Post-revocation, verify the old key is rejected across **all verifier/gateway instances**, including newly restarted or cached nodes.
+6. Correlate rotation events, policy revisions, authentication success/rejection metrics, and 401/403 responses.
+7. Repeat through a path-rewriting/header-normalizing proxy to separate canonicalization errors from key lifecycle errors.
+8. Confirm 403 insufficient-authority errors never emit `KEY_REVOKED` or `ROTATION_FAILED`.
 
-Không dựa vào duy nhất `@WithMockUser` để kết luận HMAC verifier hoạt động: nó có thể tạo Authentication trực tiếp mà không đi qua signature verification. Hãy dùng test vectors HMAC thật với secret fixture, canonical request cố định, clock được kiểm soát và nonce store test có tính nguyên tử.
+Never rely solely on `@WithMockUser` to conclude the HMAC verifier works: it can inject an `Authentication` without executing signature verification. Use real HMAC test vectors with fixture secrets, fixed canonical requests, controlled clocks, and an atomic test nonce store.
 
-## 13. Alert và vận hành sau rotation
+## 13. Alerting and Post-Rotation Operations
 
-Một dashboard rotation nên có hai nhóm dữ liệu:
+A rotation dashboard should display two data groups:
 
-**Control plane:** Số rotation theo trạng thái, thời gian từ request → approve → activate → revoke, số deadline quá hạn, số lỗi outbox/delivery, tỷ lệ node áp dụng config revision mới.
+**Control plane:** Rotation counts by state, durations from request → approve → activate → revoke, overdue deadlines, outbox/delivery errors, percentage of nodes running the latest config revision.
 
-**Data plane:** Tỷ lệ HMAC authentication success/failure theo key family/version đã được giảm nhạy cảm, `KEY_NOT_ACCEPTED` sau revoke, `SIGNATURE_INVALID` sau deploy gateway, `NONCE_REPLAY`, các 401/403 theo route template.
+**Data plane:** HMAC authentication success/failure rates by sanitized key family/version, `KEY_NOT_ACCEPTED` post-revocation, `SIGNATURE_INVALID` post-gateway deploy, `NONCE_REPLAY`, and 401/403s by route template.
 
-Một số cảnh báo hữu ích:
+Useful alerts:
 
-| Cảnh báo | Tín hiệu | Hành động điều tra |
+| Alert | Signal | Investigation Action |
 | --- | --- | --- |
-| Old key accepted after revoke | Authn success trên key version đã REVOKED | Kiểm cache, data-plane revision, bypass gateway và quy tắc effective time |
-| Rotation without approval | Transition không có approval hợp lệ | Kiểm workflow control-plane và quyền của rotation controller |
-| Pending outbox too long | Event committed nhưng chưa có durable ack | Kiểm publisher, sink, queue và retention |
-| Revision propagation lag | Gateway/node chưa áp dụng revision mục tiêu | Kiểm cache invalidation, kết nối registry và fail-safe policy |
-| Surge in signature failures after activation | `SIGNATURE_INVALID` tăng đột ngột | Kiểm client rollout, key ID, canonicalization, body/proxy transformation |
-| Unexpected 403 after rotation | Authn success nhưng `AUTHZ_DENIED` tăng | Kiểm mapping key→client authorities, tenant scope và permission cache |
-| Late or missing revoke | Key RETIRING đã quá `acceptUntil` | Kiểm scheduler, policy và khả năng chấp nhận key trên data plane |
+| Old key accepted after revoke | Authn success on a `REVOKED` key version | Check caches, data-plane revisions, gateway bypasses, and effective-time rules |
+| Rotation without approval | Transition lacks valid approval | Inspect control-plane workflow and rotation controller permissions |
+| Pending outbox too long | Committed event lacks durable ack | Inspect publisher, sink, queues, and retention |
+| Revision propagation lag | Gateway/node has not applied target revision | Check cache invalidation, registry connectivity, and fail-safe policy |
+| Surge in signature failures after activation | Spike in `SIGNATURE_INVALID` | Check client rollout, key ID, canonicalization, and body/proxy transforms |
+| Unexpected 403 after rotation | Authn succeeds yet `AUTHZ_DENIED` rises | Check key→client authority mappings, tenant scopes, and permission caches |
+| Late or missing revoke | `RETIRING` key past `acceptUntil` | Check scheduler, policy, and data-plane acceptance logic |
 
-Không dùng raw key ID, nonce, request ID hoặc client-supplied URI làm metric label không giới hạn. Sử dụng `key_family_ref`/`policy_version` ở mức cardinality cho phép và phân quyền người xem telemetry.
+Never use raw key IDs, nonces, request IDs, or client-supplied URIs as unbounded metric labels. Use `key_family_ref`/`policy_version` within cardinality limits and restrict telemetry access.
 
-### 13.1. Khi phát hiện audit gap
+### 13.1. When an Audit Gap Is Detected
 
-Nếu có state thay đổi nhưng thiếu event:
+If a state changed yet an event is missing:
 
-1. Tạm dừng các rotation tự động mới nếu policy/rủi ro yêu cầu.
-2. Kiểm outbox, transaction log, registry revision, secret-store audit và status của publisher.
-3. Đối chiếu timestamp, actor, approval, key family và revision bằng dữ liệu có thẩm quyền.
-4. Ghi một **reconciliation event** mới với evidence reference và outcome, không giả mạo lại sự kiện gốc như thể nó đã được phát đúng hạn.
-5. Xác định quy trình khắc phục và theo dõi tới khi event delivery/retention được khôi phục.
+1. Pause new automated rotations if policy/risk warrants it.
+2. Inspect the outbox, transaction logs, registry revisions, secret-store audits, and publisher status.
+3. Reconcile timestamp, actor, approval, key family, and revision using authoritative sources.
+4. Emit a new **reconciliation event** citing evidence references and outcome—never fabricate the original event as if emitted on time.
+5. Remediate the root cause and monitor until event delivery/retention recover.
 
-Với incident nghi compromise, ưu tiên chặn khả năng sử dụng key bị lộ; không trì hoãn revoke chỉ để chờ logger text hoạt động. Cách xử lý trường hợp audit store không sẵn sàng cần được quyết định từ trước theo policy kiểm soát thay đổi và break-glass procedure.
+For suspected compromise incidents, prioritize blocking use of the exposed key; never delay revocation waiting for a text logger to recover. Behavior when the audit store is unavailable must be decided upfront under change-control policies and break-glass procedures.
 
-## 14. Checklist thiết kế Audit rotation
+## 14. Audit Rotation Design Checklist
 
-1. **Tách khái niệm:** Audit key rotation khác log rotation; lifecycle event khác authentication/authorization event.
-2. **Định nghĩa state machine:** `STAGED`, `ACTIVE`, `RETIRING`, `REVOKED` và các transition được phép, deadline/effective time, chính sách emergency revoke.
-3. **Xác định actor và approval đáng tin:** RBAC/control-plane authn, tenant scope, separation of duties và event cho các attempt bị từ chối.
-4. **Dùng schema allowlist:** `event_id`, `rotation_id`, `action`, `outcome`, `key_ref`, `state_before`/`state_after`, revision và thời điểm; không log secret.
-5. **Ghi trạng thái và audit nguyên tử khi có thể:** dùng transaction/outbox cùng DB, idempotency, dedup; reconcile khi secret store là hệ thống khác.
-6. **Đối chiếu control-plane và data-plane:** theo dõi áp dụng revision, stale cache, gateway và thời điểm old key thực sự ngừng được chấp nhận.
-7. **Không làm yếu replay protection:** timestamp/nonce vẫn phải được kiểm trên mọi request và mọi key được phép trong overlap, qua nhiều instance.
-8. **Kiểm 401/403 đúng nghĩa:** key không được chấp nhận/chữ ký sai là lỗi xác thực; HMAC đúng nhưng thiếu quyền là lỗi phân quyền.
-9. **Bảo vệ audit trail:** append-only, phân quyền, mã hóa, retention, phát hiện thiếu/sửa event và kiểm output cuối không chứa dữ liệu nhạy cảm.
-10. **Kiểm thử tình huống khó:** transaction rollback, publisher retry, rotation đồng thời, approval denied, emergency revoke, key cache cũ và gateway rewrite.
+1. **Separate concepts:** Key rotation auditing differs from log rotation; lifecycle events differ from authentication/authorization events.
+2. **Define the state machine:** `STAGED`, `ACTIVE`, `RETIRING`, `REVOKED` with allowed transitions, deadlines/effective times, and emergency revocation policies.
+3. **Establish trusted actors and approvals:** Control-plane RBAC/authn, tenant scoping, separation of duties, and events for denied attempts.
+4. **Use an allowlisted schema:** `event_id`, `rotation_id`, `action`, `outcome`, `key_ref`, `state_before`/`state_after`, revision, and timestamp; never log secrets.
+5. **Persist state and audits atomically where possible:** Use same-DB transactions/outboxes, idempotency, and deduplication; reconcile when the secret store is external.
+6. **Reconcile control plane and data plane:** Track revision rollout, stale caches, gateways, and when the old key truly stops being accepted.
+7. **Never weaken replay protection:** Timestamp/nonce checks remain mandatory on every request and every permitted key during overlap across all instances.
+8. **Distinguish 401 vs. 403 accurately:** Unacceptable keys/bad signatures are authentication failures; valid HMAC lacking permission is an authorization denial.
+9. **Protect the audit trail:** Append-only, RBAC, encryption, retention, missing/tampered event detection, and verifying final outputs omit sensitive data.
+10. **Test hard scenarios:** Transaction rollbacks, publisher retries, concurrent rotations, denied approvals, emergency revocations, stale key caches, and gateway rewrites.
 
-**Điểm cần nhớ:** Audit rotation là **bằng chứng về quá trình thay đổi quyền chấp nhận HMAC key**, không phải nơi chứa secret và không phải cơ chế tự xác minh request. Một bản audit đáng tin phải gắn kết **actor đã xác thực, transition đã commit, policy/version, thời điểm hiệu lực và kết quả phân phối đến verifier**. Khi kết hợp audit đó với kiểm tra HMAC, timestamp/nonce chống replay, key rotation policy và authorization độc lập, hệ thống mới có thể giải thích chính xác *ai đã thay đổi key nào, từ khi nào request dùng key đó được chấp nhận và vì sao một request bị từ chối*.
+**Key Takeaway:** Audit rotation provides **evidence of changes to HMAC key acceptance**, not secret storage and not request verification itself. A trustworthy audit links **verified actor, committed transition, policy/version, effective time, and verifier propagation results**. Combined with HMAC verification, timestamp/nonce anti-replay, key rotation policies, and independent authorization, the system can accurately explain *who changed which key, when requests under that key became accepted, and why a request was rejected*.

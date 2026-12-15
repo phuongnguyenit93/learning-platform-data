@@ -1,136 +1,136 @@
-# Identity attribute minimization
+# Identity Attribute Minimization
 
-## 1. Tối thiểu hóa thuộc tính danh tính là gì?
+## 1. What Is Identity Attribute Minimization?
 
-**Identity attribute minimization** là việc giới hạn các thuộc tính danh tính được thu thập, xử lý, truyền đi và lưu giữ ở mức cần thiết cho một mục đích cụ thể. Trong hệ thống IAM, câu hỏi không chỉ là “ứng dụng có lấy được dữ liệu này không?”, mà còn là “ứng dụng cần biết dữ liệu này để thực hiện chức năng nào, trong bao lâu và với độ chi tiết nào?”.
+**Identity attribute minimization** is limiting the identity attributes collected, processed, transmitted, and retained to what is necessary for a specific purpose. In an IAM system, the question is not just "can the application obtain this data?", but also "which feature does the application need this data for, for how long, and at what granularity?"
 
-Một tài khoản có thể gắn với họ tên, email, số điện thoại, ngày sinh, đơn vị công tác, chức danh, nhóm quyền, thiết bị và nhiều thuộc tính khác. Việc kho danh tính có các dữ liệu đó không có nghĩa mọi ứng dụng đăng nhập qua SSO đều cần nhận toàn bộ hồ sơ.
+An account may be associated with a full name, email, phone number, date of birth, organizational unit, job title, permission groups, devices, and many other attributes. The fact that an identity store holds that data does not mean every application signing in via SSO needs to receive the entire profile.
 
-Ví dụ, cổng học nội bộ cần nhận biết cùng một người qua nhiều lần đăng nhập để lưu tiến độ. Nó có thể cần một định danh ổn định dành cho ứng dụng, nhưng không nhất thiết cần ngày sinh, địa chỉ nhà hoặc số điện thoại. Nếu chức năng thông báo thực sự dùng email, email cần được cấp cho đúng chức năng đó thay vì tự động đưa vào mọi token và log.
+For example, an internal learning portal needs to recognize the same person across multiple sign-ins to save progress. It may need a stable application-scoped identifier, but it does not necessarily need date of birth, home address, or phone number. If a notification feature genuinely uses email, email should be supplied specifically for that feature rather than automatically placed into every token and log.
 
-Tối thiểu hóa giúp giảm dữ liệu bị lộ khi token, ứng dụng hoặc log gặp sự cố; giảm khả năng liên kết hoạt động giữa các hệ thống; đồng thời giảm số bản sao phải cập nhật, thu hồi và xử lý khi vòng đời tài khoản thay đổi.
+Minimization reduces the data exposed when a token, application, or log suffers an incident; reduces cross-system activity correlation; and reduces the number of copies that must be updated, revoked, and processed when the account lifecycle changes.
 
-Đây không phải việc xóa mọi thuộc tính hay làm hệ thống không còn đủ thông tin để xác thực, phân quyền và kiểm toán. Mục tiêu là **đủ thông tin cho quyết định được phép thực hiện, với phạm vi và thời gian phù hợp**.
+This is not about deleting all attributes or depriving the system of enough information to authenticate, authorize, and audit. The goal is **enough information for the permitted decision, within an appropriate scope and duration**.
 
-## 2. Những loại dữ liệu cần đưa vào phạm vi xem xét
+## 2. Types of Data to Include in Scope
 
-Trong IAM, thuộc tính danh tính không chỉ là thông tin hồ sơ do người dùng nhập.
+In IAM, identity attributes are not limited to profile information entered by the user.
 
-| Nhóm | Ví dụ | Câu hỏi cần đặt ra |
+| Category | Examples | Questions to Ask |
 | --- | --- | --- |
-| Định danh | Subject ID, mã nhân viên, email | Bên nhận cần nhận biết ổn định hay cần biết danh tính ngoài đời? |
-| Hồ sơ | Họ tên, ngày sinh, địa chỉ, ảnh | Chức năng nào dùng từng trường và cần độ chi tiết đến đâu? |
-| Thuộc tính tổ chức | Phòng ban, đơn vị, chức danh, người quản lý | Cần giá trị gốc hay chỉ cần kết quả đủ điều kiện? |
-| Thuộc tính quyền | Role, group, entitlement | Cần quyền của ứng dụng này hay toàn bộ quyền trong tổ chức? |
-| Ngữ cảnh xác thực | Thời điểm xác thực, mức bảo đảm, phương thức đã dùng | Quyết định truy cập có yêu cầu thông tin này không? |
-| Ngữ cảnh truy cập | Thiết bị, vị trí, tín hiệu rủi ro | Quyết định cần tín hiệu chi tiết hay chỉ trạng thái đã đánh giá? |
-| Dữ liệu suy ra | Đủ tuổi, thuộc nhóm đủ điều kiện, trạng thái nhân sự | Bản thân kết quả suy ra có tiết lộ thông tin nhạy cảm không? |
+| Identifiers | Subject ID, employee ID, email | Does the recipient need stable recognition or real-world identity? |
+| Profile | Full name, date of birth, address, photo | Which feature uses each field and to what granularity? |
+| Organizational attributes | Department, unit, job title, manager | Is the raw value needed or only an eligibility result? |
+| Entitlement attributes | Roles, groups, entitlements | Does it need permissions for this app or all permissions across the organization? |
+| Authentication context | Auth timestamp, assurance level, method used | Does the access decision require this information? |
+| Access context | Device, location, risk signals | Does the decision need detailed signals or only an evaluated status? |
+| Derived data | Of age, belongs to eligible group, employment status | Does the derived result itself disclose sensitive information? |
 
-Credential như mật khẩu, khóa riêng, secret của workload và vật liệu khôi phục cần cơ chế bảo vệ riêng; không coi chúng là trường hồ sơ thông thường để phân phối cho ứng dụng. Một ứng dụng dựa vào IdP xác thực thường không cần nhận mật khẩu hoặc mã MFA mà IdP đã dùng.
+Credentials such as passwords, private keys, workload secrets, and recovery material require separate protection mechanisms; do not treat them as ordinary profile fields to distribute to applications. An application relying on an IdP for authentication normally does not need to receive the password or MFA code the IdP used.
 
-Ngay cả một giá trị boolean cũng có thể nhạy cảm. `eligible_for_benefit=true` có thể tiết lộ việc thuộc một nhóm cá nhân đặc thù. Do đó “ít byte hơn” chưa chắc đã giảm đủ rủi ro; cần xét ý nghĩa, bên nhận và khả năng kết hợp với dữ liệu khác.
+Even a boolean value can be sensitive. `eligible_for_benefit=true` can reveal membership in a particular group of individuals. Therefore, "fewer bytes" does not automatically mean sufficient risk reduction; consider meaning, recipients, and combinability with other data.
 
-## 3. Tối thiểu hóa ở nhiều chiều
+## 3. Minimization Across Multiple Dimensions
 
-### 3.1. Số thuộc tính
+### 3.1. Attribute Count
 
-Không thu thập hoặc phát hành một trường chỉ vì biểu mẫu, SDK hay schema hỗ trợ nó. Nếu chức năng ghi nhận tiến độ học chỉ cần subject, thêm ngày sinh không tạo ra giá trị cho chức năng đó.
+Do not collect or issue a field simply because a form, SDK, or schema supports it. If a learning progress tracking feature only needs a subject, adding date of birth creates no value for that feature.
 
-### 3.2. Độ chi tiết
+### 3.2. Granularity
 
-Một quyết định có thể cần biết “đủ 18 tuổi” thay vì ngày, tháng, năm sinh; hoặc “thiết bị đáp ứng chính sách” thay vì toàn bộ kết quả kiểm kê thiết bị. Nếu bên có thẩm quyền đã đánh giá điều kiện, bên sử dụng có thể chỉ cần kết quả được bảo vệ cùng thông tin nguồn và hiệu lực cần thiết.
+A decision may only need to know "at least 18 years old" rather than day, month, and year of birth; or "device complies with policy" rather than an entire device inventory report. If an authoritative party has already evaluated the condition, the consuming party may only need the protected result along with necessary source and validity information.
 
-Việc chuyển sang kết quả suy ra không tự loại bỏ rủi ro. Bên phát hành vẫn có thể cần xử lý dữ liệu gốc, và bên nhận phải hiểu phạm vi, độ tin cậy, thời điểm đánh giá của kết quả. Không tạo một boolean thiếu nguồn gốc rồi coi nó là bằng chứng xác thực.
+Switching to derived results does not automatically eliminate risk. The issuer may still need to process the raw data, and the recipient must understand the scope, trustworthiness, and evaluation time of the result. Do not create a sourceless boolean and treat it as authentication evidence.
 
-### 3.3. Phạm vi người nhận
+### 3.3. Recipient Scope
 
-Một thuộc tính cần cho hệ thống nhân sự không tự động cần cho cổng học, công cụ chấm công hoặc nhà cung cấp phân tích. Quyền chia sẻ phải gắn với ứng dụng, API và mục đích cụ thể.
+An attribute needed by an HR system is not automatically needed by a learning portal, time-tracking tool, or analytics provider. Sharing permissions must be tied to specific applications, APIs, and purposes.
 
-### 3.4. Thời gian tồn tại
+### 3.4. Lifetime
 
-Dữ liệu cần ở thời điểm ra quyết định chưa chắc cần lưu vào hồ sơ, session hoặc kho phân tích lâu dài. Có thể đọc từ nguồn có thẩm quyền khi cần, giữ một cache có giới hạn hoặc lưu bằng chứng tối thiểu về quyết định thay vì sao chép toàn bộ thuộc tính.
+Data needed at decision time does not necessarily need to be stored in a profile, session, or long-term analytics store. It can be read from an authoritative source when needed, held in a bounded cache, or recorded as minimal decision evidence instead of copying full attributes.
 
-### 3.5. Khả năng liên kết
+### 3.5. Linkability
 
-Một ID toàn cục được gửi cho mọi ứng dụng giúp chúng nối hoạt động của cùng người dùng. Dùng định danh theo phạm vi ứng dụng hoặc miền liên kết phù hợp có thể giảm sự liên kết không cần thiết. Tuy nhiên, email, số điện thoại, cùng một ảnh đại diện hoặc các thuộc tính hiếm vẫn có thể tạo lại liên kết dù ID đã khác nhau.
+A global ID sent to every application allows them to correlate the same user's activity. Using application-scoped or federation-domain-scoped identifiers can reduce unnecessary correlation. However, email, phone number, the same avatar image, or rare attributes can still recreate the link even when IDs differ.
 
-### 3.6. Khả năng truy cập
+### 3.6. Accessibility
 
-Chỉ một thành phần quyết định quyền cần đọc thuộc tính không có nghĩa mọi controller, dịch vụ hỗ trợ và nhân viên vận hành đều cần truy cập. Giới hạn dữ liệu trong nội bộ ứng dụng cũng là một phần của tối thiểu hóa.
+Just because one authorization component needs to read an attribute does not mean every controller, support service, and operations staff member needs access. Restricting data internally within an application is also part of minimization.
 
-## 4. Bắt đầu từ mục đích và quyết định cần thực hiện
+## 4. Starting from Purpose and Decisions to Be Made
 
-### 4.1. Viết mục đích đủ cụ thể
+### 4.1. Writing Sufficiently Specific Purposes
 
-“Phục vụ trải nghiệm người dùng” quá rộng để quyết định cần giữ trường nào. Những mục đích rõ hơn gồm:
+"To support user experience" is too broad to decide which fields to keep. Clearer purposes include:
 
-- Nhận biết tài khoản qua các lần đăng nhập để lưu tiến độ học.
-- Kiểm tra quyền truy cập khóa học thuộc tổ chức hiện tại.
-- Gửi thông báo mà người dùng hoặc quy trình nghiệp vụ đã yêu cầu.
-- Ghi bằng chứng cho thao tác quản trị quyền.
+- Recognizing an account across sign-ins to save learning progress.
+- Checking access permissions for courses belonging to the current organization.
+- Sending notifications requested by the user or a business workflow.
+- Recording evidence for permission administration actions.
 
-Với mỗi mục đích, xác định quyết định hoặc kết quả cần tạo ra. Nếu không có thành phần nào sử dụng một thuộc tính để thực hiện mục đích đã xác định, đó là ứng viên để loại bỏ khỏi hợp đồng dữ liệu.
+For each purpose, identify the decision or outcome to be produced. If no component uses an attribute to fulfill a defined purpose, it is a candidate for removal from the data contract.
 
-### 4.2. Lập bảng thuộc tính theo từng bên sử dụng
+### 4.2. Tabulating Attributes per Consumer
 
-Ví dụ một hệ thống học nội bộ:
+Example for an internal learning system:
 
-| Mục đích | Dữ liệu cần xem xét | Phương án tối thiểu | Dữ liệu không tự động cần |
+| Purpose | Data to Consider | Minimal Option | Data Not Automatically Needed |
 | --- | --- | --- | --- |
-| Đăng nhập và gắn tiến độ | Định danh tài khoản | Subject ổn định trong phạm vi ứng dụng cùng nguồn phát hành đáng tin cậy | Ngày sinh, số điện thoại, mã nhân viên toàn cục |
-| Hiển thị lời chào | Tên hiển thị | Tên hiển thị nếu thực sự cần; có thể cho phép bí danh | Hồ sơ nhân sự đầy đủ |
-| Xác định khóa học được phép | Quan hệ với tổ chức và entitlement | Tenant context đã xác minh và quyền liên quan đến khóa học | Toàn bộ group của doanh nghiệp |
-| Gửi thông báo | Địa chỉ đích | Email ở dịch vụ thông báo khi chức năng yêu cầu | Email trong mọi access token hoặc metric |
-| Kiểm toán thay đổi quyền | Người thực hiện, mục tiêu và thay đổi | Tham chiếu danh tính, hành động, kết quả, thời gian, bằng chứng cần thiết | Bản sao nguyên token và toàn bộ hồ sơ |
+| Sign-in and associating progress | Account identifier | Stable app-scoped subject with trusted issuer | Date of birth, phone number, global employee ID |
+| Displaying greeting | Display name | Display name if genuinely needed; alias may be allowed | Full HR profile |
+| Determining permitted courses | Organizational relationship and entitlements | Verified tenant context and course-related permissions | All enterprise groups |
+| Sending notifications | Destination address | Email at the notification service when required by feature | Email in every access token or metric |
+| Auditing permission changes | Actor, target, and change | Identity references, action, outcome, timestamp, required evidence | Verbatim copy of token and full profile |
 
-Bảng không có nghĩa mọi triển khai bắt buộc dùng các trường này. Cần kiểm tra nhu cầu thực của từng chức năng và ràng buộc bảo vệ tài nguyên. Chẳng hạn, định danh tenant có thể cần thiết để ngăn truy cập chéo tổ chức; không được xóa nó chỉ vì muốn token ngắn hơn.
+This table does not mean every implementation must use these fields. Check the actual needs of each feature and resource protection constraints. For instance, a tenant identifier may be essential to prevent cross-organization access; do not remove it just to make tokens shorter.
 
-### 4.3. Ghi cả nguồn và vòng đời
+### 4.3. Documenting Both Source and Lifecycle
 
-Một thuộc tính được giữ lại nên có người chịu trách nhiệm, nguồn có thẩm quyền, bên nhận, mục đích, mức chi tiết, quy tắc cập nhật và thời gian lưu. Phải phân biệt “cần biết tại thời điểm kiểm tra” với “cần lưu lại để sử dụng sau”.
+A retained attribute should have a responsible owner, authoritative source, recipients, purpose, granularity, update rules, and retention period. Distinguish "needed at check time" from "needed to be stored for later use."
 
-Với thuộc tính dùng để phân quyền, ghi thêm mức độ mới cần có và cách xử lý khi thiếu hoặc không xác minh được. Đây là dữ liệu đầu vào của kiểm soát truy cập, không chỉ là thông tin trang trí trên hồ sơ.
+For attributes used in authorization, also document required freshness and how missing or unverifiable values are handled. These are inputs to access control, not merely decorative profile information.
 
-## 5. Chọn định danh vừa đủ để nhận biết người dùng
+## 5. Choosing Identifiers Just Sufficient to Recognize Users
 
-### 5.1. Không mặc định email là khóa tài khoản
+### 5.1. Do Not Default to Email as the Account Key
 
-Email có thể thay đổi, có thể được tái cấp và thường có ý nghĩa nhận dạng bên ngoài ứng dụng. Dùng email làm khóa chính còn khiến nhiều hệ thống phải đồng bộ nó vào log, quan hệ dữ liệu và token.
+Email can change, can be reassigned, and often carries identifying meaning outside the application. Using email as the primary key also forces many systems to sync it into logs, data relationships, and tokens.
 
-Một định danh nội bộ hoặc subject do IdP cung cấp có thể phù hợp hơn cho liên kết tài khoản, nhưng phải hiểu namespace và tính ổn định mà nhà cung cấp cam kết. Trong OIDC, ứng dụng thường cần xử lý subject trong ngữ cảnh issuer đã được xác minh; không mặc định cùng một chuỗi `sub` từ hai issuer khác nhau là cùng người.
+An internal identifier or IdP-provided subject may be more suitable for account linking, provided you understand the namespace and stability guarantees the provider commits to. In OIDC, applications usually need to process the subject within the context of a verified issuer; do not assume the same `sub` string from two different issuers represents the same person.
 
-Trong hệ thống đa tenant, cần xác minh và giữ ranh giới tenant phù hợp với mô hình danh tính. Không suy ra tenant từ một tham số request chưa được ràng buộc với danh tính hoặc quyền truy cập hiện tại.
+In multi-tenant systems, verify and preserve tenant boundaries consistent with the identity model. Do not infer the tenant from a request parameter that is not bound to the current identity or access permissions.
 
-### 5.2. Định danh theo phạm vi ứng dụng
+### 5.2. Application-Scoped Identifiers
 
-Có thể cấp cho mỗi ứng dụng một tham chiếu khác nhau đến cùng một tài khoản tại kho danh tính. Mô hình subject theo cặp hoặc theo phạm vi được hỗ trợ bởi hệ thống danh tính giúp giảm việc dùng một ID để nối dữ liệu giữa các bên nhận không cần chia sẻ danh tính.
+Each application can be issued a different reference to the same account in the identity store. Pairwise or scoped subject models supported by identity systems help reduce using a single ID to join data across recipients that do not need to share identities.
 
 ```text
-Tài khoản trong kho danh tính
-  ├─ cổng học:       subject-learning-A17
-  ├─ công cụ hỗ trợ: subject-support-K92
-  └─ ứng dụng khác:  subject-app-M35
+Account in identity store
+  ├─ learning portal:  subject-learning-A17
+  ├─ support tool:     subject-support-K92
+  └─ other app:        subject-app-M35
 ```
 
-Đây là minh họa phạm vi định danh, không phải thuật toán sinh ID. Không tự chế một phép băm từ email rồi cho rằng đã tạo được định danh an toàn, ổn định và không thể liên kết. Cách sinh, ánh xạ, quản lý khóa nếu có, thay đổi cấu hình và khôi phục tài khoản phải theo thiết kế được kiểm soát.
+This illustrates identifier scoping, not an ID generation algorithm. Do not invent an email hash and assume you have created a secure, stable, unlinkable identifier. Generation, mapping, key management if any, configuration changes, and account recovery must follow a controlled design.
 
-Subject khác nhau cũng không bảo đảm các ứng dụng hoàn toàn không thể nhận ra cùng người dùng nếu vẫn nhận chung email hoặc thuộc tính đặc trưng. Tối thiểu hóa định danh phải đi cùng tối thiểu hóa các thuộc tính còn lại.
+Different subjects also do not guarantee that applications cannot recognize the same user if they still receive the same email or distinctive attributes. Identifier minimization must go hand in hand with minimizing remaining attributes.
 
-### 5.3. Phân biệt giả danh với ẩn danh
+### 5.3. Distinguishing Pseudonymity from Anonymity
 
-Thay email bằng một ID giả danh vẫn có thể cho phép nối lịch sử hoạt động hoặc truy ngược qua bảng ánh xạ. Băm một giá trị có thể đoán được cũng có thể bị đối chiếu bằng cách thử các ứng viên.
+Replacing an email with a pseudonymous ID can still allow correlating activity history or tracing back via a mapping table. Hashing a guessable value can also be matched by testing candidates.
 
-Do đó không tự gọi dữ liệu là ẩn danh chỉ vì không còn họ tên. Cần xét khả năng liên kết, nguồn dữ liệu phụ và ai có thể truy cập ánh xạ. Bảng ánh xạ, nếu cần, nên được bảo vệ và phân quyền riêng thay vì sao chép vào mọi hệ thống.
+Therefore, do not label data as anonymous simply because full names are removed. Consider linkability, auxiliary data sources, and who can access the mapping. The mapping table, if needed, should be protected and authorized separately rather than copied into every system.
 
-## 6. Áp dụng vào token, claims và liên kết danh tính
+## 6. Applying Minimization to Tokens, Claims, and Identity Federation
 
-### 6.1. Token không phải bản sao hồ sơ
+### 6.1. A Token Is Not a Profile Copy
 
-Token thường đi qua trình duyệt, gateway, API và các thành phần xử lý lỗi. Mỗi claim thừa có thể làm tăng dữ liệu hiện diện ở nhiều nơi. Một JWT được ký không vì thế mà có payload bí mật; các bên có được chuỗi token thường có thể đọc phần payload nếu token không được mã hóa.
+Tokens often pass through browsers, gateways, APIs, and error handlers. Every extra claim increases the places where data appears. A signed JWT does not make its payload secret; parties holding the token string can usually read the payload if the token is unencrypted.
 
-Trước khi đưa thuộc tính vào token, cần xác định bên nhận, mục đích, kiểu dữ liệu, thời gian hiệu lực và nơi dữ liệu có thể bị lưu lại. Không nhét toàn bộ group hoặc hồ sơ nhân sự vào mọi token để các ứng dụng tự chọn những gì muốn dùng.
+Before placing an attribute in a token, determine the recipient, purpose, data type, validity duration, and where the data may be stored. Do not stuff all groups or the HR profile into every token so applications can pick what they want.
 
-Ví dụ một payload quá rộng cho cổng học:
+Example of an overly broad payload for a learning portal:
 
 ```json
 {
@@ -138,7 +138,7 @@ Ví dụ một payload quá rộng cho cổng học:
   "email": "learner@example.org",
   "phone_number": "+84000000000",
   "birthdate": "1995-01-01",
-  "home_address": "dia-chi-minh-hoa",
+  "home_address": "illustrative-address",
   "employee_number": "EMP-1842",
   "manager_email": "manager@example.org",
   "all_enterprise_groups": ["group-a", "group-b", "group-c"],
@@ -146,9 +146,9 @@ Ví dụ một payload quá rộng cho cổng học:
 }
 ```
 
-Đây chỉ là ví dụ các trường có thể bị phát hành thừa, không phải token hoàn chỉnh hoặc hợp lệ để sử dụng. Nếu mục đích là đăng nhập và nhận biết tài khoản, hợp đồng danh tính có thể chỉ cần subject cùng các claims giao thức cần thiết. Quyền học khóa nào có thể do dịch vụ nghiệp vụ tra cứu riêng.
+This is only an example of fields that may be over-issued, not a complete or valid token for use. If the purpose is sign-in and account recognition, the identity contract may only require the subject plus essential protocol claims. Permissions for which courses can be taken can be looked up separately by the business service.
 
-Một payload danh tính minh họa gọn hơn:
+A leaner illustrative identity payload:
 
 ```json
 {
@@ -160,86 +160,86 @@ Một payload danh tính minh họa gọn hơn:
 }
 ```
 
-Payload này minh họa ý tưởng thu hẹp dữ liệu, không phải mẫu triển khai OIDC hoàn chỉnh; các claims và kiểm tra cần có còn phụ thuộc flow và thư viện được sử dụng. Không dùng ID token thay cho access token của API hoặc bỏ các ràng buộc bảo mật giao thức chỉ để giảm số trường.
+This payload illustrates the idea of narrowing data, not a complete OIDC implementation template; required claims and checks also depend on the flow and libraries used. Do not use an ID token as an API access token or drop protocol security constraints just to reduce field count.
 
-### 6.2. Cấp thuộc tính theo đúng bên nhận
+### 6.2. Issuing Attributes Strictly per Recipient
 
-Các cơ chế như scope, cấu hình claim release, endpoint thông tin người dùng và audience có thể hỗ trợ giới hạn dữ liệu được phát hành. Tuy nhiên, yêu cầu một scope hẹp không bảo đảm mọi sản phẩm tự động loại mọi claim thừa. Cần kiểm tra dữ liệu thực sự được phát hành và được trả về bởi từng endpoint.
+Mechanisms such as scopes, claim release configuration, userinfo endpoints, and audience can help restrict issued data. However, requesting a narrow scope does not guarantee every product automatically strips extra claims. Inspect the data actually issued and returned by each endpoint.
 
-IdP nên có hợp đồng thuộc tính theo từng ứng dụng hoặc nhóm ứng dụng có cùng nhu cầu được xác định. Ứng dụng cũng cần giới hạn các trường nhập vào model nội bộ và dữ liệu trả ra ngoài. Không chỉ kiểm soát ở một phía rồi tin rằng các tầng sau sẽ tự bảo toàn phạm vi.
+The IdP should have an attribute contract per application or group of applications with a defined shared need. Applications should also restrict fields ingested into internal models and returned externally. Do not control only one side and assume downstream layers will preserve the scope on their own.
 
-Ứng dụng được quyền đọc thuộc tính không có nghĩa mọi API downstream cũng được quyền nhận nó. Khi gọi một API khác, dùng credential và dữ liệu dành cho bên nhận đó; không chuyển nguyên token hoặc toàn bộ principal xuyên qua chuỗi dịch vụ cho tiện.
+An application being allowed to read an attribute does not mean every downstream API is allowed to receive it. When calling another API, use credentials and data intended for that recipient; do not forward the raw token or entire principal across a service chain for convenience.
 
-### 6.3. Chỉ lấy thuộc tính bổ sung khi cần
+### 6.3. Fetching Additional Attributes Only When Needed
 
-Nếu chức năng thông báo mới cần email, có thể lấy email qua một đường truy cập được phân quyền ở thời điểm sử dụng hoặc giao dịch vụ thông báo xử lý địa chỉ đích. Cách này giảm số nơi luôn mang email, nhưng phải xét thêm độ sẵn sàng, độ trễ, cache và quyền truy cập của endpoint thuộc tính.
+If a notification feature needs an email, it can fetch the email through an authorized access path at the time of use or delegate destination address handling to the notification service. This reduces the number of places carrying email, though you must consider availability, latency, caching, and access permissions of the attribute endpoint.
 
-Không chuyển từ “mọi token đều chứa hồ sơ” sang “mọi service đều có API đọc toàn bộ hồ sơ”. Cả hai đều mở rộng phạm vi tiếp cận dữ liệu. Endpoint bổ sung cần giới hạn theo người gọi, người được truy vấn, trường dữ liệu và mục đích sử dụng.
+Do not shift from "every token contains the profile" to "every service has an API reading the full profile." Both widen data exposure. Supplementary endpoints must restrict by caller, queried user, data fields, and purpose.
 
-## 7. Tối thiểu hóa mà vẫn giữ phân quyền đúng
+## 7. Minimizing While Keeping Authorization Accurate
 
-### 7.1. RBAC: quyền của ứng dụng thay vì toàn bộ cấu trúc tổ chức
+### 7.1. RBAC: Application Permissions Instead of the Whole Org Structure
 
-Một ứng dụng chỉ cần biết người dùng có quyền đọc tài liệu hoặc quản trị khóa học, không nhất thiết cần toàn bộ group doanh nghiệp. Có thể ánh xạ từ nhóm ở nguồn sang role/permission dành cho ứng dụng tại thành phần có thẩm quyền.
+An application only needs to know whether a user has permission to read materials or administer courses—it does not necessarily need all enterprise groups. Source groups can be mapped to application-specific roles or permissions at an authoritative component.
 
-Quá trình ánh xạ phải giữ đúng ngữ nghĩa và phạm vi. Không biến mọi loại quản trị thành một role `admin` toàn cục chỉ để làm dữ liệu gọn hơn; như vậy làm mất ranh giới quyền và có thể gây cấp quyền quá mức.
+The mapping process must preserve semantics and scope. Do not collapse every administrative type into a single global `admin` role just to shrink data; doing so erases permission boundaries and can cause over-privileging.
 
-### 7.2. ABAC: thuộc tính tối thiểu cho một quyết định cụ thể
+### 7.2. ABAC: Minimal Attributes for a Specific Decision
 
-Một policy cho phép sửa hồ sơ trong cùng tenant có thể cần subject, tenant context, tenant của tài nguyên và quyền thao tác. Một policy khác cần biết người dùng có thuộc nhóm đủ điều kiện hay không. Hai quyết định không tự động cần cùng một hồ sơ đầu vào.
+A policy allowing profile edits within the same tenant may need subject, tenant context, resource tenant, and operation permission. Another policy needs to know whether a user belongs to an eligible group. Two decisions do not automatically need the same input profile.
 
-Có thể để điểm quyết định chính sách đọc thuộc tính chi tiết, rồi trả `allow`/`deny` cùng nghĩa vụ thực thi cần thiết cho điểm thực thi. Khi đó ứng dụng có thể không cần nhận dữ liệu gốc. Tuy nhiên, kết quả phải gắn với đúng subject, hành động, tài nguyên, ngữ cảnh và thời hạn; không tái sử dụng một `allow` chung cho mọi thao tác sau này.
+A policy decision point can read detailed attributes and return `allow`/`deny` along with required obligations to the enforcement point. Then the application may not need to receive the raw data. However, the outcome must be bound to the exact subject, action, resource, context, and expiration; do not reuse a generic `allow` for every subsequent operation.
 
 ```text
-Nguồn thuộc tính có thẩm quyền
-  → thành phần quyết định đọc các trường cần cho policy
-  → quyết định được ràng buộc với yêu cầu cụ thể
-  → thành phần thực thi nhận kết quả và nghĩa vụ cần thiết
+Authoritative attribute source
+  → decision component reads fields needed for policy
+  → decision is bound to the specific request
+  → enforcement component receives outcome and required obligations
 ```
 
-Đây là phân tách trách nhiệm, không phải bảo đảm tự động rằng dữ liệu không bị lộ. Điểm quyết định, cache và log của nó vẫn cần được xem xét trong phạm vi tối thiểu hóa.
+This is separation of responsibilities, not an automatic guarantee against data leakage. The decision point, its cache, and its logs still belong within the minimization scope.
 
-### 7.3. Không đánh đổi nguồn gốc và độ mới
+### 7.3. Never Trade Off Provenance and Freshness
 
-Một claim ít trường nhưng do client tự khai không thể thay thế thuộc tính đáng tin cậy từ nguồn có thẩm quyền. Với các dữ liệu như tình trạng nhân sự, tenant membership hoặc entitlement, phải biết nguồn phát hành và mức độ mới phù hợp với rủi ro.
+A claim with fewer fields that is self-asserted by the client cannot replace a trustworthy attribute from an authoritative source. For data such as employment status, tenant membership, or entitlements, you must know the issuer and freshness level appropriate to the risk.
 
-Nếu policy cần một thuộc tính nhưng nó bị thiếu, hết hiệu lực hoặc không xác minh được, phải xử lý theo hợp đồng đã thiết kế. Không mặc định “thiếu nghĩa là được phép”, không suy ra giá trị từ email hoặc tên hiển thị và không lấy một giá trị cũ không giới hạn từ session để tránh lỗi.
+If a policy requires an attribute that is missing, expired, or unverifiable, handle it according to the designed contract. Do not default to "missing means allowed," do not infer values from email or display name, and do not pull an unbounded stale value from the session to avoid an error.
 
-Thời hạn token ngắn có thể giảm thời gian mang dữ liệu cũ nhưng không tự bảo đảm quyền được thu hồi ngay. Cần xét session, cache, API thuộc tính và cơ chế cập nhật/thu hồi trong toàn bộ đường ra quyết định.
+Short token lifetimes can reduce the window of carrying stale data, but do not automatically ensure immediate permission revocation. Consider sessions, caches, attribute APIs, and update/revocation mechanisms across the entire decision path.
 
-## 8. Provisioning và vòng đời dữ liệu
+## 8. Provisioning and Data Lifecycle
 
-### 8.1. Cấp phát chỉ những trường hệ thống đích cần
+### 8.1. Provisioning Only Fields the Target System Needs
 
-Connector provisioning không nên đồng bộ mọi trường chỉ vì schema đích có chỗ chứa. Với từng ứng dụng, xác định trường dùng để tạo/liên kết tài khoản, trường dùng cho quyền, trường phục vụ liên hệ và trường tùy chọn.
+A provisioning connector should not sync every field just because the target schema has columns for them. For each application, identify fields for account creation/linking, fields for permissions, fields for contact, and optional fields.
 
-Nếu đích cần một định danh ngoài để đối chiếu tài khoản, có thể dùng một định danh tích hợp phù hợp thay vì số giấy tờ hoặc mã nhân sự toàn cục. Mapping phải đủ ổn định để cập nhật và deprovision đúng người, tránh tạo trùng hoặc liên kết nhầm khi thuộc tính hiển thị thay đổi.
+If the target needs an external identifier to match accounts, an appropriate integration identifier can be used instead of government ID numbers or global employee IDs. The mapping must be stable enough to update and deprovision the right person, avoiding duplicates or mis-linking when display attributes change.
 
-### 8.2. Theo dõi nơi tạo bản sao
+### 8.2. Tracking Where Copies Are Created
 
-Một thuộc tính có thể xuất hiện trong kho danh tính, ứng dụng, session, cache, hàng đợi provisioning, dead-letter queue, ticket hỗ trợ, bản xuất dữ liệu và bản sao lưu. Chỉ bỏ nó khỏi giao diện không làm các bản sao đó biến mất.
+An attribute can appear in the identity store, application, session, cache, provisioning queue, dead-letter queue, support tickets, data exports, and backups. Merely removing it from the UI does not make those copies vanish.
 
-Khi ngừng dùng một trường, cần kiểm tra nguồn phát hành, consumer, schema lưu trữ và các đường xuất dữ liệu. Việc xóa hoặc ngừng giữ bản sao phải theo vòng đời và ràng buộc lưu trữ của hệ thống; không xóa bằng chứng hoặc dữ liệu đang có nhu cầu giữ hợp lệ một cách tùy tiện.
+When retiring a field, check the issuer, consumers, storage schemas, and data export paths. Deleting or discontinuing copies must follow the system's lifecycle and retention constraints; do not arbitrarily delete evidence or data with a valid retention requirement.
 
-### 8.3. Tài khoản nghỉ hoạt động
+### 8.3. Inactive Accounts
 
-Khóa hoặc xóa quyền đăng nhập không tự làm dữ liệu hồ sơ biến mất ở ứng dụng downstream. Cần phân biệt thu hồi truy cập, vô hiệu hóa tài khoản, xóa thuộc tính không còn cần và duy trì tham chiếu kiểm toán cần thiết.
+Locking or deleting login rights does not automatically remove profile data in downstream applications. Distinguish revoking access, disabling an account, deleting attributes no longer needed, and retaining necessary audit references.
 
-Có thể giữ tham chiếu tối thiểu để giải thích một thao tác quá khứ trong khi hạn chế hồ sơ chi tiết, nếu phù hợp với nhu cầu lưu giữ đã xác định. Không sử dụng cùng một cờ “disabled” để giả định đã hoàn tất mọi công việc vòng đời dữ liệu.
+Minimal references may be retained to explain a past operation while restricting detailed profiles, if aligned with defined retention needs. Do not use a single `disabled` flag to assume all data lifecycle work is complete.
 
-## 9. Session, log, audit và phân tích
+## 9. Sessions, Logs, Audits, and Analytics
 
-### 9.1. Session và model nội bộ
+### 9.1. Sessions and Internal Models
 
-Không serialize toàn bộ đối tượng principal hoặc phản hồi IdP vào session chỉ vì thuận tiện. Session cần dữ liệu phục vụ chức năng và quyết định hiện tại, với thời gian tồn tại phù hợp. Một bản sao lớn và cũ của hồ sơ trong session có thể vừa tăng phạm vi lộ vừa làm policy dùng thông tin lỗi thời.
+Do not serialize the entire principal object or IdP response into the session purely for convenience. Sessions need data serving current features and decisions, with an appropriate lifetime. A large, stale profile copy in the session both increases exposure and risks policies using outdated information.
 
-Tách model bảo mật khỏi DTO trả cho giao diện. Backend có thể cần tenant context hoặc thông tin xác thực để ra quyết định, nhưng giao diện không nhất thiết cần nhận tất cả các trường đó.
+Separate security models from DTOs returned to the UI. The backend may need tenant context or authentication metadata to make decisions, while the UI does not necessarily need to receive all those fields.
 
-### 9.2. Log phục vụ vận hành
+### 9.2. Operational Logs
 
-Ghi sự kiện có cấu trúc với các trường được cho phép thay vì log nguyên request, token, principal hoặc profile. Lỗi xác minh token không phải lý do để in token ra log; lỗi claim mapping cũng không yêu cầu dump toàn bộ hồ sơ.
+Record structured events with permitted fields instead of logging raw requests, tokens, principals, or profiles. A token verification error is not a reason to print the token to logs; a claim mapping error also does not require dumping the entire profile.
 
-Một sự kiện audit minh họa:
+An illustrative audit event:
 
 ```json
 {
@@ -254,23 +254,23 @@ Một sự kiện audit minh họa:
 }
 ```
 
-Đây là ví dụ trường tối thiểu cho một tình huống, không phải schema audit đủ cho mọi nghiệp vụ. Có trường hợp cần giá trị trước/sau, phiên bản policy, người phê duyệt hoặc bằng chứng xác thực bổ sung. Hãy giữ bằng chứng cần để giải thích thao tác, nhưng không sao chép token, email, số điện thoại và toàn bộ hồ sơ khi các dữ liệu đó không phục vụ mục đích kiểm toán.
+This is a minimal field example for one scenario, not an audit schema sufficient for every business process. Some cases require before/after values, policy version, approver, or additional authentication evidence. Keep the evidence needed to explain the operation, but do not copy tokens, emails, phone numbers, and full profiles when that data does not serve the audit purpose.
 
-`actor_ref`, `target_ref`, phạm vi tài nguyên và lịch sử hành động vẫn có thể nhận diện hoặc liên kết hoạt động của một người. Cần phân quyền, giới hạn truy vấn, kiểm soát xuất dữ liệu và thời gian lưu; dùng tham chiếu không biến audit thành dữ liệu vô danh.
+`actor_ref`, `target_ref`, resource scope, and action history can still identify or correlate a person's activity. Enforce authorization, query limits, export controls, and retention periods; using references does not turn audit logs into anonymous data.
 
-### 9.3. Metric và phân tích
+### 9.3. Metrics and Analytics
 
-Metric tổng hợp thường cần nhóm dịch vụ, hành động và kết quả, không cần email hoặc user ID làm nhãn. Định danh động tạo nhiều chuỗi thời gian và làm dữ liệu cá nhân lan sang hạ tầng giám sát.
+Aggregate metrics usually need service group, action, and outcome—not email or user ID as labels. High-cardinality identifiers generate excessive time series and spread personal data into monitoring infrastructure.
 
-Với phân tích hành vi, cân nhắc dữ liệu tổng hợp, mức chi tiết thời gian và nhu cầu giữ lịch sử từng người. Tách mục đích vận hành IAM khỏi phân tích sản phẩm; việc một hệ thống đã có dữ liệu đăng nhập không tự làm mọi cách sử dụng lại đều cần thiết.
+For behavioral analytics, consider aggregated data, time granularity, and whether per-person history needs to be kept. Separate IAM operational purposes from product analytics; having login data in a system does not automatically make every secondary use necessary.
 
-## 10. Thực thi bằng hợp đồng dữ liệu và danh sách cho phép
+## 10. Enforcement via Data Contracts and Allowlists
 
-### 10.1. Cho phép rõ từng trường
+### 10.1. Explicitly Allowing Each Field
 
-Một hợp đồng thuộc tính nên nêu ứng dụng/bên nhận, mục đích, thuộc tính bắt buộc, thuộc tính tùy chọn, nguồn, độ mới và thời gian lưu. Danh sách cho phép giúp các thuộc tính mới xuất hiện ở IdP không tự động chảy sang mọi ứng dụng.
+An attribute contract should specify the application/recipient, purpose, required attributes, optional attributes, source, freshness, and retention period. Allowlists prevent newly added IdP attributes from automatically flowing to every application.
 
-Ví dụ hợp đồng minh họa cho một chức năng ghi nhận tiến độ:
+An illustrative contract for a progress-tracking feature:
 
 ```yaml
 purpose: track_learning_progress
@@ -282,69 +282,69 @@ optional: []
 profile_storage: none
 ```
 
-Đây không phải cấu hình chuẩn cho một sản phẩm IAM cụ thể. Các tên trường thể hiện ý định thiết kế; cách ánh xạ từ claims đã xác minh cần theo kiến trúc thực tế. Nếu chức năng cần dữ liệu khác để thực hiện đúng kiểm soát quyền, phải bổ sung có lý do thay vì áp dụng máy móc danh sách này.
+This is not a standard configuration for a specific IAM product. Field names express design intent; mapping from verified claims must follow the actual architecture. If a feature needs other data to enforce proper access control, add it with justification rather than applying this list mechanically.
 
-### 10.2. Xác minh trước, sau đó thu hẹp dữ liệu cho bên sử dụng
+### 10.2. Verify First, Then Narrow Data for the Consumer
 
-Một trình tự hợp lý là:
+A sound sequence is:
 
 ```text
-Nhận dữ liệu danh tính
-  → xác minh theo giao thức, nguồn tin cậy và bên nhận
-  → tạo security context với ngữ nghĩa đã kiểm tra
-  → thực hiện kiểm soát truy cập bằng thuộc tính cần thiết
-  → tạo model/DTO riêng theo danh sách trường được phép
-  → truyền hoặc lưu đúng dữ liệu chức năng cần
+Receive identity data
+  → verify against protocol, trusted source, and recipient
+  → build security context with validated semantics
+  → enforce access control using required attributes
+  → construct separate model/DTO from field allowlist
+  → pass or store only the data the feature needs
 ```
 
-Không cắt bỏ các claims cần xác minh trước khi thành phần bảo mật xử lý rồi coi phần còn lại là danh tính đáng tin. Không sửa payload của token đã ký để “xóa trường thừa” và chuyển nó như token gốc; cần thay đổi cấu hình phát hành, cấp token phù hợp hoặc tạo model nội bộ không phải credential thay thế.
+Do not strip claims required for verification before the security component processes them and then treat the remainder as a trusted identity. Do not modify a signed token's payload to "remove extra fields" and forward it as the original token; change issuance configuration, issue an appropriate token, or build an internal model that is not a substitute credential.
 
-### 10.3. Chặn rò rỉ qua đường phụ
+### 10.3. Blocking Side-Channel Leaks
 
-Ngay cả khi API chính có DTO tối thiểu, profile vẫn có thể bị lộ qua endpoint debug, error handler, tracing, cache hoặc đối tượng được serialize tự động. Cần kiểm soát các điểm xuất dữ liệu này theo cùng hợp đồng.
+Even when the primary API has a minimal DTO, profiles can still leak through debug endpoints, error handlers, tracing, caches, or auto-serialized objects. Control these data egress points under the same contract.
 
-Cho phép thuộc tính mới nên là một thay đổi có chủ đích: ghi mục đích, cập nhật hợp đồng, đánh giá consumer và xác minh payload thực tế. Không dùng wildcard như “copy mọi claim” trong một lớp mapping rồi trông chờ tất cả bên nhận tự loại bỏ dữ liệu thừa.
+Allowing a new attribute should be a deliberate change: document the purpose, update the contract, evaluate the consumer, and verify actual payloads. Do not use wildcards such as "copy all claims" in a mapping layer and expect every recipient to discard redundant data on its own.
 
-## 11. Tình huống minh họa: thu hẹp hồ sơ trong cổng học
+## 11. Illustrative Scenario: Narrowing Profiles in a Learning Portal
 
-Ban đầu, cổng học nhận từ IdP hồ sơ gồm email, điện thoại, ngày sinh, địa chỉ, mã nhân viên, người quản lý và toàn bộ group. Middleware lưu nguyên profile vào session; error handler còn đưa profile vào log khi xử lý lỗi.
+Initially, a learning portal receives from the IdP a profile containing email, phone, date of birth, address, employee ID, manager, and all groups. Middleware stores the raw profile in the session; the error handler also logs the profile on errors.
 
-Kiểm kê chức năng cho thấy việc lưu tiến độ chỉ cần nhận biết tài khoản; quyền học cần tenant context và entitlement liên quan; thông báo cần địa chỉ email ở đúng dịch vụ gửi. Những chức năng này không cần ngày sinh, địa chỉ nhà hoặc group của các ứng dụng khác.
+A functional inventory shows that saving progress only requires account recognition; course access requires tenant context and relevant entitlements; notifications require an email address at the sending service only. None of these features need date of birth, home address, or groups from other applications.
 
-Nhóm triển khai thay đổi hợp đồng claim release cho cổng học, dùng subject trong phạm vi phù hợp và giữ những claims giao thức cần thiết. Dịch vụ quyền cung cấp entitlement dành cho khóa học; dịch vụ thông báo truy cập địa chỉ đích theo hợp đồng riêng. Session chỉ giữ các tham chiếu và ngữ cảnh cần thiết, còn DTO giao diện không serialize principal.
+The implementation team updates the claim release contract for the learning portal, uses an appropriately scoped subject, and retains essential protocol claims. The authorization service supplies course-related entitlements; the notification service accesses destination addresses under a separate contract. Sessions hold only necessary references and context, and UI DTOs do not serialize the principal.
 
-Khi chuyển đổi, nhóm vẫn kiểm tra liên kết với tài khoản cũ. Nếu thay subject hoặc cách mapping mà không có kế hoạch, hệ thống có thể tạo tài khoản mới và làm người dùng mất liên kết tiến độ. Migration phải bảo đảm đúng người, tránh gắn nhầm tài khoản theo email trùng hoặc đã được tái cấp.
+During the transition, the team checks linkage with existing accounts. Changing the subject or mapping without a plan could cause the system to create new accounts and lose users' progress links. Migration must ensure the right person is matched, avoiding mis-attaching accounts by duplicate or reassigned emails.
 
-Nhóm cũng dừng việc log profile và xử lý các bản sao cũ theo chính sách lưu giữ đã xác định. Chỉ sửa token mới sẽ không giải quyết dữ liệu còn trong session cũ, cache hoặc log lịch sử.
+The team also stops logging profiles and handles legacy copies under the defined retention policy. Fixing only new tokens will not address data remaining in old sessions, caches, or historical logs.
 
-Kết quả cần xác nhận là đăng nhập và tiến độ vẫn hoạt động, ranh giới tenant và quyền khóa học vẫn đúng, trong khi mỗi bên nhận chỉ còn dữ liệu phục vụ chức năng của mình. Không đánh giá thành công chỉ bằng việc payload ngắn hơn.
+The outcome to verify is that sign-in and progress still work, tenant boundaries and course permissions remain intact, while each recipient retains only data serving its function. Do not measure success solely by shorter payloads.
 
-## 12. Những tình huống cần kiểm tra trong thiết kế
+## 12. Scenarios to Test in Design
 
-| Tình huống | Hành vi cần có |
+| Scenario | Expected Behavior |
 | --- | --- |
-| IdP bổ sung một trường hồ sơ mới | Không tự động xuất hiện trong DTO/token của consumer không được cấp |
-| User thay email | Quan hệ tài khoản và tiến độ không bị gắn nhầm chỉ vì đổi địa chỉ liên hệ |
-| Token thiếu thuộc tính bắt buộc cho policy | Xử lý theo hợp đồng an toàn; không mặc định cho phép |
-| User thuộc tenant khác | Ranh giới truy cập vẫn được kiểm tra dù hồ sơ đã được thu hẹp |
-| Một role bị thu hồi | Quyết định mới phản ánh vòng đời quyền theo thiết kế, không dùng bản sao cũ vô thời hạn |
-| Lỗi claim mapping hoặc token validation | Log có thông tin chẩn đoán cần thiết, không chứa token hay toàn bộ profile |
-| Tài khoản bị vô hiệu hóa | Thu hồi truy cập và xử lý vòng đời thuộc tính được thực hiện như các công việc rõ ràng |
-| Consumer xin thêm thuộc tính | Có mục đích, phạm vi, nguồn và thời hạn trước khi mở rộng hợp đồng |
+| IdP adds a new profile field | Does not automatically appear in DTOs/tokens of unauthorized consumers |
+| User changes email | Account linkage and progress are not mis-associated just because contact address changed |
+| Token lacks an attribute required for policy | Handled safely per contract; never defaults to allow |
+| User belongs to another tenant | Access boundaries remain enforced even after profile narrowing |
+| A role is revoked | New decisions reflect permission lifecycle per design, not stale copies indefinitely |
+| Claim mapping or token validation error | Logs contain diagnostic info needed, without tokens or full profiles |
+| Account is disabled | Access revocation and attribute lifecycle handling execute as explicit tasks |
+| Consumer requests an additional attribute | Purpose, scope, source, and duration are established before expanding contract |
 
-Các tình huống này giúp kiểm tra tính đầy đủ của thiết kế tối thiểu hóa. Chúng không thay thế việc xác minh quyền thực tế hoặc kiểm tra bảo mật giao thức trong hệ thống được triển khai.
+These scenarios help verify the completeness of a minimization design. They do not replace verifying actual permissions or protocol security testing in the deployed system.
 
-## 13. Những cách hiểu dễ dẫn đến sai lầm
+## 13. Misconceptions That Lead to Mistakes
 
-- Cho rằng đã mã hóa dữ liệu thì có thể thu thập và giữ bao nhiêu cũng được. Mã hóa bảo vệ dữ liệu hiện có, không chứng minh dữ liệu đó cần thiết.
-- Xóa tenant context, audience hoặc thông tin nguồn để token ngắn hơn. Một số dữ liệu là điều kiện bảo vệ danh tính và phân quyền đúng.
-- Giữ email toàn cục trong mọi ứng dụng rồi coi subject khác nhau là đủ để ngăn liên kết.
-- Chỉ bỏ thuộc tính khỏi giao diện, trong khi session, log, cache và pipeline provisioning vẫn giữ nguyên.
-- Dùng phép băm email như bằng chứng dữ liệu đã ẩn danh.
-- Thay thuộc tính gốc bằng boolean rồi bỏ qua nguồn gốc, hiệu lực và ý nghĩa nhạy cảm của boolean đó.
-- Ánh xạ toàn bộ group doanh nghiệp vào mọi token cho tiện phát triển.
-- Lưu toàn bộ token để kiểm toán thay vì thiết kế bản ghi audit có mục đích rõ.
-- Coi thời hạn token là thời hạn lưu của mọi bản sao dữ liệu.
-- Loại bỏ thuộc tính mà không kiểm tra consumer, khiến policy mặc định sai hoặc liên kết tài khoản bị đứt.
+- Assuming that once data is encrypted, you can collect and keep as much as you want. Encryption protects existing data; it does not prove that data is necessary.
+- Removing tenant context, audience, or source metadata just to shorten tokens. Some data is essential for identity protection and accurate authorization.
+- Keeping global email across all applications and assuming different subjects alone prevent correlation.
+- Removing attributes only from the UI while sessions, logs, caches, and provisioning pipelines keep them intact.
+- Treating an email hash as proof that data is anonymized.
+- Replacing a raw attribute with a boolean and ignoring the boolean's provenance, validity, and sensitive meaning.
+- Mapping all enterprise groups into every token for development convenience.
+- Storing full tokens for auditing instead of designing audit records with a clear purpose.
+- Treating token expiration as the retention limit for all data copies.
+- Dropping attributes without checking consumers, causing policies to default wrongly or breaking account links.
 
-Tối thiểu hóa thuộc tính danh tính là một quyết định thiết kế xuyên suốt từ nguồn danh tính đến token, ứng dụng, kiểm soát quyền và dữ liệu vận hành. Mỗi thuộc tính được giữ lại cần có mục đích, bên nhận và vòng đời rõ ràng; mỗi phần bị loại bỏ cần được thực hiện mà vẫn bảo toàn khả năng xác thực, phân quyền và kiểm toán cần thiết.
+Identity attribute minimization is an end-to-end design decision from the identity source through tokens, applications, access controls, and operational data. Every retained attribute needs a clear purpose, recipient, and lifecycle; every removal must preserve necessary authentication, authorization, and audit capabilities.

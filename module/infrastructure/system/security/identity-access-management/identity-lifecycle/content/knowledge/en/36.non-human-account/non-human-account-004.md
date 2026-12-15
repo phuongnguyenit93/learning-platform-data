@@ -1,131 +1,131 @@
-# Integration account trong IAM: tài khoản tích hợp giữa các hệ thống
+# Integration Account in IAM: Inter-System Integration Accounts
 
-> **Chương:** Non-human account  
-> **Bài:** Integration account  
+> **Chapter:** Non-human account  
+> **Lesson:** Integration account  
 > **Module:** SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE  
-> **Bối cảnh:** Quản lý vòng đời danh tính trong IAM theo mô hình **Joiner–Mover–Leaver**, từ xác minh và cấp quyền đến rà soát, thay đổi vai trò và thu hồi. Nội dung gắn với **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm **quyền truy cập tồn dư**.
+> **Context:** Managing identity lifecycles in IAM under the **Joiner–Mover–Leaver** model, from verification and provisioning to review, role changes, and revocation. The content connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing **residual access**.
 
-## 1. Integration account là gì?
+## 1. What Is an Integration Account?
 
-Một doanh nghiệp cần đồng bộ đơn hàng từ hệ thống bán hàng sang hệ thống kế toán. Cứ 15 phút, một connector tự động gọi API của hai hệ thống, đọc dữ liệu đã phát sinh rồi ghi bản ghi kế toán. Connector không có nhân viên ngồi đăng nhập và bấm nút mỗi lần chạy. Tuy nhiên, hệ thống đích vẫn cần nhận diện caller, kiểm tra quyền và ghi nhận người chịu trách nhiệm.
+An enterprise needs to synchronize orders from its sales system to its accounting system. Every 15 minutes, an automated connector calls APIs on both systems, reads newly created data, and writes accounting records. The connector does not have an employee sitting down to log in and click a button on every run. However, the target system still needs to identify the caller, enforce authorization, and record who is accountable.
 
-**Integration account (tài khoản tích hợp)** là **account hoặc principal được dành cho một kết nối tự động giữa các hệ thống, ứng dụng hoặc dịch vụ**, dùng để xác thực và thực hiện các thao tác đã được cấp quyền phục vụ một mục đích tích hợp cụ thể.
+An **integration account** is an **account or principal dedicated to an automated connection between systems, applications, or services**, used to authenticate and perform authorized operations for a specific integration purpose.
 
-Nó thường được xếp vào nhóm **non-human account** vì được vận hành bởi phần mềm hoặc tác vụ thay vì một phiên làm việc thường xuyên của con người. Tuy vậy, hình thức thực tế phụ thuộc hệ thống đích: có thể là service principal, OAuth client, API credential gắn principal, managed identity hoặc **technical user account** do SaaS yêu cầu.
+It is commonly categorized as a **non-human account** because it is operated by software or automated tasks rather than a regular interactive human session. Still, its concrete form depends on the target system: it may be a service principal, OAuth client, principal-bound API credential, managed identity, or a **technical user account** required by a SaaS provider.
 
-### 1.1. Ví dụ: đồng bộ đơn hàng
+### 1.1. Example: Order Synchronization
 
 ~~~text
-Nguồn: Sales SaaS
-Đích: Accounting SaaS
-Tiến trình: order-sync-worker
-Danh tính: integration-sales-accounting-prod
-Quyền nguồn: orders.read trên đúng tenant
-Quyền đích: invoices.create trên đúng tenant
-Lịch chạy: mỗi 15 phút
+Source: Sales SaaS
+Target: Accounting SaaS
+Process: order-sync-worker
+Identity: integration-sales-accounting-prod
+Source permission: orders.read on exact tenant
+Target permission: invoices.create on exact tenant
+Schedule: every 15 minutes
 Owner: Integration Platform Team
-Căn cứ: SYNC-ORDER-001
+Basis: SYNC-ORDER-001
 ~~~
 
-Tài khoản này **không cần** quyền đổi chính sách IAM, xóa toàn bộ hóa đơn, quản trị người dùng hoặc xuất tất cả thông tin khách hàng nếu nhiệm vụ chỉ là đọc đơn hàng và tạo hóa đơn.
+This account **does not need** permission to change IAM policies, delete all invoices, administer users, or export all customer records if its task is strictly reading orders and creating invoices.
 
-### 1.2. Vấn đề nếu mượn account cá nhân
+### 1.2. Problems with Borrowing a Personal Account
 
-Khi connector dùng username/password hoặc refresh token cá nhân của một nhân viên, các rủi ro xuất hiện:
+When a connector uses an employee's personal username/password or refresh token, risks emerge:
 
-- Nhân viên nghỉ việc khiến integration dừng hoặc credential tiếp tục tồn tại ngoài kiểm soát.
-- Quyền API có thể rộng bằng toàn bộ vai trò người dùng, không đúng least privilege.
-- Audit khó phân biệt hành động của người và tác vụ máy.
-- MFA/reset mật khẩu của người dùng làm job thất bại.
-- Rotation và revoke dễ ảnh hưởng ứng dụng ngoài dự kiến.
-- Không có owner kỹ thuật và hồ sơ dependency rõ ràng.
+- Employee departure halts the integration or leaves credentials persisting out of control.
+- API permissions may be as broad as the human's full role, violating least privilege.
+- Audits struggle to distinguish human actions from machine tasks.
+- User MFA resets or password changes break the job.
+- Rotation and revocation easily disrupt applications unexpectedly.
+- Clear technical ownership and dependency records are absent.
 
-**Nguyên tắc:** Dùng identity tích hợp riêng khi nhà cung cấp hỗ trợ; với integration buộc dùng quyền được ủy quyền bởi người dùng, phải quản lý rõ **người ủy quyền, scope, consent, token và vòng đời** thay vì giả định đó là service principal độc lập.
+**Principle:** Use a dedicated integration identity when the provider supports it; for integrations forced to use user-delegated permissions, explicitly govern the **authorizing user, scopes, consent, tokens, and lifecycle** instead of pretending it is an independent service principal.
 
-## 2. Phân biệt Integration account với các khái niệm gần nhau
+## 2. Distinguishing Integration Accounts from Related Concepts
 
-| Khái niệm | Trọng tâm | Điểm cần phân biệt |
+| Concept | Focus | Key Distinction |
 |---|---|---|
-| **Integration account** | Danh tính/account dùng cho kết nối hệ thống–hệ thống | Phân loại theo **mục đích sử dụng** |
-| **Service identity** | Danh tính logic của một workload/dịch vụ | Phân loại theo **chủ thể** |
-| **Service account** | Account được nền tảng cung cấp cho service hoặc automation | Cơ chế và quyền tùy nền tảng |
-| **Service principal** | Principal ứng dụng được hệ thống IAM nhận diện | Không nhất thiết là user account |
-| **OAuth client** | Client đăng ký với authorization server | Client ID không phải secret; grant phụ thuộc flow |
-| **Managed identity** | Danh tính được nền tảng gắn cho workload | Có thể dùng làm principal của integration |
-| **Technical user** | Account có dạng người dùng nhưng dùng cho tích hợp tự động | Cần ngoại lệ/kiểm soát login và MFA phù hợp |
-| **End-user delegated connection** | Ứng dụng dùng token được user ủy quyền | Quyền phụ thuộc user và consent |
-| **API key** | Credential để gọi API | Key **không tự là account** hoặc permission đầy đủ |
-| **Webhook signing secret** | Khóa xác minh nguồn và tính toàn vẹn thông điệp | Không giống access token cho API |
+| **Integration account** | Identity/account used for system-to-system connection | Classified by **purpose of use** |
+| **Service identity** | Logical identity of a workload/service | Classified by **subject** |
+| **Service account** | Platform-provided account for a service or automation | Mechanisms and permissions depend on platform |
+| **Service principal** | Application principal recognized by an IAM system | Not necessarily a user account |
+| **OAuth client** | Client registered with an authorization server | Client ID is not a secret; grants depend on flow |
+| **Managed identity** | Platform-attached identity for a workload | Can serve as an integration's principal |
+| **Technical user** | User-shaped account used for automated integration | Requires appropriate login/MFA exceptions and controls |
+| **End-user delegated connection** | App using a user-consented token | Permissions depend on the user and consent |
+| **API key** | Credential for calling an API | A key **is not itself a full account** or complete permission |
+| **Webhook signing secret** | Key verifying message origin and integrity | Different from an API access token |
 
-**Integration account là vai trò nghiệp vụ/kỹ thuật của một danh tính, không phải một kiểu đối tượng chuẩn duy nhất.**
+**An integration account is a business/technical role of an identity, not a single standardized object type.**
 
-### 2.1. Identity, account, credential và entitlement
+### 2.1. Identity, Account, Credential, and Entitlement
 
-- **Identity/principal:** chủ thể được nhận diện, có identifier ổn định và trust boundary.
-- **Account:** đối tượng mà hệ thống đích quản lý, có thể chứa role, profile, trạng thái.
-- **Credential:** secret, certificate, private key hoặc proof dùng để xác thực.
-- **Token:** bằng chứng được phát theo giao thức, có issuer/audience/expiry/scope.
-- **Entitlement:** role/permission/ACL cho biết principal được làm gì và trên tài nguyên nào.
+- **Identity/principal:** recognized subject with a stable identifier and trust boundary.
+- **Account:** object managed by the target system, potentially containing roles, profile, and status.
+- **Credential:** secret, certificate, private key, or proof used for authentication.
+- **Token:** protocol-issued proof carrying issuer/audience/expiry/scope.
+- **Entitlement:** role/permission/ACL specifying what the principal can do and on which resources.
 
-Một integration account có thể rotate credential nhiều lần nhưng giữ cùng principal ID. Khi xóa credential mà không gỡ role, entitlement có thể vẫn tồn tại để credential khác sử dụng.
+An integration account can rotate credentials multiple times while keeping the same principal ID. Deleting a credential without removing roles can leave entitlements intact for another credential to use.
 
-### 2.2. Account tích hợp không nên là account dùng chung cho mọi connector
+### 2.2. An Integration Account Should Not Be Shared Across All Connectors
 
-Một account được chia cho 12 hệ thống làm mất khả năng phân biệt ai đã gọi API, làm tăng blast radius khi secret lộ và khiến việc đổi secret có thể làm hỏng hàng loạt luồng. Nên tách theo **integration purpose, target, environment và risk boundary** khi khả thi.
+One account shared by 12 systems destroys the ability to tell who called an API, widens the blast radius if a secret leaks, and makes secret rotation potentially break dozens of flows. Separate by **integration purpose, target, environment, and risk boundary** whenever feasible.
 
-## 3. Những nơi Integration account xuất hiện
+## 3. Where Integration Accounts Appear
 
-| Loại tích hợp | Ví dụ | Thao tác |
+| Integration Type | Example | Operations |
 |---|---|---|
-| SaaS–SaaS | CRM đồng bộ Billing | Đọc khách hàng, tạo hóa đơn |
-| ETL/ELT | Warehouse lấy dữ liệu từ CRM | Đọc tập dữ liệu chỉ định |
-| iPaaS | Connector qua integration platform | Gọi API hai bên |
-| ERP–HRIS | Đồng bộ trạng thái nhân sự | Đọc HR event, cập nhật account |
-| Ticketing–IAM | Ticket trigger Access Request | Tra cứu ticket, cập nhật trạng thái |
-| SIEM/SOAR | Thu log và kích hoạt phản ứng | Đọc log, thực thi hành động được duyệt |
-| CI/CD–Cloud | Pipeline triển khai dịch vụ | Deploy phiên bản ứng dụng |
-| SaaS–Webhook | Provider gửi event cho receiver | Xác minh signature, xử lý event |
-| File exchange | SFTP/managed file transfer | Đọc/ghi thư mục và loại file |
-| Monitoring | Connector gửi metrics | Ghi metrics vào collector |
+| SaaS–SaaS | CRM syncing to Billing | Read customers, create invoices |
+| ETL/ELT | Warehouse pulling data from CRM | Read designated datasets |
+| iPaaS | Connector via integration platform | Call APIs on both sides |
+| ERP–HRIS | Syncing workforce status | Read HR events, update accounts |
+| Ticketing–IAM | Ticket triggers Access Request | Look up tickets, update status |
+| SIEM/SOAR | Collect logs and trigger responses | Read logs, execute approved actions |
+| CI/CD–Cloud | Pipeline deploying services | Deploy application versions |
+| SaaS–Webhook | Provider pushes events to receiver | Verify signatures, process events |
+| File exchange | SFTP/managed file transfer | Read/write designated folders and file types |
+| Monitoring | Connector sends metrics | Write metrics to collector |
 
-Mỗi kết nối cần **mục đích cụ thể, owner, principal mapping, quyền, secret/trust lifecycle và cách ngắt kết nối**. Một integration có thể cần hai principal riêng: một để đọc từ hệ thống nguồn, một để ghi vào hệ thống đích.
+Each connection requires a **specific purpose, owner, principal mapping, permissions, secret/trust lifecycle, and disconnection procedure**. An integration may need two separate principals: one to read from the source system and one to write to the target system.
 
-### 3.1. Một integration có thể có nhiều account
+### 3.1. One Integration Can Have Multiple Accounts
 
-Trong đồng bộ CRM → ERP, một API credential chỉ có read trên CRM, một service principal khác có write trên ERP. Không nhất thiết phải dùng cùng identity ở cả hai nhà cung cấp. Việc tách account giúp giảm tác động khi một connector hoặc một vendor bị xâm nhập.
+In a CRM → ERP sync, one API credential has read-only access on CRM, and a separate service principal has write access on ERP. Both providers do not have to share the same identity. Separating accounts reduces impact if one connector or vendor is compromised.
 
-### 3.2. Không nhầm tài khoản connector và tài khoản người dùng
+### 3.2. Do Not Confuse the Connector Account with User Accounts
 
-Connector có thể quản lý vòng đời user qua SCIM. **Connector account** dùng quyền quản trị provisioning, trong khi **user accounts** là đối tượng mà connector tạo/gỡ. Nếu connector account bị thu hồi nhầm, cả quy trình Joiner–Mover–Leaver có thể dừng.
+A connector may manage user lifecycles via SCIM. The **connector account** uses privileged provisioning rights, whereas **user accounts** are the objects the connector creates/removes. Accidentally revoking the connector account can halt the entire Joiner–Mover–Leaver workflow.
 
-## 4. Mục tiêu an ninh đối với Integration account
+## 4. Security Objectives for Integration Accounts
 
-Một thiết kế tích hợp tốt phải đáp ứng:
+A sound integration design must satisfy:
 
-1. **Danh tính rõ:** có ID không nhập nhằng với human identity.
-2. **Chủ sở hữu rõ:** technical owner và business/data owner.
-3. **Nguồn xác thực đáng tin:** không dựa vào display name hoặc địa chỉ IP.
-4. **Quyền tối thiểu:** action/resource/tenant/environment cụ thể.
-5. **Bằng chứng triển khai:** mapping account, scope và target readback.
-6. **Credential được bảo vệ:** không lộ secret qua code, log hay ticket.
-7. **Rotation không gây outage:** có kế hoạch chuyển credential.
-8. **Đời sống gắn nhu cầu:** integration ngừng thì account/grant được retire.
-9. **Có thể kiểm toán:** truy nguyên được connector/job và actions.
-10. **Phục hồi và thu hồi:** biết làm gì khi account bị compromise hoặc owner thay đổi.
+1. **Clear identity:** an ID unambiguous from human identities.
+2. **Clear ownership:** technical owner and business/data owner.
+3. **Trusted authentication source:** never relying on display names or IP addresses.
+4. **Least privilege:** specific actions/resources/tenants/environments.
+5. **Deployment evidence:** account mapping, scope, and target readback.
+6. **Protected credentials:** no secrets leaked via code, logs, or tickets.
+7. **Outage-free rotation:** planned credential transition.
+8. **Need-bound lifecycle:** when the integration stops, accounts/grants retire.
+9. **Auditability:** traceable back to the connector/job and its actions.
+10. **Recovery and revocation:** clear steps when compromised or when owners change.
 
-### 4.1. Đặc quyền cho provisioning connector
+### 4.1. Privileges for Provisioning Connectors
 
-Một integration quản lý User/Group qua SCIM có thể cần quyền tạo, sửa, disable account. Đây là **quyền quản trị rất nhạy cảm**. Hạn chế target tenant, connector trust, group assignment, phạm vi API và approver; không cấp thêm quyền dữ liệu kinh doanh nếu không phục vụ nhiệm vụ.
+An integration managing Users/Groups via SCIM may need permissions to create, update, and disable accounts. These are **highly sensitive administrative privileges**. Restrict target tenants, connector trust, group assignments, API scopes, and approvers; do not add business data permissions unless required for the task.
 
-### 4.2. Nhất quán giữa source và target
+### 4.2. Consistency Between Source and Target
 
-Một account có thể bị khóa tại identity provider nhưng vẫn còn local SaaS role hoặc API key. IAM phải biết **đường truy cập thực tế**, không suy quyền đã hết chỉ từ một trạng thái.
+An account may be disabled at the identity provider while a local SaaS role or API key remains active. IAM must know the **actual access paths**, never inferring access has ended from a single status flag.
 
-## 5. Kiến trúc tham chiếu cho một integration
+## 5. Reference Architecture for an Integration
 
 ~~~mermaid
 flowchart LR
-    OWNER[Business và Technical Owner] --> REG[Integration Registry / IGA]
+    OWNER[Business and Technical Owner] --> REG[Integration Registry / IGA]
     REG --> IAM[Policy, Approval, Lifecycle]
     VAULT[Secret Manager / Trust Platform] --> WORK[Integration Connector]
     IAM --> VAULT
@@ -135,69 +135,69 @@ flowchart LR
     IAM --> TARGET
     SOURCE --> VERIFY[Readback / Reconciliation]
     TARGET --> VERIFY
-    VERIFY --> AUDIT[Audit và Monitoring]
+    VERIFY --> AUDIT[Audit and Monitoring]
     REG --> AUDIT
     WORK --> AUDIT
 ~~~
 
-**Luồng tổng quát:**
+**General flow:**
 
-1. Chủ hệ thống đăng ký nhu cầu đồng bộ, dữ liệu được trao đổi và rủi ro.
-2. IAM/IGA xét owner, trust, quyền cần thiết và chấp thuận phù hợp.
-3. Tạo principal/account riêng tại từng target hoặc tại authorization server.
-4. Lưu secret trong vault hoặc thiết lập federation/managed identity nếu khả thi.
-5. Connector nhận credential/token đúng cách và thực hiện lệnh trong phạm vi cho phép.
-6. Resource Server kiểm tra issuer/audience, quyền action/resource, tenant và điều kiện policy.
-7. Ghi audit tương ứng với connector identity, integration ID, job run và correlation ID.
-8. Khi scope hoặc lifecycle thay đổi, điều chỉnh/thu hồi grants, credential và session.
-9. Readback để xác minh quyền hiệu lực thực tế.
+1. System owners register the sync need, exchanged data, and risk.
+2. IAM/IGA evaluates owner, trust, required permissions, and obtains proper approvals.
+3. Provision dedicated principals/accounts at each target or authorization server.
+4. Store secrets in a vault or configure federation/managed identity where feasible.
+5. The connector retrieves credentials/tokens properly and issues commands within allowed scope.
+6. The Resource Server validates issuer/audience, action/resource permissions, tenant, and policy conditions.
+7. Audits record connector identity, integration ID, job run, and correlation ID.
+8. When scope or lifecycle changes, adjust/revoke grants, credentials, and sessions.
+9. Read back to verify actual effective permissions.
 
-### 5.1. Control plane khác data plane
+### 5.1. Control Plane vs. Data Plane
 
-- **Control plane:** nơi tạo account, gán role, phê duyệt, lưu owner, đổi trust và revoke.
-- **Data plane:** nơi API/connector dùng quyền để đọc, sửa, ghi hoặc xóa dữ liệu.
+- **Control plane:** where accounts are created, roles assigned, approvals given, owners stored, trust changed, and revocations issued.
+- **Data plane:** where APIs/connectors use permissions to read, modify, write, or delete data.
 
-Một record trong IAM có trạng thái REVOKED không tự chứng minh data plane đã từ chối token còn hạn hoặc local role tại SaaS.
+A `REVOKED` record in IAM does not by itself prove the data plane has rejected unexpired tokens or local SaaS roles.
 
-### 5.2. Không sử dụng connector như “superuser trung tâm”
+### 5.2. Do Not Use a Connector as a "Central Superuser"
 
-Một iPaaS có nhiều luồng không nên nhận chung một credential cloud-admin chỉ vì nó là nền tảng tích hợp. Nên tách theo connector, environment, tenant và resource scope; chỉ tích hợp nào cần quyền cao mới được xét riêng.
+An iPaaS running many flows should not receive a single shared cloud-admin credential just because it is the integration platform. Separate by connector, environment, tenant, and resource scope; only integrations needing elevated rights should be reviewed separately.
 
-## 6. Những mô hình xác thực phổ biến
+## 6. Common Authentication Models
 
-| Cơ chế | Cách dùng trong integration | Những điều phải kiểm tra |
+| Mechanism | Use in Integration | What Must Be Checked |
 |---|---|---|
-| OAuth 2.0 client credentials | M2M khi AS/target hỗ trợ | Client authentication, scope, audience, issuer |
-| OAuth authorization code + refresh token | Connector làm việc trong phạm vi user đã consent | User linkage, consent, refresh token và revoke |
-| Private-key JWT / client certificate | Chứng minh client bằng key | Key management, clock và trusted issuer |
-| mTLS | Xác thực peer ở kết nối TLS | Trust store/CA, certificate SAN, quyền ứng dụng |
-| Managed/workload identity | Workload lấy token qua platform/trust | Issuer, subject, environment, permitted resource |
-| API key | Tích hợp SaaS legacy | Secret storage, rotation, scopes, last used |
-| SFTP SSH key | MFT/file integration | Authorized key, path isolation, key rotation |
-| Basic authentication | Hệ thống legacy yêu cầu user/password | Ngoại lệ, TLS, vault, hạn chế interactive login |
-| Signed webhook | Provider gửi event tới receiver | Signature, timestamp/replay và secret rotation |
+| OAuth 2.0 client credentials | M2M when AS/target supports it | Client authentication, scope, audience, issuer |
+| OAuth authorization code + refresh token | Connector acts within user-consented scope | User linkage, consent, refresh tokens, and revocation |
+| Private-key JWT / client certificate | Proves client via key | Key management, clock, and trusted issuer |
+| mTLS | Peer authentication on TLS connection | Trust store/CA, certificate SAN, application rights |
+| Managed/workload identity | Workload obtains tokens via platform/trust | Issuer, subject, environment, permitted resources |
+| API key | Legacy SaaS integrations | Secret storage, rotation, scopes, last used |
+| SFTP SSH key | MFT/file integrations | Authorized keys, path isolation, key rotation |
+| Basic authentication | Legacy systems requiring user/password | Exception, TLS, vault, restrict interactive login |
+| Signed webhook | Provider pushes events to receiver | Signature, timestamp/replay, and secret rotation |
 
-### 6.1. OAuth client credentials là trường hợp thường gặp, không phải bắt buộc
+### 6.1. OAuth Client Credentials Are Common, Not Mandatory
 
-OAuth client credentials phù hợp khi workload làm việc dưới danh tính client, không cần đại diện một người dùng cuối. Authorization Server có thể phát token sau client authentication, nhưng **target API vẫn phải kiểm tra resource-level authorization**. Scope xuất hiện trong token không tự cho phép truy cập mọi object.
+OAuth client credentials fit when a workload operates under the client's own identity without representing an end user. The Authorization Server may issue a token after client authentication, yet **the target API must still enforce resource-level authorization**. A scope inside a token does not automatically grant access to every object.
 
-### 6.2. User-delegated integration không đồng nghĩa non-human principal
+### 6.2. User-Delegated Integration Is Not an Independent Non-human Principal
 
-Một SaaS chỉ hỗ trợ kết nối do user bấm consent. Dù automation chạy sau đó, token có thể vẫn mang authority của **người dùng đã ủy quyền**. Khi user Mover hoặc Leaver, quyền và token phải được đánh giá lại. Đừng gắn nhãn “service account độc lập” cho một delegated authorization chỉ vì nó chạy tự động.
+Some SaaS apps only support connections authorized via user consent. Even though automation runs afterward, the token may still carry the authority of **the authorizing user**. When the user becomes a Mover or Leaver, permissions and tokens must be re-evaluated. Do not label a delegated authorization an "independent service account" merely because it runs automatically.
 
-### 6.3. Technical user và MFA
+### 6.3. Technical Users and MFA
 
-Một số vendor chỉ cho API truy cập bằng user account. Nếu phải tạo dedicated technical user, hãy xác nhận phương án được vendor hỗ trợ, hạn chế interactive login, áp dụng credential/vault, scope và kiểm toán. Không cố bypass MFA bằng cách dùng mật khẩu của người thật hay tự động lấy OTP trái chính sách.
+Some vendors only allow API access via user accounts. If creating a dedicated technical user is unavoidable, confirm vendor-supported options, restrict interactive login, apply vault/credential controls, scoping, and auditing. Never bypass MFA by using a real person's password or automating OTP extraction in violation of policy.
 
-### 6.4. Webhook xác thực khác API polling
+### 6.4. Webhook Authentication Differs from API Polling
 
-Webhook có thể dùng shared secret để ký payload. Receiver cần kiểm tra chữ ký trên đúng raw payload theo hợp đồng, timestamp và nonce/event ID để chống replay. Một webhook signing secret **không mặc nhiên là access token** được phép dùng các API khác.
+Webhooks may use a shared secret to sign payloads. The receiver must verify the signature over the exact raw payload per contract, along with timestamps and nonce/event IDs to prevent replay. A webhook signing secret **is not automatically an access token** permitted to call other APIs.
 
-## 7. Phân biệt AuthN, AuthZ và consent
+## 7. Distinguishing AuthN, AuthZ, and Consent
 
-**Authentication (AuthN)** trả lời “Ai gọi API và có chứng minh được danh tính không?”.  
-**Authorization (AuthZ)** trả lời “Principal đó có được làm action này trên resource này không?”.  
-**Consent/delegation** xác định ai đã cho phép connector thay mặt user thực hiện việc gì theo luồng mà nhà cung cấp hỗ trợ.
+**Authentication (AuthN)** answers "Who is calling the API and can they prove their identity?"  
+**Authorization (AuthZ)** answers "Is that principal permitted to perform this action on this resource?"  
+**Consent/delegation** specifies who authorized a connector to act on a user's behalf under a provider-supported flow.
 
 ~~~mermaid
 sequenceDiagram
@@ -205,45 +205,45 @@ sequenceDiagram
     participant AS as Authorization Server
     participant API as Target API
     participant PDP as RBAC / ABAC Policy
-    C->>AS: Chứng minh client/workload identity
-    AS->>AS: Kiểm tra trust và quyền cấp token
-    AS-->>C: Access token cho target audience
-    C->>API: GET hoặc POST + access token
+    C->>AS: Prove client/workload identity
+    AS->>AS: Verify trust and token issuance rights
+    AS-->>C: Access token for target audience
+    C->>API: GET or POST + access token
     API->>API: Validate token issuer/audience/exp/profile
     API->>PDP: Principal, action, target tenant/resource
-    PDP-->>API: PERMIT hoặc DENY
+    PDP-->>API: PERMIT or DENY
     API-->>C: Response + request correlation
 ~~~
 
-### 7.1. Token hợp lệ chưa có quyền trên mọi tài nguyên
+### 7.1. A Valid Token Does Not Grant Access to Every Resource
 
-Access token có scope orders.read vẫn có thể không được phép đọc order của tenant khác. API cần kiểm tra object owner, tenant, customer boundary, classification và các điều kiện khác.
+An access token carrying scope `orders.read` may still be forbidden from reading another tenant's orders. The API must verify object owner, tenant, customer boundary, classification, and other conditions.
 
-### 7.2. Audience và issuer bắt buộc đúng contract
+### 7.2. Audience and Issuer Must Match the Contract
 
-Không chấp nhận token dành cho CRM ở một ERP API chỉ vì cả hai cùng sử dụng một IdP. Resource Server phải áp dụng token validation profile phù hợp, gồm issuer, audience, signature/introspection, expiry, token type và quyền.
+Do not accept a token meant for CRM at an ERP API simply because both use the same IdP. The Resource Server must enforce the proper token validation profile, including issuer, audience, signature/introspection, expiry, token type, and permissions.
 
-### 7.3. Không tin header tự khai
+### 7.3. Never Trust Self-Asserted Headers
 
-Một connector gửi header X-Service-Name: trusted-sync không đủ chứng minh caller là service đó. Phải ràng buộc request với principal đáng tin qua token/credential và policy.
+A connector sending `X-Service-Name: trusted-sync` does not prove the caller is that service. Bind requests to a trusted principal via verified tokens/credentials and policies.
 
-## 8. Thiết kế account theo mục đích, môi trường và tenant
+## 8. Designing Accounts by Purpose, Environment, and Tenant
 
-Với cùng một luồng dữ liệu, những boundary thường cần tách account:
+Within the same data flow, boundaries that typically require separate accounts include:
 
-| Boundary | Vì sao nên tách |
+| Boundary | Why Separate |
 |---|---|
-| Development / staging / production | Ngăn key dev gây thay đổi prod |
-| Source / destination | Quyền đọc và ghi khác nhau |
-| Customer tenant A / tenant B | Chống đọc/ghi chéo tenant |
-| HR integration / finance integration | Phân loại dữ liệu và rủi ro khác nhau |
-| Job runtime / deployment pipeline | Deploy-admin không cần cho runtime |
-| Privileged connector / ordinary connector | Không cho mọi job kế thừa quyền admin |
-| Partner A / partner B | Thu hồi một đối tác không ảnh hưởng đối tác khác |
+| Development / staging / production | Prevents dev keys from modifying prod |
+| Source / destination | Read and write permissions differ |
+| Customer tenant A / tenant B | Prevents cross-tenant reads/writes |
+| HR integration / finance integration | Data classification and risk differ |
+| Job runtime / deployment pipeline | Deploy-admin is unnecessary at runtime |
+| Privileged connector / ordinary connector | Prevents every job from inheriting admin rights |
+| Partner A / partner B | Revoking one partner does not disrupt another |
 
-### 8.1. Tên tài khoản nên tự giải thích
+### 8.1. Account Names Should Be Self-Explanatory
 
-Ví dụ quy ước nội bộ minh họa:
+Illustrative internal naming convention:
 
 ~~~text
 intg-sales-to-finance-prod
@@ -251,26 +251,26 @@ intg-hris-to-idp-prod
 intg-customer-data-warehouse-staging
 ~~~
 
-Đây là **tên hiển thị**. Hệ thống cần ID ổn định, namespace, owner và target account reference để tránh nhầm khi tên thay đổi.
+These are **display names**. Systems still require stable IDs, namespaces, owners, and target account references to avoid confusion when names change.
 
-### 8.2. Shared account chỉ là ngoại lệ có kiểm soát
+### 8.2. Shared Accounts Only as a Controlled Exception
 
-Nếu vendor bắt buộc dùng một service user chung cho nhiều luồng, ghi rõ các integrations cùng phụ thuộc, scope/owner của từng luồng, cách rotate, audit bổ sung và kế hoạch giảm phụ thuộc. Không che giấu shared credential dưới nhãn “integration”.
+If a vendor forces a single shared service user across multiple flows, document all dependent integrations, per-flow scopes/owners, rotation procedures, supplemental audits, and a decoupling plan. Never hide shared credentials under the label "integration."
 
-### 8.3. Cấp quyền cả ở nguồn lẫn đích
+### 8.3. Authorize Both Source and Destination
 
-Một connector đọc source và ghi target có thể gây lỗi bảo mật ngay cả khi một phía dùng least privilege. Đánh giá đồng thời khả năng xuất dữ liệu từ nguồn và thay đổi dữ liệu ở đích, tránh grant read-all từ nguồn hoặc write-all tại đích.
+A connector reading from a source and writing to a target can still create a security flaw even if one side follows least privilege. Evaluate both data-export capability from the source and data-modification capability at the destination, avoiding read-all at the source or write-all at the target.
 
-## 9. Registry và ownership của Integration account
+## 9. Registry and Ownership of Integration Accounts
 
-Một danh sách API keys không đủ để quản lý vòng đời. Doanh nghiệp cần **integration registry**: tích hợp nào đang chạy, nguồn–đích nào, owner nào và principal nào có quyền.
+A list of API keys is insufficient for lifecycle management. Enterprises need an **integration registry**: which integrations are running, which sources/targets, which owners, and which principals hold permissions.
 
-Ví dụ **JSON giả lập**:
+Illustrative **mock JSON**:
 
 ~~~json
 {
   "integrationId": "intg-sales-accounting-prod",
-  "purpose": "Đồng bộ đơn hàng thành hóa đơn",
+  "purpose": "Synchronize orders into invoices",
   "environment": "production",
   "status": "ACTIVE",
   "source": {
@@ -297,59 +297,59 @@ Ví dụ **JSON giả lập**:
 }
 ~~~
 
-Đây không phải schema chính thức của vendor. Registry không chứa client secret, private key, refresh token hoặc access token nguyên dạng.
+This is not an official vendor schema. The registry must never contain raw client secrets, private keys, refresh tokens, or access tokens.
 
-### 9.1. Chủ thể và trách nhiệm
+### 9.1. Subjects and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Technical owner | Vận hành connector, secret rotation, log/incident, availability |
-| Business owner | Xác nhận tích hợp còn cần thiết |
-| Data owner | Duyệt loại dữ liệu, phạm vi đọc/ghi, retention |
-| Target system owner | Duyệt role/grant ở hệ thống đích |
-| IAM/Security | Policy, SoD, access review, audit, exceptions |
+| Technical owner | Connector operations, secret rotation, logs/incidents, availability |
+| Business owner | Confirms integration remains needed |
+| Data owner | Approves data types, read/write scope, retention |
+| Target system owner | Approves roles/grants in the target system |
+| IAM/Security | Policy, SoD, access reviews, audits, exceptions |
 
-Với integration đặc quyền, người tự yêu cầu không nên mặc định tự phê duyệt và tự xác minh grant. Các vai trò có thể do cùng người giữ trong một hệ thống nhỏ nhưng cần risk/SoD policy rõ.
+For privileged integrations, the requester should not automatically self-approve and self-verify grants. Roles may overlap in smaller teams, but clear risk/SoD policies are still required.
 
-### 9.2. Một account có thể phục vụ nhiều integrations
+### 9.2. One Account Serving Multiple Integrations
 
-Nếu vendor chỉ cho một technical user chung, registry phải mô tả tất cả workflows phụ thuộc. Khi một luồng ngừng, không xóa account khi luồng khác còn cần; thay vào đó gỡ phạm vi quyền không còn căn cứ và có kế hoạch tách identity.
+If a vendor permits only one shared technical user, the registry must list all dependent workflows. When one flow stops, do not delete the account while other flows still need it; instead remove unjustified permission scopes and maintain a separation plan.
 
-### 9.3. Stable ID khác display name
+### 9.3. Stable IDs vs. Display Names
 
-Dùng identity ID, tenant, issuer và target account reference làm khóa. Tên hoặc email alias có thể thay đổi và được tái sử dụng, không đủ để xác định account nào cần revoke.
+Use identity ID, tenant, issuer, and target account reference as keys. Names or email aliases can change and be reused, making them insufficient to identify which account to revoke.
 
-## 10. Least Privilege xuyên suốt nguồn và đích
+## 10. End-to-End Least Privilege Across Source and Destination
 
-Một integration là cầu nối giữa các hệ thống, nên phân tích quyền **trên cả hai phía**, không chỉ target nơi chạy connector.
+An integration bridges systems, so analyze permissions **on both ends**, not only where the connector runs.
 
-| Trục | Câu hỏi | Ví dụ |
+| Axis | Question | Example |
 |---|---|---|
-| Principal | Connector nào? | order-sync-worker-prod |
-| Source action | Được đọc gì? | orders.read |
-| Source resource | Đọc thuộc tenant nào? | Sales tenant A |
-| Destination action | Được ghi gì? | invoices.create |
-| Destination resource | Ghi vào đâu? | Accounting tenant A |
-| Data fields | Thu thập dữ liệu tối thiểu? | ID, ngày, tổng tiền |
-| Environment | Dev có truy cập prod? | Không |
-| Time | Quyền cần trong bao lâu? | Theo lifecycle, JIT cho admin |
-| Delegation | Có tạo grants khác không? | Không cấp iam.roles.assign |
-| Audit | Có truy được run không? | integration ID + correlation ID |
+| Principal | Which connector? | order-sync-worker-prod |
+| Source action | What may it read? | orders.read |
+| Source resource | Which tenant's data? | Sales tenant A |
+| Destination action | What may it write? | invoices.create |
+| Destination resource | Where may it write? | Accounting tenant A |
+| Data fields | Minimal data collection? | ID, date, total amount |
+| Environment | Can dev reach prod? | No |
+| Time | How long is access needed? | Per lifecycle, JIT for admin |
+| Delegation | Can it create other grants? | Do not grant iam.roles.assign |
+| Audit | Can runs be traced? | integration ID + correlation ID |
 
-### 10.1. Data minimization đi cùng authorization
+### 10.1. Data Minimization Alongside Authorization
 
-Chỉ cần mã đơn hàng và tổng tiền thì không nên cấp read-all customer profiles. Nếu API hỗ trợ filter/field selection, dùng chúng để giảm lượng dữ liệu nhạy cảm xử lý.
+If only order IDs and totals are needed, do not grant read-all customer profiles. Where APIs support filters or field selection, use them to minimize sensitive data exposure.
 
-### 10.2. Quyền đọc rộng cũng nguy hiểm
+### 10.2. Broad Read Access Is Also Dangerous
 
-Một nguồn cho read-all nhưng đích chỉ write một loại báo cáo vẫn tạo kênh có thể bị lạm dụng để trích xuất dữ liệu. Đánh giá đồng thời **exfiltration ở nguồn** và **modification ở đích**.
+A source permitting read-all while the destination only writes one report type still creates an exfiltration channel. Evaluate **source exfiltration** and **target modification** together.
 
-### 10.3. RBAC và ABAC
+### 10.3. RBAC and ABAC
 
-Role RBAC có thể là orders-reader và invoice-writer. ABAC kiểm tra tenantId, classification, môi trường và trạng thái integration.
+RBAC roles might be `orders-reader` and `invoice-writer`. ABAC checks `tenantId`, classification, environment, and integration status.
 
 ~~~text
-PERMIT nếu:
+PERMIT if:
     principal.type == INTEGRATION
     AND principal.status == ACTIVE
     AND principal.integrationId == "intg-sales-accounting-prod"
@@ -359,28 +359,28 @@ PERMIT nếu:
     AND grant.approvalStatus == VALID
 ~~~
 
-Đây là pseudo-policy. Không tin những thuộc tính caller tự khai trong HTTP header; cần kiểm tra từ token/trust policy và resource catalog đáng tin.
+This is pseudo-policy. Never trust caller-asserted attributes in HTTP headers; validate from trusted tokens/trust policies and resource catalogs.
 
-### 10.4. Secondary grants
+### 10.4. Secondary Grants
 
-Tài khoản có quyền role.assign, apiKey.create hoặc document.share có thể tạo access tồn tại sau khi credential hiện tại hết hạn. Những quyền này cần giới hạn, phê duyệt và kiểm toán riêng.
+Accounts holding `role.assign`, `apiKey.create`, or `document.share` can create access that outlives the current credential. Such permissions require separate scoping, approval, and auditing.
 
-## 11. Credential security và rotation
+## 11. Credential Security and Rotation
 
-Credential tích hợp có thể bị sử dụng ngoài giờ chạy nếu bị lộ. Tài khoản không có người tương tác thường có token/key tồn tại lâu và ít được chú ý.
+Integration credentials can be abused outside scheduled runs if leaked. Unattended accounts often hold long-lived tokens/keys that attract little scrutiny.
 
-### 11.1. Biện pháp cơ bản
+### 11.1. Fundamental Measures
 
-1. Ưu tiên managed identity, workload federation hoặc credential ngắn hạn khi provider hỗ trợ.
-2. Nếu dùng secret tĩnh, lưu trong vault hoặc secret manager.
-3. Không hardcode API key trong code/config/image, cũng không đưa vào ticket.
-4. Không in Authorization header, token, key vào logs/CI output.
-5. Giới hạn người được xem/export/rotate credential.
-6. Gắn owner, inventory, last-used telemetry, rotation schedule.
-7. Kiểm tra quyền của credential và trust/runtime được phép sử dụng.
-8. Revoke/rotate theo incident response khi nghi bị lộ.
+1. Prefer managed identity, workload federation, or short-lived credentials when the provider supports them.
+2. When using static secrets, store them in a vault or secret manager.
+3. Never hardcode API keys in code/configs/images, nor paste them into tickets.
+4. Never print Authorization headers, tokens, or keys in logs/CI output.
+5. Restrict who can view/export/rotate credentials.
+6. Attach owner, inventory, last-used telemetry, and rotation schedule.
+7. Audit credential permissions and authorized runtimes/trusts.
+8. Revoke/rotate under incident response if compromise is suspected.
 
-### 11.2. Rotation với hai key song song
+### 11.2. Rotation with Two Parallel Keys
 
 ~~~mermaid
 sequenceDiagram
@@ -388,271 +388,271 @@ sequenceDiagram
     participant V as Vault
     participant A as API Provider
     participant C as Connector
-    O->>A: Yêu cầu key mới
-    A-->>O: Credential version mới
-    O->>V: Lưu version mới an toàn
-    C->>V: Lấy credential mới
-    C->>A: Gọi thử API scope hẹp
+    O->>A: Request new key
+    A-->>O: New credential version
+    O->>V: Store new version securely
+    C->>V: Fetch new credential
+    C->>A: Test API call with narrow scope
     A-->>C: Success
-    O->>A: Revoke key cũ
-    O->>A: Kiểm chứng old key bị chặn
+    O->>A: Revoke old key
+    O->>A: Verify old key is blocked
 ~~~
 
-Nếu provider không hỗ trợ overlap, cần kế hoạch cutover khác. Không giả định việc key mới hoạt động đồng nghĩa key cũ đã hết hiệu lực.
+If the provider does not support overlap, plan an alternate cutover. Never assume a working new key means the old key has stopped working.
 
-### 11.3. Refresh token có thể sống lâu hơn access token
+### 11.3. Refresh Tokens Outlive Access Tokens
 
-Một delegated OAuth connection có thể liên tục đổi refresh token lấy access token. Cần xử lý refresh token storage, binding, rotation, revocation và consent. Người dùng logout không mặc định chặn mọi refresh token theo mọi provider.
+A delegated OAuth connection can continuously exchange refresh tokens for access tokens. Manage refresh token storage, binding, rotation, revocation, and consent. User logout does not automatically block all refresh tokens across every provider.
 
-### 11.4. Rotation khác thu hồi entitlement
+### 11.4. Rotation Differs from Entitlement Revocation
 
-Đổi API key không gỡ role trong SaaS; gỡ role không tự xóa key trong vault. Credential lifecycle, account lifecycle và permission lifecycle phải được quản trị riêng.
+Changing an API key does not remove SaaS roles; removing roles does not automatically delete keys from a vault. Credential lifecycle, account lifecycle, and permission lifecycle must be governed independently.
 
-## 12. Joiner: tạo Integration account và đưa vào hoạt động
+## 12. Joiner: Creating and Activating an Integration Account
 
-Joiner của integration bắt đầu khi xuất hiện một kết nối mới có nhiệm vụ chính đáng, **không đồng nghĩa nhân viên mới vào làm**.
+An integration Joiner begins when a legitimate new connection need arises, **not when a new employee is hired**.
 
-Quy trình:
+Workflow:
 
-1. Xác nhận source, destination, mục đích, dữ liệu và lịch chạy.
-2. Phân loại rủi ro: PII, tài chính, production, admin, cross-tenant.
-3. Chỉ định technical owner, business/data owner và on-call.
-4. Chọn identity model theo khả năng nhà cung cấp.
-5. Xác định OAuth client/service principal/technical user hoặc delegated connection.
-6. Xác định authentication, issuer, audience, runtime trust.
-7. Phê duyệt scopes/roles ở **cả nguồn và đích**, xử lý SoD.
-8. Tạo account/principal/grant và lưu secret reference.
-9. Kiểm chứng account mapping, effective access và tenant.
-10. Chạy positive/negative tests theo action/resource.
-11. Thiết lập log, monitoring, rotation/reviewBy và decommission trigger.
-12. Ghi change ticket, owner và chứng cứ hoàn tất.
+1. Confirm source, destination, purpose, data, and schedule.
+2. Classify risk: PII, financial, production, admin, cross-tenant.
+3. Assign technical owner, business/data owner, and on-call.
+4. Select the identity model per provider capabilities.
+5. Define the OAuth client/service principal/technical user or delegated connection.
+6. Define authentication, issuer, audience, and runtime trust.
+7. Approve scopes/roles on **both source and target**, resolving SoD.
+8. Create accounts/principals/grants and store secret references.
+9. Verify account mapping, effective access, and tenant.
+10. Run positive/negative tests by action/resource.
+11. Configure logging, monitoring, rotation/reviewBy, and decommission triggers.
+12. Record change ticket, owner, and completion evidence.
 
-### 12.1. Hai approval có thể cần thiết
+### 12.1. Dual Approvals May Be Required
 
-Source data owner duyệt việc đọc/xuất dữ liệu; target owner duyệt việc tạo/sửa bản ghi. Một người có quyền sửa ERP không tự có thẩm quyền xuất toàn bộ dữ liệu từ CRM.
+The source data owner approves reading/exporting data; the target owner approves creating/modifying records. Someone authorized to write to ERP does not automatically hold authority to export all CRM data.
 
-### 12.2. Account provisioned sớm không có nghĩa quyền được mở sớm
+### 12.2. Provisioned Early Does Not Mean Enabled Early
 
-Có thể tạo principal trước ngày go-live nhưng hạn chế issuance/role/scope production tới thời điểm được duyệt. Với quyền nhạy cảm, readback và kiểm tra tại resource server là cần thiết.
+Principals can be created before go-live while restricting production issuance/roles/scopes until the approved date. For sensitive access, readback and resource-server checks are necessary.
 
-### 12.3. Chống tạo trùng khi retry
+### 12.3. Preventing Duplicates on Retry
 
-Khi automation gặp timeout rồi thử lại, không tự tạo credential/account thứ hai ngoài inventory. Dùng integration ID, request ID, target resource mapping, và kiểm tra trạng thái desired/actual với idempotency.
+When automation times out and retries, do not silently create a second credential/account outside the inventory. Use integration ID, request ID, target resource mapping, and idempotent desired/actual state checks.
 
-## 13. Mover: integration thay đổi scope, target hoặc chủ sở hữu
+## 13. Mover: Integration Changes Scope, Target, or Owner
 
-Một integration có thể thay đổi mà không bị xóa: chuyển tenant, chuyển vendor, thay API endpoint, bổ sung chức năng write, thay môi trường hoặc được giao cho một team khác.
+An integration can change without being deleted: migrating tenants, switching vendors, changing API endpoints, adding write capabilities, promoting environments, or transferring to another team.
 
-### 13.1. Tính quyền mong muốn trước khi chuyển
+### 13.1. Compute Desired Permissions Before Transition
 
-Ví dụ đồng bộ dữ liệu từ tenant A sang tenant B:
+Example of migrating data sync from tenant A to tenant B:
 
 ~~~text
-Trước:
+Before:
     CRM tenant-a: contacts.read
     ERP tenant-a: orders.create
 
-Sau:
+After:
     CRM tenant-b: contacts.read
     ERP tenant-b: orders.create
 
-Điều kiện hoàn tất:
-    approval của owner tenant-b hợp lệ
-    rights tenant-b được cấp đúng
-    connector chạy được trong phạm vi mới
-    rights tenant-a bị thu hồi khi hết nhu cầu
-    readback cả hai tenant
+Completion criteria:
+    tenant-b owner approvals are valid
+    tenant-b rights are provisioned accurately
+    connector runs within the new scope
+    tenant-a rights are revoked when no longer needed
+    readback verified across both tenants
 ~~~
 
-Chỉ thêm quyền mới mà không gỡ quyền cũ tạo **residual access**; role cũ có thể được dùng ngay cả khi connector đã chuyển traffic.
+Adding new permissions without removing old ones creates **residual access**; old roles can still be used even after the connector switches traffic.
 
-### 13.2. Đổi vendor không xóa hết kết nối cũ tự động
+### 13.2. Switching Vendors Does Not Auto-Delete Old Connections
 
-Khi chuyển CRM A sang CRM B, cần kiểm tra:
+When migrating from CRM A to CRM B, check:
 
-- API client và refresh token ở CRM A.
-- Webhook subscription và secret ký webhook.
-- Scheduled export jobs vẫn chạy ở SaaS A.
-- Direct grants, local service user và audit permissions.
-- Data transfer/config backup còn chứa credential.
-- Connector khác dùng chung account với luồng cũ.
+- API clients and refresh tokens on CRM A.
+- Webhook subscriptions and webhook signing secrets.
+- Scheduled export jobs still running in SaaS A.
+- Direct grants, local service users, and audit permissions.
+- Data transfers/config backups still holding credentials.
+- Other connectors sharing accounts with the old flow.
 
-Việc xóa workflow trong iPaaS **không tự hủy OAuth app consent** hoặc API key tại vendor cũ.
+Deleting a workflow in an iPaaS **does not automatically revoke OAuth app consent** or API keys at the old vendor.
 
-### 13.3. Handover owner kèm access review của con người
+### 13.3. Owner Handover Includes Human Access Review
 
-Khi technical owner chuyển bộ phận, rà cả quyền quản trị integration platform, đọc vault, sửa schedule, sửa connection và xem dữ liệu export. Người owner cũ không nên tiếp tục giữ quyền secret-manager nếu không còn nhiệm vụ.
+When a technical owner transfers departments, review permissions for administering the integration platform, reading the vault, editing schedules, modifying connections, and viewing exported data. The former owner should not retain secret-manager access without an ongoing duty.
 
-### 13.4. Dual-run cần hạn kết thúc
+### 13.4. Dual-Run Needs an End Date
 
-Trong migration, có thể chạy song song connector cũ/mới. Cần approved window, phạm vi dữ liệu, cách tránh ghi trùng, owner và deadline revoke. Một “đợt chạy thử tạm thời” không có cutoff có thể trở thành hai đường privileged access lâu dài.
+During migration, old and new connectors may run in parallel. Require an approved window, data scope, duplicate-write prevention, owner, and revocation deadline. A "temporary test run" with no cutoff can become two permanent privileged access paths.
 
-## 14. Leaver: decommission tài khoản tích hợp
+## 14. Leaver: Decommissioning an Integration Account
 
-Leaver của integration xảy ra khi luồng đồng bộ bị dừng, hợp đồng SaaS kết thúc, dữ liệu đã chuyển xong hoặc connector được thay thế.
+Integration Leaver occurs when a sync flow stops, a SaaS contract ends, data migration finishes, or a connector is replaced.
 
-**Quy trình ngừng tích hợp an toàn:**
+**Safe integration retirement workflow:**
 
-1. Xác định owner và sự chấp thuận ngừng kết nối.
-2. Lập danh sách source/destination accounts, grants, tokens, queues, webhooks và dependencies.
-3. Ngừng job/connector theo kế hoạch, bảo đảm không mất dữ liệu nghiệp vụ cần xử lý.
-4. Chặn cấp/refresh token mới ở các authority phù hợp.
-5. Thu hồi client secrets, API keys, certificates hoặc delegated authorizations.
-6. Gỡ role, group, ACL, resource policy ở **mọi target**.
-7. Hủy webhook subscription và xử lý queue/task tồn đọng theo policy.
-8. Kiểm tra session/token cũ còn có thể dùng theo profile.
-9. Readback hiệu lực quyền, trạng thái account/trust và audit.
-10. Chốt VERIFIED_CLOSED khi đủ bằng chứng; nếu chưa thì PARTIAL/PENDING_VERIFICATION.
+1. Confirm owner and approval to terminate the connection.
+2. Inventory source/destination accounts, grants, tokens, queues, webhooks, and dependencies.
+3. Stop jobs/connectors in a planned way, ensuring no in-flight business data loss.
+4. Block issuing/refreshing new tokens at appropriate authorities.
+5. Revoke client secrets, API keys, certificates, or delegated authorizations.
+6. Remove roles, groups, ACLs, and resource policies across **all targets**.
+7. Cancel webhook subscriptions and drain/handle queued tasks per policy.
+8. Check whether old sessions/tokens remain usable under the token profile.
+9. Read back effective permissions, account/trust status, and audit logs.
+10. Close as VERIFIED_CLOSED once evidence is complete; otherwise PARTIAL/PENDING_VERIFICATION.
 
-### 14.1. Dừng lịch chạy không phải revoke
+### 14.1. Stopping the Schedule Is Not Revocation
 
-Tắt cron có thể ngừng các request theo kế hoạch, nhưng attacker có API key vẫn có thể gọi API trực tiếp. Xóa cấu hình client khỏi iPaaS có thể không xóa grant của OAuth client tại vendor.
+Disabling cron stops scheduled requests, yet an attacker holding an API key can still call the API directly. Deleting a client config from an iPaaS may leave the OAuth client grant intact at the vendor.
 
-### 14.2. Không xóa dữ liệu kinh doanh vô điều kiện
+### 14.2. Do Not Unconditionally Delete Business Data
 
-Việc xóa integration account không đồng nghĩa phải xóa invoice, customer record hoặc transaction đã phát sinh hợp lệ. Xử lý retention, archival và ownership dữ liệu là quyết định riêng.
+Deleting an integration account does not mean legitimately created invoices, customer records, or transactions should be deleted. Data retention, archival, and ownership are separate decisions.
 
-### 14.3. Token còn hạn sau revoke
+### 14.3. Unexpired Tokens After Revocation
 
-Một JWT bearer token có exp 10:00 có thể còn được chấp nhận sau khi role bị gỡ lúc 09:30 nếu API chỉ kiểm tra signature/exp và không đánh giá entitlement mới. Cần token/session controls, introspection/denylist hoặc runtime authorization theo policy và khả năng target.
+A JWT bearer token with `exp` at 10:00 may still be accepted after role removal at 09:30 if the API checks only signature/exp without evaluating updated entitlements. Use token/session controls, introspection/denylists, or runtime authorization per policy and target capabilities.
 
-### 14.4. Không đánh dấu complete khi target không phản hồi
+### 14.4. Do Not Mark Complete When a Target Is Unreachable
 
-Khi source SaaS revoke thành công nhưng destination SaaS outage, không thể kết luận toàn integration đã hết quyền. Giữ PARTIAL với missing evidence, owner, escalation và biện pháp containment phù hợp.
+If source SaaS revocation succeeds while destination SaaS is in an outage, the full integration cannot be declared access-free. Keep it PARTIAL with missing evidence, an owner, escalation, and appropriate containment.
 
-## 15. JML của nhân viên owner không phải JML của connector
+## 15. Owner JML Is Not Connector JML
 
-Một integration production có thể tiếp tục hoạt động khi engineer đang quản lý nó chuyển team hoặc nghỉ việc.
+A production integration may need to keep running when the engineer managing it switches teams or leaves the company.
 
-| Sự kiện con người | Quyền con người | Hành động integration |
+| Human Event | Human Permissions | Integration Action |
 |---|---|---|
-| Owner Joiner | Cấp quyền quản trị/vault theo nhiệm vụ | Không tự tạo connector nếu không có business need |
-| Owner Mover | Gỡ quyền secret/admin cũ | Reassign owner/reviewer và xem grants |
-| Owner Leaver | Disable login và quyền cá nhân theo SLA | Bàn giao owner, kiểm tra secret từng được tải |
-| Partner contact Leaver | Rút quyền người đại diện đối tác | Xem token ủy quyền và sponsorship |
-| Integration Leaver | Không bắt buộc có nhân viên nghỉ | Decommission accounts và rights |
+| Owner Joiner | Grant admin/vault access per duties | Do not auto-create connectors without business need |
+| Owner Mover | Remove old secret/admin permissions | Reassign owner/reviewer and review grants |
+| Owner Leaver | Disable login and personal rights per SLA | Hand over owner; check secrets previously exported |
+| Partner contact Leaver | Remove partner representative access | Review delegated tokens and sponsorship |
+| Integration Leaver | Does not require an employee departure | Decommission accounts and rights |
 
-### 15.1. Nguy cơ dùng personal access token
+### 15.1. Danger of Personal Access Tokens
 
-Một connector được tạo bằng token cá nhân của nhân viên An có thể dừng khi An Leaver, hoặc tiếp tục có quyền nhờ refresh token vẫn còn. Không giả định cả hai đều xử lý đúng JML. Cần inventory delegated connections và chủ động chuyển sang mô hình vendor-supported có owner phù hợp.
+A connector created with employee An's personal token might break when An becomes a Leaver, or keep running on surviving refresh tokens. Never assume either outcome handles JML properly. Inventory delegated connections and proactively migrate to vendor-supported models with proper owners.
 
-### 15.2. Handover không phải gửi secret qua chat
+### 15.2. Handover Does Not Mean Sending Secrets Over Chat
 
-Chuyển ownership ở registry/vault/IdP và role assignment để người kế nhiệm được phép quản trị; không copy client secret hiện tại qua email, ticket hoặc chat. Nếu secret đã từng được phát tán, rotate/revoke theo mức rủi ro.
+Transfer ownership in the registry/vault/IdP and role assignments so the successor can manage the system; never copy the current client secret through email, tickets, or chat. If the secret was ever circulated, rotate/revoke according to risk.
 
-### 15.3. Rà quyền người quản trị integration riêng
+### 15.3. Review Integration Human Admins Separately
 
-Người có thể sửa workflow hoặc đọc vault đôi khi có quyền hiệu quả cao hơn connector đang chạy. Access recertification phải xét cả **human admin entitlements** và **non-human connector entitlements**, với đối tượng review khác nhau.
+Anyone able to edit workflows or read the vault sometimes wields greater effective power than the running connector itself. Access recertification must examine both **human admin entitlements** and **non-human connector entitlements**, with distinct reviewers.
 
-## 16. SCIM/IAM provisioning connector là integration account đặc quyền
+## 16. SCIM/IAM Provisioning Connectors Are Privileged Integration Accounts
 
-Một connector dùng SCIM có thể tự động tạo User, cập nhật thuộc tính, thêm/gỡ Group và disable User trong các SaaS. Điều đó giúp Joiner–Mover–Leaver nhưng cũng làm connector thành mục tiêu quan trọng của attacker.
+A SCIM connector can automatically create Users, update attributes, add/remove Groups, and disable Users across SaaS apps. That powers Joiner–Mover–Leaver, while making the connector a prime target for attackers.
 
-| Capability | Khi có thể cần | Kiểm soát |
+| Capability | When Needed | Controls |
 |---|---|---|
-| users.read | Đối chiếu account | Chỉ target tenant |
-| users.create/update | Joiner, Mover | Desired state và field mapping được quản trị |
-| groups.read | Đối chiếu membership | Không cần quyền policy admin |
-| groups.members.update | Gán/gỡ role qua Group | SoD, group allowlist, readback |
-| users.disable | Leaver | Event HR/IAM đáng tin và approval policy |
-| clientSecrets.manage | Hiếm khi thuộc provisioning | Tách khỏi connector nếu không cần |
-| iam.policy.write | Không phải quyền thông thường của SCIM | Không gộp vào role provisioning |
-| audit.log.delete | Không cần | Không cấp |
+| users.read | Reconciling accounts | Target tenant only |
+| users.create/update | Joiner, Mover | Governed desired state and field mapping |
+| groups.read | Reconciling memberships | No policy-admin rights needed |
+| groups.members.update | Assign/remove roles via Group | SoD, group allowlist, readback |
+| users.disable | Leaver | Trusted HR/IAM event and approval policy |
+| clientSecrets.manage | Rarely part of provisioning | Separate from connector if unneeded |
+| iam.policy.write | Not a typical SCIM duty | Never bundle into provisioning role |
+| audit.log.delete | Never needed | Do not grant |
 
-### 16.1. SCIM không bao quát toàn bộ authorization
+### 16.1. SCIM Does Not Cover All Authorization
 
-SCIM chuẩn hóa User/Group resources và các thao tác theo khả năng của provider. Nó **không mặc định** quản trị tất cả local roles, OAuth token, API keys, browser sessions hoặc cloud service principals. Reconciliation cần hiểu role mapping và các quyền trực tiếp ở SaaS.
+SCIM standardizes User/Group resources and operations as supported by the provider. It **does not by default** manage all local roles, OAuth tokens, API keys, browser sessions, or cloud service principals. Reconciliation must account for role mappings and direct SaaS permissions.
 
-### 16.2. Sai thứ tự JML có thể hồi sinh quyền
+### 16.2. Out-of-Order JML Can Resurrect Access
 
-Một Mover event cũ đến sau Leaver không được làm connector thêm group trở lại. Dùng lifecycle version, effectiveAt, desired-state checks và xử lý idempotent; không tin chỉ thứ tự hàng đợi.
+A stale Mover event arriving after a Leaver event must not cause the connector to re-add groups. Use lifecycle versions, `effectiveAt`, desired-state checks, and idempotent processing; never rely solely on queue ordering.
 
-### 16.3. Tách connector admin khỏi connector dữ liệu
+### 16.3. Separate Admin Connectors from Data Connectors
 
-Một connector đọc orders không cần quyền user provisioning; một connector provisioning không tự cần export tất cả dữ liệu tài chính. Tách principal và approval giảm blast radius.
+A connector reading orders needs no user-provisioning rights; a provisioning connector does not automatically need to export all financial data. Separating principals and approvals shrinks blast radius.
 
-### 16.4. Không disable cả integration account khi chỉ gỡ một quyền
+### 16.4. Do Not Disable the Whole Integration Account When Removing One Permission
 
-Nếu SCIM connector đang phục vụ nhiều target/flow, chỉ một quyền không còn cần có thể được gỡ ở target liên quan mà vẫn giữ connector phục vụ các quyền được chấp thuận khác. Nhưng phải review rủi ro dùng chung và xem khả năng tách account.
+If a SCIM connector serves multiple targets/flows, a single unneeded permission can be removed at the relevant target while keeping the connector running for approved flows. However, review the shared-use risk and evaluate account separation.
 
-## 17. IdP, SSO, SCIM và OAuth trong Integration Account
+## 17. IdP, SSO, SCIM, and OAuth in Integration Accounts
 
-Các thành phần có trách nhiệm khác nhau:
+Components carry distinct responsibilities:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **IdP** | Xác thực identities và quản lý trust/group trong phạm vi platform |
-| **SSO** | Đăng nhập tương tác của con người vào ứng dụng |
-| **OAuth Authorization Server** | Cấp access token theo client, user delegation, scopes và policy |
-| **SCIM** | Đồng bộ User/Group/membership theo capability provider |
-| **SaaS API** | Cung cấp resource access với account/role/ACL riêng |
-| **Secrets manager** | Bảo vệ secret, hỗ trợ rotation và access logs |
-| **IAM/IGA** | Owner, approvals, lifecycle, recertification, reconciliation |
-| **PAM/PIM** | Kiểm soát privileged use/activation khi phù hợp |
+| **IdP** | Authenticates identities and manages trust/groups within platform scope |
+| **SSO** | Interactive human sign-in to applications |
+| **OAuth Authorization Server** | Issues access tokens per client, user delegation, scopes, and policy |
+| **SCIM** | Syncs Users/Groups/memberships per provider capability |
+| **SaaS API** | Provides resource access with its own accounts/roles/ACLs |
+| **Secrets manager** | Protects secrets, supports rotation and access logs |
+| **IAM/IGA** | Owners, approvals, lifecycle, recertification, reconciliation |
+| **PAM/PIM** | Controls privileged use/activation where applicable |
 
-### 17.1. SSO không phải phương án mặc định cho connector
+### 17.1. SSO Is Not the Default Pattern for Connectors
 
-Một integration M2M thường nên dùng OAuth client credentials, managed identity, federation hoặc mTLS khi có hỗ trợ. Không tự động hóa browser SSO của nhân viên để lấy session cookie rồi dùng làm service identity.
+An M2M integration should normally use OAuth client credentials, managed identity, federation, or mTLS when supported. Never automate employee browser SSO to harvest session cookies for use as a service identity.
 
-### 17.2. User-delegated OAuth cần nguồn quyền của user
+### 17.2. User-Delegated OAuth Needs the User's Authority
 
-Nếu app được user cấp consent, scope được phép có thể phụ thuộc role/user consent và trạng thái user. Với Mover/Leaver cần đánh giá lại kết nối và revoke authorization hoặc chuyển owner theo điều kiện vendor, không bỏ qua vì connector vẫn chạy.
+When an app relies on user consent, permitted scopes may depend on user roles/consent and user status. On Mover/Leaver, re-evaluate the connection and revoke authorization or transition ownership per vendor terms, rather than ignoring it because the connector still runs.
 
-### 17.3. SCIM provisioning không phải JIT access
+### 17.3. SCIM Provisioning Is Not JIT Access
 
-SaaS tạo user bằng SCIM hoặc khi SSO login không tự tạo entitlement có hạn. Quyền của từng user và account của connector đều cần lifecycle riêng.
+Creating a SaaS user via SCIM or on SSO login does not automatically establish time-bound entitlements. Both individual user permissions and connector accounts require their own lifecycles.
 
-### 17.4. Provider capabilities là ranh giới thiết kế
+### 17.4. Provider Capabilities Form Design Boundaries
 
-Không mặc định vendor hỗ trợ mọi thứ như client credentials, fine-grained scopes, native expiry, token revocation, SCIM role mapping hay nhiều keys overlap. Phải ghi nhận capability và compensating controls dựa trên contract thực tế.
+Never assume a vendor supports everything—such as client credentials, fine-grained scopes, native expiry, token revocation, SCIM role mapping, or overlapping keys. Document actual capabilities and compensating controls based on the real contract.
 
-## 18. Trạng thái và sự kiện vòng đời integration
+## 18. Integration Lifecycle States and Events
 
-Một state machine giúp không nhầm “đã approve” với “đã hoạt động” hoặc “đã gửi revoke” với “đã ngừng quyền”.
+A state machine prevents confusing "approved" with "active" or "revoke sent" with "access terminated."
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> APPROVED: Phê duyệt scope và owner
-    REQUESTED --> REJECTED: Không đủ điều kiện
-    APPROVED --> PROVISIONING: Tạo account/grant/trust
+    REQUESTED --> APPROVED: Approve scope and owner
+    REQUESTED --> REJECTED: Ineligible
+    APPROVED --> PROVISIONING: Create account/grant/trust
     PROVISIONING --> VERIFYING: Readback
-    VERIFYING --> ACTIVE: Target grants hợp lệ
-    VERIFYING --> PARTIAL: Chưa đúng desired state
-    ACTIVE --> CHANGING: Mover hoặc rotate
-    CHANGING --> VERIFYING: Apply thay đổi
+    VERIFYING --> ACTIVE: Target grants valid
+    VERIFYING --> PARTIAL: Not yet at desired state
+    ACTIVE --> CHANGING: Mover or rotate
+    CHANGING --> VERIFYING: Apply change
     ACTIVE --> RETIRING: Decommission
-    RETIRING --> REVOKING: Revoke trust/roles/credentials
-    REVOKING --> VERIFYING_REVOKE: Xác minh hết quyền
-    VERIFYING_REVOKE --> VERIFIED_CLOSED: Đủ bằng chứng
-    VERIFYING_REVOKE --> PARTIAL: Còn quyền hoặc chưa xác minh
-    PARTIAL --> VERIFYING: Khắc phục cấp/thay
-    PARTIAL --> REVOKING: Khắc phục thu hồi
+    RETIRING --> REVOKING: Revoke trusts/roles/credentials
+    REVOKING --> VERIFYING_REVOKE: Verify access removed
+    VERIFYING_REVOKE --> VERIFIED_CLOSED: Sufficient evidence
+    VERIFYING_REVOKE --> PARTIAL: Access remains or unverified
+    PARTIAL --> VERIFYING: Remediate grant/change
+    PARTIAL --> REVOKING: Remediate revocation
     REJECTED --> [*]
     VERIFIED_CLOSED --> [*]
 ~~~
 
-Các trạng thái là mô hình đào tạo. Trong sản phẩm thật có thể dùng nhiều workflow/state machines cho request, credential, target account và grant.
+These states form a training model. Production products may use multiple workflows/state machines for requests, credentials, target accounts, and grants.
 
-### 18.1. Desired state và observed state
+### 18.1. Desired State vs. Observed State
 
-- **Desired state:** Account nên active/retired? Role nào cần giữ? Trust nào được phép?
-- **Observed state:** Target thực sự có principal/role/credential nào?
-- **Reconciliation:** Tính sai lệch và sửa đúng theo policy, không chỉ tin việc gửi lệnh.
+- **Desired state:** Should the account be active/retired? Which roles should remain? Which trusts are permitted?
+- **Observed state:** Which principals/roles/credentials actually exist at the target?
+- **Reconciliation:** Compute drift and remediate per policy rather than trusting fire-and-forget commands.
 
-### 18.2. Concurrency và retry
+### 18.2. Concurrency and Retries
 
-Một job rotation chạy cùng job revoke cần bảo đảm không vô tình tạo key mới sau khi integration RETIRED. Dùng lifecycle version, idempotency key và trạng thái hợp lệ trước khi apply.
+A rotation job running concurrently with a revoke job must ensure it never creates a new key after the integration is RETIRED. Use lifecycle versions, idempotency keys, and valid-state checks before applying changes.
 
-### 18.3. Event timestamp và timezone
+### 18.3. Event Timestamps and Timezones
 
-Với expiration hoặc contract end, cần phân biệt thời điểm có hiệu lực nghiệp vụ với thời điểm message được xử lý. Không kéo dài quyền vì connector nhận event trễ.
+For expirations or contract end dates, distinguish business effective time from message processing time. Do not extend access because a connector received an event late.
 
-## 19. Kiểm toán và monitoring integration account
+## 19. Auditing and Monitoring Integration Accounts
 
-Audit cần giúp trả lời: **Connector nào dùng principal nào để đọc/ghi dữ liệu nào, do ai duyệt, vào thời điểm nào, và quyền đó còn hợp lệ không?**
+Audits must answer: **Which connector used which principal to read/write which data, approved by whom, at what time, and is that permission still valid?**
 
-Một record **giả lập**:
+A **mock record**:
 
 ~~~json
 {
@@ -673,83 +673,83 @@ Một record **giả lập**:
 }
 ~~~
 
-Không ghi raw access token, client secret, customer PII không cần thiết hoặc password vào logs. Khi job xử lý dữ liệu tài chính/nhân sự, cần bảo vệ log và dashboard theo data classification.
+Never write raw access tokens, client secrets, unnecessary customer PII, or passwords into logs. When jobs process financial/HR data, protect logs and dashboards according to data classification.
 
-### 19.1. Ba luồng audit cần nối được
+### 19.1. Three Audit Streams That Must Correlate
 
 1. **Control plane:** account created, owner changed, role granted/revoked, approval.
 2. **Credential/AS:** key issued/rotated/revoked, token issuance, failed client auth.
-3. **Data plane:** API call, action/resource, tenant, outcome, request correlation.
+3. **Data plane:** API calls, action/resource, tenant, outcome, request correlation.
 
-Dùng integration ID, principal ID và job run ID giúp phân biệt yêu cầu của từng integration ngay cả khi có shared runtime.
+Using integration ID, principal ID, and job run ID distinguishes requests per integration even on a shared runtime.
 
-### 19.2. Các chỉ số nên theo dõi
+### 19.2. Metrics Worth Tracking
 
-| KPI / Alert | Ý nghĩa |
+| KPI / Alert | Meaning |
 |---|---|
-| Integrations không có current owner | Orphan technical/business accountability |
-| API keys quá hạn rotation | Rủi ro credential tồn dư |
-| Credential dùng từ runtime bất thường | Có thể bị lộ hoặc sai trust |
-| Grants không dùng trong kỳ rà soát | Cơ hội least privilege |
-| Nhóm connectors có quyền IAM admin | Bề mặt đặc quyền cao |
-| Token issuance sau retirement | Trust/refresh authorization còn mở |
-| Số account có nhiều workflows không kiểm soát | Shared identity risk |
-| Số webhook replay/invalid signatures | Phát hiện tấn công/hệ thống lỗi |
-| Revoke-to-enforced lag | Thời gian quyền tồn dư |
-| Target drift và PARTIAL items | Chất lượng reconciliation |
-| Secret rotation failures | Nguy cơ outage khi đổi key |
-| Cross-tenant denied attempts | Cấu hình sai hoặc lạm dụng |
+| Integrations without a current owner | Orphan technical/business accountability |
+| API keys overdue for rotation | Residual credential risk |
+| Credentials used from unusual runtimes | Possible leak or misconfigured trust |
+| Grants unused in review period | Opportunity for least privilege |
+| Connectors holding IAM admin rights | High-privilege surface |
+| Token issuance post-retirement | Trust/refresh authorization still open |
+| Accounts serving multiple uncontrolled workflows | Shared identity risk |
+| Webhook replay/invalid signature counts | Attack detection/system misbehavior |
+| Revoke-to-enforced lag | Duration of residual access |
+| Target drift and PARTIAL items | Reconciliation quality |
+| Secret rotation failures | Outage risk during key changes |
+| Cross-tenant denied attempts | Misconfiguration or abuse |
 
-### 19.3. Không suy không có log là không có quyền
+### 19.3. Never Infer "No Logs" Means "No Permissions"
 
-Một connector có thể chỉ chạy cuối tháng; nguồn telemetry có thể thiếu. LastUsedAt=unknown không đủ để xóa ngay production account. Kết hợp owner review, dependency map và target account/grant inventory.
+A connector might run only at month-end, or telemetry may be missing. `LastUsedAt=unknown` is insufficient to immediately delete a production account. Combine owner reviews, dependency maps, and target account/grant inventories.
 
-### 19.4. Phân biệt security incident và lỗi dữ liệu
+### 19.4. Distinguish Security Incidents from Data Errors
 
-API gọi thành công nhưng đồng bộ sai mapping có thể gây lỗi nghiệp vụ; một request bị từ chối do thiếu quyền có thể là dấu hiệu least privilege hoạt động đúng. Monitoring phải phân loại authorization failures, credential failures, rate limits và data integrity errors để xử lý thích hợp.
+An API call succeeding with mis-mapped data causes a business defect; a request denied for missing permission may show least privilege working properly. Monitoring should classify authorization failures, credential failures, rate limits, and data integrity errors for proper handling.
 
-## 20. Threat model và những lỗi thường gặp
+## 20. Threat Model and Common Pitfalls
 
-Một integration account thường có khả năng đọc dữ liệu hàng loạt hoặc ghi thay đổi tự động. Do đó một credential bị chiếm có thể gây tác động lớn ngay cả khi không có giao diện admin.
+An integration account typically can read bulk data or write automated changes. Consequently, one compromised credential can have major impact even without an admin UI.
 
-| Mối đe dọa/lỗi | Kịch bản | Kiểm soát đề xuất |
+| Threat/Mistake | Scenario | Recommended Control |
 |---|---|---|
-| Secret lộ trong repository | API key bị commit vào Git | Revoke/rotate, secret scanning, least privilege |
-| Secret bị log | Connector in Authorization header | Log redaction, giới hạn debug |
-| Shared service user | 8 workflows dùng chung một user | Tách identity, dependency inventory |
-| Overprivileged OAuth client | Scope admin mọi tenant | Consent review, resource-level policy |
-| Wrong audience | Token CRM bị ERP nhận sai | Issuer/audience/profile validation |
-| Consent tồn dư | User Leaver nhưng app vẫn có refresh token | Revoke authorization theo provider contract |
-| SaaS local role | Gỡ group ở IdP nhưng vẫn có admin | Target readback, reconciliation |
-| Webhook spoofing | Receiver xử lý payload chưa kiểm chữ ký | Signature, replay protection, allowlist thích hợp |
-| Cross-tenant access | Connector dùng token tenant A ghi B | Tenant binding và object-level authorization |
-| Wrong environment | Dev key dùng cho production | Tách principal/trust/secret |
-| Retry tạo bản ghi trùng | Network timeout sau POST thành công | Idempotency key, reconciliation dữ liệu |
-| Race trong retirement | Rotation job tạo key sau revoke | State machine, lifecycle version |
-| CI compromise | Job lạ lấy được workload token | Giới hạn issuer/subject/branch/environment |
-| Orphan account | Partner ngừng hợp tác nhưng API key còn | Contract-linked review/deprovision |
-| Third-party platform breach | iPaaS lưu nhiều client secrets | Vault/token protection, isolation, revocation plan |
-| Privileged SCIM connector | Attacker disable hàng loạt user | Scope, approval, alert, rate/anomaly controls |
+| Secret leaked in repository | API key committed to Git | Revoke/rotate, secret scanning, least privilege |
+| Secret logged | Connector prints Authorization header | Log redaction, restrict debug logging |
+| Shared service user | 8 workflows share one user | Split identities, dependency inventory |
+| Overprivileged OAuth client | Admin scope across all tenants | Consent review, resource-level policy |
+| Wrong audience | CRM token accepted by ERP | Issuer/audience/profile validation |
+| Residual consent | User Leaver while app keeps refresh token | Revoke authorization per provider contract |
+| SaaS local role | IdP group removed, admin remains | Target readback, reconciliation |
+| Webhook spoofing | Receiver processes unsigned payload | Signature, replay protection, proper allowlist |
+| Cross-tenant access | Connector uses tenant A token to write B | Tenant binding and object-level authorization |
+| Wrong environment | Dev key used against production | Separate principals/trusts/secrets |
+| Retries create duplicates | Network timeout after successful POST | Idempotency keys, data reconciliation |
+| Race during retirement | Rotation job creates key after revoke | State machine, lifecycle versions |
+| CI compromise | Rogue job steals workload token | Constrain issuer/subject/branch/environment |
+| Orphan account | Partner ends contract, API key stays | Contract-linked review/deprovisioning |
+| Third-party platform breach | iPaaS stores many client secrets | Vault/token protection, isolation, revocation plan |
+| Privileged SCIM connector | Attacker disables users en masse | Scope, approval, alerts, rate/anomaly controls |
 
-### 20.1. HTTP 401, 403, 429 phản ánh vấn đề khác nhau
+### 20.1. HTTP 401, 403, and 429 Reflect Different Problems
 
-Nhiều API dùng 401 khi xác thực thất bại, 403 khi authenticated principal không đủ quyền, 429 khi vượt rate limit. Nhưng **ngữ nghĩa chi tiết tùy provider**. Không xử lý 403 bằng cách tự nâng role, cũng không coi mọi 429 là credential hết quyền.
+Many APIs return 401 on authentication failure, 403 when an authenticated principal lacks permission, and 429 when exceeding rate limits. However, **exact semantics vary by provider**. Never respond to 403 by blindly escalating roles, nor treat every 429 as an expired credential.
 
-### 20.2. Retry cần giữ bất biến dữ liệu
+### 20.2. Retries Must Preserve Data Invariants
 
-Một lệnh tạo invoice gửi đi, target đã lưu nhưng response bị mất; retry không có idempotency có thể tạo hai hóa đơn. IAM chỉ đảm bảo quyền, còn connector phải thiết kế idempotency key và dữ liệu correlation theo API contract.
+An invoice-creation request goes out, the target saves it, and the response drops; retrying without idempotency creates two invoices. IAM ensures proper authorization, while the connector must implement idempotency keys and correlation data per API contract.
 
-### 20.3. Webhook replay và signature rotation
+### 20.3. Webhook Replay and Signature Rotation
 
-Receiver nên xác minh chữ ký trên payload theo đúng định dạng provider, giới hạn timestamp window và lưu event ID khi thích hợp để loại replay. Nếu rotating signing secret, phải giới hạn thời gian overlap và xóa key cũ; không coi biết endpoint URL là quyền gửi event hợp lệ.
+The receiver should verify the signature over the exact payload format specified by the provider, enforce a timestamp window, and store event IDs where appropriate to block replays. When rotating signing secrets, bound the overlap window and delete the old key; never treat secrecy of the endpoint URL as permission to inject events.
 
-### 20.4. Shared credential làm mờ audit
+### 20.4. Shared Credentials Blur Audits
 
-Nếu hai workflows dùng cùng account/secret, SaaS có thể chỉ biết principal chung. Phải có thêm integration ID, job run ID, correlation ID và hạn chế quyền, song vẫn cần kế hoạch tách account nếu phù hợp.
+If two workflows share an account/secret, the SaaS may see only the shared principal. Add integration ID, job run ID, and correlation ID while limiting permissions, and still plan to split accounts where feasible.
 
-## 21. Policy, pseudocode và Java minh họa
+## 21. Policy, Pseudocode, and Illustrative Java
 
-### 21.1. Policy mẫu quản trị Integration account
+### 21.1. Sample Governance Policy for an Integration Account
 
 ~~~yaml
 integrationPolicy:
@@ -784,9 +784,9 @@ integrationPolicy:
     onReadbackFailure: PARTIAL_AND_ESCALATE
 ~~~
 
-Đây là **schema giả lập cho bài học**, không phải cấu hình dùng trực tiếp ở một IAM, iPaaS, SaaS hoặc policy engine. Những capability và giá trị chính sách phải phù hợp hệ thống thực.
+This is a **mock schema for instruction**, not a ready-to-use configuration for a specific IAM, iPaaS, SaaS, or policy engine. Policy values and capabilities must match the real system.
 
-### 21.2. Pseudocode cấp quyền cho integration
+### 21.2. Pseudocode for Granting Integration Access
 
 ~~~text
 function provisionIntegration(request):
@@ -823,9 +823,9 @@ function provisionIntegration(request):
     return ACTIVE_WITH_AUDIT
 ~~~
 
-Chỉ là pseudocode, không phải mã production: cần xử lý transaction, network retries, secret handling, approval expiry, access review, TOCTOU, target-specific errors và resource existence.
+Pseudocode only, not production code: real systems must handle transactions, network retries, secret handling, approval expiry, access reviews, TOCTOU, target-specific errors, and resource existence.
 
-### 21.3. Pseudocode kiểm tra API thực tế
+### 21.3. Pseudocode for Runtime API Checks
 
 ~~~text
 function authorizeIntegrationAction(apiRequest):
@@ -859,9 +859,9 @@ function authorizeIntegrationAction(apiRequest):
     return PERMIT
 ~~~
 
-Không tin một HTTP header tự khai principalId, tenantId hoặc integrationId. Backend cần xác thực token theo profile cụ thể và đối chiếu resource/tenant từ nguồn đáng tin.
+Never trust an HTTP header self-declaring `principalId`, `tenantId`, or `integrationId`. The backend must validate the token per profile and verify resource/tenant from trusted sources.
 
-### 21.4. Java: mô hình scope tối thiểu sau xác thực
+### 21.4. Java: Post-Authentication Minimal Scope Model
 
 ~~~java
 import java.util.Set;
@@ -898,25 +898,25 @@ final class IntegrationAccessPolicy {
 }
 ~~~
 
-Mẫu Java **chỉ minh họa điều kiện scope** sau khi principal đã được xác thực. Nó chưa kiểm tra token issuer/audience/expiry, ownership, resource tenant lấy từ server, SoD, ABAC, session revocation hay thời hạn grant. Không sử dụng như authorization implementation hoàn chỉnh.
+This Java sample **illustrates only scope conditions** after the principal has been authenticated. It does not check token issuer/audience/expiry, ownership, server-fetched resource tenant, SoD, ABAC, session revocation, or grant expiration. Do not use as a complete authorization implementation.
 
-## 22. Case study: đồng bộ CRM sang ERP
+## 22. Case Study: Syncing CRM to ERP
 
-### 22.1. Bối cảnh nghiệp vụ
+### 22.1. Business Context
 
-Công ty đồng bộ đơn hàng từ CRM SaaS sang ERP. Tác vụ chạy mỗi 15 phút và lưu các hóa đơn ở tenant A.
+A company synchronizes orders from CRM SaaS to ERP. The task runs every 15 minutes and stores invoices in tenant A.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Không mượn password người vận hành.
-- Source principal chỉ đọc orders trong tenant A.
-- Destination principal chỉ được tạo invoices trong tenant A.
-- Connector không được tạo user, đổi IAM policy hoặc xóa invoices.
-- Secret/trust được bảo vệ, rotation có owner.
-- API calls có audit integration ID, job run và correlation.
-- Có quy trình chuyển vendor, chuyển owner và decommission.
+- Do not borrow an operator's password.
+- Source principal only reads orders in tenant A.
+- Destination principal only creates invoices in tenant A.
+- Connector cannot create users, edit IAM policies, or delete invoices.
+- Secrets/trusts are protected; rotation has an owner.
+- API calls audit integration ID, job run, and correlation.
+- Processes exist for vendor migration, owner change, and decommissioning.
 
-### 22.2. Chuỗi triển khai
+### 22.2. Implementation Sequence
 
 ~~~mermaid
 sequenceDiagram
@@ -926,205 +926,201 @@ sequenceDiagram
     participant CRM as CRM API
     participant ERP as ERP API
     participant A as Audit / Reconciliation
-    O->>O: Approve source read, target create và tenant A
-    O->>V: Provision credential/trust riêng
-    C->>V: Lấy proof/token hợp lệ
-    C->>CRM: Đọc orders đúng scope
-    CRM-->>C: Order data tối thiểu
-    C->>ERP: Create invoices với idempotency key
+    O->>O: Approve source read, target create, and tenant A
+    O->>V: Provision dedicated credentials/trust
+    C->>V: Retrieve valid proof/token
+    C->>CRM: Read scoped orders
+    CRM-->>C: Minimal order data
+    C->>ERP: Create invoices with idempotency key
     ERP-->>C: Results + invoice references
-    C->>A: Ghi run ID, counts, correlation
-    O->>A: Reconcile principal/grants/owner
+    C->>A: Record run ID, counts, correlation
+    O->>A: Reconcile principals/grants/owner
 ~~~
 
-### 22.3. Biến cố 1: technical owner Leaver
+### 22.3. Incident 1: Technical Owner Leaver
 
-Engineer phụ trách nghỉ việc nhưng connector vẫn là thành phần quan trọng. IAM gỡ quyền người đó khỏi iPaaS, vault và target admin, chuyển owner, kiểm tra secret từng được export và rotate theo rủi ro. **Không tắt connector đơn thuần vì owner nghỉ.**
+The responsible engineer leaves the company, yet the connector remains business-critical. IAM removes that person's rights from the iPaaS, vault, and target admins, transfers ownership, checks previously exported secrets, and rotates based on risk. **Do not turn off the connector merely because the owner left.**
 
-### 22.4. Biến cố 2: doanh nghiệp chuyển sang ERP mới
+### 22.4. Incident 2: Company Migrates to a New ERP
 
-Chạy hai môi trường đích trong cửa sổ migration. IAM phê duyệt role ERP mới, giới hạn dual-run, theo dõi nguy cơ tạo invoice trùng, rồi gỡ role, OAuth consent và credentials ở ERP cũ. Chỉ khi readback thành công mới coi đường cũ đã retire.
+Both target environments run during the migration window. IAM approves new ERP roles, bounds the dual-run, monitors duplicate-invoice risk, then removes roles, OAuth consent, and credentials on the old ERP. Only once readback succeeds is the old path considered retired.
 
-### 22.5. Biến cố 3: token còn quyền sau revoke
+### 22.5. Incident 3: Token Retains Access After Revocation
 
-Account source bị revoke nhưng token còn hạn. Nếu CRM API vẫn chấp nhận token cũ, trạng thái “revoked” trong control plane chưa chứng minh hết data access. Cần target-specific token/session controls và đo effective revocation time.
+The source account is revoked, yet the token remains unexpired. If the CRM API still accepts the old token, "revoked" in the control plane does not prove data access has ended. Target-specific token/session controls and measuring effective revocation time are needed.
 
-### 22.6. Biến cố 4: ERP trả 429
+### 22.6. Incident 4: ERP Returns 429
 
-Job tăng backoff và retry theo contract; **không xin quyền admin mới** chỉ vì 429. Với POST, dùng idempotency key/correlation để tránh bản ghi trùng khi retry sau timeout.
+The job backs off and retries per contract; **do not request new admin rights** just because of 429s. For POST requests, use idempotency keys/correlation to avoid duplicate records after timeouts.
 
-### 22.7. Tiêu chuẩn hoàn tất thực tế
+### 22.7. Real Completion Criteria
 
-Tích hợp đạt yêu cầu khi job xử lý đúng dữ liệu **và** principal, scope, tenant, credential, owner, audit và vòng đời được quản trị. Chạy thành công không đủ chứng minh permission đúng; rotation/revoke thành công ở API quản trị không đủ chứng minh mọi token đã bị chặn.
+An integration meets requirements when the job processes data accurately **and** principals, scopes, tenants, credentials, owners, audits, and lifecycle are governed. A successful run does not prove permissions are right; a successful rotate/revoke call on the admin API does not prove every token is blocked.
 
-## 23. Kiểm thử Integration account
+## 23. Testing Integration Accounts
 
-| Bài kiểm thử | Kỳ vọng |
+| Test Case | Expected Result |
 |---|---|
-| Account riêng cho CRM→ERP | Có owner, principal IDs ở hai target |
-| API credentials đúng issuer | Chỉ xác thực đúng profile |
-| Secret/key không khớp | Từ chối |
-| Access token hết hạn | Từ chối |
-| Token đúng signature nhưng sai audience | Từ chối |
-| Token từ issuer không tin | Từ chối |
-| Connector chỉ read, thử source delete | Từ chối |
-| Connector chỉ create, thử target IAM admin | Từ chối |
-| Tenant A đọc/ghi tenant B | Từ chối |
-| Dev credential gọi prod | Từ chối hoặc không được cấp token |
-| Account disabled nhưng old token còn | Chặn theo revocation policy |
-| SCIM PATCH thành công nhưng role local còn | Chưa VERIFIED |
-| Gỡ một grant, baseline grant khác hợp lệ | Không xóa nhầm quyền khác |
-| User delegated token khi user Leaver | Re-evaluate/revoke theo provider |
-| Technical user bị khóa interactive login | API flow vẫn dùng cơ chế được hỗ trợ |
-| Key rotation có two-key overlap | Connector chuyển key đúng cửa sổ |
-| Old key usable quá thời hạn rotation | Phát hiện, revoke, escalation |
-| Integration owner Leaver | Bàn giao owner, thu hồi human admin rights |
-| Integration bị decommission | Revoke trust, roles, secrets và webhook |
-| SaaS source thành công, target timeout | PARTIAL, có retry/evidence |
-| Retry POST sau lost response | Không tạo bản ghi trùng |
-| Webhook signature sai | Từ chối |
-| Webhook event ID bị replay | Không xử lý lại trái policy |
-| Missing timestamp hoặc quá replay window | Từ chối theo hợp đồng webhook |
-| Shared secret xuất hiện trong log | Phát hiện và xử lý incident |
-| Không có technical owner | Không tự gọi completed; tạo exception |
-| Sai thứ tự Mover sau Leaver | Không tái cấp quyền |
-| Target API outage khi readback | PENDING/PARTIAL |
-| Local SaaS role vẫn còn sau group removal | Báo residual access |
-| Job tự tạo role phụ có hạn dài | Phát hiện secondary grants |
-| Provider không có native token revoke | Nêu rõ residual window và containment |
-| Đối tác ngừng hợp tác | Thu hồi grants/keys theo hợp đồng và policy |
+| Dedicated account for CRM→ERP | Has owner and principal IDs at both targets |
+| API credentials from valid issuer | Authenticates only under matching profile |
+| Mismatched secret/key | Rejected |
+| Expired access token | Rejected |
+| Valid signature but wrong audience | Rejected |
+| Token from untrusted issuer | Rejected |
+| Read-only connector attempts source delete | Rejected |
+| Create-only connector attempts target IAM admin | Rejected |
+| Tenant A reads/writes tenant B | Rejected |
+| Dev credential calls prod | Rejected or token not issued |
+| Account disabled while old token remains | Blocked per revocation policy |
+| SCIM PATCH succeeds while local role stays | Not VERIFIED |
+| Remove one grant while other valid baseline grants exist | Other permissions not mistakenly deleted |
+| User-delegated token when user becomes Leaver | Re-evaluated/revoked per provider |
+| Technical user blocked from interactive login | API flow continues via supported mechanism |
+| Key rotation with two-key overlap | Connector switches keys within window |
+| Old key usable past rotation deadline | Detected, revoked, escalated |
+| Integration owner Leaver | Owner handed over; human admin rights revoked |
+| Integration decommissioned | Trusts, roles, secrets, and webhooks revoked |
+| Source SaaS succeeds, target times out | PARTIAL, with retries/evidence |
+| POST retry after lost response | No duplicate records created |
+| Invalid webhook signature | Rejected |
+| Webhook event ID replayed | Not reprocessed against policy |
+| Missing timestamp or outside replay window | Rejected per webhook contract |
+| Shared secret appears in logs | Detected and handled as incident |
+| No technical owner | Not marked completed; raises exception |
+| Out-of-order Mover after Leaver | Does not re-grant permissions |
+| Target API outage during readback | PENDING/PARTIAL |
+| Local SaaS role persists after group removal | Reported as residual access |
+| Job creates long-lived secondary role | Detected as secondary grant |
+| Provider lacks native token revocation | Residual window and containment documented |
+| Partner ends collaboration | Grants/keys revoked per contract and policy |
 
-### 23.1. Kiểm thử hiệu lực ở target, không chỉ trạng thái portal
+### 23.1. Test Effect at the Target, Not Just Portal Status
 
-Không chỉ assert connectionStatus=DISABLED trong iPaaS. Kiểm tra target role, principal, key state và access outcome theo phương pháp an toàn, không gây thay đổi production ngoài scope.
+Do not assert only `connectionStatus=DISABLED` in the iPaaS. Verify target roles, principals, key states, and access outcomes safely without causing unauthorized production changes.
 
-### 23.2. Không làm lộ credential trong test
+### 23.2. Never Leak Credentials in Tests
 
-Sử dụng test principals, fixtures và vault giả lập hoặc môi trường kiểm thử có quyền. Không dump token vào build logs để debug hay gửi secret production vào chat.
+Use test principals, fixtures, and mock vaults or authorized test environments. Never dump tokens into build logs for debugging or paste production secrets into chat.
 
-## 24. Hiểu lầm thường gặp
+## 24. Common Misconceptions
 
-**“Integration account luôn là service principal.”** Không: vendor có thể dùng OAuth client, API key gắn user, managed identity hoặc technical user.
+**"An integration account is always a service principal."** No: vendors may use OAuth clients, user-linked API keys, managed identities, or technical users.
 
-**“Client ID là mật khẩu.”** Client ID thường là định danh; việc chứng minh client dựa trên phương thức xác thực phù hợp.
+**"Client ID is a password."** Client ID is generally an identifier; proving the client relies on an appropriate authentication method.
 
-**“Chỉ cần account đăng nhập được là có quyền.”** Authentication khác authorization trên action/resource.
+**"Logging in means having permission."** Authentication is distinct from authorization on actions/resources.
 
-**“SSO đã thành công thì connector có mọi role.”** SSO không thay entitlement/tenant policy của API.
+**"SSO succeeded, so the connector has every role."** SSO does not replace API entitlement/tenant policies.
 
-**“SCIM disable user thì mọi integration key cũng chết.”** Không mặc định; cần kiểm tra account/key/token/target cụ thể.
+**"SCIM disabling a user kills all integration keys."** Not by default; inspect the specific account/key/token/target.
 
-**“OAuth client credentials nghĩa là user đã consent.”** Client credentials thường biểu diễn client identity, khác delegated user authorization.
+**"OAuth client credentials mean user consent was given."** Client credentials typically represent client identity, unlike delegated user authorization.
 
-**“Đổi mật khẩu account là thu hồi toàn bộ role.”** Rotation credential không gỡ entitlement.
+**"Changing the account password revokes all roles."** Credential rotation does not remove entitlements.
 
-**“Token access ngắn hạn thì quyền luôn ngắn hạn.”** Client có thể xin token mới nếu trust và standing grant còn.
+**"Short-lived access tokens mean short-lived permissions."** The client can keep requesting new tokens while trust and standing grants remain.
 
-**“Dừng scheduler là account đã retire.”** Key/token còn hiệu lực có thể được gọi trực tiếp.
+**"Stopping the scheduler retires the account."** Active keys/tokens can still be invoked directly.
 
-**“Gỡ Group ở IdP là đủ.”** Local roles, direct ACL và sessions có thể còn.
+**"Removing the IdP group is enough."** Local roles, direct ACLs, and sessions may survive.
 
-**“Một technical user dùng chung dễ audit hơn.”** Nó thường giảm khả năng phân biệt workflows và tăng blast radius.
+**"One shared technical user is easier to audit."** It typically obscures per-workflow attribution and enlarges blast radius.
 
-**“Client chỉ đọc API nên không có rủi ro.”** Read-all dữ liệu nhạy cảm có thể là đường exfiltration rất lớn.
+**"Read-only API clients carry no risk."** Bulk reading sensitive data can be a major exfiltration vector.
 
-**“HTTP 200 tức nghiệp vụ và security đã đúng.”** Response thành công không thay data-integrity checks hoặc effective access verification.
+**"HTTP 200 means business logic and security are both right."** A successful response does not replace data-integrity checks or effective access verification.
 
-**“Owner nghỉ thì phải xóa connector.”** Phải phân biệt lifecycle của người và connector còn phục vụ kinh doanh.
+**"If the owner leaves, delete the connector."** Separate the human lifecycle from a connector still serving the business.
 
-**“Không có log lastUsed nghĩa là account chết.”** Có thể là job hiếm chạy hoặc telemetry thiếu.
+**"No `lastUsed` logs mean the account is dead."** It may be a rarely run job or missing telemetry.
 
-## 25. Bài tập tình huống
+## 25. Scenario Exercises
 
-### A. CRM connector dùng mật khẩu của quản lý bán hàng
+### A. CRM Connector Using the Sales Manager's Password
 
-Mỗi đêm, connector đọc dữ liệu CRM bằng account người thật. Manager sắp chuyển team.
+Each night, the connector reads CRM data using a real person's account. The manager is about to transfer teams.
 
-**Phân tích:** Quyền và tính sẵn sàng phụ thuộc human JML; thiếu separation. Ưu tiên dedicated integration identity; nếu vendor chỉ hỗ trợ user delegation, kiểm tra consent/approval và chuẩn bị cutover theo contract.
+**Analysis:** Access and availability depend on human JML; separation is lacking. Prefer a dedicated integration identity; if the vendor only supports user delegation, inspect consent/approval and prepare a contract-compliant cutover.
 
-### B. Một API key cho ba môi trường
+### B. One API Key for Three Environments
 
-Dev, staging và prod dùng chung key có quyền xuất toàn bộ dữ liệu của prod.
+Dev, staging, and prod share a single key permitted to export all prod data.
 
-**Phân tích:** Sai boundary. Tách credential/principal, scope, tenant, environment; revoke key chung sau khi migration an toàn và đọc lại hiệu lực.
+**Analysis:** Broken boundary. Separate credentials/principals, scopes, tenants, and environments; revoke the shared key after safe migration and read back effective access.
 
-### C. Webhook nhận sự kiện giả
+### C. Webhook Accepting Forged Events
 
-Một endpoint nhận payload chứa eventId và order data, nhưng không kiểm signature.
+An endpoint accepts payloads containing `eventId` and order data without checking signatures.
 
-**Phân tích:** Attacker có thể gửi sự kiện giả. Kiểm HMAC/certificate theo provider, timestamp, replay window và event de-duplication; không tin mỗi endpoint URL bí mật.
+**Analysis:** Attackers can inject forged events. Verify HMAC/certificates per provider, timestamps, replay windows, and event deduplication; never rely solely on a secret endpoint URL.
 
-### D. SCIM connector cấp lại user sau Leaver
+### D. SCIM Connector Re-Provisioning a User After Leaver
 
-Event Leaver đến trước, sau đó retry của Mover cũ thêm user vào group.
+The Leaver event arrives first, followed by a retry of an older Mover adding the user to a group.
 
-**Phân tích:** Lỗi event ordering/desired state. Sử dụng lifecycle version, effectiveAt, idempotency và kiểm tra trạng thái nguồn mới nhất trước apply.
+**Analysis:** Event-ordering/desired-state bug. Use lifecycle versions, `effectiveAt`, idempotency, and check latest source state before applying.
 
-### E. Dừng connector nhưng key vẫn active
+### E. Stopping the Connector While the Key Remains Active
 
-Tổ chức đã hủy integration với partner nhưng quên API key của partner ở SaaS.
+The organization canceled a partner integration yet forgot the partner's API key in the SaaS.
 
-**Phân tích:** Leaver chưa hoàn tất. Cần kiểm tra mọi credential, OAuth authorization, role, webhook và target access; khi thiếu bằng chứng vẫn PARTIAL.
+**Analysis:** Incomplete Leaver. Check all credentials, OAuth authorizations, roles, webhooks, and target access; without full evidence, keep status PARTIAL.
 
-### F. Token còn hạn sau revoke
+### F. Unexpired Token After Revocation
 
-IAM disable principal lúc 10:00 nhưng resource server tiếp tục chấp nhận JWT đến 11:00.
+IAM disables the principal at 10:00, yet the resource server accepts JWTs until 11:00.
 
-**Phân tích:** Entitlement validity và token validity khác nhau. Thiết kế online status check, expiry phù hợp hoặc revocation/containment để đáp ứng SLA.
+**Analysis:** Entitlement validity and token validity differ. Design online status checks, appropriate expiry, or revocation/containment to meet SLAs.
 
-## 26. Checklist thiết kế và vận hành Integration account
+## 26. Integration Account Design and Operations Checklist
 
-1. **Purpose:** integration phục vụ nghiệp vụ cụ thể, có ticket?
-2. **Owner:** business/data/technical owner và on-call rõ?
-3. **Identity:** principal/account IDs riêng, không dùng human login khi có thể?
-4. **Source:** hệ thống và tenant nguồn xác định?
-5. **Destination:** hệ thống và tenant đích xác định?
-6. **Data:** trường dữ liệu, classification, retention được giới hạn?
-7. **Actions:** read/write/deploy/user-manage chỉ khi cần?
-8. **Environment:** dev/staging/prod tách identity và secret?
-9. **AuthN:** client credentials, federation, mTLS hoặc technical user được hỗ trợ?
-10. **Consent:** nếu delegated, user/scope và expiry được quản trị?
-11. **Issuer/audience:** Resource Server kiểm tra đúng token profile?
-12. **RBAC/ABAC:** role, resource, tenant, environment được enforce?
-13. **SoD:** người yêu cầu/approver có thẩm quyền độc lập khi cần?
-14. **Vault:** secret được lưu ở nơi an toàn, không hardcode?
-15. **Rotation:** có kế hoạch cutover, revoke old secret và readback?
-16. **Token:** access/refresh lifetime và revoke behavior được hiểu?
-17. **Webhook:** signature và replay protections hoạt động?
-18. **Retry:** idempotency và data consistency được bảo đảm?
-19. **Provision:** tạo account và grants có audit, tránh trùng?
-20. **Joiner:** có reviewBy và connector inventory?
-21. **Mover:** gỡ scopes, accounts, trust và role ở target cũ?
-22. **Leaver:** revoke keys, tokens, permissions, webhook subscriptions?
-23. **Human JML:** owner Leaver không làm orphan credential?
-24. **SCIM:** connector admin được hạn chế và kiểm chứng?
-25. **SSO/IdP:** không nhầm human login với M2M identity?
-26. **Multi-tenant:** request tenant A không thể chạm tenant B?
-27. **Secondary grants:** API keys, share links, roles phát sinh được rà?
-28. **Audit:** principal, integration/job-run ID, target/action/resource được ghi?
-29. **Monitoring:** secret misuse, key rotation lỗi, unauthorized attempts có cảnh báo?
-30. **Review:** account và human admins đều được recertification?
-31. **Readback:** actual roles/credentials tại source/target khớp desired state?
-32. **Partial:** có owner, deadline, containment nếu không verified?
-33. **Tests:** token audience, tenant, webhook replay, retry, Mover/Leaver race?
-34. **Governance:** có hồ sơ approval, exception, risk và kế hoạch retire?
+1. **Purpose:** Does the integration serve a specific business need with a ticket?
+2. **Owner:** Are business/data/technical owners and on-call clearly assigned?
+3. **Identity:** Dedicated principal/account IDs, avoiding human logins where possible?
+4. **Source:** Are source system and tenant identified?
+5. **Destination:** Are destination system and tenant identified?
+6. **Data:** Are data fields, classification, and retention minimized?
+7. **Actions:** Read/write/deploy/user-manage granted only as needed?
+8. **Environment:** Dev/staging/prod have separate identities and secrets?
+9. **AuthN:** Client credentials, federation, mTLS, or supported technical user used?
+10. **Consent:** If delegated, are user/scope and expiry governed?
+11. **Issuer/audience:** Does the Resource Server validate the exact token profile?
+12. **RBAC/ABAC:** Are roles, resources, tenants, and environments enforced?
+13. **SoD:** Do requesters/approvers hold independent authority when required?
+14. **Vault:** Are secrets stored securely, never hardcoded?
+15. **Rotation:** Do cutover, old-secret revocation, and readback plans exist?
+16. **Token:** Are access/refresh lifetimes and revocation behaviors understood?
+17. **Webhook:** Are signature and replay protections active?
+18. **Retry:** Are idempotency and data consistency guaranteed?
+19. **Provision:** Account and grant creation audited and deduplicated?
+20. **Joiner:** Are `reviewBy` and connector inventory recorded?
+21. **Mover:** Scopes, accounts, trusts, and roles removed on old targets?
+22. **Leaver:** Keys, tokens, permissions, and webhook subscriptions revoked?
+23. **Human JML:** Does owner Leaver avoid creating orphaned credentials?
+24. **SCIM:** Are admin connectors scoped and verified?
+25. **SSO/IdP:** Human logins not confused with M2M identities?
+26. **Multi-tenant:** Tenant A requests cannot touch tenant B?
+27. **Secondary grants:** Generated API keys, share links, and roles reviewed?
+28. **Audit:** Principal, integration/job-run ID, target/action/resource logged?
+29. **Monitoring:** Secret misuse, rotation failures, and unauthorized attempts alerted?
+30. **Review:** Are both accounts and human admins recertified?
+31. **Readback:** Do actual roles/credentials at source/target match desired state?
+32. **Partial:** Do unverified items have an owner, deadline, and containment?
+33. **Tests:** Token audience, tenant, webhook replay, retry, Mover/Leaver races tested?
+34. **Governance:** Approvals, exceptions, risks, and retirement plans documented?
 
-## 27. Tổng kết
+## 27. Summary
 
-**Integration account** là account hoặc principal chuyên dùng để **kết nối tự động giữa các hệ thống**. Nó thuộc nhóm **non-human account** theo mục đích, nhưng có nhiều biểu hiện kỹ thuật: OAuth client, service principal, managed identity, API key gắn account, technical user hoặc kết nối được user ủy quyền.
+An **integration account** is an account or principal dedicated to **automated connections between systems**. It belongs to **non-human accounts** by purpose, yet takes various technical forms: OAuth client, service principal, managed identity, account-bound API key, technical user, or user-delegated connection.
 
-Phải luôn phân biệt:
+Always distinguish:
 
-- **Identity/account:** chủ thể và đối tượng quản lý.
-- **Credential/trust:** cách connector chứng minh danh tính.
-- **Role/entitlement:** hành động và tài nguyên thực sự được phép.
-- **Token/session:** cơ chế sử dụng quyền, có vòng đời độc lập.
-- **Owner/integration lifecycle:** ai chịu trách nhiệm và lúc nào phải thay đổi/thu hồi.
+- **Identity/account:** the subject and managed object.
+- **Credential/trust:** how the connector proves its identity.
+- **Role/entitlement:** actions and resources actually permitted.
+- **Token/session:** the mechanism exercising permissions, with an independent lifecycle.
+- **Owner/integration lifecycle:** who is accountable and when changes/revocations occur.
 
-Trong **Joiner–Mover–Leaver**, account tích hợp cần được **đăng ký với owner, cấp quyền hẹp cho cả nguồn và đích, thay đổi theo nhiệm vụ/tenant/vendor, rồi decommission với readback**. Các hệ thống **IdP, SSO, OAuth, SCIM, RBAC/ABAC, secret manager và audit** đóng các vai trò bổ trợ, không một công cụ nào tự giải quyết trọn vẹn mọi đường truy cập.
+In **Joiner–Mover–Leaver**, integration accounts must be **registered with owners, scoped narrowly on both source and destination, updated on task/tenant/vendor changes, and decommissioned with readback**. **IdP, SSO, OAuth, SCIM, RBAC/ABAC, secret managers, and auditing** play complementary roles; no single tool resolves all access paths alone.
 
-**Ghi nhớ:** Một integration chạy thành công chưa chắc được cấp quyền an toàn. Integration account đúng chuẩn phải **có danh tính rõ, scope hẹp, secret được bảo vệ, owner chịu trách nhiệm, quyền đổi được và thu hồi có bằng chứng** để giảm **quyền truy cập tồn dư**.
-
-
-
-
+**Key takeaway:** A running integration does not prove secure permissions. A compliant integration account must have **a clear identity, narrow scope, protected secrets, an accountable owner, modifiable permissions, and verified revocation** to reduce **residual access**.

@@ -1,217 +1,217 @@
 # CORS configuration
 
-## 1. CORS cần được đặc tả như một quan hệ tin cậy
+## 1. CORS must be specified as a trust relationship
 
-Trong chương **Configuration security**, cấu hình Cross-Origin Resource Sharing (CORS) xác định website nào được trình duyệt cho phép đọc phản hồi từ một origin khác. Đối với API có dữ liệu nhạy cảm, cho phép một origin đồng nghĩa chấp nhận code chạy tại origin đó tiếp cận những phản hồi thuộc phạm vi được chia sẻ.
+In the **Configuration security** chapter, Cross-Origin Resource Sharing (CORS) configuration determines which websites browsers allow to read responses from another origin. For APIs with sensitive data, allowing an origin means accepting that code running at that origin can access responses within the shared scope.
 
-Câu “bật CORS để frontend gọi API” còn thiếu các quyết định quan trọng: frontend nào, API nào, dữ liệu nào, có cookie hay không, method và header nào cần thiết, ai được đổi policy và làm sao thu hồi quyền chia sẻ.
+The statement "enable CORS so the frontend can call the API" lacks critical decisions: which frontend, which API, which data, whether cookies are included, which methods and headers are needed, who may change the policy, and how to revoke sharing rights.
 
-Trong module yêu cầu bảo mật, mục tiêu là chuyển những quyết định ấy thành hợp đồng có thể triển khai và kiểm chứng:
+In the security requirements module, the goal is turning those decisions into an implementable and verifiable contract:
 
-**Nhu cầu tích hợp trình duyệt → rủi ro chia sẻ dữ liệu → policy có phạm vi → yêu cầu quan sát được → kiểm thử qua trình duyệt và hệ thống thật.**
+**Browser integration need → data-sharing risk → scoped policy → observable requirements → testing via real browsers and systems.**
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt origin với hostname, URL, site và danh tính người dùng.
-- Giải thích vai trò của preflight và giới hạn bảo vệ của CORS.
-- Đặc tả allowlist, credentials, method, request header và response header.
-- Kiểm soát nguồn cấu hình, cache, proxy, thay đổi policy và thu hồi.
-- Liên kết yêu cầu CORS với xác thực, phân quyền, bảo vệ dữ liệu, CSRF và bằng chứng vận hành.
+- Distinguish origin from hostname, URL, site, and user identity.
+- Explain the role of preflight and the protection limits of CORS.
+- Specify allowlists, credentials, methods, request headers, and response headers.
+- Control configuration sources, caches, proxies, policy changes, and revocation.
+- Link CORS requirements to authentication, authorization, data protection, CSRF, and operational evidence.
 
-Các route, domain, thời hạn, ID và schema trong bài là ví dụ thiết kế. Chúng không phải cấu hình của một framework cụ thể hoặc giá trị an toàn chung cho mọi hệ thống.
+The routes, domains, timeframes, IDs, and schemas in this lesson are design examples. They are not configuration for a specific framework or universal safe values for all systems.
 
-## 2. Hiểu đúng origin và ranh giới bảo vệ
+## 2. Understanding origin and protection boundaries
 
-### 2.1. Origin không phải chỉ là tên miền
+### 2.1. An origin is not just a domain name
 
-Đối với URL HTTP(S), origin được xác định bởi scheme, hostname và port hiệu lực. Path không tạo origin mới. Ví dụ, `https://workspace.example.invalid/home` và `https://workspace.example.invalid/settings` cùng origin; đổi sang HTTP, hostname khác hoặc port 8443 tạo origin khác. Port mặc định được xử lý theo quy tắc URL, không bằng suy đoán chuỗi. [MDN: Origin](https://developer.mozilla.org/en-US/docs/Glossary/Origin)
+For HTTP(S) URLs, an origin is defined by scheme, hostname, and effective port. Paths do not create new origins. For example, `https://workspace.example.invalid/home` and `https://workspace.example.invalid/settings` share the same origin; changing to HTTP, another hostname, or port 8443 creates a different origin. Default ports follow URL rules rather than string guessing. [MDN: Origin](https://developer.mozilla.org/en-US/docs/Glossary/Origin)
 
-Trong bài, origin frontend được biểu diễn chuẩn là:
+In this lesson, the frontend origin is canonically represented as:
 
 ```text
 https://workspace.example.invalid
 ```
 
-Hợp đồng allowlist của ví dụ chỉ nhận biểu diễn origin chuẩn, không nhận URL có path, query, fragment, user information hoặc dấu slash cuối. Dữ liệu cấu hình phải được parse và kiểm tra bằng quy tắc URL phù hợp; không dùng phép tìm chuỗi để quyết định tin cậy.
+The example's allowlist contract accepts only canonical origin representations and rejects URLs with paths, queries, fragments, user information, or trailing slashes. Configuration data must be parsed and checked using proper URL rules; never use substring matching to decide trust.
 
-| Giá trị cấu hình hoặc đầu vào thử | Quyết định của baseline minh họa |
+| Config value or test input | Decision in the illustrative baseline |
 |---|---|
-| `https://workspace.example.invalid` | Có thể chấp nhận nếu nằm trong policy của route |
-| `https://workspace.example.invalid:8443` | Origin riêng, cần được cấp rõ |
-| `http://workspace.example.invalid` | Không nằm trong baseline HTTPS production |
-| `https://workspace.example.invalid/path` | Từ chối khi nhập allowlist vì có path |
-| `https://workspace.example.invalid.attacker.invalid` | Không khớp origin được cấp |
-| `https://attacker-workspace.example.invalid` | Không khớp origin được cấp |
-| `null` | Không được cấp trong baseline này |
+| `https://workspace.example.invalid` | Acceptable if included in the route's policy |
+| `https://workspace.example.invalid:8443` | Separate origin, must be explicitly granted |
+| `http://workspace.example.invalid` | Not within production HTTPS baseline |
+| `https://workspace.example.invalid/path` | Rejected at allowlist input because it has a path |
+| `https://workspace.example.invalid.attacker.invalid` | Does not match granted origin |
+| `https://attacker-workspace.example.invalid` | Does not match granted origin |
+| `null` | Not granted in this baseline |
 
-Một số ngữ cảnh có opaque origin được trình duyệt biểu diễn thành `null`; nó không định danh duy nhất một website đáng tin cậy. Vì thế, “cho phép null để hỗ trợ một trường hợp đặc biệt” có thể vô tình bao phủ những ngữ cảnh khác. [MDN: Opaque origin](https://developer.mozilla.org/en-US/docs/Glossary/Origin#opaque_origin)
+Certain contexts have an opaque origin serialized by browsers as `null`; it does not uniquely identify a trusted website. Therefore, "allowing null to support a special case" can inadvertently cover unrelated contexts. [MDN: Opaque origin](https://developer.mozilla.org/en-US/docs/Glossary/Origin#opaque_origin)
 
-Không dùng allowlist origin để phân chia quyền giữa hai ứng dụng cùng scheme, host và port nhưng khác path. Nếu cần ranh giới trình duyệt giữa chúng, kiến trúc phải xem xét origin riêng và các kiểm soát ứng dụng tương ứng.
+Do not use origin allowlists to partition permissions between two applications sharing scheme, host, and port yet differing by path. If a browser boundary is needed between them, the architecture must consider separate origins and corresponding application controls.
 
-### 2.2. CORS không thay thế kiểm soát truy cập của máy chủ
+### 2.2. CORS does not replace server-side access control
 
-CORS được trình duyệt thực thi đối với việc chia sẻ phản hồi cho script. Client ngoài trình duyệt có thể tự đặt `Origin`; giá trị đó không chứng minh người dùng hay hệ thống gọi API đã được xác thực. Một form POST còn có thể được gửi mà không cần preflight, nên việc script không đọc được phản hồi không chứng minh thao tác chưa xảy ra. [OWASP: Phạm vi bảo vệ của CORS](https://cheatsheetseries.owasp.org/cheatsheets/CORS_Security_Cheat_Sheet.html#what-cors-does-and-doesnt-protect)
+CORS is enforced by browsers regarding sharing responses with scripts. Non-browser clients can set `Origin` arbitrarily; that value does not prove the calling user or system is authenticated. A form POST can also be sent without a preflight, so a script being unable to read the response does not prove the action never happened. [OWASP: What CORS does and doesn't protect](https://cheatsheetseries.owasp.org/cheatsheets/CORS_Security_Cheat_Sheet.html#what-cors-does-and-doesnt-protect)
 
-Do đó, đặc tả của API tài liệu trong bài phải tách bốn quyết định:
+Therefore, the document API specification in this lesson must separate four decisions:
 
-| Quyết định | Câu hỏi |
+| Decision | Question |
 |---|---|
-| Xác thực | Chủ thể gọi API là ai và bằng chứng có hợp lệ không? |
-| Phân quyền | Chủ thể có quyền thực hiện hành động trên tài liệu và tenant này không? |
-| Chống CSRF | Với quyền tự động đi kèm trình duyệt như cookie, request thay đổi trạng thái có đúng ý định được chấp nhận không? |
-| Chia sẻ qua CORS | Script tại origin này có được đọc phản hồi của route không? |
+| Authentication | Who is the principal calling the API and is the credential valid? |
+| Authorization | Does the principal have permission for this action on this document and tenant? |
+| CSRF protection | For browser-attached ambient credentials like cookies, did the state-changing request come with accepted intent? |
+| Sharing via CORS | May scripts at this origin read responses from this route? |
 
-Origin hợp lệ không tạo quyền đọc mọi tenant. Token hợp lệ cũng không đồng nghĩa mọi website đều được phép nhận phản hồi trong ngữ cảnh trình duyệt.
+A valid origin does not grant permission to read every tenant. A valid token likewise does not mean every website is allowed to receive responses in a browser context.
 
-## 3. Hiểu luồng CORS để viết tiêu chí đúng
+## 3. Understanding the CORS flow to write accurate criteria
 
-### 3.1. Request thực và preflight có trách nhiệm khác nhau
+### 3.1. Actual requests and preflights have different responsibilities
 
-Với một số request, trình duyệt gửi preflight bằng `OPTIONS`, kèm `Origin`, `Access-Control-Request-Method` và có thể có `Access-Control-Request-Headers`. Theo Fetch, preflight không mang credentials của request cross-origin tiếp theo. Phản hồi preflight cung cấp thông tin CORS; nó không phải kết quả xác thực hay phân quyền cho thao tác nghiệp vụ. [Fetch Standard: CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol)
+For certain requests, browsers send a preflight via `OPTIONS`, carrying `Origin`, `Access-Control-Request-Method`, and possibly `Access-Control-Request-Headers`. Per Fetch, preflight requests do not carry credentials of the subsequent cross-origin request. The preflight response supplies CORS metadata; it is not an authentication or authorization decision for the business operation. [Fetch Standard: CORS protocol](https://fetch.spec.whatwg.org/#http-cors-protocol)
 
-Ví dụ ứng dụng muốn tạo tài liệu bằng JSON và một CSRF token header:
+For example, an application wants to create a document using JSON and a CSRF token header:
 
 ```text
-Trình duyệt tại origin frontend
-    -> OPTIONS: có được POST với Content-Type và X-CSRF-Token không?
-Máy chủ
-    -> Trả quyết định CORS theo route và policy hiện hành
-Trình duyệt
-    -> Nếu preflight thành công, gửi POST thực
-Máy chủ
-    -> Kiểm tra session, quyền, CSRF và dữ liệu nghiệp vụ
-    -> Trả phản hồi với CORS phù hợp
+Browser at frontend origin
+    -> OPTIONS: may I POST with Content-Type and X-CSRF-Token?
+Server
+    -> Returns CORS decision per route and active policy
+Browser
+    -> If preflight succeeds, sends actual POST
+Server
+    -> Checks session, permissions, CSRF, and business data
+    -> Returns response with appropriate CORS headers
 ```
 
-Một số request không cần preflight, và preflight đã thành công có thể được cache. Vì vậy không được đặt kiểm tra quyền hoặc chống tác dụng phụ chỉ trong bộ xử lý `OPTIONS`.
+Some requests require no preflight, and successful preflights can be cached. Thus, never place permission checks or side-effect prevention solely inside the `OPTIONS` handler.
 
-Không coi mọi request OPTIONS là preflight. Bộ xử lý cần nhận diện đúng Origin và Access-Control-Request-Method, kiểm tra tài nguyên đích và áp dụng cận tài nguyên thích hợp. Việc trả lời preflight không cần session không tạo một đường bỏ qua kiểm soát cho mọi request OPTIONS thông thường.
+Do not treat every OPTIONS request as a preflight. Handlers must properly check `Origin` and `Access-Control-Request-Method`, validate target resources, and apply appropriate resource limits. Answering preflights without a session must not create a bypass path for ordinary OPTIONS requests.
 
-### 3.2. Credentials cần một quyết định riêng
+### 3.2. Credentials require a separate decision
 
-Khi request có credentials mode `include`, để chia sẻ phản hồi, `Access-Control-Allow-Origin` phải là origin cụ thể và `Access-Control-Allow-Credentials` phải có giá trị `true`. Origin dạng `*` không đáp ứng trường hợp này; giá trị `true` phân biệt hoa thường. [Fetch Standard: CORS protocol and credentials](https://fetch.spec.whatwg.org/#cors-protocol-and-credentials)
+When a request has credentials mode `include`, to share the response, `Access-Control-Allow-Origin` must be a specific origin and `Access-Control-Allow-Credentials` must have the value `true`. A `*` origin does not satisfy this case; the value `true` is case-sensitive. [Fetch Standard: CORS protocol and credentials](https://fetch.spec.whatwg.org/#cors-protocol-and-credentials)
 
-Việc cookie có thực sự được gửi còn phụ thuộc chế độ request và chính sách cookie/trình duyệt. CORS không tự tạo cookie, không bỏ qua giới hạn cookie và không sửa một cấu hình session không phù hợp. Hai host khác origin cũng có thể vẫn cùng site, nên không suy ra mọi tích hợp CORS đều cần cùng một giá trị SameSite. [MDN: CORS và credentials](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#requests_with_credentials)
+Whether cookies are actually sent also depends on request mode and browser/cookie policies. CORS does not create cookies, does not bypass cookie restrictions, and does not fix an improper session configuration. Two hosts with different origins can still be same-site, so do not conclude every CORS integration needs the same SameSite value. [MDN: CORS and credentials](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#requests_with_credentials)
 
-Một bearer token do code gắn trong `Authorization` cần được phân tích riêng với cookie tự đi kèm. Không suy ra phải bật `allowCredentials` chỉ từ việc tên header này xuất hiện.
+A bearer token attached in `Authorization` by code must be analyzed separately from ambient cookies. Do not infer that `allowCredentials` must be enabled merely because this header name appears.
 
-### 3.3. Các nhóm header giải quyết những việc khác nhau
+### 3.3. Header groups solve different problems
 
-| Nhóm | Ví dụ trong bài | Ý nghĩa cần đặc tả |
+| Group | Example in lesson | Meaning to specify |
 |---|---|---|
-| Origin được chia sẻ | `Access-Control-Allow-Origin` | Một origin được chấp nhận, hoặc wildcard trong profile dữ liệu thật sự công khai |
-| Chia sẻ khi credentials mode là include | `Access-Control-Allow-Credentials` | Chỉ bật cho profile cần thiết |
-| Method được thông báo qua preflight | `Access-Control-Allow-Methods` | Những method cần cho route/profile; không thay phân quyền method tại server |
-| Request header được thông báo qua preflight | `Access-Control-Allow-Headers` | Những header không thuộc phần được trình duyệt cho phép sẵn mà ứng dụng cần gửi |
-| Response header được script đọc thêm | `Access-Control-Expose-Headers` | Những header ngoài nhóm được đọc mặc định mà frontend cần dùng |
-| Thời gian cache kết quả preflight | `Access-Control-Max-Age` | Khoảng thời gian công bố cho thông tin preflight, tính bằng giây |
+| Shared origin | `Access-Control-Allow-Origin` | One accepted origin, or wildcard in a genuinely public data profile |
+| Sharing with credentials mode include | `Access-Control-Allow-Credentials` | Enabled only for profiles that require it |
+| Methods announced via preflight | `Access-Control-Allow-Methods` | Methods needed for the route/profile; does not replace server method authorization |
+| Request headers announced via preflight | `Access-Control-Allow-Headers` | Non-CORS-safelisted headers the application needs to send |
+| Additional response headers readable by script | `Access-Control-Expose-Headers` | Non-default-readable headers the frontend needs |
+| Preflight result cache duration | `Access-Control-Max-Age` | Published duration for preflight info, in seconds |
 
-`Authorization` phải được liệt kê rõ khi cần cho CORS; wildcard của allow-headers không bao phủ nó. Trong baseline của bài, mọi request header bổ sung đều được liệt kê tường minh. [MDN: Access-Control-Allow-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Headers)
+`Authorization` must be explicitly listed when needed for CORS; allow-headers wildcards do not cover it. In this lesson's baseline, all additional request headers are listed explicitly. [MDN: Access-Control-Allow-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Headers)
 
-`Access-Control-Expose-Headers` điều khiển header phản hồi nào script được đọc thêm; nó không điều khiển việc gửi request header. Ví dụ, có thể expose `X-Request-Id` để hỗ trợ đối chiếu lỗi mà không công bố header chẩn đoán nội bộ. [MDN: Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers)
+`Access-Control-Expose-Headers` controls which extra response headers scripts may read; it does not control sending request headers. For instance, `X-Request-Id` can be exposed to aid error correlation without publishing internal diagnostic headers. [MDN: Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers)
 
-## 4. Bắt đầu từ nhu cầu tích hợp và các rủi ro
+## 4. Starting from integration needs and risks
 
-Xét dịch vụ tài liệu đa tenant với các thành phần:
+Consider a multi-tenant document service with these components:
 
-- Frontend người dùng: `https://workspace.example.invalid`.
-- Frontend quản trị: `https://console.example.invalid`.
+- User frontend: `https://workspace.example.invalid`.
+- Admin frontend: `https://console.example.invalid`.
 - API: `https://documents-api.example.invalid`.
-- Một nhóm route công bố danh mục công khai, có cùng nội dung cho mọi người.
-- Client ngoài trình duyệt dùng cơ chế xác thực riêng.
+- A public catalog route group serving identical content to everyone.
+- Non-browser clients using separate authentication mechanisms.
 
-Các domain là dữ liệu minh họa. Kiểm thử thực tế phải cung cấp các origin kiểm soát được và kết nối HTTPS phù hợp.
+Domains are illustrative data. Actual tests must provide controlled origins and suitable HTTPS connections.
 
-| Mã rủi ro | Tình huống | Tác động cần ngăn |
+| Risk ID | Scenario | Impact to prevent |
 |---|---|---|
-| R-CORS-01 | Phản chiếu mọi Origin kết hợp chia sẻ có cookie | Website không được cấp đọc phản hồi nhạy cảm của người dùng |
-| R-CORS-02 | So khớp origin bằng prefix, substring hoặc pattern quá rộng | Host do bên khác kiểm soát được nhận quyền chia sẻ |
-| R-CORS-03 | Dùng kết quả CORS thay xác thực hoặc quyền tài nguyên | Truy cập trái phép bằng client trực tiếp hoặc sai tenant |
-| R-CORS-04 | Chỉ dựa vào việc trình duyệt chặn phản hồi để chống CSRF | Thao tác vẫn xảy ra dù script không đọc được kết quả |
-| R-CORS-05 | Proxy, cache và ứng dụng dùng policy khác nhau | Phản hồi hoặc header đi sai phạm vi, gây lộ dữ liệu hay gián đoạn |
-| R-CORS-06 | Allowlist không được quản lý vòng đời | Domain hết quyền kiểm soát hoặc frontend bị xâm nhập vẫn được tin cậy |
-| R-CORS-07 | Rollback hay instance cũ giữ policy đã thu hồi | Quyền chia sẻ tồn tại quá thời hạn được chấp nhận |
+| R-CORS-01 | Reflecting any Origin combined with cookie-based sharing | Unauthorized websites read sensitive user responses |
+| R-CORS-02 | Matching origins via prefix, substring, or overly broad patterns | Hosts controlled by others receive sharing rights |
+| R-CORS-03 | Using CORS outcome instead of authentication or resource permissions | Unauthorized access via direct clients or wrong tenant |
+| R-CORS-04 | Relying solely on browsers blocking response reads to prevent CSRF | Actions still execute even though scripts cannot read results |
+| R-CORS-05 | Proxies, caches, and applications use different policies | Responses or headers cross scopes, causing data leaks or outages |
+| R-CORS-06 | Allowlist lacks lifecycle management | Domains with expired control or compromised frontends remain trusted |
+| R-CORS-07 | Rollback or old instances retain a revoked policy | Sharing permissions persist past accepted deadline |
 
-Mỗi origin được cấp nên có chủ sở hữu, mục đích, route cần dùng, dữ liệu được chia sẻ và bằng chứng quyền kiểm soát domain. Một host do đối tác vận hành cần được đánh giá như một quan hệ tin cậy riêng.
+Each granted origin should have an owner, purpose, required routes, shared data, and proof of domain control. A partner-operated host must be evaluated as a distinct trust relationship.
 
-Ngay cả khi so khớp chính xác, website được cấp bị XSS hoặc mất quyền kiểm soát vẫn có thể gây rủi ro. CORS không đánh giá từng đoạn script tại origin đó; quản trị allowlist phải gắn với quản trị rủi ro frontend.
+Even with exact matching, a granted website suffering XSS or domain takeover still poses risk. CORS does not inspect individual scripts at that origin; allowlist governance must align with frontend risk governance.
 
-## 5. Định nghĩa policy theo route và mô hình xác thực
+## 5. Defining policy by route and authentication model
 
-Một global policy rộng thường che khuất những luồng có mức tin cậy khác nhau. Ví dụ của bài dùng các profile sau:
+A broad global policy often obscures flows with different trust levels. This lesson's example uses the following profiles:
 
-| Nhóm route | Origin được đọc | Credentials mode của luồng dự kiến | Method nghiệp vụ | Kiểm soát bổ sung |
+| Route group | Origin allowed to read | Expected flow credentials mode | Business methods | Additional controls |
 |---|---|---|---|---|
-| Documents | Chỉ workspace | `include` với session cookie | GET, POST, DELETE | Xác thực, quyền theo tenant/tài liệu; thao tác thay đổi trạng thái cần kiểm tra Origin và CSRF token |
-| Administration | Chỉ console | `include` với session cookie quản trị | GET, POST | Quyền quản trị riêng, chống CSRF, audit thao tác nhạy cảm |
-| Public catalog | Mọi origin | `omit` | GET | Dữ liệu thật sự công khai, không cá nhân hóa theo session hoặc vị trí mạng |
-| Operations | Không cấp CORS | Không có tích hợp script cross-origin trong ví dụ | Theo hợp đồng vận hành riêng | Xác thực và phân quyền vận hành, giới hạn đường truy cập |
-| Native integration | Không cần cấp CORS cho client ngoài trình duyệt | Theo cơ chế client riêng | Theo API được cấp | Xác thực client và quyền nghiệp vụ độc lập với Origin |
+| Documents | Workspace only | `include` with session cookie | GET, POST, DELETE | Auth, tenant/document authz; state-changing actions require Origin and CSRF token checks |
+| Administration | Console only | `include` with admin session cookie | GET, POST | Separate admin permissions, CSRF protection, audit of sensitive actions |
+| Public catalog | Any origin | `omit` | GET | Truly public data, not personalized by session or network location |
+| Operations | No CORS granted | No cross-origin script integration in example | Per separate ops contract | Operational auth/authz, restricted access paths |
+| Native integration | No CORS needed for non-browser clients | Per client's own mechanism | Per granted API | Client auth and business permissions independent of Origin |
 
-Đây là quyết định thiết kế của tình huống minh họa. Chỉ dùng wildcard cho public catalog sau khi đã chứng minh mọi phản hồi thuộc profile, gồm đường lỗi, không mang dữ liệu theo người dùng hoặc quyền truy cập ngầm.
+This is a design decision of the illustrative scenario. Use wildcards for public catalog only after proving every response in the profile, including error paths, carries no per-user data or implicit access privileges.
 
-Frontend quản trị không tự được đọc nhóm Documents nếu không có nhu cầu đã duyệt. Nếu một frontend thật sự cần cả hai nhóm, quyền chia sẻ phải được thêm rõ theo phạm vi; không dùng suy luận “đều là domain của công ty”.
+The admin frontend does not automatically gain read rights to the Documents group without an approved need. If one frontend truly needs both groups, sharing rights must be explicitly granted by scope; never reason "they are all company domains."
 
-### 5.1. Phân biệt thiếu Origin, Origin không được cấp và null
+### 5.1. Distinguishing missing Origin, unlisted Origin, and null
 
-Trong profile cookie của ví dụ:
+In the example's cookie profile:
 
-- Origin được cấp: tiếp tục đánh giá các kiểm soát còn lại; có thể chia sẻ phản hồi hợp lệ.
-- Origin không được cấp hoặc `null`: không cấp CORS; request tới nhóm nhạy cảm bị từ chối trước xử lý nghiệp vụ theo policy server của ví dụ.
-- Không có Origin: không tự cấp CORS và không suy ra caller đáng tin; request đọc vẫn cần xác thực, phân quyền.
-- Thao tác thay đổi trạng thái dùng cookie: yêu cầu Origin thuộc allowlist và CSRF token hợp lệ; thiếu một điều kiện thì từ chối.
-- Client tích hợp có bearer token: đi theo hợp đồng API riêng, không dựa vào giả định rằng thiếu Origin đồng nghĩa client nội bộ.
+- Listed Origin: continue evaluating remaining controls; valid responses may be shared.
+- Unlisted Origin or `null`: do not grant CORS; requests to sensitive groups are rejected prior to business processing per this example's server policy.
+- Missing Origin: do not auto-grant CORS and do not infer a trusted caller; read requests still require authentication and authorization.
+- State-changing operations using cookies: require an allowlisted Origin and valid CSRF token; missing either causes rejection.
+- Integrated clients with bearer tokens: follow a separate API contract rather than assuming missing Origin implies an internal client.
 
-CORS không bắt buộc mọi server phải trả cùng một HTTP status cho origin bị từ chối. Baseline này chọn `403` cho request có Origin không được cấp tới nhóm nhạy cảm; tiêu chí phải kiểm tra cả không có tác dụng phụ và không có header cho phép chia sẻ.
+CORS does not mandate every server return the same HTTP status for rejected origins. This baseline chooses `403` for requests with unlisted Origins to sensitive groups; criteria must verify both absence of side effects and absence of sharing headers.
 
-Với frontend được cấp nhưng session hết hạn, phản hồi `401` có thể mang CORS phù hợp để frontend đọc mã lỗi công khai. Điều đó không cấp quyền nghiệp vụ hoặc cho phép đưa thông tin lỗi nội bộ vào body.
+For an allowed frontend whose session expired, a `401` response may carry appropriate CORS headers so the frontend can read the public error code. That does not grant business privileges or permit placing internal error details into the body.
 
-### 5.2. CORS và CSRF phải có tiêu chí độc lập
+### 5.2. CORS and CSRF must have independent criteria
 
-Ví dụ quy định API thay đổi tài liệu dùng JSON, kiểm tra content type đúng hợp đồng và yêu cầu CSRF token gắn với session. Không nhận thêm dạng form hoặc text chỉ để né lỗi tích hợp.
+The example specifies document-modifying APIs use JSON, check content type per contract, and require a session-bound CSRF token. Never additionally accept form or plain-text types merely to avoid integration errors.
 
-SameSite và kiểm tra nguồn request có thể tham gia phòng vệ, nhưng cần được thiết kế cùng session và CSRF token. Không dùng câu “không bật CORS cho trang lạ” làm toàn bộ tiêu chí chống CSRF. [OWASP: CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
+SameSite and request-origin checks can participate in defense, but must be designed alongside sessions and CSRF tokens. Do not use "we don't enable CORS for unknown sites" as the entire CSRF-protection criterion. [OWASP: CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 
-## 6. Bộ yêu cầu mẫu có thể đo và kiểm chứng
+## 6. Measurable and verifiable sample requirements set
 
-### 6.1. Một yêu cầu đầy đủ
+### 6.1. A complete requirement
 
-**CORS-01 — Chia sẻ phản hồi Documents theo allowlist chính xác**
+**CORS-01 — Share Documents responses using an exact allowlist**
 
-- **Rủi ro:** R-CORS-01, R-CORS-02 và R-CORS-06.
-- **Phạm vi:** mọi đường phục vụ nhóm route Documents, gồm gateway và đường trực tiếp được hỗ trợ.
-- **Đầu vào:** route đã được xác định, Origin hợp lệ về cú pháp và revision policy hiện hành.
-- **Yêu cầu:** chỉ origin có trong allowlist của nhóm route mới được nhận quyết định chia sẻ phản hồi.
-- **Cách khớp:** so sánh origin chuẩn theo hợp đồng; không khớp bằng substring hoặc tự mở rộng subdomain.
-- **Đầu ra:** có tối đa một giá trị `Access-Control-Allow-Origin`, đúng origin đã được chấp nhận, không phải danh sách nhiều origin.
-- **Khi không hợp lệ:** không phát sinh header cấp CORS; request nhạy cảm có Origin bị từ chối theo hợp đồng của mục 5.1.
-- **Bằng chứng:** policy revision hiệu lực, route/profile được chọn và kiểm thử trình duyệt tại origin được cấp, không được cấp và host đánh lừa phép so khớp.
+- **Risks:** R-CORS-01, R-CORS-02, and R-CORS-06.
+- **Scope:** all serving paths for the Documents route group, including gateways and supported direct paths.
+- **Inputs:** resolved route, syntactically valid Origin, and active policy revision.
+- **Requirement:** only origins present in the route group's allowlist may receive a response-sharing decision.
+- **Matching method:** canonical origin comparison per contract; never match by substring or automatically expand subdomains.
+- **Output:** at most one `Access-Control-Allow-Origin` value matching the accepted origin, not a multi-origin list.
+- **When invalid:** emit no CORS-granting headers; sensitive requests carrying an Origin are rejected per section 5.1's contract.
+- **Evidence:** effective policy revision, selected route/profile, and browser tests from granted origins, unlisted origins, and matcher-spoofing hosts.
 
-Không được phản chiếu Origin vào response trước rồi mới kiểm tra. Khi có nhiều origin hợp lệ, server chọn một origin khớp với request; không ghép chúng thành một chuỗi phân tách bằng dấu phẩy trong allow-origin.
+Never reflect Origin into the response first and check later. When multiple valid origins exist, the server selects the single origin matching the request; never join them into a comma-separated string in allow-origin.
 
-### 6.2. Các yêu cầu bổ sung
+### 6.2. Additional requirements
 
-| ID | Hành vi bắt buộc trong ví dụ | Tiêu chí chấp nhận chính |
+| ID | Mandatory behavior in example | Key acceptance criteria |
 |---|---|---|
-| CORS-02 | Route chưa có policy chia sẻ không tự nhận policy cho phép toàn cục. | Route mới không có allow-origin; thêm route cần quyết định policy rõ ràng. |
-| CORS-03 | Profile cookie chỉ chia sẻ cho origin cụ thể, với credentials được cấp tường minh; cấu hình wildcard kết hợp credentials bị từ chối. | Candidate không hợp lệ không được kích hoạt; request cookie không được chia sẻ qua wildcard. |
-| CORS-04 | Preflight được đánh giá theo route, Origin, method dự kiến và tập header dự kiến; không thực hiện nghiệp vụ. | Chấp nhận tổ hợp hợp lệ; từ chối một method hoặc header ngoài policy; số tài liệu và quyền không thay đổi. |
-| CORS-05 | Preflight không yêu cầu session cookie hoặc CSRF token của thao tác thực; request thực luôn kiểm tra các điều kiện tương ứng. | Preflight hợp lệ không cần đăng nhập; POST thiếu session, quyền hoặc CSRF vẫn bị từ chối. |
-| CORS-06 | Allowed request headers và exposed response headers được liệt kê theo nhu cầu của từng profile. | Header không thuộc hợp đồng không được cấp; expose request ID không công bố header chẩn đoán nội bộ. |
-| CORS-07 | Xác thực, quyền tài nguyên và tenant được thực thi độc lập với CORS. | Origin được cấp nhưng sai tenant bị từ chối; client trực tiếp giả Origin cũng không vượt quyền. |
-| CORS-08 | Thao tác dùng cookie làm thay đổi trạng thái kiểm tra Origin và CSRF theo hợp đồng của profile. | Form POST từ trang không được cấp không làm thay đổi dữ liệu, bất kể script có đọc được phản hồi hay không. |
-| CORS-09 | Header CORS của mọi lớp tạo phản hồi phải nhất quán với một policy có thẩm quyền. | Không có allow-origin trùng, không có wildcard do proxy bổ sung và không có đường lỗi tự mở rộng policy. |
-| CORS-10 | Cache phải phân tách các biến thể cần thiết; dữ liệu tài liệu và quản trị trong ví dụ không được shared-cache. | Hai origin, hai session và hai tenant không nhận nhầm body hoặc header; phản hồi nhạy cảm dùng chính sách no-store đã chọn. |
-| CORS-11 | Mọi thay đổi allowlist cần quyền quản lý, kiểm tra schema, audit và kích hoạt snapshot nhất quán. | Đầu vào sai hoặc vượt quyền không thay revision; audit có kết quả đã lọc và không chứa token. |
-| CORS-12 | Sau thu hồi, mọi request mới vào nhóm bảo vệ sau thời hạn đã cam kết phải được đánh giá bằng policy còn hiệu lực. | Kiểm thử trên mọi điểm phục vụ, cả khi trình duyệt giữ preflight cũ và một instance mất kết nối. |
+| CORS-02 | Routes lacking a sharing policy do not inherit a permissive global policy. | New routes have no allow-origin; adding routes requires explicit policy decisions. |
+| CORS-03 | Cookie profiles share only with specific origins, with explicitly granted credentials; wildcard combined with credentials is rejected. | Invalid candidates do not activate; cookie requests are never shared via wildcard. |
+| CORS-04 | Preflights are evaluated by route, Origin, expected method, and expected headers; no business logic executes. | Valid combinations succeed; unlisted methods or headers are rejected; document counts and permissions remain unchanged. |
+| CORS-05 | Preflights require neither session cookies nor CSRF tokens of the actual action; actual requests always check corresponding conditions. | Valid preflights need no login; POST lacking session, permission, or CSRF is still denied. |
+| CORS-06 | Allowed request headers and exposed response headers are enumerated per each profile's needs. | Out-of-contract headers are not granted; exposing request ID discloses no internal diagnostic headers. |
+| CORS-07 | Authentication, resource permissions, and tenant checks are enforced independently of CORS. | Granted origin with wrong tenant is denied; direct client spoofing Origin gains no privileges. |
+| CORS-08 | Cookie-based state-changing operations check Origin and CSRF per the profile's contract. | Form POST from an unlisted site changes no data, regardless of whether scripts can read the response. |
+| CORS-09 | CORS headers across all response-generating layers are consistent with one authoritative policy. | No duplicate allow-origins, no proxy-added wildcards, and no error paths broadening policy. |
+| CORS-10 | Caches must separate necessary variants; document and admin data in the example must not be shared-cached. | Two origins, two sessions, and two tenants do not receive each other's bodies or headers; sensitive responses use chosen no-store policy. |
+| CORS-11 | All allowlist changes require management authorization, schema checks, audit, and consistent snapshot activation. | Invalid or unauthorized inputs do not change revision; audits hold filtered outcomes and no tokens. |
+| CORS-12 | Post-revocation, all new requests entering protected groups after the committed deadline are evaluated under active policy. | Tested across all serving points, including when browsers hold old preflights and one instance loses connectivity. |
 
-Các ID là định danh của bài học. Trong dự án, mỗi yêu cầu cần chủ sở hữu, phiên bản, phạm vi ngoại lệ và liên kết tới thiết kế, kiểm thử, bằng chứng vận hành.
+These IDs are identifiers for this lesson. In a project, each requirement needs an owner, version, exception scope, and links to design, tests, and operational evidence.
 
-## 7. Ví dụ hợp đồng cấu hình và trao đổi HTTP
+## 7. Example configuration contract and HTTP exchanges
 
-### 7.1. Cấu hình có phạm vi rõ
+### 7.1. Explicitly scoped configuration
 
-Ví dụ dùng schema tự định nghĩa, trong đó route group được bộ định tuyến ánh xạ một cách xác định:
+The example uses a custom-defined schema where route groups are deterministically mapped by the router:
 
 ```yaml
 schemaVersion: 1
@@ -259,20 +259,20 @@ cors:
     operationsResources: no-cross-origin-sharing
 ```
 
-Hợp đồng cần quy định thêm:
+The contract must further stipulate:
 
-- Môi trường được đối chiếu với ngữ cảnh deployment đáng tin cậy; đổi field environment không làm giảm baseline.
-- Field không biết, khóa trùng, sai kiểu, origin không chuẩn và cận âm bị từ chối.
-- `allowedOrigins` rỗng nghĩa là không cấp origin nào, không phải tất cả.
-- Profile nhạy cảm thiếu allowlist không được phục vụ bằng một fallback rộng.
-- Wildcard chỉ hợp lệ cho profile được phân loại public, không cá nhân hóa và không yêu cầu chia sẻ credentials.
-- Cùng một route không được vô tình nhận nhiều profile với các quyền hợp nhất quá rộng.
-- Bản cập nhật thay toàn bộ tập origin theo revision được duyệt, không âm thầm giữ lại origin đã bị xóa.
-- `preflightMaxAgeSeconds` là cận công bố cho cache preflight, không phải thời hạn session hoặc quyền truy cập tài liệu.
+- Environment is cross-checked against trusted deployment context; editing the environment field does not relax baseline.
+- Unknown fields, duplicate keys, mistyped values, non-canonical origins, and negative bounds are rejected.
+- An empty `allowedOrigins` means granting no origins, not all origins.
+- Sensitive profiles lacking an allowlist must not be served via a broad fallback.
+- Wildcards are valid only for profiles classified public, non-personalized, and requiring no credential sharing.
+- One route must not inadvertently receive multiple profiles merged into overly broad permissions.
+- Updates replace the entire origin set per approved revision rather than silently retaining removed origins.
+- `preflightMaxAgeSeconds` is the published bound for preflight caching, not session lifetime or document access duration.
 
-Các policy xác thực, phân quyền và CSRF được đặc tả riêng và luôn áp dụng; file này không tự tạo những kiểm soát ấy.
+Authentication, authorization, and CSRF policies are specified separately and always apply; this file does not create those controls by itself.
 
-### 7.2. Preflight hợp lệ
+### 7.2. Valid preflight
 
 ```http
 OPTIONS /v1/documents HTTP/1.1
@@ -282,7 +282,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Phản hồi của profile Documents:
+Response from the Documents profile:
 
 ```http
 HTTP/1.1 204 No Content
@@ -294,11 +294,11 @@ Access-Control-Max-Age: 300
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Trong ví dụ, proxy được cấu hình không HTTP-cache các phản hồi OPTIONS; trình duyệt vẫn có cơ chế cache preflight riêng theo giao thức. Việc có `Vary` không thay thế cấu hình cache của từng sản phẩm.
+In the example, proxies are configured not to HTTP-cache OPTIONS responses; browsers still maintain their own protocol preflight cache. Having `Vary` does not replace per-product cache configuration.
 
-Không redirect preflight sang trang đăng nhập trong hợp đồng này. Nếu response không đáp ứng CORS, trình duyệt sẽ không cho luồng tiếp tục như mong muốn; frontend không thể sửa bằng cách tự thêm allow-origin vào request.
+Never redirect preflights to a login page under this contract. If the response fails CORS, the browser will block the flow from proceeding as intended; frontends cannot fix this by adding allow-origin on the request.
 
-### 7.3. Request thực vẫn cần mọi kiểm soát nghiệp vụ
+### 7.3. Actual requests still require all business controls
 
 ```http
 POST /v1/documents HTTP/1.1
@@ -308,10 +308,10 @@ Content-Type: application/json
 X-CSRF-Token: test-only-placeholder
 Cookie: session=test-only-placeholder
 
-{"title":"Báo cáo thử nghiệm"}
+{"title":"Test report"}
 ```
 
-Sau khi session, CSRF, quyền tenant và dữ liệu đều hợp lệ, một phản hồi minh họa là:
+Once session, CSRF, tenant permissions, and payload are valid, an illustrative response is:
 
 ```http
 HTTP/1.1 201 Created
@@ -326,177 +326,177 @@ X-Request-Id: req-generated-123
 {"id":"doc-example-01"}
 ```
 
-Credential trong ví dụ là placeholder, không dùng để chạy trên hệ thống thật.
+Credentials in the example are placeholders, not for use on live systems.
 
-Nếu thiếu quyền tạo tài liệu, server vẫn trả lỗi và không tạo tài liệu. Có CORS hợp lệ chỉ làm frontend được cấp đọc phản hồi lỗi công khai đó.
+If permission to create documents is missing, the server still returns an error and creates no document. Valid CORS only allows the granted frontend to read that public error response.
 
-### 7.4. Một profile bearer token có hợp đồng khác
+### 7.4. A bearer-token profile has a different contract
 
-Nếu thiết kế thêm một browser client dùng bearer token với `credentials: "omit"`, request header `Authorization` phải được cấp rõ khi cần. Token luôn được xác thực và kiểm tra quyền tại API.
+If adding a browser client using bearer tokens with `credentials: "omit"`, request header `Authorization` must be explicitly granted when needed. Tokens are always authenticated and checked for permissions at the API.
 
-Một policy có thể dùng origin tường minh, không bật credentials và chỉ cho các method cần thiết. Không tự thay nó bằng wildcard chỉ vì không dùng cookie: token vẫn có thể cho phép đọc dữ liệu nhạy cảm.
+A policy may use explicit origins without enabling credentials and grant only required methods. Never automatically swap it to a wildcard merely because cookies are unused: tokens can still grant access to sensitive data.
 
-`mode: "no-cors"` không phải giải pháp để frontend đọc JSON từ API bị cấu hình sai. Nó tạo các hạn chế khác của Fetch và không cung cấp quyền đọc phản hồi mong muốn. [MDN: CORS guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)
+`mode: "no-cors"` is not a solution for frontends to read JSON from a misconfigured API. It imposes other Fetch restrictions and does not grant the desired response-reading permission. [MDN: CORS guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)
 
-## 8. Cache, proxy và khả năng thu hồi
+## 8. Caches, proxies, and revocation capability
 
-### 8.1. Phân biệt cache preflight với cache dữ liệu
+### 8.1. Distinguishing preflight caches from data caches
 
-`Access-Control-Max-Age` chỉ định thời gian cache kết quả preflight; trình duyệt có thể áp dụng cận riêng. Nó không điều khiển cache body tài liệu. [MDN: Access-Control-Max-Age](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Max-Age)
+`Access-Control-Max-Age` specifies how long preflight outcomes may be cached; browsers may enforce their own caps. It does not govern caching of document bodies. [MDN: Access-Control-Max-Age](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Max-Age)
 
-Khi response thay đổi theo Origin, cần phân biệt biến thể bằng `Vary: Origin` và bảo đảm cache thực sự tôn trọng nó. Nếu response preflight phụ thuộc method/header dự kiến và có một lớp HTTP cache được cho phép lưu nó, hợp đồng cache còn phải xét các header đầu vào tương ứng. `Vary` mô tả những phần request ảnh hưởng tới biến thể phản hồi. [MDN: Vary](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary)
+When responses vary by Origin, separate variants via `Vary: Origin` and ensure caches actually respect it. If preflight responses depend on requested method/headers and an HTTP cache layer is permitted to store them, the cache contract must also account for those input headers. `Vary` describes which request parts affect response variants. [MDN: Vary](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary)
 
-CORS không bảo vệ khỏi việc một cache trả nhầm body của tenant A cho người dùng tenant B. Do đó cần kiểm thử độc lập nội dung, session, tenant và cách khóa cache được tạo.
+CORS does not protect against a cache returning tenant A's body to tenant B's user. Hence test content, sessions, tenants, and cache-key generation independently.
 
-Trong baseline minh họa:
+In the illustrative baseline:
 
-- Phản hồi Documents và Administration dùng `Cache-Control: no-store`.
-- Shared cache không lưu các response nhạy cảm đó.
-- Public catalog chỉ được cache khi thực sự có cùng nội dung công khai cho mọi caller.
-- Origin được cấp, Origin bị từ chối và request thiếu Origin đều được kiểm thử qua cùng đường proxy.
-- Không ghi đè mất các giá trị Vary có sẵn như những field liên quan đến nén.
+- Documents and Administration responses use `Cache-Control: no-store`.
+- Shared caches do not store those sensitive responses.
+- Public catalog may be cached only when truly serving identical public content to every caller.
+- Granted Origin, rejected Origin, and requests missing Origin are all tested through the same proxy path.
+- Existing `Vary` values such as compression-related fields must not be overwritten and lost.
 
-### 8.2. Chọn nơi chịu trách nhiệm phát sinh header
+### 8.2. Choosing where headers are generated
 
-Một hệ thống có thể quyết định CORS ở gateway hoặc trong ứng dụng. Dù chọn đâu, phải chỉ rõ nguồn policy và cách các lớp khác bảo toàn quyết định.
+A system may decide CORS at the gateway or within the application. Regardless of choice, specify the policy source and how other layers preserve the decision.
 
-Không để ứng dụng trả origin cụ thể còn CDN bổ sung `*`. Cũng không để handler lỗi hoặc rate limiter dùng policy mặc định rộng hơn handler nghiệp vụ.
+Never let the application return a specific origin while a CDN adds `*`. Also never let error handlers or rate limiters apply a broader default policy than business handlers.
 
-Preflight thành công tại gateway không chứng minh request thực đã được áp dụng đúng policy. Mọi đường phục vụ được hỗ trợ, kể cả đường trực tiếp, phải có hành vi tương ứng hoặc bị chặn theo kiến trúc.
+A passing preflight at the gateway does not prove actual requests received the right policy. Every supported serving path, including direct paths, must exhibit matching behavior or be blocked by architecture.
 
-Nếu có redirect hợp lệ trong một luồng tích hợp, cần kiểm thử toàn bộ chuỗi trên các trình duyệt được hỗ trợ. Không suy ra header ở bước đầu tự cấp quyền chia sẻ cho đích chuyển hướng.
+If valid redirects exist inside an integration flow, test the entire chain across supported browsers. Never infer that headers at the first step grant sharing rights to the redirect target.
 
-### 8.3. Thu hồi không thể chỉ dựa vào xóa cache preflight
+### 8.3. Revocation cannot rely solely on clearing preflight caches
 
-Giả sử yêu cầu dự án chọn thời hạn 60 giây kể từ khi dịch vụ quản lý policy chấp nhận lệnh thu hồi. Hợp đồng của ví dụ áp dụng cho request mới đi vào nhóm bảo vệ sau mốc đó.
+Suppose project requirements pick a 60-second deadline from when the policy management service accepts the revocation command. The example's contract applies to new requests entering protected groups past that mark.
 
-Các điểm phục vụ phải nhận revision mới hoặc ngừng phục vụ luồng bị ảnh hưởng trước thời hạn. Nếu một điểm mất liên lạc, cần cơ chế như lease có cận hoặc cô lập được thực thi để nó không giữ policy cũ vô hạn.
+Serving points must receive the new revision or stop serving affected flows before the deadline. If a point loses connectivity, mechanisms like bounded leases or enforced isolation must keep it from retaining the old policy indefinitely.
 
-Trình duyệt có thể còn preflight cache và gửi request thực mà không hỏi OPTIONS lại. Server vẫn phải đánh giá Origin theo policy hiện hành trên request thực; không tiếp tục chia sẻ chỉ vì một preflight trước đây từng thành công.
+Browsers may hold cached preflights and send actual requests without re-asking OPTIONS. The server must still evaluate Origin against active policy on actual requests; never continue sharing merely because an earlier preflight succeeded.
 
-Không thể dùng CORS để thu hồi dữ liệu mà một frontend đã đọc hoặc lưu trước đó. Request đang xử lý tại thời điểm đổi policy cần hợp đồng riêng: có chặn trước khi trả body hay cho hoàn tất trong cận nào. Không gộp nó vào cam kết cho request mới mà không nói rõ.
+CORS cannot revoke data a frontend already read or stored earlier. In-flight requests at the moment of policy change need a separate contract: whether to block before returning bodies or allow completion within a bound. Do not lump them into the new-request commitment without saying so explicitly.
 
-Một rollback cũng phải kiểm tra trạng thái thu hồi. Bản policy cũ từng hợp lệ không được tự động trở lại hiệu lực nếu nó chứa origin đã bị loại vì mất quyền kiểm soát.
+Rollbacks must also check revocation status. A previously valid old policy must not automatically regain effect if it contains an origin removed due to loss of control.
 
-## 9. Quản lý thay đổi, logging và phục hồi
+## 9. Change management, logging, and recovery
 
-### 9.1. Vòng đời một thay đổi allowlist
+### 9.1. Lifecycle of an allowlist change
 
-Một quy trình khái niệm có thể là:
+A conceptual workflow can be:
 
-1. Ghi nhu cầu tích hợp, chủ sở hữu origin, route và phân loại dữ liệu.
-2. Xác minh nguồn đề nghị có quyền sửa policy đúng phạm vi.
-3. Kiểm tra schema, origin, credentials, method, header và xung đột route.
-4. Đánh giá thay đổi quan hệ tin cậy và xác nhận các yêu cầu xác thực, CSRF.
-5. Ghi ý định thay đổi bền vững với revision trước/sau.
-6. Kích hoạt snapshot nhất quán, theo dõi từng điểm phục vụ và ghi kết quả.
-7. Kiểm thử hành vi được cấp, bị từ chối và khôi phục.
+1. Record integration need, origin owner, routes, and data classification.
+2. Verify the proposing source is authorized to edit policy in that scope.
+3. Validate schema, origins, credentials, methods, headers, and route conflicts.
+4. Assess the trust-relationship change and confirm authentication and CSRF requirements.
+5. Record durable change intent with before/after revisions.
+6. Activate consistent snapshot, monitor every serving point, and record outcome.
+7. Test granted behavior, rejected behavior, and recovery.
 
-Khi reload nhận candidate không hợp lệ, giữ snapshot cũ chỉ khi nó còn được phép sử dụng. Khi startup không có snapshot hợp lệ, không tự mở CORS; nếu route nhạy cảm bắt buộc policy để hoạt động đúng, giữ route đó chưa sẵn sàng.
+When reload receives an invalid candidate, retain the old snapshot only while it remains permitted for use. When startup lacks a valid snapshot, never auto-open CORS; if sensitive routes require policy to operate safely, keep those routes unready.
 
-Audit không cần chứa toàn bộ request. Các field phù hợp gồm chủ thể quản lý, revision, profile, danh tính origin đã được kiểm tra, kết quả, mã lý do và thời gian.
+Audits need not contain entire requests. Appropriate fields include managing principal, revision, profile, validated origin identity, decision, reason code, and timestamp.
 
-### 9.2. Dữ liệu Origin cũng là đầu vào cần kiểm soát
+### 9.2. Origin data is also an input requiring control
 
-Không serialize mọi header vào log để điều tra CORS. Origin do client ngoài trình duyệt gửi có thể không đáng tin; log cần giới hạn độ dài, định dạng và xử lý ký tự điều khiển.
+Do not serialize all headers into logs to investigate CORS. Origins sent by non-browser clients can be untrusted; logs must bound length, format, and handle control characters.
 
-Không ghi session cookie, Authorization hay CSRF token. Đếm từ chối nên có cơ chế hạn chế cardinality để dữ liệu tùy ý không làm phình hệ thống metric.
+Never log session cookies, Authorization headers, or CSRF tokens. Rejection counters should bound cardinality so arbitrary inputs do not bloat metrics systems.
 
-Bằng chứng vận hành nên cho biết policy revision có hiệu lực tại từng điểm phục vụ, số quyết định theo profile và tình trạng hội tụ. Một dòng log “đã deploy” không chứng minh proxy, ứng dụng và cache đang cùng dùng policy được chấp nhận.
+Operational evidence should report active policy revisions at each serving point, decision counts per profile, and convergence status. A "deployed" log line does not prove proxies, applications, and caches all use the accepted policy.
 
-### 9.3. Phục hồi khi đã cấp nhầm origin
+### 9.3. Recovering when an origin was wrongly granted
 
-Khi phát hiện origin không còn đáng tin, cần xác định:
+When an origin is found no longer trustworthy, determine:
 
-- Route, dữ liệu và thời gian có thể đã chia sẻ.
-- Các điểm đang phục vụ policy cũ, đường cache và kết nối liên quan.
-- Khả năng origin đã đọc dữ liệu hoặc khai thác session trong thời gian được cấp.
-- Hành động thu hồi policy, cô lập hoặc đổi thông tin xác thực nếu có bằng chứng ảnh hưởng.
-- Bằng chứng kiểm thử lại sau khi sửa và kiểm soát ngăn tái diễn.
+- Routes, data, and time window potentially shared.
+- Points still serving old policies, cache paths, and related connections.
+- Likelihood the origin read data or exploited sessions during the granted window.
+- Actions to revoke policy, isolate, or rotate credentials if impact evidence exists.
+- Re-test evidence after fixing and controls preventing recurrence.
 
-Không giả định xóa một dòng allowlist đã xóa dữ liệu ở bên nhận. Quy trình ứng phó phải xem xét hậu quả của dữ liệu có thể đã được truy cập.
+Do not assume deleting an allowlist line deletes data at the recipient. Incident response must account for consequences of data potentially accessed.
 
-## 10. Kế hoạch kiểm thử theo rủi ro
+## 10. Risk-based test plan
 
-Kiểm tra header bằng HTTP client hữu ích cho server, nhưng client đó không mô phỏng đầy đủ việc trình duyệt cho script đọc phản hồi. Các tiêu chí chia sẻ cần được kiểm tra bằng trình duyệt thực trong các origin được kiểm soát.
+Checking headers with an HTTP client helps for servers, yet that client does not fully simulate browsers letting scripts read responses. Sharing criteria must be verified with real browsers across controlled origins.
 
-| Ca | Đầu vào hoặc tác động | Kết quả chấp nhận |
+| Case | Input or action | Acceptance outcome |
 |---|---|---|
-| T01 | Workspace gọi Documents với session, quyền và CSRF hợp lệ | Luồng thành công; script đọc được dữ liệu đúng tenant và header được expose |
-| T02 | Website không được cấp gọi nhóm nhạy cảm, gồm request có và không có preflight | Không có quyết định chia sẻ; policy server từ chối trước nghiệp vụ và không có tác dụng phụ |
-| T03 | Dùng host có suffix, prefix đánh lừa, scheme khác hoặc port chưa cấp | Không khớp origin được cấp |
-| T04 | Gửi `Origin: null`, Origin sai cú pháp và nhiều giá trị không hợp lệ | Từ chối theo hợp đồng; không phản chiếu đầu vào thành quyền chia sẻ |
-| T05 | Candidate dùng wildcard cho profile cookie hoặc thêm field sai kiểu | Không kích hoạt; revision hiệu lực không đổi |
-| T06 | Preflight hợp lệ không có session hoặc CSRF token | Có quyết định CORS phù hợp; không thực hiện nghiệp vụ và không tạo session mới để vượt kiểm tra |
-| T07 | Preflight yêu cầu một method/header ngoài policy | Không cấp tổ hợp đó; trình duyệt không thực hiện request dự kiến qua luồng preflight này |
-| T08 | Sau preflight hợp lệ, POST thiếu session, quyền hoặc CSRF token | Mỗi biến thể bị từ chối; không tạo tài liệu |
-| T09 | Workspace hợp lệ nhưng chủ thể tenant A truy cập tài liệu tenant B | Từ chối theo policy tài nguyên; không lộ nội dung dù CORS hợp lệ |
-| T10 | Client trực tiếp tự đặt Origin thuộc allowlist nhưng không có credential hợp lệ | Không vượt xác thực hoặc phân quyền |
-| T11 | Form POST từ website không được cấp tới endpoint thay đổi trạng thái | Không có thay đổi; kết quả không dựa riêng vào việc script đọc được response |
-| T12 | Phản hồi 401, 403, 404, lỗi validation, rate limit và lỗi phụ thuộc | Frontend được cấp nhận hợp đồng lỗi công khai phù hợp; origin khác không được cấp rộng hơn |
-| T13 | Lặp request qua proxy với origin, session và tenant khác nhau | Không trả nhầm body, header hoặc policy; no-store được thực thi cho dữ liệu nhạy cảm |
-| T14 | Public catalog từ origin bất kỳ với credentials mode omit | Đọc được dữ liệu thật sự công khai; không có nội dung cá nhân hóa hoặc dữ liệu nội bộ |
-| T15 | Warm preflight cache, sau đó thu hồi origin và cô lập một điểm phục vụ | Request mới sau thời hạn bị xử lý bằng policy còn hiệu lực hoặc luồng bị ngừng phục vụ |
-| T16 | Rollback về revision có origin đã bị thu hồi | Không khôi phục quan hệ tin cậy đã bị cấm |
-| T17 | Đọc X-Request-Id và thử đọc header chẩn đoán ngoài hợp đồng từ frontend | Chỉ header được phép mới khả dụng cho script; response không chứa dữ liệu bí mật không cần thiết |
-| T18 | Thử các đường vào trực tiếp được hỗ trợ và response do gateway tự tạo | Cùng ranh giới policy; không có allow-origin trùng hoặc wildcard do lớp phụ thêm |
+| T01 | Workspace calls Documents with valid session, permissions, and CSRF | Flow succeeds; script reads right-tenant data and exposed headers |
+| T02 | Unlisted website calls sensitive groups, including requests with and without preflight | No sharing decision; server policy rejects prior to business logic with no side effects |
+| T03 | Use hosts with deceptive suffixes, prefixes, different schemes, or ungranted ports | Does not match granted origin |
+| T04 | Send `Origin: null`, malformed Origins, and multiple invalid values | Rejected per contract; input is never reflected into sharing rights |
+| T05 | Candidate uses wildcard for cookie profile or adds mistyped fields | Not activated; effective revision unchanged |
+| T06 | Valid preflight without session or CSRF token | Returns matching CORS decision; runs no business logic and creates no new session to bypass checks |
+| T07 | Preflight requests a method/header outside policy | Combination not granted; browser does not run intended request via this preflight |
+| T08 | After valid preflight, POST lacks session, permissions, or CSRF token | Each variant denied; no document created |
+| T09 | Valid workspace yet tenant A principal accesses tenant B document | Denied per resource policy; no content exposed despite valid CORS |
+| T10 | Direct client self-sets an allowlisted Origin without valid credentials | Does not bypass authentication or authorization |
+| T11 | Form POST from unlisted site to state-changing endpoint | No changes occur; outcome does not rely solely on whether scripts can read the response |
+| T12 | 401, 403, 404, validation errors, rate limits, and dependency errors | Granted frontend receives public error contract; other origins receive no broader grants |
+| T13 | Repeat requests through proxy with varying origins, sessions, and tenants | No cross-returning of bodies, headers, or policies; no-store enforced on sensitive data |
+| T14 | Public catalog from any origin with credentials mode omit | Reads truly public data; no personalized or internal content |
+| T15 | Warm preflight cache, then revoke origin and isolate one serving point | New requests past deadline are handled under active policy or flow stops serving |
+| T16 | Rollback to revision containing revoked origin | Does not restore prohibited trust relationship |
+| T17 | Read X-Request-Id and attempt reading out-of-contract diagnostic headers from frontend | Only permitted headers available to script; responses contain no unneeded secrets |
+| T18 | Probe supported direct entry paths and gateway-generated responses | Identical policy boundary; no duplicate allow-origins or layer-added wildcards |
 
-Trong T02, với request không cần preflight, phải quan sát dữ liệu ở server để chứng minh không có tác dụng phụ. Console báo “CORS error” chỉ là một quan sát ở trình duyệt.
+In T02, for requests needing no preflight, inspect server-side data to prove no side effects occurred. Browser console "CORS error" messages are merely a browser-side observation.
 
-Trong T15, cần ghi mốc chấp nhận thu hồi, revision tại mỗi điểm phục vụ và thời điểm request mới bắt đầu. Giảm Max-Age hoặc xóa cache phía kiểm thử không thay thế biến thể trình duyệt còn giữ preflight cũ.
+In T15, record revocation acceptance time, revisions at each serving point, and start time of new requests. Lowering Max-Age or clearing test caches does not replace the browser variant retaining an old preflight.
 
-### 10.1. Ví dụ Given–When–Then
+### 10.1. Given–When–Then example
 
 ```gherkin
-Given Documents chỉ cấp origin https://workspace.example.invalid
-And request dùng session cookie của tenant A trong môi trường thử nghiệm
-When trang tại https://workspace.example.invalid.attacker.invalid gửi POST
-Then origin không khớp allowlist
-And request thực, nếu tới server, bị chặn trước nghiệp vụ
-And không có tài liệu mới được tạo
-And phản hồi không cấp Access-Control-Allow-Origin cho origin đó
-And sự kiện từ chối không chứa session cookie hoặc CSRF token
+Given Documents grants only origin https://workspace.example.invalid
+And a request uses tenant A's session cookie in a test environment
+When a page at https://workspace.example.invalid.attacker.invalid sends POST
+Then the origin does not match the allowlist
+And the actual request, if reaching the server, is blocked before business logic
+And no new document is created
+And the response grants no Access-Control-Allow-Origin to that origin
+And the rejection event contains no session cookie or CSRF token
 ```
 
-Cần thêm ca dương với origin được cấp để tránh một hệ thống chặn mọi thứ vẫn bị đánh giá là đạt. Thêm biến thể origin hợp lệ nhưng sai quyền để chứng minh CORS không thay thế phân quyền.
+Add positive cases with granted origins so a system blocking everything is not mistakenly passed. Add variants with valid origin yet wrong permissions to prove CORS does not replace authorization.
 
-## 11. Những cách đặc tả dễ dẫn tới lỗi
+## 11. Specification patterns prone to causing flaws
 
-| Cách viết hoặc cấu hình | Điểm thiếu | Cách làm rõ |
+| Phrasing or configuration | Missing element | Clarification |
 |---|---|---|
-| “Cho phép domain công ty” | Không xác định scheme, host, port và chủ thể quản lý từng host | Liệt kê origin cụ thể cùng profile, mục đích và chủ sở hữu |
-| “Origin có chứa example.invalid thì cho qua” | Không xác minh origin đầy đủ | Parse theo hợp đồng và so sánh với tập origin được cấp |
-| “Cho phép mọi origin nhưng chỉ người đăng nhập mới đọc được” | Website khác có thể nhận dữ liệu theo phiên người dùng nếu policy chia sẻ sai | Tách session khỏi quyền chia sẻ; profile cookie dùng origin cụ thể |
-| “OPTIONS qua là đã được cấp quyền” | Không kiểm tra request thực hoặc tài nguyên | Xác thực, phân quyền và CSRF ở thao tác thực |
-| “CORS error nghĩa là request không chạy” | Một số request đã tới server và có thể tạo tác dụng phụ | Kiểm tra trạng thái dữ liệu và kiểm soát server độc lập |
-| “Thêm tất cả header để khỏi lỗi” | Không biết dữ liệu và khả năng nào đang được cấp | Xác định request header và exposed header theo nhu cầu |
-| “Đặt Max-Age thấp thì thu hồi ngay” | Không xử lý policy trên request thực và các điểm còn revision cũ | Cam kết thời hạn hội tụ/cô lập và kiểm thử cache cũ |
-| “Cấu hình trong ứng dụng đúng là đủ” | Gateway, CDN và đường lỗi có thể sửa header | Xác định nơi có thẩm quyền và kiểm thử phản hồi tại biên thực tế |
+| "Allow company domains" | Does not specify schemes, hosts, ports, and owners of each host | Enumerate exact origins with profile, purpose, and owner |
+| "Let Origin containing example.invalid through" | Fails to verify full origin | Parse per contract and match against granted origin set |
+| "Allow all origins since only logged-in users can read" | Other sites can receive session-scoped responses under permissive sharing policy | Separate session from sharing rights; cookie profiles use explicit origins |
+| "OPTIONS passing means authorized" | Does not check actual requests or resources | Authenticate, authorize, and verify CSRF on actual operations |
+| "CORS error means request didn't run" | Some requests reached the server and can cause side effects | Inspect data state and independent server controls |
+| "Add all headers to stop errors" | Unclear which data and capabilities are being granted | Specify request headers and exposed headers per need |
+| "Set low Max-Age for instant revocation" | Fails to handle actual-request policy and points holding old revisions | Commit convergence/isolation deadlines and test stale caches |
+| "Config inside app is enough" | Gateways, CDNs, and error paths can alter headers | Designate authoritative source and test responses at actual edges |
 
-## 12. Bài tập vận dụng và truy vết yêu cầu
+## 12. Practice exercise and requirement traceability
 
-Một dịch vụ đang dùng cấu hình mô tả như sau:
+A service currently uses configuration described as:
 
-> Mọi origin được phản chiếu vào allow-origin. Credentials được bật toàn cục. OPTIONS không kiểm tra method/header. Frontend báo lỗi thì proxy thêm wildcard. Khi gỡ một đối tác, chỉ xóa domain trong repository.
+> Every origin is reflected into allow-origin. Credentials are enabled globally. OPTIONS checks neither methods nor headers. When the frontend hits errors, the proxy adds a wildcard. When removing a partner, only the domain is deleted in the repository.
 
-Hãy viết lại đặc tả bằng cách:
+Rewrite the specification by:
 
-1. Chia route thành nhóm cookie nhạy cảm, public và vận hành.
-2. Chỉ rõ origin, credentials, method, request header và exposed header cho từng nhóm.
-3. Nêu hành vi với Origin lạ, null, thiếu Origin và candidate không hợp lệ.
-4. Đặt yêu cầu xác thực, phân quyền tenant và CSRF độc lập.
-5. Chỉ định nguồn policy, nơi phát sinh header, cache và thời hạn thu hồi.
-6. Tạo ca dương, ca âm, ca đường lỗi, ca qua proxy và ca thu hồi khi preflight đã được cache.
+1. Dividing routes into sensitive cookie, public, and operational groups.
+2. Specifying origins, credentials, methods, request headers, and exposed headers for each group.
+3. Stating behavior for unlisted Origins, null, missing Origin, and invalid candidates.
+4. Setting independent authentication, tenant authorization, and CSRF requirements.
+5. Designating policy source, header emission point, caching, and revocation deadline.
+6. Creating positive, negative, error-path, proxied, and cached-preflight revocation test cases.
 
-Một chuỗi truy vết mẫu:
+A sample traceability chain:
 
-| Mắt xích | Nội dung |
+| Link | Content |
 |---|---|
-| Rủi ro | R-CORS-01: website không được cấp đọc phản hồi theo session |
-| Yêu cầu | CORS-01 giới hạn origin; CORS-03 giới hạn chia sẻ có credentials |
-| Kiến trúc | Bộ chọn profile theo route và điểm quyết định CORS có thẩm quyền |
-| Kiểm soát bổ sung | Xác thực session, phân quyền tài nguyên và chống CSRF |
-| Kiểm thử | T01, T02, T05, T08 và T09 |
-| Bằng chứng vận hành | Revision policy, trạng thái các điểm phục vụ và audit thay đổi allowlist |
+| Risk | R-CORS-01: unlisted website reads session-scoped responses |
+| Requirement | CORS-01 restricts origins; CORS-03 restricts credentialed sharing |
+| Architecture | Per-route profile selector and authoritative CORS decision point |
+| Additional controls | Session authentication, resource authorization, and CSRF protection |
+| Testing | T01, T02, T05, T08, and T09 |
+| Operational evidence | Policy revisions, serving-point states, and allowlist change audits |
 
-Sản phẩm cần đạt là một hợp đồng triển khai được: website nào được đọc phản hồi nào, theo cơ chế xác thực nào, những thao tác nào vẫn phải bị chặn và cách chứng minh các quyết định đó còn đúng sau thay đổi, sự cố hoặc phục hồi.
+The target deliverable is an implementable contract: which websites may read which responses, under which authentication mechanisms, which operations must still be blocked, and how to prove those decisions remain accurate across changes, incidents, or recovery.

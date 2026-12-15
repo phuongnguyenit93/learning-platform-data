@@ -1,82 +1,82 @@
-# Password length — Độ dài mật khẩu
+# Password length — Password Length
 
-Độ dài mật khẩu là số ký tự mà hệ thống thực sự đưa vào quá trình xác minh bí mật của người dùng. Một chính sách có ý nghĩa phải quy định cả độ dài tối thiểu, độ dài tối đa, cách đếm ký tự và cách xử lý đầu vào xuyên suốt luồng xác thực.
+Password length is the number of characters that the system actually includes in verifying the user's secret. A meaningful policy must specify the minimum length, maximum length, how characters are counted, and how input is processed across the entire authentication flow.
 
-Trong nền tảng quản lý danh tính và quyền truy cập (IAM), chính sách này bảo vệ một yếu tố xác thực. Nó không quyết định người dùng được truy cập tài nguyên nào, cũng không tự thay thế MFA, quản lý phiên hay nguyên tắc ít quyền nhất. Tài khoản có mật khẩu dài vẫn cần được kiểm soát quyền và vòng đời truy cập phù hợp.
+In an Identity and Access Management (IAM) platform, this policy protects one authentication factor. It does not determine which resources a user may access, nor does it by itself replace MFA, session management, or the principle of least privilege. An account with a long password still requires appropriate permission and access lifecycle controls.
 
-Sau bài học, người học có thể chọn giới hạn độ dài có căn cứ, giải thích vì sao mật khẩu dài vẫn có thể dễ đoán, xử lý tiếng Việt và Unicode nhất quán, và nhận diện những điểm khiến hệ thống chỉ kiểm tra một phần mật khẩu.
+After this lesson, learners will be able to choose well-founded length limits, explain why a long password can still be easy to guess, handle Vietnamese and Unicode consistently, and identify points where a system only checks part of a password.
 
-## 1. Độ dài giúp chống lại điều gì?
+## 1. What Does Length Protect Against?
 
-Kẻ tấn công có thể thử đoán mật khẩu theo hai cách chính:
+An attacker can attempt to guess passwords in two main ways:
 
-| Tình huống | Kẻ tấn công làm gì? | Vai trò của độ dài |
+| Scenario | What Does the Attacker Do? | Role of Length |
 | --- | --- | --- |
-| Đoán trực tuyến | Gửi nhiều yêu cầu đăng nhập tới dịch vụ | Làm việc đoán khó hơn khi bí mật được chọn tốt; vẫn cần giới hạn tần suất thử |
-| Đoán ngoại tuyến | Có được dữ liệu hash và tự thử ứng viên trên hạ tầng của họ | Tăng chi phí tìm kiếm khi có đủ tính khó đoán; thuật toán hash và tham số chi phí vẫn quan trọng |
-| Credential stuffing | Dùng lại cặp tài khoản và mật khẩu đã lộ ở nơi khác | Không bảo vệ nếu người dùng tái sử dụng đúng mật khẩu đã lộ |
-| Lừa đảo lấy mật khẩu | Khiến người dùng cung cấp bí mật cho trang giả | Không ngăn việc người dùng gửi toàn bộ mật khẩu cho kẻ tấn công |
+| Online guessing | Sends many sign-in requests to the service | Makes guessing harder when the secret is well chosen; rate limiting is still required |
+| Offline guessing | Obtains hash data and tests candidates on their own infrastructure | Increases search cost when there is sufficient unpredictability; hash algorithm and cost parameters remain critical |
+| Credential stuffing | Reuses account and password pairs leaked elsewhere | Does not protect if the user reused the exact leaked password |
+| Phishing for passwords | Tricks the user into supplying the secret to a fake site | Does not prevent the user from sending the full password to the attacker |
 
-Hai tình huống cuối cho thấy giới hạn của chính sách độ dài: biết được bí mật thì kẻ tấn công không cần đoán nó. Khi đánh giá thiết kế IAM, cần hỏi cả “mật khẩu có khó đoán không?” và “hệ thống ngăn sử dụng bí mật bị đánh cắp bằng cách nào?”.
+The last two scenarios show the limits of a length policy: once the attacker knows the secret, they do not need to guess it. When evaluating an IAM design, one must ask both "is the password hard to guess?" and "how does the system prevent use of a stolen secret?".
 
-### Mô hình toán học có điều kiện
+### Conditional Mathematical Model
 
-Nếu từng ký tự được chọn **ngẫu nhiên, độc lập và đồng đều** từ tập gồm `R` ký tự, mật khẩu dài `L` có không gian lựa chọn:
+If each character is chosen **randomly, independently, and uniformly** from a set of `R` characters, a password of length `L` has a selection space of:
 
 ```text
-Số khả năng = R^L
-Entropy của cách sinh = L × log2(R) bit
+Number of possibilities = R^L
+Generation entropy = L × log2(R) bits
 ```
 
-Giữ nguyên cách sinh, thêm một ký tự sẽ nhân số khả năng với `R`. Nhưng công thức này mô tả một quy trình tạo ngẫu nhiên, không phải phép đo tự động cho mọi chuỗi người dùng gõ vào.
+Holding the generation method fixed, adding one character multiplies the number of possibilities by `R`. However, this formula describes a random generation process, not an automatic measurement for any string a user types.
 
-Một câu quen thuộc dài, tên công ty nối năm hiện tại, hoặc một ký tự lặp nhiều lần không có tính khó đoán tương đương chuỗi ngẫu nhiên cùng độ dài. Tương tự, bốn từ được người dùng chọn theo một câu chuyện quen thuộc khác với bốn từ được bộ sinh chọn độc lập từ danh sách từ.
+A long familiar sentence, a company name followed by the current year, or a single character repeated many times does not have unpredictability equivalent to a random string of the same length. Similarly, four words chosen by a user following a familiar story differ from four words chosen independently by a generator from a word list.
 
-Ví dụ toán học: chọn độc lập bốn từ từ danh sách `7.776` từ có khoảng `4 × log2(7.776) ≈ 51,7` bit entropy của **quy trình sinh**. Con số đó không áp dụng cho một câu bốn từ bất kỳ và không suy ra trực tiếp thời gian bẻ khóa. Thời gian còn phụ thuộc thuật toán hash, tài nguyên và kiến thức của kẻ tấn công.
+Mathematical example: independently choosing four words from a `7,776`-word list yields about `4 × log2(7,776) ≈ 51.7` bits of entropy for the **generation process**. That figure does not apply to an arbitrary four-word sentence and does not directly yield cracking time. Cracking time also depends on the hash algorithm, resources, and the attacker's knowledge.
 
-Các chuỗi xuất hiện trong tài liệu hoặc ví dụ công khai không phải bí mật để dùng cho tài khoản thật.
+Strings appearing in documentation or public examples are not secrets to use for real accounts.
 
-## 2. Chọn độ dài tối thiểu và tối đa
+## 2. Choosing Minimum and Maximum Lengths
 
-NIST SP 800-63B-4, mục 3.1.1.2, quy định:
+NIST SP 800-63B-4, section 3.1.1.2, specifies:
 
-| Trường hợp | Yêu cầu hoặc khuyến nghị |
+| Case | Requirement or Recommendation |
 | --- | --- |
-| Mật khẩu là yếu tố xác thực duy nhất | Tối thiểu 15 ký tự — `SHALL` |
-| Mật khẩu chỉ dùng trong quy trình MFA | Có thể cho phép ngắn hơn, nhưng tối thiểu 8 ký tự — `MAY` và `SHALL` |
-| Độ dài tối đa được hỗ trợ | Nên cho phép ít nhất 64 ký tự — `SHOULD` |
+| Password is the sole authentication factor | Minimum 15 characters — `SHALL` |
+| Password used only in an MFA flow | May be shorter, but minimum 8 characters — `MAY` and `SHALL` |
+| Maximum supported length | Should allow at least 64 characters — `SHOULD` |
 
-NIST yêu cầu đếm mỗi Unicode code point là một ký tự và xác minh toàn bộ mật khẩu, không cắt bớt. Đây là yêu cầu trong phạm vi hướng dẫn NIST, không phải khẳng định mọi hệ thống đều có nghĩa vụ pháp lý giống nhau. [Nguồn: NIST SP 800-63B-4, Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
+NIST requires counting each Unicode code point as one character and verifying the full password without truncation. This is a requirement within the scope of NIST guidance, not a claim that every system has the same legal obligation. [Source: NIST SP 800-63B-4, Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 
-Khi vận dụng vào sản phẩm, cần xác định những đường đăng nhập thực tế. Một nút “bật MFA” trên giao diện chưa chứng minh mọi lần đăng nhập đều hoàn tất hai yếu tố. Chẳng hạn, nếu API cũ cấp phiên chỉ từ username và password, đường đó vẫn cho phép xác thực bằng mật khẩu đơn lẻ.
+When applying this to a product, actual sign-in paths must be identified. An "MFA enabled" toggle in the UI does not prove every sign-in completes two factors. For instance, if a legacy API issues sessions from username and password alone, that path still allows single-factor password authentication.
 
-Một lựa chọn triển khai đơn giản là áp dụng tối thiểu 15 ký tự cho toàn bộ mật khẩu mới, dù tài khoản có MFA hay chưa. Đây là quyết định thiết kế trong ví dụ, không phải yêu cầu phải nâng mọi mật khẩu MFA lên cùng một mức.
+A simple implementation choice is applying a 15-character minimum to all new passwords, regardless of whether an account has MFA yet. This is a design decision in the example, not a requirement to raise all MFA passwords to the same threshold.
 
-Đối với tài khoản quản trị, tăng thêm độ dài không tự giải quyết rủi ro quyền cao. Quyết định về đặc quyền cần đi cùng MFA phù hợp, giới hạn phiên và kiểm soát hành động nhạy cảm.
+For administrative accounts, increasing length alone does not solve high-privilege risks. Privilege decisions must be paired with appropriate MFA, session limits, and controls over sensitive actions.
 
-### Vì sao không đặt tối đa quá ngắn?
+### Why Not Set the Maximum Too Short?
 
-Giới hạn tối đa thấp có thể loại bỏ mật khẩu do trình quản lý mật khẩu tạo ra hoặc cụm mật khẩu mà người dùng có thể nhớ. Ví dụ, nếu chỉ cho phép tối đa 16 ký tự, một người dùng đang có bí mật ngẫu nhiên dài 32 ký tự sẽ phải tạo bí mật khác để dùng dịch vụ.
+A low maximum limit can reject passwords created by password managers or memorable passphrases. For example, if only 16 characters at most are allowed, a user with a 32-character random secret will have to create another secret to use the service.
 
-Ngược lại, nhận đầu vào dài tùy ý cũng gây chi phí truyền, phân tích và xử lý. Cần tách hai giới hạn:
+Conversely, accepting arbitrarily long input incurs transmission, parsing, and processing costs. Two limits must be separated:
 
-- **Giới hạn nghiệp vụ:** số code point của mật khẩu được phép thiết lập, chẳng hạn tối đa 128 trong ví dụ của bài.
-- **Giới hạn tài nguyên:** kích thước HTTP body, bộ nhớ hoặc lượng đầu vào trước xử lý, nhằm loại bỏ yêu cầu quá lớn sớm.
+- **Business limit:** the number of code points allowed when setting a password, such as a maximum of 128 in this lesson's example.
+- **Resource limit:** HTTP body size, memory, or input amount before processing, to reject oversized requests early.
 
-Các giá trị 128 và giới hạn tài nguyên cụ thể là lựa chọn của hệ thống. Chúng cần được kiểm tra với thư viện hash, giao thức và các client được hỗ trợ.
+The value 128 and specific resource limits are system choices. They must be tested against the hashing library, protocols, and supported clients.
 
-## 3. Ký tự, code point và byte là ba đơn vị khác nhau
+## 3. Characters, Code Points, and Bytes Are Three Different Units
 
-Trong ứng dụng tiếng Việt, hai chuỗi nhìn giống nhau có thể có biểu diễn Unicode khác nhau. Một số emoji cũng chiếm nhiều đơn vị mã hơn một chữ cái ASCII.
+In Vietnamese applications, two visually identical strings can have different Unicode representations. Some emojis also occupy more code units than an ASCII letter.
 
-| Đơn vị | Ý nghĩa | Dùng ở đâu? |
+| Unit | Meaning | Where Used? |
 | --- | --- | --- |
-| UTF-16 code unit | Một đơn vị 16 bit trong biểu diễn chuỗi Java | Chỉ số chuỗi và `String.length()` |
-| Unicode code point | Một giá trị mã Unicode; một ký tự ngoài BMP cần hai code unit UTF-16 | Đếm độ dài theo chính sách đang xét |
-| Byte UTF-8 | Dung lượng sau mã hóa thành byte | Truyền dữ liệu và đầu vào của thư viện hash |
-| Grapheme cluster | Cụm ký tự mà người dùng thường cảm nhận như một ký tự hiển thị | Trình bày giao diện; không đồng nhất với code point |
+| UTF-16 code unit | A 16-bit unit in Java string representation | String indexing and `String.length()` |
+| Unicode code point | A Unicode code value; a character outside the BMP requires two UTF-16 code units | Counting length under the policy under consideration |
+| UTF-8 byte | Size after encoding into bytes | Data transmission and hashing library input |
+| Grapheme cluster | A sequence of characters that users generally perceive as a single displayed character | UI presentation; not identical to code points |
 
-Java dùng UTF-16 cho `String`. Vì vậy, `length()` không phải lúc nào cũng bằng số code point. Phương thức `codePointCount()` đếm theo code point trong đoạn được chỉ định. [Nguồn: Java SE 21 — String](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html)
+Java uses UTF-16 for `String`. Therefore, `length()` is not always equal to the number of code points. The `codePointCount()` method counts code points in the specified range. [Source: Java SE 21 — String](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html)
 
 ```java
 String sample = "A😀é";
@@ -87,11 +87,11 @@ int utf8Bytes = sample.getBytes(
         java.nio.charset.StandardCharsets.UTF_8).length;   // 7
 ```
 
-Nếu giao diện hiển thị “đủ 15 ký tự” dựa trên đơn vị khác backend, người dùng có thể bị từ chối sau khi gửi biểu mẫu. Bộ đếm trên giao diện cần cùng định nghĩa với server; server vẫn là nơi quyết định chấp nhận đầu vào.
+If the UI shows "15 characters reached" based on a unit different from the backend's, users may be rejected after submitting the form. The UI counter must use the same definition as the server; the server remains the authority deciding input acceptance.
 
-### Chuẩn hóa Unicode phải nhất quán
+### Unicode Normalization Must Be Consistent
 
-Chữ `é` có thể được biểu diễn bằng một code point `U+00E9`, hoặc bằng `e` nối dấu sắc kết hợp `U+0301`. NFC đưa các biểu diễn tương đương chuẩn tắc về dạng tổ hợp phù hợp. NFC không có nghĩa là bỏ dấu tiếng Việt, đổi chữ hoa thành chữ thường hay xóa khoảng trắng. [Nguồn: Unicode UAX #15](https://www.unicode.org/reports/tr15/)
+The letter `é` can be represented by a single code point `U+00E9`, or by `e` followed by a combining acute accent `U+0301`. NFC brings canonically equivalent representations into the appropriate composed form. NFC does not mean stripping Vietnamese diacritics, converting uppercase to lowercase, or removing spaces. [Source: Unicode UAX #15](https://www.unicode.org/reports/tr15/)
 
 ```java
 String composed = "\u00E9";
@@ -105,45 +105,45 @@ String b = java.text.Normalizer.normalize(
 boolean sameAfterNormalization = a.equals(b); // true
 ```
 
-`java.text.Normalizer` cung cấp các dạng chuẩn hóa Unicode, trong đó có NFC. [Nguồn: Java SE 21 — Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html)
+`java.text.Normalizer` provides Unicode normalization forms, including NFC. [Source: Java SE 21 — Normalizer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/text/Normalizer.html)
 
-NIST khuyến nghị NFC trước khi hash nếu chấp nhận Unicode. [Nguồn: NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
+NIST recommends NFC before hashing if Unicode is accepted. [Source: NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 
-Trong thiết kế minh họa bên dưới, việc đếm độ dài diễn ra **sau NFC**. Đăng ký, đặt lại mật khẩu và đăng nhập phải dùng cùng quy tắc biểu diễn cho cùng phiên bản credential. Nếu đăng ký chuẩn hóa còn đăng nhập giữ nguyên chuỗi ban đầu, hai lần nhập nhìn giống nhau vẫn có thể tạo byte khác nhau để xác minh.
+In the illustrative design below, length counting occurs **after NFC**. Registration, password reset, and sign-in must use the same representation rules for the same credential version. If registration normalizes while sign-in keeps the raw input string, two visually identical entries can still produce different bytes for verification.
 
-Không thêm `trim()`, `strip()`, chuyển chữ thường hay bỏ dấu vào một helper xử lý input dùng chung. Những thao tác đó có thể làm nhiều bí mật khác nhau trở thành cùng đầu vào mà người dùng không được biết.
+Do not add `trim()`, `strip()`, lowercasing, or diacritic stripping to a shared input-handling helper. Those operations can collapse different secrets into the same input without the user's knowledge.
 
-## 4. Độ dài được nhập phải là độ dài được xác minh
+## 4. The Entered Length Must Be the Verified Length
 
-Một form cho phép nhập 128 ký tự chưa chứng minh hệ thống kiểm tra đủ 128 ký tự. Cần xem toàn bộ đường đi:
+A form allowing 128 characters does not prove the system checks all 128 characters. The entire pipeline must be inspected:
 
 ```text
-Client → HTTP/API → xử lý Unicode → kiểm tra policy → mã hóa → thư viện hash
+Client → HTTP/API → Unicode handling → policy check → encoding → hash library
 ```
 
-Nếu một thành phần cắt chuỗi giữa đường, phần bị cắt không đóng góp vào bí mật mà hệ thống kiểm tra. Hai mật khẩu khác nhau ở phần đuôi có thể bị coi là giống nhau.
+If a component truncates the string along the way, the truncated portion contributes nothing to the secret the system verifies. Two passwords differing at the tail could be treated as identical.
 
-Ví dụ lỗi:
+Bug example:
 
 ```java
-// Sai: thông báo chấp nhận toàn bộ nhưng chỉ dùng 16 code unit đầu.
+// Wrong: claims to accept the whole password but only uses the first 16 code units.
 String shortened = password.substring(0, Math.min(password.length(), 16));
 ```
 
-Với lỗi này, `hai_chuoi_co_cung_tien_to_A` và `hai_chuoi_co_cung_tien_to_B` có thể đi vào cùng đầu vào hash. Việc tăng giới hạn trên giao diện không sửa được lỗi đó.
+With this bug, `two_strings_with_same_prefix_A` and `two_strings_with_same_prefix_B` go into the same hash input. Raising the UI limit does not fix that bug.
 
-Một trường hợp cần chú ý là bcrypt: nhiều triển khai có giới hạn đầu vào 72 **byte**. Không được hiểu 72 byte thành 72 ký tự Unicode, hoặc âm thầm bỏ phần vượt giới hạn. [Nguồn: OWASP Password Storage Cheat Sheet — Input Limits of bcrypt](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#input-limits-of-bcrypt)
+One case requiring attention is bcrypt: many implementations have a 72-**byte** input limit. Never mistake 72 bytes for 72 Unicode characters, or silently discard what exceeds the limit. [Source: OWASP Password Storage Cheat Sheet — Input Limits of bcrypt](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#input-limits-of-bcrypt)
 
-Nếu một hệ thống dùng thư viện có giới hạn byte, nhóm triển khai phải giải quyết tương thích giữa lời hứa của policy và khả năng thực tế của thư viện. Đặt tối đa 64 ký tự Unicode không tự bảo đảm đầu vào vừa 72 byte. Giải pháp chuyển đổi thuật toán hoặc định dạng credential cần được thiết kế và kiểm thử riêng; không sửa bằng cách tự cắt chuỗi hoặc ghép thêm một bước hash tùy ý.
+If a system uses a library with a byte limit, the implementation team must resolve compatibility between the policy's promise and the library's actual capability. Setting a 64-Unicode-character maximum does not automatically guarantee the input fits within 72 bytes. Algorithm migration or credential format solutions must be designed and tested separately; do not fix this by truncating the string or arbitrarily chaining an extra hash step.
 
-## 5. Ví dụ Java: kiểm tra độ dài khi thiết lập mật khẩu
+## 5. Java Example: Checking Length When Setting a Password
 
-Ví dụ sau minh họa chính sách cho **mật khẩu mới**:
+The following example illustrates the policy for a **new password**:
 
-- Tối thiểu 15, tối đa 128 code point sau NFC.
-- Từ chối đầu vào quá lớn trước khi chuẩn hóa.
-- Từ chối chuỗi UTF-16 không hợp lệ trước khi mã hóa.
-- Giữ nguyên chữ hoa, chữ thường, dấu và khoảng trắng ngoài biến đổi NFC đã công bố.
+- Minimum 15, maximum 128 code points after NFC.
+- Reject oversized input before normalization.
+- Reject invalid UTF-16 strings before encoding.
+- Preserve uppercase, lowercase, diacritics, and spaces aside from the declared NFC transformation.
 
 ```java
 import java.text.Normalizer;
@@ -152,7 +152,7 @@ public final class PasswordLengthPolicy {
     private static final int MIN_CODE_POINTS = 15;
     private static final int MAX_CODE_POINTS = 128;
 
-    // Giới hạn tài nguyên của ví dụ, không phải độ dài mật khẩu tối đa.
+    // Example resource limit, not maximum password length.
     private static final int MAX_RAW_UTF16_UNITS = 4096;
 
     private PasswordLengthPolicy() {
@@ -160,10 +160,10 @@ public final class PasswordLengthPolicy {
 
     public static String prepareForEnrollment(String raw) {
         if (raw == null) {
-            throw new IllegalArgumentException("Cần nhập mật khẩu.");
+            throw new IllegalArgumentException("Password is required.");
         }
         if (raw.length() > MAX_RAW_UTF16_UNITS) {
-            throw new IllegalArgumentException("Đầu vào quá lớn.");
+            throw new IllegalArgumentException("Input is too large.");
         }
 
         requireValidUtf16(raw);
@@ -172,7 +172,7 @@ public final class PasswordLengthPolicy {
 
         if (length < MIN_CODE_POINTS || length > MAX_CODE_POINTS) {
             throw new IllegalArgumentException(
-                    "Mật khẩu cần dài từ 15 đến 128 ký tự Unicode sau NFC.");
+                    "Password must be between 15 and 128 Unicode characters after NFC.");
         }
         return normalized;
     }
@@ -183,87 +183,87 @@ public final class PasswordLengthPolicy {
             if (Character.isHighSurrogate(current)) {
                 if (i + 1 >= value.length()
                         || !Character.isLowSurrogate(value.charAt(i + 1))) {
-                    throw new IllegalArgumentException("Unicode không hợp lệ.");
+                    throw new IllegalArgumentException("Invalid Unicode.");
                 }
                 i++;
             } else if (Character.isLowSurrogate(current)) {
-                throw new IllegalArgumentException("Unicode không hợp lệ.");
+                throw new IllegalArgumentException("Invalid Unicode.");
             }
         }
     }
 }
 ```
 
-Giá trị trả về là đầu vào đã chuẩn bị để các bước tiếp theo kiểm tra và hash; không phải dữ liệu được phép lưu dưới dạng plaintext. Hàm cũng chưa thực hiện kiểm tra mật khẩu phổ biến hoặc đã lộ, giới hạn tần suất, MFA hay quản lý phiên.
+The return value is prepared input for subsequent steps to check and hash; it is not data permitted to be stored as plaintext. The function also does not yet perform common/compromised-password screening, rate limiting, MFA, or session management.
 
-Kiểm tra surrogate giúp tránh tình huống bộ mã hóa thay dữ liệu Unicode lỗi bằng ký tự thay thế, làm bí mật thực tế khác với đầu vào ban đầu. Ở biên HTTP/JSON cũng cần xác định cách từ chối dữ liệu mã hóa sai; helper này chỉ xử lý `String` đã được ứng dụng nhận.
+Surrogate checking avoids situations where an encoder replaces malformed Unicode data with replacement characters, making the actual secret differ from the original input. At the HTTP/JSON boundary, how to reject malformed encoding must also be defined; this helper only handles a `String` already received by the application.
 
-Hằng số 4096 giới hạn lượng dữ liệu mà helper tiếp tục xử lý; nó không thay thế giới hạn request ở gateway hoặc server. Ví dụ cũng giả định đường hash tiếp theo có thể xử lý đầy đủ các mật khẩu được chấp nhận.
+The constant 4096 caps the amount of data the helper continues processing; it does not replace request limits at the gateway or server. The example also assumes the subsequent hashing path can fully process all accepted passwords.
 
-### Vì sao không dùng cùng hàm này cho mọi lần đăng nhập?
+### Why Not Use This Same Function for Every Sign-In?
 
-Giả sử một tài khoản cũ được tạo khi policy cho phép 10 ký tự. Sau đó dịch vụ tăng mức tối thiểu lên 15. Nếu endpoint đăng nhập gọi `prepareForEnrollment()`, người dùng có thể bị từ chối trước cả khi hệ thống xác minh bí mật đang có.
+Suppose a legacy account was created when the policy allowed 10 characters. Later the service raised the minimum to 15. If the sign-in endpoint calls `prepareForEnrollment()`, users could be rejected before the system even verifies their existing secret.
 
-Hai mục đích cần được triển khai rõ:
+Two purposes must be implemented explicitly:
 
-| Thao tác | Cách áp dụng độ dài |
+| Operation | How Length Is Applied |
 | --- | --- |
-| Đăng ký, đặt hoặc đổi mật khẩu | Áp dụng policy thiết lập hiện hành trước khi lưu credential mới |
-| Đăng nhập bằng credential đã tồn tại | Xử lý theo quy tắc biểu diễn và thuật toán của credential đó rồi xác minh; không mặc nhiên dùng minimum mới |
-| Nâng policy cho tài khoản cũ | Quy định việc chuyển đổi sau khi xác minh thành công hoặc qua luồng phục hồi được kiểm soát |
+| Registration, password setting, or password change | Apply the current enrollment policy before storing the new credential |
+| Sign-in with an existing credential | Process according to that credential's representation rules and algorithm, then verify; do not blindly apply the new minimum |
+| Raising policy for legacy accounts | Define migration after successful verification or via a controlled recovery flow |
 
-Nếu dữ liệu cũ chưa dùng NFC, không nên chuẩn hóa đầu vào mới rồi so với hash cũ một cách đồng loạt. Có thể cần metadata phiên bản xử lý để biết credential nào được tạo với quy tắc nào. Chỉ đổi quy tắc sau một luồng xác minh/chuyển đổi hợp lệ; không thể tính lại hash mật khẩu mới từ hash cũ khi không có bí mật gốc.
+If legacy data did not use NFC, do not normalize new inputs and compare them against old hashes across the board. Processing-version metadata may be needed to know which credential was created with which rules. Only change rules after a valid verification/migration flow; new password hashes cannot be recomputed from old hashes without the original secret.
 
-## 6. Trải nghiệm người dùng phải hỗ trợ chính sách
+## 6. User Experience Must Support the Policy
 
-Một thông báo có ích là: “Dùng từ 15 đến 128 ký tự. Bạn có thể dùng khoảng trắng và trình quản lý mật khẩu.” Nếu hệ thống đếm theo NFC và code point, bộ đếm giao diện cũng cần phản ánh cùng cách tính.
+A helpful message is: "Use 15 to 128 characters. You may use spaces and a password manager." If the system counts by NFC and code points, the UI counter must reflect the same calculation.
 
-OWASP khuyến nghị hỗ trợ trình quản lý mật khẩu và cho phép dán vào trường mật khẩu. Điều này giúp người dùng sử dụng bí mật do công cụ tạo thay vì phải gõ lại từng ký tự. [Nguồn: OWASP Authentication Cheat Sheet — Password Managers](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#password-managers)
+OWASP recommends supporting password managers and allowing pasting into password fields. This helps users use tool-generated secrets rather than having to retype every character. [Source: OWASP Authentication Cheat Sheet — Password Managers](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#password-managers)
 
-Độ dài là một điều kiện chấp nhận, không phải chứng nhận “an toàn tuyệt đối”. Trên form tạo mật khẩu, có thể phân biệt thông báo “chưa đủ độ dài” với thông báo “mật khẩu này quá phổ biến”. NIST yêu cầu đối chiếu toàn bộ mật khẩu dự kiến với danh sách chặn khi thiết lập hoặc thay đổi mật khẩu. [Nguồn: NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
+Length is an acceptance condition, not a certificate of "absolute security." On a password-creation form, "not long enough" messages can be distinguished from "this password is too common" messages. NIST requires checking the entire proposed password against a blocklist when setting or changing a password. [Source: NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 
-Không ghi nguyên mật khẩu vào log để điều tra lỗi đếm ký tự. Có thể ghi mã lỗi, phiên bản policy và thông tin tổng hợp cần thiết để vận hành. Nếu form báo đủ độ dài nhưng server từ chối, hãy tái hiện bằng dữ liệu giả cùng kiểu Unicode, thay vì yêu cầu người dùng gửi bí mật thật.
+Do not log the full password to investigate character-counting bugs. Error codes, policy versions, and aggregate operational information may be logged. If a form reports sufficient length yet the server rejects it, reproduce with dummy data of the same Unicode pattern rather than asking the user to send their real secret.
 
-## 7. Tình huống áp dụng trong một hệ thống IAM
+## 7. Application Scenario in an IAM System
 
-Một công ty có cổng nhân viên, ứng dụng di động và dịch vụ xác thực tập trung. Cổng web đã bật MFA, nhưng ứng dụng di động cũ vẫn có thể nhận token bằng mật khẩu đơn lẻ.
+A company has an employee portal, a mobile app, and a centralized authentication service. The web portal has MFA enabled, but the legacy mobile app can still obtain tokens using only a password.
 
-Nhóm phát triển định giảm minimum cho toàn bộ tài khoản vì “hệ thống đã có MFA”. Khi đối chiếu các đường cấp phiên, họ phát hiện nhận định đó chưa đúng với ứng dụng cũ. Quyết định về độ dài phải dựa trên cách credential thực sự được sử dụng, không chỉ trạng thái hiển thị trên cổng web.
+The development team considered lowering the minimum for all accounts because "the system already has MFA." When auditing token-issuance paths, they discovered that assumption did not hold for the legacy app. Length decisions must be based on how the credential is actually used, not merely the status displayed on the web portal.
 
-Nhóm chọn mức tối thiểu chung 15 code point cho mật khẩu mới và tối đa 128. Khi kiểm tra tương thích, họ phát hiện backend cũ giới hạn 72 byte ở bước hash. Như vậy, trước khi công bố policy mới, họ phải giải quyết đường hash và kế hoạch chuyển credential. Giao diện chấp nhận 128 ký tự không đủ để kết luận backend hỗ trợ policy.
+The team chose a uniform minimum of 15 code points for new passwords and a maximum of 128. During compatibility testing, they found the legacy backend had a 72-byte limit at the hashing step. Thus, before publishing the new policy, they had to resolve the hashing path and credential migration plan. A UI accepting 128 characters is not sufficient to conclude the backend supports the policy.
 
-Đối với đăng nhập SSO qua một nhà cung cấp danh tính (IdP), mật khẩu do IdP quản lý không được gửi về ứng dụng sử dụng SSO để kiểm tra độ dài lại. Ứng dụng cần xác định nơi sở hữu chính sách credential. Nếu vẫn giữ tài khoản local để dự phòng, đường đăng nhập local là một phạm vi cần quản lý riêng.
+For SSO sign-in through an identity provider (IdP), passwords managed by the IdP are not sent back to the SSO-consuming application to re-check length. The application must identify who owns the credential policy. If local fallback accounts remain, the local sign-in path is a separate scope to manage.
 
-Tình huống này liên kết ba vấn đề của IAM: nơi quản lý danh tính, các cách xác thực có thể cấp phiên, và khả năng thực thi chính sách của từng thành phần.
+This scenario connects three IAM concerns: where identities are managed, which authentication paths can issue sessions, and each component's ability to enforce policy.
 
-## 8. Các ca kiểm tra có ý nghĩa
+## 8. Meaningful Test Cases
 
-Bảng dưới là tập dữ liệu minh họa để kiểm tra thiết kế ở mục 5. “Qua kiểm tra độ dài” không có nghĩa là được phép dùng làm mật khẩu thật; các bước kiểm tra khác vẫn có thể từ chối.
+The table below is an illustrative dataset to test the design in section 5. "Passes length check" does not mean it is permitted as a real password; other checks may still reject it.
 
-| Đầu vào hoặc tình huống | Kết quả mong đợi | Lỗi có thể phát hiện |
+| Input or Scenario | Expected Result | Bug That Can Be Caught |
 | --- | --- | --- |
-| `"a".repeat(14)` | Từ chối vì quá ngắn | Sai biên tối thiểu |
-| `"a".repeat(15)` | Qua riêng kiểm tra độ dài | Nhầm tối thiểu 15 thành lớn hơn 15 |
-| `"a".repeat(128)` | Qua riêng kiểm tra độ dài | Sai biên tối đa |
-| `"a".repeat(129)` | Từ chối, không cắt còn 128 | Cắt ngầm dữ liệu |
-| `"😀".repeat(8)` | Từ chối: 8 code point dù có 16 code unit | Dùng `String.length()` cho policy |
-| `"e\u0301".repeat(15)` | NFC thành 15 code point `é`; qua riêng kiểm tra độ dài | Đếm khác thời điểm chuẩn hóa |
-| Có khoảng trắng đầu hoặc cuối | Xử lý theo policy đã công bố, không tự `trim()` | Biến đổi bí mật ngoài dự kiến |
-| Hai đầu vào chỉ khác phần đuôi | Chỉ đúng bí mật đã đặt mới xác minh thành công | Giới hạn ngầm ở client, API hoặc thư viện hash |
-| Surrogate đứng một mình, như `"\uD800"` | Từ chối Unicode không hợp lệ | Mã hóa thay thế làm đổi đầu vào |
-| Mật khẩu đúng của tài khoản cũ ngắn hơn minimum mới | Xử lý theo kế hoạch chuyển đổi, không chặn bởi hàm enrollment | Áp policy mới sai giai đoạn |
+| `"a".repeat(14)` | Rejected as too short | Wrong minimum boundary |
+| `"a".repeat(15)` | Passes length check alone | Confusing minimum 15 with greater than 15 |
+| `"a".repeat(128)` | Passes length check alone | Wrong maximum boundary |
+| `"a".repeat(129)` | Rejected, not truncated to 128 | Silent data truncation |
+| `"😀".repeat(8)` | Rejected: 8 code points despite 16 code units | Using `String.length()` for policy |
+| `"e\u0301".repeat(15)` | NFC becomes 15 `é` code points; passes length check alone | Counting at a different time than normalization |
+| Leading or trailing spaces | Handled per published policy, not auto-trimmed | Unexpected secret modification |
+| Two inputs differing only at the tail | Only the exact set secret verifies successfully | Silent limit in client, API, or hash library |
+| Unpaired surrogate, e.g. `"\uD800"` | Rejected as invalid Unicode | Replacement encoding altering input |
+| Valid legacy account password shorter than new minimum | Handled per migration plan, not blocked by enrollment function | Applying new policy at the wrong stage |
 
-Một kiểm tra tích hợp quan trọng là đặt mật khẩu có phần đuôi riêng biệt, sau đó thử đăng nhập bằng chuỗi giống tiền tố nhưng khác phần đuôi. Phép thử này cần đi qua đúng đường hash và xác minh thật của ứng dụng. Chỉ kiểm tra form hoặc hàm đếm ký tự sẽ không phát hiện được việc thư viện bỏ phần cuối.
+An important integration test is setting a password with a distinct tail, then attempting to sign in with a string sharing the same prefix but a different tail. This test must run through the application's actual hashing and verification path. Testing only the form or the character-counting function will not catch a library dropping the trailing portion.
 
-## 9. Những điểm cần ghi nhớ
+## 9. Key Takeaways
 
-Độ dài có tác dụng khi phần tăng thêm tạo ra tính khó đoán và được hệ thống xác minh đầy đủ. Chính sách phải có cùng ý nghĩa ở giao diện, API, xử lý Unicode và bước hash.
+Length is effective when the added portion creates unpredictability and is verified in full by the system. Policy must have the same meaning across the UI, API, Unicode processing, and hashing step.
 
-Khi triển khai trong IAM, cần biết credential thuộc về hệ thống nào, những đường nào có thể cấp phiên và cách chuyển đổi tài khoản cũ. Việc nâng minimum là thay đổi vòng đời credential, không chỉ là sửa một con số trong biểu mẫu.
+When deploying in IAM, one must know which system owns the credential, which paths can issue sessions, and how legacy accounts migrate. Raising the minimum is a credential lifecycle change, not just editing a number in a form.
 
-## Tài liệu tham khảo
+## References
 
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management, mục Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management, section Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 - [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)
 - [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 - [Java SE 21 — String](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html)

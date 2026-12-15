@@ -1,183 +1,183 @@
-# Migrate từ VPN truyền thống sang ZTNA
+# Migrating from Traditional VPN to ZTNA
 
-**Chuyển đổi từ VPN truyền thống sang Zero Trust Network Access (ZTNA)** là quá trình thay đổi cách cấp quyền truy cập từ xa: thay vì mặc định đưa thiết bị vào một vùng mạng qua đường hầm rồi dựa nhiều vào địa chỉ IP, route và firewall, tổ chức hướng tới **cấp quyền theo danh tính, ngữ cảnh và từng ứng dụng/tài nguyên được phê duyệt**. Mục tiêu không chỉ là thay một phần mềm VPN bằng một phần mềm ZTNA; phải thiết kế lại **điểm thực thi chính sách, danh mục ứng dụng, tài khoản, trạng thái thiết bị, giám sát và khả năng thu hồi truy cập**.
+**Migrating from a traditional VPN to Zero Trust Network Access (ZTNA)** is the process of transforming how remote access is granted: instead of placing a device onto a network segment by default through a tunnel and relying heavily on IP addresses, routes, and firewalls, an organization moves toward **granting access based on identity, context, and each approved application or resource**. The goal is not merely to swap VPN software for ZTNA software; you must redesign **policy enforcement points, the application catalog, accounts, device posture, monitoring, and access revocation**.
 
-Ví dụ một nhà thầu chỉ cần truy cập cổng quản trị đơn hàng. Với VPN kiểu truy cập mạng, thiết bị có thể nhận route đến cả subnet chứa cổng quản trị, database và các máy khác, dù firewall vẫn có thể giới hạn thêm. Với ZTNA được thiết kế đúng, chính sách có thể chỉ cho **nhà thầu đã xác thực mạnh, dùng thiết bị đáp ứng yêu cầu, truy cập ứng dụng quản trị đã chỉ định** trong khoảng thời gian được phê duyệt. Những cổng khác không tự trở nên có thể truy cập chỉ vì người này đã đăng nhập.
+For example, consider a contractor who only needs access to an order management portal. With a network-access VPN, the device might receive a route to the entire subnet containing the management portal, database, and other machines, even though firewalls may further restrict traffic. With a properly designed ZTNA deployment, policy can allow only an **authenticated contractor with strong authentication, using a compliant device, to access the designated management application** within an approved time window. Other ports do not automatically become reachable just because the user has signed in.
 
-Tuy nhiên **ZTNA không phải giải pháp thần kỳ**. Một phiên đã được cấp quyền vẫn có thể bị lạm dụng; ứng dụng cũ dùng UDP broadcast, SMB đa cổng, Kerberos hay IP hardcode có thể không phù hợp với một connector ZTNA chỉ proxy HTTP/TCP. Truy cập từ máy chủ đến máy chủ, quản trị hạ tầng, ứng cứu khi IdP gặp sự cố và yêu cầu hoạt động ngoại tuyến có thể cần mô hình riêng hoặc duy trì VPN/IPsec trong giai đoạn dài.
+However, **ZTNA is not a silver bullet**. An already authorized session can still be abused; legacy applications using UDP broadcast, multi-port SMB, Kerberos, or hardcoded IPs may not work with a ZTNA connector that only proxies HTTP/TCP. Server-to-server access, infrastructure administration, recovery during an IdP outage, and offline requirements may need a separate model or require keeping VPN/IPsec over an extended period.
 
-Trong chương **Zero Trust Network Access** của module **SECURITY_NETWORK_SECURITY**, bài học này liên kết với phân đoạn mạng, VPN, firewall, TLS/PKI, DNS, IAM, bảo vệ cloud/Kubernetes và IDS/IPS. Nội dung tập trung vào **kiến trúc, lộ trình migration, phương pháp kiểm chứng và giảm rủi ro**, không giới thiệu một sản phẩm làm đáp án cho mọi hệ thống.
+In the **Zero Trust Network Access** chapter of the **SECURITY_NETWORK_SECURITY** module, this lesson connects to network segmentation, VPNs, firewalls, TLS/PKI, DNS, IAM, cloud/Kubernetes protection, and IDS/IPS. The content focuses on **architecture, migration roadmap, verification methodology, and risk reduction**, rather than recommending a single product as the answer for every environment.
 
-> **Nguyên tắc cốt lõi:** **Được kết nối không đồng nghĩa được phép truy cập tất cả.** Quyền phải được quyết định theo **chủ thể – thiết bị – ứng dụng – hành động – ngữ cảnh – thời điểm**, được thực thi ở điểm có thể kiểm soát và được kiểm tra lại trong suốt vòng đời truy cập theo năng lực hệ thống.
+> **Core principle:** **Being connected does not mean being permitted to access everything.** Access must be decided by **subject – device – application – action – context – time**, enforced at controllable checkpoints, and re-evaluated throughout the access lifecycle according to system capabilities.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **VPN kết nối mạng**, VPN có phân đoạn chặt và **ZTNA theo ứng dụng**, không coi mọi VPN đều tự động là flat network.
-2. Giải thích mô hình **Policy Engine (PE), Policy Administrator (PA), Policy Enforcement Point (PEP)** trong kiến trúc Zero Trust và cách các vai trò này được hiện thực bằng broker, gateway, agent hoặc connector.
-3. Kiểm kê **user groups, thiết bị, VPN routes, DNS, ứng dụng, protocol, dependencies** và các đường truy cập đặc quyền trước khi migration.
-4. Thiết kế policy theo **least privilege**, định danh nguồn, trạng thái thiết bị, MFA, rủi ro, ứng dụng, port và thời hạn.
-5. Phân biệt **access broker, endpoint agent, clientless browser access, private application connector**, direct path và relay/proxy path.
-6. Đánh giá các hạn chế với **SSH/RDP, database, SMB, VoIP/UDP, Kerberos, LDAP, ứng dụng có IP hardcode** và ứng dụng nhiều cổng động.
-7. Giải quyết **DNS split-horizon, private zones, certificate hostname, TLS validation, proxy và route bypass** trong giai đoạn VPN và ZTNA cùng tồn tại.
-8. Thiết kế **identity lifecycle, workload/service identities, posture signals, session revocation, break-glass access** và quy trình ứng cứu.
-9. Triển khai **pilot, canary, wave migration, rollback** có tiêu chí rõ ràng, không cắt VPN trước khi đo được luồng nghiệp vụ quan trọng.
-10. Xây dựng **log correlation, kiểm thử positive/negative, chỉ số hiệu quả và runbook** khi chuyển đổi gây outage hoặc lộ truy cập.
+1. Distinguish between a **network-access VPN**, a tightly segmented VPN, and **application-centric ZTNA**, without assuming every VPN is automatically a flat network.
+2. Explain the roles of **Policy Engine (PE), Policy Administrator (PA), and Policy Enforcement Point (PEP)** in a Zero Trust architecture and how they are implemented via brokers, gateways, agents, or connectors.
+3. Inventory **user groups, devices, VPN routes, DNS, applications, protocols, dependencies**, and privileged access paths before migration.
+4. Design policies based on **least privilege**, source identity, device posture, MFA, risk, application, port, and expiration.
+5. Distinguish between an **access broker, endpoint agent, clientless browser access, private application connector**, direct paths, and relay/proxy paths.
+6. Evaluate constraints with **SSH/RDP, databases, SMB, VoIP/UDP, Kerberos, LDAP, applications with hardcoded IPs**, and applications using dynamic multi-port flows.
+7. Resolve **split-horizon DNS, private zones, certificate hostnames, TLS validation, proxies, and route bypass** while VPN and ZTNA coexist.
+8. Design **identity lifecycle, workload/service identities, posture signals, session revocation, break-glass access**, and incident response procedures.
+9. Execute **pilot, canary, wave migration, and rollback** with clear criteria, without cutting off the VPN before critical business flows are measured.
+10. Build **log correlation, positive/negative tests, effectiveness metrics, and runbooks** for when a cutover causes an outage or access exposure.
 
-## 2. VPN và ZTNA giải quyết bài toán khác nhau ở đâu?
+## 2. Where Do VPN and ZTNA Solve Different Problems?
 
-### 2.1. VPN truyền thống
+### 2.1. Traditional VPN
 
-**Virtual Private Network (VPN)** tạo kết nối bảo vệ lưu lượng giữa các điểm, ví dụ thiết bị nhân viên và VPN gateway, bằng các giao thức/cơ chế như IPsec hoặc TLS-based VPN tùy sản phẩm. Sau khi kết nối, client thường được cấp **địa chỉ ảo, route và DNS settings** hoặc khả năng gửi traffic qua gateway. Khả năng truy cập đến từng hệ thống tiếp tục do **firewall, ACL, chính sách VPN, xác thực hệ thống đích và ứng dụng** quyết định.
+A **Virtual Private Network (VPN)** establishes a connection that protects traffic between endpoints—for example, an employee device and a VPN gateway—using protocols or mechanisms such as IPsec or TLS-based VPN depending on the product. Once connected, the client typically receives a **virtual address, routes, and DNS settings** or the ability to send traffic through the gateway. Reachability to each system continues to be determined by **firewalls, ACLs, VPN policies, target system authentication, and the application**.
 
-Không nên phát biểu **“VPN luôn cấp toàn bộ mạng”**. Nhiều VPN có thể dùng **per-user ACL, segmented pools, MFA, posture checks, microsegmentation và application-specific portal**. Điều cần đánh giá là **effective reachability**, không phải nhãn sản phẩm.
+You should not state that **“a VPN always grants the entire network”**. Many VPNs support **per-user ACLs, segmented pools, MFA, posture checks, microsegmentation, and application-specific portals**. What must be evaluated is **effective reachability**, not the product label.
 
 ### 2.2. ZTNA
 
-**ZTNA** là cách tổ chức quyền truy cập tới **ứng dụng hoặc dịch vụ được xác định**, dựa trên chính sách Zero Trust. Người dùng không nhất thiết được đưa vào cùng subnet với ứng dụng; một điểm thực thi có thể chỉ chuyển tiếp kết nối tới **đúng FQDN, service/port hoặc ứng dụng** được phép.
+**ZTNA** is a way of organizing access to **a defined application or service** based on Zero Trust policy. The user is not necessarily placed on the same subnet as the application; an enforcement point can forward connections only to the **exact authorized FQDN, service/port, or application**.
 
-ZTNA thường có:
+ZTNA typically includes:
 
-- **Identity provider (IdP)** và xác thực mạnh.
-- **Policy decision** dựa trên user, group, thiết bị, ứng dụng và bối cảnh.
-- **Policy enforcement** tại endpoint, broker, gateway hoặc connector theo triển khai.
-- **Private application connectors** mở đường đến backend theo phạm vi hẹp, có thể thiết lập kết nối outbound tới broker.
-- **Observability và access review** để đánh giá ai truy cập tài nguyên nào.
+- An **Identity Provider (IdP)** and strong authentication.
+- **Policy decisions** based on user, group, device, application, and context.
+- **Policy enforcement** at the endpoint, broker, gateway, or connector depending on the deployment.
+- **Private application connectors** that open narrowly scoped paths to backends, potentially establishing outbound connections to a broker.
+- **Observability and access reviews** to evaluate who accesses which resources.
 
-**Không có cam kết chung rằng mọi sản phẩm ZTNA đều hỗ trợ mọi protocol, kiểm tra quyền theo object, thu hồi session tức thời hoặc ngăn mọi traffic direct IP.** Những thuộc tính đó phải được kiểm chứng.
+**There is no universal guarantee that every ZTNA product supports all protocols, enforces object-level authorization, revokes sessions instantaneously, or blocks all direct-IP traffic.** Those properties must be verified.
 
-### 2.3. So sánh theo thuộc tính
+### 2.3. Attribute Comparison
 
-| Thuộc tính | VPN truy cập mạng thường gặp | ZTNA theo ứng dụng thường gặp |
+| Attribute | Typical Network-Access VPN | Typical Application-Centric ZTNA |
 | --- | --- | --- |
-| Đơn vị truy cập | Mạng, subnet, route, gateway ACL | App/resource/service/port và policy |
-| Thiết lập phiên | Thiết lập tunnel trước rồi đi tới đích theo route | Truy cập tới ứng dụng được broker/PEP cho phép |
-| Danh tính | VPN credentials/cert/MFA, cộng với kiểm soát đích | IdP, context, device posture, app policy |
-| Vị trí kiểm tra | VPN gateway và các firewall/ứng dụng sau gateway | PEP ở đường ứng dụng, endpoint và/hoặc connector |
-| Phơi bày địa chỉ | Client có thể có route tới nhiều IP | Có thể che IP/backend, nhưng tùy proxy và client |
-| Legacy protocols | Thường hỗ trợ IP protocol linh hoạt hơn | Phụ thuộc ZTNA sản phẩm, agent và protocol support |
-| Truy cập từ thiết bị không quản lý | Khó hoặc kiểm soát bằng VPN portal | Một số sản phẩm có browser-only access giới hạn |
-| Chính sách liên tục | Tùy VPN/NAC/IdP integration | Thường hướng tới re-evaluate; thực tế tùy sản phẩm |
-| Rủi ro cấu hình | Route/ACL rộng, split tunnel, credential leak | Broker/connector bypass, policy quá rộng, posture giả/thiếu |
-| Khả năng thay thế lẫn nhau | Hợp cho network-level access, site-to-site, một số legacy use cases | Hợp cho private app access đã kiểm kê và policy hóa |
+| Unit of access | Network, subnet, route, gateway ACL | App/resource/service/port and policy |
+| Session establishment | Establishes tunnel first, then routes toward destinations | Access to an application permitted by the broker/PEP |
+| Identity | VPN credentials/cert/MFA, plus target-side controls | IdP, context, device posture, app policy |
+| Enforcement location | VPN gateway and firewalls/apps behind the gateway | PEP in the application path, endpoint, and/or connector |
+| Address exposure | Client may have routes to many IPs | Can hide backend IPs, depending on proxy and client |
+| Legacy protocols | Often supports IP protocols more flexibly | Depends on the ZTNA product, agent, and protocol support |
+| Unmanaged device access | Difficult or controlled via a VPN portal | Some products offer restricted browser-only access |
+| Continuous policy | Depends on VPN/NAC/IdP integration | Aims toward re-evaluation; reality depends on product |
+| Configuration risks | Broad routes/ACLs, split tunnel, credential leaks | Broker/connector bypass, overly broad policy, stale/missing posture |
+| Interchangeability | Suited for network-level access, site-to-site, some legacy use cases | Suited for inventoried, policy-governed private app access |
 
-### 2.4. Ba mục tiêu migration
+### 2.4. Three Migration Goals
 
-1. **Giảm lateral movement:** người dùng chỉ có đường tới ứng dụng cần thiết, không tự scan hoặc gọi các hosts khác cùng subnet.
-2. **Nâng chất lượng quyết định truy cập:** identity/MFA, trạng thái thiết bị, thời điểm, role, risk và resource ownership được kiểm tra đồng nhất.
-3. **Tăng khả năng kiểm toán và thu hồi:** biết ai có quyền vào ứng dụng nào, bằng thiết bị nào, phiên nào và thu hồi trong SLA đã định.
+1. **Reduce lateral movement:** users only have a path to the applications they need, rather than being able to scan or call other hosts on the same subnet.
+2. **Improve access decision quality:** identity/MFA, device posture, time, role, risk, and resource ownership are evaluated consistently.
+3. **Increase auditability and revocation capability:** know who has access to which application, from which device and session, and revoke within a defined SLA.
 
-Không dùng mục tiêu **“bỏ VPN càng nhanh càng tốt”** nếu điều này tạo ngoại lệ lớn, tắt MFA hoặc mở cổng quản trị công khai.
+Do not adopt the goal **“remove the VPN as fast as possible”** if doing so creates massive exceptions, disables MFA, or exposes management ports publicly.
 
-## 3. Kiến trúc Zero Trust và các điểm quyết định
+## 3. Zero Trust Architecture and Decision Points
 
-Trong cách mô tả Zero Trust của NIST SP 800-207, có thể phân biệt các vai trò logic:
+In the NIST SP 800-207 description of Zero Trust, three logical roles can be distinguished:
 
-| Vai trò | Ý nghĩa | Biểu hiện thực tế có thể có |
+| Role | Meaning | Possible Practical Realizations |
 | --- | --- | --- |
-| **Policy Engine (PE)** | Đưa ra quyết định cho phép/từ chối theo chính sách và tín hiệu tin cậy | Access decision service, authorization engine |
-| **Policy Administrator (PA)** | Thiết lập/điều phối việc cho phép hay ngắt kết nối theo quyết định | Control plane broker, session orchestrator |
-| **Policy Enforcement Point (PEP)** | Thực thi quyết định ở đường kết nối | Endpoint agent, proxy, app gateway, private connector |
-| **Identity source** | Cung cấp user/workload identity và thuộc tính | IdP, directory, workload PKI |
-| **Device posture source** | Cung cấp tín hiệu tình trạng thiết bị | MDM, EDR, certificate inventory |
-| **Resource/application** | Dịch vụ đích được bảo vệ | Web app, SSH/RDP host, database, internal API |
-| **Telemetry/threat signals** | Ngữ cảnh để đưa ra và xem lại quyết định | SIEM, EDR alerts, network events, risk engine |
+| **Policy Engine (PE)** | Makes allow/deny decisions based on policy and trust signals | Access decision service, authorization engine |
+| **Policy Administrator (PA)** | Establishes or terminates permission/connections based on decisions | Control plane broker, session orchestrator |
+| **Policy Enforcement Point (PEP)** | Enforces decisions along the connection path | Endpoint agent, proxy, app gateway, private connector |
+| **Identity source** | Supplies user/workload identity and attributes | IdP, directory, workload PKI |
+| **Device posture source** | Supplies device health/compliance signals | MDM, EDR, certificate inventory |
+| **Resource/application** | Protected target service | Web app, SSH/RDP host, database, internal API |
+| **Telemetry/threat signals** | Context used to make and review decisions | SIEM, EDR alerts, network events, risk engine |
 
-**PE, PA và PEP là vai trò kiến trúc, không bắt buộc ba máy chủ hay ba sản phẩm độc lập.** Nhiều nền tảng kết hợp chúng trong một dịch vụ SaaS hoặc proxy cluster.
+**PE, PA, and PEP are architectural roles, not necessarily three separate servers or three standalone products.** Many platforms combine them inside a single SaaS service or proxy cluster.
 
-### 3.1. Control plane và data plane
+### 3.1. Control Plane and Data Plane
 
-- **Control plane**: đăng ký thiết bị/ứng dụng, IdP integration, policy distribution, session authorization, certificate/key lifecycle.
-- **Data plane**: thực sự chuyển traffic giữa client và ứng dụng sau quyết định.
+- **Control plane**: device/application registration, IdP integration, policy distribution, session authorization, certificate/key lifecycle.
+- **Data plane**: actually carries traffic between the client and the application after authorization.
 
-**Không suy nếu control plane của nhà cung cấp ở nước ngoài thì mọi byte dữ liệu ứng dụng phải qua cùng vị trí**, hoặc ngược lại. Data path có thể relay qua PoP, đi trực tiếp theo cơ chế broker, hoặc nằm trong VPC riêng tùy giải pháp. Cần xác minh topology, data residency và log handling.
+**Do not assume that if a vendor’s control plane is located abroad, every byte of application data must traverse the same location**, or vice versa. The data path may relay through a PoP, take a broker-authorized direct path, or remain inside a dedicated VPC depending on the solution. Verify topology, data residency, and log handling.
 
-### 3.2. Luồng điển hình
+### 3.2. Typical Flow
 
 ~~~mermaid
 flowchart LR
-    U["Nhân viên / thiết bị"] -->|"Đăng nhập + MFA"| IDP["IdP"]
-    U -->|"Yêu cầu ứng dụng"| PEP["ZTNA PEP / broker hoặc endpoint agent"]
+    U["Employee / device"] -->|"Login + MFA"| IDP["IdP"]
+    U -->|"Application request"| PEP["ZTNA PEP / broker or endpoint agent"]
     IDP -. "Identity assertions" .-> PE["Policy Engine"]
     POST["MDM / EDR posture"] -. "Device signals" .-> PE
     RISK["Risk, time, group, app catalog"] -. "Policy context" .-> PE
     PE -->|"Allow/Deny + conditions"| PA["Policy Administrator"]
     PA -->|"Session authorization"| PEP
-    PEP -->|"Chỉ ứng dụng được phép"| CONN["Private application connector"]
+    PEP -->|"Authorized app only"| CONN["Private application connector"]
     CONN --> APP["Private application"]
     APP --> AUTH["App/DB authorization"]
     PEP -. "Access telemetry" .-> SOC["SOC / SIEM"]
     APP -. "Business audit" .-> SOC
 ~~~
 
-**Sơ đồ logic không mặc nhiên đòi data traffic chảy qua PE hoặc PA.** Một số kết nối có thể được cho phép trước rồi duy trì tại data plane; phải đo **thời gian áp chính sách mới và thu hồi phiên**.
+**The logical diagram does not inherently require data traffic to flow through the PE or PA.** Some connections may be authorized upfront and maintained on the data plane; you must measure **the time to enforce new policies and revoke active sessions**.
 
-### 3.3. “Không tin mạng nội bộ” không có nghĩa bỏ firewall
+### 3.3. “Do Not Trust the Internal Network” Does Not Mean Removing Firewalls
 
-Zero Trust từ chối việc **vị trí mạng** tự là bằng chứng đủ để cấp quyền. Nó vẫn cần:
+Zero Trust rejects **network location** by itself as sufficient evidence to grant access. It still requires:
 
-- Segment và cloud/network firewalls để giảm blast radius.
-- TLS/mTLS để bảo vệ và xác thực endpoints.
-- DNS để tìm đúng dịch vụ.
-- IAM và resource authorization ở ứng dụng.
-- Monitoring/IDS/IPS để phát hiện traffic bất thường.
+- Segmentation and cloud/network firewalls to reduce blast radius.
+- TLS/mTLS to protect and authenticate endpoints.
+- DNS to locate the right services.
+- IAM and resource authorization inside the application.
+- Monitoring/IDS/IPS to detect anomalous traffic.
 
-ZTNA có thể là lớp kiểm soát truy cập từ xa, **không thay toàn bộ chính sách mạng và bảo mật dữ liệu**.
+ZTNA can serve as the remote access control layer, **not a replacement for all network and data security policies**.
 
-## 4. Threat model trước khi chuyển đổi
+## 4. Threat Model Before Migration
 
-### 4.1. Các mối đe dọa của VPN và remote access
+### 4.1. VPN and Remote Access Threats
 
-- **Credential phishing/session theft**: tài khoản VPN hoặc IdP bị lộ.
-- **Thiết bị bị nhiễm mã độc**: sau khi được kết nối, malware thử di chuyển ngang.
-- **Route/ACL quá rộng**: user có thể truy cập nhiều hosts ngoài nhu cầu công việc.
-- **Split tunnel không kiểm soát**: đường Internet và mạng riêng đồng thời tạo bề mặt thoát dữ liệu.
-- **DNS resolver thay đổi**: client phân giải sai private hosts hoặc tiết lộ tên nội bộ.
-- **Lateral movement qua RDP/SMB/SSH**: đặc biệt trong các subnet quản trị.
-- **Vendor accounts tồn tại quá hạn**: người ngoài đã kết thúc hợp đồng vẫn có quyền.
-- **VPN gateway appliance compromise**: gateway/remote access service là tài sản có quyền lớn.
+- **Credential phishing/session theft**: VPN or IdP accounts are compromised.
+- **Malware-infected device**: once connected, malware attempts lateral movement.
+- **Overly broad routes/ACLs**: users can reach many hosts beyond their job requirements.
+- **Uncontrolled split tunneling**: simultaneous Internet and private network paths create a data exfiltration surface.
+- **Altered DNS resolvers**: clients misresolve private hosts or leak internal names.
+- **Lateral movement over RDP/SMB/SSH**: especially inside administrative subnets.
+- **Expired vendor accounts lingering**: external personnel retain access after contract end.
+- **VPN gateway appliance compromise**: gateways and remote access services are high-privilege assets.
 
-### 4.2. Rủi ro mới hoặc còn tồn tại với ZTNA
+### 4.2. New or Remaining Risks with ZTNA
 
-- **IdP hoặc access broker bị cấu hình sai** làm cấp quyền rộng hơn dự kiến.
-- **MFA fatigue/session hijack** dù mật khẩu không bị lộ.
-- **Posture signals stale** hoặc bị giảm tin cậy khi thiết bị không quản lý.
-- **Connector đặt trong mạng quá rộng**, tự có route/privilege tới nhiều backend.
-- **Ứng dụng vẫn public qua route cũ**, bypass ZTNA.
-- **Nhầm FQDN, port hoặc DNS policy**, dẫn request tới endpoint ngoài ý định.
-- **Policy thiếu tenant/object authorization** ở backend.
-- **Thiếu session revocation và break-glass runbook** khi broker/IdP outage.
-- **SaaS/data-path visibility và quyền riêng tư** khi proxy/inspection bởi bên thứ ba.
+- **Misconfigured IdP or access broker** granting broader permissions than intended.
+- **MFA fatigue/session hijacking** even without password compromise.
+- **Stale posture signals** or degraded trust when unmanaged devices are allowed.
+- **Connectors placed in overly broad networks**, themselves having routes/privileges to many backends.
+- **Applications remaining public via legacy routes**, bypassing ZTNA.
+- **Misconfigured FQDNs, ports, or DNS policies**, routing requests to unintended endpoints.
+- **Policies lacking tenant/object authorization** on the backend.
+- **Missing session revocation and break-glass runbooks** during broker/IdP outages.
+- **SaaS/data-path visibility and privacy concerns** when third-party proxies perform inspection.
 
-### 4.3. Mối đe dọa → lớp bảo vệ
+### 4.3. Threats → Protective Layers
 
-| Mối đe dọa | Lớp giảm thiểu chính |
+| Threat | Primary Mitigation Layer |
 | --- | --- |
-| Phishing đăng nhập | Phishing-resistant MFA như FIDO2/WebAuthn khi khả thi; IdP hardening |
-| Mã độc trên thiết bị hợp lệ | MDM/EDR posture, least privilege, continuous monitoring, app isolation |
-| Scan/lateral movement | App-scoped PEP, firewall/microsegmentation, connector egress restrictions |
-| Token/session bị lộ | TLS, session binding khi hỗ trợ, TTL, risk-driven revocation |
-| Truy cập vendor quá hạn | Time-bound identity and policy, owner approval, deprovisioning |
-| Backend bypass broker | Private exposure, network ACL, application auth, direct-path negative tests |
-| Sử dụng sai dữ liệu | Object/tenant authorization và data auditing |
-| DNS/proxy bypass | Managed resolver policy, route governance, IPv4/IPv6 egress controls |
-| IdP/broker outage | HA, documented fail mode, limited break-glass, tested rollback |
+| Login phishing | Phishing-resistant MFA such as FIDO2/WebAuthn where feasible; IdP hardening |
+| Malware on a valid device | MDM/EDR posture, least privilege, continuous monitoring, app isolation |
+| Scanning/lateral movement | App-scoped PEP, firewall/microsegmentation, connector egress restrictions |
+| Stolen token/session | TLS, session binding where supported, TTLs, risk-driven revocation |
+| Overdue vendor access | Time-bound identity and policy, owner approval, deprovisioning |
+| Backend bypassing the broker | Private exposure, network ACLs, application auth, direct-path negative tests |
+| Data misuse | Object/tenant authorization and data auditing |
+| DNS/proxy bypass | Managed resolver policies, route governance, IPv4/IPv6 egress controls |
+| IdP/broker outage | HA, documented fail mode, scoped break-glass, tested rollback |
 
-### 4.4. Xác định mục tiêu an toàn đo được
+### 4.4. Defining Measurable Security Goals
 
-Không dùng tiêu chí đơn giản **“nhân viên đăng nhập ZTNA được”**. Một bộ mục tiêu mạnh hơn:
+Do not use a simplistic criterion like **“employees can log into ZTNA”**. A stronger set of goals includes:
 
-1. User A chỉ truy cập được app X, không có route tới app Y.
-2. User bị gỡ khỏi group hoặc tài khoản bị khóa sẽ mất quyền theo **SLA đã công bố**.
-3. Thiết bị không đáp ứng posture không được gọi ứng dụng nhạy cảm, dù IdP login thành công.
-4. Backend không truy cập được bằng direct IP/port từ nguồn ngoài luồng được phê duyệt.
-5. Mọi yêu cầu quyền cao có **owner, expiration, MFA và audit**.
-6. Ứng dụng hợp lệ vẫn hoạt động trong rollout và có fallback được kiểm soát.
+1. User A can access only App X and has no route to App Y.
+2. A user removed from a group or disabled loses access within the **published SLA**.
+3. A device failing posture checks cannot call sensitive applications, even if IdP login succeeds.
+4. Backends are unreachable via direct IP/port from sources outside approved paths.
+5. Every privileged access grant has an **owner, expiration, MFA, and audit trail**.
+6. Legitimate applications remain operational during rollout with controlled fallback.
 
-## 5. Từ network-centric đến application-centric
+## 5. From Network-Centric to Application-Centric
 
-Một VPN client có thể nhận route:
+A VPN client might receive routes like:
 
 ~~~text
 VPN assigned address: 10.77.0.42
@@ -187,61 +187,61 @@ Pushed routes:
 Resolver: corporate DNS
 ~~~
 
-Đây là **cấu hình giả lập**, chưa đủ để kết luận client có thể truy cập mọi host vì còn firewall/ACL. Khi chuyển sang ZTNA, nên thiết kế **catalog ứng dụng và dependency**:
+This is a **simulated configuration**; it is not enough on its own to conclude the client can reach every host because firewalls and ACLs still apply. When moving to ZTNA, design an **application and dependency catalog**:
 
-| App | Người dùng hợp lệ | Resource được cấp | Cần kiểm tra thêm |
+| App | Authorized Users | Granted Resource | Additional Checks Needed |
 | --- | --- | --- | --- |
 | Orders portal | Sales employees | orders.internal.example.test:443 | JWT, role/order ownership |
 | HR portal | HR staff | hr.internal.example.test:443 | Device compliant, step-up MFA |
 | Bastion SSH | Operations on-call | bastion.internal.example.test:22 | PAM/JIT, command/session audit |
 | Reporting database | BI workload/team | reporting-db.internal.example.test:5432 | DB auth, approved client device |
-| Vendor support portal | Vendor group trong thời hạn | support.internal.example.test:443 | Sponsor approval, expiry |
-| Domain controller services | IT admin/legacy clients | Nhiều service/port theo inventory | Không mặc nhiên phù hợp web-only ZTNA |
+| Vendor support portal | Active vendor group | support.internal.example.test:443 | Sponsor approval, expiry |
+| Domain controller services | IT admins/legacy clients | Multiple services/ports per inventory | Not automatically suited to web-only ZTNA |
 
-### 5.1. Đơn vị cấp quyền phải rõ
+### 5.1. Units of Authorization Must Be Explicit
 
-“Cho truy cập subnet 10.20.0.0/16” có thể cần thay bằng **app name + FQDN/service ID + port + user/group + device condition + expiry**. Tuy vậy, **FQDN không phải danh tính mật mã**; phải xác minh DNS và TLS/certificate ở mỗi kết nối phù hợp.
+“Allow access to subnet 10.20.0.0/16” may need to be replaced by **app name + FQDN/service ID + port + user/group + device condition + expiry**. However, an **FQDN is not a cryptographic identity**; DNS and TLS/certificates must be verified appropriately on every connection.
 
-### 5.2. Lưu ý network reachability còn cần phía connector
+### 5.2. Network Reachability Still Matters on the Connector Side
 
-Dù client chỉ thấy một ứng dụng, private connector có thể có route tới cả subnet nếu được cấu hình rộng. **Least privilege phải áp cả ở client policy, ZTNA broker và connector→backend firewall**, không chỉ ở giao diện danh mục ứng dụng.
+Even if the client sees only a single application, a private connector may have routes to an entire subnet if configured too broadly. **Least privilege must apply to client policy, the ZTNA broker, and connector→backend firewalls**, not just the application catalog UI.
 
-### 5.3. Quyền nghiệp vụ không được suy từ kết nối
+### 5.3. Business Permissions Cannot Be Inferred from Connectivity
 
-ZTNA có thể cho quyền mở HTTPS tới **Orders API**, nhưng việc user được đọc **đơn hàng nào, tenant nào, hành động gì** phải được backend kiểm tra. Một authorization failure ở ứng dụng không được sửa bằng mở thêm network access.
+ZTNA may authorize opening HTTPS to the **Orders API**, but determining **which orders, which tenant, and which actions** the user may perform must be enforced by the backend. An authorization failure inside the application must never be fixed by opening broader network access.
 
-## 6. Pre-migration discovery: kiểm kê VPN đang thực sự phục vụ những gì?
+## 6. Pre-Migration Discovery: What Is the VPN Actually Serving?
 
-Sai lầm lớn nhất là **chỉ nhìn danh sách tài khoản VPN** rồi cho rằng đã biết hết ứng dụng cần migrate. Thực tế một tunnel VPN có thể mang hàng chục luồng nền: Kerberos, DNS, NTP, certificate enrollment, file shares, RDP dynamic channels, monitoring agents, software update và truy cập tới các hệ thống chưa có owner.
+The biggest mistake is **looking only at the VPN account list** and assuming you know all applications to migrate. In practice, a VPN tunnel may carry dozens of background flows: Kerberos, DNS, NTP, certificate enrollment, file shares, dynamic RDP channels, monitoring agents, software updates, and access to unowned systems.
 
-### 6.1. Sáu nhóm inventory cần thu thập
+### 6.1. Six Inventory Groups to Collect
 
-| Nhóm | Thu thập | Rủi ro nếu thiếu |
+| Group | What to Collect | Risk if Missing |
 | --- | --- | --- |
-| **Identity** | Users, groups, contractors, service accounts, sponsors, dormant accounts | Cấp nhầm quyền hoặc bỏ sót người cần hỗ trợ |
-| **Endpoint** | OS, managed/unmanaged, MDM/EDR, certificates, mobile, BYOD | Posture policy loại nhầm thiết bị hợp lệ |
-| **Application** | URL/FQDN, owner, tier, auth, business criticality, data class | Không có resource catalog đáng tin |
-| **Protocol** | TCP/UDP, ports, DNS discovery, redirects, callback, Kerberos/SMB/RDP | Một ứng dụng chỉ chạy một phần qua ZTNA |
-| **Network** | Client pools, routes, NAT, split tunnel, internal DNS, firewall ACLs | Bypass hoặc disruption khi đổi đường |
-| **Operational** | Peak concurrency, latency, certificates, break-glass, incident runbook | Outage khi cắt VPN hoặc vendor service lỗi |
+| **Identity** | Users, groups, contractors, service accounts, sponsors, dormant accounts | Misgranted access or missing support for needed users |
+| **Endpoint** | OS, managed/unmanaged, MDM/EDR, certificates, mobile, BYOD | Posture policy wrongly blocks legitimate devices |
+| **Application** | URL/FQDN, owner, tier, auth, business criticality, data class | No trustworthy resource catalog |
+| **Protocol** | TCP/UDP, ports, DNS discovery, redirects, callbacks, Kerberos/SMB/RDP | An application only partially works over ZTNA |
+| **Network** | Client pools, routes, NAT, split tunnel, internal DNS, firewall ACLs | Bypass or disruption when changing paths |
+| **Operational** | Peak concurrency, latency, certificates, break-glass, incident runbooks | Outage when retiring VPN or during vendor service failures |
 
-### 6.2. Nguồn dữ liệu phải đối chiếu
+### 6.2. Data Sources to Correlate
 
-Một quy trình có thể dùng những nguồn **được phép truy cập**:
+A discovery workflow can use **authorized** sources:
 
 1. VPN gateway logs: principal, device profile, assigned IP, session time.
-2. Firewall/flow logs trong các vùng mạng: **destination IP/port/protocol và NAT context**.
-3. DNS resolver logs: FQDN được truy vấn, private zones và sự khác nhau khi ngoài VPN.
-4. CMDB/service catalog và ứng dụng mà các đội nghiệp vụ khai báo.
-5. IdP/MDM/EDR: group, identity lifecycle, device compliance.
-6. Endpoint/user interviews: nhu cầu thật, workflows, thời gian peak.
+2. Firewall/flow logs across network zones: **destination IP/port/protocol and NAT context**.
+3. DNS resolver logs: queried FQDNs, private zones, and differences when off-VPN.
+4. CMDB/service catalog and applications declared by business teams.
+5. IdP/MDM/EDR: groups, identity lifecycle, device compliance.
+6. Endpoint/user interviews: actual needs, workflows, peak times.
 7. Application/server logs: authentication, dependencies, service access.
 
-**Flow logs không tự chỉ ra hostname hoặc chủ thể nghiệp vụ**, vì NAT, DNS cache và shared sessions. Cần correlation theo timestamp, source, assigned VPN IP và identity khi chính sách riêng tư cho phép.
+**Flow logs alone do not reveal hostnames or business principals** because of NAT, DNS caching, and shared sessions. Correlation by timestamp, source, assigned VPN IP, and identity is required where privacy policies permit.
 
-### 6.3. Ứng dụng “ẩn” trong subnet
+### 6.3. “Hidden” Applications Inside the Subnet
 
-Ví dụ một nhân viên báo chỉ dùng **hr.internal.example.test**, nhưng flow logs cho thấy client còn kết nối:
+For example, an employee reports using only **hr.internal.example.test**, yet flow logs show the client also connecting to:
 
 ~~~text
 10.30.10.20:443  HR web portal
@@ -251,204 +251,204 @@ Ví dụ một nhân viên báo chỉ dùng **hr.internal.example.test**, nhưng
 10.30.10.99:123  Time service dependency
 ~~~
 
-Đây là **dữ liệu lab giả lập**. Các luồng thực tế tùy hệ thống: không phải mọi ứng dụng web đều dùng client-side Kerberos, LDAP/SMB hoặc NTP qua VPN. Cần xác minh **ứng dụng server-side hay thiết bị client** mới là nguồn các dependencies, vì hai trường hợp sẽ có kiến trúc ZTNA khác nhau.
+This is **simulated lab data**. Actual flows depend on the system: not every web app uses client-side Kerberos, LDAP/SMB, or NTP over VPN. You must verify **whether the application server-side or the client device** initiates those dependencies, because the two cases lead to very different ZTNA architectures.
 
-### 6.4. Không biến discovery thành giám sát tùy tiện
+### 6.4. Do Not Turn Discovery Into Arbitrary Surveillance
 
-Thu thập telemetry phải phù hợp quyền và mục đích, đặc biệt với **URL nội bộ, tên thiết bị, địa chỉ người dùng hoặc dữ liệu nhạy cảm trong DNS logs**. Chọn retention, redaction và RBAC. Không cần lưu credential/token để biết một kết nối đang phục vụ ứng dụng nào.
+Telemetry collection must match authorization and purpose, especially regarding **internal URLs, device names, user addresses, or sensitive data in DNS logs**. Define retention, redaction, and RBAC. You do not need to capture credentials or tokens to know which application a connection serves.
 
-## 7. Xây dựng application catalog và phân loại migration
+## 7. Building an Application Catalog and Migration Classification
 
-Mỗi ứng dụng được gán **owner và security classification** trước khi chuyển:
+Assign every application an **owner and security classification** before migration:
 
-| Thuộc tính | Ví dụ | Tại sao quan trọng |
+| Attribute | Example | Why It Matters |
 | --- | --- | --- |
-| App ID | app-orders-portal | Identity ổn định khi hostname đổi |
-| Owner/sponsor | sales-platform | Ai phê duyệt quyền và sự cố |
-| Resource | orders.internal.example.test:443 | Điểm đích thực sự |
-| Protocol | HTTPS/TCP | Chọn đúng ZTNA access mode |
-| Dependencies | IdP, DB, internal DNS | Tránh chuyển một nửa ứng dụng |
-| Authentication | SAML/OIDC, integrated auth, local login | Tránh double-login và auth bypass |
-| Data classification | Internal/Restricted | Yêu cầu posture/MFA, logs và DLP |
-| Access population | Sales staff, 24/7 vendor | Pilot nhóm và thời gian |
-| Availability objective | Critical / tolerate short outage | Canaries và rollback |
-| Current VPN policy | Source group → subnet/port | Cơ sở giảm quyền |
+| App ID | app-orders-portal | Stable identity even if hostname changes |
+| Owner/sponsor | sales-platform | Who approves access and handles incidents |
+| Resource | orders.internal.example.test:443 | Actual target destination |
+| Protocol | HTTPS/TCP | Selects the right ZTNA access mode |
+| Dependencies | IdP, DB, internal DNS | Prevents migrating half an application |
+| Authentication | SAML/OIDC, integrated auth, local login | Avoids double-login and auth bypass |
+| Data classification | Internal/Restricted | Drives posture/MFA, logs, and DLP requirements |
+| Access population | Sales staff, 24/7 vendor | Determines pilot group and schedule |
+| Availability objective | Critical / tolerates short outage | Drives canaries and rollback planning |
+| Current VPN policy | Source group → subnet/port | Baseline for privilege reduction |
 | Proposed ZTNA policy | Group/role → named app + conditions | Target design |
-| Success evidence | Allow/deny tests, SLO, owner sign-off | Không chỉ dựa login success |
+| Success evidence | Allow/deny tests, SLO, owner sign-off | Goes beyond simple login success |
 
-### 7.1. Phân nhóm ứng dụng
+### 7.1. Application Grouping
 
-**Nhóm A – Web phù hợp:** HTTPS nội bộ, hostname rõ, có auth chuẩn, ít dependency phía client. Thường phù hợp pilot **browser-based hoặc agent-based ZTNA** tùy sản phẩm.
+**Group A – Well-suited web apps:** internal HTTPS, clear hostname, standard authentication, minimal client-side dependencies. Typically good candidates for piloting **browser-based or agent-based ZTNA** depending on the product.
 
-**Nhóm B – TCP có cấu trúc:** SSH, RDP, PostgreSQL, Git over SSH. Có thể phù hợp **agent-based / TCP-aware ZTNA**, bastion hoặc proxy, nhưng phải kiểm tra client identity và audit.
+**Group B – Structured TCP apps:** SSH, RDP, PostgreSQL, Git over SSH. May fit **agent-based / TCP-aware ZTNA**, bastions, or proxies, but client identity and auditing must be verified.
 
-**Nhóm C – Legacy/phức tạp:** SMB, AD join/GPO, Kerberos delegation, discovery/broadcast, VoIP/UDP, dynamic ports, thick clients hoặc IP hardcode. Cần lab riêng, thiết kế bù và có thể giữ **segmented VPN**.
+**Group C – Legacy/complex:** SMB, AD join/GPO, Kerberos delegation, discovery/broadcast, VoIP/UDP, dynamic ports, thick clients, or hardcoded IPs. Requires a dedicated lab, compensating design, and possibly retaining a **segmented VPN**.
 
-**Nhóm D – Workload/system access:** backup, monitoring, batch jobs, machine-to-machine. Không nên đưa tất cả vào human ZTNA agent; có thể dùng **mTLS, workload identity, private network connectivity và policy cho service accounts**.
+**Group D – Workload/system access:** backups, monitoring, batch jobs, machine-to-machine flows. Should not all be forced through a human ZTNA agent; use **mTLS, workload identity, private network connectivity, and service-account policies**.
 
-**Nhóm E – Admin/break-glass:** domain controllers, hypervisors, gateways, network devices. Cần **PAM/JIT, session recording khi phù hợp, out-of-band recovery** và không phụ thuộc hoàn toàn vào một IdP/browser path.
+**Group E – Admin/break-glass:** domain controllers, hypervisors, gateways, network devices. Requires **PAM/JIT, session recording where appropriate, out-of-band recovery**, and must not depend entirely on a single IdP/browser path.
 
-### 7.2. Điều kiện Ready for Migration
+### 7.2. Ready-for-Migration Criteria
 
-Chỉ đánh dấu một app “ready” khi:
+Mark an app “ready” only when:
 
-1. Owner xác nhận flows và danh sách authorized users.
-2. Protocol thực sự được ZTNA product/support mode phục vụ.
-3. FQDN/DNS/certificate và dependencies kiểm thử từ client thực.
-4. Connector có route **và firewall tối thiểu** tới backend.
-5. AuthN/AuthZ tại backend giữ hoặc cải thiện.
-6. Đã có allow/deny test, rollback và telemetry.
-7. Hệ thống trợ giúp người dùng biết cách xử lý lỗi đăng nhập/thiết bị.
+1. The owner confirms flows and the authorized user list.
+2. The protocol is genuinely supported by the ZTNA product/mode.
+3. FQDN/DNS/certificates and dependencies are tested from real clients.
+4. Connectors have **minimal** routes and firewall rules to the backend.
+5. Backend AuthN/AuthZ is preserved or strengthened.
+6. Allow/deny tests, rollback, and telemetry are in place.
+7. Support teams know how to troubleshoot login and device posture errors.
 
-## 8. Phân loại đối tượng truy cập và use cases
+## 8. Classifying Access Personas and Use Cases
 
-ZTNA policy không thể dựa trên một nhóm tên **employees** cho mọi người:
+ZTNA policies cannot rely on a single **employees** group for everyone:
 
-| Persona | Nhu cầu | Điều kiện truy cập gợi ý |
+| Persona | Need | Suggested Access Conditions |
 | --- | --- | --- |
-| Nhân viên toàn thời gian | Các portal thường ngày | SSO/MFA, managed device nếu dữ liệu nhạy cảm |
-| Nhân viên từ thiết bị cá nhân | Một số web apps | Browser-only mode, hạn chế download/clipboard theo sản phẩm |
-| Nhà thầu ngắn hạn | Một app hoặc workflow cụ thể | Sponsor, expiry, limited hours, MFA |
-| Đối tác vận hành | Support portal hoặc API | Federated identity/client certificate, role cụ thể |
+| Full-time employee | Everyday portals | SSO/MFA, managed device if data is sensitive |
+| Employee on personal device | Selected web apps | Browser-only mode, download/clipboard restrictions per product |
+| Short-term contractor | Specific app or workflow | Sponsor, expiry, limited hours, MFA |
+| Operational partner | Support portal or API | Federated identity/client certificate, specific role |
 | IT administrator | SSH/RDP/bastion/console | Privileged identity, PAM/JIT, step-up MFA, audit |
-| Mobile workforce | Ứng dụng di động | OS/MDM support, app identity, network roaming |
-| Service account/workload | Job/API/backend | Workload certificate/identity và network/service policy |
-| Ứng cứu khẩn cấp | Recovery khi IdP/broker down | Break-glass riêng, nhiều bước phê duyệt và audit |
+| Mobile workforce | Mobile applications | OS/MDM support, app identity, network roaming |
+| Service account/workload | Jobs/APIs/backends | Workload certificate/identity and network/service policy |
+| Emergency responder | Recovery when IdP/broker is down | Dedicated break-glass, multi-step approval, and audit |
 
-### 8.1. Thiết bị được quản lý và không được quản lý
+### 8.1. Managed vs. Unmanaged Devices
 
-Một nền tảng có thể đưa ra **browser/clientless access** cho app web trên thiết bị BYOD, nhưng điều đó **không đồng nghĩa thiết bị được phép dùng thick client, tải dữ liệu về hoặc truy cập database**. Nếu có tính năng hạn chế copy/paste/download, cần test **tính hiệu lực và khả năng bypass**, không tuyên bố phòng chống rò rỉ tuyệt đối.
+A platform may offer **browser/clientless access** to web apps on BYOD devices, but that **does not mean the device should be permitted to use thick clients, download data, or reach databases**. If copy/paste/download restrictions exist, test their **actual effectiveness and bypass possibilities**, rather than claiming absolute leak prevention.
 
-### 8.2. Danh tính người dùng và danh tính ứng dụng
+### 8.2. User Identity vs. Application Identity
 
-Một thiết bị do nhân viên sở hữu có thể chạy nhiều ứng dụng. Quyết định **user được quyền vào HR** khác với quyết định **một batch service được quyền gọi HR API**. Không cấp permanent machine credentials chỉ để né ZTNA user MFA, và không yêu cầu service không tương tác thực hiện human login theo cách không thực tế.
+An employee-owned device may run multiple applications. Deciding **whether a user may enter HR** differs from deciding **whether a batch service may call the HR API**. Never issue permanent machine credentials just to bypass ZTNA user MFA, and never force non-interactive services to perform unrealistic human logins.
 
-### 8.3. Vòng đời người ngoài
+### 8.3. External Personnel Lifecycle
 
-Với contractors/vendors, policy nên có:
+For contractors and vendors, policies should include:
 
-- Sponsor và resource owner phê duyệt.
-- Thời điểm bắt đầu/kết thúc, group membership expiry.
-- MFA và device requirements rõ ràng.
-- Chỉ các apps/ports cụ thể.
-- Log và re-certification định kỳ.
-- Thu hồi mọi credential/session/connector-specific permission khi kết thúc.
+- Sponsor and resource owner approval.
+- Start/end timestamps and group membership expiration.
+- Clear MFA and device requirements.
+- Only specific apps and ports.
+- Logging and periodic recertification.
+- Revocation of all credentials, sessions, and connector-specific permissions upon offboarding.
 
-## 9. Identity foundation: IdP, MFA, provisioning và revocation
+## 9. Identity Foundation: IdP, MFA, Provisioning, and Revocation
 
-### 9.1. IdP là điểm tin cậy quan trọng
+### 9.1. IdP Is a Critical Trust Anchor
 
-ZTNA thường dựa vào **enterprise IdP** để xác thực users qua OIDC/SAML hoặc cơ chế tích hợp khác. Các lỗi ở **federation trust, application registration, redirect URIs, group mappings, token audience** có thể làm quyền truy cập sai ngay cả khi network policy đúng.
+ZTNA typically relies on an **enterprise IdP** to authenticate users via OIDC/SAML or other integrations. Errors in **federation trust, application registration, redirect URIs, group mappings, or token audience** can yield wrong access permissions even when network policy is sound.
 
-**Không nên mặc định một successful SSO login cho quyền truy cập mọi ứng dụng ZTNA.** Access broker phải kiểm tra app assignment và conditions cụ thể.
+**A successful SSO login should never grant access to all ZTNA applications by default.** The access broker must verify specific application assignments and conditions.
 
-### 9.2. Phishing-resistant MFA
+### 9.2. Phishing-Resistant MFA
 
-Ưu tiên những phương thức như **FIDO2/WebAuthn/passkey hoặc hardware security key** khi phù hợp với risk/profile. SMS/OTP/push có thể còn được dùng trong một số môi trường nhưng cần hiểu giới hạn trước phishing, session theft và push fatigue.
+Prefer methods such as **FIDO2/WebAuthn/passkeys or hardware security keys** when appropriate for the risk profile. SMS/OTP/push may still exist in some environments, but their limits against phishing, session theft, and push fatigue must be understood.
 
-Đối với admin access, nên có **step-up MFA, privileged role, JIT access và session auditing** theo chính sách.
+For administrative access, enforce **step-up MFA, privileged roles, JIT access, and session auditing** per policy.
 
-### 9.3. Provisioning và deprovisioning
+### 9.3. Provisioning and Deprovisioning
 
-IAM lifecycle phải được thiết kế:
+The IAM lifecycle must be engineered end-to-end:
 
-1. **Joiner:** tạo user qua nguồn nhân sự/tổ chức, cấp nhóm có owner.
-2. **Mover:** đổi role, loại quyền cũ và cấp quyền mới theo duyệt.
-3. **Leaver:** disable IdP/session/token, thu hồi app access và endpoint credentials trong SLA.
-4. **Contractor:** tự hết quyền theo expiry, không dựa vào nhân viên nhớ xóa.
-5. **Privileged:** phân tách admin identity và user identity, tránh permanent privilege.
+1. **Joiner:** create user from HR/organization source of truth, assign owned groups.
+2. **Mover:** change roles, remove old permissions, and grant new ones via approval.
+3. **Leaver:** disable IdP/sessions/tokens, revoke app access and endpoint credentials within SLA.
+4. **Contractor:** expire permissions automatically by end date rather than relying on someone remembering to delete them.
+5. **Privileged:** separate admin identity from daily user identity; avoid standing privilege.
 
-**Disable user ở IdP chưa bảo đảm mọi data-plane connection đang mở sẽ ngắt tức thời.** Broker, connectors, auth caching, OAuth token TTL và long-lived TCP sessions có thể làm hiệu quả thu hồi khác nhau.
+**Disabling a user in the IdP does not guarantee every open data-plane connection terminates immediately.** Brokers, connectors, auth caching, OAuth token TTLs, and long-lived TCP sessions affect actual revocation latency.
 
-### 9.4. Nhóm user phải được quản trị
+### 9.4. User Groups Must Be Governed
 
-Nếu policy dựa trên group **ZTNA-Finance-Admins**, ai có quyền thêm thành viên vào group cũng có thể ảnh hưởng quyền truy cập. Dùng owner approval, audit, periodic access review và bảo vệ nguồn attributes; không coi group string là đảm bảo độc lập với governance.
+If policy relies on a group like **ZTNA-Finance-Admins**, anyone authorized to add members to that group effectively controls access. Use owner approvals, audits, periodic access reviews, and protected attribute sources; do not treat group strings as independent of governance.
 
-## 10. Device posture và điểm tin cậy của thiết bị
+## 10. Device Posture and Endpoint Trust
 
-**Device posture** cung cấp tín hiệu để đánh giá rủi ro từ endpoint: enrollment, tình trạng hệ điều hành, bảo vệ ổ đĩa, EDR/AV, certificates, screen lock hoặc chính sách MDM. Nhưng posture chỉ hữu ích khi **nguồn tín hiệu tin cậy, cập nhật đủ nhanh và phù hợp mức độ nhạy cảm**.
+**Device posture** supplies signals for evaluating endpoint risk: enrollment, OS state, disk encryption, EDR/AV, certificates, screen lock, or MDM compliance policies. However, posture is only useful when **signal sources are trustworthy, updated promptly, and matched to sensitivity**.
 
-### 10.1. Những tín hiệu điển hình
+### 10.1. Typical Posture Signals
 
-| Signal | Câu hỏi | Giới hạn |
+| Signal | Question | Limitation |
 | --- | --- | --- |
-| Managed device enrollment | Thiết bị có thuộc danh mục đã đăng ký? | Chưa chứng minh không có mã độc |
-| Endpoint certificate | Thiết bị sở hữu key/hồ sơ đã cấp? | Phải bảo vệ key và chính sách revocation |
-| MDM compliance | OS, disk encryption, lock, update đạt policy? | Có thể stale, phụ thuộc sync |
-| EDR health | Agent healthy, alert/risk status? | Không phát hiện 100% tấn công |
-| OS/security updates | Đáp ứng baseline patch? | Phiên bản mới không tự xóa mọi lỗ hổng |
-| Device risk score | Mức độ rủi ro tổng hợp | Cần minh bạch ngưỡng và false positives |
-| Location/time | Truy cập từ đâu, lúc nào? | Geo/IP không chứng minh user identity |
-| Client/browser mode | Agent kiểm soát được gì? | Browser-only có giới hạn visibility |
+| Managed device enrollment | Is the device in the registered inventory? | Does not prove absence of malware |
+| Endpoint certificate | Does the device hold an issued key/profile? | Keys must be protected and revocable |
+| MDM compliance | Do OS, disk encryption, lock, updates meet policy? | Can be stale, depends on sync frequency |
+| EDR health | Is the agent healthy, any alerts/risk status? | Does not detect 100% of attacks |
+| OS/security updates | Does it meet the patch baseline? | New versions do not eliminate all vulnerabilities |
+| Device risk score | Aggregate risk level | Requires transparent thresholds and false-positive handling |
+| Location/time | Where and when is access occurring? | Geo/IP does not prove user identity |
+| Client/browser mode | What can the agent enforce? | Browser-only mode has limited visibility |
 
-### 10.2. Kiểm tra posture khi nào?
+### 10.2. When Should Posture Be Checked?
 
-- Trước khi cấp session.
-- Khi phiên có dấu hiệu rủi ro hoặc access level thay đổi.
-- Định kỳ hoặc nhận event từ MDM/EDR theo năng lực sản phẩm.
-- Trước privileged operations nếu policy yêu cầu.
+- Before granting a session.
+- When the session exhibits risk signals or access level changes.
+- Periodically or on events from MDM/EDR depending on product capability.
+- Before privileged operations if policy requires it.
 
-**Continuous verification** là mục tiêu kiến trúc, không tự có trong mọi ZTNA product. Phải xác minh **tần suất posture refresh, session revocation và hành vi khi posture source không khả dụng**.
+**Continuous verification** is an architectural goal, not an automatic feature of every ZTNA product. Verify **posture refresh frequency, session revocation, and behavior when the posture source is unavailable**.
 
-### 10.3. Thiết kế fail mode
+### 10.3. Designing Fail Modes
 
-Khi MDM/EDR mất kết nối, chính sách cho app thường ngày có thể khác app quản trị tài chính. Một lựa chọn là **deny sensitive access**, còn với app ít nhạy cảm có thể cho phép theo cache còn hiệu lực/exception ngắn hạn nếu được phê duyệt. Không xây dựng **“posture service down ⇒ allow all”** làm mặc định.
+When MDM/EDR loses connectivity, policies for everyday apps can differ from financial admin apps. One option is **deny sensitive access**, while less sensitive apps might be allowed via a still-valid cache or short-lived approved exception. Never build **“posture service down ⇒ allow all”** as the default.
 
-### 10.4. Quyền riêng tư và BYOD
+### 10.4. Privacy and BYOD
 
-Người dùng thiết bị cá nhân cần biết **tín hiệu nào được thu thập, mục đích, retention, quyền truy cập, mức theo dõi**. Không yêu cầu thu toàn bộ ứng dụng/cá nhân nếu chỉ cần một số posture signals; có thể cung cấp browser-based limited access hoặc thiết bị được quản lý cho trường hợp cần dữ liệu nhạy cảm.
+Personal device users need clarity on **which signals are collected, purpose, retention, access rights, and monitoring scope**. Do not require collecting full personal app lists if only a few posture signals are needed; offer browser-based limited access or managed devices where sensitive data is involved.
 
-## 11. ZTNA access modes: browser, agent và network-level alternatives
+## 11. ZTNA Access Modes: Browser, Agent, and Network-Level Alternatives
 
-### 11.1. Browser-based/clientless access
+### 11.1. Browser-Based/Clientless Access
 
-Trong một số sản phẩm, người dùng vào **web portal hoặc reverse-proxy access**, xác thực với IdP và truy cập ứng dụng nội bộ mà không cài VPN agent. Đây có thể là lựa chọn phù hợp cho **HTTPS web apps**, đối tác hoặc BYOD.
+In some products, users enter a **web portal or reverse proxy**, authenticate with the IdP, and reach internal apps without installing a VPN agent. This can fit **HTTPS web apps**, partners, or BYOD.
 
-Giới hạn thường phải kiểm tra:
+Limitations to test:
 
-- App có **absolute URLs, redirects, WebSockets, cookie domains, CSP, SSO callback hoặc client-side APIs** cần rewrite không?
-- Web app có dùng **integrated Windows authentication/Kerberos** mà proxy không thể chuyển ngữ cảnh phù hợp?
-- Upload/download/copy/paste có bị hạn chế thật, và ảnh hưởng nghiệp vụ thế nào?
-- Có supporting feature cho **gRPC, HTTP/2, custom TCP/UDP** không, hay chỉ một tập HTTP(S)?
-- Trình duyệt của user có certificate/key requirements hoặc third-party cookies limitations không?
+- Does the app use **absolute URLs, redirects, WebSockets, cookie domains, CSP, SSO callbacks, or client-side APIs** requiring rewriting?
+- Does the web app require **integrated Windows authentication/Kerberos** that the proxy cannot appropriately translate?
+- Are upload/download/copy/paste controls genuinely enforced, and how do they affect business workflows?
+- Does it support **gRPC, HTTP/2, or custom TCP/UDP**, or only a subset of HTTP(S)?
+- Does the user’s browser face certificate/key requirements or third-party cookie restrictions?
 
-### 11.2. Agent-based/private-app access
+### 11.2. Agent-Based/Private-App Access
 
-Một client agent có thể intercept traffic tới **FQDN/IP/service** được công bố trong catalog, đưa nó vào kênh ZTNA và kết nối tới PEP/connector. Phương thức routing có thể dựa trên DNS rewriting, virtual IP, local proxy, packet interception hoặc tunnel được giới hạn theo app.
+A client agent can intercept traffic to an **FQDN/IP/service** published in the catalog, steer it into a ZTNA channel, and connect to the PEP/connector. Routing mechanisms can rely on DNS rewriting, virtual IPs, local proxies, packet interception, or app-scoped tunnels.
 
-**Agent-based ZTNA không mặc nhiên không có tunnel**. Một số triển khai sử dụng cơ chế tunneling ở data plane nhưng **quyền truy cập được giới hạn theo ứng dụng/policy**. Cần đánh giá **địa chỉ/port được expose và những route có thể bị dùng ngoài quyền**, không kết luận từ thuật ngữ “tunnel-less”.
+**Agent-based ZTNA is not inherently tunnel-less.** Some implementations use tunneling on the data plane while **restricting access by application and policy**. Evaluate **the exposed addresses/ports and any routes reachable outside policy**, rather than drawing conclusions from the marketing term “tunnel-less”.
 
-### 11.3. Direct access và brokered access
+### 11.3. Direct Access vs. Brokered Access
 
-Một số giải pháp chuyển dữ liệu qua **cloud PoP/relay**, số khác có thể tạo **direct connection qua policy broker** khi điều kiện mạng cho phép. Hệ quả khác nhau:
+Some solutions relay traffic through a **cloud PoP/relay**, whereas others can establish a **direct connection via a policy broker** when network conditions allow. Trade-offs differ:
 
-| Thuộc tính | Relay/proxy path | Direct path được broker cho phép |
+| Attribute | Relay/Proxy Path | Broker-Authorized Direct Path |
 | --- | --- | --- |
-| Data plane | Có thể đi qua PoP/proxy của nhà cung cấp | Có thể đi trực tiếp giữa client và private edge |
-| Latency | Phụ thuộc PoP/route và inspection | Phụ thuộc peering/NAT/path trực tiếp |
-| Data residency | Cần xem vị trí PoP và lưu lượng được xử lý | Cần xem path và telemetry location |
-| Firewall | Connector thường outbound tới service/PoP | Có thể cần những luồng/ports riêng |
-| Bypass controls | Phải kiểm tra cả connector/direct backend | Phải chứng minh direct path vẫn enforce policy |
+| Data plane | May traverse vendor PoPs/proxies | May travel directly between client and private edge |
+| Latency | Depends on PoP/route and inspection | Depends on peering/NAT/direct path |
+| Data residency | Must inspect PoP locations and processed traffic | Must inspect path and telemetry location |
+| Firewall | Connector typically connects outbound to service/PoP | May require specific direct flows/ports |
+| Bypass controls | Must test both connector and direct backend access | Must prove the direct path still enforces policy |
 
-Không suy từ “direct path” là không có policy, hoặc “proxy path” là nội dung TLS luôn bị giải mã. Hãy kiểm tra **TLS endpoints, session authorization, cipher/key custody và packet path**.
+Do not infer from “direct path” that there is no policy, or from “proxy path” that TLS payloads are always decrypted. Inspect **TLS endpoints, session authorization, cipher/key custody, and packet paths**.
 
-### 11.4. Chọn access mode theo ứng dụng
+### 11.4. Choosing an Access Mode by Application
 
-| Loại ứng dụng | Chế độ có thể phù hợp | Điều phải thử |
+| Application Type | Potentially Suitable Mode | What Must Be Tested |
 | --- | --- | --- |
-| Web portal chuẩn HTTPS | Clientless hoặc agent | Auth redirects, cookies, CSP, uploads |
-| Thick client qua TCP cố định | Agent/TCP forwarding | DNS, certificate pinning, port mapping |
-| SSH/RDP | Agent, bastion/proxy hoặc PAM | MFA/JIT, file transfer, clipboard, session audit |
+| Standard HTTPS web portal | Clientless or agent | Auth redirects, cookies, CSP, uploads |
+| Thick client over fixed TCP | Agent/TCP forwarding | DNS, certificate pinning, port mapping |
+| SSH/RDP | Agent, bastion/proxy, or PAM | MFA/JIT, file transfer, clipboard, session audit |
 | Database client | App-aware TCP access, DB proxy | JDBC/ODBC, TLS hostname, DB auth |
-| UDP/VoIP/real-time | Chỉ nếu sản phẩm hỗ trợ; hoặc VPN riêng | Loss/jitter, NAT traversal, media flows |
-| SMB/AD/GPO | Legacy-specific thiết kế, có thể segmented VPN | Dynamic ports, Kerberos, DNS, discovery |
-| Site-to-site/machine workloads | IPsec/private network, workload identity/mTLS | Không ép human ZTNA agent cho máy chủ |
+| UDP/VoIP/real-time | Only if supported by product; or dedicated VPN | Loss/jitter, NAT traversal, media flows |
+| SMB/AD/GPO | Legacy-specific design, possibly segmented VPN | Dynamic ports, Kerberos, DNS, discovery |
+| Site-to-site/machine workloads | IPsec/private network, workload identity/mTLS | Do not force human ZTNA agents onto servers |
 
-## 12. Private application connector: thiết kế và giới hạn quyền
+## 12. Private Application Connector: Design and Privilege Boundaries
 
-**Private application connector** thường được đặt ở data center/VPC/VNet gần ứng dụng; tùy sản phẩm nó tạo kết nối outbound tới một broker/cloud service, cho phép người dùng đã được policy duyệt truy cập mà không cần đưa backend trực tiếp ra Internet.
+A **private application connector** is usually placed in a data center/VPC/VNet close to applications; depending on the product, it establishes outbound connections to a broker/cloud service, allowing policy-approved users to reach backends without exposing backends directly to the Internet.
 
-### 12.1. Một topology mẫu
+### 12.1. Sample Topology
 
 ~~~mermaid
 flowchart TB
@@ -462,426 +462,426 @@ flowchart TB
     BROKER -. "Access logs" .-> AUDIT
 ~~~
 
-Sơ đồ không khẳng định broker xử lý mọi packet hoặc connector bắt buộc mở một public listener. Cần xem **kiến trúc và port requirements chính xác của sản phẩm được chọn**.
+This diagram does not claim the broker inspects every packet or that connectors must avoid all listeners; review the **exact architecture and port requirements of the chosen product**.
 
-### 12.2. Vì sao connector là tài sản có độ tin cậy cao?
+### 12.2. Why Connectors Are High-Trust Assets
 
-Connector có thể truy cập **nhiều backend nội bộ**. Nếu bị chiếm quyền hoặc bị policy cấp quá rộng, nó trở thành điểm có thể di chuyển ngang. Vì vậy:
+Connectors can reach **multiple internal backends**. If compromised or granted overly broad policy, a connector becomes a pivot point for lateral movement. Therefore:
 
-1. Chạy connector trong **subnet/zone riêng** với egress rules tối thiểu đến apps cụ thể.
-2. Hạn chế **service account, local admin/root, secret và API permissions**.
-3. Chỉ cho connector dùng những **broker/PoP/IdP endpoints** được phê duyệt.
-4. Dùng **mTLS/TLS, certificate rotation**, bảo vệ bootstrap secrets và private keys.
-5. Cấu hình **HA nhiều connectors**, health check, capacity và đặt ở nhiều zones khi cần.
-6. Cập nhật runtime/agent, kiểm soát image supply chain, log changes và network flows.
-7. Không cho user ZTNA có quyền truy cập trực tiếp **SSH vào connector** chỉ vì họ có quyền một app phía sau nó.
+1. Run connectors in a **dedicated subnet/zone** with minimal egress rules to specific apps.
+2. Restrict **service accounts, local admin/root, secrets, and API permissions**.
+3. Allow connectors to talk only to approved **broker/PoP/IdP endpoints**.
+4. Use **mTLS/TLS, certificate rotation**, and protect bootstrap secrets and private keys.
+5. Configure **HA with multiple connectors**, health checks, capacity, and multi-zone placement where needed.
+6. Update runtimes/agents, verify image supply chain, and log changes and network flows.
+7. Never allow ZTNA users direct **SSH access to a connector** just because they can reach an app behind it.
 
-### 12.3. Connector nào phục vụ ứng dụng nào?
+### 12.3. Which Connector Serves Which Application?
 
-Phân chia connector pools theo **trust zone, dữ liệu và độ nhạy cảm**:
+Separate connector pools by **trust zone, data, and sensitivity**:
 
-| Pool | Có route đến | Không nên có route đến |
+| Pool | Should Have Routes To | Should Not Have Routes To |
 | --- | --- | --- |
-| Corporate-web | HR/portal HTTPS theo catalog | Core database administration |
-| Finance-restricted | Financial apps và exact ports | Dev/testing subnets |
-| Vendor-support | Support apps đã phê duyệt | AD domain controllers toàn mạng |
+| Corporate-web | Cataloged HR/HTTPS portals | Core database administration |
+| Finance-restricted | Financial apps and exact ports | Dev/testing subnets |
+| Vendor-support | Approved support apps | Network-wide AD domain controllers |
 | Privileged-admin | Bastion/PAM endpoints | Public unmanaged access |
-| Cloud-prod | App endpoints trong VPC production | Shared connector admin/management plane |
+| Cloud-prod | App endpoints inside production VPC | Shared connector admin/management plane |
 
-**Tách pool chỉ hữu ích khi firewall, IAM và policy thật sự giới hạn mỗi pool**, không chỉ đổi tên connector group.
+**Separating pools only works when firewalls, IAM, and policy truly constrain each pool**, not just by renaming connector groups.
 
-### 12.4. Khả dụng của connector
+### 12.4. Connector Availability
 
-Phải đánh giá **connector failure, cloud PoP outage, TLS certificate expiry, DNS upstream failure và network route changes**. Nếu connector pool hết capacity, không sửa bằng cách mở một public LB trực tiếp vào backend. Thay vào đó dùng canary, scaling, HA/health routing và fallback đã định nghĩa.
+Evaluate **connector failure, cloud PoP outages, TLS certificate expiration, upstream DNS failures, and network route changes**. If a connector pool exhausts capacity, never “fix” it by opening a public LB directly to the backend. Use canaries, scaling, HA/health routing, and defined fallback instead.
 
-### 12.5. Khi connector kết nối outbound
+### 12.5. When Connectors Connect Outbound
 
-Một số sản phẩm yêu cầu connector **khởi tạo outbound TLS** tới dịch vụ điều khiển/relay. Điều này có thể giảm nhu cầu mở inbound từ Internet, nhưng:
+Some products require connectors to **initiate outbound TLS** to a control/relay service. This can reduce the need to open inbound Internet ports, yet:
 
-- Không bảo đảm mọi backend tự được khóa inbound từ nơi khác.
-- Không loại bỏ nhu cầu **egress allowlist, DNS governance và TLS verification** của connector.
-- Không tự ngăn các workloads trong cùng VPC truy cập thẳng ứng dụng.
+- It does not guarantee backends are automatically locked down against inbound traffic from elsewhere.
+- It does not remove the need for **connector egress allowlists, DNS governance, and TLS verification**.
+- It does not by itself prevent workloads inside the same VPC from calling the app directly.
 
-## 13. DNS và FQDN khi VPN/ZTNA cùng tồn tại
+## 13. DNS and FQDN While VPN and ZTNA Coexist
 
-Với VPN, endpoint thường nhận **corporate DNS servers và split-DNS search suffixes**. Với ZTNA, một client có thể dùng **local DNS interception, virtual IP, resolver rules hoặc public hostname mapping**, tùy agent và sản phẩm.
+With a VPN, endpoints typically receive **corporate DNS servers and split-DNS search suffixes**. With ZTNA, a client may use **local DNS interception, virtual IPs, resolver rules, or public hostname mapping**, depending on the agent and product.
 
-### 13.1. Các vấn đề thường gặp
+### 13.1. Common Issues
 
-- **App FQDN** chỉ resolve khi VPN đang kết nối.
-- Private zone như **corp.internal.example.test** chưa được ZTNA client/connector xử lý.
-- IdP login/SSO redirect dùng hostname khác với ZTNA published app.
-- App dùng absolute URL dẫn sang một host chưa được đăng ký trong catalog.
-- TLS certificate chỉ hợp lệ cho một tên cũ, trong khi ZTNA proxy thay đổi origin/Host/SNI.
-- Client cache DNS hoặc giữ TCP connections khi chuyển giữa VPN và ZTNA.
-- Split DNS có **A/AAAA khác nhau**, IPv6 route ngoài ZTNA.
-- Containerized/private app cần forward DNS giữa cloud/on-prem.
+- An **app FQDN** resolves only while VPN is connected.
+- Private zones such as **corp.internal.example.test** are not yet handled by the ZTNA client/connector.
+- IdP login/SSO redirects use a different hostname than the ZTNA-published app.
+- Apps embed absolute URLs pointing to a host not registered in the catalog.
+- TLS certificates match an older name while the ZTNA proxy modifies origin/Host/SNI.
+- Clients cache DNS or retain TCP connections when switching between VPN and ZTNA.
+- Split DNS serves **different A/AAAA records**, causing IPv6 to route outside ZTNA.
+- Containerized/private apps require DNS forwarding between cloud and on-prem.
 
-### 13.2. Quy trình thiết kế phân giải tên
+### 13.2. Name Resolution Design Process
 
-1. Liệt kê **tên mà user/app thực sự dùng**, không chỉ primary portal.
-2. Phân loại **public authoritative DNS, private zones, conditional forwarding, search domains**.
-3. Xác định resolver trên **client**, **ZTNA broker/agent** và **connector**.
-4. Xác định IP/endpoint mà **connector thật sự kết nối**, bao gồm backend TLS hostname.
-5. Test client **ngoài VPN**, **VPN-only**, **ZTNA-only** và **coexistence**.
-6. Kiểm tra A/AAAA/IPv6 và cả những hostname do redirect/iframe/API gọi tiếp.
-7. Xác minh certificate SAN/SNI/trust và application redirects.
+1. List **every name users and apps actually query**, not just the primary portal.
+2. Classify **public authoritative DNS, private zones, conditional forwarding, and search domains**.
+3. Identify the resolver on the **client**, **ZTNA broker/agent**, and **connector**.
+4. Identify the exact IP/endpoint the **connector connects to**, including the backend TLS hostname.
+5. Test clients **off-VPN**, **VPN-only**, **ZTNA-only**, and **in coexistence**.
+6. Check A/AAAA/IPv6 records and secondary hostnames invoked by redirects, iframes, and APIs.
+7. Verify certificate SAN/SNI/trust chains and application redirects.
 
-### 13.3. Ví dụ hai namespace DNS
+### 13.3. Example of Two DNS Namespaces
 
 ~~~text
 Remote user:
-  orders.internal.example.test -> mapping dành cho ZTNA client
+  orders.internal.example.test -> ZTNA client mapping
 
-Private connector trong VPC:
+Private connector inside VPC:
   orders.internal.example.test -> 10.20.10.15 (private backend)
 
 Public Internet DNS:
-  orders.internal.example.test -> không nhất thiết có public record
+  orders.internal.example.test -> public record not necessarily present
 ~~~
 
-Các mappings chỉ minh họa. **Hai phía dùng cùng một hostname nhưng giải nghĩa theo đường khác nhau** không phải lỗi nếu được thiết kế, giám sát và TLS verify đúng. Phải đảm bảo không có **DNS loop hoặc đích public ngoài dự kiến**.
+These mappings are illustrative. **Both sides resolving the same hostname differently** is not a bug if designed, monitored, and TLS-verified properly. Ensure there are no **DNS loops or unintended public destinations**.
 
-### 13.4. DNS không cấp quyền
+### 13.4. DNS Does Not Grant Authorization
 
-Ngay cả khi client resolve được hostname nội bộ, **PEP phải từ chối resource không được cấp quyền**, connector firewall phải giới hạn đường đến backend, và backend kiểm tra application auth. Không dùng **giấu DNS record** làm biện pháp thay thế firewall.
+Even if a client resolves an internal hostname, the **PEP must deny unauthorized resources**, connector firewalls must restrict paths to backends, and backends must verify application auth. Never use **hiding DNS records** as a substitute for firewalls.
 
-### 13.5. Trạng thái kết nối với split tunnel
+### 13.5. Connection State with Split Tunneling
 
-Khi VPN và ZTNA agent cùng điều chỉnh DNS, route hoặc proxy PAC, có thể xảy ra **race/conflict**. Phải có compatibility test với những endpoint agents khác (EDR, SWG, DNS security, VPN, MDM) theo OS/version. Không cài đồng thời hai agents rồi mặc định chúng phối hợp tốt.
+When VPN and ZTNA agents both modify DNS, routes, or proxy PAC files, **races/conflicts** can occur. Run compatibility tests with other endpoint agents (EDR, SWG, DNS security, VPN, MDM) per OS and version. Never install two agents side by side and assume they cooperate cleanly.
 
-## 14. TLS, certificates, proxies và xác thực đích
+## 14. TLS, Certificates, Proxies, and Target Verification
 
-ZTNA thường bảo vệ transport bằng TLS/mTLS hoặc cơ chế tunnel khác, nhưng **số chặng TLS và nơi terminate** phải được ghi rõ:
+ZTNA typically protects transport via TLS/mTLS or another tunnel mechanism, but **the number of TLS hops and termination points** must be explicitly documented:
 
 ~~~mermaid
 flowchart LR
     CLIENT["Client app/browser"] -->|"Client→ZTNA PEP TLS"| PEP["ZTNA PEP"]
     PEP -->|"Authenticated transport"| CONN["Private connector"]
-    CONN -->|"TLS hoặc mTLS upstream theo thiết kế"| API["Private application"]
+    CONN -->|"Upstream TLS or mTLS per design"| API["Private application"]
     API -->|"Application authorization"| DATA[("Data")]
 ~~~
 
-### 14.1. Tránh nhầm tunnel encryption với TLS server identity
+### 14.1. Avoid Confusing Tunnel Encryption with TLS Server Identity
 
-ZTNA client có thể thiết lập kênh mã hóa tới broker, nhưng nếu connector mở HTTPS tới backend và **không xác minh certificate/hostname**, attacker ở mạng nội bộ vẫn có thể thực hiện man-in-the-middle tại chặng đó trong những điều kiện phù hợp. Cần xác minh **cả tunnel trust và upstream server identity**.
+A ZTNA client may establish an encrypted channel to the broker, yet if the connector opens HTTPS to the backend **without verifying certificate/hostname**, an internal-network attacker can still perform man-in-the-middle on that hop under the right conditions. Verify **both tunnel trust and upstream server identity**.
 
-### 14.2. Certificate pinning và ứng dụng cũ
+### 14.2. Certificate Pinning and Legacy Apps
 
-Một ứng dụng dùng **certificate pinning, mutual TLS hoặc native protocol encryption** có thể không chấp nhận traffic inspection hoặc TLS termination tại proxy. Đây không phải lý do tắt hostname verification; cần chọn **TCP passthrough/agent mode** phù hợp hoặc thiết kế proxy không can thiệp TLS của ứng dụng.
+Applications using **certificate pinning, mutual TLS, or native protocol encryption** may reject traffic inspection or TLS termination at a proxy. This is not a reason to disable hostname verification; select an appropriate **TCP passthrough/agent mode** or design a proxy that does not intercept application TLS.
 
-### 14.3. HTTP reverse-proxy rewriting
+### 14.3. HTTP Reverse-Proxy Rewriting
 
-Nếu proxy công bố **https://ztna.example.test/orders** thay cho **https://orders.internal.example.test**, có thể xuất hiện:
+If a proxy publishes **https://ztna.example.test/orders** instead of **https://orders.internal.example.test**, issues may arise:
 
-- Callback/redirect URL mismatch trong OIDC/SAML.
-- Cookie Domain, Secure/SameSite hoặc CORS/CSP policy không phù hợp.
-- WebSockets không đi qua path rewrite.
-- Absolute resource URLs/embedded assets trả hostname cũ.
-- HTTP Host/SNI không được đưa đúng tới backend.
+- OIDC/SAML callback/redirect URL mismatches.
+- Broken Cookie Domain, Secure/SameSite, or CORS/CSP policies.
+- WebSockets failing across path rewriting.
+- Absolute resource URLs/embedded assets returning the old hostname.
+- HTTP Host/SNI headers not forwarded cleanly to the backend.
 
-Trong nhiều trường hợp, giữ nguyên **ứng dụng hostname gốc** với published app policy phù hợp giúp tránh thay đổi code hơn, nhưng vẫn phải đánh giá certificate và DNS.
+In many cases, preserving the **original application hostname** with an appropriate published-app policy avoids code changes, though certificates and DNS still require evaluation.
 
-### 14.4. Ngăn proxy header spoofing
+### 14.4. Preventing Proxy Header Spoofing
 
-Nếu backend tin các headers như **X-Authenticated-User, X-Forwarded-User, X-Device-Compliant**, gateway phải **loại bỏ giá trị do client tự gửi**, tái tạo từ dữ liệu đã xác minh và chỉ chuyển trên đường được bảo vệ. Backend không nên bỏ auth chỉ vì request tới từ connector IP.
+If a backend trusts headers such as **X-Authenticated-User, X-Forwarded-User, or X-Device-Compliant**, the gateway must **strip client-supplied values**, reconstruct them from verified data, and transmit them only over a protected path. Backends must never skip authentication simply because a request arrives from a connector IP.
 
-### 14.5. TLS client certificate và browser-based access
+### 14.5. TLS Client Certificates and Browser-Based Access
 
-Ứng dụng yêu cầu **client mTLS certificate** có thể cần proxy hỗ trợ client certificate propagation/identity mapping hoặc kết nối passthrough theo thiết kế. **Một chứng thư của connector không tự đại diện user**, trừ khi có cơ chế identity binding đáng tin và backend authorize đúng chủ thể.
+Applications requiring **client mTLS certificates** may need proxies supporting client certificate propagation/identity mapping or a passthrough design. **A connector’s own certificate does not represent the end user**, unless a trusted identity binding mechanism exists and the backend authorizes the actual principal.
 
-## 15. Các giao thức legacy và khả năng tương thích
+## 15. Legacy Protocols and Compatibility
 
 ### 15.1. SSH
 
-SSH thường là TCP 22, nhưng an toàn đòi hỏi:
+SSH typically runs over TCP 22, yet securing it requires:
 
-- IdP/role authorization, có thể **PAM/JIT**.
-- Host key verification, không tắt để dùng tunnel.
-- Hạn chế tới đúng hostname/port/target.
-- Phân tách admin và user principals.
-- SSH agent forwarding, file transfer, port forwarding, tunnels phải được review theo policy.
-- Audit command/session khi phù hợp, không lộ secrets.
+- IdP/role authorization, potentially with **PAM/JIT**.
+- Host key verification—never disable it just to use a tunnel.
+- Restriction to exact hostnames/ports/targets.
+- Separation of admin and user principals.
+- Policy review for SSH agent forwarding, file transfer, port forwarding, and tunneling.
+- Command/session auditing where appropriate, without leaking secrets.
 
-Một ZTNA TCP tunnel chỉ vận chuyển SSH; **SSH authentication và host authorization vẫn bắt buộc**.
+A ZTNA TCP tunnel merely transports SSH; **SSH authentication and host authorization remain mandatory**.
 
 ### 15.2. RDP
 
-RDP sử dụng các kênh/chế độ hỗ trợ khác nhau, có thể liên quan TCP và UDP theo client/server/config. Trước migration, kiểm tra:
+RDP uses various supporting channels/modes that can involve both TCP and UDP depending on client/server configuration. Before migration, check:
 
-- NLA và authentication của Windows host.
-- Dynamic virtual channels, clipboard, printer/drive redirection.
-- MFA/PAM/JIT và record session theo nhu cầu.
-- Latency, reconnect sau sleep/roaming và multi-monitor.
-- Quyền máy đích và firewall nội bộ.
+- NLA and Windows host authentication.
+- Dynamic virtual channels, clipboard, and printer/drive redirection.
+- MFA/PAM/JIT and session recording as required.
+- Latency, reconnection after sleep/roaming, and multi-monitor behavior.
+- Target host permissions and internal firewalls.
 
-Không cấp toàn bộ **Windows server subnet** chỉ vì một nhóm IT cần RDP vào hai hosts.
+Never open an entire **Windows server subnet** just because an IT team needs RDP to two hosts.
 
-### 15.3. SMB và domain services
+### 15.3. SMB and Domain Services
 
-SMB thường dùng TCP 445, nhưng workflow Windows enterprise có thể còn phụ thuộc **Kerberos, LDAP, DNS SRV, RPC dynamic ports, domain controllers và GPO**. Đường TCP 445 chạy được **không bảo đảm file share và domain logon hoạt động đầy đủ**.
+SMB typically uses TCP 445, yet enterprise Windows workflows may also depend on **Kerberos, LDAP, DNS SRV, RPC dynamic ports, domain controllers, and GPO**. Working TCP 445 **does not guarantee full file share and domain logon functionality**.
 
-Nên cân nhắc:
+Consider:
 
-1. Chuyển file workflows sang **web/SaaS portal** có authorization phù hợp nếu khả thi.
-2. Dùng **VDI/remote desktop** cho ứng dụng legacy không thể đưa trực tiếp qua ZTNA.
-3. Dùng **segmented VPN** với ACL hẹp trong khi hiện đại hóa.
-4. Thiết kế protocol-aware ZTNA cho tập máy/cổng đã xác minh, nếu sản phẩm hỗ trợ.
+1. Moving file workflows to a **web/SaaS portal** with proper authorization where feasible.
+2. Using **VDI/remote desktop** for legacy apps that cannot run directly over ZTNA.
+3. Retaining a **segmented VPN** with tight ACLs while modernizing.
+4. Designing protocol-aware ZTNA for verified hosts/ports if supported by the product.
 
-### 15.4. Database clients
+### 15.4. Database Clients
 
-BI/admin tools có thể dùng JDBC/ODBC/TDS/PostgreSQL protocols. Cần kiểm tra:
+BI and admin tools may use JDBC/ODBC/TDS/PostgreSQL protocols. Check:
 
-- Cổng và địa chỉ **ổn định**, TLS server hostname/SNI.
-- Connection pooling, keepalive, failover và multi-host connection strings.
-- DB role/least privilege, service credentials và audit.
-- Phân biệt **network access được phép** với **quyền SELECT/DDL**.
+- **Stable** ports and addresses, plus TLS server hostname/SNI.
+- Connection pooling, keepalives, failover, and multi-host connection strings.
+- DB roles/least privilege, service credentials, and auditing.
+- Distinguishing **permitted network access** from **SELECT/DDL privileges**.
 
-Đối với privileged database operations, có thể cần **database proxy/PAM/JIT** thay vì chỉ mở TCP trong ZTNA.
+For privileged database operations, a **database proxy/PAM/JIT** may be required rather than merely opening TCP in ZTNA.
 
-### 15.5. UDP và real-time traffic
+### 15.5. UDP and Real-Time Traffic
 
-Không phải mọi ZTNA proxy hỗ trợ UDP. Những ứng dụng như VoIP, video, telemetry, một số gaming/OT protocols hoặc các luồng real-time có thể chịu ảnh hưởng **latency, jitter, loss, MTU và NAT**. Cần giữ VPN/private connectivity cho use cases chưa được giải quyết, với phân đoạn và giám sát tương ứng.
+Not every ZTNA proxy supports UDP. Applications such as VoIP, video, telemetry, gaming/OT protocols, or real-time streams can suffer from **latency, jitter, loss, MTU, and NAT issues**. Retain VPN/private connectivity for unresolved use cases with appropriate segmentation and monitoring.
 
-### 15.6. Các protocol không được đưa qua web proxy bằng suy đoán
+### 15.6. Protocols Must Not Be Forced Through Web Proxies by Guesswork
 
-Tài liệu sản phẩm phải nêu rõ khả năng cho **ICMP, UDP, TCP multi-ports, port ranges, server-initiated connections, broadcast/multicast và discovery**. Không “sửa” bằng cách công bố cả subnet như một ứng dụng nếu điều đó đánh mất mục tiêu giảm lateral movement.
+Product documentation must explicitly specify support for **ICMP, UDP, multi-port TCP, port ranges, server-initiated connections, broadcast/multicast, and service discovery**. Never “fix” gaps by publishing an entire subnet as one application if doing so defeats the goal of reducing lateral movement.
 
-## 16. VPN và ZTNA cùng tồn tại: route, DNS, proxy và rollback
+## 16. VPN and ZTNA Coexistence: Routes, DNS, Proxies, and Rollback
 
-**Coexistence** là giai đoạn nhiều rủi ro nhất: cùng một endpoint có thể chạy VPN và ZTNA agent, nhận **hai nguồn DNS/route/proxy settings** và có thể truy cập ứng dụng bằng hai đường khác nhau. Nếu giữ VPN allow-all trong suốt pilot, một ca kiểm thử ZTNA thành công **không chứng minh rằng ZTNA đã thực sự cấp quyền**.
+**Coexistence** is the riskiest phase: a single endpoint may run both VPN and ZTNA agents, receive **two sets of DNS/route/proxy settings**, and reach applications over two different paths. If an allow-all VPN remains active during a pilot, a successful ZTNA test **does not prove ZTNA actually authorized the connection**.
 
-### 16.1. Bốn mô hình coexistence
+### 16.1. Four Coexistence Models
 
-| Mô hình | Cách dùng | Rủi ro/kiểm tra |
+| Model | Usage | Risk / Check |
 | --- | --- | --- |
-| **User-group split** | Pilot users dùng ZTNA; nhóm khác vẫn VPN | Đảm bảo pilot không còn quyền VPN tới app đang đánh giá |
-| **App split** | Web apps chuyển ZTNA; legacy apps vẫn VPN | DNS/route overlap và quyền tới backend qua cả hai |
-| **Device split** | Managed laptops dùng agent; BYOD vào browser portal | Khác biệt posture và dữ liệu được tải về |
-| **Dual access** | Cùng app có cả VPN và ZTNA một thời gian ngắn | Khó chứng minh deny, nguy cơ policy không nhất quán |
+| **User-group split** | Pilot users use ZTNA; others remain on VPN | Ensure pilot users no longer have VPN access to the evaluated app |
+| **App split** | Web apps move to ZTNA; legacy apps stay on VPN | DNS/route overlap and backend reachability via both |
+| **Device split** | Managed laptops use the agent; BYOD uses the browser portal | Posture differences and downloadable data exposure |
+| **Dual access** | Same app available on both VPN and ZTNA briefly | Hard to prove deny; risk of inconsistent policies |
 
-### 16.2. Lập bản đồ đường kết nối
+### 16.2. Mapping Connection Paths
 
 ~~~mermaid
 flowchart TD
     CLIENT["Pilot laptop"] -->|"ZTNA policy"| Z["ZTNA client/broker"]
-    CLIENT -->|"Legacy tunnel nếu còn"| VPN["VPN gateway"]
+    CLIENT -->|"Legacy tunnel if active"| VPN["VPN gateway"]
     Z -->|"Approved connector"| APP["Orders application"]
     VPN -->|"Old VPN ACL/route"| APP
     VPN --> OTHER["Legacy network resources"]
-    CONTROL["Migration gates"] -. "Đóng dần VPN route tới app đã chuyển" .-> VPN
-    CONTROL -. "Kiểm tra ZTNA deny độc lập" .-> Z
+    CONTROL["Migration gates"] -. "Gradually close VPN routes to migrated apps" .-> VPN
+    CONTROL -. "Test ZTNA deny independently" .-> Z
 ~~~
 
-Trong bài kiểm thử **ZTNA deny**, phải ngăn đường VPN cũ **vượt qua kết quả ZTNA**. Điều này không nhất thiết đòi ngắt toàn bộ VPN ngay: có thể áp **ACL theo pilot user/group tới đúng app** và dùng client/test path được cô lập với bằng chứng routing.
+During **ZTNA deny** tests, you must prevent the legacy VPN path from **overriding ZTNA’s decision**. This does not require shutting down the entire VPN immediately: apply **pilot user/group ACLs targeting that exact app** and use isolated test clients/paths with routing evidence.
 
-### 16.3. Full tunnel, split tunnel và application steering
+### 16.3. Full Tunnel, Split Tunnel, and Application Steering
 
-- **VPN full tunnel:** nhiều traffic Internet/corporate được đưa qua VPN gateway theo chính sách.
-- **VPN split tunnel:** chỉ traffic tới những prefixes/corporate destinations đi trong VPN, còn phần khác theo mạng thường.
-- **ZTNA app steering:** client chỉ gửi những luồng tới applications trong catalog qua ZTNA path, theo cơ chế sản phẩm.
+- **VPN full tunnel:** most Internet/corporate traffic flows through the VPN gateway per policy.
+- **VPN split tunnel:** only traffic for designated prefixes/corporate destinations enters the VPN; other traffic goes directly.
+- **ZTNA app steering:** the client sends only traffic for cataloged applications over the ZTNA path, per product mechanism.
 
-Không được suy **“ZTNA thay VPN ⇒ mọi Internet traffic được lọc”**. Nếu cần secure web gateway, DNS protection, CASB/SSE hoặc DLP, phải triển khai **chúng như các kiểm soát riêng**.
+Never assume **“ZTNA replaces VPN ⇒ all Internet traffic is filtered”**. If you need a secure web gateway, DNS security, CASB/SSE, or DLP, deploy them **as dedicated controls**.
 
-### 16.4. Xung đột ở endpoint
+### 16.4. Endpoint Conflicts
 
-Các lỗi phổ biến:
+Common failures:
 
-1. DNS search suffix của VPN ghi đè ZTNA resolver interception.
-2. ZTNA đặt virtual IP/FQDN mapping nhưng VPN route đưa traffic đến nơi khác.
-3. PAC/HTTP_PROXY/NO_PROXY và endpoint security agents làm ứng dụng chọn đường sai.
-4. IPv6 traffic đi ngoài policy vì chỉ xét IPv4.
-5. On-prem apps dùng split DNS khác cloud private zones.
-6. Sleep/resume/roaming tạo cached routes hoặc stale sessions.
-7. OS update hoặc agent upgrade thay network filter order.
+1. VPN DNS search suffixes override ZTNA resolver interception.
+2. ZTNA assigns virtual IPs/FQDN mappings, while VPN routes send traffic elsewhere.
+3. PAC/HTTP_PROXY/NO_PROXY and endpoint security agents steer applications onto the wrong path.
+4. IPv6 traffic bypasses policy when only IPv4 is governed.
+5. On-prem apps use split DNS inconsistent with cloud private zones.
+6. Sleep/resume/roaming leaves cached routes or stale sessions.
+7. OS updates or agent upgrades alter network filter ordering.
 
-Phải có **matrix theo OS, agent version, network type, app mode** và kiểm thử trước rollout diện rộng.
+Maintain a **matrix across OS, agent version, network type, and app mode** and test thoroughly before broad rollout.
 
-### 16.5. Hủy VPN không phải một nút bấm
+### 16.5. Decommissioning the VPN Is Not a Single Switch
 
-Không xóa gateway/route/certificate khi chưa xử lý:
+Do not delete gateways, routes, or certificates until you have addressed:
 
-- Site-to-site/IPsec tunnels cho hệ thống máy-máy.
-- Applications còn trong nhóm legacy.
-- Emergency administration/break-glass.
-- VPN DNS, NTP, certificate enrollment hoặc monitoring dependencies.
-- Luồng phục hồi DR và hệ thống ở chi nhánh.
+- Site-to-site/IPsec tunnels for machine-to-machine systems.
+- Remaining legacy applications.
+- Emergency administration/break-glass access.
+- VPN-dependent DNS, NTP, certificate enrollment, or monitoring dependencies.
+- DR recovery flows and branch office systems.
 
-**Thành công là loại bỏ những quyền network-wide không cần thiết**, không nhất thiết xóa mọi kết nối VPN trong tổ chức.
+**Success means eliminating unnecessary network-wide access**, not necessarily deleting every VPN connection in the organization.
 
-## 17. Thiết kế policy ZTNA theo least privilege
+## 17. Designing Least-Privilege ZTNA Policies
 
-### 17.1. Mô hình quyết định theo ngữ cảnh
+### 17.1. Context-Aware Decision Model
 
-Một access decision nên xét tối thiểu:
+An access decision should evaluate at least:
 
 ~~~text
-Subject       = user/workload identity đã xác minh
-Device        = posture và mức tin cậy của thiết bị
-Resource      = ứng dụng/service/FQDN/port được duyệt
-Action        = kết nối; method/operation khi enforcement hỗ trợ
+Subject       = verified user/workload identity
+Device        = posture and device trust level
+Resource      = approved application/service/FQDN/port
+Action        = connect; HTTP method/operation where enforcement supports it
 Context       = MFA strength, risk, location, time, sponsor
-Session       = TTL, re-evaluation, revocation và policy version
+Session       = TTL, re-evaluation, revocation, and policy version
 Enforcement   = PEP + connector/network policy + app auth
 ~~~
 
-Mỗi tín hiệu phải có **nguồn tin cậy và cách cập nhật**. Ví dụ đánh giá trạng thái EDR từ một HTTP header do client tự gửi là không an toàn. Cũng không nên gắn quá nhiều “risk scores” mơ hồ mà không hiểu dữ liệu và hành vi khi chúng bị thiếu.
+Every signal must have a **trusted source and defined refresh behavior**. For example, trusting an EDR state from a client-supplied HTTP header is unsafe. Nor should you pile up vague “risk scores” without understanding the underlying data and fallback behavior when signals are missing.
 
-### 17.2. Ma trận chính sách minh họa
+### 17.2. Illustrative Policy Matrix
 
-| Policy | Subject | Device condition | Resource | Ngữ cảnh | Kết quả |
+| Policy | Subject | Device Condition | Resource | Context | Outcome |
 | --- | --- | --- | --- | --- | --- |
 | P-01 | sales-staff | Managed + compliant | Orders portal HTTPS | MFA | Allow |
-| P-02 | hr-staff | Managed + compliant | HR portal HTTPS | Step-up khi rủi ro cao | Allow có điều kiện |
-| P-03 | finance-admin | Managed + healthy EDR | Finance admin portal | JIT + strong MFA | Allow có thời hạn |
-| P-04 | external-vendor | Approved/browser-limited | Vendor support portal | Sponsor + expiry | Allow hạn chế |
-| P-05 | contractor | Unmanaged | Production DB SSH/RDP | Bất kỳ | Deny |
-| P-06 | sales-staff | Bất kỳ | Hypervisor management port | Bất kỳ | Deny |
-| P-07 | former-employee | Bất kỳ | Mọi nội bộ | Disabled account | Deny |
-| P-08 | workload-service | mTLS/workload identity | Approved API | Scope/audience | Service policy riêng |
+| P-02 | hr-staff | Managed + compliant | HR portal HTTPS | Step-up when risk is high | Conditional allow |
+| P-03 | finance-admin | Managed + healthy EDR | Finance admin portal | JIT + strong MFA | Time-bound allow |
+| P-04 | external-vendor | Approved/browser-limited | Vendor support portal | Sponsor + expiry | Restricted allow |
+| P-05 | contractor | Unmanaged | Production DB SSH/RDP | Any | Deny |
+| P-06 | sales-staff | Any | Hypervisor management port | Any | Deny |
+| P-07 | former-employee | Any | All internal | Disabled account | Deny |
+| P-08 | workload-service | mTLS/workload identity | Approved API | Scope/audience | Dedicated service policy |
 
-### 17.3. Least privilege theo cả chiều kết nối
+### 17.3. Least Privilege Across the Full Connection Path
 
-Phải hạn chế ít nhất:
+Constrain at least:
 
-1. **Ai được yêu cầu ứng dụng?** Group/role/identity policy.
-2. **Kết nối đến resource nào?** Named app, FQDN/IP/port, connector assignment.
-3. **Connector được đi tới đâu?** Firewall/route ACL giữa connector và backend.
-4. **Backend chấp nhận ai?** TLS/client/service identity và application authorization.
-5. **Access kéo dài bao lâu?** Expiry, revalidation, revocation SLA.
+1. **Who can request the app?** Group/role/identity policy.
+2. **Which resource is reached?** Named app, FQDN/IP/port, connector assignment.
+3. **Where can the connector go?** Firewall/route ACL between connector and backend.
+4. **Whom does the backend accept?** TLS/client/service identity and application authorization.
+5. **How long does access last?** Expiry, revalidation, revocation SLA.
 
-Nếu user bị từ chối ở broker nhưng vẫn có route **VPN tới cùng backend**, phải sửa **đường bypass** trước khi khẳng định deny có hiệu lực.
+If a user is denied at the broker yet still has a **VPN route to the same backend**, fix the **bypass path** before claiming the deny works.
 
-### 17.4. Deny mặc định nhưng không ngắt dependency nền
+### 17.4. Default-Deny Without Breaking Core Dependencies
 
-Default-deny giúp giới hạn quyền, nhưng các luồng **IdP, DNS, NTP, certificate issuance, health, broker/connector control** phải được kiểm kê. Một policy quá chặt có thể làm client không xác thực được hoặc connector không nhận cập nhật. Không dùng sự cố này làm lý do mở **0.0.0.0/0:any**.
+Default-deny restricts access effectively, yet foundational flows for **IdP, DNS, NTP, certificate issuance, health, and broker/connector control** must be inventoried. Overly tight policies can break client authentication or connector updates. Never use such an incident as an excuse to open **0.0.0.0/0:any**.
 
-### 17.5. Quyền theo từng hành động
+### 17.5. Action-Level Permissions
 
-ZTNA network PEP có thể chỉ biết **connect to HTTPS app**; quyền **GET vs POST**, **read vs write**, **object owner/tenant** thường phải được API/app hoặc một L7 PEP hỗ trợ quyết định. Không ghi **“chỉ read”** vào policy mạng L4 rồi cho rằng DB/API sẽ tự biết quyền.
+A network-level ZTNA PEP may only know **connect to HTTPS app**; distinguishing **GET vs POST**, **read vs write**, or **object owner/tenant** typically belongs to the API/application or a capable L7 PEP. Never write **“read-only”** into an L4 network policy and assume the DB/API will know what that means.
 
-## 18. PAM, just-in-time và truy cập khẩn cấp
+## 18. PAM, Just-in-Time Access, and Emergency Access
 
-Truy cập quản trị có blast radius lớn hơn ordinary apps. Ví dụ SSH tới bastion được dùng để quản lý database hoặc Kubernetes cluster; một kết nối được ZTNA cho phép có thể dẫn đến quyền sâu hơn nếu PAM/host authorization yếu.
+Administrative access has a far larger blast radius than ordinary apps. For example, SSH to a bastion used to manage databases or Kubernetes clusters; a single ZTNA-permitted connection can lead to deep privileges if PAM and host authorization are weak.
 
-### 18.1. Mô hình quyền đặc biệt
+### 18.1. Privileged Access Controls
 
-| Kiểm soát | Mục đích |
+| Control | Purpose |
 | --- | --- |
-| Separate privileged account | Không dùng chung danh tính admin và user thường |
-| Phishing-resistant MFA | Giảm rủi ro chiếm quyền từ login phishing |
-| Just-in-time (JIT) | Chỉ mở quyền trong khung thời gian/ticket |
-| Privileged Access Management (PAM) | Quản lý đặc quyền, secret checkout, approval/session |
-| Bastion/session proxy | Hạn chế direct SSH/RDP tới mọi host |
-| Endpoint posture | Chỉ thiết bị admin được quản lý và kiểm tra |
-| Command/session audit | Điều tra thao tác nhạy cảm theo chính sách riêng tư |
-| Backend RBAC | Admin chỉ được thao tác trên hệ thống được cấp |
+| Separate privileged account | Never share admin and daily user identities |
+| Phishing-resistant MFA | Reduces compromise from login phishing |
+| Just-in-time (JIT) | Opens access only for a ticket/time window |
+| Privileged Access Management (PAM) | Manages elevation, secret checkout, approvals/sessions |
+| Bastion/session proxy | Prevents direct SSH/RDP to every host |
+| Endpoint posture | Permits only managed, verified admin devices |
+| Command/session audit | Investigates sensitive actions per privacy policy |
+| Backend RBAC | Restricts admins to authorized target systems |
 
-### 18.2. Không dùng ZTNA làm substitute cho privileged identities
+### 18.2. Do Not Substitute ZTNA for Privileged Identities
 
-Quyền **kết nối SSH TCP 22** không tự cấp quyền **root**. Cần host key verification, SSH certificate/key rotation, tài khoản host, sudo/RBAC và kiểm soát session. Tương tự, quyền kết nối **Kubernetes API** không thay RBAC/admission của cluster.
+Permission to **connect over SSH TCP 22** does not grant **root**. Host key verification, SSH certificate/key rotation, host accounts, sudo/RBAC, and session controls remain mandatory. Likewise, permission to connect to the **Kubernetes API** does not replace cluster RBAC or admission controls.
 
-### 18.3. Break-glass khi IdP/ZTNA unavailable
+### 18.3. Break-Glass When IdP/ZTNA Is Unavailable
 
-Thiết kế **khả năng khôi phục có giới hạn**, không đặt một bypass public vĩnh viễn:
+Design **bounded recovery capabilities**, not a permanent public bypass:
 
-1. Định nghĩa **kịch bản kích hoạt** và người phê duyệt.
-2. Chuẩn bị **đường quản trị độc lập** theo khả năng hạ tầng (out-of-band, console, segmented emergency VPN).
-3. Có chứng thực mạnh, credential cất giữ an toàn, owner và logging.
-4. Giới hạn đúng **hosts/service/ports**, thời hạn và audit.
-5. Thử định kỳ trong lab/DR exercise.
-6. Thu hồi quyền tạm và đối chiếu logs sau sự cố.
+1. Define **activation criteria** and approvers.
+2. Prepare an **independent administrative path** appropriate to the infrastructure (out-of-band, console, segmented emergency VPN).
+3. Enforce strong authentication, secure credential custody, clear ownership, and logging.
+4. Scope strictly to **target hosts/services/ports**, time limit, and audit.
+5. Test periodically in lab/DR exercises.
+6. Revoke temporary access and reconcile logs after the incident.
 
-**Break-glass phải được thử ngay cả khi IdP, endpoint agent hoặc ZTNA cloud service không truy cập được.** Một tài khoản “emergency” vẫn phụ thuộc đúng IdP đang lỗi không đủ là đường phục hồi.
+**Break-glass must be tested while the IdP, endpoint agent, and ZTNA cloud service are unreachable.** An “emergency” account that still depends on the broken IdP is not a recovery path.
 
-### 18.4. Không đưa data-plane fail-open làm mặc định
+### 18.4. Never Default the Data Plane to Fail-Open
 
-Nếu ZTNA broker mất kết nối, một số session đang hoạt động có thể tiếp tục tồn tại theo cơ chế sản phẩm. Phải ghi rõ **fail mode, session TTL, revocation limitations và monitoring**; không cho broker tự chấp nhận kết nối mới mà chưa xác thực chỉ để tăng availability.
+If the ZTNA broker loses connectivity, active sessions may remain alive depending on product design. Explicitly document **fail mode, session TTL, revocation limits, and monitoring**; never allow the broker to accept unauthenticated new connections merely to boost availability.
 
-## 19. Cloud, Kubernetes, service mesh và machine-to-machine access
+## 19. Cloud, Kubernetes, Service Mesh, and Machine-to-Machine Access
 
-### 19.1. ZTNA cho ứng dụng cloud
+### 19.1. ZTNA for Cloud Applications
 
-Ứng dụng ở VPC/VNet có thể nằm sau private load balancer, container service hoặc Kubernetes Service. Connector đặt trong cloud phải có **private route và firewall** đến app, tránh công bố public LB ngoài ZTNA không được kiểm soát.
+Applications in a VPC/VNet may sit behind a private load balancer, container service, or Kubernetes Service. Cloud connectors must have **private routes and firewalls** to the app, avoiding uncontrolled public LBs outside ZTNA.
 
-Lớp bảo vệ:
+Defense layers:
 
-1. **ZTNA user policy** cấp quyền tới app.
-2. **Cloud security group/network firewall** chỉ cho connector/broker path được duyệt.
-3. **Kubernetes NetworkPolicy** giới hạn ingress tới backend Pods nếu CNI thực thi.
-4. **Service mesh mTLS/AuthorizationPolicy** xác thực workload peers khi triển khai.
-5. **Application/API authorization** kiểm tra JWT/audience/scope/tenant.
+1. **ZTNA user policy** grants access to the app.
+2. **Cloud security groups/network firewalls** permit only approved connector/broker paths.
+3. **Kubernetes NetworkPolicy** restricts ingress to backend Pods where CNI enforces it.
+4. **Service mesh mTLS/AuthorizationPolicy** authenticates workload peers where deployed.
+5. **Application/API authorization** validates JWT/audience/scope/tenant.
 
-### 19.2. Không xem ZTNA như Kubernetes NetworkPolicy
+### 19.2. Do Not Treat ZTNA as Kubernetes NetworkPolicy
 
-ZTNA có thể giới hạn **người dùng từ xa tới private app**, nhưng một Pod bị xâm nhập trong cùng cluster vẫn có thể gọi backend trực tiếp nếu network/mesh policy rộng. Cần **east–west microsegmentation** riêng.
+ZTNA can govern **remote users reaching a private app**, whereas a compromised Pod inside the same cluster can still call the backend directly if network/mesh policies are permissive. Dedicated **east–west microsegmentation** is still required.
 
-### 19.3. Truy cập máy-máy
+### 19.3. Machine-to-Machine Access
 
-Nếu hệ thống backup on-prem cần ghi dữ liệu vào storage cloud, một **site-to-site VPN/IPsec, private interconnect, service mesh mTLS hoặc workload identity** có thể thích hợp hơn một user-facing ZTNA. Dùng **service principals và resource authorization**; không tự đặt thông tin đăng nhập user lên batch servers để giữ kết nối.
+If an on-prem backup system needs to write data to cloud storage, a **site-to-site VPN/IPsec tunnel, private interconnect, service mesh mTLS, or workload identity** is typically more appropriate than user-facing ZTNA. Use **service principals and resource authorization**; never embed human user credentials onto batch servers to keep connections alive.
 
-### 19.4. API gateway và access token
+### 19.4. API Gateways and Access Tokens
 
-Một client ZTNA được phép kết nối API vẫn cần **access token đúng issuer/audience và scope**, backend cần object/tenant authorization. Đường ZTNA không tự biến một ID token thành API access token hoặc bỏ qua application authentication.
+A ZTNA client permitted to connect to an API still needs an **access token with the right issuer, audience, and scope**, and the backend must perform object/tenant authorization. A ZTNA path does not turn an ID token into an API access token or bypass application authentication.
 
-### 19.5. Multi-cloud/multi-region
+### 19.5. Multi-Cloud/Multi-Region
 
-Nếu connector ở nhiều regions:
+When connectors operate across multiple regions:
 
-- Thiết kế policy/trust đồng nhất nhưng giới hạn dữ liệu theo region.
-- Test DNS, latency, PoP routing và certificate chain.
-- Kiểm tra compliance/data residency của **broker data plane**.
-- Giới hạn cross-region failover vào những backends được duyệt.
-- Ghi correlation logs xuyên regions theo quyền và retention.
+- Design consistent policy/trust while constraining data paths per region.
+- Test DNS, latency, PoP routing, and certificate chains.
+- Verify compliance and data residency of the **broker data plane**.
+- Restrict cross-region failover to approved backends.
+- Correlate logs across regions according to access rights and retention rules.
 
-### 19.6. Zero Trust và nội bộ văn phòng
+### 19.6. Zero Trust and On-Premises Offices
 
-Migration chỉ user remote nhưng vẫn cho phép nhân viên **ở LAN công ty truy cập thẳng** mọi app nhạy cảm có thể tạo posture inconsistent. Tùy mô hình, có thể áp **ZTNA same-access policy bất kể user location** hoặc kết hợp NAC/microsegmentation; không coi việc cắm vào văn phòng là bằng chứng user đã được phép.
+Migrating only remote users while letting employees **on the corporate LAN reach every sensitive app directly** creates inconsistent security posture. Depending on your model, apply **consistent ZTNA access policies regardless of user location** or combine NAC and microsegmentation; never treat plugging into an office jack as proof of authorization.
 
-## 20. Observability: đo hiệu quả thay vì chỉ đếm login thành công
+## 20. Observability: Measuring Effectiveness Instead of Counting Successful Logins
 
-### 20.1. Nguồn telemetry
+### 20.1. Telemetry Sources
 
-| Nguồn | Thông tin có thể cung cấp | Giới hạn |
+| Source | Information Provided | Limitations |
 | --- | --- | --- |
-| **ZTNA broker/PEP logs** | Identity, resource, session, policy decision, device state | Không biết mọi object/backend data access |
-| **IdP logs** | MFA, token/session issuance, risky sign-ins | Không tự chứng minh đường mạng đã được giới hạn |
-| **MDM/EDR** | Device compliance, detections, risk updates | Posture có thể stale |
-| **Connector logs/health** | App connection, transport errors, PoP/relay, backend reachability | Không luôn thấy user identity chi tiết |
-| **VPN gateway** | User/assigned IP/routes/legacy connections | Không tự chứng minh app-level authorization |
-| **Cloud firewall/flow logs** | CIDR/port/NAT/allow-deny ở ranh giới cloud | Không thấy mọi payload/user identity |
-| **DNS resolver logs** | FQDN và lỗi phân giải | Không chứng minh mọi kết nối dùng resolver này |
-| **App/API/database logs** | Operation, user/tenant, authorization verdict | Không thấy packet bị chặn trước app |
-| **PAM/session audit** | Privileged access actions | Chỉ các phiên qua PAM được instrumented |
+| **ZTNA broker/PEP logs** | Identity, resource, session, policy decision, device state | Does not see every object/backend data access |
+| **IdP logs** | MFA, token/session issuance, risky sign-ins | Does not prove network paths are restricted |
+| **MDM/EDR** | Device compliance, detections, risk updates | Posture may be stale |
+| **Connector logs/health** | App connections, transport errors, PoP/relay, backend reachability | Does not always show granular user identity |
+| **VPN gateway** | User/assigned IP/routes/legacy connections | Does not prove app-level authorization |
+| **Cloud firewall/flow logs** | CIDR/port/NAT/allow-deny at cloud boundaries | Does not see all payloads/user identities |
+| **DNS resolver logs** | Queried FQDNs and resolution errors | Does not prove all connections used that resolver |
+| **App/API/database logs** | Operation, user/tenant, authorization verdict | Does not see packets blocked before reaching the app |
+| **PAM/session audit** | Privileged access actions | Covers only sessions routed through PAM |
 
-### 20.2. Các KPI/KRI có ý nghĩa
+### 20.2. Meaningful KPIs and KRIs
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| % ứng dụng có owner và dependency inventory | Mức độ sẵn sàng migration |
-| % remote users truy cập đúng app mà không cần VPN route rộng | Kết quả chuyển đổi quyền |
-| Số subnet/ports reachable từ user sau migration | Bề mặt lateral movement còn lại |
-| % apps có policy theo named resource và conditional access | Mức độ least privilege |
-| Số connector có egress allow-all | Rủi ro connector overprivilege |
-| Session revocation latency sau disable user/posture failure | Hiệu lực thu hồi |
-| ZTNA allow/deny by app, role, posture | Tình trạng sử dụng chính sách |
-| Application success rate/latency p95/p99 | Tác động người dùng |
-| Number of DNS/SSO/agent conflicts | Vấn đề coexistence |
-| Direct-backend bypass findings | Khả năng bảo vệ ngoài broker |
-| VPN exceptions quá hạn | Technical debt còn lại |
-| MTTR và support tickets theo app/device | Độ ổn định triển khai |
+| % apps with owner and dependency inventory | Migration readiness |
+| % remote users accessing apps without broad VPN routes | Access transformation progress |
+| Number of subnets/ports reachable per user post-migration | Remaining lateral movement surface |
+| % apps with named-resource and conditional access policies | Least-privilege maturity |
+| Number of connectors with allow-all egress | Connector overprivilege risk |
+| Session revocation latency after user disable / posture failure | Enforcement effectiveness |
+| ZTNA allow/deny by app, role, and posture | Policy usage profile |
+| Application success rate / p95/p99 latency | User impact |
+| Number of DNS/SSO/agent conflicts | Coexistence stability |
+| Direct-backend bypass findings | Protection beyond the broker |
+| Overdue VPN exceptions | Remaining technical debt |
+| MTTR and support tickets by app/device | Rollout stability |
 
-### 20.3. Quyền riêng tư và tối thiểu hóa logs
+### 20.3. Privacy and Log Minimization
 
-Logs ZTNA có thể tiết lộ **user, location/IP, lịch sử truy cập app, posture và thông tin thiết bị**. Cần:
+ZTNA logs can reveal **users, locations/IPs, app access history, posture, and device details**. Ensure:
 
-- Mục đích sử dụng và retention minh bạch.
-- RBAC cho SOC/help desk/application owner theo nhu cầu.
-- Pseudonymization/redaction khi phân tích tập trung.
-- Tránh lưu **Bearer token, private keys, cookies, nội dung nhạy cảm**.
-- Audit người đã truy cập hoặc xuất logs.
+- Clear usage purpose and retention policies.
+- Role-based access (RBAC) for SOC, help desk, and application owners on a need-to-know basis.
+- Pseudonymization/redaction during centralized analytics.
+- Avoidance of storing **Bearer tokens, private keys, cookies, or sensitive payloads**.
+- Auditing of who accesses or exports logs.
 
-### 20.4. Log giả lập: access bị từ chối vì posture
+### 20.4. Simulated Log: Access Denied Due to Posture
 
 ~~~json
 {
@@ -904,9 +904,9 @@ Logs ZTNA có thể tiết lộ **user, location/IP, lịch sử truy cập app,
 }
 ~~~
 
-**MFA hợp lệ nhưng posture không đạt ⇒ vẫn có thể deny.** Đây là schema tự xây dựng cho lab, không phải log chuẩn của một vendor.
+**MFA passed, yet posture failed ⇒ still denied.** This is a synthetic lab schema, not a specific vendor’s log format.
 
-### 20.5. Log giả lập: phát hiện VPN route bypass
+### 20.5. Simulated Log: Detecting a VPN Route Bypass
 
 ~~~json
 {
@@ -926,11 +926,11 @@ Logs ZTNA có thể tiết lộ **user, location/IP, lịch sử truy cập app,
 }
 ~~~
 
-Đây là tình huống giả lập cho thấy **policy ZTNA deny chưa phải bảo vệ thực sự** nếu ứng dụng vẫn có đường VPN khác. Cần phối hợp route/firewall logs để chứng minh path thật và tác động.
+This simulated event shows that a **ZTNA policy deny is not real protection** if the application remains reachable via another VPN route. Route and firewall logs must be correlated to prove actual paths and impact.
 
-## 21. Mô hình chính sách ZTNA trung lập với sản phẩm
+## 21. Vendor-Neutral ZTNA Policy Model
 
-YAML dưới đây mô tả **ý định bảo mật, điều kiện phê duyệt và bằng chứng kiểm thử**. Nó **không phải cấu hình áp trực tiếp** vào một dịch vụ ZTNA, firewall, VPN, IdP hoặc Kubernetes:
+The YAML below expresses **security intent, approval conditions, and test evidence**. It is **not a directly deployable configuration** for any ZTNA service, firewall, VPN, IdP, or Kubernetes cluster:
 
 ~~~yaml
 ztnaMigrationPolicy:
@@ -1033,27 +1033,27 @@ ztnaMigrationPolicy:
     maintainBreakGlassAccess: true
 ~~~
 
-### 21.1. Phạm vi thực thi của YAML
+### 21.1. Enforcement Scope of the YAML
 
-Một trường như **denyLegacyPathAfterAcceptance: true** không tự tắt VPN route. Cần mapping yêu cầu sang **VPN gateway ACL, firewall, identity group và application publishing policy** của sản phẩm thực. Tương tự, **maxSessionAge** hoặc **sessionAudit** phải được gán giá trị do security policy phê duyệt, không được coi string mô tả là cấu hình đã enforce.
+A field like **denyLegacyPathAfterAcceptance: true** does not automatically turn off a VPN route. Each requirement must be mapped into **real VPN gateway ACLs, firewalls, identity groups, and application publishing policies** in your actual products. Similarly, **maxSessionAge** or **sessionAudit** must be given security-approved concrete values rather than treating descriptive strings as enforced configuration.
 
-### 21.2. Phải kiểm tra nguồn dữ liệu đầu vào
+### 21.2. Input Data Sources Must Be Verified
 
-Policy chỉ đáng tin khi:
+A policy is only as trustworthy as its inputs:
 
-- IdP group không bị thêm thành viên trái phép.
-- Device posture đến từ agent/cert/MDM được xác minh.
-- App resource trong catalog có owner và endpoint xác định.
-- Connector group/pool thực sự giới hạn network reachability.
-- Policy version và audit records được bảo vệ khỏi chỉnh sửa tùy tiện.
+- IdP groups cannot have unauthorized members added.
+- Device posture comes from verified agents/certificates/MDMs.
+- Cataloged app resources have defined owners and endpoints.
+- Connector groups/pools genuinely constrain network reachability.
+- Policy versions and audit records are protected against unauthorized tampering.
 
-### 21.3. Policy có thể là app connect, không phải business action
+### 21.3. Policy May Only Govern App Connect, Not Business Actions
 
-Nếu PEP chỉ hỗ trợ **TCP connect** tới HTTPS service, nó không tự phân biệt **read/write/export** bên trong API. **Authorization theo operation và object thuộc application hoặc L7 gateway có khả năng thực thi thật**. Đừng dùng một YAML intent để bỏ qua kiểm tra ở backend.
+If the PEP supports only **TCP connect** to an HTTPS service, it cannot distinguish **read/write/export** inside the API. **Operation- and object-level authorization belongs to the application or an L7 gateway capable of enforcing it.** Never use a YAML intent statement to skip backend checks.
 
-## 22. Pseudocode của quyết định truy cập và thu hồi phiên
+## 22. Pseudocode for Access Decisions and Session Revocation
 
-Ví dụ logic **phòng vệ**; không phải mã của vendor và không chứa cơ chế bypass:
+This is **defensive** logic; it is not vendor code and contains no bypass mechanisms:
 
 ~~~text
 evaluateAccess(request):
@@ -1102,362 +1102,362 @@ onIdentityDisabledOrDeviceNonCompliant(event):
     emitRedactedAuditEvent()
 ~~~
 
-### 22.1. Tính liên tục không phải khẩu hiệu
+### 22.1. Continuity Is Not a Slogan
 
-**monitorPostureAndIdentityChanges=true** là một mong muốn; triển khai phải nêu:
+**monitorPostureAndIdentityChanges=true** states an intent; implementation must specify:
 
-- Hệ thống nhận events từ IdP/MDM/EDR qua cơ chế nào?
-- Tần suất poll và cache TTL?
-- Phiên TCP/WebSocket/SSH đang mở có bị đóng không?
-- Nếu event source unavailable, policy xử lý thế nào?
-- **Revocation SLA** được đo từ khi nào tới khi nào?
+- Through what mechanism does the system receive events from IdP/MDM/EDR?
+- What are the polling intervals and cache TTLs?
+- Are open TCP/WebSocket/SSH sessions closed?
+- If the event source is unavailable, how does the policy respond?
+- From which event to which enforcement state is the **revocation SLA** measured?
 
-Đừng ghi **“continuous authorization”** chỉ vì người dùng phải đăng nhập mỗi ngày một lần.
+Do not label a system **“continuous authorization”** merely because users must log in once per day.
 
-### 22.2. Tránh fail-open khi đánh giá policy lỗi
+### 22.2. Avoid Fail-Open on Policy Evaluation Errors
 
-Một missing attribute, timeout từ IdP hoặc invalid device attestation không được tự biến thành **Allow** chỉ để giữ availability. Phải định nghĩa **policy-specific fail mode**, exception có owner, expiry, logging và kế hoạch khôi phục.
+A missing attribute, IdP timeout, or invalid device attestation must not turn into **Allow** merely to preserve availability. Define **policy-specific fail modes**, owned and time-bound exceptions, logging, and recovery plans.
 
-### 22.3. PEP phải gắn session với đúng resource
+### 22.3. PEP Must Bind the Session to the Exact Resource
 
-Nếu người dùng được cấp **HR portal HTTPS**, PEP/connector không nên chấp nhận một request tùy ý tới **HR database:5432** chỉ vì chúng cùng subnet. Mapping FQDN/DNS/virtual IP cần được ràng buộc với **approved destination/port và actual backend connection**, bao gồm redirect/alternate addresses.
+If a user is granted the **HR portal HTTPS**, the PEP/connector must not accept an arbitrary request to the **HR database:5432** simply because they share a subnet. FQDN/DNS/virtual-IP mappings must be bound to the **approved destination/port and actual backend connection**, including redirects and alternate addresses.
 
-### 22.4. Resource identity độc lập địa chỉ IP
+### 22.4. Resource Identity Independent of IP Addresses
 
-IP có thể thay do cloud autoscaling. Tuy dùng FQDN/app ID linh hoạt, vẫn cần **DNS integrity, TLS server identity, connector routing** và cơ chế hạn chế app catalog để không chuyển quyền nhầm đích.
+IPs can change due to cloud autoscaling. Even with flexible FQDN/app IDs, you still need **DNS integrity, TLS server identity, connector routing**, and app catalog constraints so traffic cannot be redirected to unintended targets.
 
-## 23. Lộ trình migration theo giai đoạn
+## 23. Phased Migration Roadmap
 
-### Giai đoạn 0 – Sponsor, scope và tiêu chí thành công
+### Phase 0 – Sponsor, Scope, and Success Criteria
 
-Trước khi mua/cài sản phẩm, xác định:
+Before purchasing or deploying products, define:
 
-- Phạm vi: remote human access, partner access, admin access hay cả workload connectivity?
-- Apps đầu tiên và apps bị loại trừ.
-- Tài sản nhạy cảm cần bảo vệ; trust zones, compliance và data residency.
-- Ai là **service owner, identity owner, network owner, SOC owner** và sponsor.
-- Mục tiêu về **latency, availability, revoke SLA, help desk tickets, security exposure**.
-- Cơ chế rollback/break-glass.
+- Scope: remote human access, partner access, admin access, or also workload connectivity?
+- Initial target apps and excluded apps.
+- Sensitive assets to protect; trust zones, compliance, and data residency.
+- Who holds the **service owner, identity owner, network owner, SOC owner**, and sponsor roles.
+- Targets for **latency, availability, revoke SLA, help desk tickets, and security exposure**.
+- Rollback and break-glass mechanisms.
 
-### Giai đoạn 1 – Khám phá và baseline
+### Phase 1 – Discovery and Baseline
 
-1. Inventory VPN routes, users, groups, DNS, apps, protocols, dependencies.
-2. Đọc firewall/flow/DNS logs được phép và xác minh với application owners.
-3. Ghi **current exposure** theo user group và subnet/service.
-4. Xây app catalog và phân nhóm **A/B/C/D/E** ở mục 7.
-5. Thu thập latency, session rates, failures, peak user counts.
-6. Ghi các exceptions VPN hiện có với owner và reason.
+1. Inventory VPN routes, users, groups, DNS, apps, protocols, and dependencies.
+2. Inspect authorized firewall/flow/DNS logs and validate them with application owners.
+3. Document **current exposure** by user group and subnet/service.
+4. Build the app catalog and classify **A/B/C/D/E** as described in Section 7.
+5. Collect baseline latency, session rates, failures, and peak user counts.
+6. Document existing VPN exceptions with owners and reasons.
 
-### Giai đoạn 2 – Identity, posture và connector foundation
+### Phase 2 – Identity, Posture, and Connector Foundation
 
-1. Kiểm tra IdP federation, MFA, group ownership và lifecycle.
-2. Thiết lập MDM/EDR posture source và exception process.
-3. Triển khai connector pools ở trust zones phù hợp.
-4. Giới hạn connector egress tới đúng resources, không route all subnets.
-5. Cấu hình DNS/private zones, TLS trust và certificate rotation.
-6. Bật logs/correlation và health metrics.
-7. Kiểm thử HA, broker/control-plane outage mode.
+1. Verify IdP federation, MFA, group ownership, and lifecycle workflows.
+2. Establish MDM/EDR posture sources and an exception process.
+3. Deploy connector pools in the appropriate trust zones.
+4. Restrict connector egress to exact resources; do not route all subnets.
+5. Configure DNS/private zones, TLS trust, and certificate rotation.
+6. Enable log correlation and health metrics.
+7. Test HA and broker/control-plane outage modes.
 
-### Giai đoạn 3 – Pilot web apps ít rủi ro
+### Phase 3 – Low-Risk Web App Pilot
 
-- Chọn app web có owner, HTTPS chuẩn, redirect dễ kiểm soát.
-- Dùng nhóm người dùng **đại diện cho các OS/location/identity profiles**.
-- Chạy positive tests cho use cases nghiệp vụ và **negative tests** cho app không được quyền.
-- Đảm bảo những kết nối pilot không được cấp quyền qua đường VPN cũ tới app đang thử.
-- Đo latency, support cases, UX và certificate errors.
+- Choose an owned web app with standard HTTPS and manageable redirects.
+- Select a user cohort **representative of OS, location, and identity profiles**.
+- Execute positive tests for business workflows and **negative tests** for unauthorized apps.
+- Ensure pilot connections cannot reach the tested app via the legacy VPN path.
+- Measure latency, support cases, UX, and certificate errors.
 
-### Giai đoạn 4 – Mở rộng theo wave
+### Phase 4 – Wave-Based Expansion
 
-Chuyển từng nhóm:
+Migrate wave by wave:
 
 1. Standard employee portals.
-2. Restricted business apps có posture/JWT.
-3. Partner/vendor apps có expiry và sponsor.
-4. SSH/RDP/database clients với PAM/JIT.
-5. Legacy apps sau khi xử lý dependencies hoặc giữ segmented VPN có kiểm soát.
+2. Restricted business apps with posture/JWT requirements.
+3. Partner/vendor apps with expiry and sponsor governance.
+4. SSH/RDP/database clients with PAM/JIT.
+5. Legacy apps after resolving dependencies or under controlled segmented VPN exceptions.
 
-**Không xếp theo số lượng user đơn thuần**; ứng dụng có ngưỡng rủi ro cao cần thời gian kiểm thử dài hơn dù có ít user.
+**Do not sequence waves purely by user count**; high-risk applications need longer validation even with few users.
 
-### Giai đoạn 5 – Giảm quyền VPN
+### Phase 5 – Reducing VPN Privileges
 
-Sau khi một app đạt acceptance:
+Once an app passes acceptance:
 
-- Thu hẹp **VPN ACL/route** theo pilot group hoặc tất cả users đã migrate.
-- Rà soát direct IP, alternate public LB và LAN-based bypass.
-- Xóa group VPN được cấp theo thói quen, không cần nữa.
-- Giữ **site-to-site/legacy/emergency paths** đã được phê duyệt riêng.
-- Re-run negative tests để chứng minh nguồn ngoài quyền không còn reachability.
+- Narrow **VPN ACLs/routes** for the pilot group or all migrated users.
+- Audit direct IPs, alternate public LBs, and LAN-based bypasses.
+- Remove legacy VPN groups granted out of habit that are no longer needed.
+- Retain separately approved **site-to-site, legacy, and emergency paths**.
+- Re-run negative tests to prove unauthorized sources no longer have reachability.
 
-### Giai đoạn 6 – Tối ưu và vận hành thường xuyên
+### Phase 6 – Optimization and Steady-State Operations
 
-- Periodic entitlement reviews, deprovisioning audits.
-- Connector pool hardening, upgrades, certificate rotation.
-- Incident/runbook drills và break-glass testing.
-- Access telemetry và policy drift detection.
-- Review chi phí/băng thông/latency/availability cùng owner.
+- Periodic entitlement reviews and deprovisioning audits.
+- Connector pool hardening, upgrades, and certificate rotation.
+- Incident/runbook drills and break-glass testing.
+- Access telemetry and policy drift detection.
+- Regular cost, bandwidth, latency, and availability reviews with owners.
 
-## 24. Canary, change gates, rollback và cutover
+## 24. Canaries, Change Gates, Rollback, and Cutover
 
-### 24.1. Không chuyển cả mạng một lần
+### 24.1. Never Migrate the Entire Network at Once
 
-Một migration hiệu quả dùng **waves nhỏ** và giới hạn blast radius. Ví dụ kế hoạch minh họa:
+Effective migrations use **small waves** and constrain blast radius. Illustrative plan:
 
-| Wave | Workload | Điều kiện mở rộng |
+| Wave | Workload | Expansion Criteria |
 | --- | --- | --- |
-| W0 | Lab/staging | Auth, DNS, TLS, protocol tests và deny đều pass |
-| W1 | Một app web, pilot users | Owners ký nghiệm thu, tickets/latency trong ngưỡng |
-| W2 | Nhiều portal nội bộ | Connector capacity, HA và app mapping ổn định |
+| W0 | Lab/staging | Auth, DNS, TLS, protocol tests, and deny cases all pass |
+| W1 | Single web app, pilot users | Owners sign off, tickets/latency within thresholds |
+| W2 | Multiple internal portals | Connector capacity, HA, and app mappings stable |
 | W3 | Sensitive apps | Managed device, strong MFA, resource authz, revoke SLA pass |
-| W4 | SSH/RDP/DB qua privileged controls | PAM/JIT, audit, protocol compatibility pass |
-| W5 | Legacy/remaining VPN paths | Có thiết kế thay thế hoặc exception time-bound |
+| W4 | SSH/RDP/DB via privileged controls | PAM/JIT, audit, protocol compatibility pass |
+| W5 | Legacy/remaining VPN paths | Replacement design or time-bound exception in place |
 
-### 24.2. Change gates
+### 24.2. Change Gates
 
-Mỗi app chỉ được cutover nếu:
+Cut over each app only when:
 
-1. **Resource owner sign-off**, app catalog và port/dependency coverage xác nhận.
-2. IdP/MFA/posture/risk policy được test trên device types mục tiêu.
-3. Client DNS/TLS/app auth hoạt động **không dùng VPN rộng**.
-4. Connector/backend firewall giới hạn đúng nguồn/đích.
-5. Negative test chặn **user không được phép, device non-compliant, direct backend IP và VPN bypass**.
-6. App success rate, latency và support tickets trong SLO đã duyệt.
-7. Session revocation và break-glass được kiểm tra.
-8. Có telemetry, rollback, incident owner và communication plan.
+1. **Resource owner sign-off**, app catalog, and port/dependency coverage are confirmed.
+2. IdP/MFA/posture/risk policies pass testing across target device types.
+3. Client DNS/TLS/app auth work **without broad VPN access**.
+4. Connector/backend firewalls restrict exact sources and destinations.
+5. Negative tests block **unauthorized users, non-compliant devices, direct backend IPs, and VPN bypass**.
+6. App success rate, latency, and support tickets remain within approved SLOs.
+7. Session revocation and break-glass are verified.
+8. Telemetry, rollback, incident owner, and communication plans are ready.
 
-### 24.3. Rollback theo ứng dụng, không mở rộng đường mạng vô hạn
+### 24.3. Rollback Per Application, Never Unbounded Network Expansion
 
-Nếu cần rollback, ưu tiên:
+If rollback is required, prefer:
 
-- Khôi phục **một app/group specific VPN ACL** trong thời gian giới hạn.
-- Tái áp dụng MFA và source/device restrictions tối thiểu.
-- Giữ connector policy/route không bị xóa nhầm.
-- Theo dõi lưu lượng quay về VPN và ghi ticket expiry.
-- Sau khi sửa, chạy lại **ZTNA allow/deny + VPN bypass** trước khi đóng exception.
+- Restoring an **app/group-specific VPN ACL** for a bounded duration.
+- Reapplying minimum MFA and source/device restrictions.
+- Keeping connector policies and routes intact rather than deleting them by mistake.
+- Monitoring traffic shifting back to VPN and logging an exception expiry ticket.
+- After remediation, re-running **ZTNA allow/deny + VPN bypass** tests before closing the exception.
 
-**Không dùng rollback “allow entire RFC1918”** hoặc bỏ MFA cho mọi users. Nếu không còn cách duy trì dịch vụ mà không vi phạm policy, báo owner/security để có quyết định ngoại lệ có thời hạn.
+**Never roll back via “allow entire RFC1918”** or by removing MFA for all users. If service continuity cannot be preserved without violating policy, escalate to owners and security for a time-bound exception decision.
 
-### 24.4. Security invariants
+### 24.4. Security Invariants
 
-Các điều kiện không được thay đổi dù rollout hay rollback:
+Invariants that must never change during rollout or rollback:
 
-| Bất biến | Cách xác minh |
+| Invariant | Verification Method |
 | --- | --- |
-| Admin endpoints không public | Cloud firewall/asset inventory + negative tests |
-| Former users không được vào app | IdP/PEP effective deny và session revoke |
-| Device trái posture không vào app nhạy cảm | Decision logs + client test |
-| Connector chỉ tới đúng backend | Firewall/effective routes + flow logs |
-| App kiểm tra tenant/object | Backend authorization tests |
-| Không mở route VPN rộng ngoài exception | VPN ACL/route review và network reachability |
-| Credential không lộ trong logs | Log sampling/audit |
+| Admin endpoints are not public | Cloud firewall/asset inventory + negative tests |
+| Former users cannot access apps | IdP/PEP effective deny and session revocation |
+| Non-compliant devices cannot access sensitive apps | Decision logs + client test |
+| Connectors reach only authorized backends | Firewalls/effective routes + flow logs |
+| Apps enforce tenant/object authorization | Backend authorization tests |
+| No broad VPN routes opened outside approved exceptions | VPN ACL/route reviews and reachability tests |
+| Credentials are not exposed in logs | Log sampling/audit |
 
-### 24.5. Trạng thái “migrate xong”
+### 24.5. Definition of “Migrated”
 
-Một app được coi là **migrated** khi user đúng quyền dùng nó ổn định qua ZTNA, source không đúng quyền bị chặn, **đường legacy VPN đã được thu hồi hoặc có exception rõ**, application authorization vẫn thực thi và owner đã chấp thuận kết quả. **Không dựa duy nhất vào dashboard báo số lượt ZTNA login.**
+An app is considered **migrated** when authorized users operate smoothly over ZTNA, unauthorized sources are blocked, **the legacy VPN path is revoked or covered by an explicit exception**, application authorization remains enforced, and the owner has signed off. **Never rely solely on a dashboard showing ZTNA login counts.**
 
-## 25. Ma trận kiểm thử migration trong lab an toàn
+## 25. Safe Lab Migration Test Matrix
 
-**Phạm vi:** chỉ dùng users, endpoints, tenant data, VPN gateways, IdP và ứng dụng **giả lập hoặc được cho phép kiểm thử**. Không sử dụng credential của người khác, không quét subnet bên thứ ba, không thử bypass production ngoài phạm vi được phê duyệt, không thực hiện DoS và không tạo dữ liệu nhạy cảm trong log. Những phép thử thay đổi account/group/route phải chạy trong **lab có rollback**.
+**Scope:** use only **simulated or authorized** users, endpoints, tenant data, VPN gateways, IdPs, and applications. Never use someone else’s credentials, scan third-party subnets, attempt production bypasses outside approved scope, conduct DoS attacks, or emit sensitive data into logs. Tests that alter accounts, groups, or routes must run in a **lab with rollback**.
 
-### 25.1. Positive và negative tests
+### 25.1. Positive and Negative Tests
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| T-01 | Nhân viên sales đã xác thực mạnh, thiết bị compliant, vào Orders portal | Allow đúng HTTPS app |
-| T-02 | Cùng nhân viên truy cập HR portal không được gán | Deny tại PEP, không kết nối backend |
-| T-03 | Chỉ có password, thiếu MFA yêu cầu | Deny hoặc require step-up theo policy |
-| T-04 | IdP assertion giả lập sai issuer/audience/profile | Từ chối, không tạo session |
-| T-05 | User disabled ở IdP trước khi đăng nhập | Deny cấp session mới |
-| T-06 | User bị disable khi session đã mở | Thu hồi theo SLA đã phê duyệt và kiểm chứng data plane |
-| T-07 | User bị gỡ khỏi group có quyền app | Quyền mới bị từ chối, phiên cũ xử lý theo revoke policy |
-| T-08 | Contractor có quyền với Support portal trước expiry | Allow theo phạm vi, MFA và device policy |
-| T-09 | Contractor hết thời hạn quyền | Deny; không giữ VPN legacy đường khác |
-| T-10 | Thiết bị managed, posture đạt baseline | Cho app theo policy tương ứng |
-| T-11 | Thiết bị non-compliant nhưng MFA pass | Deny app nhạy cảm theo posture policy |
-| T-12 | Posture signal stale/missing trong lab | Fail mode theo resource sensitivity; không auto allow-all |
-| T-13 | Thiết bị BYOD truy cập web clientless được phép | Chỉ các tính năng giới hạn đã phê duyệt |
-| T-14 | BYOD cố dùng thick client/protocol ngoài policy | Deny theo catalog/mode |
-| T-15 | User dùng URL/FQDN ứng dụng đã publish | Resolve/route đúng và TLS verification thành công |
-| T-16 | User thử direct private IP tới app không được gán | Không có đường/được PEP hoặc firewall chặn |
-| T-17 | User thử FQDN không thuộc catalog | Deny hoặc không route theo policy |
-| T-18 | VPN pilot group vẫn có route tới app bị ZTNA deny | Test phát hiện bypass; migration gate phải fail |
-| T-19 | VPN ACL của app đã chuyển bị thu hồi cho pilot user | Không còn alternate VPN path tới app |
-| T-20 | VPN còn cần cho legacy app độc lập | Chỉ đúng legacy app/subnet/ports được phép |
-| T-21 | Kết nối VPN và ZTNA clients đồng thời trong lab | Không có DNS/route/PAC conflict ngoài thiết kế |
-| T-22 | ZTNA client reconnect sau sleep/roaming | Session và DNS chính sách hoạt động, không bypass |
-| T-23 | DNS private zone được connector resolve đúng | Backend private IP và TLS hostname đúng |
-| T-24 | A record đúng nhưng AAAA đi ngoài ZTNA path | Detect/deny IPv6 bypass |
-| T-25 | Proxy callback/redirect sang FQDN thứ hai | Chỉ route được duyệt, không mở wildcard ngoài ý |
-| T-26 | App HTTPS có TLS cert sai hostname hoặc chain | Client/connector từ chối, không skip verification |
-| T-27 | Backend nhận header X-Authenticated-User giả từ client | Không tin unverified header |
-| T-28 | Connector corporate-web chỉ được reach Orders/HR ports | Unauthorized backend/DB destination bị chặn |
-| T-29 | Connector muốn mở SSH tới database admin ngoài danh mục | Deny bởi firewall/effective policy |
-| T-30 | Connector pool mất một node/AZ trong lab | Failover theo SLO, policy và logs giữ nguyên |
-| T-31 | Broker/IdP temporarily unavailable trong lab | Fail mode đã duyệt, không cấp quyền mới trái chính sách |
-| T-32 | Connector certificate/key xoay hợp lệ | Kết nối mới tiếp tục được xác thực, không log private key |
-| T-33 | SSH qua privileged ZTNA path, host key hợp lệ | Kết nối đúng bastion, PAM/JIT và host auth hoạt động |
-| T-34 | SSH cố truy cập host không được cấp | Deny dù cùng subnet với bastion |
-| T-35 | RDP client cần channel/UDP theo thiết kế | Compatibility được xác minh; không tự mở toàn mạng |
-| T-36 | SMB/AD legacy app trong lab | Những dependencies cần thiết được ghi/đánh giá; không giả tương thích |
-| T-37 | Database client giữ pooled connection sau expiry | Session/revoke behavior và DB authorization được đo |
-| T-38 | App Orders nhận access token sai audience | Backend/API deny dù ZTNA network allow |
-| T-39 | Token đúng nhưng user truy cập object thuộc tenant khác | Backend deny object authorization |
-| T-40 | Machine workload cố dùng human ZTNA grant | Từ chối hoặc yêu cầu workload-specific identity |
-| T-41 | Admin JIT grant hết thời gian | Không tạo được phiên mới; phiên cũ theo revoke SLA |
-| T-42 | Break-glass drill khi IdP unavailable trong lab | Đường phục hồi có owner/MFA/audit, không mở all-network |
-| T-43 | App chỉ được qua ZTNA nhưng vẫn có public backend LB | Detect, gate fail và containment |
-| T-44 | App đang dùng ZTNA nhưng người dùng ở LAN gọi trực tiếp | Phân tích theo expected internal policy, không mặc định an toàn |
-| T-45 | IAM/connector/firewall rule bị đổi ngoài IaC | Drift/audit alert, change control xử lý |
-| T-46 | ZTNA policy rollout canary rồi rollback | Allow/deny và security invariants vẫn giữ |
-| T-47 | Client không được phép thử app ngoài catalog bằng port khác | Deny hoặc không có route theo policy |
-| T-48 | Kiểm tra application latency p95/p99 sau migration | Trong SLO và user owner nghiệm thu |
+| T-01 | Strongly authenticated sales employee on compliant device accesses Orders portal | Allow exact HTTPS app |
+| T-02 | Same employee attempts unassigned HR portal | Deny at PEP, no backend connection |
+| T-03 | Password only, missing required MFA | Deny or require step-up per policy |
+| T-04 | Simulated IdP assertion with wrong issuer/audience/profile | Reject, no session created |
+| T-05 | User disabled in IdP before sign-in | Deny new session grant |
+| T-06 | User disabled while session is active | Revoke within approved SLA and verify at data plane |
+| T-07 | User removed from app-authorized group | New access denied; active sessions handled per revoke policy |
+| T-08 | Contractor accessing Support portal before expiry | Allow within scope, MFA, and device policy |
+| T-09 | Contractor past grant expiration | Deny; no legacy VPN fallback path |
+| T-10 | Managed device meeting baseline posture | Allow app per matching policy |
+| T-11 | Non-compliant device despite passing MFA | Deny sensitive app per posture policy |
+| T-12 | Posture signal stale/missing in lab | Apply sensitivity-appropriate fail mode; no auto allow-all |
+| T-13 | BYOD accessing approved clientless web app | Only approved restricted features |
+| T-14 | BYOD attempting thick client/out-of-policy protocol | Deny per catalog/mode |
+| T-15 | User accesses published app URL/FQDN | Correct resolution/routing and successful TLS verification |
+| T-16 | User attempts direct private IP to unassigned app | No route / blocked by PEP or firewall |
+| T-17 | User attempts FQDN outside catalog | Deny or unrouted per policy |
+| T-18 | VPN pilot group still has route to ZTNA-denied app | Test flags bypass; migration gate must fail |
+| T-19 | Migrated app’s VPN ACL revoked for pilot user | No alternate VPN path to app |
+| T-20 | VPN still required for standalone legacy app | Only exact legacy app/subnet/ports allowed |
+| T-21 | VPN and ZTNA clients connected simultaneously in lab | No unintended DNS/route/PAC conflicts |
+| T-22 | ZTNA client reconnects after sleep/roaming | Session and DNS policies hold without bypass |
+| T-23 | Private DNS zone resolved correctly by connector | Correct backend private IP and TLS hostname |
+| T-24 | Correct A record while AAAA routes outside ZTNA path | Detect/deny IPv6 bypass |
+| T-25 | Proxy callback/redirect to secondary FQDN | Only approved routes allowed, no unintended wildcards |
+| T-26 | HTTPS app presents invalid TLS cert hostname or chain | Client/connector rejects without skipping verification |
+| T-27 | Backend receives spoofed `X-Authenticated-User` header from client | Untrusted header rejected/stripped |
+| T-28 | `corporate-web` connector reaches only Orders/HR ports | Unauthorized backend/DB destinations blocked |
+| T-29 | Connector attempts SSH to uncataloged DB admin | Denied by firewall/effective policy |
+| T-30 | Connector pool loses one node/AZ in lab | Fails over within SLO; policies and logs preserved |
+| T-31 | Broker/IdP temporarily unavailable in lab | Approved fail mode; no unauthorized new grants |
+| T-32 | Valid connector certificate/key rotation | New connections stay authenticated; private keys not logged |
+| T-33 | SSH via privileged ZTNA path with valid host key | Connects to right bastion; PAM/JIT and host auth work |
+| T-34 | SSH attempt to unauthorized host | Denied even if in the same subnet as bastion |
+| T-35 | RDP client requiring channels/UDP per design | Compatibility verified without opening whole network |
+| T-36 | SMB/AD legacy app in lab | Required dependencies documented/evaluated; no false compatibility assumptions |
+| T-37 | Database client holding pooled connection past expiry | Session/revocation behavior and DB authorization measured |
+| T-38 | Orders app receives access token with wrong audience | Backend/API denies despite ZTNA network allow |
+| T-39 | Valid token used to access another tenant’s object | Backend denies object authorization |
+| T-40 | Machine workload attempts to use human ZTNA grant | Rejected or requires workload-specific identity |
+| T-41 | Admin JIT grant expires | New sessions blocked; existing sessions follow revoke SLA |
+| T-42 | Break-glass drill while IdP is unavailable in lab | Recovery path has owner/MFA/audit without opening all-network access |
+| T-43 | ZTNA-only app still has public backend LB | Detected, gate fails, containment triggered |
+| T-44 | ZTNA app called directly by LAN user | Evaluated against internal policy; never assumed safe |
+| T-45 | IAM/connector/firewall rule modified outside IaC | Drift/audit alert handled via change control |
+| T-46 | ZTNA policy canary rollout followed by rollback | Allow/deny and security invariants preserved |
+| T-47 | Unauthorized client probes non-catalog app via alternate port | Denied or unrouted per policy |
+| T-48 | Application p95/p99 latency check post-migration | Within SLO and signed off by app owner |
 
-### 25.2. Bằng chứng tối thiểu cho mỗi ca
+### 25.2. Minimum Evidence Per Test Case
 
-1. **Environment và giấy phép kiểm thử**, subject/device refs đã che dữ liệu cá nhân.
-2. **Resource ID, FQDN, port, protocol**, app owner và policy version.
-3. Identity evidence **dạng kết quả xác minh**, không lưu token/password/cert private key.
-4. Posture signal source, snapshot age và quyết định theo policy.
-5. **ZTNA broker/PEP decision** và session created/denied/revoked.
-6. **VPN legacy route/ACL status** và actual data path khi thử deny.
+1. **Environment and test authorization**, with personal data masked in subject/device refs.
+2. **Resource ID, FQDN, port, protocol**, app owner, and policy version.
+3. Identity evidence as **verification outcomes**, without storing tokens, passwords, or private keys.
+4. Posture signal source, snapshot age, and policy decision.
+5. **ZTNA broker/PEP decision** and session created/denied/revoked state.
+6. **Legacy VPN route/ACL state** and actual data path during deny tests.
 7. **Connector→backend firewall evidence**, DNS/TLS/server identity.
-8. **Application authorization outcome** độc lập network.
-9. Thời điểm, request ID, latency, flow logs và **nguồn tạo evidence**.
-10. Tác động tới client hợp lệ và rollback ticket nếu có thay đổi.
+8. **Application authorization outcome** independent of network controls.
+9. Timestamps, request ID, latency, flow logs, and **evidence source**.
+10. Impact on legitimate clients and rollback ticket if changes were made.
 
-### 25.3. Vì sao chỉ thấy “Access denied” chưa đủ?
+### 25.3. Why Seeing “Access Denied” Is Not Enough
 
-Một lỗi UI **Access denied** có thể do IdP, ZTNA policy, posture, connector DNS, upstream TLS, backend 403 hoặc client không có route. Để kết luận **ZTNA resource policy đã deny đúng**, cần thấy **PEP decision từ chối**, không có connector→backend flow được phép, và **không tồn tại path khác** qua VPN/Internet/LAN theo phạm vi cần bảo vệ.
+A UI error stating **Access denied** could stem from the IdP, ZTNA policy, posture, connector DNS, upstream TLS, backend 403, or missing client route. To prove **the ZTNA resource policy properly denied access**, you must verify a **PEP deny decision**, no permitted connector→backend flow, and **no alternate path** via VPN, Internet, or LAN within the protected scope.
 
-### 25.4. Vì sao một kết nối thành công chưa đủ?
+### 25.4. Why a Successful Connection Is Not Enough
 
-Nếu một pilot user gọi Orders thành công, có thể request **đi qua VPN cũ** vì DNS/route precedence thay vì ZTNA. Cần kiểm tra **PEP session ID, connector flow, application logs và đường legacy VPN**. Tương tự, backend HTTP 200 không cho biết thiết bị đã qua posture check.
+If a pilot user opens Orders successfully, the request might have **traversed the old VPN** due to DNS/route precedence rather than ZTNA. Inspect the **PEP session ID, connector flows, application logs, and legacy VPN path**. Likewise, a backend HTTP 200 does not prove the device passed a posture check.
 
-### 25.5. Thử thu hồi phiên đúng nghĩa
+### 25.5. Testing Real Session Revocation
 
-Một ca hiệu quả:
+An effective test:
 
-1. Đăng nhập user lab được cấp quyền và mở kết nối hợp lệ tới app.
-2. Ghi thời điểm session active và policy version.
-3. Disable user hoặc làm posture non-compliant trong lab theo quyền.
-4. Theo dõi **khi nào kết nối mới bị chặn**.
-5. Theo dõi **khi nào session đang mở ngừng được sử dụng**.
-6. So sánh với SLA/TTL và tìm cache/long-lived session limitations.
-7. Đối chiếu application logs, không chỉ nhìn trạng thái portal.
+1. Sign in as an authorized lab user and open a valid app connection.
+2. Record the active session timestamp and policy version.
+3. Disable the user or mark device posture non-compliant in the lab as authorized.
+4. Observe **when new connections are blocked**.
+5. Observe **when the active session stops working**.
+6. Compare against the SLA/TTL and identify cache or long-lived session limitations.
+7. Correlate application logs rather than looking only at portal UI state.
 
-**Không giả định tất cả giao thức TCP hoặc phiên đã thiết lập bị đóng cùng một thời điểm.** Kết quả phải phản ánh đúng năng lực và fail mode thực của sản phẩm.
+**Do not assume all TCP protocols or established sessions close at the exact same instant.** Results must reflect the product’s true capability and fail mode.
 
-## 26. Runbook: user không truy cập được ứng dụng sau cutover
+## 26. Runbook: Users Cannot Reach an Application After Cutover
 
-**Tình huống:** Nhân viên thuộc nhóm sales được chuyển từ VPN sang ZTNA. Sau cutover, một số người không vào được Orders portal; những người khác vẫn hoạt động. Phản hồi support là **“ZTNA không chạy”** nhưng chưa xác định lớp gây lỗi.
+**Scenario:** Sales employees migrated from VPN to ZTNA. After cutover, several users cannot reach the Orders portal while others work fine. Support reports **“ZTNA is broken”** without identifying the failing layer.
 
-### Giai đoạn 1 – Phân loại triệu chứng
+### Stage 1 – Symptom Triage
 
-| Triệu chứng | Nhóm nguyên nhân cần xem |
+| Symptom | Suspected Cause Group |
 | --- | --- |
-| Không vào được portal đăng nhập | DNS/proxy/Internet reachability, IdP outage |
-| MFA loop hoặc redirect error | IdP federation, cookies/callback, time skew |
+| Cannot reach login portal | DNS/proxy/Internet reachability, IdP outage |
+| MFA loop or redirect error | IdP federation, cookies/callback, clock skew |
 | “Device not compliant” | MDM/EDR sync, enrollment, posture policy |
 | “Application not assigned” | Group membership, catalog, user role |
-| DNS NXDOMAIN/private hostname sai | Client ZTNA DNS mapping, split DNS, resolver |
-| Connection timeout sau khi PEP allow | Connector health, route/firewall, backend listener |
+| DNS NXDOMAIN or wrong private hostname | Client ZTNA DNS mapping, split DNS, resolver |
+| Connection timeout after PEP allow | Connector health, route/firewall, backend listener |
 | HTTPS certificate/hostname error | TLS SAN/SNI, connector upstream trust |
 | HTTP 401/403 | API authentication/authorization, user/tenant rights |
-| Chỉ Windows/Mac/mobile lỗi | Agent compatibility, OS DNS/network filters |
-| Chỉ ngoài văn phòng lỗi | Network path, captive portal, Internet/PoP |
-| Chỉ sau sleep/resume lỗi | Cached DNS/route/session, agent reconnection |
-| Chỉ một region lỗi | Connector pool/PoP routing/zone availability |
+| Only Windows/Mac/mobile fails | Agent compatibility, OS DNS/network filters |
+| Only off-office network fails | Network path, captive portal, Internet/PoP |
+| Fails only after sleep/resume | Cached DNS/route/session, agent reconnection |
+| Fails only in one region | Connector pool/PoP routing/zone availability |
 
-### Giai đoạn 2 – Thu thập sự kiện không lộ bí mật
+### Stage 2 – Collect Events Without Exposing Secrets
 
-Ghi **app ID, thời điểm, request ID, client OS/agent version, user ref, device compliance state, location loại mạng, IdP result, PEP decision, connector health, backend status**. **Không yêu cầu user gửi mật khẩu, token, private key hoặc screenshot chứa secrets**.
+Record **app ID, timestamp, request ID, client OS/agent version, user ref, device compliance state, network type/location, IdP result, PEP decision, connector health, and backend status**. **Never ask users to send passwords, tokens, private keys, or screenshots containing secrets.**
 
-### Giai đoạn 3 – Đi theo chuỗi kiểm tra
+### Stage 3 – Follow the Verification Chain
 
-1. **Identity:** IdP login/MFA có thành công và token/assertion thuộc đúng app không?
-2. **Assignment:** User/group có quyền app đúng policy version không?
-3. **Device posture:** endpoint đủ điều kiện và signal có còn hiệu lực không?
-4. **Client DNS/routing:** FQDN đi qua ZTNA path hay trôi vào VPN/ISP resolver?
-5. **Broker/PEP:** request có decision gì, session đã được tạo không?
-6. **Connector:** healthy, đúng pool/region và có route tới backend không?
-7. **Backend TLS:** certificate/hostname/chain đúng không?
-8. **Application:** có listener, health và quyền user/tenant không?
-9. **Alternatives:** app có đường Internet/VPN/LAN không được dự kiến không?
-10. **Evidence:** correlate logs cùng timestamps/request IDs.
+1. **Identity:** Did IdP login/MFA succeed and do the token/assertion target the right app?
+2. **Assignment:** Does the user/group hold app entitlement under the active policy version?
+3. **Device posture:** Is the endpoint compliant and is the signal fresh?
+4. **Client DNS/routing:** Does the FQDN take the ZTNA path or drift to a VPN/ISP resolver?
+5. **Broker/PEP:** What decision was recorded and was a session created?
+6. **Connector:** Is it healthy, in the right pool/region, and able to reach the backend?
+7. **Backend TLS:** Are certificate/hostname/chain valid?
+8. **Application:** Is the listener healthy, and does the user/tenant hold rights?
+9. **Alternatives:** Does the app have unintended Internet/VPN/LAN paths?
+10. **Evidence:** Correlate logs using matching timestamps and request IDs.
 
-### Giai đoạn 4 – Khắc phục phạm vi hẹp
+### Stage 4 – Narrow Remediation
 
-- Sai group assignment: xác minh **owner approval** trước sửa, không cấp all-apps.
-- Posture stale: xử lý MDM/EDR health, không tự vô hiệu hóa posture cho toàn tổ chức.
-- DNS sai: sửa private DNS/agent config, không gán public resolver tùy tiện.
-- Connector lỗi: thay pool/repair network/cert theo runbook, không công bố backend public.
-- App 401/403: chuyển tới app owner kiểm tra token/resource rights, không nới network ACL.
-- Legacy protocol không hỗ trợ: dùng **segmented VPN exception có hạn**, không đánh đồng với migration thành công.
+- Wrong group assignment: verify **owner approval** before fixing; never grant all-apps.
+- Stale posture: fix MDM/EDR sync health; do not disable posture org-wide.
+- DNS error: correct private DNS/agent config; do not arbitrarily force public resolvers.
+- Connector fault: fail over pool / repair network or cert per runbook; never expose the backend publicly.
+- App 401/403: escalate to the app owner to check token/resource rights; do not loosen network ACLs.
+- Unsupported legacy protocol: grant a **time-bound segmented VPN exception**, rather than pretending migration succeeded.
 
-### Giai đoạn 5 – Rollback nếu cần
+### Stage 5 – Rollback If Necessary
 
-Nếu ảnh hưởng vượt SLO, kích hoạt rollback **chỉ app/wave bị lỗi**. Giữ identity/MFA và ACL giới hạn. Ghi owner, expiry, user impact và time window; sau sửa phải chạy lại cả allow/deny và kiểm tra VPN bypass.
+If impact breaches SLO, trigger rollback **only for the affected app/wave**. Preserve identity/MFA and constrained ACLs. Record owner, expiry, user impact, and time window; after remediation, re-run both allow/deny and VPN-bypass checks.
 
-### 26.1. Sự cố ZTNA deny nhưng VPN cũ vẫn cho phép
+### 26.1. Incident: ZTNA Denies Access, Yet Legacy VPN Still Permits It
 
-Nếu pilot user bị broker deny nhưng ứng dụng vẫn reachable qua VPN:
+If a pilot user is denied by the broker while the app remains reachable over VPN:
 
-1. Xác định route và **effective VPN ACL** tại đúng gateway.
-2. Đối chiếu destination IP/NAT và flow log backend.
-3. Khoanh vùng legacy ACL tới app/nhóm cần thiết, không thu hồi toàn bộ tunnel không liên quan.
-4. Kiểm tra không có direct public/IPv6 path.
-5. Chạy negative test lại khi VPN path đã bị ràng buộc.
-6. Đánh dấu **security acceptance failed** cho đến khi nguồn không được cấp không còn đường vào.
+1. Inspect routes and the **effective VPN ACL** on the relevant gateway.
+2. Correlate destination IP/NAT and backend flow logs.
+3. Restrict legacy ACLs to only necessary apps/groups without disrupting unrelated tunnels.
+4. Check for direct public or IPv6 paths.
+5. Re-run negative tests once the VPN path is constrained.
+6. Mark **security acceptance failed** until unauthorized sources lose reachability.
 
-### 26.2. Sự cố thu hồi phiên không hiệu lực
+### 26.2. Incident: Session Revocation Fails to Take Effect
 
-Khi user đã bị disable nhưng một kết nối cũ còn dùng được, cần kiểm tra:
+When a user has been disabled yet an existing connection still works, inspect:
 
-- Session/token TTL, active session binding và broker revocation mechanism.
-- IdP group sync interval, connector/access policy cache.
+- Session/token TTLs, active session binding, and broker revocation mechanisms.
+- IdP group sync intervals and connector/access policy caches.
 - Long-lived SSH/RDP/WebSocket/TCP sessions.
-- Backend có tự kiểm tra user authorization hay chỉ tin kết nối lúc bắt đầu?
-- Revocation SLA có áp riêng cho **new sessions** và **existing sessions**?
+- Whether the backend checks user authorization continuously or only trusts connection startup.
+- Whether the revocation SLA distinguishes between **new sessions** and **existing sessions**.
 
-Nếu quyền dữ liệu nhạy cảm bị ảnh hưởng, phối hợp **app/API/token revocation và network containment** theo quy trình incident, không trông chờ chỉ một sự kiện IdP.
+If sensitive data permissions are at risk, coordinate **app/API/token revocation and network containment** per incident response procedures rather than waiting solely on an IdP event.
 
-## 27. Tình huống tổng hợp: chuyển HR portal sang ZTNA nhưng giữ VPN và mạng cũ
+## 27. Capstone Case Study: Migrating an HR Portal to ZTNA While Retaining Legacy VPN and Networks
 
-**Bối cảnh:** Doanh nghiệp có 800 nhân viên, 60 nhà thầu, hai VPC cloud và trung tâm dữ liệu. HR portal nằm tại **hr.internal.example.test**, dùng HTTPS. Trước migration, nhân viên kết nối VPN nhận route tới **10.30.0.0/16**. Firewall cho phép truy cập HR portal và nhiều dịch vụ vận hành khác từ VPN client pool.
+**Scenario:** An enterprise has 800 employees, 60 contractors, two cloud VPCs, and an on-prem data center. The HR portal lives at **hr.internal.example.test** over HTTPS. Before migration, employees connecting via VPN receive a route to **10.30.0.0/16**. Firewalls allow access to the HR portal and many operational services from the VPN client pool.
 
-Đội dự án chọn một nhóm pilot 40 người, cấu hình ZTNA connector gần HR portal, áp IdP MFA, posture managed device và policy **hr-staff → HR app:443**. Kết quả pilot: mọi người vào được HR portal, dashboard ZTNA báo 100% request thành công. Nhóm dự án định cắt VPN ngay.
+The project team selects a 40-person pilot group, deploys a ZTNA connector near the HR portal, enables IdP MFA, managed-device posture, and policy **hr-staff → HR app:443**. Pilot results: everyone reaches the HR portal and the ZTNA dashboard reports 100% successful requests. The team plans to decommission the VPN immediately.
 
-### 27.1. Các vấn đề chưa được nhận diện
+### 27.1. Unidentified Issues
 
-1. **Tất cả pilot users vẫn có VPN route/ACL cũ** tới 10.30.0.0/16. Một số ứng dụng có thể đi theo VPN thay vì connector khi hai agents hoạt động.
-2. **Connector subnet được phép tới cả 10.30.0.0/16**, thay vì chỉ HR frontend/backend destinations.
-3. HR portal còn gọi **document share qua SMB** từ một thick client tool dùng trong quy trình payroll, chưa được app catalog liệt kê.
-4. Một nhóm nhà thầu có account được tạo trực tiếp trong HR portal, **không thuộc IdP group governance**.
-5. HR backend có **NodePort/public LB cũ ở cloud DR** mà edge inventory chưa ghi.
-6. Endpoint dùng browser đúng nhưng **application object-level RBAC** chưa phân biệt HR staff toàn công ty và HR manager của từng đơn vị.
+1. **All pilot users still hold legacy VPN routes/ACLs** to 10.30.0.0/16. Some traffic may still traverse the VPN rather than the connector when both agents run.
+2. **The connector subnet is permitted to reach all of 10.30.0.0/16** instead of only HR frontend/backend destinations.
+3. The HR portal relies on an **SMB document share** accessed by a thick client during payroll workflows, omitted from the app catalog.
+4. A group of contractors has local accounts inside the HR portal **outside IdP group governance**.
+5. The HR backend still has an **old NodePort/public LB in the DR cloud** missed by edge asset inventory.
+6. Endpoints use the right browser, yet **application object-level RBAC** fails to distinguish company-wide HR staff from unit-specific HR managers.
 
-### 27.2. Tại sao số liệu đăng nhập không đủ?
+### 27.2. Why Login Metrics Are Insufficient
 
-Số liệu 100% ZTNA login chỉ chứng minh **những bước xác thực được quan sát**. Chúng không chứng minh:
+A 100% ZTNA login metric proves only that **those authentication events were observed**. It does not prove:
 
-- Traffic thực sự đi qua connector trong mọi use case.
-- Subnet không còn reachable theo VPN cũ.
-- Connector không thể dùng để gọi các backend khác.
-- Payroll file workflow hoạt động sau khi VPN bị cắt.
-- Nhà thầu đã được cấp quyền đúng/hết hạn.
-- HR application không trả hồ sơ người khác.
+- Traffic actually traversed the connector in all use cases.
+- The subnet is no longer reachable over the legacy VPN.
+- The connector cannot be used to reach other backends.
+- The payroll file workflow will survive VPN shutdown.
+- Contractors are properly authorized and time-bounded.
+- The HR application refuses cross-employee record access.
 
-### 27.3. Kế hoạch sửa từng lớp
+### 27.3. Layered Remediation Plan
 
-| Vấn đề | Hành động | Bằng chứng |
+| Issue | Action | Evidence |
 | --- | --- | --- |
-| VPN path vẫn tới HR | Thu hẹp route/ACL cho pilot tới app đã chuyển, giữ legacy khác riêng | Negative tests + VPN/backend flows |
-| Connector đi cả subnet | Chỉ cho connector đến HR endpoints/ports được duyệt | Effective firewall + denied destinations |
-| Payroll SMB chưa catalog | Tách workflow/VDI hoặc segmented VPN exception | End-to-end payroll test |
-| Contractor local accounts | Đồng bộ identity governance/sponsor/expiry hoặc thu hồi | App/IdP user reconciliation |
-| DR public LB | Inventory, khóa origin, xét IPv6/NodePort | External reachability tests |
-| HR role quá rộng | App RBAC/tenant-object policy và audit | Cross-role negative tests |
+| VPN path still reaches HR | Narrow pilot routes/ACLs away from migrated app while isolating legacy apps | Negative tests + VPN/backend flows |
+| Connector reaches whole subnet | Restrict connector egress to approved HR endpoints/ports only | Effective firewall + denied destinations |
+| Uncataloged payroll SMB | Separate workflow/VDI or grant segmented VPN exception | End-to-end payroll test |
+| Contractor local accounts | Sync under identity governance/sponsor/expiry or revoke | App/IdP user reconciliation |
+| DR public LB | Inventory, lock down origin, inspect IPv6/NodePorts | External reachability tests |
+| Overly broad HR role | Enforce app RBAC/tenant-object policy and audit | Cross-role negative tests |
 
-### 27.4. Diễn giải kiến trúc sau khi sửa
+### 27.4. Target Architecture After Remediation
 
 ~~~mermaid
 flowchart TB
@@ -1465,192 +1465,192 @@ flowchart TB
     Z -->|"Approved session"| C["Restricted HR connector"]
     C -->|"HTTPS 443, backend allowlist"| HR["HR portal"]
     HR -->|"HR role + record authorization"| D[("Personnel records")]
-    V["Legacy VPN client"] -. "Không còn route tới HR qua nhóm đã migrate" .-> HR
-    C -. "Không được scan/access các hệ thống khác" .-> O["Other subnet resources"]
+    V["Legacy VPN client"] -. "No route to HR for migrated cohort" .-> HR
+    C -. "Cannot scan/access other systems" .-> O["Other subnet resources"]
     L["Payroll legacy workflow"] -->|"Temporary segmented access"| S["SMB/VDI path"]
     DR["Old DR public LB"] -. "Blocked/removed" .-> HR
     SOC["SOC"] -. "Review logs, exceptions, revocation" .-> Z
     SOC -. "Network and app audit" .-> HR
 ~~~
 
-### 27.5. Quyết định cuối cùng
+### 27.5. Final Decision
 
-Không cắt toàn bộ VPN vào một thời điểm nếu payroll/DR/legacy admin workflows còn phụ thuộc. Cắt **theo app và nhóm** khi:
+Never shut down the entire VPN at one stroke while payroll, DR, or legacy admin workflows depend on it. Cut over **app by app and group by group** once:
 
-1. Mọi đường access đã được inventory.
-2. Luồng HR được cấp quyền đi đúng ZTNA path.
-3. Người ngoài HR và thiết bị trái posture không vào HR.
-4. VPN/client legacy path đã bị thu hẹp.
-5. Connector chỉ tới đúng HR backend.
-6. Application HR role/tenant authorization được kiểm tra.
-7. Có fallback có hạn và logs đầy đủ.
+1. All access paths are inventoried.
+2. Authorized HR traffic takes the intended ZTNA path.
+3. Non-HR users and non-compliant devices are denied HR access.
+4. Legacy VPN/client paths are restricted.
+5. Connectors reach only the intended HR backend.
+6. HR application role/tenant authorization is verified.
+7. Time-bound fallback and comprehensive logging exist.
 
-**Bài học:** migration không đạt chỉ nhờ thay cổng đăng nhập; cần chứng minh **reachability đã giảm, quyền dữ liệu vẫn được bảo vệ và các dependency legacy không bị bỏ quên**.
+**Lesson learned:** migration does not succeed merely by changing the login portal; you must prove **reachability is reduced, data permissions remain protected, and legacy dependencies are not forgotten**.
 
-## 28. Những sai lầm phổ biến khi migrate VPN sang ZTNA
+## 28. Common Pitfalls When Migrating VPN to ZTNA
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct Practice |
 | --- | --- | --- |
-| “VPN luôn cho toàn mạng, ZTNA luôn an toàn hơn” | So sánh theo nhãn thay vì effective access | Đo routes, ACL, app reachability và policy enforcement thực |
-| “Mục tiêu là bỏ VPN bằng mọi giá” | Legacy/DR/site-to-site flows hỏng hoặc mở exception rộng | Migrate theo app, giữ segmented VPN được duyệt khi cần |
-| “ZTNA không dùng tunnel” | Hiểu sai dataplane, direct/relay, firewall needs | Xác minh sản phẩm thực sự chuyển traffic thế nào |
-| “IdP login thành công là được vào mọi app” | Quên resource assignment/authorization | Policy per app, group/role, device và expiry |
-| “MFA là đủ để cấp quyền admin” | Device bị nhiễm hoặc user không có JIT role vẫn vào | Posture, PAM/JIT và backend admin auth |
-| “MDM compliant nghĩa là endpoint không thể bị xâm nhập” | Tin tuyệt đối vào signal cũ | EDR, risk signals, least privilege, revocation |
-| “Device signal mất thì allow để khỏi gián đoạn” | Fail-open app nhạy cảm | Fail mode theo risk, exception hạn chế |
-| “Application catalog chỉ cần hostname đầu tiên” | Redirect/API/SMB/SSO dependencies bị bỏ sót | Dependency mapping và end-to-end flow testing |
-| “Proxy web thay được mọi VPN protocol” | RDP/SMB/UDP và thick clients không chạy | Chọn access mode theo protocol support |
-| “Bật ZTNA rồi giữ VPN broad route vĩnh viễn” | Chính sách deny bị bypass | Thu hẹp VPN ACL theo waves và negative tests |
-| “Cùng một app qua VPN và ZTNA không cần test path” | Không biết traffic đi qua đâu | Correlate PEP session, connector flows, VPN logs |
-| “FQDN resolve đúng là người dùng có quyền” | DNS không phải authentication/authorization | TLS, PEP resource policy và backend auth |
-| “App ở private subnet là không có public path” | NodePort/LB/IPv6/origin bypass | Asset inventory, firewall và direct-path tests |
-| “Connector outbound nên không cần hardening” | Connector thành lateral movement pivot | Egress least privilege, IAM, certificate, HA |
-| “Mở connector tới cả subnet để khỏi thiếu port” | Tái tạo quyền VPN quá rộng ở phía connector | Exact backend FQDN/IP/port và dependency list |
-| “Ztna agent và VPN agent chắc chắn tương thích” | Route/DNS/proxy conflicts | OS/client coexistence matrix |
-| “Browser-based access có DLP tuyệt đối” | Có thể tải/chụp/sao chép theo các cách khác | Test limitations, app controls, device governance |
-| “SSL inspection luôn chạy với mọi TLS application” | Pinning/mTLS/QUIC không tương thích | Chọn passthrough hoặc mô hình TLS phù hợp |
-| “ZTNA TLS tunnel thay app certificate verification” | Connector→backend có thể không xác minh đúng server | Upstream TLS verification và identity |
-| “X-Authenticated-User do client gửi có thể tin” | Identity header spoofing | Strip/replace ở trusted proxy; backend auth |
-| “ZTNA xác thực network thì API khỏi kiểm tra tenant” | BOLA/cross-tenant access | Object/business authorization |
-| “Disable user IdP là mọi SSH session ngắt tức thời” | Revocation không đạt SLA | Đo active-session termination và app controls |
-| “Break-glass nằm trên cùng IdP là đủ” | IdP outage làm mất đường khôi phục | Đường phục hồi độc lập có hạn và audit |
-| “Có ZTNA access logs là không cần VPN/app logs” | Không chứng minh data path và quyền resource | Correlate IdP, connector, firewall, app |
-| “Network firewall không còn cần thiết” | East-west và non-ZTNA paths không được bảo vệ | Segmentation, IDS/IPS, DNS, TLS cùng hoạt động |
-| “Site-to-site VPN nên chuyển sang human agent” | Workload không có human identity flow hợp lý | Workload identity/mTLS, IPsec/private routes |
-| “Không thể kết nối tức là đã bị ZTNA deny” | Lỗi DNS/TLS/route/availability bị nhầm | PEP decision và network/backend evidence |
-| “HTTP 200 sau migration chứng minh least privilege” | Chỉ chứng minh allow case | Negative resource/device/VPN-bypass tests |
-| “Rollback nghĩa là mở lại tất cả routes” | Rủi ro quay về flat access rộng | App-specific time-limited rollback |
-| “Không có log deny nghĩa là không có đường bypass” | Coverage gaps/alternate paths | Đo observability và route inventory |
-| “Đã áp MFA một lần thì session vô hạn vẫn an toàn” | Session theft/role change kéo dài | Session TTL, step-up, event-driven reevaluation |
-| “ZTNA vendor HA có nghĩa app/connector HA” | Connector pool hoặc DNS là điểm lỗi đơn | HA end-to-end, failover/DR drills |
+| “VPN always grants the whole network; ZTNA is always safer” | Compares labels instead of effective access | Measure actual routes, ACLs, app reachability, and policy enforcement |
+| “The goal is eliminating VPN at all costs” | Breaks legacy/DR/site-to-site flows or forces broad exceptions | Migrate per app; keep approved segmented VPN where needed |
+| “ZTNA uses no tunnels” | Misunderstands data plane, direct/relay paths, and firewall needs | Verify how the product actually transports traffic |
+| “Successful IdP login grants every app” | Omits resource assignment/authorization | Enforce policies per app, group/role, device, and expiry |
+| “MFA is enough for admin access” | Compromised devices or non-JIT users still enter | Enforce posture, PAM/JIT, and backend admin auth |
+| “MDM compliant means the endpoint cannot be compromised” | Over-trusts stale signals | Combine EDR, risk signals, least privilege, and revocation |
+| “Allow on missing device signal to avoid disruption” | Sensitive apps fail open | Choose risk-tiered fail modes and bounded exceptions |
+| “The catalog needs only the initial hostname” | Redirect/API/SMB/SSO dependencies break | Map dependencies and run end-to-end flow tests |
+| “Web proxies replace all VPN protocols” | RDP/SMB/UDP and thick clients fail | Match access modes to protocol support |
+| “Turn on ZTNA and leave broad VPN routes forever” | Deny policies get bypassed | Narrow VPN ACLs per wave and run negative tests |
+| “No need to test path when an app works via both VPN and ZTNA” | Unclear which path traffic uses | Correlate PEP sessions, connector flows, and VPN logs |
+| “FQDN resolves ⇒ user is authorized” | Confuses DNS with AuthN/AuthZ | Enforce TLS, PEP resource policy, and backend auth |
+| “App in private subnet has no public path” | NodePort/LB/IPv6/origin bypasses | Maintain asset inventory, firewalls, and direct-path tests |
+| “Outbound connectors need no hardening” | Connectors become lateral movement pivots | Apply egress least privilege, IAM, certificates, and HA |
+| “Open connector to the whole subnet to avoid missing ports” | Recreates broad VPN access at the connector | Specify exact backend FQDN/IP/ports and dependency lists |
+| “ZTNA and VPN agents always coexist cleanly” | Route/DNS/proxy conflicts | Maintain an OS/client coexistence test matrix |
+| “Browser-based access delivers absolute DLP” | Data can still be captured or exfiltrated via other channels | Test limits and combine app controls with device governance |
+| “SSL inspection works on every TLS app” | Breaks pinning/mTLS/QUIC | Use passthrough or compatible TLS models |
+| “ZTNA TLS tunnel replaces app certificate verification” | Connector→backend lacks server identity checks | Enforce upstream TLS and peer identity verification |
+| “Trust client-supplied `X-Authenticated-User`” | Identity header spoofing | Strip/overwrite at trusted proxy; enforce backend auth |
+| “ZTNA authenticates the network, so API can skip tenant checks” | BOLA/cross-tenant exposure | Enforce object and business authorization |
+| “Disabling IdP user instantly kills all SSH sessions” | Revocation misses SLA | Measure active-session termination and app controls |
+| “Break-glass on the same IdP is sufficient” | IdP outage blocks recovery itself | Maintain independent, bounded, audited recovery path |
+| “ZTNA access logs remove the need for VPN/app logs” | Cannot prove data paths or resource permissions | Correlate IdP, connector, firewall, and app logs |
+| “Network firewalls are no longer needed” | East–west and non-ZTNA paths stay exposed | Pair segmentation, IDS/IPS, DNS, and TLS |
+| “Migrate site-to-site VPN onto human ZTNA agents” | Workloads lack realistic human identity flows | Use workload identity/mTLS, IPsec, and private routes |
+| “Connection failure proves ZTNA denied it” | Misdiagnoses DNS/TLS/route/availability failures | Verify PEP decisions and network/backend evidence |
+| “HTTP 200 post-migration proves least privilege” | Tests only the allow path | Execute negative resource, device, and VPN-bypass tests |
+| “Rollback means reopening all routes” | Reverts to wide flat access | Use app-specific, time-limited rollback |
+| “Zero deny logs mean zero bypass paths” | Telemetry gaps or unmonitored paths | Measure observability coverage and route inventories |
+| “MFA once makes infinite sessions safe” | Extended exposure to session theft or role changes | Enforce session TTLs, step-up, and event-driven re-evaluation |
+| “Vendor ZTNA HA implies app/connector HA” | Connector pools or DNS remain single points of failure | Test end-to-end HA, failover, and DR drills |
 
-## 29. Câu hỏi ôn tập và bài tập thiết kế
+## 29. Review Questions and Design Exercises
 
-### Câu hỏi 1 – ZTNA khác VPN ở đơn vị cấp quyền ra sao?
+### Question 1 – How does ZTNA differ from VPN in unit of authorization?
 
-**Gợi ý:** VPN thường cung cấp network connectivity rồi dùng ACL; ZTNA hướng tới quyền theo app/resource và ngữ cảnh. Cả hai vẫn cần backend authorization.
+**Hint:** A VPN typically establishes network connectivity and applies ACLs; ZTNA targets per-app/resource and context-based access. Both still require backend authorization.
 
-### Câu hỏi 2 – Vì sao một VPN được phân đoạn tốt không thể bị gọi tự động là flat network?
+### Question 2 – Why cannot a well-segmented VPN automatically be called a flat network?
 
-**Gợi ý:** effective route/ACL, firewall, posture và MFA có thể giảm phạm vi; phải so theo kết quả truy cập thật.
+**Hint:** Effective routes/ACLs, firewalls, posture, and MFA can tightly scope access; compare based on actual effective reachability.
 
-### Câu hỏi 3 – PE, PA và PEP khác nhau về vai trò nào?
+### Question 3 – How do PE, PA, and PEP differ in role?
 
-**Gợi ý:** PE đưa ra quyết định, PA điều phối thiết lập/ngắt phiên, PEP thực thi ở đường kết nối; chúng không bắt buộc là ba server.
+**Hint:** PE makes decisions, PA orchestrates session setup/teardown, and PEP enforces at the connection path; they do not have to be three separate servers.
 
-### Câu hỏi 4 – Một user có MFA thành công nhưng thiết bị không compliant nên được xử lý ra sao?
+### Question 4 – How should a user with passing MFA but a non-compliant device be handled?
 
-**Gợi ý:** quyền phụ thuộc app risk và posture policy; ứng dụng nhạy cảm có thể deny, không auto allow-all.
+**Hint:** Access depends on app risk and posture policy; sensitive applications should deny rather than automatically allowing all.
 
-### Câu hỏi 5 – Khi user bị disable, tại sao phiên SSH/RDP đang mở có thể chưa ngắt?
+### Question 5 – When a user is disabled, why might an open SSH/RDP session stay alive?
 
-**Gợi ý:** session/token TTL, policy cache, broker data plane và backend connections; phải đo revoke SLA.
+**Hint:** Session/token TTLs, policy caches, broker data plane state, and backend connections; measure your actual revoke SLA.
 
-### Câu hỏi 6 – Vì sao connector cần firewall egress hẹp dù user chỉ thấy một app?
+### Question 6 – Why does a connector need tight egress firewalls even when users see only one app?
 
-**Gợi ý:** connector có thể có route rộng tới subnet; policy theo user không tự giới hạn network reachability của connector.
+**Hint:** The connector may hold broad subnet routes; user-facing policy does not automatically restrict connector network reachability.
 
-### Câu hỏi 7 – Tại sao không nên dùng direct IP hoặc FQDN giải được làm bằng chứng quyền truy cập?
+### Question 7 – Why should direct IP reachability or FQDN resolution never serve as proof of access authorization?
 
-**Gợi ý:** DNS và routing chỉ định vị/chuyển packet; TLS/server identity, PEP policy và application auth khác nhau.
+**Hint:** DNS and routing only locate and carry packets; TLS/server identity, PEP policy, and application authorization are distinct controls.
 
-### Câu hỏi 8 – Một portal HTTPS làm sao biết cần SMB/Kerberos khi chuyển VPN?
+### Question 8 – How do you discover that an HTTPS portal still needs SMB/Kerberos during VPN migration?
 
-**Gợi ý:** inventory client/server dependency flows và workflow end-to-end, không chỉ cổng web chính.
+**Hint:** Inventory client/server dependency flows and end-to-end workflows rather than looking only at the primary web portal.
 
-### Câu hỏi 9 – Browser-based ZTNA có phù hợp mọi SSH/RDP/UDP/VoIP app không?
+### Question 9 – Is browser-based ZTNA suitable for all SSH/RDP/UDP/VoIP apps?
 
-**Gợi ý:** Không; cần protocol support thực, agent/PAM/VDI/VPN thay thế được kiểm chứng.
+**Hint:** No; verify real protocol support or use tested agent/PAM/VDI/VPN alternatives.
 
-### Câu hỏi 10 – Vì sao pilot 100% success có thể không chứng minh ZTNA path đang được dùng?
+### Question 10 – Why might a pilot with 100% success fail to prove ZTNA is actually carrying the traffic?
 
-**Gợi ý:** VPN cũ vẫn có route/DNS precedence; cần PEP session và connector + VPN path evidence.
+**Hint:** Legacy VPN routes/DNS may take precedence; you need PEP session evidence alongside connector and VPN path logs.
 
-### Câu hỏi 11 – Hệ thống có ZTNA cho nhân viên từ xa nhưng LAN office mở rộng thì đã Zero Trust hoàn toàn chưa?
+### Question 11 – If an organization has ZTNA for remote employees while the office LAN remains wide open, is it fully Zero Trust?
 
-**Gợi ý:** Chưa; on-network users có thể bypass điều kiện, cần segmentation/identity/policy nhất quán.
+**Hint:** No; on-network users could bypass controls; consistent segmentation, identity, and policy are required.
 
-### Câu hỏi 12 – ZTNA network allow đến Orders API có cho user đọc mọi order không?
+### Question 12 – Does a ZTNA network allow to Orders API let a user read every order?
 
-**Gợi ý:** Không. Access token issuer/audience/scope và object/tenant authorization của Orders vẫn bắt buộc.
+**Hint:** No. Access token issuer/audience/scope and Orders object/tenant authorization remain mandatory.
 
-### Câu hỏi 13 – Device posture và application authorization có thể thay nhau không?
+### Question 13 – Can device posture and application authorization replace each other?
 
-**Gợi ý:** Không. Posture đánh giá thiết bị, app auth kiểm tra người gọi và quyền thao tác lên dữ liệu.
+**Hint:** No. Posture evaluates device health, while application authorization verifies the caller and permitted operations on data.
 
-### Câu hỏi 14 – Tại sao IdP outage cần break-glass path độc lập?
+### Question 14 – Why does an IdP outage require an independent break-glass path?
 
-**Gợi ý:** Nếu recovery tiếp tục yêu cầu IdP đang lỗi, tổ chức không thể quản trị hạ tầng để khôi phục; quyền khẩn cấp vẫn phải tối thiểu và có audit.
+**Hint:** If recovery itself requires the failing IdP, teams cannot administer infrastructure to restore it; emergency access must stay minimal and audited.
 
-### Câu hỏi 15 – Chuyển VPN site-to-site sang human ZTNA agent có hợp lý không?
+### Question 15 – Does migrating a site-to-site VPN onto human ZTNA agents make sense?
 
-**Gợi ý:** Không nhất thiết; service-to-service cần workload identity, mTLS/IPsec/private connectivity theo use case.
+**Hint:** Not necessarily; service-to-service traffic fits workload identity, mTLS/IPsec, or private connectivity depending on the use case.
 
-### Câu hỏi 16 – Những phép thử nào phải pass trước khi thu hồi VPN route của HR?
+### Question 16 – Which tests must pass before revoking HR’s VPN route?
 
-**Gợi ý:** Allow cho user HR đúng policy, deny ngoài group/posture, không direct/backend/VPN bypass, login dependencies, revocation và rollback.
+**Hint:** Allow for policy-compliant HR users, deny outside group/posture, no direct/backend/VPN bypass, login dependencies, revocation, and rollback.
 
-### Câu hỏi 17 – Vì sao ZTNA broker logs không đủ kết luận dữ liệu chưa bị truy cập?
+### Question 17 – Why are ZTNA broker logs insufficient to conclude data was not accessed?
 
-**Gợi ý:** Có thể có direct VPN/Internet/LAN paths hoặc backend authorization thiếu; cần firewall/app/DB logs.
+**Hint:** Direct VPN/Internet/LAN paths or weak backend authorization may exist; inspect firewall, app, and DB logs as well.
 
-### Câu hỏi 18 – Vì sao browser DLP controls không tự ngăn mọi rò rỉ thông tin?
+### Question 18 – Why do browser DLP controls not prevent all information leaks by themselves?
 
-**Gợi ý:** Một số hạn chế UI không chặn được mọi hành vi sao chép/ghi hình hoặc kênh ngoài browser; cần kết hợp data policy/device controls.
+**Hint:** UI restrictions cannot block every copy method, screen capture, or out-of-browser channel; pair them with data policies and device controls.
 
-### Câu hỏi 19 – Khi agent ZTNA và VPN đồng thời làm DNS resolution sai, bắt đầu ở đâu?
+### Question 19 – When coexisting ZTNA and VPN agents break DNS resolution, where do you start troubleshooting?
 
-**Gợi ý:** /etc/resolv.conf hoặc OS DNS config phù hợp, search/split DNS, routing, proxy settings, phiên bản agents và FQDN thực tế.
+**Hint:** `/etc/resolv.conf` or the appropriate OS DNS config, search/split DNS, routing, proxy settings, agent versions, and actual queried FQDNs.
 
-### Câu hỏi 20 – Thế nào là một app “đã migrate” về mặt bảo mật?
+### Question 20 – What defines a “migrated” application from a security standpoint?
 
-**Gợi ý:** App đúng quyền hoạt động, nguồn ngoài quyền bị deny, connector đúng scope, VPN path được thu hồi/exception có hạn, app authorization và telemetry đạt tiêu chí.
+**Hint:** Authorized flows work cleanly, unauthorized sources are denied, connectors are tightly scoped, VPN paths are revoked or under time-bound exceptions, and app authorization and telemetry meet acceptance criteria.
 
-### Bài tập thiết kế kiến trúc tổng hợp
+### Comprehensive Architecture Design Exercise
 
-Một công ty có **1.200 nhân viên, 150 nhà thầu**, VPN hiện cấp hai routes **10.20.0.0/16** (app/data center) và **10.30.0.0/16** (cloud). Các dịch vụ gồm:
+A company has **1,200 employees and 150 contractors**, with a VPN currently pushing two routes: **10.20.0.0/16** (on-prem apps/data center) and **10.30.0.0/16** (cloud). Services include:
 
-- **Orders web** và **HR web** qua HTTPS nội bộ.
-- **ERP thick client** kết nối TCP nhiều cổng, dùng Kerberos/SMB phụ trợ.
-- **PostgreSQL reporting** cho BI qua TLS.
-- **SSH bastion** cho nhóm on-call.
-- **Partner support portal** truy cập từ thiết bị ngoài tổ chức.
-- **Kubernetes workload APIs** và site-to-site backup jobs.
+- **Orders web** and **HR web** over internal HTTPS.
+- **ERP thick client** using multiple TCP ports plus auxiliary Kerberos/SMB.
+- **PostgreSQL reporting** for BI over TLS.
+- **SSH bastion** for the on-call team.
+- **Partner support portal** accessed from external devices.
+- **Kubernetes workload APIs** and site-to-site backup jobs.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Vẽ kiến trúc **VPN hiện tại**, phân tích những subnet/port nào từng nhóm có thể đến theo effective ACL, không suy từ pushed route đơn thuần.
-2. Xây **application catalog** với owner, FQDN, port/protocol, authentication, data sensitivity và dependencies.
-3. Phân nhóm **web, TCP, legacy, workload, privileged/break-glass** và giải thích loại ZTNA mode/VPN exception nào phù hợp.
-4. Vẽ kiến trúc mục tiêu: **IdP → Policy Engine/Administrator → PEP → private connectors → apps**, đặt connector pools theo trust zones.
-5. Định nghĩa **sales, HR, BI, IT admin, contractor** policies với MFA, posture, role, expiry và resource.
-6. Viết rule **connector→backend firewall** hạn chế cổng/đích, không cho connector pool chung đi mọi subnets.
-7. Thiết kế split DNS/private zone, backend TLS hostname validation và bước kiểm tra IPv4/IPv6.
-8. Mô tả integrated auth, OIDC redirects, file share/SMB và cách xử lý **ERP không tương thích** mà không mở VPN toàn mạng.
-9. Lập kế hoạch **pilot/waves/cutover** và phân rõ thời điểm thu hồi quyền VPN đối với apps đã migrate.
-10. Thiết kế **JIT/PAM, SSH host auth và emergency break-glass** khi IdP/ZTNA outage.
-11. Thiết kế policies cho **service-to-service/Kubernetes workloads** tách khỏi human ZTNA.
-12. Thiết kế log correlation **IdP, MDM/EDR, PEP, connector, VPN, firewall, DNS và app/database logs**.
-13. Đưa ra ít nhất **15 positive/negative test cases**, gồm wrong group, missing MFA, posture failure, direct IP, VPN bypass, cross-tenant, active session revocation, DNS conflict và connector HA.
-14. Đặt các **security invariants** phải giữ khi rollback, cùng owner/ticket/expiry của exception.
-15. Xác định **SLO/KRI**: availability, p95 latency, session revoke SLA, số VPN paths đã thu hồi, connector overprivilege và stale contractor grants.
-16. Viết runbook khi một app đã migrate qua ZTNA nhưng vẫn reachable từ VPN hoặc IPv6 public backend.
+1. Diagram the **current VPN architecture**, analyzing which subnets/ports each group can reach under effective ACLs rather than inferring from pushed routes alone.
+2. Build an **application catalog** listing owner, FQDN, port/protocol, authentication, data sensitivity, and dependencies.
+3. Classify **web, TCP, legacy, workload, and privileged/break-glass** groups and explain the suitable ZTNA mode or VPN exception for each.
+4. Diagram the target architecture: **IdP → Policy Engine/Administrator → PEP → private connectors → apps**, placing connector pools by trust zone.
+5. Define **sales, HR, BI, IT admin, and contractor** policies specifying MFA, posture, role, expiry, and resource.
+6. Write **connector→backend firewall** rules constraining ports and targets so no shared connector pool reaches all subnets.
+7. Design split DNS/private zones, backend TLS hostname validation, and IPv4/IPv6 checks.
+8. Address integrated auth, OIDC redirects, file shares/SMB, and handling the **incompatible ERP** without reopening network-wide VPN access.
+9. Plan **pilot/waves/cutover** and specify exactly when VPN access is revoked for migrated apps.
+10. Design **JIT/PAM, SSH host authentication, and emergency break-glass** for IdP/ZTNA outages.
+11. Design policies for **service-to-service/Kubernetes workloads** separated from human ZTNA.
+12. Design log correlation across **IdP, MDM/EDR, PEP, connector, VPN, firewall, DNS, and app/database logs**.
+13. Write at least **15 positive/negative test cases**, covering wrong group, missing MFA, posture failure, direct IP, VPN bypass, cross-tenant access, active session revocation, DNS conflict, and connector HA.
+14. Establish **security invariants** preserved during rollback alongside exception owner, ticket, and expiry tracking.
+15. Define **SLOs/KRIs**: availability, p95 latency, session revoke SLA, count of VPN paths retired, connector overprivilege, and stale contractor grants.
+16. Write a runbook for when a ZTNA-migrated app remains reachable via VPN or an IPv6 public backend.
 
-**Tiêu chí đạt:** một ứng dụng chỉ có thể truy cập qua **những đường được phê duyệt**, user/device không đủ điều kiện bị từ chối, quyền connector không rộng hơn app catalog, backend vẫn xác minh quyền dữ liệu, legacy workflows có phương án riêng và rollback không tái tạo network-wide access không kiểm soát.
+**Acceptance criteria:** an application is reachable only via **approved paths**, non-compliant users/devices are denied, connector privileges do not exceed the app catalog, backends still enforce data permissions, legacy workflows have dedicated designs, and rollback never recreates uncontrolled network-wide access.
 
-## 30. Những điều cần ghi nhớ
+## 30. Key Takeaways
 
-- **VPN bảo vệ đường kết nối; ZTNA hướng tới quyền theo danh tính, ngữ cảnh và từng ứng dụng.** Một VPN phân đoạn tốt không đồng nghĩa flat network, và ZTNA chưa cấu hình đúng không tự an toàn.
-- **Migration là thay đổi kiến trúc quyền truy cập**, không chỉ thay VPN client bằng ZTNA agent hoặc chuyển màn hình đăng nhập.
-- **Policy Engine, Policy Administrator và Policy Enforcement Point** là vai trò logic; cần biết quyết định được thực thi ở đâu, trong bao lâu và cách thu hồi phiên.
-- **Kiểm kê users, VPN routes, DNS, ứng dụng, ports, protocols và dependencies** trước khi chọn access mode; ứng dụng cũ có thể cần VDI/PAM hoặc segmented VPN.
-- **IdP, phishing-resistant MFA, device posture, group lifecycle, contractor expiry và access review** quyết định độ tin cậy đầu vào của ZTNA policy.
-- **Connector là tài sản có quyền cao**; phải giới hạn egress tới đúng backend, bảo vệ keys/identity và thiết kế HA theo zone.
-- **DNS/FQDN, TLS certificate hostname, client proxy/route precedence và IPv4/IPv6** là những nguyên nhân phổ biến khiến pilot chạy nhưng cutover thất bại hoặc tạo bypass.
-- **ZTNA broker allow không thay application/API authorization**; token audience/scope và object/tenant rights vẫn cần kiểm tra ở backend.
-- **VPN và ZTNA coexistence phải có thời hạn và đường kiểm chứng rõ**; một ZTNA deny bị bypass bởi VPN route cũ nghĩa là yêu cầu least privilege chưa đạt.
-- **Site-to-site, machine-to-machine, legacy UDP/SMB và emergency administration** có thể tiếp tục cần kết nối riêng với segmentation, identity và audit phù hợp.
-- **Session revocation phải được đo**, không suy user disable ở IdP sẽ đóng mọi kết nối đang mở tức thời.
-- **Rollout theo app và wave**, có owner sign-off, positive/negative tests, đo latency/availability và rollback giới hạn theo phạm vi.
-- **Không có log deny hoặc một dashboard báo 100% login thành công không chứng minh an toàn**; cần correlation từ PEP, VPN, connector, firewall, DNS và application logs.
-- **Mục tiêu cuối cùng là giảm effective reachability và lateral movement**, bảo vệ danh tính/quyền dữ liệu và duy trì khả năng phục hồi khi hệ thống truy cập từ xa gặp sự cố.
+- **VPNs protect the connection tunnel; ZTNA targets access based on identity, context, and specific applications.** A well-segmented VPN is not automatically a flat network, and a poorly configured ZTNA setup is not automatically secure.
+- **Migration is an access-architecture transformation**, not merely swapping a VPN client for a ZTNA agent or moving a login page.
+- **Policy Engine, Policy Administrator, and Policy Enforcement Point** are logical roles; verify where decisions are enforced, for how long, and how sessions are revoked.
+- **Inventory users, VPN routes, DNS, applications, ports, protocols, and dependencies** before choosing access modes; legacy apps may require VDI/PAM or segmented VPNs.
+- **IdP, phishing-resistant MFA, device posture, group lifecycle, contractor expiry, and access reviews** govern the trustworthiness of ZTNA policy inputs.
+- **Connectors are high-privilege assets**; constrain egress to exact backends, protect keys/identities, and design zone-aware HA.
+- **DNS/FQDNs, TLS certificate hostnames, client proxy/route precedence, and IPv4/IPv6** are common reasons pilots work while cutovers fail or leak bypasses.
+- **ZTNA broker allows do not replace application/API authorization**; token audience/scope and object/tenant rights still require backend enforcement.
+- **VPN and ZTNA coexistence must be time-bound and verifiable**; a ZTNA deny bypassed by an old VPN route means least privilege has not been achieved.
+- **Site-to-site, machine-to-machine, legacy UDP/SMB, and emergency administration** may continue to require dedicated connectivity with proper segmentation, identity, and audit.
+- **Session revocation must be measured**, rather than assuming disabling an IdP user instantly closes all open connections.
+- **Roll out app by app in waves** with owner sign-off, positive/negative tests, latency/availability measurements, and tightly scoped rollback.
+- **No deny logs or a dashboard reporting 100% login success does not prove security**; correlate PEP, VPN, connector, firewall, DNS, and application logs.
+- **The ultimate objective is reducing effective reachability and lateral movement**, protecting identities and data permissions, and maintaining resilience when remote access infrastructure fails.

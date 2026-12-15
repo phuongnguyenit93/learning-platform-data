@@ -1,71 +1,71 @@
-# Employee trong IAM: quản lý danh tính và quyền truy cập của nhân viên
+# Employee in IAM: Managing Employee Identity and Access Permissions
 
-Trong quản lý danh tính và truy cập (*Identity and Access Management* — **IAM**), **Employee** là chủ thể con người có quan hệ lao động được tổ chức công nhận. Employee thường là nhóm danh tính phổ biến nhất của hệ thống IAM doanh nghiệp, nhưng cũng là nhóm thay đổi liên tục: nhân viên gia nhập, thử việc, chuyển phòng ban, được bổ nhiệm, nghỉ phép dài hạn, nghỉ việc hoặc được tuyển dụng trở lại. Mỗi thay đổi có thể tác động đến hàng chục tài khoản và quyền truy cập.
+In Identity and Access Management (**IAM**), an **Employee** is a human subject with an employment relationship recognized by the organization. Employees are usually the largest identity group in an enterprise IAM system, and also the group that changes continuously: employees join, undergo probation, transfer departments, get appointed, take extended leave, depart, or get rehired. Each change can affect dozens of accounts and access permissions.
 
-Bài học thuộc chương **Chủ thể và vai trò** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Mục tiêu là hiểu **Employee như một loại chủ thể IAM** và cách quản lý vòng đời theo **Joiner–Mover–Leaver (JML)**: xác minh nhân viên, tạo danh tính và tài khoản, cấp quyền, rà soát, thay đổi và thu hồi quyền. Nội dung kết nối hệ thống nhân sự (**HRIS**), nhà cung cấp danh tính (**IdP**), đăng nhập một lần (**SSO**), cấp phát tài khoản qua **SCIM**, phân quyền **RBAC/ABAC**, quản lý tài khoản dịch vụ và kiểm toán để giảm truy cập tồn dư.
+This lesson belongs to the **Subjects and Roles** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module. The goal is to understand **Employee as an IAM subject type** and how to manage its lifecycle under **Joiner–Mover–Leaver (JML)**: verifying employees, creating identities and accounts, granting permissions, reviewing, modifying, and revoking permissions. The content connects the human resources system (**HRIS**), identity provider (**IdP**), single sign-on (**SSO**), account provisioning via **SCIM**, **RBAC/ABAC** authorization, service account management, and auditing to reduce residual access.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **Employee** với các loại chủ thể khác, đồng thời phân biệt **loại chủ thể**, **vai trò công việc** và **vai trò cấp quyền**.
-- Mô tả quan hệ giữa hồ sơ nhân viên trong HRIS, danh tính số trong IAM, tài khoản IdP và tài khoản ứng dụng.
-- Thiết kế những bước kiểm soát chủ yếu cho nhân viên ở từng giai đoạn Joiner, Mover và Leaver.
-- Xử lý các trường hợp dễ nhầm như chuyển phòng ban, nghỉ dài hạn, tái tuyển dụng, thay đổi loại hợp đồng và tài khoản đặc quyền.
-- Đánh giá quyền truy cập còn dư, chất lượng dữ liệu danh tính và bằng chứng kiểm toán.
+- Distinguish **Employee** from other subject types, as well as distinguish **subject type**, **job role**, and **authorization role**.
+- Describe the relationship between an employee record in HRIS, a digital identity in IAM, an IdP account, and application accounts.
+- Design key controls for employees at each stage: Joiner, Mover, and Leaver.
+- Handle error-prone cases such as department transfers, extended leave, rehires, contract type changes, and privileged accounts.
+- Evaluate residual access permissions, identity data quality, and audit evidence.
 
-## 1. Employee là ai trong mô hình IAM?
+## 1. Who Is an Employee in the IAM Model?
 
-**Employee** mô tả **mối quan hệ của một người với tổ chức**: người đó được tổ chức ghi nhận là nhân viên trong một khoảng thời gian nhất định. Trong thực tế, nguồn xác nhận quan hệ thường là HRIS hoặc quy trình nhân sự được ủy quyền. Mỗi tổ chức có thể định nghĩa chi tiết về nhân viên chính thức, nhân viên thời vụ và người thử việc khác nhau; hệ thống IAM cần sử dụng chính sách phân loại đã được thống nhất.
+**Employee** describes **a person's relationship with the organization**: that person is recorded by the organization as an employee for a defined period. In practice, the source confirming this relationship is usually the HRIS or an authorized HR process. Each organization may define full-time employees, seasonal workers, and probationary hires differently; the IAM system must use the agreed classification policy.
 
-Điểm quan trọng là **Employee không phải một quyền truy cập mặc định**. Việc một người là nhân viên chưa tự động cho phép họ đọc mọi tài liệu nội bộ hoặc quản trị hệ thống.
+An important point is that **Employee is not a default access permission**. Being an employee does not automatically allow someone to read all internal documents or administer systems.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Person** | Một cá nhân ngoài đời thực. | Nguyễn An. |
-| **Employee** | Quan hệ lao động hiện tại giữa một Person và tổ chức. | An được HRIS ghi nhận làm nhân viên bộ phận Kế toán. |
-| **Digital identity** | Bản ghi định danh số đại diện cho Person hoặc quan hệ với tổ chức. | \`subjectId=person-2041\`, \`workerType=employee\`. |
-| **Account** | Tài khoản cụ thể trong IdP hoặc ứng dụng. | \`idpAccountId=acc-771\`, \`erpAccountId=u-315\`. |
-| **Job role** | Vị trí/chức năng công việc. | Kế toán viên, Trưởng nhóm Kế toán. |
-| **IAM role** | Tập quyền được định nghĩa để cấp phát truy cập. | \`role=finance-basic\`, \`role=invoice-approver\`. |
-| **Entitlement** | Quyền cụ thể trên nhóm, chức năng hoặc tài nguyên. | Đọc báo cáo chi phí, phê duyệt hóa đơn dưới ngưỡng. |
+| **Person** | A real-world individual. | Nguyen An. |
+| **Employee** | Current employment relationship between a Person and the organization. | An is recorded in HRIS as an employee in the Accounting department. |
+| **Digital identity** | Digital identifier record representing a Person or organizational relationship. | `subjectId=person-2041`, `workerType=employee`. |
+| **Account** | Specific account in an IdP or application. | `idpAccountId=acc-771`, `erpAccountId=u-315`. |
+| **Job role** | Job position/function. | Accountant, Accounting Team Lead. |
+| **IAM role** | Set of permissions defined for access provisioning. | `role=finance-basic`, `role=invoice-approver`. |
+| **Entitlement** | Specific permission on a group, function, or resource. | Read expense reports, approve invoices below a threshold. |
 
-Một Employee có thể có nhiều tài khoản (tài khoản thông thường, tài khoản quản trị tách biệt, tài khoản ứng dụng riêng), nhiều vai trò nghiệp vụ hoặc nhiều quyền. Nhưng tất cả phải được **liên kết có kiểm chứng với đúng chủ thể** và có lý do còn hiệu lực.
+One Employee can have multiple accounts (a regular account, a separate administrative account, dedicated application accounts), multiple business roles, or multiple permissions. However, all must be **verifiably linked to the right subject** and have a valid justification.
 
-### Employee khác Contractor, Partner và Service Account
+### How Employee Differs from Contractor, Partner, and Service Account
 
-| Loại chủ thể | Căn cứ quan hệ | Ví dụ kiểm soát vòng đời |
+| Subject Type | Relationship Basis | Example Lifecycle Controls |
 | --- | --- | --- |
-| **Employee** | Quan hệ lao động được HRIS hoặc nguồn nhân sự có thẩm quyền xác nhận. | Sự kiện tuyển dụng, thay đổi công việc, nghỉ việc từ HRIS. |
-| **Contractor** | Hợp đồng hoặc đơn đặt dịch vụ; có đơn vị/người bảo trợ chịu trách nhiệm. | Ngày kết thúc hợp đồng, tái xác nhận sponsor, thu hồi khi hết hạn. |
-| **Partner/Guest** | Quan hệ hợp tác hoặc lời mời truy cập có chủ đích. | Giới hạn thời gian, phạm vi dữ liệu, người bảo trợ và chu kỳ xác nhận. |
-| **Service Account/Workload** | Danh tính phi con người của ứng dụng, tác vụ hoặc máy. | Owner dịch vụ, vòng đời ứng dụng, khóa/token và chính sách quyền máy. |
+| **Employee** | Employment relationship confirmed by HRIS or an authoritative HR source. | Hire, job change, and termination events from HRIS. |
+| **Contractor** | Contract or service order; has an accountable sponsoring unit/person. | Contract end date, sponsor reconfirmation, revocation upon expiration. |
+| **Partner/Guest** | Partnership relationship or intentional access invitation. | Time limits, data scope, sponsor, and certification cycle. |
+| **Service Account/Workload** | Non-human identity for an application, job, or machine. | Service owner, application lifecycle, keys/tokens, and machine permission policies. |
 
-Các loại chủ thể có thể dùng chung IdP hoặc ứng dụng nhưng cần quy trình xác minh, phê duyệt và hết hạn khác nhau. Một nhân viên cũng có thể là **owner của service account**; điều đó **không biến service account thành Employee**.
+These subject types may share the same IdP or applications, yet require different verification, approval, and expiration processes. An employee can also be the **owner of a service account**; that **does not turn the service account into an Employee**.
 
-## 2. Hồ sơ nhân viên là điểm xuất phát của danh tính
+## 2. The Employee Record as the Starting Point of Identity
 
-### 2.1. Nguồn có thẩm quyền
+### 2.1. Authoritative Source
 
-Đối với Employee, **HRIS thường là nguồn có thẩm quyền (authoritative source)** để xác nhận người đó có quan hệ lao động, ngày bắt đầu, ngày kết thúc, bộ phận, vị trí và quản lý trực tiếp. Tuy nhiên, không phải mọi trường thông tin đều nhất thiết thuộc quyền sở hữu của HRIS: sơ đồ tổ chức có thể do một hệ thống khác quản lý, còn nhu cầu quyền đặc thù có thể do người quản lý ứng dụng phê duyệt.
+For Employees, the **HRIS is typically the authoritative source** confirming that the person has an employment relationship, start date, end date, department, position, and direct manager. However, not all fields are necessarily owned by HRIS: an org chart may be managed by another system, while specific access needs may be approved by an application manager.
 
-Một bộ thuộc tính thường dùng trong IAM:
+A commonly used attribute set in IAM:
 
-| Thuộc tính | Công dụng trong vòng đời | Lưu ý |
+| Attribute | Role in Lifecycle | Notes |
 | --- | --- | --- |
-| \`personId\` hoặc \`subjectId\` | Liên kết danh tính xuyên hệ thống. | Duy nhất, ổn định, không tái sử dụng cho người khác. |
-| \`employeeRecordId\` | Truy ngược hồ sơ lao động tại nguồn. | Có thể thay đổi theo đợt tuyển dụng; cần lưu lịch sử liên kết. |
-| \`workerType\` | Phân biệt Employee với loại quan hệ khác. | Không suy đoán chỉ từ tên miền email. |
-| \`employmentStatus\` | Thể hiện tiền tuyển dụng, đang làm việc, tạm ngưng, đã kết thúc. | Cần quy tắc hiệu lực riêng cho từng trạng thái. |
-| \`startDate\`, \`endDate\` | Điều khiển thời điểm cho phép và chấm dứt truy cập. | Thống nhất múi giờ, mốc hiệu lực và trường hợp ngoài giờ. |
-| \`departmentId\`, \`jobCode\`, \`managerId\` | Tính vai trò, người duyệt và đối tượng rà soát. | Tránh dựa hoàn toàn vào tên bộ phận dạng văn bản tự do. |
-| \`location\`, \`costCenter\` | Điều kiện bổ sung cho một số chính sách. | Chỉ dùng nếu có ý nghĩa nghiệp vụ, đã xác minh và được phép xử lý. |
+| `personId` or `subjectId` | Link identity across systems. | Unique, stable, never reused for another person. |
+| `employeeRecordId` | Trace back to the employment record at the source. | May change across hiring periods; maintain linking history. |
+| `workerType` | Distinguish Employee from other relationship types. | Do not infer solely from email domain. |
+| `employmentStatus` | Indicates pre-hire, active, suspended, terminated. | Requires explicit effective rules for each status. |
+| `startDate`, `endDate` | Control when access is enabled and terminated. | Standardize time zones, effective timestamps, and off-hours cases. |
+| `departmentId`, `jobCode`, `managerId` | Compute roles, approvers, and reviewers. | Avoid relying solely on free-text department names. |
+| `location`, `costCenter` | Additional conditions for certain policies. | Use only if business-meaningful, verified, and permitted to process. |
 
-Chỉ nên đồng bộ những thuộc tính cần cho việc quản lý danh tính, phân quyền và kiểm toán; không nên phát tán hồ sơ nhân sự nhạy cảm sang mọi ứng dụng chỉ vì chúng có tài khoản Employee.
+Only synchronize attributes needed for identity management, authorization, and auditing; do not broadcast sensitive HR profiles to every application merely because they hold an Employee account.
 
-### 2.2. Định danh ổn định và liên kết tài khoản
+### 2.2. Stable Identifiers and Account Linking
 
-Các trường **họ tên, email và tên đăng nhập** có thể trùng, thay đổi hoặc được cấp lại. Chúng không nên là khóa duy nhất để khẳng định hai tài khoản thuộc cùng một người. Hệ thống cần một **ID chủ thể ổn định** và lưu ánh xạ tới ID do từng ứng dụng cấp.
+**Full name, email, and username** fields can collide, change, or be reassigned. They should not be the sole key used to assert that two accounts belong to the same person. Systems need a **stable subject ID** and must store mappings to the IDs issued by each application.
 
-Ví dụ bản ghi định danh *minh họa*:
+*Illustrative* identity record example:
 
 ~~~json
 {
@@ -92,156 +92,156 @@ Ví dụ bản ghi định danh *minh họa*:
 }
 ~~~
 
-Các ID trên là dữ liệu giả định. Nếu ứng dụng dùng OpenID Connect (**OIDC**), nhận diện chủ thể từ IdP thường dựa trên cặp **\`issuer\` + \`sub\`**. Không nên giả định \`sub\` giống nhau giữa các IdP hoặc dùng email thay thế định danh kỹ thuật bền vững. Một nhân viên có thể được tái tuyển dụng với mã hồ sơ lao động mới; chính sách phải quyết định cách nối lịch sử mà vẫn tránh gán nhầm tài khoản cũ.
+The IDs above are hypothetical data. If an application uses OpenID Connect (**OIDC**), identifying the subject from the IdP typically relies on the **`issuer` + `sub`** pair. Do not assume `sub` is identical across IdPs or use email as a substitute for a durable technical identifier. An employee may be rehired with a new employment record ID; policy must decide how to connect history while avoiding misassigning old accounts.
 
-### 2.3. Xác minh Employee trước khi cấp quyền
+### 2.3. Verifying the Employee Before Granting Access
 
-Việc xác minh (*identity proofing*) cần gắn với mức độ rủi ro và quy trình tuyển dụng của tổ chức:
+Verification (*identity proofing*) must align with the organization's risk level and hiring process:
 
-1. Kiểm tra sự tồn tại và hiệu lực của hồ sơ từ nguồn nhân sự đáng tin cậy.
-2. Đối chiếu người gia nhập với hồ sơ trước đó và người trùng họ tên; trường hợp mơ hồ chuyển sang kiểm tra thủ công.
-3. Xác nhận ngày bắt đầu, đơn vị, quản lý và các điều kiện bắt buộc trước khi kích hoạt.
-4. Liên kết đúng danh tính gốc với tài khoản IdP; trao thông tin kích hoạt qua kênh đã xác minh.
-5. Đăng ký **MFA**, passkey hoặc phương thức xác thực được phê duyệt; bảo vệ cả quy trình khôi phục tài khoản trước nguy cơ mạo danh.
-6. Ghi lại kết quả xác minh, nguồn và người/hệ thống phê duyệt ở mức cần thiết cho kiểm toán.
+1. Verify the existence and validity of the record from a trusted HR source.
+2. Match the incoming hire against prior records and name collisions; route ambiguous cases to manual review.
+3. Confirm start date, unit, manager, and mandatory prerequisites before activation.
+4. Link the correct root identity to the IdP account; deliver activation details through a verified channel.
+5. Enroll **MFA**, passkeys, or approved authentication methods; also protect the account recovery flow against impersonation risks.
+6. Record the verification result, source, and approver/approving system to the extent required for audit.
 
-**Xác thực mạnh không sửa được gắn nhầm danh tính.** Nếu cấp tài khoản của An cho một người khác, việc người ấy đăng nhập bằng MFA vẫn không làm quyền trở thành đúng người.
+**Strong authentication does not fix a misbound identity.** If An's account is issued to someone else, having that person sign in with MFA still does not make the access belong to the right person.
 
-## 3. Employee trong kiến trúc IAM doanh nghiệp
+## 3. Employee in Enterprise IAM Architecture
 
 ~~~mermaid
 flowchart LR
-    HR["HRIS<br/>Hồ sơ Employee + sự kiện JML"] --> IGA["IGA / Lifecycle workflow<br/>Quy tắc + phê duyệt + kiểm soát"]
-    IGA --> IDP["IdP / Directory<br/>Tài khoản + nhóm + MFA"]
-    IDP -->|"SSO (OIDC/SAML)"| APP["Ứng dụng nghiệp vụ"]
-    IGA -->|"SCIM / API<br/>cấp, sửa, khóa"| APP
-    IGA --> AUDIT["Audit / đối soát"]
+    HR["HRIS<br/>Employee records + JML events"] --> IGA["IGA / Lifecycle workflow<br/>Rules + approvals + controls"]
+    IGA --> IDP["IdP / Directory<br/>Accounts + groups + MFA"]
+    IDP -->|"SSO (OIDC/SAML)"| APP["Business applications"]
+    IGA -->|"SCIM / API<br/>provision, update, lock"| APP
+    IGA --> AUDIT["Audit / reconciliation"]
     IDP --> AUDIT
     APP --> AUDIT
-    AUDIT -->|"Chênh lệch, cảnh báo"| IGA
+    AUDIT -->|"Drift, alerts"| IGA
 ~~~
 
-Các thành phần có trách nhiệm khác nhau:
+Components have distinct responsibilities:
 
-- **HRIS** thông báo sự kiện nhân sự và các thuộc tính có thẩm quyền. HRIS không nhất thiết trực tiếp quản lý quyền trên từng ứng dụng.
-- **IGA** (*Identity Governance and Administration*) hoặc hệ thống điều phối vòng đời xác định tài khoản và quyền phải có, thu thập phê duyệt và theo dõi thực thi.
-- **IdP/Directory** tạo và xác thực tài khoản Employee, quản lý MFA, nhóm và chính sách đăng nhập.
-- **SSO** cho phép nhân viên dùng danh tính tập trung để đăng nhập vào ứng dụng tích hợp. SSO không tự quyết định quyền nghiệp vụ hoặc tự vô hiệu hóa mọi tài khoản cục bộ.
-- **SCIM** chuẩn hóa hoạt động cấp phát và cập nhật người dùng/nhóm ở ứng dụng có hỗ trợ. Các ứng dụng còn lại có thể cần API riêng hoặc quy trình thủ công được kiểm soát.
-- **Audit/đối soát** kết nối sự kiện HRIS, quyết định phân quyền, lệnh thực thi và trạng thái thực tế tại ứng dụng.
+- **HRIS** emits HR events and authoritative attributes. HRIS does not necessarily manage permissions directly inside each application.
+- **IGA** (*Identity Governance and Administration*) or the lifecycle orchestration system determines required accounts and permissions, collects approvals, and tracks execution.
+- **IdP/Directory** creates and authenticates Employee accounts and manages MFA, groups, and sign-in policies.
+- **SSO** allows employees to use a centralized identity to sign in to integrated applications. SSO does not independently decide business permissions or disable every local account.
+- **SCIM** standardizes user/group provisioning and updates in supported applications. Remaining applications may require custom APIs or controlled manual procedures.
+- **Audit/reconciliation** connects HRIS events, authorization decisions, execution commands, and actual state inside applications.
 
-Mục tiêu là duy trì sự nhất quán giữa **nhân viên được tổ chức công nhận**, **danh tính có thể xác thực** và **các quyền hiện còn cần thiết**.
+The goal is to maintain consistency among **employees recognized by the organization**, **authenticatable identities**, and **permissions still required**.
 
-## 4. Joiner: Employee mới gia nhập
+## 4. Joiner: New Employee Onboarding
 
-**Joiner** bắt đầu từ sự kiện tuyển dụng hoặc quyết định cho người lao động tham gia tổ chức. Không phải mọi Employee mới đều được phép truy cập ngay lúc hệ thống biết tin tuyển dụng: ngày có hiệu lực, hoàn tất xác minh và phê duyệt chính sách mới là căn cứ kích hoạt.
+**Joiner** starts from a hiring event or decision to bring a worker into the organization. Not every new Employee should be granted access the moment the system learns of the hire: effective date, completed verification, and policy approval are the basis for activation.
 
-### Luồng Joiner tham khảo
+### Reference Joiner Flow
 
-1. **Nhận hồ sơ từ HRIS:** có ID bản ghi, loại nhân sự, ngày bắt đầu, bộ phận, vị trí, quản lý; kiểm tra nguồn phát sự kiện.
-2. **Xác minh và chống trùng:** xác nhận quan hệ lao động hợp lệ, tìm danh tính trước đó, phân biệt người trùng tên, xử lý tái tuyển dụng.
-3. **Tạo danh tính IAM:** sinh hoặc liên kết \`subjectId\`, xác định trạng thái \`PENDING\` trong thời gian chờ bắt đầu.
-4. **Tính quyền khởi tạo:** cấp những quyền cơ bản theo quy tắc đã phê duyệt; các quyền nhạy cảm phải có điều kiện/phê duyệt riêng.
-5. **Cấp tài khoản:** tạo tài khoản tại IdP và ứng dụng qua SCIM/API; ghi nhận ID tài khoản đích và kết quả.
-6. **Kích hoạt đúng thời điểm:** chỉ bật đăng nhập khi đáp ứng điều kiện; bàn giao thông tin kích hoạt qua kênh xác thực và thiết lập MFA.
-7. **Đối soát:** kiểm tra mỗi ứng dụng đã có đúng tài khoản, đúng quyền, không có liên kết sai hoặc lỗi cấp phát chưa xử lý.
+1. **Receive record from HRIS:** includes record ID, worker type, start date, department, position, manager; verify the event source.
+2. **Verify and deduplicate:** confirm valid employment relationship, search for prior identities, distinguish people with matching names, handle rehires.
+3. **Create IAM identity:** generate or link `subjectId`, set `PENDING` state while awaiting start date.
+4. **Compute initial permissions:** grant baseline permissions per approved rules; sensitive permissions require separate conditions/approvals.
+5. **Provision accounts:** create accounts in the IdP and applications via SCIM/API; record target account IDs and results.
+6. **Activate on schedule:** enable sign-in only when conditions are met; deliver activation details through a verified channel and set up MFA.
+7. **Reconcile:** verify each application has the right account and right permissions, with no misbindings or unresolved provisioning errors.
 
-Ví dụ, Employee mới làm ở bộ phận Chăm sóc khách hàng có thể được cấp email, lịch làm việc, tài liệu chung và quyền vào hệ thống hỗ trợ. Quyền xuất dữ liệu khách hàng hàng loạt hoặc sửa chính sách bảo mật thường cần phê duyệt bổ sung, ngay cả khi người đó đã là Employee hợp lệ.
+For example, a new Employee in Customer Support may be granted email, calendar, general documents, and access to the support system. Permissions to bulk-export customer data or edit security policies usually require additional approval, even when the person is already a valid Employee.
 
-### Rủi ro Joiner cần phòng ngừa
+### Joiner Risks to Prevent
 
-| Tình huống | Sai sót thường gặp | Kiểm soát |
+| Situation | Common Mistake | Control |
 | --- | --- | --- |
-| Hai nhân viên trùng họ tên | Tài khoản bị gắn vào sai hồ sơ. | Đối sánh bằng ID ổn định và nguồn đáng tin cậy; giữ hồ sơ mơ hồ để xử lý thủ công. |
-| Nhân viên chưa tới ngày bắt đầu | Tài khoản truy cập trước thời hạn. | Tách tạo trước và kích hoạt; kiểm soát \`effectiveAt\`. |
-| Cấp quyền dựa vào vị trí không chính xác | Employee mới có quyền của bộ phận khác. | Kiểm tra thuộc tính nguồn, phiên bản chính sách và kết quả đối soát. |
-| Nhân viên chưa đăng ký phương thức xác thực | Dễ bị chiếm tài khoản qua quy trình kích hoạt/khôi phục. | Bàn giao qua kênh kiểm chứng, yêu cầu MFA, kiểm soát khôi phục. |
+| Two employees with the same full name | Account attached to the wrong profile. | Match using stable ID and trusted source; hold ambiguous profiles for manual handling. |
+| Employee has not reached start date | Account accesses resources prematurely. | Separate pre-creation from activation; enforce `effectiveAt`. |
+| Provisioning based on inaccurate position | New Employee receives permissions from another department. | Validate source attributes, policy version, and reconciliation outcomes. |
+| Employee has not enrolled authentication method | Vulnerable to account takeover via activation/recovery flows. | Deliver via verified channel, require MFA, control recovery. |
 
-## 5. Mover: Employee thay đổi vị trí hoặc quan hệ công việc
+## 5. Mover: Employee Changes Position or Work Relationship
 
-**Mover** bao gồm nhiều biến động hơn “chuyển phòng ban”: đổi chức danh, thăng chức, chuyển địa điểm, đổi người quản lý, luân chuyển dự án, biệt phái, thay đổi trách nhiệm hoặc loại quan hệ công việc. Những thay đổi này có thể **cấp thêm**, **giảm bớt** hoặc **giữ nguyên** quyền.
+**Mover** covers more changes than "transferring departments": title change, promotion, location transfer, manager change, project rotation, secondment, duty change, or employment type change. These changes may **add**, **reduce**, or **retain** permissions.
 
-Nguyên tắc chính: **danh tính người lao động thường giữ ổn định, còn thuộc tính và quyền phải phản ánh công việc hiện tại**.
+Core principle: **worker identity generally remains stable, while attributes and permissions must reflect current work**.
 
-### Ví dụ chuyển bộ phận
+### Department Transfer Example
 
-Nhân viên Bình chuyển từ **Kinh doanh** sang **Tài chính**. Trước đó, Bình có quyền xem danh sách khách hàng và cập nhật báo giá. Vai trò mới cần xem sổ kế toán tổng hợp nhưng không còn cần sửa báo giá.
+Employee Binh transfers from **Sales** to **Finance**. Previously, Binh had permission to view customer lists and update quotes. The new role requires viewing the general ledger but no longer needs to edit quotes.
 
-| Hạng mục | Trước chuyển | Sau chuyển hợp lệ |
+| Item | Before Transfer | After Valid Transfer |
 | --- | --- | --- |
-| Danh tính gốc \`subjectId\` | \`person-317\` | **Giữ nguyên** nếu vẫn cùng người và cùng chính sách định danh. |
-| Thuộc tính bộ phận | \`SALES\` | \`FINANCE\` theo ngày hiệu lực. |
-| Vai trò IAM | \`sales-basic\` | Thay bằng \`finance-basic\` sau rà soát. |
-| Quyền sửa báo giá | Có. | **Thu hồi**, trừ khi có ngoại lệ được phê duyệt và giới hạn thời gian. |
-| Quyền xem báo cáo tài chính | Không. | Cấp theo vai trò và điều kiện hợp lệ. |
-| Nhật ký thay đổi | Sự kiện trước khi chuyển. | Lưu phê duyệt, quyền trước/sau, kết quả tại từng ứng dụng. |
+| Root identity `subjectId` | `person-317` | **Retained** if still the same person and under the same identity policy. |
+| Department attribute | `SALES` | `FINANCE` as of effective date. |
+| IAM role | `sales-basic` | Replaced with `finance-basic` after review. |
+| Quote edit permission | Yes. | **Revoked**, unless an approved, time-bound exception exists. |
+| Financial report view permission | No. | Granted per valid role and conditions. |
+| Change log | Pre-transfer events. | Record approvals, before/after permissions, and results at each application. |
 
-Luồng xử lý Mover nên:
+The Mover flow should:
 
-1. Nhận thay đổi được xác thực từ nguồn có thẩm quyền, kèm thời điểm hiệu lực.
-2. Cập nhật thuộc tính Employee tại hệ thống quản trị danh tính/IdP.
-3. Tính **tập quyền mong đợi** theo vị trí mới bằng RBAC/ABAC và các ngoại lệ đã phê duyệt.
-4. So sánh tập quyền thực tế với quyền mong đợi: **thu hồi quyền cũ không cần thiết**, cấp quyền mới hợp lệ.
-5. Rà soát cả nhóm lồng nhau, quyền ứng dụng cục bộ, tài khoản quản trị phụ, quyền được chia sẻ và quyền trực tiếp không đi qua IdP.
-6. Xác nhận trạng thái thực tế tại từng ứng dụng; chuyển lỗi sang quy trình xử lý và cảnh báo.
+1. Receive authenticated changes from the authoritative source, including effective timestamp.
+2. Update Employee attributes in the identity governance system/IdP.
+3. Compute **expected permission set** for the new position using RBAC/ABAC and approved exceptions.
+4. Compare actual permissions against expected permissions: **revoke unneeded old permissions** and grant valid new ones.
+5. Also inspect nested groups, local application permissions, secondary admin accounts, shared permissions, and direct grants that bypass the IdP.
+6. Confirm actual state at each application; route errors to remediation and alerting workflows.
 
-Nếu chỉ cộng quyền mới mà không thu hồi quyền cũ, Employee sẽ tích lũy **quyền truy cập tồn dư** (*privilege creep*). Điều này có thể khiến người đã chuyển việc vẫn truy cập dữ liệu bộ phận trước.
+If only new permissions are added without revoking old ones, the Employee accumulates **residual access** (*privilege creep*). This can leave someone who changed jobs still able to access data from their previous department.
 
-### Tạm nghỉ, tạm ngưng và thay đổi trạng thái
+### Leave of Absence, Suspension, and Status Changes
 
-Nghỉ thai sản, nghỉ phép dài hạn, tạm đình chỉ hoặc nghỉ không lương **không đồng nghĩa tự động với Leaver**. Quan hệ lao động có thể vẫn tồn tại nhưng quyền đăng nhập cần thay đổi theo chính sách và quyết định của tổ chức.
+Maternity leave, extended leave, temporary suspension, or unpaid leave **is not automatically synonymous with Leaver**. The employment relationship may still exist while sign-in access needs to change according to organizational policy and decisions.
 
-- **Leave of absence**: có thể giữ nguyên danh tính và hồ sơ; quyền truy cập được giữ, hạn chế hoặc tạm khóa theo yêu cầu bảo mật và nghiệp vụ.
-- **Suspension**: thường cần khóa hoặc hạn chế ngay các đường truy cập được chỉ định, kèm bằng chứng người/phương thức ra quyết định.
-- **Return to work**: chỉ khôi phục quyền khi trạng thái được nguồn có thẩm quyền xác nhận; đánh giá quyền và MFA thay vì tự phục hồi mọi quyền cũ.
+- **Leave of absence**: identity and profile may be retained; access permissions are kept, restricted, or temporarily locked based on security and business requirements.
+- **Suspension**: usually requires immediately locking or restricting designated access paths, accompanied by evidence of who made the decision and how.
+- **Return to work**: restore permissions only after status is confirmed by the authoritative source; re-evaluate permissions and MFA rather than automatically restoring all old permissions.
 
-Tách **trạng thái lao động** khỏi **trạng thái tài khoản** giúp tránh nhầm trường hợp nhân viên tạm nghỉ với trường hợp hợp đồng đã chấm dứt.
+Separating **employment status** from **account status** helps avoid confusing an employee on temporary leave with a terminated contract.
 
-## 6. Leaver: Employee nghỉ việc và kết thúc quyền truy cập
+## 6. Leaver: Employee Departure and Access Termination
 
-**Leaver** là thời điểm cần kiểm soát chặt, vì Employee trước khi nghỉ có thể sở hữu nhiều tài khoản, nhóm, quyền đặc biệt và phiên đăng nhập còn hiệu lực. Việc thu hồi phải dựa trên **thời điểm chấm dứt có hiệu lực** và mức rủi ro, kể cả trường hợp chấm dứt đột xuất.
+**Leaver** is a stage requiring strict control, because before leaving, an Employee may hold multiple accounts, groups, special privileges, and active login sessions. Revocation must be driven by the **effective termination time** and risk level, including abrupt terminations.
 
-### Luồng Leaver tham khảo
+### Reference Leaver Flow
 
-1. **Xác nhận sự kiện nguồn:** HRIS hoặc quy trình được ủy quyền cung cấp Employee ID, ngày giờ kết thúc quan hệ và trường hợp cần khóa khẩn.
-2. **Ngăn đăng nhập mới:** vô hiệu hóa hoặc khóa tài khoản tại IdP/Directory đúng thời điểm; thay đổi chính sách truy cập nếu cần.
-3. **Xử lý phiên và thông tin xác thực:** thu hồi phiên, refresh token, API key, chứng chỉ, phương thức xác thực và quyền ủy quyền khi hệ thống hỗ trợ; đánh giá token đã cấp còn thời hạn.
-4. **Đồng bộ hệ thống đích:** sử dụng SCIM/API để vô hiệu hóa tài khoản ứng dụng, xử lý tài khoản cục bộ, công cụ không tích hợp SSO và tài khoản quản trị phụ.
-5. **Thu hồi quyền:** bỏ nhóm, vai trò, quyền ngoại lệ, quyền trên kho dữ liệu, chia sẻ và tích hợp liên quan.
-6. **Chuyển giao sở hữu:** bàn giao nhiệm vụ, dữ liệu, nhóm phê duyệt và service account do Employee quản lý cho người/đơn vị mới theo chính sách.
-7. **Đối soát và kiểm toán:** xác nhận kết quả ở từng ứng dụng; cảnh báo những tài khoản còn hoạt động hoặc lệnh thu hồi thất bại; lưu bằng chứng theo chính sách.
+1. **Confirm source event:** HRIS or an authorized process supplies Employee ID, relationship end timestamp, and urgent lock cases.
+2. **Block new sign-ins:** disable or lock the account in the IdP/Directory on time; update access policies if needed.
+3. **Handle sessions and credentials:** revoke sessions, refresh tokens, API keys, certificates, authentication methods, and delegations where supported; evaluate issued tokens that remain unexpired.
+4. **Sync target systems:** use SCIM/API to disable application accounts; handle local accounts, non-SSO tools, and secondary admin accounts.
+5. **Revoke permissions:** remove groups, roles, exception grants, data repository access, shares, and related integrations.
+6. **Transfer ownership:** hand over tasks, data, approval groups, and service accounts managed by the Employee to a new person/unit per policy.
+7. **Reconcile and audit:** confirm outcomes in each application; alert on still-active accounts or failed revocation commands; retain evidence per policy.
 
-**Điểm cần phân biệt:** khóa Employee tại IdP giúp chặn nhiều luồng SSO, nhưng không mặc nhiên làm mọi phiên ứng dụng, tài khoản cục bộ và API token mất hiệu lực. Quy trình Leaver chưa hoàn tất về mặt kỹ thuật cho đến khi các hệ thống thuộc phạm vi đã được kiểm tra hoặc có ngoại lệ đang được quản lý.
+**Key distinction:** locking an Employee in the IdP blocks many SSO flows, but does not automatically invalidate every application session, local account, or API token. The Leaver process is not technically complete until in-scope systems have been verified or managed under tracked exceptions.
 
-### Những trường hợp đặc biệt
+### Special Cases
 
-- **Nghỉ việc đột xuất hoặc rủi ro cao:** cần ưu tiên khóa ngay theo quy trình đã phê duyệt và giám sát các thao tác còn đang diễn ra.
-- **Nhân viên có tài khoản đặc quyền:** thu hồi cả tài khoản quản trị riêng, quyền truy cập hạ tầng, khóa SSH, VPN, credential và quyền trong hệ thống bảo mật.
-- **Nhân viên từng là owner của ứng dụng/dịch vụ:** chuyển ownership và bảo đảm các service account vẫn có chủ sở hữu hợp lệ; xoay bí mật nếu chính sách hoặc tình huống đòi hỏi.
-- **Tài khoản dùng chung:** cần xem xét cách nhân viên đã sử dụng tài khoản, thu hồi phương thức truy cập hoặc thay thông tin xác thực phù hợp.
-- **Dữ liệu công việc:** bảo quản, chuyển giao và xóa theo pháp luật/chính sách; tránh xóa hồ sơ kiểm toán khi chưa hết hạn lưu trữ.
+- **Abrupt or high-risk termination:** prioritize immediate lock per approved procedure and monitor ongoing operations.
+- **Employees with privileged accounts:** also revoke separate admin accounts, infrastructure access, SSH keys, VPN, credentials, and security system privileges.
+- **Employees who owned applications/services:** transfer ownership and ensure service accounts retain valid owners; rotate secrets if policy or circumstances require.
+- **Shared accounts:** review how the departing employee used the account, revoke access mechanisms, or change credentials accordingly.
+- **Work data:** preserve, transfer, and delete per law/policy; avoid deleting audit records before retention periods expire.
 
-## 7. Rehire và chuyển loại quan hệ: một người có thể có nhiều giai đoạn làm việc
+## 7. Rehire and Relationship Type Conversion: One Person Can Have Multiple Employment Periods
 
-Một người từng nghỉ việc có thể được tuyển trở lại. Cũng có trường hợp Contractor chuyển thành Employee hoặc Employee chuyển sang Contractor. Nếu hệ thống tạo tài khoản mới chỉ dựa trên email hoặc tự động kích hoạt tài khoản cũ, có thể gây **gắn nhầm danh tính** hoặc **phục hồi quyền không còn được chấp thuận**.
+Someone who previously left may be rehired. There are also cases where a Contractor becomes an Employee or an Employee becomes a Contractor. If systems create a new account based solely on email or automatically reactivate the old account, it can cause **identity misbinding** or **restoration of unapproved permissions**.
 
-Quy trình an toàn cần tách ba cấp:
+A safe workflow separates three levels:
 
-1. **Person**: người thật cần được xác minh để biết có đúng là người từng có hồ sơ cũ hay không.
-2. **Employment engagement**: mỗi giai đoạn/quan hệ lao động có ID, thời hạn và loại quan hệ phù hợp.
-3. **Accounts & entitlements**: tài khoản và quyền được cấp theo quan hệ **hiện tại**, có thể tái sử dụng an toàn hoặc tạo mới theo chính sách.
+1. **Person**: the real individual who must be verified to confirm whether they match a prior profile.
+2. **Employment engagement**: each employment period/relationship has its own ID, duration, and relationship type.
+3. **Accounts & entitlements**: accounts and permissions are granted for the **current** relationship, safely reused or newly created per policy.
 
-Ví dụ, Hương từng là Employee bộ phận Marketing, nghỉ một năm rồi trở lại trong vai trò Phân tích dữ liệu. Tổ chức có thể nối giai đoạn mới tới cùng hồ sơ Person nếu đã xác minh chắc chắn; tuy nhiên **không được mặc định khôi phục** quyền Marketing, phiên cũ hay khóa cũ. Cần tính lại quyền từ dữ liệu công việc mới và ghi vết quyết định.
+For example, Huong used to be an Employee in Marketing, left for a year, and returned in a Data Analyst role. The organization may link the new period to the same Person profile once verified with certainty; however, it **must not restore by default** Marketing permissions, old sessions, or old keys. Permissions must be recomputed from the new job data and the decision logged.
 
-Khi đổi loại quan hệ, cần đảm bảo một người không vô tình có hai danh tính hoạt động độc lập với quyền cộng dồn. Việc hợp nhất/hủy liên kết phải có bằng chứng và giữ được lịch sử kiểm toán.
+When changing relationship types, ensure one person does not inadvertently hold two independently active identities with cumulative permissions. Merging/unlinking must have evidence and preserve audit history.
 
-## 8. Employee được cấp quyền ra sao? RBAC, ABAC và ngoại lệ
+## 8. How Are Employees Authorized? RBAC, ABAC, and Exceptions
 
-### RBAC — quyền theo vai trò
+### RBAC — Role-Based Access
 
-**Role-Based Access Control (RBAC)** gắn quyền với vai trò được định nghĩa trước. Employee nhận vai trò phù hợp với công việc.
+**Role-Based Access Control (RBAC)** binds permissions to predefined roles. Employees receive roles matching their job duties.
 
-Ví dụ:
+Example:
 
 ~~~text
 Employee An
@@ -256,11 +256,11 @@ IAM role: finance-basic
       +-- No production admin access
 ~~~
 
-RBAC thuận tiện cho quyền phổ biến, nhưng vai trò quá rộng có thể cấp dư và quá nhiều vai trò ngoại lệ có thể khó bảo trì.
+RBAC is convenient for common permissions, yet overly broad roles can over-provision and too many exception roles can become hard to maintain.
 
-### ABAC — quyền theo thuộc tính và ngữ cảnh
+### ABAC — Attribute- and Context-Based Access
 
-**Attribute-Based Access Control (ABAC)** sử dụng thuộc tính của chủ thể, tài nguyên, hành động và môi trường. Ví dụ điều kiện cho phép Employee đọc một báo cáo nội bộ:
+**Attribute-Based Access Control (ABAC)** uses attributes of the subject, resource, action, and environment. Example condition allowing an Employee to read an internal report:
 
 ~~~text
 ALLOW if
@@ -271,55 +271,55 @@ ALLOW if
   AND resource.classification <= subject.clearance
 ~~~
 
-Đây là **quy tắc minh họa**, không phải một chính sách mặc định hoặc ngôn ngữ ABAC chuẩn. Hệ thống thực tế cần quy định rõ thứ tự đánh giá, nguồn tin cậy của từng thuộc tính, cơ chế từ chối mặc định và cách xử lý thuộc tính bị thiếu/cũ.
+This is an **illustrative rule**, not a default policy or standard ABAC language. Real systems must clearly specify evaluation order, trusted attribute sources, default-deny behavior, and how missing or stale attributes are handled.
 
-ABAC chỉ đưa ra quyết định phù hợp nếu thuộc tính Employee **đúng và kịp thời**. Khi Employee chuyển phòng ban nhưng \`departmentId\` cũ vẫn được sử dụng, một chính sách viết đúng vẫn có thể cho phép truy cập sai.
+ABAC only makes accurate decisions if Employee attributes are **accurate and timely**. When an Employee transfers departments but the old `departmentId` is still used, a properly written policy can still allow unauthorized access.
 
-### Nguyên tắc cấp quyền và rà soát
+### Provisioning and Review Principles
 
-- **Least privilege:** cấp phạm vi tối thiểu cần cho công việc, tránh mặc định toàn bộ Employee có quyền trên mọi ứng dụng.
-- **Separation of duties (SoD):** hạn chế một người cùng nắm các quyền có xung đột lợi ích, ví dụ tạo nhà cung cấp và tự phê duyệt khoản thanh toán cho nhà cung cấp đó.
-- **Time-bound access:** quyền đặc biệt hoặc quyền dự án nên có thời hạn và cơ chế tự thu hồi.
-- **Approval & recertification:** người quản lý và owner ứng dụng rà soát quyền định kỳ hoặc theo sự kiện thay đổi vai trò.
-- **Privileged Access Management (PAM):** tài khoản/phiên đặc quyền cần kiểm soát tăng cường, tách khỏi tài khoản Employee sử dụng hằng ngày khi thích hợp.
+- **Least privilege:** grant the minimum scope required for the job; avoid granting every Employee access to all applications by default.
+- **Separation of duties (SoD):** restrict a single person from holding conflicting permissions, such as creating a vendor and self-approving payments to that vendor.
+- **Time-bound access:** special or project-based permissions should have an expiration time and automatic revocation mechanism.
+- **Approval & recertification:** managers and application owners review permissions periodically or upon role-change events.
+- **Privileged Access Management (PAM):** privileged accounts/sessions require enhanced controls, separated from the Employee's daily-use account when appropriate.
 
-Người phê duyệt quyền cần có đủ thông tin về vai trò và mục đích truy cập; việc một nhân viên là quản lý không đồng nghĩa có thể tự phê duyệt mọi quyền của bản thân.
+Access approvers need sufficient information about the role and access purpose; being a manager does not mean someone can self-approve all of their own permissions.
 
-## 9. Mô hình trạng thái Employee và tác động truy cập
+## 9. Employee State Model and Access Impact
 
-Mỗi tổ chức có thể dùng tên trạng thái khác nhau, nhưng nên định nghĩa rành mạch:
+Organizations may use different state names, but should define them clearly:
 
-| Trạng thái vòng đời minh họa | Ý nghĩa | Nguyên tắc truy cập |
+| Illustrative Lifecycle State | Meaning | Access Principle |
 | --- | --- | --- |
-| **PRE_HIRE / PENDING** | Đã có hồ sơ, chưa tới ngày bắt đầu hoặc chưa đủ điều kiện xác minh. | Có thể chuẩn bị tài khoản nhưng chưa kích hoạt quyền nghiệp vụ. |
-| **ACTIVE** | Quan hệ lao động có hiệu lực và nhân viên đủ điều kiện. | Quyền theo vai trò, chính sách và các phê duyệt hiện hành. |
-| **ON_LEAVE** | Nghỉ dài hạn nhưng quan hệ có thể còn hiệu lực. | Giữ, hạn chế hoặc tạm khóa theo chính sách và tình huống. |
-| **SUSPENDED** | Truy cập bị tạm ngưng theo quyết định hợp lệ. | Khóa hoặc hạn chế đường truy cập được chỉ định, theo dõi việc khôi phục. |
-| **TERMINATED** | Quan hệ đã kết thúc. | Thu hồi quyền và thông tin xác thực, đối soát ứng dụng đích. |
+| **PRE_HIRE / PENDING** | Record exists, start date not yet reached or verification incomplete. | Account may be pre-staged, but business permissions are not yet active. |
+| **ACTIVE** | Employment relationship is valid and employee meets requirements. | Permissions per role, policy, and current approvals. |
+| **ON_LEAVE** | Extended leave while relationship may remain active. | Retain, restrict, or temporarily lock per policy and situation. |
+| **SUSPENDED** | Access temporarily suspended under a valid decision. | Lock or restrict designated access paths; track restoration. |
+| **TERMINATED** | Relationship has ended. | Revoke permissions and credentials; reconcile target applications. |
 
-Trạng thái Employee tại HRIS **không nhất thiết tương ứng một-một** với trạng thái account tại IdP. Ví dụ, trạng thái \`ACTIVE\` trong HRIS nhưng tài khoản vẫn khóa tạm thời do sự cố bảo mật. Vì thế cần tách **trạng thái nghiệp vụ**, **trạng thái định danh** và **trạng thái kỹ thuật của từng tài khoản**.
+Employee status in HRIS **does not necessarily correspond one-to-one** with account status in the IdP. For example, HRIS status may be `ACTIVE` while the account is temporarily locked due to a security incident. Therefore, separate **business status**, **identity status**, and the **technical status of each account**.
 
-### Sơ đồ chuyển trạng thái minh họa
+### Illustrative State Transition Diagram
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PRE_HIRE: Tuyển dụng đã ghi nhận
-    PRE_HIRE --> ACTIVE: Xác minh + đến ngày bắt đầu
-    ACTIVE --> ON_LEAVE: Bắt đầu nghỉ dài hạn
-    ON_LEAVE --> ACTIVE: Được xác nhận trở lại
-    ACTIVE --> SUSPENDED: Quyết định tạm ngưng
-    SUSPENDED --> ACTIVE: Quyết định khôi phục
-    ACTIVE --> TERMINATED: Kết thúc quan hệ
-    ON_LEAVE --> TERMINATED: Kết thúc quan hệ
-    SUSPENDED --> TERMINATED: Kết thúc quan hệ
+    [*] --> PRE_HIRE: Hire recorded
+    PRE_HIRE --> ACTIVE: Verified + start date reached
+    ACTIVE --> ON_LEAVE: Extended leave begins
+    ON_LEAVE --> ACTIVE: Confirmed return to work
+    ACTIVE --> SUSPENDED: Suspension decision
+    SUSPENDED --> ACTIVE: Restoration decision
+    ACTIVE --> TERMINATED: Relationship ends
+    ON_LEAVE --> TERMINATED: Relationship ends
+    SUSPENDED --> TERMINATED: Relationship ends
     TERMINATED --> [*]
 ~~~
 
-**Rehire** nên được xử lý như **quan hệ lao động mới có kiểm chứng**: tùy kiến trúc có thể nối về cùng Person nhưng phải cấp quyền dựa trên ngữ cảnh mới; không coi chuyển ngược trực tiếp từ \`TERMINATED\` sang \`ACTIVE\` là khôi phục toàn bộ quyền cũ.
+**Rehire** should be handled as a **new verified employment relationship**: depending on architecture it may link back to the same Person, but permissions must be granted based on the new context; do not treat a direct transition from `TERMINATED` back to `ACTIVE` as restoring all old permissions.
 
-## 10. Một ví dụ kỹ thuật: từ sự kiện HRIS đến quyết định IAM
+## 10. Technical Example: From HRIS Event to IAM Decision
 
-Giả sử HRIS phát sự kiện thay đổi nhân viên:
+Suppose HRIS emits an employee change event:
 
 ~~~json
 {
@@ -340,7 +340,7 @@ Giả sử HRIS phát sự kiện thay đổi nhân viên:
 }
 ~~~
 
-Dữ liệu trên chỉ là ví dụ thiết kế. Luồng xử lý có thể được biểu diễn bằng giả mã:
+The data above is solely a design example. The processing flow can be expressed in pseudocode:
 
 ~~~text
 onTrustedHrisEvent(event):
@@ -364,74 +364,74 @@ onTrustedHrisEvent(event):
     recordTraceableAuditResult(event, changes)
 ~~~
 
-Các điểm cần lưu ý khi triển khai:
+Implementation considerations:
 
-- Sự kiện HRIS có thể được gửi lặp hoặc đến sai thứ tự. Cần **idempotency** và kiểm soát phiên bản/thời điểm để tránh áp dụng lại sự kiện cũ.
-- **\`effectiveAt\`** có thể ở tương lai; không nên áp dụng quyền mới sớm nếu chính sách yêu cầu chờ ngày có hiệu lực.
-- Thông tin Employee trong dữ liệu sự kiện phải được đối chiếu với bản ghi nguồn đáng tin cậy khi mức rủi ro đòi hỏi.
-- \`provisionAndRevoke\` có thể thành công một phần. Cần ghi kết quả **từng ứng dụng**, retry an toàn và đối soát trạng thái.
-- Thời điểm hệ thống gửi lệnh \`disable\` không tự chứng minh ứng dụng đã thu hồi phiên hoặc token.
+- HRIS events may be delivered repeatedly or out of order. **Idempotency** and version/timestamp checks are required to avoid re-applying stale events.
+- **`effectiveAt`** may be in the future; do not apply new permissions early if policy requires waiting for the effective date.
+- Employee information in event payloads should be verified against the trusted source record when risk requires.
+- `provisionAndRevoke` may partially succeed. Record results **per application**, retry safely, and reconcile state.
+- The timestamp when the system sends a `disable` command does not by itself prove the application has revoked sessions or tokens.
 
-## 11. Kiểm toán và khả năng truy vết Employee
+## 11. Employee Auditing and Traceability
 
-Một thay đổi liên quan Employee cần cho phép điều tra từ **sự kiện nhân sự → quyết định phân quyền → lệnh thay đổi → kết quả thực tế**.
+An Employee-related change should allow investigation from **HR event → authorization decision → change command → actual outcome**.
 
-| Sự kiện | Bằng chứng nên lưu | Giá trị kiểm toán |
+| Event | Evidence to Retain | Audit Value |
 | --- | --- | --- |
-| **Employee được tạo/xác minh** | Nguồn hồ sơ, ID ổn định, thời gian và kết quả xác minh. | Chứng minh tài khoản thuộc đúng người. |
-| **Kích hoạt tài khoản** | Người/nguồn phê duyệt, ngày hiệu lực, tài khoản IdP và ứng dụng. | Tránh kích hoạt sớm hoặc cấp nhầm. |
-| **Cấp quyền** | Quyền trước/sau, vai trò, chính sách, người phê duyệt và ứng dụng đích. | Giải trình vì sao Employee có quyền. |
-| **Mover** | Vai trò/phòng ban cũ và mới, ngày hiệu lực, quyền cấp và thu hồi. | Phát hiện quyền tích lũy. |
-| **Leaver** | Sự kiện chấm dứt, thời điểm khóa, kết quả thu hồi từng ứng dụng, phiên/token. | Chứng minh việc ngừng truy cập thực sự. |
-| **Rà soát quyền** | Người đánh giá, quyết định giữ/thu hồi, hạn xử lý và kết quả. | Phát hiện quyền không còn cần thiết. |
-| **Ngoại lệ** | Lý do, người chịu trách nhiệm, phê duyệt, thời hạn và đánh giá lại. | Ngăn ngoại lệ tồn tại vô thời hạn. |
+| **Employee created/verified** | Source record, stable ID, timestamp, and verification result. | Proves the account belongs to the right person. |
+| **Account activated** | Approver/approving source, effective date, IdP and application accounts. | Prevents premature activation or misprovisioning. |
+| **Access granted** | Before/after permissions, role, policy, approver, and target application. | Explains why the Employee has access. |
+| **Mover** | Old and new role/department, effective date, permissions granted and revoked. | Detects privilege accumulation. |
+| **Leaver** | Termination event, lock timestamp, revocation results per application, sessions/tokens. | Proves actual access termination. |
+| **Access review** | Reviewer, keep/revoke decision, deadline, and outcome. | Identifies permissions no longer needed. |
+| **Exceptions** | Justification, accountable owner, approval, expiration, and re-evaluation. | Prevents exceptions from persisting indefinitely. |
 
-Với OIDC/SAML và SSO, log IdP cho biết một lần xác thực hoặc phát hành khẳng định danh tính; để biết Employee **đã thao tác gì trong ứng dụng**, cần kết hợp log của ứng dụng. Không ghi mật khẩu, access token, refresh token, mã MFA hoặc bí mật khác vào kho kiểm toán.
+With OIDC/SAML and SSO, IdP logs record an authentication or identity assertion issuance; to know **what the Employee did inside an application**, combine them with application logs. Do not log passwords, access tokens, refresh tokens, MFA codes, or other secrets in the audit store.
 
-Với SCIM/API, nên phân biệt kết quả \`REQUESTED\`, \`SENT\`, \`ACKNOWLEDGED\`, \`VERIFIED\` và \`FAILED\` để không nhầm **lệnh đã gửi** với **trạng thái đã xác minh ở đích**. Log và bằng chứng phải được bảo vệ khỏi sửa/xóa trái phép, đồng thời giới hạn dữ liệu cá nhân và thời gian lưu theo chính sách.
+With SCIM/API, distinguish outcomes `REQUESTED`, `SENT`, `ACKNOWLEDGED`, `VERIFIED`, and `FAILED` so **command sent** is not confused with **verified state at the target**. Logs and evidence must be protected against unauthorized modification or deletion, while limiting personal data and retention periods per policy.
 
-## 12. Chỉ số kiểm soát vòng đời Employee
+## 12. Employee Lifecycle Control Metrics
 
-| Chỉ số | Cách tính/quan sát | Vấn đề phát hiện |
+| Metric | Calculation / Observation | Problem Detected |
 | --- | --- | --- |
-| **Tỷ lệ Employee có danh tính liên kết hợp lệ** | Employee đang hoạt động có \`subjectId\` và ánh xạ tài khoản được xác minh ÷ tổng Employee trong phạm vi. | Hồ sơ trùng, gắn nhầm hoặc thiếu tài khoản. |
-| **Tỷ lệ Joiner sẵn sàng đúng hạn** | Người mới có tài khoản/quyền đã xác nhận đúng vào ngày bắt đầu ÷ tổng Joiner được theo dõi. | Chậm cấp phát hoặc lỗi tích hợp. |
-| **Tỷ lệ Mover đã thu hồi quyền cũ** | Sự kiện Mover có quyền cũ không còn hợp lệ đã được xác minh thu hồi ÷ tổng Mover cần thu hồi. | Privilege creep. |
-| **Độ trễ Leaver** | Thời gian từ khi quan hệ kết thúc có hiệu lực đến lúc tài khoản/quyền được xác minh thu hồi ở hệ thống đích. | Quyền truy cập tồn dư. |
-| **Tài khoản Employee mồ côi** | Tài khoản hoạt động không còn liên kết được với Employee/quan hệ hợp lệ. | Tài khoản bị bỏ quên hoặc tài khoản phụ chưa đóng. |
-| **Tỷ lệ quyền Employee được rà soát đúng hạn** | Quyền nằm trong kỳ rà soát và có quyết định hợp lệ ÷ tổng quyền phải rà soát. | Quyền ngoại lệ không được kiểm soát. |
-| **Tỷ lệ tác vụ JML lỗi hoặc chưa xác nhận** | Tác vụ quá hạn ở trạng thái lỗi/không rõ kết quả ÷ tổng tác vụ thuộc phạm vi. | Mất đồng bộ với ứng dụng. |
+| **Rate of Employees with valid linked identity** | Active Employees with verified `subjectId` and account mapping ÷ total Employees in scope. | Duplicate profiles, misbindings, or missing accounts. |
+| **On-time Joiner readiness rate** | New hires with confirmed accounts/permissions on start date ÷ total tracked Joiners. | Provisioning delays or integration failures. |
+| **Mover old-access revocation rate** | Mover events where invalid old permissions are verified revoked ÷ total Movers requiring revocation. | Privilege creep. |
+| **Leaver latency** | Time from effective relationship end until accounts/permissions are verified revoked in target systems. | Residual access permissions. |
+| **Orphaned Employee accounts** | Active accounts no longer linked to a valid Employee/relationship. | Forgotten accounts or unclosed secondary accounts. |
+| **On-time Employee access review rate** | Permissions within review cycle with valid decision ÷ total permissions due for review. | Uncontrolled exception permissions. |
+| **Failed or unconfirmed JML task rate** | Overdue tasks in error/unknown state ÷ total tasks in scope. | Synchronization drift with applications. |
 
-Các chỉ số nên phân theo hệ thống, loại quyền và mức rủi ro. Không nên xem \`API 200 OK\` hay \`provisioning completed\` là kết quả thu hồi đầy đủ nếu chưa kiểm chứng quyền và tài khoản ở hệ thống đích.
+Metrics should be segmented by system, permission type, and risk level. Do not treat `API 200 OK` or `provisioning completed` as full revocation without verifying permissions and accounts in the target system.
 
-## 13. Tình huống tổng hợp
+## 13. Integrated Scenario
 
-**Bối cảnh:** nhân viên Hà đang làm việc tại bộ phận Vận hành, có tài khoản SSO, quyền báo cáo vận hành và một tài khoản quản trị ứng dụng phụ. Hà chuyển sang bộ phận Kiểm thử từ đầu tháng sau, sau đó nghỉ việc hai tháng sau nữa.
+**Context:** employee Ha works in the Operations department, with an SSO account, operations reporting access, and a secondary application admin account. Ha transfers to the QA department starting next month, then leaves the company two months later.
 
-**Giai đoạn Mover:**
+**Mover stage:**
 
-1. HRIS phát sự kiện chuyển vị trí với ngày hiệu lực. IAM giữ liên kết Person/Employee và cập nhật thuộc tính công việc.
-2. Chính sách đánh giá lại quyền: cấp ứng dụng kiểm thử, thu hồi quyền vận hành không còn cần và xem xét quyền quản trị phụ.
-3. Hệ thống cấp phát gửi lệnh tới các ứng dụng, rồi đọc lại quyền thực tế. Quyền quản trị phụ không nên bị bỏ qua chỉ vì tài khoản SSO đã đổi nhóm.
+1. HRIS emits a job transfer event with an effective date. IAM preserves the Person/Employee link and updates job attributes.
+2. Policy re-evaluates permissions: grants QA application access, revokes unneeded operations permissions, and reviews secondary admin access.
+3. The provisioning system sends commands to applications, then reads back actual permissions. Secondary admin access must not be overlooked simply because the SSO account changed groups.
 
-**Giai đoạn Leaver:**
+**Leaver stage:**
 
-1. HRIS phát sự kiện hết hiệu lực quan hệ lao động; IdP khóa tài khoản đúng hạn.
-2. Hệ thống vô hiệu hóa tài khoản ứng dụng và tài khoản quản trị phụ, xử lý phiên/token theo cơ chế hỗ trợ.
-3. Nếu Hà là owner của một service account phục vụ tác vụ báo cáo, hệ thống cần chuyển owner hoặc chấm dứt workload có kiểm soát.
-4. Bộ phận bảo mật đối soát trạng thái cuối và lưu bằng chứng. Nếu ứng dụng kiểm thử không nhận lệnh SCIM, yêu cầu được giữ ở trạng thái lỗi có người phụ trách cho tới khi được xác minh.
+1. HRIS emits an employment termination event; IdP locks the account on time.
+2. The system disables application accounts and secondary admin accounts, and handles sessions/tokens per supported mechanisms.
+3. If Ha is the owner of a service account for a reporting job, the system must transfer ownership or decommission the workload in a controlled manner.
+4. Security reconciles final state and retains evidence. If the QA application does not accept SCIM commands, the request remains in an error state with an assignee until verified.
 
-Kịch bản này cho thấy việc quản lý Employee cần quan tâm đồng thời đến **đúng người**, **đúng quyền**, **đúng thời điểm**, **khả năng truy vết** và **thu hồi truy cập thực tế**.
+This scenario shows that managing Employees requires simultaneous attention to **right person**, **right permissions**, **right time**, **traceability**, and **actual access revocation**.
 
-## 14. Checklist đánh giá quản lý Employee
+## 14. Employee Management Assessment Checklist
 
-1. **Định danh:** mỗi Employee có nguồn có thẩm quyền, định danh ổn định và tài khoản được liên kết có kiểm chứng chưa?
-2. **Joiner:** có kiểm tra ngày bắt đầu, xác minh người mới, kích hoạt an toàn và cấp quyền tối thiểu không?
-3. **Mover:** thay đổi phòng ban, vai trò, quản lý và nghỉ dài hạn có cập nhật đúng thuộc tính và **thu hồi quyền cũ** không?
-4. **Leaver:** có kiểm tra IdP, ứng dụng không SSO, tài khoản đặc quyền, phiên/token và quyền chia sẻ trước khi kết luận thu hồi hoàn tất không?
-5. **Phân quyền:** RBAC/ABAC có dựa trên dữ liệu nhân sự đáng tin cậy, còn hiệu lực và có phê duyệt khi cần không?
-6. **Trường hợp đặc biệt:** tái tuyển dụng, Employee chuyển thành Contractor, service account mất owner và tài khoản dùng chung có quy trình rõ ràng không?
-7. **Kiểm toán:** có thể truy từ sự kiện HRIS đến quyết định, lệnh SCIM/API và trạng thái tại ứng dụng đích không?
-8. **Đối soát:** có phát hiện tài khoản mồ côi, quyền tích lũy, luồng đồng bộ lỗi và ngoại lệ quá hạn không?
+1. **Identification:** Does every Employee have an authoritative source, stable identifier, and verifiably linked accounts?
+2. **Joiner:** Are start dates checked, new hires verified, activation secured, and least privilege enforced?
+3. **Mover:** Do changes in department, role, manager, and extended leave update attributes properly and **revoke old permissions**?
+4. **Leaver:** Are IdP, non-SSO apps, privileged accounts, sessions/tokens, and shared access checked before concluding revocation is complete?
+5. **Authorization:** Do RBAC/ABAC rely on trusted, valid HR data and obtain approvals when needed?
+6. **Special cases:** Are there clear procedures for rehires, Employee-to-Contractor transitions, unowned service accounts, and shared accounts?
+7. **Auditing:** Can you trace from an HRIS event to the decision, SCIM/API command, and state in the target application?
+8. **Reconciliation:** Are orphaned accounts, accumulated permissions, failed sync flows, and overdue exceptions detected?
 
-**Ghi nhớ:** **Employee là loại chủ thể dựa trên quan hệ lao động, không phải một quyền truy cập.** Quản lý Employee trong IAM cần duy trì mối liên hệ đúng giữa người thật, hồ sơ nhân sự, danh tính số, tài khoản và quyền ở từng giai đoạn **Joiner–Mover–Leaver**. Quyền phải đi theo nhu cầu công việc hiện tại và được kiểm chứng đã thu hồi khi quan hệ hoặc vai trò thay đổi; đó là cơ sở để giảm truy cập tồn dư và duy trì khả năng kiểm toán.
+**Key Takeaway:** **Employee is a subject type based on an employment relationship, not an access permission.** Managing Employees in IAM requires maintaining accurate links between the real person, HR record, digital identity, accounts, and permissions across every stage of **Joiner–Mover–Leaver**. Permissions must follow current job needs and be verified as revoked when relationships or roles change; this is the foundation for reducing residual access and maintaining auditability.

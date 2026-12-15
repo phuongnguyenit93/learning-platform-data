@@ -1,368 +1,368 @@
-# Deny mặc định
+# Default Deny
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Least privilege**, deny mặc định là nguyên tắc chỉ thực hiện một truy cập khi đã có cơ sở cho phép hợp lệ; những truy cập còn lại bị từ chối. Bài học thuộc module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT`, áp dụng cho tài khoản quản trị, dịch vụ và hạ tầng nhạy cảm.
+In the **Least privilege** chapter, default deny is the principle of executing an access request only when a valid authorization basis exists; all remaining access is denied. This lesson belongs to the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_PRIVILEGED_ACCESS_MANAGEMENT` module and applies to administrative accounts, service accounts, and sensitive infrastructure.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mặc định từ chối và mối liên hệ với quyền tối thiểu.
-- Phân biệt deny mặc định, deny tường minh và xử lý fail-closed.
-- Thiết kế điều kiện cho phép dựa trên danh tính, hành động, tài nguyên và ngữ cảnh.
-- Nhận diện các đường bỏ qua kiểm soát, lỗi thiếu dữ liệu và vấn đề phiên/token còn hiệu lực.
-- Xác định bằng chứng kiểm toán và các trường hợp cần kiểm chứng trong một luồng PAM.
+- Explain default deny and its relationship with least privilege.
+- Distinguish default deny, explicit deny, and fail-closed handling.
+- Design allow conditions based on identity, action, resource, and context.
+- Identify control bypass paths, missing-data errors, and active session/token issues.
+- Define audit evidence and verification cases in a PAM workflow.
 
-## 1. Deny mặc định nghĩa là gì?
+## 1. What Does Default Deny Mean?
 
-**Deny mặc định — default deny** nghĩa là truy cập không được thực hiện khi chưa có quyết định cho phép hợp lệ cho chính yêu cầu đó. Việc không tìm thấy lý do từ chối không được xem là lý do cho phép.
+**Default deny** means access is not performed unless a valid allow decision exists for that exact request. Finding no reason to deny is not treated as a reason to allow.
 
-Ví dụ, kỹ sư được phép khởi động lại dịch vụ A trên một nhóm máy sản xuất. Quyền đó không tự mở rộng sang dịch vụ B, môi trường khác hoặc thao tác sửa chính sách. Khi có tài nguyên mới mà chính sách chưa xác định phạm vi, tài nguyên không nên tự trở thành đối tượng được quản trị chỉ vì nó vừa xuất hiện.
+For example, an engineer is allowed to restart service A on a production host group. That permission does not automatically extend to service B, other environments, or modifying policies. When a new resource appears whose scope is not yet defined in policy, it should not automatically become manageable simply because it just appeared.
 
-So sánh hai cách tư duy:
+Compare two mindsets:
 
-| Cách tiếp cận | Câu hỏi quyết định | Hệ quả khi xuất hiện thao tác mới |
+| Approach | Decision question | Consequence when a new operation appears |
 |---|---|---|
-| Cho phép mặc định, chặn ngoại lệ | Có quy tắc nào cấm thao tác này không? | Có thể được thực hiện nếu chưa kịp thêm quy tắc cấm |
-| Từ chối mặc định, cho phép có điều kiện | Có quyết định hợp lệ cho phép đúng thao tác này không? | Không được thực hiện nếu chưa thuộc phạm vi cho phép |
+| Allow by default, block exceptions | Is there any rule forbidding this operation? | May be executed if a forbid rule has not been added yet |
+| Deny by default, allow conditionally | Is there a valid decision allowing this exact operation? | Not executed if not yet within allowed scope |
 
-Deny mặc định không có nghĩa là mọi công việc đều bị chặn hoặc mọi lần truy cập đều cần người duyệt thủ công. Những tác vụ đã được cho phép theo chính sách có thể được xử lý tự động, miễn là các điều kiện cấp quyền được kiểm tra đúng.
+Default deny does not mean all work is blocked or every access requires manual human approval. Tasks already permitted by policy can be processed automatically, provided grant conditions are checked accurately.
 
-## 2. Quan hệ với least privilege
+## 2. Relationship with Least Privilege
 
-Least privilege xác định **cần cho phép những quyền nào để hoàn thành nhiệm vụ**. Deny mặc định xác định **cách xử lý những truy cập không nằm trong quyết định cho phép hợp lệ**.
+Least privilege defines **which permissions should be granted to complete a task**. Default deny defines **how to handle access not covered by a valid allow decision**.
 
-Hai nguyên tắc bổ sung cho nhau:
+The two principles complement each other:
 
-- Nếu chỉ thu hẹp một vai trò nhưng còn một đường truy cập cho phép mặc định, quyền thừa có thể tồn tại ngoài vai trò đó.
-- Nếu từ chối mặc định nhưng cấp một quyền quá rộng, chủ thể vẫn có thể thực hiện nhiều hành động không cần thiết.
+- If a single role is narrowed while an allow-by-default path remains, excessive privileges can exist outside that role.
+- If default deny is active while an overly broad permission is granted, the subject can still perform many unnecessary actions.
 
-Ví dụ, một chính sách chỉ có quy tắc cho phép quản trị tất cả tài nguyên không trở thành ít đặc quyền chỉ vì hệ thống gọi phần còn lại là mặc định từ chối. Cần đánh giá độ rộng của chính những quy tắc cho phép.
+For instance, a policy with a single rule allowing administration of all resources does not become low-privilege simply because the system calls the remainder default deny. The breadth of the allow rules themselves must be evaluated.
 
-Mô hình mong muốn là xác định quyền theo nhiệm vụ, chỉ cho phép khi điều kiện phù hợp và từ chối những yêu cầu còn lại.
+The desired model is defining permissions by task, allowing only when conditions match, and denying all remaining requests.
 
-## 3. Phân biệt ba khái niệm quan trọng
+## 3. Distinguishing Three Key Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Deny mặc định | Không có quyết định cho phép hợp lệ thì không truy cập | Không có quyền restart dịch vụ B nên yêu cầu không được thực hiện |
-| Deny tường minh | Một quy tắc chủ động từ chối một phạm vi | Chính sách cấm một nhóm truy cập một loại dữ liệu trong điều kiện xác định |
-| Fail-closed | Khi không thể quyết định an toàn do lỗi hoặc thiếu điều kiện cần, hệ thống không mở quyền vượt thiết kế | Dịch vụ quyết định quyền bị lỗi nên không tự cấp phiên quản trị mới |
+| Default deny | Without a valid allow decision, no access occurs | Lacking permission to restart service B, the request is not executed |
+| Explicit deny | A rule actively forbidding a scope | Policy forbids a group from accessing a data type under specified conditions |
+| Fail-closed | When unable to decide safely due to error or missing required conditions, system does not open permissions beyond design | Authorization service errors out so no new admin session is auto-granted |
 
-Deny mặc định nói về cách xử lý yêu cầu không được cho phép. Fail-closed nói về hành vi khi cơ chế kiểm soát gặp lỗi hoặc không thể xác lập điều kiện cần. Một hệ thống có thể từ chối đúng các yêu cầu không có quyền nhưng lại mở quyền khi backend lỗi; khi đó nó chưa xử lý lỗi theo fail-closed.
+Default deny concerns handling unauthorized requests. Fail-closed concerns behavior when the control mechanism encounters errors or cannot establish required conditions. A system may properly deny unauthorized requests yet open permissions when the backend errors; in that case it fails to handle errors fail-closed.
 
-### Không tự giả định thứ tự ưu tiên của quy tắc
+### Do Not Assume Rule Precedence Automatically
 
-Cách kết hợp allow và deny phụ thuộc công nghệ. Một số hệ thống có quy tắc deny ưu tiên, một số đánh giá theo thứ tự hoặc dùng thuật toán kết hợp khác.
+How allow and deny combine depends on technology. Some systems give deny rules precedence, some evaluate in order, or use other combining algorithms.
 
-Không nên thêm một quy tắc “deny tất cả” rồi giả định các allow cụ thể vẫn hoạt động. Nếu deny tường minh ưu tiên hơn allow trong hệ thống đó, cấu hình có thể khóa cả những truy cập hợp lệ.
+Do not add a "deny all" rule assuming specific allow rules will still work. If explicit deny takes precedence over allow in that system, the configuration could lock out legitimate access too.
 
-Cần xác định rõ ngữ nghĩa chính sách: khi nào có quyết định cho phép cuối cùng, khi nào có từ chối và cách xử lý trường hợp không áp dụng hoặc không thể đánh giá. Deny mặc định là kết quả của mô hình phân quyền, không nhất thiết là một dòng cấu hình giống nhau trên mọi sản phẩm.
+Clearly determine policy semantics: when a final allow decision occurs, when a deny occurs, and how non-applicable or indeterminate cases are handled. Default deny is an outcome of the authorization model, not necessarily an identical config line across every product.
 
-## 4. Định nghĩa yêu cầu cần được kiểm tra
+## 4. Defining Requests That Must Be Checked
 
-Một yêu cầu quản trị nên được mô tả bằng dữ liệu đủ để quyết định:
+An administrative request should be described with enough data to decide:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 |---|---|---|
-| Chủ thể | Danh tính nào thực hiện? | Kỹ sư cá nhân hoặc workload cụ thể |
-| Hành động | Muốn làm gì? | Đọc trạng thái, lấy secret, restart dịch vụ |
-| Tài nguyên | Tác động đối tượng nào? | Một dịch vụ, máy chủ hoặc secret đã định danh |
-| Phạm vi dữ liệu | Có thể thấy hoặc thay đổi dữ liệu gì? | Log đã giới hạn hoặc phiên bản secret phù hợp |
-| Ngữ cảnh | Điều kiện hiện tại có hợp lệ không? | Nguồn truy cập, xác thực, yêu cầu công việc |
-| Thời gian | Quyền có đang hiệu lực không? | Cửa sổ JIT được cấp |
-| Nguồn thẩm quyền | Quyền đến từ đâu? | Vai trò, chính sách, quyết định phê duyệt |
+| Subject | Which identity acts? | Personal engineer or specific workload |
+| Action | What does it want to do? | Read status, fetch secret, restart service |
+| Resource | Which object is targeted? | Identified service, host, or secret |
+| Data scope | What data can be seen or altered? | Limited logs or appropriate secret version |
+| Context | Are current conditions valid? | Access source, authentication, work request |
+| Time | Is the permission currently active? | Granted JIT window |
+| Authority source | Where does permission come from? | Role, policy, approval decision |
 
-Thông tin phải đến từ nguồn đáng tin cậy. Không thể tin ngay một tham số `isAdmin=true`, tên nhóm do client gửi hoặc một nhãn tài nguyên mà chính người yêu cầu tùy ý sửa.
+Information must come from trustworthy sources. One cannot immediately trust a client-sent `isAdmin=true` parameter, group name, or a resource label the requester can arbitrarily modify.
 
-Xác thực và phân quyền cũng là hai bước khác nhau. Đăng nhập thành công chứng minh một điều về danh tính theo cơ chế xác thực, không tự chứng minh mọi hành động sau đó đều được phép.
+Authentication and authorization are also two distinct steps. A successful login proves something about identity per the authentication mechanism; it does not prove every subsequent action is permitted.
 
-## 5. Mô hình quyết định: chỉ thực hiện khi có cho phép hợp lệ
+## 5. Decision Model: Execute Only with Valid Allow
 
-Mã giả dưới đây minh họa cách xử lý kết quả, không phải cú pháp của một sản phẩm:
+The pseudocode below illustrates result handling, not syntax of a specific product:
 
 ```text
-xử_lý(yêu_cầu):
-    ngữ_cảnh = thu_thập_và_xác_minh_dữ_liệu_cần_thiết(yêu_cầu)
+handle(request):
+    context = gather_and_verify_required_data(request)
 
-    nếu không thể xác minh dữ liệu bắt buộc:
-        ghi nhận lỗi đánh giá theo chính sách
-        không thực hiện thao tác được bảo vệ
-        trả kết quả lỗi phù hợp
+    if cannot_verify_mandatory_data:
+        log policy evaluation error
+        do not execute protected operation
+        return appropriate error result
 
-    quyết_định = đánh_giá_chính_sách_theo_thuật_toán_đã_xác_định(ngữ_cảnh)
+    decision = evaluate_policy_with_defined_algorithm(context)
 
-    nếu quyết_định không phải CHO_PHÉP_HỢP_LỆ:
-        ghi nhận lý do từ chối hoặc không thể quyết định
-        không thực hiện thao tác được bảo vệ
-        trả kết quả phù hợp
+    if decision is not VALID_ALLOW:
+        log denial or indeterminate reason
+        do not execute protected operation
+        return appropriate result
 
-    kiểm tra phạm vi, thời hạn và ràng buộc của quyết định
-    thực thi thao tác trong đúng phạm vi được cho phép
-    ghi nhận kết quả
+    check decision scope, expiration, and constraints
+    execute operation strictly within allowed scope
+    record result
 ```
 
-Ở bên trong, hệ thống có thể phân biệt các trạng thái như cho phép, từ chối, không có quy tắc áp dụng và không thể đánh giá. Những trạng thái này hữu ích cho vận hành và điều tra. Tại điểm thực thi, chỉ một quyết định cho phép hợp lệ mới mở đường cho thao tác được bảo vệ.
+Internally, a system may distinguish states such as allow, deny, not applicable, and indeterminate. These states are useful for operations and investigation. At the enforcement point, only a valid allow decision opens the path to the protected operation.
 
-Lỗi không có quyền và lỗi dịch vụ phân quyền không nhất thiết phải trả cùng một loại thông báo. Cần giữ phân biệt để xử lý đúng, đồng thời tránh làm lộ thông tin tài nguyên nhạy cảm cho người không có quyền.
+Unauthorized errors and authorization-service errors do not necessarily return identical messages. Keep the distinction for proper troubleshooting while avoiding leaking sensitive resource details to unauthorized users.
 
-### Quyết định phải gắn đúng yêu cầu
+### Decisions Must Bind to the Exact Request
 
-Một quyết định cho phép restart dịch vụ A không được dùng để sửa dịch vụ B. Khi tái sử dụng quyết định hoặc kiểm tra qua bộ nhớ đệm, cần ràng buộc đúng chủ thể, hành động, tài nguyên, điều kiện và thời hạn.
+An allow decision to restart service A must not be used to edit service B. When reusing decisions or checking caches, bind exact subject, action, resource, conditions, and expiration.
 
-Nếu thuộc tính quan trọng thay đổi giữa lúc kiểm tra và lúc thực thi, kết quả có thể không còn đúng. Cần thiết kế cơ chế phù hợp để hạn chế khoảng cách đó, chẳng hạn kiểm tra lại ở đích, ràng buộc phiên bản hoặc thực hiện trong một giao dịch khi công nghệ cho phép.
+If critical attributes change between check and execution, the result may no longer hold. Design suitable mechanisms to narrow that gap, such as re-checking at target, version binding, or transactional execution when technology permits.
 
-## 6. Thực thi ở mọi đường dẫn đến tài nguyên
+## 6. Enforcing Across All Paths to the Resource
 
-Một giao diện không hiển thị nút quản trị không chứng minh thao tác đó bị cấm. Người dùng có thể truy cập qua API, công cụ dòng lệnh, giao thức khác hoặc credential đã biết.
+A UI not displaying an admin button does not prove that operation is forbidden. Users can access via APIs, CLI tools, other protocols, or known credentials.
 
 ```mermaid
 flowchart TD
-    A[Danh tính người hoặc workload] --> B[Cổng truy cập hoặc API]
-    B --> C[Xác thực và xác minh ngữ cảnh]
-    C --> D[Đánh giá chính sách]
-    D --> E{Có cho phép hợp lệ?}
-    E -- Không --> F[Từ chối hoặc trả lỗi phù hợp]
-    E -- Có --> G[Điểm thực thi kiểm tra ràng buộc]
-    G --> H[Tài nguyên được bảo vệ]
-    A --> I[Đường truy cập trực tiếp hoặc công cụ khác]
-    I --> J[Kiểm soát tương ứng trên đường này]
+    A[Human or workload identity] --> B[Access gateway or API]
+    B --> C[Authenticate and verify context]
+    C --> D[Evaluate policy]
+    D --> E{Valid allow?}
+    E -- No --> F[Deny or return appropriate error]
+    E -- Yes --> G[Enforcement point checks constraints]
+    G --> H[Protected resource]
+    A --> I[Direct access path or other tool]
+    I --> J[Corresponding control on this path]
     J --> H
 ```
 
-Cần kiểm kê ít nhất các đường tương tác của con người, API, tác vụ nền, truy cập trực tiếp và đường khẩn cấp. Nếu yêu cầu chỉ được quản trị qua PAM, phải xử lý những đường có thể dùng credential để bỏ qua PAM.
+Inventory at least human interactive paths, APIs, background tasks, direct access, and emergency paths. If administration is required to go through PAM only, address paths where credentials could bypass PAM.
 
-Deny mặc định trong một lớp mạng không thay thế phân quyền ứng dụng. Cho phép kết nối đến cổng cơ sở dữ liệu không có nghĩa là được đọc mọi bảng. Ngược lại, ứng dụng phân quyền đúng cũng không loại bỏ yêu cầu bảo vệ đường quản trị hạ tầng bên dưới.
+Default deny at a network layer does not replace application authorization. Allowing connections to a database port does not mean reading every table is allowed. Conversely, proper application authorization does not eliminate the need to protect underlying infrastructure admin paths.
 
-Cơ chế trung gian và hệ thống đích cần có trách nhiệm rõ ràng. Không nhất thiết mọi lớp đều sao chép cùng chính sách, nhưng không được để một đường thực tế trở thành đường cho phép mặc định ngoài thiết kế.
+Intermediaries and target systems need clear responsibilities. Every layer need not duplicate identical policies, yet no real path may become an unintended default-allow path.
 
-## 7. Ví dụ: kỹ sư vận hành một dịch vụ sản xuất
+## 7. Example: Engineer Operating a Production Service
 
-### Bối cảnh
+### Context
 
-Kỹ sư Mai được giao xử lý sự cố của `payment-api`. Nhiệm vụ chỉ cần xem trạng thái, đọc log chẩn đoán đã giới hạn và khởi động lại đúng dịch vụ trên các máy được duyệt.
+Engineer Mai is assigned to handle an incident on `payment-api`. The task requires only viewing status, reading limited diagnostic logs, and restarting that exact service on approved hosts.
 
-### Phạm vi cho phép
+### Allowed Scope
 
 ```text
-Chủ thể: danh tính quản trị cá nhân của Mai
-Nhiệm vụ: yêu cầu xử lý sự cố hợp lệ
-Tài nguyên: payment-api trên các máy đã định danh
-Hành động:
-  - xem trạng thái
-  - đọc log trong phạm vi cho phép
-  - khởi động lại dịch vụ
-Điều kiện:
-  - xác thực và nguồn truy cập phù hợp
-  - phê duyệt theo chính sách
-  - quyền JIT đang hiệu lực
-Phần còn lại: không có cho phép từ nhiệm vụ này
+Subject: Mai's personal admin identity
+Task: valid incident handling request
+Resource: payment-api on identified hosts
+Actions:
+  - view status
+  - read logs within allowed scope
+  - restart service
+Conditions:
+  - appropriate authentication and access source
+  - approval per policy
+  - JIT permission active
+Remainder: no allow from this task
 ```
 
-Kết quả mong đợi:
+Expected outcomes:
 
-| Yêu cầu | Kết quả theo thiết kế |
+| Request | Expected design outcome |
 |---|---|
-| Xem trạng thái payment-api trên máy đã duyệt | Được phép nếu các điều kiện đều hợp lệ |
-| Khởi động lại dịch vụ khác | Bị từ chối |
-| Dùng cùng vai trò vào môi trường ngoài phạm vi | Bị từ chối |
-| Đọc secret hoặc xuất dữ liệu khách hàng | Không được phép từ quyền vận hành này |
-| Sửa chính sách để tự thêm quyền | Bị từ chối nếu không có thẩm quyền riêng |
-| Thực hiện sau khi cửa sổ cấp quyền kết thúc | Không còn được mở quyền theo quyết định đã hết hạn |
+| View status of payment-api on approved host | Allowed if all conditions are valid |
+| Restart another service | Denied |
+| Use same role in out-of-scope environment | Denied |
+| Read secrets or export customer data | Not permitted from this operational permission |
+| Edit policy to self-add permissions | Denied without separate authority |
+| Execute after grant window ends | No longer permitted under expired decision |
 
-Cần kiểm tra cả quyền nhận từ nguồn khác. Nếu Mai vẫn có một vai trò quản trị toàn phần, quy tắc hẹp cho nhiệm vụ này không tự làm mất quyền rộng đó. Trong hệ thống kết hợp nhiều nguồn chính sách, phải đánh giá kết quả cuối cùng theo ngữ nghĩa thực tế.
+Check permissions received from other sources too. If Mai still holds a full admin role, narrow rules for this task do not erase that broad permission. In systems combining multiple policy sources, evaluate the final result per actual semantics.
 
-## 8. Áp dụng cho vault và credential
+## 8. Applying to Vaults and Credentials
 
-Vault là nơi deny mặc định đặc biệt quan trọng. Một danh tính có thể được phép dùng một secret cho một tác vụ mà không được đọc mọi secret trong cùng kho.
+Vaults are where default deny is especially crucial. An identity may be permitted to use one secret for a task without reading all secrets in the same store.
 
-Phạm vi cần xem xét gồm:
+Scope to examine includes:
 
-- Danh tính nào được lấy hoặc sử dụng credential.
-- Secret, phiên bản hoặc chức năng nào thuộc quyền cho phép.
-- Có được liệt kê tên, đọc metadata, thay giá trị hoặc thay quyền truy cập không.
-- Điều kiện và thời hạn cấp phát.
-- Khả năng sử dụng credential ngoài luồng được kiểm soát.
+- Which identities may retrieve or use credentials.
+- Which secrets, versions, or functions fall under allow rules.
+- Whether listing names, reading metadata, rotating values, or changing access rights is allowed.
+- Conditions and issuance duration.
+- Potential to use credentials outside controlled workflows.
 
-Quyền liệt kê hoặc đọc metadata cũng có thể tiết lộ thông tin nhạy cảm. Quyền quản trị chính sách vault có thể tạo đường tiếp cận secret dù người dùng hiện chưa có quyền đọc trực tiếp.
+Permissions to list or read metadata can also expose sensitive info. Vault policy administration rights can create a path to secrets even if the user currently lacks direct read permissions.
 
-### Không cho phép dự phòng bằng secret dùng chung ngoài kiểm soát
+### Do Not Allow Uncontrolled Shared-Secret Fallbacks
 
-Nếu vault lỗi, một ứng dụng không nên tự chuyển sang mật khẩu quản trị được ghi sẵn trong mã hoặc cấu hình như một cách xử lý chung. Điều đó biến lỗi của cơ chế bảo vệ thành đường mở quyền.
+If the vault fails, an application should not fall back to an admin password hardcoded in code or config as a general error handler. That turns a control failure into a privilege-opening path.
 
-Khả năng tiếp tục vận hành phải được thiết kế rõ: credential còn hợp lệ đang được giữ theo chính sách, cơ chế dự phòng được kiểm soát hoặc quy trình phục hồi phù hợp. Một ngoại lệ không được thiết kế trước không nên phát sinh từ câu lệnh xử lý lỗi.
+Operational continuity must be deliberately designed: valid credentials retained per policy, controlled fallback mechanisms, or appropriate recovery procedures. Unplanned exceptions must not arise from error-handling branches.
 
-### Luân chuyển cần đi cùng phạm vi quyền
+### Rotation Must Accompany Permission Scope
 
-Luân chuyển credential giảm rủi ro từ giá trị cũ nhưng không tự thu hẹp quyền của tài khoản đích. Cần cập nhật các phụ thuộc, kiểm tra chức năng và vô hiệu hóa giá trị cũ theo công nghệ áp dụng.
+Credential rotation reduces risks from old values but does not narrow the target account's permissions. Dependents must be updated, functionality verified, and old values invalidated per applicable technology.
 
-Nếu một credential mới vẫn cho phép quản trị mọi hệ thống, deny mặc định tại vault chỉ kiểm soát ai lấy được credential đó. Nó chưa tạo ra quyền tối thiểu cho các hành động sau khi credential được sử dụng.
+If a new credential still allows administering all systems, default deny at the vault only controls who retrieves that credential. It does not create least privilege for actions after the credential is used.
 
-## 9. Áp dụng cho workload và tác vụ nền
+## 9. Applying to Workloads and Background Tasks
 
-Workload cần chính sách dựa trên danh tính và nhiệm vụ, thay vì được tin cậy chỉ vì chạy trong mạng nội bộ.
+Workloads need policies based on identity and task, rather than being trusted merely for running inside an internal network.
 
-Ví dụ, pipeline triển khai `payment-api` vào staging có thể được phép cập nhật đúng ứng dụng và đọc trạng thái triển khai. Yêu cầu triển khai sản xuất, sửa vai trò hoặc lấy secret của ứng dụng khác phải được đánh giá riêng.
+For instance, a pipeline deploying `payment-api` to staging can be allowed to update that exact app and read deployment status. Requests to deploy to production, edit roles, or fetch another app's secrets must be evaluated separately.
 
-Một chuỗi kiểm soát có thể là:
+A control chain may include:
 
-1. Xác minh danh tính workload và điều kiện tin cậy của lần chạy.
-2. Xác định ứng dụng, môi trường, hành động và phiên bản cần triển khai.
-3. Chỉ cấp quyền hoặc credential phù hợp với phạm vi đó.
-4. Hệ thống đích thực thi phân quyền cho từng hoạt động được bảo vệ.
-5. Kết thúc quyền theo vòng đời, lưu mã lần chạy và kết quả.
+1. Verify workload identity and run trust conditions.
+2. Identify app, environment, action, and version to deploy.
+3. Grant only permissions or credentials matching that scope.
+4. Target system enforces authorization for each protected operation.
+5. Terminate permissions per lifecycle, store run ID and results.
 
-Nếu không xác minh được nguồn workload hoặc điều kiện bắt buộc, không tự cấp một danh tính dùng chung có quyền rộng hơn.
+If workload origin or mandatory conditions cannot be verified, do not automatically issue a broader shared identity.
 
-Với hàng đợi hoặc workflow nhiều bước, quyết định cho phép gửi yêu cầu không tự chứng minh mọi thao tác xảy ra sau đó đều hợp lệ. Cần xác định dữ liệu ủy quyền được chuyển tiếp ra sao, ai có thể sửa nội dung tác vụ và thời điểm cần đánh giá lại trước khi thực hiện tác động.
+For queues or multi-step workflows, an allow decision to submit a request does not prove every subsequent action is valid. Define how authorization data is passed forward, who can edit task content, and when re-evaluation is required before impact occurs.
 
-Danh tính workload, người sửa pipeline và danh tính chạy tác vụ đều thuộc phạm vi kiểm kê đặc quyền. Một người có thể không có quyền triển khai trực tiếp nhưng vẫn điều khiển được workload triển khai qua quyền sửa cấu hình.
+Workload identities, pipeline editors, and task-running identities all belong in the privilege inventory. Someone lacking direct deploy permission might still control the deployment workload by editing its config.
 
-## 10. Khi dịch vụ phân quyền hoặc dữ liệu ngữ cảnh bị lỗi
+## 10. When Authorization Services or Context Data Fail
 
-Các trường hợp dễ dẫn tới mở quyền sai gồm timeout, không tải được chính sách, thiếu nhãn tài nguyên, không xác minh được trạng thái thiết bị hoặc lỗi đọc vai trò.
+Scenarios prone to erroneous permission opening include timeouts, failure to load policies, missing resource labels, inability to verify device state, or role-read errors.
 
-| Tình huống | Hành vi cần tránh | Hướng thiết kế |
+| Situation | Behavior to avoid | Design direction |
 |---|---|---|
-| Không tải được chính sách | Cho phép vì danh sách cấm đang trống | Không cấp truy cập mới khi chưa có cơ sở cho phép hợp lệ |
-| Thiếu thuộc tính tài nguyên | Coi tài nguyên là công khai hoặc thuộc mọi phạm vi | Xử lý thiếu dữ liệu theo chính sách, không tự mở rộng |
-| Timeout khi kiểm tra quyền | Dùng quyền quản trị mặc định | Trả lỗi hoặc dùng cơ chế đã được thiết kế và giới hạn rõ |
-| Không đọc được vai trò | Tin vai trò do client gửi | Lấy từ nguồn đáng tin cậy hoặc không thực hiện thao tác |
-| Log tạm thời không ghi được | Âm thầm bỏ điều kiện kiểm toán bắt buộc | Áp dụng quy tắc xử lý lỗi log đã được xác định |
+| Cannot load policy | Allow because deny list is empty | Grant no new access without valid allow basis |
+| Missing resource attributes | Treat resource as public or in all scopes | Handle missing data per policy; do not auto-expand |
+| Timeout checking permissions | Fall back to default admin rights | Return error or use clearly designed, bounded mechanism |
+| Cannot read roles | Trust client-supplied roles | Fetch from trusted source or withhold operation |
+| Logs temporarily unwriteable | Silently drop mandatory audit conditions | Apply defined log-failure handling rules |
 
-### Quyết định được lưu đệm
+### Cached Decisions
 
-Lưu đệm có thể giảm độ trễ và hỗ trợ tính sẵn sàng. Một quyết định đã lưu chỉ nên dùng trong phạm vi, thời hạn và điều kiện mà thiết kế cho phép. Cần xác định phiên bản chính sách, thời gian hiệu lực và cách xử lý thay đổi hoặc thu hồi quyền.
+Caching can reduce latency and support availability. A cached decision should only be used within design-permitted scope, expiration, and conditions. Define policy versions, validity duration, and handling of permission changes or revocations.
 
-Sử dụng một quyết định còn hợp lệ theo thiết kế khác với tự cho phép mọi yêu cầu khi backend lỗi. Nhưng quyết định lưu quá lâu hoặc không gắn đúng tài nguyên có thể trở thành nguồn quyền vượt nhu cầu.
+Using a still-valid decision per design differs from allowing all requests when the backend fails. However, decisions cached too long or not bound to exact resources can become a source of excess privilege.
 
-### Khả năng quan sát gặp lỗi
+### Observability Failures
 
-Nếu yêu cầu phải có bằng chứng trước khi cấp phiên, không ghi được bằng chứng là một điều kiện cần được xử lý. Có thể dùng hàng đợi hoặc bộ đệm bền vững theo thiết kế; nếu vẫn không đáp ứng điều kiện bắt buộc, hệ thống phải làm theo chính sách đã xác định.
+If evidence is required before granting a session, inability to log evidence is a condition requiring handling. Durable queues or buffers can be used per design; if mandatory conditions still cannot be met, the system must follow defined policy.
 
-Không có một cách xử lý lỗi ghi log duy nhất phù hợp mọi dịch vụ. Điều quan trọng là yêu cầu kiểm toán, giới hạn dự phòng và hành vi khi hết khả năng dự phòng được quyết định rõ, không trở thành một nhánh mở quyền không được quản lý.
+No single log-failure handling pattern fits every service. What matters is that audit requirements, buffer limits, and behavior upon exhausting buffers are explicitly decided, rather than becoming an unmanaged permission-opening branch.
 
-## 11. Phiên, token và quyền đã cấp trước đó
+## 11. Existing Sessions, Tokens, and Previously Granted Permissions
 
-Deny mặc định ở thời điểm cấp quyền mới không tự chấm dứt khả năng truy cập đã tồn tại. Người dùng có thể đang giữ token, shell hoặc kết nối còn hiệu lực.
+Default deny at new grant time does not automatically end existing access capabilities. Users may hold active tokens, shells, or connections.
 
-Cần phân biệt:
+Distinguish:
 
-- Không cho phép tạo quyền hoặc phiên mới.
-- Thu hồi vai trò hoặc điều kiện đủ nhận quyền.
-- Xử lý phiên/token đã phát hành.
-- Vô hiệu hóa hoặc luân chuyển credential đã bị tiết lộ.
-- Kiểm tra những đường truy cập khác có thể đã được tạo.
+- Disallowing new permission or session creation.
+- Revoking roles or eligibility conditions.
+- Handling already-issued sessions/tokens.
+- Invalidating or rotating exposed credentials.
+- Checking other access paths that may have been created.
 
-Ví dụ, hết thời hạn JIT có thể chặn lần cấp tiếp theo nhưng phiên đích đang mở cần cơ chế xử lý riêng. Cách thức phụ thuộc nền tảng; không nên coi một sự kiện xóa vai trò là bằng chứng mọi khả năng thao tác đã kết thúc.
+For example, JIT expiration may block the next grant while open target sessions need separate handling. Mechanisms depend on platform; do not treat a role-removal event as proof all operational capability has ceased.
 
-Trong ứng phó sự cố, cần đánh giá độ trễ thu hồi và phạm vi mà quyết định cũ còn hiệu lực. Credential ngắn hạn giảm cửa sổ rủi ro nhưng không loại bỏ nhu cầu kiểm soát trước khi hết hạn.
+In incident response, assess revocation latency and the scope within which old decisions remain valid. Short-lived credentials narrow the risk window but do not remove the need for control before expiration.
 
-## 12. Ngoại lệ và break-glass
+## 12. Exceptions and Break-Glass
 
-Deny mặc định cần một luồng cấp quyền khả dụng để công việc hợp lệ không bị đẩy sang đường ngoài kiểm soát. Yêu cầu mới nên có chủ sở hữu, phạm vi, lý do và quyết định rõ ràng.
+Default deny requires a usable granting flow so legitimate work is not pushed to uncontrolled channels. New requests should have clear owner, scope, reason, and decision.
 
-Nếu phải có ngoại lệ, cần ghi nhận:
+If an exception is necessary, record:
 
-- Nhiệm vụ và lý do chính sách hiện tại chưa đáp ứng.
-- Hành động, tài nguyên, dữ liệu và chủ thể được phép.
-- Điều kiện kích hoạt, thời hạn và thẩm quyền quyết định.
-- Cách giám sát, thu hồi và rà soát sau sử dụng.
+- Task and why current policy does not satisfy it.
+- Allowed actions, resources, data, and subjects.
+- Activation conditions, duration, and decision authority.
+- Monitoring, revocation, and post-use review methods.
 
-Break-glass là đường truy cập khẩn cấp được chuẩn bị cho kịch bản phù hợp, không phải nhánh “lỗi thì allow”. Danh tính, phương tiện xác thực, quyền và đường kết nối phải tránh phụ thuộc vòng vào thành phần đang cần phục hồi.
+Break-glass is an emergency path prepared for appropriate scenarios, not an "allow on error" branch. Identities, auth factors, permissions, and connection paths must avoid circular dependencies on the component needing recovery.
 
-Nếu đường khẩn cấp cần quyền rộng, phải thừa nhận mức rủi ro đó, bảo quản credential phù hợp, cảnh báo sử dụng và xử lý sau sự kiện. Khi trở lại vận hành bình thường, ngoại lệ và thay đổi tạm thời cần được giải quyết rõ ràng.
+If the emergency path needs broad permissions, acknowledge that risk, safeguard credentials, alert on use, and follow up post-event. Upon returning to normal operations, temporary exceptions and changes must be cleanly resolved.
 
-## 13. Triển khai deny mặc định trên hệ thống đang vận hành
+## 13. Deploying Default Deny on Live Systems
 
-Chuyển một hệ thống vốn cho phép rộng sang deny mặc định có thể làm lộ ra các phụ thuộc chưa được biết. Cần triển khai có kế hoạch thay vì thêm một quy tắc chặn toàn bộ rồi xử lý gián đoạn theo phản xạ.
+Migrating a broadly permissive system to default deny can expose unknown dependencies. Plan the rollout rather than adding a block-all rule and reacting to outages.
 
-Một trình tự thực tế:
+A practical sequence:
 
-1. Kiểm kê các chủ thể, tài nguyên, giao thức và đường truy cập.
-2. Xác nhận nhiệm vụ hợp lệ với chủ sở hữu và ánh xạ quyền cần thiết.
-3. Thu thập dữ liệu hoạt động đại diện, bao gồm tác vụ nền và phục hồi hiếm gặp.
-4. Thiết kế các quyết định cho phép cùng cơ chế kết hợp chính sách đúng công nghệ.
-5. Kiểm chứng trong môi trường phù hợp và áp dụng theo phạm vi có thể kiểm soát.
-6. Theo dõi cả lỗi công việc hợp lệ lẫn các yêu cầu ngoài phạm vi bị chặn.
-7. Loại quyền rộng cũ và đường truy cập bỏ qua sau khi xác nhận luồng mới hoạt động.
-8. Rà soát ngoại lệ, quyền thừa và dữ liệu kiểm toán.
+1. Inventory subjects, resources, protocols, and access paths.
+2. Confirm legitimate tasks with owners and map needed permissions.
+3. Gather representative activity data, including background tasks and rare recoveries.
+4. Design allow decisions and policy combination matching the technology.
+5. Verify in suitable environments and apply in controllable scopes.
+6. Monitor both legitimate-work errors and blocked out-of-scope requests.
+7. Remove legacy broad permissions and bypass paths after confirming new flows work.
+8. Review exceptions, residual permissions, and audit data.
 
-Chế độ chỉ quan sát có thể hỗ trợ phát hiện yêu cầu sẽ bị chặn, nhưng khi chưa thực thi từ chối thì chưa tạo ranh giới deny mặc định cho phạm vi đó. Cần phân biệt rõ dữ liệu mô phỏng với kết quả kiểm soát đang có hiệu lực.
+Audit-only mode helps surface requests that would be blocked, yet without enforcing denials it does not create a default-deny boundary for that scope. Clearly distinguish simulation data from active control results.
 
-Phương án khôi phục sau thay đổi phải có phạm vi và thời hạn. Không giữ vô thời hạn một tài khoản toàn quyền hoặc một quy tắc allow rộng như cơ chế dự phòng không có chủ sở hữu.
+Post-change rollback plans must have scope and expiration. Do not keep an all-powerful account or broad allow rule indefinitely as an unowned fallback.
 
-## 14. Kiểm chứng các trường hợp được phép và bị từ chối
+## 14. Verifying Allowed and Denied Cases
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Trường hợp | Kết quả cần xác minh |
+| Case | Outcome to verify |
 |---|---|
-| Danh tính hợp lệ, hành động/tài nguyên đúng phạm vi, điều kiện đầy đủ | Thao tác hợp lệ thực hiện được |
-| Danh tính đã xác thực nhưng chưa có quyền | Thao tác không được thực hiện |
-| Đúng vai trò nhưng sai tài nguyên hoặc môi trường | Bị từ chối theo phạm vi |
-| Thiếu thuộc tính bắt buộc hoặc nguồn dữ liệu không đáng tin cậy | Không tự mở quyền |
-| Hành động mới chưa có quy tắc cho phép | Không được phép mặc định |
-| Tài nguyên mới chưa thuộc phạm vi được duyệt | Không tự nhận quyền rộng |
-| Gọi API hoặc đường trực tiếp để bỏ qua giao diện | Được kiểm soát theo thiết kế |
-| Backend phân quyền lỗi | Không phát sinh quyền vượt cơ chế dự phòng đã xác định |
-| Dùng quyết định lưu đệm quá hạn hoặc sai tài nguyên | Không được chấp nhận |
-| Tiếp tục thao tác sau thu hồi | Được xử lý theo yêu cầu về phiên/token và cơ chế đích |
+| Valid identity, in-scope action/resource, complete conditions | Legitimate operation executes |
+| Authenticated identity without permission | Operation does not execute |
+| Right role but wrong resource or environment | Denied by scope |
+| Missing mandatory attribute or untrusted data source | Does not auto-open permissions |
+| New action without allow rule | Not permitted by default |
+| New resource outside approved scope | Does not auto-inherit broad rights |
+| Calling API or direct path to bypass UI | Controlled per design |
+| Authorization backend fails | Generates no permissions beyond defined fallback |
+| Using expired or mismatched cached decision | Not accepted |
+| Continuing operations after revocation | Handled per session/token requirements and target mechanics |
 
-Kiểm tra phải nằm trong phạm vi được phép. Ưu tiên thao tác an toàn hoặc tài nguyên thử nghiệm phù hợp; không gây tác động phá hủy chỉ để chứng minh một hành động bị chặn.
+Tests must stay within authorized scope. Prefer safe operations or appropriate test resources; do not cause destructive impacts merely to prove an action is blocked.
 
-Cần quan sát điểm thực thi và trạng thái tài nguyên, không chỉ thông báo giao diện. Một nút báo lỗi trong khi tác động đã xảy ra phía sau không phải là bằng chứng từ chối thành công.
+Observe the enforcement point and resource state, not just UI messages. A UI error message while backend side effects occurred is not evidence of a successful denial.
 
-## 15. Bằng chứng kiểm toán và giám sát
+## 15. Audit Evidence and Monitoring
 
-Một sự kiện quyết định nên đủ để giải thích ai muốn làm gì, chính sách nào được áp dụng và kết quả thực thi ra sao.
+A decision event should suffice to explain who wanted to do what, which policy applied, and the enforcement outcome.
 
 ```text
-Mã yêu cầu hoặc công việc
-    -> danh tính và nguồn ngữ cảnh đáng tin cậy
-    -> hành động cùng tài nguyên đích
-    -> chính sách/phiên bản và kết quả đánh giá
-    -> lý do cho phép, từ chối hoặc lỗi
-    -> mã phiên hoặc mã lần chạy nếu có
-    -> kết quả thực tế tại tài nguyên
-    -> thu hồi và xử lý quyền sau sử dụng
+Request or work ID
+    -> identity and trusted context source
+    -> action and target resource
+    -> policy/version and evaluation result
+    -> reason for allow, deny, or error
+    -> session ID or run ID if applicable
+    -> actual outcome at resource
+    -> post-use revocation and permission handling
 ```
 
-Không đưa secret thật vào sự kiện. Lý do từ chối có thể cần chi tiết cho người vận hành, nhưng dữ liệu trả về cho người yêu cầu phải phù hợp quyền của họ.
+Do not place actual secrets in events. Denial reasons may need detail for operators, while data returned to requesters must match their permissions.
 
-Nhật ký từ chối có thể tăng rất nhanh khi có lỗi cấu hình hoặc yêu cầu bất thường. Cần quản lý dung lượng, giới hạn phù hợp và bảo vệ hệ thống ghi nhận, đồng thời tránh làm mất dữ liệu quan trọng cho điều tra.
+Denial logs can spike rapidly during misconfigurations or anomalous requests. Manage capacity, appropriate limits, and protect logging systems while avoiding losing critical investigation data.
 
-Các chỉ số hữu ích gồm phạm vi đường truy cập đã áp dụng kiểm soát, tỷ lệ công việc hợp lệ thành công, số ngoại lệ quá hạn, trường hợp lỗi làm mở quyền và chất lượng bằng chứng thu hồi. Số lần từ chối cao không tự chứng minh kiểm soát tốt; nó có thể phản ánh một chính sách gây cản trở công việc hợp lệ.
+Useful metrics include coverage of controlled access paths, legitimate work success rate, overdue exceptions, failure-opens-access cases, and revocation evidence quality. High denial counts alone do not prove good control; they may reflect a policy hindering legitimate work.
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercise
 
-### Đề bài
+### Prompt
 
-Một cổng PAM chỉ cho phép nhóm vận hành restart `payment-api`. Tuy nhiên:
+A PAM gateway only allows the ops group to restart `payment-api`. However:
 
-- Khi dịch vụ phân quyền timeout, cổng cho phép để tránh gián đoạn.
-- Kỹ sư có thể lấy mật khẩu tài khoản đích từ vault và kết nối trực tiếp.
-- Khi JIT hết hạn, vai trò được xóa nhưng phiên trên máy chủ vẫn mở.
-- Một API mới chưa có cấu hình quyền nên mặc định cho người đã đăng nhập sử dụng.
+- When the authorization service times out, the gateway allows access to avoid disruption.
+- Engineers can retrieve the target account password from the vault and connect directly.
+- When JIT expires, the role is removed while the server session stays open.
+- A new API lacks permission config and therefore defaults to letting logged-in users use it.
 
-Hãy xác định:
+Identify:
 
-1. Những điểm nào vi phạm hoặc làm suy yếu deny mặc định?
-2. Cần tách lỗi quyết định quyền khỏi từ chối truy cập như thế nào?
-3. Phải kiểm soát thêm các đường nào ngoài cổng PAM?
-4. Cần bằng chứng gì để xác nhận quyền đã kết thúc?
+1. Which points violate or weaken default deny?
+2. How should permission-decision errors be separated from access denials?
+3. Which paths beyond the PAM gateway need additional control?
+4. What evidence is needed to confirm permissions have terminated?
 
-### Gợi ý phân tích
+### Analysis Hints
 
-Nhánh timeout đang mở quyền khi không có quyết định hợp lệ. API mới đang coi xác thực thành công là đủ để truy cập. Cả hai cần cơ chế quyết định và xử lý lỗi rõ ràng, trong đó thao tác được bảo vệ chỉ thực hiện khi có cơ sở cho phép phù hợp.
+The timeout branch opens permissions without a valid decision. The new API treats successful authentication as sufficient for access. Both need explicit decision and error-handling mechanisms where protected operations execute only with an appropriate allow basis.
 
-Vault và truy cập trực tiếp tạo một đường khác cần được kiểm soát. Phải xác định ai được lấy credential, tài khoản đích có quyền gì và đường mạng/giao thức nào có thể bỏ qua các ràng buộc tại cổng.
+Vault and direct access form another path needing control. Identify who can fetch credentials, what permissions the target account holds, and which network/protocol paths bypass gateway constraints.
 
-Xóa vai trò JIT chưa giải quyết phiên đang tồn tại. Cần kiểm tra ngữ cảnh quyền tại đích, cơ chế kết thúc phiên/token và hành vi sau thu hồi. Bằng chứng phải nối quyết định cấp, hoạt động, thời điểm thu hồi và kết quả xử lý thực tế.
+Removing the JIT role does not address existing sessions. Inspect target permission context, session/token termination mechanisms, and post-revocation behavior. Evidence must connect grant decision, activity, revocation time, and actual handling outcome.
 
-Lỗi hạ tầng và thiếu quyền nên được phân biệt trong dữ liệu vận hành để sửa đúng nguyên nhân. Tuy nhiên, cả hai đều không tạo ra lý do tự động cho phép một thao tác chưa được xác lập quyền.
+Infrastructure errors and lack of permission should be distinguished in operational data to fix root causes. Neither creates a reason to automatically allow an operation whose authorization is unestablished.
 
-## 17. Kiến thức cần ghi nhớ
+## 17. Key Takeaways
 
-Deny mặc định yêu cầu có quyết định cho phép hợp lệ trước khi thực hiện truy cập được bảo vệ. Nguyên tắc này phải áp dụng trên các đường truy cập thực tế, với danh tính và ngữ cảnh đáng tin cậy, thay vì chỉ xuất hiện trên giao diện hoặc một lớp trung gian.
+Default deny requires a valid allow decision before executing protected access. This principle must apply across real access paths with trustworthy identities and context, rather than appearing only in a UI or single intermediary layer.
 
-Least privilege thu hẹp những gì được cho phép; JIT/JEA, vault, luân chuyển credential và giám sát hỗ trợ kiểm soát vòng đời. Cần đặc biệt chú ý xử lý lỗi, quyền từ nguồn khác, quyết định lưu đệm và phiên/token đã tồn tại. Ngoại lệ khẩn cấp phải được thiết kế, theo dõi và kết thúc có bằng chứng.
+Least privilege narrows what is allowed; JIT/JEA, vault, credential rotation, and monitoring support lifecycle control. Pay close attention to error handling, permissions from other sources, cached decisions, and pre-existing sessions/tokens. Emergency exceptions must be designed, tracked, and concluded with evidence.

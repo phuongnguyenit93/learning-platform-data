@@ -1,54 +1,54 @@
 # Key management audit
 
-**Key management audit** là hoạt động ghi nhận, bảo vệ, rà soát và phân tích các sự kiện xảy ra trong toàn bộ vòng đời khóa mật mã. Audit cần cho biết khóa nào được tạo, ai hoặc workload nào quản lý, khóa được cấp cho mục đích gì, operation nào đã sử dụng khóa, policy nào cho phép thao tác, phiên bản nào đang hoạt động và khóa được rotate, revoke hay destroy vào lúc nào.
+**Key management audit** is the activity of recording, protecting, reviewing, and analyzing events occurring throughout the entire lifecycle of cryptographic keys. An audit must show which key was created, who or which workload manages it, what purpose the key was provisioned for, which operation used the key, which policy permitted the operation, which version is active, and when the key was rotated, revoked, or destroyed.
 
-Khóa mật mã thường bảo vệ dữ liệu, xác thực workload, ký giao dịch, bảo vệ backup hoặc thiết lập kết nối TLS. Vì vậy, audit không chỉ phục vụ điều tra sau sự cố. Nó còn giúp chứng minh quyền truy cập được kiểm soát, xác nhận quy trình vận hành tuân thủ policy, phát hiện khóa bị sử dụng ngoài mục đích và bảo đảm tổ chức vẫn có thể khôi phục dữ liệu trong thời hạn cần thiết.
+Cryptographic keys typically protect data, authenticate workloads, sign transactions, protect backups, or establish TLS connections. Therefore, auditing is not only for post-incident investigation. It also helps demonstrate that access is controlled, confirm that operational procedures comply with policy, detect out-of-purpose key usage, and ensure the organization can still recover data within the required timeframe.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chương **Audit và monitoring**. Nội dung kết nối audit với vòng đời khóa: tạo, cấp phát, lưu trữ, sử dụng, backup, restore, xoay vòng, thu hồi và hủy; đồng thời xét mật mã đối xứng, bất đối xứng, chữ ký số, certificate/PKI, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+This lesson belongs to **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, chapter **Auditing and monitoring**. The content connects auditing with the key lifecycle: creation, provisioning, storage, usage, backup, restore, rotation, revocation, and destruction; while also considering symmetric cryptography, asymmetric cryptography, digital signatures, certificates/PKI, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Vì sao phải audit vòng đời khóa?
+## 1. Why must we audit the key lifecycle?
 
-Một khóa có thể tồn tại nhiều năm, được dùng bởi nhiều workload và bảo vệ lượng dữ liệu lớn. Nếu chỉ ghi log lúc ứng dụng khởi động, tổ chức sẽ không biết ai đã tạo khóa, ai thay đổi policy, operation nào đã sử dụng khóa hoặc khóa cũ đã được hủy thật sự hay chưa.
+A key can exist for many years, be used by many workloads, and protect large volumes of data. If logs are only recorded at application startup, the organization will not know who created a key, who modified policies, which operation used a key, or whether an old key was actually destroyed.
 
-Key management audit giúp trả lời:
+Key management audit helps answer:
 
-- Ai hoặc workload nào đã tạo, import, export, sử dụng hoặc xóa khóa?
-- Khóa được tạo trong KMS, HSM, software keystore hay một hệ thống khác?
-- Thuật toán, key size, purpose và policy nào đã được gán?
-- Key ID và version nào đã thực hiện encrypt, decrypt, sign, verify, wrap hoặc unwrap?
-- Lần truy cập có được allow hay deny? Quyết định dựa trên policy nào?
-- Có ai thay đổi quyền, rotation schedule, key state hoặc audit configuration không?
-- Backup nào phụ thuộc vào key version nào?
-- Khóa đã bị disable, revoke hoặc destroy chưa; thao tác có đang chờ xóa không?
-- Có dấu hiệu key bị sử dụng bất thường hoặc ngoài cryptoperiod không?
+- Who or which workload created, imported, exported, used, or deleted the key?
+- Was the key created in a KMS, HSM, software keystore, or another system?
+- Which algorithm, key size, purpose, and policy were assigned?
+- Which key ID and version performed encrypt, decrypt, sign, verify, wrap, or unwrap?
+- Was the access attempt allowed or denied? Which policy was the decision based on?
+- Did anyone modify permissions, rotation schedules, key state, or audit configuration?
+- Which backup depends on which key version?
+- Has the key been disabled, revoked, or destroyed; is the operation pending deletion?
+- Are there signs of anomalous key usage or usage outside the cryptoperiod?
 
-Không có audit trail đáng tin cậy, tổ chức khó xác định phạm vi compromise, khó chứng minh separation of duties và có thể xóa nhầm khóa vẫn cần để giải mã dữ liệu lịch sử.
+Without a trustworthy audit trail, an organization cannot easily determine the scope of a compromise, demonstrate separation of duties, and might accidentally delete a key still needed to decrypt historical data.
 
-## 2. Phạm vi của key management audit
+## 2. Scope of key management audit
 
-Audit nên bao phủ mọi nơi tạo, lưu trữ hoặc thực hiện operation bằng khóa:
+Auditing should cover every place where keys are created, stored, or used to perform operations:
 
-- KMS cloud hoặc KMS nội bộ.
-- HSM, smart card, cryptographic token và PKCS#11 provider.
-- Java KeyStore, PKCS#12, JKS và OS-backed keystore.
-- Certificate authority, PKI, certificate lifecycle và trust store.
-- Ứng dụng dùng software provider để ký, mã hóa hoặc tạo MAC.
-- Hệ thống envelope encryption và data key cache.
-- Backup platform, recovery vault và key escrow.
-- CI/CD signing, code-signing key và release pipeline.
-- TLS termination, service mesh và workload identity.
-- Secret manager có lưu password bảo vệ key hoặc credential truy cập KMS/HSM.
+- Cloud KMS or internal KMS.
+- HSMs, smart cards, cryptographic tokens, and PKCS#11 providers.
+- Java KeyStore, PKCS#12, JKS, and OS-backed keystores.
+- Certificate authorities, PKI, certificate lifecycle, and trust stores.
+- Applications using software providers to sign, encrypt, or compute MACs.
+- Envelope encryption systems and data key caches.
+- Backup platforms, recovery vaults, and key escrow.
+- CI/CD signing, code-signing keys, and release pipelines.
+- TLS termination, service mesh, and workload identity.
+- Secret managers storing passwords protecting keys or credentials used to access KMS/HSM.
 
-Mỗi hệ thống có khả năng audit khác nhau. Một HSM có thể ghi nhận session và thao tác object; một KMS có thể ghi request, key ID, principal và encryption context; một file keystore có thể không tự phát audit event khi ứng dụng đọc entry. Khi nguồn không cung cấp event, cần bổ sung telemetry ở lớp ứng dụng hoặc vận hành và ghi rõ giới hạn quan sát.
+Each system has different auditing capabilities. An HSM may record sessions and object operations; a KMS may log requests, key IDs, principals, and encryption context; a file keystore might not emit an audit event automatically when an application reads an entry. When a source does not provide events, telemetry must be added at the application or operational layer, and observability limitations must be clearly documented.
 
-## 3. Phân biệt control plane và data plane
+## 3. Distinguishing control plane and data plane
 
-Key management có hai nhóm hoạt động cần được audit:
+Key management has two groups of activities that need to be audited:
 
-- **Control plane:** tạo/import key, gán policy, thay đổi metadata, enable/disable, lên lịch rotation, cấp quyền, revoke và destroy.
-- **Data plane:** encrypt, decrypt, sign, verify, generate data key, wrap, unwrap hoặc các operation mật mã khác.
+- **Control plane:** creating/importing keys, assigning policies, modifying metadata, enabling/disabling, scheduling rotation, granting permissions, revoking, and destroying.
+- **Data plane:** encrypt, decrypt, sign, verify, generate data key, wrap, unwrap, or other cryptographic operations.
 
-Một kẻ tấn công có thể sửa policy để cấp quyền cho mình trước, rồi mới decrypt dữ liệu. Nếu chỉ audit decrypt, tổ chức có thể bỏ sót thay đổi quyền đã mở đường cho hành động đó.
+An attacker might modify a policy to grant themselves permissions first, and only then decrypt data. If only decrypt operations are audited, the organization could miss the permission change that paved the way for that action.
 
 ~~~mermaid
 flowchart TD
@@ -66,29 +66,29 @@ flowchart TD
     K --> L["Detection / investigation / compliance"]
 ~~~
 
-Control-plane event cho biết cấu hình và trạng thái khóa thay đổi ra sao; data-plane event cho biết khóa đã thực hiện operation nào. Điều tra tốt cần kết nối cả hai nhóm theo principal, key ID, thời gian và request ID.
+Control-plane events show how key configuration and state changed; data-plane events show which operations a key performed. Good investigation requires correlating both groups by principal, key ID, timestamp, and request ID.
 
-## 4. Các giai đoạn vòng đời cần ghi nhận
+## 4. Lifecycle stages to record
 
-| Giai đoạn | Sự kiện cần audit | Thông tin trọng tâm |
+| Stage | Events to audit | Core information |
 |---|---|---|
-| Tạo | Generate, import hoặc provision | Actor, key ID, thuật toán, key size, purpose, backend |
-| Cấp phát | Gán owner, alias, consumer hoặc policy | Principal, scope, environment, approval |
-| Lưu trữ | Đặt policy, protection level, backup domain | KMS/HSM, key state, exportability, replication |
-| Sử dụng | Encrypt, decrypt, sign, verify, wrap, unwrap | Principal, operation, key version, outcome |
+| Creation | Generate, import, or provision | Actor, key ID, algorithm, key size, purpose, backend |
+| Provisioning | Assign owner, alias, consumer, or policy | Principal, scope, environment, approval |
+| Storage | Set policy, protection level, backup domain | KMS/HSM, key state, exportability, replication |
+| Usage | Encrypt, decrypt, sign, verify, wrap, unwrap | Principal, operation, key version, outcome |
 | Backup | Export/wrap/backup package | Backup ID, key version, approver, destination |
-| Restore | Restore/import/unwrap | Nguồn backup, target, approval, kết quả |
-| Xoay vòng | Tạo version mới, chuyển consumer | Version cũ/mới, thời điểm, trạng thái migration |
-| Thu hồi | Disable, revoke, deny operation | Lý do, actor, tác động và dependency |
-| Hủy | Schedule deletion, destroy hoặc zeroize | Approval, thời hạn chờ, bằng chứng hoàn tất |
+| Restore | Restore/import/unwrap | Backup source, target, approval, result |
+| Rotation | Create new version, switch consumers | Old/new version, timestamp, migration status |
+| Revocation | Disable, revoke, deny operation | Reason, actor, impact, and dependencies |
+| Destruction | Schedule deletion, destroy, or zeroize | Approval, waiting period, completion evidence |
 
-Không phải backend nào cũng phát event riêng cho mọi bước. Nếu quy trình gồm nhiều hệ thống, cần có correlation ID hoặc workflow ID để nối event từ KMS/HSM, PKI, ứng dụng và hệ thống backup.
+Not every backend emits a separate event for every step. If a process spans multiple systems, a correlation ID or workflow ID is required to link events from the KMS/HSM, PKI, applications, and backup systems.
 
-## 5. Phân loại key event
+## 5. Key event classification
 
-Một event taxonomy thống nhất giúp chuẩn hóa log từ nhiều provider:
+A unified event taxonomy helps normalize logs from multiple providers:
 
-| Nhóm | Event tiêu biểu |
+| Group | Representative events |
 |---|---|
 | Key creation | key.generate, key.import, key.provision |
 | Key metadata | key.label.update, key.tag.update, key.owner.change |
@@ -101,39 +101,39 @@ Một event taxonomy thống nhất giúp chuẩn hóa log từ nhiều provider
 | Destruction | key.delete.schedule, key.destroy, key.zeroize |
 | Audit administration | audit.configure, audit.disable, audit.destination.change |
 
-Ghi cả event thành công, bị từ chối và thất bại kỹ thuật. Một loạt request bị deny có thể cho thấy credential bị cấu hình sai hoặc có hành vi dò tìm; một operation thất bại do HSM timeout lại cần được phân biệt với quyết định từ chối của policy.
+Record successful, denied, and technically failed events. A burst of denied requests may indicate misconfigured credentials or probing behavior; an operation failing due to an HSM timeout must be distinguished from a policy denial decision.
 
-## 6. Thiết kế audit event schema
+## 6. Designing the audit event schema
 
-Audit event nên có schema ổn định để truy vấn, tương quan và lưu trữ lâu dài. Các field quan trọng:
+Audit events should have a stable schema for querying, correlation, and long-term storage. Important fields:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| eventId | ID duy nhất của event nguồn |
-| eventTime | Thời điểm phát sinh theo UTC |
-| ingestTime | Thời điểm collector nhận event |
-| eventType | Loại thao tác như key.decrypt hoặc key.policy.update |
-| outcome | success, denied hoặc failure |
-| principalId | ID ổn định của user, service account hoặc workload |
-| principalType | Human, workload, service, administrator hoặc emergency |
-| authContext | Identity provider, role, session và assurance context |
-| keyId | Định danh khóa ổn định |
-| keyVersion | Phiên bản khóa được dùng hoặc thay đổi |
-| keyPurpose | Encrypt, sign, TLS, backup hoặc purpose khác |
-| algorithm | Thuật toán và profile liên quan |
+| eventId | Unique ID of the source event |
+| eventTime | Timestamp of occurrence in UTC |
+| ingestTime | Timestamp when the collector received the event |
+| eventType | Operation type such as key.decrypt or key.policy.update |
+| outcome | success, denied, or failure |
+| principalId | Stable ID of the user, service account, or workload |
+| principalType | Human, workload, service, administrator, or emergency |
+| authContext | Identity provider, role, session, and assurance context |
+| keyId | Stable key identifier |
+| keyVersion | Key version used or modified |
+| keyPurpose | Encrypt, sign, TLS, backup, or other purpose |
+| algorithm | Algorithm and related profile |
 | operation | Encrypt, decrypt, sign, unwrap, rotate, destroy... |
-| provider/backend | KMS, HSM, provider hoặc service thực thi |
-| policyDecision | Rule/policy version quyết định allow/deny |
-| source | Workload, cluster, namespace, host hoặc application |
-| requestId | ID nối với request/trace/workflow |
-| approvalRef | Ticket hoặc approval cho thao tác nhạy cảm |
-| reasonCode | Lý do hoặc mã lỗi đã chuẩn hóa |
+| provider/backend | KMS, HSM, provider, or executing service |
+| policyDecision | Rule/policy version that decided allow/deny |
+| source | Workload, cluster, namespace, host, or application |
+| requestId | ID linking to request/trace/workflow |
+| approvalRef | Ticket or approval for sensitive operations |
+| reasonCode | Normalized reason or error code |
 
-Không phải event nào cũng có đủ mọi field. Tuy vậy, event sử dụng hoặc thay đổi khóa cần xác định được principal, resource, operation, thời gian và outcome. Nếu backend không cung cấp một field, cần ghi nhận nguồn thay thế hoặc giới hạn đó.
+Not every event will contain all fields. However, an event involving key usage or modification must identify the principal, resource, operation, timestamp, and outcome. If a backend does not provide a field, record the alternative source or that limitation.
 
-## 7. Ví dụ event sử dụng khóa
+## 7. Example of a key usage event
 
-Ví dụ JSON mô tả một workload thực hiện decrypt bằng một key version cụ thể:
+JSON example describing a workload performing decrypt with a specific key version:
 
 ~~~json
 {
@@ -168,73 +168,73 @@ Ví dụ JSON mô tả một workload thực hiện decrypt bằng một key ver
 }
 ~~~
 
-Các ID trong ví dụ là dữ liệu minh họa. Event không chứa ciphertext, plaintext, DEK dạng rõ hoặc key bytes. Tùy backend, event có thể ghi thêm encryption context, region, HSM slot hoặc session ID; chỉ ghi metadata thực sự cần thiết và không làm lộ dữ liệu nhạy cảm.
+The IDs in the example are illustrative data. Events do not contain ciphertext, plaintext, plaintext DEKs, or key bytes. Depending on the backend, the event may record additional encryption context, region, HSM slot, or session ID; record only strictly necessary metadata and do not expose sensitive data.
 
-## 8. Audit tạo và import key
+## 8. Auditing key creation and import
 
-Khi tạo hoặc import key, cần ghi:
+When creating or importing a key, record:
 
-- Actor hoặc workload thực hiện.
-- Key ID được backend cấp.
-- Thuật toán, key size, curve hoặc key type.
-- Purpose/use policy: encrypt, decrypt, sign, verify, MAC hoặc key wrapping.
-- Nguồn tạo: KMS, HSM, software provider hay import.
-- Exportability và protection level nếu backend cung cấp.
-- Owner, environment, tenant và application consumer.
-- Approval/ticket và kết quả thao tác.
+- Executing actor or workload.
+- Key ID issued by the backend.
+- Algorithm, key size, curve, or key type.
+- Purpose/use policy: encrypt, decrypt, sign, verify, MAC, or key wrapping.
+- Creation source: KMS, HSM, software provider, or import.
+- Exportability and protection level if provided by the backend.
+- Owner, environment, tenant, and application consumer.
+- Approval/ticket and operation result.
 
-Với key import, cần ghi nguồn gốc và quy trình kiểm soát vật liệu nhập. Không ghi key material, import plaintext package hoặc wrapping secret vào audit. Nếu dùng key ceremony hoặc dual control, event cần liên kết người tham gia và approval evidence mà không tiết lộ bí mật.
+For key import, record the origin and control procedures for the imported material. Do not log key material, plaintext import packages, or wrapping secrets into the audit. If a key ceremony or dual control is used, the event must link participants and approval evidence without disclosing secrets.
 
-## 9. Audit phân quyền và policy
+## 9. Auditing authorization and policies
 
-Thay đổi policy có thể làm tăng phạm vi sử dụng khóa. Event cần cho biết:
+Policy changes can expand the scope of key usage. Events need to show:
 
-- Ai tạo, sửa hoặc xóa policy.
-- Principal/role nào được cấp hoặc thu hồi quyền.
-- Key ID hoặc phạm vi key nào bị ảnh hưởng.
-- Operation được cấp: decrypt, sign, export, rotate, delete hoặc administer.
-- Điều kiện policy như tenant, encryption context, source network hoặc workload identity.
-- Policy version trước và sau thay đổi.
-- Approval, lý do và thời điểm có hiệu lực.
+- Who created, modified, or deleted the policy.
+- Which principal/role was granted or revoked permissions.
+- Which key ID or key scope was affected.
+- Granted operations: decrypt, sign, export, rotate, delete, or administer.
+- Policy conditions such as tenant, encryption context, source network, or workload identity.
+- Policy version before and after the change.
+- Approval, reason, and effective time.
 
-Đối với thao tác nhạy cảm như export key, thay đổi trust boundary hoặc cấp quyền decrypt diện rộng, nên áp dụng approval hoặc dual control. Người sửa policy không nên mặc nhiên là người duy nhất phê duyệt và tự cấp quyền.
+For sensitive operations such as exporting keys, changing trust boundaries, or granting broad decrypt permissions, approval or dual control should be applied. The person editing a policy should not by default be the sole approver who grants themselves permissions.
 
-## 10. Audit operation mật mã
+## 10. Auditing cryptographic operations
 
-Data-plane audit cần ghi operation nào đã xảy ra, trên key nào và do principal nào yêu cầu. Những operation thường gặp:
+Data-plane auditing must record which operation occurred, on which key, and requested by which principal. Common operations:
 
-| Operation | Ý nghĩa audit |
+| Operation | Audit meaning |
 |---|---|
-| Encrypt | Khóa được dùng để mã hóa dữ liệu |
-| Decrypt | Khóa được dùng để giải mã |
-| Sign | Khóa ký tạo chữ ký |
-| Verify | Operation xác minh chữ ký, nếu backend cung cấp |
-| MAC | Tạo hoặc kiểm tra message authentication code |
-| Wrap/unwrap | Bọc hoặc mở bọc một khóa khác |
-| GenerateDataKey | Tạo DEK trong mô hình envelope encryption |
-| DeriveKey | Sinh khóa dẫn xuất theo context |
-| Export | Đưa key material ra khỏi backend, nếu được phép |
+| Encrypt | Key was used to encrypt data |
+| Decrypt | Key was used to decrypt data |
+| Sign | Signing key created a signature |
+| Verify | Signature verification operation, if provided by the backend |
+| MAC | Compute or verify a message authentication code |
+| Wrap/unwrap | Wrap or unwrap another key |
+| GenerateDataKey | Generate a DEK in the envelope encryption model |
+| DeriveKey | Derive a key based on context |
+| Export | Move key material out of the backend, if permitted |
 
-Không phải backend nào cũng ghi được từng operation ở cấp ứng dụng. Ví dụ, một software provider có thể thực hiện Cipher trong tiến trình mà không gửi event đến KMS. Khi cần audit chi tiết, ứng dụng phải phát event metadata đã được kiểm soát hoặc dùng backend cung cấp audit đáng tin cậy.
+Not every backend can log every application-level operation. For example, a software provider may execute a Cipher in-process without sending an event to the KMS. When detailed auditing is required, the application must emit controlled metadata events or use a backend that provides reliable auditing.
 
-Không ghi plaintext hoặc key material để chứng minh operation đã xảy ra. Dùng key ID, operation, request ID, outcome và evidence từ backend.
+Do not log plaintext or key material to prove an operation occurred. Use key ID, operation, request ID, outcome, and evidence from the backend.
 
-## 11. Audit envelope encryption và data key
+## 11. Auditing envelope encryption and data keys
 
-Trong envelope encryption, DEK mã hóa dữ liệu; KEK trong KMS/HSM bọc DEK. Audit cần liên kết được hai lớp:
+In envelope encryption, the DEK encrypts data; the KEK in the KMS/HSM wraps the DEK. Auditing must link both layers:
 
-1. Workload yêu cầu KMS tạo DEK hoặc unwrap một DEK đã được bọc.
-2. KMS ghi operation trên KEK và key version.
-3. Ứng dụng dùng DEK trong phạm vi được phép để mã hóa/giải mã dữ liệu.
-4. Ứng dụng lưu ciphertext, wrapped DEK và metadata cần thiết.
-5. Audit liên kết backup/data object với key ID/version và request ID.
+1. The workload requests the KMS to generate a DEK or unwrap a wrapped DEK.
+2. The KMS records the operation on the KEK and key version.
+3. The application uses the DEK within its permitted scope to encrypt/decrypt data.
+4. The application stores the ciphertext, wrapped DEK, and required metadata.
+5. The audit links the backup/data object with the key ID/version and request ID.
 
 ~~~mermaid
 flowchart TD
     A["Workload identity"] --> B["KMS: GenerateDataKey"]
-    B --> C["Plaintext DEK trả về tạm thời"]
+    B --> C["Plaintext DEK returned temporarily"]
     B --> D["Wrapped DEK + KEK ID/version"]
-    C --> E["Ứng dụng mã hóa dữ liệu"]
+    C --> E["Application encrypts data"]
     E --> F["Ciphertext"]
     D --> G["Object metadata"]
     F --> H["Encrypted object / backup"]
@@ -245,172 +245,172 @@ flowchart TD
     J --> K
 ~~~
 
-Audit nên ghi KEK ID/version, operation, principal và context phù hợp. Không ghi plaintext DEK. Nếu DEK được cache, cần có policy và telemetry phù hợp để biết operation nào diễn ra tại ứng dụng mà không gọi KMS mỗi lần.
+The audit should record the KEK ID/version, operation, principal, and appropriate context. Do not log the plaintext DEK. If DEKs are cached, appropriate policies and telemetry are needed to know which operations occur at the application without calling the KMS every time.
 
-## 12. Audit sử dụng khóa trong HSM
+## 12. Auditing key usage in HSMs
 
-HSM có thể cung cấp audit về:
+An HSM can provide audits on:
 
-- Login/logout, token session và role.
-- Slot, partition hoặc security domain.
-- Tạo, import, wrap, unwrap, sign, decrypt và delete object.
-- Thay đổi policy, PIN retry, role hoặc cấu hình thiết bị.
-- Backup/restore, quorum và key ceremony.
-- Lỗi thiết bị, tamper event hoặc trạng thái degraded.
+- Login/logout, token sessions, and roles.
+- Slots, partitions, or security domains.
+- Object creation, import, wrap, unwrap, sign, decrypt, and deletion.
+- Policy changes, PIN retries, roles, or device configuration.
+- Backup/restore, quorum, and key ceremonies.
+- Device errors, tamper events, or degraded states.
 
-Tên event và mức chi tiết phụ thuộc nhà cung cấp. Cần đồng bộ HSM audit với application/KMS audit bằng key label hoặc object ID đã được kiểm soát, session ID, principal, timestamp và request ID nếu có.
+Event names and detail levels depend on the vendor. HSM audits must be correlated with application/KMS audits using controlled key labels or object IDs, session IDs, principals, timestamps, and request IDs when available.
 
-Không đưa PIN, authentication secret, private key bytes hoặc backup wrapping key vào log. HSM audit không thay thế kiểm soát vật lý, phân quyền operator và quy trình key ceremony.
+Do not put PINs, authentication secrets, private key bytes, or backup wrapping keys into logs. HSM auditing does not replace physical controls, operator authorization, and key ceremony procedures.
 
-## 13. Audit certificate và PKI
+## 13. Auditing certificates and PKI
 
-Vòng đời certificate có liên hệ với key lifecycle nhưng là một lớp quản lý riêng. Nên audit:
+The certificate lifecycle is related to the key lifecycle but is a separate management layer. Audit should cover:
 
-- Tạo key pair và CSR.
-- Yêu cầu, phê duyệt và phát hành certificate.
-- Certificate serial number, subject/SAN, issuer và validity period.
-- Gia hạn, thay certificate và cập nhật trust store.
-- Thu hồi certificate, lý do và thời điểm.
-- Cập nhật CRL/OCSP hoặc trạng thái revocation theo hệ thống.
-- Thay đổi CA, trust anchor và policy cấp phát.
+- Key pair and CSR generation.
+- Certificate request, approval, and issuance.
+- Certificate serial number, subject/SAN, issuer, and validity period.
+- Renewal, certificate replacement, and trust store updates.
+- Certificate revocation, reason, and timestamp.
+- CRL/OCSP updates or system-wide revocation status.
+- Changes to CAs, trust anchors, and issuance policies.
 
-Không ghi private key vào audit. Certificate công khai có thể được ghi fingerprint hoặc serial number để tra cứu; vẫn cần tránh ghi dữ liệu định danh không cần thiết.
+Do not log private keys in the audit. Public certificates can be logged by fingerprint or serial number for lookup; unnecessary identifying data should still be avoided.
 
-Khi private key bị compromise, audit cần giúp liên kết key ID, certificate serial, các lần ký và thời điểm revoke. Thu hồi certificate không tự động xóa mọi bản sao private key, vì vậy cần xử lý key destruction riêng.
+When a private key is compromised, the audit must help link the key ID, certificate serial, signing events, and revocation time. Revoking a certificate does not automatically delete all copies of the private key, so key destruction must be handled separately.
 
-## 14. Audit backup và restore key
+## 14. Auditing key backup and restore
 
-Backup/restore là thao tác nhạy cảm vì có thể tạo thêm bản sao hoặc tái kích hoạt key đã bị disable. Event nên ghi:
+Backup/restore is a sensitive operation because it can create additional copies or reactivate a disabled key. Events should record:
 
-- Backup ID và key ID/version liên quan.
-- Actor, approver và recovery role.
-- Backend/source, destination và backup domain.
-- Cơ chế wrapping/encryption và integrity verification.
-- Thời điểm tạo, thời hạn retention và trạng thái.
-- Restore target, environment và kết quả kiểm tra.
-- Có re-enable hoặc thay đổi policy sau restore hay không.
+- Backup ID and related key ID/version.
+- Actor, approver, and recovery role.
+- Backend/source, destination, and backup domain.
+- Wrapping/encryption mechanism and integrity verification.
+- Creation time, retention period, and status.
+- Restore target, environment, and verification results.
+- Whether the key is re-enabled or its policy is changed after restore.
 
-Không ghi key bytes hoặc recovery secret. Với HSM, dùng quy trình backup chính thức, quorum và security domain theo tài liệu vendor. Với KMS, cần biết key version nào đang bảo vệ backup và key version cũ phải được giữ bao lâu để dữ liệu còn giải mã được.
+Do not log key bytes or recovery secrets. For HSMs, follow official backup procedures, quorum, and security domains per vendor documentation. For KMS, it is necessary to know which key version protects a backup and how long old key versions must be retained so data remains decryptable.
 
-## 15. Audit rotation và key version
+## 15. Auditing rotation and key versions
 
-Rotation thường gồm nhiều bước, không phải một thao tác duy nhất. Audit cần ghi:
+Rotation typically consists of multiple steps rather than a single operation. The audit must record:
 
-1. Rotation được yêu cầu, actor và lý do.
-2. Key version mới được tạo.
-3. Policy và metadata của version mới được xác nhận.
-4. Consumer bắt đầu dùng version mới.
-5. Dữ liệu mới được mã hóa bằng version mới.
-6. Dữ liệu cũ được rewrap/re-encrypt nếu cần.
-7. Version cũ chuyển sang decrypt-only hoặc disabled theo policy.
-8. Rotation hoàn tất và có bằng chứng consumer đã chuyển đổi.
+1. Rotation requested, actor, and reason.
+2. New key version created.
+3. Policy and metadata of the new version confirmed.
+4. Consumers begin using the new version.
+5. New data encrypted with the new version.
+6. Old data rewrapped/re-encrypted if needed.
+7. Old version transitioned to decrypt-only or disabled per policy.
+8. Rotation completed with evidence that consumers have switched over.
 
-Không xóa version cũ chỉ vì version mới đã được tạo. Nếu backup hoặc dữ liệu lịch sử vẫn phụ thuộc version cũ, phải giữ khả năng unwrap/decrypt theo retention và recovery policy.
+Do not delete the old version simply because the new version has been created. If backups or historical data still depend on the old version, unwrap/decrypt capability must be retained according to retention and recovery policies.
 
-Audit nên có quan hệ giữa old key version, new key version, migration job, consumer và thời điểm cutover. Nhờ đó, điều tra có thể biết dữ liệu nào còn dùng khóa cũ.
+The audit should capture the relationship between the old key version, new key version, migration job, consumers, and cutover timestamp. This allows investigations to know which data still uses the old key.
 
-## 16. Audit revoke, disable và destruction
+## 16. Auditing revocation, disabling, and destruction
 
-Các trạng thái này có ý nghĩa khác nhau:
+These states have different meanings:
 
-- **Disable:** ngăn hoặc hạn chế operation trong khi vẫn giữ key material để có thể phục hồi theo policy.
-- **Revoke:** thu hồi quyền hoặc trạng thái tin cậy, ví dụ certificate hoặc principal không còn được phép sử dụng.
-- **Destroy:** hủy key material hoặc làm mất khả năng sử dụng/khôi phục theo cơ chế backend.
+- **Disable:** prevents or restricts operations while retaining key material so it can be recovered per policy.
+- **Revoke:** revokes permissions or trust status, e.g., a certificate or principal is no longer permitted to use the key.
+- **Destroy:** destroys key material or renders it unusable/unrecoverable via the backend mechanism.
 
-Audit cần ghi actor, key ID/version, lý do, approval, trạng thái trước/sau, thời gian có hiệu lực và kết quả từ backend. Nếu backend hỗ trợ pending deletion window, phải ghi thời điểm schedule và thời điểm destruction hoàn tất.
+The audit must record the actor, key ID/version, reason, approval, before/after state, effective time, and backend result. If the backend supports a pending deletion window, both the scheduled time and the destruction completion time must be recorded.
 
-Không xem API trả về success cho yêu cầu schedule deletion là bằng chứng key đã bị zeroize ngay. Cần phân biệt yêu cầu được chấp nhận, thời gian chờ và xác nhận hoàn tất từ backend.
+Do not treat an API returning success for a schedule deletion request as proof that the key was immediately zeroized. Distinguish between request acceptance, waiting period, and completion confirmation from the backend.
 
-## 17. Audit truy cập bị từ chối và lỗi kỹ thuật
+## 17. Auditing denied access and technical failures
 
-Phân biệt các kết quả:
+Distinguish the outcomes:
 
-| Outcome | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| success | Backend chấp nhận và hoàn tất operation |
-| denied | Authorization/policy từ chối request |
-| failure | Operation không hoàn tất do lỗi kỹ thuật hoặc trạng thái backend |
-| partial | Một phần workflow đã hoàn tất; cần ghi rõ bước và trạng thái |
+| success | Backend accepted and completed the operation |
+| denied | Authorization/policy rejected the request |
+| failure | Operation did not complete due to a technical error or backend state |
+| partial | Part of the workflow completed; exact step and state must be recorded |
 
-Denied event có thể báo hiệu principal cố truy cập key ngoài scope. Failure event có thể phản ánh HSM timeout, network issue, quota, key state hoặc parameter không hợp lệ. Không gộp tất cả thành “key access failed”.
+Denied events may signal a principal attempting to access keys out of scope. Failure events may reflect HSM timeouts, network issues, quotas, key states, or invalid parameters. Do not lump everything into "key access failed".
 
-Không log request body chứa plaintext, password, token hoặc key bytes. Ghi mã lỗi, operation, key ID, principal, backend và request ID để điều tra.
+Do not log request bodies containing plaintext, passwords, tokens, or key bytes. Log error codes, operation, key ID, principal, backend, and request ID for investigation.
 
-## 18. Nhận diện principal và nguồn truy cập
+## 18. Identifying principals and access sources
 
-Không chỉ ghi username chung như admin hoặc service. Nên dùng danh tính ổn định:
+Do not record only generic usernames such as admin or service. Stable identities should be used:
 
-Đối với con người:
+For humans:
 
-- User ID và identity provider.
-- Role/group tại thời điểm thao tác.
-- MFA/assurance context khi cần.
-- Session ID, approval và ticket.
+- User ID and identity provider.
+- Role/group at the time of the operation.
+- MFA/assurance context when required.
+- Session ID, approval, and ticket.
 
-Đối với workload:
+For workloads:
 
-- Workload identity hoặc service account ID.
-- Cluster, namespace, application và environment.
-- Instance/pod hoặc deployment version khi cần.
-- Token issuer/audience ở mức metadata.
-- Source network hoặc host context phù hợp.
+- Workload identity or service account ID.
+- Cluster, namespace, application, and environment.
+- Instance/pod or deployment version when needed.
+- Token issuer/audience at the metadata level.
+- Appropriate source network or host context.
 
-IP address chỉ là ngữ cảnh bổ sung, không phải danh tính chính. NAT, proxy và service mesh có thể làm IP không phản ánh workload thực hiện operation.
+An IP address is only supplementary context, not a primary identity. NAT, proxies, and service meshes can cause an IP not to reflect the workload performing the operation.
 
-## 19. Không ghi key material vào audit
+## 19. Do not log key material into the audit
 
-Audit log phải ghi nhận hoạt động, không trở thành nơi lưu thêm bí mật. Tuyệt đối tránh ghi:
+Audit logs must record activity, not become an extra place to store secrets. Strictly avoid logging:
 
-- Private key bytes hoặc secret key bytes.
-- Plaintext DEK/KEK hoặc dữ liệu sau decrypt.
-- Password, PIN, recovery secret hoặc wrapping credential.
-- Token có thể sử dụng trực tiếp.
-- Ciphertext hoặc payload nhạy cảm nếu không cần cho mục tiêu audit.
+- Private key bytes or secret key bytes.
+- Plaintext DEK/KEK or decrypted data.
+- Passwords, PINs, recovery secrets, or wrapping credentials.
+- Directly usable tokens.
+- Sensitive ciphertext or payloads if not needed for auditing objectives.
 
-Có thể ghi:
+What may be logged:
 
-- Key ID/version và key purpose.
-- Algorithm/profile và operation.
-- Principal, provider/backend và policy decision.
-- Request ID, approval reference, timestamp và outcome.
-- Fingerprint hoặc certificate serial nếu cần tra cứu.
+- Key ID/version and key purpose.
+- Algorithm/profile and operation.
+- Principal, provider/backend, and policy decision.
+- Request ID, approval reference, timestamp, and outcome.
+- Fingerprint or certificate serial if needed for lookup.
 
-Không tự tạo hash của key material để thay key ID. Nếu fingerprint thực sự cần thiết, dùng định dạng và thuật toán được xác định, đánh giá khả năng suy đoán và không đưa giá trị đó vào log công khai.
+Do not invent a hash of key material to substitute for a key ID. If a fingerprint is genuinely needed, use a defined format and algorithm, evaluate guessability, and do not expose that value in public logs.
 
-## 20. Bảo vệ audit log khỏi sửa đổi
+## 20. Protecting audit logs from tampering
 
-Audit log là bằng chứng điều tra và compliance. Nếu người có quyền sử dụng key cũng có thể sửa hoặc xóa log, họ có thể che giấu hoạt động.
+Audit logs are investigative and compliance evidence. If someone with permission to use a key can also modify or delete logs, they can hide their activity.
 
-Các biện pháp:
+Measures:
 
-- Gửi event tới hệ thống logging tách biệt với workload và KMS admin domain.
-- Dùng append-only hoặc immutable/WORM storage theo retention.
-- Tách quyền ghi, đọc, cấu hình, export và xóa log.
-- Mã hóa log khi truyền và khi lưu.
-- Bảo vệ audit configuration khỏi bị disable.
-- Ghi nhận thay đổi destination, retention và event category.
-- Đồng bộ thời gian và giám sát clock drift.
-- Kiểm tra định kỳ event đã đến kho lưu trữ và SIEM.
+- Send events to a logging system separate from workload and KMS admin domains.
+- Use append-only or immutable/WORM storage per retention rules.
+- Separate write, read, configure, export, and delete permissions for logs.
+- Encrypt logs in transit and at rest.
+- Protect audit configuration from being disabled.
+- Record changes to destination, retention, and event categories.
+- Synchronize time and monitor clock drift.
+- Periodically verify that events arrived at the archive store and SIEM.
 
-Hash chain hoặc chữ ký event có thể giúp phát hiện sửa đổi, nhưng khóa ký và điểm neo phải được quản lý độc lập. Không giả định một hash chain bảo vệ được log nếu cùng một principal kiểm soát cả log store và khóa xác minh.
+Hash chains or event signatures can help detect tampering, but signing keys and anchors must be managed independently. Do not assume a hash chain protects logs if the same principal controls both the log store and the verification key.
 
-## 21. Phân quyền truy cập audit
+## 21. Audit access control
 
-Tách vai trò để tránh một người vừa thực hiện operation trên key vừa xóa bằng chứng:
+Separate roles to avoid one person both performing key operations and deleting evidence:
 
-| Quyền | Vai trò thường cần |
+| Permission | Typical roles required |
 |---|---|
-| Emit/write | KMS/HSM gateway, provider hoặc collector được xác thực |
-| Search/read | Security analyst, auditor, incident responder theo scope |
+| Emit/write | Authenticated KMS/HSM gateway, provider, or collector |
+| Search/read | Security analyst, auditor, incident responder within scope |
 | Configure | Security platform owner |
-| Export | Người được phê duyệt cho điều tra/compliance |
-| Delete/retention override | Quyền đặc biệt, dual control và audit riêng |
+| Export | Approved personnel for investigation/compliance |
+| Delete/retention override | Special privilege, dual control, and separate audit |
 
-KMS administrator không nên mặc nhiên có quyền xóa audit evidence. Ứng dụng runtime không được quyền thay đổi logging destination hoặc retention. Thao tác export key và thay đổi policy nên được tách khỏi quyền sử dụng key thông thường.
+A KMS administrator should not automatically have permission to delete audit evidence. Runtime applications must not have permission to change logging destinations or retention. Key export operations and policy changes should be separated from routine key usage permissions.
 
-## 22. Tích hợp SIEM và phát hiện bất thường
+## 22. SIEM integration and anomaly detection
 
-Nguồn audit có thể đến từ KMS, HSM, PKI, IAM, secret manager, ứng dụng và cloud control plane. Pipeline cần chuẩn hóa schema, xác thực nguồn, loại bỏ secret value và gửi đến kho lưu trữ tập trung.
+Audit sources may come from KMS, HSM, PKI, IAM, secret managers, applications, and cloud control planes. The pipeline must normalize schemas, authenticate sources, redact secret values, and send events to centralized storage.
 
 ~~~mermaid
 flowchart LR
@@ -425,23 +425,23 @@ flowchart LR
     G --> J["Investigation / compliance"]
 ~~~
 
-Một số tín hiệu cần giám sát:
+Signals to monitor:
 
-- Principal sử dụng key ngoài environment hoặc purpose thông thường.
-- Decrypt/sign tăng đột biến so với baseline.
-- Một key được dùng từ workload hoặc region mới.
-- Principal vừa được cấp quyền rộng rồi thực hiện decrypt/export.
-- Nhiều lần denied operation trên key production.
-- Key version đã disable vẫn bị yêu cầu sử dụng.
-- Thao tác export, backup, restore hoặc destruction ngoài change window.
-- Rotation thất bại hoặc consumer vẫn dùng version cũ quá thời hạn.
-- Audit logging bị disable, event delay tăng hoặc destination bị thay đổi.
+- Principal using a key outside its normal environment or purpose.
+- Sharp spikes in decrypt/sign compared to baseline.
+- A key being used from a new workload or region.
+- Principal recently granted broad permissions then performing decrypt/export.
+- Multiple denied operations on production keys.
+- Disabled key version still receiving usage requests.
+- Export, backup, restore, or destruction operations outside change windows.
+- Rotation failures or consumers still using old versions past the deadline.
+- Audit logging disabled, increasing event delay, or destination changed.
 
-Không tạo alert chỉ dựa trên IP hoặc thời gian. Kết hợp principal, key ID/version, operation, volume, policy change, environment và change window để giảm false positive.
+Do not create alerts based solely on IP or time. Combine principal, key ID/version, operation, volume, policy changes, environment, and change windows to reduce false positives.
 
-## 23. Ví dụ detection rule
+## 23. Example detection rule
 
-Ví dụ pseudocode phát hiện một workload decrypt bất thường:
+Pseudocode example detecting anomalous workload decryption:
 
 ~~~text
 IF
@@ -456,173 +456,173 @@ THEN
   include = [principal.id, key.id, key.version, request_ids]
 ~~~
 
-Đây là logic minh họa, không phải cú pháp SIEM cụ thể. Baseline phải được xác định theo workload và loại dữ liệu. Backup restore, batch reprocessing hoặc migration có thể tạo volume lớn hợp lệ; các workflow này cần identity riêng và approval/change window.
+This is illustrative logic, not specific SIEM syntax. Baselines must be determined per workload and data type. Backup restores, batch reprocessing, or migrations can generate legitimately high volume; these workflows need separate identities and approval/change windows.
 
-Một rule khác có thể nối policy update với operation: nếu quyền decrypt vừa được cấp cho principal mới rồi principal đó sử dụng key production mà không có approval, tạo alert có mức ưu tiên cao.
+Another rule can link policy updates with operations: if decrypt permission was just granted to a new principal and that principal uses a production key without approval, generate a high-priority alert.
 
-## 24. Baseline và access review
+## 24. Baselines and access reviews
 
-Baseline giúp xác định hành vi sử dụng key bình thường:
+Baselines help define normal key usage behavior:
 
-- Workload/principal nào dùng key.
-- Operation nào được phép.
-- Tần suất, volume và khung thời gian.
-- Key version thường được dùng.
-- Environment, tenant và backend.
-- Lịch rotation, backup, restore và batch job.
+- Which workloads/principals use the key.
+- Which operations are permitted.
+- Frequency, volume, and time windows.
+- Key version typically used.
+- Environment, tenant, and backend.
+- Rotation, backup, restore, and batch job schedules.
 
-Baseline cần được cập nhật qua change process. Không tự động chấp nhận mọi hành vi mới, vì kẻ tấn công có thể làm nhiễm baseline.
+Baselines must be updated through a change process. Do not automatically accept all new behaviors, because an attacker could poison the baseline.
 
-Trong access review định kỳ, cần xem principal nào có quyền sử dụng key, quyền đó có còn cần thiết không, key có owner không, có workload cũ còn truy cập không và quyền export/delete/admin có bị gộp quá rộng không. Không dùng việc “không thấy event” làm bằng chứng duy nhất rằng quyền không được dùng; có thể backend cache hoặc audit chưa đầy đủ.
+During periodic access reviews, check which principals have permission to use keys, whether those permissions are still needed, whether keys have owners, whether decommissioned workloads still have access, and whether export/delete/admin permissions are overly consolidated. Do not use "no events seen" as the sole proof that a permission is unused; backends may cache or auditing may be incomplete.
 
-## 25. Break-glass và key ceremony
+## 25. Break-glass and key ceremonies
 
-Break-glass là quyền truy cập khẩn cấp khi sự cố không thể xử lý theo quy trình thông thường. Key ceremony là quy trình có kiểm soát để tạo, import, backup hoặc phục hồi khóa quan trọng.
+Break-glass is emergency access when an incident cannot be handled via standard procedures. A key ceremony is a controlled process to generate, import, back up, or recover critical keys.
 
-Audit cần ghi:
+Auditing must record:
 
-- Người tham gia và vai trò của từng người.
-- Incident/change ID và lý do.
-- Approval/quorum hoặc M-of-N requirement.
-- Thời điểm mở/đóng phiên và phạm vi quyền.
-- Hành động được thực hiện, key ID và kết quả.
-- Việc thu hồi quyền tạm thời sau khi hoàn tất.
+- Participants and each person's role.
+- Incident/change ID and reason.
+- Approval/quorum or M-of-N requirement.
+- Session open/close timestamps and permission scope.
+- Actions performed, key IDs, and results.
+- Revocation of temporary permissions upon completion.
 
-Không dùng tài khoản operator chung nếu có thể dùng identity riêng. Không ghi PIN hoặc secret của ceremony vào log. Với key quan trọng, tách người khởi tạo, người phê duyệt và người thực hiện theo policy.
+Do not use shared operator accounts if individual identities can be used. Do not log ceremony PINs or secrets. For critical keys, separate the initiator, approver, and executor per policy.
 
-## 26. Tương quan sự kiện và đồng bộ thời gian
+## 26. Event correlation and time synchronization
 
-Điều tra thường cần ghép event từ KMS, HSM, IAM, ứng dụng, PKI và backup platform. Nên:
+Investigations often require stitching events from KMS, HSM, IAM, applications, PKI, and backup platforms. Best practices:
 
-- Ghi timestamp UTC theo định dạng chuẩn.
-- Giữ event time và ingest time riêng.
-- Đồng bộ đồng hồ bằng nguồn tin cậy và giám sát clock drift.
-- Dùng request ID, trace ID, workflow ID hoặc session ID.
-- Dùng key ID/version nhất quán giữa các hệ thống.
-- Ghi source system và schema version.
+- Record UTC timestamps in a standard format.
+- Keep event time and ingest time separate.
+- Synchronize clocks with a trusted source and monitor clock drift.
+- Use request IDs, trace IDs, workflow IDs, or session IDs.
+- Use consistent key IDs/versions across systems.
+- Record source system and schema version.
 
-Không ghép event chỉ dựa trên timestamp gần nhau. Khi không có correlation ID, kết hợp principal, key ID, operation, source và thời gian; ghi rõ mức độ chắc chắn của quan hệ.
+Do not correlate events based solely on close timestamps. When a correlation ID is missing, combine principal, key ID, operation, source, and time; explicitly note the confidence level of the relationship.
 
-## 27. Retention và bảo vệ dữ liệu audit
+## 27. Retention and protecting audit data
 
-Audit log có thể chứa danh tính, địa chỉ mạng, cấu trúc hạ tầng và thông tin vận hành. Retention cần cân bằng nhu cầu điều tra, compliance và quyền riêng tư.
+Audit logs may contain identities, network addresses, infrastructure topology, and operational details. Retention must balance investigative needs, compliance, and privacy.
 
-Policy nên xác định:
+Policies should define:
 
-- Thời hạn lưu theo loại event và mức độ quan trọng của key.
-- Yêu cầu pháp lý, hợp đồng và tiêu chuẩn áp dụng.
-- Legal hold và quy trình export evidence.
-- Mã hóa log, quyền truy cập và key bảo vệ log.
-- Cách xóa an toàn sau khi hết retention.
-- Bằng chứng log không bị sửa.
-- Cách lưu event khi collector hoặc SIEM tạm thời gián đoạn.
+- Retention duration by event type and key criticality.
+- Applicable legal, contractual, and standards requirements.
+- Legal holds and evidence export procedures.
+- Log encryption, access permissions, and keys protecting logs.
+- Secure deletion methods after retention expires.
+- Proof that logs have not been modified.
+- How to buffer events when collectors or SIEM experience temporary outages.
 
-Không giữ mọi log vô thời hạn chỉ vì storage rẻ. Cũng không đặt retention quá ngắn khiến tổ chức không thể điều tra sự cố được phát hiện muộn. Với key có cryptoperiod dài hoặc backup retention dài, cần giữ event đủ để chứng minh key version và operation liên quan.
+Do not keep all logs indefinitely simply because storage is cheap. Conversely, do not set retention too short so that the organization cannot investigate incidents discovered late. For keys with long cryptoperiods or long backup retention, events must be kept long enough to prove the related key version and operations.
 
-## 28. Giám sát chính hệ thống audit
+## 28. Monitoring the audit system itself
 
-Kẻ tấn công có thể tắt audit hoặc làm nghẽn pipeline trước khi sử dụng key. Cần theo dõi:
+An attacker might disable auditing or congest the pipeline before using a key. Monitor:
 
-- Audit logging bị disable hoặc giảm event category.
-- Collector ngừng nhận event hoặc event delay vượt ngưỡng.
-- Event bị drop, queue backlog hoặc schema validation failure.
-- Thay đổi log destination, retention hoặc access policy.
-- Authentication failure của collector.
-- KMS/HSM audit source bị mất kết nối.
-- Event test không xuất hiện trong immutable store hoặc SIEM.
+- Audit logging disabled or reduced event categories.
+- Collector stops receiving events or event delay exceeds thresholds.
+- Dropped events, queue backlogs, or schema validation failures.
+- Changes to log destination, retention, or access policies.
+- Collector authentication failures.
+- KMS/HSM audit source losing connectivity.
+- Test events failing to appear in the immutable store or SIEM.
 
-Nếu không thể ghi audit, policy cần quyết định operation nhạy cảm có được tiếp tục hay không. Với thao tác ký hoặc decrypt quan trọng, có thể yêu cầu fail-closed; hệ thống availability cao có thể buffer event an toàn nhưng phải cảnh báo ngay và giới hạn thời gian.
+If auditing cannot be recorded, policy must decide whether sensitive operations may proceed. For critical signing or decrypt operations, fail-closed may be required; high-availability systems may buffer events safely but must alert immediately and impose a time limit.
 
-## 29. Incident response khi phát hiện key usage bất thường
+## 29. Incident response when anomalous key usage is detected
 
-Khi có alert, đội phản ứng cần:
+When an alert fires, the response team must:
 
-1. Xác định principal, key ID/version, operation, backend và outcome.
-2. Kiểm tra identity/session có hợp lệ hay bị chiếm quyền.
-3. Dựng chuỗi policy change, grant, key use và backup/restore event.
-4. Kiểm tra workload, host, deployment, network và request trace.
-5. Xác định key material có thể bị export/lộ hay chỉ bị sử dụng trái phép qua backend.
-6. Cô lập principal hoặc thu hồi session khi cần.
-7. Disable/revoke key theo incident policy, đánh giá ảnh hưởng đến dữ liệu và dịch vụ.
-8. Rotate/reissue key hoặc certificate; cập nhật consumer.
-9. Kiểm tra dữ liệu/chữ ký/backup có thể bị ảnh hưởng.
-10. Bảo toàn audit evidence và ghi timeline, quyết định, phạm vi.
+1. Identify the principal, key ID/version, operation, backend, and outcome.
+2. Check whether the identity/session is valid or hijacked.
+3. Reconstruct the chain of policy changes, grants, key usage, and backup/restore events.
+4. Inspect workload, host, deployment, network, and request traces.
+5. Determine whether key material may have been exported/exposed or only misused via the backend.
+6. Isolate the principal or revoke sessions as needed.
+7. Disable/revoke keys per incident policy, assessing impact on data and services.
+8. Rotate/reissue keys or certificates; update consumers.
+9. Check data/signatures/backups that may be affected.
+10. Preserve audit evidence and document timeline, decisions, and scope.
 
-Nếu private key bị compromise, cần đánh giá certificate revocation và các chữ ký phát sinh trong khoảng thời gian nghi ngờ. Nếu KEK bị lộ, phải đánh giá DEK đã được bọc bởi KEK đó và backup/data object liên quan. Nếu chỉ một principal có quyền quá rộng, thu hồi identity/policy có thể là bước đầu nhưng vẫn cần kiểm tra operation đã diễn ra.
+If a private key is compromised, evaluate certificate revocation and signatures generated during the suspected window. If a KEK is exposed, evaluate DEKs wrapped by that KEK and related backups/data objects. If a principal merely has overly broad permissions, revoking the identity/policy may be an initial step, but prior operations must still be inspected.
 
-## 30. Kiểm thử audit control
+## 30. Testing audit controls
 
-Không nên chờ sự cố mới kiểm tra audit. Dùng key và identity thử để xác minh:
+Do not wait for an incident to verify auditing. Use test keys and test identities to verify:
 
-| Test | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Generate key | Có event actor, key ID, algorithm, purpose và outcome |
-| Encrypt/decrypt | Có event operation, principal, key version và request ID |
-| Sign/verify | Có event phù hợp với backend và key ID |
-| Denied operation | Có event deny và policy reason |
-| Policy update | Có actor, policy version trước/sau và approval |
-| Rotation | Có version cũ/mới, migration state và completion |
-| Backup/restore | Có backup ID, key version, approver và target |
-| Disable/revoke | Có actor, lý do, trạng thái và kết quả |
-| Destruction | Có schedule, waiting period và confirmation |
-| Audit outage | Có alert hoặc buffer/gap detection |
+| Generate key | Event contains actor, key ID, algorithm, purpose, and outcome |
+| Encrypt/decrypt | Event contains operation, principal, key version, and request ID |
+| Sign/verify | Event matches backend and key ID |
+| Denied operation | Deny event and policy reason present |
+| Policy update | Actor, before/after policy version, and approval present |
+| Rotation | Old/new versions, migration state, and completion present |
+| Backup/restore | Backup ID, key version, approver, and target present |
+| Disable/revoke | Actor, reason, state, and result present |
+| Destruction | Schedule, waiting period, and confirmation present |
+| Audit outage | Alert or buffer/gap detection triggered |
 
-Kiểm thử cần xác minh cả event tại nguồn, collector, immutable store và SIEM. Không dùng key production hoặc dữ liệu khách hàng thật để tạo test event.
+Testing must verify events at the source, collector, immutable store, and SIEM. Do not use production keys or real customer data to generate test events.
 
-## 31. Ví dụ triển khai: audit key cho dịch vụ mã hóa dữ liệu
+## 31. Implementation example: key auditing for a data encryption service
 
-Một dịch vụ lưu hồ sơ khách hàng dùng envelope encryption:
+A service storing customer records uses envelope encryption:
 
-1. Workload identity xác thực với KMS.
-2. KMS tạo DEK và ghi event GenerateDataKey gắn với KEK ID/version.
-3. Ứng dụng dùng plaintext DEK trong bộ nhớ để mã hóa dữ liệu bằng AES-GCM.
-4. Ứng dụng lưu ciphertext, wrapped DEK và metadata format version.
-5. Ứng dụng phát event metadata cho operation mã hóa, gồm object ID, key ID/version, request ID và outcome.
-6. Khi đọc dữ liệu, workload yêu cầu KMS unwrap DEK; KMS audit ghi principal và key version.
-7. Rotation tạo KEK version mới; dữ liệu mới dùng version mới, dữ liệu cũ được rewrap theo kế hoạch.
-8. Version cũ chỉ bị disable hoặc destroy khi không còn backup/data object cần nó.
-9. SIEM cảnh báo nếu workload decrypt vượt baseline hoặc principal lạ dùng KEK.
+1. Workload identity authenticates with the KMS.
+2. KMS generates a DEK and logs a GenerateDataKey event linked to the KEK ID/version.
+3. The application uses the plaintext DEK in memory to encrypt data with AES-GCM.
+4. The application stores ciphertext, wrapped DEK, and format version metadata.
+5. The application emits a metadata event for the encryption operation, including object ID, key ID/version, request ID, and outcome.
+6. When reading data, the workload requests KMS to unwrap the DEK; KMS audit records principal and key version.
+7. Rotation creates a new KEK version; new data uses the new version, old data is rewrapped as scheduled.
+8. The old version is only disabled or destroyed when no backups or data objects still require it.
+9. SIEM alerts if the workload decrypts above baseline or an unknown principal uses the KEK.
 
-Thiết kế không ghi DEK hoặc plaintext vào log. KMS audit chứng minh operation trên KEK; application audit cung cấp ngữ cảnh object và operation nghiệp vụ. Hai nguồn cần được liên kết bằng request ID và key version.
+The design logs neither DEKs nor plaintext. KMS audit proves operations on the KEK; application audit provides object context and business operations. Both sources must be linked via request ID and key version.
 
-## 32. Checklist thiết kế Key management audit
+## 32. Key management audit design checklist
 
-Trước khi đưa audit vào production, hãy xác nhận:
+Before deploying auditing to production, confirm:
 
-- [ ] Đã có inventory key ID, owner, purpose, environment, backend và version.
-- [ ] Đã xác định nguồn audit từ KMS, HSM, PKI, provider, ứng dụng và backup.
-- [ ] Ghi cả control-plane và data-plane events.
-- [ ] Có event cho generate, import, policy, use, backup, restore, rotate, revoke và destroy.
-- [ ] Event xác định principal, key ID/version, operation, provider, timestamp và outcome.
-- [ ] Có policy decision, approval/ticket và request/correlation ID cho thao tác nhạy cảm.
-- [ ] Ghi denied và failure riêng biệt.
-- [ ] Không ghi key material, plaintext DEK, password, PIN hoặc token.
-- [ ] Audit log được gửi tới miền lưu trữ tách biệt và chống sửa đổi.
-- [ ] Quyền emit, read, configure, export và delete log được tách biệt.
-- [ ] Thay đổi audit configuration và retention cũng được ghi nhận.
-- [ ] SIEM có baseline và detection cho decrypt/sign/export bất thường.
-- [ ] Rotation event liên kết version cũ/mới và consumer migration.
-- [ ] Backup/restore event liên kết key version và recovery approval.
-- [ ] Break-glass/key ceremony có identity riêng, quorum và audit đầy đủ.
-- [ ] Retention phù hợp cryptoperiod, backup retention và yêu cầu điều tra.
-- [ ] Có test cho allow, deny, rotate, restore, revoke, destroy và audit outage.
-- [ ] Có incident response để cô lập principal, xử lý key compromise và bảo toàn evidence.
+- [ ] Inventory exists for key ID, owner, purpose, environment, backend, and version.
+- [ ] Audit sources identified across KMS, HSM, PKI, providers, applications, and backups.
+- [ ] Both control-plane and data-plane events are recorded.
+- [ ] Events exist for generate, import, policy, use, backup, restore, rotate, revoke, and destroy.
+- [ ] Events identify principal, key ID/version, operation, provider, timestamp, and outcome.
+- [ ] Policy decisions, approvals/tickets, and request/correlation IDs exist for sensitive operations.
+- [ ] Denied and failure events are recorded separately.
+- [ ] Key material, plaintext DEKs, passwords, PINs, or tokens are never logged.
+- [ ] Audit logs are sent to a separate, tamper-resistant storage domain.
+- [ ] Log emit, read, configure, export, and delete permissions are separated.
+- [ ] Changes to audit configuration and retention are also recorded.
+- [ ] SIEM has baselines and detections for anomalous decrypt/sign/export.
+- [ ] Rotation events link old/new versions and consumer migration.
+- [ ] Backup/restore events link key version and recovery approval.
+- [ ] Break-glass/key ceremonies have individual identities, quorum, and full audits.
+- [ ] Retention aligns with cryptoperiods, backup retention, and investigative needs.
+- [ ] Tests exist for allow, deny, rotate, restore, revoke, destroy, and audit outages.
+- [ ] Incident response procedures exist to isolate principals, handle key compromise, and preserve evidence.
 
-## 33. Checklist điều tra một key operation bất thường
+## 33. Checklist for investigating an anomalous key operation
 
-Khi nhận alert, hãy xác nhận:
+When receiving an alert, confirm:
 
-- [ ] Principal và session có đúng owner không?
-- [ ] Key ID/version và purpose nào đã được sử dụng?
-- [ ] Operation là encrypt, decrypt, sign, unwrap, export hay lifecycle change?
-- [ ] Request được allow, deny hay failure?
-- [ ] Policy hoặc role có vừa thay đổi không?
-- [ ] Có approval/change/restore window hợp lệ không?
-- [ ] Provider/backend và source workload có đúng không?
-- [ ] Có operation tiếp theo hoặc downstream impact không?
-- [ ] Key material có thể đã bị export/lộ hay chỉ bị gọi operation?
-- [ ] Đã disable/revoke/rotate key hoặc identity cần thiết chưa?
-- [ ] Backup, certificate và dữ liệu lịch sử còn phụ thuộc key version nào?
-- [ ] Audit evidence đã được bảo toàn và timeline đã được dựng chưa?
+- [ ] Do the principal and session match the rightful owner?
+- [ ] Which key ID/version and purpose were used?
+- [ ] Was the operation encrypt, decrypt, sign, unwrap, export, or a lifecycle change?
+- [ ] Was the request allowed, denied, or failed?
+- [ ] Did any policy or role change recently?
+- [ ] Is there a valid approval/change/restore window?
+- [ ] Are the provider/backend and source workload expected?
+- [ ] Were there subsequent operations or downstream impacts?
+- [ ] Could key material have been exported/exposed or only invoked via operations?
+- [ ] Have necessary keys or identities been disabled/revoked/rotated?
+- [ ] Which backups, certificates, and historical data still depend on which key versions?
+- [ ] Has audit evidence been preserved and the timeline reconstructed?
 
-Key management audit tạo bằng chứng xuyên suốt vòng đời khóa, từ lúc tạo đến khi hủy. Muốn audit có giá trị, cần xác định chính xác principal, key ID/version, operation, policy decision và kết quả; bao phủ cả thay đổi cấu hình lẫn thao tác mật mã; bảo vệ log khỏi sửa đổi; đồng thời không đưa key material vào log. Kết hợp audit của KMS/HSM, PKI, ứng dụng và backup platform giúp tổ chức phát hiện việc sử dụng khóa bất thường, điều tra compromise và duy trì khả năng khôi phục dữ liệu có kiểm soát.
+Key management auditing creates evidence across the entire key lifecycle, from creation to destruction. For an audit to be valuable, it must accurately identify the principal, key ID/version, operation, policy decision, and outcome; cover both configuration changes and cryptographic operations; protect logs from modification; and keep key material out of logs. Combining audits from KMS/HSM, PKI, applications, and backup platforms enables organizations to detect anomalous key usage, investigate compromises, and maintain controlled data recoverability.

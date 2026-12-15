@@ -1,40 +1,40 @@
-# IP packet: cấu trúc, chuyển tiếp và ý nghĩa đối với an ninh mạng
+# IP Packet: Structure, Forwarding, and Security Significance
 
-Trong mô hình OSI, **IP (Internet Protocol)** hoạt động ở **tầng 3 — Network**. Đơn vị dữ liệu của IP thường được gọi là **IP packet** (gói IP), hoặc **IP datagram**. Đây là đơn vị mà bộ định tuyến (router) sử dụng để quyết định chuyển lưu lượng đến mạng nào. Trong học phần **SECURITY_NETWORK_SECURITY**, hiểu chính xác gói IP là nền tảng để phân tích lưu lượng, xây dựng phân đoạn mạng, firewall, VPN, IDS/IPS, bảo vệ DNS và các kết nối trên Wi-Fi hoặc hạ tầng đám mây.
+In the OSI model, **IP (Internet Protocol)** operates at **Layer 3 — Network**. Its protocol data unit is commonly called an **IP packet** or **IP datagram**. This is the unit routers inspect to decide which network to forward traffic toward. In the **SECURITY_NETWORK_SECURITY** course, accurately understanding IP packets is foundational for traffic analysis, network segmentation, firewalls, VPNs, IDS/IPS, DNS protection, and securing Wi-Fi or cloud connectivity.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt gói IP với Ethernet frame, TCP segment và UDP datagram.
-- Đọc các trường quan trọng trong header IPv4, IPv6 và suy ra vai trò của chúng.
-- Giải thích đường đi của gói tin qua router, MTU, phân mảnh và Path MTU Discovery.
-- Nhận diện những rủi ro như giả mạo địa chỉ nguồn, lẩn tránh IDS qua phân mảnh và lọc sai lưu lượng ICMP.
-- Đọc gói tin bằng Wireshark/tcpdump để xác minh nhận định về mạng.
+- Distinguish an IP packet from an Ethernet frame, TCP segment, and UDP datagram.
+- Read key fields in IPv4 and IPv6 headers and infer their functions.
+- Explain packet traversal through routers, MTU, fragmentation, and Path MTU Discovery.
+- Recognize risks such as source IP spoofing, IDS evasion via fragmentation, and misconfigured ICMP filtering.
+- Inspect packets using Wireshark/tcpdump to validate network hypotheses.
 
-## 1. IP packet nằm ở đâu trong quá trình đóng gói?
+## 1. Where Does the IP Packet Sit in Encapsulation?
 
-Một ứng dụng tạo dữ liệu; TCP hoặc UDP (tầng 4) thêm thông tin vận chuyển; IP (tầng 3) thêm header gồm địa chỉ IP nguồn, đích và thông tin chuyển tiếp; công nghệ tầng liên kết như Ethernet hoặc Wi-Fi (tầng 2) đưa gói IP vào frame để truyền trên từng liên kết.
+An application creates data; TCP or UDP (Layer 4) adds transport metadata; IP (Layer 3) prepends a header containing source/destination IP addresses and forwarding fields; link-layer technologies such as Ethernet or Wi-Fi (Layer 2) wrap the IP packet in a frame for single-link transmission.
 
 ~~~text
-Dữ liệu ứng dụng
+Application data
       ↓
-[ TCP header | Dữ liệu ứng dụng ]               ← TCP segment
+[ TCP header | Application data ]               ← TCP segment
       ↓
 [ IP header | TCP segment ]                     ← IP packet
       ↓
 [ Ethernet header | IP packet | Ethernet FCS ]  ← Ethernet frame
       ↓
-Bit được truyền trên đường vật lý
+Bits transmitted over the physical medium
 ~~~
 
-Với UDP, phần bên trong gói IP là UDP datagram thay vì TCP segment. IP cũng có thể chở ICMP, IPsec ESP hoặc giao thức tầng trên khác, không bắt buộc phải là TCP/UDP.
+With UDP, the inner payload is a UDP datagram instead of a TCP segment. IP can also carry ICMP, IPsec ESP, or other upper-layer protocols—not strictly TCP or UDP.
 
-**Ranh giới quan trọng:** Địa chỉ MAC trong Ethernet frame phục vụ việc chuyển frame trên **liên kết hiện tại**; địa chỉ IP đích cho router biết nơi cần chuyển gói tin ở **tầng mạng**. Header tầng 2 thường được thay ở mỗi hop. Địa chỉ IP nguồn và đích thông thường được giữ nguyên khi đi qua router, ngoại trừ các cơ chế có chủ đích như NAT hoặc đường hầm.
+**Important boundary:** MAC addresses in an Ethernet frame deliver frames across the **current link**; the destination IP tells routers where to send the packet at the **network layer**. Layer 2 headers generally change at every hop. Source and destination IP addresses typically remain intact across routers, except for intentional transformations like NAT or tunneling.
 
-IP cung cấp dịch vụ **không thiết lập kết nối (connectionless)** và **cố gắng chuyển tốt nhất (best effort)**. Nó không hứa rằng mọi gói sẽ đến, đến đúng thứ tự hay không bị trùng lặp. Các chức năng khôi phục mất gói, sắp xếp và kiểm soát luồng của TCP nằm ở tầng vận chuyển, không phải khả năng tự có của IP.
+IP provides a **connectionless**, **best-effort** delivery service. It does not promise every packet arrives, arrives in order, or avoids duplication. Loss recovery, ordering, and flow control in TCP reside at the transport layer, not inside IP itself.
 
-## 2. Cấu trúc một gói IPv4
+## 2. Structure of an IPv4 Packet
 
-Một gói IPv4 gồm **header dài 20–60 byte** và phần **payload** có độ dài thay đổi. Header cơ bản dài 20 byte khi không có options:
+An IPv4 packet consists of a **20–60 byte header** and a variable-length **payload**. Without options, the base header is 20 bytes:
 
 ~~~text
   0                   15                  31
@@ -49,41 +49,41 @@ Một gói IPv4 gồm **header dài 20–60 byte** và phần **payload** có đ
   +---------------------------------------+
   |           Destination IPv4 address    |
   +---------------------------------------+
-  | Options + padding (nếu có)            |
+  | Options + padding (if present)        |
   +---------------------------------------+
   | Payload: TCP, UDP, ICMP, ...          |
   +---------------------------------------+
 ~~~
 
-Sơ đồ trên thể hiện **nhóm trường**, không biểu diễn độ rộng từng ô theo cùng một tỉ lệ. Chi tiết độ rộng theo chuẩn:
+The diagram illustrates **field groupings**, not proportional bit widths. Exact field widths per specification:
 
-| Trường IPv4 | Độ rộng | Vai trò khi đọc gói |
+| IPv4 Field | Width | Role When Reading Packets |
 |---|---:|---|
-| Version | 4 bit | Giá trị **4** xác định IPv4. |
-| IHL (Internet Header Length) | 4 bit | Độ dài header theo đơn vị **4 byte**; IHL = 5 nghĩa là 20 byte; tối đa 15 nghĩa là 60 byte. |
-| DSCP và ECN | 6 + 2 bit | Đánh dấu lớp dịch vụ (QoS) và báo tắc nghẽn có hỗ trợ ECN; có thể được mạng xử lý hoặc thay đổi theo chính sách. |
-| Total Length | 16 bit | Độ dài **toàn bộ gói IPv4**, gồm header và payload; tối đa **65.535 byte**. |
-| Identification | 16 bit | Cùng với thông tin nguồn/đích, giao thức và offset, giúp bên nhận nhận diện các mảnh thuộc một datagram để ghép lại. |
-| Flags | 3 bit | Trong đó **DF** = Don't Fragment; **MF** = More Fragments. Một bit được dành riêng. |
-| Fragment Offset | 13 bit | Vị trí phần dữ liệu của mảnh trong datagram gốc, tính theo **đơn vị 8 byte**. |
-| TTL (Time To Live) | 8 bit | Giảm khi gói qua router để tránh vòng lặp chuyển tiếp kéo dài vô hạn. |
-| Protocol | 8 bit | Giao thức nằm trong payload, ví dụ **1 = ICMP**, **6 = TCP**, **17 = UDP**, **50 = ESP**. |
-| Header Checksum | 16 bit | Phát hiện lỗi trên **header IPv4**, không kiểm tra toàn bộ payload và không phải cơ chế xác thực mật mã. |
-| Source Address | 32 bit | Địa chỉ IPv4 nguồn được ghi trong gói, chưa chắc chứng minh danh tính của người gửi. |
-| Destination Address | 32 bit | Địa chỉ IPv4 đích mà thiết bị chuyển tiếp dùng để tra bảng định tuyến. |
-| Options + Padding | 0–40 byte | Trường tùy chọn, có thể làm header dài hơn 20 byte; ít gặp trong lưu lượng ứng dụng thông thường. |
+| Version | 4 bits | Value **4** identifies IPv4. |
+| IHL (Internet Header Length) | 4 bits | Header length in **4-byte** words; IHL = 5 means 20 bytes; max 15 means 60 bytes. |
+| DSCP and ECN | 6 + 2 bits | QoS service class marking and Explicit Congestion Notification; may be processed or remarked per network policy. |
+| Total Length | 16 bits | Length of the **entire IPv4 packet** (header + payload); maximum **65,535 bytes**. |
+| Identification | 16 bits | Together with source/destination, protocol, and offset, helps the receiver reassemble fragments belonging to one datagram. |
+| Flags | 3 bits | Includes **DF** = Don't Fragment and **MF** = More Fragments. One bit is reserved. |
+| Fragment Offset | 13 bits | Position of this fragment's payload within the original datagram, in **8-byte units**. |
+| TTL (Time To Live) | 8 bits | Decremented as routers forward the packet to prevent infinite forwarding loops. |
+| Protocol | 8 bits | Encapsulated payload protocol, e.g., **1 = ICMP**, **6 = TCP**, **17 = UDP**, **50 = ESP**. |
+| Header Checksum | 16 bits | Detects errors across the **IPv4 header** only; does not verify payload and is not cryptographic authentication. |
+| Source Address | 32 bits | Source IPv4 address carried in the packet; does not guarantee sender identity. |
+| Destination Address | 32 bits | Destination IPv4 address used by forwarding devices for routing lookups. |
+| Options + Padding | 0–40 bytes | Optional fields extending the header beyond 20 bytes; uncommon in typical application traffic. |
 
-### Cách đọc ba trường dễ nhầm
+### Reading Three Easily Confused Fields
 
-**Total Length không phải kích thước Ethernet frame.** Nếu IPv4 Total Length = 1.040 byte và IHL = 5 thì payload IP = 1.040 − 20 = **1.020 byte**. Kích thước Ethernet frame còn có overhead của tầng liên kết, nằm ngoài Total Length.
+**Total Length is not the Ethernet frame size.** If IPv4 Total Length = 1,040 bytes and IHL = 5, the IP payload = 1,040 − 20 = **1,020 bytes**. Ethernet frame size includes link-layer overhead outside Total Length.
 
-**Protocol không phải số cổng.** Giá trị Protocol = 6 chỉ cho biết IP đang mang TCP. Cổng nguồn 51.234 hoặc cổng đích 443, nếu có, nằm trong **TCP header**. Với các mảnh IPv4 không phải mảnh đầu tiên, phần dữ liệu có thể không chứa TCP/UDP header, khiến chính sách chỉ dựa trên cổng trở nên khó áp dụng.
+**Protocol is not a port number.** Protocol = 6 only indicates IP carries TCP. Source port 51,234 or destination port 443, if present, lives inside the **TCP header**. In non-initial IPv4 fragments, the payload may lack the TCP/UDP header, making port-based rules difficult to apply.
 
-**TTL không đo số giây thực tế.** Mặc dù tên có chữ “Time”, trong chuyển tiếp thực tế TTL hoạt động như giới hạn hop: mỗi router giảm tối thiểu 1; khi không thể chuyển tiếp do TTL hết, router thường hủy gói và có thể gửi **ICMP Time Exceeded**. Công cụ traceroute sử dụng chính hành vi này để khám phá các hop trung gian.
+**TTL does not measure actual seconds.** Despite the word "Time," in practice TTL acts as a hop limit: each router decrements it by at least 1; when it reaches zero and cannot be forwarded, the router typically drops the packet and may send **ICMP Time Exceeded**. `traceroute` relies on this exact behavior to discover intermediate hops.
 
-## 3. Cấu trúc một gói IPv6
+## 3. Structure of an IPv6 Packet
 
-IPv6 sử dụng **base header cố định 40 byte**, mang địa chỉ nguồn/đích **128 bit**. Các khả năng mở rộng được tổ chức qua **extension headers** riêng, thay vì nhồi options vào base header như IPv4.
+IPv6 uses a **fixed 40-byte base header** carrying **128-bit** source and destination addresses. Extensions are organized into separate **extension headers** instead of packing options into the base header like IPv4.
 
 ~~~text
   +---------------------------------------+
@@ -92,189 +92,189 @@ IPv6 sử dụng **base header cố định 40 byte**, mang địa chỉ nguồn
   | Payload Length | Next Header |HopLimit|
   +---------------------------------------+
   |           Source IPv6 address         |
-  |                 (128 bit)             |
+  |                 (128 bits)            |
   +---------------------------------------+
   |         Destination IPv6 address      |
-  |                 (128 bit)             |
+  |                 (128 bits)            |
   +---------------------------------------+
-  | Extension headers (nếu có)            |
+  | Extension headers (if present)        |
   +---------------------------------------+
-  | Payload tầng trên                    |
+  | Upper-layer payload                   |
   +---------------------------------------+
 ~~~
 
-| Trường IPv6 | Độ rộng | Ý nghĩa |
+| IPv6 Field | Width | Meaning |
 |---|---:|---|
-| Version | 4 bit | Giá trị **6**. |
-| Traffic Class | 8 bit | Phân loại dịch vụ và thông tin ECN, chức năng gần với DSCP/ECN ở IPv4. |
-| Flow Label | 20 bit | Nhãn luồng có thể giúp thiết bị nhận biết các gói trong cùng luồng theo cơ chế hỗ trợ. |
-| Payload Length | 16 bit | Độ dài **phần sau base header 40 byte**, bao gồm cả extension headers nếu có; không cộng 40 byte base header. Trường hợp jumbogram có quy tắc riêng. |
-| Next Header | 8 bit | Chỉ ra header **ngay kế tiếp**: một extension header hoặc giao thức tầng trên, ví dụ TCP (6), UDP (17), ICMPv6 (58). |
-| Hop Limit | 8 bit | Vai trò tương đương TTL của IPv4. |
-| Source/Destination Address | 128 bit mỗi trường | Địa chỉ IPv6 nguồn và đích. |
+| Version | 4 bits | Value **6**. |
+| Traffic Class | 8 bits | Service classification and ECN info, analogous to DSCP/ECN in IPv4. |
+| Flow Label | 20 bits | Flow label allowing supporting devices to recognize packets in the same flow. |
+| Payload Length | 16 bits | Length of **everything after the 40-byte base header**, including any extension headers; excludes the 40-byte base header. Jumbograms follow separate rules. |
+| Next Header | 8 bits | Identifies the **immediately following** header: an extension header or upper-layer protocol, e.g., TCP (6), UDP (17), ICMPv6 (58). |
+| Hop Limit | 8 bits | Equivalent role to IPv4 TTL. |
+| Source/Destination Address | 128 bits each | Source and destination IPv6 addresses. |
 
-Các khác biệt có tác động trực tiếp khi phân tích mạng:
+Differences with direct operational impact in network analysis:
 
-| Nội dung | IPv4 | IPv6 |
+| Aspect | IPv4 | IPv6 |
 |---|---|---|
-| Độ dài header cơ bản | 20 byte, có thể dài hơn bởi options | 40 byte cố định |
-| Địa chỉ | 32 bit | 128 bit |
-| Trường tổng kích thước | **Total Length** gồm cả IPv4 header | **Payload Length** không gồm base header |
-| Chống vòng lặp | TTL | Hop Limit |
-| Kiểm tra lỗi header IP | Có Header Checksum | **Không có** header checksum |
-| Phân mảnh | Nguồn và một số router có thể phân mảnh khi được phép | **Chỉ máy nguồn** phân mảnh với Fragment extension header; router không phân mảnh |
-| Phân giải địa chỉ ở mạng cục bộ | Thường dùng ARP | Neighbor Discovery (thuộc ICMPv6) |
-| Giao thức trong payload | Trường Protocol | Chuỗi Next Header, có thể qua nhiều extension headers |
+| Base header length | 20 bytes, extensible via options | Fixed 40 bytes |
+| Addresses | 32 bits | 128 bits |
+| Size field | **Total Length** includes IPv4 header | **Payload Length** excludes base header |
+| Loop prevention | TTL | Hop Limit |
+| IP header error check | Has Header Checksum | **No** header checksum |
+| Fragmentation | Source and some routers may fragment if permitted | **Source only** via Fragment extension header; routers do not fragment |
+| Local address resolution | Typically ARP | Neighbor Discovery (part of ICMPv6) |
+| Payload protocol | Protocol field | Next Header chain, possibly spanning multiple extension headers |
 
-**Lưu ý bảo mật:** Một firewall hoặc IDS/IPS xử lý IPv6 cần hiểu chuỗi extension headers để tìm đúng giao thức tầng trên. Kiểm tra duy nhất giá trị Next Header trong base header có thể bỏ sót TCP/UDP khi có extension header đứng giữa. Ngược lại, không phải gói IPv6 nào cũng có extension headers.
+**Security note:** An IPv6-capable firewall or IDS/IPS must traverse the extension header chain to find the upper-layer protocol. Inspecting only the base header's Next Header can miss TCP/UDP when extension headers sit in between. Conversely, not all IPv6 packets contain extension headers.
 
-## 4. Gói IP đi qua mạng như thế nào?
+## 4. How Does an IP Packet Traverse the Network?
 
-Giả sử máy A gửi TCP tới máy B trên một mạng khác:
+Suppose Host A sends TCP traffic to Host B on a different network:
 
 ~~~text
-Máy A (192.0.2.10)
+Host A (192.0.2.10)
     │  IPv4 packet: 192.0.2.10 → 198.51.100.20
-    │  Frame tầng 2: MAC máy A → MAC router R1
+    │  Layer 2 frame: Host A MAC → Router R1 MAC
     ▼
 Router R1
-    │  Tra route dựa trên IP đích; giảm TTL; cập nhật
-    │  IPv4 Header Checksum; tạo frame mới cho hop sau
+    │  Looks up route by destination IP; decrements TTL;
+    │  updates IPv4 Header Checksum; builds new frame for next hop
     ▼
 Router R2
-    │  Tiếp tục định tuyến và đóng gói tầng 2 phù hợp
+    │  Continues routing and appropriate Layer 2 framing
     ▼
-Máy B (198.51.100.20)
-    │  IP chuyển payload cho TCP (Protocol = 6)
+Host B (198.51.100.20)
+    │  IP delivers payload to TCP (Protocol = 6)
     ▼
-Ứng dụng nhận dữ liệu qua tầng vận chuyển
+Application receives data via transport layer
 ~~~
 
-Các địa chỉ **192.0.2.0/24** và **198.51.100.0/24** trong ví dụ là dải dành cho tài liệu; chúng không phải đích Internet để đem ra thử ping.
+The **192.0.2.0/24** and **198.51.100.0/24** blocks in this example are documentation prefixes; they are not real Internet destinations to ping.
 
-Quy trình có năm ý chính:
+The process has five key points:
 
-1. **Máy nguồn chọn đường:** dựa trên IP đích và bảng định tuyến, máy quyết định gửi trực tiếp trong cùng mạng liên kết hay gửi tới default gateway.
-2. **Tìm địa chỉ tầng liên kết của next hop:** thông thường dùng ARP với IPv4 hoặc Neighbor Discovery với IPv6. Khi đi tới mạng khác, MAC cần tìm thường là **MAC của gateway kế tiếp**, không phải MAC của đích cuối.
-3. **Router đọc IP header:** tra route để chọn next hop, giảm TTL/Hop Limit, đóng gói lại vào frame phù hợp với liên kết đi ra. Với IPv4, vì TTL thay đổi, Header Checksum phải được cập nhật.
-4. **Thiết bị trung gian có thể can thiệp theo chính sách:** firewall có thể cho/chặn, NAT có thể viết lại IP và cổng trong các giao thức hỗ trợ, VPN có thể đóng gói gói gốc trong một gói ngoài. Các biến đổi này phụ thuộc kiến trúc; router thuần túy không tự động làm tất cả.
-5. **Máy nhận xử lý:** IP kiểm tra header cần thiết, xử lý các mảnh nếu có, rồi chuyển payload cho giao thức tương ứng như TCP, UDP hoặc ICMP.
+1. **Source selects path:** using destination IP and its routing table, the host decides whether to send directly on the local link or to its default gateway.
+2. **Resolve next-hop link-layer address:** typically ARP for IPv4 or Neighbor Discovery for IPv6. For off-link destinations, the target MAC is the **next-hop gateway's MAC**, not the final host's MAC.
+3. **Router processes IP header:** looks up route for next hop, decrements TTL/Hop Limit, and re-frames for the outgoing link. In IPv4, changing TTL requires updating the Header Checksum.
+4. **Middleboxes may act per policy:** firewalls may permit/drop, NAT may rewrite IPs and ports for supported protocols, VPNs may encapsulate packets inside outer headers. These transformations depend on architecture; pure routers do not do them automatically.
+5. **Receiver processes packet:** IP validates required headers, reassembles fragments if any, and passes payload to the matching protocol like TCP, UDP, or ICMP.
 
-Đường đi theo chiều về có thể khác chiều đi (**asymmetric routing**). Vì thế, một firewall theo dõi trạng thái kết nối cần thấy đủ lưu lượng cần thiết theo kiến trúc; không nên mặc định mọi gói đều đi và về qua đúng một thiết bị.
+The return path may differ from the forward path (**asymmetric routing**). Consequently, stateful firewalls must see required bidirectional traffic per architecture; never assume all packets traverse the exact same device in both directions.
 
-## 5. Ví dụ giải mã một gói IPv4 cụ thể
+## 5. Concrete IPv4 Packet Decoding Example
 
-Giả sử bộ bắt gói cho thấy những giá trị sau:
+Suppose a packet capture shows these values:
 
-| Trường | Giá trị ví dụ | Cách suy luận |
+| Field | Example Value | Inference |
 |---|---|---|
-| Version / IHL | 4 / 5 | IPv4, header 5 × 4 = **20 byte**. |
-| Source / Destination | 192.0.2.10 / 198.51.100.20 | IP nguồn và đích, không đồng nghĩa đã xác thực nguồn. |
-| Protocol | 6 | Payload chứa TCP. |
-| TTL | 64 tại điểm quan sát | Gói còn giới hạn hop 64; không đủ để khẳng định chính xác đã qua bao nhiêu router. |
-| DF | 1 | Router không được phân mảnh gói IPv4 này. |
-| TCP header | 20 byte | Giả định TCP không có options. |
-| Dữ liệu ứng dụng | 1.000 byte | Nằm bên trong payload TCP. |
-| Total Length | 1.040 byte | 20 (IP) + 20 (TCP) + 1.000 (dữ liệu). |
+| Version / IHL | 4 / 5 | IPv4, header 5 × 4 = **20 bytes**. |
+| Source / Destination | 192.0.2.10 / 198.51.100.20 | Source and destination IP; does not imply authenticated origin. |
+| Protocol | 6 | Payload contains TCP. |
+| TTL | 64 at observation point | Packet has hop limit 64 remaining; insufficient alone to prove exact hop count traversed. |
+| DF | 1 | Routers must not fragment this IPv4 packet. |
+| TCP header | 20 bytes | Assumes no TCP options. |
+| Application data | 1,000 bytes | Carried inside TCP payload. |
+| Total Length | 1,040 bytes | 20 (IP) + 20 (TCP) + 1,000 (data). |
 
-Trong ví dụ này, **IPv4 payload = 1.020 byte**. Với một liên kết có MTU 1.500 byte, gói IP 1.040 byte nằm dưới giới hạn và không cần phân mảnh vì kích thước. Nếu đi qua một router, TTL có thể giảm từ 64 xuống 63; IP nguồn/đích thông thường vẫn như cũ và IPv4 Header Checksum sẽ thay đổi.
+Here, **IPv4 payload = 1,020 bytes**. Over a 1,500-byte MTU link, a 1,040-byte IP packet fits comfortably without needing size-based fragmentation. Crossing one router decrements TTL from 64 to 63; source/destination IPs normally stay identical while the IPv4 Header Checksum changes.
 
-Giá trị TTL ban đầu phụ thuộc hệ điều hành và cấu hình. Không thể chỉ nhìn TTL quan sát được để kết luận một cách chắc chắn về hệ điều hành, số hop đã đi hoặc sự tồn tại của cuộc tấn công.
+Initial TTL values depend on OS and configuration. You cannot reliably conclude exact OS, hop count traversed, or whether an attack occurred solely from an observed TTL.
 
-## 6. MTU, phân mảnh và Path MTU Discovery
+## 6. MTU, Fragmentation, and Path MTU Discovery
 
-**MTU (Maximum Transmission Unit)** là kích thước tối đa của đơn vị dữ liệu tầng mạng mà một liên kết có thể chở mà không phải phân mảnh ở tầng mạng đó. MTU Ethernet phổ biến là **1.500 byte** đối với gói IP, nhưng đường truyền thực tế có thể có MTU khác, nhất là qua VPN và các lớp đóng gói.
+**MTU (Maximum Transmission Unit)** is the largest network-layer PDU a link can carry without network-layer fragmentation. Ethernet IP MTU is commonly **1,500 bytes**, though real paths may be smaller, especially across VPNs and encapsulation layers.
 
-### Phân mảnh IPv4
+### IPv4 Fragmentation
 
-Xét một gói IPv4 ban đầu có **20 byte header + 4.000 byte payload = 4.020 byte**, cần đi qua liên kết MTU = 1.500 byte. Giả sử IHL = 5, không có IP options, **DF = 0** và thiết bị chuyển tiếp có khả năng phân mảnh:
+Consider an original IPv4 packet of **20-byte header + 4,000-byte payload = 4,020 bytes** crossing a 1,500-byte MTU link. Assume IHL = 5, no IP options, **DF = 0**, and forwarding devices can fragment:
 
-- Mỗi mảnh chứa IP header riêng dài 20 byte.
-- Dữ liệu tối đa trong mỗi mảnh không phải mảnh cuối là 1.500 − 20 = **1.480 byte**; 1.480 chia hết cho 8.
-- Fragment Offset dùng đơn vị **8 byte**, không phải byte trực tiếp.
+- Each fragment carries its own 20-byte IP header.
+- Maximum payload per non-final fragment is 1,500 − 20 = **1,480 bytes**; 1,480 is divisible by 8.
+- Fragment Offset uses **8-byte units**, not raw byte counts.
 
-| Mảnh | Payload của mảnh | Total Length | Fragment Offset | MF |
+| Fragment | Fragment Payload | Total Length | Fragment Offset | MF |
 |---|---:|---:|---:|---:|
-| 1 | 1.480 byte | 1.500 byte | 0 | 1 |
-| 2 | 1.480 byte | 1.500 byte | 185 | 1 |
-| 3 | 1.040 byte | 1.060 byte | 370 | 0 |
+| 1 | 1,480 bytes | 1,500 bytes | 0 | 1 |
+| 2 | 1,480 bytes | 1,500 bytes | 185 | 1 |
+| 3 | 1,040 bytes | 1,060 bytes | 370 | 0 |
 
-Tổng payload nhận được khi ghép là **1.480 + 1.480 + 1.040 = 4.000 byte**. Các mảnh giữ thông tin nhận dạng datagram phục vụ ghép lại; **máy đích** thực hiện tái lắp ghép, không đòi hỏi mỗi router phải ghép xong rồi mới chuyển tiếp.
+Reassembled payload totals **1,480 + 1,480 + 1,040 = 4,000 bytes**. Fragments carry datagram identifiers for reassembly; the **destination host** performs reassembly rather than every router reassembling before forwarding.
 
-Nếu **DF = 1** và một router IPv4 gặp liên kết có MTU nhỏ hơn gói cần chuyển, router không được phân mảnh gói. Nó phải bỏ gói và có thể gửi **ICMP Destination Unreachable, code 4 (Fragmentation Needed)** cho nguồn để hỗ trợ Path MTU Discovery.
+If **DF = 1** and an IPv4 router encounters a smaller MTU link, it cannot fragment the packet. It drops the packet and may send **ICMP Destination Unreachable, code 4 (Fragmentation Needed)** back to the source to support Path MTU Discovery.
 
-### IPv6 và lựa chọn tránh phân mảnh
+### IPv6 and Avoiding Fragmentation
 
-Router IPv6 **không phân mảnh** gói. Nếu gói vượt MTU của liên kết đi ra, router bỏ gói và gửi **ICMPv6 Packet Too Big (type 2)** theo quy tắc giao thức. Máy nguồn điều chỉnh kích thước hoặc, khi cần, tự tạo các mảnh với **Fragment extension header**. IPv6 yêu cầu liên kết hỗ trợ MTU tối thiểu **1.280 byte** ở tầng IP theo cơ chế tương ứng.
+IPv6 routers **do not fragment** packets. If a packet exceeds the egress link MTU, the router drops it and sends **ICMPv6 Packet Too Big (type 2)** per protocol rules. The source reduces packet size or, when needed, creates fragments itself using a **Fragment extension header**. IPv6 requires links to support a minimum **1,280-byte** IP MTU via corresponding mechanisms.
 
-Trong triển khai hiện đại, thường ưu tiên **Path MTU Discovery (PMTUD)** hoặc **Packetization Layer PMTUD (PLPMTUD)** để chọn kích thước phù hợp và tránh phân mảnh không cần thiết. Nếu firewall chặn bừa bãi ICMP Fragmentation Needed hoặc ICMPv6 Packet Too Big, lưu lượng có thể bị hiện tượng **PMTU black hole**: gói nhỏ đi được, nhưng các gói lớn liên tục thất bại.
+Modern deployments favor **Path MTU Discovery (PMTUD)** or **Packetization Layer PMTUD (PLPMTUD)** to choose suitable sizes and avoid unnecessary fragmentation. If firewalls indiscriminately drop ICMP Fragmentation Needed or ICMPv6 Packet Too Big, flows can suffer a **PMTU black hole**: small packets pass, while large transfers repeatedly fail.
 
-Phân mảnh cũng gây khó khăn cho bảo mật: mảnh đến sai thứ tự, thiếu mảnh hoặc có vùng dữ liệu chồng lấn có thể làm hệ thống đầu cuối và IDS tái lắp ghép khác nhau. Thiết bị kiểm soát lưu lượng cần xử lý mảnh nhất quán, giới hạn tài nguyên tái lắp ghép và tuân theo quy tắc IPv4/IPv6 tương ứng.
+Fragmentation also complicates security: out-of-order, missing, or overlapping fragments can cause endpoints and IDS sensors to reassemble differently. Inspection devices must normalize fragments consistently, bound reassembly state resources, and adhere to IPv4/IPv6 rules.
 
-## 7. Liên hệ IP packet với các lớp phòng vệ mạng
+## 7. Connecting IP Packets to Network Defense Layers
 
-Đọc đúng IP header giúp phân biệt **thông tin dùng để định tuyến**, **thông tin tầng vận chuyển** và **thông tin ứng dụng**, qua đó đặt chính sách ở đúng vị trí.
+Reading IP headers properly distinguishes **routing fields**, **transport fields**, and **application content**, placing policies at the right control points.
 
-| Tình huống / rủi ro | IP packet tiết lộ gì? | Cách phòng vệ hoặc kiểm tra |
+| Scenario / Risk | What Does the IP Packet Reveal? | Defensive or Diagnostic Action |
 |---|---|---|
-| **IP source spoofing** | Trường Source Address có thể bị giả mạo; địa chỉ ghi trên gói không tự xác thực chủ thể. | Chống giả mạo tại biên mạng bằng ingress filtering/BCP 38, uRPF khi phù hợp với định tuyến; kết hợp xác thực ở tầng cao hơn. |
-| **Lọc truy cập giữa các subnet** | IP nguồn/đích và Protocol cho biết hướng lưu lượng và loại payload; TCP/UDP port nằm sâu hơn. | ACL, firewall L3/L4 và phân đoạn VLAN/VPC; áp dụng chính sách cho cả IPv4 lẫn IPv6, tính đến trạng thái kết nối. |
-| **Lẩn tránh IDS/IPS qua phân mảnh** | IPv4 Fragment Offset, MF hoặc IPv6 Fragment extension header cho biết thông tin mảnh. | Tái lắp ghép/chuẩn hóa mảnh một cách nhất quán, kiểm soát mảnh bất thường và tài nguyên lưu trạng thái. |
-| **Quét mạng, đường đi bất thường** | IP đích, Protocol, TTL/Hop Limit cung cấp dấu hiệu về lưu lượng và tuyến đi. | Kết hợp flow logs, IDS/IPS, firewall logs và bối cảnh; không kết luận tấn công chỉ từ một trường header. |
-| **Lỗi gói lớn qua VPN/tunnel** | IP Total Length/Payload Length, cờ DF và phản hồi ICMP hỗ trợ tìm lỗi MTU. | Thiết lập tunnel MTU/MSS phù hợp và cho phép ICMP thiết yếu theo chính sách. |
-| **Lọc IPv6 chưa đầy đủ** | Next Header có thể trỏ đến một extension header thay vì thẳng đến TCP/UDP. | Dùng firewall/IDS hiểu IPv6 và extension headers; áp dụng chính sách nhất quán cho dual-stack. |
-| **Nhầm IP với bảo mật nội dung** | Header thường nhìn thấy khi chuyển tiếp; IPv4 checksum chỉ phát hiện lỗi header. | Dùng TLS, IPsec hoặc VPN theo mô hình đe dọa để bảo vệ tính bí mật/toàn vẹn và xác thực phù hợp. |
+| **IP source spoofing** | Source Address can be forged; the packet's listed IP does not authenticate the sender. | Edge anti-spoofing via ingress filtering / BCP 38, uRPF where routing topology allows; pair with upper-layer auth. |
+| **Inter-subnet access filtering** | Source/destination IP and Protocol show traffic direction and payload type; TCP/UDP ports sit deeper. | ACLs, L3/L4 firewalls, VLAN/VPC segmentation; apply policies to both IPv4 and IPv6 accounting for connection state. |
+| **IDS/IPS fragmentation evasion** | IPv4 Fragment Offset, MF, or IPv6 Fragment extension header indicates fragmentation. | Consistent fragment reassembly/normalization, anomaly checks, bounded state tracking. |
+| **Scanning, abnormal paths** | Destination IP, Protocol, and TTL/Hop Limit provide clues about traffic and path. | Correlate flow logs, IDS/IPS, firewall logs, and context; never assert an attack from one header field alone. |
+| **Large packet failures over VPN/tunnels** | IP Total/Payload Length, DF flag, and ICMP errors help pinpoint MTU mismatches. | Configure proper tunnel MTU/MSS and permit essential ICMP per policy. |
+| **Incomplete IPv6 filtering** | Next Header can point to an extension header rather than directly to TCP/UDP. | Use firewalls/IDS aware of IPv6 and extension headers; enforce consistent dual-stack policies. |
+| **Confusing IP with content security** | Headers remain visible during forwarding; IPv4 checksum only checks header errors. | Use TLS, IPsec, or VPNs per threat model for confidentiality, integrity, and authentication. |
 
-Một số nguyên tắc cần ghi nhớ:
+Principles to remember:
 
-- **IP source/destination không phải danh tính đã xác thực.** NAT, proxy, load balancer, tunnel và kỹ thuật spoofing khiến việc quy địa chỉ IP về một người dùng cụ thể không đáng tin nếu thiếu log và ngữ cảnh.
-- **Firewall chỉ nhìn header IP chưa đủ để hiểu ứng dụng.** Phải phân tích thêm header tầng vận chuyển, trạng thái phiên hoặc dữ liệu tầng ứng dụng nếu chính sách yêu cầu.
-- **NAT không đồng nghĩa với mã hóa hoặc cơ chế xác thực.** NAT có thể thay đổi địa chỉ/cổng; bảo vệ truy cập cần chính sách firewall và lớp bảo mật phù hợp.
-- **ICMP là một phần hoạt động của IP.** Chặn toàn bộ ICMP/ICMPv6 có thể làm hỏng chẩn đoán, PMTUD và một số chức năng thiết yếu của IPv6 như Neighbor Discovery.
+- **Source/destination IPs are not authenticated identities.** NAT, proxies, load balancers, tunnels, and spoofing make attributing an IP to a specific user unreliable without logs and context.
+- **Inspecting only IP headers cannot understand applications.** Policies may need transport headers, session state, or application payload inspection.
+- **NAT is neither encryption nor authentication.** NAT translates addresses/ports; access protection still requires firewall policies and security layers.
+- **ICMP is part of IP operation.** Dropping all ICMP/ICMPv6 breaks diagnostics, PMTUD, and critical IPv6 functions like Neighbor Discovery.
 
-### Ví dụ phân tích sự cố: ứng dụng HTTPS hoạt động với gói nhỏ nhưng treo khi tải dữ liệu lớn
+### Troubleshooting Example: HTTPS Works for Small Requests but Hangs on Large Downloads
 
-Giả sử hai chi nhánh kết nối qua VPN. Kiểm tra DNS, bắt tay TCP và truy cập một trang nhỏ đều thành công, nhưng truyền dữ liệu lớn hay bị đứng.
+Suppose two branches connect over a VPN. DNS, TCP handshake, and loading a small page succeed, yet large transfers stall.
 
-1. Xác minh chiều đi, chiều về và vị trí bắt gói: gói IP đi trong tunnel có thể cần thêm overhead của header ngoài.
-2. So sánh kích thước gói IP với MTU khả dụng trong tunnel; quan sát DF của IPv4 hoặc thông báo ICMPv6 Packet Too Big nếu dùng IPv6.
-3. Kiểm tra liệu thông báo ICMP phục vụ PMTUD bị firewall bỏ hay không; kiểm tra cả tunnel MTU và TCP MSS.
-4. Chỉnh cấu hình MTU/MSS hoặc chính sách cho phép ICMP thiết yếu theo kết quả đo; bắt gói lần nữa để xác nhận truyền dữ liệu lớn thành công.
+1. Verify forward path, return path, and capture locations: tunneled IP packets incur outer header overhead.
+2. Compare IP packet size against effective tunnel MTU; watch for IPv4 DF flags or ICMPv6 Packet Too Big messages.
+3. Check whether PMTUD ICMP messages are dropped by firewalls; verify both tunnel MTU and TCP MSS clamping.
+4. Adjust MTU/MSS or allow essential ICMP based on measurements; re-capture to confirm large transfers succeed.
 
-Đây là **giả thuyết chẩn đoán** chứ không phải kết luận sẵn: lỗi tương tự cũng có thể do mất gói, định tuyến bất đối xứng, thiết bị trung gian hoặc lỗi ứng dụng. Bằng chứng từ IP header và ICMP giúp thu hẹp nguyên nhân.
+This is a **diagnostic hypothesis**, not a foregone conclusion: similar symptoms can stem from packet loss, asymmetric routing, middleboxes, or application bugs. Evidence from IP headers and ICMP narrows down the root cause.
 
-## 8. Thực hành đọc IP packet bằng Wireshark hoặc tcpdump
+## 8. Hands-on IP Packet Inspection with Wireshark or tcpdump
 
-Chỉ bắt gói trên hệ thống/mạng mà bạn có quyền quan sát. Có thể sử dụng một file PCAP được cung cấp hợp lệ nếu không có quyền bắt gói trực tiếp.
+Capture traffic only on systems/networks you are authorized to monitor. Use legitimately provided PCAP files if live capture is not permitted.
 
-### A. Kiểm tra với Wireshark
+### A. Inspecting with Wireshark
 
-Mở một gói tin và mở rộng cây **Internet Protocol Version 4** hoặc **Internet Protocol Version 6**. Đối chiếu các giá trị Version, Source, Destination, TTL/Hop Limit, Protocol/Next Header và Length. Các bộ lọc hiển thị hữu ích:
+Open a packet and expand **Internet Protocol Version 4** or **Internet Protocol Version 6**. Inspect Version, Source, Destination, TTL/Hop Limit, Protocol/Next Header, and Length. Useful display filters:
 
 ~~~text
-ip                                # Chỉ gói IPv4
-ipv6                              # Chỉ gói IPv6
-ip.proto == 6                     # IPv4 chở TCP
-ip.flags.df == 1                  # IPv4 có cờ Don't Fragment
+ip                                # IPv4 packets only
+ipv6                              # IPv6 packets only
+ip.proto == 6                     # IPv4 carrying TCP
+ip.flags.df == 1                  # IPv4 with Don't Fragment set
 ip.flags.mf == 1 || ip.frag_offset > 0
-                                  # Các gói IPv4 thuộc chuỗi mảnh
+                                  # IPv4 packets in a fragment chain
 icmp.type == 3 && icmp.code == 4  # IPv4: Fragmentation Needed
 icmpv6.type == 2                  # IPv6: Packet Too Big
 ~~~
 
-Một gói IPv6 có extension headers cần được mở rộng từng header để tìm đúng giao thức tầng trên; bộ lọc kiểm tra trực tiếp **ipv6.nxt** không thay thế việc đọc toàn bộ chuỗi Next Header.
+An IPv6 packet with extension headers requires expanding each header to reach the upper-layer protocol; filtering solely on **ipv6.nxt** does not replace reading the full Next Header chain.
 
-### B. Quan sát bằng tcpdump trên Linux
+### B. Observing with tcpdump on Linux
 
-Trên máy đã cài tcpdump và có quyền bắt gói, thay tên interface cho phù hợp:
+On a host with tcpdump installed and capture privileges, substitute the appropriate interface name:
 
 ~~~bash
 sudo tcpdump -nni eth0 -vv -c 10 'ip or ip6'
 ~~~
 
-Tùy phiên bản và loại gói, kết quả có thể hiện các trường như **ttl**, **id**, **flags [DF]**, **proto**, **length**, IP nguồn/đích và cổng tầng vận chuyển. Tùy chọn **-nn** tắt phân giải tên và số cổng; **-vv** tăng độ chi tiết; **-c 10** kết thúc sau 10 gói.
+Depending on version and packet type, output shows fields like **ttl**, **id**, **flags [DF]**, **proto**, **length**, source/destination IPs, and transport ports. **-nn** disables name and port resolution; **-vv** increases verbosity; **-c 10** stops after 10 packets.
 
-Hãy chọn một gói IPv4/TCP và tự kiểm tra phép tính:
+Pick an IPv4/TCP packet and verify the calculation:
 
 ~~~text
 IPv4 header length = IHL × 4
@@ -283,18 +283,18 @@ TCP application data length =
     IPv4 payload length − TCP header length
 ~~~
 
-Phép tính cuối áp dụng cho **gói chứa TCP header và dữ liệu đầy đủ**; không dùng máy móc với mảnh IPv4 không phải mảnh đầu, gói bị cắt khi capture hoặc các giao thức khác. Với IPv6, cần tính thêm độ dài extension headers nếu muốn tìm lượng dữ liệu ứng dụng.
+The final formula applies to **unfragmented packets containing the full TCP header and data**; do not apply it blindly to non-first IPv4 fragments, truncated captures, or other protocols. For IPv6, account for extension header lengths if computing application data size.
 
-### C. Các câu hỏi tự kiểm tra khi đọc PCAP
+### C. Self-Check Questions When Reading a PCAP
 
-1. Gói bạn đang xem thuộc IPv4 hay IPv6? Dựa vào trường nào?
-2. IP đích có nằm trong cùng mạng cục bộ với máy gửi không? Nếu không, frame tầng 2 sẽ gửi tới MAC của thiết bị nào?
-3. Trường nào cho thấy IPv4 không được phép phân mảnh? Khi gói vượt MTU, điều gì có thể xảy ra?
-4. Vì sao chỉ dựa trên trường Next Header đầu tiên của IPv6 có thể phân loại nhầm gói?
-5. Vì sao bắt được một gói có Source Address cụ thể vẫn chưa thể khẳng định người gửi đã được xác thực?
+1. Is the packet IPv4 or IPv6? Which field tells you?
+2. Is the destination IP on the same local subnet as the sender? If not, which device's MAC is in the Layer 2 frame?
+3. Which field shows IPv4 fragmentation is disallowed? What can happen if the packet exceeds MTU?
+4. Why can checking only IPv6's first Next Header misclassify a packet?
+5. Why does capturing a packet with a specific Source Address not prove the sender is authenticated?
 
-## 9. Ghi nhớ cốt lõi
+## 9. Core Takeaways
 
-**IP packet = IP header + payload**, ở tầng 3; nó được mang trong frame của từng liên kết và có thể chở TCP, UDP, ICMP hoặc nhiều giao thức khác. **IPv4** có header cơ bản 20 byte, Total Length gồm cả header, TTL và Header Checksum; **IPv6** có base header 40 byte, Payload Length không gồm base header, Hop Limit và chuỗi Next Header.
+**IP packet = IP header + payload**, at Layer 3; it rides inside link-layer frames and can carry TCP, UDP, ICMP, or other protocols. **IPv4** has a 20-byte base header, Total Length covering the header, TTL, and Header Checksum; **IPv6** has a 40-byte base header, Payload Length excluding the base header, Hop Limit, and a Next Header chain.
 
-Router chọn next hop theo IP đích, giảm TTL/Hop Limit và thay frame tầng 2 trên liên kết tiếp theo. **MTU và PMTUD** quyết định kích thước gói thích hợp; IPv4 có khả năng phân mảnh trong mạng khi được phép, còn router IPv6 không phân mảnh. Khi thiết kế firewall, VPN và IDS/IPS, luôn xét **địa chỉ có thể bị giả mạo, fragment/extension headers và ICMP thiết yếu** để chính sách vừa an toàn vừa duy trì kết nối.
+Routers select next hops from destination IP, decrement TTL/Hop Limit, and rewrite Layer 2 frames for each outgoing link. **MTU and PMTUD** govern appropriate packet sizes; IPv4 allows in-network fragmentation when permitted, while IPv6 routers do not fragment. When designing firewalls, VPNs, and IDS/IPS, account for **spoofable addresses, fragments/extension headers, and essential ICMP** so policies remain both secure and functional.

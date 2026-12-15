@@ -1,177 +1,177 @@
-# Pepper — Bí mật bổ sung trong bảo vệ mật khẩu
+# Pepper — An additional secret in password protection
 
-## 1. Pepper là gì?
+## 1. What is pepper?
 
-**Pepper** là một **bí mật do hệ thống quản lý**, được đưa vào quy trình xử lý mật khẩu nhằm bổ sung một lớp bảo vệ cho giá trị dùng để xác minh mật khẩu. Khác với **salt**, pepper phải được giữ bí mật và **không lưu chung với cơ sở dữ liệu chứa các bản ghi mật khẩu đã băm**. Pepper thường là một khóa ngẫu nhiên có entropy cao, được giữ trong hệ thống quản lý bí mật, KMS hoặc HSM.
+**Pepper** is a **system-managed secret** introduced into the password-processing workflow to add an extra layer of protection to password-verification values. Unlike **salt**, pepper must be kept secret and **must not be stored alongside the database containing hashed password records**. Pepper is typically a high-entropy random key held in a secrets management system, KMS, or HSM.
 
-Ví dụ, một ứng dụng Java lưu các bản ghi gồm tên người dùng, salt và kết quả của hàm băm mật khẩu Argon2id. Khi cơ sở dữ liệu bị sao chép, kẻ tấn công có thể thực hiện thử đoán mật khẩu ngoại tuyến nếu đủ tài nguyên. Nếu thiết kế còn dùng **pepper được bảo vệ ở một miền khác**, người chỉ có dữ liệu từ database sẽ thiếu một đầu vào bí mật cần thiết để kiểm tra các phỏng đoán theo đúng quy trình của ứng dụng.
+For example, a Java application stores records containing usernames, salts, and Argon2id password hash outputs. If the database is copied, an attacker can perform offline password guessing given sufficient resources. If the design also incorporates a **pepper protected in a separate boundary**, anyone holding only the database dump lacks a secret input required to test guesses according to the application's exact verification flow.
 
-Pepper **không thay thế** một thuật toán băm mật khẩu chuyên dụng, salt ngẫu nhiên hoặc kiểm soát truy cập. Nó là một **lớp phòng vệ bổ sung** với chi phí vận hành riêng: bảo vệ pepper, duy trì tính sẵn sàng để đăng nhập, phân quyền cho các dịch vụ và xử lý xoay vòng khi pepper bị lộ.
+Pepper **does not replace** a dedicated password hashing algorithm, random salts, or access control. It is an **additional defensive layer** carrying its own operational costs: safeguarding the pepper, maintaining availability for logins, authorizing services, and handling rotation if pepper leaks.
 
-Trong chương **KDF và mật khẩu** của mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, học pepper giúp kết nối password hashing/KDF với quản lý khóa mật mã: từ **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi đến hủy**, cùng cơ chế KMS/HSM, envelope encryption, phân quyền và kiểm toán. Điểm quan trọng là xác định rõ **pepper là bí mật bảo vệ điều gì và kẻ tấn công có thể tiếp cận những thành phần nào**.
+In the **KDFs and Passwords** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, studying pepper connects password hashing/KDFs to cryptographic key management—from **generation, provisioning, storage, usage, rotation, and revocation to destruction**—alongside KMS/HSM, envelope encryption, authorization, and auditing. The crucial task is defining **what pepper actually protects and which components an attacker can reach**.
 
-> **Nguyên tắc:** Salt được lưu cùng bản ghi mật khẩu; pepper được giữ ở một ranh giới bảo vệ khác. Cả hai phải được dùng cùng một **password hashing function** phù hợp, thay vì lưu mật khẩu ở dạng rõ hoặc chỉ dùng SHA-256 trực tiếp.
+> **Principle:** Salt is stored with the password record; pepper is held inside a separate protection boundary. Both must be paired with an appropriate **password hashing function**, rather than storing plaintext passwords or calling SHA-256 directly.
 
-## 2. Phân biệt password, salt, pepper và password hash
+## 2. Distinguishing password, salt, pepper, and password hash
 
-| Thành phần | Mục đích | Có cần bí mật? | Vị trí lưu thường gặp |
+| Component | Purpose | Must be secret? | Typical storage location |
 | --- | --- | --- | --- |
-| **Password** | Bí mật do người dùng cung cấp để xác thực | **Có** | Chỉ tồn tại tạm thời trong quá trình xử lý, không lưu plaintext |
-| **Salt** | Giá trị ngẫu nhiên riêng cho từng mật khẩu/bản ghi; ngăn các bản ghi dùng cùng mật khẩu có cùng kết quả và hạn chế bảng tra cứu dựng sẵn | **Không** | Cùng bản ghi password hash |
-| **Pepper** | Bí mật cấp hệ thống hoặc phạm vi dịch vụ, được dùng thêm trong bước tính/kiểm tra hash | **Có** | Tách khỏi database password hash, như secret manager/KMS/HSM |
-| **Password hash / verifier** | Kết quả tính bằng password hashing function để kiểm tra mật khẩu | Không phải plaintext; vẫn là dữ liệu nhạy cảm | Database, kèm thuật toán, tham số, salt, phiên bản |
-| **Key ID / pepper version** | Chỉ ra phiên bản pepper cần dùng để kiểm tra | Thường **không bí mật** | Metadata đi kèm bản ghi hoặc registry có kiểm soát |
+| **Password** | User-provided secret for authentication | **Yes** | Transient during processing only; never stored in plaintext |
+| **Salt** | Unique random value per password/record; prevents identical passwords from yielding identical outputs and defeats precomputed lookup tables | **No** | Alongside the password hash record |
+| **Pepper** | System- or service-scoped secret applied in the hash computation/verification step | **Yes** | Separate from the password hash DB, e.g., secrets manager/KMS/HSM |
+| **Password hash / verifier** | Output computed by a password hashing function to verify passwords | Not plaintext; still sensitive data | Database, along with algorithm, parameters, salt, and version |
+| **Key ID / pepper version** | Indicates which pepper version is needed for verification | Usually **not secret** | Metadata attached to the record or a controlled registry |
 
-### 2.1. Salt xử lý vấn đề nào?
+### 2.1. What problem does salt address?
 
-Nếu hai người dùng đặt cùng mật khẩu và hệ thống dùng hàm băm thông thường không có salt, hai bản ghi có thể có cùng giá trị hash. Salt ngẫu nhiên riêng cho từng bản ghi giúp:
+If two users choose the same password and the system uses a plain unsalted hash, both records produce the same hash value. Unique random salts per record ensure:
 
-- Cùng một mật khẩu cho các bản ghi khác nhau tạo ra kết quả khác nhau.
-- Hạn chế việc sử dụng bảng băm mật khẩu dựng sẵn (precomputed/rainbow tables).
-- Buộc kẻ tấn công thường phải xử lý từng salt hoặc từng bản ghi khi thử đoán.
+- Identical passwords across different records yield different outputs.
+- Precomputed password hash tables (precomputed/rainbow tables) cannot be reused across records.
+- Attackers must normally process each salt or record individually when guessing.
 
-Salt **không cần bí mật**. Hầu hết định dạng lưu password hash chuẩn chứa salt cùng tham số và kết quả hash. Salt nên được tạo bằng **CSPRNG** và đủ dài theo yêu cầu của thuật toán/chính sách, chẳng hạn 16 byte ngẫu nhiên khi sử dụng Argon2id.
+Salt **does not need to be secret**. Most standard password hash storage formats bundle salt alongside parameters and the hash output. Salt should be generated via a **CSPRNG** and be long enough for the algorithm/policy, such as 16 random bytes for Argon2id.
 
-### 2.2. Pepper xử lý vấn đề nào?
+### 2.2. What problem does pepper address?
 
-Pepper cung cấp một bí mật **ngoài cơ sở dữ liệu** để kẻ chỉ có bản dump database không thể tái tạo toàn bộ quá trình xác minh mật khẩu. Trong một thiết kế tốt, pepper có thể giảm rủi ro **offline password cracking sau khi chỉ database bị lộ**.
+Pepper supplies an **out-of-database** secret so an attacker holding only a database dump cannot reproduce the full password verification calculation. In a sound design, pepper can lower the risk of **offline password cracking when only the database leaks**.
 
-Pepper **không giúp** khi kẻ tấn công đã có cả cơ sở dữ liệu lẫn pepper, hoặc kiểm soát được dịch vụ có quyền gọi một API sử dụng pepper không bị hạn chế. Trong những trường hợp đó, sức kháng dò đoán vẫn phụ thuộc đáng kể vào **mật khẩu, password hashing function, tham số chi phí, rate limiting và bảo vệ hệ thống**.
+Pepper **does not help** if an attacker compromises both the database and the pepper, or takes over a service permitted to invoke an unrestricted pepper-using API. In those scenarios, guessing resistance still hinges heavily on **password strength, the password hashing function, cost parameters, rate limiting, and system hardening**.
 
-### 2.3. Pepper không phải gia vị thêm vào salt
+### 2.3. Pepper is not seasoning added to salt
 
-Không nên dùng một chuỗi cố định dễ đoán như tên ứng dụng, domain, timestamp hoặc chuỗi hardcode ở source làm pepper. Những giá trị công khai hoặc có thể truy cập cùng database **không tạo thêm ranh giới bí mật**.
+Never use a predictable constant string such as an application name, domain, timestamp, or hard-coded source string as pepper. Public values or values accessible alongside the database **do not establish an independent secret boundary**.
 
-Pepper thực sự cần được **sinh ngẫu nhiên**, có **quyền truy cập và vòng đời riêng**. Không dùng cùng một pepper cho mọi hệ thống độc lập nếu việc chia sẻ đó tạo ra phạm vi ảnh hưởng quá lớn.
+A real pepper must be **randomly generated**, with **its own access permissions and lifecycle**. Avoid sharing one pepper across unrelated systems if doing so creates an excessively wide blast radius.
 
-## 3. Mô hình đe dọa: pepper giúp đến đâu?
+## 3. Threat model: how far does pepper help?
 
-| Tình huống tấn công | Pepper có tác dụng gì? | Điều vẫn phải làm |
+| Attack scenario | What does pepper accomplish? | What must still be done? |
 | --- | --- | --- |
-| Kẻ tấn công chỉ sao chép bảng user và password hash | Thiếu pepper để kiểm tra chính xác các phỏng đoán theo thiết kế, làm giảm khả năng cracking ngoại tuyến | Dùng Argon2id/scrypt/PBKDF2 đúng tham số, salt từng bản ghi; giới hạn dữ liệu được xuất |
-| Database và pepper đều bị lộ | Lớp bí mật bổ sung đã mất hiệu lực | Tham số password hashing mạnh, thông báo/xử lý sự cố, đổi pepper và reset mật khẩu khi cần |
-| Ứng dụng bị chiếm quyền và có thể gọi dịch vụ sử dụng pepper | Kẻ có thể lạm dụng quyền hợp lệ, biến dịch vụ thành một oracle hỗ trợ thử đoán | Least privilege, kiểm soát API, chống brute force, giám sát và cô lập sự cố |
-| Kẻ tấn công chỉ gửi yêu cầu login từ Internet | Pepper không tự ngăn thử mật khẩu online | Rate limiting, MFA, bảo vệ phiên, phát hiện credential stuffing |
-| Secret manager/KMS ngừng hoạt động hoặc pepper bị mất | Đăng nhập có thể thất bại vì không tính/kiểm tra được hash | Độ sẵn sàng, backup/khôi phục được kiểm soát, quy trình khôi phục đã thử |
-| Một người dùng đặt mật khẩu quá yếu | Pepper làm khó hơn trong một số tình huống rò database nhưng không cải thiện chất lượng mật khẩu | Chính sách mật khẩu, bảo vệ đăng nhập và khuyến nghị chống mật khẩu bị lộ |
+| Attacker copies only the user and password-hash tables | Lacks pepper to test guesses accurately under the scheme, curbing offline cracking | Use properly tuned Argon2id/scrypt/PBKDF2, per-record salts; limit data exports |
+| Both database and pepper are exposed | The extra secret boundary loses effectiveness | Strong password hashing parameters, incident notification/response, rotate pepper, and reset passwords as needed |
+| Application is compromised and can invoke the pepper-using service | Attacker can abuse legitimate access, turning the service into a guessing oracle | Least privilege, API controls, brute-force defenses, monitoring, and containment |
+| Attacker only sends login requests from the Internet | Pepper does not stop online password guessing | Rate limiting, MFA, session protection, credential-stuffing detection |
+| Secrets manager/KMS goes down or pepper is lost | Logins may fail because hashes cannot be computed/verified | High availability, controlled backups/recovery, tested recovery runbooks |
+| A user picks an overly weak password | Pepper hinders DB-only leaks yet never improves password quality | Password policies, login defenses, and breached-password checks |
 
-**Không được khẳng định pepper khiến password hash “không thể bị crack”.** Đây là một lớp phòng vệ theo **mô hình đe dọa cụ thể**. Nếu pepper bị lộ, kẻ tấn công có thể quay về bài toán thử đoán mật khẩu như khi không còn bí mật bổ sung.
+**Never claim pepper makes password hashes "uncrackable."** It is a defensive layer within a **specific threat model**. If pepper leaks, the attacker is back to standard password guessing as though the extra secret were absent.
 
-## 4. Hai cách tích hợp pepper vào password hashing
+## 4. Two ways to integrate pepper into password hashing
 
-Có nhiều cách thiết kế, nhưng hai nhóm phổ biến cần phân biệt là **pre-hashing pepper** và **post-hashing pepper**. Bất kể chọn cách nào, phải mô tả rõ thứ tự thao tác và định dạng dữ liệu để tất cả phiên bản của hệ thống xác minh nhất quán.
+Several designs exist, with two common patterns to distinguish: **pre-hashing pepper** and **post-hashing pepper**. Whichever is chosen, clearly document the exact order of operations and data encoding so all system versions verify consistently.
 
-### 4.1. Pre-hashing: xử lý password bằng HMAC có pepper trước KDF
+### 4.1. Pre-hashing: processing the password with keyed HMAC before the KDF
 
-Một kiến trúc khái niệm:
+Conceptual architecture:
 
 ~~~text
-pepperKey = bí mật ngẫu nhiên trong KMS/HSM/secret manager
-salt = CSPRNG.generate(16 bytes)             # riêng từng bản ghi
+pepperKey = random secret in KMS/HSM/secrets manager
+salt = CSPRNG.generate(16 bytes)             # unique per record
 
 prehash = HMAC-SHA-256(key=pepperKey, data=passwordBytes)
 verifier = Argon2id(prehash, salt, memoryCost, timeCost, parallelism)
 
-Lưu ở database:
+Stored in database:
     algorithm = Argon2id
     parameters = {memoryCost, timeCost, parallelism, outputLength}
     salt
     verifier
     pepperId = v3
 
-Không lưu ở database:
+Not stored in database:
     plaintext password
     pepperKey
-    bản sao plaintext prehash nếu không cần thiết
+    unnecessary plaintext copies of prehash
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **HMAC** là cơ chế có khóa bí mật; không dùng phép nối đơn giản **SHA-256(pepper || password)** như một thiết kế tự chế.
-- **Argon2id** là một password hashing/KDF được thiết kế để tăng chi phí kiểm tra phỏng đoán, đặc biệt có tham số bộ nhớ. Salt vẫn bắt buộc ngay cả khi có pepper.
-- Nếu thư viện Argon2id nhận **binary password input**, có thể đưa trực tiếp byte prehash vào. Nếu API chỉ nhận chuỗi, phải quy định chính xác encoding không nhập nhằng và kiểm tra cách thư viện xử lý, tránh các chuyển đổi làm thay đổi byte đầu vào.
-- **Pepper ID** là nhãn chọn phiên bản trong tập khóa đã được cho phép; nó **không phải bí mật** và không tự tạo quyền sử dụng pepper khác.
+- **HMAC** is a keyed mechanism; never substitute naive concatenation like `SHA-256(pepper || password)` as a homegrown design.
+- **Argon2id** is a password hashing/KDF function built to make guess verification costly, especially via its memory parameter. Salt remains mandatory even when pepper is used.
+- If the Argon2id library accepts **binary password input**, you can pass the prehash bytes directly. If an API accepts only strings, define an exact unambiguous encoding and check how the library processes it so conversions never alter input bytes.
+- **Pepper ID** is a label selecting a version from an approved key set; it **is not secret** and does not grant permission to use other peppers.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ~~~mermaid
 flowchart TD
-    PW["Password người dùng nhập"] --> MAC["HMAC-SHA-256<br/>Pepper giữ ngoài database"]
-    PEPPER["Pepper trong KMS/HSM<br/>hoặc secret manager"] --> MAC
-    MAC --> ARGON["Argon2id<br/>Salt riêng từng bản ghi + cost"]
-    SALT["Salt ngẫu nhiên"] --> ARGON
-    ARGON --> DB["Database: verifier + salt<br/>tham số + pepperId"]
+    PW["User-entered password"] --> MAC["HMAC-SHA-256<br/>Pepper kept outside database"]
+    PEPPER["Pepper in KMS/HSM<br/>or secrets manager"] --> MAC
+    MAC --> ARGON["Argon2id<br/>Per-record random salt + cost"]
+    SALT["Random salt"] --> ARGON
+    ARGON --> DB["Database: verifier + salt<br/>params + pepperId"]
 ~~~
 
-**Lưu ý:** Kiến trúc này không phải một giao thức duy nhất được mọi thư viện tự động hỗ trợ. Cần chọn cách xử lý binary/encoding, giới hạn tài nguyên, cấu hình và lưu phiên bản theo một đặc tả triển khai thống nhất.
+**Note:** This architecture is not a single universal protocol supported automatically by every library. Standardize binary/encoding handling, resource bounds, parameters, and version persistence in a unified implementation specification.
 
-### 4.2. Post-hashing: dùng HMAC sau bước password hashing
+### 4.2. Post-hashing: applying HMAC after password hashing
 
-Một mô hình khác:
+Another pattern:
 
 ~~~text
 rawHash = Argon2id(passwordBytes, salt, parameters)
 storedTag = HMAC-SHA-256(key=pepperKey, data=domain || rawHash)
 
-Database giữ:
+Database retains:
     storedTag, salt, parameters, pepperId, version
-Database không giữ:
-    rawHash dùng làm đầu vào HMAC, nếu mục tiêu là bảo vệ trước rò database
+Database does NOT retain:
+    rawHash used as HMAC input, if protecting against DB leaks
 ~~~
 
-Khi đăng nhập, hệ thống tính lại **rawHash** từ mật khẩu người dùng và salt, sau đó HMAC bằng đúng pepper và so sánh **storedTag** một cách an toàn.
+At login, the system recomputes **rawHash** from the user's password and salt, applies HMAC with the matching pepper, and safely compares against **storedTag**.
 
-**Cảnh báo thiết kế quan trọng:** Nếu lưu **rawHash** cùng database rồi chỉ thêm một HMAC tag bên cạnh, kẻ lấy được database vẫn có thể thử đoán mật khẩu ngoại tuyến trực tiếp với rawHash. Khi đó pepper **không đạt mục tiêu ngăn việc xác minh phỏng đoán từ một bản dump database**. Phải đánh giá chính xác vật liệu nào được lưu và đường xác minh nào vẫn có thể bị dùng để kiểm tra mật khẩu.
+**Critical design warning:** Storing **rawHash** in the database alongside an HMAC tag allows anyone who steals the database to run offline password guessing directly against `rawHash`. Pepper then **fails to prevent guess verification from a database dump**. Verify precisely which values are persisted and ensure no verification path bypasses pepper.
 
-Trong mô hình post-hash chỉ lưu HMAC tag, không thể đổi pepper cho tất cả tài khoản bằng cách HMAC lại **rawHash** nếu không còn giữ rawHash. Thường phải có **mật khẩu người dùng khi đăng nhập lại** hoặc quy trình reset phù hợp. Đây cũng là một lý do rotation cần được tính trước.
+In the post-hash model storing only `storedTag`, you cannot rotate pepper for all accounts simply by re-HMACing **rawHash** if `rawHash` was not kept. Rotation normally requires the **user's password at next login** or a proper reset flow—another reason rotation must be planned upfront.
 
-### 4.3. So sánh hai cách
+### 4.3. Comparing the two approaches
 
-| Tiêu chí | Pre-hash HMAC rồi Argon2id | Argon2id rồi post-hash HMAC |
+| Criterion | Pre-hash HMAC then Argon2id | Argon2id then post-hash HMAC |
 | --- | --- | --- |
-| Đầu vào bí mật của pepper | Mật khẩu trước khi qua KDF | Kết quả KDF |
-| Bản ghi lưu | Verifier Argon2id, salt, tham số, pepper ID | Chỉ tag HMAC trên raw hash, salt, tham số, pepper ID |
-| Khi lộ database nhưng chưa lộ pepper | Không có đủ đầu vào để xác minh dự đoán mật khẩu theo công thức | Không có raw hash/tag mới để xác minh dự đoán theo công thức |
-| Khi rotate pepper | Thường cần mật khẩu khi đăng nhập lại hoặc reset | Cũng cần password nếu không lưu raw hash |
-| Điểm phải kiểm soát | HMAC input/encoding, memory-hard KDF, version | Không lưu thêm rawHash có thể crack trực tiếp, domain separation và so sánh tag |
+| Input secret mixed with pepper | Password before the KDF | KDF output |
+| Stored record | Argon2id verifier, salt, parameters, pepper ID | HMAC tag over raw hash only, salt, parameters, pepper ID |
+| When DB leaks without pepper | Lacks required input to verify password guesses per formula | Lacks raw hash/new tag to verify guesses per formula |
+| Rotating pepper | Usually requires password on next login or reset | Also requires password if raw hash is not stored |
+| Controls to verify | HMAC input/encoding, memory-hard KDF, versioning | Never store crackable rawHash alongside tag, domain separation, safe tag comparison |
 
-Hai cách đều **có thể** là lựa chọn hợp lý nếu được triển khai cẩn thận. Việc chọn cách nào phụ thuộc thư viện, hệ thống hiện tại, khả năng KMS/HSM và yêu cầu migration. Không tự trộn nhiều kiểu không có đặc tả, vì bên gửi và bên xác minh có thể tính khác nhau hoặc làm lộ đường kiểm tra mật khẩu không cần pepper.
+Both approaches **can** be sound if implemented carefully. Choosing between them depends on libraries, existing systems, KMS/HSM capabilities, and migration requirements. Never mix un-specified variants, as senders and verifiers could diverge or expose a pepper-less check path.
 
-## 5. Chọn KDF và tham số khi dùng pepper
+## 5. Choosing KDFs and parameters when using pepper
 
-Pepper không phải lý do để dùng hàm băm mật khẩu quá nhanh hoặc bỏ salt. Nên ưu tiên **password hashing function** có khả năng cấu hình chi phí phù hợp với môi trường và tiêu chuẩn áp dụng.
+Pepper is never an excuse to use overly fast password hashes or omit salts. Prefer a **password hashing function** with tunable cost suited to your environment and applicable standards.
 
-| Thuật toán | Đặc tính | Vai trò của pepper |
+| Algorithm | Characteristics | Role of pepper |
 | --- | --- | --- |
-| **Argon2id** | Memory-hard; cấu hình bộ nhớ, số vòng và song song hóa | Pepper có thể được dùng qua HMAC pre-hash hoặc post-hash theo thiết kế |
-| **scrypt** | Memory-hard, hỗ trợ tham số chi phí bộ nhớ/tính toán | Pepper vẫn được giữ ở miền riêng, không thay salt |
-| **PBKDF2-HMAC-SHA-256** | Phổ biến trong một số hệ sinh thái, cấu hình số vòng | Có thể tích hợp pepper; số vòng cần đáp ứng chính sách và benchmark |
-| **SHA-256(password)** | Quá nhanh để làm password hash cho tài khoản thông thường | **Không trở nên phù hợp chỉ nhờ có pepper** |
+| **Argon2id** | Memory-hard; tunable memory, passes, and parallelism | Pepper can be integrated via pre-hash or post-hash HMAC per design |
+| **scrypt** | Memory-hard, tunable memory/compute cost parameters | Pepper stays in a separate boundary, never replacing salt |
+| **PBKDF2-HMAC-SHA-256** | Common across ecosystems, tunable iteration count | Can incorporate pepper; iteration count must satisfy policy and benchmarks |
+| **`SHA-256(password)`** | Too fast for regular account password hashes | **Does not become suitable simply by adding pepper** |
 
-Khi cấu hình Argon2id, cần chọn **memory cost, time cost, parallelism, output length** thông qua tiêu chuẩn/chính sách và benchmark trên hạ tầng triển khai. Tham số quá thấp tạo điều kiện thử đoán ngoại tuyến; tham số quá cao có thể khiến đăng nhập gây quá tải CPU/RAM và trở thành điểm tấn công từ chối dịch vụ.
+When configuring Argon2id, select **memory cost, time cost, parallelism, and output length** via standards/policy and infrastructure benchmarks. Overly low parameters invite offline guessing; overly high parameters can cause CPU/RAM exhaustion on login and create a DoS vector.
 
-Một ví dụ về metadata lưu hash:
+Example hash storage metadata:
 
 ~~~text
 hashAlgorithm: Argon2id
 hashParameters: {memoryKiB: 65536, iterations: 3, parallelism: 1}
-salt: <16 bytes ngẫu nhiên, có thể công khai>
-verifier: <kết quả KDF hoặc MAC, tùy scheme>
+salt: <16 random bytes, may be public>
+verifier: <KDF or MAC result, depending on scheme>
 pepperId: pepper-auth-prod-v3
 schemeVersion: 2
 ~~~
 
-**Các tham số trên chỉ để minh họa cấu trúc dữ liệu, không là cấu hình bắt buộc cho mọi hệ thống.** Cần đo hiệu năng và cập nhật theo hướng dẫn áp dụng tại thời điểm triển khai.
+**These parameters merely illustrate data structure and are not mandatory settings for all systems.** Measure performance and follow current security guidance at deployment time.
 
-### 5.1. Vì sao không sử dụng pepper làm salt?
+### 5.1. Why not use pepper as a salt?
 
-Salt nên **riêng cho từng bản ghi** và được lưu cùng hash để thuật toán có thể xác minh lại. Pepper thường **được chia sẻ trong một phạm vi** và phải giữ bí mật. Dùng một pepper duy nhất thay salt sẽ đánh mất đặc tính phân biệt các bản ghi cùng mật khẩu.
+Salt must be **unique per record** and stored with the hash so verification can recompute the result. Pepper is typically **shared across a scope** and must stay secret. Using one global pepper instead of per-record salts forfeits uniqueness across identical passwords.
 
-Nếu mỗi tài khoản có cả salt ngẫu nhiên riêng và pepper thuộc một phiên bản hệ thống, hai cơ chế cùng phục vụ mục tiêu khác nhau: salt giảm lợi thế của bản hash trùng lặp và tiền tính, còn pepper bổ sung bí mật ngoài database.
+When each account has both its own random salt and a versioned system pepper, the two serve distinct roles: salt blocks duplicate hashes and precomputed tables, while pepper adds an out-of-database secret.
 
-## 6. Thực hành Java: bước pre-hash bằng HMAC-SHA-256
+## 6. Java practice: pre-hashing with HMAC-SHA-256
 
-JDK có sẵn API **javax.crypto.Mac** và **SecureRandom**, nhưng **Argon2id không phải một API password hashing chuẩn có sẵn trên mọi bản JDK**. Ví dụ Java dưới đây minh họa **bước tạo salt và HMAC bằng pepper**; phần Argon2id cần dùng thư viện được thẩm định, cấu hình đúng và kiểm soát toàn bộ quy trình lưu/xác minh.
+The JDK includes **javax.crypto.Mac** and **SecureRandom**, though **Argon2id is not a standard built-in password hashing API across all JDKs**. The Java snippet below shows **salt generation and HMAC pre-hashing with pepper**; the Argon2id step requires a vetted library, proper tuning, and full storage/verification controls.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -187,15 +187,15 @@ public final class PepperPrehashDemo {
 
     private PepperPrehashDemo() {}
 
-    // Chỉ dùng khi khởi tạo pepper mới.
-    // Production: đưa pepper tới kho bí mật/KMS/HSM qua quy trình an toàn.
+    // Use only when initializing a new pepper.
+    // Production: store pepper in secrets manager/KMS/HSM via secure process.
     static byte[] newPepper() {
         byte[] pepper = new byte[32];
         RNG.nextBytes(pepper);
         return pepper;
     }
 
-    // Salt riêng cho mỗi bản ghi mật khẩu.
+    // Unique salt per password record.
     static byte[] newSalt() {
         byte[] salt = new byte[16];
         RNG.nextBytes(salt);
@@ -211,7 +211,7 @@ public final class PepperPrehashDemo {
             throw new IllegalArgumentException("Password required");
         }
 
-        // Tránh tạo String plaintext từ password nếu có thể.
+        // Avoid creating a plaintext String from password when possible.
         ByteBuffer encoded = StandardCharsets.UTF_8
                 .encode(CharBuffer.wrap(password));
         byte[] passwordBytes = new byte[encoded.remaining()];
@@ -231,17 +231,17 @@ public final class PepperPrehashDemo {
 }
 ~~~
 
-**Cách kết nối với Argon2id (mã giả, API phụ thuộc thư viện):**
+**Connecting with Argon2id (pseudocode, API depends on library):**
 
 ~~~text
-// Khi đăng ký hoặc đổi mật khẩu:
+// On registration or password change:
 pepper = secretProvider.getPepper("pepper-auth-prod-v3")
 salt = CSPRNG.generate(16 bytes)
 prehash = PepperPrehashDemo.prehashPassword(passwordChars, pepper)
 verifier = Argon2id.hashRaw(prehash, salt, approvedParameters)
 save(userId, salt, approvedParameters, verifier, "pepper-auth-prod-v3")
 
-// Khi xác minh đăng nhập:
+// On login verification:
 record = loadUserPasswordRecord(userId)
 pepper = secretProvider.getApprovedPepper(record.pepperId)
 prehash = PepperPrehashDemo.prehashPassword(passwordChars, pepper)
@@ -253,184 +253,184 @@ else:
     rejectWithGenericAuthenticationError()
 ~~~
 
-**Những lưu ý kỹ thuật:**
+**Technical notes:**
 
-1. Không ghi **password, pepper, prehash, verifier đang thử** hoặc bí mật KMS vào log. Khi có thể, hạn chế bản sao byte và xóa mảng tạm sau sử dụng. Java/JVM không bảo đảm xóa mọi bản sao dữ liệu bí mật khỏi bộ nhớ.
-2. Đoạn Java minh họa nhận **pepper dạng byte**. Một KMS/HSM có khóa HMAC **non-exportable** có thể yêu cầu gọi API **GenerateMac** thay vì xuất bytes; không nên hạ chính sách HSM chỉ để dùng trực tiếp SecretKeySpec.
-3. Cần quy định chính xác **mã hóa Unicode/UTF-8**, chính sách normalization (nếu có) và độ dài mật khẩu; thay đổi quy tắc giữa đăng ký và đăng nhập sẽ khiến việc xác minh thất bại.
-4. Với HMAC-SHA-256, 32 byte pepper ngẫu nhiên là một lựa chọn phổ biến cho ví dụ. **Không suy ra mọi thuật toán KMS đều hỗ trợ khóa HMAC 256 bit**; kiểm tra key spec và policy thực tế.
-5. Khi verify, dùng **so sánh hằng thời gian theo nội dung** cho đầu ra cùng độ dài (ví dụ MessageDigest.isEqual trong Java), tránh trả kết quả sai ngay khi một byte đầu tiên khác.
-6. **Không lấy pepper ID tùy ý do client cung cấp** để mở quyền truy cập bí mật. Pepper ID đến từ metadata bản ghi và phải được ánh xạ qua danh sách khóa/phiên bản mà dịch vụ được phép sử dụng.
+1. Never log **passwords, peppers, prehashes, candidate verifiers**, or KMS secrets. Minimize byte copies where possible and clear temporary arrays after use. Java/the JVM does not guarantee every copy of secret data is erased from memory.
+2. The Java example accepts **pepper as bytes**. A KMS/HSM holding a **non-exportable** HMAC key may require calling a **GenerateMac** API instead of exporting bytes; never weaken HSM policy just to pass raw bytes to `SecretKeySpec`.
+3. Define exact **Unicode/UTF-8 encoding**, normalization rules (if any), and password length limits; drifting rules between registration and login will break verification.
+4. For HMAC-SHA-256, 32 random pepper bytes is a common illustrative size. **Do not assume every KMS algorithm uses 256-bit HMAC keys**; check actual key specs and policies.
+5. During verification, use **constant-time content comparison** for equal-length outputs (e.g., `MessageDigest.isEqual` in Java), avoiding early-exit comparison on the first mismatch.
+6. **Never accept an arbitrary client-supplied pepper ID** to unlock secret access. Pepper ID comes from stored record metadata and must map through an approved service allowlist of key versions.
 
-### 6.1. Vì sao không viết toàn bộ Argon2id bằng Java thuần?
+### 6.1. Why not implement all of Argon2id in pure Java from scratch?
 
-Password hashing function phức tạp không nên tự triển khai từ đầu. Nên dùng thư viện Argon2id được duy trì và kiểm chứng, chọn phiên bản/parameters rõ ràng và xác minh đầu ra bằng test vector của thư viện. Khi dựa vào KMS/HSM, cần đọc đúng hợp đồng API về chức năng MAC, xuất khóa và giới hạn gọi để thiết kế vừa bảo mật vừa hoạt động được.
+Complex password hashing functions should never be implemented from scratch. Use a maintained, vetted Argon2id library with explicit version/parameters, and verify outputs against the library's test vectors. When integrating KMS/HSM, read the exact API contracts for MAC generation, key exportability, and call quotas so the design is both secure and viable.
 
-## 7. Kiến trúc lưu trữ pepper trong hệ thống
+## 7. Architecture for storing pepper in a system
 
 ~~~mermaid
 flowchart TD
-    U["Client gửi yêu cầu đăng nhập qua TLS"] --> API["Authentication Service"]
+    U["Client sends login request over TLS"] --> API["Authentication Service"]
     API --> DB["User DB<br/>Salt + verifier + pepperId + params"]
-    API --> SECRETS["Secret manager / KMS / HSM<br/>Pepper hoặc thao tác HMAC"]
-    DB --> VERIFY["Tái tính prehash + Argon2id<br/>So sánh verifier"]
+    API --> SECRETS["Secrets manager / KMS / HSM<br/>Pepper or HMAC operation"]
+    DB --> VERIFY["Recompute prehash + Argon2id<br/>Compare verifier"]
     SECRETS --> VERIFY
-    VERIFY --> AUTH{"Mật khẩu hợp lệ<br/>và tài khoản được phép?"}
-    AUTH -->|"Có"| OK["Cấp phiên theo chính sách"]
-    AUTH -->|"Không"| DENY["Từ chối + rate limit"]
-    API --> AUDIT["Audit metadata<br/>Không log pepper/password"]
+    VERIFY --> AUTH{"Valid password<br/>and account permitted?"}
+    AUTH -->|"Yes"| OK["Issue session per policy"]
+    AUTH -->|"No"| DENY["Reject + rate limit"]
+    API --> AUDIT["Audit metadata<br/>Never log pepper/password"]
 ~~~
 
-### 7.1. Secret manager, KMS và HSM
+### 7.1. Secrets manager, KMS, and HSM
 
-Có nhiều cách lưu pepper với mức kiểm soát khác nhau:
+There are several ways to store pepper with differing control levels:
 
-- **Secret manager:** Giữ một bí mật ngẫu nhiên được mã hóa, cấp cho workload được phép thông qua định danh/mạng/kênh an toàn. Cần kiểm soát cache, quyền đọc, log và việc cấp phát qua môi trường.
-- **KMS/HSM quản lý khóa HMAC:** Nếu có API phù hợp, có thể yêu cầu dịch vụ tính **HMAC** mà không xuất pepper ra ứng dụng. Tuy nhiên, ứng dụng có quyền gọi API cần được bảo vệ và giới hạn để tránh trở thành **oracle** phục vụ thử đoán.
-- **Pepper được wrap bởi KEK:** Có thể dùng **envelope encryption** để bảo vệ pepper ở trạng thái lưu trữ, trong đó KEK được bảo vệ trong KMS/HSM. Sau khi unwrap, ứng dụng vẫn phải bảo vệ pepper khi sử dụng trong RAM. Phải phân biệt **KEK bảo vệ pepper** với **pepper dùng trong công thức hash**.
+- **Secrets manager:** holds an encrypted random secret delivered to authorized workloads over authenticated identity/network channels. Control caching, read permissions, logs, and per-environment provisioning.
+- **KMS/HSM managing an HMAC key:** where supported APIs exist, the service can compute **HMAC** without exporting the pepper into the application. However, workloads permitted to call the API must be hardened and throttled to avoid becoming a guessing **oracle**.
+- **Pepper wrapped by a KEK:** **envelope encryption** can protect pepper at rest under a KMS/HSM-backed KEK. Once unwrapped, the app must still protect the pepper in RAM. Distinguish the **KEK protecting the pepper** from the **pepper itself inside the hash scheme**.
 
-**Pepper không nên nằm cùng ranh giới xâm nhập với database backup.** Chẳng hạn, để pepper trong cùng một bảng người dùng hoặc dump database không đáp ứng mục tiêu tách biệt; đặt pepper cố định trong mã nguồn hoặc container image cũng dễ khiến các bản sao của ứng dụng làm lộ bí mật.
+**Pepper should not share a compromise boundary with database backups.** Placing pepper in a user table or DB dump defeats boundary separation; baking a fixed pepper into source code or container images also exposes it wherever copies of the app live.
 
-### 7.2. Quyền truy cập theo nguyên tắc tối thiểu
+### 7.2. Least-privilege access control
 
-Nên giới hạn:
+Restrict access so that:
 
-- Chỉ dịch vụ xác thực được phép **sử dụng pepper hiện hành** hoặc yêu cầu phép HMAC cho mục đích xác thực.
-- Dịch vụ analytics, báo cáo, quản trị người dùng thông thường không cần quyền đọc pepper.
-- Người quản trị KMS/secret manager không mặc nhiên được đăng nhập thay người dùng; quyền quản trị, quyền sử dụng và quyền export nên tách biệt.
-- Pepper của **production** không được sử dụng trong development/test; có thể tách thêm theo tenant hoặc miền bảo mật khi cần giảm phạm vi sự cố.
-- Các sự kiện đọc/thay quyền/rotate pepper phải được kiểm toán; log chứa **key ID, actor/workload, thời điểm, hành động và kết quả**, không chứa bí mật.
+- Only the authentication service may **use the active pepper** or request HMAC operations for authentication.
+- Analytics, reporting, and ordinary user-admin services have no need to read pepper.
+- KMS/secrets-manager admins cannot implicitly impersonate users; separate key administration, usage, and export privileges.
+- **Production** peppers are never used in dev/test; consider partitioning further by tenant or security domain to contain blast radius.
+- Reads, permission changes, and rotations of pepper are audited; logs record **key ID, actor/workload, timestamp, action, and outcome**, never secrets.
 
-**Dùng HSM không tự động ngăn tài khoản ứng dụng bị chiếm quyền.** Một workload vẫn có thể gọi HMAC hợp lệ nếu chính sách cho phép. Cần theo dõi tần suất, nguồn gọi, danh tính, lỗi, rate limiting và phát hiện hành vi bất thường.
+**Using an HSM does not automatically stop compromised application accounts.** A compromised workload can still invoke legitimate HMAC calls if policy allows. Monitor call rates, callers, identities, errors, apply rate limits, and detect anomalies.
 
-### 7.3. Tính sẵn sàng
+### 7.3. Availability
 
-Nếu không lấy được pepper hoặc không gọi được API MAC, ứng dụng **không thể xác minh mật khẩu** của các tài khoản phụ thuộc phiên bản đó theo quy trình đang sử dụng.
+If the application cannot fetch the pepper or call the MAC API, it **cannot verify passwords** for accounts tied to that version under the active workflow.
 
-Do đó, hệ thống cần:
+Therefore, the system needs:
 
-- Kế hoạch độ sẵn sàng, kết nối, dự phòng và khôi phục theo khả năng nhà cung cấp.
-- Sao lưu hoặc quy trình phục hồi pepper được phê duyệt với mức bảo vệ tương đương, thử định kỳ và ghi nhận người chịu trách nhiệm.
-- Chính sách timeout/cache có kiểm soát; cache kéo dài hoặc đặt pepper ở nhiều nơi tăng bề mặt lộ bí mật.
-- **Fail closed:** Không bỏ qua bước pepper, không chuyển sang hash không có pepper, không cho đăng nhập mặc định chỉ vì KMS/secret manager lỗi.
+- Availability, connectivity, redundancy, and recovery planning aligned with provider capabilities.
+- Approved pepper backups or recovery procedures with equivalent protection, tested periodically with named owners.
+- Controlled timeout/cache policies; long-lived caches or wide replication increase secret exposure surface.
+- **Fail closed:** never skip the pepper step, fall back to pepper-less hashes, or allow logins by default just because KMS/secrets manager fails.
 
-## 8. Vòng đời pepper: tạo, cấp phát, sử dụng, xoay vòng, thu hồi và hủy
+## 8. Pepper lifecycle: generation, provisioning, usage, rotation, revocation, and destruction
 
-| Giai đoạn | Kiểm soát cần có | Lỗi thiết kế dễ gặp |
+| Stage | Required controls | Common design flaws |
 | --- | --- | --- |
-| **Tạo** | Sinh pepper bằng CSPRNG/KMS/HSM; định rõ thuật toán, độ dài, miền, owner và key ID | Chuỗi hardcode hoặc dễ đoán, dùng chung cho mọi môi trường |
-| **Cấp phát** | Cấp cho đúng auth workload bằng kênh được xác thực, giới hạn quyền đọc/sử dụng | Đưa pepper vào Git, pipeline log, chat hoặc cùng database dump |
-| **Lưu trữ** | Giữ ngoài database, có bảo vệ at rest, kiểm soát backup và quyền | Mất ranh giới tách biệt do cùng bản backup/snapshot |
-| **Sử dụng** | Thực thi HMAC/KDF đúng phiên bản, giới hạn truy cập, chống brute force | Bỏ salt, đổi encoding không kiểm soát, log prehash hoặc dùng thuật toán hash quá nhanh |
-| **Xoay vòng** | Tạo phiên bản mới, giữ đường verify phiên bản cũ trong cửa sổ cần thiết, migrate trên login/reset | Thay pepper rồi khiến toàn bộ người dùng không đăng nhập được |
-| **Thu hồi** | Khi lộ key, đánh giá phạm vi ảnh hưởng, chặn quyền, giảm thời gian chấp nhận bản cũ | Chỉ đổi tên key hoặc xóa một instance, còn cache/bản sao có quyền dùng |
-| **Hủy** | Chắc chắn không còn bản ghi cần pepper cũ và hết nghĩa vụ khôi phục; xử lý bản sao theo chính sách | Hủy sớm khiến các tài khoản chưa migrate mất khả năng xác minh |
+| **Generation** | Generate pepper via CSPRNG/KMS/HSM; define algorithm, length, domain, owner, and key ID | Hard-coded or guessable strings shared across all environments |
+| **Provisioning** | Deliver only to auth workloads over authenticated channels with restricted read/use rights | Putting pepper in Git, pipeline logs, chat, or inside DB dumps |
+| **Storage** | Store outside DB with encryption at rest, backup controls, and strict ACLs | Losing separation by sharing backup/snapshot boundaries |
+| **Usage** | Run HMAC/KDF with proper version, restrict callers, enforce anti-brute-force controls | Dropping salt, uncontrolled encoding changes, logging prehash, or fast hashing |
+| **Rotation** | Create new version, keep old version verify window as needed, migrate on login/reset | Swapping pepper and locking out all users |
+| **Revocation** | On compromise, assess scope, revoke permissions, shorten old-version acceptance window | Renaming key or deleting one instance while caches/copies keep working |
+| **Destruction** | Confirm no records still require old pepper and recovery obligations have expired; purge copies per policy | Premature destruction breaks verification for unmigrated accounts |
 
-### 8.1. Vì sao xoay vòng pepper khó hơn đổi khóa mã hóa?
+### 8.1. Why is rotating pepper harder than rotating an encryption key?
 
-Với một số **DEK/KEK**, hệ thống có thể unwrap và rewrap vật liệu khóa mà không cần dữ liệu plaintext của người dùng. Nhưng **password hash là hàm một chiều**: từ verifier đã lưu, thông thường không thể khôi phục lại mật khẩu để tính lại hash bằng pepper mới.
+With **DEKs/KEKs**, systems can unwrap and rewrap key material without needing user plaintext data. By contrast, **password hashing is one-way**: from a stored verifier, you normally cannot recover the raw password to recompute the hash under a new pepper.
 
-Vì vậy, đổi pepper thường cần **mật khẩu được người dùng cung cấp khi đăng nhập hợp lệ**, hoặc quy trình buộc đặt lại mật khẩu. Không thể giả định chỉ cần chạy một lệnh “đổi khóa” trên database là tất cả verifier được chuyển đổi an toàn.
+Thus, rotating pepper generally requires **the user supplying their password on a valid login**, or forcing a password reset. Never assume running a simple "rotate key" command in the database safely transitions all verifiers.
 
-### 8.2. Chiến lược rotation theo phiên bản
+### 8.2. Versioned rotation strategy
 
-Giả sử hệ thống đang dùng **pepper v1** và muốn chuyển sang **v2**:
+Suppose the system uses **pepper v1** and wants to transition to **v2**:
 
-1. **Tạo v2** bằng nguồn ngẫu nhiên an toàn; đăng ký key ID, quyền, audit và kiểm thử đường sử dụng.
-2. **Bắt đầu tạo verifier mới bằng v2** khi đăng ký hoặc đổi mật khẩu.
-3. Với bản ghi cũ, **chọn v1 theo pepperId được lưu trên server** và xác minh mật khẩu người dùng đưa vào.
-4. Nếu xác minh thành công, **tính verifier mới từ mật khẩu vừa nhập bằng v2 và salt mới** theo chính sách, rồi cập nhật bản ghi theo giao dịch có kiểm soát.
-5. Theo dõi tỷ lệ bản ghi còn dùng v1, kiểm tra khả năng rollback/khôi phục và điều phối những instance vẫn sử dụng v1.
-6. Với tài khoản không đăng nhập trong thời gian chuyển đổi, thực hiện quy trình **reset mật khẩu hoặc xác minh danh tính lại** theo chính sách, thay vì giữ pepper cũ vô hạn.
-7. Chỉ vô hiệu hóa/hủy v1 khi không còn bản ghi cần xác minh bằng nó và yêu cầu khôi phục đã được giải quyết.
+1. **Create v2** using a secure random source; register key ID, permissions, auditing, and test the code path.
+2. **Start creating new verifiers with v2** on registration and password changes.
+3. For legacy records, **select v1 via the server-stored `pepperId`** and verify the user's submitted password.
+4. On valid verification, **compute a new verifier from the submitted password using v2 and a fresh salt** per policy, updating the record under a controlled transaction.
+5. Track the remaining share of v1 records, verify rollback/recovery capability, and coordinate instances still serving v1.
+6. For accounts that do not log in during the migration window, run a **password reset or re-verification workflow** per policy rather than keeping old peppers indefinitely.
+7. Disable/destroy v1 only once no records rely on it for verification and recovery needs are resolved.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng đăng nhập bằng mật khẩu"] --> B["Đọc verifier, salt, pepperId"]
-    B --> C["Dùng pepper thuộc phiên bản được phép"]
-    C --> V{"Xác minh mật khẩu hợp lệ?"}
-    V -->|"Không"| F["Từ chối; rate limit"]
-    V -->|"Có, key đã mới"| L["Tiếp tục kiểm tra quyền/MFA"]
-    V -->|"Có, pepper cũ"| R["Tính lại hash với pepper mới<br/>và salt mới"]
-    R --> U["Ghi bản ghi mới có phiên bản<br/>bằng thao tác có kiểm soát"]
+    A["User logs in with password"] --> B["Load verifier, salt, pepperId"]
+    B --> C["Use pepper from approved version"]
+    C --> V{"Valid password?"}
+    V -->|"No"| F["Reject; rate limit"]
+    V -->|"Yes, already on new key"| L["Proceed to authz/MFA checks"]
+    V -->|"Yes, legacy pepper"| R["Recompute hash with new pepper<br/>and fresh salt"]
+    R --> U["Persist new versioned record<br/>via controlled write"]
     U --> L
 ~~~
 
-**Nếu pepper v1 bị lộ:** Không giữ cửa sổ dùng v1 dài mà không đánh giá tác động. Cần quyết định mức độ khẩn cấp, biện pháp giảm thiểu tức thời, reset các tài khoản còn phụ thuộc v1 khi cần, xử lý các bản sao/bộ nhớ và điều tra quyền bị chiếm. Việc có một bản hash mới không thu hồi các mật khẩu mà kẻ tấn công đã đoán được trước đó.
+**If pepper v1 leaks:** do not leave a long v1 acceptance window without impact analysis. Decide urgency, apply immediate mitigations, force resets on v1-dependent accounts where warranted, purge copies/caches, and investigate compromised permissions. Creating a new hash does not revoke passwords an attacker already guessed earlier.
 
-### 8.3. Rủi ro của việc giữ cả pepper cũ và mới
+### 8.3. Risks of keeping both old and new peppers active
 
-Giữ pepper cũ giúp không gián đoạn đăng nhập, nhưng **mở rộng thời gian một bí mật cũ còn hiệu lực**. Nếu bí mật cũ đã bị xâm phạm, cần cân nhắc dừng xác minh bằng v1 và kích hoạt reset, thay vì cho phép fallback tự động quá lâu.
+Retaining the old pepper avoids login disruption, yet **extends the window during which an old secret remains valid**. If the old secret was compromised, weigh halting v1 verification and forcing resets rather than allowing automatic fallback for too long.
 
-Pepper ID là metadata để định tuyến **trong tập khóa được phê duyệt**, không phải tín hiệu do client tự chọn để yêu cầu phiên bản yếu hơn. Audit cần phân biệt rõ yêu cầu xác minh v1, v2 và các thao tác thay trạng thái key.
+`pepperId` is routing metadata **within the approved key set**, never a client-supplied signal requesting a weaker version. Audits must clearly distinguish v1 checks, v2 checks, and key state transitions.
 
-## 9. Tình huống hệ thống Java với database và KMS
+## 9. Java system scenario with database and KMS
 
-Giả sử một nền tảng nhiều tenant sử dụng Java để đăng nhập. Mỗi bản ghi người dùng có salt Argon2id riêng. Pepper được tạo và quản lý trong KMS/HSM hoặc kho bí mật có khả năng bảo vệ tương đương.
+Suppose a multi-tenant Java platform handles logins. Each user record has its own Argon2id salt. Peppers are generated and managed in KMS/HSM or an equivalently protected secrets store.
 
-**Thiết kế đề xuất ở mức khái niệm:**
+**Conceptual proposed design:**
 
-1. Dịch vụ xác thực duy nhất có quyền truy xuất/call API sử dụng pepper cho miền tenant phù hợp.
-2. Password và salt đi vào hàm được định nghĩa rõ, ví dụ **HMAC-SHA-256(pepper, passwordBytes) → Argon2id(salt)**.
-3. Database lưu **verifier, salt, cost parameters, schemeVersion và pepperId**; không lưu raw password hoặc pepper.
-4. Đường đăng nhập có **rate limiting, khóa/mở khóa hợp lý, MFA khi cần, kiểm tra trạng thái tài khoản và cảnh báo bất thường**.
-5. Khi rotate, cập nhật bản ghi trên đăng nhập thành công hoặc đi qua quy trình reset; phiên bản cũ được quản lý theo thời hạn.
-6. Audit log lưu key ID, request ID, actor/workload và kết quả ở mức phù hợp; không ghi nội dung mật khẩu, pepper, prehash hay dữ liệu xác thực nhạy cảm.
-7. Thử kịch bản **rò database**, **lộ quyền secret manager**, **KMS outage** và **pepper mất/thu hồi** trước khi đưa vào vận hành.
+1. Only the authentication service has permission to fetch/invoke pepper APIs for the relevant tenant domain.
+2. Password and salt pass through a well-defined composition, e.g., **HMAC-SHA-256(pepper, passwordBytes) → Argon2id(salt)**.
+3. The database stores **verifier, salt, cost parameters, schemeVersion, and pepperId**; never raw passwords or peppers.
+4. The login path enforces **rate limiting, sensible lockouts, MFA where needed, account status checks, and anomaly alerts**.
+5. During rotation, records upgrade on successful login or go through reset flows; old versions are time-bounded.
+6. Audit logs record key ID, request ID, actor/workload, and outcome appropriately; never passwords, peppers, prehashes, or sensitive credentials.
+7. Drill **database leak**, **secrets manager permission compromise**, **KMS outage**, and **lost/revoked pepper** scenarios before going live.
 
-**Các trường hợp kiểm thử tư duy:**
+**Thought-experiment test cases:**
 
-| Sự kiện | Hành vi đúng của hệ thống |
+| Event | Proper system behavior |
 | --- | --- |
-| Hai tài khoản dùng cùng password | Salt khác nhau, verifier khác nhau theo thiết kế |
-| Kẻ chỉ có database dump | Không có pepper để tự tái tạo đường Verify đầy đủ |
-| Pepper ID trong request bị thay đổi | Hệ thống không dùng phiên bản do client tùy ý chọn |
-| Secret manager tạm lỗi | Từ chối xác thực có kiểm soát; cảnh báo và áp dụng quy trình khôi phục |
-| Password đúng nhưng bản ghi còn dùng v1 | Verify bằng v1 theo quyền, sau đó migrate sang v2 khi chính sách cho phép |
-| Pepper v1 bị xác nhận đã lộ | Hạn chế/ngừng v1, điều tra, yêu cầu reset/migrate theo mức độ rủi ro |
-| App có quyền dùng pepper nhưng bị chiếm | Phạm vi ảnh hưởng được giới hạn bằng quyền, giám sát, throttling và tách tenant |
+| Two accounts use the same password | Different salts yield different verifiers by design |
+| Attacker holds only a DB dump | Lacks pepper to reconstruct the full Verify path |
+| Pepper ID tampered with in a request | System ignores arbitrary client-selected versions |
+| Temporary secrets manager failure | Fails closed on authentication; alerts and runs recovery runbook |
+| Valid password on legacy v1 record | Verified under authorized v1, then migrated to v2 if policy allows |
+| Confirmed leak of pepper v1 | Restrict/halt v1, investigate, trigger resets/migration by risk severity |
+| App with pepper access is compromised | Blast radius constrained by least privilege, monitoring, throttling, and tenant isolation |
 
-## 10. Những sai lầm dễ gặp
+## 10. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Xem pepper là salt và lưu trong bảng user | Kẻ có database lấy luôn bí mật bổ sung | Lưu pepper tách biệt; vẫn dùng salt ngẫu nhiên từng bản ghi |
-| Hardcode pepper trong Git hoặc container image | Secret có thể bị lấy từ code/build/artifact | Dùng secret manager hoặc KMS/HSM, giới hạn quyền và rotation |
-| Dùng SHA-256(password + pepper) thay password hashing chuyên dụng | Tính toán quá nhanh, cấu trúc tự chế | Dùng Argon2id/scrypt/PBKDF2 phù hợp và HMAC khi tích hợp pepper |
-| Đặt cùng pepper cho mọi miền không liên quan | Sự cố một miền ảnh hưởng hàng loạt | Tách theo môi trường, ứng dụng/tenant khi hợp lý |
-| Lưu raw Argon2id hash kèm post-hash HMAC tag | Kẻ lấy database có thể cracking offline bằng raw hash | Chỉ lưu verifier đúng scheme; không để lộ đường xác minh bỏ qua pepper |
-| Lưu pepper vào log, crash report hoặc backup DB | Mất lợi ích bảo vệ ngoài database | Kiểm soát logging, dump, backup và truy cập bí mật |
-| Tin rằng pepper chặn mọi brute force | Không giải quyết đoán mật khẩu online hoặc oracle từ ứng dụng bị chiếm | Rate limiting, MFA, quyền tối thiểu và phát hiện tấn công |
-| Mất pepper nhưng cho đăng nhập qua hash không pepper | Bỏ lớp bảo vệ khi hệ thống lỗi | Fail closed và khôi phục pepper theo quy trình |
-| Rotate pepper nhưng không lưu key version | Không xác minh được tài khoản cũ hoặc không thể migrate | Lưu pepperId/schemeVersion và chính sách thời gian chuyển đổi |
-| Đổi pepper trong database mà không có mật khẩu | Verifier cũ không thể được đổi đúng theo hàm một chiều | Rehash sau đăng nhập hoặc reset được kiểm soát |
-| Không giới hạn việc gọi HMAC trong KMS/HSM | App bị chiếm có thể lạm dụng quyền làm oracle | Giới hạn IAM, bối cảnh, tần suất, cảnh báo và giám sát |
-| Đếm lỗi mật khẩu khác nhau theo đường xử lý hoặc trả thông báo quá chi tiết | Có thể tiết lộ thông tin tài khoản/phiên bản hoặc tạo oracle phụ | Cấu trúc phản hồi xác thực nhất quán và kiểm soát side channel |
+| Treating pepper as salt and storing it in the user table | Anyone with DB access gets the extra secret too | Store pepper separately; keep unique random salts per record |
+| Hard-coding pepper in Git or container images | Secret extractable from source/build/artifacts | Use secrets manager or KMS/HSM with least privilege and rotation |
+| Using `SHA-256(password + pepper)` instead of dedicated password hashing | Too fast, homegrown construction | Use Argon2id/scrypt/PBKDF2 appropriately and HMAC when adding pepper |
+| Sharing one pepper across unrelated domains | One domain breach impacts everything | Partition by environment and app/tenant where appropriate |
+| Storing raw Argon2id hash alongside post-hash HMAC tag | DB thieves can offline-crack raw hash directly | Store only the scheme's final verifier; expose no pepper-less check path |
+| Writing pepper to logs, crash dumps, or DB backups | Loses out-of-DB protection | Control logging, dumps, backups, and secret access |
+| Believing pepper stops all brute force | Does not stop online guessing or compromised-app oracles | Rate limiting, MFA, least privilege, and attack detection |
+| Falling back to pepper-less hashes when pepper is unreachable | Drops protection during failures | Fail closed and recover pepper via approved procedures |
+| Rotating pepper without storing key version | Cannot verify old accounts or migrate | Persist `pepperId`/`schemeVersion` and transition window policies |
+| Changing pepper in DB without user passwords | Old verifiers cannot be updated due to one-way hashing | Rehash after login or controlled reset |
+| Leaving KMS/HSM HMAC calls unthrottled | Compromised app abuses KMS as a guessing oracle | Constrain IAM, context, call rates, alerts, and monitoring |
+| Returning different errors or status details per branch | Leaks account/version info or creates side-channel oracles | Uniform auth response structure and side-channel controls |
 
-## 11. Checklist thiết kế pepper
+## 11. Pepper design checklist
 
-Trước khi triển khai, hãy xác nhận:
+Before deploying, confirm:
 
-1. **Threat model:** Pepper được thêm để giảm rủi ro nào: database dump, backup bị lộ hay sự cố khác?
-2. **Hashing:** Có dùng password hashing function phù hợp với salt ngẫu nhiên riêng, tham số chi phí được đo và cập nhật không?
-3. **Scheme:** Pre-hash hay post-hash? Thứ tự HMAC/KDF, encoding, domain separation và kết quả lưu đã được đặc tả rõ chưa?
-4. **Nguồn sinh:** Pepper được tạo bằng CSPRNG/KMS/HSM đủ entropy, không phải chuỗi cố định dễ đoán?
-5. **Tách biệt:** Pepper có thực sự nằm ngoài database, backup và môi trường có cùng quyền truy cập không?
-6. **Phân quyền:** Những workload nào được dùng/export pepper? IAM có hạn chế tenant, môi trường và mục đích không?
-7. **Online attack:** Có rate limit, MFA, kiểm tra quyền và giám sát API đăng nhập cũng như API KMS/HSM không?
-8. **Metadata:** Có lưu algorithm, parameters, salt, schemeVersion và pepperId để xác minh đúng phiên bản?
-9. **Rotation:** Có quy trình migrate khi đăng nhập/reset, cửa sổ chuyển tiếp, xử lý tài khoản không hoạt động và điều kiện hủy phiên bản cũ?
-10. **Availability:** Nếu pepper/KMS không sẵn sàng, hệ thống xử lý lỗi và phục hồi thế nào mà không bỏ qua xác thực?
-11. **Incident response:** Nếu lộ database hoặc pepper, có thể xác định phạm vi, thu hồi quyền, reset/migrate và xử lý bản sao không?
-12. **Audit:** Có ghi ai thay đổi/đọc/sử dụng pepper, key ID và kết quả cần thiết mà không ghi bí mật?
+1. **Threat model:** Which threat is pepper mitigating—DB dumps, leaked backups, or something else?
+2. **Hashing:** Using a proper password hashing function with unique random salts and benchmarked, current cost parameters?
+3. **Scheme:** Pre-hash or post-hash? Are HMAC/KDF ordering, encoding, domain separation, and stored output clearly specified?
+4. **Generation:** Generated via CSPRNG/KMS/HSM with sufficient entropy, never a predictable constant string?
+5. **Separation:** Truly outside the database, DB backups, and environments sharing identical access permissions?
+6. **Authorization:** Which workloads may use or export pepper? Does IAM restrict tenant, environment, and purpose?
+7. **Online attacks:** Rate limiting, MFA, authz checks, and monitoring on both login APIs and KMS/HSM APIs?
+8. **Metadata:** Persisting algorithm, parameters, salt, `schemeVersion`, and `pepperId` to verify the exact version?
+9. **Rotation:** Migration on login/reset, transition window, handling for inactive accounts, and retirement criteria for old versions?
+10. **Availability:** If pepper/KMS is unavailable, how are errors handled and recovered without bypassing authentication?
+11. **Incident response:** If DB or pepper leaks, can you scope impact, revoke permissions, reset/migrate, and handle copies?
+12. **Auditing:** Logging who altered/read/used pepper, key IDs, and outcomes without logging secrets?
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- **Salt công khai, riêng từng bản ghi; pepper bí mật, được lưu ở một ranh giới bảo vệ khác database.** Chúng giải quyết các vấn đề khác nhau và có thể được sử dụng đồng thời.
-- **Pepper không thay thế Argon2id, scrypt hay PBKDF2**, và không làm mật khẩu yếu tự trở nên mạnh.
-- **HMAC trước hoặc sau password hashing** đều cần scheme và định dạng lưu rõ ràng. Với post-hash, giữ raw password hash trong database có thể làm mất lợi ích chống cracking ngoại tuyến của pepper.
-- **KMS/HSM và secret manager** hỗ trợ giữ bí mật và kiểm soát thao tác, nhưng ứng dụng có quyền dùng pepper vẫn có thể bị lạm dụng; phải có IAM, rate limiting và kiểm toán.
-- **Xoay vòng pepper thường cần mật khẩu người dùng hoặc reset**, do password hash là một chiều; phải giữ key ID/version và lên kế hoạch chuyển đổi.
-- **Fail closed khi không lấy được pepper**; thiết kế khôi phục hợp lệ thay vì tự giảm mức xác thực.
+- **Salt is public and per-record; pepper is secret and stored in a different protection boundary from the database.** They solve distinct problems and can be used together.
+- **Pepper does not replace Argon2id, scrypt, or PBKDF2**, nor does it make weak passwords strong.
+- **Both pre-hash and post-hash HMAC** require an unambiguous scheme and storage format. With post-hash, keeping raw password hashes in the DB defeats pepper's offline-cracking protection.
+- **KMS/HSM and secrets managers** protect secrets and constrain operations, yet an authorized app can still be abused; IAM, rate limiting, and auditing remain essential.
+- **Rotating pepper typically requires user passwords or resets** because password hashing is one-way; maintain key IDs/versions and plan transitions carefully.
+- **Fail closed when pepper cannot be retrieved**; design proper recovery rather than silently weakening authentication.
 
-Pepper là một phần của **quản lý khóa mật mã**, không chỉ một chuỗi được thêm vào mật khẩu. Thiết kế đúng bắt đầu bằng ba câu hỏi: **Bí mật được cất ở đâu? Ai được dùng nó để xác minh mật khẩu? Điều gì xảy ra khi nó bị lộ, bị mất hoặc phải xoay vòng?**
+Pepper is part of **cryptographic key management**, not merely a string tacked onto passwords. Sound design starts with three questions: **Where is the secret stored? Who is permitted to use it to verify passwords? What happens when it is leaked, lost, or rotated?**

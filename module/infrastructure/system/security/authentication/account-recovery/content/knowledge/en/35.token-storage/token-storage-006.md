@@ -1,65 +1,65 @@
 # Token cleanup schedule
 
-## 1. Lịch dọn token giải quyết vấn đề gì?
+## 1. What problem does a token cleanup schedule solve?
 
-Trong khôi phục tài khoản, token đặt lại mật khẩu, token tiếp tục xác minh MFA và các quyền tạm phục vụ đăng ký lại passkey có thể tạo ra nhiều bản ghi tồn tại sau khi hết giá trị sử dụng. Token cleanup schedule là lịch và cơ chế xử lý những dữ liệu đã đủ điều kiện dọn, nhằm giới hạn lượng dữ liệu nhạy cảm lưu lại và duy trì khả năng vận hành của kho token.
+In account recovery, password reset tokens, MFA verification continuation tokens, and temporary passkey re-registration grants can generate many records that outlive their useful life. A token cleanup schedule is the schedule and mechanism for processing data eligible for cleanup, in order to limit retained sensitive data and sustain the operational health of the token store.
 
-Một thiết kế tốt trả lời được: dữ liệu nào được dọn, từ thời điểm nào, theo lô bao nhiêu, có phụ thuộc nào phải giữ và điều gì xảy ra khi tác vụ chạy chậm hoặc bị gián đoạn. “Chạy DELETE mỗi đêm” chưa thể hiện đầy đủ những quyết định đó.
+A good design answers: which data is cleaned up, starting from when, in what batch sizes, which dependencies must be preserved, and what happens if the job runs slowly or is interrupted. “Run `DELETE` every night” does not capture those decisions completely.
 
-OWASP yêu cầu token khôi phục dùng một lần và hết hạn sau thời gian phù hợp. Lịch dọn hỗ trợ quản lý dữ liệu phía sau; hiệu lực token vẫn phải được kiểm tra tại endpoint sử dụng. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP requires recovery tokens to be single-use and expire after an appropriate period. A cleanup schedule supports backend data management; token validity must still be checked at the redemption endpoint. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-## 2. Tách thời hạn quyền khỏi thời điểm xóa dữ liệu
+## 2. Separating authority expiration from data deletion
 
-Cần phân biệt ba hoạt động:
+Three activities must be distinguished:
 
-| Hoạt động | Mục tiêu | Thời điểm quyết định |
+| Activity | Goal | Decision time |
 | --- | --- | --- |
-| Kiểm tra hiệu lực | Chặn token hết hạn, đã dùng hoặc bị thu hồi | Mỗi lần token được trình lên |
-| Chuẩn hóa vòng đời | Ghi nhận `EXPIRED` và sự kiện liên quan nếu cần | Khi endpoint hoặc worker phát hiện đến hạn |
-| Dọn dữ liệu | Xóa verifier, payload giao nhận hoặc metadata đủ điều kiện | Theo chính sách lưu giữ và phụ thuộc |
+| Validity check | Block expired, used, or revoked tokens | Every time a token is presented |
+| Lifecycle normalization | Record `EXPIRED` and related events if needed | When an endpoint or worker detects expiration |
+| Data cleanup | Delete eligible verifiers, delivery payloads, or metadata | Per retention policy and dependencies |
 
-Ví dụ token hết hạn lúc `10:10:00Z`, worker ghi nhận `EXPIRED` lúc `10:10:18Z`, còn bản ghi được dọn vào hôm sau. Token không được dùng trong khoảng 18 giây chờ worker hoặc khoảng thời gian giữ metadata sau đó.
+For example, a token expires at `10:10:00Z`, a worker records `EXPIRED` at `10:10:18Z`, and the record is cleaned up the next day. The token must not be usable during the 18 seconds waiting for the worker or during the metadata retention period afterward.
 
-Với token opaque tra cứu qua kho dữ liệu, endpoint phải từ chối khi bản ghi không tồn tại. Không có nhánh “không tìm thấy vì đã dọn nên cho phép dựa trên token”. Việc dọn cũng không được tạo lại bản ghi `ISSUED` khi người dùng trình bí mật cũ.
+For opaque tokens looked up in a data store, the endpoint must reject when the record does not exist. There must be no branch saying “not found because it was cleaned up, so allow based on the token.” Cleanup must also not recreate an `ISSUED` record when a user presents an old secret.
 
-Token cleanup không đồng nghĩa với khóa tài khoản, đổi mật khẩu, gỡ MFA hoặc đăng xuất mọi phiên. Những thay đổi bảo mật đó cần được quyết định bởi luồng khôi phục và chính sách riêng.
+Token cleanup does not mean locking the account, changing the password, removing MFA, or logging out all sessions. Those security changes must be decided by the recovery flow and separate policies.
 
-## 3. Xác định đơn vị dữ liệu và thời gian lưu riêng
+## 3. Defining distinct data units and retention periods
 
-Không áp một thời gian lưu duy nhất cho mọi dữ liệu quanh token:
+Do not apply a single retention period to all data surrounding a token:
 
-| Loại dữ liệu | Điều kiện dọn cần xem xét |
+| Data type | Cleanup conditions to consider |
 | --- | --- |
-| Token thô trong hàng đợi gửi | Hết nhu cầu gửi/retry, bị hủy hoặc token không còn được phép giao |
-| Verifier và metadata token | Vòng đời đã kết thúc, hết thời gian lưu, không còn phụ thuộc bắt buộc |
-| Recovery grant hoặc session hạn chế | Chính quyền đó đã hết hiệu lực hoặc bị thu hồi, theo lịch riêng |
-| Outbox và thông điệp chờ xử lý | Đã hoàn tất hợp đồng giao nhận hoặc được xử lý ngoại lệ có kiểm soát |
-| Dấu chống replay/idempotency | Đã đi qua cửa sổ replay và retry mà giao thức còn chấp nhận |
-| Audit | Theo chính sách truy vết riêng, chỉ giữ các trường cần thiết |
+| Raw token in delivery queue | Delivery/retry need ended, canceled, or token no longer permitted to be delivered |
+| Verifier and token metadata | Lifecycle ended, retention period elapsed, no mandatory dependencies remaining |
+| Recovery grant or restricted session | That authority itself expired or was revoked, on its own schedule |
+| Outbox and pending messages | Delivery contract completed or handled as a controlled exception |
+| Anti-replay / idempotency markers | Passed the replay and retry window still accepted by the protocol |
+| Audit | Per dedicated tracing policy, retaining only necessary fields |
 
-Một payload email có token thô nên có lịch ngừng retry và dọn phù hợp, thay vì được giữ lâu chỉ vì metadata phục vụ audit còn cần. Ngược lại, xóa verifier không nên kéo theo xóa toàn bộ audit của một lần khôi phục đáng ngờ.
+An email payload containing a raw token should have an appropriate retry-cutoff and cleanup schedule, rather than being retained long-term merely because audit metadata is still needed. Conversely, deleting a verifier should not drag along the deletion of all audit records for a suspicious recovery attempt.
 
-Token dành cho nhập thủ công và token link dài có thể có thời gian hiệu lực khác nhau. Tuy nhiên, khác biệt đó không tự xác định thời gian giữ outbox, tombstone hoặc bản sao lưu. Mỗi nhóm cần một lý do lưu cụ thể.
+Manual-entry tokens and long link tokens may have different validity lifetimes. However, that difference does not automatically dictate retention periods for outboxes, tombstones, or backups. Each category requires a concrete retention rationale.
 
-## 4. Tính mốc đủ điều kiện dọn
+## 4. Computing cleanup eligibility timestamps
 
-Một mô hình dữ liệu minh họa có các trường:
+An illustrative data model has fields:
 
 ```text
-status             : ISSUED | CONSUMED | EXPIRED | REVOKED | SUPERSEDED
-expires_at         : hạn sử dụng tuyệt đối của token
-effective_end_at   : thời điểm quyền thực sự kết thúc
-terminal_recorded_at: lúc hệ thống ghi nhận trạng thái cuối
-purge_after        : mốc sớm nhất cho phép xét dọn
-retention_hold     : có đang được giữ phục vụ xử lý riêng hay không
-retention_policy   : phiên bản chính sách dùng để tính mốc lưu
+status              : ISSUED | CONSUMED | EXPIRED | REVOKED | SUPERSEDED
+expires_at          : absolute token expiration timestamp
+effective_end_at    : timestamp when authority actually ended
+terminal_recorded_at: timestamp when the system recorded terminal state
+purge_after         : earliest timestamp eligible for cleanup consideration
+retention_hold      : whether currently held for separate handling
+retention_policy    : policy version used to calculate retention timestamp
 ```
 
-Với hết hạn tự nhiên, `effective_end_at` có thể bằng `expires_at`; với token đã dùng hoặc thu hồi trước hạn, nó là thời điểm chuyển trạng thái tương ứng. `terminal_recorded_at` có thể muộn hơn, đặc biệt khi worker bị gián đoạn.
+For natural expiration, `effective_end_at` may equal `expires_at`; for tokens used or revoked early, it is the timestamp of that state transition. `terminal_recorded_at` may be later, especially if workers were interrupted.
 
-Chính sách phải chọn rõ tính thời gian lưu metadata từ mốc kết thúc quyền hay từ mốc ghi nhận. Nếu việc điều tra cần dữ liệu tối thiểu sau khi hệ thống phát hiện sự kiện, tính hoàn toàn từ `expires_at` có thể khiến bản ghi được dọn ngay lúc vừa được phát hiện muộn.
+Policy must explicitly choose whether metadata retention is measured from when authority ended or from when it was recorded. If investigation requires minimal data after the system detects an event, measuring solely from `expires_at` might cause a record to be purged right as it is discovered late.
 
-Ví dụ công thức, với các mốc được định nghĩa bởi chính sách:
+Example formula, with timestamps defined by policy:
 
 ```text
 metadata_not_before = chosen_retention_origin + metadata_retention
@@ -71,38 +71,38 @@ eligible = terminal_status
            AND required_dependencies_are_satisfied
 ```
 
-Các phụ thuộc phải được kiểm tra tại lúc dọn, vì một timestamp đã tính trước không tự phản ánh trạng thái outbox hay yêu cầu giữ mới được đặt. Thiếu `purge_after` hoặc chính sách không hợp lệ nên đưa bản ghi vào diện cần xử lý, không mặc định là đủ điều kiện xóa.
+Dependencies must be checked at cleanup time, because a precomputed timestamp does not automatically reflect outbox state or newly placed holds. Missing `purge_after` or invalid policy data should route the record for review, not default to eligible for deletion.
 
-Với token ký tự chứa đủ thông tin và được xác minh độc lập, bản ghi thu hồi có thể là điều kiện đang ngăn token hoạt động. Xóa dấu thu hồi quá sớm có thể làm token cũ được chấp nhận trở lại. Cần giữ cơ chế chặn đến hết cửa sổ hiệu lực và sai lệch thời gian mà verifier thực sự cho phép.
+For self-contained signed tokens verified independently, a revocation record may be the very condition preventing the token from working. Deleting revocation markers too early can allow old tokens to be accepted again. Blockers must be kept for the full validity window and clock skew actually permitted by the verifier.
 
-## 5. Chọn nhịp chạy và công suất theo tải thực tế
+## 5. Choosing cadence and capacity for real load
 
-Các tham số thường cần cấu hình gồm:
+Parameters that usually need configuration include:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| Chu kỳ kích hoạt | Khoảng cách giữa các lần đánh thức worker |
-| `batch_size` | Giới hạn số bản ghi trong một giao dịch |
-| Số lô hoặc ngân sách thời gian | Ngăn một lượt chạy chiếm tài nguyên vô hạn |
-| Timeout và giới hạn retry | Giữ tác vụ có thể dừng và phục hồi |
-| Giới hạn theo tenant/shard | Tránh một phạm vi nhiều dữ liệu chiếm hết công suất |
+| Activation interval | Time between worker wakeups |
+| `batch_size` | Limit on records per transaction |
+| Batch count or time budget | Prevents a single run from consuming resources indefinitely |
+| Timeouts and retry limits | Keeps the job stoppable and recoverable |
+| Per-tenant/shard limit | Prevents one high-volume scope from exhausting capacity |
 
-Giả sử trung bình có 20 bản ghi mỗi giây mới đủ điều kiện dọn. Nếu thực tế một worker commit bốn lô, mỗi lô 500 bản ghi trong mỗi khoảng 60 giây, công suất trung bình là:
+Suppose an average of 20 records per second newly become eligible for cleanup. If in practice a worker commits four batches of 500 records every 60 seconds, the average throughput is:
 
 ```text
-mu = 4 * 500 / 60 ≈ 33,3 bản ghi/giây
-lambda = 20 bản ghi/giây
+mu = 4 * 500 / 60 ≈ 33.3 records/sec
+lambda = 20 records/sec
 ```
 
-Công suất trung bình cao hơn tốc độ dữ liệu đến tạo dư địa xử lý tồn đọng, nhưng còn phải xét thời gian truy vấn, tải đỉnh và phụ thuộc khiến một số hàng chưa được dọn. Các con số chỉ minh họa cách tính, không phải cấu hình chuẩn.
+Average throughput exceeding arrival rate leaves headroom to drain backlogs, yet query time, peak load, and dependencies keeping some rows unpurged must also be considered. These numbers only illustrate the calculation, not a standard configuration.
 
-Dùng khoảng thời gian giữa các lượt chạy thực tế để tính công suất. Nếu scheduler chờ thêm một phút sau khi job hoàn tất, chu kỳ thực tế còn gồm thời gian job chạy. Không dùng cấu hình “60 giây” để suy ra công suất mà bỏ qua phần thời gian đó.
+Use the actual interval between runs to compute throughput. If a scheduler waits an additional minute after a job finishes, the actual cycle includes the job runtime. Do not use a “60 seconds” setting to infer throughput while ignoring that execution time.
 
-Nhịp chạy ngắn thường giúp giảm lượng dữ liệu đủ điều kiện còn lưu và chia nhỏ tải. Nhịp quá dày với truy vấn thiếu chỉ mục lại có thể làm tốn tài nguyên. Chọn điểm bắt đầu theo mục tiêu vận hành, rồi điều chỉnh bằng thời gian chạy, backlog và tải DB.
+Short intervals generally reduce retained eligible data and spread out load. Intervals that are too frequent with unindexed queries can waste resources instead. Pick a starting point from operational goals, then tune using run duration, backlog, and DB load.
 
-## 6. Một lượt dọn có giới hạn
+## 6. A bounded cleanup run
 
-Mã giả cho worker:
+Pseudocode for the worker:
 
 ```text
 on scheduled activation:
@@ -124,15 +124,15 @@ on scheduled activation:
     report committed counts, duration and outstanding blockers
 ```
 
-Tác vụ chuẩn hóa `ISSUED` đã quá hạn có thể chạy trước hoặc ở một worker riêng. Nếu cần phát sự kiện hết hạn, nó phải ghi trạng thái cùng outbox bền vững trước khi bản ghi đủ điều kiện bị dọn. Không xóa trực tiếp `ISSUED` quá hạn rồi hy vọng có thể dựng lại sự kiện từ dữ liệu đã mất.
+A job normalizing expired `ISSUED` records can run beforehand or in a separate worker. If expiration events must be emitted, it must write the state together with a durable outbox before eligible records are purged. Do not directly delete expired `ISSUED` records and hope to reconstruct events from lost data.
 
-Mỗi lô nên là một giao dịch ngắn. Không mở một giao dịch bao trùm hàng triệu token hoặc gọi dịch vụ email bên ngoài trong lúc giữ khóa hàng. Khi hết ngân sách lượt chạy, worker dừng giữa các lô đã commit và tiếp tục ở lần kích hoạt sau.
+Each batch should be a short transaction. Never open one transaction covering millions of tokens or call external email services while holding row locks. When the run budget is exhausted, the worker stops between committed batches and resumes on the next activation.
 
-Lịch quét nên dựa trên điều kiện đủ hạn hiện tại, không chỉ trên khoảng “kể từ lần chạy gần nhất”. Nếu bỏ lỡ lịch hoặc tiến trình dừng, lần sau vẫn tìm được các hàng cũ chưa dọn.
+Scans should be based on current eligibility criteria rather than only “since the last run.” If a schedule is missed or a process stops, the next run still picks up old unpurged rows.
 
-## 7. Ví dụ xóa theo lô trong PostgreSQL
+## 7. Batch deletion example in PostgreSQL
 
-Ví dụ sau dành cho mô hình token opaque có bản ghi bắt buộc khi xác minh. `:tenant_id`, `:cutoff` và `:batch_size` là tham số được tầng truy cập dữ liệu bind, không phải phép nối chuỗi SQL. `batch_size` phải là số nguyên dương có giới hạn, không được là `NULL`.
+The following example is for an opaque token model where records are required during verification. `:tenant_id`, `:cutoff`, and `:batch_size` are bound parameters at the data-access layer, not SQL string concatenation. `batch_size` must be a bounded positive integer, never `NULL`.
 
 ```sql
 WITH candidates AS (
@@ -160,15 +160,15 @@ WHERE t.id = c.id
 RETURNING t.id;
 ```
 
-Schema minh họa giả định các trường trạng thái và hold không được `NULL`, token ID là duy nhất, và các phụ thuộc ngoài outbox đã được giải quyết theo chính sách. `PUBLISHED` ở đây nghĩa là hoàn tất nghĩa vụ giao nhận của producer theo hợp đồng đã chọn; nó không tự chứng minh mọi consumer đã xử lý xong.
+The illustrative schema assumes status and hold fields are non-`NULL`, token IDs are unique, and dependencies beyond the outbox have been resolved per policy. `PUBLISHED` here means fulfilling the producer's delivery obligation under the chosen contract; it does not prove every consumer has finished processing.
 
-Nếu khóa ngoại vẫn buộc giữ token, câu lệnh sẽ thất bại thay vì tự giải quyết phụ thuộc. Cần thiết kế vòng đời quan hệ trước: giữ audit/outbox tối thiểu độc lập khi phù hợp, hoặc dọn quan hệ con đúng phạm vi. Không thêm `ON DELETE CASCADE` chỉ để tránh lỗi nếu điều đó làm mất event hoặc dấu vết cần giữ.
+If foreign keys still force keeping the token, the statement will fail rather than silently resolving dependencies. Relationship lifecycles must be designed upfront: keep minimal audit/outbox records independent where appropriate, or clean up child relations within proper scope. Do not add `ON DELETE CASCADE` merely to avoid errors if doing so drops events or trails that must be kept.
 
-PostgreSQL hỗ trợ dùng CTE chọn lô kết hợp `DELETE ... USING`; bản thân `DELETE` không có `LIMIT`. `RETURNING` cung cấp những hàng thực sự bị xóa để tính kết quả xử lý. [Nguồn: PostgreSQL DELETE](https://www.postgresql.org/docs/current/sql-delete.html).
+PostgreSQL supports using a CTE to select a batch combined with `DELETE ... USING`; `DELETE` itself has no `LIMIT`. `RETURNING` provides the rows actually deleted to tally processed outcomes. [Source: PostgreSQL DELETE](https://www.postgresql.org/docs/current/sql-delete.html).
 
-## 8. Chỉ mục và xử lý đồng thời
+## 8. Indexes and concurrency handling
 
-Một chỉ mục minh họa cho truy vấn theo tenant:
+An illustrative index for per-tenant queries:
 
 ```sql
 CREATE INDEX recovery_token_cleanup_idx
@@ -177,88 +177,88 @@ CREATE INDEX recovery_token_cleanup_idx
       AND retention_hold = false;
 ```
 
-Truy vấn phụ thuộc outbox cũng cần đường truy cập phù hợp với tenant, token ID và trạng thái giao nhận. Chỉ giới hạn số hàng bị xóa chưa chắc giới hạn được số hàng phải đọc; một bảng lớn thiếu chỉ mục vẫn có thể bị quét nặng trong mỗi lượt chạy.
+The outbox dependency check also needs an access path matching tenant, token ID, and delivery state. Limiting deleted rows does not necessarily limit scanned rows; a large unindexed table can still be heavily scanned on every run.
 
-`SKIP LOCKED` cho phép bỏ qua hàng đang bị khóa, hữu ích khi nhiều worker cùng lấy việc. Nó không cung cấp một ảnh chụp đầy đủ để kết luận toàn bộ kho đã hết backlog. Một lô không trả hàng có thể là do các hàng còn lại đang bị worker khác giữ. [Nguồn: PostgreSQL SELECT — Locking Clause](https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE).
+`SKIP LOCKED` skips currently locked rows, which helps when multiple workers pull work concurrently. It does not provide a complete snapshot from which to conclude the entire store has zero backlog. A batch returning no rows may simply mean remaining rows are held by another worker. [Source: PostgreSQL SELECT — Locking Clause](https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE).
 
-Trong mô hình SQL ở trên, các nghĩa vụ outbox được tạo nguyên tử với chuyển trạng thái vòng đời và không được tạo mới sau khi token đã vào trạng thái cuối. Nếu hệ thống cho thêm phụ thuộc muộn, cần giao thức khóa và đọc lại phù hợp; không giả định `NOT EXISTS` trên một snapshot tự ngăn mọi thao tác ghi ở bảng khác.
+In the SQL model above, outbox obligations are created atomically with lifecycle state transitions and are never newly created after a token enters a terminal state. If the system allows adding late dependencies, proper locking and re-read protocols are needed; do not assume `NOT EXISTS` on a snapshot automatically blocks writes in another table.
 
-Endpoint tiêu thụ token, worker ghi nhận hết hạn và worker dọn phải thống nhất cách khóa hoặc kiểm tra phiên bản. Nếu endpoint lấy khóa token còn hợp lệ trước, cleanup không thể xóa token đó như một hàng đã kết thúc. Nếu cleanup đã xóa một hàng thực sự đủ điều kiện trước, endpoint phải từ chối do không tìm thấy bản ghi.
+The token consumption endpoint, expiration worker, and cleanup worker must agree on locking or version checks. If the endpoint locks a still-valid token first, cleanup cannot delete that token as a finished row. If cleanup deletes a genuinely eligible row first, the endpoint must reject due to the missing record.
 
-Tránh phân trang bằng `OFFSET` trên tập hàng đang bị xóa vì vị trí dịch chuyển sau mỗi lô. Có thể lặp lấy lô đủ điều kiện đầu tiên theo khóa ổn định. Nếu dùng cursor theo `(purge_after, id)`, phải có lượt quét lại để không bỏ sót hàng từng bị khóa hoặc vừa được bỏ hold với mốc cũ.
+Avoid `OFFSET` pagination over a set of rows being deleted because positions shift after each batch. You can repeatedly take the first eligible batch along a stable key. If using a cursor on `(purge_after, id)`, include a rescan pass so rows previously locked or newly released from hold with older timestamps are not missed.
 
-## 9. Scheduler trong môi trường nhiều instance
+## 9. Schedulers in multi-instance environments
 
-Một lịch cục bộ thường chạy trên từng instance cài đặt lịch đó. Nếu ứng dụng có nhiều replica, không nên mặc định job chỉ chạy một lần trên toàn cụm.
+A local schedule typically runs on every instance configured with that schedule. If the application runs multiple replicas, never assume a job runs only once across the cluster.
 
-Có thể chọn một trong hai hướng:
+Choose one of two approaches:
 
-| Cách điều phối | Điều kiện để an toàn |
+| Coordination approach | Safety conditions |
 | --- | --- |
-| Một worker điều phối tại mỗi thời điểm | Cơ chế nhận quyền có lease/khóa phù hợp, có phục hồi khi worker chết |
-| Nhiều worker chia lô | Khóa hàng hoặc nhận việc nguyên tử, giới hạn tài nguyên và thao tác có thể lặp |
+| Single coordinating worker at a time | Claim mechanism with proper lease/lock, plus recovery on worker death |
+| Multiple workers sharing batches | Atomic row locking or work claiming, resource limits, and idempotent operations |
 
-Lease hết hạn không chứng minh tiến trình cũ đã dừng. Nếu chỉ dựa vào lease để cho phép tác vụ phá hủy, cần cơ chế ngăn chủ sở hữu cũ tiếp tục thực thi hoặc một giao thức dữ liệu vẫn an toàn khi hai worker chồng lấn. Lô xóa có khóa và điều kiện đúng giúp giới hạn nguy cơ này.
+An expired lease does not prove the old process has stopped. If relying solely on a lease to permit destructive tasks, you need a way to fence the old holder or a data protocol that remains safe when two workers overlap. Deletion batches with proper locking and predicates help contain this risk.
 
-Job khởi động sau triển khai hoặc sự cố nên có giới hạn công suất. Không cho mọi replica đồng loạt quét toàn kho để “bù lịch”. Có thể phân shard, thêm jitter vào thời điểm kích hoạt và giới hạn số lô đang chạy đồng thời.
+Jobs starting after deployments or incidents should have rate/capacity caps. Do not let every replica simultaneously scan the entire store to “catch up on the schedule.” Sharding, jittered activation times, and concurrency limits on active batches can be used.
 
-Nếu lịch dùng giờ theo ngày, cần cấu hình múi giờ rõ ràng. Các mốc hiệu lực và dọn được lưu dưới dạng thời điểm tuyệt đối, thường biểu diễn UTC. Đồng hồ phục vụ tính mốc phải được đồng bộ và theo dõi; lỗi đồng hồ đi nhanh có thể làm dọn sớm, nên không được bù bằng cách bỏ mọi điều kiện giữ dữ liệu.
+If the schedule uses time-of-day rules, configure time zones explicitly. Validity and cleanup timestamps are stored as absolute instants, typically in UTC. Clocks used to compute thresholds must be synchronized and monitored; fast-drifting clocks can cause premature deletion, so do not compensate by dropping retention conditions.
 
-## 10. Outbox, grant và dấu chống replay cần lịch phối hợp
+## 10. Outbox, grants, and anti-replay markers need coordinated schedules
 
-Trước khi dọn token, cần biết thành phần nào còn phụ thuộc vào dữ liệu đó. Có thể cho event mang metadata tối thiểu đủ để consumer xử lý mà không phải đọc lại một token đã hết vòng đời. Không đính kèm token thô hoặc digest vào event chỉ để tránh giữ hàng nguồn.
+Before cleaning up a token, know which components still depend on that data. Events can carry minimal metadata sufficient for consumers to process without re-reading an expired-lifecycle token. Do not attach raw tokens or digests to events merely to avoid retaining the source row.
 
-Nếu consumer bắt buộc đọc bản ghi token, thời gian lưu phải bao phủ hợp đồng xử lý thực tế hoặc có cơ chế xác nhận phù hợp. Xóa ngay sau khi producer publish không đủ trong trường hợp này. Một event đang retry không nên bị đổi thành `PUBLISHED` chỉ để mở đường cho cleanup.
+If consumers strictly must read the token record, retention must cover the actual processing contract or use an explicit acknowledgment mechanism. Deleting immediately after producer publish is insufficient in that case. A retrying event must not be flipped to `PUBLISHED` just to clear the way for cleanup.
 
-Outbox kẹt cần có cảnh báo và quy trình giải quyết, không giữ bí mật vô hạn cũng không bỏ qua lỗi. Có thể tách metadata cần đối soát khỏi payload chứa bí mật, rồi dọn từng phần theo chính sách riêng.
+Stuck outboxes need alerts and resolution procedures, neither holding secrets indefinitely nor ignoring failures. Reconciliation metadata can be separated from secret-bearing payloads so each part is purged on its own schedule.
 
-Recovery grant đã được cấp có thể còn hạn sau khi token gốc được tiêu thụ. Hệ thống cần chọn rõ grant có phụ thuộc trực tiếp vào hàng token hay có bản ghi quyền độc lập. Cleanup phải giữ được ràng buộc giao dịch và khả năng thu hồi của grant; không xóa cascade khiến quyền tạm thay đổi ngoài thiết kế.
+An issued recovery grant may outlive the original consumed token. The system must explicitly decide whether the grant depends directly on the token row or has an independent authority record. Cleanup must preserve transactional constraints and grant revocability; never cascade-delete in a way that alters temporary authority unintentionally.
 
-Dấu dedupe của consumer và idempotency của endpoint cũng không nên bị dọn sớm hơn cửa sổ giao lại mà hệ thống cho phép. Nếu broker phát lại một event sau khi dấu chống trùng đã mất, tác dụng phụ có thể xảy ra lần nữa. Thời gian lưu của các thành phần này cần được phối hợp với chính sách replay.
+Consumer deduplication markers and endpoint idempotency keys must also not be purged earlier than the redelivery window the system allows. If a broker replays an event after deduplication markers are gone, side effects can recur. Retention of these components must be coordinated with replay policies.
 
-## 11. Gián đoạn, retry và việc xóa một phần
+## 11. Interruptions, retries, and partial deletion
 
-| Điểm xảy ra lỗi | Cách tiếp tục |
+| Failure point | How to proceed |
 | --- | --- |
-| Tiến trình dừng trước commit lô | Giao dịch rollback; hàng còn đủ điều kiện được xét lại |
-| Commit thành công nhưng mất phản hồi | Chạy lại điều kiện dọn; hàng đã xóa không xuất hiện nữa |
-| Hết timeout hoặc gặp deadlock | Rollback lô, retry có giới hạn và backoff phù hợp |
-| Kho dữ liệu không truy cập được | Giữ nguyên dữ liệu, ghi nhận job thất bại và thử lại sau |
-| Một tenant có phụ thuộc kẹt | Tách nguyên nhân và phạm vi, tiếp tục tenant khác nếu điều phối cho phép |
-| Một hàng liên tục bị khóa | Theo dõi tuổi tồn đọng và chủ thể giữ khóa, không xem nó là đã dọn |
+| Process stops before batch commit | Transaction rolls back; still-eligible rows are reconsidered |
+| Commit succeeds but response lost | Rerun cleanup predicates; deleted rows no longer appear |
+| Timeout or deadlock encountered | Roll back batch, retry with bounds and appropriate backoff |
+| Data store unreachable | Leave data untouched, record job failure, and retry later |
+| One tenant has stuck dependencies | Isolate cause and scope, continue other tenants if orchestration allows |
+| One row remains persistently locked | Track backlog age and lock holder; do not count it as purged |
 
-Chỉ cộng số lượng xóa vào kết quả thành công sau khi giao dịch commit. `RETURNING` từ câu lệnh chưa commit không phải bằng chứng dữ liệu đã được dọn bền vững. Nếu cần audit từng lô bền vững, ghi audit tối thiểu trong cùng giao dịch hoặc bằng cơ chế có hợp đồng phục hồi rõ.
+Add deleted counts to success totals only after the transaction commits. `RETURNING` from an uncommitted statement is not proof data was durably purged. If durable per-batch auditing is needed, write minimal audit records in the same transaction or via a mechanism with a clear recovery contract.
 
-Tác vụ dọn nên có thể chạy lại dựa trên điều kiện hiện tại. Không cần một cờ “đã chạy hôm nay” duy nhất khiến lần chạy dở ngăn mọi lần tiếp theo trong ngày.
+Cleanup jobs should be rerunnable based on current conditions. Avoid a single “ran today” flag that lets an incomplete run block all subsequent runs that day.
 
-Khả năng dọn bị gián đoạn không được kéo dài quyền token: endpoint vẫn kiểm tra trạng thái và thời hạn. Nếu chính kho trạng thái cần cho quyết định quyền bị lỗi, endpoint không được tiếp tục thay đổi tài khoản dựa trên suy đoán từ cache.
+Interrupted cleanup must never extend token authority: endpoints still check state and expiration. If the authoritative state store required for authorization decisions fails, endpoints must not continue modifying accounts based on guesses from cache.
 
-## 12. Bản sao dữ liệu và bảo trì dung lượng
+## 12. Data copies and storage space maintenance
 
-Xóa hàng trên DB chính không chứng minh token đã biến mất khỏi replica, snapshot, bản sao lưu, WAL, cache hoặc hàng đợi gửi. Từng lớp cần cơ chế hết hạn và quản lý truy cập tương ứng.
+Deleting rows on the primary DB does not prove tokens have vanished from replicas, snapshots, backups, WALs, caches, or delivery queues. Each layer needs corresponding expiration and access controls.
 
-Trong PostgreSQL, `DELETE` không lập tức loại bỏ phiên bản hàng cũ khỏi vùng lưu trữ do MVCC. Vacuum giúp thu hồi không gian cho tái sử dụng; vacuum thông thường cũng không nhất thiết trả toàn bộ không gian về hệ điều hành. Vì vậy, giảm số hàng hiện hữu và giảm kích thước tệp trên đĩa là hai việc khác nhau. [Nguồn: PostgreSQL Routine Vacuuming](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-SPACE-RECOVERY).
+In PostgreSQL, `DELETE` does not immediately remove old row versions from storage due to MVCC. Vacuuming reclaims space for reuse; routine vacuuming also does not necessarily return all space to the operating system. Thus, reducing live rows and shrinking disk file size are two different things. [Source: PostgreSQL Routine Vacuuming](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-SPACE-RECOVERY).
 
-Cần theo dõi tác động xóa lên I/O, các phiên bản hàng chết, WAL và độ trễ replica. Không gọi `VACUUM FULL` trong mỗi lượt cleanup nhỏ: thao tác này có yêu cầu khóa và chi phí khác với xóa theo lô. Việc bảo trì DB cần được điều phối theo tải thực tế. [Nguồn: PostgreSQL Vacuuming Basics](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-BASICS).
+Monitor deletion impact on I/O, dead tuples, WAL volume, and replica lag. Do not run `VACUUM FULL` during every small cleanup run: it carries locking and cost characteristics distinct from batch deletes. Database maintenance must be coordinated with real load. [Source: PostgreSQL Vacuuming Basics](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-BASICS).
 
-Nếu dùng partition theo thời gian, chỉ bỏ một partition khi mọi hàng trong đó đều đủ điều kiện theo vòng đời, hold và phụ thuộc. Partition dựa trên ngày phát hành chưa chắc phản ánh ngày được phép dọn, đặc biệt khi các loại token có thời gian lưu khác nhau.
+If using time-based partitioning, drop a partition only when every row inside it satisfies lifecycle, hold, and dependency criteria. Partitions based on issuance date may not align with purge eligibility dates, especially when token types have different retention periods.
 
-Khôi phục backup có thể đưa token đã dùng về trạng thái `ISSUED` hoặc phục hồi dấu quyền đã bị thu hồi. Trước khi mở lại recovery, cần đối soát dấu tiêu thụ/thu hồi từ nguồn còn đáng tin hoặc vô hiệu phạm vi token bị ảnh hưởng theo cơ chế được verifier kiểm tra. Không chỉ chạy cleanup rồi coi snapshot đã an toàn.
+Backup restores can revert used tokens to `ISSUED` or restore revoked authority markers. Before reopening recovery, reconcile consumption/revocation markers from a still-trusted source or invalidate affected token ranges via a mechanism checked by the verifier. Do not simply run cleanup and assume a snapshot is safe.
 
-## 13. Quan sát được tiến độ và nguyên nhân chưa dọn
+## 13. Observing progress and reasons rows remain unpurged
 
-Một job “chạy thành công” nhưng xóa 0 hàng trong nhiều ngày có thể đang gặp lỗi điều kiện hoặc tất cả dữ liệu bị kẹt ở một phụ thuộc. Cần quan sát cả hoạt động job lẫn tình trạng dữ liệu.
+A job that “runs successfully” yet deletes 0 rows for days may have broken predicates or all data stuck on a dependency. Observe both job execution and data state.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Thời điểm kích hoạt gần nhất và thời điểm commit thành công gần nhất.
-- Số hàng xét, số hàng thực sự dọn, số lô commit và thời gian từng lô.
-- Số hàng đủ điều kiện còn tồn và tuổi trễ của hàng cũ nhất.
-- Số hàng bị giữ do hold, outbox, grant, khóa hoặc dữ liệu chính sách không hợp lệ.
-- Tỷ lệ lỗi, timeout, retry cùng tải DB và độ trễ replica liên quan.
+- Timestamp of the last activation and last successful commit.
+- Rows inspected, rows actually deleted, batches committed, and per-batch duration.
+- Remaining eligible rows and lag age of the oldest row.
+- Rows retained due to holds, outbox, grants, locks, or invalid policy data.
+- Error, timeout, and retry rates alongside relevant DB load and replica lag.
 
-Độ trễ dọn có thể tính từ `now - purge_after` cho các hàng đã đủ mốc nhưng còn tồn. Phải phân biệt hàng đủ mốc nhưng đang được giữ hợp lệ với hàng có thể dọn mà worker chưa xử lý, để cảnh báo phản ánh đúng nguyên nhân.
+Cleanup lag can be measured from `now - purge_after` for rows past their threshold yet still present. Distinguish rows past threshold that are legitimately held from purgable rows the worker has not yet reached, so alerts reflect the actual cause.
 
-Log theo lô nên ghi run ID, phạm vi tenant/shard được phép, phiên bản chính sách, cutoff và số hàng đã commit. Không log token thô, verifier hoặc URL chứa bí mật; hạn chế ghi từng định danh nếu số lượng lớn hoặc không có nhu cầu điều tra.
+Batch logs should record run ID, permitted tenant/shard scope, policy version, cutoff, and committed row count. Never log raw tokens, verifiers, or URLs containing secrets; avoid logging individual identifiers in bulk unless needed for investigation.
 
-Nếu backlog tăng, cần xác định do thiếu công suất, truy vấn chậm, khóa kéo dài hay phụ thuộc bị kẹt trước khi tăng tần suất. Tăng số worker khi DB đang quá tải có thể làm tiến độ chậm hơn. Lịch dọn có thể điều chỉnh, còn điều kiện về hiệu lực token, quyền được giữ và phụ thuộc dữ liệu phải tiếp tục được thực thi.
+If backlog grows, determine whether the cause is insufficient capacity, slow queries, long locks, or stuck dependencies before increasing frequency. Adding more workers while the DB is overloaded can slow progress further. The cleanup schedule can be tuned, while conditions on token validity, retained authority, and data dependencies must continue to be enforced.

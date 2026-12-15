@@ -1,413 +1,413 @@
-# Các chức năng Control-P, Communicate-P
+# Control-P and Communicate-P Functions
 
-Một tổ chức có thể đã xây dựng chính sách quyền riêng tư, nhưng dữ liệu vẫn được chuyển qua nhiều API, SDK và nhà cung cấp mà không có người chịu trách nhiệm rõ ràng. Người dùng có thể nhấn “Đồng ý” trong ứng dụng nhưng không biết dữ liệu được dùng cho mục đích nào, chia sẻ với ai, giữ bao lâu hoặc làm thế nào để thay đổi lựa chọn. Đây là khoảng cách giữa **quản trị trên giấy**, **kiểm soát hoạt động xử lý** và **giao tiếp với cá nhân**.
+An organization may already have a privacy policy in place, yet data continues to flow across multiple APIs, SDKs, and vendors without clear accountability. Users may tap “Agree” inside an app without knowing what purposes their data serves, who it is shared with, how long it is kept, or how to change their choices. This is the gap between **paper governance**, **operational processing control**, and **communication with individuals**.
 
-Trong NIST Privacy Framework, **Control-P** và **Communicate-P** là hai chức năng thuộc nhóm hoạt động quản lý quyền riêng tư. Control-P tập trung vào việc tổ chức **quản lý cách dữ liệu được xử lý và kiểm soát hệ sinh thái xử lý dữ liệu**. Communicate-P tập trung vào việc tổ chức **trao đổi minh bạch, dễ hiểu và có thể sử dụng được với cá nhân** về cách dữ liệu được xử lý cũng như các lựa chọn/quyền liên quan.
+In the NIST Privacy Framework, **Control-P** and **Communicate-P** are two Functions focused on privacy management activities. Control-P focuses on how an organization **manages how data is processed and governs the data processing ecosystem**. Communicate-P focuses on how an organization **communicates transparently, understandably, and actionably with individuals** about how data is processed as well as related choices and rights.
 
-Trong chương **Framework và tiêu chuẩn** của học phần **Bảo vệ dữ liệu và quyền riêng tư** (`SECURITY_DATA_PROTECTION_PRIVACY`), hai chức năng này bổ trợ cho nhau. Control-P giúp biến mục đích, chính sách và quyết định quyền riêng tư thành quy trình, cấu hình và trách nhiệm vận hành. Communicate-P giúp cá nhân hiểu thực hành xử lý dữ liệu, kỳ vọng hợp lý, lựa chọn và cách thực hiện quyền. Cả hai cần liên kết với **Privacy by Design**, giảm thiểu dữ liệu, quản lý chia sẻ, lưu giữ/xóa, PIA/DPIA và giám sát.
+In the **Frameworks and Standards** chapter of the **Data Protection and Privacy** module (`SECURITY_DATA_PROTECTION_PRIVACY`), these two Functions complement each other. Control-P translates purposes, policies, and privacy decisions into processes, configurations, and operational accountability. Communicate-P helps individuals understand processing practices, reasonable expectations, choices, and how to exercise rights. Both must connect to **Privacy by Design**, data minimization, sharing governance, retention/deletion, PIA/DPIA, and monitoring.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò và ranh giới của Control-P, Communicate-P trong NIST Privacy Framework.
-2. Thiết kế kiểm soát quản lý dữ liệu và hệ sinh thái bên nhận theo mục đích, trách nhiệm và rủi ro.
-3. Xây dựng thông tin quyền riêng tư dễ hiểu, đúng thực tế, đúng thời điểm và có thể hành động.
-4. Liên kết chính sách, cấu hình kỹ thuật, trải nghiệm người dùng và bằng chứng vận hành.
-5. Đánh giá hiệu lực bằng chỉ số, kiểm tra, phản hồi và cải tiến liên tục.
+1. Explain the roles and boundaries of Control-P and Communicate-P in the NIST Privacy Framework.
+2. Design controls for managing data and the recipient ecosystem by purpose, accountability, and risk.
+3. Build privacy communications that are understandable, accurate to reality, timely, and actionable.
+4. Link policies, technical configurations, user experience, and operational evidence.
+5. Evaluate effectiveness using metrics, inspections, feedback, and continuous improvement.
 
-## 1. Bối cảnh: Control-P và Communicate-P nằm ở đâu?
+## 1. Context: Where Do Control-P and Communicate-P Fit?
 
-NIST Privacy Framework là một khung quản lý rủi ro quyền riêng tư tự nguyện, giúp tổ chức hiểu, đánh giá, ưu tiên và trao đổi về rủi ro phát sinh từ xử lý dữ liệu. Khung được cấu trúc theo các **Functions**, **Categories** và **Subcategories**, đồng thời có các Profile và Implementation Tiers để hỗ trợ tổ chức áp dụng theo mục tiêu, mức trưởng thành và bối cảnh.
+The NIST Privacy Framework is a voluntary privacy risk management framework that helps organizations understand, assess, prioritize, and communicate about risks arising from data processing. The framework is structured around **Functions**, **Categories**, and **Subcategories**, along with Profiles and Implementation Tiers to help organizations apply it according to goals, maturity, and context.
 
-Năm chức năng trong NIST Privacy Framework gồm:
+The five Functions in the NIST Privacy Framework are:
 
-| Function | Câu hỏi định hướng | Trọng tâm |
+| Function | Guiding Question | Focus |
 |---|---|---|
-| **Identify-P** | Tổ chức đang xử lý dữ liệu gì và rủi ro quyền riêng tư phát sinh ở đâu? | Hiểu bối cảnh, hệ thống, dữ liệu, cá nhân và hệ sinh thái. |
-| **Govern-P** | Ai đặt định hướng, trách nhiệm và chính sách quản trị quyền riêng tư? | Chiến lược, vai trò, chính sách và giám sát. |
-| **Control-P** | Tổ chức quản lý việc xử lý dữ liệu và hệ sinh thái xử lý như thế nào? | Quản lý quy trình xử lý, dữ liệu, chia sẻ, kiểm soát và trách nhiệm thực thi. |
-| **Communicate-P** | Tổ chức truyền đạt thực hành xử lý và lựa chọn cho cá nhân như thế nào? | Minh bạch, thông báo, giao tiếp dễ hiểu và phản hồi. |
-| **Protect-P** | Tổ chức bảo vệ dữ liệu và hoạt động xử lý ra sao? | Bảo vệ dữ liệu, hệ thống, truy cập và thông tin trong quá trình xử lý. |
+| **Identify-P** | What data is the organization processing and where do privacy risks arise? | Understanding context, systems, data, individuals, and the ecosystem. |
+| **Govern-P** | Who sets direction, accountability, and privacy governance policies? | Strategy, roles, policies, and oversight. |
+| **Control-P** | How does the organization manage data processing and the processing ecosystem? | Managing processing workflows, data, sharing, controls, and execution accountability. |
+| **Communicate-P** | How does the organization communicate processing practices and choices to individuals? | Transparency, notices, understandable communication, and feedback. |
+| **Protect-P** | How does the organization safeguard data and processing activities? | Protecting data, systems, access, and information during processing. |
 
-**Control-P và Communicate-P không đứng độc lập.** Identify-P giúp phát hiện tài sản, luồng và tác động; Govern-P xác lập trách nhiệm và định hướng; Protect-P cung cấp biện pháp bảo vệ; Control-P thực thi cách xử lý có kiểm soát; Communicate-P giải thích thực hành đó với cá nhân. Một hệ thống có thể bảo mật tốt nhưng vẫn xử lý sai mục đích; cũng có thể có thông báo dễ hiểu nhưng thực tế khác nội dung thông báo. Cần đánh giá đồng thời.
+**Control-P and Communicate-P do not stand alone.** Identify-P discovers assets, flows, and impacts; Govern-P establishes accountability and direction; Protect-P provides safeguards; Control-P enforces controlled processing; Communicate-P explains those practices to individuals. A system can have strong security yet still process data outside its purpose; it can also have clear notices while actual behavior differs from what the notice says. Both must be evaluated together.
 
-### Bản đồ mối quan hệ
+### Relationship Map
 
 ```mermaid
 flowchart TD
-    I[Identify-P: hiểu dữ liệu và rủi ro] --> G[Govern-P: chính sách và trách nhiệm]
-    G --> C[Control-P: quản lý hoạt động xử lý]
-    G --> M[Communicate-P: minh bạch và giao tiếp]
-    P[Protect-P: bảo vệ dữ liệu] --> C
+    I[Identify-P: understand data and risks] --> G[Govern-P: policies and accountability]
+    G --> C[Control-P: manage processing activities]
+    G --> M[Communicate-P: transparency and communication]
+    P[Protect-P: protect data] --> C
     P --> M
-    C --> O[Hoạt động xử lý thực tế]
-    O --> V[Thông tin và lựa chọn cho cá nhân]
-    V --> F[Phản hồi, quyền và cải tiến]
+    C --> O[Actual processing activities]
+    O --> V[Information and choices for individuals]
+    V --> F[Feedback, rights, and improvement]
     F --> I
 ```
 
-## 2. Control-P: quản lý hoạt động xử lý dữ liệu
+## 2. Control-P: Managing Data Processing Activities
 
-Control-P hướng đến việc tổ chức có khả năng **kiểm soát dữ liệu được xử lý, mục đích, phạm vi, bên nhận, quy trình và trách nhiệm**. Trọng tâm không chỉ là đặt quyền truy cập vào cơ sở dữ liệu; còn phải biết dữ liệu đang được sử dụng cho hoạt động nào, khi nào được chia sẻ, ai phê duyệt, cách sửa sai và xử lý điều kiện thay đổi.
+Control-P aims to ensure an organization can **control processed data, purposes, scope, recipients, workflows, and accountability**. The focus goes beyond placing database access controls; it also requires knowing which activity data is used for, when it is shared, who approves it, how errors are corrected, and how changing conditions are handled.
 
-Các hoạt động quản lý nên trả lời:
+Management activities should answer:
 
-- Mục đích nào đã được xác định và phê duyệt?
-- Trường dữ liệu nào thực sự cần cho mục đích đó?
-- Hệ thống, nhân viên, tài khoản dịch vụ và bên thứ ba nào được phép xử lý?
-- Có cách giới hạn, tách biệt hoặc giảm dữ liệu ở từng luồng không?
-- Ai chịu trách nhiệm khi dữ liệu sai, dùng sai mục đích hoặc cần cập nhật/xóa?
-- Dữ liệu được quản lý trong toàn bộ vòng đời ra sao, kể cả bản sao và đầu ra suy luận?
+- Which purposes have been specified and approved?
+- Which data fields are actually needed for each purpose?
+- Which systems, staff, service accounts, and third parties are authorized to process?
+- Can data be limited, segregated, or minimized along each flow?
+- Who is accountable when data is inaccurate, misused, or needs updating/deletion?
+- How is data managed across its full lifecycle, including copies and inferred outputs?
 
-### Các miền kiểm soát thực tế
+### Practical Control Domains
 
-| Miền | Hoạt động tiêu biểu | Bằng chứng có thể kiểm tra |
+| Domain | Representative Activities | Verifiable Evidence |
 |---|---|---|
-| **Mục đích và giới hạn xử lý** | Định nghĩa mục đích cụ thể; đánh giá tính cần thiết; chặn sử dụng ngoài phạm vi. | Purpose registry, phê duyệt, mapping field-to-purpose, log quyết định. |
-| **Quản lý dữ liệu** | Phân loại, chất lượng, độ chính xác, nguồn gốc, cập nhật và giảm thiểu. | Data catalog, lineage, schema, quy tắc validation và kết quả rà soát. |
-| **Quyền và kiểm soát truy cập** | Kiểm tra vai trò, đối tượng, tenant, tác vụ và ngữ cảnh. | IAM policy, access review, negative test và nhật ký truy cập. |
-| **Hệ sinh thái xử lý dữ liệu** | Quản lý bên kiểm soát, bên xử lý, nhà cung cấp, đối tác và bên xử lý phụ. | Danh mục vendor, hợp đồng, sơ đồ truyền dữ liệu, đánh giá và bằng chứng xóa. |
-| **Lựa chọn và quyền của cá nhân** | Cập nhật trạng thái lựa chọn; xử lý yêu cầu truy cập, sửa, xóa, phản đối khi áp dụng. | Consent/preference record, ticket, kết quả xử lý và kiểm tra downstream. |
-| **Lưu giữ và kết thúc xử lý** | Thực hiện thời hạn, xóa, ẩn danh hóa phù hợp và xử lý ngoại lệ. | Retention schedule, deletion job, báo cáo lỗi, xác nhận bên nhận. |
-| **Thay đổi và ngoại lệ** | Review khi thêm mục đích, trường dữ liệu, hệ thống hoặc bên nhận. | Change record, PIA/DPIA, approval gate và lịch sử policy. |
+| **Purpose and processing limits** | Define specific purposes; assess necessity; block out-of-scope use. | Purpose registry, approvals, field-to-purpose mapping, decision logs. |
+| **Data management** | Classification, quality, accuracy, provenance, updates, and minimization. | Data catalog, lineage, schemas, validation rules, and review results. |
+| **Permissions and access control** | Verify roles, objects, tenants, actions, and context. | IAM policies, access reviews, negative tests, and access logs. |
+| **Data processing ecosystem** | Manage controllers, processors, vendors, partners, and subprocessors. | Vendor inventory, contracts, data transfer diagrams, assessments, and deletion proof. |
+| **Individual choices and rights** | Update choice states; handle access, correction, deletion, objection requests where applicable. | Consent/preference records, tickets, execution outcomes, and downstream checks. |
+| **Retention and end of processing** | Enforce retention schedules, deletion, appropriate anonymization, and exception handling. | Retention schedule, deletion jobs, error reports, recipient confirmations. |
+| **Changes and exceptions** | Review when adding purposes, fields, systems, or recipients. | Change records, PIA/DPIA, approval gates, and policy history. |
 
-Các miền trên là cách tổ chức công việc để triển khai Control-P; khi lập mapping chính thức cần sử dụng đúng Category/Subcategory trong phiên bản framework mà tổ chức chọn và không tự gán mã kiểm soát không có trong tài liệu chuẩn.
+The domains above are a practical way to organize work for implementing Control-P; when creating formal mappings, use the exact Categories/Subcategories from the framework version chosen by the organization and do not invent control codes absent from the official specification.
 
-## 3. Communicate-P: truyền đạt thực hành xử lý với cá nhân
+## 3. Communicate-P: Communicating Processing Practices to Individuals
 
-Communicate-P tập trung vào **cách tổ chức thông báo và trao đổi** về việc dữ liệu được thu thập, sử dụng, chia sẻ, lưu trữ, bảo vệ và quản lý quyền. Thông tin phải phản ánh thực tế, được cung cấp đúng thời điểm và phù hợp với khả năng hiểu của người nhận.
+Communicate-P focuses on **how an organization informs and communicates** about how data is collected, used, shared, stored, protected, and how rights are managed. Information must reflect reality, be provided at the right time, and match the comprehension level of recipients.
 
-Một thông báo không hiệu quả nếu:
+A notice is ineffective if it:
 
-- Chỉ đưa một liên kết đến chính sách dài, khó tìm hoặc khó đọc.
-- Dùng cụm từ rộng như “cải thiện dịch vụ” nhưng không giải thích loại dữ liệu và hoạt động cụ thể.
-- Nêu “không chia sẻ dữ liệu” trong khi SDK hoặc nhà cung cấp đang nhận dữ liệu.
-- Yêu cầu người dùng nhấn đồng ý nhưng không cung cấp lựa chọn thực tế hoặc cách thay đổi.
-- Thông báo thay đổi sau khi dữ liệu đã được chuyển sang mục đích mới.
-- Không nói rõ cách liên hệ, phản ánh hoặc thực hiện quyền.
+- Only provides a link to a long, hard-to-find, or hard-to-read policy.
+- Uses broad phrases like “improve services” without explaining specific data types and activities.
+- Claims “we do not share data” while SDKs or providers receive data.
+- Asks users to tap agree without providing real choices or a way to change them.
+- Announces changes after data has already been shifted to a new purpose.
+- Fails to clarify how to contact, escalate, or exercise rights.
 
-### Những nội dung cần truyền đạt
+### What Needs to Be Communicated
 
-| Nội dung | Điều cá nhân cần hiểu |
+| Content | What Individuals Need to Understand |
 |---|---|
-| **Ai xử lý** | Tổ chức hoặc đơn vị chịu trách nhiệm, đầu mối liên hệ phù hợp. |
-| **Dữ liệu nào** | Nhóm dữ liệu được thu, tạo ra, suy luận hoặc nhận từ nguồn khác. |
-| **Mục đích** | Vì sao dữ liệu được dùng và mục đích nào là tùy chọn. |
-| **Bên nhận** | Nhóm bên nhận/nhà cung cấp và vai trò xử lý ở mức phù hợp. |
-| **Lựa chọn và quyền** | Có thể bật/tắt, sửa, yêu cầu truy cập/xóa, phản đối hoặc rút đồng ý khi áp dụng như thế nào. |
-| **Lưu giữ** | Tiêu chí hoặc thời hạn lưu phù hợp và điều kiện kết thúc xử lý. |
-| **Rủi ro và biện pháp** | Thông tin cần thiết để người dùng hiểu cách dữ liệu được bảo vệ, nhất là khi có thay đổi hoặc sự cố. |
-| **Kênh hỗ trợ** | Cách liên hệ, khiếu nại, xác minh thông báo hoặc yêu cầu trợ giúp. |
+| **Who processes** | The responsible organization or unit, and appropriate contact points. |
+| **What data** | Data categories collected, generated, inferred, or received from other sources. |
+| **Purposes** | Why data is used and which purposes are optional. |
+| **Recipients** | Categories of recipients/providers and processing roles at an appropriate level. |
+| **Choices and rights** | How to toggle on/off, correct, request access/deletion, object, or withdraw consent where applicable. |
+| **Retention** | Appropriate retention period or criteria and conditions for ending processing. |
+| **Risks and safeguards** | Information needed for users to understand how data is protected, especially during changes or incidents. |
+| **Support channels** | How to contact, complain, verify notices, or request assistance. |
 
-Thông báo minh bạch cần đáp ứng yêu cầu pháp lý áp dụng; bảng này không thay thế việc kiểm tra nội dung bắt buộc theo từng thị trường, loại dữ liệu, mục đích và vai trò tổ chức.
+Transparency notices must satisfy applicable legal requirements; this table does not replace checking mandatory disclosures across specific markets, data types, purposes, and organizational roles.
 
-## 4. Khác biệt trọng tâm và cách hai chức năng bổ trợ nhau
+## 4. Differences in Focus and How Both Functions Complement Each Other
 
-| Tình huống | Control-P cần làm | Communicate-P cần làm |
+| Scenario | What Control-P Must Do | What Communicate-P Must Do |
 |---|---|---|
-| Thêm SDK phân tích | Đánh giá trường dữ liệu, mục đích, bên nhận, quyền, hợp đồng và retention; duyệt trước khi bật. | Cập nhật thông tin minh bạch về loại dữ liệu, mục đích và bên nhận khi cần. |
-| Người dùng tắt tiếp thị | Cập nhật trạng thái, dừng job và kiểm tra các kênh gửi liên quan. | Xác nhận lựa chọn và giải thích phạm vi/hiệu lực thay đổi. |
-| Nhận yêu cầu xóa | Xác minh yêu cầu, truy vết bản sao, xử lý ngoại lệ và kiểm tra kết quả. | Thông báo quy trình, kết quả, thời hạn và giới hạn hợp lệ. |
-| Thay đổi mục đích | Đánh giá lại tính cần thiết, điều kiện xử lý, quyền truy cập và phê duyệt. | Giải thích mục đích mới trước thời điểm phù hợp theo nghĩa vụ áp dụng. |
-| Phát hiện chia sẻ sai | Khoanh vùng, ngăn luồng, bảo toàn bằng chứng, xử lý sự cố. | Thông báo cho bên liên quan/chủ thể/cơ quan khi điều kiện áp dụng được đáp ứng. |
+| Adding an analytics SDK | Assess fields, purposes, recipients, permissions, contracts, and retention; approve before enabling. | Update transparency information on data types, purposes, and recipients as needed. |
+| User disables marketing | Update state, halt jobs, and verify related delivery channels. | Confirm the choice and explain the scope/effective timing of the change. |
+| Receiving a deletion request | Verify request, trace copies, handle exceptions, and verify execution. | Communicate process, outcome, timelines, and legitimate limits. |
+| Purpose change | Re-assess necessity, processing conditions, access rights, and approvals. | Explain the new purpose prior to the appropriate point per applicable obligations. |
+| Improper sharing detected | Contain, stop the flow, preserve evidence, handle incident. | Notify affected parties/subjects/authorities when applicable criteria are met. |
 
-**Control-P tạo nội dung đáng tin để Communicate-P truyền đạt.** Communicate-P cũng tạo tín hiệu ngược: phản hồi, khiếu nại và lựa chọn của cá nhân có thể cho thấy quy trình Control-P chưa đáp ứng kỳ vọng hoặc chưa thực thi đúng.
+**Control-P builds credible substance for Communicate-P to convey.** Communicate-P also creates a feedback signal: feedback, complaints, and individual choices can reveal where Control-P workflows fail to meet expectations or execute properly.
 
-## 5. Ví dụ xuyên suốt: ứng dụng mua sắm dùng dữ liệu vị trí
+## 5. End-to-End Example: Shopping App Using Location Data
 
-Ứng dụng muốn sử dụng vị trí để đề xuất cửa hàng gần người dùng và hỗ trợ chọn địa chỉ giao hàng. Đội sản phẩm dự kiến thu GPS liên tục và gửi đến SDK quảng cáo để cá nhân hóa khuyến mãi.
+An app wants to use location to recommend nearby stores and assist with selecting a delivery address. The product team plans to collect GPS continuously and send it to an advertising SDK to personalize promotions.
 
-### Control-P cần đặt câu hỏi và kiểm soát
+### Questions and Controls Control-P Must Address
 
-1. Mục đích “đề xuất cửa hàng gần” có thể đáp ứng bằng vị trí một lần hoặc khu vực rộng hơn không?
-2. Chức năng giao hàng cần địa chỉ người dùng chọn; có cần lưu lịch sử GPS liên tục không?
-3. SDK quảng cáo có thật sự cần vị trí chính xác? Có hoạt động xử lý khác với mục đích chính không?
-4. Quyền truy cập theo vai trò và mục đích có ngăn đội marketing hoặc dịch vụ khác đọc vị trí chi tiết không?
-5. Khi người dùng tắt quyền vị trí hoặc thay đổi lựa chọn, API, cache, queue và tác vụ gửi có dừng đúng không?
-6. Có thời hạn lưu và quy trình xử lý bản sao ở nhà cung cấp không?
+1. Can the “recommend nearby stores” purpose be fulfilled using one-time location or a broader area?
+2. Delivery requires the user-selected address; is there any need to store continuous GPS history?
+3. Does the advertising SDK truly need precise location? Does it perform processing beyond the primary purpose?
+4. Do role- and purpose-based permissions prevent the marketing team or other services from reading detailed location?
+5. When a user disables location permission or changes choices, do APIs, caches, queues, and delivery jobs stop properly?
+6. Are there retention limits and workflows for handling copies at providers?
 
-### Communicate-P cần giúp người dùng hiểu
+### What Communicate-P Must Help Users Understand
 
-- Vị trí được dùng cho tính năng nào, có phải tùy chọn hay không.
-- Có thể chọn khu vực thủ công hoặc nhập địa chỉ thay cho bật GPS không.
-- Dữ liệu có được chia sẻ cho bên nào, vì mục đích gì.
-- Người dùng thay đổi quyền/tùy chọn ở đâu và điều gì sẽ xảy ra sau khi tắt.
-- Chính sách lưu giữ và các kênh hỗ trợ liên quan.
+- Which features use location and whether it is optional.
+- Whether they can select an area manually or enter an address instead of enabling GPS.
+- Whether data is shared with any party and for what purpose.
+- Where users change permissions/preferences and what happens after turning them off.
+- Retention policies and relevant support channels.
 
-### Kết quả thiết kế có thể chọn
+### Selectable Design Outcome
 
-Một phương án giảm rủi ro là chỉ lấy vị trí khi người dùng chủ động mở tính năng tìm cửa hàng, ưu tiên xử lý cục bộ hoặc dùng khu vực gần đúng, không gửi tọa độ chi tiết cho SDK quảng cáo. Giao diện giải thích rõ lựa chọn; backend và registry nhà cung cấp thực thi đúng cấu hình; kiểm thử xác nhận vị trí không tiếp tục xuất hiện trong telemetry sau khi tính năng kết thúc.
+A risk-reducing option is retrieving location only when the user actively opens the store finder, preferring local processing or approximate region, and not sending detailed coordinates to the advertising SDK. The interface clearly explains choices; the backend and vendor registry enforce the configuration; tests confirm location no longer appears in telemetry after the feature finishes.
 
-Thông báo tốt không thể bù cho việc backend vẫn thu GPS liên tục; backend được cấu hình đúng cũng chưa đủ nếu người dùng không biết việc chia sẻ đang diễn ra. Cần **đồng bộ lời giải thích và hành vi thực tế**.
+A good notice cannot compensate for a backend still collecting GPS continuously; a properly configured backend is also insufficient if users are unaware sharing is happening. **Explanations and actual system behavior must stay synchronized.**
 
-## 6. Thiết kế kiểm soát mục đích và dữ liệu
+## 6. Designing Purpose and Data Controls
 
-Một cách triển khai Control-P là liên kết mục đích với từng đơn vị sử dụng dữ liệu. Một đơn vị có thể xác định bởi trường/nhóm dữ liệu, hoạt động xử lý, hệ thống hoặc bên nhận và phạm vi chủ thể.
+One way to implement Control-P is tying purposes to each data-use unit. A unit can be defined by data field/group, processing activity, system or recipient, and subject scope.
 
-Ví dụ:
+Example:
 
-| Use ID | Dữ liệu | Hoạt động | Mục đích | Kiểm soát |
+| Use ID | Data | Activity | Purpose | Control |
 |---|---|---|---|---|
-| `U-101` | Email | Gửi xác nhận đơn hàng | `send_order_confirmation` | Chỉ dịch vụ đơn hàng đọc; nội dung gửi tối thiểu. |
-| `U-102` | Email | Gửi khuyến mãi | `send_marketing_messages` | Kiểm tra điều kiện/lựa chọn tiếp thị; dừng khi trạng thái thay đổi. |
-| `U-103` | Vùng giao hàng | Gợi ý cửa hàng | `recommend_nearby_stores` | Dùng vùng gần đúng; không cần GPS liên tục. |
-| `U-104` | Mã thiết bị | Phân tích lỗi | `diagnose_app_failures` | Giảm khả năng nhận dạng, thời hạn ngắn và truy cập hạn chế. |
+| `U-101` | Email | Send order confirmation | `send_order_confirmation` | Readable only by order service; minimal payload content. |
+| `U-102` | Email | Send promotions | `send_marketing_messages` | Check marketing conditions/choices; stop when state changes. |
+| `U-103` | Delivery zone | Recommend stores | `recommend_nearby_stores` | Use approximate region; no continuous GPS needed. |
+| `U-104` | Device ID | Failure diagnostics | `diagnose_app_failures` | Reduce identifiability, short retention, and restricted access. |
 
-Mục đích phải cụ thể, có owner và phiên bản. Một mã như `business_improvement` không đủ để quyết định API nào được đọc dữ liệu, trường nào được gửi, khi nào phải xóa hoặc thông tin gì cần thông báo.
+Purposes must be specific, with an owner and version. A generic code like `business_improvement` is insufficient to decide which APIs can read data, which fields can be sent, when data must be deleted, or what needs to be disclosed.
 
-### Gắn policy vào luồng thực thi
+### Binding Policy into the Execution Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng/API
+    participant U as User
+    participant A as App/API
     participant P as Policy Service
     participant D as Data Store
     participant V as Vendor/SDK
-    U->>A: Yêu cầu tính năng
+    U->>A: Feature request
     A->>P: Subject + purpose + action + context
     P-->>A: Allow/Deny + field restrictions
-    alt Được phép
-        A->>D: Truy vấn trường cần thiết
-        D-->>A: Dữ liệu tối thiểu
-        A-->>U: Kết quả theo quyền
-        opt Có bên nhận được duyệt
-            A->>V: Chỉ dữ liệu được cho phép
+    alt Permitted
+        A->>D: Query required fields
+        D-->>A: Minimal data
+        A-->>U: Authorized result
+        opt Approved recipient exists
+            A->>V: Only permitted data
         end
-    else Không được phép
-        A-->>U: Từ chối an toàn
+    else Denied
+        A-->>U: Safe denial
     end
 ```
 
-Không nên tin vào tham số `purpose` do client tùy ý truyền. Backend phải xác định tác vụ từ ngữ cảnh đáng tin cậy, kiểm tra quyền trên từng đối tượng, trạng thái lựa chọn liên quan và policy version. Quyền OAuth scope hoặc vai trò chung không tự chứng minh người gọi được đọc mọi hồ sơ.
+Do not trust a client-supplied `purpose` parameter arbitrarily. The backend must determine the action from trusted context, check per-object authorization, verify relevant preference states, and apply the policy version. An OAuth scope or generic role alone does not prove the caller may read every profile.
 
-## 7. Quản lý hệ sinh thái xử lý dữ liệu
+## 7. Governing the Data Processing Ecosystem
 
-Dữ liệu thường được xử lý bởi nhiều bên: tổ chức, công ty liên kết, nhà cung cấp cloud, công cụ phân tích, đối tác giao hàng, nền tảng AI và bên xử lý phụ. Control-P đòi hỏi **biết và quản lý những quan hệ này**; Communicate-P cần thông tin minh bạch phù hợp về việc chuyển giao và vai trò liên quan.
+Data is commonly processed by many parties: the organization, affiliates, cloud providers, analytics tools, delivery partners, AI platforms, and subprocessors. Control-P requires **knowing and governing these relationships**; Communicate-P requires appropriate transparent information about transfers and relevant roles.
 
-### Hồ sơ hệ sinh thái nên có
+### Ecosystem Records to Maintain
 
-- Tên bên nhận và vai trò trong từng hoạt động.
-- Loại dữ liệu, nhóm chủ thể và mục đích bên nhận được xử lý.
-- Nơi xử lý/chuyển dữ liệu và các bên xử lý tiếp, nếu có.
-- Thỏa thuận, biện pháp bảo vệ, thời hạn, hỗ trợ yêu cầu dữ liệu và xử lý sự cố.
-- Cách xác minh việc xóa/hoàn trả khi hết dịch vụ.
-- Thay đổi nhà cung cấp, mở rộng mục đích hoặc thêm dữ liệu cần review ra sao.
+- Recipient name and role in each activity.
+- Data types, subject groups, and purposes the recipient may process.
+- Processing/transfer locations and onward processors, if any.
+- Agreements, safeguards, retention periods, rights request support, and incident handling.
+- How deletion/return is verified upon service termination.
+- How vendor changes, purpose expansions, or new data additions trigger review.
 
-### Ví dụ kiểm soát nhà cung cấp
+### Vendor Control Examples
 
-| Kiểm soát | Chủ thể chịu trách nhiệm | Bằng chứng |
+| Control | Accountable Party | Evidence |
 |---|---|---|
-| Đánh giá trước tích hợp | Vendor Owner, Privacy, Security | Due diligence, data flow, đánh giá rủi ro. |
-| Xác định mục đích và phạm vi | Data Owner, Legal/Privacy | Hợp đồng, phụ lục xử lý, approved purpose. |
-| Giới hạn kết nối và trường | Engineering, IAM | Cấu hình allowlist, token scope, test payload. |
-| Theo dõi thay đổi | Vendor Owner, Product | Thông báo thay đổi, review, decision log. |
-| Xóa và kết thúc hợp tác | Vendor Owner, Data Owner | Xác nhận xóa/hoàn trả, kiểm tra bản sao và quyền truy cập. |
+| Pre-integration assessment | Vendor Owner, Privacy, Security | Due diligence, data flows, risk assessment. |
+| Purpose and scope definition | Data Owner, Legal/Privacy | Contract, processing addendum, approved purpose. |
+| Connection and field restrictions | Engineering, IAM | Allowlist config, token scopes, payload tests. |
+| Change monitoring | Vendor Owner, Product | Change notices, reviews, decision logs. |
+| Deletion and offboarding | Vendor Owner, Data Owner | Deletion/return confirmations, copy and access checks. |
 
-Communicate-P không có nghĩa phải công bố mọi chi tiết kỹ thuật hoặc bí mật hợp đồng. Mục tiêu là cung cấp thông tin đủ để cá nhân hiểu **những nhóm bên nhận, vai trò, mục đích và lựa chọn/quyền liên quan**, theo phạm vi luật và ngữ cảnh áp dụng.
+Communicate-P does not mean publishing every technical detail or confidential contract term. The goal is providing sufficient information for individuals to understand **recipient categories, roles, purposes, and related choices/rights**, within applicable laws and context.
 
-## 8. Thông báo quyền riêng tư theo lớp và đúng thời điểm
+## 8. Layered and Just-in-Time Privacy Notices
 
-Một chính sách dài có thể cần để giải thích đầy đủ, nhưng người dùng cần thông tin ngay lúc tương tác với tính năng. Cách trình bày theo lớp thường gồm:
+A long policy may be needed to explain everything completely, yet users need information right when interacting with a feature. A layered presentation typically includes:
 
-1. **Thông tin ngắn ngay tại điểm thu thập:** nói rõ dữ liệu, mục đích và hành động người dùng sắp thực hiện.
-2. **Giải thích chi tiết:** liên kết đến bên nhận, retention, quyền, cách thay đổi lựa chọn và thông tin tổ chức.
-3. **Hồ sơ đầy đủ:** chính sách quyền riêng tư và thông tin pháp lý theo quy định, có phiên bản và ngày hiệu lực.
-4. **Thông báo thay đổi:** giải thích mục đích, bên nhận hoặc loại dữ liệu mới trước thời điểm phù hợp; không chôn thay đổi trọng yếu trong tài liệu dài.
+1. **Short info at the point of collection:** clearly states the data, purpose, and action the user is about to take.
+2. **Detailed explanation:** links to recipients, retention, rights, how to change choices, and organizational contact details.
+3. **Full record:** privacy policy and legally mandated information, versioned with effective dates.
+4. **Change notices:** explain new purposes, recipients, or data categories at an appropriate time beforehand; do not bury material changes inside long documents.
 
-### Ví dụ câu chữ
+### Wording Examples
 
-**Chưa rõ:**
+**Unclear:**
 
-> “Chúng tôi có thể thu thập thông tin vị trí để cải thiện dịch vụ và cung cấp trải nghiệm tốt hơn.”
+> “We may collect location information to improve our services and deliver a better experience.”
 
-**Cụ thể hơn:**
+**More Specific:**
 
-> “Khi bạn mở tính năng tìm cửa hàng, ứng dụng có thể sử dụng vị trí gần đúng để sắp xếp các cửa hàng lân cận. Bạn cũng có thể nhập khu vực thủ công. Tính năng không cần theo dõi vị trí liên tục.”
+> “When you open the store locator, the app may use your approximate location to sort nearby stores. You can also enter a region manually. This feature does not require continuous location tracking.”
 
-Ví dụ thứ hai chỉ dùng khi đó đúng là cách hệ thống vận hành. Nếu ứng dụng vẫn lấy GPS liên tục hoặc gửi vị trí cho nhà cung cấp khác, nội dung phải được sửa và hoạt động xử lý phải được xem lại.
+Use the second phrasing only when that is actually how the system operates. If the app still captures continuous GPS or sends location to another provider, the wording must be corrected and the processing activity re-evaluated.
 
-### Các đặc điểm của thông tin hữu ích
+### Characteristics of Useful Information
 
-- Dùng từ đơn giản, câu ngắn, tiêu đề mô tả đúng nội dung.
-- Đặt thông tin quan trọng trước, không buộc người dùng đọc nhiều trang mới biết mục đích.
-- Phân biệt chức năng thiết yếu và chức năng tùy chọn.
-- Giải thích lựa chọn, hệ quả và cách thay đổi ở nơi dễ tìm.
-- Hỗ trợ ngôn ngữ, độ tuổi, khả năng tiếp cận và bối cảnh sử dụng.
-- Cập nhật theo thực tế xử lý và ghi phiên bản.
-- Cung cấp kênh hỏi/đề nghị hỗ trợ dễ xác minh.
+- Use plain words, short sentences, and descriptive headings.
+- Put important information first; do not force users to read multiple pages to learn the purpose.
+- Distinguish essential functions from optional features.
+- Explain choices, consequences, and how to change them in easy-to-find locations.
+- Support appropriate languages, age levels, accessibility, and usage contexts.
+- Keep aligned with actual processing and track versions.
+- Provide verifiable channels to ask questions or request support.
 
-Với trẻ em hoặc nhóm có nhu cầu hỗ trợ đặc biệt, phải thiết kế cách truyền đạt phù hợp và xem xét vai trò người đại diện theo quy định. Không mặc định một thông báo dành cho người trưởng thành là đủ cho mọi nhóm.
+For children or groups needing special support, design appropriate communication and consider guardian/representative roles per regulations. Do not assume a single notice written for adults suffices for every group.
 
-## 9. Cơ chế giao tiếp không chỉ là thông báo
+## 9. Communication Mechanisms Beyond Static Notices
 
-Communicate-P không dừng ở việc xuất bản chính sách. Giao tiếp hai chiều giúp cá nhân hiểu, đặt câu hỏi, thay đổi lựa chọn và thực hiện quyền.
+Communicate-P does not stop at publishing a policy. Two-way communication helps individuals understand, ask questions, change preferences, and exercise rights.
 
-| Cơ chế | Mục tiêu | Bằng chứng vận hành |
+| Mechanism | Objective | Operational Evidence |
 |---|---|---|
-| Trung tâm quyền riêng tư | Xem và quản lý các lựa chọn tập trung. | Giao diện, trạng thái và log thay đổi. |
-| Thông báo theo sự kiện | Báo khi mục đích hoặc việc chia sẻ thay đổi. | Bản thông báo, nhóm nhận, thời điểm và phiên bản. |
-| Cổng yêu cầu dữ liệu | Gửi yêu cầu truy cập, sửa, xóa hoặc quyền khác khi áp dụng. | Ticket, xác minh, thời gian xử lý, kết quả. |
-| Kênh hỗ trợ | Giải thích cách xử lý, nhận phản hồi và khiếu nại. | SLA, nội dung trả lời, phân loại chủ đề. |
-| Xác nhận lựa chọn | Giúp cá nhân biết lựa chọn đã được lưu và có hiệu lực ra sao. | Consent/preference receipt, phiên bản và timestamp. |
-| Thông tin sự cố | Giải thích sự việc và biện pháp bảo vệ khi có nghĩa vụ/nhu cầu. | Bản duyệt, danh sách người nhận, bằng chứng gửi và cập nhật. |
+| Privacy center | View and manage choices centrally. | Interface, states, and change logs. |
+| Event-driven notices | Notify when purposes or sharing change. | Notice copy, recipient group, timestamp, and version. |
+| Data request portal | Submit access, correction, deletion, or other requests where applicable. | Tickets, verification, turnaround time, outcomes. |
+| Support channels | Explain processing, receive feedback and complaints. | SLAs, response contents, topic categorization. |
+| Choice confirmations | Let individuals know choices were saved and how they take effect. | Consent/preference receipts, versions, and timestamps. |
+| Incident communications | Explain events and protective measures when required/needed. | Approved text, recipient lists, delivery proof, and updates. |
 
-Một nút “Quản lý quyền riêng tư” không có ý nghĩa nếu thao tác không thay đổi backend. Phải kiểm tra việc thay đổi lựa chọn được truyền tới các hệ thống downstream, queue, chiến dịch gửi và nhà cung cấp trong phạm vi phù hợp.
+A “Manage Privacy” button means nothing if interacting with it does not alter backend behavior. Verify that preference changes propagate to downstream systems, queues, delivery campaigns, and providers within appropriate scope.
 
-## 10. Đo hiệu lực Control-P và Communicate-P
+## 10. Measuring Effectiveness of Control-P and Communicate-P
 
-Không đo hai chức năng chỉ bằng số lượng chính sách hoặc lượt người dùng nhấn “Đồng ý”. Nên kiểm tra **kiểm soát đã hoạt động** và **người dùng có thể hiểu/hành động**.
+Do not measure these two Functions solely by policy count or how many users click “Agree”. Check whether **controls actually work** and **users can understand and act**.
 
-| Miền | Chỉ số minh họa | Cách kiểm tra |
+| Domain | Illustrative Metric | How to Check |
 |---|---|---|
-| Mục đích | Tỷ lệ data-use unit có purpose được xác minh. | Đối chiếu catalog với API, SDK, event và bên nhận. |
-| Giảm thiểu | Số trường không cần được loại khỏi luồng mới. | So schema trước/sau, traffic và kiểm thử. |
-| Quyền truy cập | Tỷ lệ test truy cập chéo bị chặn đúng. | Negative test theo tenant, vai trò và đối tượng. |
-| Nhà cung cấp | Tỷ lệ bên xử lý có hồ sơ mục đích, owner và review còn hiệu lực. | Kiểm tra danh mục, hợp đồng, thay đổi và bằng chứng. |
-| Quyền dữ liệu | Tỷ lệ yêu cầu được xử lý đúng quy trình/hạn áp dụng. | Lấy mẫu end-to-end, xem ngoại lệ và kiểm tra downstream. |
-| Minh bạch | Tỷ lệ người tham gia hiểu đúng mục đích trong usability test. | Thử nghiệm câu hỏi tình huống, không chỉ hỏi “có hiểu không?”. |
-| Cập nhật thông tin | Thời gian từ thay đổi xử lý đến cập nhật thông báo phù hợp. | So sánh change log, phiên bản và thời điểm phát hành. |
-| Giao tiếp | Tỷ lệ phản hồi được giải quyết, số điểm gây hiểu nhầm lặp lại. | Phân tích ticket/khiếu nại theo chủ đề và mức ảnh hưởng. |
+| Purpose | Percentage of data-use units with verified purpose. | Reconcile catalog against APIs, SDKs, events, and recipients. |
+| Minimization | Number of unnecessary fields removed from new flows. | Compare pre/post schemas, traffic, and tests. |
+| Access rights | Percentage of cross-access tests blocked properly. | Negative tests by tenant, role, and object. |
+| Vendors | Percentage of processors with valid purpose, owner, and review records. | Inspect catalogs, contracts, changes, and evidence. |
+| Data rights | Percentage of requests fulfilled per applicable workflow/deadlines. | End-to-end sampling, exception review, and downstream checks. |
+| Transparency | Percentage of participants understanding purposes correctly in usability tests. | Scenario-based comprehension tests, not just asking “do you understand?”. |
+| Notice updates | Time from processing change to appropriate notice update. | Compare change logs, versions, and release timestamps. |
+| Communication | Percentage of feedback resolved; count of recurring misunderstandings. | Analyze tickets/complaints by topic and impact. |
 
-Các KPI là gợi ý quản trị, không phải ngưỡng bắt buộc của NIST. Định nghĩa mẫu số, tử số, kỳ đo và nguồn phải ổn định. Tỷ lệ cao có thể gây hiểu nhầm nếu mẫu số thiếu SDK hoặc nhà cung cấp mới.
+KPIs are governance suggestions, not mandatory NIST thresholds. Denominator, numerator, measurement period, and sources must stay consistent. High percentages can mislead if the denominator omits new SDKs or providers.
 
-### Ví dụ dashboard điều hành
+### Example Executive Dashboard
 
-| Chỉ số | Kỳ hiện tại (minh họa) | Mục tiêu nội bộ | Ghi chú |
+| Metric | Current Period (Illustrative) | Internal Target | Notes |
 |---|---:|---:|---|
-| Data-use unit có purpose được xác minh | 92% | 98% | Tách riêng luồng rủi ro cao. |
-| API có kiểm tra quyền theo đối tượng | 96% | 100% | Tính theo endpoint xử lý dữ liệu cá nhân trong scope. |
-| Bên xử lý được rà soát | 88% | 100% | Vendor mới chưa thể bỏ qua. |
-| Kiểm thử hiểu thông báo đạt tiêu chí | 81% | 90% | Đánh giá theo câu hỏi tình huống. |
-| Yêu cầu quyền xử lý đúng hạn nội bộ | 97% | 100% | Ngoại lệ được thống kê riêng. |
+| Data-use units with verified purpose | 92% | 98% | Separate out high-risk flows. |
+| APIs enforcing object-level authorization | 96% | 100% | Measured across in-scope endpoints handling personal data. |
+| Processors reviewed | 88% | 100% | New vendors cannot be bypassed. |
+| Notice comprehension tests passing criteria | 81% | 90% | Evaluated via scenario questions. |
+| Rights requests handled within internal SLA | 97% | 100% | Exceptions tracked separately. |
 
-Các con số chỉ minh họa. Không tự nhận đây là mức chứng nhận hoặc ngưỡng chuẩn NIST; mục tiêu phải dựa trên rủi ro, nghĩa vụ và khả năng vận hành của tổ chức.
+Numbers are illustrative only. Do not claim these as certification levels or official NIST benchmarks; targets must rest on organizational risk, obligations, and operational capacity.
 
-## 11. Tích hợp hai chức năng vào SDLC
+## 11. Integrating Both Functions into the SDLC
 
-Để tránh việc chỉ cập nhật tài liệu vào cuối dự án, nên gắn Control-P và Communicate-P vào các cổng vòng đời phát triển:
+To avoid updating documentation only at the end of a project, embed Control-P and Communicate-P into development lifecycle gates:
 
 ```mermaid
 flowchart TD
-    A[Đề xuất tính năng] --> B[Purpose và data mapping]
-    B --> C[Control-P: quyền, field, vendor, retention]
+    A[Feature proposal] --> B[Purpose and data mapping]
+    B --> C[Control-P: permissions, fields, vendors, retention]
     C --> D[Communicate-P: notice, choice, support]
-    D --> E[PIA/DPIA và review rủi ro nếu cần]
-    E --> F[Build và test]
-    F --> G[Đối chiếu behavior với notice/policy]
-    G --> H[Release có điều kiện]
-    H --> I[Monitor, feedback và audit]
-    I -->|Thay đổi| B
+    D --> E[PIA/DPIA and risk review if needed]
+    E --> F[Build and test]
+    F --> G[Reconcile behavior with notice/policy]
+    G --> H[Conditional release]
+    H --> I[Monitor, feedback, and audit]
+    I -->|Changes| B
 ```
 
-### Cổng review cho thay đổi
+### Change Review Gate
 
-Khi thêm trường, endpoint, SDK, vendor hoặc mục đích:
+When adding fields, endpoints, SDKs, vendors, or purposes:
 
-1. Tạo/ cập nhật data-use unit và xác nhận owner.
-2. Xác định mục đích, tính cần thiết, quyền, bên nhận, retention và điều kiện xử lý.
-3. Cập nhật policy/configuration, phân quyền và kiểm soát ở API/pipeline.
-4. Xác định thông tin người dùng cần được cung cấp, thời điểm và cơ chế lựa chọn.
-5. Kiểm thử cả **hành vi hệ thống** lẫn **tính chính xác của thông báo**.
-6. Lưu bằng chứng phê duyệt, policy version, kết quả test và ngày có hiệu lực.
+1. Create/update the data-use unit and confirm the owner.
+2. Specify purpose, necessity, permissions, recipients, retention, and processing conditions.
+3. Update policies/configurations, access controls, and API/pipeline restrictions.
+4. Determine user disclosures needed, timing, and choice mechanisms.
+5. Test both **system behavior** and **notice accuracy**.
+6. Archive approval evidence, policy versions, test results, and effective dates.
 
-Ví dụ một API trả thêm `birthDate` phải kích hoạt review dữ liệu và mục đích; không thể chỉ thêm trường vào schema. Một vendor mới nhận event cần có đánh giá hệ sinh thái, thỏa thuận, phân quyền và thông tin minh bạch phù hợp.
+For example, an API adding `birthDate` must trigger a data and purpose review; you cannot just add the field to a schema. A new vendor receiving events requires an ecosystem assessment, agreements, access limits, and appropriate transparency disclosures.
 
-## 12. Tình huống: thay đổi mục đích sử dụng dữ liệu
+## 12. Scenario: Changing Data Processing Purpose
 
-**Bối cảnh:** ứng dụng tài chính thu email để gửi biên nhận giao dịch. Nhóm marketing muốn dùng cùng email để gửi khuyến mãi, và đề xuất tải danh sách sang nền tảng chiến dịch.
+**Context:** A financial app collects email addresses to send transaction receipts. The marketing team wants to use the same email addresses to send promotions and proposes uploading the list to a campaign platform.
 
 ### Control-P
 
-- Tách hoạt động xác nhận giao dịch khỏi hoạt động tiếp thị.
-- Xác định điều kiện/căn cứ xử lý và lựa chọn cần có cho mục đích tiếp thị theo quy định áp dụng.
-- Kiểm tra người dùng nào đủ điều kiện nhận, trạng thái lựa chọn hiện hành và nguồn dữ liệu.
-- Chỉ chuyển trường cần thiết cho vendor, giới hạn quyền, retention, hợp đồng và bên xử lý phụ.
-- Khi người dùng thay đổi lựa chọn, dừng các job/queue và kiểm tra bên nhận.
+- Separate transaction confirmation activities from marketing activities.
+- Determine processing conditions/lawful bases and choices required for marketing under applicable regulations.
+- Check which users are eligible, current choice states, and data provenance.
+- Transfer only needed fields to the vendor, limiting access, retention, contracts, and subprocessors.
+- When a user changes their choice, stop jobs/queues and check the recipient.
 
 ### Communicate-P
 
-- Giải thích rõ email giao dịch và email tiếp thị là hai loại thông tin khác nhau.
-- Đặt lựa chọn tiếp thị dễ tìm, không ép buộc để sử dụng chức năng giao dịch nếu không có cơ sở.
-- Nói rõ nền tảng chiến dịch/nhóm bên nhận có liên quan và cách thay đổi lựa chọn.
-- Cung cấp xác nhận khi lựa chọn được cập nhật.
+- Clearly explain that transactional emails and marketing emails are two distinct types of communications.
+- Make marketing choices easy to find, without coercing users to accept them to use transactional features when no basis applies.
+- Clarify the campaign platform/recipient category involved and how to change preferences.
+- Provide confirmation when preferences are updated.
 
-### Kiểm chứng
+### Verification
 
-1. Tạo tài khoản thử không bật tiếp thị; xác minh không có email quảng cáo.
-2. Bật lựa chọn theo luồng phù hợp; xác minh hệ thống chỉ gửi tới đúng nhóm đủ điều kiện.
-3. Tắt lựa chọn; xác minh chiến dịch, queue và vendor không tiếp tục gửi ngoài phạm vi cho phép.
-4. Kiểm tra thông báo đang hiển thị khớp với payload thực tế.
+1. Create a test account with marketing disabled; verify no promotional emails are sent.
+2. Enable the choice via the proper flow; verify the system sends only to eligible groups.
+3. Disable the choice; verify campaigns, queues, and vendors stop sending outside permitted scope.
+4. Verify displayed notices match actual payloads.
 
-Nếu thông báo nói “email chỉ dùng cho biên nhận” nhưng hệ thống chuyển sang marketing, đó là **mismatch** cần xử lý ở cả Control-P và Communicate-P. Không thể sửa bằng cách chỉ thêm một câu chung chung vào chính sách.
+If the notice states “email is used only for receipts” while the system forwards it to marketing, that is a **mismatch** requiring remediation in both Control-P and Communicate-P. It cannot be fixed simply by adding a vague sentence to the policy.
 
-## 13. Quan hệ với PIA/DPIA và các yêu cầu khác
+## 13. Relationship with PIA/DPIA and Other Requirements
 
-Control-P và Communicate-P có thể tạo bằng chứng và biện pháp cho PIA/DPIA:
+Control-P and Communicate-P generate evidence and safeguards for PIA/DPIA:
 
-- **Identify-P:** cung cấp hiểu biết về hệ thống, dữ liệu và chủ thể.
-- **Govern-P:** xác định owner, quyền quyết định, chính sách và giám sát.
-- **Control-P:** thực thi mục đích, giới hạn dữ liệu, quyền, chia sẻ và vòng đời.
-- **Communicate-P:** bảo đảm cá nhân được thông tin và có kênh tương tác.
-- **Protect-P:** hỗ trợ bảo mật, kiểm soát truy cập, bảo vệ dữ liệu và hệ thống.
+- **Identify-P:** supplies understanding of systems, data, and subjects.
+- **Govern-P:** establishes owners, decision rights, policies, and oversight.
+- **Control-P:** enforces purposes, data limits, rights, sharing, and lifecycle.
+- **Communicate-P:** ensures individuals are informed and have interaction channels.
+- **Protect-P:** supports security, access control, data protection, and system protection.
 
-Trong một PIA/DPIA về phân tích hành vi, Control-P có thể dẫn đến giảm trường, giới hạn consumer, xóa dữ liệu hết mục đích và kiểm soát vendor. Communicate-P có thể dẫn đến thông báo mới, cài đặt riêng tư mặc định, lựa chọn dễ hiểu và cơ chế hỏi/đề nghị. Đánh giá sau đó cần xác minh **biện pháp có hiệu quả với rủi ro đối với cá nhân**, không chỉ xác nhận hai function đã được “triển khai”.
+In a PIA/DPIA for behavioral analytics, Control-P may lead to field reduction, consumer restrictions, deleting data once purposes end, and vendor controls. Communicate-P may lead to new notices, privacy-protective defaults, understandable choices, and inquiry mechanisms. Subsequent assessment must verify whether **safeguards effectively address risks to individuals**, not merely whether the two Functions were “implemented”.
 
-### Không đồng nhất framework với luật hoặc chứng nhận
+### Do Not Confuse the Framework with Law or Certification
 
-NIST Privacy Framework là một khung quản lý rủi ro có thể dùng để tổ chức và trao đổi công việc. Việc mapping một hoạt động vào Control-P hoặc Communicate-P:
+The NIST Privacy Framework is a risk management framework used to organize and communicate work. Mapping an activity to Control-P or Communicate-P:
 
-- Không tự động chứng minh tuân thủ mọi luật bảo vệ dữ liệu.
-- Không thay thế tư vấn pháp lý hoặc phân tích vai trò/điều kiện xử lý.
-- Không tự tạo chứng nhận NIST hay kết quả kiểm toán độc lập.
-- Không chứng minh kiểm soát có hiệu lực nếu thiếu bằng chứng vận hành.
+- Does not automatically prove compliance with all data protection laws.
+- Does not replace legal counsel or role/processing condition analysis.
+- Does not create a NIST certification or independent audit opinion.
+- Does not prove controls work without operational evidence.
 
-Tổ chức cần lựa chọn phiên bản framework, xác định Profile mục tiêu và mapping tới tiêu chí luật, hợp đồng, chính sách hoặc chuẩn khác của mình. Khi tiêu chuẩn cập nhật, cần đánh giá tác động của phiên bản mới trước khi thay đổi baseline.
+Organizations must select a framework version, define a target Profile, and map to their applicable legal, contractual, policy, or other standard criteria. When standards update, assess the impact of the new version before changing baselines.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Xem Control-P chỉ là IAM. | Bỏ sót mục đích, tính cần thiết, retention, bên nhận và quyền chủ thể. | Đánh giá toàn bộ cách dữ liệu được xử lý. |
-| Xem Communicate-P là viết privacy policy. | Thông tin không đến đúng lúc, không dễ hiểu và không có cơ chế hành động. | Kết hợp notice, preference, request, support và cập nhật. |
-| Tách chính sách khỏi hệ thống. | Cấu hình thực tế mâu thuẫn với nội dung đã công bố. | Đối chiếu schema, SDK, traffic, contract và phiên bản notice. |
-| Cho rằng bật quyền hệ điều hành là sự đồng ý cho mọi mục đích. | Nhầm quyền kỹ thuật với điều kiện xử lý dữ liệu. | Đánh giá mục đích và cơ sở/điều kiện riêng. |
-| Chỉ kiểm tra bên xử lý trực tiếp. | Không biết subprocessors hoặc luồng chuyển tiếp dữ liệu. | Lập bản đồ hệ sinh thái và theo dõi thay đổi. |
-| Đo số click “Đồng ý”. | Không chứng minh người dùng hiểu hoặc có lựa chọn thực chất. | Kiểm thử hiểu biết, khả năng từ chối và thay đổi lựa chọn. |
-| Thông báo càng dài càng được coi là minh bạch. | Người dùng khó tìm thông tin quan trọng. | Dùng nội dung theo lớp, rõ và đúng ngữ cảnh. |
-| Cập nhật notice nhưng không đổi pipeline. | Giao tiếp hứa điều hệ thống không thực hiện. | Có release gate kiểm tra behavior và notice cùng nhau. |
-| Dùng mapping như bằng chứng đạt chuẩn. | Tạo cảm giác tuân thủ giả tạo. | Lưu bằng chứng, kiểm tra hiệu lực và đánh giá pháp lý riêng. |
+| Treating Control-P as only IAM. | Misses purposes, necessity, retention, recipients, and subject rights. | Evaluate the entire way data is processed. |
+| Treating Communicate-P as writing a privacy policy. | Information arrives too late, is hard to understand, and lacks actionable mechanisms. | Combine notices, preferences, requests, support, and updates. |
+| Separating policies from systems. | Actual configurations contradict published statements. | Reconcile schemas, SDKs, traffic, contracts, and notice versions. |
+| Assuming OS permission grants consent for all purposes. | Confuses technical permissions with data processing conditions. | Assess purposes and separate bases/conditions. |
+| Checking only direct processors. | Unaware of subprocessors or onward data transfers. | Map the ecosystem and track changes. |
+| Measuring clicks on “Agree”. | Does not prove users understand or have meaningful choice. | Test comprehension, ability to decline, and changing preferences. |
+| Treating longer notices as more transparent. | Users struggle to find key information. | Use layered, clear, context-appropriate disclosures. |
+| Updating notices without changing pipelines. | Communication promises what the system does not do. | Enforce release gates checking behavior and notices together. |
+| Using mappings as compliance proof. | Creates a false sense of compliance. | Maintain evidence, verify effectiveness, and perform separate legal assessment. |
 
-## 15. Checklist triển khai Control-P và Communicate-P
+## 15. Implementation Checklist for Control-P and Communicate-P
 
 **Control-P**
 
-- [ ] Mỗi hoạt động sử dụng dữ liệu có mục đích cụ thể, owner và phiên bản phê duyệt.
-- [ ] Trường dữ liệu được giảm thiểu và gắn với tác vụ/bên nhận.
-- [ ] Phân quyền được kiểm tra theo vai trò, đối tượng, tenant và mục đích.
-- [ ] Bên nhận, vendor, subprocessor và luồng dữ liệu được kiểm kê, đánh giá và quản lý thay đổi.
-- [ ] Có cơ chế thực thi lựa chọn/quyền của cá nhân qua API, queue, cache và các bên nhận liên quan.
-- [ ] Có retention, xóa và xử lý ngoại lệ được xác minh ở bản sao và hệ thống downstream.
-- [ ] Các thay đổi về mục đích, trường, vendor hoặc xử lý AI kích hoạt review tương ứng.
-- [ ] Có bằng chứng cấu hình, test, log, phê duyệt và chủ sở hữu chịu trách nhiệm.
+- [ ] Every data usage activity has a specific purpose, owner, and approved version.
+- [ ] Data fields are minimized and bound to tasks/recipients.
+- [ ] Access controls are tested by role, object, tenant, and purpose.
+- [ ] Recipients, vendors, subprocessors, and data flows are inventoried, assessed, and change-managed.
+- [ ] Mechanisms enforce individual choices/rights across APIs, queues, caches, and relevant recipients.
+- [ ] Retention, deletion, and exception handling are verified across copies and downstream systems.
+- [ ] Changes to purposes, fields, vendors, or AI processing trigger corresponding reviews.
+- [ ] Evidence exists for configurations, tests, logs, approvals, and accountable owners.
 
 **Communicate-P**
 
-- [ ] Thông báo phản ánh đúng dữ liệu, mục đích, bên nhận và thời hạn thực tế.
-- [ ] Thông tin quan trọng xuất hiện đúng thời điểm và dễ tìm.
-- [ ] Ngôn ngữ phù hợp đối tượng, độ tuổi, khả năng tiếp cận và bối cảnh.
-- [ ] Phân biệt chức năng cần thiết với lựa chọn tùy chọn và giải thích hệ quả.
-- [ ] Cá nhân có thể tìm cách thay đổi lựa chọn và thực hiện quyền khi áp dụng.
-- [ ] Có cơ chế phản hồi/hỗ trợ, xác minh thông báo và cập nhật khi thực hành thay đổi.
-- [ ] Nội dung và luồng hệ thống được kiểm thử đồng bộ trước phát hành.
-- [ ] Có bằng chứng phiên bản, phê duyệt, thời điểm gửi và phản hồi.
+- [ ] Notices accurately reflect actual data, purposes, recipients, and retention periods.
+- [ ] Key information appears at the right time and is easy to find.
+- [ ] Language suits target audience, age, accessibility, and context.
+- [ ] Essential functions are distinguished from optional choices with consequences explained.
+- [ ] Individuals can find how to change preferences and exercise rights where applicable.
+- [ ] Feedback/support, notice verification, and update mechanisms operate when practices change.
+- [ ] Copy and system flows are tested in sync prior to release.
+- [ ] Evidence exists for versions, approvals, delivery timing, and feedback.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Control-P khác Protect-P ở điểm trọng tâm nào?
-2. Vì sao Communicate-P không thể chỉ là một trang chính sách quyền riêng tư?
-3. Nếu backend vẫn gửi GPS cho SDK sau khi người dùng tắt tính năng, tổ chức cần kiểm tra function nào và vì sao?
-4. Tại sao cùng một email được dùng cho giao dịch và tiếp thị cần được quản lý như những hoạt động sử dụng khác nhau?
-5. Những bằng chứng nào cho thấy một lựa chọn trong giao diện thực sự có hiệu lực ở backend và bên nhận?
-6. Việc mapping kiểm soát vào NIST Privacy Framework có tự chứng minh tuân thủ pháp luật hoặc có chứng nhận không?
+1. How does Control-P differ from Protect-P in focus?
+2. Why can Communicate-P not be just a single privacy policy webpage?
+3. If the backend still sends GPS to an SDK after a user disables the feature, which Functions must the organization inspect and why?
+4. Why should the same email used for transactions and marketing be managed as distinct usage activities?
+5. What evidence demonstrates that a UI choice actually takes effect in the backend and at recipients?
+6. Does mapping controls to the NIST Privacy Framework automatically prove legal compliance or confer certification?
 
-**Control-P quản lý cách dữ liệu được xử lý; Communicate-P giúp cá nhân hiểu cách xử lý đó và tương tác có ý nghĩa.** Khi hai chức năng được liên kết với trách nhiệm, cấu hình, quy trình, trải nghiệm người dùng và bằng chứng vận hành, tổ chức có thể giảm khoảng cách giữa chính sách và thực tế, đồng thời củng cố niềm tin mà không đánh đổi quyền riêng tư của cá nhân.
+**Control-P governs how data is processed; Communicate-P helps individuals understand that processing and interact meaningfully.** When both Functions are linked with accountability, configurations, processes, user experience, and operational evidence, organizations can close the gap between policy and reality while strengthening trust without compromising individual privacy.

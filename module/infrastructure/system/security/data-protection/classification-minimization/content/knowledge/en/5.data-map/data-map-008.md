@@ -1,162 +1,162 @@
-# Bản sao tạm thời trong Data map
+# Temporary Data Copies in the Data Map
 
-**Bản sao tạm thời (temporary data copy)** là dữ liệu được sao chép hoặc tạo ra trong một khoảng thời gian nhằm phục vụ thao tác ngắn hạn như xử lý yêu cầu, truyền giữa các dịch vụ, tăng tốc truy vấn, chuyển đổi định dạng, tạo báo cáo hoặc khôi phục khi xử lý lỗi. Bản sao có thể nằm trong bộ nhớ, ổ đĩa, hàng đợi, cache, vùng staging, bộ đệm của agent hoặc kho lưu trữ bên ngoài. Từ “tạm thời” mô tả **mục đích và vòng đời dự kiến**, không bảo đảm dữ liệu được xóa ngay sau khi dùng.
+A **temporary data copy** is data copied or generated for a period of time to serve short-term operations such as request processing, inter-service transfer, query acceleration, format conversion, report generation, or error recovery. Copies can reside in memory, on disk, in queues, caches, staging areas, agent buffers, or external storage repositories. The word "temporary" describes **intended purpose and lifecycle**, not a guarantee that data is deleted immediately after use.
 
-Ví dụ, dịch vụ tiếp nhận yêu cầu hỗ trợ đọc địa chỉ giao hàng từ hệ thống chính và lưu phản hồi vào cache trong vài phút. Cache đó đang giữ một bản sao có thể chứa dữ liệu cá nhân; dù không phải nơi ghi nhận chính thức, nó vẫn cần được kiểm kê, phân loại, kiểm soát quyền đọc, giới hạn thời gian tồn tại và được xử lý khi dữ liệu gốc thay đổi hoặc phải xóa.
+For example, a support-request service reads a shipping address from the primary system and stores the response in a cache for a few minutes. That cache holds a copy that may contain personal data; even though it is not the authoritative record, it still needs to be inventoried, classified, access-controlled, time-bounded, and handled when the original data changes or must be deleted.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, bản đồ dữ liệu (data map) phải cho thấy dữ liệu đến từ đâu, đi qua đâu, được ai sử dụng và tồn tại trong bao lâu. Việc nhận diện bản sao tạm thời nối trực tiếp với phân loại nhạy cảm, mục đích sử dụng, phạm vi chia sẻ, masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao cùng dữ liệu kiểm thử trong toàn bộ vòng đời.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, the data map must show where data comes from, where it passes through, who uses it, and how long it persists. Identifying temporary copies connects directly to sensitivity classification, usage purpose, sharing scope, masking, collection limits, retention, data deletion, and protecting logs, copies, and test data across the entire lifecycle.
 
-## 1. Thế nào là một bản sao tạm thời?
+## 1. What Is a Temporary Data Copy?
 
-Giả sử cơ sở dữ liệu đơn hàng là nguồn có thẩm quyền về trạng thái giao hàng. Khi người dùng mở trang theo dõi, ứng dụng có thể:
+Suppose the orders database is the authoritative source for delivery status. When a user opens the tracking page, the application may:
 
-1. Đọc trạng thái và địa chỉ giao từ database.
-2. Đưa một phần dữ liệu vào cache để giảm tải.
-3. Gửi event trạng thái vào message broker.
-4. Tạo file trung gian cho job tổng hợp.
-5. Ghi metadata sự kiện vào log và telemetry.
-6. Kết xuất một file CSV để phục vụ kiểm tra ngắn hạn.
+1. Read status and delivery address from the database.
+2. Put a subset of data into a cache to reduce load.
+3. Send a status event into a message broker.
+4. Create an intermediate file for an aggregation job.
+5. Write event metadata into logs and telemetry.
+6. Export a CSV file for short-term verification.
 
-Các bước 2, 3, 4 và 6 tạo ra các bản sao hoặc dữ liệu dẫn xuất có vòng đời riêng. Bước 5 cũng có thể tạo ra bản sao của **thông tin nguồn** nếu cấu hình ghi log thiếu kiểm soát. Về quản trị, một dữ liệu nằm trong cache, hàng đợi hay file tạm vẫn là tài sản cần bảo vệ khi có thể đọc hoặc khôi phục nội dung của nó.
+Steps 2, 3, 4, and 6 create copies or derived data with distinct lifecycles. Step 5 can also create a copy of **source information** if logging configuration lacks controls. In governance terms, data sitting in a cache, queue, or temp file remains an asset needing protection whenever its content can be read or recovered.
 
-### Phân biệt với dữ liệu gốc và bản sao lâu dài
+### Distinguishing from Source Data and Long-Term Copies
 
-| Loại dữ liệu | Vai trò | Ví dụ | Lưu ý |
+| Data Type | Role | Example | Note |
 | --- | --- | --- | --- |
-| **System of record (SoR)** | Nơi có thẩm quyền xác nhận và cập nhật giá trị nghiệp vụ trong phạm vi xác định | Database đơn hàng quản lý trạng thái đơn | Không nhất thiết chứa tất cả thuộc tính của thực thể |
-| **Bản sao tạm thời** | Giữ dữ liệu để hoàn tất công việc ngắn hạn hoặc tăng hiệu năng | File upload tạm, queue message, cache có TTL | TTL có thể không được thực thi như dự kiến; có thể tồn tại bản sao phụ |
-| **Read model / search index** | Bản sao phục vụ truy vấn và tìm kiếm | Index ticket, bảng trạng thái cho dashboard | Có thể được duy trì lâu dài, không nên mặc định gọi là tạm thời |
-| **Backup / archive** | Phục vụ khôi phục hoặc lưu theo chính sách | Snapshot database, bản sao phục hồi thảm họa | Có retention và nghĩa vụ riêng; không cùng vòng đời với file tạm |
-| **Dữ liệu dẫn xuất** | Tạo ra từ phép tổng hợp, biến đổi hoặc suy luận | Thống kê số đơn trễ theo tuần | Cần đánh giá khả năng liên kết và tái nhận diện, không mặc nhiên ít nhạy cảm |
+| **System of record (SoR)** | Authoritative place to confirm and update business values within a defined scope | Orders database managing order status | Does not necessarily hold every attribute of an entity |
+| **Temporary copy** | Holds data to complete short-term work or boost performance | Temp upload file, queue message, cache with TTL | TTL may not be enforced as intended; secondary copies may exist |
+| **Read model / search index** | Copy serving queries and search | Ticket index, dashboard status table | May be maintained long-term; should not be called temporary by default |
+| **Backup / archive** | Serves recovery or policy-mandated storage | Database snapshot, disaster recovery copy | Has separate retention and obligations; does not share temp file lifecycle |
+| **Derived data** | Created from aggregation, transformation, or inference | Weekly late-order statistics | Must assess linkability and re-identification, not inherently less sensitive |
 
-Một hàng đợi vốn được thiết kế chỉ lưu message trong thời gian ngắn có thể trở thành nơi lưu giữ kéo dài khi consumer gặp lỗi. Tương tự, file tạm được tạo để xử lý một request có thể tồn tại hàng tuần nếu tiến trình bị dừng trước khi chạy bước xóa. Chính vì vậy cần xem **vòng đời thực tế**, không chỉ dự định thiết kế.
+A queue designed to store messages briefly can become a prolonged retention point when consumers fail. Similarly, a temp file created to handle one request can persist for weeks if the process stops before running its cleanup step. That is why **actual lifecycle**, not just design intent, must be examined.
 
-## 2. Vì sao bản sao tạm thời dễ bị bỏ sót trong data map?
+## 2. Why Are Temporary Copies Easily Missed in a Data Map?
 
-Inventory thường bắt đầu từ database chính, bảng nghiệp vụ và kho tài liệu. Nhưng bản sao tạm lại có thể được tạo tự động bởi framework, thư viện, nền tảng cloud, công cụ giám sát hoặc quy trình xử lý bất đồng bộ:
+Inventorying often starts with primary databases, business tables, and document stores. Yet temporary copies can be created automatically by frameworks, libraries, cloud platforms, monitoring tools, or asynchronous processing workflows:
 
-- Ứng dụng tạo file tạm khi xử lý upload, giải nén, xuất PDF/CSV, chuyển đổi ảnh hoặc quét virus.
-- Reverse proxy và API gateway có thể buffer body request/response; công cụ APM có thể giữ thông tin truy vấn.
-- Database engine có thể dùng vùng tạm, temp table, spill-to-disk hoặc snapshot phục vụ truy vấn.
-- Redis hay cache trong bộ nhớ giữ object để tăng tốc nhưng có thể tạo snapshot hoặc persistence tùy cấu hình.
-- Message broker giữ message chờ xử lý, retry topic, dead-letter queue (DLQ) và log lưu trữ phía broker.
-- Pipeline ETL/ELT đưa dữ liệu qua staging table, object storage và batch file trước khi tổng hợp.
-- Job hỗ trợ khách hàng có thể tạo file export, file đính kèm hoặc bản copy trên máy của nhân viên.
-- Công cụ kiểm thử, debug và crash dump có thể lưu request, memory snapshot hay dữ liệu production dùng để tái hiện lỗi.
+- Applications create temp files when handling uploads, decompression, PDF/CSV exports, image conversion, or virus scanning.
+- Reverse proxies and API gateways may buffer request/response bodies; APM tools may retain query details.
+- Database engines may use temp areas, temp tables, spill-to-disk, or snapshots to serve queries.
+- Redis or in-memory caches hold objects for speed yet may create snapshots or persistence depending on configuration.
+- Message brokers retain pending messages, retry topics, dead-letter queues (DLQs), and broker-side retention logs.
+- ETL/ELT pipelines pass data through staging tables, object storage, and batch files before aggregating.
+- Customer support jobs may create export files, attachments, or copies on employee machines.
+- Testing, debugging, and crash dump tools may save requests, memory snapshots, or production data used to reproduce bugs.
 
-Không thể kết luận một thành phần “chỉ chạy trong RAM” là không thể có bản sao trên đĩa. Khi hệ thống dùng swap, dump, snapshot, backup hoặc tracing của nền tảng, dữ liệu có thể tồn tại ở nơi khác. Phải xác minh đặc tính của hạ tầng và cấu hình đang vận hành.
+You cannot conclude a component "runs only in RAM" and therefore cannot have disk copies. When systems use swap, dumps, snapshots, backups, or platform tracing, data can exist elsewhere. Infrastructure characteristics and running configurations must be verified.
 
-### Rủi ro khi không kiểm kê
+### Risks When Uninventoried
 
-| Rủi ro | Tình huống | Hậu quả có thể xảy ra |
+| Risk | Scenario | Potential Consequence |
 | --- | --- | --- |
-| **Dữ liệu thừa** | Copy nguyên hồ sơ khách hàng vào cache chỉ để hiển thị trạng thái đơn | Tăng lượng thông tin phải bảo vệ ở nhiều nơi |
-| **Quyền đọc rộng** | Nhiều service cùng đọc staging bucket | Truy cập vượt quá nhu cầu nghiệp vụ |
-| **Hết hạn không đúng** | TTL được cấu hình nhưng job dọn dẹp ngừng chạy | File tạm tồn tại quá lâu |
-| **Bản sao ẩn** | Temp file được backup hoặc agent thu thập | Dữ liệu còn tồn tại sau khi đã xóa file chính |
-| **Thay đổi không lan truyền** | SoR cập nhật/xóa hồ sơ nhưng cache chưa invalidated | Người dùng nhận dữ liệu cũ hoặc dữ liệu đáng lẽ đã hết hiệu lực |
-| **Lộ qua logging** | Ghi payload queue hoặc object vào log lỗi | Dữ liệu nhạy cảm xuất hiện trong hệ thống giám sát |
-| **Rò rỉ giữa môi trường** | Dùng file production làm đầu vào kiểm thử | Dữ liệu thật xuất hiện trong dev/test có quyền truy cập rộng |
+| **Excess data** | Copying the entire customer profile into cache just to display order status | Increases the amount of info requiring protection across many places |
+| **Broad read rights** | Multiple services sharing read access to a staging bucket | Access exceeding business needs |
+| **Improper expiration** | TTL is configured yet the cleanup job stops running | Temp files persist too long |
+| **Hidden copies** | Temp files get backed up or collected by agents | Data continues to exist after deleting the primary file |
+| **Unpropagated changes** | SoR updates/deletes a profile yet cache is not invalidated | Users receive stale data or data that should have expired |
+| **Leakage via logging** | Writing queue payloads or objects into error logs | Sensitive data appears in monitoring systems |
+| **Cross-environment leak** | Using production files as testing inputs | Real data appears in dev/test with broad access |
 
-## 3. Các nhóm bản sao cần thể hiện trên data map
+## 3. Copy Categories to Represent on the Data Map
 
-Mỗi nhóm có tính chất xử lý và thời hạn khác nhau. Bảng dưới dùng để bắt đầu khảo sát; thành phần cụ thể phụ thuộc kiến trúc.
+Each category has distinct processing traits and durations. The table below serves to kick off discovery; specific components depend on architecture.
 
-| Vị trí phát sinh | Dữ liệu có thể tồn tại | Câu hỏi kiểm kê cần trả lời |
+| Generation Point | Data That May Exist | Inventory Questions to Answer |
 | --- | --- | --- |
-| **Cache ứng dụng / Redis** | Bản ghi hoặc object đã serialize, cache key có định danh | TTL bao nhiêu? Có persistence/snapshot? Ai có quyền đọc? Invalidation diễn ra thế nào? |
-| **File tạm / thư mục temp** | File upload, file chuyển đổi, bản xuất trung gian | Thư mục nào? Quyền file? Xóa khi thành công, lỗi, crash ra sao? Có bị backup không? |
-| **Message broker / retry / DLQ** | Event, payload công việc, thông tin định danh | Retention và số lần retry? Có lưu message thất bại lâu hơn? Ai xem được DLQ? |
-| **Staging ETL/ELT** | Bảng tạm, object CSV/Parquet, tập dữ liệu chưa lọc | Trường nào cần cho phép biến đổi? Job nào xóa? Có lịch sử phiên bản không? |
-| **Object storage tạm** | Export, dữ liệu import, kết quả xử lý | Có lifecycle policy không? Versioning, replica và multipart upload ảnh hưởng thế nào? |
-| **Proxy / CDN / edge** | Response cache, request body buffer, bản sao vùng biên | Có lưu dữ liệu riêng tư? Cache-Control, phân vùng key, purge và quyền truy cập ra sao? |
-| **Log / trace / crash dump** | Bản ghi lỗi, payload, memory snapshot | Có chứa PII/token? Bao lâu? Gửi tới hệ thống nào? Có cần giữ bản dump không? |
-| **Máy làm việc / công cụ hỗ trợ** | File tải về, bảng tính, bản dump thủ công | Ai tạo, mục đích gì, lưu ở đâu, khi nào xóa, có đồng bộ cloud không? |
-| **Môi trường kiểm thử** | Snapshot production, dữ liệu bút danh hoặc dữ liệu giả | Dùng dữ liệu thật có bắt buộc không? Có thể tái nhận diện không? Vòng đời ra sao? |
+| **App cache / Redis** | Serialized records or objects, cache keys with identifiers | What is the TTL? Is there persistence/snapshot? Who can read? How does invalidation work? |
+| **Temp files / temp dirs** | Uploaded files, converted files, intermediate exports | Which directory? File permissions? How deleted on success, error, crash? Are they backed up? |
+| **Message broker / retry / DLQ** | Events, job payloads, identifying details | Retention and retry count? Are failed messages kept longer? Who can view DLQ? |
+| **ETL/ELT staging** | Temp tables, CSV/Parquet objects, unfiltered datasets | Which fields are needed for transformation? Which job deletes? Is there version history? |
+| **Temp object storage** | Exports, import data, processing results | Is there a lifecycle policy? How do versioning, replicas, and multipart uploads affect it? |
+| **Proxy / CDN / edge** | Response caches, request body buffers, edge copies | Is private data stored? How do Cache-Control, key partitioning, purge, and access work? |
+| **Logs / traces / crash dumps** | Error records, payloads, memory snapshots | Contain PII/tokens? How long? Sent to which system? Must dumps be kept? |
+| **Workstations / support tools** | Downloaded files, spreadsheets, manual dumps | Who creates, what purpose, where stored, when deleted, is cloud sync active? |
+| **Test environments** | Production snapshots, pseudonymized data, or synthetic data | Is real data mandatory? Can it be re-identified? What is the lifecycle? |
 
-Một bản sao có thể đi qua nhiều vị trí: ví dụ file CSV trong object storage được tải về máy người phân tích, đính vào ticket rồi tự động sao lưu. Mỗi điểm là **một nơi dữ liệu tồn tại** và có thể có chủ sở hữu, quyền truy cập và thời hạn khác nhau.
+A copy can traverse multiple locations: e.g., a CSV file in object storage is downloaded to an analyst's machine, attached to a ticket, and automatically backed up. Each point is **a place where data exists** and may have different owners, access permissions, and retention durations.
 
-## 4. Liên hệ với classification: nhãn đi theo nội dung
+## 4. Link to Classification: Labels Follow Content
 
-Phân loại dữ liệu nhằm xác định mức bảo vệ phù hợp với tác động khi dữ liệu bị lộ, thay đổi sai hoặc mất. Việc tạo bản sao tạm **không làm giảm mức nhạy cảm** của dữ liệu.
+Data classification aims to determine protection levels matching the impact of data exposure, erroneous alteration, or loss. Creating a temporary copy **does not lower the sensitivity level** of the data.
 
-Ví dụ theo mô hình nhãn tham khảo:
+Examples using a reference label model:
 
-| Dữ liệu nguồn | Bản sao phát sinh | Đánh giá phân loại |
+| Source Data | Generated Copy | Classification Assessment |
 | --- | --- | --- |
-| Trạng thái đơn không gắn danh tính, được phép công bố | Cache hiển thị thông tin công khai | Có thể PUBLIC nếu đã kiểm tra nội dung và điều kiện công bố |
-| Ticket chứa email và nội dung yêu cầu riêng tư | Bản export CSV để điều tra lỗi | Vẫn cần bảo vệ ở mức CONFIDENTIAL theo chính sách minh họa |
-| Bản ghi có thông tin định danh nhạy cảm | File tạm xử lý ảnh giấy tờ | Có thể cần RESTRICTED và yêu cầu truy cập rất hạn chế |
-| Access token production | Token vô tình được đưa vào log/queue | Cần xử lý như sự cố lộ bí mật; không coi là log INTERNAL đơn thuần |
-| Báo cáo thống kê đã tổng hợp | File staging thống kê | Chỉ cân nhắc hạ mức sau đánh giá khả năng suy luận/tái nhận diện và phê duyệt |
+| Non-identifying order status approved for publication | Cache displaying public info | Can be PUBLIC if content and publication conditions are verified |
+| Ticket containing email and private request contents | CSV export for bug investigation | Still requires protection at CONFIDENTIAL per illustrative policy |
+| Record with sensitive identification info | Temp file processing ID document image | May need RESTRICTED and very restricted access |
+| Production access token | Token accidentally placed in log/queue | Handle as a secret-exposure incident; do not treat merely as an INTERNAL log |
+| Aggregated statistical report | Statistical staging file | Consider downgrading only after assessing inference/re-identification potential and approval |
 
-Hai lưu ý:
+Two reminders:
 
-1. **Mã hóa, nén hoặc chuyển định dạng** không thay đổi tác động nếu dữ liệu gốc được giải mã. Đây là các biện pháp xử lý/bảo vệ, không phải lý do tự động giảm nhãn.
-2. **Masking hay bút danh hóa** có thể giảm rủi ro cho bản sao được tạo đúng cách, nhưng cần đánh giá xem còn khả năng liên kết hoặc tái nhận diện hay không. Bản nguồn vẫn giữ mức phân loại phù hợp của nó.
+1. **Encryption, compression, or format conversion** does not change impact if original data can be decrypted. These are processing/protection measures, not reasons to automatically downgrade labels.
+2. **Masking or pseudonymization** can reduce risk for properly created copies, yet linkability or re-identification capability must be evaluated. The source copy retains its appropriate classification.
 
-Đối với kho lưu nhiều bản sao có mức khác nhau, quyền truy cập và chính sách bảo vệ phải xét **nội dung nhạy cảm nhất mà một người dùng thực sự có thể đọc**. Việc đặt nhãn INTERNAL cho cả thư mục chỉ vì tên “tmp” không thể thay thế kiểm soát phân loại.
+For storage holding multiple copies of different tiers, access rights and protection policies must consider **the most sensitive content a user can actually read**. Labeling an entire folder INTERNAL just because it is named "tmp" cannot replace classification controls.
 
-## 5. Bản đồ dữ liệu phải thể hiện cả nhánh tạm thời
+## 5. Data Map Must Show Temporary Branches Too
 
-Sơ đồ sau mô tả một luồng xử lý yêu cầu hỗ trợ giao hàng. Các thành phần dùng để minh họa cách đặt câu hỏi kiểm kê, không phải kiến trúc bắt buộc.
+The following diagram describes a workflow handling delivery support requests. Components illustrate how to ask inventory questions, not a mandatory architecture.
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gửi yêu cầu"] --> B["Support API"]
+    A["User submits request"] --> B["Support API"]
     B --> C["SoR: Support DB"]
-    B --> D["Cache / vùng nhớ tạm"]
-    B --> E["Queue xử lý công việc"]
-    E --> F["Worker tạo báo cáo"]
-    F --> G["File tạm trong vùng xử lý"]
-    G --> H["Object storage / kết quả chia sẻ"]
-    E --> I["Retry queue / DLQ khi lỗi"]
+    B --> D["Cache / temporary memory"]
+    B --> E["Job processing queue"]
+    E --> F["Report generation worker"]
+    F --> G["Temp file in processing area"]
+    G --> H["Object storage / shared results"]
+    E --> I["Retry queue / DLQ on error"]
     B --> J["Event log / trace"]
     F --> J
     C --> K["Backup"]
     D --> L["TTL / invalidation"]
-    G --> M["Cleanup khi kết thúc"]
-    H --> N["Expiry / thu hồi chia sẻ"]
-    I --> O["Retention và xử lý thông điệp lỗi"]
-    J --> P["Chính sách log"]
+    G --> M["Cleanup on finish"]
+    H --> N["Expiry / revoke sharing"]
+    I --> O["Retention and failed message handling"]
+    J --> P["Log policy"]
 ~~~
 
-Sơ đồ nên chú thích cho từng **nút và mũi tên**:
+The diagram should annotate each **node and arrow**:
 
-- Tập trường hoặc loại dữ liệu được truyền, gồm định danh có thể liên kết với cá nhân.
-- Nguồn, đích, môi trường, khu vực/vị trí lưu, nhà cung cấp và người nhận.
-- Mục đích cần bản sao, người sở hữu và trường hợp nào được phép truy cập.
-- Mức phân loại, biện pháp bảo vệ khi truyền và khi lưu.
-- Thời điểm tạo, thời gian sống dự kiến, chính sách hết hạn và người chịu trách nhiệm xóa.
-- Quan hệ với dữ liệu gốc: một chiều, có đồng bộ, có thể tái tạo hay có bản xuất độc lập.
-- Đường đi khi lỗi: retry, DLQ, snapshot, backup, dump, file còn sót.
-- Yêu cầu lan truyền cập nhật hoặc xóa từ nguồn.
+- Field set or data types transferred, including identifiers linkable to individuals.
+- Source, destination, environment, storage region/location, provider, and recipient.
+- Purpose requiring the copy, owner, and under which cases access is permitted.
+- Classification level, safeguards in transit and at rest.
+- Creation time, expected lifespan, expiration policy, and party responsible for deletion.
+- Relationship to source data: one-way, synchronized, regenerable, or independent export.
+- Error paths: retries, DLQ, snapshots, backups, dumps, leftover files.
+- Requirements to propagate updates or deletions from source.
 
-**Một mũi tên không đủ để thể hiện vòng đời**. Nếu data map chỉ có “Support API → Queue”, cần bổ sung nơi broker giữ message, thời hạn giữ, retry/DLQ và quyền đọc của consumer. Đó thường là phần bị bỏ sót khiến dữ liệu tạm tồn tại lâu hơn dự kiến.
+**A single arrow is insufficient to show lifecycle.** If the data map shows only "Support API → Queue," add where the broker stores messages, retention duration, retry/DLQ, and consumer read permissions. That is typically the missed part causing temporary data to persist longer than intended.
 
-## 6. Metadata tối thiểu để kiểm kê một bản sao
+## 6. Minimum Metadata to Inventory a Copy
 
-Có thể thiết lập catalog cho từng nhóm bản sao với cấu trúc như sau:
+A catalog can be established for each copy group with the following structure:
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 | --- | --- | --- |
-| **copyId / assetId** | Định danh ổn định cho tập bản sao | support-report-staging |
-| **sourceAsset / sourceOwner** | Truy nguyên nguồn và trách nhiệm dữ liệu | support-db / support-operations |
-| **copyOwner / technicalOwner** | Người chịu trách nhiệm vận hành, xóa và sửa lỗi | support-analytics / platform |
-| **storageLocation** | Vị trí logic, service, môi trường, vùng xử lý | restricted-staging / production |
-| **copyPurpose** | Lý do tạo bản sao | Tạo báo cáo tổng hợp theo ngày |
-| **fields / transformation** | Trường được sao chép và cách giảm dữ liệu | ticketId, createdAt, issueType; bỏ nội dung ticket |
-| **classification** | Nhãn và lý do phân loại | CONFIDENTIAL nếu chứa định danh ticket liên kết khách hàng |
-| **authorizedReaders** | Vai trò, dịch vụ hoặc đối tác cần truy cập | report-worker |
-| **createdAt / expiryRule** | Điểm bắt đầu và điều kiện kết thúc | Sau khi job hoàn tất và trần thời gian theo chính sách |
-| **cleanupMechanism** | Cách xóa trong thành công, lỗi, crash và orphan | finally + scheduled sweeper |
-| **backup / replicas** | Nơi có thể có bản sao thứ cấp | Không backup vùng staging; kiểm tra cấu hình nền tảng |
-| **deletePropagation** | Cách xử lý khi dữ liệu gốc bị sửa hoặc xóa | Hủy job chưa hoàn tất, purge các artifact liên quan |
-| **verification** | Bằng chứng thực hiện chính sách | Job cleanup có metric, log trạng thái, cảnh báo tồn đọng |
+| **copyId / assetId** | Stable identifier for the copy set | support-report-staging |
+| **sourceAsset / sourceOwner** | Trace origin and data accountability | support-db / support-operations |
+| **copyOwner / technicalOwner** | Accountable for operations, deletion, and bug fixes | support-analytics / platform |
+| **storageLocation** | Logical location, service, environment, processing region | restricted-staging / production |
+| **copyPurpose** | Reason for creating the copy | Generate daily aggregated reports |
+| **fields / transformation** | Copied fields and data-reduction method | ticketId, createdAt, issueType; drop ticket content |
+| **classification** | Label and classification rationale | CONFIDENTIAL if containing ticket IDs linked to customers |
+| **authorizedReaders** | Roles, services, or partners needing access | report-worker |
+| **createdAt / expiryRule** | Starting point and termination condition | After job completes and policy max age |
+| **cleanupMechanism** | Deletion method on success, error, crash, and orphan | finally + scheduled sweeper |
+| **backup / replicas** | Places where secondary copies may exist | No staging area backups; verify platform configuration |
+| **deletePropagation** | Handling when source data is modified or deleted | Cancel unfinished jobs, purge related artifacts |
+| **verification** | Evidence of policy enforcement | Cleanup job has metrics, status logs, backlog alerts |
 
-### Ví dụ metadata bằng YAML
+### YAML Metadata Example
 
-Các giá trị sau chỉ là mô hình để thảo luận và đưa vào data catalog; không phải cấu hình mặc định của một dịch vụ lưu trữ.
+The following values are only a model for discussion and inclusion in a data catalog; not a default configuration for a storage service.
 
 ~~~yaml
 copyId: support-report-staging
@@ -164,7 +164,7 @@ assetType: temporary_copy
 sourceAsset: support-tickets-sor
 sourceOwner: support_operations
 technicalOwner: reporting_platform
-purpose: "Tổng hợp số ticket theo ngày và loại lỗi"
+purpose: "Aggregate ticket counts by day and issue type"
 environment: production
 storageLocation: "private staging object storage"
 classification: CONFIDENTIAL
@@ -194,68 +194,68 @@ reviewTriggers:
   - retention_change
 ~~~
 
-Ví dụ này không quy định số giờ/ngày lưu giữ vì thời hạn phải xuất phát từ nhu cầu và chính sách đã được tổ chức phê duyệt. Khi triển khai cần gắn giá trị thời hạn cụ thể và một cơ chế kiểm tra rằng hết hạn thực sự được thực hiện.
+This example does not dictate hours/days of retention because durations must derive from organizational needs and approved policies. In implementation, attach concrete duration values and a mechanism checking that expiration actually executes.
 
-## 7. Thiết kế vòng đời: tạo, dùng, hết hạn, xóa
+## 7. Designing the Lifecycle: Create, Use, Expire, Delete
 
-Một bản sao tạm có vòng đời cần được mô tả rõ:
+A temporary copy has a lifecycle that must be clearly described:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Created: nhu cầu hợp lệ và cấp quyền
-    Created --> InUse: consumer bắt đầu xử lý
-    InUse --> CleanupPending: thành công, hủy hoặc lỗi
-    Created --> CleanupPending: quá hạn chưa được dùng
-    InUse --> CleanupPending: quá hạn / thu hồi quyền
-    CleanupPending --> Deleted: xóa và kiểm tra kết quả
-    CleanupPending --> RetryCleanup: xóa lỗi
-    RetryCleanup --> CleanupPending: thử lại / xử lý ngoại lệ
+    Requested --> Created: valid need and authorized
+    Created --> InUse: consumer starts processing
+    InUse --> CleanupPending: success, cancel, or error
+    Created --> CleanupPending: expired before use
+    InUse --> CleanupPending: expired / permission revoked
+    CleanupPending --> Deleted: deleted and outcome verified
+    CleanupPending --> RetryCleanup: deletion error
+    RetryCleanup --> CleanupPending: retry / handle exception
     Deleted --> [*]
 ~~~
 
-**Bước tạo.** Chứng minh mục đích và phạm vi trường, sử dụng vị trí lưu đã phê duyệt, kiểm soát quyền và bảo vệ dữ liệu khi truyền hoặc lưu. Nếu việc tạo có thể bị lặp lại khi retry, định danh bản sao cần cho phép theo dõi và tránh tạo artifact không được quản lý.
+**Creation step.** Prove purpose and field scope, use approved storage locations, control permissions, and protect data in transit or at rest. If creation can repeat on retries, copy identifiers must allow tracking and avoid creating unmanaged artifacts.
 
-**Bước sử dụng.** Chỉ cho consumer cần thiết đọc; giới hạn thời gian truy cập. Khi dữ liệu cần biến đổi, áp dụng masking hoặc giảm trường trước khi tiếp tục truyền sang nhánh khác. Không log toàn bộ payload chỉ để biết một job đã chạy.
+**Usage step.** Allow only necessary consumers to read; limit access duration. When data requires transformation, apply masking or strip fields before passing down another branch. Do not log full payloads just to know a job ran.
 
-**Bước hết hạn.** Xác định ít nhất hai loại điều kiện: kết thúc nghiệp vụ (job xong, người dùng hủy, file đã được xử lý) và giới hạn thời gian tối đa trong trường hợp job kẹt. Nếu có yêu cầu xóa hợp lệ từ dữ liệu nguồn, cần xem liệu bản sao phải được xóa/sửa ngay theo quy trình hay có nghĩa vụ giữ đặc biệt.
+**Expiration step.** Define at least two condition types: business completion (job finished, user canceled, file processed) and a maximum time limit in case jobs hang. If a valid deletion request arrives from source data, check whether the copy must be deleted/modified immediately per process or falls under special retention obligations.
 
-**Bước xóa.** Xử lý cả thành công và lỗi, có cơ chế thu gom bản sao mồ côi (orphan) khi tiến trình crash hoặc mất kết nối. Kiểm tra kết quả xóa trên hệ thống lưu trữ và ghi nhận lỗi để retry/điều tra.
+**Deletion step.** Handle both success and error paths, with an orphan-collection mechanism when processes crash or lose connectivity. Verify deletion results on the storage system and log errors for retry/investigation.
 
-**Bước kiểm chứng.** Theo dõi lượng bản sao quá hạn, tuổi lớn nhất, tỷ lệ xóa lỗi, số DLQ chưa xử lý, các export còn chia sẻ và bản sao xuất hiện ngoài vị trí được phép. Một lời hứa “sẽ xóa sau khi dùng” chưa đủ nếu không có cách quan sát việc thực hiện.
+**Verification step.** Monitor volume of overdue copies, maximum age, deletion failure rate, unhandled DLQ counts, exports still shared, and copies appearing outside allowed locations. A promise "to delete after use" is insufficient without observability into execution.
 
-### TTL không đồng nghĩa xóa tức thời hoặc xóa hoàn toàn
+### TTL Does Not Equal Instant or Complete Deletion
 
-Time-to-live (TTL) thường mô tả khi một mục không còn hợp lệ cho truy xuất, trong khi việc dọn dẹp vật lý có thể diễn ra bất đồng bộ, tùy sản phẩm và cấu hình. Ngay cả khi khóa cache đã hết hạn, dữ liệu có thể còn nằm trong snapshot, replica, log, backup hoặc bộ đệm liên quan.
+Time-to-live (TTL) usually describes when an item is no longer valid for retrieval, while physical cleanup may happen asynchronously depending on product and configuration. Even when cache keys expire, data may still reside in snapshots, replicas, logs, backups, or related buffers.
 
-Các điều cần xác minh:
+Items to verify:
 
-1. TTL bắt đầu từ thời điểm tạo hay được gia hạn khi truy cập?
-2. Cơ chế hết hạn là chặn đọc logic, dọn dẹp vật lý hay cả hai?
-3. Có persistence, backup, replication, versioning hoặc recycle bin không?
-4. Điều gì xảy ra nếu tiến trình dừng giữa chừng hoặc job dọn dẹp thất bại?
-5. Khi khôi phục backup, bản sao đã hết hạn có thể xuất hiện lại không?
-6. Ai xác nhận dữ liệu đã được xóa **trong phạm vi đã kiểm chứng**?
+1. Does TTL start at creation time or renew upon access?
+2. Is expiration logical read blocking, physical cleanup, or both?
+3. Are there persistence, backups, replication, versioning, or a recycle bin?
+4. What happens if the process stops midway or the cleanup job fails?
+5. When restoring backups, can expired copies reappear?
+6. Who confirms data was deleted **within the verified scope**?
 
-Đặc biệt, tính năng xóa file hoặc xóa object logic không bảo đảm ghi đè được mọi bản dữ liệu trên thiết bị vật lý. Khi cần yêu cầu xóa chặt hơn, phải lựa chọn cơ chế phù hợp với nền tảng và chính sách, ví dụ mã hóa có quản trị khóa phù hợp hoặc hết hạn vòng đời của các bản sao lưu.
+Specifically, file deletion or logical object deletion does not guarantee overwriting every data copy on physical media. When stricter deletion is required, select mechanisms suited to platform and policy, such as encryption with proper key governance or lifecycle expiration of backup copies.
 
-## 8. Biện pháp kiểm soát kỹ thuật theo từng lớp
+## 8. Layered Technical Controls
 
-| Lớp kiểm soát | Cách thực hiện | Điều cần tránh |
+| Control Layer | How to Implement | What to Avoid |
 | --- | --- | --- |
-| **Data minimization** | Chỉ sao chép trường và bản ghi phục vụ thao tác cụ thể | Copy toàn bộ entity vì tiện serialize |
-| **Quyền truy cập** | Phân tách service account, giới hạn quyền đọc/ghi/xóa, tách vùng staging | Dùng bucket chung hoặc thư mục temp dùng chung không kiểm soát |
-| **Bảo vệ dữ liệu** | Kênh truyền bảo vệ, mã hóa khi lưu khi phù hợp, quản lý khóa và quyền giải mã | Cho rằng mã hóa tự động khiến bản sao được công khai |
-| **Tên và metadata** | Đặt ID ngẫu nhiên/không dự đoán được, tránh đưa PII vào tên file/key | Đưa email, token, số căn cước vào đường dẫn hoặc object key |
-| **Validation và xử lý nội dung** | Kiểm tra loại và kích thước đầu vào, giới hạn số bản sao, bảo vệ file upload | Tin tên file do người dùng cung cấp hoặc ghi thẳng payload ra log |
-| **Vòng đời** | Xóa trong đường thành công/lỗi, TTL, sweeper, kiểm soát retry và DLQ | Chỉ xóa ở luồng thành công |
-| **Giám sát** | Metric số bản sao, tuổi, dung lượng, lỗi xóa, truy cập bất thường | Đợi sự cố mới tìm file tạm |
-| **Chia sẻ** | URL tải xuống có quyền và thời hạn phù hợp, theo dõi export | Link công khai lâu dài, gửi file thật vào chat không có quyền |
-| **Khôi phục** | Kiểm tra snapshot, backup, replica, cấu hình restore | Cho rằng đã xóa ở nguồn thì mọi replica cũng biến mất |
+| **Data minimization** | Copy only fields and records serving a specific operation | Copying entire entities out of serialization convenience |
+| **Access permissions** | Separate service accounts, restrict read/write/delete rights, isolate staging zones | Shared buckets or uncontrolled shared temp directories |
+| **Data protection** | Protected transport channels, encryption at rest where suitable, manage keys and decryption rights | Assuming encryption automatically makes copies public |
+| **Naming and metadata** | Assign random/unpredictable IDs, avoid PII in filenames/keys | Putting emails, tokens, ID numbers in paths or object keys |
+| **Validation and content handling** | Validate input types and sizes, limit copy counts, protect file uploads | Trusting user-supplied filenames or writing payloads straight to logs |
+| **Lifecycle** | Delete on success/error paths, TTL, sweeper, control retries and DLQ | Deleting only on the happy path |
+| **Monitoring** | Metrics for copy count, age, size, deletion errors, unusual access | Waiting for an incident to search for temp files |
+| **Sharing** | Download URLs with appropriate permissions and lifespan, track exports | Long-lived public links, sending real files into unauthorized chat |
+| **Recovery** | Check snapshots, backups, replicas, restore configs | Assuming source deletion makes every replica disappear |
 
-### Ví dụ: tạo file tạm để xử lý báo cáo
+### Example: Creating a Temp File to Process a Report
 
-Mã giả sau minh họa quy tắc vòng đời của một job cần tạo file trung gian. Đối với ứng dụng thật, hàm xử lý phải triển khai các bước theo API và cơ chế bảo vệ cụ thể của nền tảng.
+The pseudocode below illustrates lifecycle rules for a job needing an intermediate file. For real applications, handler functions must implement steps using specific platform APIs and safeguards.
 
 ~~~text
 function buildTemporaryReport(request, requester):
@@ -279,36 +279,36 @@ function buildTemporaryReport(request, requester):
         result = aggregateTicketCounts(tempRef)
         return publishOnlyApprovedAggregate(result, requester)
     finally:
-        # Ghi nhận kết quả và retry cleanup nếu thao tác xóa thất bại.
+        # Record outcome and retry cleanup if deletion fails.
         tryDeleteTemporaryObject(tempRef)
 
-# Một scheduled sweeper riêng tìm object quá hạn/orphan
-# kể cả khi worker bị dừng trước khi chạy finally.
+# A separate scheduled sweeper finds expired/orphan objects
+# even if the worker is killed before running finally.
 ~~~
 
-Ba điểm phải chú ý:
+Three points to note:
 
-- Khối finally là lớp xử lý lỗi thông thường, **không bảo đảm chạy nếu tiến trình bị kill hoặc máy bị lỗi**. Cần cơ chế thu gom độc lập.
-- Mã giả không triển khai cơ chế xóa an toàn của hệ thống lưu trữ; sự thành công của lời gọi xóa cần được xác minh theo API, versioning và retention thực tế.
-- Nếu chỉ cần số lượng ticket, có thể tính tổng hợp trực tiếp tại nguồn hoặc trên dữ liệu giới hạn mà **không tạo file tạm**; đây thường là phương án tốt hơn để giảm bề mặt rủi ro.
+- A `finally` block is normal error handling, **not guaranteed to run if the process is killed or the machine crashes**. An independent collector is required.
+- Pseudocode does not implement the storage system's secure deletion mechanism; success of delete calls must be verified against actual APIs, versioning, and retention.
+- If only ticket counts are needed, aggregates can be computed directly at the source or over restricted data **without creating temp files**; this is usually better to shrink the risk surface.
 
-### Giảm độ chi tiết trước khi tạo bản sao
+### Reducing Granularity Before Creating Copies
 
-Giả sử job chỉ cần tính số yêu cầu theo ngày và loại:
+Suppose a job only needs request counts by day and type:
 
-**Bản sao dư thừa:**
+**Excessive copy:**
 
 ~~~json
 {
   "ticketId": "T-17",
   "customerEmail": "user@example.test",
-  "customerMessage": "Nội dung trao đổi riêng tư",
+  "customerMessage": "Private conversation content",
   "issueType": "DELIVERY_DELAY",
   "createdAt": "2026-11-30T08:00:00Z"
 }
 ~~~
 
-**Đầu ra phục vụ báo cáo:**
+**Reporting output:**
 
 ~~~json
 {
@@ -318,39 +318,39 @@ Giả sử job chỉ cần tính số yêu cầu theo ngày và loại:
 }
 ~~~
 
-Nếu số lượng quá nhỏ hoặc có thể liên kết với nguồn khác, bản tổng hợp vẫn cần đánh giá rủi ro suy luận. Chọn ít trường không tự động đồng nghĩa với ẩn danh hay PUBLIC.
+If counts are too small or linkable to other sources, aggregated outputs still need inference-risk assessment. Selecting fewer fields does not automatically mean anonymous or PUBLIC.
 
-## 9. Cập nhật, retention và yêu cầu xóa từ dữ liệu gốc
+## 9. Updates, Retention, and Deletion Requests from Source Data
 
-Khi SoR cập nhật hoặc xóa một bản ghi, bản sao tạm có thể không tự thay đổi. Ví dụ, người dùng sửa số liên hệ nhưng cache vẫn giữ số cũ; một job export đang chạy có thể tiếp tục dùng dữ liệu không còn phù hợp. Data map cần có **quy tắc đồng bộ hoặc vô hiệu hóa** phù hợp với mục đích từng bản sao.
+When the SoR updates or deletes a record, temporary copies may not change automatically. For instance, a user changes their contact number while the cache keeps the old number; a running export job might continue using no-longer-valid data. The data map needs **sync or invalidation rules** matching each copy's purpose.
 
-| Loại bản sao | Khi dữ liệu nguồn đổi | Khi có yêu cầu xóa hoặc hết mục đích |
+| Copy Type | When Source Data Changes | When Deletion Requested or Purpose Ends |
 | --- | --- | --- |
-| **Cache trạng thái** | Invalidate hoặc cập nhật theo version/TTL | Purge key liên quan; kiểm tra persistence và replica theo cấu hình |
-| **Queue message** | Xem xét message đang chờ có còn hợp lệ không | Hủy/loại bỏ khi có thể; với message đã phát cần xử lý ở consumer theo chính sách |
-| **Retry/DLQ** | Đánh giá payload có còn cần thiết cho retry không | Rà soát retention và khả năng purge, tránh replay dữ liệu đã bị thu hồi |
-| **File staging** | Hủy hoặc tạo lại nếu kết quả phụ thuộc dữ liệu đã sửa | Xóa artifact và theo dõi cleanup thất bại |
-| **File xuất** | Có thể đã rời khỏi hệ thống kiểm soát trực tiếp | Theo dõi người nhận, thời hạn chia sẻ và quy trình thu hồi/xóa được áp dụng |
-| **Log/audit** | Không nhất thiết ghi đè sự kiện quá khứ | Xử lý theo mục đích và nghĩa vụ lưu giữ riêng; tránh xóa chứng cứ không đúng quy trình |
-| **Backup** | Không luôn cập nhật từng bản ghi | Quản lý vòng đời backup, phục hồi và ngăn tái xuất hiện dữ liệu không còn hợp lệ |
+| **Status cache** | Invalidate or update by version/TTL | Purge related keys; check persistence and replicas per config |
+| **Queue message** | Review whether pending messages remain valid | Cancel/drop when possible; for delivered messages, handle at consumer per policy |
+| **Retry/DLQ** | Evaluate whether payload is still needed for retries | Review retention and purge capability, avoid replaying revoked data |
+| **Staging files** | Discard or regenerate if results depend on edited data | Delete artifacts and monitor failed cleanups |
+| **Export files** | May have left direct system control | Track recipients, sharing duration, and applicable revocation/deletion workflows |
+| **Logs/audits** | Do not necessarily overwrite past events | Handle per distinct purpose and retention obligations; avoid improper evidence deletion |
+| **Backups** | Not always updated per individual record | Manage backup lifecycle, restores, and prevent reappearance of invalid data |
 
-Không phải yêu cầu xóa nào cũng dẫn đến việc xóa lập tức ở mọi loại kho. Có thể tồn tại nghĩa vụ giữ dữ liệu giao dịch hoặc bằng chứng điều tra. Quyết định phải dựa trên mục đích, căn cứ xử lý và retention riêng, được ghi nhận với người chịu trách nhiệm. Mặt khác, không thể viện lý do “có backup” để giữ bản export phục vụ công việc đã kết thúc mãi mãi.
+Not every deletion request results in immediate deletion in every store. Transaction retention obligations or investigative evidence may exist. Decisions must rely on purpose, processing basis, and specific retention, documented with accountable owners. On the other hand, one cannot use "backups exist" as an excuse to keep export files from finished tasks forever.
 
-### Hạn chế dữ liệu khôi phục trở lại
+### Preventing Restored Data from Returning
 
-Khi restore một bản backup, dữ liệu đã bị sửa/xóa sau thời điểm snapshot có thể xuất hiện lại trong môi trường khôi phục. Quy trình restore cần tái áp dụng những thay đổi hoặc danh sách yêu cầu xử lý phù hợp, kiểm tra quyền truy cập và đánh giá các bản sao được tạo thêm trong quá trình khôi phục.
+When restoring a backup, data modified/deleted after the snapshot timestamp can reappear in the restored environment. Restore procedures need to reapply relevant changes or processing request lists, check access permissions, and assess extra copies created during recovery.
 
-Việc hoàn tất yêu cầu xóa nên được báo cáo trong **phạm vi có bằng chứng xác minh**, nêu rõ đích nào đã xử lý, đích nào có ngoại lệ giữ dữ liệu và các cơ chế hết hạn tiếp theo.
+Completion of a deletion request should be reported within **verifiably checked scope**, stating which destinations were processed, which have retention exceptions, and subsequent expiration mechanisms.
 
-## 10. Những điểm cần chú ý với log và dữ liệu kiểm thử
+## 10. Points to Watch with Logs and Test Data
 
-### Log có thể là bản sao của thông tin nguồn
+### Logs Can Be Copies of Source Info
 
-Đường đi “request → file tạm → job → response” thường phát sinh log lỗi và trace. Nếu code ghi nguyên request hoặc kết quả chuyển đổi, log có thể chứa thông tin cá nhân như trong bản sao tạm. Khi đó kho log phải được phân loại theo nội dung thực tế, kiểm soát người đọc và retention; xóa file tạm **không xóa bản sao nằm trong log**.
+The path "request → temp file → job → response" often generates error logs and traces. If code logs raw requests or transformation results, logs can hold personal info just like temporary copies. Then the log store must be classified by actual content, with restricted readers and retention; deleting the temp file **does not delete the copy inside logs**.
 
-Nên ghi sự kiện theo schema với trường tối thiểu: loại thao tác, kết quả, mã tương quan do hệ thống tạo, thời lượng, mã lỗi không chứa bí mật. Hạn chế ghi body, header xác thực, token, dữ liệu khách hàng và đường dẫn chứa giá trị nhạy cảm.
+Log events using schemas with minimal fields: operation type, outcome, system-generated correlation ID, duration, error code without secrets. Avoid logging bodies, auth headers, tokens, customer data, and paths containing sensitive values.
 
-Ví dụ sự kiện xử lý tệp:
+Example file-handling event:
 
 ~~~json
 {
@@ -362,103 +362,103 @@ Ví dụ sự kiện xử lý tệp:
 }
 ~~~
 
-Mã tham chiếu có thể vẫn liên kết tới nguồn và phải được quản trị phù hợp. Không dùng email hoặc số giấy tờ làm ID chỉ để tiện tìm kiếm.
+Reference IDs can still link back to sources and must be properly governed. Do not use emails or document numbers as IDs merely for search convenience.
 
-### Test và staging không tự làm giảm độ nhạy cảm
+### Test and Staging Do Not Inherently Lower Sensitivity
 
-Khi cần mô phỏng lỗi từ production, nhóm kỹ thuật có thể xuất một tập dữ liệu nhỏ vào test. Bản sao này vẫn có thể chứa dữ liệu cá nhân và quyền truy cập test thường khác production. Chính sách nên ưu tiên:
+When reproducing bugs from production, engineers may export a small dataset to test. This copy can still contain personal data, and test access rights usually differ from production. Policy should prioritize:
 
-- Dùng **dữ liệu giả hoặc tổng hợp** cho những trường hợp kiểm thử thông thường.
-- Nếu dữ liệu thực là cần thiết và được phê duyệt, chỉ lấy phần liên quan, giảm nhạy cảm bằng biện pháp phù hợp và bảo vệ khóa/bảng ánh xạ.
-- Gán owner, mục đích, nhãn, quyền truy cập, thời hạn và cơ chế xóa cụ thể cho từng tập bản sao.
-- Tránh đưa file test vào source control, log CI, artifact public, ticket hoặc backup chung ngoài phạm vi đã duyệt.
+- Using **synthetic or artificial data** for routine testing.
+- If real data is necessary and approved, take only relevant parts, reduce sensitivity with suitable measures, and protect keys/mapping tables.
+- Assigning owner, purpose, label, access rights, duration, and specific deletion mechanism for each copy set.
+- Avoiding putting test files into source control, CI logs, public artifacts, tickets, or shared backups outside approved scope.
 
-Một bản copy chỉ được mask tên và email nhưng còn mã đơn hoặc dữ liệu kết hợp đủ để suy ra khách hàng **chưa chắc đã được ẩn danh**.
+A copy with only name and email masked yet keeping order IDs or combinable data sufficient to deduce customers **is not necessarily anonymous**.
 
-## 11. Đo lường và kiểm chứng chính sách
+## 11. Measuring and Verifying Policy
 
-Chính sách bản sao tạm thời có hiệu quả khi tổ chức biết **đã tạo bao nhiêu, còn bao nhiêu, cũ nhất bao lâu và bản sao nào vượt chính sách**. Có thể theo dõi một số chỉ báo:
+Temporary copy policy is effective when the organization knows **how many were created, how many remain, what the oldest age is, and which copies exceed policy**. Several indicators can be tracked:
 
-| Chỉ báo | Mục đích | Dấu hiệu cần điều tra |
+| Indicator | Purpose | Signs Needing Investigation |
 | --- | --- | --- |
-| Số bản sao đang tồn tại theo loại và vị trí | Nhìn thấy phạm vi thực tế | Tăng bất thường sau release |
-| Tuổi bản sao lớn nhất / phân vị tuổi | Phát hiện tồn đọng | Tuổi vượt trần thời gian đã duyệt |
-| Số lần cleanup thất bại | Kiểm chứng cơ chế xóa | Retry liên tục nhưng không có xử lý ngoại lệ |
-| Số file tạm không gắn owner/job | Phát hiện bản sao mồ côi | Không truy được mục đích hoặc nguồn |
-| Số message trong retry/DLQ và tuổi message | Nhận diện dữ liệu bị giữ ngoài dự kiến | Payload nhạy cảm chờ quá lâu |
-| Bản export còn quyền chia sẻ | Giám sát phạm vi người nhận | Link không hết hạn hoặc người nhận đã đổi vai trò |
-| Số truy cập trái quyền vào staging/cache | Phát hiện vượt thẩm quyền | Tài khoản không liên quan đọc dữ liệu |
-| Sai lệch giữa inventory và hạ tầng thực | Kiểm tra tính đầy đủ của data map | Kho dữ liệu hoặc bucket chưa được khai báo |
+| Existing copy count by type and location | See actual scope | Abnormal spike after a release |
+| Max copy age / age percentiles | Detect backlogs | Age exceeds approved time ceiling |
+| Cleanup failure count | Verify deletion mechanism | Continuous retries without exception handling |
+| Temp files missing owner/job | Detect orphaned copies | Unable to trace purpose or source |
+| Message count in retry/DLQ and message age | Identify unexpectedly retained data | Sensitive payloads waiting too long |
+| Exports still holding sharing rights | Monitor recipient scope | Non-expiring links or recipients who changed roles |
+| Unauthorized accesses to staging/cache | Detect privilege overreach | Unrelated accounts reading data |
+| Drift between inventory and real infrastructure | Verify data map completeness | Undeclared data stores or buckets |
 
-Không nên gắn một ngưỡng thời gian cố định cho mọi bản sao. Ví dụ cache phục vụ request có thể chỉ cần tồn tại rất ngắn; file phục vụ batch qua đêm có thể cần lâu hơn; retry queue còn tùy cơ chế khắc phục lỗi. Mỗi loại cần có **SLO/retention rule và lý do nghiệp vụ cụ thể**, phù hợp với chính sách tổ chức.
+Do not apply one fixed time threshold to every copy. For example, a request-serving cache may need to live very briefly; an overnight batch file may need longer; retry queues depend on error-recovery mechanisms. Each type needs **specific SLO/retention rules and business rationale**, aligned with organizational policy.
 
-### Các ca kiểm thử có ý nghĩa
+### Meaningful Test Cases
 
-1. Job thành công: file tạm được xóa và có bằng chứng cleanup.
-2. Job ném exception: vẫn có đường xóa hoặc retry cleanup, không log payload nhạy cảm.
-3. Worker bị dừng đột ngột: sweeper phát hiện và xử lý artifact không có job sống.
-4. Cache hết hạn: API không còn trả giá trị cũ; kiểm tra cấu hình persistence/snapshot liên quan.
-5. Consumer không xử lý được message: retry/DLQ có thời hạn và quyền đọc đúng.
-6. Có yêu cầu xóa từ nguồn: các bản sao thuộc phạm vi được tìm, cập nhật/xóa hoặc ghi nhận ngoại lệ.
-7. Người dùng đổi vai trò: quyền đọc file staging và bản export được thu hồi phù hợp.
-8. Restore backup: chính sách quyền và những thay đổi/xóa hợp lệ được xử lý lại.
-9. Bật debug: log không tạo bản sao mới của access token hoặc nội dung nhạy cảm.
+1. Successful job: temp file is deleted and cleanup evidence exists.
+2. Job throws exception: deletion path or cleanup retry still runs, no sensitive payloads logged.
+3. Worker killed abruptly: sweeper detects and handles artifacts without a live job.
+4. Cache expires: API no longer returns stale values; verify related persistence/snapshot settings.
+5. Consumer fails to process message: retry/DLQ has proper duration and read rights.
+6. Deletion request from source: in-scope copies are found, updated/deleted, or exceptions recorded.
+7. User changes role: read rights to staging files and exports are revoked appropriately.
+8. Backup restore: permission policies and valid edits/deletions are re-applied.
+9. Debug enabled: logs do not create new copies of access tokens or sensitive content.
 
-Nên dùng **dữ liệu giả có marker nhận diện được** khi kiểm thử luồng rò rỉ, thay vì chèn dữ liệu cá nhân thật hoặc bí mật sản xuất vào hệ thống chỉ để kiểm chứng.
+Use **synthetic data with identifiable markers** when testing leakage flows, rather than injecting real personal data or production secrets into systems just to verify.
 
-## 12. Khi phát hiện một bản sao tồn tại ngoài dự kiến
+## 12. When an Unexpected Copy Is Discovered
 
-Giả sử đội vận hành phát hiện một thư mục staging chứa file CSV có email khách hàng, tồn tại nhiều tuần dù job chỉ cần một vài phút. Cách xử lý theo từng bước:
+Suppose operations discovers a staging folder holding CSV files with customer emails, persisting for weeks even though the job needs only minutes. Step-by-step handling:
 
-1. **Xác định phạm vi:** nguồn tạo file, nội dung và mức nhạy cảm, quyền đã cấp, thời điểm tạo, các job và bản sao liên quan.
-2. **Ngăn phát sinh mới:** sửa luồng tạo bản sao, giảm trường được trích xuất hoặc tạm dừng thao tác phát sinh thừa theo quy trình.
-3. **Giảm rủi ro truy cập:** giới hạn người đọc, kiểm tra lịch sử truy cập, khóa chia sẻ không cần thiết và đánh giá nguy cơ lộ.
-4. **Bảo toàn thông tin điều tra phù hợp:** phối hợp bộ phận xử lý sự cố nếu dữ liệu có thể đã bị truy cập sai; tránh tự ý xóa mất chứng cứ cần thiết.
-5. **Khắc phục các đích:** xử lý file staging, bản export, snapshot, log và nơi nhận có liên quan theo chính sách và yêu cầu hợp lệ.
-6. **Ngăn tái diễn:** bổ sung TTL, sweeper, metric tuổi bản sao, cảnh báo, test đường lỗi và cập nhật data map.
+1. **Determine scope:** file-creating source, content and sensitivity level, granted permissions, creation time, related jobs and copies.
+2. **Stop new generation:** fix the copy-creating flow, reduce extracted fields, or pause excessive generation operations per process.
+3. **Reduce access risk:** restrict readers, inspect access history, disable unnecessary shares, and assess exposure risk.
+4. **Preserve appropriate investigation info:** coordinate with incident response if data may have been improperly accessed; avoid deleting needed evidence unilaterally.
+5. **Remediate destinations:** handle staging files, exports, snapshots, logs, and relevant recipients per policy and valid requests.
+6. **Prevent recurrence:** add TTLs, sweepers, copy-age metrics, alerts, error-path tests, and update the data map.
 
-Nếu phát hiện token hoặc khóa bí mật trong bản sao, cần đánh giá việc thu hồi/đổi bí mật theo quy trình phù hợp. Không sao chép nguyên token vào ticket hoặc kênh trao đổi để mô tả sự cố.
+If tokens or secret keys are discovered in copies, evaluate revoking/rotating secrets per appropriate process. Do not copy raw tokens into tickets or chat channels to describe the incident.
 
-## 13. Bài tập thực hành: lập bản đồ cho pipeline tạo báo cáo
+## 13. Practice Exercise: Mapping a Report Generation Pipeline
 
-Một ứng dụng hỗ trợ khách hàng tạo báo cáo số lượng ticket theo ngày. Pipeline hiện tại được mô tả như sau:
+A customer support app generates daily ticket count reports. The current pipeline is described as follows:
 
 ~~~text
-Support DB (ticket + email + nội dung)
-   → Export toàn bộ bảng ra CSV trên máy worker
-   → Upload CSV lên staging bucket
-   → Phát message chứa URL tải CSV qua queue
-   → Worker tổng hợp
-   → Gửi báo cáo kết quả qua email
+Support DB (ticket + email + content)
+   → Export entire table to CSV on worker machine
+   → Upload CSV to staging bucket
+   → Emit message containing CSV download URL via queue
+   → Aggregation worker
+   → Send report results via email
 
-Khi worker lỗi:
-   → Message vào DLQ
-   → Stack trace in một phần nội dung CSV
-   → File trên máy worker và staging bucket có thể còn nguyên
+When worker errors:
+   → Message goes to DLQ
+   → Stack trace prints part of CSV content
+   → Files on worker machine and staging bucket may remain intact
 ~~~
 
-**Yêu cầu:** (1) liệt kê bản sao cần kiểm kê; (2) đánh giá dữ liệu nào đang bị sao chép thừa; (3) đề xuất biện pháp kiểm soát phân loại, chia sẻ và xóa; (4) mô tả các kiểm tra cần có trước khi đưa pipeline vào vận hành.
+**Tasks:** (1) list copies needing inventory; (2) evaluate which data is excessively copied; (3) propose classification, sharing, and deletion controls; (4) describe checks required before putting the pipeline into production.
 
-### Hướng giải tham khảo
+### Reference Solution Approach
 
-**Bước 1 – Lập inventory.** Ghi nhận ít nhất file CSV trên worker, object trong staging bucket, message và DLQ, log lỗi/trace, bản kết quả gửi qua email, cùng snapshot/backup nếu nền tảng có cấu hình. Với mỗi bản sao ghi nguồn, mục đích, owner, người đọc, trường dữ liệu, mức phân loại, thời điểm tạo và quy tắc xóa.
+**Step 1 – Build inventory.** Record at least the CSV file on the worker, object in the staging bucket, queue message and DLQ, error/trace logs, result copy sent via email, plus snapshots/backups if platform configures them. For each copy record source, purpose, owner, readers, data fields, classification level, creation time, and deletion rules.
 
-**Bước 2 – Tối thiểu hóa.** Nếu báo cáo chỉ cần số ticket theo ngày, có thể truy vấn hoặc tổng hợp ngay tại nơi có quyền truy cập hợp lệ để tạo đầu ra gồm ngày và số lượng. Khi vẫn cần staging, chỉ xuất các trường phục vụ phép tính; không sao chép email hay nội dung ticket.
+**Step 2 – Minimization.** If the report only needs ticket counts by day, query or aggregate directly where valid access exists to produce output with date and count. When staging is still needed, export only calculation fields; do not copy emails or ticket content.
 
-**Bước 3 – Kiểm soát lưu trữ và chia sẻ.** Staging bucket ở vùng riêng có quyền truy cập tối thiểu, kênh truyền bảo vệ, object key không chứa PII; queue chỉ chuyển ID job hoặc tham chiếu có kiểm soát thay vì nội dung dữ liệu. Link tải nếu có phải có giới hạn người nhận, thời hạn và điều kiện truy cập. Đánh giá rủi ro của báo cáo tổng hợp với nhóm nhỏ.
+**Step 3 – Storage and sharing controls.** Staging bucket in a private zone with least-privilege access, encrypted transport, object keys without PII; queue passes only job ID or controlled reference instead of data content. Download links, if any, must have recipient limits, expiration, and access conditions. Assess small-group risk in aggregated reports.
 
-**Bước 4 – Bảo vệ vòng đời.** Cleanup chạy khi job thành công hoặc lỗi; job độc lập thu gom file mồ côi; quy tắc hết hạn áp dụng cho staging, DLQ và kết quả; backup/versioning được kiểm kê và có vòng đời riêng. Không gửi nguyên stack trace chứa dữ liệu nhạy cảm ra email hoặc log.
+**Step 4 – Lifecycle protection.** Cleanup runs on job success or error; independent job collects orphan files; expiration rules apply to staging, DLQ, and results; backups/versioning are inventoried with separate lifecycles. Never send raw stack traces containing sensitive data to emails or logs.
 
-**Bước 5 – Kiểm thử.** Gây lỗi có chủ đích sau mỗi chặng, dừng worker, thử retry, kiểm tra DLQ, đo số file còn tồn tại sau trần thời gian, xác minh quyền đọc/ghi và kiểm tra yêu cầu xóa được xử lý tại những đích liên quan.
+**Step 5 – Testing.** Trigger intentional errors after each stage, kill workers, test retries, check DLQ, measure files remaining past time ceiling, verify read/write permissions, and test deletion requests handled at relevant destinations.
 
-### Checklist cuối bài
+### End-of-Lesson Checklist
 
-- Tôi có thể chỉ ra **mọi nơi một bản sao tạm có thể xuất hiện**, kể cả nhánh lỗi, retry, log, backup và test?
-- Mỗi bản sao có **mục đích, owner, mức phân loại, trường dữ liệu, người nhận và thời hạn** rõ ràng?
-- Có thể **không tạo bản sao**, hoặc chỉ tạo bản tổng hợp/ít trường hơn mà vẫn đủ chức năng?
-- Cơ chế hết hạn và xóa có hoạt động **khi thành công, lỗi, crash và job bị bỏ dở**?
-- TTL, versioning, replica, snapshot và restore có được xét đúng theo hành vi nền tảng?
-- Có kiểm tra độc lập về **bản sao mồ côi, tuổi bản sao, lỗi cleanup và quyền chia sẻ**?
-- Khi dữ liệu gốc thay đổi hoặc cần xóa, đã xác định cách xử lý ở **tất cả nơi chứa dữ liệu liên quan**?
+- Can I point out **everywhere a temporary copy can appear**, including error paths, retries, logs, backups, and test?
+- Does each copy have clear **purpose, owner, classification level, data fields, recipients, and lifespan**?
+- Can we **avoid creating copies**, or create only aggregated/fewer-field versions while meeting functionality?
+- Do expiration and deletion mechanisms work **on success, error, crash, and abandoned jobs**?
+- Are TTL, versioning, replicas, snapshots, and restores accounted for accurately per platform behavior?
+- Are there independent checks for **orphan copies, copy age, cleanup failures, and sharing rights**?
+- When source data changes or needs deletion, is handling defined across **all related data locations**?
 
-**Kết quả học tập mong đợi:** người học có thể xây dựng data map ghi nhận cả bản sao tạm thời và đường đi khi lỗi, xác định rủi ro phân loại và chia sẻ, thiết kế tối thiểu hóa dữ liệu, quy định vòng đời, retention và xóa phù hợp, đồng thời kiểm chứng bằng quan sát và thử nghiệm rằng dữ liệu không tiếp tục tồn tại ngoài mục đích đã được phê duyệt.
+**Expected learning outcome:** learners can build data maps capturing temporary copies and error paths, identify classification and sharing risks, design data minimization, specify appropriate lifecycles, retention, and deletion, and verify via observation and testing that data does not continue persisting beyond approved purposes.

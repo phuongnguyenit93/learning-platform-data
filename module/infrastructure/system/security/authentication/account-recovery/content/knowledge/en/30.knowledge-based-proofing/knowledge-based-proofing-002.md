@@ -1,122 +1,122 @@
-# Public knowledge risk — Rủi ro từ thông tin cá nhân có thể bị biết
+# Public knowledge risk — Risks from Personal Information That Can Be Known
 
-Một luồng khôi phục hỏi ngày sinh, trường từng học và quê quán có thể tạo cảm giác người yêu cầu đang chứng minh danh tính. Tuy nhiên, những câu trả lời đúng chỉ cho thấy người đó biết các dữ kiện tương ứng. Nếu dữ kiện đã được công khai, có thể suy ra hoặc đã đến tay người khác, kẻ tấn công cũng có thể trả lời đúng.
+A recovery flow asking for date of birth, former school, and hometown can create the impression that the requester is proving their identity. However, correct answers only show that the person knows the corresponding facts. If the facts have been made public, can be inferred, or have reached someone else, an attacker can answer correctly as well.
 
-**Public knowledge risk** trong bài này là rủi ro khi hệ thống dùng thông tin có thể bị người khác biết như thể đó là bí mật xác thực. Phạm vi không chỉ gồm dữ liệu trên một trang web công khai. Thông tin do gia đình, đồng nghiệp, đối tác, bên nhận hóa đơn hoặc người đã truy cập tài khoản biết cũng có thể làm mất giả định “chỉ chủ tài khoản mới trả lời được”.
+**Public knowledge risk** in this lesson is the risk when a system treats information that others can know as if it were an authentication secret. The scope is not limited to data on a public web page. Information known by family members, colleagues, partners, invoice recipients, or someone who has previously accessed the account can also break the assumption that "only the account holder can answer".
 
-Trong module khôi phục tài khoản, hậu quả quan trọng là người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực nhưng hệ thống lại cho thay thế các yếu tố đó bằng vài dữ kiện tiểu sử. Một đường recovery như vậy có thể trở thành lối chiếm tài khoản dù cơ chế đăng nhập thông thường rất mạnh.
+In the account recovery module, the critical consequence is that a user loses their password, MFA, passkey, or authenticator device, and the system lets those factors be replaced by a few biographical facts. Such a recovery path can become an account takeover route even when normal sign-in mechanisms are very strong.
 
-## 1. Biết dữ kiện khác với chứng minh quyền sở hữu
+## 1. Knowing facts differs from proving ownership
 
-Cần phân biệt ba mục đích xử lý:
+Three processing purposes must be distinguished:
 
-| Mục đích | Ví dụ | Điều có thể kết luận |
+| Purpose | Example | What can be concluded |
 | --- | --- | --- |
-| Tìm hồ sơ | Dùng mã khách hàng để định vị yêu cầu hỗ trợ | Đã tìm được hồ sơ phù hợp với giá trị nhập |
-| Đối chiếu thuộc tính | So sánh họ tên trong hồ sơ với nguồn được phép sử dụng | Các dữ liệu được đối chiếu có thể nhất quán |
-| Chứng minh quyền khôi phục | Xác minh bằng chứng đáp ứng chính sách recovery của tài khoản | Có cơ sở quyết định người yêu cầu được tiếp tục theo phạm vi đã cho phép |
+| Look up record | Use a customer ID to locate a support request | A record matching the entered value was found |
+| Match attributes | Compare the full name on the record with an authorized source | The compared data items may be consistent |
+| Prove recovery authority | Verify evidence that satisfies the account's recovery policy | There is a basis to decide whether the requester may proceed within the permitted scope |
 
-Một thuộc tính có thể hữu ích để tìm hồ sơ mà không phù hợp làm bằng chứng khôi phục. Ngay cả khi đối chiếu với nguồn chính xác cho thấy người yêu cầu biết đúng ngày sinh, hệ thống vẫn chưa biết người đang tham gia có phải chủ tài khoản hay không.
+An attribute can be useful for finding a record without being suitable as recovery evidence. Even if checking against an accurate source shows the requester knows the correct date of birth, the system still does not know whether the participant is the account holder.
 
-NIST SP 800-63A-4 phân biệt xác minh người sở hữu danh tính với kiểm tra thuộc tính và không cho dùng KBV/KBA để thực hiện identity verification trong phạm vi hướng dẫn đó. Không nên diễn giải việc khớp dữ kiện thành “đã xác minh danh tính theo NIST”. [NIST SP 800-63A-4, mục 2.5.1](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-verification-methods)
+NIST SP 800-63A-4 distinguishes verifying the person who holds an identity from checking attributes and does not allow KBV/KBA to perform identity verification within the scope of that guidance. Matching facts must not be interpreted as "identity verified under NIST". [NIST SP 800-63A-4, Section 2.5.1](https://pages.nist.gov/800-63-4/sp800-63a.html#identity-verification-methods)
 
-Trong thiết kế bài học, các dữ kiện tiểu sử có thể giúp định tuyến hồ sơ khi thực sự cần. Chúng không được tự tạo quyền đổi mật khẩu, gỡ MFA, thêm passkey hoặc thay địa chỉ nhận recovery.
+In the lesson's design, biographical facts can help route cases when genuinely needed. They must not on their own create permission to change a password, remove MFA, add a passkey, or change a recovery address.
 
-## 2. “Thông tin cá nhân” không đồng nghĩa với “bí mật”
+## 2. "Personal information" does not mean "secret"
 
-Một dữ kiện liên quan đến một người không mặc nhiên chỉ được người đó biết. Có ít nhất năm cách làm giả định bí mật trở nên sai:
+A fact relating to a person is not automatically known only to that person. There are at least five ways the secrecy assumption breaks down:
 
-1. **Chủ thể từng công khai:** hồ sơ nghề nghiệp, nội dung chia sẻ hoặc bài giới thiệu có thể chứa thông tin trùng câu hỏi.
-2. **Người khác công khai:** một người thân hoặc tổ chức có thể nhắc đến dữ kiện mà chủ tài khoản không trực tiếp đăng.
-3. **Suy luận từ thông tin khác:** dữ kiện chưa xuất hiện nguyên văn vẫn có thể có rất ít đáp án hợp lý.
-4. **Chia sẻ trong hoạt động thường ngày:** người cùng nhà, đồng nghiệp hoặc bên xử lý chứng từ có thể biết đáp án.
-5. **Đã bị tiết lộ ngoài ý muốn:** dữ liệu có thể nằm trong ảnh chụp, tài liệu thất lạc, thư bị chuyển tiếp hoặc một sự cố lộ dữ liệu.
+1. **Disclosed by the subject:** professional profiles, shared posts, or bios may contain information matching the questions.
+2. **Disclosed by others:** a relative or organization may mention a fact that the account holder did not directly post.
+3. **Inferred from other information:** a fact that has not appeared verbatim may still have very few plausible answers.
+4. **Shared in daily activities:** household members, colleagues, or document handlers may know the answer.
+5. **Exposed unintentionally:** data may reside in photos, misplaced documents, forwarded emails, or a data breach.
 
-Không tìm thấy dữ kiện trên công cụ tìm kiếm chỉ cho biết quá trình tìm kiếm đó không thấy nó. Kết quả ấy không chứng minh dữ kiện chưa từng bị chia sẻ hoặc chưa nằm trong tay đối tượng đang tấn công.
+Not finding a fact on a search engine only shows that that search process did not find it. That outcome does not prove the fact has never been shared or is not already in an attacker's hands.
 
-Tính bí mật cũng thay đổi theo thời gian. Câu trả lời được chọn lúc đăng ký có thể xuất hiện trong một bài viết nhiều năm sau. Hệ thống không thể thu hồi mọi bản sao của ngày sinh hoặc trường từng học bằng cách yêu cầu người dùng đổi mật khẩu.
+Secrecy also changes over time. An answer chosen at registration may appear in a post years later. A system cannot revoke all copies of a date of birth or former school by asking the user to change a password.
 
-### Đối thủ cần biết đáp án của một tài khoản
+### The adversary only needs to know the answers for one account
 
-Không cần giả định mọi người dùng Internet biết đáp án. Đối với một tài khoản bị nhắm đến, chỉ một đối tượng có đủ thông tin là đã tạo ra rủi ro.
+It is unnecessary to assume everyone on the Internet knows the answer. For a targeted account, a single actor with sufficient information already creates risk.
 
-Ví dụ, câu hỏi về tên thú cưng có thể khó đối với người lạ nhưng dễ với người từng sống cùng chủ tài khoản. Câu hỏi về công ty đầu tiên có thể khó với người ngoài nhưng dễ với đồng nghiệp lâu năm.
+For example, a question about a pet's name may be hard for a stranger but easy for someone who used to live with the account holder. A question about a first employer may be hard for an outsider but easy for a longtime colleague.
 
-Vì vậy, đánh giá rủi ro không nên dùng duy nhất hình mẫu “người hoàn toàn xa lạ và không biết gì về nạn nhân”.
+Therefore, risk assessment should not rely solely on the profile of "a complete stranger who knows nothing about the victim".
 
-## 3. Các nhóm câu hỏi dễ tạo cảm giác an toàn sai
+## 3. Question groups that easily create a false sense of security
 
-Bảng dưới minh họa các giả định thường gặp; không phải danh sách câu hỏi nên triển khai:
+The table below illustrates common assumptions; it is not a list of questions to deploy:
 
-| Loại dữ kiện | Giả định dễ mắc | Vì sao giả định không đủ |
+| Fact type | Common assumption | Why the assumption is insufficient |
 | --- | --- | --- |
-| Ngày sinh, quê quán | Đây là dữ liệu cá nhân nên bí mật | Có thể đã được chia sẻ, suy ra hoặc biết bởi người quen |
-| Trường học, năm tốt nghiệp | Hỏi chuyện cũ sẽ khó nhớ với người ngoài | Lịch sử học tập có thể gắn với nhiều nguồn cùng lúc |
-| Tên người thân | Người lạ không thể biết quan hệ gia đình | Đối tượng có quan hệ gần lại có lợi thế |
-| Tên thú cưng, đội thể thao yêu thích | Chủ tài khoản tự chọn nên khó đoán | Câu trả lời có thể phổ biến hoặc từng xuất hiện trong nội dung chia sẻ |
-| Địa chỉ cũ | Không phải địa chỉ hiện tại nên an toàn | Địa chỉ cũ vẫn có thể nằm trong hồ sơ hoặc chứng từ |
-| Mã đơn hàng, số tiền giao dịch | Đây là dữ liệu bên trong dịch vụ | Người nhận chung hóa đơn hoặc người đã truy cập email có thể biết |
-| Bốn số cuối của một định danh | Định danh là duy nhất nên câu trả lời mạnh | Một phần định danh có ít khả năng và có thể đã được hiển thị ở nơi khác |
+| Date of birth, hometown | This is personal data, so it is secret | May have been shared, inferred, or known by acquaintances |
+| School, graduation year | Asking about the past will be hard for outsiders to remember | Education history can appear across multiple sources simultaneously |
+| Relatives' names | Strangers cannot know family relationships | Actors with close ties actually have an advantage |
+| Pet name, favorite sports team | Chosen by the account holder, so hard to guess | Answers may be common or have appeared in shared content |
+| Former address | Not the current address, so it is safe | Former addresses can still remain in records or documents |
+| Order ID, transaction amount | This is internal service data | Shared invoice recipients or someone with email access may know |
+| Last four digits of an identifier | Identifiers are unique, so the answer is strong | Part of an identifier has few possibilities and may have been displayed elsewhere |
 
-**Tính duy nhất trong cơ sở dữ liệu không phải độ khó đoán.** Mã khách hàng có thể định vị đúng một hồ sơ nhưng vẫn được in trên mọi hóa đơn. Ngược lại, một bí mật ngẫu nhiên không cần mô tả con người để có giá trị bảo mật.
+**Uniqueness in a database is not unpredictability.** A customer ID may uniquely locate a single record while still being printed on every invoice. Conversely, a random secret does not need to describe a person to have security value.
 
-Thông tin giao dịch chưa công khai cũng không tự trở thành bí mật recovery. Cần xem ai đã được phép biết nó, nó xuất hiện ở đâu và liệu người đã xâm nhập một kênh khác có thể đọc được không.
+Non-public transaction information does not automatically become a recovery secret either. Consider who is already allowed to know it, where it appears, and whether someone who has compromised another channel can read it.
 
-## 4. Câu hỏi động không tự loại bỏ rủi ro công khai
+## 4. Dynamic questions do not automatically eliminate public-knowledge risk
 
-Có hai kiểu thường gặp:
+Two common types exist:
 
-- **Câu hỏi tĩnh:** người dùng đăng ký trước câu hỏi và câu trả lời.
-- **Câu hỏi động:** hệ thống chọn câu hỏi từ dữ liệu đã có về người dùng hoặc từ một nguồn dữ liệu khác.
+- **Static questions:** the user pre-registers questions and answers.
+- **Dynamic questions:** the system selects questions from existing data about the user or from another data source.
 
-Câu hỏi động làm câu hỏi thay đổi, nhưng có thể vẫn dùng cùng những dữ kiện có thể bị biết. Nếu hệ thống chọn ngẫu nhiên giữa năm trường dữ liệu đã bị lộ, việc chọn ngẫu nhiên không khôi phục tính bí mật của các trường đó.
+Dynamic questions vary what is asked, yet may still use the same knowable facts. If a system randomly picks among five exposed data fields, random selection does not restore secrecy to those fields.
 
-Nguồn cung cấp dữ liệu đáng tin có thể giúp xác nhận dữ kiện là chính xác. Nó không chứng minh chỉ chủ tài khoản biết dữ kiện ấy.
+A reliable data provider can help confirm a fact is accurate. It does not prove that only the account holder knows that fact.
 
-Ví dụ, một nguồn xác nhận địa chỉ X thực sự thuộc lịch sử của người dùng giúp giảm sai sót dữ liệu. Khi người yêu cầu gõ đúng X, kết luận vẫn chỉ là họ biết X, trừ khi quy trình còn có bằng chứng khác về quyền kiểm soát hoặc liên kết danh tính.
+For example, a source confirming that address X genuinely belongs to the user's history helps reduce data errors. When a requester types X correctly, the conclusion is still only that they know X, unless the workflow also has other evidence of control or identity binding.
 
-Không đổi tên một cơ chế hỏi đáp tiểu sử thành “xác minh thông minh” hoặc thêm mô hình dự đoán rồi coi cơ chế đó đã có mức bảo đảm mới. Cần đánh giá bằng chứng thực tế và khả năng của đối thủ.
+Do not rename a biographical Q&A mechanism to "smart verification" or add a predictive model and treat the mechanism as having achieved a new assurance level. Actual evidence and adversary capability must be evaluated.
 
-## 5. Đánh giá theo kiến thức của đối thủ
+## 5. Evaluating according to adversary knowledge
 
-### 5.1. Số lượng đáp án có thể có chưa đủ
+### 5.1. The number of possible answers alone is insufficient
 
-Giả sử một câu hỏi có mười đáp án khả dĩ. Chỉ khi các đáp án có xác suất như nhau đối với đối thủ, xác suất đúng của một lần đoán mới là 1/10.
+Suppose a question has ten plausible answers. Only when those answers are equally probable to the adversary is the probability of guessing right on one try 1/10.
 
-Trong ví dụ giả định khác, sau khi biết thông tin nền về tài khoản, đối thủ đánh giá:
+In another hypothetical example, after learning background information about the account, the adversary estimates:
 
-| Đáp án ứng viên | Xác suất giả định |
+| Candidate answer | Assumed probability |
 | --- | --- |
-| A | 0,70 |
-| B | 0,20 |
-| C | 0,10 |
+| A | 0.70 |
+| B | 0.20 |
+| C | 0.10 |
 
-Đoán A có xác suất thành công 70%, dù giao diện không trực tiếp cho biết A là đúng. Nếu hệ thống cho thử lần lượt ba đáp án khác nhau và không có kiểm soát bổ sung, ví dụ này đã bao phủ toàn bộ tập đáp án.
+Guessing A has a 70% chance of success, even though the UI does not directly reveal that A is right. If the system allows trying three different answers in sequence without additional controls, this example already covers the entire answer space.
 
-Các con số chỉ dùng để giải thích mô hình, không phải số liệu đo từ một dịch vụ thực tế.
+These numbers are only to explain the model, not metrics measured from a real service.
 
-Có thể biểu diễn xác suất đoán tốt nhất trong một bối cảnh đã biết:
+The best-guess probability given known context can be expressed as:
 
 ```text
-E = những thông tin đối thủ đã biết
-A = câu trả lời được hệ thống chấp nhận
+E = information the adversary already knows
+A = answer accepted by the system
 
 p_guess(E) = max_a P(A = a | E)
 ```
 
-Điểm cần chú ý là điều kiện E. Dữ kiện tưởng khó với người chưa biết gì có thể rất dễ với người đã có một hồ sơ thông tin về nạn nhân.
+The key point is the conditioning on E. A fact that seems hard for someone knowing nothing can be very easy for someone who already holds a dossier of information about the victim.
 
-### 5.2. Nhiều lần thử không luôn độc lập
+### 5.2. Multiple attempts are not always independent
 
-Nếu đối thủ thử các đáp án có thứ tự ưu tiên, xác suất đúng sau r lần thử là tổng xác suất của những đáp án khác nhau đã thử trong mô hình này. Không nên mặc định mỗi lần thử giống một lần tung đồng xu độc lập.
+If the adversary tries answers in priority order, the probability of being right after r attempts is the sum of the probabilities of the distinct answers tried in this model. Do not assume each attempt is like an independent coin flip.
 
-Nếu đáp án đã biết chắc từ trước, cho phép đúng một lần thử cũng có thể đủ để tấn công thành công. Giới hạn tốc độ giúp giảm việc đoán hàng loạt nhưng không làm một đáp án đã công khai trở thành bí mật.
+If the answer is already known for certain beforehand, allowing even a single attempt can be enough for a successful attack. Rate limiting reduces bulk guessing, but does not make a known or public answer secret.
 
-### 5.3. Nhiều câu hỏi có thể phụ thuộc nhau
+### 5.3. Multiple questions can depend on one another
 
-Giả sử hệ thống hỏi nơi lớn lên, trường học và năm tốt nghiệp. Biết một phần lịch sử học tập có thể làm cả ba đáp án dễ hơn cùng lúc.
+Suppose the system asks where the user grew up, their school, and their graduation year. Knowing part of their educational history can make all three answers easier simultaneously.
 
-Với ba câu trả lời A, B, C và thông tin nền E:
+For three answers A, B, C and background information E:
 
 ```text
 P(A, B, C | E)
@@ -125,93 +125,93 @@ P(A, B, C | E)
     × P(C | A, B, E)
 ```
 
-Chỉ được thay các xác suất có điều kiện bằng tích các xác suất riêng khi có cơ sở về tính độc lập phù hợp. “Ba câu hỏi” không tự có nghĩa “ba lớp bảo vệ độc lập”.
+Conditional probabilities may only be replaced with the product of individual probabilities when there is a sound basis for independence. "Three questions" does not automatically mean "three independent layers of protection".
 
-Một lỗi thiết kế khác là cộng điểm cho nhiều dữ kiện cùng nguồn. Nếu một chứng từ chứa tên, địa chỉ và mã khách hàng, việc trả lời đúng cả ba có thể chỉ phản ánh quyền đọc một chứng từ.
+Another design flaw is adding points for multiple facts from the same source. If a single document contains name, address, and customer ID, answering all three correctly may merely reflect read access to one document.
 
-## 6. Vì sao một số biện pháp thường dùng không chữa được gốc rễ
+## 6. Why some common mitigations do not fix the root cause
 
-| Biện pháp | Có thể giúp điều gì | Điều không giải quyết được |
+| Mitigation | What it can help with | What it does not solve |
 | --- | --- | --- |
-| CAPTCHA | Giảm một số hình thức tự động hóa | Người thật hoặc đối thủ có đáp án vẫn trả lời được |
-| Giới hạn số lần thử | Giảm ngân sách đoán trực tuyến | Không chống được một lần trả lời đã biết đúng |
-| Băm câu trả lời | Giảm lộ trực tiếp khi kho lưu bị truy cập | Không thay đổi việc đối thủ đã biết đáp án từ nguồn khác |
-| Mã hóa dữ liệu | Bảo vệ khi truyền hoặc lưu theo mô hình khóa | Không khiến dữ kiện công khai trở thành bí mật |
-| Yêu cầu câu trả lời dài | Có thể tránh một số giá trị quá ngắn | Một tên trường dài vẫn có thể được biết nguyên văn |
-| Thêm nhiều câu hỏi | Buộc nhập thêm dữ liệu | Những dữ kiện liên quan có thể cùng bị biết |
-| Đổi câu hỏi định kỳ | Thay trường dữ liệu được hỏi | Câu hỏi mới vẫn có thể dựa trên thông tin đã lộ |
-| Chờ trước khi cấp quyền | Tạo thời gian phát hiện hoặc phản đối | Không tự chứng minh người đang chờ là chủ tài khoản |
+| CAPTCHA | Reduces some forms of automation | A human or adversary who already has the answer can still answer |
+| Attempt limits | Reduces online guessing budget | Does not stop a single attempt when the answer is already known |
+| Hashing answers | Reduces direct exposure if storage is accessed | Does not change that the adversary knows the answer from another source |
+| Data encryption | Protects in transit or at rest under a key model | Does not turn a public fact into a secret |
+| Requiring long answers | Can avoid some overly short values | A long school name can still be known verbatim |
+| Adding more questions | Forces entering more data | Related facts can be known together |
+| Rotating questions periodically | Changes which data field is asked | The new question can still rely on already exposed info |
+| Waiting before granting authority | Creates time to detect or contest | Does not itself prove the waiting person is the account holder |
 
-Các biện pháp phòng vệ vẫn có ích khi phục vụ đúng mục tiêu. Vấn đề là không dùng chúng để tuyên bố câu hỏi tiểu sử đã trở thành bằng chứng đủ mạnh.
+Defenses remain useful when serving the right goal. The issue is not using them to claim that biographical questions have become sufficiently strong evidence.
 
-OWASP cảnh báo không dựa vào security questions làm cơ chế duy nhất để reset mật khẩu vì đáp án thường dễ đoán hoặc có thể thu được. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#security-questions)
+OWASP warns against relying on security questions as the sole mechanism to reset a password because answers are often easy to guess or obtain. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#security-questions)
 
-Nếu người dùng nhập một chuỗi ngẫu nhiên riêng cho câu hỏi “tên thú cưng”, chuỗi đó thực tế đang được vận hành như một bí mật bổ sung. Điều này đòi hỏi quản lý, lưu giữ và sử dụng bí mật; nó không chứng minh dữ kiện tiểu sử tự nhiên là một lựa chọn tốt. Dịch vụ có thể thiết kế recovery code rõ mục đích thay vì yêu cầu người dùng nhớ một câu trả lời giả.
+If a user enters a dedicated random string for "pet's name", that string is effectively being operated as an additional secret. This requires managing, storing, and using secrets; it does not show that natural biographical facts are a good choice. A service can design purpose-built recovery codes instead of asking users to memorize fake answers.
 
-## 7. Tác động đặc biệt khi tài khoản có MFA hoặc passkey
+## 7. Special impact when accounts have MFA or passkeys
 
-Một tài khoản có passkey có thể chống nhiều hình thức đánh cắp mật khẩu. Tuy nhiên, nếu một endpoint cho phép đổi sang passkey của người yêu cầu sau khi trả lời đúng ngày sinh và tên trường, kẻ tấn công có thể đi qua endpoint recovery thay vì vượt cơ chế đăng nhập.
+An account with a passkey can resist many forms of password theft. However, if an endpoint allows switching to the requester's passkey after answering date of birth and school name correctly, an attacker can go through the recovery endpoint instead of bypassing the login mechanism.
 
-Một chuỗi chuyển quyền nguy hiểm có dạng:
+A dangerous privilege-transfer chain looks like:
 
 ```mermaid
 flowchart LR
-    A[Dữ kiện cá nhân có thể bị biết] --> B[Trả lời đúng câu hỏi]
-    B --> C[Hệ thống coi là đã xác minh]
-    C --> D[Gỡ yếu tố cũ hoặc đổi kênh recovery]
-    D --> E[Đăng ký yếu tố của người yêu cầu]
-    E --> F[Truy cập tài khoản]
+    A[Knowable personal facts] --> B[Questions answered correctly]
+    B --> C[System treats as verified]
+    C --> D[Old factor removed or recovery channel changed]
+    D --> E[Requester's factor registered]
+    E --> F[Account accessed]
 ```
 
-Sai lầm nằm ở bước B sang C: hệ thống nâng kiến thức về hồ sơ thành quyền thay thế yếu tố xác thực.
+The mistake lies in step B to C: the system elevates knowledge about the record into permission to replace authentication factors.
 
-Đặc biệt cần chú ý các thao tác:
+Pay particular attention to these operations:
 
-- Gửi mã xác nhận đến email hoặc số điện thoại vừa được khai trong cùng yêu cầu.
-- Cho phép tắt MFA bằng câu trả lời khớp.
-- Cho thêm passkey mới trước khi bằng chứng recovery đáp ứng chính sách.
-- Cho phiên hỗ trợ quyền đọc dữ liệu tài khoản để “tìm thêm câu hỏi”.
-- Giữ nguyên các phiên cũ sau một sự cố mà không đánh giá nguy cơ đã bị chiếm quyền.
+- Sending a confirmation code to an email or phone number just declared in the same request.
+- Allowing MFA to be disabled via matching answers.
+- Allowing a new passkey to be added before recovery evidence satisfies policy.
+- Granting a support session permission to read account data to "find more questions".
+- Leaving old sessions intact after an incident without evaluating takeover risk.
 
-Một mã gửi đến địa chỉ mới chứng minh khả năng nhận ở địa chỉ mới. Nó không tự chứng minh địa chỉ ấy đã thuộc chủ tài khoản trước sự cố. Ghép bước này với dữ kiện công khai vẫn cần được đánh giá theo đúng liên kết mà từng bằng chứng thực sự tạo ra.
+A code sent to a new address proves the ability to receive at the new address. It does not itself prove that address belonged to the account holder before the incident. Combining that step with public facts still needs to be evaluated against the actual binding each piece of evidence creates.
 
-Mật khẩu và câu hỏi bảo mật cũng không tạo ra hai loại yếu tố chỉ vì chúng nằm trên hai màn hình. OWASP nêu rõ cả hai đều thuộc nhóm kiến thức và không cấu thành MFA. [OWASP Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html#when-to-use-security-questions)
+Passwords and security questions also do not create two factor types simply because they appear on two screens. OWASP explicitly states both belong to the knowledge category and do not constitute MFA. [OWASP Choosing and Using Security Questions](https://cheatsheetseries.owasp.org/cheatsheets/Choosing_and_Using_Security_Questions_Cheat_Sheet.html#when-to-use-security-questions)
 
-## 8. Chính giao diện recovery có thể làm lộ thêm dữ liệu
+## 8. The recovery UI itself can leak more data
 
-Một dịch vụ không chỉ nhận dữ kiện; nó có thể vô tình trở thành nguồn cung cấp dữ kiện.
+A service does not merely receive facts; it can inadvertently become a source of facts.
 
-Ví dụ:
+For example:
 
-| Hành vi giao diện | Rủi ro |
+| UI behavior | Risk |
 | --- | --- |
-| Hiện tên câu hỏi riêng ngay sau khi nhập email | Tiết lộ tài khoản có tồn tại hoặc loại dữ kiện người dùng từng chọn |
-| Hiện danh sách địa chỉ cũ và yêu cầu chọn một | Cung cấp thông tin lịch sử cho người chưa được phép xem |
-| Trả “hai trên ba câu đã đúng” | Giúp người thử biết phần nào cần điều chỉnh |
-| Chỉ rõ một giá trị là sai | Biến từng câu hỏi thành kênh xác nhận dữ liệu |
-| Hiện gợi ý hoặc một phần câu trả lời | Thu hẹp tập đáp án |
-| Trả kết quả khác nhau rõ rệt giữa tài khoản có và không có | Có thể giúp dò tài khoản |
+| Showing the user's custom question title immediately after entering email | Reveals whether the account exists or what type of fact the user chose |
+| Showing a list of former addresses and asking to pick one | Supplies historical information to someone not authorized to view it |
+| Returning "two out of three questions are correct" | Helps the tester know which part to adjust |
+| Pointing out a specific value is wrong | Turns each question into a data confirmation oracle |
+| Showing hints or part of the answer | Narrows the candidate answer set |
+| Returning noticeably different results between existing and non-existing accounts | Can assist account enumeration |
 
-Lộ thông tin có thể diễn ra qua JSON response, mã lỗi, log trình duyệt hoặc dữ liệu do công cụ analytics thu thập, ngay cả khi UI không hiển thị trực tiếp.
+Information disclosure can occur through JSON responses, error codes, browser logs, or data collected by analytics tools, even when the UI does not display it directly.
 
-Thiết kế minh họa sử dụng phản hồi công khai có phạm vi hẹp và không trả kết quả từng trường. Nhân viên được phân quyền có thể xem trạng thái nghiệp vụ cần thiết trong công cụ nội bộ, nhưng không được tiết lộ đáp án cho người đang yêu cầu.
+The illustrative design uses narrow public responses and does not return per-field outcomes. Authorized staff may view necessary operational status in internal tools, but must not disclose answers to the requester.
 
-Thông báo chung và hạn chế phản hồi chỉ giảm rò rỉ; chúng không biến dữ kiện yếu thành bằng chứng mạnh. Khi cần giúp người dùng sửa sai, nên dùng kênh và quy trình phù hợp với loại dữ liệu, tránh ép họ đoán lại vô hạn.
+Generic messages and restricted responses only reduce leakage; they do not turn weak facts into strong evidence. When users need help correcting mistakes, use channels and workflows suited to the data type rather than forcing endless guessing.
 
-## 9. Đặt ranh giới trong mô hình dữ liệu và quyết định cấp quyền
+## 9. Setting boundaries in the data model and authorization decisions
 
-Không nên để mọi loại thông tin cùng đi vào một trường `verificationScore` rồi cộng đến khi vượt ngưỡng. Cách làm này có thể cho phép nhiều dữ kiện công khai bù cho việc thiếu bằng chứng bắt buộc.
+All kinds of information should not be fed into a single `verificationScore` field and summed until crossing a threshold. That approach can let many public facts compensate for missing mandatory evidence.
 
-Một mô hình minh họa tách hai nhóm:
+An illustrative model separates two groups:
 
-| Nhóm | Ví dụ trường | Quyền ảnh hưởng |
+| Group | Example fields | Authority affected |
 | --- | --- | --- |
-| Ngữ cảnh hỗ trợ | `caseRoutingContext`, `reportedProfileFacts` | Tìm hoặc phân loại hồ sơ trong phạm vi được phép |
-| Bằng chứng recovery đã kiểm tra | `verifiedRecoveryEvidence` | Được policy đánh giá theo loại, nguồn, liên kết và hiệu lực |
+| Support context | `caseRoutingContext`, `reportedProfileFacts` | Locate or categorize records within permitted scope |
+| Verified recovery evidence | `verifiedRecoveryEvidence` | Evaluated by policy for type, source, binding, and validity |
 
-Việc máy chủ xác nhận một trường khớp không được tự chuyển trường đó sang nhóm bằng chứng. Người dùng cũng không được tự khai `evidenceType=STRONG` hoặc `identityVerified=true` trong payload rồi được tin.
+Server confirmation that a field matches must not automatically promote that field into the evidence group. Nor must the user be trusted when self-asserting `evidenceType=STRONG` or `identityVerified=true` in the payload.
 
-Quy tắc nghiệp vụ minh họa:
+Illustrative business rule:
 
 ```text
 evaluateRecoveryCase(case):
@@ -224,7 +224,7 @@ evaluateRecoveryCase(case):
     require evidence belongs to this account and this recovery case
     require evidence is current and has not been consumed
 
-    # Dữ kiện tiểu sử không thỏa điều kiện bằng chứng bắt buộc.
+    # Biographical facts do not satisfy mandatory evidence conditions.
     decision = policy.evaluateRequiredEvidence(evidence)
 
     if decision lacks required evidence:
@@ -233,97 +233,97 @@ evaluateRecoveryCase(case):
     return READY_FOR_AUTHORIZED_RECOVERY_STEP
 ```
 
-Đây là pseudocode thể hiện ranh giới, không phải bộ tiêu chí recovery hoàn chỉnh. Biến `context` không được dùng để bỏ qua các `require`, thay đổi tài khoản đích hoặc làm hài lòng điều kiện bằng chứng.
+This is pseudocode illustrating a boundary, not a complete recovery criteria set. The `context` variable must not be used to bypass `require` checks, change the target account, or satisfy evidence conditions.
 
-Ngay cả trạng thái `READY_FOR_AUTHORIZED_RECOVERY_STEP` cũng chưa phải access token đăng nhập. Bước thực thi tiếp theo còn cần kiểm tra hồ sơ hiện tại, giới hạn hành động, chống sử dụng lặp và áp dụng chính sách session.
+Even the `READY_FOR_AUTHORIZED_RECOVERY_STEP` state is not yet a login access token. Subsequent execution still needs to check current account state, action limits, replay protection, and apply session policies.
 
-### Bằng chứng phải được xem trong bối cảnh có thể bị chiếm quyền
+### Evidence must be viewed under potential compromise context
 
-Nếu nghi email đã bị xâm nhập, dữ liệu đọc từ email và mã mới gửi vào chính email đó có thể cùng phụ thuộc một điểm đã bị chiếm. Không nên đếm chúng như hai nguồn độc lập chỉ vì một bên là mã, một bên là hóa đơn.
+If email is suspected of compromise, data read from email and a fresh code sent to that same email may both depend on one compromised point. Do not count them as two independent sources just because one is a code and the other is an invoice.
 
-Tương tự, một thiết bị “đã từng được dùng” cần được phân biệt với thiết bị hiện còn có thể chứng minh quyền kiểm soát một authenticator đã đăng ký. Dấu vết trình duyệt hoặc IP quen thuộc không tự thay thế bằng chứng đó.
+Similarly, a device that "was previously used" must be distinguished from a device still able to prove control of a registered authenticator. A familiar browser fingerprint or IP does not itself replace that proof.
 
-## 10. Hỗ trợ thủ công không được biến thành cuộc thi nhớ tiểu sử
+## 10. Manual support must not become a biography memory contest
 
-Nhân viên hỗ trợ có thể bị thuyết phục bởi một người kể đúng nhiều chi tiết. Câu chuyện càng mạch lạc càng dễ tạo cảm giác người kể là chủ tài khoản, dù các chi tiết có thể đến từ một nguồn dữ liệu chung.
+Support agents can be persuaded by someone recounting many details accurately. The more coherent the story, the easier it is to feel the teller is the account holder, even when details come from a shared data source.
 
-Một quy trình thủ công cần xác định trước:
+A manual process needs to define in advance:
 
-- Nhân viên được dùng dữ kiện nào để tìm hồ sơ và vì sao cần dữ kiện đó.
-- Loại bằng chứng nào mới cho phép yêu cầu khôi phục tiến triển.
-- Ai được phê duyệt ngoại lệ và giới hạn của ngoại lệ.
-- Cách xử lý khi người dùng không còn phương thức recovery phù hợp.
-- Cách thông báo và tiếp nhận phản đối khi có thay đổi nhạy cảm.
+- Which facts staff may use to look up a record and why those facts are needed.
+- Which types of evidence allow a recovery request to progress.
+- Who may approve exceptions and the limits of exceptions.
+- How to proceed when the user has no eligible recovery method left.
+- How to notify and accept objections when sensitive changes occur.
 
-Không cho phép quy tắc “nhân viên thấy đáng tin thì bỏ qua MFA”. Nếu có ngoại lệ, ngoại lệ phải là một quy trình có bằng chứng và thẩm quyền cụ thể, không phải cơ hội đặt thêm câu hỏi tiểu sử cho đến khi người yêu cầu trả lời được.
+Do not permit a rule like "if the agent finds them credible, bypass MFA". If exceptions exist, an exception must be a workflow with specific evidence and authority—not an opportunity to ask more biographical questions until the requester gets some right.
 
-Một chỉ dẫn nghiệp vụ tốt có thể là: “Thông tin về lịch sử tài khoản chỉ phục vụ tìm hồ sơ; không xác nhận quyền thay đổi yếu tố xác thực từ những câu trả lời này.”
+A good operational guideline could be: "Account history information is only for locating records; do not grant permission to change authentication factors from these answers."
 
-Cũng cần bảo vệ người dùng khỏi việc thu thêm dữ liệu không cần thiết. Khi thiếu bằng chứng, hỏi thêm tên người thân hoặc nhiều địa chỉ cũ có thể làm tăng lượng dữ liệu nhạy cảm mà vẫn không tạo ra liên kết xác thực cần thiết.
+Users must also be protected from unnecessary additional data collection. When evidence is lacking, asking for more relatives' names or multiple former addresses increases sensitive data exposure without creating the needed authentication binding.
 
-## 11. Phân biệt câu trả lời sai với dấu hiệu tấn công
+## 11. Distinguishing wrong answers from attack signals
 
-Chủ tài khoản thật có thể không nhớ:
+A legitimate account holder might not remember:
 
-- Đã dùng tên trường trước hay sau khi đổi tên.
-- Đã gõ tên có dấu, không dấu hoặc viết tắt.
-- Đã khai địa chỉ tại thời điểm nào.
-- Giá trị nào được một dịch vụ khác tự động đồng bộ vào hồ sơ.
+- Whether they used a school's name before or after a rename.
+- Whether they typed the name with diacritics, without diacritics, or abbreviated.
+- At what point in time they declared an address.
+- Which value another service automatically synced into the profile.
 
-Người thật cũng có thể thay đổi họ tên, quan hệ gia đình, nơi ở hoặc cách diễn đạt. Vì thế:
+Real people can also change names, family relationships, residences, or phrasing. Therefore:
 
-- Trả lời đúng không tự chứng minh quyền sở hữu.
-- Trả lời sai không tự chứng minh gian lận.
-- Không có dữ kiện trong một nguồn không đồng nghĩa người dùng không tồn tại.
-- Người có ít dấu vết công khai không nên bị buộc tạo thêm dấu vết để được hỗ trợ.
+- Answering correctly does not by itself prove ownership.
+- Answering wrongly does not by itself prove fraud.
+- Absence of a fact in one source does not mean the user does not exist.
+- People with a small public footprint must not be forced to create more footprint to receive support.
 
-Đối với dữ kiện chỉ phục vụ định tuyến, có thể thiết kế cơ chế sửa sai phù hợp. Nhưng thêm so khớp gần đúng vào một cơ chế cấp quyền bằng câu hỏi tiểu sử có thể mở rộng tập đáp án được chấp nhận. Cần bỏ giả định dữ kiện ấy là bằng chứng đủ mạnh, thay vì chỉ tìm cách làm câu trả lời dễ khớp hơn.
+For facts used solely for routing, suitable error-correction mechanisms can be designed. However, adding fuzzy matching to an authorization mechanism based on biographical questions can widen the accepted answer set. Abandon the assumption that those facts are strong enough evidence instead of trying to make answers match more easily.
 
-Một dịch vụ có trách nhiệm cần đường hỗ trợ cho người quên dữ liệu cũ, đồng thời không hạ chính sách bảo vệ tài khoản chỉ vì quy trình thông thường khó hoàn thành.
+A responsible service needs a support path for people who forget old data, while not lowering account protection policies simply because the ordinary workflow is hard to complete.
 
-## 12. Xử lý hệ thống đang có câu hỏi bảo mật
+## 12. Handling systems that currently have security questions
 
-Mục tiêu là chuyển khỏi quyết định cấp quyền dựa trên dữ kiện có thể bị biết, không chỉ thay danh sách câu hỏi.
+The goal is to move away from authorization decisions based on knowable facts, not merely rotating the list of questions.
 
-Một lộ trình minh họa:
+An illustrative roadmap:
 
-1. **Chặn việc thêm phụ thuộc mới:** không xây tính năng recovery mới mà chỉ yêu cầu câu trả lời tiểu sử.
-2. **Xác định nơi dữ kiện đang tạo quyền:** bao gồm API, công cụ hỗ trợ, quy trình đổi email, reset MFA và thêm passkey.
-3. **Cấu hình phương thức thay thế khi người dùng còn xác thực được:** cho đăng ký lựa chọn dự phòng phù hợp trong một phiên đã được xác minh đủ mức.
-4. **Bỏ vai trò cấp quyền của câu trả lời cũ:** không giữ một endpoint ít được nhắc đến vẫn reset tài khoản bằng cùng dữ kiện.
-5. **Xử lý người dùng chưa có phương án mới:** áp dụng quy trình hỗ trợ được phê duyệt, thông báo rõ thay vì tự đăng ký một kênh mới chỉ nhờ câu hỏi cũ.
-6. **Dọn dữ liệu theo chính sách:** xem xét câu trả lời, bản sao, log và dữ liệu của bên xử lý khi không còn mục đích sử dụng.
+1. **Block new dependencies:** do not build new recovery features that require only biographical answers.
+2. **Identify where facts currently grant authority:** including APIs, support tools, email-change flows, MFA resets, and passkey additions.
+3. **Configure alternative methods while users can still authenticate:** allow registering appropriate backup options inside a sufficiently verified session.
+4. **Remove the authorization role of old answers:** do not leave a rarely mentioned endpoint still resetting accounts with the same facts.
+5. **Handle users without a new option yet:** apply an approved support workflow with clear communication rather than letting them register a new channel solely via old questions.
+6. **Clean up data per policy:** review answers, copies, logs, and processor data once no longer needed for their purpose.
 
-Không dùng chính câu hỏi yếu để cho phép người yêu cầu đăng ký recovery code hoặc passkey mới. Làm vậy chỉ chuyển hậu quả chiếm quyền sang một màn hình khác.
+Do not use the weak questions themselves to let requesters register new recovery codes or passkeys. Doing so merely shifts the takeover consequence to a different screen.
 
-Các lựa chọn thay thế có thể gồm recovery code đã cấp trước, authenticator khác đã đăng ký hoặc một quy trình xác minh lại danh tính phù hợp với tài khoản đã được liên kết danh tính. Không phải lựa chọn nào cũng hợp lệ cho mọi loại tài khoản hoặc mọi mức bảo đảm. Trong hướng dẫn của NIST, recovery có các yêu cầu riêng theo bối cảnh tài khoản và phương thức được sử dụng. [NIST SP 800-63B-4, mục 4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
+Alternative options may include pre-issued recovery codes, another registered authenticator, or an identity re-proofing workflow appropriate for identity-bound accounts. Not every option is valid for every account type or assurance level. Under NIST guidance, recovery has specific requirements according to account context and the method used. [NIST SP 800-63B-4, Section 4.2](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
-## 13. Tình huống minh họa: biết đúng lịch sử vẫn chưa đủ
+## 13. Illustrative scenario: knowing accurate history is still insufficient
 
-Giả sử Linh mất điện thoại chứa yếu tố MFA và không còn passkey trên thiết bị cũ. Tài khoản có thông tin nơi học, tên công ty và một địa chỉ liên hệ cũ.
+Suppose Linh loses the phone containing her MFA factor and no longer has a passkey on her old device. The account has information about her school, employer name, and an old contact address.
 
-### Thiết kế dễ bị lạm dụng
+### Design vulnerable to abuse
 
-Dịch vụ hỏi ba dữ kiện trên. Đúng cả ba thì cho nhập email mới, gửi mã đến email ấy, rồi cho gỡ yếu tố cũ.
+The service asks those three facts. If all three are right, it lets the user enter a new email, sends a code to that email, and then allows removing the old factor.
 
-Một người từng nhận hồ sơ nghề nghiệp và chứng từ của Linh có thể biết cả ba câu trả lời. Mã gửi vào email mới chỉ xác nhận người đó đang kiểm soát email mới. Hai bước không khôi phục được liên kết với chủ tài khoản.
+Someone who once received Linh's resume and documents can know all three answers. The code sent to the new email only confirms that person controls the new email. Neither step restores binding to the account holder.
 
-### Thiết kế giữ ranh giới bằng chứng
+### Design that preserves evidence boundaries
 
-Dịch vụ dùng thông tin cần thiết để mở đúng hồ sơ hỗ trợ, nhưng chưa cho đổi thông tin đăng nhập. Máy chủ đánh giá các phương thức recovery đã được chính sách cho phép và còn áp dụng cho tài khoản.
+The service uses necessary information to open the right support record, without allowing credential changes yet. The server evaluates recovery methods permitted by policy and still applicable to the account.
 
-Nếu có recovery code hợp lệ đã cấp trước, dịch vụ kiểm tra code theo quy trình tương ứng. Nếu cần hỗ trợ khác, hồ sơ đi theo đường đã được phê duyệt. Không đủ bằng chứng thì chưa được gỡ MFA, dù câu chuyện và dữ kiện đều khớp.
+If a valid pre-issued recovery code exists, the service verifies the code under the corresponding workflow. If other support is needed, the case follows the approved path. Without sufficient evidence, MFA must not be removed, even if the story and facts all match.
 
-Khi recovery thực sự được phê duyệt và thực thi, hệ thống mới áp dụng kế hoạch thay yếu tố, thông báo và quản lý session. Không nên dùng nhãn “đã xác minh” chung cho cả việc tìm đúng hồ sơ và việc cho phép thay đổi quyền truy cập.
+Only when recovery is genuinely approved and executed does the system apply the factor-replacement plan, notifications, and session management. Do not use a single shared "verified" label for both locating the right record and permitting access-control changes.
 
-## 14. Các nguyên tắc cốt lõi
+## 14. Core principles
 
-- Dữ kiện nói về một người không tự trở thành bí mật của người đó.
-- Khớp thuộc tính, tìm hồ sơ và chứng minh quyền khôi phục là những kết luận khác nhau.
-- Mức khó cần xem theo thông tin đối thủ có thể đã biết, không chỉ theo số đáp án trên lý thuyết.
-- Nhiều câu hỏi cùng dựa trên một nguồn thông tin không tạo ra nhiều lớp bảo vệ độc lập.
-- Rate limit, CAPTCHA, băm và mã hóa không khắc phục việc đáp án đã được biết.
-- Một luồng recovery không được biến dữ kiện công khai thành quyền thay mật khẩu, MFA, passkey hoặc kênh liên hệ.
-- Đường hỗ trợ thủ công cần giữ cùng ranh giới bằng chứng, đồng thời có cách xử lý người dùng thật không nhớ dữ liệu cũ.
+- Facts about a person do not automatically become secrets of that person.
+- Matching attributes, locating a record, and proving recovery authority are different conclusions.
+- Difficulty must be assessed against information an adversary may already know, not just the theoretical number of answers.
+- Multiple questions drawing from the same information source do not create multiple independent layers of protection.
+- Rate limits, CAPTCHAs, hashing, and encryption do not fix the fact that an answer is already known.
+- A recovery flow must not turn public facts into permission to change passwords, MFA, passkeys, or contact channels.
+- Manual support paths must preserve the same evidence boundaries while offering a way to handle legitimate users who forget old data.
 
-Thiết kế recovery cần chứng minh liên kết phù hợp giữa người yêu cầu và tài khoản. Biết nhiều điều về chủ tài khoản chỉ là một dữ kiện về kiến thức của người yêu cầu.
+Recovery design needs to prove an appropriate binding between the requester and the account. Knowing many things about the account holder is only a fact about the requester's knowledge.

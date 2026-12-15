@@ -1,23 +1,23 @@
 # HSTS
 
-## 1. Chuyển hướng HTTPS chưa phải toàn bộ yêu cầu bảo mật
+## 1. HTTPS redirect is not the entire security requirement
 
-Một ứng dụng chỉ xử lý đăng nhập qua HTTPS vẫn có thể được người dùng mở bằng một liên kết HTTP cũ. Nếu trình duyệt phải gửi request HTTP rồi mới nhận chuyển hướng, đoạn trao đổi đầu tiên chưa được bảo vệ bởi TLS.
+An application that only handles login over HTTPS can still be opened by users via an old HTTP link. If the browser must send an HTTP request first and then receive a redirect, that initial exchange is not protected by TLS.
 
-Trong thiết kế yêu cầu bảo mật, cần phân biệt hai mục tiêu:
+In security requirements design, two goals must be distinguished:
 
-- Máy chủ cung cấp và ưu tiên HTTPS.
-- Client phù hợp không gửi HTTP tới một host đã được xác định phải dùng HTTPS.
+- The server provides and prioritizes HTTPS.
+- Compliant clients do not send HTTP to a host designated to require HTTPS.
 
-HSTS, viết tắt của **HTTP Strict Transport Security**, phục vụ mục tiêu thứ hai bằng một chính sách mà user agent hỗ trợ có thể ghi nhớ và thực thi. Vì có trạng thái ở client, triển khai HSTS không chỉ là thêm một dòng header rồi kiểm tra trang chủ.
+HSTS, short for **HTTP Strict Transport Security**, serves the second goal through a policy that supporting user agents can remember and enforce. Because it involves client-side state, deploying HSTS is not merely adding one header line and checking the homepage.
 
-Bài học tập trung chuyển mục tiêu “duy trì kết nối HTTPS cho người dùng” thành phạm vi áp dụng, yêu cầu cấu hình, điều kiện vận hành và bằng chứng kiểm chứng. Ví dụ dùng các domain thuộc `example.test` để minh họa; chúng không đại diện một dịch vụ đã được cấu hình thực tế.
+This lesson focuses on translating the goal "maintain HTTPS connections for users" into applicability scope, configuration requirements, operational conditions, and verification evidence. Examples use domains under `example.test` for illustration; they do not represent an actually configured live service.
 
-## 2. Cơ chế cốt lõi
+## 2. Core mechanism
 
-HSTS được khai báo bằng response header `Strict-Transport-Security` qua kết nối HTTPS hợp lệ. Với host đã biết chính sách, user agent phù hợp đổi URL HTTP sang HTTPS trước khi tải và không cho bỏ qua lỗi thiết lập kết nối bảo mật. `max-age` tính bằng giây; `includeSubDomains` mở rộng phạm vi xuống các domain con. HSTS áp dụng theo host, không theo từng đường dẫn. Header trên HTTP thường không thiết lập chính sách; thẻ HTML meta cũng không thay được header này. Đây là cơ chế được mô tả trong [RFC 6797](https://www.rfc-editor.org/rfc/rfc6797).
+HSTS is declared via the `Strict-Transport-Security` response header over a valid HTTPS connection. For a host with a known policy, compliant user agents convert HTTP URLs to HTTPS before loading and disallow bypassing secure connection setup errors. `max-age` is measured in seconds; `includeSubDomains` extends scope to subdomains. HSTS applies per host, not per path. Headers on plain HTTP generally do not establish the policy; HTML meta tags also cannot replace this header. This mechanism is described in [RFC 6797](https://www.rfc-editor.org/rfc/rfc6797).
 
-Ví dụ một response HTTPS:
+Example of an HTTPS response:
 
 ```http
 HTTP/1.1 200 OK
@@ -25,34 +25,34 @@ Content-Type: text/html; charset=utf-8
 Strict-Transport-Security: max-age=31536000
 ```
 
-Giá trị `31536000` tương ứng 365 ngày. Nó là một lựa chọn thời hạn trong ví dụ, không phải giá trị bắt buộc cho mọi lần triển khai HSTS.
+The value `31536000` corresponds to 365 days. It is a duration choice in the example, not a mandatory value for every HSTS deployment.
 
-Từ cơ chế này, một yêu cầu của dự án có thể là:
+From this mechanism, a project requirement could be:
 
-> Các host thuộc danh mục HTTPS-only phải phát chính sách HSTS đã được phê duyệt tại điểm phục vụ HTTPS cho client. Phạm vi, thời hạn, lớp sở hữu và điều kiện phục hồi phải được xác định cho từng host hoặc nhóm host.
+> Hosts in the HTTPS-only catalog must emit the approved HSTS policy at the HTTPS-serving point for clients. Scope, duration, ownership layer, and recovery conditions must be defined for each host or host group.
 
-Yêu cầu này vẫn cần được làm rõ bằng những phần tiếp theo; chỉ nêu “bật HSTS” chưa đủ để nghiệm thu.
+This requirement still needs clarification from subsequent sections; merely stating "enable HSTS" is insufficient for acceptance.
 
-## 3. Đe dọa mà thiết kế cần xử lý
+## 3. Threats the design must address
 
-HSTS hỗ trợ giảm rủi ro từ truy cập HTTP không chủ ý và hành vi bỏ qua cảnh báo chứng thư, nhưng không thay các kiểm soát ứng dụng. Phần mô hình đe dọa của [OWASP HSTS Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html) phân biệt những tình huống này.
+HSTS helps reduce risks from unintentional HTTP access and bypassing certificate warnings, but does not replace application controls. The threat model section of [OWASP HSTS Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html) distinguishes these scenarios.
 
-Trong một hệ thống giả định có trang đăng nhập, API và trang hỗ trợ, nhóm có thể lập bảng phân tích riêng:
+In a hypothetical system with a login page, API, and support page, the team can build a dedicated analysis table:
 
-| Tình huống trong hệ thống | Rủi ro cần đánh giá | Quyết định thiết kế cần có |
+| Scenario in the system | Risk to evaluate | Required design decision |
 | --- | --- | --- |
-| Người dùng mở bookmark HTTP | Có một đường truy cập không dùng TLS trước khi tới ứng dụng | Chính sách client, liên kết chuẩn và hành vi HTTP của server |
-| Một email cũ chứa URL HTTP | Người dùng tiếp tục đi vào đường cũ dù ứng dụng đã đổi cấu hình | Kiểm kê nguồn phát liên kết và kế hoạch tương thích |
-| Trang lỗi có cấu hình header khác | Người dùng chỉ nhận chính sách khi vào một số đường thành công | Phạm vi response và lớp phát header |
-| Chứng thư hết hạn | Người dùng không thể kết nối theo chính sách bảo mật | Theo dõi chứng thư và quy trình phục hồi HTTPS |
-| Subdomain do đối tác quản lý | Thay đổi ở domain cha tác động dịch vụ ngoài đội triển khai | Kiểm kê ownership, khả năng TLS và nghĩa vụ vận hành |
-| Client là SDK tự viết | Không có cơ sở cho rằng client thực thi HSTS | Hợp đồng HTTPS và xác minh chứng thư của SDK |
+| User opens an HTTP bookmark | An unencrypted path without TLS exists before reaching the app | Client policy, canonical links, and server HTTP behavior |
+| An old email contains an HTTP URL | Users keep entering the old path even after app config changes | Inventory link emitters and compatibility plan |
+| Error pages have different header config | Users only receive policy when hitting certain success paths | Response scope and header-emitting layer |
+| Certificate expires | Users cannot connect under security policy | Certificate monitoring and HTTPS recovery procedure |
+| Partner-managed subdomain | Changes on parent domain impact services outside deployment team | Inventory ownership, TLS capability, and operational obligations |
+| Client is a custom SDK | No basis to assume client enforces HSTS | SDK HTTPS contract and certificate verification |
 
-Bảng này là phân tích áp dụng cho tình huống minh họa, không phải danh sách mọi đe dọa mà HSTS giải quyết. Khi đánh giá hệ thống thực, cần xác định đường truyền và loại client cụ thể.
+This table is an analysis applied to the illustrative scenario, not a list of all threats HSTS solves. When evaluating a real system, specific transport paths and client types must be identified.
 
-## 4. Khai báo chính sách phải là một quyết định có chủ sở hữu
+## 4. Policy declaration must be an owned decision
 
-Một bản đặc tả nên tách những giá trị cấu hình khỏi mục tiêu bảo mật. Ví dụ:
+A specification should separate configuration values from security objectives. For example:
 
 ```yaml
 host: app.example.test
@@ -65,29 +65,29 @@ hsts:
 owner: web-platform-team
 ```
 
-Đây là ví dụ biểu diễn yêu cầu, không phải schema của một sản phẩm hay file cần được tạo trong dự án. Các giá trị chỉ minh họa một giai đoạn đã có giới hạn.
+This is a requirement representation example, not a product schema or a file to be created in the project. The values only illustrate a bounded phase.
 
-Những nội dung cần được quyết định gồm:
+Items that must be decided include:
 
-1. Host nào nằm trong phạm vi và ai có quyền thay chính sách.
-2. Client nào phải được hỗ trợ và cách xác nhận khả năng thực thi.
-3. Thời hạn hiện tại, thời hạn mục tiêu và điều kiện tăng thời hạn.
-4. Có mở rộng xuống subdomain hay không, dựa trên danh mục nào.
-5. Tầng nào chịu trách nhiệm phát một giá trị nhất quán cho client.
-6. Các chỉ tiêu vận hành cần đạt trước khi thay đổi phạm vi.
-7. Cách phục hồi khi chứng thư hoặc định tuyến HTTPS gặp lỗi.
+1. Which hosts are in scope and who has permission to change policy.
+2. Which clients must be supported and how enforcement capability is confirmed.
+3. Current duration, target duration, and conditions for increasing duration.
+4. Whether to extend to subdomains, based on which catalog.
+5. Which layer is responsible for emitting a consistent value to clients.
+6. Operational metrics required before changing scope.
+7. How to recover when certificates or HTTPS routing fail.
 
-Không dùng một giá trị mặc định của framework làm quyết định thay cho các mục này. Hai dịch vụ dùng cùng template vẫn có thể có cây domain và cam kết vận hành rất khác nhau.
+Do not use a framework default as a substitute decision for these items. Two services using the same template can still have very different domain trees and operational commitments.
 
-### Phân biệt thời hạn chính sách với lịch thay chứng thư
+### Distinguish policy duration from certificate rotation schedule
 
-Trong đặc tả vận hành, nên có hai dòng thời gian riêng: thời hạn mà client ghi nhớ chính sách và vòng đời chứng thư của host. Không coi việc chứng thư sắp hết hạn là một cách làm chính sách bảo mật tự mất hiệu lực.
+In operational specifications, there should be two separate timelines: the duration clients remember the policy and the host's certificate lifecycle. Do not treat an upcoming certificate expiration as a way to let security policy expire on its own.
 
-Đội sở hữu cần xác định khả năng gia hạn, thay chứng thư và xử lý sự cố cho toàn bộ khoảng thời gian mà chính sách được dự kiến duy trì. Một cấu hình dài hạn nhưng không có owner chứng thư là một khoảng trống của yêu cầu khả dụng.
+The owning team must ensure renewal, certificate replacement, and incident handling capabilities across the entire period the policy is expected to remain active. A long-term configuration without a certificate owner is a gap in availability requirements.
 
-## 5. Phạm vi host và subdomain
+## 5. Host and subdomain scope
 
-Giả sử tổ chức có cấu trúc:
+Suppose the organization has the structure:
 
 ```text
 example.test
@@ -97,366 +97,366 @@ example.test
 └── legacy.example.test
 ```
 
-Một chính sách ở `app.example.test` không đồng nghĩa mọi nhánh dưới `example.test` đã được quản lý bởi chính sách ấy. `includeSubDomains` mở rộng xuống cây con của host phát hành, không lên domain cha hoặc sang một nhánh ngang hàng. Phạm vi này thuộc mô hình domain của [RFC 6797, mục 8.2](https://www.rfc-editor.org/rfc/rfc6797#section-8.2).
+A policy on `app.example.test` does not mean every branch under `example.test` is governed by that policy. `includeSubDomains` extends down the subtree of the issuing host, not up to the parent domain or sideways to sibling branches. This scope belongs to the domain model of [RFC 6797, section 8.2](https://www.rfc-editor.org/rfc/rfc6797#section-8.2).
 
-Đối với hệ thống giả định, bảng kiểm kê có thể như sau:
+For the hypothetical system, an inventory table could look like:
 
-| Host | Chủ sở hữu | Chức năng | Điều kiện cần xác nhận trước khi đổi phạm vi |
+| Host | Owner | Function | Conditions to confirm before changing scope |
 | --- | --- | --- | --- |
-| `example.test` | Đội nền tảng | Trang điều hướng | Khả năng duy trì HTTPS và các nhánh bị ảnh hưởng |
-| `app.example.test` | Đội web | Ứng dụng người dùng | Luồng đăng nhập, callback và tài nguyên liên quan |
-| `preview.app.example.test` | Đội phát triển | Môi trường xem trước | Quy trình cấp chứng thư, xóa môi trường và ownership |
-| `api.example.test` | Đội API | API và tích hợp | Client trình duyệt, SDK và các endpoint thực tế |
-| `legacy.example.test` | Đội dịch vụ cũ | Chức năng đang chuyển đổi | Khả năng TLS, phụ thuộc và phương án chuyển đổi |
+| `example.test` | Platform team | Navigation landing page | Ability to maintain HTTPS and affected branches |
+| `app.example.test` | Web team | User application | Login, callback flows, and related assets |
+| `preview.app.example.test` | Development team | Preview environments | Certificate issuance, environment teardown, and ownership |
+| `api.example.test` | API team | APIs and integrations | Browser clients, SDKs, and actual endpoints |
+| `legacy.example.test` | Legacy services team | Transitioning features | TLS capabilities, dependencies, and migration plan |
 
-Danh mục không nên chỉ lấy từ những trang mà đội hiện tại nhớ. Có thể cần kết hợp quản lý DNS, hạ tầng, danh mục ứng dụng, hợp đồng đối tác và thông tin môi trường nội bộ theo quyền truy cập của tổ chức.
+The catalog should not come solely from pages the current team remembers. It may require combining DNS management, infrastructure, application catalogs, partner contracts, and internal environment details per organizational access rights.
 
-### Domain do bên thứ ba phục vụ
+### Domains served by third parties
 
-Một tên miền do tổ chức quản lý có thể trỏ tới hạ tầng của nhà cung cấp. Yêu cầu cần xác định nhà cung cấp có duy trì HTTPS cho tên đó, hỗ trợ đổi chứng thư và có cam kết khôi phục phù hợp hay không.
+A domain managed by the organization may point to a vendor's infrastructure. Requirements must determine whether the vendor maintains HTTPS for that name, supports certificate rotation, and has suitable recovery commitments.
 
-Việc một CNAME tồn tại không tự trả lời các câu hỏi vận hành. Đối với môi trường ngắn hạn hoặc dịch vụ sắp ngừng, cần làm rõ ai chịu trách nhiệm trong suốt vòng đời tên miền và chính sách đã phát.
+The existence of a CNAME does not automatically answer operational questions. For short-lived environments or soon-to-be-retired services, who bears responsibility throughout the domain and emitted policy lifecycle must be clarified.
 
-### Không thiết kế ngoại lệ theo URL path
+### Do not design exceptions by URL path
 
-Không nên mô tả một host “chỉ bật HSTS cho `/login` nhưng giữ HTTP cho `/legacy`” như hai vùng độc lập. Nếu có nhu cầu tương thích khác nhau, nhóm phải xem lại cấu trúc host và mục tiêu HTTPS; cấu hình theo route không thay đổi bản chất phạm vi host.
+Do not describe a host as "enable HSTS only for `/login` while keeping HTTP for `/legacy`" as two independent zones. If different compatibility needs exist, the team must review host structure and HTTPS goals; per-route configuration does not change host-scoped behavior.
 
-## 6. Trạng thái ở trình duyệt và ý nghĩa của việc thay đổi header
+## 6. Browser state and implications of changing the header
 
-Theo [MDN về Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security), mỗi lần nhận chính sách hợp lệ sẽ cập nhật hạn theo `max-age`. Bỏ header không xóa chính sách đã lưu. `max-age=0` chỉ có tác dụng khi client nhận qua HTTPS và không xóa các bản ghi HSTS độc lập của subdomain. HSTS dựa vào domain, không phải IP literal; khi nâng URL, port 80 chuyển thành 443, còn port được ghi rõ khác 80 giữ nguyên.
+According to [MDN on Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security), each receipt of a valid policy updates the expiration according to `max-age`. Removing the header does not delete stored policies. `max-age=0` only takes effect when received by the client over HTTPS and does not clear independent HSTS records for subdomains. HSTS relies on domain names, not IP literals; when upgrading URLs, port 80 becomes 443, while an explicitly specified port other than 80 is preserved.
 
-Những chi tiết này dẫn tới một yêu cầu quản lý thay đổi quan trọng: kiểm tra cấu hình server hiện tại và kiểm tra trạng thái của client là hai công việc khác nhau.
+These details lead to an important change management requirement: checking current server configuration and checking client state are two different tasks.
 
-Ví dụ đội triển khai rút thời hạn từ một năm xuống một giờ. Không nên ghi nhận rằng mọi client đã có thời hạn mới ngay tại thời điểm deploy. Cần phân biệt client đã nhận cấu hình mới với client chưa quay lại dịch vụ.
+For example, the deployment team shortens duration from one year to one hour. It should not be recorded that all clients have the new duration right at deploy time. Clients that have received the new configuration must be distinguished from clients that have not yet returned to the service.
 
-Một kế hoạch nghiệm thu nên có các nhóm trạng thái:
+An acceptance plan should include state groups:
 
-| Nhóm client kiểm thử | Mục đích |
+| Test client group | Purpose |
 | --- | --- |
-| Chưa có trạng thái HSTS của host trong điều kiện thử | Quan sát hành vi ban đầu theo môi trường đã mô tả |
-| Đã học chính sách đang triển khai | Quan sát việc thực thi chính sách dự kiến |
-| Đã học chính sách cũ | Đánh giá tương thích và phạm vi phục hồi khi thay đổi |
-| Đã học chính sách ở domain cha hoặc subdomain | Kiểm tra các trạng thái liên quan theo mô hình domain |
-| Có chính sách được cài sẵn theo danh sách của trình duyệt | Phân biệt với trạng thái chỉ học từ response |
+| No stored HSTS state for host under test conditions | Observe initial behavior in the described environment |
+| Learned currently deployed policy | Observe expected policy enforcement |
+| Learned old policy | Evaluate compatibility and recovery scope when changing |
+| Learned policy at parent domain or subdomain | Test related states under the domain model |
+| Has preinstalled policy via browser list | Distinguish from state learned only from responses |
 
-Đây là thiết kế tập kiểm chứng cho dự án. Việc mở một cửa sổ riêng tư không nên được dùng làm định nghĩa duy nhất cho “client sạch”; cần xác định hồ sơ trình duyệt, chính sách quản trị và cơ chế nâng cấp HTTPS đang tham gia.
+This is a verification suite design for the project. Opening a private window should not be used as the sole definition of a "clean client"; browser profile, administrative policies, and participating HTTPS upgrade mechanisms must be identified.
 
-## 7. Lần truy cập đầu và quyết định preload
+## 7. First visit and preload decision
 
-HSTS học từ response không tự bảo đảm client đã biết chính sách trước lần kết nối đầu. Preload là một cơ chế phân phối danh sách host cho trình duyệt, không phải kết quả tự động của việc thêm chữ `preload` vào header. Tại thời điểm đối chiếu 27/11/2026, trang chương trình nhấn mạnh lợi ích của HSTS nhưng không khuyến nghị preload như lựa chọn mặc định; việc gỡ khỏi danh sách có độ trễ. Nếu cân nhắc tham gia, phải đối chiếu điều kiện hiện hành và tác động dài hạn tại [HSTS Preload](https://hstspreload.org/).
+HSTS learned from responses does not automatically guarantee clients know the policy before the first connection. Preload is a mechanism for distributing host lists to browsers, not an automatic result of adding the word `preload` to the header. As of the reference date 27/11/2026, the program page emphasizes HSTS benefits but does not recommend preload as a default choice; removal from the list has latency. If considering participation, current conditions and long-term impact must be reviewed at [HSTS Preload](https://hstspreload.org/).
 
-Ví dụ cú pháp có thể xuất hiện trong một cấu hình được quyết định riêng:
+Syntax example that may appear in a separately decided configuration:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-Không sao chép ví dụ này vào một cấu hình dùng chung chỉ để một công cụ chấm điểm hiện đủ chỉ thị. Tổ chức cần xác định lợi ích cần đạt, phạm vi domain và khả năng duy trì cam kết trước khi chọn cơ chế phân phối chính sách đó.
+Do not copy this example into a shared configuration just to make a grading tool show every directive. The organization must define benefits sought, domain scope, and ability to sustain commitments before choosing that policy distribution mechanism.
 
-Trong yêu cầu của dự án, nên tách riêng:
+In project requirements, separate:
 
-- Gate triển khai HSTS động cho host mục tiêu.
-- Gate mở rộng phạm vi domain.
-- Quyết định có tham gia một danh sách preload hay không.
+- Gate for deploying dynamic HSTS to target hosts.
+- Gate for expanding domain scope.
+- Decision on whether to join a preload list.
 
-Ba quyết định có thể có điều kiện hoàn thành khác nhau. Không dùng một cờ cấu hình để thay cho bằng chứng rằng một trình duyệt cụ thể đã có chính sách trong danh sách được phân phối tới nó.
+The three decisions may have different completion criteria. Do not use a configuration flag as substitute evidence that a specific browser already has the policy in a list distributed to it.
 
-Các trình duyệt có thể có cơ chế ưu tiên hoặc tự nâng HTTPS khác. Khi kiểm chứng mục tiêu bảo vệ, cần ghi nhận cơ chế thực sự tác động đến kết quả, thay vì suy luận mọi lần nâng HTTPS đều do HSTS của ứng dụng.
+Browsers may have other HTTPS prioritization or auto-upgrade mechanisms. When verifying the protection goal, record the mechanism actually affecting the result, rather than inferring every HTTPS upgrade came from the application's HSTS.
 
-## 8. HSTS không thay thế các ranh giới bảo mật khác
+## 8. HSTS does not replace other security boundaries
 
-Trong thiết kế hệ thống, cần gắn HSTS vào mục tiêu cụ thể để tránh kết luận quá mức từ một header đúng.
+In system design, tie HSTS to specific objectives to avoid over-concluding from one correct header.
 
-| Kiểm soát | Trách nhiệm riêng trong thiết kế |
+| Control | Distinct design responsibility |
 | --- | --- |
-| Cấu hình TLS và chứng thư | Đảm bảo kết nối HTTPS thực sự được xác minh và bảo vệ phù hợp |
-| Cookie Secure | Quy định cách cookie được gửi theo ngữ cảnh truyền tải |
-| HttpOnly và SameSite | Giải quyết các khía cạnh truy cập cookie và request trong trình duyệt |
-| Xác thực và phân quyền | Xác định ai gọi và được phép làm gì |
-| CSP và xử lý nội dung | Kiểm soát những rủi ro liên quan nội dung được tải hoặc thực thi |
-| Quản lý URL và liên kết | Tránh tiếp tục phát hành những đường dẫn không phù hợp chính sách |
-| Bảo vệ edge–backend | Giữ yêu cầu bảo mật cho các chặng phía sau điểm kết thúc TLS |
+| TLS and certificate config | Ensure the HTTPS connection is truly verified and properly protected |
+| Secure cookie | Govern how cookies are sent based on transport context |
+| HttpOnly and SameSite | Address aspects of cookie access and requests in browsers |
+| Authentication and authorization | Determine who is calling and what they are allowed to do |
+| CSP and content handling | Control risks related to loaded or executed content |
+| URL and link management | Avoid continuing to publish non-compliant paths |
+| Edge–backend protection | Maintain security requirements for hops behind the TLS termination point |
 
-Ví dụ, một API trả HSTS nhưng cho phép xem đơn hàng của người khác vẫn có lỗi phân quyền. Một ứng dụng có XSS không thể lấy header HSTS làm bằng chứng rằng dữ liệu trong trình duyệt đã an toàn.
+For example, an API returning HSTS that allows viewing another user's orders still has an authorization bug. An application with XSS cannot use the HSTS header as proof that data in the browser is safe.
 
-Không suy từ việc tên host được bảo vệ sang việc toàn bộ tên miền, mọi client hoặc mọi chặng mạng đều đã được bảo vệ tương đương. Mỗi kết luận cần có phạm vi và bằng chứng riêng.
+Do not infer from a protected hostname that the entire domain, every client, or every network hop enjoys equivalent protection. Each conclusion needs its own scope and evidence.
 
-## 9. Chọn nơi phát header trong kiến trúc nhiều tầng
+## 9. Choosing where to emit the header in multi-tier architectures
 
-Một luồng thực tế có thể là:
+An actual flow may be:
 
 ```text
-Trình duyệt
-    → CDN hoặc dịch vụ biên
+Browser
+    → CDN or edge service
     → load balancer / reverse proxy
-    → ứng dụng
+    → application
 ```
 
-Ứng dụng có thể tạo header nhưng tầng ngoài ghi đè hoặc loại bỏ. Ngược lại, dịch vụ biên có thể tự tạo response lỗi mà ứng dụng không được xử lý.
+The application may generate the header while the outer layer overwrites or strips it. Conversely, the edge service may generate error responses that the application never processes.
 
-Yêu cầu cần chỉ rõ **ai sở hữu giá trị cuối cùng mà client nhìn thấy**. Không đủ để mỗi đội đều khai báo rằng họ đã thêm header ở phần của mình.
+Requirements must clearly specify **who owns the final value the client sees**. It is insufficient for each team to claim they added the header in their own part.
 
-Một mô hình ownership của dự án có thể là:
+A project ownership model may be:
 
-| Thành phần | Trách nhiệm được giao |
+| Component | Assigned responsibility |
 | --- | --- |
-| Đội nền tảng | Quản lý giá trị chính sách đã phê duyệt và cấu hình phân phối |
-| Đội ứng dụng | Kiểm kê host, route và luồng nghiệp vụ cần tương thích |
-| Đội chứng thư/TLS | Theo dõi gia hạn, trust chain và khả năng khôi phục |
-| Đội vận hành biên | Giữ header nhất quán ở response do biên tạo ra |
-| Đội kiểm thử | Thu bằng chứng từ đường gọi cuối cùng và trạng thái client được định nghĩa |
+| Platform team | Manage approved policy values and distribution configurations |
+| Application team | Inventory hosts, routes, and business flows needing compatibility |
+| Certificate/TLS team | Monitor renewals, trust chains, and recovery capability |
+| Edge operations team | Keep header consistent on edge-generated responses |
+| Testing team | Collect evidence from final call path and defined client states |
 
-Nếu client được kết nối qua HTTPS nhưng backend nhận HTTP sau proxy, cần dựa trên mô hình proxy tin cậy khi quyết định chính sách tại tầng ứng dụng. Không mặc định tin một header tự khai từ Internet để xác định trạng thái kết nối ban đầu.
+If clients connect over HTTPS while the backend receives HTTP behind a proxy, rely on a trusted proxy model when making policy decisions at the application layer. Do not blindly trust a self-declared header from the Internet to determine initial connection state.
 
-HSTS dành cho tương tác của client với host không phải bằng chứng rằng chặng nội bộ đã dùng TLS. Nếu chặng nội bộ cần mã hóa hoặc xác thực dịch vụ, đặc tả riêng phải mô tả điều đó.
+HSTS intended for client-to-host interaction is not proof that internal hops use TLS. If internal hops require encryption or service authentication, a separate specification must describe that.
 
-## 10. Ví dụ cấu hình và những điều không thể suy ra từ nó
+## 10. Configuration examples and what cannot be inferred from them
 
-Với Nginx, một dòng cấu hình minh họa trong ngữ cảnh phục vụ HTTPS là:
+With Nginx, an illustrative configuration line in an HTTPS-serving context is:
 
 ```nginx
 add_header Strict-Transport-Security "max-age=300" always;
 ```
 
-Theo [tài liệu ngx_http_headers_module](https://nginx.org/en/docs/http/ngx_http_headers_module.html), `always` làm việc thêm header không bị giới hạn bởi nhóm status mặc định của directive. Việc kế thừa `add_header` giữa các mức cấu hình cũng cần được xét theo phiên bản và cấu hình đang dùng.
+Per [ngx_http_headers_module documentation](https://nginx.org/en/docs/http/ngx_http_headers_module.html), `always` prevents header addition from being restricted by the directive's default status group. Inheritance of `add_header` across configuration levels must also be examined according to the version and active configuration.
 
-Đây không phải một cấu hình TLS hoàn chỉnh. Nó chưa mô tả chứng thư, virtual host, CDN, các nhánh location hoặc giá trị mục tiêu của hệ thống.
+This is not a complete TLS configuration. It does not yet describe certificates, virtual hosts, CDN, location branches, or system target values.
 
-Những điều phải kiểm tra thêm trong triển khai giả định:
+Additional items to verify in a hypothetical deployment:
 
-1. Dòng cấu hình có thực sự áp dụng cho host client truy cập không.
-2. Một location riêng có làm đầu ra khác với dự kiến không.
-3. Proxy khác có thêm một giá trị mâu thuẫn không.
-4. Response cache hoặc trang lỗi ở tầng biên có cùng chính sách không.
-5. Route chuyển hướng HTTPS sang host khác có phát chính sách cho đúng host của response không.
+1. Whether the config line actually applies to the host clients access.
+2. Whether a separate location block alters output from expectations.
+3. Whether another proxy adds a conflicting value.
+4. Whether cached responses or edge error pages carry the same policy.
+5. Whether routes redirecting HTTPS to another host emit policy for the exact response host.
 
-Một giá trị hiệu lực nhất quán nên là tiêu chí đầu ra của dự án. Không dựa vào giả định mọi client xử lý các header trùng hoặc giá trị ghép mâu thuẫn giống nhau.
+A consistent effective value should be the project's exit criterion. Do not rely on assuming every client handles duplicate headers or conflicting merged values identically.
 
-### Không dùng nội dung request để tạo phạm vi tùy ý
+### Do not use request content to create arbitrary scopes
 
-Chính sách nên lấy từ cấu hình có kiểm soát của host. Không để query parameter hoặc một header do client tự gửi quyết định `max-age` hay việc mở rộng domain trong response bình thường.
+Policy should come from controlled host configuration. Do not let query parameters or a client-sent header determine `max-age` or domain expansion in normal responses.
 
-Nếu có cơ chế canary theo một nhóm client được quản lý, thiết kế phải giải thích cách phân phối, cách đo lường và giới hạn của phép thử. Nó không nên trở thành một đường mà bên gọi tùy ý làm giảm chính sách cho người dùng khác qua cache.
+If there is a canary mechanism for a managed group of clients, the design must explain distribution, measurement, and limits of the test. It must not become a path where arbitrary callers degrade policy for other users via caches.
 
-## 11. Kế hoạch triển khai theo gate
+## 11. Gate-based rollout plan
 
-Một kế hoạch triển khai minh họa có thể chia thành các gate sau. Đây là phương án phân rã công việc của dự án, không phải một lịch bắt buộc của giao thức.
+An illustrative rollout plan can be divided into the following gates. This is a project work-breakdown approach, not a mandatory protocol schedule.
 
-### Gate A — Đủ điều kiện HTTPS
+### Gate A — HTTPS readiness
 
-- Mỗi host mục tiêu có chủ sở hữu và đường phục vụ HTTPS xác định.
-- Chứng thư phù hợp với hostname và tập client cần hỗ trợ.
-- Những luồng quan trọng đã được kiểm tra qua HTTPS.
-- Có khả năng giám sát và xử lý sự cố gia hạn.
-- Có danh mục dependency về domain, callback và dịch vụ bên ngoài.
+- Each target host has an owner and defined HTTPS serving path.
+- Certificates match hostnames and supported client sets.
+- Critical flows have been tested over HTTPS.
+- Monitoring and renewal incident handling capabilities exist.
+- Dependency inventory exists for domains, callbacks, and external services.
 
-### Gate B — Phát chính sách ban đầu
+### Gate B — Initial policy emission
 
-- Xác định giá trị thời hạn ngắn phù hợp cho giai đoạn đánh giá.
-- Xác định phạm vi response cần có header và cách lấy bằng chứng.
-- Theo dõi lỗi kết nối, tỷ lệ đăng nhập và các chỉ số nghiệp vụ liên quan.
-- Không mở rộng subdomain ngoài phạm vi đã kiểm kê.
+- Determine a short duration suitable for the evaluation phase.
+- Define response scope requiring the header and evidence collection method.
+- Monitor connection errors, login rates, and relevant business metrics.
+- Do not expand to subdomains outside the inventoried scope.
 
-### Gate C — Tăng thời hạn hoặc phạm vi
+### Gate C — Increase duration or expand scope
 
-- Có dữ liệu vận hành đủ đại diện cho các host và luồng trong phạm vi.
-- Đã đánh giá client giữ chính sách cũ và client nhận chính sách mới.
-- Các owner xác nhận có thể duy trì HTTPS cho phạm vi mục tiêu.
-- Kế hoạch phục hồi đã được diễn tập trong môi trường phù hợp.
+- Representative operational data exists for hosts and flows in scope.
+- Evaluated clients retaining old policy and clients receiving new policy.
+- Owners confirm ability to sustain HTTPS for the target scope.
+- Recovery plan rehearsed in an appropriate environment.
 
-### Gate D — Duy trì và quản lý thay đổi
+### Gate D — Maintenance and change management
 
-- Host mới phải được đánh giá trước khi đưa vào cây domain liên quan.
-- Thay đổi CDN, proxy hoặc cấu hình error page có kiểm tra hồi quy.
-- Gia hạn chứng thư và bàn giao ownership có người chịu trách nhiệm.
-- Việc ngừng một dịch vụ xét cả tên miền và trạng thái chính sách còn ở client.
+- New hosts must be evaluated before entering the relevant domain tree.
+- CDN, proxy, or error page config changes have regression checks.
+- Certificate renewal and ownership handoffs have accountable owners.
+- Retiring a service accounts for both domain name and remaining client policy state.
 
-Ví dụ một giai đoạn dùng `max-age=300` chỉ cho thấy đội đang chọn thời hạn năm phút. Nó không tự chứng minh đã đủ an toàn để chuyển sang thời hạn dài. Tiêu chí tăng phải dựa trên bằng chứng đã định, không chỉ vì header tồn tại trong một lần gọi.
+For example, a phase using `max-age=300` only shows the team chose a five-minute duration. It does not prove it is safe enough to move to a long duration. Criteria for increasing must rely on defined evidence, not merely the header appearing in a single call.
 
-## 12. Phục hồi phải ưu tiên khôi phục HTTPS đúng
+## 12. Recovery must prioritize restoring valid HTTPS
 
-Hãy xét một sự cố: ứng dụng vẫn chạy nhưng một nhóm client không thiết lập được TLS sau khi đổi chứng thư. Một kế hoạch “tạm phục vụ HTTP để người dùng vào lại” không phải phương án phục hồi phù hợp cho mục tiêu HTTPS-only.
+Consider an incident: the application is still running, but a group of clients cannot establish TLS after certificate rotation. A plan to "temporarily serve HTTP so users can get back in" is not an appropriate recovery option for an HTTPS-only objective.
 
-Trong thiết kế vận hành, nên mô tả các lựa chọn trong phạm vi đã chuẩn bị:
+In operational design, options within prepared scope should be described:
 
-- Khôi phục chứng thư hoặc trust chain đúng cho hostname.
-- Khôi phục cấu hình TLS hoặc route ở điểm phục vụ client.
-- Chuyển lưu lượng tới hạ tầng dự phòng vẫn đáp ứng cùng danh tính HTTPS.
-- Đối chiếu những thay đổi chính sách đã phát và nhóm client bị ảnh hưởng.
-- Thực hiện quy trình thay đổi chính sách nếu có cơ sở và kênh cập nhật hợp lệ.
+- Restore the correct certificate or trust chain for the hostname.
+- Restore TLS configuration or routing at the client-serving point.
+- Shift traffic to backup infrastructure still satisfying the same HTTPS identity.
+- Reconcile emitted policy changes and affected client groups.
+- Execute policy change procedures if valid justification and update channels exist.
 
-Đừng đồng nhất thao tác rollback một deployment server với việc mọi trạng thái ở client đã quay về trước deployment. Hai việc cần bằng chứng riêng.
+Do not equate rolling back a server deployment with all client-side state returning to pre-deployment condition. Both require separate evidence.
 
-### Ghi rõ giới hạn của kế hoạch thay đổi chính sách
+### State limits of the policy change plan explicitly
 
-Một runbook nên xác định host nào phát chính sách, những trạng thái domain liên quan và client nào có thể nhận cập nhật. Nếu hệ thống còn dùng cơ chế phân phối danh sách cài sẵn, cần có nhánh xử lý tương ứng với quy trình bên ngoài đó.
+A runbook should identify which hosts emit policy, related domain states, and which clients can receive updates. If the system also uses a preinstalled list distribution mechanism, a corresponding branch for that external process is needed.
 
-Không ghi cam kết “tắt HSTS trong vài phút cho mọi người dùng” nếu tổ chức không kiểm soát được cách từng client nhận và thực thi thay đổi. Mục tiêu phục hồi khả dụng nên tập trung vào khả năng cung cấp HTTPS đúng trên hạ tầng đã chuẩn bị.
+Do not promise "turn off HSTS within minutes for all users" if the organization cannot control how individual clients receive and execute changes. Availability recovery goals should focus on delivering valid HTTPS on prepared infrastructure.
 
-## 13. Chuyển thành yêu cầu có thể nghiệm thu
+## 13. Translating into testable requirements
 
-Ví dụ bảng yêu cầu cho một hệ thống có các host trình duyệt truy cập:
+Example requirements table for a system with browser-accessed hosts:
 
-| ID | Yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement | Acceptance evidence |
 | --- | --- | --- |
-| HSTS-01 | Mỗi host HTTPS-only trong phạm vi có policy và owner xác định | Danh mục host, giá trị thời hạn, phạm vi domain và lớp cấu hình khớp nhau |
-| HSTS-02 | Client nhận chính sách dự kiến qua đường HTTPS thực tế | Response thu ở điểm client đi qua CDN/proxy có giá trị hiệu lực đúng |
-| HSTS-03 | Không chỉ dựa vào response trang chủ hoặc nhánh 200 | Các nhóm route và status đã chọn trong ma trận đều được kiểm tra |
-| HSTS-04 | Việc mở rộng xuống subdomain dựa trên inventory và khả năng vận hành đã xác nhận | Có danh mục nhánh, owner, TLS và các dịch vụ bên thứ ba liên quan |
-| HSTS-05 | Không dùng path như một ranh giới ngoại lệ HSTS trong cùng host | Đặc tả và kết quả kiểm chứng phản ánh phạm vi host |
-| HSTS-06 | Tăng thời hạn hoặc thay phạm vi phải đáp ứng gate đã định | Báo cáo đo lường và kế hoạch xử lý trạng thái client cũ/mới |
-| HSTS-07 | Phục hồi sự cố giữ mục tiêu HTTPS đúng thay vì phụ thuộc HTTP fallback | Diễn tập lỗi chứng thư/route và xác nhận đường phục hồi đã chuẩn bị |
-| HSTS-08 | Trình duyệt kiểm thử có trạng thái và cơ chế nâng HTTPS được ghi nhận | Bằng chứng phân biệt client chưa học, đã học và có danh sách cài sẵn |
-| HSTS-09 | SDK và client khác có hợp đồng bảo vệ truyền tải riêng | Kiểm tra URL HTTPS và xác minh chứng thư theo cấu hình client của dự án |
-| HSTS-10 | Thay đổi edge, cache và error handling không làm sai chính sách cuối cùng | Kiểm tra hồi quy theo các điểm tạo response |
-| HSTS-11 | Quản lý chứng thư bao phủ các host chịu tác động | Có owner, cảnh báo, lịch gia hạn và phương án khôi phục phù hợp |
-| HSTS-12 | Quyết định preload, nếu có, được quản lý tách biệt với bật HSTS động | Hồ sơ phạm vi, điều kiện và bằng chứng trạng thái phân phối tương ứng |
+| HSTS-01 | Each HTTPS-only host in scope has a defined policy and owner | Host catalog, duration values, domain scope, and config layer align |
+| HSTS-02 | Clients receive expected policy over actual HTTPS paths | Responses collected at client point via CDN/proxy have exact effective value |
+| HSTS-03 | Do not rely solely on homepage or 200 branches | Selected route groups and status codes in matrix are all verified |
+| HSTS-04 | Subdomain expansion relies on confirmed inventory and operational readiness | Branch catalog, owners, TLS, and related third-party services exist |
+| HSTS-05 | Do not use paths as an HSTS exception boundary within the same host | Specs and verification results reflect host scope |
+| HSTS-06 | Increasing duration or changing scope must satisfy defined gates | Measurement reports and handling plan for old/new client states |
+| HSTS-07 | Incident recovery preserves valid HTTPS goal rather than relying on HTTP fallback | Certificate/route failure drills and confirmation of prepared recovery paths |
+| HSTS-08 | Test browsers have documented states and HTTPS upgrade mechanisms | Evidence distinguishes unlearned, learned, and preinstalled-list clients |
+| HSTS-09 | SDKs and other clients have separate transport protection contracts | Verify HTTPS URLs and certificate validation per project client config |
+| HSTS-10 | Edge, cache, and error handling changes do not corrupt final policy | Regression checks across response-generating points |
+| HSTS-11 | Certificate management covers impacted hosts | Owners, alerts, renewal schedules, and suitable recovery options exist |
+| HSTS-12 | Preload decision, if any, is managed separately from dynamic HSTS enablement | Scope records, criteria, and corresponding distribution status evidence |
 
-Các yêu cầu này là đề xuất áp dụng từ mục tiêu và kiến trúc minh họa. Dự án cần chốt tập host, tập client, giá trị mục tiêu và bằng chứng trước khi coi chúng là tiêu chí chính thức.
+These requirements are suggested applications from the illustrative objective and architecture. The project must finalize the host set, client set, target values, and evidence before treating them as formal criteria.
 
-## 14. Thiết kế bằng chứng kiểm chứng
+## 14. Designing verification evidence
 
-Hai loại bằng chứng bổ sung cho nhau:
+Two complementary types of evidence:
 
-1. **Bằng chứng đầu ra server:** client thực sự nhận header nào qua đường triển khai cần đánh giá.
-2. **Bằng chứng thực thi client:** một user agent hỗ trợ hành xử ra sao với trạng thái chính sách đã xác định.
+1. **Server output evidence:** which header clients actually receive through the evaluated deployment path.
+2. **Client enforcement evidence:** how a supporting user agent behaves given defined policy state.
 
-Ví dụ lệnh quan sát header trên Windows:
+Example header observation command on Windows:
 
 ```powershell
 curl.exe --head https://app.example.test/login
 ```
 
-Đây chỉ là ví dụ thao tác kiểm tra ở môi trường có domain và chứng thư hợp lệ. Lệnh HEAD không thay cho toàn bộ kiểm tra GET, POST, error handling hoặc hành vi trình duyệt. Việc một công cụ in được header cũng không chứng minh nó đang ghi nhớ và thực thi HSTS.
+This is only an example inspection command in an environment with valid domains and certificates. HEAD does not substitute for full GET, POST, error handling, or browser behavior checks. A tool printing the header also does not prove it remembers and enforces HSTS.
 
-Không bỏ xác minh TLS trong một phép thử rồi lấy kết quả đó làm bằng chứng rằng đường HTTPS đáp ứng yêu cầu chứng thư của người dùng.
+Do not disable TLS verification in a test and use that result as evidence that the HTTPS path meets user certificate requirements.
 
-### Ma trận response của dự án
+### Project response matrix
 
-| Đường phản hồi | Điều cần quan sát |
+| Response path | What to observe |
 | --- | --- |
-| Trang chính và trang đăng nhập qua HTTPS | Header cuối cùng và giá trị policy dự kiến |
-| Route API hoặc tài nguyên tĩnh trong phạm vi | Không có cấu hình riêng làm sai đầu ra đã cam kết |
-| Redirect được phục vụ qua HTTPS | Đúng host, đúng policy và không chỉ phụ thuộc trang đích |
-| 401, 403, 404 của ứng dụng | Error handler giữ yêu cầu header của dự án |
-| Lỗi do gateway hoặc dịch vụ biên tạo | Chính sách thực tế không lệch khỏi profile đã định |
-| Response từ cache | Không phát cấu hình cũ ngoài kế hoạch thay đổi |
-| Host khác hoặc nhánh domain khác | Đúng inventory và phạm vi chính sách của chính host đó |
+| Main pages and login page over HTTPS | Final header and expected policy value |
+| API routes or static assets in scope | No custom config breaking committed output |
+| Redirects served over HTTPS | Correct host, correct policy, not relying only on target page |
+| Application 401, 403, 404 | Error handlers preserve project header requirements |
+| Errors generated by gateway or edge service | Actual policy does not drift from defined profile |
+| Cached responses | Do not emit stale config outside change plan |
+| Other hosts or domain branches | Match inventory and that specific host's policy scope |
 
-Không nhất thiết mọi dự án có cùng tập status hoặc tầng hạ tầng. Ma trận phải dựa vào những đường có thể tạo response trong hệ thống đang xét.
+Not every project necessarily has the same status codes or infrastructure tiers. The matrix must be based on the paths capable of generating responses in the system under review.
 
-## 15. Kịch bản chấp nhận minh họa
+## 15. Illustrative acceptance scenarios
 
-### 15.1. Client đã học chính sách truy cập URL HTTP
-
-```text
-Given:
-  Trình duyệt hỗ trợ HSTS đã nhận policy hợp lệ cho app.example.test.
-  Policy chưa hết hiệu lực trong điều kiện thử.
-  Môi trường ghi nhận được hoạt động mạng cần quan sát.
-
-When:
-  Người dùng mở một URL HTTP thuộc host này.
-
-Then:
-  Client áp dụng hành vi nâng HTTPS theo chính sách.
-  Bằng chứng phân biệt thao tác nâng ở client với redirect do server gửi.
-  Luồng nghiệp vụ tiếp tục qua HTTPS hợp lệ.
-```
-
-### 15.2. Cấu hình của trang lỗi
+### 15.1. Policy-learned client accesses an HTTP URL
 
 ```text
 Given:
-  Dự án yêu cầu policy xuất hiện trên các response HTTPS trong ma trận.
-  Một route tạo 404 ở ứng dụng và một tình huống tạo lỗi tại edge.
+  An HSTS-supporting browser has received a valid policy for app.example.test.
+  The policy has not expired under test conditions.
+  The environment captures observable network activity.
 
 When:
-  Kiểm tra các response qua đường triển khai dành cho client.
+  The user opens an HTTP URL belonging to this host.
 
 Then:
-  Giá trị policy phù hợp với profile của từng điểm tạo response.
-  Không kết luận từ cấu hình trang chủ thay cho các đường này.
+  The client applies HTTPS upgrade behavior per policy.
+  Evidence distinguishes client-side upgrade from server-sent redirect.
+  The business flow continues over valid HTTPS.
 ```
 
-### 15.3. Mở rộng phạm vi xuống cây subdomain
+### 15.2. Configuration of error pages
 
 ```text
 Given:
-  Có đề xuất mở rộng policy của một host xuống subdomain.
-  Inventory ghi nhận một môi trường preview và một dịch vụ đối tác.
+  The project requires the policy to appear on HTTPS responses in the matrix.
+  A route generates 404 in the application and a scenario generates an error at edge.
 
 When:
-  Đánh giá gate thay đổi phạm vi.
+  Inspect responses through the client-facing deployment path.
 
 Then:
-  Cả hai dịch vụ đều có owner và bằng chứng đáp ứng yêu cầu HTTPS.
-  Không bỏ sót dịch vụ chỉ vì nó không có trang công khai dễ nhìn thấy.
-  Nếu chưa đủ bằng chứng, phạm vi triển khai chưa được coi là đạt gate.
+  Policy values match the profile of each response-generating point.
+  Do not conclude from homepage configuration on behalf of these paths.
 ```
 
-### 15.4. Thay chứng thư gặp sự cố
+### 15.3. Expanding scope down the subdomain tree
 
 ```text
 Given:
-  Môi trường thử có client đã học chính sách.
-  Có phương án phục hồi HTTPS đã được chuẩn bị.
+  There is a proposal to extend a host's policy to subdomains.
+  The inventory records a preview environment and a partner service.
 
 When:
-  Mô phỏng một thay đổi chứng thư hoặc định tuyến làm kết nối không hợp lệ.
+  Evaluate the scope-change gate.
 
 Then:
-  Runbook khôi phục đường HTTPS đúng trong phạm vi đã thiết kế.
-  Không dựa vào việc người dùng bỏ qua cảnh báo hoặc chuyển sang HTTP.
-  Báo cáo ghi rõ trạng thái client và nhóm bị ảnh hưởng.
+  Both services have owners and evidence of meeting HTTPS requirements.
+  Do not omit a service simply because it lacks a visible public page.
+  If evidence is insufficient, the rollout scope is not considered gate-passed.
 ```
 
-### 15.5. Rollback cấu hình server
+### 15.4. Certificate rotation incident
 
 ```text
 Given:
-  Một nhóm client đã nhận policy dài hơn cấu hình mới.
-  Đội triển khai thực hiện rollback server.
+  The test environment has clients that learned the policy.
+  A prepared HTTPS recovery plan exists.
 
 When:
-  Đánh giá kết quả phục hồi.
+  Simulate a certificate or routing change making connections invalid.
 
 Then:
-  Không xem việc file cấu hình quay lại giá trị cũ là bằng chứng mọi client đã cập nhật.
-  Có kiểm tra riêng với các nhóm trạng thái đã xác định.
-  HTTPS tiếp tục đáp ứng yêu cầu trong khoảng tương thích còn lại.
+  The runbook restores a valid HTTPS path within designed scope.
+  Does not rely on users bypassing warnings or switching to HTTP.
+  Report records client states and affected groups.
 ```
 
-## 16. Những kết luận dễ sai
+### 15.5. Server configuration rollback
 
-### “Có redirect nên đã đạt mục tiêu HSTS”
+```text
+Given:
+  A group of clients received a policy longer than the new config.
+  The deployment team executes a server rollback.
 
-Redirect và chính sách phía client giải quyết các phần khác nhau của đường đi. Báo cáo cần chỉ rõ cái nào được kiểm tra và trạng thái nào có hiệu lực, thay vì dùng một response 301 làm bằng chứng cho mọi thuộc tính bảo mật.
+When:
+  Evaluate recovery results.
 
-### “Chỉ cần bật ở trang đăng nhập”
+Then:
+  Do not treat config file reversion as proof all clients have updated.
+  Dedicated checks exist for defined state groups.
+  HTTPS continues meeting requirements during remaining compatibility period.
+```
 
-Một trang có thể là nơi phát header, nhưng không tạo ranh giới policy theo path. Thiết kế cần xét toàn host và những luồng tiếp cận host đó.
+## 16. Common misleading conclusions
 
-### “Thêm includeSubDomains luôn là thay đổi nhỏ”
+### "Redirect exists, so HSTS goal is met"
 
-Phạm vi tên miền có thể thuộc nhiều đội và nhà cung cấp. Việc thay một chỉ thị có thể tạo một cam kết vận hành rộng hơn nhiều so với ứng dụng đang sửa.
+Redirects and client-side policy solve different parts of the path. Reports must specify which one was tested and which state was in effect, rather than using a 301 response as proof for all security properties.
 
-### “Xóa header là mọi client hết chính sách”
+### "Only need to enable on the login page"
 
-Trạng thái ở client không đồng nhất với cấu hình hiện tại của server. Quản lý thay đổi cần có mô hình trạng thái và giới hạn phục hồi thực tế.
+A page can serve as a header emitter, yet does not create a path-based policy boundary. Design must consider the whole host and flows reaching that host.
 
-### “Thêm preload là đã xuất hiện trong mọi trình duyệt”
+### "Adding includeSubDomains is always a minor change"
 
-Cấu hình và trạng thái phân phối danh sách là hai loại bằng chứng khác nhau. Không đánh dấu hoàn tất một quyết định dài hạn chỉ từ một lần đọc header.
+Domain scope can span multiple teams and vendors. Changing one directive can create an operational commitment much broader than the application being modified.
 
-### “Ứng dụng Java hoặc SDK chắc chắn tuân theo HSTS”
+### "Removing the header clears policy for all clients"
 
-Không nên suy từ khả năng trình duyệt sang mọi HTTP client. Mỗi client quan trọng cần có yêu cầu URL HTTPS, xác minh chứng thư và cấu hình cụ thể phù hợp với thư viện đang dùng.
+Client state is not identical to current server configuration. Change management requires a state model and realistic recovery limits.
 
-## 17. Duy trì yêu cầu trong vòng đời hệ thống
+### "Adding preload means it is already in every browser"
 
-HSTS cần được xem là cam kết theo host và theo thời gian. Một lần nghiệm thu chỉ có ý nghĩa với danh mục host, cấu hình, client và trạng thái đã quan sát tại thời điểm đó.
+Configuration and list distribution status are two different types of evidence. Do not mark a long-term decision complete from a single header read.
 
-Khi thêm subdomain, đổi nhà cung cấp, thay CDN hoặc chuyển một dịch vụ sang hạ tầng khác, nhóm cần xem lại quan hệ với chính sách đã phát. Khi gia hạn chứng thư hoặc bàn giao quyền sở hữu, trách nhiệm duy trì HTTPS phải đi cùng dịch vụ thay vì bị bỏ lại trong một template cũ.
+### "Java applications or SDKs definitely follow HSTS"
 
-Thiết kế đáp ứng mục tiêu khi chính sách được phát đúng phạm vi, client mục tiêu được kiểm chứng trong các trạng thái liên quan và vận hành có khả năng duy trì HTTPS hợp lệ. Một header đúng là một phần của bằng chứng; danh mục domain, trách nhiệm vận hành và kế hoạch phục hồi làm cho yêu cầu ấy có thể duy trì lâu dài.
+Do not infer from browser capabilities to every HTTP client. Each significant client needs explicit HTTPS URLs, certificate validation, and configuration suited to the library in use.
+
+## 17. Maintaining requirements across the system lifecycle
+
+HSTS must be treated as a per-host commitment over time. One acceptance check is only meaningful for the host catalog, configuration, clients, and states observed at that point in time.
+
+When adding subdomains, changing vendors, swapping CDNs, or migrating a service to different infrastructure, the team must review its relationship with emitted policies. When renewing certificates or handing over ownership, responsibility for maintaining HTTPS must travel with the service rather than being left behind in an old template.
+
+The design achieves its goal when policy is emitted across the right scope, target clients are verified in relevant states, and operations can sustain valid HTTPS. A correct header is one part of the evidence; domain catalogs, operational accountability, and recovery plans make that requirement sustainable over time.

@@ -1,49 +1,49 @@
-# Signature transport: truyền chữ ký HMAC trong HTTP request
+# Signature Transport: Carrying HMAC Signatures in HTTP Requests
 
-> **Chương:** Request signature  
-> **Bài học:** Signature transport  
-> **Bối cảnh:** Xác thực HTTP request bằng HMAC với shared secret. Client và server cùng tuân thủ một hợp đồng ký các thành phần method, URI, header và/hoặc body; dùng timestamp/nonce để hạn chế replay, key ID cho quản lý credential và key rotation, đồng thời kiểm thử đường đi qua proxy/gateway.
+> **Chapter:** Request signature  
+> **Lesson:** Signature transport  
+> **Context:** HTTP request authentication using HMAC with a shared secret. Client and server both follow a signing contract covering method, URI, headers, and/or body; using timestamp/nonce to mitigate replay, key ID for credential management and key rotation, and testing the path through proxies/gateways.
 
-## 1. Signature transport là gì?
+## 1. What Is Signature Transport?
 
-Trong mô hình xác thực HTTP bằng HMAC, **signature transport** là quy ước **đóng gói, đặt và truyền giá trị chữ ký cùng metadata xác minh** trong một HTTP request. Chẳng hạn, client có thể gửi HMAC tag ở header `X-Signature`, còn key ID, timestamp và nonce ở các header riêng.
+In HMAC HTTP authentication, **signature transport** is the convention for **packaging, placing, and transmitting the signature value alongside verification metadata** inside an HTTP request. For instance, a client may send the HMAC tag in the `X-Signature` header while sending key ID, timestamp, and nonce in separate headers.
 
-Điều cần phân biệt ngay từ đầu:
+Things to distinguish right from the start:
 
-1. **Signing input:** các byte cụ thể mà client đưa vào HMAC, được xây từ canonical request và phiên bản giao thức.
-2. **Signature/tag:** kết quả `HMAC-SHA256(secretBytes, signingInputBytes)` là một mảng byte, dài **32 byte** với HMAC-SHA256.
-3. **Encoding:** chuyển tag thành chuỗi HTTP-safe như Base64URL không padding hoặc hex; encoding không làm tag mạnh hơn và không mã hóa bí mật.
-4. **Transport:** quyết định tag và metadata xuất hiện ở header nào, định dạng ra sao, và các thành phần mạng sẽ xử lý chúng thế nào.
-5. **Verification:** server đọc đúng trường đã thỏa thuận, decode tag, tự tính HMAC với secret tương ứng, so sánh rồi mới áp dụng kiểm soát freshness, replay và authorization.
+1. **Signing input:** the exact bytes the client feeds into HMAC, built from the canonical request and protocol version.
+2. **Signature/tag:** the output of `HMAC-SHA256(secretBytes, signingInputBytes)` as a byte array, **32 bytes** long for HMAC-SHA256.
+3. **Encoding:** converting the tag into an HTTP-safe string such as unpadded Base64URL or hex; encoding neither strengthens the tag nor encrypts secrets.
+4. **Transport:** deciding which header carries the tag and metadata, in what format, and how network components will handle them.
+5. **Verification:** the server reads the agreed fields, decodes the tag, computes HMAC itself with the corresponding secret, compares them, and then applies freshness, replay, and authorization controls.
 
-Ví dụ: `X-Signature: v1=...` là **định dạng truyền**, còn HMAC không biết gì về tên header `X-Signature`. Nếu client và server tính cùng tag nhưng một phía dùng hex, phía kia đòi Base64URL, request vẫn bị từ chối. Ngược lại, nếu truyền chữ ký thành công nhưng hai bên canonicalize URI khác nhau, tag sẽ không khớp.
+For example, `X-Signature: v1=...` is a **transport format**, whereas HMAC knows nothing about the header name `X-Signature`. If client and server compute the exact same tag yet one sends hex while the other expects Base64URL, the request is still rejected. Conversely, if signature transport succeeds yet both sides canonicalize the URI differently, the tags will not match.
 
-**Mục tiêu học tập:** sau bài này, người học có thể thiết kế một định dạng chữ ký trên HTTP, phân biệt các trường cần ký và trường chở signature, viết codec Java đọc/ghi signature an toàn, và kiểm tra chữ ký vẫn xác minh được sau gateway/proxy.
+**Learning objective:** After this lesson, learners can design a signature layout over HTTP, distinguish fields that must be signed from fields carrying the signature, write a safe Java codec to encode/decode signatures, and verify that signatures still validate behind gateways/proxies.
 
-## 2. Những gì cần truyền cùng chữ ký
+## 2. What Needs to Be Transported Alongside the Signature
 
-Một request HMAC thực tế thường cần nhiều hơn tag:
+A practical HMAC request usually needs more than the tag alone:
 
-| Thành phần | Ví dụ minh họa | Vai trò | Có bí mật không? |
+| Component | Illustrative example | Role | Secret? |
 | --- | --- | --- | --- |
-| **Key ID** | `merchant-42-k2` | Server chọn đúng credential và secret từ registry. | Không; không thay thế bằng chứng HMAC. |
-| **Signature version** | `v1` | Chỉ rõ hợp đồng ký và encoding được hỗ trợ. | Không; server phải kiểm chính sách phiên bản. |
-| **Signature tag** | `Base64URL(HMAC-SHA256(...))` | Được server decode và so sánh với tag tự tính. | Không phải secret; vẫn tránh ghi đầy đủ vào log. |
-| **Timestamp** | `1795800000` | Giới hạn thời gian request hợp lệ, ví dụ epoch seconds. | Không; **phải ràng buộc vào signing input**. |
-| **Nonce** | `e701c6b8d1e34fdd9915a477c1a59302` | Phân biệt mỗi lần gửi để phát hiện phát lại. | Không cần bí mật; phải khó đoán, dùng một lần và được ký. |
-| **Algorithm** | `HMAC-SHA256` | Mô tả thuật toán được sử dụng cho hợp đồng ký. | Không; **không cho client tự chọn thuật toán yếu**. |
-| **Signed headers list** | `content-type;x-key-id;x-nonce;x-timestamp` | Xác định đúng các header thuộc dữ liệu ký, nếu giao thức mang danh sách này. | Không; server phải có quy tắc kiểm danh sách để tránh bỏ sót trường bắt buộc. |
-| **Body digest** | SHA-256 của raw body bytes | Gắn payload vào canonical request mà không cần đưa toàn bộ body vào signing input. | Không; được HMAC ràng buộc nếu nằm trong dữ liệu ký. |
+| **Key ID** | `merchant-42-k2` | Server selects the exact credential and secret from the registry. | No; does not replace HMAC proof. |
+| **Signature version** | `v1` | Specifies the supported signing contract and encoding. | No; server must enforce version policy. |
+| **Signature tag** | `Base64URL(HMAC-SHA256(...))` | Decoded by server and compared with self-computed tag. | Not a secret; still avoid logging in full. |
+| **Timestamp** | `1795800000` | Bounds request validity window, e.g., epoch seconds. | No; **must be bound into signing input**. |
+| **Nonce** | `e701c6b8d1e34fdd9915a477c1a59302` | Distinguishes each transmission to detect replay. | Need not be secret; must be unpredictable, single-use, and signed. |
+| **Algorithm** | `HMAC-SHA256` | Describes the algorithm used for the signing contract. | No; **never let clients pick weak algorithms**. |
+| **Signed headers list** | `content-type;x-key-id;x-nonce;x-timestamp` | Identifies exact headers in signed data, if the protocol carries this list. | No; server must enforce rules to prevent omitting mandatory fields. |
+| **Body digest** | SHA-256 of raw body bytes | Binds payload into canonical request without placing the entire body into signing input. | No; bound by HMAC when inside signed data. |
 
-**Đề phòng nhầm lẫn:** key ID là chỉ mục để tra secret, không phải secret. Timestamp/nonce được truyền công khai, nhưng phải được ký; nếu attacker có thể sửa timestamp hoặc nonce mà không phá signature thì hệ thống có thể mất cơ chế freshness/replay.
+**Watch out for confusion:** key ID is an index for looking up the secret, not the secret itself. Timestamp/nonce are transmitted publicly, yet must be signed; if an attacker can alter timestamp or nonce without breaking the signature, the system can lose its freshness/replay defense.
 
-Một signature hợp lệ là bằng chứng **quyền sử dụng shared secret đối với những byte đã ký**. Nó chưa chứng minh request là mới và **không cấp quyền** truy cập tài nguyên. Xác thực và phân quyền phải là hai quyết định riêng.
+A valid signature is proof of **ability to use the shared secret for the signed bytes**. It does not prove the request is fresh and **does not grant permission** to access resources. Authentication and authorization must be two separate decisions.
 
-## 3. Những nơi có thể mang chữ ký trong HTTP
+## 3. Where Can a Signature Be Carried in HTTP?
 
-### 3.1. Header chuyên dụng: lựa chọn dễ vận hành cho API riêng
+### 3.1. Dedicated headers: an operationally friendly choice for custom APIs
 
-Đây là ví dụ một **giao thức tùy biến `v1`**, không phải định dạng do HTTP tự quy định:
+This is an example of a **custom `v1` protocol**, not an HTTP-defined format:
 
 ```http
 POST /v1/payments?currency=VND&orderId=42 HTTP/1.1
@@ -57,22 +57,22 @@ X-Signature: v1=<BASE64URL_TAG>
 {"amount":100000}
 ```
 
-Trong đó `<BASE64URL_TAG>` là **placeholder**, không phải tag hợp lệ; `timestamp` và `nonce` chỉ là dữ liệu giả lập. Một HMAC-SHA256 tag 32 byte được mã hóa Base64URL không padding thường tạo **43 ký tự ASCII**.
+Here `<BASE64URL_TAG>` is a **placeholder**, not a valid tag; `timestamp` and `nonce` are mock data. A 32-byte HMAC-SHA256 tag encoded as unpadded Base64URL typically yields **43 ASCII characters**.
 
-Các trường ví dụ:
+Example fields:
 
-- `X-Key-Id`: tên credential để server tra cứu, không phải thông tin dùng để tin ngay vào client.
-- `X-Timestamp`: Unix epoch **giây**, nên quy định rõ định dạng số, độ lệch đồng hồ và khoảng hợp lệ.
-- `X-Nonce`: 16 byte từ CSPRNG biểu diễn thành 32 ký tự hex; server kiểm uniqueness trên `(keyId, nonce)` bằng thao tác nguyên tử.
-- `X-Signature`: `v1=<tag>`, với tag mã hóa đúng một định dạng; server từ chối version/encoding khác hợp đồng.
+- `X-Key-Id`: credential name for server lookup, not information for trusting the client immediately.
+- `X-Timestamp`: Unix epoch **seconds**, with clear rules on numeric format, clock skew, and valid window.
+- `X-Nonce`: 16 bytes from a CSPRNG represented as 32 hex chars; server enforces uniqueness over `(keyId, nonce)` atomically.
+- `X-Signature`: `v1=<tag>`, with the tag encoded in exactly one format; server rejects versions/encodings outside the contract.
 
-**Ưu điểm:** dễ tách metadata, ít phụ thuộc cách parse scheme Authorization và phù hợp giao tiếp service-to-service qua HTTP. **Rủi ro:** proxy/WAF có thể xóa hoặc thay đổi custom headers, gateway có thể không chuyển tiếp đầy đủ; cần cấu hình và kiểm thử thực tế.
+**Pros:** clean separation of metadata, minimal dependence on `Authorization` scheme parsing, and well suited for HTTP service-to-service calls. **Risks:** proxies/WAFs may strip or alter custom headers, or gateways may fail to forward all of them; real configuration and testing are required.
 
-Dù tên header không phân biệt chữ hoa/thường theo HTTP, **cách chuẩn hóa giá trị header và cách xử lý header trùng tên phải được quy định rõ**. Tránh nhận nhiều `X-Signature` hoặc `X-Key-Id` và tự chọn giá trị đầu/cuối một cách mơ hồ.
+Even though HTTP header names are case-insensitive, **header value normalization and duplicate header handling must be clearly defined**. Avoid accepting multiple `X-Signature` or `X-Key-Id` headers and ambiguously picking the first/last value.
 
-### 3.2. Dùng `Authorization` với một authentication scheme được định nghĩa rõ
+### 3.2. Using `Authorization` with a clearly defined authentication scheme
 
-Một thiết kế khác là khai báo scheme riêng trong header xác thực:
+Another design declares a custom scheme in the authorization header:
 
 ```http
 Authorization: HMAC keyId="merchant-42-k2",signature="v1=<BASE64URL_TAG>"
@@ -80,84 +80,84 @@ X-Timestamp: 1795800000
 X-Nonce: e701c6b8d1e34fdd9915a477c1a59302
 ```
 
-**Đây chỉ là cú pháp minh họa của một scheme tùy biến**, không phải một scheme HMAC chung được HTTP định nghĩa. Nếu chọn cách này, hai phía phải có grammar và cách escape/quote cụ thể; cần phân biệt parser scheme với parser giá trị HMAC. HTTP middleware có thể tự xử lý hoặc loại bỏ `Authorization` trước khi request đến service.
+**This is only illustrative syntax for a custom scheme**, not a universal HMAC scheme defined by HTTP. If chosen, both sides need exact grammar and escaping/quoting rules; keep scheme parsing distinct from HMAC value parsing. HTTP middleware may itself process or strip `Authorization` before the request reaches the service.
 
-**Ưu điểm:** được nhiều framework, gateway và công cụ bảo mật nhận diện là vật liệu xác thực, dễ áp dụng chính sách che thông tin nhạy cảm. **Điều cần kiểm soát:** hệ thống đang dùng Bearer/Basic/OAuth hay scheme khác trên cùng endpoint? Không được “ghép” nhiều scheme mơ hồ vào một header; phải quyết định nơi xác minh và truyền tiếp dữ liệu cần thiết.
+**Pros:** recognized by many frameworks, gateways, and security tools as authentication material, making redaction policies easier to apply. **Controls needed:** does the system already use Bearer/Basic/OAuth or another scheme on the same endpoint? Never "mash" multiple ambiguous schemes into one header; decide where verification happens and what data is forwarded.
 
-Nếu backend xác minh HMAC sau gateway, kiểm thử gateway có chuyển `Authorization` đúng không. Nếu gateway xác minh, backend phải nhận principal qua **kênh nội bộ đã xác thực** và không tin trực tiếp header danh tính do client tự khai.
+If the backend verifies HMAC behind a gateway, verify that the gateway forwards `Authorization` intact. If the gateway verifies, the backend must receive the principal over an **authenticated internal channel** and never directly trust client-asserted identity headers.
 
-### 3.3. Truyền signature qua query string
+### 3.3. Carrying signatures in the query string
 
-Ví dụ presigned URL có thể đặt chữ ký trong query:
+For example, presigned URLs may place signatures in the query:
 
 ```text
 /v1/download?keyId=...&expires=...&signature=...
 ```
 
-Cách này có thể phù hợp với **giao thức presigned URL được thiết kế riêng** cho một thao tác, nhưng có nhiều nguy cơ: query dễ xuất hiện trong access log, lịch sử trình duyệt, bản sao URL, giám sát và công cụ phân tích; URL cũng có thể bị chuyển tiếp cho người khác. Một link có signature hợp lệ có thể được **phát lại trong thời gian hiệu lực** nếu giao thức không có kiểm soát bổ sung.
+This can fit **custom presigned URL protocols** for a single operation, yet carries major risks: queries readily land in access logs, browser history, copied URLs, monitoring, and analytics tools; URLs can also be forwarded to others. A link with a valid signature can be **replayed within its validity window** if the protocol lacks extra controls.
 
-Nếu thực sự cần, phải quy định rõ **scope hẹp, phương thức/URI/tài nguyên được ký, thời hạn ngắn, giới hạn quyền và chính sách chống replay**. Không chuyển một giao thức dùng header sang query tùy ý khi chưa thiết kế lại signing contract.
+If truly necessary, enforce **narrow scope, signed method/URI/resource, short lifetime, restricted permissions, and anti-replay policy**. Never casually move a header-based protocol into the query string without redesigning the signing contract.
 
-### 3.4. Truyền trong body hoặc HTTP trailers
+### 3.4. Carrying signatures in the body or HTTP trailers
 
-Có giao thức nghiệp vụ gói `signature` và dữ liệu vào một JSON envelope, hoặc dùng HTTP trailer cho thông tin tính sau khi stream body. Đây là lựa chọn đặc thù:
+Some business protocols wrap `signature` and data in a JSON envelope, or use HTTP trailers for values computed after streaming a body. These are specialized options:
 
-- **Body envelope:** phải xác định chính xác **phần nào được ký**; nếu tính hash của toàn body bao gồm chính trường `signature` sẽ tạo vòng lặp định nghĩa. Parse/re-serialize JSON có thể đổi byte và làm sai tag.
-- **HTTP trailers:** cần xác nhận client, gateway, load balancer, framework, HTTP version và service đều hỗ trợ bảo toàn trailers; một số thành phần có thể loại bỏ chúng. Không được coi trailer là trường xác thực bắt buộc nếu đường truyền có thể làm mất nó.
-- **Custom format trên wire:** yêu cầu parser nghiêm ngặt, giới hạn độ dài và kiểm thử nhiều phiên bản giao thức; sự linh hoạt dư thừa tăng nguy cơ parser mismatch.
+- **Body envelope:** must define precisely **which portion is signed**; hashing the entire body including the `signature` field itself creates a circular definition. Parsing/re-serializing JSON can alter bytes and break the tag.
+- **HTTP trailers:** verify that client, gateway, load balancer, framework, HTTP version, and service all preserve trailers; some components strip them. Never rely on trailers as mandatory authentication fields if the transport path can drop them.
+- **Custom wire format:** demands strict parsing, length limits, and multi-version protocol tests; excess flexibility increases parser mismatch risk.
 
-**Gợi ý mặc định cho HMAC service-to-service:** dùng header chuyên dụng hoặc một cơ chế chuẩn đã xác định; chỉ chọn query/body/trailers khi có yêu cầu vận hành cụ thể và threat model tương ứng.
+**Default recommendation for service-to-service HMAC:** use dedicated headers or a well-defined standard mechanism; choose query/body/trailers only for concrete operational needs matching the threat model.
 
-## 4. Có chuẩn HTTP Message Signatures hay không?
+## 4. Is There an HTTP Message Signatures Standard?
 
-Có. **RFC 9421 – HTTP Message Signatures** quy định cách biểu diễn và kiểm tra chữ ký thông điệp HTTP, bao gồm các trường HTTP `Signature-Input` và `Signature`. RFC hỗ trợ nhiều cách ký, trong đó có **HMAC-SHA256**, nhưng quy tắc xây dữ liệu ký và định dạng trường **khác** giao thức custom `X-Signature: v1=...` ở ví dụ trên.
+Yes. **RFC 9421 – HTTP Message Signatures** specifies how to represent and verify HTTP message signatures, including the `Signature-Input` and `Signature` HTTP fields. The RFC supports multiple signing mechanisms, including **HMAC-SHA256**, yet its rules for constructing signing data and field formats **differ** from the custom `X-Signature: v1=...` protocol in the examples above.
 
-Ngoài ra, **RFC 9530 – Digest Fields** mô tả những trường như `Content-Digest` để biểu diễn digest của nội dung HTTP; muốn xác thực body, cần **đưa trường digest thích hợp vào các thành phần được ký** theo hợp đồng.
+Additionally, **RFC 9530 – Digest Fields** describes fields like `Content-Digest` for representing HTTP content digests; to authenticate a body, the appropriate digest field must be **included in the signed components** per contract.
 
-| Lựa chọn | Dữ liệu chở signature | Cách xây signing input | Khi nào cân nhắc |
+| Option | Fields carrying signature | How signing input is built | When to consider |
 | --- | --- | --- | --- |
-| **Custom HMAC header** | `X-Signature`, `X-Key-Id`, `X-Timestamp`, `X-Nonce` theo hợp đồng riêng. | Canonical request do hai hệ thống tự định nghĩa chi tiết. | Hai hệ thống cùng kiểm soát giao thức, có nhu cầu tích hợp hạn chế. |
-| **Custom Authorization scheme** | Một scheme `Authorization` riêng đã có grammar rõ. | Hợp đồng canonicalization riêng hoặc quy tắc do scheme định nghĩa. | Gateway/framework có cơ chế xác thực dựa trên `Authorization` phù hợp. |
-| **RFC 9421** | `Signature-Input` và `Signature` theo cấu trúc chuẩn. | Quy trình tạo signature base và covered components theo RFC. | Muốn tương tác theo chuẩn HTTP Message Signatures giữa nhiều hệ thống. |
+| **Custom HMAC headers** | `X-Signature`, `X-Key-Id`, `X-Timestamp`, `X-Nonce` per custom contract. | Canonical request thoroughly defined by both systems. | Both systems control the protocol, limited integration scope. |
+| **Custom Authorization scheme** | Custom `Authorization` scheme with explicit grammar. | Custom canonicalization contract or scheme-defined rules. | Gateway/framework already has `Authorization`-based auth hooks. |
+| **RFC 9421** | `Signature-Input` and `Signature` per standard structure. | Signature base and covered components built per RFC. | Need interoperable HTTP Message Signatures across multiple systems. |
 
-**Không được tráo đổi các định dạng này** chỉ vì cùng dùng HMAC-SHA256. Cùng secret và cùng thuật toán vẫn cho chữ ký khác nếu **signing input khác**. Khi chọn RFC 9421, hãy triển khai đúng RFC thay vì tự đổi tên `X-Signature` thành `Signature` rồi coi như tương thích.
+**Never mix these formats interchangeably** simply because all use HMAC-SHA256. The same secret and algorithm produce different signatures whenever **signing input differs**. When adopting RFC 9421, implement the actual RFC rather than renaming `X-Signature` to `Signature` and assuming compatibility.
 
-Nguồn tra cứu: [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421) và [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530).
+References: [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421) and [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530).
 
-## 5. Chữ ký trên header: trường nào được ký?
+## 5. Signatures in Headers: Which Fields Are Signed?
 
-Một nguyên tắc quan trọng: **header chở chữ ký thường không được đưa trực tiếp vào phần đang tính chữ ký**. Nếu `X-Signature` chứa tag HMAC mà chính tag lại là một phần của signing input, ta sẽ tự tạo phụ thuộc vòng.
+An important principle: **the header carrying the signature is usually excluded from the data being signed**. If `X-Signature` holds the HMAC tag while that same tag is part of the signing input, a circular dependency is created.
 
-Nhưng **các trường điều khiển xác thực** như key ID, timestamp, nonce và version/algorithm **phải được ràng buộc vào hợp đồng ký theo cách nhất quán**, để client không thể đổi metadata mà giữ signature cũ.
+However, **authentication-control fields** like key ID, timestamp, nonce, and version/algorithm **must be bound consistently into the signing contract**, so clients cannot change metadata while reusing an old signature.
 
-Một hợp đồng custom ví dụ:
+An illustrative custom contract:
 
-| Thành phần | Đưa vào signing input? | Lý do |
+| Component | Included in signing input? | Reason |
 | --- | --- | --- |
-| `method` | **Có** | Đổi GET/POST có thể đổi tác động. |
-| `path` và `query` | **Có** | Thay endpoint/tài nguyên/tenant có thể thay nghiệp vụ. |
-| `content-type` | **Có**, nếu ảnh hưởng parser nghiệp vụ | Tránh thay kiểu body mà không phá HMAC. |
-| `x-key-id` | **Có** | Ràng buộc lựa chọn credential với yêu cầu đã ký. |
-| `x-timestamp` | **Có** | Ngăn sửa timestamp để kéo dài thời gian hợp lệ. |
-| `x-nonce` | **Có** | Ngăn thay nonce để né replay cache. |
-| `bodyDigest` | **Có**, khi body có ý nghĩa cần bảo vệ | Khóa nội dung payload với signature. |
-| `x-signature` | **Không**, theo giao thức tự định nghĩa này | Đây là giá trị đầu ra của phép tính HMAC. |
-| `x-transport-debug` không có ý nghĩa bảo mật | Tùy hợp đồng; không được làm thay đổi nghiệp vụ nếu ngoài phần ký | Giữ signing input ổn định trước trường do proxy thêm. |
+| `method` | **Yes** | Switching GET/POST can change side effects. |
+| `path` and `query` | **Yes** | Changing endpoint/resource/tenant can change business logic. |
+| `content-type` | **Yes**, if it affects business parsers | Prevents changing body type without breaking HMAC. |
+| `x-key-id` | **Yes** | Binds credential choice to the signed request. |
+| `x-timestamp` | **Yes** | Prevents altering timestamp to extend validity. |
+| `x-nonce` | **Yes** | Prevents altering nonce to evade replay caches. |
+| `bodyDigest` | **Yes**, when body has security-relevant meaning | Locks payload content to signature. |
+| `x-signature` | **No**, under this custom protocol | This is the output value of the HMAC calculation. |
+| Non-security `x-transport-debug` | Contract-dependent; must not alter business logic if unsigned | Keeps signing input stable despite proxy-added fields. |
 
-Nếu host/`:authority` quyết định service hay tenant, **phải xem xét ký authority** và xác định tại điểm nào canonicalization diễn ra. Các header hop-by-hop như `Connection`/`Transfer-Encoding` thường bị proxy thay đổi; không nên phụ thuộc vào chúng như dữ liệu ký giữa các hop nếu không có hợp đồng rất chặt.
+If host/`:authority` determines service or tenant, **consider signing authority** and specify at which hop canonicalization occurs. Hop-by-hop headers like `Connection`/`Transfer-Encoding` are often rewritten by proxies; avoid depending on them as signed data across hops without a very strict contract.
 
-### Canonicalization minh họa
+### Illustrative canonicalization
 
-Giả sử hợp đồng `v1` quy định:
+Suppose contract `v1` specifies:
 
-1. Method là chữ hoa; path và query canonical được xây theo quy tắc percent-encoding, thứ tự query, duplicate parameters và chính sách dấu `/` đã thỏa thuận.
-2. Chỉ chấp nhận chính xác một giá trị của mỗi header `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `Content-Type`. Tên ký viết thường; giá trị normalize theo hợp đồng, không tự nhận header mơ hồ.
-3. Có danh sách signed headers cố định `content-type;x-key-id;x-nonce;x-timestamp`.
-4. Body hash là **SHA-256 trên raw body bytes** (UTF-8 chỉ áp dụng khi body gốc thực sự là chuỗi UTF-8).
-5. Nối các dòng canonical bằng LF (`\n`) và **không có LF cuối**; string-to-sign thêm tiền tố phiên bản `HMAC-SHA256/v1\n`.
-6. Signature tag được mã hóa **Base64URL không padding**, truyền qua đúng một header `X-Signature: v1=<tag>`. Server **từ chối** version khác chính sách; client không tự chọn thuật toán thay thế.
+1. Method is uppercase; canonical path and query follow agreed rules for percent-encoding, query ordering, duplicate parameters, and trailing `/` policy.
+2. Accept exactly one value for each of `X-Key-Id`, `X-Timestamp`, `X-Nonce`, and `Content-Type`. Signed names are lowercase; values normalized per contract; reject ambiguous headers.
+3. Fixed signed headers list: `content-type;x-key-id;x-nonce;x-timestamp`.
+4. Body hash is **SHA-256 over raw body bytes** (UTF-8 applies only when the original body is actually UTF-8 text).
+5. Join canonical lines with LF (`\n`) and **no trailing LF**; `stringToSign` prepends version prefix `HMAC-SHA256/v1\n`.
+6. Signature tag is encoded as **unpadded Base64URL**, sent via a single header `X-Signature: v1=<tag>`. Server **rejects** versions outside policy; clients cannot choose substitute algorithms.
 
-Với request mẫu, sau chuẩn hóa, canonical request sẽ có hình thức:
+For the sample request, after normalization, the canonical request takes the form:
 
 ```text
 POST
@@ -171,7 +171,7 @@ content-type;x-key-id;x-nonce;x-timestamp
 <SHA256_HEX_RAW_BODY>
 ```
 
-`<SHA256_HEX_RAW_BODY>` **không phải digest thật**; trong triển khai thay bằng 64 ký tự hex SHA-256 tính từ byte chính xác của `{"amount":100000}`. Tag trong header cũng chỉ là placeholder.
+`<SHA256_HEX_RAW_BODY>` **is not an actual digest**; in implementation, replace it with the 64-char hex SHA-256 computed over the exact bytes of `{"amount":100000}`. The header tag is likewise a placeholder.
 
 ```text
 stringToSign = "HMAC-SHA256/v1\n" + canonicalRequest
@@ -179,34 +179,34 @@ expectedTagBytes = HMAC-SHA256(secretBytes, UTF8(stringToSign))
 X-Signature = "v1=" + BASE64URL_NO_PADDING(expectedTagBytes)
 ```
 
-Đây là hợp đồng **minh họa**, không phải tiêu chuẩn canonicalize HTTP áp dụng cho mọi hệ thống. Cần viết đặc tả chính xác cho URI, query trùng tên, header duplicate, encoding, khoảng trắng, body rỗng, version và điểm xác minh. Hai phía có cùng secret nhưng không thống nhất các byte này sẽ không tương tác được.
+This is an **illustrative** contract, not a universal HTTP canonicalization standard. Write precise specifications for URIs, duplicate query names, duplicate headers, encoding, whitespace, empty bodies, versioning, and verification point. Two parties sharing a secret yet disagreeing on these bytes will not interoperate.
 
-## 6. Định dạng trên wire và parse an toàn
+## 6. Wire Format and Safe Parsing
 
-Đối với giao thức header `v1`, có thể chọn **một định dạng duy nhất**:
+For the `v1` header protocol, choose **a single unambiguous format**:
 
 ```text
-X-Signature: v1=<43 ky tu Base64URL khong padding>
+X-Signature: v1=<43 unpadded Base64URL chars>
 ```
 
-Giá trị thực tế có dạng `v1=` theo sau là 43 ký tự chỉ thuộc tập `A–Z`, `a–z`, `0–9`, `-`, `_`. Trong trường hợp HMAC-SHA256 tạo ra 32 byte tag, Base64URL không padding dài 43 ký tự. Nếu chọn hex, phải quy định cụ thể 64 ký tự hex; không tự suy đoán định dạng từ nội dung.
+The actual value has `v1=` followed by 43 characters strictly from `A–Z`, `a–z`, `0–9`, `-`, `_`. When HMAC-SHA256 produces a 32-byte tag, unpadded Base64URL is 43 characters long. If choosing hex, explicitly require 64 hex characters; never guess format from the content.
 
-### Những quy tắc parser cần có
+### Parser rules required
 
-- **Một header giá trị đơn:** từ chối header `X-Signature` xuất hiện nhiều lần, bị gộp bằng dấu phẩy hoặc có cấu trúc không thuộc grammar. Tương tự `X-Key-Id`, `X-Timestamp`, `X-Nonce`.
-- **Giới hạn độ dài:** yêu cầu signature tối đa một độ dài nhỏ theo hợp đồng; chặn chuỗi cực lớn trước khi decode hoặc đưa vào log.
-- **Version rõ ràng:** từ chối `v0`, `v2` hoặc `none` nếu không được cấu hình; kiểm đúng phiên bản gắn với credential.
-- **Encoding nghiêm ngặt:** chỉ nhận Base64URL không padding theo chính sách; decode rồi encode lại và so sánh nếu cần loại biểu diễn không chuẩn.
-- **Độ dài tag:** HMAC-SHA256 đầy đủ có 32 byte. Nếu giao thức có truncation, phải được định nghĩa và đánh giá riêng; không tự chấp nhận tag ngắn.
-- **So sánh byte:** decode tag người gửi rồi so với tag server tính bằng phép so sánh hạn chế rò rỉ timing, ví dụ `MessageDigest.isEqual` cho mảng tag cùng độ dài.
-- **Header metadata:** validate cú pháp và kích thước của key ID/nonce/timestamp; timestamp phải có đơn vị chuẩn và không vượt số nguyên.
-- **Không tin version/algorithm do client tự chọn:** server đối chiếu với chính sách của credential và signing contract; tránh đường downgrade.
+- **Single-valued header:** reject `X-Signature` appearing multiple times, merged with commas, or violating the grammar. Same for `X-Key-Id`, `X-Timestamp`, and `X-Nonce`.
+- **Length limits:** cap signature to a small contract length; reject oversized strings before decoding or logging.
+- **Explicit version:** reject `v0`, `v2`, or `none` if unconfigured; verify exact version bound to the credential.
+- **Strict encoding:** accept only unpadded Base64URL per policy; decode, re-encode, and compare to reject non-canonical forms.
+- **Tag length:** full HMAC-SHA256 is 32 bytes. If the protocol uses truncation, define and assess it separately; never accept short tags arbitrarily.
+- **Byte comparison:** decode sender tag and compare against server-computed tag with a timing-leak-resistant comparison like `MessageDigest.isEqual` for equal-length byte arrays.
+- **Metadata headers:** validate syntax and size of key ID/nonce/timestamp; timestamp must use a standard unit and not overflow integer bounds.
+- **Never trust client-selected version/algorithm:** server checks credential and signing contract policy; prevent downgrade paths.
 
-HTTP header name không phân biệt hoa/thường, nhưng điều đó **không có nghĩa** được bỏ qua sự khác nhau về số lần xuất hiện, dấu phẩy, whitespace hoặc value. Nếu framework trả nhiều giá trị cho một tên header, cần kiểm trước khi lấy `getFirst`.
+HTTP header names are case-insensitive, yet that **does not mean** ignoring differences in occurrence counts, commas, whitespace, or values. If the framework returns multiple values for a header name, inspect them before calling `getFirst`.
 
-### Java 17+: encode, parse và verify tag chuyển qua header
+### Java 17+: encoding, parsing, and verifying header-carried tags
 
-Ví dụ sau chỉ chịu trách nhiệm **chữ ký trên wire**; đầu vào `bytesToSign` được giả định đã tạo đúng từ canonical request theo hợp đồng. Nó **không** tự triển khai đọc HTTP, canonicalization, credential registry, replay protection hay authorization.
+The following example is responsible solely for **wire signature handling**; `bytesToSign` is assumed already constructed accurately from the canonical request per contract. It **does not** handle HTTP parsing, canonicalization, credential registry, replay protection, or authorization.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -285,33 +285,33 @@ public final class HmacSignatureHeader {
 }
 ```
 
-Ở phía client, sau khi dựng signing input và lấy đúng secret:
+On the client side, after constructing the signing input and fetching the right secret:
 
 ```java
 byte[] tag = HmacSignatureHeader.hmacSha256(secretBytes, bytesToSign);
 String xSignature = HmacSignatureHeader.encodeTagForHeader(tag);
-// Gắn keyId, timestamp, nonce và xSignature vào request headers.
-// Những metadata này đã phải được đưa vào bytesToSign.
+// Attach keyId, timestamp, nonce, and xSignature to request headers.
+// Those metadata fields must already have been included in bytesToSign.
 ```
 
-Ở server, đầu tiên phải chọn key theo `X-Key-Id` từ registry đáng tin cậy, xây lại signing input theo request nhận được rồi gọi:
+On the server, first look up the key by `X-Key-Id` in a trusted registry, reconstruct signing input from the received request, and invoke:
 
 ```java
 boolean signatureMatches = HmacSignatureHeader.verify(
         selectedSecretBytes, bytesToSign, xSignatureHeader
 );
-// Chỉ khi tag hợp lệ mới claim nonce dùng một lần và gán principal.
+// Only when tag is valid: claim single-use nonce and assign principal.
 ```
 
-**Giới hạn quan trọng của mã ví dụ:** chỉ xử lý **một giá trị header đã được lấy đúng và kiểm tra trùng lặp ở lớp HTTP**. Nếu chỉ gọi `request.getHeader("X-Signature")` mà framework bỏ qua các giá trị trùng, rủi ro parser mismatch vẫn còn. Mã cũng chưa kiểm trạng thái key, timestamp, nonce hay quyền; phải đặt các bước đó ở luồng xác thực đầy đủ.
+**Important limitation of the sample code:** it processes only **a single header value already properly extracted and checked for duplicates at the HTTP layer**. Calling only `request.getHeader("X-Signature")` when the framework ignores duplicate values leaves parser mismatch risks intact. The code also does not check key state, timestamp, nonce, or permissions; place those steps in the full authentication flow.
 
-## 7. Signature transport qua proxy, gateway và các hop
+## 7. Signature Transport Across Proxies, Gateways, and Hops
 
-Chữ ký được tạo ở client nhưng server verifier có thể nằm sau nhiều thành phần trung gian. Trên đường đi, HTTP request có thể thay đổi:
+Signatures are created at the client, while the server verifier may sit behind multiple intermediaries. Along the path, an HTTP request can change:
 
 ```mermaid
 flowchart LR
-    C["Client: tính HMAC, chèn headers"] --> G["Reverse proxy / API gateway"]
+    C["Client: compute HMAC, insert headers"] --> G["Reverse proxy / API gateway"]
     G --> V["HMAC verifier"]
     V --> N["Nonce store"]
     V --> A["Authorization"]
@@ -319,32 +319,32 @@ flowchart LR
     R["Credential registry / secret store"] --> V
 ```
 
-Một hệ thống phải lựa chọn **điểm xác minh** và hiểu điều gì đã hoặc chưa bị biến đổi trước điểm đó.
+A system must choose **a verification point** and understand what has or has not been transformed before that point.
 
-| Biến đổi ở trung gian | Ảnh hưởng tới transport | Ảnh hưởng tới chữ ký |
+| Intermediary transformation | Impact on transport | Impact on signature |
 | --- | --- | --- |
-| Gateway **xóa `X-Signature`** hoặc `Authorization` | Server không nhận được tag. | Request phải bị từ chối; không bỏ qua kiểm tra. |
-| Gateway thay `Host` hoặc `:authority` | Signature header còn nguyên. | Nếu authority được ký, canonical input có thể không khớp. |
-| Gateway rewrite path prefix | Signature header còn nguyên. | Server có thể tính HMAC trên path khác với client. |
-| Proxy normalize query hoặc percent-encoding | Header vẫn còn nguyên. | Canonical query có thể thay đổi, dẫn tới mismatch hoặc parsing ambiguity. |
-| Proxy thêm header `X-Forwarded-*` | Có thể tạo thêm metadata dễ nhầm lẫn. | Không dùng forwarded headers do attacker tự khai làm nguồn canonical đáng tin. |
-| HTTP/1.1 sang HTTP/2 hoặc HTTP/3 | Header name có thể đổi chữ hoa/thường; representation thay đổi. | Hợp đồng ký phải dựa trên thành phần HTTP chuẩn hóa đã định nghĩa, không sao chép tùy tiện raw wire bytes. |
-| Proxy giải nén/chuyển đổi body | Signature field có thể vẫn nguyên. | Body digest trên byte đã biến đổi không còn khớp với client. |
-| Header trùng tên bị gộp/ghi đè | Parser có thể nhìn thấy giá trị khác client. | Có thể xác minh một giá trị nhưng nghiệp vụ dùng giá trị khác; cần từ chối ambiguity. |
+| Gateway **strips `X-Signature`** or `Authorization` | Server receives no tag. | Request must be rejected; never skip checks. |
+| Gateway changes `Host` or `:authority` | Signature header remains intact. | If authority is signed, canonical input may mismatch. |
+| Gateway rewrites path prefix | Signature header remains intact. | Server may compute HMAC over a different path than client. |
+| Proxy normalizes query or percent-encoding | Header remains intact. | Canonical query may change, causing mismatch or parsing ambiguity. |
+| Proxy adds `X-Forwarded-*` headers | Can introduce confusing metadata. | Never use attacker-supplied forwarded headers as trusted canonical source. |
+| HTTP/1.1 to HTTP/2 or HTTP/3 | Header names may change case; representation changes. | Signing contract must rely on defined normalized HTTP components, not blindly copied raw wire bytes. |
+| Proxy decompresses/transforms body | Signature field may stay intact. | Body digest over transformed bytes no longer matches client. |
+| Duplicate headers merged/overwritten | Parser may see a different value from client. | Might verify one value while business logic reads another; reject ambiguity. |
 
-### Gateway xác minh và service xác minh khác nhau thế nào?
+### How do gateway verification and service verification differ?
 
-**Gateway tự xác minh HMAC:** gateway nhận `X-Key-Id`, `X-Timestamp`, `X-Nonce`, `X-Signature`, xác minh hợp đồng ký rồi chuyển **principal đã xác thực** sang service. Service phải bảo đảm đường nội bộ có kiểm soát mạng/xác thực service-to-service, và gateway **xóa header principal do client tự khai** trước khi tạo giá trị tin cậy.
+**Gateway verifies HMAC itself:** gateway receives `X-Key-Id`, `X-Timestamp`, `X-Nonce`, and `X-Signature`, verifies the signing contract, and forwards the **authenticated principal** to the service. The service must enforce network controls/service-to-service authentication on internal paths, and the gateway **strips client-asserted principal headers** before setting trusted values.
 
-**Service đích tự xác minh HMAC:** gateway phải chuyển tiếp tag/metadata và các phần request dùng cho canonicalization một cách nhất quán; nếu có rewrite thì phải mô tả cách service lấy dữ liệu gốc từ nguồn tin cậy. Không được tự “sửa lỗi” bằng cách loại bỏ method, path, host hoặc body khỏi hợp đồng ký khi các trường đó quyết định quyền/tài nguyên.
+**Target service verifies HMAC itself:** the gateway must forward tag/metadata and canonicalizable request parts consistently; if rewrites occur, define how the service obtains original data from a trusted source. Never "fix mismatches" by dropping method, path, host, or body from the signing contract when those fields govern permissions/resources.
 
-**Kiểm thử thực tế là bắt buộc:** cùng một bộ request có thể chạy trực tiếp vào service và bị lỗi sau gateway do mapping header hoặc rewrite URI. Provider HMAC chỉ tính trên các byte được đưa vào; không thể biết proxy đã sửa gì.
+**Live testing is mandatory:** the same request suite may pass directly against the service yet fail behind a gateway due to header mapping or URI rewrites. The HMAC provider computes solely over the bytes given to it; it cannot know what the proxy altered.
 
-## 8. Chống replay: truyền timestamp và nonce đúng cách
+## 8. Anti-Replay: Transporting Timestamp and Nonce Properly
 
-Chữ ký chính xác về mặt mật mã **không làm request chỉ có thể dùng một lần**. Attacker có thể sao chép nguyên request hợp lệ cùng tag và gửi lại nếu hệ thống không lưu nonce.
+A cryptographically valid signature **does not make a request single-use**. An attacker can copy a valid request along with its tag and replay it if the server does not record nonces.
 
-Một hợp đồng truyền metadata tối thiểu có thể quy định:
+A minimal metadata transport contract might specify:
 
 ```text
 X-Timestamp: <Unix epoch seconds, base-10 canonical>
@@ -352,139 +352,139 @@ X-Nonce: <32 lowercase hex chars from 16 random bytes>
 X-Signature: v1=<Base64URL HMAC-SHA256 tag, no padding>
 ```
 
-Timestamp và nonce phải nằm trong signing input. Server làm các bước:
+Timestamp and nonce must appear in the signing input. The server performs:
 
-1. Kiểm cú pháp và kích thước trước khi parse; timestamp dùng đơn vị **giây** nhất quán; nonce đúng định dạng.
-2. Kiểm timestamp còn nằm trong cửa sổ, chẳng hạn `abs(serverNow - timestamp) <= 300` giây.
-3. Tính lại signing input từ request, kiểm tag HMAC bằng secret tra từ key ID.
-4. **Chỉ sau khi chữ ký hợp lệ**, ghi `(keyId, nonce)` vào kho chung bằng thao tác **atomic insert-if-absent**; nếu đã tồn tại, từ chối.
-5. Giữ nonce đủ lâu để bao phủ toàn bộ thời gian request còn có thể được chấp nhận. Cửa sổ đối xứng ±300 giây cho phép một timestamp được nhận từ `T-300` đến `T+300`; TTL 300 giây kể từ lần nhận sớm nhất có thể hết quá sớm.
-6. Sau chống replay, gán principal và kiểm authorization riêng trước khi thực thi nghiệp vụ.
+1. Check syntax and size before parsing; timestamp uses consistent **seconds**; nonce matches format.
+2. Check timestamp falls within window, e.g., `abs(serverNow - timestamp) <= 300` seconds.
+3. Recompute signing input from the request; verify HMAC tag using the secret looked up by key ID.
+4. **Only after the signature is valid**, record `(keyId, nonce)` in a shared store via **atomic insert-if-absent**; if already present, reject.
+5. Retain nonces long enough to cover the entire duration the request remains acceptable. A symmetric ±300-second window allows a timestamp to be accepted from `T-300` to `T+300`; a 300-second TTL from earliest receipt can expire too early.
+6. After anti-replay, assign principal and enforce separate authorization before executing business logic.
 
-**Đừng vận chuyển nonce như “secret thứ hai”.** Nonce có thể công khai, nhưng phải có entropy đủ tốt và không được sử dụng hai lần trong phạm vi credential. Nó không thay shared secret và cũng không thay idempotency key.
+**Do not transport the nonce as a "second secret."** Nonces can be public, yet must have strong entropy and never be reused within credential scope. They replace neither the shared secret nor the idempotency key.
 
-## 9. Key rotation và versioning của signature trên wire
+## 9. Key Rotation and Wire Versioning of Signatures
 
-Định dạng signature phải tương thích với việc **nhiều credential có thể cùng tồn tại trong giai đoạn rotation**.
+Signature layout must accommodate **multiple credentials coexisting during key rotation**.
 
-Ví dụ:
+Example:
 
 ```text
 X-Key-Id: merchant-42-k1
-X-Signature: v1=<TAG_TINH_BANG_K1>
+X-Signature: v1=<TAG_COMPUTED_WITH_K1>
 
 X-Key-Id: merchant-42-k2
-X-Signature: v1=<TAG_TINH_BANG_K2>
+X-Signature: v1=<TAG_COMPUTED_WITH_K2>
 ```
 
-Hai cặp trên biểu thị **hai request khác nhau**, không phải hai header key ID trên một request. Server tra đúng record `keyId → secret, principal, trạng thái, thời hạn, algorithm/version`, rồi dùng key được chọn để tính lại HMAC.
+These two pairs represent **two distinct requests**, not two key ID headers on one request. The server looks up the exact record `keyId → secret, principal, status, lifetime, algorithm/version`, then uses the selected key to recompute HMAC.
 
-- **Key ID mới khi đổi secret:** giảm ambiguity trong giai đoạn cho phép cả k1 và k2.
-- **Không thử mọi secret** bất kể key ID cho tới khi tag khớp: làm mờ danh tính, tăng chi phí và dễ chấp nhận credential không đúng phạm vi.
-- **Revoke key cũ:** request dùng k1 phải bị từ chối khi k1 đã bị thu hồi, kể cả signature vẫn khớp về mặt toán học.
-- **Version giao thức khác version key:** `v1` trong `X-Signature` mô tả encoding/canonical signing contract; `k2` trong key ID mô tả credential. Đổi secret **không bắt buộc** đổi signing contract.
-- **Thay version hợp đồng:** nếu chuyển `v1` sang `v2`, cần xác định đầu vào ký mới, cách parse, thuật toán hỗ trợ, quy trình tương thích và thời hạn loại bỏ bản cũ. Không chấp nhận fallback không kiểm soát để tránh downgrade.
+- **New key ID when rotating secret:** eliminates ambiguity while both k1 and k2 are permitted.
+- **Never try all secrets** ignoring key ID until a tag matches: blurs identity, increases cost, and risks accepting out-of-scope credentials.
+- **Revoke old keys:** requests using k1 must be rejected once k1 is revoked, even when the signature still matches mathematically.
+- **Protocol version differs from key version:** `v1` in `X-Signature` describes encoding/canonical signing contract; `k2` in key ID identifies the credential. Rotating secrets **does not require** changing the signing contract.
+- **Changing contract version:** when moving from `v1` to `v2`, specify new signing input, parsing, supported algorithms, compatibility process, and deprecation deadline for the old version. Disallow uncontrolled fallback to prevent downgrades.
 
-**Ví dụ chống thay thế metadata:** đưa `x-key-id`, `x-timestamp` và `x-nonce` vào canonical request, và đưa tiền tố version vào `stringToSign`. Như vậy, đổi key ID hoặc timestamp trên wire làm thay đổi signing input. Đồng thời registry phải bắt buộc chính sách credential/tenant, không tin metadata do client tự khai.
+**Example of preventing metadata substitution:** put `x-key-id`, `x-timestamp`, and `x-nonce` inside the canonical request, and put the version prefix inside `stringToSign`. That way, changing key ID or timestamp on the wire alters signing input. Meanwhile, the registry must enforce credential/tenant policy rather than trusting client-claimed metadata.
 
-## 10. Lỗi triển khai dễ gặp ở signature transport
+## 10. Common Implementation Mistakes in Signature Transport
 
-| Lỗi | Tác hại | Biện pháp |
+| Mistake | Harm | Mitigation |
 | --- | --- | --- |
-| Gửi shared secret trong header cùng chữ ký | Lộ khóa đối xứng; người nhận header có thể tạo tag mới. | Chỉ gửi key ID và tag; secret giữ ở hai phía qua kênh cấp phát riêng. |
-| Gửi `X-Signature` nhưng server chỉ kiểm “có header là đủ” | Bất kỳ ai có thể tự đặt signature. | Tra key, tự tính HMAC, so sánh tag, freshness và nonce. |
-| Client gửi Base64URL, server decode như hex hoặc Base64 chuẩn | Chữ ký bị từ chối dù byte gốc tương đương. | Một encoding được định nghĩa và kiểm nhất quán. |
-| Header bị lặp/gộp, verifier đọc giá trị đầu còn backend đọc giá trị cuối | Parser mismatch và lỗ hổng ranh giới tin cậy. | Reject duplicate/ambiguous auth headers trước khi xác minh. |
-| Server lấy thuật toán từ một header do client tự khai | Có thể downgrade hoặc bypass. | Giao thức và credential policy xác định thuật toán/version được phép. |
-| Key ID không được ký hoặc registry mapping lỏng | Nguy cơ nhầm credential/principal. | Ràng buộc key ID trong signing input; registry ánh xạ duy nhất. |
-| Timestamp/nonce có trên wire nhưng **không được ký** | Attacker có thể thay đổi metadata để né freshness/replay. | Thêm cả hai vào hợp đồng ký và xác minh byte nhất quán. |
-| Tag và signature header bị log đầy đủ | Có thể lộ dữ liệu giúp tái hiện request hoặc phân tích lưu lượng. | Chỉ log reason code, correlation ID và metadata tối thiểu. |
-| Chữ ký đặt trong URL không giới hạn thời gian/quyền | Link bị chia sẻ/lưu log có thể bị dùng lại. | Presigned URL riêng với TTL ngắn, phạm vi hẹp và chính sách replay. |
-| Proxy loại `Authorization` hoặc header custom | Backend không có tag để kiểm. | Chỉnh cấu hình chuyển tiếp; fail closed khi thiếu metadata. |
-| Xác minh tag ở gateway nhưng backend tin header danh tính bên ngoài | Bypass gateway có thể giả principal. | Gateway xóa/ghi đè principal; xác thực kênh nội bộ và chặn bypass. |
-| Signature đúng nhưng bỏ qua authorization | Client hợp lệ có thể truy cập tài nguyên của client khác. | Phân quyền theo principal và resource sau xác thực. |
-| Client và server canonicalize URI/query khác nhau | Tag không khớp hoặc request được hiểu khác nhau. | Quy định đầy đủ canonicalization và kiểm qua ingress thực tế. |
-| Gọi `getFirst("X-Signature")` mà bỏ qua duplicate | Giá trị mơ hồ có thể đi qua các tầng khác nhau. | Kiểm số lượng header trước khi chọn và parse. |
+| Sending shared secret in header with signature | Leaks symmetric key; anyone seeing the header can forge tags. | Send only key ID and tag; distribute secrets out of band. |
+| Sending `X-Signature` while server checks only "header exists" | Anyone can put any arbitrary value as signature. | Look up key, recompute HMAC, compare tag, freshness, and nonce. |
+| Client sends Base64URL, server decodes as hex or standard Base64 | Valid signatures rejected despite identical raw bytes. | Define and consistently enforce one encoding. |
+| Duplicate/merged headers, verifier reads first while backend reads last | Parser mismatch and trust boundary vulnerability. | Reject duplicate/ambiguous auth headers prior to verification. |
+| Server reads algorithm from a client-supplied header | Enables downgrade or bypass. | Protocol and credential policy fix allowed algorithms/versions. |
+| Unsigned key ID or loose registry mapping | Risk of credential/principal confusion. | Bind key ID in signing input; unique registry mapping. |
+| Timestamp/nonce on wire yet **unsigned** | Attackers can alter metadata to evade freshness/replay. | Include both in signing contract and verify bytes consistently. |
+| Logging tags and signature headers in full | Exposes material aiding request replay or traffic analysis. | Log only reason codes, correlation IDs, and minimal metadata. |
+| Putting signature in URL without tight time/permission bounds | Shared/logged links can be reused. | Dedicated presigned URLs with short TTL, narrow scope, and replay rules. |
+| Proxy strips `Authorization` or custom headers | Backend receives no tag to verify. | Fix forwarding config; fail closed on missing metadata. |
+| Tag verified at gateway yet backend trusts external identity headers | Bypassing gateway allows principal spoofing. | Gateway strips/overwrites principal; authenticate internal channel, block bypass. |
+| Valid signature yet authorization skipped | Valid client can access another client's resources. | Authorize by principal and resource after authentication. |
+| Client and server canonicalize URI/query differently | Tags mismatch or requests interpreted differently. | Fully specify canonicalization and test through real ingress. |
+| Calling `getFirst("X-Signature")` ignoring duplicates | Ambiguous values may traverse layers differently. | Check header occurrence count before selecting and parsing. |
 
-## 11. Bộ kiểm thử về signature transport
+## 11. Signature Transport Test Suite
 
-Chuẩn bị hai client A/B có secret khác nhau, một request có body được ký và môi trường đi qua gateway giống production. Dùng **fixture an toàn**, không dùng key thật trong log/test.
+Prepare two clients A/B with distinct secrets, a request with a signed body, and an environment routed through a production-like gateway. Use **safe fixtures**, never real keys in logs/tests.
 
-| # | Trường hợp kiểm thử | Kết quả kỳ vọng |
+| # | Test case | Expected result |
 | --- | --- | --- |
-| 1 | Header `X-Signature: v1=<43 ký tự Base64URL không padding>` đúng. | Decode 32 byte; HMAC hợp lệ khi ký đúng byte và key. |
-| 2 | Signature bị đổi một ký tự nhưng vẫn đúng định dạng. | HMAC mismatch; từ chối xác thực. |
-| 3 | Signature thiếu, rỗng hoặc sai độ dài. | Từ chối trước khi đi vào nghiệp vụ. |
-| 4 | Signature có `=` padding hoặc ký tự `+`/`/` của Base64 thường. | Từ chối nếu hợp đồng chỉ chấp nhận Base64URL không padding. |
-| 5 | Signature có prefix `v0=` hoặc `v2=` không được hỗ trợ. | Từ chối, không tự fallback. |
-| 6 | Có hai header `X-Signature` hoặc `X-Key-Id`, hoặc bị gộp bằng dấu phẩy. | Từ chối request mơ hồ. |
-| 7 | `X-Key-Id` là của A nhưng tag được tính bằng key B. | Từ chối xác thực; không gán principal A. |
-| 8 | Thay `X-Timestamp` hoặc `X-Nonce` mà giữ signature. | HMAC mismatch nếu chúng được ký. |
-| 9 | Giữ nguyên request/signature nhưng gửi lại nonce đã được dùng. | Từ chối replay bằng nonce store. |
-| 10 | Timestamp ngoài cửa sổ nhưng tag vẫn đúng. | Từ chối freshness. |
-| 11 | Đổi method, URI, canonical query, Content-Type hoặc body được ký. | HMAC mismatch; không chấp nhận request bị sửa. |
-| 12 | Hai JSON body cùng logic nhưng khác whitespace/order. | Nếu ký raw bytes, body digest và tag khác nhau. |
-| 13 | HTTP/1.1 chuyển HTTP/2 và header name đổi chữ hoa/thường. | Vẫn xác minh được nếu canonicalization đúng và các trường được bảo toàn. |
-| 14 | Gateway xóa `Authorization` hoặc `X-Signature`. | Từ chối, không đi đường xác thực dự phòng yếu hơn. |
-| 15 | Proxy rewrite host/path prefix/query hoặc giải nén body. | Đảm bảo byte ký nhất quán hoặc fail closed; không tự bỏ trường ký. |
-| 16 | Client tự chèn `X-Authenticated-Client` giả. | Gateway loại bỏ và backend chỉ tin principal được xác minh. |
-| 17 | Caller truy cập trực tiếp backend, bỏ qua HMAC gateway. | Bị chặn qua ranh giới mạng/xác thực nội bộ. |
-| 18 | Rotation từ k1 sang k2 rồi revoke k1. | k2 hoạt động; k1 bị từ chối dù tag HMAC về mặt toán học đúng. |
-| 19 | Request có HMAC hợp lệ từ A nhưng thao tác tài nguyên của B. | Authentication có thể thành công; authorization phải từ chối. |
-| 20 | Chữ ký hợp lệ nhưng không có nonce store do lỗi hệ thống. | API nhạy cảm fail closed theo chính sách; không bỏ qua chống replay. |
+| 1 | Valid `X-Signature: v1=<43 unpadded Base64URL chars>` header. | Decodes to 32 bytes; HMAC passes when signed with right bytes and key. |
+| 2 | Signature altered by one char while staying valid format. | HMAC mismatch; reject authentication. |
+| 3 | Signature missing, empty, or wrong length. | Reject before business execution. |
+| 4 | Signature contains `=` padding or standard Base64 `+`/`/`. | Reject if contract accepts only unpadded Base64URL. |
+| 5 | Signature has unsupported `v0=` or `v2=` prefix. | Reject, no auto-fallback. |
+| 6 | Two `X-Signature` or `X-Key-Id` headers, or comma-merged. | Reject ambiguous request. |
+| 7 | `X-Key-Id` belongs to A while tag is computed with B's key. | Reject authentication; do not assign principal A. |
+| 8 | Alter `X-Timestamp` or `X-Nonce` while keeping signature. | HMAC mismatch if both are signed. |
+| 9 | Keep exact request/signature and resend already-used nonce. | Replay rejected by nonce store. |
+| 10 | Timestamp outside window while tag remains valid. | Reject for freshness. |
+| 11 | Alter signed method, URI, canonical query, Content-Type, or body. | HMAC mismatch; reject tampered request. |
+| 12 | Two logically identical JSON bodies differing in whitespace/order. | When signing raw bytes, body digest and tag differ. |
+| 13 | HTTP/1.1 translated to HTTP/2 and header casing changes. | Still verifies if canonicalization is sound and fields preserved. |
+| 14 | Gateway strips `Authorization` or `X-Signature`. | Reject, never fall back to weaker auth path. |
+| 15 | Proxy rewrites host/path prefix/query or decompresses body. | Keep signed bytes consistent or fail closed; never drop signed fields. |
+| 16 | Client injects spoofed `X-Authenticated-Client`. | Gateway strips it; backend trusts only verified principal. |
+| 17 | Caller hits backend directly, bypassing HMAC gateway. | Blocked by network boundary/internal auth. |
+| 18 | Rotate k1 to k2 then revoke k1. | k2 works; k1 rejected even if HMAC tag computes mathematically. |
+| 19 | Valid HMAC request from A operating on B's resource. | Authentication may succeed; authorization must deny. |
+| 20 | Valid signature while nonce store is unavailable due to outage. | Sensitive API fails closed per policy; never skip anti-replay. |
 
-### Cần ghi lại gì khi kiểm thử?
+### What should be logged during testing?
 
-Nên ghi **correlation ID, endpoint, key ID đã giảm nhạy cảm nếu cần, phiên bản contract, loại lỗi nội bộ** (`signature_missing`, `signature_malformed`, `invalid_signature`, `stale_timestamp`, `nonce_reused`, `key_revoked`, `forbidden`). Không ghi shared secret; hạn chế log đầy đủ signature, body nhạy cảm và URL có presigned signature.
+Log **correlation ID, endpoint, redacted/safe key ID, contract version, and internal failure category** (`signature_missing`, `signature_malformed`, `invalid_signature`, `stale_timestamp`, `nonce_reused`, `key_revoked`, `forbidden`). Never log shared secrets; avoid logging full signatures, sensitive bodies, or presigned URLs containing signatures.
 
-Nếu client và server khác tag, so sánh theo thứ tự: **credential/key bytes → version → raw request target → canonical URI/query → signed headers → raw body digest → byte string-to-sign → HMAC tag bytes → encoding trên wire**. Một lỗi signature không nên được “chữa” bằng cách tắt xác minh hoặc thu hẹp các trường cần bảo vệ.
+When client and server tags diverge, compare in order: **credential/key bytes → version → raw request target → canonical URI/query → signed headers → raw body digest → string-to-sign bytes → HMAC tag bytes → wire encoding**. A signature failure must never be "fixed" by disabling verification or shrinking the protected fields.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** `X-Signature` có phải là shared secret không?
+**Question 1.** Is `X-Signature` a shared secret?
 
-*Đáp án:* Không. Nó mang HMAC tag đã được tính; secret ở phía client và verifier. Tag không nên bị log công khai nhưng không phải khóa dùng chung.
+*Answer:* No. It carries the computed HMAC tag; the secret stays with the client and verifier. Tags should not be logged openly, though they are not shared keys.
 
-**Câu 2.** Nếu client gửi tag Base64URL còn server đòi hex, có phải HMAC-SHA256 bị hỏng không?
+**Question 2.** If the client sends an unpadded Base64URL tag while the server expects hex, is HMAC-SHA256 broken?
 
-*Đáp án:* Không. Đây là lỗi **encoding/transport contract**. Hai phía cần thống nhất định dạng và decode thành đúng tag bytes trước khi so sánh.
+*Answer:* No. This is an **encoding/transport contract** mismatch. Both sides must agree on format and decode to exact tag bytes before comparison.
 
-**Câu 3.** Có nên đưa chính `X-Signature` vào canonical request của custom scheme không?
+**Question 3.** Should `X-Signature` itself be placed inside the canonical request of a custom scheme?
 
-*Đáp án:* Thông thường không, vì giá trị signature là đầu ra của phép tính. Nhưng phải ràng buộc key ID, timestamp, nonce và version/algorithm theo hợp đồng để chặn sửa metadata.
+*Answer:* Usually no, since the signature value is the computation's output. However, key ID, timestamp, nonce, and version/algorithm must be bound per contract to prevent metadata tampering.
 
-**Câu 4.** Key ID đã được gửi ở header, vì sao server chưa thể coi request đã xác thực?
+**Question 4.** Key ID is sent in a header—why can't the server treat the request as authenticated yet?
 
-*Đáp án:* Key ID chỉ cho biết credential cần tra. Server còn phải tự tính HMAC bằng secret của credential đó, kiểm tag, freshness, nonce và trạng thái key trước khi gán principal.
+*Answer:* Key ID only indicates which credential to look up. The server must still compute HMAC with that credential's secret and verify tag, freshness, nonce, and key status before assigning a principal.
 
-**Câu 5.** Vì sao đặt signature trong query thường cần thêm giới hạn?
+**Question 5.** Why does placing a signature in the query usually need extra restrictions?
 
-*Đáp án:* Query URL có thể đi vào log, bản sao URL hoặc lịch sử; nếu chứa chữ ký còn hiệu lực, người có URL có thể phát lại trong phạm vi được phép. Cần TTL ngắn, phạm vi tài nguyên hẹp và chính sách phù hợp.
+*Answer:* Query URLs can land in logs, copied links, or history; while carrying a valid signature, anyone holding the URL can replay it within allowed bounds. Short TTL, narrow resource scope, and proper policies are needed.
 
-**Câu 6.** Gateway giữ nguyên signature nhưng rewrite path. Điều gì xảy ra?
+**Question 6.** The gateway preserves the signature yet rewrites the path. What happens?
 
-*Đáp án:* Nếu path được ký thì hai phía dựng signing input khác nhau và HMAC có thể không khớp. Phải xác định điểm ký/điểm kiểm hoặc cung cấp dữ liệu gốc qua kênh đáng tin cậy.
+*Answer:* If the path is signed, the two sides construct different signing inputs and HMAC can mismatch. Define the signing/verification point or supply original data via a trusted channel.
 
-**Câu 7.** Hai header `X-Key-Id` cùng tên nhưng giá trị khác nhau có nên chọn cái đầu để xử lý không?
+**Question 7.** With two `X-Key-Id` headers sharing the same name but different values, should the first one be picked for processing?
 
-*Đáp án:* Không nên. Đó là đầu vào mơ hồ; cần từ chối hoặc áp dụng duy nhất quy tắc được hai phía ký/parse/kiểm thử hoàn chỉnh. Thiết kế ví dụ này **từ chối duplicate**.
+*Answer:* No. That is ambiguous input; reject it or enforce one single thoroughly signed/parsed/tested rule across both sides. This example design **rejects duplicates**.
 
-**Câu 8.** Chuyển từ k1 sang k2 thì phải đổi `v1` trong `X-Signature` không?
+**Question 8.** When rotating from k1 to k2, must `v1` in `X-Signature` also change?
 
-*Đáp án:* Không nhất thiết. `k1/k2` là vòng đời credential; `v1` mô tả phiên bản định dạng/hợp đồng ký. Nếu hợp đồng không thay đổi, vẫn có thể dùng `v1` với key mới.
+*Answer:* Not necessarily. `k1/k2` is credential lifecycle; `v1` describes signing format/contract version. If the contract stays unchanged, `v1` can continue with the new key.
 
-**Câu 9.** Request HMAC hợp lệ nhưng truy cập tenant không được cấp quyền có nên thành công không?
+**Question 9.** Should a valid-HMAC request accessing an unauthorized tenant succeed?
 
-*Đáp án:* Không. Chữ ký chỉ giải quyết authentication cho phần đã ký; authorization phải kiểm quyền của principal đối với endpoint/tài nguyên.
+*Answer:* No. Signature handles only authentication of signed parts; authorization must check the principal's permissions against the endpoint/resource.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9421 – HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): cơ chế chuẩn để biểu diễn signature input và signature trong HTTP.
-- [RFC 9530 – Digest Fields](https://www.rfc-editor.org/rfc/rfc9530): trường digest của nội dung HTTP.
-- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): các khái niệm HTTP field, representation và authentication.
-- [Oracle Java SE 17 – `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): phép tính HMAC bằng JCA/JCE.
-- [Oracle Java SE 17 – `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): tính body digest và so sánh tag byte.
+- [RFC 9421 – HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): standard mechanism for representing signature input and signatures in HTTP.
+- [RFC 9530 – Digest Fields](https://www.rfc-editor.org/rfc/rfc9530): HTTP content digest fields.
+- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP field, representation, and authentication concepts.
+- [Oracle Java SE 17 – `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): HMAC computation via JCA/JCE.
+- [Oracle Java SE 17 – `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): body digest computation and byte tag comparison.
 
-**Ghi nhớ:** Signature transport giải quyết cách đưa **key ID, timestamp, nonce, phiên bản và HMAC tag** từ client đến đúng điểm xác minh. Chuyển được các trường qua HTTP vẫn chưa đủ: cần **hợp đồng ký chính xác, encoding và parser thống nhất, byte request được bảo toàn hoặc chuẩn hóa tin cậy qua proxy/gateway, chống replay, key rotation và authorization riêng**. Tag chỉ được chấp nhận khi server tự xác minh bằng credential hợp lệ và dữ liệu đúng theo hợp đồng.
+**Key takeaway:** Signature transport handles how **key ID, timestamp, nonce, version, and HMAC tag** travel from client to the right verification point. Moving fields over HTTP alone is insufficient: you still need an **exact signing contract, consistent encoding and parser, request bytes preserved or reliably normalized across proxies/gateways, anti-replay, key rotation, and separate authorization**. A tag is accepted only when verified by the server against a valid credential and contract-compliant data.

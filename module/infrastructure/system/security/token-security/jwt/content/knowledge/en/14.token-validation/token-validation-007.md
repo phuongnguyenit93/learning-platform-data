@@ -1,27 +1,27 @@
-# Kiểm tra typ và ngăn dùng nhầm loại token
+# Checking typ and Preventing Token Type Confusion
 
-## 1. Vì sao phải phân biệt loại JWT?
+## 1. Why Must JWT Types Be Distinguished?
 
-JWT chỉ mô tả một cách biểu diễn các claims được bảo vệ bằng cơ chế JOSE. Nhiều hệ thống dùng cùng định dạng JWT cho những mục đích rất khác nhau: access token để gọi API, ID token để client nhận kết quả xác thực, JWT assertion để xác thực client hoặc trao đổi token, token nội bộ giữa các dịch vụ và những profile chuyên biệt khác.
+JWT only describes a representation of claims protected by JOSE mechanisms. Many systems use the same JWT format for very different purposes: access tokens to call APIs, ID tokens for clients receiving authentication results, JWT assertions for client authentication or token exchange, internal service-to-service tokens, and other specialized profiles.
 
-Các token này có thể cùng được phát hành bởi một issuer, cùng dùng một thuật toán và thậm chí cùng được ký bằng một khóa. Vì vậy, **chữ ký hợp lệ không đủ để chứng minh token phù hợp với nơi đang nhận nó**. Nếu API chấp nhận một JWT hợp lệ nhưng được cấp cho mục đích khác, hệ thống có thể rơi vào lỗi **cross-JWT confusion** (nhầm lẫn giữa các loại JWT).
+These tokens may be issued by the same issuer, use the same algorithm, and even be signed by the same key. Therefore, **a valid signature is not sufficient to prove a token is suitable for where it is being received**. If an API accepts a valid JWT that was issued for another purpose, the system falls into **cross-JWT confusion**.
 
-Ví dụ điển hình là một resource server nhận ID token dành cho ứng dụng khách đăng nhập rồi diễn giải nó như access token. ID token có thể được ký đúng bởi identity provider, nhưng audience và ý nghĩa của nó hướng tới client; nó không tự động cấp quyền gọi API.
+A classic example is a resource server receiving an ID token meant for a login client application and interpreting it as an access token. The ID token may be validly signed by the identity provider, but its audience and semantics are directed at the client; it does not automatically grant permission to call APIs.
 
-Mục tiêu của bài này là giúp thiết kế quy tắc phân loại và xác minh sao cho:
+The goal of this lesson is to help design classification and verification rules so that:
 
-- Mỗi endpoint chỉ nhận đúng loại token đã được định nghĩa.
-- Header **typ** được dùng đúng vai trò như một chỉ dấu loại nội dung.
-- Mỗi loại token có tập quy tắc xác minh riêng và không thể thay thế lẫn nhau.
-- Issuer, audience, claims, khóa và ngữ cảnh cùng ràng buộc token với đúng mục đích.
+- Each endpoint accepts only the explicitly defined token type.
+- The **typ** header is used properly in its role as a content-type indicator.
+- Each token type has its own verification rule set and cannot substitute for another.
+- Issuer, audience, claims, keys, and context jointly bind the token to its exact purpose.
 
-Nội dung thuộc Security - JSON Web Token (JWT), áp dụng chung cho mọi ngôn ngữ và nền tảng, không phụ thuộc Java hoặc Spring Security.
+This material belongs to Security - JSON Web Token (JWT) and applies generally across all languages and platforms, independent of Java or Spring Security.
 
-## 2. typ là gì và có giới hạn gì?
+## 2. What Is typ and What Are Its Limitations?
 
-Trong JOSE header, tham số **typ** (type) chỉ loại nội dung được biểu diễn bởi JWT/JWS/JWE. Nó giúp bên nhận biết token thuộc profile nào và có thể từ chối sớm một loại không phù hợp.
+In the JOSE header, the **typ** (type) parameter indicates the type of content represented by the JWT/JWS/JWE. It helps the recipient identify which profile the token belongs to and can reject an unsuitable type early.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -31,203 +31,203 @@ Ví dụ:
 }
 ~~~
 
-Trong **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens**, access token dạng JWT dùng typ là **at+jwt** (profile cũng quy định dạng media type tương ứng). Giá trị này giúp resource server nhận diện access token theo profile OAuth đã chọn.
+In **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens**, JWT-formatted access tokens use typ **at+jwt** (the profile also specifies the corresponding media type format). This value helps resource servers identify access tokens following the chosen OAuth profile.
 
-Tuy nhiên, typ có những giới hạn quan trọng:
+However, typ has important limitations:
 
-1. Trước khi xác minh mật mã, typ chỉ là dữ liệu do người gửi tự khai báo. Kẻ tấn công có thể tự tạo token với typ mong muốn.
-2. typ không chứng minh issuer, audience, thời gian hoặc quyền truy cập.
-3. Một giá trị chung như JWT hoặc application/jwt không phân biệt được nhiều mục đích token khác nhau nếu hệ thống dùng nhiều profile.
-4. Không phải mọi JWT đều bắt buộc có typ cụ thể. Profile hoặc hợp đồng ứng dụng quyết định typ nào bắt buộc, tùy chọn hoặc không được chấp nhận.
-5. Cần so khớp theo quy tắc của profile; không tự ý bỏ tiền tố, đổi chữ hoa/thường hoặc diễn giải giá trị gần giống thành tương đương.
+1. Prior to cryptographic verification, typ is merely sender-declared data. An attacker can craft a token with any desired typ.
+2. typ does not prove issuer, audience, time validity, or access rights.
+3. A generic value like JWT or application/jwt does not distinguish between multiple token purposes if the system uses multiple profiles.
+4. Not every JWT is required to carry a specific typ. The profile or application contract dictates which typ is mandatory, optional, or disallowed.
+5. Matching must follow the profile's rules; do not arbitrarily strip prefixes, alter case, or treat similar-looking values as equivalent.
 
-Với JWS Compact, protected header là một phần của signing input nên typ được bảo vệ bởi chữ ký sau khi verify thành công. Với JWE Compact, protected header được bảo vệ theo cơ chế xác thực mã hóa. Dù vậy, trước khi phép mật mã thành công, ứng dụng vẫn phải xem typ là chưa tin cậy.
+With JWS Compact, the protected header is part of the signing input, so typ is signature-protected after verify succeeds. With JWE Compact, the protected header is protected by authenticated encryption. Even so, before cryptographic verification succeeds, the application must treat typ as untrusted.
 
-**typ là một lớp phân loại, không phải bằng chứng xác thực độc lập.**
+**typ is a classification layer, not independent authentication proof.**
 
-## 3. Các loại token thường gặp và mục đích của chúng
+## 3. Common Token Types and Their Purposes
 
-| Loại token | Bên sử dụng chính | Mục đích | Nơi thường xác minh |
+| Token type | Primary consumer | Purpose | Typical verification point |
 | --- | --- | --- | --- |
-| OAuth access token | Resource server/API | Trình bày quyền truy cập tài nguyên | API nhận token |
-| OpenID Connect ID token | OpenID Connect client | Truyền kết quả xác thực người dùng cho client | Client đã khởi tạo luồng đăng nhập |
-| Client assertion | Authorization server | Xác thực client theo profile assertion | Authorization server |
-| JWT bearer assertion | Authorization server hoặc dịch vụ trao đổi token | Trình bày một assertion theo hợp đồng cụ thể | Endpoint chấp nhận assertion |
-| JWT nội bộ giữa dịch vụ | Dịch vụ nhận đã đăng ký | Trao đổi danh tính hoặc dữ liệu theo profile nội bộ | Dịch vụ nhận cụ thể |
-| Refresh token dạng JWT (nếu hệ thống chọn) | Authorization server/token endpoint | Xin cấp access token mới theo chính sách phiên | Token endpoint, không phải resource API |
-| DPoP proof JWT | Resource server hoặc authorization server | Chứng minh quyền sở hữu khóa cho một request theo DPoP | Điểm kiểm tra DPoP |
+| OAuth access token | Resource server/API | Present authorization to access resources | Receiving API |
+| OpenID Connect ID token | OpenID Connect client | Convey user authentication result to client | Client that initiated login flow |
+| Client assertion | Authorization server | Authenticate client per assertion profile | Authorization server |
+| JWT bearer assertion | Authorization server or token exchange service | Present an assertion per specific contract | Endpoint accepting assertions |
+| Internal service-to-service JWT | Registered receiving service | Pass identity or data per internal profile | Specific receiving service |
+| JWT-formatted refresh token (if chosen by system) | Authorization server/token endpoint | Request a new access token per session policy | Token endpoint, not resource API |
+| DPoP proof JWT | Resource server or authorization server | Prove key possession for a request per DPoP | DPoP verification point |
 
-Không phải mọi refresh token đều là JWT; nhiều hệ thống dùng chuỗi opaque để quản lý phiên và thu hồi. Bảng trên chỉ mô tả trường hợp một hệ thống chủ động thiết kế loại token tương ứng. Một token chỉ nên được dùng tại điểm tiếp nhận và mục đích mà profile của nó quy định.
+Not all refresh tokens are JWTs; many systems use opaque strings to manage sessions and revocation. The table only describes cases where a system intentionally designs the corresponding token type. A token must only be used at the ingestion point and for the purpose defined by its profile.
 
-## 4. Phân biệt access token và ID token
+## 4. Distinguishing Access Tokens and ID Tokens
 
-Đây là nhầm lẫn phổ biến nhất trong các hệ thống kết hợp OAuth 2.0 và OpenID Connect.
+This is the most common confusion in systems combining OAuth 2.0 and OpenID Connect.
 
-| Tiêu chí | Access token | ID token |
+| Criterion | Access token | ID token |
 | --- | --- | --- |
-| Mục đích | Cho phép client gọi resource server trong phạm vi được cấp | Truyền thông tin xác thực về người dùng cho OpenID Connect client |
-| Audience | Resource server hoặc tài nguyên được cấp quyền | Client có audience là client_id theo OIDC |
-| Nơi tiêu thụ | API/resource server | Client OIDC đã thực hiện authentication flow |
-| Claims thường gặp | iss, sub, aud, exp, iat, scope hoặc claims quyền theo profile | iss, sub, aud, exp, iat, nonce khi được yêu cầu và các claims OIDC khác |
-| Quy tắc xác minh | Theo OAuth access-token profile và policy của resource server | Theo OpenID Connect Core, gồm các ràng buộc client, nonce và luồng xác thực |
-| Có thể thay thế nhau? | Không | Không |
+| Purpose | Authorize client to call resource server within granted scope | Convey user authentication info to OpenID Connect client |
+| Audience | Resource server or authorized resource | Client whose audience is client_id per OIDC |
+| Consumer | API/resource server | OIDC client that performed authentication flow |
+| Common claims | iss, sub, aud, exp, iat, scope, or permission claims per profile | iss, sub, aud, exp, iat, nonce when requested, and other OIDC claims |
+| Verification rules | Per OAuth access-token profile and resource server policy | Per OpenID Connect Core, including client, nonce, and auth flow constraints |
+| Interchangeable? | No | No |
 
-Một ID token hợp lệ không có nghĩa resource server có thể chấp nhận nó. ID token được phát hành để client xác minh người dùng đã đăng nhập; access token được phát hành để gọi tài nguyên. Dù cả hai có chữ ký đúng và cùng issuer, chúng có audience và quy tắc sử dụng khác nhau.
+A valid ID token does not mean a resource server may accept it. An ID token is issued for the client to verify that the user logged in; an access token is issued to call resources. Even if both have valid signatures and the same issuer, they have different audiences and usage rules.
 
-### 4.1. Ví dụ nhầm audience
+### 4.1. Example of Audience Confusion
 
-Giả sử:
+Suppose:
 
-- Client OIDC có định danh: **web-portal-123**.
-- API hóa đơn có audience: **https://api.example.org/invoices**.
-- Identity provider phát hành ID token cho web-portal-123.
-- Identity provider cũng phát hành access token cho API hóa đơn.
+- An OIDC client has identifier: **web-portal-123**.
+- The invoices API has audience: **https://api.example.org/invoices**.
+- The identity provider issues an ID token for web-portal-123.
+- The identity provider also issues an access token for the invoices API.
 
-ID token có thể mang audience là web-portal-123. Nếu API hóa đơn chỉ chấp nhận access token có audience của API, ID token phải bị từ chối dù chữ ký hợp lệ.
+The ID token carries audience web-portal-123. If the invoices API accepts only access tokens having the API's audience, the ID token must be rejected despite its valid signature.
 
-Không được giải quyết bằng cách chấp nhận bất kỳ audience nào thuộc cùng identity provider hoặc cùng domain. Resource server phải xác minh đúng audience của chính nó.
+Never solve this by accepting any audience belonging to the same identity provider or same domain. Each resource server must verify its own exact audience.
 
-### 4.2. Không dùng ID token để lấy quyền API
+### 4.2. Do Not Use ID Tokens to Derive API Permissions
 
-Claims trong ID token mô tả kết quả xác thực theo OIDC; chúng không mặc nhiên là scope hoặc quyền truy cập tài nguyên. API không nên diễn giải các claims như email, name hoặc nhóm trong ID token thành quyền gọi endpoint.
+Claims inside an ID token describe an authentication event under OIDC; they are not inherently scopes or resource access rights. An API should not interpret claims like email, name, or groups in an ID token as permission to call endpoints.
 
-Nếu API cần thông tin người dùng, nó có thể nhận access token đã được xác minh và dùng claims được profile cho phép, hoặc truy xuất dữ liệu qua một giao thức được thiết kế riêng. Không dùng ID token làm bearer credential chỉ vì nó có sub và chữ ký.
+If an API needs user information, it can receive a verified access token and use profile-permitted claims, or retrieve data via a specifically designed protocol. Never use an ID token as a bearer credential merely because it contains sub and a signature.
 
-## 5. Explicit typing và giá trị typ
+## 5. Explicit Typing and typ Values
 
-RFC 8725 khuyến nghị sử dụng explicit typing khi phù hợp để giảm nhầm lẫn giữa các loại JWT. Ý tưởng là làm cho mục đích token được thể hiện rõ trong JOSE header và được validator kiểm tra.
+RFC 8725 recommends using explicit typing where appropriate to reduce cross-JWT confusion. The idea is to make the token's purpose explicit in the JOSE header and enforce it in the validator.
 
-### 5.1. Dùng typ cụ thể theo profile
+### 5.1. Using Profile-Specific typ Values
 
-Nếu một profile quy định typ bắt buộc, issuer phải phát hành đúng giá trị và bên nhận phải kiểm tra chính xác. Ví dụ:
+If a profile mandates a typ, the issuer must emit that exact value and the recipient must check it strictly. For example:
 
 ~~~text
 OAuth 2.0 JWT Access Token profile (RFC 9068):
     typ = at+jwt
 ~~~
 
-Đối với profile riêng, tổ chức có thể định nghĩa media type hoặc giá trị typ riêng theo quy tắc đặt tên được quản trị. Cần tránh dùng một typ chung cho các token có mục đích khác nhau.
+For custom profiles, an organization may define media types or custom typ values following governed naming conventions. Avoid using a single generic typ for tokens with different purposes.
 
-Không tự phát minh một giá trị typ rồi coi nó là tiêu chuẩn liên giao thức. Nếu giá trị riêng được dùng, cả issuer và tất cả bên nhận phải có hợp đồng rõ ràng về ý nghĩa, cách so khớp và quy trình thay đổi.
+Do not invent a custom typ value and assume it is an inter-protocol standard. If custom values are used, both the issuer and all recipients must share a clear contract regarding meaning, matching rules, and change procedures.
 
-### 5.2. typ phải được kiểm tra cùng policy
+### 5.2. typ Must Be Checked Alongside Policy
 
-Một endpoint chỉ nhận access token theo RFC 9068 có thể yêu cầu typ là at+jwt, nhưng vẫn phải xác minh:
+An endpoint accepting only RFC 9068 access tokens can require typ to be at+jwt, yet must still verify:
 
-- Issuer khớp issuer tin cậy.
-- Audience chứa định danh resource server.
-- Chữ ký hợp lệ bằng khóa của issuer.
-- Thuật toán nằm trong allowlist.
-- Claims bắt buộc và thời gian hợp lệ.
-- Các điều kiện profile OAuth access token được đáp ứng.
+- Issuer matches the trusted issuer.
+- Audience contains the resource server identifier.
+- Signature is valid using the issuer's key.
+- Algorithm is in the allowlist.
+- Required claims and time bounds are valid.
+- OAuth access-token profile conditions are met.
 
-Nếu typ đúng nhưng chữ ký sai, token bị từ chối. Nếu chữ ký đúng nhưng typ hoặc audience sai, token cũng bị từ chối.
+If typ is right but signature is wrong, the token is rejected. If signature is right but typ or audience is wrong, the token is also rejected.
 
-### 5.3. Không dựa vào typ chung để phân biệt mọi token
+### 5.3. Do Not Rely on Generic typ to Distinguish All Tokens
 
-Giá trị application/jwt có thể mô tả một nội dung JWT ở mức tổng quát, nhưng không nhất thiết phân biệt access token, ID token, assertion hoặc token nội bộ. Khi nhiều loại token cùng tồn tại, cần thêm các ràng buộc mutually exclusive như audience riêng, issuer/policy riêng, claims bắt buộc khác nhau hoặc khóa ký riêng.
+A value like application/jwt describes JWT content generally, but does not necessarily distinguish access tokens, ID tokens, assertions, or internal tokens. When multiple token types coexist, add mutually exclusive constraints such as distinct audiences, distinct issuers/policies, distinct required claims, or distinct signing keys.
 
-## 6. Mutually exclusive validation rules
+## 6. Mutually Exclusive Validation Rules
 
-RFC 8725 khuyến nghị các loại JWT khác nhau phải có quy tắc xác minh loại trừ lẫn nhau khi chúng có thể bị nhầm lẫn. Điều này có nghĩa một token hợp lệ cho profile A không được vô tình vượt qua validator của profile B.
+RFC 8725 recommends that distinct JWT types have mutually exclusive validation rules when they might be confused. This ensures a token valid under profile A cannot accidentally pass the validator for profile B.
 
-Một cách thiết kế là xác định validator riêng cho từng loại:
+One design pattern is defining dedicated validators per type:
 
-| Validator | Điều kiện phân biệt bắt buộc |
+| Validator | Mandatory distinguishing conditions |
 | --- | --- |
-| Access token validator | Audience của resource server, typ/profile access token, issuer và claims quyền theo hợp đồng |
-| ID token validator | Audience là client OIDC, kiểm tra nonce/azp và các quy tắc OIDC theo flow |
-| Client assertion validator | Audience là authorization server/token endpoint, issuer/subject/client binding và thời hạn assertion |
-| Internal service token validator | Issuer, audience, token type và claims riêng của dịch vụ nhận |
-| DPoP proof validator | typ dpop+jwt theo DPoP, ràng buộc HTTP method/URI, thời gian, jti và public key proof |
+| Access token validator | Resource server audience, access-token typ/profile, issuer, and authorization claims per contract |
+| ID token validator | OIDC client audience, nonce/azp validation, and flow-specific OIDC rules |
+| Client assertion validator | Authorization server/token endpoint audience, issuer/subject/client binding, and assertion lifetime |
+| Internal service token validator | Issuer, audience, token type, and claims specific to receiving service |
+| DPoP proof validator | DPoP typ dpop+jwt, HTTP method/URI binding, time, jti, and public key proof |
 
-Một validator có thể dùng chung thư viện hoặc hàm mật mã, nhưng **quy tắc chấp nhận token phải được tách biệt**. Không tạo một hàm tổng quát kiểu “JWT signature valid thì chấp nhận mọi endpoint”.
+Validators may share cryptographic libraries or helper functions, but **token acceptance rules must remain separated**. Never build a generic function like "if JWT signature is valid, accept on every endpoint."
 
-### 6.1. Các ranh giới có thể kết hợp
+### 6.1. Boundaries That Can Be Combined
 
-Để làm cho các profile loại trừ lẫn nhau, có thể kết hợp:
+To make profiles mutually exclusive, combine:
 
-1. **typ riêng:** mỗi loại token có giá trị type được quy định rõ.
-2. **audience riêng:** access token dành cho API; ID token dành cho client; assertion dành cho authorization server.
-3. **issuer và policy riêng:** issuer hoặc profile nào được chấp nhận tại endpoint nào.
-4. **Claims bắt buộc riêng:** mỗi profile có cấu trúc và quy tắc claims riêng.
-5. **Thuật toán/khóa riêng:** khi phù hợp, tách khóa ký giữa các loại token để giảm khả năng một token dùng nhầm ở validator khác.
-6. **Endpoint riêng:** không dùng chung điểm nhận cho những loại credential có ý nghĩa khác nhau nếu không cần thiết.
+1. **Distinct typ:** each token type has a clearly specified type value.
+2. **Distinct audience:** access tokens target APIs; ID tokens target clients; assertions target authorization servers.
+3. **Distinct issuer and policy:** which issuer or profile is accepted at which endpoint.
+4. **Distinct required claims:** each profile defines its own structure and claim rules.
+5. **Distinct algorithms/keys:** where appropriate, separate signing keys across token types to reduce the chance of misusing a token in another validator.
+6. **Distinct endpoints:** avoid sharing an ingestion endpoint across credential types with differing semantics unless necessary.
 
-Không nhất thiết phải tách tất cả các yếu tố trong mọi hệ thống. Tuy nhiên, cần có đủ ranh giới để một token không thể vượt qua validator của loại khác chỉ vì cùng issuer và cùng chữ ký.
+Not every system needs to separate all factors. However, sufficient boundaries must exist so that a token cannot pass another type's validator simply by sharing an issuer and signature.
 
-### 6.2. Vì sao chỉ kiểm tra chữ ký là chưa đủ?
+### 6.2. Why Checking Only the Signature Is Insufficient
 
-Giả sử cùng issuer ký cả ID token và access token bằng một khóa RSA. Kẻ tấn công lấy được một ID token hợp lệ và gửi tới API. Nếu API chỉ kiểm tra chữ ký rồi đọc sub, token sẽ được chấp nhận dù nó không được cấp cho API.
+Suppose the same issuer signs both ID tokens and access tokens with a single RSA key. An attacker obtains a valid ID token and sends it to an API. If the API checks only the signature and reads sub, the token will be accepted even though it was not issued for the API.
 
-Validator đúng phải kiểm tra cả audience và token profile. Với access token theo RFC 9068, typ at+jwt và các điều kiện profile giúp phân biệt rõ hơn. Với ID token, client phải áp dụng đầy đủ quy tắc OIDC thay vì chỉ xác minh chữ ký.
+A proper validator checks both audience and token profile. For RFC 9068 access tokens, typ at+jwt and profile conditions help distinguish clearly. For ID tokens, clients must apply full OIDC rules rather than merely verifying the signature.
 
-## 7. Các loại JWT khác cần validator riêng
+## 7. Other JWT Types Requiring Dedicated Validators
 
-### 7.1. Client assertion
+### 7.1. Client Assertion
 
-Trong một số profile OAuth, client dùng JWT assertion để xác thực với authorization server. Assertion có thể có iss và sub gắn với client, aud hướng tới authorization server/token endpoint và thời hạn ngắn.
+In certain OAuth profiles, a client uses a JWT assertion to authenticate to the authorization server. The assertion may have iss and sub bound to the client, aud directed to the authorization server/token endpoint, and a short lifetime.
 
-Resource server không nên chấp nhận client assertion như access token. Hai loại token có mục đích và audience khác nhau. Validator assertion cần kiểm tra đúng client binding, audience và quy tắc chống replay theo profile.
+A resource server must not accept a client assertion as an access token. The two token types have different purposes and audiences. The assertion validator must enforce proper client binding, audience, and anti-replay rules per profile.
 
-### 7.2. JWT bearer assertion
+### 7.2. JWT Bearer Assertion
 
-JWT bearer assertion được sử dụng trong một số luồng trao đổi token. Nó được gửi tới token endpoint theo một hợp đồng riêng; không tự động trở thành bearer token để gọi API.
+JWT bearer assertions are used in certain token exchange flows. They are sent to a token endpoint under a dedicated contract; they do not automatically become bearer tokens for calling APIs.
 
-Validator phải biết assertion được phát hành bởi ai, dành cho endpoint nào, có thời hạn bao lâu và có được phép sử dụng một lần hay không. Nếu assertion có jti và chính sách chống replay, hệ thống cần lưu trạng thái sử dụng trong khoảng thời gian phù hợp.
+The validator must know who issued the assertion, which endpoint it targets, how long it is valid, and whether it is single-use. If the assertion includes jti and an anti-replay policy, the system must record usage state for an appropriate window.
 
-### 7.3. Token nội bộ giữa các dịch vụ
+### 7.3. Internal Service-to-Service Tokens
 
-Một tổ chức có thể định nghĩa JWT nội bộ cho giao tiếp service-to-service. Không nên dùng cùng một typ/audience/claims với access token công khai nếu hai loại có đặc quyền hoặc ranh giới tin cậy khác nhau.
+An organization may define internal JWTs for service-to-service communication. Never share the same typ/audience/claims with public access tokens if the two have different privileges or trust boundaries.
 
-Ví dụ token dành cho service báo cáo chỉ nên có audience và scope được dịch vụ báo cáo hiểu. Một service khác không được nhận token đó chỉ vì nó cũng tin issuer nội bộ.
+For example, a token intended for the reporting service should carry only the audience and scopes understood by the reporting service. Another service must not accept that token simply because it also trusts the internal issuer.
 
-### 7.4. DPoP proof JWT
+### 7.4. DPoP Proof JWT
 
-DPoP sử dụng một JWT proof riêng, có typ là dpop+jwt theo profile. Proof được ràng buộc với phương thức HTTP, URI, thời gian, jti và khóa công khai của client. Đây không phải access token và không thể thay thế access token.
+DPoP uses a dedicated proof JWT with typ dpop+jwt per profile. The proof is bound to the HTTP method, target URI, time, jti, and the client's public key. It is not an access token and cannot substitute for an access token.
 
-Khi endpoint yêu cầu DPoP, cần validator riêng cho proof và kiểm tra ràng buộc giữa proof với access token theo RFC 9449. Không chấp nhận một JWT tùy ý có chữ ký như DPoP proof.
+When an endpoint requires DPoP, use a dedicated validator for the proof and check the binding between proof and access token per RFC 9449. Never accept an arbitrary signed JWT as a DPoP proof.
 
-## 8. cty và nested JWT: phân biệt lớp ngoài với lớp trong
+## 8. cty and Nested JWTs: Distinguishing Outer and Inner Layers
 
-Tham số **cty** (content type) trong JOSE header có thể chỉ loại nội dung bên trong, ví dụ một JWT lồng trong JWE hoặc JWS. Nó khác với typ:
+The **cty** (content type) parameter in a JOSE header can indicate the inner content type—for instance, a JWT nested inside a JWE or JWS. It differs from typ:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| typ | Mô tả loại token/nội dung đang được biểu diễn ở lớp hiện tại |
-| cty | Mô tả loại nội dung nằm bên trong payload của lớp hiện tại |
+| typ | Describes the token/content type represented by the current layer |
+| cty | Describes the type of content inside the payload of the current layer |
 
-Ví dụ, một JWT được ký rồi mã hóa có thể có JWE bên ngoài và JWS bên trong. Bên nhận cần giải mã lớp ngoài theo policy JWE, sau đó xác minh lớp JWS bên trong theo policy issuer tương ứng. Không để cty tự kích hoạt parser hoặc validator bất kỳ.
+For example, a signed-then-encrypted JWT can have an outer JWE and an inner JWS. The recipient must decrypt the outer layer per JWE policy, then verify the inner JWS per the corresponding issuer policy. Never let cty trigger an arbitrary parser or validator.
 
-Mỗi lớp cần có loại serialization, thuật toán, nguồn khóa, token profile và giới hạn độ sâu được định nghĩa trước. Nếu lớp trong là access token, vẫn phải kiểm tra audience/resource server của lớp trong; việc lớp ngoài đã giải mã thành công không tự động làm lớp trong đáng tin cậy.
+Each layer requires predefined serialization type, algorithms, key sources, token profile, and depth limits. If the inner layer is an access token, its audience/resource server must still be checked; successful decryption of the outer layer does not automatically make the inner layer trustworthy.
 
-## 9. Quy trình phân loại và xác minh token
+## 9. Token Classification and Verification Workflow
 
-Luồng sau minh họa cách chọn validator từ endpoint, sau đó xác minh đúng profile:
+The following flow illustrates selecting a validator from the endpoint, then verifying the exact profile:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request và token chưa tin cậy"] --> B["Xác định endpoint/resource từ cấu hình tin cậy"]
-    B --> C["Chọn token profile được endpoint chấp nhận"]
-    C --> D["Parse header có giới hạn"]
-    D --> E{"typ có phù hợp profile?"}
-    E -- "Không" --> X["Từ chối"]
-    E -- "Có" --> F["Chọn issuer policy, thuật toán và nguồn khóa"]
-    F --> G["Verify JWS hoặc authenticated decrypt JWE"]
-    G --> H{"Bằng chứng mật mã hợp lệ?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Chạy validator riêng của profile"]
-    I --> J{"iss, aud, thời gian, claims và binding hợp lệ?"}
-    J -- "Không" --> X
-    J -- "Có" --> K["Tạo ngữ cảnh token đã xác minh"]
-    K --> L["Kiểm tra quyền trên hành động/tài nguyên"]
+    A["Receive request and untrusted token"] --> B["Identify endpoint/resource from trusted config"]
+    B --> C["Select token profile accepted by endpoint"]
+    C --> D["Parse header within limits"]
+    D --> E{"typ matches profile?"}
+    E -- "No" --> X["Reject"]
+    E -- "Yes" --> F["Select issuer policy, algorithms, and key source"]
+    F --> G["Verify JWS or authenticated decrypt JWE"]
+    G --> H{"Cryptographic proof valid?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Run profile-specific validator"]
+    I --> J{"iss, aud, time, claims, and binding valid?"}
+    J -- "No" --> X
+    J -- "Yes" --> K["Build verified token context"]
+    K --> L["Check permissions on action/resource"]
 ~~~
 
-Thứ tự có thể thay đổi một phần theo profile JOSE, nhưng policy phải được chọn từ endpoint/ngữ cảnh tin cậy. typ có thể được kiểm tra sơ bộ để từ chối sớm; chỉ sau xác minh mật mã mới được xem nó là header đã được bảo vệ.
+The order can vary slightly by JOSE profile, but policy must be selected from endpoint/trusted context. typ can be preliminarily checked for early rejection; only after cryptographic verification may it be regarded as a protected header value.
 
-## 10. Mã giả cho validator access token và ID token
+## 10. Pseudocode for Access Token and ID Token Validators
 
-Đoạn mã giả dưới đây thể hiện hai validator tách biệt. Các hàm mật mã phải dùng thư viện JOSE/OIDC phù hợp:
+The pseudocode below shows two separate validators. Cryptographic functions must use appropriate JOSE/OIDC libraries:
 
 ~~~text
 function validateAccessToken(rawToken, resourceServerPolicy):
@@ -261,74 +261,74 @@ function validateIdToken(rawToken, oidcClientContext):
     return ValidatedIdToken(claims)
 ~~~
 
-Mã giả chỉ minh họa ranh giới. Validator ID token phải thực hiện đầy đủ quy tắc OpenID Connect Core phù hợp với flow, bao gồm các điều kiện về nonce, azp khi áp dụng, thời gian và các ràng buộc khác. Không dùng đoạn mã rút gọn này như một triển khai OIDC hoàn chỉnh.
+The pseudocode only illustrates boundaries. An ID token validator must implement all OpenID Connect Core rules suited to the flow, including nonce, azp where applicable, time, and other constraints. Do not treat this simplified snippet as a complete OIDC implementation.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Biện pháp |
+| Mistake | Why it is dangerous | Mitigation |
 | --- | --- | --- |
-| Chấp nhận mọi JWT có chữ ký hợp lệ | Token của profile khác có thể được dùng nhầm | Validator riêng theo token profile |
-| Chỉ kiểm tra typ | Kẻ tấn công có thể tự khai typ mong muốn | Xác minh chữ ký, issuer, audience và claims |
-| Chấp nhận typ chung cho nhiều loại token | Không phân biệt access token, ID token và assertion | Explicit typing hoặc ranh giới validation khác |
-| Resource server nhận ID token | Token dành cho client, không phải API | Kiểm tra audience và access-token profile |
-| Dùng một validator cho access token và client assertion | Nhầm mục đích và audience | Tách validator và endpoint |
-| Chỉ kiểm tra issuer, bỏ qua audience | Token dành cho API khác có thể bị chấp nhận | Audience riêng cho resource server |
-| Dùng chung khóa nhưng không tách quy tắc | Chữ ký đúng có thể che giấu token sai mục đích | Mutually exclusive validation rules |
-| Tin cty để xử lý nội dung tùy ý | Có thể kích hoạt parser/validator ngoài dự kiến | Nested profile và giới hạn lớp đã cấu hình |
-| Dùng token_use không chuẩn như quy tắc phổ quát | Các issuer khác nhau có thể diễn giải khác | Chỉ dùng claim riêng khi profile quy định rõ |
+| Accepting any JWT with a valid signature | Tokens from another profile can be misused | Dedicated validator per token profile |
+| Checking only typ | An attacker can declare any desired typ | Verify signature, issuer, audience, and claims |
+| Accepting a generic typ for multiple token types | Fails to distinguish access tokens, ID tokens, and assertions | Explicit typing or other validation boundaries |
+| Resource server accepting ID tokens | Token is meant for the client, not the API | Check audience and access-token profile |
+| Using one validator for access tokens and client assertions | Confuses purpose and audience | Separate validators and endpoints |
+| Checking only issuer, ignoring audience | Tokens meant for another API can be accepted | Dedicated audience per resource server |
+| Sharing keys without separating rules | Valid signature can mask wrong token purpose | Mutually exclusive validation rules |
+| Trusting cty to process arbitrary content | Can trigger unintended parsers/validators | Configured nested profiles and layer limits |
+| Relying on non-standard token_use as universal rule | Different issuers may interpret it differently | Use custom claims only when clearly defined by profile |
 
-## 12. Ma trận kiểm thử chống nhầm loại token
+## 12. Test Matrix Against Token Type Confusion
 
-Giả sử một hệ thống có API hóa đơn, client OIDC và token endpoint. Ma trận sau giúp xác nhận token của một profile không được chấp nhận ở profile khác:
+Suppose a system has an invoices API, an OIDC client, and a token endpoint. The following matrix confirms a token of one profile is not accepted by another:
 
-| Token đầu vào | API hóa đơn | OIDC client callback | Token endpoint assertion |
+| Input token | Invoices API | OIDC client callback | Token endpoint assertion |
 | --- | --- | --- | --- |
-| Access token đúng audience API, đúng typ/profile | Có thể chấp nhận sau toàn bộ kiểm tra | Từ chối như ID token | Từ chối như assertion |
-| ID token đúng audience client, nonce hợp lệ | Từ chối | Có thể chấp nhận sau toàn bộ OIDC validation | Từ chối |
-| Client assertion đúng audience token endpoint | Từ chối | Từ chối | Có thể chấp nhận sau assertion validation |
-| Access token đúng chữ ký nhưng audience sai | Từ chối | Từ chối | Từ chối |
-| Token typ đúng nhưng chữ ký sai | Từ chối | Từ chối | Từ chối |
-| JWT chung typ application/jwt, không có profile phân biệt | Từ chối nếu endpoint yêu cầu profile rõ | Từ chối nếu thiếu điều kiện OIDC | Từ chối nếu không đáp ứng assertion profile |
-| Token ký bởi issuer không được policy cho phép | Từ chối | Từ chối | Từ chối |
+| Access token with right API audience and typ/profile | May accept after all checks | Reject as ID token | Reject as assertion |
+| ID token with right client audience and valid nonce | Reject | May accept after full OIDC validation | Reject |
+| Client assertion with right token endpoint audience | Reject | Reject | May accept after assertion validation |
+| Access token with valid signature but wrong audience | Reject | Reject | Reject |
+| Token with right typ but invalid signature | Reject | Reject | Reject |
+| Generic JWT with typ application/jwt lacking distinguishing profile | Reject if endpoint requires explicit profile | Reject if missing OIDC conditions | Reject if non-compliant with assertion profile |
+| Token signed by an issuer disallowed by policy | Reject | Reject | Reject |
 
-Nên kiểm thử cả trường hợp issuer dùng chung một khóa cho nhiều loại token. Đây là cách chứng minh validator thực sự dựa trên audience/profile/claims thay vì chỉ dựa vào chữ ký.
+Also test cases where an issuer shares one key across multiple token types. This proves validators truly enforce audience/profile/claims rather than relying solely on the signature.
 
-## 13. Quan sát vận hành
+## 13. Operational Observability
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số token bị từ chối vì typ không phù hợp.
-- Số audience mismatch theo endpoint.
-- Số token đúng chữ ký nhưng sai profile.
-- Số trường hợp ID token được gửi tới resource server.
-- Số assertion hoặc DPoP proof được gửi nhầm endpoint.
-- Số lỗi issuer, nonce, azp, thời gian hoặc claim bắt buộc.
+- Tokens rejected due to incompatible typ.
+- Audience mismatches per endpoint.
+- Tokens with valid signature but wrong profile.
+- Cases where ID tokens are sent to resource servers.
+- Assertions or DPoP proofs sent to the wrong endpoint.
+- Issuer, nonce, azp, time, or missing required claim errors.
 
-Log nên ghi mã lỗi và policy ID, không ghi toàn bộ JWT hoặc claims nhạy cảm. Nếu cần điều tra, có thể ghi loại profile dự kiến và loại lỗi đã chuẩn hóa, nhưng phải tránh tin các giá trị typ/iss chưa xác minh như sự thật.
+Logs should record error codes and policy IDs, never full JWTs or sensitive claims. For investigations, log expected profile type and standardized error category, while avoiding trusting unverified typ/iss values as fact.
 
-## 14. Checklist triển khai
+## 14. Deployment Checklist
 
-1. [ ] Xác định rõ từng loại JWT và endpoint nào được phép nhận.
-2. [ ] Dùng typ cụ thể theo profile khi profile quy định; không coi typ là bằng chứng độc lập.
-3. [ ] Có validator riêng cho access token, ID token, assertion, token nội bộ và DPoP proof nếu hệ thống hỗ trợ.
-4. [ ] Các validator có quy tắc loại trừ lẫn nhau, đặc biệt về audience, issuer, claims và loại token.
-5. [ ] Resource server kiểm tra audience của chính tài nguyên đó.
-6. [ ] ID token được xác minh theo OIDC client context, bao gồm nonce/azp khi áp dụng.
-7. [ ] Client assertion và JWT bearer assertion chỉ được nhận tại endpoint/profile tương ứng.
-8. [ ] typ/cty được xử lý theo policy; nested JWT có giới hạn và validator riêng cho từng lớp.
-9. [ ] Không dùng claim tùy biến như token_use làm tiêu chuẩn toàn cục nếu profile không định nghĩa.
-10. [ ] Có negative test chứng minh token của profile A không vượt qua validator của profile B.
-11. [ ] Claims chỉ được sử dụng sau khi bằng chứng mật mã và toàn bộ validation rules thành công.
-12. [ ] Authorization vẫn được thực hiện riêng theo tài nguyên và hành động.
+1. [ ] Clearly define each JWT type and which endpoints may accept it.
+2. [ ] Use profile-specific typ when specified by the profile; never treat typ as independent proof.
+3. [ ] Maintain separate validators for access tokens, ID tokens, assertions, internal tokens, and DPoP proofs if supported.
+4. [ ] Validators enforce mutually exclusive rules, especially on audience, issuer, claims, and token type.
+5. [ ] Resource servers verify the exact audience of that specific resource.
+6. [ ] ID tokens are verified against OIDC client context, including nonce/azp where applicable.
+7. [ ] Client assertions and JWT bearer assertions are accepted only at their designated endpoints/profiles.
+8. [ ] typ/cty are handled by policy; nested JWTs have limits and dedicated per-layer validators.
+9. [ ] Custom claims like token_use are not used as global standards unless defined by profile.
+10. [ ] Negative tests prove a token of profile A cannot pass the validator of profile B.
+11. [ ] Claims are used only after cryptographic proof and all validation rules succeed.
+12. [ ] Authorization is still enforced separately per resource and action.
 
-## 15. Tài liệu tiêu chuẩn liên quan
+## 15. Reference Standards
 
-- **RFC 8725 — JSON Web Token Best Current Practices:** explicit typing, mutually exclusive validation rules và phòng cross-JWT confusion.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** profile JWT access token, bao gồm typ at+jwt và các điều kiện xác minh cho resource server.
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc JWT và JOSE header/claims liên quan.
-- **RFC 7515 — JSON Web Signature (JWS):** protected header và chữ ký.
-- **OpenID Connect Core 1.0:** ID token, audience, nonce, azp và quy tắc xác minh theo authentication flow.
-- **RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants:** JWT bearer assertion và client authentication.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** DPoP proof JWT và ràng buộc với request.
+- **RFC 8725 — JSON Web Token Best Current Practices:** explicit typing, mutually exclusive validation rules, and preventing cross-JWT confusion.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access token profile, including typ at+jwt and resource server verification conditions.
+- **RFC 7519 — JSON Web Token (JWT):** JWT structure and related JOSE headers/claims.
+- **RFC 7515 — JSON Web Signature (JWS):** protected header and signatures.
+- **OpenID Connect Core 1.0:** ID token, audience, nonce, azp, and authentication-flow validation rules.
+- **RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants:** JWT bearer assertions and client authentication.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** DPoP proof JWT and request binding.
 
-**Nguyên tắc ghi nhớ:** Một JWT có thể hợp lệ về mật mã nhưng sai mục đích. Hãy chọn validator theo ngữ cảnh tin cậy, dùng typ/profile, issuer, audience và claims để tạo các quy tắc loại trừ lẫn nhau. Chỉ chấp nhận token sau khi nó vượt qua đúng validator dành cho loại token đó.
+**Core principle:** A JWT can be cryptographically valid yet wrong in purpose. Select the validator from trusted context, and use typ/profile, issuer, audience, and claims to enforce mutually exclusive rules. Accept a token only after it passes the exact validator designed for its token type.

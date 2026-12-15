@@ -1,97 +1,97 @@
-# Graceful degradation: giữ an toàn khi hệ thống password hashing quá tải
+# Graceful Degradation: Staying Secure When the Password Hashing System Is Overloaded
 
-Một dịch vụ đăng nhập dùng **Argon2id** để chống dò đoán mật khẩu ngoại tuyến. Khi lượng request tăng đột biến, mỗi phép xác minh cần nhiều RAM và CPU; số tác vụ KDF đồng thời tăng làm pod gần chạm memory limit, hàng đợi kéo dài và p99 tăng cao. Nếu hệ thống cố xử lý mọi request, nó có thể OOM, ảnh hưởng database, MFA và cả các dịch vụ không liên quan. Nếu tự giảm memory cost hoặc chuyển sang SHA-256 để “đăng nhập nhanh hơn”, hệ thống lại làm yếu chính lớp bảo vệ mật khẩu.
+A login service uses **Argon2id** to resist offline password guessing. When request volume spikes, each verification consumes substantial RAM and CPU; rising concurrent KDF tasks push pods near memory limits, lengthen queues, and drive p99 latency upward. If the system attempts to process every request, it can OOM and disrupt the database, MFA, and unrelated services. If it automatically lowers memory cost or falls back to SHA-256 to "log in faster," it weakens the password protection layer itself.
 
-**Graceful degradation** là khả năng duy trì những chức năng quan trọng nhất khi một phần tài nguyên hoặc phụ thuộc không còn đáp ứng được tải, bằng cách giới hạn, trì hoãn hoặc từ chối có kiểm soát những công việc ít ưu tiên hơn. Với password hashing, mục tiêu là **bảo vệ tính đúng đắn của xác minh và các bất biến bảo mật**, đồng thời khôi phục dịch vụ nhanh và minh bạch khi CPU, RAM, database, KMS hoặc telemetry gặp sự cố.
+**Graceful degradation** is the ability to sustain the most critical functions when part of the system's resources or dependencies can no longer meet demand, by bounding, deferring, or rejecting lower-priority work in a controlled manner. For password hashing, the goal is **protecting verification correctness and security invariants** while recovering quickly and transparently when CPU, RAM, databases, KMS, or telemetry degrade.
 
-Module **Security Cryptography Password Hashing** hướng dẫn lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2, sử dụng salt, điều chỉnh work factor, nâng cấp hash và bảo vệ luồng đăng nhập. Bài **“Graceful degradation”** thuộc chương **Khả năng mở rộng**, tập trung vào kiểm soát tải của KDF và cách ứng dụng suy giảm chức năng mà không biến quá tải thành bypass xác thực.
+The **Security Cryptography Password Hashing** module teaches storing and verifying passwords securely against offline guessing threats, distinguishing password hashing from general encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, using salts, tuning work factors, upgrading hashes, and protecting the login flow. The **"Graceful Degradation"** lesson belongs to the **Scalability** chapter, focusing on KDF load control and degrading functionality without turning overload into an authentication bypass.
 
-Nguyên tắc cốt lõi: **khi không thể xác minh mật khẩu an toàn, hệ thống phải từ chối xác minh hoặc yêu cầu thử lại; không được tự ý bỏ qua KDF, giảm cost theo request hay chấp nhận password chưa được kiểm tra**. Có thể trì hoãn một số việc không bắt buộc như rehash sau login nếu policy cho phép và verifier cũ vẫn được chấp nhận; không thể trì hoãn bằng cách lưu plaintext password vào queue.
+Core principle: **when passwords cannot be verified safely, the system must reject authentication or ask clients to retry; never silently skip KDF, lower costs per request, or accept unverified passwords**. Optional work like post-login rehashing may be deferred if policy permits and the old verifier remains accepted; deferral must never involve storing plaintext passwords in queues.
 
-## 1. Graceful degradation trong xác thực nghĩa là gì?
+## 1. What Does Graceful Degradation Mean in Authentication?
 
-Một hệ thống xác thực có nhiều công đoạn:
+An authentication system has multiple stages:
 
-1. Nhận request qua TLS và áp dụng giới hạn đầu vào.
-2. Rate limit, kiểm tra trạng thái tài khoản và admission control.
-3. Đọc verifier từ database.
-4. Xác minh password bằng Argon2id, bcrypt, scrypt hoặc PBKDF2.
-5. Có thể rehash verifier nếu password đúng và policy yêu cầu.
-6. Xác minh MFA, risk policy và trạng thái account.
-7. Cấp session hoặc access token.
-8. Ghi audit event và telemetry.
+1. Accept requests over TLS and apply input limits.
+2. Enforce rate limits, account status checks, and admission control.
+3. Read the verifier from the database.
+4. Verify the password with Argon2id, bcrypt, scrypt, or PBKDF2.
+5. Optionally rehash the verifier if the password matched and policy requires it.
+6. Verify MFA, risk policy, and account state.
+7. Issue a session or access token.
+8. Emit audit events and telemetry.
 
-Khi tải cao, không phải công đoạn nào cũng có thể bỏ qua. Có thể giảm sampling hoặc tạm dừng rehash tùy chọn; **không thể bỏ password verification, bỏ MFA bắt buộc, bỏ kiểm tra quyền hoặc cấp session khi dependency cần thiết không xác minh được**.
+Under heavy load, not every stage can be skipped. You can lower sampling or pause optional rehashing; **you cannot skip password verification, skip mandatory MFA, skip authorization checks, or issue sessions when required dependencies cannot verify**.
 
-| Hoạt động | Có thể suy giảm thế nào? | Ranh giới bảo mật |
+| Activity | How Can It Degrade? | Security Boundary |
 | --- | --- | --- |
-| Password verify | Giới hạn concurrency, từ chối sớm, trả unavailable | Không xác minh được thì không đăng nhập |
-| Rehash sau verify đúng | Có thể trì hoãn nếu verifier hiện tại còn được policy chấp nhận | Không lưu candidate vào queue; không bỏ rehash vĩnh viễn |
-| Đăng ký/đổi/reset password | Giới hạn tải hoặc trả retryable error | Không lưu password mới nếu chưa tạo verifier an toàn |
-| MFA bắt buộc | Retry hoặc unavailable theo policy | Không bỏ MFA để giữ tỷ lệ login |
-| Database lookup | Circuit breaker, pool limit, fail closed | Không dùng cache stale để xác thực nếu semantics không cho phép |
-| Pepper/KMS | Retry có giới hạn, fail closed | Không bỏ pepper hoặc dùng key mặc định yếu |
-| Telemetry không thiết yếu | Giảm sampling, drop span có kiểm soát | Không làm mất audit event bắt buộc |
-| Audit/outbox | Bounded retry và durable outbox | Không âm thầm bỏ sự kiện bảo mật phải lưu |
-| API phụ trợ | Timeout/circuit breaker | Không làm thay đổi quyết định xác thực |
+| Password verify | Bound concurrency, fail fast, return unavailable | Cannot log in if unverified |
+| Rehash after valid verify | Deferrable if current verifier remains policy-accepted | Never queue candidates; never abandon rehash permanently |
+| Signup/change/reset password | Throttle load or return retryable errors | Never store new passwords without generating secure verifiers |
+| Mandatory MFA | Retry or unavailable per policy | Never drop MFA to preserve login rates |
+| Database lookup | Circuit breaker, pool limits, fail closed | Never authenticate from stale caches if semantics forbid it |
+| Pepper/KMS | Bounded retries, fail closed | Never omit pepper or substitute weak default keys |
+| Non-essential telemetry | Reduce sampling, drop spans cleanly | Never drop mandatory audit events |
+| Audit/outbox | Bounded retries and durable outbox | Never silently drop required security events |
+| Auxiliary APIs | Timeouts/circuit breakers | Must never alter authentication decisions |
 
-**Graceful degradation không đồng nghĩa mọi request đều phải thành công.** Mục tiêu là giữ dịch vụ ổn định và giữ đúng security invariant, ngay cả khi phải từ chối một phần lưu lượng.
+**Graceful degradation does not mean every request succeeds.** The goal is keeping the service stable and preserving security invariants, even when shedding part of the traffic.
 
-## 2. Xác định security invariants trước khi tối ưu tải
+## 2. Define Security Invariants Before Optimizing Load
 
-Trước khi thiết kế queue, cache hoặc autoscaling, hãy ghi rõ các điều kiện không được vi phạm:
+Before designing queues, caches, or autoscaling, write down the conditions that must never be violated:
 
-- Chỉ cấp session sau khi password verify thành công và các yếu tố bắt buộc khác đã hoàn tất.
-- Chỉ dùng verifier được nhận diện theo allowlist; tham số KDF phải nằm trong profile được phê duyệt.
-- Không giảm work factor tự động để vượt qua tải cao.
-- Không thay KDF bằng SHA-256 nhanh, mã hóa thuận nghịch hoặc phép so sánh chuỗi.
-- Không bỏ pepper khi KMS unavailable.
-- Không coi lỗi database/KDF/resource là password mismatch.
-- Không rehash khi candidate chưa được xác minh đúng.
-- Không lưu plaintext password trong queue, cache, database, log hoặc trace.
-- Không để rehash ghi đè password mới do reset/change xảy ra đồng thời; dùng CAS/version.
-- Không bỏ MFA, account status, authorization hoặc kiểm tra session vì hệ thống đang degraded.
+- Issue sessions only after password verification succeeds and all other mandatory factors complete.
+- Use only allowlisted verifiers; KDF parameters must belong to approved profiles.
+- Never automatically reduce work factors to get past high load.
+- Never replace KDFs with fast SHA-256, reversible encryption, or string comparison.
+- Never omit pepper when KMS is unavailable.
+- Never treat database/KDF/resource errors as password mismatches.
+- Never rehash before the candidate has been verified valid.
+- Never store plaintext passwords in queues, caches, databases, logs, or traces.
+- Never let rehash overwrite a newer password from concurrent resets/changes; use CAS/versioning.
+- Never bypass MFA, account status, authorization, or session checks because the system is degraded.
 
-Những invariant này giúp phân biệt **suy giảm hiệu năng có kiểm soát** với **suy giảm bảo mật**. Nếu một giải pháp cải thiện availability bằng cách vi phạm một invariant, đó không phải graceful degradation an toàn.
+These invariants distinguish **controlled performance degradation** from **security degradation**. If an approach improves availability by breaking an invariant, it is not safe graceful degradation.
 
-## 3. Hiểu nguồn tiêu thụ tài nguyên của các password KDF
+## 3. Understanding Resource Consumption Across Password KDFs
 
-Các thuật toán không sử dụng tài nguyên giống nhau:
+Algorithms consume resources differently:
 
-| Thuật toán | Chi phí chính | Khi tải cao cần theo dõi |
+| Algorithm | Primary Cost | What to Monitor Under Heavy Load |
 | --- | --- | --- |
-| **Argon2id** | Memory-hard; memory cost, passes và parallelism | RAM mỗi phép KDF, peak RSS, CPU, số phép chạy đồng thời |
-| **scrypt** | Memory-hard; N, r, p | RAM theo N/r, CPU, implementation overhead và concurrency |
-| **bcrypt** | CPU, cost theo bậc lũy thừa | CPU saturation, throttling, latency và số tác vụ đồng thời |
-| **PBKDF2** | CPU lặp nhiều vòng | CPU time, iteration count, throughput và queue wait |
+| **Argon2id** | Memory-hard; memory cost, passes, and parallelism | RAM per KDF, peak RSS, CPU, concurrent executions |
+| **scrypt** | Memory-hard; N, r, p | RAM per N/r, CPU, implementation overhead, and concurrency |
+| **bcrypt** | CPU, exponential cost | CPU saturation, throttling, latency, and concurrent tasks |
+| **PBKDF2** | Multi-round CPU iteration | CPU time, iteration count, throughput, and queue wait |
 
-Không thể so sánh trực tiếp một con số Argon2id với bcrypt cost hoặc PBKDF2 iterations. Mỗi cấu hình phải được benchmark trên phần cứng, runtime và thư viện thực tế.
+You cannot directly compare an Argon2id number against bcrypt cost or PBKDF2 iterations. Each profile must be benchmarked on real hardware, runtimes, and libraries.
 
-### Ước lượng RAM cho Argon2id
+### Estimating RAM for Argon2id
 
-Giả sử một profile minh họa có memory cost `m=65536` KiB, tương đương khoảng 64 MiB cho một phép tính. Nếu có 12 phép verify chạy cùng lúc:
+Suppose an illustrative profile has memory cost `m=65536` KiB, roughly 64 MiB per computation. With 12 concurrent verifies:
 
 \[
 12 \times 64\ \mathrm{MiB}=768\ \mathrm{MiB}.
 \]
 
-Đây là phần bộ nhớ theo tham số KDF, **không phải tổng RSS của pod**. Runtime, thread stack, allocator, request buffers, DB pool, telemetry và các tác vụ khác còn cần RAM.
+This is the parameter-defined KDF memory slice, **not total pod RSS**. Runtime, thread stacks, allocators, request buffers, DB pools, telemetry, and other tasks also need RAM.
 
-Với scrypt, vùng nhớ ROMix thường được ước lượng theo:
+For scrypt, ROMix memory is commonly estimated as:
 
 \[
 M_{\mathrm{scrypt}}\approx 128Nr\ \mathrm{bytes}
 \]
 
-cho một lần thực thi, chưa tính overhead của implementation và các cấu trúc phụ. Tham số p và cách thư viện triển khai ảnh hưởng công việc/parallelism; cần đo peak RSS thực tế thay vì coi công thức là tổng bộ nhớ chính xác.
+for one execution, excluding implementation overhead and auxiliary structures. Parameter p and library implementation affect work/parallelism; measure actual peak RSS instead of treating the formula as exact total memory.
 
-### CPU-bound KDF
+### CPU-Bound KDFs
 
-Bcrypt và PBKDF2 thường gây áp lực CPU rõ hơn. Nếu số request vượt số worker có thể chạy, queue wait tăng dù RAM vẫn còn. CPU throttling trong container có thể làm thời gian KDF tăng mạnh; vì thế **CPU quota và scheduler cũng là một phần của work-factor benchmark**.
+Bcrypt and PBKDF2 exert clearer CPU pressure. If requests exceed executable workers, queue waits grow even with spare RAM. Container CPU throttling can sharply lengthen KDF durations; therefore, **CPU quotas and schedulers are part of work-factor benchmarking**.
 
-## 4. Admission control: quyết định trước khi chạy KDF
+## 4. Admission Control: Deciding Before Running KDF
 
-Admission control quyết định request nào được phép sử dụng tài nguyên đắt đỏ tại thời điểm hiện tại.
+Admission control determines which requests may consume expensive resources right now.
 
 ```mermaid
 flowchart TD
@@ -110,30 +110,30 @@ flowchart TD
     K -->|Match| N[MFA and session policy]
 ```
 
-Các bước nên diễn ra theo thứ tự:
+Steps should proceed in order:
 
-1. **Giới hạn request body và password input bytes** trước khi đưa dữ liệu vào KDF.
-2. Rate limit theo nhiều chiều phù hợp: nguồn mạng, account key đã chuẩn hóa, thiết bị/risk signal và toàn hệ thống.
-3. Kiểm tra capacity của KDF pool.
-4. Chỉ khi được nhận vào mới đọc/validate record và chạy KDF theo profile được phê duyệt.
-5. Phân biệt mismatch, rate-limited, malformed verifier và resource unavailable.
+1. **Bound request bodies and password input bytes** before passing data to KDF.
+2. Rate limit across appropriate dimensions: network source, canonicalized account key, device/risk signals, and global system.
+3. Check KDF pool capacity.
+4. Only when admitted, read/validate the record and execute KDF under an approved profile.
+5. Distinguish mismatch, rate-limited, malformed verifier, and resource unavailable.
 
-Đặt rate limit trước KDF giúp tránh việc bot ép server chạy Argon2id hàng nghìn lần. Tuy nhiên, không chỉ giới hạn theo IP: người dùng hợp lệ có thể dùng NAT/proxy chung; attacker có thể phân tán nguồn. Cần nhiều tín hiệu và chính sách tránh lockout do kẻ tấn công cố ý gây ra.
+Placing rate limits before KDF stops bots from forcing thousands of Argon2id runs. However, do not limit solely by IP: legitimate users may share NAT/proxies, while attackers distribute sources. Combine signals and maintain policies preventing attacker-induced lockouts.
 
-### Reject sớm hay xếp hàng?
+### Fail Fast or Queue?
 
-Khi không còn slot, có hai lựa chọn:
+When no slots remain, there are two choices:
 
-- **Reject sớm**: trả kết quả retryable, không tạo queue chờ dài. Đây thường là cách dễ kiểm soát memory và latency.
-- **Queue hữu hạn, rất ngắn**: chỉ khi có SLO rõ, giới hạn số phần tử/thời gian chờ và có admission trước queue.
+- **Fail fast**: return a retryable result with no long waiting queue. Usually the easiest way to bound memory and latency.
+- **Very short, finite queue**: only with clear SLOs, bounded item counts/wait times, and pre-queue admission.
 
-Không dùng queue vô hạn. Queue dài làm tăng latency, giữ request và có thể giữ password candidate trong RAM lâu hơn cần thiết. **Không đưa password vào message broker hoặc persistent job store** để worker hash sau.
+Never use unbounded queues. Long queues raise latency, hold requests, and retain candidate passwords in RAM longer than necessary. **Never push passwords into message brokers or persistent job stores** for workers to hash later.
 
-## 5. Bounded concurrency và ngân sách tài nguyên
+## 5. Bounded Concurrency and Resource Budgets
 
-Nếu một pod có ngân sách RAM dành cho KDF là 1 GiB, không thể suy ra cứ 16 phép Argon2id 64 MiB là an toàn. Cần dành headroom cho runtime và các thành phần khác.
+If a pod has a 1 GiB KDF RAM budget, do not assume 16 concurrent 64 MiB Argon2id runs are safe. Leave headroom for the runtime and other components.
 
-Một cách ước lượng ban đầu:
+Initial estimate:
 
 \[
 C_{\max}\leq
@@ -142,49 +142,49 @@ C_{\max}\leq
 \right\rfloor
 \]
 
-Trong đó:
+Where:
 
-- `B_KDF` là ngân sách RAM thực sự dành cho KDF sau khi trừ headroom.
-- `M_per operation` là peak memory đo được cho một KDF, không chỉ tham số cấu hình.
-- `C_max` là concurrency tối đa dự kiến cho profile đó.
+- `B_KDF` is actual RAM budgeted for KDF after subtracting headroom.
+- `M_per operation` is measured peak memory per KDF, not just the config parameter.
+- `C_max` is expected maximum concurrency for that profile.
 
-Đây là **ước lượng thiết kế**, cần kiểm chứng bằng load test. Nếu có nhiều profile khác nhau, nên tính ngân sách theo profile/cost bucket và tổng tài nguyên dùng chung.
+This is a **design estimate** requiring load-test validation. When supporting multiple profiles, budget by profile/cost bucket and shared total resources.
 
-### Pool riêng hay semaphore chung?
+### Separate Pools or Shared Semaphore?
 
-Có thể dùng:
+Options include:
 
-- Một semaphore chung cho tất cả KDF, đơn giản và dễ giới hạn tổng concurrency.
-- Pool riêng cho Argon2id/scrypt và bcrypt/PBKDF2 để tránh một nhóm chiếm hết slot.
-- Reservation cho interactive login và giới hạn riêng cho đăng ký/reset/rehash.
+- One shared semaphore for all KDFs—simple and easy to bound total concurrency.
+- Separate pools for Argon2id/scrypt vs. bcrypt/PBKDF2 so one group cannot starve slots.
+- Reserved capacity for interactive logins and separate limits for signup/reset/rehash.
 
-Nhưng pool riêng không làm biến mất giới hạn CPU/RAM tổng. Phải có **global budget** hoặc cơ chế phối hợp giữa pool. Một pod chạy 8 Argon2id và 8 scrypt đồng thời vẫn có thể vượt RAM dù từng pool riêng đều “đúng giới hạn”.
+Separate pools do not remove total CPU/RAM limits. You still need a **global budget** or inter-pool coordination. A pod running 8 Argon2id and 8 scrypt jobs simultaneously can still blow RAM even if each individual pool stays "within limit."
 
-### Đừng nhầm Argon2id parallelism với request concurrency
+### Do Not Confuse Argon2id Parallelism With Request Concurrency
 
-Tham số p của Argon2id là lanes trong một phép tính. Nó không phải số login đồng thời mà service được phép nhận. Hai khái niệm phải benchmark và giới hạn riêng.
+Argon2id's p parameter sets lanes within a single computation. It is not the number of concurrent logins the service may accept. Both concepts must be benchmarked and bounded separately.
 
-## 6. Ưu tiên công việc: giữ đường xác minh, trì hoãn việc tùy chọn
+## 6. Prioritizing Work: Preserve the Verification Path, Defer Optional Tasks
 
-Không phải mọi tác vụ tạo KDF đều có mức ưu tiên giống nhau:
+Not all KDF-generating tasks carry equal priority:
 
-| Công việc | Ưu tiên vận hành gợi ý | Khi quá tải |
+| Task | Suggested Operational Priority | Under Overload |
 | --- | --- | --- |
-| Verify password cho login | Cao, có rate limit | Admit có kiểm soát; nếu hết capacity thì từ chối retryable |
-| Verify password trước thao tác nhạy cảm | Cao theo policy | Không bỏ verify; có thể yêu cầu retry/step-up |
-| Tạo verifier cho password mới | Cần thiết để hoàn tất thay đổi | Giới hạn hoặc từ chối tạm thời; không lưu password plaintext |
-| Rehash sau login đúng | Có thể tùy chọn nếu legacy còn được chấp nhận | Có thể bỏ qua trong lượt này, ghi metric và thử lại ở login sau |
-| Batch migration không có password | Không thể tạo verifier chuẩn của cùng password | Không chạy job giả định có thể rehash offline |
-| Telemetry span chi tiết | Thấp hơn xác minh | Giảm sampling/attributes, không chặn login |
-| Audit event bắt buộc | Bảo mật/tuân thủ | Dùng durable outbox; không âm thầm drop |
+| Password verification for login | High, rate-limited | Admit cleanly; reject retryably if out of capacity |
+| Password verification before sensitive actions | High per policy | Never skip verify; may require retry/step-up |
+| Generating verifier for new password | Required to complete change | Throttle or reject temporarily; never store plaintext |
+| Rehash after valid login | Optional if legacy remains accepted | Skip in this turn, emit metric, retry on next login |
+| Passwordless batch migration | Cannot build valid verifier for same password | Never run jobs assuming offline rehashing |
+| Detailed telemetry spans | Lower than verification | Reduce sampling/attributes; never block logins |
+| Mandatory audit events | Security/compliance | Use durable outbox; never silently drop |
 
-**Rehash-on-login có thể là phần tùy chọn sau khi password đã verify**, nhưng chỉ khi verifier hiện tại vẫn nằm trong chính sách chấp nhận. Nếu thuật toán legacy đã bị cấm hoặc có bằng chứng credential compromise, không được bỏ qua nâng cấp rồi cấp session như bình thường; cần forced reset hoặc recovery theo policy.
+**Rehash-on-login can be optional after password verification**, provided the existing verifier still satisfies policy. If the legacy algorithm is banned or credential compromise is evidenced, never skip upgrading and issue a session normally; enforce forced reset or recovery per policy.
 
-Không trì hoãn rehash bằng cách ghi candidate password vào queue. Nếu muốn thử lại ở lần login sau, chỉ lưu trạng thái migration không nhạy cảm như scheme/policy version, không lưu password.
+Never defer rehashing by writing candidate passwords to a queue. To retry on a future login, track only non-sensitive migration state like scheme/policy version, never the password.
 
-## 7. Không giảm work factor để vượt qua quá tải
+## 7. Never Lower Work Factors to Ride Out Overload
 
-Một anti-pattern:
+An anti-pattern:
 
 ```text
 if server_is_busy:
@@ -193,66 +193,66 @@ else:
     use_argon2id(password)
 ```
 
-Điều này tạo ra hai mức bảo vệ theo tải và có thể bị attacker cố ý kích hoạt. Những verifier yếu được ghi trong thời điểm quá tải có thể trở thành mục tiêu dễ dò đoán ngoại tuyến hơn nhiều.
+This creates two load-dependent security tiers that attackers can trigger deliberately. Weak verifiers written during overload become far easier targets for offline guessing later.
 
-Không nên:
+Never:
 
-- Giảm memory cost/iterations tự động theo số request đang chờ.
-- Fallback từ Argon2id/bcrypt/scrypt/PBKDF2 sang SHA-256 hoặc MD5.
-- Dùng hash nhanh khi KMS/pepper unavailable.
-- Bỏ salt hoặc dùng salt chung để tiết kiệm chi phí.
-- Bỏ verify và chỉ kiểm tra account tồn tại.
-- Chấp nhận password dựa trên cache kết quả chưa có policy rõ ràng.
+- Automatically reduce memory cost/iterations based on queued requests.
+- Fall back from Argon2id/bcrypt/scrypt/PBKDF2 to SHA-256 or MD5.
+- Use fast hashing when KMS/pepper is unavailable.
+- Drop salts or use a shared salt to save cost.
+- Skip verification and merely check account existence.
+- Accept passwords from cached outcomes without explicit policy.
 
-Nếu cần thay đổi work factor, phải thực hiện như **một policy upgrade/rollback có phê duyệt**, benchmark, version hóa và kiểm soát reader/writer. Không điều chỉnh cost theo request hoặc theo tình trạng tải nhất thời.
+Work factor changes must happen as **approved policy upgrades/rollbacks**, benchmarked, versioned, and controlled across readers/writers. Never tune costs per request or for transient load conditions.
 
-## 8. Mã HTTP và phản hồi khi hệ thống degraded
+## 8. HTTP Status Codes and Responses When Degraded
 
-Mã phản hồi cần phản ánh đúng loại giới hạn ở tầng API, đồng thời chống account enumeration:
+Response codes should reflect the exact API-layer limit while preventing account enumeration:
 
-| Tình huống | Phản hồi có thể phù hợp | Ghi chú |
+| Situation | Appropriate Response | Notes |
 | --- | --- | --- |
-| Request vượt rate limit của caller | `429 Too Many Requests` | Có thể dùng Retry-After; tránh tiết lộ account |
-| KDF pool của server hết capacity | `503 Service Unavailable` | Không phải password sai; retry có jitter |
-| Database hoặc KMS không sẵn sàng | `503 Service Unavailable` | Fail closed, không bỏ dependency bảo mật |
-| Password verify chạy xong và mismatch | Phản hồi xác thực thất bại chung theo contract | Không tiết lộ verifier/scheme |
-| Verifier malformed/unsupported | Lỗi nội bộ/unavailable theo policy | Không biến thành login thành công |
-| MFA bắt buộc nhưng service MFA lỗi | Unavailable hoặc retry flow an toàn | Không bỏ MFA |
-| Session store không ghi được | Unavailable | Không trả thành công nếu session chưa được cấp an toàn |
+| Request exceeds caller rate limit | `429 Too Many Requests` | May include Retry-After; avoid leaking account |
+| Server KDF pool exhausted | `503 Service Unavailable` | Not a wrong password; retry with jitter |
+| Database or KMS unavailable | `503 Service Unavailable` | Fail closed; never drop security dependencies |
+| Password verify completed and mismatched | Generic auth failure per contract | Never leak verifier/scheme |
+| Verifier malformed/unsupported | Internal error/unavailable per policy | Never convert into successful login |
+| Mandatory MFA fails due to MFA outage | Unavailable or safe retry flow | Never skip MFA |
+| Session store cannot write | Unavailable | Never return success without safely issued session |
 
-429 thường biểu thị giới hạn theo caller/policy; 503 thường biểu thị server hoặc dependency không thể phục vụ. Cách phản hồi công khai phải nhất quán để không tiết lộ account tồn tại. Không trả một thông điệp khác nhau kiểu account này đang bị khóa do nhiều lần sai nếu điều đó cho phép dò danh tính.
+429 usually indicates caller/policy limits; 503 usually indicates server or dependency unavailability. Public responses must stay consistent so account existence is never revealed. Never return a distinct message saying an account is locked from too many bad tries if that enables identity probing.
 
-### Retry-After và retry storm
+### Retry-After and Retry Storms
 
-Khi trả retryable response:
+When returning retryable responses:
 
-- Dùng thời gian chờ có giới hạn, phù hợp SLO.
-- Khuyến khích exponential backoff và jitter ở client.
-- Không để browser/mobile tự retry ngay lập tức nhiều lần.
-- Giới hạn tổng retry và không retry password mismatch.
-- Không retry KDF tự động vô hạn trong server.
+- Use bounded wait intervals suited to SLOs.
+- Encourage exponential backoff and jitter on clients.
+- Prevent browsers/mobile apps from immediately firing multiple retries.
+- Cap total retries and never retry password mismatches.
+- Never run infinite automatic KDF retries inside the server.
 
-Một hệ thống đang quá tải có thể bị **retry storm**: mỗi request thất bại sinh nhiều request mới, khiến capacity càng giảm. Retry policy là một phần của admission control.
+An overloaded system can suffer a **retry storm**: every failed request spawns multiple new ones, shrinking effective capacity further. Retry policies are part of admission control.
 
-## 9. Circuit breaker và timeout cho dependency
+## 9. Circuit Breakers and Timeouts for Dependencies
 
-Circuit breaker có thể bảo vệ auth service khi DB, KMS hoặc session store liên tục lỗi. Tuy nhiên, cần phân biệt dependency nào có thể degrade:
+Circuit breakers protect the auth service when the DB, KMS, or session store fails repeatedly. However, distinguish which dependencies may degrade:
 
-| Dependency | Có thể bỏ qua khi lỗi? | Cách xử lý |
+| Dependency | Can Be Bypassed on Failure? | Handling |
 | --- | --- | --- |
-| Credential database | Không | Fail closed; không xác minh bằng record không đáng tin |
-| Pepper KMS/HSM khi credential cần pepper | Không | Fail closed; không thử đường không pepper |
-| MFA provider khi MFA bắt buộc | Không | Retry/unavailable/recovery đã xác minh |
-| Session store | Không nếu cần tạo/kiểm tra session tại đó | Không báo login thành công nếu session không tồn tại |
-| Telemetry collector | Có thể giảm/drop telemetry không bắt buộc | Bounded queue, timeout, audit tách riêng |
-| Feature/config service | Tùy cache policy đã được phê duyệt | Chỉ dùng config đã xác minh, có version và fallback an toàn |
-| Email notification | Có thể retry qua outbox sau commit | Không rollback password change chỉ vì email tạm lỗi nếu policy cho phép; phải có audit/outbox |
+| Credential database | No | Fail closed; never verify from untrusted records |
+| Pepper KMS/HSM when credential requires pepper | No | Fail closed; never try a pepperless path |
+| MFA provider when MFA is mandatory | No | Retry/unavailable/verified recovery |
+| Session store | No if required to create/check session there | Never report login success without existing session state |
+| Telemetry collector | May drop/reduce optional telemetry | Bounded queue, timeouts, separate auditing |
+| Feature/config service | Depends on approved cache policy | Use only verified, versioned configs with safe fallbacks |
+| Email notifications | May retry via outbox post-commit | Do not roll back password changes on transient email errors if policy allows; require audit/outbox |
 
-Timeout phải nhỏ hơn ngân sách tổng của request và phù hợp với thời gian KDF. **Không đặt timeout thấp đến mức hủy await nhưng KDF native vẫn chạy mà semaphore đã được giải phóng**; việc đó có thể làm số tác vụ thực tế vượt giới hạn.
+Timeouts must fit within the overall request budget and align with KDF execution times. **Never set a timeout so low that awaiting cancels while the native KDF keeps running with its semaphore already released**; that allows physical tasks to exceed limits.
 
-## 10. Python: admission control cho KDF với semaphore hữu hạn
+## 10. Python: KDF Admission Control With a Finite Semaphore
 
-Ví dụ dưới đây minh họa cách giới hạn số phép verify Argon2id đang chạy trong một process. Nó dùng thread pool có số worker hữu hạn và semaphore để **không submit vô hạn tác vụ vào executor**.
+The example below illustrates bounding concurrent Argon2id verifies inside one process. It uses a fixed-worker thread pool and semaphore so **tasks are never submitted unboundedly to the executor**.
 
 ```python
 import asyncio
@@ -277,12 +277,12 @@ class VerifyStatus(str, Enum):
     UNAVAILABLE = "unavailable"
 
 
-KDF_CONCURRENCY = 4  # Ví dụ; phải benchmark theo RAM/CPU thật.
+KDF_CONCURRENCY = 4  # Example; must be benchmarked against real RAM/CPU.
 KDF_SLOTS = asyncio.Semaphore(KDF_CONCURRENCY)
 KDF_EXECUTOR = ThreadPoolExecutor(max_workers=KDF_CONCURRENCY)
 
 hasher = PasswordHasher(
-    memory_cost=65536,  # KiB: profile minh họa
+    memory_cost=65536,  # KiB: illustrative profile
     time_cost=3,
     parallelism=1,
 )
@@ -299,8 +299,8 @@ async def verify_with_admission(
     stored_verifier: str,
     candidate: str,
 ) -> VerifyStatus:
-    # Body byte cap, rate limit, verifier parser/cost allowlist
-    # phải chạy trước hàm này ở tầng service.
+    # Body byte cap, rate limits, verifier parser/cost allowlist
+    # must execute before this function at the service layer.
     if KDF_SLOTS.locked():
         raise KDFCapacityUnavailable()
 
@@ -314,8 +314,8 @@ async def verify_with_admission(
             stored_verifier,
             candidate,
         )
-        # shield giữ worker native tiếp tục chạy nếu HTTP task
-        # bị cancel; slot chỉ được trả khi KDF thực sự hoàn tất.
+        # shield keeps the native worker running if the HTTP task
+        # is cancelled; the slot is released only when KDF truly finishes.
         matched = await asyncio.shield(future)
         return VerifyStatus.MATCH if matched else VerifyStatus.MISMATCH
     except (InvalidHashError, VerificationError, ValueError, MemoryError):
@@ -324,333 +324,333 @@ async def verify_with_admission(
         if future is None or future.done():
             KDF_SLOTS.release()
         else:
-            # Request bị cancel không có nghĩa thread KDF đã dừng.
-            # Callback trả slot sau khi underlying future hoàn tất.
+            # Cancelled request does not mean the KDF thread stopped.
+            # Callback releases slot once underlying future completes.
             future.add_done_callback(lambda _: KDF_SLOTS.release())
 ```
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-- Semaphore chỉ giới hạn **một process**. Nếu chạy 10 pod, tổng concurrency có thể lên tới 10 lần số slot; cần tính global capacity.
-- Ví dụ không có rate limiter, verifier parser, PHC cost allowlist, body-size cap, metrics hoặc MFA.
-- Không dùng một thread pool không giới hạn submission; semaphore phải bao quanh cả thời gian worker thực sự chạy.
-- Hủy request không nhất thiết dừng native KDF. Giữ slot tới khi future hoàn tất để tránh overcommit.
-- Không log candidate hoặc stored verifier.
-- Khi KDF hết slot, trả capacity error; không đổi thuật toán/cost để tiếp tục.
+- The semaphore bounds only **one process**. Across 10 pods, total concurrency can reach 10× slots; calculate global capacity.
+- The example omits rate limiters, verifier parsing, PHC cost allowlists, body-size caps, metrics, and MFA.
+- Never submit unboundedly to a thread pool; the semaphore must cover the full duration the worker actually runs.
+- Request cancellation does not necessarily stop native KDFs. Hold slots until the future finishes to avoid overcommitting.
+- Never log candidates or stored verifiers.
+- When KDF slots run out, return a capacity error; never switch algorithms/costs to keep going.
 
-Trong production, cần kiểm tra hành vi cancellation của runtime, executor và thư viện cụ thể; thêm shutdown/drain policy, bounded ingress concurrency và semaphore theo profile nếu nhiều loại KDF cùng tồn tại.
+In production, inspect cancellation behavior for your specific runtime, executor, and library; add shutdown/drain policies, bounded ingress concurrency, and per-profile semaphores if multiple KDF types coexist.
 
-## 11. Tách ngân sách verify, hash mới và rehash
+## 11. Separating Budgets for Verify, New Hash, and Rehash
 
-Một login thành công có thể cần hai phép KDF:
+A successful login may require two KDF operations:
 
-1. Verify password với verifier đã lưu.
-2. Tạo verifier mới nếu policy yêu cầu rehash.
+1. Verify the password against the stored verifier.
+2. Compute a new verifier if policy requires rehashing.
 
-Nếu cả hai dùng chung pool và tải cao, bước rehash có thể làm tăng thời gian phản hồi. Một chiến lược là:
+If both share one pool under high load, rehashing can raise response times. One strategy:
 
-- **Ưu tiên capacity cho verify bắt buộc**.
-- Chỉ chạy rehash nếu còn capacity và policy cho phép.
-- Nếu không rehash trong lượt này, giữ verifier cũ nếu nó vẫn nằm trong allowlist và thời gian hỗ trợ.
-- Ghi metric tổng hợp để biết backlog migration.
-- Không lưu password candidate để rehash sau.
+- **Prioritize capacity for mandatory verification**.
+- Run rehash only if capacity remains and policy permits.
+- If skipped this turn, retain the old verifier provided it remains within the allowlist and support window.
+- Emit aggregate metrics to track migration backlogs.
+- Never store candidate passwords to rehash later.
 
-Đăng ký, password change và reset cần hash mới để hoàn tất. Khi không có capacity, không thể lưu password chưa hash; trả retryable error và để client gửi lại qua kênh được bảo vệ.
+Signup, password change, and reset require new hashes to complete. Without capacity, never store unhashed passwords; return a retryable error and let clients resubmit over protected channels.
 
-### Điều kiện để bỏ qua rehash tạm thời
+### Conditions for Temporarily Skipping Rehash
 
-Chỉ được trì hoãn khi:
+Deferral is permissible only when:
 
-- Password đã verify đúng theo verifier hiện tại.
-- Scheme/cost hiện tại vẫn được policy cho phép.
-- Không có incident buộc đổi password hoặc tắt legacy ngay.
-- Có metric/backlog và thời hạn xử lý.
-- Việc bỏ qua không làm bypass MFA, account state hoặc session policy.
+- Password verified cleanly against the current verifier.
+- Current scheme/cost remains allowed by policy.
+- No active incident mandates immediate password change or disabling legacy algorithms.
+- Backlog metrics and remediation timelines are tracked.
+- Skipping does not bypass MFA, account state, or session policies.
 
-Nếu verifier yếu đã bị cấm hoặc password được xác định là compromised, không được tiếp tục login chỉ vì rehash pool đang đầy. Dùng forced reset/recovery theo chính sách.
+If a weak verifier is banned or a password is confirmed compromised, never allow login to proceed merely because the rehash pool is full. Enforce forced reset/recovery per policy.
 
-## 12. Bảo vệ signup, password change và reset khi quá tải
+## 12. Protecting Signup, Password Change, and Reset Under Overload
 
-Các thao tác tạo password mới cần chạy password KDF. Có thể phân bổ capacity riêng, nhưng không được dùng hash nhanh làm fallback.
+Flows creating new passwords must execute password KDFs. Capacity can be partitioned, yet fast hashes must never serve as fallbacks.
 
-| Luồng | Khi hết capacity | Không được làm |
+| Flow | When Out of Capacity | Never Do |
 | --- | --- | --- |
-| Signup | Từ chối tạm thời hoặc retry có jitter | Tạo account với password plaintext hoặc hash nhanh |
-| Password change | Giữ credential cũ; báo chưa hoàn tất và cho retry | Báo thành công khi verifier mới chưa được lưu |
-| Password reset | Giữ token hợp lệ trong giới hạn policy hoặc yêu cầu bắt đầu lại; trả trạng thái rõ | Tiêu thụ token rồi bỏ dở mà không có recovery |
-| Rehash-on-login | Bỏ qua tạm thời nếu legacy còn được phép | Lưu candidate trong queue hoặc downgrade |
-| API key issuance | Có thể dùng quy trình CSPRNG/DB phù hợp; giới hạn riêng | Dùng password KDF như biện pháp thay cho entropy |
+| Signup | Reject temporarily or retry with jitter | Create accounts with plaintext passwords or fast hashes |
+| Password change | Keep old credential; report incomplete and allow retry | Report success before new verifier is saved |
+| Password reset | Keep token valid within policy bounds or require restart; return clear status | Consume token and abandon without recovery |
+| Rehash-on-login | Skip temporarily if legacy remains allowed | Queue candidate in broker or downgrade |
+| API key issuance | Use appropriate CSPRNG/DB workflows; separate limits | Use password KDFs as a substitute for entropy |
 
-Reset flow cần cẩn trọng với token một lần: nếu token bị consume trước khi KDF và transaction cập nhật verifier hoàn tất, người dùng có thể mất khả năng reset. Thiết kế transaction/consume order để token chỉ được tiêu thụ khi cập nhật thành công; có thể dùng reservation có TTL nếu cần xử lý KDF ngoài transaction.
+Reset flows must handle single-use tokens carefully: if a token is consumed before KDF and the verifier-update transaction complete, users lose reset capability. Order transactions/consumption so tokens are marked consumed only upon successful update; use TTL-bounded reservations if KDF executes outside the transaction.
 
-## 13. Không để telemetry làm auth service quá tải
+## 13. Do Not Let Telemetry Overload the Auth Service
 
-Trong một đợt traffic spike, số span, log và exception cũng tăng. Nếu exporter đồng bộ hoặc queue không giới hạn, observability có thể làm tăng latency và memory pressure của auth service.
+During traffic spikes, spans, logs, and exceptions surge too. Synchronous exporters or unbounded queues in observability pipelines can add latency and memory pressure to the auth service.
 
-Có thể suy giảm:
+Acceptable degradations:
 
-- Giảm sampling của trace thành công bình thường.
-- Giới hạn số span và attributes mỗi trace.
-- Drop debug logs hoặc sampling log không thiết yếu.
-- Dùng exporter queue hữu hạn và timeout.
-- Bỏ baggage/attributes không cần thiết.
+- Lower sampling rates on routine successful traces.
+- Cap spans and attributes per trace.
+- Drop debug logs or sample non-essential logs.
+- Use finite exporter queues and timeouts.
+- Strip unnecessary baggage/attributes.
 
-Không nên:
+Never:
 
-- Tắt audit event bắt buộc mà không có kế hoạch thay thế.
-- Ghi password/verifier vào log để “đỡ cần tracing”.
-- Chặn login vô hạn để chờ collector.
-- Gửi telemetry production vào backend không được phê duyệt.
+- Disable mandatory audit events without a replacement plan.
+- Log passwords/verifiers to "avoid needing tracing."
+- Block logins indefinitely waiting for a collector.
+- Send production telemetry to unapproved backends.
 
-Tách **trace sampling** khỏi **audit durability**. Audit quan trọng có thể ghi vào transactional outbox trong cùng transaction credential; worker chuyển tiếp sau. Nếu outbox đầy hoặc audit store bắt buộc unavailable, hành động nhạy cảm có thể phải từ chối theo policy.
+Separate **trace sampling** from **audit durability**. Critical audits can write to a transactional outbox inside the credential transaction for worker forwarding later. If the outbox fills or a mandatory audit store is unavailable, sensitive actions may need to fail per policy.
 
-## 14. Rate limiting nhiều tầng
+## 14. Multi-Layered Rate Limiting
 
-Rate limiting giảm lượng request có thể đi tới KDF, nhưng cần tránh tạo denial of service cho người dùng hợp lệ.
+Rate limiting reduces requests reaching KDFs while avoiding denial of service for legitimate users.
 
-| Tầng | Khóa/chiều giới hạn | Mục đích |
+| Layer | Key/Dimension | Purpose |
 | --- | --- | --- |
-| Edge/gateway | IP/network, route, global request rate | Chặn burst lớn trước khi vào ứng dụng |
-| Account | Account key đã canonicalize, trạng thái rủi ro | Giảm thử đoán tập trung vào một account |
-| Device/session risk | Tín hiệu thiết bị đã được đánh giá | Bổ sung ngữ cảnh, không dùng làm định danh tuyệt đối |
-| KDF pool | Số phép verify/hash đang chạy | Bảo vệ RAM/CPU trực tiếp |
-| Global service | Tổng KDF concurrency/throughput | Bảo vệ cụm khi nhiều pod cùng tải |
-| Recovery | Request reset/email/SMS theo account/source | Chống spam và account enumeration |
+| Edge/gateway | IP/network, route, global request rate | Block large bursts before hitting the app |
+| Account | Canonicalized account key, risk state | Curb guessing focused on one account |
+| Device/session risk | Evaluated device signals | Add context; never use as absolute identity |
+| KDF pool | Active verify/hash operations | Directly protect RAM/CPU |
+| Global service | Total KDF concurrency/throughput | Protect cluster when many pods are loaded |
+| Recovery | Reset/email/SMS requests per account/source | Curb spam and account enumeration |
 
-**Không chỉ lock account sau một số lần sai cố định** nếu attacker có thể cố ý khóa tài khoản nạn nhân. Kết hợp delay/rate limit, risk signal, MFA và thông báo phù hợp. Không ghi nhận KDF unavailable như một lần nhập sai password.
+**Never lock accounts solely after a fixed count of wrong tries** if attackers can deliberately lock victims' accounts. Combine delays/rate limits, risk signals, MFA, and appropriate notifications. Never count KDF unavailability as a wrong password attempt.
 
-### Account key cần được bảo vệ
+### Account Keys Must Be Protected
 
-Nếu dùng email/username làm khóa rate limit, canonicalization phải nhất quán với account lookup; không log khóa thô nếu chứa PII. Có thể dùng keyed hash nội bộ cho metric/correlation khi cần, nhưng khóa HMAC phải được quản lý riêng và dữ liệu này không thay thế audit.
+If using emails/usernames as rate-limit keys, canonicalization must match account lookups; never log raw keys containing PII. Internal keyed hashes can be used for metrics/correlation when needed, provided the HMAC key is managed separately and such data does not replace auditing.
 
-## 15. Autoscaling: hữu ích nhưng không thay admission control
+## 15. Autoscaling: Helpful, Not a Substitute for Admission Control
 
-Autoscaling có thể tăng số pod khi CPU/RAM/queue tăng, nhưng password KDF tạo ra một số đặc điểm:
+Autoscaling can add pods when CPU/RAM/queues rise, yet password KDFs introduce specific quirks:
 
-- Pod mới cần thời gian khởi động và nạp thư viện/native runtime.
-- Tăng pod cũng tăng tổng số phép KDF đồng thời, có thể đẩy database/KMS/session store vào quá tải.
-- Nếu node không đủ RAM, scheduler có thể đặt pod vào node gây memory pressure.
-- Scale-out theo CPU có thể đến quá muộn khi Argon2id đã làm memory pressure tăng.
-- Scale-in khi còn KDF đang chạy có thể làm request bị gián đoạn hoặc retry.
+- New pods take time to boot and load libraries/native runtimes.
+- More pods also raise total concurrent KDFs, potentially overloading database/KMS/session store.
+- If nodes lack RAM, the scheduler may trigger node-wide memory pressure.
+- CPU-based scale-out can arrive too late after Argon2id has already driven up memory pressure.
+- Scaling in while KDFs are executing can interrupt requests or trigger retries.
 
-Do đó:
+Therefore:
 
-1. Dùng **admission control cục bộ** ngay cả khi có autoscaling.
-2. Đặt resource requests/limits phản ánh peak KDF và overhead.
-3. Scale theo nhiều tín hiệu: CPU, RSS/memory pressure, active KDF, queue wait, request latency.
-4. Có startup/readiness và graceful shutdown để drain tác vụ đang chạy.
-5. Giới hạn tổng concurrency toàn cụm, không chỉ mỗi pod.
-6. Kiểm tra downstream capacity trước khi tăng số pod.
+1. Enforce **local admission control** even with autoscaling enabled.
+2. Set resource requests/limits reflecting peak KDFs plus overhead.
+3. Scale on multiple signals: CPU, RSS/memory pressure, active KDFs, queue wait, request latency.
+4. Implement startup/readiness probes and graceful shutdown to drain running tasks.
+5. Cap cluster-wide concurrency, not just per-pod.
+6. Check downstream capacity before raising pod counts.
 
-Autoscaling không làm cho một cấu hình KDF bất hợp lý trở nên an toàn. Benchmark và resource budget vẫn là nền tảng.
+Autoscaling cannot make an unreasonable KDF config safe. Benchmarks and resource budgets remain foundational.
 
-## 16. Multi-region và failover capacity
+## 16. Multi-Region and Failover Capacity
 
-Nếu một region gặp sự cố, traffic có thể chuyển sang region còn lại. Nếu region đích vốn chạy gần ngưỡng capacity, failover toàn bộ có thể làm nó sụp theo.
+If one region fails, traffic may shift to a surviving region. If the target region already runs near capacity, full failover can take it down too.
 
-Kế hoạch failover cần biết:
+Failover plans must establish:
 
-- KDF capacity khả dụng của region đích dưới tải failover.
-- Database replica/primary có consistency đủ cho credential và credential version không.
-- KMS/HSM có thể truy cập key/pepper cần thiết từ region đích không.
-- Session store và revoke state có nhất quán theo yêu cầu không.
-- Profile Argon2id/scrypt/bcrypt/PBKDF2 nào được hỗ trợ ở region đó.
-- Rate limit và global concurrency có phối hợp xuyên region không.
+- Available KDF capacity in the target region under failover load.
+- Whether database replicas/primaries provide adequate consistency for credentials and credential versions.
+- Whether KMS/HSM keys/peppers are accessible from the target region.
+- Whether session stores and revocation state meet consistency requirements.
+- Which Argon2id/scrypt/bcrypt/PBKDF2 profiles are supported in that region.
+- Whether rate limits and global concurrency coordinate across regions.
 
-**Không giảm cost ở region failover để nhận được nhiều login hơn.** Nếu capacity không đủ, shed traffic theo policy, ưu tiên các chức năng quan trọng và trả unavailable cho phần không thể phục vụ an toàn.
+**Never lower costs in a failover region just to accept more logins.** If capacity falls short, shed traffic per policy, prioritize critical functions, and return unavailable for load that cannot be served safely.
 
-Nếu dùng local rate limit ở từng region, attacker có thể phân tán request qua nhiều region để vượt tổng quota. Cần giới hạn global hoặc risk control tương ứng khi threat model yêu cầu.
+With strictly local regional rate limits, attackers can spread requests across regions to exceed aggregate quotas. Enforce global limits or cross-region risk controls when required by your threat model.
 
-## 17. Graceful shutdown, cancellation và request timeout
+## 17. Graceful Shutdown, Cancellation, and Request Timeouts
 
-Một request HTTP có thể bị client hủy trong khi native KDF vẫn đang chạy. Nếu server lập tức giải phóng semaphore khi coroutine bị cancel, nó có thể nhận thêm KDF mới trong khi tác vụ cũ vẫn tiêu thụ RAM/CPU.
+An HTTP request can be cancelled by the client while a native KDF continues running. If the server immediately frees the semaphore when the coroutine cancels, it can admit a new KDF while the old one still consumes RAM/CPU.
 
-Các nguyên tắc:
+Principles:
 
-- Theo dõi **thời gian thực của KDF worker**, không chỉ thời gian sống của HTTP request.
-- Không giải phóng slot cho tới khi native task thực sự kết thúc.
-- Khi shutdown, ngừng nhận KDF mới, drain tác vụ trong giới hạn thời gian.
-- Không kill worker theo cách làm memory accounting sai.
-- Nếu vượt shutdown deadline, ghi nhận tác vụ bị gián đoạn và để client retry theo policy; không cấp session.
-- Giữ queue hữu hạn và không lưu password vào persistent queue.
+- Track the **actual execution time of KDF workers**, not just HTTP request lifetime.
+- Never release slots until the native task truly finishes.
+- On shutdown, stop admitting new KDFs and drain tasks within a bounded time.
+- Never kill workers in ways that corrupt memory accounting.
+- Past the shutdown deadline, record interrupted tasks and let clients retry per policy; issue no sessions.
+- Keep queues finite and never persist passwords to durable queues.
 
-Không phải thư viện native nào cũng hỗ trợ cancellation an toàn. Kiểm tra hành vi thực tế của runtime và binding được dùng.
+Not all native libraries support safe cancellation. Verify actual behavior of your runtime and bindings.
 
-## 18. Metrics và alert cho graceful degradation
+## 18. Metrics and Alerts for Graceful Degradation
 
-Để biết hệ thống đang suy giảm ở đâu, cần metric tách biệt:
+To pinpoint where the system is degrading, separate metrics clearly:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `kdf_active_operations` | Số KDF đang thực thi |
-| `kdf_admission_rejected_total` | Số request bị từ chối do hết slot |
-| `kdf_queue_wait_seconds` | Thời gian chờ nếu có queue hữu hạn |
-| `kdf_verify_duration_seconds` | Latency verify theo scheme/profile bucket |
-| `kdf_hash_duration_seconds` | Latency tạo hash mới |
-| `kdf_memory_peak_bytes` | Peak memory được đo/ước lượng ở worker hoặc pod |
-| `kdf_worker_utilization` | Mức sử dụng worker pool |
-| `auth_rate_limited_total` | Request bị rate limit |
-| `auth_unavailable_total` | Verify không thể hoàn tất do dependency/resource |
-| `password_rehash_skipped_total` | Rehash tùy chọn bị trì hoãn |
-| `password_rehash_cas_conflict_total` | CAS conflict khi cập nhật verifier |
-| `auth_login_p95_p99_seconds` | Trải nghiệm tổng thể |
-| `db_pool_wait_seconds` | Thời gian chờ connection DB |
-| `kms_request_errors_total` | Lỗi lấy pepper/key |
-| `telemetry_export_dropped_total` | Span/log không thiết yếu bị drop |
+| `kdf_active_operations` | KDFs currently executing |
+| `kdf_admission_rejected_total` | Requests rejected for lack of slots |
+| `kdf_queue_wait_seconds` | Wait time if using a finite queue |
+| `kdf_verify_duration_seconds` | Verify latency by scheme/profile bucket |
+| `kdf_hash_duration_seconds` | New hash generation latency |
+| `kdf_memory_peak_bytes` | Measured/estimated peak memory per worker or pod |
+| `kdf_worker_utilization` | Worker pool utilization |
+| `auth_rate_limited_total` | Rate-limited requests |
+| `auth_unavailable_total` | Verifies unable to complete due to dependency/resource |
+| `password_rehash_skipped_total` | Deferred optional rehashes |
+| `password_rehash_cas_conflict_total` | CAS conflicts updating verifiers |
+| `auth_login_p95_p99_seconds` | End-to-end user experience |
+| `db_pool_wait_seconds` | Time waiting for DB connections |
+| `kms_request_errors_total` | Pepper/key retrieval errors |
+| `telemetry_export_dropped_total` | Dropped non-essential spans/logs |
 
-Không dùng account ID, email, password, verifier, trace ID hoặc token làm metric label có cardinality cao. Ghi theo scheme, policy version, region, outcome enum và bucket đã được phê duyệt.
+Never use high-cardinality labels like account ID, email, password, verifier, trace ID, or token. Emit approved schemes, policy versions, regions, outcome enums, and buckets.
 
-### Alert nên gắn với hành động
+### Alerts Should Pair With Actions
 
-- Active KDF chạm cap liên tục → kiểm tra load shedding và capacity.
-- p99 tăng kèm RSS tăng → xem Argon2id/scrypt concurrency.
-- CPU throttling tăng → xem bcrypt/PBKDF2 worker và quota.
-- Rehash skipped tăng → theo dõi backlog và thời hạn legacy.
-- Unavailable tăng nhưng mismatch ổn định → điều tra resource/KMS/DB thay vì khóa account.
-- Telemetry drop tăng → giảm instrumentation hoặc tăng collector capacity; không tăng KDF cost/giảm KDF cost tùy tiện.
+- Active KDFs continuously hitting cap → check load shedding and capacity.
+- Rising p99 alongside rising RSS → inspect Argon2id/scrypt concurrency.
+- Rising CPU throttling → inspect bcrypt/PBKDF2 workers and quotas.
+- Rising skipped rehashes → monitor backlog and legacy retirement deadlines.
+- Unavailable rising while mismatches stay flat → investigate resources/KMS/DB rather than locking accounts.
+- Rising telemetry drops → trim instrumentation or scale collectors; never arbitrarily raise or lower KDF costs.
 
-## 19. Runbook khi password KDF quá tải
+## 19. Runbook When Password KDFs Overload
 
-### Giai đoạn 1: xác nhận và khoanh vùng
+### Phase 1: Confirm and Scope
 
-1. Xác nhận login latency, 429/503, KDF active, queue wait, RSS, CPU throttling.
-2. Phân biệt traffic burst hợp lệ, credential stuffing, bot, retry storm và dependency outage.
-3. Xác định scheme/profile gây áp lực: Argon2id/scrypt memory hay bcrypt/PBKDF2 CPU.
-4. Kiểm tra DB pool, KMS, MFA và session store để tránh nhầm bottleneck.
-5. Kiểm tra có release/parameter change/rehash rollout mới hay không.
+1. Confirm login latency, 429/503s, active KDFs, queue wait, RSS, and CPU throttling.
+2. Distinguish legitimate bursts, credential stuffing, bots, retry storms, and dependency outages.
+3. Identify the pressured scheme/profile: Argon2id/scrypt memory vs. bcrypt/PBKDF2 CPU.
+4. Check DB pools, KMS, MFA, and session stores to avoid misidentifying the bottleneck.
+5. Check for recent releases, parameter changes, or rehash rollouts.
 
-### Giai đoạn 2: bảo vệ capacity
+### Phase 2: Protect Capacity
 
-1. Bật/siết admission control và bounded concurrency.
-2. Áp dụng rate limit theo edge/account/global policy.
-3. Reject sớm khi hết slot; dùng 429 cho quota caller và 503 cho capacity/dependency.
-4. Giảm trace sampling/debug logs và các công việc không thiết yếu.
-5. Tạm bỏ rehash tùy chọn nếu legacy verifier vẫn được chấp nhận.
-6. Tạm hạn chế signup hoặc password change/reset theo cách trả retryable error, không lưu plaintext.
-7. Giữ MFA, password verify, pepper và authorization bắt buộc.
+1. Enable/tighten admission control and bounded concurrency.
+2. Enforce edge/account/global rate-limit policies.
+3. Fail fast when slots are exhausted; use 429 for caller quotas and 503 for capacity/dependencies.
+4. Lower trace sampling/debug logs and non-essential tasks.
+5. Temporarily pause optional rehashes if legacy verifiers remain accepted.
+6. Temporarily throttle signups or password changes/resets via retryable errors without storing plaintext.
+7. Maintain mandatory MFA, password verification, peppering, and authorization.
 
-### Giai đoạn 3: khôi phục và xác minh
+### Phase 3: Recover and Verify
 
-1. Scale hoặc route tới worker có capacity phù hợp nếu downstream còn đủ tài nguyên.
-2. Theo dõi active KDF, queue, p95/p99 và tỷ lệ unavailable.
-3. Kiểm tra request cancellation không làm giải phóng slot quá sớm.
-4. Xác nhận các thao tác password change/reset bị từ chối không để lại trạng thái một phần.
-5. Đảm bảo session không được cấp khi password verify/MFA/session store chưa hoàn tất.
-6. Khi tải ổn định, bật lại rehash theo canary và quota.
-7. Đánh giá số verifier legacy còn lại theo account và kế hoạch nâng cấp.
+1. Scale or route to appropriately sized workers if downstream dependencies have headroom.
+2. Watch active KDFs, queues, p95/p99, and unavailable rates.
+3. Verify request cancellation is not freeing slots prematurely.
+4. Confirm rejected password changes/resets left no partial state.
+5. Verify no sessions were issued when password verify/MFA/session store did not complete.
+6. Once load stabilizes, re-enable rehashes via canary and quotas.
+7. Assess remaining legacy verifiers by account and upgrade plans.
 
-### Giai đoạn 4: hậu kiểm
+### Phase 4: Postmortem
 
-- Tìm nguyên nhân: benchmark sai, concurrency quá cao, retry storm, bot, rollout cost hay thiếu capacity.
-- Cập nhật capacity model và alert threshold.
-- Kiểm tra log/trace không chứa password, verifier, pepper hoặc token.
-- Ghi nhận số request bị từ chối, thời gian degraded và ảnh hưởng người dùng.
-- Không tuyên bố sự cố đã khắc phục nếu còn verifier không thể verify hoặc dependency bảo mật đang fail-open.
+- Identify root cause: bad benchmarks, excessive concurrency, retry storms, bots, cost rollout, or insufficient capacity.
+- Update capacity models and alert thresholds.
+- Audit logs/traces to confirm zero passwords, verifiers, peppers, or tokens leaked.
+- Record rejected requests, degraded duration, and user impact.
+- Never declare the incident resolved while verifiers remain unverifiable or security dependencies fail open.
 
-## 20. Ma trận hành vi khi từng thành phần lỗi
+## 20. Failure Behavior Matrix by Component
 
-| Thành phần lỗi | Hành vi an toàn | Hành vi không được phép |
+| Failed Component | Safe Behavior | Forbidden Behavior |
 | --- | --- | --- |
-| KDF pool đầy | Reject/retry có kiểm soát; bounded wait nếu policy cho phép | Tạo KDF không giới hạn hoặc dùng hash nhanh |
-| Argon2id memory allocation lỗi | Unavailable, đo và phục hồi capacity | Bỏ qua verify hoặc giảm m/t/p tự động |
-| bcrypt/PBKDF2 CPU bão hòa | Limit worker/throughput, shed traffic | Chấp nhận password mà chưa verify |
-| Credential DB lỗi | Fail closed, circuit breaker | Dùng verifier không rõ nguồn hoặc cache stale ngoài policy |
-| Pepper KMS lỗi | Unavailable, giữ key requirement | Verify không pepper |
-| MFA provider lỗi | Retry/recovery phù hợp | Bỏ MFA bắt buộc |
-| Session store lỗi | Không cấp session, retry có giới hạn | Trả login success nhưng không có session state |
-| Telemetry collector lỗi | Drop noncritical spans, bounded exporter | Chặn KDF vô hạn để chờ collector |
-| Audit store lỗi | Durable outbox hoặc từ chối thao tác nhạy cảm theo policy | Âm thầm bỏ audit bắt buộc |
-| Email/SMS lỗi sau reset | Outbox retry; trạng thái credential rõ | Gửi plaintext password hoặc token qua log |
-| Autoscaler lỗi | Admission control tại service, shed traffic | Tin rằng scale sẽ tự giải quyết |
-| Region failover | Capacity-aware routing và quota | Dồn toàn bộ traffic vượt capacity region đích |
+| KDF pool full | Controlled reject/retry; bounded wait if policy permits | Spawning unbounded KDFs or using fast hashes |
+| Argon2id memory allocation error | Unavailable; measure and restore capacity | Skipping verify or lowering m/t/p automatically |
+| bcrypt/PBKDF2 CPU saturation | Cap workers/throughput, shed traffic | Accepting passwords without verifying |
+| Credential DB error | Fail closed, circuit breaker | Using untrusted verifiers or stale caches outside policy |
+| Pepper KMS error | Unavailable, preserve key requirement | Verifying without pepper |
+| MFA provider error | Appropriate retry/recovery | Bypassing mandatory MFA |
+| Session store error | Do not issue session, bounded retries | Returning login success with no session state |
+| Telemetry collector error | Drop non-critical spans, bounded exporter | Blocking KDFs indefinitely for collector |
+| Audit store error | Durable outbox or reject sensitive action per policy | Silently dropping mandatory audits |
+| Email/SMS error after reset | Outbox retry; clear credential state | Sending plaintext passwords or tokens to logs |
+| Autoscaler failure | Service-level admission control, shed traffic | Relying on scaling to self-heal |
+| Region failover | Capacity-aware routing and quotas | Dumping full traffic past target region's capacity |
 
-## 21. Tình huống tự đánh giá
+## 21. Self-Assessment Scenarios
 
-### Tình huống A — Argon2id làm pod OOM
+### Scenario A — Argon2id Causes Pod OOM
 
-Một pod chạy profile Argon2id 64 MiB và nhận 30 request đồng thời. RSS vượt memory limit và container bị OOM-kill.
+A pod runs a 64 MiB Argon2id profile and receives 30 concurrent requests. RSS exceeds memory limit and the container is OOM-killed.
 
-**Câu hỏi:** Nên giảm memory cost xuống 8 MiB ngay trong handler?
+**Question:** Should we lower memory cost to 8 MiB directly inside the handler?
 
-**Gợi ý trả lời:** Không. Giới hạn concurrency/admission theo ngân sách RAM, từ chối sớm khi hết slot, kiểm tra retry storm và benchmark capacity. Thay đổi work factor là policy change có phê duyệt, không điều chỉnh theo từng request.
+**Suggested Answer:** No. Bound concurrency/admission to the RAM budget, fail fast when slots run out, inspect retry storms, and benchmark capacity. Changing work factors is an approved policy change, not a per-request adjustment.
 
-### Tình huống B — PBKDF2 CPU saturation
+### Scenario B — PBKDF2 CPU Saturation
 
-Một hệ thống dùng PBKDF2 với iteration count cao. CPU throttling tăng, request queue kéo dài nhưng RAM vẫn còn.
+A system uses PBKDF2 with a high iteration count. CPU throttling rises and request queues lengthen while RAM remains available.
 
-**Câu hỏi:** Chỉ thêm RAM có giải quyết không?
+**Question:** Will simply adding RAM fix it?
 
-**Gợi ý trả lời:** Không. Cần giới hạn worker/concurrency, đo CPU time, quota và throughput; scale CPU có kiểm soát hoặc shed traffic. Không giảm iterations tùy tiện.
+**Suggested Answer:** No. Bound workers/concurrency, measure CPU time, quotas, and throughput; scale CPU cleanly or shed traffic. Never lower iterations arbitrarily.
 
-### Tình huống C — Rehash làm login chậm gấp đôi
+### Scenario C — Rehash Doubles Login Latency
 
-Password verify thành công, nhưng ứng dụng lập tức chạy thêm Argon2id hash mới cho mọi tài khoản cũ. Trong spike, login p99 tăng mạnh.
+Password verification succeeds, yet the app immediately runs a new Argon2id hash for every old account. During spikes, login p99 surges.
 
-**Câu hỏi:** Có thể trì hoãn rehash không?
+**Question:** Can we defer rehashing?
 
-**Gợi ý trả lời:** Có, nếu verifier cũ vẫn được policy chấp nhận và không có incident bắt buộc nâng cấp. Ghi metric backlog, chỉ rehash khi còn capacity; không đưa password candidate vào queue.
+**Suggested Answer:** Yes, provided the old verifier remains policy-accepted and no incident mandates immediate upgrade. Emit backlog metrics and rehash only when capacity exists; never push candidate passwords into queues.
 
-### Tình huống D — KMS unavailable
+### Scenario D — KMS Unavailable
 
-Pepper cần thiết không lấy được từ KMS. Nhóm tạm bỏ pepper để login tiếp tục.
+The required pepper cannot be fetched from KMS. A team temporarily drops the pepper so logins continue.
 
-**Câu hỏi:** Vì sao đây không phải graceful degradation?
+**Question:** Why is this not graceful degradation?
 
-**Gợi ý trả lời:** Nó thay đổi security semantics và tạo đường verify yếu hơn. Phải fail closed, phục hồi KMS hoặc dùng recovery được xác minh.
+**Suggested Answer:** It alters security semantics and creates a weaker verification path. Fail closed, restore KMS, or use verified recovery.
 
-### Tình huống E — Request bị cancel
+### Scenario E — Cancelled Requests
 
-Client timeout sau 100 ms nhưng thread native Argon2id vẫn chạy 300 ms. Server giải phóng semaphore ngay khi HTTP task bị cancel và nhận thêm request.
+Clients time out after 100 ms while native Argon2id threads run 300 ms. The server frees the semaphore immediately upon HTTP task cancellation and admits more requests.
 
-**Câu hỏi:** Hậu quả và cách sửa?
+**Question:** What is the consequence and fix?
 
-**Gợi ý trả lời:** Số KDF thực tế vượt concurrency cap. Giữ slot cho tới khi worker/native future thực sự hoàn tất; kiểm tra cancellation semantics và drain khi shutdown.
+**Suggested Answer:** Actual KDF executions exceed the concurrency cap. Hold slots until the worker/native future actually finishes; verify cancellation semantics and drain on shutdown.
 
-### Tình huống F — Retry storm sau 503
+### Scenario F — Retry Storm After 503
 
-Mobile client tự retry login 5 lần ngay khi nhận 503. Nhiều client làm tải tăng thêm.
+Mobile clients automatically retry login 5 times immediately upon receiving 503. Many clients amplify load further.
 
-**Câu hỏi:** Cần điều chỉnh gì?
+**Question:** What adjustments are needed?
 
-**Gợi ý trả lời:** Retry-After phù hợp, exponential backoff với jitter, giới hạn retry; server reject sớm và không tự retry KDF vô hạn.
+**Suggested Answer:** Appropriate Retry-After, exponential backoff with jitter, retry caps; server fails fast and avoids infinite internal KDF retries.
 
-### Tình huống G — Audit collector chậm
+### Scenario G — Slow Audit Collector
 
-Trace exporter bị chậm khiến auth service chờ trước khi trả login response. Nhóm muốn tắt mọi logging và audit.
+The trace exporter slows down, stalling auth service responses. A team wants to turn off all logging and auditing.
 
-**Câu hỏi:** Có thể suy giảm phần nào?
+**Question:** Which parts can degrade?
 
-**Gợi ý trả lời:** Có thể giảm sampling/drop telemetry không thiết yếu và dùng bounded exporter. Audit bắt buộc phải có durable path như transactional outbox hoặc từ chối thao tác nhạy cảm theo policy; không âm thầm bỏ audit.
+**Suggested Answer:** Reduce sampling/drop non-essential telemetry and use bounded exporters. Mandatory audits need a durable path like a transactional outbox or rejecting sensitive actions per policy; never silently drop audits.
 
-### Tình huống H — Failover region
+### Scenario H — Region Failover
 
-Region A mất điện, toàn bộ login chuyển sang region B vốn chỉ có capacity cho 40% tải bình thường.
+Region A loses power, shifting all logins to Region B, which only has capacity for 40% of normal load.
 
-**Câu hỏi:** Nên giảm Argon2id cost để phục vụ 100%?
+**Question:** Should Region B lower Argon2id cost to serve 100%?
 
-**Gợi ý trả lời:** Không. Admission control, global quota, capacity-aware routing và thông báo retry; giữ verifier, pepper, MFA và session invariants. Không làm yếu password KDF để che thiếu capacity.
+**Suggested Answer:** No. Use admission control, global quotas, capacity-aware routing, and retry messages; preserve verifier, pepper, MFA, and session invariants. Never weaken password KDFs to mask missing capacity.
 
-## 22. Checklist graceful degradation cho password hashing
+## 22. Graceful Degradation Checklist for Password Hashing
 
-1. **Ghi rõ security invariants:** không cấp session khi chưa verify; không bỏ MFA/pepper/authorization.
-2. **Benchmark từng KDF:** Argon2id/scrypt memory, bcrypt/PBKDF2 CPU, p95/p99 và peak RSS.
-3. **Tính concurrency:** dựa trên ngân sách thực tế và headroom, không chỉ tham số KDF.
-4. **Admission control trước KDF:** giới hạn input, rate limit và kiểm tra slot.
-5. **Concurrency cap:** semaphore/pool hữu hạn ở từng pod và global capacity.
-6. **Queue hữu hạn:** ngắn, có deadline; ưu tiên reject sớm khi hết slot.
-7. **Không lưu plaintext:** không queue password, không log/trace/cache candidate.
-8. **Không downgrade:** không SHA-256 fallback, không giảm work factor theo tải.
-9. **Tách ưu tiên:** verify bắt buộc trước; rehash tùy chọn có thể trì hoãn nếu policy cho phép.
-10. **Không bỏ legacy an toàn:** nếu scheme đã bị cấm/compromised, dùng forced reset/recovery.
-11. **Mã lỗi chính xác:** mismatch khác 429, 503, KMS unavailable và malformed verifier.
-12. **Retry có kiểm soát:** Retry-After, exponential backoff, jitter và giới hạn tổng retry.
-13. **Circuit breaker:** áp dụng cho DB/KMS/session store theo fail-closed semantics.
-14. **Timeout/cancel an toàn:** không giải phóng slot trước khi KDF native kết thúc.
-15. **Telemetry bounded:** giảm sampling/debug span, giữ audit event bắt buộc.
-16. **Autoscaling có giới hạn:** xét CPU, RAM, queue, KDF active và downstream capacity.
-17. **Failover capacity:** kiểm tra global quota, region, KMS, DB và session consistency.
-18. **CAS và transaction:** không để rehash ghi đè password change/reset đồng thời.
-19. **Monitoring:** active KDF, reject, queue wait, RSS, p99, unavailable, rehash skipped và KMS errors.
-20. **Runbook:** có trigger, owner, kill switch write-only, recovery và hậu kiểm.
+1. **State security invariants clearly:** never issue sessions without verifying; never skip MFA/pepper/authorization.
+2. **Benchmark each KDF:** Argon2id/scrypt memory, bcrypt/PBKDF2 CPU, p95/p99, and peak RSS.
+3. **Size concurrency:** base on real budgets and headroom, not just KDF parameters.
+4. **Pre-KDF admission control:** input bounds, rate limits, and slot checks.
+5. **Concurrency caps:** finite semaphores/pools per pod and global capacity.
+6. **Finite queues:** short, with deadlines; prefer failing fast when out of slots.
+7. **Never store plaintext:** never queue passwords, never log/trace/cache candidates.
+8. **No downgrades:** no SHA-256 fallbacks, no lowering work factors under load.
+9. **Separate priorities:** mandatory verify first; optional rehash deferrable if policy allows.
+10. **Handle banned legacy safely:** if a scheme is banned/compromised, enforce forced reset/recovery.
+11. **Accurate error codes:** distinguish mismatch from 429, 503, KMS unavailable, and malformed verifiers.
+12. **Controlled retries:** Retry-After, exponential backoff, jitter, and total retry caps.
+13. **Circuit breakers:** apply to DB/KMS/session store with fail-closed semantics.
+14. **Safe timeouts/cancellations:** never free slots before native KDF terminates.
+15. **Bounded telemetry:** cut sampling/debug spans; keep mandatory audit events.
+16. **Bounded autoscaling:** evaluate CPU, RAM, queues, active KDFs, and downstream capacity.
+17. **Failover capacity:** verify global quotas, regions, KMS, DB, and session consistency.
+18. **CAS and transactions:** prevent rehashes from overwriting concurrent password changes/resets.
+19. **Monitoring:** active KDFs, rejections, queue wait, RSS, p99, unavailable, skipped rehashes, and KMS errors.
+20. **Runbooks:** triggers, owners, write-only kill switches, recovery, and postmortems.
 
-**Graceful degradation cho password hashing là giữ nguyên chất lượng xác minh trong giới hạn tài nguyên có thể kiểm soát.** Khi KDF quá tải, hệ thống nên giới hạn concurrency, rate limit, từ chối sớm và trì hoãn những việc tùy chọn như rehash nếu verifier cũ còn được chấp nhận. Nó phải tiếp tục yêu cầu password verify, MFA, pepper và session policy; không lưu password vào queue, không tự giảm cost hoặc dùng hash nhanh thay thế. Khi kết hợp capacity model cho Argon2id/scrypt/bcrypt/PBKDF2, admission control, timeout/cancellation đúng, telemetry bounded và runbook rõ ràng, dịch vụ có thể suy giảm có kiểm soát mà không biến sự cố availability thành lỗ hổng xác thực.
+**Graceful degradation for password hashing means preserving verification quality within controllable resource bounds.** When KDFs overload, systems should cap concurrency, rate limit, fail fast, and defer optional tasks like rehashing if old verifiers remain accepted. They must continue requiring password verification, MFA, peppers, and session policies; never queue passwords, never auto-lower costs, and never substitute fast hashes. By combining capacity models for Argon2id/scrypt/bcrypt/PBKDF2, admission control, proper timeout/cancellation handling, bounded telemetry, and clear runbooks, services can degrade gracefully without turning an availability incident into an authentication vulnerability.

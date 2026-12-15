@@ -1,238 +1,238 @@
-# Security key trong MFA và vòng đời danh tính IAM
+# Security Keys in MFA and IAM Identity Lifecycle
 
-## 1. Security key là gì?
+## 1. What is a security key?
 
-**Security key (khóa bảo mật)** thường là một thiết bị xác thực phần cứng cầm tay hỗ trợ những giao thức như **FIDO2/WebAuthn** và, ở một số hệ thống cũ, **FIDO U2F**. Thiết bị có thể kết nối với máy tính hoặc điện thoại qua USB, NFC hoặc phương thức được nhà sản xuất hỗ trợ. Thay vì yêu cầu người dùng nhập một mã OTP có thể bị lừa lấy, security key sử dụng **cặp khóa mật mã bất đối xứng** để chứng minh quyền kiểm soát một credential đã đăng ký cho dịch vụ.
+A **security key** is typically a portable hardware authentication device supporting protocols such as **FIDO2/WebAuthn** and, in some legacy systems, **FIDO U2F**. The device can connect to a computer or phone via USB, NFC, or manufacturer-supported transports. Instead of asking users to type an OTP code that can be phished, a security key uses an **asymmetric cryptographic key pair** to prove control of a credential registered to a service.
 
-Ví dụ, nhân viên mở cổng đăng nhập công ty, nhập tên tài khoản rồi được yêu cầu xác thực bằng khóa bảo mật. Trình duyệt tương tác với security key; người dùng chạm vào thiết bị và, nếu chính sách yêu cầu, nhập PIN hoặc thực hiện xác minh sinh trắc học tại authenticator. Security key ký một thử thách do dịch vụ phát ra; máy chủ xác minh chữ ký bằng **khóa công khai đã lưu**. Khóa riêng không cần gửi tới máy chủ.
+For example, an employee opens the corporate login portal, enters their account name, and is prompted to authenticate with a security key. The browser interacts with the security key; the user touches the device and, if required by policy, enters a PIN or performs biometric verification on the authenticator. The security key signs a challenge issued by the service; the server verifies the signature using the **stored public key**. The private key never needs to be sent to the server.
 
-Chủ đề thuộc chương **MFA** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**: học quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)** từ xác minh, tạo tài khoản và cấp quyền đến rà soát, thu hồi; liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm quyền truy cập tồn dư. Trong vòng đời này, security key là một **authenticator** phải được đăng ký, quản lý, khôi phục và gỡ bỏ đúng thời điểm, chứ không phải một vai trò hay quyền nghiệp vụ.
+This topic belongs to the **MFA** chapter of module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**: learning **Joiner–Mover–Leaver (JML)** identity lifecycle management from proofing, account creation, and provisioning to review and revocation; connecting **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing residual access. In this lifecycle, a security key is an **authenticator** that must be enrolled, managed, recovered, and removed at the right time—not a role or business permission.
 
-### Phân biệt các thành phần
+### Distinguishing components
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Examples |
 |---|---|---|
-| **Identity** | Danh tính đang được quản lý | Employee ID do HRIS xác nhận |
-| **Account** | Bản ghi đăng nhập ở IdP/ứng dụng | Tài khoản nhân viên trong IdP |
-| **Authenticator** | Công cụ chứng minh quyền kiểm soát khi đăng nhập | Security key FIDO2, passkey |
-| **Credential** | Vật liệu/định danh mật mã gắn với RP | Khóa công khai và credential ID đã đăng ký |
-| **Authorization** | Quyết định được làm gì sau xác thực | Finance-Reader, quyền phê duyệt |
-| **Session** | Trạng thái đăng nhập đã cấp | Cookie phiên hoặc token được cấp sau xác thực |
+| **Identity** | The identity being managed | Employee ID verified by HRIS |
+| **Account** | Login record at IdP/application | Employee account in IdP |
+| **Authenticator** | Tool proving control at login | FIDO2 security key, passkey |
+| **Credential** | Cryptographic material/identifier bound to RP | Registered public key and credential ID |
+| **Authorization** | Decision on what is permitted post-authN | Finance-Reader, approval rights |
+| **Session** | Granted login state | Session cookie or token issued post-authN |
 
-**Security key chứng minh quyền sử dụng một credential, không tự chứng minh danh tính pháp lý hoặc quyền truy cập của người cầm nó.** Identity proofing, authorization và kiểm soát phiên vẫn là các bước riêng biệt.
+**A security key proves permission to use a credential, not automatically the legal identity or access permissions of whoever holds it.** Identity proofing, authorization, and session control remain separate steps.
 
-## 2. Vì sao security key hữu ích hơn nhiều phương thức MFA truyền thống?
+## 2. Why are security keys more useful than many traditional MFA methods?
 
-Mật khẩu, mã OTP và thông báo push có thể bị lừa đưa vào trang giả hoặc bị tấn công theo những cách khác nhau. Với **WebAuthn**, credential được liên kết mật mã với **Relying Party (RP)**, và trình duyệt/authenticator tham gia kiểm tra ngữ cảnh nguồn gốc. Trang giả không thể đơn giản nhận một mã sáu chữ số rồi phát lại cho trang thật để hoàn thành WebAuthn cùng cách với OTP.
+Passwords, OTP codes, and push notifications can be tricked onto fake pages or attacked in various ways. With **WebAuthn**, credentials are cryptographically bound to the **Relying Party (RP)**, and the browser/authenticator participate in origin context checks. A fake page cannot simply receive a six-digit code and replay it to the real site to complete WebAuthn the way it can with OTPs.
 
-| Cơ chế | Người dùng thường thao tác | Khả năng chống phishing và giới hạn |
+| Mechanism | Typical user action | Phishing resistance and limits |
 |---|---|---|
-| **Mật khẩu** | Gõ bí mật | Có thể bị đánh cắp và dùng lại ở trang giả |
-| **SMS/TOTP OTP** | Sao chép mã một lần | Mã có thể bị proxy hoặc người dùng cung cấp cho kẻ lừa đảo |
-| **Push approval đơn giản** | Bấm chấp nhận | Có thể bị lừa phê duyệt hoặc chịu MFA fatigue nếu thiết kế yếu |
-| **FIDO2 security key** | Chạm khóa, PIN/biometric khi yêu cầu | Chống phishing nhờ ràng buộc RP/origin; vẫn phải bảo vệ phiên và thiết bị |
-| **Passkey đồng bộ** | Xác nhận bằng thiết bị hoặc trình quản lý thông tin xác thực | Có thể dùng WebAuthn chống phishing, nhưng đặc tính lưu/sync khóa khác security key gắn phần cứng |
+| **Password** | Type secret | Can be stolen and reused on fake sites |
+| **SMS/TOTP OTP** | Copy one-time code | Codes can be proxied or handed to phishers by the user |
+| **Simple push approval** | Tap approve | Can be tricked into approving or hit by MFA fatigue if weakly designed |
+| **FIDO2 security key** | Touch key, PIN/biometric when required | Phishing-resistant via RP/origin binding; still must protect sessions and devices |
+| **Synced passkey** | Confirm via device or credential manager | Can use phishing-resistant WebAuthn, though key storage/sync traits differ from hardware-bound keys |
 
-Tính **phishing-resistant** của WebAuthn là ưu điểm trọng tâm, nhưng cần nhận định đúng phạm vi: nếu kẻ tấn công đã có **cookie phiên**, đã chiếm quyền endpoint hoặc lừa người dùng thực hiện một **giao dịch được phép**, chỉ sở hữu security key không đủ ngăn mọi thiệt hại. Cần kết hợp giám sát phiên, bảo vệ endpoint, RBAC/ABAC và chính sách ứng dụng.
+WebAuthn's **phishing-resistant** property is a core strength, yet its scope must be accurately understood: if an attacker already holds a **session cookie**, has compromised the endpoint, or tricks the user into performing an **authorized transaction**, possessing a security key alone cannot prevent all damage. Session monitoring, endpoint defense, RBAC/ABAC, and app policies must work together.
 
-## 3. Các thành phần trong kiến trúc FIDO2/WebAuthn
+## 3. Components in FIDO2/WebAuthn architecture
 
-FIDO2 gồm những thành phần và giao thức cần phân biệt:
+FIDO2 includes components and protocols that should be distinguished:
 
-- **WebAuthn:** giao diện web/API và mô hình xác thực khóa công khai giữa trình duyệt hoặc client và **Relying Party (RP)**.
-- **CTAP (Client to Authenticator Protocol):** giao thức để client giao tiếp với authenticator ngoài, chẳng hạn security key USB/NFC; FIDO2 thường gắn với **CTAP2**.
-- **Authenticator:** thiết bị/phần mềm có khả năng tạo và sử dụng cặp khóa. Có **roaming authenticator** (security key rời) và **platform authenticator** tích hợp trong máy/điện thoại.
-- **RP:** dịch vụ xác thực và giữ dữ liệu đăng ký cần thiết (credential ID, public key, chính sách).
-- **IdP:** trong doanh nghiệp thường là RP đối với việc đăng nhập trung tâm; ứng dụng nghiệp vụ dùng SSO để nhận kết quả đăng nhập.
+- **WebAuthn:** Web API/interface and public-key authentication model between the browser or client and the **Relying Party (RP)**.
+- **CTAP (Client to Authenticator Protocol):** Protocol for clients to talk to external authenticators such as USB/NFC security keys; FIDO2 typically pairs with **CTAP2**.
+- **Authenticator:** Device/software capable of generating and using key pairs. There are **roaming authenticators** (external security keys) and **platform authenticators** built into computers/phones.
+- **RP:** Service authenticating and holding needed registration data (credential ID, public key, policy).
+- **IdP:** In enterprises, typically the RP for centralized login; business apps use SSO to consume login results.
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng] --> B[Trình duyệt / WebAuthn client]
-    B <-->|CTAP2 khi áp dụng| K[Security key / authenticator]
-    B <-->|WebAuthn ceremony| I[IdP hoặc ứng dụng RP]
-    I --> V[Kho public key và trạng thái credential]
+    U[User] --> B[Browser / WebAuthn client]
+    B <-->|CTAP2 when applicable| K[Security key / authenticator]
+    B <-->|WebAuthn ceremony| I[IdP or RP application]
+    I --> V[Public key & credential state store]
     I --> S[SSO / federation]
-    S --> A[Ứng dụng doanh nghiệp]
-    A --> P[RBAC / ABAC và điều kiện truy cập]
+    S --> A[Enterprise applications]
+    A --> P[RBAC / ABAC & access conditions]
 ~~~
 
-Sơ đồ thể hiện cấu trúc phổ biến, không bắt buộc mọi doanh nghiệp phải dùng một IdP. Một ứng dụng có thể trực tiếp triển khai WebAuthn. **SCIM** chủ yếu phục vụ provisioning người dùng/nhóm và không tự thực hiện đăng ký khóa FIDO2; đăng ký/gỡ khóa thường qua API hoặc quy trình của **RP/IdP**.
+The diagram depicts a common architecture without forcing every enterprise to use one IdP. An application may implement WebAuthn directly. **SCIM** primarily handles user/group provisioning and does not enroll FIDO2 keys itself; key enrollment/removal generally occurs via **RP/IdP** APIs or workflows.
 
-### RP ID và origin
+### RP ID and origin
 
-**RP ID** thường là một miền hợp lệ của dịch vụ. Trình duyệt kiểm tra quan hệ giữa origin đang sử dụng và RP ID; server cũng phải kiểm tra **origin được phép** trong phản hồi. Credential được ràng buộc với RP ID, nên một trang phishing trên miền khác không thể tùy ý dùng credential đã đăng ký cho miền thật.
+The **RP ID** is typically a valid domain of the service. The browser validates the relationship between the active origin and the RP ID; the server must also verify the **allowed origin** in the response. Credentials are bound to the RP ID, so a phishing site on another domain cannot arbitrarily use credentials registered for the real domain.
 
-Triển khai không nên chỉ “nhìn thấy chữ ký hợp lệ” rồi cho phép đăng nhập. Phải kiểm tra **challenge, origin, RP ID hash, chữ ký, credential ID, user verification/presence, trạng thái credential** và các điều kiện protocol liên quan.
+Implementations must never merely "see a valid signature" and allow login. They must verify **challenge, origin, RP ID hash, signature, credential ID, user verification/presence, credential state**, and related protocol conditions.
 
-## 4. Bên trong security key lưu gì?
+## 4. What is stored inside a security key?
 
-Khi đăng ký WebAuthn, authenticator tạo hoặc quản lý một **cặp khóa** gắn với RP. Trong mô hình key-bound thông thường, **private key được bảo vệ bởi authenticator** và **public key được RP lưu** để xác minh. Credential ID giúp RP nhận diện bản ghi tương ứng; chi tiết cách authenticator lưu nội bộ phụ thuộc sản phẩm và loại credential.
+During WebAuthn registration, the authenticator creates or manages a **key pair** bound to the RP. In typical key-bound models, **the private key is protected by the authenticator** and **the public key is stored by the RP** for verification. The credential ID helps the RP locate the matching record; internal authenticator storage details depend on the product and credential type.
 
-### Dữ liệu của từng phía
+### Data on each side
 
-| Nơi lưu | Ví dụ dữ liệu | Nguyên tắc |
+| Storage location | Example data | Principle |
 |---|---|---|
-| **Security key** | Vật liệu khóa riêng và cơ chế bảo vệ, trạng thái PIN/biometric nếu hỗ trợ | Không xuất khóa riêng để đăng nhập qua kênh thông thường |
-| **IdP/RP** | Credential ID, public key, RP ID, chủ thể gắn với khóa, trạng thái, chính sách | Khóa công khai không phải mật khẩu; metadata vẫn cần bảo vệ |
-| **Trình duyệt/client** | Challenge, dữ liệu ceremony, thông tin origin | Không tự thay server validation |
-| **IAM/IGA** | Trạng thái đăng ký, nguồn phê duyệt, owner, ticket, mốc lifecycle | Không lưu private key trong bảng nghiệp vụ |
-| **Hệ thống kiểm toán** | Event ID, phương thức, thời điểm, kết quả, cảnh báo | Không ghi bí mật hay thông tin sinh trắc học thô |
+| **Security key** | Private key material and protection mechanisms, PIN/biometric state if supported | Never export private keys for routine login |
+| **IdP/RP** | Credential ID, public key, RP ID, bound principal, status, policy | Public keys are not passwords; metadata still needs protection |
+| **Browser/client** | Challenge, ceremony data, origin info | Never replaces server validation |
+| **IAM/IGA** | Enrollment status, approval source, owner, ticket, lifecycle milestones | Never store private keys in business tables |
+| **Audit system** | Event ID, method, timestamp, outcome, alerts | Never log secrets or raw biometric data |
 
-Với security key vật lý, nhiều loại credential được thiết kế **gắn với authenticator** và private key không được trích xuất qua giao diện thông thường. Tuy nhiên không nên khẳng định mọi sản phẩm, mọi firmware hoặc mọi passkey đều có cùng tính chất. **Passkey đồng bộ** có thể có cơ chế sao lưu/đồng bộ khóa trong hệ sinh thái quản lý credential; nó không giống một credential buộc nằm trên đúng một security key vật lý.
+With physical security keys, many credential types are designed to be **bound to the authenticator** so private keys cannot be extracted through standard interfaces. However, one must not assert every product, firmware, or passkey shares identical properties. **Synced passkeys** may back up/sync keys across a credential-management ecosystem; they are not identical to credentials forced onto a single physical security key.
 
-### Credential ID, user handle và private key
+### Credential ID, user handle, and private key
 
-Ba khái niệm khác nhau:
+Three distinct concepts:
 
-- **Credential ID:** định danh opaque để RP tìm public key và bản ghi credential.
-- **User handle:** định danh tài khoản ở RP được dùng trong các luồng WebAuthn, đặc biệt với discoverable credential.
-- **Private key:** bí mật mật mã mà authenticator sử dụng để ký thử thách, không nên được cung cấp cho RP.
+- **Credential ID:** Opaque identifier for the RP to look up the public key and credential record.
+- **User handle:** RP-side account identifier used in WebAuthn flows, especially with discoverable credentials.
+- **Private key:** Cryptographic secret used by the authenticator to sign challenges; should never be provided to the RP.
 
-Không được xem credential ID hay user handle là bí mật thay thế cho **chữ ký hợp lệ**; chỉ biết một ID không đủ để xác thực.
+Neither credential ID nor user handle is a secret substituting for a **valid signature**; knowing an ID alone is insufficient to authenticate.
 
-## 5. Quy trình đăng ký (registration/enrollment)
+## 5. Registration/enrollment workflow
 
-Đăng ký security key phải diễn ra **sau khi hệ thống đã có căn cứ liên kết khóa với đúng chủ thể**. Với tài khoản đang tồn tại, RP nên yêu cầu phiên đủ mạnh hoặc **step-up** trước khi cho thêm authenticator mới. Với Joiner, luồng enrollment cần kiểm soát lời mời, proofing và người nhận.
+Security key enrollment must occur **after the system has grounds to bind the key to the right principal**. For existing accounts, the RP should require a sufficiently strong session or **step-up** before allowing a new authenticator to be added. For Joiners, the enrollment flow must control invitations, proofing, and the recipient.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser / WebAuthn client
     participant K as FIDO2 security key
     participant I as RP / IdP
-    U->>I: Đăng ký authenticator
-    I->>I: Kiểm tra identity, phiên, quyền thêm khóa
+    U->>I: Enroll authenticator
+    I->>I: Verify identity, session, permission to add key
     I-->>B: Registration options + challenge + RP
-    B->>K: Tạo credential cho RP
-    K->>U: User presence / verification theo chính sách
-    U-->>K: Chạm / nhập PIN hoặc biometric khi cần
+    B->>K: Create credential for RP
+    K->>U: User presence / verification per policy
+    U-->>K: Touch / enter PIN or biometric as needed
     K-->>B: Attestation object + public key data
     B->>I: Registration response
-    I->>I: Kiểm tra challenge, origin, RP ID và yêu cầu
-    I->>I: Liên kết credential ID/public key với identity
-    I-->>U: Xác nhận đã đăng ký và hướng dẫn backup
+    I->>I: Verify challenge, origin, RP ID, and requirements
+    I->>I: Bind credential ID/public key to identity
+    I-->>U: Confirm enrolled and advise backup
 ~~~
 
-### Những bước quan trọng
+### Key steps
 
-1. **Xác định chủ thể:** account và quan hệ nhân sự phải được liên kết đúng, không dựa duy nhất vào tên hoặc email do người dùng tự khai.
-2. **Xác thực quyền thêm khóa:** nếu đã có tài khoản, yêu cầu xác thực hiện tại theo chính sách rủi ro; không cho người chỉ có liên kết email không đủ bảo đảm tự thêm security key vào tài khoản đặc quyền.
-3. **Server sinh challenge khó đoán:** challenge phải mới, gắn với phiên enrollment và có thời hạn hợp lý.
-4. **Authenticator tạo credential:** khóa được tạo hoặc quản lý theo đặc tính thiết bị và yêu cầu WebAuthn.
-5. **User presence / user verification:** tùy chính sách, người dùng chạm khóa và thực hiện PIN/sinh trắc tại authenticator.
-6. **Server xác minh kết quả:** không chỉ tin cờ “success” từ client; phải kiểm tra cấu trúc, chữ ký attestation khi có yêu cầu, origin/RP/challenge và các chính sách cần thiết.
-7. **Lưu liên kết:** credential ID, public key và metadata cần thiết được gắn với đúng identity, RP và trạng thái.
-8. **Ghi kiểm toán:** sự kiện thêm khóa, thời gian, phiên, phê duyệt và thông báo cho chủ tài khoản; không lưu PIN/private key.
-9. **Khuyến nghị dự phòng:** người dùng nên có phương án khôi phục được phê duyệt, thường là security key thứ hai hoặc phương thức dự phòng đủ mạnh theo chính sách.
+1. **Identify the principal:** The account and personnel engagement must be accurately linked, not based solely on a self-declared name or email.
+2. **Authenticate permission to add key:** If an account already exists, require current authentication per risk policy; never let someone holding only an insufficiently assured email link add a security key to a privileged account.
+3. **Server generates unpredictable challenge:** Must be fresh, bound to the enrollment session, and reasonably time-limited.
+4. **Authenticator creates credential:** Key is generated or managed per device traits and WebAuthn parameters.
+5. **User presence / user verification:** Depending on policy, the user touches the key and completes PIN/biometric verification at the authenticator.
+6. **Server verifies response:** Never trust a client "success" flag; verify structure, attestation signature if required, origin/RP/challenge, and needed policies.
+7. **Persist binding:** Credential ID, public key, and needed metadata are bound to the right identity, RP, and status.
+8. **Write audit:** Key addition event, timestamp, session, approval, and notification to account owner; never store PINs/private keys.
+9. **Recommend backup:** Users should have an approved recovery option, typically a second security key or sufficiently strong backup method per policy.
 
-**Không coi “đã đăng ký khóa” là kết luận nhân viên được cấp mọi quyền ứng dụng.** MFA enrollment, account provisioning, authorization và account activation là những trạng thái riêng.
+**Do not treat "key enrolled" as concluding the employee has all app permissions.** MFA enrollment, account provisioning, authorization, and account activation are separate states.
 
-## 6. Quy trình xác thực (authentication assertion)
+## 6. Authentication assertion workflow
 
-Khi người dùng đăng nhập lại, RP tạo một **challenge mới**. Authenticator ký dữ liệu được WebAuthn quy định; RP kiểm tra chữ ký và các điều kiện. Không truyền một mật khẩu dùng chung hoặc một OTP để RP phát lại.
+When the user logs in again, the RP generates a **fresh challenge**. The authenticator signs data specified by WebAuthn; the RP verifies the signature and conditions. Neither a shared password nor a replayable OTP is transmitted for the RP to verify.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser / WebAuthn client
     participant K as Security key
     participant I as RP / IdP
-    U->>I: Yêu cầu đăng nhập
+    U->>I: Request login
     I-->>B: Challenge + RP ID + policy
-    B->>K: Yêu cầu assertion
-    K->>U: Chạm / PIN / biometric nếu yêu cầu
-    U-->>K: Xác nhận thao tác
+    B->>K: Request assertion
+    K->>U: Touch / PIN / biometric if required
+    U-->>K: Confirm operation
     K-->>B: Authenticator data + signature
     B->>I: Assertion response
-    I->>I: Xác minh credential, chữ ký, origin, RP ID
-    I->>I: Kiểm tra challenge, UP/UV và trạng thái
-    I-->>U: Tạo phiên nếu chính sách đạt
+    I->>I: Verify credential, signature, origin, RP ID
+    I->>I: Check challenge, UP/UV, and status
+    I-->>U: Create session if policy satisfied
 ~~~
 
-### Những kiểm tra phía server không được bỏ qua
+### Server-side checks that must never be skipped
 
-- **Challenge:** đúng challenge vừa phát cho luồng này, còn hợp lệ và chưa bị dùng trái phép.
-- **Origin:** đúng nguồn gốc trình duyệt/RP được phép; không tin giá trị client tự khai mà không kiểm tra.
-- **RP ID hash:** khớp RP ID mong đợi.
-- **Credential ID/public key:** thuộc tài khoản/quan hệ được phép và credential vẫn active.
-- **Signature:** hợp lệ trên dữ liệu cần ký bằng public key đã đăng ký.
-- **User Presence (UP):** yêu cầu có dấu hiệu tương tác người dùng khi chính sách đòi hỏi.
-- **User Verification (UV):** yêu cầu và xác minh cờ UV khi chính sách đòi hỏi xác minh PIN/biometric hoặc phương thức tương đương.
-- **Counter/metadata khi có:** xử lý tín hiệu rủi ro theo đặc tính authenticator; không giả định mọi key đều có sign counter tăng đáng tin cậy.
+- **Challenge:** Matches the exact challenge just issued for this flow, unexpired and not improperly consumed.
+- **Origin:** Matches allowed browser/RP origin; never trust unverified client-claimed values.
+- **RP ID hash:** Matches expected RP ID.
+- **Credential ID/public key:** Belongs to an eligible account/engagement and the credential remains active.
+- **Signature:** Valid over signed data using the registered public key.
+- **User Presence (UP):** Requires user interaction signal when policy demands.
+- **User Verification (UV):** Requires and verifies the UV flag when policy demands PIN/biometric verification or equivalent.
+- **Counter/metadata when present:** Handle risk signals per authenticator traits; never assume all keys maintain strictly incrementing sign counters.
 
-Một **chữ ký hợp lệ** chứng minh quyền kiểm soát credential tại thời điểm assertion, **không tự có nghĩa account vẫn là nhân viên active hoặc có quyền mở tài liệu mật**. Quyết định cấp phiên phải tiếp tục xét trạng thái lifecycle, risk policy và các điều kiện liên quan.
+A **valid signature** proves control of the credential at assertion time, **not automatically that the account remains an active employee or has permission to open confidential documents**. Session issuance must continue checking lifecycle state, risk policy, and related conditions.
 
-## 7. Chạm khóa, PIN và sinh trắc: một yếu tố hay nhiều yếu tố?
+## 7. Touch, PIN, and biometrics: single factor or multi-factor?
 
-Security key không phải lúc nào cũng được sử dụng theo cùng một chế độ. Cần phân biệt:
+Security keys are not always used in the same mode. Distinguish:
 
-| Cơ chế | Chứng minh điều gì? | Có đủ để gọi MFA không? |
+| Mechanism | What does it prove? | Enough to call MFA? |
 |---|---|---|
-| **User presence (UP): chạm khóa** | Có tương tác với authenticator tại thời điểm thao tác | **Không tự chứng minh hai yếu tố**; chạm không phải một yếu tố độc lập |
-| **Khóa + PIN được xác minh tại authenticator** | Sở hữu khóa và yếu tố biết PIN theo cơ chế được triển khai | Có thể đáp ứng MFA theo tiêu chuẩn/chính sách phù hợp |
-| **Khóa + sinh trắc tại authenticator** | Sở hữu khóa và xác minh đặc tính sinh trắc trên thiết bị | Có thể là authenticator đa yếu tố nếu đáp ứng yêu cầu |
-| **Khóa làm yếu tố thứ hai sau mật khẩu** | Sở hữu khóa + mật khẩu của người dùng | Có thể là MFA khi hai yếu tố được xác minh đúng |
-| **Passkey đồng bộ với local user verification** | Bằng chứng khóa công khai và phương thức UV | Mức assurance tùy đặc tính khóa, lưu trữ và tiêu chuẩn áp dụng |
+| **User presence (UP): touch key** | Interaction with the authenticator at operation time | **Does not automatically prove two factors**; touching is not an independent factor |
+| **Key + PIN verified at authenticator** | Key possession and PIN knowledge per implemented mechanism | Can satisfy MFA per applicable standards/policies |
+| **Key + biometric at authenticator** | Key possession and biometric trait verification on device | Can be a multi-factor authenticator if meeting requirements |
+| **Key as second factor after password** | Key possession + user's password | Can be MFA when both factors are properly verified |
+| **Synced passkey with local user verification** | Public-key proof and UV method | Assurance level depends on key traits, storage, and applicable standard |
 
-**PIN của security key không phải mật khẩu website.** Thông thường, PIN được nhập qua giao diện client để authenticator xác minh hoặc sử dụng trong cơ chế được hỗ trợ; không gửi PIN đến RP như một credential web thông thường.
+**A security key PIN is not a website password.** Normally, the PIN is entered via client UI for the authenticator to verify or use in the supported mechanism; the PIN is not sent to the RP as a conventional web credential.
 
-**Dấu vân tay dùng để mở khóa** cũng không có nghĩa ảnh vân tay được truyền tới trang web. Trong mô hình WebAuthn, RP thường nhận được **kết quả xác minh UV** và chữ ký, không cần nhận dữ liệu sinh trắc thô.
+**A fingerprint used to unlock** likewise does not mean a fingerprint image is sent to the website. In WebAuthn, the RP typically receives the **UV verification result** and signature, without needing raw biometric data.
 
-### Phân loại mức assurance
+### Assurance level classification
 
-Khi đánh giá theo **NIST SP 800-63B**, cần kiểm tra phiên bản tiêu chuẩn và **toàn bộ điều kiện AAL**, khả năng chống phishing, cách bảo vệ khóa, cơ chế UV, kênh và chính sách vận hành. Một security key được quảng cáo “FIDO2 certified” không tự động khiến mọi triển khai đạt một mức **AAL** cụ thể; kết quả phụ thuộc cấu hình và bối cảnh xác thực.
+When assessing against **NIST SP 800-63B**, check the standard version and **all AAL requirements**, phishing resistance, key protection, UV mechanisms, channels, and operational policies. A security key marketed as "FIDO2 certified" does not automatically qualify every deployment for a specific **AAL** level; the outcome depends on configuration and authentication context.
 
-## 8. Security key vật lý, passkey và platform authenticator
+## 8. Physical security keys, passkeys, and platform authenticators
 
-Các thuật ngữ thường được dùng lẫn nhau:
+Terms are often used interchangeably:
 
-- **Security key vật lý:** thiết bị xác thực ngoài, thường mang theo, có thể dùng trên nhiều máy; nhiều thiết bị hỗ trợ USB/NFC.
-- **Platform authenticator:** authenticator tích hợp trong máy tính/điện thoại, có thể dùng TPM/secure element và xác minh người dùng tại thiết bị.
-- **Passkey:** thuật ngữ thường dùng cho credential FIDO/WebAuthn hỗ trợ trải nghiệm không mật khẩu; có thể là **device-bound** hoặc **synced** tùy cách quản lý khóa.
-- **Discoverable credential:** credential mà authenticator có thể tìm cho RP mà không cần RP chỉ định trước một credential ID; hỗ trợ nhiều luồng đăng nhập chọn tài khoản/không cần username.
-- **Non-discoverable credential:** luồng có thể cần RP cung cấp credential ID thích hợp; phù hợp một số triển khai yếu tố thứ hai.
+- **Physical security key:** External authentication device, typically carried, usable across multiple machines; many support USB/NFC.
+- **Platform authenticator:** Authenticator built into a laptop/phone, which may use TPM/secure element and on-device user verification.
+- **Passkey:** Term commonly used for FIDO/WebAuthn credentials supporting passwordless experiences; can be **device-bound** or **synced** depending on key management.
+- **Discoverable credential:** Credential that the authenticator can locate for the RP without the RP specifying a credential ID beforehand; supports account-picker / username-less login flows.
+- **Non-discoverable credential:** Flow where the RP may need to supply the appropriate credential ID; suitable for some second-factor deployments.
 
-| Tiêu chí | Security key vật lý | Platform authenticator | Passkey đồng bộ |
+| Criterion | Physical security key | Platform authenticator | Synced passkey |
 |---|---|---|---|
-| Vị trí thông thường | Thiết bị rời | Thiết bị người dùng | Hệ sinh thái quản lý credential trên nhiều thiết bị |
-| Khả năng mang sang máy khác | Có thể, qua giao diện được hỗ trợ | Phụ thuộc cơ chế và thiết bị | Thường thuận tiện qua sync được hỗ trợ |
-| Phụ thuộc phần cứng cụ thể | Thường có với credential gắn khóa | Tùy nền tảng | Không nhất thiết bị buộc vào đúng một phần cứng |
-| Khả năng chống phishing WebAuthn | Có khi triển khai đúng | Có khi triển khai đúng | Có khi triển khai đúng |
-| Quản lý doanh nghiệp | Cấp phát, thu hồi, giữ khóa dự phòng | Quản lý thiết bị/OS/IdP | Cần chính sách về nhà cung cấp đồng bộ và khôi phục |
+| Typical location | External device | User device | Multi-device credential ecosystem |
+| Portability across machines | Possible via supported transports | Depends on mechanism and device | Usually convenient via supported sync |
+| Specific hardware dependency | Common for key-bound credentials | Platform-dependent | Not necessarily bound to a single piece of hardware |
+| WebAuthn phishing resistance | Yes when properly implemented | Yes when properly implemented | Yes when properly implemented |
+| Enterprise management | Issue, revoke, keep backup keys | Device/OS/IdP management | Requires policy on sync provider and recovery |
 
-**Không phải mọi security key đều cho trải nghiệm passwordless giống nhau.** Một số khóa hỗ trợ discoverable credentials và user verification bằng PIN/biometric; một số cách tích hợp chỉ sử dụng nó như yếu tố thứ hai sau mật khẩu.
+**Not every security key yields the same passwordless experience.** Some keys support discoverable credentials and PIN/biometric user verification; some integrations only use them as a second factor after a password.
 
-## 9. Attestation: có cần xác minh model khóa không?
+## 9. Attestation: is verifying key model required?
 
-Trong registration, **attestation** có thể giúp RP nhận biết loại/authenticator hoặc nguồn của credential thông qua dữ liệu mật mã phù hợp. Tuy nhiên, **attestation không nhất thiết bắt buộc cho mọi ứng dụng**, và việc xác minh được model thiết bị cũng không chứng minh người dùng đã được identity proofing hoặc không thể bị chiếm phiên.
+During registration, **attestation** can help the RP identify the authenticator type/model or credential provenance through appropriate cryptographic data. However, **attestation is not necessarily mandatory for every application**, and verifying a device model does not prove the user underwent identity proofing or cannot have sessions hijacked.
 
-### Một số quyết định thiết kế
+### Design decisions
 
-- **Chỉ cần WebAuthn thành công:** ứng dụng phổ thông có thể cho phép authenticator phù hợp mà không đòi enterprise attestation.
-- **Chính sách thiết bị được phê duyệt:** một số tổ chức yêu cầu danh sách model, cơ chế khóa không xuất và đặc tính bảo vệ nhất định; cần xác minh khả năng attestation thực tế.
-- **Enterprise attestation:** có thể cung cấp dữ liệu định danh authenticator ở mức có khả năng ảnh hưởng riêng tư, do đó cần phê duyệt, giới hạn phạm vi và căn cứ phù hợp.
-- **AAGUID/metadata:** hữu ích cho nhận diện dòng authenticator hoặc chính sách tương thích, nhưng không dùng một trường metadata không được kiểm chứng làm bằng chứng bảo mật duy nhất.
+- **WebAuthn success only:** General apps can allow compliant authenticators without demanding enterprise attestation.
+- **Approved device policy:** Some organizations mandate approved model lists, non-exportable keys, and specific protection traits; actual attestation support must be verified.
+- **Enterprise attestation:** Can reveal authenticator-identifying info with potential privacy implications, thus requiring approval, scoping, and valid justification.
+- **AAGUID/metadata:** Useful for identifying authenticator families or compatibility policies, yet an unverified metadata field must never serve as sole security evidence.
 
-Không tự kết luận **“attestation accepted = user identity verified”**. Attestation liên quan đến thông tin authenticator; identity proofing xác minh con người và quan hệ với danh tính được khai.
+Never conclude **"attestation accepted = user identity verified."** Attestation relates to authenticator information; identity proofing verifies the human and their relationship to the claimed identity.
 
-## 10. Thiết kế chính sách enrollment security key
+## 10. Designing a security key enrollment policy
 
-Một tổ chức nên xác định rõ **ai được đăng ký, đăng ký khi nào, yêu cầu bao nhiêu khóa, phương pháp dự phòng và điều kiện cấp quyền**.
+An organization should clearly define **who may enroll, when they enroll, how many keys are required, backup options, and permission prerequisites**.
 
-| Hạng mục | Câu hỏi thiết kế |
+| Item | Design question |
 |---|---|
-| **Điều kiện ban đầu** | Joiner đã được xác minh đúng danh tính và có tài khoản IdP hợp lệ chưa? |
-| **Kênh enrollment** | Người dùng vào cổng chính thức hay dùng lời mời có giới hạn? |
-| **Thêm khóa thứ hai** | Có bắt buộc xác thực bằng authenticator hiện có hoặc step-up không? |
-| **PIN/UV** | Mỗi loại quyền cần UP hay UV? Thiết bị có hỗ trợ không? |
-| **Thiết bị hỗ trợ** | Khóa USB/NFC/platform nào được chấp nhận; có kiểm soát attestation không? |
-| **Backup key** | Ai giữ, cách đăng ký và kiểm tra định kỳ? |
-| **Lost key** | Làm thế nào báo mất, khóa credential tại RP và phát hành khóa mới? |
-| **MFA coverage** | Account admin, helpdesk, người dùng thường có chính sách khác nhau không? |
-| **Audit/notification** | Người dùng có được báo khi thêm/xóa khóa hay không? |
-| **External identity** | Nhà thầu/đối tác đăng ký ở IdP nào và khi chấm dứt quan hệ xử lý thế nào? |
+| **Initial eligibility** | Has the Joiner been properly identity-proofed with a valid IdP account? |
+| **Enrollment channel** | Do users enter the official portal or use time-limited invitations? |
+| **Adding a second key** | Is authenticating with an existing authenticator or step-up required? |
+| **PIN/UV** | Does each privilege tier require UP or UV? Do devices support it? |
+| **Supported devices** | Which USB/NFC/platform keys are accepted; is attestation enforced? |
+| **Backup key** | Who holds it, how is it enrolled and periodically tested? |
+| **Lost key** | How is loss reported, credential revoked at RP, and a replacement issued? |
+| **MFA coverage** | Do admin, helpdesk, and regular users have distinct policies? |
+| **Audit/notification** | Are users notified whenever keys are added or removed? |
+| **External identity** | At which IdP do contractors/partners enroll, and how are they handled at termination? |
 
-### Mẫu policy minh họa (giả mã)
+### Illustrative policy sample (pseudocode)
 
 ~~~text
 allowAuthenticatorRegistration(request):
@@ -252,88 +252,88 @@ allowPrivilegedAccess(request):
     require request.riskWithinPolicy
 ~~~
 
-Đây là **giả mã định hướng**, không phải một biểu thức tiêu chuẩn của WebAuthn hoặc sản phẩm cụ thể. **Các thuộc tính do client tự khai không đủ để chứng minh** đã dùng security key chống phishing; RP/IdP phải xác minh đúng ceremony và thông tin phiên rồi mới cung cấp tín hiệu tin cậy.
+This is **illustrative pseudocode**, not a standard expression of WebAuthn or any specific product. **Client-asserted attributes are insufficient to prove** a phishing-resistant security key was used; the RP/IdP must properly verify the ceremony and session info before supplying trusted signals.
 
-### Nguyên tắc quyền tối thiểu
+### Principle of least privilege
 
-Có security key chỉ giúp tăng assurance của xác thực. Nó **không cho phép user tự nhận vai trò Admin** hoặc bỏ qua phê duyệt SoD. Trong một hệ thống RBAC/ABAC, MFA có thể là **điều kiện bắt buộc** để dùng quyền đã được cấp, không phải nguồn phát sinh quyền nghiệp vụ.
+Having a security key only raises authentication assurance. It **does not let a user self-assign Admin roles** or bypass SoD approvals. In an RBAC/ABAC system, MFA can be a **mandatory condition** to exercise already-granted permissions, never a source generating business permissions.
 
-## 11. Recovery: mất, hỏng hoặc quên security key
+## 11. Recovery: lost, broken, or forgotten security key
 
-**Recovery** thường là điểm yếu nhất của hệ thống xác thực mạnh. Nếu attacker có thể tự thêm khóa mới bằng câu hỏi bí mật yếu, thì phishing-resistant authentication ở luồng đăng nhập không còn bảo vệ toàn bộ vòng đời tài khoản.
+**Recovery** is frequently the weakest link in strong authentication systems. If an attacker can self-enroll a new key using weak secret questions, phishing-resistant authentication at login no longer protects the full account lifecycle.
 
-### Quy trình đề xuất khi mất khóa
+### Recommended workflow when a key is lost
 
-1. **Tiếp nhận yêu cầu:** qua kênh helpdesk, portal hoặc quy trình hỗ trợ đã công bố, không tin email bất ngờ một cách mù quáng.
-2. **Xác minh chủ thể:** dùng phương thức dự phòng hoặc proofing lại theo rủi ro; với tài khoản nhạy cảm cần kiểm soát tăng cường.
-3. **Xác định chính xác credential:** tra credential ID và lịch sử enrollment; không xóa nhầm khóa dự phòng hợp lệ.
-4. **Vô hiệu hóa tại RP/IdP:** gỡ hoặc vô hiệu credential bị mất để assertion từ khóa đó không còn được chấp nhận.
-5. **Xem lại session hiện có:** đánh giá thu hồi hoặc tăng cường xác thực đối với phiên/token theo chính sách sự cố.
-6. **Đăng ký khóa mới:** qua luồng enrollment đáng tin, gắn đúng identity và thông báo cho chủ tài khoản.
-7. **Đối soát và lưu bằng chứng:** xác minh khóa cũ không còn active, khóa mới hoạt động và ngoại lệ đã đóng.
+1. **Intake request:** Via published helpdesk, portal, or support workflows; never blindly trust unexpected emails.
+2. **Verify principal:** Use a backup method or risk-based re-proofing; sensitive accounts require heightened controls.
+3. **Identify exact credential:** Look up credential ID and enrollment history; avoid accidentally deleting a valid backup key.
+4. **Disable at RP/IdP:** Remove or disable the lost credential so assertions from that key are no longer accepted.
+5. **Review existing sessions:** Assess revoking or stepping up active sessions/tokens per incident policy.
+6. **Enroll replacement key:** Through a trusted enrollment flow, bound to the right identity and notifying the account owner.
+7. **Reconcile and save evidence:** Verify the old key is no longer active, the new key works, and exceptions are closed.
 
-**Gỡ credential khỏi IdP/RP không xóa private key vật lý trong thiết bị đã mất.** Tuy nhiên, nếu RP không còn chấp nhận public key/credential ID tương ứng thì khóa bị mất không thể tiếp tục xác thực với RP đó qua credential bị thu hồi. Nếu thiết bị đăng ký với **nhiều RP**, phải xử lý **từng RP liên quan** theo phạm vi, không giả định xóa ở IdP sẽ vô hiệu hóa credential đăng ký trực tiếp tại ứng dụng khác.
+**Removing a credential from IdP/RP does not erase the physical private key inside the lost device.** However, once the RP no longer accepts the matching public key/credential ID, the lost key can no longer authenticate to that RP via the revoked credential. If the device was registered with **multiple RPs**, **every relevant RP** in scope must be handled, without assuming deletion at the IdP invalidates credentials registered directly at other apps.
 
 ### Backup key
 
-Nên cân nhắc một hoặc nhiều **khóa dự phòng đã đăng ký trước**, đặc biệt với tài khoản quan trọng. Cần cất giữ riêng, quản lý owner và kiểm tra theo chính sách; không gắn nhãn “đã có dự phòng” khi khóa dự phòng nằm cùng móc chìa khóa và cùng nguy cơ thất lạc với khóa chính.
+Consider one or more **pre-enrolled backup keys**, particularly for critical accounts. Store them separately, manage owners, and test per policy; never mark "backup available" when the backup key sits on the exact same keyring facing the exact same loss risk as the primary key.
 
-### Khi mất PIN
+### When PIN is forgotten
 
-Một số khóa có cơ chế giới hạn số lần thử PIN và reset theo nhà sản xuất. Reset có thể **xóa credential đã lưu** và cần đăng ký lại; không nên hướng dẫn người dùng thử PIN liên tục hoặc dựa vào reset như một cách khôi phục private key cũ. Quy trình phải tuân theo tài liệu của thiết bị và chính sách tổ chức.
+Some keys enforce PIN attempt limits and manufacturer-defined resets. Resetting may **erase stored credentials** and require re-enrollment; never instruct users to keep guessing PINs or rely on a reset as a way to recover old private keys. Procedures must follow device documentation and organizational policy.
 
-## 12. Security key trong Joiner–Mover–Leaver
+## 12. Security keys in Joiner–Mover–Leaver
 
-### Joiner: đăng ký khóa đúng người, đúng thời điểm
+### Joiner: enrolling keys for the right person at the right time
 
-Khi HRIS phát sự kiện Joiner, IAM/IGA xác minh quan hệ và điều phối tạo account. Người dùng có thể nhận security key từ IT, sau đó đăng ký tại IdP bằng quy trình proofing/enrollment được phê duyệt. Nếu người mới chưa thể đăng nhập vào email công ty, cần có **kênh mời ban đầu đáng tin cậy**, không gửi một liên kết không được kiểm soát cho địa chỉ chưa được xác minh.
+When HRIS emits a Joiner event, IAM/IGA verifies the engagement and orchestrates account creation. Users may receive a security key from IT and then enroll at the IdP using an approved proofing/enrollment workflow. If the new hire cannot yet access corporate email, a **trusted initial invitation channel** is needed rather than sending an uncontrolled link to an unverified address.
 
-Các mốc cần phân biệt:
+Milestones to distinguish:
 
-1. **Tài khoản được tạo** ở IdP.
-2. **Danh tính người dùng được xác minh** theo yêu cầu.
-3. **Security key được bàn giao/đăng ký** và liên kết với tài khoản.
-4. **Chính sách xác thực được thỏa mãn** cho phạm vi ứng dụng.
-5. **Quyền ứng dụng được cấp và xác minh** qua SCIM/API/connector theo RBAC/ABAC.
-6. **Trạng thái hoạt động** đạt vào đúng thời điểm hiệu lực.
+1. **Account created** in IdP.
+2. **User identity proofed** as required.
+3. **Security key handed over/enrolled** and bound to the account.
+4. **Authentication policy satisfied** for application scope.
+5. **App permissions granted and verified** via SCIM/API/connectors per RBAC/ABAC.
+6. **Active status** reached at the exact effective time.
 
-Không gửi “nhân viên đã có mọi quyền” chỉ vì đăng ký được khóa.
+Never report "employee has all permissions" merely because a key was enrolled.
 
-### Mover: tăng yêu cầu xác thực khi đổi vai trò
+### Mover: raising authentication requirements on role change
 
-Nhân viên chuyển từ vai trò thông thường sang quản trị hệ thống có thể phải sử dụng **security key với UV** hoặc chính sách xác thực chống phishing trước khi tiếp cận quyền cao. IAM cần kiểm tra **đã enroll authenticator hợp lệ chưa**, chính sách phiên có đáp ứng không và quyền mới đã được duyệt.
+An employee transferring from a standard role to systems administration may need to use a **security key with UV** or phishing-resistant authentication policy before accessing high privileges. IAM must verify **whether a valid authenticator is already enrolled**, whether session policies are satisfied, and whether new permissions were approved.
 
-Tuy nhiên, **Mover không chỉ là bổ sung MFA**. Quyền cũ không còn hợp lệ vẫn phải được thu hồi; việc người dùng dùng security key mạnh không hợp thức hóa quyền CRM, VPN, cloud hoặc nhóm đặc quyền cũ.
+However, **Mover is not just adding MFA**. Obsolete permissions must still be revoked; using a strong security key does not legitimize stale CRM, VPN, cloud, or privileged group rights.
 
-### Leaver: thu hồi quyền và credential đúng phạm vi
+### Leaver: revoking permissions and credentials within scope
 
-Khi quan hệ chấm dứt, hệ thống phải **vô hiệu hóa đăng nhập, thu hồi phiên/token, quyền ứng dụng, nhóm và credential** theo chính sách. Với security key:
+When an engagement ends, the system must **disable login, revoke sessions/tokens, app permissions, groups, and credentials** per policy. For security keys:
 
-- Gỡ/vô hiệu hóa các WebAuthn credential gắn với tài khoản và RP tương ứng.
-- Thu hồi khóa vật lý được công ty cấp, cập nhật asset inventory và xử lý việc bàn giao.
-- Xác minh account IdP không thể đăng nhập; kiểm tra các ứng dụng có WebAuthn đăng ký trực tiếp ngoài IdP.
-- Xử lý những đường truy cập độc lập với SSO như API key, local account, SSH key, VPN, certificate và phiên cũ.
-- Nếu người đó từng là owner của service account/bot, chuyển owner và rà soát secret; không xóa mù quáng workload hợp lệ.
+- Remove/disable WebAuthn credentials bound to the corresponding account and RP.
+- Recover company-issued physical keys, update asset inventory, and handle handover.
+- Verify the IdP account cannot log in; inspect apps with direct WebAuthn registrations outside the IdP.
+- Handle SSO-independent access paths such as API keys, local accounts, SSH keys, VPNs, certificates, and old sessions.
+- If the person owned service accounts/bots, transfer ownership and review secrets; never blindly delete valid workloads.
 
-**Security key bị gỡ khỏi IdP không tự động thu hồi session hoặc token đã cấp trước đó.** Không thể tuyên bố Leaver hoàn tất nếu còn quyền truy cập tồn dư tại ứng dụng đích.
+**Removing a security key from the IdP does not automatically revoke previously issued sessions or tokens.** Leaver cannot be declared complete if residual access remains at target applications.
 
 ### Rejoiner
 
-Người từng nghỉ quay lại có thể tái sử dụng identity record để giữ lịch sử, nhưng cần **quan hệ mới được xác minh**, khôi phục hoặc đăng ký security key theo quy trình hiện hành và tính lại quyền. Không tự mở lại credential cũ hoặc vai trò cũ chỉ vì cùng người sử dụng.
+A returning former employee may reuse an identity record to preserve history, yet requires a **newly verified engagement**, recovery or enrollment of security keys under current workflows, and recalculated permissions. Never auto-reopen old credentials or old roles simply because the same person is returning.
 
-## 13. IdP, SSO, SCIM và ứng dụng trực tiếp dùng WebAuthn
+## 13. IdP, SSO, SCIM, and apps using WebAuthn directly
 
-### IdP là điểm quản lý khóa trung tâm
+### IdP as centralized key management point
 
-Trong nhiều hệ thống doanh nghiệp, người dùng đăng ký security key **tại IdP**. IdP xác minh WebAuthn và phát session/federation assertion cho ứng dụng dùng **SSO** (SAML/OIDC). Ứng dụng tiêu thụ tín hiệu xác thực theo hợp đồng tin cậy; nó không nhất thiết có hoặc cần lưu public key của người dùng.
+In many enterprise systems, users enroll security keys **at the IdP**. The IdP verifies WebAuthn and issues sessions/federation assertions to apps using **SSO** (SAML/OIDC). Applications consume authentication signals under trust contracts without needing to store user public keys themselves.
 
 ~~~mermaid
 flowchart TD
     HR[HRIS / Joiner-Mover-Leaver] --> IAM[IAM / IGA]
     IAM --> IDP[IdP / WebAuthn RP]
-    USER[Security key của người dùng] --> IDP
-    IDP --> SSO[SSO / federation SAML-OIDC]
-    SSO --> SAAS[Ứng dụng SaaS]
+    USER[User's security key] --> IDP
+    IDP --> SSO[SSO / SAML-OIDC federation]
+    SSO --> SAAS[SaaS Applications]
     IAM --> API[SCIM / provisioning connector]
     API --> SAAS
     IAM --> AUDIT[Audit / access review]
@@ -341,71 +341,71 @@ flowchart TD
     SAAS --> AUDIT
 ~~~
 
-**SCIM** không đăng ký hoặc vô hiệu hóa security key theo một schema dùng chung mặc định. SCIM thường quản lý user/group; credential lifecycle nằm ở **IdP/RP hoặc API cụ thể**. Vì vậy, khi Leaver, connector SCIM có thể deactivate user ở SaaS nhưng cần kiểm tra thêm liệu SaaS có **WebAuthn credential và phiên đăng nhập độc lập**.
+**SCIM** does not enroll or disable security keys via a universal default schema. SCIM typically manages users/groups; credential lifecycle lives at the **IdP/RP or specific APIs**. Thus, during Leaver, a SCIM connector can deactivate a SaaS user, yet one must still check whether the SaaS app holds **independent WebAuthn credentials and login sessions**.
 
-### Ứng dụng đăng ký WebAuthn trực tiếp
+### Applications enrolling WebAuthn directly
 
-Nếu ngoài IdP, một ứng dụng khác cho người dùng đăng ký security key trực tiếp, sẽ tồn tại **một credential riêng cho RP của ứng dụng đó**. Gỡ khóa trong IdP **không mặc nhiên gỡ** credential tại ứng dụng. IAM cần kiểm kê RP nào đang sở hữu credential, ai làm owner, cơ chế revoke và bằng chứng readback.
+If, besides the IdP, another app lets users enroll security keys directly, **a separate credential exists for that app's RP**. Removing the key in the IdP **does not automatically remove** the credential in the app. IAM must inventory which RPs hold credentials, who owns them, revocation mechanisms, and readback evidence.
 
-### Không suy diễn mức xác thực từ nhãn
+### Do not infer authentication strength from labels
 
-Một ứng dụng chỉ thấy người dùng đăng nhập qua SSO **không tự biết** chính xác WebAuthn với UV đã xảy ra trong phiên nào nếu IdP không cung cấp dữ liệu tin cậy hoặc tín hiệu đó không được ứng dụng kiểm tra. Điều kiện truy cập cần dùng assertion/claim đủ căn cứ theo chính sách và năng lực federation, không dùng nhãn tự khai như **mfa=true** từ phía trình duyệt.
+An application seeing only that a user logged in via SSO **does not automatically know** whether WebAuthn with UV occurred in that session unless the IdP supplies trusted data and the app verifies that signal. Access conditions must use well-founded assertions/claims per policy and federation capabilities, never self-asserted browser labels like **mfa=true**.
 
-## 14. Lỗi triển khai và các mối đe dọa còn lại
+## 14. Implementation flaws and remaining threats
 
-| Lỗi hoặc rủi ro | Hậu quả | Kiểm soát |
+| Flaw or risk | Consequence | Control |
 |---|---|---|
-| Không kiểm tra **challenge** | Cho phép phát lại assertion | Challenge mới, gắn phiên và kiểm tra tiêu thụ hợp lệ |
-| Không kiểm tra **origin/RP ID** | Mất một phần bảo vệ ngữ cảnh chống phishing | Xác minh origin, rpIdHash và RP ID chính xác |
-| Bỏ qua cờ **UV** khi chính sách yêu cầu | Chỉ cần sở hữu/chạm khóa đã vào được | Yêu cầu và xác minh UV ở RP |
-| Chấp nhận credential không thuộc account | Liên kết sai danh tính | Mapping credential ID → account có kiểm tra |
-| Cho thêm khóa chỉ nhờ email yếu | Attacker đăng ký khóa của họ | Step-up/proofing và quy trình recovery mạnh |
-| Không thu hồi khóa mất | Khóa bị mất vẫn có thể dùng | Vô hiệu hóa credential tại RP và rà soát phiên |
-| Chỉ xóa khóa tại IdP | Quên WebAuthn credential trực tiếp tại SaaS | Kiểm kê nhiều RP và deprovision theo phạm vi |
-| Phiên bị đánh cắp | Attacker có thể dùng cookie/token sau xác thực | Bảo vệ endpoint, phiên, device risk, token lifecycle |
-| Quyền nghiệp vụ sai | Key mạnh vẫn thực hiện được hành động vượt quyền | RBAC/ABAC, SoD, access review |
-| Thiết bị bị chiếm quyền | Malware có thể thao tác trong phiên đã xác thực | EDR/MDM, isolation, thiết kế giao dịch nhạy cảm |
-| Authenticator giả/không đạt policy | Khác biệt đặc tính khóa và lưu trữ | Attestation/metadata khi cần và được phép |
-| Quy trình backup yếu | Mất hai khóa gây lockout hoặc fallback kém bảo mật | Backup và recovery được kiểm soát, kiểm toán |
+| Not verifying **challenge** | Allows assertion replay | Fresh, session-bound challenge with proper consumption check |
+| Not verifying **origin/RP ID** | Loses part of phishing context protection | Verify exact origin, rpIdHash, and RP ID |
+| Ignoring **UV** flag when policy requires | Touching/possessing key alone grants access | Require and verify UV at RP |
+| Accepting credential not belonging to account | Misbound identity | Verified credential ID -> account mapping |
+| Letting keys be added via weak email only | Attacker enrolls their own key | Step-up/proofing and strong recovery workflow |
+| Not revoking lost keys | Lost key remains usable | Disable credential at RP and review sessions |
+| Deleting key only at IdP | Misses direct WebAuthn credentials at SaaS | Multi-RP inventory and scoped deprovisioning |
+| Hijacked session | Attacker uses post-authN cookie/token | Endpoint, session, device risk, token lifecycle protections |
+| Wrong business permissions | Strong key still performs unauthorized actions | RBAC/ABAC, SoD, access reviews |
+| Compromised device | Malware acts within authenticated session | EDR/MDM, isolation, sensitive transaction design |
+| Fake/non-compliant authenticator | Different key and storage properties | Attestation/metadata when needed and allowed |
+| Weak backup workflow | Losing two keys causes lockout or insecure fallback | Controlled, audited backup and recovery |
 
-### Security key không phải “lá chắn cho mọi thao tác”
+### Security keys are not a "shield for every operation"
 
-Phishing-resistant authentication giúp chống lại nhiều tấn công lấy bí mật tại trang đăng nhập. Nhưng nếu ứng dụng không kiểm tra **quyền truy cập**, nếu nhân viên đã nghỉ vẫn còn **session hợp lệ**, hoặc nếu attacker chiếm được **máy đang đăng nhập**, security key không thay thế các biện pháp an ninh khác.
+Phishing-resistant authentication stops many credential-harvesting attacks at login pages. Yet if an application fails to check **access permissions**, if a departed employee retains a **valid session**, or if an attacker compromises a **logged-in machine**, a security key does not replace other security controls.
 
-Với tác vụ nhạy cảm, có thể cần **step-up**, phê duyệt giao dịch, ghi audit có ngữ cảnh, giới hạn thời gian phiên, xác nhận người dùng và phát hiện rủi ro.
+For sensitive tasks, **step-up**, transaction approval, contextual auditing, session timeouts, user confirmation, and risk detection may be needed.
 
-## 15. Logging, kiểm toán và bảo vệ riêng tư
+## 15. Logging, auditing, and privacy protection
 
-### Những sự kiện cần lưu
+### Events to capture
 
-- Đăng ký authenticator mới, gỡ authenticator, thay đổi policy MFA.
-- Thời điểm và nguồn yêu cầu enrollment; kiểm tra step-up/proofing theo chính sách.
-- ID định danh và RP liên quan, tham chiếu credential đã được bảo vệ phù hợp.
-- Kết quả WebAuthn ceremony, loại phương thức được chấp nhận và điều kiện UP/UV khi được ghi nhận đáng tin cậy.
-- Yêu cầu recovery, mất khóa, cấp lại, phê duyệt, ngoại lệ và người xử lý.
-- Thao tác Leaver: disable account, credential revoke, session revoke, kết quả readback.
-- Tín hiệu risk: nhiều lần thất bại, đăng ký khóa bất thường, thay đổi bảo mật không được mong đợi.
+- New authenticator enrollment, authenticator removal, MFA policy changes.
+- Timestamp and source of enrollment request; step-up/proofing checks per policy.
+- Identity ID and involved RP, properly protected credential reference.
+- WebAuthn ceremony outcome, accepted method type, and UP/UV conditions when reliably captured.
+- Recovery requests, lost keys, re-issuance, approvals, exceptions, and operators.
+- Leaver operations: account disablement, credential revocation, session revocation, readback results.
+- Risk signals: repeated failures, anomalous key enrollments, unexpected security changes.
 
-**Không log PIN, private key, dữ liệu sinh trắc thô, recovery code hoặc bí mật phiên.** Một số metadata về model/attestation và định danh phần cứng cũng có thể liên quan đến riêng tư; chỉ lưu mức cần thiết và bảo vệ theo chính sách.
+**Never log PINs, private keys, raw biometric data, recovery codes, or session secrets.** Certain model/attestation metadata and hardware identifiers may also carry privacy implications; store only what is needed and protect per policy.
 
-### Đo lường hiệu quả
+### Measuring effectiveness
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Coverage của phishing-resistant MFA** | Tỷ lệ danh tính/ứng dụng thuộc scope có khả năng và thực sự yêu cầu xác thực chống phishing |
-| **Backup authenticator coverage** | Tỷ lệ người dùng có phương án dự phòng được phê duyệt |
-| **Recovery success & abuse incidents** | Hiệu quả phục hồi và số tình huống có dấu hiệu lợi dụng recovery |
-| **Unregistered/lost-key incidents** | Số trường hợp mất khóa chưa xử lý triệt để |
-| **Time to revoke after Leaver** | Từ effectiveAt đến credential và session được xác minh bị chặn |
-| **Privileged access compliance** | Phiên dùng quyền cao có đáp ứng đúng UV/phishing-resistant policy hay không |
-| **Legacy/fallback exceptions** | Tài khoản còn dùng cơ chế kém hơn và hạn giải quyết ngoại lệ |
-| **Direct-RP coverage** | Những ứng dụng có credential WebAuthn ngoài IdP đã được đưa vào kiểm kê |
+| **Phishing-resistant MFA coverage** | Percentage of in-scope identities/apps capable of and actually requiring phishing-resistant authN |
+| **Backup authenticator coverage** | Percentage of users with approved backup options |
+| **Recovery success & abuse incidents** | Recovery effectiveness and count of suspected recovery-abuse cases |
+| **Unregistered/lost-key incidents** | Count of lost-key cases not yet thoroughly resolved |
+| **Time to revoke after Leaver** | From effectiveAt until credentials and sessions are verified blocked |
+| **Privileged access compliance** | Whether high-privilege sessions satisfy UV/phishing-resistant policy |
+| **Legacy/fallback exceptions** | Accounts still using weaker mechanisms and exception deadlines |
+| **Direct-RP coverage** | Apps holding WebAuthn credentials outside the IdP brought under inventory |
 
-Không đánh đồng **“đã phát security key cho nhân viên”** với **“credential đã enroll và mọi ứng dụng đều được bảo vệ đúng mức”**.
+Never equate **"issued a security key to the employee"** with **"credential enrolled and all apps appropriately protected."**
 
-## 16. Ví dụ bản ghi quản lý security key
+## 16. Sample security key management record
 
-Ví dụ một bản ghi nội bộ tại IdP/IAM, **không phải schema WebAuthn hoặc SCIM chuẩn**, và **không chứa private key**:
+Example internal record at IdP/IAM—**not a standard WebAuthn or SCIM schema**, and **contains no private key**:
 
 ~~~json
 {
@@ -436,44 +436,44 @@ Ví dụ một bản ghi nội bộ tại IdP/IAM, **không phải schema WebAut
 }
 ~~~
 
-Trong triển khai thực tế, RP giữ dữ liệu public key/credential ID và thông tin cần để xác minh. Hệ thống IAM có thể chỉ cần **tham chiếu** và trạng thái. Các trường như ownerType, authenticatorClass và lastCredentialReviewAt được nêu để minh họa quản trị; không nên gắn chúng thành thuộc tính WebAuthn bắt buộc.
+In practice, the RP holds public key / credential ID data and info needed for verification. IAM systems may only need **references** and statuses. Fields like `ownerType`, `authenticatorClass`, and `lastCredentialReviewAt` are shown for governance illustration and should not be treated as mandatory WebAuthn attributes.
 
-**Không dùng serial number hoặc tên khóa vật lý làm bằng chứng xác thực duy nhất.** Chỉ credential WebAuthn đã đăng ký và được xác minh đúng mới có thể hỗ trợ xác thực.
+**Never use a serial number or physical key name as sole authentication evidence.** Only properly enrolled and verified WebAuthn credentials can support authentication.
 
-## 17. Tình huống xuyên suốt: Joiner → Mover → Leaver
+## 17. End-to-end scenario: Joiner -> Mover -> Leaver
 
-Giả sử nhân viên **Lan** gia nhập bộ phận Finance, sau đó chuyển sang vị trí quản trị và cuối cùng nghỉ việc.
+Suppose employee **Lan** joins Finance, later moves into an administrative position, and eventually leaves the company.
 
-**Joiner — nhận khóa:** HRIS tạo sự kiện gia nhập, IAM xác định danh tính và điều kiện account. IT cấp security key qua quy trình quản lý tài sản. Lan vào cổng IdP chính thức để đăng ký hai credential: khóa sử dụng hằng ngày và khóa dự phòng cất giữ theo chính sách. IdP kiểm tra WebAuthn registration, gắn public key với đúng account và ghi audit. Không có quyền Finance phát sinh chỉ vì sở hữu security key.
+**Joiner — receiving keys:** HRIS creates a joiner event; IAM identifies the identity and account eligibility. IT issues security keys via asset management. Lan enters the official IdP portal to enroll two credentials: a daily-use key and a backup key stored per policy. The IdP verifies WebAuthn registration, binds public keys to the right account, and logs audits. No Finance permissions arise merely from possessing security keys.
 
-**Bắt đầu làm việc — đăng nhập SSO:** Lan dùng security key để đăng nhập IdP. Trình duyệt và RP kiểm tra WebAuthn; ứng dụng nhận federation assertion phù hợp. IAM đã cấp quyền Finance theo RBAC/ABAC qua SCIM/API và kiểm tra trạng thái đích, nên Lan chỉ xem được báo cáo thuộc phạm vi.
+**Starting work — SSO login:** Lan uses her security key to log into the IdP. The browser and RP verify WebAuthn; apps receive appropriate federation assertions. IAM has provisioned Finance permissions under RBAC/ABAC via SCIM/API and checked target status, so Lan can view only in-scope reports.
 
-**Mover — nhận vai trò quản trị:** Lan được đề xuất vào nhóm admin. Chính sách yêu cầu xác thực chống phishing với UV, kiểm tra SoD và phê duyệt quyền. Lan đáp ứng xác thực bằng security key, nhưng nếu chưa được duyệt vai trò admin thì vẫn **không có quyền admin**. Khi chuyển vai trò, quyền Finance không còn hợp lệ phải được thu hồi; việc sử dụng key mạnh không thay thế thao tác này.
+**Mover — receiving admin role:** Lan is nominated for an admin group. Policy requires phishing-resistant authentication with UV, SoD checks, and permission approval. Lan satisfies authentication with her security key, yet if the admin role is not yet approved, she still **has no admin permissions**. Upon role transfer, obsolete Finance permissions must be revoked; using a strong key does not replace that action.
 
-**Mất khóa — recovery:** Lan làm mất khóa chính. Hệ thống xác minh yêu cầu bằng phương thức dự phòng và quy trình hợp lệ, thu hồi credential của khóa thất lạc tại IdP, đánh giá các phiên hiện có và đăng ký khóa mới. Trạng thái của khóa dự phòng hợp lệ được giữ nguyên; các ứng dụng có WebAuthn riêng được kiểm tra nếu có.
+**Lost key — recovery:** Lan loses her primary key. The system verifies the request using her backup method and valid workflow, revokes the lost key's credential at the IdP, assesses existing sessions, and enrolls a new key. The valid backup key stays active; apps with standalone WebAuthn are checked if applicable.
 
-**Leaver — đóng truy cập:** HRIS phát sự kiện chấm dứt hiệu lực. IAM vô hiệu hóa IdP account, thu hồi các WebAuthn credential, phiên/token, nhóm/quyền và những đường truy cập độc lập. IT thu hồi khóa công ty, cập nhật asset inventory. Những hệ thống SaaS có credential riêng phải được xử lý riêng và readback; chỉ khi không còn đường truy cập trái phép thuộc scope mới đóng workflow.
+**Leaver — closing access:** HRIS emits an effective termination event. IAM disables the IdP account, revokes WebAuthn credentials, sessions/tokens, groups/permissions, and independent access paths. IT reclaims company keys and updates asset inventory. SaaS systems with separate credentials must be handled individually and read back; close the workflow only when no out-of-policy access paths remain in scope.
 
-**Rehire — quan hệ mới:** Nếu Lan quay lại sau này, IAM xác minh lại điều kiện theo quy trình Joiner, đăng ký hoặc khôi phục authenticator hợp lệ theo chính sách và cấp lại **quyền mới**. Không tự bật account và role cũ chỉ vì Lan vẫn giữ một security key.
+**Rehire — new engagement:** If Lan returns later, IAM re-verifies eligibility under Joiner, enrolls or recovers valid authenticators per current policy, and grants **new permissions**. Never auto-enable old accounts and old roles merely because Lan still holds a security key.
 
-## 18. Checklist triển khai Security key trong IAM Lifecycle
+## 18. Checklist for implementing security keys in IAM Lifecycle
 
-1. **Khái niệm đúng:** security key được quản lý như authenticator chứ không bị nhầm với tài khoản, quyền hoặc chứng cứ identity proofing?
-2. **Kiến trúc:** xác định RP/IdP nào sở hữu credential, ứng dụng nào dùng SSO và ứng dụng nào đăng ký WebAuthn trực tiếp?
-3. **Đúng giao thức:** server kiểm tra challenge, origin, RP ID hash, credential, chữ ký, UP/UV và trạng thái account theo chính sách?
-4. **Phishing resistance:** không hạ cấp vô điều kiện sang OTP/mật khẩu qua recovery dễ lạm dụng cho những quyền bắt buộc chống phishing?
-5. **Enrollment:** Joiner được xác minh đúng danh tính, lời mời an toàn, việc thêm khóa có step-up/phê duyệt theo rủi ro?
-6. **MFA semantics:** đã phân biệt chạm khóa (UP) với PIN/biometric (UV), không gọi mọi chế độ một yếu tố là MFA?
-7. **Loại authenticator:** đã phân biệt security key gắn phần cứng, platform authenticator, passkey device-bound và passkey synced?
-8. **Thiết bị hỗ trợ:** USB/NFC, trình duyệt, thiết bị dùng và yêu cầu policy có tương thích không?
-9. **Backup:** người dùng và admin có phương án dự phòng không làm giảm assurance; khóa dự phòng được kiểm kê và cất giữ an toàn?
-10. **Recovery:** mất/hỏng khóa có quy trình xác minh, thu hồi credential, cấp lại và cảnh báo cho người dùng?
-11. **JML:** Mover đánh giá điều kiện xác thực và thu hồi quyền cũ; Leaver khóa account, credential, session/token và quyền đích?
-12. **Ứng dụng đích:** SCIM provisioning không bị hiểu nhầm là đăng ký hoặc thu hồi WebAuthn credential ở mọi RP?
-13. **An ninh còn lại:** có bảo vệ phiên, endpoint, RBAC/ABAC và hoạt động quản trị đặc quyền ngoài MFA?
-14. **Audit/riêng tư:** logging đủ để tra cứu mà không chứa private key, PIN, biometrics hoặc secret?
-15. **Đối soát:** chỉ đóng quy trình khi trạng thái credential và quyền thực tế ở đúng hệ thống đích đã được xác minh?
+1. **Sound concepts:** Are security keys managed as authenticators rather than confused with accounts, permissions, or identity proofing evidence?
+2. **Architecture:** Is it clear which RP/IdP owns credentials, which apps use SSO, and which enroll WebAuthn directly?
+3. **Protocol compliance:** Does the server verify challenge, origin, RP ID hash, credential, signature, UP/UV, and account state per policy?
+4. **Phishing resistance:** Are permissions requiring phishing resistance prevented from unconditionally downgrading to easily abused OTP/password recovery?
+5. **Enrollment:** Are Joiners properly identity-proofed with secure invitations, and do key additions require risk-based step-up/approval?
+6. **MFA semantics:** Are touch (UP) and PIN/biometric (UV) distinguished without calling every single-factor mode MFA?
+7. **Authenticator types:** Are hardware-bound security keys, platform authenticators, device-bound passkeys, and synced passkeys distinguished?
+8. **Device support:** Are USB/NFC, browsers, used devices, and policy requirements compatible?
+9. **Backup:** Do users and admins have backup options that do not lower assurance, with backup keys inventoried and stored safely?
+10. **Recovery:** Do lost/broken keys have verification, credential revocation, re-issuance, and user alerting workflows?
+11. **JML:** Does Mover re-evaluate auth conditions and revoke old permissions; does Leaver lock accounts, credentials, sessions/tokens, and target permissions?
+12. **Target applications:** Is SCIM provisioning kept distinct from enrolling or revoking WebAuthn credentials across every RP?
+13. **Remaining security:** Are sessions, endpoints, RBAC/ABAC, and privileged operations protected beyond MFA?
+14. **Audit/privacy:** Is logging sufficient for tracing without containing private keys, PINs, biometrics, or secrets?
+15. **Reconciliation:** Is the workflow closed only once credential state and actual permissions in exact target systems are verified?
 
-### Ghi nhớ
+### Key takeaway
 
-**Security key FIDO2/WebAuthn sử dụng mật mã khóa công khai và ràng buộc RP/origin để hỗ trợ xác thực chống phishing.** Touch, PIN, sinh trắc, passkey đồng bộ và security key vật lý có ngữ nghĩa khác nhau; việc đạt MFA/AAL tùy cấu hình và chính sách. Trong **IAM Identity Lifecycle**, phải đăng ký khóa đúng danh tính ở Joiner, đánh giá yêu cầu xác thực mạnh khi Mover, và thu hồi **credential, phiên/token, quyền cùng đường truy cập độc lập** khi Leaver. **Không coi security key mạnh là sự thay thế cho identity proofing, authorization, quản trị phiên hoặc đối soát quyền tồn dư.**
+**FIDO2/WebAuthn security keys use public-key cryptography and RP/origin binding to support phishing-resistant authentication.** Touch, PIN, biometrics, synced passkeys, and physical security keys have distinct semantics; achieving MFA/AAL depends on configuration and policy. In **IAM Identity Lifecycle**, keys must be enrolled to the right identity at Joiner, strong-auth requirements evaluated at Mover, and **credentials, sessions/tokens, permissions, and independent access paths** revoked at Leaver. **Never treat a strong security key as a substitute for identity proofing, authorization, session management, or reconciling residual access.**

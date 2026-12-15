@@ -1,65 +1,65 @@
-# Năm thành phần của JWT dạng JWE Compact
+# The Five Parts of a JWE Compact JWT
 
-## 1. JWT dạng JWE Compact là gì?
+## 1. What Is a JWE Compact JWT?
 
-Trong phạm vi **Security - JSON Web Token (JWT)**, JWT là định dạng mang các *claim* về chủ thể và ngữ cảnh sử dụng. Khi cần bảo vệ **tính bí mật** của những claim đó, JWT có thể được biểu diễn dưới dạng **JWE (JSON Web Encryption)**. JWE quy định cách đóng gói nội dung đã mã hóa, kèm thông tin quản lý khóa và dữ liệu kiểm tra tính toàn vẹn.
+Within the scope of **Security - JSON Web Token (JWT)**, JWT is a format carrying *claims* about a subject and usage context. When it is necessary to protect the **confidentiality** of those claims, a JWT can be represented as **JWE (JSON Web Encryption)**. JWE specifies how to encapsulate encrypted content along with key management information and integrity-checking data.
 
-**JWE Compact Serialization** biểu diễn một đối tượng JWE thành chuỗi gồm **năm phần**, cách nhau bằng **bốn dấu chấm**:
+**JWE Compact Serialization** represents a JWE object as a string of **five parts**, separated by **four dots**:
 
 ~~~text
 <protected-header>.<encrypted-key>.<initialization-vector>.<ciphertext>.<authentication-tag>
         (1)               (2)              (3)              (4)               (5)
 ~~~
 
-Năm phần tương ứng:
+The five parts correspond to:
 
-1. **JWE Protected Header** — metadata về thuật toán và cách giải mã.
-2. **JWE Encrypted Key** — khóa mã hóa nội dung (CEK) đã được bọc/mã hóa, nếu phương thức quản lý khóa cần.
-3. **JWE Initialization Vector (IV)** — giá trị khởi tạo/nonce của thuật toán mã hóa nội dung.
-4. **JWE Ciphertext** — nội dung đã mã hóa, ví dụ tập hợp claim của JWT.
-5. **JWE Authentication Tag** — dữ liệu xác thực nhằm phát hiện sửa đổi trái phép.
+1. **JWE Protected Header** — metadata about algorithms and how to decrypt.
+2. **JWE Encrypted Key** — the wrapped/encrypted Content Encryption Key (CEK), if required by the key management method.
+3. **JWE Initialization Vector (IV)** — the initialization value/nonce for the content encryption algorithm.
+4. **JWE Ciphertext** — the encrypted content, such as the JWT's set of claims.
+5. **JWE Authentication Tag** — authentication data used to detect unauthorized tampering.
 
-Mỗi phần là một chuỗi **Base64url không padding** của dữ liệu tương ứng. Một số phần có thể **rỗng hợp lệ**, nổi bật là Encrypted Key khi dùng thuật toán quản lý khóa trực tiếp; khi đó chuỗi vẫn phải có đúng bốn dấu chấm.
+Each part is an **unpadded Base64url** string of its corresponding data. Some parts may be **validly empty**, most notably the Encrypted Key when using a direct key management algorithm; in that case, the string must still have exactly four dots.
 
-**Phân biệt ngay từ đầu:** JWT dạng **JWS Compact** có ba phần, phục vụ việc ký hoặc tạo MAC. JWT dạng **JWE Compact** có năm phần, phục vụ mã hóa có xác thực. Phần thứ năm của JWE là **authentication tag**, **không phải chữ ký số**. Nếu cần cả chữ ký lẫn mã hóa, có thể dùng JWT lồng nhau (*nested JWT*).
+**Distinguish from the start:** a **JWS Compact** JWT has three parts, serving signing or MAC generation. A **JWE Compact** JWT has five parts, serving authenticated encryption. The fifth part of JWE is an **authentication tag**, **not a digital signature**. If both signature and encryption are needed, a *nested JWT* can be used.
 
-## 2. Tổng quan vai trò của năm thành phần
+## 2. Overview of the Roles of the Five Parts
 
-| Vị trí | Tên chính thức | Giá trị trước khi Base64url | Vai trò | Người chỉ có token có đọc được nội dung không? |
+| Position | Official Name | Value Before Base64url | Role | Can someone with only the token read the content? |
 | --- | --- | --- | --- | --- |
-| **1** | Protected Header | Byte UTF-8 của JSON header | Chỉ dẫn thuật toán quản lý khóa, mã hóa nội dung và metadata | **Có**, nhưng chưa được tin cậy trước khi xác thực |
-| **2** | Encrypted Key | Byte của CEK được mã hóa/bọc; cũng có thể là byte rỗng | Giúp bên nhận lấy CEK để giải mã | **Có thể đọc byte**, nhưng không suy ra được CEK nếu khóa được bảo vệ đúng |
-| **3** | Initialization Vector | Byte IV/nonce | Phối hợp cùng CEK trong quá trình mã hóa/giải mã | **Có**; IV không phải bí mật |
-| **4** | Ciphertext | Byte kết quả mã hóa plaintext | Giữ bí mật nội dung/claim | **Không**, nếu không có khóa giải mã phù hợp |
-| **5** | Authentication Tag | Byte tag do cơ chế mã hóa có xác thực tạo ra | Phát hiện việc thay đổi dữ liệu/header trong quá trình truyền | **Có thể đọc byte**, nhưng không tự tạo tag hợp lệ cho nội dung sửa đổi khi thiếu khóa |
+| **1** | Protected Header | UTF-8 bytes of the header JSON | Specifies key management algorithm, content encryption algorithm, and metadata | **Yes**, though untrusted prior to authentication |
+| **2** | Encrypted Key | Bytes of encrypted/wrapped CEK; may also be empty bytes | Helps the recipient obtain the CEK to decrypt | **Can read bytes**, but cannot derive the CEK if the key is properly protected |
+| **3** | Initialization Vector | IV/nonce bytes | Works alongside the CEK during encryption/decryption | **Yes**; IV is not secret |
+| **4** | Ciphertext | Bytes resulting from plaintext encryption | Keeps the content/claims confidential | **No**, without the appropriate decryption key |
+| **5** | Authentication Tag | Tag bytes generated by authenticated encryption | Detects tampering of data/header during transit | **Can read bytes**, but cannot forge a valid tag for modified content without the key |
 
-Mối liên hệ giữa các thành phần:
+Relationship between the components:
 
 ~~~mermaid
 flowchart TB
     H["Protected Header JSON"] --> HB["Base64url(header)"]
     HB --> A["AAD = ASCII(headerPart)"]
-    K["Khóa tin cậy của bên nhận"] --> KM["Quản lý khóa theo alg"]
+    K["Recipient's trusted key"] --> KM["Key management per alg"]
     KM --> CEK["Content Encryption Key (CEK)"]
-    KM --> EK["Encrypted Key (có thể rỗng)"]
-    P["JWT Claims Set / Plaintext"] --> ENC["Mã hóa nội dung theo enc"]
+    KM --> EK["Encrypted Key (may be empty)"]
+    P["JWT Claims Set / Plaintext"] --> ENC["Content encryption per enc"]
     CEK --> ENC
     IV["IV / nonce"] --> ENC
     A --> ENC
     ENC --> CT["Ciphertext"]
     ENC --> TAG["Authentication Tag"]
-    HB --> JWE["JWE Compact: 5 phần"]
+    HB --> JWE["JWE Compact: 5 parts"]
     EK --> JWE
     IV --> JWE
     CT --> JWE
     TAG --> JWE
 ~~~
 
-**Base64url chỉ chuyển byte thành ký tự thuận tiện để truyền đi.** Nó không phải thuật toán mã hóa bí mật. Khả năng giữ kín claim đến từ **Content Encryption**, không đến từ việc nhìn chuỗi token “khó đọc”.
+**Base64url only converts bytes into characters convenient for transmission.** It is not a secret encryption algorithm. Keeping claims confidential comes from **Content Encryption**, not from the token string looking "unreadable."
 
-## 3. Phần 1 — JWE Protected Header
+## 3. Part 1 — JWE Protected Header
 
-Protected Header là JSON chứa những tham số mô tả cách tạo JWE. Ví dụ:
+The Protected Header is JSON containing parameters that describe how the JWE was created. Example:
 
 ~~~json
 {
@@ -70,91 +70,91 @@ Protected Header là JSON chứa những tham số mô tả cách tạo JWE. Ví
 }
 ~~~
 
-Các trường đáng chú ý:
+Notable fields:
 
-| Trường | Ý nghĩa | Ví dụ/lưu ý |
+| Field | Meaning | Examples/notes |
 | --- | --- | --- |
-| **alg** | Thuật toán **quản lý khóa**: xác định cách bên phát hành cung cấp/thiết lập CEK cho bên nhận | **RSA-OAEP-256**, **ECDH-ES**, **dir**, **A256KW** |
-| **enc** | Thuật toán **mã hóa nội dung có xác thực** bằng CEK | **A256GCM**, **A128GCM**, **A128CBC-HS256** |
-| **typ** | Gợi ý loại đối tượng | Thường là **JWT**, có thể vắng mặt theo ngữ cảnh |
-| **kid** | Định danh khóa nhằm chọn khóa ứng viên | Chỉ là gợi ý tra cứu trong tập khóa **đã tin cậy** |
-| **cty** | Loại nội dung nằm bên trong | Thường dùng **JWT** khi JWE chứa một JWT lồng nhau |
-| **zip** | Thuật toán nén plaintext trước khi mã hóa | **DEF** khi giao thức hỗ trợ; nên hạn chế nén dữ liệu nhạy cảm |
+| **alg** | **Key management** algorithm: determines how the issuer provides/establishes the CEK for the recipient | **RSA-OAEP-256**, **ECDH-ES**, **dir**, **A256KW** |
+| **enc** | **Authenticated content encryption** algorithm using the CEK | **A256GCM**, **A128GCM**, **A128CBC-HS256** |
+| **typ** | Object type hint | Typically **JWT**, may be absent depending on context |
+| **kid** | Key identifier for selecting a candidate key | Only a lookup hint within a **trusted** key set |
+| **cty** | Inner content type | Typically **JWT** when JWE contains a nested JWT |
+| **zip** | Plaintext compression algorithm prior to encryption | **DEF** when supported by protocol; avoid compressing sensitive data |
 
-Trong **JWE Compact**, header được chuyển thành Base64url và đặt ở **phần 1**. Bên ngoài vẫn đọc được thuật toán, **kid** và metadata khác; **không đặt bí mật cần che giấu trong header**.
+In **JWE Compact**, the header is converted to Base64url and placed in **part 1**. Outsiders can still read the algorithm, **kid**, and other metadata; **do not place secrets that must stay hidden inside the header**.
 
-Header gọi là **protected** vì dạng Base64url nguyên gốc của nó được đưa vào dữ liệu xác thực bổ sung (*Additional Authenticated Data — AAD*) của quá trình mã hóa, giúp phát hiện thay đổi header khi kiểm tra authentication tag. Tên “protected” **không có nghĩa được mã hóa để giấu nội dung**.
+The header is called **protected** because its original Base64url form is included as Additional Authenticated Data (*AAD*) in the encryption process, enabling detection of header tampering when verifying the authentication tag. The name "protected" **does not mean it is encrypted to hide its content**.
 
-**alg và enc có hai chức năng khác nhau:**
+**`alg` and `enc` serve two different functions:**
 
-- **alg** quyết định cách thiết lập/trao đổi hoặc bọc **CEK**.
-- **enc** quyết định cách **CEK** mã hóa plaintext và tạo ra ciphertext, IV, authentication tag.
+- **alg** determines how the **CEK** is established/exchanged or wrapped.
+- **enc** determines how the **CEK** encrypts plaintext and produces ciphertext, IV, and authentication tag.
 
-Không nên để một token tự quyết định tùy ý thuật toán được sử dụng. Hệ thống nhận phải đối chiếu cả **alg**, **enc**, loại khóa, công dụng khóa và nhà phát hành/kênh nhận với chính sách đã cấu hình trước. Dữ liệu **kid** không được biến thành đường dẫn file, URL tải khóa hoặc câu truy vấn tùy ý do token kiểm soát.
+A token should not be allowed to arbitrarily dictate which algorithms are used. The receiving system must check **alg**, **enc**, key type, key usage, and issuer/receiving channel against pre-configured policy. The **kid** value must not be turned into a file path, key-download URL, or arbitrary query controlled by the token.
 
-JWE Compact chỉ chứa **protected header**; các cơ chế như *unprotected header* hay *external AAD* là khả năng của những cách biểu diễn JWE khác, chẳng hạn JWE JSON Serialization, chứ không có phân đoạn riêng trong Compact.
+JWE Compact contains only the **protected header**; mechanisms such as *unprotected header* or *external AAD* are features of other JWE representations, such as JWE JSON Serialization, and do not have separate segments in Compact.
 
-## 4. Phần 2 — JWE Encrypted Key
+## 4. Part 2 — JWE Encrypted Key
 
-Trong mã hóa JWE, **CEK (Content Encryption Key)** là khóa thực tế dùng để mã hóa và giải mã plaintext theo thuật toán **enc**. Phần Encrypted Key biểu diễn kết quả của cơ chế quản lý khóa theo **alg**.
+In JWE encryption, the **CEK (Content Encryption Key)** is the actual key used to encrypt and decrypt the plaintext under the **enc** algorithm. The Encrypted Key part represents the output of the key management mechanism per **alg**.
 
-### Trường hợp CEK được bọc hoặc mã hóa
+### Case Where the CEK Is Wrapped or Encrypted
 
-Chẳng hạn với **alg = RSA-OAEP-256**:
+For example, with **alg = RSA-OAEP-256**:
 
-1. Bên phát hành tạo một CEK ngẫu nhiên, có độ dài phù hợp với **enc**.
-2. Bên phát hành mã hóa CEK bằng **khóa công khai** của bên nhận theo RSA-OAEP-256.
-3. Byte CEK đã mã hóa được Base64url và đặt ở phần **Encrypted Key**.
-4. Bên nhận dùng **khóa riêng tư** tương ứng để khôi phục CEK rồi giải mã ciphertext.
+1. The issuer generates a random CEK of a length suitable for **enc**.
+2. The issuer encrypts the CEK using the recipient's **public key** via RSA-OAEP-256.
+3. The encrypted CEK bytes are Base64url-encoded and placed in the **Encrypted Key** part.
+4. The recipient uses the corresponding **private key** to recover the CEK and then decrypt the ciphertext.
 
-Cách này thường được gọi là **envelope encryption**: nội dung được mã hóa bằng CEK, còn CEK được bảo vệ riêng để chuyển cho bên nhận.
+This approach is often called **envelope encryption**: the content is encrypted with the CEK, while the CEK is separately protected for delivery to the recipient.
 
-### Trường hợp Encrypted Key rỗng
+### Case Where the Encrypted Key Is Empty
 
-Không phải lúc nào phần thứ hai cũng có byte dữ liệu. Hai ví dụ:
+The second part does not always contain data bytes. Two examples:
 
-- **alg = dir** (*direct*) dùng trực tiếp một khóa bí mật đã được phân phối/tin cậy làm CEK. Không có CEK được bọc riêng, vì vậy **Encrypted Key là chuỗi rỗng**.
-- **alg = ECDH-ES** ở chế độ thỏa thuận khóa trực tiếp dẫn xuất CEK từ bí mật chung của phép thỏa thuận khóa; phần **Encrypted Key cũng rỗng**.
+- **alg = dir** (*direct*) directly uses a pre-distributed/trusted shared secret key as the CEK. There is no separately wrapped CEK, so **Encrypted Key is an empty string**.
+- **alg = ECDH-ES** in direct key agreement mode derives the CEK from the shared secret of the key agreement operation; the **Encrypted Key** part is also empty.
 
-Ngược lại, các biến thể như **ECDH-ES+A256KW** có bước bọc CEK nên **Encrypted Key có nội dung**.
+Conversely, variants such as **ECDH-ES+A256KW** include a CEK wrapping step, so the **Encrypted Key contains data**.
 
-| Cơ chế quản lý khóa | CEK được cung cấp thế nào? | Phần 2 |
+| Key management mechanism | How is the CEK provided? | Part 2 |
 | --- | --- | --- |
-| **dir** | Dùng thẳng khóa bí mật đã chia sẻ | Rỗng |
-| **RSA-OAEP-256** | CEK ngẫu nhiên được mã hóa bằng khóa công khai của bên nhận | Có dữ liệu |
-| **ECDH-ES** | Dẫn xuất CEK trực tiếp bằng thỏa thuận khóa | Rỗng |
-| **ECDH-ES+A256KW** | Dẫn xuất khóa bọc, rồi bọc CEK | Có dữ liệu |
-| **A256KW** | Bọc CEK bằng khóa bí mật quản lý khóa | Có dữ liệu |
+| **dir** | Directly uses shared secret key | Empty |
+| **RSA-OAEP-256** | Random CEK encrypted with recipient's public key | Has data |
+| **ECDH-ES** | Derives CEK directly via key agreement | Empty |
+| **ECDH-ES+A256KW** | Derives wrapping key, then wraps CEK | Has data |
+| **A256KW** | Wraps CEK with key management secret key | Has data |
 
-Vì vậy, dạng chuỗi như sau có thể là một **JWE Compact hợp lệ về mặt bố cục**:
+Therefore, a string of the following form can be a **layout-valid JWE Compact**:
 
 ~~~text
 headerPart..ivPart.ciphertextPart.tagPart
            ^^
-     Encrypted Key rỗng
+     Empty Encrypted Key
 ~~~
 
-Đây chỉ là ký hiệu minh họa, chưa phải token xác minh được. Hai dấu chấm đứng cạnh nhau biểu thị **phần thứ hai rỗng**; tổng thể vẫn là năm phần. **Phần rỗng không có nghĩa token thiếu mã hóa.**
+This is only illustrative notation, not a verifiable token. Two adjacent dots denote an **empty second part**; overall there are still five parts. **An empty part does not mean the token lacks encryption.**
 
-## 5. Phần 3 — Initialization Vector (IV)
+## 5. Part 3 — Initialization Vector (IV)
 
-**IV** hoặc **nonce** là giá trị đầu vào phối hợp với CEK khi thuật toán **enc** mã hóa plaintext. IV thường không cần giữ bí mật, nên JWE truyền nó công khai tại phần 3.
+The **IV** or **nonce** is an input value used alongside the CEK when the **enc** algorithm encrypts plaintext. The IV generally does not need to be kept secret, so JWE transmits it openly in part 3.
 
-Với **A256GCM**, IV phổ biến có độ dài **96 bit (12 byte)** và cần đảm bảo **không tái sử dụng cùng IV với cùng khóa**. Tái sử dụng cặp **CEK + nonce** trong GCM có thể gây hậu quả nghiêm trọng cho tính bí mật và toàn vẹn. Những thuật toán mã hóa nội dung khác có thể đặt yêu cầu khác về độ dài và cách tạo IV.
+With **A256GCM**, the common IV length is **96 bits (12 bytes)**, and you must ensure **never to reuse the same IV with the same key**. Reusing a **CEK + nonce** pair in GCM can have severe consequences for confidentiality and integrity. Other content encryption algorithms may impose different requirements on IV length and generation.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
-CEK = khóa dùng cho A256GCM
-IV  = 12 byte nonce được tạo theo cơ chế an toàn
+CEK = key used for A256GCM
+IV  = 12-byte nonce generated via a secure mechanism
 ciphertext, tag = AEAD_ENCRYPT(CEK, IV, plaintext, AAD)
 ~~~
 
-Không nên tự ghép IV từ thời gian hệ thống, mã người dùng hoặc một bộ đếm không được quản lý đúng theo yêu cầu thuật toán. Nên dùng thư viện mật mã có uy tín và tuân theo cơ chế tạo IV mà thư viện/đặc tả hỗ trợ.
+Do not manually construct an IV from system time, user ID, or a counter not properly managed per algorithm requirements. Use a reputable cryptographic library and follow the IV generation mechanism supported by the library/specification.
 
-## 6. Phần 4 — Ciphertext
+## 6. Part 4 — Ciphertext
 
-**Ciphertext** là byte của nội dung sau khi được mã hóa bằng CEK và IV theo thuật toán **enc**. Với JWT dạng JWE thông thường, plaintext đầu vào là JSON **JWT Claims Set** đã mã hóa UTF-8, chẳng hạn:
+**Ciphertext** is the bytes of content after being encrypted with the CEK and IV under the **enc** algorithm. For a typical JWE JWT, the input plaintext is a UTF-8 encoded JSON **JWT Claims Set**, for example:
 
 ~~~json
 {
@@ -167,17 +167,17 @@ Không nên tự ghép IV từ thời gian hệ thống, mã người dùng ho�
 }
 ~~~
 
-Các giá trị thời gian là ví dụ về **NumericDate** (giây kể từ Unix epoch), chỉ để minh họa thời hạn 300 giây. Khi tạo JWE, JSON này được mã hóa thành **ciphertext**; bên chỉ có chuỗi token **không thể đọc các claim bằng cách giải Base64url phần 4**.
+The time values are examples of **NumericDate** (seconds since the Unix epoch), solely to illustrate a 300-second lifetime. When creating a JWE, this JSON is encrypted into **ciphertext**; a party holding only the token string **cannot read the claims by Base64url-decoding part 4**.
 
-Mã hóa giúp giữ kín nội dung nhưng không làm biến mất mọi tín hiệu bên ngoài: header, độ dài các phân đoạn, kích thước ciphertext và một số metadata giao thức vẫn có thể quan sát được. Nếu có nén plaintext trước khi mã hóa (**zip**), cần đánh giá riêng nguy cơ tiết lộ thông tin qua độ dài dữ liệu và nội dung do phía không tin cậy kiểm soát.
+Encryption keeps the content confidential but does not eliminate all external signals: the header, segment lengths, ciphertext size, and certain protocol metadata remain observable. If plaintext compression (**zip**) is used before encryption, the risk of information leakage via data length and untrusted-controlled content must be assessed separately.
 
-**Trường hợp JWT lồng nhau:** plaintext có thể là **một JWT đã được ký theo JWS Compact**, tức là chuỗi dạng ba phần, thay vì JSON claim trực tiếp. Khi đó JWE bảo vệ toàn bộ chuỗi JWS bên trong và outer header thường có **cty: "JWT"** để bên nhận xử lý đúng loại nội dung sau giải mã.
+**Nested JWT case:** the plaintext can be **a JWT already signed using JWS Compact**, i.e., a three-part string, rather than direct JSON claims. In that case, JWE protects the entire inner JWS string, and the outer header typically includes **cty: "JWT"** so the recipient processes the decoded content type properly.
 
-## 7. Phần 5 — Authentication Tag
+## 7. Part 5 — Authentication Tag
 
-**Authentication Tag** được tạo trong cơ chế mã hóa có xác thực. Nó cho phép bên nhận kiểm tra rằng ciphertext và dữ liệu liên quan, bao gồm **Protected Header** trong JWE Compact, không bị sửa đổi mà vẫn vượt qua bước xác thực mật mã.
+The **Authentication Tag** is produced by an authenticated encryption mechanism. It allows the recipient to verify that the ciphertext and associated data, including the **Protected Header** in JWE Compact, have not been altered while passing cryptographic verification.
 
-Ví dụ với **A256GCM**, phép mã hóa tạo ra **hai đầu ra logic**:
+For example, with **A256GCM**, the encryption operation produces **two logical outputs**:
 
 ~~~text
 (ciphertext, tag) = AES-256-GCM-ENCRYPT(
@@ -188,17 +188,17 @@ Ví dụ với **A256GCM**, phép mã hóa tạo ra **hai đầu ra logic**:
 )
 ~~~
 
-Trong JWE Compact, **ciphertext** được đặt tại phần 4, **tag** được đặt riêng tại phần 5. Với A256GCM theo JWA, tag có độ dài **128 bit (16 byte)**.
+In JWE Compact, **ciphertext** is placed in part 4, and **tag** is placed separately in part 5. With A256GCM per JWA, the tag is **128 bits (16 bytes)** long.
 
-Nếu ai đó thay đổi header, ciphertext, IV hoặc tag, bước giải mã có xác thực sẽ không thành công, trừ khi người đó có khả năng tạo dữ liệu hợp lệ theo khóa tương ứng. Bộ giải mã phải **từ chối** khi tag không hợp lệ và không trả về plaintext chưa được xác thực để ứng dụng sử dụng.
+If someone modifies the header, ciphertext, IV, or tag, authenticated decryption will fail unless they possess the capability to produce valid data under the corresponding key. The decoder must **reject** when the tag is invalid and never return unauthenticated plaintext for application use.
 
-**Tag không phải chữ ký số.** Nó kiểm chứng tính toàn vẹn/xác thực gắn với cơ chế mã hóa và khóa liên quan, nhưng **không mặc nhiên chứng minh ai là người phát hành JWT**. Đặc biệt, nếu một người biết **khóa công khai của bên nhận**, họ có thể tạo một JWE mã hóa bằng khóa công khai đó. Bên nhận giải mã thành công **không đủ** để kết luận JWE đến từ một nhà phát hành tin cậy.
+**The tag is not a digital signature.** It verifies integrity/authenticity tied to the encryption mechanism and related key, but **does not inherently prove who issued the JWT**. In particular, if someone knows **the recipient's public key**, they can create a JWE encrypted with that public key. Successful decryption by the recipient **is insufficient** to conclude the JWE came from a trusted issuer.
 
-Muốn xác thực nhà phát hành một cách độc lập với việc mã hóa cho bên nhận, giao thức có thể yêu cầu **JWT được ký trước rồi mã hóa**; sau giải mã phải xác minh tiếp chữ ký JWS bên trong.
+To authenticate the issuer independently of encrypting for the recipient, the protocol can require **the JWT to be signed first and then encrypted**; after decryption, the inner JWS signature must then be verified.
 
-## 8. Cách năm phần được tạo ra
+## 8. How the Five Parts Are Created
 
-Quy trình tổng quát của JWT dạng JWE Compact có thể biểu diễn như sau:
+The general process of a JWE Compact JWT can be represented as follows:
 
 ~~~text
 protectedHeader = {
@@ -234,115 +234,115 @@ token = headerPart
       + "." + BASE64URL(tag)
 ~~~
 
-Đoạn trên là **giả mã độc lập ngôn ngữ**, nhằm giải thích mối quan hệ giữa năm phần. Chi tiết về cách tạo CEK, bọc khóa, chiều dài IV và tag phải tuân theo cặp thuật toán **alg + enc** cụ thể. Không nên tự triển khai lại primitive mật mã chỉ từ giả mã này.
+The snippet above is **language-agnostic pseudocode** intended to explain the relationship among the five parts. Details of CEK generation, key wrapping, IV length, and tag length must follow the specific **alg + enc** algorithm pair. Do not reimplement cryptographic primitives yourself from this pseudocode alone.
 
-### Chi tiết dễ bỏ sót: AAD nằm ở đâu?
+### An Easily Overlooked Detail: Where Is the AAD?
 
-Trong **JWE Compact**, dữ liệu xác thực bổ sung (**AAD**) chính là các byte ASCII của **headerPart đã Base64url**, trước dấu chấm đầu tiên:
+In **JWE Compact**, the Additional Authenticated Data (**AAD**) is the ASCII bytes of the **Base64url-encoded `headerPart`**, before the first dot:
 
 ~~~text
 AAD = ASCII(BASE64URL(UTF8(JSON(JWE Protected Header))))
 ~~~
 
-Không có một “phần AAD thứ sáu”. AAD được dùng khi tạo và kiểm tra authentication tag; vì vậy, dù header hiển thị công khai, sửa header cũng làm xác thực thất bại. Khi giải mã cần dùng **nguyên văn phần 1 nhận được**, không parse JSON rồi serialize lại theo thứ tự thuộc tính hoặc khoảng trắng mới.
+There is no "sixth AAD part." AAD is used when generating and checking the authentication tag; therefore, even though the header is publicly visible, modifying the header causes authentication to fail. When decrypting, you must use **the exact received part 1**, without parsing the JSON and re-serializing it with a new property order or whitespace.
 
-## 9. Quy trình đọc, giải mã và xác minh
+## 9. Reading, Decryption, and Verification Flow
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWE Compact"] --> B{"Đúng 5 phần, Base64url hợp lệ, kích thước cho phép?"}
-    B -- "Không" --> X["Từ chối"]
-    B -- "Có" --> C["Đọc Protected Header (chưa tin cậy)"]
-    C --> D{"alg, enc, loại khóa, kiểu token được cho phép?"}
-    D -- "Không" --> X
-    D -- "Có" --> E["Lấy khóa nhận từ nguồn đã tin cậy; khôi phục CEK"]
-    E --> F["Giải mã có xác thực bằng IV, ciphertext, tag và AAD headerPart"]
-    F --> G{"Kiểm tra mật mã thành công?"}
-    G -- "Không" --> X
-    G -- "Có" --> H{"Payload là JWT lồng nhau?"}
-    H -- "Có" --> I["Xác minh JWT bên trong theo chính sách"]
-    H -- "Không" --> J["Parse JWT Claims Set"]
-    I --> K["Kiểm tra claim và quyền"]
+    A["Receive JWE Compact"] --> B{"Exactly 5 parts, valid Base64url, within allowed size?"}
+    B -- "No" --> X["Reject"]
+    B -- "Yes" --> C["Read Protected Header (untrusted)"]
+    C --> D{"alg, enc, key type, token type allowed?"}
+    D -- "No" --> X
+    D -- "Yes" --> E["Retrieve recipient key from trusted source; recover CEK"]
+    E --> F["Authenticated decryption with IV, ciphertext, tag, and AAD headerPart"]
+    F --> G{"Cryptographic check succeeded?"}
+    G -- "No" --> X
+    G -- "Yes" --> H{"Is payload a nested JWT?"}
+    H -- "Yes" --> I["Verify inner JWT per policy"]
+    H -- "No" --> J["Parse JWT Claims Set"]
+    I --> K["Validate claims and permissions"]
     J --> K
-    K --> L{"iss, aud, thời gian, scope... hợp lệ?"}
-    L -- "Không" --> X
-    L -- "Có" --> M["Xử lý yêu cầu theo quyền được cấp"]
+    K --> L{"iss, aud, time, scope, etc. valid?"}
+    L -- "No" --> X
+    L -- "Yes" --> M["Process request under granted permissions"]
 ~~~
 
-Các kiểm tra thiết yếu:
+Essential checks:
 
-1. **Kiểm tra khuôn dạng:** đúng số phần; Base64url hợp lệ; JSON header, độ dài dữ liệu và các tham số đáp ứng quy tắc JWE. Không suy ra token đáng tin chỉ vì có bốn dấu chấm.
-2. **Kiểm tra chính sách thuật toán:** chỉ cho phép những cặp **alg + enc** đã được hệ thống lựa chọn trước; không tự động tin lựa chọn từ header.
-3. **Chọn khóa tin cậy:** nếu có **kid**, chỉ dùng nó để tra cứu trong tập khóa hợp lệ; kiểm tra khóa gắn với bên nhận/nhà phát hành và có công dụng phù hợp.
-4. **Giải mã có xác thực:** khôi phục CEK, dùng đúng IV, ciphertext, tag và **AAD = headerPart**; từ chối nếu tag/khóa/ciphertext không hợp lệ.
-5. **Hiểu nội dung sau giải mã:** nếu là JWT Claims Set, parse JSON; nếu là JWT lồng nhau, xử lý và xác minh lớp bên trong trước khi dùng claim.
-6. **Kiểm tra claim và phân quyền:** xác thực **iss**, **aud**, **exp**, **nbf** và các trường bắt buộc khác theo giao thức; đánh giá quyền theo ngữ cảnh sử dụng.
+1. **Format check:** exact number of parts; valid Base64url; header JSON, data lengths, and parameters comply with JWE rules. Do not infer a token is trustworthy just because it has four dots.
+2. **Algorithm policy check:** only permit pre-selected **alg + enc** pairs; do not automatically trust choices from the header.
+3. **Trusted key selection:** if **kid** is present, use it only to look up within a valid key set; verify the key is bound to the recipient/issuer and has an appropriate key usage.
+4. **Authenticated decryption:** recover the CEK, use the exact IV, ciphertext, tag, and **AAD = headerPart**; reject if the tag/key/ciphertext is invalid.
+5. **Interpret decrypted content:** if it is a JWT Claims Set, parse JSON; if it is a nested JWT, process and verify the inner layer before using claims.
+6. **Claims and authorization check:** validate **iss**, **aud**, **exp**, **nbf**, and other mandatory fields per the protocol; evaluate permissions according to the usage context.
 
-Vì **JWE chủ yếu bảo vệ tính bí mật và toàn vẹn của bản mã**, thành công ở bước giải mã **không miễn trừ** các kiểm tra claim, sự tin cậy đối với nhà phát hành, quyền truy cập hoặc chính sách chống phát lại/thu hồi token.
+Because **JWE primarily protects the confidentiality and integrity of the ciphertext**, success at the decryption step **does not exempt** checks on claims, issuer trust, access permissions, or anti-replay/token revocation policies.
 
-Thông báo lỗi trả về bên ngoài nên tránh tiết lộ chi tiết nhạy cảm về khóa, tag, plaintext hoặc lý do giải mã thất bại; hệ thống vẫn có thể ghi nhận thông tin chẩn đoán an toàn trong phạm vi nội bộ phù hợp.
+External error messages returned should avoid leaking sensitive details about keys, tags, plaintext, or decryption failure reasons; the system can still log safe diagnostic information within an appropriate internal scope.
 
-## 10. Ví dụ thực tế: truyền claim nhạy cảm đến một API
+## 10. Practical Example: Transmitting Sensitive Claims to an API
 
-Giả sử dịch vụ danh tính cần gửi một JWT mang thông tin nhạy cảm đến **API hồ sơ khách hàng**:
+Suppose an identity service needs to send a JWT carrying sensitive information to a **Customer Profile API**:
 
-- **Protected Header:** khai báo **alg = RSA-OAEP-256**, **enc = A256GCM** và **kid** của khóa công khai API.
-- **Encrypted Key:** chứa CEK được mã hóa bằng khóa công khai API.
-- **IV:** nonce dùng một lần theo yêu cầu A256GCM.
-- **Ciphertext:** chứa bản mã của các claim như **sub**, **aud**, **exp** và thuộc tính cần bảo vệ.
-- **Authentication Tag:** cho phép API kiểm tra dữ liệu không bị sửa trái phép.
+- **Protected Header:** declares **alg = RSA-OAEP-256**, **enc = A256GCM**, and the **kid** of the API's public key.
+- **Encrypted Key:** contains the CEK encrypted with the API's public key.
+- **IV:** single-use nonce as required by A256GCM.
+- **Ciphertext:** contains the encrypted claims such as **sub**, **aud**, **exp**, and attributes needing protection.
+- **Authentication Tag:** allows the API to verify the data has not been tampered with.
 
-API dùng khóa riêng tư tương ứng để khôi phục CEK, giải mã và xác thực tag. Sau đó API phải kiểm tra **aud** đúng mình, **exp** còn hiệu lực và quyền truy cập phù hợp.
+The API uses the corresponding private key to recover the CEK, decrypt, and verify the tag. Afterward, the API must verify **aud** matches itself, **exp** is still valid, and access permissions are appropriate.
 
-Có một điểm quan trọng: **ai có khóa công khai của API cũng có thể tạo một JWE mã hóa cho API**. Nếu API cần chắc chắn claim đến từ **dịch vụ danh tính được tin cậy**, thiết kế có thể yêu cầu dịch vụ danh tính **ký JWS trước, rồi mã hóa JWS thành JWE**. Khi nhận, API giải mã JWE và xác minh chữ ký JWS bên trong trước khi chấp nhận claim.
+There is an important point: **anyone possessing the API's public key can create a JWE encrypted for the API**. If the API needs certainty that the claims originated from a **trusted identity service**, the design can require the identity service to **sign a JWS first, then encrypt the JWS into a JWE**. Upon receipt, the API decrypts the JWE and verifies the inner JWS signature before accepting the claims.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 JWT Claims Set
     |
     v
-JWS Compact: header.payload.signature     <- ký bằng khóa phát hành
+JWS Compact: header.payload.signature     <- signed with issuer key
     |
     v
-JWE Compact: h.ek.iv.ciphertext.tag        <- mã hóa cho bên nhận
+JWE Compact: h.ek.iv.ciphertext.tag        <- encrypted for recipient
     |
     v
-Bên nhận: giải mã JWE -> xác minh JWS -> kiểm tra claim và quyền
+Recipient: decrypt JWE -> verify JWS -> check claims and permissions
 ~~~
 
-Cách lồng này phục vụ hai mục tiêu riêng: **bảo mật nội dung** và **kiểm chứng nguồn ký**. Không thể thay thế việc xác minh chữ ký bên trong bằng phép giải mã JWE bên ngoài.
+This nesting serves two separate goals: **content confidentiality** and **signing-source verification**. Outer JWE decryption cannot replace inner signature verification.
 
-## 11. Các nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “JWT luôn có ba phần.” | **JWS Compact** có ba phần; **JWE Compact** có năm phần. |
-| “Phần 5 của JWE là signature.” | Phần 5 là **authentication tag**; JWE Compact không có trường signature tách riêng. |
-| “Protected Header đã được mã hóa, không thể đọc.” | Header là **Base64url của JSON**, đọc được; **tag bảo vệ tính toàn vẹn** của header. |
-| “alg và enc là hai tên khác nhau cho cùng thuật toán.” | **alg** quản lý/thiết lập CEK, **enc** mã hóa nội dung bằng CEK. |
-| “Encrypted Key rỗng nghĩa là token không có mã hóa.” | Với **dir** hoặc **ECDH-ES** trực tiếp, phần 2 rỗng là thiết kế hợp lệ. |
-| “IV phải bí mật như khóa.” | IV có thể công khai; điều thiết yếu là đáp ứng yêu cầu duy nhất/không tái sử dụng của thuật toán. |
-| “Giải Base64url ciphertext sẽ hiện JSON.” | Chỉ thu được **byte mã hóa**; muốn có plaintext cần CEK và xác thực tag thành công. |
-| “Giải mã được là chắc chắn token do đơn vị tin cậy phát hành.” | Đặc biệt với mã hóa bằng khóa công khai, **bất kỳ ai có khóa công khai** cũng có thể tạo JWE; có thể cần chữ ký JWS bên trong. |
-| “Có đủ năm phần nên token hợp lệ.” | Còn phải kiểm tra định dạng, chính sách thuật toán, khóa, tag, claim và quyền. |
-| “JWE cho phép bỏ HTTPS và bỏ kiểm soát vòng đời token.” | Vẫn cần bảo vệ kênh truyền, khóa, log, thời hạn và nguy cơ token bị đánh cắp/phát lại. |
+| "JWTs always have three parts." | **JWS Compact** has three parts; **JWE Compact** has five parts. |
+| "Part 5 of JWE is a signature." | Part 5 is an **authentication tag**; JWE Compact does not have a separate signature field. |
+| "The Protected Header is encrypted and cannot be read." | The header is **Base64url of JSON**, readable; **the tag protects the integrity** of the header. |
+| "alg and enc are two different names for the same algorithm." | **alg** manages/establishes the CEK, **enc** encrypts the content using the CEK. |
+| "An empty Encrypted Key means the token has no encryption." | With **dir** or direct **ECDH-ES**, an empty part 2 is valid by design. |
+| "The IV must be secret like a key." | The IV can be public; what is essential is meeting the algorithm's uniqueness/non-reuse requirement. |
+| "Base64url-decoding the ciphertext will reveal JSON." | Only yields **encrypted bytes**; getting plaintext requires the CEK and successful tag verification. |
+| "Being able to decrypt guarantees the token was issued by a trusted entity." | Especially with public-key encryption, **anyone with the public key** can create a JWE; an inner JWS signature may be needed. |
+| "Having all five parts makes the token valid." | Format, algorithm policy, key, tag, claims, and permissions must still be checked. |
+| "JWE allows skipping HTTPS and token lifecycle controls." | Transport protection, key protection, logging hygiene, expiration, and token theft/replay risks still apply. |
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Self-Check
 
-1. Hãy kể đúng thứ tự năm phần trong JWE Compact và giải thích vì sao có bốn dấu chấm.
-2. **alg** khác **enc** ở nhiệm vụ nào? CEK được dùng ở giai đoạn nào?
-3. Khi **alg = dir**, tại sao phần Encrypted Key vẫn có thể rỗng mà ciphertext vẫn được bảo vệ?
-4. Vì sao Protected Header đọc được nhưng sửa nó lại có thể khiến kiểm tra authentication tag thất bại?
-5. IV có phải dữ liệu bí mật không? Tại sao tái sử dụng IV với cùng CEK trong GCM nguy hiểm?
-6. Vì sao giải mã JWE thành công chưa đủ chứng minh người phát hành đáng tin, nhất là khi bên nhận công khai khóa mã hóa?
-7. Trong trường hợp JWT được ký rồi mã hóa, bên nhận phải xác minh theo thứ tự nào?
+1. List the five parts of JWE Compact in the exact order and explain why there are four dots.
+2. How do **alg** and **enc** differ in responsibility? At what stage is the CEK used?
+3. When **alg = dir**, why can the Encrypted Key part be empty while the ciphertext remains protected?
+4. Why is the Protected Header readable, yet modifying it can cause authentication tag verification to fail?
+5. Is the IV secret data? Why is reusing an IV with the same CEK in GCM dangerous?
+6. Why is successful JWE decryption insufficient to prove the issuer is trustworthy, especially when the recipient publicizes its encryption key?
+7. In the case of a signed-then-encrypted JWT, in what order must the recipient verify it?
 
-**Ghi nhớ:** Dạng **JWE Compact = Protected Header . Encrypted Key . IV . Ciphertext . Authentication Tag**. Phần 1 mô tả thuật toán và được bảo vệ tính toàn vẹn; phần 2 giúp thiết lập CEK; phần 3 cung cấp IV; phần 4 mang nội dung đã mã hóa; phần 5 xác thực dữ liệu mã hóa. Khi áp dụng vào JWT, giải mã an toàn phải đi cùng **xác thực nội dung và kiểm tra claim/quyền truy cập theo chính sách**.
+**Key takeaway:** The **JWE Compact** format is **Protected Header . Encrypted Key . IV . Ciphertext . Authentication Tag**. Part 1 describes algorithms and is integrity-protected; part 2 helps establish the CEK; part 3 provides the IV; part 4 carries encrypted content; part 5 authenticates the encrypted data. When applied to JWT, secure decryption must go hand in hand with **content authentication and policy-based claim/permission validation**.
 
-### Tài liệu chuẩn để tra cứu
+### Standard References for Reading
 
-- **RFC 7516 — JSON Web Encryption (JWE):** năm thành phần của Compact Serialization, AAD, cấu trúc mã hóa và giải mã.
-- **RFC 7518 — JSON Web Algorithms (JWA):** các thuật toán quản lý khóa và mã hóa nội dung như RSA-OAEP-256, dir và A256GCM.
-- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set, cách JWT dùng JWE và quy tắc JWT lồng nhau.
-- **RFC 8725 — JSON Web Token Best Current Practices:** chính sách thuật toán, xác minh đúng ngữ cảnh và những lưu ý bảo mật khi xử lý JWT.
+- **RFC 7516 — JSON Web Encryption (JWE):** five parts of Compact Serialization, AAD, encryption and decryption structure.
+- **RFC 7518 — JSON Web Algorithms (JWA):** key management and content encryption algorithms such as RSA-OAEP-256, dir, and A256GCM.
+- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set, how JWT uses JWE, and nested JWT rules.
+- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm policy, context-aware verification, and security considerations when handling JWTs.

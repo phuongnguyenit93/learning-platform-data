@@ -1,8 +1,8 @@
-# Attribute authority — Nguồn có thẩm quyền xác nhận thuộc tính
+# Attribute authority — Authoritative sources asserting attributes
 
-## 1. Vì sao biết giá trị thuộc tính vẫn chưa đủ?
+## 1. Why knowing an attribute's value is not enough
 
-Một ứng dụng nhận được dữ liệu:
+An application receives data:
 
 ```json
 {
@@ -12,173 +12,173 @@ Một ứng dụng nhận được dữ liệu:
 }
 ```
 
-Các giá trị có vẻ đủ để xét quyền phê duyệt một khoản chi. Nhưng trước khi sử dụng, ứng dụng cần trả lời: ai khẳng định những giá trị này, người đó có quyền xác nhận chúng cho danh tính đang xét hay không, và dữ liệu phản ánh thời điểm nào?
+The values appear sufficient to evaluate permission to approve an expenditure. Yet before using them, the application must answer: who asserts these values, is that party authorized to confirm them for the evaluated identity, and what point in time does the data reflect?
 
-Nếu department do người dùng tự nhập, nó có thể phù hợp để hiển thị một hồ sơ chưa xác minh nhưng không đủ để tự cấp quyền tài chính. Nếu approvalLimit do dịch vụ quản lý hạn mức công bố theo một tích hợp đã được phê duyệt, nó có thể trở thành bằng chứng cho một điều kiện phân quyền.
+If department was entered by the user themselves, it may suit displaying an unverified profile, yet it is insufficient to grant financial permissions. If approvalLimit is published by a limit-management service under an approved integration, it can become evidence for an authorization condition.
 
-**Attribute authority** là vai trò của bên phát hành hoặc cung cấp khẳng định về thuộc tính. Để bên nhận sử dụng khẳng định đó trong IAM, bên nhận phải thiết lập nguồn này có thẩm quyền đối với thuộc tính, chủ thể và phạm vi cụ thể nào. Danh xưng authority không tự tạo ra sự tin cậy toàn cục.
+**Attribute authority** is the role of a party issuing or providing assertions about attributes. For a relying party to use those assertions in IAM, the relying party must establish which attributes, subjects, and specific scopes this source holds authority over. Merely calling something an authority does not create global trust.
 
-Trong bài học này, khái niệm được dùng để phân tích nguồn dữ liệu danh tính và quan hệ tin cậy giữa các hệ thống. Ở ngữ cảnh SAML, Attribute Authority còn là thuật ngữ giao thức cụ thể: một thực thể tạo các assertion về thuộc tính. [OASIS — SAML 2.0 Glossary](https://docs.oasis-open.org/security/saml/v2.0/saml-glossary-2.0-os.pdf)
+In this lesson, the concept is used to analyze identity data sources and trust relationships between systems. In the SAML context, Attribute Authority is also a specific protocol term: an entity that generates attribute assertions. [OASIS — SAML 2.0 Glossary](https://docs.oasis-open.org/security/saml/v2.0/saml-glossary-2.0-os.pdf)
 
-Câu hỏi quan trọng không chỉ là “thuộc tính có giá trị gì?” mà còn là “giá trị này được chấp nhận trên cơ sở thẩm quyền và bằng chứng nào?”.
+The critical question is not just "what value does the attribute have?" but also "on what authority and evidence is this value accepted?"
 
-## 2. Các vai trò cần phân biệt
+## 2. Roles that must be distinguished
 
-Một hệ thống có thể vừa quản lý dữ liệu, vừa phát hành token và vừa quyết định quyền. Đó là lựa chọn triển khai; về mặt trách nhiệm, cần tách các vai trò để tránh hiểu nhầm.
+One system may simultaneously manage data, issue tokens, and decide permissions. That is an implementation choice; in terms of responsibilities, roles must be separated to prevent confusion.
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 | --- | --- | --- |
-| Nguồn dữ liệu chuẩn trong một phạm vi | Quản lý giá trị được tổ chức công nhận là chuẩn | Hệ thống nhân sự quản lý trạng thái làm việc |
-| Attribute authority | Khẳng định thuộc tính trong phạm vi được bên nhận chấp nhận | Dịch vụ cung cấp trạng thái nhân sự cho ứng dụng |
-| Bên xác thực danh tính | Xác nhận hành vi xác thực hoặc quyền kiểm soát thông tin xác thực | IdP xác nhận người dùng đã đăng nhập |
-| Bên phát hành thông điệp | Phát hành token hoặc assertion chứa dữ liệu | Broker tổng hợp dữ liệu rồi ký token |
-| Bộ đồng bộ hoặc mapper | Sao chép, chuyển đổi hoặc ánh xạ dữ liệu | Connector nhân sự sang directory |
-| Bộ cung cấp dữ liệu cho policy | Cung cấp thuộc tính cần cho quyết định | Dịch vụ tra cứu nhóm và hạn mức |
-| Bộ quyết định quyền | Đánh giá policy | Dịch vụ quyết định được phê duyệt khoản chi hay không |
-| Điểm thực thi quyền | Thực hiện cho phép hoặc từ chối | API kiểm tra quyết định trước khi ghi giao dịch |
+| Canonical data source in a scope | Manage values recognized by the organization as canonical | HR system managing employment status |
+| Attribute authority | Assert attributes within a scope accepted by receivers | Service supplying HR status to apps |
+| Authentication party | Confirm authentication event or credential control | IdP confirming a user logged in |
+| Message issuer | Issue tokens or assertions carrying data | Broker aggregating data and signing tokens |
+| Synchronizer or mapper | Copy, transform, or map data | Connector from HR to directory |
+| Policy information provider | Supply attributes needed for decisions | Service looking up groups and limits |
+| Policy decision point | Evaluate policies | Service deciding whether an expense is approved |
+| Policy enforcement point | Enforce allow or deny | API checking decisions before committing transactions |
 
-Trong XACML, PIP là điểm cung cấp giá trị thuộc tính, PDP đánh giá policy và PEP thực thi quyết định. Những vai trò này giúp phân biệt việc cung cấp dữ kiện với việc quyết định quyền. [OASIS — XACML 3.0](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
+In XACML, the PIP supplies attribute values, the PDP evaluates policies, and the PEP enforces decisions. These roles distinguish supplying facts from deciding permissions. [OASIS — XACML 3.0](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
 
-Một PIP có thể truy vấn hoặc tổng hợp từ nhiều authority. Việc dữ liệu đi qua PIP không tự làm mọi nguồn trở nên có thẩm quyền. Tương tự, một bên ký token có thể phát hành lại dữ liệu từ hệ thống khác; cần biết bên đó chịu trách nhiệm xác minh hoặc chuyển tiếp dữ liệu đến mức nào.
+A PIP may query or aggregate from multiple authorities. Data passing through a PIP does not automatically make every upstream source authoritative. Similarly, a token signer may re-issue data from another system; you must know to what extent that party verifies or simply relays the data.
 
-### 2.1. Xác thực thành công không xác nhận mọi thuộc tính
+### 2.1. Successful authentication does not confirm all attributes
 
-Người dùng đăng nhập thành công chứng minh điều gì phụ thuộc cơ chế xác thực và hợp đồng liên kết. Kết quả đó không tự chứng minh người dùng thuộc phòng tài chính, được quản lý máy chủ sản xuất hoặc có hạn mức phê duyệt cao.
+What a user's successful login proves depends on the authentication mechanism and federation contract. That result does not by itself prove the user belongs to Finance, administers production servers, or holds a high approval limit.
 
-Trong SAML, Authentication Authority và Attribute Authority là hai vai trò khác nhau về loại assertion được tạo. Một triển khai có thể đảm nhận cả hai, nhưng không nên suy ra thẩm quyền thuộc tính chỉ từ việc nó cung cấp đăng nhập. [OASIS — SAML 2.0 Glossary](https://docs.oasis-open.org/security/saml/v2.0/saml-glossary-2.0-os.pdf)
+In SAML, Authentication Authority and Attribute Authority are two distinct roles regarding the kinds of assertions created. One deployment may fulfill both roles, yet attribute authority should not be inferred merely from providing login. [OASIS — SAML 2.0 Glossary](https://docs.oasis-open.org/security/saml/v2.0/saml-glossary-2.0-os.pdf)
 
-### 2.2. Cung cấp dữ kiện không đồng nghĩa cấp quyền cuối cùng
+### 2.2. Providing facts is not the same as granting final access
 
-Dịch vụ nhân sự nói “Lan đang làm việc” chưa có nghĩa Lan được xem toàn bộ hồ sơ lương. Dịch vụ hạn mức nói “Lan có hạn mức X” cũng chưa quyết định Lan được phê duyệt khoản chi do chính mình tạo.
+An HR service saying "Lan is active" does not mean Lan may view all payroll records. A limit service saying "Lan has limit X" does not decide Lan may approve an expense she created herself.
 
-Ứng dụng vẫn cần kết hợp dữ kiện với hành động, tài nguyên, phạm vi tenant và các ràng buộc nghiệp vụ.
+The application must still combine facts with action, resource, tenant scope, and business constraints.
 
-## 3. Thẩm quyền gắn với thuộc tính và phạm vi
+## 3. Authority is tied to attributes and scope
 
-Một nguồn có thể có thẩm quyền với thuộc tính này nhưng không có thẩm quyền với thuộc tính khác.
+One source can have authority over one attribute yet lack authority over another.
 
-Ví dụ một tổ chức tự thiết kế bảng phân công:
+Example assignment table designed by an organization:
 
-| Thuộc tính | Nguồn được chấp nhận | Phạm vi | Nguồn không tự thay thế được |
+| Attribute | Accepted source | Scope | Cannot be replaced by |
 | --- | --- | --- | --- |
-| Trạng thái làm việc | Hệ thống nhân sự | Nhân sự do tổ chức quản lý | Hồ sơ do người dùng tự sửa |
-| Membership nhóm ứng dụng | Dịch vụ quản lý quyền | Nhóm đã được ánh xạ vào ứng dụng | Danh sách nhóm do client gửi |
-| Hạn mức phê duyệt | Hệ thống quản lý ủy quyền tài chính | Loại nghiệp vụ và tenant đã định | Tên chức danh trong email |
-| Trạng thái thiết bị | Hệ thống quản lý thiết bị | Thiết bị đã đăng ký | Cờ deviceCompliant từ trình duyệt |
-| Chủ sở hữu tài liệu | Dịch vụ quản lý tài liệu | Đúng tài liệu được truy vấn | ownerId trong request sửa tài liệu |
-| Ngôn ngữ hiển thị | Người dùng | Tùy chọn của chính người đó | Không cần dùng để cấp đặc quyền |
+| Employment status | HR system | Organization-managed personnel | User-editable profile |
+| App group membership | Entitlement management service | Groups mapped into the app | Client-sent group list |
+| Approval limit | Financial delegation system | Defined transaction types and tenant | Job title in email |
+| Device posture | Device management system | Registered devices | `deviceCompliant` flag from browser |
+| Document owner | Document management service | Exact queried document | `ownerId` in document-edit request |
+| Display language | User | That exact user's preference | Need not be used to grant privileges |
 
-Bảng này là ví dụ về thiết kế trách nhiệm, không phải quy tắc bắt buộc rằng mọi doanh nghiệp phải dùng hệ thống nhân sự cho cùng một tập thuộc tính.
+This table is a responsibility-design example, not a mandatory rule that every enterprise must use HR for the exact same attribute set.
 
-Một quan hệ tin cậy có thể được diễn đạt:
+A trust relationship can be expressed as:
 
 ```text
-Ứng dụng chấp nhận:
-  nguồn = hr-core
-  thuộc tính = employmentStatus
-  đối tượng = nhân sự đã liên kết với hồ sơ nội bộ
-  phạm vi = tổ chức A
-  ngữ nghĩa = trạng thái làm việc theo danh mục đã thống nhất
-  điều kiện = bằng chứng hợp lệ và đủ mới cho thao tác
+Application accepts:
+  source = hr-core
+  attribute = employmentStatus
+  target = personnel linked to internal profile
+  scope = organization A
+  semantics = employment status per agreed catalog
+  condition = valid evidence and fresh enough for operation
 ```
 
-Cần tránh quan hệ quá rộng như “tin mọi thuộc tính từ nguồn X”. Một nguồn nội bộ bị cấp phạm vi quá rộng có thể khẳng định quyền mà nó không có trách nhiệm nghiệp vụ quản lý.
+Avoid overly broad relationships like "trust all attributes from source X." An internal source granted too broad a scope can assert privileges it has no business responsibility to manage.
 
-### 3.1. Thẩm quyền là quan hệ với bên nhận
+### 3.1. Authority is a relationship with the receiver
 
-Một đối tác có thể là nguồn chuẩn cho nhân viên của chính họ. Ứng dụng của doanh nghiệp vẫn phải quyết định những thuộc tính nào của đối tác được công nhận và được dùng cho quyền nào.
+A partner may be the canonical source for its own employees. The enterprise's application must still decide which partner attributes it recognizes and for which permissions they are used.
 
-Đối tác xác nhận “người này là quản trị viên hệ thống của đối tác” không tự tạo quyền quản trị nền tảng của doanh nghiệp. Hai khái niệm administrator ở hai miền có thể có ý nghĩa và phạm vi hoàn toàn khác.
+A partner confirming "this person is a system administrator of the partner" does not create platform administration rights for the enterprise. The two "administrator" concepts across two domains can have completely different meanings and scopes.
 
-### 3.2. Cùng tên thuộc tính chưa chắc cùng ý nghĩa
+### 3.2. Identical attribute names do not guarantee identical meaning
 
-Hai nguồn cùng trả `status: ACTIVE` có thể đang nói về:
+Two sources both returning `status: ACTIVE` may be talking about:
 
-- Tài khoản chưa bị khóa.
-- Hợp đồng nhân sự còn hiệu lực.
-- Thành viên dự án đang tham gia.
-- Thiết bị vừa hoàn thành kiểm tra.
-- Quyền tạm thời đã được kích hoạt.
+- Account is not locked.
+- Employment contract is active.
+- Project member is active.
+- Device just passed a check.
+- Temporary privilege was activated.
 
-Gộp tất cả vào `active = true` có thể làm policy đánh giá sai. Cần tên thuộc tính hoặc namespace đủ rõ, kiểu dữ liệu và bảng giá trị được thống nhất.
+Collapsing everything into `active = true` can cause policies to mis-evaluate. Clear attribute names or namespaces, data types, and agreed value catalogs are needed.
 
-## 4. Chất lượng thuộc tính và hợp đồng dữ liệu
+## 4. Attribute quality and data contracts
 
-Một tích hợp cần mô tả nhiều hơn URL của API và tên field. NIST SP 800-205 tập trung vào những yếu tố cần xem xét khi triển khai thuộc tính cho hệ thống kiểm soát truy cập, trong đó việc chuẩn hóa và quản lý thuộc tính là trách nhiệm cần được xác định. [NIST SP 800-205](https://csrc.nist.gov/pubs/sp/800/205/final)
+An integration needs more description than API URLs and field names. NIST SP 800-205 focuses on considerations when deploying attributes for access control systems, where standardizing and managing attributes are responsibilities that must be defined. [NIST SP 800-205](https://csrc.nist.gov/pubs/sp/800/205/final)
 
-Với một thuộc tính dùng để xét quyền, hợp đồng nên trả lời:
+For an attribute used in authorization, the contract should answer:
 
-| Nội dung | Câu hỏi |
+| Item | Question |
 | --- | --- |
-| Định nghĩa | Thuộc tính phản ánh chính xác sự kiện hoặc trạng thái gì? |
-| Chủ thể | Nó thuộc người dùng, tài khoản, thiết bị hay workload nào? |
-| Kiểu dữ liệu | Chuỗi, số, thời điểm hay tập nhiều giá trị? |
-| Đơn vị | Hạn mức dùng tiền tệ gì, số đo dùng đơn vị nào? |
-| Tập giá trị | ACTIVE và SUSPENDED được hiểu thế nào? |
-| Nguồn | Ai quản lý, ai được sửa và ai phát hành khẳng định? |
-| Phạm vi | Có hiệu lực ở tổ chức, tenant hoặc loại tài nguyên nào? |
-| Thời gian | Khi nào quan sát, khi nào bắt đầu và hết hiệu lực? |
-| Khi thiếu | Thiếu dữ liệu khác với giá trị phủ định ra sao? |
-| Mâu thuẫn | Nguồn nào được dùng và khi nào phải báo xung đột? |
-| Biến đổi | Có ánh xạ hoặc tính toán từ dữ liệu khác không? |
-| Vòng đời | Sửa sai, thu hồi và thay nguồn được xử lý thế nào? |
+| Definition | What exact event or state does the attribute reflect? |
+| Subject | Which user, account, device, or workload does it belong to? |
+| Data type | String, number, timestamp, or multi-valued set? |
+| Units | Which currency for limits, which unit for measurements? |
+| Value set | How are `ACTIVE` and `SUSPENDED` interpreted? |
+| Source | Who manages it, who may edit it, and who issues assertions? |
+| Scope | Which org, tenant, or resource types does it hold for? |
+| Timing | When observed, when effective, and when expired? |
+| When missing | How does missing data differ from negative values? |
+| Conflicts | Which source is chosen and when must conflicts be reported? |
+| Transformation | Is it mapped or computed from other data? |
+| Lifecycle | How are error corrections, revocations, and source changes handled? |
 
-Ví dụ, `approvalLimit = 500000000` chưa đủ nếu không biết đó là VND hay một đơn vị tiền tệ khác, áp dụng cho loại giao dịch nào và có hạn chế theo tenant không.
+For example, `approvalLimit = 500000000` is insufficient without knowing whether it is VND or another currency, which transaction types it applies to, and whether it is tenant-scoped.
 
-### 4.1. Tự khai có thể hợp lệ trong đúng mục đích
+### 4.1. Self-declaration can be valid for the right purpose
 
-Không phải mọi thuộc tính do người dùng khai đều vô ích. Người dùng có thể là nguồn phù hợp cho ngôn ngữ hiển thị hoặc tên gọi muốn dùng trên giao diện, nếu ứng dụng cho phép.
+Not every user-declared attribute is useless. Users can be an appropriate source for display language or preferred UI name, if the application permits it.
 
-Điều cần tránh là chuyển một thuộc tính tự khai sang mục đích yêu cầu bằng chứng mạnh hơn mà không có bước xác minh. Một tên công ty trong hồ sơ cá nhân không tự chứng minh quan hệ lao động để cấp quyền dữ liệu doanh nghiệp.
+What must be avoided is promoting a self-declared attribute to a purpose requiring stronger evidence without a verification step. A company name on a personal profile does not prove an employment relationship to grant enterprise data access.
 
-### 4.2. Metadata quản trị không tự tạo kiểm soát
+### 4.2. Management metadata does not create control by itself
 
-Ghi `authoritative: true` vào JSON hoặc mô tả connector không làm dữ liệu trở thành chuẩn. Cần kiểm soát thực tế đối với nguồn, quyền sửa, cách xác minh thông điệp và phạm vi mà bên nhận chấp nhận.
+Writing `authoritative: true` in JSON or a connector description does not make data canonical. Actual controls over the source, edit rights, message verification, and receiver-accepted scope are required.
 
-Tương tự, khai báo một field là read-only ở API chỉ mô tả một loại quyền ghi trên giao diện đó. Nó chưa chứng minh giá trị không thể bị thay từ nguồn khác hoặc luôn chính xác về nghiệp vụ.
+Similarly, marking a field read-only on an API describes only a write rule on that interface. It does not prove the value cannot be altered from another source or is always business-accurate.
 
-## 5. Gắn thuộc tính với đúng chủ thể
+## 5. Attaching attributes to the right subject
 
-Một authority đáng tin vẫn có thể cung cấp dữ liệu bị ứng dụng gắn nhầm người. Vì vậy, thẩm quyền nguồn phải đi cùng việc liên kết chủ thể chính xác.
+A trusted authority can still provide data that the application attaches to the wrong person. Therefore, source authority must accompany accurate subject correlation.
 
-Giả sử có hai hệ thống:
+Suppose there are two systems:
 
 ```text
 IdP:
   issuer = login-company-a
   subject = user-145
 
-Nhân sự:
+HR:
   employeeId = employee-820
 ```
 
-Ứng dụng cần một quan hệ liên kết được quản lý giữa hai khóa. Không tự kết luận chúng là cùng người chỉ vì cùng tên hiển thị hoặc cùng một địa chỉ email mà người dùng có thể thay.
+The application needs a managed linking relationship between the two keys. Never conclude they are the same person solely from matching display names or an email address the user can change.
 
-Những tình huống dễ gây nhầm:
+Error-prone situations:
 
-- Hai tổ chức có tài khoản cùng phần định danh cục bộ.
-- Email được đổi hoặc cấp lại.
-- Một người có tài khoản nhân viên và tài khoản khách mời.
-- Một tài khoản dịch vụ được đặt tên giống nhân viên.
-- Dữ liệu đồng bộ dùng nhầm khóa ngoại.
+- Two organizations have accounts with the same local identifier portion.
+- Emails are changed or reassigned.
+- One person holds both an employee account and a guest account.
+- A service account is named similarly to an employee.
+- Synced data uses the wrong foreign key.
 
-Ví dụ, một response đúng từ hệ thống nhân sự về employee-820 không chứng minh employee-820 là người đang gọi API. Mối liên kết này phải được xác minh theo mô hình tích hợp.
+For example, a valid response from HR about employee-820 does not prove employee-820 is the person calling the API. This link must be verified per the integration model.
 
-### 5.1. Phân biệt chủ thể và bên đang gọi
+### 5.1. Distinguishing the subject from the caller
 
-Một dịch vụ có thể gọi API thuộc tính thay mặt người dùng. Bên gọi trực tiếp là dịch vụ; chủ thể mà dữ liệu nói đến là người dùng.
+A service may call an attribute API on behalf of a user. The direct caller is the service; the subject the data describes is the user.
 
-API cần kiểm tra dịch vụ đó được tra cứu ai và thuộc tính nào. Nếu chỉ yêu cầu bên gọi có đăng nhập rồi cho phép lấy mọi thuộc tính của mọi người, việc thu thập dữ liệu có thể vượt phạm vi cần thiết.
+The API must check whom and which attributes that service is allowed to look up. Requiring only that the caller be logged in and then allowing lookup of anyone's attributes permits overly broad data collection.
 
-### 5.2. Phân biệt thuộc tính người và thuộc tính phiên
+### 5.2. Distinguishing user attributes from session attributes
 
-“Người này là nhân viên” và “phiên này đã đáp ứng một phương thức xác thực yêu cầu” không phải cùng loại dữ kiện. Một thuộc tính về phiên không nên được sao chép thành thuộc tính vĩnh viễn của người dùng.
+"This person is an employee" and "this session satisfied a required authentication method" are not the same type of fact. A session attribute should not be copied into a permanent user attribute.
 
-Tương tự, trạng thái thiết bị cần gắn với đúng thiết bị hoặc phiên truy cập. Dùng kết quả kiểm tra một máy để công nhận mọi phiên của người đó có thể làm mất điều kiện bảo vệ mà policy định yêu cầu.
+Similarly, device posture needs binding to the exact device or access session. Using one machine's check result to accept every session of that person can defeat the protection policy intended to require.
 
-## 6. Bằng chứng và nguồn gốc của thuộc tính
+## 6. Attribute evidence and provenance
 
-Một cấu trúc nội bộ có thể giữ giá trị cùng thông tin về nguồn:
+An internal structure can retain values alongside source info:
 
 ```json
 {
@@ -197,155 +197,155 @@ Một cấu trúc nội bộ có thể giữ giá trị cùng thông tin về ng
 }
 ```
 
-Đây là mô hình minh họa của ứng dụng, không phải schema chuẩn của SAML, OIDC hoặc SCIM. Các field chỉ có giá trị bảo mật khi được tạo và kiểm soát bởi những thành phần đáng tin trong kiến trúc.
+This is an illustrative application model, not a standard schema of SAML, OIDC, or SCIM. Fields carry security value only when created and controlled by trusted architectural components.
 
-Cần phân biệt:
+Distinguish:
 
-- `sourceAuthority`: nguồn mà hệ thống đã xác nhận có trách nhiệm về thuộc tính.
-- Bên phát hành token hoặc response: thành phần tạo thông điệp mà ứng dụng trực tiếp nhận.
-- `observedAt`: thời điểm quan sát theo hợp đồng, không nhất thiết là thời điểm thuộc tính bắt đầu đúng.
-- `validFrom`: thời điểm giá trị bắt đầu được áp dụng, nếu nguồn cung cấp ý nghĩa này.
-- `evidenceRef`: tham chiếu phục vụ điều tra, không phải một bằng chứng mật mã tự có hiệu lực.
-- `state`: kết quả có dữ liệu, thiếu, không thể xác minh hoặc đang mâu thuẫn theo mô hình đã định.
+- `sourceAuthority`: the source the system confirmed holds responsibility for the attribute.
+- Token or response publisher: the component producing the message the application directly receives.
+- `observedAt`: observation time per contract, not necessarily when the attribute first became true.
+- `validFrom`: when the value begins applying, if the source provides this meaning.
+- `evidenceRef`: investigation reference, not self-validating cryptographic proof.
+- `state`: present, missing, unverifiable, or conflicting outcome per defined model.
 
-Một chuỗi ghi `sourceAuthority = hr-core` do client gửi không chứng minh dữ liệu đến từ nhân sự. Ngay cả khi nó nằm trong thông điệp có chữ ký, bên nhận vẫn cần biết bên ký được phép khẳng định nguồn gốc đó theo quan hệ tin cậy nào.
+A string `sourceAuthority = hr-core` sent by a client does not prove data came from HR. Even inside a signed message, the receiver must know under what trust relationship the signer may assert that provenance.
 
-Thông tin nguồn gốc giúp theo dấu dữ liệu qua các bước sao chép và chuyển đổi. Nó không thay thế kiểm soát nguồn và trách nhiệm xác minh.
+Provenance metadata helps trace data through copies and transformations. It does not replace source controls and verification duties.
 
-## 7. Một chuỗi xác minh trước khi dùng thuộc tính
+## 7. A verification chain before using attributes
 
-Không nên đưa mọi dữ liệu nhận được trực tiếp vào hàm xét quyền. Một luồng xử lý có thể tách thành các bước:
+Do not pass every received datum straight into authorization functions. Processing can be separated into steps:
 
 ```mermaid
 flowchart TD
-    A["Thông điệp hoặc kết quả tra cứu"] --> B["Xác minh theo giao thức và kênh tin cậy"]
-    B --> C["Liên kết đúng chủ thể và phạm vi"]
-    C --> D["Kiểm tra nguồn được phép khẳng định thuộc tính"]
-    D --> E["Kiểm tra kiểu, ngữ nghĩa và độ mới"]
-    E --> F["Tạo bằng chứng nội bộ có nguồn gốc"]
-    F --> G["Đánh giá policy trên hành động và tài nguyên"]
-    G --> H["Thực thi và ghi nhận quyết định"]
+    A["Message or lookup result"] --> B["Verify per protocol and trusted channel"]
+    B --> C["Bind to exact subject and scope"]
+    C --> D["Check source permitted to assert attribute"]
+    D --> E["Validate type, semantics, and freshness"]
+    E --> F["Build internal evidence with provenance"]
+    F --> G["Evaluate policy on action and resource"]
+    G --> H["Enforce and record decision"]
 ```
 
-Thứ tự triển khai chi tiết có thể khác, nhưng các trách nhiệm phải được giải quyết. Ví dụ:
+Detailed execution order may vary, yet each responsibility must be addressed. For example:
 
-1. Xác minh thông điệp theo đúng cơ chế của tích hợp, không chỉ giải mã payload.
-2. Xác nhận dữ liệu nói về đúng danh tính hoặc tài nguyên đang xét.
-3. Kiểm tra nguồn được công nhận cho đúng thuộc tính và scope.
-4. Phân tích giá trị theo schema đã định.
-5. Kiểm tra giá trị có đáp ứng yêu cầu thời gian của thao tác không.
-6. Chỉ sau đó mới sử dụng nó như dữ kiện của policy.
+1. Verify the message using the integration's exact mechanism, rather than merely decoding payloads.
+2. Confirm data refers to the exact identity or resource under evaluation.
+3. Check the source is recognized for that exact attribute and scope.
+4. Parse values per defined schema.
+5. Check whether values meet the operation's timing requirements.
+6. Only then use them as policy facts.
 
-### 7.1. Bảo vệ kênh và thẩm quyền dữ liệu là hai điều khác nhau
+### 7.1. Channel protection and data authority are two different things
 
-Một kết nối TLS tới một dịch vụ đã xác thực giúp bảo vệ và nhận diện kênh theo cấu hình. Nó không tự chứng minh dịch vụ đó có quyền cấp mọi thuộc tính.
+A TLS connection to an authenticated service protects and identifies the channel per configuration. It does not prove that service has authority to grant every attribute.
 
-Tương tự, chữ ký hợp lệ của token chứng minh tính xác thực và toàn vẹn theo cơ chế xác minh được dùng. Nó không tự bảo đảm giá trị đúng về nghiệp vụ, còn mới hoặc được bên nhận chấp nhận cho quyền đang xét.
+Similarly, a valid token signature proves authenticity and integrity under the verification mechanism used. It does not guarantee the value is business-accurate, still fresh, or accepted by the receiver for the evaluated permission.
 
-Ví dụ, nhà cung cấp đăng nhập đối tác ký `platformAdmin = true`. Ứng dụng có thể xác minh đúng chữ ký của đối tác nhưng vẫn phải từ chối dùng claim này để cấp quản trị toàn nền tảng nếu không có ánh xạ được chấp thuận.
+For instance, a partner login provider signs `platformAdmin = true`. The application may verify the partner's signature accurately yet still reject using that claim for platform-wide admin access if no approved mapping exists.
 
-### 7.2. Trust không bắt đầu từ dữ liệu tự khai
+### 7.2. Trust does not begin with self-declared data
 
-Ứng dụng cần cấu hình hoặc cơ chế thiết lập tin cậy đã được quản lý để biết nguồn nào được chấp nhận. Không để thông điệp tự chọn một issuer bất kỳ, tự cung cấp khóa rồi coi việc xác minh bằng khóa đó là đủ.
+Applications need managed configuration or trust-establishment mechanisms to know which sources are accepted. Never let a message choose an arbitrary issuer, supply its own key, and treat verification with that key as sufficient.
 
-Một issuer hoặc nguồn mới cần được tiếp nhận theo quy trình phù hợp với hệ thống. Khả năng truy cập được endpoint công khai không đồng nghĩa ứng dụng đã công nhận authority của endpoint.
+A new issuer or source must be onboarded via a system-appropriate workflow. Reachability of a public endpoint does not mean the application recognizes that endpoint's authority.
 
-## 8. Attribute authority trong SAML
+## 8. Attribute authority in SAML
 
-SAML có các statement mô tả những loại thông tin khác nhau. `AttributeStatement` biểu diễn các thuộc tính về chủ thể của assertion; giao thức cũng có `AttributeQuery` để truy vấn thuộc tính. [OASIS — SAML 2.0 Core](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf)
+SAML has statements describing different types of information. `AttributeStatement` represents attributes about an assertion's subject; the protocol also has `AttributeQuery` to query attributes. [OASIS — SAML 2.0 Core](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf)
 
-Trong một triển khai, IdP có thể gửi thuộc tính cùng kết quả đăng nhập. Một triển khai khác có thể có dịch vụ authority riêng để phục vụ truy vấn. Không bắt buộc mọi ứng dụng phải có một máy chủ AA độc lập chỉ vì muốn quản lý nguồn thuộc tính rõ ràng.
+In one deployment, the IdP may send attributes alongside login results. Another deployment may run a separate authority service for queries. Not every application needs an independent AA server just to manage attribute sources clearly.
 
-Khi nhận thuộc tính SAML, ứng dụng cần quan tâm cả việc xác minh assertion theo profile áp dụng lẫn ý nghĩa của các thuộc tính được tin cậy:
+When receiving SAML attributes, applications must attend both to validating assertions per applicable profile and to the semantics of trusted attributes:
 
-| Nhóm kiểm tra | Ví dụ điều cần xác nhận |
+| Check group | Example item to confirm |
 | --- | --- |
-| Thông điệp | Bên phát hành và cơ chế bảo vệ có phù hợp với trust đã thiết lập? |
-| Bên nhận | Assertion có được dùng cho đúng ứng dụng và luồng không? |
-| Chủ thể | Thuộc tính có gắn đúng danh tính đang đăng nhập hoặc được truy vấn? |
-| Thời gian và điều kiện | Các điều kiện chấp nhận của assertion có được đáp ứng? |
-| Thuộc tính | Tên, định dạng tên, kiểu giá trị và scope có đúng hợp đồng? |
-| Thẩm quyền | Nguồn này có được cấp quyền khẳng định thuộc tính đó cho bên nhận? |
+| Message | Do issuer and protection mechanisms match established trust? |
+| Recipient | Is the assertion used for the right application and flow? |
+| Subject | Do attributes bind to the exact logged-in or queried identity? |
+| Timing and conditions | Are the assertion's acceptance conditions satisfied? |
+| Attributes | Do names, name formats, value types, and scopes match contract? |
+| Authority | Is this source authorized to assert those attributes for this receiver? |
 
-Những mục trên là khung phân tích; kiểm tra chi tiết phải theo profile SAML thực sự triển khai. Không thay một bộ thư viện xác minh giao thức bằng việc tự đọc vài field XML và tìm thấy tên thuộc tính mong muốn.
+These items are an analytical framework; detailed checks must follow the actually deployed SAML profile. Never replace a protocol-verification library by parsing a few XML fields and finding the expected attribute name.
 
-Một assertion có thể mang thông tin do nhiều hệ thống phía sau đóng góp. Nếu ứng dụng chỉ tin issuer cuối, cần xác định trách nhiệm mà issuer cuối nhận: nó kiểm chứng nguồn gốc, chỉ sao chép hay thực hiện ánh xạ được phê duyệt. Trách nhiệm này phải thuộc hợp đồng tích hợp.
+An assertion can carry contributions from multiple backend systems. If an application trusts only the final issuer, define what responsibility that final issuer assumes: verifying provenance, merely relaying, or performing approved mappings. That responsibility must belong to the integration contract.
 
-## 9. Claims Provider và nguồn thuộc tính trong OIDC
+## 9. Claims Provider and attribute sources in OIDC
 
-OIDC có claim do OpenID Provider trực tiếp khẳng định. Nó cũng mô tả aggregated claims và distributed claims từ Claims Provider khác; hai dạng sau là khả năng tùy chọn. Dữ liệu có thể được chuyển kèm hoặc tham chiếu để lấy từ nguồn khác. [OpenID Connect Core — Claim Types](https://openid.net/specs/openid-connect-core-1_0.html#ClaimTypes)
+OIDC has claims directly asserted by the OpenID Provider. It also describes aggregated claims and distributed claims from other Claims Providers; the latter two are optional capabilities. Data can be bundled alongside or referenced for retrieval from another source. [OpenID Connect Core — Claim Types](https://openid.net/specs/openid-connect-core-1_0.html#ClaimTypes)
 
-Điều đó cho thấy bên phát hành thông tin đăng nhập và nguồn của mọi thuộc tính không nhất thiết luôn trùng nhau.
+This illustrates that the issuer of login information and the source of every attribute do not necessarily coincide.
 
-Khi thiết kế tích hợp, cần giải quyết:
+When designing integrations, resolve:
 
-- Claims Provider nào được chấp nhận cho thuộc tính cần dùng.
-- Quan hệ liên kết giữa định danh tại các nguồn.
-- Cơ chế xác minh và lấy dữ liệu được profile yêu cầu.
-- Những gì ứng dụng thực hiện khi một claim được yêu cầu nhưng không được trả về.
+- Which Claims Providers are accepted for needed attributes.
+- Linking relationships between identifiers across sources.
+- Verification and retrieval mechanisms required by the profile.
+- What the application does when a requested claim is not returned.
 
-Không giả định định danh cục bộ ở hai Claims Provider có thể so trực tiếp. Ứng dụng cần liên kết chủ thể theo hợp đồng; không ghép tùy ý bằng email.
+Do not assume local identifiers at two Claims Providers can be compared directly. Applications must correlate subjects per contract rather than matching arbitrarily by email.
 
-### 9.1. Scope yêu cầu dữ liệu không tự tạo quyền nghiệp vụ
+### 9.1. Scopes requesting data do not create business permissions
 
-Việc một ứng dụng được nhận một claim không đồng nghĩa claim đó tự cấp quyền tài nguyên. Một sự đồng ý chia sẻ thông tin hồ sơ cũng không trao cho nguồn hồ sơ quyền quản lý đặc quyền của ứng dụng.
+Being permitted to receive a claim does not mean that claim grants resource rights. Consent to share profile details does not grant the profile source authority over the application's privileges.
 
-Ví dụ, client có thể được lấy thông tin tên và phòng ban để hiển thị. Muốn dùng phòng ban để xét truy cập tài liệu mật, bên nhận cần đánh giá thêm nguồn, độ tin cậy và policy tương ứng.
+For example, a client may fetch name and department for display. To use department for accessing confidential documents, the receiver must additionally evaluate source, trustworthiness, and corresponding policies.
 
-### 9.2. Đúng loại token và đúng mục đích
+### 9.2. Right token type and right purpose
 
-Dữ liệu nhận qua luồng đăng nhập không nên được dùng tùy ý thay thông tin ủy quyền của API. Phải tuân theo vai trò của ID token, access token và các endpoint trong tích hợp.
+Data received through a login flow should not be used arbitrarily in place of API authorization info. Follow the roles of ID tokens, access tokens, and endpoints in the integration.
 
-Cũng không nên giả định mọi token đều chứa đầy đủ nguồn gốc của từng thuộc tính. Nếu token chỉ có giá trị đã chuẩn hóa mà thiếu provenance, bên nhận cần dựa vào trách nhiệm đã thỏa thuận với bên phát hành hoặc dùng đường tra cứu khác khi thao tác yêu cầu bằng chứng chi tiết hơn.
+Nor should one assume every token carries full provenance for every attribute. If a token carries only normalized values without provenance, receivers must rely on agreed issuer responsibilities or use another lookup path when operations demand stronger evidence.
 
-## 10. SCIM, đồng bộ và bản sao dữ liệu
+## 10. SCIM, synchronization, and data replicas
 
-SCIM định nghĩa schema để trao đổi các tài nguyên như User và Group. Việc dữ liệu đi qua SCIM không tự chứng minh hệ thống gửi là nguồn chuẩn của mọi field. Cần quản lý quyền ghi và trách nhiệm của từng bên theo hợp đồng tích hợp. [IETF — RFC 7643](https://www.rfc-editor.org/rfc/rfc7643.html)
+SCIM defines schemas for exchanging resources such as User and Group. Passing data over SCIM does not prove the sending system is the canonical source for every field. Write rights and responsibilities of each party must be governed by integration contracts. [IETF — RFC 7643](https://www.rfc-editor.org/rfc/rfc7643.html)
 
-Giả sử dữ liệu đi theo chuỗi:
+Suppose data flows along the chain:
 
 ```text
-Hệ thống nhân sự
+HR system
   -> directory
-  -> connector cấp phát
-  -> hồ sơ cục bộ của ứng dụng
+  -> provisioning connector
+  -> application local profile
 ```
 
-Ứng dụng nhận dữ liệu từ connector nhưng nguồn chuẩn về trạng thái làm việc vẫn có thể là hệ thống nhân sự. Directory và connector có trách nhiệm truyền tải, ánh xạ và cập nhật theo thiết kế.
+The application receives data from the connector, yet the canonical source for employment status may remain HR. Directory and connector are responsible for transport, mapping, and updating per design.
 
-Các câu hỏi cần làm rõ:
+Questions to clarify:
 
-1. Field nào được nguồn ngoài sở hữu?
-2. Quản trị viên ứng dụng có được sửa field đó tại bản sao không?
-3. Nếu sửa, lần đồng bộ sau ghi đè, báo xung đột hay giữ giá trị nào?
-4. Việc thiếu field trong một phản hồi có ý nghĩa gì theo loại thao tác?
-5. Khi nguồn chuẩn gỡ hoặc sửa dữ liệu, bản sao nào cần được cập nhật?
-6. Dấu vết phiên bản và thời điểm ở từng bước được lưu thế nào?
+1. Which fields are owned by external sources?
+2. May application administrators edit those fields on the local copy?
+3. If edited, does the next sync overwrite, flag conflict, or preserve a specific value?
+4. What does a missing field mean per operation type?
+5. When the canonical source removes or edits data, which copies must update?
+6. How are version and timestamp trails stored at each step?
 
-Một giá trị ở cơ sở dữ liệu cục bộ không tự trở thành nguồn chuẩn chỉ vì policy đọc nó trực tiếp. Nếu đó là bản sao có độ trễ, đặc điểm này phải được tính vào quyết định.
+A value in a local database does not become a canonical source simply because policies read it directly. If it is a lagging replica, that property must be factored into decisions.
 
-### 10.1. Tránh nhiều nơi cùng ghi nhưng không có quy tắc
+### 10.1. Avoid multiple writers without rules
 
-Nếu nhân sự và người dùng đều sửa department mà không xác định quyền sở hữu, giá trị có thể thay đổi theo lần ghi cuối. Nếu department dùng để tự động cấp nhóm, xung đột dữ liệu trở thành xung đột quyền.
+If both HR and users edit department without defined ownership, values can flip with the last write. If department drives automatic group grants, data conflicts become permission conflicts.
 
-Có thể tách thuộc tính phục vụ hiển thị do người dùng chọn khỏi thuộc tính nhân sự dùng cho quyền. Cách tách cụ thể phụ thuộc sản phẩm, nhưng cần giữ rõ mục đích và thẩm quyền của từng field.
+Display attributes chosen by users can be separated from HR attributes used for permissions. Specific separation depends on the product, yet each field's purpose and authority must remain clear.
 
-## 11. Thuộc tính suy ra cần giữ trách nhiệm của bước tính toán
+## 11. Derived attributes must preserve computation accountability
 
-Một thuộc tính có thể không được lưu nguyên bản tại một authority mà được tính từ nhiều dữ kiện.
+An attribute need not be stored verbatim at one authority; it can be computed from multiple facts.
 
-Ví dụ ứng dụng tạo:
+Example created by an application:
 
 ```text
 invoiceApprovalEligible =
-    employmentStatus là ACTIVE từ nguồn nhân sự
-    AND có quyền phê duyệt được hệ thống ủy quyền xác nhận
-    AND hạn mức đáp ứng loại giao dịch đang xét
+    employmentStatus is ACTIVE from HR source
+    AND has approval permission confirmed by delegation system
+    AND limit satisfies the evaluated transaction type
 ```
 
-Nguồn tạo thuộc tính suy ra chịu trách nhiệm về logic, dữ liệu đầu vào và phạm vi kết quả. Nó không nên được mô tả như thể toàn bộ kết luận do một nguồn đầu vào duy nhất khẳng định.
+The source producing the derived attribute is responsible for the logic, input data, and scope of the result. It should not be represented as though the entire conclusion were asserted by a single upstream source.
 
-Một bản ghi nguồn gốc có thể lưu:
+A provenance record might store:
 
 ```json
 {
@@ -362,158 +362,158 @@ Một bản ghi nguồn gốc có thể lưu:
 }
 ```
 
-Đây là cấu trúc minh họa, không phải chuẩn liên kết danh tính. Nó giúp phân biệt ai xác nhận dữ kiện và ai chịu trách nhiệm cho phép biến đổi.
+This is an illustrative structure, not an identity federation standard. It separates who confirmed facts from who holds responsibility for authorizing the transformation.
 
-Những lỗi dễ xuất hiện:
+Common mistakes:
 
-- Chuyển giá trị tự khai thành claim quyền mà làm mất nhãn nguồn.
-- Gộp nhiều loại trạng thái thành một boolean.
-- Bỏ đơn vị tiền tệ khi chuyển hạn mức.
-- Mở rộng nhóm nhưng không giữ thông tin cách suy ra.
-- Đổi tên thuộc tính khiến bên nhận tưởng nó có phạm vi lớn hơn.
-- Dùng lại kết quả suy ra sau khi một đầu vào quan trọng đã hết hiệu lực.
+- Converting self-declared values into permission claims while dropping source labels.
+- Collapsing multiple status types into one boolean.
+- Dropping currency units when forwarding limits.
+- Expanding groups without retaining derivation info.
+- Renaming attributes so receivers think they carry wider scope.
+- Reusing derived results after a critical input has expired.
 
-Không nhất thiết phải gửi mọi provenance cho mọi client. Hệ thống cần giữ đủ dấu vết ở nơi có trách nhiệm để điều tra và thực hiện quản trị quyền.
+Not every provenance detail needs sending to every client. Systems must keep sufficient trails at responsible components for investigation and permission governance.
 
-### 11.1. Tính nhất quán giữa các đầu vào
+### 11.1. Consistency across inputs
 
-Dữ liệu từ nhiều nguồn có thể phản ánh những thời điểm khác nhau. Policy phải xác định khi nào sự lệch này chấp nhận được và khi nào cần đọc lại hoặc kiểm tra bổ sung.
+Data from multiple sources can reflect different points in time. Policies must specify when such skew is acceptable and when re-reading or extra checks are required.
 
-Không đòi mọi timestamp phải giống hệt nhau một cách máy móc. Điều cần bảo vệ là các bất biến nghiệp vụ, chẳng hạn người đã hết nhiệm vụ không tiếp tục dùng một quyền ủy quyền còn nằm trong cache.
+Do not mechanically demand identical timestamps across all inputs. What must be protected are business invariants—such as ensuring someone whose duty ended cannot continue using a cached delegation right.
 
-## 12. Xử lý nguồn mâu thuẫn
+## 12. Handling conflicting sources
 
-Giả sử:
-
-```text
-Nguồn nhân sự: employmentStatus = TERMINATED
-Hồ sơ ứng dụng: employmentStatus = ACTIVE
-```
-
-Nếu nhân sự đã được chỉ định là nguồn chuẩn và hồ sơ ứng dụng chỉ là bản sao, không nên hợp hai giá trị rồi chọn ACTIVE cho thuận tiện.
-
-Một cơ chế xử lý có thể phân biệt:
-
-| Tình huống | Hướng xử lý theo thiết kế |
-| --- | --- |
-| Nguồn chuẩn và bản sao khác nhau | Kiểm tra độ trễ, cập nhật hoặc dừng dùng bản sao nếu quá hạn |
-| Hai nguồn quản lý các loại chủ thể khác nhau | Chọn nguồn theo miền chủ thể đã được xác định |
-| Hai nguồn có phạm vi khác nhau | Giữ scope, không gộp thành quyền toàn cục |
-| Nguồn chuẩn không truy cập được | Xử lý thiếu bằng chứng theo yêu cầu của thao tác |
-| Hai nguồn cùng được cấu hình có thẩm quyền nhưng bất đồng | Báo xung đột hoặc dùng quy tắc đã được phê duyệt |
-| Một nguồn tự khai mâu thuẫn với nguồn đã xác minh | Không nâng nguồn tự khai lên mức thay thế cho thuộc tính được bảo vệ |
-
-### 12.1. Vì sao timestamp mới hơn chưa chắc thắng?
-
-Nguồn ít có thẩm quyền có thể trả dữ liệu mới hơn. Một timestamp mới từ hồ sơ người dùng không thể tự ghi đè hạn mức tài chính do nguồn quản lý ủy quyền xác nhận.
-
-Ngay trong cùng một nguồn, cần biết timestamp biểu diễn lúc nào: thời điểm quan sát, lúc phát hành thông điệp hay thời điểm có hiệu lực. Nếu có số phiên bản, chỉ so sánh theo quy tắc mà nguồn bảo đảm; không so các bộ đếm của hai hệ thống như thể chúng cùng thang đo.
-
-### 12.2. Không lấy nguồn dự phòng yếu hơn để mở quyền
-
-Nguồn dự phòng có thể phù hợp nếu đã được phê duyệt cho cùng ngữ nghĩa và mức bảo đảm. Nhưng khi nguồn nhân sự lỗi, thay bằng department do người dùng khai không phải một giải pháp tương đương.
-
-Khi một thao tác bắt buộc bằng chứng mà hiện không có, cần xử lý trạng thái đó rõ ràng thay vì tự thay nguồn để tiếp tục cho phép.
-
-## 13. Độ mới, thời gian hiệu lực và thu hồi
-
-Cần phân biệt ít nhất ba thời điểm:
-
-- Khi sự kiện hoặc trạng thái bắt đầu có hiệu lực.
-- Khi một thành phần quan sát được giá trị.
-- Khi token hoặc response chứa giá trị được phát hành.
-
-Ví dụ giả định:
-
-| Thời điểm | Sự kiện |
-| --- | --- |
-| 09:00 | Bản sao directory quan sát nhân viên đang hoạt động |
-| 09:05 | Nguồn nhân sự ghi nhận kết thúc nhiệm vụ có hiệu lực |
-| 09:08 | IdP phát hành token dựa trên bản sao chưa cập nhật |
-| 09:10 | Ứng dụng nhận token mới và xét quyền |
-| 09:12 | Directory nhận thay đổi từ nguồn nhân sự |
-
-Token phát hành lúc 09:08 không làm quan sát từ 09:00 trở nên mới hơn. Nếu thao tác yêu cầu trạng thái nhân sự gần thời điểm thực thi, ứng dụng phải biết nguồn và cơ chế nào đáp ứng yêu cầu đó.
-
-### 13.1. Độ mới phụ thuộc thao tác
-
-Một tên hiển thị được cache lâu có thể chỉ làm giao diện chậm cập nhật. Trạng thái đặc quyền hoặc hạn mức phê duyệt bị cũ có thể làm thao tác được cho phép sau khi quyền đã bị gỡ.
-
-Hệ thống có thể đặt yêu cầu độ mới khác nhau theo loại thuộc tính và hành động. Không nhất thiết tra cứu nguồn trực tiếp cho mọi lần hiển thị trang, nhưng cần thiết kế đường xét quyền cho thao tác nhạy cảm.
-
-### 13.2. Hết hạn token và thu hồi thuộc tính không trùng nhau
-
-Token còn thời hạn có thể chứa thuộc tính đã thay đổi. Ngược lại, token hết thời hạn phải được xử lý theo giao thức dù dữ liệu nghiệp vụ bên trong vẫn tình cờ đúng.
-
-Muốn thu hồi có hiệu quả cần xét các bản sao, token, phiên, cache và quyết định đã được lưu. Mục tiêu thu hồi phải nêu rõ đường truy cập nào cần dừng trong khoảng thời gian nào và cách xác minh kết quả.
-
-Đọc lại một mục cache không được tự thay `observedAt` bằng thời điểm đọc rồi kéo dài độ mới. Chỉ một quan sát mới theo cơ chế tin cậy mới có thể tạo bằng chứng mới theo hợp đồng tương ứng.
-
-## 14. Khi nguồn không trả lời hoặc dữ liệu không dùng được
-
-Không phải mọi phản hồi đều có thể rút gọn thành true hoặc false. Có thể cần các trạng thái nội bộ:
-
-| Trạng thái | Ý nghĩa |
-| --- | --- |
-| AVAILABLE | Có giá trị đáp ứng hợp đồng bằng chứng |
-| ABSENT | Đã xác minh việc không có giá trị trong phạm vi truy vấn |
-| UNAVAILABLE | Không lấy được dữ liệu cần thiết |
-| INVALID | Dữ liệu hoặc thông điệp không đáp ứng kiểm tra |
-| STALE | Bằng chứng quá cũ cho quyết định đang xét |
-| CONFLICT | Có mâu thuẫn chưa được xử lý theo policy |
-
-Đây là danh mục minh họa của ứng dụng, không phải bộ mã chung cho mọi giao thức.
-
-Nếu employmentStatus không lấy được, không đổi lỗi thành ACTIVE để duy trì thao tác phê duyệt. Nếu cần xác minh người dùng không nằm trong danh sách hạn chế, việc nguồn timeout cũng chưa chứng minh điều kiện phủ định.
-
-Ứng dụng có thể từ chối thao tác cần bằng chứng hoặc yêu cầu thử lại, đồng thời giữ những chức năng có policy độc lập vẫn hoạt động. Không nhất thiết một lỗi thuộc tính làm dừng mọi phần của hệ thống.
-
-### 14.1. Kiểm soát sự phụ thuộc vào authority
-
-Nguồn thuộc tính có thể trở thành một điểm phụ thuộc quan trọng. Thiết kế cần cân bằng yêu cầu cập nhật với khả năng hoạt động:
-
-- Chọn thuộc tính thực sự cần cho mỗi loại quyết định.
-- Dùng cache trong phạm vi độ mới được chấp nhận.
-- Giới hạn và theo dõi truy vấn để tránh làm nguồn quá tải.
-- Có quy tắc rõ khi nguồn lỗi hoặc không đủ dữ liệu.
-- Kiểm tra sự kiện cập nhật và đối soát để phát hiện sai lệch.
-
-Không biến cơ chế dự phòng thành đường bỏ qua kiểm soát. Nếu một chế độ xử lý khẩn cấp được tổ chức cho phép, nó cần quyền, phạm vi, thời hạn và ghi nhận riêng thay vì âm thầm coi dữ liệu thiếu là đạt yêu cầu.
-
-## 15. Ví dụ tổng thể: phê duyệt chi phí cho nhiều tenant
-
-Một ứng dụng nhận yêu cầu từ người dùng Lan để phê duyệt khoản chi của tenant A. Các nguồn được tổ chức phân công:
-
-| Dữ kiện | Nguồn được chấp nhận trong ví dụ |
-| --- | --- |
-| Danh tính đã đăng nhập | IdP đã được liên kết |
-| Trạng thái làm việc | HR authority của tổ chức tương ứng |
-| Quyền tham gia quy trình phê duyệt | Dịch vụ quản lý ủy quyền |
-| Hạn mức | Authority tài chính theo tenant và loại giao dịch |
-| Tenant, số tiền và người tạo khoản chi | Kho nghiệp vụ của ứng dụng |
-| Điều kiện của phiên | Thành phần quản lý phiên theo tích hợp đã định |
-
-Luồng xét quyền:
+Suppose:
 
 ```text
-1. Xác minh yêu cầu và danh tính người gọi.
-2. Đọc khoản chi từ kho nghiệp vụ trong ngữ cảnh truy cập phù hợp.
-3. Xác định policy và nguồn thuộc tính được phép cho tenant của khoản chi.
-4. Liên kết danh tính với khóa chủ thể tại các nguồn.
-5. Lấy và kiểm tra bằng chứng cho từng thuộc tính bắt buộc.
-6. Đánh giá trạng thái làm việc, quyền ủy quyền, hạn mức và điều kiện phiên.
-7. Kiểm tra người phê duyệt không vi phạm ràng buộc nghiệp vụ.
-8. Thực hiện cập nhật với cơ chế kiểm soát đồng thời phù hợp.
-9. Ghi nhận quyết định và nguồn bằng chứng cần cho điều tra.
+HR source: employmentStatus = TERMINATED
+App profile: employmentStatus = ACTIVE
 ```
 
-Nguồn tài chính của tenant B không được dùng để xác nhận hạn mức cho khoản chi tenant A chỉ vì cả hai trả cùng một tên field.
+If HR is designated the canonical source and the app profile is only a replica, do not merge both values and pick `ACTIVE` for convenience.
 
-Nếu Lan là nhân viên đang hoạt động nhưng không có quyền ủy quyền phê duyệt, ứng dụng từ chối theo policy. Nếu Lan có quyền và hạn mức nhưng là người tạo khoản chi, ràng buộc tách biệt trách nhiệm có thể tiếp tục ngăn thao tác.
+A resolution mechanism can distinguish:
 
-### 15.1. Ví dụ kiểm tra bằng chứng trong Java
+| Situation | Handling direction per design |
+| --- | --- |
+| Canonical source and replica differ | Check lag, update, or stop using replica if overdue |
+| Two sources manage different subject types | Choose source per defined subject domain |
+| Two sources have different scopes | Preserve scope; never merge into global rights |
+| Canonical source unreachable | Handle missing evidence per operation requirements |
+| Two equally authorized sources disagree | Report conflict or apply approved resolution rule |
+| Self-declared source conflicts with verified source | Never promote self-declared source to replace protected attribute |
 
-Đoạn code sau minh họa riêng việc kiểm tra một bằng chứng đã được adapter tin cậy xác minh. Các record không tự xác thực dữ liệu; không tạo chúng trực tiếp từ request của người dùng rồi gọi là bằng chứng hợp lệ.
+### 12.1. Why a newer timestamp may not win
+
+A less-authoritative source can return fresher data. A recent timestamp from a user profile cannot override financial limits confirmed by a delegation-management source.
+
+Even within one source, know what the timestamp represents: observation time, message issuance time, or effective time. If version numbers exist, compare only per source guarantees; never compare two independent systems' counters as if they share one scale.
+
+### 12.2. Do not use a weaker fallback source to open permissions
+
+A fallback source can be appropriate if approved with identical semantics and assurance. Yet when HR fails, substituting a user-entered department is not an equivalent fallback.
+
+When an operation requires mandatory evidence that is unavailable, handle that missing state explicitly rather than swapping sources to keep allowing access.
+
+## 13. Freshness, validity windows, and revocation
+
+Separate at least three timestamps:
+
+- When an event or state begins taking effect.
+- When a component observes the value.
+- When a token or response containing the value is issued.
+
+Hypothetical example:
+
+| Time | Event |
+| --- | --- |
+| 09:00 | Directory replica observes employee is active |
+| 09:05 | HR source records effective termination |
+| 09:08 | IdP issues token based on un-updated replica |
+| 09:10 | Application receives new token and evaluates permissions |
+| 09:12 | Directory receives change from HR source |
+
+A token issued at 09:08 does not make the 09:00 observation fresher. If an operation requires HR status near execution time, the application must know which source and mechanism meet that requirement.
+
+### 13.1. Freshness depends on the operation
+
+A long-cached display name may only delay UI updates. Stale privilege status or approval limits can let an operation succeed after rights were removed.
+
+Systems can set different freshness requirements by attribute type and action. You do not need direct source lookups on every page view, yet you must design authorization paths for sensitive operations.
+
+### 13.2. Token expiration and attribute revocation do not coincide
+
+An unexpired token can contain changed attributes. Conversely, an expired token must be handled per protocol even if business data inside happens to remain accurate.
+
+Effective revocation requires accounting for replicas, tokens, sessions, caches, and stored decisions. Revocation goals must state which access paths must stop within what window and how results are verified.
+
+Reading a cache entry must not replace `observedAt` with read time to extend freshness. Only a fresh observation via a trusted mechanism can produce fresh evidence per contract.
+
+## 14. When a source does not respond or data is unusable
+
+Not every response reduces to true or false. Internal states may be needed:
+
+| State | Meaning |
+| --- | --- |
+| AVAILABLE | Value exists meeting the evidence contract |
+| ABSENT | Verified absence of value within queried scope |
+| UNAVAILABLE | Could not obtain required data |
+| INVALID | Data or message failed validation |
+| STALE | Evidence too old for evaluated decision |
+| CONFLICT | Unresolved conflict under policy |
+
+This is an illustrative application catalog, not a universal code set for every protocol.
+
+If `employmentStatus` cannot be fetched, never flip the error into `ACTIVE` to keep approvals running. If needing to verify a user is not on a restricted list, a source timeout does not prove the negative condition either.
+
+The application may reject evidence-requiring operations or ask to retry while keeping policy-independent features operational. One attribute error need not halt the entire system.
+
+### 14.1. Controlling authority dependencies
+
+Attribute sources can become critical dependencies. Designs must balance freshness needs with availability:
+
+- Select only attributes genuinely needed for each decision type.
+- Use caching within accepted freshness bounds.
+- Rate-limit and monitor queries to avoid overloading sources.
+- Define clear rules when sources fail or lack data.
+- Monitor update events and reconcile to detect drift.
+
+Never turn fallback mechanisms into bypasses around controls. If an emergency mode is permitted by the organization, it needs its own permissions, scope, expiration, and logging rather than silently treating missing data as satisfied.
+
+## 15. End-to-end example: multi-tenant expense approval
+
+An application receives a request from Lan to approve an expense for tenant A. Sources allocated by the organization:
+
+| Fact | Accepted source in the example |
+| --- | --- |
+| Logged-in identity | Linked IdP |
+| Employment status | Corresponding organization's HR authority |
+| Approval-workflow rights | Delegation management service |
+| Limits | Financial authority per tenant and transaction type |
+| Tenant, amount, and expense creator | Application business store |
+| Session conditions | Session management component per defined integration |
+
+Authorization flow:
+
+```text
+1. Verify request and caller identity.
+2. Read expense from business store within appropriate access context.
+3. Determine policies and attribute sources permitted for the expense's tenant.
+4. Correlate identity with subject keys across sources.
+5. Fetch and verify evidence for each mandatory attribute.
+6. Evaluate employment status, delegation rights, limits, and session conditions.
+7. Verify approver violates no business constraints.
+8. Execute update with appropriate concurrency controls.
+9. Record decision and evidence sources needed for investigation.
+```
+
+Tenant B's financial source must not be used to confirm limits for a tenant A expense merely because both return the same field name.
+
+If Lan is an active employee without delegated approval permission, the application denies per policy. If Lan holds permission and limit yet created the expense herself, separation-of-duties constraints can still block the operation.
+
+### 15.1. Example evidence verification in Java
+
+The code below illustrates only checking evidence already verified by a trusted adapter. Records do not self-authenticate data; never build them straight from user requests and call them valid evidence.
 
 ```java
 import java.time.Duration;
@@ -575,155 +575,155 @@ public final class AttributeAuthorityExample {
 }
 ```
 
-Mẫu giả định dữ liệu bắt buộc đã được kiểm tra khác null. Adapter phía trước đã thực hiện việc xác minh giao thức, schema, liên kết chủ thể và điều kiện có hiệu lực theo tích hợp. `TrustRule` do cấu hình server quản lý.
+The sample assumes required data was checked non-null. Upstream adapters handled protocol validation, schema checks, subject linking, and validity conditions per integration. `TrustRule` is managed by server configuration.
 
-`publisherId` là bên phát hành trực tiếp; `authorityId` biểu diễn nguồn thuộc tính mà tích hợp đã xác nhận. Một chuỗi được ghi vào `authorityId` không tự chứng minh quan hệ này. Với đường qua broker, adapter phải biết broker được phép xác nhận hoặc chuyển tiếp nguồn nào.
+`publisherId` is the direct publisher; `authorityId` represents the attribute source confirmed by the integration. A string written into `authorityId` does not prove that relationship on its own. For brokered paths, adapters must know which sources the broker is permitted to confirm or relay.
 
-`acceptUntil` là giới hạn chấp nhận bằng chứng trong mô hình nội bộ, được xác định từ hợp đồng và policy. Nó không đòi mọi nguồn bên ngoài đều có cùng tên field hoặc luôn cung cấp một thời điểm hết hạn.
+`acceptUntil` is an evidence acceptance limit in the internal model, derived from contract and policy. It does not require every external source to share the same field name or always supply an expiration timestamp.
 
-Hàm trả true mới chỉ cho biết bằng chứng phù hợp với rule trong mẫu. Policy còn phải kiểm tra `value`, chẳng hạn employmentStatus là ACTIVE, và các điều kiện về tài nguyên. Một bằng chứng hợp lệ có giá trị TERMINATED không được chuyển thành quyền cho phép chỉ vì đã vượt qua kiểm tra nguồn.
+The method returning true only confirms the evidence matches the rule in the sample. Policy must still inspect `value`—such as `employmentStatus` being `ACTIVE`—and resource conditions. Valid evidence carrying `TERMINATED` must never turn into permission merely because it passed source checks.
 
-Trong triển khai thực tế, nên giữ lý do thất bại riêng để phân biệt sai chủ thể, sai scope, nguồn không được chấp nhận và bằng chứng cũ. Cũng cần bảo vệ dữ liệu giữa lúc xét và lúc thực thi theo yêu cầu nghiệp vụ.
+In real implementations, preserve distinct failure reasons to distinguish wrong subject, wrong scope, unaccepted source, and stale evidence. Also protect data between evaluation and execution per business requirements.
 
-## 16. Quản trị authority và quyền thay đổi quan hệ tin cậy
+## 16. Authority governance and rights to modify trust relationships
 
-### 16.1. Tiếp nhận một nguồn mới
+### 16.1. Onboarding a new source
 
-Trước khi dùng nguồn mới cho phân quyền, cần làm rõ:
+Before using a new source for authorization, clarify:
 
-- Thuộc tính nào được nguồn quản lý.
-- Nguồn có thẩm quyền với chủ thể và scope nào.
-- Quy trình xác minh, cập nhật và sửa sai.
-- Cách bảo vệ giao tiếp và nhận diện bên phát hành.
-- Ngữ nghĩa, schema và yêu cầu thời gian.
-- Quy tắc giải quyết thiếu dữ liệu và mâu thuẫn.
-- Quyền tra cứu và giới hạn tiết lộ thông tin.
-- Khả năng thu hồi trust hoặc thay nguồn.
+- Which attributes the source manages.
+- Which subjects and scopes the source holds authority over.
+- Verification, update, and error-correction workflows.
+- How communication is protected and publishers are identified.
+- Semantics, schemas, and timing requirements.
+- Rules for resolving missing data and conflicts.
+- Query permissions and disclosure limits.
+- Ability to revoke trust or replace the source.
 
-Trong liên kết danh tính, các quan hệ và thỏa thuận tin cậy là phần quan trọng của việc bên nhận sử dụng assertion từ hệ thống khác. Không nên coi cấu hình kỹ thuật để nhận token là toàn bộ thỏa thuận đó. [NIST SP 800-63C — Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html)
+In identity federation, trust relationships and agreements are vital parts of relying parties consuming assertions from other systems. Do not treat technical configuration to receive tokens as the entirety of that agreement. [NIST SP 800-63C — Federation and Assertions](https://pages.nist.gov/800-63-4/sp800-63c.html)
 
-### 16.2. Ai sửa được cấu hình authority?
+### 16.2. Who can edit authority configuration?
 
-Một người được đổi nguồn chuẩn cho approvalLimit có thể gián tiếp thay đổi quyền phê duyệt của nhiều người. Người sửa mapping nhóm hoặc quy tắc chuyển đổi cũng có thể tạo ảnh hưởng tương tự.
+Someone allowed to change the canonical source for `approvalLimit` can indirectly change approval privileges for many people. Someone editing group mappings or transformation rules can have similar impact.
 
-Cần quản lý quyền:
+Permissions to manage:
 
-| Loại thay đổi | Ảnh hưởng có thể có |
+| Change type | Potential impact |
 | --- | --- |
-| Thêm issuer hoặc endpoint tin cậy | Chấp nhận dữ liệu từ một bên mới |
-| Mở rộng thuộc tính được nguồn khẳng định | Tăng phạm vi authority |
-| Mở rộng tenant hoặc nhóm chủ thể | Cho dữ liệu tác động sang miền khác |
-| Đổi mapping hoặc quy tắc suy ra | Thay ý nghĩa dữ liệu trong policy |
-| Nới thời gian dùng cache | Kéo dài việc dùng trạng thái cũ |
-| Đổi cách xử lý khi nguồn lỗi | Có thể tạo đường cho phép ngoài ý định |
+| Add trusted issuer or endpoint | Accept data from a new party |
+| Expand attributes asserted by a source | Increase authority scope |
+| Expand tenant or subject groups | Allow data to affect another domain |
+| Change mappings or derivation rules | Alter data meaning in policies |
+| Extend cache usage windows | Prolong usage of stale state |
+| Change source-failure fallback behavior | Can create unintended allow paths |
 
-Đây là những quyền quản trị kiểm soát truy cập, không chỉ là cấu hình tích hợp thông thường. Cần có lịch sử thay đổi và cơ chế xem xét phù hợp với mức ảnh hưởng.
+These are access-control administration privileges, not routine integration settings. They require change history and review mechanisms matching their impact.
 
-### 16.3. Luân chuyển khóa không đồng nghĩa đổi thẩm quyền
+### 16.3. Key rotation does not mean changing authority
 
-Khóa và chứng thư có vòng đời kỹ thuật. Việc cập nhật khóa theo quy trình tin cậy không nên tự làm nguồn được cấp thêm thuộc tính hoặc tenant.
+Keys and certificates have technical lifecycles. Updating a key per trust workflow should not automatically grant a source additional attributes or tenants.
 
-Ngược lại, thu hồi thẩm quyền nghiệp vụ của một nguồn có thể cần cập nhật trust policy dù khóa của nó vẫn còn hợp lệ về kỹ thuật.
+Conversely, revoking a source's business authority may require updating trust policies even while its keys remain technically valid.
 
-### 16.4. Sửa sai và ngừng sử dụng một nguồn
+### 16.4. Correcting errors and retiring a source
 
-Khi phát hiện dữ liệu sai, không chỉ sửa tại nguồn rồi mặc định mọi hệ thống đã hết ảnh hưởng. Cần xác định bản sao, kết quả suy ra, cache và quyền đã được cấp dựa trên dữ liệu đó.
+When faulty data is found, do not fix only at the source and assume all systems are cleared of its effects. Identify copies, derived results, caches, and permissions granted from that data.
 
-Khi thay authority, nên quản lý phạm vi chuyển đổi rõ ràng, kiểm tra ánh xạ chủ thể và so sánh quyết định trên các trường hợp quan trọng. Có hai nguồn hoạt động đồng thời không nên làm ứng dụng tự hợp giá trị hoặc lấy quyền rộng hơn.
+When replacing an authority, manage transition scope cleanly, verify subject mappings, and compare decisions on key cases. Having two simultaneously active sources must not cause applications to auto-merge values or take broader permissions.
 
-## 17. Quan sát và điều tra quyết định
+## 17. Observing and investigating decisions
 
-Một bản ghi quyết định cần giúp trả lời:
+A decision record should help answer:
 
 ```text
-Ai yêu cầu hành động gì trên tài nguyên nào?
-Thuộc tính nào đã tham gia quyết định?
-Nguồn nào được công nhận cho các thuộc tính đó?
-Dữ liệu được quan sát khi nào và qua bước biến đổi nào?
-Policy hoặc mapping phiên bản nào được sử dụng?
-Kết quả và lý do là gì?
+Who requested which action on which resource?
+Which attributes participated in the decision?
+Which sources were recognized for those attributes?
+When was the data observed and through which transformation steps?
+Which policy or mapping version was used?
+What was the outcome and reason?
 ```
 
-Có thể lưu tham chiếu bằng chứng thay vì chép nguyên hồ sơ, token hoặc thông tin nhạy cảm vào mọi log. Quyền xem log và dữ liệu nguồn cũng cần được kiểm soát.
+Evidence references can be stored instead of copying full profiles, tokens, or sensitive details into every log. Read access to logs and source data must also be controlled.
 
-### 17.1. Phân biệt lỗi dữ liệu và lỗi policy
+### 17.1. Distinguishing data errors from policy errors
 
-| Quan sát | Hướng kiểm tra |
+| Observation | Investigation direction |
 | --- | --- |
-| Giá trị đúng tại nguồn nhưng sai trong ứng dụng | Đồng bộ, mapping, cache và thời điểm quan sát |
-| Nguồn trả đúng người nhưng ứng dụng xét nhầm | Liên kết chủ thể và khóa truy vấn |
-| Token được chấp nhận nhưng quyền quá rộng | Phạm vi trust, mapping và policy tài nguyên |
-| Nguồn ngoài cấp được quyền nội bộ | Quyền khẳng định thuộc tính và giới hạn tenant |
-| Dữ liệu bị từ chối dù có chữ ký hợp lệ | Scope, authority, schema, độ mới và mục đích token |
-| Thu hồi tại nguồn nhưng quyền vẫn còn | Bản sao, phiên, token, quyền cục bộ hoặc kết quả suy ra |
+| Value correct at source yet wrong in app | Sync, mapping, cache, and observation timestamps |
+| Source returned right person yet app checked wrong person | Subject linking and lookup keys |
+| Token accepted yet permissions too broad | Trust scope, mappings, and resource policies |
+| External source granted internal privileges | Attribute assertion authority and tenant bounds |
+| Data rejected despite valid signature | Scope, authority, schema, freshness, and token purpose |
+| Revoked at source yet permissions persist | Replicas, sessions, tokens, local rights, or derived results |
 
-Không xử lý mọi trường hợp từ chối bằng cách bỏ kiểm tra issuer hoặc dùng bất kỳ nguồn nào trả được dữ liệu. Điều tra cần xác định điều kiện nào đang thiếu và nó có đúng với mục tiêu policy không.
+Do not handle every rejection by disabling issuer checks or pulling from whichever source responds. Investigations must identify which condition failed and whether that aligns with policy intent.
 
-### 17.2. Tối thiểu hóa thông tin được phát hành
+### 17.2. Minimizing disclosed information
 
-Một authority không cần gửi mọi thuộc tính mà nó có cho mọi ứng dụng. Hệ thống nên cung cấp phần dữ liệu cần thiết cho mục đích đã được chấp thuận.
+An authority does not need to send every attribute it holds to every application. Systems should supply the data slice needed for the approved purpose.
 
-Nếu một quyết định chỉ cần biết một quyền ủy quyền có hiệu lực hay không, không nhất thiết phải phát hành toàn bộ hồ sơ nhân sự. Tuy nhiên, kết quả rút gọn vẫn cần định nghĩa rõ người tạo, scope, cách suy ra và vòng đời để bên nhận dùng đúng.
+If a decision only needs to know whether a delegation is valid, there is no need to release an entire HR profile. However, a minimized result still needs clear creator, scope, derivation rules, and lifecycle so receivers use it correctly.
 
-## 18. Ma trận kiểm tra
+## 18. Verification matrix
 
-Bảng sau là các trường hợp cần kiểm chứng khi triển khai, không phải báo cáo đã chạy thử một hệ thống cụ thể:
+The following table lists cases to verify during implementation, not a test report run on a specific system:
 
-| Trường hợp | Kết quả cần kiểm chứng |
+| Case | Outcome to verify |
 | --- | --- |
-| Đúng nguồn, đúng thuộc tính, đúng chủ thể và scope | Dữ liệu được xét theo policy nghiệp vụ |
-| Nguồn đăng nhập hợp lệ nhưng không có thẩm quyền về hạn mức | Không dùng claim để cấp hạn mức |
-| Chữ ký hợp lệ từ issuer chưa được chấp nhận | Không tự thiết lập trust |
-| Cùng subjectId nhưng khác miền định danh | Không gắn dữ liệu nhầm người |
-| Authority của tenant B khẳng định dữ liệu cho tenant A | Không vượt phạm vi đã được cấp |
-| Client gửi field sourceAuthority mong muốn | Không xem đó là bằng chứng nguồn |
-| Thuộc tính tự khai trùng tên thuộc tính được bảo vệ | Không tự nâng mức tin cậy |
-| Token mới phát hành nhưng quan sát đầu vào cũ | Độ mới được xét theo hợp đồng, không chỉ thời điểm token |
-| Dữ liệu có đơn vị hoặc kiểu khác hợp đồng | Không dùng trực tiếp để so hạn mức |
-| Nguồn chuẩn mâu thuẫn với bản sao | Xử lý theo ownership và quy tắc mâu thuẫn |
-| Nguồn bắt buộc timeout | Không biến lỗi thành bằng chứng cho phép |
-| Thuộc tính suy ra còn cache sau khi đầu vào bị gỡ | Không tiếp tục dùng vượt policy thu hồi |
-| Khóa được luân chuyển theo quy trình | Vẫn giữ nguyên phạm vi authority được quản lý |
-| Trust bị thu hồi nhưng token kỹ thuật còn hạn | Cơ chế thu hồi trust có hiệu lực theo mục tiêu đã định |
+| Right source, attribute, subject, and scope | Data evaluated under business policy |
+| Valid login source lacking authority over limits | Claim not used to grant limits |
+| Valid signature from unaccepted issuer | Trust not automatically established |
+| Same subjectId in different identifier domains | Data not attached to wrong person |
+| Tenant B authority asserts data for tenant A | Does not exceed granted scope |
+| Client sends desired `sourceAuthority` field | Not treated as source evidence |
+| Self-declared attribute matches protected attribute name | Does not self-elevate trust level |
+| Newly issued token with stale input observation | Freshness evaluated per contract, not token time alone |
+| Data has different unit or type than contract | Not used directly for limit comparisons |
+| Canonical source conflicts with replica | Handled per ownership and conflict rules |
+| Mandatory source times out | Error never turned into allow evidence |
+| Derived attribute cached after input removed | Not kept past revocation policy |
+| Keys rotated per workflow | Managed authority scope stays unchanged |
+| Trust revoked while technical token unexpired | Trust revocation takes effect within target bounds |
 
-Cần kiểm tra cả lý do quyết định. Một yêu cầu bị từ chối vì tài nguyên không tồn tại chưa chứng minh kiểm soát authority đang hoạt động. Một yêu cầu được cho phép nhờ quyền quản trị độc lập chưa chứng minh dữ liệu authority đang được dùng đúng.
+Also check decision reasons. A request denied because the resource does not exist does not prove authority controls work. A request allowed via an independent admin role does not prove authority data is being used properly.
 
-## 19. Bài tập phân tích
+## 19. Analytical exercises
 
-### Tình huống 1: IdP đối tác phát hành platformAdmin
+### Scenario 1: Partner IdP issues platformAdmin
 
-Ứng dụng đã liên kết đăng nhập với đối tác. Một token hợp lệ mang `platformAdmin = true`, và API lập tức cấp quản trị nền tảng.
+An application federated login with a partner. A valid token carries `platformAdmin = true`, and the API immediately grants platform administration.
 
-**Phân tích:** Ứng dụng đã nhầm trust xác thực với thẩm quyền cấp đặc quyền nội bộ. Cần xác định nguồn được phép khẳng định thuộc tính nào và ánh xạ nó vào đúng scope. Chữ ký hợp lệ không thay quyết định này.
+**Analysis:** the application confused authentication trust with authority to grant internal privileges. Define which attributes each source may assert and map them to the right scope. Valid signatures do not replace this decision.
 
-### Tình huống 2: Người dùng tự sửa department
+### Scenario 2: User edits their own department
 
-Directory nhận department từ nhân sự, nhưng ứng dụng cho người dùng sửa cùng field trong hồ sơ cục bộ. Một policy cấp quyền kho dữ liệu tài chính khi department là Finance.
+The directory receives department from HR, yet the app lets users edit the same field in their local profile. A policy grants finance data warehouse access when department is Finance.
 
-**Phân tích:** Hai đường ghi đang có mức tin cậy khác nhau nhưng bị gộp thành một thuộc tính quyền. Cần xác định ownership, kiểm soát quyền sửa và tách mục đích nếu cần. Việc dữ liệu nằm trong DB nội bộ không làm nó thành thuộc tính nhân sự đã xác minh.
+**Analysis:** two write paths with different trust levels were merged into one permission attribute. Define ownership, control edit rights, and split purposes if needed. Storing data in an internal DB does not make it a verified HR attribute.
 
-### Tình huống 3: Token mới chứa hạn mức cũ
+### Scenario 3: Fresh token carrying stale limit
 
-Authority tài chính giảm hạn mức lúc 11:00. Broker phát hành token lúc 11:05 từ cache có dữ liệu 10:30. Ứng dụng dùng thời điểm token để coi hạn mức là mới.
+Financial authority lowers a limit at 11:00. A broker issues a token at 11:05 from a cache holding 10:30 data. The app uses the token timestamp to treat the limit as fresh.
 
-**Phân tích:** Thời điểm phát hành thông điệp bị nhầm với thời điểm quan sát thuộc tính. Cần định nghĩa độ mới của bằng chứng, quản lý cache và cơ chế cập nhật cho thao tác yêu cầu hạn mức.
+**Analysis:** message issuance time was confused with attribute observation time. Define evidence freshness, manage caches, and build update mechanisms for limit-requiring actions.
 
-### Tình huống 4: Lấy nguồn bất kỳ khi nguồn chuẩn lỗi
+### Scenario 4: Falling back to any source when canonical source fails
 
-Dịch vụ nhân sự không truy cập được. Ứng dụng chuyển sang lấy trạng thái nhân viên từ một hồ sơ công khai và tiếp tục cho phép phê duyệt.
+The HR service is unreachable. The app falls back to reading employment status from a public directory profile and keeps permitting approvals.
 
-**Phân tích:** Nguồn dự phòng chưa được chứng minh có cùng thẩm quyền và ngữ nghĩa. Nếu không có bằng chứng bắt buộc, cần xử lý trạng thái thiếu theo policy, thay vì thay nguồn để mở quyền.
+**Analysis:** the fallback source has not been proven to share equivalent authority and semantics. When mandatory evidence is absent, handle missing state per policy instead of swapping sources to grant access.
 
-### Tình huống 5: Authority đúng nhưng liên kết nhầm người
+### Scenario 5: Right authority yet linked to wrong person
 
-API nhân sự trả đúng trạng thái của employee-820. Ứng dụng nối dữ liệu vào tài khoản người dùng khác có tên hiển thị giống nhau.
+HR API accurately returns status for employee-820. The application links the data to another user account sharing the same display name.
 
-**Phân tích:** Nguồn đáng tin chưa đủ khi binding chủ thể sai. Cần một ánh xạ danh tính được quản lý và kiểm tra, không dựa vào tên hiển thị.
+**Analysis:** a trusted source is not enough when subject binding is wrong. A managed and verified identity mapping is required, never relying on display names.
 
-## 20. Những điều người học cần làm được
+## 20. What learners should be able to do
 
-Người học cần phân biệt bên xác thực danh tính, bên phát hành thông điệp, nguồn có thẩm quyền về thuộc tính và bên quyết định quyền. Với mỗi thuộc tính được dùng trong IAM, cần chỉ rõ định nghĩa, chủ thể, nguồn, scope và yêu cầu thời gian.
+Learners must be able to distinguish authentication party, message publisher, attribute authority, and policy decision point. For each attribute used in IAM, clearly state its definition, subject, source, scope, and timing requirements.
 
-Khi đánh giá một tích hợp, hãy theo dấu dữ liệu từ nguồn quản lý qua đồng bộ, broker, token và cache tới policy. Mỗi bước biến đổi hoặc sao chép phải có trách nhiệm rõ ràng để dữ liệu không bị nâng mức tin cậy hay mở rộng phạm vi ngoài ý định.
+When evaluating an integration, trace data from the managing source through sync, broker, token, and cache to policy. Each transformation or copy step must have clear accountability so data never silently escalates in trust or expands beyond intended scope.
 
-Attribute authority giúp hệ thống trả lời ai được quyền khẳng định điều gì về ai. Quyền truy cập chỉ hình thành khi ứng dụng kiểm chứng dữ kiện đó và áp dụng policy phù hợp lên đúng hành động, đúng tài nguyên.
+Attribute authority helps systems answer who is permitted to assert what about whom. Access rights form only when the application verifies those facts and applies appropriate policies to the exact action and resource.

@@ -1,148 +1,148 @@
-# Key version
+# Key Version
 
-## 1. Key version là gì?
+## 1. What Is a Key Version?
 
-**Key version (phiên bản khóa mật mã)** là một định danh dùng để phân biệt các thế hệ **vật liệu khóa** được quản lý trong cùng một phạm vi khóa logic. Khi khóa được xoay vòng (*key rotation*), hệ thống có thể tạo phiên bản mới để mã hóa hoặc ký dữ liệu phát sinh từ thời điểm đó, đồng thời giữ các phiên bản cũ nhằm giải mã hoặc xác minh dữ liệu trước đây.
+A **key version** is an identifier used to distinguish generations of **key material** managed within the same logical key scope. When a key undergoes *key rotation*, the system can create a new version to encrypt or sign data produced from that point onward, while retaining old versions to decrypt or verify earlier data.
 
-Ví dụ: dịch vụ lưu hồ sơ khách hàng sử dụng một khóa logic mang tên `customer-profile/prod`. Ban đầu khóa có vật liệu `v1`; sau khi xoay vòng có `v2`; rồi `v3`. Bản ghi mã hóa bằng `v1` vẫn cần cách giải mã hợp lệ trong thời gian lưu giữ, ngay cả khi `v3` là phiên bản mặc định để mã hóa mới.
+Example: a customer-record storage service uses a logical key named `customer-profile/prod`. Initially, the key has material `v1`; after rotation it has `v2`; then `v3`. Records encrypted with `v1` still need a valid way to be decrypted during their retention period, even when `v3` is the default version for new encryption.
 
-Bài này thuộc chương **Thuật ngữ cốt lõi** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. Khái niệm *key version* liên kết trực tiếp với vòng đời tạo, cấp phát, lưu trữ, sử dụng, xoay vòng, thu hồi và hủy khóa; đồng thời xuất hiện trong mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, phân quyền và kiểm toán.
+This lesson belongs to the **Core Terminology** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module. The concept of *key version* connects directly to the lifecycle of key generation, provisioning, storage, usage, rotation, revocation, and destruction; it also appears in symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, authorization, and auditing.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **key ID**, **key version**, **key alias**, **key material** và **cryptoperiod**.
-- Giải thích vì sao đổi phiên bản dùng cho thao tác mới chưa khiến dữ liệu cũ tự động được mã hóa lại.
-- Thiết kế metadata và luồng đọc/ghi hỗ trợ nhiều phiên bản mà không làm mất khả năng giải mã.
-- Lập kế hoạch xoay, ngừng dùng, thu hồi và hủy phiên bản khóa có xét đến bản sao lưu, chữ ký và sự cố.
-- Nhận diện những giới hạn của các mô hình quản lý phiên bản trong KMS/HSM thực tế.
+- Distinguish **key ID**, **key version**, **key alias**, **key material**, and **cryptoperiod**.
+- Explain why switching the version used for new operations does not automatically re-encrypt old data.
+- Design metadata and read/write flows supporting multiple versions without losing decryption capability.
+- Plan rotating, retiring, revoking, and destroying key versions while accounting for backups, signatures, and incidents.
+- Recognize limitations of version management models in real-world KMS/HSM products.
 
-## 2. Phân biệt các thuật ngữ dễ nhầm lẫn
+## 2. Distinguishing Easily Confused Terms
 
-| Thuật ngữ | Ý nghĩa | Ví dụ minh họa |
+| Term | Meaning | Illustrative Example |
 | --- | --- | --- |
-| **Logical key (khóa logic)** | Tài nguyên hoặc nhóm khóa có danh tính ổn định theo nghiệp vụ, có thể được triển khai bằng nhiều thế hệ vật liệu khóa. | `customer-profile/prod` |
-| **Key ID** | Định danh của tài nguyên khóa mà ứng dụng hoặc KMS quản lý. Độ ổn định và cấu trúc do hệ thống quyết định. | `keys/customer-profile-prod` |
-| **Key material (vật liệu khóa)** | Các bit bí mật/cặp khóa thực sự tham gia phép toán mật mã. | Một khóa AES 256-bit hoặc khóa riêng dùng ký số. |
-| **Key version** | Định danh một thế hệ vật liệu khóa dưới mô hình quản lý phiên bản. | `v1`, `v2`, `v3` |
-| **Active/current version** | Phiên bản đang được chọn cho **mã hóa/ký mới** theo quy tắc của ứng dụng hoặc nhà cung cấp. | `v3` |
-| **Key alias** | Tên tham chiếu gián tiếp giúp ứng dụng trỏ đến khóa hoặc đích hiện hành. Alias có thể trỏ tới **khóa** hoặc **phiên bản**, tùy nền tảng. | `alias/customer-data` |
-| **Key rotation** | Quá trình thay thế khóa/phiên bản cho các thao tác mới và quản lý chuyển tiếp từ khóa cũ. | Chuyển ghi mới từ `v2` sang `v3`. |
-| **Cryptoperiod** | Khoảng thời gian vật liệu khóa được cho phép sử dụng cho một hoặc nhiều mục đích mật mã cụ thể. | Thời hạn được phép mã hóa mới. |
-| **Key lifecycle state** | Trạng thái vận hành hoặc chính sách của khóa/phiên bản. | `ENABLED`, `DISABLED`, `PENDING_DELETION`. |
-| **`kid` (key identifier)** | Trường nhận diện khóa thường gặp trong phần header của định dạng như JWS/JWT, hỗ trợ bộ xác minh chọn khóa phù hợp. | `"kid": "signing-v2"` |
+| **Logical key** | A key resource or group with a business-stable identity, which may be backed by multiple generations of key material. | `customer-profile/prod` |
+| **Key ID** | Identifier of the key resource managed by an application or KMS. Stability and structure are determined by the system. | `keys/customer-profile-prod` |
+| **Key material** | The actual secret bits/key pair participating in cryptographic operations. | A 256-bit AES key or a private key for digital signing. |
+| **Key version** | Identifier of a generation of key material under a version management model. | `v1`, `v2`, `v3` |
+| **Active/current version** | The version currently selected for **new encryption/signing** per application or provider rules. | `v3` |
+| **Key alias** | An indirect reference name helping applications point to a key or current target. An alias may point to a **key** or a **version**, depending on platform. | `alias/customer-data` |
+| **Key rotation** | The process of replacing keys/versions for new operations and managing the transition from old keys. | Switching new writes from `v2` to `v3`. |
+| **Cryptoperiod** | The time span during which key material is permitted for one or more specific cryptographic purposes. | The period allowed for new encryption. |
+| **Key lifecycle state** | Operational or policy state of a key/version. | `ENABLED`, `DISABLED`, `PENDING_DELETION`. |
+| **`kid` (key identifier)** | Key-identifying field common in headers of formats like JWS/JWT, helping verifiers select the appropriate key. | `"kid": "signing-v2"` |
 
-**Điểm mấu chốt:** `key ID` không nhất thiết thay đổi khi *key material* được xoay. Một số dịch vụ KMS giữ nguyên định danh khóa và tự nhận diện thế hệ vật liệu cần dùng từ ciphertext; một số dịch vụ khác công khai `keyVersionId` và cho phép chọn phiên bản cụ thể. Vì thế, không được mặc định `keyId + version` luôn là API chung cho mọi KMS.
+**Key takeaway:** `key ID` does not necessarily change when *key material* is rotated. Some KMS services keep the same key identifier and automatically detect the required material generation from the ciphertext; other services expose `keyVersionId` and allow selecting a specific version. Therefore, never assume `keyId + version` is always a universal API across every KMS.
 
-Cũng cần phân biệt **phiên bản cấu hình** với **phiên bản vật liệu khóa**. Thay đổi nhãn, IAM policy, metadata hoặc cấu hình giám sát không mặc nhiên tạo ra vật liệu mật mã mới. Ngược lại, nhập lại chính xác cùng một vật liệu với nhãn phiên bản mới không tạo ra lợi ích bảo mật tương đương sinh khóa mới độc lập.
+Also distinguish **configuration version** from **key material version**. Changing a label, IAM policy, metadata, or monitoring setting does not automatically create new cryptographic material. Conversely, re-importing the exact same material under a new version label provides no security benefit equivalent to generating a fresh independent key.
 
-### 2.1. Minh họa một khóa logic có ba phiên bản
+### 2.1. Illustrating a Logical Key with Three Versions
 
 ```mermaid
 flowchart TB
-    A["Khóa logic: customer-profile/prod"]
-    A --> V1["v1 - cũ; chỉ giải mã"]
-    A --> V2["v2 - cũ; chỉ giải mã"]
-    A --> V3["v3 - hiện hành; mã hóa và giải mã"]
-    D1["Dữ liệu tạo lúc v1 hoạt động"] --> V1
-    D2["Dữ liệu tạo lúc v2 hoạt động"] --> V2
-    D3["Dữ liệu mới"] --> V3
+    A["Logical key: customer-profile/prod"]
+    A --> V1["v1 - old; decrypt only"]
+    A --> V2["v2 - old; decrypt only"]
+    A --> V3["v3 - current; encrypt and decrypt"]
+    D1["Data created while v1 was active"] --> V1
+    D2["Data created while v2 was active"] --> V2
+    D3["New data"] --> V3
 ```
 
-Đường nối trong sơ đồ thể hiện **sự phụ thuộc để giải mã**, không có nghĩa ứng dụng luôn được tải vật liệu khóa về bộ nhớ. Khi dùng KMS/HSM, thao tác có thể thực hiện trong dịch vụ quản lý khóa hoặc qua cơ chế mở bọc khóa dữ liệu với kiểm soát truy cập.
+Connections in the diagram represent **decryption dependency**, not that the application always downloads key material into memory. When using KMS/HSM, operations can be executed inside the key management service or via access-controlled data key unwrapping mechanisms.
 
-### 2.2. Key version có phải là khóa con?
+### 2.2. Is a Key Version a Derived Subkey?
 
-Không nhất thiết. Về mô hình, `v1` và `v2` thường biểu thị các thế hệ vật liệu khóa khác nhau trong cùng một tài nguyên hoặc nhóm khóa. Chúng có thể là các khóa đối xứng độc lập, các cặp khóa bất đối xứng độc lập hoặc vật liệu mà nhà cung cấp KMS quản lý nội bộ.
+Not necessarily. Conceptually, `v1` and `v2` typically represent different generations of key material within the same resource or key group. They can be independent symmetric keys, independent asymmetric key pairs, or material managed internally by a KMS provider.
 
-*Derived key* (khóa được dẫn xuất bằng KDF) là khái niệm riêng. Phiên bản có thể được dùng làm thông tin đầu vào cho sơ đồ dẫn xuất khóa **nếu thiết kế được phê duyệt**, nhưng tự tăng số phiên bản không tự tạo ra một khóa bí mật an toàn. Đặc biệt, nếu tất cả phiên bản đều được dẫn xuất từ một master secret đã lộ thì việc tăng phiên bản không giải quyết được việc mất bí mật gốc.
+*Derived key* (a key derived via a KDF) is a separate concept. A version may be used as input info to a key derivation scheme **if the design is approved**, yet merely incrementing a version number does not automatically produce a secure secret key. In particular, if all versions are derived from an already compromised master secret, incrementing the version does not resolve the compromise of the root secret.
 
-## 3. Vì sao ứng dụng phải biết về phiên bản khóa?
+## 3. Why Must Applications Be Aware of Key Versions?
 
-Giả sử một dịch vụ mã hóa dữ liệu khách hàng trong nhiều năm. Nếu sau mỗi lần xoay khóa, ứng dụng chỉ giữ được khóa mới nhất, các bản ghi cũ có thể không còn giải mã được. Ngược lại, nếu dùng mãi khóa cũ để ghi mới, rủi ro bị lộ khóa sẽ tích lũy và việc thay đổi chính sách mật mã trở nên khó khăn.
+Suppose a service encrypts customer data over many years. If after each key rotation the application only kept the newest key, old records could no longer be decrypted. Conversely, if the old key is used forever for new writes, key exposure risk accumulates and changing cryptographic policies becomes difficult.
 
-Phiên bản khóa giải quyết một phần bài toán **chuyển tiếp có kiểm soát**:
+Key versioning solves part of the **controlled transition** problem:
 
-1. **Ghi mới:** luôn chọn khóa/phiên bản hiện được cho phép tạo ciphertext hoặc chữ ký mới.
-2. **Đọc dữ liệu cũ:** chọn đúng khóa/phiên bản theo metadata đáng tin cậy hoặc để dịch vụ KMS tự giải quyết từ ciphertext.
-3. **Kiểm toán:** truy ra bản ghi, dịch vụ hoặc chữ ký nào còn phụ thuộc vào khóa cũ.
-4. **Di chuyển:** thay thế từng lô dữ liệu và kiểm tra kết quả trước khi vô hiệu hóa hoặc hủy phiên bản cũ.
-5. **Ứng phó sự cố:** nhận diện phạm vi ảnh hưởng nếu một thế hệ khóa bị lộ hoặc mất khả năng sử dụng.
+1. **New writes:** always pick the key/version currently permitted to create new ciphertexts or signatures.
+2. **Reading old data:** pick the right key/version from trusted metadata or let the KMS resolve it from ciphertext.
+3. **Auditing:** trace which records, services, or signatures still depend on an old key.
+4. **Migration:** replace data in batches and verify results before disabling or destroying the old version.
+5. **Incident response:** identify the blast radius if one key generation is compromised or becomes unusable.
 
-Có phiên bản **không đồng nghĩa** có thể vô hạn giữ tất cả khóa cũ. Số lượng phiên bản tăng theo thời gian cũng làm tăng phạm vi quyền truy cập, lượng metadata, chi phí quản lý, diện tấn công và độ phức tạp khi phục hồi. Cần có chính sách lưu giữ và hủy rõ ràng.
+Having versions **does not mean** you can keep all old keys indefinitely. Growing version counts over time also expand permission scopes, metadata volume, management overhead, attack surface, and recovery complexity. Clear retention and destruction policies are required.
 
-## 4. Vòng đời của từng key version
+## 4. Lifecycle of Each Key Version
 
-Tên trạng thái là ví dụ khái niệm; tên và các chuyển trạng thái được nhà cung cấp KMS/HSM quy định khác nhau.
+State names are conceptual examples; exact names and state transitions are defined differently by KMS/HSM providers.
 
-| Trạng thái khái niệm | Mã hóa/ký mới | Giải mã/xác minh cũ | Ý nghĩa |
+| Conceptual State | New Encrypt/Sign | Old Decrypt/Verify | Meaning |
 | --- | --- | --- | --- |
-| **CREATED / PREPARED** | Chưa | Tùy kiểm thử | Phiên bản đã tạo, kiểm tra cấu hình và phân quyền trước khi chuyển sử dụng. |
-| **PRIMARY / ACTIVE_FOR_WRITE** | Có | Có, nếu được phép | Phiên bản mặc định cho hoạt động mới. |
-| **DECRYPT_ONLY / VERIFY_ONLY** | Không | Có | Giữ khả năng truy cập dữ liệu/chữ ký tồn tại trước khi xoay. |
-| **DISABLED / SUSPENDED** | Không | Thường không được KMS thực hiện | Tạm chặn thao tác, cần đánh giá tác động đến dữ liệu. |
-| **PENDING_DESTROY / RETIRED** | Không | Phụ thuộc hệ thống | Đang chờ hủy sau khi xác minh điều kiện và thời gian lưu giữ. |
-| **DESTROYED** | Không | Không thể dùng vật liệu bí mật đã hủy | Không thể khôi phục bằng chính vật liệu đó nếu mọi bản sao đã bị loại bỏ. |
+| **CREATED / PREPARED** | Not yet | Depends on testing | Version created, checking configuration and permissions before entering use. |
+| **PRIMARY / ACTIVE_FOR_WRITE** | Yes | Yes, if permitted | Default version for new operations. |
+| **DECRYPT_ONLY / VERIFY_ONLY** | No | Yes | Preserves access to data/signatures created prior to rotation. |
+| **DISABLED / SUSPENDED** | No | Usually blocked by KMS | Temporarily blocks operations; data impact must be evaluated. |
+| **PENDING_DESTROY / RETIRED** | No | System-dependent | Awaiting destruction after verifying conditions and retention period. |
+| **DESTROYED** | No | Cannot use destroyed secret material | Unrecoverable via that material if all copies have been removed. |
 
-Không phải mọi sản phẩm đều hỗ trợ trạng thái *decrypt-only* như một công tắc có sẵn. Đôi khi phải thực thi bằng cách ứng dụng không chọn khóa cũ để ghi, IAM chỉ cho phép thao tác đọc thích hợp, hoặc quy trình quản lý dữ liệu tách riêng quyền theo phiên bản.
+Not every product supports a built-in *decrypt-only* state toggle. Sometimes it must be enforced by having applications stop selecting the old key for writes, IAM allowing only appropriate read operations, or data management processes separating permissions per version.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Prepared: Tạo v2
-    Prepared --> Active: Phê duyệt dùng mới
-    Active --> Legacy: Chuyển ghi mới sang v3
-    Legacy --> Retired: Hết phụ thuộc hợp lệ
-    Retired --> Destroyed: Hủy có phê duyệt
-    Active --> Suspended: Nghi ngờ lộ khóa
-    Legacy --> Suspended: Phát hiện sử dụng trái phép
-    Suspended --> Legacy: Xử lý, đánh giá và cho phép đọc cũ
-    Suspended --> Retired: Không còn lý do sử dụng
+    [*] --> Prepared: Create v2
+    Prepared --> Active: Approve for new use
+    Active --> Legacy: Switch new writes to v3
+    Legacy --> Retired: Valid dependencies end
+    Retired --> Destroyed: Approved destruction
+    Active --> Suspended: Suspected key compromise
+    Legacy --> Suspended: Unauthorized usage detected
+    Suspended --> Legacy: Remediate, assess, allow old reads
+    Suspended --> Retired: No remaining reason to use
 ```
 
-**Cryptoperiod cho phép tạo dữ liệu mới** khác với **thời gian cần giữ khóa để giải mã hoặc xác minh**. Một phiên bản hết thời hạn mã hóa mới có thể vẫn cần tồn tại nhiều năm để đọc bản sao lưu hoặc chứng minh tính hợp lệ của chữ ký cũ.
+The **cryptoperiod allowed for creating new data** differs from **how long a key must be kept to decrypt or verify**. A version whose new-encryption window has ended may still need to exist for years to read backups or prove the validity of old signatures.
 
-Với **khóa ký bất đối xứng**, cần tách vòng đời *private key* khỏi việc phân phối *public key* hoặc chứng chỉ. Sau khi khóa riêng ngừng ký và được hủy theo chính sách, khóa công khai cùng bằng chứng tin cậy vẫn có thể cần được lưu để xác minh chữ ký trước đó.
+For **asymmetric signing keys**, *private key* lifecycle must be separated from *public key* or certificate distribution. After a private key stops signing and is destroyed per policy, the public key and trust evidence may still need retention to verify prior signatures.
 
-## 5. Key version khi xoay khóa: điều gì đổi và điều gì giữ nguyên?
+## 5. Key Version During Rotation: What Changes and What Stays the Same?
 
-Giả sử ngày 01/01, `v1` được dùng để mã hóa; ngày 01/07, `v2` được kích hoạt.
+Suppose on 01/01, `v1` is used to encrypt; on 01/07, `v2` is activated.
 
-| Khoảng thời gian / đối tượng | Khóa dùng cho ghi mới | Khóa cần để đọc dữ liệu đã tạo |
+| Timeframe / Object | Key Used for New Writes | Key Needed to Read Created Data |
 | --- | --- | --- |
-| Trước ngày 01/07 | `v1` | `v1` |
-| Từ ngày 01/07, dữ liệu mới | `v2` | `v2` |
-| Từ ngày 01/07, dữ liệu cũ chưa di chuyển | `v2` | Vẫn cần `v1` |
-| Sau khi hoàn tất tái mã hóa dữ liệu cũ | `v2` | Có thể chỉ cần `v2`, nếu không còn backup/phụ thuộc khác vào `v1` |
+| Before 01/07 | `v1` | `v1` |
+| From 01/07, new data | `v2` | `v2` |
+| From 01/07, unmigrated old data | `v2` | Still needs `v1` |
+| After completing re-encryption of old data | `v2` | May only need `v2`, if no backups/other dependencies on `v1` remain |
 
-Như vậy, **xoay khóa không tự động tái mã hóa toàn bộ ciphertext cũ**. Một số dịch vụ cung cấp công cụ hỗ trợ migration hoặc xoay vật liệu nội bộ, nhưng ý nghĩa chính xác phải kiểm tra theo sản phẩm và chế độ mã hóa.
+Thus, **key rotation does not automatically re-encrypt all old ciphertexts**. Some services offer migration tools or internal material rotation, yet exact semantics must be verified against the product and encryption mode.
 
-### 5.1. Kế hoạch thay phiên bản an toàn
+### 5.1. Safe Version Transition Plan
 
-1. **Kiểm kê phụ thuộc:** dữ liệu, bản sao lưu, queue, object storage, ứng dụng, tenant, token và chữ ký còn cần phiên bản nào.
-2. **Tạo phiên bản mới:** dùng CSPRNG hoặc API sinh khóa của KMS/HSM; cấu hình IAM, chính sách sử dụng và giám sát.
-3. **Kiểm thử khả năng chuyển tiếp:** xác nhận phiên bản mới mã hóa/ký được; hệ thống vẫn giải mã/xác minh các hiện vật cũ.
-4. **Chuyển ghi mới:** cập nhật con trỏ/alias/phiên bản hiện hành. Nếu có nhiều tiến trình, quản lý cache, triển khai phân kỳ và khả năng rollback.
-5. **Theo dõi phiên bản cũ:** đo lượng dữ liệu chưa di chuyển, số yêu cầu đọc cũ, lỗi `unknown key version` và tính sẵn sàng của khóa.
-6. **Di chuyển khi cần:** rewrap DEK hoặc tái mã hóa dữ liệu tùy mục tiêu bảo mật; xác minh toàn vẹn và phục hồi được sau mỗi lô.
-7. **Ngừng quyền sử dụng cũ:** chỉ sau khi đã thỏa yêu cầu lưu giữ, xác minh, khôi phục và có phê duyệt thích hợp.
-8. **Hủy có kiểm soát:** bảo đảm đã tính đến bản sao, bản xuất, replica, bản sao lưu và thời gian chờ xóa của nhà cung cấp.
+1. **Inventory dependencies:** which data, backups, queues, object storage, applications, tenants, tokens, and signatures still need which version.
+2. **Create new version:** use CSPRNG or KMS/HSM key generation API; configure IAM, usage policy, and monitoring.
+3. **Test forward compatibility:** confirm the new version can encrypt/sign; the system still decrypts/verifies old artifacts.
+4. **Switch new writes:** update pointer/alias/current version. If multiple processes exist, manage caches, staged rollouts, and rollback capability.
+5. **Monitor old version:** measure unmigrated data volume, old read request counts, `unknown key version` errors, and key availability.
+6. **Migrate when needed:** rewrap DEKs or re-encrypt data depending on security goals; verify integrity and recoverability after each batch.
+7. **Retire old usage permissions:** only after retention, verification, recovery requirements, and appropriate approvals are satisfied.
+8. **Controlled destruction:** ensure copies, exports, replicas, backups, and provider deletion waiting periods are accounted for.
 
-Việc thay đổi **default version** nên có khả năng triển khai một cách nhất quán. Nếu hai instance đồng thời dùng `v1` và `v2` để tạo ciphertext trong thời gian ngắn, hệ thống vẫn có thể hoạt động chính xác nếu từng ciphertext có metadata nhận diện đúng phiên bản và cả hai phiên bản vẫn được hỗ trợ.
+Changing the **default version** should be deployable consistently. If two instances briefly use `v1` and `v2` concurrently to create ciphertexts, the system can still work accurately if each ciphertext carries accurate version metadata and both versions remain supported.
 
-### 5.2. Rotation theo lịch và rotation vì nghi ngờ lộ khóa
+### 5.2. Scheduled Rotation vs. Rotation Due to Suspected Key Compromise
 
-- **Theo lịch:** xoay theo yêu cầu chính sách hoặc đánh giá cryptoperiod; khóa cũ có thể tiếp tục được bảo vệ để giải mã dữ liệu hợp lệ.
-- **Do nghi ngờ bị lộ:** cần khoanh vùng ngay quyền sử dụng và dữ liệu bị ảnh hưởng. Chỉ thay *current version* không khắc phục được ciphertext mà kẻ tấn công đã giải mã hoặc khóa cũ mà kẻ tấn công đã sao chép.
+- **Scheduled:** rotated per policy requirements or cryptoperiod review; old keys can continue to be protected for decrypting valid data.
+- **Due to suspected compromise:** must immediately isolate usage permissions and affected data. Merely changing *current version* does not remediate ciphertexts an attacker already decrypted or old keys an attacker copied.
 
-Khi một phiên bản bị lộ, cần xác định kẻ tấn công có lấy được **vật liệu khóa dạng rõ**, có quyền gọi KMS/HSM, có bản sao ciphertext hay đã tạo chữ ký giả mạo hay không. Từ đó mới quyết định vô hiệu hóa phiên bản, thu hồi danh tính, re-encrypt dữ liệu, phát hành lại token/chứng chỉ hoặc thông báo sự cố.
+When a version is compromised, determine whether the attacker obtained **plaintext key material**, permission to call KMS/HSM, ciphertext copies, or forged signatures. From there decide whether to disable the version, revoke identities, re-encrypt data, reissue tokens/certificates, or report an incident.
 
-## 6. Key version trong envelope encryption
+## 6. Key Version in Envelope Encryption
 
-Trong *envelope encryption*, thường có ít nhất hai tầng khóa:
+In *envelope encryption*, there are typically at least two key tiers:
 
-- **DEK (Data Encryption Key):** khóa đối xứng trực tiếp mã hóa một bản ghi, tệp hoặc nhóm dữ liệu.
-- **KEK (Key Encryption Key):** khóa dùng để bao bọc DEK; có thể được quản lý trong KMS/HSM và có nhiều thế hệ vật liệu khóa.
+- **DEK (Data Encryption Key):** symmetric key directly encrypting a record, file, or data group.
+- **KEK (Key Encryption Key):** key used to wrap the DEK; can be managed in KMS/HSM with multiple generations of key material.
 
-Khi đó phải trả lời rõ câu hỏi **“đang nói đến phiên bản của DEK hay KEK?”**. Một bản ghi có thể có DEK riêng, nhưng DEK được bao bọc bằng `KEK-v4`; bản ghi khác lại có DEK khác được bao bọc bằng `KEK-v5`.
+In that case, you must explicitly answer **"are we talking about the DEK version or the KEK version?"**. One record may have its own DEK, with that DEK wrapped by `KEK-v4`; another record has a different DEK wrapped by `KEK-v5`.
 
 ```mermaid
 flowchart LR
@@ -150,17 +150,17 @@ flowchart LR
       V4["KEK version v4"]
       V5["KEK version v5"]
     end
-    subgraph Storage["Dữ liệu được lưu"]
+    subgraph Storage["Stored data"]
       D1["Ciphertext A"] --- W1["Wrapped DEK A"]
       D2["Ciphertext B"] --- W2["Wrapped DEK B"]
     end
-    V4 -->|"bao bọc DEK A"| W1
-    V5 -->|"bao bọc DEK B"| W2
+    V4 -->|"wraps DEK A"| W1
+    V5 -->|"wraps DEK B"| W2
 ```
 
-### 6.1. Metadata đi kèm ciphertext
+### 6.1. Metadata Accompanying Ciphertext
 
-Một định dạng lưu trữ **minh họa**:
+An **illustrative** storage format:
 
 ```json
 {
@@ -178,32 +178,32 @@ Một định dạng lưu trữ **minh họa**:
 }
 ```
 
-Các trường và cú pháp trên **không phải** contract của KMS cụ thể. Một số KMS mã hóa sẵn thông tin cần thiết bên trong `wrappedDek` hoặc blob ciphertext và tự chọn vật liệu khóa tương ứng khi giải mã; trường `kekVersion` riêng có thể không cần hoặc không được expose. Cần lưu thông tin đủ cho đúng backend **mà không giả định** mọi dịch vụ đều cho phép chỉ định version khi giải mã.
+The fields and syntax above are **not** the contract of a specific KMS. Some KMSs embed the required info inside `wrappedDek` or the ciphertext blob and automatically pick the right key material on decryption; a separate `kekVersion` field may be unnecessary or unexposed. Store information sufficient for the backend **without assuming** every service allows specifying a version on decryption.
 
-Định danh khóa và phiên bản thường không phải bí mật, nhưng phải được **bảo vệ tính toàn vẹn** cùng ngữ cảnh giải mã. Không để giá trị `keyId` hoặc `version` do người dùng gửi vào làm hệ thống tự do truy cập bất kỳ khóa nào trong KMS. Ứng dụng cần danh sách khóa được phép, phạm vi tenant, xác thực quyền và ràng buộc dữ liệu bổ sung (*AAD* hoặc *encryption context*) tùy API.
+Key identifiers and versions are usually not secret, yet must have their **integrity protected** alongside decryption context. Never let user-supplied `keyId` or `version` values cause the system to freely access arbitrary keys in KMS. Applications need an allowed key list, tenant scope, permission checks, and additional data binding (*AAD* or *encryption context*) depending on the API.
 
-**Nonce/IV** của chế độ như AES-GCM không phải key version. Với cùng DEK, việc tái sử dụng nonce có thể phá vỡ bảo mật; tạo phiên bản mới của KEK không tự sửa lỗi nonce hoặc rủi ro DEK cũ.
+**Nonce/IV** of modes like AES-GCM is not a key version. With the same DEK, reusing a nonce can break security; creating a new KEK version does not automatically fix nonce bugs or old DEK risks.
 
-### 6.2. Rewrap và re-encrypt khác nhau ra sao?
+### 6.2. How Do Rewrap and Re-Encrypt Differ?
 
-**Rewrap DEK:** mở bọc DEK hiện tại bằng KEK cũ rồi bao bọc lại bằng KEK mới. Ciphertext dữ liệu thường giữ nguyên vì DEK không đổi.
+**Rewrap DEK:** unwrap the current DEK with the old KEK and re-wrap it with the new KEK. Data ciphertext typically stays unchanged because the DEK has not changed.
 
-**Re-encrypt data:** giải mã ciphertext dữ liệu bằng DEK cũ, sinh DEK mới phù hợp và mã hóa lại plaintext; sau đó lưu metadata và wrapped DEK mới. Đây là thao tác khác về phạm vi, chi phí và rủi ro vận hành.
+**Re-encrypt data:** decrypt the data ciphertext with the old DEK, generate an appropriate new DEK, and re-encrypt the plaintext; then store the new metadata and wrapped DEK. This is a different operation in scope, cost, and operational risk.
 
-| Tình huống | Hành động cân nhắc | Vì sao |
+| Situation | Action to Consider | Why |
 | --- | --- | --- |
-| Đổi KEK theo lịch, DEK vẫn được tin cậy | Rewrap DEK khi yêu cầu hoặc theo khả năng KMS | Thay lớp bao bọc mà không phải viết lại tất cả ciphertext dữ liệu. |
-| DEK nghi bị lộ | Re-encrypt bằng DEK mới | Rewrap DEK cũ không làm DEK đã bị lộ trở nên bí mật lại. |
-| Thuật toán mã hóa dữ liệu không còn phù hợp | Re-encrypt với thuật toán/chế độ được phê duyệt | Thay KEK không giải quyết vấn đề của thuật toán dữ liệu. |
-| Chỉ đổi phiên bản mặc định của KEK | Dùng version mới cho các thao tác mới, lập kế hoạch cho dữ liệu cũ | Dữ liệu cũ không tự thay đổi chỉ bởi việc đổi con trỏ. |
+| Scheduled KEK change, DEK still trusted | Rewrap DEK on demand or per KMS capabilities | Replaces the wrapping layer without rewriting all data ciphertexts. |
+| DEK suspected of compromise | Re-encrypt with a new DEK | Rewrapping an old DEK does not make an exposed DEK secret again. |
+| Data encryption algorithm no longer suitable | Re-encrypt with approved algorithm/mode | Changing the KEK does not fix issues in the data algorithm. |
+| Only changing the default KEK version | Use new version for new operations, plan for old data | Old data does not change merely by moving a pointer. |
 
-Ngay cả khi chỉ rewrap, cần xác minh thao tác có hỗ trợ **atomic update**, cơ chế khôi phục và việc đọc xen kẽ trong lúc migration. Không được xóa metadata version cũ trước khi bản wrapped DEK mới được lưu thành công.
+Even when only rewrapping, verify whether the operation supports **atomic updates**, recovery mechanisms, and interleaved reads during migration. Never delete old version metadata before the new wrapped DEK is persisted successfully.
 
-## 7. Key version đối với khóa bất đối xứng và chữ ký số
+## 7. Key Version for Asymmetric Keys and Digital Signatures
 
-Đối với cặp khóa ký số, mỗi phiên bản thường tương ứng với một cặp **private key/public key** khác nhau. Hệ thống ký chọn private key hiện hành, còn hệ thống xác minh cần tìm được public key tương ứng với chữ ký đã tạo.
+For signing key pairs, each version usually corresponds to a distinct **private key/public key** pair. The signing system selects the current private key, while the verifying system must locate the public key corresponding to the generated signature.
 
-Ví dụ một phần header của JWT/JWS:
+Example of part of a JWT/JWS header:
 
 ```json
 {
@@ -213,21 +213,21 @@ Ví dụ một phần header của JWT/JWS:
 }
 ```
 
-`kid` giúp bộ xác minh tìm khóa đúng từ **tập khóa tin cậy đã cấu hình**. Tuy nhiên, header của JWT là dữ liệu chưa được xác thực **trước khi** chữ ký được xác minh. Không dùng `kid` làm đường dẫn tệp, câu truy vấn hay URL tùy ý; không tự động tải khóa từ endpoint do token yêu cầu; không chấp nhận thuật toán ký chỉ vì token tự khai báo. Bộ xác minh phải ràng buộc thuật toán được phép, nguồn khóa đáng tin cậy, issuer, audience, thời hạn và các điều kiện nghiệp vụ liên quan.
+`kid` helps the verifier locate the right key from a **configured trusted key set**. However, a JWT header is unauthenticated data **prior to** signature verification. Never use `kid` as an arbitrary file path, query, or URL; never auto-fetch keys from a token-requested endpoint; never accept a signing algorithm merely because the token declares it. Verifiers must enforce allowed algorithms, trusted key sources, issuer, audience, validity period, and relevant business conditions.
 
-Luồng xoay khóa ký JWT thông thường:
+Typical JWT signing key rotation flow:
 
-1. Tạo `signing-v4` và phân phối **public key** mới tới bộ xác minh qua kênh đáng tin cậy.
-2. Đảm bảo bộ xác minh chấp nhận cả `signing-v3` và `signing-v4` trong giai đoạn chuyển tiếp.
-3. Chuyển hệ thống ký mới sang private key `signing-v4`, đưa `kid=signing-v4` vào header.
-4. Đợi token ký bởi `signing-v3` hết hạn theo policy (hoặc thu hồi token nếu có sự cố).
-5. Ngừng chấp nhận `signing-v3` khi không còn token hợp lệ phụ thuộc vào phiên bản đó.
+1. Create `signing-v4` and distribute the new **public key** to verifiers via a trusted channel.
+2. Ensure verifiers accept both `signing-v3` and `signing-v4` during the transition phase.
+3. Switch new signing to private key `signing-v4`, placing `kid=signing-v4` in the header.
+4. Wait for tokens signed by `signing-v3` to expire per policy (or revoke tokens if an incident occurred).
+5. Stop accepting `signing-v3` once no valid tokens depend on that version.
 
-Đối với chữ ký tài liệu có yêu cầu kiểm chứng lâu dài, cần giữ các thông tin xác minh, chứng chỉ và bằng chứng thời gian theo chính sách. Việc hủy private key sau khi hết thời hạn ký mới không có nghĩa phải xóa public key hoặc mọi bằng chứng xác minh chữ ký cũ.
+For document signatures requiring long-term verification, retain verification info, certificates, and timestamp evidence per policy. Destroying a private key after its new-signing period ends does not mean deleting the public key or all evidence for verifying old signatures.
 
-## 8. Thiết kế luồng dùng key version trong ứng dụng Java
+## 8. Designing Key Version Flows in a Java Application
 
-Ví dụ sau tập trung vào **cách điều phối phiên bản** trong ứng dụng, không phụ thuộc API cụ thể của một KMS. `CryptoBackend` là abstraction: triển khai thực tế chịu trách nhiệm thực thi mã hóa có xác thực, lấy khóa từ KMS/HSM, sinh nonce hợp lệ, bảo vệ DEK trong bộ nhớ, kiểm tra tag và xử lý lỗi. Ứng dụng không được tự thay thế backend bằng cách hardcode vật liệu khóa.
+The example below focuses on **how to orchestrate versions** in an application without depending on a specific KMS API. `CryptoBackend` is an abstraction: the real implementation is responsible for executing authenticated encryption, retrieving keys from KMS/HSM, generating valid nonces, protecting DEKs in memory, verifying tags, and handling errors. Applications must never replace the backend by hard-coding key material.
 
 ```java
 import java.nio.ByteBuffer;
@@ -242,10 +242,10 @@ record CipherEnvelope(
 ) {}
 
 interface CryptoBackend {
-    // Phiên bản được phê duyệt để MÃ HÓA MỚI.
+    // Version approved for NEW ENCRYPTION.
     String activeVersionForEncrypt(String keyId);
 
-    // Adapter phải dùng thuật toán, nonce và AAD đúng chuẩn.
+    // Adapter must use standard-compliant algorithm, nonce, and AAD.
     CipherEnvelope encrypt(
         String keyId,
         String version,
@@ -253,7 +253,7 @@ interface CryptoBackend {
         byte[] aad
     );
 
-    // Adapter phải tra cứu phiên bản an toàn và xác thực ciphertext/AAD.
+    // Adapter must look up version safely and authenticate ciphertext/AAD.
     byte[] decrypt(CipherEnvelope envelope, byte[] aad);
 }
 
@@ -281,7 +281,7 @@ final class CustomerProfileCrypto {
     byte[] decryptExisting(
         String tenantId, String recordId, CipherEnvelope envelope
     ) {
-        // Chặn việc metadata chưa tin cậy định tuyến sang khóa khác.
+        // Prevent untrusted metadata from routing to another key.
         if (!KEY_ID.equals(envelope.keyId())
                 || !ALGORITHM.equals(envelope.algorithm())
                 || envelope.keyVersion() == null
@@ -289,14 +289,14 @@ final class CustomerProfileCrypto {
             throw new SecurityException("Unsupported key reference");
         }
 
-        // Không dùng activeVersionForEncrypt() ở đây:
-        // ciphertext cũ có thể cần v1 dù phiên bản ghi mới là v3.
+        // Do not use activeVersionForEncrypt() here:
+        // old ciphertext may need v1 even though the new write version is v3.
         return backend.decrypt(
             envelope, aad(tenantId, recordId)
         );
     }
 
-    // Biểu diễn có độ dài rõ ràng để tránh va chạm do dấu phân cách.
+    // Length-prefixed encoding to avoid delimiter collisions.
     private static byte[] aad(String tenantId, String recordId) {
         byte[] tenant = tenantId.getBytes(StandardCharsets.UTF_8);
         byte[] record = recordId.getBytes(StandardCharsets.UTF_8);
@@ -308,59 +308,59 @@ final class CustomerProfileCrypto {
 }
 ```
 
-Điểm cần học từ ví dụ:
+Key takeaways from the example:
 
-- **Đường ghi** hỏi phiên bản hiện hành tại thời điểm tạo ciphertext.
-- **Đường đọc** sử dụng thông tin liên kết với ciphertext và backend có khả năng giải mã phiên bản cũ; không cố giải mã tất cả dữ liệu bằng version mới nhất.
-- **AAD** gắn ciphertext với `tenantId` và `recordId`; đọc sai ngữ cảnh phải thất bại khi adapter dùng AEAD đúng cách. Các hệ thống khác ngôn ngữ cần thống nhất chính xác định dạng byte của AAD.
-- Kiểm tra `keyId` và thuật toán trước khi định tuyến, đồng thời backend phải kiểm tra version thuộc registry được tin cậy và không cho phép khóa bị cấm. Riêng việc kiểm tra chuỗi trong ví dụ không thay thế IAM hay kiểm tra tính toàn vẹn metadata.
-- `CipherEnvelope` mô phỏng trường hợp ứng dụng quản lý metadata version. Nếu KMS dùng ciphertext blob có metadata nội bộ và tự chọn key material, adapter sẽ thiết kế phù hợp contract đó.
-- Ví dụ dùng API Java trừu tượng nhằm diễn giải mô hình; chưa có implementation KMS, serialization, retry, timeout, concurrency, xử lý dữ liệu lớn hoặc kiểm thử khả năng khôi phục nên không phải ứng dụng production hoàn chỉnh.
+- The **write path** queries the active version at the time of ciphertext creation.
+- The **read path** uses the info associated with the ciphertext and a backend capable of decrypting old versions; do not attempt to decrypt all data with the newest version.
+- **AAD** binds the ciphertext to `tenantId` and `recordId`; reading with the wrong context must fail when the adapter uses AEAD properly. Systems across different languages must agree on the exact byte format of AAD.
+- Check `keyId` and algorithm before routing, while the backend must verify the version belongs to a trusted registry and disallow banned keys. String checks alone in the example do not replace IAM or metadata integrity verification.
+- `CipherEnvelope` models the case where the application manages version metadata. If KMS uses a ciphertext blob with internal metadata and selects key material automatically, the adapter will be designed to match that contract.
+- The example uses abstract Java APIs to illustrate the pattern; it omits KMS implementation, serialization, retries, timeouts, concurrency, large data handling, and recoverability testing, so it is not a complete production application.
 
-### 8.1. Không để cache làm sai version khi xoay
+### 8.1. Do Not Let Caches Cause Version Drift During Rotation
 
-Giả sử ba instance đang phục vụ:
+Suppose three instances are serving:
 
 ```text
-09:00 - default = v2, tất cả instance tạo ciphertext bằng v2
-09:10 - operator chuyển default sang v3
-09:11 - instance A đã làm mới cache -> tạo bằng v3
-09:11 - instance B chưa làm mới cache -> vẫn tạo bằng v2
-09:15 - instance B cập nhật cache -> tạo bằng v3
+09:00 - default = v2, all instances create ciphertext with v2
+09:10 - operator switches default to v3
+09:11 - instance A refreshed cache -> creates with v3
+09:11 - instance B has not refreshed cache -> still creates with v2
+09:15 - instance B updates cache -> creates with v3
 ```
 
-Hai version cùng tạo ciphertext trong khoảng chuyển tiếp có thể **chấp nhận được nếu chính sách cho phép**, hệ thống lưu nhận diện version chính xác và chưa vô hiệu hóa v2. Nếu yêu cầu “sau 09:10 tuyệt đối không có bản ghi mới dùng v2”, phải có cơ chế đồng bộ cấu hình và từ chối thao tác ghi còn dùng phiên bản cũ; việc tăng alias ở một nơi tự nó chưa bảo đảm toàn bộ instance đã đồng bộ.
+Two versions creating ciphertexts concurrently during a transition window can be **acceptable if policy permits**, the system records accurate version identification, and v2 has not been disabled. If the requirement is "after 09:10 absolutely no new records may use v2," there must be a configuration sync mechanism and rejection of writes still using the old version; updating an alias in one place alone does not guarantee all instances are synchronized.
 
-### 8.2. Mã phiên bản cũng là thành phần của định dạng dữ liệu
+### 8.2. Format Version Is Also Part of Data Formatting
 
-Nếu ứng dụng tự quản lý metadata, nên có **`formatVersion`** độc lập với **`keyVersion`**:
+If an application manages metadata itself, it should have a **`formatVersion`** independent of **`keyVersion`**:
 
-- `formatVersion` cho biết cấu trúc envelope, cách mã hóa trường và định dạng AAD.
-- `keyVersion` cho biết thế hệ vật liệu mật mã hoặc tham chiếu cần thiết để giải mã.
-- `algorithm` cho biết sơ đồ mật mã dùng để tạo ciphertext.
+- `formatVersion` indicates the envelope structure, field encoding, and AAD format.
+- `keyVersion` indicates the cryptographic material generation or reference needed for decryption.
+- `algorithm` indicates the cryptographic scheme used to create the ciphertext.
 
-Khi nâng cấp từ một định dạng ciphertext sang định dạng khác, chỉ tăng `keyVersion` không thể thay thế quy trình migration định dạng. Ngược lại, thay đổi serialization không đòi hỏi thay đổi key material nếu chính sách và thiết kế mật mã cho phép.
+When upgrading from one ciphertext format to another, merely incrementing `keyVersion` cannot replace a format migration process. Conversely, changing serialization does not require changing key material if policy and cryptographic design allow it.
 
-## 9. KMS/HSM lưu và chọn key version như thế nào?
+## 9. How Do KMS/HSM Store and Select Key Versions?
 
-Cần phân biệt **khái niệm chung** với **hành vi cụ thể của sản phẩm**:
+Distinguish **general concepts** from **specific product behavior**:
 
-| Mô hình triển khai | Cách ứng dụng tham chiếu | Cách giải mã dữ liệu cũ |
+| Deployment Model | How Applications Reference It | How Old Data Is Decrypted |
 | --- | --- | --- |
-| **KMS có phiên bản công khai** | `logicalKeyId` và `versionId` cụ thể hoặc primary version. | Dựa vào version/metadata để chọn vật liệu tương ứng, theo API nhà cung cấp. |
-| **KMS xoay vật liệu nội bộ** | Thường tiếp tục dùng cùng `keyId`. | Dịch vụ tự tìm vật liệu từ ciphertext/blob nếu được hỗ trợ; ứng dụng không nhất thiết thấy version. |
-| **HSM với key object riêng** | Mỗi thế hệ có thể là key object/handle riêng. | Ứng dụng hoặc lớp quản lý khóa phải giữ mapping handle và chính sách phiên bản. |
-| **Ứng dụng tự quản lý key ring** | Một `logicalKeyId` ánh xạ tới các version do ứng dụng quản lý. | Ứng dụng tự chọn version, nhưng cần bảo đảm bảo vệ vật liệu khóa và phân quyền tương xứng. |
+| **KMS with exposed versions** | `logicalKeyId` and specific `versionId` or primary version. | Relies on version/metadata to pick corresponding material, per provider API. |
+| **KMS rotating material internally** | Often continues using the same `keyId`. | Service locates material from ciphertext/blob if supported; application does not necessarily see versions. |
+| **HSM with separate key objects** | Each generation can be a separate key object/handle. | Application or key management layer must maintain handle mapping and version policy. |
+| **Application-managed key ring** | One `logicalKeyId` maps to application-managed versions. | Application selects version, but must ensure commensurate key material protection and authorization. |
 
-**Không nên suy diễn** rằng mọi KMS đều có endpoint `decrypt(versionId)`, mọi khóa đều export được, hay mọi nền tảng đều hỗ trợ disable riêng từng version. Hãy kiểm tra SDK, API, cơ chế rotation, định dạng ciphertext và chính sách hủy của công nghệ đang sử dụng trước khi thiết kế migration.
+**Do not infer** that every KMS has a `decrypt(versionId)` endpoint, that every key is exportable, or that every platform supports disabling individual versions. Check the SDK, API, rotation mechanics, ciphertext format, and destruction policy of the technology in use before designing a migration.
 
-Với HSM, *non-exportable key* giảm khả năng lộ trực tiếp vật liệu khóa, nhưng nếu một danh tính được cấp quyền `decrypt` hoặc `sign` quá rộng thì kẻ tấn công vẫn có thể lạm dụng phép toán. Do đó, chính sách quyền phải theo chủ thể, thao tác, mục đích, môi trường và khả năng kiểm toán — không chỉ theo số phiên bản.
+With HSMs, *non-exportable keys* reduce the risk of direct key material exposure, yet if an identity is granted overly broad `decrypt` or `sign` permissions, an attacker can still abuse operations. Hence, permission policies must be scoped by principal, operation, purpose, environment, and auditability—not just by version number.
 
-## 10. Kiểm soát truy cập và kiểm toán theo phiên bản
+## 10. Access Control and Auditing by Version
 
-Một bản key version nên gắn với thông tin quản trị đủ để trả lời **ai đã tạo, ai đang sử dụng, bản ghi nào còn phụ thuộc và khi nào có thể hủy**.
+A key version record should carry governance info sufficient to answer **who created it, who is using it, which records still depend on it, and when it can be destroyed**.
 
-Các trường kiểm kê minh họa:
+Illustrative inventory fields:
 
 ```yaml
 logical_key_id: customer-profile/prod
@@ -378,84 +378,84 @@ retention_decision: pending-inventory
 approval_reference: SEC-CHANGE-2026-042
 ```
 
-Đây là **metadata ví dụ**, không phải bảng dữ liệu bí mật: tuyệt đối không đưa bản key material rõ vào kiểm kê. Các cờ `write_state`, `read_state` là mô hình chính sách; việc thực thi trên KMS cần ánh xạ sang IAM/API được hỗ trợ.
+This is **example metadata**, not a secret data table: never place plaintext key material in inventory. The `write_state` and `read_state` flags are a policy model; enforcing them on KMS must map to supported IAM/APIs.
 
-Nhật ký tối thiểu cho thay đổi phiên bản và hoạt động nhạy cảm nên gồm: **danh tính**, `keyId`/version nếu hệ thống expose, hành động, thời điểm, môi trường, mã yêu cầu và kết quả. Theo dõi riêng các sự kiện tạo phiên bản, đổi primary, grant quyền, disable, re-enable, lịch xóa và xóa thực tế. Không ghi plaintext, private key, DEK hay dữ liệu khách hàng vào log.
+Minimum logs for version changes and sensitive activities should include: **identity**, `keyId`/version if exposed by the system, action, timestamp, environment, request ID, and outcome. Specifically monitor version creation, primary switching, permission grants, disablement, re-enablement, deletion scheduling, and actual deletion. Never write plaintext, private keys, DEKs, or customer data into logs.
 
-Chỉ số vận hành có ích:
+Useful operational metrics:
 
-- Số bản ghi/ciphertext còn tham chiếu từng phiên bản.
-- Số tác vụ vẫn mã hóa/ký bằng version đã ngừng dùng cho hoạt động mới.
-- Tỷ lệ lỗi `unknown version`, `disabled key`, `authentication failed` sau rotation.
-- Số danh tính có quyền sử dụng hoặc quản trị phiên bản cũ.
-- Số bản backup/chữ ký/token còn phụ thuộc version chờ hủy.
-- Thời gian hoàn thành migration và kết quả diễn tập giải mã/khôi phục.
+- Number of records/ciphertexts still referencing each version.
+- Number of tasks still encrypting/signing with a version retired from new operations.
+- Rates of `unknown version`, `disabled key`, and `authentication failed` errors after rotation.
+- Number of identities holding usage or admin permissions on old versions.
+- Number of backups/signatures/tokens still depending on a version awaiting destruction.
+- Migration completion time and decryption/recovery drill results.
 
-Một sai lệch thường gặp: biểu đồ “không còn truy vấn `v1` trong 30 ngày” **không chứng minh** `v1` đã hết phụ thuộc. Dữ liệu có thể chỉ được truy cập khi có sự cố, tác vụ định kỳ hiếm khi chạy hoặc trong bản sao lưu dài hạn.
+A common misconception: a chart showing "zero `v1` queries in 30 days" **does not prove** `v1` has no remaining dependencies. Data may only be accessed during incidents, rarely executed scheduled jobs, or long-term backups.
 
-## 11. Xử lý lỗi khi version không còn dùng được
+## 11. Handling Errors When a Version Is No Longer Usable
 
-| Triệu chứng | Nguyên nhân có thể | Cách tiếp cận |
+| Symptom | Possible Cause | Approach |
 | --- | --- | --- |
-| `Unknown key version` | Thiếu metadata, mapping sai, cache chưa cập nhật hoặc phiên bản không được nhập ở môi trường mới. | Kiểm tra `keyId`, registry, bản sao lưu và quy trình chuyển môi trường; không tự thay bằng khóa mới để thử giải mã. |
-| `Key disabled` | Phiên bản bị tạm khóa hoặc vô hiệu hóa do sự cố. | Kiểm tra phê duyệt, tình trạng sự cố và kế hoạch phục hồi; không bật lại tùy tiện. |
-| `Authentication tag mismatch` | Sai DEK, nonce/AAD, dữ liệu bị sửa hoặc metadata không khớp. | Giữ nguyên mẫu để điều tra, xác minh toàn vẹn và mapping; không bỏ qua kiểm tra tag. |
-| Sau rotation không xác minh được JWT cũ | Bộ xác minh xóa public key cũ quá sớm hoặc cache JWKS chưa cập nhật. | Duy trì cửa sổ chồng lấn thích hợp và kiểm tra thời hạn/token revocation. |
-| Sau hủy khóa không đọc được backup | Bản sao lưu còn phụ thuộc vật liệu đã hủy. | Phục hồi từ bản sao/đường khóa hợp lệ nếu có; bổ sung kiểm tra phụ thuộc trước khi hủy lần sau. |
-| Ciphertext mới thỉnh thoảng vẫn dùng version cũ | Triển khai phân kỳ, cache version hoặc queue retry. | Quan sát version ghi trên từng request và đặt quy tắc cutover; kiểm tra idempotency. |
+| `Unknown key version` | Missing metadata, wrong mapping, stale cache, or version not imported in new environment. | Check `keyId`, registry, backups, and environment promotion process; never substitute a new key to try decrypting. |
+| `Key disabled` | Version temporarily locked or disabled due to incident. | Check approvals, incident status, and recovery plan; never re-enable arbitrarily. |
+| `Authentication tag mismatch` | Wrong DEK, nonce/AAD, tampered data, or mismatched metadata. | Preserve samples for investigation, verify integrity and mapping; never bypass tag verification. |
+| Unable to verify old JWTs after rotation | Verifier removed old public key too early or JWKS cache is stale. | Maintain appropriate overlap window and check expiration/token revocation. |
+| Unable to read backups after key destruction | Backups still depended on destroyed material. | Restore from valid replica/key path if available; add dependency checks before next destruction. |
+| New ciphertexts occasionally still use old version | Staged rollout, version cache, or queue retries. | Observe write version per request and set cutover rules; verify idempotency. |
 
-Nếu bản ghi thiếu thông tin nhận diện khóa, **không nên thử hàng loạt tất cả khóa** trên dữ liệu thật như giải pháp mặc định. Cách làm đó có thể gây tải bất thường, mở rộng quyền giải mã, che giấu lỗi định dạng và khiến việc kiểm toán khó khăn. Ưu tiên phục hồi metadata từ nguồn đáng tin cậy hoặc migration có kiểm soát, với phạm vi và nhật ký rõ ràng.
+If a record lacks key identification info, **do not brute-force try all keys** on real data as a default fix. That approach can cause abnormal load, broaden decryption permissions, mask formatting bugs, and complicate auditing. Prefer recovering metadata from trusted sources or controlled migration, with clear scope and logging.
 
-### 11.1. Trường hợp hủy vĩnh viễn
+### 11.1. Permanent Destruction Cases
 
-Khi vật liệu khóa thực sự bị hủy, không còn bản sao hợp lệ và không có cách khôi phục được thiết kế trước, ciphertext còn phụ thuộc vào nó sẽ không thể giải mã bằng phương pháp thông thường. Điều này có thể được sử dụng có chủ đích cho *cryptographic erasure*, nhưng cũng có thể gây mất dữ liệu nghiêm trọng nếu kiểm kê sai.
+When key material is genuinely destroyed, with no valid copies remaining and no pre-designed recovery path, ciphertexts still depending on it become undecryptable by normal means. This can be used intentionally for *cryptographic erasure*, yet can also cause severe data loss if inventoried incorrectly.
 
-Trước khi hủy phiên bản, xác nhận đồng thời: dữ liệu còn tồn tại, bản backup, snapshot, hàng đợi và archive đã được kiểm tra; các yêu cầu pháp lý/kiểm toán đã thỏa; chữ ký còn phải xác minh đã được xử lý; bài kiểm thử khôi phục thành công; và người có thẩm quyền đã duyệt xóa. Nếu nhà cung cấp có thời gian chờ xóa, cần ghi rõ hạn và trách nhiệm phê duyệt.
+Before destroying a version, simultaneously confirm: live data, backups, snapshots, queues, and archives have been checked; legal/audit requirements are met; signatures still needing verification have been addressed; restore testing succeeded; and authorized approvers approved deletion. If the provider enforces a deletion waiting period, explicitly document the deadline and approval responsibilities.
 
-## 12. Kịch bản thực tế: từ v1 sang v3 mà không làm mất dữ liệu
+## 12. Real-World Scenario: From v1 to v3 Without Data Loss
 
-Dịch vụ `orders-prod` đang lưu 2 triệu đơn hàng theo envelope encryption. Ban đầu DEK của các đơn hàng được bao bọc bằng `KEK-v1`. Sau một đợt rotation, dữ liệu mới sử dụng `KEK-v2`. Sáu tháng sau, nhóm bảo mật cần chuyển sang `KEK-v3`.
+The `orders-prod` service stores 2 million orders using envelope encryption. Initially, order DEKs were wrapped with `KEK-v1`. After one rotation, new data used `KEK-v2`. Six months later, the security team needs to move to `KEK-v3`.
 
-Một hướng triển khai an toàn:
+A safe deployment path:
 
-1. **Chụp kiểm kê phụ thuộc:** đếm bản ghi có DEK bao bọc bởi `v1`, `v2`, `v3`; ghi cả vùng lưu trữ lịch sử, phiên bản object và backup.
-2. **Chuẩn bị v3:** tạo khóa trong KMS/HSM, cấp đúng quyền cho danh tính `orders-prod`, kiểm tra giải mã mẫu dữ liệu v1/v2 và mã hóa mới bằng v3.
-3. **Chuyển ghi mới:** mọi đơn hàng mới dùng v3; telemetry ghi nhận version thật để tìm instance còn dùng v2.
-4. **Đọc song song:** API đọc vẫn truy cập các DEK được bao bọc bằng v1/v2/v3 theo định dạng và mapping hợp lệ.
-5. **Migration:** nếu chính sách yêu cầu thay lớp KEK của bản ghi cũ, rewrap các DEK theo từng lô; lưu bản mới thành công rồi mới cập nhật con trỏ/metadata, có khả năng retry an toàn.
-6. **Kiểm tra:** đối chiếu số bản ghi, kiểm tra ngẫu nhiên ciphertext, verify toàn vẹn và diễn tập phục hồi một bản sao lưu.
-7. **Đánh giá ngừng sử dụng:** khi không còn phụ thuộc hợp lệ và thời hạn retention cho phép, đề xuất disable/hủy v1, v2 theo quy trình có phê duyệt.
+1. **Take dependency inventory:** count records with DEKs wrapped by `v1`, `v2`, `v3`; include historical storage tiers, object versions, and backups.
+2. **Prepare v3:** create the key in KMS/HSM, grant exact permissions to the `orders-prod` identity, test decrypting sample v1/v2 data and new encryption with v3.
+3. **Switch new writes:** all new orders use v3; telemetry records actual versions to spot instances still using v2.
+4. **Parallel reads:** read APIs continue accessing DEKs wrapped with v1/v2/v3 per valid formats and mappings.
+5. **Migration:** if policy requires replacing the KEK layer on old records, rewrap DEKs in batches; persist the new blob successfully before updating pointers/metadata, with safe retries.
+6. **Verification:** reconcile record counts, spot-check ciphertexts, verify integrity, and rehearse restoring one backup.
+7. **Evaluate retirement:** when no valid dependencies remain and retention allows, propose disabling/destroying v1 and v2 via an approved workflow.
 
-Đối với trường hợp `KEK-v1` bị lộ, quy trình phải thay đổi theo đánh giá sự cố: có thể cần thay cả DEK/tái mã hóa dữ liệu, vì thao tác rewrap đơn thuần không phục hồi tính bí mật của DEK đã bị kẻ tấn công lấy được.
+In the case where `KEK-v1` is compromised, the process must change per incident assessment: replacing DEKs/re-encrypting data may be required, since mere rewrapping does not restore confidentiality to DEKs an attacker already extracted.
 
-Điểm quyết định ở đây là **v3 trở thành phiên bản ghi mới không đồng nghĩa v1 và v2 có thể hủy ngay**. Khả năng đọc dữ liệu cũ và khả năng phục hồi là điều kiện của một lần rotation thành công.
+The decisive point here is that **v3 becoming the new write version does not mean v1 and v2 can be destroyed immediately**. Ability to read old data and recoverability are prerequisites for a successful rotation.
 
-## 13. Những hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu nhầm | Điều đúng cần nhớ |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “`version = v3` nghĩa là cả hệ thống đã dùng v3.” | Nó có thể chỉ là phiên bản mặc định cho ghi mới; dữ liệu cũ vẫn phụ thuộc phiên bản trước. |
-| “Version cũ là không an toàn nên phải xóa ngay.” | Cần ngừng mục đích sử dụng không còn hợp lệ, nhưng giữ khả năng đọc/xác minh khi có nghĩa vụ hoặc phụ thuộc chính đáng. |
-| “Chỉ cần ghi `keyId`, không cần metadata khác.” | Tùy KMS, ciphertext có thể cần version, thuật toán, nonce, AAD/encryption context và format version. |
-| “Đổi KEK version là đổi DEK và mã hóa lại mọi dữ liệu.” | Rewrap và re-encrypt là hai thao tác khác nhau. |
-| “Alias luôn trỏ thẳng tới phiên bản.” | Có KMS alias trỏ tài nguyên khóa, có nền tảng hỗ trợ version-level routing; phải xem contract thực tế. |
-| “Có HSM thì không cần tách quyền sử dụng theo phiên bản.” | HSM vẫn có thể bị lạm dụng qua API bởi danh tính có quyền quá rộng. |
-| “`kid` trong JWT là bằng chứng token hợp lệ.” | `kid` chỉ là gợi ý chọn khóa, phải xác minh chữ ký và các claim theo tập tin cậy. |
-| “Không thấy traffic đọc v1 nghĩa là có thể hủy v1.” | Backup/archive, tác vụ hiếm và chữ ký dài hạn vẫn có thể cần v1. |
+| "`version = v3` means the entire system already uses v3." | It may only be the default version for new writes; old data still depends on prior versions. |
+| "Old versions are insecure so they must be deleted immediately." | Retire obsolete usage purposes, yet preserve read/verification capability when legitimate obligations or dependencies exist. |
+| "Only recording `keyId` is enough, no other metadata needed." | Depending on KMS, ciphertext may need version, algorithm, nonce, AAD/encryption context, and format version. |
+| "Changing KEK version means changing DEKs and re-encrypting all data." | Rewrap and re-encrypt are two different operations. |
+| "An alias always points directly to a version." | Some KMS aliases point to a key resource, while some platforms support version-level routing; check the actual contract. |
+| "Having an HSM eliminates the need to separate usage permissions per version." | HSMs can still be abused via APIs by overly broad identities. |
+| "`kid` in a JWT is proof the token is valid." | `kid` is only a key-selection hint; signature and claims must be verified against a trusted set. |
+| "Seeing no v1 read traffic means v1 can be destroyed." | Backups/archives, rare jobs, and long-lived signatures may still need v1. |
 
-## 14. Khung thiết kế key version cho hệ thống thực
+## 14. Key Version Design Framework for Real Systems
 
-Khi thiết kế một tính năng mã hóa, hãy trả lời bằng được các câu hỏi sau trước khi đưa vào vận hành:
+When designing an encryption feature, answer the following questions definitively before going to production:
 
-1. **Định danh:** Key ID và version được định nghĩa ở đâu? KMS trả metadata cụ thể hay chỉ cung cấp ciphertext blob có khả năng tự giải mã?
-2. **Phạm vi:** Phiên bản có tách riêng theo ứng dụng, môi trường, tenant và mục đích mật mã không?
-3. **Ghi/đọc:** Ghi mới lấy phiên bản được phép theo cách nào? Đọc cũ tìm được đúng vật liệu và kiểm tra quyền bằng cách nào?
-4. **Tính toàn vẹn:** Metadata phiên bản, ngữ cảnh tenant và thuật toán có được xác thực hoặc ràng buộc an toàn vào ciphertext không?
-5. **Xoay:** Có giai đoạn chạy song song, cache, cutover, cơ chế retry/idempotency và phương án rollback không?
-6. **Migration:** Cần rewrap hay re-encrypt? Tiêu chí hoàn tất và kiểm tra phụ thuộc là gì?
-7. **Kiểm soát:** Ai được tạo, dùng, chuyển primary, disable và destroy từng phiên bản? Có phân tách trách nhiệm không?
-8. **Khôi phục:** Bản sao lưu có đủ dữ liệu và quyền khóa để khôi phục không? Đã diễn tập với bản ghi dùng version cũ chưa?
-9. **Kiểm toán:** Có phát hiện app vẫn ghi bằng version cũ hoặc có thao tác version trái phép không?
-10. **Hủy:** Có thể chứng minh không còn dữ liệu, chữ ký, token hoặc backup hợp lệ cần phiên bản đó không?
+1. **Identification:** Where are Key ID and version defined? Does KMS return explicit metadata or only provide self-decrypting ciphertext blobs?
+2. **Scope:** Are versions separated by application, environment, tenant, and cryptographic purpose?
+3. **Write/Read:** How do new writes obtain an allowed version? How do old reads locate the right material and check permissions?
+4. **Integrity:** Are version metadata, tenant context, and algorithm authenticated or securely bound to the ciphertext?
+5. **Rotation:** Are there parallel-run phases, caches, cutovers, retry/idempotency mechanisms, and rollback plans?
+6. **Migration:** Is rewrap or re-encrypt needed? What are completion criteria and dependency checks?
+7. **Control:** Who can create, use, switch primary, disable, and destroy each version? Is there separation of duties?
+8. **Recovery:** Do backups have sufficient data and key permissions to restore? Have restores been rehearsed on records using old versions?
+9. **Auditing:** Can you detect apps still writing with old versions or unauthorized version operations?
+10. **Destruction:** Can you prove no valid data, signatures, tokens, or backups still require that version?
 
-**Ghi nhớ:** *Key version* là cơ chế nhận diện thế hệ vật liệu khóa và hỗ trợ chuyển tiếp mật mã có kiểm soát. Thiết kế đúng cần cho phép **chuyển hoạt động mới sang phiên bản mới**, **giữ khả năng đọc/xác minh hợp lệ bằng phiên bản cũ** và **hủy phiên bản cũ đúng lúc, có bằng chứng**. Đây là nền tảng quan trọng để kết hợp KMS/HSM, envelope encryption, IAM và kiểm toán thành một hệ thống quản lý khóa an toàn.
+**Remember:** *Key version* is a mechanism to identify generations of key material and support controlled cryptographic transitions. Proper design must enable **shifting new operations to new versions**, **retaining valid read/verification capability with old versions**, and **destroying old versions at the right time with evidence**. This is an important foundation for combining KMS/HSM, envelope encryption, IAM, and auditing into a secure key management system.

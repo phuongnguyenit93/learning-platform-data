@@ -1,482 +1,482 @@
-# Rollback onboarding lỗi trong PAM
+# Rolling Back Failed PAM Onboarding
 
-## 1. Mục tiêu của rollback
+## 1. Purpose of Rollback
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), **rollback onboarding lỗi** là quá trình xử lý một lần đưa tài khoản, credential, tài nguyên hoặc đường truy cập vào PAM không đạt yêu cầu, để hệ thống hội tụ về một trạng thái phục hồi đã được xác định và có thể kiểm chứng.
+In Privileged Access Management (PAM), **rolling back failed onboarding** is the process of handling an unsuccessful attempt to bring an account, credential, resource, or access path into PAM so the system converges to a defined and verifiable recovery state.
 
-Trạng thái phục hồi không nhất thiết giống hoàn toàn trạng thái trước onboarding. Nếu credential cũ đã bị lộ hoặc quyền cũ quá rộng, đưa mọi thứ về như cũ có thể khôi phục cả rủi ro mà tổ chức đang muốn loại bỏ.
+The recovery state does not necessarily mirror the exact pre-onboarding state. If the old credential was already exposed or old privileges were overly broad, reverting everything as it was can restore the very risk the organization was trying to eliminate.
 
-Mục tiêu cần được xác định theo phạm vi:
+Goals must be defined by scope:
 
-- Duy trì hoặc phục hồi công việc cần thiết.
-- Giữ quyền truy cập trong giới hạn có thẩm quyền.
-- Đưa credential, consumer và cấu hình về trạng thái nhất quán.
-- Xử lý grant, tài khoản và phiên còn tồn tại.
-- Giữ bằng chứng cho kiểm toán, điều tra và lần triển khai tiếp theo.
+- Maintain or restore necessary work.
+- Keep access rights within authorized boundaries.
+- Bring credentials, consumers, and configurations to a consistent state.
+- Address remaining grants, accounts, and sessions.
+- Retain evidence for auditing, investigation, and the next deployment attempt.
 
-Ví dụ, onboarding một tài khoản dịch vụ có thể đã đổi mật khẩu tại đích nhưng chưa cập nhật consumer. Nếu chỉ xóa đối tượng khỏi vault, dịch vụ vẫn không đăng nhập được. Nếu đặt lại mật khẩu cũ mà mật khẩu đó đã bị lộ, dịch vụ có thể hoạt động trở lại nhưng đường xâm nhập cũng được khôi phục.
+For example, onboarding a service account may have changed the password at the target without updating consumers yet. Merely deleting the object from the vault leaves the service unable to log in. Resetting the old password when that password was already exposed may get the service running again yet restores the intrusion path.
 
-Vì vậy, rollback cần dựa trên **trạng thái thực tế tại từng thành phần**, không dựa chỉ trên trạng thái thành công hoặc thất bại của tác vụ PAM.
+Therefore, rollback must rely on **actual state at each component**, not solely on the success or failure status of the PAM task.
 
-## 2. Vì sao onboarding PAM không phải một giao dịch duy nhất?
+## 2. Why Is PAM Onboarding Not a Single Transaction?
 
-Một lần onboarding có thể tác động tới nhiều hệ thống:
+One onboarding attempt may impact multiple systems:
 
-| Thành phần | Thay đổi có thể đã xảy ra |
+| Component | Changes That May Have Occurred |
 |---|---|
-| Danh mục tài nguyên | Tạo asset, liên kết owner, node và môi trường |
-| Vault | Tạo đối tượng, phiên bản credential và quyền sử dụng |
-| Hệ thống đích | Tạo tài khoản, đổi mật khẩu, cài khóa hoặc sửa role |
-| Broker hoặc connector | Thiết lập cách cấp, xác minh, rotation hoặc reconcile |
-| Consumer | Đổi secret reference, cập nhật cấu hình hoặc cache |
-| Directory hoặc nền tảng danh tính | Thay nhóm, grant, liên kết hoặc trạng thái tài khoản |
-| Gateway | Chuyển đường truy cập, mở hoặc quản lý phiên |
-| Tự động hóa | Bật lịch rotation, refresh, thu hồi hoặc triển khai cấu hình |
-| Audit | Ghi sự kiện và liên kết bằng chứng |
+| Resource catalog | Created asset, linked owner, nodes, and environment |
+| Vault | Created object, credential versions, and usage permissions |
+| Target system | Created account, changed password, installed keys, or modified roles |
+| Broker or connector | Configured issuance, verification, rotation, or reconciliation methods |
+| Consumer | Changed secret reference, updated config, or cached values |
+| Directory or identity platform | Altered groups, grants, bindings, or account state |
+| Gateway | Switched access path, opened or managed sessions |
+| Automation | Enabled rotation, refresh, revocation, or config deployment schedules |
+| Audit | Recorded events and correlated evidence |
 
-Các thay đổi không nhất thiết nằm trong cùng một cơ chế commit. Một hệ thống có thể hoàn tất trong khi hệ thống khác timeout, không truy cập được hoặc chưa nhận dữ liệu mới.
+Changes do not necessarily share a single commit mechanism. One system may complete while another times out, is unreachable, or has not yet received new data.
 
 ~~~text
-Vault có đối tượng mới
-  ≠ đích đã chấp nhận credential
-  ≠ consumer đã chuyển sang credential đó
-  ≠ quyền đã đúng phạm vi
-  ≠ phiên cũ đã kết thúc.
+Vault has new object
+  ≠ target accepted credential
+  ≠ consumers switched to that credential
+  ≠ privileges match scope
+  ≠ old sessions closed.
 ~~~
 
-Thậm chí một thao tác riêng lẻ cũng có kết quả không xác định: đích đã áp dụng thay đổi nhưng phản hồi bị mất trước khi connector nhận được.
+Even a single operation can have an indeterminate outcome: the target applied the change yet the response was lost before the connector received it.
 
-Không thể dùng một lệnh “undo” tại PAM để mặc định đảo ngược mọi hiệu ứng bên ngoài. Cần các hành động bù, đối soát và xác minh theo từng đối tượng.
+You cannot use an "undo" button in PAM to automatically reverse all external effects. Compensating actions, reconciliation, and per-object verification are needed.
 
-## 3. Phân biệt các phương án phục hồi
+## 3. Distinguishing Recovery Approaches
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Rollback | Đưa một phần cấu hình hoặc trạng thái về mốc phục hồi được chọn | Khôi phục đường truy cập trước đó trong phạm vi được phép |
-| Hành động bù | Thực hiện thao tác mới để xử lý hiệu ứng đã xảy ra | Thu hồi tài khoản động được tạo nhưng không bàn giao |
-| Roll forward | Hoàn tất hoặc sửa phần còn thiếu để đạt thiết kế mới | Cập nhật consumer tới credential mới đã có hiệu lực |
-| Reconcile | Đối soát và đưa các trạng thái liên quan về đồng bộ theo cơ chế được cho phép | Đưa vault và tài khoản tại đích về cùng phiên bản credential hợp lệ |
-| Offboarding | Kết thúc quản lý hoặc loại bỏ đối tượng theo kế hoạch vòng đời | Thu hồi quyền và loại bỏ tài khoản không còn nhu cầu |
-| Khôi phục thảm họa | Phục hồi nền tảng hoặc dữ liệu sau sự cố ở phạm vi lớn hơn | Khôi phục dịch vụ vault theo kế hoạch phục hồi riêng |
+| Rollback | Returning part of configuration or state to a chosen recovery milestone | Restoring the prior access path within permitted scope |
+| Compensating action | Performing a new operation to address effects that occurred | Revoking a dynamic account created but never handed over |
+| Roll forward | Completing or fixing missing parts to reach the new design | Updating consumers to the already-effective new credential |
+| Reconcile | Cross-checking and bringing related states into sync via authorized mechanism | Aligning vault and target account to the same valid credential version |
+| Offboarding | Ending management or removing objects per lifecycle plan | Revoking privileges and removing an account no longer needed |
+| Disaster recovery | Restoring platform or data after a broader-scope outage | Restoring vault service under a separate recovery plan |
 
-Tên gọi không thay thế mục tiêu. Một phương án được gọi là rollback nhưng thực tế tạo credential mới và chuyển consumer sang đó vẫn phải được mô tả theo hành động thực hiện.
+Names do not replace goals. A plan called rollback that actually generates a new credential and migrates consumers to it must still be described by the actions performed.
 
-Không dùng khôi phục toàn bộ nền tảng làm thao tác mặc định cho lỗi onboarding một tài khoản. Bản sao lưu cũ có thể ghi đè thay đổi hợp lệ của đối tượng khác và làm mất đồng bộ với các hệ thống đích vẫn đang hoạt động.
+Do not use full platform restoration as the default action for a single account onboarding failure. Old backups may overwrite valid changes to other objects and desynchronize with still-operating target systems.
 
-## 4. Chuẩn bị khả năng rollback trước khi onboard
+## 4. Preparing Rollback Capability Before Onboarding
 
-### 4.1. Ghi trạng thái ban đầu có phạm vi
+### 4.1. Recording a Scoped Initial State
 
-Một baseline hữu ích gồm:
+A useful baseline includes:
 
-- Định danh tài nguyên, tài khoản và nguồn credential.
-- Owner, consumer và đường truy cập.
-- Quyền hiệu lực hoặc tham chiếu bằng chứng quyền.
-- Credential reference, phiên bản hoặc trạng thái quản lý.
-- Cấu hình liên quan tới thay đổi.
-- Grant, phiên và tự động hóa đang tồn tại.
-- Phương án truy cập phục hồi.
-- Những sai lệch và ngoại lệ có từ trước.
+- Identifiers of resources, accounts, and credential sources.
+- Owners, consumers, and access paths.
+- Effective privileges or references to privilege evidence.
+- Credential references, versions, or management state.
+- Configurations related to the change.
+- Existing grants, sessions, and automations.
+- Recovery access options.
+- Pre-existing drift and exceptions.
 
-Không cần đưa giá trị secret vào baseline dạng văn bản thông thường. Credential phục hồi, nếu cần giữ, phải được bảo vệ qua cơ chế quản lý phù hợp.
+Do not put secret values into plain-text baselines. Recovery credentials, if needing retention, must be protected through appropriate management mechanisms.
 
-Baseline cũng có thể đã cũ khi nhiều thay đổi diễn ra đồng thời. Cần gắn thời điểm, phạm vi và chủ thể xác nhận, đồng thời kiểm tra lại trước khi sử dụng.
+Baselines can also grow stale when multiple changes happen concurrently. Attach timestamps, scope, and confirming subjects, and re-verify before use.
 
-### 4.2. Thiết kế checkpoint theo kết quả quan sát được
+### 4.2. Designing Checkpoints Around Observable Outcomes
 
 ~~~text
-Đã đăng ký đối tượng
-  → đã kiểm tra kết nối
-  → đã xác minh danh tính đích
-  → đã xác thực credential
-  → đã xác minh quyền
-  → đã áp dụng thay đổi vòng đời
-  → consumer đã chuyển đổi
-  → đường truy cập đã được kiểm soát
-  → đã nghiệm thu.
+Object registered
+  → connectivity checked
+  → target identity verified
+  → credential authenticated
+  → privileges verified
+  → lifecycle change applied
+  → consumers migrated
+  → access paths controlled
+  → accepted.
 ~~~
 
-Checkpoint phải phân biệt “đã gửi yêu cầu” với “đã xác minh kết quả”. Nếu checkpoint chỉ ghi rằng một API trả thành công, nó có thể chưa đủ để xác định trạng thái cuối tại đích.
+Checkpoints must distinguish "request sent" from "outcome verified." A checkpoint recording only that an API returned success may be insufficient to determine final state at the target.
 
-### 4.3. Giữ một đường phục hồi có thể sử dụng
+### 4.3. Keeping a Usable Recovery Path
 
-Đường phục hồi có thể là một danh tính quản trị độc lập, console, một tài khoản reconcile hoặc quy trình khẩn cấp đã được thiết kế.
+A recovery path may be an independent administrative identity, console, reconciliation account, or pre-designed emergency workflow.
 
-Cần biết đường đó phụ thuộc vào đâu. Nếu mọi cách lấy credential đều cần chính thành phần đang lỗi, phương án phục hồi có thể không dùng được khi cần.
+Know what that path depends on. If every way to retrieve credentials requires the exact failing component, the recovery plan may be unusable when needed.
 
-Một phiên quản trị đang mở có thể hỗ trợ xử lý nhưng không nên là bằng chứng duy nhất về khả năng phục hồi. Phiên có thể hết hạn, đứt kết nối hoặc thiếu quyền cho bước tiếp theo.
+An open administrative session can assist remediation yet should not be the sole proof of recoverability. Sessions can expire, disconnect, or lack privileges for subsequent steps.
 
-## 5. Xác định khi nào cần dừng hoặc phục hồi
+## 5. Determining When to Stop or Recover
 
-Các tín hiệu thường gặp:
+Common signals:
 
-| Tín hiệu | Điều cần làm rõ trước khi chọn hành động |
+| Signal | What Needs Clarifying Before Choosing Action |
 |---|---|
-| Kiểm tra đăng nhập thất bại | Lỗi mạng, trust, tài khoản, credential hay khóa tài khoản? |
-| Rotation timeout | Đích chưa đổi hay đã đổi nhưng mất phản hồi? |
-| Dịch vụ lỗi sau chuyển secret reference | Consumer đọc sai đối tượng, còn cache cũ hay thiếu quyền đọc? |
-| Người dùng không mở được phiên | Lỗi danh tính, policy, gateway hay quyền tại đích? |
-| Role hiệu lực rộng hơn dự kiến | Mapping, quyền kế thừa hay connector đã tạo quyền sai? |
-| Một node thành công, node khác thất bại | Credential theo node hay theo cụm, đồng bộ đã hoàn tất chưa? |
-| Cảnh báo mất bằng chứng | Lỗi thu thập, lưu trữ hay quyết định đã diễn ra ngoài đường giám sát? |
-| Có dấu hiệu credential bị lộ | Cần chuyển sang xử lý sự cố và ngừng coi secret cũ là phương án an toàn |
+| Login check fails | Network error, trust, account, credential, or account lockout? |
+| Rotation timeout | Target did not change or changed yet response was lost? |
+| Service fails after switching secret reference | Consumer reading wrong object, keeping stale cache, or lacking read permission? |
+| User cannot open session | Identity, policy, gateway, or target-side privilege error? |
+| Effective role broader than expected | Mapping, inherited privileges, or connector created wrong privileges? |
+| One node succeeds, another fails | Per-node or cluster-wide credential, has sync completed? |
+| Missing evidence alert | Collection error, storage error, or decision occurred outside monitored path? |
+| Signs of credential compromise | Must pivot to incident handling and stop treating old secret as safe option |
 
-Không chọn rollback chỉ vì dashboard hiển thị đỏ. Có trường hợp lỗi là do kiểm tra sai hoặc dữ liệu quan sát chậm; cũng có trường hợp dashboard xanh nhưng consumer hoặc quyền tại đích đang sai.
+Do not choose rollback merely because a dashboard turns red. Sometimes errors stem from flawed tests or delayed telemetry; other times the dashboard is green while consumers or target privileges are wrong.
 
-Điều kiện dừng nên gắn với ảnh hưởng và khả năng xác minh: có nguy cơ mất quản trị, quyền vượt phạm vi, kết quả không xác định, hoặc không còn bảo đảm điều kiện vận hành đã thống nhất.
+Stop conditions should tie to impact and verifiability: risk of losing management access, out-of-scope privileges, indeterminate outcomes, or agreed operational conditions no longer guaranteed.
 
-## 6. Ổn định tình huống trước khi sửa
+## 6. Stabilizing the Situation Before Fixing
 
-### 6.1. Dừng phát sinh thay đổi chồng chéo
+### 6.1. Stopping Overlapping Concurrent Changes
 
-Cần xác định các tác vụ có thể tiếp tục tác động tới cùng đối tượng:
+Identify jobs that may continue acting on the same objects:
 
-- Lịch rotation hoặc reconcile.
-- Retry của connector.
-- Pipeline triển khai ứng dụng.
-- Controller hoặc công cụ quản lý cấu hình.
-- Tác vụ refresh credential của consumer.
-- Luồng cấp grant hoặc phiên mới.
+- Rotation or reconciliation schedules.
+- Connector retries.
+- Application deployment pipelines.
+- Controllers or configuration management tools.
+- Consumer credential refresh tasks.
+- New grant or session issuance flows.
 
-Tạm dừng hoặc giới hạn theo đúng tài khoản, asset và phạm vi liên quan. Không tắt toàn bộ cơ chế quản lý của những đối tượng không bị ảnh hưởng chỉ để đơn giản hóa xử lý.
+Pause or restrict strictly for the involved accounts, assets, and scope. Do not turn off management mechanisms across unaffected objects just to simplify handling.
 
-Nếu tạm dừng một tác vụ cũng làm dừng thu hồi lease hoặc quyền tạm, cần có người và cơ chế thay thế theo dõi các đối tượng đó. Không để việc ổn định tình huống tạo quyền tồn tại vô thời hạn.
+If pausing a task also halts revoking leases or temporary privileges, assign personnel and alternative mechanisms to track those objects. Do not let stabilization create indefinite standing privileges.
 
-### 6.2. Xác minh tác vụ trước vẫn còn chạy hay không
+### 6.2. Checking Whether Prior Tasks Are Still Running
 
-Client hết thời gian chờ không đồng nghĩa tiến trình phía đích đã kết thúc. Một yêu cầu mới có thể chạy cùng yêu cầu cũ và thay credential thêm lần nữa.
+Client timeouts do not mean target-side processes finished. A new request may execute alongside the old request and change credentials yet again.
 
-Cần tra cứu trạng thái trong phạm vi có thể, giữ định danh yêu cầu và xác định tác vụ nào còn khả năng tạo hiệu ứng. Không chỉ hủy cửa sổ thao tác rồi cho rằng mọi thay đổi đã bị hủy.
+Query status where possible, keep request IDs, and identify which tasks remain capable of causing effects. Do not merely cancel the task window and assume all changes were canceled.
 
-### 6.3. Bảo vệ bằng chứng và khả năng truy cập
+### 6.3. Protecting Evidence and Access Capability
 
-Ghi thời điểm, đối tượng, tác vụ, kết quả quan sát được và phần chưa biết. Hạn chế tạo thêm lần đăng nhập sai có thể khóa tài khoản.
+Record timestamps, objects, operations, observed outcomes, and unknowns. Limit creating additional failed login attempts that could lock accounts.
 
-Không xóa đối tượng PAM, lịch sử hoặc log chỉ để đưa giao diện về trạng thái sạch. Những dữ liệu đó có thể là bằng chứng cần thiết để biết credential nào đã được dùng và tài khoản nào đã được tạo.
+Do not delete PAM objects, history, or logs merely to make the UI look clean. That data may be vital evidence for knowing which credential was used and which accounts were created.
 
-## 7. Lập bản đồ trạng thái thực tế
+## 7. Mapping the Actual State
 
-### 7.1. Đánh giá theo nhiều chiều
+### 7.1. Multi-Dimensional Assessment
 
-Một mô hình trạng thái tham chiếu:
+A reference state model:
 
 ~~~text
 Identity state:
-  Tài khoản nào tồn tại và còn hoạt động?
+  Which accounts exist and remain active?
 
 Credential state:
-  Credential nào có hiệu lực tại nguồn xác thực?
+  Which credential is valid at the authentication source?
 
 Vault state:
-  Đối tượng và phiên bản nào đang được PAM quản lý?
+  Which objects and versions is PAM managing?
 
 Consumer state:
-  Mỗi consumer đang đọc và dùng phiên bản nào?
+  Which version is each consumer reading and using?
 
 Authorization state:
-  Role, nhóm và grant nào đang có hiệu lực?
+  Which roles, groups, and grants are in effect?
 
 Session state:
-  Những phiên hoặc kết nối nào vẫn hoạt động?
+  Which sessions or connections remain active?
 
 Automation state:
-  Tác vụ nào còn có thể thay đổi các trạng thái trên?
+  Which tasks can still alter the states above?
 
 Evidence state:
-  Điều gì đã xác minh, điều gì mới suy đoán?
+  What is verified, and what is still inferred?
 ~~~
 
-Không bắt buộc phải biết ngay giá trị của mọi chiều. Điều quan trọng là ghi rõ unknown thay vì tự chuyển thành một trạng thái có lợi cho việc tiếp tục.
+You do not need to know every dimension's value immediately. The key is explicitly recording unknown rather than assuming a state convenient for continuing.
 
-### 7.2. Chọn nguồn có thẩm quyền cho từng câu hỏi
+### 7.2. Choosing Authoritative Sources for Each Question
 
-| Câu hỏi | Nguồn cần xem xét |
+| Question | Sources to Inspect |
 |---|---|
-| Tài khoản tồn tại không? | Nguồn quản lý tài khoản hoặc hệ thống đích |
-| Credential có dùng được không? | Cơ chế xác thực tại đúng nguồn, với phương pháp kiểm tra phù hợp |
-| Vault lưu phiên bản nào? | Trạng thái đối tượng tại vault |
-| Consumer dùng reference nào? | Cấu hình và trạng thái chạy của consumer |
-| Grant đã bị gỡ chưa? | Nguồn ủy quyền và điểm thực thi |
-| Phiên còn mở không? | Gateway hoặc đích quản lý phiên |
-| Rotation đã hoàn tất chưa? | Kết hợp sự kiện tác vụ, đích, vault và consumer |
+| Does the account exist? | Account management source or target system |
+| Does the credential work? | Authentication mechanism at right source, with suitable test method |
+| Which version does vault store? | Object state in the vault |
+| Which reference does consumer use? | Consumer config and runtime state |
+| Was the grant removed? | Authorization source and enforcement point |
+| Is the session still open? | Gateway or session-managing target |
+| Did rotation complete? | Combination of task events, target, vault, and consumers |
 
-Một log “password changed” tại connector có thể chưa chứng minh vault đã lưu đúng hoặc consumer đã nhận. Ngược lại, một phiên bản mới trong vault chưa chứng minh đích chấp nhận credential đó.
+A "password changed" log at the connector may not prove the vault saved properly or consumers received it. Conversely, a new version in the vault does not prove the target accepts that credential.
 
-### 7.3. Giới hạn kiểm tra để tránh tạo thêm sự cố
+### 7.3. Bounding Checks to Avoid Creating New Incidents
 
-Không thử hàng loạt tất cả secret cũ và mới trên mọi đích. Cách đó có thể gây khóa tài khoản, tạo tải hoặc làm khó phân biệt sự kiện.
+Do not bulk-test all old and new secrets across every target. That can lock accounts, generate load, or obscure event correlation.
 
-Dùng định danh, phiên bản, sự kiện và kiểm tra có giới hạn phù hợp khả năng nền tảng. Khi không đủ bằng chứng, có thể cần quy trình reconcile hoặc phục hồi có thẩm quyền thay vì tiếp tục đoán.
+Use identifiers, versions, events, and bounded checks suited to platform capabilities. When evidence is insufficient, authorized reconciliation or recovery workflows may be needed rather than continued guessing.
 
-## 8. Chọn trạng thái phục hồi chấp nhận được
+## 8. Choosing an Acceptable Recovery State
 
-Trạng thái phục hồi nên mô tả cụ thể:
+The recovery state should be concretely described:
 
 ~~~text
-Tài khoản nào tiếp tục tồn tại?
-Credential nào là credential đang có hiệu lực?
-Consumer nào được phép dùng credential đó?
-Đường truy cập nào được phép?
-Role và grant nào phải giữ hoặc thu hồi?
-Phiên nào được tiếp tục hoặc kết thúc?
-Tự động hóa nào được bật lại?
-Ngoại lệ còn lại có owner và thời hạn nào?
+Which accounts continue to exist?
+Which credential is the active valid credential?
+Which consumers may use that credential?
+Which access paths are permitted?
+Which roles and grants must be kept or revoked?
+Which sessions continue or terminate?
+Which automations are re-enabled?
+Which remaining exceptions have what owners and deadlines?
 ~~~
 
-Không viết mục tiêu chung như “trả hệ thống về bình thường”. Hai người có thể hiểu “bình thường” khác nhau: một người khôi phục đăng nhập trực tiếp bằng tài khoản chung, người khác giữ đường gateway và sửa consumer.
+Do not write generic goals like "return system to normal." Two people may interpret "normal" differently: one restores direct login via shared accounts, another keeps the gateway path and fixes consumers.
 
-### 8.1. Đánh giá trạng thái cũ trước khi tái sử dụng
+### 8.1. Evaluating Old State Before Reusing
 
-Trạng thái cũ có thể chứa:
+The old state may contain:
 
-- Credential đã bị biết rộng hoặc nghi lộ.
-- Quyền quản trị thường trực vượt nhu cầu.
-- Đường truy cập trực tiếp không có bằng chứng.
-- Tài khoản dùng chung không còn owner.
-- Cấu hình không còn phù hợp với môi trường hiện tại.
+- Widely known or suspected compromised credentials.
+- Standing administrative privileges exceeding needs.
+- Direct access paths lacking evidence.
+- Shared accounts lacking owners.
+- Configurations no longer fitting the current environment.
 
-Nếu không thể chấp nhận trạng thái cũ, cần chọn roll forward hoặc một trạng thái tạm thời khác có kiểm soát.
+If the old state cannot be accepted, choose roll forward or another controlled interim state.
 
-### 8.2. Phân biệt phục hồi kỹ thuật với chấp nhận rủi ro
+### 8.2. Distinguishing Technical Recovery from Risk Acceptance
 
-Dịch vụ hoạt động lại là một kết quả kỹ thuật. Việc cho phép tiếp tục hoạt động với một kiểm soát chưa đáp ứng là quyết định quản trị riêng.
+Restoring service operation is a technical outcome. Allowing continued operation with an unmet control is a separate governance decision.
 
-Một ngoại lệ cần chỉ rõ phần sai lệch, phạm vi, owner, thời hạn và điều kiện kết thúc. Không biến hành động phục hồi thành miễn kiểm soát không có mốc kết thúc.
+An exception must specify deviation, scope, owner, deadline, and exit conditions. Do not turn recovery actions into open-ended control waivers.
 
-## 9. Ma trận lựa chọn hành động theo trạng thái
+## 9. Action Selection Matrix by State
 
-| Trạng thái đã xác minh | Hướng xử lý có thể phù hợp | Điều phải xác minh thêm |
-|---|---|---|
-| Chỉ tạo metadata, chưa thay đổi đích hoặc consumer | Gỡ hoặc vô hiệu hóa cấu hình chưa dùng theo quy trình | Không còn tác vụ hay tham chiếu đang hoạt động |
-| Vault có credential nhưng đích không chấp nhận | Sửa đăng ký hoặc reconcile theo nguồn đúng | Không nhầm endpoint, tài khoản hay nguồn xác thực |
-| Đích đã đổi, vault chưa đồng bộ | Đối soát và cập nhật trạng thái quản lý qua cơ chế an toàn | Credential hợp lệ tại đích và quyền truy cập đúng |
-| Đích và vault đúng, consumer còn dùng cũ | Sửa reference, quyền đọc hoặc refresh consumer | Không còn cache hoặc instance dùng phiên bản cũ |
-| Một số consumer đã chuyển, số khác chưa | Chọn trạng thái chung và chuyển đổi có kiểm soát | Khả năng đồng tồn tại credential, ảnh hưởng dịch vụ |
-| Role tạo ra quyền vượt phạm vi | Thu hồi hoặc thu hẹp grant sai, đánh giá hoạt động đã xảy ra | Phiên, credential và thay đổi bền vững liên quan |
-| Kết quả rotation không xác định | Dừng retry, xác minh hoặc reconcile | Tác vụ cũ còn chạy và nguồn nào đã thay đổi |
-| Credential cũ nghi lộ | Dùng credential mới và xử lý sự cố phù hợp | Các bản sao, phiên và đường sử dụng ngoài PAM |
-| Tài khoản động được tạo nhưng không bàn giao | Thu hồi hoặc dọn theo vòng đời đã xác minh | Không có workload hợp lệ đang dùng |
-| Đường qua PAM lỗi nhưng đường cũ còn phù hợp chính sách tạm thời | Phục hồi đường có giới hạn và bằng chứng | Thời hạn, quyền, giám sát và kế hoạch quay lại |
+| Verified State | Potentially Suitable Handling | What Else Must Be Verified |
+| --- | --- | --- |
+| Only metadata created; target and consumers untouched | Remove or disable unused config per workflow | No active tasks or references remain |
+| Vault holds credential yet target rejects | Fix registration or reconcile per right source | Not confusing endpoint, account, or auth source |
+| Target changed, vault out of sync | Reconcile and update managed state via secure mechanism | Valid credential at target and right access permissions |
+| Target and vault match, consumers still use old | Fix reference, read permissions, or refresh consumers | No caches or instances holding old version |
+| Some consumers migrated, others did not | Choose common state and transition under control | Credential coexistence capability, service impact |
+| Role created out-of-scope privileges | Revoke or narrow wrong grant, assess actions that occurred | Related sessions, credentials, and persistent changes |
+| Indeterminate rotation outcome | Stop retries, verify or reconcile | Whether old task still runs and which source changed |
+| Old credential suspected compromised | Use new credential and handle incident appropriately | Copies, sessions, and usage paths outside PAM |
+| Dynamic account created yet un-handed-over | Revoke or clean up per verified lifecycle | No legitimate workloads currently using it |
+| PAM path broken yet legacy path fits interim policy | Restore path with limits and evidence | Expiration, privileges, monitoring, and return plan |
 
-Bảng là khung ra quyết định, không phải chỉ thị thực hiện tự động. Điều kiện của từng nền tảng và phạm vi ảnh hưởng có thể làm phương án khác phù hợp hơn.
+This table is a decision framework, not an automated execution directive. Platform conditions and impact scope may make another approach more suitable.
 
-## 10. Runbook phục hồi theo từng bước
+## 10. Step-by-Step Recovery Runbook
 
-### Bước 1: Khoanh phạm vi
+### Step 1: Isolate Scope
 
-Xác định job onboarding, asset, tài khoản, nguồn credential, consumer và môi trường liên quan. Kiểm tra credential hoặc danh tính có được dùng ở nơi khác không.
+Identify onboarding job, asset, account, credential source, consumers, and related environments. Check whether the credential or identity is used elsewhere.
 
-Nếu một tài khoản tập trung phục vụ nhiều hệ thống, phạm vi thực tế có thể rộng hơn asset đang được onboard.
+If a centralized account serves many systems, actual scope may exceed the asset being onboarded.
 
-### Bước 2: Ổn định thay đổi
+### Step 2: Stabilize Changes
 
-Kiểm soát retry, lịch rotation, pipeline và các actor có thể ghi cùng đối tượng. Giữ cơ chế theo dõi quyền tạm và phiên cần thu hồi.
+Control retries, rotation schedules, pipelines, and actors able to write to the same objects. Maintain tracking for temporary privileges and sessions needing revocation.
 
-### Bước 3: Giữ bằng chứng ban đầu
+### Step 3: Preserve Initial Evidence
 
-Ghi lại định danh yêu cầu, checkpoint cuối đã xác minh, thông báo lỗi, thời gian và phần chưa biết. Bảo vệ dữ liệu có thể chứa secret hoặc cấu hình nhạy cảm.
+Record request ID, last verified checkpoint, error messages, timestamps, and unknowns. Protect data that may contain secrets or sensitive configs.
 
-### Bước 4: Đối soát trạng thái
+### Step 4: Reconcile State
 
-Xác minh theo các chiều identity, credential, vault, consumer, authorization, session và automation. Không chọn hành động chỉ từ một dashboard.
+Verify across identity, credential, vault, consumer, authorization, session, and automation dimensions. Do not pick actions solely from a single dashboard.
 
-### Bước 5: Chọn phương án và điều kiện dừng
+### Step 5: Choose Plan and Stop Conditions
 
-Xác định trạng thái đích, hành động cần làm, owner và điều kiện chuyển sang phục hồi khẩn cấp hoặc xử lý sự cố. Chỉ rõ phần nào được rollback, phần nào được sửa tiếp.
+Specify target state, actions to take, owners, and conditions to escalate to emergency recovery or incident handling. Clarify what is rolled back versus what is fixed forward.
 
-### Bước 6: Thực hiện theo checkpoint
+### Step 6: Execute by Checkpoint
 
-Thực hiện từng hành động có phạm vi, ghi kết quả và xác minh trước khi qua bước phụ thuộc. Không lặp lại thao tác có hiệu ứng chỉ vì thiếu phản hồi.
+Perform scoped actions one by one, record results, and verify before advancing to dependent steps. Do not repeat state-mutating operations merely for lack of response.
 
-### Bước 7: Xác minh toàn bộ luồng
+### Step 7: Verify Entire Flow
 
-Kiểm tra xác thực mới, hoạt động của consumer, quyền, phiên và tính bền vững của cấu hình trong phạm vi đã chọn.
+Test fresh authentication, consumer operation, privileges, sessions, and configuration persistence within selected scope.
 
-### Bước 8: Bật lại tự động hóa có kiểm soát
+### Step 8: Re-Enable Automation Under Control
 
-Kiểm tra actor nào sẽ tiếp tục ghi và cấu hình mong muốn của chúng. Không bật lại một tác vụ còn dùng credential hoặc policy cũ.
+Check which actors will resume writing and their desired configurations. Do not re-enable a task still using old credentials or policies.
 
-### Bước 9: Đóng kỹ thuật và ghi phần còn lại
+### Step 9: Technical Closure and Record Remaining Items
 
-Ghi trạng thái cuối, bằng chứng, ngoại lệ, công việc khắc phục và điều kiện để thử onboarding lại. Không đóng chỉ vì yêu cầu hỗ trợ đã hết thời gian xử lý.
+Record final state, evidence, exceptions, remediation tasks, and conditions to retry onboarding. Do not close merely because a support ticket SLA expired.
 
-## 11. Phục hồi khi rotation credential thất bại
+## 11. Recovering When Credential Rotation Fails
 
-### 11.1. Phân biệt ba trạng thái trọng tâm
+### 11.1. Distinguishing Three Core States
 
 ~~~text
-Trường hợp A:
-  Đích vẫn dùng credential cũ.
-  Vault và consumer chưa thay.
-  → Có thể sửa nguyên nhân trước khi thử lại.
+Case A:
+  Target still uses old credential.
+  Vault and consumers unchanged.
+  → Can fix root cause before retrying.
 
-Trường hợp B:
-  Đích đã dùng credential mới.
-  Vault hoặc consumer chưa đồng bộ.
-  → Cần đối soát và hoàn tất chuyển đổi hoặc chọn trạng thái khác.
+Case B:
+  Target already uses new credential.
+  Vault or consumers out of sync.
+  → Must reconcile and finish transition or choose another state.
 
-Trường hợp C:
-  Chưa biết đích đang dùng credential nào.
-  → Dừng thao tác đoán, xác minh hoặc reconcile có kiểm soát.
+Case C:
+  Unknown which credential target uses.
+  → Stop guessing operations; verify or reconcile under control.
 ~~~
 
-Các trường hợp có thể phức tạp hơn nếu hệ thống hỗ trợ nhiều credential đồng thời, có nhiều node hoặc có nhiều nguồn xác thực.
+Cases can be more complex if the system supports multiple concurrent credentials, multiple nodes, or multiple authentication sources.
 
-### 11.2. Không dùng rollback mật khẩu như mặc định
+### 11.2. Do Not Default to Password Rollback
 
-Đặt lại mật khẩu cũ có thể:
+Resetting the old password may:
 
-- Không được nền tảng cho phép theo chính sách vòng đời.
-- Gây lỗi cho consumer đã chuyển sang credential mới.
-- Tạo thêm một khoảng không đồng bộ.
-- Tái sử dụng credential bị lộ.
-- Không có tác dụng với phiên đã xác thực.
+- Be disallowed by the platform under lifecycle policies.
+- Break consumers that already migrated to the new credential.
+- Create another desynchronization window.
+- Reuse an exposed credential.
+- Have no effect on already-authenticated sessions.
 
-Phương án có thể phù hợp hơn là cấp một credential thay thế rồi đồng bộ các thành phần tới đó. Việc chọn phương án cần dựa trên khả năng kiểm tra và ảnh hưởng vận hành.
+A more suitable option may be issuing a replacement credential and synchronizing components to it. Plan selection must rely on verifiability and operational impact.
 
-### 11.3. Reconcile cần đúng nguồn và đúng thẩm quyền
+### 11.3. Reconciliation Needs Right Source and Right Authority
 
-Một tài khoản local, tài khoản directory và token do issuer cấp có cơ chế phục hồi khác nhau.
+A local account, directory account, and issuer-minted token have different recovery mechanisms.
 
-Không reset một tài khoản trung tâm như thể nó chỉ phục vụ một máy. Tài khoản reconcile cần quyền vừa đủ cho phạm vi được quản lý, được bảo vệ và có bằng chứng sử dụng.
+Do not reset a centralized account as though it served only one machine. Reconciliation accounts need just enough privilege for managed scope, protection, and usage evidence.
 
-Nếu đang nghi có xâm nhập, cần kết hợp xử lý credential với điều tra và thu hồi đường truy cập liên quan. Đồng bộ được mật khẩu chưa đủ chứng minh sự cố đã kết thúc.
+If intrusion is suspected, combine credential handling with investigation and revocation of related access paths. Synchronizing a password alone does not prove an incident has ended.
 
-### 11.4. Bảo vệ credential trong quá trình phục hồi
+### 11.4. Protecting Credentials During Recovery
 
-Không đưa secret vào log debug, tham số dòng lệnh dễ quan sát, ticket hoặc báo cáo rollback. Chỉ dùng tham chiếu, phiên bản và định danh khi mô tả trạng thái.
+Do not put secrets into debug logs, easily observable command-line arguments, tickets, or rollback reports. Use only references, versions, and identifiers when describing state.
 
-Nếu một secret đã bị lộ trong lúc chẩn đoán, phải coi đó là một sự kiện cần xử lý vòng đời credential, không chỉ xóa dòng log rồi tiếp tục.
+If a secret was exposed during diagnosis, treat that as a credential lifecycle event needing handling, rather than merely deleting the log line and continuing.
 
-## 12. Khác biệt theo loại tài khoản và tài nguyên
+## 12. Differences by Account and Resource Type
 
-| Đối tượng | Điều cần chú ý khi phục hồi |
+| Object | What to Watch During Recovery |
 |---|---|
-| Tài khoản quản trị local | Tài khoản, mật khẩu, khóa và quyền có thể nằm trực tiếp tại đích |
-| Tài khoản directory | Thay đổi có thể ảnh hưởng nhiều hệ thống và có độ trễ truyền dữ liệu |
-| Tài khoản dịch vụ | Consumer, cache và kết nối đang chạy quyết định ảnh hưởng |
-| Tài khoản cơ sở dữ liệu | Phiên đã mở có thể tiếp tục dù credential bị đổi hoặc grant thay đổi |
-| Thiết bị mạng | Cần hiểu cấu hình đang chạy, lưu bền vững, node và controller |
-| Khóa SSH | Thay private key trong vault chưa gỡ public key cũ tại đích |
-| Token API | Có thể không đọc lại được giá trị sau khi tạo; có thể cần cấp mới và thu hồi cũ |
-| Credential tạm thời | Lease tại PAM và hiệu lực tại đích có thể là hai cơ chế khác nhau |
-| Grant JIT | Cần xử lý cả quan hệ cấp quyền và phiên hoặc token đã hình thành |
-| Tài khoản khẩn cấp | Cần quản lý việc sử dụng, bằng chứng và vòng đời sau phục hồi |
+| Local admin account | Account, password, keys, and privileges may reside directly at target |
+| Directory account | Changes can affect many systems and incur replication latency |
+| Service account | Consumers, caches, and running connections dictate impact |
+| Database account | Open sessions may continue despite credential change or grant changes |
+| Network device | Must understand running config, persistent saving, nodes, and controllers |
+| SSH key | Changing private key in vault does not remove old public key at target |
+| API token | Value may not be re-readable after creation; may need new issuance and old revocation |
+| Temporary credential | Lease in PAM and validity at target may be two separate mechanisms |
+| JIT grant | Must address both privilege binding and formed sessions or tokens |
+| Emergency account | Must manage usage, evidence, and post-recovery lifecycle |
 
-Không có một chuỗi thao tác rollback đúng cho mọi đối tượng.
+There is no single rollback sequence right for every object.
 
-Đặc biệt, một thay đổi đã được lưu trong controller có thể ghi đè cấu hình phục hồi tại node. Một credential đã đổi ở nguồn trung tâm có thể tiếp tục được cache ở hệ thống khác. Mỗi nguồn ghi và bản sao có liên quan cần được nhận diện.
+In particular, a saved change in a controller may overwrite recovery configuration at a node. A credential changed at a central source may continue being cached on another system. Each relevant write source and copy must be identified.
 
-## 13. Xử lý đối tượng PAM mà không làm mất dấu vết
+## 13. Handling PAM Objects Without Losing Audit Trails
 
-### 13.1. Vô hiệu hóa cấp mới khác với xóa đối tượng
+### 13.1. Disabling New Issuance Differs from Deleting Objects
 
-Khi cần dừng sử dụng một cấu hình onboarding lỗi, có thể cần ngừng cấp mới, dừng rotation hoặc hạn chế policy. Các trạng thái đó khác với xóa credential hoặc lịch sử.
+When stopping usage of a faulty onboarding config, stopping new issuance, pausing rotation, or restricting policies may be needed. Those states differ from deleting credentials or history.
 
-Trước khi loại bỏ đối tượng, cần biết:
+Before removing an object, know:
 
-- Có consumer còn tham chiếu tới nó không.
-- Có tác vụ đang chạy hoặc lease cần xử lý không.
-- Có credential cần phục hồi hoặc thu hồi không.
-- Có phiên còn mở không.
-- Bằng chứng phải được lưu theo yêu cầu nào.
+- Do consumers still reference it?
+- Are running tasks or leases needing handling?
+- Are credentials needing recovery or revocation?
+- Are sessions still open?
+- Which evidence must be retained per requirements?
 
-Xóa đối tượng quá sớm có thể làm mất khả năng tìm credential hợp lệ hoặc ánh xạ giữa tài khoản tại đích và lần cấp.
+Deleting objects too early can lose the ability to find valid credentials or mappings between target accounts and issuances.
 
-### 13.2. Không phục hồi snapshot rộng để sửa một đối tượng
+### 13.2. Do Not Restore Broad Snapshots to Fix One Object
 
-Một snapshot có thể chứa credential, policy và trạng thái lease ở thời điểm cũ. Trong khi đó, các hệ thống đích đã tiếp tục thay đổi.
+A snapshot may contain credentials, policies, and lease states from an older point in time. Meanwhile, target systems continued changing.
 
-Khôi phục snapshot rộng có thể làm vault lưu lại secret cũ, làm mất sự kiện mới hoặc tạo đối tượng mồ côi. Nếu thật sự cần khôi phục nền tảng, phải dùng quy trình phục hồi riêng và đối soát với trạng thái bên ngoài.
+Restoring a broad snapshot can revert the vault to old secrets, lose recent events, or create orphaned objects. If platform restoration is genuinely needed, use a dedicated recovery workflow and reconcile against external state.
 
-### 13.3. Giữ lịch sử quyết định
+### 13.3. Preserving Decision History
 
-Không sửa lùi thời điểm hoặc thay kết quả cũ để báo cáo trông như onboarding chưa từng xảy ra.
+Do not backdate timestamps or alter past outcomes so reports look like onboarding never happened.
 
-Lịch sử nên thể hiện rõ điều đã xảy ra, phần được phục hồi, trạng thái còn tồn tại và ai xác nhận. Một job thất bại nhưng được phục hồi tốt vẫn là thông tin có giá trị vận hành.
+History should clearly reflect what occurred, what was recovered, remaining states, and who confirmed. A failed job that was well recovered remains valuable operational information.
 
-## 14. Phục hồi consumer và dữ liệu cache
+## 14. Recovering Consumers and Cached Data
 
-### 14.1. Liệt kê consumer thực tế
+### 14.1. Listing Actual Consumers
 
-Không chỉ nhìn cấu hình triển khai. Cần xem các instance, worker, job theo lịch, công cụ backup và thành phần dự phòng trong phạm vi.
+Do not look solely at deployment configs. Inspect instances, workers, scheduled jobs, backup tools, and standby components in scope.
 
-Một consumer có thể:
+A consumer may:
 
-- Dùng trực tiếp secret được inject.
-- Đọc secret reference khi khởi động.
-- Refresh theo lịch.
-- Cache trong bộ nhớ.
-- Giữ kết nối đã xác thực nhiều giờ.
+- Directly use injected secrets.
+- Read secret references at startup.
+- Refresh on a schedule.
+- Cache in memory.
+- Hold authenticated connections for many hours.
 
-Khôi phục reference chưa chắc cập nhật tiến trình đang chạy. Ngược lại, khởi động lại mọi tiến trình có thể tạo gián đoạn không cần thiết và gây đồng loạt yêu cầu credential.
+Restoring a reference does not guarantee updating running processes. Conversely, restarting all processes immediately can cause unnecessary disruption and trigger thundering-herd credential requests.
 
-### 14.2. Chuyển đổi theo khả năng ứng dụng
+### 14.2. Transitioning Per Application Capability
 
-Có ứng dụng hỗ trợ refresh an toàn hoặc hai credential trong giai đoạn chuyển tiếp; có ứng dụng cần tái tạo kết nối hoặc khởi động lại có phối hợp.
+Some applications support safe refresh or dual credentials during transition; others require recreating connections or coordinated restarts.
 
-Phương án cần xác định thứ tự, tiêu chí thành công và ảnh hưởng dịch vụ. Không giả định luôn có khả năng dùng song song credential cũ và mới.
+Plans must define ordering, success criteria, and service impact. Do not assume parallel use of old and new credentials is always possible.
 
-### 14.3. Kiểm tra hành vi sau phục hồi
+### 14.3. Checking Post-Recovery Behavior
 
-Cần quan sát:
+Observe:
 
-- Kết nối mới dùng đúng credential hoặc danh tính.
-- Tác vụ nghiệp vụ đại diện hoàn tất trong phạm vi kiểm tra.
-- Không có instance tiếp tục dùng reference sai.
-- Tỷ lệ lỗi xác thực và retry trở về mức chấp nhận được.
-- Consumer không ghi secret ra log.
-- Thay đổi được giữ khi triển khai lại theo cấu hình mong muốn.
+- Fresh connections use the right credential or identity.
+- Representative business tasks complete within test scope.
+- No instances continue using wrong references.
+- Authentication error and retry rates return to acceptable levels.
+- Consumers do not write secrets to logs.
+- Changes persist when redeploying per desired configuration.
 
-Một kết nối cũ còn hoạt động không chứng minh consumer sẽ sống sót qua lần tái kết nối tiếp theo.
+An old connection still working does not prove consumers will survive the next reconnection.
 
-## 15. Thu hồi quyền và xử lý phiên còn tồn tại
+## 15. Revoking Privileges and Handling Remaining Sessions
 
-### 15.1. Rollback policy không tự thu hồi mọi hiệu ứng
+### 15.1. Policy Rollback Does Not Automatically Revoke All Effects
 
-Trong lúc onboarding, có thể đã tạo tài khoản, thêm thành viên nhóm, cấp role, mở phiên hoặc trả secret cho người dùng.
+During onboarding, accounts may have been created, group memberships added, roles granted, sessions opened, or secrets returned to users.
 
-Gỡ mapping ở PAM thường chỉ chặn một đường quyết định mới. Cần kiểm tra tại đích:
+Removing mappings in PAM typically blocks only a new decision path. Check at the target:
 
-- Grant có còn hiệu lực không.
-- Token hoặc credential đã cấp còn dùng được không.
-- Phiên có còn hoạt động không.
-- Quyền kế thừa hoặc đường truy cập trực tiếp có tồn tại không.
-- Chủ thể đã tạo thay đổi bền vững nào khác không.
+- Are grants still valid?
+- Are issued tokens or credentials still usable?
+- Are sessions still active?
+- Do inherited privileges or direct access paths exist?
+- Did the subject create any other persistent changes?
 
-### 15.2. Phiên và hoạt động đã xảy ra cần cách xử lý riêng
+### 15.2. Existing Sessions and Activities Need Separate Handling
 
-Kết thúc phiên ngăn một phần hoạt động tiếp diễn, nhưng không đảo ngược lệnh hoặc thay đổi đã thực hiện.
+Terminating a session stops further ongoing activity, yet does not undo executed commands or changes.
 
-Nếu onboarding cấp quyền quá rộng hoặc có truy cập không được phép, cần đánh giá hoạt động trong khoảng đó. Việc phục hồi cấu hình không làm mất nghĩa vụ xử lý tác động và lưu bằng chứng.
+If onboarding granted overly broad privileges or unauthorized access occurred, assess activity during that window. Restoring configurations does not remove the obligation to address impact and preserve evidence.
 
-### 15.3. Không hạ kiểm soát để làm kiểm tra thành công
+### 15.3. Do Not Lower Controls to Make Checks Pass
 
-Không dùng các cách như bỏ xác minh máy chủ, mở toàn bộ quyền, tắt audit hoặc cho phép xuất secret rộng chỉ để tác vụ trở lại màu xanh.
+Do not skip server verification, open full privileges, disable auditing, or allow broad secret export merely to turn tasks green.
 
-Nếu cần một thay đổi tạm thời để phục hồi, phải xác định rõ mục tiêu, phạm vi, điều kiện, thời hạn và cơ chế kiểm chứng. Thay đổi đó không nên bị ẩn trong một profile connector mới.
+If a temporary change is required for recovery, clearly define goal, scope, conditions, deadline, and verification mechanism. That change should not be hidden inside a new connector profile.
 
-## 16. Mô hình trạng thái và giả mã điều phối
+## 16. State Model and Orchestration Pseudocode
 
 ~~~mermaid
 flowchart TD
-    F["Phát hiện onboarding không đạt yêu cầu"] --> S["Ổn định và khoanh phạm vi"]
-    S --> O["Đối soát trạng thái thực tế"]
-    O --> U{"Đủ bằng chứng chọn phương án?"}
-    U -->|Chưa| E["Xác minh bổ sung hoặc phục hồi theo thẩm quyền"]
+    F["Detect unsatisfactory onboarding"] --> S["Stabilize and isolate scope"]
+    S --> O["Reconcile actual state"]
+    O --> U{"Sufficient evidence to choose plan?"}
+    U -->|No| E["Additional verification or authorized recovery"]
     E --> O
-    U -->|Đủ| D["Chọn trạng thái phục hồi"]
-    D --> R["Rollback, hành động bù hoặc roll forward"]
-    R --> V["Xác minh đích, consumer, quyền và phiên"]
-    V --> P{"Đạt tiêu chí?"}
-    P -->|Chưa| O
-    P -->|Đạt| A["Bật lại tự động hóa có kiểm soát"]
-    A --> C["Đóng kỹ thuật và ghi phần còn lại"]
+    U -->|Yes| D["Select recovery state"]
+    D --> R["Rollback, compensating action, or roll forward"]
+    R --> V["Verify target, consumers, privileges, and sessions"]
+    V --> P{"Criteria met?"}
+    P -->|No| O
+    P -->|Yes| A["Re-enable automation under control"]
+    A --> C["Technical closure and record remaining items"]
 ~~~
 
-Vòng xử lý không có nghĩa được thử vô hạn. Runbook cần điều kiện dừng, giới hạn thao tác và chuyển cấp khi không thể xác minh hoặc ảnh hưởng vượt phạm vi.
+The handling loop does not mean retrying indefinitely. Runbooks need stop conditions, operation limits, and escalation when unable to verify or impact exceeds scope.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 recover_onboarding(job):
@@ -513,70 +513,70 @@ recover_onboarding(job):
     return TECHNICALLY_RECOVERED_FOR_DEFINED_SCOPE
 ~~~
 
-Đây là mô hình logic, không phải script thực thi. Đặc biệt, tính lặp an toàn của từng hành động phải được thiết kế; cùng một request ID không tự làm mọi hệ thống bên ngoài hỗ trợ chống lặp.
+This is a logical model, not an executable script. Specifically, safe repeatability of each action must be designed; sharing the same request ID does not automatically make every external system support idempotency.
 
-## 17. Tình huống xuyên suốt: onboarding tài khoản dịch vụ bị lệch credential
+## 17. End-to-End Scenario: Service Account Onboarding with Credential Drift
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Một dịch vụ xử lý thanh toán dùng tài khoản kỹ thuật trên cơ sở dữ liệu. Mục tiêu onboarding là đưa credential vào vault, giảm quyền của tài khoản và chuyển consumer sang lấy secret qua cơ chế được quản lý.
+A payment processing service uses a technical account on a database. The onboarding goal is placing the credential into the vault, reducing account privileges, and migrating consumers to retrieve secrets via a managed mechanism.
 
-Có ba instance ứng dụng và một job đối soát. Một công cụ triển khai duy trì secret reference trong cấu hình mong muốn.
+There are three application instances and a reconciliation job. A deployment tool maintains secret references in desired configuration.
 
-Trong lần thay đổi:
+During the change:
 
-1. Đối tượng vault được tạo.
-2. Credential tại cơ sở dữ liệu được đổi.
-3. Connector timeout trước khi hoàn tất ghi nhận.
-4. Một instance đã cập nhật reference; hai instance và job đối soát chưa cập nhật.
-5. Các kết nối cũ vẫn hoạt động, nhưng kết nối mới bắt đầu lỗi.
+1. The vault object is created.
+2. The credential at the database is changed.
+3. The connector times out before finishing persistence.
+4. One instance updated its reference; two instances and the reconciliation job did not update.
+5. Old connections remain active, while fresh connections begin failing.
 
-### 17.2. Sai lầm dễ mắc
+### 17.2. Easy Mistakes to Make
 
-- Xóa đối tượng vault vì job báo lỗi.
-- Đặt mật khẩu cũ trở lại mà không biết instance nào đã chuyển.
-- Khởi động lại mọi consumer ngay lập tức.
-- Cho connector retry rotation liên tục.
-- Đánh dấu đã phục hồi vì một truy vấn qua kết nối cũ thành công.
+- Deleting the vault object because the job reported an error.
+- Setting the old password back without knowing which instance migrated.
+- Restarting all consumers immediately.
+- Letting the connector continuously retry rotation.
+- Marking recovered because a query over an old connection succeeded.
 
-Các hành động này có thể làm mất thêm thông tin hoặc biến lỗi từng phần thành gián đoạn toàn bộ.
+These actions can lose further information or turn a partial failure into a total outage.
 
-### 17.3. Đối soát và lựa chọn phương án
+### 17.3. Reconciliation and Choosing a Plan
 
-Đội xử lý dừng retry theo tài khoản liên quan, giữ bằng chứng và xác định trạng thái nguồn xác thực bằng phương pháp được cho phép.
+The response team stops retries on the involved account, preserves evidence, and determines authentication source state via authorized methods.
 
-Giả sử xác minh được credential mới đã có hiệu lực và có thể đưa vault về đồng bộ qua cơ chế phục hồi an toàn. Credential cũ không được chọn lại vì đã được phân phối rộng và không còn phù hợp mục tiêu.
+Suppose it is verified that the new credential is active and the vault can be brought into sync via a secure recovery mechanism. The old credential is not re-selected because it was widely distributed and no longer fits objectives.
 
-Trạng thái phục hồi được chọn là:
+The selected recovery state is:
 
 ~~~text
-Đích dùng credential mới đã xác minh.
-Vault quản lý đúng credential và phiên bản.
-Mọi consumer dùng cùng reference được duyệt.
-Role giữ trong phạm vi đã xác minh.
-Không còn tác vụ retry chồng chéo.
-Các kết nối và job được kiểm tra theo tiêu chí đã định.
+Target uses verified new credential.
+Vault manages right credential and version.
+All consumers use the same approved reference.
+Roles remain within verified scope.
+No overlapping retry tasks remain.
+Connections and jobs tested against defined criteria.
 ~~~
 
-Phương án thực chất là roll forward phần còn thiếu, đồng thời xử lý cấu hình và consumer sai lệch.
+The plan is essentially rolling forward missing parts while resolving misconfigured desired state and out-of-sync consumers.
 
-### 17.4. Thực hiện và kiểm chứng
+### 17.4. Execution and Verification
 
-Đội xử lý cập nhật trạng thái quản lý, sửa cấu hình mong muốn và chuyển consumer theo khả năng refresh của ứng dụng.
+The response team updates managed state, fixes desired configuration, and migrates consumers according to the application's refresh capabilities.
 
-Việc kiểm chứng gồm kết nối mới của các instance, job đối soát trong phạm vi, lỗi xác thực, role tại đích và các consumer phụ thuộc.
+Verification covers fresh connections across instances, the in-scope reconciliation job, authentication errors, target-side roles, and dependent consumers.
 
-Tự động hóa chỉ được bật lại khi đã dùng đúng reference và không tiếp tục áp dụng cấu hình cũ. Hồ sơ ghi riêng kết quả rotation, cập nhật consumer và quyền, thay vì một nhãn “rollback done” duy nhất.
+Automation is only re-enabled once using the right reference and no longer reapplying old configs. The record logs rotation, consumer update, and privilege outcomes separately, rather than a single "rollback done" label.
 
-### 17.5. Phần cần theo dõi tiếp
+### 17.5. Follow-Up Items to Track
 
-Có thể còn công việc như loại bỏ bản sao credential cũ, kiểm tra đường truy cập ngoài luồng mới hoặc cải thiện connector để xử lý timeout.
+Remaining tasks may include removing old credential copies, checking access paths outside the new flow, or improving the connector to handle timeouts.
 
-Các công việc đó cần owner và trạng thái rõ. Phục hồi dịch vụ không tự đồng nghĩa toàn bộ mục tiêu onboarding ban đầu đã được nghiệm thu.
+Those tasks need clear owners and statuses. Restoring service does not automatically mean all original onboarding goals have been accepted.
 
-## 18. Hồ sơ phục hồi và bằng chứng kết thúc
+## 18. Recovery Record and Closure Evidence
 
-Một hồ sơ logic có thể gồm:
+A logical record may include:
 
 ~~~yaml
 recovery:
@@ -611,103 +611,103 @@ recovery:
   final_state: technically-recovered-for-defined-scope
 ~~~
 
-Các định danh và giá trị chỉ minh họa; không phải kết quả của một sự cố thật hay cú pháp của sản phẩm cụ thể.
+Identifiers and values are illustrative only; they are not the output of a real incident or syntax of a specific product.
 
-### 18.1. Những bằng chứng cần phân biệt
+### 18.1. Evidence to Distinguish
 
-| Tuyên bố | Bằng chứng phù hợp |
+| Claim | Appropriate Evidence |
 |---|---|
-| Đã dừng thay đổi chồng chéo | Trạng thái tác vụ, scheduler và actor trong phạm vi |
-| Đã đồng bộ credential | Bằng chứng nguồn xác thực, đối tượng quản lý và phiên bản liên quan |
-| Consumer đã phục hồi | Kiểm tra kết nối mới và tác vụ đại diện |
-| Quyền đã đúng | Cấu hình hoặc kết quả đánh giá quyền tại điểm thực thi |
-| Grant đã thu hồi | Trạng thái grant đọc lại từ nguồn có thẩm quyền |
-| Phiên đã đóng | Xác nhận từ gateway hoặc đích tương ứng |
-| Tự động hóa dùng trạng thái đúng | Cấu hình và kết quả khi tiếp tục xử lý |
-| Ngoại lệ đã được quản trị | Phạm vi, thẩm quyền, owner, thời hạn và điều kiện kết thúc |
+| Stopped overlapping changes | Task, scheduler, and actor states in scope |
+| Synchronized credentials | Authentication source, managed object, and related version evidence |
+| Consumers recovered | Fresh connection and representative task checks |
+| Privileges are right | Config or privilege evaluation outcome at enforcement point |
+| Grants revoked | Grant state read back from authoritative source |
+| Sessions closed | Confirmation from corresponding gateway or target |
+| Automation uses right state | Config and outcome upon resuming processing |
+| Exceptions governed | Scope, authority, owner, deadline, and exit conditions |
 
-Bằng chứng phải tương xứng với phạm vi tuyên bố. Một consumer hoạt động không chứng minh mọi consumer đã chuyển; một phiên đã đóng không chứng minh không còn phiên khác.
+Evidence must match the claimed scope. One working consumer does not prove all consumers migrated; one closed session does not prove no other sessions remain.
 
-### 18.2. Tiêu chí đóng kỹ thuật
+### 18.2. Technical Closure Criteria
 
-Có thể đóng phần phục hồi kỹ thuật khi:
+Technical recovery can be closed when:
 
-1. Trạng thái cuối đã được xác minh trong phạm vi xác định.
-2. Không còn thao tác không xác định chưa có hướng xử lý.
-3. Credential và cấu hình quản lý nhất quán theo thiết kế.
-4. Consumer cần thiết hoạt động theo tiêu chí.
-5. Quyền, grant và phiên liên quan đã được xử lý hoặc ghi rõ giới hạn.
-6. Tự động hóa được tiếp tục đúng điều kiện.
-7. Ngoại lệ và công việc còn lại có trách nhiệm rõ ràng.
-8. Bằng chứng được lưu và liên kết.
+1. Final state is verified within defined scope.
+2. No indeterminate operations remain without an action plan.
+3. Credentials and managed configurations are consistent per design.
+4. Necessary consumers operate per criteria.
+5. Related privileges, grants, and sessions are handled or limitations clearly stated.
+6. Automation resumes under proper conditions.
+7. Exceptions and remaining work have clear accountability.
+8. Evidence is saved and correlated.
 
-Đóng kỹ thuật, đóng sự cố, hoàn tất onboarding và chấp nhận rủi ro là các quyết định khác nhau. Không dùng một trạng thái để thay thế tất cả.
+Technical closure, incident closure, onboarding completion, and risk acceptance are distinct decisions. Do not use one status to substitute for all of them.
 
-## 19. Chuẩn bị thử onboarding lại
+## 19. Preparing to Retry Onboarding
 
-Không nên chạy lại cùng luồng chỉ vì dịch vụ đã hoạt động.
+Do not rerun the same flow merely because the service is back up.
 
-Cần xác định nguyên nhân và thay đổi điều kiện gây lỗi, chẳng hạn:
+Identify root causes and change failure-inducing conditions, such as:
 
-- Connector không xử lý được phản hồi hoặc timeout.
-- Thiếu quyền đúng chức năng.
-- Không có cơ chế đối soát sau thay đổi credential.
-- Consumer không hỗ trợ refresh như giả định.
-- Controller ghi đè cấu hình.
-- Phạm vi credential dùng chung chưa được nhận diện.
-- Thiếu bằng chứng hoặc cơ chế theo dõi bước đã hoàn tất.
+- Connector cannot handle responses or timeouts.
+- Missing exact functional privileges.
+- Lacking post-credential-change reconciliation mechanism.
+- Consumers do not support refresh as assumed.
+- Controller overwrites configurations.
+- Shared credential scope was unidentified.
+- Missing evidence or tracking for completed steps.
 
-Lần thử lại cần dùng trạng thái hiện tại làm điểm bắt đầu. Không mặc định hệ thống vẫn ở baseline của lần trước.
+Retries must use current state as the starting point. Do not assume the system remains at the previous attempt's baseline.
 
-Có thể chia triển khai thành nhóm nhỏ, kiểm tra bước có rủi ro chính và chỉ mở rộng sau khi có bằng chứng. Nếu một khả năng chưa được kiểm chứng, phải giữ rõ trạng thái đó trong hồ sơ.
+Split deployment into small cohorts, test key risk steps, and expand only after obtaining evidence. If a capability remains unverified, keep that status clear in the record.
 
-Các chỉ số có ích gồm thời gian xác định trạng thái thực tế, số bước không xác định, tỷ lệ phục hồi consumer đầy đủ, độ trễ thu hồi quyền và số lỗi lặp lại cùng nguyên nhân. Thời gian đóng ticket ngắn không phải thước đo duy nhất của phục hồi tốt.
+Useful metrics include time to determine actual state, number of indeterminate steps, full consumer recovery rate, privilege revocation latency, and repeat failures with the same root cause. Short ticket closure time is not the sole metric of good recovery.
 
-## 20. Lỗi thường gặp và bài tập áp dụng
+## 20. Common Mistakes and Applied Exercise
 
-### 20.1. Các lỗi thường gặp
+### 20.1. Common Mistakes
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Thất bại trên PAM nghĩa là đích chưa đổi | Lặp thao tác và tạo lệch trạng thái | Đối soát trước khi retry |
-| Xóa đối tượng vault để rollback | Mất tham chiếu hoặc khả năng phục hồi | Kiểm tra dependency, vòng đời và bằng chứng |
-| Luôn đặt lại mật khẩu cũ | Tái tạo rủi ro hoặc làm consumer mới lỗi | Chọn credential và trạng thái đích theo bằng chứng |
-| Dùng phiên cũ để xác nhận thành công | Bỏ sót lỗi ở lần xác thực tiếp theo | Kiểm tra bằng kết nối mới |
-| Chỉ sửa vault, bỏ consumer | Dịch vụ tiếp tục dùng secret sai | Xác minh toàn bộ consumer trong phạm vi |
-| Chỉ sửa consumer, bỏ cấu hình mong muốn | Lần triển khai sau tái tạo lỗi | Cập nhật đúng nguồn ghi cấu hình |
-| Dừng mọi scheduler kể cả ngoài phạm vi | Ảnh hưởng không cần thiết, có thể chậm thu hồi | Khoanh phạm vi và theo dõi tác vụ bị dừng |
-| Gỡ role ở PAM là coi hết quyền | Grant, token và phiên còn tồn tại | Xác minh tại điểm thực thi |
-| Khôi phục snapshot rộng cho lỗi nhỏ | Ghi đè thay đổi hợp lệ, tạo lệch trạng thái | Phục hồi theo đối tượng hoặc quy trình thảm họa riêng |
-| Bỏ trust hoặc audit để kết nối được | Hạ kiểm soát trong quá trình phục hồi | Sửa nguyên nhân và quản trị ngoại lệ rõ ràng |
-| Sửa lịch sử để coi chưa từng onboarding | Mất khả năng điều tra | Giữ đúng thời điểm và kết quả |
-| Đóng ngay khi dịch vụ hoạt động lại | Bỏ sót quyền và credential còn tồn tại | Đóng theo tiêu chí và phạm vi bằng chứng |
+| Failure in PAM means target unchanged | Repeats operations and creates state drift | Reconcile before retrying |
+| Deleting vault object to roll back | Loses references or recovery capability | Check dependencies, lifecycle, and evidence |
+| Always resetting old password | Reintroduces risk or breaks new consumers | Choose credentials and target state by evidence |
+| Using old sessions to confirm success | Misses failures at next authentication | Test with fresh connections |
+| Fixing only vault, ignoring consumers | Services keep using wrong secrets | Verify all in-scope consumers |
+| Fixing only consumers, ignoring desired config | Next deployment recreates failure | Update exact configuration write source |
+| Stopping all schedulers including out-of-scope | Unnecessary impact, may delay revocation | Isolate scope and track paused tasks |
+| Removing role in PAM means privileges gone | Grants, tokens, and sessions persist | Verify at enforcement points |
+| Restoring broad snapshot for small error | Overwrites valid changes, creates state drift | Recover per object or separate disaster process |
+| Skipping trust or audit to restore connectivity | Lowers controls during recovery | Fix cause and explicitly govern exceptions |
+| Editing history to pretend onboarding never occurred | Loses investigative capability | Preserve true timestamps and outcomes |
+| Closing right when service comes back up | Leaves lingering privileges and credentials | Close per criteria and evidence scope |
 
-### 20.2. Bài tập
+### 20.2. Exercise
 
-Một đội onboard tài khoản quản trị cho một cặp thiết bị mạng. Vault đã tạo đối tượng, một node báo đổi mật khẩu thành công, node còn lại timeout. Endpoint logic vẫn cho đăng nhập bằng một phiên đang mở. Công cụ quản lý cấu hình còn giữ thiết lập cũ. Đội đề xuất xóa đối tượng vault và chạy onboarding lại ngay.
+A team onboarded an administrative account for a pair of network devices. The vault created the object, one node reported password change succeeded, and the other node timed out. The logical endpoint still allows login via an open session. The configuration management tool still holds the old settings. The team proposes deleting the vault object and rerunning onboarding immediately.
 
-Hãy phân tích:
+Analyze:
 
-1. Những trạng thái nào hiện chưa biết?
-2. Vì sao phiên đang mở không chứng minh credential nào có hiệu lực?
-3. Xóa đối tượng vault có thể làm mất điều gì?
-4. Cần kiểm soát những actor nào trước khi sửa?
-5. Khi nào chọn rollback, khi nào chọn roll forward hoặc reconcile?
-6. Những bằng chứng nào đủ để đóng phục hồi trong phạm vi hai node?
+1. Which states are currently unknown?
+2. Why does an open session not prove which credential is valid?
+3. What could deleting the vault object lose?
+4. Which actors must be controlled before fixing?
+5. When to choose rollback, and when to choose roll forward or reconcile?
+6. What evidence suffices to close recovery within the two-node scope?
 
-Hướng phân tích:
+Analysis hints:
 
-- Cần biết trạng thái từng node, mô hình đồng bộ, credential nguồn, vault, controller và các phiên liên quan.
-- Phiên cũ có thể tồn tại độc lập với việc credential đã đổi.
-- Vault có thể giữ tham chiếu, phiên bản và lịch sử cần để đối soát.
-- Retry, rotation, controller và thao tác thủ công có thể ghi chồng.
-- Phương án phụ thuộc trạng thái đã xác minh, độ an toàn của credential cũ và khả năng đồng bộ consumer.
-- Cần kết quả tại từng phạm vi liên quan, xác thực mới, tính bền vững cấu hình, trạng thái quyền/phiên và điều kiện bật lại tự động hóa.
+- Need to know each node's state, sync model, source credential, vault, controller, and related sessions.
+- Old sessions can persist independently of credential changes.
+- Vault may retain references, versions, and history needed for reconciliation.
+- Retries, rotation, controllers, and manual actions can overwrite each other.
+- Strategy depends on verified state, safety of old credential, and consumer sync capability.
+- Need outcomes at each relevant scope, fresh authentication, config persistence, privilege/session state, and conditions to re-enable automation.
 
-## 21. Các điểm cần nắm
+## 21. Key Points to Grasp
 
-Rollback onboarding lỗi là một quá trình phục hồi trạng thái có kiểm chứng trên nhiều thành phần. Nó có thể gồm đảo cấu hình, hành động bù, reconcile hoặc hoàn tất phần còn thiếu của thiết kế mới.
+Rolling back failed onboarding is a verifiable state-recovery process across multiple components. It may include reversing configs, compensating actions, reconciliation, or completing missing parts of the new design.
 
-Điểm xuất phát là trạng thái thực tế, đặc biệt khi thay đổi credential hoặc cấp quyền đã diễn ra nhưng phản hồi không rõ. Không xóa dấu vết, lặp thao tác hoặc dùng trạng thái của một thành phần để suy ra toàn bộ hệ thống.
+The starting point is actual state, especially when credential changes or privilege grants occurred yet responses were unclear. Do not erase trails, blindly repeat operations, or use one component's state to infer the entire system.
 
-Kết quả phục hồi cần làm rõ credential nào có hiệu lực, consumer nào đã chuyển, quyền và phiên nào còn tồn tại, tự động hóa nào được tiếp tục và bằng chứng nào xác nhận từng phần.
+Recovery outcomes must clarify which credential is valid, which consumers migrated, which privileges and sessions remain, which automations resume, and what evidence confirms each part.

@@ -1,60 +1,60 @@
-# Đã định nghĩa subject, resource, action: Checklist đưa phân quyền lên production
+# Subject, Resource, and Action Defined: Production Checklist for Authorization
 
-Một hệ thống có thể dùng RBAC, ABAC, ACL, policy engine và middleware đầy đủ nhưng vẫn cho phép truy cập trái quyền nếu **không xác định rõ ai đang yêu cầu, đang tác động lên tài nguyên nào và muốn thực hiện hành động gì**. Ví dụ, endpoint `POST /projects/p_10/members` chỉ kiểm tra người gọi đã đăng nhập và có role `admin`, nhưng không biết role đó thuộc tenant/dự án nào và liệu hành động đang làm là **mời thành viên** hay **cấp vai trò quản trị**. Chính sự mơ hồ này tạo ra lỗ hổng.
+A system can use RBAC, ABAC, ACLs, a policy engine, and middleware in full and still allow unauthorized access if it **does not clearly identify who is making the request, which resource is being acted upon, and what action is being requested**. For example, the endpoint `POST /projects/p_10/members` only checks that the caller is logged in and has the `admin` role, without knowing which tenant/project that role belongs to and whether the action being performed is **inviting a member** or **granting an administrative role**. This ambiguity itself creates a vulnerability.
 
-Mục **“Đã định nghĩa subject resource action”** trong chương **Checklist production** yêu cầu hệ thống có một **hợp đồng phân quyền nhất quán, có thể kiểm chứng** trước khi phát hành. Với mỗi điểm truy cập, phải biết:
+The **“Subject, Resource, and Action Defined”** item in the **Production Checklist** chapter requires the system to have a **consistent, verifiable authorization contract** before release. For every access point, it must be known:
 
-- **Subject:** chủ thể nào thực sự thực hiện hoặc được ủy quyền thực hiện yêu cầu?
-- **Resource:** tài nguyên cụ thể nào và phạm vi tenant/project/owner nào chịu tác động?
-- **Action:** hành động nghiệp vụ chính xác nào được yêu cầu?
-- **Context:** hoàn cảnh đáng tin cậy nào ảnh hưởng quyền, ví dụ tenant đang hoạt động, MFA, thời gian, trạng thái tài nguyên và loại phiên?
+- **Subject:** Which principal is actually making or delegated to make the request?
+- **Resource:** Which specific resource and which tenant/project/owner scope is affected?
+- **Action:** Which exact business action is being requested?
+- **Context:** Which trusted circumstances affect permissions, such as active tenant, MFA, time, resource status, and session type?
 
-Bài thuộc mô-đun `SECURITY_AUTHORIZATION_FUNDAMENTALS`, gắn trực tiếp với xác thực khác phân quyền, RBAC/ABAC, quyền đối tượng/tenant, cưỡng chế ở server, quản lý policy, audit và kiểm thử truy cập sai phạm vi.
+This lesson belongs to the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module and connects directly to authentication vs. authorization, RBAC/ABAC, object/tenant-level permissions, server-side enforcement, policy management, auditing, and out-of-scope access testing.
 
-**Tiêu chí hoàn thành quan trọng nhất:** không có endpoint, handler, job nền hay thao tác dữ liệu nhạy cảm nào phải tự đoán `subject`, `resource` hoặc `action`; không có thuộc tính quyết định quyền nào được mặc nhiên tin chỉ vì client gửi đến.
+**The most important completion criterion:** no endpoint, handler, background job, or sensitive data operation should have to guess `subject`, `resource`, or `action`; no permission-deciding attribute should be implicitly trusted just because the client sent it.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Định nghĩa ba thành phần `subject`, `resource`, `action` và `context` theo hợp đồng có kiểu, phạm vi và nguồn dữ liệu rõ ràng.
-2. Xây bảng ánh xạ endpoint → action → resource → nơi kiểm tra và owner, bao phủ API, batch, worker, GraphQL, download, quản trị và service-to-service.
-3. Tránh nhầm **đăng nhập hợp lệ** với **có quyền thực hiện hành động**, nhầm role ở tenant A với role ở tenant B, hoặc dùng quyền của service account cho người dùng cuối.
-4. Thiết kế authorization request/decision, kiểm tra tại server và áp dụng deny-by-default/fail-closed khi không định danh được đủ thành phần.
-5. Tạo ma trận positive/negative tests, audit contract và bằng chứng **go/no-go** trước production.
+1. Define the three components `subject`, `resource`, `action`, and `context` under a contract with clear types, scopes, and data sources.
+2. Build an endpoint → action → resource → enforcement point and owner mapping table covering APIs, batches, workers, GraphQL, downloads, administration, and service-to-service calls.
+3. Avoid confusing **valid login** with **permission to perform an action**, confusing a role in tenant A with a role in tenant B, or using a service account's privileges for an end user.
+4. Design authorization requests/decisions, perform server-side checks, and apply deny-by-default/fail-closed behavior when sufficient components cannot be identified.
+5. Create a matrix of positive/negative tests, an audit contract, and **go/no-go** evidence before going to production.
 
-## 1. Vì sao cần chốt subject–resource–action trước khi triển khai?
+## 1. Why Must Subject–Resource–Action Be Finalized Before Implementation?
 
-Một câu hỏi phân quyền đúng không phải “user có role editor không?”, mà là:
+A proper authorization question is not “does the user have the editor role?”, but rather:
 
-> **Chủ thể S có được phép làm hành động A trên tài nguyên R trong ngữ cảnh C hay không?**
+> **Is subject S allowed to perform action A on resource R in context C?**
 
-Ta có thể biểu diễn khái niệm:
+Conceptually, this can be expressed as:
 
 ```text
 authorize(subject, action, resource, context) -> decision
 
 decision = Permit | Deny | Indeterminate | NotApplicable
 
-Chỉ thực thi nếu:
+Execute only if:
   final decision == Permit
-  AND mọi obligation bắt buộc được áp dụng
-  AND phiên bản policy/dữ kiện đúng theo cam kết nhất quán
+  AND all mandatory obligations are applied
+  AND the policy/fact version meets the consistency commitment
 ```
 
-| Thành phần | Phải trả lời | Lỗi thường gặp nếu không định nghĩa |
+| Component | Must Answer | Common Mistakes If Undefined |
 | --- | --- | --- |
-| Subject | Ai gọi? Ai được ủy quyền? Đến từ nguồn nào? | Lấy `userId` từ body; service account trở thành “admin thay user” |
-| Action | Đang đọc, sửa, xóa, cấp role hay xuất dữ liệu? | Dùng chung `write` cho cả cập nhật tài liệu lẫn cấp quản trị |
-| Resource | Đối tượng nào, ID nào, tenant/scope/owner nào? | Kiểm tra role toàn cục rồi truy cập object theo ID bất kỳ |
-| Context | Tenant, thời gian, assurance, trạng thái, policy revision? | Chấp nhận `tenantId` từ path mà không xác minh membership |
-| Decision/Enforcement | Ai quyết định và ai chặn trước side effect? | PDP trả `Deny` nhưng service vẫn ghi DB |
+| Subject | Who is calling? Who is delegated? Where does it come from? | Taking `userId` from body; service account becomes “admin on behalf of user” |
+| Action | Reading, editing, deleting, granting a role, or exporting data? | Reusing `write` for both document updates and administrative grants |
+| Resource | Which object, which ID, which tenant/scope/owner? | Checking a global role then accessing an arbitrary object by ID |
+| Context | Tenant, time, assurance, state, policy revision? | Accepting `tenantId` from path without verifying membership |
+| Decision/Enforcement | Who decides and who blocks before side effects? | PDP returns `Deny` but service still writes to DB |
 
-**Nhận xét:** ba thành phần trong tên bài là nền tảng; `context` không phải phần “tùy chọn có cũng được” khi policy cần ABAC, tenant hoặc điều kiện session. Tuy nhiên không nên đưa tùy tiện mọi header/IP/giá trị client thành thuộc tính quyền đáng tin.
+**Remark:** The three components in the lesson title are foundational; `context` is not an “optional nice-to-have” part when policies require ABAC, tenant, or session conditions. However, arbitrary client headers/IPs/values should not be promoted into trusted permission attributes.
 
-### 1.1. Thực trạng cần sửa trước production
+### 1.1. Current State That Must Be Fixed Before Production
 
-Ví dụ ứng dụng SaaS quản lý dự án dùng API:
+Example project management SaaS application using an API:
 
 ```http
 PATCH /tenants/t_red/projects/p_10/documents/doc_7
@@ -64,35 +64,35 @@ Content-Type: application/json
 {"title":"Updated","ownerId":"u_42","tenantId":"t_red"}
 ```
 
-Server cần phân biệt:
+The server needs to distinguish:
 
-- `access-token` được xác minh để lấy **subject** và thông tin phiên, nhưng token hợp lệ **chưa cấp quyền** cho `doc_7`.
-- Method `PATCH` chỉ là một gợi ý; **action** nên là `document:update_metadata` hoặc một tên nghiệp vụ rõ nghĩa.
-- `doc_7` phải được nạp từ store đáng tin để xác định **resource** và tenant/project thực. `ownerId` trong body là **dữ liệu được đề xuất sửa**, không phải thuộc tính owner đang được tin để quyết định.
-- `t_red` và `p_10` từ URL cần được đối chiếu membership, quan hệ tài nguyên và scope, không được coi là bằng chứng quyền.
+- `access-token` is verified to obtain the **subject** and session information, but a valid token **does not yet grant permission** for `doc_7`.
+- The `PATCH` method is only a hint; the **action** should be `document:update_metadata` or a clearly meaningful business name.
+- `doc_7` must be loaded from a trusted store to determine the **resource** and its actual tenant/project. `ownerId` in the body is **data proposed to be modified**, not the current owner attribute trusted for decision-making.
+- `t_red` and `p_10` from the URL must be cross-checked against membership, resource relationships, and scope, and must not be treated as proof of permission.
 
-Nếu không rõ thao tác đổi `ownerId` có cần action riêng `document:transfer_ownership` hay không, **hợp đồng action chưa sẵn sàng để đưa production**.
+If it is unclear whether changing `ownerId` requires a separate `document:transfer_ownership` action, **the action contract is not ready for production**.
 
-## 2. Subject: Xác định chủ thể thực sự, không chỉ một chuỗi user ID
+## 2. Subject: Identifying the True Principal, Not Just a User ID String
 
-**Subject** là thực thể nhân danh ai mà yêu cầu được đánh giá. Có thể là người dùng, tài khoản máy, workload, service principal hoặc một principal được ủy quyền. Ở kiến trúc nhiều tầng, cần phân biệt **actor khởi phát** với **credential đang thực thi**.
+**Subject** is the entity on whose behalf the request is evaluated. It can be a user, machine account, workload, service principal, or a delegated principal. In multi-tier architectures, it is necessary to distinguish the **initiating actor** from the **executing credential**.
 
-### 2.1. Hợp đồng subject tối thiểu
+### 2.1. Minimal Subject Contract
 
-| Trường | Câu hỏi | Nguồn đáng tin |
+| Field | Question | Trusted Source |
 | --- | --- | --- |
-| `principal_type` | User, service, workload, support identity? | Hệ thống xác thực/identity mapping |
-| `principal_id` | ID ổn định trong domain nào? | Token/session đã xác minh, identity directory |
-| `identity_issuer` | Ai đã xác minh danh tính? | Auth middleware / mTLS / trusted federation |
-| `tenant_memberships` | Subject thuộc tenant nào, role/scope nào? | Membership/role store đáng tin |
-| `active_tenant` | Request đang hoạt động trong tenant nào? | Tenant được chọn **và đã kiểm tra** với membership |
-| `session_assurance` | Mức xác thực/MFA, độ mới, loại phiên? | Dữ kiện từ server/IdP đã kiểm chứng |
-| `delegation` | Ai khởi phát, ủy quyền action nào, trong scope nào? | Server-side job grant/capability/ủy nhiệm đã xác minh |
-| `authorization_revision` | Quyền/role đã thay đổi đến bản nào? | Nguồn quản lý quyền hoặc cache có consistency rõ |
+| `principal_type` | User, service, workload, support identity? | Authentication system / identity mapping |
+| `principal_id` | Stable ID within which domain? | Verified token/session, identity directory |
+| `identity_issuer` | Who verified the identity? | Auth middleware / mTLS / trusted federation |
+| `tenant_memberships` | Which tenants, roles/scopes does the subject belong to? | Trusted membership/role store |
+| `active_tenant` | Which tenant is the request operating in? | Selected tenant **and checked** against membership |
+| `session_assurance` | Auth/MFA level, freshness, session type? | Verified facts from server/IdP |
+| `delegation` | Who initiated, which action is delegated, in which scope? | Verified server-side job grant/capability/delegation |
+| `authorization_revision` | Up to which version have permissions/roles changed? | Permission management source or cache with clear consistency |
 
-Không nhất thiết mọi policy đều dùng tất cả trường. Nhưng mỗi thuộc tính **có thể làm thay đổi quyết định cấp quyền** phải có định nghĩa, kiểu và nguồn thẩm quyền.
+Not every policy needs to use every field. However, every attribute that **can alter an authorization decision** must have a definition, type, and authoritative source.
 
-### 2.2. User đã đăng nhập vẫn có thể không có quyền
+### 2.2. A Logged-In User Can Still Lack Permission
 
 ```text
 subject = user:u_42
@@ -100,17 +100,17 @@ roles = [
   { tenant: t_red, project: p_10, role: project_viewer }
 ]
 
-document:read   trên t_red/p_10/doc_7 -> có thể Permit
-document:update trên t_red/p_10/doc_7 -> Deny
-document:read   trên t_red/p_20/doc_8 -> Deny nếu không grant
-document:read   trên t_blue/doc_9    -> Deny nếu không ủy quyền hợp lệ
+document:read   on t_red/p_10/doc_7 -> may Permit
+document:update on t_red/p_10/doc_7 -> Deny
+document:read   on t_red/p_20/doc_8 -> Deny if no grant
+document:read   on t_blue/doc_9    -> Deny if no valid delegation
 ```
 
-Role nên có **scope gắn kèm**. Một chuỗi `"admin"` trơ trọi không cho biết quyền thuộc project, tenant hay platform; nếu dùng sai có thể dẫn đến privilege escalation ngang hoặc vượt tenant.
+Roles should carry an **attached scope**. A bare `"admin"` string does not indicate whether the permission belongs to a project, tenant, or platform; misuse can lead to horizontal or cross-tenant privilege escalation.
 
-### 2.3. Actor gốc và service identity
+### 2.3. Initiating Actor and Service Identity
 
-Một user `u_42` tạo export job; worker chạy bằng credential cloud `export-worker-prod`. Hai danh tính đóng vai trò khác nhau:
+A user `u_42` creates an export job; the worker runs using the cloud credential `export-worker-prod`. The two identities play different roles:
 
 ```text
 initiating_actor = user:u_42
@@ -121,38 +121,38 @@ authorized_report_ids = [r_17, r_18]
 job_id = job_902
 ```
 
-**Bất biến:** service account có thể có quyền kỹ thuật đọc storage, nhưng **không tự có quyền nghiệp vụ xuất mọi báo cáo thay user**. Worker cần xác minh ủy nhiệm và quyền theo hợp đồng tại thời điểm thực thi hoặc sử dụng capability đã được giới hạn và phê duyệt. Không tin actor ID viết tùy ý trong payload queue.
+**Invariant:** a service account may have technical permission to read storage, but it **does not automatically have business permission to export every report on behalf of the user**. The worker needs to verify the delegation and permissions according to the contract at execution time, or use a narrowly scoped and approved capability. Do not trust an arbitrary actor ID written in a queue payload.
 
-### 2.4. Checklist cho subject
+### 2.4. Subject Checklist
 
-- [ ] Mỗi entry point có xác định rõ người gọi chưa xác thực, user hay service principal không?
-- [ ] Danh tính đến từ credential/session/mTLS đã kiểm chứng, không lấy trực tiếp từ request body/header tự khai?
-- [ ] Subject ID có namespace/issuer rõ để tránh trùng ID giữa tenant hoặc identity provider?
-- [ ] Role/group/ACL binding luôn có scope, tenant và thời gian hiệu lực khi cần?
-- [ ] Dữ kiện MFA, session age và revoked status lấy từ nguồn đã tin cậy?
-- [ ] Job/worker ghi cả initiating actor, executing principal và delegated permission không?
-- [ ] Có chính sách với anonymous/guest, disabled user, deleted user, service rotation và impersonation?
+- [ ] Does every entry point clearly identify whether the caller is unauthenticated, a user, or a service principal?
+- [ ] Does identity come from a verified credential/session/mTLS rather than directly from a self-declared request body/header?
+- [ ] Does the subject ID have a clear namespace/issuer to prevent ID collisions across tenants or identity providers?
+- [ ] Do role/group/ACL bindings always include scope, tenant, and validity period when needed?
+- [ ] Are MFA, session age, and revoked status facts obtained from a trusted source?
+- [ ] Do jobs/workers record both the initiating actor, executing principal, and delegated permission?
+- [ ] Are there policies for anonymous/guest, disabled users, deleted users, service rotation, and impersonation?
 
-## 3. Resource: Định nghĩa đối tượng đích và ranh giới sở hữu
+## 3. Resource: Defining the Target Object and Ownership Boundaries
 
-**Resource** là đối tượng hoặc tập đối tượng được bảo vệ. Nó có thể là tài liệu, báo cáo, bản ghi DB, dự án, tenant, người dùng mục tiêu, policy, role assignment, audit event, storage object, API token hoặc tác vụ nền.
+**Resource** is the protected object or set of objects. It can be a document, report, DB record, project, tenant, target user, policy, role assignment, audit event, storage object, API token, or background task.
 
-### 3.1. Hợp đồng resource tối thiểu
+### 3.1. Minimal Resource Contract
 
-| Trường | Ý nghĩa | Vì sao quan trọng |
+| Field | Meaning | Why It Matters |
 | --- | --- | --- |
-| `resource_type` | `document`, `report`, `role_assignment`, `policy`... | Không áp chính sách nhầm loại tài nguyên |
-| `resource_id` | Định danh cụ thể theo namespace | Chặn BOLA/IDOR trên từng đối tượng |
-| `tenant_id` | Tenant sở hữu hoặc quản lý | Giới hạn cross-tenant |
-| `project_id`/`parent_id` | Quan hệ với scope cấp trên | Kiểm tra quyền thừa kế và project ACL |
-| `owner_id` | Chủ sở hữu theo dữ liệu thực | Chính sách chỉ owner được sửa |
-| `classification` | Mức nhạy cảm | Che trường, hạn chế export, MFA |
-| `status` | `draft`, `locked`, `archived`... | Chỉ cho sửa khi phù hợp trạng thái |
-| `authz_revision` | Phiên bản thuộc tính quyết định quyền | Hỗ trợ chặn TOCTOU/cache stale |
+| `resource_type` | `document`, `report`, `role_assignment`, `policy`... | Avoid applying policies to the wrong resource type |
+| `resource_id` | Specific identifier within a namespace | Prevent BOLA/IDOR on individual objects |
+| `tenant_id` | Owning or managing tenant | Enforce cross-tenant isolation |
+| `project_id`/`parent_id` | Relationship to higher-level scope | Check inherited permissions and project ACLs |
+| `owner_id` | Owner according to authoritative data | Owner-only modification policies |
+| `classification` | Sensitivity level | Field masking, export restrictions, MFA |
+| `status` | `draft`, `locked`, `archived`... | Allow edits only when state permits |
+| `authz_revision` | Version of permission-deciding attributes | Helps prevent TOCTOU / stale cache |
 
-**Không nên gán resource duy nhất là URL.** `/documents/123` không cho biết tài liệu 123 thuộc tenant nào và đang có trạng thái gì. Các thuộc tính phục vụ quyết định phải được server giải quyết từ nguồn có thẩm quyền.
+**Do not treat the URL as the sole resource.** `/documents/123` does not tell you which tenant document 123 belongs to or what state it is in. Attributes used for decisions must be resolved by the server from an authoritative source.
 
-### 3.2. Quan hệ tài nguyên và scope
+### 3.2. Resource Relationships and Scope
 
 ```mermaid
 flowchart TD
@@ -165,92 +165,92 @@ flowchart TD
     T --> AP[Audit records]
 ```
 
-Một role được cấp ở `p_alpha` không tự cho phép đọc `doc_2` của `p_beta`. Quyền đọc tài liệu `doc_1` cũng không mặc nhiên cho phép xem mọi attachment nếu chúng có classification và ACL riêng. Sự thừa kế scope phải được nêu rõ trong policy, không suy ra từ tên endpoint.
+A role granted at `p_alpha` does not automatically allow reading `doc_2` of `p_beta`. Permission to read `doc_1` also does not implicitly allow viewing all attachments if they have their own classification and ACL. Scope inheritance must be explicitly stated in the policy, not inferred from endpoint names.
 
-**Danh sách và truy vấn tổng hợp** cũng là resource surface. `GET /documents` có thể cần action `document:list` trên tập đã lọc; mỗi item trả về phải thỏa quyền `document:read` hoặc một chính sách listing tương đương. `COUNT`, facet, search, autocomplete và pagination có thể làm lộ sự tồn tại của tài nguyên cấm nếu bộ lọc quyền được áp dụng quá muộn.
+**Lists and aggregate queries** are also a resource surface. `GET /documents` may require the `document:list` action on the filtered set; every returned item must satisfy `document:read` or an equivalent listing policy. `COUNT`, facets, search, autocomplete, and pagination can leak the existence of forbidden resources if permission filtering is applied too late.
 
-### 3.3. Resource chưa tồn tại khi tạo mới
+### 3.3. Non-Existent Resources During Creation
 
-Với `POST /projects/p_alpha/documents`, tài liệu chưa có ID. Resource được kiểm tra có thể là **container đích** (project `p_alpha`) cộng với loại tài nguyên cần tạo, thuộc tính dự kiến và owner/tenant được server xác định:
+For `POST /projects/p_alpha/documents`, the document does not yet have an ID. The resource checked can be the **target container** (project `p_alpha`) plus the resource type to be created, proposed attributes, and server-determined owner/tenant:
 
 ```text
 subject = user:u_42
 action = document:create
 resource = project:p_alpha / child_type:document
 context.proposed_classification = internal
-context.proposed_owner = u_42 (được server validate)
+context.proposed_owner = u_42 (validated by server)
 ```
 
-Không đánh giá quyền `document:update` trên một ID giả để “tận dụng” logic check. Sau khi tạo, nếu hệ thống tự cấp ACL hoặc đổi owner, các side effect đó cần được ràng buộc với policy tạo mới.
+Do not evaluate `document:update` on a dummy ID to “reuse” check logic. After creation, if the system automatically grants an ACL or changes the owner, those side effects must be bound by the creation policy.
 
-### 3.4. Resource nhận nhiều mục tiêu
+### 3.4. Multi-Target Resources
 
-Khi request là `DELETE /documents` với 100 ID, “resource” không phải một ID mẫu rồi coi tất cả hợp lệ. Có hai hợp đồng thường gặp:
+When a request is `DELETE /documents` with 100 IDs, the “resource” is not a single sample ID that makes all IDs valid. There are two common contracts:
 
-- **All-or-nothing:** kiểm tra **mọi item** và không xóa bất kỳ item nào nếu một item không hợp lệ hoặc không có quyền.
-- **Partial processing:** chỉ xử lý item có quyền, ghi rõ kết quả theo item mà không tiết lộ thông tin trái quyền.
+- **All-or-nothing:** check **every item** and delete none if any item is invalid or unauthorized.
+- **Partial processing:** process only authorized items, clearly reporting per-item results without disclosing unauthorized information.
 
-Nếu cần bảo mật thống kê, không trả danh sách ID cấm, metadata hoặc số đếm nhạy cảm theo cách làm lộ dữ liệu.
+If statistical confidentiality is required, do not return lists of forbidden IDs, metadata, or sensitive counts in a way that leaks data.
 
-### 3.5. Checklist cho resource
+### 3.5. Resource Checklist
 
-- [ ] Mọi tài nguyên nhạy cảm có type, ID, owner/tenant/scope định nghĩa rõ?
-- [ ] ID từ path/query/body được resolve từ nguồn tin cậy và đối chiếu quan hệ parent–child?
-- [ ] Tenant boundary được áp ở truy vấn dữ liệu và kiểm tra service, không chỉ tại UI?
-- [ ] List/search/count/export/download/batch có resource model và bộ lọc quyền tương ứng?
-- [ ] Create, delete, transfer ownership, share, role assignment có định nghĩa resource đích rõ?
-- [ ] Policy ABAC có nguồn tin cậy cho status/classification/owner và quy tắc khi thuộc tính thiếu?
-- [ ] Quyền trên resource cha có kế thừa sang con hay không được ghi thành hợp đồng và test?
+- [ ] Does every sensitive resource have a clearly defined type, ID, and owner/tenant/scope?
+- [ ] Are IDs from path/query/body resolved from a trusted source and checked for parent–child relationships?
+- [ ] Is the tenant boundary enforced in data queries and service checks, not only in the UI?
+- [ ] Do list/search/count/export/download/batch operations have a corresponding resource model and permission filter?
+- [ ] Do create, delete, transfer ownership, share, and role assignment have a clearly defined target resource?
+- [ ] Do ABAC policies have a trusted source for status/classification/owner and rules for when attributes are missing?
+- [ ] Is whether permissions on a parent resource inherit to children documented as a contract and tested?
 
-## 4. Action: Đặt tên hành động theo nghiệp vụ, không theo cảm giác
+## 4. Action: Naming Actions by Business Semantics, Not Guesswork
 
-**Action** thể hiện việc chủ thể muốn làm. Nên dùng từ vựng **ổn định, có tên rõ, nhất quán giữa API–service–policy–audit**, ví dụ `document:read`, `document:update_metadata`, `document:delete`, `report:export`, `role_assignment:grant`.
+**Action** expresses what the subject wants to do. Use a **stable, clearly named vocabulary consistent across API–service–policy–audit**, for example `document:read`, `document:update_metadata`, `document:delete`, `report:export`, `role_assignment:grant`.
 
-### 4.1. Danh mục action mẫu
+### 4.1. Sample Action Catalog
 
-| Resource type | Action | Ý nghĩa | Cần phân quyền khác nhau? |
+| Resource type | Action | Meaning | Requires Different Authorization? |
 | --- | --- | --- | --- |
-| `document` | `document:read` | Xem nội dung hợp lệ | Khác read metadata |
-| `document` | `document:list` | Liệt kê tài liệu trong scope | Kết quả phải lọc đúng |
-| `document` | `document:create` | Tạo dưới project/tenant | Kiểm tra quyền trên parent |
-| `document` | `document:update_metadata` | Đổi title/description | Không đồng nghĩa được chuyển owner |
-| `document` | `document:transfer_ownership` | Đổi owner | Rủi ro tăng quyền gián tiếp |
-| `document` | `document:delete` | Xóa tài liệu | Rủi ro cao, có thể cần approval |
-| `document` | `document:share_external` | Chia sẻ ngoài tổ chức | Ràng buộc classification/domain |
-| `report` | `report:read` | Xem báo cáo | Khác quyền tải raw |
-| `report` | `report:export` | Xuất file có thể chứa dữ liệu nhạy cảm | Có masking, audit, hạn chế scope |
-| `role_assignment` | `role_assignment:grant` | Cấp role cụ thể, scope cụ thể | Kiểm tra actor–target–role–scope |
-| `role_assignment` | `role_assignment:revoke` | Thu hồi role | Không luôn tương đương grant |
-| `policy` | `policy:edit` | Soạn/sửa draft | Khác quyền kích hoạt |
-| `policy` | `policy:activate` | Phát hành policy mới | Review, integrity, SoD |
-| `audit_event` | `audit:query` | Điều tra event trong phạm vi cấp | Không cho xóa/sửa |
-| `tenant` | `tenant:manage_members` | Quản lý thành viên tenant | Không phải platform admin |
+| `document` | `document:read` | View authorized content | Distinct from reading metadata |
+| `document` | `document:list` | List documents in scope | Results must be filtered properly |
+| `document` | `document:create` | Create under project/tenant | Check permission on parent |
+| `document` | `document:update_metadata` | Change title/description | Not equivalent to transferring owner |
+| `document` | `document:transfer_ownership` | Change owner | Indirect privilege escalation risk |
+| `document` | `document:delete` | Delete document | High risk, may require approval |
+| `document` | `document:share_external` | Share outside organization | Classification/domain constraints |
+| `report` | `report:read` | View report | Distinct from downloading raw data |
+| `report` | `report:export` | Export file that may contain sensitive data | Has masking, audit, scope limits |
+| `role_assignment` | `role_assignment:grant` | Grant specific role, specific scope | Check actor–target–role–scope |
+| `role_assignment` | `role_assignment:revoke` | Revoke role | Not always equivalent to grant |
+| `policy` | `policy:edit` | Author/edit draft | Distinct from activation permission |
+| `policy` | `policy:activate` | Release new policy | Review, integrity, SoD |
+| `audit_event` | `audit:query` | Investigate events within granted scope | Disallow delete/modify |
+| `tenant` | `tenant:manage_members` | Manage tenant members | Not a platform admin |
 
-Phân biệt thêm **read metadata** với **read sensitive value** (ví dụ quản lý secret), hoặc `invoice:approve` với `invoice:update` nếu approval có quy tắc tách nhiệm vụ. Một role được phép `document:update_metadata` không tự được phép `document:delete`.
+Further distinguish **read metadata** from **read sensitive value** (e.g., secret management), or `invoice:approve` from `invoice:update` if approval has separation-of-duties rules. A role allowed to perform `document:update_metadata` is not automatically allowed to perform `document:delete`.
 
-### 4.2. Ánh xạ endpoint → action phải là hợp đồng có thể kiểm tra
+### 4.2. Endpoint → Action Mapping Must Be a Testable Contract
 
-| Entry point | Action được kiểm tra | Resource | PEP/owner |
+| Entry point | Action Checked | Resource | PEP/owner |
 | --- | --- | --- | --- |
-| `GET /documents/{id}` | `document:read` | Document ID thực | Document service |
-| `PATCH /documents/{id}` (title) | `document:update_metadata` | Document ID thực | Document service |
+| `GET /documents/{id}` | `document:read` | Actual Document ID | Document service |
+| `PATCH /documents/{id}` (title) | `document:update_metadata` | Actual Document ID | Document service |
 | `PATCH /documents/{id}` (ownerId) | `document:transfer_ownership` | Document ID + target owner | Document service |
 | `POST /projects/{id}/documents` | `document:create` | Parent project + proposed document | Project/document service |
-| `DELETE /documents/{id}` | `document:delete` | Document ID thực | Document service |
-| `POST /exports` | `report:export` | Mọi report/item + tenant | Export API **và** worker |
+| `DELETE /documents/{id}` | `document:delete` | Actual Document ID | Document service |
+| `POST /exports` | `report:export` | Every report/item + tenant | Export API **and** worker |
 | `GET /exports/{jobId}/download` | `report:download` | Export artifact/job owner/scope | Download service |
 | `POST /role-assignments` | `role_assignment:grant` | Role, target, tenant/scope | Authorization admin service |
 | `POST /policies/{id}/activate` | `policy:activate` | Policy + revision/scope | Policy control plane |
-| `GET /audit-events` | `audit:query` | Tập event theo tenant/scope | Audit service |
+| `GET /audit-events` | `audit:query` | Event set by tenant/scope | Audit service |
 
-**HTTP method không đủ để suy ra action.** `POST` có thể là create, approve, transfer, export hoặc grant privilege. `GET` cũng có thể gọi endpoint tạo signed download URL, làm lộ dữ liệu ngoài scope. Một endpoint nhận nhiều loại thao tác trong body phải ánh xạ action theo **lệnh thực sự được thực thi** và kiểm tra quyền tương ứng.
+**The HTTP method is not enough to infer the action.** `POST` can be create, approve, transfer, export, or grant privilege. `GET` can also invoke an endpoint that generates a signed download URL, leaking out-of-scope data. An endpoint accepting multiple operation types in the body must map the action according to the **actual command being executed** and check the corresponding permissions.
 
-### 4.3. Action chưa biết hoặc không được định nghĩa
+### 4.3. Unknown or Undefined Actions
 
-Nếu route, operation hoặc message type không map được sang action đã đăng ký, an toàn mặc định là **không thực hiện**. Tuyệt đối không fallback action lạ sang `read` hoặc `generic_write` chỉ để request đi qua middleware.
+If a route, operation, or message type cannot be mapped to a registered action, the safe default is **do not execute**. Never fall back an unfamiliar action to `read` or `generic_write` just to let the request pass through middleware.
 
 ```ts
-// Ví dụ minh họa bảng đăng ký action có chủ đích.
+// Illustrative example of an intentional action registry.
 const actions = {
   READ_DOCUMENT: "document:read",
   UPDATE_DOCUMENT_METADATA: "document:update_metadata",
@@ -271,39 +271,39 @@ function mapOperationToAction(operation: string): Action {
 }
 ```
 
-Kiểu TypeScript chỉ hỗ trợ lúc build. Request JSON nhận từ mạng vẫn cần kiểm tra runtime; một action không nằm trong allowlist phải bị từ chối dù có giá trị string hợp lệ.
+TypeScript types only help at build time. JSON requests received over the network still require runtime validation; an action not in the allowlist must be rejected even if it is a valid string value.
 
-### 4.4. Checklist cho action
+### 4.4. Action Checklist
 
-- [ ] Có danh mục action duy nhất (hoặc cơ chế registry có version) và owner của từng action?
-- [ ] Mỗi endpoint/GraphQL mutation/job command có mapping chính xác, bao gồm trường hợp cập nhật nhiều loại field?
-- [ ] Đã tách create/read/list/update/delete/export/share/grant/revoke/approve/activate theo mức rủi ro?
-- [ ] Action mới chưa được cấu hình policy không tự có quyền?
-- [ ] Không có action `*` cấp rộng không kiểm soát hoặc generic action thay thế cho nghiệp vụ nhạy cảm?
-- [ ] Audit dùng cùng taxonomy action với authorization để điều tra được?
+- [ ] Is there a single action catalog (or versioned registry mechanism) and an owner for each action?
+- [ ] Does every endpoint/GraphQL mutation/job command have an exact mapping, including cases that update multiple field types?
+- [ ] Are create/read/list/update/delete/export/share/grant/revoke/approve/activate separated by risk level?
+- [ ] Are new actions without configured policies prevented from automatically having permissions?
+- [ ] Are there no uncontrolled broad `*` actions or generic actions standing in for sensitive business operations?
+- [ ] Does audit use the same action taxonomy as authorization so investigations can correlate them?
 
-## 5. Context: Đủ dữ kiện để policy quyết định đúng
+## 5. Context: Sufficient Facts for Policy to Decide Correctly
 
-Ba thành phần `subject/resource/action` có thể giống nhau, nhưng kết quả khác khi **ngữ cảnh** thay đổi. Ví dụ editor được sửa `draft` nhưng không được sửa `locked`; admin có thể được phép khi MFA mới xác minh, nhưng bị yêu cầu step-up nếu phiên quá cũ.
+The three components `subject/resource/action` may be identical, yet the outcome differs when **context** changes. For example, an editor can edit a `draft` but cannot edit a `locked` document; an admin may be permitted when MFA was recently verified, but required to step up if the session is too old.
 
-| Context attribute | Ví dụ | Nguồn tin cậy |
+| Context attribute | Example | Trusted Source |
 | --- | --- | --- |
-| `selected_tenant` | `t_red` | Request lựa chọn, **sau khi** server xác minh membership |
-| `request_time` | UTC theo server | Trusted server clock |
-| `session_assurance` | `mfa_recent` | Session/IdP claim đã xác thực với freshness |
-| `resource_status` | `draft`, `locked` | DB resource authoritative |
-| `classification` | `internal`, `restricted` | Data catalog/DB đáng tin |
-| `delegation_scope` | `report:export` cho job cụ thể | Grant/capability đã phát hành và xác minh |
-| `policy_revision` | `v17` | Policy control plane/PDP có integrity và freshness |
-| `risk_context` | Thiết bị được quản lý, yêu cầu step-up | Nguồn risk engine được bảo vệ |
+| `selected_tenant` | `t_red` | Selected in request, **after** server verifies membership |
+| `request_time` | Server UTC | Trusted server clock |
+| `session_assurance` | `mfa_recent` | Authenticated session/IdP claim with freshness |
+| `resource_status` | `draft`, `locked` | Authoritative resource DB |
+| `classification` | `internal`, `restricted` | Trusted data catalog/DB |
+| `delegation_scope` | `report:export` for specific job | Issued and verified grant/capability |
+| `policy_revision` | `v17` | Policy control plane/PDP with integrity and freshness |
+| `risk_context` | Managed device, step-up required | Protected risk engine source |
 
-**Bẫy:** header `X-MFA: yes` hoặc body `{"isTenantAdmin":true}` không phải chứng cứ tin cậy. Thông tin user cung cấp có thể là một thuộc tính đầu vào nghiệp vụ, nhưng không được phép tự nâng mức assurance hay role.
+**Trap:** an `X-MFA: yes` header or body `{"isTenantAdmin":true}` is not trusted evidence. User-supplied information may be a business input attribute, but must not be allowed to self-elevate assurance level or role.
 
-Một attribute bắt buộc không sẵn có phải tạo `Indeterminate`/lỗi hoặc quyết định từ chối phù hợp — **không** lấy mặc định an toàn giả như `classification="public"`.
+An unavailable required attribute must produce `Indeterminate`/error or an appropriate denial—**do not** fall back to a false safe default like `classification="public"`.
 
-## 6. Hợp đồng dữ liệu chuẩn cho yêu cầu quyết định
+## 6. Standard Data Contract for Decision Requests
 
-Để tránh mỗi service tự suy diễn định nghĩa, có thể chuẩn hóa một `AuthorizationRequest` ở service boundary.
+To prevent each service from inventing its own definitions, an `AuthorizationRequest` can be standardized at the service boundary.
 
 ```json
 {
@@ -335,9 +335,9 @@ Một attribute bắt buộc không sẵn có phải tạo `Indeterminate`/lỗi
 }
 ```
 
-Các ID và thuộc tính trong ví dụ chỉ minh họa. **Không gửi JSON này nguyên vẹn từ browser rồi tin rằng mọi trường đã đúng**. Service phải tự tạo từ credential đã xác thực, thông tin resource authoritative và context đã kiểm chứng.
+The IDs and attributes in the example are illustrative. **Do not send this JSON intact from the browser and trust that all fields are accurate.** The service must construct it from verified credentials, authoritative resource data, and verified context.
 
-### 6.1. Response có kiểu và nghĩa vụ bắt buộc
+### 6.1. Typed Response and Mandatory Obligations
 
 ```json
 {
@@ -351,31 +351,31 @@ Các ID và thuộc tính trong ví dụ chỉ minh họa. **Không gửi JSON n
 }
 ```
 
-Những hợp đồng quan trọng:
+Key contracts:
 
-1. `effect` chỉ dùng giá trị đã định; response lạ, null hoặc lỗi parser **không** biến thành `Permit`.
-2. `decision_id`, policy revision và request binding giúp giải trình; `Permit` dành cho request A không được tái sử dụng tùy ý cho resource B.
-3. Nghĩa vụ bắt buộc như masking/audit/MFA cần handler tương thích và không thể bị bỏ qua khi `effect=Permit`.
-4. Caching decision phải xét subject, action, resource, tenant/context, revision và cam kết thu hồi; không cache `ALLOW` chung cho user/tenant khác.
-5. Schema versioning cần quy định tương thích ngược; client/worker cũ không được bỏ qua field bảo mật mới rồi cho phép.
+1. `effect` uses only defined values; an unknown, null, or parser-error response **never** becomes `Permit`.
+2. `decision_id`, policy revision, and request binding support accountability; a `Permit` for request A must not be arbitrarily reused for resource B.
+3. Mandatory obligations such as masking/audit/MFA require compatible handlers and cannot be ignored when `effect=Permit`.
+4. Decision caching must account for subject, action, resource, tenant/context, revision, and revocation commitments; do not share an `ALLOW` cache across different users/tenants.
+5. Schema versioning must define backward compatibility; older clients/workers must not ignore new security fields and allow access.
 
-### 6.2. Tài liệu hóa nguồn của từng trường
+### 6.2. Documenting the Provenance of Each Field
 
-Một phần của checklist production là lập **field provenance table**:
+Part of the production checklist is building a **field provenance table**:
 
-| Field | Nguồn | Có thể do client cung cấp? | Khi thiếu/không hợp lệ |
+| Field | Source | Can Client Supply? | When Missing/Invalid |
 | --- | --- | --- | --- |
-| `subject.id` | Verified identity context | Không | `401` hoặc lỗi xác thực |
-| `subject.roles` | Role store/cache có revision | Không | Không Permit |
-| `action` | Service operation registry | Không được quyết định tùy ý bởi client | Chặn unknown operation |
-| `resource.id` | ID yêu cầu, sau đó resolve trên server | Có thể chỉ là tham chiếu | `404`/`403` theo chính sách |
-| `resource.tenant_id` | Authoritative resource store | Không tin body | Chặn cross-tenant |
-| `resource.owner_id` | Authoritative store | Dữ liệu muốn sửa phải qua action khác | Chặn nếu không xác minh được |
-| `context.selected_tenant` | Lựa chọn từ client **được server validate** | Có thể đề xuất | Chặn nếu không là member được cấp |
-| `context.mfa` | Trusted session/IdP | Không tin header tự khai | Step-up/deny |
-| `context.policy_revision` | Trusted PDP/control plane | Không | Lỗi hoặc dùng revision đủ mới |
+| `subject.id` | Verified identity context | No | `401` or authentication error |
+| `subject.roles` | Role store/cache with revision | No | Do not Permit |
+| `action` | Service operation registry | Cannot be arbitrarily decided by client | Block unknown operation |
+| `resource.id` | Requested ID, then resolved on server | May only be a reference | `404`/`403` per policy |
+| `resource.tenant_id` | Authoritative resource store | Do not trust body | Block cross-tenant |
+| `resource.owner_id` | Authoritative store | Data to modify must go through another action | Block if unverifiable |
+| `context.selected_tenant` | Client selection **validated by server** | May propose | Block if not a granted member |
+| `context.mfa` | Trusted session/IdP | Do not trust self-declared header | Step-up/deny |
+| `context.policy_revision` | Trusted PDP/control plane | No | Error or use sufficiently fresh revision |
 
-## 7. Kiến trúc enforcement: Từng lớp biết trách nhiệm của mình
+## 7. Enforcement Architecture: Each Layer Knows Its Responsibility
 
 ```mermaid
 flowchart LR
@@ -390,19 +390,19 @@ flowchart LR
     S --> AUD[(Audit / outbox)]
 ```
 
-**Phân công thực thi:**
+**Enforcement assignments:**
 
-- Authn middleware xác minh identity; không coi có token là đủ quyền.
-- API/PEP xác định operation và buộc chạy authorization trước side effect.
-- Resource resolver lấy đối tượng từ DB trong tenant/scope đáng tin, không cho dùng thuộc tính quyền do client tự khai.
-- PDP kết hợp policy RBAC/ABAC/ACL có ngữ nghĩa rõ và trả effect/obligations.
-- Domain service kiểm tra các bất biến nghiệp vụ, áp dụng nghĩa vụ, bảo đảm state không đổi giữa check và commit khi có yêu cầu.
-- Repository lọc tenant/scope và hỗ trợ transaction/version guard; tránh bypass từ job nội bộ.
-- Audit ghi request/decision/outcome đúng sự thật, bảo vệ log khỏi sửa/xóa trái phép.
+- Authn middleware verifies identity; it does not treat having a token as having permission.
+- API/PEP identifies the operation and forces authorization to run before any side effects.
+- Resource resolver fetches the object from the DB within a trusted tenant/scope and disallows using permission attributes self-declared by the client.
+- PDP combines RBAC/ABAC/ACL policies with clear semantics and returns effect/obligations.
+- Domain service checks business invariants, applies obligations, and ensures state has not changed between check and commit when required.
+- Repository filters by tenant/scope and supports transactions/version guards; avoids bypasses from internal jobs.
+- Audit records request/decision/outcome truthfully and protects logs from unauthorized modification/deletion.
 
-### 7.1. Ví dụ TypeScript cho cập nhật metadata
+### 7.1. TypeScript Example for Metadata Update
 
-Đoạn mã sau là **pseudocode** cho cách gắn subject, action và resource ở server. Các hàm/kiểu được đặt tên minh họa, cần thay bằng implementation cụ thể:
+The following snippet is **pseudocode** showing how to bind subject, action, and resource on the server. Functions/types are given illustrative names and must be replaced with concrete implementations:
 
 ```ts
 type TrustedPrincipal = {
@@ -432,14 +432,14 @@ async function updateDocumentMetadata(
   documentId: string,
   patch: { title?: string; description?: string }
 ): Promise<void> {
-  // principal do middleware xác thực tạo; tenant đã được xác minh.
+  // principal is created by authn middleware; tenant is already verified.
   const doc = await documents.findInTenant({
     id: documentId,
     tenantId: principal.activeTenantId
   });
   if (!doc) throw new NotFound();
 
-  // Field ownerId/tenantId/status không nằm trong action này.
+  // ownerId/tenantId/status fields are not part of this action.
   const requestedFields = validateMetadataPatch(patch);
   const input: AuthzInput = {
     subject: {
@@ -467,7 +467,7 @@ async function updateDocumentMetadata(
   try {
     decision = await authorization.evaluate(input);
   } catch {
-    // PDP lỗi, thiếu facts hoặc trả response invalid không phải Permit.
+    // PDP error, missing facts, or invalid non-Permit response.
     throw new AuthorizationUnavailable();
   }
   if (decision.effect === "Indeterminate") {
@@ -496,24 +496,24 @@ async function updateDocumentMetadata(
 }
 ```
 
-**Điểm cần kiểm chứng trong triển khai thật:**
+**Points to verify in real implementation:**
 
-- Hàm `validateMetadataPatch` chỉ cho phép trường thuộc `document:update_metadata`; nếu thay `ownerId` phải đi qua action riêng.
-- `requireForUpdate` và `authzConsistency.requireStillValid` phải bảo đảm điều kiện quyền/thu hồi theo consistency contract; locking resource không tự bảo vệ được việc role/policy của subject thay đổi bên ngoài transaction.
-- Nếu audit là obligation bắt buộc trước commit, event phải được lưu bền vững tương thích với transaction hoặc qua cơ chế outbox được thiết kế đúng; không coi `console.log` là audit.
-- Khi API có tenant-switching, `principal.activeTenantId` phải là kết quả của bước kiểm tra membership, không chỉ trường từ token hay URL.
-- Không phải mọi endpoint đều cần gọi PDP từ cùng một lớp; quan trọng là **không có đường thực thi được bảo vệ nào bỏ qua enforcement**.
+- `validateMetadataPatch` must only allow fields belonging to `document:update_metadata`; changing `ownerId` must go through a separate action.
+- `requireForUpdate` and `authzConsistency.requireStillValid` must enforce permission/revocation conditions per the consistency contract; locking the resource does not by itself protect against subject role/policy changes outside the transaction.
+- If auditing is a mandatory pre-commit obligation, the event must be durably persisted in a transaction-compatible way or via a properly designed outbox mechanism; do not treat `console.log` as audit.
+- When the API supports tenant switching, `principal.activeTenantId` must be the result of a membership check, not just a field from the token or URL.
+- Not every endpoint has to call the PDP from the exact same layer; what matters is that **no protected execution path bypasses enforcement**.
 
-### 7.2. Cẩn trọng với owner transfer và role grant
+### 7.2. Caution with Owner Transfer and Role Grants
 
-Một endpoint cập nhật thành viên:
+A member-update endpoint:
 
 ```ts
-// Sai: action quá rộng, không xét role được cấp.
+// Wrong: action is too broad, does not consider the role being granted.
 await authorize(actor, "member:update", targetUserId);
 await roleAssignments.grant(targetUserId, requestedRole);
 
-// Khái niệm đúng:
+// Right concept:
 await authorize(actor, "role_assignment:grant", {
   targetUserId,
   requestedRole,
@@ -523,30 +523,30 @@ await authorize(actor, "role_assignment:grant", {
 });
 ```
 
-Để tránh leo thang quyền, policy phải xét **actor có quyền cấp chính role đó tại scope đó hay không**, có được self-grant không, có vi phạm separation of duties hay không, và có đòi approval bổ sung không. Kiểm tra `tenant_admin` chỉ bằng tên role không đủ.
+To prevent privilege escalation, the policy must check **whether the actor has permission to grant that exact role at that scope**, whether self-grant is allowed, whether separation of duties is violated, and whether additional approval is required. Checking `tenant_admin` by role name alone is insufficient.
 
-## 8. Production traceability: Mỗi action phải có điểm kiểm tra và bằng chứng
+## 8. Production Traceability: Every Action Must Have Checkpoints and Evidence
 
-Checklist production không nên dừng ở tài liệu định nghĩa. Mỗi action cần liên hệ tới đường gọi, nơi thực thi, test và audit.
+A production checklist should not stop at a definition document. Each action must link to call paths, enforcement locations, tests, and audits.
 
-Ví dụ **bảng trách nhiệm**:
+Example **responsibility table**:
 
-| Action | Resource resolver | Enforcement | Negative test tối thiểu | Audit |
+| Action | Resource resolver | Enforcement | Minimum Negative Test | Audit |
 | --- | --- | --- | --- | --- |
-| `document:read` | Document trong tenant | Document service/PEP | User ở project khác | Decision + read outcome theo policy |
-| `document:update_metadata` | Document + status | PEP + transaction | Viewer hoặc locked document | Update attempt/commit |
-| `document:transfer_ownership` | Document + current/new owner | Service chuyên biệt | Editor tự chuyển owner ngoài quyền | Owner change actor/target |
-| `report:export` | Reports từng item | API + worker | Batch có 1 report trái quyền | Job + item decisions + file outcome |
-| `report:download` | Job/file + tenant/owner | Download PEP | User khác tải URL/artifact | Download decision/outcome |
+| `document:read` | Document in tenant | Document service/PEP | User in different project | Decision + read outcome per policy |
+| `document:update_metadata` | Document + status | PEP + transaction | Viewer or locked document | Update attempt/commit |
+| `document:transfer_ownership` | Document + current/new owner | Dedicated service | Editor transferring owner out of scope | Owner change actor/target |
+| `report:export` | Reports per item | API + worker | Batch with 1 unauthorized report | Job + item decisions + file outcome |
+| `report:download` | Job/file + tenant/owner | Download PEP | Another user downloading URL/artifact | Download decision/outcome |
 | `role_assignment:grant` | Role/target/scope/tenant | Authz admin service | Self-grant owner | Grant attempt/result |
-| `policy:activate` | Policy + revision/impact | Policy control plane | Tenant admin sửa platform guardrail | Approval, revision, digest |
-| `audit:query` | Log partition/tenant | Audit service + data filter | Tenant A đọc log B | Query denied/allowed metadata |
+| `policy:activate` | Policy + revision/impact | Policy control plane | Tenant admin modifying platform guardrail | Approval, revision, digest |
+| `audit:query` | Log partition/tenant | Audit service + data filter | Tenant A reading tenant B logs | Query denied/allowed metadata |
 
-Các cột nên bổ sung **owner**, mức độ rủi ro, policy revision, đường code/endpoint liên quan và trạng thái kiểm thử thực tế trong artifact nội bộ của dự án. Đội phát triển không được đánh dấu “đã định nghĩa” nếu chỉ có tên action trong policy nhưng không có enforcement tương ứng.
+Columns should also add **owner**, risk level, policy revision, related code/endpoint paths, and actual test status in the project's internal artifacts. The development team must not mark an item “defined” if the action name only exists in policy without corresponding enforcement.
 
-### 8.1. Mô hình coverage
+### 8.1. Coverage Model
 
-Một yêu cầu production hữu ích:
+A useful production requirement:
 
 ```text
 ProtectedOperation {
@@ -564,11 +564,11 @@ ProtectedOperation {
 }
 ```
 
-**Gate:** không release nếu có protected operation chưa có mapping `subject–action–resource` hoặc không chứng minh được đường từ chối ngăn side effect. Với route đọc dữ liệu không yêu cầu đăng nhập (nội dung công khai), cũng cần **quyết định public access được khai báo rõ** và test, thay vì xem thiếu guard là mặc định public.
+**Gate:** do not release if any protected operation lacks a `subject–action–resource` mapping or cannot prove that the denial path prevents side effects. For data-reading routes that do not require login (public content), an **explicitly declared public access decision** and tests are still needed, rather than treating a missing guard as public by default.
 
-### 8.2. API, GraphQL, queue và scheduled jobs
+### 8.2. API, GraphQL, Queue, and Scheduled Jobs
 
-Cùng một thao tác có thể đi qua nhiều entry point:
+The same operation may travel through multiple entry points:
 
 ```text
 HTTP DELETE /documents/doc_8
@@ -577,38 +577,38 @@ Queue message: DeleteDocument { id: "doc_8" }
 Scheduled retention cleanup for doc_8
 ```
 
-Các đường có thể có **chủ thể và mục đích khác nhau**. Một scheduled cleanup được cấp service policy hẹp, còn request người dùng cần quyền `document:delete` trên object cụ thể. Cả hai vẫn phải có action, resource và context được xác định — không mặc nhiên dùng “backend internal” làm lý do bỏ qua kiểm tra.
+Different paths may have **different subjects and purposes**. A scheduled cleanup is granted a narrow service policy, whereas a user request requires `document:delete` permission on the specific object. Both must still have defined action, resource, and context—do not assume “backend internal” is a reason to skip checks.
 
-## 9. Kiểm thử điều kiện subject–resource–action trước production
+## 9. Testing Subject–Resource–Action Conditions Before Production
 
-### 9.1. Ma trận positive và negative
+### 9.1. Positive and Negative Matrix
 
-| ID | Subject | Action | Resource/context | Kỳ vọng |
+| ID | Subject | Action | Resource/context | Expected |
 | --- | --- | --- | --- | --- |
-| P01 | Viewer `p_alpha` | `document:read` | `doc_a` thuộc `p_alpha` | Permit nếu không có guardrail khác |
-| N01 | Viewer `p_alpha` | `document:update_metadata` | Cùng tài liệu | Deny |
-| N02 | Editor `p_alpha` | `document:read` | `doc_b` thuộc `p_beta` | Deny nếu không có grant |
-| N03 | Tenant admin `t_red` | `document:read` | `doc_c` thuộc `t_blue` | Deny |
-| N04 | Editor `p_alpha` | `document:update_metadata` | `doc_locked` | Deny nếu policy chỉ cho draft |
-| N05 | Project admin | `role_assignment:grant` | Target là mình, role `tenant_owner` | Deny |
-| N06 | User có session | Unknown action | Resource bất kỳ | Không Permit |
-| N07 | User có quyền | `document:delete` | Resource ID bị thay bằng ID khác | Không xóa resource khác |
-| N08 | Analyst | `report:export` | Batch trộn report ngoài quyền | Không xuất item cấm |
-| N09 | Export worker | `report:download` | File của user khác | Deny khi không có grant |
-| N10 | Auditor `t_red` | `audit:query` | Event thuộc `t_blue` | Deny |
-| N11 | User hợp lệ | `document:read` | Resource thuộc tính bảo mật thiếu | Không Permit |
-| N12 | User hợp lệ | `document:update_metadata` | PDP timeout/invalid response | Không action |
-| N13 | User có Permit | `report:export` | Masking/audit obligation lỗi | Không công bố file nhạy cảm |
-| N14 | User bị revoke | `document:update_metadata` | `ALLOW` cache cũ | Không vượt cam kết revoke |
+| P01 | Viewer `p_alpha` | `document:read` | `doc_a` in `p_alpha` | Permit if no other guardrail applies |
+| N01 | Viewer `p_alpha` | `document:update_metadata` | Same document | Deny |
+| N02 | Editor `p_alpha` | `document:read` | `doc_b` in `p_beta` | Deny if no grant |
+| N03 | Tenant admin `t_red` | `document:read` | `doc_c` in `t_blue` | Deny |
+| N04 | Editor `p_alpha` | `document:update_metadata` | `doc_locked` | Deny if policy only allows draft |
+| N05 | Project admin | `role_assignment:grant` | Target is self, role `tenant_owner` | Deny |
+| N06 | User with session | Unknown action | Any resource | Do not Permit |
+| N07 | Authorized user | `document:delete` | Resource ID swapped for another ID | Do not delete other resource |
+| N08 | Analyst | `report:export` | Batch mixing out-of-scope report | Do not export forbidden item |
+| N09 | Export worker | `report:download` | Another user's file | Deny when no grant |
+| N10 | Auditor `t_red` | `audit:query` | Event in `t_blue` | Deny |
+| N11 | Valid user | `document:read` | Resource missing security attributes | Do not Permit |
+| N12 | Valid user | `document:update_metadata` | PDP timeout/invalid response | No action |
+| N13 | User with Permit | `report:export` | Masking/audit obligation fails | Do not publish sensitive file |
+| N14 | Revoked user | `document:update_metadata` | Stale `ALLOW` cache | Do not exceed revocation commitment |
 
-Các kỳ vọng phụ thuộc policy cụ thể; nếu sản phẩm cho phép cross-project/tenant bằng một delegation tường minh, phải test cả điều kiện của delegation, không biến ngoại lệ thành quyền phổ thông.
+Expectations depend on the specific policy; if the product allows cross-project/tenant access via an explicit delegation, the delegation conditions must also be tested rather than turning the exception into a universal permission.
 
-### 9.2. Unit test decision và integration test side effect
+### 9.2. Decision Unit Tests and Side-Effect Integration Tests
 
-Ví dụ pseudo-test TypeScript:
+TypeScript pseudo-test example:
 
 ```ts
-test("role được cấp ở project A không dùng cho project B", async () => {
+test("role granted in project A cannot be used for project B", async () => {
   const { alice, docA, docB, api, db } =
     await fixtures.editorInProjectAOnly();
 
@@ -622,14 +622,14 @@ test("role được cấp ở project A không dùng cho project B", async () =>
   expect(await db.documents.get(docB.id)).toEqual(before);
 });
 
-test("unknown action không được dùng fallback allow", async () => {
+test("unknown action cannot use fallback allow", async () => {
   const actor = fixtures.authenticatedUser();
   await expect(
     policyGateway.authorizeOperation(actor, "unknown:new_operation", "doc_7")
   ).rejects.toThrow();
 });
 
-test("worker không dùng service role vượt delegation", async () => {
+test("worker does not use service role beyond delegation", async () => {
   const { user, job, worker, storage } =
     await fixtures.exportJobWithUnauthorizedItem();
   await worker.run(job.id);
@@ -639,27 +639,27 @@ test("worker không dùng service role vượt delegation", async () => {
 });
 ```
 
-Các helper là mã giả minh họa, không đại diện cho một framework. Trong test thật cần setup actor, membership, tenant, project, resource và policy rõ ràng, kiểm tra **body/file trả về, trạng thái DB và audit**, không chỉ HTTP status. Mock PDP đơn thuần không chứng minh API đã gắn đúng `subject`, `resource`, `action` trong production.
+Helpers are illustrative pseudocode and do not represent a specific framework. Real tests must explicitly set up actor, membership, tenant, project, resource, and policy, and verify **returned body/files, DB state, and audit**, not just HTTP status. Simply mocking the PDP does not prove the API wires `subject`, `resource`, and `action` properly in production.
 
-### 9.3. Fault injection và test nguồn dữ kiện
+### 9.3. Fault Injection and Fact-Source Testing
 
-Cần thử khi:
+Test when:
 
-- Authenticated principal không có tenant membership tương ứng.
-- User ID trùng cục bộ giữa hai identity issuer hoặc tenant.
-- Resource `tenantId`, `ownerId` hoặc `classification` thiếu/khác với body.
-- Role/ACL thay đổi trong khoảng giữa authorize và commit (TOCTOU).
-- PDP/PIP lỗi, response `Indeterminate`, `NotApplicable` hoặc sai schema.
-- Cache key không chứa action, tenant, resource revision hoặc context quan trọng.
-- Queue message bị thay tenant/actor/role hoặc replay.
-- Endpoint mới có operation chưa đăng ký action.
-- Policy trả `Permit` cùng obligation chưa có handler tương thích.
+- Authenticated principal lacks a corresponding tenant membership.
+- Local user ID collides between two identity issuers or tenants.
+- Resource `tenantId`, `ownerId`, or `classification` is missing or differs from the body.
+- Role/ACL changes between authorization and commit (TOCTOU).
+- PDP/PIP fails, or returns `Indeterminate`, `NotApplicable`, or invalid schema.
+- Cache key omits action, tenant, resource revision, or critical context.
+- Queue message has tenant/actor/role altered or replayed.
+- New endpoint has an operation without a registered action.
+- Policy returns `Permit` with an obligation that has no compatible handler.
 
-Kiểm thử phải xác nhận không có đường `catch => Permit` hoặc “Không biết action thì dùng quyền read” và không có side effect bị cấm.
+Testing must confirm there is no `catch => Permit` path or “unknown action uses read permission” fallback and no prohibited side effects occur.
 
-## 10. Audit: Ghi đúng thành phần nào đã được đánh giá
+## 10. Audit: Recording Exactly Which Components Were Evaluated
 
-Một sự kiện phân quyền có thể ghi:
+An authorization event can record:
 
 ```json
 {
@@ -680,62 +680,62 @@ Một sự kiện phân quyền có thể ghi:
 }
 ```
 
-Event cần đủ để đối chiếu **ai – làm gì – với tài nguyên nào – ở tenant/scope nào – theo policy nào – có thực hiện không**. Tuy nhiên:
+The event must be sufficient to reconcile **who – did what – to which resource – in which tenant/scope – under which policy – and whether it executed**. However:
 
-- Không log raw access/refresh token, cookie, password, private key hoặc dữ liệu cá nhân không cần thiết.
-- `Permit` chỉ là quyết định; `queued`, `executed`, `failed` và `rolled_back` là các trạng thái thực thi khác nhau.
-- Có thể ghi resource reference đã giảm thiểu hoặc pseudonymized ID theo chính sách bảo mật.
-- Audit log cũng phải phân quyền đọc theo tenant, bảo vệ khỏi sửa/xóa hoặc chỉnh retention trái phép.
-- Tín hiệu cảnh báo gồm Deny lặp trên nhiều ID, role grant bất thường, truy cập chéo tenant, hành động không có decision và bất đồng giữa PDP và PEP.
+- Do not log raw access/refresh tokens, cookies, passwords, private keys, or unnecessary personal data.
+- `Permit` is only a decision; `queued`, `executed`, `failed`, and `rolled_back` are distinct execution states.
+- Minimized resource references or pseudonymized IDs may be logged according to security policy.
+- Audit logs must also be access-controlled per tenant and protected against unauthorized modification, deletion, or retention tampering.
+- Alert signals include repeated Denies across multiple IDs, anomalous role grants, cross-tenant access, actions without decisions, and mismatches between PDP and PEP.
 
-Một hệ thống có log rất đẹp nhưng tiếp tục xử lý `Deny` **vẫn không đạt production checklist**.
+A system with very clean logs that still processes a `Deny` **still fails the production checklist**.
 
-## 11. Quản lý lifecycle và thay đổi schema sau khi phát hành
+## 11. Lifecycle Management and Post-Release Schema Changes
 
-Subject, resource và action contract cần ổn định nhưng vẫn có thể thay đổi có kiểm soát. Khi thêm action `document:share_external`:
+The subject, resource, and action contract must be stable yet able to evolve under control. When adding action `document:share_external`:
 
-1. Cập nhật action registry, owner, tài liệu quyền và kiểu request/response.
-2. Xác định resource cùng parent/tenant/owner, thuộc tính ABAC và nguồn thẩm quyền.
-3. Định nghĩa subject được phép, role/scope, MFA và obligations.
-4. Thêm positive/negative tests (bao gồm tenant, project, classification và đường share/downstream).
-5. Chạy differential test policy `base` so với `candidate`, đặc biệt `Deny → Permit`.
-6. Bảo vệ workflow phê duyệt policy mở quyền và test expectation.
-7. Build artifact có revision/digest; CD chỉ triển khai bản đã test/phê duyệt.
-8. Audit activation, kiểm tra runtime revision và có rollback tới bản **được phép**.
+1. Update the action registry, owner, permission documentation, and request/response types.
+2. Identify the resource along with parent/tenant/owner, ABAC attributes, and authoritative sources.
+3. Define allowed subjects, roles/scopes, MFA, and obligations.
+4. Add positive/negative tests (including tenant, project, classification, and share/downstream paths).
+5. Run differential policy tests comparing `base` vs. `candidate`, especially `Deny → Permit`.
+6. Protect the approval workflow for permission-expanding policies and test expectations.
+7. Build artifacts with revision/digest; CD deploys only tested/approved versions.
+8. Audit activation, verify runtime revision, and ensure rollback to an **approved** version.
 
-**Không** sửa action string ở code mà để policy cũ không biết action, rồi viết fallback “action chưa biết → permit”. Nếu triển khai rolling upgrade, cần thiết kế khả năng tương thích và cơ chế từ chối có kiểm soát đối với action mới cho đến khi cả policy và PEP hỗ trợ.
+**Do not** change an action string in code while leaving the old policy unaware of it and writing a fallback “unknown action → permit”. If deploying a rolling upgrade, design compatibility and a controlled denial mechanism for the new action until both the policy and PEP support it.
 
-### 11.1. Ownership và quyết định go/no-go
+### 11.1. Ownership and Go/No-Go Decisions
 
-Một phiếu rà soát production nên ghi:
+A production review form should record:
 
-| Hạng mục | Owner thường gặp | Bằng chứng đạt |
+| Item | Typical Owner | Passing Evidence |
 | --- | --- | --- |
-| Subject contract | IAM/AuthN team | Mapping principal/issuer, scope, trusted source |
-| Resource model | Domain/data owner | Schema, tenant/parent relation, resolver và test |
-| Action catalog | API/domain owner | Registry, route/service/job mapping và version |
+| Subject contract | IAM/AuthN team | Principal/issuer mapping, scope, trusted source |
+| Resource model | Domain/data owner | Schema, tenant/parent relation, resolver and tests |
+| Action catalog | API/domain owner | Registry, route/service/job mapping and version |
 | Policy decision | Security/policy owner | Matrix, combining/guardrail, regression diff |
 | Enforcement | Service owner | PEP integration tests, side effect negative tests |
 | Worker/delegation | Platform/worker owner | Actor+service identity binding, delegated scope tests |
-| Audit | Security/operations owner | Event schema, integrity, alert và quyền đọc log |
+| Audit | Security/operations owner | Event schema, integrity, alerts and log read access |
 | Release | CI/CD/release owner | Required checks, artifact digest, rollback plan |
 
-Một hạng mục không đạt cần có **owner, rủi ro, kế hoạch khắc phục và quyết định release có thẩm quyền**, không được đánh dấu “đã xong” chỉ vì không xảy ra lỗi trong thử nghiệm thủ công.
+A non-passing item requires an **owner, risk assessment, remediation plan, and authoritative release decision**, and must not be marked “done” merely because no error occurred during manual testing.
 
-## 12. Tình huống thực hành: Kiểm tra hợp đồng trước go-live
+## 12. Practical Scenario: Checking the Contract Before Go-Live
 
-Ứng dụng giả định có:
+A hypothetical application has:
 
 ```text
 t_red: p_alpha, p_beta
 t_blue: p_gamma
 
-u_viewer: project_viewer trên t_red/p_alpha
-u_editor: project_editor trên t_red/p_alpha
-u_mgr: được cấp project_viewer cho người khác tại p_alpha
+u_viewer: project_viewer on t_red/p_alpha
+u_editor: project_editor on t_red/p_alpha
+u_mgr: granted project_viewer to others at p_alpha
 
 doc_1: t_red/p_alpha, status=draft, owner=u_editor
-doc_2: t_red/p_beta,  status=draft, owner khác
+doc_2: t_red/p_beta,  status=draft, different owner
 doc_3: t_blue/p_gamma, status=restricted
 
 Endpoints:
@@ -745,82 +745,82 @@ POST   /exports
 POST   /role-assignments
 ```
 
-Code review phát hiện bốn đoạn sau:
+Code review uncovers the following four snippets:
 
 ```ts
-// 1. Đọc doc theo ID nhưng chỉ kiểm tra user đã login.
+// 1. Read doc by ID but only check user is logged in.
 if (session.userId) return db.documents.findById(documentId);
 
-// 2. Patch bất kỳ field nào nếu có project_editor.
+// 2. Patch any field if user has project_editor.
 if (roles.includes("project_editor")) return db.documents.patch(id, body);
 
-// 3. Export worker tin tenant và actor từ queue body.
+// 3. Export worker trusts tenant and actor from queue body.
 await exportAll(message.documentIds, message.tenantId, serviceCredential);
 
-// 4. Cấp role bằng quyền member:invite.
+// 4. Grant role using member:invite permission.
 await authorize(actor, "member:invite", projectId);
 await grants.add(targetUserId, roleId, tenantId);
 ```
 
-### Câu hỏi
+### Questions
 
-1. Với mỗi đoạn, xác định **subject, action, resource, context** còn thiếu hoặc chưa đáng tin.
-2. Đề xuất action taxonomy thích hợp, kể cả `document:transfer_ownership` và `role_assignment:grant`.
-3. Thiết kế một negative test cho vượt project, một cho vượt tenant, một cho self-grant, một cho worker confused deputy.
-4. Liệt kê bằng chứng cần có để release owner xác nhận mục checklist này đã đạt.
+1. For each snippet, identify which **subject, action, resource, or context** is missing or untrusted.
+2. Propose an appropriate action taxonomy, including `document:transfer_ownership` and `role_assignment:grant`.
+3. Design one negative test for cross-project, one for cross-tenant, one for self-grant, and one for worker confused deputy.
+4. List the evidence required for the release owner to confirm this checklist item is satisfied.
 
-### Gợi ý đáp án
+### Reference Answers
 
-**Đoạn 1:** Có session không đủ quyền `document:read`. Phải resolve document có tenant, project, owner rồi kiểm tra ACL/RBAC/ABAC. Test `u_viewer` đọc `doc_2` hoặc `doc_3` phải không lộ nội dung.
+**Snippet 1:** Having a session does not grant `document:read`. Must resolve the document with tenant, project, and owner, then check ACL/RBAC/ABAC. Testing `u_viewer` reading `doc_2` or `doc_3` must not expose content.
 
-**Đoạn 2:** Role `project_editor` thiếu scope và action quá rộng. Cần `document:update_metadata` cho title/description, action riêng cho owner transfer/delete/share; kiểm tra resource thuộc `p_alpha` và `status=draft`. Test sửa `doc_2`/locked bị chặn, DB không đổi.
+**Snippet 2:** Role `project_editor` lacks scope and the action is too broad. Need `document:update_metadata` for title/description, separate actions for owner transfer/delete/share; verify the resource belongs to `p_alpha` and `status=draft`. Tests editing `doc_2`/locked must be blocked, with the DB unchanged.
 
-**Đoạn 3:** Worker cần cả actor gốc và workload identity, job/grant có scope đã được server xác minh; không tin tenant/ID do message tự khai. Test trộn `doc_1` và `doc_3` trong export, xác nhận file không chứa dữ liệu tenant khác.
+**Snippet 3:** The worker needs both the initiating actor and workload identity, with a server-verified scoped job/grant; do not trust self-declared tenant/IDs from the message. Test mixing `doc_1` and `doc_3` in an export, confirming the file contains no other tenant's data.
 
-**Đoạn 4:** `member:invite` không chứng minh có quyền cấp role cụ thể. Kiểm tra `role_assignment:grant` trên role đích, target, scope và tenant, cùng self-grant/approval. Test `u_mgr` tự cấp `tenant_owner` phải Deny và không thêm assignment.
+**Snippet 4:** `member:invite` does not prove permission to grant a specific role. Check `role_assignment:grant` on the target role, target user, scope, and tenant, along with self-grant/approval. Test `u_mgr` granting `tenant_owner` to themselves must Deny and add no assignment.
 
-**Bằng chứng go-live:** action registry; subject/tenant/role provenance; resource resolver/schema; traceability endpoint→PEP; ma trận test và kết quả chạy; policy diff/approval; audit contract; owner ký nhận. Nếu một đường batch, worker hoặc admin API vẫn bỏ kiểm tra, mục này **chưa hoàn thành**.
+**Go-live evidence:** action registry; subject/tenant/role provenance; resource resolver/schema; endpoint→PEP traceability; test matrix and execution results; policy diff/approval; audit contract; owner sign-off. If any batch, worker, or admin API path still skips checks, this item is **not yet complete**.
 
-## 13. Checklist production tổng hợp
+## 13. Consolidated Production Checklist
 
-Sử dụng checklist cuối bài như một **gate kiểm tra**, không chỉ là danh sách khuyến nghị:
+Use the end-of-lesson checklist as a **verification gate**, not just a list of recommendations:
 
 ### Subject
 
-- [ ] Có định nghĩa subject type, ID namespace/issuer, trusted source, session và tenant membership.
-- [ ] Tách authenticated identity khỏi authorized permission; role có scope/tenant rõ.
-- [ ] Với service-to-service/worker, có actor gốc, executing principal và delegation đáng tin.
-- [ ] Không lấy `isAdmin`, `roles`, `subjectId` từ body/header client làm sự thật về quyền.
+- [ ] Subject type, ID namespace/issuer, trusted source, session, and tenant membership are defined.
+- [ ] Authenticated identity is separated from authorized permissions; roles have clear scope/tenant.
+- [ ] For service-to-service/workers, initiating actor, executing principal, and trusted delegation are present.
+- [ ] `isAdmin`, `roles`, and `subjectId` from client body/headers are never taken as permission truth.
 
 ### Resource
 
-- [ ] Có resource type và ID canonical, parent/owner/tenant authoritative, classification/status khi cần.
-- [ ] Create/list/search/count/export/batch/download có resource model và filter quyền đúng.
-- [ ] Không dùng ID khó đoán, kiểm tra UI hoặc gateway login thay thế object authorization.
-- [ ] Có chiến lược consistency khi resource/ACL/role thay đổi giữa check và commit.
+- [ ] Canonical resource type and ID, authoritative parent/owner/tenant, and classification/status where needed are defined.
+- [ ] Create/list/search/count/export/batch/download have a proper resource model and permission filter.
+- [ ] Hard-to-guess IDs, UI checks, or gateway login are not used as substitutes for object authorization.
+- [ ] Consistency strategy exists when resource/ACL/role changes between check and commit.
 
 ### Action
 
-- [ ] Mỗi protected operation có action registry và owner; tên không mơ hồ.
-- [ ] Tách read/update/delete/export/share/grant/revoke/approve/activate phù hợp mức rủi ro.
-- [ ] Endpoint/GraphQL/job/service được ánh xạ đúng action, không có unknown-action fallback Permit.
-- [ ] Action cấp quyền quản trị xét role đích, target, scope và quy tắc tự cấp.
+- [ ] Every protected operation has an action registry entry and owner; names are unambiguous.
+- [ ] Read/update/delete/export/share/grant/revoke/approve/activate are separated by risk level.
+- [ ] Endpoints/GraphQL/jobs/services are mapped to the right action, with no unknown-action fallback Permit.
+- [ ] Administrative privilege-granting actions evaluate target role, target, scope, and self-grant rules.
 
-### Enforcement và test
+### Enforcement and Testing
 
-- [ ] PEP dùng subject/action/resource/context tin cậy và chỉ tiếp tục khi có `Permit` hợp lệ.
-- [ ] `Deny`, `NotApplicable` cuối, `Indeterminate`, lỗi PDP/PIP và missing facts không gây side effect.
-- [ ] Obligations như MFA, masking, audit, approval được thực thi, không chỉ ghi ra từ PDP.
-- [ ] Positive/negative tests bao phủ khác project, khác tenant, resource khác, worker, revoke, cache stale và batch.
-- [ ] Integration tests kiểm tra DB, response body, file xuất và audit, không chỉ status code.
+- [ ] PEP uses trusted subject/action/resource/context and proceeds only on a valid `Permit`.
+- [ ] `Deny`, final `NotApplicable`, `Indeterminate`, PDP/PIP errors, and missing facts cause no side effects.
+- [ ] Obligations like MFA, masking, audit, and approval are enforced, not merely returned by the PDP.
+- [ ] Positive/negative tests cover cross-project, cross-tenant, different resource, worker, revocation, stale cache, and batch.
+- [ ] Integration tests verify DB, response body, exported files, and audit, not just status codes.
 
-### Vận hành
+### Operations
 
-- [ ] Audit ghi actor, action, resource, tenant, policy revision, effect và outcome có khả năng đối chiếu.
-- [ ] Có owner và versioning cho subject/resource/action contract, change review và regression CI.
-- [ ] Có release gate, bản policy đã test, monitoring, incident response và rollback có kiểm soát.
-- [ ] Bất kỳ ngoại lệ production nào đều có tài liệu chấp nhận rủi ro và người phê duyệt có thẩm quyền.
+- [ ] Audit records actor, action, resource, tenant, policy revision, effect, and reconcilable outcome.
+- [ ] Owners and versioning exist for the subject/resource/action contract, change review, and CI regression.
+- [ ] Release gate, tested policy version, monitoring, incident response, and controlled rollback are in place.
+- [ ] Any production exception has documented risk acceptance and approval from an authoritative approver.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Trước production, **“đã định nghĩa subject resource action”** có nghĩa là mỗi luồng nhạy cảm đều trả lời được **ai đang hành động, hành động chính xác là gì, tác động lên đối tượng nào và trong tenant/scope/ngữ cảnh nào** — với dữ liệu đáng tin, hợp đồng nhất quán và điểm thực thi không thể bị bỏ qua. RBAC, ABAC và ACL chỉ đưa ra quyết định đúng khi các thành phần đầu vào này được xác định đúng. Chứng cứ hoàn thành không chỉ là bảng thuật ngữ: cần **action catalog, resource resolver, identity provenance, mapping endpoint→PEP, ma trận kiểm thử âm tính, audit và xác nhận chủ sở hữu**. Nếu một đường xử lý phải suy đoán chủ thể, tài nguyên hoặc hành động, hoặc biến một kết quả không chắc chắn thành `Permit`, hệ thống **chưa đạt checklist phân quyền production**.
+Before production, **“subject, resource, and action defined”** means every sensitive flow can answer **who is acting, what the exact action is, which object is affected, and in which tenant/scope/context**—using trusted facts, a consistent contract, and an unbypassable enforcement point. RBAC, ABAC, and ACLs only make correct decisions when these input components are properly defined. Completion evidence is not merely a glossary: it requires an **action catalog, resource resolver, identity provenance, endpoint→PEP mapping, negative test matrix, audit, and owner confirmation**. If any processing path must guess the subject, resource, or action, or turns an uncertain result into `Permit`, the system **does not pass the production authorization checklist**.

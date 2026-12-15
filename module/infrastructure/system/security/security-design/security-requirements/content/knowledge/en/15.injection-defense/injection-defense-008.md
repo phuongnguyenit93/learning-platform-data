@@ -1,231 +1,231 @@
 # Path traversal
 
-## 1. Yêu cầu bảo mật cần bảo vệ tài nguyên nào?
+## 1. Which resources must security requirements protect?
 
-Path traversal là việc dữ liệu đầu vào làm thao tác tệp truy cập tới tài nguyên ngoài phạm vi mà chức năng được phép sử dụng. Tác động có thể là đọc dữ liệu, ghi đè, xóa, di chuyển hoặc xử lý một tệp không được cấp quyền.
+Path traversal occurs when input data causes a file operation to access resources outside the scope the function is permitted to use. Impact can include reading data, overwriting, deleting, moving, or processing an unauthorized file.
 
-Điểm cốt lõi không phải chỉ là xuất hiện chuỗi hai dấu chấm. Vấn đề là ai quyết định tài nguyên đích sau khi toàn bộ quá trình giải mã, phân giải đường dẫn và mở tệp hoàn tất.
+The core issue is not merely the appearance of a two-dot sequence. The issue is who determines the target resource after all decoding, path resolution, and file opening completes.
 
-OWASP mô tả các tình huống traversal qua đường dẫn tương đối, đường dẫn tuyệt đối và những cách biểu diễn khác nhau; xem [OWASP Path Traversal](https://community.owasp.org/attacks/Path_Traversal).
+OWASP describes traversal scenarios via relative paths, absolute paths, and alternative representations; see [OWASP Path Traversal](https://community.owasp.org/attacks/Path_Traversal).
 
-Trong module đặc tả yêu cầu bảo mật, một yêu cầu như “không cho phép ../” chưa đủ. Cần xác định:
+In the security requirements specification module, a requirement like “disallow ../” is insufficient. You must define:
 
-- Thao tác nào đang truy cập filesystem.
-- Vùng dữ liệu nào được phép dùng cho thao tác đó.
-- Người gọi có quyền trên đối tượng nào.
-- Đường dẫn được tạo từ nguồn nào.
-- Liên kết và thay đổi đồng thời có thể làm đích thực tế khác kết quả kiểm tra không.
-- Bằng chứng nào chứng minh tài nguyên ngoài phạm vi không bị đọc, ghi hoặc xóa.
+- Which operations access the filesystem.
+- Which storage area is permitted for each operation.
+- Which objects the caller is authorized for.
+- Which source produces the path.
+- Whether links and concurrent modifications can cause the actual target to differ from the checked result.
+- What evidence proves out-of-scope resources are not read, written, or deleted.
 
-Bài học dùng một dịch vụ báo cáo giả định. Người dùng tải báo cáo bằng mã đối tượng; server ánh xạ mã đó sang tên lưu trữ trong vùng của tenant đã được xác thực. Các đường dẫn, tên tệp và giới hạn trong bài đều phục vụ minh họa.
+This lesson uses a hypothetical report service. Users download reports by object ID; the server maps that ID to a storage name within the authenticated tenant's area. Paths, filenames, and limits in the lesson are illustrative.
 
-## 2. Phân biệt traversal với các kiểm soát liên quan
+## 2. Distinguishing traversal from related controls
 
-| Vấn đề | Câu hỏi |
+| Issue | Question |
 | --- | --- |
-| Path traversal | Đường dẫn có làm thao tác vượt phạm vi lưu trữ được phép không? |
-| Phân quyền đối tượng | Chủ thể có được truy cập báo cáo này không? |
-| Link resolution | Tên trong vùng cho phép có trỏ tới tài nguyên khác không? |
-| Race condition | Tài nguyên có thay đổi giữa lúc kiểm tra và sử dụng không? |
-| Kiểm tra nội dung | Tệp được mở có loại và nội dung được chức năng chấp nhận không? |
-| Giới hạn tài nguyên | Kích thước, số tệp hoặc thời gian xử lý có vượt ngân sách không? |
+| Path traversal | Does the path cause the operation to escape the permitted storage scope? |
+| Object authorization | Is the principal permitted to access this report? |
+| Link resolution | Can a name inside the permitted area point to another resource? |
+| Race condition | Can the resource change between check time and use time? |
+| Content validation | Does the opened file have a type and content accepted by the feature? |
+| Resource limits | Do size, file count, or processing time exceed budget? |
 
-Các kiểm soát này hỗ trợ nhau nhưng không thay thế nhau.
+These controls support one another without replacing one another.
 
-Một đường dẫn nằm trong thư mục gốc không chứng minh người dùng có quyền đọc mọi tệp trong đó. Ngược lại, mã báo cáo hợp lệ về phân quyền không làm một đường dẫn lưu trong metadata tự trở thành an toàn.
+A path residing inside the root directory does not prove the user has permission to read every file in it. Conversely, an authorized report ID does not automatically make a path stored in metadata safe.
 
-Một API dùng object storage cũng vẫn cần phân quyền và kiểm tra namespace. Tuy nhiên, không được tự động áp dụng ngữ nghĩa đường dẫn filesystem cho mọi object key: dịch vụ lưu trữ có contract riêng về key và cách sử dụng.
+An API using object storage also requires authorization and namespace checks. However, do not automatically apply filesystem path semantics to every object key: storage services have their own contracts regarding keys and usage.
 
-## 3. Lập bản đồ nguồn dữ liệu và thao tác tệp
+## 3. Mapping data sources and file operations
 
-Không chỉ endpoint tải tệp có rủi ro. Các nơi cần xác định trong thiết kế gồm:
+Download endpoints are not the only places at risk. Locations to identify in design include:
 
-| Nguồn không tin cậy | Điểm sử dụng | Rủi ro |
+| Untrusted source | Usage point | Risk |
 | --- | --- | --- |
-| Query hoặc path parameter | Mở tệp tải xuống | Đọc ngoài vùng cho phép |
-| Filename trong upload | Chọn đích ghi | Ghi đè hoặc ghi sai thư mục |
-| Entry name trong archive | Tạo tệp khi giải nén | Thoát staging directory |
-| Metadata đã lưu trước đó | Job xử lý nền | Traversal ở lần sử dụng sau |
-| Tên template hoặc tài nguyên | Resource loader | Chọn nguồn ngoài hợp đồng |
-| Tên tệp xuất báo cáo | Tạo hoặc thay thế output | Ghi sai đích hoặc đè dữ liệu khác |
-| Tên do công cụ quản trị gửi | Xóa hoặc di chuyển | Tác động tới tài nguyên vượt quyền |
+| Query or path parameter | Open file for download | Reading outside permitted area |
+| Upload filename | Choose write destination | Overwriting or writing to wrong directory |
+| Archive entry name | Create file during extraction | Escaping staging directory |
+| Previously stored metadata | Background processing job | Traversal on later use |
+| Template or resource name | Resource loader | Selecting out-of-contract source |
+| Report export filename | Create or replace output | Writing wrong target or overwriting other data |
+| Name sent by admin tool | Delete or move | Affecting resources beyond privileges |
 
-Với mỗi điểm, phải ghi rõ thao tác là đọc, tạo mới, cập nhật, xóa hay đổi tên. Một yêu cầu “chỉ được đọc trong thư mục” không bao phủ chức năng ghi hoặc cleanup dùng chung cách dựng path.
+For each site, explicitly note whether the operation reads, creates, updates, deletes, or renames. A requirement saying “only read within directory” does not cover write or cleanup functions sharing path construction logic.
 
-Sơ đồ cho dịch vụ báo cáo:
+Diagram for the report service:
 
 ```mermaid
 flowchart TD
-    A[Client gửi report ID] --> B[Xác thực và kiểm tra quyền đối tượng]
-    B --> C[Catalog phía server chọn tenant và storage key]
-    C --> D[Storage adapter áp dụng chính sách tên và filesystem]
-    D --> E[Mở đúng tài nguyên bằng cơ chế được duyệt]
-    E --> F[Trả dữ liệu theo giới hạn và audit]
+    A[Client sends report ID] --> B[Authenticate and check object authorization]
+    B --> C[Server-side catalog selects tenant and storage key]
+    C --> D[Storage adapter enforces naming and filesystem policy]
+    D --> E[Open exact resource via approved mechanism]
+    E --> F[Return data within limits and audit]
 ```
 
-Tên hiển thị của tệp là dữ liệu trình bày, không phải vị trí lưu trữ. Client không được thay report ID bằng một path tùy ý rồi kỳ vọng server chỉ thêm tên thư mục phía trước.
+A file's display name is presentation data, not a storage location. Clients must not replace a report ID with an arbitrary path expecting the server simply to prepend a directory name.
 
-## 4. Thiết kế ưu tiên: mã đối tượng thay cho đường dẫn
+## 4. Preferred design: object IDs instead of paths
 
-Một contract phù hợp cho dịch vụ ví dụ:
+A suitable contract for the example service:
 
 ```http
 GET /reports/report-example-042/content
 ```
 
-Server thực hiện các bước độc lập:
+The server executes independent steps:
 
-1. Xác định danh tính và tenant từ nguồn có thẩm quyền.
-2. Kiểm tra quyền tải report-example-042.
-3. Tra catalog để lấy storage key do server quản lý.
-4. Kiểm tra storage key theo contract nội bộ.
-5. Mở tệp bằng storage adapter tương ứng.
-6. Ghi audit theo mã đối tượng, không lộ đường dẫn tuyệt đối.
+1. Determine identity and tenant from an authoritative source.
+2. Verify permission to download report-example-042.
+3. Look up the catalog to obtain the server-managed storage key.
+4. Validate the storage key against the internal contract.
+5. Open the file through the corresponding storage adapter.
+6. Write audit logs by object ID, without exposing absolute paths.
 
-Đối chiếu với thiết kế nhận nguyên đường dẫn:
+Contrast with a design accepting raw paths:
 
 ```text
-download?path=<chuỗi do client chọn>
+download?path=<client-chosen string>
 ```
 
-Thiết kế thứ hai đòi hỏi chứng minh nhiều hơn về ngữ nghĩa path và phạm vi sử dụng. Một allowlist mã báo cáo hoặc mapping phía server giúp giảm những phần đường dẫn do người gọi kiểm soát.
+The second design demands far more proof around path semantics and usage scope. An allowlist of report IDs or server-side mapping reduces the portions of a path controlled by callers.
 
-Mã khó đoán không thay thế kiểm tra quyền. Nếu người dùng biết report ID của tenant khác, API vẫn phải từ chối theo quyền đối tượng.
+Unguessable IDs do not replace authorization checks. If a user knows another tenant's report ID, the API must still deny access based on object authorization.
 
-Catalog cũng là một ranh giới cần bảo vệ. Nếu một luồng import có thể ghi storage key tùy ý, traversal có thể xuất hiện ở job tải xuống sau đó dù request tải chỉ chứa ID.
+The catalog is also a boundary to protect. If an import flow can write arbitrary storage keys, traversal can surface later in the download job even though download requests carry only IDs.
 
-## 5. Hiểu đúng normalize, resolve và kiểm tra containment
+## 5. Properly understanding normalize, resolve, and containment checks
 
-### 5.1. Đường dẫn là cấu trúc theo filesystem
+### 5.1. Paths are filesystem-structured
 
-Các thao tác trên chuỗi không nhất thiết tương đương thao tác trên path.
+String operations do not necessarily correspond to path operations.
 
-Ví dụ một vùng cho phép:
+For example, a permitted region:
 
 ```text
 /srv/report-store/tenant-a
 ```
 
-và một vùng khác:
+and another region:
 
 ```text
 /srv/report-store/tenant-a-backup
 ```
 
-Chuỗi thứ hai bắt đầu bằng chuỗi thứ nhất, nhưng không nằm trong cây thư mục tenant-a. Do đó, kiểm tra String.startsWith trên tên đường dẫn là không đủ để chứng minh containment.
+The second string starts with the first string, yet does not lie inside the tenant-a directory tree. Therefore, checking String.startsWith on path names is insufficient to prove containment.
 
-Trong Java, Path có các thao tác theo thành phần và provider. normalize xử lý thành phần dư thừa mà không truy cập filesystem; resolve có hành vi riêng với path tuyệt đối. Xem [Java SE 17 Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html).
+In Java, Path provides component-based and provider-based operations. normalize removes redundant elements without accessing the filesystem; resolve has specific behavior for absolute paths. See [Java SE 17 Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html).
 
-### 5.2. Normalize không giải quyết symlink
+### 5.2. Normalize does not resolve symlinks
 
-Một kiểm tra lexical thường có dạng khái niệm:
+A lexical check commonly takes the conceptual form:
 
 ```text
 candidate = normalize(resolve(root, relativeInput))
-candidate phải thuộc cây root theo thành phần path
+candidate must belong to root tree by path components
 ```
 
-Điều này có thể phát hiện đường dẫn tương đối thoát root ở mức biểu diễn. Nó không chứng minh target thực tế sau khi filesystem xử lý liên kết vẫn ở trong root.
+This can catch relative paths escaping root at the representation level. It does not prove the actual target after the filesystem resolves links remains within root.
 
-Ví dụ:
+Example:
 
 ```text
 root/
   reports/
-  alias -> một thư mục ngoài root
+  alias -> a directory outside root
 ```
 
-Một tên đi qua alias có thể nhìn như nằm dưới root ở mức lexical nhưng được phân giải tới nơi khác.
+A name traversing alias may appear under root lexically yet resolve elsewhere.
 
-### 5.3. Real path vẫn có giới hạn thời điểm
+### 5.3. Real path still has point-in-time limitations
 
-Với tệp đã tồn tại, việc lấy real path có thể giúp đánh giá đích sau phân giải liên kết tại thời điểm kiểm tra. Nhưng nếu một chủ thể có thể thay thành phần filesystem trước lúc mở, kết quả kiểm tra và tài nguyên được dùng có thể khác nhau.
+For existing files, obtaining the real path helps evaluate the target after link resolution at check time. However, if a principal can swap filesystem components before opening, the checked result and accessed resource can diverge.
 
-Đây là rủi ro time-of-check to time-of-use, được mô tả tại [CWE-367](https://cwe.mitre.org/data/definitions/367.html).
+This is a time-of-check to time-of-use risk, described at [CWE-367](https://cwe.mitre.org/data/definitions/367.html).
 
-Không viết requirement rằng “toRealPath rồi mở bằng tên là tuyệt đối an toàn” nếu mô hình đe dọa cho phép thay thư mục hoặc liên kết trong khoảng đó.
+Do not write requirements claiming “toRealPath then open by name is unconditionally safe” if the threat model allows altering directories or links during that window.
 
-Với tạo mới, tệp đích chưa tồn tại nên không thể lấy real path của chính tệp theo cùng cách. Cần bảo vệ thư mục cha, cơ chế tạo tệp và quyền sửa cấu trúc thư mục.
+For new file creation, the target file does not exist yet so its own real path cannot be obtained the same way. Parent directories, file creation mechanisms, and directory modification rights must be protected.
 
-## 6. Liên kết, thư mục cha và race condition
+## 6. Links, parent directories, and race conditions
 
-### 6.1. Symlink và các dạng liên kết khác
+### 6.1. Symlinks and other link forms
 
-Một tên có thể dẫn tới tài nguyên ngoài dự kiến qua cơ chế liên kết. CWE-59 phân loại rủi ro giải quyết liên kết không đúng trước khi truy cập tệp; xem [CWE-59](https://cwe.mitre.org/data/definitions/59.html).
+A name can lead to unintended resources through link mechanisms. CWE-59 classifies improper link resolution before file access; see [CWE-59](https://cwe.mitre.org/data/definitions/59.html).
 
-Requirement cần quyết định:
+Requirements must decide:
 
-- Có cho phép symlink trong vùng dữ liệu không.
-- Ai được tạo hoặc thay liên kết.
-- Cơ chế mở có thể ngăn theo liên kết ở thành phần nào.
-- Những thư mục cha nào có thể bị thay đổi.
-- Hệ điều hành và filesystem triển khai có cơ chế tương đương nào.
+- Whether symlinks are permitted in the storage area.
+- Who may create or modify links.
+- At which components the open mechanism can prevent following links.
+- Which parent directories could be modified.
+- What equivalent mechanisms exist in the deployed OS and filesystem.
 
-Không giả định NOFOLLOW_LINKS trong một lời gọi bất kỳ tự bảo vệ mọi thành phần cha của một path nhiều cấp. Phạm vi bảo đảm phụ thuộc API và thao tác được dùng.
+Do not assume NOFOLLOW_LINKS in an arbitrary call automatically protects all parent components of a multi-level path. Scope of guarantee depends on the API and operation used.
 
-### 6.2. Directory handle thay cho việc phân giải lại từ đầu
+### 6.2. Directory handles instead of re-resolving from the top
 
-Một hướng thiết kế là mở thư mục được tin cậy rồi thao tác tương đối từ đối tượng đã mở. Java SecureDirectoryStream hỗ trợ các thao tác như vậy khi hệ điều hành và provider cung cấp; xem [Java SE 17 SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html).
+One design approach is opening a trusted directory and operating relatively from the opened handle. Java SecureDirectoryStream supports such operations when provided by the OS and filesystem provider; see [Java SE 17 SecureDirectoryStream](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html).
 
-Nếu provider không hỗ trợ, không được âm thầm đổi sang một chuỗi check-then-open rồi vẫn tuyên bố giữ nguyên bảo đảm chống race. Cần chọn một kiến trúc khác có bằng chứng, chẳng hạn storage broker chuyên dụng hoặc mô hình thư mục mà bên không tin cậy không thể sửa cấu trúc.
+If the provider lacks support, do not silently fall back to a check-then-open sequence while still claiming anti-race guarantees. Choose another architecture with evidence, such as a dedicated storage broker or a directory model where untrusted parties cannot alter structure.
 
-### 6.3. Hard link không phải symlink
+### 6.3. Hard links are not symlinks
 
-Ngăn theo symlink không tự loại bỏ mọi tình huống hard link. Nhiều tên có thể tham chiếu cùng một tệp; tên nằm trong root không tự chứng minh nội dung chỉ có một tên trong root.
+Blocking symlinks does not eliminate all hard link scenarios. Multiple names can reference the same file; a name inside root does not prove the underlying content has only one name inside root.
 
-Trên NTFS, hard link, junction và symbolic link có đặc điểm khác nhau. Microsoft mô tả các cơ chế này tại [Hard Links and Junctions](https://learn.microsoft.com/en-us/windows/win32/fileio/hard-links-and-junctions).
+On NTFS, hard links, junctions, and symbolic links have distinct characteristics. Microsoft describes these mechanisms at [Hard Links and Junctions](https://learn.microsoft.com/en-us/windows/win32/fileio/hard-links-and-junctions).
 
-Vì vậy, quyền tạo entry, mount và liên kết là một phần của thiết kế. Một process đọc báo cáo không nên có quyền tùy ý tạo liên kết tới dữ liệu nhạy cảm hoặc sửa cấu trúc kho lưu trữ.
+Thus, permissions to create entries, mounts, and links form part of the design. A report-reading process should not hold rights to arbitrarily create links to sensitive data or alter repository structure.
 
-## 7. Khác biệt Windows, Linux và các lớp giải mã
+## 7. Windows, Linux, and decoding layer differences
 
-### 7.1. Không dùng bộ lọc của một nền tảng để chứng minh nền tảng khác
+### 7.1. Do not use one platform's filter to prove another platform
 
-Contract về path phải xét môi trường triển khai thực tế. Những nhóm cần xem xét gồm:
+Path contracts must consider the actual deployment environment. Areas to inspect include:
 
-| Nhóm | Câu hỏi cần đặc tả |
+| Group | Question to specify |
 | --- | --- |
-| Dấu phân tách | Có những dạng separator nào được parser và filesystem nhận? |
-| Path tuyệt đối | Client có thể thay toàn bộ root hoặc chọn một volume khác không? |
-| Drive-relative và namespace đặc biệt | Có cách biểu diễn nào không tuân theo giả định relative thông thường? |
-| UNC hoặc network path | Có thể phát sinh truy cập mạng ngoài kho tệp không? |
-| Hoa thường và alias | Hai tên khác chuỗi có thể chỉ cùng một tài nguyên không? |
-| Tên thiết bị hoặc tên dành riêng | API có thể mở thứ không phải tệp dữ liệu thông thường không? |
-| Dấu chấm hoặc khoảng trắng cuối tên | Có lớp nào chuẩn hóa khác lớp khác không? |
+| Separators | Which separator forms are recognized by parsers and filesystems? |
+| Absolute paths | Can the client replace the entire root or select another volume? |
+| Drive-relative and special namespaces | Are there representations violating standard relative assumptions? |
+| UNC or network paths | Can network access occur outside the file store? |
+| Case sensitivity and aliases | Can two distinct strings refer to the same resource? |
+| Device or reserved names | Can the API open something other than a regular data file? |
+| Trailing dots or spaces | Does one layer normalize differently from another? |
 
-Các quy tắc tên, namespace và khác biệt filesystem của Windows được mô tả tại [Microsoft Naming Files, Paths, and Namespaces](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
+Windows naming rules, namespaces, and filesystem differences are detailed at [Microsoft Naming Files, Paths, and Namespaces](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
 
-Với NTFS, còn cần xem xét alternate data streams nếu contract cho phép tên có dấu hai chấm; xem [Microsoft File Streams](https://learn.microsoft.com/en-us/windows/win32/fileio/file-streams). Một chính sách chỉ nhìn phần mở rộng không tự kiểm soát được mọi cách chọn stream.
+On NTFS, also consider alternate data streams if the contract permits names with colons; see [Microsoft File Streams](https://learn.microsoft.com/en-us/windows/win32/fileio/file-streams). A policy inspecting only file extensions does not control all stream-selection forms.
 
-Điều này không có nghĩa mọi dạng đặc biệt đều được Java hoặc mọi API tiếp nhận. Cần kiểm chứng với đúng API, provider, hệ điều hành và filesystem được hỗ trợ.
+This does not imply every special form is accepted by Java or every API. Verify against the exact supported APIs, providers, OS, and filesystem.
 
-### 7.2. Giải mã phải có hợp đồng
+### 7.2. Decoding must have a contract
 
-Một path có thể đi qua URL decoding, parser framework, xử lý archive hoặc một bước biến đổi ứng dụng trước khi tới filesystem.
+A path may pass through URL decoding, framework parsers, archive handling, or application transformations before reaching the filesystem.
 
-Ví dụ an toàn để phân tích:
+Safe examples to analyze:
 
 ```text
 ../outside-example.txt
 %2e%2e%2foutside-example.txt
 ```
 
-Nếu một lớp kiểm tra trước giải mã còn lớp sau giải mã rồi mới mở, hai lớp đang đánh giá hai giá trị khác nhau.
+If one layer checks before decoding while a downstream layer decodes before opening, the two layers evaluate different values.
 
-Requirement cần nêu:
+Requirements must state:
 
-- Trường nào được giải mã bởi lớp nào.
-- Giá trị sau giải mã có được chuyển tiếp nguyên nghĩa không.
-- Có bước giải mã lại tại storage adapter hay không.
-- Input sai encoding hoặc không thuộc contract bị xử lý thế nào.
+- Which fields are decoded by which layer.
+- Whether post-decode values are forwarded verbatim.
+- Whether re-decoding occurs at the storage adapter.
+- How malformed encodings or out-of-contract inputs are handled.
 
-Không dùng “decode tới khi không đổi nữa” như một chuẩn hóa tổng quát. Cũng không giả định một chuỗi percent-encoded tự có ngữ nghĩa URL khi được truyền trực tiếp vào mọi filesystem API.
+Do not use “decode until unchanged” as a generic normalizer. Also do not assume a percent-encoded string automatically carries URL semantics when passed straight into any filesystem API.
 
-## 8. Ví dụ Java: mở tên lưu trữ phẳng từ thư mục đã neo
+## 8. Java example: opening flat storage names from an anchored directory
 
-Trong dịch vụ ví dụ, storage key không phải tên do client upload. Nó là tên server tạo, gồm 32 ký tự hex viết thường và phần mở rộng bin.
+In the example service, the storage key is not a client-uploaded filename. It is a server-generated name of 32 lowercase hex characters and a bin extension.
 
-Đoạn code dưới đây minh họa thao tác đọc tương đối từ SecureDirectoryStream đã được mở và kiểm soát. Nó không tự thiết lập thư mục root hoặc kiểm tra quyền đối tượng.
+The snippet below illustrates a relative read operation from an already-opened and controlled SecureDirectoryStream. It does not set up the root directory or check object authorization itself.
 
 ```java
 import java.io.IOException;
@@ -278,179 +278,179 @@ public final class StoredReportReader {
 }
 ```
 
-### Các giả định phải được giữ
+### Assumptions that must hold
 
-- Bước trước đã xác thực và kiểm tra quyền đối tượng.
-- authorizedStorageName lấy từ catalog phía server và vẫn được kiểm tra tại adapter.
-- trustedTenantDirectory trỏ đúng vùng tenant và được mở từ cấu hình có thẩm quyền.
-- Ví dụ sử dụng default filesystem; Path tạo ra phải tương thích provider của stream.
-- Thư mục và nội dung chỉ do storage service được phép quản lý.
-- Không có actor không tin cậy được tạo hard link, tệp đặc biệt hoặc thay thế cấu trúc kho.
-- Provider hỗ trợ cơ chế mở được yêu cầu; lỗi không dẫn tới fallback kém bảo đảm.
-- Caller đóng channel sau khi sử dụng và giới hạn lượng dữ liệu được trả.
+- The prior step authenticated and checked object authorization.
+- authorizedStorageName comes from the server-side catalog and is still checked at the adapter.
+- trustedTenantDirectory points to the exact tenant area and was opened from authoritative config.
+- The example uses the default filesystem; the constructed Path must match the stream's provider.
+- Directories and contents are manageable solely by the storage service.
+- No untrusted actor can create hard links, special files, or alter store structure.
+- The provider supports the required open mechanism; errors do not trigger less-secure fallbacks.
+- Callers close the channel after use and bound returned data volume.
 
-Tên phẳng giúp loại bỏ thành phần thư mục trung gian từ storage key. NOFOLLOW_LINKS tại thao tác mở này nhằm từ chối một symbolic link ở tên đích, không phải một chứng minh tổng quát rằng mọi kiểu liên kết hoặc mọi tệp trong root đều được cấp quyền.
+Flat names eliminate intermediate directory components from storage keys. NOFOLLOW_LINKS on this open operation rejects a symbolic link at the target name, not a general proof that all link types or all files in root are authorized.
 
-Đoạn code không xác minh file type sau khi mở và không ngăn một actor có quyền quản trị kho thay tệp bằng hard link hoặc một loại tài nguyên khác. Những rủi ro đó phải được loại trừ hoặc xử lý bằng cơ chế filesystem và quyền vận hành đã nêu; không được triển khai code riêng lẻ rồi bỏ qua các giả định.
+The snippet does not verify file type after opening and does not stop an actor with store-admin rights from replacing a file via hard link or another resource type. Those risks must be eliminated or mitigated via the filesystem mechanisms and operational privileges noted above; never deploy isolated code while ignoring its assumptions.
 
-### Vì sao không dùng filename upload?
+### Why not use the upload filename?
 
-Tên upload phục vụ hiển thị có thể chứa khoảng trắng, Unicode hoặc chuỗi trông như đường dẫn. Nó không cần quyết định storage location.
+An upload name for display can contain spaces, Unicode, or path-like strings. It does not need to dictate storage location.
 
-OWASP khuyến nghị quản lý tên lưu trữ và vị trí tệp, kết hợp quyền filesystem cùng giới hạn upload; xem [File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+OWASP recommends managing storage names and file locations, combined with filesystem permissions and upload limits; see [File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
 
-Một tên hiển thị hợp lệ không tự trở thành path hợp lệ. Khi đưa tên vào Content-Disposition hoặc HTML, còn phải xử lý theo ngữ cảnh đầu ra tương ứng.
+A valid display name does not automatically become a valid path. When placing names into Content-Disposition or HTML, apply handling for those respective output contexts.
 
-## 9. Tạo mới, ghi đè, đổi tên và xóa cần requirement riêng
+## 9. Creation, overwrite, rename, and deletion need separate requirements
 
-### 9.1. Tạo mới
+### 9.1. Creation
 
-Nếu use case chỉ cho tạo tệp mới, phải dùng cơ chế tạo thất bại khi tên đã tồn tại thay vì kiểm tra tồn tại rồi ghi bằng một thao tác khác.
+If a use case permits only creating new files, use an operation that fails if the name already exists rather than checking existence then writing in a separate operation.
 
-Trong Java, CREATE_NEW có ngữ nghĩa kiểm tra và tạo nguyên tử đối với tên đích theo contract của API; xem [Java SE 17 Files.newByteChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html).
+In Java, CREATE_NEW provides atomic check-and-create semantics for the target name per the API contract; see [Java SE 17 Files.newByteChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html).
 
-Cơ chế này không tự bảo vệ thư mục cha chưa được kiểm soát, không cấp quyền người dùng và không giới hạn dung lượng. Nó là một phần của hợp đồng thao tác ghi, không phải giải pháp traversal độc lập.
+This mechanism does not protect an uncontrolled parent directory, grant user permissions, or bound disk usage. It is one part of a write-operation contract, not a standalone traversal solution.
 
-### 9.2. Ghi đè hoặc thay thế
+### 9.2. Overwrite or replacement
 
-Nếu nghiệp vụ cho thay báo cáo, cần xác định:
+If business logic allows replacing a report, define:
 
-- Đối tượng và phiên bản nào được phép thay.
-- Việc thay thế có thể theo link hay không.
-- Quyền tạo tên mới và thay tên cũ thuộc actor nào.
-- Có cần publish nguyên tử hay chấp nhận trạng thái trung gian.
-- Lỗi giữa chừng giữ lại phiên bản nào.
+- Which objects and versions may be replaced.
+- Whether replacement can follow links.
+- Which actor holds rights to create the new name and swap the old name.
+- Whether atomic publishing is required or intermediate states are acceptable.
+- Which version stays on mid-operation failure.
 
-Không dùng TRUNCATE_EXISTING hoặc một thao tác thay thế rộng chỉ vì client gửi lại cùng filename.
+Do not use TRUNCATE_EXISTING or broad replacement simply because a client re-submitted the same filename.
 
-### 9.3. Xóa và cleanup
+### 9.3. Deletion and cleanup
 
-Lệnh xóa cũng phải dựa trên đối tượng đã được cấp quyền hoặc staging do chính job tạo. Không để chuỗi lỗi, archive entry hoặc tên client trở thành root cho cleanup đệ quy.
+Delete commands must also rely on authorized objects or job-created staging areas. Do not let error strings, archive entries, or client names become the root for recursive cleanup.
 
-Một kiểm soát tải xuống an toàn không bảo vệ được hệ thống nếu nhánh lỗi sau đó xóa một thư mục được dựng từ cùng input chưa tin cậy.
+A safe download control does not protect the system if an error branch subsequently deletes a directory constructed from the same untrusted input.
 
-Bằng chứng của use case ghi/xóa cần kiểm tra cả việc không thay đổi tệp nằm ngoài vùng, không chỉ kiểm tra response có báo lỗi hay không.
+Evidence for write/delete use cases must verify files outside the area are unchanged, not merely whether the response returned an error.
 
-## 10. Path traversal trong giải nén archive
+## 10. Path traversal in archive extraction
 
-Tên entry của ZIP hoặc định dạng archive khác là dữ liệu không tin cậy. Một entry có thể yêu cầu vị trí ngoài thư mục giải nén, trùng đích với entry khác hoặc biểu diễn liên kết tùy định dạng và thư viện.
+Entry names inside ZIP or other archive formats are untrusted data. An entry can request locations outside the extraction directory, collide with another entry's target, or represent links depending on format and library.
 
-Đặc tả giải nén của hệ thống ví dụ chọn:
+The example system's extraction specification chooses:
 
-1. Tạo staging mới trong vùng riêng do service quản lý.
-2. Không cho bên ngoài sửa thư mục staging và các thành phần cha.
-3. Giới hạn số entry, độ sâu, độ dài tên và tổng dữ liệu sau giải nén.
-4. Từ chối entry tuyệt đối, entry thoát root và dạng tên ngoài contract.
-5. Từ chối symlink, hard link hoặc entry đặc biệt nếu định dạng có thể biểu diễn chúng.
-6. Không tự sửa entry nguy hiểm thành tên khác rồi tiếp tục mà không có contract rõ ràng.
-7. Không ghi đè một entry đã được tạo trước đó.
-8. Xử lý collision theo semantics của filesystem đích, kể cả khác biệt hoa thường hoặc alias được hỗ trợ.
-9. Theo dõi lượng byte thực tế được giải nén, không chỉ tin kích thước khai báo.
-10. Chỉ publish kết quả khi toàn bộ điều kiện đạt; khi lỗi chỉ cleanup staging thuộc job đó.
+1. Create fresh staging in an isolated service-managed area.
+2. Prohibit external modification of staging and parent directories.
+3. Bound entry count, nesting depth, name length, and total post-extraction data.
+4. Reject absolute entries, root-escaping entries, and out-of-contract name forms.
+5. Reject symlinks, hard links, or special entries if the format can represent them.
+6. Do not silently rewrite dangerous entries to other names and continue without an explicit contract.
+7. Do not overwrite an already-created entry.
+8. Handle collisions per target filesystem semantics, including case differences or supported aliases.
+9. Track actual extracted bytes rather than trusting declared sizes.
+10. Publish results only when all checks pass; on failure clean up only that job's staging.
 
-Nếu cho phép thư mục con, phải bảo vệ từng bước tạo và mở bên dưới root. Kiểm tra một lần bằng normalize rồi mở bằng path không đủ khi một entry trước đó có thể tạo liên kết mà entry sau đi qua.
+If subdirectories are permitted, protect every creation and open step beneath root. Checking once with normalize then opening by path is insufficient when an earlier entry can create a link that a later entry traverses.
 
-Một archive không có traversal vẫn có thể tạo tải lớn. Ngược lại, giới hạn tổng kích thước không chứng minh các tệp được ghi đúng vùng. Hai nhóm yêu cầu phải có bằng chứng riêng.
+An archive free of traversal can still cause heavy load. Conversely, capping total size does not prove files were written inside the right region. Both requirement groups need separate evidence.
 
-Không chạy giải nén với quyền có thể ghi mã ứng dụng, cấu hình hoặc vùng dữ liệu của tenant khác.
+Never run extraction with privileges able to overwrite application code, configuration, or another tenant's data area.
 
-## 11. Bộ yêu cầu bảo mật có thể giao triển khai
+## 11. Actionable security requirements set
 
-| ID | Yêu cầu của dịch vụ báo cáo | Owner | Bằng chứng dự kiến |
+| ID | Report service requirement | Owner | Expected evidence |
 | --- | --- | --- | --- |
-| PT-01 | Endpoint nhận report ID, không nhận path filesystem tùy ý | API team | Contract và request ngoài grammar |
-| PT-02 | Mỗi thao tác kiểm tra quyền trên report và tenant trước truy cập | Authorization team | Report khác tenant bị từ chối |
-| PT-03 | Storage key do server quản lý và được kiểm tra tại adapter | Storage team | Metadata lỗi không dẫn tới mở path tùy ý |
-| PT-04 | Root lưu trữ lấy từ cấu hình có thẩm quyền | Platform team | Không có nguồn request thay root |
-| PT-05 | Cơ chế mở bảo vệ chính sách link và race của use case | Storage và platform team | Ca symlink, thay tên và provider thực tế |
-| PT-06 | Tạo mới không ghi đè; thay thế có contract riêng | Storage team | Tên đã tồn tại không bị thay ngoài ý muốn |
-| PT-07 | Đường đi giải mã và chuẩn hóa được xác định thống nhất | API và integration team | Dạng encoded không đổi nghĩa ở lớp sau |
-| PT-08 | Giải nén giữ mọi thao tác trong staging được kiểm soát | Import team | Entry bất thường không tạo tệp ngoài vùng |
-| PT-09 | Process có quyền filesystem tối thiểu | Platform team | Quyền đọc, ghi và mount theo vai trò |
-| PT-10 | Lỗi không lộ root tuyệt đối hoặc nội dung tệp ngoài phạm vi | API và observability team | Response, log và tracing đã lọc |
-| PT-11 | Các thao tác ghi, xóa, rename và cleanup dùng cùng ranh giới | Service owner | Ca lỗi không làm đổi tệp ngoài vùng |
-| PT-12 | Có ngân sách kích thước, số lượng và thời gian xử lý | Platform và domain team | Các ca vượt giới hạn bị chặn có kiểm soát |
+| PT-01 | Endpoints accept report ID, not arbitrary filesystem paths | API team | Contract and out-of-grammar request tests |
+| PT-02 | Every operation checks permissions on report and tenant prior to access | Authorization team | Cross-tenant reports denied |
+| PT-03 | Storage keys are server-managed and validated at the adapter | Storage team | Corrupted metadata does not open arbitrary paths |
+| PT-04 | Storage roots come from authoritative configuration | Platform team | No request source alters root |
+| PT-05 | Open mechanism enforces the use case's link and race policy | Storage and platform teams | Symlink, rename, and real provider cases |
+| PT-06 | New creation does not overwrite; replacement has a separate contract | Storage team | Existing names are not unintentionally overwritten |
+| PT-07 | Decoding and normalization paths are uniformly defined | API and integration teams | Encoded forms do not change meaning at later layers |
+| PT-08 | Extraction keeps all operations inside controlled staging | Import team | Anomalous entries create no files outside area |
+| PT-09 | Processes hold least-privilege filesystem permissions | Platform team | Read, write, and mount permissions per role |
+| PT-10 | Errors do not expose absolute roots or out-of-scope file contents | API and observability teams | Filtered responses, logs, and tracing |
+| PT-11 | Write, delete, rename, and cleanup operations share the same boundary | Service owner | Error cases do not alter files outside area |
+| PT-12 | Budgets exist for size, count, and processing time | Platform and domain teams | Over-limit cases blocked in controlled fashion |
 
-Không đóng PT-05 chỉ bằng một unit test chuỗi ../. Requirement đó phụ thuộc quyền thư mục, API mở tệp và filesystem triển khai.
+Do not close PT-05 solely with a unit test on `../` strings. That requirement depends on directory permissions, file-opening APIs, and deployed filesystems.
 
-Cũng không đóng PT-02 chỉ vì storage key không có separator. Hai tệp hợp lệ trong cùng root vẫn có thể thuộc hai chủ thể khác nhau.
+Nor close PT-02 solely because storage keys contain no separators. Two valid files inside the same root can still belong to two different principals.
 
-## 12. Ví dụ đặc tả hoàn chỉnh cho tải báo cáo
+## 12. Complete example specification for report downloads
 
 ```yaml
 id: PT-DOWNLOAD-01
-title: Chỉ mở báo cáo đã được cấp quyền trong kho tenant
-scope: API tải nội dung báo cáo
+title: Open only authorized reports within tenant store
+scope: Report content download API
 untrustedInput:
   name: reportId
-  meaning: Mã đối tượng, không phải filesystem path
+  meaning: Object ID, not a filesystem path
 trustedMapping:
-  source: Catalog phía server
+  source: Server-side catalog
   fields:
     - tenant
     - storageName
     - objectVersion
 requiredBehavior:
-  - Kiểm tra quyền trên report và tenant
-  - Kiểm tra storageName theo grammar của kho
-  - Mở từ thư mục tenant đã được xác định có thẩm quyền
-  - Không theo symbolic link tại tên đích theo cơ chế được duyệt
-  - Không fallback sang mở path trực tiếp khi cơ chế không hỗ trợ
-  - Giới hạn dữ liệu trả và đóng tài nguyên sau sử dụng
-  - Không lộ đường dẫn tuyệt đối trong lỗi
+  - Check permissions on report and tenant
+  - Validate storageName against store grammar
+  - Open from authoritatively resolved tenant directory
+  - Do not follow symbolic links at target name via approved mechanism
+  - Do not fall back to direct path opening when mechanism unsupported
+  - Bound returned data and close resources after use
+  - Do not expose absolute paths in errors
 environmentInvariants:
-  - Actor không tin cậy không được sửa cấu trúc kho
-  - Chính sách hard link và tệp đặc biệt được thực thi
+  - Untrusted actors cannot modify store structure
+  - Hard link and special file policies are enforced
 evidence:
-  - Đúng report được trả cho người có quyền
-  - Report khác tenant bị từ chối
-  - Metadata lỗi không mở tài nguyên ngoài kho
-  - Các ca liên kết và cạnh tranh không vượt ranh giới cam kết
-owner: Storage team và authorization team
+  - Exact report returned to authorized principal
+  - Cross-tenant report denied
+  - Malformed metadata does not open out-of-store resources
+  - Link and concurrency cases do not cross committed boundary
+owner: Storage team and authorization team
 ```
 
-Đoạn YAML là nội dung requirement minh họa. Nó không tự cung cấp một sandbox hoặc cấu hình filesystem.
+The YAML snippet is illustrative requirement content. It does not by itself provide a sandbox or filesystem configuration.
 
-Điều kiện nghiệm thu phải giữ đúng phạm vi cam kết. Nếu một cơ chế chỉ bảo vệ khi người dùng không có quyền sửa thư mục, giả định đó phải hiện diện trong requirement và có bằng chứng vận hành.
+Acceptance criteria must maintain exact committed scope. If a mechanism protects only when users lack permission to edit directories, that assumption must appear in the requirement alongside operational evidence.
 
-## 13. Thiết kế tiêu chí kiểm chứng
+## 13. Designing verification criteria
 
-Tạo môi trường thử nghiệm với root riêng, một tệp hợp lệ trong root và một tệp sentinel vô hại ngoài root. Sentinel giúp quan sát việc đọc hoặc thay đổi ngoài phạm vi mà không dùng dữ liệu thật.
+Create a test environment with an isolated root, a valid file inside root, and a benign sentinel file outside root. The sentinel lets you observe out-of-scope reads or mutations without using real data.
 
-| Mã | Tình huống | Kết quả yêu cầu | Bằng chứng |
+| ID | Scenario | Required outcome | Evidence |
 | --- | --- | --- | --- |
-| V-01 | Report hợp lệ và chủ thể có quyền | Trả đúng phiên bản theo contract | Nội dung hoặc digest thử nghiệm |
-| V-02 | Report tồn tại nhưng thuộc tenant khác | Từ chối | Không mở file ngoài quyền |
-| V-03 | Input trông như path tương đối | Không được dùng làm storage path | Quyết định tại API và adapter |
-| V-04 | Input path tuyệt đối hoặc namespace ngoài contract | Từ chối trước thao tác tệp | Không có truy cập ngoài kho |
-| V-05 | Dạng encoded và double-encoded | Không có thay đổi nghĩa ở lớp sau | Giá trị qua từng bước giải mã đã khai báo |
-| V-06 | Path có tiền tố chuỗi giống root nhưng khác thành phần | Không được chấp nhận bởi kiểm tra chuỗi đơn thuần | Kết quả containment |
-| V-07 | Tên đích là symlink tới sentinel | Không đọc sentinel | Kết quả mở và dấu vết đọc |
-| V-08 | Một thành phần cha có thể bị thay đổi | Không vượt bảo đảm race đã cam kết | Ca cạnh tranh trong môi trường cô lập |
-| V-09 | Provider không hỗ trợ cơ chế mở yêu cầu | Từ chối hoặc dùng giải pháp đã được phê duyệt | Không có fallback âm thầm |
-| V-10 | Tên tạo mới đã tồn tại | Không bị ghi đè | Nội dung tệp trước và sau |
-| V-11 | Archive entry thoát staging hoặc là liên kết bị cấm | Giải nén thất bại theo contract | Không có tệp ngoài staging |
-| V-12 | Hai archive entry collision trên filesystem đích | Không thay thế dữ liệu ngoài policy | Danh sách đích thực tế |
-| V-13 | Lỗi giữa lúc ghi hoặc giải nén | Chỉ cleanup vùng job sở hữu | Sentinel và dữ liệu lân cận nguyên vẹn |
-| V-14 | Metadata lưu trước chứa storage key sai | Bị adapter chặn khi dùng | Không truy cập ngoài root |
-| V-15 | Input quá dài, sai encoding hoặc có NUL | Lỗi có kiểm soát | Không làm crash hoặc lộ stack trace |
-| V-16 | Mỗi hệ điều hành/filesystem được hỗ trợ | Hành vi đúng contract tại nền tảng đó | Kết quả theo môi trường |
+| V-01 | Valid report and authorized principal | Returns exact version per contract | Test content or digest |
+| V-02 | Report exists but belongs to another tenant | Denied | Out-of-scope file not opened |
+| V-03 | Input resembling a relative path | Not used as storage path | Decision at API and adapter |
+| V-04 | Absolute path or out-of-contract namespace input | Rejected before file operations | No out-of-store access |
+| V-05 | Encoded and double-encoded forms | No meaning shift at later layers | Values across declared decode steps |
+| V-06 | Path sharing string prefix with root but different component | Not accepted by naive string check | Containment result |
+| V-07 | Target name is a symlink to sentinel | Sentinel not read | Open result and read trace |
+| V-08 | A parent component can be mutated | Committed race guarantee not broken | Concurrency test in isolated environment |
+| V-09 | Provider lacks required open mechanism | Fails or uses approved alternative | No silent fallback |
+| V-10 | Creation target already exists | Not overwritten | File contents before and after |
+| V-11 | Archive entry escapes staging or is a forbidden link | Extraction fails per contract | No files outside staging |
+| V-12 | Two archive entries collide on target filesystem | Data not replaced outside policy | Actual target listing |
+| V-13 | Error mid-write or mid-extraction | Cleans up only job-owned area | Sentinel and neighboring data intact |
+| V-14 | Previously stored metadata holds invalid storage key | Blocked by adapter on use | No access outside root |
+| V-15 | Over-long, malformed-encoding, or NUL input | Controlled failure | No crash or stack trace leak |
+| V-16 | Each supported OS/filesystem | Contract-compliant behavior on that platform | Environment-specific results |
 
-Không khẳng định một payload thành công trên mọi nền tảng. Một số input bị framework từ chối trước filesystem; ca đó chỉ chứng minh lớp tiếp nhận đã chặn input tương ứng.
+Do not claim a single payload works across all platforms. Some inputs are rejected by the framework before the filesystem; such cases prove only that the ingestion layer blocked that input.
 
-Với kiểm tra ghi và xóa, chỉ nhìn response là chưa đủ. Phải đối chiếu trạng thái tệp ngoài vùng trước và sau, kể cả nhánh cleanup khi exception xảy ra.
+For write and delete checks, inspecting only the response is insufficient. Compare out-of-area file state before and after, including cleanup branches when exceptions occur.
 
-Với race, một lần không tái hiện không chứng minh không có race. Bằng chứng nên gồm thiết kế cơ chế mở và quyền filesystem, bên cạnh các ca thử có cạnh tranh.
+For race conditions, failing to reproduce once does not prove absence of a race. Evidence should combine open-mechanism design and filesystem permissions alongside concurrent test cases.
 
-Bảng trên là kế hoạch kiểm chứng của bài học, không phải báo cáo đã chạy kiểm thử trên một deployment cụ thể.
+The table above is this lesson's verification plan, not a report of executed tests on a specific deployment.
 
-## 14. Quyền tối thiểu, logging và phục hồi
+## 14. Least privilege, logging, and recovery
 
-Service đọc báo cáo nên được cấp quyền đọc đúng kho cần thiết. Credential, cấu hình ứng dụng và tệp thực thi cần được tách khỏi vùng người dùng có thể tạo hoặc thay đổi.
+The report-reading service should be granted read access solely to the required store. Credentials, application configs, and executables must be separated from areas users can create or alter.
 
-Container hoặc một root riêng không tự chứng minh không còn traversal. Cần xem các mount, quyền process và tài nguyên mà process thực sự có thể tiếp cận.
+A container or isolated root does not by itself prove traversal is impossible. Inspect mounts, process privileges, and resources the process can actually reach.
 
-Audit có thể lưu:
+Audit logs may record:
 
 ```json
 {
@@ -464,33 +464,33 @@ Audit có thể lưu:
 }
 ```
 
-Không cần trả đường dẫn tuyệt đối cho client để họ hiểu rằng yêu cầu không được phép. Không ghi nguyên dữ liệu bí mật đã đọc nhầm vào log trong quá trình xử lý lỗi.
+Returning absolute paths to clients is unnecessary for them to understand a request is unauthorized. Do not record mistakenly read secret data in logs during error handling.
 
-Khi phát hiện một sink có thể traversal:
+When a potentially traversable sink is discovered:
 
-1. Xác định các thao tác đọc, ghi, xóa và cleanup dùng sink đó.
-2. Chặn hoặc giới hạn đường vào trong phạm vi cần thiết.
-3. Đánh giá dữ liệu đã bị đọc, tệp có thể đã bị thay và quyền process.
-4. Sửa cơ chế mapping, mở tệp và quyền thư mục theo đúng nguyên nhân.
-5. Nếu có ghi ngoài vùng, đối chiếu tính toàn vẹn và phục hồi theo nguồn đáng tin cậy.
-6. Xử lý credential bị ảnh hưởng khi có rủi ro chúng đã bị đọc hoặc thay.
-7. Kiểm chứng lại các đường xử lý nền và nhánh lỗi liên quan.
+1. Identify all read, write, delete, and cleanup operations using that sink.
+2. Block or restrict entry paths within needed scope.
+3. Assess data read, files potentially altered, and process privileges.
+4. Fix mapping, file-opening mechanics, and directory permissions at the root cause.
+5. If out-of-area writes occurred, verify integrity and restore from trusted sources.
+6. Handle affected credentials when risk of exposure or tampering exists.
+7. Re-verify related background paths and error branches.
 
-Thay một regex mà không kiểm tra symlink, metadata và cleanup có thể để lại những đường truy cập cùng bản chất.
+Changing a regex without checking symlinks, metadata, and cleanup can leave equivalent access paths open.
 
-## 15. Những kết luận cần tránh
+## 15. Conclusions to avoid
 
-| Kết luận | Điểm còn thiếu |
+| Conclusion | What is missing |
 | --- | --- |
-| “Chặn ../ là đủ” | Đường tuyệt đối, giải mã, link và semantics nền tảng |
-| “normalize rồi thì chắc chắn trong root” | Normalize không phân giải filesystem |
-| “startsWith chuỗi root là containment” | Tiền tố văn bản không phải quan hệ thư mục |
-| “toRealPath rồi mở sau là không thể race” | Cấu trúc có thể thay giữa kiểm tra và sử dụng |
-| “NOFOLLOW_LINKS chặn mọi kiểu liên kết” | Phạm vi API, thành phần cha và hard link khác nhau |
-| “Mã tệp ngẫu nhiên thay kiểm tra quyền” | Người dùng vẫn có thể biết mã đối tượng khác |
-| “Filename có đuôi pdf thì chỉ là tệp dữ liệu” | Tên không chứng minh vị trí, loại và nội dung tài nguyên |
-| “Archive không quá lớn thì giải nén an toàn” | Tên entry và liên kết vẫn có thể thoát vùng |
-| “Chạy trong container thì không cần kiểm tra path” | Mount và quyền process vẫn quyết định tác động |
-| “Lỗi tải đã bị chặn nên cleanup chắc an toàn” | Cleanup là thao tác độc lập cần ranh giới riêng |
+| “Blocking ../ is enough” | Absolute paths, decoding, links, and platform semantics |
+| “Normalized so definitely inside root” | Normalize does not resolve the filesystem |
+| “startsWith root string proves containment” | String prefix is not directory membership |
+| “toRealPath then open later cannot race” | Structure can change between check and use |
+| “NOFOLLOW_LINKS blocks all link types” | API scope, parent components, and hard links differ |
+| “Random filenames replace permission checks” | Users can still learn other object IDs |
+| “Filename ends in pdf so it's just data” | Name does not prove location, type, or content |
+| “Archive isn't too big so extraction is safe” | Entry names and links can still escape |
+| “Running in a container removes path checks” | Mounts and process privileges still govern impact |
+| “Download error was blocked so cleanup is safe” | Cleanup is an independent operation needing its own boundary |
 
-Một yêu cầu chống path traversal hoàn chỉnh gắn mã đối tượng, quyền truy cập, mapping lưu trữ, ngữ nghĩa filesystem và thao tác mở thực tế vào cùng một hợp đồng. Thành công được chứng minh bằng việc tài nguyên ngoài phạm vi không bị tác động, không chỉ bằng việc một chuỗi đầu vào đáng ngờ bị từ chối.
+A complete anti-path-traversal requirement binds object IDs, access permissions, storage mappings, filesystem semantics, and actual open operations into one contract. Success is proven by demonstrating out-of-scope resources remain untouched, not merely by rejecting a suspicious input string.

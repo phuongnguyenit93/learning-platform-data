@@ -1,6 +1,6 @@
-# Không dùng client credentials để đại diện user tùy ý
+# Do not use client credentials to arbitrarily represent users
 
-Một dịch vụ `reporting-worker` cần đọc báo cáo từ `orders-api`. Nó xác thực bằng OAuth 2.0 **Client Credentials Grant** và được Authorization Server cấp access token với `client_id=reporting-worker`, `scope=reports:read`. Một lập trình viên sau đó muốn dùng chính token ấy để phê duyệt hoàn tiền “thay người dùng”:
+A service `reporting-worker` needs to read reports from `orders-api`. It authenticates using the OAuth 2.0 **Client Credentials Grant** and receives an access token with `client_id=reporting-worker`, `scope=reports:read`. A developer later tries using that same token to approve a refund "on behalf of a user":
 
 ~~~http
 POST /users/user-742/refunds/refund-81/approve HTTP/1.1
@@ -12,34 +12,34 @@ Content-Type: application/json
 {"approvedBy":"user-742"}
 ~~~
 
-Nếu Resource Server chỉ kiểm chữ ký token rồi tin `X-User-Id` hay `approvedBy` từ request, `reporting-worker` có thể **giả danh bất kỳ người dùng nào**. Không có bằng chứng user-742 vừa đăng nhập, ủy quyền hoặc thực hiện phê duyệt. Đây là lỗi **đồng nhất danh tính dịch vụ với danh tính người dùng**.
+If the Resource Server only validates the token signature and trusts `X-User-Id` or `approvedBy` from the request, `reporting-worker` can **impersonate any user**. There is zero proof that `user-742` recently logged in, consented, or executed the approval. This is the flaw of **conflating service identity with user identity**.
 
-**Client Credentials Grant xác thực OAuth client và cấp quyền cho client theo chính sách; nó không tự tạo một phiên đăng nhập người dùng.** Một service có thể được tổ chức cấp quyền thực hiện công việc máy–máy, nhưng không được tự chọn `sub=user-admin` hoặc `act_as=user-742` rồi coi đó là quyền người dùng.
+**The Client Credentials Grant authenticates an OAuth client and grants permissions to that client per policy; it does not create a user login session.** A service may be authorized by an organization to perform machine-to-machine work, yet must never pick `sub=user-admin` or `act_as=user-742` and treat it as user authorization.
 
-Bài thuộc chương **Client credentials** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Trọng tâm là ranh giới danh tính khi cấp và sử dụng token OAuth 2.0/OIDC, ý nghĩa `sub`/`client_id`, JWT/opaque token, audience/scope/tenant, token exchange/ủy quyền, kiểm quyền tại Resource Server, lưu trữ, thu hồi và phòng chống token bị đánh cắp/phát lại.
+This lesson belongs to the **Client credentials** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. It focuses on identity boundaries when issuing and consuming OAuth 2.0/OIDC tokens, the meaning of `sub`/`client_id`, JWT/opaque tokens, audience/scope/tenant, token exchange/delegation, Resource Server authorization, storage, revocation, and preventing token theft/replay.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Client Credentials Grant là **service-to-service authorization**, không phải chứng minh end user đã xác thực.
-2. Phân biệt **Resource Owner**, OAuth Client, Authorization Server, Resource Server, **service principal**, **user principal** và **actor** trong delegation.
-3. Phân tích `client_id`, `sub`, `iss`, `aud`, `scope`, `act` và các claims tùy biến mà không đồng nhất application với user.
-4. Phát hiện lỗ hổng giả danh qua `X-User-Id`, `user_id` trong body/query, token request `sub` tự khai và role/tenant mapping sai.
-5. Thiết kế service authorization với **scope, audience, tenant, resource, operation** và object-level policy.
-6. Chọn flow phù hợp khi thật sự cần quyền người dùng: **Authorization Code + PKCE/OIDC** hoặc delegation/token exchange đã được AS chấp thuận.
-7. Xây dựng policy, ví dụ Java/Spring Security, audit actor và negative tests chống giả danh/BOLA/IDOR.
-8. Quản lý bảo mật access token, client secret/private key, revoke và sự cố credential exposure.
+1. Explain why the Client Credentials Grant is **service-to-service authorization**, not proof that an end user authenticated.
+2. Distinguish **Resource Owner**, OAuth Client, Authorization Server, Resource Server, **service principal**, **user principal**, and **actor** in delegation.
+3. Analyze `client_id`, `sub`, `iss`, `aud`, `scope`, `act`, and custom claims without equating an application with a user.
+4. Detect impersonation vulnerabilities via `X-User-Id`, `user_id` in bodies/queries, self-declared `sub` in token requests, and flawed role/tenant mappings.
+5. Design service authorization using **scope, audience, tenant, resource, operation**, and object-level policies.
+6. Choose the right flow when user permissions are genuinely needed: **Authorization Code + PKCE/OIDC** or AS-approved delegation/token exchange.
+7. Implement policies, Java/Spring Security examples, actor auditing, and negative tests against impersonation/BOLA/IDOR.
+8. Manage access token security, client secrets/private keys, revocation, and credential-exposure incidents.
 
-## 2. Định nghĩa Client Credentials Grant và ranh giới
+## 2. Definition and boundaries of the Client Credentials Grant
 
-Theo **RFC 6749 `4.4**, Client Credentials Grant dành cho **confidential client** dùng danh tính của mình để yêu cầu access token. Nó áp dụng khi client hành động **thay mặt chính nó** hoặc đối với tài nguyên mà authorization đã được **sắp xếp trước** với Authorization Server và resource owner/chủ thể có thẩm quyền.
+Per **RFC 6749 §4.4**, the Client Credentials Grant is for a **confidential client** using its own identity to request an access token. It applies when the client acts **on its own behalf** or accesses resources whose authorization has been **pre-arranged** with the Authorization Server and resource owner/authority.
 
-Điều đó **không có nghĩa**:
+This **does not mean**:
 
-> Một service biết client secret thì được tự chọn user ID bất kỳ để có quyền của người đó.
+> A service knowing a client secret can pick any arbitrary user ID to exercise that user's permissions.
 
-### 2.1. Luồng máy–máy
+### 2.1. Machine-to-machine flow
 
 ~~~mermaid
 sequenceDiagram
@@ -49,46 +49,46 @@ sequenceDiagram
     participant RS as Reports Resource Server
     participant DB as Report Data
     S->>AS: POST /token, grant_type=client_credentials, client auth
-    AS->>AS: Kiểm client, grant, resource, scope, service policy
+    AS->>AS: Check client, grant, resource, scope, service policy
     AS-->>S: Access token aud=reports-api, scope=reports:read
     S->>RS: GET /reports/summary, Bearer access token
-    RS->>RS: Kiểm token và service permission/tenant
-    RS->>DB: Truy vấn báo cáo được phép
-    DB-->>RS: Kết quả
+    RS->>RS: Verify token and service permission/tenant
+    RS->>DB: Query permitted reports
+    DB-->>RS: Result
     RS-->>S: Response
 ~~~
 
-**Không có bước xác thực user qua browser**. Authorization Server xác thực client và đánh giá service policy. Resource Server bảo vệ báo cáo, không tự suy ra có user đang điều khiển worker.
+**There is no browser user authentication step**. The Authorization Server authenticates the client and evaluates service policy. The Resource Server protects reports without assuming a human user is driving the worker.
 
-### 2.2. Quyền được cấp trước không đồng nghĩa giả danh
+### 2.2. Pre-arranged permissions do not justify impersonation
 
-| Tình huống | Đánh giá | Lý do |
+| Scenario | Assessment | Reason |
 |---|---|---|
-| `reporting-worker` đọc báo cáo tổng hợp theo service grant | Phù hợp khi được cấp quyền | Service hành động dưới danh tính chính nó. |
-| `backup-agent` sao lưu tài nguyên theo tenant grant do admin cấp | Có thể phù hợp | Quyền thuộc service account, có scope/tenant/audit. |
-| Service gửi `user_id=admin` để AS phát token như admin | **Không** | Client tự chọn user, không có authentication/delegation proof. |
-| Client credentials token được RS coi như mọi user đã đăng nhập | **Không** | Bỏ kiểm user context và authorization. |
-| Service gọi endpoint “system export” được policy cho phép | Có thể phù hợp | Audit actor là service, target resource rõ. |
-| Service dùng token exchange với subject token hợp lệ và delegation policy | Có thể phù hợp **qua flow khác** | AS phải kiểm subject/actor/grant/scope/audience. |
+| `reporting-worker` reads aggregate reports under a service grant | Appropriate when permitted | Service acts under its own identity. |
+| `backup-agent` backs up resources under an admin-granted tenant grant | Can be appropriate | Permissions belong to service account, with scope/tenant/auditing. |
+| Service sends `user_id=admin` so AS mints a token as admin | **No** | Client self-selects a user with zero authentication/delegation proof. |
+| Client credentials token treated by RS as any logged-in user | **No** | Bypasses user context and authorization checks. |
+| Service calls a policy-approved "system export" endpoint | Can be appropriate | Audit actor is the service, target resource is explicit. |
+| Service uses token exchange with a valid subject token and delegation policy | Can be appropriate **via another flow** | AS verifies subject/actor/grant/scope/audience. |
 
-**Không nói Client Credentials “không bao giờ liên quan resource owner”**: trong doanh nghiệp, chủ thể có thẩm quyền có thể **cấu hình quyền máy–máy trước**. Nhưng quyền đó **không cho service tùy tiện giả danh một end user**.
+**Never say Client Credentials "never involves a resource owner"**: in enterprises, an authorized party **pre-configures machine-to-machine permissions**. However, those permissions **never let a service arbitrarily impersonate an end user**.
 
-## 3. Vai trò OAuth và principal: application khác user
+## 3. OAuth roles and principals: applications differ from users
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **Resource Owner** | Tổ chức quản lý dữ liệu hoặc user có thẩm quyền | Chủ thể có thể cho phép truy cập protected resource. |
-| **OAuth Client** | `reporting-worker` | Ứng dụng yêu cầu và sử dụng token. |
-| **Service principal** | `SERVICE:reporting-worker` | Danh tính dịch vụ được AS/policy công nhận. |
-| **End-user principal** | `USER:user-742` | Danh tính user có nguồn xác thực/ủy quyền phù hợp. |
-| **Authorization Server** | `https://login.example.com` | Kiểm client và grant rồi phát token. |
-| **Resource Server** | `orders-api` | Kiểm token và quyền trên dữ liệu. |
-| **Record owner** | `order.owner_user_id=user-742` | Quan hệ dữ liệu/nghiệp vụ, không phải OAuth client identity. |
-| **Delegated actor** | `support-service` hành động trong delegation chain | Bên thực thi theo chính sách delegation được chứng thực. |
+| **Resource Owner** | Data-managing organization or authorized user | Entity capable of authorizing access to protected resources. |
+| **OAuth Client** | `reporting-worker` | Application requesting and consuming tokens. |
+| **Service principal** | `SERVICE:reporting-worker` | Service identity recognized by AS/policies. |
+| **End-user principal** | `USER:user-742` | User identity backed by proper authentication/authorization sources. |
+| **Authorization Server** | `https://login.example.com` | Authenticates clients/grants and issues tokens. |
+| **Resource Server** | `orders-api` | Verifies tokens and enforces data permissions. |
+| **Record owner** | `order.owner_user_id=user-742` | Data/business relationship, not an OAuth client identity. |
+| **Delegated actor** | `support-service` acting within a delegation chain | Executor acting under an attested delegation policy. |
 
-### 3.1. Vì sao cần typed principal?
+### 3.1. Why are typed principals needed?
 
-`sub=742` không đủ để biết `742` là user hay service. Một mô hình diễn giải rõ:
+`sub=742` is not enough to tell whether `742` is a user or a service. An unambiguous model:
 
 ~~~text
 Trusted principal:
@@ -105,11 +105,11 @@ Decision:
   principal type + principal id + tenant + action + resource
 ~~~
 
-`principal_type` nếu được dùng là **custom claim/hợp đồng nội bộ**, không phải claim bắt buộc của OAuth. Một hệ thống có thể tách token profile, audiences hoặc dùng mapping client/grant đã được AS xác minh. **Không lấy principal type từ `X-Principal-Type` hoặc body do caller gửi.**
+`principal_type`, if used, is a **custom claim/internal contract**, not a mandatory standard OAuth claim. A system may instead separate token profiles, audiences, or use AS-verified client/grant mappings. **Never read principal type from `X-Principal-Type` or caller-sent bodies.**
 
-### 3.2. Người cấu hình job không phải người đang thực thi
+### 3.2. Who configured a job is not who is executing it
 
-Giả sử admin tạo cron job vào hôm trước:
+Suppose an admin created a cron job the day before:
 
 ~~~text
 executing_principal = SERVICE:reporting-worker
@@ -118,13 +118,13 @@ operation           = reports:generate
 tenant              = tenant-beta
 ~~~
 
-Không được chuyển nó thành `executing_principal=USER:admin-12` hay `auth_time=now`. Audit phải phân biệt **người cấu hình**, **dịch vụ thực thi** và **đối tượng bị tác động**. Nếu nghiệp vụ đòi quyền ủy quyền theo user vẫn còn hiệu lực lúc job chạy, cần thiết kế delegated grant riêng, không chỉ giữ một user ID lịch sử.
+Never turn this into `executing_principal=USER:admin-12` or `auth_time=now`. Audits must separate **who configured it**, **which service executed it**, and **which objects were affected**. If business logic requires user-delegated permissions still active at run time, design an explicit delegated grant rather than storing a historical user ID.
 
-## 4. `client_id` và `sub` không phải bí danh của nhau
+## 4. `client_id` and `sub` are not aliases for one another
 
-### 4.1. JWT access token dành cho service
+### 4.1. Service JWT access token
 
-Ví dụ JWT access token được AS cấp theo profile hệ thống:
+Example JWT access token issued by the AS per system profile:
 
 ~~~json
 {
@@ -140,20 +140,20 @@ Ví dụ JWT access token được AS cấp theo profile hệ thống:
 }
 ~~~
 
-Đây là **payload minh họa chưa ký**, không phải token sử dụng được. Trong JWT Profile for OAuth 2.0 Access Tokens (**RFC 9068**), trường `sub` của access token cấp bằng Client Credentials thường được khuyến nghị tương ứng với định danh client, và có quy tắc cụ thể theo profile.
+This is an **unsigned illustrative payload**, not a usable token. In the JWT Profile for OAuth 2.0 Access Tokens (**RFC 9068**), the `sub` field of an access token issued via Client Credentials is typically recommended to match the client identifier, with profile-specific rules.
 
-- `iss`: AS phát token.
-- `sub`: subject theo token profile, ở ví dụ là **service principal**.
-- `client_id`: OAuth client nhận grant, không phải một user tùy ý.
-- `aud`: Resource Server được nhận token (`reports-api`).
-- `scope`: phạm vi quyền do AS cấp, không tự cho phép mọi tenant/bản ghi.
-- `iat`/`nbf`/`exp`: điều kiện thời gian; `jti` có thể định danh token.
+- `iss`: AS issuing the token.
+- `sub`: subject per token profile, here a **service principal**.
+- `client_id`: OAuth client receiving the grant, not an arbitrary user.
+- `aud`: Resource Server receiving the token (`reports-api`).
+- `scope`: AS-granted permission scope, not automatically covering all tenants/records.
+- `iat`/`nbf`/`exp`: time constraints; `jti` can identify the token.
 
-**Không có claim `user-742`**, và không được suy ra nó từ request headers.
+**There is no `user-742` claim**, and it must never be inferred from request headers.
 
-### 4.2. Token liên quan user qua Authorization Code flow
+### 4.2. User-associated token via Authorization Code flow
 
-Một access token khác có thể được cấp sau khi `user-742` đăng nhập/ủy quyền:
+A different access token might be issued after `user-742` logs in and consents:
 
 ~~~json
 {
@@ -168,21 +168,21 @@ Một access token khác có thể được cấp sau khi `user-742` đăng nh�
 }
 ~~~
 
-Ở đây `sub=user-742` theo user-associated grant/profile, nhưng `client_id=shop-bff` vẫn là ứng dụng. **Không gọi client ID là user ID**, hoặc ngược lại. User token vẫn cần kiểm tenant, scope, quyền trên từng đơn.
+Here `sub=user-742` per the user-associated grant/profile, while `client_id=shop-bff` remains the application. **Never call a client ID a user ID**, or vice versa. User tokens still require tenant, scope, and per-order permission checks.
 
-### 4.3. Không phân loại bằng phép so sánh chuỗi
+### 4.3. Do not classify principals via string equality
 
 ~~~java
-// SAI: không đủ chứng minh principal là SERVICE.
+// WRONG: insufficient to prove the principal is SERVICE.
 boolean isService = jwt.getSubject()
     .equals(jwt.getClaimAsString("client_id"));
 ~~~
 
-`sub == client_id` có thể phù hợp một profile nhưng không đủ phân loại bảo mật độc lập. Cần **issuer + token profile + client/grant mapping** và, nếu hệ thống thiết kế, trusted `principal_type` claim do AS phát. Một user và service có thể trùng chuỗi ID; ghép key danh tính cùng **issuer và principal type**.
+`sub == client_id` may fit one profile yet is insufficient for independent security classification. Require **issuer + token profile + client/grant mapping**, and if designed by your system, an AS-issued trusted `principal_type` claim. A user and a service could share an ID string; key identities with **issuer and principal type**.
 
-### 4.4. Opaque token cũng có vấn đề tương tự
+### 4.4. Opaque tokens face the same issue
 
-Resource Server dùng **OAuth Token Introspection (RFC 7662)** có thể nhận:
+A Resource Server using **OAuth Token Introspection (RFC 7662)** might receive:
 
 ~~~json
 {
@@ -196,11 +196,11 @@ Resource Server dùng **OAuth Token Introspection (RFC 7662)** có thể nhận:
 }
 ~~~
 
-Ngoài `active`, các fields tùy AS và hợp đồng. `active=true` **không xác thực một end user**; API còn phải kiểm audience, scope, tenant, principal type và resource policy. JWT hay opaque chỉ là định dạng token; không tự giải quyết authorization.
+Beyond `active`, fields depend on the AS and contract. `active=true` **does not authenticate an end user**; the API must still verify audience, scope, tenant, principal type, and resource policies. JWT vs opaque is merely token format; neither replaces authorization.
 
-### 4.5. `act` khác `sub` và `client_id`
+### 4.5. `act` differs from `sub` and `client_id`
 
-Token được AS cấp trong một mô hình **delegation/token exchange** có thể chứa actor:
+A token issued by the AS in a **delegation/token exchange** model may include an actor:
 
 ~~~json
 {
@@ -214,11 +214,11 @@ Token được AS cấp trong một mô hình **delegation/token exchange** có 
 }
 ~~~
 
-Ví dụ là **payload minh họa**, không đủ chứng minh delegation. Theo RFC 8693, `act` có thể diễn tả bên **đang hành động**; `sub` là subject có quyền được biểu diễn. Client không được tự dựng claim `act` và coi nó là được AS/RS tin. **`act` không mặc nhiên có trong mọi token exchange**; policy quyết định việc delegation, impersonation và cách diễn giải.
+This example is an **illustrative payload**, not proof of valid delegation. Per RFC 8693, `act` expresses the party **currently acting**, while `sub` is the subject whose permissions are represented. Clients must never construct their own `act` claim expecting AS/RS trust. **`act` is not automatically present in every token exchange**; policy governs delegation, impersonation, and interpretation.
 
-## 5. HTTP Client Credentials Grant đúng ngữ nghĩa
+## 5. HTTP Client Credentials Grant with accurate semantics
 
-Confidential client xác thực với AS/token endpoint rồi xin access token:
+A confidential client authenticates at the AS/token endpoint and requests an access token:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -232,7 +232,7 @@ scope=reports%3Aread&
 resource=https%3A%2F%2Fapi.example.com%2Freports
 ~~~
 
-Body xuống dòng để dễ đọc; request thực phải là một form được encode hợp lệ qua HTTPS. `resource` chỉ áp dụng theo **RFC 8707** nếu AS hỗ trợ; AS quyết định audience dựa trên policy.
+Line breaks in the body are for readability; real requests must be properly form-encoded over HTTPS. `resource` applies per **RFC 8707** only if supported by the AS; the AS decides audience from policy.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -248,24 +248,24 @@ Pragma: no-cache
 }
 ~~~
 
-Ở đây **không có trường chuẩn `user_id`, `username` hoặc `act_as` tự cho client chọn user**. Client secret chỉ dùng xác thực **client**, không phải mọi end user.
+Notice there are **no standard `user_id`, `username`, or `act_as` fields letting the client pick a user**. The client secret authenticates only the **client**, not every end user.
 
-### 5.1. Authorization Server phải kiểm
+### 5.1. What the Authorization Server must check
 
-1. Client được đăng ký **confidential**, active và được dùng `client_credentials`.
-2. Client authentication qua phương thức đã đăng ký: `client_secret_basic`, `private_key_jwt`, mTLS hoặc cơ chế hỗ trợ.
-3. Resource/audience và scopes được phép cho chính client/service grant.
-4. Tenant/organization binding nếu grant có ranh giới đa tenant.
-5. Access token phát hành đúng issuer, audience, scope, TTL, token profile và sender constraint khi áp dụng.
-6. Client bị khóa/revoke hoặc policy thay đổi thì không tiếp tục cấp token trái quy định.
+1. Client is registered as **confidential**, active, and permitted `client_credentials`.
+2. Client authentication via registered method: `client_secret_basic`, `private_key_jwt`, mTLS, or supported mechanism.
+3. Resource/audience and scopes are permitted specifically for that client/service grant.
+4. Tenant/organization bindings if the grant spans multi-tenant boundaries.
+5. Issued access token matches issuer, audience, scope, TTL, token profile, and sender constraints when applicable.
+6. Disabled/revoked clients or changed policies block further out-of-policy issuance.
 
-**Biết client secret không có nghĩa được mọi scope**. Mỗi `client_id` chỉ có quyền do AS/RS cấu hình.
+**Knowing the client secret does not grant every scope**. Each `client_id` holds only the permissions configured on the AS/RS.
 
-### 5.2. Vì sao thường không có refresh token?
+### 5.2. Why is there usually no refresh token?
 
-Theo **RFC 6749 `4.4.3**, refresh token **SHOULD NOT** được cấp trong Client Credentials Grant. Confidential client có thể **xác thực lại với AS** để xin access token khác khi token cũ hết hạn. Không coi TTL access token là một “phiên đăng nhập user”. Profile/provider riêng nếu có refresh token cần được đánh giá chặt, không phải mặc định của grant này.
+Per **RFC 6749 §4.4.3**, a refresh token **SHOULD NOT** be issued in the Client Credentials Grant. A confidential client can **re-authenticate to the AS** to obtain a new access token when the old one expires. Never treat access token TTL as a "user login session." Any custom profile/provider issuing refresh tokens requires strict scrutiny, not treating it as the grant's default.
 
-### 5.3. Sai phạm: đưa user ID vào token request
+### 5.3. Violation: passing a user ID in the token request
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -280,29 +280,29 @@ tenant_id=tenant-anpha&
 act_as=admin
 ~~~
 
-`user_id`/`act_as` ở đây **không là bằng chứng xác thực/delegation chuẩn** của Client Credentials Grant. AS không được dùng chúng để tạo token `sub=user-admin`. AS có thể từ chối tham số không hợp lệ theo chính sách hoặc bỏ qua an toàn; **tuyệt đối không nâng thành user token** chỉ từ request.
+`user_id`/`act_as` here are **not standard authentication/delegation proofs** in the Client Credentials Grant. The AS must never use them to mint a `sub=user-admin` token. The AS may reject invalid parameters per policy or safely ignore them; **never promote to a user token** based on request parameters alone.
 
-### 5.4. Phân biệt khi BFF có user grant
+### 5.4. Contrast with a BFF holding a user grant
 
-Confidential BFF có thể xác thực tại token endpoint bằng client secret **trong Authorization Code + PKCE** đã có grant liên quan user. Nhưng **user identity** đến từ authorization transaction/AS, không phải từ client secret.
+A confidential BFF can authenticate at the token endpoint with its client secret **during Authorization Code + PKCE** for a user-involved grant. However, the **user identity** comes from the authorization transaction/AS, not from the client secret.
 
-Không biến Client Credentials flow thành user flow bằng cách ghép `user=...` rồi tin rằng OAuth đã xác thực user.
+Never turn a Client Credentials flow into a user flow by passing `user=...` and pretending OAuth authenticated the user.
 
-## 6. Các mẫu giả danh phải chặn
+## 6. Impersonation patterns that must be blocked
 
-| Mẫu nguy hiểm | Lỗ hổng | Cách đúng |
+| Dangerous pattern | Vulnerability | Right approach |
 |---|---|---|
-| `grant_type=client_credentials&sub=user-742` | Client tự chọn subject. | AS ấn định service subject theo grant. |
-| `X-User-Id: user-742` đi cùng service token | Header tự khai bị xem là user proof. | Nếu cần, chỉ xem như **target user** sau kiểm service policy. |
-| JSON `approvedBy=user-742` | Giả mạo người phê duyệt/audit actor. | Server set actor từ verified principal. |
-| Query `impersonate=admin` | Cờ giả danh không có authority. | Impersonation policy có approval/step-up/audit riêng. |
-| Decode `sub` rồi chọn principal dựa trên tên ID | User/service trùng chuỗi gây nhầm quyền. | Typed principal theo issuer/profile. |
-| Service token gọi endpoint chỉ cho user | Service bypass user-only authorization. | Từ chối SERVICE principal, yêu cầu user grant khi cần. |
-| Service tự ký JWT có `act` | Claim không được AS tin cậy phát hành. | Token exchange/ủy quyền theo AS policy. |
-| Token `aud=reports-api` dùng tại `payments-api` | Sai audience, token substitution. | RS kiểm audience; client xin token đúng resource. |
-| Truyền `X-Forwarded-User` giữa microservices tự do | Identity spoofing qua trusted-looking header. | Trust boundary rõ, bỏ header chưa chứng thực, dùng delegation context phù hợp. |
+| `grant_type=client_credentials&sub=user-742` | Client picks subject itself. | AS assigns service subject per grant. |
+| `X-User-Id: user-742` sent with service token | Self-declared header treated as user proof. | If needed, treat strictly as **target user** after service policy checks. |
+| JSON `approvedBy=user-742` | Spoofs approver/audit actor. | Server sets actor from verified principal. |
+| Query `impersonate=admin` | Impersonation flag lacking authority. | Dedicated impersonation policy with approvals/step-up/audits. |
+| Decode `sub` and look up principal by ID name | User/service string collision causes privilege confusion. | Typed principals scoped by issuer/profile. |
+| Service token calls user-only endpoint | Service bypasses user-only authorization. | Reject `SERVICE` principal; require user grant when needed. |
+| Service self-signs JWT with `act` | Claim not issued by trusted AS. | Token exchange/delegation per AS policy. |
+| Token `aud=reports-api` used at `payments-api` | Wrong audience, token substitution. | RS validates audience; client requests resource-specific token. |
+| Freely passing `X-Forwarded-User` between microservices | Identity spoofing via trusted-looking header. | Clear trust boundaries, strip unattested headers, use proper delegation context. |
 
-### 6.1. User ID trong request vẫn có thể là dữ liệu mục tiêu
+### 6.1. A user ID in a request can still be target data
 
 ~~~http
 POST /support/tickets/581/assign HTTP/1.1
@@ -313,7 +313,7 @@ Content-Type: application/json
 {"assigneeUserId":"user-742"}
 ~~~
 
-`assigneeUserId` là **người được phân công ticket**, không phải caller. Resource Server phải xác minh `support-service` có quyền `support:tickets:assign` đối với tenant/ticket và assignee hợp lệ. Audit:
+`assigneeUserId` is the **ticket assignee**, not the caller. The Resource Server must verify `support-service` holds `support:tickets:assign` permission for that tenant/ticket and that the assignee is valid. Audit:
 
 ~~~text
 actor_type  = SERVICE
@@ -323,38 +323,38 @@ target_user = user-742
 target_id   = ticket-581
 ~~~
 
-**Không** ghi `actor_id=user-742` chỉ vì JSON chứa giá trị đó.
+**Never** log `actor_id=user-742` simply because the JSON contained that value.
 
-### 6.2. Nội bộ hoặc mTLS không có nghĩa user đã xác thực
+### 6.2. Internal network or mTLS does not mean a user authenticated
 
-Kubernetes namespace, IP nội bộ hoặc mTLS client certificate có thể xác định **dịch vụ gửi request**, không phải end user. Header `X-User-Id` do upstream gửi chỉ có thể đáng tin nếu có **gateway contract và cơ chế chống spoofing rõ ràng**; ngay cả vậy cần biết user đã được xác thực theo flow nào và service có quyền đại diện hay không.
+Kubernetes namespaces, internal IPs, or mTLS client certificates identify the **calling service**, not an end user. An upstream-sent `X-User-Id` header can only be trusted under an **explicit gateway contract and anti-spoofing guarantees**; even then, you must know which flow authenticated the user and whether the service is permitted to act on their behalf.
 
-**Network trust không thay user authorization.**
+**Network trust does not replace user authorization.**
 
-## 7. Resource Server dùng typed principal và object-level policy
+## 7. Resource Server enforces typed principals and object-level policies
 
-Mỗi request tới Resource Server phải vượt qua các phép kiểm độc lập:
+Every request reaching the Resource Server must pass independent checks:
 
-1. Access token đúng **issuer và token purpose/profile**.
-2. Chữ ký JWT/thuật toán được kiểm bằng khóa tin cậy, hoặc introspection opaque từ AS tin cậy.
-3. `aud` chứa audience API đích; `exp`/`nbf` và trạng thái cần thiết còn hợp lệ.
-4. `scope`/permission đủ cho operation; **principal type** được xác minh.
-5. Service được phép truy cập **tenant và resource cụ thể**, không chỉ được quyền chung “đọc”.
-6. Sender-constrained token có DPoP/mTLS proof được kiểm tại RS nếu áp dụng.
-7. Không tin request field `userId` để thay authenticated principal.
+1. Access token matches **trusted issuer and token purpose/profile**.
+2. JWT signature/algorithm verified with trusted keys, or opaque introspection from a trusted AS.
+3. `aud` contains the target API's audience; `exp`/`nbf` and required state remain valid.
+4. `scope`/permissions suffice for the operation; **principal type** is verified.
+5. Service is authorized for the **specific tenant and resource**, not merely generic "read" access.
+6. Sender-constrained tokens verify DPoP/mTLS proofs at the RS when applicable.
+7. Never trust a request field `userId` to replace the authenticated principal.
 
-### 7.1. USER và SERVICE có endpoint policy khác nhau
+### 7.1. `USER` and `SERVICE` have distinct endpoint policies
 
-| Endpoint | USER principal | SERVICE principal |
+| Endpoint | `USER` principal | `SERVICE` principal |
 |---|---|---|
-| `GET /me/orders` | Subject user theo token; lọc ownership/ACL. | **Từ chối** nếu “me” không có nghĩa với service. |
-| `GET /orders/{id}` | Kiểm user scope, tenant, ACL. | Chỉ cho service đã cấp quyền trên tenant/resource, không mặc định. |
-| `POST /orders/{id}/cancel` | Kiểm user permission, trạng thái, step-up nếu cần. | Service cần quyền **system cancel** riêng, không mượn role user. |
-| `POST /batch/reports/generate` | Có thể yêu cầu admin user. | `reporting-worker` theo service grant/tenant. |
-| `POST /users/{id}/reset-password` | Self-service theo flow user thích hợp. | Chỉ service admin chuyên biệt nếu có policy nghiêm ngặt/audit. |
-| `GET /tenants/{tenant}/exports` | Kiểm membership/role user. | Kiểm service-tenant grant độc lập. |
+| `GET /me/orders` | Token user subject; filter by ownership/ACL. | **Reject** because "me" makes no sense for a service. |
+| `GET /orders/{id}` | Check user scope, tenant, ACL. | Only for services granted explicit tenant/resource access, never by default. |
+| `POST /orders/{id}/cancel` | Check user permission, state, step-up if needed. | Service needs dedicated **system cancel** permission, never borrowing user roles. |
+| `POST /batch/reports/generate` | May require admin user. | `reporting-worker` under service grant/tenant. |
+| `POST /users/{id}/reset-password` | Self-service per user flow. | Dedicated admin service only under strict policy/audits. |
+| `GET /tenants/{tenant}/exports` | Check user membership/role. | Check independent service-tenant grant. |
 
-### 7.2. Tenant boundary không được suy ra từ audience
+### 7.2. Tenant boundaries must not be inferred from audience
 
 ~~~text
 Issuer:             https://login.example.com
@@ -365,11 +365,11 @@ Allowed tenant:     tenant-beta
 Requested resource: /tenants/tenant-anpha/reports
 ~~~
 
-**Phải từ chối** nếu service không được phép tenant Anpha, dù JWT đúng chữ ký/audience/scope. `aud` xác định API đích, không chỉ định tất cả tổ chức mà API lưu dữ liệu.
+**Must be rejected** if the service is disallowed from tenant Anpha, even though the JWT passes signature/audience/scope checks. `aud` identifies the target API, not every organization whose data the API stores.
 
-### 7.3. SQL tránh BOLA/IDOR đối với service principal
+### 7.3. SQL preventing BOLA/IDOR for service principals
 
-**Không an toàn** khi chỉ biết order ID:
+**Unsafe** when querying by order ID alone:
 
 ~~~sql
 SELECT id, total, tenant_id
@@ -377,7 +377,7 @@ FROM orders
 WHERE id = :orderId;
 ~~~
 
-Một mô hình kiểm quyền gắn service với tenant:
+A permission-checking model tying the service to its tenant:
 
 ~~~sql
 SELECT o.id, o.total, o.tenant_id
@@ -391,17 +391,17 @@ WHERE o.id = :orderId
   AND p.status = 'ACTIVE';
 ~~~
 
-Đây là schema minh họa. `trustedServicePrincipal` phải đến từ token/identity mapping đã xác minh; tenant từ request phải được đối chiếu với quyền service thật. Có thể cần thêm object ACL, trạng thái resource và RLS. **Service scope không tự thay kiểm quyền tenant/bản ghi**.
+This is an illustrative schema. `trustedServicePrincipal` must come from verified token/identity mappings; the requested tenant must be checked against real service permissions. Object ACLs, resource state, and RLS may also be needed. **Service scope does not replace tenant/record authorization**.
 
-### 7.4. Khi không xác định được principal type, hãy fail closed
+### 7.4. When principal type cannot be determined, fail closed
 
-Nếu token không có bằng chứng đáng tin cho principal type/grant, RS **không suy đoán user** từ header, email hoặc client ID. Từ chối có mã lỗi phù hợp và audit metadata an toàn. Hỗ trợ hệ thống legacy bằng cách chấp nhận “có token là có quyền user” chỉ kéo dài lỗ hổng.
+If a token lacks trusted proof of its principal type/grant, the RS **must never guess a user** from headers, emails, or client IDs. Reject with appropriate error codes and safe audit metadata. Keeping legacy systems running by assuming "any valid token implies user permissions" only perpetuates vulnerabilities.
 
-## 8. Khi cần làm thay user: dùng flow có bằng chứng ủy quyền
+## 8. When acting on behalf of a user is needed: use a flow with proof of authorization
 
-Một yêu cầu hợp pháp có thể là: người dùng đăng nhập, bấm “Thanh toán”, và Orders Service cần gọi Payments API **theo quyền được ủy quyền từ người dùng**. Điều này đòi **user-associated authorization context**, không chỉ client secret của Orders Service.
+A legitimate requirement might be: a user logs in, clicks "Pay," and Orders Service must call Payments API **using permissions delegated by that user**. This requires **user-associated authorization context**, not just Orders Service's client secret.
 
-### 8.1. User hiện diện: Authorization Code + PKCE/OIDC
+### 8.1. User present: Authorization Code + PKCE/OIDC
 
 ~~~mermaid
 sequenceDiagram
@@ -411,26 +411,26 @@ sequenceDiagram
     participant C as Web BFF / OAuth Client
     participant AS as Authorization Server / OP
     participant RS as Orders API
-    U->>B: Chọn đăng nhập
-    B->>C: Bắt đầu authorization flow
-    C-->>B: Redirect với state và PKCE challenge
+    U->>B: Choose login
+    B->>C: Initiate authorization flow
+    C-->>B: Redirect with state and PKCE challenge
     B->>AS: Authorization request
-    AS->>U: Xác thực và consent khi cần
-    U-->>AS: Hoàn tất authentication/authorization
-    AS-->>B: Redirect với authorization code
+    AS->>U: Authenticate and consent as needed
+    U-->>AS: Complete authentication/authorization
+    AS-->>B: Redirect with authorization code
     B->>C: Callback code + state
-    C->>AS: Đổi code + PKCE + client auth nếu confidential
-    AS-->>C: Access token liên quan user grant
+    C->>AS: Exchange code + PKCE + client auth if confidential
+    AS-->>C: Access token tied to user grant
     C->>RS: Bearer token aud=orders-api
-    RS->>RS: Kiểm token và user/tenant/record policy
-    RS-->>C: Đơn hàng được phép
+    RS->>RS: Verify token and user/tenant/record policy
+    RS-->>C: Permitted orders
 ~~~
 
-Trong Authorization Code flow, user identity đến từ **AS và authorization transaction** được xác minh. BFF có thể đồng thời dùng client secret để xác thực **ứng dụng** tại token endpoint. Nhưng client secret **không quyết định `sub=user-742`**; subject đó đến từ user grant.
+In the Authorization Code flow, user identity comes from the **verified AS and authorization transaction**. The BFF may simultaneously use its client secret to authenticate the **application** at the token endpoint. However, the client secret **does not establish `sub=user-742`**; that subject comes from the user grant.
 
-OIDC `id_token` để OIDC Client xác minh authentication user, **không phải access token của Resource Server**. Orders API phải nhận access token đúng `iss`, `aud`, `scope` và mục đích.
+An OIDC `id_token` lets the OIDC Client verify user authentication; **it is not a Resource Server access token**. Orders API must receive an access token with the right `iss`, `aud`, `scope`, and purpose.
 
-### 8.2. Service gọi tiếp API khác: Token Exchange
+### 8.2. Service calling another API: Token Exchange
 
 ~~~text
 User token T1:
@@ -438,12 +438,12 @@ User token T1:
   aud=orders-api
   scope=orders:read
 
-Orders Service cần gọi Payments API:
-  Không forward T1 đến payments-api nếu audience sai.
-  Không gọi client_credentials rồi thêm sub=user-742.
+Orders Service needs to call Payments API:
+  Do not forward T1 to payments-api if audience mismatches.
+  Do not call client_credentials and inject sub=user-742.
 ~~~
 
-Nếu AS hỗ trợ, **OAuth 2.0 Token Exchange (RFC 8693)** cho phép client/service gửi **subject token** đã được kiểm, có thể thêm **actor token**, để xin token mới cho audience/scope khác. AS phải kiểm quyền của subject, actor/client, delegation/impersonation policy và resource đích.
+When supported by the AS, **OAuth 2.0 Token Exchange (RFC 8693)** allows a client/service to present a verified **subject token**, optionally plus an **actor token**, to request a new token for a different audience/scope. The AS must verify subject permissions, actor/client permissions, delegation/impersonation policies, and the target resource.
 
 ~~~mermaid
 sequenceDiagram
@@ -452,14 +452,14 @@ sequenceDiagram
     participant AS as Authorization Server
     participant P as Payments Resource Server
     O->>AS: Token exchange, subject_token + client auth
-    AS->>AS: Kiểm subject, actor, grant, scope, audience
-    AS-->>O: Delegated token aud=payments-api nếu được phép
-    O->>P: Access token dành cho Payments API
-    P->>P: Kiểm iss, aud, scope, actor/subject và quyền
-    P-->>O: Cho phép hoặc từ chối
+    AS->>AS: Verify subject, actor, grant, scope, audience
+    AS-->>O: Delegated token aud=payments-api if permitted
+    O->>P: Access token intended for Payments API
+    P->>P: Check iss, aud, scope, actor/subject, and permissions
+    P-->>O: Allow or deny
 ~~~
 
-Một request minh họa (cần AS hỗ trợ và client được cấp quyền exchange):
+An illustrative request (requires AS support and client exchange permissions):
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -474,11 +474,11 @@ resource=https%3A%2F%2Fapi.example.com%2Fpayments&
 scope=payments%3Aread
 ~~~
 
-**Không có bảo đảm yêu cầu sẽ thành công.** AS phải kiểm subject token, client có quyền exchange, target resource và permission. RFC 8693 có thể biểu diễn **delegation hoặc impersonation** theo chính sách cụ thể, nhưng không cho một client credentials token tự động giả danh bất kỳ user.
+**There is no guarantee the request will succeed.** The AS must verify the subject token, whether the client is permitted to exchange it, the target resource, and permissions. RFC 8693 can express **delegation or impersonation** per explicit policy, never allowing a client credentials token to arbitrarily impersonate any user.
 
-### 8.3. Claim `act` không phải vé vượt quyền
+### 8.3. The `act` claim is not an authorization bypass pass
 
-Token delegation có thể chứa:
+A delegation token might contain:
 
 ~~~json
 {
@@ -492,14 +492,14 @@ Token delegation có thể chứa:
 }
 ~~~
 
-- `sub`: subject của token theo profile.
-- `act`: actor đang hành động nếu profile sử dụng actor claim.
-- `client_id`: OAuth client liên quan đến việc xin token; không tự đồng nghĩa `act`.
-- `aud`: API được nhận token.
+- `sub`: token subject per profile.
+- `act`: acting party when the profile uses actor claims.
+- `client_id`: OAuth client involved in acquiring the token; not automatically identical to `act`.
+- `aud`: API permitted to receive the token.
 
-Đây chỉ là cấu trúc minh họa; **AS phải thực sự kiểm delegation/actor**. Resource Server phải validate toàn token, token purpose và policy. Một API có thể cấm delegated service actor ở thao tác nhạy cảm dù `sub` là user.
+This is an illustrative structure only; **the AS must genuinely verify delegation/actors**. The Resource Server must validate the full token, token purpose, and policy. An API may forbid delegated service actors on sensitive actions even when `sub` is a user.
 
-### 8.4. Job định kỳ không cần giả user
+### 8.4. Scheduled jobs do not need to fake a user
 
 ~~~text
 actor_type   = SERVICE
@@ -510,24 +510,24 @@ grant_source = organization_service_policy
 configured_by_user_id = admin-12 (historical metadata)
 ~~~
 
-`configured_by_user_id` là người **đã tạo lịch** và phải được kiểm ở thời điểm cấu hình, không chứng minh người đó đang xác thực lúc job chạy. Nếu nghiệp vụ cần quyền user còn hiệu lực ở thời điểm chạy, phải có delegated/offline authorization được quản lý và thu hồi, không chỉ lưu user ID.
+`configured_by_user_id` records who **scheduled the job** and must be authorized at configuration time; it does not prove that person is authenticating when the job runs. If business rules require live user-delegated permissions at execution time, use managed, revocable delegated/offline authorization instead of just storing a user ID.
 
-## 9. AS không được lấy subject từ client credentials request
+## 9. The AS must never take `subject` from a client credentials request
 
-### 9.1. Bảng ranh giới dữ liệu tin cậy
+### 9.1. Trusted data boundary table
 
-| Thuộc tính | Nguồn đáng tin | Không được làm |
+| Attribute | Trusted source | Must NEVER do |
 |---|---|---|
-| Client identity | Client authentication theo registration. | Tin `client_id` tự khai như mật khẩu. |
-| Grant type | `client_credentials` được đăng ký cho client. | Dùng `act_as` để tự biến flow thành user grant. |
-| Subject | Service principal mapping của AS. | Copy `request.user_id`/`request.sub`. |
-| Audience | Resource catalog và client grant policy. | Cho `request.aud` tùy ý. |
-| Scope | Allowed scopes và service entitlements. | Cấp mọi scope chỉ vì secret hợp lệ. |
-| Tenant | Service-to-tenant grant đã được phê duyệt. | Tin tenant header/parameter mà chưa kiểm. |
-| Token TTL | AS token policy. | Tin `expires_in` do caller tự chọn. |
-| Sender binding | Proof DPoP/mTLS được xác minh nếu hỗ trợ. | Tin header `proof_valid=true`. |
+| Client identity | Client authentication per registration. | Trust self-declared `client_id` like a password. |
+| Grant type | `client_credentials` registered for the client. | Use `act_as` to morph the flow into a user grant. |
+| Subject | AS's service principal mapping. | Copy `request.user_id`/`request.sub`. |
+| Audience | Resource catalog and client grant policy. | Allow arbitrary `request.aud`. |
+| Scope | Allowed scopes and service entitlements. | Grant every scope merely because the secret matched. |
+| Tenant | Approved service-to-tenant grant. | Trust unverified tenant headers/parameters. |
+| Token TTL | AS token policy. | Trust caller-chosen `expires_in`. |
+| Sender binding | Verified DPoP/mTLS proof if supported. | Trust `proof_valid=true` headers. |
 
-### 9.2. Pseudocode của token issuer
+### 9.2. Token issuer pseudocode
 
 ~~~text
 function issueClientCredentialsToken(request, tlsContext):
@@ -569,29 +569,29 @@ function issueClientCredentialsToken(request, tlsContext):
     )
 ~~~
 
-Đây là pseudocode, không phải thuật toán chuẩn bắt buộc. Claim `principalType` là **custom profile option** nếu được dùng. Tuyệt đối không có nhánh **`request.user_id → user subject`** trong Client Credentials Grant.
+This is pseudocode, not a mandatory standard algorithm. The `principalType` claim is a **custom profile option** if used. There must never be a **`request.user_id → user subject`** branch inside the Client Credentials Grant.
 
-### 9.3. User/service ID collision và namespace confusion
+### 9.3. User/service ID collisions and namespace confusion
 
-Giả sử tồn tại user `admin` và AS cho phép đăng ký client `client_id=admin`. Nếu Client Credentials access token có `sub=admin`, một Resource Server chỉ kiểm `sub` mà không phân biệt principal type có thể coi service này là user admin.
+Suppose a user `admin` exists and the AS allows registering a client `client_id=admin`. If a Client Credentials access token carries `sub=admin`, a Resource Server checking only `sub` without principal typing could treat the service as the admin user.
 
-Biện pháp:
+Countermeasures:
 
-1. Tách namespaces hoặc dùng typed principal `(issuer, type, id)`.
-2. Giới hạn việc đăng ký `client_id` trùng user identifiers nhạy cảm.
-3. RS kiểm token profile/principal type bằng **bằng chứng đáng tin**, không chỉ `sub == client_id`.
-4. Tách user-only và service-only permissions hoặc audiences khi kiến trúc yêu cầu.
-5. Không nhầm token `scope=orders:read` với user đã được quyền trên mọi đơn.
+1. Separate namespaces or use typed principals `(issuer, type, id)`.
+2. Restrict registering `client_id` values colliding with sensitive user identifiers.
+3. RS validates token profile/principal type using **trusted proof**, not just `sub == client_id`.
+4. Separate user-only and service-only permissions or audiences when required by architecture.
+5. Never confuse `scope=orders:read` with a user permitted across all orders.
 
-### 9.4. Cấm “scope = user admin” tự phát
+### 9.4. Forbid self-issued "scope = user admin"
 
-Một scope như `orders:admin` chỉ có nghĩa khi AS/RS định nghĩa rõ. Nếu service có được scope này theo service policy, phải xác định rõ hành động và tenant nào được thực hiện. Không xem nó là bằng chứng user admin đã login hoặc chấp thuận thao tác. Không thực hiện phép union permissions giữa service và user ID do client tự khai.
+A scope like `orders:admin` has meaning only when clearly defined by the AS/RS. If a service holds this scope under service policy, define explicitly which actions and tenants it covers. Never treat it as proof an admin user logged in or approved the action. Never compute the union of permissions between a service and a client-declared user ID.
 
-## 10. Java/Spring Security: tách USER và SERVICE
+## 10. Java/Spring Security: separating USER and SERVICE
 
-### 10.1. Xác minh JWT trước khi đọc claims
+### 10.1. Verify the JWT before reading claims
 
-Với Spring Security Resource Server, một `JwtDecoder` đáng tin phải xác minh chữ ký, issuer, hạn và **audience của chính API**. Ví dụ các validators trọng tâm:
+In Spring Security Resource Server, a trustworthy `JwtDecoder` must validate signature, issuer, expiration, and **this specific API's audience**. Core validator example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -634,11 +634,11 @@ public class JwtValidationConfiguration {
 }
 ~~~
 
-Mã chỉ minh họa **issuer + audience** cùng default validators của Spring; production còn cần verify token purpose/profile, allowed algorithms, sender proof nếu dùng, scopes, revocation policy và resource-level authorization. Không giả định cấu hình chỉ có `issuer-uri` tự kiểm audience đúng API; cần test validator thực tế.
+This snippet illustrates only **issuer + audience** alongside Spring's default validators; production also requires verifying token purpose/profile, allowed algorithms, sender proof if used, scopes, revocation policy, and resource-level authorization. Never assume configuring `issuer-uri` alone checks your API's audience; test your actual validators.
 
-### 10.2. Chính sách principal type bắt buộc
+### 10.2. Enforcing principal-type policy
 
-Giả sử Authorization Server phát **trusted custom claim** `principal_type` là `USER` hoặc `SERVICE` từ token profile/verified grant; Resource Server đã xác minh token trước khi dùng:
+Suppose the Authorization Server issues a **trusted custom claim** `principal_type` as `USER` or `SERVICE` from a verified token profile/grant; the Resource Server validates the token first:
 
 ~~~java
 import org.springframework.security.access.AccessDeniedException;
@@ -672,9 +672,9 @@ public final class PrincipalPolicy {
 }
 ~~~
 
-`principal_type` không phải OAuth claim chuẩn bắt buộc. **AS phải sinh claim này từ policy/grant được tin**, không copy từ `request.principal_type` do client gửi. Nếu issuer không phát claim, phải có mapping/profile khác đáng tin; **không tự gán mặc định USER**.
+`principal_type` is not a mandatory standard OAuth claim. **The AS must generate this claim from trusted policy/grant**, never copying `request.principal_type` sent by the client. If the issuer omits this claim, use another trusted mapping/profile; **never default to `USER`**.
 
-### 10.3. User-only endpoint từ chối service token
+### 10.3. User-only endpoint rejecting service tokens
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -705,9 +705,9 @@ public class MyOrdersController {
 }
 ~~~
 
-`OrderService` là interface minh họa, chưa có implementation. Trong thực tế phải kiểm `scope`/authority, tenant membership và resource policy; `hasAuthority('SCOPE_orders:read')` một mình không chặn BOLA/IDOR nếu principal type bị nhầm.
+`OrderService` is an illustrative interface without an implementation. In production, enforce `scope`/authority, tenant membership, and resource policy; `hasAuthority('SCOPE_orders:read')` alone does not prevent BOLA/IDOR if principal type is confused.
 
-### 10.4. Endpoint riêng cho tác vụ dịch vụ
+### 10.4. Dedicated endpoint for service operations
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -745,9 +745,9 @@ public class ReportController {
 }
 ~~~
 
-`ServiceGrantPolicy` và `ReportGenerator` là interfaces dịch vụ minh họa, chưa được khai báo. Điểm cốt lõi: **serviceId đến từ verified token**, tenant là target phải kiểm với policy. Không dùng field `actingUser` từ request làm principal.
+`ServiceGrantPolicy` and `ReportGenerator` are illustrative service interfaces omitted here. Core takeaway: **`serviceId` comes from the verified token**, and `tenant` is a target validated against policy. Never take an `actingUser` field from the request as the principal.
 
-### 10.5. Spring Authorization Server: đăng ký client chỉ có client credentials
+### 10.5. Spring Authorization Server: registering a client with client credentials only
 
 ~~~java
 import java.util.UUID;
@@ -777,38 +777,38 @@ public final class ServiceClientRegistration {
 }
 ~~~
 
-`encodedClientSecret` phải được AS chuẩn bị theo password encoder/secret management phù hợp, không hardcode raw secret. Đoạn code chỉ minh họa registration; chưa có issuer, keys, token endpoint, resource policies hay persistent repositories. `UUID.randomUUID()` chỉ minh họa ID record, production cần **registration ID ổn định**. Đăng ký scope không tự cho service quyền tất cả tenant.
+`encodedClientSecret` must be prepared by the AS using an appropriate password encoder/secret management scheme, never hardcoding raw secrets. This code illustrates registration only; it omits issuer, keys, token endpoints, resource policies, and persistent repositories. `UUID.randomUUID()` illustrates record IDs; production needs **stable registration IDs**. Registering a scope does not grant the service access to all tenants.
 
-Nếu cần `principal_type=SERVICE`, AS phải phát bằng **token customizer dựa trên grant/client đã xác minh**, không nhận `principal_type` từ client form.
+If `principal_type=SERVICE` is needed, the AS must emit it via a **token customizer based on the verified grant/client**, never taking `principal_type` from the client form.
 
-## 11. Impersonation có kiểm soát là một đặc quyền riêng
+## 11. Controlled impersonation is a separate privilege
 
-Trong các hệ thống hỗ trợ khách hàng, đôi khi nhân viên hỗ trợ cần xem trải nghiệm của một user để khắc phục lỗi. Đây là nhu cầu **có thể hợp pháp**, nhưng **không triển khai bằng `client_credentials` + `user_id`**.
+In customer support systems, support staff sometimes need to view a user's experience to troubleshoot issues. This is a **potentially legitimate requirement**, yet **must never be implemented using `client_credentials` + `user_id`**.
 
-### 11.1. Mô hình phê duyệt rõ ràng
+### 11.1. Explicit approval model
 
-Một quy trình có thể yêu cầu:
+A workflow may require:
 
-1. **Nhân viên hỗ trợ đăng nhập dưới user identity thật**, có MFA/step-up cho quyền nhạy cảm.
-2. Có ticket/case, mục đích và căn cứ cho phép rõ, giới hạn tenant và người được hỗ trợ.
-3. Kiểm quyền nhân viên, approval hai người hoặc policy tương ứng khi có rủi ro cao.
-4. Authorization service/AS phát context/token được tin cậy, **ràng buộc actor và effective subject** theo flow.
-5. Token được giới hạn **audience, scope, TTL, resource** và sender binding khi cần.
-6. Resource Server chỉ chấp nhận impersonation tại **các endpoint được cho phép**, từ chối chuyển tiền/đổi mật khẩu nếu policy cấm.
-7. Audit đầy đủ actor thật, subject/target, ticket, quyết định policy và thời gian.
-8. Có revoke/end impersonation và quy trình review hoạt động.
+1. **Support staff logs in under a real user identity**, with MFA/step-up for sensitive privileges.
+2. An active ticket/case, explicit purpose, and justification, scoped by tenant and supported user.
+3. Staff permission checks, dual-party approval, or risk-matched policies.
+4. Authorization service/AS issues a trusted context/token **binding the actor and effective subject** per flow.
+5. Token constrained by **audience, scope, TTL, resource**, and sender binding when needed.
+6. Resource Server accepts impersonation only at **permitted endpoints**, denying money transfers/password resets if forbidden by policy.
+7. Full auditing of real actor, subject/target, ticket, policy decision, and timestamps.
+8. Ability to revoke/end impersonation and activity review processes.
 
-Mô hình có thể chọn **delegation** (bên hỗ trợ hành động như actor trong phạm vi user cho phép) thay vì **impersonation** (được thể hiện là acting-as subject) tùy kiến trúc. Hai cách cần semantics rõ, không chỉ đổi tên claim.
+Architectures may choose **delegation** (support acts as an actor within user-granted bounds) over **impersonation** (appearing as acting-as subject). Both demand crisp semantics, not merely renamed claims.
 
-### 11.2. Tại sao không để API “tự cấp quyền” từ service token?
+### 11.2. Why not let APIs "self-authorize" from a service token?
 
-Nếu `support-service` có service token hợp lệ rồi gọi `?impersonate=user-742`, API có thể biết request đến từ support-service, nhưng **không biết có support agent cụ thể nào đã phê duyệt**. Nếu bearer token bị lấy, attacker có thể “impersonate” mọi user bằng cách đổi parameter.
+If `support-service` holds a valid service token and calls `?impersonate=user-742`, the API knows the call came from `support-service`, yet **does not know which specific support agent approved it**. If that bearer token leaks, an attacker can "impersonate" every user simply by changing the parameter.
 
-Token/service credentials chỉ chứng minh một phần ranh giới. Muốn impersonation, phải có **authorization decision** độc lập về actor, case, target, operation, scope và thời hạn, với chứng cứ đáng tin.
+Service tokens/credentials prove only one boundary. Impersonation requires an **independent authorization decision** over actor, case, target, operation, scope, and duration, backed by trusted proof.
 
-### 11.3. Đừng xóa dấu vết actor thật
+### 11.3. Never erase the real actor's trail
 
-**Sai:**
+**Wrong:**
 
 ~~~json
 {
@@ -818,9 +818,9 @@ Token/service credentials chỉ chứng minh một phần ranh giới. Muốn im
 }
 ~~~
 
-nếu request thật do support agent hoặc automation thực hiện chứ user-742 không trực tiếp phê duyệt.
+if the request was actually performed by a support agent or automation while `user-742` never directly approved it.
 
-**Rõ ràng hơn, nếu có impersonation hợp lệ:**
+**Clearer, when legitimate impersonation occurs:**
 
 ~~~json
 {
@@ -835,22 +835,22 @@ nếu request thật do support agent hoặc automation thực hiện chứ user
 }
 ~~~
 
-Đây là **audit schema minh họa**, không phải chứng minh impersonation đã hợp lệ; hệ thống phải kiểm được approval reference/grant và token. Nếu automation không có user actor hiện diện, hãy ghi `executing_principal_type=SERVICE` thay vì dựng user giả.
+This is an **illustrative audit schema**, not proof that impersonation was valid; the system must validate the approval reference/grant and token. If automation runs without a human actor present, record `executing_principal_type=SERVICE` instead of fabricating a user.
 
-## 12. Audit: actor, subject, target và người cấp phép khác nhau
+## 12. Auditing: actor, subject, target, and authorizer are distinct
 
-Một bản ghi an toàn nên trả lời:
+A secure audit record should answer:
 
-| Câu hỏi | Trường gợi ý | Nguồn tin cậy |
+| Question | Suggested field | Trusted source |
 |---|---|---|
-| Ai thực sự gọi API? | `actor_type`, `actor_id` | Verified access token/sender identity, không từ body. |
-| Quyền của ai đang được dùng? | `effective_subject` hoặc `delegation_ref` | Token/grant được AS/authorization service kiểm. |
-| Ai là mục tiêu của thao tác? | `target_user_id`, `resource_id` | Request đã được validate và đối chiếu với policy. |
-| Ai đã tạo lịch hoặc cấp quyền trước? | `configured_by`, `approved_by` | Grant/approval history đã được chứng thực. |
-| Operation nào đã được phép? | `action`, `policy_decision` | Authorization engine hoặc service policy. |
-| Điều tra sự kiện thế nào? | `trace_id`, `error_code` | Correlation ID tin cậy và sanitized metadata. |
+| Who actually called the API? | `actor_type`, `actor_id` | Verified access token/sender identity, never body. |
+| Whose permissions were exercised? | `effective_subject` or `delegation_ref` | Token/grant verified by AS/authorization service. |
+| Who/what was the target of the operation? | `target_user_id`, `resource_id` | Validated request checked against policy. |
+| Who previously scheduled or approved? | `configured_by`, `approved_by` | Attested grant/approval history. |
+| Which operation was permitted? | `action`, `policy_decision` | Authorization engine or service policy. |
+| How to investigate the event? | `trace_id`, `error_code` | Trusted correlation ID and sanitized metadata. |
 
-Ví dụ tác vụ định kỳ:
+Scheduled job example:
 
 ~~~json
 {
@@ -866,11 +866,11 @@ Ví dụ tác vụ định kỳ:
 }
 ~~~
 
-`configured_by` chỉ là metadata lịch sử đã được xác minh ở thời điểm cấu hình. Nó **không tự chứng minh admin-12 vừa đăng nhập** hoặc chấp thuận request lúc này. Những trường liên kết người dùng cần RBAC, retention và căn cứ audit phù hợp.
+`configured_by` is purely historical metadata verified at setup time. It **does not prove `admin-12` just logged in** or approved this run. User-linked fields require proper RBAC, retention, and audit justification.
 
-### 12.1. Không ghi bearer token hoặc client secret
+### 12.1. Never log bearer tokens or client secrets
 
-Các giá trị **không được đẩy nguyên vẹn** vào log, trace, request dump hoặc error reporting:
+Values **that must never appear verbatim** in logs, traces, request dumps, or error reporting:
 
 ~~~text
 Authorization: Bearer ...
@@ -881,42 +881,42 @@ access_token / refresh_token / id_token
 Cookie / Set-Cookie / session ID
 DPoP proof
 full JWT or opaque token
-HTTP body của token endpoint
-signed URL và query có credential
+token endpoint HTTP body
+signed URLs and queries carrying credentials
 ~~~
 
-Token được ký không có nghĩa an toàn để log: bearer access token còn hạn có thể bị phát lại; JWT payload có thể lộ danh tính/scope/tenant. **Không thu thập tại nguồn**; dùng allowlist metadata như service, route template, HTTP status, error code và trace ID. Regex chỉ tìm JWT ba đoạn không phát hiện opaque token/client secret.
+A signed token is not safe to log: an unexpired bearer access token can be replayed; a JWT payload can expose identities/scopes/tenants. **Suppress capture at the source**; allowlist safe metadata such as service, route template, HTTP status, error code, and trace ID. A regex catching only three-part JWTs misses opaque tokens and client secrets.
 
-### 12.2. “On behalf of” không được suy ra từ tên trường
+### 12.2. "On behalf of" must never be inferred from field names
 
-Một sự kiện tên `processing_on_behalf_of_user` không tự tạo delegation hợp lệ. Cần lưu tham chiếu tới **authorization context đã kiểm**, actor identity và outcome. Nếu không có, chỉ ghi “service xử lý yêu cầu có target user”, không “user đã thực hiện”.
+An event named `processing_on_behalf_of_user` does not create valid delegation. Store references to the **verified authorization context**, actor identity, and outcome. Without delegation, record "service processed request with target user," not "user executed action."
 
-## 13. Token security: xác minh, lưu trữ và chống replay
+## 13. Token security: verification, storage, and anti-replay
 
-Client Credentials Grant thường dùng **bearer access token**. Kẻ lấy được bản sao token còn hạn có thể thử gọi Resource Server dưới quyền service đó. Việc API không cho token giả danh user **không loại bỏ** nguy cơ lạm dụng chính service permissions.
+The Client Credentials Grant commonly uses **bearer access tokens**. Anyone obtaining an unexpired copy can try calling the Resource Server under that service's permissions. Blocking a token from impersonating users **does not eliminate** abuse of the service's own permissions.
 
-### 13.1. JWT access token: chữ ký không đủ
+### 13.1. JWT access tokens: signatures alone are insufficient
 
-Một Resource Server kiểm JWT cần:
+A Resource Server verifying JWTs must check:
 
-- Đúng **issuer** đáng tin và key/algorithm đã cho phép; không tin `alg=none` hay key URL từ JWT header không kiểm.
-- Đúng **token type/profile**; không nhận ID token/client assertion/refresh token làm access token.
-- Đúng **audience** của chính API.
-- `exp`/`nbf` hợp lệ theo clock skew có giới hạn.
-- `scope` và **principal type**/service identity được xác minh.
-- Quyền service trên tenant/resource/operation hiện tại.
-- DPoP/mTLS proof nếu token có sender constraint theo profile.
-- Revocation/state check bổ sung nếu yêu cầu thu hồi nhanh.
+- Exact trusted **issuer** and allowlisted keys/algorithms; reject `alg=none` and unverified JWT header key URLs.
+- Exact **token type/profile**; reject ID tokens/client assertions/refresh tokens as access tokens.
+- Exact **audience** of this API.
+- Valid `exp`/`nbf` within bounded clock skew.
+- Verified `scope` and **principal type**/service identity.
+- Service permissions on the target tenant/resource/operation.
+- DPoP/mTLS proof if the token carries sender constraints per profile.
+- Additional revocation/state checks if rapid revocation is required.
 
-**Không thể dùng JWT signature để chứng minh “user đã consent” khi token chỉ là Client Credentials.** Chữ ký chứng minh AS đã phát token với các claims đó, không tự thay ngữ nghĩa grant.
+**A JWT signature cannot prove "a user consented" when the token is Client Credentials.** A signature proves the AS issued the token with those claims; it does not alter the grant's semantics.
 
-### 13.2. Opaque access token: introspection cũng không đủ
+### 13.2. Opaque access tokens: introspection alone is insufficient
 
-Với opaque token, RS dùng OAuth Token Introspection (RFC 7662) hoặc tra cứu tin cậy. `active=true` cho biết trạng thái token theo AS, không cho phép mọi endpoint. Kiểm scope/audience/tenant/typed principal như JWT. Introspection cache có thể trì hoãn tác động revoke, nên cần TTL/cache policy theo rủi ro.
+For opaque tokens, the RS uses OAuth Token Introspection (RFC 7662) or trusted lookups. `active=true` reflects AS token status, not blanket permission for every endpoint. Verify scope/audience/tenant/typed principal just as with JWTs. Introspection caching delays revocation effects, so align TTL/cache policies with risk.
 
-### 13.3. Access token đúng audience vẫn chỉ có quyền hữu hạn
+### 13.3. A right-audience access token still has finite permissions
 
-Ví dụ:
+Example:
 
 ~~~text
 Client:       reporting-worker
@@ -933,113 +933,113 @@ Not automatically allowed:
   POST /users/user-742/change-password
 ~~~
 
-Nếu một token có nhiều audiences, blast radius có thể tăng nếu bị lộ tại một nơi. AS nên cân nhắc cấp token **resource-specific**, scope tối thiểu và TTL phù hợp.
+If a token holds multiple audiences, its blast radius grows if leaked in one place. The AS should prefer **resource-specific** tokens, minimal scopes, and appropriate TTLs.
 
-### 13.4. Sender-constrained token giảm replay nhưng không cấp quyền user
+### 13.4. Sender-constrained tokens curb replay without granting user rights
 
-**DPoP (RFC 9449)** hoặc **mTLS certificate-bound access tokens (RFC 8705)** có thể khiến bản sao access token khó dùng nếu attacker không có private key/certificate tương ứng, nhưng:
+**DPoP (RFC 9449)** or **mTLS certificate-bound access tokens (RFC 8705)** make copied access tokens unusable without the matching private key/certificate; however:
 
-- AS phải phát token và ràng buộc đúng sender.
-- RS phải kiểm proof, binding, thời gian/replay policy khi áp dụng.
-- Nếu attacker lấy cả token và khóa hoặc điều khiển process, sender binding có thể không đủ.
-- Sender binding không biến `SERVICE` principal thành `USER` principal.
+- The AS must issue the token properly bound to the sender.
+- The RS must verify proof, binding, timestamps/replay policy when applicable.
+- If an attacker steals both the token and key or controls the process, sender binding may not suffice.
+- Sender binding never turns a `SERVICE` principal into a `USER` principal.
 
-### 13.5. Secret và private key của client
+### 13.5. Client secrets and private keys
 
-Confidential client cần bảo vệ `client_secret`, `private_key_jwt` key hoặc mTLS certificate private key:
+Confidential clients must protect `client_secret`, `private_key_jwt` keys, or mTLS certificate private keys:
 
-- Lưu ở secret manager/HSM/KMS phù hợp; không hardcode trong source/CI logs/container image.
-- Giới hạn RBAC theo service/environment; rotate/revoke khi compromise.
-- Bảo vệ token endpoint qua TLS và không ghi Basic header, JWT assertion/secret trong trace.
-- Đăng ký method/algorithms/keys cụ thể với AS; không downgrade xác thực khi gặp lỗi.
-- Với `private_key_jwt`, assertion có audience token endpoint, issuer/subject client ID, expiry ngắn, chống replay theo policy; đây **không phải user token**.
+- Store in secret managers/HSMs/KMSs; never hardcode in source/CI logs/container images.
+- Restrict RBAC by service/environment; rotate/revoke on compromise.
+- Protect token endpoints with TLS and never record Basic headers or JWT assertions/secrets in traces.
+- Register specific methods/algorithms/keys at the AS; never downgrade auth on errors.
+- With `private_key_jwt`, assertions target the token endpoint audience, client ID as issuer/subject, short expiry, and replay controls per policy; this is **not a user token**.
 
-**Client secret bị lộ có thể cho attacker xin service access token mới**, nên đôi khi blast radius lớn hơn lộ một access token ngắn hạn.
+**A leaked client secret lets an attacker mint new service access tokens**, creating a larger blast radius than leaking a single short-lived access token.
 
-## 14. Thu hồi quyền service không đồng nghĩa logout user
+## 14. Revoking service permissions does not equal logging out a user
 
-### 14.1. Bốn vòng đời khác nhau
+### 14.1. Four distinct lifecycles
 
-| Trạng thái | Ý nghĩa | Ảnh hưởng |
+| State | Meaning | Impact |
 |---|---|---|
-| **Client registration** | `reporting-worker` active/disabled, credentials còn hợp lệ. | AS có thể từ chối cấp token mới cho client bị khóa. |
-| **Service grant/tenant permission** | Service được phép `reports:read` tại Beta. | AS hoặc RS cần kiểm quyền hiện hành, tránh stale authorization. |
-| **Access token** | Có `exp`, `aud`, `scope` và cơ chế revocation riêng. | Token cũ có thể còn dùng đến hạn nếu RS không kiểm state. |
-| **Browser/OP user session** | Phiên đăng nhập của một người dùng. | **Không nhất thiết tồn tại** trong Client Credentials Grant. |
+| **Client registration** | `reporting-worker` active/disabled, credentials valid. | AS can refuse new tokens for a disabled client. |
+| **Service grant/tenant permission** | Service permitted `reports:read` in Beta. | AS or RS must check current permissions to avoid stale authorization. |
+| **Access token** | Has `exp`, `aud`, `scope`, and separate revocation mechanisms. | Old tokens may remain usable until expiry if RS skips state checks. |
+| **Browser/OP user session** | A human user's login session. | **Does not necessarily exist** in the Client Credentials Grant. |
 
-Client Credentials thường **không cần refresh token**; sau access token expiry, confidential client có thể xin token mới bằng chính client authentication. Việc user logout khỏi browser không có liên hệ trực tiếp với một service grant độc lập, trừ khi hệ thống có chính sách liên kết rõ.
+Client Credentials normally **needs no refresh token**; after an access token expires, the confidential client requests a new one using its own client authentication. A user logging out of a browser has no direct connection to an independent service grant unless the system explicitly links them by policy.
 
-### 14.2. Nếu thu hồi service grant ở tenant Beta?
+### 14.2. What if the service grant in tenant Beta is revoked?
 
-Giả sử admin gỡ quyền `reports:read` của service tại Beta:
+Suppose an admin removes the service's `reports:read` right in Beta:
 
-1. Ngăn cấp token mới có quyền Beta tại AS.
-2. Resource Server kiểm quyền tenant hiện hành nếu cần tác động tức thời, hoặc dùng access token TTL ngắn/denylist/state.
-3. Vô hiệu các cache service permissions phù hợp.
-4. Audit sự kiện admin revoke và client/service bị ảnh hưởng.
-5. Đánh giá những access token còn hạn, kể cả JWT được RS validate offline.
+1. Block issuing new tokens carrying Beta access at the AS.
+2. Have the Resource Server verify current tenant permissions if instant enforcement is needed, or rely on short AT TTLs/denylists/state.
+3. Invalidate relevant service permission caches.
+4. Audit the admin revocation event and affected client/service.
+5. Assess unexpired access tokens, including offline-validated JWTs.
 
-Không mặc định **disable client** đồng nghĩa mọi JWT đã cấp bị từ chối tức thì. Nếu RS dùng opaque introspection, cache vẫn có thể gây trễ.
+Never assume **disabling a client** instantly blocks every issued JWT. With opaque introspection, caching can still introduce lag.
 
-### 14.3. Khi client secret bị lộ
+### 14.3. When a client secret leaks
 
 Playbook:
 
-1. Ngăn lộ tiếp trong logs/telemetry/source/CI/config.
-2. Rotate/revoke client secret hoặc private key/cert; vô hiệu client tạm thời khi rủi ro yêu cầu.
-3. Kiểm access tokens còn hạn và áp dụng revoke/denylist/state check nếu có.
-4. Điều tra hoạt động bất thường, scopes/audiences/tenants mà client có quyền, không chỉ user-facing actions.
-5. Đánh giá lại least privilege, key management, logs/backup/export và network access.
-6. Thêm canary tests và giám sát credential issuance/rate/invalid_client.
+1. Stop ongoing leaks in logs/telemetry/source/CI/configs.
+2. Rotate/revoke the client secret or private key/cert; temporarily disable the client if risk demands.
+3. Inspect unexpired access tokens and apply revocation/denylist/state checks if available.
+4. Audit abnormal activity across scopes/audiences/tenants the client held, not just user-facing actions.
+5. Re-evaluate least privilege, key management, logs/backups/exports, and network access.
+6. Add canary tests and monitor credential issuance/rates/`invalid_client`.
 
-**Không tự động đổi JWT signing key của AS chỉ vì một client secret bị lộ** nếu key ký của AS vẫn an toàn; hai loại secret có phạm vi ảnh hưởng và quy trình ứng cứu khác nhau.
+**Never automatically rotate the AS's JWT signing key merely because one client secret leaked** if the AS's signing key remains safe; the two secret types have different blast radii and response procedures.
 
-## 15. Ma trận sai lầm và biện pháp
+## 15. Mistake and mitigation matrix
 
-| Lỗi / mối đe dọa | Hậu quả | Biện pháp |
+| Bug / threat | Consequence | Mitigation |
 |---|---|---|
-| Client Credentials token có `sub=user-admin` lấy từ form | User impersonation từ service grant. | AS set service subject theo trusted mapping; không lấy user từ request. |
-| API tin `X-User-Id` dù caller là service | Bypass user authentication. | Typed principal; header chỉ là target nếu policy cho phép. |
-| Audit `approved_by` từ request body | Giả mạo lịch sử phê duyệt. | Actor từ verified token; target/approver tách biệt. |
-| Client ID trùng user ID và RS chỉ so `sub` | Subject namespace confusion. | Tách namespace, type và issuer/profile checks. |
-| Service token được chấp nhận ở `/me` | Service tự nhận user context. | User-only endpoint yêu cầu trusted USER principal. |
-| Scope `orders:read` được coi là mọi tenant | BOLA/cross-tenant data leak. | Service–tenant entitlements và object-level policy. |
-| Client yêu cầu arbitrary `aud=payments-api` | Token substitution và mở rộng quyền. | AS resource grant, RS audience validation. |
-| Client tự ký JWT có `act`/`sub` user | Giả mạo delegated token. | Chỉ token AS tin cậy, policy token exchange. |
-| Forward user token Orders sang Payments | Audience confusion. | Token exchange/resource-specific token khi được phép. |
-| M2M service dùng ID token thay access token | Token purpose confusion. | RS kiểm access-token profile/purpose. |
-| AS copy custom `principal_type=USER` từ request | Client tự nâng thành user. | AS sinh trusted principal type từ grant. |
-| JWT chỉ được decode không verify | Attacker sửa claims. | Signature/algorithm/issuer/time/audience validation. |
-| Opaque introspection `active=true` được coi là mọi quyền | Bỏ scope/tenant checks. | Kiểm permission và context. |
-| Client secret trong repo/log | Xin token service bất hợp pháp. | Secret manager, rotation, log redaction. |
-| Bearer token lộ trong APM | Token replay trước `exp`. | Không capture, sender binding nếu phù hợp, TTL/revoke. |
-| Service grant bị revoke nhưng cache cũ | Tiếp tục cấp quyền. | State checks/cache invalidation theo rủi ro. |
-| IP nội bộ được coi là user proof | Trust boundary bị vượt. | Authenticated identity provenance, không tin headers tùy tiện. |
-| Impersonation không có approval/audit | Không có trách nhiệm giải trình. | Token/policy chuyên biệt, actor/effective subject, timebox. |
+| Client Credentials token gets `sub=user-admin` from form | User impersonation from a service grant. | AS sets service subject from trusted mapping; never reads user from request. |
+| API trusts `X-User-Id` even when caller is a service | Bypasses user authentication. | Typed principals; header is target data only if policy allows. |
+| Auditing `approved_by` from request body | Spoofs approval history. | Actor from verified token; separate target/approver. |
+| Client ID collides with user ID and RS matches `sub` only | Subject namespace confusion. | Separate namespaces, types, and issuer/profile checks. |
+| Service token accepted at `/me` | Service claims user context. | User-only endpoints require trusted `USER` principal. |
+| `orders:read` scope treated as all tenants | BOLA/cross-tenant data leak. | Service–tenant entitlements and object-level policy. |
+| Client requests arbitrary `aud=payments-api` | Token substitution and privilege expansion. | AS resource grants, RS audience validation. |
+| Client self-signs JWT with user `act`/`sub` | Forged delegated token. | Trust AS-issued tokens only; token exchange policies. |
+| Forwarding Orders user token to Payments | Audience confusion. | Token exchange/resource-specific tokens when permitted. |
+| M2M service uses ID token instead of access token | Token purpose confusion. | RS checks access-token profile/purpose. |
+| AS copies custom `principal_type=USER` from request | Client self-promotes to user. | AS emits trusted principal type from grant. |
+| JWT decoded without verifying | Attacker tampers with claims. | Signature/algorithm/issuer/time/audience validation. |
+| Opaque introspection `active=true` treated as all rights | Skips scope/tenant checks. | Verify permissions and context. |
+| Client secret in repo/logs | Unauthorized service token issuance. | Secret manager, rotation, log redaction. |
+| Bearer token leaked in APM | Token replay before `exp`. | Suppress capture, sender binding if needed, TTL/revocation. |
+| Service grant revoked yet cache stale | Continues granting access. | State checks/cache invalidation per risk. |
+| Internal IP treated as user proof | Trust boundary bypassed. | Authenticated identity provenance; never trust arbitrary headers. |
+| Impersonation without approval/audit | Zero accountability. | Dedicated tokens/policies, actor/effective subject, timeboxing. |
 
-## 16. Bảng quyết định: chấp nhận token nào cho hành động nào?
+## 16. Decision table: which token is accepted for which action?
 
-Giả định Resource Server có trust issuer `https://login.example.com`, token profile rõ, và mỗi request đều được kiểm issuer, signature/introspection, audience, thời hạn, scope, principal type và resource policy.
+Assume the Resource Server trusts issuer `https://login.example.com`, has a clear token profile, and every request validates issuer, signature/introspection, audience, lifetime, scope, principal type, and resource policy.
 
-| Tình huống | Quyết định | Vì sao |
+| Scenario | Decision | Why |
 |---|---|---|
-| `reporting-worker` có service scope `reports:read` tại Beta đọc báo cáo Beta | Có thể cho phép | Đúng service principal, resource/tenant/scope policy. |
-| Cùng token đọc báo cáo tenant Anpha chưa được cấp | **Từ chối** | Audience/scope đúng không tự vượt tenant boundary. |
-| `reporting-worker` gọi `GET /me/orders` | **Từ chối** | Endpoint có ngữ nghĩa user-only; service không có “me” là user. |
-| Service token gửi `X-User-Id=user-742` vào `GET /me/orders` | **Từ chối** | Header do caller cung cấp không tạo user authentication. |
-| Service được cấp `support:tickets:assign` để gán ticket cho user-742 | Có thể cho phép | User ID là **target**, actor vẫn là service. |
-| User-742 đăng nhập bằng Authorization Code + PKCE và có token `orders:read` | Có thể cho phép với đơn được đọc | User grant hợp lệ, còn phải kiểm object-level permission. |
-| Orders Service dùng token `aud=orders-api` tại Payments API | **Từ chối** | Sai audience. |
-| Orders Service exchange subject token hợp lệ sang token `aud=payments-api` được AS cho phép | Có thể cho phép | Có delegation/impersonation policy độc lập, RS kiểm token mới. |
-| Client credential request thêm `sub=admin` | **Từ chối việc cấp quyền user** | Không có subject user đã được xác minh. |
-| Access token JWT ký đúng nhưng `principal_type` không rõ | **Fail closed** ở endpoint phụ thuộc type | Không đoán USER/SERVICE. |
-| Opaque token `active=true` nhưng thiếu scope endpoint | **Từ chối** | Active không đồng nghĩa authorized operation. |
-| Access token của service còn hạn nhưng client bị disabled | Tùy revocation policy và RS state check; không tự có hiệu lực tức thời | JWT kiểm offline có thể còn được nhận đến hạn. |
-| Client ID trùng user `admin` và API lấy `sub=admin` làm quyền admin | **Thiết kế lỗi; phải từ chối không đủ type** | Namespace/subject confusion. |
-| Internal mTLS kết nối hợp lệ nhưng caller tự khai `X-User-Id` | Chỉ tin service identity, không tin user identity | Chứng thực máy–máy khác chứng thực user. |
-| BFF có phiên user hợp lệ nhưng gửi client credentials token cho endpoint user-only | **Từ chối** | BFF phải dùng user-associated grant/context, không lấy session tự khai thay thế. |
+| `reporting-worker` with `reports:read` in Beta reads Beta report | May be allowed | Matches service principal, resource/tenant/scope policy. |
+| Same token reads report for ungranted tenant Anpha | **Deny** | Valid audience/scope does not cross tenant boundaries. |
+| `reporting-worker` calls `GET /me/orders` | **Deny** | User-only semantics; a service has no user "me." |
+| Service token sends `X-User-Id=user-742` to `GET /me/orders` | **Deny** | Caller-supplied header creates no user authentication. |
+| Service holds `support:tickets:assign` to assign ticket to `user-742` | May be allowed | User ID is the **target**, while actor remains the service. |
+| `user-742` logs in with Auth Code + PKCE and holds `orders:read` token | May be allowed for readable orders | Valid user grant; still requires object-level checks. |
+| Orders Service uses `aud=orders-api` token at Payments API | **Deny** | Wrong audience. |
+| Orders Service exchanges valid subject token for `aud=payments-api` permitted by AS | May be allowed | Independent delegation/impersonation policy; RS checks new token. |
+| Client credential request appends `sub=admin` | **Deny user privilege issuance** | No verified user subject exists. |
+| Validly signed access JWT with unclear `principal_type` | **Fail closed** on type-dependent endpoints | Never guess `USER`/`SERVICE`. |
+| Opaque token `active=true` lacking endpoint scope | **Deny** | Active does not equal authorized operation. |
+| Unexpired service access token while client disabled | Depends on revocation policy and RS state check; not guaranteed instant | Offline JWTs may remain accepted until expiry. |
+| Client ID collides with user `admin` and API grants admin role via `sub=admin` | **Flawed design; must reject lacking type** | Namespace/subject confusion. |
+| Valid internal mTLS connection yet caller asserts `X-User-Id` | Trust service identity only, not user identity | Machine auth differs from user auth. |
+| BFF holds valid user session yet sends client credentials token to user-only endpoint | **Deny** | BFF must use the user-associated grant/context instead of self-asserting sessions. |
 
-### 16.1. Điều kiện để chấp nhận một service action
+### 16.1. Conditions to accept a service action
 
 ~~~text
 acceptServiceAction(request):
@@ -1055,80 +1055,80 @@ acceptServiceAction(request):
     AND revocation / policy state is acceptable
 ~~~
 
-**Không có điều kiện “request.user_id có trong database” là đủ để được hành động như user đó.** Tồn tại user không có nghĩa service được impersonate.
+**Having "`request.user_id` exists in the database" is never enough to act as that user.** A user existing does not authorize a service to impersonate them.
 
-### 16.2. Chọn luồng theo nhu cầu
+### 16.2. Choosing a flow by requirement
 
-| Nhu cầu | Luồng/cơ chế đề xuất | Không nên làm |
+| Requirement | Recommended flow/mechanism | What NOT to do |
 |---|---|---|
-| Cron job đọc báo cáo tổng hợp được cấp cho service | Client Credentials + service scopes/tenant policy. | Giả danh user đã cấu hình cron. |
-| Browser người dùng đăng nhập rồi xem đơn | Authorization Code + PKCE/OIDC, user access token, BFF nếu phù hợp. | Client Credentials + `user_id`. |
-| Orders API gọi Payments thay user đã được ủy quyền | Token exchange/delegation policy hoặc flow được AS hỗ trợ. | Forward access token sai `aud` hoặc tự sửa `sub`. |
-| Back-office support giúp user xử lý ticket | Approval/impersonation hoặc delegation chuyên biệt, actor audit. | `?impersonate=...` tùy ý với service token. |
-| Service cập nhật trạng thái job của chính nó | Client Credentials, service-only permission. | Tạo user giả để lách endpoint. |
-| Cấp quyền trên dữ liệu doanh nghiệp theo admin consent | Service grant được quản trị + AS/RS policy. | Biến quyền tổ chức thành một user session không có thật. |
+| Cron job reading aggregate reports granted to service | Client Credentials + service scopes/tenant policy. | Impersonate the user who configured the cron job. |
+| Browser user logs in to view their orders | Authorization Code + PKCE/OIDC, user access token, BFF if fitting. | Client Credentials + `user_id`. |
+| Orders API calls Payments on behalf of an authorized user | Token exchange/delegation policy or AS-supported flow. | Forward wrong-`aud` access token or edit `sub`. |
+| Back-office support helps user handle a ticket | Dedicated approval/impersonation or delegation, actor audit. | Arbitrary `?impersonate=...` with a service token. |
+| Service updates its own job status | Client Credentials, service-only permission. | Fabricate fake user to slip past endpoint checks. |
+| Granting access to enterprise data via admin consent | Governed service grant + AS/RS policy. | Turn org permissions into a fake user session. |
 
-## 17. Ma trận kiểm thử an ninh bắt buộc
+## 17. Mandatory security test matrix
 
-Chỉ dùng **test clients, test users và tokens giả trong môi trường cô lập**, không dùng client secret hoặc bearer token production.
+Use only **test clients, test users, and dummy tokens in isolated environments** — never production client secrets or bearer tokens.
 
 ### 17.1. AS token issuance tests
 
-| Test | Thao tác | Kỳ vọng |
+| Test | Action | Expectation |
 |---|---|---|
-| Client Credentials hợp lệ | Confidential client đúng auth, scope/resource được phép | Access token gắn **service principal**, aud/scope đúng. |
-| Client secret sai | Gửi Basic sai | Không cấp token, lỗi `invalid_client` hoặc lỗi phù hợp. |
-| Client bị disabled | Secret đúng nhưng registration inactive | Không cấp access token mới. |
-| Client không được grant `client_credentials` | Xin grant trái registration | `unauthorized_client`/lỗi phù hợp. |
-| Public client tự dùng Client Credentials | Client không có confidential authentication | Không được cấp theo Client Credentials Grant. |
-| Thêm `user_id=user-admin` | Client credentials request có user ID tự khai | Không tạo user token hoặc subject admin. |
-| Thêm `sub=user-742` | Form query có `sub` không đáng tin | Subject vẫn service/được policy chọn; không giả user. |
-| Thêm `principal_type=USER` | Caller cố nâng type | AS không copy; từ chối hoặc giữ trusted SERVICE type. |
-| Scope vượt grant | Client xin `payments:refund` ngoài grant | Không cấp scope đó. |
-| Audience ngoài allowlist | Xin `resource=payments-api` không có quyền | Không cấp token cho Payments. |
-| Tenant ngoài service grant | Client xin token/permission cho Anpha | AS giới hạn/từ chối; RS cũng kiểm. |
-| Hai client trùng identifier user | Đăng ký client `admin` rồi xin CC token | Mapping/namespace policy không cho service thành user admin. |
-| Rate limit | Spam token requests | AS giới hạn theo policy, không lộ secret trong response. |
-| Rotate client secret | Secret cũ sau kỳ overlap | Không tiếp tục cấp token bằng secret đã revoke. |
+| Valid Client Credentials | Confidential client with right auth, allowed scope/resource | Access token bound to **service principal**, right `aud`/scope. |
+| Wrong client secret | Invalid Basic sent | No token issued, `invalid_client` or matching error. |
+| Disabled client | Valid secret yet inactive registration | No new access tokens issued. |
+| Client lacks `client_credentials` grant | Requests unauthorized grant | `unauthorized_client`/matching error. |
+| Public client attempts Client Credentials | Client lacks confidential authentication | Refused under Client Credentials Grant. |
+| Append `user_id=user-admin` | Client credentials request includes self-asserted user ID | Does not mint user token or admin subject. |
+| Append `sub=user-742` | Untrusted `sub` in form query | Subject stays service/policy-chosen; never fakes user. |
+| Append `principal_type=USER` | Caller tries elevating type | AS ignores/rejects or enforces trusted `SERVICE` type. |
+| Scope exceeds grant | Client asks for ungranted `payments:refund` | Excess scope not granted. |
+| Audience outside allowlist | Requests unauthorized `resource=payments-api` | No Payments token issued. |
+| Tenant outside service grant | Client requests token/access for Anpha | AS restricts/rejects; RS also enforces. |
+| Client ID matches user ID | Register client `admin` and request CC token | Mapping/namespace policy prevents service becoming admin user. |
+| Rate limits | Flood token requests | AS throttles per policy without leaking secrets in responses. |
+| Rotate client secret | Old secret post-overlap | Stops issuing tokens with revoked secret. |
 
 ### 17.2. Resource Server authorization tests
 
-| Test | Thao tác | Kỳ vọng |
+| Test | Action | Expectation |
 |---|---|---|
-| User-only endpoint | Service token gọi `/me/orders` | Từ chối. |
-| Fake header | Thêm `X-User-Id=user-742` | Không đổi principal thành user. |
-| Fake body actor | `{"approvedBy":"admin"}` | Audit actor vẫn là verified SERVICE; policy từ chối nếu thiếu quyền. |
-| Target user hợp lệ | Service được cấp gán ticket cho user-742 | Cho phép **gán mục tiêu** nhưng actor là service. |
-| Wrong audience | `aud=reports-api` gọi `orders-api` | Từ chối. |
-| Wrong scope | Token thiếu permission operation | Từ chối. |
-| Wrong tenant | Beta service token thao tác Anpha | Từ chối. |
-| BOLA/IDOR | Đổi ID từ report Beta sang report tenant khác | Từ chối. |
-| Subject collision | `sub=admin` nhưng type=SERVICE | Không hưởng quyền USER admin. |
-| Missing type | Token không có trusted type/profile | Fail closed. |
-| JWT wrong issuer | Token ký bởi issuer chưa tin | Từ chối. |
-| Invalid signature | Client sửa `sub` của JWT | Từ chối. |
-| Expired JWT | `exp` trong quá khứ | Từ chối. |
-| Opaque `active=true` | Thiếu `aud`/scope/user context cần thiết | Không chấp nhận sai policy. |
-| ID token substitution | OIDC ID token gửi như access token | Từ chối token purpose/audience. |
-| DPoP proof không hợp lệ | Sender-bound token thiếu proof | Từ chối. |
-| Client bị revoke, token còn hạn | Test theo state/revocation policy thực tế | Không suy đoán revoke có hiệu lực tức thời nếu RS offline. |
-| Service-to-user escalation | Service token gọi `/users/admin/change-password` | Chỉ cho phép qua flow/policy admin đặc biệt, mặc định từ chối. |
+| User-only endpoint | Service token calls `/me/orders` | Rejected. |
+| Spoofed header | Adds `X-User-Id=user-742` | Does not flip principal to user. |
+| Spoofed body actor | `{"approvedBy":"admin"}` | Audit actor stays verified `SERVICE`; policy denies if unauthorized. |
+| Valid target user | Service allowed to assign tickets to `user-742` | Allows **target assignment** while actor remains service. |
+| Wrong audience | `aud=reports-api` calls `orders-api` | Rejected. |
+| Wrong scope | Token lacks operation permission | Rejected. |
+| Wrong tenant | Beta service token accesses Anpha | Rejected. |
+| BOLA/IDOR | Swaps ID from Beta report to another tenant's report | Rejected. |
+| Subject collision | `sub=admin` with `type=SERVICE` | Does not inherit `USER` admin permissions. |
+| Missing type | Token lacks trusted type/profile | Fail closed. |
+| JWT wrong issuer | Token signed by untrusted issuer | Rejected. |
+| Invalid signature | Client modifies `sub` inside JWT | Rejected. |
+| Expired JWT | `exp` in the past | Rejected. |
+| Opaque `active=true` | Missing required `aud`/scope/user context | Rejected per policy. |
+| ID token substitution | OIDC ID token sent as access token | Rejected on token purpose/audience. |
+| Invalid DPoP proof | Sender-bound token missing proof | Rejected. |
+| Revoked client, unexpired token | Test against real state/revocation policy | Do not assume instant revocation if RS validates offline. |
+| Service-to-user escalation | Service token calls `/users/admin/change-password` | Denied by default unless special admin flow/policy applies. |
 
 ### 17.3. Delegation/impersonation tests
 
-| Test | Thao tác | Kỳ vọng |
+| Test | Action | Expectation |
 |---|---|---|
-| Token exchange hợp lệ | Subject token user tin cậy + actor đủ quyền + aud/scope hợp lệ | AS **có thể** phát delegated token đúng hạn/quyền. |
-| Subject token giả | Client tự tạo JSON có `sub=user-admin` | AS từ chối. |
-| Client tự chọn subject bất kỳ | `requested_user=user-742` mà không có authorization proof | Không phát delegated user token. |
-| Actor không được phép | Service không có exchange grant đến Payments | Từ chối. |
-| Forward sai audience | T1 cho Orders gửi thẳng Payments | Payments từ chối. |
-| Privileged impersonation không có ticket/approval | Service cố act-as user | Từ chối theo policy. |
-| Revoke delegation | Approval/grant đã bị rút | Không phát token mới; RS xử lý token còn hạn theo state policy. |
-| Audit actor mismatch | Body nói `approvedBy=user-742` nhưng actor service | Không ghi giả user đã thực hiện. |
-| High-risk operation | Token delegated chỉ có scope đọc cố hoàn tiền | Từ chối. |
+| Valid token exchange | Trusted user subject token + authorized actor + valid `aud`/scope | AS **may** issue bounded delegated token. |
+| Fake subject token | Client crafts JSON with `sub=user-admin` | AS rejects. |
+| Client picks arbitrary subject | `requested_user=user-742` lacking authorization proof | No delegated user token issued. |
+| Unauthorized actor | Service lacks exchange grant for Payments | Rejected. |
+| Forwarding wrong audience | T1 for Orders sent directly to Payments | Payments rejects. |
+| Privileged impersonation lacking ticket/approval | Service tries acting as user | Rejected per policy. |
+| Revoked delegation | Approval/grant withdrawn | No new tokens issued; RS handles unexpired tokens per state policy. |
+| Audit actor mismatch | Body claims `approvedBy=user-742` while actor is service | Audit never falsely logs user as executor. |
+| High-risk operation | Read-only delegated token tries issuing refund | Rejected. |
 
-### 17.4. Pseudocode test có thể tái sử dụng
+### 17.4. Reusable test pseudocode
 
 ~~~text
 test "client credentials never chooses arbitrary user subject":
@@ -1166,13 +1166,13 @@ test "service granted for tenant Beta cannot read Anpha":
                bearer=token) is denied
 ~~~
 
-Pseudocode này không là bài test chạy trực tiếp. Tạo fresh tokens cho mỗi case, xác minh **kết quả cuối tại AS và RS**, không chỉ nhìn response code của một thành phần. Khi policy cho phép bỏ qua custom param, test vẫn phải chứng minh nó **không làm token hoặc quyền bị nâng thành user**.
+This pseudocode is not directly runnable. Mint fresh tokens per test case and verify **end results at both AS and RS**, rather than only checking one component's HTTP code. When policy allows ignoring custom parameters, tests must still prove they **never elevate the token or permissions to a user**.
 
-## 18. Bài tập tình huống có đáp án gợi ý
+## 18. Case study exercises with suggested answers
 
-### Bài 1 — Client hợp lệ nhưng sai mục đích
+### Exercise 1 — Valid client, wrong purpose
 
-Dữ kiện:
+Given:
 
 ~~~text
 Client: reporting-worker
@@ -1186,11 +1186,11 @@ API call:
   X-User-Id: user-742
 ~~~
 
-**Câu hỏi:** Một JWT hợp lệ có làm request này hợp lệ không?
+**Question:** Does a valid JWT make this request valid?
 
-**Đáp án:** Không. Token thuộc service, đúng audience chỉ ở Reports API, không có bằng chứng user đang phê duyệt hoặc service được quyền approve-refund. Payments/Orders Resource Server phải từ chối do wrong audience/permission/principal type.
+**Answer:** No. The token belongs to a service, targets only Reports API, and provides no proof a user approved or that the service may approve refunds. Payments/Orders Resource Server must reject due to wrong audience/permission/principal type.
 
-### Bài 2 — Service xử lý user ID là target
+### Exercise 2 — Service handles user ID as target
 
 ~~~text
 Actor: SERVICE:support-service
@@ -1199,11 +1199,11 @@ Allowed tenant: tenant-beta
 Operation: assign ticket-581 to user-742
 ~~~
 
-**Câu hỏi:** Có được ghi `assigned_by=user-742`?
+**Question:** May the audit record `assigned_by=user-742`?
 
-**Đáp án:** Không nếu user-742 là target. Service có thể thực hiện assignment khi policy cho phép, nhưng audit `assigned_by`/`actor` phải phản ánh service hoặc người vận hành được chứng thực. `assignee_user_id=user-742` là trường mục tiêu.
+**Answer:** No, since `user-742` is the target. The service can execute the assignment when policy allows, yet the `assigned_by`/actor audit must reflect the service or authenticated operator. `assignee_user_id=user-742` is a target field.
 
-### Bài 3 — Orders gọi Billing thay user
+### Exercise 3 — Orders calling Billing on behalf of a user
 
 ~~~text
 User token T1: sub=user-742, aud=orders-api, scope=orders:read
@@ -1211,81 +1211,78 @@ Orders service token T2: sub=orders-service, aud=billing-api,
                          scope=billing:read
 ~~~
 
-**Câu hỏi:** Có thể dùng T2 rồi gửi `X-User-Id=user-742` để Billing xem như user-742 không?
+**Question:** Can Orders use T2 and send `X-User-Id=user-742` so Billing treats it as `user-742`?
 
-**Đáp án:** Không. T2 thể hiện quyền service, không phải delegated user context. Nếu yêu cầu nghiệp vụ là acting on behalf of user, cần subject token hợp lệ và token exchange/delegation được AS/RS hỗ trợ, hoặc cơ chế internal delegation có trust boundary/authorization rõ. T2 có thể đủ cho **service-level billing operation** nếu chính sách đó đúng mục đích, nhưng audit phải phản ánh service actor.
+**Answer:** No. T2 expresses service permissions, not delegated user context. If business logic requires acting on behalf of a user, use a valid subject token and AS/RS-supported token exchange/delegation, or an internal delegation mechanism with clear trust boundaries/authorization. T2 suffices only for **service-level billing operations** if aligned with policy, with audits recording the service actor.
 
-### Bài 4 — Admin consent cấp cho tích hợp SaaS
+### Exercise 4 — Admin consent granted to a SaaS integration
 
-Tổ chức Beta cấp service grant cho `data-exporter` đọc các báo cáo thuộc Beta qua `reports-api`. Không có user đang đăng nhập khi job chạy.
+Organization Beta grants `data-exporter` a service grant to read Beta's reports via `reports-api`. No user is logged in when the job runs.
 
-**Câu hỏi:** Đây có vi phạm câu “không đại diện user tùy ý” không?
+**Question:** Does this violate "do not arbitrarily represent users"?
 
-**Đáp án:** Không, nếu service hoạt động **dưới quyền riêng đã được tổ chức cấp**, chỉ trong tenant/scope/resource được phép, và audit theo service principal. Không được giả rằng một cá nhân cụ thể vừa phê duyệt từng lần chạy.
+**Answer:** No, provided the service operates **under dedicated permissions granted by the organization**, strictly within permitted tenants/scopes/resources, and is audited under the service principal. Never claim a specific human approved each run.
 
-### Bài 5 — Cùng chuỗi `sub` ở user và service
+### Exercise 5 — Same `sub` string across user and service
 
-Issuer có user `admin`, và một client đăng ký `client_id=admin`. Service token `sub=admin` được dùng vào endpoint `/admin/users`; RS chỉ tra database bằng `sub` rồi cấp admin role.
+The issuer has user `admin`, and a client is registered as `client_id=admin`. A service token with `sub=admin` hits `/admin/users`; the RS looks up the database solely by `sub` and grants admin roles.
 
-**Câu hỏi:** Lỗi nằm ở đâu?
+**Question:** Where is the bug?
 
-**Đáp án:** **Principal namespace/subject confusion**. RS đã không phân biệt user/service identity theo issuer/token profile. Cần typed principal và policy fail closed, đồng thời quản trị client ID namespaces. Không thể dựa vào chuỗi `sub` để suy ra token là user.
+**Answer:** **Principal namespace/subject confusion**. The RS failed to distinguish user and service identities via issuer/token profile. Enforce typed principals and fail-closed policies, and govern client ID namespaces. Never rely on the `sub` string alone to conclude a token represents a user.
 
-### Bài 6 — Token bị lộ trong trace
+### Exercise 6 — Token leaked in traces
 
-Một APM ghi `Authorization: Bearer SERVICE_TOKEN` của `reporting-worker`. Token còn hạn 10 phút và service có quyền đọc nhiều báo cáo.
+An APM logs `reporting-worker`'s `Authorization: Bearer SERVICE_TOKEN`. The token has 10 minutes left and permissions to read many reports.
 
-**Câu hỏi:** Vì sao vẫn nghiêm trọng nếu token không thể giả user?
+**Question:** Why is this still severe if the token cannot impersonate a user?
 
-**Đáp án:** Kẻ giữ bản sao vẫn có thể **lạm dụng quyền dịch vụ** trong audience/scope/tenant token cho phép; nếu client secret còn bị lộ, có thể xin token mới. Ngăn ghi tiếp, đánh giá revoke/state/TTL/sender binding, điều tra access và siết least privilege.
+**Answer:** Anyone holding the copy can still **abuse the service's permissions** within the token's audience/scope/tenant; if the client secret also leaked, they can mint fresh tokens. Stop capture immediately, evaluate revocation/state/TTL/sender binding, investigate accesses, and tighten least privilege.
 
-## 19. Checklist thiết kế và triển khai
+## 19. Design and implementation checklist
 
-- [ ] Định nghĩa rõ Client Credentials Grant là quyền **của OAuth client/service**, không chứng minh user đang đăng nhập.
-- [ ] Phân biệt OAuth Client, Resource Owner, Authorization Server, Resource Server, service principal và end-user principal.
-- [ ] Confidential client được xác thực bằng method đã đăng ký; không coi `client_id` là secret.
-- [ ] AS không lấy `sub`, `user_id`, `act_as` hoặc `principal_type=USER` trực tiếp từ Client Credentials request.
-- [ ] AS kiểm client/grant, scope, resource/audience, TTL, client status và service tenant grant.
-- [ ] User và service IDs có namespace/typing rõ, tránh collisions và token subject confusion.
-- [ ] JWT/opaque access token được Resource Server kiểm issuer, audience, expiry, token purpose, scope và principal type.
-- [ ] User-only endpoints từ chối service token, kể cả khi có `X-User-Id`/body chứa user ID.
-- [ ] Service-only endpoints kiểm service permissions và tenant/resource/operation cụ thể, không chỉ scope tổng quát.
-- [ ] Resource Server chống BOLA/IDOR bằng kiểm ownership/ACL/tenant policy cho từng bản ghi.
-- [ ] User ID trong request được xử lý như **target data** nếu nghiệp vụ cần, không thay security principal.
-- [ ] Nhu cầu user-present sử dụng Authorization Code + PKCE/OIDC và access token đúng audience.
-- [ ] Delegation/on-behalf-of có subject token/grant/actor được AS kiểm, không tự giả user bằng client credentials.
-- [ ] Impersonation đặc quyền có approval, scope/timebox, actor audit, revoke và step-up khi cần.
-- [ ] Audit phân biệt actor, effective subject, target user, configured-by và authorization mode.
-- [ ] Client secret/private key/cert được bảo vệ ở secret manager/HSM/KMS, rotation/revocation và least privilege.
-- [ ] Không ghi raw access/refresh token, client secret, Basic header, JWT assertion hoặc DPoP proof vào log/trace.
-- [ ] Access token có TTL/scopes/audiences tối thiểu; sender binding khi phù hợp threat model.
-- [ ] Thu hồi client/service grant và thu hồi JWT/opaque access token có chiến lược phù hợp khả năng AS/RS.
-- [ ] Không phát refresh token như mặc định của Client Credentials Grant; xin access token mới bằng client auth khi cần.
-- [ ] Có negative tests cho giả `sub`, `X-User-Id`, sai principal type, tenant, audience, scope và quyền đối tượng.
-- [ ] Khi không đủ bằng chứng xác thực/ủy quyền, hệ thống **fail closed**.
+- [ ] Clearly define Client Credentials Grant as permissions **of the OAuth client/service**, not proof a user is logged in.
+- [ ] Distinguish OAuth Client, Resource Owner, Authorization Server, Resource Server, service principals, and end-user principals.
+- [ ] Authenticate confidential clients via registered methods; never treat `client_id` as a secret.
+- [ ] AS never reads `sub`, `user_id`, `act_as`, or `principal_type=USER` directly from Client Credentials requests.
+- [ ] AS validates client/grant, scope, resource/audience, TTL, client status, and service tenant grants.
+- [ ] User and service IDs have distinct namespaces/typing, preventing collisions and token subject confusion.
+- [ ] Resource Server checks JWT/opaque access tokens for issuer, audience, expiry, token purpose, scope, and principal type.
+- [ ] User-only endpoints reject service tokens, even when `X-User-Id`/body user IDs are present.
+- [ ] Service-only endpoints check service permissions and specific tenants/resources/operations, not generic scopes alone.
+- [ ] Resource Server prevents BOLA/IDOR by enforcing per-record ownership/ACL/tenant policies.
+- [ ] Request user IDs are treated as **target data** when required by business logic, never replacing security principals.
+- [ ] User-present requirements use Authorization Code + PKCE/OIDC and right-audience access tokens.
+- [ ] Delegation/on-behalf-of uses AS-verified subject tokens/grants/actors, never faking users via client credentials.
+- [ ] Privileged impersonation requires approvals, scoping/timeboxing, actor audits, revocation, and step-up when needed.
+- [ ] Audits separate actor, effective subject, target user, configured-by, and authorization mode.
+- [ ] Client secrets/private keys/certs protected in secret managers/HSMs/KMSs with rotation/revocation and least privilege.
+- [ ] Zero raw access/refresh tokens, client secrets, Basic headers, JWT assertions, or DPoP proofs in logs/traces.
+- [ ] Access tokens carry minimal TTLs/scopes/audiences; sender binding used when justified by threat model.
+- [ ] Strategies exist for revoking client/service grants and JWT/opaque access tokens per AS/RS capabilities.
+- [ ] Do not issue refresh tokens by default in Client Credentials Grant; fetch new access tokens via client auth when needed.
+- [ ] Negative tests cover spoofed `sub`, `X-User-Id`, wrong principal type, tenant, audience, scope, and object permissions.
+- [ ] When authentication/authorization proof is insufficient, the system **fails closed**.
 
-**Ghi nhớ:** **Client Credentials Grant chứng minh danh tính OAuth client và cấp quyền máy–máy**, không mặc định đại diện cho bất kỳ người dùng cuối nào. `client_id` hoặc một client secret hợp lệ **không trao quyền chọn `sub`, giả user hay vượt tenant**. Nếu một service cần hành động hợp lệ thay user, dùng user-associated authorization/delegation được AS xác minh; nếu chỉ cần làm việc tự động, hãy cấp **service permissions riêng** và audit đúng actor. Resource Server phải kiểm **issuer, audience, scope, principal type, tenant và quyền trên từng tài nguyên**, không chỉ thấy bearer token hợp lệ rồi tin mọi header/body.
+**Key takeaway:** **The Client Credentials Grant proves an OAuth client's identity and grants machine-to-machine permissions**, never representing an arbitrary end user by default. `client_id` or a valid client secret **never confers authority to pick `sub`, impersonate users, or cross tenants**. When a service must legitimately act on a user's behalf, use AS-verified user-associated authorization/delegation; when it simply performs automated work, grant **dedicated service permissions** and audit the exact actor. Resource Servers must check **issuer, audience, scope, principal type, tenant, and per-resource permissions**, never blindly accepting any header/body merely because a valid bearer token was presented.
 
-## 20. Tài liệu chuẩn tham khảo
+## 20. Standard references
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `4.4` Client Credentials Grant, confidential client, access token/refresh token và bốn vai trò OAuth.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer credential và nguy cơ replay khi bị lộ.
-- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** claims `iss`, `sub`, `client_id`, `aud`, `scope`; ngữ nghĩa subject với Client Credentials.
-- **RFC 7519 — JSON Web Token (JWT):** `iss`, `sub`, `aud`, `exp`, `nbf` và issuer-specific claims.
-- **RFC 8725 — JSON Web Token Best Current Practices:** issuer/audience validation, algorithm confusion, token-substitution defense.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** metadata và trạng thái của opaque access token.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** giới hạn resource/audience của access token.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** `subject_token`, `actor_token`, delegation, impersonation và `act`.
-- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants:** JWT assertions và xác thực client, khác user identity tự khai.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** bảo vệ authorization code khi người dùng hiện diện.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** revoke token/grant tại Authorization Server.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `4.4` Client Credentials Grant, confidential clients, access/refresh tokens, and the four OAuth roles.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bearer credentials and replay risks on exposure.
+- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** `iss`, `sub`, `client_id`, `aud`, `scope` claims; subject semantics under Client Credentials.
+- **RFC 7519 — JSON Web Token (JWT):** `iss`, `sub`, `aud`, `exp`, `nbf`, and issuer-specific claims.
+- **RFC 8725 — JSON Web Token Best Current Practices:** issuer/audience validation, algorithm confusion, token-substitution defenses.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** metadata and status of opaque access tokens.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** bounding resource/audience of access tokens.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** `subject_token`, `actor_token`, delegation, impersonation, and `act`.
+- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants:** JWT assertions and client authentication, distinct from self-declared user identity.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** protecting authorization codes when a user is present.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking tokens/grants at the Authorization Server.
 - **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained access tokens.
 - **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** mTLS client auth/token binding.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** bảo vệ OAuth authorization flows, public/confidential clients và chống lạm dụng token.
-- **OpenID Connect Core 1.0:** ID token và user authentication, không phải service impersonation.
-- **OWASP API Security Top 10:** Broken Object Level Authorization (BOLA), Broken Function Level Authorization và tenant/resource authorization.
-- **OWASP OAuth 2.0 Cheat Sheet / Secrets Management Cheat Sheet:** client secrets, token storage, audience/scope và logging.
-- **Spring Security OAuth2 Resource Server / Spring Authorization Server Reference:** JWT validation, `RegisteredClient`, service client registration và authorization policy.
-
-
-
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** securing OAuth authorization flows, public/confidential clients, and mitigating token misuse.
+- **OpenID Connect Core 1.0:** ID tokens and user authentication, not service impersonation.
+- **OWASP API Security Top 10:** Broken Object Level Authorization (BOLA), Broken Function Level Authorization, and tenant/resource authorization.
+- **OWASP OAuth 2.0 Cheat Sheet / Secrets Management Cheat Sheet:** client secrets, token storage, audience/scope, and logging.
+- **Spring Security OAuth2 Resource Server / Spring Authorization Server Reference:** JWT validation, `RegisteredClient`, service client registration, and authorization policy.

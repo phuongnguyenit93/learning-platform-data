@@ -1,48 +1,48 @@
 # Key usage restriction
 
-## 1. Key usage restriction là gì?
+## 1. What is key usage restriction?
 
-**Key usage restriction (giới hạn mục đích và quyền sử dụng khóa mật mã)** là việc quy định và thực thi **khóa nào được phép thực hiện phép toán gì, bởi danh tính nào, trong phạm vi dữ liệu/ngữ cảnh nào, ở thời điểm nào và dưới những điều kiện nào**.
+**Key usage restriction** is the practice of defining and enforcing **which key is permitted to perform which operation, by which identity, within which data/context scope, at which time, and under which conditions**.
 
-Khóa mật mã không phải một “mật khẩu vạn năng”. Một **private signing key** chỉ nên được dùng ký theo mục đích đã phê duyệt; **public verification key** phục vụ xác minh chữ ký; **KEK** bảo vệ DEK qua Wrap/Unwrap; **DEK** mã hóa nội dung; **HMAC key** tạo/kiểm MAC; **private KEM key** phục vụ decapsulation theo giao thức. Dùng đúng thuật toán nhưng dùng **sai mục đích, sai principal hoặc sai tenant** vẫn có thể gây sự cố nghiêm trọng.
+A cryptographic key is not a "universal password." A **private signing key** should only be used for signing in accordance with its approved purpose; a **public verification key** serves signature verification; a **KEK** protects a DEK via Wrap/Unwrap; a **DEK** encrypts content; an **HMAC key** generates/verifies MACs; and a **private KEM key** performs decapsulation per protocol. Using the right algorithm with the **wrong purpose, wrong principal, or wrong tenant** can still cause severe incidents.
 
-Ví dụ: hệ thống hóa đơn có một KEK trong KMS. Nếu `invoice-writer` chỉ cần **Wrap/GenerateDataKey**, cấp thêm quyền `Decrypt/Unwrap` toàn bộ dữ liệu lịch sử sẽ mở rộng tác động nếu service bị chiếm. Tương tự, một private signing key có thể nằm trong HSM không export được nhưng tài khoản có quyền `Sign` vẫn có thể yêu cầu ký thông điệp trái phép. **Non-exportable không đồng nghĩa không thể lạm dụng key operation**.
+For example: an invoicing system has a KEK in KMS. If `invoice-writer` only needs **Wrap/GenerateDataKey**, granting it `Decrypt/Unwrap` across all historical data widens the blast radius if the service is compromised. Similarly, a private signing key may reside in a non-exportable HSM, yet an account holding `Sign` permission can still request unauthorized message signing. **Non-exportable does not mean key operations cannot be abused.**
 
-Bài thuộc chương **Key use** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`, liên kết trực tiếp với vòng đời khóa từ **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy**, cùng mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, **envelope encryption**, IAM và kiểm toán. Key usage restriction là lớp bảo vệ tại **thời điểm dùng**, bổ trợ cho việc sinh và lưu khóa an toàn.
+This lesson belongs to the **Key use** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module, connecting directly to the key lifecycle from **generation, provisioning, storage, usage, and rotation to revocation and destruction**, alongside symmetric/asymmetric cryptography, digital signatures, KMS/HSM, **envelope encryption**, IAM, and auditing. Key usage restriction is the protection layer at **time of use**, complementing secure key generation and storage.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **key purpose, allowed operation, principal authorization, data authorization, cryptoperiod và key state**.
-2. Xác định phép toán thích hợp cho **DEK, KEK, AES-GCM, HMAC, signing key, KEM/DH key và public key**.
-3. Thiết kế chính sách **deny by default**, least privilege và separation of duties theo service, tenant, environment và thời hạn.
-4. Hiểu giới hạn của **IAM/key policy/KMS grants, HSM key attributes, X.509 KeyUsage/EKU, JWK `use`/`key_ops`**.
-5. Phân biệt **originator use period** với **recipient use period** khi rotation, legacy decryption và signature verification.
-6. Ràng buộc operation với **key ID/version, purpose, encryption context/AAD và dữ liệu nghiệp vụ**.
-7. Nhận biết rủi ro **confused deputy, cross-tenant decrypt, signing oracle, MAC forgery, exported secret và API abuse**.
-8. Xây dựng ví dụ **Java 17** với policy deny-by-default và AES-GCM để mô phỏng key ACTIVE/DECRYPT_ONLY.
-9. Lập **ma trận kiểm thử**, sự kiện audit, chỉ số vận hành và runbook xử lý sự cố cấp quyền quá rộng.
-10. Tổ chức rotation, revoke, key compromise, backup/DR và destruction mà không làm mất khả năng đọc dữ liệu cần giữ.
+1. Distinguish **key purpose, allowed operation, principal authorization, data authorization, cryptoperiod, and key state**.
+2. Identify appropriate operations for **DEK, KEK, AES-GCM, HMAC, signing keys, KEM/DH keys, and public keys**.
+3. Design policies enforcing **deny by default**, least privilege, and separation of duties across service, tenant, environment, and validity period.
+4. Understand the limits of **IAM/key policy/KMS grants, HSM key attributes, X.509 KeyUsage/EKU, and JWK `use`/`key_ops`**.
+5. Distinguish **originator use period** from **recipient use period** during rotation, legacy decryption, and signature verification.
+6. Bind operations to **key ID/version, purpose, encryption context/AAD, and business data**.
+7. Recognize risks such as **confused deputy, cross-tenant decrypt, signing oracle, MAC forgery, exported secrets, and API abuse**.
+8. Build a **Java 17** example with a deny-by-default policy and AES-GCM to simulate ACTIVE/DECRYPT_ONLY key states.
+9. Establish a **testing matrix**, audit events, operational metrics, and an incident runbook for overly broad permissions.
+10. Organize rotation, revocation, key compromise response, backup/DR, and destruction without losing the ability to read data that must be retained.
 
-## 2. Bản chất của hạn chế sử dụng khóa: năm câu hỏi
+## 2. The essence of key usage restriction: five questions
 
-Trước mỗi key operation, hệ thống cần trả lời được:
+Before every key operation, the system must be able to answer:
 
-| Câu hỏi | Ví dụ | Lớp thực thi chủ yếu |
+| Question | Example | Primary enforcement layer |
 | --- | --- | --- |
-| **Khóa này dùng để làm gì?** | `invoice-kek` chỉ dùng bọc DEK, không dùng ký JWT | Crypto policy, key metadata, HSM/KMS key usage attributes |
-| **Phép toán nào được phép?** | Writer `Wrap`, reader `Unwrap`; verifier `Verify`, issuer `Sign` | KMS/HSM operation policy, IAM grants, crypto adapter |
-| **Ai được phép gọi?** | Workload `invoice-reader` với principal đã xác thực | IAM, mTLS/workload identity, service authorization |
-| **Trên dữ liệu và phạm vi nào?** | Chỉ tenant A, hóa đơn có quyền đọc, môi trường production | Business authorization, tenant mapping, AAD/context |
-| **Khi nào và trong state nào?** | v3 đã retired: được Unwrap legacy, không Wrap mới | Key lifecycle policy, key state, cryptoperiod, approval |
+| **What is this key used for?** | `invoice-kek` is only for wrapping DEKs, not signing JWTs | Crypto policy, key metadata, HSM/KMS key usage attributes |
+| **Which operation is permitted?** | Writer `Wrap`, reader `Unwrap`; verifier `Verify`, issuer `Sign` | KMS/HSM operation policy, IAM grants, crypto adapter |
+| **Who is permitted to call?** | Workload `invoice-reader` with an authenticated principal | IAM, mTLS/workload identity, service authorization |
+| **On which data and scope?** | Only tenant A, authorized invoices, production environment | Business authorization, tenant mapping, AAD/context |
+| **When and in what state?** | v3 is retired: legacy Unwrap allowed, no new Wrap | Key lifecycle policy, key state, cryptoperiod, approval |
 
-Một kịch bản có thể đáp ứng bốn câu đầu nhưng vẫn sai câu cuối: ví dụ **Encrypt bằng key đã hết thời kỳ tạo ciphertext mới**. Ngược lại, key đang ACTIVE và operation hợp lệ nhưng principal không được phép thì vẫn phải từ chối.
+A scenario may satisfy the first four questions and still fail the last: for example, **encrypting with a key whose period for creating new ciphertexts has expired**. Conversely, if a key is ACTIVE and the operation is valid, but the principal is unauthorized, the request must still be denied.
 
-### 2.1. Một quyết định an toàn cần ghép nhiều điều kiện
+### 2.1. A secure decision requires combining multiple conditions
 
 ```text
-ALLOW(key operation) chỉ khi:
+ALLOW(key operation) only when:
 
   authenticated principal
   AND principal authorized for operation
@@ -53,90 +53,90 @@ ALLOW(key operation) chỉ khi:
   AND context/AAD/wrapping policy satisfied
   AND required approvals/limits are satisfied
 
-Nếu thiếu hoặc không xác minh được điều kiện bắt buộc:
-  DENY hoặc DEFER theo policy; không tự suy ra ALLOW.
+If any mandatory condition is missing or cannot be verified:
+  DENY or DEFER per policy; never infer ALLOW.
 ```
 
-**Chính sách mặc định nên là không cấp quyền**. Không nên dùng `allow=true` nếu trường metadata trống, không tìm thấy owner hoặc KMS trả lỗi rồi tự chuyển sang key local.
+**The default policy should be to grant no permission.** Do not default to `allow=true` when metadata fields are empty, an owner is missing, or KMS returns an error and the system falls back to a local key.
 
-### 2.2. Authentication khác authorization
+### 2.2. Authentication differs from authorization
 
-- **Authentication:** biết caller là `invoice-writer` hay `invoice-reader` bằng workload identity/mTLS/token đáng tin.
-- **Authorization:** caller đó **được phép làm gì** với key nào và object/tenant nào.
-- **Cryptographic enforcement:** key metadata, provider/HSM attributes và thuật toán **không cho dùng** sai loại hoặc sai operation khi hỗ trợ.
-- **Data authorization:** user/business principal có quyền xem hóa đơn hay không; KMS `Decrypt success` **không chứng minh** điều này.
+- **Authentication:** knowing whether the caller is `invoice-writer` or `invoice-reader` via trusted workload identity/mTLS/tokens.
+- **Authorization:** what that caller **is permitted to do** with which key and which object/tenant.
+- **Cryptographic enforcement:** key metadata, provider/HSM attributes, and algorithms **disallow use** of the wrong key type or wrong operation when supported.
+- **Data authorization:** whether the user/business principal has permission to view the invoice; KMS `Decrypt success` **does not prove** this.
 
-Một TLS/mTLS certificate hợp lệ chỉ xác nhận peer theo cấu hình; nó không cấp quyền giải mã toàn bộ dữ liệu nghiệp vụ.
+A valid TLS/mTLS certificate only authenticates the peer per configuration; it does not grant permission to decrypt all business data.
 
-## 3. Taxonomy: không dùng mọi khóa cho mọi operation
+## 3. Taxonomy: do not use every key for every operation
 
-Một số phép toán thường gặp:
+Common operations include:
 
-| Operation | Mục đích | Key material điển hình | Điều kiện quan trọng |
+| Operation | Purpose | Typical key material | Key conditions |
 | --- | --- | --- | --- |
-| **Encrypt** | Mã hóa nội dung | AES DEK | AEAD suite đúng, nonce uniqueness, data authorization |
-| **Decrypt** | Giải mã và xác thực ciphertext | Cùng AES DEK | Tag/AAD hợp lệ, đúng object/tenant/version |
-| **Wrap/EncryptKey** | Bảo vệ khóa khác | KEK/wrapping key | Scheme, integrity, recipient/context binding |
-| **Unwrap/DecryptKey** | Khôi phục DEK từ wrapped form | KEK và key ref đúng | IAM, retention, no key export ngoài mục đích |
-| **Sign** | Ký thông điệp/token | Private signing key | Key purpose, nội dung được phép ký, approval/rate limit |
-| **Verify** | Xác minh chữ ký | Public verification key | Trust store/JWKS/PKI và claims policy |
-| **GenerateMac** | Tạo MAC | HMAC/CMAC secret | Shared-secret custody, message policy |
-| **VerifyMac** | Kiểm MAC | Cùng MAC secret hoặc HSM capability | Không suy ra “verify-only” nếu có raw bytes |
-| **DeriveKey** | Dẫn xuất subkey | Master/IKM/DH shared secret | KDF chuẩn, context/domain separation, scope |
-| **Encapsulate** | Tạo shared secret + KEM ciphertext | Public encapsulation key | Public-key authenticity, protocol binding |
-| **Decapsulate** | Khôi phục shared secret từ KEM ciphertext | Private decapsulation key | IAM, error handling/oracle resistance |
-| **Import/Export** | Đưa material qua trust boundary | Key material/wrapped package | Custody, approval, provenance, audit |
-| **Rotate/Disable/Destroy** | Quản trị vòng đời | Key reference/metadata | Separation of duties, dependencies, retention |
+| **Encrypt** | Encrypt content | AES DEK | Correct AEAD suite, nonce uniqueness, data authorization |
+| **Decrypt** | Decrypt and authenticate ciphertext | Same AES DEK | Valid tag/AAD, correct object/tenant/version |
+| **Wrap/EncryptKey** | Protect another key | KEK/wrapping key | Scheme, integrity, recipient/context binding |
+| **Unwrap/DecryptKey** | Recover DEK from wrapped form | KEK and exact key ref | IAM, retention, no out-of-purpose key export |
+| **Sign** | Sign message/token | Private signing key | Key purpose, permitted signing content, approval/rate limit |
+| **Verify** | Verify signature | Public verification key | Trust store/JWKS/PKI and claims policy |
+| **GenerateMac** | Generate MAC | HMAC/CMAC secret | Shared-secret custody, message policy |
+| **VerifyMac** | Verify MAC | Same MAC secret or HSM capability | Do not infer "verify-only" if raw bytes are present |
+| **DeriveKey** | Derive subkeys | Master/IKM/DH shared secret | Standard KDF, context/domain separation, scope |
+| **Encapsulate** | Create shared secret + KEM ciphertext | Public encapsulation key | Public-key authenticity, protocol binding |
+| **Decapsulate** | Recover shared secret from KEM ciphertext | Private decapsulation key | IAM, error handling/oracle resistance |
+| **Import/Export** | Move material across a trust boundary | Key material/wrapped package | Custody, approval, provenance, audit |
+| **Rotate/Disable/Destroy** | Lifecycle management | Key reference/metadata | Separation of duties, dependencies, retention |
 
-**Chú ý:** các tên `Wrap`, `GenerateMac` hoặc `Decapsulate` là mô tả nghiệp vụ. Tên API và phân quyền thực tế thay đổi theo provider, key type và SDK. Không tự giả định cloud KMS nào cũng hỗ trợ tất cả các operation trên cùng một key object.
+**Note:** names like `Wrap`, `GenerateMac`, or `Decapsulate` are business-level descriptions. Actual API names and permissions vary by provider, key type, and SDK. Do not assume every cloud KMS supports all operations on the same key object.
 
-### 3.1. Chọn đúng thuật toán trước khi chọn operation
+### 3.1. Choose the right algorithm before choosing the operation
 
-- **AES-GCM** là mã hóa đối xứng có xác thực, không phải chữ ký số.
-- **HMAC-SHA256** tạo MAC bằng shared secret, không có public verification key.
-- **Ed25519** là chữ ký số, không phải cặp khóa ECDH dùng để mã hóa dữ liệu.
-- **X25519/ECDH** dùng thỏa thuận shared secret, không trực tiếp là chữ ký số.
-- **KEM** tạo shared secret qua encapsulation/decapsulation; dữ liệu vẫn cần KDF/AEAD phù hợp.
-- **HKDF** dùng tách subkeys từ input đủ entropy, không phải password hashing thay Argon2id/PBKDF2.
-- **RSA-OAEP** dùng cho các trường hợp mã hóa/transport khóa theo protocol; **RSA-PSS** phục vụ chữ ký, không tự hoán đổi purpose.
+- **AES-GCM** is authenticated symmetric encryption, not a digital signature.
+- **HMAC-SHA256** generates a MAC using a shared secret; there is no public verification key.
+- **Ed25519** is a digital signature algorithm, not an ECDH key pair for encrypting data.
+- **X25519/ECDH** is for establishing a shared secret, not directly a digital signature.
+- **KEM** establishes a shared secret via encapsulation/decapsulation; data still requires an appropriate KDF/AEAD.
+- **HKDF** derives subkeys from high-entropy input, not password hashing in place of Argon2id/PBKDF2.
+- **RSA-OAEP** is for encryption/key transport per protocol; **RSA-PSS** is for signatures—do not swap their purposes arbitrarily.
 
-Một API chạy thành công không đủ chứng minh operation **được phép theo thiết kế**.
+An API call executing successfully is not sufficient proof that the operation is **permitted by design**.
 
-## 4. Key purpose separation và nguyên tắc sử dụng một khóa cho một mục đích
+## 4. Key purpose separation and the one-key-one-purpose principle
 
-**Key purpose separation** là tránh dùng cùng vật liệu khóa cho những chức năng độc lập khi không có phân tích giao thức và chính sách cụ thể.
+**Key purpose separation** means avoiding using the same key material for independent functions without explicit protocol analysis and policy approval.
 
-Ví dụ:
+Example:
 
 ```text
-Sai:
+Wrong:
   secretK = 32 bytes
   AES-GCM encrypt with secretK
   HMAC-SHA256 with secretK
   password reset token = hex(secretK)
   use secretK to derive another key by ad-hoc hashing
 
-Đúng theo mẫu thông dụng:
+Following common safe patterns:
   DEK_AES    <- CSPRNG/KMS or approved KDF context "invoice/aead/v1"
   HMAC_KEY   <- CSPRNG/KMS or approved KDF context "webhook/mac/v1"
   TOKEN_KEY  <- CSPRNG/KMS or approved KDF context "token/v1"
   KEK        <- managed KMS/HSM, restricted to wrapping purpose
 ```
 
-### 4.1. Vì sao reuse nguy hiểm?
+### 4.1. Why is reuse dangerous?
 
-Khi một key dùng nhiều mục đích, compromise ở một interface có thể ảnh hưởng các interface khác:
+When a single key serves multiple purposes, a compromise in one interface can affect other interfaces:
 
-- Service chỉ cần tạo HMAC nhưng được cấp raw AES DEK.
-- Một bug trong API ký cho phép ký dữ liệu mà hệ thống khác chấp nhận như authorization token.
-- Một KEK có thể dùng trực tiếp để mã hóa payload lớn, phá ranh giới quản lý DEK.
-- Giám sát không phân biệt purpose nên khó xác định phạm vi ảnh hưởng khi key bị lộ.
+- A service that only needs to generate HMACs is given a raw AES DEK.
+- A bug in a signing API allows signing data that another system accepts as an authorization token.
+- A KEK can be used directly to encrypt large payloads, breaking DEK management boundaries.
+- Monitoring cannot distinguish purposes, making it difficult to determine blast radius upon key compromise.
 
-Không phải mọi reuse đều không an toàn về mặt toán học trong mọi protocol. Nhưng **mặc định nên tách các mục đích** và chỉ cho phép reuse khi một thiết kế được phân tích rõ và phê duyệt.
+Not every reuse is mathematically insecure in every protocol. However, **purposes should be separated by default**, and reuse should only be allowed when a design has been explicitly analyzed and approved.
 
-### 4.2. KDF có thể tách miền nếu được thiết kế chuẩn
+### 4.2. KDFs can separate domains when properly designed
 
-Nếu hệ thống có một master secret entropy cao, có thể dùng **HKDF** với các giá trị `info`/domain separation độc lập:
+If a system has a high-entropy master secret, **HKDF** can be used with independent `info`/domain separation values:
 
 ```text
 High-entropy master secret
@@ -149,9 +149,9 @@ High-entropy master secret
   AEAD key      HMAC key
 ```
 
-Các subkeys có thể độc lập về sử dụng theo security proof của KDF và các giả định phù hợp. Tuy nhiên **master key compromise có thể ảnh hưởng tất cả derived keys**, nên phải quản lý quyền `DeriveKey` và không xuất master secret khi không cần thiết.
+Subkeys can be used independently under the KDF's security proof and appropriate assumptions. However, **master key compromise can affect all derived keys**, so `DeriveKey` permissions must be controlled and the master secret must not be exported unnecessarily.
 
-## 5. Bốn lớp chính sách cần thực thi đồng thời
+## 5. Four policy layers that must be enforced together
 
 ```mermaid
 flowchart TD
@@ -161,285 +161,285 @@ flowchart TD
     D --> E["KMS/HSM enforcement: key type/attributes"]
     E --> F["AEAD/Signature/MAC/KEM operation"]
     F --> G["Audit + usage limits + metrics"]
-    X["Fail closed nếu điều kiện thiếu"] -.-> B
+    X["Fail closed if conditions are missing"] -.-> B
     X -.-> C
     X -.-> D
 ```
 
-### 5.1. Layer 1 — Kiểm soát nghiệp vụ
+### 5.1. Layer 1 — Business controls
 
-Business service cần xác định:
+The business service must determine:
 
-- Caller có quyền **đọc/ghi/ký** object cụ thể không?
-- Object thuộc **tenant** nào và classification nào?
-- Hành động có nằm trong workflow hợp lệ (ví dụ chỉ ký manifest đã được duyệt)?
-- Cần approval, quota, rate limit hoặc hạn chế thời gian không?
+- Does the caller have permission to **read/write/sign** the specific object?
+- Which **tenant** and classification does the object belong to?
+- Is the action within a valid workflow (e.g., signing only an approved manifest)?
+- Are approvals, quotas, rate limits, or time restrictions required?
 
-KMS thường không biết các rule nghiệp vụ này. Vì vậy, một principal có `Decrypt` chưa được phép trả mọi plaintext cho người dùng.
+KMS typically has no visibility into these business rules. Therefore, a principal with `Decrypt` permission must not automatically return all plaintext to users.
 
 ### 5.2. Layer 2 — Trusted key registry
 
-Registry giữ metadata **key ID/version, owner, environment, purpose, algorithm, state, consumers và cryptoperiod**. Caller không được tự đưa một KMS URI bất kỳ để crypto broker gọi.
+The registry holds metadata: **key ID/version, owner, environment, purpose, algorithm, state, consumers, and cryptoperiod**. Callers must not pass an arbitrary KMS URI for a crypto broker to invoke.
 
-Một registry có giá trị phải:
+A reliable registry must:
 
-- Được thay đổi qua workflow có quyền, audit và review.
-- Duy trì **exact key/version mapping** cho dữ liệu lịch sử.
-- Không lưu raw KEK/private key chỉ để tiện lookup.
-- Phân biệt key **active for new use** và key **legacy decrypt/verify**.
-- Thống nhất key metadata với provider Describe/attributes và inventory.
-- Hỗ trợ kiểm kê dependency để biết có thể retire/destroy version nào.
+- Be modified only through authorized, audited, and reviewed workflows.
+- Maintain **exact key/version mapping** for historical data.
+- Never store raw KEKs/private keys merely for lookup convenience.
+- Distinguish keys **active for new use** from keys for **legacy decrypt/verify**.
+- Reconcile key metadata with provider Describe/attributes and inventory.
+- Support dependency inventorying to determine which versions can be retired/destroyed.
 
 ### 5.3. Layer 3 — IAM/key policy/grants
 
-IAM hoặc key policy kiểm tra principal có quyền gọi **operation trên resource thực**. Phải hạn chế theo môi trường, service, region và context mà provider hỗ trợ; có thể thêm time-bound approvals và conditional grants.
+IAM or key policies check whether a principal has permission to call an **operation on the actual resource**. Policies must restrict by environment, service, region, and provider-supported context; time-bound approvals and conditional grants can be added.
 
-**Chú ý về hiệu lực:** identity policy **ALLOW** không tự bảo đảm request được chấp nhận nếu resource/key policy còn DENY, và ngược lại; semantics phụ thuộc provider. Không mô tả mô hình IAM của mọi hãng như một phép OR/AND cố định.
+**Note on evaluation semantics:** an identity policy **ALLOW** does not guarantee a request is accepted if the resource/key policy has a DENY, and vice versa; semantics depend on the provider. Do not describe every vendor's IAM model as a fixed OR/AND operation.
 
 ### 5.4. Layer 4 — HSM/KMS key attributes
 
-Một số HSM có key attributes/usage flags ở mức object, ví dụ:
+Some HSMs support object-level key attributes/usage flags, for example:
 
-- Khóa chỉ được `Encrypt` hay `Decrypt`.
-- Private key chỉ được `Sign` hoặc `Unwrap`.
-- `extractable=false` hoặc đặc tính tương đương.
-- Key được tạo trong token/partition cụ thể.
+- Key is restricted to `Encrypt` or `Decrypt`.
+- Private key is restricted to `Sign` or `Unwrap`.
+- `extractable=false` or equivalent property.
+- Key created inside a specific token/partition.
 
-Các thuộc tính này **có thể tạo ranh giới cứng** hơn logic application, nhưng phụ thuộc algorithm, provider, token và key lifecycle. **Không giả định một flag chỉ hiện trên giao diện đã được module cryptographic enforce**; cần kiểm thử API thực tế và kiểm tra sản phẩm.
+These attributes **can establish a harder boundary** than application logic, though they depend on the algorithm, provider, token, and key lifecycle. **Do not assume a flag shown in a UI is enforced by the cryptographic module**; verify via actual API testing and product documentation.
 
-### 5.5. Không cấp quyền dùng khóa bằng cách đưa raw bytes
+### 5.5. Do not grant key usage by handing out raw bytes
 
-Nếu ứng dụng có **raw HMAC/AES key bytes**, bạn khó áp dụng chính sách “chỉ Verify” ở tầng provider đối với chính những bytes ấy: caller có thể tạo MAC/giải mã trực tiếp bằng thư viện cục bộ.
+If an application holds **raw HMAC/AES key bytes**, you cannot effectively enforce a "Verify-only" policy at the provider layer for those bytes: the caller can compute MACs or decrypt directly using a local library.
 
-Muốn ràng buộc operation cần:
+To enforce operation restrictions:
 
-1. **Không phát raw material** khi có thể.
-2. Chỉ cấp một **cryptographic capability** qua KMS/HSM/crypto broker.
-3. Đặt quyền operation ở tầng provider và ràng buộc purpose/identity.
-4. Tách quyền quản trị và quyền dùng; audit các lời gọi.
+1. **Do not distribute raw material** whenever possible.
+2. Grant only a **cryptographic capability** via KMS/HSM/crypto broker.
+3. Set operation permissions at the provider layer and bind purpose/identity.
+4. Separate administrative permissions from usage permissions, and audit invocations.
 
-Một secret manager giúp quản lý phân phối raw secret nhưng **không tự thực thi giới hạn operation sau khi bytes đã được lấy**.
+A secret manager governs the distribution of raw secrets, but **does not enforce operation restrictions once the bytes have been retrieved**.
 
-## 6. Ràng buộc key usage theo người dùng, workload và vai trò
+## 6. Restricting key usage by user, workload, and role
 
-### 6.1. Dùng workload identity thay vì chia sẻ credential
+### 6.1. Use workload identity instead of shared credentials
 
-Hệ thống production nên phân biệt principals:
+Production systems should distinguish principals:
 
-| Principal | Nhu cầu hợp lệ | Không nên mặc định có |
+| Principal | Legitimate need | Should not have by default |
 | --- | --- | --- |
-| `invoice-writer` | Tạo DEK hoặc Wrap/Encrypt cho dữ liệu mới | Unwrap/Decrypt mọi hóa đơn lịch sử |
-| `invoice-reader` | Unwrap/Decrypt đối tượng đã được cấp quyền | CreateKey, Rotate, Destroy hoặc Sign JWT |
-| `auth-issuer` | Sign bằng signing key cụ thể | Export private key, sửa JWKS trust tùy ý |
-| `jwt-verifier` | Verify bằng trusted public key | Private Sign |
-| `webhook-producer` | GenerateMac cho message hợp lệ | Export HMAC secret, dùng MAC key sang AES |
-| `webhook-consumer` | VerifyMac; nếu có raw secret thì cần quản trị rủi ro | Quản trị key, vô hiệu hóa audit |
-| `backup-restore` | Legacy Unwrap/Decrypt trong DR workflow | Quyền production thường trực không hạn chế |
-| `key-administrator` | Provision/Rotate/Disable theo approval | Tự decrypt mọi data hoặc tự destroy không kiểm soát |
-| `security-auditor` | List/Describe/read audit evidence | Encrypt/Decrypt/Sign/Destroy hoặc xem raw secret |
-| `incident-responder` | Cô lập/quản trị theo break-glass | Bỏ qua approval, retention, logging tùy ý |
+| `invoice-writer` | Generate DEKs or Wrap/Encrypt for new data | Unwrap/Decrypt all historical invoices |
+| `invoice-reader` | Unwrap/Decrypt authorized objects | CreateKey, Rotate, Destroy, or Sign JWT |
+| `auth-issuer` | Sign with a specific signing key | Export private key, arbitrarily modify JWKS trust |
+| `jwt-verifier` | Verify with a trusted public key | Private Sign |
+| `webhook-producer` | GenerateMac for valid messages | Export HMAC secret, use MAC key for AES |
+| `webhook-consumer` | VerifyMac; if holding raw secret, manage risk | Key administration, disabling audit |
+| `backup-restore` | Legacy Unwrap/Decrypt in DR workflows | Unrestricted standing production permissions |
+| `key-administrator` | Provision/Rotate/Disable per approval | Unilaterally decrypt all data or destroy without controls |
+| `security-auditor` | List/Describe/read audit evidence | Encrypt/Decrypt/Sign/Destroy or view raw secrets |
+| `incident-responder` | Isolate/manage under break-glass | Arbitrarily bypass approvals, retention, or logging |
 
-Tài khoản chung `crypto-admin` vừa sửa policy vừa giải mã payload và xóa log làm tổ chức khó phát hiện key abuse và khó quy trách nhiệm.
+A shared `crypto-admin` account that modifies policies, decrypts payloads, and deletes logs prevents an organization from detecting key abuse and establishing accountability.
 
-### 6.2. Role-based và attribute-based restrictions
+### 6.2. Role-based and attribute-based restrictions
 
-**RBAC** là giới hạn theo role: `invoice-writer` có `Encrypt`. **ABAC**/policy theo thuộc tính có thể xét thêm:
+**RBAC** restricts by role: `invoice-writer` has `Encrypt`. **ABAC**/attribute-based policies can evaluate additional attributes:
 
 - `environment=prod`;
 - `tenantId=tenant-01`;
 - `keyPurpose=invoice-payload`;
 - `dataClassification=confidential`;
 - `region=approved-region`;
-- `requestTime` trong cửa sổ bảo trì;
-- `approvalRef` được ký/đã xác thực;
-- `deviceTrust` hoặc ràng buộc endpoint khi hệ thống yêu cầu.
+- `requestTime` within a maintenance window;
+- signed/verified `approvalRef`;
+- `deviceTrust` or endpoint constraints when required by the system.
 
-**Role name không phải nguồn chân lý.** Các attributes phải đến từ identity provider và domain registry đáng tin; đừng tin `X-Role`, `tenant` hoặc `userId` trong header do caller tự điền.
+**A role name is not the source of truth.** Attributes must come from a trusted identity provider and domain registry; never trust caller-supplied headers like `X-Role`, `tenant`, or `userId`.
 
-### 6.3. Least privilege và time-bound access
+### 6.3. Least privilege and time-bound access
 
-Các permission có phạm vi nhạy cảm như `Decrypt, Unwrap, Sign, Export, ScheduleDestroy` nên:
+Sensitive permissions such as `Decrypt, Unwrap, Sign, Export, ScheduleDestroy` should:
 
-- Scope tới đúng key resource/version khi khả thi.
-- Giới hạn thời gian/grant expiration đối với công việc bất thường.
-- Ghi người phê duyệt khác người thực hiện.
-- Giới hạn API/cost/rate để giảm abuse.
-- Thu hồi khi service nghỉ, principal bị compromise hoặc dự án kết thúc.
-- Có cơ chế kiểm tra grant thật, không chỉ bảng role documentation.
+- Be scoped to exact key resources/versions when feasible.
+- Have time bounds/grant expiration for non-routine tasks.
+- Record an approver distinct from the requester/executor.
+- Enforce API/cost/rate limits to mitigate abuse.
+- Be revoked when a service is decommissioned, a principal is compromised, or a project ends.
+- Include verification of effective grants, not just a role documentation table.
 
-## 7. Hạn chế theo trạng thái và thời gian của khóa
+## 7. Restrictions by key state and time
 
-Key usage restriction là một phần của **key lifecycle**. Khóa có thể còn tồn tại nhưng **không còn được dùng cho operation mới**.
+Key usage restriction is part of the **key lifecycle**. A key may still exist while **no longer permitted for new operations**.
 
-| Trạng thái chính sách | Encrypt/Wrap/Sign mới | Decrypt/Unwrap/Verify lịch sử | Hành vi quản trị |
+| Policy state | New Encrypt/Wrap/Sign | Historical Decrypt/Unwrap/Verify | Administrative behavior |
 | --- | --- | --- | --- |
-| **Created/Pending approval** | Không | Không, trừ test có phép | Chờ approval và activation |
-| **Active** | Có nếu được phép | Có nếu được phép | Monitor usage/version |
-| **Decrypt-only/recipient-use** | **Không** | Có trong hạn cho phép | Hỗ trợ legacy data |
-| **Disabled/Suspended** | Không | Thông thường không qua API | Có thể điều tra/khôi phục theo policy |
-| **Revoked trust/compromised** | Không | Quyết định riêng theo loại key, dữ liệu và trust | Incident workflow |
-| **Pending destruction** | Không | Theo provider policy; thường bị chặn | Kiểm dependencies/retention |
-| **Destroyed** | Không | Không nếu material thật sự đã bị hủy | Lưu audit metadata cần thiết |
+| **Created/Pending approval** | No | No, except authorized tests | Awaiting approval and activation |
+| **Active** | Yes, if permitted | Yes, if permitted | Monitor usage/version |
+| **Decrypt-only/recipient-use** | **No** | Yes, within permitted window | Support legacy data |
+| **Disabled/Suspended** | No | Typically no via API | May investigate/recover per policy |
+| **Revoked trust/compromised** | No | Separate decision by key type, data, and trust | Incident workflow |
+| **Pending destruction** | No | Per provider policy; usually blocked | Check dependencies/retention |
+| **Destroyed** | No | No, if material is truly destroyed | Retain necessary audit metadata |
 
-**Đây là state machine nghiệp vụ minh họa.** Một provider có thể chỉ có `Enabled/Disabled/PendingDeletion`, không có trạng thái `Decrypt-only` native. Khi đó phải **thực thi policy originator/recipient ở IAM/broker**; không gắn cờ giả vào key rồi mặc định HSM tự hiểu.
+**This is an illustrative business state machine.** A provider may only offer `Enabled/Disabled/PendingDeletion` without a native `Decrypt-only` state. In that case, **originator/recipient policy must be enforced at IAM/broker**; do not attach a dummy flag to a key assuming the HSM understands it automatically.
 
-### 7.1. Originator-usage period và recipient-usage period
+### 7.1. Originator-usage period vs. recipient-usage period
 
-- **Originator use:** thời kỳ key được phép **tạo dữ liệu/chữ ký/MAC mới**.
-- **Recipient use:** thời kỳ key hoặc public verification material còn cần để **đọc/xác minh dữ liệu lịch sử**.
+- **Originator use:** the period during which a key is permitted to **create new data/signatures/MACs**.
+- **Recipient use:** the period during which a key or public verification material is still needed to **read/verify historical data**.
 
-Hai thời kỳ có thể khác nhau. Với KEK v3:
+These two periods can differ. For KEK v3:
 
 ```text
 2026-01             2026-07                 2027-07
    |--------------------|------------------------|
-   KEK v3 Wrap mới      Retire v3                Retention kết thúc
-   & Unwrap hợp lệ      Chỉ Unwrap lịch sử        Xem xét destroy v3
+   KEK v3 new Wrap      Retire v3                Retention ends
+   & valid Unwrap       Historical Unwrap only   Consider destroying v3
    ^                    ^
    originator end       recipient may continue
 ```
 
-Không được tiếp tục **Wrap mới** bằng v3 sau khi policy đã retire cho new use chỉ vì vẫn cần v3 để Unwrap backup. Cần tách hai phép toán cả ở tài liệu policy lẫn enforcement.
+Do not continue **new Wraps** with v3 after policy retires it from new use simply because v3 is still needed to Unwrap backups. Separate the two operations in both policy documentation and enforcement.
 
-### 7.2. Signing key cũ và quyền Verify
+### 7.2. Old signing keys and Verify permissions
 
-Khi private signing key retired:
+When a private signing key is retired:
 
-- Issuer phải dừng **Sign mới** bằng private key cũ.
-- Verifier có thể cần public key cũ để **xác minh chữ ký lịch sử** tùy trust, expiry và validation policy.
-- Nếu private key bị compromise, **toán học của chữ ký cũ không đổi**, nhưng policy chấp nhận chữ ký có thể thay đổi.
-- Với JWT/JWS, phải xem **JWKS rollout, issuer/audience, expiry, revocation và cache**; không chỉ xóa private key ở issuer.
+- The issuer must stop **new Signing** with the old private key.
+- Verifiers may still need the old public key to **verify historical signatures** depending on trust, expiry, and validation policy.
+- If the private key is compromised, **the math of old signatures does not change**, though signature acceptance policy may change.
+- For JWT/JWS, account for **JWKS rollout, issuer/audience, expiry, revocation, and caching**; do not merely delete the private key on the issuer.
 
-### 7.3. Key expiration không đồng nghĩa tất cả dữ liệu đã hết hạn
+### 7.3. Key expiration does not mean all data has expired
 
-Một key có thể vượt **cryptoperiod cho Encrypt mới** nhưng vẫn phải đọc bản ghi thuộc **data retention**. Trước khi destroy, cần kiểm kê **live data, archive, backup, queue, external consumers và legal hold**, không chỉ xem `lastUsedAt`.
+A key may pass its **cryptoperiod for new Encryption** while records under **data retention** still must be read. Before destruction, inventory **live data, archives, backups, queues, external consumers, and legal holds**, not just `lastUsedAt`.
 
-## 8. Ràng buộc theo algorithm và cryptographic parameters
+## 8. Restrictions by algorithm and cryptographic parameters
 
-Một key chỉ được dùng cho algorithm/suite phù hợp:
+A key may only be used with its appropriate algorithm/suite:
 
-| Key type | Phép toán được xem xét | Nguy cơ khi cho dùng sai |
+| Key type | Operations to consider | Risks when misused |
 | --- | --- | --- |
-| AES DEK | AEAD Encrypt/Decrypt, ví dụ AES-GCM | ECB, reuse nonce, không xác thực AAD |
-| AES KEK | Key Wrap/Unwrap theo AES-KW/KWP hoặc provider scheme | Dùng trực tiếp mã hóa payload sai mục đích |
-| HMAC-SHA256 secret | Generate/Verify HMAC | Trộn key với AES hoặc xác thực thông điệp ngoài domain |
-| Ed25519 private key | Sign | Trích raw private key hoặc dùng làm ECDH/KEM key tùy tiện |
-| Ed25519 public key | Verify với nguồn trust đáng tin | Tin public key do token/untrusted sender chọn |
-| RSA private key | RSA-PSS Sign hoặc RSA-OAEP Decrypt tùy **key purpose/policy** | Dùng cùng key cho các protocol không tương thích |
-| X25519 private key | ECDH/derive theo giao thức | Dùng làm Ed25519 Sign |
-| KEM private key | Decapsulate theo parameter set | Dùng decapsulation secret ngoài scope/thiếu error handling |
-| HKDF source/master | Derive subkeys theo context được duyệt | Derive tùy ý làm lộ quan hệ giữa ứng dụng/tenant |
+| AES DEK | AEAD Encrypt/Decrypt, e.g., AES-GCM | ECB, nonce reuse, unauthenticated AAD |
+| AES KEK | Key Wrap/Unwrap per AES-KW/KWP or provider scheme | Direct use to encrypt payloads out of purpose |
+| HMAC-SHA256 secret | Generate/Verify HMAC | Mixing with AES or authenticating cross-domain messages |
+| Ed25519 private key | Sign | Extracting raw private key or arbitrary use as ECDH/KEM key |
+| Ed25519 public key | Verify from a trusted source | Trusting a public key chosen by token/untrusted sender |
+| RSA private key | RSA-PSS Sign or RSA-OAEP Decrypt per **key purpose/policy** | Using the same key across incompatible protocols |
+| X25519 private key | ECDH/derive per protocol | Using as Ed25519 Sign |
+| KEM private key | Decapsulate per parameter set | Out-of-scope decapsulation secret use / poor error handling |
+| HKDF source/master | Derive subkeys per approved context | Arbitrary derivation leaking cross-app/tenant relationships |
 
-### 8.1. Không chọn mode/padding từ untrusted request
+### 8.1. Do not select mode/padding from untrusted requests
 
-Nếu API nhận một field `algorithm` do client cung cấp rồi chạy bất cứ cipher nào hỗ trợ, attacker có thể ép vào chế độ yếu hoặc nhầm thuật toán.
+If an API accepts a client-supplied `algorithm` field and runs whatever cipher is supported, an attacker can force weak modes or algorithm confusion.
 
-Cần **server-side allowlist**:
+Enforce a **server-side allowlist**:
 
-- Algorithm family và tham số nằm trong policy.
-- Key type được provider xác nhận.
-- Ciphertext envelope có format version và algorithm suite đã biết.
-- Parser từ chối unknown critical fields và algorithm downgrade.
-- Không fallback từ AEAD sang CBC/ECB hoặc “decrypt without tag” chỉ để giữ tương thích.
+- Algorithm family and parameters are within policy.
+- Key type is confirmed by the provider.
+- Ciphertext envelope has a known format version and algorithm suite.
+- The parser rejects unknown critical fields and algorithm downgrades.
+- Never fall back from AEAD to CBC/ECB or "decrypt without tag" for compatibility.
 
-### 8.2. AES-GCM: nonce restriction là một phần của key usage
+### 8.2. AES-GCM: nonce restriction is part of key usage
 
-Một key AES-GCM không được dùng với **nonce lặp dưới cùng key**. Do đó, chính sách key usage cần kiểm soát:
+An AES-GCM key must never be used with **a repeated nonce under the same key**. Therefore, key usage policy must govern:
 
-- Nonce strategy (counter/partitioned counter hoặc random với usage bound đúng).
-- Số lần `Encrypt` dưới cùng key và sự phối hợp đa instance.
-- Key/nonce state qua restart, clone, rollback, backup.
-- AAD schema và key/tenant/context binding.
-- Chặn Encrypt mới khi gần vượt giới hạn sử dụng.
+- Nonce strategy (counter/partitioned counter or random with proper usage bounds).
+- Number of `Encrypt` calls under the same key and multi-instance coordination.
+- Key/nonce state across restarts, clones, rollbacks, and backups.
+- AAD schema and key/tenant/context binding.
+- Blocking new Encrypts before approaching usage limits.
 
-**CSPRNG không bảo đảm tuyệt đối nonce không trùng** khi dùng random 96-bit nonce ở quy mô lớn. Giới hạn số invocation và rotation policy vẫn cần thiết.
+**A CSPRNG does not guarantee zero nonce collisions** when using random 96-bit nonces at large scale. Invocation limits and rotation policies remain necessary.
 
-### 8.3. Hạn mức không chỉ để tiết kiệm chi phí
+### 8.3. Quotas are not just for cost control
 
-Rate limit và usage quota cho **Decrypt/Sign/Unwrap** có thể giảm blast radius của một principal bị chiếm. Nhưng hạn mức phải phù hợp workload; một đợt DR restore hợp lệ có thể cần lượng Unwrap lớn có approval/time-bound exception.
+Rate limits and usage quotas on **Decrypt/Sign/Unwrap** reduce the blast radius of a compromised principal. However, limits must fit the workload; a legitimate DR restore may require a high volume of Unwraps under an approved, time-bound exception.
 
-Không dùng quota làm kiểm soát duy nhất: kẻ tấn công có thể sử dụng số lượng lời gọi nhỏ nhưng có tác động lớn.
+Do not rely on quotas as the sole control: an attacker can cause major damage with a small number of calls.
 
-## 9. KMS/HSM enforce key usage thế nào?
+## 9. How do KMS/HSM enforce key usage?
 
 ### 9.1. KMS key purpose/operations
 
-Cloud KMS thường phân biệt loại key và tập phép toán hỗ trợ. Ví dụ một signing key không thể tự biến thành key symmetric decrypt chỉ bằng sửa alias. Tuy nhiên, mức độ chi tiết của operation permission, key version và context khác nhau theo provider.
+Cloud KMS services typically distinguish key types and supported operations. For instance, a signing key cannot turn into a symmetric decryption key merely by changing an alias. However, the granularity of operation permissions, key versions, and context varies by provider.
 
-Auditor/engineer phải kiểm:
+Engineers and auditors should verify:
 
-1. **Key spec/algorithm/key origin** thực tế tại provider.
-2. **Policy/grants** đã hiệu lực và identity đang được sử dụng.
-3. **Operation API** được provider hỗ trợ cho key type.
-4. **State** của key và khả năng dùng old versions.
-5. **Provider encryption context/AAD** có áp dụng cho operation đó không.
-6. **Non-exportability** và cách data-key API có thể trả raw DEK.
-7. **Logging/metrics** có bao phủ operation và principal không.
+1. Actual **key spec/algorithm/key origin** at the provider.
+2. Effective **policies/grants** and the identity being used.
+3. **Operation APIs** supported by the provider for that key type.
+4. Key **state** and behavior for old versions.
+5. Whether **provider encryption context/AAD** applies to that operation.
+6. **Non-exportability** and how data-key APIs may return raw DEKs.
+7. Whether **logging/metrics** cover the operation and principal.
 
 ### 9.2. HSM/PKCS#11 usage attributes
 
-Trong một số HSM theo PKCS#11, attributes như `CKA_ENCRYPT`, `CKA_DECRYPT`, `CKA_SIGN`, `CKA_VERIFY`, `CKA_WRAP`, `CKA_UNWRAP`, `CKA_DERIVE` hoặc `CKA_EXTRACTABLE` giúp giới hạn capability của object.
+In PKCS#11 HSMs, attributes such as `CKA_ENCRYPT`, `CKA_DECRYPT`, `CKA_SIGN`, `CKA_VERIFY`, `CKA_WRAP`, `CKA_UNWRAP`, `CKA_DERIVE`, or `CKA_EXTRACTABLE` restrict object capabilities.
 
-**Những lưu ý:**
+**Key considerations:**
 
-- Không phải mọi algorithm/implementation cho phép mọi tổ hợp thuộc tính.
-- Thuộc tính do token/module quản lý; application policy ngoài HSM vẫn cần IAM.
-- `CKA_EXTRACTABLE=false` bảo vệ việc xuất material qua API phù hợp, **không chặn lạm dụng `Sign`** nếu principal có quyền.
-- Không nhầm key attribute với chứng chỉ X.509 KeyUsage hoặc JWT metadata `key_ops`.
-- Phải xem tài liệu thiết bị, version, allowed mechanisms và actual enforcement; không chỉ dựa vào ảnh chụp cấu hình.
+- Not every algorithm/implementation permits every attribute combination.
+- Attributes are enforced by the token/module; application policies outside the HSM still require IAM.
+- `CKA_EXTRACTABLE=false` prevents material extraction via standard APIs, **but does not stop `Sign` abuse** if a principal is authorized.
+- Do not confuse key attributes with X.509 certificate KeyUsage or JWT metadata `key_ops`.
+- Review device documentation, version, allowed mechanisms, and actual enforcement; do not rely solely on configuration screenshots.
 
-### 9.3. KMS không tự biết object-level authorization
+### 9.3. KMS does not inherently know object-level authorization
 
-`KMS Decrypt(success)` có nghĩa API được provider cho phép theo contract và tham số; **không chứng minh** người dùng cuối có quyền xem hóa đơn. Nếu crypto broker có quyền Decrypt rộng, business authorization phải được kiểm **trước KMS call** và trước trả plaintext.
+`KMS Decrypt(success)` means the provider allowed the API call per its contract and parameters; **it does not prove** the end user is authorized to view the invoice. If a crypto broker holds broad Decrypt permissions, business authorization must be checked **before calling KMS** and before returning plaintext.
 
-### 9.4. Key version và managed rotation
+### 9.4. Key versions and managed rotation
 
-Một số provider luân chuyển backing material **bên trong một logical KMS key**, giữ key ID logic ổn định và để provider tự chọn material cũ khi giải mã ciphertext blob. Trong trường hợp đó:
+Some providers rotate backing material **inside a single logical KMS key**, keeping the logical key ID stable and automatically selecting older material when decrypting ciphertext blobs. In such cases:
 
-- Không tự bịa `keyVersion=v3` cho nội bộ provider không expose.
-- Key usage restriction có thể áp dụng theo **logical resource và operation**, không phải mọi internal version.
-- Nếu ứng dụng quản lý **nhiều key resources/versions riêng**, cần exact mapping.
-- Giữ ciphertext/wrapped DEK theo format của provider để hỗ trợ legacy decrypt/restore.
+- Do not invent an internal `keyVersion=v3` that the provider does not expose.
+- Key usage restrictions may apply at the **logical resource and operation** level rather than every internal version.
+- If the application manages **multiple separate key resources/versions**, maintain exact mappings.
+- Retain ciphertext/wrapped DEKs in the provider's format to support legacy decrypt/restore.
 
-## 10. IAM và separation of duties cho key usage
+## 10. IAM and separation of duties for key usage
 
-**Separation of duties (SoD)** nhằm tránh một người có quyền tự tạo, tự duyệt, tự sử dụng và tự xóa dấu vết.
+**Separation of duties (SoD)** prevents one person from having the power to create, approve, use, and erase traces of a key.
 
-| Tác vụ | Người/phần mềm phù hợp | Xung đột cần kiểm soát |
+| Task | Appropriate person/software | Conflict to control |
 | --- | --- | --- |
-| Đề xuất key/purpose | Data/service owner | Không tự cấp quyền admin vô hạn |
-| Phê duyệt CreateKey/rotation | Key owner + security governance | Người tạo không tự duyệt mọi key nhạy cảm |
-| Provision key | Key custodian/automation | Không tự cấp Decrypt toàn bộ data |
-| Wrap/Encrypt | Writer identity | Không cần Unwrap mọi archive |
-| Unwrap/Decrypt | Reader identity sau data auth | Không sửa key policy |
-| Sign | Issuer/signing service | Không đồng thời tự kiểm trust/verifier policy khi không kiểm soát |
-| Quản trị IAM grants | IAM administrator có workflow | Không tự cấp Sign/Decrypt cho mình và xóa log |
-| Schedule/Destroy | Authorized operator với dual control | Không là người yêu cầu và duyệt đơn độc |
-| Audit | Independent auditor | Không cần raw key hoặc destructive capability |
+| Propose key/purpose | Data/service owner | Must not grant themselves unlimited admin rights |
+| Approve CreateKey/rotation | Key owner + security governance | Creator must not self-approve sensitive keys |
+| Provision key | Key custodian/automation | Must not grant themselves Decrypt on all data |
+| Wrap/Encrypt | Writer identity | Does not need Unwrap on all archives |
+| Unwrap/Decrypt | Reader identity after data auth | Must not modify key policy |
+| Sign | Issuer/signing service | Must not unilaterally alter trust/verifier policy |
+| Manage IAM grants | IAM administrator via workflow | Must not grant themselves Sign/Decrypt and delete logs |
+| Schedule/Destroy | Authorized operator under dual control | Must not be sole requester and sole approver |
+| Audit | Independent auditor | Does not need raw keys or destructive capability |
 
-### 10.1. Break-glass là một quyền đặc biệt, không phải đường tắt
+### 10.1. Break-glass is an exceptional privilege, not a shortcut
 
-Một tình huống khẩn cấp có thể cần `Decrypt` hoặc `Disable` vượt quyền thường ngày. Nhưng break-glass vẫn nên:
+An emergency may require `Decrypt` or `Disable` beyond routine permissions. Yet break-glass access should still:
 
-- Yêu cầu xác minh identity mạnh.
-- Ràng buộc mục đích, target key, thời hạn và approval phù hợp.
-- Ghi event/alert ngay cả khi workflow thông thường bị gián đoạn.
-- Có post-incident review và thu hồi grants.
-- Không tắt audit hoặc đưa raw master key vào một file cấu hình chung.
+- Require strong identity verification.
+- Be bound by purpose, target key, time limit, and appropriate approval.
+- Emit events/alerts even when normal workflows are disrupted.
+- Undergo post-incident review and grant revocation.
+- Never disable auditing or place a raw master key in a shared configuration file.
 
-### 10.2. Dual control khác hai tài khoản
+### 10.2. Dual control is not two accounts
 
-Nếu hai approvers đều do cùng một người điều khiển, chỉ đếm hai account IDs không nhất thiết đạt dual control. Tổ chức cần xác minh **danh tính cá nhân, role, quyền ủy nhiệm, target và thời điểm phê duyệt**.
+If both approvers are controlled by the same individual, merely counting two account IDs does not achieve dual control. Organizations must verify **individual identity, role, delegation authority, target, and approval timing**.
 
-## 11. Key usage restriction trong envelope encryption
+## 11. Key usage restriction in envelope encryption
 
-**Envelope encryption** tách:
+**Envelope encryption** separates:
 
-- **DEK:** mã hóa dữ liệu bằng AEAD.
-- **KEK:** bọc DEK; thường giữ trong KMS/HSM.
-- **Wrapped DEK:** lưu cạnh ciphertext.
-- **Key ID/version:** giúp định tuyến đúng KEK qua các thế hệ.
-- **AAD/encryption context:** ràng buộc ciphertext và wrapped DEK với metadata, tenant, object hoặc purpose.
+- **DEK:** encrypts data using AEAD.
+- **KEK:** wraps the DEK; typically kept inside KMS/HSM.
+- **Wrapped DEK:** stored alongside the ciphertext.
+- **Key ID/version:** routes to the correct KEK across generations.
+- **AAD/encryption context:** binds ciphertext and wrapped DEK to metadata, tenant, object, or purpose.
 
 ```mermaid
 sequenceDiagram
@@ -462,22 +462,22 @@ sequenceDiagram
     D->>D: AEAD verify/decrypt; return only authorized data
 ```
 
-### 11.1. Writer và reader không cần cùng KMS grants
+### 11.1. Writers and readers do not need the same KMS grants
 
-Một pattern:
+One pattern:
 
 | Identity | `GenerateDataKey/Wrap` | `Unwrap/DecryptKey` | `ScheduleDestroy` |
 | --- | --- | --- | --- |
-| `invoice-writer` | ALLOW đúng KEK/purpose | DENY | DENY |
-| `invoice-reader` | DENY | ALLOW theo tenant/object policy | DENY |
-| `backup-restore` | DENY thường ngày | CONDITIONAL/JIT trong DR | DENY |
-| `key-admin` | Theo policy provision | DENY nếu không có nhiệm vụ | CONDITIONAL + approvals |
+| `invoice-writer` | ALLOW for exact KEK/purpose | DENY | DENY |
+| `invoice-reader` | DENY | ALLOW per tenant/object policy | DENY |
+| `backup-restore` | DENY routinely | CONDITIONAL/JIT during DR | DENY |
+| `key-admin` | Per provisioning policy | DENY unless tasked | CONDITIONAL + approvals |
 
-**Điều chỉnh cho provider:** một số `GenerateDataKey` API yêu cầu quyền/điều kiện khác với `Encrypt/Wrap` và trả plaintext DEK. Không áp một bảng nghiệp vụ như IAM JSON của mọi cloud.
+**Provider adjustment:** some `GenerateDataKey` APIs require different permissions/conditions than `Encrypt/Wrap` and return a plaintext DEK. Do not apply a conceptual table verbatim as IAM JSON across all clouds.
 
-### 11.2. Context/AAD ràng buộc usage, không thay authorization
+### 11.2. Context/AAD binds usage; it does not replace authorization
 
-Ví dụ metadata:
+Example metadata:
 
 ```yaml
 formatVersion: 2
@@ -492,37 +492,37 @@ nonce: "<base64url-nonce>"
 ciphertextAndTag: "<base64url-output>"
 ```
 
-Payload `tenantId/objectId` trong storage có thể bị attacker sửa. Backend cần lấy ownership/tenant từ **authenticated domain context**, đối chiếu với metadata, rồi tạo AAD đúng chuẩn.
+Stored `tenantId/objectId` payloads can be tampered with by an attacker. The backend must obtain ownership/tenant from **authenticated domain context**, compare against metadata, and then construct canonical AAD.
 
-Nếu rewrap KEK làm thay `kekVersion` mà `kekVersion` đã nằm trong **payload AAD**, phải cập nhật authentication/tag/payload tương ứng; không chỉ thay wrapped DEK và field version. Có thể dùng thiết kế payload AAD ổn định và wrapping AAD riêng để rewrap nhanh, nhưng phải **authenticate wrapping header/key reference** một cách độc lập.
+If a KEK rewrap changes `kekVersion` while `kekVersion` is already inside **payload AAD**, you must update authentication/tags/payloads accordingly rather than merely swapping the wrapped DEK and version field. You can design a stable payload AAD and a separate wrapping AAD for fast rewraps, provided you **independently authenticate the wrapping header/key reference**.
 
-### 11.3. Không dùng `Decrypt` như oracle hoặc key enumeration
+### 11.3. Do not use `Decrypt` as an oracle or for key enumeration
 
-Một crypto broker không nên thử lần lượt tất cả KEKs, hoặc tiết lộ cho caller:
+A crypto broker must not try all KEKs sequentially, or reveal to callers:
 
 ```text
 "Key X exists, key Y does not, key Z is disabled"
 ```
 
-trừ khi đó là metadata được phép xem. Thay vào đó, dùng **exact trusted key reference**, xử lý lỗi an toàn, rate limit và internal audit với request ID. Không cho client tự chọn KMS URI hay provider account theo untrusted header.
+unless that metadata is authorized for viewing. Instead, use **exact trusted key references**, safe error handling, rate limits, and internal auditing with request IDs. Never let clients pick a KMS URI or provider account via untrusted headers.
 
-## 12. Signing key restriction: chữ ký số, JWT và X.509
+## 12. Signing key restriction: digital signatures, JWT, and X.509
 
-### 12.1. Quyền `Sign` là capability có rủi ro cao
+### 12.1. `Sign` is a high-risk capability
 
-Private signing key không export được vẫn có thể bị lạm dụng nếu caller được phép `Sign` bất kỳ byte sequence nào.
+A non-exportable private signing key can still be abused if a caller is permitted to `Sign` arbitrary byte sequences.
 
-Một signing service nên hạn chế:
+A signing service should restrict:
 
-- **Loại thông điệp:** JWT access token, release manifest, firmware digest, document approval?
-- **Issuer/audience/tenant:** các claims và subject nào được ký?
-- **TTL/expiry:** JWT có hạn trong policy?
-- **Key ID/algorithm:** exact signing key, algorithm allowlist, không `alg=none`.
-- **Requester identity:** service được phép hay không?
-- **Rate/approval:** giao dịch/firmware cần hai người duyệt hoặc signed build manifest?
-- **Audit:** subject/reference, signing request ID, key/version, result, không log private key.
+- **Message type:** JWT access token, release manifest, firmware digest, or document approval?
+- **Issuer/audience/tenant:** which claims and subjects may be signed?
+- **TTL/expiry:** is the JWT lifetime within policy?
+- **Key ID/algorithm:** exact signing key, algorithm allowlist, no `alg=none`.
+- **Requester identity:** is the calling service authorized?
+- **Rate/approval:** does a transaction or firmware release require two-person approval or a signed build manifest?
+- **Audit:** subject/reference, signing request ID, key/version, and result—never log the private key.
 
-### 12.2. Public Verify khác private Sign
+### 12.2. Public Verify differs from private Sign
 
 ```mermaid
 flowchart LR
@@ -534,21 +534,21 @@ flowchart LR
     E["No private-key access for verifier"] -.-> V
 ```
 
-Verifier thông thường **chỉ cần public verification key**. Dùng `kid` như key-selection hint nhưng phải ràng buộc với **trusted issuer/JWKS/PKI**; không tải bất kỳ URL `jku`/`x5u` do token chỉ định nếu không có policy.
+Routine verifiers **only need the public verification key**. Use `kid` as a key-selection hint bound to a **trusted issuer/JWKS/PKI**; do not fetch arbitrary `jku`/`x5u` URLs specified in a token without policy controls.
 
-### 12.3. X.509 KeyUsage và ExtendedKeyUsage
+### 12.3. X.509 KeyUsage and ExtendedKeyUsage
 
-Một chứng chỉ X.509 có thể mang **KeyUsage** và **ExtendedKeyUsage (EKU)** giúp xác định mục đích của khóa/chứng chỉ:
+An X.509 certificate can carry **KeyUsage** and **ExtendedKeyUsage (EKU)** fields specifying the key/certificate's intended purpose:
 
-- KeyUsage có các bit như `digitalSignature`, `keyEncipherment`, `keyAgreement`, `keyCertSign`, `cRLSign`.
-- EKU có các mục đích như **TLS server authentication** hoặc **client authentication** trong những profile tương ứng.
-- CA/PKI policy quyết định cách kiểm tra và diễn giải certificate constraints.
+- KeyUsage includes bits such as `digitalSignature`, `keyEncipherment`, `keyAgreement`, `keyCertSign`, and `cRLSign`.
+- EKU specifies contexts such as **TLS server authentication** or **client authentication** within corresponding profiles.
+- CA/PKI policy determines how certificate constraints are checked and interpreted.
 
-**Không hiểu đây là firewall cho private key.** X.509 KeyUsage/EKU có hiệu lực khi **verifier hoặc giao thức thực sự validate certificate và purpose**. Một người có raw private key vẫn có thể thử dùng nó ngoài certificate profile ở nơi khác. Vì vậy cần **private key custody và HSM/IAM operation restrictions** bổ sung.
+**Do not treat this as a firewall around the private key.** X.509 KeyUsage/EKU takes effect only when **the verifier or protocol actually validates the certificate and purpose**. Someone holding the raw private key can still attempt to use it outside the certificate profile elsewhere. Therefore, supplement it with **private key custody and HSM/IAM operation restrictions**.
 
-### 12.4. JWT/JWK `use` và `key_ops`
+### 12.4. JWT/JWK `use` and `key_ops`
 
-Trong JSON Web Key, metadata có thể khai:
+In JSON Web Key metadata, fields may declare:
 
 ```json
 {
@@ -561,77 +561,77 @@ Trong JSON Web Key, metadata có thể khai:
 }
 ```
 
-Đây là ví dụ **JWK public key**; `x` là placeholder. `use` và `key_ops` truyền đạt **intended usage**, nhưng **không phải enforcement tự động cho private material**. Bên tiêu thụ phải validate issuer, algorithm, key type, key provenance, purpose và các ràng buộc tương thích theo chuẩn/profile.
+This is an example of a **public JWK**; `x` is a placeholder. `use` and `key_ops` convey **intended usage**, not **automatic enforcement on private material**. Consumers must validate issuer, algorithm, key type, key provenance, purpose, and compatibility constraints per standard/profile.
 
-Đừng gắn `key_ops: ["verify"]` vào một raw private key rồi tuyên bố nó không thể Sign nếu material đã phân phối cho caller.
+Do not attach `key_ops: ["verify"]` to a raw private key and claim it cannot Sign if the material has been distributed to callers.
 
-### 12.5. Retire signing key nhưng vẫn cần trust lịch sử
+### 12.5. Retiring a signing key while maintaining historical trust
 
-Có thể giữ public verification key và chứng cứ chữ ký/PKI/timestamp lâu hơn thời kỳ private key được phép ký mới. Với key compromise, phải xem revocation và trust policy; **việc destroy private key không tự làm những chữ ký trước đó sai về mặt mật mã**.
+Public verification keys and signature/PKI/timestamp evidence may be retained longer than the private key's new-signing period. For key compromise, review revocation and trust policy; **destroying a private key does not mathematically invalidate prior signatures**.
 
-## 13. HMAC/MAC restriction: “Verify-only” có giới hạn
+## 13. HMAC/MAC restriction: "Verify-only" has limits
 
-**HMAC** dùng cùng shared secret để tạo và kiểm tag. Nếu hai service cùng có raw HMAC secret, cả hai đều có thể **GenerateMac** ngay cả khi ứng dụng chỉ viết code `verify()`.
+**HMAC** uses the same shared secret to generate and verify tags. If two services hold the raw HMAC secret, both can **GenerateMac**, even if one application only implements a `verify()` method.
 
-| Mô hình | Có tách Generate/Verify thực sự? | Điều cần xem |
+| Model | True separation of Generate/Verify? | Considerations |
 | --- | --- | --- |
-| Raw HMAC bytes ở producer và consumer | **Không ở mức vật liệu** | Hai bên đều có capability tạo tag |
-| Secret manager trả raw HMAC key | Không, sau khi ứng dụng đã nhận bytes | IAM chỉ kiểm soát lúc lấy secret |
-| HSM/KMS key non-exportable với operation policy | **Có thể**, nếu provider hỗ trợ và enforce | Flags/permissions, key type, audit |
-| Chữ ký bất đối xứng | Có phân tách private Sign/public Verify | Trust mapping và private-key custody |
+| Raw HMAC bytes on producer and consumer | **No at the material level** | Both sides possess tag-generation capability |
+| Secret manager returns raw HMAC key | No, once the app receives the bytes | IAM only controls secret retrieval |
+| Non-exportable HSM/KMS key with operation policy | **Possible**, if supported and enforced by provider | Flags/permissions, key type, audit |
+| Asymmetric digital signatures | Separates private Sign / public Verify | Trust mapping and private-key custody |
 
-### 13.1. Replay protection vẫn cần dù HMAC đúng
+### 13.1. Replay protection is still needed even with valid HMAC
 
-Webhook có HMAC hợp lệ vẫn có thể bị **phát lại** nếu server không kiểm timestamp, nonce/event ID, idempotency và expiry window. Usage restriction có thể buộc MAC chỉ áp dụng cho **canonical message** và context cụ thể.
+A webhook with a valid HMAC can still be **replayed** if the server does not check timestamps, nonces/event IDs, idempotency, and expiry windows. Usage restrictions can require MACs to apply only to **canonical messages** and specific contexts.
 
-### 13.2. Key rotation cho HMAC
+### 13.2. Key rotation for HMAC
 
-Khi rotate shared secret:
+When rotating a shared secret:
 
-- Producer chuyển sang key mới để tạo MAC.
-- Verifier có thể chấp nhận key cũ **trong cửa sổ hẹp được duyệt**.
-- Dùng key ID/version có nguồn xác thực để chọn đúng secret.
-- Không thử mọi key một cách không giới hạn.
-- Khi key lộ, cần xác định message/token đã bị giả, không chỉ thay secret manager value.
+- The producer switches to the new key to generate MACs.
+- The verifier may accept the old key **within an approved narrow overlap window**.
+- Use an authenticated key ID/version source to select the exact secret.
+- Do not blindly try every key without limits.
+- When a key leaks, identify which messages/tokens could have been forged rather than simply swapping the secret manager value.
 
-## 14. Restriction cho key establishment, DH và KEM
+## 14. Restrictions for key establishment, DH, and KEM
 
-### 14.1. Key agreement có scope và identity
+### 14.1. Key agreement has scope and identity
 
-Trong ECDH/X25519, private key dùng tạo shared secret theo protocol; public key của peer **phải được xác thực** để tránh MITM. Một shared secret thường đi qua HKDF/key schedule để dẫn xuất traffic keys hoặc subkeys có domain separation.
+In ECDH/X25519, private keys derive a shared secret per protocol; the peer's public key **must be authenticated** to prevent MITM attacks. The shared secret typically passes through HKDF/a key schedule to derive domain-separated traffic keys or subkeys.
 
-Không sử dụng raw ECDH shared secret trực tiếp làm AES-GCM key mà bỏ qua KDF/context và các kiểm tra protocol. Không dùng private ECDH key như private Ed25519 signing key chỉ vì cùng một nhóm đường cong thường được nhắc tới.
+Do not use a raw ECDH shared secret directly as an AES-GCM key while bypassing KDF/context and protocol checks. Do not use a private ECDH key as an Ed25519 signing key merely because the same curve family is mentioned.
 
-### 14.2. KEM encapsulate và decapsulate
+### 14.2. KEM encapsulate and decapsulate
 
-Với KEM:
+With a KEM:
 
-- **Public encapsulation key:** bên gửi sử dụng để encapsulate shared secret.
-- **Private decapsulation key:** bên nhận giữ kín, có quyền Decapsulate.
-- **KEM ciphertext:** có thể truyền/lưu cùng metadata để bên nhận decapsulate.
+- **Public encapsulation key:** used by the sender to encapsulate a shared secret.
+- **Private decapsulation key:** kept secret by the recipient, authorized for Decapsulate.
+- **KEM ciphertext:** transmitted/stored with metadata for the recipient to decapsulate.
 
-Giới hạn cần thiết:
+Required restrictions:
 
-1. Key pair/parameter set đúng policy.
-2. Public key nhận từ nguồn xác thực, không bị attacker thay.
-3. Decapsulation principal được kiểm soát; không phát private bytes bừa bãi.
-4. KDF/AEAD/protocol binding của shared secret được thực hiện đúng.
-5. Xử lý invalid ciphertext theo specification, tránh oracle do lỗi quá chi tiết.
-6. Key ID/version và archive dependencies được quản lý trước rotation/destruction.
+1. Key pair/parameter set conforms to policy.
+2. Public key comes from an authenticated source, not swapped by an attacker.
+3. Decapsulation principal is controlled; private bytes are not distributed loosely.
+4. KDF/AEAD/protocol binding of the shared secret is implemented properly.
+5. Invalid ciphertexts are handled per specification, avoiding verbose-error oracles.
+6. Key ID/version and archive dependencies are managed prior to rotation/destruction.
 
-**KEM Decapsulate không tự xác thực sender.** Nếu protocol cần authentication, phải thêm cơ chế được thiết kế đúng.
+**KEM Decapsulate does not automatically authenticate the sender.** If the protocol requires sender authentication, a properly designed mechanism must be added.
 
-## 15. Restriction theo tenant, environment và data classification
+## 15. Restrictions by tenant, environment, and data classification
 
-Một hệ thống nhiều tenant có thể dùng:
+A multi-tenant system may use:
 
-- **KEK riêng theo tenant** để giảm blast radius; hoặc
-- **KEK dùng chung có context/policy tách tenant**, khi risk model chấp nhận;
-- **DEK riêng mỗi object** hoặc mỗi batch/partition.
+- **Per-tenant KEKs** to reduce blast radius; or
+- **A shared KEK with tenant-separating context/policy**, when accepted by the risk model;
+- **Per-object DEKs** or per-batch/partition DEKs.
 
-### 15.1. Không tin tenant header từ client
+### 15.1. Do not trust client-supplied tenant headers
 
-Một crypto broker có quyền Unwrap cho nhiều tenant là mục tiêu nguy hiểm. Nếu nó thực thi:
+A crypto broker with Unwrap permissions across multiple tenants is a dangerous target. If it executes:
 
 ```text
 request.tenantId = "tenant-02"
@@ -639,9 +639,9 @@ request.keyId = "billing/prod/tenant-02/kek"
 broker uses broad KMS grant without verifying requester ownership
 ```
 
-thì service tenant A có thể yêu cầu broker giải mã DEK tenant B. Đây là dạng **confused deputy**: broker dùng quyền của chính mình theo chỉ dẫn không được ủy quyền.
+then a tenant A service can trick the broker into decrypting tenant B's DEK. This is a **confused deputy**: the broker uses its own privilege on unauthorized instructions.
 
-Phương án đúng:
+The correct approach:
 
 ```mermaid
 sequenceDiagram
@@ -659,40 +659,40 @@ sequenceDiagram
     B->>B: Audit caller + key + decision
 ```
 
-### 15.2. Không cho staging dùng production key
+### 15.2. Do not let staging use production keys
 
-Các môi trường nên có **identity, key resources và policy** tách nhau. Nếu staging có quyền `Decrypt` production để “test cho tiện”, một hệ thống dev/staging thường kém bảo vệ hơn có thể trở thành đường exfiltrate data.
+Environments must have separate **identities, key resources, and policies**. If staging has `Decrypt` access to production "for testing convenience," a typically less-hardened dev/staging environment becomes a data exfiltration path.
 
-Bản dữ liệu thử nên được **khử nhạy cảm** hoặc mã hóa bằng test keys riêng. Không copy raw production KEK vào test fixture/CI.
+Test datasets should be **sanitized** or encrypted with dedicated test keys. Never copy a raw production KEK into test fixtures or CI.
 
-### 15.3. Data classification cũng ảnh hưởng usage
+### 15.3. Data classification also shapes usage
 
-Khóa bảo vệ dữ liệu tài chính, sức khỏe, root CA hoặc firmware release có thể cần:
+Keys protecting financial data, health records, root CAs, or firmware releases may require:
 
-- Stronger authentication hoặc step-up authorization.
-- Dual approval cho signing/export/destruction.
-- Mức quota/monitoring khắt khe.
+- Stronger authentication or step-up authorization.
+- Dual approval for signing/export/destruction.
+- Stricter quotas and monitoring.
 - HSM-backed non-exportable custody.
-- Ngắn hạn hơn cho grants, không nhất thiết ngắn hơn cho mọi cryptoperiod.
-- Audit retention/incident escalation phù hợp.
+- Shorter grant lifetimes, though not necessarily shorter cryptoperiods in all cases.
+- Appropriate audit retention and incident escalation.
 
-Những yêu cầu này cần **được policy chính thức chấp thuận**, không tự giả định mọi tổ chức có cùng mức kiểm soát.
+These requirements must be **formally approved by policy**, not assumed to apply identically across all organizations.
 
-## 16. Java 17: mô phỏng key usage restriction theo principle of least privilege
+## 16. Java 17: simulating key usage restriction by principle of least privilege
 
-Ví dụ sau dùng **Java 17+** và JCA AES-GCM để cho thấy **chính sách usage được kiểm tra trước phép toán mật mã**.
+The following example uses **Java 17+** and JCA AES-GCM to demonstrate **usage policy checked prior to the cryptographic operation**.
 
-Mô hình:
+Model:
 
-- Key `invoice-data-key:v1` ở trạng thái **DECRYPT_ONLY**: không được Encrypt mới.
-- Key `invoice-data-key:v2` ở trạng thái **ACTIVE**: writer được Encrypt mới, reader được Decrypt theo policy.
-- `invoice-writer` không có quyền Decrypt.
-- `invoice-reader` không có quyền Encrypt.
-- Quyền và key scope phải khớp **tenant, purpose, key ID/version và thời gian**.
-- Envelope có key ID/version, tenant, object và **AAD length-prefixed**.
-- Thay key version, ciphertext hoặc object context không được trả plaintext.
+- Key `invoice-data-key:v1` is in **DECRYPT_ONLY** state: new Encrypts are prohibited.
+- Key `invoice-data-key:v2` is **ACTIVE**: writer may perform new Encrypts, reader may Decrypt per policy.
+- `invoice-writer` has no Decrypt permission.
+- `invoice-reader` has no Encrypt permission.
+- Permissions and key scope must match **tenant, purpose, key ID/version, and time**.
+- The envelope includes key ID/version, tenant, object, and **length-prefixed AAD**.
+- Altering key version, ciphertext, or object context must never return plaintext.
 
-**Đây là local demo**, key bytes hiện diện trong một registry của process; **không thay thế HSM/KMS enforcement**. Identity và object ownership ở ví dụ là dữ liệu mô phỏng tin cậy, trong production phải được xác thực từ IAM/DB.
+**This is a local demo**: key bytes reside in an in-process registry; **it does not replace HSM/KMS enforcement**. Identity and object ownership in the example are simulated trusted data that in production must be verified by IAM/DB.
 
 ### 16.1. Source: `KeyUsageRestrictionDemo.java`
 
@@ -729,7 +729,7 @@ public final class KeyUsageRestrictionDemo {
 
     record KeyRef(String id, String version) {}
 
-    // Identity PHẢI được tạo từ authentication layer đáng tin.
+    // Identity MUST come from a trusted authentication layer.
     record Identity(
         String principalId,
         String tenantId,
@@ -748,7 +748,7 @@ public final class KeyUsageRestrictionDemo {
 
     record KeyResource(KeyMeta meta, SecretKey material) {}
 
-    // DTO chỉ là demo: production phải defensive-copy byte arrays.
+    // Demo DTO only: production must defensive-copy byte arrays.
     record Envelope(
         KeyRef ref,
         String tenantId,
@@ -897,7 +897,7 @@ public final class KeyUsageRestrictionDemo {
             throw new SecurityException("INVALID_ENVELOPE");
         }
 
-        // expectedTenant/Object được xác thực từ domain layer.
+        // expectedTenant/Object are verified by the domain layer.
         if (!Objects.equals(
                 envelope.tenantId(),
                 expectedTenantFromAuthenticatedDomain)
@@ -982,7 +982,7 @@ public final class KeyUsageRestrictionDemo {
             + MessageDigest.isEqual(message, recovered)
         ); // true
 
-        // v1 DECRYPT_ONLY -> không được Encrypt mới.
+        // v1 DECRYPT_ONLY -> new Encrypt is not allowed.
         boolean retiredEncryptDenied = false;
         try {
             encrypt(
@@ -996,7 +996,7 @@ public final class KeyUsageRestrictionDemo {
             "Retired Encrypt denied: " + retiredEncryptDenied
         ); // true
 
-        // Writer không có role reader -> không được Decrypt.
+        // Writer lacks reader role -> Decrypt is not allowed.
         boolean writerDecryptDenied = false;
         try {
             decrypt(
@@ -1010,7 +1010,7 @@ public final class KeyUsageRestrictionDemo {
             "Writer Decrypt denied: " + writerDecryptDenied
         ); // true
 
-        // Tenant khác không thể dùng cùng DEK thông qua service.
+        // Another tenant cannot use the same DEK through the service.
         boolean crossTenantDenied = false;
         try {
             decrypt(
@@ -1024,7 +1024,7 @@ public final class KeyUsageRestrictionDemo {
             "Cross-tenant denied: " + crossTenantDenied
         ); // true
 
-        // Đổi ciphertext phải bị AEAD tag từ chối.
+        // Modifying ciphertext must be rejected by the AEAD tag.
         byte[] tampered = envelope.ciphertextAndTag().clone();
         tampered[0] ^= 1;
         Envelope altered = new Envelope(
@@ -1051,16 +1051,16 @@ public final class KeyUsageRestrictionDemo {
 }
 ```
 
-### 16.2. Chạy demo
+### 16.2. Running the demo
 
-Lưu file `KeyUsageRestrictionDemo.java` rồi chạy trong terminal với JDK 17+ và provider hỗ trợ AES-256-GCM:
+Save as `KeyUsageRestrictionDemo.java` and run in a terminal with JDK 17+ and a provider supporting AES-256-GCM:
 
 ```bash
 javac KeyUsageRestrictionDemo.java
 java KeyUsageRestrictionDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Valid decrypt: true
@@ -1070,36 +1070,36 @@ Cross-tenant denied: true
 Tampering rejected: true
 ```
 
-### 16.3. Vì sao ví dụ có ý nghĩa?
+### 16.3. What makes this example meaningful?
 
-- **Deny by default:** key thiếu registry, state không hợp lệ hoặc operation sai role bị từ chối.
-- **Encrypt và Decrypt là hai quyền riêng:** `DECRYPT_ONLY` không được tạo ciphertext mới.
-- **Exact key reference:** envelope ghi `id/version`; không dùng alias `current` cho decrypt lịch sử.
-- **Tenant scope:** reader tenant khác bị chặn trước phép toán.
-- **AAD canonical:** key ID/version, tenant, object được xác thực cùng ciphertext.
-- **AEAD integrity:** sửa ciphertext sẽ thất bại và không trả plaintext chưa xác thực.
-- **No hardcoded secret key:** demo sinh AES keys bằng JCA `KeyGenerator`/`SecureRandom`.
+- **Deny by default:** keys missing from the registry, invalid states, or mismatched role operations are denied.
+- **Encrypt and Decrypt are separate permissions:** `DECRYPT_ONLY` cannot produce new ciphertexts.
+- **Exact key reference:** the envelope records `id/version`; no `current` alias is used for historical decryption.
+- **Tenant scope:** readers from another tenant are blocked before the cryptographic operation.
+- **Canonical AAD:** key ID/version, tenant, and object are authenticated together with the ciphertext.
+- **AEAD integrity:** tampering with ciphertext fails and never returns unauthenticated plaintext.
+- **No hardcoded secret key:** the demo generates AES keys via JCA `KeyGenerator`/`SecureRandom`.
 
-### 16.4. Giới hạn của ví dụ
+### 16.4. Limitations of the example
 
-1. **Không có KMS/HSM thật:** Java process nắm `SecretKey`; người chiếm process có thể bỏ qua policy adapter và gọi Cipher trực tiếp. Muốn ràng buộc mạnh cần **KMS/HSM non-exportable + provider operation restrictions**.
-2. **Không có IAM thật:** `Identity` được dựng trong demo. Production phải xác thực principal qua workload identity/mTLS/token, không tin record tự gửi.
-3. **Không có object-level ACL:** ví dụ chỉ so tenant/object fields; production còn kiểm owner/quyền của user với record từ database đáng tin.
-4. **Key metadata có thể bị sửa nếu lưu local:** registry thật cần access control, change approval, integrity và audit.
-5. **DEK per key version minh họa:** production envelope thường sinh **DEK riêng cho object/batch** và bọc bằng KEK trong KMS/HSM; không để một AES key lâu dài làm key của mọi record khi threat model không phù hợp.
-6. **Nonce random 96 bit:** dùng đúng chiến lược bảo đảm uniqueness/usage bounds ở quy mô production; không coi collision là bất khả thi.
-7. **Không có serialization/defensive-copy byte arrays:** record `Envelope` là demo, production phải kiểm schema/limits/copy và atomic persistence.
-8. **Không có replay/rollback defense:** AAD xác thực dữ liệu nhưng không tự chứng minh record là version mới nhất.
-9. **Không có key destruction, rotation migration/backup:** phải xây runbook riêng trước khi xóa v1.
-10. **Không có rate limits/audit thật:** API cần giới hạn Decrypt/Sign và phát hiện lạm dụng.
-11. **Cố định thời gian để demo tái lập:** trong production, policy phải lấy thời gian từ nguồn tin cậy, không chấp nhận timestamp do client tự khai.
-12. **Không có zeroization tuyệt đối:** `Arrays.fill` trên mảng do app sở hữu không xóa mọi bản sao trong JVM/provider.
+1. **No real KMS/HSM:** the Java process holds `SecretKey`; an attacker controlling the process can bypass the policy adapter and call Cipher directly. Strong enforcement requires **non-exportable KMS/HSM keys + provider operation restrictions**.
+2. **No real IAM:** `Identity` is constructed in the demo. Production must authenticate principals via workload identity/mTLS/tokens rather than trusting self-asserted records.
+3. **No object-level ACL:** the example only compares tenant/object fields; production must also verify user ownership/permissions for the record against a trusted database.
+4. **Local key metadata can be altered:** a real registry requires access control, change approval, integrity, and auditing.
+5. **Illustrative DEK per key version:** production envelopes typically generate a **unique DEK per object/batch** wrapped by a KEK in KMS/HSM; do not use one long-lived AES key across all records when the threat model disagrees.
+6. **Random 96-bit nonce:** apply a strategy guaranteeing uniqueness/usage bounds at production scale; do not assume collisions are impossible.
+7. **No serialization/defensive copying of byte arrays:** `Envelope` is a demo record; production must enforce schemas/limits/copies and atomic persistence.
+8. **No replay/rollback defense:** AAD authenticates data but does not prove the record is the latest version.
+9. **No key destruction, rotation migration/backup:** establish dedicated runbooks before deleting v1.
+10. **No real rate limits/auditing:** APIs need rate limits on Decrypt/Sign and abuse detection.
+11. **Fixed timestamp for reproducible demo:** in production, policies must take time from a trusted source, never from client-supplied timestamps.
+12. **No absolute zeroization:** `Arrays.fill` on app-owned arrays does not clear every copy inside the JVM/provider.
 
-**Về an toàn:** không thêm một hàm `decryptUnsafe()` bỏ qua policy chỉ để khắc phục lỗi migration. Đường khẩn cấp phải được phê duyệt, hạn chế và kiểm toán.
+**On safety:** never add a `decryptUnsafe()` method that bypasses policy just to fix a migration bug. Emergency paths must be approved, restricted, and audited.
 
-## 17. Ví dụ policy-as-code cho key usage
+## 17. Example policy-as-code for key usage
 
-Một policy mô tả được các điều kiện để hệ thống và auditor cùng kiểm tra. Ví dụ YAML học thuật:
+A declarative policy lets both the system and auditors inspect conditions. Academic YAML example:
 
 ```yaml
 policyId: invoice-key-usage-v4
@@ -1148,61 +1148,61 @@ audit:
   exclude: [rawKey, rawDek, plaintext, bearerToken, password]
 ```
 
-**Không phải cú pháp IAM của cloud KMS cụ thể.** Những trường như `tenantOwnershipVerified` cần được xác minh tại ứng dụng/crypto broker hoặc enforcement engine tin cậy; KMS không tự hiểu cờ YAML do client đưa tới.
+**This is not the IAM syntax of any specific cloud KMS.** Flags such as `tenantOwnershipVerified` must be verified by the application/crypto broker or a trusted enforcement engine; KMS does not understand client-provided YAML flags.
 
-### 17.1. Từ YAML policy tới enforcement
+### 17.1. From YAML policy to enforcement
 
-Một pipeline có thể:
+A pipeline can operate as follows:
 
-1. Chủ sở hữu xác định **key purpose và allowed operations**.
-2. Security governance review policy/version và separation of duties.
-3. Automation provision KMS/HSM key attributes + IAM grants đúng khả năng provider.
-4. Crypto broker/application adapter enforce **business object/tenant context**.
-5. Integration tests kiểm các operation được phép và bị từ chối.
-6. Runtime audit lưu principal, operation, ref/version, policy decision và provider result.
-7. Policy review định kỳ đối chiếu **declared vs configured vs observed**.
-8. Key rotation/incident áp dụng state transition có bằng chứng.
+1. The owner defines **key purpose and allowed operations**.
+2. Security governance reviews the policy/version and separation of duties.
+3. Automation provisions KMS/HSM key attributes + IAM grants within provider capabilities.
+4. The crypto broker/application adapter enforces **business object/tenant context**.
+5. Integration tests verify both allowed and denied operations.
+6. Runtime auditing logs principal, operation, ref/version, policy decision, and provider result.
+7. Periodic policy reviews reconcile **declared vs. configured vs. observed**.
+8. Key rotation/incident workflows apply evidenced state transitions.
 
-**Không tự xem một YAML policy được commit là đã enforce.** Phải kiểm chứng hệ thống hiện chạy đúng cấu hình và mọi đường truy cập không thể bypass nó.
+**Do not treat a committed YAML policy as already enforced.** Verify that the live system runs the proper configuration and that no access path can bypass it.
 
-## 18. Thời gian, quota, approval và usage restrictions động
+## 18. Time, quotas, approvals, and dynamic usage restrictions
 
-### 18.1. Restriction theo thời gian
+### 18.1. Time-based restrictions
 
-Các ví dụ:
+Examples:
 
-- Signing key chỉ được `Sign` release manifest trong cửa sổ phát hành đã duyệt.
-- Break-glass `Decrypt` chỉ hiệu lực trong thời hạn incident ticket.
-- Retired KEK chỉ được legacy `Unwrap` trong kỳ retention.
-- Client certificate/credential hết hạn không còn được chấp nhận.
-- Key rotation deadline chặn new-use trên version cũ.
+- A signing key may only `Sign` release manifests during an approved release window.
+- Break-glass `Decrypt` is valid only for the duration of an incident ticket.
+- A retired KEK may only perform legacy `Unwrap` during the retention period.
+- Expired client certificates/credentials are rejected.
+- A key rotation deadline blocks new-use on older versions.
 
-Tránh tin thời gian do caller tự truyền. KMS/broker có thể dùng **server time** và state từ trusted policy store.
+Avoid trusting caller-supplied timestamps. KMS/brokers should use **server time** and state from a trusted policy store.
 
-### 18.2. Restriction theo số lượng/khối lượng
+### 18.2. Count/volume restrictions
 
-Một số hệ mã có **giới hạn lượng dữ liệu hoặc số lần mã hóa** với cùng key/nonce strategy. Hạn mức cũng có thể là:
+Some cryptosystems impose **limits on data volume or encryption counts** under a given key/nonce strategy. Limits can also include:
 
-- `Sign` tối đa theo service/quy trình đã duyệt.
-- `Decrypt` theo principal/rate/time window để phát hiện exfiltration.
-- Quota KMS để giảm API abuse/chi phí.
-- AEAD nonce invocation bounds và key rotation thresholds.
+- Maximum `Sign` operations per approved service/workflow.
+- `Decrypt` limits per principal/rate/time window to detect exfiltration.
+- KMS quotas to curb API abuse and cost.
+- AEAD nonce invocation bounds and key rotation thresholds.
 
-Không dùng một quota chung không xét batch/DR, nhưng cũng không cấp quyền vô hạn vì lo ảnh hưởng latency.
+Do not enforce a single blanket quota without accounting for batches/DR, nor grant unlimited access out of latency fears.
 
-### 18.3. Restriction theo approval và nội dung
+### 18.3. Approval and content restrictions
 
-Với firmware signing, chữ ký chỉ nên được tạo khi:
+For firmware signing, a signature should only be generated when:
 
-- Build artifact có hash/manifest được ghi nhận.
-- Provenance/CI build đạt kiểm tra cần thiết.
-- Hai người hoặc workflow đã phê duyệt release theo policy.
-- Signing key đúng product/environment và signer không tự sửa approval.
-- HSM ký **digest/message đã được ràng buộc với approval**.
+- The build artifact has a recorded hash/manifest.
+- Build provenance/CI checks pass required validations.
+- Two people or an approval workflow have signed off on the release per policy.
+- The signing key matches the target product/environment and the signer cannot alter approvals.
+- The HSM signs the **digest/message bound to that approval**.
 
-Một HSM non-exportable key chỉ bảo vệ không export material; **nó không tự phân biệt “firmware hợp lệ” với “firmware do attacker upload”**.
+A non-exportable HSM key only prevents exporting key material; **it cannot tell "legitimate firmware" apart from "attacker-uploaded firmware."**
 
-## 19. Rotation, revoke và destruction dưới góc độ key usage
+## 19. Rotation, revocation, and destruction from a key usage perspective
 
 ```mermaid
 stateDiagram-v2
@@ -1218,87 +1218,87 @@ stateDiagram-v2
     Destroyed --> [*]
 ```
 
-Đây là **mô hình chính sách**, không phải API state machine của một KMS cụ thể.
+This is a **policy model**, not the API state machine of a specific KMS.
 
-### 19.1. Key rotation không chỉ là đổi alias
+### 19.1. Key rotation is not just swapping an alias
 
-Khi rotate từ v3 sang v4:
+When rotating from v3 to v4:
 
-1. Writer/issuer phải ngừng **Encrypt/Wrap/Sign mới** dưới v3.
-2. Reader/verifier có thể tiếp tục **Decrypt/Unwrap/Verify cũ** theo policy.
-3. IAM và broker policy cần thể hiện sự khác biệt đó.
-4. Ciphertext/wrapped DEK/signatures lịch sử phải có version/trust metadata tương thích.
-5. Backup/DR cần giữ khả năng đọc cho dữ liệu còn retention.
-6. Giám sát **new-use by old key** để phát hiện producer chưa cutover.
+1. Writers/issuers must stop **new Encrypt/Wrap/Sign** under v3.
+2. Readers/verifiers may continue **old Decrypt/Unwrap/Verify** per policy.
+3. IAM and broker policies must reflect that distinction.
+4. Historical ciphertexts/wrapped DEKs/signatures must retain compatible version/trust metadata.
+5. Backup/DR must retain readability for data within retention.
+6. Monitor **new-use by old keys** to catch producers that failed to cut over.
 
-### 19.2. Rewrap khác re-encrypt
+### 19.2. Rewrap vs. re-encrypt
 
-- **Rewrap:** chuyển DEK từ KEK cũ sang KEK mới, DEK vẫn giữ nguyên.
-- **Re-encrypt:** dùng DEK mới để mã hóa lại payload, thay ciphertext/tag.
-- **Signing trust rollover:** cập nhật issuer/verifier/PKI/JWKS, không đơn thuần rewrap private key.
+- **Rewrap:** re-encrypts a DEK from an old KEK to a new KEK; the DEK itself remains unchanged.
+- **Re-encrypt:** uses a new DEK to re-encrypt the payload, replacing ciphertext/tag.
+- **Signing trust rollover:** updates issuer/verifier/PKI/JWKS rather than simply rewrapping a private key.
 
-Nếu **DEK đã bị lộ**, rewrap dưới KEK mạnh không khiến DEK cũ bí mật trở lại. Nếu private signing key lộ, hủy bản KMS cũng không tự xóa bản attacker giữ.
+If a **DEK has been compromised**, rewrapping it under a strong KEK does not restore confidentiality to the old DEK. If a private signing key is leaked, destroying the KMS copy does not delete copies held by the attacker.
 
-### 19.3. Revoke khác Disabled và Destroyed
+### 19.3. Revoke vs. Disabled vs. Destroyed
 
-- **Thu hồi IAM grant**: chặn principal sử dụng key API; key material có thể còn.
-- **Disable key**: provider chặn operation trong phạm vi nó quản lý; thường có thể enable lại tùy quyền.
-- **Certificate/JWKS distrust/revocation**: ảnh hưởng việc **chấp nhận** chữ ký hoặc trust.
-- **Destroy/zeroize**: loại bỏ key material trong phạm vi xác nhận, có thể làm mất khả năng decrypt lịch sử.
+- **Revoking an IAM grant:** blocks a principal from calling key APIs; key material may remain intact.
+- **Disabling a key:** the provider blocks operations within its management scope; typically reversible depending on permissions.
+- **Certificate/JWKS distrust/revocation:** affects **acceptance** of signatures or trust.
+- **Destroy/zeroize:** eliminates key material within verifiable boundaries, potentially making historical decryption impossible.
 
-Một lỗi `PermissionDenied` không chứng minh key đã Destroyed. Auditor phải kiểm authoritative state và copies/backup.
+A `PermissionDenied` error does not prove a key is Destroyed. Auditors must check authoritative state as well as copies/backups.
 
 ### 19.4. Destruction preflight
 
-Trước khi destroy KEK/private decapsulation key, cần:
+Before destroying a KEK or private decapsulation key, verify:
 
-- Exact resource/version và owner.
+- Exact resource/version and owner.
 - Live/archive/queue/backup/external dependencies.
-- Legal hold và retention clearance.
-- Bằng chứng migration/rewrap hoặc restore compatibility.
-- IAM/dual approval và separation of duties.
-- Provider operation/state và waiting period theo contract.
-- Imported/exported copies assessment.
-- Audit/incident hold nếu đang điều tra.
+- Legal hold and retention clearance.
+- Migration/rewrap evidence or restore compatibility.
+- IAM/dual approval and separation of duties.
+- Provider operation/state and contract waiting periods.
+- Assessment of imported/exported copies.
+- Audit/incident holds if an investigation is ongoing.
 
-**Không cấp một quyền `Destroy` tự động chỉ dựa vào thời hạn cryptoperiod** khi vẫn còn dữ liệu cần giữ.
+**Do not grant automated `Destroy` privileges based solely on cryptoperiod age** while data still needs to be retained.
 
-## 20. Incident response khi usage restriction bị phá vỡ
+## 20. Incident response when key usage restrictions are broken
 
-Một key có thể được sinh tốt, lưu trong HSM an toàn nhưng vẫn bị **abuse** nếu principal hoặc API policy bị chiếm.
+A key can be properly generated and securely stored in an HSM yet still be **abused** if a principal or API policy is compromised.
 
-### 20.1. Các loại sự cố cần phân biệt
+### 20.1. Incident types to distinguish
 
-| Sự cố | Điều thật sự bị đe dọa | Hướng hành động |
+| Incident | What is actually threatened | Response direction |
 | --- | --- | --- |
-| Principal được cấp `Decrypt` quá rộng | Unauthorized plaintext/DEK retrieval | Thu hẹp grant, điều tra logs và data scope |
-| HSM signer bị lạm dụng `Sign` | Chữ ký giả được tạo dù private key không export | Chặn Sign, trust/revocation review, kiểm chứng signed outputs |
-| Raw KEK bị export | Wrapped DEKs có thể bị mở ở ngoài KMS | Key copies assessment, rotation, data incident response |
-| Raw DEK bị lộ | Ciphertext tương ứng có thể bị giải mã | Re-encrypt với DEK mới khi cần, backup/exports |
-| HMAC secret bị lộ | Attacker có thể tạo MAC hợp lệ | Rotate shared secret, hạn chế overlap, replay analysis |
-| KEM private decapsulation key bị lộ | Shared secrets/ciphertexts của giao thức có nguy cơ | Rotate/migrate, đánh giá archival/protocol |
-| Legacy key tiếp tục Encrypt/Sign | Dữ liệu mới gắn version quá hạn | Chặn producer, kiểm kê dữ liệu và sửa policy |
-| Crypto broker tin tenant header | Cross-tenant confused deputy | Fix authorization, IAM segmentation, incident assessment |
-| Admin tắt audit hoặc sửa grants | Mất khả năng phát hiện/truy vết | Tách vai trò, khôi phục log và forensic review |
+| Principal granted overly broad `Decrypt` | Unauthorized plaintext/DEK retrieval | Narrow grants, investigate logs and data scope |
+| HSM signer `Sign` abused | Forged signatures created without exporting private key | Block Sign, review trust/revocation, inspect signed outputs |
+| Raw KEK exported | Wrapped DEKs can be unwrapped outside KMS | Assess key copies, rotate, run data incident response |
+| Raw DEK exposed | Corresponding ciphertexts can be decrypted | Re-encrypt with new DEK as needed, check backups/exports |
+| HMAC secret exposed | Attacker can forge valid MACs | Rotate shared secret, limit overlap, analyze replay |
+| KEM private decapsulation key exposed | Protocol shared secrets/ciphertexts at risk | Rotate/migrate, assess archival/protocol exposure |
+| Legacy key keeps Encrypting/Signing | New data bound to expired version | Block producer, inventory data, fix policy |
+| Crypto broker trusts tenant header | Cross-tenant confused deputy | Fix authorization, IAM segmentation, incident assessment |
+| Admin disables audit or alters grants | Loss of detection/traceability | Separate roles, restore logging, forensic review |
 
-### 20.2. Runbook rút gọn
+### 20.2. Abbreviated runbook
 
-1. **Xác nhận event**: principal, operation, key ref/version, data scope, thời điểm, kết quả.
-2. **Phân loại**: exfiltration raw material hay **API capability abuse**? Có thể đồng thời.
-3. **Giới hạn tác động**: thu hồi grant/session/credential hoặc disable operation/key có kiểm soát.
-4. **Giữ bằng chứng**: KMS/HSM logs, broker traces, IAM changes, tickets và timestamps; không copy raw key vào báo cáo.
-5. **Khoanh vùng phụ thuộc**: ciphertext, wrapped DEKs, signatures/tokens, backups, tenant, third parties.
-6. **Tạo key sạch/credentials mới** từ nguồn được duyệt khi cần.
-7. **Migrate**: rewrap/re-encrypt/trust rollout/secret rotation theo loại key và exposure.
-8. **Kiểm thử chức năng và restore** trước destructive actions.
-9. **Thực thi policy chặn tái diễn**: least privilege, SoD, rate/tenant binding, approval.
-10. **Hậu kiểm** và thông báo theo nghĩa vụ áp dụng.
+1. **Confirm the event:** principal, operation, key ref/version, data scope, timestamp, outcome.
+2. **Classify:** raw material exfiltration or **API capability abuse**? Possibly both.
+3. **Contain:** revoke grants/sessions/credentials or disable operations/keys in a controlled manner.
+4. **Preserve evidence:** KMS/HSM logs, broker traces, IAM changes, tickets, and timestamps; never copy raw keys into reports.
+5. **Scope dependencies:** ciphertexts, wrapped DEKs, signatures/tokens, backups, tenants, third parties.
+6. **Generate clean keys/credentials** from an approved source when required.
+7. **Migrate:** rewrap/re-encrypt/roll out trust/rotate secrets depending on key type and exposure.
+8. **Test functionality and restore** before destructive actions.
+9. **Enforce controls to prevent recurrence:** least privilege, SoD, rate/tenant binding, approvals.
+10. **Postmortem** and notifications per applicable obligations.
 
-**Không tự xóa KEK production đang bảo vệ backup cần giữ** chỉ vì phát hiện một IAM grant bất thường; ứng cứu phải cân bằng cô lập rủi ro và khả năng phục hồi.
+**Do not delete a production KEK protecting retained backups** merely because an anomalous IAM grant was found; response must balance risk containment with recoverability.
 
-## 21. Kiểm toán và giám sát key usage
+## 21. Auditing and monitoring key usage
 
-### 21.1. Audit event chỉ nên chứa metadata an toàn
+### 21.1. Audit events should contain only safe metadata
 
 ```yaml
 event: crypto.key.use
@@ -1319,78 +1319,78 @@ result: success
 secretMaterialLogged: false
 ```
 
-Các trường là **schema minh họa**. Không log raw DEK/KEK/private key/HMAC secret/password/seed, plaintext hoặc bearer token. Key ID và object ID có thể nhạy cảm, cần RBAC và retention thích hợp trên chính audit store.
+These fields are an **illustrative schema**. Never log raw DEKs/KEKs/private keys/HMAC secrets/passwords/seeds, plaintext, or bearer tokens. Key IDs and object IDs can be sensitive, so apply appropriate RBAC and retention to the audit store itself.
 
-### 21.2. Điều cần theo dõi
+### 21.2. Signals to monitor
 
-| Metric/tín hiệu | Rủi ro/câu hỏi |
+| Metric/signal | Risk/question |
 | --- | --- |
-| `Encrypt/Wrap` bằng key đã retired | Producer chưa cutover, policy bypass |
-| `Decrypt/Unwrap` từ principal mới/lạ | IAM drift, compromised workload |
-| `Sign` tăng đột biến hoặc ngoài release window | Signing oracle abuse |
-| Cross-tenant denied requests | Có thử dò key/authorization không? |
-| Quota/operation volume theo key/version | Abuse, nonce/cryptoperiod bounds, capacity |
-| `GenerateMac` từ verifier-only workflow | Raw secret/permission separation chưa đúng |
-| `Import/Export` ngoài quy trình | Secret custody failure |
-| `Disable/Destroy` không có approval | Destructive privilege misuse |
-| Unknown key ID/version | Metadata tampering hoặc migration error |
-| KMS logs thiếu so với broker/API counters | Logging/ingestion gap |
-| Key không có owner/purpose | Key sprawl, unmanaged legacy material |
-| Break-glass grant quá hạn | Access chưa được thu hồi |
+| `Encrypt/Wrap` using a retired key | Producer has not cut over, policy bypass |
+| `Decrypt/Unwrap` from a new/unusual principal | IAM drift, compromised workload |
+| `Sign` spike or outside release window | Signing oracle abuse |
+| Cross-tenant denied requests | Key/authorization probing? |
+| Quota/operation volume per key/version | Abuse, nonce/cryptoperiod bounds, capacity |
+| `GenerateMac` from verify-only workflow | Improper separation of raw secrets/permissions |
+| Unapproved `Import/Export` | Secret custody failure |
+| Unapproved `Disable/Destroy` | Destructive privilege misuse |
+| Unknown key ID/version | Metadata tampering or migration bug |
+| KMS logs missing vs. broker/API counters | Logging/ingestion gap |
+| Key without owner/purpose | Key sprawl, unmanaged legacy material |
+| Expired break-glass grant | Access not revoked |
 
-### 21.3. Audit completeness và tamper resistance là hai việc khác nhau
+### 21.3. Audit completeness and tamper resistance are distinct
 
-Một log immutable nhưng chỉ ghi 80% operations **không chứng minh usage được kiểm soát đầy đủ**. Auditor cần đối chiếu:
+An immutable log capturing only 80% of operations **does not prove usage is fully controlled**. Auditors must reconcile:
 
-- KMS provider operation logs và broker/app correlation IDs.
-- Principals/grants trong IAM thực tế.
-- Inventory/declared key purpose với configured key attributes.
-- Key use events theo account/region/tenant.
-- Request metrics và log ingestion gaps.
-- Local/offline use của key đã export, nơi KMS không nhìn thấy operations.
+- KMS provider operation logs with broker/app correlation IDs.
+- Effective principals/grants in IAM.
+- Inventory/declared key purposes with configured key attributes.
+- Key use events across accounts/regions/tenants.
+- Request metrics vs. log ingestion gaps.
+- Local/offline use of exported keys where KMS has no visibility.
 
-### 21.4. Phân biệt design effectiveness và operating effectiveness
+### 21.4. Distinguish design effectiveness from operating effectiveness
 
-- **Design:** chính sách quy định writer chỉ Wrap, reader chỉ Unwrap.
-- **Operation:** trong kỳ, IAM thực sự chặn writer Unwrap, và KMS logs/negative tests chứng minh điều đó.
+- **Design:** policy states writer only Wraps, reader only Unwraps.
+- **Operation:** during the period, IAM actually blocked writer Unwrap, proven by KMS logs and negative tests.
 
-Một file YAML nói `DENY` chưa đủ, cũng như screenshot IAM tại một ngày không chứng minh policy đã hoạt động trong cả quý.
+A YAML file stating `DENY` is insufficient, just as a one-day IAM screenshot does not prove the policy operated all quarter.
 
-## 22. Case study: writer có quyền Unwrap ngoài nhiệm vụ
+## 22. Case study: writer granted out-of-duty Unwrap permission
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-`invoice-platform` dùng envelope encryption:
+`invoice-platform` uses envelope encryption:
 
-- `invoice-writer` cần GenerateDataKey hoặc Wrap.
-- `invoice-reader` cần Unwrap/Decrypt theo object authorization.
-- `backup-restore` cần legacy Unwrap trong DR.
-- KMS giữ KEK không export được.
-- Writer, reader có service accounts khác nhau.
+- `invoice-writer` needs GenerateDataKey or Wrap.
+- `invoice-reader` needs Unwrap/Decrypt per object authorization.
+- `backup-restore` needs legacy Unwrap during DR.
+- KMS holds a non-exportable KEK.
+- Writer and reader have separate service accounts.
 
-Một lần cấu hình nhanh đã cấp cùng `kms-crypto-user` role cho cả writer và reader. Role đó cho phép **Wrap lẫn Unwrap**. KMS audit sau đó ghi các lần Unwrap từ writer.
+A hurried configuration assigned the same `kms-crypto-user` role to both writer and reader. That role allowed **both Wrap and Unwrap**. KMS audits later recorded Unwrap calls from the writer.
 
-### 22.2. Vì sao đây là vấn đề?
+### 22.2. Why is this a problem?
 
-- Writer có thể lấy DEK từ wrapped DEK của hóa đơn lịch sử nếu có ciphertext/context phù hợp.
-- Nếu principal writer bị chiếm, attacker có thêm năng lực đọc dữ liệu.
-- Non-exportable KEK không giúp chặn `Unwrap` nếu IAM cho phép.
-- KMS log `Unwrap success` chưa tự chứng minh dữ liệu đã bị đọc; cần correlation với storage/object access.
-- Nếu broker nhận tenantId tự khai, rủi ro có thể mở rộng sang tenant khác.
+- The writer can extract DEKs from historical invoices' wrapped DEKs if it obtains the ciphertext/context.
+- If the writer principal is compromised, the attacker gains data-reading capability.
+- A non-exportable KEK does not block `Unwrap` if IAM permits it.
+- A KMS `Unwrap success` log does not by itself prove data was read; correlation with storage/object access is required.
+- If the broker accepts a self-declared tenantId, the risk can spread to other tenants.
 
-### 22.3. Điều tra và khắc phục
+### 22.3. Investigation and remediation
 
-1. Đối chiếu IAM actual grants, key policy và mọi principal dùng chung role.
-2. Kiểm tra KMS usage logs theo key/version, principal, outcome, time, context.
-3. So storage/object access events, crypto broker audit và authenticated request identity.
-4. Thu hẹp writer grants chỉ còn **new-use operations** được phê duyệt.
-5. Giữ reader `Unwrap` theo đúng object/tenant authorization.
-6. Tách DR grant với approval/time limit, không cấp vĩnh viễn cho writer.
-7. Kiểm thử negative: writer `Unwrap` phải denied; writer `Wrap` hợp lệ còn chạy.
-8. Rà soát data exposure và quyết định có cần rotate/re-encrypt hay không.
-9. Ghi finding, remediation owner và retest độc lập.
+1. Reconcile actual IAM grants, key policies, and all principals sharing the role.
+2. Inspect KMS usage logs by key/version, principal, outcome, time, and context.
+3. Cross-check storage/object access events, crypto broker audits, and authenticated request identities.
+4. Narrow writer grants to only approved **new-use operations**.
+5. Keep reader `Unwrap` bound to proper object/tenant authorization.
+6. Separate DR grants with approvals/time limits rather than granting them permanently to the writer.
+7. Run negative tests: writer `Unwrap` must be denied; valid writer `Wrap` still succeeds.
+8. Assess data exposure and decide whether rotation/re-encryption is needed.
+9. Document the finding, remediation owner, and independent retest.
 
-### 22.4. Một finding minh họa
+### 22.4. Illustrative finding
 
 ```yaml
 findingId: KUSE-2026-014
@@ -1414,134 +1414,134 @@ closureTests:
 status: OPEN
 ```
 
-Severity ở đây là **ví dụ**, phải được điều chỉnh dựa trên blast radius, dữ liệu, quyền thực tế, compensating controls và bằng chứng.
+Severity here is **illustrative** and must be calibrated based on blast radius, data sensitivity, effective permissions, compensating controls, and evidence.
 
-## 23. Case study: private signing key được dùng ký ngoài quy trình
+## 23. Case study: private signing key used out of workflow
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Một tổ chức giữ private Ed25519 key trong HSM để ký **release manifest**. Key non-exportable. Release pipeline chỉ định signer chính thức, nhưng API ký ban đầu chấp nhận **bất kỳ digest** từ một service account chung.
+An organization stores an Ed25519 private key in an HSM to sign **release manifests**. The key is non-exportable. The release pipeline designates an official signer, but the signing API initially accepts **any digest** from a shared service account.
 
-Đối thủ chiếm credential pipeline có thể gọi `Sign` cho một manifest không được phê duyệt. **Không cần lấy private key bytes** để tạo chữ ký hợp lệ.
+An adversary compromising pipeline credentials can call `Sign` on an unapproved manifest. **No private key bytes need to be extracted** to produce a valid signature.
 
-### 23.2. Kiểm soát cần có
+### 23.2. Required controls
 
-- IAM chỉ cho service signing được phép dùng private key.
-- Signing API xác minh **manifest provenance, target product, version, artifact digest và approval**.
-- Tách người duyệt release khỏi người quản trị key policy.
-- Audit key ID/version, release ID, input digest/reference và approvers; không log private material.
-- Rate-limit, anomaly detection và JIT approval cho thao tác nhạy cảm.
-- Verifier kiểm đúng public key/PKI, artifact identity và release trust policy.
+- IAM restricts private key usage strictly to the authorized signing service.
+- The signing API verifies **manifest provenance, target product, version, artifact digest, and approval**.
+- Separate release approvers from key policy administrators.
+- Audit key ID/version, release ID, input digest/reference, and approvers; never log private material.
+- Apply rate limiting, anomaly detection, and JIT approval for sensitive operations.
+- Verifiers check the exact public key/PKI, artifact identity, and release trust policy.
 
-### 23.3. Nếu key bị lạm dụng
+### 23.3. If the key is abused
 
-Không thể chỉ “đổi HSM key” rồi coi mọi bản đã ký trong thời gian compromise là đáng tin. Cần:
+You cannot merely "rotate the HSM key" and treat everything signed during the compromise window as trustworthy. You must:
 
-1. Khoanh vùng signing events và artifacts.
-2. Cập nhật signer IAM/credential, khóa đường cấp chữ ký trái phép.
-3. Xác định các chữ ký cần distrust/revoke theo trust model.
-4. Phân phối public key mới qua kênh xác thực nếu rotation.
-5. Quản lý chữ ký lịch sử, verifier caches, offline devices và audit trail.
+1. Scope affected signing events and artifacts.
+2. Update signer IAM/credentials and close the unauthorized signing path.
+3. Identify signatures requiring distrust/revocation per the trust model.
+4. Distribute the new public key via an authenticated channel upon rotation.
+5. Manage historical signatures, verifier caches, offline devices, and audit trails.
 
-**Chữ ký kiểm đúng về toán học vẫn có thể bị policy từ chối** nếu key hoặc quy trình ký đã bị compromise.
+**A mathematically valid signature can still be rejected by policy** if the key or signing workflow was compromised.
 
-## 24. Những hiểu nhầm phổ biến
+## 24. Common misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Khóa AES-256 đủ mạnh nên không cần giới hạn operation.” | Key mạnh vẫn có thể bị dùng sai mục đích, bởi principal không phù hợp. |
-| “HSM non-exportable nên không thể lạm dụng.” | `Sign/Decrypt/Unwrap` có thể bị abuse qua API. |
-| “IAM cho Decrypt tức user có quyền xem dữ liệu.” | Phải kiểm object/tenant/business authorization. |
-| “Một key dùng AES và HMAC không sao vì đều an toàn.” | Nên tách purpose; reuse cần giao thức được phân tích. |
-| “Writer cần Wrap thì cấp luôn Unwrap cho dễ.” | Vi phạm least privilege, mở rộng blast radius. |
-| “Verifier cần private signing key.” | Thông thường chỉ cần public verification key đáng tin. |
-| “JWK `key_ops` tự chặn API dùng sai.” | Metadata phải được verifier/engine thực sự enforce. |
-| “X.509 KeyUsage bảo vệ raw private key khỏi mọi cách dùng.” | Certificate constraints chỉ có hiệu lực tại nơi validate; cần custody/provider policy. |
-| “HMAC verifier không thể tạo MAC dù biết raw key.” | Ai biết shared secret có thể tạo MAC. |
-| “Retired key phải destroy ngay.” | Legacy decrypt/verify và backup có thể còn cần. |
-| “Rotate alias làm ciphertext cũ tự chuyển key.” | Wrapped DEK/ciphertext vẫn phụ thuộc version cũ nếu chưa migrate. |
-| “KMS provider luôn expose internal key-material version.” | Managed rotation có thể giữ logical key ID và ẩn backing versions. |
-| “Timestamp do client gửi đủ để cấp phép.” | Dùng server-trusted time và policy state. |
-| “Có mTLS thì request tenant hợp lệ.” | Peer auth khác tenant/object authorization. |
-| “AES-GCM nonce random chắc chắn không trùng.” | Cần usage bounds/nonce strategy; random có collision probability. |
-| “KMS operation success chứng minh AEAD payload hợp lệ.” | AEAD verify/tag và dữ liệu nghiệp vụ là bước riêng. |
-| “Rewrap DEK bị lộ làm nó bí mật trở lại.” | DEK đã có raw copy vẫn lộ; có thể cần re-encrypt. |
-| “Hủy private signing key làm JWT cũ sai chữ ký.” | Verifier có thể còn tin public key cũ; cần trust/revocation policy. |
-| “Quyền Destroy có thể được cấp tự động theo tuổi key.” | Phải xét retention, legal hold, backup và dual control. |
-| “Dùng role `admin` để dễ audit.” | Role rộng gây xung đột quyền và khó truy vết. |
-| “Policy YAML ghi DENY nghĩa API đã enforce.” | Phải đối chiếu IAM/provider/broker behavior. |
-| “Không thấy event Decrypt tức key chưa từng dùng.” | Local/exported keys và log gaps có thể bị bỏ sót. |
-| “Chỉ cần quota để chặn signing abuse.” | Một chữ ký giả quan trọng có thể đủ gây hại. |
-| “Một key ID có thể trỏ key tùy ý do client chọn.” | Cần trusted registry, key purpose và allowlist. |
+| "AES-256 is strong enough, so operation limits aren't needed." | Strong keys can still be misused for the wrong purpose or by the wrong principal. |
+| "Non-exportable HSM keys cannot be abused." | `Sign/Decrypt/Unwrap` can be abused via APIs. |
+| "IAM Decrypt permission means the user is allowed to view the data." | Object/tenant/business authorization must be checked. |
+| "Using one key for AES and HMAC is fine since both are secure." | Separate purposes; reuse requires an analyzed protocol. |
+| "Writer needs Wrap, so grant Unwrap too for convenience." | Violates least privilege and expands blast radius. |
+| "Verifiers need the private signing key." | Typically only the trusted public verification key is needed. |
+| "JWK `key_ops` automatically blocks API misuse." | Metadata must be actively enforced by the verifier/engine. |
+| "X.509 KeyUsage stops raw private keys from all other uses." | Certificate constraints apply only where validated; custody/provider policies are required. |
+| "An HMAC verifier cannot forge a MAC even with the raw key." | Anyone holding the shared secret can generate MACs. |
+| "Retired keys must be destroyed immediately." | Legacy decrypt/verify and backups may still need them. |
+| "Rotating an alias automatically rekeys old ciphertexts." | Wrapped DEKs/ciphertexts still depend on old versions until migrated. |
+| "KMS providers always expose internal key-material versions." | Managed rotation may keep a logical key ID and hide backing versions. |
+| "Client-supplied timestamps are enough for authorization." | Use server-trusted time and policy state. |
+| "mTLS means the tenant request is authorized." | Peer authentication differs from tenant/object authorization. |
+| "Random AES-GCM nonces never collide." | Usage bounds/nonce strategies are needed; random nonces carry collision probability. |
+| "KMS operation success proves the AEAD payload is valid." | AEAD verify/tag and business data validation are separate steps. |
+| "Rewrapping a compromised DEK makes it secret again." | Anyone with a raw copy can still decrypt; re-encryption may be needed. |
+| "Destroying a private signing key invalidates old JWT signatures." | Verifiers may still trust the old public key; trust/revocation policy is needed. |
+| "`Destroy` permission can be auto-granted by key age." | Retention, legal hold, backups, and dual control must be evaluated. |
+| "Use the `admin` role to simplify auditing." | Overbroad roles create privilege conflicts and blur accountability. |
+| "A YAML policy stating DENY means the API enforces it." | Verify IAM/provider/broker behavior directly. |
+| "Zero Decrypt events means the key was never used." | Local/exported key usage and log gaps may be missed. |
+| "Quotas alone prevent signing abuse." | A single unauthorized signature can be devastating. |
+| "A key ID can point to any client-selected key." | Trusted registry, key purpose, and allowlists are required. |
 
-## 25. Ma trận kiểm thử key usage restriction
+## 25. Key usage restriction testing matrix
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected outcome |
 | --- | --- | --- |
-| **Unknown key** | Caller dùng key ID không có trong trusted registry | DENY trước crypto operation. |
-| **Wrong purpose** | Key `jwt-signing` được chọn để Wrap DEK | DENY. |
-| **Wrong algorithm** | Header yêu cầu cipher ngoài allowlist | DENY; không downgrade. |
-| **Writer role** | Writer gọi Wrap đúng KEK | ALLOW khi object/tenant/state hợp lệ. |
-| **Writer misuse** | Writer gọi Unwrap lịch sử | DENY ở IAM/broker/provider khi hỗ trợ. |
-| **Reader role** | Reader gọi Unwrap đúng object | ALLOW sau business authorization. |
-| **Reader misuse** | Reader gọi CreateKey/Sign/ScheduleDestroy | DENY. |
-| **Key state** | Key Disabled được Encrypt/Decrypt | DENY hoặc provider-specific fail closed. |
-| **Originator expiry** | Key DECRYPT_ONLY được Encrypt mới | DENY. |
-| **Recipient window** | Key DECRYPT_ONLY được Decrypt trong hạn | ALLOW khi retention/auth hợp lệ. |
-| **Recipient expiry** | Decrypt sau hạn/retention | DENY hoặc workflow exception được duyệt. |
-| **Wrong tenant** | Tenant A chọn key/record tenant B | DENY trước KMS call. |
-| **Staging/prod** | Staging principal gọi production KEK | DENY. |
-| **Confused deputy** | Broker tin `X-Tenant` tự khai | Test phải thất bại; sửa binding. |
-| **KMS API** | App policy ALLOW nhưng provider IAM DENY | Operation vẫn DENY. |
-| **Non-exportable** | Caller thử Export private KEK | API/attributes từ chối theo policy. |
-| **Signing content** | Signer yêu cầu ký manifest chưa duyệt | DENY dù Sign key hợp lệ. |
-| **Verifier trust** | JWS `kid` từ issuer không tin cậy | DENY. |
-| **HMAC** | HMAC raw key bị gửi cho verifier-only app | Finding: không còn tách capability bằng policy chữ. |
-| **KEM** | Decapsulation key dùng sai suite/context | DENY, không oracle. |
-| **GCM tampering** | Sửa ciphertext/tag/AAD | AEAD decrypt thất bại. |
-| **GCM nonce** | Encrypt lặp nonce dưới cùng key | Test/monitor phát hiện và xử lý sự cố. |
-| **Rate limit** | Sign/Decrypt tăng bất thường | Alert, throttle theo policy. |
-| **Break-glass** | Grant hết hạn hoặc thiếu approval | DENY, audit. |
-| **Rotation** | Writer vẫn Wrap bằng v3 sau cutover | Alert/finding, không cho new use. |
-| **Legacy restore** | Backup còn wrapped DEK v3 | Decrypt theo recipient policy khi còn retention. |
-| **Destruction preflight** | Live count=0 nhưng DR snapshot còn phụ thuộc | Chặn destroy. |
-| **Audit evidence** | Log có raw DEK/KEK/private key | Vi phạm, xử lý exposure. |
-| **Failure mode** | KMS unavailable, policy store lỗi | Fail closed; không fallback hardcoded key. |
-| **Incident** | Principal Sign bị compromise | Revoke grants, evaluate signed artifacts/trust. |
+| **Unknown key** | Caller supplies a key ID absent from trusted registry | DENY prior to crypto operation. |
+| **Wrong purpose** | `jwt-signing` key selected to Wrap a DEK | DENY. |
+| **Wrong algorithm** | Header requests a cipher outside allowlist | DENY; no downgrade. |
+| **Writer role** | Writer calls Wrap on valid KEK | ALLOW when object/tenant/state are valid. |
+| **Writer misuse** | Writer calls historical Unwrap | DENY at IAM/broker/provider where supported. |
+| **Reader role** | Reader calls Unwrap on authorized object | ALLOW after business authorization. |
+| **Reader misuse** | Reader calls CreateKey/Sign/ScheduleDestroy | DENY. |
+| **Key state** | Disabled key used for Encrypt/Decrypt | DENY or provider-specific fail closed. |
+| **Originator expiry** | DECRYPT_ONLY key used for new Encrypt | DENY. |
+| **Recipient window** | DECRYPT_ONLY key used for Decrypt within period | ALLOW when retention/auth are valid. |
+| **Recipient expiry** | Decrypt after period/retention | DENY or approved exception workflow. |
+| **Wrong tenant** | Tenant A selects tenant B's key/record | DENY before KMS call. |
+| **Staging/prod** | Staging principal calls production KEK | DENY. |
+| **Confused deputy** | Broker trusts self-declared `X-Tenant` | Test must fail; fix binding. |
+| **KMS API** | App policy ALLOWs but provider IAM DENYs | Operation remains DENY. |
+| **Non-exportable** | Caller attempts to Export private KEK | API/attributes reject per policy. |
+| **Signing content** | Signer requests signing an unapproved manifest | DENY even if signing key is valid. |
+| **Verifier trust** | JWS `kid` from untrusted issuer | DENY. |
+| **HMAC** | Raw HMAC key sent to verify-only app | Finding: capability separation no longer holds via written policy. |
+| **KEM** | Decapsulation key used with wrong suite/context | DENY, no oracle. |
+| **GCM tampering** | Modify ciphertext/tag/AAD | AEAD decrypt fails. |
+| **GCM nonce** | Encrypt repeats nonce under same key | Test/monitor detects and triggers incident response. |
+| **Rate limit** | Abnormal spike in Sign/Decrypt | Alert, throttle per policy. |
+| **Break-glass** | Expired grant or missing approval | DENY, audit. |
+| **Rotation** | Writer still Wraps with v3 after cutover | Alert/finding, block new use. |
+| **Legacy restore** | Backup contains wrapped DEK v3 | Decrypt per recipient policy within retention. |
+| **Destruction preflight** | Live count=0 but DR snapshot still depends on it | Block destroy. |
+| **Audit evidence** | Logs contain raw DEK/KEK/private key | Violation, handle exposure. |
+| **Failure mode** | KMS unavailable, policy store fails | Fail closed; no hardcoded fallback key. |
+| **Incident** | Sign principal compromised | Revoke grants, evaluate signed artifacts/trust. |
 
-## 26. Checklist production cho Key usage restriction
+## 26. Production checklist for key usage restriction
 
-1. **Key purpose:** mỗi key có mục đích rõ (DEK, KEK, Sign, MAC, KEM, master/derive)?
-2. **Algorithm:** key type/suite/parameters có khớp chính sách và provider thực tế?
-3. **Allowed operation:** Encrypt/Decrypt/Wrap/Unwrap/Sign/Verify/GenerateMac/Derive/Decapsulate được tách rõ?
-4. **No arbitrary reuse:** không dùng raw key chung cho AES, HMAC, JWT hay token tùy tiện?
-5. **Authentication:** caller là principal đã xác thực qua IAM/mTLS/workload identity?
-6. **Authorization:** operation được cấp cho đúng principal và exact key resource/version?
-7. **Business scope:** kiểm tenant, object ID/ownership, purpose và classification trước khi dùng/đưa plaintext ra ngoài?
-8. **Key registry:** key ID/version/purpose/state/owner được quản lý trong nguồn đáng tin?
-9. **Default DENY:** thiếu metadata, IAM/grant, policy store hay context phải fail closed?
-10. **Provider enforcement:** có key attributes/KMS purpose flags/grants thực thi thật, không chỉ YAML?
-11. **Non-exportability:** private signing key/KEK có thể giữ trong KMS/HSM; vẫn bảo vệ API use capability?
-12. **Raw DEK:** app có phải nhận plaintext DEK không; lifetime, memory, logging, storage được kiểm soát?
-13. **Separate writer/reader:** writer Wrap/Encrypt, reader Unwrap/Decrypt theo nhiệm vụ, không dùng shared admin principal?
-14. **Signing:** Sign chỉ đúng message/issuer/release, có approval và rate limit?
-15. **Verification:** verifier dùng public key từ trusted JWKS/PKI, không có quyền Sign?
-16. **X.509/JWK:** KeyUsage/EKU/`key_ops` được validate khi áp dụng, không nhầm metadata với HSM enforcement?
-17. **HMAC:** raw shared secret không thể bảo đảm verify-only; đã thiết kế đúng capability/risk?
-18. **KEM/DH:** sử dụng đúng scheme/parameter set, authenticated peer public key, KDF/context và không có oracle?
-19. **Nonce/AAD:** AES-GCM nonce không lặp dưới cùng key, authenticated tenant/object/key metadata và version?
-20. **Cryptoperiod:** originator-use và recipient-use được tách; key DECRYPT_ONLY không được new Encrypt/Wrap/Sign?
-21. **State:** Created/Active/Retired/Disabled/PendingDestroy/Destroyed được map đúng provider và policy?
-22. **Rotation:** new-use cutover, legacy decrypt/verify, key ring và data dependencies đã kiểm?
-23. **Backup/DR:** khôi phục được ciphertext lịch sử với đúng key versions trong kỳ giữ?
-24. **Rate/quotas:** hạn mức Sign/Decrypt/Unwrap và cảnh báo bất thường đủ để phát hiện lạm dụng?
-25. **SoD:** ai tạo, duyệt, dùng, sửa IAM, disable và destroy? Có conflict of interest?
-26. **Break-glass:** grant time-bound, target-specific, có approval/audit/review?
-27. **Export/import:** vật liệu/bản sao nằm ở đâu, có custody và deletion scope?
-28. **Audit:** log principal, operation, ref/version, tenant scope, decision, timestamp, provider result mà không có raw key?
-29. **Coverage:** đã so KMS/HSM event logs với broker/API, accounts/regions và local key use chưa?
-30. **Negative tests:** wrong role, key, tenant, algorithm, state, expiry, missing policy và tampered data đều bị từ chối?
-31. **Incidents:** đã phân biệt key material exfiltration với API capability abuse khi ứng cứu?
-32. **Destruction:** chỉ hủy sau khi giải quyết dependencies, retention/legal hold, restore, approval và final state evidence?
+1. **Key purpose:** does every key have a clear purpose (DEK, KEK, Sign, MAC, KEM, master/derive)?
+2. **Algorithm:** do key type/suite/parameters match policy and actual provider capabilities?
+3. **Allowed operations:** are Encrypt/Decrypt/Wrap/Unwrap/Sign/Verify/GenerateMac/Derive/Decapsulate cleanly separated?
+4. **No arbitrary reuse:** are raw keys prevented from being arbitrarily shared across AES, HMAC, JWT, or tokens?
+5. **Authentication:** is the caller an authenticated principal via IAM/mTLS/workload identity?
+6. **Authorization:** are operations granted to the right principal and exact key resource/version?
+7. **Business scope:** are tenant, object ID/ownership, purpose, and classification verified before use or returning plaintext?
+8. **Key registry:** are key ID/version/purpose/state/owner managed in a trusted source?
+9. **Default DENY:** do missing metadata, IAM/grants, policy store errors, or missing context fail closed?
+10. **Provider enforcement:** are key attributes/KMS purpose flags/grants actually enforced, not just written in YAML?
+11. **Non-exportability:** are private signing keys/KEKs kept in KMS/HSM where appropriate, while still protecting API capabilities?
+12. **Raw DEK:** does the app need plaintext DEKs; are lifetime, memory, logging, and storage controlled?
+13. **Separate writer/reader:** do writers Wrap/Encrypt and readers Unwrap/Decrypt per duty without shared admin principals?
+14. **Signing:** is Sign restricted to approved messages/issuers/releases with approvals and rate limits?
+15. **Verification:** do verifiers use public keys from trusted JWKS/PKI with no Sign permissions?
+16. **X.509/JWK:** are KeyUsage/EKU/`key_ops` validated where applicable without confusing metadata for HSM enforcement?
+17. **HMAC:** since raw shared secrets cannot enforce verify-only, are capabilities and risks properly designed?
+18. **KEM/DH:** are proper schemes/parameter sets, authenticated peer public keys, KDF/context, and oracle defenses in place?
+19. **Nonce/AAD:** are AES-GCM nonces unique per key, and are tenant/object/key metadata and versions authenticated?
+20. **Cryptoperiod:** are originator-use and recipient-use separated so DECRYPT_ONLY keys cannot perform new Encrypt/Wrap/Sign?
+21. **State:** are Created/Active/Retired/Disabled/PendingDestroy/Destroyed accurately mapped to provider and policy?
+22. **Rotation:** are new-use cutover, legacy decrypt/verify, key rings, and data dependencies verified?
+23. **Backup/DR:** can historical ciphertexts be restored with the exact key versions throughout retention?
+24. **Rate/quotas:** are Sign/Decrypt/Unwrap limits and anomaly alerts sufficient to catch abuse?
+25. **SoD:** who creates, approves, uses, alters IAM, disables, and destroys? Are there conflicts of interest?
+26. **Break-glass:** are grants time-bound, target-specific, approved, audited, and reviewed?
+27. **Export/import:** where do materials/copies reside, and what are custody and deletion scopes?
+28. **Audit:** are principal, operation, ref/version, tenant scope, decision, timestamp, and provider result logged without raw keys?
+29. **Coverage:** are KMS/HSM event logs reconciled against broker/API logs, accounts/regions, and local key use?
+30. **Negative tests:** are wrong role, key, tenant, algorithm, state, expiry, missing policy, and tampered data all denied?
+31. **Incidents:** does response distinguish key material exfiltration from API capability abuse?
+32. **Destruction:** does destruction occur only after resolving dependencies, retention/legal hold, restores, approvals, and final state evidence?
 
-**Ghi nhớ:** **Key usage restriction** là nguyên tắc **một khóa được dùng đúng mục đích, bởi đúng danh tính, đúng phép toán, đúng dữ liệu và đúng giai đoạn vòng đời**. Thuật toán mạnh, KMS/HSM non-exportable hay TLS/mTLS không tự thay thế IAM và business authorization. Một chính sách an toàn cần kết hợp **key metadata, trusted registry, provider/HSM enforcement, least privilege, separation of duties, authenticated context, audit và kiểm tra âm tính**. Khi rotation, hãy tách **new-use** khỏi **legacy decrypt/verify**; khi compromise, phân biệt **lộ raw key** với **lạm dụng API**; trước destruction, kiểm kê **toàn bộ dữ liệu và backup phụ thuộc**. Khóa được bảo vệ tốt chỉ thực sự có giá trị khi quyền sử dụng nó cũng được kiểm soát xuyên suốt vòng đời.
+**Remember:** **Key usage restriction** is the principle that **a key is used only for its intended purpose, by the authorized identity, for the permitted operation, on authorized data, and in the appropriate lifecycle phase**. Strong algorithms, non-exportable KMS/HSM keys, or TLS/mTLS do not replace IAM and business authorization. A secure policy combines **key metadata, a trusted registry, provider/HSM enforcement, least privilege, separation of duties, authenticated context, auditing, and negative testing**. When rotating, separate **new-use** from **legacy decrypt/verify**; during compromise, distinguish **raw key leakage** from **API abuse**; before destruction, inventory **all dependent data and backups**. A well-protected key has real security value only when the right to use it is governed across its entire lifecycle.

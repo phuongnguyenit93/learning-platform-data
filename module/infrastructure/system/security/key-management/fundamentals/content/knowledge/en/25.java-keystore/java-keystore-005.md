@@ -1,38 +1,38 @@
 # PKCS#11
 
-PKCS#11 là tiêu chuẩn giao diện lập trình cho thiết bị và module mật mã, thường được gọi là Cryptoki. Nó định nghĩa cách ứng dụng tìm token, mở session, xác thực người dùng, tạo và quản lý key object, cũng như yêu cầu thiết bị thực hiện các thao tác như ký, xác minh, mã hóa, giải mã, wrap và unwrap khóa. Token có thể là HSM, smart card, TPM bridge hoặc một phần mềm triển khai PKCS#11; bản thân PKCS#11 không đồng nghĩa với HSM hay một mức chứng nhận bảo mật cụ thể.
+PKCS#11 is a programming interface standard for cryptographic devices and modules, commonly referred to as Cryptoki. It defines how applications locate tokens, open sessions, authenticate users, create and manage key objects, and request the device to perform operations such as signing, verification, encryption, decryption, key wrapping, and unwrapping. A token can be an HSM, smart card, TPM bridge, or a software implementation of PKCS#11; PKCS#11 itself is not synonymous with an HSM or a specific security certification level.
 
-Trong Java, provider `SunPKCS11` kết nối giao diện JCA/JCE với một thư viện PKCS#11 native của nhà cung cấp. Nhờ đó, ứng dụng có thể dùng các API quen thuộc như `KeyStore`, `KeyPairGenerator`, `Signature`, `Cipher` và `KeyGenerator`, trong khi private key được giữ trong token và thao tác mật mã được thực hiện bên trong security boundary của thiết bị. Ứng dụng thường nhận một đối tượng `PrivateKey` đại diện cho key handle; đối tượng này không phải byte array chứa private key.
+In Java, the `SunPKCS11` provider bridges the JCA/JCE interface to a vendor's native PKCS#11 library. This allows applications to use familiar APIs such as `KeyStore`, `KeyPairGenerator`, `Signature`, `Cipher`, and `KeyGenerator`, while private keys remain inside the token and cryptographic operations execute within the device's security boundary. Applications typically receive a `PrivateKey` object representing a key handle; this object is not a byte array containing the private key.
 
-PKCS#11 là một phần quan trọng của kiến trúc Java KeyStore khi cần dùng khóa trong HSM hoặc token. Nó kết nối việc tạo, lưu trữ, cấp quyền, sử dụng, rotation, backup và destruction của khóa với chính sách vận hành và kiểm toán. Việc tích hợp phải kiểm tra cả khả năng của token, provider, phiên bản JDK và cơ chế mật mã được hỗ trợ.
+PKCS#11 is an important part of the Java KeyStore architecture when keys must reside in an HSM or token. It connects key generation, storage, authorization, usage, rotation, backup, and destruction with operational policies and auditing. Integration requires verifying the capabilities of the token, provider, JDK version, and supported cryptographic mechanisms.
 
-## 1. PKCS#11 giải quyết vấn đề gì?
+## 1. What problem does PKCS#11 solve?
 
-Nếu ứng dụng lưu private key trong file keystore, tiến trình thường phải có khả năng đọc hoặc giải mã key material trước khi dùng. Điều này tạo thêm điểm có thể lộ bí mật: filesystem, backup, memory dump, quyền của process, bản sao triển khai và quy trình cấp password. Với HSM hoặc token PKCS#11, private key có thể được tạo trực tiếp trong thiết bị, gắn thuộc tính không cho export và chỉ được sử dụng qua các thao tác được phép.
+If an application stores a private key in a file keystore, the process typically must be able to read or decrypt the key material before using it. This introduces additional points of potential secret exposure: the filesystem, backups, memory dumps, process permissions, deployment copies, and password provisioning workflows. With an HSM or PKCS#11 token, private keys can be generated directly inside the device, tagged with non-exportable attributes, and used only through permitted operations.
 
-Ví dụ, một dịch vụ ký artifact cần private key RSA. Dịch vụ có thể gọi `Signature` trong Java với provider `SunPKCS11`; provider chuyển yêu cầu ký tới HSM. HSM sử dụng private key nội bộ và trả chữ ký. Ứng dụng nhận kết quả chữ ký nhưng không nhận raw private key. Nếu policy token chỉ cho phép ký và không cho phép decrypt hoặc export, một lỗi trong ứng dụng sẽ có ít khả năng làm lộ key material hơn.
+For example, an artifact-signing service needs an RSA private key. The service can invoke `Signature` in Java with the `SunPKCS11` provider; the provider forwards the signing request to the HSM. The HSM uses the internal private key and returns the signature. The application receives the signature result without receiving the raw private key. If the token policy allows signing and forbids decryption or export, a compromise inside the application is less likely to expose the key material.
 
-PKCS#11 hữu ích khi cần:
+PKCS#11 is useful when you need to:
 
-- Tạo và giữ private key hoặc symmetric key trong security boundary riêng.
-- Đặt thuộc tính key object như non-extractable, sensitive và chỉ cho phép một số thao tác.
-- Dùng chung thiết bị mật mã qua nhiều ứng dụng với phân quyền và audit.
-- Tích hợp HSM với Java JCA/JCE mà không phải tự viết giao thức mật mã native.
-- Tách quyền quản trị thiết bị, quyền đăng nhập sử dụng khóa và quyền triển khai ứng dụng.
-- Hỗ trợ các quy trình backup, recovery, rotation và key destruction theo khả năng của nhà cung cấp.
+- Generate and keep private or symmetric keys within a dedicated security boundary.
+- Set key object attributes such as non-extractable, sensitive, and allowed operations.
+- Share a cryptographic device across multiple applications with authorization and auditing.
+- Integrate an HSM with Java JCA/JCE without writing native cryptographic protocols manually.
+- Separate device administration privileges, key-usage login credentials, and application deployment permissions.
+- Support backup, recovery, rotation, and key destruction workflows per vendor capabilities.
 
-PKCS#11 không tự xác minh danh tính nghiệp vụ, không tự thiết kế quy trình rotation và cũng không tự bảo đảm ứng dụng chỉ gọi đúng key. Những kiểm soát đó vẫn cần được xây dựng ở lớp IAM, ứng dụng, CA, inventory và vận hành.
+PKCS#11 does not verify business identities, design rotation processes, or automatically ensure an application calls only authorized keys. Those controls must still be built at the IAM, application, CA, inventory, and operational layers.
 
-## 2. Kiến trúc tổng thể
+## 2. Overall architecture
 
-Một ứng dụng Java thường đi qua nhiều lớp trước khi thao tác được thực hiện trên token:
+A Java application typically passes through multiple layers before an operation executes on the token:
 
-1. Ứng dụng gọi API JCA/JCE, chẳng hạn `Signature`, `Cipher` hoặc `KeyStore`.
-2. JCA chọn provider cung cấp dịch vụ và thuật toán được yêu cầu.
-3. `SunPKCS11` ánh xạ thao tác Java sang hàm Cryptoki tương ứng.
-4. Thư viện PKCS#11 native của nhà cung cấp giao tiếp với HSM, smart card hoặc token.
-5. Token kiểm tra session, login, thuộc tính key object và quyền thao tác.
-6. Thiết bị thực hiện thao tác mật mã và trả kết quả cho provider.
+1. The application calls JCA/JCE APIs, such as `Signature`, `Cipher`, or `KeyStore`.
+2. JCA selects the provider supplying the requested service and algorithm.
+3. `SunPKCS11` maps Java operations to corresponding Cryptoki functions.
+4. The vendor's native PKCS#11 library communicates with the HSM, smart card, or token.
+5. The token checks the session, login state, key object attributes, and operation permissions.
+6. The device performs the cryptographic operation and returns the result to the provider.
 
 ```mermaid
 flowchart TD
@@ -46,125 +46,125 @@ flowchart TD
     H --> A
 ```
 
-Provider là lớp tích hợp, không phải nơi lưu private key. Key material được quản lý bởi token theo thuộc tính và cơ chế của thiết bị. Một số provider có thể cache metadata hoặc quản lý session pool, nhưng điều đó không có nghĩa raw private key được tải về ứng dụng.
+The provider is an integration layer, not where private keys are stored. Key material is managed by the token according to the device's attributes and mechanisms. Some providers may cache metadata or manage session pools, but that does not mean raw private keys are downloaded to the application.
 
-### 2.1. Các thành phần PKCS#11
+### 2.1. PKCS#11 components
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| PKCS#11 module/library | Thư viện native triển khai Cryptoki API | `libvendor-pkcs11.so`, `vendorpkcs11.dll` |
-| Slot | Vị trí giao tiếp có thể chứa token hoặc thiết bị | Slot 0, slot 1 |
-| Token | Vùng logic cung cấp key object, certificate, login và cơ chế mật mã | HSM partition, smart card |
-| Session | Kết nối logic giữa ứng dụng và token | Read-only hoặc read-write session |
-| Object | Đối tượng được lưu hoặc quản lý trong token/session | Private key, public key, certificate, secret key |
-| Attribute | Thuộc tính mô tả object và quyền sử dụng | `CKA_LABEL`, `CKA_SIGN`, `CKA_EXTRACTABLE` |
-| Mechanism | Thuật toán hoặc biến thể thao tác được token hỗ trợ | `CKM_RSA_PKCS`, `CKM_ECDSA`, `CKM_AES_GCM` |
-| PIN/role | Thông tin xác thực người dùng hoặc vai trò token | User PIN, Security Officer (SO) PIN |
+| PKCS#11 module/library | Native library implementing the Cryptoki API | `libvendor-pkcs11.so`, `vendorpkcs11.dll` |
+| Slot | Communication endpoint that can hold a token or device | Slot 0, slot 1 |
+| Token | Logical area providing key objects, certificates, login, and cryptographic mechanisms | HSM partition, smart card |
+| Session | Logical connection between application and token | Read-only or read-write session |
+| Object | Item stored or managed inside a token/session | Private key, public key, certificate, secret key |
+| Attribute | Property describing an object and usage permissions | `CKA_LABEL`, `CKA_SIGN`, `CKA_EXTRACTABLE` |
+| Mechanism | Algorithm or operation variant supported by the token | `CKM_RSA_PKCS`, `CKM_ECDSA`, `CKM_AES_GCM` |
+| PIN/role | Authentication credential for a token user or role | User PIN, Security Officer (SO) PIN |
 
-Một slot không nhất thiết tương ứng với một thiết bị vật lý duy nhất. HSM có thể cung cấp nhiều partition hoặc token logic; token có thể được trình bày qua một hay nhiều slot tùy driver. Cần xác định chính xác slot, token label và partition theo tài liệu nhà cung cấp.
+A slot does not necessarily correspond to a single physical device. An HSM can expose multiple logical partitions or tokens; a token may be presented via one or more slots depending on the driver. Verify the exact slot, token label, and partition in the vendor documentation.
 
-## 3. Slot, token, session và login
+## 3. Slots, tokens, sessions, and login
 
-### 3.1. Slot và token
+### 3.1. Slots and tokens
 
-Slot là điểm truy cập tới token. Khi khởi tạo provider, ứng dụng có thể chọn slot bằng số slot cụ thể hoặc chỉ số trong danh sách slot. Hai khái niệm này khác nhau: `slot` là ID do module báo cáo, còn `slotListIndex` là vị trí của slot trong danh sách mà module trả về. Nếu cấu hình nhầm, ứng dụng có thể kết nối sai token hoặc không tìm thấy token.
+A slot is the access point to a token. When initializing the provider, an application can select a slot by specific slot number or index in the slot list. These two concepts differ: `slot` is the ID reported by the module, whereas `slotListIndex` is the position of the slot in the list returned by the module. If misconfigured, the application may connect to the wrong token or fail to find a token.
 
-Token có thể lưu key object lâu dài, cung cấp thông tin thiết bị, trạng thái login và danh sách mechanism. Token label thường dùng để nhận diện trong vận hành, nhưng không nên coi label là định danh duy nhất hoặc bí mật. Inventory nên liên kết vendor, serial, partition, slot, token label và provider configuration.
+A token can persistently store key objects and provide device info, login status, and a mechanism list. The token label is often used for operational identification, but should not be treated as a unique identifier or secret. Inventories should link vendor, serial, partition, slot, token label, and provider configuration.
 
-### 3.2. Session
+### 3.2. Sessions
 
-Session là ngữ cảnh làm việc với token. PKCS#11 phân biệt session chỉ đọc và session đọc/ghi. Session có thể tạo object tạm hoặc thao tác với token object tùy quyền. Object có `CKA_TOKEN = false` thường là session object và mất khi session đóng; object có `CKA_TOKEN = true` là token object và được lưu theo cơ chế của thiết bị.
+A session is the working context with a token. PKCS#11 distinguishes read-only sessions from read/write sessions. A session can create temporary objects or operate on token objects depending on permissions. Objects with `CKA_TOKEN = false` are typically session objects and disappear when the session closes; objects with `CKA_TOKEN = true` are token objects and persist according to the device mechanism.
 
-Ứng dụng Java sử dụng `SunPKCS11` thường không trực tiếp mở và đóng từng PKCS#11 session. Provider quản lý session để phục vụ JCA/JCE. Nếu ứng dụng gọi trực tiếp native PKCS#11 API, nó phải tự quản lý vòng đời session, lỗi, concurrency và cleanup theo tài liệu module.
+Java applications using `SunPKCS11` generally do not open and close individual PKCS#11 sessions directly. The provider manages sessions to serve JCA/JCE. If an application calls native PKCS#11 APIs directly, it must manage session lifecycles, errors, concurrency, and cleanup per the module documentation.
 
-### 3.3. User PIN và SO PIN
+### 3.3. User PIN and SO PIN
 
-Token có thể phân biệt vai trò Security Officer (SO) và User. SO thường dùng cho khởi tạo token, quản trị PIN hoặc các tác vụ quản trị được thiết bị hỗ trợ. User login dùng để truy cập các object riêng tư và thực hiện thao tác mật mã theo policy. Vai trò và hành vi cụ thể phụ thuộc token.
+Tokens may distinguish between Security Officer (SO) and User roles. SO is typically used for token initialization, PIN management, or device-supported administrative tasks. User login is used to access private objects and perform cryptographic operations per policy. Exact roles and behavior depend on the token.
 
-Không dùng SO PIN trong ứng dụng nghiệp vụ. Ứng dụng nên nhận credential theo cơ chế secret management hoặc tích hợp xác thực của HSM; không hardcode PIN trong source code, file cấu hình version control, command line hoặc log. Một số token có cơ chế retry limit và khóa PIN sau nhiều lần nhập sai. Tự động retry vô hạn có thể khóa token và làm gián đoạn toàn bộ dịch vụ.
+Never use the SO PIN in business applications. Applications should receive credentials through a secret management mechanism or HSM authentication integration; never hardcode PINs in source code, version-controlled config files, command lines, or logs. Some tokens enforce retry limits and lock the PIN after repeated wrong attempts. Unbounded automatic retries can lock the token and disrupt the entire service.
 
-### 3.4. Login và logout
+### 3.4. Login and logout
 
-Trong một số token, trạng thái login có phạm vi rộng hơn một session; các session trong cùng application có thể chia sẻ trạng thái xác thực. Hành vi cụ thể tùy module và token. `KeyStore.load(null, pin)` trong SunPKCS11 thường là điểm provider thực hiện login để truy cập token. Không giả định mọi provider đều có cùng semantics về login, logout, session pooling hoặc concurrent access.
+On some tokens, login state has a broader scope than a single session; sessions within the same application may share authentication state. Specific behavior depends on the module and token. `KeyStore.load(null, pin)` in `SunPKCS11` is often where the provider performs login to access the token. Do not assume all providers share identical semantics for login, logout, session pooling, or concurrent access.
 
-## 4. Key object và thuộc tính quan trọng
+## 4. Key objects and important attributes
 
-PKCS#11 quản lý khóa dưới dạng object. Mỗi object có class, key type và các attribute quyết định danh tính, quyền sử dụng, khả năng export và vòng đời.
+PKCS#11 manages keys as objects. Each object has a class, key type, and attributes that determine identity, usage permissions, exportability, and lifecycle.
 
-| Attribute | Ý nghĩa khái quát | Lưu ý bảo mật |
+| Attribute | General meaning | Security note |
 |---|---|---|
-| `CKA_CLASS` | Loại object, ví dụ public key, private key, secret key hoặc certificate | Phải đối chiếu đúng loại trước khi sử dụng |
-| `CKA_KEY_TYPE` | Loại khóa như RSA, EC hoặc AES | Không thay thế kiểm tra thuật toán và tham số |
-| `CKA_TOKEN` | Object có tồn tại như token object hay chỉ trong session | `true` thường dùng cho object cần tồn tại sau khi session đóng |
-| `CKA_PRIVATE` | Object cần quyền login để truy cập theo semantics token | Không có nghĩa object chính là private key; public/certificate object cũng có thể private |
-| `CKA_LABEL` | Nhãn dễ đọc của object | Có thể trùng hoặc đổi; không dùng làm định danh duy nhất |
-| `CKA_ID` | Định danh object thường dùng để liên kết key pair và certificate | Nên quản lý ổn định theo quy ước của tổ chức |
-| `CKA_SENSITIVE` | Hạn chế đọc các thuộc tính nhạy cảm như giá trị khóa | Hỗ trợ ngăn lộ key material qua API |
-| `CKA_EXTRACTABLE` | Cho biết key có thể được trích xuất/wrap theo quy tắc token hay không | Đặt `false` khi policy yêu cầu key không exportable; kiểm tra cả cơ chế backup riêng |
-| `CKA_SIGN` | Cho phép dùng key để ký | Chỉ bật nếu key có mục đích ký |
-| `CKA_VERIFY` | Cho phép dùng public key để xác minh | Không đồng nghĩa quyền ký |
-| `CKA_ENCRYPT` | Cho phép mã hóa bằng key phù hợp | Không bật cho key chỉ dùng ký |
-| `CKA_DECRYPT` | Cho phép giải mã | Private key hoặc secret key cần được giới hạn theo mục đích |
-| `CKA_WRAP` | Cho phép dùng key để wrap key khác | Cần kiểm soát quan hệ KEK/DEK |
-| `CKA_UNWRAP` | Cho phép dùng key để unwrap key khác | Có thể mở rộng tác động nếu cấp quyền quá rộng |
-| `CKA_DERIVE` | Cho phép dẫn xuất key theo cơ chế hỗ trợ | Cần kiểm soát input, mechanism và phạm vi khóa dẫn xuất |
-| `CKA_ALWAYS_AUTHENTICATE` | Yêu cầu xác thực bổ sung cho mỗi thao tác theo hỗ trợ của token | Hữu ích cho key có rủi ro cao; ảnh hưởng trải nghiệm và throughput |
+| `CKA_CLASS` | Object class, e.g., public key, private key, secret key, or certificate | Must verify the exact class before use |
+| `CKA_KEY_TYPE` | Key type such as RSA, EC, or AES | Does not replace checking algorithms and parameters |
+| `CKA_TOKEN` | Whether the object persists as a token object or only within the session | `true` is typically used for objects that must survive session closure |
+| `CKA_PRIVATE` | Whether the object requires login to access per token semantics | Does not imply the object is a private key; public/certificate objects can also be private |
+| `CKA_LABEL` | Human-readable label of the object | Can be duplicated or changed; do not use as a unique identifier |
+| `CKA_ID` | Object identifier often used to link a key pair and certificate | Should be managed stably according to organizational conventions |
+| `CKA_SENSITIVE` | Restricts reading sensitive attributes such as the key value | Helps prevent key material exposure via API |
+| `CKA_EXTRACTABLE` | Indicates whether the key can be extracted/wrapped per token rules | Set to `false` when policy requires non-exportable keys; also inspect separate backup mechanisms |
+| `CKA_SIGN` | Permits using the key for signing | Enable only if the key's purpose is signing |
+| `CKA_VERIFY` | Permits using the public key for verification | Not equivalent to signing permission |
+| `CKA_ENCRYPT` | Permits encryption with an appropriate key | Do not enable for signing-only keys |
+| `CKA_DECRYPT` | Permits decryption | Private or secret keys must be scoped to their purpose |
+| `CKA_WRAP` | Permits using the key to wrap other keys | Control KEK/DEK relationships |
+| `CKA_UNWRAP` | Permits using the key to unwrap other keys | Can widen impact if granted too broadly |
+| `CKA_DERIVE` | Permits key derivation via supported mechanisms | Control input, mechanism, and scope of derived keys |
+| `CKA_ALWAYS_AUTHENTICATE` | Requires additional authentication per operation as supported by the token | Useful for high-risk keys; affects UX and throughput |
 
-Không phải token nào cũng hỗ trợ mọi attribute hoặc cho phép thay đổi attribute sau khi tạo. Một số attribute là bất biến; một số chỉ có thể đặt trong lúc generate/import. Provider có thể áp dụng giá trị mặc định. Vì vậy, cấu hình phải được kiểm tra trên đúng model HSM, firmware và PKCS#11 module.
+Not every token supports every attribute or permits changing attributes after creation. Some attributes are immutable; some can only be set during generation/import. Providers may apply default values. Therefore, configurations must be tested on the exact HSM model, firmware, and PKCS#11 module.
 
-### 4.1. Sensitive và extractable không giống nhau
+### 4.1. Sensitive and extractable are not the same
 
-`CKA_SENSITIVE = true` giới hạn việc đọc các giá trị nhạy cảm của object. `CKA_EXTRACTABLE = false` ngăn việc trích xuất key theo quy tắc token. Hai thuộc tính có liên quan nhưng không đồng nghĩa. Một key có thể sensitive nhưng vẫn extractable theo một cơ chế wrap được phép; một key non-extractable không tự động được bảo vệ khỏi việc sử dụng trái phép nếu attacker có quyền gọi `CKA_SIGN` hoặc `CKA_DECRYPT`.
+`CKA_SENSITIVE = true` restricts reading sensitive values of the object. `CKA_EXTRACTABLE = false` prevents extracting the key per token rules. The two attributes are related but not synonymous. A key can be sensitive yet still extractable via an authorized wrapping mechanism; a non-extractable key is not automatically safe from unauthorized use if an attacker has permission to invoke `CKA_SIGN` or `CKA_DECRYPT`.
 
-Do đó, phải kiểm soát cả việc đọc key material lẫn quyền sử dụng key. Với signing key, có thể cho phép `CKA_SIGN` và từ chối decrypt, wrap hoặc export. Với KEK, có thể cho phép wrap/unwrap trong một context cụ thể và từ chối ký. Quyền phải phản ánh đúng purpose và threat model.
+Therefore, you must control both reading key material and key-usage permissions. For a signing key, allow `CKA_SIGN` and deny decrypt, wrap, or export. For a KEK, allow wrap/unwrap in a specific context and deny signing. Permissions must reflect the exact purpose and threat model.
 
-### 4.2. Liên kết private key, public key và certificate
+### 4.2. Linking private key, public key, and certificate
 
-Token thường lưu private key, public key và certificate thành các object riêng. `CKA_ID` có thể được dùng để liên kết các object thuộc cùng key pair; `CKA_LABEL` hỗ trợ con người nhận diện. Cách ánh xạ alias của `KeyStore` sang các object này phụ thuộc provider và token.
+Tokens often store the private key, public key, and certificate as separate objects. `CKA_ID` can be used to link objects belonging to the same key pair; `CKA_LABEL` aids human identification. How `KeyStore` aliases map to these objects depends on the provider and token.
 
-Không giả định alias luôn bằng `CKA_LABEL` hoặc `CKA_ID`. Khi nhập certificate vào token, phải bảo đảm public key trong certificate khớp private key object và liên kết đúng theo quy tắc của provider. Nếu có nhiều object trùng label hoặc ID, ứng dụng có thể tìm nhầm key.
+Do not assume the alias always equals `CKA_LABEL` or `CKA_ID`. When importing a certificate into a token, ensure the public key in the certificate matches the private key object and links properly according to provider rules. If multiple objects share duplicate labels or IDs, the application may locate the wrong key.
 
-## 5. Mechanism và khả năng mật mã của token
+## 5. Mechanisms and token cryptographic capabilities
 
-Mechanism mô tả thuật toán hoặc biến thể thao tác mà token hỗ trợ. Một token có thể hỗ trợ RSA key generation nhưng không hỗ trợ một padding mode cụ thể; có thể hỗ trợ AES-GCM nhưng không hỗ trợ AES-KW; hoặc giới hạn kích thước key.
+A mechanism describes an algorithm or operation variant supported by a token. A token might support RSA key generation but lack a specific padding mode; it might support AES-GCM but lack AES-KW; or it might restrict key sizes.
 
-Một số mechanism thường gặp:
+Common mechanisms:
 
-| Mechanism | Mục đích | Lưu ý |
+| Mechanism | Purpose | Notes |
 |---|---|---|
-| `CKM_RSA_PKCS_KEY_PAIR_GEN` | Tạo cặp khóa RSA | Kiểm tra kích thước và tham số được hỗ trợ |
-| `CKM_RSA_PKCS` | RSA PKCS#1 v1.5 operation theo cơ chế tương ứng | Phân biệt ký và mã hóa theo API/operation |
-| `CKM_SHA256_RSA_PKCS` | Ký/xác minh RSA với SHA-256 theo cơ chế tích hợp | Cần đối chiếu mapping JCA `SHA256withRSA` |
-| `CKM_EC_KEY_PAIR_GEN` | Tạo cặp khóa EC | Curve phải được token hỗ trợ |
-| `CKM_ECDSA` | Thực hiện ECDSA | Cần lưu ý định dạng chữ ký PKCS#11 và JCA provider mapping |
-| `CKM_AES_KEY_GEN` | Tạo AES key | Xác định độ dài và attribute của secret key |
-| `CKM_AES_GCM` | AEAD encryption/decryption AES-GCM | Nonce, tag và AAD phải được quản lý chính xác |
-| `CKM_AES_KEY_WRAP` | Wrap/unwrap key theo AES Key Wrap | Kiểm tra hỗ trợ và thuộc tính wrap/unwrap |
-| `CKM_SHA256` | Hash SHA-256 | Có thể dùng độc lập hoặc kết hợp mechanism ký tùy provider |
+| `CKM_RSA_PKCS_KEY_PAIR_GEN` | Generate an RSA key pair | Check supported key sizes and parameters |
+| `CKM_RSA_PKCS` | RSA PKCS#1 v1.5 operation for the corresponding mechanism | Distinguish signing vs encryption by API/operation |
+| `CKM_SHA256_RSA_PKCS` | Sign/verify RSA with SHA-256 via integrated mechanism | Cross-check JCA `SHA256withRSA` mapping |
+| `CKM_EC_KEY_PAIR_GEN` | Generate an EC key pair | Curve must be supported by the token |
+| `CKM_ECDSA` | Perform ECDSA | Pay attention to PKCS#11 signature format and JCA provider mapping |
+| `CKM_AES_KEY_GEN` | Generate an AES key | Define length and secret key attributes |
+| `CKM_AES_GCM` | AEAD encryption/decryption AES-GCM | Nonce, tag, and AAD must be managed accurately |
+| `CKM_AES_KEY_WRAP` | Wrap/unwrap keys via AES Key Wrap | Verify support and wrap/unwrap attributes |
+| `CKM_SHA256` | SHA-256 hash | Can be used standalone or combined in signing mechanisms depending on provider |
 
-Tên mechanism ở đây là ví dụ tiêu biểu. Không phải mọi token hoặc phiên bản provider đều hỗ trợ tất cả. Cần kiểm tra danh sách mechanism và flags của token, tài liệu nhà cung cấp và mapping JCA của JDK. Không tự giả định rằng nếu một thuật toán tồn tại trong Java thì HSM cũng hỗ trợ nó.
+The mechanism names here are illustrative examples. Not every token or provider version supports all of them. Inspect the token's mechanism list and flags, vendor documentation, and the JDK's JCA mapping. Never assume that because an algorithm exists in Java, the HSM also supports it.
 
-### 5.1. JCA algorithm và PKCS#11 mechanism
+### 5.1. JCA algorithms and PKCS#11 mechanisms
 
-JCA dùng tên thuật toán cấp cao như `SHA256withRSA`, `RSASSA-PSS`, `AES/GCM/NoPadding` hoặc `ECDSA`. PKCS#11 dùng mechanism ID và parameter structure. `SunPKCS11` ánh xạ giữa hai lớp. Mapping có thể khác theo JDK, token, mechanism và cấu hình provider.
+JCA uses high-level algorithm names such as `SHA256withRSA`, `RSASSA-PSS`, `AES/GCM/NoPadding`, or `ECDSA`. PKCS#11 uses mechanism IDs and parameter structures. `SunPKCS11` maps between the two layers. Mappings can vary by JDK, token, mechanism, and provider configuration.
 
-Một số thao tác có thể được provider thực hiện một phần trong Java và một phần trên token. Ví dụ, digest có thể được tính trong software provider rồi HSM chỉ thực hiện RSA operation, tùy mapping. Nếu policy yêu cầu toàn bộ thao tác trong HSM, phải xác minh mechanism được dùng thực tế và cấu hình provider để không vô tình fallback sang software.
+Some operations may be split by the provider between Java and the token. For example, the digest might be computed in a software provider and only the RSA operation performed by the HSM, depending on the mapping. If policy requires the entire operation to execute inside the HSM, verify the actual mechanism used and configure the provider to prevent accidental software fallback.
 
-### 5.2. Giới hạn mechanism
+### 5.2. Restricting mechanisms
 
-Provider SunPKCS11 có thể được cấu hình để giới hạn hoặc tắt mechanism. Việc này hữu ích khi tổ chức muốn ngăn thuật toán yếu hoặc không được phê duyệt. Tuy nhiên, tắt mechanism có thể làm ứng dụng không khởi tạo được `Signature`, `Cipher` hoặc `KeyPairGenerator`. Cần kiểm thử tương thích trước khi triển khai policy mới.
+The `SunPKCS11` provider can be configured to restrict or disable mechanisms. This is useful when an organization wants to block weak or unapproved algorithms. However, disabling mechanisms can prevent applications from initializing `Signature`, `Cipher`, or `KeyPairGenerator`. Test compatibility before rolling out a new policy.
 
-## 6. Java JCA và SunPKCS11 provider
+## 6. Java JCA and the SunPKCS11 provider
 
-Java Cryptography Architecture (JCA) cung cấp API và cơ chế provider cho các dịch vụ mật mã. JCE bổ sung các dịch vụ như cipher và key agreement. Provider là implementation cung cấp thuật toán cụ thể. `SunPKCS11` là bridge provider, chuyển các thao tác Java sang PKCS#11 module native.
+Java Cryptography Architecture (JCA) provides APIs and a provider mechanism for cryptographic services. JCE adds services such as ciphers and key agreement. A provider is an implementation supplying concrete algorithms. `SunPKCS11` is a bridge provider translating Java operations to a native PKCS#11 module.
 
-Trên JDK hiện đại, provider `SunPKCS11` thường được cấu hình từ provider cơ sở bằng `Provider.configure(...)`. Tên provider sau cấu hình thường có hậu tố theo `name` trong file cấu hình, ví dụ `SunPKCS11-HSM`. Đây là tên provider đã cấu hình, khác với tên provider cơ sở `SunPKCS11`.
+On modern JDKs, the `SunPKCS11` provider is typically configured from the base provider via `Provider.configure(...)`. The configured provider name usually has a suffix matching `name` in the config file, such as `SunPKCS11-HSM`. This is the configured provider name, distinct from the base provider name `SunPKCS11`.
 
-Một số runtime tối giản có thể không đóng gói module `jdk.crypto.cryptoki`; cần xác nhận module JDK và provider hiện diện. Cách cấu hình và khả năng của provider có thể thay đổi theo JDK vendor/version.
+Some minimal runtimes may not bundle the `jdk.crypto.cryptoki` module; confirm that the JDK module and provider are present. Provider configuration methods and capabilities may vary across JDK vendors/versions.
 
-## 7. Cấu hình SunPKCS11
+## 7. Configuring SunPKCS11
 
-SunPKCS11 dùng một file cấu hình để chỉ định tên provider, đường dẫn native library và slot/token. Ví dụ tối thiểu:
+`SunPKCS11` uses a configuration file to specify the provider name, native library path, and slot/token. Minimal example:
 
 ```properties
 name = HSM
@@ -172,13 +172,13 @@ library = /opt/vendor/lib/libvendor-pkcs11.so
 slot = 0
 ```
 
-Trên Windows, `library` sẽ trỏ tới DLL do nhà cung cấp cài đặt. Đường dẫn phải khớp kiến trúc tiến trình Java (32-bit/64-bit), phiên bản thư viện và dependency native. Trên Linux, cần kiểm tra quyền đọc/thực thi, loader path và các thư viện phụ thuộc.
+On Windows, `library` points to the vendor-installed DLL. The path must match the Java process architecture (32-bit/64-bit), library version, and native dependencies. On Linux, check read/execute permissions, loader path, and dependent libraries.
 
-Có thể chọn `slotListIndex` thay cho `slot`. Hai tùy chọn có ý nghĩa khác nhau: `slot` chọn slot ID cụ thể, `slotListIndex` chọn vị trí trong danh sách slot. Không cấu hình cả hai cùng lúc nếu provider không cho phép. Cần xác minh slot sau khi module khởi tạo, nhất là môi trường có nhiều partition hoặc thiết bị thay đổi thứ tự.
+You can choose `slotListIndex` instead of `slot`. The two options have different meanings: `slot` selects a specific slot ID, while `slotListIndex` selects a position in the slot list. Do not configure both simultaneously if the provider forbids it. Verify the slot after module initialization, especially in environments with multiple partitions or devices that change order.
 
-### 7.1. Thuộc tính mặc định khi tạo key
+### 7.1. Default attributes during key generation
 
-SunPKCS11 cho phép khai báo thuộc tính PKCS#11 được áp dụng cho object được tạo qua provider. Cú pháp và khả năng phụ thuộc JDK/provider; ví dụ minh họa cho key pair RSA:
+`SunPKCS11` allows declaring PKCS#11 attributes applied to objects created via the provider. Syntax and capabilities depend on the JDK/provider; illustrative example for an RSA key pair:
 
 ```properties
 name = HSM
@@ -199,11 +199,11 @@ attributes(generate, CKO_PUBLIC_KEY, CKK_RSA) = {
 }
 ```
 
-Ví dụ đặt private key thành token object, private, sensitive và không extractable; public key được phép verify. Đây không phải policy dùng chung cho mọi key. Nếu key cần decrypt, wrap hoặc derive, attribute tương ứng phải được thiết kế riêng. Token có thể từ chối một số thuộc tính hoặc yêu cầu cơ chế backup riêng. Luôn kiểm tra object attributes sau khi tạo bằng công cụ được nhà cung cấp hỗ trợ.
+The example sets the private key as a token object, private, sensitive, and non-extractable; the public key is allowed to verify. This is not a universal policy for all keys. If a key needs to decrypt, wrap, or derive, the corresponding attributes must be designed specifically. A token may reject certain attributes or require a separate backup mechanism. Always inspect object attributes after creation using a vendor-supported tool.
 
-### 7.2. Cấu hình provider trong JDK
+### 7.2. Configuring the provider in the JDK
 
-Ví dụ Java 9 trở lên:
+Example for Java 9 and later:
 
 ```java
 import java.security.Provider;
@@ -227,28 +227,28 @@ public final class Pkcs11ProviderLoader {
 }
 ```
 
-`configure` trả về provider đã cấu hình; không nên giả định provider cơ sở ban đầu đã trở thành provider token-specific. Ứng dụng cần dùng đúng instance hoặc tên provider sau cấu hình khi lấy `KeyStore`, `Signature` và các service khác.
+`configure` returns the configured provider; do not assume the original base provider has become the token-specific provider. The application must use the exact configured provider instance or name when obtaining `KeyStore`, `Signature`, and other services.
 
-Với JDK cũ, cơ chế cấu hình provider có thể khác. Không sao chép ví dụ JDK 9+ sang runtime cũ mà không kiểm tra tài liệu tương ứng.
+On older JDKs, provider configuration mechanisms may differ. Do not copy Java 9+ examples into legacy runtimes without checking the corresponding documentation.
 
-## 8. Dùng PKCS#11 như Java KeyStore
+## 8. Using PKCS#11 as a Java KeyStore
 
-Java KeyStore là abstraction để truy cập key entry và certificate entry. Khi dùng file-based keystore như JKS hoặc PKCS12, dữ liệu nằm trong file. Với `PKCS11`, keystore được provider ánh xạ tới token; dữ liệu được quản lý bởi HSM/token chứ không phải một file keystore thông thường.
+Java KeyStore is an abstraction for accessing key entries and certificate entries. When using a file-based keystore such as JKS or PKCS12, data resides in a file. With `PKCS11`, the keystore is mapped by the provider to a token; data is managed by the HSM/token rather than a regular keystore file.
 
-| Đặc điểm | JKS/PKCS12 | PKCS11 KeyStore |
+| Characteristic | JKS/PKCS12 | PKCS11 KeyStore |
 |---|---|---|
-| Nơi lưu | File hoặc storage do ứng dụng quản lý | Token/HSM thông qua PKCS#11 module |
-| Mở keystore | Đọc file và password | Thường `load(null, pin)` sau khi provider được cấu hình |
-| Private key | Có thể được lưu mã hóa trong file keystore | Có thể nằm trong token và không exportable |
-| Vòng đời | File, backup, permission và password | Token object, HSM policy, PIN, session và vendor backup |
-| Di chuyển | Có thể sao chép file nếu được phép | Phụ thuộc cơ chế backup/restore và security domain của token |
-| Khả năng ghi | Theo implementation của keystore | Phụ thuộc provider/token; không giả định mọi thao tác KeyStore đều được hỗ trợ |
+| Storage location | File or application-managed storage | Token/HSM via PKCS#11 module |
+| Opening keystore | Read file and password | Typically `load(null, pin)` after provider is configured |
+| Private key | Can be stored encrypted in the keystore file | Can reside in the token and be non-exportable |
+| Lifecycle | File, backup, permissions, and password | Token object, HSM policy, PIN, session, and vendor backup |
+| Portability | File can be copied if allowed | Depends on the token's backup/restore mechanism and security domain |
+| Writability | Per keystore implementation | Depends on provider/token; do not assume all KeyStore operations are supported |
 
-Khi mở PKCS11 KeyStore, `InputStream` thường là `null` vì không có file để đọc. Password argument được dùng như PIN theo implementation SunPKCS11 và token. Một số provider yêu cầu callback hoặc cơ chế login riêng.
+When opening a PKCS11 KeyStore, the `InputStream` is typically `null` because there is no file to read. The password argument is used as the PIN per `SunPKCS11` and token implementation. Some providers require a callback or separate login mechanism.
 
-### 8.1. Liệt kê alias và certificate
+### 8.1. Listing aliases and certificates
 
-Ví dụ Java dưới đây tải token và liệt kê alias/certificate. Phần lấy PIN được trừu tượng hóa để tránh đưa PIN vào source code.
+The Java example below loads the token and lists aliases/certificates. PIN retrieval is abstracted to avoid placing the PIN in source code.
 
 ```java
 import java.security.KeyStore;
@@ -288,11 +288,11 @@ public final class TokenInventory {
 }
 ```
 
-Đoạn mã chỉ minh họa thao tác inventory; trong production, không nên in alias hoặc certificate metadata nhạy cảm nếu log có phạm vi truy cập rộng. PIN phải được lấy từ nguồn secret phù hợp và mảng ký tự được xóa best-effort sau khi dùng. Việc xóa mảng không chứng minh mọi bản sao nội bộ của provider/JVM đã bị xóa khỏi bộ nhớ.
+This snippet illustrates an inventory operation; in production, avoid printing sensitive aliases or certificate metadata if logs have broad access scope. The PIN must come from an appropriate secret source and the character array cleared best-effort after use. Clearing the array does not prove every internal copy in the provider/JVM was erased from memory.
 
-### 8.2. Lấy private key handle và ký
+### 8.2. Obtaining a private key handle and signing
 
-Ví dụ sau giả định token đã chứa private key RSA và certificate tương ứng. Chữ ký được thực hiện qua provider PKCS#11; private key object không được chuyển thành byte array.
+The following example assumes the token already holds an RSA private key and corresponding certificate. Signing is performed through the PKCS#11 provider; the private key object is never converted to a byte array.
 
 ```java
 import java.security.KeyStore;
@@ -351,11 +351,11 @@ public final class HsmSigning {
 }
 ```
 
-Ví dụ dùng `SHA256withRSA`; key, mechanism và token phải hỗ trợ thuật toán này. Nếu token dùng ECDSA hoặc RSA-PSS, phải chọn JCA algorithm và tham số phù hợp. Không được bỏ qua xác minh certificate/key mapping trong hệ thống thực. Mã kiểm tra chữ ký chỉ xác nhận cặp thao tác ký/xác minh tương thích; production còn phải kiểm tra danh tính người ký, policy, nội dung cần ký và audit.
+The example uses `SHA256withRSA`; the key, mechanism, and token must support this algorithm. If the token uses ECDSA or RSA-PSS, choose the appropriate JCA algorithm and parameters. Do not skip certificate/key mapping verification in real systems. Verification code only confirms the sign/verify pair is compatible; production also requires checking signer identity, policy, content to be signed, and auditing.
 
-### 8.3. Tạo key pair trong token
+### 8.3. Generating a key pair inside the token
 
-Khi provider và token hỗ trợ, Java có thể yêu cầu tạo key pair trực tiếp trên token:
+When supported by the provider and token, Java can request key pair generation directly inside the token:
 
 ```java
 import java.security.KeyPair;
@@ -373,11 +373,11 @@ public final class HsmKeyGeneration {
 }
 ```
 
-Kết quả `PrivateKey` là object handle do provider quản lý. Để key tồn tại sau khi session đóng hoặc process restart, thuộc tính `CKA_TOKEN` và các mặc định object phải được cấu hình đúng. Không dựa vào default của provider; xác minh object trên token sau khi tạo. Kích thước 3072 chỉ là ví dụ, cần chọn theo policy và khả năng HSM.
+The resulting `PrivateKey` is an object handle managed by the provider. For the key to persist after the session closes or process restarts, the `CKA_TOKEN` attribute and object defaults must be configured properly. Do not rely on provider defaults; verify the object on the token after creation. The 3072 size is only an example and must be selected per policy and HSM capabilities.
 
-## 9. Cấu hình và sử dụng bằng keytool
+## 9. Configuration and usage with keytool
 
-`keytool` có thể truy cập PKCS11 token như một keystore không dựa trên file. Khi provider đã được cấu hình trong `java.security` hoặc được nạp theo cơ chế phù hợp, có thể liệt kê token bằng lệnh:
+`keytool` can access a PKCS11 token as a non-file-based keystore. When the provider has been configured in `java.security` or loaded through an appropriate mechanism, the token can be listed with:
 
 ```bash
 keytool -list \
@@ -386,182 +386,182 @@ keytool -list \
   -providerName SunPKCS11-HSM
 ```
 
-`NONE` báo cho keytool rằng keystore không phải file. `SunPKCS11-HSM` phải khớp tên provider sau khi cấu hình; tên thực tế phụ thuộc `name` trong config. keytool có thể yêu cầu PIN qua prompt. Tránh truyền PIN bằng `-storepass` trong command line vì có thể lộ qua process list, shell history hoặc log.
+`NONE` tells `keytool` that the keystore is not a file. `SunPKCS11-HSM` must match the configured provider name; the actual name depends on `name` in the configuration. `keytool` can prompt for the PIN. Avoid passing the PIN via `-storepass` on the command line because it can be exposed through process listings, shell history, or logs.
 
-Các thao tác `-genkeypair`, `-importcert`, `-delete` hoặc `-changealias` có thể phụ thuộc provider và token. Không giả định mọi thao tác file keystore đều được hỗ trợ trên PKCS11. Thử nghiệm trên token thử nghiệm và đọc tài liệu JDK/vendor trước khi thao tác trên key production.
+Operations such as `-genkeypair`, `-importcert`, `-delete`, or `-changealias` may depend on the provider and token. Do not assume every file keystore operation is supported on PKCS11. Test on a staging token and consult JDK/vendor documentation before operating on production keys.
 
-## 10. Cấu hình bảo mật và quyền sử dụng
+## 10. Security configuration and usage permissions
 
-Tích hợp PKCS#11 cần cấu hình key object và quyền sao cho chỉ đúng workload được phép gọi đúng thao tác. Các nguyên tắc quan trọng:
+PKCS#11 integration requires configuring key objects and permissions so only the right workload can invoke the right operations. Core principles:
 
-- Tạo private key trong token nếu yêu cầu non-exportable.
-- Đặt `CKA_SENSITIVE` và `CKA_EXTRACTABLE` theo policy; xác minh giá trị thực tế sau khi tạo.
-- Chỉ bật `CKA_SIGN`, `CKA_DECRYPT`, `CKA_WRAP`, `CKA_UNWRAP` hoặc `CKA_DERIVE` khi purpose yêu cầu.
-- Phân tách signing key, KEK, DEK và CA key; không tái sử dụng một key cho nhiều vai trò.
-- Giới hạn token login, PIN, service account và quyền truy cập native library.
-- Bảo vệ file cấu hình provider vì đường dẫn library, slot và mechanism có thể tiết lộ topology hoặc ảnh hưởng security boundary.
-- Không cho ứng dụng dùng SO role hoặc quyền quản trị token nếu chỉ cần ký.
-- Giám sát login thất bại, session exhaustion, key usage bất thường và thay đổi object.
-- Có quy trình rotation, backup, restore và destruction theo khả năng thực tế của token.
+- Generate private keys inside the token if non-exportable protection is required.
+- Set `CKA_SENSITIVE` and `CKA_EXTRACTABLE` per policy; verify actual values after creation.
+- Enable `CKA_SIGN`, `CKA_DECRYPT`, `CKA_WRAP`, `CKA_UNWRAP`, or `CKA_DERIVE` only when required by purpose.
+- Separate signing keys, KEKs, DEKs, and CA keys; never reuse one key for multiple roles.
+- Restrict token login, PINs, service accounts, and access permissions to the native library.
+- Protect provider config files because library paths, slots, and mechanisms can reveal topology or affect the security boundary.
+- Never let applications use the SO role or token administration privileges when they only need to sign.
+- Monitor failed logins, session exhaustion, anomalous key usage, and object modifications.
+- Maintain procedures for rotation, backup, restoration, and destruction per actual token capabilities.
 
-`CKA_EXTRACTABLE = false` giảm nguy cơ export key material nhưng không ngăn attacker dùng key để ký nếu họ chiếm được credential và quyền gọi. Vì vậy cần kiểm soát authorization ở cả HSM và ứng dụng. Có thể giới hạn key operation theo service identity, partition, application allowlist hoặc policy của vendor nếu hỗ trợ.
+`CKA_EXTRACTABLE = false` reduces the risk of exporting key material, but does not stop an attacker from using the key to sign if they obtain the credentials and invocation rights. Therefore, authorization must be enforced at both the HSM and application layers. Key operations can be scoped by service identity, partition, application allowlist, or vendor policy where supported.
 
-## 11. Quản lý session, concurrency và hiệu năng
+## 11. Session management, concurrency, and performance
 
-HSM có giới hạn số session, tốc độ ký và số thao tác đồng thời. Java provider có thể pool hoặc tái sử dụng session, nhưng cách quản lý phụ thuộc JDK và provider. Ứng dụng cần xử lý lỗi tạm thời, timeout, token removal, network partition, login expiry và session exhaustion.
+HSMs have limits on session count, signing throughput, and concurrent operations. The Java provider may pool or reuse sessions, but management behavior depends on the JDK and provider. Applications must handle transient errors, timeouts, token removal, network partitions, login expiration, and session exhaustion.
 
-Các lưu ý thực tế:
+Practical considerations:
 
-- Không tạo provider hoặc khởi tạo login mới cho mỗi request nếu không cần thiết.
-- Không chia sẻ một đối tượng `Signature` đang ở trạng thái mutable giữa nhiều thread.
-- Tạo instance `Signature` phù hợp cho từng thao tác hoặc thread theo mô hình của ứng dụng.
-- Kiểm tra giới hạn session và cơ chế pool; tránh mở session không đóng trong native integration.
-- Dùng bounded concurrency và backpressure để không dồn quá nhiều request vào HSM.
-- Xử lý retry có giới hạn và idempotency cho các thao tác phù hợp; không retry vô hạn khi PIN sai.
-- Đo latency, throughput, queue depth, session errors và HSM health.
-- Kiểm thử failover và khôi phục sau khi token/network bị ngắt.
+- Do not recreate providers or initiate new logins for every request unnecessarily.
+- Do not share a mutable `Signature` object across multiple threads.
+- Create `Signature` instances per operation or per thread according to the application's concurrency model.
+- Check session limits and pooling behavior; avoid unclosed sessions in native integrations.
+- Use bounded concurrency and backpressure so requests do not overwhelm the HSM.
+- Handle bounded retries and idempotency for suitable operations; never retry indefinitely on wrong PINs.
+- Measure latency, throughput, queue depth, session errors, and HSM health.
+- Test failover and recovery after token or network disconnection.
 
-Không phải thao tác nào cũng an toàn để retry mù. Ví dụ, tạo key object có thể tạo object trùng nếu client không biết request trước đã thành công hay chưa. Cần request ID hoặc quy tắc tìm object theo `CKA_ID` để xử lý trạng thái không rõ.
+Not all operations are safe to blindly retry. For example, creating a key object can create duplicate objects if the client does not know whether the prior request succeeded. Require a request ID or lookup rule by `CKA_ID` to handle indeterminate states.
 
-## 12. Quản lý vòng đời key object
+## 12. Key object lifecycle management
 
-PKCS#11 hỗ trợ thao tác object, nhưng vòng đời cần được tổ chức quản trị ở cấp cao hơn. Inventory nên ghi `key_id`, version, token/partition, object class, key type, `CKA_ID`, label, purpose, attributes, owner, creation event và trạng thái.
+PKCS#11 supports object operations, but lifecycle must be governed at a higher layer. Inventories should record `key_id`, version, token/partition, object class, key type, `CKA_ID`, label, purpose, attributes, owner, creation event, and status.
 
-### 12.1. Tạo và đăng ký
+### 12.1. Creation and registration
 
-Khi tạo key, dùng cơ chế generate trong token nếu có thể. Chọn attribute trước khi tạo vì nhiều thuộc tính không thể thay đổi sau đó. Lưu key reference và ID ổn định vào inventory. Đối với key pair, liên kết public key/private key/certificate qua ID và xác minh public key trong certificate khớp key object.
+When creating keys, use in-token generation whenever possible. Choose attributes before creation because many attributes are immutable afterward. Record key references and stable IDs in the inventory. For key pairs, link public key/private key/certificate by ID and verify that the public key in the certificate matches the key object.
 
-### 12.2. Sử dụng
+### 12.2. Usage
 
-Mỗi thao tác phải có authorization và purpose rõ. Signing key chỉ dùng để ký; KEK chỉ dùng wrap/unwrap; key agreement key chỉ dùng cho cơ chế được duyệt. Ứng dụng không nên cho phép người gọi tùy ý truyền alias nếu chưa kiểm tra tenant, resource, purpose và trạng thái key version.
+Every operation must have explicit authorization and purpose. Signing keys only sign; KEKs only wrap/unwrap; key agreement keys are used only for approved mechanisms. Applications should not allow callers to pass arbitrary aliases without checking tenant, resource, purpose, and key version status.
 
 ### 12.3. Rotation
 
-Rotation thường tạo object mới với `CKA_ID` hoặc key reference mới, sau đó cập nhật certificate/workload. Nếu dữ liệu cũ cần giải mã, giữ phiên bản cũ trong phạm vi và thời gian được phê duyệt; không xóa object cũ ngay khi tạo key mới. Với certificate signing, cần phát hành certificate mới và xử lý certificate cũ theo PKI policy.
+Rotation typically creates a new object with a new `CKA_ID` or key reference, followed by updating certificates/workloads. If historical data requires decryption, keep the old version within the approved scope and retention window; do not delete the old object immediately upon generating the new key. For certificate signing, issue a new certificate and handle the old certificate under PKI policy.
 
-### 12.4. Backup và recovery
+### 12.4. Backup and recovery
 
-Backup key trong HSM không nhất thiết là export private key thông thường. Nhà cung cấp có thể yêu cầu secure backup domain, quorum, wrapping key, backup appliance hoặc cơ chế replication riêng. Không dùng thao tác `KeyStore.store()` như giả định rằng toàn bộ HSM token đã được backup. Kiểm thử restore theo tài liệu provider và chứng minh object, attribute, certificate mapping cùng quyền truy cập được phục hồi đúng.
+Backing up keys in an HSM is not necessarily a standard private key export. Vendors may require a secure backup domain, quorum, wrapping key, backup appliance, or proprietary replication mechanism. Do not treat `KeyStore.store()` as an assumption that the entire HSM token has been backed up. Test restoration per provider documentation and verify that objects, attributes, certificate mappings, and access permissions are properly restored.
 
 ### 12.5. Destruction
 
-Xóa object khỏi token có thể cần quyền, login hoặc trạng thái thiết bị cụ thể. Xóa một object không xóa bản backup hoặc replica. Trước khi hủy, kiểm tra dependency, certificate, ciphertext, wrapped DEK, backup, legal hold và recovery path. Sau khi hủy, lưu tombstone/audit event để snapshot cũ không tái tạo key đã bị hủy trái chính sách.
+Deleting an object from a token may require specific permissions, logins, or device states. Deleting an object does not delete backups or replicas. Before destruction, check dependencies, certificates, ciphertexts, wrapped DEKs, backups, legal holds, and recovery paths. After destruction, record a tombstone/audit event so old snapshots do not recreate destroyed keys against policy.
 
-## 13. PKCS#11 và certificate
+## 13. PKCS#11 and certificates
 
-HSM thường lưu private key object cùng certificate object. Certificate là dữ liệu công khai được CA ký; private key là bí mật. Có thể import certificate sau khi CA cấp, rồi liên kết certificate với private key bằng `CKA_ID` theo cách token/provider hỗ trợ.
+HSMs typically store private key objects alongside certificate objects. A certificate is public data signed by a CA; the private key is secret. A certificate can be imported after CA issuance and linked to the private key via `CKA_ID` as supported by the token/provider.
 
-Quy trình điển hình:
+Typical workflow:
 
-1. Tạo key pair trong HSM.
-2. Lấy public key từ token.
-3. Tạo CSR bằng provider/tool có thể ký bằng key handle.
-4. Gửi CSR tới CA và hoàn thành xác minh danh tính.
-5. Nhận certificate và xác minh SAN, issuer, validity, KU/EKU và chain.
-6. Import certificate object vào token hoặc certificate repository.
-7. Liên kết certificate với private key object đúng ID.
-8. Kiểm tra TLS/signature operation thực tế.
+1. Generate the key pair in the HSM.
+2. Export the public key from the token.
+3. Generate a CSR using a provider/tool capable of signing with a key handle.
+4. Submit the CSR to the CA and complete identity verification.
+5. Receive the certificate and verify SAN, issuer, validity, KU/EKU, and chain.
+6. Import the certificate object into the token or certificate repository.
+7. Link the certificate with the private key object matching the right ID.
+8. Verify actual TLS/signature operations.
 
-JDK chuẩn không cung cấp API tổng quát cấp CSR cho mọi loại certificate. Ứng dụng thường dùng thư viện PKI phù hợp hoặc công cụ của CA/provider để tạo CSR; phải xác nhận thư viện có thể dùng private key handle qua JCA mà không yêu cầu export key material.
+The standard JDK does not provide a general API to issue CSRs for all certificate types. Applications typically use a suitable PKI library or CA/provider tooling to generate CSRs; confirm that the library can use a private key handle through JCA without requiring export of key material.
 
-Không coi việc certificate xuất hiện trong PKCS11 KeyStore là bằng chứng private key tương ứng đã tồn tại hoặc khớp. Cần kiểm tra key entry, certificate chain và proof-of-possession bằng thao tác ký/xác minh.
+Do not treat a certificate's presence in a PKCS11 KeyStore as proof that the corresponding private key exists or matches. Verify the key entry, certificate chain, and proof-of-possession via a sign/verify operation.
 
-## 14. PKCS#11 và envelope encryption
+## 14. PKCS#11 and envelope encryption
 
-Trong envelope encryption, ứng dụng tạo hoặc yêu cầu DEK để mã hóa dữ liệu, sau đó dùng KEK trong HSM/KMS để wrap DEK. HSM có thể giữ KEK non-extractable và thực hiện wrap/unwrap; ứng dụng chỉ nhận wrapped DEK và có thể nhận DEK theo thiết kế của provider. Một số dịch vụ cung cấp thao tác mã hóa/giải mã hoàn toàn bên trong boundary, một số trả plaintext DEK cho ứng dụng. Cần phân biệt hai mô hình.
+In envelope encryption, an application generates or requests a DEK to encrypt data, then uses a KEK in an HSM/KMS to wrap the DEK. The HSM can keep the KEK non-extractable and perform wrap/unwrap; the application receives only the wrapped DEK and may receive the DEK depending on the provider's design. Some services perform encryption/decryption entirely inside the boundary, while others return the plaintext DEK to the application. Distinguish between these two models.
 
 ```mermaid
 sequenceDiagram
     participant App as Java application
     participant HSM as PKCS#11 token
     participant Store as Data store
-    App->>App: Tạo hoặc nhận DEK theo policy
-    App->>App: Mã hóa payload bằng DEK
-    App->>HSM: Wrap DEK bằng KEK handle
+    App->>App: Generate or obtain DEK per policy
+    App->>App: Encrypt payload with DEK
+    App->>HSM: Wrap DEK using KEK handle
     HSM-->>App: Wrapped DEK
-    App->>Store: Lưu ciphertext + wrapped DEK + metadata
-    App->>Store: Đọc ciphertext và wrapped DEK
-    App->>HSM: Unwrap DEK theo quyền và context
-    HSM-->>App: DEK hoặc key handle theo provider
-    App->>App: Giải mã payload
+    App->>Store: Store ciphertext + wrapped DEK + metadata
+    App->>Store: Read ciphertext and wrapped DEK
+    App->>HSM: Unwrap DEK per permissions and context
+    HSM-->>App: DEK or key handle per provider
+    App->>App: Decrypt payload
 ```
 
-Nếu DEK được trả về dạng raw bytes, ứng dụng phải bảo vệ memory, log, crash dump và thời gian tồn tại. Nếu provider hỗ trợ key handle không exportable, thiết kế có thể giữ nhiều thao tác bên trong token, nhưng phải xác minh khả năng và hiệu năng. AAD, tenant ID, resource ID và purpose cần được gắn vào context theo cơ chế phù hợp; không để wrapped DEK bị dùng chéo tenant.
+If the DEK is returned as raw bytes, the application must protect memory, logs, crash dumps, and lifetime. If the provider supports non-exportable key handles, the design can keep more operations inside the token, though capability and performance must be verified. AAD, tenant ID, resource ID, and purpose should be bound into context via appropriate mechanisms; prevent wrapped DEKs from being used across tenants.
 
-## 15. Tích hợp PKCS#11 trong môi trường nhiều ứng dụng
+## 15. Integrating PKCS#11 in multi-application environments
 
-Một HSM có thể phục vụ nhiều service hoặc tenant. Cần phân vùng key object, role, partition, credential và policy. Không dùng chung PIN hoặc một key object có quyền quá rộng cho nhiều ứng dụng nếu có thể tách theo service identity.
+One HSM may serve multiple services or tenants. Partition key objects, roles, partitions, credentials, and policies. Do not share a single PIN or an overly permissive key object across multiple applications if they can be separated by service identity.
 
-Các câu hỏi thiết kế:
+Design questions:
 
-- Mỗi ứng dụng có token/partition riêng hay dùng chung partition với policy tách biệt?
-- `CKA_ID` và label có namespace để tránh collision không?
-- Ai được tạo, liệt kê, ký, wrap, unwrap, backup và xóa object?
-- HSM audit log có thể gắn thao tác với service identity cụ thể không?
-- Có giới hạn số operation, rate và session theo workload không?
-- Failover cluster có giữ nguyên object ID, attribute và replication consistency không?
-- Làm sao ngăn một workload biết alias của tenant khác rồi sử dụng key đó?
+- Does each application have its own token/partition, or do they share a partition with separate policies?
+- Are `CKA_ID` and labels namespaced to prevent collisions?
+- Who is authorized to create, list, sign, wrap, unwrap, back up, and delete objects?
+- Can HSM audit logs tie operations to specific service identities?
+- Are operation counts, rates, and sessions bounded per workload?
+- Does cluster failover preserve object IDs, attributes, and replication consistency?
+- How do you prevent a workload from knowing another tenant's alias and using that key?
 
-Trong ứng dụng, alias không nên là authorization token. Trước khi dùng alias, service phải xác thực caller và đối chiếu key inventory với tenant, resource, purpose và trạng thái. HSM policy nên là lớp kiểm soát cuối cùng nếu sản phẩm hỗ trợ.
+In the application, an alias must never act as an authorization token. Before using an alias, the service must authenticate the caller and cross-check the key inventory against tenant, resource, purpose, and status. HSM policy should act as the final enforcement layer if supported by the product.
 
-## 16. Lỗi thường gặp khi tích hợp PKCS#11
+## 16. Common mistakes when integrating PKCS#11
 
-- **Chọn sai thư viện native:** kiến trúc 32/64-bit hoặc dependency không khớp khiến provider không load.
-- **Nhầm slot ID và slot list index:** ứng dụng kết nối nhầm token hoặc không tìm thấy token.
-- **Dùng sai provider name:** `SunPKCS11` là provider cơ sở; tên sau cấu hình có thể là `SunPKCS11-HSM`.
-- **Không cấu hình CKA_TOKEN:** key object có thể chỉ tồn tại trong session và biến mất khi session đóng.
-- **Đặt CKA_EXTRACTABLE hoặc CKA_SENSITIVE sai:** key có thể export được hoặc không thể đáp ứng thao tác cần thiết.
-- **Tin label là duy nhất:** alias có thể trỏ nhầm object khi label trùng; cần ID và mapping được quản lý.
-- **Nhập SO PIN vào ứng dụng:** mở rộng quyền quản trị và tăng tác động khi ứng dụng bị compromise.
-- **Hardcode PIN hoặc truyền qua command line:** credential có thể xuất hiện trong source, process list, shell history hoặc log.
-- **Giả định mọi JCA algorithm đều chạy trên HSM:** token có thể thiếu mechanism hoặc provider mapping.
-- **Fallback âm thầm sang software:** private key hoặc thao tác có thể không còn nằm trong security boundary dự kiến.
-- **Không kiểm tra key/certificate pair:** certificate có thể không tương ứng với private key alias.
-- **Không xử lý session exhaustion:** tải cao làm HSM từ chối request hoặc tăng latency.
-- **Retry không kiểm soát:** PIN sai có thể khóa token; generate key có thể tạo object trùng.
-- **Coi PKCS11 KeyStore là file:** `KeyStore.store()` và thao tác ghi có thể không được hỗ trợ hoặc có semantics riêng.
-- **Nhầm PKCS#11 với FIPS validation:** dùng PKCS#11 không tự chứng minh HSM/module đã được chứng nhận hoặc đang vận hành trong mode được yêu cầu.
-- **Không kiểm thử backup/restore:** object có thể không phục hồi đúng partition, attribute, certificate mapping hoặc quyền.
+- **Selecting the wrong native library:** 32/64-bit architecture or dependency mismatches prevent the provider from loading.
+- **Confusing slot ID and slot list index:** the application connects to the wrong token or cannot locate the token.
+- **Using the wrong provider name:** `SunPKCS11` is the base provider; the configured name may be `SunPKCS11-HSM`.
+- **Failing to configure `CKA_TOKEN`:** key objects may exist only in the session and vanish when the session closes.
+- **Misconfiguring `CKA_EXTRACTABLE` or `CKA_SENSITIVE`:** keys may be exportable or unable to satisfy required operations.
+- **Assuming labels are unique:** aliases can point to the wrong object when labels collide; managed IDs and mappings are needed.
+- **Putting the SO PIN in the application:** expands administrative privileges and increases blast radius if the application is compromised.
+- **Hardcoding PINs or passing them via command line:** credentials can appear in source, process lists, shell history, or logs.
+- **Assuming all JCA algorithms run on the HSM:** the token may lack the mechanism or provider mapping.
+- **Silent fallback to software:** private keys or operations may no longer stay inside the intended security boundary.
+- **Not checking key/certificate pairs:** the certificate may not match the private key alias.
+- **Not handling session exhaustion:** high load causes the HSM to reject requests or spike latency.
+- **Uncontrolled retries:** wrong PINs can lock the token; key generation can create duplicate objects.
+- **Treating a PKCS11 KeyStore like a file:** `KeyStore.store()` and write operations may be unsupported or have different semantics.
+- **Confusing PKCS#11 with FIPS validation:** using PKCS#11 does not itself prove the HSM/module is certified or operating in a required mode.
+- **Not testing backup/restore:** objects may fail to restore with the right partition, attributes, certificate mapping, or permissions.
 
-## 17. Kiểm thử và xác minh triển khai
+## 17. Testing and verifying deployments
 
-Trước khi đưa vào production, kiểm thử trên token và firmware tương ứng. Các bài test nên bao gồm:
+Before going to production, test on the corresponding token and firmware. Test suites should cover:
 
-| Nhóm kiểm thử | Tình huống | Kết quả mong đợi |
+| Test group | Scenario | Expected outcome |
 |---|---|---|
-| Provider loading | Sai path, thiếu dependency, sai kiến trúc native | Khởi tạo thất bại rõ ràng; không fallback ngoài ý muốn |
-| Slot/token | Slot không tồn tại, token chưa insert hoặc partition sai | Báo lỗi xác định được; không dùng nhầm token |
-| Authentication | PIN sai, PIN hết hạn, retry limit | Từ chối an toàn và không retry vô hạn |
-| Object attributes | Private key sensitive/non-extractable | Không thể đọc raw key hoặc export trái policy |
-| Operation policy | Signing key thử decrypt hoặc wrap | Token từ chối thao tác không được cấp |
-| Mechanism | Thuật toán không hỗ trợ hoặc bị disable | Lỗi rõ ràng; ứng dụng không tự dùng provider không được phép |
-| Key/certificate mapping | Certificate không khớp key pair | Kiểm tra proof-of-possession thất bại |
-| Concurrency | Vượt giới hạn session hoặc request đồng thời | Backpressure/retry có giới hạn, không leak session |
-| Failover | Mất HSM node hoặc network | Chuyển node theo thiết kế; không mất hoặc nhầm key version |
-| Lifecycle | Rotation, backup, restore, revoke và destroy | Inventory, object attributes và trạng thái đồng nhất |
+| Provider loading | Wrong path, missing dependency, wrong native architecture | Initialization fails clearly; no unintended fallback |
+| Slot/token | Non-existent slot, token not inserted, or wrong partition | Deterministic error reported; wrong token is not used |
+| Authentication | Wrong PIN, expired PIN, retry limit | Safe rejection without unbounded retries |
+| Object attributes | Private key sensitive/non-extractable | Cannot read raw key or export against policy |
+| Operation policy | Signing key attempts decrypt or wrap | Token rejects unauthorized operation |
+| Mechanism | Unsupported or disabled algorithm | Clear error; application does not switch to an unauthorized provider |
+| Key/certificate mapping | Certificate does not match key pair | Proof-of-possession check fails |
+| Concurrency | Exceeding session limits or concurrent requests | Bounded backpressure/retry, no session leaks |
+| Failover | Loss of HSM node or network | Switches nodes as designed; no lost or mismatched key versions |
+| Lifecycle | Rotation, backup, restore, revoke, and destroy | Inventory, object attributes, and states remain consistent |
 
-Không chỉ kiểm tra thao tác thành công. Cần negative test để chứng minh token từ chối quyền sai, key không exportable và object đã bị xóa không thể tiếp tục được dùng. Lưu test ID, provider/JDK version, firmware, slot/partition reference, mechanism và audit event; không ghi PIN hoặc key material.
+Do not test only successful operations. Negative tests are needed to prove the token rejects invalid permissions, keys are non-exportable, and deleted objects cannot continue to be used. Record test ID, provider/JDK version, firmware, slot/partition reference, mechanism, and audit event; never log PINs or key material.
 
-## 18. Ví dụ cấu hình và triển khai hoàn chỉnh
+## 18. Complete configuration and deployment example
 
-Một cấu hình triển khai có thể gồm ba phần: cài native library, tạo provider config và cấu hình ứng dụng. Trình tự minh họa:
+A deployment configuration may consist of three parts: installing the native library, creating the provider config, and configuring the application. Illustrative sequence:
 
-1. Cài driver/library PKCS#11 đúng phiên bản và kiến trúc.
-2. Tạo partition/token trên HSM theo quy trình quản trị và quorum.
-3. Tạo User PIN/credential bằng kênh an toàn; không dùng SO PIN cho ứng dụng.
-4. Viết provider config với `name`, `library` và `slot` hoặc `slotListIndex`.
-5. Kiểm tra provider load và token visibility bằng công cụ/vendor utility.
-6. Cấu hình attribute cho key generation; tạo key thử nghiệm.
-7. Kiểm tra object attribute, key/certificate mapping và operation.
-8. Tích hợp JCA trong ứng dụng; đo latency và concurrency.
-9. Thiết lập audit, alert, backup, restore và rotation runbook.
-10. Chỉ triển khai production sau khi security review và recovery test đạt.
+1. Install the PKCS#11 driver/library with the right version and architecture.
+2. Create the partition/token on the HSM per administrative and quorum procedures.
+3. Create the User PIN/credential via a secure channel; do not use the SO PIN for applications.
+4. Write the provider config with `name`, `library`, and `slot` or `slotListIndex`.
+5. Verify provider loading and token visibility using vendor tools/utilities.
+6. Configure attributes for key generation; generate a test key.
+7. Inspect object attributes, key/certificate mapping, and operations.
+8. Integrate JCA in the application; measure latency and concurrency.
+9. Establish auditing, alerts, backup, restore, and rotation runbooks.
+10. Deploy to production only after security review and recovery tests pass.
 
-Không đưa file cấu hình có đường dẫn nội bộ, PIN, SO credential hoặc thông tin nhạy cảm của HSM vào repository công khai. File config không nhất thiết chứa bí mật nhưng có thể ảnh hưởng việc chọn thiết bị và cơ chế được phép.
+Never place configuration files containing internal paths, PINs, SO credentials, or sensitive HSM information in public repositories. Config files may not necessarily hold secrets, yet they can influence device selection and permitted mechanisms.
 
-## 19. Ví dụ inventory cho key trong HSM
+## 19. Inventory example for keys in an HSM
 
-Inventory nên ghi metadata và tham chiếu, không chứa raw key.
+Inventories should record metadata and references, never raw keys.
 
 ```yaml
 key_object:
@@ -597,58 +597,58 @@ key_object:
     issuer: "Example Code Signing CA"
 ```
 
-Đây là dữ liệu minh họa. `slot_id`, `token_label`, `CKA_ID` và provider name cần lấy từ môi trường thực tế. Không đưa PIN, private key, recovery share hoặc credential vào inventory.
+This is illustrative data. `slot_id`, `token_label`, `CKA_ID`, and provider name must come from the actual environment. Never put PINs, private keys, recovery shares, or credentials into the inventory.
 
-## 20. Tình huống thực tế: Java service ký artifact bằng HSM
+## 20. Real-world scenario: Java service signing artifacts with an HSM
 
-Một pipeline phát hành phần mềm cần ký mỗi artifact bằng private key của tổ chức. Trước đây key được lưu trong file PKCS12 trên máy build. Mô hình này khiến mỗi agent có thể cần đọc file và password, đồng thời tạo bản sao trong image, backup và workspace.
+A release pipeline needs to sign every artifact with the organization's private key. Previously, the key was stored in a PKCS12 file on build machines. That model meant every agent potentially needed to read the file and password, while creating copies in images, backups, and workspaces.
 
-Nhóm chuyển signing key vào HSM. Key pair được tạo trong partition riêng với `CKA_TOKEN = true`, `CKA_PRIVATE = true`, `CKA_SENSITIVE = true`, `CKA_EXTRACTABLE = false` và `CKA_SIGN = true`. Public key được dùng để cấp certificate code signing. Java service cấu hình `SunPKCS11`, tải PKCS11 KeyStore và lấy private key handle theo alias đã đăng ký.
+The team moved the signing key into an HSM. The key pair was generated in a dedicated partition with `CKA_TOKEN = true`, `CKA_PRIVATE = true`, `CKA_SENSITIVE = true`, `CKA_EXTRACTABLE = false`, and `CKA_SIGN = true`. The public key was used to issue a code-signing certificate. The Java service configured `SunPKCS11`, loaded the PKCS11 KeyStore, and obtained the private key handle under the registered alias.
 
-Pipeline chỉ được xác thực bằng workload identity đã phê duyệt. Signing service kiểm tra release authorization, artifact digest, key version và trạng thái certificate trước khi gọi `Signature`. HSM thực hiện thao tác ký và trả signature. Audit ghi service identity, key ID/version, thời điểm, digest reference và operation result; log không chứa private key hoặc PIN.
+The pipeline authenticates only via an approved workload identity. The signing service checks release authorization, artifact digest, key version, and certificate status before invoking `Signature`. The HSM performs the signing operation and returns the signature. Audits record service identity, key ID/version, timestamp, digest reference, and operation result; logs contain neither the private key nor the PIN.
 
-Khi rotation, nhóm tạo key version mới trong HSM, cấp certificate mới, cập nhật signing service và verify artifact bằng public key/certificate tương ứng. Key cũ được giữ theo thời hạn cần thiết để xác minh artifact lịch sử nếu policy yêu cầu, sau đó được hủy qua quy trình HSM backup/replica/destruction. Nhóm không xóa key cũ ngay khi cutover vì artifact đã phát hành có thể còn cần xác minh.
+During rotation, the team generates a new key version in the HSM, issues a new certificate, updates the signing service, and verifies artifacts with the corresponding public key/certificate. The old key is retained for the necessary period to verify historical artifacts if required by policy, then destroyed through the HSM backup/replica/destruction workflow. The team does not delete the old key immediately at cutover because already-released artifacts may still require verification.
 
-## 21. Checklist vận hành PKCS#11
+## 21. PKCS#11 operational checklist
 
-- [ ] Đã xác định đúng PKCS#11 module, vendor library, phiên bản và kiến trúc native.
-- [ ] Đã xác minh slot ID, slot list index, token label và partition.
-- [ ] Provider `SunPKCS11` được cấu hình đúng; dùng đúng provider instance/name sau configure.
-- [ ] JDK có module `jdk.crypto.cryptoki` và tương thích với provider.
-- [ ] User PIN được lấy qua secret channel; SO PIN không nằm trong ứng dụng.
-- [ ] Không hardcode PIN, truyền PIN qua command line hoặc ghi PIN vào log.
-- [ ] Key object có `CKA_TOKEN`, `CKA_PRIVATE`, `CKA_SENSITIVE`, `CKA_EXTRACTABLE` đúng policy.
-- [ ] Attribute sign/decrypt/wrap/unwrap/derive phản ánh đúng purpose.
-- [ ] `CKA_ID`, label và alias mapping được quản lý để tránh nhầm object.
-- [ ] JCA algorithm được ánh xạ tới mechanism mà token thực sự hỗ trợ.
-- [ ] Không có software fallback ngoài ý muốn khi policy yêu cầu thao tác trong HSM.
-- [ ] Private key được tạo trong token nếu yêu cầu non-exportable.
-- [ ] Certificate khớp public key và private key object đã chọn.
-- [ ] Session, concurrency, timeout, retry và failover được kiểm thử.
-- [ ] Audit ghi được actor, key ID/version, operation và kết quả.
-- [ ] Backup/restore, rotation, revocation và destruction có runbook riêng.
-- [ ] Đã kiểm thử cả thao tác được phép lẫn thao tác phải bị từ chối.
-- [ ] Inventory chỉ chứa metadata/reference, không chứa key material hoặc credential.
+- [ ] Correct PKCS#11 module, vendor library, version, and native architecture identified.
+- [ ] Slot ID, slot list index, token label, and partition verified.
+- [ ] `SunPKCS11` provider properly configured; exact configured provider instance/name used.
+- [ ] JDK includes the `jdk.crypto.cryptoki` module and is compatible with the provider.
+- [ ] User PIN retrieved via secret channel; SO PIN absent from the application.
+- [ ] PIN is never hardcoded, passed on the command line, or written to logs.
+- [ ] Key objects have `CKA_TOKEN`, `CKA_PRIVATE`, `CKA_SENSITIVE`, and `CKA_EXTRACTABLE` matching policy.
+- [ ] Sign/decrypt/wrap/unwrap/derive attributes accurately reflect purpose.
+- [ ] `CKA_ID`, labels, and alias mappings are managed to prevent object confusion.
+- [ ] JCA algorithms map to mechanisms actually supported by the token.
+- [ ] No unintended software fallback when policy requires in-HSM operations.
+- [ ] Private keys are generated inside the token if non-exportable protection is required.
+- [ ] Certificates match the public key and selected private key object.
+- [ ] Sessions, concurrency, timeouts, retries, and failover are tested.
+- [ ] Audits record actor, key ID/version, operation, and outcome.
+- [ ] Dedicated runbooks exist for backup/restore, rotation, revocation, and destruction.
+- [ ] Both allowed operations and operations that must be rejected have been tested.
+- [ ] Inventory contains only metadata/references, never key material or credentials.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. PKCS#11 là tiêu chuẩn giao diện hay một loại HSM? Giải thích mối quan hệ giữa Cryptoki module, slot và token.
-2. Phân biệt `slot` với `slotListIndex`. Vì sao cấu hình nhầm có thể làm ứng dụng dùng sai partition?
-3. Session object khác token object ở điểm nào? Attribute nào quyết định phạm vi tồn tại?
-4. `CKA_PRIVATE`, `CKA_SENSITIVE` và `CKA_EXTRACTABLE` bảo vệ các khía cạnh nào?
-5. Vì sao non-extractable không có nghĩa là không thể bị lạm dụng để ký?
-6. `CKA_SIGN` và `CKA_DECRYPT` nên được thiết kế theo purpose ra sao?
-7. `CKA_ID` và `CKA_LABEL` hỗ trợ liên kết key/certificate như thế nào? Vì sao label không nên là định danh duy nhất?
-8. SunPKCS11 ánh xạ JCA algorithm sang PKCS#11 mechanism như thế nào?
-9. Vì sao cần kiểm tra mechanism thực tế thay vì giả định mọi thuật toán JCA đều có trong HSM?
-10. `Provider.configure(...)` trên JDK hiện đại trả về đối tượng gì và vì sao phải dùng đúng tên provider đã cấu hình?
-11. Vì sao PKCS11 KeyStore thường được load bằng `load(null, pin)`?
-12. Vì sao không nên truyền PIN qua command line hoặc hardcode trong source?
-13. Làm sao chứng minh certificate object và private key object thuộc cùng key pair?
-14. Vì sao phải tách CA signing key, artifact signing key và KEK?
-15. Khi HSM hết session, ứng dụng nên xử lý concurrency và retry ra sao?
-16. Vì sao `KeyStore.store()` không thể được mặc định coi là backup của HSM?
-17. Khi rotation, điều gì quyết định thời điểm có thể hủy key object cũ?
-18. PKCS#11 có tự bảo đảm FIPS validation hoặc quy trình audit đầy đủ không? Giải thích.
+1. Is PKCS#11 an interface standard or a type of HSM? Explain the relationship between Cryptoki module, slot, and token.
+2. Distinguish `slot` from `slotListIndex`. Why can misconfiguring them cause the application to use the wrong partition?
+3. How does a session object differ from a token object? Which attribute determines persistence scope?
+4. Which aspects do `CKA_PRIVATE`, `CKA_SENSITIVE`, and `CKA_EXTRACTABLE` protect?
+5. Why does non-extractable not mean a key cannot be abused for signing?
+6. How should `CKA_SIGN` and `CKA_DECRYPT` be designed according to purpose?
+7. How do `CKA_ID` and `CKA_LABEL` support linking keys/certificates? Why should a label not serve as a unique identifier?
+8. How does `SunPKCS11` map JCA algorithms to PKCS#11 mechanisms?
+9. Why must actual mechanisms be checked instead of assuming every JCA algorithm exists in the HSM?
+10. What object does `Provider.configure(...)` return on modern JDKs, and why must the exact configured provider name be used?
+11. Why is a PKCS11 KeyStore typically loaded with `load(null, pin)`?
+12. Why should PINs never be passed on the command line or hardcoded in source?
+13. How do you prove a certificate object and a private key object belong to the same key pair?
+14. Why must CA signing keys, artifact signing keys, and KEKs be separated?
+15. When an HSM runs out of sessions, how should the application handle concurrency and retries?
+16. Why can `KeyStore.store()` not be assumed to serve as an HSM backup?
+17. During rotation, what determines when the old key object can be destroyed?
+18. Does PKCS#11 itself guarantee FIPS validation or complete auditing procedures? Explain.
 
-PKCS#11 cung cấp giao diện chuẩn để Java sử dụng token và HSM thông qua provider, nhưng mức bảo vệ thực tế phụ thuộc vào object attribute, quyền login, mechanism, cấu hình provider và quy trình vận hành. Khi private key được tạo và giữ trong token, Java chỉ cần làm việc với key handle và API JCA; tổ chức vẫn phải quản lý đúng danh tính, purpose, session, backup, rotation, audit và destruction để duy trì an toàn xuyên suốt vòng đời khóa.
+PKCS#11 provides a standard interface for Java to use tokens and HSMs through providers, but actual protection depends on object attributes, login permissions, mechanisms, provider configuration, and operational procedures. When private keys are generated and kept inside the token, Java only needs to work with key handles and JCA APIs; organizations must still properly manage identity, purpose, sessions, backups, rotation, auditing, and destruction to maintain security throughout the key lifecycle.

@@ -1,311 +1,311 @@
-# Minh bạch về mô hình và phân tích
+# Transparency About Models and Analytics
 
-> **Chương:** Minh bạch và giải thích  
-> **Phạm vi module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân: xác định mục đích, tối thiểu hóa dữ liệu, thông báo minh bạch, thực hiện quyền của chủ thể dữ liệu, kiểm soát chia sẻ/lưu giữ/xóa và đánh giá tác động. Bài này đi sâu vào hoạt động **phân tích dữ liệu, mô hình dự đoán, gợi ý và ra quyết định dựa trên dữ liệu**.
+> **Chapter:** Transparency and Explainability  
+> **Module scope:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle: purpose specification, data minimization, transparent notices, exercising data subject rights, controls for sharing/retention/deletion, and impact assessments. This lesson dives into **data analytics, predictive models, recommendations, and data-driven decision-making**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt **minh bạch dữ liệu**, **minh bạch mô hình**, **khả năng giải thích** và **khả năng phản hồi/kiểm tra lại kết quả** trong hệ thống phân tích và học máy.
-2. Lập bản đồ một chuỗi xử lý từ **nguồn dữ liệu → đặc trưng → tập huấn luyện → mô hình → dự đoán → hành động → log và lưu giữ**, gồm những bản sao và bên nhận không hiển thị trên giao diện.
-3. Xác định nội dung cần giải thích cho **người có dữ liệu, đội vận hành, người sử dụng kết quả, nhóm kiểm toán** ở mức chi tiết thích hợp.
-4. Nhận biết giới hạn của giải thích thuật toán: tương quan không đồng nghĩa nhân quả; độ quan trọng của đặc trưng không tự chứng minh nguyên nhân hoặc tính công bằng.
-5. Thiết kế hoạt động công khai, giải thích và kênh sửa sai phù hợp với tác động lên cá nhân; đánh giá các mục đích sử dụng tiếp dữ liệu, quyền truy cập, thời hạn lưu và quyền liên quan.
-6. Xây dựng một **model/data card** tối thiểu, bộ câu hỏi đánh giá tác động quyền riêng tư và kế hoạch kiểm thử tính đúng đắn của thông tin công bố.
+1. Distinguish **data transparency**, **model transparency**, **explainability**, and **contestability / result review** in analytics and machine learning systems.
+2. Map a processing chain from **data sources → features → training sets → model → prediction → action → logs and retention**, including replicas and recipients invisible on the UI.
+3. Determine what needs explaining to **data subjects, operations teams, outcome users, and audit teams** at suitable levels of detail.
+4. Recognize limits of algorithmic explainability: correlation does not equal causation; feature importance never proves cause or fairness alone.
+5. Design disclosures, explanations, and error-correction channels proportionate to individual impact; evaluate secondary uses, access rights, retention, and related rights.
+6. Build a minimal **model/data card**, privacy impact assessment questions, and a test plan verifying truthfulness of disclosures.
 
-## 1. Tình huống: vì sao người học nhận một nhãn “có nguy cơ bỏ học”?
+## 1. Scenario: Why Did a Learner Receive a "Dropout Risk" Label?
 
-Một nền tảng học trực tuyến dùng lịch sử hoàn thành bài, khoảng thời gian không hoạt động và kết quả bài luyện tập để ước tính khả năng người học cần hỗ trợ. Hệ thống hiển thị cho giảng viên nhãn **“nên liên hệ sớm”**.
+An online learning platform uses lesson completion history, inactivity intervals, and practice quiz scores to estimate whether a learner may need support. The system displays **"Early outreach recommended"** to instructors.
 
-Nhóm dữ liệu nói: “Mô hình có độ chính xác 85%”. Nhóm sản phẩm viết: “Hệ thống dùng AI để mang đến trải nghiệm tốt nhất”. Nhưng người học không biết:
+Data science says: "The model has 85% accuracy." Product writes: "The system uses AI to deliver the best experience." Yet learners do not know:
 
-- Dữ liệu về mình được dùng từ những nguồn nào? Có bao gồm giờ truy cập, thiết bị hoặc lịch sử tìm kiếm không?
-- Nhãn là **dự đoán chưa chắc chắn** hay kết luận về năng lực, thái độ?
-- Ai nhìn thấy nhãn: chỉ người học, giảng viên phụ trách hay cả bộ phận tuyển sinh?
-- Kết quả có ảnh hưởng đến học phí, cơ hội tham gia lớp, cách giảng viên đối xử hay chỉ giúp đề xuất hỗ trợ?
-- Nếu dữ liệu bị sai hoặc người học nghỉ vì lý do hợp lý, họ có thể giải thích và yêu cầu xem xét lại không?
-- Bao lâu hệ thống tính lại nhãn, và nhãn cũ tồn tại ở đâu?
+- Which sources supplied data about them? Does it include login hours, devices, or search history?
+- Is the label an **uncertain prediction** or a verdict on ability and attitude?
+- Who sees the label: only the learner, the assigned instructor, or admissions staff too?
+- Does the score affect tuition, class access, or how instructors treat them, or solely trigger voluntary outreach?
+- If data is wrong or a learner paused for valid reasons, can they explain and request review?
+- How often is the label recomputed, and where do stale labels persist?
 
-Thông tin **“chúng tôi dùng AI”** không trả lời những câu hỏi này. Minh bạch về mô hình và phân tích là giúp cá nhân hiểu **hoạt động xử lý và tác động có thể có**, không chỉ tiết lộ tên thuật toán.
+Saying **"we use AI"** answers none of these questions. Model and analytics transparency means helping individuals understand **processing activities and potential impacts**, not merely naming an algorithm.
 
-## 2. Phân biệt các khái niệm nền tảng
+## 2. Distinguishing Foundational Concepts
 
-### 2.1. Analytics, mô hình và suy luận
+### 2.1. Analytics, Models, and Inferences
 
-**Phân tích dữ liệu (analytics)** bao gồm những phương pháp tổng hợp, thống kê hoặc tính chỉ số để hiểu một hoạt động. Ví dụ: tỷ lệ hoàn thành bài theo khóa học.
+**Data analytics** spans statistical, aggregation, or metric calculations used to understand activities—e.g., lesson completion rates per course.
 
-**Mô hình (model)** là cấu trúc hoặc quy tắc tính toán từ dữ liệu đầu vào ra kết quả, như điểm, nhóm, dự đoán hoặc đề xuất. Mô hình có thể dựa trên quy tắc đơn giản, thống kê hoặc học máy; không phải mọi phân tích đều là AI.
+A **model** is a computational structure or rule turning input data into outputs such as scores, segments, predictions, or recommendations. Models may rely on simple rules, statistics, or machine learning; not all analytics is AI.
 
-**Dữ liệu suy luận/dẫn xuất** là dữ liệu được tạo ra từ dữ liệu nguồn, ví dụ điểm dự đoán cần hỗ trợ, phân nhóm sở thích hoặc kết quả gợi ý. Nếu có thể gắn hoặc liên kết đến một cá nhân, kết quả này vẫn có thể là **dữ liệu cá nhân** trong bối cảnh áp dụng.
+**Inferred/derived data** is data generated from source data—e.g., support-need scores, interest clusters, or recommendations. Whenever linkable or attributable to an individual, outputs may still constitute **personal data** in context.
 
-### 2.2. Minh bạch và giải thích không phải một việc
+### 2.2. Transparency and Explainability Are Not Identical
 
-| Khía cạnh | Câu hỏi phải trả lời | Ví dụ trong nền tảng học |
+| Dimension | Questions to Answer | Learning Platform Example |
 | --- | --- | --- |
-| **Minh bạch về xử lý dữ liệu** | Thu gì, lấy từ đâu, vì sao, bên nhận nào, giữ bao lâu? | Lịch sử bài hoàn thành dùng để gợi ý bài ôn tập |
-| **Minh bạch về hệ thống/mô hình** | Có mô hình không, thực hiện nhiệm vụ nào, ai quản trị, hoạt động ở khâu nào? | Hệ thống tính điểm hỗ trợ học viên mỗi tuần |
-| **Giải thích kết quả** | Những yếu tố nào có liên quan đến kết quả cụ thể, và giới hạn của cách giải thích là gì? | “Gợi ý bài cơ bản vì các bài tiền đề chưa hoàn thành” |
-| **Khả năng kiểm tra và phản hồi** | Có thể tìm hiểu, sửa dữ liệu sai, đặt câu hỏi, yêu cầu xem xét lại ở đâu? | Gửi yêu cầu kiểm tra tiến độ đã ghi nhận |
-| **Trách nhiệm giải trình** | Ai sở hữu, ai xác minh, có biện pháp kiểm soát và bằng chứng gì? | Nhóm sản phẩm chịu trách nhiệm nội dung; nhóm ML theo dõi hiệu năng |
+| **Processing transparency** | What is collected, from where, why, which recipients, kept how long? | Completed lesson history used to suggest review modules |
+| **System/model transparency** | Is a model used, what task does it serve, who governs it, where does it run? | System computes weekly learner-support scores |
+| **Result explainability** | Which factors relate to a specific outcome, and what are explanation limits? | "Suggested basics because prerequisite lessons are incomplete" |
+| **Contestability and feedback** | Where can users inquire, fix wrong data, ask questions, or request review? | Submitting a progress-record verification request |
+| **Accountability** | Who owns it, who verifies it, what controls and evidence exist? | Product owns content; ML team tracks performance |
 
-Một trang thông báo có thể mô tả đúng việc dùng mô hình nhưng vẫn thiếu kênh phản hồi khi kết quả sai. Ngược lại, cung cấp biểu đồ giải thích phức tạp mà không nói rõ dữ liệu được chia sẻ cho ai cũng không đủ minh bạch.
+A notice may accurately state a model is used yet omit channels to contest wrong results. Conversely, showing complex explanation charts without disclosing who receives data still lacks transparency.
 
-### 2.3. Khả năng hiểu của con người khác khả năng quan sát kỹ thuật
+### 2.3. Human Comprehension Differs from Technical Observability
 
-Nhóm kỹ thuật có thể cần feature lineage, model version, thống kê kiểm thử và log dự đoán; người học thường cần hiểu **điều gì đang diễn ra, kết quả được dùng vào việc gì và có thể làm gì**.
+Technical teams may need feature lineage, model versions, test stats, and prediction logs; learners typically need to know **what is happening, what outputs are used for, and what they can do**.
 
-Không nên đưa cho người dùng một bảng vài trăm hệ số rồi coi là đã giải thích. Cũng không được che thông tin quan trọng bằng câu “thuật toán là bí mật thương mại”. Mức chi tiết phải cân nhắc tính hữu ích, nghĩa vụ áp dụng, an toàn hệ thống và quyền của những người khác.
+Never hand users a table of hundreds of coefficients and call it explained. Nor hide key facts behind "the algorithm is a trade secret." Detail levels must weigh usefulness, applicable obligations, system security, and others' rights.
 
-## 3. Bản đồ vòng đời của một mô hình phân tích dữ liệu cá nhân
+## 3. Lifecycle Map of a Personal Data Analytics Model
 
-Một mô hình có nhiều điểm xử lý dữ liệu, không chỉ ở lúc người dùng nhấn nút **Nhận gợi ý**.
+A model involves multiple data processing points, not just when a user clicks **Get Recommendations**.
 
 ~~~~mermaid
 flowchart TD
-    U[Người học] --> A[Ứng dụng / API]
-    A --> DB[(Hồ sơ, tiến độ, sự kiện)]
-    A --> T[(Telemetry / log)]
-    DB --> ETL[Trích xuất và chuẩn hóa]
+    U[Learner] --> A[Application / API]
+    A --> DB[(Profiles, progress, events)]
+    A --> T[(Telemetry / logs)]
+    DB --> ETL[Extract and normalize]
     T --> ETL
-    ETL --> FS[(Feature store / tập phân tích)]
-    FS --> TR[Huấn luyện / hiệu chỉnh]
-    TR --> REG[(Kho mô hình và phiên bản)]
-    REG --> INF[Phục vụ suy luận]
+    ETL --> FS[(Feature store / analytics set)]
+    FS --> TR[Train / calibrate]
+    TR --> REG[(Model and version registry)]
+    REG --> INF[Serve inference]
     FS --> INF
-    INF --> O[Điểm / gợi ý / nhãn]
-    O --> D[Người học hoặc người sử dụng kết quả]
-    O --> HIST[(Lịch sử dự đoán / cache)]
-    D --> FB[Phản hồi / sửa sai]
-    FB --> REV[Quy trình xem xét và cải thiện]
+    INF --> O[Score / suggestion / label]
+    O --> D[Learner or outcome user]
+    O --> HIST[(Prediction history / cache)]
+    D --> FB[Feedback / correction]
+    FB --> REV[Review and improvement process]
     REV --> TR
-    ETL -. Kiểm kê .-> MAP[Data inventory và trách nhiệm]
-    TR -. Kiểm kê .-> MAP
-    HIST -. Kiểm kê .-> MAP
+    ETL -. Inventory .-> MAP[Data inventory and accountability]
+    TR -. Inventory .-> MAP
+    HIST -. Inventory .-> MAP
 ~~~~
 
-Sơ đồ là ví dụ khái niệm. Hệ thống thực tế có thể có model API của nhà cung cấp, bộ nhớ đệm nhiều tầng, message queue, notebook, tệp export, công cụ giám sát, dữ liệu gắn nhãn do con người tạo và bản sao lưu.
+This diagram is conceptual. Live systems may add vendor model APIs, multi-tier caches, message queues, notebooks, file exports, monitoring tools, human-annotated labels, and backups.
 
-### 3.1. Mỗi công đoạn cần một câu hỏi minh bạch
+### 3.1. Every Stage Requires a Transparency Question
 
-| Công đoạn | Dữ liệu có thể xuất hiện | Câu hỏi cần trả lời |
+| Stage | Data That May Appear | Question to Answer |
 | --- | --- | --- |
-| **Thu thập** | Email, mục tiêu học, tiến độ, log, thiết bị | Nguồn nào, mục đích nào và người học có được thông tin phù hợp không? |
-| **Chuẩn bị** | Dữ liệu liên kết từ nhiều bảng; dữ liệu thiếu được điền | Có phát sinh liên kết ngoài mục đích dự kiến? Giá trị sai bị xử lý ra sao? |
-| **Tạo đặc trưng** | Số ngày không hoạt động, tỷ lệ làm bài, giờ học | Đặc trưng nào phản ánh hành vi thực và có thể nhạy cảm theo ngữ cảnh? |
-| **Huấn luyện** | Tập dữ liệu quá khứ, nhãn, bản snapshot | Dữ liệu của ai được dùng, được giữ bao lâu, có nguồn/nhãn thiên lệch không? |
-| **Đánh giá** | Điểm dự đoán và kết quả đúng/sai | Metric được tính trên tập nào, sai ở nhóm nào, có phản ánh cách dùng thật không? |
-| **Triển khai** | Input theo người học, mô hình phiên bản X, output | Ai được gọi model, ai thấy kết quả và có kiểm soát dùng tiếp không? |
-| **Sử dụng kết quả** | Danh sách gợi ý, nhãn hỗ trợ, điểm xếp hạng | Kết quả chỉ là gợi ý hay làm thay đổi cơ hội/quyền lợi của cá nhân? |
-| **Giám sát và cập nhật** | Log input/output, phản hồi, kiểm thử model drift | Log có chứa PII quá mức không; quyền sửa/xóa và retention thế nào? |
-| **Kết thúc** | Dataset, feature store, mô hình, cache, report, backup | Có quy trình kết thúc xử lý, xóa/hạn chế theo nghĩa vụ và xử lý dữ liệu đã truyền không? |
+| **Collection** | Email, goals, progress, logs, devices | Which sources, which purposes, and were learners properly informed? |
+| **Preparation** | Multi-table joins; imputed missing values | Did joins exceed intended purposes? How are bad values handled? |
+| **Feature engineering** | Days inactive, completion rate, study hours | Which features mirror real behavior and may be contextually sensitive? |
+| **Training** | Historical datasets, labels, snapshots | Whose data is used, retained how long, are sources/labels biased? |
+| **Evaluation** | Predicted scores and true/false outcomes | On which datasets are metrics computed, where do groups fail, does it match live use? |
+| **Deployment** | Per-learner inputs, model vX, outputs | Who invokes the model, who views outputs, are reuse controls enforced? |
+| **Outcome use** | Suggestion lists, support labels, rankings | Are outputs advisory only or altering individual opportunities/rights? |
+| **Monitoring & updates** | Input/output logs, feedback, drift tests | Do logs hoard excess PII; how are fixes/deletion/retention handled? |
+| **Decommissioning** | Datasets, feature stores, models, caches, reports, backups | Are end-of-processing, deletion/restriction per duties, and transferred data handled? |
 
-Không thể suy từ **“model không lưu email”** rằng toàn bộ pipeline không xử lý dữ liệu cá nhân. Đầu vào, mã tham chiếu, feature store, log và kết quả gắn với tài khoản có thể vẫn nhận diện cá nhân.
+Never infer from **"the model doesn't store emails"** that the pipeline processes no personal data. Inputs, reference keys, feature stores, logs, and account-linked outputs may still identify individuals.
 
-## 4. Cần minh bạch về mục đích nào?
+## 4. Which Purposes Require Transparency?
 
-Đôi khi cùng một dòng dữ liệu có thể phục vụ nhiều hoạt động:
+Sometimes a single data row serves multiple activities:
 
-1. **Lưu tiến độ:** giúp người học tiếp tục từ bài gần nhất.
-2. **Thống kê nội dung:** tính số lượt hoàn thành để cải thiện tài liệu.
-3. **Gợi ý bài học:** chọn bài tiếp theo dựa trên lịch sử học.
-4. **Xác định người cần hỗ trợ:** tạo điểm để giảng viên ưu tiên liên hệ.
-5. **Tiếp thị sản phẩm:** phân nhóm người học để gửi quảng bá khóa học khác.
+1. **Saving progress:** helping learners resume from their last lesson.
+2. **Content metrics:** counting completions to improve materials.
+3. **Lesson recommendations:** picking next modules from history.
+4. **Identifying support needs:** scoring to help instructors prioritize outreach.
+5. **Product marketing:** segmenting learners to advertise other courses.
 
-Các mục đích này khác nhau về **hệ quả, bên nhận, dữ liệu cần thiết và điều kiện xử lý**. Không nên gộp chúng vào cụm “nâng cao trải nghiệm”, rồi cho mọi mô hình cùng đọc toàn bộ dữ liệu.
+These purposes differ in **consequences, recipients, needed data, and processing conditions**. Never lump them under "enhance experience" and let every model read all data indiscriminately.
 
-### 4.1. Bảng ánh xạ purpose × model × recipient
+### 4.1. Purpose × Model × Recipient Mapping Table
 
-| Mục đích | Đầu vào có thể cần | Đầu ra | Người nhận | Cần giải thích điều gì? |
+| Purpose | Potentially Needed Inputs | Output | Recipients | What Must Be Explained? |
 | --- | --- | --- | --- | --- |
-| Gợi ý bài ôn | Bài đã hoàn thành, chủ đề muốn học | Danh sách bài tiếp theo | Người học | Tại sao gợi ý, có thể bỏ qua hoặc phản hồi ra sao? |
-| Đo hiệu quả nội dung | Số lượt bắt đầu/hoàn thành theo bài | Tỷ lệ theo nhóm | Đội nội dung | Phạm vi tổng hợp, nguy cơ nhóm quá nhỏ, có dùng dữ liệu định danh thô không? |
-| Hỗ trợ sớm | Khoảng không hoạt động, tiến độ, tín hiệu liên quan | Điểm hỗ trợ có độ bất định | Giảng viên/cố vấn được phân quyền | Là dự đoán, không phải sự thật về thái độ; ai được xem và cách xem xét lại? |
-| Gửi quảng bá | Đặc điểm người nhận đủ điều kiện và tín hiệu được phép | Phân nhóm hoặc danh sách nhận | Đội marketing/nhà cung cấp gửi | Mục đích khác, điều kiện và lựa chọn riêng, rủi ro dùng tiếp |
+| Suggest review lessons | Completed lessons, chosen topics | Next-lesson list | Learner | Why suggested; how to dismiss or give feedback? |
+| Measure content efficacy | Per-lesson start/finish counts | Group rates | Content team | Aggregation scope, small-group risk, whether raw identifiers enter? |
+| Early outreach | Inactivity gaps, progress, relevant signals | Uncertain support score | Authorized instructors/advisors | It is a prediction, not an attitude fact; who views and how to review? |
+| Promotional outreach | Eligible traits and permitted signals | Segments or recipient lists | Marketing team / sender vendor | Distinct purpose, separate conditions/choices, reuse risks |
 
-Việc một mô hình được xây dựng cho **gợi ý bài ôn** không mặc nhiên cho phép tái sử dụng output làm thước đo đánh giá học viên hoặc lọc người để quảng cáo.
+Building a model for **review suggestions** never automatically permits reusing its outputs to grade learners or filter marketing targets.
 
-### 4.2. Phân biệt mục đích được thông báo và cách hệ thống thực thi
+### 4.2. Distinguish Disclosed Purpose from Live Execution
 
-Nếu sản phẩm thông báo “gợi ý dành riêng cho bạn”, nhưng backend còn gửi cùng điểm gợi ý tới bảng xếp hạng công khai, thông báo là thiếu hoặc sai. Nếu lời giới thiệu nói chỉ sử dụng tiến độ, trong khi model còn dùng dữ liệu vị trí hay nội dung câu trả lời tự do, phải rà soát cả **data map** và **câu chữ**.
+If a product claims "suggestions just for you," while the backend pushes those same scores to a public leaderboard, the notice is incomplete or false. If intros claim only progress is used while models read location or free-text answers, audit both **data maps** and **copy**.
 
-**Nguyên tắc:** mỗi tuyên bố có phạm vi và bằng chứng về luồng dữ liệu thực tế; không chuyển lời hứa về mô hình từ tài liệu quảng bá thành căn cứ pháp lý.
+**Principle:** every claim needs defined scope and live flow evidence; never treat marketing promises about models as legal grounds.
 
-## 5. Dữ liệu đầu vào và đặc trưng: những điều dễ bị bỏ sót
+## 5. Inputs and Features: Commonly Overlooked Details
 
-### 5.1. Dữ liệu do cá nhân cung cấp, dữ liệu quan sát và dữ liệu suy luận
+### 5.1. Provided, Observed, and Inferred Data
 
-| Nhóm | Ví dụ | Rủi ro minh bạch |
+| Category | Example | Transparency Risk |
 | --- | --- | --- |
-| **Do người học cung cấp** | Mục tiêu học, câu trả lời, lựa chọn chương trình | Có thể dùng cho mục đích mới mà người học không lường trước |
-| **Hệ thống quan sát** | Thời điểm hoạt động, số lần mở bài, thiết bị, tương tác | Người học có thể không biết độ chi tiết và tần suất thu |
-| **Từ nguồn khác** | Trạng thái thanh toán hoặc thông tin từ tích hợp | Không rõ nơi xuất phát và phạm vi chia sẻ |
-| **Dẫn xuất** | Số ngày không hoạt động, trung bình điểm luyện tập | Dữ liệu mới vẫn có thể liên kết cá nhân |
-| **Suy luận** | Điểm nguy cơ ngừng học, chủ đề ưa thích | Dễ bị hiểu như kết luận chắc chắn và dùng cho mục đích khác |
+| **Learner-provided** | Study goals, answers, program choices | May be repurposed unexpectedly |
+| **System-observed** | Active timestamps, lesson opens, devices, clicks | Learners may not realize granularity and frequency |
+| **External sources** | Payment status or integration feeds | Unclear origin and sharing boundaries |
+| **Derived** | Days inactive, average quiz scores | New data remains linkable to individuals |
+| **Inferred** | Dropout risk score, inferred interests | Easily mistaken for certainty and reused elsewhere |
 
-Một đặc trưng tưởng như vô hại có thể là dấu hiệu gián tiếp của điều nhạy cảm. Ví dụ lịch truy cập đêm muộn có thể liên quan lịch làm việc hoặc hoàn cảnh cá nhân; không được suy ra người học “thiếu kỷ luật” chỉ từ một mẫu hành vi.
+Seemingly harmless features can act as indirect indicators of sensitive conditions. Late-night logins might reflect shift work or family duties; never infer a learner "lacks discipline" from one behavioral pattern.
 
-### 5.2. Đặc trưng thay thế (proxy)
+### 5.2. Proxy Variables
 
-Một mô hình có thể không thu trường nhạy cảm trực tiếp nhưng vẫn có đặc trưng tương quan mạnh với đặc điểm cá nhân hoặc hoàn cảnh được bảo vệ. Ví dụ khu vực địa lý, loại thiết bị, khung giờ sử dụng hoặc lịch sử tương tác có thể đóng vai trò proxy.
+Models may exclude direct sensitive fields yet include features strongly correlating with personal traits or protected circumstances. Geographic areas, device types, active hours, or interaction histories can act as proxies.
 
-Điều này dẫn đến hai câu hỏi:
+This prompts two questions:
 
-1. **Tính cần thiết:** đặc trưng có thực sự phục vụ mục đích hay chỉ làm tăng hiệu năng một chút với rủi ro lớn?
-2. **Tác động:** kết quả hoặc sai lệch có khác nhau giữa những nhóm người dùng, làm bất lợi cho một nhóm nào không?
+1. **Necessity:** does the feature genuinely serve the task, or merely add slight accuracy with steep risk?
+2. **Impact:** do outcomes or errors diverge across user groups, disadvantaging anyone?
 
-Không thể kết luận mô hình công bằng chỉ vì đã loại khỏi dataset một trường có tính nhạy cảm.
+Never conclude a model is fair solely because one sensitive column was dropped from the dataset.
 
-### 5.3. Giả danh và ẩn danh
+### 5.3. Pseudonymization vs. Anonymization
 
-Thay email bằng mã tài khoản không tự làm dữ liệu ẩn danh nếu mã có thể liên kết ngược. Ngay cả báo cáo tổng hợp có thể cho phép suy ra cá nhân khi nhóm rất nhỏ hoặc nhiều lần lọc kết hợp. Khi cần dùng thuật ngữ **ẩn danh**, phải đánh giá khả năng tái nhận diện theo bối cảnh, phương pháp và điều kiện áp dụng.
+Replacing emails with account IDs does not anonymize data if keys still link back. Even aggregate reports can reveal individuals in tiny cohorts or overlapping filters. When claiming **anonymity**, assess re-identification risks against context, methods, and applicable rules.
 
-## 6. Giải thích một kết quả mô hình: mức nào là hữu ích?
+## 6. Explaining a Model Result: What Level Is Helpful?
 
-Không phải ai cũng cần mã nguồn hoặc toàn bộ trọng số. Một giải thích thường hữu ích khi cho người bị ảnh hưởng biết:
+Not everyone needs source code or full weights. An explanation typically helps when showing affected people:
 
-- **Kết quả là gì:** điểm, gợi ý, nhóm hay quyết định?
-- **Dùng vào việc gì:** thay đổi thứ tự bài học hay làm phát sinh một hành động có ảnh hưởng lớn?
-- **Những nhóm yếu tố nào đóng góp:** ví dụ bài tiền đề chưa hoàn thành, tiến độ gần đây, mục tiêu đã chọn.
-- **Bất định và giới hạn:** dự đoán có thể sai, dữ liệu trễ hoặc không phản ánh hoàn cảnh cá nhân.
-- **Cách can thiệp:** cập nhật dữ liệu, phản hồi, yêu cầu xem xét lại theo quyền và quy trình áp dụng.
+- **What the outcome is:** score, suggestion, segment, or decision?
+- **What it is used for:** reordering lessons or triggering high-impact actions?
+- **Which factor groups contributed:** e.g., incomplete prerequisites, recent progress, selected goals.
+- **Uncertainty and limits:** predictions can err, lag behind syncs, or miss personal context.
+- **How to intervene:** update data, provide feedback, or request review per applicable rights and workflows.
 
-### 6.1. Giải thích ở cấp hệ thống (global)
+### 6.1. System-Level (Global) Explanations
 
-Giải thích toàn cục mô tả **mô hình thường dùng những loại tín hiệu nào**, được huấn luyện/đánh giá cho nhiệm vụ gì, các giới hạn và cách theo dõi. Ví dụ:
+Global explanations describe **which signal types models generally use**, what task they were trained/tested for, limits, and monitoring. Example:
 
-> “Hệ thống gợi ý bài ôn dựa trên mục tiêu bạn chọn và những bài bạn đã hoàn thành. Đây là công cụ gợi ý nội dung, không phải chứng nhận năng lực.”
+> "The system recommends review lessons based on your chosen goals and completed lessons. This is a content-discovery tool, not a competency certification."
 
-Câu đó giúp định hướng chung nhưng chưa giải thích tại sao một bài cụ thể được xếp đầu tiên.
+This orients users generally yet does not explain why a specific lesson ranked first.
 
-### 6.2. Giải thích ở cấp kết quả (local)
+### 6.2. Result-Level (Local) Explanations
 
-Giải thích cục bộ nhắm vào một dự đoán hoặc gợi ý cụ thể:
+Local explanations target one specific prediction or suggestion:
 
-> “Bài ‘Phân số cơ bản’ được gợi ý vì bài tiền đề chưa được đánh dấu hoàn thành và bạn đã chọn mục tiêu ôn tập toán.”
+> "'Basic Fractions' was recommended because its prerequisite is not yet marked complete and you selected math review goals."
 
-Giải thích này chỉ phù hợp nếu các điều kiện thực sự tác động đến hệ thống gợi ý. Không tạo một câu “vì bạn thích môn này” nếu mô hình không sử dụng lựa chọn sở thích.
+This phrasing is valid only if those conditions actually drove the recommender. Never emit "because you enjoy this subject" if the model never used interest selections.
 
-### 6.3. Không đồng nhất các kiểu giải thích
+### 6.3. Do Not Equate Explanation Styles
 
-| Kiểu giải thích | Có thể hữu ích cho | Giới hạn phải nói rõ |
+| Explanation Style | Helpful For | Limits to State Clearly |
 | --- | --- | --- |
-| **Quy tắc minh bạch** | “Chưa hoàn thành bài tiền đề thì gợi ý ôn bài đó” | Có thể không mô tả đủ khi còn các quy tắc khác |
-| **Mô tả nhóm đặc trưng** | Người dùng biết dữ liệu nào ảnh hưởng tới gợi ý | Không giải thích độ lớn tác động cho trường hợp cụ thể |
-| **Feature importance** | Nhóm phát triển hiểu biến liên quan nhiều tới dự đoán trong một cách đo | Không chứng minh quan hệ nhân quả hoặc tính hợp lệ của việc dùng biến |
-| **Giải thích kiểu SHAP/LIME** | Phân tích đóng góp ước lượng của đặc trưng trong mô hình/điểm dự đoán | Phụ thuộc phương pháp, tập nền, biến tương quan, độ ổn định; không tự là nguyên nhân thực |
-| **Phản thực tế (counterfactual)** | Giúp hình dung điều kiện đầu vào nào có thể thay đổi đầu ra trong mô hình | Có thể đưa ra thay đổi không khả thi, không công bằng hoặc không bảo đảm kết quả đời thực |
-| **Lý do do người phụ trách ghi** | Giải thích quyết định vận hành và trách nhiệm của con người | Có thể khác với lý do mô hình gợi ý; cần tách nguồn quyết định |
+| **Transparent rules** | "Suggest review if prerequisite incomplete" | May under-explain when extra rules interact |
+| **Feature-group descriptions** | Letting users see which data shapes suggestions | Does not quantify exact weight in one specific case |
+| **Feature importance** | Helping devs see which variables correlate under one metric | Does not prove causality or valid variable usage |
+| **SHAP/LIME-style attributions** | Estimating local contributions in models/scores | Depends on method, background set, correlated vars, stability; not true causation |
+| **Counterfactuals** | Showing hypothetical input shifts changing model output | May propose infeasible, unfair, or non-causal changes |
+| **Human-written reasons** | Explaining operational decisions and human accountability | May differ from model cues; separate decision origins |
 
-**Không tự suy rằng càng phức tạp càng giải thích tốt.** Việc trình bày một biểu đồ kỹ thuật không phải bằng chứng rằng người đọc hiểu và có thể phản hồi.
+**Never assume complexity equals better explainability.** Rendering technical charts does not prove readers understand or can respond.
 
-### 6.4. Tương quan không phải nhân quả
+### 6.4. Correlation Is Not Causation
 
-Giả sử mô hình dự đoán người thường đăng nhập lúc 23 giờ có tỷ lệ hoàn thành thấp hơn. Điều đó **không chứng minh** việc đăng nhập muộn gây ra việc học kém; có thể có yếu tố khác như lịch làm việc hoặc nội dung khóa học.
+Suppose a model finds 11 p.m. logins correlate with lower completion. That **does not prove** late logins cause poorer learning; shift work or course difficulty may be responsible.
 
-Một giải thích có trách nhiệm không nên viết:
+Responsible explanations avoid:
 
-> “Bạn có nguy cơ bỏ học vì bạn thiếu kỷ luật và học quá muộn.”
+> "You are at risk of dropping out because you lack discipline and study too late."
 
-Thay vào đó, cần xác định tính đúng đắn của đặc trưng, mức tác động được quan sát trong mô hình và giới hạn của suy luận:
+Instead, verify feature accuracy, observed model contribution, and inference bounds:
 
-> “Mô hình ghi nhận hoạt động học gần đây của tài khoản thấp hơn so với giai đoạn trước; đây là tín hiệu có thể chưa phản ánh đầy đủ hoàn cảnh của bạn.”
+> "The model noted lower recent learning activity on your account compared to earlier periods; this signal may not reflect your full situation."
 
-Nếu sản phẩm sử dụng thông tin này để đề nghị hỗ trợ, nên giải thích đây là **gợi ý có thể sai**, không phải kết luận về phẩm chất.
+If used to offer support, frame it as a **fallible suggestion**, not a character verdict.
 
-## 7. Hiểu đúng về chỉ số hiệu năng và mức độ chắc chắn
+## 7. Understanding Performance Metrics and Certainty
 
-Thông điệp “mô hình chính xác 90%” có thể gây hiểu nhầm nếu không biết cách đo. Metric cần được giải thích theo nhiệm vụ, tập đánh giá và cách sử dụng kết quả.
+Claiming "our model is 90% accurate" misleads without measurement context. Metrics must reflect task, evaluation dataset, and how outputs are applied.
 
-### 7.1. Ví dụ dự đoán người cần hỗ trợ
+### 7.1. Support-Need Prediction Example
 
-Giả sử có 100 người học; 10 người thực sự gặp khó khăn theo nhãn kiểm chứng, 90 người còn lại không. Một mô hình **luôn dự đoán không có ai gặp khó khăn** đạt tỷ lệ đúng tổng thể 90% nhưng bỏ sót cả 10 người cần hỗ trợ.
+Suppose 100 learners exist; 10 genuinely struggle per validation labels, 90 do not. A model **always predicting nobody struggles** hits 90% overall accuracy while missing all 10 learners needing help.
 
-Vì vậy, cùng với **accuracy**, cần xem xét những chỉ số phù hợp như:
+Alongside **accuracy**, inspect appropriate metrics:
 
-- **Precision:** trong số người được gắn nhãn cần hỗ trợ, bao nhiêu người thật sự thuộc nhóm được xác định theo nhãn đánh giá?
-- **Recall:** trong số người thật sự cần hỗ trợ theo nhãn, mô hình phát hiện được bao nhiêu?
-- **False positive / false negative:** ai có thể bị đánh dấu sai hoặc bỏ sót, hậu quả là gì?
-- **Calibration:** một điểm xác suất có phản ánh tần suất thực tế trong điều kiện đánh giá tương ứng không?
-- **Hiệu năng theo nhóm và theo thời gian:** mô hình có suy giảm hay khác biệt đáng kể ở những nhóm dữ liệu, khóa học, ngữ cảnh sử dụng khác không?
+- **Precision:** among those flagged for support, how many truly matched the evaluation label?
+- **Recall:** among those truly needing support per labels, how many did the model catch?
+- **False positives / false negatives:** who gets mislabeled or missed, and what follows?
+- **Calibration:** does a predicted probability match real-world frequency under test conditions?
+- **Per-group and temporal performance:** does quality drop or diverge across demographics, courses, or contexts?
 
-Ngay cả khi metric tốt, **nhãn gốc** cũng có thể thiếu khách quan: “nguy cơ bỏ học” có thể bị đo bằng số ngày không đăng nhập, trong khi người dùng vẫn học ngoại tuyến. Đó là vấn đề định nghĩa nhiệm vụ và chất lượng dữ liệu, không chỉ tối ưu thuật toán.
+Even with strong metrics, **ground-truth labels** may lack objectivity: measuring "dropout risk" via missed logins misses learners studying offline. That is a problem definition and data-quality flaw, not an algorithm tuning issue.
 
-### 7.2. Diễn đạt xác suất
+### 7.2. Phrasing Probabilities
 
-Nếu mô hình xuất **0,72**, không nên tự gọi đó là **“72% chắc chắn người học sẽ bỏ học”** nếu điểm chỉ là score chưa được hiệu chỉnh thành xác suất và đánh giá thích hợp. Cần nói đúng bản chất của số đo, nhóm so sánh, thời gian dự báo và mức độ bất định.
+If a model outputs **0.72**, never call it **"72% certain the learner will drop out"** if the value is an uncalibrated raw score. State accurately what the measure represents, reference cohorts, forecast horizon, and uncertainty.
 
-Người sử dụng kết quả cũng cần được nhắc rằng một dự đoán **không phải sự thật đã quan sát**, và ngưỡng gắn nhãn là quyết định thiết kế có thể làm thay đổi số người bị đánh dấu.
+Outcome users also need reminders that predictions are **not observed facts**, and classification thresholds are design choices shifting who gets flagged.
 
-## 8. Quyết định tự động và tác động đối với cá nhân
+## 8. Automated Decisions and Impacts on Individuals
 
-Một mô hình gợi ý bài học ít tác động có thể cần cách giải thích khác với mô hình tự động chặn đăng ký khóa học, điều chỉnh học phí hoặc đánh giá người học.
+A low-impact lesson recommender requires different explainability than models auto-blocking course enrollments, adjusting tuition, or grading learners.
 
-| Cách dùng | Hệ quả có thể có | Yêu cầu thiết kế cần xem xét |
+| Usage | Possible Consequence | Design Requirements to Consider |
 | --- | --- | --- |
-| Gợi ý bài ôn | Người học thấy thứ tự nội dung khác | Giải thích đơn giản, khả năng bỏ qua và phản hồi khi cần |
-| Tín hiệu cho cố vấn | Người học có thể được liên hệ hỗ trợ | Giới hạn người xem, giải thích ý nghĩa nhãn, tránh gắn định kiến |
-| Tự động phân nhóm để tiếp thị | Người học nhận nội dung quảng bá khác nhau | Mục đích mới, điều kiện xử lý, lựa chọn, bên nhận và đánh giá tác động |
-| Quyết định hạn chế cơ hội học | Có thể ảnh hưởng đến quyền lợi/cơ hội | Đánh giá nghiêm ngặt căn cứ, độ tin cậy, tính công bằng và yêu cầu bảo vệ bổ sung |
+| Review lesson suggestions | Learners see altered content order | Simple explanation, ability to dismiss and give feedback |
+| Advisor cues | Learners may receive support outreach | Limit viewers, explain label meaning, prevent prejudice |
+| Auto-segmentation for ads | Learners receive differing promos | New purpose, processing conditions, choices, recipients, impact review |
+| Decisions restricting access | Can affect rights/opportunities | Strict checks on basis, reliability, fairness, added safeguards |
 
-### 8.1. Phân biệt công cụ hỗ trợ và quyết định của con người
+### 8.1. Distinguish Decision-Support Tools from Human Decisions
 
-**Có người trong quy trình** không tự bảo đảm rằng quyết định không còn mang tính tự động hoặc rủi ro thấp. Nếu con người chỉ bấm **Duyệt** mà không hiểu kết quả, không có quyền thay đổi hoặc luôn chấp nhận gợi ý, sự giám sát có thể chỉ là hình thức.
+Having a **human in the loop** does not guarantee decisions are non-automated or low-risk. If humans blindly click **Approve** without understanding outputs, holding authority to override, or regularly rubber-stamping suggestions, oversight may be nominal.
 
-Cần xác định:
+Clarify:
 
-1. Ai được quyền xem đầu ra và thực hiện hành động?
-2. Người đó có đủ thông tin, thời gian, năng lực và quyền để bác bỏ mô hình không?
-3. Việc bác bỏ, sửa sai có được ghi nhận và làm thay đổi kết quả thực tế không?
-4. Người có dữ liệu có thể hỏi, phản hồi, cung cấp thông tin bổ sung hoặc yêu cầu xem xét theo quyền áp dụng ở đâu?
+1. Who is authorized to view outputs and act?
+2. Do they have info, time, training, and authority to overrule the model?
+3. Are overrides/corrections logged and reflected in real outcomes?
+4. Where can data subjects inquire, respond, add context, or request review under applicable rights?
 
-Các nghĩa vụ đặc biệt đối với quyết định tự động, lập hồ sơ hoặc giải thích **phụ thuộc pháp luật, phạm vi và hệ quả thực tế**. Không khẳng định rằng mọi mô hình AI ở mọi quốc gia đều phải cung cấp cùng một kiểu giải thích hay rằng luôn có quyền từ chối trong mọi trường hợp.
+Special duties regarding automated decisions, profiling, or explanations **depend on law, scope, and actual consequences**. Never assert every AI model worldwide owes identical explanations or guarantees unconditional opt-outs.
 
-### 8.2. Không đánh đồng “AI hỗ trợ” với “không có tác động”
+### 8.2. Do Not Equate "AI-Assisted" with "Zero Impact"
 
-Một điểm “chỉ để tham khảo” vẫn có thể ảnh hưởng đến cách người phụ trách nhìn nhận cá nhân. Vì vậy phải kiểm tra **quy trình sử dụng thực tế**, không chỉ nhãn trong giao diện.
+An "advisory only" score can still anchor how staff perceive individuals. Inspect **live operational workflows**, not just UI disclaimers.
 
-## 9. Cách giải thích theo từng đối tượng
+## 9. Audience-Specific Explanations
 
-Thông tin minh bạch cần đáp ứng nhiều đối tượng, nhưng tránh đưa toàn bộ hồ sơ kỹ thuật lên giao diện cho mọi người.
+Transparency must serve multiple audiences without dumping raw engineering docs onto public UIs.
 
-| Người đọc | Cần biết | Định dạng hữu ích |
+| Reader | Needs to Know | Helpful Format |
 | --- | --- | --- |
-| **Người có dữ liệu** | Dữ liệu nào được dùng, mục đích, kết quả ảnh hưởng ra sao, quyền/lựa chọn và cách phản hồi | Câu ngắn trong tính năng, phần giải thích, thông báo chi tiết |
-| **Người dùng kết quả trong nghiệp vụ** | Ý nghĩa score, sai số, mức tin cậy, phạm vi được phép sử dụng, điều không được kết luận | Hướng dẫn vận hành, ví dụ đúng/sai, cảnh báo khi thao tác |
-| **Đội phát triển và dữ liệu** | Dataset, pipeline, features, nhãn, metric, drift, version, kiểm thử và retention | Model card, data sheet, nhật ký thay đổi, dashboard kỹ thuật |
-| **Privacy/Legal/Security** | Mục đích, cơ sở, nguồn, bên nhận, tác động, nghĩa vụ, bản sao, quyền và kiểm soát | Data inventory, PIA/DPIA, policy, evidence register |
-| **Kiểm toán/giám sát có thẩm quyền** | Khả năng tái dựng quyết định, bằng chứng đánh giá, quyền truy cập, hồ sơ ngoại lệ | Tài liệu có kiểm soát, hồ sơ phiên bản và kết quả kiểm tra |
+| **Data subjects** | Which data, purpose, how outputs affect them, rights/choices, feedback paths | Short inline copy, expandable explainers, detailed notices |
+| **Internal business users** | Score meaning, error rates, confidence, permitted uses, disallowed conclusions | Operational guides, do/don't examples, inline warnings |
+| **Engineering and data teams** | Datasets, pipelines, features, labels, metrics, drift, versions, tests, retention | Model cards, data sheets, changelogs, technical dashboards |
+| **Privacy/Legal/Security** | Purpose, basis, sources, recipients, impacts, duties, copies, rights, controls | Data inventory, PIA/DPIA, policies, evidence registers |
+| **Authorized auditors/regulators** | Reproducibility of decisions, review evidence, permissions, exception logs | Controlled docs, version records, check results |
 
-Một thiết kế tốt có thể dùng **thông tin theo lớp**:
+Good design uses **layered information**:
 
-**Lớp 1:** “Chúng tôi gợi ý bài tiếp theo dựa trên tiến độ của bạn.”  
-**Lớp 2:** “Những nhóm dữ liệu nào được dùng, gợi ý có thể sai như thế nào và bạn phản hồi ở đâu.”  
-**Lớp 3:** “Thông báo xử lý đầy đủ, bên nhận, điều kiện, thời hạn, quyền và thông tin chi tiết được yêu cầu.”
+**Layer 1:** "We suggest next lessons based on your progress."  
+**Layer 2:** "Which data categories are used, how suggestions may err, and where to give feedback."  
+**Layer 3:** "Full processing notice, recipients, conditions, retention, rights, and required details."
 
-Các lớp phải **nhất quán**; phần ngắn không được nói “chỉ dùng trong tài khoản” nếu phần vận hành cho thấy kết quả còn được chia sẻ cho bên khác.
+Layers must stay **consistent**; short layers cannot say "used only inside your account" if live systems share outputs externally.
 
-## 10. Mẫu minh bạch về mô hình: Model card + Data card
+## 10. Model Transparency Templates: Model Card + Data Card
 
-Model card là cách ghi nhận **mục đích, nguồn dữ liệu, giới hạn, kiểm thử, nhóm người dùng và trách nhiệm**. Đây là công cụ hỗ trợ quản trị, không phải văn bản tự chứng nhận tuân thủ pháp luật.
+Model cards capture **purpose, data sources, limits, tests, user groups, and accountability**. They support governance—never self-certifying legal compliance.
 
-### 10.1. Các trường nên có
+### 10.1. Recommended Fields
 
-| Nhóm thông tin | Nội dung cần xác định |
+| Information Group | Contents to Define |
 | --- | --- |
-| **Định danh và sở hữu** | Mã mô hình, phiên bản, chủ sở hữu nghiệp vụ và kỹ thuật |
-| **Mục đích được phép** | Nhiệm vụ mô hình và điều **không** được dùng kết quả để làm |
-| **Đối tượng và tác động** | Ai có dữ liệu, ai sử dụng kết quả, hệ quả đối với cá nhân |
-| **Nguồn và đặc trưng** | Trường, nguồn dữ liệu, khoảng thời gian, cách kết hợp và loại thông tin nhạy cảm |
-| **Nhãn/đầu ra** | Định nghĩa score, nhãn, xác suất, ngưỡng và ý nghĩa thực |
-| **Huấn luyện và đánh giá** | Dataset/snapshot, cách phân chia tập, thời gian, metric, giới hạn |
-| **Độ tin cậy và sai lệch** | Tình huống lỗi, nhóm có hiệu năng khác biệt, các thay đổi dữ liệu |
-| **Bên nhận và quyền** | Người và dịch vụ được xem, API, bản xuất và chia sẻ tiếp |
-| **Vòng đời** | Thời hạn/tiêu chí lưu dữ liệu thô, feature, log, output và model artifacts |
-| **Minh bạch và quyền** | Thông báo, đường phản hồi, xử lý sửa dữ liệu và yêu cầu liên quan |
-| **Giám sát** | Drift, incident, thay đổi mô hình, người duyệt và điểm kích hoạt xem xét lại |
+| **Identity & ownership** | Model ID, version, business and technical owners |
+| **Permitted purposes** | Model task and what outputs must **not** be used for |
+| **Subjects & impacts** | Whose data, who uses outputs, individual consequences |
+| **Sources & features** | Fields, data sources, time windows, joins, sensitive categories |
+| **Labels/outputs** | Definitions of scores, labels, probabilities, thresholds, real meaning |
+| **Training & evaluation** | Datasets/snapshots, splits, dates, metrics, limits |
+| **Reliability & bias** | Failure modes, group disparities, data shifts |
+| **Recipients & access** | Authorized people/services, APIs, exports, onward sharing |
+| **Lifecycle** | Retention/criteria for raw data, features, logs, outputs, model artifacts |
+| **Transparency & rights** | Notices, feedback paths, data correction, rights handling |
+| **Monitoring** | Drift, incidents, model updates, approvers, review triggers |
 
-### 10.2. Ví dụ model card nội bộ
+### 10.2. Internal Model Card Example
 
 ~~~~yaml
 model:
@@ -339,278 +339,278 @@ model:
   actual_runtime_verified: false
 ~~~~
 
-Các trường **pending** và **false** rất quan trọng: tài liệu chỉ là bản mẫu chưa được kiểm chứng. Không nên điền một tên quy định, thời hạn hoặc kết quả hiệu năng tưởng tượng để khiến hồ sơ trông hoàn tất.
+Fields marked **`pending`** and **`false`** matter greatly: this template is unverified draft material. Never invent regulatory names, retention days, or performance scores just to make a record look finished.
 
-### 10.3. Ví dụ data card cho đặc trưng
+### 10.3. Feature Data Card Example
 
-| Feature | Nguồn | Mục đích | Độ nhạy cảm tiềm tàng | Điều cần kiểm tra |
+| Feature | Source | Purpose | Potential Sensitivity | What to Check |
 | --- | --- | --- | --- | --- |
-| **completed_lesson_count** | Bảng tiến độ theo tài khoản | Gợi ý bài ôn | Có thể phản ánh hành vi học | Có tính đúng khi học ngoại tuyến? |
-| **days_since_activity** | Timestamp hoạt động | Hỗ trợ tiếp tục học | Có thể liên quan hoàn cảnh cá nhân | Không diễn giải thành sự thiếu cố gắng |
-| **practice_accuracy** | Bài luyện tập | Tìm chủ đề cần ôn | Có thể sai vì nội dung đánh giá | Cách tính và đối tượng phù hợp? |
-| **device_category** | Telemetry | Chưa rõ | Có thể là proxy hoàn cảnh | Có thật sự cần cho gợi ý? |
+| **`completed_lesson_count`** | Account progress table | Review suggestions | Reflects learning behavior | Accurate when studying offline? |
+| **`days_since_activity`** | Activity timestamps | Resume-study nudges | May correlate with personal circumstances | Never frame as lack of effort |
+| **`practice_accuracy`** | Practice exercises | Find review topics | Can err due to test design | Calculation method and suitable audience? |
+| **`device_category`** | Telemetry | Unclear | Potential proxy for personal circumstances | Genuinely needed for suggestions? |
 
-Nếu không giải thích được vì sao cần một feature, hãy cân nhắc **loại bỏ hoặc giảm độ chi tiết** trước khi hợp thức hóa bằng lời mô tả dài.
+If you cannot justify why a feature is needed, consider **dropping or coarsening it** before writing lengthy rationales.
 
-## 11. Tối thiểu hóa dữ liệu trong phân tích và ML
+## 11. Data Minimization in Analytics and ML
 
-Đào tạo một mô hình có thể tạo động lực gom càng nhiều dữ liệu càng tốt. Nhưng dữ liệu nhiều hơn không mặc nhiên là dữ liệu phù hợp hơn.
+Model training creates temptation to hoard maximum data. More data does not automatically mean more appropriate data.
 
-### 11.1. Giảm theo mục đích và độ chi tiết
+### 11.1. Minimize by Purpose and Granularity
 
-- Chỉ thu thập trường phục vụ nhiệm vụ đã xác định, có cơ sở/điều kiện xử lý phù hợp.
-- Tránh phát **toàn bộ hồ sơ** vào event stream khi consumer chỉ cần ID bài và trạng thái hoàn thành.
-- Cân nhắc tổng hợp theo ngày thay vì ghi timestamp chính xác nếu nhiệm vụ không cần độ chi tiết đó.
-- Tách dữ liệu thô phục vụ xử lý được phép khỏi báo cáo tổng hợp cho nhiều người xem.
-- Kiểm soát notebook, bản xuất, snapshot, feature store, log dự đoán và bản sao ở nhà cung cấp.
-- Không giữ lịch sử input/output vô thời hạn chỉ vì “để huấn luyện sau”.
+- Collect only fields serving defined tasks with proper processing bases/conditions.
+- Avoid pushing **entire profiles** onto event streams when consumers need only lesson ID and completion status.
+- Consider daily aggregates instead of exact timestamps if tasks do not need precision.
+- Separate raw data for authorized processing from aggregated reports viewed widely.
+- Govern notebooks, exports, snapshots, feature stores, prediction logs, and vendor copies.
+- Never keep input/output histories forever just "for future training."
 
-### 11.2. Minh bạch về dữ liệu dùng để huấn luyện
+### 11.2. Transparency Regarding Training Data
 
-Người dùng có thể hiểu “dùng tiến độ để gợi ý” là xử lý ở thời điểm sử dụng, nhưng hệ thống còn có thể **huấn luyện lại mô hình từ lịch sử của nhiều người**.
+Users may interpret "use progress to recommend" as real-time inference, yet systems may also **retrain models on multi-user histories**.
 
-Hai hoạt động này có thể khác về dữ liệu, mục đích, bên nhận, thời gian lưu và tác động. Cần đánh giá và thông báo đúng về chúng theo yêu cầu áp dụng, thay vì mặc định mọi người đã đồng ý với bất kỳ việc dùng lại dữ liệu nào cho AI.
+These two activities can differ in data, purpose, recipients, retention, and impact. Assess and disclose them properly per applicable rules, rather than assuming everyone consented to arbitrary AI reuse.
 
-### 11.3. Dữ liệu nhạy cảm và nội dung người dùng tải lên
+### 11.3. Sensitive Data and User-Uploaded Content
 
-Một bản ghi âm luyện nói có thể chứa giọng nói và lời nói về hoàn cảnh cá nhân hoặc thông tin của người khác. Một văn bản tự do có thể chứa dữ liệu nhạy cảm không xuất hiện trong schema.
+Speaking-practice audio contains voices, personal disclosures, or third-party details. Free-text boxes can capture sensitive info absent from schemas.
 
-Đối với mô hình xử lý văn bản/âm thanh/hình ảnh, cần cân nhắc:
+For text/audio/image models, consider:
 
-1. Loại nội dung thật sự nhận và metadata đi kèm.
-2. Có xử lý bằng nhà cung cấp hoặc hệ thống bên ngoài không?
-3. Dữ liệu được dùng để trả lời yêu cầu hiện tại hay còn huấn luyện/cải tiến mô hình?
-4. Có cần giữ dữ liệu gốc, bản chép lời, embedding, output và log không?
-5. Có thể giới hạn hoặc lọc dữ liệu không phục vụ mục đích không?
+1. Actual content types received and accompanying metadata.
+2. Whether external vendors or systems process it.
+3. Whether data solely answers current requests or also trains/improves models.
+4. Whether raw inputs, transcripts, embeddings, outputs, and logs must be kept.
+5. Whether out-of-purpose data can be constrained or filtered.
 
-### 11.4. Embedding và mô hình không phải “ngoài phạm vi dữ liệu”
+### 11.4. Embeddings and Models Are Not "Out of Data Scope"
 
-Embedding, vector đặc trưng hoặc tham số mô hình **không tự bảo đảm ẩn danh**. Khả năng liên kết, ghi nhớ hoặc tái dựng thông tin phụ thuộc loại mô hình, dữ liệu, điều kiện truy cập và mối đe dọa. Không kết luận “không lưu văn bản gốc nên không còn dữ liệu cá nhân” khi hệ thống vẫn giữ vector liên kết tài khoản và lịch sử truy vấn.
+Embeddings, feature vectors, or model weights **do not guarantee anonymity**. Linkability, memorization, or reconstruction risk depends on model type, data, access controls, and threat models. Never conclude "no raw text saved means no personal data" while storing vectors tied to accounts and query logs.
 
-## 12. Quyền và cơ chế phản hồi: giải thích cần dẫn tới hành động
+## 12. Rights and Feedback Mechanisms: Explanations Must Enable Action
 
-Một lời giải thích hữu ích không dừng ở “mô hình nghĩ gì”. Nó nên cho người có dữ liệu biết **có thể làm gì** khi thông tin đầu vào sai hoặc kết quả ảnh hưởng đến họ.
+Helpful explanations go beyond "what the model thought." They tell subjects **what they can do** when inputs are wrong or results affect them.
 
-Các khả năng cần xem xét theo pháp luật và quy trình áp dụng:
+Capabilities to evaluate under applicable laws and workflows:
 
-- Xem hoặc chỉnh sửa dữ liệu nguồn mà người dùng có quyền tác động.
-- Được biết hoạt động và mục đích xử lý liên quan.
-- Gửi phản hồi rằng đầu vào bị sai, thiếu hoặc không phản ánh bối cảnh.
-- Yêu cầu kiểm tra hoặc xem xét lại một kết quả có tác động đáng kể khi có quyền tương ứng.
-- Điều chỉnh lựa chọn hoặc rút lại sự đồng ý đối với những hoạt động dựa trên cơ sở đó, nếu áp dụng.
-- Yêu cầu hạn chế, xóa hoặc xử lý dữ liệu theo phạm vi và ngoại lệ liên quan.
+- View or edit source data within user rights.
+- Know related processing activities and purposes.
+- Report inaccurate, missing, or context-blind inputs.
+- Request inspection or review of high-impact outcomes where rights apply.
+- Adjust preferences or withdraw consent for activities relying on it, where applicable.
+- Request restriction, erasure, or handling within relevant scopes and exceptions.
 
-### 12.1. Phân biệt sửa dữ liệu và thay đổi kết quả mô hình
+### 12.1. Separate Fixing Data from Changing Model Outcomes
 
-Nếu hệ thống ghi sai “chưa hoàn thành bài”, sửa trạng thái nguồn có thể là cần thiết. Tuy nhiên, việc sửa dữ liệu không đồng nghĩa điểm dự đoán cũ tự biến mất khỏi **cache, báo cáo, bảng lịch sử hoặc nơi nhận**.
+If systems misrecorded "incomplete lesson," fixing source status may be needed. Yet fixing source data does not automatically purge stale predictions from **caches, reports, history tables, or recipients**.
 
-Quy trình phải xác định:
+Workflows must clarify:
 
-1. Nguồn dữ liệu có thẩm quyền được sửa ở đâu?
-2. Đặc trưng và suy luận được tính lại khi nào?
-3. Bản dự đoán cũ cần bị thu hồi, giới hạn truy cập hay ghi nhận lại theo căn cứ nào?
-4. Người đã sử dụng kết quả cũ có cần được thông báo hoặc xem xét lại hành động không?
+1. Where is authoritative source data corrected?
+2. When are features and inferences recomputed?
+3. Under what rules are stale predictions retracted, access-restricted, or re-logged?
+4. Must prior outcome users be notified or re-evaluate actions?
 
-### 12.2. Không đưa ra lựa chọn giả
+### 12.2. Never Offer Fake Choices
 
-Một nút **“Không dùng AI”** chỉ minh bạch khi phạm vi thực tế rõ và backend thực hiện đúng điều đó. Nếu chỉ tắt hiển thị gợi ý nhưng hệ thống vẫn dùng tiến độ để huấn luyện theo một mục đích khác, cần đánh giá và giải thích riêng hoạt động đó; không dùng câu “bạn đã tắt toàn bộ xử lý AI”.
+A **"Don't use AI"** toggle is transparent only when real scope is clear and backends honor it. If it merely hides UI suggestions while systems keep feeding progress into training for another purpose, evaluate and explain that separately—never claim "you turned off all AI processing."
 
-### 12.3. Người xử lý phản hồi cũng cần hướng dẫn
+### 12.3. Feedback Handlers Need Guidance Too
 
-Nhân viên hỗ trợ hoặc giảng viên có thể cần quy trình xem lại feature, xác minh nguồn, tiếp nhận ngữ cảnh mới và chuyển trường hợp phức tạp cho nhóm chịu trách nhiệm. Không nên trả lời khiếu nại bằng câu **“AI quyết định nên chúng tôi không thay được”** nếu quy trình có khả năng xử lý sai sót hoặc nếu yêu cầu áp dụng đòi hỏi xem xét.
+Support staff or instructors may need procedures to inspect features, verify sources, capture new context, and escalate complex cases. Never answer appeals with **"AI decided so we can't change it"** when processes permit error resolution or rules mandate review.
 
-## 13. Giải thích trung thực mà không tạo rủi ro mới
+## 13. Honest Explanations Without Creating New Risks
 
-Minh bạch phải cân bằng với bảo vệ dữ liệu người khác và an ninh. Việc công khai quá chi tiết có thể tiết lộ dữ liệu huấn luyện, khóa bí mật, thông tin cá nhân khác hoặc tạo đường khai thác hệ thống.
+Transparency must balance against protecting others' privacy and security. Over-disclosure can leak training data, secret keys, others' personal info, or attack vectors.
 
-### 13.1. Giới hạn chia sẻ thông tin kỹ thuật
+### 13.1. Boundaries on Technical Sharing
 
-Tổ chức có thể công bố:
+Organizations can disclose:
 
-- Nhóm dữ liệu và mục đích.
-- Quy trình ra kết quả ở mức người dùng hiểu được.
-- Các hạn chế, tác động, quyền và kênh phản hồi.
-- Cách kết quả được dùng trong quyết định.
+- Data categories and purposes.
+- Outcome generation workflows at user-understandable depth.
+- Limits, impacts, rights, and feedback channels.
+- How outputs factor into decisions.
 
-Trong khi đó, truy cập vào log cá nhân của người khác, nội dung huấn luyện chứa PII hoặc các thông số làm tăng rủi ro tấn công có thể cần hạn chế. Việc giới hạn một phần kỹ thuật **không đồng nghĩa được giấu những thông tin phải cung cấp**.
+Meanwhile, access to others' personal logs, PII-bearing training sets, or security-weakening parameters may need restriction. Restricting sensitive technical details **never justifies hiding required disclosures**.
 
-### 13.2. Không để lời giải thích tự suy diễn
+### 13.2. Never Let Explanations Hallucinate
 
-Một chatbot hoặc bộ sinh văn bản có thể tạo câu “mô hình đề xuất bạn vì...” nghe thuyết phục nhưng không dựa trên những yếu tố thực sự được dùng. Cần kiểm tra sự **trung thực của lời giải thích (faithfulness)**: liệu nó có phản ánh logic/quy tắc hoặc bằng chứng đáng tin của mô hình hay chỉ là diễn giải hợp lý hóa sau kết quả?
+Chatbots or text generators can emit persuasive "recommended because..." lines unconnected to actual model factors. Test **explanation faithfulness**: does it reflect true model logic/rules/evidence rather than post-hoc rationalization?
 
-Đối với kết quả quan trọng, nên kiểm thử giải thích trên dữ liệu giả lập hoặc dữ liệu được phép, đối chiếu với pipeline và quyết định thực tế. Khi không thể nêu nguyên nhân chắc chắn, phải thừa nhận giới hạn thay vì bịa lý do.
+For consequential outputs, test explanations on synthetic or authorized data, checking against live pipelines and decisions. When exact causes cannot be established, admit limits rather than inventing reasons.
 
-## 14. Đánh giá tác động quyền riêng tư của mô hình
+## 14. Model Privacy Impact Assessments
 
-Khi mô hình xử lý thông tin cá nhân ở quy mô lớn, tạo suy luận nhạy cảm hoặc ảnh hưởng cơ hội/quyền lợi, cần cân nhắc một hoạt động đánh giá tác động quyền riêng tư (PIA/DPIA khi phù hợp) và nghĩa vụ bổ sung theo luật áp dụng.
+When models process personal data at scale, generate sensitive inferences, or affect opportunities/rights, consider a privacy impact assessment (PIA/DPIA where appropriate) and added statutory obligations.
 
-| Khía cạnh | Câu hỏi đánh giá | Biện pháp có thể cân nhắc |
+| Dimension | Assessment Question | Controls to Consider |
 | --- | --- | --- |
-| **Mục đích** | Có mục đích cụ thể hay đang dùng lại dữ liệu ngoài mục đích ban đầu? | Rà soát mục đích và cơ sở, ngăn mở rộng không được phép |
-| **Nguồn dữ liệu** | Dữ liệu đến từ đâu, người dùng biết gì, có bên thứ ba? | Data lineage, notice theo ngữ cảnh, giới hạn nguồn |
-| **Độ cần thiết** | Feature nào thực sự giúp hoàn thành nhiệm vụ? | Loại trường, giảm độ chi tiết, tổng hợp |
-| **Định danh và nhạy cảm** | Có thể liên kết cá nhân hay suy ra thông tin nhạy cảm? | Giả danh có kiểm soát, phân quyền, đánh giá tái nhận diện |
-| **Bên nhận** | Ai nhìn thấy input, output, log hoặc bản xuất? | Phân quyền theo mục đích, kiểm soát vendor/consumer |
-| **Sai lệch và độ tin cậy** | Ai bị đánh dấu sai hoặc bỏ sót? Metric có dùng đúng bối cảnh không? | Đánh giá theo nhóm, kiểm thử nhãn và drift |
-| **Tác động** | Gợi ý nhẹ hay quyết định làm thay đổi cơ hội của cá nhân? | Giới hạn sử dụng, kiểm soát con người, quy trình khiếu nại |
-| **Giải thích** | Có giúp người bị ảnh hưởng hiểu và hành động không? | Lời giải thích nhiều lớp, test hiểu và test faithfulness |
-| **Vòng đời** | Dataset, feature, output, cache, log và model artifact giữ bao lâu? | Retention, xóa/hạn chế, ngăn tái tạo dữ liệu |
-| **Rủi ro còn lại** | Điều gì chưa kiểm soát được, ai chịu trách nhiệm? | Hồ sơ phê duyệt, điều kiện phát hành, lịch rà soát |
+| **Purpose** | Specific purpose or out-of-scope reuse? | Purpose/basis review; block unauthorized expansion |
+| **Data sources** | Origins, user awareness, third parties? | Data lineage, contextual notices, source limits |
+| **Necessity** | Which features truly serve the task? | Drop fields, reduce granularity, aggregate |
+| **Identifiability & sensitivity** | Linkable to people or inferring sensitive traits? | Controlled pseudonymization, access control, re-id checks |
+| **Recipients** | Who views inputs, outputs, logs, exports? | Purpose-scoped permissions; vendor/consumer controls |
+| **Bias & reliability** | Who gets misflagged or missed? Context-fit metrics? | Cohort evals, label and drift tests |
+| **Impact** | Light suggestion or opportunity-altering decision? | Usage limits, human oversight, appeal workflows |
+| **Explainability** | Enables affected people to understand and act? | Layered explanations, comprehension and faithfulness tests |
+| **Lifecycle** | How long are datasets, features, outputs, caches, logs, artifacts kept? | Retention, deletion/restriction, preventing resurrection |
+| **Residual risk** | What remains uncontrolled; who owns it? | Sign-off records, release gates, review schedule |
 
-### 14.1. Không dùng điểm hiệu năng để thay thế đánh giá tác động
+### 14.1. Never Use Performance Metrics Instead of Impact Assessments
 
-Một mô hình có accuracy tốt vẫn có thể dùng dữ liệu quá mức, chia sẻ không đúng mục đích, phân biệt đối xử hoặc tạo ảnh hưởng bất lợi không được giải thích. PIA cần xem xét **người bị ảnh hưởng và khả năng sử dụng sai**, không chỉ metric kỹ thuật.
+A high-accuracy model can still overuse data, share out of purpose, discriminate, or cause unexplained harms. PIAs must examine **affected individuals and misuse risks**, not just technical metrics.
 
-## 15. Case study: hệ thống gợi ý và cảnh báo sớm tại nền tảng học
+## 15. Case Study: Recommender and Early-Alert System on a Learning Platform
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Nền tảng dự kiến phát triển hai tính năng:
+A platform plans two features:
 
-- **Gợi ý học tập:** đề xuất bài ôn cho người học.
-- **Cảnh báo sớm:** cung cấp tín hiệu cho cố vấn khi một người học có thể cần hỗ trợ.
+- **Learning recommendations:** suggest review modules to learners.
+- **Early alerts:** signal advisors when a learner might need support.
 
-Dữ liệu hiện có: mục tiêu tự chọn, bài đã hoàn thành, điểm luyện tập và dấu thời gian hoạt động. Nhóm dữ liệu muốn bổ sung loại thiết bị và lịch truy cập theo giờ. Dịch vụ phân tích được triển khai ở một nhà cung cấp bên ngoài. Kết quả sẽ được cache và ghi vào báo cáo.
+Available data: self-chosen goals, completed lessons, practice scores, activity timestamps. Data teams want to add device type and hourly access schedules. Analytics runs via an external vendor. Results are cached and logged to reports.
 
-### 15.2. Phân tích theo mục đích
+### 15.2. Purpose-Based Analysis
 
-| Câu hỏi | Gợi ý học tập | Cảnh báo sớm |
+| Question | Learning Recommendations | Early Alerts |
 | --- | --- | --- |
-| Giá trị cho người dùng | Đề xuất nội dung luyện tập phù hợp | Giúp cố vấn phát hiện nhu cầu hỗ trợ tiềm năng |
-| Đầu vào cần thiết ban đầu | Mục tiêu học, bài đã hoàn thành | Tiến độ liên quan và tín hiệu đã được đánh giá |
-| Kết quả | Danh sách bài được gợi ý | Tín hiệu/điểm, không phải kết luận chắc chắn |
-| Người nhận | Người học | Cố vấn được phân công; cần giới hạn chặt |
-| Tác động | Thứ tự nội dung hiển thị | Có thể ảnh hưởng cách đánh giá/đối xử với cá nhân |
-| Nội dung minh bạch | Vì sao bài được đề xuất, có thể phản hồi thế nào | Vì sao có cảnh báo ở mức phù hợp, ai xem, mục đích, giới hạn, cách xem xét lại |
-| Việc cần đánh giá thêm | Nguồn dữ liệu và nhà cung cấp, quyền | Sai lệch nhóm, tác động, quyền, kiểm soát con người và dữ liệu lưu |
+| User value | Relevant practice content suggestions | Helps advisors spot potential support needs |
+| Initial needed inputs | Study goals, completed lessons | Relevant progress and assessed signals |
+| Output | List of suggested lessons | Signal/score, not definitive verdict |
+| Recipients | Learner | Assigned advisor; tightly scoped |
+| Impact | Display ordering of content | May influence evaluation/treatment of individuals |
+| Transparency content | Why suggested, how to respond | Why alert fired at suitable depth, viewers, purpose, limits, review paths |
+| Items needing further review | Data sources, vendor, rights | Cohort bias, impact, rights, human controls, retention |
 
-### 15.3. Bản nháp kém minh bạch
+### 15.3. Poorly Transparent Draft
 
-> “AI phân tích toàn diện thông tin người học để đánh giá chính xác năng lực, tối ưu hóa quá trình và đảm bảo kết quả học tập tốt hơn.”
+> "AI comprehensively analyzes learner information to accurately evaluate ability, optimize workflows, and ensure better learning outcomes."
 
-Vấn đề:
+Problems:
 
-1. “Toàn diện” không nêu loại dữ liệu.
-2. “Đánh giá chính xác năng lực” biến dự đoán thành sự thật.
-3. Không phân biệt **gợi ý** và **cảnh báo**.
-4. Không nói ai xem hoặc sử dụng kết quả.
-5. Không nêu rủi ro sai lệch, thời hạn lưu, lựa chọn hoặc kênh phản hồi.
-6. Không phản ánh nhà cung cấp và các bản sao dữ liệu.
+1. "Comprehensively" hides data types.
+2. "Accurately evaluate ability" turns predictions into facts.
+3. Fails to separate **recommendations** from **alerts**.
+4. Omits who sees or uses outputs.
+5. Ignores bias risk, retention, choices, and feedback paths.
+6. Hides external vendors and data replicas.
 
-### 15.4. Mẫu thông tin cho người học để tiếp tục thẩm định
+### 15.4. Training-Draft Information Templates for Further Vetting
 
-**Lớp ngắn tại gợi ý bài học:**
+**Short layer at lesson suggestions:**
 
-> “Hệ thống đề xuất bài ôn dựa trên mục tiêu học và các bài bạn đã hoàn thành. Gợi ý có thể chưa phù hợp; bạn có thể tìm hiểu thêm về dữ liệu được dùng và phản hồi trong phần thông tin tính năng.”
+> "The system suggests review lessons based on your goals and completed lessons. Suggestions may not fit every need; learn more about data used and give feedback under feature info."
 
-**Phần mô tả cảnh báo sớm:**
+**Early-alert description:**
 
-> “Nền tảng có thể tạo tín hiệu cho cố vấn về người học cần được liên hệ hỗ trợ, dựa trên một số chỉ số tiến độ đã được xác định. Tín hiệu là dự đoán, không phải kết luận về nỗ lực hoặc năng lực của bạn. Những người được xem, cách sử dụng kết quả, thời gian lưu và kênh yêu cầu xem xét được mô tả trong thông tin chi tiết của tính năng.”
+> "The platform may surface cues to advisors about learners who could benefit from support outreach, based on defined progress indicators. Signals are estimates, not conclusions about your effort or ability. Authorized viewers, usage, retention, and review channels are detailed in feature information."
 
-Các đoạn này là **mẫu đào tạo**. Trước khi dùng, phải xác nhận mô hình thật sự chỉ sử dụng các nguồn được nêu, vai trò người nhận, điều kiện xử lý, quyền lựa chọn, lưu giữ và quy trình phản hồi có thật; không thay thông báo pháp lý đầy đủ.
+These are **training templates**. Before production use, confirm models genuinely rely only on listed sources, verify recipient roles, processing conditions, choices, retention, and real feedback paths; they never replace complete legal notices.
 
-### 15.5. Kiểm soát triển khai
+### 15.5. Implementation Controls
 
-1. Tách pipeline và chính sách truy cập theo mục đích gợi ý/cảnh báo; không dùng mặc định full profile.
-2. Đánh giá có cần loại thiết bị và giờ học chi tiết không; loại feature thiếu lý do cần thiết hoặc rủi ro vượt mức.
-3. Giới hạn cố vấn chỉ xem người học thuộc phạm vi nhiệm vụ; không cho marketing mặc định đọc cảnh báo.
-4. Làm rõ model score, nhãn, metric, sai số; cấm sử dụng cảnh báo như bằng chứng kỷ luật.
-5. Đối chiếu thông báo với API, model, feature store, cache, báo cáo, log, bên cung cấp và bản sao.
-6. Thiết kế cơ chế người học phản hồi dữ liệu sai và người phụ trách xem xét khi đầu ra gây ảnh hưởng.
-7. Xác định retention cho training data, feature, model, log và đầu ra; kiểm tra thay đổi/xóa và replay.
-8. Đánh giá tác động theo mức rủi ro và nghĩa vụ áp dụng; ghi người chịu trách nhiệm và kết quả phê duyệt.
+1. Separate pipelines and access policies for recommendations vs. alerts; avoid defaulting to full profiles.
+2. Question whether device type and hourly timestamps are needed; drop unmotivated or over-risky features.
+3. Scope advisors strictly to assigned learners; never let marketing read alerts by default.
+4. Clarify scores, labels, metrics, and error rates; ban using alerts as disciplinary evidence.
+5. Reconcile notices against APIs, models, feature stores, caches, reports, logs, vendors, and replicas.
+6. Build channels for learners to flag wrong data and request human review when outputs carry effects.
+7. Set retention for training data, features, models, logs, and outputs; verify edits/deletions and replays.
+8. Conduct impact assessments matching risk and obligations; record owners and sign-offs.
 
-### 15.6. Tiêu chí nghiệm thu
+### 15.6. Acceptance Criteria
 
-- Người học phân biệt **dữ liệu do mình nhập** với **sự kiện hệ thống quan sát và kết quả suy luận**.
-- Mỗi mục đích có người nhận, dữ liệu và điều kiện xử lý được đánh giá riêng.
-- Điểm dự đoán được mô tả đúng bản chất, metric và giới hạn, không được coi là kết luận chắc chắn.
-- Cố vấn hiểu rằng nhãn không thay thế việc xác minh hoàn cảnh và có quyền kiểm tra khi sử dụng.
-- Hệ thống kiểm soát truy cập, lưu giữ và các bản sao của input/output theo mục đích.
-- Kênh phản hồi hoặc thực hiện quyền, nếu được công bố, hoạt động thật.
-- Thông báo lớp ngắn và tài liệu chi tiết nhất quán với phiên bản model đang phục vụ.
-- Khi model, feature, người nhận hoặc tác động thay đổi, có quy trình đánh giá và cập nhật thông tin.
+- Learners distinguish **self-entered data** from **system-observed events and inferred results**.
+- Each purpose has separately assessed recipients, data, and processing conditions.
+- Predictive scores are described truthfully with metrics and limits, never as certain verdicts.
+- Advisors understand labels never replace context verification and respect usage bounds.
+- Systems enforce access, retention, and replica controls for inputs/outputs per purpose.
+- Published feedback or rights channels function in practice.
+- Short-layer notices and detailed docs match live deployed model versions.
+- Processes evaluate and update info whenever models, features, recipients, or impacts change.
 
-## 16. Bài tập thực hành
+## 16. Practical Exercise
 
-Một ứng dụng tuyển sinh cho chương trình đào tạo trực tuyến dự kiến dùng mô hình **“khả năng hoàn thành khóa”**. Đầu vào gồm số lần đăng nhập, khung giờ truy cập, loại thiết bị, kết quả bài luyện và phản hồi người học. Model gán điểm 0–100. Nhà phát triển muốn hiển thị bảng xếp hạng công khai và dùng điểm để quyết định ưu tiên học bổng.
+An admissions app for online programs plans to use a **"course completion likelihood"** model. Inputs include login counts, access hours, device types, practice quiz scores, and learner feedback. The model scores 0–100. Developers want to publish a public leaderboard and use scores to prioritize scholarships.
 
-Trang thông báo chỉ ghi:
+The notice page reads only:
 
-> “Chúng tôi dùng trí tuệ nhân tạo có độ chính xác cao để giúp nâng cao chất lượng đào tạo. Dữ liệu được ẩn danh và không ảnh hưởng quyền lợi của bạn. Bạn đã đồng ý khi tạo tài khoản.”
+> "We use high-accuracy artificial intelligence to help improve training quality. Data is anonymized and does not affect your rights. You agreed when creating your account."
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân biệt các mục đích: gợi ý nội dung, xếp hạng công khai và ưu tiên học bổng. Có thể gộp chúng thành “cải thiện đào tạo” không?
-2. Chỉ ra ít nhất **sáu điểm thiếu minh bạch hoặc tuyên bố thiếu bằng chứng** trong câu giới thiệu.
-3. Lập một sơ đồ dữ liệu tối thiểu từ nguồn → feature → huấn luyện → suy luận → output → bên nhận → lưu/xóa.
-4. Cho biết vì sao loại thiết bị và khung giờ truy cập có thể làm tăng rủi ro hoặc đóng vai trò proxy.
-5. Đề xuất nội dung lớp ngắn cho người học và các phần bắt buộc phải **đánh giá thêm** trước khi đưa score vào quyết định học bổng.
-6. Nêu các chỉ số ngoài accuracy cần xem xét, và vì sao score 80 không mặc định nghĩa là “80% chắc chắn”.
-7. Thiết kế ba trường hợp kiểm thử giải thích, trong đó ít nhất một trường hợp dữ liệu tiến độ bị sai và một trường hợp người học yêu cầu xem xét lại.
-8. Mô tả chủ sở hữu của model card, quyền truy cập vào đầu ra và thời điểm phải đánh giá lại.
+1. Separate purposes: content suggestions, public ranking, and scholarship priority. Can they merge into "improve training"?
+2. Spot at least **six transparency gaps or unsubstantiated claims** in that paragraph.
+3. Sketch minimal data flow from sources → features → training → inference → outputs → recipients → retention/deletion.
+4. Explain why device type and access hours heighten risks or act as proxies.
+5. Draft short-layer learner copy and list items requiring **further review** before using scores for scholarships.
+6. Name metrics beyond accuracy to examine, and explain why a score of 80 does not automatically mean "80% certain."
+7. Design three explanation test cases, including at least one wrong progress record and one learner review request.
+8. Identify model card owners, output access rules, and reassessment triggers.
 
 <details>
-<summary>Gợi ý đối chiếu</summary>
+<summary>Reference Hints</summary>
 
-- Ba mục đích khác nhau về người nhận và hệ quả. Xếp hạng công khai và ưu tiên học bổng có tác động lớn hơn gợi ý bài học; không thể dùng một nhãn “cải thiện chất lượng” để bỏ qua đánh giá riêng.
-- Các vấn đề: không nêu dữ liệu, nguồn và người nhận; không phân biệt quan sát/suy luận; “AI chính xác cao” thiếu metric/tập kiểm thử; “ẩn danh” không có đánh giá khả năng liên kết; “không ảnh hưởng quyền lợi” mâu thuẫn với học bổng; tạo tài khoản không tự chứng minh đồng ý hợp lệ; không nêu quyền, lựa chọn, lưu giữ và tác động quyết định.
-- Device và giờ truy cập có thể tương quan với hoàn cảnh cá nhân, kết nối, lịch làm việc hoặc khả năng tiếp cận; cần kiểm tra tính cần thiết, độ chính xác và tác động giữa nhóm.
-- Trước khi dùng score cho học bổng, phải đánh giá mục đích/cơ sở/điều kiện, tính cần thiết, dữ liệu nhạy cảm/proxy, độ công bằng, metric, quyền, giám sát con người thực chất, kênh phản hồi, thông tin công khai và nghĩa vụ đánh giá tác động.
-- Cần xem recall, precision, false positives/negatives, calibration, chất lượng nhãn và hiệu năng theo nhóm/điều kiện. Score 80 có thể chỉ là chỉ số nội bộ chưa hiệu chỉnh.
-- Kiểm thử: so sánh câu giải thích với feature thực tế; sửa bản ghi hoàn thành sai rồi tính lại và xử lý output cũ; thử người học yêu cầu xem xét lại và xác minh người phụ trách có thể thay đổi kết quả/hành động khi phù hợp.
-- Model card cần owner kỹ thuật và nghiệp vụ, rà soát privacy/legal/security theo nhiệm vụ; thay nguồn, model, mục đích, người nhận, ngưỡng, kết quả hoặc quy định là những điểm kích hoạt đánh giá lại.
+- The three purposes differ in recipients and impacts. Public rankings and scholarships carry far greater consequences than lesson suggestions; one "improve quality" label cannot skip separate reviews.
+- Gaps: missing data, sources, and recipients; fails to separate observed vs. inferred; "high-accuracy AI" lacks metrics/test sets; "anonymized" lacks linkability check; "does not affect rights" contradicts scholarships; sign-up doesn't automatically prove valid consent; omits rights, choices, retention, and decision impacts.
+- Devices and login hours correlate with personal circumstances, connectivity, shift work, or accessibility; test necessity, accuracy, and group disparities.
+- Before scholarship use, assess purpose/basis/conditions, necessity, sensitive/proxy data, fairness, metrics, rights, substantive human oversight, appeal channels, disclosures, and impact assessment duties.
+- Check recall, precision, false positives/negatives, calibration, label quality, and cohort/condition performance. A score of 80 may simply be an uncalibrated internal index.
+- Tests: verify explanations match actual features; fix wrong completion records, recompute, and handle stale outputs; test learner review requests verifying staff can adjust outcomes/actions when warranted.
+- Model cards need technical and business owners plus scoped privacy/legal/security review; shifts in sources, models, purposes, recipients, thresholds, outcomes, or regulations trigger reassessment.
 
 </details>
 
-## 17. Checklist trước khi dùng mô hình hoặc phân tích trên dữ liệu cá nhân
+## 17. Pre-Use Checklist for Models or Analytics on Personal Data
 
-- [ ] Đã xác định **mục đích cụ thể**, đối tượng bị ảnh hưởng và kết quả sẽ được dùng như thế nào.
-- [ ] Đã lập bản đồ **dữ liệu cung cấp, quan sát, dẫn xuất và suy luận** cùng nguồn liên quan.
-- [ ] Đã đánh giá **cơ sở và điều kiện xử lý**, không tự suy từ việc đăng ký hoặc checkbox.
-- [ ] Đã xem xét các **feature nhạy cảm, proxy**, tính cần thiết và phương án ít dữ liệu hơn.
-- [ ] Đã phân biệt **huấn luyện, đánh giá, suy luận, giám sát và dùng lại** dữ liệu theo mục đích.
-- [ ] Đã xác định bên nhận của input/output, nhà cung cấp, consumer, nhóm nghiệp vụ và người được xem.
-- [ ] Model card/data card có **owner, phiên bản, nguồn, mục đích, giới hạn và trạng thái thẩm định**.
-- [ ] Metric được giải thích theo nhiệm vụ, tập kiểm thử, nhóm, điều kiện thời gian và bất định.
-- [ ] Không mô tả score thành **sự thật hoặc nguyên nhân** khi chỉ là dự đoán/tương quan.
-- [ ] Có đánh giá **tác động lên cá nhân** và biện pháp bảo vệ phù hợp, đặc biệt khi kết quả ảnh hưởng cơ hội/quyền lợi.
-- [ ] Lời giải thích **trung thực với mô hình**, không chỉ là câu văn nghe hợp lý.
-- [ ] Người dùng có thể hiểu **dữ liệu nào được dùng, vì sao, ai xem và có thể phản hồi ở đâu** theo quyền áp dụng.
-- [ ] Quy trình con người xem xét, nếu có, là **thực chất và có khả năng thay đổi kết quả/hành động khi phù hợp**.
-- [ ] Cache, event, log dự đoán, feature store, dataset, backup và bản xuất có retention/quyền tương ứng.
-- [ ] Đã thử **sửa dữ liệu, tính lại dự đoán, xử lý output cũ và ngăn data resurrection** khi áp dụng.
-- [ ] Thông báo lớp ngắn và đầy đủ thống nhất với **model phiên bản đang chạy và luồng dữ liệu thực**.
-- [ ] Có đánh giá tác động quyền riêng tư và nghĩa vụ PIA/DPIA khi phù hợp, không thay bằng metric AI.
-- [ ] Có cơ chế **giám sát drift, báo lỗi, kiểm tra sai lệch, sự cố và rà soát khi thay đổi**.
+- [ ] **Specific purposes**, affected groups, and how outputs will be used are defined.
+- [ ] **Provided, observed, derived, and inferred data** plus sources are mapped.
+- [ ] **Processing basis and conditions** are evaluated rather than inferred from sign-up or checkboxes.
+- [ ] **Sensitive features, proxies**, necessity, and lower-data options are reviewed.
+- [ ] **Training, evaluation, inference, monitoring, and reuse** are separated by purpose.
+- [ ] Recipients of inputs/outputs—vendors, consumers, business teams, viewers—are identified.
+- [ ] Model/data cards include **owners, versions, sources, purposes, limits, and review statuses**.
+- [ ] Metrics are explained relative to task, test sets, groups, timeframes, and uncertainty.
+- [ ] Scores are never framed as **facts or causes** when merely predictions/correlations.
+- [ ] **Individual impacts** and safeguards are evaluated, especially where opportunities/rights are affected.
+- [ ] Explanations remain **faithful to the model**, not merely plausible prose.
+- [ ] Users understand **which data is used, why, who views it, and where to respond** per applicable rights.
+- [ ] Human review workflows, if present, are **meaningful and capable of altering outcomes/actions**.
+- [ ] Caches, events, prediction logs, feature stores, datasets, backups, and exports carry matching retention/access controls.
+- [ ] Tested **fixing data, recomputing predictions, handling stale outputs, and preventing data resurrection** where applicable.
+- [ ] Short and full notices match **live model versions and real data flows**.
+- [ ] Privacy impact assessments and PIA/DPIA obligations addressed where appropriate, never replaced by AI metrics.
+- [ ] Mechanisms exist for **drift monitoring, error reporting, bias checks, incidents, and change reviews**.
 
-## 18. Thuật ngữ cần nhớ
+## 18. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Analytics** | Hoạt động thống kê, tổng hợp, đo lường và phân tích dữ liệu |
-| **Model / inference** | Cấu trúc tính toán tạo ra kết quả / việc dùng mô hình với dữ liệu đầu vào |
-| **Transparency** | Minh bạch về dữ liệu, mục đích, hệ thống, kết quả, bên nhận, vòng đời và quyền |
-| **Explainability** | Khả năng cung cấp lời giải thích có ý nghĩa về mô hình hoặc kết quả cụ thể |
-| **Global/local explanation** | Giải thích hành vi chung của mô hình / giải thích kết quả một trường hợp |
-| **Faithfulness** | Mức độ lời giải thích phản ánh cơ chế, tín hiệu hoặc bằng chứng thật |
-| **Feature / feature store** | Biến đặc trưng được dùng trong mô hình / nơi quản lý các đặc trưng |
-| **Model card / data card** | Hồ sơ mục đích, dữ liệu, giới hạn, kiểm thử và trách nhiệm của mô hình/dataset |
-| **Proxy variable** | Biến có thể thay thế gián tiếp hoặc tương quan với thông tin nhạy cảm khác |
-| **Calibration** | Mức tương ứng giữa điểm xác suất dự báo và tần suất thực tế trong điều kiện đánh giá |
-| **Drift** | Sự thay đổi của dữ liệu hoặc quan hệ so với giai đoạn mô hình được phát triển/đánh giá |
-| **Counterfactual explanation** | Giải thích dạng giả định thay đổi đầu vào để thay đổi kết quả mô hình |
-| **Profiling** | Xử lý để phân tích hoặc dự đoán đặc điểm, hành vi hay sở thích cá nhân |
-| **PIA / DPIA** | Đánh giá tác động/rủi ro quyền riêng tư hoặc bảo vệ dữ liệu khi thích hợp |
-| **Privacy by Design** | Tích hợp quyền riêng tư vào mục đích, dữ liệu, kiến trúc, vận hành và thay đổi ngay từ đầu |
+| **Analytics** | Statistical, aggregation, measurement, and data analysis activities |
+| **Model / inference** | Computational structure generating outputs / running a model on input data |
+| **Transparency** | Openness about data, purposes, systems, outputs, recipients, lifecycle, and rights |
+| **Explainability** | Ability to provide meaningful explanations of a model or specific outcome |
+| **Global / local explanation** | Explaining overall model behavior / explaining one specific case's outcome |
+| **Faithfulness** | Degree to which an explanation reflects actual model mechanisms, signals, or evidence |
+| **Feature / feature store** | Input variable used by a model / governed repository of features |
+| **Model card / data card** | Documentation of purpose, data, limits, testing, and ownership for models/datasets |
+| **Proxy variable** | Variable indirectly standing in for or correlating with other sensitive info |
+| **Calibration** | Alignment between predicted probabilities and observed real-world frequencies under test conditions |
+| **Drift** | Shifts in data or relationships compared to when a model was built/evaluated |
+| **Counterfactual explanation** | Hypothetical explanation showing input changes that alter model output |
+| **Profiling** | Processing to analyze or predict personal traits, behaviors, or preferences |
+| **PIA / DPIA** | Privacy or Data Protection Impact Assessment where appropriate |
+| **Privacy by Design** | Embedding privacy into purposes, data, architecture, operations, and changes from the start |
 
-**Ghi nhớ:** minh bạch về mô hình và phân tích không chỉ là nói **“có sử dụng AI”**. Người có dữ liệu cần hiểu những nguồn thông tin liên quan, mục đích, cách dùng và giới hạn của kết quả, ai nhìn thấy nó và cách phản hồi khi có sai sót. Nhóm xây dựng hệ thống phải kiểm chứng thông tin đó bằng **data lineage, model card, kiểm thử, phân quyền và quản trị vòng đời dữ liệu**.
+**Takeaway:** transparency about models and analytics goes far beyond saying **"AI is used."** Data subjects need to understand relevant sources, purposes, uses and limits of outputs, who views them, and how to respond upon error. System builders must substantiate those disclosures using **data lineage, model cards, testing, access controls, and data lifecycle governance**.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework) — khung quản trị rủi ro và trách nhiệm khi xây dựng, triển khai, sử dụng hệ thống AI.
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — quản trị rủi ro quyền riêng tư liên quan tới các hoạt động xử lý dữ liệu.
-- [OECD AI Principles](https://oecd.ai/en/ai-principles) — các nguyên tắc định hướng AI đáng tin cậy, gồm minh bạch và khả năng giải thích.
-- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — ví dụ một khung pháp luật về xử lý dữ liệu cá nhân, minh bạch và một số trường hợp ra quyết định tự động; chỉ áp dụng khi có phạm vi và điều kiện tương ứng.
+- [NIST AI Risk Management Framework](https://www.nist.gov/itl/ai-risk-management-framework) — risk and accountability governance framework for building, deploying, and using AI systems.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — privacy risk management for data processing activities.
+- [OECD AI Principles](https://oecd.ai/en/ai-principles) — guiding principles for trustworthy AI, including transparency and explainability.
+- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — example legal framework on personal data processing, transparency, and certain automated decisions; applies only when scope and conditions are met.
 
-> **Lưu ý áp dụng:** bài học cung cấp phương pháp kỹ thuật và thiết kế vì quyền riêng tư, không phải ý kiến pháp lý hoặc kết luận rằng một mô hình cụ thể tuân thủ. Yêu cầu về thông báo, giải thích, cơ sở xử lý, quyền, quyết định tự động, lưu giữ/xóa và đánh giá tác động phụ thuộc luật, hợp đồng, loại dữ liệu, vai trò các bên và hệ quả thực tế. Mọi ví dụ và lời thông báo cần được đối chiếu với hệ thống, người nhận và bằng chứng hiện hành trước khi công bố.
+> **Application note:** this lesson supplies technical and privacy-by-design methods, not legal opinions or compliance certifications for specific models. Requirements for notices, explanations, legal bases, rights, automated decisions, retention/deletion, and impact assessments depend on law, contracts, data types, party roles, and real consequences. Reconcile all examples and notices against live systems, recipients, and current evidence before publication.

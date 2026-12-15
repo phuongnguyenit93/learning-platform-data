@@ -1,148 +1,148 @@
-# Cryptographic failure handling: xử lý lỗi mật mã trong khôi phục tài khoản
+# Cryptographic failure handling: handling cryptographic errors in account recovery
 
-## 1. Lỗi mật mã là một nhánh quyết định quyền truy cập
+## 1. Cryptographic failure is an access-control decision branch
 
-Trong luồng khôi phục tài khoản, mật mã bảo vệ các bằng chứng có thể dẫn tới việc đặt lại mật khẩu, thay MFA hoặc đăng ký passkey mới. Một chữ ký hợp lệ chưa đủ để cấp quyền; nhưng khi chữ ký không thể được kiểm tra, hệ thống càng không được coi đó là bằng chứng hợp lệ.
+In an account recovery flow, cryptography protects proofs that can lead to resetting a password, replacing MFA, or registering a new passkey. A valid signature is not enough by itself to grant access; even more critically, when a signature cannot be verified, the system must never treat it as valid proof.
 
-**Cryptographic failure handling** là thiết kế hành vi của hệ thống khi không thể tạo, xác minh hoặc sử dụng vật liệu mật mã một cách đáng tin cậy. Hành vi này bao gồm quyết định dừng bước nào, giữ trạng thái gì, trả thông báo nào, có được thử lại hay không và vận hành phải điều tra điều gì.
+**Cryptographic failure handling** is the design of system behavior when cryptographic material cannot be reliably generated, verified, or used. This behavior includes deciding which step to halt, what state to preserve, which message to return, whether retries are allowed, and what operations must investigate.
 
-Ví dụ, dịch vụ quản lý khóa KMS bị timeout đúng lúc xác minh token khôi phục. Hai cách xử lý sau tạo ra hai mức an toàn hoàn toàn khác nhau:
+For example, the KMS key management service times out right while verifying a recovery token. Two handling approaches produce completely different levels of security:
 
-- Cho tiếp tục đặt lại mật khẩu vì cho rằng đây chỉ là lỗi hạ tầng: một sự cố khả dụng trở thành đường vượt xác thực.
-- Tạm dừng việc đổi thông tin xác thực, giữ trạng thái tài khoản và hướng dẫn thử lại: quyền truy cập vẫn cần bằng chứng đã được xác minh.
+- Allowing the password reset to proceed on the assumption this is merely an infrastructure error: an availability incident becomes an authentication bypass.
+- Pausing credential changes, preserving account state, and instructing the user to retry: access still requires verified proof.
 
-Bài này tập trung vào nhánh lỗi trong module khôi phục tài khoản. Các sơ đồ, tên trạng thái, mã lỗi và chính sách minh họa dưới đây là một thiết kế tham khảo; chúng cần được điều chỉnh theo mô hình rủi ro và kiến trúc triển khai thực tế.
+This article focuses on failure branches in the account recovery module. The diagrams, state names, error codes, and policies illustrated below form a reference design; they must be adapted to the real risk model and deployment architecture.
 
-## 2. Những bất biến phải còn đúng khi có lỗi
+## 2. Invariants that must still hold during errors
 
-Trước khi đặt tên exception hoặc chọn HTTP status, cần xác định các bất biến nghiệp vụ:
+Before naming exceptions or choosing HTTP status codes, define the business invariants:
 
-1. Không đổi mật khẩu, MFA, passkey hay địa chỉ khôi phục nếu bằng chứng bắt buộc chưa được xác minh thành công.
-2. Lỗi hạ tầng không làm tăng mức tin cậy của yêu cầu.
-3. Một token dùng một lần không được hoàn tất hai thao tác độc lập, kể cả khi hai yêu cầu chạy đồng thời.
-4. Một thao tác đã commit không được thực hiện lại chỉ vì client chưa nhận được phản hồi.
-5. Lỗi không làm lộ token, khóa, mật khẩu, mã dự phòng hoặc thông tin giúp phân biệt tài khoản tồn tại.
-6. Khi việc khôi phục làm mất hiệu lực session cũ, trạng thái xác thực mới và cơ chế vô hiệu hóa session phải nhất quán trước khi cấp quyền truy cập tiếp theo.
+1. Never change a password, MFA, passkey, or recovery address if required proof has not been successfully verified.
+2. Infrastructure failures never increase the trust level of a request.
+3. A single-use token must never complete two independent operations, even when two requests run concurrently.
+4. An already committed operation must never execute again merely because the client did not receive the response.
+5. Errors never expose tokens, keys, passwords, backup codes, or information that helps distinguish existing accounts.
+6. When recovery invalidates old sessions, the new authentication state and session-invalidation mechanism must be consistent before granting subsequent access.
 
-Đây là ý nghĩa của **fail closed** tại ranh giới cấp quyền: thiếu kết quả xác minh đáng tin cậy thì không thực hiện hành động cần kết quả đó. Nó không đồng nghĩa với khóa vĩnh viễn tài khoản, xóa mọi bằng chứng hoặc làm dừng toàn bộ hệ thống mỗi khi một dịch vụ phụ gặp lỗi.
+This is the meaning of **fail closed** at the authorization boundary: without a reliable verification result, do not execute the action requiring that result. It does not mean permanently locking accounts, wiping all proofs, or halting the entire system whenever an auxiliary service errors.
 
-Một lỗi gửi email thông báo sau khi khôi phục đã commit có thể được xử lý bằng hàng đợi thử lại. Một lỗi xác minh MAC trước khi thay MFA phải chặn thay đổi đó. Hai bước có vai trò bảo mật khác nhau nên không thể dùng chung chính sách “có lỗi thì tiếp tục”.
+A failure sending a notification email after recovery has already committed can be handled via a retry queue. A failure verifying a MAC before replacing MFA must block that change. The two steps play different security roles and cannot share a blanket "continue on error" policy.
 
-## 3. Phân loại lỗi trước khi chọn cách xử lý
+## 3. Classify errors before choosing handling
 
-Không nên gom mọi tình huống vào `INVALID_TOKEN`. Phía ngoài có thể dùng thông báo chung, nhưng bên trong cần đủ thông tin để xử lý chính xác.
+Do not lump every situation into `INVALID_TOKEN`. Externally, a generic message can be shown, while internally enough detail is needed for accurate handling.
 
-| Nhóm | Ví dụ | Quyết định với quyền khôi phục | Hành động nội bộ |
+| Category | Example | Decision on recovery privilege | Internal action |
 | --- | --- | --- | --- |
-| Đầu vào không hợp lệ | Token quá dài, Base64 sai, envelope thiếu trường | Không cấp quyền | Chặn sớm bằng giới hạn kích thước và parser chặt chẽ |
-| Bằng chứng không hợp lệ | MAC sai, chữ ký sai, AEAD tag sai | Không cấp quyền | Ghi kết quả xác minh thất bại đã làm sạch |
-| Ràng buộc nghiệp vụ không đạt | Token hết hạn, đã dùng, sai mục đích hoặc sai tài khoản | Không cấp quyền | Giữ lý do chi tiết trong luồng xử lý nội bộ |
-| Phụ thuộc tạm thời không sẵn sàng | KMS timeout, HSM bận, không đọc được trạng thái token | Không cấp quyền ở bước đang phụ thuộc | Thử lại có giới hạn hoặc yêu cầu người dùng quay lại |
-| Cấu hình hoặc triển khai sai | Không tải được key bắt buộc, thuật toán không hỗ trợ | Không cấp quyền | Cảnh báo, ngăn instance phục vụ nhánh bị ảnh hưởng |
-| Nghi ngờ sự cố an ninh | Khóa bị lộ, nonce bị tái sử dụng, vật liệu khóa sai provenance | Không tiếp tục dùng đường tin cậy bị ảnh hưởng | Cô lập, thu hồi và điều tra theo phạm vi |
-| Kết quả ghi chưa biết | Mất kết nối sau lệnh commit đổi mật khẩu | Chưa kết luận thao tác thất bại | Đọc trạng thái thao tác đã lưu trước khi quyết định thử lại |
+| Invalid input | Oversized token, malformed Base64, missing envelope fields | Grant no access | Block early with size limits and strict parsers |
+| Invalid proof | Wrong MAC, wrong signature, wrong AEAD tag | Grant no access | Record sanitized verification failure |
+| Unmet business constraint | Token expired, already used, wrong purpose, or wrong account | Grant no access | Retain detailed reason in internal processing flow |
+| Dependency temporarily unavailable | KMS timeout, HSM busy, unable to read token state | Grant no access at the dependent step | Bounded retry or ask the user to return later |
+| Misconfiguration or deployment error | Unable to load required key, unsupported algorithm | Grant no access | Alert and prevent affected instances from serving that branch |
+| Suspected security incident | Compromised key, nonce reuse, invalid key material provenance | Discontinue use of the affected trust path | Isolate, revoke, and investigate per scope |
+| Unknown write outcome | Connection lost right after password-change commit | Do not assume the operation failed | Read stored operation state before deciding to retry |
 
-MAC là mã xác thực thông điệp. AEAD là mã hóa có xác thực và có thể ràng buộc dữ liệu bổ sung. Trong cả hai trường hợp, lỗi kiểm tra tính xác thực nghĩa là dữ liệu chưa đáng tin cậy; không được lấy phần dữ liệu đã giải mã tạm thời để tiếp tục xử lý.
+MAC stands for message authentication code. AEAD stands for authenticated encryption with associated data. In both cases, an authenticity check failure means the data is untrusted; never take provisionally decrypted bytes and continue processing.
 
-Một token hết hạn là kết quả nghiệp vụ, không phải bằng chứng KMS đang hỏng. Ngược lại, KMS không trả lời không chứng minh token sai. Phân biệt hai điều này giúp tránh vừa chặn nhầm người dùng vừa bỏ sót sự cố hạ tầng.
+An expired token is a business outcome, not evidence that KMS is broken. Conversely, an unresponsive KMS does not prove the token is invalid. Separating the two avoids both wrongly blocking users and overlooking infrastructure incidents.
 
-## 4. Xử lý lỗi ở từng giai đoạn mật mã
+## 4. Handling errors at each cryptographic stage
 
-### 4.1. Khi sinh token hoặc mã dự phòng
+### 4.1. When generating tokens or backup codes
 
-OWASP yêu cầu token khôi phục được sinh bằng nguồn ngẫu nhiên an toàn mật mã, đủ khó đoán, được lưu an toàn, có hạn sử dụng và chỉ dùng một lần. Đây là các thuộc tính nền tảng của bằng chứng khôi phục. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP requires recovery tokens to be generated using a cryptographically secure random source, sufficiently unpredictable, stored securely, time-limited, and single-use. These are foundational properties of recovery proofs. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Nếu nguồn ngẫu nhiên an toàn hoặc bước tạo token báo lỗi:
+If the secure randomness source or token-creation step reports an error:
 
-- Không thay bằng thời gian hiện tại, số thứ tự, hàm random thông thường hoặc token cố định.
-- Không rút ngắn token để tránh lỗi lưu trữ hay giới hạn truyền tải.
-- Không trả “đã tạo thành công” nếu token chưa được lưu bền vững theo thiết kế.
-- Không đưa token chưa được ghi nhận vào email hoặc SMS rồi hy vọng bước lưu sẽ thành công sau đó.
+- Do not substitute the current timestamp, sequence numbers, ordinary random functions, or fixed tokens.
+- Do not shorten the token to avoid storage errors or transport limits.
+- Do not return "created successfully" if the token has not been durably stored as designed.
+- Do not place an unrecorded token into an email or SMS hoping the save step will succeed later.
 
-Với token ngẫu nhiên có entropy cao, một thiết kế có thể chỉ lưu digest để tra cứu và đối chiếu. Điều này khác với mã OTP ngắn: không gian giá trị nhỏ khiến digest đơn thuần vẫn có thể bị dò ngoại tuyến khi dữ liệu bị lộ. Việc chọn cách bảo vệ mã ngắn cần xem xét thêm khóa bí mật, giới hạn thử và mô hình rủi ro; không sao chép máy móc cách lưu token dài.
+For high-entropy random tokens, a design may store only a digest for lookup and comparison. This differs from short OTP codes: a small value space still permits offline guessing of a plain digest if data is exposed. Protecting short codes must consider secret keys, attempt limits, and the risk model rather than mechanically copying long-token storage.
 
-Khi cần chuyển token cho bộ gửi email, thiết kế phải tính cả bản sao bí mật trong hàng đợi. Có thể giữ bí mật bằng payload mã hóa với thời gian lưu ngắn và quyền đọc hạn chế. Không ghi token rõ vào một outbox phổ thông rồi coi việc chỉ lưu digest trong bảng token là đã bảo vệ toàn bộ hệ thống.
+When passing a token to an email sender, design for the secret copy inside the queue as well. Secrecy can be maintained via an encrypted payload with short retention and restricted read access. Never write plaintext tokens into a general-purpose outbox and assume storing only digests in the token table protects the whole system.
 
-### 4.2. Khi xác minh MAC, chữ ký hoặc token có cấu trúc
+### 4.2. When verifying MACs, signatures, or structured tokens
 
-Luồng xử lý nên tách rõ ba tầng:
+The processing flow should cleanly separate three layers:
 
-1. Kiểm tra kích thước và cấu trúc đầu vào.
-2. Kiểm tra mật mã bằng thuật toán và nguồn khóa được cấu hình tin cậy.
-3. Kiểm tra ràng buộc như mục đích, tài khoản, tenant, thời hạn, phiên bản thông tin xác thực và trạng thái dùng một lần.
+1. Validate input size and structure.
+2. Perform cryptographic checks using trusted configured algorithms and key sources.
+3. Validate bindings such as purpose, account, tenant, expiration, credential version, and single-use state.
 
-Trường `kid` hoặc tên thuật toán nằm trong token là dữ liệu do bên gửi cung cấp cho tới khi được kiểm chứng theo chính sách. Không dùng nó làm đường dẫn file, URL tải khóa tùy ý hoặc lý do để bật thuật toán yếu hơn.
+A `kid` field or algorithm name inside a token is sender-supplied data until verified against policy. Never use it as a file path, arbitrary key-download URL, or trigger to enable a weaker algorithm.
 
-Nếu chữ ký hợp lệ nhưng token dành cho “xác nhận email”, token đó không được dùng để “thay MFA”. Nếu token đúng mục đích nhưng thuộc tenant khác, vẫn phải từ chối. Mật mã xác nhận tính toàn vẹn của một thông điệp; chính sách ứng dụng quyết định thông điệp đó có đủ thẩm quyền cho thao tác cụ thể hay không.
+If a signature is valid yet the token is meant for "email confirmation", that token must not be used to "replace MFA". If the token has the right purpose yet belongs to a different tenant, it must still be rejected. Cryptography verifies a message's integrity; application policy decides whether that message carries authority for the specific action.
 
-Đặc biệt tránh mẫu xử lý sau:
+In particular, avoid the following handling pattern:
 
 ```text
-thử xác minh token
-nếu có exception:
-    đọc payload chưa xác minh
-    lấy accountId từ payload
-    tiếp tục reset để tránh làm gián đoạn người dùng
+try verifying token
+if exception:
+    read unverified payload
+    extract accountId from payload
+    continue reset to avoid disrupting the user
 ```
 
-Một exception có thể do đầu vào bị sửa, khóa không đúng hoặc dịch vụ không sẵn sàng. Không nguyên nhân nào trong số đó làm payload trở nên đáng tin cậy.
+An exception may come from tampered input, a wrong key, or an unavailable service. None of those causes makes the payload trustworthy.
 
-### 4.3. Khi giải mã dữ liệu khôi phục
+### 4.3. When decrypting recovery data
 
-Nếu hồ sơ bằng chứng hoặc thông tin bàn giao được bảo vệ bằng AEAD, ứng dụng chỉ được sử dụng plaintext sau khi thư viện báo xác thực thành công. Tag sai, dữ liệu bị cắt hoặc dữ liệu bổ sung không khớp đều phải dừng xử lý bản ghi đó.
+If evidence records or handoff details are protected with AEAD, the application may use plaintext only after the library reports successful authentication. Wrong tags, truncated data, or mismatched associated data must halt processing of that record.
 
-Dữ liệu bổ sung có thể ràng buộc tenant, loại bản ghi hoặc phiên bản định dạng. Nếu thay đổi cách dựng dữ liệu bổ sung mà không quản lý phiên bản, hệ thống có thể tự làm mất khả năng đọc dữ liệu hợp lệ. Khi đó cần khôi phục cấu hình hoặc thực hiện migration có kiểm soát, không bỏ kiểm tra tag.
+Associated data can bind tenant, record type, or format version. Changing how associated data is constructed without version management can cause the system to lose the ability to read valid data. In that event, restore configuration or perform controlled migration rather than disabling tag verification.
 
-Với cơ chế cần nonce duy nhất theo khóa, nghi ngờ nonce bị tái sử dụng là tín hiệu phải xem xét an toàn của toàn bộ tập dữ liệu liên quan. Không chỉ bắt exception của một yêu cầu rồi tiếp tục mã hóa với bộ đếm có thể đã quay lùi.
+With mechanisms requiring a unique nonce per key, suspected nonce reuse is a signal to review the security of the entire associated dataset. Do not merely catch an exception on one request and keep encrypting with a counter that may have rolled back.
 
-### 4.4. Khi băm mật khẩu mới
+### 4.4. When hashing a new password
 
-Nếu thư viện băm mật khẩu hoặc nguồn tham số đáng tin cậy không hoạt động, không lưu mật khẩu rõ, không chuyển tạm sang hash nhanh và không đánh dấu khôi phục hoàn tất.
+If the password-hashing library or trusted parameter source fails to operate, never store plaintext passwords, never temporarily switch to a fast hash, and never mark recovery complete.
 
-Khi chuẩn bị credential mới, nên hoàn tất các bước có thể thất bại trước giao dịch thay đổi trạng thái, rồi kiểm tra lại điều kiện quan trọng trong giao dịch. Điều này giảm thời gian giữ khóa cơ sở dữ liệu mà vẫn ngăn một bằng chứng hết hạn hoặc bị thu hồi trong khoảng chờ được sử dụng để commit.
+When preparing new credentials, complete failable steps before the state-mutating transaction, then re-verify critical conditions inside the transaction. This shortens database lock duration while still preventing a proof that expired or was revoked during the wait from being used to commit.
 
-OWASP nhấn mạnh việc lựa chọn kiến trúc bảo vệ dữ liệu và quản lý vòng đời khóa, bao gồm tạo, phân phối, thay và loại bỏ khóa. Phần ứng dụng vào luồng khôi phục trong bài là quyết định thiết kế từ các nguyên tắc đó. [Nguồn: OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html).
+OWASP emphasizes selecting data-protection architectures and managing key lifecycles, including generation, distribution, replacement, and retirement. Applying those principles to the recovery flow in this article represents design decisions derived from them. [Source: OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html).
 
-## 5. Thiết kế trạng thái để lỗi không tạo đường đi tắt
+## 5. Designing state so errors create no shortcuts
 
-Có thể mô hình hóa tiến trình khôi phục như sau:
+Recovery progress can be modeled as follows:
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> PROOF_ISSUED: tạo và lưu bằng chứng thành công
-    PROOF_ISSUED --> PROOF_VERIFIED: xác minh mật mã và ràng buộc đạt
-    PROOF_VERIFIED --> COMMITTED: giao dịch hoàn tất thay đổi
-    PROOF_ISSUED --> REJECTED: bằng chứng không hợp lệ
-    PROOF_VERIFIED --> REJECTED: điều kiện cuối không còn đạt
-    PROOF_ISSUED --> TEMPORARILY_UNAVAILABLE: phụ thuộc bắt buộc lỗi
-    TEMPORARILY_UNAVAILABLE --> PROOF_ISSUED: thử lại khi còn hiệu lực
+    REQUESTED --> PROOF_ISSUED: proof created and stored successfully
+    PROOF_ISSUED --> PROOF_VERIFIED: cryptographic and binding checks passed
+    PROOF_VERIFIED --> COMMITTED: transaction completed change
+    PROOF_ISSUED --> REJECTED: invalid proof
+    PROOF_VERIFIED --> REJECTED: final conditions no longer met
+    PROOF_ISSUED --> TEMPORARILY_UNAVAILABLE: required dependency failed
+    TEMPORARILY_UNAVAILABLE --> PROOF_ISSUED: retry while still valid
     COMMITTED --> [*]
     REJECTED --> [*]
 ```
 
-Sơ đồ thể hiện trạng thái logic; không bắt buộc lưu từng trạng thái thành một cột. `PROOF_VERIFIED` cũng không tự động là một quyền có thể tái sử dụng ở mọi request. Nếu ứng dụng lưu kết quả xác minh để đi qua nhiều màn hình, cần ràng buộc nó vào đúng phiên khôi phục, đúng thao tác, đúng tài khoản và thời hạn ngắn.
+The diagram shows logical states; storing each state as a literal column is not mandatory. `PROOF_VERIFIED` is also not automatically a privilege reusable across arbitrary requests. If an application persists verification results across multiple screens, bind them to the exact recovery session, operation, account, and a short lifetime.
 
-Trạng thái tạm thời không sẵn sàng không được tự làm mới TTL. Một token hết hạn trong lúc KMS ngừng hoạt động vẫn phải được xử lý theo chính sách hết hạn khi hệ thống trở lại. Tăng thời hạn cho toàn bộ token là thay đổi chính sách bảo mật, không phải hành động retry kỹ thuật.
+A temporarily unavailable state must never automatically refresh TTL. A token expiring while KMS is down must still be handled under expiration policy once the system recovers. Extending lifetimes for all tokens is a security policy change, not a technical retry action.
 
-Không tiêu thụ token ngay khi người dùng mở URL. Trình quét liên kết trong email hoặc thao tác mở lại tab có thể tạo request ngoài ý định. Bước tiêu thụ gắn với hành động xác nhận thay đổi được bảo vệ phù hợp, không gắn với một lần tải trang thụ động.
+Do not consume a token merely when the user opens a URL. Email link scanners or reopening a browser tab can trigger unintended requests. Consumption belongs to the properly protected change-confirmation action, not a passive page load.
 
-## 6. Dùng một lần, tính nguyên tử và kết quả chưa biết
+## 6. Single-use, atomicity, and unknown outcomes
 
-### 6.1. Hai yêu cầu đồng thời
+### 6.1. Two concurrent requests
 
-Nếu quy trình là “đọc token còn hiệu lực, đổi mật khẩu, đánh dấu đã dùng” bằng ba thao tác không có ràng buộc nguyên tử, hai request có thể cùng vượt qua bước đọc.
+If the flow is "read valid token, change password, mark as used" across three operations without atomic constraints, two requests can both pass the read step.
 
-Một mô hình tham khảo dùng giao dịch cơ sở dữ liệu để gộp:
+A reference model uses a database transaction to combine:
 
-- Kiểm tra và chuyển token từ chưa dùng sang đã dùng bằng điều kiện cạnh tranh.
-- Cập nhật credential của tài khoản theo phiên bản dự kiến.
-- Tăng phiên bản thu hồi session hoặc ghi trạng thái bắt buộc vô hiệu hóa session.
-- Ghi kết quả thao tác và sự kiện thông báo vào outbox.
+- Checking and transitioning the token from unused to used via a race-safe condition.
+- Updating the account credential against an expected version.
+- Incrementing the session-revocation version or writing mandatory session-invalidation state.
+- Recording the operation outcome and notification event into an outbox.
 
-Nếu một bước bắt buộc thất bại, giao dịch phải rollback. Với thành phần nằm ngoài cùng cơ sở dữ liệu, không giả định có tính nguyên tử xuyên dịch vụ; cần điều phối riêng và một ranh giới cấp quyền rõ ràng.
+If any required step fails, the transaction must roll back. For components outside the same database, do not assume cross-service atomicity; explicit coordination and a clear authorization boundary are needed.
 
-Ví dụ SQL khái niệm cho bước chiếm quyền sử dụng token:
+Conceptual SQL example for claiming token usage:
 
 ```sql
 UPDATE recovery_token
@@ -157,29 +157,29 @@ WHERE token_id = :token_id
   AND credential_version = :expected_version;
 ```
 
-Thao tác phải ảnh hưởng đúng một dòng trong giao dịch chứa cả thay đổi tài khoản. Các điều kiện trên không thay thế bước xác minh bí mật token. `token_id` có thể chỉ là định danh tra cứu công khai; biết nó không đồng nghĩa với sở hữu bằng chứng.
+The statement must affect exactly one row inside the transaction containing the account mutation. Those conditions do not replace verifying the token secret. `token_id` may merely be a public lookup identifier; knowing it does not equal possessing the proof.
 
-Nếu cập nhật credential thất bại sau lệnh này, rollback phải hoàn nguyên cả việc đánh dấu token đã dùng. Nếu các bước chạy ở hai kho dữ liệu khác nhau, đoạn SQL đơn lẻ không còn đủ để bảo đảm bất biến.
+If updating the credential fails after this statement, rollback must also revert marking the token used. If steps run across two separate datastores, this single SQL snippet is no longer sufficient to uphold the invariant.
 
-### 6.2. Commit thành công nhưng phản hồi bị mất
+### 6.2. Commit succeeded but response was lost
 
-Giả sử cơ sở dữ liệu đã commit mật khẩu mới và token đã dùng, nhưng kết nối tới ứng dụng bị đứt trước khi nhận kết quả. Trả thông báo chắc chắn “không có thay đổi nào” là sai; tạo thao tác reset mới ngay có thể gây tác động kép.
+Suppose the database committed the new password and marked the token used, yet the connection to the application dropped before receiving the result. Returning a definitive "nothing changed" message is wrong; immediately creating a new reset operation can cause duplicate effects.
 
-Cần phân biệt:
+Distinguish:
 
-| Kết quả nội bộ | Điều đã biết | Cách xử lý |
+| Internal outcome | What is known | Handling |
 | --- | --- | --- |
-| `NOT_COMMITTED` | Có bằng chứng giao dịch không commit | Có thể thử lại theo chính sách |
-| `COMMITTED` | Kết quả bền vững đã được đọc lại | Trả kết quả đã lưu, không làm lại |
-| `OUTCOME_UNKNOWN` | Chưa xác định được giao dịch có commit không | Tra cứu/reconcile bằng định danh thao tác |
+| `NOT_COMMITTED` | Evidence exists that the transaction did not commit | Can retry per policy |
+| `COMMITTED` | Durable outcome has been read back | Return the stored outcome; do not redo |
+| `OUTCOME_UNKNOWN` | Whether the transaction committed is undetermined | Query/reconcile via operation identifier |
 
-Một định danh idempotency chỉ hữu ích nếu kết quả được lưu bền vững và gắn với cùng tài khoản, phiên khôi phục và ý nghĩa yêu cầu. Không cho phép một key được dùng lại để đổi sang mật khẩu hay yếu tố xác thực khác. Không lưu plaintext mật khẩu trong bản ghi idempotency; cơ chế phát hiện request khác nhau cũng phải tránh tạo thêm kho dữ liệu có thể dò mật khẩu dễ dàng.
+An idempotency identifier is only useful if the outcome is durably stored and bound to the same account, recovery session, and request intent. Never allow one key to be reused to change to a different password or authentication factor. Never store plaintext passwords in idempotency records; mechanisms detecting differing requests must also avoid creating another store where passwords can be easily probed.
 
-Endpoint tra cứu kết quả không được trở thành endpoint tra cứu tài khoản công khai. Nó vẫn cần quyền phù hợp của phiên khôi phục và chỉ trả thông tin tối thiểu.
+An outcome-lookup endpoint must never become a public account-lookup endpoint. It still requires appropriate recovery-session authorization and returns minimal information.
 
-## 7. Minh họa ranh giới xử lý lỗi
+## 7. Illustrating the error-handling boundary
 
-Đoạn mã giả sau nhấn mạnh thứ tự quyết định; các hàm là thành phần trừu tượng, không phải API Java có sẵn:
+The pseudocode below emphasizes decision ordering; the functions are abstract components, not built-in Java APIs:
 
 ```text
 completeRecovery(request):
@@ -226,30 +226,30 @@ completeRecovery(request):
         return temporarilyUnavailable()
 ```
 
-Điểm quan trọng là mọi nhánh lỗi xác minh đều kết thúc trước thay đổi quyền. Ngoài ra, `requireProofStillCurrent` không chỉ kiểm tra chữ ký lần nữa: nó phải kiểm tra điều kiện có thể đã đổi như token bị thu hồi, phiên khôi phục bị hủy hoặc credential version đã tăng.
+The crucial point is that every verification error branch terminates before privilege mutation. Moreover, `requireProofStillCurrent` does not merely check the signature again: it must verify conditions that may have changed, such as token revocation, recovery-session cancellation, or an incremented credential version.
 
-Việc tìm kết quả cũ phải kiểm tra quyền trước khi trả kết quả. Bản ghi thao tác đã hoàn tất có thể giúp xử lý retry của token đã dùng, nhưng không biến token đã dùng thành một quyền thay đổi credential lần thứ hai.
+Looking up prior results must check authorization before returning the outcome. A completed-operation record can handle retries for a consumed token, yet never turns a consumed token into permission to mutate credentials a second time.
 
-Nếu session của hệ thống dùng cache hoặc nhiều vùng, chỉ ghi một sự kiện thu hồi rồi lập tức cấp session đầy đủ có thể để lại cửa sổ cho session cũ. Thiết kế cần làm rõ dịch vụ xác thực sẽ kiểm tra phiên bản thu hồi ở đâu và có được cấp quyền khi không đọc được trạng thái đó hay không.
+If the system's sessions use caches or multiple regions, merely writing a revocation event and immediately issuing a full session can leave a window for old sessions. The design must clarify where the authentication service checks the revocation version and whether access may be granted when that state cannot be read.
 
-## 8. Phản hồi bên ngoài và thông tin nội bộ
+## 8. External responses and internal details
 
-OWASP khuyến nghị bộ xử lý lỗi trả phản hồi chung cho lỗi bất ngờ và giữ chi tiết cần thiết ở phía máy chủ. Trong luồng khôi phục, nguyên tắc này giúp tránh lộ stack trace, cấu trúc khóa hoặc khác biệt nhạy cảm qua thông báo. [Nguồn: OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html).
+OWASP recommends error handlers return generic responses for unexpected errors while keeping necessary details server-side. In recovery flows, this principle avoids leaking stack traces, key structures, or sensitive distinctions through messages. [Source: OWASP Error Handling Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html).
 
-Một cách ánh xạ tham khảo:
+A reference mapping:
 
-| Tình huống | Thông báo người dùng | Chi tiết nội bộ |
+| Situation | User message | Internal details |
 | --- | --- | --- |
-| Yêu cầu gửi hướng dẫn khôi phục | “Nếu thông tin phù hợp, bạn sẽ nhận được hướng dẫn.” | Kết quả xử lý được kiểm soát truy cập |
-| Token sai, hết hạn, đã dùng hoặc sai ràng buộc | “Liên kết không còn khả dụng. Hãy yêu cầu hướng dẫn mới.” | Mã nguyên nhân riêng cho điều tra |
-| Phụ thuộc khôi phục đang lỗi trên phạm vi chung | “Tạm thời chưa thể hoàn tất. Vui lòng thử lại sau.” | Dependency, loại lỗi, khoảng thời gian |
-| Chưa xác định kết quả commit | “Yêu cầu đang được xác nhận. Vui lòng kiểm tra trạng thái.” | Operation ID và tình trạng reconcile |
+| Request to send recovery instructions | "If the information matches, you will receive instructions." | Access-controlled processing result |
+| Token wrong, expired, used, or failed binding | "This link is no longer available. Please request new instructions." | Distinct reason code for investigation |
+| Recovery dependency failing system-wide | "Temporarily unable to complete. Please try again later." | Dependency, error class, time window |
+| Commit outcome undetermined | "Your request is being confirmed. Please check status." | Operation ID and reconciliation state |
 
-Không bắt buộc mọi trường hợp dùng cùng HTTP status. Điều cần bảo vệ là thông tin nhạy cảm có thể suy ra từ toàn bộ hành vi: nội dung, status, header, thời gian đáp ứng và khác biệt giữa các nhánh.
+Not every case must use the same HTTP status code. What must be protected is sensitive information inferable from overall behavior: content, status, headers, response times, and differences across branches.
 
-Ví dụ, nếu hệ thống chỉ gọi KMS sau khi tìm thấy tài khoản rồi trả `503` riêng cho nhánh đó, lỗi KMS có thể giúp dò tài khoản. Có thể đưa việc phát hành token sang xử lý bất đồng bộ hoặc áp dụng chính sách không sẵn sàng ở phạm vi endpoint trước khi phân nhánh theo tài khoản. Thêm độ trễ ngẫu nhiên đơn thuần không chứng minh đã loại bỏ kênh rò rỉ thời gian.
+For example, if the system calls KMS only after finding an account and returns `503` specifically on that branch, KMS errors could help enumerate accounts. Token issuance can be moved to asynchronous processing, or endpoint-wide unavailability policies can be applied before branching by account. Simply adding random delays does not prove timing leakage channels have been eliminated.
 
-Log cũng cần có cấu trúc. Một sự kiện hữu ích có thể gồm:
+Logs must also be structured. A useful event might look like:
 
 ```json
 {
@@ -262,79 +262,78 @@ Log cũng cần có cấu trúc. Một sự kiện hữu ích có thể gồm:
 }
 ```
 
-Không log token gốc, query string chứa token, plaintext hồ sơ, mật khẩu mới, khóa bí mật hoặc toàn bộ request. Thông điệp exception từ thư viện hay KMS cũng phải được làm sạch trước khi đưa vào log hoặc hệ thống theo dõi lỗi. Correlation ID nên do hệ thống tạo hoặc được kiểm tra định dạng, không sao chép đầu vào tùy ý.
+Never log raw tokens, query strings containing tokens, plaintext profiles, new passwords, secret keys, or entire requests. Exception messages from libraries or KMS must also be sanitized before entering logs or error-tracking systems. Correlation IDs should be server-generated or format-validated rather than copying arbitrary inputs.
 
-## 9. KMS lỗi, thay khóa và phục hồi dịch vụ
+## 9. KMS failures, key replacement, and service recovery
 
-### 9.1. Khả dụng cao cần giữ nguyên chính sách tin cậy
+### 9.1. High availability must preserve trust policies
 
-Khi KMS hoặc HSM lỗi, có thể có phương án dự phòng nếu đã được thiết kế và cho phép từ trước, chẳng hạn chuyển sang điểm phục vụ khác của cùng dịch vụ khóa với chính sách tương đương.
+When KMS or HSM fails, fallbacks may exist if pre-designed and pre-approved, such as failing over to another serving endpoint of the same key service with equivalent policy.
 
-Không gọi những hành vi sau là failover an toàn:
+Never call the following behaviors safe failover:
 
-- Dùng một khóa hard-code khi không lấy được khóa chính.
-- Bỏ xác minh MAC hoặc chữ ký để duy trì tỷ lệ thành công.
-- Chấp nhận token chưa ký hoặc thuật toán ngoài allowlist.
-- Tải khóa từ URL do token cung cấp.
-- Dùng khóa đã bị thu hồi vì nghi lộ để “cứu” các yêu cầu đang chờ.
+- Using a hardcoded key when the primary key cannot be fetched.
+- Skipping MAC or signature verification to maintain success rates.
+- Accepting unsigned tokens or algorithms outside the allowlist.
+- Fetching keys from a token-supplied URL.
+- Using a key revoked for suspected compromise to "rescue" pending requests.
 
-Nếu có cache khóa, phải xác định rõ loại khóa được cache, quyền sử dụng, tuổi cache và khả năng tiếp nhận thu hồi. Cache public key để xác minh chữ ký khác với xuất khóa bí mật khỏi HSM. Không giả định một cơ chế cache hợp lý cho loại khóa này sẽ phù hợp cho mọi loại khóa khác.
+If key caching exists, clearly specify which key types are cached, usage permissions, cache lifetime, and ability to receive revocations. Caching public keys for signature verification differs from exporting secret keys from an HSM. Never assume a cache mechanism reasonable for one key type suits all other key types.
 
-### 9.2. `kid` lạ không có cùng ý nghĩa với kho khóa hỏng
+### 9.2. An unknown `kid` does not mean the key store is broken
 
-Một `kid` không thuộc tập khóa đã chấp nhận có thể là đầu vào không hợp lệ. Không cần gọi lại kho khóa vô hạn cho mỗi giá trị lạ. Ngược lại, khi instance không tải được tập khóa bắt buộc theo cấu hình đáng tin cậy, đó là lỗi vận hành.
+A `kid` outside the accepted key set can simply be invalid input. There is no need to call the key store endlessly for every unknown value. Conversely, when an instance fails to load the required key set under trusted configuration, that is an operational failure.
 
-Nếu cho phép refresh khóa do rotation, cần giới hạn tần suất, gộp các lần refresh trùng nhau và chỉ truy vấn nguồn đã cấu hình. Những giới hạn này vừa bảo vệ hạ tầng vừa ngăn kẻ tấn công dùng token giả làm bộ khuếch đại request tới KMS.
+If key refresh is permitted for rotation, rate-limit refresh frequency, coalesce duplicate refreshes, and query only configured sources. These limits both protect infrastructure and prevent attackers from using forged tokens to amplify requests to KMS.
 
-### 9.3. Khôi phục sau sự cố cần có thứ tự
+### 9.3. Post-incident recovery needs ordering
 
-Một trình tự tham khảo:
+A reference sequence:
 
-1. Xác định sự cố là gián đoạn dịch vụ, cấu hình sai hay nghi ngờ lộ khóa.
-2. Khoanh vùng loại token, phiên bản khóa và khoảng thời gian bị ảnh hưởng.
-3. Chặn phát hành hoặc sử dụng bằng chứng thuộc đường tin cậy không còn bảo đảm.
-4. Khôi phục nguồn khóa và chính sách được phê duyệt; nếu nghi lộ thì thay khóa và quyết định thu hồi phù hợp.
-5. Reconcile thao tác có kết quả chưa biết trước khi cho retry gây thay đổi trạng thái.
-6. Mở lại luồng khôi phục sau khi ranh giới cấp quyền và thu hồi session hoạt động đúng.
+1. Determine whether the incident is a service outage, misconfiguration, or suspected key compromise.
+2. Scope the affected token types, key versions, and time window.
+3. Block issuance or use of proofs belonging to the untrusted path.
+4. Restore approved key sources and policies; if compromise is suspected, rotate keys and decide appropriate revocations.
+5. Reconcile operations with unknown outcomes before allowing state-mutating retries.
+6. Reopen the recovery flow once authorization boundaries and session revocation operate properly.
 
-Không kéo dài hiệu lực tất cả token, reset toàn bộ tài khoản hoặc ép thay mọi MFA chỉ vì một timeout đơn lẻ. Phạm vi ứng phó cần dựa vào bằng chứng sự cố và đặc tính loại khóa liên quan.
+Do not extend lifetimes of all tokens, reset every account, or force-replace all MFA because of a single timeout. Response scope must rest on incident evidence and the characteristics of the key types involved.
 
-## 10. Áp dụng khi mất MFA, passkey hoặc thiết bị
+## 10. Applying to lost MFA, passkeys, or devices
 
-Khi mất MFA hoặc passkey, thao tác cuối thường là thay một yếu tố có mức đảm bảo cao. Vì vậy lỗi ở một đường xác minh không được tự động làm giảm tiêu chuẩn của bước thay thế.
+When MFA or passkeys are lost, the final action typically replaces a high-assurance factor. Thus, a failure in one verification path must never automatically lower the standard of the replacement step.
 
-Ví dụ: người dùng mất điện thoại, còn mã dự phòng. Dịch vụ kiểm tra mã dự phòng đang lỗi. Hệ thống không được tự coi việc sở hữu email là đủ để xóa MFA nếu chính sách yêu cầu thêm bằng chứng. Có thể chuyển sang một quy trình xác minh danh tính độc lập đã được thiết kế, với giới hạn quyền và thời gian chờ tương ứng.
+For example, a user lost their phone and still has backup codes. The backup-code verification service is down. The system must not treat email ownership alone as sufficient to remove MFA if policy requires additional proof. It may switch to a dedicated independent identity-verification process with matching privilege limits and waiting periods.
 
-Quy trình hỗ trợ thủ công cũng phải có tiêu chuẩn riêng: ai được duyệt, cần bằng chứng gì, cần bao nhiêu người phê duyệt và hành động nào được phép. Nút “bỏ qua lỗi crypto” cho nhân viên hỗ trợ sẽ làm ranh giới an toàn phụ thuộc vào một exception kỹ thuật.
+Manual support workflows must also carry their own standards: who may approve, what evidence is required, how many approvers are needed, and which actions are allowed. A "bypass crypto error" button for support staff makes the security boundary hinge on a technical exception.
 
-Đối với passkey, khôi phục tài khoản thường dẫn tới quyền đăng ký credential mới, không phải giải mã để tìm lại private key bị mất. Một bước thất bại khi xác minh bằng chứng không được tạo ra quyền đăng ký đó. Nếu hệ thống cấp phiên khôi phục hạn chế để đăng ký passkey, phiên ấy phải có scope và thời hạn phù hợp, thay vì trở thành session truy cập đầy đủ ngay lập tức.
+For passkeys, account recovery usually grants permission to register a new credential rather than decrypting to recover a lost private key. A failed proof-verification step must never produce that registration privilege. If the system issues a restricted recovery session to register a passkey, that session must carry an appropriate scope and lifetime rather than becoming a full-access session immediately.
 
-## 11. Tình huống xuyên suốt
+## 11. End-to-end scenario
 
-Người dùng A mở một liên kết khôi phục hợp lệ để thay MFA. Token còn hiệu lực, nhưng lần gọi dịch vụ xác minh khóa bị timeout.
+User A opens a valid recovery link to replace MFA. The token is still valid, yet the call to the key-verification service times out.
 
-**Lần thứ nhất:** ứng dụng phân loại đây là phụ thuộc bắt buộc chưa sẵn sàng, không phải token sai. MFA cũ và session hiện tại không thay đổi. Người dùng nhận thông báo tạm thời; hệ thống ghi sự kiện đã làm sạch. Token không được gia hạn tự động.
+**First attempt:** the application classifies this as an unavailable required dependency, not an invalid token. Existing MFA and active sessions remain unchanged. The user sees a temporary notice; the system logs a sanitized event. The token is not automatically extended.
 
-**Lần thứ hai:** dịch vụ khóa đã hoạt động. Token vượt qua xác minh mật mã, đúng mục đích thay MFA và đúng phiên khôi phục. Giao dịch chiếm quyền sử dụng token, thay credential MFA, ghi phiên bản thu hồi session và lưu kết quả thao tác. Sau đó phản hồi bị mất trên đường về client.
+**Second attempt:** the key service is healthy again. The token passes cryptographic verification, matches the MFA-replacement purpose, and belongs to the right recovery session. The transaction claims token usage, replaces the MFA credential, records the session-revocation version, and saves the operation outcome. Then the response is lost on the way back to the client.
 
-**Lần thứ ba:** client gửi lại cùng định danh thao tác. Hệ thống kiểm tra quyền tra cứu của phiên khôi phục, đọc kết quả đã commit và trả lại trạng thái hoàn tất. Nó không tạo MFA mới lần nữa và không khôi phục token về chưa dùng.
+**Third attempt:** the client resends the same operation identifier. The system verifies the recovery session's lookup privilege, reads the committed outcome, and returns the completed state. It does not create another new MFA credential and does not reset the token to unused.
 
-Nếu đồng thời có request khác dùng cùng token cho một thao tác khác, điều kiện dùng một lần chỉ cho một giao dịch thành công. Request còn lại không được nhận quyền chỉ vì token từng vượt qua xác minh chữ ký ở thời điểm trước đó.
+If another concurrent request used the same token for a different operation, the single-use condition allows only one transaction to succeed. The remaining request never receives access merely because the token passed signature verification moments earlier.
 
-Ba lần gọi cho thấy ba điều khác nhau: lỗi phụ thuộc không tạo quyền, commit không phụ thuộc vào việc client đã thấy thông báo, và xác minh mật mã không thay thế kiểm soát cạnh tranh trong trạng thái nghiệp vụ.
+These three calls illustrate three distinct truths: dependency failures grant no privilege, commits do not depend on whether the client saw the response, and cryptographic verification does not replace concurrency control in business state.
 
-## 12. Các câu hỏi cần trả lời trong bản thiết kế
+## 12. Questions the design document must answer
 
-Trước khi triển khai nhánh lỗi, nhóm phát triển cần ghi rõ:
+Before implementing failure branches, the development team should document:
 
-- Mỗi thao tác thay credential dựa vào bằng chứng và trạng thái nào?
-- Khi không xác minh được một thành phần bắt buộc, hệ thống dừng ở ranh giới nào?
-- Nhánh retry có thể làm lại thay đổi đã commit hay kéo dài tuổi token không?
-- Ai có thể đọc kết quả thao tác khi token đã dùng?
-- Cách vô hiệu hóa session cũ có còn hiệu lực khi cache hoặc một vùng triển khai bị lỗi không?
-- Log, trace, email queue và outbox có giữ bản sao bí mật ngoài dự kiến không?
-- Phương án dự phòng có giữ nguyên mức đảm bảo và nguồn khóa được tin cậy không?
-- Khi khóa nghi bị lộ, điều gì cần thu hồi và điều gì vẫn được phép hoạt động?
+- Which proofs and states does each credential-change operation depend on?
+- When a required component cannot be verified, at which boundary does the system halt?
+- Can retry branches replay an already committed change or extend token lifetimes?
+- Who may read the operation outcome once the token has been consumed?
+- Does old-session invalidation remain effective when caches or a deployment region fail?
+- Do logs, traces, email queues, or outboxes retain unintended copies of secrets?
+- Do failover options preserve the same assurance level and trusted key sources?
+- When a key is suspected of compromise, what must be revoked and what may continue operating?
 
-Một thiết kế xử lý lỗi mật mã tốt khiến đường đi khi có sự cố trở nên xác định: quyền không tăng vì thiếu bằng chứng, thao tác không bị lặp vì mất phản hồi, và vận hành có thông tin để khôi phục dịch vụ mà không đưa bí mật ra ngoài.
-
+Sound cryptographic failure handling makes error paths deterministic: privileges never escalate from missing proof, operations never repeat from lost responses, and operations teams have the information needed to restore service without exposing secrets.

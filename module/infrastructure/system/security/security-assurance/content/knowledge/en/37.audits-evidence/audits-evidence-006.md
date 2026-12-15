@@ -1,160 +1,160 @@
-# Evidence freshness: kiểm chứng tính cập nhật của bằng chứng bảo mật
+# Evidence Freshness: Verifying the Currency of Security Evidence
 
-## 1. Evidence freshness là gì?
+## 1. What Is Evidence Freshness?
 
-**Evidence freshness** là mức độ mà một bằng chứng còn **phù hợp về thời điểm** để hỗ trợ một nhận định kiểm soát bảo mật tại thời điểm hoặc trong khoảng thời gian đang được đánh giá. Một tài liệu có thể chính xác khi được tạo nhưng không còn phản ánh hệ thống hiện tại sau thay đổi cấu hình, nhân sự, phiên bản dịch vụ hoặc phạm vi triển khai.
+**Evidence freshness** is the degree to which an evidence item remains **timely enough** to support a security control assertion at the evaluation timestamp or across the evaluated period. A document may be accurate when created yet no longer reflect the current system following configuration, personnel, service version, or deployment scope changes.
 
-Trong chương **Audit và evidence** của module **SECURITY_SECURITY_ASSURANCE**, evidence freshness giúp trả lời câu hỏi cốt lõi của **security assurance**: “Dựa trên bằng chứng nào, thu thập khi nào và trên phạm vi nào, ta có cơ sở nói security control đang đáp ứng mục tiêu không?” Việc liên kết phân tích rủi ro, security requirements, controls, kiểm thử, audit và remediation chỉ đáng tin khi tổ chức theo dõi được cả **chất lượng lẫn tuổi và hiệu lực của bằng chứng**.
+In the **Audit and Evidence** chapter of the **SECURITY_SECURITY_ASSURANCE** module, evidence freshness helps answer the core **security assurance** question: "Based on which evidence, collected when, and over which scope do we have grounds to state security controls are meeting objectives?" Linking risk analysis, security requirements, controls, testing, audits, and remediation is trustworthy only when an organization tracks both **the quality and the age and validity of evidence**.
 
-Ví dụ, báo cáo kiểm tra quyền truy cập hôm qua có thể đã lỗi thời nếu sáng nay một service account được cấp quyền quản trị. Ngược lại, báo cáo DR test ba tháng trước chưa chắc mất giá trị chỉ do tuổi tài liệu nếu hệ thống, dữ liệu, điều kiện kiểm thử và yêu cầu đánh giá không thay đổi; tuy nhiên nó vẫn có giới hạn vì chỉ chứng minh kịch bản tại thời điểm thử. Điều cần đánh giá là **khả năng bằng chứng còn đại diện cho claim**, không chỉ số ngày trên tên tệp.
+For example, yesterday's access review report may already be outdated if a service account received administrative privileges this morning. Conversely, a DR test report from three months ago has not necessarily lost value solely due to document age if the system, data, test conditions, and evaluation requirements have not changed; nevertheless, it remains bounded because it proves only the scenario at test time. What matters is **whether the evidence still represents the claim**, not merely the date in a filename.
 
-Một tệp audit được tải xuống lúc 10:00 không đương nhiên có dữ liệu cập nhật tới 10:00; nội dung bên trong có thể được trích xuất từ snapshot tuần trước. Đây là một trong những lỗi phổ biến nhất khi đánh giá evidence freshness.
+An audit file downloaded at 10:00 does not automatically contain data current up to 10:00; its contents might reflect a snapshot extracted last week. That is one of the most frequent mistakes when assessing evidence freshness.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt freshness, validity, relevance, completeness, accuracy, integrity và provenance của bằng chứng.
-2. Đọc đúng các mốc thời gian: sự kiện xảy ra, dữ liệu được quan sát, thu thập, xác minh, có hiệu lực và hết hiệu lực.
-3. Xác định giới hạn tuổi và chu kỳ làm mới bằng chứng theo rủi ro và đặc điểm control.
-4. Thiết kế metadata, trạng thái và quy trình thu thập bằng chứng có thể kiểm toán.
-5. Thiết lập các trigger khi thay đổi hệ thống khiến bằng chứng cần được đánh giá lại.
-6. Kiểm thử và báo cáo bằng chứng `CURRENT`, `STALE`, `MISSING`, `OUT_OF_SCOPE` hoặc `UNVERIFIED` một cách có căn cứ.
-7. Xây dựng chương trình continuous assurance dùng metrics, kiểm tra nguồn và evidence lịch sử.
+1. Distinguish freshness, validity, relevance, completeness, accuracy, integrity, and provenance of evidence.
+2. Interpret timestamps accurately: event occurred, observed, collected, verified, effective from, and expired.
+3. Define age limits and refresh cadences based on risk and control characteristics.
+4. Design auditable evidence metadata, statuses, and collection workflows.
+5. Establish change triggers that require evidence re-evaluation when systems change.
+6. Test and report evidence as `CURRENT`, `STALE`, `MISSING`, `OUT_OF_SCOPE`, or `UNVERIFIED` with sound justification.
+7. Build a continuous assurance program using metrics, source checks, and historical evidence.
 
-## 2. Freshness không đồng nghĩa với chất lượng tổng thể
+## 2. Freshness Does Not Equal Overall Quality
 
-Một bằng chứng hỗ trợ nhận định bảo mật phải vượt qua nhiều câu hỏi độc lập:
+Evidence supporting a security assertion must clear multiple independent checks:
 
-| Thuộc tính | Câu hỏi đánh giá | Ví dụ |
-| --- | --- | --- |
-| **Freshness** | Bằng chứng có đủ mới cho thời điểm và mức độ biến động của control? | IAM snapshot lấy trước đợt cấp quyền hàng loạt |
-| **Validity** | Bằng chứng có còn hiệu lực và còn được phép sử dụng làm căn cứ? | Chứng nhận hết hạn hoặc ngoại lệ đã hết thời hạn |
-| **Relevance** | Bằng chứng có trực tiếp hỗ trợ đúng security requirement? | Báo cáo backup không chứng minh restore an toàn |
-| **Scope** | Có bao phủ đúng service, tenant, region, phiên bản và môi trường? | Pentest web frontend không bao phủ API mới |
-| **Completeness** | Có đủ khoảng thời gian, đối tượng, trường và nguồn cần thiết? | Chỉ lấy log từ một trong ba cloud account |
-| **Accuracy** | Dữ liệu có phản ánh sự kiện/trạng thái đúng? | Agent gắn sai `actor_id` vào sự kiện |
-| **Integrity** | Nội dung có được bảo vệ khỏi thay đổi trái phép? | File có hash nhưng bản gốc không được bảo vệ |
-| **Provenance** | Nguồn phát, cách lấy và chuỗi xử lý có truy ngược được? | Event được thu từ API nào, bởi collector nào |
-| **Reproducibility** | Reviewer khác có thể lặp lại truy vấn/phép đo hợp lệ? | Có query version, input và quyền truy cập phù hợp |
-| **Sufficiency** | Tổng bằng chứng có đủ để kết luận trong phạm vi đã nêu? | Có cấu hình MFA và test thực tế với người dùng đặc quyền |
+| Attribute | Evaluation Question | Example |
+|---|---|---|
+| **Freshness** | Is evidence recent enough for the timestamp and volatility of the control? | IAM snapshot taken prior to bulk privilege grants |
+| **Validity** | Is evidence still in force and permissible as a basis? | Expired certificate or expired exception |
+| **Relevance** | Does evidence directly support the exact security requirement? | Backup report does not prove secure restoration |
+| **Scope** | Does it cover the right service, tenant, region, version, and environment? | Web frontend pentest does not cover a new API |
+| **Completeness** | Does it cover the full timeframe, subjects, fields, and sources? | Logs collected from only one of three cloud accounts |
+| **Accuracy** | Does data reflect the true event or state? | Agent tags wrong `actor_id` on events |
+| **Integrity** | Is content protected against unauthorized modification? | File has a hash yet original was unprotected |
+| **Provenance** | Are origin, extraction method, and processing traceable? | Which API emitted the event, and which collector fetched it |
+| **Reproducibility** | Can another reviewer repeat the valid query/measurement? | Query version, inputs, and proper access exist |
+| **Sufficiency** | Is total evidence enough to conclude within stated scope? | MFA configuration plus live test with privileged users |
 
-**Bằng chứng mới chưa chắc đúng; bằng chứng cũ chưa chắc sai.** Freshness là một chiều đánh giá. Một screenshot chụp hôm nay nhưng bị cắt phần tenant/region có thể kém tin cậy hơn một bản export có chữ ký, scope và timestamp chính xác. Một audit report được phát hành tháng này có thể chỉ kiểm tra kỳ trước.
+**New evidence is not automatically accurate; older evidence is not automatically wrong.** Freshness is a single dimension. A screenshot taken today with tenant/region cropped out can be less trustworthy than a signed export with exact scope and timestamps. An audit report issued this month may have inspected only the previous period.
 
-Phân biệt ba phát biểu:
+Distinguish three statements:
 
-- **“Control có tồn tại”**: ví dụ một policy cấu hình yêu cầu MFA.
-- **“Control đã hoạt động tại thời điểm X”**: ví dụ thử đăng nhập đặc quyền không có MFA đã bị chặn vào X.
-- **“Control đã vận hành liên tục trong khoảng [X, Y]”**: cần nguồn dữ liệu và phương pháp có khả năng hỗ trợ **cả khoảng**, không chỉ một ảnh chụp cuối kỳ.
+- **"Control exists"**: e.g., a policy configured to require MFA.
+- **"Control operated at timestamp X"**: e.g., an attempted privileged login without MFA was blocked at X.
+- **"Control operated continuously across [X, Y]"**: requires data sources and methods able to support **the entire interval**, not just a period-end snapshot.
 
-Giá trị của bằng chứng phải tương xứng với loại claim, thời kỳ và độ tin cậy của nguồn.
+Evidence value must match claim type, timeframe, and source reliability.
 
-## 3. Hiểu đúng các mốc thời gian của evidence
+## 3. Reading Evidence Timestamps Accurately
 
-Những trường thời gian khác nhau thường bị gom nhầm vào `created_at`, dẫn tới kết luận freshness sai.
+Different timestamp fields are frequently collapsed into `created_at`, producing erroneous freshness conclusions.
 
-| Mốc thời gian | Ý nghĩa | Lưu ý |
-| --- | --- | --- |
-| `event_time` | Khi hành động/trạng thái liên quan thực sự xảy ra | Có thể lệch giờ trên producer |
-| `observed_at` | Khi nguồn/agent quan sát trạng thái | Không phải lúc analyst tải file |
-| `source_updated_at` | Khi nguồn nội dung được cập nhật lần cuối, nếu có | Có thể không phản ánh mọi thay đổi runtime |
-| `collected_at` | Khi hệ thống assurance thu thập bản ghi | Chỉ phản ánh thời điểm thu thập |
-| `ingested_at` | Khi pipeline evidence nhận dữ liệu | Dùng đo độ trễ vận chuyển |
-| `verified_at` | Khi nội dung/phạm vi được kiểm tra | Không có nghĩa trạng thái vẫn đúng sau đó |
-| `effective_from` | Thời điểm policy, ngoại lệ hay chứng chỉ bắt đầu có hiệu lực | Có thể khác ngày tài liệu được tạo |
-| `effective_until` | Thời điểm hiệu lực kết thúc theo nguồn/chính sách, nếu có | Không tự đồng nghĩa `freshness_due` |
-| `period_start`, `period_end` | Kỳ bằng chứng được thiết kế để bao phủ | Quan trọng với kiểm toán operating effectiveness |
-| `freshness_due_at` | Mốc phải làm mới hoặc tái xác minh theo chính sách nội bộ | Cần xem xét thêm change triggers |
-| `superseded_at` | Khi bằng chứng đã bị thay thế bởi phiên bản/mốc mới | Lưu bản cũ cho claim lịch sử khi thích hợp |
+| Timestamp | Meaning | Note |
+|---|---|---|
+| `event_time` | When the underlying action/state actually occurred | Subject to producer clock skew |
+| `observed_at` | When the source/agent observed the state | Not when an analyst downloaded the file |
+| `source_updated_at` | When source content was last updated, if tracked | May not reflect every runtime change |
+| `collected_at` | When the assurance system collected the record | Reflects collection timing only |
+| `ingested_at` | When the evidence pipeline received the data | Used to measure transport latency |
+| `verified_at` | When content/scope was inspected | Does not mean state stayed compliant afterward |
+| `effective_from` | When a policy, exception, or certificate took effect | May differ from document creation date |
+| `effective_until` | When validity ends per source/policy, if any | Not automatically equal to `freshness_due` |
+| `period_start`, `period_end` | Time window the evidence is designed to cover | Crucial for operating effectiveness audits |
+| `freshness_due_at` | Deadline for refresh or re-verification per internal policy | Must also factor in change triggers |
+| `superseded_at` | When replaced by a newer version/timestamp | Retain prior copy for historical claims where appropriate |
 
-### 3.1. Ví dụ về ba “ngày mới nhất”
+### 3.1. Example of Three "Latest Dates"
 
-Một SOC export log lúc **2026-11-28 10:00 UTC**. File được tạo lúc 10:00, nhưng truy vấn chỉ bao phủ các event đến 09:40 do collector gián đoạn; analyst review file lúc 10:10.
+A SOC exports logs at **2026-11-28 10:00 UTC**. The file was generated at 10:00, yet the query only captured events up to 09:40 due to a collector outage; an analyst reviews the file at 10:10.
 
 - `collected_at = 10:00`
 - `period_end = 09:40`
 - `verified_at = 10:10`
-- `ingestion_gap = 20 phút` tại thời điểm export
+- `ingestion_gap = 20 minutes` at export time
 
-Nếu requirement cần biết hoạt động đặc quyền tới 10:00 với độ trễ chấp nhận tối đa 5 phút, export này **không đủ fresh về coverage**, dù nó vừa được tải và vừa được review. Khi nguồn phục hồi, cần bù dữ liệu, kiểm tra sự kiện thiếu và phát hành evidence mới.
+If requirements demand visibility into privileged activity up to 10:00 with at most 5 minutes of lag, this export **lacks sufficient coverage freshness**, despite being freshly downloaded and reviewed. Once the source recovers, backfill data, inspect missing events, and issue updated evidence.
 
-### 3.2. Ảnh chụp và khoảng thời gian vận hành
+### 3.2. Snapshots vs. Operating Intervals
 
-- **Point-in-time evidence**: chứng minh trạng thái tại một thời điểm, ví dụ IAM policy snapshot lúc 09:00.
-- **Period evidence**: hỗ trợ kết luận trong một khoảng, ví dụ log mọi thay đổi quyền và bản ghi access review trong quý.
-- **Design evidence**: mô tả control dự định hoạt động như thế nào, ví dụ security standard.
-- **Operating evidence**: minh họa/đo control thực sự vận hành, ví dụ kết quả MFA negative test, ticket đã được phê duyệt hoặc log ghi nhận deny.
+- **Point-in-time evidence**: proves state at a single moment, e.g., IAM policy snapshot at 09:00.
+- **Period evidence**: supports conclusions across a span, e.g., logs of all permission changes and quarterly access review records.
+- **Design evidence**: describes how a control is intended to work, e.g., a security standard.
+- **Operating evidence**: demonstrates/measures actual control execution, e.g., MFA negative test results, approved tickets, or deny logs.
 
-Một tài liệu policy được cập nhật hôm nay là *design evidence mới*; nó không tự chứng minh access review đã xảy ra đúng hạn trong quý trước. Audit cần xác định bằng chứng nào trả lời câu hỏi **thiết kế**, **triển khai**, hay **hiệu lực vận hành**.
+A policy document updated today is *fresh design evidence*; it does not prove access reviews occurred on schedule last quarter. Audits must distinguish which evidence answers **design**, **implementation**, or **operating effectiveness**.
 
-## 4. Freshness là quan hệ giữa claim, thời điểm và rủi ro
+## 4. Freshness as a Relationship Between Claim, Time, and Risk
 
-Không có một ngưỡng tuổi bằng chứng áp dụng cho tất cả security controls. Tốc độ thay đổi của hệ thống và hậu quả nếu control mất hiệu lực là hai yếu tố quan trọng.
+No single evidence-age threshold fits every security control. Rate of system change and consequence of control failure are two primary drivers.
 
-| Loại control | Nhịp thay đổi điển hình | Rủi ro dùng bằng chứng cũ | Hướng đánh giá |
-| --- | --- | --- | --- |
-| IAM/privileged access | Quyền có thể thay đổi từng phút | Một quyền mới được cấp sau snapshot | Tự động lấy event/config, giám sát thay đổi, kiểm tra trực tiếp |
-| Cloud configuration | Deployment và policy thay đổi thường xuyên | Security group hoặc logging bị tắt sau kiểm tra | Drift detection, event triggers và snapshot theo phiên bản |
-| Vulnerability remediation | Findings thay đổi theo release/patch | Scan cũ không bao phủ artifact đang chạy | Gắn bằng chứng với build/version, asset inventory và trạng thái fix |
-| Secure code review | Theo commit/change | Review cũ không áp dụng cho commit mới | Evidence theo commit, branch và pipeline run |
-| Backup/restore | Backup có thể chạy hằng ngày, restore test theo kế hoạch | Job thành công nhưng restore thất bại khi cần | Theo dõi backup hằng lần và diễn tập restore theo rủi ro |
-| Disaster recovery | Kiến trúc thay đổi theo tháng/quý hoặc event lớn | RTO test cũ bỏ qua dependency mới | Review kịch bản và test khi thay đổi kiến trúc quan trọng |
-| Security policy | Thường thay đổi chậm hơn runtime | Policy không phản ánh control hiện hành | Periodic owner review + trigger sau thay đổi luật/rủi ro |
-| Third-party assurance | Theo kỳ báo cáo, hợp đồng và đổi dịch vụ | Báo cáo độc lập không bao phủ tính năng/subprocessor mới | Kiểm tra kỳ, scope, ngoại lệ và bridge evidence |
-| Incident response | Theo con người, tooling và runbook | On-call contact và playbook không còn dùng được | Tabletop, kiểm tra kênh gọi và review khi đổi đội |
+| Control Type | Typical Pace of Change | Risk of Stale Evidence | Assessment Direction |
+|---|---|---|---|
+| IAM/privileged access | Permissions can shift minute-by-minute | New privilege granted after snapshot | Automate event/config capture, monitor changes, test directly |
+| Cloud configuration | Deployments and policies change frequently | Security group or logging disabled post-check | Drift detection, event triggers, versioned snapshots |
+| Vulnerability remediation | Findings shift per release/patch | Old scan misses running artifacts | Tie evidence to build/version, asset inventory, fix status |
+| Secure code review | Per commit/change | Prior review does not cover new commits | Evidence per commit, branch, and pipeline run |
+| Backup/restore | Backups may run daily; restores per plan | Jobs succeed yet restores fail when needed | Track every backup and rehearse restores based on risk |
+| Disaster recovery | Architecture shifts quarterly or per major event | Old RTO test misses new dependencies | Review scenarios and retest on major architecture changes |
+| Security policy | Changes slower than runtime | Policy diverges from active controls | Periodic owner review + triggers after legal/risk shifts |
+| Third-party assurance | Per reporting cycle, contract, service changes | Independent report omits new features/subprocessors | Check period, scope, exceptions, and bridge evidence |
+| Incident response | Shifts with personnel, tooling, runbooks | On-call contacts and playbooks go stale | Tabletop exercises, contact checks, review on team changes |
 
-Các nhịp trên chỉ để gợi ý cách suy nghĩ. Mỗi tổ chức phải quyết định ngưỡng từ **risk assessment, criticality, cam kết, khả năng quan sát và yêu cầu kiểm toán thực sự**.
+These cadences are illustrative only. Every organization must set thresholds from **risk assessment, criticality, commitments, observability, and actual audit obligations**.
 
-### 4.1. Một mô hình chọn freshness policy
+### 4.1. A Model for Choosing a Freshness Policy
 
-Đặt cho từng `requirement_id`:
+Define per `requirement_id`:
 
-1. **Claim type:** trạng thái hiện tại, bằng chứng vận hành theo kỳ, kết quả test hoặc chứng nhận.
-2. **Impact:** hậu quả nếu control không hoạt động mà chưa được phát hiện.
-3. **Change rate:** mức biến động thực tế của tài sản, policy, release và con người.
-4. **Detection dependence:** bằng chứng mới bị phụ thuộc vào pipeline/log source nào?
-5. **Time sensitivity:** mục tiêu giám sát hoặc quyết định cần dữ liệu gần thời gian thực đến đâu?
-6. **Contractual/regulatory cadence:** yêu cầu phải cập nhật theo thời hạn nào nếu áp dụng.
-7. **Change triggers:** sự kiện nào làm mất khả năng đại diện của bằng chứng trước hạn định kỳ.
-8. **Failure handling:** ai xử lý khi bằng chứng stale, thiếu hoặc không kiểm chứng được.
+1. **Claim type:** current state, periodic operating evidence, test result, or attestation.
+2. **Impact:** consequence if the control lapses undetected.
+3. **Change rate:** actual volatility of assets, policies, releases, and staff.
+4. **Detection dependence:** which pipeline/log sources does fresh evidence rely on?
+5. **Time sensitivity:** how near real-time do monitoring or decisions need data?
+6. **Contractual/regulatory cadence:** mandated refresh intervals if applicable.
+7. **Change triggers:** events invalidating evidence representativeness before scheduled expiry.
+8. **Failure handling:** who acts when evidence is stale, missing, or unverifiable.
 
-Ví dụ tổ chức *có thể* đặt chính sách nội bộ yêu cầu snapshot đặc quyền mỗi 24 giờ kết hợp event change liên tục, còn review thiết kế DR theo quý và khi dependency thay đổi. **Đây không phải ngưỡng chuẩn chung**; mục tiêu phải được phê duyệt và đo xem có đủ cho rủi ro đã nhận diện không.
+For instance, an organization *might* set an internal policy requiring daily privileged snapshots paired with continuous change events, while reviewing DR design quarterly and upon dependency changes. **These are not universal benchmarks**; targets must be approved and evaluated for sufficiency against identified risks.
 
-## 5. Công thức freshness và những giới hạn cần tránh
+## 5. Freshness Formulas and Pitfalls to Avoid
 
-Với evidence về **trạng thái tại một thời điểm**, một cách tính đơn giản là:
+For **point-in-time** evidence, a simple calculation is:
 
 \[
 \text{Evidence age} = \text{evaluation time} - \text{observation time}
 \]
 
-Nếu chính sách đặt `max_age` cho claim, có thể kiểm tra `age <= max_age` **chỉ khi** xác định được observation time đáng tin cậy, đúng phạm vi và không có thay đổi quan trọng xảy ra sau quan sát.
+If policy sets `max_age` for a claim, `age <= max_age` holds **only when** `observation time` is trustworthy, scope matches, and no material change occurred post-observation.
 
-Ví dụ (tất cả là giả định):
+Example (all values hypothetical):
 
-- Đánh giá lúc 12:00 UTC; IAM snapshot quan sát lúc 11:50 UTC; `max_age = 30 phút`.
-- Tuổi bằng chứng là 10 phút, thỏa điều kiện tuổi.
-- Nhưng lúc 11:55 có event thay đổi role admin không được phản ánh trong snapshot. Snapshot **không còn đại diện cho trạng thái hiện tại**, dù tuổi chưa vượt ngưỡng.
+- Evaluation at 12:00 UTC; IAM snapshot observed at 11:50 UTC; `max_age = 30 minutes`.
+- Evidence age is 10 minutes, passing the age threshold.
+- However, at 11:55 an admin role change occurred outside the snapshot. The snapshot **no longer represents current state**, despite age remaining under threshold.
 
-Do đó, điều kiện thời gian phải kết hợp **change invalidation**, kiểm tra nguồn và scope; không thể kết luận `CURRENT` chỉ từ phép trừ timestamp.
+Therefore, time checks must combine **change invalidation**, source checks, and scope; never declare `CURRENT` from timestamp subtraction alone.
 
-Với **period evidence**, đừng lấy ngày file được tải làm tham số duy nhất. Ví dụ đánh giá logging từ 01/10 đến 31/10 yêu cầu coverage toàn kỳ đó. Một export tạo ngày 28/11 nhưng chỉ chứa 15–31/10 vẫn thiếu nửa đầu kỳ. Nếu yêu cầu chứng minh “đã theo dõi liên tục tới ngày hôm nay”, cần thêm bằng chứng đủ mới của những ngày sau 31/10.
+For **period evidence**, never treat file download date as the sole parameter. Checking logging from Oct 1 to Oct 31 requires full-period coverage. An export generated Nov 28 covering only Oct 15–31 still misses the first half of the period. Proving "monitored continuously through today" additionally requires fresh evidence covering days after Oct 31.
 
-### 5.1. Freshness lag và freshness age là hai đại lượng khác nhau
+### 5.1. Freshness Lag and Freshness Age Differ
 
-- **Age**: đã bao lâu kể từ lúc trạng thái được quan sát/kiểm thử.
-- **Ingestion lag**: chênh lệch giữa khi sự kiện xảy ra và khi pipeline nhận được.
-- **Coverage gap**: khoảng thời gian hoặc đối tượng chưa có evidence hợp lệ.
-- **Verification lag**: thời gian từ khi thu thập tới khi một phép kiểm tra/đánh giá được thực hiện.
+- **Age**: elapsed time since the state was observed/tested.
+- **Ingestion lag**: delay between event occurrence and pipeline ingestion.
+- **Coverage gap**: time span or subjects lacking valid evidence.
+- **Verification lag**: time from collection to inspection/evaluation.
 
-Ví dụ collector nhận log chậm 40 phút có thể làm data freshness không đạt, dù asset được scan lại mỗi 5 phút. Ngược lại, collector khỏe nhưng không còn quyền truy cập một cloud account vẫn để lại **coverage gap** cần phát hiện.
+For example, a collector delayed by 40 minutes can break data freshness even if assets are scanned every 5 minutes. Conversely, a healthy collector lacking read access to one cloud account leaves a **coverage gap** that must be detected.
 
-## 6. Metadata chuẩn cho evidence catalog
+## 6. Standard Metadata for an Evidence Catalog
 
-Một hệ thống audit có thể quản lý nhiều nghìn artifacts. Nếu không có metadata, không biết artifact nào còn dùng được cho yêu cầu nào, vào thời kỳ nào và ai sở hữu.
+An audit system may manage thousands of artifacts. Without metadata, it is impossible to tell which artifact still supports which requirement, for which period, and who owns it.
 
-| Nhóm metadata | Các trường tối thiểu cần cân nhắc |
-| --- | --- |
+| Metadata Group | Minimum Fields to Consider |
+|---|---|
 | **Identity** | `evidence_id`, `control_id`, `requirement_id`, `claim_id`, `version` |
 | **Scope** | `service`, `environment`, `tenant/region/account`, `asset_ids`, `population` |
 | **Time** | `period_start/end`, `observed_at`, `collected_at`, `verified_at`, `freshness_due_at` |
@@ -164,11 +164,11 @@ Một hệ thống audit có thể quản lý nhiều nghìn artifacts. Nếu kh
 | **Ownership** | `control_owner`, `evidence_owner`, `reviewer`, `approval` |
 | **Lifecycle** | `freshness_state`, `supersedes`, `invalidation_event`, `next_review`, `finding_id` |
 
-**Không được đặt secret, token, thông tin truy cập hoặc dữ liệu cá nhân thô vào metadata dùng chung.** Dùng ID tham chiếu ổn định trỏ tới kho evidence có quyền truy cập phù hợp.
+**Never place secrets, tokens, credentials, or raw personal data into shared metadata.** Use stable reference IDs pointing to an appropriately access-controlled evidence vault.
 
-### 6.1. Ví dụ metadata YAML
+### 6.1. YAML Metadata Example
 
-Đây là **mẫu thiết kế**, chưa phải dữ liệu đã được xác minh của một hệ thống thực:
+This is a **design template**, not verified data from a live system:
 
 ```yaml
 evidence_id: EVD-IAM-2026-1128-01
@@ -210,90 +210,90 @@ owner:
   review: "security-assurance-team"
 ```
 
-Định dạng `evidence-store://...` và hash là giá trị minh họa; hệ thống thật phải sử dụng locator và digest hợp lệ. Trường `scope_verified: true` chỉ có ý nghĩa khi gắn với **kết quả kiểm tra thực tế**, không được tự điền để vượt quy trình.
+The `evidence-store://...` format and hash placeholder are illustrative; real systems must use valid locators and digests. `scope_verified: true` has meaning only when backed by **actual inspection outcomes**, never hardcoded to bypass review.
 
-Một metadata record có thể nói “CURRENT_AS_OF_OBSERVATION” nhưng vẫn chưa đủ chứng minh **hiệu quả hoạt động liên tục**. Claim phải ghi rõ trạng thái tại thời điểm, và nếu muốn nói “hiện tại”, phải đánh giá thêm những thay đổi sau thời điểm snapshot.
+A metadata record reading `CURRENT_AS_OF_OBSERVATION` still cannot prove **continuous operating effectiveness**. Claims must specify point-in-time status, and stating "currently compliant" requires assessing post-snapshot changes.
 
-## 7. Lifecycle của bằng chứng và khi nào cần làm mới
+## 7. Evidence Lifecycle and When Refresh Is Needed
 
 ```mermaid
 flowchart TD
-    A["Security requirement + claim + scope"] --> B["Xác lập freshness rule và data source"]
-    B --> C["Collect: snapshot, event hoặc test"]
-    C --> D["Validate: nguồn, schema, coverage, integrity"]
-    D --> E["Review / approve có căn cứ"]
-    E --> F["CURRENT trong phạm vi và thời kỳ"]
-    F --> G{"Đến hạn hoặc phát sinh change trigger?"}
-    G -- "Không" --> H["Monitor nguồn, drift và coverage"]
+    A["Security requirement + claim + scope"] --> B["Establish freshness rule and data source"]
+    B --> C["Collect: snapshot, event, or test"]
+    C --> D["Validate: source, schema, coverage, integrity"]
+    D --> E["Grounded review / approval"]
+    E --> F["CURRENT within scope and period"]
+    F --> G{"Due or change trigger occurred?"}
+    G -- "No" --> H["Monitor source, drift, and coverage"]
     H --> G
-    G -- "Có" --> I["STALE / NEEDS_REVALIDATION"]
-    I --> J["Thu thập lại hoặc kiểm chứng phần thay đổi"]
+    G -- "Yes" --> I["STALE / NEEDS_REVALIDATION"]
+    I --> J["Re-collect or re-verify changed scope"]
     J --> D
-    D --> K["Lưu version cũ, linking và audit history"]
+    D --> K["Retain prior version, linking, and audit history"]
 ```
 
-### 7.1. Trạng thái có nghĩa vụ xử lý rõ
+### 7.1. Statuses with Clear Action Obligations
 
-| Trạng thái | Ý nghĩa | Hành động |
-| --- | --- | --- |
-| `CURRENT` | Đã kiểm tra age, scope, validity, source health và change triggers theo claim | Cho phép sử dụng theo phạm vi/giới hạn |
-| `STALE` | Quá hạn hoặc có thay đổi khiến evidence không còn đại diện cho claim hiện tại | Làm mới/kiểm chứng lại, ghi khoảng trống assurance |
-| `MISSING` | Chưa có evidence cần thiết cho control/period/scope | Thu thập, khôi phục nguồn, escalation |
-| `UNVERIFIED` | Có artifact nhưng nguồn/phạm vi/độ đúng chưa được xác minh | Review, test hoặc lấy evidence thay thế |
-| `OUT_OF_SCOPE` | Evidence không bao phủ claim đang hỏi | Không dùng để suy ra PASS, tìm nguồn khác |
-| `INVALID` | Có dấu hiệu sai nội dung, tamper hoặc không đáp ứng tiêu chí | Quarantine và điều tra nguyên nhân |
-| `EXPIRED` | Hết hiệu lực theo chính sách/chứng nhận/hợp đồng | Yêu cầu bằng chứng hoặc quyền sử dụng mới |
-| `SUPERSEDED` | Bị thay bằng version mới cho cùng claim | Giữ bản lịch sử theo retention, dùng version phù hợp thời điểm |
+| Status | Meaning | Action |
+|---|---|---|
+| `CURRENT` | Passed age, scope, validity, source health, and change-trigger checks per claim | Usable within stated scope/limitations |
+| `STALE` | Overdue or invalidated by change so it no longer represents current claim | Refresh/re-verify; record assurance gap |
+| `MISSING` | Required evidence for control/period/scope is absent | Collect, restore source, escalate |
+| `UNVERIFIED` | Artifact exists yet source/scope/accuracy unverified | Review, test, or obtain replacement evidence |
+| `OUT_OF_SCOPE` | Evidence does not cover the target claim | Do not infer PASS; seek proper source |
+| `INVALID` | Signs of inaccurate content, tampering, or failed criteria | Quarantine and investigate cause |
+| `EXPIRED` | Validity ended per policy/certificate/contract | Request renewed evidence or authorization |
+| `SUPERSEDED` | Replaced by newer version for the same claim | Retain historical copy per retention; use right version for timestamp |
 
-Có thể triển khai trạng thái theo hai chiều: `freshness_status` và `validity_status`, cộng với `quality_status`. Ví dụ một báo cáo chứng nhận **còn hiệu lực** nhưng **không bao phủ sản phẩm mới** phải mang `validity=VALID`, `scope=OUT_OF_SCOPE`; không nên gộp thành một cờ `is_fresh=true`.
+Statuses can be modeled across two dimensions—`freshness_status` and `validity_status`, plus `quality_status`. For example, a certification report **still valid** yet **excluding a new product** carries `validity=VALID`, `scope=OUT_OF_SCOPE`; do not collapse into a single `is_fresh=true` flag.
 
-### 7.2. Vì sao vẫn lưu bản cũ?
+### 7.2. Why Retain Prior Versions?
 
-Evidence được dùng để chứng minh **trạng thái lịch sử**. Khi role được thay đổi hôm nay, snapshot hôm qua không còn chứng minh IAM hiện tại; nhưng có thể vẫn rất quan trọng để điều tra “ai có quyền vào 08:00 hôm qua?”. Vì thế, **supersede** khác với **xóa**, và chính sách retention phải xem xét nhu cầu audit, điều tra, privacy và legal hold.
+Evidence proves **historical states**. When a role changes today, yesterday's snapshot no longer proves current IAM; yet it remains vital for investigating "who held permissions at 08:00 yesterday?" Thus **superseding** differs from **deleting**, and retention rules must balance audits, investigations, privacy, and legal holds.
 
-Không sửa file cũ để làm giống trạng thái mới. Tạo version mới, gắn reference và lịch sử thay đổi.
+Never alter old files to resemble new states. Create a new version, linking references and change history.
 
-## 8. Change-trigger invalidation: bằng chứng mất giá trị trước ngày hết hạn
+## 8. Change-Trigger Invalidation: Evidence Expiring Early
 
-Làm mới theo lịch không đủ với control biến động nhanh. Một thay đổi quan trọng có thể làm evidence cũ **không còn đại diện** dù tuổi còn nhỏ.
+Scheduled refreshes are insufficient for volatile controls. A material change can render evidence **unrepresentative** while still young.
 
-| Loại thay đổi | Bằng chứng dễ bị ảnh hưởng | Trigger làm lại kiểm tra |
-| --- | --- | --- |
-| Cấp hoặc thu hồi role đặc quyền | IAM snapshot, access review | `iam.role_binding_changed` trong phạm vi |
-| Thêm production account/region | Cloud configuration inventory | `cloud.account_created` / region enabled |
-| Deploy phiên bản ứng dụng mới | Pentest, SAST/DAST, artifact signature | Release/commit mới hoặc đổi API surface |
-| Thay policy network hoặc logging | Network segmentation, security logging | Config drift/change event |
-| Thêm loại dữ liệu nhạy cảm | Data protection, privacy, retention evidence | Data inventory/classification change |
-| Chuyển nhà cung cấp hoặc subprocessor | Third-party assurance, DPA, DR | Contract/data-flow/dependency change |
-| Rotate hoặc thay KMS key policy | Encryption/key access evidence | Key/secret policy change |
-| Đổi backup topology | RPO/restore/DR evidence | Storage/replication architecture change |
-| Sự cố mất log hoặc collector bị tắt | Monitoring và operating evidence | Source last-seen vượt giới hạn |
-| Mở finding nghiêm trọng hoặc risk exception | Control effectiveness evidence | Finding/state/approval change |
+| Change Type | Affected Evidence | Re-Check Trigger |
+|---|---|---|
+| Grant or revoke privileged role | IAM snapshot, access review | `iam.role_binding_changed` in scope |
+| Add production account/region | Cloud configuration inventory | `cloud.account_created` / region enabled |
+| Deploy new app version | Pentest, SAST/DAST, artifact signature | New release/commit or API surface change |
+| Change network or logging policy | Network segmentation, security logging | Config drift/change event |
+| Add sensitive data types | Data protection, privacy, retention evidence | Data inventory/classification change |
+| Switch provider or subprocessor | Third-party assurance, DPA, DR | Contract/data-flow/dependency change |
+| Rotate or alter KMS key policy | Encryption/key access evidence | Key/secret policy change |
+| Alter backup topology | RPO/restore/DR evidence | Storage/replication architecture change |
+| Log loss or collector disabled | Monitoring and operating evidence | Source last-seen exceeds limit |
+| Open critical finding or risk exception | Control effectiveness evidence | Finding/state/approval change |
 
-**Không phải mọi thay đổi đều bắt buộc test lại toàn bộ control.** Dùng impact analysis: xác định control/claim nào bị ảnh hưởng, áp dụng kiểm tra tương ứng, và lưu lý do khi thay đổi không làm mất hiệu lực của evidence.
+**Not every change forces retesting every control.** Use impact analysis: identify affected controls/claims, run targeted re-checks, and record rationale when a change does not invalidate existing evidence.
 
-Ví dụ đổi mô tả trên trang marketing không cần tự động làm lại IAM test nếu không thay đổi boundary; nhưng mở thêm một production account có đặc quyền phải cập nhật scope kiểm tra, dù snapshot cũ chưa tới hạn.
+For example, editing marketing page copy does not require re-running IAM tests if boundaries are unchanged; adding a privileged production account must update inspection scope even if the existing snapshot has not hit its scheduled expiry.
 
-### 8.1. Bằng chứng đã “fresh” rồi nhưng control vừa đổi
+### 8.1. Evidence Was "Fresh," Yet the Control Just Changed
 
-Một quy tắc đơn giản:
+A simple rule:
 
-> Evidence point-in-time chỉ hỗ trợ claim hiện tại nếu nguồn đủ mới, đúng scope **và** không tồn tại thay đổi liên quan chưa được bao phủ kể từ mốc quan sát.
+> Point-in-time evidence supports a current claim only if the source is fresh, in-scope, **and** no uncovered relevant changes occurred after the observation timestamp.
 
-“Không thấy change event” là căn cứ yếu nếu chính nguồn event đang offline. Khi health của change stream mất, cần hạ độ tin cậy hoặc chuyển trạng thái `UNVERIFIED` và thực hiện **full resnapshot** theo rủi ro.
+"Zero change events seen" is weak grounds if the event stream itself is offline. When change-stream health degrades, lower confidence or transition to `UNVERIFIED` and trigger a **full resnapshot** based on risk.
 
-## 9. Quy tắc đánh giá freshness như một phép kiểm tra có thể test
+## 9. Freshness Rules as Testable Checks
 
-Một bộ kiểm tra cần nhận các dữ liệu đầu vào rõ ràng, thay vì đoán bằng tên tệp:
+An evaluation engine needs explicit inputs rather than guessing from filenames:
 
-- Requirement và claim cần hỗ trợ, target `as_of`/audit period.
-- Evidence type, scope và observation/coverage interval.
-- Freshness policy có phiên bản và hạn tuổi được phê duyệt.
-- Thông tin nguồn, completeness, integrity, reviewer status.
-- Change events liên quan sau observation và sức khỏe nguồn phát change events.
-- Validity window và evidence version hiện tại.
+- Target requirement and claim, target `as_of`/audit period.
+- Evidence type, scope, and observation/coverage interval.
+- Versioned freshness policy and approved age limits.
+- Source metadata, completeness, integrity, reviewer status.
+- Relevant post-observation change events and change-stream health.
+- Validity window and current evidence version.
 
-**Pseudo-code** (minh họa tư duy, không phải production implementation):
+**Pseudo-code** (illustrative logic, not a production implementation):
 
 ```text
 function evaluateEvidence(evidence, claim, policy, evaluationTime):
@@ -330,25 +330,25 @@ function evaluateEvidence(evidence, claim, policy, evaluationTime):
     return CURRENT_WITH_RECORDED_LIMITATIONS
 ```
 
-Bộ kiểm tra thực tế cần xử lý **event đến muộn**, múi giờ, clock skew, snapshot khớp version và thời điểm đánh giá trong quá khứ. `MISSING_COVERAGE` và `REVIEW_REQUIRED` có thể là reason code thay vì trạng thái chính; quan trọng là lý do **hiển thị cho auditor và owner**, không chỉ boolean.
+Production evaluators must handle **late-arriving events**, timezones, clock skew, snapshot version alignment, and historical back-dated evaluations. `MISSING_COVERAGE` and `REVIEW_REQUIRED` may be reason codes rather than primary statuses; what matters is surfacing **clear explanations to auditors and owners**, not just booleans.
 
-**Quan trọng:** Kết quả `CURRENT` chỉ có nghĩa *bằng chứng đáp ứng quy tắc thời gian và nguồn theo claim*, không tự suy ra `CONTROL_EFFECTIVE`. Muốn kết luận control effectiveness phải có kiểm tra tiêu chí, sample, exceptions và kết quả phù hợp.
+**Important:** `CURRENT` means only *the evidence meets timing and source rules for the claim*; it does not imply `CONTROL_EFFECTIVE`. Concluding control effectiveness requires evaluating criteria, samples, exceptions, and outcomes.
 
-### 9.1. Ba ví dụ cùng một policy
+### 9.1. Three Cases Under One Policy
 
-Giả sử chính sách minh họa: bằng chứng privileged-access point-in-time được quan sát trong tối đa 24 giờ, change monitor hoạt động liên tục; scope là toàn bộ account production.
+Assume an illustrative policy: point-in-time privileged access evidence observed within 24 hours, continuous change monitoring active; scope covers all production accounts.
 
-| Evidence | Tình huống lúc đánh giá | Freshness decision |
-| --- | --- | --- |
-| E1 | Snapshot cách 3 giờ, đủ account, nguồn khỏe, không có thay đổi liên quan | Có thể `CURRENT` trong phạm vi policy |
-| E2 | Snapshot cách 30 phút nhưng đã thêm một role admin chưa nằm trong snapshot | `STALE` hoặc `NEEDS_REVALIDATION` do change trigger |
-| E3 | Snapshot cách 1 giờ, nhưng collector account B không còn quyền và không có log thay đổi | `MISSING_COVERAGE`/`UNVERIFIED`, không được báo CURRENT toàn hệ thống |
+| Evidence | Situation at Evaluation Time | Freshness Decision |
+|---|---|---|
+| E1 | Snapshot 3 hours old, all accounts covered, healthy stream, no relevant changes | May be `CURRENT` within policy scope |
+| E2 | Snapshot 30 minutes old, yet a new admin role was added outside snapshot | `STALE` or `NEEDS_REVALIDATION` due to change trigger |
+| E3 | Snapshot 1 hour old, yet collector lost access to account B and lacks change logs | `MISSING_COVERAGE`/`UNVERIFIED`; cannot report system-wide CURRENT |
 
-Không thay E2/E3 thành `FAILED_CONTROL` nếu chưa có dữ kiện chứng minh control thực sự vi phạm. Đó là **assurance gap cần xử lý**, có thể dẫn tới kiểm tra control kỹ hơn tùy rủi ro.
+Do not turn E2/E3 into `FAILED_CONTROL` without data proving the control itself violated policy. They represent **assurance gaps requiring action**, which may trigger deeper control inspection depending on risk.
 
-## 10. Mô hình continuous evidence collection
+## 10. Continuous Evidence Collection Model
 
-Một chương trình security assurance liên tục giảm phụ thuộc vào việc “đến mùa audit mới chụp hình”. Nó thu thập sự kiện và trạng thái theo thiết kế có thể tái lập.
+A continuous security assurance program reduces reliance on "snapshotting only during audit season." It collects events and states via reproducible design.
 
 ```mermaid
 flowchart LR
@@ -364,291 +364,291 @@ flowchart LR
     E --> D
 ```
 
-### 10.1. Những nguyên tắc kiến trúc
+### 10.1. Architectural Principles
 
-1. **Data source phải có owner và identity riêng.** Collector chỉ đọc dữ liệu cần thiết; không tự cấp quyền quá rộng.
-2. **Ghi mốc thời gian ở từng tầng.** `event_time`, `observed_at`, `collected_at`, `ingested_at` không bị ghi đè lên nhau.
-3. **Áp dụng schema có phiên bản.** Trường bắt buộc, scope và định nghĩa giá trị phải được kiểm tra.
-4. **Giữ raw reference và bản chuẩn hóa.** Có khả năng truy ngược tới nguồn đáng tin và phát hiện việc chuẩn hóa sai.
-5. **Lưu evidence version, policy version, query version.** Reviewer lặp lại được kết luận tại một thời điểm trước đây.
-6. **Theo dõi health của pipeline.** Queue lag, last-seen, lỗi xác thực nguồn, schema rejection và số event drop đều là tín hiệu quan trọng.
-7. **Chủ động xử lý missing/stale.** Khi quá hạn hoặc có change trigger, tạo finding với owner, impact và deadline.
-8. **Bảo vệ dữ liệu bằng quyền tối thiểu.** Evidence thường chứa asset inventory, danh tính, lỗ hổng và đường truy cập nhạy cảm.
+1. **Every data source has a distinct owner and identity.** Collectors read only necessary data; avoid overly broad permissions.
+2. **Record timestamps at every layer.** `event_time`, `observed_at`, `collected_at`, and `ingested_at` must never overwrite one another.
+3. **Enforce versioned schemas.** Required fields, scope, and value definitions must be validated.
+4. **Retain raw references alongside normalized records.** Enable tracing back to trusted sources and catching normalization bugs.
+5. **Store evidence, policy, and query versions.** Reviewers must be able to reproduce historical point-in-time conclusions.
+6. **Monitor pipeline health.** Queue lag, last-seen, source auth errors, schema rejections, and dropped event counts are critical signals.
+7. **Actively manage missing/stale items.** On expiry or change triggers, open findings with owner, impact, and deadline.
+8. **Protect data with least privilege.** Evidence often exposes asset inventories, identities, vulnerabilities, and sensitive access paths.
 
-### 10.2. Chú ý consistency khi thu thập
+### 10.2. Watch Consistency During Collection
 
-Một collector gọi API cho 100 account trong 20 phút không có được **snapshot nguyên tử** của toàn bộ tổ chức. Nếu quyền của account đầu thay đổi trong khi đang quét account cuối, báo cáo có thể trộn trạng thái ở nhiều mốc. Cần ghi `collection_window`, version/resource etag nếu có, hoặc kết hợp snapshot với change stream để phát hiện sự kiện trong cửa sổ thu thập.
+A collector calling APIs across 100 accounts over 20 minutes does not obtain an **atomic snapshot** of the entire organization. If permissions in the first account change while scanning the last, the report blends states from different timestamps. Record `collection_window`, resource ETags/versions where supported, or pair snapshots with change streams to detect mid-collection events.
 
-Trong hệ thống phân tán, dùng `source_version`, `commit_id`, `resource_generation`, transaction ID hoặc watermark mà hệ thống hỗ trợ để giải thích trạng thái. Nếu không có cơ chế snapshot nhất quán, **công bố giới hạn** và tăng phép đối soát.
+In distributed systems, leverage `source_version`, `commit_id`, `resource_generation`, transaction IDs, or system watermarks to anchor state. Where consistent snapshots are unavailable, **disclose the limitation** and strengthen reconciliations.
 
-## 11. Evidence freshness theo loại security control
+## 11. Evidence Freshness by Control Category
 
-### 11.1. IAM và access review
+### 11.1. IAM and Access Reviews
 
-**Claim ví dụ:** mọi tài khoản production có quyền admin được phê duyệt, xác thực phù hợp và được review theo kỳ.
+**Example claim:** all production accounts with admin privileges are approved, properly authenticated, and periodically reviewed.
 
-Bằng chứng khác nhau cho các lớp claim:
+Different evidence supports different claim layers:
 
-| Bằng chứng | Hỗ trợ điều gì? | Khi nào cần làm mới? |
-| --- | --- | --- |
-| IAM bindings snapshot | Ai có role tại `observed_at` | Khi role/actor/account thay đổi hoặc vượt age |
-| Provisioning/approval ticket | Quyền cụ thể có căn cứ phê duyệt | Khi actor, role, scope, thời hạn hoặc approval thay đổi |
-| Access review record | Một đợt review đã thực hiện trên population nào | Khi hết kỳ, population thay đổi đáng kể hoặc phát hiện scope thiếu |
-| Authn/MFA audit | MFA có được dùng/đòi hỏi trong các phiên đã chọn | Theo khoảng log và nguồn IdP; không chứng minh mọi tài khoản chỉ bằng vài phiên |
-| Negative test | Truy cập đặc quyền trái điều kiện bị chặn ở thời điểm test | Khi policy/auth flow/version đổi hoặc tới lịch kiểm thử |
+| Evidence | What It Supports | When Refresh Is Needed |
+|---|---|---|
+| IAM bindings snapshot | Who held roles at `observed_at` | When role/actor/account changes or exceeds age |
+| Provisioning/approval ticket | Specific privilege has approval basis | When actor, role, scope, duration, or approval changes |
+| Access review record | A review occurred over a specified population | At period end, major population shift, or discovered scope gap |
+| Authn/MFA audit | MFA was used/enforced in selected sessions | Over log span and IdP source; few sessions do not prove all accounts |
+| Negative test | Unauthorized privileged access blocked at test time | When policy/auth flow/version changes or on test schedule |
 
-Ví dụ một file access review được duyệt tuần trước có thể vẫn chứng minh **review đã diễn ra** trong kỳ; nhưng không chứng minh **không có quyền admin mới được cấp sau review**. Cần bổ sung event cấp quyền hoặc snapshot/monitoring.
+For instance, an access review approved last week still proves **the review happened** in the period; it does not prove **no new admin privileges were granted post-review**. Pair with grant events or snapshots/monitoring.
 
-### 11.2. Vulnerability và secure development
+### 11.2. Vulnerabilities and Secure Development
 
-Một báo cáo scan nói ứng dụng phiên bản 1.4 không có lỗ hổng nghiêm trọng theo bộ rule tại thời điểm scan. Sau khi deploy 1.5, bằng chứng cho 1.4 không thể mặc nhiên hỗ trợ claim cho 1.5. Gắn test result với **artifact digest, commit, dependency set, scanner version, environment và scope**.
+A scan report stating app v1.4 had zero critical vulnerabilities reflects the ruleset at scan time. After deploying v1.5, v1.4 evidence cannot automatically support v1.5 claims. Bind test results to **artifact digest, commit, dependency set, scanner version, environment, and scope**.
 
-Nếu scanner cập nhật signature/threat intelligence, một scan cũ vẫn là dữ kiện lịch sử nhưng có thể cần quét lại theo policy. Một vulnerability bị đánh dấu “fixed” phải có bằng chứng phiên bản đã được triển khai tới asset liên quan, không chỉ ticket đã đóng.
+When scanners update signatures/threat intelligence, an old scan remains historical fact yet may require rescanning per policy. A vulnerability marked "fixed" requires evidence the fixed version deployed to relevant assets, not merely a closed ticket.
 
-### 11.3. Logging, detection và incident response
+### 11.3. Logging, Detection, and Incident Response
 
-- Log sample mới có thể chứng minh một loại event được phát và tới kho ở thời điểm thử; chưa chứng minh log **không bị mất** trong toàn kỳ.
-- Rule detection từng phát cảnh báo trong diễn tập phải được đánh giá lại khi schema, nguồn, threshold hoặc suppression thay đổi.
-- On-call roster được xác nhận tháng trước có thể không còn đúng sau thay ca; cần kiểm tra liên hệ và đường escalation thực tế.
-- Báo cáo incident response tabletop còn hữu ích cho scenario đã diễn tập, nhưng cần tái đánh giá khi tool, nhà cung cấp hoặc nhân sự thay đổi.
+- A fresh log sample proves an event type was emitted and reached storage at test time; it does not prove logs were **not dropped** all period.
+- Detection rules that fired during an exercise must be re-evaluated when schemas, sources, thresholds, or suppressions change.
+- An on-call roster confirmed last month may be wrong after shift rotations; verify active contacts and escalation paths.
+- Incident response tabletop reports remain valid for rehearsed scenarios, yet need re-evaluation when tooling, vendors, or staff change.
 
-Theo dõi **freshness của nguồn log** riêng với **freshness của báo cáo kiểm tra rule**. Một rule có kết quả test mới nhưng upstream data đã ngừng vẫn không tạo assurance về coverage hiện tại.
+Track **log source freshness** separately from **rule-test report freshness**. A rule with a fresh test pass provides zero current coverage assurance if upstream data stopped flowing.
 
-### 11.4. Backup và disaster recovery
+### 11.4. Backup and Disaster Recovery
 
-Một backup job thành công hôm nay có thể giúp chứng minh lịch tạo backup; **restore test** cách hai tháng giúp biết khả năng khôi phục đã hoạt động lúc thử trong kịch bản cụ thể. Hai bằng chứng không thay thế nhau. Sau đổi KMS, storage region, replication topology hoặc định dạng database, cần xem xét lại khả năng restore và key availability.
+Today's successful backup job supports backup scheduling compliance; a **restore test** two months ago shows recovery worked at test time for that scenario. Neither replaces the other. Following KMS, storage region, replication topology, or database format changes, re-verify restorability and key availability.
 
-Kết quả RTO/RPO phải ghi môi trường, tải, dữ liệu, dependency và các điểm không được thử. Không tái sử dụng DR report cũ để tuyên bố mục tiêu recovery hiện tại đã được chứng minh nếu service scope hoặc mục tiêu nghiệp vụ đã thay đổi.
+RTO/RPO outcomes must document environment, load, data, dependencies, and untested components. Do not reuse an old DR report to claim current recovery targets are proven if service scope or business targets shifted.
 
-### 11.5. Third-party assurance
+### 11.5. Third-Party Assurance
 
-Một báo cáo SOC 2 Type II có thể được phát hành gần đây nhưng mô tả **kỳ kiểm soát đã kết thúc nhiều tháng trước**. Một chứng chỉ ISO/IEC 27001 còn hiệu lực có thể không bao phủ sản phẩm hoặc region mới. Cần kiểm tra: pháp nhân, sản phẩm, phạm vi, thời kỳ, ngoại lệ, nhà cung cấp phụ và những control khách hàng tự chịu trách nhiệm.
+A SOC 2 Type II report issued recently may describe **a control period ending many months ago**. An active ISO/IEC 27001 certificate might exclude a new product or region. Verify legal entity, product, scope, period, exceptions, subprocessors, and customer-side control obligations.
 
-`report_issued_at` và `audit_period_end` là hai mốc khác nhau. Khi có incident trọng yếu, thay subprocessor hay thay phạm vi xử lý dữ liệu, cần đánh giá **bridge evidence** hoặc review bổ sung theo thỏa thuận; không gọi mọi tài liệu “mới nhận” là đủ fresh.
+`report_issued_at` and `audit_period_end` are distinct timestamps. When material incidents, subprocessor changes, or data-scope shifts occur, evaluate **bridge evidence** or supplemental reviews per agreement; never call every "newly received" document sufficiently fresh.
 
-## 12. Sampling, coverage và điểm mù của bằng chứng
+## 12. Sampling, Coverage, and Evidence Blind Spots
 
-Thực tế không phải control nào cũng cho phép kiểm tra toàn bộ population. Sampling có thể hợp lý nếu mục tiêu, rủi ro và tiêu chí đánh giá cho phép. Nhưng **một mẫu mới** vẫn có thể **không đại diện**.
+In practice, not every control permits 100% population inspection. Sampling may be appropriate when objectives, risks, and criteria permit. However, **fresh samples** can still be **unrepresentative**.
 
-Ví dụ trong tháng có 20.000 lần cấp quyền truy cập, đội audit chọn 50 giao dịch để kiểm tra. Cần biết:
+For example, out of 20,000 access grants in a month, auditors inspect 50 transactions. You must know:
 
-- Population được định nghĩa ra sao; có bao gồm mọi environment/tenant và kiểu tài khoản không?
-- Cách chọn mẫu: ngẫu nhiên, phân tầng theo rủi ro, hay chủ đích chọn đặc quyền?
-- Có loại trừ những giao dịch không có approval ID hoặc hệ thống mới không?
-- Khoảng thời gian của mẫu có bao phủ giai đoạn đánh giá không?
-- Có dữ liệu bị mất, late arrival hoặc duplicate khiến population thiếu/sai không?
-- Với kết quả mẫu, có được phép suy ra điều gì về toàn population theo phương pháp đã duyệt?
+- How population was defined; did it include all environments/tenants and account types?
+- Selection method: random, risk-stratified, or targeted privileged selection?
+- Were transactions lacking approval IDs or new systems excluded?
+- Does the sample time window span the entire evaluation period?
+- Did dropped data, late arrivals, or duplicates skew population accuracy?
+- Based on sample outcomes, what inferences about the full population are permitted by approved methodology?
 
-**Freshness không sửa được sampling bias.** Chọn 50 record mới nhất có thể bỏ qua toàn bộ rủi ro xảy ra đầu kỳ. Đối với control có rủi ro cao, có thể cần kiểm tra 100% event của nhóm đặc quyền thay vì dùng mẫu chung cho mọi user.
+**Freshness cannot cure sampling bias.** Picking the 50 newest records can miss every risk from early in the period. For high-risk controls, 100% testing of privileged groups may be required instead of sampling across all users.
 
-### 12.1. Late-arriving events và backfill
+### 12.1. Late-Arriving Events and Backfills
 
-Event xảy ra trong kỳ kiểm toán nhưng tới collector sau khi báo cáo đã được đóng vẫn phải được xử lý theo quy tắc. Có thể dùng watermark và **khoảng trễ cho phép** để quyết định khi nào evidence đủ hoàn tất theo nguồn. Khi backfill bổ sung dữ liệu, cần ghi version mới và xem lại các kết luận đã bị ảnh hưởng; không âm thầm sửa snapshot cũ.
+Events occurring during the audit period that reach collectors after report closure still require rule-based handling. Use watermarks and **allowable lateness windows** to determine when source data is sufficiently complete. When backfilling missing data, create a new version and re-check impacted conclusions; never silently overwrite old snapshots.
 
-Nếu một giai đoạn mất log không thể phục hồi, phải nêu rõ **coverage gap**; không thể lấy timestamp hiện tại của bản export để che thời gian thiếu.
+If a logging gap is unrecoverable, explicitly disclose the **coverage gap**; never use today's export timestamp to mask missing intervals.
 
-## 13. Bảo vệ evidence và khả năng tái hiện kết luận
+## 13. Protecting Evidence and Preserving Reproducibility
 
-Evidence thường tiết lộ topology cloud, quyền admin, kết quả pentest, tài khoản, incident và cấu hình security. Một kho evidence thiếu quyền và retention có thể trở thành nguồn rò rỉ nghiêm trọng.
+Evidence often reveals cloud topology, admin privileges, pentest findings, accounts, incidents, and security configs. An evidence vault lacking permissions and retention can become a severe leak vector.
 
-| Biện pháp | Vai trò |
-| --- | --- |
-| **Least-privilege access** | Chỉ người có quyền review hoặc xử lý mới xem dữ liệu phù hợp |
-| **Encryption in transit/at rest** | Bảo vệ nội dung khi truyền và lưu |
-| **Immutable/versioned storage khi cần** | Hạn chế xóa/sửa bản đã dùng cho kết luận |
-| **Integrity check** | Phát hiện thay đổi bất thường trong nội dung artifact |
-| **Provenance chain** | Chỉ ra nguồn, collector, transformation và người phê duyệt |
-| **Access/export audit** | Biết ai xem, xuất hoặc thay đổi bằng chứng |
-| **Retention & legal hold** | Giữ đúng thời hạn, có kiểm soát xóa và ngoại lệ |
-| **Sanitization/redaction** | Loại token, secret, PII không cần thiết trước khi chia sẻ |
-| **Versioned queries & policies** | Có thể lặp lại kiểm tra hoặc giải thích quyết định lịch sử |
+| Measure | Role |
+|---|---|
+| **Least-privilege access** | Only authorized reviewers or handlers view corresponding data |
+| **Encryption in transit/at rest** | Protects contents during transfer and storage |
+| **Immutable/versioned storage where needed** | Prevents deleting/modifying records backing conclusions |
+| **Integrity checks** | Detects anomalous modifications to artifact content |
+| **Provenance chain** | Traces source, collector, transformations, and approvers |
+| **Access/export auditing** | Tracks who viewed, exported, or altered evidence |
+| **Retention & legal hold** | Preserves for proper periods with controlled deletion and exceptions |
+| **Sanitization/redaction** | Removes unnecessary tokens, secrets, and PII before sharing |
+| **Versioned queries & policies** | Reproduces checks or explains historical decisions |
 
-**Hash không tự chứng minh nguồn đáng tin.** Nếu collector đã bị compromise và tạo evidence giả rồi hash, digest chỉ chứng minh artifact không đổi từ lúc đó. Cần xác thực nguồn, quyền và đối chiếu độc lập khi rủi ro cao.
+**Hashes alone do not prove a trusted source.** If a compromised collector fabricated evidence before hashing, the digest proves only that the artifact did not change afterward. Combine with source authentication, permissions, and independent cross-checks when risk is high.
 
-**Freshness không được đánh đổi bằng quyền truy cập quá mức.** Thu thập liên tục không biện minh cho việc sao chép toàn bộ request body chứa dữ liệu nhạy cảm vào kho audit; nên chọn tối thiểu những trường cần thiết và dùng tham chiếu tới evidence bảo vệ tốt hơn.
+**Freshness must not come at the cost of excessive permissions.** Continuous collection does not justify copying full request bodies containing sensitive data into audit vaults; collect minimum required fields and reference better-protected evidence stores.
 
-## 14. Governance: ai sở hữu tuổi thọ của bằng chứng?
+## 14. Governance: Who Owns Evidence Lifespan?
 
-Nếu không có người chịu trách nhiệm, evidence có thể bị stale hàng tháng mà dashboard vẫn xanh vì chỉ đo “đã upload”.
+Without clear accountability, evidence can sit stale for months while dashboards stay green merely by tracking "uploaded."
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| **Control owner** | Giải thích control, phạm vi, trạng thái và thay đổi ảnh hưởng |
-| **Evidence producer/collector owner** | Duy trì nguồn, schema, lịch thu thập, health và phục hồi pipeline |
-| **Assurance reviewer** | Đánh giá claim, freshness, scope, chất lượng và exceptions |
-| **Risk owner** | Quyết định xử lý rủi ro khi assurance gap kéo dài theo thẩm quyền |
-| **Audit/compliance coordinator** | Điều phối yêu cầu bằng chứng, kỳ đánh giá và quyền truy cập |
-| **Security/platform operations** | Xử lý lỗi hệ thống, drift, thay đổi IAM/CI/CD hoặc data source |
-| **Legal/privacy (khi cần)** | Xác định retention, phạm vi chia sẻ và yêu cầu bảo toàn chứng cứ |
+| Role | Responsibility |
+|---|---|
+| **Control owner** | Explains control, scope, status, and impacting changes |
+| **Evidence producer/collector owner** | Maintains source, schema, collection schedule, health, and pipeline recovery |
+| **Assurance reviewer** | Evaluates claims, freshness, scope, quality, and exceptions |
+| **Risk owner** | Decides risk treatment within authority when assurance gaps persist |
+| **Audit/compliance coordinator** | Coordinates evidence requests, assessment periods, and access |
+| **Security/platform operations** | Fixes system errors, drift, IAM/CI/CD or data source issues |
+| **Legal/privacy (when needed)** | Defines retention, sharing boundaries, and evidence preservation duties |
 
-Một freshness policy nên có `owner`, `review_due`, `escalation_target`, `max_age`, `change_triggers`, `scope`, `failure_behavior` và `approval`. Nếu quy định yêu cầu cập nhật hằng ngày nhưng nguồn bị tắt suốt tuần, cần mở finding và cảnh báo chủ sở hữu, không được tự gia hạn `freshness_due_at` để khôi phục tỷ lệ đẹp.
+A freshness policy should specify `owner`, `review_due`, `escalation_target`, `max_age`, `change_triggers`, `scope`, `failure_behavior`, and `approval`. If rules mandate daily updates yet a source stays offline all week, open a finding and alert the owner rather than extending `freshness_due_at` to keep metrics pretty.
 
-### 14.1. Phân biệt rủi ro control và rủi ro assurance
+### 14.1. Distinguishing Control Risk from Assurance Risk
 
-- **Control failure:** phát hiện RBAC cho phép actor trái quyền; có bằng chứng control thực sự không đạt.
-- **Assurance gap:** không thu được log/trạng thái để biết RBAC có đạt hay không.
-- **Control at risk:** bằng chứng cho thấy điều kiện xấu có thể xuất hiện, như khả năng tắt audit từ role không được phê duyệt.
+- **Control failure:** RBAC is found allowing unauthorized actors; evidence proves the control actually failed.
+- **Assurance gap:** logs/state could not be collected to determine whether RBAC conforms.
+- **Control at risk:** evidence shows conditions likely to fail, such as unapproved roles able to disable auditing.
 
-Ba trạng thái có thể cùng tồn tại nhưng cần báo cáo riêng. Một risk acceptance chỉ cho phép vận hành trong phạm vi nhất định; nó **không chuyển evidence `MISSING` thành `VERIFIED`**.
+All three can coexist yet must be reported separately. Risk acceptance permits continued operation within defined limits; it **never flips `MISSING` evidence into `VERIFIED`**.
 
-## 15. Ví dụ xuyên suốt: đánh giá freshness cho kiểm soát IAM
+## 15. End-to-End Example: Evaluating Freshness for IAM Controls
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Nền tảng SaaS đa tenant có ba production account: `prod-a`, `prod-b`, `prod-c`. Control yêu cầu **mọi quyền quản trị production đều được cấp có phê duyệt và có thể truy vết**. Chương trình assurance dùng:
+A multi-tenant SaaS platform runs three production accounts: `prod-a`, `prod-b`, `prod-c`. Control requires **all production admin privileges to be approved and traceable**. The assurance program relies on:
 
-1. Snapshot IAM mỗi ngày.
-2. Luồng event thay đổi role gần thời gian thực.
-3. Bản ghi phê duyệt từ hệ thống change management.
-4. Test phân quyền trái phép theo lịch và sau thay đổi policy quan trọng.
+1. Daily IAM snapshots.
+2. Near-real-time role-change event stream.
+3. Approval records from change management.
+4. Scheduled permission boundary tests and tests post major policy changes.
 
-Giả định tại thời điểm đánh giá **2026-11-28 12:00 UTC**, freshness policy nội bộ cho snapshot là 24 giờ kèm change monitoring.
+Assume at evaluation time **2026-11-28 12:00 UTC**, internal freshness policy for snapshots is 24 hours paired with change monitoring.
 
-### 15.2. Các sự kiện và bằng chứng
+### 15.2. Events and Evidence
 
-| Thời điểm UTC | Dữ kiện | Ý nghĩa |
-| --- | --- | --- |
-| 27/11 12:30 | Snapshot cả ba account được thu thập và kiểm tra | Tuổi < 24h tại 28/11 12:00, nếu không có vấn đề khác |
-| 28/11 08:05 | Role admin mới được cấp trong `prod-b` | Snapshot cũ thiếu một thay đổi cần kiểm tra |
-| 28/11 08:10 | Approval system không tìm được ticket tương ứng | Có thể là control exception; phải điều tra |
-| 28/11 09:15 | Collector `prod-c` mất quyền truy cập audit | Không còn xác định đủ coverage sau mốc này |
-| 28/11 11:30 | Snapshot mới cho `prod-a`/`prod-b`, không có `prod-c` | Bằng chứng mới nhưng thiếu scope |
-| 28/11 12:00 | Reviewer mở dashboard | Không thể kết luận ba account đều đạt |
+| Time (UTC) | Fact | Meaning |
+|---|---|---|
+| 11/27 12:30 | Snapshot of all three accounts collected and verified | Age < 24h at 11/28 12:00, absent other issues |
+| 11/28 08:05 | New admin role granted in `prod-b` | Prior snapshot misses a change requiring verification |
+| 11/28 08:10 | Approval system finds no matching ticket | Potential control exception; must investigate |
+| 11/28 09:15 | Collector for `prod-c` loses audit read permission | Coverage cannot be fully verified after this point |
+| 11/28 11:30 | New snapshot for `prod-a`/`prod-b`, missing `prod-c` | Fresh evidence yet incomplete scope |
+| 11/28 12:00 | Reviewer opens dashboard | Cannot conclude all three accounts conform |
 
-### 15.3. Phân tích đúng
+### 15.3. Accurate Analysis
 
-`prod-a` có snapshot mới 11:30 và change monitor còn hoạt động: có thể dùng để hỗ trợ claim trong phạm vi `prod-a`, nếu mọi kiểm tra khác đạt.
+`prod-a` has a fresh 11:30 snapshot with active change monitoring: usable to support claims within `prod-a` scope if all other checks pass.
 
-`prod-b` có snapshot mới 11:30 chứa role admin vừa cấp. Bằng chứng **fresh về trạng thái**, nhưng control có thể **không đạt** vì thiếu approval: yêu cầu điều tra, đối chiếu nguồn, mở finding nếu xác nhận vi phạm. Không xem “fresh” là “compliant”.
+`prod-b` has a fresh 11:30 snapshot capturing the newly granted admin role. Evidence is **fresh regarding state**, yet the control may **fail** due to missing approval: investigate, reconcile sources, open a finding if violation is confirmed. Never equate "fresh" with "compliant."
 
-`prod-c` không được kiểm tra đầy đủ kể từ khi collector mất quyền. Bằng chứng còn lại có thể hỗ trợ trạng thái lịch sử, nhưng **không đủ xác nhận hiện tại** cho toàn account. Ghi `MISSING_COVERAGE`/`UNVERIFIED`, khôi phục nguồn và backfill nếu có thể.
+`prod-c` lacks complete inspection since the collector lost permissions. Existing evidence may support historical state, yet **cannot verify current status** for the entire account. Mark `MISSING_COVERAGE`/`UNVERIFIED`, restore source access, and backfill if possible.
 
-**Kết luận assurance phù hợp:**
+**Appropriate assurance conclusion:**
 
-> Tại 12:00 UTC ngày 28/11, evidence cập nhật hỗ trợ đánh giá quyền quản trị của `prod-a` và `prod-b` trong các điều kiện đã kiểm tra. `prod-b` có một thay đổi role đang chờ xác nhận phê duyệt; `prod-c` thiếu coverage từ 09:15 do lỗi quyền collector. Chưa đủ bằng chứng để kết luận control đạt trên toàn bộ ba account.
+> As of 12:00 UTC on Nov 28, fresh evidence supports evaluating admin privileges for `prod-a` and `prod-b` under inspected conditions. `prod-b` has an unapproved-pending role change under investigation; `prod-c` lacks coverage from 09:15 due to collector permission failure. Insufficient evidence exists to conclude the control conforms across all three accounts.
 
-Báo cáo phải có evidence IDs, query version, mốc thời gian, người kiểm tra, kết quả điều tra approval và finding xử lý sự cố collector.
+Report must attach evidence IDs, query version, timestamps, reviewer, approval investigation outcome, and collector incident finding.
 
-### 15.4. Hành động khắc phục
+### 15.4. Corrective Actions
 
-1. Điều tra `prod-b`: xác minh actor, role, approval và lý do thay đổi; nếu trái phép thì xử lý control failure và hậu quả.
-2. Khôi phục quyền thu thập tối thiểu cho `prod-c`, lấy snapshot hiện tại và cố gắng backfill audit.
-3. Kiểm tra lý do collector mất quyền; audit sự kiện thay đổi quyền collector và thêm alert data health.
-4. Cập nhật report bằng version mới khi có bằng chứng; giữ bản đánh giá 12:00 để bảo toàn lịch sử.
-5. Đối chiếu mọi production account còn nằm trong inventory; sửa logic coverage để tài khoản không có dữ liệu không bị coi là compliant.
+1. Investigate `prod-b`: verify actor, role, approval, and change reason; if unauthorized, execute control failure response and impact analysis.
+2. Restore least-privilege collection rights for `prod-c`, take current snapshot, and attempt audit backfill.
+3. Investigate why the collector lost permissions; audit collector permission changes and add data-health alerts.
+4. Issue a new report version once evidence arrives; keep the 12:00 evaluation to preserve history.
+5. Reconcile all production accounts in inventory; fix coverage logic so accounts lacking data are never marked compliant.
 
-## 16. Các chỉ số giám sát evidence freshness
+## 16. Metrics for Monitoring Evidence Freshness
 
-Dashboard nên phục vụ **quyết định xử lý khoảng trống assurance**, không chỉ đếm bao nhiêu file đã tải.
+Dashboards should drive **decisions to close assurance gaps**, not merely count uploaded files.
 
-| Chỉ số | Cách định nghĩa | Lưu ý |
-| --- | --- | --- |
-| **Freshness compliance rate** | Số evidence cần thiết đạt freshness policy / tổng evidence trong phạm vi đã yêu cầu | Không bỏ mục `MISSING` khỏi mẫu số |
-| **Coverage completeness** | Số asset/account/period có evidence hợp lệ / tổng population bắt buộc | Có thể phải phân theo tier và nguồn |
-| **Evidence age distribution** | Phân bố tuổi kể từ `observed_at`, theo control/risk | Tuổi chỉ phù hợp với point-in-time |
-| **Collection/ingestion lag** | Độ trễ nguồn → collector → store | Dữ liệu mới tải nhưng event cũ vẫn trễ |
-| **Stale time to remediation** | Thời gian từ cảnh báo stale đến khi evidence được xác minh lại | Cần phân biệt remediation thực với tự gia hạn |
-| **Change-trigger processing lag** | Thời gian từ thay đổi liên quan đến việc đánh giá lại claim | Change stream mất thì metric có thể không phản ánh đúng |
-| **Unknown/unverified count** | Bằng chứng hiện không thể xác nhận nguồn/phạm vi | Một chỉ số chất lượng chứ không chỉ khối lượng |
-| **Source health/last-seen** | Collector/API còn đủ quyền và nhận được dữ liệu | Không suy luận “không thay đổi” từ event stream im lặng |
-| **Version and review traceability** | Tỷ lệ claim có query/policy version và reviewer | Tệp mới không có provenance vẫn kém |
-| **High-risk open gaps** | Khoảng trống về controls trọng yếu chưa xử lý | Cần owner, tuổi tồn đọng và deadline |
+| Metric | Definition | Note |
+|---|---|---|
+| **Freshness compliance rate** | Required evidence items meeting freshness policy / total required in-scope items | Never exclude `MISSING` from denominator |
+| **Coverage completeness** | Assets/accounts/periods with valid evidence / total mandatory population | May need breakdown by tier and source |
+| **Evidence age distribution** | Age spread from `observed_at`, by control/risk | Age suits point-in-time primarily |
+| **Collection/ingestion lag** | Latency source → collector → store | Newly downloaded files can still hold lagged events |
+| **Stale time to remediation** | Time from stale alert until evidence re-verification | Distinguish real fixes from arbitrary extensions |
+| **Change-trigger processing lag** | Time from relevant change until claim re-evaluation | If change stream dies, metrics mislead |
+| **Unknown/unverified count** | Evidence whose source/scope cannot currently be confirmed | Quality indicator, not just volume |
+| **Source health/last-seen** | Whether collectors/APIs hold permissions and receive data | Never infer "no changes" from a silent event stream |
+| **Version and review traceability** | Share of claims with query/policy versions and reviewer | Fresh files lacking provenance remain weak |
+| **High-risk open gaps** | Unresolved gaps on critical controls | Requires owner, age, and deadline |
 
-### 16.1. Công thức tỷ lệ cần minh bạch
+### 16.1. Transparent Ratio Formulas
 
-Giả sử chương trình có 100 hạng mục evidence bắt buộc cho kỳ đánh giá. Trong đó 75 đạt freshness policy, 10 stale, 8 missing, 4 out of scope và 3 unverified. **Freshness coverage đạt 75/100 = 75%** nếu policy tính toàn bộ evidence bắt buộc vào mẫu số.
+Suppose the program tracks 100 mandatory evidence items for the period: 75 meet freshness policy, 10 are stale, 8 missing, 4 out of scope, and 3 unverified. **Freshness coverage is 75/100 = 75%** when policy includes all mandatory items in the denominator.
 
-Nếu dashboard chỉ tính 85 hạng mục thuộc hai nhóm `CURRENT` và `STALE` rồi báo 75/85 ≈ 88,2%, con số đó đã loại khỏi mẫu số 8 missing, 4 out of scope và 3 unverified. Vì vậy phải công bố **cách chọn mẫu số, các trạng thái bị loại trừ và mục đích metric**.
+If a dashboard counts only the 85 items in `CURRENT` and `STALE` and reports 75/85 ≈ 88.2%, it silently dropped 8 missing, 4 out-of-scope, and 3 unverified items. Always disclose **denominator rules, excluded statuses, and metric intent**.
 
-Không dùng “số evidence tươi” thay cho số **security controls hiệu quả**: một control có thể được hỗ trợ bởi nhiều artifacts, và một artifact có thể hỗ trợ nhiều claims khác nhau.
+Never substitute "fresh evidence count" for **effective security controls**: one control may need multiple artifacts, and one artifact may support multiple distinct claims.
 
-## 17. Thiết kế test và ma trận assurance
+## 17. Test Design and Assurance Matrix
 
-Mỗi freshness rule phải có test cho dữ liệu mới, cũ, thiếu, trễ và thay đổi scope. Phép thử không cần can thiệp destructive vào production; có thể dùng dữ liệu mô phỏng, replay có phiên bản và test read-only ở môi trường phù hợp.
+Every freshness rule requires tests covering fresh, stale, missing, delayed, and scope-changed data. Testing need not interfere destructively with production; use simulated data, versioned replays, and read-only checks in suitable environments.
 
-| Test ID | Tình huống | Kết quả mong đợi |
-| --- | --- | --- |
-| **EF-01** | Snapshot đúng scope và age, source health tốt | `CURRENT` chỉ với claim đã kiểm tra |
-| **EF-02** | Snapshot quá `max_age` | `STALE`, tạo yêu cầu refresh |
-| **EF-03** | Evidence mới nhưng thiếu một production account | `MISSING_COVERAGE`, không kết luận toàn phạm vi |
-| **EF-04** | Thay đổi IAM sau snapshot trong khoảng age cho phép | Bị invalidated/revalidation theo trigger |
-| **EF-05** | Change monitor mất quyền, event stream im lặng | `UNVERIFIED`/data health alert |
-| **EF-06** | Báo cáo phát hành hôm nay nhưng audit period kết thúc trước kỳ cần đánh giá | `OUT_OF_SCOPE` hoặc period gap |
-| **EF-07** | Điều khoản/chứng nhận đã hết hiệu lực | `EXPIRED` dù file được upload lại |
-| **EF-08** | Log event đến muộn sau khi audit report tạo | Version mới, cập nhật phạm vi/kết luận khi cần |
-| **EF-09** | Artifact sai hash hoặc provenance không xác minh | `INVALID`/quarantine và review |
-| **EF-10** | Tài liệu cũ được supersede bởi version mới | Claim hiện tại dùng bản mới; bản cũ lưu lịch sử |
-| **EF-11** | Chính sách freshness đổi từ 24 giờ sang 6 giờ sau đánh giá rủi ro | Re-evaluate theo policy version và thời điểm hiệu lực |
-| **EF-12** | Collector có data mới nhưng không phát hiện `prod-c` | Scope completeness fail; cảnh báo không bị che bởi age thấp |
-| **EF-13** | Control đã đổi nhưng không còn phát event | Periodic resnapshot/drift test phát hiện điểm mù |
-| **EF-14** | Evidence được refresh nhưng reviewer chưa xác nhận exception nghiêm trọng | `REVIEW_REQUIRED`, không tự báo control PASS |
+| Test ID | Scenario | Expected Outcome |
+|---|---|---|
+| **EF-01** | Snapshot matches scope and age, healthy source | `CURRENT` strictly for tested claim |
+| **EF-02** | Snapshot exceeds `max_age` | `STALE`, triggers refresh request |
+| **EF-03** | Fresh evidence omits one production account | `MISSING_COVERAGE`; do not conclude whole scope |
+| **EF-04** | IAM change post-snapshot within allowed age window | Invalidated/revalidation triggered |
+| **EF-05** | Change monitor loses permissions; silent event stream | `UNVERIFIED`/data-health alert |
+| **EF-06** | Report issued today yet audit period ended prior to target window | `OUT_OF_SCOPE` or period gap |
+| **EF-07** | Clause/certificate expired | `EXPIRED` even if file is re-uploaded |
+| **EF-08** | Log events arrive late after audit report generated | New version; update scope/conclusion if needed |
+| **EF-09** | Artifact hash mismatch or unverified provenance | `INVALID`/quarantine and review |
+| **EF-10** | Old document superseded by new version | Current claim uses new copy; old retained historically |
+| **EF-11** | Freshness policy tightened from 24h to 6h post risk review | Re-evaluate per policy version and effective timestamp |
+| **EF-12** | Collector has fresh data yet misses `prod-c` | Scope completeness fails; alert not masked by low age |
+| **EF-13** | Control modified yet stops emitting events | Periodic resnapshot/drift test exposes blind spot |
+| **EF-14** | Evidence refreshed yet reviewer has not checked critical exception | `REVIEW_REQUIRED`; do not auto-mark control PASS |
 
-### 17.1. Ma trận yêu cầu – control – bằng chứng
+### 17.1. Requirement – Control – Evidence Matrix
 
-| Mã | Yêu cầu assurance | Control/thiết kế | Evidence và kiểm tra |
-| --- | --- | --- | --- |
-| `AE-FR-01` | Evidence gắn với thời gian và phạm vi rõ | Schema metadata bắt buộc | Validate `observed_at`, period, account và claim ID |
-| `AE-FR-02` | Bằng chứng rủi ro cao không stale không phát hiện | TTL + change triggers + source health | Replay EF-02/04/05 và alert ID |
-| `AE-FR-03` | Thiếu nguồn không bị coi là PASS | Coverage inventory/heartbeat | EF-03/12, report missing count |
-| `AE-FR-04` | Reviewer có thể tái dựng kết luận lịch sử | Query, policy, evidence version, immutability | Rerun audit sample, so timestamp/versions |
-| `AE-FR-05` | Evidence được bảo vệ theo phân loại | RBAC, encryption, access audit | Negative read/export test |
-| `AE-FR-06` | Findings được xử lý tới khi kiểm chứng lại | Owner, deadline, risk acceptance, retest | Ticket lifecycle và link report mới |
-| `AE-FR-07` | Tài liệu hết hiệu lực không dùng để chứng minh hiện tại | Validity check, supersession | EF-07/10 |
-| `AE-FR-08` | Continuous monitoring có thể phát hiện mất dữ liệu | Source monitoring, lag/coverage metrics | Fault injection có giới hạn, recover/backfill log |
+| ID | Assurance Requirement | Control/Design | Evidence and Verification |
+|---|---|---|---|
+| `AE-FR-01` | Evidence bound to explicit time and scope | Mandatory metadata schema | Validate `observed_at`, period, account, and claim ID |
+| `AE-FR-02` | High-risk evidence does not go silently stale | TTL + change triggers + source health | Replay EF-02/04/05 and alert IDs |
+| `AE-FR-03` | Missing sources are never marked PASS | Coverage inventory/heartbeat | EF-03/12, missing count reporting |
+| `AE-FR-04` | Reviewers can reconstruct historical conclusions | Query, policy, evidence versions, immutability | Rerun sample audit, verify timestamps/versions |
+| `AE-FR-05` | Evidence protected per classification | RBAC, encryption, access auditing | Negative read/export tests |
+| `AE-FR-06` | Findings tracked through re-verification | Owner, deadline, risk acceptance, retest | Ticket lifecycle and link to new report |
+| `AE-FR-07` | Expired documents cannot support current claims | Validity checks, supersession | EF-07/10 |
+| `AE-FR-08` | Continuous monitoring detects data loss | Source monitoring, lag/coverage metrics | Bounded fault injection, recovery/backfill logs |
 
-### 17.2. Đánh giá kết quả thử
+### 17.2. Evaluating Test Results
 
-Một PASS có chất lượng cần ghi môi trường, dữ liệu đầu vào, policy version, evaluator version, time reference, expected/actual output, event ID, người chạy và giới hạn. Nếu chỉ test với ba ví dụ nhỏ, kết luận là **logic hoạt động trong ba kịch bản đó**, không phải toàn bộ chương trình audit luôn phát hiện mọi evidence stale.
+A quality PASS records environment, inputs, policy version, evaluator version, time reference, expected/actual outputs, event IDs, runner, and limitations. Testing three small examples proves only that **logic works in those three scenarios**, not that the entire audit program always detects all stale evidence.
 
-## 18. Sai lầm thường gặp và cách khắc phục
+## 18. Common Pitfalls and Remedies
 
-| Sai lầm | Hệ quả | Hướng khắc phục |
-| --- | --- | --- |
-| Lấy file modified time làm observation time | Tài liệu cũ được gắn nhãn fresh khi upload lại | Lưu timestamp nguồn và coverage period |
-| Dùng một ngưỡng 30 ngày cho mọi control | Bỏ sót IAM change, DR change hoặc lại kiểm tra quá mức policy tĩnh | Policy theo loại claim và rủi ro |
-| Dùng `is_fresh=true` làm `control_compliant=true` | Đánh đồng cập nhật với hiệu quả | Tách freshness, quality và effectiveness |
-| Bỏ tài liệu missing khỏi mẫu số | Dashboard đẹp giả | Dựa trên inventory population bắt buộc |
-| Chỉ kiểm tra age mà bỏ change triggers | Snapshot hợp lệ về tuổi nhưng sai trạng thái | Invalidate theo thay đổi liên quan |
-| Xem event stream im lặng là “không có thay đổi” | Không phát hiện nguồn ngừng gửi | Last-seen, permission checks, periodic resnapshot |
-| Dùng audit report đúng ngày nhưng sai scope | Kết luận vượt phạm vi sản phẩm/region | Entity, coverage, period và exceptions |
-| Không ghi query/policy version | Không giải thích được kết luận ở thời điểm cũ | Versioned metadata và approval history |
-| Chỉ kiểm tra backup job success | Không biết có restore được không | Restore exercise và security gates |
-| Dùng dữ liệu test staging để chứng minh production | Sai phạm vi và giả định vận hành | Ghi môi trường, tải, dependency và giới hạn |
-| Xóa bản cũ sau khi refresh | Mất chứng cứ lịch sử | Retention, supersession và versioning |
-| Thu thập mọi dữ liệu chỉ để “fresh” | Lộ thông tin nhạy cảm và tăng chi phí | Data minimization, allowlist, access controls |
-| Người phụ trách tự gia hạn deadline | Che khuất assurance gap | Approval, audit trail, risk review |
-| Gắn `FAILED` cho mọi trường hợp thiếu chứng cứ | Kết luận sai về control | Phân biệt gap, invalid evidence và failure được xác minh |
+| Mistake | Consequence | Remedy |
+|---|---|---|
+| Using file modified time as observation time | Old documents labeled fresh upon re-upload | Store source timestamps and coverage periods |
+| Applying one 30-day threshold to all controls | Misses IAM/DR changes or over-tests static policies | Policy tailored to claim type and risk |
+| Treating `is_fresh=true` as `control_compliant=true` | Equates recency with effectiveness | Separate freshness, quality, and effectiveness |
+| Dropping missing items from denominator | Artificially pretty dashboards | Base denominator on mandatory inventory population |
+| Checking age alone without change triggers | Snapshot valid by age yet wrong state | Invalidate on relevant changes |
+| Treating a silent event stream as "no changes" | Fails to catch dead sources | Last-seen, permission checks, periodic resnapshots |
+| Using an on-date audit report with wrong scope | Conclusions exceed product/region scope | Verify entity, coverage, period, and exceptions |
+| Omitting query/policy versions | Cannot explain past conclusions | Versioned metadata and approval history |
+| Checking only backup job success | Unknown whether restore works | Restore exercises and security gates |
+| Using staging test data to prove production | Wrong scope and operational assumptions | Document environment, load, dependencies, and limits |
+| Deleting old versions after refresh | Loses historical evidence | Retention, supersession, and versioning |
+| Collecting everything just to stay "fresh" | Sensitive data leaks and rising cost | Data minimization, allowlists, access controls |
+| Owners extending deadlines unilaterally | Masks assurance gaps | Approvals, audit trail, risk reviews |
+| Marking `FAILED` on all missing-evidence cases | Misstates control status | Separate gaps, invalid evidence, and verified failures |
 
-## 19. Bài tập thực hành
+## 19. Practice Exercise
 
-Bạn phụ trách assurance của một nền tảng có dịch vụ IAM, hệ thống checkout, ba cloud account production và vendor xử lý hóa đơn. Chương trình audit quý hiện tại cần bằng chứng về quyền quản trị, logging, secure development, DR và third-party access.
+You manage assurance for a platform comprising an IAM service, checkout system, three production cloud accounts, and an invoicing vendor. The current quarterly audit requires evidence for admin privileges, logging, secure development, DR, and third-party access.
 
-Dữ liệu ban đầu (giả định):
+Initial facts (hypothetical):
 
-- IAM snapshot được quan sát 23 giờ trước, `max_age` nội bộ 24 giờ. Sau snapshot có một thay đổi role admin ở account B chưa được đánh giá.
-- Log collector vừa xuất file mới nhưng không nhận được event từ account C trong 40 phút, trong khi policy freshness cho security logs yêu cầu độ trễ chấp nhận tối đa 5 phút.
-- Báo cáo pentest mới được gửi hôm nay, nhưng chỉ kiểm tra ứng dụng 1.4; production vừa triển khai phiên bản 1.5.
-- DR test 60 ngày trước đã đạt tiêu chí được phê duyệt tại thời điểm đó, nhưng tuần trước tổ chức thay đổi KMS và replication topology.
-- Vendor cung cấp báo cáo kiểm toán phát hành tháng này, kỳ đánh giá kết thúc từ quý trước; vendor vừa thêm subprocessor mới có quyền truy cập dữ liệu.
-- Bản policy encryption được ký trong tuần này, nhưng chưa có evidence runtime của key access hoặc negative test.
+- IAM snapshot was observed 23 hours ago; internal `max_age` is 24 hours. Post-snapshot, an admin role change occurred in account B that remains unevaluated.
+- The log collector exported a fresh file yet received zero events from account C for 40 minutes, whereas security log freshness requires max 5 minutes lag.
+- A fresh pentest report arrived today, covering only application v1.4; production just deployed v1.5.
+- A DR test 60 days ago met approved criteria then, yet last week the organization changed KMS and replication topology.
+- The vendor supplied an audit report issued this month covering a period ending last quarter; the vendor also added a new subprocessor with data access.
+- An encryption policy was signed this week, yet runtime key-access evidence and negative tests are absent.
 
-### Yêu cầu
+### Tasks
 
-1. Xác định **claim** cụ thể cho từng control; phân biệt design evidence, point-in-time và period evidence.
-2. Chỉ ra `observed_at`, `collected_at`, `period_end`, `effective_until` nào cần thiết để quyết định freshness cho từng nguồn.
-3. Phân loại các tình huống `CURRENT`, `STALE`, `MISSING_COVERAGE`, `UNVERIFIED` hoặc `OUT_OF_SCOPE` và giải thích vì sao.
-4. Đề xuất freshness policy theo rủi ro cho năm nhóm control; nêu **cả cadence và change triggers**.
-5. Thiết kế evidence catalog metadata và ba quy tắc tự động phát hiện thiếu nguồn, quá hạn và thay đổi sau snapshot.
-6. Lập danh sách chủ sở hữu, mức ưu tiên khắc phục và bằng chứng cần thu thập lại; nêu trường hợp nào cần escalation ngay.
-7. Viết tối thiểu sáu test case với expected state và reason code; bắt buộc có test mất nguồn, stale vì thay role, và report mới nhưng sai kỳ.
-8. Viết một assurance statement có phạm vi, thời điểm và giới hạn rõ; phân biệt những control có bằng chứng hoạt động đúng với những control **chưa đủ bằng chứng**.
+1. Define the specific **claim** per control; distinguish design evidence, point-in-time, and period evidence.
+2. Identify which `observed_at`, `collected_at`, `period_end`, and `effective_until` timestamps determine freshness for each source.
+3. Classify situations as `CURRENT`, `STALE`, `MISSING_COVERAGE`, `UNVERIFIED`, or `OUT_OF_SCOPE` and explain why.
+4. Propose risk-based freshness policies for the five control groups, specifying **both cadence and change triggers**.
+5. Design evidence catalog metadata and three automated rules detecting missing sources, expiry, and post-snapshot changes.
+6. List owners, remediation priorities, and evidence requiring re-collection; flag which cases need immediate escalation.
+7. Write at least six test cases with expected states and reason codes; must include source loss, stale from role change, and fresh-dated report with wrong period.
+8. Draft an assurance statement with explicit scope, timestamps, and limitations, separating controls with operating evidence from controls **lacking sufficient evidence**.
 
-**Gợi ý:** IAM snapshot chưa quá 24 giờ nhưng role vừa thay đổi nên cần revalidation; export log mới không chứng minh đủ log account C; pentest chưa bao phủ phiên bản 1.5; DR result có giá trị lịch sử nhưng cần đánh giá tác động thay đổi KMS; vendor report không tự bao phủ subprocessor mới. Policy encryption mới chỉ là design evidence.
+**Hint:** the IAM snapshot is under 24h yet a role changed, requiring revalidation; the fresh log export does not prove account C coverage; the pentest does not cover v1.5; DR results hold historical value yet require assessing KMS change impact; the vendor report does not automatically cover the new subprocessor. The encryption policy is design evidence only.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Reviewer độc lập có thể lần từ **security requirement → thời gian/scope → nguồn → trạng thái freshness → kết quả kiểm chứng → finding/remediation**, nhìn thấy rõ điều gì đã được xác minh và điều gì còn chưa thể kết luận.
+An independent reviewer can trace from **security requirement → time/scope → source → freshness state → verification result → finding/remediation**, clearly seeing what is verified and what remains inconclusive.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-Evidence freshness là **độ cập nhật có ý nghĩa đối với một claim tại một thời điểm và phạm vi xác định**. Hãy dùng thời gian quan sát và kỳ bao phủ thực sự, kết hợp cadence theo rủi ro với change-trigger invalidation, đo nguồn và coverage, quản lý version/retention và tách trạng thái bằng chứng khỏi hiệu quả control. Trong **SECURITY_SECURITY_ASSURANCE**, chỉ khi bằng chứng có provenance, scope, thời điểm, kiểm chứng và giới hạn minh bạch thì đánh giá rủi ro, security controls, audit và remediation mới hình thành một chương trình **security assurance liên tục** có thể tin cậy trong phát triển và vận hành.
+Evidence freshness is **meaningful currency relative to a specific claim at a defined point in time and scope**. Rely on actual observation timestamps and coverage periods, combine risk-based cadences with change-trigger invalidation, measure sources and coverage, govern versions/retention, and separate evidence status from control effectiveness. In **SECURITY_SECURITY_ASSURANCE**, only when evidence carries transparent provenance, scope, timing, verification, and limitations do risk assessment, security controls, auditing, and remediation form a trustworthy **continuous security assurance** program across development and operations.

@@ -1,498 +1,498 @@
-# Tài sản dữ liệu
+# Data Assets
 
-## 1. Tài sản dữ liệu là gì?
+## 1. What is a Data Asset?
 
-**Tài sản dữ liệu** là tập thông tin có giá trị đối với hoạt động, quyết định hoặc trách nhiệm của một tổ chức và cần được quản lý, bảo vệ trong vòng đời sử dụng.
+A **data asset** is a set of information that has value to an organization's operations, decisions, or responsibilities and needs to be managed and protected throughout its lifecycle.
 
-Giá trị của dữ liệu không chỉ nằm ở việc giữ bí mật. Một bảng giá đã công khai vẫn cần đúng và sẵn sàng. Một bản ghi quyền nhỏ có thể quyết định ai được truy cập toàn bộ hệ thống. Một lịch sử thao tác có thể không trực tiếp tạo doanh thu nhưng cần thiết để điều tra và phục hồi sự cố.
+The value of data does not lie solely in keeping it confidential. A publicly available price list still needs to be accurate and available. A small permission record can determine who can access the entire system. An operation history may not directly generate revenue, but it is necessary for investigating and recovering from incidents.
 
-Ví dụ về tài sản dữ liệu:
+Examples of data assets:
 
-- Hồ sơ khách hàng và thông tin giao nhận.
-- Đơn hàng, trạng thái xử lý và lịch sử thay đổi.
-- Chính sách quyền, phân công và quan hệ giữa các tenant.
-- Khóa mật mã, thông tin xác thực và phiên.
-- Sự kiện kiểm toán, log và dữ liệu chẩn đoán.
-- Bản xuất, báo cáo, chỉ mục tìm kiếm và bản sao lưu.
+- Customer profiles and shipping information.
+- Orders, processing states, and change history.
+- Permission policies, assignments, and relationships between tenants.
+- Cryptographic keys, credentials, and sessions.
+- Audit events, logs, and diagnostic data.
+- Exports, reports, search indexes, and backups.
 
-Nhận diện tài sản dữ liệu giúp trả lời: **bảo vệ thông tin nào, trước hậu quả nào, ai chịu trách nhiệm và cần bằng chứng gì để xác nhận việc bảo vệ**.
+Identifying data assets helps answer: **what information to protect, against what consequences, who is responsible, and what evidence is needed to verify protection**.
 
-### 1.1. Phân biệt tài sản dữ liệu với nơi chứa dữ liệu
+### 1.1. Distinguishing Data Assets from Data Containers
 
-| Khái niệm | Ví dụ | Câu hỏi quản lý |
+| Concept | Example | Management Question |
 | --- | --- | --- |
-| Tài sản dữ liệu | Thông tin giao nhận của khách hàng | Ai được xem, được dùng vào đâu, giữ bao lâu? |
-| Kho hoặc nơi biểu diễn | Bảng dữ liệu, tệp xuất, cache, bản sao lưu | Dữ liệu nằm đâu, có những bản sao nào? |
-| Thành phần xử lý | API, worker, dịch vụ báo cáo | Ai đọc, biến đổi, chuyển tiếp dữ liệu? |
-| Hạ tầng hỗ trợ | Máy chủ, cụm lưu trữ, mạng | Thành phần nào duy trì xử lý và lưu trữ? |
-| Biện pháp bảo vệ | Phân quyền, mã hóa, kiểm toán, phục hồi | Kiểm soát nào đáp ứng nghĩa vụ bảo vệ? |
+| Data asset | Customer shipping information | Who can view it, where can it be used, and how long is it kept? |
+| Store or representation | Data table, export file, cache, backup | Where does the data reside, and what copies exist? |
+| Processing component | API, worker, reporting service | Who reads, transforms, and forwards the data? |
+| Supporting infrastructure | Server, storage cluster, network | Which components sustain processing and storage? |
+| Protection measure | Access control, encryption, auditing, recovery | Which controls fulfill the protection obligations? |
 
-“Cơ sở dữ liệu production” là thông tin quan trọng về hạ tầng và nơi lưu, nhưng chưa thay thế được danh mục tài sản dữ liệu bên trong. Một cơ sở dữ liệu có thể chứa dữ liệu công khai, thông tin cá nhân, chính sách quyền và bí mật xác thực với yêu cầu khác nhau.
+"Production database" is important information about infrastructure and storage location, but it does not replace an inventory of the data assets inside it. A single database may contain public data, personal information, permission policies, and authentication secrets with different requirements.
 
-Ngược lại, một tài sản dữ liệu có thể có nhiều biểu diễn: bản ghi gốc, phản hồi API, bản xuất, cache và bản sao lưu. Chỉ bảo vệ một biểu diễn chưa đủ nếu dữ liệu vẫn đi ra qua đường khác.
+Conversely, a single data asset may have multiple representations: source records, API responses, exports, caches, and backups. Protecting only one representation is insufficient if the data still exits through another path.
 
-### 1.2. Không chỉ dữ liệu cá nhân mới là tài sản
+### 1.2. Personal Data Is Not the Only Asset
 
-Dữ liệu cá nhân cần được xem xét về quyền riêng tư, nhưng tài sản dữ liệu còn có:
+Personal data requires privacy consideration, but data assets also include:
 
-- Quy tắc phê duyệt và chính sách phân quyền.
-- Cấu hình kết nối và tham số vận hành.
-- Danh mục sản phẩm hoặc thông tin công khai cần giữ đúng.
-- Khóa ký, khóa giải mã hoặc thông tin xác thực dịch vụ.
-- Trạng thái công việc và dữ liệu cần phục hồi nghiệp vụ.
+- Approval rules and access control policies.
+- Connection configurations and operational parameters.
+- Product catalogs or public information that must remain accurate.
+- Signing keys, decryption keys, or service credentials.
+- Job states and data needed for business recovery.
 
-Tổ chức cần bảo vệ chúng theo hậu quả nếu bị lộ, bị sửa, bị mất hoặc không còn sử dụng được.
+Organizations must protect them according to the consequences if they are disclosed, modified, lost, or become unavailable.
 
-## 2. Các nhóm tài sản dữ liệu thường gặp
+## 2. Common Data Asset Categories
 
-Có thể dùng nhóm để phát hiện phạm vi, nhưng không nên coi danh sách nhóm là một hệ thống phân loại bắt buộc.
+Categories can be used to discover scope, but a list of categories should not be treated as a mandatory classification scheme.
 
-| Nhóm | Ví dụ | Đặc tính cần chú ý |
+| Category | Example | Characteristics Requiring Attention |
 | --- | --- | --- |
-| Dữ liệu nghiệp vụ | Đơn hàng, tồn kho, kết quả phê duyệt | Tính đúng, nhất quán và khả năng phục hồi |
-| Thông tin khách hàng hoặc người dùng | Liên hệ, địa chỉ, hội thoại | Phạm vi truy cập, mục đích xử lý và lưu giữ |
-| Dữ liệu điều khiển | Vai trò, quyền, trạng thái khóa tài khoản | Một thay đổi nhỏ có thể mở rộng đặc quyền |
-| Cấu hình vận hành | Điểm kết nối, cờ tính năng, chính sách xử lý lỗi | Sai cấu hình có thể làm mất hiệu lực kiểm soát |
-| Bí mật và vật liệu mật mã | Token, khóa, thông tin xác thực dịch vụ | Quyền sử dụng, phạm vi ảnh hưởng và khả năng thay thế |
-| Dữ liệu kiểm toán | Chủ thể, thao tác, tài nguyên, kết quả | Tính toàn vẹn, khả năng liên kết và quyền đọc |
-| Dữ liệu chẩn đoán | Log lỗi, trace, dump | Có thể sao chép nội dung hoặc bí mật ngoài ý định |
-| Dữ liệu dẫn xuất | Báo cáo, phân nhóm, chỉ mục, kết quả tổng hợp | Có thể còn nhạy cảm hoặc suy luận được dữ liệu gốc |
-| Bản sao và dữ liệu phục hồi | Bản xuất, tệp tạm, sao lưu | Quyền truy cập, thời hạn và điều kiện dùng lại |
-| Metadata | Tên tệp, mã tenant, định danh tài nguyên, thời điểm | Có thể làm lộ quan hệ, sự tồn tại hoặc hành vi |
+| Business data | Orders, inventory, approval results | Accuracy, consistency, and recoverability |
+| Customer or user information | Contacts, addresses, conversations | Access scope, processing purpose, and retention |
+| Control data | Roles, permissions, account lock states | A small change can escalate privileges |
+| Operational configuration | Endpoints, feature flags, error-handling policies | Misconfiguration can invalidate controls |
+| Secrets and cryptographic material | Tokens, keys, service credentials | Usage permissions, blast radius, and replaceability |
+| Audit data | Actor, action, resource, outcome | Integrity, correlatability, and read permissions |
+| Diagnostic data | Error logs, traces, dumps | May unintentionally copy content or secrets |
+| Derived data | Reports, segments, indexes, aggregated results | May remain sensitive or allow inference of source data |
+| Copies and recovery data | Exports, temporary files, backups | Access permissions, expiration, and reuse conditions |
+| Metadata | Filenames, tenant IDs, resource identifiers, timestamps | May disclose relationships, existence, or behavior |
 
-Một đối tượng có thể thuộc nhiều nhóm. Bản sao lưu chứa thông tin cá nhân vẫn mang yêu cầu riêng tư; dữ liệu kiểm toán chứa định danh vẫn có yêu cầu bí mật.
+An object may belong to multiple categories. A backup containing personal information still carries privacy requirements; audit data containing identifiers still carries confidentiality requirements.
 
-### 2.1. Bí mật xác thực là dữ liệu có khả năng trao quyền
+### 2.1. Authentication Secrets Are Privilege-Granting Data
 
-Không phải mọi dữ liệu bị lộ đều có cùng hậu quả. Lộ một token hoặc khóa có thể cho phép chủ thể khác thực hiện hành động, giải mã dữ liệu hoặc tạo bằng chứng giả.
+Not all disclosed data carries the same consequences. Disclosing a token or key can allow another subject to perform actions, decrypt data, or forge evidence.
 
-Khi lập danh mục, ghi loại bí mật, chủ sở hữu, vị trí quản lý và phạm vi sử dụng. **Không đưa giá trị bí mật thật vào danh mục hoặc bài mô tả.** Danh mục có thể trỏ tới hệ thống quản lý phù hợp bằng một tham chiếu không tiết lộ bí mật.
+When building an inventory, record the secret type, owner, management location, and usage scope. **Do not include actual secret values in the inventory or descriptions.** The inventory can point to the appropriate management system using a reference that does not disclose the secret.
 
-Cần phân biệt quyền đọc bí mật với quyền sử dụng bí mật qua một dịch vụ. Một thành phần có thể được phép thực hiện thao tác ký hoặc giải mã mà không được phép lấy giá trị khóa.
+Read permission for a secret must be distinguished from permission to use a secret through a service. A component may be allowed to perform signing or decryption operations without being allowed to retrieve the key value.
 
-### 2.2. Dữ liệu dẫn xuất không tự giảm mức bảo vệ
+### 2.2. Derived Data Does Not Automatically Reduce Protection Levels
 
-Bỏ tên khỏi báo cáo chưa chắc loại bỏ khả năng liên kết với cá nhân. Một nhóm thống kê rất nhỏ hoặc kết quả kết hợp nhiều nguồn có thể tiết lộ nhiều hơn từng nguồn riêng lẻ.
+Removing names from a report does not guarantee that linkage to individuals is eliminated. A very small statistical group or a result combining multiple sources can reveal more than individual sources alone.
 
-Mã hóa, nén, đổi định dạng hoặc băm cũng không tự làm dữ liệu trở thành công khai. Phải xét khả năng khôi phục, đối chiếu, liên kết và quyền của người nhận.
+Encryption, compression, format conversion, or hashing also do not automatically make data public. Recoverability, matching, linkage, and recipient permissions must be evaluated.
 
-## 3. Nhận diện tài sản từ hoạt động và luồng dữ liệu
+## 3. Identifying Assets from Activities and Data Flows
 
-Một cách thực dụng là bắt đầu từ các việc hệ thống thực hiện, rồi lần theo dữ liệu cần cho từng việc.
+A practical approach is to start from what the system does, then trace the data required for each activity.
 
-### 3.1. Đi từ nghiệp vụ đến dữ liệu
+### 3.1. Moving from Business Functions to Data
 
-Với mỗi chức năng, hỏi:
+For each function, ask:
 
-1. Quyết định hoặc kết quả nghiệp vụ dựa trên dữ liệu nào?
-2. Dữ liệu do ai cung cấp và ai xác nhận là đúng?
-3. Thành phần nào đọc, sửa hoặc tạo mới dữ liệu?
-4. Dữ liệu được gửi tới ai hoặc dịch vụ nào?
-5. Có bản sao, dữ liệu dẫn xuất hoặc lịch sử nào được tạo ra?
-6. Khi lỗi, thử lại hoặc phục hồi, dữ liệu đi đâu?
-7. Nếu dữ liệu bị lộ, bị thay đổi hoặc mất đi, hậu quả là gì?
+1. Which data does the business decision or outcome rely on?
+2. Who provides the data and who confirms it is accurate?
+3. Which components read, modify, or create the data?
+4. To whom or which services is the data sent?
+5. What copies, derived data, or histories are created?
+6. During errors, retries, or recovery, where does the data go?
+7. If the data is disclosed, altered, or lost, what are the consequences?
 
-Ví dụ, chức năng xuất đơn hàng không chỉ liên quan bảng đơn hàng. Nó còn dùng quyền của người yêu cầu, bộ lọc, thông điệp công việc, tệp tạm, tệp kết quả, trạng thái công việc và log.
+For example, an order export function does not involve only the orders table. It also uses the requester's permissions, filters, job messages, temporary files, output files, job states, and logs.
 
-### 3.2. Theo dõi bản gốc và các biểu diễn
+### 3.2. Tracking Source Records and Representations
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn dữ liệu"] --> P["Xử lý nghiệp vụ"]
-    P --> D["Kho dữ liệu chính"]
-    P --> A["Phản hồi API"]
-    D --> W["Tác vụ xuất hoặc báo cáo"]
-    W --> E["Tệp và dữ liệu dẫn xuất"]
-    P --> L["Log và kiểm toán"]
-    D --> B["Quy trình sao lưu"]
-    B --> K["Kho sao lưu"]
-    K --> R["Quy trình phục hồi"]
+    S["Data source"] --> P["Business processing"]
+    P --> D["Primary data store"]
+    P --> A["API responses"]
+    D --> W["Export or reporting job"]
+    W --> E["Files and derived data"]
+    P --> L["Logs and audit"]
+    D --> B["Backup process"]
+    B --> K["Backup store"]
+    K --> R["Recovery process"]
     R --> D
 ~~~
 
-Sơ đồ minh họa nơi tài sản có thể xuất hiện. Mỗi hệ thống cần xác nhận các đường thực tế; không mặc định có mũi tên là luồng đã được bảo vệ.
+The diagram illustrates where an asset may appear. Each system must verify its actual paths; do not assume that having an arrow means the flow is already protected.
 
-Danh mục nên liên kết một tài sản logic với các biểu diễn và nơi lưu liên quan. Nếu bản xuất có quyền, thời hạn hoặc người nhận khác bản gốc, cần ghi riêng các thuộc tính đó để quản lý được.
+The inventory should link a logical asset to its related representations and storage locations. If an export has different permissions, retention periods, or recipients from the source, record those attributes separately so they can be managed.
 
-## 4. Phân loại theo hậu quả cần bảo vệ
+## 4. Classifying by Protected Consequences
 
-Phân loại tài sản dữ liệu là xác định những thuộc tính và mức tác động có ý nghĩa đối với việc bảo vệ. Không nên chỉ gán một nhãn “nhạy cảm” rồi dùng nhãn đó thay cho mọi yêu cầu.
+Data asset classification means identifying the attributes and impact levels that matter for protection. Do not simply assign a single "sensitive" label and use that label in place of all requirements.
 
-### 4.1. Ba chiều bí mật, toàn vẹn và sẵn sàng
+### 4.1. Three Dimensions: Confidentiality, Integrity, and Availability
 
-| Chiều đánh giá | Câu hỏi | Ví dụ hậu quả |
+| Evaluation Dimension | Question | Example Consequence |
 | --- | --- | --- |
-| Confidentiality — tính bí mật | Nếu chủ thể ngoài quyền đọc được dữ liệu thì sao? | Lộ thông tin giao nhận hoặc bí mật truy cập |
-| Integrity — tính toàn vẹn | Nếu dữ liệu bị sửa, thiếu hoặc gắn sai thì sao? | Giao sai hàng, cấp nhầm quyền, phê duyệt sai |
-| Availability — tính sẵn sàng | Nếu dữ liệu không sử dụng được đúng lúc thì sao? | Ngừng tiếp nhận đơn, không tra cứu được trạng thái |
+| Confidentiality | What if an unauthorized subject reads the data? | Disclosure of shipping information or access secrets |
+| Integrity | What if the data is modified, missing, or misattributed? | Wrong delivery, misgranted permissions, incorrect approval |
+| Availability | What if the data cannot be used when needed? | Inability to accept orders, inability to look up status |
 
-Ba chiều không nhất thiết có cùng mức:
+The three dimensions do not necessarily share the same level:
 
-| Tài sản minh họa | Bí mật | Toàn vẹn | Sẵn sàng | Lý do |
+| Illustrative Asset | Confidentiality | Integrity | Availability | Rationale |
 | --- | --- | --- | --- | --- |
-| Danh mục sản phẩm đã công khai | Thấp | Cao | Cao trong giờ phục vụ | Được phép đọc rộng, nhưng giá trị sai hoặc không tra cứu được ảnh hưởng nghiệp vụ |
-| Địa chỉ giao nhận | Cao | Cao | Theo bước xử lý đơn | Lộ ảnh hưởng khách hàng; sai dẫn đến giao nhầm |
-| Chính sách quyền | Cao theo phạm vi tổ chức | Rất cao | Cao tại điểm quyết định quyền | Sai quyền có thể mở truy cập tới nhiều tài sản khác |
-| Khóa giải mã dữ liệu | Rất cao | Rất cao | Theo nhu cầu sử dụng và phục hồi | Lộ cho phép giải mã; mất có thể khiến dữ liệu không dùng được |
-| Bản xuất tạm thời có thể tạo lại | Theo nội dung gốc | Cao | Có thể thấp hơn kho gốc | Có thể tái tạo, nhưng không được lộ hoặc trả sai dữ liệu |
-| Sự kiện kiểm toán | Theo trường chứa trong sự kiện | Cao | Theo nhu cầu phát hiện và điều tra | Thiếu hoặc sửa dấu vết làm giảm khả năng truy vết |
+| Published product catalog | Low | High | High during service hours | Broad reading is allowed, but wrong values or lookup failure impacts business |
+| Shipping address | High | High | Per order-processing step | Disclosure impacts customers; inaccuracy leads to misdelivery |
+| Permission policy | High per organizational scope | Very high | High at permission decision points | Incorrect permissions can open access to many other assets |
+| Data decryption key | Very high | Very high | Per usage and recovery needs | Disclosure enables decryption; loss can render data unusable |
+| Regenerable temporary export | Per source content | High | Can be lower than primary store | Can be regenerated, but must not be disclosed or return wrong data |
+| Audit events | Per fields contained in the event | High | Per detection and investigation needs | Missing or altered trails reduce traceability |
 
-Các mức là nhận định minh họa trong bối cảnh giả định. Tổ chức phải định nghĩa thang đo và lý do gán mức; không sao chép bảng như chính sách chung.
+These levels are illustrative assessments in a hypothetical context. Organizations must define their own scales and assignment rationales; do not copy the table as a universal policy.
 
-Tính sẵn sàng cũng không chỉ là “có truy vấn được không”. Dữ liệu có thể tồn tại nhưng thiếu khóa, sai định dạng hoặc không nhất quán nên không thể dùng an toàn.
+Availability is also not merely "can it be queried?". Data may exist yet lack keys, have an invalid format, or be inconsistent, making it unsafe to use.
 
-### 4.2. Xét thêm quyền riêng tư và vòng đời
+### 4.2. Considering Privacy and Lifecycle
 
-Với dữ liệu liên quan tới cá nhân, cần ghi mục đích, trường cần thiết, bên nhận và thời hạn. Một tập dữ liệu được giữ bí mật vẫn có thể bị dùng vượt mục đích.
+For data related to individuals, record the purpose, required fields, recipients, and retention period. A dataset kept confidential can still be used beyond its intended purpose.
 
-Ngoài ra cần xét:
+Additionally, consider:
 
-- Dữ liệu có thể tái tạo được không?
-- Nguồn nào được coi là có thẩm quyền?
-- Có cần giữ lịch sử để đối chiếu hoặc phục hồi không?
-- Có nhiều tenant, môi trường hoặc bên vận hành không?
-- Số lượng và mức tập trung dữ liệu làm thay đổi tác động thế nào?
-- Dữ liệu hết hạn hoặc bị thu hồi quyền được xử lý ra sao?
+- Can the data be regenerated?
+- Which source is considered authoritative?
+- Is history needed for reconciliation or recovery?
+- Are there multiple tenants, environments, or operators?
+- How do data volume and concentration change the impact?
+- How is expired or permission-revoked data handled?
 
-Một bản ghi ít nhạy cảm có thể trở nên đáng quan tâm hơn khi ghép thành lịch sử hành vi của nhiều người. Một kho tổng hợp cũng có thể gây hậu quả lớn hơn từng tập nhỏ do phạm vi bị ảnh hưởng.
+A low-sensitivity record can become more concerning when combined into a behavioral history across many people. An aggregated store can also cause greater consequences than smaller datasets due to the scope affected.
 
-### 4.3. Nhãn phân loại phải dẫn đến quy tắc xử lý
+### 4.3. Classification Labels Must Lead to Handling Rules
 
-Nếu dùng nhãn như “công khai”, “nội bộ”, “hạn chế” và “bí mật”, cần định nghĩa:
+If labels such as "public", "internal", "restricted", and "confidential" are used, define:
 
-- Ai có thẩm quyền gán và thay đổi nhãn.
-- Điều kiện chia sẻ, xuất hoặc đưa vào môi trường thử.
-- Yêu cầu về quyền truy cập và bảo vệ khi truyền, khi lưu.
-- Quy tắc log, sao lưu, lưu giữ và loại bỏ.
-- Cách xử lý tập dữ liệu có nhiều mức khác nhau.
+- Who has authority to assign and change labels.
+- Conditions for sharing, exporting, or introducing into test environments.
+- Requirements for access permissions and protection in transit and at rest.
+- Rules for logging, backup, retention, and disposal.
+- How to handle datasets containing multiple levels.
 
-Không nên mặc định mọi bản ghi trong một cơ sở dữ liệu có cùng mức. Có thể cần phân loại ở cấp tập dữ liệu, trường hoặc nhóm tài nguyên, tùy việc tách có giúp thực thi được chính sách hay không.
+Do not assume every record in a database shares the same level. Classification may be needed at the dataset, field, or resource-group level, depending on whether separation enables policy enforcement.
 
-Khi chưa thể tách an toàn, áp dụng quy tắc xử lý bảo vệ được thành phần nhạy cảm trong phạm vi đó. Khi dữ liệu được biến đổi, chỉ giảm mức bảo vệ sau khi đánh giá và có quyết định phù hợp; không giảm chỉ vì tên tệp hoặc định dạng đã đổi.
+When safe separation is not yet possible, apply handling rules that protect the sensitive components within that scope. When data is transformed, reduce the protection level only after evaluation and an appropriate decision; do not downgrade simply because the filename or format changed.
 
-### 4.4. Phân loại tài sản khác với đánh giá rủi ro
+### 4.4. Asset Classification Differs from Risk Assessment
 
-Phân loại trả lời dữ liệu quan trọng thế nào và cần bảo vệ thuộc tính nào. Đánh giá rủi ro xét thêm tình huống đe dọa, điểm yếu, khả năng xảy ra và kiểm soát hiện có.
+Classification answers how important the data is and which attributes need protection. Risk assessment additionally examines threat scenarios, vulnerabilities, likelihood, and existing controls.
 
-Dữ liệu có tác động cao không đồng nghĩa đang có lỗ hổng. Dữ liệu ít bí mật cũng không đồng nghĩa mọi rủi ro đều thấp: bảng giá công khai bị sửa trái phép có thể gây thiệt hại lớn.
+High-impact data does not imply a vulnerability exists. Low-confidentiality data also does not imply all risks are low: an unauthorized modification to a public price list can cause major damage.
 
-Không cộng các nhãn bí mật, toàn vẹn và sẵn sàng thành một con số nếu chưa có phương pháp được thống nhất. Một điểm trung bình có thể che mất thuộc tính đặc biệt quan trọng.
+Do not add confidentiality, integrity, and availability labels into a single number without an agreed methodology. An average score can obscure an especially critical attribute.
 
-## 5. Giao trách nhiệm cho tài sản
+## 5. Assigning Responsibility for Assets
 
-Một danh mục có tên tài sản nhưng không có người chịu trách nhiệm thường nhanh chóng mất hiệu lực.
+An inventory that names assets without accountable owners quickly becomes ineffective.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibilities |
 | --- | --- |
-| Chủ sở hữu dữ liệu | Làm rõ giá trị, mục đích, mức tác động, quy tắc truy cập và nhu cầu giữ dữ liệu |
-| Người quản lý chất lượng hoặc nghiệp vụ dữ liệu | Duy trì định nghĩa, ý nghĩa trường, chất lượng và quy tắc sử dụng |
-| Bên quản trị kỹ thuật | Vận hành kho, cấu hình quyền, sao lưu, bảo vệ và xử lý sự cố |
-| Người hoặc dịch vụ sử dụng | Sử dụng trong phạm vi được cấp và mục đích đã xác định |
-| Chủ sở hữu rủi ro | Quyết định xử lý rủi ro còn lại theo thẩm quyền của tổ chức |
+| Data owner | Clarify value, purpose, impact level, access rules, and retention needs |
+| Data quality or business steward | Maintain definitions, field meanings, quality, and usage rules |
+| Technical custodian | Operate stores, configure permissions, backups, protection, and incident handling |
+| User or consuming service | Use within granted scope and defined purpose |
+| Risk owner | Decide on residual risk treatment within organizational authority |
 
-Tên vai trò có thể khác giữa các tổ chức; một người có thể kiêm nhiều vai trò. Điều cần giữ là trách nhiệm và quyền quyết định rõ ràng.
+Role names may vary across organizations; one person may hold multiple roles. What must be preserved is clear accountability and decision authority.
 
-Chủ sở hữu dữ liệu trong quản trị không đồng nghĩa với cá nhân được dữ liệu mô tả. Người vận hành máy chủ cũng không tự động có quyền cho phép mọi việc sử dụng dữ liệu.
+A data owner in governance is not synonymous with the individual described by the data. A server operator also does not automatically have authority to permit arbitrary uses of the data.
 
-Trong hệ thống nhiều tenant, cần làm rõ phần quyết định của doanh nghiệp sử dụng và phần trách nhiệm của đơn vị cung cấp nền tảng. Không suy ra rằng bên lưu dữ liệu được tự dùng nội dung của tenant cho mục đích khác.
+In multi-tenant systems, clarify what the subscribing enterprise decides versus what the platform provider is responsible for. Do not infer that the party storing the data may freely use tenant content for other purposes.
 
-## 6. Lập danh mục tài sản dữ liệu
+## 6. Building a Data Asset Inventory
 
-Một hồ sơ có thể bắt đầu gọn, sau đó bổ sung các thuộc tính cần cho kiểm soát.
+A record can start concise and then add attributes needed for controls.
 
-| Trường thông tin | Nội dung cần ghi |
+| Information Field | Content to Record |
 | --- | --- |
-| Mã và tên | Định danh ổn định, tên theo ý nghĩa nghiệp vụ |
-| Mô tả và phạm vi | Tập bản ghi, trường quan trọng, tenant hoặc môi trường liên quan |
-| Mục đích | Tại sao cần dữ liệu và được dùng vào đâu |
-| Nguồn và nơi có thẩm quyền | Ai tạo, nguồn nào giải quyết khi có mâu thuẫn |
-| Chủ sở hữu và bên vận hành | Ai quyết định, ai thực hiện bảo vệ |
-| Đánh giá tác động | Bí mật, toàn vẹn, sẵn sàng và lý do |
-| Dữ liệu liên quan đến cá nhân | Chủ thể liên quan, khả năng liên kết và yêu cầu xử lý |
-| Nơi lưu và biểu diễn | Kho chính, cache, xuất, chỉ mục, log, sao lưu |
-| Bên sử dụng và nhận | Người, dịch vụ, tenant hoặc nhà cung cấp |
-| Vòng đời | Tạo, thay đổi, hết hạn, lưu giữ, loại bỏ và phục hồi |
-| Phụ thuộc | Quyền, khóa, cấu hình hoặc tài sản cần để dữ liệu sử dụng được |
-| Yêu cầu bảo vệ | Các nghĩa vụ có thể thiết kế và kiểm chứng |
-| Trạng thái xác nhận | Điều đã biết, giả định và câu hỏi còn mở |
-| Thời điểm xem lại | Khi nào hồ sơ được xác nhận và điều gì kích hoạt cập nhật |
+| ID and name | Stable identifier, business-meaningful name |
+| Description and scope | Record set, key fields, relevant tenants or environments |
+| Purpose | Why the data is needed and where it is used |
+| Source and authoritative origin | Who creates it, which source resolves conflicts |
+| Owner and operator | Who decides, who implements protection |
+| Impact assessment | Confidentiality, integrity, availability, and rationale |
+| Personal-related data | Related subjects, linkability, and handling requirements |
+| Storage locations and representations | Primary store, cache, exports, indexes, logs, backups |
+| Users and recipients | People, services, tenants, or vendors |
+| Lifecycle | Creation, modification, expiration, retention, disposal, and recovery |
+| Dependencies | Permissions, keys, configurations, or assets needed for the data to be usable |
+| Protection requirements | Obligations that can be designed and verified |
+| Confirmation status | What is known, assumptions, and open questions |
+| Review schedule | When the record is confirmed and what triggers updates |
 
-Không nhất thiết liệt kê từng hàng dữ liệu thành một tài sản riêng. Chọn mức quản lý đủ để phân biệt chủ sở hữu, tác động, quyền và vòng đời.
+It is not necessary to list every data row as a separate asset. Choose a management granularity sufficient to distinguish owners, impacts, permissions, and lifecycles.
 
-Ví dụ, tách “thông tin liên hệ” khỏi “ghi chú hạn chế” có ích nếu hai tập có quyền khác nhau. Tạo một tài sản cho mỗi khách hàng thường không cần thiết nếu cùng một chính sách có thể mô tả được nhóm đó.
+For example, separating "contact information" from "restricted notes" is useful if the two sets have different permissions. Creating one asset per customer is usually unnecessary if the same policy can describe that group.
 
-Danh mục cũng có thể chứa thông tin nhạy cảm về kiến trúc và vị trí dữ liệu. Cần quản lý quyền đọc, tránh ghi giá trị bí mật hoặc sao chép dữ liệu thật vào mô tả.
+The inventory itself may contain sensitive information about architecture and data locations. Manage read access to it and avoid recording real secret values or copying actual data into descriptions.
 
-## 7. Ví dụ: tài sản dữ liệu trong hệ thống quản lý đơn hàng
+## 7. Example: Data Assets in an Order Management System
 
-Giả sử một nền tảng phục vụ nhiều doanh nghiệp. Mỗi tenant có sản phẩm, khách hàng, đơn hàng và thành viên riêng. Hệ thống cho phép phê duyệt đơn, xuất dữ liệu, xem lịch sử và phục hồi khi sự cố.
+Suppose a platform serves multiple enterprises. Each tenant has its own products, customers, orders, and members. The system supports order approval, data export, history viewing, and incident recovery.
 
-### 7.1. Danh mục ban đầu
+### 7.1. Initial Inventory
 
-| Mã | Tài sản | Giá trị hoặc tác động chính | Chủ sở hữu nghiệp vụ minh họa |
+| ID | Asset | Primary Value or Impact | Illustrative Business Owner |
 | --- | --- | --- | --- |
-| DATA-01 | Danh mục sản phẩm được công bố | Dữ liệu phải đúng và truy cập được trong phạm vi công bố | Bộ phận quản lý sản phẩm của tenant |
-| DATA-02 | Đơn hàng và lịch sử trạng thái | Sai hoặc mất dữ liệu có thể làm thực hiện sai nghiệp vụ | Bộ phận vận hành đơn hàng của tenant |
-| DATA-03 | Hồ sơ khách hàng và thông tin giao nhận | Có thể lộ thông tin cá nhân hoặc gây giao nhầm | Bộ phận quản lý khách hàng của tenant |
-| DATA-04 | Vai trò, quyền và phân công | Quyết định ai được đọc, sửa hoặc phê duyệt | Chủ sở hữu chính sách quyền đã xác định |
-| DATA-05 | Bí mật dịch vụ và khóa cần dùng | Có thể mở rộng quyền hoặc làm dữ liệu không khôi phục được | Đơn vị phụ trách cơ chế bảo vệ |
-| DATA-06 | Sự kiện kiểm toán | Giúp truy vết các thay đổi và quyết định | Đơn vị phụ trách kiểm toán nghiệp vụ và bảo mật |
-| DATA-07 | Tệp xuất đơn hàng | Bản dữ liệu dễ được sao chép hoặc chia sẻ | Chủ sở hữu dữ liệu nguồn, có trách nhiệm kỹ thuật được giao |
-| DATA-08 | Tập dữ liệu phục hồi | Giúp khôi phục đơn hàng, quyền và cấu hình cần thiết | Chủ sở hữu từng tập dữ liệu cùng bên vận hành phục hồi |
+| DATA-01 | Published product catalog | Data must be accurate and accessible within published scope | Tenant product management unit |
+| DATA-02 | Orders and status history | Inaccurate or lost data can cause incorrect business execution | Tenant order operations unit |
+| DATA-03 | Customer profiles and shipping information | May disclose personal data or cause misdelivery | Tenant customer management unit |
+| DATA-04 | Roles, permissions, and assignments | Determines who can read, modify, or approve | Designated permission policy owner |
+| DATA-05 | Service secrets and required keys | Can escalate privileges or render data unrecoverable | Unit responsible for protection mechanisms |
+| DATA-06 | Audit events | Enables tracing changes and decisions | Business and security audit unit |
+| DATA-07 | Order export files | Data copies that are easy to duplicate or share | Source data owner, with assigned technical responsibility |
+| DATA-08 | Recovery dataset | Enables restoring orders, permissions, and required configurations | Each dataset's owner together with recovery operations |
 
-DATA-07 và DATA-08 được quản lý riêng vì có quyền truy cập, nơi lưu và vòng đời khác nguồn. Chúng vẫn phải giữ liên kết với tài sản nguồn, không được coi là dữ liệu không liên quan.
+DATA-07 and DATA-08 are managed separately because they have different access permissions, storage locations, and lifecycles from the source. They must still maintain links to the source assets and not be treated as unrelated data.
 
-Bảng mới là điểm bắt đầu. Chưa thể suy ra tất cả trách nhiệm hoặc mức bảo vệ chỉ từ tên chủ sở hữu; cần xác nhận theo tổ chức thực tế.
+The table is only a starting point. All responsibilities or protection levels cannot be inferred solely from an owner's name; they must be confirmed against the actual organization.
 
-### 7.2. Hồ sơ chi tiết cho DATA-02
+### 7.2. Detailed Record for DATA-02
 
 ~~~text
-Mã: DATA-02
-Tên: Đơn hàng và lịch sử trạng thái
+ID: DATA-02
+Name: Orders and status history
 
-Phạm vi:
-- Đơn hàng của từng tenant.
-- Mã khách hàng, dòng hàng, tổng giá trị, trạng thái, lịch sử thao tác.
-- Các trường giao nhận được chụp vào đơn nếu nghiệp vụ có dùng.
+Scope:
+- Orders belonging to each tenant.
+- Customer ID, line items, total amount, status, operation history.
+- Shipping fields snapshotted into the order if used by the business flow.
 
-Mục đích:
-- Tiếp nhận, theo dõi, phê duyệt và thực hiện đơn hàng.
-- Đối chiếu các thay đổi theo phạm vi đã xác định.
+Purpose:
+- Receive, track, approve, and fulfill orders.
+- Reconcile changes within the defined scope.
 
-Nguồn có thẩm quyền:
-- Kho đơn hàng nghiệp vụ theo quy tắc cập nhật đã chọn.
-- Bản xuất và báo cáo không tự trở thành nguồn thay thế.
+Authoritative source:
+- Business order store following the selected update rules.
+- Exports and reports do not automatically become substitute sources.
 
-Chủ sở hữu:
-- Bộ phận vận hành đơn hàng của tenant.
-- Bên vận hành nền tảng thực hiện các kiểm soát kỹ thuật đã giao.
+Owners:
+- Tenant order operations unit.
+- Platform operator implementing assigned technical controls.
 
-Tác động:
-- Bí mật: cao đối với nội dung không được công bố.
-- Toàn vẹn: cao, do thay đổi sai ảnh hưởng quyết định nghiệp vụ.
-- Sẵn sàng: cao trong khoảng phục vụ đã xác định.
-- Các mức cần được chủ sở hữu xác nhận cùng lý do.
+Impact:
+- Confidentiality: high for unpublished content.
+- Integrity: high, as improper changes affect business decisions.
+- Availability: high within defined service windows.
+- Levels must be confirmed by the owner along with rationale.
 
-Biểu diễn và nơi lưu:
-- Kho chính, bản sao phục vụ đọc, cache nếu có.
-- Phản hồi API, bản xuất, dữ liệu báo cáo.
-- Bản sao lưu và dữ liệu phục hồi.
-- Các trường được phép trong kiểm toán; không mặc định log toàn bộ.
+Representations and storage locations:
+- Primary store, read replicas, caches if present.
+- API responses, exports, reporting data.
+- Backups and recovery data.
+- Permitted fields in audit logs; do not log everything by default.
 
-Bên sử dụng:
-- Thành viên có quyền trong đúng tenant và phạm vi tài nguyên.
-- Dịch vụ hoặc worker được giao nhiệm vụ với giới hạn phù hợp.
+Users:
+- Authorized members within the proper tenant and resource scope.
+- Services or workers assigned tasks with appropriate limits.
 
-Vòng đời:
-- Tạo, cập nhật trạng thái, lưu lịch sử, hết thời hạn sử dụng.
-- Thời hạn giữ và loại bỏ lấy từ chính sách đã được xác nhận.
-- Phục hồi phải đối chiếu tính nhất quán và trạng thái quyền.
+Lifecycle:
+- Creation, status updates, history retention, end of active use.
+- Retention and disposal periods derived from confirmed policies.
+- Recovery must reconcile consistency and permission states.
 
-Phụ thuộc:
-- DATA-04 để quyết định quyền.
-- DATA-05 nếu dữ liệu hoặc bản sao được mã hóa.
-- Quy tắc nghiệp vụ và cấu hình để diễn giải trạng thái.
+Dependencies:
+- DATA-04 for permission decisions.
+- DATA-05 if data or copies are encrypted.
+- Business rules and configuration to interpret statuses.
 ~~~
 
-Hồ sơ không chứa dữ liệu khách hàng thật hoặc giá trị khóa. Chỗ chưa xác nhận, chẳng hạn thời hạn giữ, phải được giao cho người có trách nhiệm làm rõ.
+The record contains no real customer data or key values. Unconfirmed items, such as retention periods, must be assigned to responsible parties for clarification.
 
-### 7.3. Theo một bản sao tới nơi sử dụng cuối
+### 7.3. Following a Copy to End Use
 
-Giả sử worker tạo tệp xuất từ DATA-02 và một số trường của DATA-03:
+Suppose a worker generates an export file from DATA-02 and selected fields of DATA-03:
 
-| Bước | Dữ liệu hoặc bản sao | Điều phải được quản lý |
+| Step | Data or Copy | What Must Be Managed |
 | --- | --- | --- |
-| API nhận yêu cầu | Bộ lọc, người yêu cầu, phạm vi tenant | Quyền xuất và điều kiện tiếp nhận |
-| Gửi công việc | Tham chiếu công việc và ngữ cảnh cần thiết | Ai được tạo, đọc và chạy lại thông điệp |
-| Worker đọc dữ liệu | Tập đơn hàng và thông tin khách hàng được phép | Phạm vi truy vấn và quyền tại mốc đã chọn |
-| Tạo tệp | CSV hoặc định dạng được chọn | Tập trường, tệp tạm, tenant và người được tải |
-| Lưu kết quả | Nội dung tệp và metadata | Quyền kho, thời hạn và tham chiếu công việc |
-| Tải kết quả | Nội dung được chuyển cho người nhận | Danh tính và quyền tại thời điểm tải |
-| Dọn hoặc phục hồi | Bản hết hạn hoặc bản được khôi phục | Chính sách loại bỏ và trạng thái quyền hiện hành |
+| API receives request | Filters, requester, tenant scope | Export permission and acceptance conditions |
+| Dispatch job | Job reference and required context | Who can create, read, and replay messages |
+| Worker reads data | Permitted orders and customer info | Query scope and permissions at selected checkpoint |
+| Generate file | CSV or selected format | Field set, temp files, tenant, and authorized downloader |
+| Store result | File content and metadata | Store permissions, expiration, and job reference |
+| Download result | Content transferred to recipient | Identity and permissions at download time |
+| Clean up or restore | Expired or restored copies | Disposal policy and current permission state |
 
-Nếu đơn hàng có bản chụp địa chỉ, không thể coi việc sửa hoặc xóa hồ sơ khách hàng gốc là đã tự thay đổi mọi bản chụp trong đơn, tệp xuất và sao lưu. Phải xác định mục đích cùng quy tắc xử lý cho từng biểu diễn.
+If an order contains a snapshot of an address, modifying or deleting the source customer profile cannot be assumed to automatically alter every snapshot in orders, export files, and backups. Purpose and handling rules must be defined for each representation.
 
-Một tệp được đổi tên hoặc đưa sang kho khác vẫn giữ tính chất dữ liệu bên trong. Phân loại phải theo nội dung và ngữ cảnh sử dụng.
+A file that is renamed or moved to another store still retains the nature of the data inside it. Classification must follow content and usage context.
 
-## 8. Các phụ thuộc làm thay đổi giá trị và phạm vi bảo vệ
+## 8. Dependencies That Alter Value and Protection Scope
 
-### 8.1. Quyền là tài sản dữ liệu tác động tới tài sản khác
+### 8.1. Permissions Are Data Assets Affecting Other Assets
 
-DATA-04 có thể ít bản ghi hơn DATA-02 nhưng điều khiển việc đọc và thay đổi DATA-02. Vì vậy cần xem:
+DATA-04 may have fewer records than DATA-02, yet it controls reading and modifying DATA-02. Therefore, examine:
 
-- Ai được sửa quyền, và có giới hạn theo tenant không?
-- Thay đổi quyền có dấu vết không?
-- Quyền bị thu hồi lan truyền tới các điểm sử dụng thế nào?
-- Bản sao lưu cũ có làm sống lại quyền đã thu hồi không?
-- Dịch vụ có dùng bản quyền cũ khi không liên lạc được nguồn không?
+- Who can modify permissions, and are they bounded by tenant?
+- Do permission changes leave an audit trail?
+- How do revoked permissions propagate to usage points?
+- Can old backups revive revoked permissions?
+- Do services use stale permission copies when unable to reach the source?
 
-Chỉ kiểm kê dữ liệu nghiệp vụ mà bỏ qua dữ liệu điều khiển sẽ làm thiếu một nhóm tài sản có phạm vi ảnh hưởng lớn.
+Inventorying only business data while omitting control data leaves out an asset group with wide blast radius.
 
-### 8.2. Dữ liệu mã hóa phụ thuộc khả năng dùng khóa
+### 8.2. Encrypted Data Depends on Key Usability
 
-Có bản sao dữ liệu không đồng nghĩa có thể phục hồi. Còn cần khóa, cấu hình và các thông tin giúp giải mã, diễn giải và kiểm tra dữ liệu.
+Having a data copy does not mean it can be recovered. Keys, configurations, and information needed to decrypt, interpret, and verify the data are also required.
 
-Ngược lại, mất kiểm soát khóa có thể làm mất tính bí mật của nhiều bản sao. Hồ sơ tài sản cần thể hiện:
+Conversely, losing control of a key can compromise the confidentiality of multiple copies. The asset record must show:
 
-- Khóa hoặc cơ chế nào liên quan tới tập dữ liệu.
-- Chủ thể nào được dùng, quản lý hoặc thay thế.
-- Dữ liệu cũ và bản sao lưu chịu ảnh hưởng thế nào khi thay đổi khóa.
-- Phụ thuộc có tồn tại trong kịch bản sự cố đang xét không.
+- Which keys or mechanisms relate to the dataset.
+- Which principals may use, manage, or rotate them.
+- How historical data and backups are affected when keys change.
+- Whether the dependency holds in the incident scenarios under consideration.
 
-Không ghi giá trị khóa để “làm đầy đủ hồ sơ”. Dùng định danh hoặc tham chiếu được quản lý phù hợp.
+Do not record key values to "complete the profile." Use identifiers or appropriately managed references.
 
-### 8.3. Danh mục dùng chung có thể mang ranh giới tenant
+### 8.3. Shared Catalogs May Carry Tenant Boundaries
 
-Dùng chung một bảng không có nghĩa dữ liệu của mọi tenant thuộc cùng một phạm vi quyền. Cần mô tả cách gắn bản ghi với tenant và cách dữ liệu đi qua dịch vụ, cache, xuất, log hoặc báo cáo.
+Sharing a single table does not mean every tenant's data belongs to the same permission scope. Describe how records bind to tenants and how data flows through services, caches, exports, logs, or reports.
 
-Tương tự, một tenant có nhiều vai trò khác nhau. Quyền quản trị thành viên không tự đồng nghĩa quyền đọc mọi trường hoặc xuất mọi dữ liệu.
+Similarly, one tenant has multiple distinct roles. Member administration privileges do not automatically imply permission to read every field or export all data.
 
-### 8.4. Nguồn có thẩm quyền và dữ liệu dẫn xuất
+### 8.4. Authoritative Sources and Derived Data
 
-Khi cache, chỉ mục hoặc báo cáo mâu thuẫn với dữ liệu gốc, phải biết nguồn nào quyết định. Nếu một báo cáo được dùng để ra quyết định quan trọng, cần đánh giá độ mới, tính đầy đủ và cách đối chiếu.
+When a cache, index, or report conflicts with source data, it must be clear which source governs. If a report is used for critical decisions, evaluate its freshness, completeness, and reconciliation method.
 
-Việc tái tạo được dữ liệu dẫn xuất có thể giảm nhu cầu phục hồi riêng cho nó, nhưng không giảm nghĩa vụ giữ bí mật hoặc trả đúng dữ liệu trong lúc nó tồn tại.
+Being able to regenerate derived data may reduce its independent recovery priority, but it does not reduce the obligation to keep it confidential or return accurate data while it exists.
 
-## 9. Chuyển phân loại thành yêu cầu bảo mật
+## 9. Turning Classification into Security Requirements
 
-Phân loại chỉ có giá trị khi dẫn tới nghĩa vụ cụ thể. “DATA-02 rất quan trọng” chưa cho người thiết kế biết phải làm gì hoặc người kiểm thử biết cần quan sát gì.
+Classification is only valuable when it leads to concrete obligations. "DATA-02 is very important" does not tell designers what to build or testers what to observe.
 
-Có thể dùng chuỗi:
+A useful chain is:
 
-**Tài sản → thuộc tính cần bảo vệ → tình huống rủi ro → yêu cầu → thành phần thực hiện → bằng chứng.**
+**Asset → protected attribute → risk scenario → requirement → implementing component → evidence.**
 
-### 9.1. Ma trận truy vết minh họa
+### 9.1. Illustrative Traceability Matrix
 
-| Tài sản | Tình huống rủi ro | Yêu cầu bảo vệ | Kiểm chứng dự kiến |
+| Asset | Risk Scenario | Protection Requirement | Planned Verification |
 | --- | --- | --- | --- |
-| DATA-02, DATA-03, DATA-07 | Người tenant A đọc hoặc xuất dữ liệu tenant B | A-REQ-01: xác thực và kiểm tra quyền theo tenant, tài nguyên, trường và thao tác | Kiểm thử API, tìm kiếm và tải bản xuất bằng các danh tính khác phạm vi |
-| DATA-02, DATA-04 | Người không có quyền đổi trạng thái hoặc cấp quyền | A-REQ-02: kiểm tra thẩm quyền và điều kiện nghiệp vụ trước thay đổi | Thử đường bị cấm; kiểm tra cả dữ liệu và tác động bất đồng bộ |
-| DATA-05, DATA-06 | Bí mật hoặc nội dung nhạy cảm đi vào log | A-REQ-03: giới hạn trường log và người đọc; loại trừ dữ liệu bị cấm | Dùng giá trị giả có dấu nhận diện, kiểm tra đường thành công và lỗi |
-| DATA-02, DATA-04, DATA-05, DATA-08 | Không phục hồi được dữ liệu hoặc mở lại quyền cũ | A-REQ-04: phục hồi đủ dữ liệu, phụ thuộc và trạng thái quyền trước khi mở nghiệp vụ | Diễn tập phục hồi, đối chiếu dữ liệu và thử quyền đã thu hồi |
-| DATA-07 và các bản sao | Bản xuất còn dùng được quá hạn hoặc giữ ngoài chính sách | A-REQ-05: chặn truy cập và dọn bản sao theo phạm vi, thời hạn đã xác định | Thử quanh mốc hết hạn và kiểm tra các phiên bản trong phạm vi |
-| DATA-03, DATA-07 | Dữ liệu được dùng hoặc chia sẻ vượt mục đích | A-REQ-06: chỉ dùng tập trường, người nhận và mục đích đã được xác định | Kiểm tra schema, luồng xuất, quyền dịch vụ và các đích nhận |
-| DATA-04, DATA-05 | Danh tính kỹ thuật có thể tự mở rộng quyền hoặc lấy bí mật không cần thiết | A-REQ-07: giới hạn quyền sử dụng, quản trị và thay đổi cấu hình bảo vệ | Kiểm tra cấu hình và thử bằng danh tính không có quyền tương ứng |
+| DATA-02, DATA-03, DATA-07 | User in tenant A reads or exports tenant B data | A-REQ-01: authenticate and verify permissions by tenant, resource, field, and operation | Test APIs, search, and export downloads using identities across scopes |
+| DATA-02, DATA-04 | Unauthorized user changes status or grants permissions | A-REQ-02: verify authority and business conditions before changes | Attempt prohibited paths; inspect both data and asynchronous side effects |
+| DATA-05, DATA-06 | Secrets or sensitive content enter logs | A-REQ-03: restrict log fields and readers; exclude prohibited data | Use tagged dummy values, inspect success and error paths |
+| DATA-02, DATA-04, DATA-05, DATA-08 | Unable to recover data or old permissions are reopened | A-REQ-04: recover sufficient data, dependencies, and permission state before reopening business operations | Recovery drills, data reconciliation, and testing revoked permissions |
+| DATA-07 and copies | Exports remain usable past expiration or outside policy | A-REQ-05: block access and clean up copies per defined scope and expiration | Test around expiration boundary and verify in-scope versions |
+| DATA-03, DATA-07 | Data used or shared beyond intended purpose | A-REQ-06: use only defined field sets, recipients, and purposes | Inspect schemas, export flows, service permissions, and destinations |
+| DATA-04, DATA-05 | Technical identity can escalate its own permissions or retrieve unnecessary secrets | A-REQ-07: restrict usage, administration, and protection-configuration permissions | Inspect configurations and test using identities lacking corresponding privileges |
 
-Bảng là kế hoạch minh họa, không phải kết quả rằng một hệ thống đã đáp ứng.
+The table is an illustrative plan, not proof that a system already complies.
 
-Một yêu cầu có thể bảo vệ nhiều tài sản. Một tài sản có thể cần nhiều yêu cầu vì có đồng thời nhu cầu bí mật, toàn vẹn và sẵn sàng.
+One requirement may protect multiple assets. One asset may need multiple requirements because it simultaneously has confidentiality, integrity, and availability needs.
 
-### 9.2. Ví dụ yêu cầu cho tính bí mật
+### 9.2. Example Requirement for Confidentiality
 
-> **A-REQ-01:** Trước khi trả dữ liệu đơn hàng hoặc bản xuất, dịch vụ phải xác minh danh tính và quyền của chủ thể đối với tenant, tài nguyên cùng tập trường đích. Nếu không có quyền hoặc không xác định được quyền, không trả nội dung dữ liệu bị hạn chế.
+> **A-REQ-01:** Before returning order data or an export, the service must verify the subject's identity and permissions for the target tenant, resource, and field set. If permission is absent or cannot be determined, restricted data content must not be returned.
 
-Tiêu chí chấp nhận cần bao phủ:
+Acceptance criteria should cover:
 
-- Chủ thể hợp lệ trong phạm vi được cấp nhận đúng dữ liệu.
-- Chủ thể khác tenant bị từ chối dù biết mã tài nguyên.
-- Chủ thể cùng tenant nhưng thiếu quyền không được vượt phạm vi.
-- Endpoint danh sách, tìm kiếm và bản xuất áp dụng cùng nghĩa vụ phù hợp.
-- Lỗi kiểm tra quyền không dẫn tới cho phép mặc định.
-- Phản hồi lỗi không chứa bản sao nội dung bị cấm.
+- Valid principals within granted scope receive accurate data.
+- Principals from another tenant are denied even if they know the resource ID.
+- Principals in the same tenant lacking permission cannot exceed their scope.
+- List, search, and export endpoints enforce equivalent obligations.
+- Permission-check failures do not default to allowing access.
+- Error responses do not contain copies of prohibited content.
 
-Ẩn nút ở giao diện hoặc chỉ kiểm tra lúc đăng nhập chưa đủ để chứng minh yêu cầu.
+Hiding a button in the UI or checking only at login is insufficient to demonstrate the requirement.
 
-### 9.3. Ví dụ yêu cầu cho toàn vẹn
+### 9.3. Example Requirement for Integrity
 
-> **A-REQ-02:** Chỉ chủ thể có quyền tương ứng mới được chuyển trạng thái đơn hàng hoặc thay đổi quyền. Dịch vụ phải xác nhận điều kiện trên trạng thái có hiệu lực tại thời điểm thực hiện theo thiết kế nhất quán đã chọn. Yêu cầu bị từ chối không được làm đổi dữ liệu hoặc phát sinh tác động nghiệp vụ.
+> **A-REQ-02:** Only principals with corresponding authority may transition order status or modify permissions. The service must verify conditions against the effective state at execution time under the chosen consistency design. Rejected requests must not alter data or trigger business side effects.
 
-Cần xem xét trường hợp trạng thái hoặc quyền thay đổi đồng thời. Một lần kiểm tra quá sớm có thể không đủ nếu dữ liệu đã đổi trước khi ghi.
+Cases where status or permissions change concurrently must be considered. Checking too early may be insufficient if data changes before the write commits.
 
-Bằng chứng phải gồm dữ liệu sau thao tác và các công việc đã phát sinh. Mã lỗi HTTP không chứng minh thao tác bị chặn nếu hàng đợi đã nhận một lệnh thực hiện nghiệp vụ.
+Evidence must include post-operation data and spawned jobs. An HTTP error code does not prove an operation was blocked if a queue already received a command to execute the business action.
 
-### 9.4. Ví dụ yêu cầu phục hồi có thể đo
+### 9.4. Example Measurable Recovery Requirement
 
-Giả sử chủ sở hữu nghiệp vụ chọn các mục tiêu minh họa cho kịch bản mất kho đơn hàng chính:
+Suppose business owners select illustrative targets for the loss of the primary order store:
 
-> **A-REQ-04:** Với quy mô dữ liệu và tài nguyên phục hồi được mô tả trong kế hoạch, hệ thống phải khôi phục mức phục vụ đã xác định trong tối đa 60 phút từ thời điểm gián đoạn. Khoảng thời gian từ điểm dữ liệu khôi phục được tới thời điểm gián đoạn không được vượt quá 15 phút. Trước khi mở nghiệp vụ nhạy cảm, phải xác minh tính nhất quán, khả năng dùng khóa và trạng thái quyền hiện hành.
+> **A-REQ-04:** Given the data scale and recovery resources described in the plan, the system must restore defined service levels within at most 60 minutes from the time of disruption. The interval from the recoverable data point to the disruption time must not exceed 15 minutes. Before reopening sensitive operations, consistency, key usability, and current permission states must be verified.
 
-Trong ví dụ:
+In the example:
 
-- **RTO — Recovery Time Objective:** mục tiêu thời gian phục hồi là 60 phút.
-- **RPO — Recovery Point Objective:** mục tiêu mức mất dữ liệu theo thời gian là 15 phút.
+- **RTO — Recovery Time Objective:** recovery time target of 60 minutes.
+- **RPO — Recovery Point Objective:** time-based data loss target of 15 minutes.
 
-Các số là giả định học tập, không suy ra tự động từ nhãn “sẵn sàng cao”. Cần chọn theo nghiệp vụ, phụ thuộc và khả năng thực hiện.
+These numbers are pedagogical assumptions, not automatically derived from a "high availability" label. They must be chosen based on business needs, dependencies, and feasibility.
 
-Tạo sao lưu mỗi 15 phút chưa đủ chứng minh RPO 15 phút. Cần phục hồi được bản hợp lệ, xác định điểm dữ liệu thực tế và đối chiếu giao dịch hoặc thay đổi quanh thời điểm sự cố.
+Taking backups every 15 minutes does not prove a 15-minute RPO. It is necessary to recover a valid backup, determine the actual data point, and reconcile transactions or changes around the incident time.
 
-Nếu bản sao lưu có quyền cũ, quy trình phải đối soát các thay đổi thu hồi sau điểm sao lưu hoặc xác lập lại quyền theo phương án đã chấp nhận. Khi chưa có trạng thái đáng tin cậy, chức năng nhạy cảm phải tiếp tục bị chặn.
+If a backup contains stale permissions, the procedure must reconcile revocations made after the backup point or re-establish permissions according to an approved plan. Until a trustworthy state is established, sensitive functions must remain blocked.
 
-## 10. Kiểm chứng danh mục và phạm vi bảo vệ
+## 10. Verifying the Inventory and Protection Scope
 
-Kiểm tra danh mục là xác nhận mô hình phản ánh dữ liệu và trách nhiệm thực tế, không chỉ kiểm tra đã điền đủ ô.
+Inspecting an inventory means verifying that the model reflects real data and responsibilities, not merely checking that all fields are filled.
 
-### 10.1. Đối chiếu theo một tình huống đầu cuối
+### 10.1. Reconciling Against an End-to-End Scenario
 
-Chọn một thao tác, chẳng hạn phê duyệt và xuất đơn hàng, rồi lần theo:
+Pick an operation, such as approving and exporting an order, and trace:
 
-1. Dữ liệu đầu vào và nguồn tạo.
-2. Dữ liệu quyền dùng để quyết định.
-3. Kho được đọc hoặc cập nhật.
-4. Thông điệp và công việc nền.
-5. Tệp, cache, chỉ mục hoặc báo cáo được tạo.
-6. Log, sự kiện kiểm toán và dữ liệu lỗi.
-7. Bản sao lưu cùng các phụ thuộc để phục hồi.
-8. Quy trình hết hạn và loại bỏ.
+1. Input data and creation source.
+2. Permission data used for decisions.
+3. Stores read or updated.
+4. Messages and background jobs.
+5. Files, caches, indexes, or reports created.
+6. Logs, audit events, and error data.
+7. Backups and dependencies for recovery.
+8. Expiration and disposal processes.
 
-Với mỗi điểm, đối chiếu xem có tài sản hoặc biểu diễn tương ứng, chủ sở hữu, mức tác động và yêu cầu liên quan chưa.
+At each point, verify whether a corresponding asset or representation, owner, impact level, and related requirement exist.
 
-Trong một dự án, bằng chứng có thể đến từ hợp đồng dữ liệu, cấu hình, đường xử lý, quan sát thử nghiệm và xác nhận của bên vận hành. Cần ghi rõ đang mô tả thiết kế dự kiến hay hệ thống đã triển khai.
+In a project, evidence can come from data contracts, configurations, processing paths, test observations, and operator confirmations. Clearly state whether describing the intended design or the deployed system.
 
-### 10.2. Kiểm tra cả trường hợp thành công và thất bại
+### 10.2. Checking Both Success and Failure Paths
 
-Đường lỗi có thể giữ dữ liệu mà đường thành công không giữ:
+Failure paths can retain data that success paths do not:
 
-- Yêu cầu bị lỗi được ghi toàn bộ vào log.
-- Thông điệp nằm lâu trong hàng đợi lỗi.
-- Tệp tạm còn lại sau khi worker dừng.
-- Bản xuất tạo thành công nhưng mất liên kết tới công việc.
-- Phục hồi thử nghiệm để lại bản dữ liệu trong môi trường ít được bảo vệ hơn.
+- Failed requests logged in full.
+- Messages lingering in dead-letter queues.
+- Temporary files left behind after worker crashes.
+- Successful exports orphaned from their job links.
+- Test restores leaving data copies in less-protected environments.
 
-Những bản sao này cần được đưa vào danh mục hoặc liên kết với tài sản nguồn. Không gọi là “tạm” rồi bỏ qua quyền đọc và thời hạn.
+These copies must be included in the inventory or linked to the source asset. Do not label them "temporary" and ignore read permissions and retention limits.
 
-### 10.3. Đánh giá độ bao phủ có giới hạn rõ ràng
+### 10.3. Evaluating Coverage with Clear Boundaries
 
-Có thể theo dõi:
+You can track:
 
-- Tập dữ liệu đã có chủ sở hữu trên tổng số tập trong phạm vi đã biết.
-- Tài sản đã đánh giá đủ các chiều tác động.
-- Biểu diễn và nơi lưu đã được đối chiếu với luồng dữ liệu.
-- Yêu cầu có bằng chứng kiểm chứng phù hợp với phiên bản đang xét.
-- Câu hỏi còn mở và dữ liệu chưa rõ vòng đời.
+- Datasets with assigned owners out of total datasets in known scope.
+- Assets evaluated across all impact dimensions.
+- Representations and storage locations reconciled against data flows.
+- Requirements backed by verification evidence matching the target version.
+- Open questions and data with unclear lifecycles.
 
-Các tỷ lệ giúp quản lý công việc, không chứng minh danh mục đã phát hiện mọi dữ liệu hoặc hệ thống không còn rủi ro. Phải ghi mẫu số, phạm vi, giả định và phần chưa xác nhận.
+Ratios help manage work; they do not prove the inventory discovered all data or that the system has no remaining risk. Record the denominator, scope, assumptions, and unverified portions.
 
-Không dùng nhiều mục ít quan trọng đã hoàn tất để che một tài sản có phạm vi ảnh hưởng lớn nhưng chưa rõ chủ sở hữu hoặc cách bảo vệ.
+Do not use many completed low-importance items to obscure a high-blast-radius asset that still lacks an owner or protection approach.
 
-## 11. Những lỗi thường gặp khi nhận diện tài sản dữ liệu
+## 11. Common Mistakes When Identifying Data Assets
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Practice | Problem | Remedy |
 | --- | --- | --- |
-| Chỉ liệt kê tên cơ sở dữ liệu | Không thấy dữ liệu và yêu cầu khác nhau bên trong | Tách tài sản theo ý nghĩa, quyền, tác động và vòng đời |
-| Chỉ quan tâm dữ liệu cá nhân | Bỏ sót quyền, khóa, cấu hình và dữ liệu công khai quan trọng | Đánh giá hậu quả đối với mọi nhóm dữ liệu |
-| Gán một mức “nhạy cảm” cho mọi thuộc tính | Không phân biệt bí mật, toàn vẹn và sẵn sàng | Ghi từng chiều cùng lý do |
-| Coi bản sao lưu hoặc log là vấn đề hạ tầng thuần túy | Bỏ qua nội dung, người đọc và điều kiện phục hồi | Liên kết với tài sản nguồn và chính sách riêng |
-| Cho rằng dữ liệu đã mã hóa hoặc băm thì có thể giảm nhãn ngay | Không xét quyền giải mã, khả năng đoán và liên kết | Đánh giá lại theo ngữ cảnh và quyết định có thẩm quyền |
-| Ghi bí mật thật trong danh mục | Tạo thêm nơi làm lộ quyền truy cập | Chỉ ghi loại, tham chiếu và phạm vi sử dụng |
-| Giao mọi quyết định cho quản trị kỹ thuật | Không rõ giá trị nghiệp vụ hoặc thẩm quyền sử dụng | Tách trách nhiệm quyết định và thực hiện |
-| Phân loại một lần rồi giữ nguyên | Bỏ sót thay đổi trường, người nhận và bản sao | Xem lại theo thay đổi thực tế |
-| Coi danh mục đầy đủ là đã bảo vệ xong | Chưa có nghĩa vụ, thiết kế và bằng chứng | Nối tài sản tới rủi ro, yêu cầu và kiểm chứng |
+| Listing only database names | Fails to see distinct data and requirements inside | Separate assets by meaning, permissions, impact, and lifecycle |
+| Caring only about personal data | Misses permissions, keys, configs, and critical public data | Assess consequences for all data categories |
+| Assigning a single "sensitive" level to all attributes | Fails to distinguish confidentiality, integrity, and availability | Record each dimension with rationale |
+| Treating backups or logs as purely infrastructure issues | Ignores content, readers, and recovery conditions | Link to source assets and dedicated policies |
+| Assuming encrypted or hashed data can immediately be downgraded | Ignores decryption permissions, guessability, and linkage | Re-evaluate by context and authoritative decision |
+| Recording real secrets in the inventory | Creates another place where access can leak | Record only type, reference, and usage scope |
+| Delegating all decisions to technical administrators | Lacks business value context or usage authority | Separate decision authority from execution |
+| Classifying once and leaving it unchanged | Misses changes in fields, recipients, and copies | Review as actual changes occur |
+| Treating a complete inventory as complete protection | Lacks obligations, design, and evidence | Connect assets to risks, requirements, and verification |
 
-## 12. Duy trì hồ sơ trong vòng đời phát triển
+## 12. Maintaining Records Through the Development Lifecycle
 
-Cần xem lại tài sản khi thêm trường, API, bản xuất, hệ thống báo cáo, nhà cung cấp, danh tính dịch vụ hoặc môi trường dữ liệu. Thay đổi cách dùng có thể làm thay đổi tác động ngay cả khi schema không đổi.
+Assets must be reviewed when adding fields, APIs, exports, reporting systems, vendors, service identities, or data environments. Changes in usage can alter impact even if the schema does not change.
 
-Ví dụ, một tập dữ liệu ban đầu chỉ dùng cho xử lý đơn được kết hợp thành lịch sử hành vi khách hàng. Khi đó cần đánh giá lại mục đích, khả năng liên kết, bên nhận và thời hạn; không tự kế thừa toàn bộ kết luận cũ.
+For example, a dataset initially used only for order processing gets combined into customer behavioral history. Purpose, linkability, recipients, and retention must then be re-evaluated; do not automatically inherit all old conclusions.
 
-Một bộ hồ sơ đủ để tiếp tục đặc tả bảo mật nên có:
+A record sufficient to proceed with security specification should contain:
 
-- Tên tài sản và phạm vi dữ liệu rõ ràng.
-- Chủ sở hữu, bên vận hành và người quyết định về rủi ro.
-- Đánh giá bí mật, toàn vẹn, sẵn sàng cùng lý do.
-- Mục đích và yêu cầu liên quan đến cá nhân nếu có.
-- Nguồn có thẩm quyền, biểu diễn, nơi lưu và bên nhận.
-- Vòng đời cùng phụ thuộc để sử dụng hoặc phục hồi.
-- Liên kết tới rủi ro, yêu cầu và bằng chứng cần thu thập.
-- Giả định, câu hỏi còn mở và điều kiện cập nhật.
+- Clear asset name and data scope.
+- Owner, operator, and risk decision-maker.
+- Confidentiality, integrity, and availability assessments with rationale.
+- Purpose and personal-data-related requirements if applicable.
+- Authoritative source, representations, storage locations, and recipients.
+- Lifecycle and dependencies for use or recovery.
+- Links to risks, requirements, and evidence to collect.
+- Assumptions, open questions, and update triggers.
 
-Khi hồ sơ trả lời được những nội dung này, nhóm phát triển có căn cứ để chọn kiểm soát và kiểm thử theo hậu quả thực tế của dữ liệu, thay vì bảo vệ mọi thứ bằng một nhãn chung không thể nghiệm thu.
+When the record answers these items, the development team has a basis for selecting controls and tests according to the actual consequences of the data, rather than protecting everything with an unverifiable generic label.

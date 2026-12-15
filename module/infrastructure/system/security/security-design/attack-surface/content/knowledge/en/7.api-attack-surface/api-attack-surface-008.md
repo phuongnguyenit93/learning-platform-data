@@ -1,119 +1,119 @@
 # Undocumented parameter
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích undocumented parameter trong API là gì và vì sao chúng xuất hiện.
-- Phân biệt tham số được tài liệu hóa, tham số nội bộ, tham số lỗi thời và tham số chưa xác minh.
-- Tìm dấu vết tham số từ OpenAPI, mã nguồn, SDK, log, cấu hình gateway và lưu lượng được phép quan sát.
-- Xác minh hành vi tham số trong môi trường và phạm vi đã được phê duyệt.
-- Đánh giá rủi ro về phân quyền, lộ dữ liệu, thay đổi trạng thái, lạm dụng tài nguyên và tương thích.
-- Lập danh mục tham số có owner, kiểu dữ liệu, quyền sử dụng, mặc định và bằng chứng.
-- Đề xuất biện pháp kiểm soát để giảm hành vi ẩn, tham số thừa và sai lệch giữa tài liệu với triển khai.
+- Explain what undocumented parameters in an API are and why they appear.
+- Distinguish between documented parameters, internal parameters, deprecated parameters, and unverified parameters.
+- Discover traces of parameters from OpenAPI, source code, SDKs, logs, gateway configurations, and observable authorized traffic.
+- Verify parameter behavior in approved environments and scope.
+- Assess risks regarding authorization, data leakage, state modification, resource abuse, and compatibility.
+- Build a parameter catalog with owner, data type, usage permissions, defaults, and evidence.
+- Propose controls to reduce hidden behaviors, redundant parameters, and drift between documentation and implementation.
 
-## 1. Undocumented parameter là gì?
+## 1. What is an undocumented parameter?
 
-**Undocumented parameter (tham số không được tài liệu hóa)** là tham số mà một API hoặc dịch vụ có thể nhận, xử lý hoặc phản hồi theo một cách nhất định nhưng không được mô tả đầy đủ trong tài liệu API chính thức đang áp dụng.
+An **undocumented parameter** is a parameter that an API or service can accept, process, or respond to in a specific way, yet is not fully described in the applicable official API documentation.
 
-Tham số có thể nằm trong:
+Parameters can reside in:
 
-- Query string của URL.
-- Path parameter trong đường dẫn.
-- Header của HTTP.
-- Cookie hoặc thông tin phiên.
-- Body của request, thường ở dạng JSON, form hoặc multipart.
-- Thông điệp gửi qua webhook, queue hoặc giao thức tích hợp.
+- URL query strings.
+- Path parameters within the route.
+- HTTP headers.
+- Cookies or session metadata.
+- Request bodies, commonly in JSON, form, or multipart format.
+- Messages sent via webhooks, queues, or integration protocols.
 
-Ví dụ, tài liệu API chỉ mô tả endpoint tìm kiếm với tham số **q** và **page**, nhưng triển khai còn nhận **sort**, **includeArchived** hoặc **debug**. Những tham số bổ sung này có thể là chức năng hợp lệ chưa được cập nhật tài liệu, tùy chọn nội bộ, phần còn sót từ phiên bản cũ hoặc một lỗi thiết kế.
+For example, API documentation may describe a search endpoint with only parameters **q** and **page**, while the implementation also accepts **sort**, **includeArchived**, or **debug**. These extra parameters could be valid features awaiting documentation updates, internal options, remnants from older versions, or a design flaw.
 
-Việc API chấp nhận một tham số chưa được ghi trong tài liệu không tự động chứng minh có lỗ hổng. Cần xác định tham số có thực sự ảnh hưởng tới xử lý hay chỉ bị bỏ qua, ai được phép sử dụng, tác động của nó và liệu hành vi đó có được chủ sở hữu chấp thuận hay không.
+The fact that an API accepts an undocumented parameter does not automatically prove a vulnerability exists. You must determine whether the parameter actually affects processing or is simply ignored, who is permitted to use it, what its impact is, and whether the behavior is approved by the owner.
 
-## 2. Vì sao tham số không được tài liệu hóa xuất hiện?
+## 2. Why do undocumented parameters appear?
 
-### 2.1. Tài liệu và triển khai không đồng bộ
+### 2.1. Documentation and implementation out of sync
 
-API có thể được cập nhật nhiều lần nhưng OpenAPI specification, tài liệu dành cho nhà phát triển hoặc cổng developer portal không được cập nhật cùng lúc. Một tham số mới được thêm để hỗ trợ tính năng có thể tồn tại trong production mà không xuất hiện trong tài liệu.
+APIs may be updated repeatedly while OpenAPI specifications, developer docs, or developer portals are not updated at the same time. A new parameter added to support a feature can exist in production without appearing in documentation.
 
-### 2.2. Tham số phục vụ nội bộ
+### 2.2. Parameters serving internal purposes
 
-Nhóm phát triển có thể thêm tham số cho mục đích kiểm thử, vận hành hoặc hỗ trợ, ví dụ bật thông tin chẩn đoán, chọn tenant, điều chỉnh mức log hoặc chuyển sang chế độ thử nghiệm.
+Development teams may add parameters for testing, operations, or support—such as enabling diagnostic details, selecting a tenant, adjusting log levels, or toggling a test mode.
 
-Nếu tham số nội bộ vẫn có thể được gọi từ client công khai, tổ chức cần đánh giá lại ranh giới tin cậy và cơ chế kiểm soát. Không nên dựa vào việc người dùng không biết tên tham số để bảo vệ chức năng nhạy cảm.
+If internal parameters remain callable from public clients, the organization must re-evaluate trust boundaries and controls. Never rely on users not knowing a parameter name to protect sensitive functions.
 
-### 2.3. Tương thích ngược và tham số lỗi thời
+### 2.3. Backward compatibility and deprecated parameters
 
-Một API có thể tiếp tục hỗ trợ tham số của phiên bản cũ để tránh làm hỏng client hiện hữu. Tham số này có thể không còn được tài liệu mới nhắc tới nhưng vẫn tác động tới logic xử lý.
+An API may continue supporting parameters from older versions to avoid breaking existing clients. Such parameters may no longer be mentioned in newer docs yet still affect processing logic.
 
-Tham số lỗi thời cần có owner, thời hạn ngừng hỗ trợ và kế hoạch chuyển đổi. Nếu không, tổ chức khó biết client nào còn phụ thuộc và khó loại bỏ hành vi cũ an toàn.
+Deprecated parameters require an owner, a support sunset deadline, and a migration plan. Otherwise, the organization struggles to know which clients still depend on them and cannot safely remove legacy behavior.
 
-### 2.4. Khác biệt giữa các client
+### 2.4. Differences across clients
 
-Web frontend, mobile app, SDK, ứng dụng đối tác và tác vụ nội bộ có thể gửi các bộ tham số khác nhau. Tài liệu công khai thường chỉ mô tả một luồng chính, trong khi client nội bộ dùng thêm trường hoặc header phục vụ chức năng riêng.
+Web frontends, mobile apps, SDKs, partner applications, and internal jobs may send different sets of parameters. Public documentation often covers only a primary flow, whereas internal clients use extra fields or headers for dedicated functions.
 
-Cần phân biệt tham số do client gửi với giá trị được gateway hoặc backend thêm vào. Một header nội bộ chỉ đáng tin khi được tạo hoặc xác thực qua ranh giới tin cậy phù hợp.
+Distinguish parameters sent by clients from values injected by gateways or backends. An internal header is trustworthy only when generated or validated across an appropriate trust boundary.
 
-### 2.5. Framework và thư viện tự động xử lý trường
+### 2.5. Frameworks and libraries automatically binding fields
 
-Một số framework có cơ chế binding dữ liệu, filter, pagination, sort hoặc serialization tự động. Trường chưa được mô tả có thể vẫn được nhận vào object hoặc ảnh hưởng tới truy vấn nếu cấu hình quá rộng.
+Some frameworks automatically bind data, filters, pagination, sorting, or serialization. Undescribed fields may still be bound into objects or influence queries if configured too permissively.
 
-Cần hiểu hành vi của framework và kiểm soát rõ trường nào được phép nhận từ client.
+Understand framework behavior and explicitly control which fields can be accepted from clients.
 
-### 2.6. Thiếu quản trị vòng đời API
+### 2.6. Lack of API lifecycle governance
 
-API có thể được triển khai nhanh, sao chép từ service khác hoặc mở endpoint thử nghiệm rồi quên loại bỏ. Thiếu quy trình review schema, versioning và kiểm thử contract khiến tham số ẩn tồn tại lâu dài.
+APIs may be deployed rapidly, copied from another service, or opened as test endpoints and forgotten. Missing schema review, versioning, and contract testing workflows allows hidden parameters to persist long-term.
 
-## 3. Phân loại tham số và trạng thái xác minh
+## 3. Parameter classification and verification states
 
-Không nên gộp mọi tham số chưa có trong tài liệu thành một nhóm. Hãy phân loại theo nguồn gốc, hành vi và trạng thái quản lý.
+Do not lump all undocumented parameters into one bucket. Classify them by origin, behavior, and management state.
 
-| Loại | Ý nghĩa | Cách xử lý |
+| Type | Meaning | Handling |
 |---|---|---|
-| Documented parameter | Được mô tả trong schema hoặc tài liệu hiện hành | Kiểm tra kiểu, quyền, giới hạn và hành vi |
-| Undocumented but supported | Triển khai có hỗ trợ nhưng tài liệu chưa cập nhật | Xác nhận owner, mục đích và bổ sung tài liệu |
-| Internal parameter | Chỉ dành cho service hoặc client nội bộ được xác thực | Kiểm tra ranh giới tin cậy và quyền gọi |
-| Deprecated parameter | Đang được duy trì để tương thích nhưng có kế hoạch loại bỏ | Ghi thời hạn và theo dõi client còn sử dụng |
-| Ignored parameter | Request có trường nhưng hệ thống bỏ qua | Ghi nhận để tránh hiểu nhầm; cân nhắc từ chối trường lạ |
-| Unknown parameter | Chưa rõ hệ thống xử lý hay ai sở hữu | Giữ trạng thái pending, xác minh có kiểm soát |
-| Unsafe parameter | Có hành vi gây tác động ngoài thiết kế hoặc vượt quyền | Xử lý theo quy trình phát hiện và khắc phục |
+| Documented parameter | Described in current schemas or documentation | Verify types, permissions, bounds, and behavior |
+| Undocumented but supported | Supported by implementation while documentation lags | Confirm owner, purpose, and update documentation |
+| Internal parameter | Intended solely for authenticated internal services or clients | Verify trust boundaries and invocation permissions |
+| Deprecated parameter | Retained for compatibility with a removal plan | Record deadline and monitor remaining active clients |
+| Ignored parameter | Request includes the field, but the system ignores it | Record to avoid confusion; consider rejecting unknown fields |
+| Unknown parameter | Unclear whether processed or who owns it | Keep in pending state; verify under controlled conditions |
+| Unsafe parameter | Exhibits behavior causing unintended impact or privilege bypass | Handle through finding and remediation workflows |
 
-Một tham số có thể chuyển trạng thái theo thời gian. Ví dụ, một tham số chưa xác minh có thể được xác nhận là chức năng nội bộ hợp lệ; sau đó được công bố trong schema hoặc loại bỏ.
+A parameter can transition between states over time. For instance, an unverified parameter may be confirmed as a valid internal feature, then either published in the schema or removed.
 
-## 4. Tham số có thể xuất hiện ở đâu?
+## 4. Where can parameters appear?
 
-### 4.1. Query parameter
+### 4.1. Query parameters
 
-Query parameter nằm sau dấu hỏi trong URL và thường dùng cho tìm kiếm, lọc, phân trang hoặc tùy chọn hiển thị.
+Query parameters appear after the question mark in a URL and are commonly used for searching, filtering, pagination, or display options.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 GET /v1/orders?q=invoice&page=2 HTTP/1.1
 Host: api.example.test
 ~~~
 
-Một endpoint có thể nhận thêm các tùy chọn như sort, fields hoặc include. Cần kiểm tra danh sách cho phép, kiểu dữ liệu, giới hạn và quyền truy cập trên dữ liệu trả về.
+An endpoint might accept extra options such as `sort`, `fields`, or `include`. Verify allowlists, data types, limits, and access permissions on returned data.
 
-### 4.2. Path parameter
+### 4.2. Path parameters
 
-Path parameter xác định tài nguyên hoặc đối tượng trong đường dẫn.
+Path parameters identify resources or objects within the URL path.
 
 ~~~http
 GET /v1/accounts/12345/orders HTTP/1.1
 Host: api.example.test
 ~~~
 
-Cần phân biệt ID tài nguyên với quyền truy cập. Biết hoặc thay đổi một định danh không được phép làm người dùng truy cập dữ liệu của tenant khác.
+Distinguish resource IDs from access rights. Knowing or changing an identifier must never allow a user to access another tenant's data.
 
-### 4.3. Header parameter
+### 4.3. Header parameters
 
-Header có thể mang thông tin phiên bản, định dạng, ngôn ngữ, tenant hoặc request tracing. Một số header được gateway thêm vào khi chuyển request tới backend.
+Headers can carry version, format, language, tenant, or request tracing metadata. Some headers are injected by gateways when forwarding requests to backends.
 
-Ví dụ header như **X-Request-ID** phục vụ theo dõi yêu cầu. Header mang tenant hoặc danh tính nội bộ phải được tạo, ghi đè hoặc xác minh ở ranh giới tin cậy; không được tin trực tiếp giá trị do client không tin cậy gửi lên.
+For instance, a header like **X-Request-ID** supports request tracking. Headers carrying tenant or internal identity must be generated, overwritten, or verified at a trust boundary; never directly trust values sent by untrusted clients.
 
-### 4.4. Body parameter
+### 4.4. Body parameters
 
-JSON body hoặc form data có thể chứa nhiều trường hơn schema công khai.
+JSON bodies or form data can contain more fields than declared in the public schema.
 
 ~~~http
 POST /v1/profile HTTP/1.1
@@ -126,337 +126,337 @@ Content-Type: application/json
 }
 ~~~
 
-Các trường bổ sung có thể bị bỏ qua, được binding tự động hoặc làm thay đổi thuộc tính của object. Đặc biệt cần chú ý các trường liên quan tới role, owner, tenant, trạng thái tài khoản, giá, quyền và metadata nội bộ.
+Extra fields may be ignored, auto-bound, or modify object properties. Pay special attention to fields related to roles, owners, tenants, account status, pricing, permissions, and internal metadata.
 
-### 4.5. Cookie và session metadata
+### 4.5. Cookies and session metadata
 
-Cookie thường được dùng cho session, tùy chọn giao diện hoặc trạng thái client. Không nên dùng cookie do client kiểm soát làm căn cứ cấp quyền nếu không có chữ ký hoặc cơ chế xác minh thích hợp.
+Cookies are commonly used for sessions, UI preferences, or client state. Never use client-controlled cookies as authorization proof without proper signatures or verification mechanisms.
 
-### 4.6. Tham số trong webhook và thông điệp tích hợp
+### 4.6. Parameters in webhooks and integration messages
 
-Webhook, message queue và event payload cũng có thể chứa trường chưa được tài liệu hóa. Các trường này có thể ảnh hưởng tới consumer, workflow hoặc hệ thống phía sau. Cần kiểm soát schema và xác thực nguồn gửi.
+Webhooks, message queues, and event payloads can also contain undocumented fields. These fields can influence consumers, workflows, or downstream systems. Enforce schema controls and sender authentication.
 
-## 5. Tại sao undocumented parameter quan trọng với API attack surface?
+## 5. Why do undocumented parameters matter for the API attack surface?
 
-### 5.1. Mở rộng hành vi có thể gọi
+### 5.1. Expanding callable behavior
 
-Một tham số không được công bố có thể kích hoạt chức năng chưa được tính đến trong threat model hoặc kiểm thử contract. Nếu chức năng đó nhạy cảm, nó tạo thêm bề mặt tương tác cần được quản lý.
+An undisclosed parameter can trigger functionality omitted from threat modeling or contract testing. If that functionality is sensitive, it adds attack surface that must be governed.
 
-### 5.2. Sai lệch giữa kỳ vọng và thực thi
+### 5.2. Drift between expectations and execution
 
-Client, tester và owner có thể dựa vào tài liệu để hiểu API. Nếu backend xử lý thêm trường ngoài schema, hành vi thực tế khác với hợp đồng đã công bố. Sai lệch này gây khó khăn cho review, giám sát và ứng phó sự cố.
+Clients, testers, and owners rely on documentation to understand an API. If the backend processes extra fields outside the schema, runtime behavior diverges from the published contract. This divergence complicates reviews, monitoring, and incident response.
 
-### 5.3. Nguy cơ phân quyền không đầy đủ
+### 5.3. Insufficient authorization risk
 
-Một trường như **ownerId**, **tenantId**, **role** hoặc **isPrivileged** có thể bị binding vào object mà không có kiểm tra quyền thích hợp. Đây là dạng rủi ro thường liên quan tới mass assignment hoặc broken object property level authorization.
+Fields like **ownerId**, **tenantId**, **role**, or **isPrivileged** may get bound into objects without proper permission checks. This is a common risk pattern associated with mass assignment or broken object property level authorization.
 
-### 5.4. Lộ dữ liệu ngoài dự kiến
+### 5.4. Unintended data exposure
 
-Tham số như **include**, **fields**, **expand** hoặc tùy chọn debug có thể khiến response trả thêm dữ liệu nội bộ, metadata hoặc thuộc tính không cần thiết. Cần kiểm soát quyền ở cấp trường và dữ liệu.
+Parameters such as **include**, **fields**, **expand**, or debug options can cause responses to return extra internal data, metadata, or unnecessary attributes. Enforce field- and data-level permissions.
 
-### 5.5. Lạm dụng tài nguyên
+### 5.5. Resource abuse
 
-Tham số điều khiển page size, depth, số lượng bản ghi, sort, filter hoặc mức mở rộng dữ liệu có thể làm truy vấn tốn tài nguyên. Giá trị mặc định và giới hạn tối đa cần được xác định rõ.
+Parameters controlling page size, depth, record counts, sorting, filtering, or data expansion can turn queries resource-intensive. Defaults and upper bounds must be explicitly enforced.
 
-### 5.6. Tương thích và vận hành khó kiểm soát
+### 5.6. Uncontrolled compatibility and operations
 
-Tham số ẩn có thể được client cũ sử dụng mà đội API không biết. Xóa hoặc thay đổi nó đột ngột có thể gây lỗi tích hợp; giữ nó mãi có thể duy trì hành vi không an toàn.
+Hidden parameters may be used by legacy clients without the API team's knowledge. Removing or changing them abruptly can break integrations; keeping them forever can preserve unsafe behavior.
 
-## 6. Nguồn phát hiện undocumented parameter
+## 6. Discovery sources for undocumented parameters
 
-Discovery nên kết hợp tài liệu, mã nguồn, cấu hình, client và dữ liệu vận hành được phép truy cập.
+Discovery should combine documentation, source code, configurations, clients, and authorized operational data.
 
-| Nguồn | Có thể tìm thấy | Giới hạn |
+| Source | Discoverable Information | Limitations |
 |---|---|---|
-| OpenAPI/Swagger | Schema, query, path, header và body fields | Có thể cũ hoặc thiếu endpoint |
-| API gateway configuration | Route, policy, rewrite và header | Có thể chỉ phản ánh lớp gateway |
-| Source code và DTO | Trường được binding, validation và xử lý | Cần xác định đúng phiên bản triển khai |
-| SDK và client library | Tham số client thực sự gửi | Có thể chứa tham số của phiên bản cũ |
-| Web/mobile application | Request do ứng dụng chính thức tạo | Chỉ phản ánh các luồng đã quan sát |
-| Test và contract suite | Payload, edge case và kỳ vọng | Có thể không bao phủ mọi chức năng |
-| Application logs | Tham số xuất hiện trong request | Cần bảo vệ dữ liệu nhạy cảm và quyền truy cập log |
-| API analytics/APM | Tần suất, client và endpoint | Có thể lược bỏ hoặc che giá trị |
-| Webhook/event schema | Trường trong thông điệp tích hợp | Cần kiểm tra từng producer và consumer |
-| Ticket và change history | Lý do thêm tham số và owner | Thông tin có thể không đầy đủ |
+| OpenAPI/Swagger | Schemas, query, path, header, and body fields | May be stale or miss endpoints |
+| API gateway configuration | Routes, policies, rewrites, and headers | May reflect only the gateway layer |
+| Source code and DTOs | Bound fields, validation, and handling logic | Must match the exact deployed version |
+| SDKs and client libraries | Parameters clients actually send | May retain parameters from older versions |
+| Web/mobile applications | Requests generated by official apps | Reflects only observed flows |
+| Test and contract suites | Payloads, edge cases, and expectations | May not cover every function |
+| Application logs | Parameters appearing in requests | Must protect sensitive data and log access |
+| API analytics/APM | Frequencies, clients, and endpoints | May strip or redact values |
+| Webhook/event schemas | Fields in integration messages | Must inspect each producer and consumer |
+| Tickets and change history | Reasons for adding parameters and owners | Records may be incomplete |
 
-Không có nguồn đơn lẻ nào bảo đảm danh sách hoàn chỉnh. Hãy đối chiếu schema, code ở phiên bản đang chạy và request thực tế được phép quan sát.
+No single source guarantees completeness. Reconcile schemas, code from the running version, and authorized observed requests.
 
-## 7. Quy trình khám phá có kiểm soát
+## 7. Controlled discovery process
 
-### Bước 1: Xác nhận phạm vi và phiên bản
+### Step 1: Confirm scope and version
 
-Ghi rõ API, hostname, môi trường, version, tenant kiểm thử, tài khoản, nguồn request và phương pháp được phê duyệt.
+Record the approved APIs, hostnames, environments, versions, test tenants, accounts, request sources, and methods.
 
-Không suy rộng quyền kiểm thử từ một endpoint sang toàn bộ hostname, API gateway hoặc hệ thống phía sau.
+Never extrapolate testing authorization from one endpoint to an entire hostname, API gateway, or backend system.
 
-### Bước 2: Thu thập schema hiện hành
+### Step 2: Gather current schemas
 
-Lấy OpenAPI specification, API catalog, tài liệu endpoint và version đang triển khai. Ghi lại thời điểm, nguồn và commit hoặc release liên quan.
+Collect OpenAPI specifications, API catalogs, endpoint docs, and deployed versions. Record timestamps, sources, and relevant commits or releases.
 
-### Bước 3: Thu thập tham số từ client chính thức
+### Step 3: Collect parameters from official clients
 
-Rà soát SDK, frontend, mobile app, integration client và test suite. Với traffic, chỉ sử dụng dữ liệu được phép truy cập và đã được xử lý phù hợp với chính sách riêng tư.
+Inspect SDKs, frontends, mobile apps, integration clients, and test suites. For traffic, use only data you are authorized to access and processed in line with privacy policies.
 
-### Bước 4: Đối chiếu với triển khai
+### Step 4: Reconcile with implementation
 
-Kiểm tra route handler, DTO, validation, serializer, query builder, middleware và gateway policy trong phiên bản tương ứng. Xác định trường nào được nhận, trường nào được sử dụng và trường nào bị bỏ qua.
+Inspect route handlers, DTOs, validation, serializers, query builders, middleware, and gateway policies in the corresponding version. Identify which fields are accepted, which are used, and which are ignored.
 
-### Bước 5: Tạo danh sách tham số ứng viên
+### Step 5: Build a candidate parameter list
 
-Với mỗi tham số, ghi vị trí, kiểu, nguồn phát hiện, endpoint, phiên bản, mục đích dự kiến và mức độ tin cậy. Không gọi tham số là lỗ hổng chỉ vì nó không có trong tài liệu.
+For each parameter, record location, type, discovery source, endpoint, version, intended purpose, and confidence level. Do not label a parameter a vulnerability merely because it is absent from documentation.
 
-### Bước 6: Xác minh hành vi an toàn
+### Step 6: Safely verify behavior
 
-Ưu tiên môi trường test hoặc staging có dữ liệu giả lập. Dùng giá trị hợp lệ, vô hại và tài khoản được cấp. Kiểm tra phản hồi, log và trạng thái trước/sau mà không truy cập dữ liệu của người khác hoặc gây thay đổi không được phép.
+Prefer test or staging environments with mock data. Use valid, benign values and provisioned accounts. Observe responses, logs, and before/after states without accessing others' data or making unauthorized changes.
 
-### Bước 7: Xác nhận với owner
+### Step 7: Confirm with owner
 
-Đội phát triển hoặc owner API xác nhận mục đích, quyền sử dụng, client phụ thuộc và kế hoạch tài liệu hóa hoặc loại bỏ.
+The development team or API owner confirms purpose, usage permissions, dependent clients, and plans to document or remove the parameter.
 
-### Bước 8: Ghi kết quả và giao xử lý
+### Step 8: Record outcomes and assign actions
 
-Phân loại tham số, đánh giá rủi ro, chỉ định owner, thời hạn và cách xác minh sau khắc phục.
+Classify the parameter, assess risk, assign an owner, set deadlines, and define post-remediation verification.
 
-## 8. Xác minh tham số mà không gây tác động không cần thiết
+## 8. Verifying parameters without unnecessary impact
 
-Việc xác minh phải trả lời được: tham số có được nhận không, có ảnh hưởng tới xử lý không, ai được dùng và tác động có đúng thiết kế không?
+Verification must answer: is the parameter accepted, does it affect processing, who is permitted to use it, and does its impact match design?
 
-### 8.1. So sánh với request cơ sở
+### 8.1. Compare against a baseline request
 
-Trong môi trường được phê duyệt, tạo một request cơ sở chỉ dùng tham số được tài liệu hóa. Ghi lại response code, schema response, thời gian xử lý và trạng thái dữ liệu thử nghiệm.
+In an approved environment, construct a baseline request using only documented parameters. Record the response code, response schema, processing time, and test data state.
 
-Sau đó thay đổi từng tham số ứng viên một cách độc lập. Cách này giúp xác định tham số nào tạo khác biệt và tránh nhầm lẫn khi nhiều biến thay đổi cùng lúc.
+Then vary each candidate parameter independently. This isolates which parameter creates a difference and avoids confusion from changing multiple variables simultaneously.
 
-### 8.2. Dùng giá trị vô hại
+### 8.2. Use benign values
 
-Ưu tiên giá trị hợp lệ, giới hạn và không chứa dữ liệu nhạy cảm. Không dùng payload gây lỗi, lệnh hệ thống, biểu thức truy cập dữ liệu hoặc giá trị có thể làm thay đổi quyền trong môi trường production.
+Prefer valid, bounded values free of sensitive data. Never use error-inducing payloads, OS commands, data-access expressions, or privilege-altering values in production.
 
-Nếu cần xác minh trường nhạy cảm như role hoặc tenant, dùng fixture và tài khoản thử nghiệm do owner chuẩn bị.
+If sensitive fields like roles or tenants must be verified, use owner-prepared fixtures and test accounts.
 
-### 8.3. Kiểm tra hành vi và side effect
+### 8.3. Observe behavior and side effects
 
-Quan sát:
+Observe:
 
-- API có chấp nhận hay từ chối trường?
-- Response có thay đổi theo cách được dự kiến không?
-- Trường có xuất hiện trong object hoặc dữ liệu lưu trữ không?
-- Có tạo side effect hoặc tác vụ nền không?
-- Có log hoặc audit event tương ứng không?
-- Có kiểm tra quyền ở server side không?
+- Does the API accept or reject the field?
+- Does the response change in an expected way?
+- Does the field appear in the stored object or persisted data?
+- Does it trigger side effects or background jobs?
+- Are corresponding logs or audit events generated?
+- Are server-side permission checks enforced?
 
-Không kết luận một trường được hỗ trợ chỉ dựa vào HTTP 200. Cần xem response, trạng thái và hành vi thực tế.
+Do not conclude a field is supported solely from an HTTP `200`. Inspect the response, state, and actual behavior.
 
-### 8.4. Tránh dò đoán hàng loạt
+### 8.4. Avoid bulk parameter guessing
 
-Không brute force tên tham số hoặc gửi payload hàng loạt tới production. Phương pháp này có thể gây tải, tạo log nhiễu, kích hoạt chức năng không mong muốn hoặc ảnh hưởng dữ liệu.
+Do not brute-force parameter names or send high-volume payloads to production. That can cause load, noisy logs, unintended triggers, or data impact.
 
-Nếu cần kiểm tra độ bao phủ, dùng schema, source code, test suite và dữ liệu quan sát đã được phê duyệt; thiết kế thử nghiệm giới hạn trong môi trường an toàn.
+To check coverage, rely on schemas, source code, test suites, and authorized telemetry, designing bounded tests in safe environments.
 
-## 9. Các dấu hiệu cần chú ý
+## 9. Signals requiring attention
 
-Một tham số cần được xem xét kỹ khi nó có một hoặc nhiều đặc điểm sau:
+A parameter merits closer inspection if it exhibits one or more of these traits:
 
-- Không có trong schema hiện hành nhưng được backend xử lý.
-- Chỉ xuất hiện trong client nội bộ hoặc một phiên bản cũ.
-- Có tên gợi ý quyền, tenant, owner, role hoặc trạng thái đặc quyền.
-- Làm thay đổi tập dữ liệu, trường trả về hoặc phạm vi bản ghi.
-- Bật debug, verbose output hoặc chế độ thử nghiệm.
-- Điều khiển URL, host, callback hoặc nguồn dữ liệu bên ngoài.
-- Tăng giới hạn truy vấn, độ sâu hoặc số lượng bản ghi.
-- Có thể ghi đè giá trị do server quản lý.
-- Không có validation, audit hoặc owner rõ ràng.
-- Hoạt động khác nhau giữa gateway và backend.
+- Absent from current schemas yet processed by the backend.
+- Appears only in internal clients or legacy versions.
+- Names suggesting privileges, tenant, owner, role, or elevated state.
+- Alters result sets, returned fields, or record scope.
+- Enables debug, verbose output, or test modes.
+- Controls URLs, hosts, callbacks, or external data sources.
+- Increases query limits, depth, or record counts.
+- Can overwrite server-managed values.
+- Lacks clear validation, auditing, or ownership.
+- Behaves differently between gateway and backend.
 
-Tên tham số chỉ là manh mối. Phải xác minh hành vi thực tế và quyền sử dụng trước khi phân loại.
+A parameter name is only a clue. Verify actual behavior and usage permissions before classifying.
 
-## 10. Rủi ro bảo mật thường liên quan
+## 10. Commonly associated security risks
 
 ### 10.1. Mass assignment
 
-Mass assignment xảy ra khi ứng dụng gán trực tiếp nhiều trường từ request vào object hoặc model mà không giới hạn danh sách trường được phép.
+Mass assignment occurs when an application binds multiple fields directly from a request into an object or model without restricting allowed fields.
 
-Ví dụ, endpoint cập nhật hồ sơ chỉ cần nhận **displayName**, nhưng object binding rộng có thể nhận thêm trường quản trị như **accountStatus** hoặc **role**. Nếu backend không kiểm soát trường có thể thay đổi, người dùng có thể tác động tới thuộc tính ngoài nhiệm vụ.
+For example, a profile update endpoint only needs **displayName**, yet permissive object binding may accept administrative fields like **accountStatus** or **role**. If the backend does not restrict modifiable fields, users can alter attributes outside their scope.
 
-Biện pháp kiểm soát:
+Controls:
 
-- Dùng DTO riêng cho từng thao tác.
-- Allowlist trường được phép ghi.
-- Tách trường do client quản lý khỏi trường do server quản lý.
-- Kiểm tra quyền theo đối tượng và thuộc tính.
-- Có test xác nhận trường không được phép bị từ chối hoặc bỏ qua an toàn.
+- Use dedicated DTOs per operation.
+- Allowlist writable fields.
+- Separate client-managed fields from server-managed fields.
+- Enforce object-level and property-level authorization.
+- Write tests confirming disallowed fields are rejected or safely ignored.
 
 ### 10.2. Broken object property level authorization
 
-API có thể cho phép người dùng đọc hoặc sửa một thuộc tính mà họ không được phép truy cập, dù họ có quyền gọi endpoint nói chung.
+An API may allow a user to read or modify an attribute they are unauthorized to access, even if they are permitted to invoke the endpoint generally.
 
-Cần kiểm tra quyền ở cấp trường và đối tượng, bao gồm response serialization và update operation. Không chỉ kiểm tra quyền truy cập endpoint.
+Enforce permissions at both field and object levels, covering response serialization and update operations. Do not check only endpoint access.
 
 ### 10.3. Excessive data exposure
 
-Một tham số mở rộng dữ liệu hoặc chọn trường có thể làm lộ thuộc tính nội bộ. Backend cần tạo response theo schema và quyền của caller thay vì trả toàn bộ object rồi dựa vào frontend ẩn trường.
+Data-expansion or field-selection parameters can leak internal attributes. The backend must construct responses according to schemas and caller permissions rather than returning full objects and relying on the frontend to hide fields.
 
 ### 10.4. Broken function level authorization
 
-Tham số hoặc route chưa được công bố có thể kích hoạt chức năng quản trị. Mỗi chức năng phải có kiểm tra quyền server side; không dựa vào việc client chính thức không hiển thị nút hoặc không gửi trường.
+Undisclosed parameters or routes can trigger administrative functions. Every function requires server-side permission checks; never rely on the official client omitting a button or field.
 
-### 10.5. Server-side request forgery và URL fetching
+### 10.5. Server-side request forgery and URL fetching
 
-Một tham số nhận URL hoặc hostname để backend truy xuất tài nguyên cần được kiểm soát nghiêm ngặt. Chỉ cho phép đích hợp lệ theo nghiệp vụ, kiểm tra DNS và địa chỉ sau phân giải, hạn chế redirect, chặn mạng nội bộ và cloud metadata theo kiến trúc, đồng thời đặt giới hạn thời gian và kích thước phản hồi.
+Parameters accepting URLs or hostnames for backend resource retrieval require strict controls. Allow only business-valid destinations, verify DNS and resolved IP addresses, restrict redirects, block internal networks and cloud metadata per architecture, and enforce timeouts and response size limits.
 
-Không dùng một tham số URL chưa xác minh để thử truy cập hệ thống nội bộ. Việc đánh giá cần được thực hiện bằng fixture và đích kiểm thử do owner cung cấp.
+Never use an unverified URL parameter to probe internal systems. Evaluation must use owner-provided fixtures and test targets.
 
 ### 10.6. Resource exhaustion
 
-Tham số page size, depth, filter, sort hoặc export có thể làm truy vấn tốn tài nguyên. Cần có giá trị mặc định, giới hạn tối đa, timeout, quota và giám sát.
+Page size, depth, filter, sort, or export parameters can make queries expensive. Enforce defaults, maximum limits, timeouts, quotas, and monitoring.
 
-### 10.7. Parameter pollution và cách diễn giải không nhất quán
+### 10.7. Parameter pollution and inconsistent interpretation
 
-Nếu cùng một tham số xuất hiện nhiều lần hoặc được biểu diễn ở nhiều vị trí, gateway và backend có thể chọn giá trị khác nhau. Điều này có thể dẫn tới sai lệch xác thực, cache hoặc phân quyền.
+If the same parameter appears multiple times or in multiple locations, the gateway and backend may select different values. This can cause mismatches in validation, caching, or authorization.
 
-Cần định nghĩa rõ hành vi với tham số trùng, kiểu dữ liệu không hợp lệ và trường xuất hiện đồng thời trong query và body. Nếu không có nhu cầu hỗ trợ, nên từ chối trường hợp mơ hồ.
+Explicitly define behavior for duplicate parameters, invalid data types, and fields appearing simultaneously in query and body. Reject ambiguous cases unless required.
 
-## 11. Kiểm soát tham số ở thiết kế API
+## 11. Parameter controls in API design
 
-### 11.1. Schema rõ ràng và có phiên bản
+### 11.1. Clear, versioned schemas
 
-Mỗi endpoint nên có schema mô tả:
+Each endpoint should have a schema specifying:
 
-- Tên và vị trí tham số.
-- Kiểu dữ liệu và định dạng.
-- Bắt buộc hay tùy chọn.
-- Giá trị mặc định.
-- Tập giá trị được phép hoặc giới hạn.
-- Ý nghĩa nghiệp vụ.
-- Vai trò hoặc scope được phép sử dụng.
-- Tác động đọc, ghi hoặc side effect.
-- Trạng thái hiện hành, deprecated hoặc nội bộ.
+- Parameter name and location.
+- Data type and format.
+- Required vs. optional.
+- Default value.
+- Allowed value set or bounds.
+- Business meaning.
+- Permitted roles or scopes.
+- Read, write, or side-effect impact.
+- Current, deprecated, or internal status.
 
-Schema phải tương ứng với phiên bản đang chạy và được review cùng thay đổi mã nguồn.
+Schemas must match the running version and be reviewed alongside source changes.
 
-### 11.2. Allowlist thay vì nhận mọi trường
+### 11.2. Allowlisting instead of accepting all fields
 
-Backend chỉ nên chấp nhận các trường cần thiết cho thao tác. Trường không được định nghĩa nên bị từ chối hoặc bỏ qua theo chính sách nhất quán; với endpoint nhạy cảm, từ chối rõ ràng thường giúp phát hiện client sai schema sớm hơn.
+Backends should accept only fields necessary for the operation. Undefined fields should be rejected or handled under a consistent policy; for sensitive endpoints, explicit rejection catches schema mismatches early.
 
-### 11.3. Validation ở server side
+### 11.3. Server-side validation
 
-Kiểm tra kiểu, độ dài, định dạng, miền giá trị, số lượng phần tử và quan hệ giữa các trường. Validation ở frontend chỉ cải thiện trải nghiệm; backend vẫn phải kiểm tra độc lập.
+Validate types, lengths, formats, value ranges, element counts, and cross-field relationships. Frontend validation only improves UX; the backend must validate independently.
 
-### 11.4. Tách dữ liệu đầu vào khỏi thuộc tính nội bộ
+### 11.4. Separating input data from internal attributes
 
-Không bind trực tiếp request vào entity hoặc model có trường nhạy cảm. Dùng DTO và mapping rõ ràng để xác định client được phép thay đổi gì.
+Never bind requests directly into entities or models containing sensitive fields. Use DTOs and explicit mappings to define what clients can change.
 
-### 11.5. Kiểm soát quyền theo trường
+### 11.5. Field-level authorization
 
-Quyền cần áp dụng ở cả đọc và ghi. Một người có thể được xem tên và trạng thái tài khoản nhưng không được xem thông tin xác thực, dữ liệu tài chính hoặc thuộc tính quản trị.
+Permissions must apply to both reads and writes. Someone may be allowed to view an account's name and status but not authentication details, financial data, or admin attributes.
 
-### 11.6. Giới hạn tài nguyên
+### 11.6. Resource limits
 
-Đặt page size mặc định và tối đa, giới hạn độ sâu, số filter, độ dài chuỗi, số trường expand, thời gian xử lý và quota theo caller.
+Enforce default and maximum page sizes, nesting depth limits, filter counts, string lengths, expanded field counts, processing timeouts, and per-caller quotas.
 
-### 11.7. Không tin header nội bộ từ client
+### 11.7. Never trust internal headers from clients
 
-Gateway nên xóa hoặc ghi đè header nội bộ do client gửi trước khi thêm giá trị đã xác minh. Backend cần chỉ tin header từ proxy hoặc service identity được xác thực theo thiết kế.
+Gateways should strip or overwrite client-supplied internal headers before injecting verified values. Backends should trust headers only from authenticated proxies or service identities per design.
 
-## 12. Quản lý tham số nội bộ và tham số lỗi thời
+## 12. Managing internal and deprecated parameters
 
-### 12.1. Tham số nội bộ
+### 12.1. Internal parameters
 
-Tham số nội bộ cần có mục đích, caller được phép, ranh giới mạng hoặc service identity, logging và owner. Nếu có thể bị gọi từ Internet, phải có xác thực và phân quyền tương ứng.
+Internal parameters need a documented purpose, permitted callers, network or service-identity boundaries, logging, and an owner. If callable from the Internet, they must enforce corresponding authentication and authorization.
 
-Không dùng tên khó đoán hoặc tài liệu bí mật làm cơ chế bảo vệ.
+Never use obscure names or secret documentation as a protection mechanism.
 
-### 12.2. Tham số deprecated
+### 12.2. Deprecated parameters
 
-Với tham số lỗi thời:
+For deprecated parameters:
 
-1. Ghi rõ phiên bản bắt đầu deprecated.
-2. Xác định client và owner còn sử dụng.
-3. Thông báo thời điểm ngừng hỗ trợ.
-4. Theo dõi tần suất request theo client mà không lưu dữ liệu nhạy cảm không cần thiết.
-5. Cung cấp phương án thay thế.
-6. Tắt trong môi trường thử nghiệm trước.
-7. Xác minh không còn phụ thuộc rồi loại bỏ.
-8. Cập nhật schema, tài liệu và changelog.
+1. Record the version where deprecation begins.
+2. Identify remaining active clients and owners.
+3. Announce the end-of-support date.
+4. Track request frequency per client without storing unnecessary sensitive data.
+5. Provide a migration alternative.
+6. Disable in test environments first.
+7. Confirm no dependencies remain before removal.
+8. Update schemas, documentation, and changelogs.
 
-### 12.3. Tham số bị bỏ qua
+### 12.3. Ignored parameters
 
-Nếu API bỏ qua trường không được định nghĩa, cần tài liệu hóa hành vi và cân nhắc trả lỗi validation rõ ràng. Hành vi im lặng có thể khiến client tin rằng yêu cầu đã được áp dụng dù server không xử lý trường đó.
+If an API ignores undefined fields, document that behavior and consider returning explicit validation errors. Silent ignoring can mislead clients into thinking a request took effect when the server never processed the field.
 
-## 13. Kiểm thử contract và tự động hóa
+## 13. Contract testing and automation
 
-### 13.1. Contract test
+### 13.1. Contract tests
 
-Contract test so sánh request/response thực tế với schema đã công bố. Kiểm thử cần bao gồm trường bắt buộc, trường tùy chọn, kiểu sai, giá trị ngoài giới hạn, trường lạ và hành vi lỗi.
+Contract tests compare live requests/responses against published schemas. Testing should cover required fields, optional fields, wrong types, out-of-bounds values, unknown fields, and error behavior.
 
 ### 13.2. Schema drift detection
 
-Trong pipeline, so sánh OpenAPI hoặc schema đã review với route và DTO của phiên bản build. Phát hiện tham số mới, bị xóa hoặc thay đổi kiểu trước khi triển khai.
+In pipelines, compare reviewed OpenAPI specs or schemas against routes and DTOs of the build artifact. Detect newly added, removed, or type-changed parameters prior to deployment.
 
-### 13.3. Negative test
+### 13.3. Negative tests
 
-Dùng test fixture để xác nhận:
+Use test fixtures to confirm:
 
-- Trường không được phép không làm thay đổi thuộc tính nội bộ.
-- Caller thiếu quyền không thể đọc hoặc ghi trường nhạy cảm.
-- Tham số ngoài giới hạn bị từ chối.
-- Tham số trùng được xử lý nhất quán.
-- Giá trị URL hoặc filter không thể mở rộng phạm vi truy cập ngoài thiết kế.
-- Response không chứa thuộc tính không được phép.
+- Disallowed fields do not modify internal attributes.
+- Under-privileged callers cannot read or write sensitive fields.
+- Out-of-bounds parameters are rejected.
+- Duplicate parameters are handled consistently.
+- URL or filter values cannot expand access scope beyond design.
+- Responses contain no unauthorized attributes.
 
-### 13.4. Kiểm thử theo phiên bản
+### 13.4. Testing across versions
 
-API version mới có thể giữ lại hành vi cũ. Cần kiểm thử cả phiên bản đang vận hành và phiên bản chuẩn bị phát hành, đặc biệt khi deprecate hoặc thay đổi tham số.
+Newer API versions may retain older behaviors. Test both currently operating versions and upcoming releases, especially when deprecating or changing parameters.
 
-## 14. Log và giám sát việc sử dụng tham số
+## 14. Logging and monitoring parameter usage
 
-Log có thể giúp phát hiện client gửi tham số không được tài liệu hóa hoặc hành vi thay đổi bất thường. Tuy nhiên, log request đầy đủ có thể chứa dữ liệu cá nhân, token hoặc bí mật.
+Logs help detect clients sending undocumented parameters or abnormal behavior shifts. However, full request logs can capture personal data, tokens, or secrets.
 
-Nên ghi metadata tối thiểu:
+Log minimal metadata:
 
-- Endpoint và API version.
-- Tên tham số hoặc schema field.
-- Client/application ID đã xác minh.
-- Kết quả validation.
-- Số lượng trường lạ hoặc loại trường.
-- Request ID, thời điểm và kết quả xử lý.
-- Owner và môi trường liên quan khi có thể xác định.
+- Endpoint and API version.
+- Parameter or schema field name.
+- Verified client/application ID.
+- Validation outcome.
+- Count or type of unknown fields.
+- Request ID, timestamp, and processing outcome.
+- Owner and environment where identifiable.
 
-Không ghi giá trị secret, token, mật khẩu hoặc dữ liệu nhạy cảm đầy đủ. Áp dụng masking, sampling và quyền truy cập log phù hợp.
+Never log secret values, tokens, passwords, or full sensitive data. Apply masking, sampling, and appropriate log access controls.
 
-Các cảnh báo có thể gồm:
+Alerts may include:
 
-- Tham số nội bộ xuất hiện từ client không được phép.
-- Trường nhạy cảm được gửi trong request thông thường.
-- Tần suất trường lạ tăng đột biến sau một lần triển khai.
-- Client cũ tiếp tục gọi tham số deprecated.
-- Request có tham số lặp hoặc kiểu dữ liệu bất thường.
-- Tham số điều khiển dữ liệu hoặc tài nguyên vượt ngưỡng.
+- Internal parameters arriving from unauthorized clients.
+- Sensitive fields submitted in regular requests.
+- Spikes in unknown fields following a deployment.
+- Legacy clients continuing to send deprecated parameters.
+- Requests with duplicate parameters or anomalous data types.
+- Data- or resource-controlling parameters exceeding thresholds.
 
-Một request có trường lạ không tự động là tấn công. Có thể là client cũ, lỗi tích hợp hoặc thay đổi chưa cập nhật tài liệu. Cần phân tích theo caller, phiên bản và ngữ cảnh.
+A request containing an unknown field is not automatically an attack. It may come from a stale client, integration bug, or undocumented update. Analyze by caller, version, and context.
 
-## 15. Quản lý danh mục undocumented parameter
+## 15. Managing the undocumented parameter catalog
 
-Một bản ghi nên giúp owner và reviewer hiểu tham số làm gì, ai được dùng và cách xác minh.
+A record should help owners and reviewers understand what the parameter does, who may use it, and how to verify it.
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Parameter ID | Mã định danh |
-| API endpoint | Endpoint và version liên quan |
-| Tên/vị trí | Tên tham số, query/path/header/body/cookie |
-| Kiểu dữ liệu | String, integer, boolean, array hoặc object |
-| Mục đích | Chức năng nghiệp vụ hoặc vận hành |
-| Nguồn phát hiện | Schema, code, SDK, log hoặc client |
-| Trạng thái | Documented, internal, deprecated, ignored, unknown |
-| Caller được phép | Client, service identity hoặc role |
-| Default/constraints | Giá trị mặc định và giới hạn |
-| Data sensitivity | Mức nhạy cảm nếu tham số liên quan dữ liệu |
-| Side effect | Đọc, ghi, tác vụ nền hoặc thay đổi trạng thái |
-| Owner | Nhóm chịu trách nhiệm |
-| Evidence | Request ID, commit, test hoặc tài liệu tham chiếu |
-| Review date | Ngày rà soát |
-| Remediation | Tài liệu hóa, giới hạn, deprecate hoặc loại bỏ |
+| Parameter ID | Identifier |
+| API endpoint | Relevant endpoint and version |
+| Name/location | Parameter name, query/path/header/body/cookie |
+| Data type | String, integer, boolean, array, or object |
+| Purpose | Business or operational function |
+| Discovery source | Schema, code, SDK, logs, or client |
+| Status | Documented, internal, deprecated, ignored, unknown |
+| Allowed callers | Client, service identity, or role |
+| Default/constraints | Default value and bounds |
+| Data sensitivity | Sensitivity level if data-related |
+| Side effect | Read, write, background job, or state change |
+| Owner | Responsible team |
+| Evidence | Request ID, commit, test, or reference document |
+| Review date | Review date |
+| Remediation | Document, restrict, deprecate, or remove |
 
-Ví dụ bản ghi minh họa:
+Illustrative record example:
 
 ~~~yaml
 parameter_id: API-PARAM-017
@@ -464,7 +464,7 @@ endpoint: /v2/orders
 location: query
 name: includeArchived
 type: boolean
-purpose: "Cho phép hiển thị đơn hàng đã lưu trữ trong báo cáo"
+purpose: "Allows displaying archived orders in reports"
 discovery_source:
   - backend_request_dto
   - approved_test_client
@@ -483,103 +483,102 @@ review_date: "2027-02-20"
 remediation: update_openapi_and_public_docs
 ~~~
 
-Dữ liệu trong ví dụ chỉ để minh họa. Tên owner, caller và tham chiếu bằng chứng thực tế phải lấy từ hệ thống quản lý của tổ chức.
+Values in the example are purely illustrative. Actual owners, callers, and evidence references must come from the organization's management systems.
 
-## 16. Ví dụ thực tế: trường không được tài liệu hóa trong API cập nhật hồ sơ
+## 16. Practical example: undocumented field in a profile update API
 
-Một API cập nhật hồ sơ người dùng được tài liệu hóa với các trường **displayName** và **locale**. Trong quá trình rà soát code và contract test, nhóm phát hiện DTO cũ còn chứa trường **accountStatus**. Trường này được binding vào model nhưng không xuất hiện trong OpenAPI hiện hành.
+A user profile update API is documented with fields **displayName** and **locale**. During code review and contract testing, the team discovers an older DTO still includes **accountStatus**. This field binds into the model yet is absent from the current OpenAPI spec.
 
-Quy trình xử lý:
+Handling workflow:
 
-1. **Ghi nhận:** tạo finding với endpoint, vị trí body, tên trường, phiên bản API và nguồn phát hiện.
-2. **Xác minh owner:** nhóm API xác nhận trường được giữ lại từ một chức năng quản trị cũ.
-3. **Kiểm tra hành vi:** dùng fixture và tài khoản thử nghiệm trong staging để xác định trường có được ghi vào model hay không.
-4. **Đánh giá quyền:** kiểm tra caller thông thường có thể thay đổi trạng thái tài khoản hay chỉ vai trò quản trị mới được phép.
-5. **Khắc phục:** tách DTO cho thao tác cập nhật hồ sơ, allowlist **displayName** và **locale**, đồng thời kiểm tra quyền ở backend.
-6. **Kiểm thử:** thêm negative test xác nhận trường **accountStatus** không thể thay đổi qua endpoint hồ sơ thông thường.
-7. **Cập nhật tài liệu:** cập nhật OpenAPI, changelog và danh mục tham số.
-8. **Theo dõi:** giám sát request từ client cũ và loại bỏ mapping không còn cần thiết theo kế hoạch.
+1. **Record:** log a finding with endpoint, body location, field name, API version, and discovery source.
+2. **Confirm with owner:** the API team confirms the field remained from an old administrative feature.
+3. **Verify behavior:** using fixtures and test accounts in staging, check whether the field persists into the model.
+4. **Assess permissions:** check whether regular callers can alter account status or only admin roles are permitted.
+5. **Remediate:** split DTOs for profile updates, allowlist **displayName** and **locale**, and enforce backend authorization.
+6. **Test:** add negative tests confirming **accountStatus** cannot be modified through the regular profile endpoint.
+7. **Update documentation:** update OpenAPI, changelog, and parameter catalog.
+8. **Monitor:** monitor requests from legacy clients and remove obsolete mappings per plan.
 
-Ví dụ này cho thấy một trường chưa được công bố có thể chỉ là phần dư của thiết kế cũ, nhưng nếu được binding và ghi vào model thì nó cần được kiểm soát như một phần của bề mặt API.
+This example shows an undisclosed field may simply be a remnant of an older design, yet if it binds and writes to the model, it must be controlled as part of the API surface.
 
-## 17. Quy trình khắc phục phát hiện
+## 17. Finding remediation workflow
 
-Khi một tham số chưa được tài liệu hóa được xác nhận, lựa chọn xử lý tùy thuộc vào mục đích và rủi ro:
+Once an undocumented parameter is confirmed, remediation depends on purpose and risk:
 
-- **Tài liệu hóa:** nếu tham số hợp lệ, cần được hỗ trợ và có quyền rõ ràng.
-- **Giới hạn caller:** nếu chỉ dành cho client hoặc service nội bộ.
-- **Thêm validation:** nếu kiểu, miền giá trị hoặc giới hạn chưa rõ.
-- **Tách DTO và allowlist:** nếu tham số có thể tác động trường nội bộ.
-- **Thêm authorization:** nếu tham số điều khiển dữ liệu hoặc chức năng nhạy cảm.
-- **Giảm dữ liệu response:** nếu tham số mở rộng trường trả về ngoài quyền.
-- **Giới hạn tài nguyên:** nếu tham số ảnh hưởng truy vấn, depth hoặc export.
-- **Deprecate và loại bỏ:** nếu không còn mục đích hoặc client phụ thuộc.
-- **Xử lý sự cố:** nếu có bằng chứng tham số đã bị lạm dụng hoặc dữ liệu bị truy cập trái phép.
+- **Document:** if the parameter is valid, intended to be supported, and has clear permissions.
+- **Restrict callers:** if intended solely for internal clients or services.
+- **Add validation:** if types, value ranges, or limits are unclear.
+- **Separate DTOs and allowlist:** if the parameter can affect internal fields.
+- **Add authorization:** if the parameter controls sensitive data or functions.
+- **Minimize response data:** if the parameter expands returned fields beyond authorization.
+- **Bound resources:** if the parameter affects queries, depth, or exports.
+- **Deprecate and remove:** if no longer needed or lacking dependent clients.
+- **Incident response:** if evidence shows the parameter was abused or unauthorized data was accessed.
 
-Mỗi thay đổi cần có owner, ticket, phiên bản, kế hoạch kiểm thử, cách rollback và bằng chứng xác minh sau triển khai.
+Every change requires an owner, ticket, version, test plan, rollback path, and post-deployment verification evidence.
 
-## 18. Checklist rà soát undocumented parameter
+## 18. Undocumented parameter review checklist
 
-- [ ] API, version, endpoint và môi trường nằm trong phạm vi được phép.
-- [ ] OpenAPI/schema hiện hành đã được thu thập.
-- [ ] Tham số từ code, DTO, SDK, client và log được đối chiếu.
-- [ ] Vị trí query, path, header, cookie và body được phân biệt.
-- [ ] Tham số ứng viên có nguồn, thời điểm và độ tin cậy.
-- [ ] Chức năng và owner được xác nhận.
-- [ ] Tham số nội bộ có caller và service identity được phép.
-- [ ] Kiểu dữ liệu, mặc định, miền giá trị và giới hạn được xác định.
-- [ ] Quyền đọc/ghi được kiểm tra ở cấp chức năng, đối tượng và trường.
-- [ ] Mass assignment và excessive data exposure được xem xét.
-- [ ] Tham số URL, filter, sort và pagination có giới hạn phù hợp.
-- [ ] Tham số trùng và cách diễn giải giữa gateway/backend được xác định.
-- [ ] Xác minh dùng tài khoản, dữ liệu và môi trường được phê duyệt.
-- [ ] Không có thao tác phá hủy hoặc truy cập dữ liệu ngoài phạm vi.
-- [ ] Contract test và negative test bao phủ trường lạ.
-- [ ] Log không lưu secret hoặc dữ liệu nhạy cảm đầy đủ.
-- [ ] Tham số deprecated có owner và thời hạn loại bỏ.
-- [ ] Tài liệu và schema được cập nhật cùng phiên bản triển khai.
-- [ ] Có xác minh sau khắc phục và theo dõi client còn phụ thuộc.
+- [ ] API, version, endpoint, and environment are within authorized scope.
+- [ ] Current OpenAPI/schemas are collected.
+- [ ] Parameters from code, DTOs, SDKs, clients, and logs are reconciled.
+- [ ] Query, path, header, cookie, and body locations are distinguished.
+- [ ] Candidate parameters record source, timestamp, and confidence level.
+- [ ] Functionality and owner are confirmed.
+- [ ] Internal parameters have authorized callers and service identities.
+- [ ] Data types, defaults, value ranges, and bounds are defined.
+- [ ] Read/write permissions are checked at function, object, and field levels.
+- [ ] Mass assignment and excessive data exposure are reviewed.
+- [ ] URL, filter, sort, and pagination parameters have appropriate bounds.
+- [ ] Duplicate parameters and gateway/backend interpretation are defined.
+- [ ] Verification uses approved accounts, data, and environments.
+- [ ] No destructive operations or out-of-scope data access occurred.
+- [ ] Contract tests and negative tests cover unknown fields.
+- [ ] Logs do not store secrets or full sensitive data.
+- [ ] Deprecated parameters have owners and removal deadlines.
+- [ ] Documentation and schemas are updated with the deployed release.
+- [ ] Post-remediation verification and dependent-client tracking are in place.
 
-## 19. Những sai lầm thường gặp
+## 19. Common mistakes
 
-**Coi mọi tham số lạ là lỗ hổng:** tham số có thể hợp lệ nhưng tài liệu chưa cập nhật. Cần xác minh hành vi và mục đích.
+**Treating every unknown parameter as a vulnerability:** a parameter may be valid with lagging documentation. Verify behavior and purpose.
 
-**Chỉ kiểm tra OpenAPI:** schema có thể không khớp code hoặc phiên bản production. Cần đối chiếu triển khai và client được phép quan sát.
+**Checking only OpenAPI:** schemas may diverge from source code or production versions. Reconcile implementations and observable clients.
 
-**Tin rằng frontend ẩn trường là đủ:** request có thể được gửi trực tiếp. Backend phải kiểm tra trường và quyền độc lập.
+**Believing frontend field hiding is sufficient:** requests can be sent directly. Backends must validate fields and permissions independently.
 
-**Bind toàn bộ request vào entity:** cách này dễ cho phép trường nội bộ bị thay đổi ngoài ý muốn. Hãy dùng DTO và allowlist.
+**Binding entire requests onto entities:** this easily lets internal fields be modified unexpectedly. Use DTOs and allowlists.
 
-**Dùng HTTP 200 làm bằng chứng:** response thành công không chứng minh tham số có tác dụng hoặc hành vi được phép.
+**Using HTTP `200` as proof:** a success response does not prove a parameter took effect or is permitted.
 
-**Dò tên tham số hàng loạt trên production:** có thể gây tải, side effect và log nhiễu. Dùng schema, code, test và môi trường được phê duyệt.
+**Bulk-guessing parameter names in production:** can cause load, side effects, and noisy logs. Use schemas, code, tests, and approved environments.
 
-**Bỏ qua tham số nội bộ:** chức năng nội bộ có thể bị lộ qua API công khai nếu thiếu xác thực và phân quyền.
+**Ignoring internal parameters:** internal features can leak via public APIs without authentication and authorization.
 
-**Không theo dõi client cũ:** xóa tham số có thể phá tích hợp. Cần đo lường phụ thuộc và có kế hoạch deprecation.
+**Failing to track legacy clients:** removing parameters can break integrations. Measure dependencies and plan deprecations.
 
-**Ghi log toàn bộ request:** có thể làm lộ token, dữ liệu cá nhân hoặc bí mật. Chỉ ghi metadata cần thiết và masking giá trị.
+**Logging full requests:** can leak tokens, personal data, or secrets. Log only necessary metadata and mask values.
 
-**Không gắn owner:** tham số không có người chịu trách nhiệm sẽ tiếp tục tồn tại mà không có quyết định rõ ràng.
+**Not assigning an owner:** parameters without someone accountable persist indefinitely without clear decisions.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Undocumented parameter là một phần dễ bị bỏ sót trong API attack surface vì hành vi thực tế có thể khác với schema và tài liệu đã công bố. Tham số ẩn có thể là chức năng hợp lệ, phần tương thích cũ hoặc một điểm yếu về phân quyền, dữ liệu và giới hạn tài nguyên.
+Undocumented parameters are an easily overlooked part of the API attack surface because actual behavior can diverge from published schemas and docs. Hidden parameters can be valid features, legacy compatibility hooks, or weaknesses in authorization, data exposure, and resource limits.
 
-Quản lý hiệu quả cần đối chiếu schema, code, SDK, client và log; xác minh trong phạm vi được phép; phân loại theo mục đích và caller; rồi tài liệu hóa, giới hạn, kiểm soát hoặc loại bỏ. Contract test, allowlist, DTO rõ ràng, authorization ở server side và giám sát thay đổi giúp giữ cho hợp đồng API phản ánh đúng hành vi triển khai.
+Effective management requires reconciling schemas, code, SDKs, clients, and logs; verifying within authorized scope; classifying by purpose and caller; and then documenting, restricting, controlling, or removing them. Contract tests, allowlists, explicit DTOs, server-side authorization, and change monitoring keep the API contract aligned with actual implementation behavior.
 
-## Thuật ngữ cần nhớ
+## Key Terms to Remember
 
-- **Undocumented parameter:** tham số được API nhận hoặc xử lý nhưng chưa được mô tả đầy đủ trong tài liệu hiện hành.
-- **API contract:** hợp đồng mô tả endpoint, request, response, kiểu dữ liệu và hành vi được hỗ trợ.
-- **OpenAPI:** đặc tả máy đọc được để mô tả API HTTP.
-- **Mass assignment:** gán trường request vào object/model mà không giới hạn trường được phép.
-- **DTO:** đối tượng truyền dữ liệu dùng để xác định cấu trúc request hoặc response.
-- **Authorization:** kiểm tra người gọi được phép thực hiện hành động nào trên tài nguyên nào.
-- **Schema drift:** sai lệch giữa schema/tài liệu và triển khai thực tế.
-- **Contract test:** kiểm thử xác nhận request/response tuân thủ hợp đồng API.
-- **Deprecation:** trạng thái thông báo một tham số hoặc chức năng sẽ ngừng hỗ trợ.
-- **Parameter pollution:** tình huống tham số lặp hoặc xuất hiện ở nhiều vị trí khiến các lớp xử lý diễn giải khác nhau.
-- **Excessive data exposure:** API trả về nhiều dữ liệu hơn caller được phép hoặc cần thiết.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết cho nhiệm vụ.
-
+- **Undocumented parameter:** a parameter accepted or processed by an API that is not fully described in current documentation.
+- **API contract:** a specification describing endpoints, requests, responses, data types, and supported behavior.
+- **OpenAPI:** a machine-readable specification for describing HTTP APIs.
+- **Mass assignment:** binding request fields onto an object/model without restricting permitted fields.
+- **DTO:** Data Transfer Object used to define request or response structures.
+- **Authorization:** checking which actions a caller is allowed to perform on which resources.
+- **Schema drift:** divergence between schemas/documentation and actual implementation.
+- **Contract test:** testing that verifies requests/responses conform to the API contract.
+- **Deprecation:** a status announcing that a parameter or feature will lose support.
+- **Parameter pollution:** situations where repeated parameters or parameters in multiple locations cause processing layers to interpret them differently.
+- **Excessive data exposure:** an API returning more data than the caller is authorized for or needs.
+- **Least privilege:** granting only the minimum permissions required for a task.

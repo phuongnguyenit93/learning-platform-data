@@ -1,260 +1,260 @@
-# Theo dõi exception trong Security Assurance
+# Tracking Exceptions in Security Assurance
 
-## 1. Exception cần được theo dõi như một rủi ro có thời hạn
+## 1. Exceptions Must Be Tracked Like Time-Bound Risks
 
-Trong chương trình **Security Assurance**, tổ chức dùng yêu cầu bảo mật, chính sách, chuẩn kiểm soát, đánh giá rủi ro, kiểm thử và audit để tạo bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật. Trong thực tế, một tài sản hoặc quy trình đôi khi chưa thể đáp ứng ngay một yêu cầu: ứng dụng cũ chưa hỗ trợ cơ chế xác thực mong muốn, hệ thống cần mở kết nối mạng tạm thời khi chuyển đổi, hoặc một biện pháp bảo vệ phải triển khai theo nhiều giai đoạn.
+In a **Security Assurance** program, organizations use security requirements, policies, control standards, risk assessments, testing, and audits to produce evidence that systems meet security objectives. In practice, an asset or process sometimes cannot immediately satisfy a requirement: a legacy app may lack support for the desired authentication mechanism, a system may need a temporary network connection during migration, or a safeguard must roll out in phases.
 
-**Exception (ngoại lệ)** là trường hợp sai khác có phạm vi xác định so với một yêu cầu, chính sách, chuẩn hoặc security control mà tổ chức **xem xét và cho phép có điều kiện** theo thẩm quyền và thời gian được quy định. Việc được phép tạm thời không có nghĩa rủi ro đã biến mất hay yêu cầu bảo mật hết hiệu lực.
+An **exception** is a bounded deviation from a requirement, policy, standard, or security control that an organization **evaluates and conditionally permits** under defined authority and timeframes. Temporary permission does not mean the risk vanished or the security requirement ceased to exist.
 
-**Theo dõi exception** là hoạt động liên tục xác định ngoại lệ nào đang được xem xét, đã được phê duyệt, đang có hiệu lực, sắp hết hạn, quá hạn rà soát, vi phạm điều kiện, đã hết hiệu lực hoặc đã được đóng. Với từng ngoại lệ, phải xác định **rủi ro tồn dư, người chịu trách nhiệm, biện pháp bù trừ, mốc đánh giá lại, quyết định tiếp theo và bằng chứng**.
+**Exception tracking** is the ongoing activity of identifying which exceptions are under review, approved, active, expiring soon, overdue for review, in breach of conditions, expired, or closed. For each exception, track **residual risk, accountable owners, compensating controls, reassessment dates, next decisions, and evidence**.
 
-Ví dụ: dịch vụ tích hợp với đối tác chưa triển khai được mutual TLS (mTLS) đúng hạn. Risk owner đồng ý ngoại lệ trong 30 ngày cho **đúng một điểm kết nối**, với điều kiện giới hạn IP đối tác, giám sát lưu lượng bất thường và hoàn thành kế hoạch chuyển đổi. Nếu IP cho phép được mở rộng, rule giám sát bị tắt hoặc thời hạn 30 ngày kết thúc, ngoại lệ phải được đánh giá lại ngay; không thể mặc định tiếp tục hợp lệ vì có ticket phê duyệt cũ.
+For example: a partner-integration service missed its deadline to deploy mutual TLS (mTLS). The risk owner agrees to a 30-day exception for **one exact endpoint**, conditioned on partner IP allowlisting, anomalous traffic monitoring, and completing migration. If allowed IPs expand, monitoring rules are disabled, or the 30-day window ends, the exception must be reassessed immediately; it cannot be assumed valid simply because an old approval ticket exists.
 
-### 1.1. Phân biệt các đối tượng liên quan
+### 1.1. Distinguishing Related Objects
 
-| Đối tượng | Câu hỏi chính | Ý nghĩa trong quá trình theo dõi |
+| Object | Core Question | Role in Tracking |
 | --- | --- | --- |
-| **Finding** (phát hiện) | Kiểm thử/audit cho thấy vấn đề gì? | Ghi nhận sai lệch hoặc điểm yếu cần xử lý |
-| **Remediation** (khắc phục) | Ai sửa, sửa bằng cách nào, khi nào kiểm chứng xong? | Theo dõi việc đưa hệ thống về trạng thái đáp ứng yêu cầu |
-| **Exception** (ngoại lệ) | Sai lệch nào được phép tạm thời, với điều kiện gì? | Theo dõi phạm vi, thời hạn, phê duyệt và nghĩa vụ đi kèm |
-| **Risk acceptance** (chấp nhận rủi ro) | Ai có thẩm quyền chấp nhận mức rủi ro tồn dư và trong bao lâu? | Là một quyết định quản trị có thể làm căn cứ cho exception; phụ thuộc chính sách |
-| **Compensating control** (kiểm soát bù trừ) | Biện pháp nào đang giảm rủi ro trong lúc chưa tuân thủ yêu cầu gốc? | Phải được giám sát hiệu quả và có bằng chứng, không chỉ được mô tả |
-| **Waiver/variance** | Tổ chức có thuật ngữ ngoại lệ riêng cho loại yêu cầu này không? | Cần ánh xạ rõ về cùng một quy trình kiểm soát để tránh bỏ sót |
+| **Finding** | What issue did testing/auditing observe? | Records a deviation or weakness requiring treatment |
+| **Remediation** | Who fixes it, how, and when is verification done? | Tracks returning the system to a compliant state |
+| **Exception** | Which deviation is temporarily permitted, under what conditions? | Tracks scope, duration, approval, and attached duties |
+| **Risk acceptance** | Who holds authority to accept residual risk and for how long? | Governance decision that may ground an exception; policy-dependent |
+| **Compensating control** | Which measure lowers risk while the original requirement is unmet? | Must be monitored for effectiveness with evidence, not just described |
+| **Waiver/variance** | Does the organization have separate exception terms for this requirement type? | Map cleanly to the same control workflow to avoid blind spots |
 
-Một finding có thể liên kết với một exception hợp lệ nhưng vẫn còn mở. **Đóng exception** và **đóng finding** là hai quyết định khác nhau; finding chỉ được xác nhận đã khắc phục khi tiêu chí xử lý và bằng chứng tương ứng đạt yêu cầu.
+A finding may link to a valid exception while remaining open. **Closing an exception** and **closing a finding** are two distinct decisions; a finding is confirmed remediated only when treatment criteria and corresponding evidence pass.
 
-## 2. Mục tiêu và nguyên tắc theo dõi
+## 2. Tracking Objectives and Principles
 
-Theo dõi exception hiệu quả cần đáp ứng đồng thời các mục tiêu:
+Effective exception tracking satisfies several objectives simultaneously:
 
-1. **Nhìn thấy rủi ro:** biết tài sản, dịch vụ, dữ liệu và yêu cầu nào đang bị ảnh hưởng, mức rủi ro tồn dư và thời gian phơi nhiễm.
-2. **Bảo đảm trách nhiệm:** mỗi exception có owner quản lý tiến độ và risk owner chịu trách nhiệm quyết định rủi ro; việc phê duyệt thuộc đúng cấp có thẩm quyền.
-3. **Ràng buộc bằng điều kiện:** ghi biện pháp bù trừ, tiêu chí hiệu lực, cách kiểm tra, trigger đánh giá lại và mốc hết hiệu lực.
-4. **Có thời hạn và khả năng kết thúc:** ngoại lệ phải có kế hoạch đóng, chuyển đổi hoặc quyết định tiếp theo, tránh tồn tại vô thời hạn.
-5. **Có bằng chứng:** người kiểm tra có thể tái dựng quyết định, bối cảnh tại thời điểm phê duyệt, diễn biến trong thời gian hiệu lực và lý do đóng/gia hạn.
-6. **Phát hiện thay đổi sớm:** sự cố, thay đổi kiến trúc, tài sản, môi trường, nhà cung cấp hoặc hoạt động của kiểm soát bù trừ có thể khiến quyết định cũ không còn phù hợp.
+1. **Risk visibility:** know which assets, services, data, and requirements are affected, residual risk level, and exposure duration.
+2. **Accountability:** each exception has an owner managing progress and a risk owner accountable for the risk decision; approvals belong to proper authority tiers.
+3. **Condition binding:** record compensating controls, validity criteria, check methods, reassessment triggers, and expiration timestamps.
+4. **Time-boundedness and exit:** exceptions must have plans for closure, transition, or next decisions, avoiding indefinite existence.
+5. **Evidenced:** inspectors can reconstruct the decision, context at approval time, events during validity, and closure/renewal rationale.
+6. **Early change detection:** incidents, architectural changes, assets, environments, vendors, or compensating control health shifts can render old decisions invalid.
 
-Các nguyên tắc nền tảng:
+Foundational principles:
 
-- Quyết định phải có **phạm vi cụ thể và thời điểm rõ ràng**; không phê duyệt chung chung kiểu “toàn bộ hệ thống” nếu chỉ có một kết nối cần ngoại lệ.
-- Một ngoại lệ đã được duyệt không tự động hợp lệ cho mọi hệ thống, môi trường hoặc tài khoản tương tự.
-- Không thể chỉ gia hạn ngày hết hiệu lực trong ticket mà xóa dấu vết quyết định trước đó.
-- Dữ liệu quản lý ngoại lệ cần phân biệt **trạng thái phê duyệt** với **tình trạng giám sát hiện tại**, bởi một phê duyệt lịch sử có thể đã hết hạn hoặc không còn đáp ứng điều kiện.
-- Việc ngoại lệ được quản lý bằng công cụ không thay thế đánh giá độc lập của Security Assurance hoặc quyết định từ chủ sở hữu rủi ro.
+- Decisions must carry **exact scope and timestamps**; avoid vague approvals like "entire system" when only one connection needs an exception.
+- One approved exception does not automatically apply to similar systems, environments, or accounts.
+- Never merely bump an expiration date in a ticket and overwrite prior decision traces.
+- Exception data must distinguish **approval state** from **current monitoring status**, because a historical approval may have expired or failed its conditions.
+- Tooling-based exception tracking never replaces independent Security Assurance evaluation or risk owner decisions.
 
-## 3. Hồ sơ exception và các trường dữ liệu tối thiểu
+## 3. Exception Records and Minimum Data Fields
 
-Một **exception register** (sổ đăng ký ngoại lệ) là nguồn thống nhất cho việc theo dõi. Có thể triển khai trong hệ thống GRC, issue tracker hay cơ sở dữ liệu, miễn có khả năng quản lý quyền, sự kiện và bằng chứng.
+An **exception register** provides a single source of truth for tracking. It may live in a GRC platform, issue tracker, or database, provided it supports access control, events, and evidence.
 
-| Nhóm | Dữ liệu cần có | Lý do |
+| Group | Required Data | Rationale |
 | --- | --- | --- |
-| Định danh | `exception_id`, loại ngoại lệ, ticket liên kết | Truy vết và tránh trùng giữa các công cụ |
-| Yêu cầu bị sai khác | Mã control/chính sách/chuẩn, phiên bản, nội dung yêu cầu | Biết chính xác điểm không đáp ứng |
-| Phạm vi | Ứng dụng, asset ID, môi trường, tài khoản, kết nối, dữ liệu, khu vực áp dụng | Ngăn ngoại lệ bị sử dụng ngoài phạm vi |
-| Lý do | Trở ngại kỹ thuật/nghiệp vụ, phương án đã đánh giá, tác động nếu không cấp ngoại lệ | Cơ sở ra quyết định |
-| Rủi ro | Kịch bản đe dọa, khả năng xảy ra, tác động, rủi ro trước/sau kiểm soát, mức rủi ro tồn dư | Xác định mức chấp nhận và ưu tiên giám sát |
-| Trách nhiệm | Requester, exception owner, remediation owner, risk owner, approver, security reviewer | Thông báo và leo thang đúng người |
-| Điều kiện | Kiểm soát bù trừ, chỉ số/nguồn kiểm tra, tiêu chí đạt, nghĩa vụ báo cáo | Đo tính hiệu lực thực tế |
-| Thời gian | `requested_at`, `approved_at`, `starts_at`, `expires_at`, `next_review_at`, `closed_at` | Xác định hiệu lực, quá hạn và lịch sử |
-| Kế hoạch kết thúc | Việc cần làm, milestone, due date, xác nhận triển khai và kiểm chứng | Hạn chế việc phụ thuộc kéo dài |
-| Quyết định | Phê duyệt/từ chối/thu hồi, thẩm quyền, phạm vi phê duyệt, lý do, phiên bản | Minh chứng quyền chấp nhận rủi ro |
-| Bằng chứng | Tài liệu đánh giá, log kiểm soát, kết quả test, change record, biên bản review | Phục vụ assurance/audit |
-| Sự kiện | Lần rà soát, thay đổi scope/risk/control, gia hạn, cảnh báo, escalation, quyết định mới | Tái dựng vòng đời mà không ghi đè lịch sử |
+| Identity | `exception_id`, exception type, linked tickets | Traceability and deduplication across tools |
+| Deviated requirement | Control/policy/standard code, version, requirement text | Know precisely what is unmet |
+| Scope | Application, asset ID, environment, accounts, connections, data, applicable regions | Prevent out-of-scope exception reuse |
+| Rationale | Technical/business barrier, evaluated options, impact if ungranted | Basis for decision |
+| Risk | Threat scenario, likelihood, impact, pre/post-control risk, residual risk rating | Determine acceptance tier and monitoring priority |
+| Accountability | Requester, exception owner, remediation owner, risk owner, approver, security reviewer | Accurate notifications and escalation |
+| Conditions | Compensating controls, metrics/check sources, pass criteria, reporting duties | Measure real effectiveness |
+| Time | `requested_at`, `approved_at`, `starts_at`, `expires_at`, `next_review_at`, `closed_at` | Determine validity, overdue status, and history |
+| Exit plan | Action items, milestones, due dates, deployment and verification confirmations | Curb prolonged dependency |
+| Decision | Approve/reject/revoke, authority, approved scope, rationale, version | Proof of risk-acceptance authority |
+| Evidence | Assessment docs, control logs, test results, change records, review minutes | Support assurance/audits |
+| Events | Reviews, scope/risk/control shifts, renewals, alerts, escalations, new decisions | Reconstruct lifecycle without overwriting history |
 
-Dùng timestamp có múi giờ; ví dụ lưu UTC và hiển thị theo `Asia/Ho_Chi_Minh`. Quy ước **hiệu lực nửa mở** `[starts_at, expires_at)` nghĩa là ngoại lệ có hiệu lực từ `starts_at` và **hết hiệu lực ngay tại** `expires_at`. Khi chính sách chỉ ghi ngày, tổ chức cần xác định rõ giờ và múi giờ để tránh “còn hiệu lực” khác nhau ở các hệ thống.
+Use timezone-aware timestamps; e.g., store UTC and display in `Asia/Ho_Chi_Minh`. The **half-open validity** convention `[starts_at, expires_at)` means the exception is valid from `starts_at` and **expires right at** `expires_at`. When policy specifies dates only, standardize exact hours and timezones so "still valid" does not vary across systems.
 
-Tài liệu và bằng chứng có thể chứa thông tin nhạy cảm về lỗ hổng, điểm truy cập và kiến trúc; việc xem, sửa và xuất hồ sơ phải tuân thủ phân quyền, có audit log. Không đưa mật khẩu, private key hoặc secret vào mô tả exception.
+Records and evidence can expose sensitive details about vulnerabilities, entry points, and architecture; viewing, editing, and exporting must obey role-based access controls with audit logging. Never put passwords, private keys, or secrets into exception descriptions.
 
-## 4. Vai trò và phân tách trách nhiệm
+## 4. Roles and Segregation of Duties
 
-| Vai trò | Trách nhiệm chính | Điểm kiểm soát |
+| Role | Primary Responsibilities | Control Point |
 | --- | --- | --- |
-| **Requester** | Đề nghị ngoại lệ và cung cấp căn cứ nghiệp vụ/kỹ thuật | Mô tả rõ phạm vi, lý do và ngày cần thiết |
-| **Exception owner** | Duy trì hồ sơ, cập nhật tình hình, theo dõi điều kiện và mốc rà soát | Không để hồ sơ mất owner hoặc thiếu thông tin |
-| **Remediation owner** | Thực hiện phương án xử lý gốc hoặc kế hoạch thay thế | Báo tiến độ, phụ thuộc, ETA và bằng chứng triển khai |
-| **Control owner / service owner** | Xác minh và vận hành kiểm soát bù trừ trên tài sản có liên quan | Cung cấp bằng chứng kiểm soát vẫn hoạt động |
-| **Risk owner** | Đánh giá và chịu trách nhiệm với mức rủi ro tồn dư trong phạm vi quyền hạn | Xem lại quyết định nếu rủi ro vượt ngưỡng hoặc điều kiện thay đổi |
-| **Security Assurance/GRC** | Kiểm tra đầy đủ, hỗ trợ đánh giá, theo dõi tuân thủ điều kiện, báo cáo | Có thể yêu cầu đánh giá lại/leo thang; quyền phê duyệt do chính sách quy định |
-| **Approver có thẩm quyền** | Chấp thuận, từ chối, thu hồi hoặc tái phê duyệt theo ma trận quyền | Không để requester tự phê duyệt ngoại lệ của chính mình |
-| **Internal audit/independent reviewer** | Rà soát mẫu hồ sơ, bằng chứng và hiệu lực của quy trình | Tính độc lập theo yêu cầu quản trị |
+| **Requester** | Proposes exception and supplies business/technical justification | Clearly state scope, reason, and needed dates |
+| **Exception owner** | Maintains record, updates status, tracks conditions and review milestones | Prevent orphaned records or missing info |
+| **Remediation owner** | Executes root fix or replacement plan | Report progress, dependencies, ETA, and rollout evidence |
+| **Control owner / service owner** | Verifies and operates compensating controls on affected assets | Supply evidence controls remain active |
+| **Risk owner** | Assesses and bears accountability for residual risk within authority | Revisit decision if risk exceeds bounds or conditions shift |
+| **Security Assurance/GRC** | Checks completeness, supports evaluation, monitors condition compliance, reports | May require reassessment/escalation; approval authority defined by policy |
+| **Authorized approver** | Approves, rejects, revokes, or re-approves per authority matrix | Never let requester self-approve their own exception |
+| **Internal audit/independent reviewer** | Samples records, evidence, and process effectiveness | Independence per governance rules |
 
-Một người có thể giữ nhiều vai trò nếu quy mô tổ chức nhỏ, nhưng phải có biện pháp xử lý xung đột lợi ích. Ví dụ, quyền đề nghị và quyền chấp thuận cần được phân tách hoặc bổ sung cấp kiểm soát độc lập.
+One person may cover multiple roles in smaller organizations, provided conflicts of interest are mitigated—for instance, separating proposal from approval or adding independent review layers.
 
-## 5. Vòng đời exception và các trạng thái cần quan sát
+## 5. Exception Lifecycle and Observable States
 
-### 5.1. Quy trình điển hình
+### 5.1. Typical Workflow
 
 ```mermaid
 flowchart TD
-    A["Nhận đề nghị exception"] --> B["Xác định yêu cầu bị sai khác và phạm vi"]
-    B --> C["Đánh giá rủi ro và kiểm soát bù trừ"]
-    C --> D{"Đủ điều kiện phê duyệt?"}
-    D -->|"Chưa đủ thông tin"| E["Yêu cầu bổ sung"]
+    A["Receive exception request"] --> B["Identify deviated requirement and scope"]
+    B --> C["Assess risk and compensating controls"]
+    C --> D{"Eligible for approval?"}
+    D -->|"Insufficient info"| E["Request clarification"]
     E --> C
-    D -->|"Không"| F["Từ chối và theo dõi yêu cầu khắc phục"]
-    D -->|"Có"| G["Phê duyệt với điều kiện, owner và hạn hết hiệu lực"]
-    G --> H["Kích hoạt và giám sát định kỳ"]
-    H --> I{"Rủi ro/điều kiện thay đổi?"}
-    I -->|"Có"| J["Đánh giá lại, áp dụng giảm thiểu hoặc thu hồi"]
+    D -->|"No"| F["Reject and track remediation requirement"]
+    D -->|"Yes"| G["Approve with conditions, owner, and expiry"]
+    G --> H["Activate and monitor periodically"]
+    H --> I{"Risk/conditions changed?"}
+    I -->|"Yes"| J["Reassess, mitigate, or revoke"]
     J --> H
-    I -->|"Không"| K{"Sắp hết hạn hoặc đến kỳ review?"}
-    K -->|"Có"| L["Rà soát và quyết định tiếp theo"]
-    L -->|"Cần thêm thời gian"| M["Đánh giá, tái phê duyệt và ghi lịch sử"]
+    I -->|"No"| K{"Expiring soon or review due?"}
+    K -->|"Yes"| L["Review and decide next step"]
+    L -->|"Need more time"| M["Assess, re-approve, and log history"]
     M --> H
-    L -->|"Đã xử lý"| N["Xác minh kiểm soát gốc và đóng exception"]
-    K -->|"Chưa"| H
+    L -->|"Resolved"| N["Verify original control and close exception"]
+    K -->|"No"| H
 ```
 
-Việc phê duyệt nên dựa trên **thời gian tối thiểu cần thiết**, có kế hoạch loại bỏ sai lệch. Một ngoại lệ có thể bị từ chối nếu rủi ro tồn dư vượt ngưỡng, thiếu biện pháp bù trừ bắt buộc hoặc người yêu cầu không cung cấp căn cứ.
+Approvals should grant the **minimum necessary duration** alongside a plan to eliminate the deviation. Requests may be rejected if residual risk exceeds thresholds, mandatory compensation is absent, or the requester fails to provide justification.
 
-### 5.2. Trạng thái quyết định khác với trạng thái giám sát
+### 5.2. Decision State Differs from Monitoring State
 
-Nên lưu riêng hai nhóm thông tin:
+Store two sets of states separately:
 
-**Trạng thái quyết định/quy trình** (ví dụ): `DRAFT`, `SUBMITTED`, `NEEDS_INFO`, `APPROVED`, `REJECTED`, `REVOKED`, `CLOSED`.
+**Decision/workflow state** (examples): `DRAFT`, `SUBMITTED`, `NEEDS_INFO`, `APPROVED`, `REJECTED`, `REVOKED`, `CLOSED`.
 
-**Tình trạng giám sát được suy ra** (có thể đồng thời xuất hiện): `NOT_YET_EFFECTIVE`, `ACTIVE`, `EXPIRING_SOON`, `EXPIRED`, `REVIEW_OVERDUE`, `CONTROL_FAILED`, `EVIDENCE_STALE`, `SCOPE_CHANGED`.
+**Derived monitoring status** (multiple may apply simultaneously): `NOT_YET_EFFECTIVE`, `ACTIVE`, `EXPIRING_SOON`, `EXPIRED`, `REVIEW_OVERDUE`, `CONTROL_FAILED`, `EVIDENCE_STALE`, `SCOPE_CHANGED`.
 
-Ví dụ một hồ sơ có `decision_state=APPROVED`, nhưng nếu `expires_at` đã qua thì `monitoring_state=EXPIRED`. Việc hiển thị “APPROVED” đơn độc sẽ khiến người vận hành tưởng rằng ngoại lệ vẫn còn hiệu lực.
+For instance, a record has `decision_state=APPROVED`, yet if `expires_at` has passed, `monitoring_state=EXPIRED`. Displaying "APPROVED" alone misleads operators into thinking the exception remains active.
 
-Không ép mọi cảnh báo vào một trạng thái duy nhất. Một ngoại lệ có thể **vừa sắp hết hạn, vừa quá kỳ review, vừa có bằng chứng kiểm soát bù trừ thất bại**. Dashboard nên cho phép xem nhiều cờ cảnh báo trên một hồ sơ.
+Never force all warnings into one mutually exclusive status. One exception can simultaneously be **expiring soon, overdue for review, and failing a compensating control**. Dashboards should allow viewing multiple warning flags per record.
 
-### 5.3. Khi nào một ngoại lệ đang có hiệu lực?
+### 5.3. When Is an Exception Currently Active?
 
-Tại thời điểm chốt `as_of`, điều kiện tối thiểu thường gồm:
+At reporting cut-off `as_of`, minimum conditions usually include:
 
-1. Có quyết định **APPROVED** còn được công nhận, do cấp có thẩm quyền ban hành.
-2. `starts_at <= as_of < expires_at` và hai mốc thời gian hợp lệ.
-3. Chưa bị thu hồi hoặc đóng; phạm vi đang kiểm tra thực sự nằm trong phạm vi đã duyệt.
-4. Các điều kiện bắt buộc về kiểm soát bù trừ và vận hành được đáp ứng theo chính sách.
+1. A recognized **APPROVED** decision issued by an authorized tier.
+2. `starts_at <= as_of < expires_at` with both timestamps valid.
+3. Neither revoked nor closed; inspected scope truly falls within approved scope.
+4. Mandatory compensating control and operational conditions pass per policy.
 
-Một review quá hạn là **sự kiện cần leo thang**. Việc nó có tự động làm ngoại lệ hết hiệu lực hay không phải được chính sách nêu rõ, thay vì ngầm suy diễn. Ngược lại, vi phạm điều kiện trọng yếu đã được chỉ rõ trong quyết định có thể khiến ngoại lệ phải bị đình chỉ/thu hồi hoặc cần quyết định khẩn cấp.
+An overdue review is an **escalation event**. Policy must explicitly state whether an overdue review automatically invalidates the exception rather than leaving it to guesswork. Conversely, breaching a material condition specified in the decision can require suspending/revoking or urgent decisioning.
 
-## 6. Cơ chế giám sát định kỳ và theo sự kiện
+## 6. Periodic and Event-Driven Monitoring Mechanisms
 
-Theo dõi exception không nên dừng ở một reminder gửi trước hạn. Nó gồm **kiểm tra thời gian**, **kiểm tra điều kiện** và **kiểm tra sự thay đổi rủi ro**.
+Exception tracking should not stop at a single pre-expiry reminder. It spans **time checks**, **condition checks**, and **risk-change checks**.
 
-### 6.1. Lịch giám sát tham khảo
+### 6.1. Reference Monitoring Schedule
 
-| Thời điểm hoặc tín hiệu | Việc cần kiểm tra | Kết quả/hành động |
+| Timestamp or Signal | What to Check | Outcome / Action |
 | --- | --- | --- |
-| Ngay sau phê duyệt | Owner, scope, thời hạn, quyền phê duyệt, lịch review, kiểm soát bù trừ, bằng chứng nền | Chỉ kích hoạt nếu hồ sơ đủ điều kiện |
-| Hằng ngày (tự động) | Ngoại lệ sắp hết hạn, đã hết hạn, review quá hạn, thiếu owner hoặc thiếu timestamp | Cảnh báo cho owner, GRC và cấp phù hợp |
-| Hằng tuần hoặc theo mức rủi ro | Sức khỏe kiểm soát bù trừ, sự kiện bảo mật và tiến độ kế hoạch đóng | Ghi kết quả và yêu cầu hành động |
-| Trước hạn 14/7/3 ngày (minh họa) | Khả năng hoàn thành trước hết hạn, phương án thay thế, hồ sơ xin gia hạn | Mở quy trình tái đánh giá từ sớm |
-| Khi có thay đổi đáng kể | Thay đổi asset, endpoint, kết nối đối tác, quyền truy cập, dữ liệu, môi trường, threat exposure | Xác nhận có còn trong scope và ngưỡng rủi ro được duyệt |
-| Khi có sự cố hoặc kiểm soát bù trừ lỗi | Mức rủi ro tăng, khả năng bị khai thác, dữ liệu bị ảnh hưởng | Đưa vào triage khẩn cấp, cân nhắc thu hồi hoặc áp dụng biện pháp giảm thiểu |
-| Đúng mốc `expires_at` | Ngoại lệ đã được đóng hoặc tái phê duyệt đúng quy trình chưa | Nếu chưa, ghi `EXPIRED` và báo rủi ro không còn được ngoại lệ bao phủ |
-| Khi đóng | Yêu cầu gốc đã được đáp ứng hay đã có quyết định quản trị khác hợp lệ | Thu bằng chứng kiểm chứng, lưu lý do đóng và lịch sử |
+| Immediately post-approval | Owner, scope, duration, approver authority, review schedule, compensating controls, baseline evidence | Activate only if record meets prerequisites |
+| Daily (automated) | Expiring soon, expired, review overdue, missing owner or timestamps | Alert owner, GRC, and appropriate tiers |
+| Weekly or risk-tiered | Compensating control health, security events, closure plan progress | Log results and assign actions |
+| 14/7/3 days pre-expiry (illustrative) | Likelihood of finishing on time, fallback options, renewal package | Initiate early reassessment workflow |
+| On material change | Asset, endpoint, partner link, access, data, environment, threat exposure changes | Confirm still within approved scope and risk tolerance |
+| On incident or control failure | Risk elevation, exploitability, impacted data | Enter urgent triage; consider revocation or added mitigations |
+| At exact `expires_at` | Closed or validly re-approved per workflow? | If not, flag `EXPIRED` and report uncovered risk |
+| At closure | Original requirement met or valid alternate governance decision exists? | Collect verification evidence; preserve closure rationale and history |
 
-Các mốc nhắc việc, chu kỳ review và tốc độ leo thang phải **tỷ lệ với rủi ro** và khả năng tổ chức vận hành; bảng chỉ là minh họa. Ngoại lệ liên quan hệ thống Internet-facing hoặc dữ liệu nhạy cảm có thể yêu cầu giám sát liên tục hoặc review sớm hơn.
+Reminder windows, review cadences, and escalation speeds must **scale with risk** and operational capacity; the table is illustrative. Internet-facing or sensitive-data exceptions may need continuous monitoring or earlier reviews.
 
-### 6.2. Theo dõi kiểm soát bù trừ bằng bằng chứng
+### 6.2. Evidence-Based Tracking of Compensating Controls
 
-Ví dụ ngoại lệ áp dụng cho kết nối API chưa hỗ trợ mTLS:
+Example exception on an API integration lacking mTLS:
 
-| Điều kiện phê duyệt | Tín hiệu kỹ thuật/nguồn bằng chứng | Cách phản ứng khi sai |
+| Approved Condition | Technical Signal / Evidence Source | Response on Deviation |
 | --- | --- | --- |
-| Chỉ cho IP đối tác truy cập | Bản cấu hình allowlist và kết quả kiểm tra rule từ môi trường thật | Chặn truy cập ngoài scope và kiểm tra lại rủi ro |
-| Giám sát truy cập bất thường | Log tập trung, cảnh báo phát hiện, bằng chứng giám sát được tiếp nhận | Kích hoạt kênh xử lý an ninh, khôi phục khả năng phát hiện |
-| Giới hạn quyền của dịch vụ tích hợp | Kết quả rà soát quyền, cấu hình IAM và kiểm thử | Thu hẹp quyền, xem xét mức tác động |
-| Hoàn thành mTLS trước ngày hết hạn | Change plan, trạng thái triển khai, kết quả kiểm thử kết nối | Leo thang nguy cơ quá hạn, đề xuất quyết định xử lý |
+| Allow partner IP only | Allowlist config and live rule test results | Block out-of-scope access and re-evaluate risk |
+| Monitor anomalous access | Centralized logs, detection alerts, ingested monitoring proof | Trigger security channel, restore detection |
+| Restrict integration service privileges | Access review results, IAM config, and tests | Narrow privileges, assess impact |
+| Finish mTLS before expiry | Change plan, deployment status, handshake test results | Escalate overdue risk, propose resolution decision |
 
-Điều kiện cần đo được. Câu “đã tăng cường giám sát” không đủ làm bằng chứng nếu không biết **đang giám sát cái gì, qua nguồn nào, bằng tiêu chí nào và kết quả lần kiểm tra gần nhất**.
+Conditions must be measurable. "Heightened monitoring" fails as evidence without knowing **what is monitored, from which source, against what criteria, and the latest check result**.
 
-Một ngoại lệ chưa hết hạn vẫn có thể yêu cầu hành động khẩn cấp khi kiểm soát bù trừ thất bại. Theo dõi ngày tháng đơn thuần sẽ bỏ sót loại rủi ro này.
+An unexpired exception can still demand urgent action when compensating controls fail. Pure calendar tracking misses this risk completely.
 
-### 6.3. Tái đánh giá khi bối cảnh thay đổi
+### 6.3. Reassessing When Context Shifts
 
-Hồ sơ phải nêu các **review trigger**. Ví dụ:
+Records must list **review triggers**. Examples:
 
-- Một endpoint được công khai Internet trong khi phê duyệt ban đầu chỉ áp dụng nội bộ.
-- Dữ liệu xử lý chuyển từ dữ liệu thử nghiệm sang dữ liệu cá nhân/nhạy cảm.
-- Nhà cung cấp, giao thức hoặc vùng triển khai thay đổi.
-- Lỗ hổng mới xuất hiện khiến rủi ro tồn dư vượt ngưỡng chấp nhận ban đầu.
-- Thiết bị/nguồn log giám sát bị gián đoạn, hoặc phát hiện hành vi khai thác.
-- Owner nghỉ việc/chuyển nhóm; không còn cá nhân chịu trách nhiệm theo dõi.
+- An endpoint becomes Internet-facing when original approval covered internal-only use.
+- Processed data shifts from test data to personal/sensitive data.
+- Providers, protocols, or deployment regions change.
+- A new vulnerability pushes residual risk above initial tolerance.
+- Monitoring hardware/log sources drop, or exploitation attempts appear.
+- Owner departs/transfers teams, leaving nobody tracking.
 
-Khi trigger xảy ra, phải ghi sự kiện, đánh giá lại phạm vi và rủi ro, áp dụng biện pháp giảm thiểu thích hợp, lấy quyết định mới nếu cần. Thời hạn cũ không phải lý do để hoãn xử lý rủi ro mới.
+When a trigger fires, log the event, reassess scope and risk, apply suitable mitigations, and obtain new decisions as needed. An unexpired clock never justifies deferring a newly emerging risk.
 
-## 7. Gia hạn, hết hiệu lực, thu hồi và đóng
+## 7. Renewal, Expiration, Revocation, and Closure
 
-### 7.1. Gia hạn là một quyết định mới
+### 7.1. Renewal Is a New Decision
 
-Yêu cầu gia hạn nên được nộp **trước ngày hết hạn**, kèm: lý do chưa hoàn thành, tiến độ so với kế hoạch, ảnh hưởng đến tài sản, đánh giá rủi ro tồn dư cập nhật, kết quả kiểm soát bù trừ, mốc hoàn thành mới và người chịu trách nhiệm.
+Renewal requests should arrive **prior to expiry**, accompanied by: reasons for incomplete work, progress against plan, asset impact, updated residual risk assessment, compensating control results, new target date, and accountable owner.
 
-Quy trình phê duyệt lại phải dựa trên **quyền tại thời điểm phê duyệt**. Việc một người từng đồng ý ngoại lệ không có nghĩa họ luôn có quyền gia hạn khi mức rủi ro đã tăng.
+Re-approval must verify **authority at renewal time**. Someone who approved once does not automatically hold authority to extend if risk has climbed.
 
-Lưu cả `original_expires_at` và chuỗi quyết định theo phiên bản. Một phép chỉnh `expires_at` mà không lưu `old_expires_at`, người phê duyệt, căn cứ và thời điểm ra quyết định sẽ làm mất lịch sử thời gian phơi nhiễm.
+Retain both `original_expires_at` and versioned decision chains. Editing `expires_at` in a ticket without preserving `old_expires_at`, approver, basis, and decision time erases exposure history.
 
-### 7.2. Khi ngoại lệ hết hiệu lực
+### 7.2. When an Exception Expires
 
-Tại hoặc sau `expires_at`, nếu chưa có quyết định mới hợp lệ, hồ sơ chuyển sang **EXPIRED theo góc nhìn giám sát**. Nó không còn là căn cứ hợp lệ để nói sai lệch “đã được chấp nhận” trong phạm vi và thời gian hiện tại.
+At or after `expires_at` without a valid new decision, monitoring marks the record **EXPIRED**. It no longer supports claiming the deviation is "accepted" for the current scope and timeframe.
 
-Quy trình tiếp theo có thể bao gồm: xác nhận ngay biện pháp giảm thiểu, ưu tiên remediation, thông báo risk owner và quản lý dịch vụ, áp dụng hạn chế hoạt động nếu rủi ro yêu cầu, hoặc tái đánh giá khẩn cấp theo cơ chế quản trị có thẩm quyền. Không tự động coi một yêu cầu xin gia hạn đang chờ duyệt là quyết định đã được phê duyệt.
+Follow-up workflows may include: immediately confirming mitigations, prioritizing remediation, notifying risk owner and service management, enforcing operational limits if risk demands, or running authorized emergency reassessment. Never treat a pending renewal request as an approved decision.
 
-### 7.3. Thu hồi hoặc đình chỉ
+### 7.3. Revocation or Suspension
 
-Một ngoại lệ có thể bị thu hồi khi vi phạm điều kiện trọng yếu, thay đổi scope ngoài phê duyệt hoặc rủi ro vượt ngưỡng cho phép. Quyền thu hồi và hậu quả vận hành phải do chính sách quy định. Hồ sơ lưu **ai thu hồi, lúc nào, vì sao, thông báo tới ai và biện pháp xử lý tiếp theo**.
+An exception may be revoked upon breaching material conditions, unapproved scope expansion, or risk exceeding tolerance. Revocation authority and operational impacts must be defined in policy. Records store **who revoked, when, why, who was notified, and next actions**.
 
-### 7.4. Đóng exception đúng nghĩa
+### 7.4. Genuine Exception Closure
 
-Đóng khi sai lệch đã được giải quyết và kiểm chứng, hoặc khi có kết quả quản trị hợp lệ khác theo quy trình của tổ chức. Một hồ sơ đóng cần có:
+Close when the deviation is resolved and verified, or another valid governance outcome applies under organizational rules. A closed record needs:
 
-- Bằng chứng hệ thống đáp ứng yêu cầu gốc (cấu hình, triển khai, kiểm thử lại, kết quả audit nếu áp dụng).
-- Người xác minh, thời điểm xác minh và tiêu chí đạt.
-- Liên kết finding/remediation và tác động đến các hồ sơ liên quan.
-- Lý do đóng rõ ràng; giữ bản ghi những lần gia hạn, cảnh báo và vi phạm lịch sử.
+- Evidence the system meets the original requirement (configs, rollout, retests, audit results if applicable).
+- Verifier, verification timestamp, and pass criteria.
+- Linked findings/remediation and impacts on related records.
+- Clear closure reason; retain historical renewals, alerts, and violations.
 
-Nếu finding chưa được sửa nhưng ngoại lệ bị đóng vì chuyển giao trách nhiệm, phải có quyết định và hồ sơ thay thế để không tạo khoảng trống quản lý.
+If the finding stays unfixed yet the exception closes due to ownership handoff, record a replacement decision so no governance gap forms.
 
-## 8. Ví dụ exception được theo dõi theo mốc thời gian
+## 8. Example Exception Tracked Over Time
 
-Giả sử **EXC-014** liên quan ứng dụng tích hợp đối tác ở môi trường production, chưa đáp ứng yêu cầu mTLS đối với endpoint `/partner/sync`.
+Suppose **EXC-014** covers a production partner-integration app missing mTLS on `/partner/sync`.
 
-| Thông tin | Giá trị minh họa |
+| Attribute | Illustrative Value |
 | --- | --- |
-| Yêu cầu sai khác | API đối tác phải sử dụng mTLS |
-| Phạm vi duyệt | Một endpoint production và IP đối tác đã đăng ký |
-| Mức rủi ro tồn dư | High sau khi đã cân nhắc kiểm soát bù trừ |
-| Người chịu trách nhiệm | Integration Team (owner), Application Risk Owner (risk owner) |
-| Biện pháp bù trừ | Allowlist IP, giới hạn quyền API, giám sát truy cập và rate limit |
-| `approved_at` | 15/11/2026, 10:00 (UTC+07) |
-| `starts_at` | 16/11/2026, 08:00 (UTC+07) |
-| `expires_at` | 16/12/2026, 08:00 (UTC+07) |
-| `next_review_at` | 30/11/2026, 17:00 (UTC+07) |
-| Kế hoạch kết thúc | Triển khai và kiểm chứng mTLS trước ngày hết hạn |
+| Deviated requirement | Partner APIs must enforce mTLS |
+| Approved scope | One production endpoint and registered partner IPs |
+| Residual risk tier | High after accounting for compensating controls |
+| Accountable owners | Integration Team (owner), Application Risk Owner (risk owner) |
+| Compensating measures | IP allowlist, API privilege bounds, access monitoring, and rate limiting |
+| `approved_at` | 2026-11-15, 10:00 (UTC+07) |
+| `starts_at` | 2026-11-16, 08:00 (UTC+07) |
+| `expires_at` | 2026-12-16, 08:00 (UTC+07) |
+| `next_review_at` | 2026-11-30, 17:00 (UTC+07) |
+| Exit plan | Deploy and verify mTLS before expiration |
 
-Diễn biến kiểm soát:
+Control progression:
 
-1. **28/11, 12:00:** thời hạn phê duyệt chưa kết thúc, các điều kiện đang có bằng chứng đạt; EXC-014 đang `ACTIVE`, kỳ review kế tiếp là 30/11.
-2. **01/12, 12:00:** chưa có biên bản review. Hệ thống gắn cờ `REVIEW_OVERDUE` vì quá mốc 30/11, đồng thời vẫn hiển thị cửa sổ thời gian phê duyệt chưa hết. Security Assurance leo thang yêu cầu rà soát.
-3. **05/12, 14:00:** phát hiện allowlist có thêm IP chưa nằm trong scope. Gắn `SCOPE_CHANGED`, kiểm tra liệu điều kiện đã bị vi phạm và yêu cầu đánh giá lại rủi ro; có thể thu hồi/đình chỉ nếu chính sách yêu cầu.
-4. **10/12, 12:00:** còn **5 ngày 20 giờ** đến `expires_at`. Nếu điều kiện đã được khôi phục và phê duyệt vẫn hợp lệ, hệ thống gắn thêm `EXPIRING_SOON`, nhắc owner cập nhật kế hoạch xử lý.
-5. **16/12, 08:00:** nếu chưa sửa và không được tái phê duyệt, chuyển `EXPIRED` ngay tại thời điểm này. Risk owner cần quyết định cách xử lý sai lệch chưa được bao phủ.
-6. **Khi triển khai mTLS:** cập nhật evidence ref cho bản phát hành và kiểm thử handshake trong môi trường thực tế; người được giao kiểm chứng xác nhận đạt, sau đó mới đóng hồ sơ theo quy trình.
+1. **Nov 28, 12:00:** validity window open, conditions evidenced passing; EXC-014 is `ACTIVE`, next review Nov 30.
+2. **Dec 01, 12:00:** no review record filed. System flags `REVIEW_OVERDUE` past Nov 30 while still showing approval window open. Security Assurance escalates for review.
+3. **Dec 05, 14:00:** allowlist shows an added IP outside scope. Flag `SCOPE_CHANGED`, check whether conditions were breached, and require risk reassessment; suspend/revoke if policy requires.
+4. **Dec 10, 12:00:** **5 days 20 hours** remain until `expires_at`. Assuming conditions are restored and approval holds, system adds `EXPIRING_SOON`, prompting owner to update exit plan.
+5. **Dec 16, 08:00:** if unfixed and unrenewed, transitions immediately to `EXPIRED`. Risk owner must decide how to handle uncovered deviation.
+6. **When mTLS deploys:** attach release evidence refs and live handshake tests; designated verifier confirms pass before closing per workflow.
 
-Ví dụ nhấn mạnh ba đồng hồ khác nhau: **thời hạn cho phép ngoại lệ**, **hạn rà soát điều kiện** và **hạn hoàn tất khắc phục**. Ba mốc có thể trùng hoặc khác nhau, nhưng cần theo dõi riêng.
+This example highlights three separate clocks: **exception validity**, **condition review due**, and **remediation deadline**. They may align or differ, but must be tracked separately.
 
-## 9. Tự động hóa phát hiện cảnh báo
+## 9. Automating Alert Detection
 
-### 9.1. Quy tắc tính tại thời điểm chốt
+### 9.1. Point-in-Time Evaluation Rules
 
-Chọn `as_of` làm thời điểm báo cáo. Các cờ sau nên được tính độc lập:
+Select `as_of` as the reporting timestamp. Compute the following flags independently:
 
-- `WITHIN_APPROVAL_WINDOW`: có phê duyệt và `starts_at <= as_of < expires_at`, chưa bị thu hồi/đóng; chỉ biểu thị **cửa sổ thời gian**.
-- `EXPIRED`: đã qua `expires_at` trong khi ngoại lệ vẫn được theo dõi, không có quyết định thay thế hợp lệ.
-- `EXPIRING_SOON`: thời điểm hiện tại nằm trong khoảng cảnh báo trước hạn và chưa hết hạn.
-- `REVIEW_OVERDUE`: `next_review_at < as_of` mà chưa có kỳ review mới được ghi nhận hợp lệ.
-- `CONTROL_FAILED`: kiểm tra kiểm soát bù trừ có kết quả không đạt.
-- `DATA_GAP`: thiếu dữ liệu cơ bản như scope, owner, thời điểm, approver hoặc bằng chứng.
-- `SCOPE_CHANGED`: cấu hình/tài sản hiện tại không khớp danh sách đã được phê duyệt.
+- `WITHIN_APPROVAL_WINDOW`: approved and `starts_at <= as_of < expires_at`, neither revoked nor closed; reflects **time window only**.
+- `EXPIRED`: past `expires_at` while exception remains tracked, lacking a valid replacement decision.
+- `EXPIRING_SOON`: current time falls within pre-expiry alert threshold and not yet expired.
+- `REVIEW_OVERDUE`: `next_review_at < as_of` without a validly recorded new review.
+- `CONTROL_FAILED`: compensating control check failed.
+- `DATA_GAP`: missing baseline data like scope, owner, timestamps, approver, or evidence.
+- `SCOPE_CHANGED`: live configuration/assets do not match approved list.
 
-`WITHIN_APPROVAL_WINDOW` **không đủ** để kết luận ngoại lệ đang đáp ứng tất cả điều kiện. Các cờ `CONTROL_FAILED`, `SCOPE_CHANGED` và `REVIEW_OVERDUE` cần được đánh giá theo điều khoản phê duyệt và chính sách. Không che cảnh báo chỉ vì hồ sơ có nhãn “đã duyệt”.
+`WITHIN_APPROVAL_WINDOW` is **insufficient** to conclude the exception meets all conditions. `CONTROL_FAILED`, `SCOPE_CHANGED`, and `REVIEW_OVERDUE` require evaluation against approval terms and policy. Never suppress warnings just because a record says "approved."
 
-### 9.2. Ví dụ truy vấn PostgreSQL
+### 9.2. PostgreSQL Query Example
 
-Giả sử bảng `security_exceptions` có cột như ở ví dụ sau; đây là schema minh họa, cần điều chỉnh theo hệ thống thực tế. Truy vấn được thiết kế để **trả nhiều cờ đồng thời**, không dồn các trường hợp vào một trạng thái duy nhất:
+Suppose table `security_exceptions` has columns below; this is an illustrative schema requiring adaptation to real systems. The query is designed to **return multiple flags simultaneously** rather than collapsing cases into one status:
 
 ```sql
 WITH params AS (
@@ -312,61 +312,61 @@ CROSS JOIN params AS p
 ORDER BY e.risk_rating, e.expires_at;
 ```
 
-Vì `NULL` có ngữ nghĩa đặc biệt trong SQL, biểu thức `IS TRUE` giúp cờ boolean không trả ra trạng thái không xác định. Nếu tổ chức muốn đánh dấu review không được lên lịch, hãy thêm cờ riêng `next_review_at IS NULL` trong hàng đợi chất lượng dữ liệu.
+Because `NULL` has special three-valued semantics in SQL, `IS TRUE` prevents boolean flags from returning unknown. To flag unscheduled reviews, add a separate `next_review_at IS NULL` check in a data-quality queue.
 
-**Giới hạn quan trọng:** Truy vấn dựa trên snapshot dữ liệu hiện thời. Để tái tạo đúng trạng thái tại một `as_of` trong quá khứ, phải truy vấn **phiên bản quyết định, phạm vi, kiểm soát và sự kiện** có hiệu lực tại thời điểm đó. Không được dùng dữ liệu hiện tại rồi kết luận rằng một ngoại lệ lịch sử đã hợp lệ hay không hợp lệ ở quá khứ.
+**Important limitation:** the query reads current snapshot data. To reconstruct exact state at a historical `as_of`, query **decision versions, scopes, controls, and events** effective at that timestamp. Never inspect current data and conclude a historical exception was valid or invalid in the past.
 
-### 9.3. Tổ chức thông báo và leo thang
+### 9.3. Structuring Notifications and Escalations
 
-Một cảnh báo hữu ích nên có `exception_id`, risk rating, asset/scope, owner, điều kiện nào không đạt, thời gian còn lại hoặc mức quá hạn, bằng chứng gốc, yêu cầu hành động và hạn phản hồi.
+Useful alerts include `exception_id`, risk rating, assets/scope, owner, failed condition, remaining time or overdue span, underlying evidence, required action, and response deadline.
 
-Ví dụ chính sách leo thang mang tính tham khảo:
+Reference escalation policy example:
 
-| Tình huống | Người nhận chính | Hành động |
+| Situation | Primary Recipients | Action |
 | --- | --- | --- |
-| Ngoại lệ sắp hết hạn | Exception owner, remediation owner | Cập nhật tiến độ đóng hoặc nộp đề nghị tái phê duyệt |
-| Đến kỳ review nhưng chưa có kết quả | Exception owner, Security Assurance | Thu thập bằng chứng, thực hiện review và ghi quyết định |
-| Hết hiệu lực mà chưa có quyết định hợp lệ | Risk owner, quản lý dịch vụ, Security Assurance | Đánh giá rủi ro chưa được bao phủ, quyết định giảm thiểu/khắc phục |
-| Điều kiện trọng yếu thất bại hoặc scope bị mở rộng | Risk owner, control owner, bộ phận security/incident phù hợp | Kiểm soát phơi nhiễm và xem xét tạm dừng/thu hồi |
-| Gia hạn nhiều lần, kéo dài lâu | Risk committee hoặc cấp quản trị theo chính sách | Xem lại nguyên nhân gốc, nguồn lực, ngưỡng chấp nhận rủi ro |
+| Exception expiring soon | Exception owner, remediation owner | Update closure progress or submit re-approval request |
+| Review due without results | Exception owner, Security Assurance | Collect evidence, execute review, record decision |
+| Expired without valid new decision | Risk owner, service manager, Security Assurance | Assess uncovered risk, decide mitigation/remediation |
+| Critical condition failed or scope expanded | Risk owner, control owner, relevant security/incident teams | Contain exposure and consider suspension/revocation |
+| Repeated renewals, long duration | Risk committee or policy governance tier | Examine root causes, resources, risk tolerance |
 
-Cần chống gửi trùng cảnh báo cùng loại, nhưng **không dập tắt cảnh báo mới** khi rủi ro tăng, kiểm soát thất bại hoặc một ngoại lệ được thu hồi.
+Deduplicate identical alerts, yet **never suppress new alerts** when risk rises, controls fail, or an exception is revoked.
 
-## 10. Dashboard và chỉ số assurance
+## 10. Dashboards and Assurance Metrics
 
-Dashboard của một chương trình exception cần phục vụ ba nhóm quyết định: **hôm nay ai phải hành động**, **rủi ro tồn dư được quản trị ra sao**, và **bằng chứng có đủ để chứng minh quy trình hoạt động không**.
+An exception program dashboard must serve three decisions: **who must act today**, **how residual risk is governed**, and **whether evidence proves the process works**.
 
-| Chỉ số | Cách đọc/định nghĩa gợi ý | Lưu ý diễn giải |
+| Metric | Suggested Definition / Reading | Interpretation Notes |
 | --- | --- | --- |
-| Active exceptions | Số ngoại lệ được phê duyệt và còn trong cửa sổ hiệu lực, thỏa các điều kiện cần thiết theo chính sách | Nêu rõ cách xử lý control failure/review overdue |
-| Expiring soon | Số ngoại lệ sẽ hết hạn trong N ngày | N thay đổi theo mức rủi ro và chính sách |
-| Expired open exceptions | Số hồ sơ đã hết hạn nhưng chưa được đóng hoặc có quyết định mới hợp lệ | Ưu tiên theo rủi ro, mức phơi nhiễm |
-| Review overdue rate | Số exception đến hạn review nhưng chưa review / số exception đến hạn review trong tập đo | Phân biệt thiếu chứng từ với thật sự chưa review |
-| Compensating-control failure | Số ngoại lệ có ít nhất một điều kiện bắt buộc không đạt | Có thể trùng với expired/expiring; đừng cộng cờ thành số lượng hồ sơ |
-| Repeated extensions | Số ngoại lệ gia hạn trên một ngưỡng xác định, hoặc tổng số lần gia hạn mỗi ngoại lệ | Hỗ trợ tìm vấn đề hệ thống chưa giải quyết |
-| Exception aging | Tuổi hồ sơ từ khi phê duyệt, và tổng thời gian ngoại lệ có hiệu lực theo các phiên bản | Đừng “reset tuổi” khi gia hạn |
-| Closure evidence completeness | Tỷ lệ hồ sơ đóng có kết quả kiểm chứng cùng các quyết định và bằng chứng đầy đủ | Đo khả năng audit, tránh đóng hình thức |
-| Residual risk exposure | Phân bố ngoại lệ theo risk rating, tài sản trọng yếu, môi trường và thời gian | Không cộng điểm severity tùy ý nếu chưa có phương pháp định lượng chuẩn |
+| Active exceptions | Approved exceptions within validity window meeting policy prerequisites | Clarify handling of control failure / review overdue |
+| Expiring soon | Exceptions expiring within N days | N varies by risk level and policy |
+| Expired open exceptions | Expired records neither closed nor replaced by valid decisions | Prioritize by risk and exposure |
+| Review overdue rate | Exceptions due for review yet unreviewed / total due in cohort | Separate missing docs from genuinely unreviewed |
+| Compensating-control failure | Exceptions failing at least one mandatory condition | May overlap expired/expiring; don't sum flags as record counts |
+| Repeated extensions | Exceptions renewed past a threshold, or total renewals per exception | Surfaces unresolved systemic issues |
+| Exception aging | Record age since approval, and cumulative valid time across versions | Never "reset age" on renewal |
+| Closure evidence completeness | Closed records with complete verification, decisions, and evidence | Measures auditability; prevents paper closures |
+| Residual risk exposure | Exception distribution by risk rating, critical assets, environment, duration | Never arbitrarily sum severity scores without quantitative basis |
 
-Ví dụ tại một thời điểm có 20 ngoại lệ còn hiệu lực: 4 sắp hết hạn, 3 quá hạn review và 2 bị lỗi kiểm soát bù trừ. Ba nhóm này có thể giao nhau; vì vậy tổng **4 + 3 + 2 = 9** là tổng số *cờ cảnh báo*, không thể khẳng định có 9 hồ sơ khác nhau. Báo cáo cần sử dụng tập `exception_id` duy nhất để đếm số hồ sơ bị ảnh hưởng.
+For example, suppose 20 active exceptions exist at one time: 4 expiring soon, 3 overdue for review, and 2 with failed compensating controls. These sets can overlap; thus **4 + 3 + 2 = 9** counts *warning flags*, not 9 distinct records. Reporting must count distinct `exception_id`s for affected records.
 
-Để tránh chỉ số đẹp giả tạo, nên lưu cả **số ngoại lệ phát sinh mới**, **số đóng có kiểm chứng**, **số tái phê duyệt**, **xu hướng rủi ro còn mở** và **thời gian thực tế tồn tại**. Báo cáo phải ghi rõ `as_of`, múi giờ, chính sách áp dụng và cách tính mẫu số.
+To avoid artificial metrics, also track **newly opened exceptions**, **verified closures**, **re-approvals**, **open risk trends**, and **actual lifespan**. Reports must specify `as_of`, timezone, governing policy, and denominator math.
 
-## 11. Bằng chứng, audit trail và chất lượng dữ liệu
+## 11. Evidence, Audit Trails, and Data Quality
 
-Một auditor hoặc reviewer độc lập phải có thể trả lời:
+An auditor or independent reviewer must be able to answer:
 
-- Yêu cầu bảo mật nào đã bị sai khác và trên tài sản nào?
-- Ai nêu đề nghị và ai có thẩm quyền phê duyệt?
-- Rủi ro trước/sau biện pháp bù trừ được đánh giá ra sao?
-- Điều kiện nào được phê duyệt, có được kiểm tra xuyên suốt kỳ hiệu lực không?
-- Trong kỳ có sự cố, thay đổi phạm vi hoặc vi phạm điều kiện nào? Ai đã nhận cảnh báo và quyết định gì?
-- Ngoại lệ được gia hạn dựa trên căn cứ nào, với phiên bản và giới hạn thời gian nào?
-- Khi đóng, bằng chứng nào chứng minh yêu cầu gốc đã được đáp ứng hoặc đã có quyết định phù hợp?
+- Which security requirement was deviated from and on which assets?
+- Who requested and who held authority to approve?
+- How were pre- and post-compensating risks assessed?
+- Which conditions were approved and verified throughout validity?
+- Which incidents, scope changes, or condition breaches occurred? Who received alerts and what did they decide?
+- On what basis, version, and time limits was the exception renewed?
+- At closure, what evidence proves the original requirement was met or another suitable decision took over?
 
-Nên quản lý các sự kiện có cấu trúc như `EXCEPTION_REQUESTED`, `RISK_ASSESSED`, `APPROVED`, `ACTIVATED`, `CONDITION_CHECKED`, `REVIEW_COMPLETED`, `SCOPE_CHANGED`, `CONTROL_FAILED`, `EXPIRE_WARNING_SENT`, `EXPIRED`, `RENEWAL_APPROVED`, `REVOKED`, `CLOSED_VERIFIED`. Từng sự kiện nên có timestamp, actor, loại thay đổi, giá trị trước/sau, lý do và `evidence_ref`.
+Track structured events such as `EXCEPTION_REQUESTED`, `RISK_ASSESSED`, `APPROVED`, `ACTIVATED`, `CONDITION_CHECKED`, `REVIEW_COMPLETED`, `SCOPE_CHANGED`, `CONTROL_FAILED`, `EXPIRE_WARNING_SENT`, `EXPIRED`, `RENEWAL_APPROVED`, `REVOKED`, and `CLOSED_VERIFIED`. Each event should log timestamp, actor, change type, before/after values, reason, and `evidence_ref`.
 
-Một mẫu bản ghi (giá trị giả định):
+Sample event record (hypothetical values):
 
 ```json
 {
@@ -383,54 +383,54 @@ Một mẫu bản ghi (giá trị giả định):
 }
 ```
 
-Audit trail cần hạn chế sửa/xóa, có cơ chế lưu phiên bản và phân quyền. Chỉ lưu URL bằng chứng có thể mất truy cập chưa đủ; nên quản lý tính toàn vẹn, thời hạn lưu, phiên bản tài liệu và quyền đọc theo chính sách lưu trữ.
+Audit trails must restrict edits/deletes with versioning and access controls. Storing only a URL that might lose access is insufficient; manage integrity, retention periods, document versions, and read access per retention policy.
 
-### Kiểm tra chất lượng dữ liệu
+### Data Quality Checks
 
-Các lỗi cần tạo hàng đợi xử lý riêng:
+Errors requiring dedicated remediation queues:
 
-1. Hồ sơ đã APPROVED nhưng thiếu thời gian bắt đầu/kết thúc, owner, approver hoặc scope.
-2. Risk owner không còn chịu trách nhiệm tài sản mà chưa có người thay thế.
-3. Kiểm soát bù trừ được mô tả nhưng không có người xác nhận, nguồn tín hiệu hoặc bằng chứng cập nhật.
-4. Ngoại lệ hết hạn nhưng hệ thống vẫn hiển thị “đang tuân thủ nhờ exception”.
-5. Lần gia hạn đổi ngày trên ticket nhưng không có sự kiện quyết định mới.
-6. Một ngoại lệ được gắn cho tài sản chưa từng nằm trong phạm vi duyệt.
-7. Hồ sơ đã CLOSED nhưng finding liên quan còn mở mà không có biên bản giải thích.
+1. Record APPROVED yet missing start/end timestamps, owner, approver, or scope.
+2. Risk owner no longer accountable for the asset with no replacement assigned.
+3. Compensating control described without verifier, signal source, or current evidence.
+4. Exception expired yet system displays "compliant via exception."
+5. Renewal edited ticket dates without a new decision event.
+6. Exception attached to an asset never included in approved scope.
+7. Record CLOSED while linked findings remain open without explanatory documentation.
 
-## 12. Các sai lầm phổ biến
+## 12. Common Mistakes
 
-**Chỉ quản lý ngày hết hạn.** Ngoại lệ vẫn có thể trở nên nguy hiểm trước ngày đó nếu bối cảnh rủi ro hoặc hiệu quả của kiểm soát bù trừ thay đổi. Cần theo dõi cả điều kiện và các sự kiện kích hoạt đánh giá lại.
+**Managing only the expiration date.** An exception can still become dangerous earlier if risk context or compensating control effectiveness shifts. Monitor both conditions and reassessment triggers.
 
-**Dùng phê duyệt quá khứ làm bằng chứng hiệu lực hiện tại.** Một quyết định APPROVED không tự đảm bảo đủ phạm vi, đúng thời điểm và còn đáp ứng điều kiện. Cần tính trạng thái giám sát tại thời điểm báo cáo.
+**Using historical approval as proof of current validity.** An APPROVED decision does not guarantee scope alignment, timing, or active conditions. Compute monitoring status at reporting time.
 
-**Gia hạn âm thầm, không đánh giá rủi ro lại.** Điều này làm giảm số lượng hết hạn trên dashboard nhưng kéo dài phơi nhiễm. Cần lưu lịch sử, người phê duyệt, tình trạng kiểm soát bù trừ và kế hoạch đóng cập nhật.
+**Silently renewing without risk reassessment.** Shrinks expired counts on dashboards while prolonging exposure. Preserve history, approvers, compensating control states, and updated closure plans.
 
-**Biến exception thành cách né remediation.** Một exception có thể hợp lệ trong thời gian nhất định, nhưng vẫn phải giám sát mục tiêu giảm sai lệch. Các ngoại lệ gia hạn nhiều lần cần review ở cấp cao hơn theo chính sách.
+**Turning exceptions into a way to dodge remediation.** An exception may hold for a bounded term, yet deviation-reduction targets must still be tracked. Repeated renewals warrant higher-tier review per policy.
 
-**Không phân biệt thiếu bằng chứng với kiểm soát thất bại.** `UNKNOWN` vì thiếu log và `FAIL` do rule không hoạt động đòi hỏi hành động khác nhau. Cả hai đều cần xử lý, không nên quy về `PASS`.
+**Failing to distinguish missing evidence from control failure.** `UNKNOWN` due to missing logs and `FAIL` due to broken rules demand different actions. Both need handling; never default either to `PASS`.
 
-**Báo cáo chỉ cộng các cờ cảnh báo.** Một hồ sơ có thể có nhiều cờ; dashboard cần phân biệt số lượng hồ sơ duy nhất với số lượng cảnh báo.
+**Reporting by simply summing alert flags.** One record can carry multiple flags; dashboards must separate unique record counts from alert flag counts.
 
-## 13. Bài tập tình huống
+## 13. Case Study Exercise
 
-Một ứng dụng nội bộ được phê duyệt ngoại lệ cho yêu cầu MFA từ **08:00 ngày 01/11/2026** đến **08:00 ngày 01/12/2026**. Phạm vi duyệt chỉ gồm nhóm tài khoản service do công cụ cũ chưa hỗ trợ MFA; điều kiện bắt buộc là tài khoản không truy cập trực tiếp Internet, giới hạn quyền và ghi log đầy đủ. Kỳ review gần nhất phải xong trước **17:00 ngày 25/11/2026**.
+An internal app holds an approved MFA exception from **2026-11-01 08:00** to **2026-12-01 08:00**. Approved scope covers only a service account group because the legacy tool lacks MFA; mandatory conditions require no direct Internet access, restricted privileges, and complete logging. The latest review was due by **2026-11-25 17:00**.
 
-Tại **12:00 ngày 28/11/2026**, phát hiện ba vấn đề:
+At **2026-11-28 12:00**, three issues emerge:
 
-- Hồ sơ vẫn `APPROVED` nhưng không có biên bản review của kỳ 25/11.
-- Một tài khoản service thuộc phạm vi ngoại lệ vừa được cấp thêm quyền quản trị.
-- Team vận hành đề nghị kéo dài thêm một tháng vì nâng cấp chưa hoàn tất, nhưng chưa có kết quả đánh giá rủi ro mới.
+- Record remains `APPROVED`, yet no Nov 25 review minutes exist.
+- A service account inside exception scope was just granted admin privileges.
+- Operations asks to extend one month because the upgrade is incomplete, without a fresh risk assessment.
 
-**Yêu cầu thực hành:** xác định cờ giám sát, người cần nhận cảnh báo, bằng chứng cần thu thập và điều kiện để xem xét gia hạn.
+**Task:** determine monitoring flags, who must be alerted, evidence to gather, and conditions to consider renewal.
 
-**Gợi ý lời giải:**
+**Suggested Solution:**
 
-1. Trong cửa sổ ngày tháng, ngoại lệ **chưa hết hạn**; còn **2 ngày 20 giờ** tới `expires_at`. Gắn `EXPIRING_SOON` nếu cấu hình cảnh báo ở ngưỡng 7 ngày; đồng thời gắn `REVIEW_OVERDUE`.
-2. Việc tăng quyền tạo sự kiện thay đổi điều kiện/rủi ro. Gắn cờ kiểm tra phạm vi và kiểm soát (ví dụ `CONTROL_FAILED` nếu điều kiện “giới hạn quyền” được xác minh đã bị vi phạm), không coi phê duyệt cũ là cho phép tự động.
-3. Thông báo exception owner, control owner, risk owner và Security Assurance; nếu có nguy cơ cao cần xử lý tức thời theo quy trình tổ chức. Thu log thay đổi IAM, danh sách quyền hiện tại, bằng chứng cô lập truy cập, kết quả rà soát và kế hoạch khắc phục.
-4. Đề nghị gia hạn phải có **đánh giá rủi ro tồn dư cập nhật**, bằng chứng kiểm soát bù trừ còn hiệu lực, thời gian gia hạn có căn cứ, kế hoạch đóng và quyết định mới từ approver có thẩm quyền. Đề nghị đang chờ duyệt không làm kéo dài hiệu lực.
-5. Nếu đến 08:00 ngày 01/12 mà chưa có quyết định mới hợp lệ và chưa giải quyết sai lệch, phải ghi nhận `EXPIRED` và xử lý rủi ro hiện hữu theo chính sách.
+1. By calendar dates, the exception **has not expired**; **2 days 20 hours** remain until `expires_at`. Flag `EXPIRING_SOON` if configured at a 7-day threshold, alongside `REVIEW_OVERDUE`.
+2. Privilege escalation creates a condition/risk-change event. Flag scope and control checks (e.g., `CONTROL_FAILED` if the "restricted privileges" condition is verified breached); never treat the old approval as auto-permitting it.
+3. Notify exception owner, control owner, risk owner, and Security Assurance; if high risk, act immediately per organizational workflow. Collect IAM change logs, current permission lists, access-isolation evidence, review results, and remediation plan.
+4. Any extension request requires an **updated residual risk assessment**, evidence compensating controls remain active, justified duration, closure plan, and a new decision from an authorized approver. A pending request does not extend validity.
+5. If by Dec 01 08:00 no valid new decision exists and the deviation remains unresolved, record `EXPIRED` and manage the uncovered risk per policy.
 
 ---
 
-**Ghi nhớ:** Một exception được quản trị đúng là một quyết định **có phạm vi, có thẩm quyền, có điều kiện, có thời hạn và có khả năng kiểm chứng**. Theo dõi exception cung cấp bằng chứng rằng rủi ro tồn dư vẫn được giám sát, điều kiện phê duyệt còn được đáp ứng và các sai lệch cuối cùng có quyết định xử lý rõ ràng trong chương trình Security Assurance.
+**Takeaway:** A properly governed exception is a decision that is **scoped, authorized, conditional, time-bound, and verifiable**. Exception tracking provides evidence that residual risk remains monitored, approval conditions still hold, and deviations ultimately reach clear resolution decisions within the Security Assurance program.

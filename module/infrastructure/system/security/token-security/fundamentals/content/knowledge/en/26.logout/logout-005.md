@@ -1,117 +1,117 @@
-# Front-channel và back-channel logout
+# Front-Channel and Back-Channel Logout
 
-Giả sử An đăng nhập bằng OpenID Connect (OIDC) vào **Invoice Web**, sau đó mở **Report Portal** trong cùng trình duyệt. Cả hai ứng dụng dùng phiên Single Sign-On (SSO) tại một **OpenID Provider (OP)**. Khi An bấm **Đăng xuất ở OP**, làm thế nào OP thông báo cho cả hai ứng dụng để chúng vô hiệu phiên đăng nhập nội bộ? Nếu trình duyệt chặn iframe hoặc một ứng dụng đang mất kết nối, liệu các phiên còn sống không?
+Suppose An logs in with OpenID Connect (OIDC) to **Invoice Web**, then opens **Report Portal** in the same browser. Both applications share a Single Sign-On (SSO) session at an **OpenID Provider (OP)**. When An clicks **Log out at the OP**, how does the OP notify both applications so they invalidate their internal login sessions? If the browser blocks iframes or one application has lost connectivity, do those sessions remain alive?
 
-**Front-channel logout** và **back-channel logout** là hai cơ chế của OpenID Connect nhằm **truyền tín hiệu kết thúc phiên từ OP đến Relying Party (RP)**:
+**Front-channel logout** and **back-channel logout** are two OpenID Connect mechanisms for **delivering session termination signals from the OP to Relying Parties (RPs)**:
 
-- **Front-channel logout:** OP nhờ **trình duyệt người dùng** tải logout URI của các RP, thường qua iframe. Việc truyền tín hiệu phụ thuộc user agent, cookie và chính sách trình duyệt.
-- **Back-channel logout:** OP gửi **HTTP POST trực tiếp từ backend OP đến backend RP** mang một **Logout Token** dạng JWT. RP xác minh sự kiện và vô hiệu những phiên tương ứng, không phụ thuộc browser đang mở iframe.
+- **Front-channel logout:** the OP asks **the user's browser** to load the RPs' logout URIs, typically via iframes. Signal delivery depends on the user agent, cookies, and browser policies.
+- **Back-channel logout:** the OP sends a **direct HTTP POST from the OP backend to the RP backend** carrying a **Logout Token** JWT. The RP verifies the event and invalidates matching sessions without relying on the browser opening iframes.
 
-Hai cơ chế **không tự đồng nghĩa với OAuth 2.0 token revocation**. Việc RP xóa session cookie, OP chấm dứt SSO, Authorization Server (AS) thu hồi refresh/access token và Resource Server (RS) ngừng chấp nhận bearer access token là **các trạng thái có liên hệ nhưng khác nhau**.
+Neither mechanism **is automatically synonymous with OAuth 2.0 token revocation**. An RP deleting session cookies, the OP ending SSO, the Authorization Server (AS) revoking refresh/access tokens, and the Resource Server (RS) stopping acceptance of bearer access tokens are **related yet distinct states**.
 
-Bài **“Front-channel và back-channel logout”** thuộc chương **Logout** của module **Security Token Security Fundamentals**. Ta sẽ tìm hiểu OIDC logout signaling trong mô hình tin cậy token, `iss`/`sid`/`sub`/`jti`, tính hợp lệ của Logout Token, giới hạn delivery, XSS/CSRF/replay, mối quan hệ với RFC 7009 và JWT/opaque access token, cùng thiết kế Java/Spring Security, ma trận kiểm thử và các tình huống vận hành.
+The lesson **"Front-Channel and Back-Channel Logout"** belongs to the **Logout** chapter of the **Security Token Security Fundamentals** module. We will examine OIDC logout signaling within the token trust model, `iss`/`sid`/`sub`/`jti`, Logout Token validity, delivery limits, XSS/CSRF/replay, relationships to RFC 7009 and JWT/opaque access tokens, along with Java/Spring Security designs, a test matrix, and operational scenarios.
 
-## 1. Những phiên nào cần kết thúc khi đăng xuất?
+## 1. Which sessions must end on logout?
 
-Hãy phân biệt **phiên đăng nhập** và **credential/token**:
+Distinguish **login sessions** from **credentials/tokens**:
 
-| Thực thể | Ví dụ | Chủ thể quản lý | Có tự kết thúc khi một RP xóa cookie? |
+| Entity | Example | Managing party | Ends automatically when one RP deletes its cookie? |
 |---|---|---|---|
-| **Phiên RP A** | Cookie `invoice_session=S1` tại Invoice Web | RP A và browser | **Có**, nếu server invalidate đúng |
-| **Phiên RP B** | Cookie `report_session=S2` tại Report Portal | RP B và browser | **Không** |
-| **Phiên SSO tại OP** | Cookie SSO ở `login.example.test` | OP và browser | **Không** |
-| **Access token** | JWT A1 dành cho `invoice-api` | AS phát, RS kiểm | **Không tự động** |
-| **Refresh token** | R1 mà RP/BFF giữ để xin access token | AS quản lý grant, client lưu | **Không tự động** |
-| **Grant/authorization** | Consent/quyền được ủy quyền cho client | AS | **Không mặc nhiên** |
+| **RP A session** | Cookie `invoice_session=S1` at Invoice Web | RP A and browser | **Yes**, if server invalidates properly |
+| **RP B session** | Cookie `report_session=S2` at Report Portal | RP B and browser | **No** |
+| **OP SSO session** | SSO cookie at `login.example.test` | OP and browser | **No** |
+| **Access token** | JWT A1 for `invoice-api` | Issued by AS, verified by RS | **Not automatically** |
+| **Refresh token** | R1 held by RP/BFF to request access tokens | Grant managed by AS, stored by client | **Not automatically** |
+| **Grant/authorization** | Consent/permissions delegated to client | AS | **Not by default** |
 
-OP có thể dùng **front-channel** hoặc **back-channel** để ra tín hiệu “hãy kết thúc RP session gắn với phiên OP/subject này”. RP cần **phân biệt** việc đã xử lý sự kiện logout với việc access token đã hết hiệu lực ở tất cả API.
+The OP can use **front-channel** or **back-channel** to signal "terminate the RP session associated with this OP session/subject". The RP must **distinguish** having processed the logout event from access tokens becoming invalid across all APIs.
 
-### Các vai trò
+### Roles
 
-- **OP (OpenID Provider):** xác thực người dùng, quản lý SSO và là nguồn phát sự kiện logout.
-- **RP (Relying Party):** ứng dụng OIDC đăng ký nhận logout notification và giữ session riêng.
-- **AS (Authorization Server):** thường cùng hệ thống OP, nhưng OAuth token/grant lifecycle có hợp đồng riêng.
-- **RS (Resource Server):** API dùng access token; phải kiểm token và quyền dữ liệu độc lập.
-- **User agent/browser:** đường vận chuyển của **front-channel**, không tham gia đường **back-channel**.
+- **OP (OpenID Provider):** authenticates users, manages SSO, and emits logout events.
+- **RP (Relying Party):** OIDC application registered to receive logout notifications and maintaining its own sessions.
+- **AS (Authorization Server):** often the same system as the OP, though OAuth token/grant lifecycles follow a separate contract.
+- **RS (Resource Server):** APIs consuming access tokens; must validate tokens and data permissions independently.
+- **User agent/browser:** transport path for **front-channel**, absent from the **back-channel** path.
 
-## 2. So sánh front-channel và back-channel theo ranh giới tin cậy
+## 2. Comparing front-channel and back-channel by trust boundaries
 
-| Tiêu chí | **Front-channel logout** | **Back-channel logout** |
+| Criterion | **Front-channel logout** | **Back-channel logout** |
 |---|---|---|
-| **Đường truyền** | OP → browser → RP | OP backend → RP backend |
-| **Request điển hình** | Browser **GET** `frontchannel_logout_uri` (thường trong iframe) | OP **POST** `backchannel_logout_uri` bằng form với `logout_token` |
-| **Bằng chứng sự kiện chuẩn** | URI được gọi, có thể kèm `iss`/`sid`; **không phải JWT ký bắt buộc** | **Logout Token** JWT do OP phát, RP phải xác minh |
-| **Xác định session** | Browser cookie khi khả dụng, và `iss`/`sid` theo profile, có kiểm scope | `iss` + `sid` và/hoặc `sub`, gắn mapping với session RP |
-| **Phụ thuộc third-party cookies/iframe?** | **Có thể phụ thuộc đáng kể** | **Không** |
-| **Yêu cầu backend RP có public endpoint?** | Trình duyệt cần tải được logout URI | Backend OP cần kết nối được endpoint RP |
-| **Chống giả mạo** | Phải cẩn trọng vì GET và query `iss/sid` có thể bị tự khai | Kiểm chữ ký JWT, issuer, audience, events, replay và session binding |
-| **Retry/delivery** | Phụ thuộc browser, không có đảm bảo delivery chặt chỉ từ iframe | Có thể hỗ trợ retry/idempotency/monitoring server-to-server |
-| **Kết thúc access token ở RS?** | **Không mặc nhiên** | **Không mặc nhiên** |
+| **Transport path** | OP → browser → RP | OP backend → RP backend |
+| **Typical request** | Browser **GET** `frontchannel_logout_uri` (often in iframe) | OP **POST** `backchannel_logout_uri` as form with `logout_token` |
+| **Standard event proof** | URI invoked, optionally with `iss`/`sid`; **no mandatory signed JWT** | Signed **Logout Token** JWT issued by OP, RP must verify |
+| **Session identification** | Browser cookies when available, plus `iss`/`sid` per profile with scope checks | `iss` + `sid` and/or `sub`, mapped to RP sessions |
+| **Depends on third-party cookies/iframes?** | **Can depend heavily** | **No** |
+| **Requires RP backend public endpoint?** | Browser must be able to load logout URI | OP backend must be able to reach RP endpoint |
+| **Anti-forgery** | Requires caution since GET and query `iss/sid` can be self-asserted | Verify JWT signature, issuer, audience, events, replay, and session binding |
+| **Retry/delivery** | Browser-dependent, no strict delivery guarantee from iframes alone | Can support server-to-server retry/idempotency/monitoring |
+| **Ends access tokens at RS?** | **Not by default** | **Not by default** |
 
-**Kết luận thực dụng:** Back-channel thường thuận lợi hơn khi cần tín hiệu logout đã xác thực và kiểm soát việc giao nhận trong hạ tầng server. Front-channel có thể bổ sung trải nghiệm logout qua browser, nhưng **không nên là kiểm soát duy nhất** khi phiên tồn tại lâu hoặc rủi ro cao.
+**Practical takeaway:** Back-channel is usually preferable when authenticated logout signals and controlled server-infrastructure delivery are needed. Front-channel can supplement browser logout UX, but **should not be the sole control** when sessions are long-lived or high-risk.
 
-## 3. Hai luồng hoàn chỉnh
+## 3. Two complete flows
 
-### 3.1. Front-channel: browser thực hiện logout notification
+### 3.1. Front-channel: browser executes logout notifications
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng An
-    participant B as Browser của An
+    actor U as User An
+    participant B as An's Browser
     participant OP as OpenID Provider
     participant A as Invoice Web (RP A)
     participant R as Report Portal (RP B)
-    U->>B: Chọn đăng xuất tại OP
-    B->>OP: Yêu cầu kết thúc SSO
-    OP->>OP: Kết thúc OP session theo policy
-    OP-->>B: Trang logout với front-channel notifications
-    par Gửi tới RP A
+    U->>B: Select log out at OP
+    B->>OP: Request SSO termination
+    OP->>OP: End OP session per policy
+    OP-->>B: Logout page with front-channel notifications
+    par Send to RP A
         B->>A: GET frontchannel_logout_uri?iss=...&sid=...
-        A->>A: Kiểm context và invalidate phiên tương ứng nếu xác định được
-    and Gửi tới RP B
+        A->>A: Check context and invalidate matching session if identifiable
+    and Send to RP B
         B->>R: GET frontchannel_logout_uri?iss=...&sid=...
-        R->>R: Kiểm context và invalidate phiên tương ứng nếu xác định được
+        R->>R: Check context and invalidate matching session if identifiable
     end
-    Note over B,R: Một iframe/cookie/request có thể bị browser chặn
+    Note over B,R: An iframe/cookie/request may be blocked by the browser
 ~~~
 
-OP **không trực tiếp POST** logout event tới RP trong luồng này; OP chỉ tạo nội dung/điều hướng để **browser tải URI**. Do đó, việc trình duyệt của An **có thực sự tải** được URI, có gửi session cookie, có cho phép iframe và có nhận response không ảnh hưởng rất lớn đến độ tin cậy.
+The OP **does not directly POST** logout events to RPs in this flow; the OP only renders content/navigation for the **browser to load the URIs**. Therefore, whether An's browser **actually loads** the URI, sends session cookies, allows iframes, and receives responses heavily affects reliability.
 
-### 3.2. Back-channel: server phát JWT logout event
+### 3.2. Back-channel: server emits JWT logout event
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng An
+    actor U as User An
     participant OP as OpenID Provider
     participant A as Invoice Web (RP A)
     participant R as Report Portal (RP B)
-    U->>OP: Logout tại OP
-    OP->>OP: Xác định những RP sessions liên quan
-    par OP gửi tới RP A
+    U->>OP: Log out at OP
+    OP->>OP: Identify involved RP sessions
+    par OP sends to RP A
         OP->>A: POST /oidc/backchannel-logout (logout_token JWT)
-        A->>A: Verify JWT và tìm session theo issuer/sub/sid
-        A->>A: Invalidate đúng session + audit
+        A->>A: Verify JWT and find session by issuer/sub/sid
+        A->>A: Invalidate exact session + audit
         A-->>OP: HTTP acknowledgement
-    and OP gửi tới RP B
+    and OP sends to RP B
         OP->>R: POST /oidc/backchannel-logout (logout_token JWT)
-        R->>R: Verify JWT và tìm session theo issuer/sub/sid
-        R->>R: Invalidate đúng session + audit
+        R->>R: Verify JWT and find session by issuer/sub/sid
+        R->>R: Invalidate exact session + audit
         R-->>OP: HTTP acknowledgement
     end
-    Note over OP,R: Retry/idempotency/availability cần thiết kế vận hành
+    Note over OP,R: Retry/idempotency/availability require operational design
 ~~~
 
-Trong back-channel, browser có thể đã đóng mà RP vẫn nhận được tín hiệu. Tuy nhiên, **OP và RP phải đều hỗ trợ profile**; nếu RP downtime, việc giao nhận vẫn có thể thất bại, và quy tắc retry không thể chỉ dựa vào browser.
+In back-channel, the browser may already be closed and the RP still receives the signal. However, **both OP and RP must support the profile**; if the RP experiences downtime, delivery can still fail, and retry rules cannot rely on the browser.
 
-## 4. Đăng ký client/metadata để nhận logout notifications
+## 4. Client/metadata registration to receive logout notifications
 
-Đừng suy các endpoint logout chỉ từ tên miền ứng dụng. OIDC sử dụng metadata/registration riêng cho từng profile.
+Do not infer logout endpoints solely from an application's domain name. OIDC uses distinct metadata/registration fields for each profile.
 
 ### Front-channel metadata
 
-Theo **OpenID Connect Front-Channel Logout 1.0**, RP registration có thể cung cấp:
+Per **OpenID Connect Front-Channel Logout 1.0**, RP registration may supply:
 
 ~~~json
 {
@@ -121,22 +121,22 @@ Theo **OpenID Connect Front-Channel Logout 1.0**, RP registration có thể cung
 }
 ~~~
 
-- `frontchannel_logout_uri`: URI để browser tải khi OP gửi thông báo logout.
-- `frontchannel_logout_session_required`: RP yêu cầu OP gửi **`iss` và `sid`** trong front-channel logout request để RP nhận diện session phù hợp, khi OP/profile hỗ trợ.
-- OP có metadata liên quan khả năng hỗ trợ front-channel và session requirement; cần kiểm discovery/registration thực tế, không mặc định mọi OP hỗ trợ.
+- `frontchannel_logout_uri`: URI for the browser to load when the OP sends a logout notification.
+- `frontchannel_logout_session_required`: RP requires the OP to include **`iss` and `sid`** in the front-channel logout request so the RP can identify the matching session, when supported by OP/profile.
+- OP has metadata regarding front-channel support and session requirements; inspect actual discovery/registration rather than assuming every OP supports it.
 
-Ví dụ browser request:
+Browser request example:
 
 ~~~http
 GET /oidc/frontchannel-logout?iss=https%3A%2F%2Flogin.example.test&sid=op-session-789 HTTP/1.1
 Host: invoice.example.test
 ~~~
 
-**`iss` và `sid` trong query không được ký mặc định.** Đó là dữ liệu do HTTP caller có thể tự tạo; RP không được xem hai giá trị này như một **lệnh đã xác thực** để xóa bất kỳ session nào trên server. Cần xây dựng giới hạn scope và tin cậy phù hợp, đặc biệt khi browser không gửi session cookie.
+**`iss` and `sid` in query strings are unsigned by default.** Any HTTP caller can fabricate them; the RP must not treat those two values as an **authenticated command** to delete any server session. Build proper scope and trust boundaries, especially when the browser omits session cookies.
 
 ### Back-channel metadata
 
-Theo **OpenID Connect Back-Channel Logout 1.0**, RP có thể đăng ký:
+Per **OpenID Connect Back-Channel Logout 1.0**, an RP can register:
 
 ~~~json
 {
@@ -146,38 +146,38 @@ Theo **OpenID Connect Back-Channel Logout 1.0**, RP có thể đăng ký:
 }
 ~~~
 
-- `backchannel_logout_uri`: backend endpoint để OP gửi Logout Token.
-- `backchannel_logout_session_required`: RP yêu cầu thông tin **`sid`** trong Logout Token để phân biệt từng phiên. OP và RP phải thống nhất năng lực; nếu OP không đáp ứng session identifier mà RP cần, không coi việc tích hợp đã thành công.
-- OP công bố metadata về hỗ trợ back-channel logout theo profile. Các registration fields không thay thế kiểm **Logout Token thực tế**.
+- `backchannel_logout_uri`: backend endpoint where the OP sends Logout Tokens.
+- `backchannel_logout_session_required`: RP requires **`sid`** in the Logout Token to distinguish individual sessions. OP and RP must agree on capabilities; if the OP does not provide the session identifier the RP requires, do not consider the integration successful.
+- The OP publishes metadata indicating back-channel logout support per profile. Registration fields do not substitute for validating the **actual Logout Token**.
 
-**`client_id` trong registration là định danh RP**, không phải password để xác thực HTTP POST. Bằng chứng back-channel chính là Logout Token được OP phát và được RP xác minh theo profile/khóa tin cậy.
+**`client_id` in registration is the RP's identifier**, not a password authenticating HTTP POSTs. The back-channel proof is the Logout Token issued by the OP and verified by the RP against its profile/trusted keys.
 
-### Phạm vi và an toàn của URI
+### URI scope and safety
 
-Cả hai URI phải được RP kiểm soát, ưu tiên HTTPS, không chứa token/credential trong query và không trỏ tới open redirect. Không dùng URL nhận từ input người dùng để OP tự động gửi callback; nếu có onboarding động, OP cần chính sách đăng ký URI rõ và chống SSRF/redirect abuse.
+Both URIs must be controlled by the RP, preferably HTTPS, carry no tokens/credentials in query parameters, and never point to an open redirect. Do not use user-supplied URLs for automated OP callbacks; if using dynamic onboarding, the OP needs explicit URI registration policies and SSRF/redirect abuse defenses.
 
-## 5. `sid`, `sub`, `iss`: định danh phiên đúng ngữ nghĩa
+## 5. `sid`, `sub`, `iss`: identifying sessions with exact semantics
 
-Các tên giống nhau không có nghĩa có thể hoán đổi:
+Similar-looking names are not interchangeable:
 
-| Trường | Nguồn và ý nghĩa | Không nên làm |
+| Field | Source and meaning | What not to do |
 |---|---|---|
-| **`iss`** | Issuer của OP đã xác thực người dùng/phát event | Tin issuer tự khai trong query là đủ proof |
-| **`sub`** | Subject người dùng theo **issuer**; không độc lập toàn cầu | Lấy `sub=user:an` từ OP A áp cho OP B |
-| **`sid`** | Session ID do OP dùng để xác định phiên đăng nhập theo OIDC profile | Coi là cookie/session ID nội bộ của RP |
-| **`jti`** | Định danh duy nhất của **Logout Token event**, dùng chống replay/audit | Coi như access-token `jti` hoặc RP session ID |
-| **RP session ID** | Session handle do RP tạo và quản lý | Đưa trực tiếp vào URL public hoặc công khai trong `sid` |
+| **`iss`** | Issuer of the OP that authenticated the user/emitted the event | Trust a self-declared issuer in a query string as sufficient proof |
+| **`sub`** | User subject scoped to the **issuer**; not globally unique | Apply `sub=user:an` from OP A to OP B |
+| **`sid`** | Session ID used by the OP to identify a login session per OIDC profile | Treat it as the RP's internal cookie/session ID |
+| **`jti`** | Unique identifier of the **Logout Token event**, for replay prevention/audit | Treat it as an access-token `jti` or RP session ID |
+| **RP session ID** | Session handle created and managed by the RP | Expose directly in public URLs or publish as `sid` |
 
-### Lưu session mapping ngay khi login
+### Store session mappings immediately at login
 
-RP nên liên kết dữ liệu xác thực tin cậy từ ID token đã kiểm vào **session nội bộ**:
+The RP should bind verified authentication data from the validated ID token to the **internal session**:
 
 ~~~text
 RpSessionRecord {
   rpSessionHandle = "internal-session-opaque-412"
   verifiedIssuer  = "https://login.example.test"
   verifiedSubject = "user:an"
-  opSid           = "op-session-789"   // nếu OP phát sid
+  opSid           = "op-session-789"   // if OP issues sid
   clientId        = "invoice-web"
   active          = true
   createdAt       = trusted timestamp
@@ -185,28 +185,28 @@ RpSessionRecord {
 }
 ~~~
 
-Khi RP nhận Logout Token có `sid=op-session-789`, nó tra **`issuer + sid`** (và subject/client nếu profile và mapping yêu cầu), sau đó invalidate **chính các RP sessions tương ứng**. Nếu OP gửi **chỉ `sub`**, RP có thể cần invalidate **nhiều phiên** của cùng subject tại RP theo profile/policy; không được áp dụng `sub` trần cho tất cả issuer.
+When the RP receives a Logout Token with `sid=op-session-789`, it looks up **`issuer + sid`** (and subject/client if required by profile and mapping), then invalidates the **exact matching RP sessions**. If the OP sends **`sub` only**, the RP may have to invalidate **multiple sessions** of that subject at the RP per profile/policy; never apply bare `sub` across all issuers.
 
-### Một user có thể có nhiều OP sessions và RP sessions
+### One user can have multiple OP and RP sessions
 
 ~~~text
-An ở laptop: OP sid=O1, RP session=S1
-An ở mobile: OP sid=O2, RP session=S2
-Bình ở laptop: OP sid=O3, RP session=S3
+An on laptop: OP sid=O1, RP session=S1
+An on mobile: OP sid=O2, RP session=S2
+Binh on laptop: OP sid=O3, RP session=S3
 
 Logout Token:
   iss=OP-A, sub=An, sid=O1
 
 Expected:
-  Invalidate S1 (nếu đúng mapping và policy).
-  KHÔNG tự xóa S2 hoặc S3.
+  Invalidate S1 (if mapping and policy match).
+  Do NOT automatically delete S2 or S3.
 ~~~
 
-Nếu Logout Token chỉ có `sub=An`, không `sid` và RP cho phép logout theo subject, phạm vi có thể rộng hơn — thường là các RP sessions khớp `issuer + subject`. Đây là lý do yêu cầu session-specific logout phải quyết định **ngay ở registration** bằng `backchannel_logout_session_required` và cách RP quản lý state.
+If a Logout Token carries only `sub=An` without `sid` and the RP allows subject-based logout, the scope may be broader—typically RP sessions matching `issuer + subject`. That is why session-specific logout requirements must be decided **at registration time** using `backchannel_logout_session_required` and how the RP manages state.
 
-## 6. Front-channel logout URI: GET, iframe và session cookie
+## 6. Front-channel logout URI: GET, iframes, and session cookies
 
-Một OP có thể trả trang HTML chứa các iframe tải những RP logout URIs. Đây là **ý tưởng luồng**, không phải HTML template bắt buộc:
+An OP may return an HTML page containing iframes loading RP logout URIs. This shows the **flow concept**, not mandatory HTML markup:
 
 ~~~html
 <iframe
@@ -219,61 +219,61 @@ Một OP có thể trả trang HTML chứa các iframe tải những RP logout U
   style="display:none"></iframe>
 ~~~
 
-Các iframe nằm trong tài liệu do OP phát và browser cố tải từ các origin RP khác. Không cần coi **CORS** là bằng chứng bảo mật: việc iframe điều hướng/tải tài nguyên khác cơ chế JavaScript `fetch` đọc response; **CORS không xác thực logout notification**.
+The iframes live inside an OP-served document and the browser attempts to load them from different RP origins. Do not treat **CORS** as security proof: iframe navigation/resource loading differs from JavaScript `fetch` reading responses; **CORS does not authenticate logout notifications**.
 
-### Browser có thể làm thất bại yêu cầu như thế nào?
+### How browsers can cause requests to fail
 
-1. **Third-party cookies bị chặn:** RP cookie không được gửi trong iframe cross-site, nên RP không biết session hiện tại.
-2. **SameSite policy:** Cookie `SameSite=Lax` hoặc `Strict` thường không được gửi trong một iframe cross-site. `SameSite=None; Secure` là một điều kiện kỹ thuật ở một số browser, nhưng **không vượt được mọi biện pháp third-party cookie blocking**.
-3. **Frame blocking:** `Content-Security-Policy: frame-ancestors` và `X-Frame-Options` của endpoint có thể ngăn OP nhúng iframe; không tắt CSP trên toàn ứng dụng để chữa lỗi một endpoint.
-4. **Ad/tracking blockers, mạng hoặc navigation:** URI có thể không được gọi; tab có thể đóng giữa chừng.
-5. **Thời gian:** RP có thể xử lý chậm hoặc bị deploy; browser không có cơ chế “đã tới mọi RP” đủ tin cậy chỉ từ việc hiển thị trang.
+1. **Third-party cookies blocked:** RP cookies are omitted inside cross-site iframes, leaving the RP unaware of the current session.
+2. **SameSite policy:** `SameSite=Lax` or `Strict` cookies are generally not sent inside cross-site iframes. `SameSite=None; Secure` is a technical prerequisite in some browsers, yet **does not bypass all third-party cookie blocking**.
+3. **Frame blocking:** `Content-Security-Policy: frame-ancestors` and `X-Frame-Options` on the endpoint can stop the OP from embedding the iframe; never disable CSP site-wide just to fix one endpoint.
+4. **Ad/tracking blockers, network, or navigation:** URIs may never be called; tabs can close mid-load.
+5. **Timing:** an RP may respond slowly or be mid-deploy; browsers have no reliable "reached all RPs" guarantee solely from rendering the page.
 
-**Không suy rằng RP đã logout vì OP hiển thị màn hình “You are signed out.”** Có thể OP đã kết thúc SSO nhưng iframe tới RP chưa từng được tải.
+**Never infer an RP logged out just because the OP displays "You are signed out."** The OP may have ended SSO while the iframe to the RP never loaded.
 
-### Nếu không có cookie, dùng `sid` query để xóa session?
+### Without a cookie, use the `sid` query to delete sessions?
 
-**Không được làm một cách mù quáng.** Vì `sid` là query value tự gửi, một attacker biết/đoán session identifier có thể gọi endpoint và gây **logout CSRF hoặc DoS theo session**. Front-channel không mang JWT ký theo chuẩn; hãy thiết kế giới hạn theo session browser đáng tin, policy nguồn thông báo và biện pháp bổ sung nếu cần. Nếu không xác định được đúng session an toàn, **đừng xóa hàng loạt sessions bằng query tự khai**.
+**Never do this blindly.** Because `sid` is a self-submitted query value, any attacker who learns/guesses a session identifier can invoke the endpoint and cause **logout CSRF or session-targeted DoS**. Front-channel carries no standard signed JWT; restrict handling to trusted browser session context, notification-source policies, and supplementary controls if needed. If the exact session cannot be safely identified, **do not bulk-delete sessions via self-asserted queries**.
 
-Một kiến trúc cần logout chắc chắn khi browser chặn cookie nên ưu tiên **back-channel** có Logout Token đã ký hoặc phiên timeout/reauthentication được quản lý, thay vì vô hiệu hóa xác thực trên endpoint GET.
+Architectures requiring reliable logout when browsers block cookies should prefer **back-channel** with signed Logout Tokens or managed session timeouts/reauthentication, instead of disabling authentication on a GET endpoint.
 
-## 7. Front-channel và bài toán CSRF đặc biệt
+## 7. Front-channel and the special CSRF problem
 
-Ở local logout thông thường, ứng dụng nên dùng **POST + CSRF token** với cookie session. Nhưng front-channel logout được thiết kế để browser **GET một logout URI từ context của OP** — đây là trường hợp giao thức có tính chất cross-site.
+In ordinary local logout, apps should use **POST + CSRF token** with session cookies. However, front-channel logout is designed for the browser to **GET a logout URI from the OP's context**—a cross-site protocol flow by nature.
 
-Nếu dùng chung endpoint `GET /logout` cho cả người dùng và OP front-channel, dễ xảy ra:
+Reusing a single `GET /logout` endpoint for both users and OP front-channel easily leads to:
 
 ~~~text
-Attacker đặt:
+Attacker places:
   <img src="https://invoice.example.test/logout">
 
-Browser nạn nhân tải ảnh:
+Victim browser loads image:
   GET /logout
 
-Nếu app xóa mọi phiên dựa vào GET:
-  Nạn nhân bị logout không mong muốn (logout CSRF).
+If app deletes every session on GET:
+  Victim gets logged out unexpectedly (logout CSRF).
 ~~~
 
-**Phân tách hai endpoint:**
+**Separate the two endpoints:**
 
 ~~~text
 POST /logout
-  RP local logout do user khởi tạo, kiểm CSRF/session.
+  User-initiated RP local logout, checks CSRF/session.
 
 GET /oidc/frontchannel-logout
-  Endpoint đặc thù cho tín hiệu OIDC, xử lý session mapping
-  có giới hạn và không mặc định coi mọi GET là lệnh hợp lệ.
+  Dedicated endpoint for OIDC signals, performs bounded
+  session mapping and does not assume every GET is valid.
 ~~~
 
-Tín hiệu `iss`/`sid` trong front-channel có thể hỗ trợ correlation, nhưng **không thay chữ ký**. Không coi `Referer`/`Origin` HTTP headers luôn tồn tại hoặc đủ để bảo vệ vì chúng có thể vắng, bị policy lọc hoặc không chứng thực end-user intent; nếu dùng, chỉ là tín hiệu bổ trợ trong threat model.
+The `iss`/`sid` signals in front-channel can assist correlation, yet **do not replace signatures**. Do not assume `Referer`/`Origin` HTTP headers are always present or sufficient for protection since they may be absent, stripped by policy, or fail to prove end-user intent; if used, treat them only as supporting signals in your threat model.
 
-### Front-channel status: điều gì đủ để báo “đã logout”?
+### Front-channel status: what suffices to say "logged out"?
 
-Một RP có thể trả HTTP 200/204 khi đã xử lý logout URI, nhưng response HTTP đó **không chứng minh** mọi browser tab/token/grant khác đã bị vô hiệu. Cần có cơ chế kiểm session store để xác nhận đúng RP session invalidated. Front-channel nên có **session TTL** và khả năng kiểm trạng thái OP khi cần, không phụ thuộc duy nhất vào một iframe một lần.
+An RP may return HTTP 200/204 after handling the logout URI, yet that HTTP response **does not prove** all other browser tabs/tokens/grants were invalidated. Inspect the session store to confirm the exact RP session was invalidated. Front-channel should be paired with **session TTLs** and OP state checks when needed, never relying solely on a one-shot iframe.
 
-## 8. Back-channel Logout Token: cấu trúc JWT và giao thức POST
+## 8. Back-channel Logout Token: JWT structure and POST protocol
 
-Theo **OpenID Connect Back-Channel Logout 1.0**, OP gọi endpoint RP đã đăng ký bằng **HTTP POST** với form parameter `logout_token`. Đây là **JWT thông báo sự kiện**, không phải cookie, access token, authorization code hoặc OIDC ID token thông thường.
+Per **OpenID Connect Back-Channel Logout 1.0**, the OP calls the RP's registered endpoint via **HTTP POST** with form parameter `logout_token`. This is an **event notification JWT**, not a cookie, access token, authorization code, or ordinary OIDC ID token.
 
 ~~~http
 POST /oidc/backchannel-logout HTTP/1.1
@@ -284,9 +284,9 @@ Accept: */*
 logout_token=<url-encoded-signed-jwt>
 ~~~
 
-RP cần lấy đúng **một** tham số `logout_token`, parse theo HTTP form encoding, áp giới hạn kích thước request và validate token. Không nhận token từ query string/URL hoặc header tự đặt trừ khi một giao thức mở rộng đã được các bên đăng ký và kiểm đầy đủ.
+The RP must extract **exactly one** `logout_token` parameter, parse per HTTP form encoding, enforce request size limits, and validate the token. Never accept the token from query strings/URLs or custom headers unless an extension protocol was explicitly registered and fully validated by both parties.
 
-### Payload Logout Token minh họa
+### Illustrative Logout Token payload
 
 ~~~json
 {
@@ -302,42 +302,42 @@ RP cần lấy đúng **một** tham số `logout_token`, parse theo HTTP form e
 }
 ~~~
 
-Đây **chỉ là payload JSON minh họa**, chưa có chữ ký JWS. Một Logout Token thực tế phải được xử lý dưới dạng JWT phù hợp với cấu hình OP/RP, có xác minh mật mã và kiểm claims; **không** đọc payload rồi tin là sự kiện đăng xuất.
+This is **an illustrative JSON payload only**, without a JWS signature. A real Logout Token must be processed as a JWT per OP/RP configuration, with cryptographic verification and claim checks; **never** read the payload and blindly trust it as a logout event.
 
-| Claim | Bắt buộc/điều kiện | Cần kiểm |
+| Claim | Required/conditional | Must validate |
 |---|---|---|
-| **`iss`** | Bắt buộc | Chuỗi issuer **khớp chính xác** OP đã đăng ký |
-| **`aud`** | Bắt buộc | Có `client_id` của chính RP trong audience |
-| **`iat`** | Bắt buộc | NumericDate thời điểm sự kiện được phát, trong giới hạn thời gian/replay window phù hợp |
-| **`jti`** | Bắt buộc | Định danh event duy nhất; chống xử lý trùng/replay trong lưu trữ có kiểm soát |
-| **`events`** | Bắt buộc | Chứa member `http://schemas.openid.net/event/backchannel-logout` với JSON object rỗng theo profile |
-| **`sub`** | Có thể có; **`sub` hoặc `sid` phải có ít nhất một** | Subject theo issuer; binding tới đúng user/session |
-| **`sid`** | Có thể có, nhưng phải có nếu RP yêu cầu session-specific theo registration | OP session identifier; mapping tới đúng session RP |
-| **`nonce`** | **Không được có** | Logout Token có `nonce` là sai OIDC Back-Channel Logout profile |
-| `exp` | Có thể có tùy profile | Nếu có, kiểm expiration theo JWT/policy, không chấp nhận sự kiện hết hạn |
+| **`iss`** | Required | Issuer string **exact-matches** registered OP |
+| **`aud`** | Required | Contains this RP's `client_id` in audience |
+| **`iat`** | Required | NumericDate event issuance time, within acceptable time/replay window |
+| **`jti`** | Required | Unique event ID; prevent duplicate/replay processing in controlled storage |
+| **`events`** | Required | Contains member `http://schemas.openid.net/event/backchannel-logout` with empty JSON object per profile |
+| **`sub`** | Optional; **at least one of `sub` or `sid` required** | Subject under issuer; bind to right user/session |
+| **`sid`** | Optional, yet required if RP registered session-required | OP session identifier; map to exact RP session |
+| **`nonce`** | **Must NOT be present** | A Logout Token with `nonce` violates the OIDC Back-Channel Logout profile |
+| `exp` | Optional per profile | If present, check expiration per JWT/policy; reject expired events |
 
-### Vì sao một Logout Token không phải ID token?
+### Why is a Logout Token not an ID token?
 
-ID token có mục tiêu chứng minh **authentication event** cho một RP, theo giao thức login và validation riêng. Logout Token phát tín hiệu **kết thúc phiên**, có claim `events` đặc thù, `jti` chống replay và **không có `nonce`**. Nó không trao quyền truy cập API; không lưu làm access token hoặc dùng `Authorization: Bearer <logout-token>` để gọi Resource Server.
+An ID token proves an **authentication event** to an RP under login protocols and dedicated validation. A Logout Token signals **session termination**, carrying a specific `events` claim, replay-preventing `jti`, and **no `nonce`**. It grants no API access; never store it as an access token or send `Authorization: Bearer <logout-token>` to call Resource Servers.
 
-Ngược lại, **ID token cũ** không phải một Logout Token chỉ vì nó có `iss`/`sub`/`sid`. RP phải kiểm **event type và token purpose** nhằm ngăn token substitution.
+Conversely, an **old ID token** is not a Logout Token simply because it contains `iss`/`sub`/`sid`. The RP must verify **event type and token purpose** to prevent token substitution.
 
-## 9. Quy trình xác minh Logout Token bắt buộc
+## 9. Mandatory Logout Token verification pipeline
 
-Một RP an toàn xử lý sự kiện theo các bước riêng biệt, fail closed trước khi đụng session store:
+A secure RP processes events in distinct steps, failing closed before touching the session store:
 
-1. **Chọn OP theo registration/trust context đáng tin**, không chấp nhận `iss` được token tự khai để tải JWKS từ hostname bất kỳ.
-2. **Parse JWT có giới hạn kích thước/độ phức tạp**, không chấp nhận token hỏng, alg `none`, key/alg không nằm trong allowlist hoặc header dẫn tới SSRF/key substitution.
-3. **Xác minh chữ ký (hoặc quy trình JWT bảo mật được hai bên cấu hình)** với khóa OP trusted từ metadata/JWKS đã kiểm; hỗ trợ rotation có kiểm soát.
-4. Kiểm **`iss` exact match** và **`aud` chứa client ID của RP**; không dùng audience của một RP khác.
-5. Kiểm **`iat` hợp lý và cửa sổ chấp nhận sự kiện**, `exp` nếu có; hạn chế dùng lại notification quá cũ.
-6. Kiểm **`jti` nonempty/unique** và chống duplicate/replay trong scope `issuer + audience + event ID`.
-7. Kiểm **`events`** có `http://schemas.openid.net/event/backchannel-logout` với value đúng schema; **từ chối nếu có `nonce`**.
-8. Yêu cầu **ít nhất một `sub` hoặc `sid`**; nếu cả hai có mặt, phải xác minh chúng **khớp cùng session mapping**.
-9. Xác định chính xác RP session(s) thuộc **`issuer + subject/sid + client`**; invalidate **atomic** theo scope và policy.
-10. Ghi nhận kết quả xử lý, idempotency và audit; trả HTTP response theo profile, **không** đưa token/PII vào body.
+1. **Select OP from trusted registration/trust context**, never trusting a token-supplied `iss` to fetch JWKS from an arbitrary hostname.
+2. **Parse JWT with size/complexity limits**, rejecting malformed tokens, `alg=none`, non-allowlisted keys/algorithms, or headers enabling SSRF/key substitution.
+3. **Verify signature (or mutually configured JWT security processing)** against trusted OP keys from verified metadata/JWKS; support controlled rotation.
+4. Check **`iss` exact match** and **`aud` contains RP client ID**; reject audiences of other RPs.
+5. Check **reasonable `iat` and event acceptance window**, plus `exp` if present; reject overly stale notifications.
+6. Check **nonempty/unique `jti`** and guard against duplicates/replays scoped to `issuer + audience + event ID`.
+7. Check **`events`** contains `http://schemas.openid.net/event/backchannel-logout` with schema-valid value; **reject if `nonce` is present**.
+8. Require **at least `sub` or `sid`**; if both exist, verify they **match the same session mapping**.
+9. Identify exact RP session(s) for **`issuer + subject/sid + client`**; invalidate **atomically** per scope and policy.
+10. Record processing outcome, idempotency, and audit; return HTTP response per profile **without** putting tokens/PII in the body.
 
-### Token sai không được biến thành lệnh xóa session
+### Invalid tokens must never become session-deletion commands
 
 ~~~text
 UNSAFE:
@@ -350,37 +350,37 @@ SAFE:
   invalidate only matched sessions, idempotently
 ~~~
 
-Nếu không có RP session nào khớp, RP có thể xử lý như một notification hợp lệ nhưng **không có session cần xóa** (theo contract/idempotency); không được chọn “session gần nhất” hay “toàn bộ session” để cố làm cho event có tác dụng.
+If no RP session matches, the RP can treat it as a valid notification with **no sessions to delete** (per contract/idempotency); never pick "the most recent session" or "all sessions" just to make the event do something.
 
-### Kiểm audience đặc biệt quan trọng ở multi-RP
+### Audience validation is critical in multi-RP setups
 
-Một OP có thể gửi Logout Token `aud=invoice-web` tới RP A. Nếu attacker forward nguyên JWT đó đến RP B, RP B **phải từ chối** khi client ID của mình là `reports-web`. Chữ ký OP hợp lệ **không thay kiểm audience**.
+An OP might send Logout Token `aud=invoice-web` to RP A. If an attacker forwards that exact JWT to RP B, RP B **must reject it** because its client ID is `reports-web`. A valid OP signature **does not replace audience validation**.
 
-### Event `jti` dùng ở đâu?
+### Where is event `jti` used?
 
-`jti` giúp nhận biết **một sự kiện logout**, không phải ID của access token bị revoke. RP có thể dùng kho deduplication với TTL phù hợp để nhớ `issuer/client/jti` đã xử lý. Việc một event được gửi lại sau timeout thường nên **idempotent**, nhưng cần chống replay gây sai lệch audit, quota hoặc trạng thái nhiều phiên.
+`jti` identifies **one logout event**, not a revoked access token's ID. The RP can use a deduplication store with an appropriate TTL to remember processed `issuer/client/jti`. Retries of an event after timeouts should be **idempotent**, while preventing replays that skew audits, quotas, or multi-session states.
 
-## 10. Back-channel session targeting: `sub`, `sid` và tính nhất quán
+## 10. Back-channel session targeting: `sub`, `sid`, and consistency
 
-**`sid`** rất hữu ích khi user có nhiều phiên của cùng RP hoặc nhiều thiết bị:
+**`sid`** is especially useful when a user holds multiple sessions for the same RP or multiple devices:
 
 ~~~text
 RP session store:
   S1: issuer=OP-A, subject=An, opSid=O1, device=laptop
   S2: issuer=OP-A, subject=An, opSid=O2, device=phone
-  S3: issuer=OP-A, subject=Bình, opSid=O3, device=laptop
+  S3: issuer=OP-A, subject=Binh, opSid=O3, device=laptop
   S4: issuer=OP-B, subject=An, opSid=O4, device=tablet
 ~~~
 
-**Logout Token `iss=OP-A`, `sub=An`, `sid=O1`** → chỉ session S1 tương ứng (hoặc đúng tập session cùng OP sid theo policy) được invalidate.
+**Logout Token `iss=OP-A`, `sub=An`, `sid=O1`** → only matching session S1 (or the exact set of sessions sharing that OP sid per policy) is invalidated.
 
-**Logout Token `iss=OP-A`, `sub=An` không có `sid`** → theo profile, RP có thể kết thúc các sessions của An tại RP do OP-A xác thực; nếu ứng dụng yêu cầu phiên cụ thể thì việc **không có sid** phải bị từ chối theo session-required contract.
+**Logout Token `iss=OP-A`, `sub=An` without `sid`** → per profile, the RP may end An's RP sessions authenticated by OP-A; if the app registered as requiring specific sessions, **missing sid** must be rejected per session-required contract.
 
-**Logout Token chỉ có `sid=O2`** → RP có thể xác định đúng session qua issuer và sid nếu mapping đáng tin, nhưng không được tự suy một subject khác. Nếu có cả `sub` và `sid` mà chúng mâu thuẫn với session store, **từ chối** thay vì dùng một trường và bỏ trường kia.
+**Logout Token with only `sid=O2`** → the RP can locate the exact session via issuer and sid if mapping is trustworthy, never inventing another subject. If both `sub` and `sid` exist and conflict with the session store, **reject** rather than using one field and ignoring the other.
 
-### Tại sao không dùng `sub` một mình trong hệ thống nhiều OP?
+### Why not use `sub` alone across multiple OPs?
 
-`sub` chỉ duy nhất trong **ngữ cảnh issuer**, không nhất thiết duy nhất giữa các Identity Providers. `sub="12345"` tại OP-A có thể là người khác hoàn toàn với `sub="12345"` tại OP-B.
+`sub` is only unique within an **issuer context**, not across Identity Providers. `sub="12345"` at OP-A can be a completely different person from `sub="12345"` at OP-B.
 
 ~~~text
 WRONG CACHE INDEX:
@@ -391,42 +391,42 @@ SAFER INDEX:
   issuer + client_id + sid -> eligible RP sessions
 ~~~
 
-Khi nhận event back-channel sau đổi tài khoản, merged identities hoặc chuyển tenant, phải áp đúng **subject mapping** và policy. Một logout của An trong tổ chức A không được khiến Bình hoặc user tenant B bị logout chỉ vì trùng email/username.
+When receiving back-channel events after account switches, merged identities, or tenant changes, apply exact **subject mapping** and policies. An An logout in organization A must never log out Binh or a tenant B user merely due to a matching email/username.
 
-## 11. Delivery: back-channel tốt hơn nhưng không “đảm bảo 100%”
+## 11. Delivery: back-channel is better, yet not "100% guaranteed"
 
-Vì back-channel là server-to-server, OP có thể biết HTTP status/timeout và thiết kế retry/audit. Nhưng vẫn có failure modes:
+Because back-channel is server-to-server, the OP can observe HTTP statuses/timeouts and design retries/audits. Still, failure modes exist:
 
-| Sự cố | Nguy cơ | Thiết kế cần có |
+| Incident | Risk | Required design |
 |---|---|---|
-| RP logout endpoint downtime | OP không gửi notification thành công | Retry có giới hạn, durable delivery policy, alert |
-| OP timeout sau khi RP đã invalidate | OP nghĩ chưa thành công và gửi lại | Idempotency bằng `jti`/session state |
-| RP nhận hai notification đồng thời | Race hoặc double processing | Atomic state transition/dedupe |
-| Event tới muộn sau khi user đăng nhập lại | Có thể xóa nhầm session mới | Mapping `sid`, issuer, session generation và thời gian event |
-| Event có `sub` nhưng không `sid` | Tác động tất cả phiên subject nếu policy cho phép | Scope rõ trong registration/policy, tránh fallback tùy tiện |
-| OP signer key rotation | Verify thất bại nếu JWKS stale | Trusted JWKS refresh theo policy, không fail-open |
-| OP gửi JWT sai audience | RP khác có thể xử lý nhầm | Kiểm `aud` chặt |
-| OP retry quá nhiều | RP bị flood | Rate limit, duplicate fast-path, bounded queue |
-| RP đã xóa session | No-op event được coi là lỗi nặng | Idempotent handling/ack phù hợp |
+| RP logout endpoint downtime | OP fails to deliver notification | Bounded retries, durable delivery policy, alerts |
+| OP timeout after RP already invalidated | OP thinks it failed and retries | Idempotency via `jti`/session state |
+| RP receives two concurrent notifications | Race or double processing | Atomic state transitions/dedupe |
+| Late event arrives after user re-logged in | Might wrongly delete new session | Map `sid`, issuer, session generation, and event timestamp |
+| Event has `sub` but no `sid` | Affects all subject sessions if policy permits | Clear scope in registration/policy, avoid arbitrary fallback |
+| OP signer key rotation | Verification fails if JWKS stale | Trusted JWKS refresh per policy, never fail-open |
+| OP sends JWT with wrong audience | Another RP could misprocess | Strict `aud` check |
+| Excessive OP retries | RP flooded | Rate limits, fast-path dedupe, bounded queues |
+| RP already deleted session | No-op event treated as fatal error | Proper idempotent handling/ack |
 
-### Một response thành công xác nhận điều gì?
+### What does a success response confirm?
 
-RP trả HTTP **200** sau khi đã kiểm event và thực hiện invalidate phù hợp theo contract. Đó là **acknowledgement xử lý notification**, không phải bằng chứng:
+The RP returns HTTP **200** after validating the event and executing invalidation per contract. That is an **acknowledgement of notification processing**, not proof that:
 
-- Mọi session RP khác đã bị logout.
-- OP đã revoke toàn bộ access/refresh token.
-- JWT self-contained không còn được RS offline chấp nhận.
-- User không thể bắt đầu login mới bằng một session/credential khác.
+- All other RP sessions are logged out.
+- The OP revoked all access/refresh tokens.
+- Self-contained JWTs are no longer accepted by offline RSs.
+- The user cannot start a new login using another session/credential.
 
-Với lỗi tạm thời, OP/RP cần quy trình retry và giám sát rõ. Đặc tả logout không tự tạo distributed transaction giữa OP, mọi RP và mọi Resource Server.
+For transient errors, OP/RP need clear retry and monitoring processes. The logout spec does not automatically create a distributed transaction across the OP, every RP, and every Resource Server.
 
-### Thời hạn xử lý và sự kiện đến muộn
+### Processing deadlines and late-arriving events
 
-Một event có `iat` cũ hơn cửa sổ cho phép có thể bị từ chối theo policy để hạn chế replay. Nhưng nếu hạ tầng có retry lâu, cần **quyết định thiết kế cụ thể**: hỗ trợ hàng đợi bảo đảm delivery có kiểm chứng, hoặc session TTL/phương án reconcile; không mở cửa sổ JWT vô hạn chỉ để tiếp nhận mọi event muộn.
+An event whose `iat` is older than the allowed window can be rejected by policy to curb replay. Yet if infrastructure has long retries, make an **explicit design decision**: support verifiable durable delivery queues, or session TTL/reconciliation approaches; never open an infinite JWT window just to accept arbitrarily late events.
 
-## 12. Front-channel có thể bị spoof: threat model và biện pháp phòng vệ
+## 12. Front-channel can be spoofed: threat model and defenses
 
-Front-channel URI phải đủ an toàn khi được gọi từ **một browser bất kỳ**. Không nên mã hóa logic:
+A front-channel URI must be safe when called from **any browser**. Never code logic like:
 
 ~~~text
 GET /oidc/frontchannel-logout?iss=OP-A&sid=O1
@@ -435,57 +435,57 @@ deleteEverySessionWhoseOpSidIs(O1)
 return 200
 ~~~
 
-Vấn đề: bất kỳ attacker nào có thể gửi GET với `iss` và `sid` tự khai. Dù session identifiers khó đoán, chúng có thể bị lộ qua URL log, analytics hoặc debugging. **Không có chữ ký** như back-channel để RP xác định chính OP gửi yêu cầu.
+The issue: any attacker can send GET with self-declared `iss` and `sid`. Even though session identifiers are hard to guess, they can leak in URL logs, analytics, or debugging. There is **no signature** as in back-channel for the RP to verify the OP truly sent the request.
 
-### Phòng vệ theo từng nhu cầu
+### Defenses by requirement
 
-- Nếu dùng browser cookie: chỉ invalidate **đúng session browser đã xác định hợp lệ**, có so correlation/`iss`/`sid` với mapping; lưu ý third-party cookies có thể vắng.
-- Nếu bắt buộc session-specific logout mà cookie không ổn định: dùng **back-channel signed Logout Token** thay vì tin query `sid`.
-- Nếu front-channel chỉ dùng làm **tín hiệu gợi ý**: đánh dấu client-side state cần kiểm lại hoặc điều hướng đến một flow được bảo vệ, không xóa các sessions server khác từ query không xác thực.
-- Giới hạn request rate, tránh phản hồi tiết lộ session nào tồn tại, không trả PII hoặc token.
-- Tách request handler từ browser CSRF-protected local logout; cấu hình CSP, iframe policy cho endpoint cụ thể, không tắt header bảo vệ trên toàn domain.
+- If using browser cookies: invalidate **only the validly identified browser session**, correlating/`iss`/`sid` against the mapping; note third-party cookies may be absent.
+- If session-specific logout is mandatory while cookies are unreliable: use **back-channel signed Logout Tokens** instead of trusting query `sid`.
+- If front-channel is used solely as a **hint signal**: mark client-side state for rechecking or navigate to a protected flow, never deleting other server sessions from unauthenticated queries.
+- Rate-limit requests, avoid responses revealing which sessions exist, and return no PII or tokens.
+- Separate request handlers from browser CSRF-protected local logout; configure endpoint-specific CSP/iframe policies without disabling protection headers domain-wide.
 
-**Điểm cần nhớ:** Kể cả `iss` là một URL HTTPS có vẻ hợp lệ, nó vẫn chỉ là **chuỗi được truyền trong request**, không tự biến HTTP GET thành thông báo được OP ký.
+**Remember:** Even if `iss` looks like a valid HTTPS URL, it is still just a **string passed in the request**—it does not turn an HTTP GET into an OP-signed notification.
 
-### Không có giải pháp “dùng CORS” để chứng thực sender
+### There is no "use CORS" fix to authenticate the sender
 
-CORS áp dụng chủ yếu cho quyền JavaScript từ một origin đọc response từ origin khác. Nó không cung cấp chữ ký hay bảo đảm một request GET/iframe thật sự do OP phát. Khi cần xác thực mạnh và phân vùng session chính xác, **back-channel signed Logout Token** là lựa chọn thích hợp hơn.
+CORS primarily governs whether JavaScript from one origin may read responses from another origin. It provides no signature or guarantee that a GET/iframe request truly originated from the OP. When strong authentication and precise session scoping are required, **back-channel signed Logout Tokens** are the right choice.
 
-## 13. So với RP-Initiated Logout và Session Management
+## 13. Comparing with RP-Initiated Logout and Session Management
 
-**RP-Initiated Logout** trả lời câu hỏi: *“Một RP yêu cầu OP kết thúc phiên SSO thế nào?”* Nó thường bắt đầu từ browser redirect tới `end_session_endpoint`.
+**RP-Initiated Logout** answers: *"How does an RP ask the OP to end an SSO session?"* It usually starts with a browser redirect to `end_session_endpoint`.
 
-**Front-Channel Logout** trả lời: *“OP dùng browser để thông báo các RP về sự kiện logout thế nào?”*
+**Front-Channel Logout** answers: *"How does the OP use the browser to notify RPs of a logout event?"*
 
-**Back-Channel Logout** trả lời: *“OP gửi một sự kiện JWT đã xác thực trực tiếp tới backend RP thế nào?”*
+**Back-Channel Logout** answers: *"How does the OP send an authenticated JWT event directly to an RP backend?"*
 
-**OIDC Session Management** là một cơ chế khác để theo dõi thay đổi trạng thái đăng nhập thông qua các tín hiệu phiên/user agent theo profile; không được nhầm với việc OP gửi Logout Token qua back-channel.
+**OIDC Session Management** is a separate mechanism to monitor login state changes via session/user-agent signals per profile; do not confuse it with the OP sending Logout Tokens over back-channel.
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng bấm logout tại RP A"] --> RP["RP A invalidate local session"]
-    RP --> RI["Có yêu cầu logout OP SSO?"]
-    RI -- "Có" --> OP["RP-Initiated Logout → OP end_session_endpoint"]
-    RI -- "Không" --> END["Chỉ logout RP A"]
-    OP --> F{"OP và RP chọn cơ chế notification"}
-    F -- "Front-channel" --> B["Browser tải RP logout URIs"]
-    F -- "Back-channel" --> C["OP POST signed Logout Tokens tới RP backends"]
-    F -- "Cả hai/khác" --> M["Theo profile thực tế đã đăng ký"]
-    B --> S["RP tự invalidate session tương ứng"]
+    U["User clicks logout at RP A"] --> RP["RP A invalidates local session"]
+    RP --> RI["OP SSO logout requested?"]
+    RI -- "Yes" --> OP["RP-Initiated Logout → OP end_session_endpoint"]
+    RI -- "No" --> END["Logout RP A only"]
+    OP --> F{"OP and RP chosen notification mechanism"}
+    F -- "Front-channel" --> B["Browser loads RP logout URIs"]
+    F -- "Back-channel" --> C["OP POSTs signed Logout Tokens to RP backends"]
+    F -- "Both/other" --> M["Per actual registered profile"]
+    B --> S["RPs invalidate matching sessions"]
     C --> S
     M --> S
-    S --> G["Nếu cần: AS token revocation và RS revocation enforcement riêng"]
+    S --> G["If needed: separate AS token revocation and RS revocation enforcement"]
 ~~~
 
-Sơ đồ này mô tả một **khả năng điều phối**, không phải bảo đảm OP luôn gửi cả hai loại notification. Hệ thống nào được hỗ trợ phụ thuộc OP discovery, RP registration và flow kích hoạt logout.
+This diagram shows an **orchestration possibility**, not a guarantee that the OP always sends both notifications. Which mechanisms are supported depends on OP discovery, RP registration, and the logout trigger flow.
 
-### `post_logout_redirect_uri` khác logout notification URI
+### `post_logout_redirect_uri` differs from logout notification URIs
 
-`post_logout_redirect_uri` là nơi OP có thể trả browser về **sau RP-Initiated Logout**; nó không phải `frontchannel_logout_uri` hoặc `backchannel_logout_uri`. Cả ba cần cấu hình theo profile đúng và không chấp nhận redirect URI từ input tự khai mà không có kiểm registration.
+`post_logout_redirect_uri` is where the OP can return the browser **after RP-Initiated Logout**; it is neither `frontchannel_logout_uri` nor `backchannel_logout_uri`. Configure all three per their profiles and never accept self-declared redirect URIs without registration checks.
 
-## 14. Token revocation: một bước khác với logout notification
+## 14. Token revocation: a different step from logout notifications
 
-Khi RP nhận front/back-channel logout và invalidate RP session, các bearer access token **đã bị sao chép** có thể còn dùng được. OAuth **RFC 7009** cung cấp revocation endpoint để client được phép yêu cầu AS vô hiệu token.
+Even after an RP receives front/back-channel logout and invalidates its RP session, **already-copied** bearer access tokens may still work. OAuth **RFC 7009** provides a revocation endpoint so authorized clients can ask the AS to invalidate tokens.
 
 ~~~http
 POST /oauth2/revoke HTTP/1.1
@@ -496,33 +496,33 @@ Content-Type: application/x-www-form-urlencoded
 token=<url-encoded-refresh-token>&token_type_hint=refresh_token
 ~~~
 
-| Hành động | Đích thực thi | Kết quả |
+| Action | Target of execution | Result |
 |---|---|---|
-| OP kết thúc SSO cookie | OP | Không còn OP SSO session đó |
-| OP phát front-channel GET | Browser tới RP | RP **có thể** invalidate session nếu xác định đúng |
-| OP phát back-channel Logout Token | OP tới RP backend | RP xác minh và invalidate session phù hợp |
-| RP xóa session cookie/server state | RP | Client không dùng RP session cũ |
-| RP revoke refresh token | AS | Refresh token/grant bị vô hiệu theo policy AS |
-| RS kiểm `active=false` hoặc denylist | RS | Access token bị chặn khi RS biết revoke state |
+| OP ends SSO cookie | OP | That OP SSO session is gone |
+| OP triggers front-channel GET | Browser to RP | RP **may** invalidate session if safely identifiable |
+| OP sends back-channel Logout Token | OP to RP backend | RP verifies and invalidates matching sessions |
+| RP deletes session cookie/server state | RP | Client cannot use old RP session |
+| RP revokes refresh token | AS | Refresh token/grant invalidated per AS policy |
+| RS checks `active=false` or denylist | RS | Access token blocked once RS knows revoked state |
 
-**RFC 7009 HTTP 200** có thể được trả ngay cả khi token không tồn tại, để tránh token-validity oracle. Nó không cam kết **mọi RS đã ngừng nhận JWT ngay lập tức**.
+**RFC 7009 HTTP 200** may be returned even when a token does not exist, to avoid a token-validity oracle. It does not promise **every RS immediately stopped accepting JWTs**.
 
-### JWT offline và opaque token
+### Offline JWTs vs. opaque tokens
 
-| Access token | Cách RS kiểm | Sau logout/AS revoke |
+| Access token | How RS verifies | After logout/AS revoke |
 |---|---|---|
-| **Opaque/reference** | Introspection tới AS (có thể cache) | Có thể từ chối sớm theo `active=false`; độ trễ bằng cache/propagation |
-| **JWT offline validation** | Chữ ký/JWKS, issuer, audience, `exp`, scope | Token đã cấp có thể được chấp nhận tới `exp` nếu không có revoke state |
-| **JWT + denylist/introspection** | Kết hợp chữ ký và trạng thái revoke | Có thể chặn sớm nếu RS nhận tín hiệu kịp thời |
-| **Sender-constrained (DPoP/mTLS)** | Token validation và proof/chứng chỉ người gửi | Khó sử dụng bản sao token đơn lẻ, nhưng vẫn cần logout/revoke policy |
+| **Opaque/reference** | Introspection to AS (possibly cached) | Can reject early via `active=false`; delay equals cache/propagation |
+| **Offline JWT validation** | Signature/JWKS, issuer, audience, `exp`, scope | Issued tokens may still be accepted until `exp` without revoke state |
+| **JWT + denylist/introspection** | Combines signature and revocation state | Can block early if RS gets timely signal |
+| **Sender-constrained (DPoP/mTLS)** | Token validation and sender proof/cert | Hard to reuse bare token copy, yet logout/revoke policy still needed |
 
-**Không gọi Logout Token của OIDC là access token**, và không coi việc AS revoke refresh token tự làm mất mọi RP session cookie đang sống. Hai hướng điều phối có thể cùng cần thực hiện tùy chính sách.
+**Never call an OIDC Logout Token an access token**, and never assume AS refresh-token revocation automatically kills active RP session cookies. Both coordination paths may be needed depending on policy.
 
-## 15. Java 17: xử lý back-channel logout bằng event đã xác minh
+## 15. Java 17: handling back-channel logout with verified events
 
-Đoạn code minh họa dưới đây **chỉ xử lý business state sau khi JWT đã được một thư viện OIDC/JWT tin cậy xác minh mật mã**. Không tự xây JWT signature verification, không lấy khóa công khai từ `jku`/`jwk` do attacker tự chỉ định.
+The illustrative code below **processes business state only after a trusted OIDC/JWT library has cryptographically verified the JWT**. Never hand-roll JWT signature verification, and never fetch public keys from attacker-supplied `jku`/`jwk` headers.
 
-Giả định RP có **một OP tin cậy và một client ID**, có session store và cơ chế idempotency/replay guard chung giữa các replica.
+Assume the RP has **one trusted OP and one client ID**, with a shared session store and idempotency/replay guard across replicas.
 
 ~~~java
 import java.time.Clock;
@@ -530,7 +530,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 
-// Được tạo CHỈ sau khi JOSE/OIDC library xác minh JWT.
+// Constructed ONLY after JOSE/OIDC library verifies the JWT.
 record VerifiedLogoutEvent(
     String issuer,
     Set<String> audiences,
@@ -558,15 +558,15 @@ interface TrustedLogoutTokenVerifier {
 }
 
 interface LogoutSessionStore {
-    // Trong MỘT transaction/atomic operation:
+    // In ONE atomic transaction/operation:
     // - deduplicate issuer+RP+jti in a bounded replay window;
-    // - map issuer+RP+sub/sid tới đúng RP session(s);
-    // - nếu sub và sid cùng có, yêu cầu chúng nhất quán;
-    // - invalidate session(s) hợp lệ;
-    // - đánh dấu event đã xử lý trong cùng transaction.
+    // - map issuer+RP+sub/sid to the exact RP session(s);
+    // - if both sub and sid exist, require consistency;
+    // - invalidate valid session(s);
+    // - mark event processed in the same transaction.
     //
-    // DUPLICATE: đã xử lý; idempotent no-op.
-    // NO_MATCH: không có session hợp lệ; không xóa rộng.
+    // DUPLICATE: already processed; idempotent no-op.
+    // NO_MATCH: no valid session; do not delete broadly.
     ApplyResult applyAtomically(VerifiedLogoutEvent event);
 }
 
@@ -627,31 +627,31 @@ final class BackchannelLogoutHandler {
             throw new SecurityException("Expired logout token");
         }
 
-        // Chỉ thao tác session sau tất cả kiểm tra ở trên.
+        // Only mutate sessions after all checks above pass.
         return sessions.applyAtomically(event);
     }
 }
 ~~~
 
-### Những phần production chưa có trong snippet
+### Production parts omitted from the snippet
 
-- `TrustedLogoutTokenVerifier` phải được triển khai bằng **JOSE/OIDC library**, xác minh JWS/JWE theo trust contract, chữ ký, issuer/audience, JSON types, event object, `nonce` vắng, key rotation và algorithm policy. Method `verify()` **không được** chỉ Base64 decode.
-- `BackchannelPolicy` được khởi tạo từ cấu hình **trusted issuer và RP registration**, không lấy từ JWT hoặc HTTP query.
-- `LogoutSessionStore.applyAtomically()` phải kiểm **`issuer+client+sub/sid`** với session thật; chỉ nhận `sid` của đúng issuer, xử lý trường hợp cả `sub`/`sid` không khớp bằng từ chối hoặc không xóa; nên có transaction atomic giữa dedupe và invalidation.
-- `maximumEventAge`, `allowedClockSkew` và TTL dedupe phải được review theo retry/delivery policy. Các giá trị không âm, giới hạn hợp lý.
-- Mã thiếu HTTP handler, TLS/proxy configuration, rate limiting, storage cleanup, distributed tracing, privacy/audit, secure retry and cancellation. Không dùng làm API production nguyên xi.
+- `TrustedLogoutTokenVerifier` must be backed by a **JOSE/OIDC library**, verifying JWS/JWE per trust contract, signatures, issuer/audience, JSON types, event objects, absent `nonce`, key rotation, and algorithm policy. `verify()` **must never** just Base64-decode.
+- `BackchannelPolicy` must be initialized from **trusted issuer and RP registration** config, never read from JWTs or HTTP queries.
+- `LogoutSessionStore.applyAtomically()` must validate **`issuer+client+sub/sid`** against real sessions; accept `sid` only for the matching issuer, reject or skip deletion if `sub`/`sid` conflict, and keep dedupe and invalidation atomic.
+- `maximumEventAge`, `allowedClockSkew`, and dedupe TTL must be reviewed against retry/delivery policies—non-negative and reasonably bounded.
+- The snippet lacks HTTP handlers, TLS/proxy config, rate limiting, storage cleanup, distributed tracing, privacy/auditing, and secure retries/cancellation. Do not deploy verbatim as a production API.
 
-**Tại sao dedupe + session invalidation phải nguyên tử?**
+**Why must dedupe + session invalidation be atomic?**
 
 ~~~text
-SAI:
+WRONG:
   mark jti=J1 processed
   crash before invalidating RP session S1
   OP retries J1
   handler sees processed -> ignores
   S1 remains active
 
-ĐÚNG:
+RIGHT:
   transaction:
     verify jti not yet processed
     invalidate matching RP sessions
@@ -659,21 +659,21 @@ SAI:
   commit atomically
 ~~~
 
-Với Redis + SQL khác nhau, một transaction đơn lẻ có thể không khả dụng; khi đó thiết kế **idempotent state transition, outbox/inbox, reconciliation** và retry có kiểm soát thay vì giả vờ có atomicity giữa hai hệ thống.
+Across separate Redis + SQL stores, a single ACID transaction may be unavailable; in that case, design **idempotent state transitions, outbox/inbox, reconciliation**, and controlled retries instead of pretending atomicity spans two systems.
 
-## 16. Spring Security: cấu hình phiên và tích hợp logout endpoint
+## 16. Spring Security: session configuration and logout endpoint integration
 
-Với một Spring Boot 3 / Spring Security 6 RP, thông thường ứng dụng đã có **`SecurityFilterChain`, OAuth2 Login/OIDC client registration và session handling**. Hãy giữ ranh giới:
+In a Spring Boot 3 / Spring Security 6 RP, the application normally already has a **`SecurityFilterChain`, OAuth2 Login/OIDC client registrations, and session handling**. Maintain clear boundaries:
 
-1. **Local logout:** dùng Spring Security logout handler để invalidate `HttpSession`/SecurityContext và xóa cookie phù hợp; bảo vệ CSRF cho browser POST.
-2. **RP-Initiated Logout:** nếu cần OP SSO logout, có thể dùng `OidcClientInitiatedLogoutSuccessHandler` theo metadata `end_session_endpoint` và `post_logout_redirect_uri` đã đăng ký.
-3. **Front-channel:** endpoint GET riêng, không tái sử dụng `/logout` mở cho mọi GET; chỉ xử lý những RP session mà request có thể xác định **an toàn**.
-4. **Back-channel:** endpoint POST riêng, nhận form `logout_token`, xác minh Logout Token đầy đủ và invalidate session store theo `issuer/sub/sid`.
-5. **AS token revocation:** adapter riêng gửi RFC 7009 request qua HTTPS/client authentication khi chính sách yêu cầu.
+1. **Local logout:** use Spring Security logout handlers to invalidate `HttpSession`/SecurityContext and delete matching cookies; enforce CSRF on browser POSTs.
+2. **RP-Initiated Logout:** if OP SSO logout is needed, use `OidcClientInitiatedLogoutSuccessHandler` with `end_session_endpoint` metadata and registered `post_logout_redirect_uri`.
+3. **Front-channel:** dedicated GET endpoint, never reopening `/logout` to arbitrary GETs; handle only RP sessions that the request can **safely** identify.
+4. **Back-channel:** dedicated POST endpoint accepting form `logout_token`, fully verifying the Logout Token and invalidating the session store by `issuer/sub/sid`.
+5. **AS token revocation:** separate adapter sending RFC 7009 requests over HTTPS with client authentication when required by policy.
 
-### Mã giả wiring cho back-channel endpoint
+### Illustrative wiring pseudocode for back-channel endpoint
 
-Đây là **minh họa interface Spring MVC**, không phải cấu hình Spring Security back-channel hoàn chỉnh:
+This is a **Spring MVC interface illustration**, not a complete Spring Security back-channel configuration:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -697,22 +697,22 @@ final class OidcBackchannelController {
             @RequestParam("logout_token") String logoutToken) {
 
         handler.handle(logoutToken);
-        // Không ghi log JWT hoặc session identifiers nhạy cảm.
+        // Never log JWTs or sensitive session identifiers.
         return ResponseEntity.ok().build();
     }
 }
 ~~~
 
-**Cảnh báo cấu hình bảo mật:**
+**Security configuration warnings:**
 
-- Endpoint này là **server-to-server**, thường **không có CSRF token của browser**; có thể cần **CSRF exception có phạm vi chính xác tới path/method này**, không tắt CSRF toàn bộ ứng dụng. Cách ngoại lệ và xác thực được áp dụng tùy phiên bản Spring/profile.
-- Nếu filter chain mặc định bắt browser session login mới tới được endpoint, OP sẽ bị chặn. Endpoint cần được phép nhận HTTP request **nhưng phải kiểm JWT trước khi làm thay đổi session**. “`permitAll()` ở network layer” không đồng nghĩa tin mọi POST.
-- Nếu Spring Security phiên bản đang dùng có **tích hợp OIDC back-channel logout được hỗ trợ**, ưu tiên framework/SDK đã được cập nhật thay vì tự viết kiểm JWT. Cần xác nhận chính xác contract và cấu hình phiên bản tại môi trường triển khai.
-- Giới hạn request size, content type, rate/connection limits và không phản hồi thông tin về subject/session cho caller.
-- Khi ứng dụng có nhiều replica, session store **phải chia sẻ được** hoặc cơ chế invalidation phát tới node sở hữu session; invalidate chỉ trên memory của node nhận POST có thể bỏ sót phiên ở node khác.
-- Nếu có cả logout local và back-channel, logic session termination cần idempotent, nhưng **không** cho front-channel GET mạo danh back-channel POST có JWT.
+- This endpoint is **server-to-server** and normally **has no browser CSRF token**; it may require a **narrowly scoped CSRF exception for this exact path/method**, never disabling CSRF across the entire app. How exceptions and auth apply depends on Spring version/profile.
+- If the default filter chain requires a browser login session to reach the endpoint, the OP will be blocked. The endpoint must permit incoming HTTP requests **while validating the JWT before modifying any session**. "`permitAll()` at the network layer" does not mean trusting arbitrary POSTs.
+- If your Spring Security version provides **supported built-in OIDC back-channel logout integration**, prefer the maintained framework/SDK over writing custom JWT verification. Verify the exact contract and version configuration in your deployment environment.
+- Enforce request size limits, content types, rate/connection limits, and never leak subject/session info back to callers.
+- With multiple replicas, the session store **must be shared** or invalidations broadcast to owning nodes; invalidating only in-memory on the node receiving the POST can leave sessions alive on other nodes.
+- When supporting both local and back-channel logout, session termination logic should be idempotent, yet **never** allow front-channel GET to impersonate a JWT-backed back-channel POST.
 
-### Front-channel handler không nên nhận `sid` như quyền admin
+### Front-channel handler must not accept `sid` as admin authority
 
 ~~~text
 Bad:
@@ -726,17 +726,17 @@ Better:
   otherwise no broad delete; rely on signed back-channel
 ~~~
 
-Việc endpoint GET có `permitAll()` theo Spring Security không phải bằng chứng OP đứng sau request. **Front-channel protocol không bảo đảm cryptographic authentication cho URL query theo mặc định.**
+Having `permitAll()` on the GET endpoint in Spring Security is no proof the OP is behind the request. **The front-channel protocol provides no cryptographic authentication for URL queries by default.**
 
-## 17. Đồng bộ nhiều tab, nhiều thiết bị và nhiều issuer
+## 17. Synchronizing multiple tabs, multiple devices, and multiple issuers
 
-### Một browser, hai tab cùng RP
+### One browser, two tabs on the same RP
 
-Nếu RP session cookie dùng chung giữa các tab, khi session server-side bị invalidate, **request kế tiếp** từ mỗi tab sẽ bị từ chối theo session store. Nhưng giao diện của tab không hoạt động có thể vẫn hiển thị trang cũ trong memory cho tới khi có request.
+If tabs share an RP session cookie, once the server-side session is invalidated, **the next request** from either tab is rejected per the session store. Still, an inactive tab's UI may keep showing an old page in memory until a request runs.
 
-Ứng dụng có thể dùng browser **BroadcastChannel** hoặc cơ chế client-side notification khác để cập nhật UI giữa các tab thuộc cùng origin. Đây chỉ là **UX synchronization**; quyền truy cập API phải được backend/RS thực thi, không dựa vào tab đã nhận thông báo hay chưa.
+The application can use browser **`BroadcastChannel`** or other client-side notifications to refresh UI across same-origin tabs. This is purely **UX synchronization**; API access must be enforced by the backend/RS regardless of whether a tab received the notification.
 
-### Hai thiết bị có OP `sid` khác nhau
+### Two devices with different OP `sid`s
 
 ~~~text
 Laptop browser: OP sid=O1, RP session=S1
@@ -744,61 +744,61 @@ Phone browser:  OP sid=O2, RP session=S2
 
 Logout Token with sid=O1:
   Invalidate S1.
-  Keep S2 nếu chính sách là logout phiên O1.
+  Keep S2 if policy is to log out session O1.
 
 Logout Token with only sub=An:
-  Có thể invalidate cả S1 và S2 theo RP/OP profile,
-  nếu RP chấp nhận subject-wide logout.
+  May invalidate both S1 and S2 per RP/OP profile,
+  if RP accepts subject-wide logout.
 ~~~
 
-Không được tuyên bố “logout all devices” nếu OP chỉ phát một event cho `sid=O1` và RP chưa có cơ chế xử lý những sessions còn lại.
+Never claim "log out all devices" if the OP only emits an event for `sid=O1` and the RP has no handling for remaining sessions.
 
-### Nhiều issuer
+### Multiple issuers
 
 ~~~text
 OP-A: issuer=https://login-a.example.test, sub=42, sid=A1
 OP-B: issuer=https://login-b.example.test, sub=42, sid=B1
 
 Logout Token signed by OP-A:
-  RP chỉ invalidates sessions linked to OP-A.
-  OP-B session không bị ảnh hưởng nếu không có policy hợp pháp riêng.
+  RP only invalidates sessions linked to OP-A.
+  OP-B session stays untouched absent separate legitimate policy.
 ~~~
 
-**`sub` không phải global user ID.** Multi-tenant/multi-issuer RP phải quản lý chính sách trust, issuer mapping, key set và session index cẩn thận. Kẻ chiếm một OP registration hoặc endpoint không được điều khiển phiên của OP khác.
+**`sub` is not a global user ID.** Multi-tenant/multi-issuer RPs must manage trust policies, issuer mappings, key sets, and session indexes carefully. Compromising one OP registration or endpoint must never control sessions of another OP.
 
-## 18. Metrics, audit và khắc phục sự cố delivery
+## 18. Metrics, auditing, and troubleshooting delivery issues
 
-| Signal | Mục đích | Lưu ý bảo mật |
+| Signal | Purpose | Security note |
 |---|---|---|
-| `oidc_frontchannel_request_total` | Browser có tải notification URI không | Không log raw `sid`/query nhạy cảm |
-| `oidc_frontchannel_session_match_total` | Có session context đủ tin cậy để invalidate không | Không coi request count là số phiên đã logout |
-| `oidc_backchannel_received_total` | OP đã gửi Logout Token tới RP | Phân loại issuer/client registration đã xác minh |
-| `oidc_logout_jwt_invalid_total` | Chữ ký/iss/aud/events/nonce sai | Không log raw JWT |
-| `oidc_logout_event_duplicate_total` | OP retry hoặc event replay | Dedupe theo `jti` trong audit store có ACL |
-| `oidc_backchannel_delivery_lag_seconds` | Độ trễ từ `iat` tới xử lý | Có clock-skew policy |
-| `rp_sessions_invalidated_total` | Session thực sự đã bị vô hiệu | Không lộ user/session ID trong metrics label |
-| `oidc_logout_no_matching_session_total` | Không có session để hủy | Có thể bình thường khi session đã hết hạn |
-| `oauth_revoke_requested_total` | Yêu cầu RFC7009 gửi AS | Không suy RS đã từ chối token |
-| `rs_revocation_propagation_seconds` | Thời gian API ngừng chấp nhận token revoked | Đo riêng theo API/AS/token profile |
+| `oidc_frontchannel_request_total` | Whether browsers loaded the notification URI | Never log raw `sid`/sensitive queries |
+| `oidc_frontchannel_session_match_total` | Whether trusted session context allowed invalidation | Do not equate request count with logged-out sessions |
+| `oidc_backchannel_received_total` | OP delivered Logout Tokens to RP | Group by verified issuer/client registration |
+| `oidc_logout_jwt_invalid_total` | Invalid signature/iss/aud/events/nonce | Never log raw JWTs |
+| `oidc_logout_event_duplicate_total` | OP retries or event replays | Dedupe by `jti` in ACL-protected audit store |
+| `oidc_backchannel_delivery_lag_seconds` | Latency from `iat` to processing | Apply clock-skew policy |
+| `rp_sessions_invalidated_total` | Sessions actually invalidated | Never expose user/session IDs in metric labels |
+| `oidc_logout_no_matching_session_total` | No session found to terminate | Normal if session already expired |
+| `oauth_revoke_requested_total` | RFC 7009 requests sent to AS | Do not infer RS rejected tokens |
+| `rs_revocation_propagation_seconds` | Time until APIs reject revoked tokens | Measure per API/AS/token profile |
 
-### Hai loại sự cố phải chẩn đoán riêng
+### Two incidents to diagnose separately
 
-**Sự cố A — OP logout nhưng tab RP vẫn dùng được session:**
+**Incident A — OP logged out, yet an RP tab keeps using its session:**
 
-- Kiểm RP đã đăng ký logout URI đúng chưa.
-- Với front-channel, xem browser có tải iframe không, cookie SameSite/third-party restrictions, CSP frame policy và network.
-- Với back-channel, kiểm HTTP POST đến RP, JWT validation, mapping issuer/sub/sid, session store và xử lý event trùng.
-- Kiểm RP invalidate **session server-side**, không chỉ gửi Set-Cookie xóa cookie một tab.
+- Check whether the RP registered the right logout URI.
+- For front-channel, check if the browser loaded the iframe, SameSite/third-party cookie blocks, CSP frame policy, and network.
+- For back-channel, inspect HTTP POSTs to the RP, JWT validation, issuer/sub/sid mapping, session store, and duplicate event handling.
+- Check whether the RP invalidated **the session server-side**, not just sending Set-Cookie in one tab.
 
-**Sự cố B — RP logout thành công nhưng access token vẫn gọi API được:**
+**Incident B — RP logout succeeded, yet an access token still calls APIs:**
 
-- Kiểm AS đã revoke access/refresh token hoặc grant đúng policy chưa.
-- Kiểm RS dùng JWT offline, introspection cache hay denylist; measured revocation lag có đáp ứng SLO không.
-- Xác định token là Bearer hay sender-constrained, audience/scope còn hiệu lực và token đã được attacker copy trước logout hay không.
+- Check if the AS revoked the access/refresh token or grant per policy.
+- Check whether the RS uses offline JWTs, introspection caches, or denylists; does measured revocation lag meet SLO?
+- Verify whether tokens are Bearer or sender-constrained, whether audience/scope remain valid, and whether an attacker copied the token before logout.
 
-Không dùng sự thành công của **front/back-channel logout** để kết luận vấn đề **token revocation** đã được giải quyết.
+Never use the success of **front/back-channel logout** to conclude that **token revocation** has been solved.
 
-### Nhật ký an toàn
+### Safe logging
 
 ~~~text
 GOOD:
@@ -811,174 +811,174 @@ GOOD:
 
 BAD:
   logout_token=<raw-jwt>
-  sid=<raw-op-session-id> trong metrics công khai
-  sub/email/tenant PII trong tracing không có ACL
+  sid=<raw-op-session-id> in public metrics
+  sub/email/tenant PII in tracing without ACLs
   refresh_token=<raw-token>
   Authorization: Bearer <raw-access-token>
 ~~~
 
-## 19. Ma trận kiểm thử front-channel và back-channel
+## 19. Front-channel and back-channel test matrix
 
-Giả định hệ thống:
+System assumptions:
 
 ~~~text
-Issuer OP: https://login.example.test
+OP Issuer: https://login.example.test
 RP A: invoice-web, https://invoice.example.test
 RP B: reports-web, https://reports.example.test
 RP session A: S1 (sub=An, OP sid=O1)
 RP session B: S2 (sub=An, OP sid=O1)
-RP khác user: S3 (sub=Bình, OP sid=O3)
-JWT Logout Token: expected aud=invoice-web ở RP A
+Other user RP: S3 (sub=Binh, OP sid=O3)
+Logout Token JWT: expected aud=invoice-web at RP A
 Invoice API audience: invoice-api
 ~~~
 
-| Ca kiểm thử | Thiết lập | Kết quả kỳ vọng |
+| Test case | Setup | Expected result |
 |---|---|---|
-| **Front-channel hợp lệ có cookie** | Browser tải URI, RP xác định đúng S1 | Invalidate S1, không xóa S3 |
-| **Front-channel thiếu cookie** | Browser chặn third-party cookie | Không xóa hàng loạt từ `sid` tự khai |
-| **Front-channel SameSite=Lax** | Cross-site iframe không gửi cookie | Phát hiện giới hạn UX; không báo guaranteed logout |
-| **Frame bị CSP chặn** | Browser không tải RP iframe | Phát hiện delivery failure và fallback theo thiết kế |
-| **Front-channel query giả** | Attacker gửi `iss`/`sid` | Không dùng query làm proof để xóa session khác |
-| **Front-channel GET lặp** | Browser tải URI hai lần | Idempotent, không ảnh hưởng session khác |
-| **Front-channel logout CSRF** | Website ngoài nhúng URI như ảnh | Không thể xóa toàn bộ phiên theo query không ký |
-| **Front-channel `iss` sai** | Issuer không match session | Không invalidate session tin cậy |
-| **Front-channel `sid` sai** | Session ID không thuộc cookie session | Không invalidate session khác |
-| **Front-channel network outage** | RP A không phản hồi iframe | RP A có thể còn session; phải có fallback/SLO phù hợp |
-| **Back-channel valid JWS** | Signed Logout Token, claims đúng | Invalidate RP session tương ứng |
-| **Không có `logout_token`** | POST form thiếu param | Từ chối request, không thay state |
-| **Form token lặp** | POST hai `logout_token` | Không dùng một token tùy ý; reject ambiguous request |
-| **JWT malformed** | Không đủ cấu trúc JWT/JWE | Từ chối |
-| **JWT alg=none** | Unsigned logout token | Từ chối |
-| **JWT ký bằng attacker key** | `kid` trông đúng nhưng key lạ | Từ chối, không fetch JWKS từ token-supplied URL |
-| **JWT OP key rotation** | Chữ ký key mới trong trusted JWKS | Thực hiện trusted refresh/verify theo policy |
-| **`iss` không khớp** | Logout Token từ issuer khác | Từ chối |
-| **`aud` hướng tới RP B** | RP A nhận token `aud=reports-web` | Từ chối dù chữ ký hợp lệ |
-| **Thiếu `iat`** | Logout Token không có thời điểm | Từ chối |
-| **`iat` quá cũ** | Replay sau policy window | Từ chối/reconcile theo thiết kế |
-| **`iat` tương lai bất thường** | Vượt clock skew | Từ chối |
-| **Thiếu `jti`** | Không định danh event | Từ chối |
-| **Duplicate `jti`** | OP retry cùng token | Idempotent, không double-invalidate |
-| **Thiếu `events`** | Không có backchannel-logout marker | Từ chối |
-| **Sai event URI** | `events` chứa event loại khác | Từ chối |
-| **`events` value sai** | Value không đúng JSON object theo profile | Từ chối |
-| **Có `nonce`** | Logout Token chứa nonce | Từ chối theo profile |
-| **Thiếu cả `sub` và `sid`** | Không xác định user/session | Từ chối |
-| **Chỉ có `sid`** | Session-specific event hợp lệ | Invalidate đúng session O1 của issuer |
-| **Chỉ có `sub`** | OP gửi subject-wide logout | Invalidate các sessions đúng issuer+subject theo policy |
-| **Session-required thiếu sid** | RP registration yêu cầu sid | Từ chối event không đủ thông tin |
-| **Cả `sub`/`sid` mâu thuẫn** | sid O1 thuộc An, sub=Bình | Không invalidate session nào; alert |
-| **Issuer trùng sub khác user** | OP-A và OP-B đều dùng sub=42 | Không cross-issuer invalidate |
-| **No matching session** | RP session đã hết hạn | Safe no-op và audit theo policy |
-| **RP chết sau khi nhận event** | Invalidate chưa commit | Retry không bị mất do mark jti trước session |
-| **Hai node RP xử lý cùng event** | Concurrent delivery | Atomic idempotency, không xóa session ngoài scope |
-| **JWT access token vẫn hợp lệ** | RP logout, RS offline kiểm chữ ký | Đo tồn tại acceptance tới expiry nếu không revoke state |
-| **Opaque access token revoked** | RS introspection active=false | RS từ chối |
-| **Replay bearer token** | Attacker copy access token trước logout | Logout token không ngăn bearer reuse nếu RS không revoke |
-| **Logout vs new login race** | OP gửi event muộn sau user có session mới | Mapping sid/generation không xóa nhầm session mới |
-| **401 từ introspection AS** | RS credential lỗi | Fail closed; không coi RP logout làm token active |
-| **Log/telemetry** | Kiểm HTTP logs, APM, errors | Không có raw logout_token/access/refresh token |
+| **Valid front-channel with cookie** | Browser loads URI, RP identifies S1 properly | Invalidates S1, keeps S3 |
+| **Front-channel missing cookie** | Browser blocks third-party cookie | Does not bulk-delete from self-asserted `sid` |
+| **Front-channel SameSite=Lax** | Cross-site iframe omits cookie | Detects UX limit; does not claim guaranteed logout |
+| **Frame blocked by CSP** | Browser refuses to load RP iframe | Detects delivery failure and triggers designed fallback |
+| **Front-channel forged query** | Attacker sends `iss`/`sid` | Does not treat query as proof to delete other sessions |
+| **Repeated front-channel GET** | Browser loads URI twice | Idempotent, leaves other sessions intact |
+| **Front-channel logout CSRF** | External site embeds URI as image | Cannot wipe all sessions via unsigned query |
+| **Front-channel wrong `iss`** | Issuer does not match session | Does not invalidate trusted session |
+| **Front-channel wrong `sid`** | Session ID does not belong to cookie session | Does not invalidate other sessions |
+| **Front-channel network outage** | RP A fails to answer iframe | RP A may keep session; needs proper fallback/SLO |
+| **Back-channel valid JWS** | Signed Logout Token, valid claims | Invalidates matching RP session |
+| **Missing `logout_token`** | POST form omits parameter | Rejects request, no state change |
+| **Duplicate form token** | POST carries two `logout_token` params | Does not pick one arbitrarily; rejects ambiguous request |
+| **Malformed JWT** | Invalid JWT/JWE structure | Rejects |
+| **JWT alg=none** | Unsigned logout token | Rejects |
+| **JWT signed with attacker key** | `kid` looks right yet untrusted key | Rejects; never fetches JWKS from token-supplied URL |
+| **JWT OP key rotation** | Signed by new key in trusted JWKS | Performs trusted refresh/verify per policy |
+| **Mismatched `iss`** | Logout Token from another issuer | Rejects |
+| **`aud` targeting RP B** | RP A receives `aud=reports-web` token | Rejects despite valid signature |
+| **Missing `iat`** | Logout Token lacks issuance time | Rejects |
+| **Stale `iat`** | Replay past policy window | Rejects/reconciles per design |
+| **Unusual future `iat`** | Exceeds clock skew | Rejects |
+| **Missing `jti`** | No event identifier | Rejects |
+| **Duplicate `jti`** | OP retries same token | Idempotent, no double-invalidation |
+| **Missing `events`** | Lacks backchannel-logout marker | Rejects |
+| **Wrong event URI** | `events` holds another event type | Rejects |
+| **Wrong `events` value** | Value is not empty JSON object per profile | Rejects |
+| **Contains `nonce`** | Logout Token includes nonce | Rejects per profile |
+| **Missing both `sub` and `sid`** | Cannot identify user/session | Rejects |
+| **`sid` only** | Valid session-specific event | Invalidates exact session O1 of issuer |
+| **`sub` only** | OP sends subject-wide logout | Invalidates sessions matching issuer+subject per policy |
+| **Session-required missing sid** | RP registration requires sid | Rejects under-specified event |
+| **Conflicting `sub`/`sid`** | sid O1 belongs to An, sub=Binh | Invalidates no session; alerts |
+| **Same sub across issuers** | OP-A and OP-B both use sub=42 | No cross-issuer invalidation |
+| **No matching session** | RP session already expired | Safe no-op and audit per policy |
+| **RP crashes after receiving event** | Invalidation uncommitted | Retry is not lost due to marking jti before session |
+| **Two RP nodes process same event** | Concurrent delivery | Atomic idempotency, no out-of-scope session deletion |
+| **JWT access token stays valid** | RP logs out, RS verifies signature offline | Documents acceptance window until expiry without revoke state |
+| **Opaque access token revoked** | RS introspection active=false | RS rejects |
+| **Bearer token replay** | Attacker copies access token before logout | Logout token does not stop bearer reuse if RS lacks revocation |
+| **Logout vs. new login race** | OP sends late event after user gets new session | sid/generation mapping avoids deleting new session |
+| **401 from AS introspection** | RS credential error | Fails closed; never lets RP logout make token active |
+| **Logs/telemetry** | Inspect HTTP logs, APM, errors | Zero raw logout_token/access/refresh tokens |
 
-### Test concurrency mà unit test tuần tự dễ bỏ sót
+### Concurrency tests missed by sequential unit tests
 
 ~~~text
-T0: OP gửi event J1 cho session S1.
-T1: RP-1 bắt đầu validate J1.
-T2: RP-2 cũng nhận J1 do OP retry.
-T3: RP-1 invalidate S1, mark J1 consumed.
-T4: RP-2 kiểm jti đã xử lý, kết thúc idempotent.
+T0: OP sends event J1 for session S1.
+T1: RP-1 starts validating J1.
+T2: RP-2 also receives J1 from OP retry.
+T3: RP-1 invalidates S1, marks J1 consumed.
+T4: RP-2 sees jti already processed, exits idempotently.
 
 Assert:
   S1 inactive.
   S2/S3 unaffected unless same target scope.
   jti processed exactly once as a state transition.
-  No path can mark J1 done but leave S1 active due crash.
+  No path can mark J1 done while leaving S1 active after a crash.
 ~~~
 
-## 20. Bài tập tình huống: browser chặn iframe, OP gửi lại Logout Token
+## 20. Case exercises: browser blocks iframes, OP resends Logout Token
 
-An dùng cùng OP để đăng nhập Invoice Web và Report Portal. OP kết thúc SSO và cố dùng front-channel để thông báo, nhưng Safari/trình duyệt bảo vệ quyền riêng tư chặn third-party cookies trong iframe. Sau đó OP gửi back-channel notification cho Invoice Web, nhưng request đầu timeout.
+An uses the same OP to log into Invoice Web and Report Portal. The OP ends SSO and tries front-channel notification, yet Safari/a privacy-focused browser blocks third-party cookies in iframes. The OP then sends a back-channel notification to Invoice Web, whose first request times out.
 
-**Câu 1. OP đã logout SSO thì có chắc Invoice Web và Report Portal cùng logout không?**
+**Q1. Once the OP logs out SSO, are Invoice Web and Report Portal guaranteed to log out too?**
 
-**Không.** OP kết thúc phiên OP; các RP chỉ logout khi nhận và xử lý notification, hoặc có chính sách session expiry/revalidation riêng. Front-channel có thể không xác định được session do cookie bị chặn.
+**No.** The OP ends the OP session; RPs only log out when they receive and process notifications, or enforce separate session expiry/revalidation policies. Front-channel may fail to identify sessions due to blocked cookies.
 
-**Câu 2. RP có thể lấy `sid` từ query front-channel, tìm tất cả session có sid đó rồi xóa không?**
+**Q2. Can the RP read `sid` from the front-channel query, look up all sessions with that sid, and delete them?**
 
-**Không được tin query tùy ý làm bằng chứng xác thực.** Nếu không có browser session context phù hợp, cần back-channel đã ký hoặc cơ chế bảo vệ khác; không biến endpoint GET thành công cụ logout DoS.
+**Never trust arbitrary queries as authentication proof.** Without a valid browser session context, signed back-channel or other protections are needed; never turn a GET endpoint into a logout DoS tool.
 
-**Câu 3. Back-channel request đầu đã vô hiệu S1 nhưng OP timeout, rồi retry cùng `jti` thì sao?**
+**Q3. The first back-channel request invalidated S1, yet the OP timed out and retried the same `jti`. What now?**
 
-RP nên trả kết quả idempotent cho event đã xử lý, **không** xóa thêm sessions ngoài scope và không làm thất bại chỉ vì notification trùng.
+The RP should return an idempotent outcome for the already-processed event, **not** delete extra out-of-scope sessions and not fail merely because the notification arrived twice.
 
-**Câu 4. Nếu RP lưu “J1 processed” trước khi cập nhật session và crash giữa hai thao tác?**
+**Q4. What if the RP saved "J1 processed" before updating the session and crashed in between?**
 
-Đó là lỗi: OP retry sẽ bị bỏ qua dù S1 vẫn active. Dedupe và invalidation cần atomic hoặc một mô hình có retry/recovery đáng tin.
+That is a bug: OP retries would be skipped while S1 stayed active. Deduplication and invalidation must be atomic or use a reliable retry/recovery pattern.
 
-**Câu 5. RP A nhận JWT có chữ ký OP đúng nhưng `aud=reports-web`. Có được xử lý không?**
+**Q5. RP A receives a JWT with a valid OP signature, yet `aud=reports-web`. Should it process it?**
 
-Không, vì Logout Token được phát cho **RP B**, không cho RP A. Phải kiểm audience đúng client registration của endpoint.
+No, because the Logout Token was issued for **RP B**, not RP A. Audience must be checked against the endpoint's exact client registration.
 
-**Câu 6. Event có `sub=An` và `sid=O2`, nhưng session O2 thuộc Bình. Có được chọn sub hoặc sid để xóa?**
+**Q6. An event has `sub=An` and `sid=O2`, yet session O2 belongs to Binh. Should it pick sub or sid to delete?**
 
-Không. Hai định danh mâu thuẫn; RP phải từ chối/không áp event để tránh xóa sai tài khoản và điều tra mapping.
+No. The two identifiers conflict; the RP must reject/ignore the event to avoid deleting the wrong account and investigate the mapping.
 
-**Câu 7. Sau khi RP A invalidate S1, token bearer A1 bị attacker sao chép có thể còn dùng tại Invoice API không?**
+**Q7. After RP A invalidates S1, can bearer token A1 copied by an attacker still work at Invoice API?**
 
-Có thể, đặc biệt khi RS kiểm JWT offline và `exp` còn thời hạn. Logout notification không thay token revocation ở AS và kiểm trạng thái revoke tại RS.
+Yes, especially if the RS verifies JWTs offline and `exp` has not passed. Logout notifications do not replace token revocation at the AS and revocation checks at the RS.
 
-**Câu 8. Nếu Report Portal dùng `sub` từ issuer khác trùng `sub` của An thì sao?**
+**Q8. What if Report Portal uses a `sub` from another issuer that collides with An's `sub`?**
 
-Không được gộp. Subject phải được phân biệt theo **`issuer + sub`**; event của OP-A không xóa session thuộc OP-B.
+Never merge them. Subjects must be scoped by **`issuer + sub`**; an OP-A event must never delete an OP-B session.
 
-**Câu 9. Front-channel có cần mở CORS “*” để browser tải iframe không?**
+**Q9. Does front-channel require opening CORS `*` so the browser can load iframes?**
 
-Không. CORS không phải công cụ chứng thực logout URI và không giải quyết third-party cookie blocking. Cần hiểu browser navigation/embedding, cookie attributes và frame policy đúng context.
+No. CORS does not authenticate logout URIs and does not solve third-party cookie blocking. Address browser navigation/embedding, cookie attributes, and frame policies properly.
 
-**Câu 10. Nếu sản phẩm hứa “Đăng xuất mọi thiết bị ngay lập tức”, chỉ dùng hai logout protocols có đủ không?**
+**Q10. If a product promises "Immediate logout across all devices", are the two logout protocols alone sufficient?**
 
-Không. Cần xác định phạm vi OP/RP sessions, multi-device coverage, revocation refresh/access grants, khả năng RS chặn token đã cấp, sự kiện chưa delivery và **SLO đo được**.
+No. You must define OP/RP session scope, multi-device coverage, refresh/access grant revocation, RS ability to reject issued tokens, undelivered events, and **measurable SLOs**.
 
-## 21. Checklist triển khai OIDC logout trong production
+## 21. Production OIDC logout deployment checklist
 
-1. **Phân biệt phạm vi:** Hệ thống có định nghĩa rõ local RP logout, OP SSO logout, federated RP notifications và OAuth token revocation?
-2. **Registration đúng profile:** `frontchannel_logout_uri`/`backchannel_logout_uri`/`*_session_required` đã được OP/RP đồng ý; discovery metadata khớp?
-3. **Endpoint HTTPS và trust:** Logout URI là endpoint RP kiểm soát, không mở redirect/SSRF, không cho caller tự thay issuer/JWKS?
-4. **Front-channel hạn chế được ghi rõ:** Browser iframe, third-party cookies, SameSite và CSP có thể làm notification không tới hoặc thiếu session cookie?
-5. **Front-channel không tin query như chữ ký:** `iss`/`sid` qua GET được kiểm context, không thể xóa session khác chỉ bằng giá trị tự khai?
-6. **Tách local/logout notification endpoints:** `POST /logout` cho user với CSRF protection; `GET frontchannel` riêng; `POST backchannel` có JWT validation?
-7. **Back-channel đúng HTTP format:** OP gửi form `logout_token` tới registered backend endpoint, có giới hạn request size/content type?
-8. **JWT verify thực sự:** Chữ ký/alg/key từ OP trusted, không nhận `alg=none` hay `jku`/JWKS do token tự chọn?
-9. **Các claims bắt buộc:** Kiểm `iss`, `aud`, `iat`, `jti`, `events` đúng schema?
-10. **Định danh session:** Ít nhất `sub` hoặc `sid`; nếu registration yêu cầu `sid` thì không chấp nhận thiếu?
-11. **Không có `nonce`:** Logout Token bị từ chối nếu có nonce; không nhầm với ID token hoặc access token?
-12. **Tính nhất quán `sub`/`sid`:** Khi cả hai có mặt, RP bảo đảm chúng chỉ cùng session/subject đã được xác minh?
-13. **Issuer/tenant isolation:** Subject và OP sid được index cùng issuer, RP client/tenant context; không xóa chéo nhiều OP/users?
-14. **Dedupe và atomicity:** `jti` chống xử lý trùng/replay, session invalidation và event marking không mất do crash/race giữa replicas?
-15. **Sự kiện tới trễ:** `iat` window, `exp` nếu có, session generation và mapping sid không khiến user vừa login lại bị logout nhầm?
-16. **Delivery/availability:** OP/RP có retry, audit, monitoring, TTL/fallback và reconciliation phù hợp khi notification thất bại?
-17. **Phiên thực sự bị vô hiệu:** Backend RP session store từ chối session handle cũ, không chỉ xóa cookie UI/browser?
-18. **Token lifecycle xử lý riêng:** Refresh token/grant có bị revoke theo policy? Access token bị RS từ chối đúng revocation SLO?
-19. **JWT/opaque được phân biệt:** JWT RS offline có thể còn hợp lệ tới `exp`; opaque/introspection phụ thuộc cache và AS availability?
-20. **Không lộ tokens trong log:** Raw `logout_token`, ID/access/refresh token và `sid` nhạy cảm không đưa vào URL logs, APM, metrics labels hoặc ticket?
-21. **Thử nghiệm trình duyệt thực tế:** Kiểm third-party cookie blocking, Safari/Firefox/Chrome privacy modes, CSP frame-ancestors và SameSite theo target environment?
-22. **Kiểm thử đường lỗi:** Wrong issuer/audience, missing events, invalid signature, nonce, missing sid, replay, multi-device, concurrent logout và AS outage?
+1. **Distinguish scopes:** Does the system clearly separate local RP logout, OP SSO logout, federated RP notifications, and OAuth token revocation?
+2. **Profile-matched registration:** Are `frontchannel_logout_uri`/`backchannel_logout_uri`/`*_session_required` agreed between OP/RP, and does discovery metadata match?
+3. **HTTPS and trusted endpoints:** Are logout URIs RP-controlled, free of open redirects/SSRF, and immune to caller-supplied issuer/JWKS overrides?
+4. **Front-channel limits documented:** Are browser iframes, third-party cookies, SameSite, and CSP accounted for as potentially dropping delivery or cookies?
+5. **Front-channel never trusts queries as signatures:** Are GET `iss`/`sid` checked against context so forged values cannot delete other sessions?
+6. **Separate local/notification endpoints:** `POST /logout` for users with CSRF protection; separate `GET frontchannel`; `POST backchannel` with JWT validation?
+7. **Back-channel HTTP format:** Does the OP send form `logout_token` to the registered backend endpoint with size/content-type limits?
+8. **Real JWT verification:** Signature/alg/keys from trusted OP, rejecting `alg=none` or token-chosen `jku`/JWKS?
+9. **Required claims:** Validate `iss`, `aud`, `iat`, `jti`, and schema-compliant `events`?
+10. **Session identity:** At least `sub` or `sid`; if registration requires `sid`, reject events missing it?
+11. **No `nonce`:** Reject Logout Tokens containing nonce; never confuse with ID tokens or access tokens?
+12. **`sub`/`sid` consistency:** When both appear, does the RP verify they point to the same verified session/subject?
+13. **Issuer/tenant isolation:** Are subjects and OP sids indexed alongside issuer and RP client/tenant context, preventing cross-OP/user deletions?
+14. **Dedupe and atomicity:** Does `jti` block duplicates/replays without losing session invalidation vs. event marking during crashes/races across replicas?
+15. **Late events:** Do `iat` windows, `exp` if present, session generations, and `sid` mappings prevent newly logged-in users from being wrongly logged out?
+16. **Delivery/availability:** Do OP/RP have retries, audits, monitoring, TTLs/fallbacks, and reconciliation when notifications fail?
+17. **Sessions truly invalidated:** Does the backend RP session store reject old session handles rather than merely clearing UI/browser cookies?
+18. **Token lifecycle handled separately:** Are refresh tokens/grants revoked per policy? Are access tokens rejected by RS within revocation SLO?
+19. **JWT/opaque distinguished:** Offline RS JWTs may stay valid until `exp`; opaque/introspection depends on caches and AS availability?
+20. **No tokens in logs:** Are raw `logout_token`, ID/access/refresh tokens, and sensitive `sid` excluded from URL logs, APM, metric labels, and tickets?
+21. **Real browser testing:** Tested third-party cookie blocking, Safari/Firefox/Chrome privacy modes, CSP frame-ancestors, and SameSite in target environments?
+22. **Failure-path testing:** Tested wrong issuer/audience, missing events, invalid signature, nonce, missing sid, replay, multi-device, concurrent logout, and AS outages?
 
-**Ghi nhớ:** **Front-channel logout truyền thông báo qua browser, thường bằng GET/iframe, nên phụ thuộc cookie và chính sách user agent; `iss`/`sid` trên URL không phải chữ ký. Back-channel logout dùng một Logout Token JWT do OP phát, gửi POST server-to-server, RP phải xác minh `iss`/`aud`/`iat`/`jti`/`events`, ít nhất một `sub` hoặc `sid`, và không có `nonce` trước khi invalidate chính xác session.** Cả hai cơ chế có mục tiêu chính là **kết thúc RP session**; **revocation access/refresh token, việc RS ngừng nhận JWT/opaque token và phạm vi “logout mọi thiết bị” vẫn cần kiến trúc, kiểm tra và SLO riêng**.
+**Takeaway:** **Front-channel logout delivers notifications via the browser, typically using GET/iframes, making it dependent on cookies and user-agent policies; `iss`/`sid` in URLs are not signatures. Back-channel logout uses an OP-issued Logout Token JWT sent via server-to-server POST, where the RP must verify `iss`/`aud`/`iat`/`jti`/`events`, at least one of `sub` or `sid`, and absence of `nonce` before invalidating exact sessions.** Both mechanisms primarily target **ending RP sessions**; **access/refresh token revocation, RS rejection of JWT/opaque tokens, and "log out all devices" scopes still require dedicated architecture, testing, and SLOs**.
 
-### Chuẩn và tài liệu tham khảo
+### Standards and references
 
-- **OpenID Connect Front-Channel Logout 1.0:** `frontchannel_logout_uri`, `frontchannel_logout_session_required`, browser/iframe notifications và issuer/session correlation.
-- **OpenID Connect Back-Channel Logout 1.0:** `backchannel_logout_uri`, `backchannel_logout_session_required`, Logout Token JWT, `events`, `iss`, `aud`, `iat`, `jti`, `sub`/`sid` và điều kiện vắng `nonce`.
-- **OpenID Connect RP-Initiated Logout 1.0:** `end_session_endpoint`, `id_token_hint`, `post_logout_redirect_uri` và `state` khi RP yêu cầu OP đăng xuất.
-- **OpenID Connect Session Management 1.0:** một cơ chế riêng liên quan việc theo dõi session ở OP/RP.
-- **OpenID Connect Core 1.0:** ID token/issuer/subject/audience validation và cách RP gắn session với OP authentication.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** token/grant revocation endpoint; khác tín hiệu OIDC logout và HTTP 200 không phải RS revocation acknowledgement.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** `active` và giới hạn độ trễ revoke khi Resource Server cache introspection.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** access token, refresh token, OAuth clients, AS và grants.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** rủi ro token bị sao chép và sử dụng lại.
-- **RFC 7519 — JSON Web Token (JWT):** JWT time/issuer/audience/id claims và yêu cầu validation liên quan.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token theft/replay mitigation, refresh token protection và security boundaries.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained access tokens khác với OIDC logout signaling.
+- **OpenID Connect Front-Channel Logout 1.0:** `frontchannel_logout_uri`, `frontchannel_logout_session_required`, browser/iframe notifications, and issuer/session correlation.
+- **OpenID Connect Back-Channel Logout 1.0:** `backchannel_logout_uri`, `backchannel_logout_session_required`, Logout Token JWT, `events`, `iss`, `aud`, `iat`, `jti`, `sub`/`sid`, and `nonce` prohibition.
+- **OpenID Connect RP-Initiated Logout 1.0:** `end_session_endpoint`, `id_token_hint`, `post_logout_redirect_uri`, and `state` when an RP asks the OP to log out.
+- **OpenID Connect Session Management 1.0:** a distinct mechanism for monitoring session state between OP and RP.
+- **OpenID Connect Core 1.0:** ID token/issuer/subject/audience validation and how an RP binds sessions to OP authentication.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** token/grant revocation endpoint; distinct from OIDC logout signals, and HTTP 200 is not an RS revocation acknowledgement.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active` status and revocation latency limits when Resource Servers cache introspection.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** access tokens, refresh tokens, OAuth clients, ASs, and grants.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** risks of copied tokens being reused.
+- **RFC 7519 — JSON Web Token (JWT):** JWT time/issuer/audience/id claims and related validation requirements.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token theft/replay mitigation, refresh token protection, and security boundaries.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained access tokens distinct from OIDC logout signaling.
 - **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** certificate-bound access token enforcement.
-- **Spring Security Reference — OAuth2 Login, Logout, OIDC Logout:** session invalidation, CSRF và các tích hợp logout được framework/phiên bản hỗ trợ.
-- **OWASP Session Management Cheat Sheet và OAuth 2.0 Cheat Sheet:** browser session/logout, cookie isolation, token storage, incident response và least privilege.
+- **Spring Security Reference — OAuth2 Login, Logout, OIDC Logout:** session invalidation, CSRF, and framework/version-supported logout integrations.
+- **OWASP Session Management Cheat Sheet and OAuth 2.0 Cheat Sheet:** browser session/logout, cookie isolation, token storage, incident response, and least privilege.

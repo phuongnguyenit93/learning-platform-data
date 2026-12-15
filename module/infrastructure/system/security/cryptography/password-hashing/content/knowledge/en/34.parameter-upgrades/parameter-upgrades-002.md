@@ -1,59 +1,59 @@
-# Đổi memory cost
+# Changing Memory Cost
 
-Một dịch vụ đã lưu hàng triệu password verifier bằng Argon2id với `memory_cost=19456` KiB. Sau khi đánh giá mối đe dọa từ GPU chuyên dụng và đo hiệu năng trên máy chủ mới, đội bảo mật muốn tăng memory cost cho những password được tạo sau này. Họ sửa cấu hình thành `65536` KiB rồi triển khai. Câu hỏi khó là: **các verifier cũ có tự mạnh lên không, tài khoản nào cần tính lại hash, liệu node phiên bản cũ có xác minh được hash mới và hệ thống có chịu được tải RAM khi hàng nghìn người cùng đăng nhập?**
+A service has stored millions of password verifiers using Argon2id with `memory_cost=19456` KiB. After evaluating threats from specialized GPUs and measuring performance on new servers, the security team wants to increase the memory cost for passwords created going forward. They change the configuration to `65536` KiB and deploy. The tough questions are: **do old verifiers automatically become stronger, which accounts need their hashes recomputed, can older node versions verify the new hashes, and can the system withstand the RAM load when thousands of users log in at once?**
 
-**Đổi memory cost** là một dạng *parameter upgrade*: thay mức bộ nhớ mà thuật toán dẫn xuất password hash sử dụng cho một phép tính. Với Argon2id, tham số `m` được thể hiện trong verifier; với scrypt, chi phí bộ nhớ phụ thuộc chủ yếu vào `N` và `r`. Mục tiêu là tăng chi phí một cuộc tấn công **dò đoán mật khẩu ngoại tuyến**, nhưng phải giữ cho hệ thống **xác minh, đăng nhập, đổi mật khẩu và khôi phục** hoạt động đúng và không bị cạn RAM.
+**Changing memory cost** is a form of *parameter upgrade*: adjusting the amount of memory a password hash derivation algorithm uses per computation. For Argon2id, the `m` parameter is recorded in the verifier; for scrypt, memory cost depends primarily on `N` and `r`. The goal is to raise the cost of an **offline password guessing** attack while keeping **verification, login, password change, and recovery** working properly without exhausting RAM.
 
-Bài **“Đổi memory cost”** thuộc chương **Parameter upgrade**, module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Module tập trung vào cách lưu và xác minh password an toàn trước nguy cơ đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành salt, work factor, nâng cấp hash và bảo vệ luồng đăng nhập. Trọng tâm ở đây là **đánh giá memory cost, thay cấu hình, nâng cấp verifier cũ bằng lazy rehash có kiểm soát và triển khai an toàn trên nhiều node**.
+The lesson **"Changing memory cost"** belongs to the **Parameter upgrade** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module focuses on storing and verifying passwords safely against offline guessing risks, distinguishing password hashing from general encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2; and practicing salting, work factors, hash upgrades, and login flow protection. The focus here is **evaluating memory cost, updating configuration, upgrading old verifiers via controlled lazy rehashing, and safely deploying across multiple nodes**.
 
-## 1. Memory cost là gì và vì sao cần quan tâm?
+## 1. What Is Memory Cost and Why Care?
 
-Password hashing không chỉ cần kết quả khó đoán mà còn phải khiến mỗi phép thử mật khẩu ứng viên của kẻ tấn công **tốn tài nguyên**. Các hàm hash nhanh như một vòng SHA-256 được thiết kế để tính rất nhanh; vì vậy chúng không phải phương án phù hợp để lưu password do con người chọn.
+Password hashing needs not only unpredictable outputs, but also to make each candidate password guess by an attacker **resource-intensive**. Fast hash functions like single-round SHA-256 are designed for high-speed computation; therefore, they are unsuitable for storing human-chosen passwords.
 
-**Memory-hard password KDF** khiến một phép tính cần đến vùng nhớ đáng kể. Kẻ tấn công muốn kiểm tra hàng triệu ứng viên song song phải cân đối dung lượng RAM/VRAM, băng thông bộ nhớ, chip, điện năng và thời gian. Tăng memory cost có thể làm việc song song hóa trên phần cứng chuyên dụng đắt hơn; mức lợi ích thực tế còn phụ thuộc tham số khác và mô hình tấn công.
+A **memory-hard password KDF** requires a significant region of memory per computation. An attacker trying to test millions of candidates in parallel must balance RAM/VRAM capacity, memory bandwidth, chips, power, and time. Raising memory cost can make parallelization on specialized hardware more expensive; actual gains still depend on other parameters and the attack model.
 
-| Lớp bảo vệ | Chống nguy cơ nào? | Không tự giải quyết |
+| Defense layer | Threat mitigated | What it does not solve on its own |
 | --- | --- | --- |
-| **Salt ngẫu nhiên riêng** | Dùng chung precomputation/rainbow table, lộ quan hệ password giữa các bản ghi | Không làm mỗi phép đoán tốn bộ nhớ nếu KDF yếu |
-| **Memory cost của Argon2id/scrypt** | Tăng tài nguyên bộ nhớ cần cho mỗi phép đoán ngoại tuyến | Không giới hạn bot gọi API đăng nhập |
-| **Time/work factor** | Tăng lượng công việc tính toán mỗi lần thử | Không thay salt hoặc kiểm soát phiên |
-| **Rate limiting** | Giảm số lần thử *online* và bảo vệ công suất KDF | Không ngăn dò đoán offline sau khi DB đã bị lấy |
-| **MFA/passkey** | Giảm khả năng chỉ dùng password đã biết để chiếm account | Không thay yêu cầu lưu verifier an toàn |
-| **Thay password đã lộ** | Loại bỏ một bí mật đã bị kẻ tấn công biết | Không thể đạt được chỉ bằng rehash cùng password |
+| **Unique random salt** | Shared precomputation/rainbow tables, leaking password equality across records | Does not make each guess memory-intensive if the KDF is weak |
+| **Argon2id/scrypt memory cost** | Increases memory resources needed per offline guess | Does not limit bots calling the login API |
+| **Time/work factor** | Increases computational work per attempt | Does not replace salts or session controls |
+| **Rate limiting** | Reduces *online* attempts and protects KDF capacity | Does not prevent offline guessing once the DB is stolen |
+| **MFA/passkeys** | Reduces account takeover via known passwords alone | Does not replace secure verifier storage |
+| **Changing leaked passwords** | Invalidates a secret already known to attackers | Cannot be achieved by rehashing the same password |
 
-**Không đồng nghĩa “RAM càng lớn thì luôn càng tốt”.** Memory cost quá thấp làm tấn công ngoại tuyến rẻ hơn; cost quá cao có thể biến chính API đăng nhập thành mục tiêu gây hết RAM hoặc kéo dài p99 latency. Cần chọn cấu hình theo ngân sách hệ thống và threat model, không sao chép máy móc một con số từ máy khác.
+**It does not follow that "more RAM is always better".** Too low a memory cost makes offline attacks cheaper; too high a cost can turn the login API itself into a RAM-exhaustion target or inflate p99 latency. Configuration must match system budgets and threat models, not blindly copy numbers from another machine.
 
-## 2. Phân biệt memory, time và parallelism của Argon2id
+## 2. Distinguishing Memory, Time, and Parallelism in Argon2id
 
-Một password verifier Argon2id có thể mang các tham số:
+An Argon2id password verifier can carry these parameters:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<encoded-salt>$<encoded-hash>
           |     |         |   |
           |     |         |   +-- p: degree of parallelism / lanes
-          |     |         +------ t: số passes/time cost
-          |     +---------------- m: memory cost, đơn vị KiB
-          +---------------------- version thuật toán
+          |     |         +------ t: number of passes/time cost
+          |     +---------------- m: memory cost, in KiB
+          +---------------------- algorithm version
 ```
 
-Các chuỗi `<...>` là placeholder minh họa, không phải hash thật.
+Strings `<...>` are illustrative placeholders, not real hashes.
 
-| Tham số | Vai trò | Đơn vị và ý nghĩa | Lưu ý khi điều chỉnh |
+| Parameter | Role | Unit and meaning | Notes when tuning |
 | --- | --- | --- | --- |
-| `m` / `memory_cost` | Ngân sách bộ nhớ Argon2 | **KiB**, không phải byte hay MiB | `65536 KiB = 64 MiB`; tăng `m` ảnh hưởng RAM và băng thông |
-| `t` / `time_cost` | Số lượt xử lý bộ nhớ (passes) | Số nguyên, không phải mili giây | Tăng `t` cũng tăng thời gian CPU/bộ nhớ |
-| `p` / `parallelism` | Số lanes/degree of parallelism | Số nguyên | Không tự hiểu là mỗi lane cấp phát thêm `m` MiB; tổng memory được cấu hình qua `m` |
-| `salt_len` | Độ dài salt mới | Byte | Salt mới khi tạo verifier; không là memory cost |
-| `hash_len` | Độ dài derived hash | Byte | Không biến việc tăng độ dài hash thành memory-hardness |
-| `v` | Phiên bản Argon2 | Ví dụ `19` trong PHC | Không phải phiên bản input policy hoặc credential |
+| `m` / `memory_cost` | Argon2 memory budget | **KiB**, not bytes or MiB | `65536 KiB = 64 MiB`; raising `m` impacts RAM and bandwidth |
+| `t` / `time_cost` | Number of memory passes | Integer, not milliseconds | Raising `t` also increases CPU/memory time |
+| `p` / `parallelism` | Number of lanes/degree of parallelism | Integer | Does not mean each lane allocates an extra `m` MiB; total memory is configured via `m` |
+| `salt_len` | Length of fresh salt | Bytes | Fresh salt when creating verifier; not memory cost |
+| `hash_len` | Length of derived hash | Bytes | Increasing hash length does not add memory-hardness |
+| `v` | Argon2 version | E.g. `19` in PHC | Not an input policy or credential version |
 
-**Cách đọc quan trọng:** `memory_cost=65536` trong `argon2-cffi` tương đương khoảng 64 MiB cho một phép tính, **không phải 65536 MiB**. Bộ nhớ thực tế của tiến trình có thể cao hơn do runtime, thread, allocator và overhead. Đồng thời, `p=4` không có nghĩa đơn giản rằng 4 × 64 MiB cho cùng một phép hash; bộ nhớ `m` là tổng ngân sách thuật toán theo mô hình Argon2, còn parallelism ảnh hưởng phân chia lanes, CPU và thực thi.
+**Important reading tip:** `memory_cost=65536` in `argon2-cffi` equals roughly 64 MiB per computation, **not 65536 MiB**. Actual process memory can be higher due to runtime, threads, allocators, and overhead. Similarly, `p=4` does not simply mean 4 × 64 MiB for one hash; `m` is the total algorithmic memory budget per the Argon2 model, while parallelism affects lane splitting, CPU, and execution.
 
-Một lần hash có thể áp dụng những ràng buộc hợp lệ giữa tham số (chẳng hạn bộ nhớ tối thiểu liên quan số lanes). Hãy để thư viện thực thi quy tắc thuật toán và **kiểm tra policy/resource budget** trước khi truyền tham số lấy từ dữ liệu lưu trữ.
+Hashing can enforce validity constraints across parameters (such as minimum memory relative to lane count). Let the library enforce algorithmic rules and **check policy/resource budgets** before passing parameters read from stored data.
 
-## 3. Đổi memory cost không làm thay đổi verifier đã lưu
+## 3. Changing Memory Cost Does Not Alter Stored Verifiers
 
-Giả sử ứng dụng có:
+Suppose an application has:
 
 ```text
 Policy OLD:
@@ -69,128 +69,128 @@ Policy NEW:
     p = 1
 ```
 
-Nếu đổi cấu hình `PasswordHasher(memory_cost=65536, ...)` trên server, **các password verifier đang lưu vẫn mang tham số cũ**, ví dụ `m=19456`. Đổi cấu hình chỉ quyết định thuật toán/chi phí của **lần tạo hash mới**.
+If you change `PasswordHasher(memory_cost=65536, ...)` on the server, **existing stored password verifiers still carry old parameters**, such as `m=19456`. Changing configuration only governs the algorithm/cost of **newly created hashes**.
 
-| Sự kiện | Hash cũ có tự đổi không? | Việc cần làm |
+| Event | Does the old hash change automatically? | Action required |
 | --- | --- | --- |
-| Tăng biến cấu hình memory cost | **Không** | Bảo đảm verify được cả verifier cũ và mới |
-| Người dùng đăng nhập đúng hash cũ | **Không tự động** | Có thể rehash từ password đã verify đúng |
-| Cập nhật cột `memory_cost` trong DB bằng SQL | **Không, và sai** | Không sửa metadata cũ không đi kèm derived hash mới |
-| Đăng ký người dùng mới | Có verifier mới | Hash bằng policy mới, salt ngẫu nhiên mới |
-| Người dùng đổi/reset password hợp lệ | Có verifier mới | Hash password mới bằng policy hiện hành |
-| Password cũ đã bị lộ dạng rõ | Rehash không đủ | Cần yêu cầu **đổi sang password khác** và kiểm tra session theo threat model |
+| Increasing memory cost config variable | **No** | Ensure both old and new verifiers can be verified |
+| User logs in successfully against old hash | **Not automatically** | Can rehash from the verified password |
+| Updating `memory_cost` column in DB via SQL | **No, and wrong** | Never edit old metadata without a new derived hash |
+| New user registration | Gets new verifier | Hash under new policy with fresh random salt |
+| Valid user password change/reset | Gets new verifier | Hash new password under current policy |
+| Old password was leaked in plaintext | Rehashing is insufficient | Must require **changing to a different password** and check sessions per threat model |
 
-**Không thể tính Argon2id verifier mới với memory cost lớn hơn chỉ từ salt và hash cũ.** Password hashing là phép một chiều; phải có mật khẩu ứng viên và xác minh quyền thao tác. Tạo verifier mới từ **mật khẩu đã xác minh đúng** là hướng *lazy rehash*; khi không có password hợp lệ, phải có phương án recovery/reset thay vì “tái băm hash”.
+**You cannot compute a new Argon2id verifier with a higher memory cost solely from the old salt and hash.** Password hashing is one-way; you must have the candidate password and verify authorization. Generating a new verifier from a **verified matching password** is the *lazy rehash* approach; when no valid password is available, use recovery/reset rather than "re-hashing the hash".
 
-## 4. Threat model trước khi quyết định tăng RAM
+## 4. Threat Model Before Deciding to Increase RAM
 
-Đừng thay memory cost chỉ vì một con số mới xuất hiện trong blog. Hãy ghi lại những giả định:
+Do not change memory cost just because a new number appeared in a blog post. Document these assumptions:
 
-1. **Nguồn rò rỉ:** nguy cơ attacker đọc được verifier database, backup, log hay snapshot là gì? Có thể bị lộ salt/metadata và toàn bộ hash hay không?
-2. **Độ mạnh mật khẩu:** người dùng có thể chọn mật khẩu yếu, dùng lại password bị lộ, hoặc có blocklist, password manager, MFA?
-3. **Phần cứng attacker:** GPU/ASIC/thiết bị nhiều bộ nhớ, khả năng song song hóa và thời gian sở hữu bản sao hash.
-4. **Nguồn lực phòng thủ:** số web workers/pods, RAM mỗi pod, CPU quota, p95/p99 login, login burst, khả năng chống credential stuffing.
-5. **Mức bảo đảm vận hành:** hệ thống cần chịu bao nhiêu request/s, có nhiều vùng triển khai, có phần cứng cũ và khả năng rollback?
-6. **Khả năng tương thích:** hash cũ thuộc Argon2id/bcrypt/scrypt/PBKDF2 nào, input Unicode policy nào, có pepper/version riêng không?
-7. **Ràng buộc tuân thủ:** tổ chức có bắt buộc cấu hình hoặc họ thuật toán nhất định, ví dụ PBKDF2 trong môi trường được đánh giá phù hợp không?
+1. **Leak vectors:** what is the risk of an attacker reading the verifier database, backups, logs, or snapshots? Could salts/metadata and all hashes be exposed?
+2. **Password strength:** can users pick weak passwords or reuse leaked ones, or are there blocklists, password managers, MFA?
+3. **Attacker hardware:** GPUs/ASICs/high-memory rigs, parallelization capabilities, and duration of hash possession.
+4. **Defensive resources:** number of web workers/pods, RAM per pod, CPU quota, p95/p99 login latency, login bursts, credential stuffing resistance.
+5. **Operational guarantees:** required requests/s, multi-region deployments, older hardware, rollback capability.
+6. **Compatibility:** which Argon2id/bcrypt/scrypt/PBKDF2 hashes exist, which Unicode input policies apply, are there distinct peppers/versions?
+7. **Compliance constraints:** does the organization mandate specific configurations or algorithm families, such as PBKDF2 in assessed environments?
 
-Một bảng quyết định:
+A decision table:
 
-| Quan sát | Hướng ưu tiên |
+| Observation | Priority direction |
 | --- | --- |
-| Argon2id hiện tại quá nhẹ so với khuyến nghị và benchmark | Đánh giá nâng `m` cùng `t,p` phù hợp |
-| KDF đang làm pod OOM trong giờ cao điểm | Cải thiện admission/concurrency và capacity trước khi tăng `m` |
-| Mật khẩu phổ biến bị dùng lại | Blocklist, MFA, truyền thông, reset khi có căn cứ; chỉ tăng `m` chưa đủ |
-| Verifier cũ bcrypt/PBKDF2 có cost thấp | Migration theo adapter cũ → Argon2id hiện hành khi có password đúng |
-| Tài khoản đặc quyền cần bảo vệ cao | Xem xét risk controls, passkey/security key, policy và recovery mạnh bên cạnh password hashing |
-| JWT cũ không bị thu hồi sau reset | Sửa session architecture; memory cost không giải quyết lỗi này |
+| Current Argon2id is too light relative to guidance and benchmarks | Evaluate raising `m` alongside suitable `t,p` |
+| KDF is causing pod OOMs at peak hours | Improve admission/concurrency and capacity before raising `m` |
+| Common passwords are being reused | Blocklists, MFA, comms, warranted resets; raising `m` alone is insufficient |
+| Old bcrypt/PBKDF2 verifiers have low cost | Migrate via legacy adapter → current Argon2id when valid password is presented |
+| Privileged accounts require high protection | Consider risk controls, passkeys/security keys, strong policies and recovery alongside password hashing |
+| Old JWTs are not revoked after reset | Fix session architecture; memory cost does not fix this bug |
 
-**Memory-hardness là một thuộc tính làm tăng chi phí tấn công**, không phải “khiên chắn tuyệt đối” khi đối thủ đã biết password hoặc có thể tấn công kênh recovery yếu.
+**Memory-hardness raises attack costs**, not an "absolute shield" when an adversary already knows the password or can exploit weak recovery channels.
 
-## 5. Ước tính RAM trước khi benchmark
+## 5. Estimating RAM Before Benchmarking
 
-Một phép tính sơ bộ:
+A rough calculation:
 
 \[
-\text{RAM KDF đồng thời} \approx C \times m
+\text{Concurrent KDF RAM} \approx C \times m
 \]
 
-với `C` là **số phép Argon2 đang thực hiện đồng thời** trong cùng phạm vi bộ nhớ, `m` là memory cost đã đổi sang MiB. Đây là **ước tính vùng nhớ làm việc**, không phải total process resident memory.
+where `C` is the **number of Argon2 operations executing concurrently** in the same memory scope, and `m` is the memory cost converted to MiB. This is a **working memory estimate**, not total process resident memory.
 
-| Memory cost mỗi phép | 4 phép đồng thời | 12 phép đồng thời | 32 phép đồng thời |
+| Memory cost per op | 4 concurrent ops | 12 concurrent ops | 32 concurrent ops |
 | --- | ---: | ---: | ---: |
 | 19 MiB | 76 MiB | 228 MiB | 608 MiB |
 | 64 MiB | 256 MiB | 768 MiB | 2 GiB |
-| 128 MiB | 512 MiB | 1,5 GiB | 4 GiB |
+| 128 MiB | 512 MiB | 1.5 GiB | 4 GiB |
 | 256 MiB | 1 GiB | 3 GiB | 8 GiB |
 
-Các ô trên không tính chi phí web framework, Python/JVM/Node runtime, garbage collector, các thread khác, bộ đệm, page cache và giới hạn cgroup. **Không chọn C = số request login đồng thời nếu chỉ một phần nhỏ đang chạy KDF; cũng không chọn C = CPU cores khi KDF queue không có giới hạn.** Cần đo thực tế số phép chạy song song và ngưỡng memory.
+The cells above exclude web frameworks, Python/JVM/Node runtimes, garbage collectors, other threads, buffers, page cache, and cgroup limits. **Do not set `C` = concurrent login requests if only a fraction run KDF; nor set `C` = CPU cores when the KDF queue is unbounded.** Measure actual parallel executions and memory thresholds.
 
-### Ví dụ lập ngân sách cho pod
+### Pod Budgeting Example
 
-Giả sử một pod có giới hạn RAM 2 GiB, trong đó:
+Suppose a pod has a 2 GiB RAM limit, where:
 
-- 600 MiB dành cho runtime, request buffers, DB client và thành phần khác;
-- 300 MiB làm **biên an toàn** cho biến động/overhead;
-- còn khoảng 1.148 MiB làm ngân sách vùng nhớ KDF (ước tính đơn giản).
+- 600 MiB is reserved for runtime, request buffers, DB clients, and other components;
+- 300 MiB is a **safety margin** for variance/overhead;
+- roughly 1,148 MiB remains as the KDF memory budget (simplified estimate).
 
-Nếu mỗi phép Argon2id cấu hình 128 MiB, giới hạn đồng thời dựa riêng trên phép chia là:
+If each Argon2id operation is configured at 128 MiB, the concurrency limit based purely on division is:
 
 ```text
-floor(1148 MiB / 128 MiB) = 8 phép KDF
+floor(1148 MiB / 128 MiB) = 8 KDF ops
 ```
 
-Con số **8 chỉ là upper bound sơ bộ**. Cần dùng benchmark thực và có thể chọn thấp hơn để bảo vệ p99, CPU quota, RSS và các tác vụ khác. Nếu tự khởi tạo semaphore `max=32` vì pod có 32 vCPU trong khi RAM không đủ, hệ thống có thể OOM dù throughput CPU vẫn chưa tới giới hạn.
+The number **8 is only a rough upper bound**. Use actual benchmarks and potentially pick a lower cap to protect p99, CPU quota, RSS, and other tasks. Initializing a semaphore with `max=32` because the pod has 32 vCPUs while RAM is insufficient can OOM the system even before CPU throughput saturates.
 
-### Nguy cơ “rehash storm”
+### Risk of a "Rehash Storm"
 
-Sau khi tăng memory cost, mỗi đăng nhập của tài khoản cũ có thể thực hiện:
+After raising memory cost, each login for an old account may execute:
 
-1. **Verify** với bộ nhớ cũ;
-2. **Hash lại** với bộ nhớ mới;
-3. **CAS UPDATE** vào DB.
+1. **Verify** with old memory;
+2. **Rehash** with new memory;
+3. **CAS UPDATE** to DB.
 
-Trong một đợt người dùng đăng nhập ồ ạt, lượng KDF tăng đáng kể. **Không nên chạy verify và rehash mới song song không giới hạn**. Có thể defer việc nâng cấp hash khi load cao, nhưng chỉ khi vẫn bảo đảm state/authentication chính xác và có kế hoạch hoàn tất migration.
+During a wave of concurrent user logins, KDF demand climbs steeply. **Do not run old verifications and new rehashes in parallel without bounds**. You can defer hash upgrades under high load, provided authentication/state accuracy is maintained and there is a plan to complete migration.
 
-## 6. Benchmark phải đo cả độ trễ và tải đồng thời
+## 6. Benchmarks Must Measure Both Latency and Concurrent Load
 
-Đo một lần `hash()` trên laptop rồi kết luận “RAM 128 MiB chỉ tốn 100 ms” là không đủ. Cần benchmark **trên lớp phần cứng và quota giống production**, với những tỷ lệ request và các tình huống thật:
+Timing `hash()` once on a laptop and concluding "128 MiB RAM only takes 100 ms" is insufficient. Benchmark **on production-like hardware and quotas**, with realistic request mixes and scenarios:
 
-| Nhóm đo | Cần thu thập |
+| Measurement group | What to collect |
 | --- | --- |
-| **Single hash** | p50/p95/p99 thời gian tạo verifier theo cấu hình `m,t,p` |
-| **Verify hash cũ và mới** | Độ trễ, RAM, CPU, chính sách preflight/dispatch |
-| **Login thường không cần rehash** | Latency tổng, DB và MFA orchestration |
-| **Login có lazy rehash** | Hai phép KDF, DB CAS conflict, hiệu ứng burst |
-| **Thay/reset password** | Hash mới, token/grant transaction, session invalidation |
-| **Concurrent load** | Tải theo số phép KDF đang chạy, throughput, queue wait và backpressure |
-| **Abuse / credential stuffing** | Request với nhiều account, account không tồn tại, dummy verifier |
-| **Node/pod pressure** | RSS/peak RAM, cgroup OOM, swap, CPU throttle, GC pauses |
-| **Cold start / scaling** | Nếu scale tăng số pod, tổng RAM và đồng bộ limiter có đủ không? |
+| **Single hash** | p50/p95/p99 verifier creation time per `m,t,p` config |
+| **Verify old and new hashes** | Latency, RAM, CPU, preflight/dispatch overhead |
+| **Normal login without rehash** | Total latency, DB, and MFA orchestration |
+| **Login with lazy rehash** | Two KDF ops, DB CAS conflicts, burst effects |
+| **Password change/reset** | New hash, token/grant transaction, session invalidation |
+| **Concurrent load** | Behavior by active KDF count, throughput, queue wait, backpressure |
+| **Abuse / credential stuffing** | Requests across many accounts, nonexistent accounts, dummy verifiers |
+| **Node/pod pressure** | RSS/peak RAM, cgroup OOMs, swap, CPU throttling, GC pauses |
+| **Cold start / scaling** | When scaling pods up, is total RAM and limiter coordination sufficient? |
 
-**Định nghĩa ngân sách** trước benchmark: mục tiêu p95/p99 (theo trải nghiệm sản phẩm), số login/s cần chịu, RAM tối đa, timeout và tỉ lệ request bị hạn chế. Mức latency chấp nhận được của cổng nhân viên nội bộ có thể khác một dịch vụ tiêu dùng quy mô lớn.
+**Define the budget** before benchmarking: p95/p99 targets (per product UX), logins/s capacity, max RAM, timeouts, and acceptable rate-limited share. Acceptable latency on an internal employee portal may differ from a large consumer service.
 
-### Ma trận thử nghiệm thay vì thử một chiều
+### Test Matrix Instead of One-Dimensional Testing
 
-Một bảng thử có thể gồm:
+A test matrix might include:
 
-| Kịch bản | `m` (MiB) | `t` | `p` | Mục tiêu đánh giá |
+| Scenario | `m` (MiB) | `t` | `p` | Evaluation goal |
 | --- | ---: | ---: | ---: | --- |
-| A — baseline lịch sử | 19 | 2 | 1 | Hiệu năng verifier cũ |
-| B — tăng memory | 64 | 2 | 1 | Ảnh hưởng riêng của `m` |
-| C — tăng time | 64 | 3 | 1 | Đánh đổi giữa `m` và `t` |
-| D — tăng memory tiếp | 128 | 3 | 1 | Tải RAM, latency và throughput |
-| E — thay parallelism | 64 | 3 | 2 | Ảnh hưởng `p` trên host thực |
+| A — historical baseline | 19 | 2 | 1 | Old verifier performance |
+| B — raise memory | 64 | 2 | 1 | Isolated impact of `m` |
+| C — raise time | 64 | 3 | 1 | Tradeoff between `m` and `t` |
+| D — raise memory further | 128 | 3 | 1 | RAM load, latency, and throughput |
+| E — change parallelism | 64 | 3 | 2 | Effect of `p` on real host |
 
-**Đây là ma trận LAB, không phải lộ trình nâng cấp bắt buộc.** Các cấu hình phải thỏa các điều kiện hợp lệ của Argon2 và chính sách bảo mật hiện hành; kết quả benchmark mới quyết định lựa chọn.
+**This is a LAB matrix, not a mandatory upgrade roadmap.** Configurations must satisfy Argon2 validity conditions and active security policy; benchmark results determine the choice.
 
-### Đừng suy “nhiều RAM thì chắc chắn an toàn hơn X lần”
+### Do Not Assume "More RAM Means Exactly X Times Safer"
 
-Từ `m=64 MiB` lên `m=128 MiB` làm ngân sách bộ nhớ mỗi phép tính khoảng gấp đôi, nhưng **không có nghĩa chi phí tấn công tăng đúng hai lần** trong mọi môi trường. Khả năng tối ưu hóa, time-memory trade-offs, loại phần cứng và tổ hợp `t,p` ảnh hưởng kết quả. Đánh giá bảo mật cần dựa trên nghiên cứu và mức đe dọa, không lấy phép nhân RAM làm lời hứa về số bit bảo mật tăng thêm.
+Going from `m=64 MiB` to `m=128 MiB` roughly doubles the algorithmic memory budget per computation, but **does not mean attack cost increases by exactly two times** in all environments. Optimizations, time-memory tradeoffs, hardware types, and `t,p` combinations affect outcomes. Security assessments should rely on research and threat levels, not treating RAM multiplication as a promise of exact extra bits of security.
 
-## 7. Cấu hình policy có phiên bản, không rải hằng số khắp code
+## 7. Versioned Policy Configuration Instead of Scattering Constants
 
-Một ứng dụng có thể lưu:
+An application can store:
 
 ```text
 CURRENT_HASH_POLICY_ID = "argon2id-m64-t3-p1-v1"
@@ -201,8 +201,8 @@ new_verifier:
     m         = 65536  # KiB
     t         = 3
     p         = 1
-    salt_len  = 16     # byte
-    hash_len  = 32     # byte
+    salt_len  = 16     # bytes
+    hash_len  = 32     # bytes
 
 accepted_legacy_verifiers:
     argon2id with reviewed resource bounds
@@ -211,49 +211,49 @@ accepted_legacy_verifiers:
     PBKDF2-HMAC algorithm/iterations supported by adapter
 ```
 
-**Hai khái niệm khác nhau:**
+**Two distinct concepts:**
 
-- **Policy tạo hash mới:** một cấu hình được duyệt mà `hash_new()` sử dụng từ thời điểm rollout.
-- **Policy đọc/xác minh hash cũ:** tập thuật toán/format/params được phép verify, gồm cả legacy đã lưu từ trước, nhưng phải nằm trong **giới hạn tài nguyên an toàn**.
+- **New-hash creation policy:** an approved configuration used by `hash_new()` from rollout onward.
+- **Old-hash read/verify policy:** the set of algorithms/formats/params permitted for verification, including previously stored legacy hashes, bounded within **safe resource limits**.
 
-Nếu bật `hash_new()` dùng `m=128 MiB` trong khi **verifier preflight** trên vài node vẫn giới hạn `m <= 64 MiB`, người dùng tạo/đổi mật khẩu ở node mới có thể **không đăng nhập được trên node cũ**. Vì vậy, thứ tự rollout phải chuẩn bị **khả năng đọc/verify** trước khi đổi chính sách tạo mới.
+If `hash_new()` is switched to `m=128 MiB` while the **verifier preflight** on some nodes still caps `m <= 64 MiB`, users creating/changing passwords on new nodes may be **unable to log in on old nodes**. Therefore, rollout order must establish **read/verify capability** before changing creation policy.
 
-**Không lưu một số `memory_cost` vào DB rồi cho client tự thay bằng giá trị khác**. Tham số verify được lấy từ verifier đã lưu do server quản lý và phải được parse/giới hạn; cấu hình tạo mới nằm phía server, được phê duyệt qua release policy.
+**Do not store a `memory_cost` number in the DB and let clients substitute another value**. Verification parameters come from server-managed stored verifiers and must be parsed/bounded; creation configuration lives server-side, approved via release policy.
 
-## 8. Định dạng Argon2id PHC và nguyên tắc đọc hash cũ
+## 8. Argon2id PHC Format and Principles for Reading Old Hashes
 
-Argon2id thường có định dạng PHC tự mô tả. Ví dụ giả:
+Argon2id typically uses the self-describing PHC format. Synthetic examples:
 
 ```text
 OLD: $argon2id$v=19$m=19456,t=2,p=1$<salt-old>$<hash-old>
 NEW: $argon2id$v=19$m=65536,t=3,p=1$<salt-new>$<hash-new>
 ```
 
-Trong cả hai trường hợp, hàm verify phải:
+In both cases, the verify function must:
 
-1. Đọc bản ghi credential từ repository và **input policy** (ví dụ raw UTF-8 hoặc NFC) nếu ứng dụng có versioning.
-2. **Kiểm tra format/algorithm/version và resource bounds** của PHC trước khi cho thư viện xử lý.
-3. Áp dụng chuẩn hóa/encoding mật khẩu đúng với **policy của bản ghi ấy**.
-4. Gọi `PasswordHasher.verify(saved_phc, candidate)`. Thư viện sử dụng `m,t,p,salt` trong PHC đã lưu; **không tạo salt mới khi verify**.
-5. Phân biệt mismatch với verifier hỏng/lỗi thư viện. **Chỉ sau MATCH** mới xét upgrade và cho orchestration tiếp tục MFA/session.
+1. Read the credential record from the repository and its **input policy** (e.g., raw UTF-8 or NFC) if the app versions input handling.
+2. **Validate format/algorithm/version and resource bounds** of the PHC before passing it to the library.
+3. Apply password normalization/encoding matching **that record's policy**.
+4. Call `PasswordHasher.verify(saved_phc, candidate)`. The library uses `m,t,p,salt` from the stored PHC; **never generate a new salt during verification**.
+5. Distinguish mismatch from corrupt verifiers/library errors. **Only after MATCH** consider upgrading and allow orchestration to continue MFA/session steps.
 
-**Không tự sửa `m=19456` thành `m=65536` trong chuỗi PHC cũ.** Derived hash đã được tính với `m=19456`; sửa tham số phá khả năng verify.
+**Never edit `m=19456` to `m=65536` inside an old PHC string.** The derived hash was computed with `m=19456`; altering the parameter breaks verification.
 
-### Không dùng regex làm xác thực mật mã cuối cùng
+### Do Not Use Regex as Final Cryptographic Validation
 
-Preflight có thể dùng parser/regex hoặc decoder PHC được kiểm thử để **đọc giới hạn chi phí**. Nhưng parser không thay thế thư viện Argon2id:
+Preflight can use a tested parser/regex or PHC decoder to **read cost bounds**. However, a parser does not replace the Argon2id library:
 
-- Giới hạn độ dài PHC, alphabet, số lượng/độ dài tham số, salt, hash.
-- Chỉ chấp nhận thuật toán/version nằm trong allowlist.
-- Đánh giá `m,t,p` có hợp lệ và nằm trong RAM/CPU budget không.
-- Nếu format bị hỏng, **fail closed**; không tự đoán một kiểu hash “gần giống”.
-- Sau preflight, vẫn cần `verify()` từ thư viện đã được duyệt.
+- Limit PHC length, alphabet, parameter counts/lengths, salt, and hash.
+- Accept only allowlisted algorithms/versions.
+- Check whether `m,t,p` are valid and within the RAM/CPU budget.
+- If the format is corrupt, **fail closed**; do not guess a "close" hash type.
+- After preflight, still run `verify()` from an approved library.
 
-Trường hợp một verifier legacy có cost thấp hơn policy tạo mới thì **vẫn có thể được verify** để migrate. Ngược lại, một verifier có `m` vượt xa mức cho phép phải bị phân loại để điều tra hoặc hướng dẫn recovery; đừng để metadata bị sửa ép server cấp phát RAM vô hạn.
+If a legacy verifier has a lower cost than creation policy, it **can still be verified** to migrate. Conversely, a verifier with `m` far exceeding allowed limits must be flagged for investigation or guided recovery; never let tampered metadata force a server to allocate unbounded RAM.
 
-## 9. Python: minh họa chính sách memory cost với argon2-cffi
+## 9. Python: Illustrating Memory Cost Policy with argon2-cffi
 
-Ví dụ dưới sử dụng `argon2-cffi`. Nó cho thấy **cấu hình hasher mới khác cách verify hash cũ**, cách phát hiện cần nâng cost, và cách tạo một verifier mới với salt mới sau khi password đúng.
+The example below uses `argon2-cffi`. It shows **a new hasher configuration still verifying an old hash**, detecting the need to upgrade cost, and generating a new verifier with a fresh salt once the password matches.
 
 ```python
 from dataclasses import dataclass
@@ -293,47 +293,47 @@ CURRENT = KdfPolicy(memory_kib=65536, time_cost=3, parallelism=1)
 legacy_hasher = LEGACY.build_hasher()
 current_hasher = CURRENT.build_hasher()
 
-# Chỉ dùng password tổng hợp cho LAB; không in secret production.
+# Use synthetic password for LAB only; never print production secrets.
 password = "Practice-Password-Only-2026!"
 old_verifier = legacy_hasher.hash(password)
 
-# Hasher cấu hình NEW vẫn đọc tham số OLD từ stored PHC.
+# Hasher with NEW config still reads OLD params from stored PHC.
 assert current_hasher.verify(old_verifier, password)
 
-# Policy NEW nhận biết verifier cũ cần được nâng cấp.
+# NEW policy recognizes the old verifier needs an upgrade.
 assert current_hasher.check_needs_rehash(old_verifier)
 
-# Chỉ vì ta vừa verify MATCH mới được hash từ password đã biết đúng.
-new_verifier = current_hasher.hash(password)  # Salt mới.
+# Only hash from the known-good password because we just verified MATCH.
+new_verifier = current_hasher.hash(password)  # Fresh salt.
 assert current_hasher.verify(new_verifier, password)
 assert not current_hasher.check_needs_rehash(new_verifier)
 assert old_verifier != new_verifier
 ```
 
-**Không nhầm test này với quyền đăng nhập:** trong ứng dụng thật, password MATCH mới chỉ là một bước. Cần kiểm tra account state, MFA, forced-change flag và session policy. Quan trọng hơn, `check_needs_rehash` so sánh policy thư viện/thuật toán/salt/hash lengths; nó **không quyết định liệu người dùng có bắt buộc phải đổi một mật khẩu đã bị lộ hay không**.
+**Do not confuse this test with login authorization:** in real apps, password MATCH is only one step. Check account state, MFA, forced-change flags, and session policy. More importantly, `check_needs_rehash` compares library policy/algorithm/salt/hash lengths; it **does not decide whether a user must change a compromised password**.
 
-### Nếu password không khớp thì xử lý thế nào?
+### How to Handle a Password Mismatch?
 
 ```python
 def verify_password_only(stored_phc: str, candidate: str) -> bool:
-    # PHẢI chạy preflight bounds/format trước khi gọi hàm này.
+    # MUST run bounds/format preflight before calling this function.
     try:
         current_hasher.verify(stored_phc, candidate)
     except VerifyMismatchError:
-        return False  # Password không khớp.
+        return False  # Password mismatch.
     except (InvalidHashError, VerificationError):
-        # Verifier hỏng/lỗi kỹ thuật: fail closed và telemetry riêng.
+        # Corrupt verifier/technical error: fail closed with separate telemetry.
         return False
     return True
 ```
 
-Trong production, trả `False` ở cả hai trường hợp là **phản hồi ngoài** có thể phù hợp để tránh enumeration; **trong telemetry nội bộ** phải phân biệt password sai với verifier hỏng, resource bounds bị vượt và dependency error. Bắt `VerifyMismatchError` **trước** `VerificationError` vì mismatch là một trường hợp cụ thể hơn.
+In production, returning `False` in both cases may be an appropriate **external response** to prevent enumeration; **in internal telemetry**, distinguish wrong passwords from corrupt verifiers, exceeded resource bounds, and dependency errors. Catch `VerifyMismatchError` **before** `VerificationError` since mismatch is a more specific case.
 
-## 10. Preflight giới hạn memory cost trước khi gọi KDF
+## 10. Preflight Memory Cost Limits Before Calling KDF
 
-Khi verifier nằm trong database, không nên giả định mọi byte trong nó luôn hợp lệ. Dữ liệu có thể bị corruption, nhập từ hệ thống legacy sai định dạng, hoặc bị sửa bởi đối tượng đã có quyền ghi. Một verifier có `m=999999999` có thể làm node cố cấp phát một lượng RAM vượt xa ngân sách.
+When verifiers reside in a database, never assume every byte is always valid. Data can be corrupted, imported from a malformed legacy system, or altered by an actor with write access. A verifier with `m=999999999` could make a node attempt to allocate RAM far beyond its budget.
 
-Một **resource gate** cần kiểm tra định dạng và các giới hạn cho phép **trước** khi gọi Argon2id. Ví dụ Python dưới chỉ minh họa preflight cho format Argon2id hiện hành; production nên dùng parser/validation được kiểm thử và có chính sách riêng cho format legacy.
+A **resource gate** must validate format and allowed bounds **before** invoking Argon2id. The Python example below only illustrates preflight for current Argon2id format; production should use a tested parser/validator and separate rules for legacy formats.
 
 ```python
 import re
@@ -358,7 +358,7 @@ class PreflightStatus(str, Enum):
 
 @dataclass(frozen=True)
 class ResourceBounds:
-    # Đây là policy LAB, không phải giới hạn tiêu chuẩn toàn cầu.
+    # These are LAB policies, not global standard limits.
     min_memory_kib: int = 8192
     max_memory_kib: int = 262144
     min_time: int = 1
@@ -391,8 +391,8 @@ def preflight_argon2id(phc: str, bounds: ResourceBounds) -> PreflightStatus:
     ):
         return PreflightStatus.COST_REJECTED
 
-    # Preflight chỉ xác nhận cấu trúc/cost theo policy.
-    # Thư viện Argon2 vẫn phải verify format và hash mật mã cuối cùng.
+    # Preflight only confirms structure/cost per policy.
+    # The Argon2 library must still perform final format and cryptographic hash verify.
     return PreflightStatus.ACCEPTED
 
 
@@ -401,90 +401,90 @@ assert preflight_argon2id(old_verifier, LAB_BOUNDS) is PreflightStatus.ACCEPTED
 assert preflight_argon2id(new_verifier, LAB_BOUNDS) is PreflightStatus.ACCEPTED
 ```
 
-**Các giới hạn của mã minh họa:**
+**Limitations of the illustrative code:**
 
-- Regex không thay thế parser PHC production: còn phải kiểm tra encoding, độ dài thực của salt/hash sau giải mã, format tương thích và những quy tắc của thư viện.
-- `m` và `t` có thể hợp lệ về thuật toán nhưng **không được phép theo ngân sách RAM/CPU của một cụm nhỏ**. Policy nên bám vào khả năng triển khai thực tế.
-- Không nên lấy `bounds.max_memory_kib` đúng bằng cost **hiện tại** nếu còn các bản ghi legacy đã từng được tạo với cost lớn hơn. Khi đó hãy thiết kế adapter riêng hoặc đường recovery an toàn.
-- Không được giảm `memory_cost` đang dùng chỉ vì nhìn thấy một verifier legacy có cost thấp. Việc đọc được hash yếu để nâng cấp không có nghĩa **tạo hash mới** với cùng cost yếu.
-- Nếu production dùng pepper/Unicode input policy, đó là metadata và logic riêng; chỉ parse `m,t,p` chưa đủ để xác minh đúng.
+- Regex does not replace a production PHC parser: encoding, decoded salt/hash lengths, format compatibility, and library rules must also be checked.
+- `m` and `t` may be algorithmically valid yet **disallowed under a small cluster's RAM/CPU budget**. Policy should reflect real deployment capacity.
+- Do not set `bounds.max_memory_kib` equal to **current** cost if legacy records created at higher cost exist. Design a dedicated adapter or safe recovery path instead.
+- Never lower the active `memory_cost` simply because a low-cost legacy verifier is encountered. Reading a weak hash to upgrade it does not mean **creating new hashes** with that same weak cost.
+- If production uses a pepper/Unicode input policy, that requires separate metadata and logic; parsing `m,t,p` alone is insufficient for accurate verification.
 
-**Không bao giờ sửa PHC trong bước preflight** theo kiểu `if m > allowed: m = allowed`: verifier được sinh từ một bộ tham số cụ thể. Tự giảm `m` rồi verify không chỉ sai về tính toán mà còn che giấu lỗi dữ liệu hoặc tấn công gây tốn tài nguyên.
+**Never modify PHC during preflight** like `if m > allowed: m = allowed`: the verifier was generated from a specific parameter tuple. Silently lowering `m` before verifying is both mathematically wrong and masks data corruption or resource-exhaustion attacks.
 
-## 11. Lazy rehash: nâng cost khi người dùng đăng nhập đúng
+## 11. Lazy Rehash: Raising Cost When the User Logs In Correctly
 
-**Lazy rehash** là cơ chế tăng work factor/đổi thuật toán mà không cần biết mật khẩu hàng loạt. Khi người dùng đăng nhập:
+**Lazy rehash** upgrades work factors or algorithms without needing passwords in bulk. When a user logs in:
 
-1. Đọc verifier và metadata của **đúng credential**.
-2. Xác minh mật khẩu bằng thuật toán và tham số **đã lưu**.
-3. Nếu `MATCH`, xem chính sách hiện tại có cần nâng cấp không.
-4. Nếu cần, **sinh verifier mới từ mật khẩu vừa xác minh đúng** bằng cost hiện hành và salt mới.
-5. Ghi verifier mới **có điều kiện** bằng `credential_version` hoặc so giá trị hash cũ.
-6. Nếu CAS fail, **không ghi đè** dữ liệu mới hoặc coi đó là lý do bỏ qua MFA.
+1. Read the verifier and metadata for **that specific credential**.
+2. Verify the password using the **stored** algorithm and parameters.
+3. If `MATCH`, check if current policy calls for an upgrade.
+4. If so, **generate a new verifier from the matched password** with current cost and a fresh salt.
+5. Write the new verifier **conditionally** using `credential_version` or matching the old hash value.
+6. If CAS fails, **do not overwrite** newer data or treat it as a reason to skip MFA.
 
 ```mermaid
 flowchart TD
-    A[Nhận request login] --> B[Admission / rate limit / giới hạn input]
-    B --> C[Đọc verifier và input_policy theo account]
-    C --> D[Preflight format + giới hạn m,t,p]
-    D --> E[Verify với params đã lưu]
+    A[Receive login request] --> B[Admission / rate limit / input bounds]
+    B --> C[Read verifier and input_policy for account]
+    C --> D[Preflight format + m,t,p bounds]
+    D --> E[Verify with stored params]
     E --> F{Password MATCH?}
-    F -->|Không| G[Từ chối chung; telemetry phù hợp]
-    F -->|Có| H[Kiểm tra account state và MFA policy]
-    H --> I{Policy cần rehash?}
-    I -->|Không| J[Tiếp tục xác thực / quản lý phiên]
-    I -->|Có| K{Có đủ ngân sách KDF cho rehash?}
-    K -->|Không| L[Để lại verifier cũ, ghi metric và thử lần sau]
-    K -->|Có| M[Hash password đã verify với m mới + salt mới]
+    F -->|No| G[Generic rejection; appropriate telemetry]
+    F -->|Yes| H[Check account state and MFA policy]
+    H --> I{Policy needs rehash?}
+    I -->|No| J[Proceed with auth / session management]
+    I -->|Yes| K{Sufficient KDF budget for rehash?}
+    K -->|No| L[Keep old verifier, record metric, try next time]
+    K -->|Yes| M[Hash verified password with new m + fresh salt]
     M --> N[CAS verifier + input_policy + version]
-    N --> O{Commit thành công?}
-    O -->|Có| J
-    O -->|Không| P[Không ghi đè; đánh giá state mới]
+    N --> O{Commit succeeded?}
+    O -->|Yes| J
+    O -->|No| P[Do not overwrite; evaluate new state]
     L --> J
     P --> J
 ```
 
-**Đây là sơ đồ khái niệm.** Một cuộc đăng nhập thành công từ password cũ **không nên tự cấp full session** nếu MFA chưa hoàn tất, account bị buộc đổi password hoặc credential đã bị thay trong lúc request đang xử lý. Tùy threat model, có thể **thực hiện rehash sau khi toàn bộ xác thực đã đủ**, hoặc dùng worker/mô hình xử lý đồng bộ theo điều kiện. Nếu chọn defer việc rehash, **không lưu plaintext password vào hàng đợi bền vững** để hash sau khi request đã kết thúc.
+**This is a conceptual diagram.** A successful match against an old password **must not automatically grant a full session** if MFA is incomplete, the account has a forced password change, or the credential changed mid-request. Depending on the threat model, you can **rehash after all authentication factors succeed**, or use synchronous conditional handling. If deferring rehash, **do not persist plaintext passwords in durable queues** to hash after the request finishes.
 
-### Lúc nào không nên rehash?
+### When Should You Not Rehash?
 
-- Password **không khớp**, verifier **không hợp lệ**, hoặc account không thể xác minh đúng.
-- Người dùng đã bị yêu cầu **thay mật khẩu đã lộ**. Rehash cùng password bị lộ **không** làm bí mật đó an toàn.
-- Ngân sách KDF đã chạm ngưỡng và việc chạy thêm hash có thể OOM; có thể defer theo policy, không bỏ limiter.
-- Luồng auth đã phát hiện credential version hoặc security event thay đổi, nên hash cũ không còn là bản ghi hiện hành.
-- Input policy legacy chưa được xác định; không tự đổi normalization theo mặc định mới mà chưa verify đúng cách.
-- Thuật toán legacy không được hỗ trợ theo allowlist; phải điều tra/migrate bằng kênh có chứng cứ, không tự fallback SHA-256.
+- Password **does not match**, verifier is **invalid**, or account cannot be properly verified.
+- The user has been required to **change a leaked password**. Rehashing the same leaked password **does not** make it safe.
+- KDF budget is at threshold and running another hash risks OOM; defer per policy, do not drop limiters.
+- Auth flow detects a changed credential version or security event, so the old hash is no longer current.
+- Legacy input policy is unknown; do not silently apply new normalization defaults without proper verification.
+- Legacy algorithm is not on the allowlist; investigate/migrate via an authenticated channel, never fall back to SHA-256.
 
-## 12. CAS/transaction: chống ghi đè mật khẩu mới trong lúc nâng cost
+## 12. CAS/Transaction: Preventing Overwriting a New Password While Raising Cost
 
-Một cuộc đua dễ xảy ra:
+An easy-to-hit race condition:
 
 ```text
-T0: DB có verifier H0 (m=19456), credential_version=7.
+T0: DB holds verifier H0 (m=19456), credential_version=7.
 
 Login:
-    đọc H0/v7, verify password hiện tại đúng,
-    bắt đầu tính H1 (m=65536) để nâng memory cost.
+    reads H0/v7, verifies current password matches,
+    begins computing H1 (m=65536) to raise memory cost.
 
 Password reset:
-    người dùng hoàn tất recovery đủ quyền,
-    tạo password MỚI và verifier H2 (m=65536),
-    cập nhật DB thành H2/v8.
+    user completes authorized recovery,
+    creates NEW password and verifier H2 (m=65536),
+    updates DB to H2/v8.
 
 Login:
-    nếu UPDATE verifier=H1 không điều kiện
-    -> GHI ĐÈ H2, khôi phục password cũ!
+    if unconditional UPDATE verifier=H1
+    -> OVERWRITES H2, restoring the old password!
 
 CAS:
     UPDATE ... WHERE credential_version=7
-    -> 0 dòng vì DB đã là v8; H1 bị bỏ.
+    -> 0 rows because DB is already v8; H1 is discarded.
 ```
 
-### SQL cập nhật verifier có điều kiện
+### Conditional SQL Update for Verifier
 
 ```sql
--- Ví dụ PostgreSQL. Chỉ gọi sau khi verify password đúng
--- và sau khi đã tạo verifier mới ở bộ nhớ tin cậy.
+-- PostgreSQL example. Call only after password matches
+-- and new verifier has been computed in trusted memory.
 UPDATE password_credentials
 SET password_verifier = :new_phc,
     input_policy = :new_input_policy,
@@ -495,40 +495,40 @@ WHERE account_id = :account_id
 RETURNING credential_version;
 ```
 
-**Quy tắc xử lý:**
+**Handling rules:**
 
-- UPDATE **1 dòng, transaction commit**: nâng cost thành công.
-- UPDATE **0 dòng**: có thể phiên bản/hash đã thay do change/reset/recovery hoặc luồng khác. **Không retry UPDATE không điều kiện**.
-- UPDATE bị lỗi DB: không ghi plaintext để “retry sau”; đo lỗi và giữ account xử lý an toàn.
-- Với rehash cùng password, **không cập nhật `password_changed_at`**, không xóa `password_change_required` và không tự tăng `auth_epoch` trừ khi policy đã xác định khác.
-- Khi cờ bảo mật hoặc security event thay đổi đồng thời, orchestration phải **kiểm tra lại auth epoch và trạng thái** trước khi cấp session, không chỉ dựa vào kết quả rehash.
+- **1 row updated, transaction commits**: cost upgrade succeeded.
+- **0 rows updated**: version/hash likely changed via change/reset/recovery or another flow. **Never retry with an unconditional UPDATE**.
+- DB error on UPDATE: do not save plaintext to "retry later"; record error metrics and handle account safely.
+- For same-password rehashing, **do not update `password_changed_at`**, clear `password_change_required`, or bump `auth_epoch` unless policy explicitly specifies otherwise.
+- When security flags or events change concurrently, orchestration must **re-check auth epoch and state** before issuing a session, rather than relying solely on rehash results.
 
-Một transaction **đổi password thật** cần bổ sung kiểm tra quyền, token/grant một lần, password policy, cập nhật `auth_epoch`, forced-change flag và audit/outbox. Đừng trộn thay mật khẩu với lazy rehash rồi vô tình cho phép một request login cũ sửa các trạng thái bảo mật ấy.
+A **real password change** transaction requires additional authorization checks, one-time tokens/grants, password policies, updating `auth_epoch`, forced-change flags, and audit/outbox entries. Never conflate password change with lazy rehash and accidentally allow a stale login request to mutate those security states.
 
-### Sơ đồ sequence khi rehash đụng password change
+### Sequence Diagram When Rehash Collides with Password Change
 
 ```mermaid
 sequenceDiagram
     participant L as Login
     participant DB as Credential DB
     participant R as Reset/Change
-    L->>DB: Đọc H0, v7, m cũ
-    L->>L: Verify password cũ MATCH
-    R->>DB: Đọc v7, kiểm tra quyền đổi
-    R->>R: Hash password mới thành H2
+    L->>DB: Read H0, v7, old m
+    L->>L: Verify old password MATCH
+    R->>DB: Read v7, check change authorization
+    R->>R: Hash new password into H2
     R->>DB: CAS v7 -> H2, v8
-    DB-->>R: Commit thành công
-    L->>L: Hash cùng password cũ thành H1
+    DB-->>R: Commit succeeded
+    L->>L: Hash same old password into H1
     L->>DB: CAS v7 -> H1
-    DB-->>L: 0 dòng, conflict
-    Note over L,DB: Không ghi H1 đè lên H2
+    DB-->>L: 0 rows, conflict
+    Note over L,DB: Do not overwrite H2 with H1
 ```
 
-**CAS bảo vệ tính nhất quán của credential**, không tự thay thế cơ chế bảo vệ session, rate limiter, MFA hay recovery proof.
+**CAS protects credential consistency**, but does not by itself replace session protections, rate limiters, MFA, or recovery proofs.
 
-## 13. Python: điều phối upgrade có điều kiện (pseudocode repository)
+## 13. Python: Coordinating Conditional Upgrade (Repository Pseudocode)
 
-Đoạn dưới tách **lõi mật mã** khỏi **repository và auth orchestration**. Các API `repo`, `admission` và `session_policy` là interface giả định. Quan trọng là việc verify và rehash không được tự cấp quyền, và việc ghi phải CAS.
+The snippet below separates **cryptographic core** from **repository and auth orchestration**. The `repo`, `admission`, and `session_policy` APIs are assumed interfaces. Crucially, verify and rehash must not self-authorize access, and writes must use CAS.
 
 ```python
 from dataclasses import dataclass
@@ -571,7 +571,7 @@ def upgrade_after_verified_login(
     kdf_budget,
     session_policy,
 ) -> UpgradeStatus:
-    # admission phải kiểm soát nguồn/account/global TRƯỚC KDF.
+    # admission must enforce source/account/global limits BEFORE KDF.
     if not admission.allow(account_id):
         return UpgradeStatus.UNAVAILABLE
 
@@ -579,7 +579,7 @@ def upgrade_after_verified_login(
     if record is None:
         return UpgradeStatus.NO_MATCH
 
-    # Phải chặn verifier cost quá cao TRƯỚC verify.
+    # Must block overly expensive verifier cost BEFORE verify.
     status = preflight_argon2id(record.password_verifier, LAB_BOUNDS)
     if status is not PreflightStatus.ACCEPTED:
         return UpgradeStatus.UNAVAILABLE
@@ -592,8 +592,8 @@ def upgrade_after_verified_login(
     except (InvalidHashError, VerificationError, ValueError):
         return UpgradeStatus.UNAVAILABLE
 
-    # Password MATCH chưa đủ để cấp session:
-    # check account state/MFA/session trong orchestration.
+    # Password MATCH is not enough to issue a session:
+    # check account state/MFA/session in orchestration.
     session_policy.record_password_match(account_id, record.auth_epoch)
 
     needs_upgrade = (
@@ -603,16 +603,16 @@ def upgrade_after_verified_login(
     if not needs_upgrade:
         return UpgradeStatus.MATCH_NO_UPGRADE
 
-    # Không tạo hash mới khi KDF budget không đủ.
-    # Budget phải được áp cho cả verify và hash thật.
+    # Do not create a new hash when KDF budget is insufficient.
+    # Real budgets must cover both verify and hash.
     if not kdf_budget.allow_additional_hash():
         return UpgradeStatus.MATCH_DEFERRED
 
     prepared_new = unicodedata.normalize("NFC", candidate)
-    fresh_verifier = current_hasher.hash(prepared_new)  # Salt mới.
+    fresh_verifier = current_hasher.hash(prepared_new)  # Fresh salt.
 
-    # API repo phải bảo đảm CAS nguyên tử và không cập nhật
-    # password_changed_at/forced-change flag như đổi password thật.
+    # repo API must guarantee atomic CAS and not update
+    # password_changed_at/forced-change flags like a real password change.
     committed = repo.cas_rehash_credential(
         account_id=record.account_id,
         expected_version=record.credential_version,
@@ -621,101 +621,101 @@ def upgrade_after_verified_login(
         new_input_policy="utf8-nfc-v1",
     )
     if not committed:
-        # Orchestration phải kiểm tra lại auth_epoch/state;
-        # không mặc định tiếp tục cấp session từ stale password.
+        # Orchestration must re-check auth_epoch/state;
+        # do not default to issuing a session from stale password evidence.
         return UpgradeStatus.MATCH_CONFLICT
     return UpgradeStatus.MATCH_UPGRADED
 ```
 
-**Giới hạn quan trọng:** code trên là **mã minh họa luồng, không thể chạy độc lập** vì các API repo/admission/budget/session chưa được định nghĩa. Nó cố ý chỉ trả trạng thái; việc có được đăng nhập hay không vẫn phải do **auth orchestration** kiểm tra account state, MFA và session policy. Trong implementation thật còn phải giới hạn input bytes, xác thực identifier, bảo vệ thời gian phản hồi account không tồn tại, xử lý timeout và kiểm soát concurrent KDF.
+**Important limitations:** the code above is **illustrative flow pseudocode and cannot run standalone** because repo/admission/budget/session APIs are undefined. It intentionally returns only a status; whether login is granted still depends on **auth orchestration** checking account state, MFA, and session policy. Real implementations must also bound input bytes, validate identifiers, protect nonexistent-account response timing, handle timeouts, and control concurrent KDFs.
 
-**Lưu ý thứ tự:** kiểm tra budget trước khi chạy *mỗi* phép KDF, kể cả verify. Đoạn minh họa dùng `admission.allow` trước verify và `kdf_budget.allow_additional_hash` trước hash mới; production nên có một **bounded KDF execution wrapper duy nhất** bao quanh cả verify/rehash để không tạo hai đường tiêu tài nguyên khác nhau.
+**Ordering note:** check budgets before running *every* KDF operation, including verification. The snippet uses `admission.allow` before verify and `kdf_budget.allow_additional_hash` before new hash; production should use a **single bounded KDF execution wrapper** around both verify and rehash so two separate resource paths are not created.
 
-Nếu `MATCH_CONFLICT`, không được dựa riêng kết quả password verify cũ để phát full session: một password reset đã commit có thể khiến yêu cầu đăng nhập trước đó trở thành stale. Có thể đọc lại credential/auth epoch và thực hiện chính sách xác thực lại phù hợp.
+If `MATCH_CONFLICT`, do not rely solely on the prior password verification result to issue a full session: a committed password reset may have rendered the earlier login attempt stale. Re-read credential/auth epoch and enforce appropriate re-authentication policy.
 
-## 14. Triển khai nhiều node: thứ tự rollout an toàn
+## 14. Multi-Node Deployment: Safe Rollout Order
 
-Một deployment có nhiều phiên bản app cần xử lý giai đoạn **node cũ và node mới cùng phục vụ request**. Thứ tự an toàn mang tính nguyên tắc:
+A multi-version app deployment must handle the period when **old and new nodes serve requests concurrently**. The principled safe order:
 
 ```mermaid
 flowchart TD
-    A[Đánh giá threat model + benchmark + capacity] --> B[Định nghĩa current policy và accepted verifier bounds]
-    B --> C[Deploy khả năng VERIFY hash cũ và cost mới tới mọi node]
-    C --> D[Canary + đo lỗi, p99, RAM, KDF concurrency]
-    D --> E{Verifier mới đã được mọi node hỗ trợ?}
-    E -->|Không| F[Chưa bật hash mới, sửa khả năng tương thích]
-    E -->|Có| G[Bật hash_new với memory cost mới cho phạm vi nhỏ]
-    G --> H[Canary registration/change/reset + rehash có giới hạn]
-    H --> I{SLO và bảo mật đạt?}
-    I -->|Không| J[Tạm ngừng tạo hash mới / rehash; vẫn VERIFY hash đã phát]
-    I -->|Có| K[Mở dần rollout và đo tỉ lệ migration]
-    K --> L[Duy trì adapter verify legacy và kế hoạch sunset]
+    A[Assess threat model + benchmark + capacity] --> B[Define current policy and accepted verifier bounds]
+    B --> C[Deploy VERIFY support for old hashes and new cost to all nodes]
+    C --> D[Canary + measure errors, p99, RAM, KDF concurrency]
+    D --> E{New verifier supported by all nodes?}
+    E -->|No| F[Do not enable new hash yet; fix compatibility]
+    E -->|Yes| G[Enable hash_new with new memory cost for small scope]
+    G --> H[Canary registration/change/reset + bounded rehash]
+    H --> I{SLOs and security met?}
+    I -->|No| J[Pause new hash creation / rehash; keep VERIFY for issued hashes]
+    I -->|Yes| K[Expand rollout gradually and measure migration rate]
+    K --> L[Maintain legacy verify adapter and sunset plan]
 ```
 
-### Vì sao cần hỗ trợ đọc trước khi ghi?
+### Why Support Reading Before Writing?
 
-Giả sử:
+Suppose:
 
-- Node A đã tăng `memory_cost` lên 128 MiB và cho tạo hash mới;
-- Node B chạy preflight cũ chặn mọi `m > 64 MiB`.
+- Node A already raised `memory_cost` to 128 MiB and enables new hash creation;
+- Node B runs old preflight blocking all `m > 64 MiB`.
 
-Người dùng reset password qua node A, sau đó login qua node B và bị từ chối dù password đúng. Đây là **lỗi triển khai trong giai đoạn hỗn hợp phiên bản**, không phải password hash bị hỏng. Vì vậy cần canary các đường register, reset, change, login và MFA trên **mọi loại node và vùng** trước khi mở ghi policy mới.
+A user resets their password via Node A, then logs in via Node B and is rejected despite entering the right password. That is a **mixed-version deployment bug**, not a corrupt password hash. Therefore, canary registration, reset, change, login, and MFA paths across **all node types and regions** before turning on new-policy writes.
 
-### Chiến lược rollout gợi ý
+### Suggested Rollout Strategy
 
-| Giai đoạn | Hành động | Mốc kiểm tra |
+| Phase | Action | Checkpoint |
 | --- | --- | --- |
-| 0 — Inventory | Đếm verifier theo algorithm/memory cost/time/parallelism và input policy | Không log full verifier hoặc password |
-| 1 — Read compatibility | Mở rộng parser/allowlist cho cost mới, giữ verify cũ | Các node đọc được hash cũ/mới |
-| 2 — Load benchmark | Test single, concurrent, stress, rehash storm | Peak RAM, p99, OOM, throughput đạt ngân sách |
-| 3 — Canary writes | Chỉ một phần user/password mới dùng cost mới | Login qua mọi node, không lỗi rollback |
-| 4 — Controlled lazy rehash | Bật rehash có quota và CAS | Tỉ lệ upgrade tăng, conflict/errors trong ngưỡng |
-| 5 — Expansion | Tăng traffic theo từng vòng | Không vượt RAM/KDF budget |
-| 6 — Long-tail strategy | Xử lý tài khoản lâu không đăng nhập theo policy | Không bắt reset hàng loạt chỉ để tăng cost nếu chưa đánh giá |
+| 0 — Inventory | Count verifiers by algorithm/memory cost/time/parallelism and input policy | Never log full verifiers or passwords |
+| 1 — Read compatibility | Expand parser/allowlist for new cost, keep legacy verify | Nodes can read old and new hashes |
+| 2 — Load benchmark | Test single, concurrent, stress, rehash storm | Peak RAM, p99, OOM, throughput within budget |
+| 3 — Canary writes | Only a subset of users/new passwords use new cost | Login across all nodes, no rollback failures |
+| 4 — Controlled lazy rehash | Enable rehash with quota and CAS | Upgrade rate rises, conflicts/errors within thresholds |
+| 5 — Expansion | Increase traffic in waves | Stay within RAM/KDF budget |
+| 6 — Long-tail strategy | Handle long-dormant accounts per policy | Do not force mass resets solely to raise cost without evaluation |
 
-**Đừng thay toàn bộ production chỉ vì một phép benchmark đơn lẻ qua ngưỡng p95.** Memory pressure phụ thuộc đồng thời, scheduling, số user login, hành vi bot và quá trình scale.
+**Do not flip all of production based on a single benchmark passing p95.** Memory pressure depends on concurrency, scheduling, login volume, bot activity, and scaling dynamics.
 
-## 15. Rollback: giảm cấu hình mới không “giảm” hash đã tạo
+## 15. Rollback: Lowering New Config Does Not "Downgrade" Already-Created Hashes
 
-Giả sử đã phát 20.000 verifier với `m=128 MiB`. Sau đó phát hiện một nhóm node chỉ có 1 GiB RAM và không thể chịu tải khi verify các hash này.
+Suppose 20,000 verifiers were issued at `m=128 MiB`. Then a pool of nodes is found to have only 1 GiB RAM and cannot handle the load of verifying these hashes.
 
-Thao tác:
+Doing:
 
 ```text
 Set CURRENT_MEMORY_COST = 65536 KiB
 ```
 
-**chỉ khiến các verifier mới** (được tạo từ lúc đổi policy) dùng 64 MiB; **20.000 verifier đã được tạo với 128 MiB vẫn yêu cầu verify theo `m=128 MiB`**.
+**only causes new verifiers** (created from the policy change onward) to use 64 MiB; **the 20,000 verifiers already created with 128 MiB still require verification at `m=128 MiB`**.
 
-Các hướng xử lý tùy rủi ro:
+Handling options by risk:
 
-1. **Giảm/constrain concurrency** trên node, tăng RAM capacity hoặc điều phối các request tới pool xử lý phù hợp.
-2. **Tạm dừng lazy rehash** sang cost cao trong lúc đánh giá, không phá khả năng verify verifier đã phát.
-3. **Bảo đảm tất cả node vẫn đọc được format và đủ RAM** cho hash hiện hữu trước khi rollback code.
-4. Nếu thực sự phải hạ cost những verifier đã phát, cần **password đúng** để rehash với chính sách mới, hoặc quy trình đặt lại mật khẩu đủ quyền; không sửa `m` trong PHC.
-5. Đánh giá tác động bảo mật của việc hạ cost, ghi quyết định/phạm vi/thời hạn rõ ràng; không giảm âm thầm để che lỗi capacity.
+1. **Reduce/constrain concurrency** per node, add RAM capacity, or route requests to an appropriately sized pool.
+2. **Pause lazy rehashing** to the higher cost while investigating, without breaking verification of already-issued verifiers.
+3. **Ensure all nodes can still read the format and have enough RAM** for existing hashes before rolling back code.
+4. If cost on issued verifiers genuinely must be lowered, a **valid password** is required to rehash under the new policy, or an authorized password reset workflow; never edit `m` in PHC.
+5. Assess the security impact of lowering cost, and document the decision, scope, and expiration clearly; do not silently reduce it to hide capacity bugs.
 
-**Rollback chính sách tạo hash không đồng nghĩa rollback dữ liệu.** Đây là lý do thứ tự rollout “verify trước, write sau” và năng lực vận hành đủ RAM là yêu cầu quan trọng.
+**Rolling back hash creation policy does not roll back data.** That is why "verify first, write later" rollout order and sufficient operational RAM capacity are critical requirements.
 
-## 16. Scrypt: memory cost không phải một biến `m` duy nhất
+## 16. Scrypt: Memory Cost Is Not a Single `m` Variable
 
-Scrypt cũng là một KDF memory-hard, nhưng giao diện thường sử dụng:
+Scrypt is also a memory-hard KDF, but interfaces typically use:
 
-| Tham số | Vai trò |
+| Parameter | Role |
 | --- | --- |
-| `N` | CPU/memory cost, thường là lũy thừa của 2 theo API |
-| `r` | Block size, ảnh hưởng bộ nhớ |
+| `N` | CPU/memory cost, typically a power of 2 per API |
+| `r` | Block size, affects memory |
 | `p` | Parallelization/work factor |
-| `salt` | Ngẫu nhiên riêng cho mỗi verifier |
-| `dklen` | Độ dài khóa/hash dẫn xuất |
+| `salt` | Unique random value per verifier |
+| `dklen` | Derived key/hash length |
 
-Một xấp xỉ bộ nhớ cho lõi scrypt là:
+A memory approximation for core scrypt is:
 
 \[
 \mathrm{memory}\ \approx 128\,N\,r\ \mathrm{bytes}
 \]
 
-Ví dụ:
+Example:
 
 ```text
 N = 2^14 = 16384, r = 8:
@@ -728,9 +728,9 @@ N = 2^16 = 65536, r = 8:
     memory ~ 64 MiB
 ```
 
-Đây là **ước tính thành phần bộ nhớ**, không phải RSS thực tế. Các bộ đệm bổ sung, `p`, môi trường và cách triển khai có thể làm bộ nhớ/CPU thực khác. Với Python `hashlib.scrypt`, còn có `maxmem` giới hạn bộ nhớ theo backend; cấu hình `N,r,p` không thể tăng vô hạn rồi mong thư viện tự cân bằng.
+This is a **component memory estimate**, not actual RSS. Extra buffers, `p`, environment, and implementation details can make real memory/CPU differ. Python's `hashlib.scrypt` also takes `maxmem` to cap backend memory; `N,r,p` cannot be raised arbitrarily expecting the library to auto-balance.
 
-### Ví dụ nâng tham số scrypt có ghi metadata
+### Example: Raising Scrypt Parameters With Recorded Metadata
 
 ```python
 import hashlib
@@ -738,7 +738,7 @@ import secrets
 
 
 def scrypt_hash_new(password_bytes: bytes, *, n: int, r: int, p: int):
-    # Caller phải kiểm tra policy/cost/memory budget trước khi gọi.
+    # Caller must check policy/cost/memory budget before calling.
     salt = secrets.token_bytes(16)
     key = hashlib.scrypt(
         password_bytes,
@@ -747,7 +747,7 @@ def scrypt_hash_new(password_bytes: bytes, *, n: int, r: int, p: int):
         r=r,
         p=p,
         dklen=32,
-        maxmem=128 * 1024 * 1024,  # LAB bound; không phải chuẩn chung.
+        maxmem=128 * 1024 * 1024,  # LAB bound; not a universal standard.
     )
     return {
         "algorithm": "scrypt",
@@ -762,298 +762,298 @@ def scrypt_hash_new(password_bytes: bytes, *, n: int, r: int, p: int):
 old_record = scrypt_hash_new(
     b"demo-password-only", n=2**14, r=8, p=1
 )
-# Không cập nhật old_record["n"] thành 2**16 để "nâng"!
-# Verify phải dùng old_record n/r/p/salt và derived key.
-# Chỉ sau verify MATCH mới tạo record mới có n mới + salt mới.
+# Do not update old_record["n"] to 2**16 to "upgrade"!
+# Verify must use old_record n/r/p/salt and derived key.
+# Only after verify MATCH create a new record with new n + fresh salt.
 ```
 
-**Scrypt và Argon2id không dùng cùng đơn vị cấu hình**, nên không thể đổi `m=65536` Argon2id thành `N=65536` scrypt rồi kết luận bộ nhớ/chi phí bằng nhau. Cần benchmark từng thuật toán.
+**Scrypt and Argon2id do not share configuration units**, so you cannot equate Argon2id `m=65536` with scrypt `N=65536` and claim equal memory or cost. Benchmark each algorithm individually.
 
-## 17. Bcrypt và PBKDF2: không có memory cost tương đương Argon2id
+## 17. Bcrypt and PBKDF2: No Argon2id-Equivalent Memory Cost
 
-Bcrypt và PBKDF2 vẫn là password hashing/KDF có thể được sử dụng trong các điều kiện phù hợp, nhưng **không có một tham số `memory_cost` cùng ý nghĩa với Argon2id**:
+Bcrypt and PBKDF2 remain usable password hashing/KDF algorithms under appropriate conditions, but **neither has a `memory_cost` parameter with the same meaning as Argon2id**:
 
-| Thuật toán | Work factor chính | Có thể “chỉ tăng memory cost” không? |
+| Algorithm | Primary work factor | Can you "just raise memory cost"? |
 | --- | --- | --- |
-| **Argon2id** | `m,t,p` | **Có tham số memory riêng** |
-| **scrypt** | `N,r,p` | **Memory phụ thuộc tổ hợp tham số**, không có `m` như Argon2id |
-| **bcrypt** | Cost logarit/`rounds` | Không; tăng cost chủ yếu tăng công việc tính toán |
-| **PBKDF2-HMAC** | PRF + iteration count | Không; tăng iterations chủ yếu tăng CPU work |
+| **Argon2id** | `m,t,p` | **Has dedicated memory parameter** |
+| **scrypt** | `N,r,p` | **Memory depends on parameter combination**, no Argon2id-like `m` |
+| **bcrypt** | Logarithmic cost/`rounds` | No; raising cost primarily increases computational work |
+| **PBKDF2-HMAC** | PRF + iteration count | No; raising iterations primarily increases CPU work |
 
-Nếu yêu cầu nghiệp vụ là **đưa thêm bộ nhớ vào phép đoán ngoại tuyến**, không thể chỉ đổi `bcrypt rounds` rồi gọi đó là memory-hardness tương đương Argon2id. Đối với hệ thống được phép chuyển thuật toán, cần thiết kế **migration từ bcrypt/PBKDF2 sang Argon2id hoặc scrypt** sau khi verify đúng mật khẩu hoặc qua reset có chứng cứ. Với môi trường cần tuân thủ thuật toán nhất định, chọn cost theo tài liệu áp dụng chứ không giả vờ có memory cost như Argon2id.
+If the requirement is to **introduce significant memory into offline guessing**, you cannot simply change `bcrypt rounds` and call it memory-hard like Argon2id. Where algorithm migration is permitted, design a **migration from bcrypt/PBKDF2 to Argon2id or scrypt** after valid password verification or authenticated reset. In environments mandated to use a specific algorithm, pick cost per applicable guidance rather than pretending there is an Argon2id-like memory cost.
 
-**Bcrypt truyền thống có giới hạn đầu vào khoảng 72 byte**; một số thư viện/phiên bản cắt, phiên bản khác có thể từ chối. Nếu migration bcrypt sang Argon2id, phải biết encoding, xử lý Unicode và hành vi legacy, không âm thầm thay phép tiền xử lý rồi làm user không login được.
+**Traditional bcrypt has an input limit of about 72 bytes**; some libraries/versions truncate while others reject. When migrating bcrypt to Argon2id, understand encoding, Unicode handling, and legacy behavior rather than silently changing preprocessing and locking users out.
 
-## 18. Unicode, salt, pepper và phiên bản chính sách đầu vào
+## 18. Unicode, Salt, Pepper, and Input Policy Versioning
 
-Một lần nâng memory cost vẫn phải giữ đúng hợp đồng password input:
+Upgrading memory cost must still preserve the password input contract:
 
 ```text
 stored verifier:
     algorithm = argon2id
     PHC m/t/p + salt + hash
-    input_policy = utf8-raw-v0 hoặc utf8-nfc-v1
+    input_policy = utf8-raw-v0 or utf8-nfc-v1
     credential_version = v
 
 verify:
-    apply input_policy đã lưu
-    -> KDF(candidate, salt + m/t/p từ verifier cũ)
+    apply stored input_policy
+    -> KDF(candidate, salt + m/t/p from old verifier)
 
-rehash (chỉ sau MATCH):
-    apply input_policy MỚI
-    -> KDF(candidate, salt mới + m/t/p mới)
+rehash (only after MATCH):
+    apply NEW input_policy
+    -> KDF(candidate, fresh salt + new m/t/p)
     -> CAS verifier + input_policy + credential_version
 ```
 
-Nếu `é` được lưu trước đây dưới dạng `U+0065 U+0301` (decomposed) và hệ thống mới tự áp NFC trước **verify legacy**, password đó có thể không khớp hash cũ. **Đừng kết luận cần tăng memory cost khi thực ra đang có lỗi Unicode normalization.**
+If `é` was previously stored as `U+0065 U+0301` (decomposed) and the new system automatically applies NFC before **legacy verification**, that password may fail to match the old hash. **Do not conclude you need to adjust memory cost when the real bug is Unicode normalization.**
 
-| Thành phần | Khi nâng memory cost |
+| Component | When upgrading memory cost |
 | --- | --- |
-| **Salt** | Tạo mới cho mỗi verifier rehash, lưu cùng hash |
-| **Input normalization** | Verify theo policy **cũ**, rehash theo policy mới sau MATCH |
-| **Pepper** | Không tự thay key/version chỉ vì `m` đổi; nếu có rotation thì cần kế hoạch riêng |
-| **Verifier algorithm/version** | Không sửa nhãn; dùng đúng parser/adapter |
-| **Credential version** | CAS để chống ghi đè password mới |
-| **Password changed timestamp** | Không thay chỉ vì rehash cùng password |
+| **Salt** | Generate fresh per rehashed verifier, store with hash |
+| **Input normalization** | Verify per **old** policy, rehash per new policy after MATCH |
+| **Pepper** | Do not rotate key/version merely because `m` changed; rotations need a separate plan |
+| **Verifier algorithm/version** | Do not edit labels; use proper parser/adapter |
+| **Credential version** | CAS to prevent overwriting new passwords |
+| **Password changed timestamp** | Do not alter solely for same-password rehash |
 
-Đừng lưu mật khẩu rõ hay bản sao normalization trong log, tracing, queue nhằm “rehash dần vào ban đêm”. **Không thể hash lại offline từ verifier cũ** nếu không có mật khẩu ứng viên; chạy một batch sửa `m` trong DB sẽ phá tính đúng đắn.
+Never save plaintext passwords or normalized copies in logs, tracing, or queues to "rehash gradually overnight". **You cannot rehash offline from an old verifier** without the candidate password; running a batch job editing `m` in the DB breaks correctness.
 
-## 19. Bảo vệ đăng nhập khi rehash làm tăng số phép KDF
+## 19. Protecting Login When Rehashing Multiplies KDF Operations
 
-Một lần login sau nâng cost thường có **hai bước tốn chi phí**: verify bằng `m` cũ rồi hash mới bằng `m` mới. Kẻ tấn công có thể spam account để làm CPU/RAM cạn, kể cả nếu họ không biết password; chỉ riêng verify thất bại cũng gây tải.
+A login after a cost upgrade often involves **two expensive steps**: verifying with old `m` then hashing anew with new `m`. Attackers can spam accounts to exhaust CPU/RAM even without knowing passwords; failed verifications alone consume capacity.
 
-Một hệ thống cần kết hợp:
+A system needs to combine:
 
-1. **Admission rate limit trước KDF** theo IP/prefix tin cậy, attempted identifier, tenant và tổng dịch vụ.
-2. **Bounded KDF worker pool** cho cả verify và hash mới; đo số phép đang chạy và peak RAM.
-3. **Queue ngắn, có giới hạn**, timeout và backpressure; tuyệt đối không persist plaintext password vào queue.
-4. **Verifier preflight** trước khi cấp phát bộ nhớ theo `m,t,p`; dữ liệu cost bất thường phải fail closed.
-5. **Rehash có quota**: có thể ưu tiên login thường và trì hoãn rehash ở lúc tải cao, nhưng không dùng đây làm lý do cho các tài khoản bị buộc đổi do password compromise.
-6. **MFA và account state** sau khi password MATCH, không cấp full session trước khi đủ yếu tố.
-7. **Giám sát account enumeration** qua thời gian phản hồi, thông báo lỗi, status code và đường dummy verification.
+1. **Pre-KDF admission rate limits** by trusted client IP/prefix, attempted identifier, tenant, and global service.
+2. **Bounded KDF worker pool** covering both verify and new hash; measure active count and peak RAM.
+3. **Short, bounded queue**, timeouts, and backpressure; never persist plaintext passwords into queues.
+4. **Verifier preflight** before allocating memory per `m,t,p`; anomalous cost data must fail closed.
+5. **Quotaed rehash**: can prioritize normal logins and defer rehashing under high load, though never as an excuse to skip forced password changes for compromised accounts.
+6. **MFA and account state** after password MATCH; never issue full sessions before all factors pass.
+7. **Account enumeration monitoring** across response timing, error messages, status codes, and dummy verification paths.
 
-### Dummy verifier và bộ nhớ
+### Dummy Verifiers and Memory
 
-Để hạn chế enumeration qua timing, một số hệ thống verify một **dummy verifier hợp lệ** cho account không tồn tại. Khi nâng memory cost:
+To reduce timing-based enumeration, some systems verify a **valid dummy verifier** for nonexistent accounts. When raising memory cost:
 
-- Nếu dummy verifier vẫn dùng cost rất nhẹ, thời gian request không tồn tại có thể khác nhiều so với hash mới.
-- Nếu dummy verifier luôn dùng cost cao nhất, request tới vô số identifier giả có thể tạo **DoS tài nguyên**.
-- Rate limiting, worker budget và cách chọn chính sách dummy phải được đánh giá cùng nhau; không thể hứa constant-time toàn API chỉ từ việc chạy một dummy KDF.
+- If the dummy verifier keeps a very light cost, nonexistent-account timing may diverge significantly from new hashes.
+- If the dummy verifier always uses the highest cost, requests targeting endless fake identifiers can cause **resource DoS**.
+- Rate limiting, worker budgets, and dummy-policy selection must be evaluated together; you cannot promise API-wide constant-time behavior merely by running one dummy KDF.
 
-Không tự tạo dummy verifier mới ở mỗi request chưa xác thực. Với hệ thống dùng nhiều loại cost legacy, cần đo latency/timing và bảo vệ tài nguyên trong trạng thái hỗn hợp.
+Never generate a fresh dummy verifier on every unauthenticated request. In systems with mixed legacy costs, measure latency/timing and protect resources in the mixed state.
 
-## 20. Metrics, cảnh báo và tiêu chí hoàn tất migration
+## 20. Metrics, Alerts, and Migration Completion Criteria
 
-**Đừng coi “đã đổi cấu hình” là đồng nghĩa “toàn bộ database đã nâng memory cost”.** Cần theo dõi tỷ lệ verifier theo tham số đã lưu và kết quả khi chạy:
+**Do not treat "updated the config" as equivalent to "the whole database has upgraded memory cost".** Track verifier ratios by stored parameters and runtime outcomes:
 
-| Chỉ số | Ý nghĩa và giới hạn |
+| Metric | Meaning and bounds |
 | --- | --- |
-| `verifier_memory_cost_distribution` | Số bản ghi theo `m`/policy; không log full PHC |
-| `password_verify_duration_ms` p50/p95/p99 | Độ trễ verify hash cũ/mới |
-| `password_hash_duration_ms` p50/p95/p99 | Độ trễ hash mới/lazy rehash |
-| `kdf_inflight`, `kdf_queue_depth` | Ngân sách đồng thời và nguy cơ backlog |
-| `kdf_peak_rss_bytes` / OOM kills | Áp lực RAM thực tế |
-| `rehash_eligible_total` | Số verifier cần nâng sau verify |
-| `rehash_success_total` | Số bản ghi đã nâng thành công |
-| `rehash_deferred_total` | Tải cao hoặc policy cho phép hoãn |
-| `rehash_cas_conflict_total` | Cạnh tranh với password change/reset hoặc rehash khác |
-| `verify_invalid_format_total` | Verifier hỏng hoặc parser/rollout không tương thích |
-| `verify_cost_rejected_total` | Verifier ngoài resource bounds; cần điều tra |
-| `legacy_algorithm_count` | Phần còn lại bcrypt/scrypt/PBKDF2 |
-| `auth_failure_rate`, `MFA_failure_rate` | Có lỗi UX, retry, sai password hoặc rủi ro takeover |
+| `verifier_memory_cost_distribution` | Record counts by `m`/policy; never log full PHCs |
+| `password_verify_duration_ms` p50/p95/p99 | Latency verifying old/new hashes |
+| `password_hash_duration_ms` p50/p95/p99 | Latency creating new hashes/lazy rehashing |
+| `kdf_inflight`, `kdf_queue_depth` | Concurrency budget and backlog risk |
+| `kdf_peak_rss_bytes` / OOM kills | Actual RAM pressure |
+| `rehash_eligible_total` | Verifiers needing upgrade after match |
+| `rehash_success_total` | Records successfully upgraded |
+| `rehash_deferred_total` | Deferred due to high load or policy |
+| `rehash_cas_conflict_total` | Contention with password change/reset or concurrent rehash |
+| `verify_invalid_format_total` | Corrupt verifiers or incompatible parser/rollout |
+| `verify_cost_rejected_total` | Verifiers outside resource bounds; requires investigation |
+| `legacy_algorithm_count` | Remaining bcrypt/scrypt/PBKDF2 |
+| `auth_failure_rate`, `MFA_failure_rate` | UX bugs, retries, wrong passwords, or takeover risks |
 
-**Log/metrics không chứa password, full verifier, token, pepper hay TOTP seed.** Có thể lưu metadata algorithm/`m,t,p` ở nơi vận hành có quyền kiểm soát để lập biểu đồ migration; cần giảm khả năng gắn dữ liệu này với account cụ thể nếu không cần cho điều tra.
+**Logs/metrics must not contain passwords, full verifiers, tokens, peppers, or TOTP seeds.** Algorithm/`m,t,p` metadata can be stored in access-controlled operational telemetry to chart migration; minimize tying it to specific accounts unless needed for investigation.
 
-### Kết thúc rollout nghĩa là gì?
+### What Does Rollout Completion Mean?
 
-Cần đạt **đồng thời**:
+Must simultaneously achieve:
 
-- Người dùng có verifier cũ vẫn xác minh được.
-- Verifier mới được mọi node chấp nhận, không có lỗi preflight giả.
-- RAM peak, p99, KDF queue, throughput và recovery hoạt động trong ngân sách.
-- Lazy rehash/cost migration tiến triển có kiểm soát, không tạo overload.
-- Không có phiên cũ được cấp quyền từ password đã bị đổi đồng thời.
-- Đã có kế hoạch với tài khoản **không đăng nhập lâu ngày** mà không yêu cầu reset đại trà vô căn cứ.
-- Có khả năng tiếp tục rollback **mà vẫn đọc được hash đã phát**.
+- Users with old verifiers can still verify.
+- New verifiers are accepted by all nodes with no false preflight errors.
+- Peak RAM, p99, KDF queues, throughput, and recovery operate within budget.
+- Lazy rehash/cost migration progresses under control without causing overload.
+- No stale sessions are authorized from concurrently changed passwords.
+- A plan exists for **long-dormant accounts** without unwarranted mass resets.
+- Rollback capability remains **able to read issued hashes**.
 
-## 21. Các lỗi triển khai thường gặp
+## 21. Common Implementation Mistakes
 
-| Sai lầm | Hậu quả | Khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ tăng `memory_cost` trong config sẽ nâng hash DB | Hash cũ vẫn có `m` cũ | Lazy rehash sau verify MATCH hoặc reset hợp lệ |
-| Sửa `m` trong chuỗi PHC cũ | Không còn verify được mật khẩu đúng | Sinh verifier mới từ password đúng, salt mới |
-| Đặt memory cost từ KiB thành MiB | Cấu hình sai hàng nghìn lần, OOM hoặc lỗi | Quy ước đơn vị rõ, test `65536 KiB = 64 MiB` |
-| Nhân `m` với `p` như thể mỗi lane dùng nguyên `m` | Ước tính RAM sai | Hiểu mô hình bộ nhớ Argon2, đo RSS thực tế |
-| Tăng `m` mà không giới hạn KDF concurrency | RAM/OOM dưới credential stuffing | Bounded pool, rate limit, canary và capacity |
-| Chỉ benchmark một hash trên laptop | Thiếu dữ liệu peak load và p99 | Benchmark nhiều mức đồng thời và điều kiện production |
-| Node mới tạo hash `m` cao, node cũ chặn `m` cao | Người dùng login chập chờn theo node | Rollout **verify compatibility trước** |
-| Rollback chỉ giảm config mới | Hash đã phát vẫn cần RAM cao để verify | Capacity/compatibility plan cho dữ liệu đã phát |
-| Parser chấp nhận verifier `m` cực lớn | Resource-exhaustion từ dữ liệu hỏng/tampered | Preflight budget trước KDF |
-| Parser chặn toàn bộ hash legacy `m` thấp | Người dùng cũ không login để migrate | Phân tách verify allowlist và create policy |
-| Hash lại mọi password bằng script từ stored hash | Không thể tái tạo mật khẩu gốc | Chỉ rehash sau verify hoặc reset |
-| Login rehash UPDATE không có CAS | Ghi đè lần đổi/reset password mới | `credential_version`/old-verifier match |
-| Lazy rehash làm thay `password_changed_at` | Sai audit/lịch sử và chính sách đổi mật khẩu | Phân biệt user change và storage upgrade |
-| Password đã bị lộ chỉ được rehash với m mới | Attacker vẫn biết password | Yêu cầu password **mới**, xử lý session/MFA |
-| Tự bật rehash qua queue có plaintext | Tạo kho bí mật bị lưu bền vững | Hash trong request context/worker tin cậy, không persist secret |
-| Giảm cost tùy tiện khi thấy timeout | Làm yếu bảo vệ mà không giải quyết nguyên nhân | Điều chỉnh admission, capacity và policy đã đánh giá |
-| Dùng time cost của bcrypt/PBKDF2 làm memory cost | Sai mô hình thuật toán | Benchmark/chọn KDF đúng và migrate có kiểm soát |
-| Không có cảnh báo CAS conflict/malformed verifier | Lỗi dữ liệu kéo dài hoặc bug race | Metrics và mã lỗi nội bộ an toàn |
+| Thinking raising `memory_cost` in config upgrades DB hashes | Old hashes keep old `m` | Lazy rehash after verify MATCH or authorized reset |
+| Editing `m` inside old PHC strings | Valid passwords no longer verify | Generate new verifier from valid password with fresh salt |
+| Setting memory cost in MiB instead of KiB | Config off by 1000×, OOM or failure | Clarify units, test `65536 KiB = 64 MiB` |
+| Multiplying `m` by `p` as if each lane uses full `m` | Wrong RAM estimate | Understand Argon2 memory model, measure real RSS |
+| Raising `m` without bounding KDF concurrency | RAM/OOM under credential stuffing | Bounded pool, rate limit, canary, and capacity |
+| Benchmarking a single hash on a laptop | Misses peak load and p99 data | Benchmark across concurrency levels and production conditions |
+| New nodes create high-`m` hashes while old nodes block high `m` | Flaky user logins by node | Roll out **verify compatibility first** |
+| Rolling back only by lowering new config | Already-issued hashes still need high RAM to verify | Capacity/compatibility plan for issued data |
+| Parser accepts huge `m` verifiers | Resource exhaustion from corrupt/tampered data | Preflight budget before KDF |
+| Parser blocks all low-`m` legacy hashes | Legacy users cannot log in to migrate | Separate verify allowlist and create policy |
+| Script rehashing all passwords from stored hashes | Cannot recreate original passwords | Rehash only after verify or reset |
+| Login rehash UPDATE without CAS | Overwrites recent password change/reset | Match `credential_version`/old verifier |
+| Lazy rehash alters `password_changed_at` | Breaks audit history and rotation policies | Separate user secret change from storage upgrade |
+| Exposed plaintext password merely rehashed with new `m` | Attacker still knows the password | Require a **new** password, handle sessions/MFA |
+| Rehashing asynchronously via queue holding plaintext | Creates a durable secret store | Hash in request context/trusted worker, never persist secrets |
+| Arbitrarily lowering cost on timeouts | Weakens protection without fixing root cause | Tune admission, capacity, and reviewed policy |
+| Treating bcrypt/PBKDF2 time cost as memory cost | Wrong algorithmic model | Benchmark/select proper KDF and migrate under control |
+| No alerts for CAS conflicts or malformed verifiers | Persistent data corruption or race bugs | Metrics and safe internal error codes |
 
-## 22. Tình huống thực tế
+## 22. Real-World Scenarios
 
-### Tình huống A — Cấu hình mới chỉ áp cho tài khoản mới
+### Scenario A — New Configuration Only Applies to New Accounts
 
-Đội triển khai tăng memory cost lên 128 MiB nhưng kiểm tra DB thấy 90% verifier vẫn có `m=19 MiB`.
+The deployment team raises memory cost to 128 MiB, yet DB inspection shows 90% of verifiers still have `m=19 MiB`.
 
-**Phân tích:** điều này bình thường nếu chỉ đổi policy tạo hash mới. Bật lazy rehash có kiểm soát sau verify đúng; không đổi metadata cũ và không buộc mọi user reset chỉ để cải thiện storage cost khi chưa có đánh giá riêng.
+**Analysis:** this is normal if only the new-hash creation policy changed. Enable controlled lazy rehash after valid verify; do not edit old metadata and do not force all users to reset solely for storage cost without separate risk assessment.
 
-### Tình huống B — Hash được tạo ở node A không verify được ở node B
+### Scenario B — Hash Created on Node A Fails Verification on Node B
 
-Node A chấp nhận `m=128 MiB` nhưng node B có preflight `max_memory=64 MiB`. Login thành công hoặc thất bại tùy load balancer.
+Node A accepts `m=128 MiB`, but Node B has preflight `max_memory=64 MiB`. Logins succeed or fail depending on the load balancer.
 
-**Phân tích:** rollout sai thứ tự. Cho tất cả node đọc/verifier cost mới trước khi bật tạo hash với policy mới. Kiểm thử cả registration/reset/change và login qua từng loại node.
+**Analysis:** wrong rollout order. Enable reading/verifying the new cost on all nodes before turning on hash creation with the new policy. Test registration/reset/change and login across every node type.
 
-### Tình huống C — RAM tăng sau deployment
+### Scenario C — RAM Spikes After Deployment
 
-Server có 2 GiB RAM, cho chạy 32 phép Argon2id 128 MiB đồng thời. Node OOM khi bot tạo burst đăng nhập.
+A server with 2 GiB RAM allows 32 concurrent 128 MiB Argon2id ops. The node OOMs when bots generate a login burst.
 
-**Phân tích:** riêng vùng nhớ KDF lý thuyết đã ~4 GiB, vượt giới hạn pod trước khi tính overhead. Giảm concurrency/queue, mở rộng capacity, rate limit trước KDF và benchmark lại. Không chạy KDF trực tiếp không giới hạn trên web worker.
+**Analysis:** theoretical KDF working memory alone is ~4 GiB, exceeding the pod limit before overhead. Lower concurrency/queue limits, scale capacity, rate limit before KDF, and re-benchmark. Never run unbounded KDFs directly on web workers.
 
-### Tình huống D — Password reset trùng lúc rehash
+### Scenario D — Password Reset Collides With Rehash
 
-Login đọc verifier cũ, đang hash lại với `m` mới. Cùng lúc người dùng reset password thành công.
+Login reads the old verifier and begins hashing with new `m`. Simultaneously, the user completes a password reset.
 
-**Phân tích:** CAS theo credential version và hash cũ phải làm rehash stale thất bại. Không retry UPDATE không điều kiện hoặc coi rehash thành công là user đã đổi password.
+**Analysis:** CAS on credential version and old hash must cause the stale rehash write to fail. Never retry with an unconditional UPDATE or assume a successful rehash means the user changed their password.
 
-### Tình huống E — Cần rollback cấu hình vì p99 cao
+### Scenario E — Configuration Rollback Needed Due to High p99
 
-Đội giảm `m` tạo mới từ 128 về 64 MiB nhưng các account đã đổi trong canary tiếp tục cần 128 MiB để login.
+The team reduces creation `m` from 128 back to 64 MiB, yet accounts updated during canary still require 128 MiB to log in.
 
-**Phân tích:** cấu hình create policy và verifier đã phát là hai lớp khác nhau. Giữ năng lực verify các hash mới đã tồn tại; đánh giá capacity và nếu cần có quy trình rehash có chứng cứ, không sửa PHC.
+**Analysis:** create policy and already-issued verifiers are two separate layers. Maintain verification capability for existing new hashes; evaluate capacity and, if necessary, use an authenticated rehash path—never edit PHC strings.
 
-### Tình huống F — Bị lộ password rõ
+### Scenario F — Plaintext Password Exposed
 
-Người dùng có password đã xuất hiện trong dữ liệu rò rỉ. Hệ thống chỉ tăng Argon2id memory cost từ 19 lên 64 MiB rồi bỏ cờ cảnh báo.
+A user's password appears in breach data. The system merely bumps Argon2id memory cost from 19 to 64 MiB and clears the alert flag.
 
-**Phân tích:** đây là xử lý không đủ. Password vẫn là bí mật đã bị biết; phải yêu cầu người dùng đặt password **khác**, có step-up/recovery phù hợp và thu hồi phiên rủi ro. Rehash chỉ bảo vệ verifier trước tấn công offline.
+**Analysis:** insufficient remediation. The password remains a known secret; require the user to set a **different** password, enforce appropriate step-up/recovery, and revoke at-risk sessions. Rehashing only protects the verifier against offline attacks.
 
-### Tình huống G — Legacy hash cost rất cao nhưng máy mới nhỏ
+### Scenario G — Legacy Hash Has Very High Cost on Smaller New Machines
 
-Một số account có `m=256 MiB` từ một đời triển khai khác, trong khi chính sách hiện tại tạo mới 64 MiB.
+Some accounts have `m=256 MiB` from an earlier deployment, while current policy creates hashes at 64 MiB.
 
-**Phân tích:** verifier legacy không phải “lỗi” chỉ vì cost lớn hơn chính sách hiện hành. Nhưng nếu node không đủ RAM để verify, cần route/pool phù hợp hoặc recovery theo policy; không giảm `m` trong chuỗi để đạt giới hạn.
+**Analysis:** a legacy verifier is not "corrupt" merely because its cost exceeds current policy. However, if nodes lack RAM to verify it, route to an adequately sized pool or follow policy-driven recovery; never edit `m` down in the string to fit limits.
 
-### Tình huống H — Migrate cả normalization và memory cost
+### Scenario H — Migrating Both Normalization and Memory Cost
 
-Verifier cũ dùng raw UTF-8 với dấu tiếng Việt; policy mới dùng NFC và memory cost cao hơn. User nhập cùng mật khẩu trên bộ gõ khác.
+Old verifiers used raw UTF-8 with Vietnamese diacritics; new policy uses NFC and higher memory cost. A user enters the same password using a different IME.
 
-**Phân tích:** phải verify đúng input policy cũ trước; sau MATCH mới tạo verifier mới theo NFC/`m` mới, CAS cập nhật cả hash và policy. Không nhầm lỗi byte encoding với lỗi tham số memory.
+**Analysis:** verify under the old input policy first; only after MATCH create the new verifier under NFC/new `m`, updating both hash and policy via CAS. Do not mistake byte-encoding bugs for memory parameter errors.
 
-### Tình huống I — Hệ thống có bcrypt và PBKDF2
+### Scenario I — Mixed System With Bcrypt and PBKDF2
 
-Nhóm muốn “tăng RAM cho mọi password hash” bằng cách thêm field `memory_cost=65536` vào bảng credential cũ.
+A team wants to "add RAM to all password hashes" by adding a `memory_cost=65536` column to the legacy credential table.
 
-**Phân tích:** bcrypt/PBKDF2 không có cùng memory knob; field mới không làm algorithm trở thành memory-hard. Phải chọn chiến lược migrate sang Argon2id/scrypt cho bản ghi được phép, hoặc tăng cost legacy theo ràng buộc riêng.
+**Analysis:** bcrypt/PBKDF2 lack an equivalent memory knob; a new column does not make the algorithm memory-hard. Choose a migration strategy to Argon2id/scrypt for eligible records, or raise legacy cost within its own constraints.
 
-### Tình huống J — Deferred rehash khi tải cao
+### Scenario J — Deferred Rehash Under High Load
 
-Ứng dụng xác minh password đúng nhưng phát hiện hàng đợi KDF đã vượt ngưỡng nên bỏ qua rehash nâng memory cost cho request này.
+The application verifies the password matches, notices the KDF queue exceeds threshold, and skips rehashing to the higher memory cost for that request.
 
-**Phân tích:** có thể chấp nhận theo chính sách nếu verifier cũ vẫn được phép và không có password-compromise event cần thay bí mật. Ghi metric deferred; không hứa đã nâng, không lưu password trong queue để chạy sau.
+**Analysis:** acceptable under policy if the old verifier is still permitted and no password-compromise event requires changing the secret. Record a deferred metric; do not claim the upgrade succeeded, and never queue the password for later.
 
-### Tình huống K — Account không tồn tại làm nóng KDF
+### Scenario K — Nonexistent Accounts Heat Up KDF
 
-Để chống enumeration, mọi email không tồn tại đều chạy dummy Argon2id với m mới 256 MiB. Bot gửi hàng nghìn email ngẫu nhiên.
+To resist enumeration, every nonexistent email triggers a dummy Argon2id at the new 256 MiB `m`. Bots send thousands of random emails.
 
-**Phân tích:** timing hardening làm tăng bề mặt DoS. Cần limit trước KDF, worker budget, mô hình dummy hợp lý và test latency thực; không dùng một dummy computation nặng vô hạn.
+**Analysis:** timing hardening widened the DoS surface. Pre-KDF limits, worker budgets, sensible dummy models, and real latency testing are needed; never run an unbounded heavy dummy computation.
 
-### Tình huống L — Parser bỏ qua cost tampered
+### Scenario L — Parser Skips Tampered Cost
 
-Một verifier có `m=999999999` được đưa thẳng vào Argon2 mà không preflight.
+A verifier with `m=999999999` is passed straight into Argon2 without preflight.
 
-**Phân tích:** fail closed, chặn trước KDF, cảnh báo bất thường và kiểm tra quyền ghi DB. Không “tạm verify bằng `m` thấp hơn” hoặc bỏ hash.
+**Analysis:** fail closed, block before KDF, alert on anomaly, and audit DB write privileges. Never "temporarily verify with a lower `m`" or skip hashing.
 
-## 23. Bảng kiểm thiết kế và kiểm thử
+## 23. Design and Testing Checklist
 
-| Câu hỏi | Dấu hiệu đạt |
+| Question | Indicator of readiness |
 | --- | --- |
-| Đã phân biệt `m,t,p` của Argon2id chưa? | Hiểu `m` tính bằng KiB, `t` passes, `p` lanes |
-| Đã nêu mục tiêu chống offline guessing và bảo vệ online chưa? | Không coi memory cost thay rate limit/MFA |
-| Đã benchmark cấu hình mới trên hạ tầng tương tự production chưa? | Có số liệu p95/p99, RSS, throughput, concurrent KDF |
-| Đã tính RAM cho peak concurrency và headroom chưa? | Không vượt pod/cgroup limit, có worker cap |
-| Có policy tạo hash mới và allowlist verify cũ riêng không? | Legacy verifier vẫn xác minh, hash mới theo policy mới |
-| Có kiểm tra format/`m,t,p` trước verify không? | Không để cost tampered gây OOM |
-| Đã rollout khả năng verify trước khi bật hash mới chưa? | Mọi node có thể đọc PHC cost mới |
-| Có rehash chỉ sau verify đúng không? | Không cố rehash từ hash cũ, không rehash password sai |
-| Có salt mới và metadata đúng cho verifier mới không? | PHC lưu cost/salt/hash hiện hành |
-| Có CAS theo credential version và old verifier không? | Không ghi đè password change/reset |
-| Có tránh sửa `password_changed_at` khi lazy rehash không? | Storage upgrade không giả thành đổi bí mật |
-| Có giữ forced-change/recovery flags khi rehash không? | Rehash không xóa trạng thái bảo mật |
-| Có quản lý UTF-8/NFC/legacy input policy không? | Verify theo policy cũ, rehash policy mới sau MATCH |
-| Có xử lý tài khoản lâu không đăng nhập không? | Có chính sách long-tail, không reset vô cớ |
-| Có chiến lược rollback sau khi đã tạo verifier `m` cao không? | Vẫn đủ khả năng verify hash đã phát |
-| Có giảm tải rehash storm không? | Rehash quota, bounded KDF pool, không persist plaintext |
-| Có giải thích scrypt memory theo `N,r` không? | Không nhầm scrypt `N` với Argon2 `m` |
-| Có phân biệt bcrypt/PBKDF2 không có memory knob tương đương không? | Adapter/migration có chính sách riêng |
-| Có telemetry migration không log verifier không? | Metrics theo policy/param aggregate, account privacy |
-| Có kiểm thử canary và nhiều node không? | Không gặp lỗi xác minh ngẫu nhiên theo node |
+| Have Argon2id `m,t,p` been distinguished? | Understand `m` in KiB, `t` passes, `p` lanes |
+| Are offline guessing goals separated from online protection? | Do not treat memory cost as a substitute for rate limit/MFA |
+| Has the new config been benchmarked on production-like infra? | Have p95/p99, RSS, throughput, concurrent KDF figures |
+| Is RAM budgeted for peak concurrency and headroom? | Stay within pod/cgroup limits with worker caps |
+| Are new-hash policy and legacy verify allowlist separate? | Legacy verifiers still verify; new hashes follow new policy |
+| Are format/`m,t,p` validated before verify? | Tampered costs cannot cause OOM |
+| Was verify compatibility rolled out before enabling new hashes? | All nodes can read new-cost PHCs |
+| Does rehash occur only after valid verification? | Never rehash from old hash or wrong passwords |
+| Do new verifiers use fresh salts and accurate metadata? | PHC stores current cost/salt/hash |
+| Is CAS enforced on credential version and old verifier? | Concurrent password change/reset cannot be overwritten |
+| Is `password_changed_at` preserved during lazy rehash? | Storage upgrade does not masquerade as secret rotation |
+| Are forced-change/recovery flags preserved on rehash? | Rehash does not clear security state |
+| Are UTF-8/NFC/legacy input policies managed? | Verify with old policy, rehash with new policy after MATCH |
+| Are long-dormant accounts handled? | Long-tail policy without arbitrary mass resets |
+| Is there a rollback strategy after high-`m` verifiers exist? | Sufficient capacity remains to verify issued hashes |
+| Is rehash storm load mitigated? | Rehash quota, bounded KDF pool, no plaintext persistence |
+| Is scrypt memory modeled by `N,r`? | Do not confuse scrypt `N` with Argon2 `m` |
+| Are bcrypt/PBKDF2 recognized as lacking a memory knob? | Adapters/migrations have dedicated policies |
+| Does migration telemetry avoid logging verifiers? | Aggregated policy/param metrics respecting account privacy |
+| Tested across canary and multiple nodes? | No node-dependent verification failures |
 
-### Bộ kiểm thử gợi ý
+### Suggested Test Suite
 
 ```text
-01. Hash mới dùng m/t/p hiện hành                   -> PHC ghi đúng policy.
-02. Cùng password hash hai lần                      -> salt và PHC khác nhau.
-03. Verifier cũ m thấp, password đúng              -> verify MATCH với stored params.
-04. Verifier cũ m thấp, password sai                -> MISMATCH; không rehash.
-05. Password đúng, cần upgrade                     -> tạo hash mới có salt/m mới.
-06. Hash mới đã đúng policy                        -> không rehash lại vô ích.
-07. Đổi config create policy                       -> verifier DB cũ không tự thay.
-08. Tamper m cực lớn trong PHC                      -> COST_REJECTED trước KDF.
-09. PHC malformed/unknown version                  -> fail closed, telemetry riêng.
-10. PHC m hiện hành trong canary                    -> mọi node verify được.
-11. Node cũ không hỗ trợ m mới                      -> không bật hash_new toàn cụm.
-12. 20+ KDF đồng thời, m tăng                       -> bounded worker, không OOM.
-13. Rehash storm khi login peak                     -> quota/defer có metric.
-14. Lazy rehash và password reset race             -> CAS không ghi đè password mới.
-15. CAS fail, server retry                          -> không bỏ điều kiện WHERE.
-16. Lazy rehash                                     -> password_changed_at không đổi.
-17. Password-change-required flag                   -> rehash không tự clear.
-18. Password rõ đã lộ                               -> không dùng rehash để gỡ cảnh báo.
-19. Account legacy raw Unicode                      -> verify raw trước khi NFC rehash.
-20. Account mới NFC                                 -> verify composed/decomposed tương đương.
-21. Cost scrypt N/r/p mới                           -> đo RAM, lưu params, salt mới.
-22. bcrypt/PBKDF2 legacy                            -> adapter đúng thuật toán, không giả m.
-23. Rollback create policy                          -> vẫn verify hash m cao đã phát.
-24. Dummy verifier/account không tồn tại            -> limiter trước KDF, không DoS.
-25. Parser lỗi dữ liệu                              -> không tự sửa salt/m/algorithm.
-26. KDF worker/Redis limiter failure                -> policy fail closed/degrade có kiểm soát.
-27. DB rehash commit error                          -> không tuyên bố upgrade hoàn tất.
-28. Phát session sau concurrent password change     -> kiểm tra auth epoch/state.
-29. Metrics/log/tracing                             -> không chứa password hoặc full verifier.
-30. Multi-tenant peak và canary rollout             -> p99/RAM theo SLO đã phê duyệt.
+01. New hash uses current m/t/p                      -> PHC records policy accurately.
+02. Same password hashed twice                       -> different salts and PHCs.
+03. Old verifier low m, right password               -> verify MATCH using stored params.
+04. Old verifier low m, wrong password               -> MISMATCH; no rehash.
+05. Right password, upgrade needed                   -> new hash created with fresh salt/new m.
+06. New hash already matches policy                  -> no redundant rehash.
+07. Create policy config changed                     -> existing DB verifiers unchanged.
+08. Tampered huge m in PHC                           -> COST_REJECTED before KDF.
+09. Malformed/unknown PHC version                    -> fail closed, distinct telemetry.
+10. Current m PHC during canary                      -> all nodes verify successfully.
+11. Old node lacks support for new m                 -> cluster-wide hash_new stays off.
+12. 20+ concurrent KDFs, raised m                    -> bounded workers, no OOM.
+13. Rehash storm at login peak                       -> quota/defer emits metrics.
+14. Lazy rehash vs password reset race               -> CAS does not overwrite new password.
+15. CAS fails, server retries                        -> never drops WHERE conditions.
+16. Lazy rehash                                      -> password_changed_at unchanged.
+17. Password-change-required flag                    -> rehash does not clear it.
+18. Leaked plaintext password                        -> rehash does not clear warning.
+19. Legacy raw Unicode account                       -> verify raw before NFC rehash.
+20. New NFC account                                  -> composed/decomposed verify equivalently.
+21. New scrypt N/r/p cost                            -> measure RAM, save params, fresh salt.
+22. Legacy bcrypt/PBKDF2                             -> right algorithm adapter, no fake m.
+23. Rollback create policy                           -> still verifies issued high-m hashes.
+24. Dummy verifier / nonexistent account             -> pre-KDF limiter, no DoS.
+25. Corrupt data in parser                           -> never edits salt/m/algorithm.
+26. KDF worker/Redis limiter failure                 -> controlled fail-closed/degraded policy.
+27. DB rehash commit error                           -> never reports upgrade complete.
+28. Session issuance after concurrent password change-> checks auth epoch/state.
+29. Metrics/logs/tracing                             -> no passwords or full verifiers.
+30. Multi-tenant peak and canary rollout             -> p99/RAM within approved SLO.
 ```
 
-## 24. Ghi nhớ
+## 24. Takeaways
 
-- **Đổi memory cost là thay chính sách tạo password verifier mới**, không tự thay đổi các hash đã lưu; verifier Argon2id cũ vẫn mang `m,t,p` lịch sử.
-- Với **Argon2id**, `memory_cost` tính bằng **KiB**: `65536 KiB = 64 MiB`. `t`, `p` và overhead ảnh hưởng thời gian/CPU/RAM, phải benchmark toàn bộ cấu hình.
-- **Memory cost bảo vệ trước tấn công đoán ngoại tuyến**, còn rate limit, bounded KDF workers, MFA và quản lý session bảo vệ luồng online. Không có lớp nào thay thế lớp kia.
-- **Rehash chỉ sau verify đúng**, tạo salt mới, dùng cost hiện hành và **CAS** để không ghi đè một lần đổi/reset password xảy ra đồng thời. Lazy rehash không phải đổi mật khẩu thật.
-- **Đọc trước, ghi sau khi rollout:** mọi node phải verify được hash cost mới trước khi bất kỳ node nào phát verifier mới với cost ấy. Rollback create policy **không giảm RAM cần để verify các hash đã phát**.
-- **Đừng tăng RAM quá sức hạ tầng:** đo p95/p99, peak RSS, CPU, concurrency, rehash storm, admission và hiệu quả load shedding trên môi trường giống production.
-- **Không sửa PHC cũ hoặc hash lại từ stored hash** để nâng `m`; một salt/cost khác chỉ có ý nghĩa khi tính verifier mới từ **mật khẩu ứng viên đã được xác minh**.
-- **Scrypt có mô hình `N,r,p`**; bcrypt và PBKDF2 **không có memory knob tương đương**. Migration thuật toán cần adapter đúng, chính sách input/Unicode và kế hoạch chuyển đổi có kiểm soát.
-- Nếu **password đã bị lộ dạng rõ**, tăng memory cost không làm bí mật cũ trở lại an toàn: cần thay password, xác thực đủ quyền và xử lý phiên/token có nguy cơ.
+- **Changing memory cost updates the policy for creating new password verifiers**, without automatically altering stored hashes; old Argon2id verifiers keep their historical `m,t,p`.
+- For **Argon2id**, `memory_cost` is in **KiB**: `65536 KiB = 64 MiB`. `t`, `p`, and overhead affect time/CPU/RAM, requiring full-configuration benchmarking.
+- **Memory cost defends against offline guessing**, while rate limits, bounded KDF workers, MFA, and session management protect the online flow. Neither layer replaces the other.
+- **Rehash only after valid verification**, generate a fresh salt, use current cost, and apply **CAS** so concurrent password changes or resets are never overwritten. Lazy rehashing is not an actual password change.
+- **Read first, write second on rollout:** every node must verify hashes at the new cost before any node issues verifiers at that cost. Rolling back creation policy **does not reduce the RAM needed to verify already-issued hashes**.
+- **Do not allocate RAM beyond infrastructure limits:** measure p95/p99, peak RSS, CPU, concurrency, rehash storms, admission, and load-shedding effectiveness in production-like environments.
+- **Do not edit old PHCs or rehash stored hashes** to raise `m`; a new salt/cost only makes sense when computing a fresh verifier from a **verified candidate password**.
+- **Scrypt uses the `N,r,p` model**; bcrypt and PBKDF2 **have no equivalent memory knob**. Algorithm migration requires proper adapters, input/Unicode policies, and a controlled transition plan.
+- If a **password has been leaked in plaintext**, increasing memory cost does not make the old secret safe again: enforce a password change, proper authentication, and handle at-risk sessions/tokens.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): các biến thể Argon2, tham số bộ nhớ/thời gian/parallelism và tính memory-hard.
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): cấu hình password hashing, work factor, nâng cấp hash, salt và pepper.
-- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `memory_cost` tính bằng KiB, `time_cost`, `parallelism`, `hash()`, `verify()` và `check_needs_rehash()`.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): password verifier, thay đổi secret khi bị compromise, bảo vệ thử đoán và vòng đời xác thực.
-- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): `N,r,p`, tính memory-hard và đặc điểm scrypt.
-- [RFC 8018 — PKCS #5: Password-Based Cryptography Specification](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2, iteration count, salt và các thành phần dẫn xuất khóa.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): rate limiting, reauthentication, MFA và phòng ngừa account enumeration.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): reset password và sử dụng token một lần có kiểm soát.
-- [Python — hashlib](https://docs.python.org/3/library/hashlib.html): API `scrypt()` và `pbkdf2_hmac()` khi tích hợp verifier legacy.
-- [Unicode Standard Annex #15](https://www.unicode.org/reports/tr15/): NFC/normalization để bảo toàn khả năng xác minh password đa ngôn ngữ.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2 variants, memory/time/parallelism parameters, and memory-hardness.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password hashing configurations, work factors, hash upgrades, salts, and peppers.
+- [argon2-cffi — PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html): `memory_cost` in KiB, `time_cost`, `parallelism`, `hash()`, `verify()`, and `check_needs_rehash()`.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): password verifiers, changing compromised secrets, guessing protections, and authenticator lifecycle.
+- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): `N,r,p`, memory-hardness, and scrypt properties.
+- [RFC 8018 — PKCS #5: Password-Based Cryptography Specification](https://www.rfc-editor.org/rfc/rfc8018): PBKDF2, iteration count, salt, and key derivation components.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): rate limiting, reauthentication, MFA, and preventing account enumeration.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): password reset and controlled single-use tokens.
+- [Python — hashlib](https://docs.python.org/3/library/hashlib.html): `scrypt()` and `pbkdf2_hmac()` APIs when integrating legacy verifiers.
+- [Unicode Standard Annex #15](https://www.unicode.org/reports/tr15/): NFC/normalization to preserve multilingual password verification.

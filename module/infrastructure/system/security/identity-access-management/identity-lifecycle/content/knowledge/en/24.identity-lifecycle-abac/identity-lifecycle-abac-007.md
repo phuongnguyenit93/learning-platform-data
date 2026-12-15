@@ -1,28 +1,28 @@
-# Attribute source trong ABAC: nguồn thuộc tính đáng tin cậy để quyết định quyền truy cập
+# Attribute Sources in ABAC: Trusted Attribute Sources for Access Decisions
 
-Một nhân viên đã chuyển khỏi phòng Tài chính nhưng vẫn mở được báo cáo tài chính vì hệ thống phân quyền đang đọc thuộc tính **department** cũ trong token đăng nhập. Một đối tác hết hạn hợp đồng nhưng ứng dụng vẫn chấp nhận giá trị **contractStatus=ACTIVE** từ bộ nhớ đệm. Một API khác lại tin vào header **X-Department** do chính người gọi gửi, cho phép người dùng tự nhận mình thuộc bộ phận có quyền. Cả ba tình huống đều cho thấy: **chính sách ABAC có thể đúng về logic nhưng vẫn đưa ra quyết định sai nếu nguồn thuộc tính không đáng tin cậy hoặc không đủ mới**.
+An employee has already transferred out of Finance yet can still open financial reports because the authorization system reads a stale **department** attribute from a login token. A partner's contract expired, yet the application still accepts **contractStatus=ACTIVE** from a cache. Another API trusts an **X-Department** header sent by the caller, letting users claim they belong to a privileged unit. All three scenarios prove: **an ABAC policy can be logically sound yet still produce wrong decisions if attribute sources are untrusted or stale**.
 
-**Attribute source** là nguồn cung cấp hoặc xác nhận các giá trị thuộc tính mà hệ thống **Attribute-Based Access Control (ABAC)** sử dụng để đánh giá yêu cầu truy cập. Nguồn đó có thể là HRIS, directory, IdP, dịch vụ quản trị quyền, cơ sở dữ liệu tài nguyên, hệ thống quản lý thiết bị hoặc ngữ cảnh được xác định tại thời điểm request. Không nguồn nào mặc nhiên có thẩm quyền với **mọi** thuộc tính.
+An **attribute source** is a system or component that supplies or confirms attribute values used by an **Attribute-Based Access Control (ABAC)** system to evaluate access requests. That source may be an HRIS, directory, IdP, entitlement management service, resource database, device management platform, or runtime request context. No single source is automatically authoritative for **every** attribute.
 
-Bài học thuộc chương **ABAC** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, tìm hiểu quản lý vòng đời danh tính theo mô hình **Joiner–Mover–Leaver (JML)**: từ xác minh, tạo tài khoản và cấp quyền đến rà soát, thu hồi khi thay đổi vai trò. Nội dung kết nối **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và mục tiêu giảm quyền truy cập tồn dư.
+This lesson belongs to the **ABAC** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, exploring identity lifecycle management under **Joiner–Mover–Leaver (JML)**: from verification, account creation, and provisioning to reviews and revocation upon role changes. It connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and the goal of reducing residual access.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **attribute**, **attribute source**, **source of authority**, **claim**, **derived attribute** và **policy input**.
-- Phân loại nguồn thuộc tính theo **subject, resource, action, environment** và xác định chủ sở hữu dữ liệu của từng loại.
-- Mô tả cách **Policy Information Point (PIP)** cung cấp dữ liệu cho **Policy Decision Point (PDP)** và vì sao **Policy Enforcement Point (PEP)** phải kiểm tra quyết định ở đúng tài nguyên.
-- Thiết kế quy tắc kiểm **tính xác thực, nguồn gốc, thời gian hiệu lực, độ tươi, tính toàn vẹn, phạm vi tenant và xung đột thuộc tính**.
-- Đánh giá tác động của sự kiện **Joiner, Mover, Leaver** tới nguồn thuộc tính, phiên, token, role, tài khoản máy và quyền thực tế.
-- Xây dựng quy trình đối soát, giám sát, điều tra và kiểm toán **quyết định ABAC** khi thuộc tính thiếu, sai hoặc chậm đồng bộ.
+- Distinguish **attribute**, **attribute source**, **source of authority**, **claim**, **derived attribute**, and **policy input**.
+- Classify attribute sources across **subject, resource, action, environment** and identify the data owner for each category.
+- Describe how the **Policy Information Point (PIP)** supplies data to the **Policy Decision Point (PDP)** and why the **Policy Enforcement Point (PEP)** must enforce decisions at the exact resource.
+- Design rules checking **authenticity, provenance, effective time, freshness, integrity, tenant scope, and attribute conflicts**.
+- Assess the impact of **Joiner, Mover, Leaver** events on attribute sources, sessions, tokens, roles, machine accounts, and actual permissions.
+- Establish workflows to reconcile, monitor, investigate, and audit **ABAC decisions** when attributes are missing, wrong, or slow to synchronize.
 
-## 1. Attribute trong ABAC là gì?
+## 1. What Is an Attribute in ABAC?
 
-**ABAC** quyết định một yêu cầu truy cập có được phép hay không bằng cách đánh giá **thuộc tính của chủ thể, tài nguyên, hành động, môi trường và các quan hệ liên quan** theo chính sách.
+**ABAC** decides whether an access request is allowed by evaluating **attributes of the subject, resource, action, environment, and related relationships** against policies.
 
-Ví dụ chính sách đọc báo cáo:
+Example report-reading policy:
 
 ~~~text
-PERMIT nếu:
+PERMIT if:
     subject.lifecycleState == "ACTIVE"
     AND subject.departmentId == resource.ownerDepartmentId
     AND subject.approvedDataLevel >= resource.classificationLevel
@@ -30,186 +30,186 @@ PERMIT nếu:
     AND environment.authStrength >= policy.requiredAuthStrength
 ~~~
 
-Giả mã thể hiện **điều kiện logic**, không phải ngôn ngữ ABAC tiêu chuẩn chạy trực tiếp. Thứ tự mức phân loại và mức xác thực phải được định nghĩa trong hệ thống chính sách; không thể tự so sánh các chuỗi như \`"SECRET" > "INTERNAL"\` mà không có mô hình thứ bậc.
+Pseudocode expresses **logical conditions**, not a directly executable standard ABAC language. Classification levels and authentication levels must be ordered within the policy system; one cannot compare strings like `"SECRET" > "INTERNAL"` without a hierarchy model.
 
-Ngay cả chính sách đơn giản này cần nhiều nguồn dữ liệu:
+Even this simple policy draws from multiple data sources:
 
-- Trạng thái làm việc **ACTIVE** lấy từ HRIS hoặc trạng thái chuẩn hóa do IAM xác định.
-- **departmentId** lấy từ hồ sơ tổ chức có thẩm quyền.
-- **ownerDepartmentId** và **classificationLevel** lấy từ nguồn sở hữu tài nguyên.
-- **approvedDataLevel** lấy từ quy trình phê duyệt hoặc quản trị quyền.
-- **action** được suy ra từ endpoint/thao tác mà API thực sự đang xử lý.
-- **authStrength** dựa trên bằng chứng xác thực tin cậy và chính sách của IdP/ứng dụng, không phải nhãn do client tự khai.
+- Employment status **ACTIVE** comes from HRIS or an IAM-normalized status.
+- **departmentId** comes from an authoritative organizational record.
+- **ownerDepartmentId** and **classificationLevel** come from the resource-owning source.
+- **approvedDataLevel** comes from approval or entitlement governance workflows.
+- **action** is derived from the endpoint/operation the API is actually handling.
+- **authStrength** relies on trusted authentication evidence and IdP/app policy, not a client-asserted label.
 
-**Điểm quan trọng:** ABAC không trở nên an toàn chỉ vì viết policy phức tạp. **Mọi thuộc tính ảnh hưởng quyết định cần có nguồn, ý nghĩa và độ tin cậy rõ ràng.**
+**Important point:** ABAC does not become secure merely by writing complex policies. **Every decision-affecting attribute needs clear provenance, meaning, and trustworthiness.**
 
-## 2. Source of authority khác attribute source như thế nào?
+## 2. How Does Source of Authority Differ from Attribute Source?
 
-Hai thuật ngữ liên quan nhưng không hoàn toàn đồng nghĩa.
+These related terms are not strictly synonymous.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Attribute source** | Hệ thống hoặc thành phần cung cấp giá trị thuộc tính cho quá trình đánh giá. | IdP gửi \`department\` trong token; PIP đọc một directory. |
-| **Authoritative source** | Hệ thống được tổ chức chỉ định có quyền xác định giá trị đúng cho một thuộc tính trong ngữ cảnh cụ thể. | HRIS sở hữu \`employmentStatus\`; data catalog sở hữu \`classification\` của tài liệu. |
-| **System of record** | Nơi lưu bản ghi nghiệp vụ theo quy trình quản trị dữ liệu. | Hệ thống quản lý hợp đồng ghi ngày kết thúc hợp đồng. |
-| **Derived attribute** | Thuộc tính được tính từ một hoặc nhiều dữ liệu nguồn theo quy tắc có phiên bản. | \`eligibleForFinanceAccess\` được tính từ trạng thái nhân sự, phòng ban và phê duyệt. |
-| **Claim** | Tuyên bố do một hệ thống phát hành, thường nằm trong token/assertion. | \`department=FINANCE\` trong ID token. |
-| **Policy input** | Giá trị cụ thể mà PDP nhận để đánh giá yêu cầu. | Department được PIP trả tại thời điểm quyết định. |
+| **Attribute source** | System or component providing attribute values for evaluation. | IdP sends `department` in a token; PIP reads a directory. |
+| **Authoritative source** | System designated by the organization as having authority to establish the true value of an attribute in a specific context. | HRIS owns `employmentStatus`; data catalog owns document `classification`. |
+| **System of record** | Place storing business records under data governance processes. | Contract management system records contract end date. |
+| **Derived attribute** | Attribute computed from one or more source fields via versioned rules. | `eligibleForFinanceAccess` computed from HR status, department, and approval. |
+| **Claim** | Statement issued by a system, often carried in a token/assertion. | `department=FINANCE` inside an ID token. |
+| **Policy input** | Concrete value received by the PDP to evaluate a request. | Department returned by the PIP at decision time. |
 
-Một **claim có chữ ký hợp lệ** cho biết nó do đúng issuer phát hành và không bị sửa trên đường truyền; **không bảo đảm nội dung claim còn mới, phù hợp ngữ cảnh hoặc issuer có thẩm quyền với thuộc tính đó**.
+A **validly signed claim** proves it was issued by the right issuer and was not tampered with in transit; it **does not guarantee the claim content is still fresh, fits the context, or that the issuer holds authority over that attribute**.
 
-Ví dụ: IdP phát token chứa phòng ban dựa trên dữ liệu directory đồng bộ hôm qua. Chữ ký token đúng, nhưng HRIS đã xác nhận Mover sáng nay. Nếu PDP tin claim cũ như sự thật hiện tại, quyền có thể bị giữ quá thời hạn.
+For instance, the IdP issues a token containing department from directory data synced yesterday. The token signature is valid, yet HRIS confirmed a Mover this morning. If the PDP trusts the stale claim as current truth, access may be retained past its window.
 
-### 2.1. Thẩm quyền thuộc về thuộc tính, không chỉ về hệ thống
+### 2.1. Authority Belongs Per Attribute, Not Only Per System
 
-Không nên đặt một thứ tự tổng quát kiểu “HRIS đáng tin hơn IdP trong mọi tình huống”. Thay vào đó:
+Avoid establishing a blanket ranking like “HRIS is always more trusted than IdP in all situations.” Instead:
 
-- HRIS có thể sở hữu **bộ phận, worker type, Start date, termination date**.
-- IdP có thể sở hữu **trạng thái xác thực, MFA và bằng chứng phiên đăng nhập**.
-- IAM/IGA có thể sở hữu **approval, policy eligibility và quyền đã được phê duyệt**.
-- Ứng dụng hoặc data catalog có thể sở hữu **classification, owner và phạm vi của tài nguyên**.
-- MDM/EDR có thể cung cấp **device compliance**, nếu thiết bị và tín hiệu đã được xác thực.
-- Hệ thống thời gian đáng tin cậy tại server có thể cung cấp **request time**, không phải đồng hồ do client gửi.
+- HRIS may own **department, worker type, start date, termination date**.
+- IdP may own **authentication state, MFA, and login session evidence**.
+- IAM/IGA may own **approvals, policy eligibility, and approved permissions**.
+- Applications or data catalogs may own **resource classification, owner, and scope**.
+- MDM/EDR may provide **device compliance**, if device and signal are verified.
+- Trusted server time systems may provide **request time**, never client-sent clocks.
 
-Từng thuộc tính cần có **source authority matrix**: nguồn chính, nguồn sao lưu phù hợp, phương pháp xác minh, tuổi dữ liệu cho phép và điều kiện khi không thể đọc nguồn.
+Each attribute needs a **source authority matrix**: primary source, valid backup source, verification method, allowable data age, and behavior when the source is unreadable.
 
-## 3. Bốn nhóm thuộc tính cốt lõi
+## 3. Four Core Attribute Groups
 
-### 3.1. Subject attributes – thuộc tính chủ thể
+### 3.1. Subject Attributes
 
-Thuộc tính liên quan tới con người hoặc workload yêu cầu truy cập.
+Attributes relating to the human or workload requesting access.
 
-| Thuộc tính | Nguồn có thẩm quyền khả dĩ | Ứng dụng trong policy |
+| Attribute | Possible Authoritative Source | Use in Policy |
 | --- | --- | --- |
-| **subjectId** | IAM/IdP trong namespace đã xác minh. | Liên kết đúng người/tài khoản. |
-| **workerType** | HRIS/hệ thống hợp đồng. | Employee khác Contractor. |
-| **engagementState** | HRIS/hợp đồng + quy tắc lifecycle của IAM. | Chặn Leaver, tạm đình chỉ hoặc người chưa tới ngày bắt đầu. |
-| **departmentId** | HRIS hoặc cơ cấu tổ chức được chỉ định. | Giới hạn dữ liệu theo phòng ban. |
-| **managerSubjectId** | HRIS hoặc hệ thống quản lý nhân sự có thẩm quyền. | Tuyến phê duyệt, quan hệ cấp dưới. |
-| **approvedAccessLevel** | IGA/owner nghiệp vụ. | Phân loại dữ liệu được phép truy cập. |
-| **privilegedEligibility** | PAM/IGA và workflow phê duyệt. | Điều kiện kích hoạt quyền đặc quyền. |
-| **group/role memberships** | Hệ thống quản trị nhóm/quyền được chỉ định. | RBAC kết hợp ABAC. |
+| **subjectId** | IAM/IdP within a verified namespace. | Links to the right person/account. |
+| **workerType** | HRIS/contract system. | Distinguishes Employee from Contractor. |
+| **engagementState** | HRIS/contracts + IAM lifecycle rules. | Blocks Leavers, suspensions, or pre-start hires. |
+| **departmentId** | HRIS or designated org structure. | Restricts data by department. |
+| **managerSubjectId** | HRIS or authoritative HR system. | Approval routing, reporting relationships. |
+| **approvedAccessLevel** | IGA/business owner. | Permitted data classification level. |
+| **privilegedEligibility** | PAM/IGA and approval workflow. | Prerequisites for activating privileged rights. |
+| **group/role memberships** | Designated group/entitlement governance system. | RBAC combined with ABAC. |
 
-Thuộc tính chủ thể phải liên kết với **đúng subject và engagement**, không chỉ một địa chỉ email. Một người tái tuyển dụng có thể có cùng Person ID nhưng **quyền và ngày hiệu lực thuộc engagement mới**.
+Subject attributes must bind to the **right subject and engagement**, not just an email address. A rehired employee may retain the same Person ID while **permissions and effective dates belong to the new engagement**.
 
-### 3.2. Resource attributes – thuộc tính tài nguyên
+### 3.2. Resource Attributes
 
-| Thuộc tính | Nguồn thường phù hợp | Rủi ro nếu nguồn sai |
+| Attribute | Typically Suitable Source | Risk If Source Is Wrong |
 | --- | --- | --- |
-| **resourceId** | Cơ sở dữ liệu hoặc registry ứng dụng. | Gắn nhầm tài nguyên cần kiểm. |
-| **ownerDepartmentId** | Hệ thống quản lý sở hữu dữ liệu. | Người thuộc sai phòng được truy cập. |
-| **classificationLevel** | Data catalog, DLP hoặc chủ sở hữu dữ liệu được ủy quyền. | Dữ liệu nhạy cảm bị gắn nhãn quá thấp. |
-| **tenantId / projectId** | Ứng dụng sở hữu tài nguyên. | Rò rỉ dữ liệu giữa tenant/dự án. |
-| **retentionState** | Data governance/records management. | Truy cập vào hồ sơ cần hạn chế khi legal hold hoặc hết hạn. |
-| **resourceStatus** | Dịch vụ nghiệp vụ. | Cho phép thao tác trên tài nguyên đã khóa/archived. |
+| **resourceId** | Application database or registry. | Inspecting the wrong target resource. |
+| **ownerDepartmentId** | Data-ownership management system. | Wrong-department user gains access. |
+| **classificationLevel** | Data catalog, DLP, or authorized data owner. | Sensitive data labeled too low. |
+| **tenantId / projectId** | Resource-owning application. | Cross-tenant/project data leakage. |
+| **retentionState** | Data governance/records management. | Accessing restricted records under legal hold or expiry. |
+| **resourceStatus** | Business service. | Allowing operations on locked/archived resources. |
 
-Không nên cho người dùng không có thẩm quyền **tự sửa classification** rồi dùng chính giá trị đó để vượt qua policy. Metadata tài nguyên phải được bảo vệ bởi quyền ghi và quy trình duyệt tương xứng.
+Unauthorized users must never be allowed to **modify classification themselves** and then leverage that value to bypass policy. Resource metadata must be protected by write permissions and commensurate approvals.
 
-### 3.3. Action attributes – thuộc tính hành động
+### 3.3. Action Attributes
 
-Ví dụ **read**, **write**, **approve**, **export**, **delete** hoặc **assign-role**. Nguồn đáng tin là **API gateway hoặc ứng dụng đang thực thi hành động**, sau khi ánh xạ endpoint và nghiệp vụ vào action canonical.
+Examples: **read**, **write**, **approve**, **export**, **delete**, or **assign-role**. Trusted sources are the **API gateway or application executing the action**, after mapping endpoint and business semantics to a canonical action.
 
-Một API nhận \`{"action":"read"}\` do client gửi **không được tin vô điều kiện** nếu request thực sự gọi endpoint xóa dữ liệu. Ứng dụng phải tự xác định hành động đang thực hiện và yêu cầu PEP kiểm policy cho **đúng action + resource**.
+An API receiving `{"action":"read"}` sent by a client **must not trust it unconditionally** if the request actually invokes a data-deletion endpoint. The application must determine the action being performed and ask the PEP to enforce policy for the **real action + resource**.
 
-### 3.4. Environment attributes – thuộc tính ngữ cảnh
+### 3.4. Environment Attributes
 
-| Thuộc tính | Nguồn đáng tin tùy kiến trúc | Lưu ý |
+| Attribute | Architecture-Dependent Trusted Source | Notes |
 | --- | --- | --- |
-| **requestTime** | Server/gateway có đồng hồ được quản lý. | Quy đổi múi giờ, đồng hồ lệch, ngày nghỉ. |
-| **networkZone** | Gateway/proxy đã xác thực, cấu hình mạng. | IP không đại diện chắc chắn cho một người hay nơi ở. |
-| **deviceCompliant** | MDM/EDR hoặc nền tảng xác thực device posture. | Tín hiệu có thời hạn và có thể stale. |
-| **authenticationContext** | IdP/OP với claim được định nghĩa rõ và có kiểm chữ ký. | Không tự suy rằng mọi \`acr\`/\`amr\` có mức bảo đảm tương đương. |
-| **riskScore** | Risk engine có owner, dữ liệu đầu vào và chu kỳ đánh giá. | Có thể thay đổi nhanh; cần ngưỡng và xử lý thiếu tín hiệu. |
-| **sessionAge** | Session manager/token validation có thẩm quyền. | Session từ trước Mover/Leaver có thể không còn đủ điều kiện. |
+| **requestTime** | Server/gateway with managed clock. | Timezone conversions, clock skew, holidays. |
+| **networkZone** | Authenticated gateway/proxy, network configuration. | IPs do not reliably represent an individual or physical location. |
+| **deviceCompliant** | MDM/EDR or device-posture attestation platform. | Signals expire and can go stale. |
+| **authenticationContext** | IdP/OP with well-defined claims and signature checks. | Do not assume all `acr`/`amr` carry equal assurance. |
+| **riskScore** | Risk engine with owner, inputs, and evaluation cadence. | Can shift rapidly; needs thresholds and missing-signal rules. |
+| **sessionAge** | Authoritative session manager/token validation. | Pre-Mover/Leaver sessions may no longer qualify. |
 
-**Environment không phải là dữ liệu do người gọi muốn khai gì cũng được.** Header \`X-Device-Trusted: true\`, múi giờ máy khách hoặc tên mạng được client cung cấp chỉ là input chưa đáng tin nếu không có cơ chế xác nhận.
+**Environment is not arbitrary data callers can self-declare.** Client-supplied `X-Device-Trusted: true` headers, client timezones, or network names are untrusted inputs without verification mechanisms.
 
-## 4. Kiến trúc PEP – PDP – PIP trong ABAC
+## 4. PEP – PDP – PIP Architecture in ABAC
 
-Một cách tổ chức ABAC thường gồm:
+An ABAC structure typically includes:
 
-- **Policy Enforcement Point (PEP):** điểm chặn hành động, gửi bối cảnh truy cập tới bộ quyết định và thực thi kết quả.
-- **Policy Decision Point (PDP):** đánh giá request theo chính sách và trả quyết định.
-- **Policy Information Point (PIP):** truy xuất/cung cấp thuộc tính cần thiết từ nguồn bên ngoài cho PDP hoặc dịch vụ quyết định.
-- **Policy Administration Point (PAP):** quản lý chính sách, phiên bản, phê duyệt và triển khai policy.
+- **Policy Enforcement Point (PEP):** intercepts actions, sends access context to the decision point, and enforces outcomes.
+- **Policy Decision Point (PDP):** evaluates requests against policies and returns decisions.
+- **Policy Information Point (PIP):** retrieves/supplies required attributes from external sources to the PDP or decision service.
+- **Policy Administration Point (PAP):** manages policies, versioning, approvals, and deployments.
 
-Đây là mô hình trách nhiệm, không bắt buộc phải có bốn máy chủ riêng. Một ứng dụng có thể nhúng PEP/PDP, trong khi PIP truy vấn dịch vụ dữ liệu tập trung.
+This is a responsibility model, not a requirement for four separate servers. An application may embed PEP/PDP while the PIP queries a centralized data service.
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS / hợp đồng<br/>JML + worker state"] --> IGA["IAM / IGA<br/>Canonical subject + approval"]
-    DIR["Directory / IdP<br/>nhóm, account, auth context"] --> PIP["PIP<br/>Attribute retrieval + validation"]
+    HR["HRIS / contracts<br/>JML + worker state"] --> IGA["IAM / IGA<br/>Canonical subject + approval"]
+    DIR["Directory / IdP<br/>groups, accounts, auth context"] --> PIP["PIP<br/>Attribute retrieval + validation"]
     IGA --> PIP
     DATA["Resource registry / data catalog<br/>classification, owner, tenant"] --> PIP
     MDM["MDM / Risk / trusted gateway<br/>device + request context"] --> PIP
-    REQ["Người dùng hoặc workload"] --> PEP["PEP tại API / ứng dụng"]
+    REQ["User or workload"] --> PEP["PEP at API / application"]
     PEP --> PDP["PDP<br/>Evaluate policy"]
     PIP --> PDP
     PAP["PAP<br/>policy + version + approval"] --> PDP
-    PDP -->|"Permit / Deny / Indeterminate<br/>theo mô hình engine"| PEP
-    PEP --> APP["Tài nguyên / nghiệp vụ"]
+    PDP -->|"Permit / Deny / Indeterminate<br/>per engine model"| PEP
+    PEP --> APP["Resource / business operation"]
     PDP --> AUD["Audit + Decision trace"]
     PEP --> AUD
     PIP --> AUD
 ~~~
 
-### 4.1. Quyết định phải dựa trên ngữ cảnh đầy đủ
+### 4.1. Decisions Must Rest on Complete Context
 
-Một PEP không nên gửi chỉ mỗi \`userId\` và \`resourceId\` rồi suy các trường khác từ input không đáng tin. Cần ràng buộc:
+A PEP should not pass only `userId` and `resourceId` and infer other fields from untrusted inputs. Bind:
 
-1. **Subject** đã được xác thực, đúng issuer/tenant và account.
-2. **Action** mà endpoint thực sự đang thực hiện.
-3. **Resource** được truy vấn theo ID/owner chính xác, không qua alias gây nhầm lẫn.
-4. **Environment** được đo bởi thành phần đáng tin cậy.
-5. **Policy version**, thời điểm quyết định và các giá trị thuộc tính được sử dụng.
+1. Authenticated **Subject**, right issuer/tenant and account.
+2. **Action** the endpoint is genuinely performing.
+3. **Resource** queried by exact ID/owner, avoiding ambiguous aliases.
+4. **Environment** measured by trusted components.
+5. **Policy version**, decision timestamp, and attribute values used.
 
-PIP nên cung cấp **giá trị cùng metadata về nguồn và độ tươi**, hoặc PDP phải có cách kiểm độ tin cậy tương đương. Mỗi hệ thống ABAC có thể biểu diễn metadata khác nhau; không có cấu trúc JSON bắt buộc chung cho mọi PDP.
+The PIP should supply **values plus provenance and freshness metadata**, or the PDP must have equivalent trust verification. Different ABAC systems represent metadata differently; there is no single mandatory JSON structure across all PDPs.
 
-## 5. Source authority matrix: thiết kế quyền sở hữu từng thuộc tính
+## 5. Source Authority Matrix: Designing Per-Attribute Ownership
 
-Trước khi viết hàng trăm rule, nên lập bảng **mỗi thuộc tính lấy từ đâu, được phép stale bao lâu và xử lý sự cố thế nào**.
+Before writing hundreds of rules, build a matrix specifying **where each attribute comes from, how long it may remain stale, and how failures are handled**.
 
-| Attribute | Authoritative owner | Cơ chế truy xuất | Kiểm tra cần thiết | Khi không có dữ liệu |
+| Attribute | Authoritative Owner | Retrieval Mechanism | Required Checks | When Data Is Unavailable |
 | --- | --- | --- | --- | --- |
-| **employmentStatus** | HRIS/contract source, chuẩn hóa bởi IAM. | Event stream, API hoặc store đồng bộ. | Source version, engagement ID, effectiveAt. | Không cấp quyền cần quan hệ ACTIVE. |
-| **departmentId** | HRIS/org master được chỉ định. | IGA/Directory PIP. | Code canonical, nguồn, hiệu lực Mover. | Không suy từ email hoặc group tùy tiện. |
-| **approvedRole/scope** | IGA và owner có thẩm quyền. | Entitlement registry/API. | Approval ID, expiresAt, SoD. | Từ chối quyền yêu cầu phê duyệt chưa xác minh. |
-| **resourceClassification** | Data owner/catalog. | Resource registry hoặc DB app. | Resource ID, tag version, quyền sửa nhãn. | Không mặc định tài nguyên là PUBLIC. |
-| **resourceTenantId** | Ứng dụng/dịch vụ dữ liệu. | DB/resource service nội bộ. | Tenant isolation và ID không bị giả. | Không cho qua biên tenant. |
-| **deviceCompliance** | MDM/EDR đã liên kết thiết bị. | Signed/verified device posture. | Device ID, freshness, issuer. | Không cho tác vụ đòi thiết bị compliant. |
-| **authStrength** | IdP với nghĩa claim đã thống nhất. | Session assertion/validated token. | Issuer, audience, expiration, \`acr\`/\`amr\` mapping. | Yêu cầu step-up hoặc từ chối tác vụ nhạy cảm. |
-| **requestTime** | PEP/PDP trusted clock. | Runtime clock được quản lý. | Múi giờ, đồng hồ và window policy. | Từ chối hoặc xử lý theo quy tắc an toàn của ứng dụng. |
+| **employmentStatus** | HRIS/contract source, normalized by IAM. | Event stream, API, or synced store. | Source version, engagement ID, effectiveAt. | Do not grant rights needing ACTIVE relationship. |
+| **departmentId** | Designated HRIS/org master. | IGA/Directory PIP. | Canonical code, source, Mover effective date. | Do not infer from email or arbitrary group. |
+| **approvedRole/scope** | IGA and authorized owner. | Entitlement registry/API. | Approval ID, expiresAt, SoD. | Deny rights requiring unverified approval. |
+| **resourceClassification** | Data owner/catalog. | Resource registry or app DB. | Resource ID, tag version, label-edit rights. | Never default resource to PUBLIC. |
+| **resourceTenantId** | Data application/service. | Internal DB/resource service. | Tenant isolation and unspoofed ID. | Do not cross tenant boundaries. |
+| **deviceCompliance** | Device-bound MDM/EDR. | Signed/verified device posture. | Device ID, freshness, issuer. | Block tasks requiring compliant devices. |
+| **authStrength** | IdP with agreed claim meanings. | Session assertion/validated token. | Issuer, audience, expiration, `acr`/`amr` mapping. | Require step-up or deny sensitive tasks. |
+| **requestTime** | PEP/PDP trusted clock. | Managed runtime clock. | Timezone, clock sync, window policy. | Deny or handle per app safety rules. |
 
-**Fail closed** là nguyên tắc phổ biến cho yêu cầu nhạy cảm khi dữ liệu thiết yếu không đáng tin; tuy vậy cần tách rõ trạng thái **DENY** (chính sách từ chối) và **INDETERMINATE/ERROR** (không thể đánh giá). Với hệ thống có yêu cầu an toàn vật lý hoặc tính sẵn sàng đặc biệt, đường xử lý dự phòng phải được thiết kế/phê duyệt rõ ràng, không phải tự suy \`missing=true\` thành **PERMIT**.
+**Fail closed** is a common principle for sensitive requests when vital data is untrusted; still, distinguish **DENY** (policy forbids) from **INDETERMINATE/ERROR** (unable to evaluate). For systems with physical safety or special availability needs, fallback paths must be explicitly designed and approved—never turning `missing=true` into **PERMIT**.
 
-## 6. Danh tính bền vững và ánh xạ thuộc tính đúng chủ thể
+## 6. Persistent Identities and Binding Attributes to the Right Subject
 
-Thuộc tính **đúng nguồn nhưng gắn sai user** vẫn có thể gây lộ dữ liệu. IAM cần quản lý định danh ổn định xuyên các hệ thống:
+Attributes from the **right source bound to the wrong user** can still cause data exposure. IAM must manage stable identifiers across systems:
 
-| Định danh | Nguồn hoặc phạm vi | Điều cần nhớ |
+| Identifier | Source or Scope | What to Remember |
 | --- | --- | --- |
-| **personId** | HRIS/IAM quản lý con người. | Có thể liên kết nhiều engagement qua thời gian. |
-| **engagementId** | HRIS/hợp đồng. | Chỉ rõ quan hệ có hiệu lực hiện tại. |
-| **subjectId** | IAM canonical identity. | Dùng làm khóa liên kết policy trong phạm vi IAM. |
-| **directoryObjectId** | Directory cụ thể. | DN, UPN/email không phải ID bất biến. |
-| **\`iss\` + \`sub\`** | OIDC issuer và subject. | Không dùng \`sub\` đơn lẻ xuyên mọi issuer. |
-| **SCIM \`id\`** | ID User do service provider cấp. | Không tự dùng HR employeeNumber làm ID đích. |
-| **Resource ID + tenant** | Hệ thống sở hữu tài nguyên. | Chặn ánh xạ sai giữa khách hàng/dự án. |
+| **personId** | HRIS/IAM managing humans. | May link multiple engagements over time. |
+| **engagementId** | HRIS/contracts. | Specifies the currently active work relationship. |
+| **subjectId** | IAM canonical identity. | Used as policy join key within IAM scope. |
+| **directoryObjectId** | Specific directory. | DN, UPN/email are not immutable IDs. |
+| **`iss` + `sub`** | OIDC issuer and subject. | Never use `sub` alone across multiple issuers. |
+| **SCIM `id`** | User ID issued by service provider. | Do not blindly reuse HR employeeNumber as target ID. |
+| **Resource ID + tenant** | Resource-owning system. | Prevents mis-mapping across customers/projects. |
 
-### 6.1. Ví dụ gắn nhầm Person khi dùng email
+### 6.1. Example of Mis-Binding a Person Using Email
 
-Nhân viên A nghỉ việc. Sau một thời gian, địa chỉ email cũ được tái cấp cho người B. Nếu PIP lưu \`approvedDataLevel\` theo email, B có thể nhận **thuộc tính quyền của A** dù hoàn toàn không phải cùng người.
+Employee A leaves. Sometime later, the old email address is reassigned to person B. If the PIP keys `approvedDataLevel` by email, B can receive **A's permission attributes** despite being a completely different person.
 
-Cách phòng tránh:
+Prevention:
 
-1. Sử dụng khóa subject/engagement ổn định, có namespace của nguồn.
-2. Khi email/UPN thay đổi, cập nhật thuộc tính liên hệ mà **không tự tạo hoặc ghép lại danh tính**.
-3. Khi rehire, xác minh cùng Person nhưng đánh giá quyền dựa trên engagement mới.
-4. Khi mapping mơ hồ, đưa vào bước xác minh; không dùng phép nối lỏng để đưa ra PERMIT.
+1. Use stable subject/engagement keys namespaced by source.
+2. When email/UPN changes, update contact attributes without **auto-creating or merging identities**.
+3. On rehire, verify the same Person while evaluating permissions on the new engagement.
+4. On ambiguous mapping, route to verification; never use loose joins to issue PERMIT.
 
-## 7. Thuộc tính trực tiếp và thuộc tính suy diễn
+## 7. Direct Attributes vs. Derived Attributes
 
-Nguồn thuộc tính có thể cung cấp giá trị **raw** hoặc hệ thống có thể tính **derived attributes**:
+Attribute sources may provide **raw** values, or the system may compute **derived attributes**:
 
 ~~~text
 HRIS: status=ACTIVE, departmentId=FINANCE
@@ -223,150 +223,150 @@ Derived attribute:
         AND financeAccessApproval is valid
 ~~~
 
-Nếu tạo \`financeReadEligible=true\` thành một trường lưu trữ để tái sử dụng, cần ghi:
+If `financeReadEligible=true` is persisted as a reusable field, record:
 
-- Các **nguồn đầu vào** và ID/phiên bản tương ứng.
-- **Policy/derivation version** đã tính giá trị.
-- Thời điểm tính, **điểm bắt đầu và kết thúc hiệu lực**.
-- Nguyên tắc làm mới khi bất kỳ đầu vào nào thay đổi.
-- Ai được quyền thay đổi quy tắc hoặc ghi đè kết quả.
+- **Input sources** and their IDs/versions.
+- **Policy/derivation version** that computed the value.
+- Computation timestamp, **start and end of validity**.
+- Refresh rules whenever any input changes.
+- Who may alter rules or override results.
 
-Một derived attribute được tính hôm qua có thể không còn đúng sau Mover hoặc Leaver. **Đừng biến kết quả suy diễn thành “sự thật vĩnh viễn” nếu không có cơ chế invalidation.**
+A derived attribute computed yesterday may be invalid after a Mover or Leaver. **Never turn derived results into “permanent truth” without invalidation mechanisms.**
 
-### 7.1. Tránh vòng lặp thẩm quyền
+### 7.1. Avoiding Authority Loops
 
-Ví dụ một group \`finance-readers\` được IAM tạo từ HRIS \`department=FINANCE\`; sau đó một PIP lại dùng membership của group để suy ra **department=FINANCE**. Nếu HRIS đổi department nhưng group đồng bộ chậm, vòng suy luận có thể giữ giá trị cũ.
+For instance, a `finance-readers` group is created by IAM from HRIS `department=FINANCE`; later a PIP uses membership in that group to infer **department=FINANCE**. If HRIS changes the department while group sync lags, the circular inference retains the old value.
 
-Phải tách:
+Separate:
 
-- **Department** do HRIS/org master định nghĩa.
-- **Entitlement** do IAM/owner phê duyệt và thực thi.
-- **Group membership** là trạng thái triển khai có thể không đồng bộ.
+- **Department** defined by HRIS/org master.
+- **Entitlement** approved and enforced by IAM/owner.
+- **Group membership** as a downstream deployment state that can lag.
 
-Không dùng trạng thái đích làm nguồn có thẩm quyền cho giá trị gốc khi chưa có quy tắc ownership rõ.
+Do not treat target state as the authoritative source for origin values without explicit ownership rules.
 
-## 8. Freshness, validity và effective time
+## 8. Freshness, Validity, and Effective Time
 
-Trong ABAC, **giá trị đúng tại thời điểm t₁ có thể sai tại t₂**. Cần phân biệt nhiều mốc:
+In ABAC, **a value valid at time t₁ can be wrong at t₂**. Distinguish multiple timestamps:
 
-| Trường thời gian | Ý nghĩa |
+| Timestamp Field | Meaning |
 | --- | --- |
-| **sourceEventTime** | Nguồn ghi nhận sự kiện lúc nào. |
-| **effectiveAt** | Thời điểm thay đổi có hiệu lực về mặt nghiệp vụ. |
-| **observedAt / fetchedAt** | PIP nhận hoặc lấy dữ liệu lúc nào. |
-| **updatedAt** | Bản ghi được sửa lần cuối tại nguồn/bản sao. |
-| **expiresAt / validUntil** | Thuộc tính/approval chỉ hợp lệ tới thời điểm nào. |
-| **evaluatedAt** | PDP đưa ra quyết định tại thời điểm nào. |
-| **tokenIssuedAt / tokenExpiresAt** | Các mốc của token chứa claim nếu có. |
-| **verifiedAt** | Lúc trạng thái thực tế được đối soát. |
+| **sourceEventTime** | When the source recorded the event. |
+| **effectiveAt** | When the change takes business effect. |
+| **observedAt / fetchedAt** | When the PIP received or retrieved the data. |
+| **updatedAt** | When the record was last modified at source/copy. |
+| **expiresAt / validUntil** | Until when the attribute/approval remains valid. |
+| **evaluatedAt** | When the PDP made the decision. |
+| **tokenIssuedAt / tokenExpiresAt** | Token timestamps if carried in claims. |
+| **verifiedAt** | When actual target state was reconciled. |
 
-**Độ tươi (freshness)** khác **giá trị có hiệu lực (validity)**. Một sự kiện được nhận sớm có thể chỉ có hiệu lực tuần sau. Ngược lại, sự kiện Leaver đến muộn nhưng hiệu lực từ trước có thể yêu cầu thu hồi ngay, đồng thời điều tra cửa sổ truy cập tồn dư.
+**Freshness** differs from **validity**. An early-received event may not take effect until next week. Conversely, a late-arriving Leaver event with an earlier `effectiveAt` may require immediate revocation plus investigation of the residual access window.
 
-### 8.1. Ví dụ Mover có hiệu lực 08:00
+### 8.1. Mover Effective at 08:00 Example
 
 ~~~text
-30/11 16:00  HRIS thông báo Mover sang Finance.
-01/12 08:00  Mover bắt đầu có hiệu lực.
-01/12 08:01  PIP vẫn cache departmentId=SALES.
-01/12 08:03  IdP token mới đã có departmentId=FINANCE.
-01/12 08:05  Ứng dụng A vẫn lưu session role Sales từ hôm trước.
-01/12 08:10  Reconciliation phát hiện quyền Sales chưa bị thu hồi.
+30/11 16:00  HRIS announces Mover to Finance.
+01/12 08:00  Mover takes effect.
+01/12 08:01  PIP cache still returns departmentId=SALES.
+01/12 08:03  New IdP token already has departmentId=FINANCE.
+01/12 08:05  Application A still caches Sales role in yesterday's session.
+01/12 08:10  Reconciliation detects Sales permissions not yet revoked.
 ~~~
 
-Tại 08:01, cache ở PIP có thể gây **từ chối nhầm quyền mới** hoặc **cho phép nhầm quyền cũ**. Tại 08:05, dù IdP token mới đã đúng, phiên ứng dụng A vẫn có thể dùng trạng thái trước đó. Đó là **ba lớp nhất quán khác nhau**: HRIS authority, attribute cache và application session.
+At 08:01, the PIP cache can cause **false denials of new permissions** or **false allowances of old permissions**. At 08:05, even with a correct new IdP token, Application A's session still uses prior state. Those are **three distinct consistency layers**: HRIS authority, attribute cache, and application session.
 
-### 8.2. TTL không phải công thức chung
+### 8.2. TTL Is Not a Universal Formula
 
-TTL (time to live) của thuộc tính nên dựa trên:
+Attribute TTL (time to live) should depend on:
 
-- Mức rủi ro của quyền dùng thuộc tính đó.
-- Tần suất thay đổi và thời hạn thu hồi cần đạt.
-- Cơ chế invalidation/event push.
-- Tính sẵn sàng và độ trễ của nguồn.
-- Khả năng PDP/PEP kiểm tra lại trước hành động nhạy cảm.
+- Risk level of permissions using that attribute.
+- Change frequency and required revocation window.
+- Invalidation/event-push mechanisms.
+- Source availability and latency.
+- Whether PDP/PEP can recheck before sensitive actions.
 
-Ví dụ dữ liệu \`employmentStatus\` dùng để chặn Leaver có yêu cầu mới hơn nhiều so với tên hiển thị để trang trí giao diện. **Không đặt cùng một TTL cho mọi thuộc tính chỉ để đơn giản hóa triển khai**.
+For example, `employmentStatus` used to block Leavers requires far fresher data than a UI display name. **Do not apply the same TTL to every attribute just to simplify implementation.**
 
-## 9. Thuộc tính trong IdP, OIDC/SAML claims và phiên SSO
+## 9. Attributes in IdP, OIDC/SAML Claims, and SSO Sessions
 
-IdP thường đóng vai trò **nguồn cung cấp claims đã được ký**, nhưng cần hiểu giới hạn của chúng.
+The IdP often acts as a **source of signed claims**, yet its limitations must be understood.
 
-### 9.1. OIDC claims
+### 9.1. OIDC Claims
 
-Một RP có thể nhận ID token từ OP với các claim như \`sub\`, \`iss\`, \`aud\`, \`auth_time\`, \`acr\`, \`amr\` và một số claim nghiệp vụ được cấu hình.
+An RP may receive an ID token from the OP carrying claims such as `sub`, `iss`, `aud`, `auth_time`, `acr`, `amr`, and configured business claims.
 
-Các kiểm soát:
+Controls:
 
-1. Kiểm **chữ ký, issuer, audience, thời hạn và các ràng buộc giao thức** theo luồng OIDC.
-2. Dùng **\`iss\` + \`sub\`** để liên kết tài khoản trong ngữ cảnh issuer, không mặc định email là khóa ổn định.
-3. Kiểm ý nghĩa các claim nghiệp vụ dựa trên **hợp đồng với issuer**, không tin mọi claim có tên giống nhau.
-4. Phân biệt **ID token dành cho RP** với **access token dành cho API**; resource server không nên nhận ID token như vật mang quyền API.
-5. Đánh giá **claim freshness**: token có chữ ký đúng vẫn có thể mang quyền cũ tới khi hết hạn hoặc bị kiểm soát lại.
+1. Validate **signature, issuer, audience, expiration, and protocol bindings** per OIDC flow.
+2. Use **`iss` + `sub`** to link accounts within issuer context; do not assume email is a stable key.
+3. Interpret business claims per **issuer contract**; do not blindly trust identically named claims.
+4. Distinguish **ID tokens intended for RPs** from **access tokens intended for APIs**; resource servers should not accept ID tokens as API authorization bearers.
+5. Assess **claim freshness**: a validly signed token can still carry stale permissions until expiration or re-evaluation.
 
-### 9.2. SAML attributes
+### 9.2. SAML Attributes
 
-SAML assertion có thể chứa các attributes như department hoặc group. SP phải kiểm **IdP issuer, chữ ký, audience, recipient, subject confirmation và thời gian** theo profile trước khi dùng attributes.
+A SAML assertion may contain attributes like department or groups. The SP must validate **IdP issuer, signature, audience, recipient, subject confirmation, and timestamps** per profile before using attributes.
 
-**Chấp nhận một SAML assertion hợp lệ không đồng nghĩa mọi attribute trong đó được quyền quyết định authorization.** Phải có mapping từ issuer/NameID và danh sách attributes được chấp nhận, cùng quy tắc quyền ứng dụng.
+**Accepting a valid SAML assertion does not mean every attribute inside it may dictate authorization.** Maintain mappings from issuer/NameID, allowlists of accepted attributes, and application permission rules.
 
-### 9.3. Claim snapshot so với PIP tra cứu trực tuyến
+### 9.3. Claim Snapshot vs. Online PIP Lookup
 
-| Cách lấy attribute | Ưu điểm | Giới hạn |
+| Retrieval Method | Advantage | Limitation |
 | --- | --- | --- |
-| **Claim trong token/assertion** | Kiểm được nguồn phát hành, giảm tra cứu ngoài, thuận tiện với SSO. | Là snapshot tại thời điểm phát hành; có thể stale sau Mover/Leaver. |
-| **PIP query nguồn trực tuyến** | Có thể dùng trạng thái mới hơn, phù hợp quyền nhạy cảm. | Độ trễ, sự cố mạng, tải lên nguồn và tính sẵn sàng. |
-| **PIP cache có invalidation** | Giảm độ trễ, hỗ trợ throughput cao. | Phải quản lý event ordering, TTL, cache key và tín hiệu thu hồi. |
-| **Materialized entitlement/attribute store** | Tập trung dữ liệu chuẩn hóa, hỗ trợ audit và đối soát. | Cần provenance, phiên bản và pipeline đồng bộ đáng tin. |
+| **Claims in token/assertion** | Verifiable issuer, reduces external lookups, convenient for SSO. | Snapshot at issuance time; can go stale after Mover/Leaver. |
+| **Online PIP source query** | Uses fresher state, suitable for sensitive rights. | Latency, network failures, source load, availability. |
+| **PIP cache with invalidation** | Cuts latency, supports high throughput. | Requires managing event ordering, TTL, cache keys, revocation signals. |
+| **Materialized entitlement/attribute store** | Centralizes normalized data, aids audit and reconciliation. | Requires provenance, versioning, and reliable sync pipelines. |
 
-Không có kiến trúc duy nhất tốt cho mọi trường hợp. Với quyền nhạy cảm và thay đổi vòng đời nhanh, nên kết hợp **giới hạn tuổi dữ liệu, kiểm lại trạng thái hiện tại và cơ chế thu hồi** phù hợp.
+No single architecture fits all cases. For sensitive access and rapid lifecycle changes, combine **data-age bounds, current-state rechecks, and appropriate revocation mechanisms**.
 
-## 10. Directory và SCIM: nguồn dữ liệu hay bản sao được đồng bộ?
+## 10. Directories and SCIM: Data Source or Synced Copy?
 
-Directory, IdP và SaaS có thể cùng chứa \`department\`, \`manager\`, \`active\` hoặc group membership. Tuy nhiên **có cùng tên trường không đảm bảo cùng ý nghĩa**.
+Directories, IdPs, and SaaS apps may all contain `department`, `manager`, `active`, or group memberships. Yet **sharing a field name does not guarantee identical semantics**.
 
-Ví dụ:
+Examples:
 
-- HRIS \`employmentStatus=TERMINATED\`: trạng thái quan hệ làm việc.
-- IAM \`lifecycleState=LEAVER\`: trạng thái chuẩn hóa của workflow.
-- SCIM User \`active=false\`: trạng thái tài khoản tại service provider theo cơ chế ứng dụng.
-- IdP account disabled: ngăn xác thực theo cơ chế IdP.
-- App session \`valid=true\`: phiên đang được ứng dụng chấp nhận.
+- HRIS `employmentStatus=TERMINATED`: employment relationship state.
+- IAM `lifecycleState=LEAVER`: normalized workflow state.
+- SCIM User `active=false`: service-provider account state per app mechanism.
+- IdP account disabled: blocks authentication per IdP mechanism.
+- App session `valid=true`: session still accepted by the app.
 
-Không nên suy từ \`SCIM active=true\` rằng nhân viên vẫn có hợp đồng hợp lệ. Cũng không thể kết luận \`SCIM active=false\` đã thu hồi toàn bộ token/phiên/API key ở ứng dụng.
+Do not infer from `SCIM active=true` that the employee still holds a valid contract. Nor can `SCIM active=false` be taken to mean all app tokens/sessions/API keys were revoked.
 
-### 10.1. Khác biệt ID và schema
+### 10.1. ID and Schema Differences
 
-| Trường | Nguồn/ý nghĩa |
+| Field | Source/Meaning |
 | --- | --- |
-| **Directory object ID** | Định danh tài khoản trong một directory. |
-| **SCIM \`id\`** | ID User do SCIM service provider cấp. |
-| **SCIM \`externalId\`** | Mã tương quan do SCIM client cung cấp. |
-| **SCIM \`userName\`** | Tên user ở provider; có thể thay đổi theo chính sách. |
-| **OIDC \`sub\`** | Chủ thể theo issuer, không tự là ID ở SCIM. |
+| **Directory object ID** | Account identifier within a directory. |
+| **SCIM `id`** | User ID assigned by the SCIM service provider. |
+| **SCIM `externalId`** | Correlation ID provided by the SCIM client. |
+| **SCIM `userName`** | Username at provider; may change per policy. |
+| **OIDC `sub`** | Subject per issuer, not automatically the SCIM ID. |
 
-PIP phải tra đúng bản ghi theo **bảng mapping đã xác minh**, không chỉ so sánh email, displayName hoặc manager name.
+The PIP must look up records via a **verified mapping table**, not just matching email, displayName, or manager name.
 
-### 10.2. Attribute provenance xuyên các bước đồng bộ
+### 10.2. Attribute Provenance Across Sync Steps
 
 ~~~text
-HRIS (source of authority cho department)
+HRIS (source of authority for department)
        ↓  event + version + effectiveAt
-IAM/IGA (chuẩn hóa và gắn subject/engagement)
+IAM/IGA (normalizes and binds subject/engagement)
        ↓
-Directory/IdP (bản sao phục vụ xác thực và claim)
+Directory/IdP (copy for authentication and claims)
        ↓
-SCIM User / ứng dụng (bản sao đích)
+SCIM User / application (target copy)
        ↓
-PDP / PEP (dữ liệu quyền thực tế cần được kiểm soát)
+PDP / PEP (controlled effective permission data)
 ~~~
 
-Ở mỗi bước cần biết **giá trị được cập nhật khi nào, từ nguồn nào và có còn đúng không**. Một bản sao tại ứng dụng **không trở thành nguồn thẩm quyền** của thuộc tính nhân sự chỉ vì là nơi PEP dễ đọc nhất.
+At each step, know **when the value was updated, from which source, and whether it remains valid**. A copy in an application **does not become the authoritative source** for HR attributes simply because it is easiest for the PEP to read.
 
-## 11. Resource attributes và nguy cơ thao túng nhãn tài nguyên
+## 11. Resource Attributes and Risk of Resource-Label Tampering
 
-Chính sách ABAC có thể dựa vào **classification**, **owner**, **tenant**, **project** hoặc trạng thái hồ sơ. Vì vậy, quyền sửa metadata tài nguyên có tác động tương đương một quyền quản trị gián tiếp.
+ABAC policies often rely on **classification**, **owner**, **tenant**, **project**, or record state. Consequently, permission to edit resource metadata carries an impact equivalent to indirect administrative privilege.
 
-### 11.1. Ví dụ phân loại báo cáo
+### 11.1. Report Classification Example
 
 ~~~json
 {
@@ -380,108 +380,108 @@ Chính sách ABAC có thể dựa vào **classification**, **owner**, **tenant**
 }
 ~~~
 
-Nếu nhân viên có thể sửa \`classification\` từ \`CONFIDENTIAL\` thành \`PUBLIC\` mà không được kiểm tra quyền, họ có thể làm **hạ mức bảo vệ** của tài liệu và khiến PDP chấp nhận request vốn phải bị từ chối.
+If an employee can edit `classification` from `CONFIDENTIAL` down to `PUBLIC` without authorization checks, they can **downgrade the protection** of the document and make the PDP accept requests that should be denied.
 
-### 11.2. Các kiểm soát cần có
+### 11.2. Required Controls
 
-- Chỉ **data owner/governance process** có thẩm quyền được thay classification.
-- Ghi **người sửa, phiên bản, lý do và phê duyệt** nếu thay nhãn nhạy cảm.
-- Dùng ID tài nguyên/tenant đáng tin, tránh tình huống tham chiếu tài nguyên của tenant khác.
-- Phân biệt thuộc tính **hệ thống tính** và thuộc tính **do người dùng nhập**.
-- Nếu classification bị thiếu hoặc đang chờ phân loại, **không mặc định PUBLIC**.
-- Với dữ liệu được sao chép hoặc export, kiểm phân loại áp dụng cho bản sao theo chính sách.
+- Only authorized **data owners/governance workflows** may change classification.
+- Record **editor, version, reason, and approval** when changing sensitive labels.
+- Use trusted resource/tenant IDs, avoiding cross-tenant resource references.
+- Separate **system-computed** attributes from **user-entered** attributes.
+- If classification is missing or pending, **do not default to PUBLIC**.
+- For copied or exported data, verify classifications applied to copies per policy.
 
-## 12. Environment attributes: ranh giới tin cậy của thiết bị, mạng và thời gian
+## 12. Environment Attributes: Trust Boundaries of Device, Network, and Time
 
-Environment thay đổi nhanh hơn nhiều thuộc tính HRIS. Nguồn context phải được đo hoặc xác nhận tại **một điểm có thẩm quyền**.
+Environment changes faster than most HRIS attributes. Context sources must be measured or attested at an **authoritative point**.
 
-### 12.1. IP và proxy
+### 12.1. IP and Proxies
 
-Ứng dụng có thể nhận \`X-Forwarded-For\` hoặc các header tương tự qua reverse proxy. **Không được tin header này từ Internet trực tiếp**. Chỉ chấp nhận khi request đến từ proxy/gateway đáng tin cậy và có quy tắc loại bỏ/ghi đè header từ client.
+Applications may receive `X-Forwarded-For` or similar headers via reverse proxies. **Never trust these headers directly from the public Internet.** Accept them only from trusted proxies/gateways configured to strip/overwrite client-supplied headers.
 
-Một IP còn có thể là NAT/VPN dùng chung, không phải bằng chứng danh tính người dùng. IP-based policy nên là tín hiệu bổ sung, không thay thế xác thực.
+An IP can also be a shared NAT/VPN gateway, not proof of an individual user's identity. IP-based policies should serve as supplementary signals, not authentication replacements.
 
-### 12.2. Device posture
+### 12.2. Device Posture
 
-Giá trị \`deviceCompliant=true\` chỉ đáng tin nếu:
+`deviceCompliant=true` is trustworthy only if:
 
-1. Device ID đã gắn với thiết bị thực và account/session theo cơ chế được phê duyệt.
-2. Nguồn tín hiệu là MDM/EDR hoặc dịch vụ posture có xác thực.
-3. Đã kiểm thời gian đánh giá, TTL, chính sách compliance và tính toàn vẹn dữ liệu.
-4. Không nhận một boolean do ứng dụng khách tự gửi là chứng cứ.
-5. Có quy tắc khi thiết bị bị mất, bị gỡ quản lý hoặc trạng thái compliance thay đổi.
+1. Device ID is bound to the physical device and account/session via an approved mechanism.
+2. Signal source is an authenticated MDM/EDR or posture service.
+3. Evaluation timestamp, TTL, compliance policy, and data integrity are verified.
+4. A client-sent boolean is never accepted as proof.
+5. Rules exist for lost devices, unenrolled devices, or compliance changes.
 
-### 12.3. Thời gian và timezone
+### 12.3. Time and Timezones
 
-Một policy “chỉ được truy cập trong giờ làm việc” phải xác định:
+A policy restricting access to “business hours” must specify:
 
-- Múi giờ nghiệp vụ (ví dụ **Asia/Ho_Chi_Minh**, nếu đây là chính sách của đơn vị đó).
-- Nguồn giờ của server/PDP, kiểm đồng bộ đồng hồ.
-- Quy tắc ngày lễ, cuối tuần và ca trực.
-- Chuyển đổi từ **date-only** trong HRIS sang thời điểm hiệu lực.
-- Cách xử lý lịch làm việc qua múi giờ và thay đổi giờ mùa hè tại những vùng áp dụng.
+- Business timezone (for example **Asia/Ho_Chi_Minh**, if that is the unit's policy).
+- Server/PDP time source with verified clock synchronization.
+- Rules for holidays, weekends, and shifts.
+- Conversion from **date-only** in HRIS to effective instants.
+- Handling schedules across timezones and daylight saving transitions where applicable.
 
-Đồng hồ thiết bị của người dùng không nên là nguồn có thẩm quyền cho policy giới hạn thời gian truy cập.
+A user's device clock should never be the authoritative source for time-restricted access policies.
 
-## 13. Quy tắc xử lý missing, null, stale và conflict
+## 13. Rules for Handling Missing, Null, Stale, and Conflicting Data
 
-Những tình trạng thường gặp:
+Common situations:
 
-| Tình trạng | Ví dụ | Cách xử lý nguyên tắc |
+| Condition | Example | Principled Handling |
 | --- | --- | --- |
-| **Missing** | PIP không nhận được department do lỗi connector. | Không suy ra user thuộc department mặc định; quyết định theo policy xử lý thiếu. |
-| **Null** | HRIS xác nhận manager hiện chưa được chỉ định. | Phân biệt null có chủ ý với field bị bỏ khỏi một PATCH. |
-| **Empty string** | \`departmentId=""\` sau làm sạch dữ liệu lỗi. | Không coi là giá trị hợp lệ nếu schema không cho phép. |
-| **Stale** | Group/role được lấy từ cache trước thời điểm Mover. | Kiểm tuổi dữ liệu, invalidation và cơ chế truy xuất mới. |
-| **Conflicting** | HRIS ghi FINANCE nhưng directory ghi SALES. | Dùng source authority matrix, ghi drift, không chọn bừa dữ liệu thuận lợi cho PERMIT. |
-| **Unverifiable** | Claim không có issuer/chữ ký hợp lệ hoặc provenance. | Không đưa vào policy quyền nhạy cảm. |
-| **Out of scope** | Thuộc tính lấy từ tenant B cho resource tenant A. | Từ chối/loại khỏi evaluation, điều tra mapping. |
-| **Future-dated** | Mover sang Finance có hiệu lực tuần sau. | Không dùng giá trị mới trước effectiveAt. |
-| **Expired approval** | Quyền dữ liệu hết hạn ngày hôm qua. | Không coi approval còn hợp lệ chỉ vì record vẫn tồn tại. |
+| **Missing** | PIP receives no department due to connector error. | Do not assume a default department; decide per missing-data policy. |
+| **Null** | HRIS confirms no manager currently assigned. | Distinguish intentional null from a field omitted in a PATCH. |
+| **Empty string** | `departmentId=""` after faulty data cleanup. | Do not treat as valid if schema disallows. |
+| **Stale** | Group/role read from pre-Mover cache. | Check data age, invalidation, and fresh retrieval. |
+| **Conflicting** | HRIS says FINANCE while directory says SALES. | Consult source authority matrix, log drift, never pick whichever yields PERMIT. |
+| **Unverifiable** | Claim lacks valid issuer/signature or provenance. | Exclude from sensitive authorization policies. |
+| **Out of scope** | Attribute fetched from tenant B for tenant A resource. | Reject/exclude from evaluation, investigate mapping. |
+| **Future-dated** | Mover to Finance effective next week. | Do not use new value prior to effectiveAt. |
+| **Expired approval** | Data access expired yesterday. | Do not treat approval as valid merely because record exists. |
 
-### 13.1. Vì sao không nên tự “lấy giá trị mới nhất”?
+### 13.1. Why Not Simply Pick the “Latest Timestamp”?
 
-Một bản ghi cập nhật lúc 10:00 có thể ghi **sự kiện áp dụng từ 12:00**, trong khi bản ghi cũ cập nhật lúc 09:59 vẫn là giá trị có hiệu lực tại 10:30. Ngược lại, một sự kiện Leaver bị chậm gửi đến 10:00 có thể có **effectiveAt=09:00**.
+A record updated at 10:00 might describe an **event effective at 12:00**, while an older record updated at 09:59 remains the active value at 10:30. Conversely, a delayed Leaver event arriving at 10:00 may carry **effectiveAt=09:00**.
 
-Chọn thuộc tính bằng **thời điểm nhận gần nhất** dễ sai. Hệ thống cần hiểu **nguồn thẩm quyền, version, effectiveAt và thời điểm đánh giá**.
+Picking attributes solely by **most recent arrival time** is error-prone. Systems must understand **authoritative source, version, effectiveAt, and evaluation time**.
 
-### 13.2. Deny, NotApplicable và Indeterminate
+### 13.2. Deny, NotApplicable, and Indeterminate
 
-Một PDP có thể biểu diễn kết quả như:
+A PDP can represent outcomes such as:
 
-- **Permit**: policy cho phép khi các điều kiện đủ.
-- **Deny**: policy từ chối rõ ràng.
-- **NotApplicable**: không có policy áp dụng theo mô hình engine.
-- **Indeterminate**: không thể đánh giá chắc chắn vì lỗi hoặc dữ liệu thiếu.
+- **Permit**: policy permits when conditions pass.
+- **Deny**: policy explicitly denies.
+- **NotApplicable**: no policy applies under the engine model.
+- **Indeterminate**: cannot evaluate reliably due to error or missing data.
 
-Tên kết quả phụ thuộc công nghệ và cơ chế kết hợp chính sách. **PEP không nên tự biến NotApplicable/Indeterminate thành Permit** nếu không có quy tắc an toàn được thiết kế và phê duyệt rõ. Phân biệt các trường hợp giúp quan sát nguyên nhân thay vì ghi mọi lần lỗi là “access denied” không rõ lý do.
+Outcome names depend on technology and policy-combining mechanisms. **The PEP should not convert NotApplicable/Indeterminate into Permit** without explicitly designed and approved safety rules. Distinguishing these outcomes aids root-cause visibility rather than logging every failure as an opaque “access denied.”
 
-## 14. Bảo vệ PIP và attribute supply chain
+## 14. Protecting the PIP and Attribute Supply Chain
 
-PIP có thể trở thành mục tiêu tấn công vì nó cung cấp dữ liệu quyết định quyền. Nếu attacker sửa nguồn hoặc làm giả phản hồi, PDP có thể cấp quyền sai dù engine không có lỗi logic.
+The PIP can become an attack target because it supplies decision-making data. If an attacker alters sources or spoofs responses, the PDP can grant false access even with bug-free policy logic.
 
-### 14.1. Những rủi ro điển hình
+### 14.1. Typical Risks
 
-| Rủi ro | Ví dụ | Biện pháp |
+| Risk | Example | Countermeasure |
 | --- | --- | --- |
-| **Attribute spoofing** | Client tự gửi \`department=FINANCE\`. | PEP/PIP chỉ lấy từ nguồn xác thực có quyền. |
-| **Unauthorized attribute write** | Người dùng tự sửa \`approvedDataLevel\`. | ACL/RBAC cho quyền ghi, approval và audit. |
-| **Source impersonation** | Service giả mạo endpoint HRIS/PIP. | TLS, xác thực hai chiều/service identity khi phù hợp, kiểm issuer. |
-| **Cross-tenant attribute leak** | PIP trả thuộc tính của user tenant khác. | Tenant-scoped queries, ID có namespace, negative tests. |
-| **Cache poisoning** | Bản ghi sai được lưu lâu và phát cho nhiều PDP. | Integrity, cache key, invalidation, TTL và provenance. |
-| **Replay/stale data** | Dùng lại assertion có quyền trước Leaver. | Token expiry, session invalidation, đọc trạng thái vòng đời hiện hành. |
-| **Overbroad connector credential** | PIP có quyền đọc/ghi toàn directory. | Least privilege, secret manager và workload identity. |
-| **Sensitive attribute exposure** | Trả dữ liệu HR/đánh giá nhân sự không cần thiết cho app. | Data minimization, projection và logging an toàn. |
+| **Attribute spoofing** | Client sends `department=FINANCE`. | PEP/PIP reads only from authenticated authoritative sources. |
+| **Unauthorized attribute write** | User edits own `approvedDataLevel`. | Write ACL/RBAC, approvals, and audit. |
+| **Source impersonation** | Service spoofs HRIS/PIP endpoint. | TLS, mutual auth/service identity where applicable, issuer checks. |
+| **Cross-tenant attribute leak** | PIP returns attributes of another tenant's user. | Tenant-scoped queries, namespaced IDs, negative tests. |
+| **Cache poisoning** | Bad record cached long-term and served to many PDPs. | Integrity, cache keys, invalidation, TTL, provenance. |
+| **Replay/stale data** | Reusing pre-Leaver assertion with permissions. | Token expiry, session invalidation, reading current lifecycle state. |
+| **Overbroad connector credential** | PIP has read/write across entire directory. | Least privilege, secret manager, and workload identity. |
+| **Sensitive attribute exposure** | Returning unnecessary HR/performance data to apps. | Data minimization, projection, and safe logging. |
 
-### 14.2. PIP chỉ nên có quyền cần thiết
+### 14.2. PIP Should Have Minimal Needed Privileges
 
-Một PIP dùng để đọc \`departmentId\` và \`engagementState\` không cần quyền **đổi role, reset password hoặc sửa HRIS**. Với các API nguồn, dùng principal dịch vụ riêng, scope tối thiểu, credential ngắn hạn/rotation phù hợp và giám sát truy vấn bất thường.
+A PIP reading `departmentId` and `engagementState` does not need permissions to **change roles, reset passwords, or edit HRIS**. For source APIs, use dedicated service principals, minimal scopes, short-lived/rotated credentials, and anomalous-query monitoring.
 
-PIP cũng cần giới hạn truy vấn để tránh filter injection, thiếu pagination, overload hoặc đọc nhầm tenant. Những nguồn dữ liệu do khách hàng ngoài tổ chức quản lý cần được xử lý qua hợp đồng trust và schema được phê duyệt.
+PIPs also need query bounds to avoid filter injection, missing pagination, overload, or reading across tenants. External customer-managed data sources require approved trust contracts and schemas.
 
-## 15. Chuẩn hóa schema và ngữ nghĩa thuộc tính
+## 15. Normalizing Attribute Schemas and Semantics
 
-Một hệ thống có thể biểu diễn cùng ý tưởng bằng nhiều giá trị:
+Different systems can express the same idea using varying values:
 
 ~~~text
 HRIS: workerType = "FTE"
@@ -490,14 +490,14 @@ IdP:  employmentType = "fulltime"
 App:  localUserClass = "staff"
 ~~~
 
-**Không được so sánh chuỗi thô từ các hệ thống khác nhau mà chưa có mapping được phê duyệt**. Cần chuẩn hóa enum, kiểu dữ liệu, định danh và semantics.
+**Never compare raw strings across different systems without an approved mapping.** Standardize enums, data types, identifiers, and semantics.
 
-### 15.1. Attribute contract
+### 15.1. Attribute Contract
 
-Một hợp đồng thuộc tính có thể ghi:
+An attribute contract might state:
 
 ~~~yaml
-# Schema quản trị nội bộ minh họa, không phải chuẩn ABAC bắt buộc.
+# Illustrative internal governance schema, not a mandatory ABAC standard.
 attributeId: subject.engagementState
 dataType: STRING
 allowedValues: [PENDING, ACTIVE, SUSPENDED, TERMINATED]
@@ -514,140 +514,140 @@ consumers:
 classification: INTERNAL
 ~~~
 
-Chú ý \`freshnessPolicy: security-critical\` là nhãn yêu cầu thiết kế, **không phải TTL cụ thể**. Kế hoạch phải xác định thời hạn tối đa, invalidation và hành vi khi nguồn không hoạt động tùy rủi ro.
+Note that `freshnessPolicy: security-critical` is a design requirement label, **not a specific TTL**. Implementation plans must define maximum age, invalidation, and outage handling based on risk.
 
-### 15.2. Đúng kiểu dữ liệu
+### 15.2. Accurate Data Types
 
-- Boolean \`true\` không đồng nghĩa chuỗi \`"true"\`.
-- Date-only \`2026-12-01\` khác timestamp \`2026-12-01T00:00:00Z\`.
-- \`departmentId\` phải là mã canonical, không suy từ tên phòng ban hiển thị.
-- Một người có thể thuộc **nhiều dự án/đơn vị**, nên thuộc tính multi-valued cần phép kiểm membership rõ ràng.
-- Mức phân loại **PUBLIC/INTERNAL/CONFIDENTIAL** cần thứ tự do tổ chức định nghĩa, không xếp từ vựng.
-- Giá trị **UNKNOWN** có thể là trạng thái dữ liệu riêng, không tự đồng nghĩa NONE hoặc DENY, trừ khi policy định nghĩa.
+- Boolean `true` does not equal string `"true"`.
+- Date-only `2026-12-01` differs from timestamp `2026-12-01T00:00:00Z`.
+- `departmentId` must be a canonical code, not inferred from display names.
+- One person can belong to **multiple projects/units**, so multi-valued attributes need explicit membership checks.
+- Classification levels **PUBLIC/INTERNAL/CONFIDENTIAL** need an organization-defined order, not alphabetical sorting.
+- **UNKNOWN** can be a distinct data state, not automatically equivalent to NONE or DENY unless defined by policy.
 
-## 16. Attribute source trong Joiner
+## 16. Attribute Sources in Joiner
 
-### 16.1. Tài khoản được tạo không đồng nghĩa thuộc tính đã có hiệu lực
+### 16.1. Account Creation Does Not Mean Attributes Are Effective
 
-Một nhân viên mới có thể được pre-provision vào directory trước **Start date**. HRIS ghi \`startDate=2026-12-01\`, còn directory đã có \`department=FINANCE\` từ 25/11.
+A new hire may be pre-provisioned in the directory before their **start date**. HRIS lists `startDate=2026-12-01`, while the directory already holds `department=FINANCE` on 25/11.
 
-Nếu policy chỉ kiểm \`department=FINANCE\`, người dùng có thể nhận quyền quá sớm. Một policy Joiner tốt thường cần **cả trạng thái quan hệ và thời điểm hiệu lực**:
+If policy checks only `department=FINANCE`, the user gets early access. A sound Joiner policy normally requires **both relationship state and effective timestamp**:
 
 ~~~text
-PERMIT Finance read nếu:
+PERMIT Finance read if:
     subject.engagementState == ACTIVE
     AND trustedNow >= subject.activationAt
     AND subject.departmentId == FINANCE
     AND subject.financeAccessApproved == true
     AND accountState == ENABLED
-    AND resource thuộc scope được phê duyệt
+    AND resource is within approved scope
 ~~~
 
-Điều kiện \`activationAt\` không nên suy từ \`recordCreatedAt\`. Nếu Start date bị hoãn, workflow phải nhận thay đổi và cập nhật dữ liệu/role/session theo policy, tránh cấp quyền dựa trên snapshot cũ.
+`activationAt` should not be inferred from `recordCreatedAt`. If the start date is postponed, the workflow must receive the change and update data/roles/sessions per policy rather than granting access from a stale snapshot.
 
-### 16.2. Chuỗi nguồn trong Joiner
+### 16.2. Source Chain in Joiner
 
-1. HRIS/hợp đồng xác minh đúng Person, Engagement, Start date, worker type.
-2. IAM liên kết subject ID, tránh duplicate hoặc gắn nhầm email.
-3. Directory/IdP nhận thuộc tính đã chuẩn hóa và tài khoản theo trạng thái chờ/hợp lệ.
-4. IGA đánh giá chính sách quyền baseline/role, phê duyệt bổ sung nếu cần.
-5. PIP cung cấp thuộc tính **có hiệu lực tại thời điểm request**.
-6. PEP/PDP kiểm điều kiện người dùng, tài nguyên, action và environment.
-7. Ứng dụng được provision qua SCIM/API khi phù hợp; quyền thực tế được xác minh sau khi kích hoạt.
+1. HRIS/contract verifies Person, Engagement, Start date, worker type.
+2. IAM links subject ID, avoiding duplicates or email collisions.
+3. Directory/IdP receives normalized attributes and account in pending/valid state.
+4. IGA evaluates baseline role/permission policies and extra approvals if needed.
+5. PIP supplies attributes **effective at request time**.
+6. PEP/PDP verifies user, resource, action, and environment conditions.
+7. Applications are provisioned via SCIM/API where appropriate; actual permissions are verified post-activation.
 
-**Không kết luận Joiner hoàn tất chỉ vì HRIS có hồ sơ hoặc PIP trả đúng phòng ban.** Cần kiểm trạng thái tài khoản và quyền ở ứng dụng đích.
+**Do not declare Joiner complete merely because HRIS has a record or the PIP returns the right department.** Verify account status and permissions at target applications.
 
-## 17. Attribute source trong Mover
+## 17. Attribute Sources in Mover
 
-**Mover** là nơi ABAC phát huy tác dụng vì các thuộc tính như department, manager, project, assignment owner và risk level có thể thay đổi ngay cả khi credential IdP vẫn giữ nguyên.
+**Mover** is where ABAC shines because attributes like department, manager, project, assignment owner, and risk level can change even while IdP credentials stay intact.
 
-### 17.1. Ví dụ Sales → Finance
+### 17.1. Sales → Finance Example
 
-| Thuộc tính | Trước 08:00 | Sau 08:00 | Nguồn có thẩm quyền |
+| Attribute | Before 08:00 | After 08:00 | Authoritative Source |
 | --- | --- | --- | --- |
 | **engagementState** | ACTIVE | ACTIVE | HRIS/IAM. |
 | **departmentId** | SALES | FINANCE | HRIS/org master. |
 | **managerSubjectId** | manager-S | manager-F | HRIS. |
-| **approvedScope** | sales-reports | finance-reports nếu đã phê duyệt | IGA/data owner. |
-| **directoryGroup** | sales-reader | finance-reader sau đồng bộ | Directory/SCIM đích. |
-| **applicationSessionRole** | Sales snapshot | Có thể chưa đổi ngay | App/session manager. |
+| **approvedScope** | sales-reports | finance-reports if approved | IGA/data owner. |
+| **directoryGroup** | sales-reader | finance-reader after sync | Target Directory/SCIM. |
+| **applicationSessionRole** | Sales snapshot | May not change immediately | App/session manager. |
 
-Không nên cho phép FINANCE chỉ vì department vừa đổi nếu quyền đọc Finance còn cần **approval riêng**. Đồng thời, không nên giữ quyền SALES tới kỳ review sau khi Mover đã có hiệu lực nếu policy yêu cầu thu hồi ngay.
+Do not automatically allow FINANCE just because department changed if reading Finance still requires a **separate approval**. At the same time, do not keep SALES permissions until the next review cycle after the Mover took effect if policy mandates immediate revocation.
 
-### 17.2. Các điểm sai lệch dễ phát sinh
+### 17.2. Common Failure Points
 
-- HRIS đã cập nhật nhưng PIP cache còn department cũ.
-- IdP phát token cũ vì session vẫn còn.
-- SCIM Group update thêm nhóm mới nhưng xóa nhóm cũ thất bại.
-- App có local role trực tiếp ngoài directory.
-- Một approval tạm theo dự án cũ chưa bị hết hạn/thu hồi.
-- Manager mới chưa có ở provider đích nên workflow cập nhật bị lỗi.
+- HRIS updated, yet PIP cache retains old department.
+- IdP issues old tokens because the session persists.
+- SCIM Group update adds the new group yet fails to remove the old group.
+- App holds direct local roles outside the directory.
+- A temporary approval from an old project has not expired/been revoked.
+- New manager does not yet exist in target provider, breaking update workflows.
 
-**Cách xử lý:** tính **expected attributes/entitlements** theo nguồn và thời điểm có hiệu lực, đối chiếu **actual tại ứng dụng**, rồi thu hồi quyền cũ và cập nhật quyền mới theo chính sách. **MFA/SSO đăng nhập thành công không chứng minh Mover đã được áp dụng đầy đủ**.
+**Remediation:** compute **expected attributes/entitlements** per authoritative sources and effective time, compare against **actuals in applications**, then revoke old permissions and update new ones per policy. **Successful MFA/SSO login does not prove Mover was fully applied.**
 
-## 18. Attribute source trong Leaver
+## 18. Attribute Sources in Leaver
 
-Trong Leaver, một dữ liệu cực kỳ quan trọng là **trạng thái quan hệ và thời điểm chấm dứt**. Nguồn có thẩm quyền có thể là HRIS với Employee hoặc hệ thống hợp đồng/sponsor đối với Contractor, theo quy tắc đã định.
+In Leaver, crucial data includes **relationship state and termination timestamp**. Authoritative sources may be HRIS for Employees or contract/sponsor systems for Contractors per defined rules.
 
-### 18.1. Luồng xử lý
+### 18.1. Processing Flow
 
-1. Nhận sự kiện Leaver có \`subjectId\`, \`engagementId\`, \`effectiveAt\` và source version.
-2. Cập nhật canonical lifecycle state và đánh dấu các attribute/approval không còn hợp lệ.
-3. Phát tín hiệu invalidation tới các PIP cache/entitlement store liên quan.
-4. Vô hiệu đăng nhập IdP/account theo chính sách; thu hồi token/phiên khi có khả năng.
-5. Đồng bộ SCIM/API để disable tài khoản ứng dụng và thu hồi Group/role/entitlement.
-6. Xử lý credential độc lập (PAT/API key), delegated access và đặc quyền có thể còn hoạt động.
-7. Đối soát các API/resource quan trọng; ghi ngoại lệ khi chưa xác minh được quyền thực tế.
+1. Receive Leaver event containing `subjectId`, `engagementId`, `effectiveAt`, and source version.
+2. Update canonical lifecycle state and mark attributes/approvals no longer valid.
+3. Emit invalidation signals to relevant PIP caches/entitlement stores.
+4. Disable IdP/account sign-in per policy; revoke tokens/sessions where capable.
+5. Sync SCIM/APIs to disable app accounts and revoke Groups/roles/entitlements.
+6. Handle standalone credentials (PAT/API keys), delegated access, and lingering privileges.
+7. Reconcile critical APIs/resources; log exceptions whenever actual permissions cannot be verified.
 
-### 18.2. Vì sao thuộc tính \`ACTIVE\` trong token vẫn là rủi ro?
+### 18.2. Why Does `ACTIVE` Inside a Token Remain a Risk?
 
-Giả sử HRIS ghi \`TERMINATED\` lúc 17:00, nhưng ID token phát lúc 16:50 chứa \`employeeActive=true\` và có hạn đến 17:50. Nếu resource server chỉ tin claim này và không kiểm lại lifecycle state hay dùng cơ chế thu hồi, **token có thể còn được chấp nhận trong thời gian hiệu lực**.
+Suppose HRIS records `TERMINATED` at 17:00, yet an ID token issued at 16:50 carries `employeeActive=true` valid until 17:50. If the resource server trusts that claim without rechecking lifecycle state or using revocation controls, **the token can remain accepted throughout its lifetime**.
 
-Các biện pháp tùy kiến trúc:
+Architecture-appropriate countermeasures:
 
-- Giảm TTL token và cache cho quyền nhạy cảm.
-- Kiểm **current lifecycle/entitlement** tại API/PEP khi cần.
-- Thu hồi IdP/application session, refresh token và grant theo tính năng provider.
-- Dùng denylist/token version hoặc policy invalidation khi nền tảng hỗ trợ.
-- Thu hồi local role, SCIM account và credential ngoài SSO.
+- Shorten token and cache TTLs for sensitive rights.
+- Check **current lifecycle/entitlements** at API/PEP when needed.
+- Revoke IdP/app sessions, refresh tokens, and grants per provider capabilities.
+- Use denylists/token versions or policy invalidation where supported.
+- Revoke local roles, SCIM accounts, and non-SSO credentials.
 
-**Xóa trường ACTIVE ở directory không mặc nhiên hủy session đã phát hành.** Phải xác minh đường thực thi cuối, nêu rõ cửa sổ truy cập tồn dư có thể xảy ra.
+**Clearing ACTIVE in a directory does not automatically kill issued sessions.** Verify final enforcement paths and document any possible residual access window.
 
 ### 18.3. Rehire
 
-Nếu người được tuyển lại, dữ liệu \`Person\` có thể liên kết cùng một người, nhưng **Engagement, approval và điều kiện quyền phải được đánh giá lại**. Không tự tái sử dụng các attribute \`approvedRole=true\`, role group hoặc token của engagement cũ.
+If someone is rehired, the `Person` record may link to the same individual, yet **Engagement, approvals, and permission conditions must be re-evaluated**. Never auto-reuse `approvedRole=true` attributes, role groups, or tokens from a prior engagement.
 
-## 19. Service account và workload attribute source
+## 19. Service Account and Workload Attribute Sources
 
-ABAC không chỉ áp dụng cho Employee. Một workload gọi API cũng có **subject attributes**:
+ABAC applies not only to Employees. Workloads calling APIs also have **subject attributes**:
 
-| Thuộc tính workload | Nguồn phù hợp | Công dụng |
+| Workload Attribute | Suitable Source | Purpose |
 | --- | --- | --- |
-| **principalId / serviceAccountId** | Cloud IAM / workload identity issuer. | Xác định chính xác danh tính máy. |
-| **workloadId** | Orchestrator/registry đáng tin cậy. | Gắn principal với job/service thật. |
-| **ownerTeamId** | Service catalog và governance. | Quản trị vòng đời/duyệt quyền. |
-| **environment** | Orchestrator hoặc cloud metadata đã xác thực. | Phân biệt production/staging. |
-| **deploymentVersion** | CI/CD attestation hoặc hệ thống triển khai. | Giới hạn phiên bản workload được phép. |
-| **credentialValidity** | Issuer/token service. | Tránh key/token đã hết hạn hoặc bị thu hồi. |
-| **approvedApiScope** | IAM/API owner. | Cấp đúng quyền đọc/ghi cần thiết. |
+| **principalId / serviceAccountId** | Cloud IAM / workload identity issuer. | Identifies exact machine identity. |
+| **workloadId** | Trusted orchestrator/registry. | Binds principal to real job/service. |
+| **ownerTeamId** | Service catalog and governance. | Lifecycle/permission-approval governance. |
+| **environment** | Verified orchestrator or cloud metadata. | Separates production/staging. |
+| **deploymentVersion** | CI/CD attestation or deployment system. | Constrains permitted workload versions. |
+| **credentialValidity** | Issuer/token service. | Avoids expired or revoked keys/tokens. |
+| **approvedApiScope** | IAM/API owner. | Grants exact needed read/write scope. |
 
-Không tin \`environment=production\` do workload tự gửi nếu không có identity attestation. Ví dụ một job thử nghiệm không được phép gọi API production chỉ bằng cách đổi nhãn trong HTTP payload.
+Never trust `environment=production` self-sent by a workload without identity attestation. For example, a test job must not call production APIs simply by changing a label in an HTTP payload.
 
-### 19.1. Owner của workload rời tổ chức
+### 19.1. When a Workload Owner Leaves the Organization
 
-Khi kỹ sư từng tạo service principal nghỉ việc:
+When the engineer who created a service principal leaves:
 
-- Service principal có thể cần tiếp tục hoạt động nếu workload hợp lệ.
-- **Owner team** và người phê duyệt phải được chuyển giao.
-- Thuộc tính quyền và secret đã cấp phải được rà soát; credential từng chia sẻ có thể cần rotate.
-- Không giữ PAT của người nghỉ như credential cố định cho pipeline.
-- Khi workload ngừng, decommission principal, role, credential và trust liên quan.
+- The service principal may need to stay operational if the workload is valid.
+- **Owner team** and approvers must be transferred.
+- Permission attributes and issued secrets must be reviewed; shared credentials may need rotation.
+- Never keep a departed user's PAT as a permanent pipeline credential.
+- When the workload retires, decommission principals, roles, credentials, and trust bindings.
 
-Leaver của người sở hữu **không tự động đồng nghĩa xóa tất cả workload**, nhưng cũng không thể bỏ mặc quyền máy mồ côi.
+Owner Leaver **does not automatically mean deleting all workloads**, yet machine permissions cannot be left orphaned.
 
-## 20. Quy trình quyết định ABAC với provenance
+## 20. ABAC Decision Process with Provenance
 
-Một hệ thống có thể biểu diễn **attribute envelope** chứa cả giá trị và metadata:
+A system can represent an **attribute envelope** carrying both values and metadata:
 
 ~~~json
 {
@@ -678,9 +678,9 @@ Một hệ thống có thể biểu diễn **attribute envelope** chứa cả gi
 }
 ~~~
 
-Đây là **JSON minh họa nội bộ**, không phải schema của OIDC, SCIM hay XACML. \`validated=true\` tự nó không mang giá trị bảo mật; nó phải là kết quả từ thành phần kiểm nguồn đáng tin, không phải field mà người gọi có thể tự đặt.
+This is **illustrative internal JSON**, not an OIDC, SCIM, or XACML schema. `validated=true` on its own holds no security value; it must result from a trusted source-verification component, not a field callers can set themselves.
 
-### 20.1. Giả mã thu thập và đánh giá
+### 20.1. Retrieval and Evaluation Pseudocode
 
 ~~~text
 authorizeRequest(request):
@@ -711,58 +711,58 @@ authorizeRequest(request):
     return decision
 ~~~
 
-**Giả mã không phải implementation hoàn chỉnh.** PEP cần một quy tắc xử lý **INDETERMINATE** an toàn, các policy obligations/advice nếu engine hỗ trợ, kiểm concurrency giữa việc đánh giá và thực thi, kiểm quyền ở thao tác cuối, timeout và circuit breaker. Với action nhiều bước, có thể cần kiểm lại quyền tại thời điểm commit nếu dữ liệu/quan hệ thay đổi.
+**Pseudocode is not a complete implementation.** The PEP needs safe **INDETERMINATE** handling, policy obligations/advice if supported, concurrency checks between evaluation and execution, final-operation checks, timeouts, and circuit breakers. For multi-step actions, permissions may need rechecking at commit time if data/relationships changed.
 
-### 20.2. Decision cache
+### 20.2. Decision Caching
 
-Cache quyết định **PERMIT** nguy hiểm hơn cache dữ liệu hiển thị đơn thuần vì có thể tiếp tục cho truy cập sau Mover/Leaver.
+Caching **PERMIT** decisions is riskier than caching plain display data because it can perpetuate access after Mover/Leaver.
 
-Cache key nên xét đúng **subject/engagement, resource, action, tenant, policy version và điều kiện ngữ cảnh liên quan**. Cần cơ chế invalidation khi đổi lifecycle, scope, resource classification hoặc quyền. Với quyền nhạy cảm, có thể yêu cầu evaluation mới hoặc kiểm tra trạng thái hiện hành tại PEP.
+Cache keys must consider **subject/engagement, resource, action, tenant, policy version, and relevant context**. Invalidation mechanisms are required when lifecycle, scope, resource classification, or permissions change. For sensitive rights, fresh evaluation or current-state checks at the PEP may be mandatory.
 
-## 21. Xử lý lỗi nguồn thuộc tính mà không cấp quyền sai
+## 21. Handling Attribute Source Failures Without False Grants
 
-| Sự cố | Hệ quả | Cách xử lý đề xuất |
+| Incident | Consequence | Recommended Handling |
 | --- | --- | --- |
-| **HRIS outage** | Không kiểm được lifecycle state mới nhất. | Dùng quy tắc freshness được phê duyệt, hạn chế quyền nhạy cảm khi không chắc chắn; mở incident. |
-| **Directory connector chậm** | Group/department tại IdP cũ. | So với authority, đo lag và invalidation, không coi nhóm cũ mặc nhiên đúng. |
-| **IdP token cũ** | Role/department snapshot chưa cập nhật. | Kiểm token lifetime và policy hiện hành tại API khi cần. |
-| **Resource catalog thiếu classification** | Có nguy cơ coi dữ liệu nhạy cảm là PUBLIC. | Không cấp quyền vượt ngưỡng khi thiếu nhãn; yêu cầu phân loại. |
-| **Device posture không truy cập được** | Không chứng minh thiết bị compliant. | Áp dụng policy khi tín hiệu bắt buộc unavailable; đừng tin client flag. |
-| **Tenant mapping lỗi** | Lấy thuộc tính người khác/khách hàng khác. | Chặn truy cập và điều tra mapping, không retry bừa gây leak. |
-| **Event Leaver đến trễ** | Attribute ACTIVE có thể tồn tại quá thời điểm kết thúc. | Ưu tiên thu hồi, điều tra cửa sổ tồn dư và đối soát. |
-| **Cache invalidation lỗi** | Quyền cũ còn hiệu lực dù dữ liệu nguồn đúng. | Cắt TTL/denylist phù hợp, alert và verify ở PEP. |
-| **SCIM update thành công nhưng app role chưa đổi** | Tính quyền ABAC ở app khác expected. | Đọc lại local entitlements, role mapping và session. |
+| **HRIS outage** | Cannot verify latest lifecycle state. | Apply approved freshness rules, restrict sensitive rights when uncertain; open incident. |
+| **Slow directory connector** | Stale group/department at IdP. | Compare against authority, measure lag and invalidate; do not treat old groups as valid by default. |
+| **Stale IdP token** | Un-updated role/department snapshot. | Check token lifetime and current API policy when needed. |
+| **Resource catalog missing classification** | Risk of treating sensitive data as PUBLIC. | Do not grant above threshold when unlabeled; demand classification. |
+| **Device posture unreachable** | Cannot prove device compliance. | Enforce policy for unavailable mandatory signal; never trust client flags. |
+| **Tenant mapping error** | Fetching another user's/customer's attributes. | Block access and investigate mapping; avoid blind retries causing leaks. |
+| **Delayed Leaver event** | ACTIVE attribute lingers past end time. | Prioritize revocation, investigate residual window, reconcile. |
+| **Failed cache invalidation** | Old rights persist despite accurate source data. | Trim TTL/denylist appropriately, alert and verify at PEP. |
+| **SCIM update succeeds yet app role unchanged** | App ABAC sees different permissions than expected. | Read back local entitlements, role mappings, and sessions. |
 
-Không gộp mọi lỗi thành “User không có quyền”. Phân loại **thiếu dữ liệu**, **sai nguồn**, **policy từ chối**, **provider timeout** giúp khắc phục đúng lớp và tránh thay role/mật khẩu không cần thiết.
+Do not lump all errors into “User lacks permission.” Classifying **missing data**, **wrong source**, **policy denial**, and **provider timeout** targets remediation at the right layer and prevents unnecessary role or password changes.
 
-## 22. Truy vết và kiểm toán Attribute source
+## 22. Tracing and Auditing Attribute Sources
 
-Mỗi quyết định ABAC quan trọng cần giải trình được:
+Every major ABAC decision must explain:
 
-1. **Ai/điều gì** yêu cầu truy cập, subject đã được xác thực ra sao?
-2. **Tài nguyên** và **action** là gì, trong tenant/nhóm dữ liệu nào?
-3. **Policy ID/version** nào đã được áp dụng?
-4. **Những thuộc tính nào được dùng**, nguồn nào sở hữu và phiên bản dữ liệu nào?
-5. Các thuộc tính **được lấy, xác minh và có hiệu lực lúc nào**?
-6. Kết quả là **Permit/Deny/Indeterminate** hay tình trạng khác theo engine, tại sao?
-7. **PEP thực sự cho phép/từ chối** thao tác nào?
-8. Có sự kiện **JML, approval, exception, incident** nào liên quan?
+1. **Who/what** requested access, and how the subject was authenticated?
+2. What were the **resource** and **action**, in which tenant/dataset?
+3. Which **Policy ID/version** applied?
+4. **Which attributes were used**, which source owned them, and which data version?
+5. When were attributes **fetched, verified, and effective**?
+6. Was the outcome **Permit/Deny/Indeterminate** (or engine equivalent), and why?
+7. Which operation did the **PEP actually permit/deny**?
+8. Were any **JML, approval, exception, or incident** events involved?
 
-### 22.1. Bằng chứng tối thiểu
+### 22.1. Minimum Evidence
 
-| Trường | Lý do lưu |
+| Field | Reason to Store |
 | --- | --- |
-| **eventId / traceId** | Liên kết PEP, PDP, PIP và logs ứng dụng. |
-| **subjectId / engagementId** | Chứng minh đúng người và quan hệ có hiệu lực. |
-| **resourceId / tenantId / action** | Định vị đối tượng và thao tác bị kiểm soát. |
-| **policyId / policyVersion** | Tái dựng logic quyết định. |
-| **attributeId / sourceId / sourceVersion** | Biết nguồn và bản dữ liệu đã dùng. |
-| **observedAt / effectiveAt / evaluatedAt** | Đánh giá tính mới/hiệu lực và thời gian phản ứng. |
-| **trust/freshnessValidationOutcome** | Phân biệt giá trị được kiểm chứng và chưa tin cậy. |
-| **decision / enforcementOutcome** | Tách quyết định PDP với hành động PEP. |
-| **exceptionId / owner / dueAt** | Theo dõi trường hợp chưa khép kín. |
+| **eventId / traceId** | Correlates PEP, PDP, PIP, and app logs. |
+| **subjectId / engagementId** | Proves right person and active relationship. |
+| **resourceId / tenantId / action** | Locates controlled object and operation. |
+| **policyId / policyVersion** | Reconstructs decision logic. |
+| **attributeId / sourceId / sourceVersion** | Identifies source and dataset version used. |
+| **observedAt / effectiveAt / evaluatedAt** | Assesses freshness/validity and response latency. |
+| **trust/freshnessValidationOutcome** | Separates verified values from untrusted ones. |
+| **decision / enforcementOutcome** | Distinguishes PDP decision from PEP action. |
+| **exceptionId / owner / dueAt** | Tracks unclosed findings. |
 
-Ví dụ log đã tối thiểu hóa dữ liệu:
+Data-minimized log example:
 
 ~~~json
 {
@@ -786,86 +786,86 @@ Ví dụ log đã tối thiểu hóa dữ liệu:
 }
 ~~~
 
-Đây là **audit schema minh họa**, không phải định dạng chuẩn của một PDP. Với dữ liệu nhân sự nhạy cảm, có thể lưu **source/version/reference** thay vì giá trị thuộc tính đầy đủ. Audit cần phân quyền, bảo vệ tính toàn vẹn, thời hạn lưu và truy xuất có mục đích.
+This is an **illustrative audit schema**, not a standard PDP format. For sensitive HR data, store **source/version/references** instead of full attribute values. Audits require access restrictions, integrity protection, retention schedules, and purpose-bound retrieval.
 
-### 22.2. Không lưu thông tin xác thực trong trace
+### 22.2. Do Not Store Credentials in Traces
 
-Không ghi **mật khẩu, OTP, raw SAML assertion, ID/access/refresh token, cookie phiên, API key, client secret hoặc private key** để điều tra ABAC. Các giá trị có thể tái sử dụng để truy cập phải được loại bỏ khỏi log; chỉ lưu metadata an toàn.
+Never log **passwords, OTPs, raw SAML assertions, ID/access/refresh tokens, session cookies, API keys, client secrets, or private keys** to investigate ABAC. Values reusable for access must be stripped from logs; retain only safe metadata.
 
-**“PDP đã trả PERMIT”** khác với **“API đã cho phép thao tác”**. Khi điều tra một sự cố, cần có cả decision trace và log thực thi, vì PEP có thể bỏ qua chính sách hoặc ứng dụng có đường truy cập khác.
+**“PDP returned PERMIT”** differs from **“API permitted the operation.”** Incident investigations need both decision traces and enforcement logs, since a PEP might skip policies or an app might expose alternate paths.
 
-## 23. Case study: đổi phòng ban nhưng còn quyền do attribute stale
+## 23. Case Study: Department Change Yet Access Persists Due to Stale Attribute
 
-**Bối cảnh:** tổ chức có HRIS làm nguồn cho \`departmentId\`, IGA làm nguồn cho phê duyệt quyền và ứng dụng báo cáo sử dụng ABAC. Nhân viên Minh chuyển từ **SALES** sang **FINANCE**, có hiệu lực 08:00 ngày 01/12. Hệ thống dùng PIP cache để giảm độ trễ.
+**Context:** An organization uses HRIS as the source for `departmentId`, IGA for permission approvals, and ABAC in its reporting application. Employee Minh moves from **SALES** to **FINANCE**, effective 08:00 on 01/12. The system uses a PIP cache to cut latency.
 
-| Thời điểm giả định | Sự kiện | Quan sát / tác động |
+| Hypothetical Time | Event | Observation / Impact |
 | --- | --- | --- |
-| **30/11 16:00** | HRIS phát Mover, hiệu lực 01/12 08:00. | Có sự kiện tương lai, chưa đổi quyền trước hạn. |
-| **01/12 08:00** | IAM xác nhận departmentId=FINANCE có hiệu lực. | Thuộc tính quyền cũ SALES không còn là nguồn được phép dùng. |
-| **01/12 08:01** | PIP của ứng dụng vẫn trả \`departmentId=SALES\`. | Cache stale có thể dẫn tới PERMIT dữ liệu Sales sai. |
-| **01/12 08:02** | Một yêu cầu đọc dữ liệu Sales được PEP chấp nhận. | Tín hiệu quyền truy cập tồn dư cần điều tra. |
-| **01/12 08:03** | Audit so sánh source version PIP với HRIS, phát hiện lệch. | Định vị được nguồn lỗi và cửa sổ rủi ro. |
-| **01/12 08:04** | IAM gửi invalidation, ứng dụng giới hạn quyền cũ theo policy. | Giảm truy cập ngoài phạm vi trong khi đồng bộ. |
-| **01/12 08:06** | PIP trả departmentId=FINANCE với version đúng. | Thuộc tính đã đúng, chưa chứng minh mọi phiên đã được cập nhật. |
-| **01/12 08:08** | Ứng dụng kiểm tra phiên cũ và effective permissions. | Phát hiện/thu hồi local role hoặc claim cache còn Sales. |
-| **01/12 08:10** | Kiểm thử quyền được ủy quyền xác nhận Finance hợp lệ và Sales bị từ chối. | Có bằng chứng đóng sai lệch trong phạm vi đã kiểm. |
+| **30/11 16:00** | HRIS emits Mover, effective 01/12 08:00. | Future-dated event; do not change rights prematurely. |
+| **01/12 08:00** | IAM confirms departmentId=FINANCE effective. | Old SALES permission attribute is no longer valid to use. |
+| **01/12 08:01** | App's PIP still returns `departmentId=SALES`. | Stale cache can yield wrong Sales data PERMIT. |
+| **01/12 08:02** | A read request for Sales data is accepted by PEP. | Residual access signal needing investigation. |
+| **01/12 08:03** | Audit compares PIP source version with HRIS, detects drift. | Pinpoints fault source and risk window. |
+| **01/12 08:04** | IAM sends invalidation; app restricts old access per policy. | Shrinks out-of-scope access during sync. |
+| **01/12 08:06** | PIP returns departmentId=FINANCE with right version. | Attribute fixed, yet does not prove all sessions updated. |
+| **01/12 08:08** | App inspects old sessions and effective permissions. | Finds/revokes lingering local role or Sales claim cache. |
+| **01/12 08:10** | Authorized permission tests confirm Finance allowed and Sales denied. | Evidence to close drift within tested scope. |
 
-### 23.1. Bài học rút ra
+### 23.1. Lessons Learned
 
-1. **Policy ABAC không sai về cú pháp** nhưng PIP lấy thuộc tính từ cache cũ.
-2. **HRIS đã cập nhật đúng** không tự bảo đảm API đã sử dụng thông tin đúng.
-3. IdP hoặc SCIM cập nhật mới không mặc nhiên thu hồi **application session** trước đó.
-4. Cần đo **attribute freshness và effective access**, không chỉ HTTP success của connector.
-5. Invalidation phải xử lý cả **source version, cache, token/phiên và local entitlement** liên quan.
-6. Một quyền Finance cần approval riêng vẫn phải được phê duyệt dù Minh đã chuyển bộ phận.
+1. **ABAC policy syntax was fine**, yet the PIP pulled attributes from a stale cache.
+2. **HRIS updating accurately** does not automatically guarantee APIs use the right data.
+3. Fresh IdP or SCIM updates do not automatically revoke earlier **application sessions**.
+4. Measure **attribute freshness and effective access**, not solely connector HTTP successes.
+5. Invalidation must address **source versions, caches, tokens/sessions, and related local entitlements**.
+6. Finance access needing separate approval must still be approved even though Minh changed departments.
 
-### 23.2. Nếu sự kiện là Leaver thay vì Mover?
+### 23.2. What If the Event Were Leaver Instead of Mover?
 
-Nếu HRIS đã xác nhận Minh **TERMINATED**, rủi ro cao hơn vì các đường xác thực và quyền ứng dụng đều phải chấm dứt theo policy. Cần ưu tiên disable IdP, thu hồi phiên/credential, deprovision tài khoản, chặn PERMIT dựa trên \`ACTIVE\` stale và kiểm tra API còn chấp nhận token cũ hay không.
+If HRIS confirmed Minh **TERMINATED**, risk is higher because authentication paths and app rights must all terminate per policy. Prioritize disabling IdP, revoking sessions/credentials, deprovisioning accounts, blocking PERMITs relying on stale `ACTIVE`, and testing whether APIs still accept old tokens.
 
-## 24. Chỉ số đánh giá chất lượng Attribute source
+## 24. Metrics for Evaluating Attribute Source Quality
 
-| Chỉ số | Cách đo gợi ý | Rủi ro được phát hiện |
+| Metric | Suggested Measurement | Risk Detected |
 | --- | --- | --- |
-| **Tỷ lệ attribute có authoritative owner** | Attribute dùng trong policy có source/owner/contract rõ ÷ tổng attribute trong phạm vi. | Thuộc tính không ai chịu trách nhiệm. |
-| **Tỷ lệ identity mapping đã xác minh** | Subject-attribute mapping đúng person/engagement/tenant ÷ tổng mapping. | Ghép nhầm người hoặc tenant. |
-| **Độ trễ cập nhật JML** | Từ effectiveAt tới khi PIP/PEP dùng trạng thái mới được xác minh. | Quyền tồn dư khi Mover/Leaver. |
-| **Tỷ lệ attribute đạt freshness** | Giá trị trong decision trace nằm trong giới hạn tuổi theo policy ÷ số lần dùng attribute. | Cache/token stale. |
-| **Số conflict giữa các nguồn** | Trường hợp source authority và bản sao cho giá trị khác nhau. | Mapping sai, connector drift. |
-| **Tỷ lệ quyết định Indeterminate** | Decision không thể đánh giá do thiếu nguồn/attribute ÷ tổng decision. | Phụ thuộc nguồn kém sẵn sàng. |
-| **Tỷ lệ quyết định audit đầy đủ provenance** | Có policy version, attribute source/version, thời gian và enforcement outcome ÷ tổng quyết định cần kiểm toán. | Khó giải trình hoặc điều tra. |
-| **Số PERMIT được xác minh sai do stale attribute** | Trường hợp thực tế chấp nhận request với dữ liệu quá hạn/không được phép. | Kiểm soát bị vượt vì nguồn dữ liệu. |
-| **Tỷ lệ API kiểm authorization ở PEP** | Tài nguyên nhạy cảm thực sự dùng policy phù hợp ÷ tài nguyên phải kiểm. | Đường truy cập bỏ qua PDP. |
-| **Số tài khoản Leaver còn được API chấp nhận** | Truy cập sau thời điểm chấm dứt, đã xác minh theo phạm vi. | Thu hồi quyền chậm, token/phiên tồn dư. |
-| **Tỷ lệ data classification có owner** | Tài nguyên có nhãn phân loại được quản trị ÷ tổng tài nguyên cần phân loại. | Hạ mức bảo vệ do metadata sai. |
-| **Số ngoại lệ attribute quá hạn** | Missing/stale/conflict chưa được giải quyết đúng thời hạn. | Nợ bảo mật từ chất lượng dữ liệu. |
+| **Percentage of attributes with authoritative owner** | Policy attributes with clear source/owner/contract ÷ total attributes in scope. | Ownerless attributes. |
+| **Verified identity mapping rate** | Subject-attribute mappings matching right person/engagement/tenant ÷ total mappings. | Mis-linked people or tenants. |
+| **JML propagation latency** | From effectiveAt until PIP/PEP verified using new state. | Residual access during Mover/Leaver. |
+| **Attribute freshness compliance rate** | Values in decision traces within policy age limit ÷ attribute uses. | Stale caches/tokens. |
+| **Cross-source conflict count** | Cases where authoritative source and copies disagree. | Wrong mapping, connector drift. |
+| **Indeterminate decision rate** | Decisions unable to evaluate due to missing source/attribute ÷ total decisions. | Reliance on low-availability sources. |
+| **Decisions audited with full provenance** | Decisions having policy version, attribute source/version, timestamps, and enforcement outcome ÷ total auditable decisions. | Difficulty explaining or investigating. |
+| **Verified false PERMITs from stale attributes** | Cases accepting requests with expired/unauthorized data. | Controls bypassed via stale data sources. |
+| **Percentage of APIs enforcing PEP** | Sensitive resources genuinely enforcing suitable policy ÷ resources requiring checks. | Access paths bypassing PDP. |
+| **Leaver accounts still accepted by APIs** | Post-termination access verified within scope. | Slow revocation, residual tokens/sessions. |
+| **Percentage of data classifications with owner** | Resources having governed classification labels ÷ total resources needing classification. | Downgraded protection via faulty metadata. |
+| **Overdue attribute exceptions** | Missing/stale/conflicting cases unresolved past deadline. | Security debt from poor data quality. |
 
-Không nên đưa ra một TTL hoặc ngưỡng tỷ lệ cố định cho mọi nguồn. Mỗi chỉ số cần mô tả **phạm vi, policy, nguồn quan sát, mức độ bao phủ và các hệ thống chưa có bằng chứng**.
+Avoid setting a single fixed TTL or percentage threshold across all sources. Each metric must specify **scope, policy, observation source, coverage level, and systems lacking evidence**.
 
-## 25. Checklist thiết kế và vận hành Attribute source
+## 25. Attribute Source Design and Operations Checklist
 
-1. Đã phân biệt **attribute source**, **authoritative source**, **claim**, **derived attribute** và **policy input** chưa?
-2. Mỗi attribute dùng cho PERMIT có **owner, namespace, schema, nguồn gốc, effectiveAt và giới hạn độ tươi** không?
-3. Có phân loại rõ **subject, resource, action và environment attributes** không?
-4. Hệ thống có liên kết đúng **subjectId, engagementId, issuer + sub, SCIM id, resourceId và tenantId** không?
-5. Có ngăn **email/displayName** được dùng làm khóa duy nhất để gắn thuộc tính quyền không?
-6. PIP/PDP/PEP có **trust boundary**, xác thực service-to-service và quyền truy vấn tối thiểu không?
-7. Các attribute do client gửi (department, tenant, role, device compliance, network zone) có được **kiểm chứng hoặc loại bỏ nếu không có thẩm quyền** không?
-8. Có **source authority matrix** cho HRIS, IdP, IGA, directory, resource catalog, MDM và application không?
-9. Có cơ chế phân biệt **missing, null, stale, expired, conflicting, future-dated** thay vì mặc định PERMIT không?
-10. Token OIDC/SAML có được kiểm **issuer, audience, chữ ký, thời hạn** và ý nghĩa claim theo hợp đồng không?
-11. Có biết claim/token/session là **snapshot**, có thể không phản ánh JML mới nhất không?
-12. Resource classification/ownership có bị người không đủ thẩm quyền sửa để hạ mức bảo vệ không?
-13. Với action, API/PEP có suy ra **hành động thật** từ endpoint thay vì tin field do caller tự khai không?
-14. Với environment, có kiểm nguồn **device posture, network/proxy và trusted time** không?
-15. **Joiner** có dùng Start date/activationAt và approval trước khi ABAC cấp quyền không?
-16. **Mover** có cập nhật attribute đúng thời điểm, vô hiệu cache/claim cũ và **thu hồi quyền cũ** không?
-17. **Leaver** có chặn quyền dựa trên \`ACTIVE\` stale, xử lý session/token, SCIM/ứng dụng và API credential ngoài IdP không?
-18. Workload/service principal có owner, trust, scope, environment và credential lifecycle riêng không?
-19. PIP/PDP có phân biệt **Deny/NotApplicable/Indeterminate** và fail-safe theo policy thay vì tự cho qua khi nguồn lỗi không?
-20. Có đối soát **nguồn có thẩm quyền → PIP attributes → PDP decision → PEP enforcement → application access** không?
-21. Có kiểm soát **source version, cache TTL/invalidation, event ordering, retry và tài khoản tái tuyển dụng** không?
-22. Log có thể tái dựng **policy version, attribute provenance, effectiveAt, decision/enforcement** mà không chứa raw token, password hoặc PII không cần thiết không?
-23. Có chỉ số cho **attribute drift, freshness, missing/conflict, PERMIT sai và quyền tồn dư sau JML** không?
+1. Have **attribute source**, **authoritative source**, **claim**, **derived attribute**, and **policy input** been distinguished?
+2. Does every attribute used for PERMIT have an **owner, namespace, schema, provenance, effectiveAt, and freshness bound**?
+3. Are **subject, resource, action, and environment attributes** cleanly classified?
+4. Does the system accurately bind **subjectId, engagementId, issuer + sub, SCIM id, resourceId, and tenantId**?
+5. Is **email/displayName** prevented from acting as the sole join key for permission attributes?
+6. Do PIP/PDP/PEP have **trust boundaries**, service-to-service authentication, and least-privilege query rights?
+7. Are client-sent attributes (department, tenant, role, device compliance, network zone) **verified or discarded when unauthoritative**?
+8. Is there a **source authority matrix** covering HRIS, IdP, IGA, directory, resource catalog, MDM, and applications?
+9. Is there a mechanism distinguishing **missing, null, stale, expired, conflicting, future-dated** instead of defaulting to PERMIT?
+10. Are OIDC/SAML tokens checked for **issuer, audience, signature, expiration**, and contract-based claim meaning?
+11. Is it understood that claims/tokens/sessions are **snapshots** that may not reflect the latest JML?
+12. Is resource classification/ownership protected from unauthorized edits that downgrade protection?
+13. For actions, does the API/PEP derive the **real action** from the endpoint instead of trusting caller-supplied fields?
+14. For environment, are **device posture, network/proxy, and trusted time** sources verified?
+15. Does **Joiner** enforce Start date/activationAt and approvals before ABAC grants access?
+16. Does **Mover** update attributes at the right time, invalidate stale caches/claims, and **revoke old permissions**?
+17. Does **Leaver** block permissions relying on stale `ACTIVE`, handle sessions/tokens, SCIM/apps, and non-IdP API credentials?
+18. Do workload/service principals have dedicated owners, trust, scopes, environments, and credential lifecycles?
+19. Do PIP/PDP distinguish **Deny/NotApplicable/Indeterminate** and fail safe per policy rather than allowing when sources error?
+20. Is there reconciliation across **authoritative source → PIP attributes → PDP decision → PEP enforcement → application access**?
+21. Are **source versions, cache TTL/invalidation, event ordering, retries, and rehired accounts** controlled?
+22. Can logs reconstruct **policy version, attribute provenance, effectiveAt, decision/enforcement** without raw tokens, passwords, or unnecessary PII?
+23. Are metrics tracked for **attribute drift, freshness, missing/conflict, false PERMITs, and post-JML residual access**?
 
-**Ghi nhớ:** **Attribute source trong ABAC quyết định độ tin cậy của dữ liệu đầu vào cho chính sách truy cập**. Một rule đúng sẽ không an toàn nếu thuộc tính đến từ **nguồn sai, người sai, tenant sai, thời điểm sai hoặc bản sao đã cũ**. Thiết kế IAM phải xác định **nguồn có thẩm quyền cho từng thuộc tính**, bảo vệ đường lấy dữ liệu qua **PIP–PDP–PEP**, kiểm provenance/freshness/effectiveAt, xử lý thiếu/xung đột theo policy an toàn và đối soát tại hệ thống thực thi. Gắn kiểm soát này với **Joiner–Mover–Leaver**, IdP/SSO/SCIM và tài khoản dịch vụ mới giúp thay đổi quyền đúng lúc, phát hiện quyết định sai và giảm quyền truy cập tồn dư có thể giải trình bằng kiểm toán.
+**Key Takeaways:** **Attribute sources in ABAC determine the trustworthiness of policy inputs.** A correct rule is unsafe if attributes arrive from the **wrong source, wrong person, wrong tenant, wrong timestamp, or a stale copy**. IAM designs must define **authoritative sources per attribute**, protect retrieval paths across **PIP–PDP–PEP**, verify provenance/freshness/effectiveAt, handle missing/conflicting values under safe policies, and reconcile at execution systems. Tying these controls to **Joiner–Mover–Leaver**, IdP/SSO/SCIM, and service accounts enables timely permission changes, detects faulty decisions, and reduces residual access explainably under audit.

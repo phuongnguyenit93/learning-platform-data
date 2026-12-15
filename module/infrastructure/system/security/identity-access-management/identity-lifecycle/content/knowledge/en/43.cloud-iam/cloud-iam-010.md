@@ -1,28 +1,28 @@
-# Cloud IAM logging: Thu thập, đối soát và phát hiện rủi ro trong vòng đời danh tính
+# Cloud IAM logging: Collection, reconciliation, and risk detection in the identity lifecycle
 
-> **Chương:** Cloud IAM  
-> **Chủ đề:** Cloud IAM logging  
-> **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` — quản lý vòng đời danh tính theo Joiner–Mover–Leaver, từ xác minh, tạo tài khoản, cấp quyền đến rà soát và thu hồi khi vai trò thay đổi; kết nối HR, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán nhằm giảm quyền truy cập tồn dư.  
-> **Mức độ:** Trung cấp đến nâng cao. **Điều kiện tiên quyết:** Hiểu identity, role/policy, SSO, MFA và least privilege.
+> **Chapter:** Cloud IAM  
+> **Topic:** Cloud IAM logging  
+> **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` — identity lifecycle management under Joiner–Mover–Leaver, from verification, account creation, and permission granting to reviews and revocation upon role changes; connecting HR, IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing to reduce residual access.  
+> **Level:** Intermediate to advanced. **Prerequisites:** Understanding of identity, roles/policies, SSO, MFA, and least privilege.
 
-## 1. Vì sao Cloud IAM cần logging?
+## 1. Why does Cloud IAM need logging?
 
-Trên đám mây, một thay đổi quyền có thể ảnh hưởng nhiều tài nguyên chỉ trong vài giây: thêm thành viên vào nhóm quản trị, gắn policy cho role, tạo access key, cấp quyền service account hoặc tắt export log. Khi nhân viên chuyển bộ phận hoặc nghỉ việc, câu hỏi không chỉ là “IAM registry đã đổi trạng thái chưa?” mà còn là **quyền cũ đã được thu hồi trên từng hệ thống và còn hoạt động truy cập sau đó hay không?**
+In the cloud, a single permission change can affect many resources in seconds: adding a member to an admin group, attaching a policy to a role, creating an access key, granting service account access, or disabling log exports. When an employee transfers departments or leaves, the question is not only "did the IAM registry update status?" but also **were old permissions revoked across every system and was there subsequent access activity?**
 
-**Cloud IAM logging** là quá trình ghi nhận, bảo vệ, vận chuyển và phân tích sự kiện liên quan đến danh tính, xác thực, ủy quyền, credential và thay đổi cấu hình quyền trong hạ tầng cloud. Nó phục vụ bốn mục tiêu:
+**Cloud IAM logging** is the process of recording, protecting, transporting, and analyzing events related to identities, authentication, authorization, credentials, and permission configuration changes across cloud infrastructure. It serves four objectives:
 
-1. **Điều tra:** Ai hoặc workload nào làm gì, vào lúc nào, trên tài nguyên nào, từ nguồn nào và kết quả ra sao?
-2. **Phát hiện:** Có đăng nhập bất thường, tự cấp đặc quyền, tạo credential ngoài phê duyệt, tắt logging hay không?
-3. **Chứng minh vòng đời:** Joiner–Mover–Leaver từ HR có dẫn đến provisioning, thay đổi role và thu hồi phiên/quyền thực tế không?
-4. **Kiểm toán:** Có bằng chứng bảo vệ được, thời hạn lưu giữ, người phụ trách và quy trình xử lý quyền truy cập tồn dư không?
+1. **Investigation:** Which human or workload did what, when, on which resource, from which origin, and with what outcome?
+2. **Detection:** Are there anomalous logins, self-granted privileges, unapproved credential creations, or disabled logging?
+3. **Lifecycle proof:** Did HR Joiner–Mover–Leaver events actually result in provisioning, role changes, and revocation of sessions/permissions?
+4. **Auditing:** Is there defensible evidence, defined retention, accountable owners, and a process for handling residual access?
 
-**Logging không tự chặn truy cập.** Thực thi ALLOW/DENY vẫn thuộc IdP, IAM policy, RBAC/ABAC, ứng dụng/API. Không thấy log **không chứng minh** không có truy cập khi nguồn log chưa bật, bị hạn chế hoặc pipeline có độ trễ.
+**Logging does not block access on its own.** Enforcing ALLOW/DENY still belongs to the IdP, IAM policies, RBAC/ABAC, and applications/APIs. Absence of logs **does not prove** absence of access if log sources are unenabled, restricted, or experiencing pipeline lag.
 
-### 1.1. Tình huống điều tra
+### 1.1. Investigation scenario
 
-Nhân viên An nghỉ việc lúc 09:00 UTC. HR phát `LEAVER_APPROVED`, IAM ghi yêu cầu vô hiệu hóa qua SCIM, nhưng một ứng dụng downstream chưa xác nhận. Lúc 10:20 UTC xuất hiện đăng nhập thành công của An tại IdP, hoặc một service identity do An sở hữu vẫn dùng access key.
+Employee An leaves at 09:00 UTC. HR emits `LEAVER_APPROVED`, IAM records a disable request via SCIM, yet a downstream app fails to acknowledge. At 10:20 UTC a successful sign-in by An appears at the IdP, or a service identity owned by An keeps using an access key.
 
-Chỉ nhìn trạng thái `IAM_STATUS=DISABLED` không đủ. Cần tương quan thời điểm HR, danh tính bền vững, session IdP/SSO, trạng thái SCIM ACK, role binding và API activity.
+Checking only `IAM_STATUS=DISABLED` is insufficient. You must correlate HR timestamps, durable identifiers, IdP/SSO sessions, SCIM ACK states, role bindings, and API activity.
 
 ```mermaid
 flowchart LR
@@ -34,82 +34,82 @@ flowchart LR
     L --> N["Normalizer + correlation"]
     COL --> N
     N --> SIEM["SIEM / secure archive"]
-    SIEM --> RULE["Detection + alert"]
+    SIEM --> RULE["Detection + alerts"]
     RULE --> RESP["Investigate / revoke"]
     RESP --> VER["Reconcile + evidence"]
 ```
 
-### 1.2. Ba câu hỏi khác nhau
+### 1.2. Three distinct questions
 
-| Câu hỏi | Nguồn thường cần | Không nên chỉ suy từ |
-|---|---|---|
-| Ai xác thực và MFA ra sao? | IdP sign-in, MFA, SSO session events | Thay đổi IAM policy |
-| Ai được cấp hoặc thu hồi quyền? | IAM role/policy, directory group, SCIM, approval | Sign-in thành công |
-| Ai thực sự gọi API, truy cập tài nguyên? | API audit, data-plane, application access log | HR hoặc SCIM provisioning ACK |
+| Question | Sources typically required | Do not infer solely from |
+| --- | --- | --- |
+| Who authenticated and with what MFA? | IdP sign-in, MFA, SSO session events | IAM policy changes |
+| Who was granted or revoked permissions? | IAM roles/policies, directory groups, SCIM, approvals | Successful sign-in |
+| Who actually called APIs and accessed resources? | API audit, data-plane, application access logs | HR or SCIM provisioning ACKs |
 
-Một lần xác thực thành công không đồng nghĩa ứng dụng cho phép mọi hành động. Ngược lại, một API call bằng temporary credential của role có thể không có sign-in event tương ứng trong cùng hệ thống. Cần bảo toàn chuỗi **human/workload → session → role/service account → resource/action**, hoặc đánh dấu rõ dữ liệu còn thiếu.
+A successful authentication does not mean the application permits every action. Conversely, an API call made with temporary role credentials may lack a corresponding sign-in event in the same system. Preserve the chain **human/workload → session → role/service account → resource/action**, or explicitly mark missing data.
 
-## 2. Nhóm sự kiện IAM cần quan sát
+## 2. IAM event groups to observe
 
-| Nhóm | Ví dụ | Câu hỏi điều tra |
-|---|---|---|
-| **Authentication** | SSO thành công/thất bại, MFA từ chối, tạo session | Có dấu hiệu chiếm tài khoản hoặc bypass MFA? |
-| **Authorization/API** | API được phép/bị từ chối, assume role, truy cập object | Quyền nào thực sự được dùng, tại scope nào? |
-| **IAM config** | Thêm policy, sửa trust, role assignment, group membership | Có tăng đặc quyền ngoài phê duyệt? |
-| **Credential** | Tạo/xóa/rotate key, secret, service principal credential | Credential có owner, expiry, ticket không? |
-| **Lifecycle** | Joiner, Mover, Leaver, SCIM enable/disable ACK | Cấp/thu hồi có khớp ngày hiệu lực? |
-| **Logging control** | Tắt audit sink, sửa retention, quyền bucket log | Có dấu hiệu xóa hoặc che giấu bằng chứng? |
-| **Sensitive data** | Đọc secret, thay policy dữ liệu, truy vấn dữ liệu | Data-plane log có bao phủ đối tượng cần bảo vệ? |
+| Group | Examples | Investigation questions |
+| --- | --- | --- |
+| **Authentication** | SSO success/failure, MFA denial, session creation | Signs of account takeover or MFA bypass? |
+| **Authorization/API** | API allowed/denied, assume role, object access | Which permissions were actually used, at which scope? |
+| **IAM config** | Attach policy, edit trust, role assignment, group membership | Was privilege escalated without approval? |
+| **Credential** | Create/delete/rotate keys, secrets, service principal credentials | Does the credential have an owner, expiry, and ticket? |
+| **Lifecycle** | Joiner, Mover, Leaver, SCIM enable/disable ACK | Do grants/revocations match effective dates? |
+| **Logging control** | Disable audit sink, edit retention, log bucket permissions | Signs of deleting or hiding evidence? |
+| **Sensitive data** | Read secrets, alter data policies, query data | Do data-plane logs cover protected objects? |
 
-Không phải tất cả cloud service đều xuất một event cho mọi hành động. Mỗi đơn vị phải có **logging coverage matrix** theo tenant, account/subscription/project, region, resource, loại API và thời hạn lưu trữ.
+Not every cloud service emits an event for every action. Every unit must maintain a **logging coverage matrix** by tenant, account/subscription/project, region, resource, API category, and retention period.
 
-### 2.1. Schema chuẩn hóa tối thiểu
+### 2.1. Minimal normalized schema
 
-| Trường | Ý nghĩa | Cảnh báo diễn giải |
-|---|---|---|
-| `event_id` | Mã sự kiện nguồn | Chống trùng theo cặp nguồn và ID, không giả định ID toàn cục |
-| `occurred_at` | UTC timestamp từ nguồn | Tách khỏi giờ collector nhận dữ liệu |
-| `ingested_at` | UTC timestamp collector nhận | Tính lag và phát hiện sự kiện đến muộn |
-| `source/provider` | Hệ thống phát sự kiện | Lưu raw event, version parser và provenance |
-| `tenant_scope` | Cloud account/project/subscription hoặc tenant | Không nối nhầm giữa các tổ chức |
-| `actor_id` / `actor_type` | Người, role session, workload, service identity | Email và session name không luôn là ID bền vững |
-| `target_id` / `resource` | Identity, role, key, app hoặc tài nguyên | Phải rõ phạm vi và đơn vị sở hữu |
-| `action` | Hành động chuẩn hóa và hành động gốc | Không đánh mất API name vendor-specific |
-| `result` / `error` | Success, failure, deny và lý do | Gán quyền thất bại khác với gán thành công |
-| `source_ip` / `user_agent` | Dấu vết client nếu có | Có thể bị ẩn, là proxy, hoặc thiếu |
-| `request_id` / `session_id` | Correlation khi có | Không phải nguồn nào cũng cung cấp |
-| `auth_context` | MFA, assurance, auth_time nếu có | Thiếu trường nghĩa là `unknown`, không phải `false` |
-| `approval_ref` | HR/ITSM ticket liên quan | Có thể phải join từ workflow riêng |
+| Field | Meaning | Interpretation caveat |
+| --- | --- | --- |
+| `event_id` | Source event ID | Deduplicate by `(source, event_id)`; never assume global uniqueness |
+| `occurred_at` | UTC timestamp from source | Separate from when the collector received the data |
+| `ingested_at` | UTC timestamp received by collector | Measures lag and detects late arrivals |
+| `source/provider` | Emitting system | Retain raw event, parser version, and provenance |
+| `tenant_scope` | Cloud account/project/subscription or tenant | Never cross-correlate across organizations by mistake |
+| `actor_id` / `actor_type` | Human, role session, workload, service identity | Emails and session names are not always durable IDs |
+| `target_id` / `resource` | Identity, role, key, app, or resource | Scope and owning unit must be explicit |
+| `action` | Normalized action and original action | Preserve vendor-specific API names |
+| `result` / `error` | Success, failure, deny, and reason | Failed grant differs from successful grant |
+| `source_ip` / `user_agent` | Client trace if present | May be masked, proxied, or absent |
+| `request_id` / `session_id` | Correlation when available | Not every source provides these |
+| `auth_context` | MFA, assurance, auth_time if present | Missing field means `unknown`, not `false` |
+| `approval_ref` | Associated HR/ITSM ticket | May need joining from separate workflows |
 
-Cần phân biệt **không có dữ liệu** với **đã xác nhận giá trị là false**. Nếu log không có MFA claim, không được tự kết luận MFA đã xảy ra hoặc chưa xảy ra.
+Distinguish **missing data** from **confirmed false**. If a log lacks an MFA claim, never conclude whether MFA occurred or did not occur.
 
-### 2.2. Các sai lầm phổ biến
+### 2.2. Common mistakes
 
-- Dùng email thay identity ID, không tính đến email đổi/tái sử dụng.
-- Thu thập duy nhất sign-in logs, bỏ qua thay đổi quyền và cloud API audit.
-- Chỉ bật quản trị ở một region/account trong tổ chức nhiều scope.
-- Không bật loại data-plane audit cho dịch vụ quan trọng.
-- Dùng giờ ingest thay giờ gốc; không xử lý trùng, sự kiện đến muộn và thứ tự đảo.
-- Để chính admin bị giám sát có quyền tự xóa hoặc tắt nơi lưu bằng chứng.
-- Coi log đã index là bất biến trong khi sink, retention hoặc quyền xóa chưa được bảo vệ.
-- Không lưu HR approval, SCIM job status và dấu vết revoke để đối chiếu JML.
+- Using email instead of identity ID without accounting for email changes/reuse.
+- Collecting only sign-in logs while ignoring permission changes and cloud API audits.
+- Enabling governance in only one region/account across a multi-scope organization.
+- Leaving data-plane auditing disabled for critical services.
+- Using ingestion time instead of source event time; failing to handle duplicates, late arrivals, and out-of-order events.
+- Allowing monitored admins themselves to delete or disable evidence stores.
+- Treating indexed logs as immutable while sinks, retention, or deletion permissions remain unprotected.
+- Failing to store HR approvals, SCIM job statuses, and revocation trails to reconcile JML.
 
-## 3. So sánh nguồn logging trên AWS, Azure và Google Cloud
+## 3. Comparing logging sources across AWS, Azure, and Google Cloud
 
-Đây là bản đồ khái niệm để xây kế hoạch thu thập, **không phải khẳng định mọi log đều bật mặc định**. Dịch vụ, giới hạn, trường dữ liệu và cấu hình có thể thay đổi; phải kiểm tra khả năng và cấu hình thực tế tại từng tổ chức.
+This is a conceptual map for building a collection plan, **not a claim that all logs are enabled by default**. Services, limits, fields, and configurations vary; verify actual capabilities and configuration per organization.
 
 ### 3.1. AWS Cloud IAM logging
 
-| Nguồn | Quan sát | Kiểm soát cần rà soát |
-|---|---|---|
-| **AWS CloudTrail** | API actions, IAM/STS và các management events; data events khi dịch vụ hỗ trợ và đã cấu hình | Trail/event data store bao phủ đúng account, region và event category? |
-| **STS/role context** | AssumedRole, role session, caller, API event, error | Có liên kết role session tới chủ thể nguồn đáng tin? |
-| **AWS IAM Identity Center và IdP liên quan** | Hoạt động federated login/provisioning theo phạm vi nguồn | Không coi CloudTrail management events là đầy đủ mọi sign-in |
-| **Service/data access logs** | Truy cập dữ liệu, object hoặc hoạt động từng dịch vụ | Phần data plane có được bật và xuất log đúng nơi? |
+| Source | What is observed | Controls to review |
+| --- | --- | --- |
+| **AWS CloudTrail** | API actions, IAM/STS, and management events; data events when supported and configured | Do trails/event data stores cover the right accounts, regions, and event categories? |
+| **STS/role context** | AssumedRole, role session, caller, API event, errors | Are role sessions traceable back to trusted source subjects? |
+| **AWS IAM Identity Center and related IdP** | Federated login/provisioning activity per source scope | Do not treat CloudTrail management events as capturing every sign-in |
+| **Service/data access logs** | Data, object, or per-service activity | Is the data plane enabled and exported to the right destination? |
 
-CloudTrail record thường có `eventTime`, `eventSource`, `eventName`, `userIdentity`, `sourceIPAddress`, `requestParameters`, `responseElements`, `errorCode`, `recipientAccountId` và `requestID` khi được phát sinh. Role ARN, session name và user identity không thể luôn thay thế cho employee ID trong HR.
+CloudTrail records typically contain `eventTime`, `eventSource`, `eventName`, `userIdentity`, `sourceIPAddress`, `requestParameters`, `responseElements`, `errorCode`, `recipientAccountId`, and `requestID` when generated. Role ARNs, session names, and user identities cannot always substitute for HR employee IDs.
 
-Ví dụ **rút gọn, giả lập**, không phải log thực:
+**Abbreviated, simulated example** (not a real log):
 
 ```json
 {
@@ -126,53 +126,53 @@ Ví dụ **rút gọn, giả lập**, không phải log thực:
 }
 ```
 
-Một sự kiện `AttachRolePolicy` có thể chứng minh hành động gắn policy được gọi theo kết quả log, **không chứng minh policy đã được sử dụng để đọc dữ liệu**. Muốn đánh giá sử dụng quyền, cần API/data events thích hợp. Management events không tự bao phủ mọi truy cập dữ liệu.
+An `AttachRolePolicy` event proves the policy-attachment call succeeded per log outcome, **not that the policy was used to read data**. Evaluating permission usage requires appropriate API/data events. Management events do not automatically cover all data access.
 
-### 3.2. Azure: phân biệt Entra và Azure RBAC
+### 3.2. Azure: distinguishing Entra and Azure RBAC
 
-| Nguồn | Nội dung |
-|---|---|
-| **Microsoft Entra ID sign-in logs** | Xác thực, kết quả MFA, ứng dụng, rủi ro theo loại sign-in và dữ liệu nguồn |
-| **Microsoft Entra audit logs** | Thay đổi directory users, groups, service principals, directory roles, provisioning |
-| **Azure Activity Log** | Azure Resource Manager control-plane operations, gồm thay đổi Azure RBAC |
-| **Resource diagnostic logs** | Data-plane operations theo khả năng dịch vụ và diagnostic settings |
-| **PIM / identity governance evidence** | Kích hoạt đặc quyền, phê duyệt, access review khi dùng tính năng tương ứng |
+| Source | Content |
+| --- | --- |
+| **Microsoft Entra ID sign-in logs** | Authentication, MFA outcomes, apps, risk by sign-in type and source data |
+| **Microsoft Entra audit logs** | Changes to directory users, groups, service principals, directory roles, provisioning |
+| **Azure Activity Log** | Azure Resource Manager control-plane operations, including Azure RBAC changes |
+| **Resource diagnostic logs** | Data-plane operations per service capability and diagnostic settings |
+| **PIM / identity governance evidence** | Privilege activations, approvals, access reviews when using those features |
 
-**Entra directory role khác Azure resource RBAC role.** Ví dụ thao tác `Microsoft.Authorization/roleAssignments/write` thuộc control plane Azure RBAC; không thể dựa riêng vào Entra sign-in log để xác nhận ai đã gán quyền. Ngược lại, thay đổi nhóm Entra có thể cần Entra audit log chứ không chỉ Azure Activity Log.
+**Entra directory roles differ from Azure resource RBAC roles.** For example, `Microsoft.Authorization/roleAssignments/write` belongs to the Azure RBAC control plane; Entra sign-in logs alone cannot confirm who assigned permissions. Conversely, Entra group edits may require Entra audit logs rather than Azure Activity Log alone.
 
 ### 3.3. Google Cloud Audit Logs
 
-Các nhóm log thường gặp:
+Common log categories:
 
-- **Admin Activity**: hoạt động cấu hình/quản trị theo phạm vi dịch vụ hỗ trợ.
-- **Data Access**: truy cập dữ liệu theo loại và cấu hình; không được giả định mọi Data Access log đã bật.
-- **System Event**: sự kiện do dịch vụ tạo theo phạm vi được ghi nhận.
-- **Policy Denied**: từ chối do chính sách theo phạm vi hỗ trợ.
+- **Admin Activity:** Configuration/administrative operations per supported service scope.
+- **Data Access:** Data access by category and configuration; never assume all Data Access logs are enabled.
+- **System Event:** Service-generated events within recorded scope.
+- **Policy Denied:** Policy-driven denials within supported scope.
 
-Những trường hữu ích thường ở `protoPayload.authenticationInfo`, `authorizationInfo`, `methodName`, `resourceName`, `requestMetadata` và `status`. `principalEmail` có thể vắng hoặc bị che; cần xem thêm subject/principal phù hợp và ngữ cảnh thay vì mặc định nhận dạng được người từ email.
+Useful fields typically reside in `protoPayload.authenticationInfo`, `authorizationInfo`, `methodName`, `resourceName`, `requestMetadata`, and `status`. `principalEmail` may be absent or redacted; inspect appropriate subjects/principals and context rather than assuming email always identifies the human.
 
-Với `SetIamPolicy` hoặc thao tác tạo service account key, đối chiếu actor, project, policy binding trước/sau, target principal, ticket phê duyệt và việc credential có được sử dụng thực tế hay không.
+For `SetIamPolicy` or service account key creation, cross-check actor, project, before/after policy bindings, target principal, approval ticket, and whether the credential was actually used.
 
-### 3.4. Tra nguồn theo điều tra
+### 3.4. Lookup by investigation question
 
-| Câu hỏi | AWS | Azure | Google Cloud |
-|---|---|---|---|
-| Ai sửa role/policy? | CloudTrail management | Azure Activity hoặc Entra audit tùy loại role | Cloud Audit Logs Admin Activity |
-| Ai đăng nhập SSO/MFA? | IdP/Identity Center và log phù hợp | Entra sign-in | IdP/Cloud Identity và log tương ứng |
-| Ai dùng API? | CloudTrail API events và session context | Activity/resource logs | Cloud Audit Logs và principal context |
-| Ai đọc dữ liệu? | Data events / service logs nếu bật | Resource diagnostic/data-plane logs | Data Access logs theo cấu hình |
-| Ai sửa logging? | Audit/control-plane API | Activity / diagnostic settings audit | Logging sink/policy audit |
+| Question | AWS | Azure | Google Cloud |
+| --- | --- | --- | --- |
+| Who edited a role/policy? | CloudTrail management | Azure Activity or Entra audit depending on role type | Cloud Audit Logs Admin Activity |
+| Who signed in via SSO/MFA? | IdP/Identity Center and matching logs | Entra sign-in | IdP/Cloud Identity and matching logs |
+| Who called an API? | CloudTrail API events and session context | Activity/resource logs | Cloud Audit Logs and principal context |
+| Who read data? | Data events / service logs if enabled | Resource diagnostic/data-plane logs | Data Access logs per configuration |
+| Who modified logging? | Audit/control-plane APIs | Activity / diagnostic settings audit | Logging sink/policy audit |
 
-Tổ chức nhiều account/project cần cơ chế đưa **nguồn mới** vào cấu hình thu log tự động; chỉ bật logging ở một môi trường trung tâm chưa đủ.
+Multi-account/project organizations need automated mechanisms onboarding **new sources** into log collection; enabling logging in one central environment alone is insufficient.
 
-## 4. Thiết kế pipeline ghi log và bảo quản bằng chứng
+## 4. Designing the logging pipeline and preserving evidence
 
 ```mermaid
 flowchart TD
     SRC["Cloud Audit + IdP + HR + SCIM"] --> EXP["Export / Collector"]
     EXP --> Q["Queue / stream retry"]
     Q --> N["Schema validate + normalization"]
-    N --> RAW["Raw archive được bảo vệ"]
+    N --> RAW["Protected raw archive"]
     N --> IDX["Search / SIEM index"]
     IDX --> RULE["Detection / correlation"]
     RULE --> CASE["Alert / incident"]
@@ -181,66 +181,65 @@ flowchart TD
     RAW --> VERIFY
 ```
 
-### 4.1. Các lớp kiểm soát
+### 4.1. Control layers
 
-1. **Thu thập:** xác định log bắt buộc; export từ mọi tenant/account/subscription/project/region có liên quan.
-2. **Vận chuyển:** TLS, least-privilege và retry có giới hạn; theo dõi độ trễ, mất kết nối, queue backlog.
-3. **Chuẩn hóa:** giữ raw event, mã nguồn/parser version và normalized event; phân biệt timestamp gốc với ingest.
-4. **Lưu trữ:** mã hóa, phân quyền tách biệt, retention và cơ chế chống sửa/xóa khi cần bằng chứng; kiểm thử phục hồi.
-5. **Detection:** rule có owner, version, ngưỡng, mức độ tin cậy, false-positive review và lịch hiệu chỉnh.
-6. **Response:** triage, khoanh vùng, thu hồi quyền khi đủ điều kiện; ghi change ticket và rollback path.
-7. **Verification:** xác nhận IdP/cloud/app đã áp dụng thu hồi; không coi ticket đóng là đồng nghĩa đã xử lý hết quyền.
+1. **Collection:** Define mandatory logs; export from all relevant tenants/accounts/subscriptions/projects/regions.
+2. **Transport:** TLS, least-privilege, and bounded retries; monitor lag, disconnects, and queue backlogs.
+3. **Normalization:** Retain raw events, parser source/version, and normalized events; separate source timestamps from ingest timestamps.
+4. **Storage:** Encryption, segregated permissions, retention, and anti-tamper/anti-delete controls for evidence; test restores.
+5. **Detection:** Rules carry owner, version, threshold, confidence level, false-positive reviews, and tuning schedule.
+6. **Response:** Triage, containment, and permission revocation when warranted; record change tickets and rollback paths.
+7. **Verification:** Confirm IdP/cloud/apps applied revocations; never equate closing a ticket with eliminating all access.
 
-### 4.2. Raw khác normalized
+### 4.2. Raw vs normalized
 
-Giữ **raw** hoặc định dạng nguồn có checksum, metadata scope và quyền chống xóa; dùng **normalized** để tìm kiếm/correlation. Nếu parser hiểu sai một principal hoặc API, có thể dựng lại kết quả từ raw mà không làm mất bằng chứng. Không xóa trường gốc quan trọng chỉ vì schema chuẩn hóa không có cột tương ứng.
+Preserve **raw** or source-format logs with checksums, scope metadata, and delete protection; use **normalized** records for search/correlation. If a parser misinterprets a principal or API, results can be rebuilt from raw without losing evidence. Never discard important source fields simply because the normalized schema lacks a column for them.
 
-### 4.3. Riêng tư và chi phí
+### 4.3. Privacy and cost
 
-Log IAM có email, IP, thiết bị, nhóm quyền, hành vi đăng nhập và lịch sử người dùng. Chỉ thu nội dung cần thiết, không log password, bearer token, TOTP seed hoặc private key. Quản lý masking, access control, retention, encryption và yêu cầu pháp lý theo môi trường.
+IAM logs contain emails, IPs, devices, permission groups, sign-in behavior, and user histories. Collect only necessary fields; never log passwords, bearer tokens, TOTP seeds, or private keys. Manage masking, access controls, retention, encryption, and legal requirements per environment.
 
-Data-plane log có thể rất nhiều và tốn chi phí lưu/index. Có thể phân tầng: lưu raw trong kho phù hợp, chỉ index các trường cần thiết; **không tự ý sampling các sự kiện bắt buộc về bảo mật/tuân thủ**. Với logging control plane, người bị điều tra không được đơn phương tắt hoặc xóa nguồn bằng chứng.
+Data-plane logs can be voluminous and expensive to store/index. Use tiering: store raw in cost-appropriate storage and index only needed fields; **never arbitrarily sample mandatory security/compliance events**. On the logging control plane, subjects under investigation must not unilaterally disable or delete evidence sources.
 
-### 4.4. Phân vai
+### 4.4. Separation of roles
 
-| Chủ thể | Trách nhiệm chính | SoD |
-|---|---|---|
-| Cloud platform | Cấu hình sink, export, lưu trữ, đảm bảo coverage | Không tự miễn ghi log hành động quản trị của mình |
-| IAM owner | Định nghĩa role/policy, trạng thái vòng đời và quyền nhạy cảm | Không tự phê duyệt thay đổi quyền đặc biệt của mình |
-| Security operations | Detection, triage, incident response | Quyền sửa policy có kiểm soát, có dấu vết |
-| HR/workflow | Sự kiện Joiner–Mover–Leaver và phê duyệt | Không tự cấp quyền cloud ngoài workflow |
-| Auditor | Rà soát bằng chứng, độ phủ, ngoại lệ | Quyền xem độc lập, không mặc định sửa log |
+| Party | Primary responsibility | SoD |
+| --- | --- | --- |
+| Cloud platform | Configure sinks, exports, storage, ensure coverage | Not exempt from having its own admin actions logged |
+| IAM owner | Define roles/policies, lifecycle states, and sensitive privileges | Cannot self-approve its own elevated permission changes |
+| Security operations | Detection, triage, incident response | Controlled, logged policy-edit permissions |
+| HR/workflow | Joiner–Mover–Leaver events and approvals | Cannot directly grant cloud permissions outside workflow |
+| Auditor | Review evidence, coverage, exceptions | Independent read access; cannot alter logs by default |
 
+## 5. Correlating Cloud IAM logs with Joiner–Mover–Leaver
 
-## 5. Tương quan Cloud IAM log với Joiner–Mover–Leaver
+To evaluate logs across the lifecycle, you first need **desired-state** data validated by HR/IAM. Otherwise, a role grant cannot be judged legitimate or unauthorized.
 
-Muốn đánh giá log theo vòng đời, trước tiên phải có dữ liệu **trạng thái mong muốn** đã được HR/IAM xác thực. Nếu không, một thao tác cấp role có thể là hợp lệ hay trái phép mà không có căn cứ.
+### 5.1. Joiner: right person at the right time
 
-### 5.1. Joiner: cấp đúng người và đúng thời điểm
+1. HR creates a stable `employee_id`, verifies, approves, and records `effective_at` and ticket.
+2. IAM maps title/department to minimal roles and logs provisioning events/jobs.
+3. IdP/SCIM provisions accounts, groups, and status; cloud IAM creates scoped bindings.
+4. Collectors log **requests**, **ACKs**, **role/policy changes**, and check actual accounts.
+5. Prior to start date or missing approval, any granted permissions must be flagged as exceptions.
 
-1. HR tạo `employee_id` ổn định, xác minh, phê duyệt, ghi `effective_at` và ticket.
-2. IAM ánh xạ chức danh/phòng ban sang role tối thiểu, lưu event/job provisioning.
-3. IdP/SCIM cấp account, group và trạng thái; cloud IAM tạo binding theo scope phù hợp.
-4. Collector ghi log **request**, **ACK**, **role/policy thay đổi** và kiểm tra account thực tế.
-5. Nếu chưa đến ngày bắt đầu hoặc chưa có phê duyệt, mọi quyền được cấp phải được kiểm tra như ngoại lệ.
+Never treat an outbound SCIM request as proof a User/Group was truly provisioned. When ACKs are lost or providers retry, reconcile using source-identifier mappings and provider-issued IDs rather than trusting a single log line.
 
-Đừng coi SCIM request đã phát đi là bằng chứng User/Group thật đã được provision. Khi mất ACK hoặc provider retry, dùng mapping định danh nguồn và ID từ provider để đối soát, tránh kết luận dựa vào một dòng log.
+### 5.2. Mover: did old permissions truly disappear?
 
-### 5.2. Mover: quyền cũ có thực sự mất?
+- HR updates roles with versioning; IAM computes diffs between old and new permissions.
+- Remove old groups/roles, grant new RBAC permissions, check SoD and ABAC conditions.
+- Audits must connect HR event → policy decision → provisioning adapter action → actual role binding.
+- Within the permitted revocation window, detect lingering old roles and usage of old permissions.
+- SSO sessions, temporary credentials, and app caches may lag policy updates; verify actual state instead of comparing IAM DBs alone.
 
-- HR cập nhật vai trò theo version; IAM tính chênh lệch quyền cũ và quyền mới.
-- Rút nhóm/role cũ, cấp quyền mới theo RBAC, kiểm tra SoD và các điều kiện ABAC.
-- Audit phải nối được HR event → policy decision → action của provisioning adapter → actual role binding.
-- Trong khoảng cửa sổ thu hồi được cho phép, phát hiện role cũ vẫn còn và những hành vi sử dụng quyền cũ.
-- Phiên SSO, temporary credential và cache app có thể chậm hơn policy thay đổi; cần kiểm tra thực tế, không chỉ so sánh IAM DB.
+### 5.3. Leaver: detecting residual consequences
 
-### 5.3. Leaver: phát hiện hậu quả còn sót
-
-- HR ghi thời điểm rời tổ chức; IdP vô hiệu hóa tài khoản, revoke session/refresh token, SCIM disable group/account.
-- Cloud IAM thu hồi role binding, API key, trust relation và các credential do người đó sở hữu.
-- Log sau `leaver_effective_at` có sign-in/API thành công cần điều tra ngay, nhưng phải phân biệt **danh tính người** và **workload đang dùng service account**.
-- Theo dõi ACK từng provider, độ trễ tới khi quyền thực tế được thu hồi và những account orphan vẫn còn.
-- Quy trình tái phân công service identity có owner mới phải được phê duyệt; không tự xóa workload đang phục vụ nghiệp vụ chỉ vì owner nghỉ việc.
+- HR records departure time; IdP disables account and revokes sessions/refresh tokens; SCIM disables groups/accounts.
+- Cloud IAM revokes role bindings, API keys, trust relations, and credentials owned by that person.
+- Successful sign-ins/API calls after `leaver_effective_at` require immediate investigation, separating **human identities** from **workloads using service accounts**.
+- Track per-provider ACKs, latency until actual revocation, and lingering orphan accounts.
+- Reassigning service identities to new owners requires approval; never delete business-critical workloads merely because an owner left.
 
 ```mermaid
 sequenceDiagram
@@ -254,49 +253,49 @@ sequenceDiagram
     IAM->>IDP: Disable + revoke sessions
     IAM->>CL: Revoke roles/keys
     IDP-->>SIEM: SCIM ACK + sign-in logs
-    CL-->>SIEM: Policy change + API events
+    CL-->>SIEM: Policy changes + API events
     SIEM->>SIEM: Correlate by stable subject + tenant
-    SIEM-->>IAM: Alert nếu còn truy cập hoặc thiếu ACK
+    SIEM-->>IAM: Alert if access persists or ACK missing
     IAM->>SIEM: Remediation evidence + reconcile
 ```
 
-### 5.4. Chú ý về assumed role và workload
+### 5.4. Note on assumed roles and workloads
 
-Một người sử dụng federated session có thể assume role được nhiều người dùng chung; một workload có thể dùng service principal của team. Đừng tự gán trách nhiệm cho một nhân viên chỉ vì role session có display name giống tên của họ. Hãy bảo tồn chuỗi **HR identity / workload owner → IdP session → principal/role session → API call** và ghi `unknown` nếu không có correlation đủ tin cậy.
+A user in a federated session may assume a shared team role; a workload may use a team service principal. Never attribute accountability to an individual employee merely because a role session display name resembles their name. Preserve the chain **HR identity / workload owner → IdP session → principal/role session → API call**, recording `unknown` when reliable correlation is absent.
 
-## 6. Ưu tiên cảnh báo và quy tắc điều tra
+## 6. Alert prioritization and investigation rules
 
-| Detection | Dấu hiệu | Mức độ gợi ý | Cần kiểm tra thêm |
-|---|---|---|---|
-| Privileged self-grant | Actor cấp vai trò đặc quyền cho chính mình | High/Critical | Break-glass, ticket, phê duyệt và SoD |
-| Post-Leaver login | Sign-in thành công sau giờ nghỉ việc | Critical | Subject, tenant, timestamp và nguồn log |
-| Unapproved service key | Tạo credential không có approval/owner | High | Rotation tự động, owner hiện hữu, ticket |
-| Audit logging disabled | Sink/trail/logging bị tắt, retention giảm mạnh | Critical | Change window và sink thay thế |
-| Mover entitlement drift | Role cũ vẫn có sau thời hạn | High | ACK, nhóm ngoài IAM quản lý, ngoại lệ |
-| Unexpected assume-role | Principal sử dụng role nhạy cảm mới | High | Identity federation, session source, phạm vi |
-| Failures then success | Nhiều login/MFA thất bại rồi thành công | Medium/High | VPN, nguồn IP, password spraying |
-| Policy scope expansion | Wildcard quyền hoặc tổ chức-wide binding | High/Critical | Policy diff, tài nguyên, phê duyệt |
-| Missing JML ACK | Hết SLA nhưng app chưa xác nhận provisioning/revoke | Medium/High | Queue lag, provider outage, log ingestion |
+| Detection | Signal | Suggested severity | Additional checks |
+| --- | --- | --- | --- |
+| Privileged self-grant | Actor grants a privileged role to itself | High/Critical | Break-glass, ticket, approval, and SoD |
+| Post-Leaver login | Successful sign-in after departure time | Critical | Subject, tenant, timestamp, and log source |
+| Unapproved service key | Credential created without approval/owner | High | Automated rotation, existing owner, ticket |
+| Audit logging disabled | Sink/trail/logging disabled, sharp retention drop | Critical | Change window and fallback sinks |
+| Mover entitlement drift | Old role persists past deadline | High | ACKs, IAM-unmanaged groups, exceptions |
+| Unexpected assume-role | Principal uses a newly touched sensitive role | High | Identity federation, session source, scope |
+| Failures then success | Repeated login/MFA failures followed by success | Medium/High | VPN, source IP, password spraying |
+| Policy scope expansion | Permission wildcards or organization-wide bindings | High/Critical | Policy diff, resources, approvals |
+| Missing JML ACK | SLA elapsed without provisioning/revoke confirmation | Medium/High | Queue lag, provider outage, log ingestion |
 
-Severity phải được hiệu chỉnh theo rủi ro, độ tin cậy dữ liệu và phạm vi ảnh hưởng. Nếu sự kiện **không có dữ liệu MFA**, không phát alert “MFA bypass” chỉ bằng cách suy diễn. Dùng nguồn xác thực thực sự từ IdP hoặc đánh dấu là chưa đủ chứng cứ.
+Tune severity by risk, data confidence, and blast radius. If an event **lacks MFA data**, never raise an "MFA bypass" alert by inference alone. Use actual IdP authentication sources or mark insufficient evidence.
 
-### 6.1. Quy tắc chất lượng của detection
+### 6.1. Detection quality rules
 
-- Chỉ kết luận hành động đã xảy ra khi `result=success` từ nguồn phù hợp.
-- So sánh giờ **xảy ra** sự kiện với effective time; theo dõi riêng `ingested_at` để biết độ trễ.
-- Dedupe theo key có scope, xử lý cả trường hợp source lặp và sự kiện out-of-order.
-- Tách event từ human và workload; kiểm tra target, tenant, scope.
-- Nối với ticket/change window và exception có thời hạn để giảm false positive.
-- Alert phải chứa rule ID, nguồn, độ tin cậy, subject/target, link raw evidence và owner.
-- Mọi rule có phiên bản, test case và lịch review; thay rule không được xóa log lịch sử.
+- Conclude an action occurred only when `result=success` from an appropriate source.
+- Compare event **occurrence** time against effective time; track `ingested_at` separately for lag.
+- Deduplicate using scoped keys; handle duplicate sources and out-of-order events.
+- Separate human and workload events; verify target, tenant, and scope.
+- Join against tickets/change windows and time-bound exceptions to cut false positives.
+- Alerts must include rule ID, source, confidence, subject/target, raw evidence link, and owner.
+- Rules carry versions, test cases, and review schedules; updating rules must never erase historical logs.
 
-## 7. Lab: phát hiện nguy cơ từ normalized Cloud IAM events
+## 7. Lab: detecting risks from normalized Cloud IAM events
 
-Lab dùng Python 3.10+ chỉ với thư viện chuẩn để nhận file JSON Lines, kiểm tra schema, loại bản ghi trùng, tương quan HR Leaver với IdP sign-in, SCIM disable ACK và phát hiện ba loại thay đổi rủi ro. Đây **không phải SIEM production**, không gọi cloud API và không tạo/xóa quyền thật.
+This lab uses Python 3.10+ standard library only to ingest a JSON Lines file, validate schemas, deduplicate records, correlate HR Leaver events with IdP sign-ins and SCIM disable ACKs, and detect three risky change types. This is **not a production SIEM**, makes no cloud API calls, and creates/deletes no real permissions.
 
-### 7.1. Chuẩn bị
+### 7.1. Preparation
 
-Tạo thư mục riêng bất kỳ:
+Create any dedicated directory:
 
 ```text
 cloud-iam-logging-lab/
@@ -304,10 +303,10 @@ cloud-iam-logging-lab/
 └── detect_iam.py
 ```
 
-Bài dùng schema **đã chuẩn hóa**; không thể nạp raw CloudTrail/Entra/Cloud Audit Logs trực tiếp mà chưa viết adapter riêng. Mỗi dòng JSON độc lập có:
+The exercise uses a **normalized** schema; raw CloudTrail/Entra/Cloud Audit Logs cannot be fed directly without writing an adapter first. Each standalone JSON line contains:
 
-| Trường | Kiểu | Ví dụ |
-|---|---|---|
+| Field | Type | Example |
+| --- | --- | --- |
 | `event_id` | string | `CLOUD-003` |
 | `source` | string | `hr`, `idp`, `cloud`, `scim` |
 | `occurred_at` | UTC ISO 8601 string | `2026-11-20T11:00:00Z` |
@@ -315,14 +314,14 @@ Bài dùng schema **đã chuẩn hóa**; không thể nạp raw CloudTrail/Entra
 | `actor` | stable subject/workload ID | `emp-002` |
 | `target` | stable identity/resource ID | `svc-billing` |
 | `action` | normalized action | `iam.role.granted` |
-| `result` | `success` hoặc `failure` | `success` |
-| `details` | object chứa metadata bổ sung | `{"role":"organization-admin"}` |
+| `result` | `success` or `failure` | `success` |
+| `details` | object with extra metadata | `{"role":"organization-admin"}` |
 
-Không có mật khẩu, API key, TOTP seed hoặc access token trong JSONL. Các ID là giả lập, không gắn với người dùng thật.
+No passwords, API keys, TOTP seeds, or access tokens appear in the JSONL. IDs are simulated and tied to no real users.
 
-### 7.2. Tạo dữ liệu giả lập
+### 7.2. Create simulated data
 
-Lưu **đúng chín dòng** sau vào `events.jsonl`; đừng chèn dấu phẩy giữa các dòng, vì đây là JSONL chứ không phải JSON array.
+Save **exactly these nine lines** into `events.jsonl`; do not insert commas between lines, because this is JSONL rather than a JSON array.
 
 ```jsonl
 {"event_id":"HR-001","source":"hr","occurred_at":"2026-11-20T09:00:00Z","tenant":"tenant-a","actor":"hr-system","target":"emp-001","action":"hr.leaver","result":"success","details":{"ticket":"OFF-110"}}
@@ -336,21 +335,20 @@ Lưu **đúng chín dòng** sau vào `events.jsonl`; đừng chèn dấu phẩy 
 {"event_id":"IDP-008","source":"idp","occurred_at":"2026-11-20T12:00:00Z","tenant":"tenant-a","actor":"emp-004","target":"work-portal","action":"idp.signin","result":"success","details":{"method":"webauthn"}}
 ```
 
-**Ý nghĩa của kịch bản:**
+**Scenario meaning:**
 
-- `emp-001` đã nghỉ nhưng vẫn sign-in thành công và chưa có ACK disable.
-- `emp-002` tự gán role đặc quyền.
-- `svc-billing` được tạo key mới nhưng không có ticket.
-- `org-audit-sink` bị tắt.
-- `emp-003` cũng nghỉ việc nhưng đã có SCIM disable ACK sau 15 phút.
-- `emp-004` có sign-in bình thường; event của họ được lặp lại như trong pipeline at-least-once.
+- `emp-001` departed yet still signed in successfully and lacks a disable ACK.
+- `emp-002` self-assigned a privileged role.
+- `svc-billing` had a new key created without a ticket.
+- `org-audit-sink` was disabled.
+- `emp-003` also departed yet received a SCIM disable ACK 15 minutes later.
+- `emp-004` has a normal sign-in; their event was duplicated as in an at-least-once pipeline.
 
-Với thời điểm phân tích `2026-11-23T00:00:00Z` và hạn xử lý Leaver 60 phút, **dự kiến đúng 5 cảnh báo**: post-Leaver sign-in, self privilege grant, service key thiếu approval, audit sink bị tắt, deprovision quá hạn cho `emp-001`. Không có cảnh báo SLA cho `emp-003`.
+With analysis time `2026-11-23T00:00:00Z` and a 60-minute Leaver SLA, **exactly 5 alerts are expected**: post-Leaver sign-in, self privilege grant, service key lacking approval, audit sink disabled, and overdue deprovisioning for `emp-001`. No SLA alert for `emp-003`.
 
+### 7.3. Write the analyzer and alerter
 
-### 7.3. Viết bộ phân tích và cảnh báo
-
-Tạo file `detect_iam.py`. Chương trình không ghi file mới; đầu ra JSON được in ra màn hình. `--as-of` là **thời điểm mô phỏng** để kiểm tra SLA chính xác, tránh kết quả thay đổi theo ngày chạy.
+Create `detect_iam.py`. The program writes no new files; JSON output prints to stdout. `--as-of` is a **simulated evaluation timestamp** to verify SLAs deterministically regardless of run date.
 
 ```python
 import argparse
@@ -368,7 +366,7 @@ PRIVILEGED = {"organization-admin", "tenant-admin", "security-admin"}
 
 
 def strict_object(items):
-    """Từ chối key JSON trùng nhau, kể cả bên trong details."""
+    """Reject duplicate JSON keys, including nested keys inside details."""
     output = {}
     for key, value in items:
         if key in output:
@@ -475,7 +473,7 @@ def analyze(events, as_of, sla_minutes):
                 and event["_time"] >= leavers[key]["_time"]):
             alerts.append(make_alert(
                 "POST_LEAVER_SIGNIN", "critical", event,
-                "Đăng nhập thành công sau khi HR ghi Leaver"
+                "Successful sign-in after HR recorded Leaver"
             ))
 
         if (event["action"] == "iam.role.granted"
@@ -483,20 +481,20 @@ def analyze(events, as_of, sla_minutes):
                 and details.get("role") in PRIVILEGED):
             alerts.append(make_alert(
                 "SELF_PRIVILEGE_GRANT", "critical", event,
-                "Tự cấp role đặc quyền; kiểm tra phê duyệt và SoD"
+                "Self-granted privileged role; check approval and SoD"
             ))
 
         if (event["action"] == "workload.key.created"
                 and not details.get("approval_ticket")):
             alerts.append(make_alert(
                 "UNAPPROVED_SERVICE_KEY", "high", event,
-                "Tạo key mới không có ticket phê duyệt"
+                "Created new key without approval ticket"
             ))
 
         if event["action"] == "audit.sink.disabled":
             alerts.append(make_alert(
                 "LOGGING_DISABLED", "critical", event,
-                "Cấu hình ghi log bị vô hiệu hóa"
+                "Logging configuration disabled"
             ))
 
     deadline = dt.timedelta(minutes=sla_minutes)
@@ -508,7 +506,7 @@ def analyze(events, as_of, sla_minutes):
             overdue["occurred_at"] = as_of.isoformat().replace("+00:00", "Z")
             alerts.append(make_alert(
                 "DEPROVISION_OVERDUE", "high", overdue,
-                f"Chưa có ACK disable sau {sla_minutes} phút kể từ Leaver"
+                f"No disable ACK after {sla_minutes} minutes since Leaver"
             ))
 
     alerts.sort(key=lambda a: (a["occurred_at"], a["rule"], a["event_id"]))
@@ -519,7 +517,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Cloud IAM logging detection - offline lab"
     )
-    parser.add_argument("file", help="Đường dẫn JSON Lines đã chuẩn hóa")
+    parser.add_argument("file", help="Path to normalized JSON Lines")
     parser.add_argument("--as-of", required=True, help="UTC timestamp ...Z")
     parser.add_argument("--sla-minutes", type=int, default=60)
     args = parser.parse_args()
@@ -547,15 +545,15 @@ if __name__ == "__main__":
         sys.exit(2)
 ```
 
-### 7.4. Thực hiện và đọc kết quả
+### 7.4. Run and inspect results
 
-Chạy từ thư mục chứa hai file:
+Run from the directory containing both files:
 
 ```bash
 python detect_iam.py events.jsonl --as-of 2026-11-23T00:00:00Z --sla-minutes 60
 ```
 
-Dòng đầu tiên phải tương đương:
+The first line should match:
 
 ```json
 {
@@ -567,92 +565,91 @@ Dòng đầu tiên phải tương đương:
 }
 ```
 
-Chương trình thực tế in JSON ở **một dòng** cho summary và mỗi alert; block trên xuống dòng chỉ để dễ đọc. Năm mã rule mong đợi:
+The actual program prints JSON on **one line** for the summary and each alert; the block above wraps lines purely for readability. Five expected rule codes:
 
-| Rule | Event tham chiếu | Vì sao kích hoạt? |
-|---|---|---|
-| `POST_LEAVER_SIGNIN` | `IDP-002` | `emp-001` sign-in thành công sau 09:00 UTC |
-| `SELF_PRIVILEGE_GRANT` | `CLOUD-003` | `emp-002` tự gán `organization-admin` |
-| `UNAPPROVED_SERVICE_KEY` | `CLOUD-004` | Tạo key cho `svc-billing` không có approval ticket |
-| `LOGGING_DISABLED` | `CLOUD-005` | Tắt sink quan sát IAM |
-| `DEPROVISION_OVERDUE` | `HR-001` | Không có ACK disable của `emp-001` sau SLA 60 phút |
+| Rule | Reference event | Why it triggers |
+| --- | --- | --- |
+| `POST_LEAVER_SIGNIN` | `IDP-002` | `emp-001` signed in successfully after 09:00 UTC |
+| `SELF_PRIVILEGE_GRANT` | `CLOUD-003` | `emp-002` self-assigned `organization-admin` |
+| `UNAPPROVED_SERVICE_KEY` | `CLOUD-004` | Created key for `svc-billing` without approval ticket |
+| `LOGGING_DISABLED` | `CLOUD-005` | Disabled IAM observation sink |
+| `DEPROVISION_OVERDUE` | `HR-001` | No disable ACK for `emp-001` after 60-minute SLA |
 
-Lý do `emp-003` không bị cảnh báo: có `SCIM-007` xác nhận disable vào 08:15 UTC, trong SLA so với HR lúc 08:00 UTC. Sign-in bình thường của `emp-004` không là cảnh báo; lần xuất hiện trùng của `IDP-008` được bỏ qua.
+Why `emp-003` did not alert: `SCIM-007` confirmed disable at 08:15 UTC, within SLA relative to HR at 08:00 UTC. `emp-004`'s normal sign-in triggers no alert; the duplicate appearance of `IDP-008` is ignored.
 
-**Giới hạn của kết quả:** Rule `DEPROVISION_OVERDUE` trong lab coi một ACK SCIM là đủ để đánh dấu đã hoàn tất. Thực tế phải có **inventory từng IdP, app, cloud connector và credential** cùng ACK riêng; một ACK ở một app không đủ chứng minh mọi quyền của người nghỉ việc đã được thu hồi. Cũng cần phân biệt một log ACK được ghi thành công với việc thực sự vô hiệu hóa mọi phiên.
+**Result limitations:** The lab's `DEPROVISION_OVERDUE` rule treats a single SCIM ACK as sufficient to mark complete. In practice you need **an inventory of every IdP, app, cloud connector, and credential** with separate ACKs; one ACK in one app does not prove every permission of a departing employee was revoked. Also distinguish a successfully logged ACK from actually invalidating every session.
 
-### 7.5. Kiểm thử âm và thay đổi dữ liệu
+### 7.5. Negative testing and data mutations
 
-Sao chép `events.jsonl` thành các bản test khác nhau trong thư mục lab. Không sửa file nguồn đang dùng làm bằng chứng chuẩn nếu chưa lưu bản gốc.
+Copy `events.jsonl` into separate test files within the lab directory. Never modify the source file serving as canonical evidence without preserving an original copy.
 
-| Thử nghiệm | Thao tác | Kết quả mong đợi |
-|---|---|---|
-| Đăng nhập không thành công | Đổi `IDP-002.result` thành `failure` | Mất `POST_LEAVER_SIGNIN`, còn 4 alert |
-| Có disable ACK đúng hạn | Thêm `scim.disable.completed` cho `emp-001` lúc 09:30 UTC với ID mới | Mất `DEPROVISION_OVERDUE`, vẫn có POST_LEAVER_SIGNIN |
-| Tạo key có phê duyệt | Đặt `CLOUD-004.details.approval_ticket` thành `SEC-2026-41` | Mất `UNAPPROVED_SERVICE_KEY` |
-| Không phải tự cấp | Đổi `CLOUD-003.target` thành `emp-004` | Mất `SELF_PRIVILEGE_GRANT` |
-| Không tắt log thực sự | Đổi `CLOUD-005.result` thành `failure` | Mất `LOGGING_DISABLED` |
-| Dữ liệu lặp hoàn toàn | Lặp lại dòng `IDP-008` một lần nữa | `duplicates_ignored` tăng 1, alert không tăng |
-| ID trùng nhưng payload khác | Giữ `source,event_id` của `IDP-008` nhưng đổi `target` | Lỗi `EVENT_ID_COLLISION`, không có báo cáo sai |
-| Thiếu tenant | Xóa trường `tenant` ở một dòng | `INVALID_SCHEMA` |
-| Thời gian không UTC | Đổi timestamp thành dạng thiếu `Z` | `TIMESTAMP_MUST_END_WITH_Z` |
-| Thời điểm phân tích quá sớm | `--as-of` nhỏ hơn timestamp một sự kiện | `AS_OF_BEFORE_SOME_EVENTS` |
-| Mã lỗi đã thất bại | Đổi `iam.role.granted` thành `failure` | Không cảnh báo như một self-grant thành công |
+| Test | Mutation | Expected outcome |
+| --- | --- | --- |
+| Unsuccessful login | Change `IDP-002.result` to `failure` | `POST_LEAVER_SIGNIN` disappears; 4 alerts remain |
+| Timely disable ACK | Add `scim.disable.completed` for `emp-001` at 09:30 UTC with a new ID | `DEPROVISION_OVERDUE` disappears; `POST_LEAVER_SIGNIN` remains |
+| Approved key creation | Set `CLOUD-004.details.approval_ticket` to `SEC-2026-41` | `UNAPPROVED_SERVICE_KEY` disappears |
+| Not self-granted | Change `CLOUD-003.target` to `emp-004` | `SELF_PRIVILEGE_GRANT` disappears |
+| Logging not actually disabled | Change `CLOUD-005.result` to `failure` | `LOGGING_DISABLED` disappears |
+| Exact duplicate record | Repeat the `IDP-008` line one more time | `duplicates_ignored` increments by 1; alerts unchanged |
+| Duplicate ID with different payload | Keep `source,event_id` of `IDP-008` but change `target` | Raises `EVENT_ID_COLLISION`; no false report |
+| Missing tenant | Remove `tenant` field on one line | `INVALID_SCHEMA` |
+| Non-UTC timestamp | Change timestamp to format missing `Z` | `TIMESTAMP_MUST_END_WITH_Z` |
+| Analysis time too early | `--as-of` earlier than an event's timestamp | `AS_OF_BEFORE_SOME_EVENTS` |
+| Failed grant | Change `iam.role.granted` to `failure` | Not alerted as a successful self-grant |
 
-Không chỉ nhìn số alert: với mỗi test, xác minh **rule ID**, `event_id`, actor, target, tenant và thời điểm. Ghi rõ false positive có thể phát sinh từ break-glass, thay đổi quản trị theo lịch hoặc dữ liệu không đầy đủ.
+Do not inspect only alert counts: for each test, verify **rule ID**, `event_id`, actor, target, tenant, and timestamp. Note false positives that can stem from break-glass, scheduled admin changes, or incomplete data.
 
-### 7.6. Điều lab chưa triển khai
+### 7.6. What the lab does not implement
 
-- Không đọc trực tiếp CloudTrail, Entra hay Cloud Audit Logs. Cần adapter ánh xạ schema, source identity, error/status và timezone.
-- Không kiểm chứng chữ ký/source authenticity của bản ghi log; dữ liệu đầu vào là file học tập tin cậy.
-- Không triển khai event bus, retry, index, monitoring độ trễ, phân tán hoặc lưu trữ chống sửa/xóa.
-- Không có khái niệm rehire và nhiều chu kỳ Leaver trên cùng subject; production cần version của HR identity, effective dates và employee ID không bị tái sử dụng.
-- Không xử lý phân quyền theo scope đầy đủ, chính sách ngoại lệ, SoD động, nguồn phê duyệt có chữ ký hoặc owner của từng workload.
-- Không coi một IDP signin là cloud API activity; phải thêm API/data-plane events khi điều tra.
-- Không kết luận rằng 5 alert đều là sự cố đã xác minh; đó là **tín hiệu cần triage**.
+- Does not directly read CloudTrail, Entra, or Cloud Audit Logs. Requires adapters mapping schemas, source identities, errors/statuses, and timezones.
+- Does not verify signatures/source authenticity of log records; input data is a trusted educational file.
+- Does not implement event buses, retries, indexing, lag monitoring, sharding, or tamper-resistant storage.
+- Lacks rehires and multiple Leaver cycles on the same subject; production requires HR identity versioning, effective dates, and non-reusable employee IDs.
+- Does not handle full scope-based permissions, exception policies, dynamic SoD, signed approval sources, or per-workload owners.
+- Does not treat an IdP sign-in as cloud API activity; API/data-plane events must be added during investigations.
+- Does not conclude all 5 alerts are confirmed incidents; they are **signals requiring triage**.
 
-## 8. Từ detection tới xử lý sự cố
+## 8. From detection to incident response
 
-Mỗi alert nên chạy qua playbook có bước xác nhận và bằng chứng sau khắc phục.
+Each alert should run through a playbook with post-remediation verification and evidence.
 
-### 8.1. Playbook: đăng nhập sau Leaver
+### 8.1. Playbook: post-Leaver sign-in
 
-1. **Xác nhận danh tính:** stable subject, tenant, HR event version, giờ nghỉ việc, nguồn sign-in; tránh nhầm người tái tuyển.
-2. **Xác thực log:** sign-in thành công hay thất bại, IdP nào, client/app nào, IP/thiết bị/MFA nếu có.
-3. **Khoanh vùng:** kiểm tra IdP account, RP sessions, refresh token, cloud role sessions, service account và ứng dụng downstream.
-4. **Giảm rủi ro:** disable/revoke theo quyền vận hành đã được phê duyệt; không dựa vào riêng việc sửa HR record.
-5. **Đối soát:** xác nhận từng connector đã ACK và quyền thực tế không còn, bao gồm role binding và credential.
-6. **Đóng sự cố:** lưu incident ID, người xử lý, thời điểm, các log raw và kết quả hậu kiểm; cập nhật root cause.
+1. **Confirm identity:** Stable subject, tenant, HR event version, departure time, sign-in source; avoid confusing rehires.
+2. **Verify logs:** Sign-in success or failure, which IdP, which client/app, IP/device/MFA if present.
+3. **Contain:** Inspect IdP account, RP sessions, refresh tokens, cloud role sessions, service accounts, and downstream apps.
+4. **Mitigate risk:** Disable/revoke per approved operational authority; never rely solely on editing HR records.
+5. **Reconcile:** Confirm every connector acknowledged and actual permissions—including role bindings and credentials—are gone.
+6. **Close incident:** Save incident ID, responder, timestamp, raw logs, and post-check outcomes; update root cause.
 
-### 8.2. Playbook: tự gán quyền quản trị
+### 8.2. Playbook: self-granting administrative permissions
 
-1. Xem policy diff hoặc binding thực tế: scope, role, actor, target, phương thức đăng nhập, temporary credential.
-2. Kiểm tra phê duyệt của người có thẩm quyền, SoD, change window và tình huống break-glass.
-3. Nếu không hợp lệ, thu hồi binding và session/credential liên quan theo quy trình bảo mật; giới hạn blast radius.
-4. Tìm API calls xảy ra sau khi role được gán để xác định quyền đã được sử dụng.
-5. Đối soát lại IAM policy và thông báo đơn vị sở hữu tài nguyên; bổ sung guardrail ngăn tự phê duyệt.
+1. Inspect policy diff or actual binding: scope, role, actor, target, login method, temporary credentials.
+2. Verify authorized approvals, SoD, change windows, and break-glass scenarios.
+3. If unauthorized, revoke bindings and related sessions/credentials per security procedure; limit blast radius.
+4. Search for API calls occurring after the role was granted to see whether permissions were used.
+5. Reconcile IAM policies and notify resource owners; add guardrails preventing self-approval.
 
-### 8.3. Playbook: tắt log hoặc mất ingestion
+### 8.3. Playbook: disabled logging or lost ingestion
 
-1. Xác định sink/trail/project nào bị ảnh hưởng, thời điểm thay đổi và actor.
-2. Kiểm tra change request, quyền sửa logging và các nguồn dự phòng vẫn đang hoạt động.
-3. Khôi phục cấu hình và xác minh bằng sự kiện kiểm thử mới được export tới đích.
-4. Gắn nhãn **coverage gap** cho khoảng thời gian thiếu log; không khẳng định trong khoảng đó không xảy ra truy cập.
-5. Giảm quyền thay đổi logging, thiết lập cảnh báo ngoài kênh bị ảnh hưởng và kiểm tra retention.
+1. Identify affected sink/trail/project, change timestamp, and actor.
+2. Check change requests, logging-edit permissions, and backup sources still operating.
+3. Restore configuration and verify with a newly exported test event reaching the destination.
+4. Label the missing-log window as a **coverage gap**; never claim no access occurred during that interval.
+5. Restrict logging-edit permissions, configure out-of-band alerts outside the affected channel, and verify retention.
 
-### 8.4. Playbook: key của service identity
+### 8.4. Playbook: service identity keys
 
-Kiểm tra creator, owner, mục đích, quyền của key, kho lưu secret, lịch rotation, expiry và bằng chứng phê duyệt. Một service account có thể tồn tại sau khi người tạo rời công ty, nhưng phải có **owner hiện hành**, policy riêng và kế hoạch thu hồi. Phân biệt **key created**, **key used** và **key revoked** bằng log phù hợp; không suy một sự kiện thay cho tất cả.
+Check creator, owner, purpose, key permissions, secret store, rotation schedule, expiry, and approval evidence. A service account can survive after its creator leaves the company, yet must carry a **current owner**, dedicated policy, and retirement plan. Distinguish **key created**, **key used**, and **key revoked** using appropriate logs; never let one event stand in for all.
 
+## 9. Investigation queries, baselines, and noise reduction
 
-## 9. Truy vấn điều tra, baseline và giảm nhiễu
+### 9.1. SQL pseudocode for post-Leaver events
 
-### 9.1. Pseudocode SQL cho sự kiện sau Leaver
-
-Ở hệ thống phân tích có bảng chuẩn hóa, ý tưởng tương quan là:
+In an analytics system with normalized tables, the correlation logic is:
 
 ```sql
--- Ví dụ logic; điều chỉnh cú pháp và schema theo SIEM thực tế.
+-- Logical example; adapt syntax and schema to actual SIEM
 SELECT
     s.event_id,
     s.tenant_scope,
@@ -669,119 +666,118 @@ WHERE s.action = 'idp.signin'
   AND s.occurred_at >= l.effective_at;
 ```
 
-Query trên chỉ dùng khi hai hệ thống đã **quy về cùng stable identity ID**. Nếu cloud audit dùng role ARN còn HR dùng employee ID, phải thêm bảng mapping từ phiên nguồn sang principal đích, kèm thời gian hiệu lực và tenant. Không join bằng tên hiển thị rồi kết luận actor là một cá nhân.
+Use this query only when both systems already **map to the same stable identity ID**. If cloud audits record a role ARN while HR uses an employee ID, join via a mapping table from source session to target principal with effective timestamps and tenant. Never join on display name to conclude an actor is a specific person.
 
-### 9.2. Phân biệt detection theo mục tiêu
+### 9.2. Distinguishing detections by objective
 
-| Rule | Cần dữ liệu baseline nào? | Dễ false positive khi... |
-|---|---|---|
-| Sign-in sau Leaver | Danh sách người nghỉ, effective time, HR version | Rehire cùng ID, đồng hồ sai hoặc subject mapping nhầm |
-| Role grant bất thường | Role nhạy cảm, lịch phê duyệt, actor/target | Break-glass được phê duyệt hoặc migration hàng loạt |
-| Credential mới | Owner inventory, key lifecycle, change ticket | Key rotation hợp lệ có ticket ở hệ thống khác |
-| Assume role mới | Lịch sử session, nguồn truy cập, workload schedule | Deploy/new cluster hoặc thay IP proxy |
-| Logging disabled | Inventory sink, change window, nguồn dự phòng | Cắt chuyển collector có kiểm soát |
-| Mover drift | Quyền trước/sau, app owner, SLA | Một nhóm thuộc quyền quản lý của hệ thống khác |
+| Rule | Baseline data needed | Prone to false positives when... |
+| --- | --- | --- |
+| Post-Leaver sign-in | Departures list, effective time, HR version | Rehire under same ID, clock skew, or bad subject mapping |
+| Unusual role grant | Sensitive roles, approval schedule, actor/target | Approved break-glass or bulk migrations |
+| New credential | Owner inventory, key lifecycle, change tickets | Valid key rotation ticketed in another system |
+| New assume role | Session history, access origin, workload schedules | Deploys/new clusters or proxy IP changes |
+| Logging disabled | Sink inventory, change windows, backup sources | Controlled collector cutovers |
+| Mover drift | Before/after permissions, app owners, SLAs | A group is governed by another system |
 
-Dùng **allowlist có chủ sở hữu và ngày hết hạn**, không loại trừ vĩnh viễn một actor chỉ vì họ là admin. Thay đổi detection phải được kiểm tra bằng cả positive case và negative case, đồng thời lưu version để giải thích vì sao một alert từng được phát hoặc không.
+Use **allowlists with owners and expiration dates**; never permanently exempt an actor merely because they are an admin. Test detection edits with both positive and negative cases, and version rules to explain why an alert fired or did not fire historically.
 
-### 9.3. Khi nào tự động phản ứng?
+### 9.3. When to auto-respond?
 
-Không phải cảnh báo nào cũng nên tự động revoke:
+Not every alert warrants automated revocation:
 
-- **Độ tin cậy cao, tác động cấp bách:** phát hiện một credential bị lộ đã xác nhận hoặc session của subject Leaver đang dùng quyền đặc biệt có thể yêu cầu containment ngay theo playbook được duyệt.
-- **Độ tin cậy chưa đủ:** actor role chung, thiếu provenance hoặc có khả năng break-glass thì nên yêu cầu điều tra và xác nhận trước thay đổi lớn.
-- **Thao tác có thể gây outage:** xóa service account hoặc revoke role được workload production dùng cần biết owner và phụ thuộc, có phương án rollback/khôi phục nghiệp vụ.
+- **High confidence, urgent impact:** A confirmed leaked credential or a Leaver subject session exercising privileged rights may require immediate containment per approved playbook.
+- **Insufficient confidence:** Shared role actors, missing provenance, or potential break-glass activity should require investigation and confirmation before major changes.
+- **Outage-inducing actions:** Deleting a service account or revoking a role used by production workloads requires knowing owners and dependencies, with a rollback/recovery plan.
 
-Khi tự động phản ứng, lưu **ai/điều kiện nào kích hoạt**, thay đổi gì, kết quả API, phạm vi, thời gian và bước xác minh. Revoke phải idempotent và có quy trình khôi phục khi phát hiện false positive.
+When automating response, record **who/what condition triggered it**, what changed, API result, scope, timestamp, and verification step. Revocations must be idempotent with a recovery workflow for false positives.
 
-## 10. Metrics và tiêu chí kiểm soát
+## 10. Metrics and control criteria
 
-Không nên đo chỉ số lượng log đã thu. Hãy đánh giá đồng thời **độ phủ, tính kịp thời, khả năng truy vết và kết quả thu hồi**.
+Do not measure only collected log volume. Evaluate **coverage, timeliness, traceability, and revocation outcomes** together.
 
-| Chỉ số | Cách tính khái niệm | Mục đích |
-|---|---|---|
-| **Coverage theo scope** | Số account/subscription/project có tất cả nguồn log bắt buộc ÷ tổng scope phải thu | Phát hiện cloud account mới chưa onboard |
-| **Ingestion lag** | `ingested_at - occurred_at` | Biết độ trễ alert, nhận diện nguồn nghẽn |
-| **Event parse success** | Số sự kiện hợp lệ ÷ số sự kiện nhận được | Theo dõi sự cố schema/adapter |
-| **Identity correlation coverage** | Event IAM trọng yếu nối được stable ID ÷ tổng event cần nối | Đánh giá tính truy vết thật |
-| **Time to detect (TTD)** | Thời điểm alert tạo − thời điểm sự kiện xảy ra | Cải thiện detection pipeline |
-| **Time to revoke** | Thời điểm quyền/phiên **thực tế** bị thu hồi − thời điểm Leaver/Mover có hiệu lực | Đo hiệu quả lifecycle |
-| **JML ACK completeness** | Số app có ACK hợp lệ ÷ số app bắt buộc xử lý | Không bỏ sót downstream |
-| **Privileged access drift** | Số quyền đặc biệt không khớp desired state | Ưu tiên access review |
-| **False-positive rate** | Alert xác minh không phải sự cố ÷ tổng alert đã triage | Tối ưu rule và workload SOC |
-| **Audit integrity incidents** | Số lần sink bị tắt, retention bị sửa sai, mất event | Theo dõi khả năng bảo toàn bằng chứng |
+| Metric | Conceptual calculation | Purpose |
+| --- | --- | --- |
+| **Coverage by scope** | Accounts/subscriptions/projects with all mandatory log sources ÷ total required scopes | Detects newly created cloud accounts not yet onboarded |
+| **Ingestion lag** | `ingested_at - occurred_at` | Tracks alert delay and identifies pipeline bottlenecks |
+| **Event parse success** | Valid events ÷ received events | Monitors schema/adapter breakages |
+| **Identity correlation coverage** | Key IAM events linked to stable IDs ÷ total events needing correlation | Measures genuine traceability |
+| **Time to detect (TTD)** | Alert creation time − event occurrence time | Improves detection pipeline |
+| **Time to revoke** | Time permissions/sessions **actually** revoked − Leaver/Mover effective time | Measures lifecycle effectiveness |
+| **JML ACK completeness** | Apps with valid ACKs ÷ mandatory apps | Prevents overlooking downstream apps |
+| **Privileged access drift** | Elevated rights mismatching desired state | Prioritizes access reviews |
+| **False-positive rate** | Alerts confirmed non-incidents ÷ total triaged alerts | Tunes rules and SOC workload |
+| **Audit integrity incidents** | Count of disabled sinks, misconfigured retention, lost events | Tracks evidence preservation |
 
-Ví dụ: một tổ chức có 20 cloud project nhưng chỉ 18 project có đủ bộ log bắt buộc thì coverage là 90%; trong khi đó một dashboard báo “collector healthy” vẫn có thể che khuất hai project chưa onboard. Định nghĩa mẫu số phải dựa trên **inventory cập nhật**, không dựa trên chỉ những project collector đã thấy.
+Example: an organization has 20 cloud projects, of which only 18 send all mandatory logs—coverage is 90%; meanwhile, a dashboard showing "collector healthy" can mask the two un-onboarded projects. Define denominators from **up-to-date inventories**, not solely from projects the collector already sees.
 
-### 10.1. Những cảnh báo vận hành không thể thiếu
+### 10.1. Essential operational alerts
 
-- **Không có log mới** từ một nguồn vốn có baseline phát sinh đều đặn: kiểm tra cùng health signal của exporter, không tự hiểu là không có hoạt động.
-- **Ingestion lag tăng** vượt ngưỡng: ưu tiên đánh giá queue backlog, rate limit, connector và mất kết nối.
-- **Coverage giảm:** account/subscription/project mới chưa được đưa vào policy.
-- **Schema drift:** parser bỏ trường principal hoặc action mới, ảnh hưởng tới detection.
-- **Sink bị vô hiệu hóa:** cảnh báo tới một kênh khác được bảo vệ, tránh phụ thuộc hoàn toàn vào sink đã bị tắt.
-- **Leaver overdue:** ACK thiếu và session/credential còn hiệu lực sau SLA được duyệt.
+- **No new logs** from a source with a steady baseline: check exporter health signals rather than assuming zero activity.
+- **Ingestion lag spikes** past threshold: prioritize checking queue backlogs, rate limits, connectors, and disconnects.
+- **Coverage drops:** New accounts/subscriptions/projects missing logging policies.
+- **Schema drift:** Parser drops new principal or action fields, degrading detections.
+- **Sink disabled:** Alert via an independent protected channel rather than relying solely on the disabled sink.
+- **Leaver overdue:** Missing ACKs and sessions/credentials remaining active past approved SLA.
 
-Đặt ngưỡng bằng chính sách rủi ro của tổ chức, không áp một SLA chung cho mọi ứng dụng. Quyền quản trị, credential có thể chạy tự động và dữ liệu nhạy cảm thường cần kiểm soát chặt hơn quyền đọc thông thường.
+Set thresholds via organizational risk policy rather than one SLA across all apps. Admin privileges, automated credentials, and sensitive data generally demand tighter controls than ordinary read access.
 
-## 11. Checklist triển khai Cloud IAM logging
+## 11. Cloud IAM logging implementation checklist
 
-### 11.1. Trước khi bật rule
+### 11.1. Before enabling rules
 
-- [ ] Có inventory tất cả cloud account/subscription/project, tenant, region, IdP và ứng dụng quan trọng.
-- [ ] Có ma trận nguồn log theo identity, management plane, data plane, logging configuration và service identity.
-- [ ] Có quyền export tối thiểu, TLS, queue/retry, lưu raw, checksum và retention phù hợp.
-- [ ] Có định danh nguồn và mapping `HR employee_id ↔ IAM identity_id ↔ IdP subject ↔ cloud principal/session`.
-- [ ] Có dữ liệu HR event version, timestamp hiệu lực, approval và SCIM/IdP ACK.
-- [ ] Có xử lý timestamp UTC, sự kiện trùng, đến muộn và schema mới.
-- [ ] Có rule với owner, severity, exception có hạn, positive/negative tests.
-- [ ] Có quyền truy cập log độc lập với người có quyền cloud IAM và biện pháp phát hiện log bị tắt.
-- [ ] Có playbook containment, xác minh thu hồi, root-cause và chốt bằng chứng.
-- [ ] Có dashboard coverage, lag, false positive, role drift, JML revoke delay.
+- [ ] Complete inventory of all cloud accounts/subscriptions/projects, tenants, regions, IdPs, and critical apps.
+- [ ] Log source matrix covering identity, management plane, data plane, logging config, and service identities.
+- [ ] Least-privilege export permissions, TLS, queue/retry, raw storage, checksums, and appropriate retention.
+- [ ] Authoritative identifiers and mapping `HR employee_id ↔ IAM identity_id ↔ IdP subject ↔ cloud principal/session`.
+- [ ] HR event versions, effective timestamps, approvals, and SCIM/IdP ACKs.
+- [ ] Handling for UTC timestamps, duplicate events, late arrivals, and new schemas.
+- [ ] Rules with owners, severities, time-bound exceptions, and positive/negative tests.
+- [ ] Log access independent of cloud IAM admins, plus alerts when logging is disabled.
+- [ ] Playbooks for containment, revocation verification, root-cause analysis, and evidence closure.
+- [ ] Dashboards for coverage, lag, false positives, role drift, and JML revocation delay.
 
-### 11.2. Những giới hạn phải công bố với auditor
+### 11.2. Limitations that must be disclosed to auditors
 
-Một triển khai có thể thiếu Data Access logs, thiếu session correlation, không thu đủ app downstream, hoặc bị giới hạn bởi retention. Báo cáo phải **nêu rõ lỗ hổng quan sát (coverage gap)**, phạm vi thời gian, mức độ ảnh hưởng và kế hoạch xử lý; không báo “không có phát hiện” như thể đã quan sát 100% hệ thống.
+An implementation may lack Data Access logs, lack session correlation, miss some downstream apps, or face retention limits. Reports must **explicitly state coverage gaps**, timeframes, impact levels, and remediation plans; never report "no findings" as if 100% of the environment were observed.
 
-Đừng hứa “exactly once” cho pipeline log phân tán khi nguồn và collector có retry. Có thể thiết kế **at-least-once delivery + deduplication + raw evidence** và kết quả truy vấn nhất quán theo rule, đồng thời giám sát ingestion loss và late arrivals.
+Never promise "exactly once" in distributed log pipelines when sources and collectors retry. Design **at-least-once delivery + deduplication + raw evidence** with deterministic rule outputs, while monitoring ingestion loss and late arrivals.
 
-## 12. Bài tập tổng hợp và tiêu chí tự đánh giá
+## 12. Synthesis exercises and self-assessment criteria
 
-### 12.1. Nhiệm vụ
+### 12.1. Tasks
 
-1. Vẽ một sơ đồ tổng hợp HR → IAM → IdP/SSO → SCIM → Cloud IAM → SIEM, ghi rõ từng nguồn phát `event_id` và stable identity key.
-2. Hoàn thành **coverage matrix** cho AWS, Azure hoặc Google Cloud: sign-in/MFA, role policy changes, service credential, resource data access và logging configuration; đánh dấu nguồn chưa bật.
-3. Viết lại sơ đồ normalized event; phân biệt `occurred_at` và `ingested_at`, account scope, actor role session và target resource.
-4. Chạy lab ở mục 7, ghi 8 unique events, 1 duplicate và 5 alerts; giải thích hai event không đáng báo động.
-5. Thực hiện tối thiểu bốn biến thể kiểm thử âm và ghi rule thay đổi như thế nào, tại sao.
-6. Chọn một cảnh báo Leaver và một cảnh báo role grant để lập playbook điều tra, containment và xác nhận quyền đã thu hồi.
-7. Viết phân tích ngắn về account dịch vụ: ai là owner, khi owner nghỉ việc thì xử lý key và quyền ra sao, cần log nào để chứng minh key đã ngừng được dùng?
-8. Đề xuất chỉ số coverage, ingestion lag và time to revoke cho hệ thống, nêu mẫu số, nguồn đo và ranh giới độ tin cậy.
+1. Draw an end-to-end diagram HR → IAM → IdP/SSO → SCIM → Cloud IAM → SIEM, noting where each `event_id` and stable identity key originates.
+2. Complete a **coverage matrix** for AWS, Azure, or Google Cloud: sign-in/MFA, role policy changes, service credentials, resource data access, and logging config; mark unenabled sources.
+3. Rewrite a normalized event diagram; separate `occurred_at` vs `ingested_at`, account scope, actor role session, and target resource.
+4. Run the Section 7 lab, verify 8 unique events, 1 duplicate, and 5 alerts; explain why two events do not trigger alerts.
+5. Run at least four negative test variants and document how rules change and why.
+6. Pick one Leaver alert and one role-grant alert to write an investigation, containment, and revocation-verification playbook.
+7. Write a brief analysis of a service account: who is the owner, how keys and permissions are handled when the owner leaves, and which logs prove a key stopped being used?
+8. Propose coverage, ingestion lag, and time-to-revoke metrics, specifying denominators, measurement sources, and confidence boundaries.
 
-### 12.2. Thang điểm gợi ý
+### 12.2. Suggested grading rubric
 
-| Tiêu chí | Điểm |
-|---|---:|
-| Phân biệt chính xác sign-in, IAM change, API/data-plane và lifecycle logs | 20 |
-| Coverage matrix theo cloud provider và ranh giới dữ liệu đúng | 15 |
-| Schema normalization, correlation, bảo mật và bảo quản bằng chứng | 20 |
-| Lab detection, dedupe, SLA, positive/negative tests | 20 |
-| Playbook JML, self-grant, logging disabled, service identity | 15 |
-| Metrics, báo cáo và giới hạn quan sát được trình bày rõ | 10 |
-| **Tổng** | **100** |
+| Criterion | Points |
+| --- | ---: |
+| Accurately distinguish sign-in, IAM change, API/data-plane, and lifecycle logs | 20 |
+| Accurate coverage matrix by cloud provider and data boundaries | 15 |
+| Schema normalization, correlation, security, and evidence preservation | 20 |
+| Lab detection, deduplication, SLA, positive/negative tests | 20 |
+| Playbooks for JML, self-grant, logging disabled, service identities | 15 |
+| Metrics, reporting, and observation limitations clearly stated | 10 |
+| **Total** | **100** |
 
-**Điều kiện đạt:** Có thể truy ngược một alert về sự kiện nguồn, tenant, actor/target và thời điểm; không nhầm sign-in với authorization hoặc SCIM ACK; không kết luận sai từ log thiếu; biết cách phát hiện post-Leaver access, tự cấp đặc quyền và logging bị tắt, đồng thời có kế hoạch xác minh quyền thực tế đã được thu hồi.
+**Passing criteria:** Can trace an alert back to its source event, tenant, actor/target, and timestamp; never confuses sign-in with authorization or SCIM ACKs; avoids false conclusions from missing logs; detects post-Leaver access, privilege self-grants, and disabled logging while verifying actual permissions were revoked.
 
-### 12.3. Câu hỏi thảo luận
+### 12.3. Discussion questions
 
-1. Nếu một AWS assumed-role API event chỉ ghi role session, bạn cần dữ liệu nào để kết luận nó liên quan tới nhân viên nào?
-2. Vì sao Azure Activity Log và Microsoft Entra sign-in logs không thể thay thế cho nhau?
-3. Nếu Google Cloud Data Access logging chưa bật cho một dịch vụ, bạn có thể đưa ra kết luận nào về việc dữ liệu đã được đọc?
-4. Một service key được tạo đúng ticket nhưng chưa được rotate và vẫn dùng sau khi owner nghỉ việc: dấu hiệu nào cần phát hiện?
-5. Một account Leaver đã có SCIM disable ACK, nhưng còn session RP hoặc refresh token: vì sao cần thêm log từ ứng dụng và IdP?
-6. Nếu SIEM không nhận event trong 40 phút, làm sao phân biệt “không có hoạt động” với “logging pipeline bị hỏng”?
-7. Khi audit sink bị tắt bởi một tài khoản quản trị, làm sao bảo đảm alert vẫn được gửi qua một kênh độc lập?
-8. Tại sao một alert về tự gán quyền cần kiểm tra cả scope, ticket, SoD và dấu vết sử dụng quyền sau khi được cấp?
+1. If an AWS assumed-role API event records only the role session, what data do you need to attribute it to an individual employee?
+2. Why can Azure Activity Log and Microsoft Entra sign-in logs not substitute for one another?
+3. If Google Cloud Data Access logging is not enabled for a service, what conclusions can you draw about whether data was read?
+4. A service key was created with a valid ticket yet never rotated and kept working after its owner left: what signals should detect this?
+5. A Leaver account already has a SCIM disable ACK, yet an RP session or refresh token survives: why are additional logs from apps and the IdP needed?
+6. If the SIEM receives no events for 40 minutes, how do you distinguish "zero activity" from "broken logging pipeline"?
+7. When an audit sink is disabled by an administrative account, how do you ensure alerts still fire via an independent channel?
+8. Why must a privilege self-grant alert inspect scope, tickets, SoD, and traces of permission usage after granting?
 
-**Kết luận:** Cloud IAM logging chỉ thật sự hữu ích khi dữ liệu được thu thập **đúng nguồn, đúng scope, có khả năng đối soát và được bảo vệ**, để tổ chức chứng minh việc cấp–đổi–thu hồi quyền trong vòng đời Joiner–Mover–Leaver, phát hiện đặc quyền bất thường và giảm quyền truy cập tồn dư.
-
+**Conclusion:** Cloud IAM logging is truly useful only when data is collected from **the right sources, at the right scope, reconcilable, and protected**, enabling organizations to prove permission grants, changes, and revocations across the Joiner–Mover–Leaver lifecycle, detect anomalous privileges, and reduce residual access.

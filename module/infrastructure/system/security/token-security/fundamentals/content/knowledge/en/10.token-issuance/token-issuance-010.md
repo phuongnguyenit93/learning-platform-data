@@ -1,48 +1,48 @@
-# Xử lý request cấp token lặp lại
+# Handling Repeated Token Issuance Requests
 
-## 1. Vì sao cùng một request cấp token có thể xuất hiện nhiều lần?
+## 1. Why Can the Same Token Issuance Request Appear Multiple Times?
 
-Trong chương **Token issuance** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, authorization server (AS) phát hành access token và, ở những luồng phù hợp, refresh token sau khi xác thực và kiểm tra quyền. Token có thể là JWT hoặc opaque; resource server dùng JWT/JWKS hoặc introspection để xác minh issuer, audience, thời hạn, scope và trạng thái. Trước cả bước kiểm tra token ở API, quá trình **cấp token** đã có một bài toán khó: **điều gì xảy ra khi cùng một yêu cầu đến token endpoint hai lần?**
+In the **Token issuance** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, the authorization server (AS) issues access tokens and, in applicable flows, refresh tokens after authentication and authorization checks. Tokens can be JWT or opaque; resource servers use JWT/JWKS or introspection to verify issuer, audience, expiration, scope, and status. Even before API token verification, the **token issuance** process faces a tricky problem: **what happens when the same request reaches the token endpoint twice?**
 
-Ví dụ hệ thống `orders-worker` cần token `aud=inventory-api`, `scope=inventory.read`. Client POST đến token endpoint, AS phát hành token, nhưng kết nối bị ngắt **sau khi AS commit kết quả, trước khi client nhận response**. Client không biết request đã thành công hay chưa và có thể thử lại. Một tình huống khác: hai instance cùng dùng refresh token và cùng xin làm mới. Cũng có kẻ tấn công cố ý gửi lại authorization code hoặc refresh token lấy được.
+For example, the `orders-worker` system needs a token with `aud=inventory-api`, `scope=inventory.read`. The client POSTs to the token endpoint, the AS issues the token, yet the connection drops **after the AS commits the result, before the client receives the response**. The client does not know whether the request succeeded and may retry. Another scenario: two instances share a refresh token and simultaneously request a refresh. There are also attackers deliberately re-sending captured authorization codes or refresh tokens.
 
-Những tình huống bề ngoài đều là “request lặp lại”, nhưng phải xử lý **khác nhau tùy grant và credential**:
+These situations look outwardly like "repeated requests," yet must be handled **differently depending on the grant and credential**:
 
-- Một request `client_credentials` lặp lại có thể dẫn đến **hai access token hợp lệ**; không có bảo đảm chuẩn rằng hai response sẽ giống nhau.
-- Một `authorization_code` **chỉ được đổi token một lần**; request thứ hai với code đã dùng phải bị từ chối.
-- Một refresh token thuộc cơ chế **rotation** thường chỉ được sử dụng cho **một lần đổi**, sau đó được thay bằng refresh token mới; gửi lại bản cũ có thể bị xem là hành vi replay.
-- Với **device authorization grant**, việc polling token endpoint nhiều lần trước khi người dùng chấp thuận là một phần **được dự kiến trong giao thức**, nhưng phải tuân thủ chu kỳ polling và lỗi `slow_down`.
+- A repeated `client_credentials` request may yield **two valid access tokens**; there is no standard guarantee that both responses will be identical.
+- An `authorization_code` **may be exchanged for tokens only once**; a second request with an already-used code must be rejected.
+- A refresh token under **rotation** can typically be used for **only one exchange**, after which it is replaced by a new refresh token; re-sending the old one may be treated as a replay attempt.
+- With the **device authorization grant**, polling the token endpoint repeatedly before user approval is an **expected part of the protocol**, yet must respect the polling interval and `slow_down` errors.
 
-Do đó, câu trả lời an toàn không phải là “mọi request POST phải idempotent” hay “mọi request lặp lại đều là tấn công”. Phải xét **grant type**, trạng thái credential và kết quả đã commit tại AS.
+Therefore, the safe answer is neither "every POST request must be idempotent" nor "every repeated request is an attack." You must consider **grant type**, credential state, and committed results at the AS.
 
-### Mục tiêu sau bài học
+### Lesson Objectives
 
-1. Phân biệt **retry**, **duplicate**, **concurrent request**, **idempotency** và **credential replay**.
-2. Quyết định khi nào được retry token request và khi nào phải bắt đầu lại luồng cấp quyền.
-3. Giải thích yêu cầu **single-use** của authorization code và refresh token rotation.
-4. Thiết kế **single-flight**, lưu token an toàn và cơ chế cập nhật nguyên tử để tránh refresh race.
-5. Thiết kế AS xử lý token issuance đúng khi có nhiều node và sự cố mạng.
-6. Kiểm thử cấp token lặp lại mà vẫn bảo vệ scope, audience, key material và quyền của người dùng/service.
+1. Distinguish **retry**, **duplicate**, **concurrent request**, **idempotency**, and **credential replay**.
+2. Decide when to retry a token request and when to restart the authorization flow.
+3. Explain the **single-use** requirement for authorization codes and refresh token rotation.
+4. Design **single-flight** execution, secure token storage, and atomic update mechanisms to avoid refresh races.
+5. Design an AS that handles token issuance correctly across multiple nodes and network failures.
+6. Test repeated token issuance while preserving scope, audience, key material, and user/service permissions.
 
-## 2. Phân biệt những khái niệm dễ nhầm
+## 2. Distinguishing Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ | Cách xử lý điển hình |
+| Concept | Meaning | Example | Typical Handling |
 | --- | --- | --- | --- |
-| **Retry** | Client chủ động thử lại sau lỗi hoặc không nhận response | HTTP timeout khi xin token | Chỉ retry theo ngữ nghĩa grant và lỗi; có giới hạn |
-| **Duplicate request** | Hai request có nội dung giống hoặc gần giống nhau | User nhấn nút đăng nhập hai lần | Client giảm trùng lặp, AS bảo vệ credential dùng một lần |
-| **Concurrent request** | Hai request đến gần đồng thời, chưa request nào hoàn tất | Hai node cùng dùng refresh token cũ | Đồng bộ phía client; AS kiểm tra/cập nhật nguyên tử |
-| **Idempotency** | Thao tác lặp lại tạo hiệu ứng tương đương một thao tác | Hệ thống có hỗ trợ `Idempotency-Key` riêng | Không mặc định token endpoint OAuth có khả năng này |
-| **Replay** | Sử dụng lại credential hoặc proof để thực hiện quyền không được phép | Kẻ tấn công đổi lại authorization code đã dùng | Từ chối; phát hiện và ứng phó theo policy |
-| **Refresh token rotation** | Cấp refresh token mới và vô hiệu bản trước sau khi dùng | `RT-1 → RT-2` | Bảo vệ chuỗi thay thế và xử lý reuse |
-| **Token reuse tại resource server** | Gửi lại access token trong nhiều API request hợp lệ | Gọi GET nhiều lần bằng bearer access token | Bình thường nếu token còn hiệu lực và đúng audience/scope |
+| **Retry** | Client actively tries again after an error or missing response | HTTP timeout requesting a token | Retry only per grant and error semantics; bounded attempts |
+| **Duplicate request** | Two requests with identical or nearly identical payloads | User clicks login twice | Client deduplicates; AS protects single-use credentials |
+| **Concurrent request** | Two requests arrive nearly simultaneously before either finishes | Two nodes both use the old refresh token | Client-side synchronization; AS atomic check/update |
+| **Idempotency** | Repeating an operation yields an effect equivalent to one execution | System supports a custom `Idempotency-Key` | Do not assume OAuth token endpoints support this by default |
+| **Replay** | Reusing a credential or proof to gain unauthorized privileges | Attacker re-exchanges a consumed authorization code | Deny; detect and respond per policy |
+| **Refresh token rotation** | Issuing a new refresh token and invalidating the previous one after use | `RT-1 → RT-2` | Protect the replacement chain and handle reuse |
+| **Token reuse at resource server** | Re-sending an access token across multiple valid API requests | Calling GET multiple times with a bearer access token | Normal as long as the token is valid and matches audience/scope |
 
-**Lặp request cấp token khác với lặp request dùng access token.** Bearer access token thông thường được sử dụng nhiều lần tới lúc hết hạn hoặc bị thu hồi; không áp yêu cầu “access token chỉ dùng một lần” cho toàn bộ OAuth nếu AS/RS không thiết kế như vậy.
+**Repeating a token issuance request differs from repeating API requests with an access token.** Normal bearer access tokens are used multiple times until expired or revoked; do not force a "single-use access token" rule across all of OAuth unless the AS/RS were specifically designed that way.
 
-### 2.1. “Cùng request” phải được định nghĩa cẩn thận
+### 2.1. "Same Request" Must Be Defined Carefully
 
-Hai token request có cùng `client_id` và `scope` chưa chắc là cùng **logical operation**: chúng có thể thuộc hai người dùng, hai tenant, hai audience, hai khóa DPoP hoặc hai phiên đăng nhập khác nhau.
+Two token requests sharing `client_id` and `scope` are not necessarily the same **logical operation**: they may belong to two different users, tenants, audiences, DPoP keys, or login sessions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Request A: issuer=AS-1, client=orders-worker, audience=inventory-api,
@@ -52,73 +52,73 @@ Request B: issuer=AS-1, client=orders-worker, audience=payments-api,
            scope=payments.read, grant=client_credentials
 ~~~
 
-Nếu cache/single-flight chỉ khóa theo `client_id`, client có thể dùng nhầm access token của `inventory-api` để gọi `payments-api`. Khóa đồng bộ/cache phải bao gồm **đủ ngữ cảnh xác thực và ủy quyền** để không trộn token.
+If caching/single-flight keys only on `client_id`, the client could mistakenly use an `inventory-api` access token to call `payments-api`. Synchronization/cache keys must include **sufficient authentication and authorization context** to avoid mixing tokens.
 
-## 3. Điều gì thực sự xảy ra tại token endpoint?
+## 3. What Actually Happens at the Token Endpoint?
 
-Một token request đi qua các bước logic: xác thực client khi cần, xác minh grant/credential, đánh giá chính sách, quyết định scope/audience/TTL, phát hành token và ghi trạng thái. Với grant có credential dùng một lần, **kiểm tra và tiêu thụ credential phải là một thao tác nguyên tử về mặt logic**.
+A token request traverses logical steps: authenticating the client when needed, validating the grant/credential, evaluating policy, deciding scope/audience/TTL, issuing tokens, and persisting state. For grants with single-use credentials, **checking and consuming the credential must be logically atomic**.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant C as Client
     participant AS as Authorization Server
-    participant S as Kho trạng thái token/grant
+    participant S as Token/Grant State Store
     C->>AS: POST /token
-    AS->>AS: Xác thực client, grant, audience và scope
-    AS->>S: Kiểm tra + cập nhật trạng thái grant nguyên tử
-    S-->>AS: Commit thành công
-    AS-->>C: Access token (+ refresh token nếu có)
-    Note over C,AS: Response có thể mất sau khi server đã commit
-    C->>AS: POST /token lại do timeout
-    AS->>S: Kiểm tra trạng thái đã cập nhật
-    S-->>AS: Credential đã dùng / bị thay thế
-    AS-->>C: Kết quả theo grant: reject hoặc xử lý idempotency riêng
+    AS->>AS: Authenticate client, verify grant, audience, and scope
+    AS->>S: Atomic grant state check + update
+    S-->>AS: Commit succeeds
+    AS-->>C: Access token (+ refresh token if applicable)
+    Note over C,AS: Response may be lost after server committed
+    C->>AS: Re-POST /token due to timeout
+    AS->>S: Check updated state
+    S-->>AS: Credential already used / replaced
+    AS-->>C: Outcome per grant: reject or custom idempotency handling
 ~~~
 
-Điểm khó là **client không thể biết chắc AS đã commit hay chưa chỉ dựa vào timeout**. Khi request POST thất bại do mạng, ba khả năng đều có thể tồn tại:
+The hard part is that **the client cannot tell from a timeout alone whether the AS committed**. When a POST request fails over the network, three possibilities exist:
 
-1. Request chưa tới AS.
-2. AS nhận request nhưng chưa hoàn tất hoặc đã rollback.
-3. AS đã commit, tạo token và gửi response nhưng response bị mất.
+1. The request never reached the AS.
+2. The AS received the request but did not finish or rolled back.
+3. The AS committed, minted tokens, and sent the response, yet the response was lost.
 
-Trường hợp 1 và 2 có thể cho phép client thử lại tùy grant; trường hợp 3 biến retry thành **sử dụng lại credential đã bị tiêu thụ** nếu đó là authorization code hoặc refresh token rotation.
+Cases 1 and 2 might permit client retries depending on the grant; case 3 turns a retry into **reusing an already-consumed credential** if it involves an authorization code or refresh token rotation.
 
-### 3.1. Idempotency của HTTP POST không phải thuộc tính mặc định của OAuth
+### 3.1. HTTP POST Idempotency Is Not an OAuth Default
 
-HTTP POST đến `/token` là một thao tác có thể **tạo trạng thái bảo mật mới**. OAuth 2.0 **không định nghĩa một `Idempotency-Key` chung** và cũng không yêu cầu token endpoint trả lại cùng token cho mọi POST trùng nội dung. Vì vậy:
+An HTTP POST to `/token` is an operation that can **create new security state**. OAuth 2.0 **does not define a universal `Idempotency-Key`** and does not require the token endpoint to return the identical token for duplicate POST payloads. Therefore:
 
-- Không coi response của hai token request giống nhau là bắt buộc.
-- Không retry tự động mọi HTTP 5xx/timeout một cách không giới hạn.
-- Không dùng trùng `authorization_code` hoặc refresh token đã rotate rồi yêu cầu AS “bỏ qua cảnh báo replay”.
-- Chỉ dùng cơ chế idempotency của một AS cụ thể nếu **AS thực sự công bố và bảo đảm** hợp đồng đó.
+- Do not assume two identical token requests must yield identical responses.
+- Do not automatically retry every HTTP 5xx/timeout indefinitely.
+- Do not reuse an `authorization_code` or rotated refresh token and ask the AS to "ignore replay alerts."
+- Rely on an AS's idempotency mechanism only if the **AS explicitly publishes and guarantees** that contract.
 
-## 4. Ma trận hành vi theo từng OAuth grant
+## 4. Behavior Matrix Across OAuth Grants
 
-| Loại request tại token endpoint | Credential có tính dùng một lần? | Khi gửi lần thứ hai | Hành vi client nên chọn |
+| Token Endpoint Request Type | Is the Credential Single-Use? | When Sent a Second Time | Recommended Client Behavior |
 | --- | --- | --- | --- |
-| `authorization_code` + PKCE | **Có:** authorization code phải single-use | Code đã dùng phải bị từ chối (`invalid_grant` thường gặp) | Không lặp vô hạn; xử lý kết quả callback và bắt đầu lại authorization flow nếu mất kết quả |
-| `refresh_token` **có rotation** | Bản refresh token cũ được thay sau lần dùng thành công | Reuse có thể kích hoạt phát hiện replay và revoke chuỗi token | Đồng bộ refresh; lưu cặp token mới nguyên tử; nếu trạng thái không rõ, xử lý theo policy AS |
-| `refresh_token` **không rotation** | Không nhất thiết là một lần; phụ thuộc AS | Có thể cấp nhiều access token mới nếu grant còn hợp lệ | Hạn chế đồng thời, bảo vệ refresh token, không tự giả định idempotent |
-| `client_credentials` | Client credential thường dùng được nhiều lần | AS có thể cấp thêm token độc lập | Cache token hợp lệ, single-flight và backoff khi có lỗi |
-| `urn:ietf:params:oauth:grant-type:token-exchange` | Phụ thuộc profile và loại subject token | Có thể tạo token mới; policy/credential một lần có thể thay đổi kết quả | Không mặc định subject token được replay; tuân theo STS/AS |
-| `urn:ietf:params:oauth:grant-type:device_code` | `device_code` dùng cho polling theo RFC 8628 | Poll nhiều lần có chủ đích khi chưa được chấp thuận | Tuân thủ `interval`, `authorization_pending`, `slow_down`; dừng khi thành công/hết hạn |
+| `authorization_code` + PKCE | **Yes:** authorization code must be single-use | Used code must be rejected (commonly `invalid_grant`) | Do not loop indefinitely; handle callback state and restart authorization flow if outcome lost |
+| `refresh_token` **with rotation** | Old refresh token is replaced after successful use | Reuse may trigger replay detection and revoke the token chain | Synchronize refreshes; store new token pair atomically; if state unknown, follow AS policy |
+| `refresh_token` **without rotation** | Not necessarily single-use; AS-dependent | May issue multiple new access tokens while grant remains valid | Limit concurrency, protect refresh token, do not assume idempotency |
+| `client_credentials` | Client credential is normally reusable | AS may issue another independent token | Cache valid tokens, single-flight, and back off on errors |
+| `urn:ietf:params:oauth:grant-type:token-exchange` | Depends on profile and subject token type | May mint a new token; one-time policies/credentials may alter result | Do not assume subject token is replayable; follow STS/AS rules |
+| `urn:ietf:params:oauth:grant-type:device_code` | `device_code` is used for polling per RFC 8628 | Deliberately polled multiple times prior to approval | Respect `interval`, `authorization_pending`, `slow_down`; stop on success/expiry |
 
-**Lưu ý phạm vi:** RFC 6749 yêu cầu authorization code chỉ dùng một lần; refresh-token rotation là biện pháp bảo vệ được tiêu chuẩn bảo mật OAuth khuyến nghị trong những điều kiện phù hợp và hiện diện ở nhiều AS, nhưng **không được mặc định mọi AS đều rotate**. Client phải biết hợp đồng AS đang sử dụng.
+**Scope note:** RFC 6749 requires authorization codes to be single-use; refresh-token rotation is a safeguard recommended by OAuth security standards under appropriate conditions and present in many ASs, yet **do not assume every AS rotates**. Clients must know the contract of the AS they integrate with.
 
-## 5. Authorization Code + PKCE: request lặp lại phải xử lý thế nào?
+## 5. Authorization Code + PKCE: How Must Repeated Requests Be Handled?
 
-Authorization Code flow có hai loại request: yêu cầu ủy quyền và yêu cầu đổi **authorization code** ở token endpoint. Một authorization code được ràng buộc với client, redirect URI và các điều kiện luồng như PKCE; nó phải có thời hạn ngắn và **không được dùng nhiều hơn một lần**.
+The Authorization Code flow involves two requests: the authorization request and exchanging the **authorization code** at the token endpoint. An authorization code is bound to the client, redirect URI, and flow conditions like PKCE; it must be short-lived and **never used more than once**.
 
-### 5.1. User tải lại callback hoặc hai thread cùng đổi code
+### 5.1. User Reloads Callback or Two Threads Exchange the Same Code
 
-Ví dụ callback:
+Example callback:
 
 ~~~text
 GET /callback?code=CODE-123&state=STATE-123
 ~~~
 
-Client gửi:
+Client sends:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -128,7 +128,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=authorization_code&code=CODE-123&client_id=web-client&redirect_uri=https%3A%2F%2Fclient.example.test%2Fcallback&code_verifier=<pkce-verifier>
 ~~~
 
-Nếu hai request token cùng mang `CODE-123`, AS phải bảo đảm **tối đa một lần đổi code thành công**. Hai node AS không thể cùng đọc trạng thái `UNUSED` rồi cùng phát token. Một cách triển khai là kiểm tra và chuyển trạng thái `UNUSED → CONSUMED` bằng transaction/CAS trong kho chia sẻ.
+If two token requests carry `CODE-123`, the AS must guarantee **at most one code exchange succeeds**. Two AS nodes must not both read `UNUSED` and both issue tokens. One implementation approach is checking and transitioning `UNUSED → CONSUMED` via a transaction/CAS in shared storage.
 
 ~~~mermaid
 sequenceDiagram
@@ -136,47 +136,47 @@ sequenceDiagram
     participant A as Callback handler A
     participant B as Callback handler B
     participant AS as AS / Token endpoint
-    participant DB as Kho authorization code
-    par Hai request cùng code
+    participant DB as Authorization code store
+    par Two requests with same code
         A->>AS: Redeem CODE-123
         B->>AS: Redeem CODE-123
     end
     AS->>DB: Atomic claim CODE-123
-    DB-->>AS: Chỉ một request nhận quyền claim
-    AS-->>A: Một request có thể nhận token
-    AS-->>B: Request còn lại bị từ chối
+    DB-->>AS: Only one request wins claim
+    AS-->>A: One request may receive tokens
+    AS-->>B: Remaining request is rejected
 ~~~
 
-Sơ đồ nhấn mạnh nguyên tắc **chỉ một winner**; trong thực tế request A hoặc B đều có thể là winner. Việc phát hành token và ghi trạng thái code cần phối hợp giao dịch để tránh trạng thái nửa chừng, đồng thời không đánh đổi single-use lấy khả năng trả response sau timeout.
+The diagram emphasizes the **single-winner** principle; in practice, either request A or B may win. Token issuance and code state updates must coordinate transactionally to avoid half-completed states, without trading single-use guarantees for response replay after timeouts.
 
-### 5.2. Nếu response đầu tiên bị mất thì sao?
+### 5.2. What If the First Response Is Lost?
 
-Trường hợp AS đã đổi code và cấp token nhưng client bị mất response, client không nên mong dùng lại code để nhận cùng token. RFC 6749 quy định code chỉ được dùng một lần; khi AS phát hiện code bị dùng nhiều lần, nó phải từ chối và **nên thu hồi token đã cấp dựa trên code đó nếu khả thi**.
+If the AS exchanged the code and issued tokens yet the client lost the response, the client should not expect reusing the code to return the same tokens. RFC 6749 specifies codes are single-use; when the AS detects multiple uses of a code, it must reject and **should revoke tokens already issued from that code if feasible**.
 
-Phía client:
+On the client side:
 
-1. Lưu một trạng thái xử lý callback theo phiên `state` và code, ngăn nhiều thread cùng gửi request.
-2. Khi nhận token thành công, **lưu kết quả phiên/token an toàn trước khi cho luồng callback hoàn thành**.
-3. Nếu callback bị gửi lần nữa sau khi đã xử lý thành công, dùng **trạng thái phiên đã lưu** để điều hướng người dùng, không POST lại cùng code.
-4. Nếu không có kết quả hợp lệ và code bị từ chối (`invalid_grant`), hủy transaction đăng nhập lỗi và **bắt đầu một authorization request mới** theo giao thức.
+1. Maintain callback-processing state keyed by session `state` and code, preventing multiple threads from firing requests simultaneously.
+2. Upon receiving tokens, **persist session/token state securely before letting the callback flow finish**.
+3. If the callback arrives again after already succeeding, redirect the user using the **saved session state** rather than re-POSTing the same code.
+4. If no valid result exists and the code is rejected (`invalid_grant`), abort the failed login transaction and **initiate a new authorization request** per protocol.
 
-Không ghi `code`, `code_verifier`, access token hoặc refresh token vào URL log, distributed trace và thông báo lỗi. `state` và PKCE bảo vệ những rủi ro khác (CSRF/code interception); chúng không tạo ra quyền dùng code nhiều lần.
+Never log `code`, `code_verifier`, access tokens, or refresh tokens in URL logs, distributed traces, or error messages. `state` and PKCE protect against different threats (CSRF/code interception); they do not confer multi-use rights on codes.
 
-### 5.3. Phía AS khi gặp code đã tiêu thụ
+### 5.3. AS Behavior When Seeing a Consumed Code
 
-AS cần từ chối mà không tiết lộ token đã cấp trước đó; phát hiện và ghi nhận reuse có kiểm soát. Khi phù hợp, thực hiện chính sách thu hồi các token đã phát hành từ code bị dùng nhiều lần theo RFC 6749. Cần phân biệt double-click hợp lệ và tấn công để hỗ trợ điều tra, **nhưng không nới yêu cầu single-use** chỉ để giảm lỗi người dùng.
+The AS must deny without revealing previously issued tokens; detect and record reuse in a controlled manner. When appropriate, execute a policy revoking tokens already issued from the reused code per RFC 6749. Distinguish benign double-clicks from attacks to aid investigation, **without relaxing the single-use rule** just to reduce user errors.
 
-## 6. Refresh token rotation: race condition nguy hiểm nhất
+## 6. Refresh Token Rotation: The Most Dangerous Race Condition
 
-Refresh token là credential cho phép client xin access token mới từ AS theo grant đã được cấp. Với **rotation**, AS cấp refresh token mới trong mỗi lần refresh hợp lệ, vô hiệu refresh token cũ, đồng thời ghi quan hệ giữa các token để phát hiện reuse.
+A refresh token is a credential allowing the client to request new access tokens from the AS under an issued grant. With **rotation**, the AS issues a new refresh token on each valid refresh, invalidates the old refresh token, and records token lineage to detect reuse.
 
 ~~~text
-Ban đầu:   access=A1, refresh=RT-1
-Refresh 1: dùng RT-1 → nhận access=A2, refresh=RT-2
-Refresh 2: dùng RT-2 → nhận access=A3, refresh=RT-3
+Initial:   access=A1, refresh=RT-1
+Refresh 1: use RT-1 → receive access=A2, refresh=RT-2
+Refresh 2: use RT-2 → receive access=A3, refresh=RT-3
 ~~~
 
-Nếu hai request đồng thời sử dụng `RT-1`:
+If two concurrent requests both use `RT-1`:
 
 ~~~mermaid
 sequenceDiagram
@@ -186,45 +186,45 @@ sequenceDiagram
     participant AS as Authorization Server
     A->>AS: refresh_token=RT-1
     B->>AS: refresh_token=RT-1
-    AS->>AS: Đổi RT-1 → RT-2 (atomic)
+    AS->>AS: Rotate RT-1 → RT-2 (atomic)
     AS-->>A: access=A2, refresh=RT-2
-    AS->>AS: Phát hiện RT-1 đã sử dụng
+    AS->>AS: Detect RT-1 already consumed
     AS-->>B: invalid_grant / replay handling
-    Note over A,B: Tùy policy AS, reuse có thể ảnh hưởng cả RT-2
+    Note over A,B: Depending on AS policy, reuse may affect RT-2 as well
 ~~~
 
-Ở một số AS, request thứ hai bị coi là reuse đáng ngờ và có thể dẫn đến **thu hồi refresh token đang hoạt động hoặc cả token family**. Tại AS khác, phản hồi có thể khác hoặc có khoảng dung sai rất ngắn được thiết kế riêng. **Không có một hành vi rotation/replay duy nhất mà mọi nhà cung cấp OAuth bắt buộc trả về cho mọi race.**
+At some ASs, the second request is flagged as suspicious reuse and can trigger **revoking the active refresh token or the entire token family**. At other ASs, responses may differ or include a purposefully designed very short tolerance window. **There is no single mandatory rotation/replay behavior across all OAuth providers for every race.**
 
-### 6.1. Phân biệt ba nguy cơ khi refresh đồng thời
+### 6.1. Distinguishing Three Risks in Concurrent Refreshes
 
-1. **Refresh reuse:** Cả hai request dùng RT cũ; AS có thể kích hoạt phát hiện replay.
-2. **Lost update ở client:** Request A lưu RT mới, nhưng request B ghi đè bằng token cũ hoặc response đến sau.
-3. **Cross-session/tenant mix-up:** Cache hoặc lock chỉ khóa theo client ID khiến token của user A ghi đè token của user B.
+1. **Refresh reuse:** Both requests submit the old RT; the AS may trigger replay detection.
+2. **Client-side lost update:** Request A saves the new RT, yet Request B overwrites it with an older token or stale response arriving later.
+3. **Cross-session/tenant mix-up:** A cache or lock keyed solely by client ID lets user A's token overwrite user B's token.
 
-Mỗi nguy cơ cần cơ chế riêng: AS rotation với trạng thái nguyên tử, client **single-flight**, và token store có version/CAS theo đúng session/subject/audience.
+Each risk requires its own control: AS rotation with atomic state, client **single-flight**, and versioned/CAS token storage scoped to the exact session/subject/audience.
 
-### 6.2. Client nên đồng bộ thế nào?
+### 6.2. How Should Clients Coordinate?
 
-Trong **một process**, các request cần refresh cho cùng một phiên nên dùng **single-flight**: chỉ một tác vụ gọi token endpoint, các tác vụ còn lại chờ **cùng kết quả** thay vì gửi request mới.
+Within **one process**, requests needing a refresh for the same session should use **single-flight**: only one task calls the token endpoint while other callers wait on the **same result** instead of firing new requests.
 
-Trong **nhiều process hoặc nhiều Pod**, khóa trong memory không đủ. Có thể sử dụng distributed coordination theo user/session/grant, hoặc cơ chế token store với version/CAS và lock/fencing được thiết kế chắc chắn.
+Across **multiple processes or Pods**, in-memory locks are insufficient. Use distributed coordination scoped by user/session/grant, or a token store with version/CAS and solidly designed locks/fencing.
 
-Quy trình:
+Workflow:
 
-1. Đọc bản ghi token trong kho an toàn, gồm `access_token`, `refresh_token`, `expires_at` và `version`.
-2. Nếu access token còn hiệu lực đủ lâu, sử dụng luôn.
-3. Nếu sắp hết hạn, cố lấy quyền refresh cho **đúng grant/session**, rồi đọc lại bản ghi.
-4. Nếu một instance khác đã hoàn tất refresh, dùng bản ghi mới; **không gửi RT cũ**.
-5. Nếu mình là worker refresh, gọi AS đúng một lần theo policy; khi thành công, lưu **access token và refresh token mới như một cặp** với điều kiện version phù hợp.
-6. Phát tín hiệu/hoàn tất tác vụ để các request còn lại dùng bản ghi mới. Khi lỗi `invalid_grant`, không thử RT cũ nhiều lần.
+1. Read the token record from secure storage, including `access_token`, `refresh_token`, `expires_at`, and `version`.
+2. If the access token still has plenty of lifetime left, use it directly.
+3. If nearing expiration, acquire refresh coordination for the **matching grant/session**, then re-read the record.
+4. If another instance already completed the refresh, use the new record; **never send the old RT**.
+5. If this instance is the refresh worker, call the AS once per policy; upon success, save **the new access token and refresh token as a pair** conditional on the matching version.
+6. Signal completion so waiting requests use the new record. On `invalid_grant`, do not keep retrying the old RT.
 
-Không dùng lock hết TTL quá sớm rồi cho worker khác refresh khi request đầu vẫn đang chờ. Với distributed lock, cần xử lý lease/fencing, thời gian chết node và recovery khi tiến trình mất response để không tạo hai tác vụ cùng dùng RT cũ.
+Never let a lock expire too early and allow another worker to refresh while the first request is still in flight. With distributed locks, handle leases/fencing, node crashes, and recovery when responses drop so two tasks never submit the old RT.
 
-### 6.3. Race ở phía AS vẫn phải được xử lý
+### 6.3. Races on the AS Side Must Still Be Handled
 
-Dù client triển khai single-flight, AS vẫn phải bảo vệ token state bằng phép kiểm tra/cập nhật nguyên tử trên **các node AS**. Không dựa vào việc “client chuẩn sẽ không bao giờ gửi hai lần”: attacker hoặc retry từ proxy luôn có thể tạo cạnh tranh.
+Even if clients implement single-flight, the AS must protect token state with atomic checks/updates across **all AS nodes**. Never assume "well-behaved clients will never send twice": attackers or proxy retries can always induce races.
 
-Một update có điều kiện mang ý nghĩa:
+Meaningful conditional update:
 
 ~~~text
 UPDATE refresh_tokens
@@ -235,23 +235,23 @@ WHERE token_id = :id
   AND expires_at > :now
 RETURNING family_id;
 
-Nếu không update được đúng 1 bản ghi: từ chối theo replay policy.
-Nếu thành công: phát hành và commit token thay thế như một transaction.
+If not exactly 1 row updated: deny per replay policy.
+If succeeded: issue and commit replacement token transactionally.
 ~~~
 
-Đây là **pseudo-SQL** để diễn tả yêu cầu single-winner, không phải cấu trúc schema bắt buộc. Việc cập nhật token cũ, tạo token mới, ghi token family và bảo đảm nhất quán khi crash cần được thiết kế chung theo storage architecture. Chỉ có câu UPDATE đơn lẻ chưa đủ bảo đảm an toàn nếu issuance ở bước khác không được commit nhất quán.
+This is **pseudo-SQL** illustrating the single-winner requirement, not a mandatory schema. Updating the old token, creating the new token, recording token family lineage, and ensuring crash consistency must be designed holistically for your storage architecture. A bare `UPDATE` alone is unsafe if issuance in another step is not committed consistently.
 
-### 6.4. “Grace period” có giải quyết được retry không?
+### 6.4. Does a "Grace Period" Solve Retries?
 
-Một số AS cung cấp cơ chế **reuse interval/overlap** rất ngắn để giảm lỗi khi client mất response hoặc có concurrent refresh. Đây là **lựa chọn triển khai riêng**, không phải quy tắc OAuth phổ quát. Nếu nới quá rộng, attacker có RT cũ có thêm thời gian đổi token; nếu trả lại token đã cấp, AS cần ràng buộc request đúng client/sender, ngữ cảnh grant, idempotency key và chính sách bảo mật.
+Some ASs offer a very short **reuse interval/overlap** to reduce failures when clients lose responses or refresh concurrently. This is a **provider-specific implementation choice**, not a universal OAuth rule. If widened too far, an attacker holding an old RT gains extra time to exchange it; if returning previously issued tokens, the AS must bind the request to the right client/sender, grant context, idempotency key, and security policy.
 
-Đội phát triển phải cân nhắc mục tiêu UX với yêu cầu replay detection và biết rõ AS đang làm gì. **Không tự thêm grace period không được chứng minh an toàn** và không vô hiệu hóa reuse detection chỉ để che lỗi refresh race ở client.
+Development teams must weigh UX goals against replay detection requirements and clearly understand what their AS does. **Do not invent unproven grace periods** and do not disable reuse detection just to mask client-side refresh race bugs.
 
-## 7. Client Credentials: tránh phát hành token không cần thiết
+## 7. Client Credentials: Avoiding Unnecessary Token Issuance
 
-Grant `client_credentials` thường dành cho confidential client hoặc machine identity truy cập API bằng quyền của chính client. Khác authorization code, credential của client **không phải bằng chứng dùng một lần**: client được phép xác thực lại để xin access token khi cần.
+The `client_credentials` grant is typically for confidential clients or machine identities accessing APIs under their own permissions. Unlike authorization codes, client credentials **are not single-use proofs**: the client is allowed to re-authenticate for access tokens whenever needed.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -262,11 +262,11 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=inventory.read
 ~~~
 
-Nếu client POST hai lần gần nhau, AS **có thể cấp hai access token khác nhau**, với `jti`, `iat`, `exp` hoặc bytes JWT khác nhau. Đây không tự động là lỗ hổng replay. Nhưng gửi request không cần thiết làm tăng tải và số token còn hiệu lực, khiến giám sát, thu hồi và giới hạn tần suất khó hơn.
+If a client POSTs twice in rapid succession, the AS **may issue two distinct access tokens**, with different `jti`, `iat`, `exp`, or JWT bytes. This is not automatically a replay vulnerability. Yet firing unnecessary requests increases load and the number of active tokens, making monitoring, revocation, and rate limiting harder.
 
-### 7.1. Cache access token theo đúng ngữ cảnh
+### 7.1. Caching Access Tokens Under the Right Context
 
-Với `orders-worker` chỉ gọi `inventory-api`, client có thể cache access token theo khóa logic:
+For `orders-worker` calling only `inventory-api`, the client can cache access tokens under a logical key:
 
 ~~~text
 (
@@ -280,86 +280,86 @@ Với `orders-worker` chỉ gọi `inventory-api`, client có thể cache access
 )
 ~~~
 
-Đây là gợi ý các chiều phân biệt; khóa thực tế phụ thuộc framework/token profile. **Không** cache access token của Alice rồi trả cho Bob chỉ vì cùng scope. Không dùng token `aud=inventory-api` cho `payments-api`. Với DPoP/mTLS, token có thể gắn với một khóa/chứng chỉ cụ thể nên cache phải phân vùng theo danh tính khóa tương ứng.
+These are suggested distinguishing dimensions; actual keys depend on the framework/token profile. **Never** cache Alice's access token and hand it to Bob merely because the scope matches. Never use an `aud=inventory-api` token for `payments-api`. With DPoP/mTLS, tokens may bind to a specific key/certificate, so caches must partition by that key identity.
 
-Nên tái sử dụng access token còn hiệu lực và đúng resource, có khoảng dự phòng nhỏ trước `exp`, rồi **một tác vụ** lấy token mới. Không mặc định client credentials grant có refresh token: RFC 6749 quy định refresh token **SHOULD NOT** được cấp trong phản hồi grant này; client có thể xác thực lại bằng credential của nó.
+Reuse valid tokens matching the resource with a small safety buffer before `exp`, letting **a single task** fetch a fresh token. Do not assume `client_credentials` returns refresh tokens: RFC 6749 specifies refresh tokens **SHOULD NOT** be issued in this grant; the client can re-authenticate using its own credentials.
 
-### 7.2. Single-flight cho nhiều request đồng thời
+### 7.2. Single-Flight for Concurrent Requests
 
-Giả sử 100 request tới `orders-worker` ngay khi token đã hết hạn. Nếu mỗi thread đều POST `client_credentials`, AS có thể phải xử lý 100 lần xác thực, ký JWT và ghi audit. Single-flight gộp các lời gọi **cùng mục đích cấp token**:
+Suppose 100 requests hit `orders-worker` right as the token expires. If every thread POSTs `client_credentials`, the AS handles 100 authentications, JWT signings, and audit writes. Single-flight coalesces calls sharing the **same token issuance goal**:
 
 ~~~mermaid
 flowchart TD
-    A["100 request cần access token"] --> B{"Có token cache còn hiệu lực?"}
-    B -->|"Có"| C["Dùng token đã cache"]
-    B -->|"Không"| D{"Đã có request lấy token đang chạy?"}
-    D -->|"Có"| E["Chờ cùng kết quả, không POST thêm"]
-    D -->|"Không"| F["Một worker POST /token"]
-    F --> G{"Thành công?"}
-    G -->|"Có"| H["Lưu token + expires_at đúng key"]
+    A["100 requests need access token"] --> B{"Valid cached token exists?"}
+    B -->|"Yes"| C["Use cached token"]
+    B -->|"No"| D{"Token fetch already in flight?"}
+    D -->|"Yes"| E["Await same result; do not POST again"]
+    D -->|"No"| F["One worker POSTs /token"]
+    F --> G{"Succeeded?"}
+    G -->|"Yes"| H["Cache token + expires_at under exact key"]
     H --> E
-    G -->|"Lỗi"| I["Phân loại lỗi và backoff có giới hạn"]
+    G -->|"Error"| I["Classify error and bounded backoff"]
 ~~~
 
-Single-flight giảm tải và trùng lặp **ở phía client**. Nó không thay thế giới hạn tần suất và chính sách bảo mật **ở AS**.
+Single-flight reduces load and duplication **on the client side**. It does not replace rate limiting and security policies **at the AS**.
 
-## 8. Khi nào được retry một token request?
+## 8. When Is Retrying a Token Request Allowed?
 
-“Retry tất cả lỗi HTTP” là chính sách nguy hiểm, đặc biệt với credential dùng một lần. Nên phân loại theo **loại grant**, **kết quả HTTP/OAuth** và **khả năng request đầu đã commit**.
+"Retry all HTTP errors" is a dangerous policy, especially with single-use credentials. Classify by **grant type**, **HTTP/OAuth outcome**, and **whether the first request may have committed**.
 
-| Kết quả hoặc sự cố | Ý nghĩa có thể có | Hướng xử lý |
+| Outcome or Failure | Possible Meaning | Handling Direction |
 | --- | --- | --- |
-| `200 OK` với response hợp lệ | Request cấp token thành công | Lưu token/cặp token mới an toàn, không tự gửi lại |
-| `invalid_client` hoặc `401` vì client authentication | Client secret/assertion/chứng chỉ không hợp lệ | Sửa cấu hình/credential; không retry liên tục cùng credential |
-| `invalid_grant` với authorization code | Code hết hạn, đã dùng, sai redirect/PKCE hoặc không hợp lệ | Không lặp cùng code; xử lý phiên và bắt đầu authorization flow mới khi phù hợp |
-| `invalid_grant` với refresh token | Refresh token hết hạn, thu hồi, bị rotate hoặc không hợp lệ | Ngừng dùng token đó; tuân thủ chính sách re-auth/recovery của AS |
-| `invalid_scope`/`unauthorized_client` | Không đủ quyền xin scope/grant này | Sửa request/quyền bằng luồng hợp lệ; không backoff rồi thử mãi |
-| `429 Too Many Requests` | Bị rate limit | Tôn trọng `Retry-After` khi có, giảm concurrency; chỉ retry nếu an toàn theo grant |
-| `503`, một số `5xx` | AS gặp sự cố hoặc proxy lỗi | Backoff và theo dõi; **kết quả cấp token vẫn có thể không rõ** |
-| Timeout trước khi chắc chắn gửi request | Có thể AS chưa nhận, nhưng client không nên tự kết luận | Chỉ retry theo bảo đảm transport và grant |
-| Timeout/connection reset sau khi gửi POST | AS có thể đã commit, response bị mất | Xem là **unknown outcome**; không retry mù quáng với credential single-use |
-| JSON response thiếu field hoặc không xác thực TLS | Không có kết quả đáng tin | Không sử dụng token; ghi lỗi an toàn và áp dụng recovery tương ứng |
+| `200 OK` with valid response | Token request succeeded | Persist token/token pair safely; never auto-resend |
+| `invalid_client` or `401` on client authentication | Invalid client secret/assertion/cert | Fix configuration/credential; never continuously retry same credential |
+| `invalid_grant` with authorization code | Expired, used, wrong redirect/PKCE, or invalid code | Never repeat same code; handle session and start new authorization flow when appropriate |
+| `invalid_grant` with refresh token | Expired, revoked, rotated, or invalid refresh token | Stop using that token; follow AS re-auth/recovery policy |
+| `invalid_scope`/`unauthorized_client` | Lacks permission for requested scope/grant | Fix request/permissions via valid flow; never back off and retry forever |
+| `429 Too Many Requests` | Rate limited | Respect `Retry-After` if present, reduce concurrency; retry only if safe for grant |
+| `503`, some `5xx` | AS outage or proxy failure | Back off and monitor; **issuance outcome may still be unknown** |
+| Timeout before request definitely sent | AS may not have received it, yet client cannot assume | Retry only per transport guarantees and grant |
+| Timeout/connection reset after sending POST | AS may have committed and response was lost | Treat as **unknown outcome**; never blindly retry single-use credentials |
+| Malformed JSON response or TLS verification failure | No trustworthy result | Discard; log error safely and apply appropriate recovery |
 
-`429` và header `Retry-After` là cơ chế HTTP phổ biến, **không phải mã lỗi OAuth bắt buộc** của token endpoint. Client phải tuân thủ hợp đồng nhà cung cấp và giới hạn số lần retry. Việc máy chủ trả `500` không tự chứng minh phát hành token đã rollback.
+`429` and the `Retry-After` header are common HTTP mechanisms, **not mandatory OAuth error codes** for the token endpoint. Clients must follow provider contracts and cap retry counts. A server returning `500` does not prove token issuance rolled back.
 
-### 8.1. Retry policy theo grant
+### 8.1. Retry Policy per Grant
 
-**Với client credentials:**
+**For client credentials:**
 
-- Nếu request thất bại tạm thời, retry số lần ít với exponential backoff, jitter và tổng thời gian chờ tối đa.
-- Cache kết quả khi thành công và phân phối cho các request chờ cùng token.
-- Kiểm tra lại `aud`, `scope`, `expires_in` và policy trước khi dùng; AS có thể cấp scope hẹp hơn yêu cầu.
+- On transient failures, retry a small number of times with exponential backoff, jitter, and a total deadline.
+- Cache results on success and share with concurrent callers waiting on the same token.
+- Re-check `aud`, `scope`, `expires_in`, and policy before use; the AS may issue narrower scopes than requested.
 
-**Với authorization code:**
+**For authorization code:**
 
-- Bảo vệ callback khỏi double-submit và cố gắng một lần đổi code theo transaction.
-- Nếu kết quả bị mất, không kỳ vọng lặp code sẽ trả cùng token.
-- Nếu nhận `invalid_grant` hoặc mất trạng thái, hủy transaction lỗi và hướng người dùng thực hiện lại authorization.
-- Chỉ dùng recovery/idempotency đặc thù nếu AS có cơ chế được thiết kế, công bố và không phá single-use.
+- Guard callbacks against double-submit and attempt code exchange once per transaction.
+- If the outcome is lost, never expect repeating the code to return the same tokens.
+- If receiving `invalid_grant` or losing state, abort the failed transaction and guide the user to re-authorize.
+- Use custom recovery/idempotency only if the AS documents, supports, and guarantees it without breaking single-use.
 
-**Với refresh token rotation:**
+**For refresh token rotation:**
 
-- Trước hết loại bỏ concurrent refresh bằng single-flight/distributed coordination.
-- Nếu request đầu có unknown outcome, **không** cho mọi worker retry với refresh token cũ.
-- Nếu token store đã nhận refresh token mới từ worker khác, tiếp tục dùng bản mới.
-- Nếu không thể khôi phục trạng thái, xử lý theo cơ chế của AS, thường yêu cầu đăng nhập lại hoặc cấp quyền mới; không vô hiệu reuse detection một cách tùy tiện.
+- First eliminate concurrent refreshes via single-flight/distributed coordination.
+- If the first request has an unknown outcome, **never** let every worker retry with the old refresh token.
+- If the token store already received a newer refresh token from another worker, adopt the new one.
+- If state cannot be recovered, follow AS procedures—typically requiring re-login or re-authorization; never arbitrarily disable reuse detection.
 
-### 8.2. Exponential backoff và jitter
+### 8.2. Exponential Backoff and Jitter
 
-Ví dụ với request **được phép retry theo grant**:
+Example for requests **permitted to retry per grant**:
 
 ~~~text
-attempt 1: gọi token endpoint
-attempt 2: chờ khoảng 200-500 ms ngẫu nhiên
-attempt 3: chờ khoảng 500-1000 ms ngẫu nhiên
-stop: hết giới hạn số lần hoặc deadline tổng thể
+attempt 1: call token endpoint
+attempt 2: wait random ~200-500 ms
+attempt 3: wait random ~500-1000 ms
+stop: max attempts or overall deadline reached
 ~~~
 
-Các giá trị chỉ minh họa, cần dựa trên quota AS và SLA của ứng dụng. Jitter làm giảm **thundering herd** khi hàng nghìn instance cùng gặp AS outage. Không retry vô hạn, không bỏ qua rate limit, và không gửi credential nhạy cảm vào logs khi ghi retry diagnostics.
+Values are illustrative; tune to AS quotas and app SLAs. Jitter mitigates **thundering herds** when thousands of instances hit an AS outage simultaneously. Never retry endlessly, never ignore rate limits, and never dump sensitive credentials into retry diagnostic logs.
 
-## 9. Idempotency-Key: chỉ dùng khi AS hỗ trợ rõ ràng
+## 9. `Idempotency-Key`: Use Only When Explicitly Supported by the AS
 
-Một số hệ thống đưa vào cơ chế idempotency riêng, ví dụ:
+Some systems introduce custom idempotency mechanisms, e.g.:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -370,69 +370,69 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=inventory.read
 ~~~
 
-Đây là **header giả định của một API có hợp đồng mở rộng**, không phải header bắt buộc hay tiêu chuẩn chung của OAuth 2.0 token endpoint. Nếu AS bỏ qua header, hai POST vẫn có thể tạo hai token khác nhau.
+This is a **hypothetical header of an extended API contract**, not a mandatory or universal standard header for OAuth 2.0 token endpoints. If the AS ignores the header, two POSTs can still mint two distinct tokens.
 
-### 9.1. Nếu thiết kế idempotency cho token issuance
+### 9.1. Designing Idempotency for Token Issuance
 
-Một triển khai có chủ đích cần:
+An intentional implementation must:
 
-1. **Ràng buộc key với client đã xác thực:** Không để client A tra lại kết quả token của client B bằng một key đoán được.
-2. **Ràng buộc key với request fingerprint:** Phân biệt grant type, token endpoint/issuer, resource/audience, scope, subject/grant, token binding và những tham số quan trọng khác.
-3. **Tạo key đủ ngẫu nhiên, giới hạn TTL:** Không dùng một key cố định suốt vòng đời client.
-4. **Ghi nhận request đang xử lý nguyên tử:** Hai request cùng key phải chỉ có một thao tác phát hành được commit; request khác có thể nhận kết quả đã lưu hoặc trạng thái “đang xử lý” theo hợp đồng.
-5. **Bảo vệ cached response:** Nếu lưu lại access/refresh token để trả cùng kết quả, phải mã hóa, giới hạn quyền đọc, thời hạn lưu và ràng buộc chặt client/session.
-6. **Không làm vô hiệu quy tắc single-use:** Authorization code và refresh-token rotation không thể được mở rộng thành “cứ gửi lại sẽ được token” nếu phá bảo đảm ngăn replay.
-7. **Kiểm tra key tái sử dụng với request khác:** Cùng key nhưng payload/binding khác phải bị từ chối, không trả token của request đầu.
+1. **Bind key to authenticated client:** Never let client A retrieve client B's token outcome via a guessable key.
+2. **Bind key to request fingerprint:** Distinguish grant type, token endpoint/issuer, resource/audience, scope, subject/grant, token binding, and other critical parameters.
+3. **Generate high-entropy keys with bounded TTL:** Never reuse a static key over the client's lifetime.
+4. **Record in-progress requests atomically:** Two requests sharing a key must commit at most one issuance; the other receives the stored result or an "in-progress" status per contract.
+5. **Protect cached responses:** If storing access/refresh tokens to replay identical responses, encrypt them, restrict read access, limit retention, and bind strictly to client/session.
+6. **Never weaken single-use guarantees:** Authorization codes and refresh-token rotation cannot become "keep resending to get tokens" in ways that break replay prevention.
+7. **Reject key reuse with mismatched requests:** Same key with different payload/binding must fail, never returning the first request's token.
 
-Ở nơi nhạy cảm, trả lại response token lần trước đồng nghĩa **tiết lộ credential lần nữa**. Vì vậy idempotency không đơn thuần là cache HTTP response; nó là quyết định bảo mật phải được AS chứng minh cho đúng grant/client/session và phải có khả năng thu hồi khi cần.
+In sensitive contexts, re-returning a prior token response means **re-exposing credentials**. Idempotency is therefore not just HTTP response caching; it is a security decision the AS must enforce for the right grant/client/session, with revocation capability when needed.
 
-### 9.2. Idempotency key khác replay nonce
+### 9.2. Idempotency Key Differs From Replay Nonce
 
-| Thuộc tính | Idempotency key (nếu AS hỗ trợ) | `jti`/nonce chống replay |
+| Property | Idempotency Key (if AS supports) | Anti-Replay `jti`/Nonce |
 | --- | --- | --- |
-| Mục tiêu | Nhận diện cùng logical operation để tránh hiệu ứng lặp | Phát hiện bằng chứng xác thực/proof bị phát lại |
-| Nơi sử dụng | Thường ở API/AS theo hợp đồng riêng | JWT client assertion, DPoP proof hoặc cơ chế có quy định |
-| Khi thấy lại | Có thể trả kết quả cũ, in-progress hoặc conflict | Thường từ chối proof/credential đã dùng, theo profile |
-| Có quyền thay đổi single-use code/RT? | Không tự động | Không; phải tuân thủ rule của credential |
+| Goal | Identify the same logical operation to avoid duplicate side effects | Detect replayed authentication proofs |
+| Where used | Typically API/AS per custom contract | JWT client assertions, DPoP proofs, or specified mechanisms |
+| When seen again | May return prior result, in-progress, or conflict | Normally rejects already-used proof/credential per profile |
+| Can alter single-use code/RT rules? | Not automatically | No; must obey credential rules |
 
-Không lấy `jti` của JWT rồi dùng làm idempotency key chung; hai trường có **ngữ nghĩa khác nhau**. Với DPoP, proof mới cho request mới cần thỏa quy định `htu`, `htm`, `iat`, `jti`, nonce/`ath` tương ứng. Khi token endpoint và client dùng DPoP, phải giữ ràng buộc của access token với khóa DPoP; không cache và trả token ràng buộc khóa cho một client/key khác.
+Do not repurpose a JWT's `jti` as a generic idempotency key; the two fields carry **different semantics**. With DPoP, a new proof for a new request must satisfy `htu`, `htm`, `iat`, `jti`, and nonce/`ath` rules. When token endpoints and clients use DPoP, preserve the access token's binding to its DPoP key; never cache and return a key-bound token to another client/key.
 
-## 10. Phía authorization server: trạng thái nguyên tử và phòng chống replay
+## 10. Authorization Server Side: Atomic State and Replay Prevention
 
-Một AS an toàn phải đưa ra **kết quả nhất quán** ngay cả khi nhiều node nhận cùng credential đồng thời.
+A secure AS must produce **consistent results** even when multiple nodes receive the same credential simultaneously.
 
-### 10.1. Mô hình trạng thái cho credential dùng một lần
+### 10.1. State Machine for Single-Use Credentials
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ISSUED
-    ISSUED --> CONSUMED: Redeem thành công (atomic)
-    ISSUED --> EXPIRED: Quá hạn
-    ISSUED --> REVOKED: Thu hồi
-    CONSUMED --> REPLAY_DETECTED: Lại dùng credential cũ
+    ISSUED --> CONSUMED: Successful redeem (atomic)
+    ISSUED --> EXPIRED: Expired
+    ISSUED --> REVOKED: Revoked
+    CONSUMED --> REPLAY_DETECTED: Old credential reused
     EXPIRED --> [*]
     REVOKED --> [*]
     REPLAY_DETECTED --> [*]
 ~~~
 
-Đây là mô hình logic cho authorization code hoặc refresh token **được thiết kế single-use**. Một refresh token không rotate sẽ có vòng đời khác; token exchange hay device polling có state machine riêng. Các trạng thái nội bộ có thể khác nhau, nhưng trạng thái đã tiêu thụ không được tự hồi sinh do retry.
+This is a logical model for **single-use** authorization codes or refresh tokens. Non-rotating refresh tokens have a different lifecycle; token exchange or device polling has its own state machine. Internal state names may vary, yet a consumed state must never resurrect on retry.
 
-AS cần:
+The AS needs:
 
-- **Kiểm tra binding:** Client ID và client authentication, redirect URI/PKCE cho authorization code, audience/resource, scope, session và sender-constrained key khi có.
-- **Atomicity:** Chỉ một request được tiêu thụ authorization code hoặc RT cũ; bảo vệ trên toàn cụm AS, không chỉ khóa trong JVM.
-- **Consistent storage:** Ghi trạng thái code/RT, quan hệ token family và metadata phát hành đủ để phục hồi hoặc từ chối nhất quán sau crash.
-- **Expiry/revocation:** Loại bỏ grant quá hạn, đã bị revoke và token bị dùng sai mục đích.
-- **Rate limiting:** Giới hạn tốc độ theo client, IP hoặc risk signals phù hợp, nhưng tránh thiết kế làm nghẽn toàn hệ thống chỉ vì một client lỗi.
-- **Security telemetry:** Ghi sự kiện replay, client ID, grant type, outcome, correlation ID; không lưu raw code, refresh token, private key hoặc access token trong log.
+- **Binding checks:** Client ID and client authentication, redirect URI/PKCE for authorization codes, audience/resource, scope, session, and sender-constrained keys where present.
+- **Atomicity:** Only one request may consume an authorization code or old RT; enforce cluster-wide across AS nodes, not just JVM-local locks.
+- **Consistent storage:** Persist code/RT state, token family lineage, and issuance metadata sufficiently to recover or reject consistently after crashes.
+- **Expiry/revocation:** Reject expired grants, revoked tokens, and misused tokens.
+- **Rate limiting:** Throttle by client, IP, or appropriate risk signals without letting one misbehaving client starve the entire system.
+- **Security telemetry:** Log replay events, client ID, grant type, outcome, and correlation ID; never log raw codes, refresh tokens, private keys, or access tokens.
 
-### 10.2. Hash/fingerprint token trong kho
+### 10.2. Storing Token Hashes/Fingerprints
 
-AS có thể lưu **hash hoặc HMAC fingerprint** của authorization code/refresh token đủ ngẫu nhiên thay vì raw credential trong bảng tra cứu, tùy token design và yêu cầu vận hành. Điều này giảm nguy cơ nếu chỉ cơ sở dữ liệu trạng thái bị lộ; với token giá trị entropy thấp hoặc cần bảo vệ chống dò ngoại tuyến, phải dùng cơ chế lưu phù hợp. Không đưa hash/fingerprint đó ra ngoài như một secret dùng gọi API.
+The AS can store a **hash or HMAC fingerprint** of high-entropy authorization codes/refresh tokens rather than raw credentials in lookup tables, depending on token design and operational needs. This reduces exposure if only the state database leaks; for lower-entropy tokens or offline-guessing defense, choose appropriate storage mechanisms. Never expose that hash/fingerprint externally as an API-usable secret.
 
-### 10.3. Atomic consume và cấp token trong một hệ thống phân tán
+### 10.3. Atomic Consume and Issuance in a Distributed System
 
-Ví dụ pseudo-code:
+Conceptual pseudocode:
 
 ~~~text
 redeemAuthorizationCode(code, client, redirect, pkce):
@@ -451,19 +451,19 @@ redeemAuthorizationCode(code, client, redirect, pkce):
     return securelySerializedTokenResponse()
 ~~~
 
-Đây là mô hình khái niệm. Với JWT tự chứa, việc tạo bytes ký số có thể xảy ra trong hoặc ngoài transaction tùy kiến trúc; AS phải thiết kế **điểm commit phát hành** và quy trình recovery rõ ràng để không có hai winner hay trạng thái grant mâu thuẫn. Không thể chỉ dùng `synchronized` trên một node nếu token endpoint được scale ngang.
+This is a conceptual model. With self-contained JWTs, generating signature bytes may occur inside or outside the transaction depending on architecture; the AS must clearly design the **issuance commit point** and recovery flow so no two winners or conflicting grant states occur. `synchronized` on a single node is useless when the token endpoint scales horizontally.
 
-### 10.4. Khi phát hiện reuse refresh token
+### 10.4. When Refresh Token Reuse Is Detected
 
-AS cần xác định chính sách phát hiện replay dựa trên mô hình rotation, family, sender constraint và threat model. Khi phát hiện RT cũ bị dùng lại sau rotation, AS có thể revoke RT đang hoạt động trong family vì không thể chắc chắn bên nào là client thật; các access token đã cấp có thể tiếp tục tồn tại đến `exp` nếu không có cơ chế thu hồi tương ứng. Ghi sự kiện bảo mật và yêu cầu client đăng nhập/cấp quyền lại khi cần.
+The AS must define its replay detection policy based on rotation, family tracking, sender constraints, and threat model. When an already-rotated RT is presented again, the AS can revoke the active RT in that family because it cannot tell which side is the legitimate client; already-issued access tokens may continue working until `exp` unless an additional revocation mechanism exists. Record a security event and require the client to re-login/re-authorize when needed.
 
-Phải tránh **báo động giả do chính client gây ra**: một frontend gửi ba refresh request song song có thể tự làm hỏng phiên. Điều đó không có nghĩa nên bỏ rotation, mà nghĩa client phải đồng bộ và AS cần công bố rõ failure/recovery semantics.
+Avoid **self-inflicted false alarms**: a frontend sending three parallel refresh requests can break its own session. That does not mean abandoning rotation; it means clients must synchronize and the AS must clearly document failure/recovery semantics.
 
-## 11. Client-side coordination với Java/Spring
+## 11. Client-Side Coordination With Java/Spring
 
-### 11.1. Tránh tự tạo token request ở mỗi HTTP call
+### 11.1. Avoid Issuing a Token Request per HTTP Call
 
-Với Spring Security OAuth2 Client, nên sử dụng `OAuth2AuthorizedClientManager` (hoặc tiện ích tương đương của phiên bản đang dùng) để quản lý authorized client/token, kết hợp cache/coordination phù hợp. Ví dụ client credentials:
+With Spring Security OAuth2 Client, use `OAuth2AuthorizedClientManager` (or your version's equivalent utility) to manage authorized clients/tokens alongside appropriate caching/coordination. Example client credentials config:
 
 ~~~yaml
 spring:
@@ -483,9 +483,9 @@ spring:
             scope: inventory.read
 ~~~
 
-Biến `ORDERS_WORKER_CLIENT_SECRET` là ví dụ tham chiếu secret từ môi trường; không hardcode credential vào repository. Đối với request qua proxy, cần timeout có giới hạn, che token khỏi log và cấu hình retry theo grant thay vì gắn interceptor tự động replay mọi POST.
+`ORDERS_WORKER_CLIENT_SECRET` illustrates reading a secret from the environment; never hardcode credentials in repositories. For proxied requests, enforce bounded timeouts, redact tokens from logs, and configure grant-aware retries instead of attaching an interceptor that blindly replays every POST.
 
-Ví dụ manager:
+Manager example:
 
 ~~~java
 @Bean
@@ -505,11 +505,11 @@ OAuth2AuthorizedClientManager authorizedClientManager(
 }
 ~~~
 
-`OAuth2AuthorizedClientService` lưu authorized client/token theo profile framework. Cấu hình manager giúp tái sử dụng token đã cấp, nhưng **không tự bảo đảm single-flight toàn cụm** khi nhiều node dùng cùng một refresh credential; concurrency semantics phải được xác minh theo phiên bản và token store thực tế.
+`OAuth2AuthorizedClientService` persists authorized clients/tokens per framework profile. Configuring the manager helps reuse issued tokens, yet **does not automatically guarantee cluster-wide single-flight** when multiple nodes share a refresh credential; verify concurrency semantics for your exact version and token store.
 
-### 11.2. Single-flight Java (minh họa nguyên lý)
+### 11.2. Java Single-Flight (Illustrating the Principle)
 
-Ví dụ dưới đây minh họa cách nhiều thread trong **một JVM** chia sẻ một tác vụ xin token cho cùng khóa:
+The snippet below shows how multiple threads in **one JVM** share a single token request for the same key:
 
 ~~~java
 final class TokenSingleFlight {
@@ -543,13 +543,13 @@ final class TokenSingleFlight {
 }
 ~~~
 
-Đây là ví dụ thuật toán, giả sử `TokenKey`, `TokenPair` và `requestToken` đã được định nghĩa. `TokenKey` phải bao gồm đúng thông tin grant/subject/tenant/audience/scope/key binding; không dùng một key cho nhiều user. Với Java checked exceptions, cần thiết kế thêm mapping exception; trong ví dụ `Supplier` chỉ ném unchecked exception, nên `catch (Throwable)` là mô tả cơ chế hoàn tất future kể cả lỗi. Ở production cần lựa chọn xử lý interruption/error và không chặn event loop.
+This is an algorithmic illustration assuming `TokenKey`, `TokenPair`, and `requestToken` are defined. `TokenKey` must include the exact grant/subject/tenant/audience/scope/key binding context; never share one key across users. For Java checked exceptions, add exception mapping; here `Supplier` throws only unchecked exceptions, so `catch (Throwable)` completes the future on errors too. In production, handle interruption/errors explicitly and avoid blocking event loops.
 
-**Điểm giới hạn:** Map `inFlight` chỉ chống trùng **đang diễn ra trong một JVM**. Sau khi request hoàn tất, cần cache access token còn hạn trong store có bảo vệ; khi chạy nhiều JVM/Pod, cần distributed coordination hoặc một token broker chuyên trách. Không dùng ví dụ như bảo đảm an toàn tuyệt đối cho refresh-token rotation ở hệ thống phân tán.
+**Limitation:** `inFlight` deduplicates only **concurrent calls within a single JVM**. After completion, cache valid access tokens in a protected store; across multiple JVMs/Pods, use distributed coordination or a dedicated token broker. Do not treat this snippet as an absolute guarantee for refresh-token rotation in distributed systems.
 
-### 11.3. Lưu refresh token mới theo version
+### 11.3. Storing New Refresh Tokens With Versioning
 
-Một bản ghi minh họa:
+Illustrative record:
 
 ~~~json
 {
@@ -561,13 +561,13 @@ Một bản ghi minh họa:
 }
 ~~~
 
-Khi worker refresh xong, nó cập nhật **cả access token và refresh token cùng lúc** với điều kiện `version=14` và tăng lên 15. Nếu CAS thất bại, worker phải đọc lại bản ghi hiện tại, xác định có worker khác đã cập nhật và **không ghi đè bằng refresh token cũ**. Việc ghi token dưới dạng mã hóa/secret reference tùy storage; ví dụ không hiển thị giá trị thật.
+When a worker finishes refreshing, it updates **both the access token and refresh token together** conditional on `version=14`, incrementing to 15. If CAS fails, the worker re-reads the current record, sees another worker updated it, and **must not overwrite it with the stale refresh token**. Whether tokens are stored encrypted or as secret references depends on your storage layer; this example omits real values.
 
-Đặc biệt: version/CAS tại storage **không đủ để tránh hai refresh POST đã xảy ra**; nó chỉ ngăn lost update. Muốn tránh reused RT gây family revocation, phải phối hợp **trước khi** gửi request qua lock/single-flight hoặc token broker.
+Crucially: version/CAS at storage **is not enough to prevent two refresh POSTs from already firing**; it only prevents lost updates. To prevent reused RTs from triggering family revocation, coordinate **before** sending requests via locks/single-flight or a token broker.
 
-## 12. Device Authorization Grant: polling nhiều lần là hợp lệ
+## 12. Device Authorization Grant: Repeated Polling Is Valid
 
-OAuth 2.0 Device Authorization Grant (RFC 8628) cho thiết bị có input giới hạn. Client được cấp `device_code`, `user_code`, `verification_uri` và khoảng polling `interval`. Trong khi user chưa hoàn thành xác thực/ủy quyền trên thiết bị khác, client phải **gửi token request lặp lại theo khoảng quy định**.
+OAuth 2.0 Device Authorization Grant (RFC 8628) serves input-constrained devices. The client receives `device_code`, `user_code`, `verification_uri`, and a polling `interval`. While the user has not completed authn/authz on another device, the client must **send repeated token requests at the specified interval**.
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -577,7 +577,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=urn:ietf:params:oauth:grant-type:device_code&device_code=<device-code>&client_id=device-client
 ~~~
 
-Phản hồi có thể là:
+Responses may be:
 
 ~~~json
 {
@@ -585,7 +585,7 @@ Phản hồi có thể là:
 }
 ~~~
 
-hoặc:
+or:
 
 ~~~json
 {
@@ -593,186 +593,186 @@ hoặc:
 }
 ~~~
 
-Theo RFC 8628, client phải tuân thủ `interval` từ device authorization response hoặc giá trị mặc định được chuẩn quy định khi không có; khi gặp `slow_down`, tăng khoảng polling theo yêu cầu của chuẩn (tối thiểu thêm 5 giây). Khi AS trả `access_denied` hoặc `expired_token`, dừng polling; khi được cấp token thành công, dừng polling và lưu token an toàn.
+Per RFC 8628, clients must respect `interval` from the device authorization response or the spec default when absent; on `slow_down`, increase the polling interval as specified by the standard (adding at least 5 seconds). When the AS returns `access_denied` or `expired_token`, stop polling; once tokens are issued, stop polling and store tokens securely.
 
-Nếu connection timeout, giảm tần suất polling theo hướng dẫn của RFC 8628, không mở hàng chục concurrent polling request. Khi token đã cấp nhưng response bị mất, việc tiếp tục polling có thể thấy state đã tiêu thụ: cần làm theo ngữ nghĩa AS, không mong nhận lại cùng token.
+On connection timeouts, reduce polling frequency per RFC 8628 guidance rather than spawning dozens of concurrent polling requests. If tokens were issued yet the response was lost, continued polling may observe consumed state: follow the AS's semantics rather than expecting the same tokens to be replayed.
 
-**Bài học:** Repeated request là **thiết kế hợp lệ** ở device flow trước khi grant hoàn tất. Chính vì vậy server không được áp một luật “mọi POST lặp là replay” cho tất cả grant.
+**Lesson:** Repeated requests are a *valid designed mechanism* in the device flow before grant completion. That is why servers must not apply a blanket "every repeated POST is a replay" rule across all grants.
 
-## 13. Bảo vệ scope, audience và danh tính khi xử lý request trùng
+## 13. Protecting Scope, Audience, and Identity When Handling Duplicate Requests
 
-Mọi kỹ thuật chống lặp đều phải giữ nguyên **mô hình tin cậy token**. Một cache/idempotency implementation sai có thể tránh được hai POST, nhưng lại trả token của user A cho user B hoặc token của `inventory-api` cho `payments-api`. Khi đó thiệt hại vượt xa việc gửi thêm request.
+Every deduplication technique must preserve the **token trust model**. A buggy cache/idempotency implementation might avoid two POSTs while handing user A's token to user B or an `inventory-api` token to `payments-api`. The damage then far exceeds sending an extra request.
 
-### 13.1. Không gộp token khác ngữ cảnh
+### 13.1. Never Merge Tokens Across Different Contexts
 
-| Token request A | Token request B | Có thể dùng chung access token không? |
+| Token Request A | Token Request B | Can They Share an Access Token? |
 | --- | --- | --- |
-| Cùng issuer, client credentials, scope/audience và key binding, cùng machine principal | Giống hệt và token còn hiệu lực | Có thể, nếu AS/client policy cho phép tái sử dụng |
-| `aud=inventory-api` | `aud=payments-api` | **Không** |
-| Alice với `scope=orders.read` | Bob với `scope=orders.read` | **Không** |
-| Tenant `shop-a` | Tenant `shop-b` | **Không**, trừ hợp đồng quyền đa tenant được thiết kế riêng |
-| OAuth client A | OAuth client B | **Không** |
-| DPoP key A | DPoP key B | **Không** nếu token ràng buộc với key |
-| Có `orders.read` | Có `orders.read orders.write` | Không được xem là cùng quyền; chỉ sử dụng token có scope thực tế được phép theo policy |
-| Access token cho cùng client và resource nhưng đã bị revoke | Request mới có cùng tham số | Không được sử dụng token đã revoke từ cache |
+| Same issuer, client credentials, scope/audience, key binding, and machine principal | Identical and token still valid | Possibly, if AS/client policy permits reuse |
+| `aud=inventory-api` | `aud=payments-api` | **No** |
+| Alice with `scope=orders.read` | Bob with `scope=orders.read` | **No** |
+| Tenant `shop-a` | Tenant `shop-b` | **No**, unless a multi-tenant permission contract was explicitly designed |
+| OAuth client A | OAuth client B | **No** |
+| DPoP key A | DPoP key B | **No** if token is key-bound |
+| Has `orders.read` | Has `orders.read orders.write` | Do not treat as identical privileges; use only tokens carrying policy-permitted scopes |
+| Access token for same client and resource yet revoked | New request with same parameters | Never reuse a revoked token from cache |
 
-Client không nên quyết định “chọn token quyền lớn nhất vì dùng được nhiều nơi”. AS có thể cấp scope ít hơn request; resource server phải validate `scope` **được cấp**, `aud`, `iss` và thời hạn của token nhận được. Một token được cache không vượt qua được revocation/rotation policy chỉ vì có `exp` còn xa.
+Clients must not decide to "pick the highest-privilege token so it works everywhere." The AS may issue fewer scopes than requested; resource servers must validate the **granted** `scope`, `aud`, `iss`, and lifetime of each received token. Cached tokens do not bypass revocation/rotation policies merely because `exp` lies far ahead.
 
-### 13.2. Refresh token cũng gắn với ngữ cảnh tin cậy
+### 13.2. Refresh Tokens Are Also Bound to Trust Context
 
-Refresh token có thể bị ràng buộc với client, user/session, resource, consent, sender proof hoặc token family theo cách AS định nghĩa. Khi lưu token trong database, cần **partition theo danh tính và grant**. Không bao giờ lấy refresh token theo một khóa quá rộng như `"global-refresh-token"` hoặc `client_id` đơn lẻ cho ứng dụng nhiều người dùng.
+Refresh tokens may be bound to client, user/session, resource, consent, sender proof, or token family as defined by the AS. When persisting tokens in a database, **partition by identity and grant**. Never store or fetch refresh tokens under an overly broad key like `"global-refresh-token"` or a bare `client_id` for multi-user apps.
 
-Với sender-constrained access token, RS phải xác minh DPoP proof hoặc chứng chỉ mTLS phù hợp; client cache phải giữ liên kết token–key. Việc lặp token request không tự thay thế cơ chế chống replay của proof (ví dụ `jti`/nonce theo RFC 9449).
+With sender-constrained access tokens, the RS must verify DPoP proofs or matching mTLS certificates; client caches must preserve the token–key association. Repeating token requests does not replace proof anti-replay mechanisms (e.g., `jti`/nonce per RFC 9449).
 
-## 14. Quan sát, bảo mật log và ứng phó sự cố
+## 14. Observability, Log Security, and Incident Response
 
-Phải có đủ thông tin để phân biệt **client retry do mạng**, **refresh race do code lỗi** và **kẻ tấn công replay credential** nhưng vẫn bảo vệ chính các token.
+There must be enough visibility to distinguish **network-driven client retries**, **buggy-code refresh races**, and **credential replay attacks** while still protecting the tokens themselves.
 
-### 14.1. Những thông tin có thể giám sát
+### 14.1. Signals to Monitor
 
-- Số token request theo **grant type**, client đăng ký, tenant (nếu phù hợp), kết quả và mã lỗi.
-- `invalid_grant` tăng đột ngột sau release, nhất là refresh-token rotation.
-- Tỷ lệ `authorization_pending`/`slow_down` của device polling so với giới hạn mong đợi.
-- Số refresh attempt trên cùng phiên trong thời gian rất ngắn và số session bị buộc đăng nhập lại.
-- Độ trễ token endpoint, timeout, `429`, `5xx` và số request đang chờ.
-- Sự kiện RT reuse, code reuse, token family revoked, credential rotation và các thay đổi chính sách AS.
+- Token request counts by **grant type**, registered client, tenant (where applicable), outcome, and error code.
+- Sudden spikes in `invalid_grant` after a release, especially with refresh-token rotation.
+- Rates of `authorization_pending`/`slow_down` in device polling versus expected bounds.
+- Refresh attempts on the same session within very short windows and forced session re-logins.
+- Token endpoint latency, timeouts, `429`, `5xx`, and in-flight requests.
+- RT reuse events, code reuse, revoked token families, credential rotations, and AS policy changes.
 
-Log nên dùng **correlation ID**, grant type và client ID được phép hiển thị; không ghi nguyên `Authorization`, `code`, `code_verifier`, `refresh_token`, `access_token`, signed assertion hoặc token response. Nếu cần liên kết sự kiện theo credential, dùng fingerprint/HMAC do hệ thống quản lý khóa tạo ra; không xuất credential thật vào telemetry.
+Logs should use **correlation IDs**, grant type, and safely displayable client IDs; never write raw `Authorization`, `code`, `code_verifier`, `refresh_token`, `access_token`, signed assertions, or token responses. If correlating events by credential is required, use key-managed fingerprints/HMACs; never emit real credentials into telemetry.
 
-### 14.2. Một lỗi client có thể trông như tấn công
+### 14.2. A Client Bug Can Look Like an Attack
 
-Nếu sau khi deploy frontend, số `invalid_grant` tăng và session liên tục đăng xuất, kiểm tra xem nhiều tab cùng refresh token hay không. Chẩn đoán vấn đề **không đồng nghĩa** bỏ phát hiện replay của AS. Điều chỉnh single-flight, shared token store, lock và cách xử lý response. Nếu thực sự có dấu hiệu đánh cắp RT, phải bảo vệ user và có thể revoke grant/session theo chính sách sự cố.
+If after a frontend deployment `invalid_grant` spikes and sessions keep logging out, check whether multiple tabs are refreshing concurrently. Diagnosing the issue **does not mean** disabling AS replay detection. Fix single-flight, shared token stores, locking, and response handling. If genuine RT theft is indicated, protect the user and revoke grants/sessions per incident policy.
 
-Nếu token endpoint bị quá tải bởi client credentials requests, xem xét token TTL, cache hiệu lực, cache key, clock skew, thundering herd và retry storm. Chỉ tăng quota AS mà không giảm request lặp có thể che giấu vấn đề vận hành.
+If the token endpoint is overloaded by client credentials requests, inspect token TTLs, cache hit rates, cache keys, clock skew, thundering herds, and retry storms. Simply raising AS quotas without curbing redundant requests masks operational bugs.
 
-## 15. Bộ kiểm thử cấp token lặp lại
+## 15. Repeated Token Issuance Test Suite
 
-Một test có ý nghĩa phải sử dụng môi trường AS riêng, khóa test và token test; không gửi access/refresh token thật vào log hoặc report. Đối với mỗi ca, kiểm tra **trạng thái token/grant cuối cùng**, số token được cấp, phản hồi client và tính nhất quán trên nhiều node — không chỉ HTTP status.
+Meaningful tests must use an isolated AS environment, test keys, and test tokens; never dump real access/refresh tokens into logs or reports. For every case, assert **final token/grant state**, number of issued tokens, client responses, and multi-node consistency—not just HTTP status codes.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| I01 | Client credentials request lần đầu | Cấp token theo đúng scope/audience/policy |
-| I02 | Client credentials gửi lại cùng tham số sau khi thành công | Có thể cấp token mới; không mặc định trả cùng bytes |
-| I03 | 100 request client credentials đồng thời, client có single-flight | Phần lớn request chia sẻ một tác vụ cấp token/cache phù hợp |
-| I04 | Client credentials `aud` khác nhưng dùng chung cache key | Test phải phát hiện token dùng sai audience; sửa key trước production |
-| I05 | Authorization code đổi lần đầu với đúng PKCE | Một request thành công, code bị tiêu thụ |
-| I06 | Redeem lại cùng authorization code sau thành công | AS từ chối; không phát hành token mới từ code đó |
-| I07 | Hai node AS đổi cùng code đồng thời | Chỉ tối đa một winner |
-| I08 | Authorization code sai `redirect_uri` hoặc `code_verifier` | Không cấp token; không bypass binding |
-| I09 | Token response cho code bị mất sau commit | Không phát lại token chỉ do cùng code; client xử lý flow mới/recovery được hỗ trợ |
-| I10 | Refresh token RT-1 đổi thành RT-2 | RT-1 không còn usable theo rotation policy, RT-2 được lưu |
-| I11 | Hai thread cùng refresh RT-1 trong một JVM | Single-flight chỉ tạo một outbound refresh request |
-| I12 | Hai Pod cùng refresh RT-1 | Distributed coordination/CAS được kiểm tra; không tạo hai request có thể kích hoạt replay |
-| I13 | RT-1 đã rotate nhưng request lại bằng RT-1 | AS xử lý reuse theo policy; không cấp quyền mới trái phép |
-| I14 | Client nhận RT-2 nhưng bản lưu RT-1 được ghi muộn | CAS/version chặn lost update |
-| I15 | Refresh request timeout sau AS commit | Không retry mù quáng bằng RT cũ; phục hồi/reauth theo hợp đồng |
-| I16 | RT đã bị revoke hoặc hết hạn | `invalid_grant` hoặc lỗi tương ứng; client không thử mãi |
-| I17 | RT thuộc Alice được dùng với Bob/client khác | Từ chối theo binding |
-| I18 | AS trả `invalid_client` | Không retry credential hỏng vô hạn |
-| I19 | AS trả `429` và `Retry-After` | Giảm tải; retry có giới hạn khi grant cho phép |
-| I20 | AS timeout/`503` diện rộng | Backoff+jitter, circuit breaker, không retry storm |
-| I21 | Hai request cùng idempotency key nhưng khác scope/tenant | AS có hỗ trợ phải trả conflict/reject; không rò token |
-| I22 | Idempotency key của client A bị client B sử dụng | Không trả lại token của A |
-| I23 | Device grant trả `authorization_pending` | Client polling đúng khoảng được phép |
-| I24 | Device grant trả `slow_down` | Tăng interval và không tạo parallel polling |
-| I25 | Device grant `expired_token`/`access_denied` | Dừng polling và báo kết quả |
-| I26 | Token `aud=inventory-api` bị sử dụng ở `payments-api` | Resource server từ chối dù issuer/chữ ký đúng |
-| I27 | Refresh đã xảy ra nhưng access token mới thiếu quyền mong muốn | Client/API tuân theo scope thực tế, không tự mở rộng |
-| I28 | Hệ thống ghi token endpoint request/response khi gặp lỗi | Không rò `code`, RT, AT, client secret, PKCE verifier |
+| I01 | First client credentials request | Issues token matching scope/audience/policy |
+| I02 | Re-sending identical client credentials after success | May issue a fresh token; not guaranteed identical bytes |
+| I03 | 100 concurrent client credentials requests with client single-flight | Most requests share one token fetch/cache entry appropriately |
+| I04 | Different `aud` sharing cache key in client credentials | Test catches cross-audience token misuse; fix key before production |
+| I05 | First authorization code exchange with valid PKCE | One request succeeds, code is consumed |
+| I06 | Re-redeeming same authorization code after success | AS rejects; no new token issued from that code |
+| I07 | Two AS nodes exchange same code simultaneously | At most one winner |
+| I08 | Authorization code with wrong `redirect_uri` or `code_verifier` | No token issued; bindings never bypassed |
+| I09 | Code token response lost after commit | No token re-emitted for same code; client runs new flow/supported recovery |
+| I10 | Refresh token RT-1 rotated to RT-2 | RT-1 unusable per rotation policy; RT-2 saved |
+| I11 | Two threads refresh RT-1 inside one JVM | Single-flight fires only one outbound refresh request |
+| I12 | Two Pods refresh RT-1 | Distributed coordination/CAS verified; avoids two requests triggering replay |
+| I13 | RT-1 already rotated yet requested again with RT-1 | AS handles reuse per policy; no unauthorized new privileges |
+| I14 | Client receives RT-2 yet stale RT-1 write arrives late | CAS/version blocks lost update |
+| I15 | Refresh request times out after AS commit | Never blindly retry with old RT; recover/re-auth per contract |
+| I16 | RT revoked or expired | `invalid_grant` or matching error; client stops retrying |
+| I17 | Alice's RT presented with Bob/another client | Rejected per binding |
+| I18 | AS returns `invalid_client` | Never retry broken credentials endlessly |
+| I19 | AS returns `429` and `Retry-After` | Throttles load; bounded retries when grant permits |
+| I20 | Widespread AS timeouts/`503` | Backoff+jitter, circuit breaker, no retry storm |
+| I21 | Two requests share idempotency key yet differ in scope/tenant | Supporting AS returns conflict/reject; no token leak |
+| I22 | Client A's idempotency key used by client B | Never returns A's token |
+| I23 | Device grant returns `authorization_pending` | Client polls at permitted interval |
+| I24 | Device grant returns `slow_down` | Increases interval without parallel polling |
+| I25 | Device grant `expired_token`/`access_denied` | Stops polling and reports outcome |
+| I26 | Token `aud=inventory-api` sent to `payments-api` | Resource server rejects even with valid issuer/signature |
+| I27 | Refresh succeeded yet new access token lacks desired scope | Client/API obeys granted scope without self-expanding |
+| I28 | System logs token endpoint request/response on failure | Never leaks `code`, RT, AT, client secret, PKCE verifier |
 
-### 15.1. Đừng để “test chạy xanh” vì mọi request đều bị từ chối
+### 15.1. Do Not Let Tests "Pass" Simply Because Everything Fails
 
-Mỗi kiểm thử âm nên có cặp kiểm thử dương:
+Every negative test should have a positive counterpart:
 
-- Cùng authorization code **đổi lần đầu thành công**, **lần sau bị từ chối**.
-- Cùng refresh token hợp lệ **rotate lần đầu thành công**, dùng token cũ **không thành công**.
-- Client credentials token còn hạn **được tái sử dụng hợp lệ** và **không** lấy nhầm token sai audience.
-- Device grant **polling đúng tần suất** cuối cùng nhận token khi user đã chấp thuận.
+- Same authorization code **succeeds the first time**, **fails the second time**.
+- Same valid refresh token **rotates successfully the first time**, reusing the old token **fails**.
+- Unexpired client credentials token **is validly reused** and **never** grabs a wrong-audience token.
+- Device grant **polling at proper intervals** eventually receives tokens once the user approves.
 
-Chạy kiểm thử ở môi trường nhiều node để phát hiện race: cùng code/RT phải có **nhiều request thực sự tới các node AS** trong bài kiểm thử server-side, còn test client-side single-flight phải xác nhận **số outbound POST được giảm**. Đây là hai thuộc tính khác nhau.
+Run tests across multi-node setups to catch races: server-side tests must fire **concurrent requests across multiple AS nodes** using the same code/RT, while client-side single-flight tests must verify **outbound POST counts drop**. Those are two distinct properties.
 
-## 16. Ba tình huống ứng dụng
+## 16. Three Application Scenarios
 
-### Tình huống A: Người dùng double-click đăng nhập
+### Scenario A: User Double-Clicks Login
 
-Trình duyệt điều hướng callback hai lần với cùng authorization code. Handler thứ nhất đã đổi code thành công và lưu phiên; handler thứ hai cố POST lại code, nhận `invalid_grant`.
+The browser hits the callback twice with the same authorization code. The first handler exchanges the code and saves the session; the second tries re-POSTing the code and receives `invalid_grant`.
 
-**Thiết kế đúng:** Client kiểm tra state/transaction đã hoàn tất, trả về session hợp lệ nếu có; nếu chưa có session và không thể khôi phục, mở một authorization flow mới. AS chỉ cho một lần đổi code thành công. Không “sửa” bằng cách cho code đổi nhiều lần.
+**Right design:** The client checks whether `state`/transaction already completed and returns the valid session if present; if no session exists and recovery isn't possible, start a new authorization flow. The AS permits at most one code exchange. Never "fix" this by making codes multi-use.
 
-### Tình huống B: Hai tab cùng refresh token
+### Scenario B: Two Tabs Refresh Concurrently
 
-Tab A và B cùng thấy access token sắp hết hạn, cả hai dùng RT-1 để xin token mới. A nhận RT-2; B nhận lỗi reuse, khiến AS có thể revoke family.
+Tabs A and B both notice the access token expiring and both submit RT-1 for a new token. A receives RT-2; B triggers a reuse error, potentially causing the AS to revoke the family.
 
-**Thiết kế đúng:** Các tab phối hợp qua cơ chế session/token manager được thiết kế cho trình duyệt hoặc backend-for-frontend, sao cho một tác vụ refresh đang chạy được chia sẻ; token mới được lưu nguyên tử và tất cả tab dùng lại. Nếu AS đã coi RT-1 bị replay, tuân thủ recovery policy, không cứ tiếp tục thử lại RT-1.
+**Right design:** Tabs coordinate via a session/token manager designed for browsers or a backend-for-frontend so one active refresh is shared; the new token persists atomically and all tabs reuse it. If the AS flags RT-1 as replayed, follow the recovery policy rather than continuously retrying RT-1.
 
-### Tình huống C: Hệ thống batch làm quá tải AS
+### Scenario C: Batch System Overloads the AS
 
-Mỗi job `inventory-sync` khởi động một HTTP client và POST `client_credentials` trước từng API request. Sau deploy 100 instance, AS nhận hàng nghìn token request/phút dù access token có TTL 5 phút.
+Every `inventory-sync` job instantiates a new HTTP client and POSTs `client_credentials` before every API call. After scaling to 100 instances, the AS gets thousands of token requests per minute despite a 5-minute access token TTL.
 
-**Thiết kế đúng:** Cache access token theo đúng issuer, client, audience, scope và key binding; dùng single-flight trong process và phối hợp phù hợp giữa instance; thêm backoff/jitter, giới hạn lỗi và metrics. Access token vẫn phải được kiểm tra đúng ở `inventory-api`; cache không được trả token cho resource khác.
+**Right design:** Cache access tokens keyed by issuer, client, audience, scope, and key binding; use in-process single-flight and appropriate cross-instance coordination; add backoff/jitter, error caps, and metrics. Access tokens must still be verified properly at `inventory-api`; caches must never return tokens for another resource.
 
-## 17. Checklist và câu hỏi tự kiểm tra
+## 17. Checklist and Self-Check Questions
 
-Trước khi triển khai token issuance có request lặp lại:
+Before deploying token issuance that faces repeated requests:
 
-1. **Grant semantics:** Đã xác định từng grant có credential dùng một lần, rotation hay polling có chủ đích chưa?
-2. **Single-use:** AS có atomic consume authorization code/RT rotation qua nhiều node và bảo vệ client/PKCE binding?
-3. **Unknown outcome:** Client biết xử lý response bị mất sau commit chưa? Có tránh retry mù quáng credential single-use?
-4. **Client coordination:** Có single-flight trong process, cơ chế đa instance khi cần và token store version/CAS?
-5. **Cache isolation:** Cache key có phân biệt principal, tenant, issuer, client, audience, granted scope, sender binding?
-6. **Retry:** Có phân loại lỗi OAuth, `429`, `5xx`, timeout, backoff+jitter và deadline thay vì retry vô hạn?
-7. **Token validation:** Access token cấp lại vẫn giới hạn `iss`, `aud`, `exp`, `scope`, profile và quyền nghiệp vụ?
-8. **Idempotency:** Nếu dùng `Idempotency-Key`, AS có công bố hỗ trợ và bảo vệ client/request binding, token response, TTL?
-9. **Incident response:** Khi refresh reuse, đã xác định token family revocation, session recovery, audit và cảnh báo?
-10. **Tests:** Có test cả kết quả commit trước timeout, double-submit, multi-node race, concurrent tabs, device polling và dữ liệu ghi log?
+1. **Grant semantics:** Have you identified whether each grant uses single-use credentials, rotation, or intentional polling?
+2. **Single-use:** Does the AS atomically consume authorization codes/RT rotations across nodes while enforcing client/PKCE bindings?
+3. **Unknown outcome:** Does the client handle responses lost after commit without blindly retrying single-use credentials?
+4. **Client coordination:** Do you have in-process single-flight, cross-instance coordination where needed, and versioned/CAS token storage?
+5. **Cache isolation:** Do cache keys distinguish principal, tenant, issuer, client, audience, granted scope, and sender binding?
+6. **Retries:** Do you classify OAuth errors, `429`, `5xx`, and timeouts with backoff+jitter and deadlines rather than infinite retries?
+7. **Token validation:** Do re-issued access tokens still bound `iss`, `aud`, `exp`, `scope`, profile, and business permissions?
+8. **Idempotency:** If using `Idempotency-Key`, does the AS publish support and protect client/request binding, token responses, and TTL?
+9. **Incident response:** For refresh reuse, have you defined token family revocation, session recovery, auditing, and alerts?
+10. **Tests:** Do you test commit-before-timeout, double-submit, multi-node races, concurrent tabs, device polling, and log redaction?
 
-### Câu hỏi 1
+### Question 1
 
-**Hai request client credentials giống nhau bắt buộc trả cùng access token không?**
+**Must two identical client credentials requests return the exact same access token?**
 
-Không. OAuth không yêu cầu token endpoint có idempotency tự động. AS có thể phát hành hai token hợp lệ; client nên cache và giảm request trùng theo policy.
+No. OAuth does not require automatic idempotency at the token endpoint. The AS may issue two valid tokens; clients should cache and reduce duplicate requests per policy.
 
-### Câu hỏi 2
+### Question 2
 
-**Authorization code đã đổi thành công nhưng client mất response. Có được dùng lại code để lấy token cũ không?**
+**An authorization code succeeded yet the client lost the response. Can the code be reused to retrieve the old token?**
 
-Không thể mặc định. Code single-use; AS phải từ chối lần sử dụng lặp, còn client cần hoàn tất bằng trạng thái phiên đã lưu hoặc khởi tạo authorization mới khi không có kết quả.
+Not by default. Codes are single-use; the AS must deny repeated uses, while the client finishes via saved session state or initiates a new authorization flow when no result exists.
 
-### Câu hỏi 3
+### Question 3
 
-**Hai Pod đều dùng RT-1, một Pod nhận RT-2. Chỉ cập nhật database bằng version/CAS có đủ không?**
+**Two Pods both submit RT-1, and one receives RT-2. Is versioned/CAS database updates alone sufficient?**
 
-Không. CAS ngăn lost update sau khi request chạy, nhưng **không ngăn** hai POST bằng RT-1 đã tới AS. Cần coordination trước refresh hoặc token broker có ngữ nghĩa phù hợp.
+No. CAS prevents lost updates after requests run, yet **does not stop** two POSTs carrying RT-1 from reaching the AS. Pre-refresh coordination or a token broker with proper semantics is required.
 
-### Câu hỏi 4
+### Question 4
 
-**Gặp `invalid_grant` do RT đã rotate, client có nên retry ngay cùng RT không?**
+**Upon receiving `invalid_grant` because an RT rotated, should the client immediately retry the same RT?**
 
-Không. Phải ngừng dùng RT cũ và tuân thủ cơ chế recovery/re-auth của AS; retry liên tục có thể kích hoạt replay detection hoặc làm tình trạng xấu hơn.
+No. Stop using the old RT and follow the AS's recovery/re-auth mechanism; continuous retries may trigger replay detection or worsen the state.
 
-### Câu hỏi 5
+### Question 5
 
-**Có thể dùng chung `Idempotency-Key` cho request cấp token của Alice và Bob không?**
+**Can Alice and Bob share the same `Idempotency-Key` for token requests?**
 
-Không. Nếu AS hỗ trợ idempotency, key phải được ràng buộc với client, subject/session và request fingerprint, không được để một bên nhận token của bên khác.
+No. If the AS supports idempotency, keys must be bound to client, subject/session, and request fingerprint so one party never receives another's token.
 
-### Câu hỏi 6
+### Question 6
 
-**Device authorization flow gửi nhiều token request có phải luôn là tấn công replay?**
+**Is a device authorization flow sending multiple token requests always a replay attack?**
 
-Không. Polling lặp là cơ chế được thiết kế trước khi user hoàn thành grant, nhưng phải tuân thủ `interval`, `authorization_pending`, `slow_down` và dừng khi grant kết thúc.
+No. Repeated polling is designed behavior prior to user grant completion, yet must obey `interval`, `authorization_pending`, `slow_down`, and stop once the grant concludes.
 
-## Tài liệu chuẩn tham khảo
+## Standard References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): `authorization_code` single-use, `invalid_grant`, `client_credentials` và refresh token.
-- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): ràng buộc authorization code với `code_verifier`.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token rotation, replay detection và bảo vệ OAuth.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi token theo cơ chế AS hỗ trợ.
-- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): polling, `authorization_pending`, `slow_down` và giới hạn tần suất.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): cấp token dựa trên subject/actor token theo policy.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): xin access token cho resource đích cụ thể.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): sử dụng access token, bearer và lỗi xác thực.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): trạng thái access token và ảnh hưởng của cache.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof replay protection và sender-constrained tokens.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): single-use `authorization_code`, `invalid_grant`, `client_credentials`, and refresh tokens.
+- [RFC 7636 — Proof Key for Code Exchange (PKCE)](https://www.rfc-editor.org/rfc/rfc7636): binding authorization codes with `code_verifier`.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh token rotation, replay detection, and OAuth protection.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking tokens as supported by the AS.
+- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): polling, `authorization_pending`, `slow_down`, and rate limits.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): issuing tokens from subject/actor tokens per policy.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): requesting access tokens for specific target resources.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): using access tokens, bearer schemes, and authentication errors.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): access token status and caching effects.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof replay protection and sender-constrained tokens.
 
-**Điểm cần ghi nhớ:** “Request cấp token bị lặp” không có một cách xử lý duy nhất. **Authorization code phải single-use**, refresh token rotation cần tránh race và phát hiện reuse, còn client credentials có thể xin nhiều token nhưng nên cache/single-flight để giảm tải. Với sự cố mạng, **timeout không chứng minh AS chưa commit**; retry phải dựa trên grant và hợp đồng cụ thể. Mọi phương án phải giữ nguyên ranh giới issuer, client, subject, scope, audience, token binding và bảo vệ credential khỏi bị đánh cắp hoặc phát lại.
+**Key takeaway:** "Repeated token issuance requests" have no single handling rule. **Authorization codes must be single-use**, refresh token rotation must avoid races and detect reuse, while client credentials can request multiple tokens yet should cache/single-flight to curb load. Over networks, **timeouts do not prove the AS failed to commit**; retries must follow the grant and explicit contract. Every mechanism must preserve issuer, client, subject, scope, audience, and token binding boundaries while protecting credentials from theft or replay.

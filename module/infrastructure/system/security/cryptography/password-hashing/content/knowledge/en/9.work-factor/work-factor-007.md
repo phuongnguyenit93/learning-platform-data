@@ -1,192 +1,192 @@
-# Chi phí cho reset mật khẩu
+# Cost for Password Reset
 
-**Chương:** Work factor  
-**Chủ đề:** Chi phí cho reset  
-**Phạm vi:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; sử dụng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập.
+**Chapter:** Work factor  
+**Topic:** Cost for reset  
+**Scope:** `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` — storing and verifying passwords securely against offline guessing risks; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning cost, upgrading hashes, and protecting the login flow.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân tích **chi phí tính toán của từng bước** trong quy trình quên mật khẩu, xác thực reset token và đặt mật khẩu mới.
-2. Giải thích vì sao mật khẩu mới cần password KDF với **work factor hiện hành**, trong khi token khôi phục ngẫu nhiên đủ mạnh có thể được lưu bằng digest nhanh.
-3. Ước lượng tác động của Argon2id, scrypt, bcrypt và PBKDF2 lên **CPU, bộ nhớ, độ trễ, thông lượng và mức đồng thời** trong luồng reset.
-4. Thiết kế giới hạn thử, điều tiết tải và cơ chế một lần sử dụng để tránh biến endpoint reset thành công cụ gây từ chối dịch vụ hoặc chiếm tài khoản.
-5. Xây dựng quy trình nâng cấp password hash khi reset, ghi nhận sự kiện an toàn và kiểm thử các trường hợp tranh chấp.
+1. Analyze the **computational cost of each step** in the forgot-password workflow, reset-token verification, and setting a new password.
+2. Explain why a new password requires a password KDF with the **current work factor**, while a sufficiently strong random recovery token can be stored as a fast digest.
+3. Estimate the impact of Argon2id, scrypt, bcrypt, and PBKDF2 on **CPU, memory, latency, throughput, and concurrency** in the reset flow.
+4. Design attempt limits, load throttling, and single-use mechanisms to avoid turning the reset endpoint into a denial-of-service or account-takeover vector.
+5. Build a process to upgrade password hashes during reset, log security events safely, and test race conditions.
 
-## 1. “Chi phí cho reset” là chi phí nào?
+## 1. Which Costs Are Involved in "Cost for Reset"?
 
-**Password reset** là quá trình cấp cho chủ tài khoản một cách đặt mật khẩu mới khi họ không còn sử dụng được mật khẩu cũ, hoặc khi hệ thống yêu cầu thay đổi sau sự cố. Quy trình thường gồm hai giai đoạn riêng:
+**Password reset** is the process of giving an account owner a way to set a new password when they can no longer use their old one, or when the system forces a change after an incident. The workflow typically consists of two distinct stages:
 
-1. **Yêu cầu khôi phục:** nhận yêu cầu, xác định luồng khôi phục phù hợp, tạo token/mã xác nhận ngẫu nhiên, lưu bộ xác minh token và gửi hướng dẫn qua một kênh đã đăng ký.
-2. **Hoàn tất khôi phục:** xác minh token hoặc bằng chứng khôi phục, kiểm tra trạng thái tài khoản, xử lý mật khẩu mới bằng password KDF, thay password hash cũ và thu hồi các quyền truy cập cần thiết.
+1. **Recovery request:** receive the request, determine the appropriate recovery flow, generate a random token/confirmation code, store a token verifier, and send instructions through a registered channel.
+2. **Recovery completion:** verify the token or recovery proof, check account status, process the new password with a password KDF, replace the old password hash, and revoke necessary access privileges.
 
-Từ **chi phí** ở đây có ít nhất bốn lớp:
+Here the word **cost** spans at least four layers:
 
-| Lớp chi phí | Nguồn phát sinh | Cần tối ưu cho |
+| Cost layer | Source | Optimize for |
 | --- | --- | --- |
-| **Chi phí password KDF** | Hash mật khẩu mới bằng Argon2id/scrypt/bcrypt/PBKDF2 | Tăng chi phí đoán offline nhưng giữ hiệu năng xác thực hợp lệ |
-| **Chi phí kiểm tra token** | Kiểm tra token ngẫu nhiên và trạng thái hết hạn/một lần sử dụng | Xác thực đúng, nhanh, tránh tiêu hao KDF vô ích |
-| **Chi phí hệ thống** | Database, Redis, hàng đợi gửi mail, KMS/secret manager, log, bộ nhớ và mạng | Tính sẵn sàng và khả năng chịu tải |
-| **Chi phí bảo mật/vận hành** | Chống lạm dụng, khóa tranh chấp, hỗ trợ tài khoản, phản ứng sự cố | Không tạo đường chiếm tài khoản hoặc gây DoS |
+| **Password KDF cost** | Hashing the new password with Argon2id/scrypt/bcrypt/PBKDF2 | Increasing offline guessing cost while preserving legitimate auth performance |
+| **Token verification cost** | Checking the random token and expiration / single-use state | Accurate, fast verification without wasting KDF work |
+| **System cost** | Database, Redis, mail queue, KMS/secret manager, logs, memory, and network | Availability and load capacity |
+| **Security / operational cost** | Anti-abuse, concurrency locks, account support, incident response | Avoiding account-takeover paths or DoS vectors |
 
-**Nguyên tắc cốt lõi:** đặt lại mật khẩu không phải lý do để dùng hash nhanh cho mật khẩu mới, nhưng cũng **không phải** lý do để chạy Argon2id trước khi kiểm tra tính hợp lệ của một reset token. Mỗi bí mật có nguồn gốc và mô hình đe dọa riêng.
+**Core principle:** resetting a password is no excuse to use a fast hash for the new password, yet it is also **not** a reason to run Argon2id before checking whether a reset token is valid. Each secret has its own origin and threat model.
 
-## 2. Tách mật khẩu của người dùng và reset token ngẫu nhiên
+## 2. Separating User Passwords from Random Reset Tokens
 
-Một **mật khẩu do con người chọn** thường có entropy thấp hơn chuỗi ngẫu nhiên có cùng độ dài; đối phương có thể thử các từ, mẫu phổ biến hoặc dữ liệu rò rỉ. Khi database password hash bị lộ, kẻ tấn công có thể thử ứng viên offline. Password KDF cố ý đắt để giảm hiệu quả của việc thử hàng loạt.
+A **human-chosen password** typically has lower entropy than a random string of the same length; adversaries can try dictionary words, common patterns, or breached datasets. When a password hash database is exposed, attackers can test candidates offline. A password KDF is intentionally expensive to reduce the efficiency of bulk guessing.
 
-Một **reset token được tạo bởi CSPRNG** có thể có entropy rất cao, ví dụ 32 byte ngẫu nhiên tương ứng **256 bit entropy** trước khi mã hóa URL-safe. Không có tập từ điển thực tế để ưu tiên như mật khẩu người dùng. Với token được tạo đúng cách, lưu `SHA-256(token)` trong database là phương án khả thi: nếu DB bị lộ, việc tìm token gốc từ digest ngẫu nhiên 256 bit vẫn bất khả thi trong điều kiện thực tế. Không cần áp dụng password KDF tốn tài nguyên chỉ để băm loại token này.
+A **CSPRNG-generated reset token** can have very high entropy—for instance, 32 random bytes corresponding to **256 bits of entropy** before URL-safe encoding. There is no practical dictionary to prioritize like user passwords. For a properly generated token, storing `SHA-256(token)` in the database is viable: even if the DB is exposed, finding the original token from a 256-bit random digest remains infeasible in practice. There is no need to apply a resource-heavy password KDF merely to hash this kind of token.
 
-| Bí mật được xử lý | Nguồn sinh | Cách lưu/xác minh điển hình | Vì sao |
+| Secret handled | Generation source | Typical storage / verification | Rationale |
 | --- | --- | --- | --- |
-| Mật khẩu mới | Người dùng hoặc password manager | Argon2id có salt riêng và tham số phù hợp; hoặc KDF khác được chọn đúng | Giảm tốc độ thử đoán offline |
-| Reset token dài, ngẫu nhiên | CSPRNG của backend | Chỉ lưu SHA-256 digest (hoặc cơ chế token verifier có khóa phù hợp), hết hạn ngắn, dùng một lần | Token có entropy cao; tra cứu/kiểm tra nhanh |
-| Mã OTP số ngắn | Máy chủ xác thực | Bảo vệ riêng bằng giới hạn thử nghiêm ngặt, hạn ngắn và cơ chế verifier phù hợp | Không được coi mã ngắn là bí mật 256 bit; digest nhanh đơn thuần không đủ khi DB bị lộ |
-| Salt của password hash | Thư viện KDF/CSPRNG | Lưu cùng hash và tham số | Salt không phải bí mật, ngăn tái sử dụng kết quả tính trước |
-| Pepper (nếu có) | Bí mật hệ thống | Secret manager/KMS/HSM, ngoài database | Bổ sung ranh giới bảo vệ khi chỉ DB bị lộ |
+| New password | User or password manager | Argon2id with unique salt and suitable parameters; or another properly chosen KDF | Slows offline guessing speed |
+| Long, random reset token | Backend CSPRNG | Store SHA-256 digest only (or appropriate keyed token verifier), short expiration, single-use | High-entropy token; fast lookup/verification |
+| Short numeric OTP | Authentication server | Protect separately with strict attempt limits, short TTL, and suitable verifier mechanism | Never treat a short code as a 256-bit secret; a plain fast digest is insufficient if DB leaks |
+| Password hash salt | KDF library / CSPRNG | Stored with hash and parameters | Salt is not secret; prevents reusing precomputed results |
+| Pepper (if any) | System secret | Secret manager/KMS/HSM, outside database | Adds a defense boundary when only DB is exposed |
 
-**Lưu ý:** token dài ngẫu nhiên và mã OTP sáu chữ số là hai mô hình khác nhau. Không lấy kết luận “SHA-256 đủ cho reset token 256 bit” áp dụng một cách máy móc cho mọi mã khôi phục. Với token khôi phục, đặc biệt chú ý cách gửi, thời hạn, sử dụng một lần và giới hạn số lần thử.
+**Note:** a long random token and a six-digit OTP are two different models. Do not mechanically apply the conclusion "SHA-256 is enough for a 256-bit reset token" to all recovery codes. For recovery tokens, pay close attention to delivery channels, expiration, single-use enforcement, and attempt limits.
 
-## 3. Work factor áp dụng ở thời điểm nào?
+## 3. When Does the Work Factor Apply?
 
-Work factor là cấu hình khiến phép dẫn xuất/xác minh mật khẩu tốn một lượng công việc xác định. Nó **phải được áp dụng khi tạo hash cho mật khẩu mới**, kể cả mật khẩu xuất hiện từ luồng reset.
+The work factor is the configuration that makes password derivation/verification consume a defined amount of work. It **must be applied when hashing the new password**, even when that password arrives through a reset flow.
 
-| Bước của reset | Có cần password KDF? | Giải thích |
+| Reset step | Needs password KDF? | Explanation |
 | --- | --- | --- |
-| Người dùng bấm “Quên mật khẩu” | **Không** | Chỉ tiếp nhận yêu cầu, giới hạn tần suất và chuẩn bị mã khôi phục |
-| Tạo reset token 256 bit | **Không** | Sử dụng CSPRNG, lưu digest/token verifier phù hợp |
-| Xác minh reset token | **Thông thường không** | Tra cứu digest, kiểm tra hạn, trạng thái và ràng buộc tài khoản |
-| Kiểm tra chính sách mật khẩu mới | **Chưa cần** | Kiểm tra độ dài, tính hợp lệ và danh sách mật khẩu bị lộ theo quy trình |
-| Tạo password hash mới | **Có** | Chạy Argon2id hoặc KDF đã chọn với salt mới, work factor hiện hành |
-| Tùy chọn kiểm tra mật khẩu mới có trùng mật khẩu cũ | **Có thể** | Nếu chính sách bắt buộc so với hash cũ, mỗi lần verify thêm sẽ tiêu thụ tài nguyên |
-| Ghi hash và tiêu thụ token | **Không chạy thêm KDF nếu đã tính hash** | Cần transaction/điều kiện nguyên tử để cập nhật nhất quán |
-| Thu hồi phiên và refresh token cũ | **Không** | Dùng cơ chế quản lý session/token, độc lập với KDF |
+| User clicks "Forgot password" | **No** | Only intake the request, rate-limit, and prepare the recovery token |
+| Generate 256-bit reset token | **No** | Use CSPRNG, store appropriate digest/token verifier |
+| Verify reset token | **Normally no** | Look up digest, check expiration, state, and account binding |
+| Validate new password policy | **Not yet** | Check length, validity, and breached-password lists per policy |
+| Compute new password hash | **Yes** | Run Argon2id or selected KDF with fresh salt and current work factor |
+| Optional check if new password matches old password | **Possibly** | If policy requires comparing against old hashes, each extra verification consumes resources |
+| Write hash and consume token | **No extra KDF once hash is computed** | Use a transaction/atomic condition for consistent update |
+| Revoke old sessions and refresh tokens | **No** | Handled by session/token management, independent of KDF |
 
-Không yêu cầu người dùng nhớ **mật khẩu cũ** trong luồng quên mật khẩu đã xác thực bằng reset token đáng tin cậy; đây là điểm khác với luồng **đổi mật khẩu khi đã đăng nhập**, nơi thường cần xác minh lại mật khẩu hiện tại hoặc step-up authentication. Nếu tổ chức có chính sách xác thực bổ sung, hãy định nghĩa rõ kênh và bằng chứng được chấp nhận.
+Do not require users to recall their **old password** in a forgot-password flow already authenticated by a trustworthy reset token; this differs from an **in-session password change**, which typically requires re-verifying the current password or step-up authentication. If an organization mandates extra verification, clearly define the accepted channels and proofs.
 
-## 4. Vì sao không giảm work factor riêng cho reset?
+## 4. Why Not Lower the Work Factor Specifically for Reset?
 
-Một lỗi thiết kế là lưu password hash mới sau reset với tham số thấp hơn tham số khi đăng ký: “Reset phải nhanh hơn vì lúc này người dùng đang chờ email”. Kết quả là một số tài khoản có password verifier dễ bị dò đoán hơn phần còn lại nếu DB bị lộ.
+A common design flaw is storing a post-reset password hash with lower parameters than registration: "Reset should be faster because the user is already waiting on email." The result is that some accounts hold weaker password verifiers than the rest if the DB leaks.
 
-Ví dụ:
+Example:
 
 ```text
-Đăng ký thông thường:
+Normal registration:
   Argon2id(memory_cost = M, time_cost = T, parallelism = P)
 
-Reset password (thiết kế SAI):
+Password reset (WRONG design):
   Argon2id(memory_cost = M/8, time_cost = 1, parallelism = P)
-  vì muốn API reset chạy nhanh
+  because of wanting the reset API to run fast
 ```
 
-Nếu hash được lưu với chi phí thấp hơn, kẻ tấn công **offline** có thể nhắm đến các bản ghi đó để tiết kiệm tài nguyên. Điều này đặc biệt nguy hiểm khi luồng reset tạo một phân nhóm hash yếu mà hệ thống không theo dõi.
+If hashes are stored at a lower cost, an **offline** attacker can target those records to save resources. This is especially dangerous when the reset flow creates an untracked cohort of weak hashes.
 
-**Chính sách đúng:** mọi đường **tạo mật khẩu mới** dùng cùng chính sách KDF hiện hành hoặc một chính sách mạnh tương đương đã được phê duyệt. Nếu tham số được nâng cấp, reset là một cơ hội tạo hash mới với cấu hình mới, salt mới. Không cần kiểm tra mật khẩu cũ để “nâng cấp” trong trường hợp reset hợp lệ: mật khẩu mới vừa được người dùng cung cấp sẽ được hash trực tiếp.
+**Right policy:** every path that **creates a new password** uses the same current KDF policy or an approved equivalent strong policy. When parameters are upgraded, a reset is an opportunity to generate a new hash with the new configuration and a fresh salt. You do not need to verify the old password to "upgrade" during a valid reset: the user's newly supplied password is hashed directly.
 
-Khi muốn giảm thời gian reset, hãy tối ưu phần không cần KDF (tra token, queue gửi thư, giới hạn tài nguyên, caching an toàn) và benchmark lại cấu hình KDF thay vì tự ý giảm độ mạnh của hash chỉ trên một endpoint.
+To speed up resets, optimize the non-KDF parts (token lookup, mail queue, resource bounds, safe caching) and re-benchmark the KDF config instead of arbitrarily weakening hash strength on a single endpoint.
 
-## 5. So sánh chi phí của Argon2id, bcrypt, scrypt và PBKDF2 khi reset
+## 5. Comparing Costs of Argon2id, bcrypt, scrypt, and PBKDF2 on Reset
 
-| Thuật toán | Cách cấu hình work factor | Tài nguyên chính | Điều phải lưu ý trong luồng reset |
+| Algorithm | Work factor configuration | Primary resource | Considerations in the reset flow |
 | --- | --- | --- | --- |
-| **Argon2id** | `memory_cost`, `time_cost`, `parallelism` | CPU và bộ nhớ làm việc | Chọn RAM/mức đồng thời phù hợp; salt do thư viện sinh; lưu tham số trong hash |
-| **scrypt** | `N`/`n`, `r`, `p` | CPU, bộ nhớ và băng thông bộ nhớ | Đo tải theo tham số và thư viện; giới hạn số hash đồng thời |
-| **bcrypt** | `cost` (thang logarit) | CPU, bộ nhớ tương đối ít hơn KDF memory-hard | Nhiều triển khai có giới hạn **72 byte** đầu vào; không cắt mật khẩu âm thầm |
-| **PBKDF2-HMAC** | Số vòng `iterations`, hàm HMAC | Chủ yếu CPU | Cần điều chỉnh số vòng theo hướng dẫn hiện hành; không memory-hard như Argon2id/scrypt |
-| **SHA-256 trực tiếp** | Không có work factor dùng cho mật khẩu | Rất nhanh | **Không dùng để lưu mật khẩu**, dù có salt; có thể dùng cho token đủ ngẫu nhiên |
+| **Argon2id** | `memory_cost`, `time_cost`, `parallelism` | CPU and working memory | Pick appropriate RAM/concurrency; library generates salt; parameters stored in hash |
+| **scrypt** | `N`/`n`, `r`, `p` | CPU, memory, and memory bandwidth | Load-test per parameters and library; limit concurrent hashes |
+| **bcrypt** | `cost` (logarithmic scale) | CPU, relatively less memory than memory-hard KDFs | Many implementations have a **72-byte** input limit; never truncate silently |
+| **PBKDF2-HMAC** | `iterations` count, HMAC function | Primarily CPU | Tune iteration count per current guidance; not memory-hard like Argon2id/scrypt |
+| **Direct SHA-256** | No password work factor | Very fast | **Never use to store passwords**, even with salt; usable for sufficiently random tokens |
 
-Những giá trị như `cost=12` của bcrypt, `time_cost=3` của Argon2id và `iterations=600000` của PBKDF2 **không thể so sánh bằng con số**. Chúng là tham số cho các thuật toán khác nhau, với đặc tính CPU/bộ nhớ khác nhau.
+Values like bcrypt `cost=12`, Argon2id `time_cost=3`, and PBKDF2 `iterations=600000` **cannot be compared numerically**. They are parameters for distinct algorithms with different CPU/memory profiles.
 
-Một cấu hình minh họa Argon2id là `m=65536 KiB` (64 MiB), `t=3`, `p=1`. Giá trị này được đưa vào bài để minh họa phép tính tài nguyên, **không phải khuyến nghị cứng**. Cần đối chiếu hướng dẫn hiện hành và benchmark trên phần cứng triển khai trước khi áp dụng.
+An illustrative Argon2id config is `m=65536 KiB` (64 MiB), `t=3`, `p=1`. This is included to illustrate resource calculations, **not as a hard recommendation**. Cross-check current guidance and benchmark on deployment hardware before adopting.
 
-## 6. Tính chi phí tài nguyên và sức chứa cho reset
+## 6. Calculating Resource Costs and Capacity for Reset
 
-Giả sử máy chủ sử dụng Argon2id với bộ nhớ làm việc xấp xỉ **64 MiB cho một phép hash** và đồng thời cho phép 30 lần hoàn tất reset:
-
-```text
-RAM KDF xấp xỉ = concurrency × memory_cost
-                = 30 × 64 MiB
-                = 1.920 MiB ≈ 1,875 GiB
-
-RAM thực tế cần thêm:
-  - tiến trình ứng dụng và runtime
-  - HTTP request body/serialization
-  - kết nối database, hàng đợi, cache và hệ điều hành
-  - overhead của thư viện KDF và biên an toàn
-```
-
-Con số trên **không phải kết quả benchmark** và cũng không đảm bảo 30 phép hash luôn chạy trơn tru. CPU, băng thông bộ nhớ, giới hạn container và số phiên đăng nhập khác cũng tiêu thụ tài nguyên.
-
-Một phép ước lượng thông lượng đơn giản có thể dựa trên định luật Little:
+Suppose a server uses Argon2id with roughly **64 MiB of working memory per hash** and permits 30 concurrent reset completions:
 
 ```text
-Số phép hash đang chạy trung bình ≈
-    tốc độ hash được chấp nhận (phép/giây) ×
-    thời gian một phép hash (giây)
+Approx KDF RAM = concurrency × memory_cost
+               = 30 × 64 MiB
+               = 1,920 MiB ≈ 1.875 GiB
+
+Actual RAM also needs room for:
+  - application process and runtime
+  - HTTP request bodies / serialization
+  - database connections, queues, caches, and OS
+  - KDF library overhead and safety margin
 ```
 
-Ví dụ nếu máy chủ chấp nhận trung bình 8 phép hash/giây, mỗi phép mất 0,25 giây trong điều kiện đo, thì trung bình có khoảng 2 phép cùng chạy. Tuy nhiên, **đỉnh tải có thể cao hơn nhiều mức trung bình**; khi có đợt gửi request tự động, cần hàng đợi/giới hạn đồng thời và cơ chế giảm tải chủ động.
+The figure above is **not a benchmark result** and does not guarantee 30 hashes always run smoothly. CPU, memory bandwidth, container limits, and other login traffic also consume resources.
 
-Chọn `max_concurrent_kdf` theo ngân sách của **cả dịch vụ**, vì đăng nhập, đăng ký, đổi mật khẩu và reset đều có thể chạy cùng một thư viện trên cùng máy. Nếu mỗi endpoint tự cho phép 30 phép, tổng số thực thi có thể vượt 30 đáng kể.
+A simple throughput estimate can use Little's Law:
 
-### Những chỉ số cần đo
+```text
+Average active hashes ≈
+    accepted hash rate (ops/sec) ×
+    single hash duration (sec)
+```
 
-- p50/p95/p99 của **thời gian hash mật khẩu mới**, tách khỏi gửi email và transaction DB.
-- CPU, peak RSS/bộ nhớ, thời gian chờ bộ nhớ/GC, số phép KDF đang chạy và đang chờ.
-- Số yêu cầu reset nhận vào, tỷ lệ token hợp lệ, số lần bị rate limit.
-- Độ trễ toàn luồng từ yêu cầu đến hoàn tất reset, tách latency do gửi mail.
-- Số lỗi timeout, OOM, token hết hạn và sự kiện concurrent reset.
+For example, if the server accepts an average of 8 hashes/sec and each takes 0.25 seconds under measured conditions, an average of around 2 operations run concurrently. However, **peak load can far exceed the average**; during automated request bursts, bounded queues/concurrency caps and active load shedding are necessary.
 
-Không suy diễn “kẻ tấn công chậm gấp 10 lần” từ việc nâng độ trễ máy chủ lên 10 lần: hạ tầng GPU/ASIC, băng thông bộ nhớ và tối ưu song song của đối phương có thể khác. Benchmark giúp **chọn chi phí phù hợp cho máy chủ**; mô hình đe dọa giúp đánh giá khả năng chống dò đoán offline.
+Set `max_concurrent_kdf` against the **whole service's** budget, because login, registration, password change, and reset may all invoke the same library on the same host. If each endpoint independently allows 30 operations, total execution can vastly exceed 30.
 
-## 7. Thiết kế luồng reset để chỉ chạy KDF khi cần
+### Metrics to Measure
+
+- p50/p95/p99 of **new-password hashing time**, isolated from email delivery and DB transactions.
+- CPU, peak RSS/memory, memory/GC wait time, active and queued KDF counts.
+- Incoming reset requests, valid token ratio, rate-limit hit count.
+- End-to-end flow latency from request to reset completion, excluding mail-delivery latency.
+- Timeouts, OOM errors, expired tokens, and concurrent reset events.
+
+Do not conclude "attackers are 10x slower" from raising server latency 10x: an adversary's GPU/ASIC setup, memory bandwidth, and parallel optimizations can differ. Benchmarks help **pick suitable costs for the server**; threat modeling evaluates offline guessing resistance.
+
+## 7. Designing the Reset Flow to Run the KDF Only When Needed
 
 ```mermaid
 flowchart TD
-    A["Người dùng yêu cầu reset"] --> B["Rate limit; phản hồi chung"]
-    B --> C["Sinh token ngẫu nhiên và lưu digest + TTL"]
-    C --> D["Gửi hướng dẫn qua kênh được xác minh"]
-    D --> E["Người dùng gửi token và mật khẩu mới"]
-    E --> F["Giới hạn kích thước, kiểm tra token, hạn và trạng thái"]
-    F --> G{"Token hợp lệ và chưa dùng?"}
-    G -->|Không| H["Từ chối chung; không chạy password KDF"]
-    G -->|Có| I["Điều tiết tải; claim token để tránh xử lý đồng thời"]
-    I --> J["Kiểm tra chính sách mật khẩu mới"]
-    J --> K["Hash mật khẩu mới với KDF hiện hành + salt mới"]
-    K --> L["Transaction: kiểm tra claim; lưu hash; tiêu thụ token; thu hồi quyền cũ"]
-    L --> M["Thông báo đổi mật khẩu; giám sát sự kiện"]
+    A["User requests reset"] --> B["Rate limit; generic response"]
+    B --> C["Generate random token and store digest + TTL"]
+    C --> D["Send instructions over verified channel"]
+    D --> E["User submits token and new password"]
+    E --> F["Enforce size limits, verify token, expiration, and status"]
+    F --> G{"Token valid and unused?"}
+    G -->|No| H["Generic rejection; skip password KDF"]
+    G -->|Yes| I["Throttle load; claim token to prevent concurrent processing"]
+    I --> J["Validate new password policy"]
+    J --> K["Hash new password with current KDF + fresh salt"]
+    K --> L["Transaction: verify claim; save hash; consume token; revoke old privileges"]
+    L --> M["Send password-changed notification; monitor event"]
 ```
 
-### Giai đoạn A — Nhận yêu cầu
+### Stage A — Request Intake
 
-Endpoint `POST /forgot-password` cần phản hồi nhất quán để không giúp kẻ tấn công nhận biết một địa chỉ có tài khoản hay không. Giới hạn tốc độ theo nhiều chiều như tài khoản, IP/nguồn, thiết bị và dấu hiệu bất thường; không cho phép gửi email khôi phục hàng loạt vô hạn.
+The `POST /forgot-password` endpoint must respond consistently so attackers cannot learn whether an address has an account. Rate-limit across multiple dimensions such as account, IP/source, device, and anomaly signals; never allow unbounded bulk recovery emails.
 
-Tạo token bằng CSPRNG, có entropy cao và hạn dùng ngắn. Lưu **digest**, tài khoản, thời điểm hết hạn và trạng thái một lần sử dụng ở kho dữ liệu thích hợp. Token gửi cho người dùng qua kênh đã xác minh; không ghi token nguyên văn vào log, analytics, crash report hoặc đường truy vết.
+Generate tokens with a CSPRNG, high entropy, and short expiration. Store the **digest**, account, expiration timestamp, and single-use status in an appropriate data store. Deliver the token via a verified channel; never write plaintext tokens to logs, analytics, crash reports, or traces.
 
-### Giai đoạn B — Nhận token và mật khẩu mới
+### Stage B — Submitting the Token and New Password
 
-Trước khi tính password KDF:
+Before running the password KDF:
 
-1. Giới hạn HTTP body, độ dài và định dạng input để ngăn cấp phát dữ liệu khổng lồ.
-2. Tính digest token và tìm bản ghi; kiểm tra mục đích sử dụng, chủ tài khoản, hạn, trạng thái đã dùng, quyền và trạng thái tài khoản.
-3. Áp dụng rate limit cho cả thử token sai và số lần submit cùng một token.
-4. Nếu có nhiều request hợp lệ với **cùng token**, dùng trạng thái claim/reservation hoặc khóa thích hợp để một token không kích hoạt vô số phép KDF cùng lúc.
-5. Kiểm tra mật khẩu mới theo chính sách (độ dài, danh sách mật khẩu bị lộ, không cắt chuỗi âm thầm), rồi mới bắt đầu hash.
+1. Bound HTTP body, lengths, and input formats to prevent huge allocations.
+2. Compute the token digest and look up the record; validate intended purpose, account owner, expiration, consumed state, permissions, and account status.
+3. Apply rate limits to both wrong token guesses and repeated submissions of the same token.
+4. If multiple valid requests arrive with the **same token**, use a claim/reservation state or appropriate lock so one token cannot trigger endless concurrent KDF calls.
+5. Validate the new password against policy (length, breached-password list, no silent truncation) before starting the hash.
 
-Một kẻ tấn công chỉ có token sai ngẫu nhiên **không nên** được phép dùng endpoint reset như một dịch vụ miễn phí chạy hàng nghìn phép Argon2id.
+An attacker holding only random invalid tokens **must not** be able to use the reset endpoint as a free service running thousands of Argon2id calls.
 
-### Giai đoạn C — Commit thay đổi
+### Stage C — Committing the Change
 
-Hash mới phải có **salt riêng** và tham số work factor hiện hành. Việc lưu password hash, đánh dấu token đã dùng, tăng phiên bản xác thực và ghi sự kiện thu hồi phiên nên được phối hợp bằng transaction và cơ chế đồng bộ phù hợp.
+The new hash must use a **unique salt** and current work factor parameters. Saving the password hash, marking the token consumed, incrementing the auth version, and recording session-revocation events should be coordinated with transactions and proper synchronization.
 
-Không giữ database transaction/row lock kéo dài trong lúc chạy Argon2id nếu có thể thiết kế an toàn hơn; điều này làm tăng lock contention và giảm thông lượng. Một quy trình có thể **claim token ngắn hạn**, tính hash bên ngoài transaction rồi commit sau khi kiểm tra lại claim và trạng thái tài khoản.
+Avoid holding database transactions/row locks across Argon2id execution when a safer design is feasible; long locks increase lock contention and reduce throughput. A workflow can **short-lease claim the token**, compute the hash outside the transaction, and then commit after re-verifying the claim and account state.
 
-Nếu KDF thất bại hoặc tiến trình chết, claim cần hết hạn hoặc được thu hồi an toàn để người dùng có thể thử lại. Nếu commit thành công, token phải trở nên **không thể dùng lần hai**, kể cả có request race.
+If the KDF fails or the worker crashes, the claim must expire or be safely released so the user can retry. Once committed, the token must become **unusable a second time**, even under request races.
 
-## 8. Token reset không phải mật khẩu: ví dụ Python
+## 8. Reset Tokens Are Not Passwords: Python Example
 
-Ví dụ sau minh họa các thao tác mật mã. Nó **không** thay cho controller, transaction, giới hạn request, hệ thống gửi thư hoặc chính sách kiểm tra danh tính trong ứng dụng thật.
+The following example illustrates the cryptographic operations. It **does not** replace controllers, transactions, request limits, mailers, or identity verification policies in a real application.
 
 ```python
 import hashlib
@@ -195,7 +195,7 @@ import secrets
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError
 
-# Giá trị minh họa: benchmark trên phần cứng triển khai trước khi chốt.
+# Illustrative values: benchmark on deployment hardware before finalizing.
 password_hasher = PasswordHasher(
     type=Type.ID,
     time_cost=3,
@@ -206,15 +206,15 @@ password_hasher = PasswordHasher(
 )
 
 def issue_reset_token() -> tuple[str, bytes]:
-    # token_urlsafe(32) lấy 32 byte ngẫu nhiên trước mã hóa.
+    # token_urlsafe(32) draws 32 random bytes before encoding.
     token = secrets.token_urlsafe(32)
-    # Chỉ digest được lưu trong DB; plaintext gửi tới chủ tài khoản.
+    # Only the digest is stored in the DB; plaintext is sent to the account owner.
     digest = hashlib.sha256(token.encode("ascii")).digest()
     return token, digest
 
 def matches_token(candidate: str, stored_digest: bytes) -> bool:
-    # Đây chỉ là phép so digest; hệ thống còn phải kiểm tra hạn,
-    # trạng thái, mục đích và quyền của token.
+    # This is only a digest comparison; the system must also check expiration,
+    # status, purpose, and permissions of the token.
     try:
         digest = hashlib.sha256(candidate.encode("ascii")).digest()
     except (UnicodeEncodeError, AttributeError):
@@ -222,9 +222,9 @@ def matches_token(candidate: str, stored_digest: bytes) -> bool:
     return hmac.compare_digest(digest, stored_digest)
 
 def hash_new_password(new_password: str) -> str:
-    # Đầu vào phải qua kiểm tra chính sách độ dài, Unicode và
-    # mật khẩu bị lộ ở tầng ứng dụng trước hàm này.
-    # Thư viện sinh salt ngẫu nhiên cho lần tạo hash mới.
+    # Input must pass length, Unicode, and breached-password policy checks
+    # at the application layer before calling this function.
+    # The library generates a random salt for the new hash creation.
     return password_hasher.hash(new_password)
 
 def verify_account_password(candidate: str, encoded_hash: str) -> bool:
@@ -234,11 +234,11 @@ def verify_account_password(candidate: str, encoded_hash: str) -> bool:
         return False
 ```
 
-Kết quả từ `issue_reset_token()` cần được xử lý tách biệt: **chỉ lưu digest**, còn token gốc gửi qua kênh khôi phục. Nếu token được đặt trong URL, cần tránh đưa query chứa token vào access log, analytics, bên thứ ba hoặc `Referer`; dùng chính sách referrer phù hợp, trang reset hạn chế tài nguyên bên ngoài, và xử lý token cẩn thận trong client.
+The output from `issue_reset_token()` must be handled separately: **store only the digest**, and send the raw token over the recovery channel. If the token is placed in a URL, avoid leaking query strings containing the token into access logs, analytics, third parties, or `Referer` headers; enforce an appropriate referrer policy, keep third-party assets off the reset page, and handle tokens carefully on the client.
 
-Nếu hệ thống dùng **mã OTP ngắn**, cần cơ chế verifier và giới hạn thử thích hợp cho không gian mã nhỏ; không dùng mẫu lưu digest này rồi coi như bảo vệ tương đương token 256 bit.
+If a system uses a **short OTP code**, it needs a verifier and attempt limits suited to a small code space; do not reuse this digest-storage pattern and assume protection equivalent to a 256-bit token.
 
-### Pseudocode hoàn tất reset có kiểm soát
+### Controlled Reset-Completion Pseudocode
 
 ```text
 finish_reset(token, proposed_password):
@@ -272,181 +272,181 @@ finish_reset(token, proposed_password):
     enqueue_security_notification_without_secrets()
 ```
 
-Đây là mô hình kiến trúc, **không phải mã có thể chạy trực tiếp**. Cần xác định rõ thứ tự và tính nguyên tử của các bước đối với hệ quản trị dữ liệu thực tế. Đặc biệt, nếu phiên/token được giữ ở kho khác DB, dùng outbox hoặc cơ chế thu hồi có xác nhận; tránh tuyên bố đã thu hồi mọi phiên trong khi worker ở dịch vụ khác chưa xử lý.
+This is an architectural model, **not runnable code**. Clarify exact step ordering and atomicity guarantees for your database engine. Specifically, if sessions/tokens live in a separate store from the DB, use an outbox or acknowledged revocation mechanism; never claim all sessions are revoked while workers in another service have not processed it yet.
 
-## 9. Các tình huống tranh chấp và tái sử dụng token
+## 9. Race Conditions and Token Reuse Scenarios
 
-### Hai tab cùng gửi một token
+### Two Tabs Submit the Same Token
 
-Người dùng có thể bấm xác nhận ở hai tab; kẻ tấn công cũng có thể phát lại một token đã nhìn thấy. Nếu cả hai request cùng qua kiểm tra ban đầu và đều chạy KDF, hệ thống vừa tốn tài nguyên vừa có nguy cơ ghi đè hash theo thứ tự khó đoán.
+A user might click confirm in two tabs; an attacker might also replay an observed token. If both requests pass initial checks and both run the KDF, the system wastes resources and risks overwriting hashes in an unpredictable order.
 
-**Yêu cầu thiết kế:** token chỉ được claim/tiêu thụ một lần theo thao tác nguyên tử. Request thua cuộc phải dừng **trước KDF nếu có thể**. Commit cuối cần kiểm tra lại claim hợp lệ, trạng thái token và tài khoản.
+**Design requirement:** a token may only be claimed/consumed once atomically. The losing request should stop **before the KDF if possible**. The final commit must re-verify a valid claim, token state, and account state.
 
-### KDF hoàn thành nhưng transaction commit thất bại
+### KDF Completes but Transaction Commit Fails
 
-Mật khẩu mới đã được tính hash nhưng DB chưa được cập nhật. Không được thông báo thành công. Giải phóng tài nguyên, ghi lỗi không chứa bí mật và cho phép thử lại theo cơ chế claim/TTL. Không lưu hash tạm ở log hoặc queue để “dùng lại cho nhanh”.
+The new password has been hashed, yet the DB was not updated. Never report success. Release resources, log a secret-free error, and allow retrying per claim/TTL rules. Never cache the temporary hash in logs or queues to "reuse faster."
 
-### Token hết hạn khi KDF đang chạy
+### Token Expires While KDF Is Running
 
-Nếu chính sách quy định token phải còn hiệu lực tại thời điểm commit, giao dịch cuối phải kiểm tra hạn lại. Cần ghi rõ semantics này vì token có thể gần hết hạn khi người dùng nhấn nút. Thời hạn đủ rộng và độ trễ hợp lý giảm lỗi gây khó chịu mà vẫn bảo vệ an toàn.
+If policy mandates the token remain valid at commit time, the final transaction must re-check expiration. Document these semantics clearly because a token could be near expiration when the user clicks submit. Reasonable lifetimes and bounded latency reduce frustrating errors while preserving safety.
 
-### Reset thành công trong lúc đang có phiên đăng nhập cũ
+### Reset Succeeds While Older Login Sessions Are Active
 
-Phải định nghĩa liệu reset có thu hồi **toàn bộ phiên và refresh token** hay không. Với tình huống quên mật khẩu hoặc nghi ngờ lộ credential, thu hồi phiên cũ thường là lựa chọn an toàn. Với access JWT tự chứa, chỉ xóa refresh token **không** ngay lập tức thu hồi access token đã phát hành; cân nhắc `auth_version`/revocation list hoặc access token ngắn hạn.
+Define whether a reset revokes **all sessions and refresh tokens**. For forgotten passwords or suspected credential leaks, revoking old sessions is usually the safe choice. With self-contained access JWTs, deleting refresh tokens alone **does not** immediately revoke already-issued access tokens; consider `auth_version`/revocation lists or short-lived access tokens.
 
-## 10. Chi phí reset và nguy cơ từ chối dịch vụ
+## 10. Reset Cost and Denial-of-Service Risk
 
-Không phải mọi request hợp lệ về mặt cú pháp đều đáng được chạy KDF đắt. Một endpoint reset chịu hai dạng lạm dụng chính:
+Not every syntactically valid request deserves an expensive KDF run. A reset endpoint faces two primary abuse patterns:
 
-**Lạm dụng yêu cầu reset:** gửi hàng loạt yêu cầu tới nhiều tài khoản để gây spam thư, tăng chi phí email, lộ trạng thái tài khoản hoặc gây quá tải lưu trữ token. Đây là tải ở **giai đoạn tạo token**, không phải giai đoạn hash mật khẩu mới.
+**Reset-request abuse:** flooding requests across many accounts to cause mail spam, inflate email costs, expose account status, or overload token storage. This hits the **token-issuance stage**, not new-password hashing.
 
-**Lạm dụng hoàn tất reset:** thử token sai liên tục, hoặc gửi rất nhiều request sau khi có một token hợp lệ, để gây tải cho các bước xác minh và password KDF. Đây là nơi phải kiểm tra token nhanh trước, điều tiết KDF và bảo đảm một lần dùng.
+**Reset-completion abuse:** repeatedly guessing wrong tokens, or firing many requests once holding a valid token, to overload verification and the password KDF. This is where fast pre-token checks, KDF throttling, and single-use enforcement belong.
 
-Các biện pháp nên phối hợp:
+Measures to combine:
 
-- Rate limit theo tài khoản, nguồn, phiên và mức rủi ro; tránh cơ chế khóa vĩnh viễn gây DoS cho nạn nhân.
-- Giới hạn kích thước token, mật khẩu mới và HTTP body trước khi cấp phát lớn.
-- Hạn chế số reset token còn hiệu lực và có quy tắc vô hiệu hóa token cũ phù hợp khi phát hành token mới.
-- Kiểm tra token/claim trước khi đưa tác vụ vào pool KDF.
-- Giới hạn **tổng số** hash/verify KDF chạy đồng thời trên cùng tài nguyên, gồm login, đăng ký và reset.
-- Hàng đợi hữu hạn, timeout hợp lý, xử lý backpressure; không để retry vô hạn khi DB/KMS lỗi.
-- Phản hồi không tiết lộ tài khoản tồn tại hay không; giám sát độ lệch thời gian và tải nhưng không hi sinh an toàn vận hành vì cố làm mọi nhánh xử lý tốn tài nguyên như nhau.
-- MFA/passkey hoặc bước xác minh bổ sung theo chính sách khi có tín hiệu rủi ro cao.
+- Rate-limit by account, source, session, and risk score; avoid permanent lockouts that create victim DoS.
+- Bound token size, new password length, and HTTP body before large allocations.
+- Cap active valid reset tokens and enforce rules to invalidate prior tokens when issuing a new one.
+- Verify token/claim before dispatching tasks into the KDF pool.
+- Bound **aggregate** concurrent KDF hashes/verifications sharing the same resources, covering login, registration, and reset.
+- Bounded queues, sensible timeouts, and backpressure; avoid infinite retries when DB/KMS fails.
+- Responses must not disclose account existence; monitor timing skew and load without sacrificing operational safety just to make every branch equally expensive.
+- MFA/passkeys or step-up verification per policy on high-risk signals.
 
-Không dùng **cố ý tăng work factor lên cực lớn** như cơ chế rate limit cho reset. Tấn công gây cạn tài nguyên có thể thành công nhanh hơn chính việc đoán mật khẩu.
+Never **deliberately crank the work factor extremely high** as a rate-limiting mechanism for reset. Resource exhaustion can succeed faster than password guessing itself.
 
-## 11. Reset là cơ hội nâng cấp hash cũ
+## 11. Reset Is an Opportunity to Upgrade Legacy Hashes
 
-Đối với tài khoản đang lưu bcrypt, scrypt hoặc PBKDF2 với tham số cũ, reset mật khẩu hợp lệ là một cơ hội áp dụng chính sách hash mới.
+For accounts still storing bcrypt, scrypt, or PBKDF2 with older parameters, a valid password reset is an opportunity to adopt the new hashing policy.
 
-Giả sử DB có bản ghi:
+Suppose the DB contains a record:
 
 ```text
 old_verifier: bcrypt(cost = legacy_setting, salt = old_salt)
-new_policy:  Argon2id(m, t, p theo benchmark hiện hành)
+new_policy:  Argon2id(m, t, p per current benchmarks)
 ```
 
-Sau khi người dùng chứng minh quyền reset bằng token hoặc cơ chế khôi phục được hệ thống chấp nhận:
+Once the user proves reset authorization via a token or system-accepted recovery mechanism:
 
-1. Nhận **mật khẩu mới** và kiểm tra chính sách đầu vào.
-2. Tạo **Argon2id hash từ mật khẩu mới** với salt mới và tham số hiện hành.
-3. Thay bộ xác minh cũ bằng bộ xác minh mới trong thao tác nhất quán.
-4. Tiêu thụ token, xử lý lịch sử hash và thu hồi quyền truy cập phù hợp.
-5. Ghi nhận loại/hash policy mới để theo dõi tỷ lệ migration.
+1. Accept the **new password** and validate input policy.
+2. Compute an **Argon2id hash from the new password** with a fresh salt and current parameters.
+3. Replace the old verifier with the new verifier in a consistent operation.
+4. Consume the token, handle hash history, and revoke access privileges as appropriate.
+5. Record the new hash type/policy to track migration progress.
 
-**Không cần và không thể giải mã hash cũ** để thực hiện reset. Password hashing khác mã hóa hai chiều; mật khẩu gốc không được lưu hoặc khôi phục từ hash. Cũng không nên “bọc thêm Argon2id ngoài chuỗi bcrypt hash cũ” như thể đó là quá trình chuyển đổi tương đương.
+**You neither need nor can decrypt an old hash** to perform a reset. Password hashing differs from two-way encryption; the original password is never stored or recovered from a hash. Nor should you "wrap Argon2id around an old bcrypt hash string" as though that were an equivalent migration.
 
-Nếu luồng **đổi mật khẩu khi đang đăng nhập** yêu cầu kiểm tra mật khẩu hiện tại, có thể có thêm chi phí verify hash cũ trước khi tạo hash mới. Nếu luồng **quên mật khẩu** đã chứng minh quyền bằng token đủ mạnh và hợp lệ, không cần xác minh mật khẩu cũ. Hai luồng có budget KDF khác nhau; tài liệu vận hành nên phân biệt.
+If an **authenticated password change** requires verifying the current password, there may be the additional cost of verifying the old hash before creating the new hash. If a **forgot-password** flow has already proven authorization with a strong valid token, verifying the old password is not needed. Both flows have distinct KDF budgets; operational docs should distinguish them.
 
-## 12. Work factor, pepper và ranh giới bí mật trong reset
+## 12. Work Factor, Pepper, and Secret Boundaries in Reset
 
-Nếu hệ thống dùng **pepper** bên ngoài database, reset phải dùng đúng quy tắc tiền/hậu xử lý và khóa hiện hành khi tạo verifier mới. Pepper có thể nằm trong secret manager, KMS/HSM; nếu không truy cập được, việc tạo password verifier cần **thất bại an toàn**, không âm thầm chuyển sang một scheme không có pepper.
+If the system uses an external **pepper** outside the database, reset must apply the exact pre/post-processing rules and current key when generating a new verifier. The pepper may live in a secret manager, KMS, or HSM; if unreachable, creating a password verifier must **fail safely**, never silently falling back to an unpeppered scheme.
 
-Ngoài CPU/RAM của KDF, phải tính:
+Beyond KDF CPU/RAM, account for:
 
-- Độ trễ và quota gọi secret manager/KMS/HSM.
-- Cơ chế cache bí mật trong bộ nhớ nếu có, cùng rủi ro rò rỉ và chính sách thu hồi.
-- Cách gắn `pepper_id`/scheme version với hash mới.
-- Điều kiện chuyển đổi sang pepper mới khi reset; không giả định chỉ sửa key ID là đủ.
-- Quy trình khôi phục khi kho bí mật lỗi để tránh khóa người dùng hoặc bỏ qua bảo vệ.
+- Latency and quotas for calling the secret manager/KMS/HSM.
+- In-memory secret caching if any, along with leak risks and revocation policies.
+- Attaching `pepper_id`/scheme version to the new hash.
+- Conditions for rotating to a new pepper on reset; never assume editing a key ID alone suffices.
+- Recovery procedures when the secret store fails to avoid locking out users or bypassing protections.
 
-**Salt và pepper khác nhau:** salt được sinh riêng cho từng lần hash, lưu cùng verifier; pepper là bí mật hệ thống tách khỏi DB, thường dùng chung cho nhóm tài khoản và cần vòng đời quản lý khóa riêng. Work factor vẫn cần mạnh ngay cả khi có pepper, vì pepper có thể bị lộ trong một sự cố khác.
+**Salt and pepper differ:** salt is generated uniquely per hash and stored with the verifier; pepper is a system secret kept separate from the DB, typically shared across account cohorts and requiring its own key-lifecycle management. The work factor must remain strong even with a pepper, because a pepper could be exposed in a separate incident.
 
-## 13. Tính nhất quán của chính sách mật khẩu mới
+## 13. Consistency of the New Password Policy
 
-Chi phí tính toán chỉ có ý nghĩa nếu hash thực sự bao phủ **toàn bộ mật khẩu mới**. Nhiều triển khai bcrypt truyền thống chỉ xử lý tối đa **72 byte** đầu vào; một số thư viện từ chối đầu vào quá dài, một số triển khai cũ có thể cắt âm thầm.
+Computational cost is only meaningful if the hash genuinely covers **the entire new password**. Many traditional bcrypt implementations process at most **72 bytes** of input; some libraries reject oversized inputs, while older implementations may truncate silently.
 
-Do đó, cả form reset, API đăng ký, đổi mật khẩu và đăng nhập phải thống nhất:
+Accordingly, the reset form, registration API, password change, and login must align on:
 
-- Đơn vị giới hạn độ dài: Unicode code point, UTF-8 byte hay đơn vị khác.
-- Có hoặc không chuẩn hóa Unicode; nếu có, dùng cùng phiên bản và thuật toán ở mọi đường xác thực.
-- Không `trim`, đổi hoa/thường hoặc cắt chuỗi âm thầm.
-- Kiểm tra giới hạn của KDF và hash format; ưu tiên thuật toán hỗ trợ passphrase dài như Argon2id cho hệ thống mới khi phù hợp.
-- Không ghi mật khẩu mới, mật khẩu xác nhận hoặc bản đầu vào đã tiền xử lý vào log và event.
+- Length limit units: Unicode code points, UTF-8 bytes, or other units.
+- Whether Unicode normalization is applied; if so, use the exact same version and form across every auth path.
+- No silent `trim`, case-folding, or truncation.
+- Checking KDF and hash format limits; prefer algorithms supporting long passphrases such as Argon2id for new systems where appropriate.
+- Never logging the new password, confirmation password, or preprocessed input in logs and events.
 
-Nếu migration sang thuật toán mới được thực hiện trong reset, phải chấp nhận và xác minh mật khẩu mới theo chính sách mới, không giữ lại giới hạn đầu vào cũ một cách không cần thiết.
+If migrating to a new algorithm during reset, accept and verify new passwords under the new policy without needlessly retaining legacy input restrictions.
 
-## 14. Kiểm thử chi phí và bảo mật của reset
+## 14. Testing Cost and Security of Reset
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Yêu cầu quên mật khẩu cho tài khoản có/không tồn tại | Phản hồi không tiết lộ tình trạng tài khoản, rate limit và lưu lượng email được kiểm soát |
-| Token ngẫu nhiên hợp lệ | Có digest lưu, TTL và trạng thái một lần dùng |
-| Token giả, hết hạn hoặc đã dùng | Thất bại **trước** khi chạy password KDF đắt |
-| Hai request hoàn tất cùng token gửi đồng thời | Tối đa một lần commit thành công; việc claim tránh tính KDF lặp không cần thiết |
-| Token hợp lệ nhưng mật khẩu mới quá dài | Từ chối theo chính sách trước KDF; không cắt chuỗi |
-| Reset thành công | Hash mới với salt mới, KDF/work factor hiện hành, token bị tiêu thụ |
-| Hash cũ bcrypt/PBKDF2, chính sách mới Argon2id | Sau reset, bộ xác minh chuyển sang Argon2id đúng định dạng |
-| KDF lỗi hoặc worker bị hủy giữa chừng | Không thông báo thành công; claim có thể được giải phóng/hết hạn an toàn |
-| DB commit thất bại | Mật khẩu cũ không bị thay đổi nửa chừng; token và trạng thái nhất quán |
-| Session/refresh token tồn tại trước reset | Thu hồi phù hợp; access token tự chứa được xử lý theo chính sách |
-| Reset với pepper khi KMS lỗi | Fail closed và có cơ chế khôi phục, không lưu hash theo scheme yếu |
-| 30 phép Argon2id cùng chạy, m=64 MiB | Giám sát RAM, CPU, hàng đợi và giới hạn đồng thời; không OOM |
-| Reset request tăng đột biến | Hạn mức, backpressure và cảnh báo có tác dụng |
-| Kiểm tra log, trace và email | Không ghi mật khẩu mới, token gốc, pepper, raw hash vào nơi không được phép |
-| Khôi phục từ backup cũ | Reset sau thời điểm backup không bị “đảo ngược” mà thiếu đối soát, phiên/token cũ không tái hoạt động |
+| Forgot-password request for existing / nonexistent account | Response does not reveal account status; rate limits and email volume controlled |
+| Valid random token | Stored digest, TTL, and single-use status enforced |
+| Forged, expired, or consumed token | Fails **before** running an expensive password KDF |
+| Two completion requests with the same token sent concurrently | At most one commit succeeds; claiming avoids redundant KDF runs |
+| Valid token but overly long new password | Rejected per policy before KDF; no string truncation |
+| Successful reset | New hash with fresh salt, current KDF/work factor, token consumed |
+| Legacy bcrypt/PBKDF2 hash, new Argon2id policy | After reset, verifier switches to properly formatted Argon2id |
+| KDF fails or worker killed mid-flight | No success reported; claim can be safely released/expired |
+| DB commit failure | Old password not half-overwritten; token and state stay consistent |
+| Sessions/refresh tokens active before reset | Revoked appropriately; self-contained access tokens handled per policy |
+| Reset with pepper when KMS fails | Fail closed with recovery path; no weak-scheme hash stored |
+| 30 concurrent Argon2id calls, m=64 MiB | RAM, CPU, queues, and concurrency caps monitored; no OOM |
+| Spike in reset requests | Quotas, backpressure, and alerts take effect |
+| Inspect logs, traces, and emails | No new passwords, raw tokens, peppers, or raw hashes in unauthorized places |
+| Restore from old backup | Resets after the backup timestamp are not silently "reverted" without reconciliation; old sessions/tokens do not revive |
 
-Ngoài kiểm thử chức năng, cần **benchmark** để có số liệu riêng cho cấu hình sản xuất: độ trễ hash p50/p95/p99, memory peak khi đồng thời, hiệu năng ở mức tải bình thường và trong một đợt reset lớn có kiểm soát. Không điền các số đo dựa trên phỏng đoán.
+Beyond functional testing, **benchmarking** is required to obtain dedicated figures for production configs: hash p50/p95/p99 latency, concurrent peak memory, performance at normal load, and during a controlled mass-reset event. Never fill in numbers based on guesswork.
 
-## 15. Bài tập tình huống
+## 15. Scenario Exercises
 
-Một ứng dụng có 100.000 tài khoản. Bộ phận kỹ thuật chuyển từ bcrypt sang Argon2id. Hệ thống dự kiến giữ ngân sách **64 MiB cho một lần hash**, tối đa 20 phép KDF đồng thời trên một instance. Trong một sự cố, bộ phận hỗ trợ yêu cầu hàng nghìn người dùng đổi mật khẩu.
+An application has 100,000 accounts. Engineering migrates from bcrypt to Argon2id. The system plans to budget **64 MiB per hash**, with up to 20 concurrent KDF operations per instance. During an incident, support asks thousands of users to change their passwords.
 
-**Câu hỏi 1.** Nếu 20 phép hash cùng chạy, chỉ riêng vùng nhớ KDF cần khoảng bao nhiêu?
+**Question 1.** If 20 hashes run concurrently, roughly how much memory is needed for the KDF region alone?
 
-**Gợi ý trả lời:** `20 × 64 MiB = 1.280 MiB ≈ 1,25 GiB`, chưa tính bộ nhớ ứng dụng, DB, hàng đợi và overhead. Cần kiểm tra giới hạn RAM của instance.
+**Suggested answer:** `20 × 64 MiB = 1,280 MiB ≈ 1.25 GiB`, excluding application memory, DB, queues, and overhead. Inspect instance RAM limits.
 
-**Câu hỏi 2.** Có nên giảm Argon2id xuống một cấu hình rẻ hơn chỉ cho những người reset trong sự cố không?
+**Question 2.** Should Argon2id be lowered to a cheaper config solely for users resetting during the incident?
 
-**Gợi ý trả lời:** Không nên tự ý tạo phân nhóm password hash yếu. Thiết kế đúng là duy trì chính sách KDF hiện hành, kiểm soát tốc độ xử lý, hàng đợi và khả năng mở rộng tài nguyên.
+**Suggested answer:** Do not intentionally create a weaker subset of password hashes. The right design preserves current KDF policy while controlling processing rates, queues, and resource scaling.
 
-**Câu hỏi 3.** Endpoint `/forgot-password` có cần chạy Argon2id mỗi khi gửi email reset không?
+**Question 3.** Does `/forgot-password` need to run Argon2id every time it sends a reset email?
 
-**Gợi ý trả lời:** Không. Giai đoạn phát hành token ngẫu nhiên đủ entropy không cần hash mật khẩu. Argon2id dành cho mật khẩu mới khi token đã được xác minh.
+**Suggested answer:** No. Issuing a high-entropy random token does not require password hashing. Argon2id is for the new password after the token is verified.
 
-**Câu hỏi 4.** Nếu reset token là 32 byte ngẫu nhiên, tại sao SHA-256 digest có thể phù hợp để lưu trong DB?
+**Question 4.** If the reset token is 32 random bytes, why can a SHA-256 digest be suitable for DB storage?
 
-**Gợi ý trả lời:** Token có 256 bit entropy do CSPRNG tạo ra, không chịu cấu trúc từ điển mật khẩu con người. Digest nhanh vẫn khó bị đảo để tìm token; nhưng phải có hết hạn, một lần dùng và kiểm soát truy cập. Điều này **không** áp dụng trực tiếp cho OTP ngắn.
+**Suggested answer:** The token has 256 bits of CSPRNG entropy and does not follow human password dictionaries. A fast digest remains infeasible to invert to find the token; however, expiration, single-use, and access control are still mandatory. This does **not** apply directly to short OTPs.
 
-**Câu hỏi 5.** Nếu một người gửi cùng token ở hai tab, làm sao tránh chạy hai KDF và commit hai hash khác nhau?
+**Question 5.** If someone submits the same token in two tabs, how do you avoid running two KDFs and committing two different hashes?
 
-**Gợi ý trả lời:** Dùng claim hoặc trạng thái in-progress nguyên tử với TTL, rồi xác minh lại claim khi commit. Một token chỉ có một lần hoàn tất; các request trùng phải bị dừng sớm.
+**Suggested answer:** Use an atomic claim or in-progress state with a TTL, then re-verify the claim on commit. A token can complete only once; duplicate requests must terminate early.
 
-**Câu hỏi 6.** Password reset có thể tự động nâng cấp bcrypt hash cũ sang Argon2id mà không biết mật khẩu cũ không?
+**Question 6.** Can password reset automatically upgrade a legacy bcrypt hash to Argon2id without knowing the old password?
 
-**Gợi ý trả lời:** Có thể tạo **hash Argon2id của mật khẩu mới** vì người dùng đã chứng minh quyền reset. Không thể “chuyển đổi” hash bcrypt cũ thành hash của mật khẩu gốc nếu không biết mật khẩu gốc.
+**Suggested answer:** It can create an **Argon2id hash of the new password** since the user proved reset authorization. You cannot "convert" an old bcrypt hash into a hash of the original password without knowing that original password.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Tăng work factor giúp phòng kiểu tấn công nào quan trọng nhất?**  
-Tăng chi phí mỗi phép thử đoán, đặc biệt khi kẻ tấn công có bản sao password hash và salt để thử **offline**. Nó không thay thế rate limit/MFA trên đường xác thực trực tuyến.
+**1. Which attack type does raising the work factor primarily defend against?**  
+It raises the cost of each guessing attempt, especially when an attacker holds a copy of password hashes and salts to test **offline**. It does not replace rate limiting/MFA on the online authentication path.
 
-**2. Token reset và mật khẩu mới có cần cùng thuật toán hash không?**  
-Không. Token reset được sinh ngẫu nhiên đủ entropy có thể lưu digest SHA-256 và xác minh nhanh; mật khẩu do người dùng chọn cần password KDF chuyên dụng với salt và work factor.
+**2. Do reset tokens and new passwords need the same hashing algorithm?**  
+No. High-entropy random reset tokens can be stored as SHA-256 digests and verified fast; user-chosen passwords require a dedicated password KDF with salt and work factor.
 
-**3. Khi nào nên bắt đầu hash mật khẩu mới bằng Argon2id trong luồng reset?**  
-Chỉ sau khi token/quyền reset đã được kiểm tra hợp lệ, yêu cầu qua giới hạn lạm dụng, input được xác minh theo chính sách và hệ thống đã điều tiết số phép KDF đồng thời.
+**3. When should Argon2id hashing of the new password start in the reset flow?**  
+Only after the reset token/authorization is verified valid, the request passes abuse limits, inputs pass policy checks, and the system has throttled concurrent KDF execution.
 
-**4. Vì sao không đo một lần hash ở laptop rồi chọn tham số production?**  
-Vì độ trễ và sức chứa thay đổi theo phần cứng, mức đồng thời, container limits, băng thông bộ nhớ và lưu lượng các endpoint khác. Cần benchmark ở tải đại diện.
+**4. Why not measure one hash on a laptop and pick production parameters from that?**  
+Because latency and capacity depend on hardware, concurrency, container limits, memory bandwidth, and traffic on other endpoints. Benchmark under representative load.
 
-**5. Nếu hash cũ được tạo với work factor thấp, việc sửa cấu hình mặc định có nâng cấp hash đó không?**  
-Không. Phải tạo verifier mới từ mật khẩu đúng khi có thể: trong reset hợp lệ là **mật khẩu mới**, còn trong đăng nhập hợp lệ là mật khẩu vừa verify thành công.
+**5. If an old hash was created with a low work factor, does editing the default config upgrade that hash?**  
+No. A new verifier must be computed from a valid password when available: during a valid reset, that is the **new password**; during a valid login, it is the just-verified password.
 
-**6. Reset thành công nhưng refresh token cũ chưa thu hồi có thể gây vấn đề gì?**  
-Một thiết bị hoặc tác nhân giữ token cũ có thể tiếp tục cấp phiên mới. Cần chính sách thu hồi phiên và kiểm soát access token đã phát hành.
+**6. What problem can arise if a reset succeeds yet old refresh tokens remain unrevoked?**  
+A device or actor holding an old token can continue minting new sessions. Session-revocation policies and controls over already-issued access tokens are needed.
 
-**7. HMAC với pepper ngoài database có thay thế công việc của Argon2id không?**  
-Không. Pepper là bí mật bổ sung để giảm rủi ro khi chỉ DB bị lộ; password KDF vẫn cần đủ chi phí trong kịch bản pepper cũng bị lộ.
+**7. Does HMAC with an off-database pepper replace Argon2id's work?**  
+No. Pepper is an added secret reducing risk when only the DB is exposed; the password KDF must still carry adequate cost in case the pepper is exposed as well.
 
-## Ghi nhớ cốt lõi
+## Key Takeaways
 
-**Chi phí cho reset cần đặt đúng nơi.** Đừng chạy password KDF tốn tài nguyên để xử lý những reset token dài, ngẫu nhiên và chưa được xác minh. Khi người dùng đã chứng minh quyền đặt lại mật khẩu, hãy tạo password hash mới với **salt riêng và work factor hiện hành**, không giảm tham số vì muốn endpoint chạy nhanh. Đo CPU/RAM, hạn chế số phép KDF đồng thời, xử lý token một lần dùng bằng thao tác nguyên tử, thu hồi phiên phù hợp và tận dụng reset để nâng cấp hash cũ. Sự an toàn nằm ở sự kết hợp giữa password hashing, quản lý token, kiểm soát tài nguyên và bảo vệ toàn bộ luồng đăng nhập.
+**Put reset costs in the right place.** Do not run resource-heavy password KDFs to handle long, random, unverified reset tokens. Once a user has proven reset authorization, compute the new password hash with a **unique salt and the current work factor**, without lowering parameters just to make the endpoint fast. Measure CPU/RAM, bound concurrent KDF executions, enforce single-use tokens atomically, revoke sessions appropriately, and leverage resets to upgrade legacy hashes. Security lies in combining password hashing, token management, resource control, and end-to-end protection of the authentication flow.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — bảo vệ yêu cầu reset, token, hạn dùng, thông báo và xử lý tài khoản.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salt, pepper và work factor.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — rate limit, MFA, phòng brute force và thiết kế endpoint xác thực.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — quản lý password verifier và các yếu tố xác thực.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — tham số CPU/bộ nhớ và đặc tính Argon2id.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — protecting reset requests, tokens, expiration, messaging, and account handling.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salt, pepper, and work factor.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — rate limiting, MFA, brute-force defense, and authentication endpoint design.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — managing password verifiers and authentication factors.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — CPU/memory parameters and Argon2id properties.

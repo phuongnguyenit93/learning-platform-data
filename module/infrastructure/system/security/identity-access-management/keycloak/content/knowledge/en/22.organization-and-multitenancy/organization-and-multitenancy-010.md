@@ -1,77 +1,77 @@
-# Di trú hoặc xóa tổ chức cùng dữ liệu liên quan
+# Migrating or Deleting an Organization and Its Related Data
 
-Một organization trong Keycloak thường gắn với tenant của sản phẩm, nhưng nó không chứa toàn bộ dữ liệu tenant. Thành viên, nhóm, IdP và cấu hình danh tính có thể nằm ở Keycloak; khóa học, tài liệu, thanh toán, job, cache và audit nằm ở nhiều hệ thống khác.
+An organization in Keycloak is usually linked to a product tenant, but it does not contain all tenant data. Members, groups, IdPs, and identity configurations may reside in Keycloak; courses, documents, billing, jobs, caches, and audits reside across many other systems.
 
-Vì vậy, di trú hoặc xóa tổ chức là một quy trình quản lý vòng đời nhiều hệ thống. Một lệnh xóa thành công ở Keycloak chưa chứng minh toàn bộ dữ liệu đã được xử lý. Ngược lại, xóa dữ liệu nghiệp vụ trước khi hiểu vòng đời danh tính có thể làm mất tài khoản vẫn cần dùng ở tổ chức khác.
+Therefore, migrating or deleting an organization is a multi-system lifecycle process. A successful delete command in Keycloak does not prove all data has been handled. Conversely, deleting business data before understanding identity lifecycles can destroy accounts still needed by other organizations.
 
-Bài học tham chiếu Organizations trong Keycloak 26.8.2 và sử dụng tenant Acme làm ví dụ. Đối chiếu phiên bản trước khi triển khai; nội dung áp dụng đa nền tảng, không phụ thuộc Java hoặc Spring.
+This lesson references Organizations in Keycloak 26.8.2 and uses tenant Acme as an example. Verify against your version before deploying; content applies across platforms and does not depend on Java or Spring.
 
-## 1. Xác định đúng thao tác cần làm
+## 1. Identify the Exact Operation Required
 
-Những yêu cầu sau có phạm vi khác nhau:
+The following requests have different scopes:
 
-| Yêu cầu | Bản chất |
+| Request | Nature |
 |---|---|
-| Đổi tên hiển thị tổ chức | Sửa metadata, có thể không cần chuyển danh tính hoặc dữ liệu |
-| Tạm ngừng khách hàng | Chặn sử dụng theo chính sách, vẫn giữ khả năng phục hồi |
-| Di trú sang organization khác cùng realm | Chuyển quan hệ, cấu hình và mapping tổ chức |
-| Di trú sang realm hoặc deployment khác | Có thể thay issuer, user ID, client, phiên và nguồn tin cậy |
-| Hợp nhất hai tenant | Ngoài danh tính còn có xung đột dữ liệu, quyền và ownership nghiệp vụ |
-| Xóa tổ chức kết thúc vòng đời | Xử lý danh tính, dữ liệu và tích hợp theo phạm vi đã xác định |
+| Rename organization display name | Metadata edit; may require no identity or data migration |
+| Suspend customer | Block usage per policy while retaining recovery capability |
+| Migrate to another organization in the same realm | Transfer organizational relationships, configurations, and mappings |
+| Migrate to another realm or deployment | Can change issuer, user IDs, clients, sessions, and trust sources |
+| Merge two tenants | Beyond identities, involves conflicts in data, permissions, and business ownership |
+| End-of-life organization deletion | Handle identities, data, and integrations within defined scope |
 
-Không dùng xóa organization như một cách tạm khóa thuê bao nếu mục tiêu thực tế cần giữ tài khoản và cấu hình. Cũng không dùng export/import toàn realm để xử lý một tenant mà chưa phân tích ảnh hưởng đến những tenant còn lại.
+Do not use organization deletion as a way to temporarily suspend a subscription when the real goal requires keeping accounts and configurations. Also do not use full-realm export/import to handle a single tenant without analyzing the impact on remaining tenants.
 
-Theo tài liệu phiên bản tham chiếu, alias tổ chức có những ràng buộc riêng và không phải trường đổi tùy ý sau khi tạo. Nếu yêu cầu chỉ là đổi thương hiệu, cần phân biệt tên hiển thị với alias và ID dùng trong tích hợp.
+Per the referenced version's documentation, organization alias has its own constraints and is not an arbitrarily mutable field after creation. If the request is merely a rebrand, distinguish display name from the alias and ID used in integrations.
 
-## 2. Hiểu tác động xóa của Keycloak trước khi lên kế hoạch
+## 2. Understand Keycloak Deletion Impact Before Planning
 
-Theo Keycloak 26.8.2, xóa organization loại bỏ dữ liệu gắn với tổ chức trong mô hình đó, bao gồm thành viên managed. User unmanaged và IdP vẫn tồn tại trong realm; IdP được bỏ liên kết với tổ chức bị xóa nhưng các liên kết tổ chức khác vẫn có thể hoạt động. Xem [Deleting an organization](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_managing_an_organization).
+In Keycloak 26.8.2, deleting an organization removes data tied to the organization in that model, including managed members. Unmanaged users and IdPs remain in the realm; the IdP is unlinked from the deleted organization while other organization links can continue functioning. See [Deleting an organization](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_managing_an_organization).
 
-Điểm quan trọng nhất là vòng đời thành viên:
+The most important aspect is member lifecycle:
 
-- **Managed:** tài khoản bị ràng buộc với organization; gỡ membership hoặc xóa organization có thể xóa user realm theo mô hình này.
-- **Unmanaged:** tài khoản có thể tồn tại độc lập; gỡ quan hệ tổ chức không đồng nghĩa xóa user.
+- **Managed:** the account is bound to the organization; removing membership or deleting the organization can delete the realm user under this model.
+- **Unmanaged:** the account can exist independently; removing the organization relationship does not imply deleting the user.
 
-Không coi một user là “chỉ thuộc Acme” chỉ vì đang được xem từ màn hình Members của Acme. Cần kiểm tra mọi membership, liên kết bên ngoài và tham chiếu nghiệp vụ có liên quan.
+Do not assume a user "belongs only to Acme" merely because you are viewing them from Acme's Members screen. Check all memberships, external links, and related business references.
 
-### 2.1. Đổi membership type không phải thay đổi hiển thị
+### 2.1. Changing Membership Type Is Not a Display Change
 
-Keycloak 26.8.2 có API thay đổi membership type. Chuyển từ managed sang unmanaged giúp tài khoản tồn tại độc lập hơn với quan hệ tổ chức, nhưng user vốn được tạo qua IdP có thể không có credential local để đăng nhập. [Tài liệu managed/unmanaged members](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_managed_unmanaged_members_) mô tả tác động này.
+Keycloak 26.8.2 provides an API to change membership type. Switching from managed to unmanaged helps the account exist more independently of the organization relationship, though a user originally created via an IdP may lack local credentials to log in. [Managed/unmanaged members documentation](https://www.keycloak.org/docs/26.8.2/server_admin/index.html#_managed_unmanaged_members_) describes this impact.
 
-Nếu quy trình di trú cần thay loại membership, phải xác định rõ cách đăng nhập và quyền sau thay đổi, rồi kiểm chứng trước. Không áp dụng hàng loạt như một bước “sửa cờ” không có hệ quả bảo mật.
+If a migration workflow needs to change membership type, clearly define how login and permissions work afterward, and verify beforehand. Do not apply it in bulk as a "flag fix" without security consequences.
 
-### 2.2. IdP bên ngoài và dữ liệu nghiệp vụ là các phạm vi khác
+### 2.2. External IdPs and Business Data Are Separate Scopes
 
-Xóa organization không tự xóa tài khoản tại hệ thống IdP doanh nghiệp. Nó cũng không tự xóa bản ghi khóa học, tệp hoặc hóa đơn trong database ứng dụng.
+Deleting an organization does not automatically delete accounts in the enterprise IdP system. Nor does it automatically delete course records, files, or invoices in the application database.
 
-Nếu cần xử lý cả các hệ thống đó, phải có thao tác và chủ sở hữu thực hiện riêng. Không suy ra quyền làm việc với IdP ngoài hoặc kho dữ liệu khác chỉ từ quyền xóa organization trong Keycloak.
+If those systems must also be handled, dedicated actions and owners are required. Do not infer authority over external IdPs or other data stores solely from permission to delete an organization in Keycloak.
 
-## 3. Lập inventory và bản đồ phụ thuộc
+## 3. Build an Inventory and Dependency Map
 
-Trước di trú hoặc xóa, lập một inventory có phạm vi chính xác:
+Before migrating or deleting, compile a precisely scoped inventory:
 
-| Nhóm | Dữ liệu cần thống kê |
+| Group | Data to Inventory |
 |---|---|
-| Organization | Realm, organization ID, alias, tên, trạng thái, thuộc tính |
-| Domain và routing | Domain, IdP được route tới, auto-redirect và các phụ thuộc |
-| Thành viên | User ID, loại managed/unmanaged, membership ở tổ chức khác |
-| Nhóm và quyền | Group hierarchy, role mapping, quyền quản trị và entitlement ứng dụng |
-| IdP | Provider ở realm, các liên kết dùng chung, auto-membership, mapper liên quan |
-| Onboarding | Invitation còn hiệu lực, luồng tự gia nhập, nguồn đồng bộ |
-| Token và phiên | Các client dùng organization scope, thời hạn, cache và cơ chế thu hồi |
-| Dữ liệu sản phẩm | Bản ghi tenant, nội dung, tài liệu, tệp, search index, báo cáo |
-| Bất đồng bộ | Job, queue, webhook, lịch chạy và sự kiện chờ xử lý |
-| Phục hồi | Backup, bản sao, mapping và dữ liệu cần giữ theo chính sách đã xác định |
+| Organization | Realm, organization ID, alias, name, status, attributes |
+| Domains and routing | Domains, routed IdPs, auto-redirect, and dependencies |
+| Members | User IDs, managed/unmanaged types, memberships in other organizations |
+| Groups and permissions | Group hierarchy, role mappings, administrative permissions, and application entitlements |
+| IdPs | Realm providers, shared links, auto-membership, related mappers |
+| Onboarding | Active invitations, auto-join flows, sync sources |
+| Tokens and sessions | Clients using organization scopes, lifetimes, caches, and revocation mechanisms |
+| Product data | Tenant records, content, documents, files, search indexes, reports |
+| Asynchronous | Jobs, queues, webhooks, schedules, and pending events |
+| Recovery | Backups, replicas, mappings, and data retained per defined policy |
 
-Inventory phải phân biệt dữ liệu riêng Acme với tài nguyên dùng chung. Một IdP có thể phục vụ nhiều tổ chức; một user có thể có quyền tại Globex; một role hoặc client ở realm không phải tài nguyên chỉ của Acme.
+The inventory must distinguish Acme-only data from shared resources. An IdP may serve multiple organizations; a user may hold permissions in Globex; a realm role or client is not an Acme-only resource.
 
-Một truy vấn chỉ trả trang đầu tiên không đủ làm inventory. Khi dùng API, xử lý phân trang và đối chiếu tổng số; nếu dữ liệu còn thay đổi, cần mốc chụp hoặc cơ chế bắt thay đổi tiếp theo.
+A query returning only the first page is insufficient as an inventory. When using APIs, handle pagination and reconcile totals; if data is still changing, establish a snapshot point or a mechanism to capture subsequent changes.
 
-## 4. Dùng tenant ID nghiệp vụ ổn định và mapping tường minh
+## 4. Use Stable Business Tenant IDs and Explicit Mappings
 
-Không nên lấy tên hiển thị organization làm khóa dữ liệu cốt lõi. Khi chuyển tổ chức hoặc realm, giữ tenant ID của sản phẩm ổn định nếu ý nghĩa tenant không đổi, rồi cập nhật mapping danh tính.
+Do not use the organization display name as a core data key. When moving organizations or realms, keep the product's tenant ID stable if tenant semantics have not changed, and update identity mappings.
 
-Ví dụ một bản đồ di trú:
+Example migration map:
 
 ```text
 Business tenant: tenant-acme-001
@@ -80,10 +80,10 @@ Source:
     organization_id: org-source-41
 Target:
     issuer: https://identity.example.org/realms/acme-dedicated
-    organization_id: org-target-82 (nếu mô hình đích dùng organization)
+    organization_id: org-target-82 (if target model uses organizations)
 ```
 
-Những định danh khác cũng có thể cần mapping:
+Other identifiers may also need mapping:
 
 ```text
 source (issuer, subject) -> target (issuer, subject)
@@ -93,100 +93,100 @@ source role/client reference -> target reference
 source resource mapping -> target mapping
 ```
 
-Không giả định tạo lại cùng tên sẽ giữ nguyên ID. Không tự ghép user chỉ vì email trùng: email có thể đổi, được tái cấp hoặc không đủ bằng chứng cho liên kết tài khoản.
+Do not assume recreating with the same name preserves IDs. Do not merge users solely because emails match: emails can change, be recycled, or lack sufficient evidence for account linking.
 
-Với di trú cùng realm, user ID có thể được giữ nếu quy trình dùng lại đúng user hiện có. Với di trú sang realm khác, cặp issuer/subject phải được xem như một không gian danh tính mới cho đến khi được ánh xạ và xác minh đúng.
+For same-realm migrations, user IDs can be preserved if the workflow reuses the exact existing user. For cross-realm migrations, the issuer/subject pair must be treated as a new identity space until mapped and verified accurately.
 
-## 5. Export phục vụ di trú không tự là backup đầy đủ
+## 5. Migration Exports Are Not Automatically Full Backups
 
-Cần tách hai mục tiêu:
+Separate two goals:
 
-- **Gói di trú:** dữ liệu và cấu hình cần để tạo đích mong muốn.
-- **Khả năng phục hồi:** phương án khôi phục khi thao tác sai hoặc một hệ thống hỏng.
+- **Migration package:** data and configuration needed to create the desired target.
+- **Recovery capability:** plan to restore when an operation goes wrong or a system fails.
 
-Một phản hồi Admin REST API hoặc partial export có thể không chứa mọi credential, khóa, phiên hoặc dữ liệu dùng chung cần để phục hồi. Không nhận một giá trị secret đã che rồi xem đó là credential có thể dùng để tạo lại tích hợp.
+An Admin REST API response or partial export may omit credentials, keys, sessions, or shared data needed for recovery. Do not take a masked secret value and treat it as a usable credential to recreate an integration.
 
-Keycloak nêu rõ import/export có giới hạn khi dùng làm cơ chế backup/restore. Xem [Importing and exporting realms](https://www.keycloak.org/server/importExport).
+Keycloak explicitly notes limitations when using import/export as a backup/restore mechanism. See [Importing and exporting realms](https://www.keycloak.org/server/importExport).
 
-Phương án phục hồi cần xem cơ sở dữ liệu, cấu hình chạy, hệ thống quản lý bí mật, khóa và những phụ thuộc triển khai liên quan. Backup phải được bảo vệ, có phạm vi và được thử phục hồi theo cách phù hợp với hệ thống.
+Recovery plans must cover the database, runtime configuration, secrets management, keys, and relevant deployment dependencies. Backups must be protected, scoped, and tested for restoration in a manner fitting the system.
 
-### 5.1. Không khôi phục toàn bộ hệ thống để sửa một tenant một cách mù quáng
+### 5.1. Do Not Blindly Restore the Entire System to Fix One Tenant
 
-Nếu database Keycloak chứa nhiều tenant, khôi phục toàn database về hôm qua có thể làm mất thay đổi hợp lệ của những tenant khác. Đó không phải một rollback riêng Acme.
+If the Keycloak database holds multiple tenants, restoring the whole database to yesterday can wipe valid changes for other tenants. That is not an Acme-only rollback.
 
-Một cách phục hồi có thể cần dựng bản sao cô lập, đối chiếu dữ liệu rồi thực hiện quy trình khôi phục được hỗ trợ vào hệ thống đang chạy. Cách cụ thể phụ thuộc phiên bản và kiến trúc; không chỉnh trực tiếp các bảng nội bộ như một API di trú không chính thức.
+A recovery path may require spinning up an isolated clone, reconciling data, and applying a supported recovery workflow to the live system. Exact steps depend on version and architecture; never modify internal tables directly as an unofficial migration API.
 
-## 6. Di trú: chuẩn bị đích trước khi chuyển nguồn có thẩm quyền
+## 6. Migration: Prepare the Target Before Switching the Authoritative Source
 
-Quy trình khái niệm:
+Conceptual workflow:
 
 ```mermaid
 flowchart LR
-    I[Inventory và mapping] --> T[Tạo cấu hình đích]
-    T --> C[Sao chép có kiểm soát]
-    C --> D[Đồng bộ phần thay đổi / khóa cửa sổ ghi]
-    D --> V[Đối chiếu danh tính, quyền và dữ liệu]
-    V --> S[Chuyển nguồn có thẩm quyền]
-    S --> M[Theo dõi và xử lý sai lệch]
-    M --> R[Ngừng nguồn cũ khi đủ điều kiện]
+    I[Inventory and mapping] --> T[Create target configuration]
+    T --> C[Controlled replication]
+    C --> D[Sync deltas / lock write window]
+    D --> V[Reconcile identities, permissions, and data]
+    V --> S[Switch authoritative source]
+    S --> M[Monitor and handle discrepancies]
+    M --> R[Retire old source when criteria met]
 ```
 
-Đây là quy trình ứng dụng phải điều phối, không phải một transaction di trú nhiều hệ thống có sẵn chỉ bằng một lệnh Keycloak.
+This is a workflow the application must orchestrate, not a built-in multi-system migration transaction triggered by a single Keycloak command.
 
-### 6.1. Tạo cấu hình đích
+### 6.1. Creating Target Configuration
 
-Đích cần có những thành phần thực sự cần thiết: organization hoặc realm, client, mapper, flow, role/group và IdP phù hợp. Không sao chép mọi đối tượng dùng chung của nguồn chỉ vì chúng xuất hiện trong export.
+The target needs only the components genuinely required: organization or realm, clients, mappers, flows, roles/groups, and appropriate IdPs. Do not copy every shared source object just because it appears in an export.
 
-Nếu broker sang IdP ngoài có callback đổi do realm/hostname thay đổi, cập nhật client registration ngoài theo kế hoạch. Credential và trust configuration phải được cung cấp bằng quy trình hợp lệ, không lấy từ một JSON đã che secret.
+If brokering to an external IdP whose callback changes due to realm/hostname changes, update the external client registration per plan. Credentials and trust configurations must be supplied via a valid process, not taken from secret-masked JSON.
 
-Nếu đích tiếp tục dùng Organizations, kiểm tra khả năng group, mapper và admin permission đúng với phiên bản đích. Một group có cùng path không tự là cùng group ID hoặc cùng phạm vi quyền.
+If the target continues using Organizations, check group, mapper, and admin permission capabilities against the exact target version. A group with the same path is not automatically the same group ID or permission scope.
 
-### 6.2. Domain không thể được nhân đôi tùy ý
+### 6.2. Domains Cannot Be Duplicated Arbitrarily
 
-Trong một realm, domain tổ chức có ràng buộc duy nhất giữa các organization theo mô hình Keycloak. Vì vậy không mặc định có thể gán cùng domain nguồn và đích trong suốt giai đoạn song song.
+Within one realm, organization domains have uniqueness constraints across organizations in Keycloak's model. Therefore, do not assume the exact same domain can be assigned to both source and target during a parallel phase.
 
-Cần thiết kế thời điểm chuyển domain/routing và trải nghiệm onboarding trong khoảng chuyển tiếp. Nếu dùng đường đăng nhập tạm, nó vẫn phải được ràng buộc và kiểm chứng đúng tổ chức, không bỏ điều kiện membership để vượt qua xung đột domain.
+Design the timing for switching domain/routing and the onboarding experience during transition. If using a temporary login path, it must still be bound and verified to the right organization, without relaxing membership checks to bypass domain conflicts.
 
-### 6.3. Sao chép membership và quyền theo mapping
+### 6.3. Replicating Memberships and Permissions by Mapping
 
-Mỗi user phải được xác định là dùng lại tài khoản hiện có hay tạo danh tính đích. Đối chiếu loại membership, nhóm, quyền và nguồn xác thực.
+For each user, decide whether to reuse an existing account or create a target identity. Reconcile membership types, groups, permissions, and authentication sources.
 
-Việc thêm user vào tổ chức đích chưa giải quyết tác động xóa ở nguồn nếu tài khoản vẫn managed bởi tổ chức nguồn. Phải xử lý quan hệ vòng đời trước bước dọn nguồn và kiểm chứng user còn đăng nhập, còn quyền hợp lệ ở những tổ chức khác.
+Adding a user to the target organization does not resolve deletion consequences at the source if the account remains managed by the source organization. Handle lifecycle relationships before source cleanup, and verify the user can still log in and retains valid permissions in other organizations.
 
-Không tạo union quyền tự động khi hợp nhất hai tổ chức. Một người có quyền đọc ở nguồn A và quyền sửa ở nguồn B không nhất thiết nên có quyền sửa toàn bộ dữ liệu đã hợp nhất.
+Do not automatically take the union of permissions when merging two organizations. Someone with read access in source A and edit access in source B should not necessarily receive edit access over all merged data.
 
-## 7. Cutover cần một nguồn quyết định rõ ràng
+## 7. Cutover Requires One Clear Authoritative Source
 
-Trong giai đoạn chuẩn bị, nguồn và đích có thể cùng tồn tại. Nhưng cần biết hệ thống nào có thẩm quyền với membership, quyền và mapping tenant tại từng thời điểm.
+During preparation, source and target may coexist. However, you must know which system is authoritative for memberships, permissions, and tenant mappings at every moment.
 
-Một quy trình chuyển có thể gồm:
+A cutover sequence can include:
 
-1. Dừng hoặc kiểm soát các đường thay đổi membership, role, invitation và dữ liệu nằm trong cửa sổ chuyển.
-2. Ghi mốc cuối và đồng bộ các thay đổi chưa được sao chép.
-3. Đối chiếu mapping cùng những tiêu chí an toàn bắt buộc.
-4. Chuyển ứng dụng/gateway/API sang cấu hình đích theo một phiên bản cấu hình có thể theo dõi.
-5. Kiểm tra đăng nhập, quyền và tác động dữ liệu từ đường truy cập thật.
-6. Chỉ cho phép ghi bình thường khi các điều kiện chuyển đã đạt.
+1. Halt or control paths modifying memberships, roles, invitations, and data within the cutover window.
+2. Record a final watermark and sync unreplicated changes.
+3. Reconcile mappings along with mandatory safety criteria.
+4. Switch applications/gateways/APIs to the target configuration under a trackable configuration version.
+5. Verify login, permissions, and data effects through real access paths.
+6. Re-enable normal writes only when cutover conditions pass.
 
-Không để hai tiến trình cùng ghi quyền theo hai nguồn có thẩm quyền mà chưa có quy tắc xung đột. Dual-write có thể làm mất hoặc cấp lại quyền vừa thu hồi nếu các cập nhật đến lệch thứ tự.
+Do not let two processes write permissions against two authoritative sources concurrently without conflict rules. Dual-write can lose or re-grant recently revoked permissions if updates arrive out of order.
 
-### 7.1. Token cũ và mới trong cửa sổ chuyển
+### 7.1. Old and New Tokens During the Cutover Window
 
-Token cũ có thể còn issuer hoặc organization ID nguồn. Nếu API tạm chấp nhận cả nguồn lẫn đích, phải ràng buộc cả hai vào đúng tenant và đúng tập quyền được cho phép trong giai đoạn đó.
+Old tokens may still carry the source issuer or organization ID. If the API temporarily accepts both source and target, bind both to the exact tenant and allowed permission set during that phase.
 
-Không mở allowlist thành “chấp nhận mọi token cùng cụm” để tránh lỗi chuyển đổi. Cũng không chỉ xác minh chữ ký rồi bỏ qua membership hoặc audience.
+Do not widen the allowlist to "accept any token from the cluster" to avoid migration errors. Also do not validate only signatures while skipping membership or audience.
 
-Sau khi cửa sổ kết thúc, gỡ nguồn tin cậy cũ và invalidation cache theo kế hoạch. Việc xóa organization không tự bảo đảm mọi access token hoặc quyết định đã cache đều mất hiệu lực ngay tại API xác minh cục bộ.
+After the window closes, remove old trust entries and invalidate caches per plan. Deleting an organization does not guarantee all access tokens or cached decisions immediately lose validity at APIs performing local validation.
 
-### 7.2. Rollback sau khi đích nhận dữ liệu mới
+### 7.2. Rollback After the Target Receives New Writes
 
-Trước khi đích nhận ghi mới, rollback có thể chủ yếu là quay cấu hình về nguồn nếu dữ liệu và quyền còn nhất quán. Sau khi đích nhận thao tác mới, đổi con trỏ trở lại nguồn có thể bỏ mất những thao tác đó.
+Before the target receives new writes, rollback may primarily mean pointing configuration back to the source if data and permissions remain consistent. Once the target receives new operations, flipping pointers back to the source can lose those operations.
 
-Kế hoạch phải nêu ngưỡng rollback, cách đối soát thay đổi phát sinh và khi nào nên sửa tiếp trên đích thay vì quay lại. Không gọi một bản backup là “rollback đã sẵn sàng” nếu chưa xử lý được dữ liệu được tạo sau mốc backup.
+The plan must define rollback thresholds, how new changes are reconciled, and when to fix forward on the target instead of rolling back. Do not label a backup "rollback ready" without handling data created after the backup point.
 
-## 8. Xóa: chặn phát sinh mới trước khi dọn dữ liệu
+## 8. Deletion: Block New Creation Before Cleaning Up Data
 
-Một trạng thái vòng đời do sản phẩm thiết kế có thể là:
+A product-designed lifecycle state machine might be:
 
 ```text
 ACTIVE
@@ -197,67 +197,67 @@ ACTIVE
     -> VERIFIED_CLOSED
 ```
 
-Các tên này là ví dụ của hệ thống điều phối, không phải trạng thái organization dựng sẵn của Keycloak.
+These names are orchestrator examples, not built-in Keycloak organization states.
 
-### 8.1. Chặn sử dụng theo đúng phạm vi
+### 8.1. Block Usage Within the Exact Scope
 
-Chặn tenant ở lớp nghiệp vụ/gateway/API theo hợp đồng trước khi dọn. Dừng những đường có thể tạo thêm membership, invitation, job hoặc nội dung mới cho tenant.
+Block the tenant at the business/gateway/API layer per contract before cleanup. Stop paths that could create new memberships, invitations, jobs, or content for the tenant.
 
-Tùy vòng đời tài khoản, vô hiệu hóa organization trong Keycloak có thể có tác động khác nhau với managed và unmanaged member. Không xem đây là cơ chế duy nhất để chặn chính xác dữ liệu Acme mà không ảnh hưởng quan hệ khác.
+Depending on account lifecycle, disabling an organization in Keycloak can affect managed and unmanaged members differently. Do not treat it as the sole mechanism to precisely block Acme data without affecting other relationships.
 
-Nếu user vẫn được dùng Globex, tránh vô hiệu hóa toàn bộ user chỉ để kết thúc Acme trừ khi đó thật sự là phạm vi yêu cầu.
+If a user still uses Globex, avoid disabling the entire user just to end Acme unless that is genuinely the required scope.
 
-### 8.2. Ngăn tự tái tạo dữ liệu
+### 8.2. Prevent Automatic Data Recreation
 
-Một job đồng bộ, invitation còn hiệu lực hoặc message cũ có thể tiếp tục thêm tài nguyên sau khi tiến trình xóa đã chạy. Cần phối hợp với nguồn phát và consumer.
+A sync job, active invitation, or stale message can continue adding resources after deletion has run. Coordinate with producers and consumers.
 
-Có thể dùng một bản ghi đóng tenant hoặc tombstone có phiên bản để các tiến trình nhận biết đối tượng không được tái tạo. Quy tắc này cần được áp dụng ở nơi ghi dữ liệu, không chỉ ở màn hình quản trị.
+Use a tenant-closed record or versioned tombstone so processes recognize the entity must not be recreated. Enforce this rule where data is written, not merely in the admin UI.
 
-Nếu tái sử dụng tên tổ chức cho khách hàng mới, không được vì tên giống nhau mà cho message cũ áp dụng lên ID mới. ID, generation hoặc mapping vòng đời phải phân biệt hai đối tượng.
+If an organization name is reused for a new customer, do not allow stale messages to apply to the new ID due to matching names. IDs, generations, or lifecycle mappings must distinguish the two entities.
 
-## 9. Dọn dữ liệu theo từng chủ sở hữu hệ thống
+## 9. Clean Up Data by System Owner
 
-Một bảng công việc giúp giữ phạm vi rõ ràng:
+A work breakdown table helps keep scope clear:
 
-| Hệ thống | Ví dụ hành động cần xác định | Bằng chứng hoàn tất |
+| System | Example Actions to Define | Completion Evidence |
 |---|---|---|
-| Ứng dụng | Chặn tenant, xử lý quyền và dữ liệu riêng | Trạng thái tenant và kiểm tra truy cập |
-| Database nghiệp vụ | Xóa, lưu trữ hoặc chuyển dữ liệu theo chính sách | Đối chiếu theo tenant và quan hệ tham chiếu |
-| Kho tệp | Xử lý object, phiên bản, liên kết chia sẻ | Inventory sau xử lý |
-| Search/cache | Xóa index/cache riêng và ngăn tái nạp sai | Kết quả truy vấn và trạng thái consumer |
-| Queue/job | Hủy, hoàn tất hoặc chuyển các công việc liên quan | Không còn công việc ngoài phạm vi được giữ |
-| Keycloak | Membership, invitation, nhóm và organization theo kế hoạch | Đọc lại qua giao diện/API được phép |
-| Tích hợp ngoài | Dừng webhook, client hoặc đồng bộ cần kết thúc | Kết quả từ hệ thống chịu trách nhiệm |
-| Audit/backup | Xử lý theo chính sách lưu giữ đã xác định | Hồ sơ phạm vi và thời hạn tương ứng |
+| Application | Block tenant, handle tenant-specific permissions and data | Tenant status and access verification |
+| Business database | Delete, archive, or transfer data per policy | Reconciliation by tenant and foreign-key relationships |
+| File storage | Handle objects, versions, shared links | Post-cleanup inventory |
+| Search/caches | Purge tenant-specific indexes/caches and prevent stale reload | Query results and consumer state |
+| Queues/jobs | Cancel, drain, or transfer related jobs | No out-of-scope jobs retained |
+| Keycloak | Memberships, invitations, groups, and organization per plan | Re-read via permitted UI/API |
+| External integrations | Stop webhooks, clients, or syncs requiring termination | Confirmation from responsible systems |
+| Audits/backups | Handle per defined retention policy | Scope record and corresponding retention window |
 
-Không xóa dữ liệu dùng chung chỉ vì có một tham chiếu đến Acme. Ví dụ một user còn membership Globex hoặc một IdP còn liên kết tổ chức khác không phải tài nguyên bỏ đi của riêng Acme.
+Do not delete shared data solely because there is one reference to Acme. For example, a user holding a Globex membership or an IdP linked to other organizations is not an Acme-only disposable resource.
 
-Với dữ liệu cần giữ theo chính sách sản phẩm/tổ chức, nêu rõ phần giữ, lý do, quyền truy cập và thời hạn. Không ghi “đã xóa toàn bộ” trong khi thực tế vẫn giữ bản sao cần dùng cho phục hồi hoặc audit.
+For data retained per product/organizational policy, specify what is kept, why, access permissions, and retention period. Do not report "completely deleted" when copies remain for recovery or auditing.
 
-Nếu yêu cầu là loại bỏ quyền truy cập, có thể hoàn thành lớp ngăn chặn sớm trong khi xử lý dữ liệu nền tiếp tục. Tuy nhiên trạng thái cuối phải phân biệt rõ “đã chặn truy cập” với “đã xử lý xong dữ liệu trong phạm vi”.
+If the requirement is terminating access, the blocking layer can finish early while background data processing continues. However, final status must clearly distinguish "access blocked" from "in-scope data handling complete".
 
-## 10. Xóa organization bằng API chỉ là một bước có đích cụ thể
+## 10. Deleting an Organization via API Is Only One Targeted Step
 
-Admin REST API có thao tác xóa organization, biểu diễn khái quát:
+The Admin REST API provides an organization delete operation, represented conceptually as:
 
 ```http
 DELETE /admin/realms/{realm}/organizations/{organization-id}
 Authorization: Bearer <ADMIN_ACCESS_TOKEN>
 ```
 
-Tên placeholder trong bài chỉ mô tả ý nghĩa; đối chiếu đường dẫn và quyền đúng phiên bản trong [Keycloak Admin REST API](https://www.keycloak.org/docs-api/26.8.1/rest-api/#_organizations).
+Placeholder names in this lesson only illustrate intent; verify exact paths and permissions for your version in the [Keycloak Admin REST API](https://www.keycloak.org/docs-api/26.8.1/rest-api/#_organizations).
 
-Trước khi một tiến trình thực hiện bước xóa, nó cần biết chắc realm và ID nguồn đã được inventory, không tìm tên gần đúng rồi xóa kết quả đầu tiên. Quyền caller phải phù hợp với thao tác và phạm vi tổ chức.
+Before a process executes deletion, it must know the exact inventoried realm and source ID, never fuzzy-search by name and delete the first result. Caller permissions must match the operation and organization scope.
 
-Kết quả HTTP thành công chỉ xác nhận thao tác tại endpoint theo hợp đồng. Cần đọc lại trạng thái, kiểm tra managed/unmanaged user liên quan và đối chiếu tác động với danh sách đã dự kiến.
+An HTTP success response only confirms the endpoint operation per contract. Re-read state, inspect related managed/unmanaged users, and reconcile impact against the expected list.
 
-Không chạy đồng thời nhiều tiến trình dọn cùng tổ chức mà không có cơ chế phối hợp. Retry sau timeout phải xử lý trạng thái “đã xóa nhưng chưa nhận phản hồi” thay vì cố tạo lại hoặc tác động nhầm đối tượng mới.
+Do not run multiple concurrent cleanup processes for the same organization without coordination. Retrying after a timeout must handle the "already deleted but response lost" state rather than trying to recreate or touching a new object by mistake.
 
-Bài học không yêu cầu thực thi lệnh xóa trên một hệ thống thật; mục tiêu là thiết kế quy trình và điều kiện hoàn tất.
+This lesson does not require running delete commands against a live system; the goal is designing the workflow and completion criteria.
 
-## 11. Manifest và checkpoint giúp quy trình có thể kiểm toán
+## 11. Manifests and Checkpoints Make the Workflow Auditable
 
-Với nhiều hệ thống, nên có một hồ sơ chạy có trạng thái cho từng bước. Ví dụ dữ liệu khái niệm:
+Across multiple systems, maintain a run record tracking status per step. Conceptual data example:
 
 ```json
 {
@@ -273,45 +273,45 @@ Với nhiều hệ thống, nên có một hồ sơ chạy có trạng thái cho
 }
 ```
 
-Schema này do sản phẩm điều phối thiết kế, không phải tài nguyên Keycloak mặc định. Manifest không chứa bearer token, client secret hoặc private key.
+This schema is designed by the orchestration product, not a default Keycloak resource. Manifests must not contain bearer tokens, client secrets, or private keys.
 
-Mỗi bước cần có đầu vào, kết quả, thời điểm, số lượng đối tượng và lỗi cần xử lý. Nếu tiến trình dừng giữa chừng, người vận hành phải biết bước nào có thể tiếp tục, bước nào cần đối chiếu và bước nào không được lặp nguyên trạng.
+Each step must record inputs, outcomes, timestamps, object counts, and errors requiring attention. If the process halts mid-way, operators must know which steps can resume, which need reconciliation, and which must not be re-run verbatim.
 
-Đối với một bước đã xóa thành công, retry nên đi đến cùng trạng thái mong muốn mà không tác động ngoài phạm vi. Đối với thao tác tạo khi di trú, tính lặp lại cần dựa trên mapping và khóa nghiệp vụ, không mặc định mọi POST đều idempotent.
+For a delete step that already succeeded, a retry should converge on the desired state without out-of-scope impact. For creation operations during migration, repeatability must rely on mappings and business keys, rather than assuming every POST is idempotent.
 
-Giữ trace/audit đủ để giải thích ai thực hiện và tài nguyên nào đã bị tác động. Không dùng audit như nơi lưu toàn bộ dữ liệu người dùng không cần thiết.
+Retain enough trace/audit data to explain who acted and which resources were affected. Do not use audits as a dump for full unnecessary user data.
 
-## 12. Đối chiếu trước khi tuyên bố hoàn tất
+## 12. Reconcile Before Declaring Completion
 
-### 12.1. Với di trú
+### 12.1. For Migration
 
-Cần kiểm tra:
+Verify:
 
-- User dự kiến đăng nhập được qua đúng nguồn danh tính đích.
-- Membership, nhóm và quyền khớp yêu cầu, bao gồm trường hợp bị từ chối.
-- Người dùng nhiều tổ chức vẫn giữ đúng quyền ở các tổ chức khác.
-- Issuer, audience, organization context và mapping API đúng trên mọi đường truy cập.
-- Dữ liệu, job, tệp và tích hợp không tiếp tục tham chiếu nguồn ngoài kế hoạch.
-- Domain routing và onboarding đúng sau cutover.
-- Cấu hình nguồn cũ được giới hạn hoặc ngừng đúng mốc.
+- Expected users can log in through the exact target identity source.
+- Memberships, groups, and permissions match requirements, including denial cases.
+- Multi-organization users retain accurate permissions in other organizations.
+- Issuer, audience, organization context, and API mappings are correct on every access path.
+- Data, jobs, files, and integrations do not continue referencing unplanned sources.
+- Domain routing and onboarding work properly after cutover.
+- Old source configurations are restricted or retired at the planned milestone.
 
-Chỉ đếm cùng số lượng user chưa đủ: một lỗi mapping có thể cho đúng số lượng nhưng ghép sai người hoặc cấp sai quyền.
+Counting the same number of users is insufficient: a mapping bug can produce the right count while pairing the wrong people or granting the wrong permissions.
 
-### 12.2. Với xóa
+### 12.2. For Deletion
 
-Cần đối chiếu:
+Reconcile:
 
-- Request mới không truy cập được tenant đã đóng bằng token cũ hoặc context cũ ngoài giới hạn cho phép.
-- Organization không còn ở nơi dự kiến, và user dùng chung/IdP dùng chung vẫn đúng trạng thái.
-- Các hệ thống dữ liệu đã hoàn thành phần công việc thuộc phạm vi của chúng.
-- Invitation, job hoặc đồng bộ cũ không làm tenant sống lại.
-- Những bản ghi được giữ có phạm vi, quyền truy cập và thời hạn đúng chính sách.
-- Lỗi hoặc phần chưa hoàn tất được báo rõ, không bị che bằng trạng thái thành công tổng quát.
+- New requests cannot access the closed tenant using old tokens or old context beyond allowed bounds.
+- The organization is gone from the expected location, while shared users/shared IdPs remain in the right state.
+- Data systems have completed their in-scope work.
+- Old invitations, jobs, or syncs do not resurrect the tenant.
+- Retained records have scope, access permissions, and retention windows matching policy.
+- Errors or incomplete parts are reported explicitly, never masked by a generic success status.
 
-Thử phục hồi trong môi trường phù hợp là bằng chứng mạnh hơn việc chỉ thấy một file export tồn tại. Với quy trình chưa từng chạy, nên diễn tập trên dữ liệu và topology đại diện trước khi dùng cho thay đổi thật.
+Testing restoration in an appropriate environment is stronger evidence than merely seeing an export file exists. For a workflow never run before, rehearse on representative data and topology before using it for live changes.
 
-## 13. Nguyên tắc cần giữ
+## 13. Principles to Maintain
 
-Di trú cần bảo toàn đúng danh tính, quan hệ và quyền trong khi chuyển nguồn có thẩm quyền. Xóa cần chặn phát sinh mới, xử lý rõ vòng đời managed/unmanaged và dọn dữ liệu theo chủ sở hữu hệ thống.
+Migration must preserve exact identities, relationships, and permissions while switching authoritative sources. Deletion must block new creation, explicitly handle managed/unmanaged lifecycles, and clean up data by system owner.
 
-Một thao tác hoàn tất khi phạm vi đã xác định được đối chiếu ở cả Keycloak lẫn những hệ thống liên quan. Trạng thái “organization đã bị xóa” và “tenant đã kết thúc vòng đời an toàn theo kế hoạch” phải được phân biệt rõ trong thiết kế và báo cáo vận hành.
+An operation is complete when the defined scope is reconciled across both Keycloak and related systems. "Organization deleted" and "tenant safely reached end of lifecycle per plan" must be clearly distinguished in both design and operational reporting.

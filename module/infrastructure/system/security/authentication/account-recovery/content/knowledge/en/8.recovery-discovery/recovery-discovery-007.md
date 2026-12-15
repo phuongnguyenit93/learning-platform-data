@@ -1,50 +1,50 @@
-# Discovery result consistency — Tính nhất quán của kết quả khám phá phương thức khôi phục
+# Recovery Discovery Result Consistency
 
-Trong chương **Recovery Discovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, discovery là bước xác định người dùng có thể đi tiếp bằng những phương thức khôi phục nào. Người dùng có thể mất mật khẩu, điện thoại chứa MFA, passkey hoặc thiết bị xác thực. Hệ thống cần hướng dẫn đúng đường, đồng thời hạn chế việc dò tài khoản và ngăn kẻ tấn công lợi dụng dữ liệu cũ để chọn một đường khôi phục yếu hơn.
+In the **Recovery Discovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, discovery is the step that determines which recovery methods a user can use to proceed. Users may have lost a password, an MFA phone, a passkey, or an authentication device. The system must guide them along the right route while limiting account enumeration and preventing attackers from exploiting stale data to choose a weaker recovery path.
 
-**Discovery result consistency** là tính nhất quán giữa kết quả discovery, mức bằng chứng người dùng đã cung cấp, trạng thái bảo mật của tài khoản và quyết định thực thi ở bước tiếp theo. Một lựa chọn xuất hiện trên màn hình chỉ mô tả khả năng tại thời điểm đánh giá; nó không tự cấp quyền đặt lại mật khẩu, gỡ MFA hay tạo phiên đăng nhập.
+**Discovery result consistency** is consistency across the discovery result, the level of evidence the user has provided, the account's security state, and execution decisions in the next step. An option shown on screen describes capability only at the time of evaluation; it does not by itself authorize resetting a password, removing MFA, or creating a login session.
 
-Ví dụ: lúc 09:00 hệ thống cho phép gửi mã đến một số điện thoại đã xác minh. Lúc 09:01 chủ tài khoản gỡ số đó bằng một phiên hợp lệ. Lúc 09:02 màn hình discovery cũ vẫn còn mở. Tính nhất quán yêu cầu máy chủ phát hiện lựa chọn đã hết hiệu lực trước khi phát hành thử thách mới. Việc giao diện vẫn giữ một nút bấm không được làm sống lại số điện thoại đã bị thu hồi.
+Example: at 09:00, the system allows sending a code to a verified phone number. At 09:01, the account owner removes that number using a valid session. At 09:02, the old discovery screen is still open. Consistency requires the server to detect that the option is no longer valid before issuing a new challenge. The UI still displaying a button must not resurrect a revoked phone number.
 
-## 1. Ba câu hỏi mà một kết quả discovery phải trả lời
+## 1. Three Questions a Discovery Result Must Answer
 
-Một kết quả có thể đúng về dữ liệu nhưng vẫn sai về bảo mật. Cần phân biệt ba câu hỏi:
+A result can be data-accurate yet still wrong for security. Distinguish three questions:
 
-1. **Tài khoản đã đăng ký gì?** Đây là trạng thái của mật khẩu, MFA, passkey, mã dự phòng, kênh liên hệ và quy trình hỗ trợ.
-2. **Phương thức nào đủ điều kiện trong ngữ cảnh hiện tại?** Chính sách, mức rủi ro, thời gian chờ và bằng chứng hiện có có thể loại bớt những yếu tố đã đăng ký.
-3. **Được phép tiết lộ điều gì cho người đang yêu cầu?** Trước khi có đủ bằng chứng, danh sách yếu tố hoặc địa chỉ liên hệ có thể làm lộ sự tồn tại của tài khoản.
+1. **What has the account registered?** This covers passwords, MFA, passkeys, backup codes, contact channels, and support workflows.
+2. **Which methods are eligible in the current context?** Policy, risk level, waiting periods, and existing evidence may exclude some registered factors.
+3. **What is permitted to be disclosed to the requester?** Before sufficient evidence exists, a list of factors or contact addresses can expose account existence.
 
-Chỉ bước giao của cả ba câu hỏi mới tạo thành kết quả được hiển thị. “Đã đăng ký”, “được phép sử dụng”, “được phép tiết lộ” và “người dùng còn truy cập được” là những thuộc tính khác nhau.
+Only the intersection of all three questions forms the displayed result. "Registered," "permitted to use," "permitted to disclose," and "still accessible by the user" are distinct attributes.
 
-Một passkey còn đăng ký không chứng minh người dùng còn thiết bị chứa nó. Email đã xác minh không chứng minh hộp thư còn truy cập được. Người dùng bấm “Tôi không còn điện thoại” chỉ cung cấp thông tin để điều hướng; thao tác đó không làm tăng mức tin cậy hay tự mở đường gỡ MFA.
+A still-registered passkey does not prove the user still has the device holding it. A verified email does not prove the mailbox is still accessible. Clicking "I no longer have my phone" only provides routing input; that action does not increase trust or automatically unlock MFA removal.
 
-## 2. Các chiều nhất quán cần bảo đảm
+## 2. Consistency Dimensions to Guarantee
 
-| Chiều nhất quán | Yêu cầu | Ví dụ sai |
+| Consistency Dimension | Requirement | Incorrect Example |
 | --- | --- | --- |
-| Giữa các lần yêu cầu | Cùng trạng thái và cùng ngữ cảnh cho kết quả tương đương về ý nghĩa | Bấm tải lại làm xuất hiện một phương thức vốn bị cấm |
-| Giữa các màn hình | Giao diện, API chọn phương thức và API phát hành thử thách cùng thực thi một chính sách | Màn hình ẩn SMS nhưng gọi API trực tiếp vẫn gửi được |
-| Theo thời gian | Thay đổi có ảnh hưởng bảo mật phải được xét trước hành động nhạy cảm | Kênh đã gỡ vẫn nhận mã từ lựa chọn cũ |
-| Theo mức bằng chứng | Chi tiết và quyền sử dụng tăng theo bằng chứng được chấp nhận | Chỉ nhập email đã xem được số điện thoại che một phần |
-| Theo giao dịch | Kiểm tra điều kiện và tạo tác động phải có ranh giới nhất quán | Kiểm tra kênh hợp lệ rồi kênh bị thu hồi trước khi ghi thử thách |
-| Giữa các nút dịch vụ | Replica hoặc cache chậm không được mở lại quyền đã bị thu hồi | Nút A từ chối, nút B vẫn cấp mã |
-| Theo tác động bên ngoài | Retry không được vô tình tạo nhiều thử thách hoặc nhiều lần gửi | Nhấp đúp gửi hai mã và vô hiệu hóa mã đầu mà không giải thích |
+| Across requests | Same state and context yield semantically equivalent outcomes | Clicking reload surfaces a method that was prohibited |
+| Across screens | UI, method-selection API, and challenge-issuance API enforce one policy | UI hides SMS, yet calling the API directly still sends it |
+| Over time | Security-impacting changes must be checked before sensitive actions | A removed channel still receives codes from an old selection |
+| By evidence level | Detail and usage rights increase with accepted evidence | Entering only an email already exposes a partially masked phone number |
+| Within transactions | Precondition checks and side effects share a consistent boundary | Validating a channel, then it gets revoked before writing the challenge |
+| Across service nodes | Slow replicas or caches must not reopen revoked authority | Node A rejects while Node B still issues a code |
+| On external side effects | Retries must not accidentally create multiple challenges or sends | Double-clicking sends two codes and invalidates the first without explanation |
 
-Nhất quán không có nghĩa mọi người dùng luôn nhận cùng danh sách hoặc mọi lần gọi trả cùng byte. Mức rủi ro có thể tăng, thời hạn có thể hết, chính sách có thể thay đổi. Khi đó kết quả thay đổi là đúng nếu có nguyên nhân hợp lệ và được xử lý an toàn.
+Consistency does not mean every user always receives the same list or every call returns identical bytes. Risk may rise, lifetimes may expire, or policy may change. When that happens, changing results are correct if backed by a valid cause and handled safely.
 
-Cũng không nên buộc toàn bộ dữ liệu hiển thị đạt một mô hình đồng bộ tuyệt đối. Thông tin mô tả có thể chậm trong giới hạn chấp nhận được. Quyết định cấp thử thách hoặc chấp nhận bằng chứng phải thỏa điều kiện an toàn tại điểm thực thi mà thiết kế đã xác định.
+Nor should all display data be forced into a strict synchronous model. Descriptive details may lag within acceptable limits. Decisions to issue challenges or accept evidence must satisfy safety preconditions at the execution point defined by the design.
 
-## 3. Nhất quán công khai và chống dò tài khoản
+## 3. Public Consistency and Anti-Enumeration
 
-Trước khi người yêu cầu chứng minh đủ quyền tiếp cận, discovery thường bắt đầu bằng email hoặc tên đăng nhập. Nếu hệ thống trả những kết quả sau, kẻ tấn công có thể dựng danh sách tài khoản và yếu tố xác thực:
+Before the requester proves adequate access rights, discovery often starts with an email or username. If the system returns results like these, an attacker can build lists of accounts and authentication factors:
 
 ```text
-Email chưa đăng ký  -> 404, "Không tìm thấy tài khoản"
-Email đã đăng ký    -> 200, "Chọn SMS hoặc email"
-Tài khoản có MFA    -> 200, "Cần mã xác thực bổ sung"
+Unregistered email -> 404, "Account not found"
+Registered email   -> 200, "Choose SMS or email"
+Account with MFA   -> 200, "Additional verification code needed"
 ```
 
-Một thiết kế thận trọng dùng hợp đồng phản hồi công khai tương đương:
+A cautious design uses an equivalent public response contract:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -52,40 +52,40 @@ Cache-Control: no-store
 Content-Type: application/json
 
 {
-  "message": "Nếu thông tin phù hợp, hướng dẫn khôi phục sẽ được gửi qua kênh đã đăng ký.",
+  "message": "If the details match, recovery instructions will be sent via a registered channel.",
   "flowId": "opaque-flow-handle"
 }
 ```
 
-`flowId` phải khó đoán, có thời hạn và không mang ý nghĩa xác nhận tài khoản tồn tại. Nếu API luôn trả một flow handle, thiết kế cũng cần có ngữ cảnh trung tính cho định danh không khớp tài khoản; không để lần gọi kế tiếp phân biệt ngay bằng việc handle có tồn tại hay không. Handle công khai này chỉ dùng theo dõi luồng, không phải bằng chứng sở hữu tài khoản.
+`flowId` must be unpredictable, expiring, and carry no implication confirming account existence. If the API always returns a flow handle, the design also needs a neutral context for non-matching identifiers; do not let the very next call distinguish them immediately by whether the handle exists. This public handle only tracks the flow; it is not proof of account ownership.
 
-Tính tương đương cần xét cả mã HTTP, cấu trúc JSON, trường tùy chọn, thông báo, chuyển hướng, cookie và hành vi của các bước công khai tiếp theo. Một trường `hasRecoveryOptions: true`, số lượng phương thức, địa chỉ email che một phần hoặc thời gian chờ riêng cho tài khoản tồn tại cũng có thể phá vỡ mục tiêu này.
+Equivalence must cover HTTP codes, JSON structure, optional fields, messages, redirects, cookies, and the behavior of subsequent public steps. A field like `hasRecoveryOptions: true`, method counts, partially masked email addresses, or special wait timers for existing accounts can also break this goal.
 
-Độ trễ cũng là một tín hiệu. Có thể tách gửi thông báo sang xử lý nền, giảm nhánh xử lý khác biệt và đánh giá phân bố độ trễ của các nhóm đầu vào. Thêm một khoảng ngủ cố định hoặc độ trễ ngẫu nhiên không tự loại bỏ mọi kênh suy luận. Các tác động như email gửi đến hộp thư đã đăng ký cần được quản lý bằng kiểm soát lạm dụng, nhưng không nên được phản chiếu thành dấu hiệu xác nhận trên API công khai.
+Latency is a signal as well. Offload notification delivery to background processing, minimize divergent execution branches, and evaluate latency distributions across input groups. Adding a fixed sleep or random delay does not by itself eliminate all inference channels. Side effects like emails sent to registered mailboxes must be governed by abuse controls, rather than reflected as confirmation signals on public APIs.
 
-Sau khi có bằng chứng phù hợp, hệ thống có thể hiển thị thêm chi tiết theo chính sách. Quyền xem gợi ý kênh liên hệ và quyền dùng kênh đó để hoàn tất khôi phục vẫn phải được xét riêng. Một liên kết chứng minh quyền truy cập email không mặc nhiên đủ để gỡ MFA hay thay passkey.
+Once suitable evidence exists, the system can reveal further details per policy. Permission to view a contact hint and permission to use that channel to complete recovery must still be evaluated separately. A link proving email access is not automatically enough to remove MFA or replace a passkey.
 
-## 4. Mô hình kết quả: ảnh chụp có phạm vi và thời hạn
+## 4. Result Model: A Scoped, Expiring Snapshot
 
-Một mô hình phía máy chủ có thể gồm:
+A server-side model may include:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `flowId` | Handle ngẫu nhiên gắn với một luồng khôi phục |
-| `subjectRef` | Tham chiếu tài khoản nội bộ, không đưa vào phản hồi công khai |
-| `purpose` | Mục đích cụ thể như đặt lại mật khẩu hoặc phục hồi khi mất MFA |
-| `proofContext` | Các bằng chứng đã được chấp nhận, phạm vi và thời điểm xác minh |
-| `recoveryRevision` | Phiên bản trạng thái có ảnh hưởng đến khôi phục của tài khoản |
-| `policyVersion` | Phiên bản chính sách đã dùng để lập kết quả |
-| `evaluatedAt`, `expiresAt` | Thời điểm đánh giá và giới hạn tồn tại của ảnh chụp |
-| `options` | Các lựa chọn đã lọc theo chính sách và quyền tiết lộ |
-| `state` | Trạng thái như `DISCOVERED`, `CHALLENGE_PENDING`, `EXPIRED` |
+| `flowId` | Random handle tied to a recovery flow |
+| `subjectRef` | Internal account reference, omitted from public responses |
+| `purpose` | Specific purpose such as password reset or lost-MFA recovery |
+| `proofContext` | Accepted evidence, scope, and verification timestamps |
+| `recoveryRevision` | Version of state affecting account recovery |
+| `policyVersion` | Policy version used to produce the result |
+| `evaluatedAt`, `expiresAt` | Evaluation time and snapshot lifetime boundary |
+| `options` | Choices filtered by policy and disclosure permissions |
+| `state` | States such as `DISCOVERED`, `CHALLENGE_PENDING`, `EXPIRED` |
 
-Đây là gợi ý mô hình thiết kế, không phải hợp đồng API bắt buộc. Không cần trả toàn bộ các thuộc tính này cho trình duyệt.
+This is a suggested design model, not a mandatory API contract. None of these attributes need to be returned wholesale to the browser.
 
-Mỗi lựa chọn có một `optionHandle` không đoán được, được phân giải trong đúng flow. Handle không chứa số điện thoại thật, không cho phép chọn tùy ý một `factorId` và không dùng được cho tài khoản hay mục đích khác. Ngay cả khi handle được ký và không thể sửa, nó vẫn có thể cũ; chữ ký không thay thế kiểm tra trạng thái hiện tại.
+Each choice carries an unpredictable `optionHandle`, resolved strictly within the exact flow. Handles must not embed real phone numbers, allow arbitrary `factorId` selection, or work for other accounts or purposes. Even if a handle is signed and tamper-proof, it can still go stale; signatures do not replace checking current state.
 
-Sau khi đạt mức bằng chứng cho phép, phản hồi có thể là:
+Once an allowable evidence level is reached, the response might be:
 
 ```json
 {
@@ -94,210 +94,210 @@ Sau khi đạt mức bằng chứng cho phép, phản hồi có thể là:
   "options": [
     {
       "optionHandle": "option-a91...",
-      "label": "Dùng mã dự phòng",
+      "label": "Use backup code",
       "nextAction": "SUBMIT_RECOVERY_CODE"
     }
   ]
 }
 ```
 
-Không đưa mã dự phòng, token khôi phục, bí mật TOTP hay dữ liệu định danh nội bộ vào kết quả discovery. Nội dung trong `label` phải tuân theo quyền tiết lộ ở thời điểm trả kết quả.
+Do not include backup codes, recovery tokens, TOTP secrets, or internal identifiers in discovery results. The content of `label` must obey disclosure permissions at the time the result is returned.
 
-Việc tách mục đích cũng rất quan trọng. Khôi phục mật khẩu cho một tài khoản vẫn còn MFA khác với khôi phục khi mất cả MFA. Một lựa chọn hợp lệ cho mục đích thứ nhất không được tự tái sử dụng để bỏ qua yêu cầu của mục đích thứ hai.
+Separating purposes is also vital. Password recovery for an account that still has MFA differs from recovery when MFA itself is lost. An option valid for the first purpose must not automatically be reused to bypass requirements of the second.
 
-## 5. Điều gì làm kết quả cũ mất hiệu lực?
+## 5. What Invalidates an Old Result?
 
-Thiết kế cần liệt kê các sự kiện ảnh hưởng đến điều kiện khôi phục. Không chỉ thời hạn hết mới làm một kết quả mất hiệu lực.
+Designs must list events that affect recovery eligibility. Expiration is not the only event that invalidates a result.
 
-- Chủ tài khoản gỡ hoặc thay kênh email, số điện thoại hay thiết bị xác thực.
-- Mã dự phòng đã được sử dụng, bị thu hồi hoặc được tái tạo thành bộ mới.
-- Passkey bị thu hồi, tài khoản bị khóa bảo mật hoặc bắt đầu quy trình ứng phó chiếm đoạt.
-- Một luồng khác đã hoàn tất khôi phục, thay đổi thông tin xác thực hoặc làm tăng phiên bản bảo mật.
-- Chính sách cho mục đích khôi phục thay đổi hoặc bằng chứng hiện tại hết thời hạn chấp nhận.
-- Kênh vừa thêm đang trong thời gian chờ nên chưa đủ điều kiện khôi phục, dù đã có mặt trong hồ sơ.
-- Đánh giá rủi ro mới yêu cầu thêm bằng chứng hoặc tạm dừng thao tác.
+- The account owner removes or changes an email, phone number, or authentication device.
+- Backup codes were used, revoked, or regenerated as a new set.
+- A passkey is revoked, the account is security-locked, or compromise-response workflows start.
+- Another flow completed recovery, changed credentials, or incremented the security version.
+- Policy for the recovery purpose changed, or current evidence exceeded its acceptance window.
+- A newly added channel is in a waiting period and thus not yet eligible for recovery, even though present in the profile.
+- A new risk assessment demands extra evidence or pauses the operation.
 
-Có thể duy trì `recoveryRevision` tăng đơn điệu theo từng tài khoản khi trạng thái liên quan thay đổi. Phiên bản này cần thay đổi cùng giao dịch với dữ liệu bảo mật mà nó đại diện. Không dùng một timestamp có độ phân giải thấp để giả định rằng mọi thay đổi đồng thời đều phân biệt được.
+A monotonically increasing `recoveryRevision` per account can be maintained whenever relevant state changes. This version must update in the same transaction as the security data it represents. Do not rely on a low-resolution timestamp assuming all concurrent edits can be distinguished.
 
-`policyVersion` giải quyết một loại thay đổi khác: nhiều tài khoản cùng chịu chính sách mới. Tín hiệu rủi ro động có thể cần đánh giá lại thay vì chỉ so sánh một phiên bản. Nếu một quyết định phụ thuộc nhiều nguồn dữ liệu, phải xác định nguồn có thẩm quyền và cơ chế phát hiện quyết định đã lỗi thời.
+`policyVersion` addresses a different change class: many accounts affected by a new policy simultaneously. Dynamic risk signals may require re-evaluation rather than merely comparing a version number. If a decision depends on multiple data sources, define the authoritative source and mechanisms to detect stale decisions.
 
-Không phải mọi thay đổi hồ sơ đều cần vô hiệu hóa discovery. Đổi ảnh đại diện thường không ảnh hưởng đến quyền khôi phục. Phạm vi phiên bản quá rộng khiến người dùng liên tục bắt đầu lại; phạm vi quá hẹp khiến thay đổi bảo mật bị bỏ sót.
+Not every profile edit needs to invalidate discovery. Changing an avatar rarely affects recovery rights. Overly broad version scopes force users to restart repeatedly; overly narrow scopes cause security changes to be missed.
 
-## 6. Từ hiển thị đến thực thi: kiểm tra lại ở đâu?
+## 6. From Display to Execution: Where to Re-Check?
 
-Có ít nhất ba điểm quyết định:
+There are at least three decision points:
 
-1. **Lập kết quả discovery:** lấy trạng thái, lọc lựa chọn và áp dụng quy tắc tiết lộ.
-2. **Chọn phương thức hoặc phát hành thử thách:** kiểm tra lại flow, bằng chứng, kênh, chính sách, phiên bản và giới hạn lạm dụng.
-3. **Chấp nhận bằng chứng và hoàn tất khôi phục:** xác minh thử thách còn hiệu lực, tiêu thụ một lần và kiểm tra quyền thực hiện thay đổi cụ thể.
+1. **Building the discovery result:** fetch state, filter options, and apply disclosure rules.
+2. **Selecting a method or issuing a challenge:** re-check flow, evidence, channel, policy, version, and abuse limits.
+3. **Accepting evidence and completing recovery:** verify challenge validity, consume it once, and check authority to apply the specific change.
 
-Không thể coi một lần kiểm tra ở bước đầu là đủ cho cả chuỗi. Đây là bài toán thời điểm kiểm tra và thời điểm sử dụng, thường gọi là TOCTOU.
+One check at the beginning cannot suffice for the entire chain. This is a time-of-check to time-of-use problem, commonly called TOCTOU.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant R as Dịch vụ khôi phục
-    participant S as Trạng thái có thẩm quyền
-    U->>R: Yêu cầu discovery
-    R->>S: Đọc trạng thái và revision
-    S-->>R: Dữ liệu phù hợp, revision 41
-    R-->>U: Lựa chọn giới hạn, có thời hạn
-    Note over S: Chủ tài khoản gỡ một kênh, revision thành 42
-    U->>R: Chọn optionHandle từ kết quả cũ
-    R->>S: Kiểm tra revision và điều kiện hiện tại
-    S-->>R: Revision 42, lựa chọn cũ hết hiệu lực
-    R-->>U: Yêu cầu cập nhật lựa chọn
+    participant U as User
+    participant R as Recovery service
+    participant S as Authoritative state
+    U->>R: Request discovery
+    R->>S: Read state and revision
+    S-->>R: Eligible data, revision 41
+    R-->>U: Bounded, expiring options
+    Note over S: Owner removes a channel, revision becomes 42
+    U->>R: Select optionHandle from old result
+    R->>S: Check current revision and conditions
+    S-->>R: Revision 42, old option invalidated
+    R-->>U: Prompt to refresh options
 ```
 
-Phản hồi “lựa chọn cần được cập nhật” chỉ nên xuất hiện ở ngữ cảnh mà người yêu cầu được phép biết trạng thái của flow đó. Với yêu cầu công khai chưa đủ bằng chứng, lỗi chi tiết vẫn cần được ánh xạ về hợp đồng phản hồi trung tính.
+A "options need refreshing" response should only appear in contexts where the requester is permitted to know that flow's state. For public requests lacking sufficient evidence, detailed errors must still map onto the neutral response contract.
 
-Khi kết quả cũ, không tự chuyển sang email, SMS hay hỗ trợ chỉ vì đó là phương thức còn lại. Cần đánh giá lại và yêu cầu người dùng chọn trong phạm vi mới. Việc mất một lựa chọn không phải lý do giảm yêu cầu xác minh danh tính.
+When results go stale, do not automatically fall back to email, SMS, or support merely because it is the remaining method. Re-evaluate and require the user to choose within the new scope. Losing an option is no reason to lower identity verification requirements.
 
-## 7. Ranh giới giao dịch và xử lý đồng thời
+## 7. Transaction Boundaries and Concurrency Handling
 
-Giả sử máy chủ thực hiện:
+Suppose the server executes:
 
 ```text
-1. Đọc rằng SMS còn hợp lệ.
-2. Nhả kết nối hoặc chuyển sang tác vụ khác.
-3. Tạo thử thách SMS.
+1. Read that SMS is still valid.
+2. Release connection or switch to another task.
+3. Create SMS challenge.
 ```
 
-Một lần thu hồi số điện thoại có thể xảy ra giữa bước 1 và bước 3. Kiểm tra lại chỉ có ý nghĩa nếu kết quả kiểm tra được ràng buộc với thao tác tạo thử thách.
+A phone-number revocation can happen between step 1 and step 3. Re-checking only matters if the check outcome is bound to the challenge-creation operation.
 
-Với dữ liệu cùng nằm trong một kho giao dịch, có thể dùng khóa theo tài khoản hoặc cập nhật có điều kiện theo phiên bản. Mã giả dưới đây minh họa ranh giới, không phải mã thư viện để triển khai nguyên trạng:
+When data resides in one transactional store, use account-level locking or version-conditioned updates. The pseudocode below illustrates the boundary, not library code to deploy verbatim:
 
 ```text
 selectOption(flowId, optionHandle, idempotencyKey, clientContext):
-    kiểm tra định dạng, ngữ cảnh flow và kiểm soát lạm dụng
-    đánh giá rủi ro theo chính sách hiện hành
+    validate format, flow context, and abuse controls
+    evaluate risk under current policy
 
-    trong giao dịch có tuần tự hóa các thay đổi bảo mật của tài khoản:
-        nạp flow và trạng thái có thẩm quyền
-        kiểm tra tài khoản không bị cấm thực hiện hành động
-        kiểm tra flow chưa hết hạn, chưa kết thúc, đúng mục đích
-        kiểm tra bằng chứng còn được chấp nhận cho mục đích đó
+    in transaction serializing security changes for the account:
+        load flow and authoritative state
+        check account is not barred from performing action
+        check flow is unexpired, unfinished, and matches purpose
+        check evidence remains accepted for that purpose
 
-        nếu đã có cùng idempotencyKey trong cùng flow và cùng thao tác:
-            kiểm tra tác động đã tạo còn được phép sử dụng
-            trả kết quả của thao tác đó, không tạo thử thách mới
+        if same idempotencyKey already exists in same flow and same action:
+            check previously created side effect is still permitted to use
+            return outcome of that operation; do not create a new challenge
 
-        nếu flow không còn ở trạng thái cho phép chọn phương thức:
-            trả kết quả cần xử lý trạng thái, không tạo thử thách mới
+        if flow is no longer in a state allowing method selection:
+            return state-handling outcome; do not create a new challenge
 
-        nếu revision hoặc chính sách không còn khớp:
-            trả kết quả yêu cầu discovery lại, không phát hành thử thách
+        if revision or policy no longer matches:
+            return prompt requiring re-discovery; do not issue challenge
 
-        phân giải optionHandle trong đúng flow
-        kiểm tra lại yếu tố và mức bằng chứng yêu cầu
-        kiểm tra quyết định rủi ro còn giá trị tại điểm thực thi
-        tạo thử thách có thời hạn, gắn flow, tài khoản, yếu tố và mục đích
-        chuyển flow sang CHALLENGE_PENDING
-        lưu kết quả idempotency và sự kiện gửi vào outbox
-    kết thúc giao dịch
+        resolve optionHandle within exact flow
+        re-check factor and required evidence level
+        verify risk decision remains valid at execution time
+        create expiring challenge bound to flow, account, factor, and purpose
+        transition flow to CHALLENGE_PENDING
+        persist idempotency result and delivery event in outbox
+    end transaction
 
-    bộ xử lý nền gửi thông báo từ outbox
+    background worker delivers notification from outbox
 ```
 
-Mã giả giả định chính sách và quyết định rủi ro có cơ chế xác định còn hiệu lực khi ghi. Nếu tín hiệu rủi ro đến từ một dịch vụ bên ngoài, việc gọi dịch vụ đó trước giao dịch không tự tạo tính nguyên tử. Cần quy định thời hạn quyết định, phiên bản hoặc cơ chế kiểm tra bổ sung phù hợp; không giữ khóa cơ sở dữ liệu trong khi chờ những cuộc gọi mạng không giới hạn.
+This pseudocode assumes policy and risk decisions have mechanisms to confirm validity at write time. If risk signals come from an external service, calling that service before the transaction does not create atomicity. Define decision lifetimes, versions, or extra verification mechanisms appropriately; never hold database locks while waiting on unbounded network calls.
 
-Nếu các yếu tố nằm ở dịch vụ khác, phải thiết kế giao thức xác nhận trạng thái hoặc kiểm tra phiên bản ở đúng dịch vụ có thẩm quyền. Đọc từ hai replica bất kỳ rồi mở một giao dịch cục bộ không tạo ra một ảnh chụp nhất quán cho toàn hệ thống.
+If factors live in other services, design state-confirmation protocols or version checks against the exact authoritative service. Reading from arbitrary replicas and opening a local transaction does not produce a system-wide consistent snapshot.
 
-Outbox giúp gắn việc tạo thử thách với ý định gửi. Nó không bảo đảm nhà cung cấp chỉ gửi đúng một thông báo; bộ gửi cần xử lý retry và khả năng chống trùng. Nếu thu hồi xảy ra sau khi thử thách đã được tạo hợp lệ, thông báo đang trên đường vẫn có thể đến. Bước xác minh phải từ chối thử thách đã bị vô hiệu hóa theo chính sách, thay vì xem việc nhận được mã là đủ.
+An outbox ties challenge creation to delivery intent. It does not guarantee the provider sends only once; the sender must handle retries and deduplication. If revocation occurs after a valid challenge was created, an in-flight notification may still arrive. Verification must reject challenges invalidated by policy rather than treating code receipt as sufficient.
 
-## 8. Phân biệt ba loại dữ liệu dễ bị nhầm
+## 8. Distinguishing Three Easily Confused Data Types
 
-| Loại | Vai trò | Không được suy ra |
+| Type | Role | Must Not Be Inferred |
 | --- | --- | --- |
-| Kết quả discovery | Mô tả các đường có thể tiếp tục trong một phạm vi | Quyền thay thông tin xác thực |
-| Thử thách hoặc token xác minh | Thu nhận bằng chứng cho một mục đích cụ thể | Quyền bỏ qua toàn bộ yếu tố còn lại |
-| Quyền khôi phục giới hạn sau xác minh | Cho phép một hành động đã được chính sách chấp nhận | Phiên đăng nhập đầy đủ hoặc quyền quản trị |
+| Discovery result | Describes continuable paths within a scope | Authority to alter credentials |
+| Verification challenge or token | Collects evidence for a specific purpose | Authority to skip all remaining factors |
+| Post-verification narrow recovery grant | Permits one policy-accepted action | Full login session or administrative authority |
 
-Discovery có thể được tải lại nhiều lần trong thời hạn, còn bí mật xác minh dùng một lần phải được tiêu thụ theo cơ chế nguyên tử. Không đánh dấu token đã dùng chỉ vì trình quét email hoặc trình duyệt mở trang GET; nên tách mở trang với hành động xác nhận có tác động theo thiết kế của luồng.
+Discovery can be reloaded multiple times within its lifetime, whereas single-use verification secrets must be consumed atomically. Never mark a token used simply because an email scanner or browser opened a GET page; separate page loading from side-effecting confirmation actions per flow design.
 
-Bản ghi bằng chứng trong flow là kết quả đã được xác minh, không phải bản sao để sử dụng lại token gốc. Hệ thống cần quy định bằng chứng đó còn dùng được đến khi nào và những thay đổi bảo mật nào làm nó mất hiệu lực.
+An evidence record inside a flow is a verified outcome, not a copy to reuse the original token. The system must specify how long that evidence remains usable and which security changes invalidate it.
 
-Khi hoàn tất khôi phục, quyết định thu hồi session, refresh token, thiết bị tin cậy hoặc quyền khôi phục đang tồn tại phải theo chính sách của thao tác. Discovery không được tự tạo session đăng nhập. Hai yêu cầu đồng thời dùng cùng mã dự phòng phải dẫn đến nhiều nhất một lần tiêu thụ thành công, kể cả khi cả hai cùng bắt đầu từ kết quả discovery hợp lệ.
+Upon completing recovery, decisions to revoke existing sessions, refresh tokens, trusted devices, or recovery grants must follow the operation's policy. Discovery must never create a login session automatically. Two concurrent requests using the same backup code must result in at most one successful consumption, even when both started from a valid discovery result.
 
-## 9. Retry, nhiều tab và nhiều luồng
+## 9. Retries, Multiple Tabs, and Multiple Flows
 
-Người dùng có thể nhấp đúp, tải lại trang hoặc mở hai tab. Những hành vi bình thường này cần có kết quả dễ hiểu và không tạo thêm quyền.
+Users may double-click, refresh pages, or open two tabs. These normal behaviors must produce understandable outcomes and never grant extra privileges.
 
-- **Cùng một yêu cầu bị gửi lại:** khóa idempotency phải có phạm vi flow và thao tác, gắn với nội dung yêu cầu. Cùng khóa nhưng khác phương thức không được âm thầm tái sử dụng kết quả cũ.
-- **Hai lựa chọn đồng thời:** nếu thiết kế chỉ cho một thử thách hoạt động trong flow, việc chuyển trạng thái phải nguyên tử. Một yêu cầu thắng; yêu cầu còn lại nhận trạng thái hiện tại hoặc phải cập nhật lựa chọn.
-- **Hai flow cho cùng tài khoản:** quy định rõ có thể cùng tồn tại đến giai đoạn nào. Hoàn tất một lần khôi phục có thể tăng phiên bản bảo mật và vô hiệu hóa những flow hoặc quyền khôi phục còn lại.
-- **Tải lại discovery:** không kéo dài vô hạn thời gian sống của bằng chứng. TTL của ảnh chụp mới không được tự gia hạn token hoặc bằng chứng đã xác minh.
-- **Phản hồi đến sai thứ tự:** giao diện chỉ áp dụng phản hồi của yêu cầu hiện hành; phản hồi cũ đến muộn không được ghi đè danh sách mới. Việc này hỗ trợ trải nghiệm, còn máy chủ vẫn phải tự kiểm tra mọi lựa chọn.
+- **Same request resent:** idempotency keys must be scoped to flow and operation, bound to request payload. Same key with a different method must not silently reuse the old outcome.
+- **Two concurrent selections:** if design allows only one active challenge in a flow, state transitions must be atomic. One request wins; the other receives current state or must refresh options.
+- **Two flows for the same account:** explicitly define up to which stage they may coexist. Completing one recovery can increment the security version and invalidate remaining flows or recovery grants.
+- **Reloading discovery:** must not infinitely extend evidence lifetimes. A new snapshot's TTL must not automatically renew tokens or already-verified evidence.
+- **Out-of-order responses:** the UI applies only the response for the current request; stale late responses must not overwrite a newer list. This aids UX while the server must still validate every selection itself.
 
-Idempotency không được làm sống lại một thử thách bị thu hồi. Một bản ghi retry có thể mô tả tác động đã xảy ra, nhưng việc tiếp tục sử dụng tác động đó luôn chịu kiểm tra hết hạn và thu hồi hiện tại.
+Idempotency must never resurrect a revoked challenge. A retry record may describe an effect that occurred, yet continuing to use that effect remains subject to current expiration and revocation checks.
 
-## 10. Cache, replica và suy giảm dịch vụ
+## 10. Caches, Replicas, and Service Degradation
 
-Kết quả discovery thường chứa dữ liệu riêng tư và phụ thuộc ngữ cảnh. Tránh cache dùng chung cho phản hồi cá nhân hóa; chỉ thị `Cache-Control: no-store` là một phần của kiểm soát trình duyệt và proxy, không thay thế phân quyền phía máy chủ. Nếu ứng dụng có service worker hoặc kho trạng thái riêng, cũng cần quản lý dữ liệu tại đó.
+Discovery results often contain private, context-dependent data. Avoid shared caching for personalized responses; `Cache-Control: no-store` is part of browser and proxy control, not a replacement for server-side authorization. If the app uses service workers or private state stores, manage data there too.
 
-Cache nội bộ, nếu có, cần khóa theo tài khoản hoặc tham chiếu nội bộ, mục đích, mức bằng chứng và các phiên bản quyết định. Không dùng một cache key chỉ gồm địa chỉ email rồi trả cùng kết quả cho mọi người yêu cầu.
+Internal caches, if used, should key by account or internal reference, purpose, evidence level, and decision versions. Never use a cache key containing only an email address and return the same result to every caller.
 
-Thông báo vô hiệu hóa cache có thể bị chậm hoặc thất lạc. Do đó TTL ngắn và cơ chế xóa cache chỉ hỗ trợ; bước tạo thử thách và hoàn tất khôi phục vẫn cần kiểm tra trạng thái có thẩm quyền hoặc một cơ chế nhất quán đủ mạnh đã được xác định.
+Cache-invalidation messages can be delayed or lost. Thus short TTLs and cache purges are only assists; challenge creation and recovery completion still require checking authoritative state or a defined sufficiently strong consistency mechanism.
 
-Đặc biệt chú ý trải nghiệm sau khi người dùng vừa sửa yếu tố bảo mật. Một replica chậm có thể hiển thị lại kênh vừa gỡ. Có thể dùng đọc từ nguồn chính, yêu cầu phiên bản tối thiểu hoặc định tuyến phù hợp để tránh đọc lùi. Nếu chưa có trạng thái đủ mới, không suy đoán rằng yếu tố cũ vẫn hợp lệ.
+Pay special attention to UX right after a user edits security factors. A lagging replica may re-display a just-removed channel. Use primary reads, minimum version requirements, or appropriate routing to avoid stale reads. If sufficiently fresh state is unavailable, never assume old factors remain valid.
 
-Khi không đọc được chính sách, yếu tố hoặc quyết định rủi ro cần thiết, kết quả phải biểu đạt trạng thái chưa xác định trong nội bộ. Không biến timeout thành “tài khoản không có MFA” hay “không còn passkey”, vì điều đó có thể mở đường khôi phục yếu hơn. Giao diện có thể đề nghị thử lại; một quy trình hỗ trợ thay thế vẫn phải giữ các điều kiện xác minh riêng.
+When required policies, factors, or risk decisions cannot be read, the outcome must express an undetermined state internally. Never turn a timeout into "account has no MFA" or "no passkeys left," as that can open a weaker recovery route. The UI may suggest retrying; an alternative support process must still maintain its own verification requirements.
 
-## 11. Tình huống thực tế: đổi kênh trong lúc đang khôi phục
+## 11. Real-World Scenario: Changing Channels Mid-Recovery
 
-Lan mất điện thoại có ứng dụng MFA nhưng còn truy cập được email đã đăng ký. Hệ thống xác minh quyền truy cập email và chỉ hiển thị những đường được phép cho mục đích khôi phục MFA, ví dụ nhập mã dự phòng hoặc bắt đầu quy trình hỗ trợ có xác minh bổ sung. Quyền xem các lựa chọn này không tự cho phép Lan gỡ MFA.
+Lan lost the phone with her MFA app but still accesses her registered email. The system verifies email access and displays only routes permitted for MFA recovery—for instance, entering a backup code or starting a support process with additional verification. Permission to view these options does not allow Lan to remove MFA on its own.
 
-Diễn tiến minh họa:
+Illustrative timeline:
 
-| Thời điểm | Sự kiện | Cách xử lý nhất quán |
+| Time | Event | Consistent Handling |
 | --- | --- | --- |
-| 09:00 | Flow A tạo discovery tại revision 80 | Lưu mục đích, bằng chứng và thời hạn |
-| 09:01 | Lan mở tab thứ hai với flow B | Hai flow có trạng thái riêng, cùng chịu trạng thái tài khoản |
-| 09:02 | Một phiên hợp lệ tái tạo bộ mã dự phòng | Thu hồi bộ cũ và tăng revision trong cùng giao dịch |
-| 09:03 | Flow A chọn nhập mã từ ảnh chụp cũ | Yêu cầu cập nhật discovery; không coi bộ mã cũ còn giá trị |
-| 09:04 | Flow B gửi mã dự phòng của bộ cũ | Từ chối mã vì đã thu hồi, dù discovery trước đó có lựa chọn này |
-| 09:05 | Người dùng không còn bằng chứng đủ mạnh | Chỉ dẫn quy trình hỗ trợ theo chính sách, giữ nguyên yêu cầu xác minh |
+| 09:00 | Flow A generates discovery at revision 80 | Stores purpose, evidence, and expiration |
+| 09:01 | Lan opens a second tab with flow B | Both flows keep separate state, sharing account state |
+| 09:02 | A valid session regenerates backup codes | Revokes old set and increments revision in the same transaction |
+| 09:03 | Flow A selects code entry from old snapshot | Prompts to refresh discovery; does not treat old set as valid |
+| 09:04 | Flow B submits a backup code from old set | Rejects code as revoked, even though earlier discovery listed it |
+| 09:05 | User lacks sufficiently strong evidence | Directs to policy support process, keeping verification requirements intact |
 
-Tình huống này cho thấy một lựa chọn như “Dùng mã dự phòng” có thể vẫn tồn tại sau khi cập nhật discovery, trong khi các mã cụ thể của bộ cũ đã mất hiệu lực. Tính nhất quán không chỉ là so sánh danh sách phương thức trước và sau; nó còn bao gồm đối tượng và phiên bản mà thử thách hoặc bằng chứng tham chiếu đến.
+This scenario illustrates that an option like "Use backup code" may remain present after refreshing discovery, while the specific codes from the old set are invalidated. Consistency is not just comparing method lists before and after; it also covers the exact objects and versions referenced by challenges or evidence.
 
-Nếu một luồng hợp lệ hoàn tất khôi phục, máy chủ xử lý token một lần, thay đổi bảo mật và kiểm soát session trong ranh giới được thiết kế. Các flow còn lại không được tiếp tục dựa trên việc chúng đã từng thấy kết quả hợp lệ.
+If a valid flow completes recovery, the server handles single-use tokens, security changes, and session controls within designed boundaries. Remaining flows must not proceed merely because they had previously seen a valid result.
 
-## 12. Những cách làm gây mất nhất quán
+## 12. Practices That Break Consistency
 
-| Cách làm | Hậu quả | Hướng thiết kế |
+| Practice | Consequence | Design Direction |
 | --- | --- | --- |
-| Tin danh sách `allowedMethods` do trình duyệt gửi | Người dùng sửa request để chọn phương thức bị cấm | Phân giải lựa chọn và kiểm tra chính sách phía máy chủ |
-| Dùng token discovery có chữ ký nhưng không kiểm tra thu hồi | Quyền cũ tiếp tục tồn tại sau thay đổi bảo mật | Kết hợp thời hạn với phiên bản và trạng thái hiện tại |
-| Chỉ ẩn nút ở giao diện | Endpoint gọi trực tiếp vẫn tạo thử thách | Dùng cùng quy tắc quyết định ở mọi điểm thực thi |
-| Tự động chọn phương thức yếu hơn khi phương thức cũ lỗi | Kẻ tấn công có thể lợi dụng lỗi để hạ yêu cầu | Đánh giá lại, giữ mức bằng chứng tối thiểu và xin lựa chọn hợp lệ mới |
-| Trả lỗi chi tiết trước xác minh | Tiết lộ sự tồn tại hoặc cấu hình tài khoản | Ánh xạ lỗi theo mức quyền tiết lộ |
-| Dùng kho cache chậm làm nguồn quyết định cuối | Yếu tố đã thu hồi vẫn được chấp nhận | Kiểm tra tại nguồn có thẩm quyền ở ranh giới hành động |
-| Retry luôn tạo token mới | Gửi dồn, tăng lạm dụng và khó hiểu mã nào còn hiệu lực | Idempotency có phạm vi, trạng thái thử thách rõ ràng |
-| Đồng nhất lỗi phụ thuộc với không có yếu tố | Mất MFA trong mô hình dù yếu tố vẫn tồn tại | Giữ trạng thái chưa xác định và hoãn hành động cần quyết định |
+| Trusting `allowedMethods` sent by the browser | User tampers with request to pick prohibited method | Resolve options and check policy on the server |
+| Using signed discovery tokens without revocation checks | Old authority persists after security changes | Combine expiration with current version and state |
+| Hiding buttons in UI only | Direct API calls still create challenges | Enforce identical decision rules at every execution point |
+| Falling back to a weaker method when old one fails | Attackers exploit errors to downgrade requirements | Re-evaluate, keep minimal evidence floor, and ask for a new valid selection |
+| Returning detailed errors pre-verification | Discloses account existence or configuration | Map errors according to disclosure privileges |
+| Using lagging caches as final decision source | Revoked factors still get accepted | Check authoritative source at action boundaries |
+| Retries always create new tokens | Floods sends, boosts abuse, confuses which code is valid | Scoped idempotency and explicit challenge states |
+| Equating dependency errors with absent factors | MFA disappears in the model despite existing | Keep undetermined state and defer decision-dependent actions |
 
-## 13. Quan sát và các tình huống cần kiểm chứng khi triển khai
+## 13. Observability and Scenarios to Verify During Implementation
 
-Log nội bộ có thể ghi mã tương quan flow, mục đích, phiên bản chính sách, revision đã đánh giá và mã lý do như `STALE_DISCOVERY`, `PROOF_EXPIRED`, `FACTOR_REVOKED` hoặc `DEPENDENCY_UNAVAILABLE`. Mã log minh họa này không phải thông báo bắt buộc trả cho người dùng.
+Internal logs may record flow correlation IDs, purposes, policy versions, evaluated revisions, and reason codes such as `STALE_DISCOVERY`, `PROOF_EXPIRED`, `FACTOR_REVOKED`, or `DEPENDENCY_UNAVAILABLE`. These illustrative log codes are not mandatory user-facing messages.
 
-Không ghi token thô, OTP, mã dự phòng, bí mật MFA hoặc toàn bộ địa chỉ liên hệ vào log. Flow identifier cũng cần được xử lý phù hợp với vai trò bảo mật của nó; không mặc định rằng mọi handle đều an toàn để đưa vào URL hoặc hệ thống phân tích bên thứ ba.
+Never log raw tokens, OTPs, backup codes, MFA secrets, or full contact addresses. Flow identifiers must also be handled in line with their security role; never assume every handle is safe to put into URLs or third-party analytics.
 
-Các tình huống quan trọng để kiểm chứng thiết kế gồm:
+Key scenarios to verify the design include:
 
-1. Cùng ngữ cảnh, không đổi trạng thái: tải lại cho các lựa chọn tương đương về ý nghĩa; handle có thể khác nếu được cấp lại.
-2. Gỡ một yếu tố giữa discovery và lựa chọn: không có thử thách mới gửi đến yếu tố đã gỡ sau khi kiểm tra có thẩm quyền phát hiện thay đổi.
-3. Thu hồi xảy ra sau khi tạo thử thách: bằng chứng tương ứng không vượt qua bước xác minh nếu chính sách đã vô hiệu hóa nó.
-4. Hai yêu cầu chọn đồng thời và retry sau mất phản hồi: số tác động đúng với quy tắc của flow và idempotency.
-5. Hai yêu cầu tiêu thụ cùng token: nhiều nhất một lần thành công, không phát sinh hai quyền khôi phục.
-6. Replica chậm, cache chưa xóa hoặc thông báo vô hiệu hóa bị mất: quyết định cuối vẫn không chấp nhận quyền đã thu hồi.
-7. Thay đổi chính sách hoặc tăng rủi ro: ảnh chụp cũ không tiếp tục mở đường dưới mức bằng chứng mới.
-8. Tài khoản tồn tại và không tồn tại: các phản hồi công khai và bước tiếp theo không tạo dấu hiệu phân biệt ngoài mục tiêu tiết lộ đã xác định.
-9. Hết hạn bằng chứng trong khi tab còn mở: discovery mới không tự gia hạn bằng chứng cũ.
-10. Dịch vụ phụ thuộc timeout: không xuất hiện một phương thức yếu hơn chỉ vì thiếu dữ liệu.
+1. Same context, unchanged state: reload returns semantically equivalent options; handles may differ if re-issued.
+2. Factor removed between discovery and selection: no new challenge sent to removed factor once authoritative check detects the change.
+3. Revocation occurs after challenge creation: corresponding evidence fails verification if policy invalidated it.
+4. Two concurrent select requests and retry after lost response: side-effect count matches flow and idempotency rules.
+5. Two requests consume the same token: at most one succeeds; never produces two recovery grants.
+6. Slow replica, unpurged cache, or lost invalidation notice: final decision still rejects revoked authority.
+7. Policy change or elevated risk: old snapshot cannot keep opening paths below the new evidence floor.
+8. Existing vs. non-existent accounts: public responses and next steps create no distinguishing signals beyond defined disclosure goals.
+9. Evidence expires while tab stays open: fresh discovery does not automatically renew old evidence.
+10. Dependency timeout: no weaker method surfaces merely due to missing data.
 
-Các chỉ số như tỷ lệ kết quả cũ, số xung đột chọn phương thức, độ trễ đọc revision mới và lượng retry trùng giúp tìm sai lệch khi vận hành. Không dùng tài khoản hoặc địa chỉ email làm nhãn metric có số lượng giá trị không giới hạn. Nếu tỷ lệ stale tăng cao, cần xác định do TTL, replica, phạm vi phiên bản hay thay đổi chính sách trước khi nới điều kiện bảo mật.
+Metrics like stale-result rates, method-selection conflicts, latest-revision read lag, and duplicate retry counts help spot operational drift. Never use accounts or email addresses as unbounded-cardinality metric labels. If stale rates spike, determine whether TTLs, replicas, version scope, or policy changes are the cause before loosening security preconditions.
 
-## 14. Nguyên tắc thiết kế cần giữ
+## 14. Design Principles to Uphold
 
-Một kết quả discovery đáng tin cậy phải gắn với **đúng tài khoản trong nội bộ, đúng flow, đúng mục đích, đúng mức bằng chứng, đúng trạng thái bảo mật và một thời hạn rõ ràng**. Phần công khai của kết quả chỉ chứa thông tin mà người đang yêu cầu được phép biết.
+A trustworthy discovery result must bind to the **exact internal account, exact flow, exact purpose, exact evidence level, exact security state, and an explicit expiration**. The public part of the result contains only information the requester is authorized to know.
 
-Giao diện có thể cũ hoặc gửi lại yêu cầu; trách nhiệm của máy chủ là kiểm tra điều kiện tại từng hành động có tác động, tiêu thụ bí mật một lần và không tự hạ yêu cầu xác minh khi trạng thái thay đổi. Nhờ đó, người dùng nhận được chỉ dẫn có thể hiểu được, còn các thay đổi về MFA, passkey, kênh liên hệ và session thực sự có hiệu lực trong quá trình khôi phục tài khoản.
+The UI may be stale or resend requests; the server's responsibility is checking preconditions at every side-effecting action, consuming secrets once, and never automatically lowering verification requirements when state changes. That way, users receive understandable guidance while changes to MFA, passkeys, contact channels, and sessions remain genuinely valid throughout account recovery.

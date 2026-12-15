@@ -1,103 +1,103 @@
-# Resident key
+# Resident Keys
 
-Trong WebAuthn, **resident key** là tên gọi trước đây của loại credential mà authenticator có thể lưu và tự tìm lại theo relying party (RP), mà không cần ứng dụng gửi trước credential ID cụ thể. Thuật ngữ hiện dùng trong WebAuthn là **discoverable credential**. Cách lưu này cho phép trải nghiệm đăng nhập không cần nhập username trước: trình duyệt yêu cầu authenticator tìm credential phù hợp với website, rồi người dùng chọn tài khoản hoặc phương thức đã đăng ký.
+In WebAuthn, a **resident key** is the legacy name for a credential type that an authenticator can store and locate by relying party (RP) without the application sending a specific credential ID beforehand. The current term in WebAuthn is **discoverable credential**. This storage mode enables sign-in experiences without typing a username first: the browser asks the authenticator to find credentials matching the website, and the user selects an account or registered method.
 
-Resident key là một khái niệm quan trọng trong **Passkey và WebAuthn**. Nó giải thích vì sao passkey có thể hỗ trợ đăng nhập bằng cách chọn tài khoản, username-less flow và giao diện gợi ý credential; đồng thời ảnh hưởng đến enrollment, dung lượng authenticator, quyền riêng tư, đồng bộ passkey và khôi phục tài khoản.
+Resident keys are an important concept in **Passkeys and WebAuthn**. They explain how passkeys support account-picker logins, username-less flows, and credential suggestion UIs, while also affecting enrollment, authenticator capacity, privacy, passkey syncing, and account recovery.
 
-Điểm cần nắm ngay: **resident key không có nghĩa khóa riêng được lưu trên server**. Authenticator hoặc credential manager giữ credential và sử dụng khóa riêng; relying party lưu credential ID, khóa công khai và thông tin liên kết với user account để xác minh chữ ký.
+Key point upfront: **resident key does not mean the private key is stored on the server**. The authenticator or credential manager holds the credential and uses the private key; the relying party stores the credential ID, public key, and account-linking info to verify signatures.
 
-## 1. Resident key là gì?
+## 1. What Is a Resident Key?
 
-Một WebAuthn credential thường được tạo trong quá trình đăng ký (*registration/credential creation*). Authenticator tạo cặp khóa cho một RP:
+A WebAuthn credential is typically created during registration (*registration/credential creation*). The authenticator generates a key pair for an RP:
 
-- **Private key:** được authenticator giữ và sử dụng để ký dữ liệu xác thực. Trong thiết kế bảo mật đúng, ứng dụng web không nhận private key.
-- **Public key:** được RP nhận khi đăng ký và lưu để xác minh chữ ký trong các lần đăng nhập.
-- **Credential ID:** định danh credential, được gửi trong các assertion để RP tìm bản ghi khóa công khai tương ứng.
-- **User handle:** định danh opaque do RP cấp cho account, dùng để liên kết credential với user trong các luồng discoverable.
+- **Private key:** held by the authenticator and used to sign authentication data. In a secure design, the web application never receives the private key.
+- **Public key:** received by the RP upon registration and stored to verify signatures during subsequent logins.
+- **Credential ID:** credential identifier sent in assertions so the RP can look up the matching public-key record.
+- **User handle:** opaque identifier assigned by the RP to an account, used to associate credentials with users in discoverable flows.
 
-Khác biệt chính giữa hai kiểu credential:
+Main distinction between the two credential types:
 
-| Kiểu credential | Cách authenticator tìm credential | Luồng đăng nhập điển hình |
+| Credential Type | How the Authenticator Finds the Credential | Typical Login Flow |
 | --- | --- | --- |
-| **Non-discoverable credential** (trước đây thường gọi non-resident) | RP/client cung cấp danh sách credential ID được phép; authenticator dùng danh sách đó để tìm credential tương ứng. | Người dùng nhập username trước; server tìm credential ID của user rồi gửi trong `allowCredentials`. |
-| **Discoverable credential** (resident key) | Authenticator có thể tìm credential phù hợp dựa trên RP ID mà không cần RP gửi trước credential ID. | RP có thể bỏ danh sách credential ID; authenticator/trình duyệt hiển thị các tài khoản phù hợp để người dùng chọn. |
+| **Non-discoverable credential** (formerly often called non-resident) | RP/client supplies a list of permitted credential IDs; authenticator uses that list to find the matching credential. | User enters username first; server looks up user's credential IDs and passes them in `allowCredentials`. |
+| **Discoverable credential** (resident key) | Authenticator can locate matching credentials using the RP ID without the RP sending credential IDs upfront. | RP can omit the credential ID list; authenticator/browser displays matching accounts for the user to choose. |
 
-Trong thực tế, thuật ngữ “resident key” vẫn xuất hiện trong cấu hình và tài liệu cũ. Khi đọc WebAuthn hiện đại, nên hiểu `residentKey` là lựa chọn yêu cầu khả năng tạo **discoverable credential**.
+In practice, the term "resident key" still appears in configurations and older documentation. When reading modern WebAuthn, understand `residentKey` as the option requesting the ability to create a **discoverable credential**.
 
-### 1.1. “Resident” không có nghĩa là lưu trên server
+### 1.1. "Resident" Does Not Mean Stored on the Server
 
-Khi một người đăng ký passkey cho `learn.example.org`, credential được tạo và lưu trong authenticator hoặc credential manager phù hợp. Server nhận credential ID và public key để lưu:
+When someone registers a passkey for `learn.example.org`, the credential is generated and stored inside the appropriate authenticator or credential manager. The server receives the credential ID and public key for storage:
 
 ```text
 Authenticator / credential manager
-    - Private key (được bảo vệ và sử dụng tại đây)
-    - Credential ID và metadata credential
-    - Liên kết credential với RP ID và user handle
+    - Private key (protected and used here)
+    - Credential ID and credential metadata
+    - Binding of credential to RP ID and user handle
 
 Relying party (server)
     - Credential ID
     - Public key
-    - User identity / account liên kết
-    - User handle và metadata cần thiết
-    - Trạng thái, thời điểm tạo và lần sử dụng gần nhất
+    - Linked user identity / account
+    - User handle and required metadata
+    - Status, creation time, and last used time
 ```
 
-Vì vậy, **resident key nói về khả năng lưu và khám phá credential tại authenticator**, không phải loại khóa riêng được gửi lên server. Server không cần lưu private key để xác minh assertion.
+Thus, **resident key refers to storing and discovering credentials at the authenticator**, not a private key sent to the server. The server never needs to store private keys to verify assertions.
 
-### 1.2. Credential có thể gắn thiết bị hoặc đồng bộ
+### 1.2. Credentials Can Be Device-Bound or Synced
 
-Discoverable credential có thể được lưu trong authenticator gắn với thiết bị hoặc được credential manager đồng bộ giữa các thiết bị. Hai thuộc tính này cần được phân biệt:
+Discoverable credentials can live inside a device-bound authenticator or be synced across devices by a credential manager. These two properties must be separated:
 
-- **Discoverability:** authenticator có thể tìm credential theo RP ID mà không cần RP gửi credential ID trước.
-- **Backup eligibility / syncability:** credential có được phép sao lưu hoặc đồng bộ theo hệ sinh thái hỗ trợ hay không.
-- **Backup state:** trạng thái cho biết credential đã được backup theo cơ chế tương ứng hay chưa.
+- **Discoverability:** whether the authenticator can find credentials by RP ID without the RP sending credential IDs beforehand.
+- **Backup eligibility / syncability:** whether the credential is permitted to be backed up or synced under a supporting ecosystem.
+- **Backup state:** status indicating whether the credential has been backed up by the corresponding mechanism.
 
-Một credential discoverable không mặc nhiên là syncable; một passkey syncable vẫn cần được sử dụng trong đúng ngữ cảnh RP. Các cờ backup trong WebAuthn authenticator data có thể cung cấp tín hiệu liên quan, nhưng RP phải diễn giải theo tiêu chuẩn và chính sách áp dụng. Không suy luận rằng “resident key” luôn nằm trên một thiết bị vật lý duy nhất.
+A discoverable credential is not automatically syncable; a syncable passkey still must be used within the right RP context. Backup flags in WebAuthn authenticator data can supply relevant signals, but the RP must interpret them per the specification and applicable policy. Never assume a "resident key" always resides on a single physical device.
 
-## 2. Vì sao cần resident key?
+## 2. Why Are Resident Keys Needed?
 
-### 2.1. Hỗ trợ đăng nhập không cần username trước
+### 2.1. Supporting Sign-In Without Entering a Username First
 
-Với credential không discoverable, server thường cần biết account trước để tìm credential ID. Người dùng nhập username/email, server trả về danh sách credential được phép, rồi trình duyệt gọi authenticator.
+With non-discoverable credentials, the server normally needs to know the account first to find credential IDs. The user types a username/email, the server returns permitted credential IDs, and the browser calls the authenticator.
 
-Với discoverable credential, RP có thể khởi tạo yêu cầu xác thực mà không cần biết trước account. Authenticator tìm các credential thuộc RP, sau đó người dùng chọn một tài khoản. Đây là nền tảng của **username-less authentication**.
+With discoverable credentials, the RP can initiate authentication without knowing the account upfront. The authenticator locates credentials belonging to the RP, and the user picks an account. This is the foundation of **username-less authentication**.
 
-Ví dụ, người dùng truy cập `learn.example.org`, chọn “Đăng nhập bằng passkey”, sau đó trình duyệt hiển thị các passkey đã đăng ký cho website này. Người dùng chọn tài khoản; authenticator ký challenge và server nhận assertion để xác minh.
+For example, a user visits `learn.example.org`, clicks "Sign in with passkey", and the browser displays passkeys registered for that site. The user selects an account; the authenticator signs the challenge, and the server receives and verifies the assertion.
 
-### 2.2. Giảm phụ thuộc vào username và mật khẩu
+### 2.2. Reducing Reliance on Usernames and Passwords
 
-Khi dùng passkey discoverable, người dùng không cần nhớ username hoặc nhập mật khẩu để bắt đầu đăng nhập. Trải nghiệm này có thể giảm:
+When using discoverable passkeys, users do not have to remember usernames or type passwords to start signing in. This experience can reduce:
 
-- Phishing mật khẩu và tái sử dụng mật khẩu.
-- Lỗi nhập username hoặc chọn sai account.
-- Nhu cầu lưu password verifier và xử lý reset mật khẩu cho luồng passkey-only.
-- Rủi ro bị chuyển tiếp OTP trong một số luồng đăng nhập truyền thống.
+- Password phishing and password reuse.
+- Username typos or picking the wrong account.
+- The need to store password verifiers and handle password resets in passkey-only flows.
+- OTP-relaying risks present in some traditional sign-in flows.
 
-Resident key không tự đảm bảo mọi rủi ro biến mất. Người dùng vẫn có thể bị lừa qua quy trình recovery, thiết bị bị chiếm, credential bị thêm trái phép hoặc session bị đánh cắp. Server vẫn phải xác minh origin, RP ID, challenge, chữ ký, trạng thái account và quyền truy cập.
+Resident keys do not eliminate all risks by themselves. Users can still be deceived via recovery flows, device compromise, unauthorized credential enrollment, or stolen sessions. The server must still verify origin, RP ID, challenge, signature, account status, and access permissions.
 
-### 2.3. Tạo trải nghiệm account picker
+### 2.3. Enabling an Account Picker Experience
 
-Authenticator có thể cung cấp danh sách credential tương ứng với RP để người dùng chọn. Tên hiển thị và tên tài khoản có thể giúp người dùng nhận ra credential, nhưng đây là **metadata giao diện**, không phải bằng chứng xác thực.
+The authenticator can present a list of credentials matching the RP for the user to choose from. Display names and account names help users recognize credentials, yet these are **UI metadata**, not authentication proof.
 
-Server phải dựa vào credential ID, user handle và public key đã đăng ký. Không cấp quyền chỉ vì người dùng chọn một dòng có `displayName=Administrator` hoặc email trông có vẻ đáng tin.
+The server must rely on the registered credential ID, user handle, and public key. Never grant privileges simply because the user selected an entry showing `displayName=Administrator` or a trustworthy-looking email.
 
-## 3. Đăng ký discoverable credential
+## 3. Registering a Discoverable Credential
 
-Trong WebAuthn, RP gửi `PublicKeyCredentialCreationOptions` cho trình duyệt. Thuộc tính `authenticatorSelection.residentKey` điều khiển yêu cầu về discoverability.
+In WebAuthn, the RP sends `PublicKeyCredentialCreationOptions` to the browser. The `authenticatorSelection.residentKey` property governs the discoverability requirement.
 
-Các giá trị thường dùng:
+Common values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `required` | RP yêu cầu authenticator tạo discoverable credential. Nếu không đáp ứng, quá trình tạo credential phải thất bại. |
-| `preferred` | RP ưu tiên discoverable credential; authenticator có thể tạo loại credential khác nếu không hỗ trợ. |
-| `discouraged` | RP không yêu cầu discoverable credential; phù hợp khi muốn tránh chiếm dung lượng lưu credential trên authenticator. |
+| `required` | RP requires the authenticator to create a discoverable credential. If it cannot satisfy this, credential creation must fail. |
+| `preferred` | RP prefers a discoverable credential; the authenticator may create another credential type if unsupported. |
+| `discouraged` | RP does not require a discoverable credential; useful to avoid consuming credential storage slots on authenticators. |
 
-Trường `requireResidentKey` cũ có thể còn thấy trong code để tương thích; khi dùng `residentKey` hiện đại, hãy theo thư viện và phiên bản WebAuthn đang triển khai. Không cấu hình hai trường mâu thuẫn nhau.
+The legacy `requireResidentKey` field may still appear in code for compatibility; when using modern `residentKey`, follow your WebAuthn library and spec version. Never configure conflicting values for the two fields.
 
-### 3.1. Ví dụ registration options
+### 3.1. Registration Options Example
 
-Ví dụ JSON rút gọn để minh họa ý nghĩa, không phải toàn bộ options sản xuất:
+Abbreviated JSON illustrating intent, not full production options:
 
 ```json
 {
@@ -124,57 +124,57 @@ Ví dụ JSON rút gọn để minh họa ý nghĩa, không phải toàn bộ op
 }
 ```
 
-Ý nghĩa các trường liên quan:
+Meaning of relevant fields:
 
-- `rp.id`: RP ID mà credential được ràng buộc. Giá trị này phải phù hợp domain và cấu hình relying party.
-- `user.id`: user handle opaque do server cấp. Đây là giá trị ổn định để liên kết credential, không nên là email hoặc dữ liệu cá nhân có thể thay đổi.
-- `user.name` và `displayName`: thông tin giúp hiển thị/nhận diện credential cho người dùng. Không dùng chúng làm khóa phân quyền.
-- `residentKey: required`: yêu cầu credential có khả năng discoverable.
-- `userVerification`: chính sách yêu cầu authenticator xác minh người dùng, ví dụ bằng PIN hoặc sinh trắc tại thiết bị. Đây là lựa chọn khác với resident key.
-- `challenge`: giá trị ngẫu nhiên do server tạo, có thời hạn và chỉ được tiêu thụ một lần.
+- `rp.id`: RP ID to which the credential is bound. This value must match the domain and relying party configuration.
+- `user.id`: opaque user handle issued by the server. This is a stable value for linking credentials, not a mutable email or personal data.
+- `user.name` and `displayName`: display hints helping users identify credentials on the authenticator. Never use them as authorization keys.
+- `residentKey: required`: requires the credential to be discoverable.
+- `userVerification`: policy requiring the authenticator to verify the user, such as via device PIN or biometrics. This is independent from resident key settings.
+- `challenge`: random server-generated value, time-limited and consumed once.
 
-WebAuthn quy định user handle là định danh opaque, tối đa 64 byte. RP nên tạo giá trị ngẫu nhiên/không mang ý nghĩa, duy trì liên kết ổn định với account và tránh dùng email hoặc username trực tiếp.
+WebAuthn specifies the user handle as an opaque identifier up to 64 bytes. The RP should generate random/meaningless values, keep stable links to accounts, and avoid using email addresses or usernames directly.
 
-### 3.2. Luồng đăng ký
+### 3.2. Registration Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant R as Relying Party
     participant B as Browser
     participant A as Authenticator
-    U->>R: Đăng nhập account và yêu cầu thêm passkey
-    R->>R: Xác định user handle, tạo challenge
+    U->>R: Sign in to account and request to add passkey
+    R->>R: Resolve user handle, generate challenge
     R-->>B: Creation options, residentKey=required
-    B->>A: Yêu cầu tạo credential cho RP ID
-    A->>A: Tạo khóa và lưu discoverable credential
+    B->>A: Request credential creation for RP ID
+    A->>A: Create keys and store discoverable credential
     A-->>B: Attestation/credential response
-    B->>R: Gửi registration response
-    R->>R: Xác minh challenge, origin, RP ID, dữ liệu và user
-    R->>R: Lưu credential ID + public key + user handle
-    R-->>U: Xác nhận passkey đã đăng ký
+    B->>R: Submit registration response
+    R->>R: Verify challenge, origin, RP ID, data, and user
+    R->>R: Store credential ID + public key + user handle
+    R-->>U: Confirm passkey registered
 ```
 
-Server cần kiểm tra response theo WebAuthn và ràng buộc với phiên đăng ký ban đầu. Tối thiểu cần xác minh challenge chưa dùng, origin hợp lệ, RP ID hash, dữ liệu authenticator, thuật toán/credential hợp lệ và chính sách user verification/attestation nếu được yêu cầu. Chỉ sau khi xác minh thành công mới kích hoạt credential.
+The server must validate the response per WebAuthn and bind it to the initial registration session. At minimum, verify an unused challenge, valid origin, RP ID hash, authenticator data, valid algorithm/credential, and user verification/attestation policies if required. Activate the credential only after verification succeeds.
 
-### 3.3. Enrollment cần được bảo vệ
+### 3.3. Enrollment Must Be Protected
 
-Việc thêm passkey mới có thể cho người khác quyền đăng nhập vào account. Vì thế:
+Adding a new passkey can grant someone login access to an account. Therefore:
 
-- Xác định account từ phiên đã xác thực và kiểm tra trạng thái account.
-- Với account nhạy cảm, yêu cầu re-authentication hoặc step-up bằng phương thức hiện có trước khi thêm credential.
-- Không nhận `user.id`, tenant hoặc account đích do client tự khai mà không kiểm tra.
-- Hiển thị rõ thiết bị/phương thức vừa thêm, gửi thông báo và ghi audit.
-- Cho phép thu hồi credential mới nếu người dùng báo không thực hiện thao tác.
-- Khi registration không đạt `residentKey=required`, không âm thầm lưu credential non-discoverable như thể yêu cầu đã được đáp ứng.
+- Determine the account from an authenticated session and verify account status.
+- For sensitive accounts, require re-authentication or step-up with an existing method before adding credentials.
+- Never accept a client-declared `user.id`, tenant, or target account without verification.
+- Clearly display newly added devices/methods, send notifications, and write audit logs.
+- Allow revoking new credentials if the user reports they did not perform the action.
+- When registration fails to meet `residentKey=required`, never silently save a non-discoverable credential as if the requirement was satisfied.
 
-## 4. Đăng nhập bằng discoverable credential
+## 4. Signing In with a Discoverable Credential
 
-### 4.1. Không cần gửi trước danh sách credential ID
+### 4.1. No Need to Send Credential IDs Upfront
 
-Đối với username-less flow, RP tạo challenge mới và gửi yêu cầu `PublicKeyCredentialRequestOptions`. Để authenticator tự khám phá credential, `allowCredentials` thường được để trống hoặc là mảng rỗng. Nếu RP gửi danh sách credential ID cụ thể, nó đang giới hạn credential được phép sử dụng thay vì để authenticator khám phá mọi credential phù hợp.
+For a username-less flow, the RP generates a fresh challenge and sends `PublicKeyCredentialRequestOptions`. To let the authenticator discover credentials on its own, `allowCredentials` is typically omitted or an empty array. If the RP sends specific credential IDs, it restricts permitted credentials instead of letting the authenticator discover all matching ones.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -186,43 +186,43 @@ Ví dụ:
 }
 ```
 
-Authenticator tìm credential phù hợp với RP ID, có thể hiển thị danh sách account. Sau khi người dùng chọn, nó sử dụng private key tương ứng để ký dữ liệu xác thực. Response chứa credential ID và có thể có user handle; RP dùng credential ID để tìm public key đã lưu.
+The authenticator finds credentials matching the RP ID and can display an account list. Once the user picks one, it signs the authentication data with the matching private key. The response carries the credential ID and potentially a user handle; the RP uses the credential ID to look up the stored public key.
 
-### 4.2. Luồng xác thực username-less
+### 4.2. Usernameless Authentication Flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant A as Authenticator
     participant R as Relying Party
-    U->>R: Chọn đăng nhập bằng passkey
-    R->>R: Tạo challenge mới, không chọn trước user
-    R-->>B: Request options với allowCredentials rỗng
-    B->>A: Tìm credential cho RP ID
-    A-->>B: Account picker / credential phù hợp
-    U->>A: Chọn passkey và xác minh cục bộ nếu cần
-    A-->>B: Assertion có credential ID, chữ ký, userHandle nếu có
-    B->>R: Gửi assertion
-    R->>R: Tra credential ID, kiểm chữ ký và ngữ cảnh
-    R->>R: Xác định user, kiểm tra trạng thái và quyền
-    R-->>U: Tạo phiên hoặc từ chối
+    U->>R: Choose sign in with passkey
+    R->>R: Generate fresh challenge, no user pre-selected
+    R-->>B: Request options with empty allowCredentials
+    B->>A: Find credentials for RP ID
+    A-->>B: Account picker / matching credentials
+    U->>A: Select passkey and verify locally if needed
+    A-->>B: Assertion with credential ID, signature, userHandle if any
+    B->>R: Submit assertion
+    R->>R: Look up credential ID, verify signature and context
+    R->>R: Identify user, check status and permissions
+    R-->>U: Create session or reject
 ```
 
-### 4.3. Server xác định user như thế nào?
+### 4.3. How Does the Server Identify the User?
 
-Trong discoverable flow, server có thể chưa biết account trước khi nhận assertion. Quy trình điển hình:
+In a discoverable flow, the server may not know the account before receiving the assertion. Typical sequence:
 
-1. Tìm credential đã đăng ký theo `credentialId` nhận được.
-2. Lấy public key, RP/account mapping và user handle đã lưu.
-3. Xác minh challenge, origin, RP ID hash, chữ ký, thời hạn và cờ user verification theo chính sách.
-4. Nếu response có `userHandle`, kiểm tra nó khớp user handle đã gắn với credential; không để một response trộn credential của user A với handle của user B.
-5. Nạp user identity/account từ mapping nội bộ; kiểm tra tenant, trạng thái active, chính sách khóa và điều kiện đăng nhập.
-6. Chỉ sau khi mọi kiểm tra đạt mới tạo session/principal.
+1. Look up the registered credential by the received `credentialId`.
+2. Retrieve the stored public key, RP/account mapping, and user handle.
+3. Verify challenge, origin, RP ID hash, signature, expiration, and user verification flags per policy.
+4. If the response includes `userHandle`, verify it matches the user handle bound to that credential; prevent mixing user A's credential with user B's handle.
+5. Load the user identity/account from the internal mapping; verify tenant, active status, lock policies, and login conditions.
+6. Only after every check passes, create the session/principal.
 
-`userHandle` có thể null trong một số response không discoverable hoặc luồng khác; với discoverable credential, RP nên xử lý đúng theo WebAuthn và dữ liệu đăng ký của mình. **Credential ID và public key đã lưu là căn cứ xác minh chính**, còn user handle hỗ trợ liên kết account trong discoverable flow.
+`userHandle` may be null in some non-discoverable responses or other flows; for discoverable credentials, the RP should handle it per WebAuthn and its own registration data. **The credential ID and stored public key are the primary verification basis**, while the user handle assists account linkage in discoverable flows.
 
-### 4.4. Pseudocode phía server
+### 4.4. Server-Side Pseudocode
 
 ```text
 beginPasswordlessLogin():
@@ -261,23 +261,23 @@ finishPasswordlessLogin(assertion):
     return createScopedSession(user)
 ```
 
-Đây là pseudocode để diễn đạt luồng, không thay thế thư viện WebAuthn đã được kiểm thử. Challenge cần được gắn với giao dịch đăng nhập và tiêu thụ một lần; không chỉ so sánh một chuỗi challenge client gửi mà không có trạng thái server.
+This is pseudocode illustrating the flow, not a substitute for a vetted WebAuthn library. Challenges must be tied to login transactions and consumed once; never just compare a client-supplied challenge string without server state.
 
-## 5. Conditional UI và gợi ý passkey
+## 5. Conditional UI and Passkey Autofill Suggestions
 
-Một trải nghiệm thường gặp là người dùng vào trang đăng nhập, đặt con trỏ trong ô username và thấy passkey được gợi ý ngay trong giao diện autofill. Trình duyệt có thể thực hiện **conditional mediation**: yêu cầu WebAuthn được khởi chạy ở chế độ có điều kiện và chỉ hiển thị credential khi người dùng tương tác với trường phù hợp.
+A common experience is visiting a sign-in page, focusing the username input, and seeing passkeys suggested directly in the autofill UI. Browsers can execute **conditional mediation**: a WebAuthn request starts conditionally and surfaces credentials only when the user interacts with the relevant field.
 
-Điều này có thể làm luồng đăng nhập mượt hơn:
+This smooths out the login flow:
 
-1. Trang hiển thị trường username/email và nút đăng nhập.
-2. Trình duyệt khởi chạy yêu cầu WebAuthn conditional nếu môi trường hỗ trợ.
-3. Passkey tương ứng với RP xuất hiện như gợi ý trong giao diện.
-4. Người dùng chọn credential; browser/authenticator thực hiện ceremony.
-5. Server xác minh assertion và tạo phiên.
+1. The page renders a username/email input and a sign-in button.
+2. The browser starts a conditional WebAuthn request if the environment supports it.
+3. Passkeys matching the RP appear as suggestions in the UI.
+4. The user picks a credential; the browser/authenticator runs the ceremony.
+5. The server verifies the assertion and creates a session.
 
-Conditional UI là **cách trình bày và khởi chạy luồng**, không phải một loại credential khác. Nó vẫn dựa trên discoverable credential để trình duyệt có thể gợi ý passkey mà không cần RP biết trước credential ID.
+Conditional UI is a **presentation and initiation pattern**, not a distinct credential type. It still relies on discoverable credentials so the browser can suggest passkeys without the RP knowing credential IDs in advance.
 
-Ví dụ JavaScript khái niệm (xử lý lỗi và hỗ trợ trình duyệt cần được bổ sung trong ứng dụng thực):
+Conceptual JavaScript example (error handling and browser feature detection must be added in real apps):
 
 ```javascript
 const options = await fetch("/webauthn/authentication-options")
@@ -297,78 +297,78 @@ if (assertion) {
 }
 ```
 
-Trang có thể đánh dấu trường username bằng `autocomplete="username webauthn"` theo hướng dẫn hỗ trợ của browser. Ứng dụng cần xử lý khi người dùng không chọn gợi ý, browser không hỗ trợ conditional mediation, credential không tồn tại hoặc người dùng hủy. Luôn có đường đăng nhập thay thế phù hợp chính sách; không tự động hạ mức bảo đảm mà không thông báo.
+The page can annotate the username input with `autocomplete="username webauthn"` per browser guidance. The application must handle cases where the user ignores suggestions, the browser lacks conditional mediation support, no credential exists, or the user cancels. Always maintain policy-compliant alternative login paths; never silently downgrade assurance without notice.
 
-## 6. Dung lượng và vòng đời resident credential
+## 6. Capacity and Lifecycle of Resident Credentials
 
-Discoverable credential cần được authenticator/credential manager lưu để có thể tìm lại. Một số authenticator phần cứng có **giới hạn số credential discoverable** hoặc giới hạn tài nguyên; credential manager đồng bộ có cách quản lý dung lượng riêng.
+Discoverable credentials must be stored by the authenticator/credential manager to be discoverable. Some hardware authenticators have a **limit on discoverable credentials** or resource constraints; synced credential managers manage capacity differently.
 
-### 6.1. Dung lượng và lỗi enrollment
+### 6.1. Capacity and Enrollment Errors
 
-Khi dung lượng đã đầy hoặc authenticator không hỗ trợ resident credential, thao tác `residentKey=required` có thể thất bại. Ứng dụng cần:
+When storage is full or an authenticator does not support resident credentials, `residentKey=required` can fail. The application should:
 
-- Hiển thị lỗi dễ hiểu và hướng dẫn dùng authenticator khác nếu chính sách cho phép.
-- Không coi việc tạo non-discoverable credential là thành công nếu RP đã yêu cầu discoverable bắt buộc.
-- Không tự động đổi từ `required` sang `preferred` mà không có quyết định rõ ràng về trải nghiệm và bảo đảm.
-- Cho phép quản lý danh sách passkey đã đăng ký ở cấp account, đồng thời hướng dẫn người dùng quản lý credential trong hệ sinh thái authenticator.
-- Kiểm tra khả năng đồng bộ/backup theo chính sách; không giả định mọi authenticator lưu vô hạn.
+- Display a clear error and suggest trying another authenticator if policy allows.
+- Never treat creating a non-discoverable credential as success when the RP strictly required a discoverable one.
+- Never silently downgrade from `required` to `preferred` without an explicit UX and assurance decision.
+- Allow managing registered passkeys at the account level while guiding users on managing credentials inside their authenticator ecosystem.
+- Check sync/backup capabilities per policy; never assume infinite storage on every authenticator.
 
-### 6.2. Xóa credential ở đâu?
+### 6.2. Where Should Credentials Be Deleted?
 
-Có hai phía quản lý khác nhau:
+There are two management sides:
 
-- **RP/server:** có thể vô hiệu hóa hoặc xóa bản ghi credential ID/public key khỏi account. Khi đó assertion tiếp theo không còn được server chấp nhận.
-- **Authenticator/credential manager:** có thể cần xóa passkey khỏi thiết bị hoặc hệ sinh thái đồng bộ. Xóa bản ghi server không nhất thiết tự xóa bản sao credential ở mọi thiết bị.
+- **RP/server:** can disable or remove the credential ID/public key record from the account. Subsequent assertions will no longer be accepted by the server.
+- **Authenticator/credential manager:** may require deleting the passkey from the device or sync ecosystem. Deleting the server record does not automatically remove credential copies on all devices.
 
-Nếu chỉ xóa credential trên thiết bị mà không vô hiệu hóa ở server, bản sao đã đồng bộ hoặc backup có thể vẫn được sử dụng. Nếu chỉ xóa trên server, credential còn nằm trong authenticator nhưng sẽ không đăng nhập thành công vào RP vì server không còn public key/mapping chấp nhận.
+Deleting a credential only on a device without disabling it on the server leaves synced or backed-up copies usable. Deleting only on the server leaves the credential inside the authenticator, though it will fail to log into the RP since the server no longer accepts its public key/mapping.
 
-Quy trình thu hồi cần thông báo rõ credential nào bị thu hồi, kiểm tra session phát sinh từ credential đó và cho người dùng biết cách xóa passkey tại authenticator/credential manager nếu cần.
+Revocation flows should clearly indicate which credential was revoked, review sessions spawned from that credential, and guide users on removing the passkey from their authenticator/credential manager if needed.
 
-### 6.3. Thay thiết bị hoặc mất passkey
+### 6.3. Replacing Devices or Losing Passkeys
 
-- Nếu passkey syncable, người dùng có thể khôi phục qua hệ sinh thái đồng bộ; độ tin cậy còn phụ thuộc bảo vệ account đồng bộ và quy trình recovery của nhà cung cấp.
-- Nếu passkey device-bound, mất thiết bị có thể yêu cầu sử dụng passkey dự phòng hoặc quy trình khôi phục đã được proofing.
-- Nên cho phép nhiều passkey hợp lệ theo chính sách để giảm nguy cơ mất phương tiện duy nhất.
-- Thêm passkey mới phải yêu cầu xác thực lại hoặc quy trình recovery tương xứng, thông báo và audit.
-- Khi nghi ngờ thiết bị bị chiếm, thu hồi credential và session liên quan theo chính sách.
+- If the passkey is syncable, the user may recover it through the sync ecosystem; reliability also depends on sync account protection and provider recovery.
+- If the passkey is device-bound, losing the device may require a backup passkey or a proofed recovery workflow.
+- Support multiple valid passkeys per policy to lower single-point-of-failure lockout risk.
+- Adding a new passkey must require re-authentication or a commensurate recovery process, notifications, and auditing.
+- When device compromise is suspected, revoke affected credentials and sessions per policy.
 
-**Recovery không được trở thành đường vòng yếu hơn đăng nhập bằng passkey.** Nếu chỉ cần truy cập email dễ chiếm để thêm passkey mới, attacker có thể bỏ qua toàn bộ lợi ích chống phishing của WebAuthn.
+**Recovery must never become a weaker bypass than passkey login.** If accessing an easily compromised email account is enough to add a new passkey, an attacker can negate all phishing-resistance benefits of WebAuthn.
 
-## 7. Quyền riêng tư và ranh giới tin cậy
+## 7. Privacy and Trust Boundaries
 
-Discoverable credential làm trải nghiệm account selection tiện lợi, nhưng cần cân nhắc dữ liệu và quyền truy cập:
+Discoverable credentials make account selection convenient, yet require careful consideration of data and access:
 
-### 7.1. Dữ liệu user handle
+### 7.1. User Handle Data
 
-`user.id` trong WebAuthn registration là user handle được authenticator lưu cùng credential. Nên dùng định danh opaque, không chứa email, số điện thoại, tên thật hoặc mã nhân viên. User handle ổn định trong phạm vi RP và không nên dùng chung tùy tiện giữa các dịch vụ.
+`user.id` in WebAuthn registration is the user handle stored by the authenticator alongside the credential. Use an opaque identifier containing no email, phone number, real name, or employee ID. The user handle is stable within the RP scope and should not be arbitrarily shared across services.
 
-Các trường `name` và `displayName` có thể hiển thị trong account picker. Chúng không phải bí mật và có thể được lưu tại authenticator; hãy cung cấp giá trị tối thiểu cần thiết, cập nhật khi cần và không đưa dữ liệu nhạy cảm vào đó.
+The `name` and `displayName` fields can appear in account pickers. They are not secrets and may be saved on authenticators; supply only minimal necessary values, update them when appropriate, and keep sensitive data out of them.
 
-### 7.2. Ranh giới authenticator, browser, RP và sync provider
+### 7.2. Authenticator, Browser, RP, and Sync Provider Boundaries
 
 ```mermaid
 flowchart LR
-    U["Người dùng / khóa thiết bị"] --> A["Authenticator hoặc credential manager"]
-    A <-->|"Credential và thao tác ký"| B["Browser / client"]
-    B <-->|"Challenge và assertion"| R["Relying Party"]
-    A <-->|"Backup / sync nếu hỗ trợ"| S["Sync provider"]
+    U["User / device lock"] --> A["Authenticator or credential manager"]
+    A <-->|"Credential and signing ops"| B["Browser / client"]
+    B <-->|"Challenge and assertion"| R["Relying Party"]
+    A <-->|"Backup / sync if supported"| S["Sync provider"]
     R --> D[("Credential ID + public key + user mapping")]
 ```
 
-- **Authenticator/credential manager:** bảo vệ private key, lựa chọn credential, yêu cầu user presence/verification và có thể quản lý backup.
-- **Browser/client:** ràng buộc thao tác với origin/RP ID và chuyển tiếp ceremony; ứng dụng không được tin dữ liệu tùy ý do client gửi.
-- **Relying party:** tạo challenge, xác minh response, lưu public key và quyết định account/session.
-- **Sync provider:** có thể giúp đồng bộ credential; đây là một miền tin cậy bổ sung với chính sách bảo vệ và recovery riêng.
+- **Authenticator/credential manager:** protects private keys, selects credentials, enforces user presence/verification, and may manage backups.
+- **Browser/client:** binds operations to origin/RP ID and relays ceremonies; the application must never trust arbitrary client-sent data.
+- **Relying party:** creates challenges, verifies responses, stores public keys, and decides account/session state.
+- **Sync provider:** may synchronize credentials; introduces an additional trust domain with its own protection and recovery policies.
 
-RP không nhận được private key chỉ vì credential là discoverable. Tuy nhiên, việc lộ user handle hoặc metadata không cần thiết có thể ảnh hưởng quyền riêng tư. Không dùng user handle như một ID theo dõi toàn cục qua nhiều website.
+The RP does not gain private keys simply because a credential is discoverable. However, exposing user handles or excess metadata can impact privacy. Never use a user handle as a global tracking ID across multiple websites.
 
-### 7.3. Account enumeration
+### 7.3. Account Enumeration
 
-Username-less flow không có nghĩa server nên trả thông báo chi tiết về account hoặc credential có tồn tại hay không. Khi credential không hợp lệ, account bị khóa hoặc người dùng hủy, thông báo cần cân bằng trải nghiệm với nguy cơ liệt kê tài khoản. Áp dụng rate limit, logging phù hợp và phản hồi không tiết lộ thông tin nhạy cảm không cần thiết.
+A username-less flow does not mean the server should return detailed messages revealing whether accounts or credentials exist. When a credential is invalid, an account is locked, or the user cancels, messages must balance UX with account enumeration risks. Apply rate limits, proper logging, and responses that do not leak unnecessary sensitive details.
 
-## 8. Mô hình dữ liệu phía relying party
+## 8. Relying Party Data Model
 
-Một bảng credential có thể lưu các trường khái niệm sau (ví dụ SQL rút gọn):
+A credential table may store the following conceptual fields (abbreviated SQL example):
 
 ```sql
 CREATE TABLE webauthn_credentials (
@@ -384,101 +384,101 @@ CREATE TABLE webauthn_credentials (
 );
 ```
 
-Mô hình thực tế có thể cần thêm tenant, loại authenticator, transports, AAGUID nếu có mục đích sử dụng, backup eligibility/state, sign counter, metadata, audit và quan hệ tới account. Không lưu private key.
+A production schema may also need tenant, authenticator type, transports, AAGUID if justified, backup eligibility/state, sign counter, metadata, audit columns, and account relationships. Never store private keys.
 
-Các lưu ý:
+Considerations:
 
-- `credential_id` phải được lưu chính xác dưới dạng byte sequence; không tùy tiện lowercase hoặc chuẩn hóa chuỗi.
-- `user_handle` liên kết credential với account và cần ổn định; kiểm tra giá trị nhận về khi phù hợp.
-- `rp_id` và origin được xác định bởi cấu hình RP, không lấy từ request client để tự quyết định trust.
-- `public_key` dùng xác minh assertion; chỉ cập nhật theo quy trình credential rotation/registration đã xác minh.
-- `status` cho phép thu hồi ở server mà không cần chờ authenticator xóa bản sao.
-- Nếu account bị đình chỉ, server vẫn từ chối đăng nhập dù chữ ký credential hợp lệ.
+- `credential_id` must be stored accurately as a byte sequence; never arbitrarily lowercase or normalize it as text.
+- `user_handle` links the credential to the account and must remain stable; verify returned values when present.
+- `rp_id` and origin are determined by RP configuration, never taken from client requests to establish trust.
+- `public_key` verifies assertions; update only via verified credential rotation/registration workflows.
+- `status` enables server-side revocation without waiting for the authenticator to delete its copy.
+- If an account is suspended, the server must still reject sign-in even if the credential signature is valid.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Sai lầm | Rủi ro | Cách xử lý |
+| Mistake | Risk | Mitigation |
 | --- | --- | --- |
-| Nghĩ resident key nghĩa là private key được lưu trên server | Thiết kế sai nơi lưu khóa, tăng nguy cơ lộ bí mật. | Authenticator giữ private key; RP lưu public key và credential mapping. |
-| Dùng email làm `user.id` | Email thay đổi/tái cấp, có thể lộ thông tin cá nhân và làm mapping sai. | Tạo user handle opaque, ổn định. |
-| Yêu cầu `residentKey=preferred` nhưng giả định mọi credential đều discoverable | Username-less login có thể thất bại với credential non-discoverable. | Dùng `required` nếu luồng bắt buộc discoverable; kiểm tra capability/kết quả. |
-| Gửi danh sách `allowCredentials` đầy đủ rồi mong authenticator tự khám phá account | Đã giới hạn credential trước khi authenticator khám phá. | Dùng allowCredentials rỗng/không chỉ định cho discoverable username-less flow. |
-| Tin `displayName` hoặc email trong account picker để cấp quyền | Metadata giao diện bị dùng như bằng chứng danh tính. | Tra credential ID, kiểm chữ ký và user handle/mapping server-side. |
-| Không kiểm tra userHandle khi response có giá trị | Có thể liên kết sai credential/account nếu dữ liệu không nhất quán. | Kiểm tra mapping credential ↔ user handle đã lưu. |
-| Bỏ kiểm tra challenge, origin hoặc RP ID | Assertion có thể bị replay hoặc dùng sai website/ngữ cảnh. | Xác minh đầy đủ WebAuthn ceremony. |
-| Coi mọi passkey là device-bound | Đánh giá sai backup/sync và khả năng thu hồi. | Phân biệt discoverability, backup eligibility/state và chính sách đồng bộ. |
-| Chỉ xóa passkey ở thiết bị | Bản sao sync hoặc server mapping vẫn còn hoạt động. | Thu hồi credential ở RP; hướng dẫn xóa tại authenticator/credential manager. |
-| Recovery chỉ dựa trên email | Kẻ chiếm mailbox có thể gắn passkey mới. | Recovery có kiểm chứng, notification, audit và step-up. |
-| Không xử lý account bị đình chỉ | Credential hợp lệ vẫn đăng nhập vào account không còn quyền. | Kiểm tra trạng thái account/tenant sau khi xác minh assertion. |
+| Thinking resident key means private key is stored on the server | Misdesigning key storage, increasing secret exposure risk. | Authenticator holds private key; RP stores public key and credential mapping. |
+| Using email as `user.id` | Email changes/reassignments break links and leak PII. | Generate an opaque, stable user handle. |
+| Setting `residentKey=preferred` yet assuming every credential is discoverable | Username-less login fails for non-discoverable credentials. | Use `required` when discoverable is mandatory; check capabilities/outcomes. |
+| Sending a full `allowCredentials` list while expecting the authenticator to discover accounts | Restricts credentials before authenticator discovery runs. | Pass empty/omitted `allowCredentials` for discoverable username-less flows. |
+| Trusting `displayName` or email from account picker to grant privileges | UI metadata treated as identity proof. | Look up credential ID, verify signature and server-side user handle/mapping. |
+| Not checking `userHandle` when present in response | Potential misbinding if data is inconsistent. | Check stored credential ↔ user handle mapping. |
+| Skipping challenge, origin, or RP ID checks | Assertions can be replayed or misused across sites/contexts. | Verify the full WebAuthn ceremony. |
+| Assuming all passkeys are device-bound | Misjudging backup/sync and revocation scope. | Separate discoverability, backup eligibility/state, and sync policy. |
+| Deleting passkey only on the device | Synced copies or server mappings remain valid. | Revoke credential at the RP; instruct deletion in authenticator/credential manager. |
+| Email-only recovery | Mailbox compromise lets attacker attach new passkey. | Recovery with verification, notifications, audit, and step-up. |
+| Failing to check suspended accounts | Valid credentials sign into disabled accounts. | Check account/tenant status after verifying assertion. |
 
-## 10. Tình huống thực hành: triển khai username-less cho nền tảng học tập
+## 10. Practical Scenario: Implementing Usernameless Login for a Learning Platform
 
-**Bối cảnh:** Nền tảng `learn.example.org` hiện dùng email + mật khẩu. Nhóm phát triển muốn thêm nút “Đăng nhập bằng passkey” để người dùng chọn account mà không cần nhập email trước.
+**Context:** The platform `learn.example.org` currently uses email + password. The dev team wants to add a "Sign in with passkey" button so users can choose an account without typing their email first.
 
-**Yêu cầu thiết kế:**
+**Design requirements:**
 
-1. Khi enrollment, server xác định account đã xác thực, tạo user handle opaque và challenge mới.
-2. Gửi creation options với `rp.id=learn.example.org`, `residentKey=required` và `userVerification` theo chính sách.
-3. Xác minh registration response, lưu credential ID, public key, user handle, RP mapping và trạng thái.
-4. Khi đăng nhập username-less, tạo challenge mới và request với `allowCredentials=[]`.
-5. Authenticator khám phá credential thuộc RP và người dùng chọn passkey.
-6. Server tìm credential ID, kiểm challenge/origin/RP ID/chữ ký/UV và userHandle nếu có.
-7. Nạp account, kiểm tenant và trạng thái active, sau đó mới tạo session.
-8. Khi người dùng mất passkey, dùng phương thức dự phòng hoặc recovery có kiểm chứng; thu hồi credential cũ và thông báo.
+1. During enrollment, the server identifies the authenticated account, creates an opaque user handle, and generates a fresh challenge.
+2. Send creation options with `rp.id=learn.example.org`, `residentKey=required`, and `userVerification` per policy.
+3. Verify the registration response and store credential ID, public key, user handle, RP mapping, and status.
+4. For username-less login, generate a fresh challenge and request with `allowCredentials=[]`.
+5. Authenticator discovers credentials for the RP and the user picks a passkey.
+6. Server looks up credential ID, verifies challenge/origin/RP ID/signature/UV, and checks `userHandle` if present.
+7. Load account, check tenant and active status, and only then create a session.
+8. When a user loses a passkey, use a backup method or verified recovery; revoke the old credential and notify.
 
-**Các câu hỏi thiết kế cần trả lời:**
+**Design questions to answer:**
 
-- Nếu authenticator không hỗ trợ discoverable credential, có cho đăng ký passkey không? Nếu luồng username-less là yêu cầu bắt buộc, registration phải báo không đáp ứng thay vì giả vờ thành công.
-- Nếu người dùng có ba passkey trên ba thiết bị, server lưu ba credential riêng liên kết cùng user identity hay không? Thông thường có; mỗi credential có trạng thái và thời điểm sử dụng riêng.
-- Nếu passkey được đồng bộ sang thiết bị mới, server có cần đăng ký credential mới không? Tùy cơ chế sync của credential manager; không suy ra từ việc đổi thiết bị. Server vẫn phải xác minh assertion.
-- Nếu account bị khóa sau khi passkey ký thành công, có tạo session không? Không. Kiểm tra trạng thái account và quyền vẫn bắt buộc sau xác thực.
-- Nếu người dùng đổi email, user handle có thay đổi không? Thông thường không; email là thuộc tính, user handle là định danh liên kết ổn định.
+- If an authenticator does not support discoverable credentials, should passkey registration succeed? If username-less login is a hard requirement, registration must report non-compliance instead of pretending to succeed.
+- If a user has three passkeys across three devices, does the server store three separate credentials linked to the same user identity? Typically yes; each credential tracks its own status and usage timestamps.
+- If a passkey syncs to a new device, does the server need to register a new credential? Depends on the credential manager's sync mechanism; do not infer from device changes. The server still verifies every assertion.
+- If an account is locked after the passkey signs successfully, should a session be created? No. Account status and permission checks remain mandatory after authentication.
+- If a user changes their email address, should `userHandle` change? Typically no; email is an attribute, while user handle is a stable binding identifier.
 
-## 11. Checklist triển khai resident key
+## 11. Resident Key Implementation Checklist
 
-- [ ] Hiểu resident key là discoverable credential; không nhầm với nơi server lưu private key.
-- [ ] Chọn `residentKey` phù hợp: `required` cho username-less bắt buộc, `preferred` khi có fallback có chủ đích, `discouraged` khi không cần discoverability.
-- [ ] Tạo user handle opaque, ổn định, không chứa email hoặc dữ liệu cá nhân, tuân thủ giới hạn WebAuthn.
-- [ ] Ràng buộc credential với đúng RP ID và origin; tạo challenge ngẫu nhiên, ngắn hạn, dùng một lần.
-- [ ] Xác minh registration response đầy đủ trước khi lưu public key và kích hoạt credential.
-- [ ] Bảo vệ enrollment bằng phiên/account đã xác thực và step-up khi cần.
-- [ ] Dùng `allowCredentials=[]` cho username-less discovery; hiểu tác động nếu truyền danh sách credential cụ thể.
-- [ ] Khi assertion về, tra credential ID, xác minh chữ ký, challenge, origin, RP ID và UV theo chính sách.
-- [ ] Kiểm tra userHandle với mapping đã lưu khi response có giá trị.
-- [ ] Phân biệt discoverability với backup eligibility/state và device-bound/syncable.
-- [ ] Có xử lý khi authenticator đầy, không hỗ trợ, người dùng hủy hoặc conditional UI không khả dụng.
-- [ ] Quản lý nhiều passkey, thu hồi phía server, xóa phía authenticator và recovery an toàn.
-- [ ] Không cấp quyền dựa trên displayName/email trong account picker.
-- [ ] Kiểm tra trạng thái identity/account/tenant và authorization trước khi tạo session.
-- [ ] Có kiểm thử replay, sai origin/RP ID, credential không tồn tại, userHandle không khớp và account bị đình chỉ.
+- [ ] Understand resident keys are discoverable credentials; do not confuse with server-side private key storage.
+- [ ] Select appropriate `residentKey`: `required` for mandatory username-less, `preferred` with intentional fallback, `discouraged` when discoverability is unneeded.
+- [ ] Generate opaque, stable user handles free of emails or personal data, adhering to WebAuthn limits.
+- [ ] Bind credentials to the right RP ID and origin; generate random, short-lived, single-use challenges.
+- [ ] Verify registration responses completely before saving public keys and activating credentials.
+- [ ] Protect enrollment with authenticated sessions/accounts and step-up when needed.
+- [ ] Use `allowCredentials=[]` for username-less discovery; understand the effect of passing specific IDs.
+- [ ] On assertion receipt, look up credential ID, verify signature, challenge, origin, RP ID, and UV per policy.
+- [ ] Check `userHandle` against stored mapping when present in the response.
+- [ ] Separate discoverability from backup eligibility/state and device-bound/syncable properties.
+- [ ] Handle full authenticators, unsupported capabilities, user cancellation, and unavailable conditional UI.
+- [ ] Manage multiple passkeys, server-side revocation, authenticator removal, and secure recovery.
+- [ ] Never grant permissions based on `displayName`/email in an account picker.
+- [ ] Check identity/account/tenant status and authorization before creating a session.
+- [ ] Test replay, wrong origin/RP ID, non-existent credentials, mismatched `userHandle`, and suspended accounts.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Resident key trong WebAuthn hiện được gọi là gì?**  
-Là discoverable credential: authenticator có thể tìm credential theo RP ID mà không cần RP gửi trước credential ID cụ thể.
+**1. What are resident keys currently called in WebAuthn?**  
+Discoverable credentials: authenticators can locate credentials by RP ID without the RP sending specific credential IDs upfront.
 
-**2. Private key của resident credential được lưu ở đâu?**  
-Trong authenticator hoặc credential manager được sử dụng; relying party lưu public key, credential ID và mapping cần thiết để xác minh.
+**2. Where is a resident credential's private key stored?**  
+Inside the authenticator or credential manager being used; the relying party stores the public key, credential ID, and mapping needed for verification.
 
-**3. Vì sao discoverable credential hỗ trợ username-less login?**  
-Vì authenticator có thể tự tìm credential cho RP ID, hiển thị account phù hợp và trả assertion mà RP không cần biết trước username/credential ID.
+**3. Why do discoverable credentials support username-less login?**  
+Because the authenticator can find credentials for the RP ID, display matching accounts, and return an assertion without the RP knowing the username/credential ID beforehand.
 
-**4. `residentKey=preferred` có bảo đảm tạo discoverable credential không?**  
-Không. Nó chỉ thể hiện ưu tiên; nếu luồng cần bắt buộc discoverable, dùng `required` và xử lý trường hợp authenticator không đáp ứng.
+**4. Does `residentKey=preferred` guarantee creating a discoverable credential?**  
+No. It expresses preference only; if the flow mandates discoverable credentials, use `required` and handle non-supporting authenticators.
 
-**5. User handle có nên là email không?**  
-Không nên. User handle nên là định danh opaque, ổn định, không mang dữ liệu cá nhân và được server liên kết với user identity.
+**5. Should the user handle be an email address?**  
+No. The user handle should be an opaque, stable identifier free of personal data and linked to the user identity on the server.
 
-**6. Nếu response có userHandle, server có thể tin ngay giá trị đó không?**  
-Không. Phải kiểm tra nó khớp với user handle đã lưu cho credential/account tương ứng.
+**6. If a response includes `userHandle`, can the server trust that value immediately?**  
+No. It must verify that it matches the stored user handle for the corresponding credential/account.
 
-**7. Discoverable credential có nhất thiết là passkey đồng bộ không?**  
-Không. Discoverability là khả năng tìm credential theo RP; syncability/backup là thuộc tính khác.
+**7. Is a discoverable credential necessarily a synced passkey?**  
+No. Discoverability is the ability to locate credentials by RP; syncability/backup is a separate property.
 
-**8. Xóa passkey trên server có xóa mọi bản sao trên thiết bị không?**  
-Không. Server có thể từ chối credential bằng cách thu hồi mapping; việc xóa bản sao trong authenticator hoặc credential manager là bước riêng.
+**8. Does deleting a passkey on the server erase all copies on devices?**  
+No. The server can reject the credential by revoking the mapping; removing copies from authenticators or credential managers is a separate step.
 
-**9. Nếu chữ ký WebAuthn hợp lệ nhưng account đã bị đình chỉ thì sao?**  
-Từ chối tạo session. Authentication chỉ chứng minh quyền kiểm soát credential; trạng thái account và authorization vẫn phải được kiểm tra.
+**9. What if a WebAuthn signature is valid, yet the account is suspended?**  
+Refuse to create a session. Authentication proves only control of the credential; account status and authorization must still be checked.
 
-**Ghi nhớ:** Resident key (discoverable credential) cho phép authenticator tìm passkey theo RP ID và mở ra username-less login. Để triển khai an toàn, hãy dùng user handle opaque, yêu cầu đúng mức discoverability, xác minh đầy đủ WebAuthn assertion, liên kết credential với account server-side và bảo vệ vòng đời enrollment, sync, thu hồi cùng recovery.
+**Takeaway:** Resident keys (discoverable credentials) allow authenticators to locate passkeys by RP ID and unlock username-less login. To deploy safely, use opaque user handles, mandate the appropriate discoverability level, fully verify WebAuthn assertions, bind credentials to accounts server-side, and secure the lifecycle of enrollment, syncing, revocation, and recovery.

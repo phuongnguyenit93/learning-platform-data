@@ -1,316 +1,316 @@
-# Control frequency – Tần suất thực thi và kiểm chứng security controls
+# Control Frequency – Execution and Verification Cadence of Security Controls
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **control frequency** là gì và phân biệt tần suất **thực thi control**, **giám sát**, **kiểm thử hiệu lực**, **thu thập bằng chứng** và **review/phê duyệt**.
-- Nhận diện các mô hình tần suất: **liên tục**, **mỗi giao dịch/sự kiện**, **theo thay đổi**, **định kỳ**, **kết hợp** và **kích hoạt theo rủi ro**.
-- Xây dựng lịch control dựa trên mục tiêu bảo mật, mức rủi ro, tốc độ thay đổi, khả năng xảy ra sai lệch, hậu quả và yêu cầu của tổ chức.
-- Đưa ra **tiêu chí đánh giá có thể kiểm chứng**: phạm vi, chu kỳ, hạn hoàn tất, bằng chứng, điều kiện PASS/FAIL/INCONCLUSIVE, xử lý bỏ lỡ, người chịu trách nhiệm và trigger tái đánh giá.
-- Liên kết tần suất trong **control framework** với security requirements, kiểm thử, audit, finding, remediation và security assurance liên tục.
-- Áp dụng ví dụ thực tế cho ứng dụng Java/Spring Boot, IAM, logging, CI/CD, backup/restore và kiểm tra trạng thái bằng chứng.
+- Explain what **control frequency** is and distinguish the frequencies of **control execution**, **monitoring**, **effectiveness testing**, **evidence collection**, and **review/approval**.
+- Recognize frequency models: **continuous**, **per-transaction/event**, **per-change**, **periodic**, **hybrid**, and **risk-triggered**.
+- Design control schedules based on security objectives, risk levels, rate of change, likelihood of deviation, consequences, and organizational obligations.
+- Define **verifiable evaluation criteria**: scope, cycle, completion deadlines, evidence, PASS/FAIL/INCONCLUSIVE conditions, missed-run handling, accountable roles, and reassessment triggers.
+- Link frequencies within a **control framework** to security requirements, testing, audits, findings, remediation, and continuous security assurance.
+- Apply practical examples to Java/Spring Boot applications, IAM, logging, CI/CD, backup/restore, and evidence freshness checks.
 
-## 1. Control frequency là gì?
+## 1. What Is Control Frequency?
 
-Trong một **control framework**, control frequency mô tả **khi nào và với nhịp độ nào hoạt động kiểm soát được yêu cầu diễn ra**. Có control cần được thực thi ở **mọi request**; có control gắn với **mỗi thay đổi production**; có hoạt động đánh giá lặp lại theo **ngày, tháng, quý hoặc năm**; và có kiểm tra phải thực hiện ngay khi xuất hiện sự kiện đặc biệt.
+Within a **control framework**, control frequency describes **when and at what cadence a control activity is required to occur**. Some controls must execute on **every request**; some bind to **every production change**; some assessment activities repeat **daily, monthly, quarterly, or annually**; and some checks must run immediately when specific events arise.
 
-Một mô tả đúng phải chỉ ra **đối tượng và hành động**. Câu “security review: quarterly” chưa cho biết:
+An accurate description must specify both **target and action**. Saying “security review: quarterly” leaves unclear:
 
-- Review cái gì: phân quyền privileged account, cấu hình firewall hay toàn bộ rủi ro dịch vụ?
-- Review theo **lịch** hay sau **mỗi thay đổi trọng yếu**?
-- Ai thực hiện, ai duyệt, cửa sổ bắt đầu/kết thúc là gì?
-- Dựa trên dữ liệu và danh sách tài sản nào? Có bao phủ tài khoản mới phát sinh giữa hai kỳ không?
-- Hoàn thành và kiểm chứng bằng bằng chứng nào? Nếu không có kết quả hoặc trễ hạn, trạng thái ra sao?
+- What is reviewed: privileged account permissions, firewall configs, or overall service risks?
+- Reviewed on a **calendar schedule** or after **every critical change**?
+- Who performs it, who approves it, and what are the start/end windows?
+- Based on which data and asset inventory? Does it cover new accounts created mid-period?
+- How is completion verified and with what evidence? If missing or overdue, what is the status?
 
-**Control frequency không phải bằng chứng rằng control đã hoạt động.** Một dòng trong policy ghi “review mỗi quý” chỉ nêu **yêu cầu**; để chứng minh hoạt động thật cần có population, chứng cứ review, kết quả, người thực hiện, thời điểm, phát hiện và hành động xử lý.
+**Control frequency is not evidence that the control operated.** A policy line stating “review quarterly” states only a **requirement**; proving actual operation requires the population, review artifacts, outcomes, performer, timestamps, findings, and remediation actions.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, frequency giúp điều phối một chương trình đánh giá có bằng chứng: từ **phân tích rủi ro → yêu cầu → security controls → kiểm thử → audit → findings → remediation/retest**. Frequency kém phù hợp có thể khiến control thiết kế tốt nhưng **không hoạt động đủ thường xuyên để ngăn hoặc phát hiện sự kiện gây hại**.
+In the **SECURITY_SECURITY_ASSURANCE** module, frequency coordinates an evidence-backed evaluation program: from **risk analysis → requirements → security controls → testing → audits → findings → remediation/retests**. Poorly matched frequency can leave a well-designed control **not operating often enough to prevent or detect harmful events**.
 
-### Ví dụ mở đầu
+### Opening Example
 
-Một API thanh toán cần kiểm tra quyền xem giao dịch.
+A payment API must check permission to view transactions.
 
-- Kiểm tra quyền cấp đối tượng phải chạy **mỗi request** cần bảo vệ.
-- Bộ negative tests xác nhận quyền tenant có thể chạy **mỗi pull request/release** và khi thay chính sách authorization.
-- Kiểm tra IAM và role mapping thực tế có thể được thực hiện **định kỳ** và **ngay sau thay đổi có tác động**.
-- Giám sát hành vi truy cập bị từ chối có thể chạy **liên tục**, trong khi diễn tập phát hiện và phản hồi chạy theo lịch hoặc sau thay đổi detection pipeline.
+- Object-level permission checks must run on **every protected request**.
+- Negative tests confirming tenant isolation can run on **every pull request/release** and whenever authorization policy changes.
+- Actual IAM and role-mapping inspections can occur **periodically** and **immediately after impactful changes**.
+- Monitoring of denied access behavior can run **continuously**, while detection and response drills run on schedule or after detection-pipeline changes.
 
-Không thể chọn một con số chung, ví dụ “hàng tháng”, rồi thay thế bốn hoạt động khác nhau bằng một checkbox.
+You cannot pick one universal number, such as “monthly,” and replace four distinct activities with one checkbox.
 
-## 2. Năm loại tần suất cần tách biệt
+## 2. Five Frequencies to Keep Separate
 
-| Khái niệm | Hỏi điều gì? | Ví dụ | Bằng chứng khác nhau ở đâu? |
-| --- | --- | --- | --- |
-| **Execution frequency** – tần suất thực thi control | Control phải can thiệp khi nào? | Authorization chạy với **mọi request** tài nguyên | Runtime behavior, negative tests, trace theo giao dịch |
-| **Monitoring frequency** – nhịp giám sát | Khi nào hệ thống quan sát lỗi hay thay đổi của control? | Theo dõi trạng thái log collector và alert gần thời gian thực | Telemetry, health, event đến collector, alert |
-| **Assessment/test frequency** – tần suất đánh giá hiệu lực | Bao lâu phải xác minh control đang hoạt động đúng? | Kiểm tra quyền từ chối sau mỗi thay đổi IAM và một lịch định kỳ | Test run, population, expected/observed, reviewer |
-| **Evidence collection frequency** – nhịp lấy/chốt bằng chứng | Khi nào hiện vật được thu và gắn với phạm vi? | Snapshot quyền định kỳ, lưu test result cho mỗi build | Artifact ID, nguồn, thời điểm, phiên bản, integrity |
-| **Governance/review frequency** – chu kỳ xem xét quản trị | Khi nào người có thẩm quyền đánh giá tính đầy đủ, sai lệch và rủi ro? | Chủ hệ thống review quyền đặc quyền theo quý nếu chính sách yêu cầu | Phê duyệt, quyết định giữ/thu hồi, finding, due date |
+| Concept | What Does It Ask? | Example | How Does the Evidence Differ? |
+|---|---|---|---|
+| **Execution frequency** | When must the control intervene? | Authorization runs on **every resource request** | Runtime behavior, negative tests, per-transaction traces |
+| **Monitoring frequency** | When does the system observe control errors or shifts? | Near real-time tracking of log collector health and alerts | Telemetry, health signals, events reaching collector, alerts |
+| **Assessment/test frequency** | How often must we verify the control works right? | Verify denial rights after each IAM change and on schedule | Test runs, population, expected/observed, reviewer |
+| **Evidence collection frequency** | When are artifacts captured and scoped? | Periodic permission snapshots; storing test results per build | Artifact IDs, source, timestamp, version, integrity |
+| **Governance/review frequency** | When do authorities review adequacy, deviations, and risks? | System owner reviews privileged access quarterly if policy requires | Approvals, keep/revoke decisions, findings, due dates |
 
-**Đừng nhầm giám sát liên tục với kiểm thử liên tục.** Một agent chạy 24/7 vẫn có thể bị cấu hình sai, không nhận đủ event hoặc không phát hiện lỗi của chính nó. Cần kiểm thử end-to-end định kỳ hoặc theo thay đổi để chứng minh rằng hoạt động giám sát thực sự bao phủ đường rủi ro.
+**Do not confuse continuous monitoring with continuous testing.** An agent running 24/7 can still be misconfigured, miss events, or fail to detect its own outage. Periodic or change-triggered end-to-end tests are needed to prove monitoring actually covers the risk path.
 
-Tương tự, **gửi báo cáo mỗi ngày** không đồng nghĩa control đã được **thực thi mỗi ngày**. Báo cáo có thể tổng hợp kết quả cũ, thậm chí lặp cùng một evidence đã hết hạn.
+Likewise, **sending a daily report** does not mean the control was **executed daily**. A report may aggregate old results, or even repeat the same expired evidence.
 
-### Ba câu hỏi để tránh “compliance giả”
+### Three Questions to Avoid “False Compliance”
 
-1. **Control có chạy đủ lúc cần chạy không?** Ví dụ authorization không được “chỉ kiểm tra cuối tháng”.
-2. **Có cách phát hiện khi control không chạy hoặc mất hiệu lực không?** Ví dụ phát hiện cấu hình alert bị tắt, CI security gate bị bypass.
-3. **Có bằng chứng độc lập đủ mới để assessor kết luận không?** Bằng chứng phải gắn đúng môi trường, phiên bản, population và kỳ đánh giá.
+1. **Does the control run when it needs to run?** For instance, authorization cannot be “checked only at month-end.”
+2. **Is there a way to detect when the control stops running or degrades?** For example, detecting disabled alert rules or bypassed CI security gates.
+3. **Is there independent evidence fresh enough for an assessor to conclude?** Evidence must bind to the exact environment, version, population, and assessment period.
 
-## 3. Các mô hình frequency trong thực tế
+## 3. Frequency Patterns in Practice
 
-### 3.1. Continuous – hoạt động liên tục
+### 3.1. Continuous
 
-Control duy trì một khả năng hoặc trạng thái trong suốt thời gian hệ thống hoạt động.
+The control sustains a capability or state throughout system operation.
 
-Ví dụ:
-- Mã hóa dữ liệu trên đường truyền khi kết nối TLS được thiết lập.
-- Firewall/network policy duy trì kiểm soát đường truy cập.
-- EDR hoặc hệ thống phát hiện thực hiện thu thập và phân tích sự kiện khi chạy.
-- Resource-level authorization thực thi trên mỗi thao tác cần bảo vệ.
+Examples:
+- Encryption in transit whenever TLS connections are established.
+- Firewalls/network policies enforcing path controls.
+- EDR or detection systems collecting and analyzing events at runtime.
+- Resource-level authorization enforcing checks on each protected action.
 
-Điều kiện cần phân biệt là **được thiết kế luôn bật** và **đã được xác minh luôn có hiệu lực**. Một control ở trạng thái “enabled” trong console không đủ để chứng minh không có đường bypass, không có gap quan sát hoặc drift.
+Distinguish **designed to be always on** from **verified always effective**. A control showing “enabled” in a console is insufficient to prove no bypass paths, observation gaps, or drift exist.
 
-### 3.2. Per transaction/request – với mỗi giao dịch
+### 3.2. Per Transaction/Request
 
-Control được yêu cầu thực hiện **mỗi lần xuất hiện hành động có rủi ro**:
+The control is required to execute **every time a risky action occurs**:
 
-- Kiểm tra quyền khi đọc/sửa/xóa dữ liệu.
-- Xác minh chữ ký hoặc tính hợp lệ của message khi xử lý.
-- Kiểm tra schema, giới hạn kích thước hoặc idempotency theo tác vụ.
-- Ghi audit event cho mỗi hành động đặc quyền thuộc chính sách.
+- Checking permissions when reading/editing/deleting data.
+- Verifying signatures or message validity during processing.
+- Checking schemas, size limits, or idempotency per task.
+- Recording audit events for each privileged action under policy.
 
-Tần suất **mỗi request** là đặc tính của control vận hành, nhưng assessor thường **kiểm thử bằng mẫu trường hợp đại diện**, kiểm tra mã/config, giám sát và review để lập luận rằng control được áp dụng trên đường xử lý thật. Không nên nói “đã kiểm thử mọi request từng xảy ra” nếu không có cơ sở.
+**Per-request** frequency is an attribute of operational execution, while assessors typically **test via representative sample cases**, code/config inspection, monitoring, and reviews to argue the control operates on live paths. Never claim “every single historical request was tested” without basis.
 
-### 3.3. Per event/change – theo sự kiện
+### 3.3. Per Event/Change
 
-Một số control phải kích hoạt khi một điều kiện xảy ra:
+Certain controls must trigger when a condition occurs:
 
-| Sự kiện | Hoạt động control |
-| --- | --- |
-| Nhân sự nghỉ việc hoặc đổi vai trò | Thu hồi/điều chỉnh quyền theo thời hạn đã duyệt |
-| Cấp quyền đặc quyền | Phê duyệt, kiểm tra phạm vi và log hành động cấp |
-| Thay IAM, ingress, firewall hoặc cấu hình bí mật | Đánh giá tác động, kiểm tra truy cập được/chặn và lưu evidence |
-| Release hoặc thay dependency quan trọng | Security regression, policy/scan và đối chiếu bản deploy |
-| Sự cố hoặc phát hiện khai thác | Reassess risk, containment, evidence preservation, khắc phục |
-| Restore backup hoặc failover DR | Kiểm tra quyền, tính toàn vẹn, retention và khả năng phát hiện |
+| Event | Control Activity |
+|---|---|
+| Personnel offboarding or role change | Revoke/adjust access within approved deadline |
+| Privileged access grant | Approval, scope verification, and grant logging |
+| IAM, ingress, firewall, or secret config change | Impact review, allow/block checks, and retain evidence |
+| Release or major dependency update | Security regression, policy/scans, and deploy reconciliation |
+| Incident or exploitation discovery | Risk reassessment, containment, evidence preservation, remediation |
+| Backup restore or DR failover | Verify permissions, integrity, retention, and detection capability |
 
-**Không thay event-driven control bằng lịch định kỳ** nếu yêu cầu cần phản ứng ngay. Ví dụ thu hồi quyền sau khi nhân viên rời tổ chức không thể chỉ đợi kỳ review hàng quý.
+**Do not replace an event-driven control with a periodic schedule** if immediate action is required. Revoking access after an employee leaves cannot wait for the quarterly review cycle.
 
-### 3.4. Periodic – theo lịch
+### 3.4. Periodic
 
-Control hoặc hoạt động assurance thực hiện theo khoảng thời gian định nghĩa trước: ngày, tuần, tháng, quý hoặc năm. Những khoảng này phải được mô tả rõ:
-- Chu kỳ từ **mốc nào**: lịch tháng/quý, ngày kết thúc lần trước, thời điểm tạo tài sản?
-- **Time zone** và ngày hết hạn, đặc biệt với hoạt động xuyên khu vực.
-- Cửa sổ thực hiện cho phép và hạn hoàn tất.
-- Điều kiện ngày nghỉ/cuối tuần và người dự phòng.
-- Cách xử lý tài sản/phát hiện mới hoặc bỏ lỡ kỳ.
-- Tiêu chí hoàn thành, phê duyệt và ngày review tiếp theo.
+A control or assurance activity executes on a predefined time interval: daily, weekly, monthly, quarterly, or annually. Intervals must clearly specify:
+- Which **anchor** starts the cycle: calendar month/quarter, prior completion date, or asset creation time?
+- **Timezone** and cutoff dates, especially for cross-region operations.
+- Allowed execution window and completion deadline.
+- Holiday/weekend rules and backup owners.
+- Handling of newly added assets/findings or missed periods.
+- Completion criteria, approvals, and next review date.
 
-Không nên coi “quarterly” lúc nào cũng là **90 ngày**. Quý lịch, ba tháng sau ngày đánh giá và 90×24 giờ có thể cho các hạn khác nhau; phải viết đúng ý nghĩa chính sách và code theo loại quy tắc.
+Do not assume “quarterly” always means **90 days**. Calendar quarters, three months after assessment date, and 90×24 hours can yield different deadlines; write exact policy intent and code the corresponding rule type.
 
-### 3.5. Hybrid và risk-triggered – kết hợp lịch và trigger
+### 3.5. Hybrid and Risk-Triggered
 
-Với control quan trọng, mô hình thường phù hợp hơn là:
+For critical controls, a stronger model is usually:
 
-> **Đánh giá định kỳ ở một tần suất tối thiểu và đánh giá bổ sung khi có thay đổi/sự kiện làm mất giá trị bằng chứng cũ.**
+> **Assess periodically at a minimum cadence, and perform supplemental assessments whenever changes/events invalidate prior evidence.**
 
-Ví dụ: kiểm tra các role IAM theo lịch nội bộ đã phê duyệt, nhưng **kiểm tra ngay** khi role được nới quyền, thay trust policy hoặc xuất hiện finding. Nếu chỉ chờ kỳ định kỳ, rủi ro có thể tồn tại nhiều tuần không được phát hiện.
+For example, review IAM roles on an approved internal schedule, yet **check immediately** when a role's permissions expand, trust policy changes, or a finding arises. Waiting solely for the scheduled cycle leaves risks exposed for weeks undetected.
 
-## 4. Framework xác định tần suất ở mức nào?
+## 4. How Much Frequency Does a Framework Prescribe?
 
-Một **control framework** đưa ra mục tiêu, cấu trúc, yêu cầu hoặc các câu hỏi kiểm soát; tùy framework và yêu cầu áp dụng, một số control có **tần suất/điều kiện cụ thể**, còn nhiều control cần tổ chức **định nghĩa phương pháp thực hiện và nhịp đánh giá** dựa trên rủi ro.
+A **control framework** provides objectives, structure, requirements, or control questions; depending on the framework and obligations, some controls carry **concrete frequencies/conditions**, while many require the organization to **define execution methods and assessment cadences** based on risk.
 
-Không được tự khẳng định “mọi control theo ISO/IEC 27001 phải được test hằng quý” hoặc “mọi control NIST bắt buộc chạy hằng ngày”. Tổ chức phải xét **phiên bản và điều khoản cụ thể** của chuẩn/framework, nghĩa vụ áp dụng, chính sách nội bộ, mục tiêu rủi ro và quyết định kiểm toán/assurance được phê duyệt.
+Never assert “all ISO/IEC 27001 controls must be tested quarterly” or “all NIST controls must run daily.” Organizations must check the **exact version and clauses** of the standard/framework, applicable obligations, internal policies, risk targets, and approved audit/assurance decisions.
 
-### Một số cách đọc framework cho đúng
+### Reading Frameworks Properly
 
-| Nguồn định hướng | Đóng góp cho tổ chức | Câu hỏi cần cụ thể hóa |
-| --- | --- | --- |
-| **ISO/IEC 27001 và bộ control tham chiếu ISO/IEC 27002** | Cấu trúc quản trị ISMS và các chủ đề control để lựa chọn/áp dụng theo rủi ro | Control nào áp dụng, cách triển khai và bằng chứng hiệu lực theo yêu cầu ISMS? |
-| **NIST CSF** | Tổ chức kết quả quản lý rủi ro an ninh mạng theo các chức năng/kết quả | Những kết quả nào cần duy trì liên tục, những đánh giá nào diễn ra theo lịch hoặc trigger? |
-| **NIST SP 800-53 / 800-53A** | Danh mục control và phương pháp đánh giá hỗ trợ phân loại, kế hoạch, lựa chọn và kiểm tra | Parameter/tần suất nào do tổ chức lựa chọn hoặc do yêu cầu cụ thể quy định, đánh giá gì? |
-| **CIS Controls và Safeguards** | Gợi ý những thực hành bảo mật ưu tiên có thể map vào chương trình kiểm soát | Áp dụng ở tài sản nào, tần suất cụ thể theo phiên bản và hồ sơ áp dụng nào? |
-| **Chính sách, hợp đồng hoặc nghĩa vụ ngành** | Yêu cầu bắt buộc theo bối cảnh áp dụng | Có hạn cụ thể cho review/đánh giá, lưu evidence hoặc khắc phục không? |
+| Reference Source | Contribution to Organization | Questions to Make Concrete |
+|---|---|---|
+| **ISO/IEC 27001 and ISO/IEC 27002 reference controls** | ISMS governance structure and control topics to select/apply by risk | Which controls apply, how are they implemented, and what effectiveness evidence satisfies ISMS requirements? |
+| **NIST CSF** | Organizes cybersecurity risk management outcomes across functions/outcomes | Which outcomes require continuous maintenance, and which assessments run periodically or by trigger? |
+| **NIST SP 800-53 / 800-53A** | Control catalog and assessment methods aiding categorization, planning, selection, and testing | Which parameters/frequencies are organization-defined or mandated by specific obligations, and what is assessed? |
+| **CIS Controls and Safeguards** | Prioritized security practices mappable into a control program | Which assets apply, and what exact frequencies match the adopted version and profile? |
+| **Policies, contracts, or sector obligations** | Mandatory requirements in the applicable context | Are there explicit deadlines for reviews/assessments, evidence retention, or remediation? |
 
-Bảng trên **không thay thế văn bản chuẩn có bản quyền hoặc điều khoản chính thức**. Khi audit, người đánh giá phải dùng đúng phiên bản, scope và điều khoản được tổ chức tuyên bố áp dụng. Frequency do chính sách nội bộ tự đặt phải được đánh dấu **organization-defined**, tránh quy nhầm cho framework bên ngoài.
+This table **does not replace licensed standard texts or official clauses**. During audits, assessors must use the exact version, scope, and clauses declared by the organization. Frequencies set by internal policy should be tagged **organization-defined**, avoiding misattribution to an external framework.
 
-### Control mapping và một control dùng cho nhiều yêu cầu
+### Control Mapping and One Control Serving Multiple Requirements
 
-Một hoạt động như `IAM-ACCESS-REVIEW` có thể cung cấp bằng chứng cho nhiều yêu cầu quản lý truy cập. Nhưng mỗi yêu cầu có thể có **điều kiện áp dụng** khác nhau. Một test snapshot có thể tái sử dụng làm evidence cho nhiều claim **chỉ khi phạm vi, kỳ, population và tiêu chí đánh giá tương thích**; không nhân đôi số lần control đã vận hành trên dashboard.
+An activity like `IAM-ACCESS-REVIEW` may supply evidence for multiple access-management requirements. Yet each requirement may carry different **applicability conditions**. One test snapshot can be reused across claims **only when scope, period, population, and evaluation criteria match**; do not double-count how many times a control operated on a dashboard.
 
-## 5. Chọn frequency theo rủi ro và đặc tính control
+## 5. Selecting Frequency by Risk and Control Characteristics
 
-Không nên bắt đầu bằng câu hỏi “nên chọn weekly hay monthly?” mà nên hỏi **bao lâu một sai lệch có thể tồn tại trước khi gây hậu quả đáng kể, và điều gì có thể làm control mất hiệu lực?**
+Do not start by asking “should we pick weekly or monthly?” Ask instead: **how long can a deviation persist before causing significant harm, and what can render the control ineffective?**
 
-### Các yếu tố chính
+### Key Factors
 
-| Yếu tố | Câu hỏi thực hành | Tác động tới frequency |
-| --- | --- | --- |
-| **Mức độ rủi ro** | Hậu quả và khả năng xảy ra khi control thất bại là gì? | Rủi ro cao thường đòi hỏi kiểm tra/giám sát nhanh hơn hoặc control liên tục hơn |
-| **Criticality** | Control này có là lớp chặn chính của kịch bản nghiêm trọng không? | Control trọng yếu cần phát hiện lỗi, đường khôi phục và đánh giá hiệu lực đáng tin |
-| **Rate of change** | IAM, code, mạng và dữ liệu thay đổi với nhịp độ nào? | Nhiều thay đổi đòi hỏi event-driven reassessment, không chỉ lịch xa |
-| **Exposure** | Internet, mạng nội bộ, tenant, quyền đặc biệt hoặc dữ liệu thật? | Bề mặt phơi lộ cao có thể tăng nhu cầu giám sát và kiểm tra |
-| **Failure detectability** | Nếu control tắt, ai biết và sau bao lâu? | Khó phát hiện cần synthetic test, alert health hoặc review bổ sung |
-| **Time to harm** | Từ sai lệch tới thiệt hại là giây, giờ hay tháng? | Phản ứng hằng tháng không đủ cho kịch bản có thể gây hại trong phút |
-| **Population size** | Có bao nhiêu user, service, tài nguyên, sự kiện hoặc bản ghi? | Cần cân bằng automation, toàn bộ population và sampling |
-| **Control independence** | Có phụ thuộc vào cùng IdP/secret/monitoring với control khác? | Phát hiện sự cố chung và thử failover quan trọng hơn số lần tick checklist |
-| **Bằng chứng và chi phí** | Thu evidence tốn nguồn lực hay có thể tự động hóa? | Tối ưu cách kiểm tra nhưng không giảm yêu cầu khi chưa được phê duyệt |
-| **Yêu cầu bên ngoài** | Có hạn bắt buộc từ quy định/hợp đồng/framework áp dụng? | Không được tùy ý hạ tần suất dưới yêu cầu hợp lệ |
+| Factor | Practical Question | Impact on Frequency |
+|---|---|---|
+| **Risk level** | What are the consequences and likelihood if the control fails? | Higher risk typically requires faster checks/monitoring or more continuous controls |
+| **Criticality** | Is this control a primary barrier for a severe scenario? | Critical controls need failure detection, recovery paths, and credible effectiveness checks |
+| **Rate of change** | How fast do IAM, code, network, and data shift? | Rapid change demands event-driven reassessment, not distant schedules |
+| **Exposure** | Internet-facing, internal network, multi-tenant, privileged access, real data? | Higher exposure increases monitoring and verification needs |
+| **Failure detectability** | If the control turns off, who knows and how soon? | Low visibility demands synthetic tests, alert health checks, or extra reviews |
+| **Time to harm** | From deviation to impact: seconds, hours, or months? | Monthly reactions fail scenarios that cause harm in minutes |
+| **Population size** | How many users, services, resources, events, or records? | Balance automation, full-population checks, and sampling |
+| **Control independence** | Does it share the same IdP/secrets/monitoring with other controls? | Detecting common failures and testing failovers matter more than checklist counts |
+| **Evidence and cost** | Is collecting evidence resource-heavy or automatable? | Optimize testing methods without lowering requirements unapproved |
+| **External obligations** | Are there mandatory deadlines from regulations/contracts/frameworks? | Never lower frequencies below valid required floors |
 
-Ví dụ, một rule chặn kết nối storage public **phải có hiệu lực mọi lúc**. Quét cấu hình hàng tuần có thể phát hiện một số sai lệch, nhưng nếu storage có dữ liệu khách hàng nhạy cảm và policy có thể đổi bất kỳ lúc nào, tổ chức có thể cần **preventive policy-as-code hoặc event-driven change detection** thay vì chỉ quét cuối tuần.
+For example, a rule blocking public storage access **must hold at all times**. Weekly config scans may catch some drift, yet if storage holds sensitive customer data and policies can change anytime, the organization may need **preventive policy-as-code or event-driven change detection** rather than weekend scans alone.
 
-### Quy trình chọn frequency có giải trình
+### Defensible Frequency Selection Process
 
-1. **Xác định control objective**: hành vi nào cần ngăn, phát hiện hoặc khôi phục?
-2. **Mô tả kịch bản rủi ro khi control thất bại**: actor, tài sản, điều kiện, time-to-harm và hậu quả.
-3. **Xác định lúc control phải thực thi**: mọi request, mỗi release, mỗi thay đổi quyền, liên tục hay theo lịch.
-4. **Xác định dấu hiệu control mất hiệu lực**: drift, lỗi agent, thiếu nguồn log, thay đổi topology, sự cố hoặc bypass.
-5. **Chọn frequency kiểm tra và thu evidence**: đủ mới để hỗ trợ quyết định rủi ro và phù hợp yêu cầu áp dụng.
-6. **Định nghĩa SLA, grace, owner và escalations**: thế nào là đến hạn, trễ, lỗi, không có bằng chứng.
-7. **Kiểm tra nguồn lực, automation và ảnh hưởng production**: chọn cách thử an toàn, tránh làm hỏng dịch vụ.
-8. **Được phê duyệt và version** theo quy trình; xem lại frequency sau sự cố, thay đổi quan trọng hoặc bằng chứng mới.
+1. **Define the control objective**: what behavior must be prevented, detected, or recovered?
+2. **Describe the failure risk scenario**: actor, asset, conditions, time-to-harm, and impact.
+3. **Determine when the control must execute**: every request, every release, every permission change, continuously, or on schedule.
+4. **Identify signals of control degradation**: drift, agent errors, lost log sources, topology shifts, incidents, or bypasses.
+5. **Select verification and evidence-collection frequency**: fresh enough to support risk decisions and satisfy obligations.
+6. **Define SLAs, grace windows, owners, and escalations**: what counts as due, overdue, failed, or missing evidence.
+7. **Check resources, automation, and production impact**: choose safe tests without breaking services.
+8. **Approve and version** per process; revisit frequency after incidents, major changes, or new evidence.
 
-Một đánh giá thay đổi frequency phải có **rationale**. Ví dụ “chuyển IAM review từ quý sang năm vì tiết kiệm thời gian” chưa đủ; cần đánh giá rủi ro, những control tự động đang thay thế và chấp thuận của owner có thẩm quyền.
+Any frequency change requires a **rationale**. Saying “move IAM reviews from quarterly to annual to save time” is insufficient; you need a risk assessment, compensating automated controls, and approval from authorized owners.
 
-## 6. Ví dụ ma trận frequency cho nền tảng Java/Spring Boot
+## 6. Example Frequency Matrix for a Java/Spring Boot Platform
 
-**Lưu ý:** các chu kỳ dưới đây **chỉ là ví dụ đào tạo**, không mặc định đáp ứng chuẩn bên ngoài. Tổ chức phải thiết kế theo phiên bản framework, nghĩa vụ, mức độ rủi ro và khả năng vận hành.
+**Note:** the cadences below are **training examples only**, and do not automatically satisfy external standards. Organizations must design them around framework versions, obligations, risk levels, and operational capacity.
 
-| Control / hoạt động | Nhịp thực thi control | Nhịp xác minh/evidence minh họa | Trigger bổ sung |
-| --- | --- | --- | --- |
-| Authorization theo resource/tenant | **Mỗi request** cần quyền | Negative/positive integration tests trong CI mỗi thay đổi liên quan; runtime kiểm tra theo kế hoạch | Route mới, role/tenant mapping mới, finding |
-| Xác minh JWT issuer/audience và chữ ký | Mỗi request được bảo vệ | Security test mỗi thay đổi config/implementation | Xoay khóa, thay IdP, thay token policy |
-| Secret scanning trong CI | Mỗi commit/PR hoặc theo pipeline policy | Log kết quả theo từng build; kiểm tra coverage định kỳ | Lộ secret, thay scan rule, repository mới |
-| SAST/SCA cho source/dependency | Theo build/policy | Kết quả CI, triage findings; kiểm tra thêm theo lịch phê duyệt | Advisory mới, dependency mới, exploit được biết |
-| Review IAM tài khoản đặc quyền | Theo chu kỳ tổ chức quyết định | Biên bản review, danh sách đầy đủ population và quyết định | Quyền mới, nhân sự đổi vai trò, sự cố |
-| Provision/deprovision user | **Mỗi sự kiện** joiner/mover/leaver | Event/result audit theo từng case, sample kiểm chứng theo lịch | Thất bại provisioning, quyền tồn đọng |
-| Kiểm tra network exposure | Policy áp dụng liên tục | Snapshot/drift detection và test từ vùng mạng đại diện | Ingress/IaC/cloud policy thay đổi |
-| Thu thập security logs | Với mỗi sự kiện trong phạm vi | Monitoring ingestion liên tục; synthetic event test định kỳ | Đổi collector/agent/schema, outage |
-| Review cảnh báo bảo mật | Theo event, ưu tiên xử lý theo SLA đã duyệt | Alert ticket/timeline, test delivery và on-call | Detection rule mới, sự cố chưa được phát hiện |
-| Backup dữ liệu quan trọng | Theo RPO/backup policy | Kết quả mỗi job; restore test theo lịch | Sự cố backup, đổi dữ liệu/storage, DR failover |
-| Kiểm tra phục hồi DR | Theo lịch và kịch bản đã duyệt | Rehearsal/đo RTO-RPO + review | Thay topology, incident, failover thật |
-| Rà soát rule retention | Theo policy | Job outcome, đối soát dữ liệu hết hạn và review định kỳ | Thêm data store, legal hold, lỗi purge |
-| Review ngoại lệ bảo mật | Theo hạn hiệu lực và rủi ro | Quyết định, status control, ngày review/expiry | Incident, control fail, điều kiện ngoại lệ đổi |
-| Pentest hoặc manual threat assessment | Theo risk plan hoặc yêu cầu áp dụng | Scope, report, finding và retest | Thay trust boundary, tính năng rủi ro cao |
+| Control / Activity | Control Execution Cadence | Illustrative Verification / Evidence Cadence | Additional Triggers |
+|---|---|---|---|
+| Resource/tenant-scoped authorization | **Every request** requiring authorization | Negative/positive integration tests in CI on relevant changes; planned runtime checks | New route, new role/tenant mapping, findings |
+| JWT issuer/audience & signature verification | Every protected request | Security tests on every config/implementation change | Key rotation, IdP change, token policy change |
+| Secret scanning in CI | Every commit/PR or per pipeline policy | Per-build result logs; periodic coverage checks | Secret leak, scan rule update, new repository |
+| SAST/SCA for source/dependencies | Per build/policy | CI results, finding triage; additional approved-schedule checks | New advisory, new dependency, known exploit |
+| Privileged IAM account review | Per organization-defined cadence | Review minutes, complete population list, and decisions | New privileges, personnel role shifts, incidents |
+| User provisioning/deprovisioning | **Every** joiner/mover/leaver event | Per-case event/outcome audits; scheduled verification samples | Provisioning failures, lingering permissions |
+| Network exposure verification | Policy continuously enforced | Snapshots/drift detection and tests from representative network zones | Ingress/IaC/cloud policy changes |
+| Security log collection | For every in-scope event | Continuous ingestion monitoring; periodic synthetic event tests | Collector/agent/schema change, outage |
+| Security alert review | Event-driven, triaged per approved SLA | Alert tickets/timelines, delivery tests, and on-call checks | New detection rule, undetected incident |
+| Critical data backups | Per RPO/backup policy | Per-job outcomes; scheduled restore tests | Backup failures, data/storage shifts, DR failover |
+| DR recovery testing | Per approved schedule and scenarios | Rehearsals / RTO-RPO measurements + reviews | Topology changes, incidents, real failovers |
+| Retention rule review | Per policy | Job outcomes, expired-data reconciliation, periodic reviews | New data stores, legal holds, purge failures |
+| Security exception review | Per expiry and risk | Decisions, control status, review/expiry dates | Incidents, control failures, shifting exception conditions |
+| Pentest or manual threat assessment | Per risk plan or obligations | Scope, reports, findings, and retests | Trust boundary changes, high-risk features |
 
-**Một control có thể cần nhiều nhịp riêng.** Ví dụ log collector thu sự kiện **liên tục**, health monitoring **liên tục**, alert xử lý **theo sự kiện**, nhưng bài thử end-to-end bằng synthetic event có thể có một lịch **định kỳ và theo thay đổi**. Không gộp tất cả thành nhãn “monthly logging control”.
+**One control may require multiple separate cadences.** For instance, a log collector ingests events **continuously**, health monitoring runs **continuously**, alerts are handled **per event**, yet end-to-end synthetic event tests follow a **periodic and change-driven** schedule. Do not collapse all of them into “monthly logging control.”
 
-## 7. Định nghĩa lịch, hạn hoàn thành và “quá hạn” rõ ràng
+## 7. Defining Schedules, Deadlines, and “Overdue” Clearly
 
-### Các trường cần chốt từ đầu
+### Fields to Lock Down Upfront
 
-Một lịch assurance phải nêu:
+An assurance schedule must state:
 
-- **Frequency type:** continuous, per-request, per-event, per-change, periodic hoặc hybrid.
-- **Cadence/calendar:** khoảng thời gian hoặc quy tắc lịch; timezone, ngày làm việc/ngày nghỉ nếu áp dụng.
-- **Start anchor:** ngày bắt đầu kỳ, sự kiện khởi tạo, lần hoàn thành được xác minh, hoặc một mốc lịch cố định.
-- **Due date/time:** thời điểm phải hoàn thành, tính theo rule đã version.
-- **Grace/window:** giới hạn thời gian bổ sung được phê duyệt; grace **không đồng nghĩa control vẫn đạt** nếu đã bỏ lỡ yêu cầu thực thi.
-- **Owner, backup owner, reviewer:** ai thực hiện, ai xử lý cảnh báo và ai ký xác nhận.
-- **Evidence cutoff:** chứng cứ phải bao phủ đến thời điểm nào, từ những nguồn nào.
-- **Escalation:** nếu chưa chạy, chạy lỗi, chưa review hoặc gap lớn phải báo ai, theo mức nào.
-- **State transition:** PASS/FAIL/INCONCLUSIVE/NOT_RUN/OVERDUE/EXCEPTION phải có định nghĩa nhất quán.
+- **Frequency type:** continuous, per-request, per-event, per-change, periodic, or hybrid.
+- **Cadence/calendar:** interval or calendar rule; timezone, business days/holidays if applicable.
+- **Start anchor:** period start date, triggering event, prior verified completion, or fixed calendar date.
+- **Due date/time:** completion deadline computed by a versioned rule.
+- **Grace/window:** approved extra time allowance; grace **does not mean the control passed** if execution requirements were missed.
+- **Owner, backup owner, reviewer:** who executes, who handles alerts, and who signs off.
+- **Evidence cutoff:** up to what timestamp and from which sources must evidence cover?
+- **Escalation:** if unrun, failed, unreviewed, or showing major gaps, who is notified and at what tier?
+- **State transitions:** PASS/FAIL/INCONCLUSIVE/NOT_RUN/OVERDUE/EXCEPTION must have consistent definitions.
 
-### Một ví dụ về kiểm tra định kỳ
+### Periodic Inspection Example
 
-Giả sử policy nội bộ yêu cầu review IAM **mỗi ba tháng lịch**, theo kỳ kết thúc ngày cuối mỗi quý; report có thể hoàn thành trong **cửa sổ kiểm toán được phê duyệt**. Khi đó:
+Suppose internal policy requires IAM reviews **every calendar quarter**, ending on each quarter's last day, with reports completable within an **approved audit window**. Then:
 
-- Population cần là danh sách tài khoản/quyền tương ứng với **kỳ được đánh giá**, không phải file cũ tải lại.
-- Reviewer ghi các quyền được **giữ/thu hồi/cần điều tra**, rationale và người chịu trách nhiệm.
-- Nếu một account xuất hiện sau lần chốt snapshot, phải có cách **xử lý delta** hoặc giới hạn claim; không suy rằng đã review tất cả accounts tại mọi thời điểm.
-- Một thay đổi quyền đặc quyền trong kỳ vẫn cần thực hiện control **theo sự kiện**, không đợi ba tháng.
-- Chỉ tính “đã hoàn thành review” khi việc kiểm tra và phê duyệt theo policy có **thời điểm/đầu ra** rõ, không phải lúc job gửi email nhắc việc.
+- The population must reflect accounts/permissions for the **assessed period**, not a re-uploaded old file.
+- Reviewers record **retain/revoke/investigate** decisions, rationales, and accountable owners.
+- If an account appears after snapshot cutoff, define **delta handling** or scope limits; do not claim all accounts at all times were reviewed.
+- Privileged permission changes mid-period still require **event-driven controls**, without waiting three months.
+- Mark “review completed” only when policy-compliant inspection and sign-off have clear **timestamps/outputs**, not when an automated reminder email fires.
 
-### Bỏ lỡ một lần khác với control chưa đạt mọi lúc
+### Missing One Check Differs From Failing Every Time
 
-Một cuộc diễn tập restore bị trễ là **assessment cadence breach** và có thể làm độ tin cậy của recovery control giảm. Điều đó **không tự chứng minh mọi bản backup đã lỗi**. Ngược lại, backup job thất bại tối qua là **operational failure** dù lịch diễn tập restore năm nay vẫn đạt. Cần tách cả hai để triage đúng.
+A delayed restore drill is an **assessment cadence breach** and can lower confidence in the recovery control. It **does not prove every backup is corrupted**. Conversely, a backup job failing last night is an **operational failure** even if this year's restore drill schedule passed. Separate both for proper triage.
 
-## 8. “Continuous control” cần bằng chứng chất lượng nào?
+## 8. What Evidence Quality Does a “Continuous Control” Need?
 
-Một tuyên bố như “authorization áp dụng liên tục” nên được cụ thể hóa:
+A statement like “authorization applies continuously” should be made concrete:
 
-- **Design:** threat model, API contract, yêu cầu quyền theo resource, policy và kiến trúc.
-- **Implementation:** service code, security filter, infrastructure/IAM policy, review, build và tests.
-- **Operational:** build đang chạy, effective config, positive/negative tests theo phạm vi được duyệt, telemetry và phát hiện drift.
-- **Coverage:** endpoints, roles, tenants, service identities, protocol và các trường hợp ngoại lệ.
-- **Reassessment:** mỗi thay đổi có thể làm thay đổi quyền hoặc đường truy cập.
+- **Design:** threat model, API contract, per-resource permission requirements, policies, and architecture.
+- **Implementation:** service code, security filters, infrastructure/IAM policies, reviews, builds, and tests.
+- **Operational:** running build, effective config, positive/negative tests within approved scope, telemetry, and drift detection.
+- **Coverage:** endpoints, roles, tenants, service identities, protocols, and edge cases.
+- **Reassessment:** every change capable of altering permissions or access paths.
 
-**Không phải mọi request production được thao tác thử bằng pentest.** Cần kết hợp lập luận thiết kế, kiểm thử trên đường xử lý thật, runtime verification và theo dõi thay đổi để có **assurance hợp lý trong phạm vi được ghi rõ**.
+**Not every production request is tested manually by pentesting.** Combine design arguments, real-path testing, runtime verification, and change tracking to establish **reasonable assurance within a clearly stated scope**.
 
-### Phát hiện control có thể “mất tiếng”
+### Detecting Controls That Go “Silent”
 
-Đặc biệt với logging và monitoring:
+Especially for logging and monitoring:
 
-1. Tạo một **synthetic event an toàn** với định danh riêng và thời điểm ghi nhận.
-2. Xác minh event xuất hiện tại collector đúng môi trường và nguồn.
-3. Kiểm tra rule, routing, alert tới người nhận có trách nhiệm.
-4. Ghi độ trễ, kết quả, những thành phần chưa được kiểm tra.
-5. Cấu hình cảnh báo khi nguồn log ngừng gửi hoặc pipeline mất dữ liệu.
+1. Generate a **safe synthetic event** with a distinct ID and recorded timestamp.
+2. Verify the event reaches the collector in the right environment and source.
+3. Verify rules, routing, and alerting to the accountable recipient.
+4. Record latency, outcome, and untested components.
+5. Configure alerts when log sources stop emitting or pipelines drop data.
 
-Chỉ đếm số log/số alert **không chứng minh** mỗi nguồn sự kiện cần thiết đều được bao phủ. Khi nguồn không phát dữ liệu, dashboard có thể hiển thị “0 lỗi” nhưng thật ra **không còn quan sát**.
+Simply counting logs or alerts **does not prove** every required event source is covered. When a source stops emitting, dashboards may display “0 errors” while **blindness has set in**.
 
-## 9. Frequency, phạm vi đánh giá và phương pháp lấy mẫu
+## 9. Frequency, Assessment Scope, and Sampling Methods
 
-Một control đánh giá “hàng tháng” có thể được thực hiện trên:
+A control assessed “monthly” may examine:
 
-- **Toàn bộ population:** tất cả quyền admin đang còn hiệu lực.
-- **Một mẫu:** chọn các giao dịch hoặc người dùng theo phương pháp được định nghĩa.
-- **Phân tầng:** mẫu riêng theo nhóm rủi ro, tài khoản đặc quyền, vùng dữ liệu và thay đổi.
-- **Kiểm tra tự động đầy đủ + review thủ công theo mẫu:** dùng automation để sàng lọc, rồi con người xác minh các ngoại lệ.
+- **Full population:** all currently active admin privileges.
+- **A sample:** transactions or users selected via a defined method.
+- **Stratified:** separate samples by risk tier, privileged accounts, data regions, and changes.
+- **Full automated checks + manual sample review:** automation screens everything, humans verify exceptions.
 
-Cần giữ rõ **mẫu nào đại diện cho điều gì**. Một lựa chọn ngẫu nhiên từ 10 tài khoản thường không thể chứng minh quyền của **mọi super-admin** đều hợp lệ. Các nhóm có rủi ro đặc biệt có thể cần kiểm tra toàn bộ.
+Keep clear **which sample represents what**. Random selection of 10 standard accounts cannot prove **all super-admins** hold valid rights. High-risk tiers often require 100% inspection.
 
-### Population, numerator và denominator
+### Population, Numerator, and Denominator
 
-Ví dụ trong một kỳ có **20 thay đổi production cần security approval**. Có 18 thay đổi có đầy đủ approval trước khi thực hiện. Chỉ số đáp ứng theo record là:
+Suppose a period has **20 production changes requiring security approval**. Eighteen changes have full prior approval. The record compliance rate is:
 
 \[
 \text{Coverage}=\frac{18}{20}\times100\%=90\%
 \]
 
-Chỉ số 90% **không có nghĩa 90% hệ thống an toàn** hoặc 10% rủi ro còn lại. Hai thay đổi thiếu approval cần được triage theo **tác động và hoàn cảnh**; một thay đổi quyền IAM cốt lõi có thể quan trọng hơn nhiều thay đổi không ảnh hưởng bảo mật.
+The 90% figure **does not mean the system is 90% secure** or carries 10% residual risk. The two unapproved changes must be triaged by **impact and circumstances**; one core IAM privilege change can outweigh many non-security changes.
 
-### Bằng chứng nào làm thay đổi kết luận?
+### What Conclusions Does Evidence Support?
 
-| Kết quả | Có thể kết luận | Không thể kết luận |
-| --- | --- | --- |
-| 100% sampled records hợp lệ | Các record đã kiểm tra đáp ứng tiêu chí trong kỳ | Toàn bộ population đều đúng nếu mẫu không phủ hết |
-| Automation pass trên cấu hình mong muốn | Desired state qua policy check tại thời điểm scan | Runtime không drift hoặc không có thay đổi ngoài hệ thống |
-| Một synthetic alert thành công | Đường event thử đã hoạt động tại thời điểm đó | Mọi detector và mọi kiểu sự cố đều có thể phát hiện |
-| Review quý có sign-off | Một người có trách nhiệm đã kết luận phạm vi được review | Người duyệt đã xem toàn bộ population nếu tài liệu không chứng minh |
-| Không có finding mới | Chưa ghi thêm vi phạm trong phạm vi quan sát | Rủi ro thấp hoặc không có sai lệch chưa phát hiện |
+| Result | What Can Be Concluded | What Cannot Be Concluded |
+|---|---|---|
+| 100% sampled records valid | Inspected records met criteria in the period | Entire population is compliant if sample lacked full coverage |
+| Automation passes on desired config | Desired state passed policy check at scan time | Runtime has zero drift or zero out-of-band changes |
+| One synthetic alert succeeds | Tested event path worked at that moment | Every detector and incident type is detectable |
+| Signed quarterly review | An accountable person concluded on the reviewed scope | Approver inspected full population if docs lack proof |
+| Zero new findings | No additional violations observed within monitored scope | Risk is low or zero undetected deviations exist |
 
-**Evidence freshness** phải tương thích với quyết định cần đưa ra. Một snapshot IAM từ sáu tháng trước có thể hữu ích cho audit quá khứ nhưng không đủ để khẳng định quyền **hiện tại** sau ba đợt thay đổi.
+**Evidence freshness** must match the decision being made. An IAM snapshot from six months ago may inform a historical audit, yet cannot assert **current** permissions after three rounds of changes.
 
-## 10. Thiết kế control register có frequency có thể quản trị
+## 10. Designing a Governable Control Register With Frequency
 
-Một control cần được quản lý bằng **định danh ổn định và phiên bản chính sách**, không dựa vào tên lịch tự phát.
+Controls must be governed using **stable identifiers and policy versions**, not ad-hoc schedule names.
 
-| Trường | Ý nghĩa |
-| --- | --- |
-| Control ID / name | Biện pháp/hoạt động cần thực hiện |
-| Risk/requirement/framework refs | Mục tiêu và căn cứ áp dụng |
-| Scope | Service, tài sản, data, environment, actor, population |
+| Field | Meaning |
+|---|---|
+| Control ID / name | Measure/activity to execute |
+| Risk/requirement/framework refs | Objectives and applicability basis |
+| Scope | Service, asset, data, environment, actor, population |
 | Frequency type | Per-request, per-event, periodic, continuous, hybrid |
-| Schedule rule | Mốc, timezone, khoảng thời gian, deadline, grace |
-| Trigger list | Thay đổi/sự cố nào buộc đánh giá ngoài lịch |
-| Owner/reviewer | Ai vận hành, review, quản lý ngoại lệ |
-| Evidence plan | Nguồn hiện vật, định dạng, bảo vệ và retention |
-| Acceptance criteria | Khi nào PASS/FAIL/INCONCLUSIVE; độ bao phủ tối thiểu |
-| Last execution / verification | Hai thời điểm riêng khi cần |
-| Finding/exception links | Các sai lệch, rủi ro, thời hạn và quyết định |
-| Next due / last assessed | Mốc được tính bằng rule version hiện hành |
-| Reassessment conditions | Event nào làm evidence cũ mất hiệu lực |
+| Schedule rule | Anchor, timezone, interval, deadline, grace |
+| Trigger list | Which changes/incidents force out-of-band assessment |
+| Owner/reviewer | Who operates, reviews, and manages exceptions |
+| Evidence plan | Artifact sources, format, protection, and retention |
+| Acceptance criteria | When PASS/FAIL/INCONCLUSIVE; minimum coverage |
+| Last execution / verification | Two separate timestamps when needed |
+| Finding/exception links | Deviations, risks, deadlines, and decisions |
+| Next due / last assessed | Dates computed by active rule version |
+| Reassessment conditions | Events that invalidate prior evidence |
 
-### Mẫu YAML control frequency
+### Control Frequency YAML Template
 
-Tất cả giá trị `<...>` là placeholder minh họa. Các lịch và ID dưới đây không phải nghĩa vụ của một framework bên ngoài.
+All `<...>` values are illustrative placeholders. Schedules and IDs below are not mandates from an external framework.
 
 ~~~yaml
 control_id: CTRL-IAM-ACCESS-REVIEW
-control_title: "Rà soát quyền đặc quyền theo phạm vi"
+control_title: "Scoped privileged access review"
 framework_reference: "<APPLICABLE_FRAMEWORK_CONTROL_ID_AND_VERSION>"
 requirement_id: REQ-IAM-PRIVILEGED-ACCESS
 risk_ids:
@@ -358,20 +358,20 @@ status:
 change_review: "<STANDARD_OR_RISK_TRIGGERED_REASSESSMENT>"
 ~~~
 
-Ở dự án thực tế, cần quyết định từ trước **điều gì tạo ra một kỳ mới** và **điều gì tính là hoàn thành**. Việc cho scheduler tự sinh `next_due_at` không chứng minh lịch đã được thực thi, cũng không giải quyết ngoại lệ nếu người review chưa xác nhận kết quả.
+In real projects, decide upfront **what creates a new period** and **what counts as completion**. Letting a scheduler auto-generate `next_due_at` neither proves the schedule executed nor resolves exceptions if reviewers have not confirmed results.
 
-## 11. Lập bằng chứng cho từng kỳ control
+## 11. Recording Evidence for Each Control Cycle
 
-Một evidence record tốt cần liên kết **một lần thực thi hoặc đánh giá** với đúng lịch và phạm vi. Dùng các trạng thái có ý nghĩa:
+A good evidence record ties **one execution or assessment run** to the right schedule and scope. Use meaningful statuses:
 
-- **PASS:** đủ bằng chứng control đáp ứng yêu cầu trong phạm vi/kỳ đã đánh giá.
-- **FAIL:** bằng chứng cho thấy control hoặc hoạt động không đáp ứng yêu cầu.
-- **INCONCLUSIVE:** chưa thể kết luận do thiếu dữ liệu, phạm vi không đầy đủ hoặc kết quả không chắc chắn.
-- **NOT_RUN:** hoạt động đã được lên lịch hoặc yêu cầu nhưng chưa diễn ra.
-- **OVERDUE:** vượt hạn hoàn tất đã định nghĩa; có thể đồng thời mang trạng thái NOT_RUN hoặc review chưa xong.
-- **EXCEPTION_APPROVED:** quyết định quản trị chấp nhận sai lệch/rủi ro trong điều kiện cho phép; **không thay thế PASS**.
+- **PASS:** sufficient evidence shows the control meets requirements in the assessed scope/period.
+- **FAIL:** evidence shows the control or activity failed requirements.
+- **INCONCLUSIVE:** cannot conclude due to missing data, incomplete scope, or uncertain results.
+- **NOT_RUN:** scheduled or required activity has not occurred.
+- **OVERDUE:** passed defined completion deadline; may coexist with NOT_RUN or unfinished review.
+- **EXCEPTION_APPROVED:** governance decision accepting deviation/risk under permitted conditions; **does not replace PASS**.
 
-### Mẫu evidence record cho một kỳ
+### Period Evidence Record Sample
 
 ~~~yaml
 evidence_id: EV-IAM-Q4-EXAMPLE
@@ -409,11 +409,11 @@ reassessment_triggers:
   - "Audit finding, security incident or scope change"
 ~~~
 
-Người đánh giá phải có thể kiểm tra **nguyên bản hiện vật**, nguồn, thời gian, phiên bản, phương pháp, người thực hiện và người review. Không nên trích nguyên secret, token hoặc dữ liệu khách hàng vào evidence chỉ để chứng minh control đã chạy.
+Assessors must be able to verify **original artifacts**, sources, timestamps, versions, methods, performers, and reviewers. Never paste raw secrets, tokens, or customer data into evidence merely to prove a control ran.
 
-## 12. Ví dụ Java 17: phát hiện lịch xác minh quá hạn
+## 12. Java 17 Example: Detecting Overdue Verification Schedules
 
-Một service quản lý security controls có thể cần tính trạng thái kỳ tiếp theo. Mã sau minh họa **lịch theo khoảng thời gian cố định** với `Duration` và `Clock`; nó **không triển khai calendar-quarter**, lịch ngày làm việc, sự kiện hay trigger thay đổi. Với các quy tắc lịch, phải sử dụng định nghĩa Calendar/ZoneId và policy version được phê duyệt.
+A service managing security controls may need to compute next-cycle status. The code below illustrates a **fixed-interval schedule** using `Duration` and `Clock`; it **does not implement calendar quarters**, business-day calendars, events, or change triggers. For calendar rules, use approved `Calendar`/`ZoneId` definitions and policy versions.
 
 ~~~java
 import java.time.Clock;
@@ -434,10 +434,10 @@ public final class ControlVerificationSchedule {
             Objects.requireNonNull(interval, "interval");
             Objects.requireNonNull(grace, "grace");
             if (interval.isNegative() || interval.isZero()) {
-                throw new IllegalArgumentException("interval phải dương");
+                throw new IllegalArgumentException("interval must be positive");
             }
             if (grace.isNegative()) {
-                throw new IllegalArgumentException("grace không được âm");
+                throw new IllegalArgumentException("grace must not be negative");
             }
         }
     }
@@ -448,7 +448,7 @@ public final class ControlVerificationSchedule {
         Objects.requireNonNull(clock, "clock");
 
         if (lastVerifiedAt == null) {
-            // Không có evidence đã xác minh không thể coi là PASS.
+            // Absent verified evidence cannot be treated as PASS.
             return State.NO_VERIFIED_EVIDENCE;
         }
 
@@ -467,7 +467,7 @@ public final class ControlVerificationSchedule {
 }
 ~~~
 
-Một số kiểm thử JUnit 5:
+Some JUnit 5 tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -518,15 +518,15 @@ class ControlVerificationScheduleTest {
 }
 ~~~
 
-**Đây chỉ là kiểm tra freshness của một mốc xác minh, không phải proof of control effectiveness.** Nếu kết quả kiểm thử mới nhất là FAIL thì thời điểm `lastVerifiedAt` có thể rất mới nhưng **control vẫn FAIL**. Trong ứng dụng thật, cần tách **kết quả đánh giá** khỏi **mốc đã xác minh**, theo dõi missing run, phê duyệt, control scope, hoàn thành kỳ, exceptions và cả trigger theo sự kiện.
+**This checks only freshness of a verification timestamp, not proof of control effectiveness.** If the latest test result is FAIL, `lastVerifiedAt` may be very recent yet **the control still FAILS**. In real applications, separate **assessment outcome** from **verified timestamp**, and track missing runs, approvals, control scope, period completion, exceptions, and event triggers.
 
-Ngoài ra, công thức `lastVerifiedAt + interval` có thể bị “trôi lịch” nếu control chạy trễ. Với lịch cố định theo quý/tháng, **due date phải xuất phát từ lịch đã phê duyệt**, không tự dịch chuyển sang ngày muộn hơn mỗi khi hoàn thành trễ.
+Additionally, `lastVerifiedAt + interval` can cause “schedule drift” if a control runs late. For fixed monthly/quarterly calendars, **due dates must derive from the approved calendar**, not slide later every time execution is delayed.
 
-## 13. Case study: Control frequency cho báo cáo tài chính đa tenant
+## 13. Case Study: Control Frequency for Multi-Tenant Financial Reporting
 
-### Bối cảnh
+### Context
 
-Một nền tảng Java/Spring Boot cho người dùng tải báo cáo giao dịch. Luồng chính:
+A Java/Spring Boot platform lets users download transaction reports. Main flow:
 
 ~~~mermaid
 flowchart LR
@@ -542,205 +542,205 @@ flowchart LR
     LOG --> SOC["Collector + SOC Alert"]
 ~~~
 
-Một cuộc audit phát hiện bảng control chỉ có “Access review – quarterly”, “SAST – weekly” và “Logging – monthly”. Auditor đặt câu hỏi: **lịch đó có bảo đảm user tenant A không đọc dữ liệu tenant B hoặc hoạt động xuất bất thường được phát hiện không?**
+An audit discovers the control sheet lists only “Access review – quarterly,” “SAST – weekly,” and “Logging – monthly.” The auditor asks: **do those schedules ensure tenant A cannot read tenant B's data or that abnormal export activity is detected?**
 
-### Phân tích theo mục tiêu
+### Objective-Based Analysis
 
-| Risk scenario | Control objective | Tần suất thực thi cần có | Cách đánh giá hiệu lực |
-| --- | --- | --- | --- |
-| **RISK-01:** user A đọc/export báo cáo B | Ngăn đọc/xuất trái quyền theo đối tượng | Authorization ở **mỗi request và mỗi job** cần quyền | Cross-tenant negative tests khi thay route/policy và theo chương trình review |
-| **RISK-02:** workload dùng IAM quyền quá rộng | Giới hạn quyền tới dataset/bucket cần thiết | IAM luôn có hiệu lực; cấp/sửa/thu hồi quyền theo event | Effective permissions review, test deny sau thay IAM và định kỳ |
-| **RISK-03:** job xuất dữ liệu hàng loạt làm cạn worker | Giới hạn request/job theo actor và tài nguyên | Quota/concurrency áp dụng trên mỗi tác vụ | Load/abuse tests khi đổi gateway, worker và theo risk plan |
-| **RISK-04:** thiếu log làm mất dấu tải dữ liệu | Có đủ telemetry phát hiện/truy vết | Audit event theo hành động; collector quan sát liên tục | Synthetic event, ingestion/alert delivery test theo change + lịch |
-| **RISK-05:** storage link tồn tại quá hạn | Giới hạn thời gian truy cập và vòng đời file | Access/expiry enforcement khi tải; purge theo lifecycle | Test expiry, object reconciliation, monitoring backlog |
+| Risk Scenario | Control Objective | Required Execution Frequency | Effectiveness Assessment Approach |
+|---|---|---|---|
+| **RISK-01:** user A reads/exports B's reports | Prevent unauthorized object-level read/export | Authorization on **every protected request and job** | Cross-tenant negative tests on route/policy changes and per review program |
+| **RISK-02:** workload uses overly broad IAM | Restrict access to required datasets/buckets | IAM continuously enforced; grant/edit/revoke per event | Effective permissions review, denial tests after IAM shifts and periodically |
+| **RISK-03:** bulk export jobs exhaust workers | Limit requests/jobs per actor and resource | Quota/concurrency enforced per task | Load/abuse tests on gateway/worker changes and per risk plan |
+| **RISK-04:** missing logs erase download trail | Maintain telemetry for detection/tracing | Audit events per action; collector monitored continuously | Synthetic events, ingestion/alert delivery tests per change + schedule |
+| **RISK-05:** storage links outlive expiry | Limit access duration and file lifecycle | Access/expiry enforced on download; purge per lifecycle | Expiry tests, object reconciliation, backlog monitoring |
 
-**Điểm mấu chốt:** một review IAM mỗi quý có thể phát hiện đặc quyền sai sau một thời gian, nhưng **không thay thế** quyền authorization được kiểm tra **trong mỗi thao tác**. Tương tự, logging được review hằng tháng không đảm bảo hệ thống nhận event ở ngày mà một sự cố xảy ra.
+**Key point:** a quarterly IAM review may spot wrong privileges eventually, yet **cannot replace** authorization checked **on every operation**. Likewise, monthly logging reviews do not ensure the system captured events on the day an incident occurred.
 
-### Thiết kế lịch bám vào release và vận hành
+### Designing Schedules Anchored to Releases and Operations
 
-1. **Khi thay API/controller/policy:** chạy integration/negative tests với hai tenant, actor thiếu quyền và đường export.
-2. **Khi thay gateway/IAM/storage:** kiểm tra quyền thực tế, direct access bypass và điều kiện hết hạn link.
-3. **Khi deploy production:** đối chiếu image digest, identity, policy và route đang chạy; ghi evidence cho phiên bản đó.
-4. **Mỗi hành động xuất báo cáo:** thực thi authorization và tạo audit event theo tiêu chí nghiệp vụ.
-5. **Liên tục:** theo dõi ingestion health, drift quan trọng và các alert đã được định nghĩa.
-6. **Theo lịch đã duyệt:** review quyền đặc quyền, thử detection end-to-end, kiểm tra data retention và khả năng khôi phục.
-7. **Khi incident/finding:** đánh giá lại control, bằng chứng cũ, frequency, scope và residual risk.
-8. **Khi control FAIL:** triage theo mức rủi ro, khắc phục, retest, ghi rõ khoảng thời gian chưa có bảo vệ hoặc chưa có quan sát.
+1. **On API/controller/policy changes:** run integration/negative tests across two tenants, under-privileged actors, and export paths.
+2. **On gateway/IAM/storage changes:** verify effective permissions, direct-access bypasses, and link expiration rules.
+3. **On production deploy:** reconcile running image digest, identity, policy, and routes; retain evidence for that release.
+4. **On every report export action:** enforce authorization and emit audit events per business criteria.
+5. **Continuously:** monitor ingestion health, critical drift, and defined alerts.
+6. **On approved schedule:** review privileged access, run end-to-end detection tests, verify data retention and recovery capability.
+7. **On incidents/findings:** reassess controls, prior evidence, frequencies, scope, and residual risk.
+8. **When a control FAILS:** triage by risk level, remediate, retest, and document the unprotected or unmonitored time window.
 
-### Minh họa một finding về frequency
+### Illustrating a Frequency Finding
 
-**FIND-FREQ-01:** sau khi thay schema, log của export-worker ngừng được nhận trong 11 ngày. Dashboard review định kỳ vẫn hiển thị “completed” vì dùng bản báo cáo tháng trước.
+**FIND-FREQ-01:** after a schema change, `export-worker` logs stopped arriving for 11 days. The periodic review dashboard still showed “completed” because it reused last month's report.
 
-Đánh giá đúng phải tách:
-- **Control execution:** worker có thực sự tạo event không?
-- **Transport:** event có đến collector trong 11 ngày không?
-- **Detection:** rule có nhận event phù hợp không?
-- **Assurance:** đã có test end-to-end và kiểm tra nguồn log trong kỳ đó chưa?
-- **Impact:** những thao tác nào có thể không được truy vết, có nguồn bằng chứng thay thế và có cần điều tra thêm không?
+Proper assessment separates:
+- **Control execution:** did the worker actually emit events?
+- **Transport:** did events reach the collector during those 11 days?
+- **Detection:** did rules accept the matching event format?
+- **Assurance:** were end-to-end tests and log-source checks performed in that period?
+- **Impact:** which operations might lack traceability, are alternate evidence sources available, and is further investigation needed?
 
-Kế hoạch xử lý gồm sửa schema/pipeline, kiểm tra event thử, xác định thời gian và phạm vi mất quan sát, điều tra theo cơ sở còn lại, cập nhật cảnh báo mất nguồn log và điều chỉnh frequency kiểm tra phù hợp. Không đóng finding chỉ vì sau sửa dashboard đã quay về màu xanh.
+The remediation plan covers fixing schema/pipeline, testing synthetic events, bounding the blind window, investigating via remaining evidence, updating log-loss alerts, and tuning inspection frequency. Do not close the finding merely because the dashboard turned green after the fix.
 
-## 14. Control frequency và quy trình audit
+## 14. Control Frequency and Audit Workflows
 
-Một auditor có thể kiểm tra hai loại câu hỏi khác nhau:
+An auditor may test two distinct questions:
 
-1. **Design effectiveness:** lịch và phương pháp đánh giá có đủ để đáp ứng mục tiêu bảo mật không? Ai quyết định và dựa vào rủi ro nào?
-2. **Operating effectiveness:** trong kỳ đánh giá, control có thực hiện đúng lịch, đúng population, có kết quả và bằng chứng đáng tin không?
+1. **Design effectiveness:** are the schedule and assessment methods sufficient to meet security objectives? Who decided them and based on what risks?
+2. **Operating effectiveness:** during the audit period, did controls run on schedule, across the right population, with reliable outcomes and evidence?
 
-Một control thiết kế “review quarterly” nhưng không có **mốc thực hiện, population và sign-off** trong quý vừa rồi chưa thể kết luận hoạt động đạt. Một control có nhiều báo cáo PASS nhưng **frequency không phù hợp time-to-harm** cũng có thể cần cải tiến thiết kế.
+A control designed as “review quarterly” yet lacking **execution timestamps, population, and sign-off** from last quarter cannot conclude effective operation. A control with many PASS reports whose **frequency mismatches time-to-harm** may also need design improvement.
 
-### Audit một control theo chuỗi
+### Auditing a Control End-to-End
 
 ~~~text
-Risk: Quyền admin tồn đọng sau thay đổi vai trò
-  -> Requirement: Quyền đặc quyền được cấp, giữ, thu hồi đúng policy
+Risk: Lingering admin privileges after role change
+  -> Requirement: Privileges granted, retained, revoked per policy
   -> Control: IAM Access Review + Event-driven Deprovisioning
-  -> Frequency: Theo sự kiện + review định kỳ đã phê duyệt
-  -> Population: Effective privileged identities trong kỳ
-  -> Execution: Kết quả review/thu hồi và thời điểm
-  -> Evidence: Snapshot, decision, IAM changes, retest
-  -> Finding: Account không có owner hoặc review bỏ sót
-  -> Remediation: Thu hồi/kiểm soát quyền, bổ sung detection
-  -> Reassessment: Kết quả retest và điều chỉnh lịch nếu cần
+  -> Frequency: Event-driven + approved periodic review
+  -> Population: Effective privileged identities in period
+  -> Execution: Review/revocation outcomes and timestamps
+  -> Evidence: Snapshots, decisions, IAM changes, retests
+  -> Finding: Unowned account or skipped review
+  -> Remediation: Revoke/restrict rights, add detection
+  -> Reassessment: Retest results and schedule tuning if needed
 ~~~
 
-Bằng chứng phải cho biết **kỳ nào** được kiểm tra, những tài khoản/đường truy cập nào được xét, người duyệt có đúng thẩm quyền không và các ngoại lệ có còn hiệu lực không.
+Evidence must show **which period** was inspected, which accounts/paths were examined, whether approvers had authority, and whether exceptions remain valid.
 
-### Thiếu bằng chứng không phải luôn là control thất bại
+### Missing Evidence Is Not Always a Control Failure
 
-Nếu control không có log do hệ thống thu chứng cứ bị lỗi, assessor có thể kết luận **INCONCLUSIVE** về hiệu lực trong kỳ. Nhưng **không có bằng chứng** không được tự động thành PASS, và sự thiếu hụt bằng chứng có thể là finding riêng cần xử lý. Nếu có bằng chứng chính control thực tế không chạy, trạng thái cần là **FAIL** trong phạm vi liên quan.
+If logs are missing due to an evidence-collection outage, the assessor may conclude **INCONCLUSIVE** regarding effectiveness in that period. Yet **no evidence** never auto-converts to PASS, and missing evidence may itself be a finding to fix. Where evidence shows the control actually failed to run, status must be **FAIL** in the affected scope.
 
-## 15. Ngoại lệ và thay đổi control frequency
+## 15. Exceptions and Changing Control Frequency
 
-### Khi nào có thể thay tần suất?
+### When Can Frequency Be Changed?
 
-Một thay đổi phải được đánh giá nếu:
-- Kiến trúc hoặc tài sản giảm/tăng mức rủi ro.
-- Tổ chức đưa vào giám sát tự động hoặc phát hiện theo event thay cho phần lớn kiểm tra thủ công.
-- Control đã chứng minh tính ổn định trong một khoảng đánh giá phù hợp, và risk owner chấp nhận thay đổi.
-- Framework, hợp đồng hoặc nghĩa vụ áp dụng có quy tắc mới.
-- Sự cố/finding cho thấy lịch cũ **không phát hiện kịp** sai lệch.
-- Có giới hạn tài nguyên khiến phương pháp kiểm thử cần tối ưu nhưng vẫn phải đạt mục tiêu bảo mật.
+A change must be evaluated if:
+- Architecture or assets lower/raise risk levels.
+- The organization introduces automated monitoring or event-driven detection replacing most manual checks.
+- A control proves stable over a suitable evaluation span and the risk owner approves the adjustment.
+- Frameworks, contracts, or obligations introduce new rules.
+- Incidents/findings show the old schedule **failed to catch deviations in time**.
+- Resource limits require optimizing test methods while still meeting security objectives.
 
-Điều kiện cần có: **rationale, phương pháp so sánh rủi ro, approval, hiệu lực từ ngày nào, cập nhật lịch, trigger, owner và evidence plan**. Một thay đổi không được để “khoảng trống” không ai giám sát.
+Required elements: **rationale, risk-comparison method, approval, effective date, updated schedule, triggers, owners, and evidence plan**. Changes must never leave an unmonitored “gap.”
 
-### Nếu lần kiểm tra bị bỏ lỡ
+### If a Scheduled Check Is Missed
 
-1. Ghi nhận **due date gốc**, kỳ và thời gian trễ, không xóa lịch sử.
-2. Phân loại nguyên nhân: chưa chạy, chạy lỗi, review chưa xong, thiếu population, thiếu evidence hoặc không thể truy cập hệ thống.
-3. Xác định **rủi ro do khoảng trống**: control đang thất bại hay chỉ thiếu bằng chứng, hậu quả có thể xảy ra trước lần kiểm tra tiếp theo không?
-4. Triển khai biện pháp khắc phục/tạm thời, tăng quan sát hoặc triage cấp có thẩm quyền nếu rủi ro cao.
-5. Thực hiện đánh giá bù và kiểm tra xem nó có thể/không thể chứng minh **kỳ đã qua**; nhiều sự kiện quá khứ không thể dựng lại khi log bị mất.
-6. Review frequency/automation và đóng finding sau khi có kết quả, không chỉ sau khi chạy bù một lần.
+1. Record the **original due date**, period, and delay duration without erasing history.
+2. Classify the cause: unrun, job error, unfinished review, missing population, missing evidence, or unreachable system.
+3. Assess **gap risk**: is the control failing or merely missing evidence; could harm occur before the next check?
+4. Apply temporary/corrective measures, increase monitoring, or escalate to authorities if risk is high.
+5. Perform make-up assessment and determine what it can/cannot prove about the **past period**; many past events cannot be reconstructed once logs are lost.
+6. Review frequency/automation and close the finding only after results arrive, not after one catch-up run.
 
-**Grace period là quy tắc lịch/khả năng vận hành**, không phải quyền bỏ qua control. Nếu một control phải chạy ở **mỗi giao dịch**, grace 3 ngày cho báo cáo không thể biện minh cho ba ngày bỏ qua authorization.
+**Grace periods are scheduling/operational buffers**, not permission to skip controls. If a control must run on **every transaction**, a 3-day reporting grace window cannot justify three days without authorization.
 
-### Ngoại lệ đã được chấp nhận
+### Accepted Exceptions
 
-Một ngoại lệ phải có phạm vi, tình huống, tác động, control bù trừ, thời hạn và **người phê duyệt đúng thẩm quyền**. Trạng thái **EXCEPTION_APPROVED** phản ánh quyết định quản trị, **không biến operating effectiveness FAIL thành PASS**. Bằng chứng và risk score phải được báo cáo trung thực.
+An exception requires scope, context, impact, compensating controls, expiration date, and **authorized approver**. `EXCEPTION_APPROVED` reflects a governance decision and **does not turn operating effectiveness FAIL into PASS**. Evidence and risk scores must be reported honestly.
 
-## 16. Trách nhiệm và quy trình vận hành
+## 16. Responsibilities and Operational Workflow
 
-| Vai trò | Trách nhiệm đối với frequency | Hiện vật thường cung cấp |
-| --- | --- | --- |
-| **Control Owner** | Đề xuất và duy trì cách thực thi/kiểm tra, SLA, owner và khắc phục | Control register, run logs, test kế hoạch và kết quả |
-| **Service Owner / Risk Owner** | Xác định tác động, mức ưu tiên và quyết định điều chỉnh/ngoại lệ theo thẩm quyền | Risk assessment, approval, treatment plan |
-| **Developer / Tech Lead** | Bảo đảm control trong ứng dụng chạy đúng lúc, thêm regression tests và hooks theo thay đổi | Source/PR, CI results, test report, release refs |
-| **Ops / SRE / Platform** | Vận hành scheduler, IAM, monitoring, alerts, backup và configuration drift checks | Runtime config, job result, monitoring, deployment |
-| **Security / AppSec / SOC** | Phân tích risk/time-to-harm, kiểm tra coverage, thực hiện detection review | Threat scenario, alert/test evidence, findings |
-| **GRC / Security Governance** | Duy trì tiêu chí áp dụng framework, lịch control, định nghĩa compliance status | Versioned control framework, policy, exceptions |
-| **Assessor / Audit** | Đánh giá design và operating effectiveness dựa trên bằng chứng | Assessment, sampling method, review trail, gaps |
+| Role | Responsibility Regarding Frequency | Typical Artifacts Provided |
+|---|---|---|
+| **Control Owner** | Proposes and maintains execution/verification cadence, SLAs, owners, and remediation | Control register, run logs, test plans and results |
+| **Service Owner / Risk Owner** | Determines impact, priority, and schedule/exception decisions within authority | Risk assessments, approvals, treatment plans |
+| **Developer / Tech Lead** | Ensures app controls run at the right moments, adds regression tests and change hooks | Source/PRs, CI results, test reports, release refs |
+| **Ops / SRE / Platform** | Operates schedulers, IAM, monitoring, alerts, backups, and config drift checks | Runtime configs, job outcomes, monitoring, deployments |
+| **Security / AppSec / SOC** | Analyzes risk/time-to-harm, inspects coverage, runs detection reviews | Threat scenarios, alert/test evidence, findings |
+| **GRC / Security Governance** | Maintains framework criteria, control schedules, compliance status definitions | Versioned control framework, policies, exceptions |
+| **Assessor / Audit** | Evaluates design and operating effectiveness from evidence | Assessments, sampling methods, review trails, gaps |
 
-Các vai trò có thể kiêm nhiệm tùy tổ chức, nhưng **ai triển khai, ai review và ai chấp nhận residual risk** phải được xác định rõ. Không nên để người sở hữu lịch tự sửa `next_due_at` và chấm PASS mà không có kiểm soát thay đổi hoặc lịch sử review.
+Roles may overlap depending on org size, yet **who implements, who reviews, and who accepts residual risk** must be clear. Never let a schedule owner edit `next_due_at` and mark PASS without change control or review history.
 
-### Handover và owner thay đổi
+### Handover and Owner Changes
 
-Khi Control Owner nghỉ việc hoặc dịch vụ chuyển nhóm:
-- Chuyển giao danh sách control ID, các lịch và bằng chứng đang mở.
-- Xác nhận backup owner và người nhận alert.
-- Kiểm tra lịch nào đang DUE/OVERDUE hoặc cần review vì thay đổi.
-- Không mặc định lịch tiếp tục được thực thi chỉ vì cron vẫn còn trong hệ thống.
+When a Control Owner leaves or a service transfers teams:
+- Hand over control IDs, schedules, and open evidence items.
+- Confirm backup owners and alert recipients.
+- Inspect which schedules are DUE/OVERDUE or need change-driven review.
+- Never assume schedules keep executing properly just because a cron job still exists.
 
-## 17. Dashboard và các chỉ số cần diễn giải đúng
+## 17. Dashboards and Metrics to Interpret Carefully
 
-Một dashboard hữu ích hiển thị **mốc gần nhất và tiếp theo**, control status, evidence freshness, finding/exception, owner, scope và những nguồn mất quan sát.
+A useful dashboard shows **last and next due dates**, control status, evidence freshness, findings/exceptions, owners, scope, and blind spots.
 
-| Chỉ số | Giúp trả lời | Hạn chế |
-| --- | --- | --- |
-| **On-time completion rate** | Bao nhiêu hoạt động định kỳ hoàn thành đúng hạn? | Không nói control có thiết kế phù hợp rủi ro hay không |
-| **Coverage by population** | Tài sản/user/request class nào nằm trong scope kiểm tra? | Coverage cao chưa chắc bao phủ nhóm rủi ro lớn nhất |
-| **Evidence freshness** | Bằng chứng đã bao lâu, còn phản ánh runtime không? | Bằng chứng mới có thể là kết quả FAIL |
-| **Overdue controls by criticality** | Lịch bị bỏ lỡ ở tài sản/trọng yếu nào? | Phải phân biệt thiếu review với control thực sự không chạy |
-| **Change-triggered review rate** | Những thay đổi quan trọng có được đánh giá ngoài lịch không? | Cần xác nhận danh sách thay đổi đầy đủ |
-| **Detection pipeline health** | Log/alert có hoạt động và được thử định kỳ không? | Một thử nghiệm không chứng minh mọi source đều được bao phủ |
-| **Remediation-to-retest time** | Phát hiện được sửa và xác minh nhanh đến đâu? | Ticket đóng không tự đồng nghĩa finding đã hết |
+| Metric | Helps Answer | Limitations |
+|---|---|---|
+| **On-time completion rate** | How many periodic activities finished on time? | Does not say whether the control design fits the risk |
+| **Coverage by population** | Which assets/users/request classes sit in check scope? | High coverage may still miss highest-risk groups |
+| **Evidence freshness** | How old is evidence, and does it still reflect runtime? | Fresh evidence can still be a FAIL result |
+| **Overdue controls by criticality** | Which critical assets/controls missed schedules? | Must separate missed reviews from non-executing controls |
+| **Change-triggered review rate** | Were major changes assessed off-schedule? | Must verify the change list is complete |
+| **Detection pipeline health** | Are logs/alerts operating and tested periodically? | One test does not prove all sources are covered |
+| **Remediation-to-retest time** | How quickly are findings fixed and re-verified? | Closed tickets do not equal resolved findings |
 
-Không sử dụng **“100% checklist done”** như bằng chứng chương trình security assurance thành công. Nhiều control chỉ được tick theo lịch có thể vẫn bỏ sót rủi ro nghiêm trọng xảy ra giữa các kỳ hoặc giữa các môi trường.
+Never use **“100% checklist done”** as proof of security assurance program success. Controls checked off strictly on schedule can still miss severe risks arising between periods or across environments.
 
-## 18. Bài tập thực hành
+## 18. Practical Exercise
 
-**Tình huống:** một tổ chức dùng hệ thống Java/Spring Boot cho dữ liệu khách hàng, với ba môi trường development, staging và production. Các điểm đã biết:
+**Scenario:** an organization runs a Java/Spring Boot system for customer data across development, staging, and production. Known facts:
 
-- CI chạy security tests mỗi thứ Sáu, trong khi Developer merge nhiều pull request mỗi ngày.
-- Security gateway áp dụng authorization theo JWT nhưng role mapping IAM thay đổi hằng ngày.
-- Đội IAM review tài khoản đặc quyền mỗi sáu tháng và không có cảnh báo khi role được cấp thêm quyền.
-- Log collector nhận event liên tục, nhưng chưa có test chứng minh alert thực sự được gửi cho on-call.
-- Backup mỗi đêm; tháng trước một lần restore thử thất bại nhưng lịch kiểm tra vẫn được đánh dấu completed.
-- Có một ngoại lệ cho một service legacy, đã hết hạn nhưng dashboard vẫn màu xanh.
+- CI runs security tests every Friday, while Developers merge multiple pull requests daily.
+- The security gateway enforces authorization from JWTs, while IAM role mappings change daily.
+- The IAM team reviews privileged accounts every six months and lacks alerts when roles gain new permissions.
+- The log collector receives events continuously, yet no test proves alerts actually reach on-call staff.
+- Backups run nightly; last month a restore test failed, yet the check schedule was still marked completed.
+- An exception for a legacy service expired, yet the dashboard stays green.
 
-### Yêu cầu
+### Tasks
 
-1. Liệt kê **ít nhất sáu control** và xác định nhịp **thực thi**, **giám sát**, **kiểm thử**, **thu evidence**, **review** cho từng control.
-2. Giải thích vì sao test security chỉ chạy vào thứ Sáu có thể tạo khoảng trống với các thay đổi merge trong tuần, nhất là authorization.
-3. Thiết kế control **hybrid** cho IAM: theo thay đổi quyền và theo kỳ đã phê duyệt. Nêu đầy đủ population, owner, due và expected evidence.
-4. Phân biệt **backup job completed** với **restore control effectiveness**. Thất bại restore phải thể hiện thế nào?
-5. Mô tả hai kiểu kiểm tra an toàn để chứng minh log collector và alert pipeline hoạt động.
-6. Đề xuất dashboard trạng thái PASS/FAIL/INCONCLUSIVE/OVERDUE và cách xử lý ngoại lệ đã hết hạn.
-7. Lập kế hoạch remediation có finding, thời hạn, retest, người duyệt và trigger đánh giá lại.
+1. List **at least six controls** and specify **execution**, **monitoring**, **testing**, **evidence collection**, and **review** frequencies for each.
+2. Explain why running security tests only on Fridays creates gaps for mid-week merges, especially for authorization.
+3. Design a **hybrid** IAM control combining permission-change triggers and approved periodic schedules. Specify full population, owners, due dates, and expected evidence.
+4. Distinguish **backup job completed** from **restore control effectiveness**. How must restore failures appear?
+5. Describe two safe tests proving the log collector and alert pipeline work.
+6. Propose a dashboard displaying PASS/FAIL/INCONCLUSIVE/OVERDUE statuses and handling expired exceptions.
+7. Build a remediation plan with findings, deadlines, retests, approvers, and reassessment triggers.
 
-### Gợi ý lời giải
+### Solution Hints
 
-| Vấn đề | Hướng đánh giá |
-| --- | --- |
-| **CI security tests thứ Sáu** | Nếu security-critical code được merge trong tuần, test cần là gate theo PR/build hoặc có các quy tắc chặn thay đổi; lịch weekly không thay bảo vệ mỗi thay đổi. |
-| **JWT/IAM** | Token validation và authorization theo request; test thay mapping theo change; review IAM theo lịch có risk rationale, population đầy đủ và effective policy. |
-| **Không có alert khi role đổi** | Bổ sung event-driven kiểm tra/cảnh báo thay đổi quyền và xác minh người nhận; không chỉ đợi review sáu tháng. |
-| **Collector thiếu end-to-end test** | Tạo event thử có correlation ID, kiểm tra đi qua collector/detection tới on-call; giám sát nguồn mất log hoặc rule không nhận. |
-| **Backup/restore** | Backup mỗi đêm có evidence riêng; restore FAIL phải tạo finding về khả năng phục hồi, bất kể lịch chạy test đã completed. |
-| **Ngoại lệ hết hạn** | Không giữ dashboard xanh; báo quá hạn, review residual risk, quyết định có thẩm quyền hoặc khắc phục control. |
-| **Audit evidence** | Giữ rule version, scope, source, actual time, test result, reviewer, gaps và runtime version; không tái sử dụng file cũ thay cho control mới. |
+| Issue | Evaluation Direction |
+|---|---|
+| **Friday-only CI security tests** | If security-critical code merges mid-week, tests must gate PRs/builds or enforce change-blocking rules; weekly schedules cannot protect per change. |
+| **JWT/IAM** | Token validation and authorization per request; test mapping shifts per change; periodic IAM reviews need risk rationale, full population, and effective policies. |
+| **No alerts on role changes** | Add event-driven checks/alerts for permission changes and verify recipients; do not rely solely on six-month reviews. |
+| **Collector lacks end-to-end test** | Emit synthetic events with correlation IDs, trace through collector/detection to on-call; monitor dropped log sources or silent rules. |
+| **Backup/restore** | Nightly backups have separate evidence; restore FAIL must open a recovery finding regardless of test-schedule execution. |
+| **Expired exception** | Do not keep dashboard green; flag overdue, review residual risk, get authorized decision or fix control. |
+| **Audit evidence** | Retain rule version, scope, source, actual timestamps, test outcomes, reviewers, gaps, and runtime versions; never reuse old files for new controls. |
 
-### Câu hỏi nâng cao
+### Advanced Question
 
-Một hệ thống kiểm tra IAM tự động **mỗi 5 phút** và dùng kết quả để hiển thị compliance PASS. Sau một lần deploy, scanner mất quyền liệt kê tài khoản privileged và trả về danh sách rỗng; dashboard vẫn PASS.
+An automated IAM check runs **every 5 minutes** and displays compliance PASS. After a deploy, the scanner loses permission to list privileged accounts and returns an empty list; the dashboard still shows PASS.
 
-Hãy cho biết control nào thiếu: **độ đầy đủ population**, **kiểm tra quyền/nguồn dữ liệu**, **trạng thái khi thiếu quan sát** và **alert mất khả năng kiểm chứng**. Tăng frequency lên mỗi phút có giải quyết được vấn đề không?
+Identify what the control lacks: **population completeness**, **permission/data-source health checks**, **status when observation fails**, and **alerts on lost verifiability**. Would increasing frequency to every minute solve this?
 
-**Định hướng:** tần suất cao không giúp ích nếu nguồn quan sát sai hoặc không đầy đủ. Hệ thống phải kiểm tra source health và completeness, đánh dấu **INCONCLUSIVE/FAIL tùy tiêu chí**, cảnh báo owner và không diễn giải “0 tài khoản sai” thành “mọi tài khoản hợp lệ”.
+**Guidance:** higher frequency helps nothing if the observation source is broken or incomplete. The system must verify source health and completeness, mark **INCONCLUSIVE/FAIL per criteria**, alert owners, and never interpret “0 bad accounts found” as “all accounts valid.”
 
-## 19. Những sai lầm thường gặp
+## 19. Common Pitfalls
 
-| Nhận định sai | Vì sao nguy hiểm? | Cách khắc phục |
-| --- | --- | --- |
-| “Có schedule nghĩa là control đã hoạt động.” | Lịch chỉ là ý định; cron, job, review có thể không chạy hoặc lỗi | Kiểm chứng execution, result, evidence và reviewer |
-| “Continuous = không cần test.” | Agent hoặc rule có thể lệch/lỗi âm thầm | Test theo thay đổi và định kỳ, giám sát health và bypass |
-| “Mỗi tháng xem IAM là đủ cho mọi tình huống.” | Quyền mới nguy hiểm có thể được cấp sau kỳ review | Trigger per change/joiner-mover-leaver cùng review định kỳ |
-| “Chạy SAST một lần mỗi năm là giống SAST mỗi build.” | Rủi ro từ code mới xuất hiện giữa các kỳ | Chọn execution frequency khớp CI và risk |
-| “Có report PASS hôm nay thì production hiện tại chắc chắn đạt.” | Report có thể dùng snapshot cũ, thiếu coverage hoặc phiên bản khác | Gắn với runtime, source, timestamp và scope |
-| “Cùng một ngày kiểm tra là cùng phạm vi kiểm tra.” | Population/user/asset trong kỳ có thể khác | Lưu population, exclusion và phương pháp lấy mẫu |
-| “Control test FAILED nhưng lịch completed nên status PASS.” | Tần suất hoàn thành khác hiệu lực | Tách completion status và assessment result |
-| “Không có alert nghĩa là không có sự cố.” | Pipeline có thể không thu event hoặc bị mute | Synthetic tests và kiểm tra nguồn bị mất |
-| “Chỉ cần theo cron, không cần event trigger.” | Change/incident làm evidence cũ mất giá trị | Thiết kế hybrid và reassessment |
-| “Đã có exception thì không cần kiểm tra nữa.” | Ngoại lệ có thời hạn, condition và residual risk thay đổi | Review theo lịch và trigger, luôn báo status kỹ thuật |
-| “Chạy lại trễ thì chuyển ngày đến hạn lần sau.” | Che kỳ bỏ lỡ và tạo lịch trôi mà không phê duyệt | Giữ due date và lịch sử, xử lý overdue và rule version |
-| “Càng nhiều check càng ít rủi ro.” | Kiểm tra hình thức hoặc dữ liệu sai không giúp phát hiện đúng | Chọn tần suất dựa trên time-to-harm, coverage và chất lượng evidence |
+| Misconception | Why It Is Dangerous | Fix |
+|---|---|---|
+| “Having a schedule means the control works.” | Schedules are intent; cron jobs or reviews can fail or stall | Verify execution, results, evidence, and reviewers |
+| “Continuous = no testing needed.” | Agents or rules can drift or fail silently | Test per change and periodically; monitor health and bypasses |
+| “Monthly IAM review covers every situation.” | Dangerous new privileges can be granted post-review | Trigger per change/joiner-mover-leaver alongside periodic reviews |
+| “Running SAST once a year equals SAST every build.” | New code risks arise between cycles | Match execution frequency to CI and risk |
+| “Today's PASS report guarantees current production passes.” | Report may use stale snapshots, missing coverage, or another version | Bind to runtime, sources, timestamps, and scope |
+| “Same check date means same scope checked.” | Period population/users/assets may differ | Record population, exclusions, and sampling method |
+| “Control test FAILED, yet schedule completed so status PASS.” | Schedule completion differs from effectiveness | Separate completion status and assessment result |
+| “No alerts means no incidents.” | Pipeline may drop events or be muted | Synthetic tests and missing-source checks |
+| “Cron alone suffices; no event triggers needed.” | Changes/incidents invalidate older evidence | Design hybrid cadences and reassessment |
+| “With an exception, no more checks are needed.” | Exceptions have expiry, conditions, and changing residual risk | Review per schedule and trigger; always report technical status |
+| “Ran late, so push the next due date forward.” | Masks missed periods and creates unapproved schedule drift | Keep fixed due dates and history; handle overdue and rule versions |
+| “More checks mean less risk.” | Performative checks or bad data fail to detect real issues | Base frequencies on time-to-harm, coverage, and evidence quality |
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Control frequency** mô tả **khi nào control phải hoạt động và khi nào phải được kiểm tra**; không nên gộp execution, monitoring, evidence collection và review thành một trường.
-- Có các nhịp **continuous, per-request, per-event, per-change, periodic và hybrid**; control quan trọng thường cần **giám sát liên tục + đánh giá định kỳ + trigger theo thay đổi**.
-- **Không có một tần suất chung áp dụng cho mọi framework và mọi control.** Cần xét đúng yêu cầu áp dụng, mức rủi ro, thời gian gây hại, tốc độ thay đổi, phạm vi và độ tin cậy của quan sát.
-- Lịch phải có **mốc, timezone, due date, owner, population, tiêu chí kiểm tra, bằng chứng, escalation và xử lý bỏ lỡ**.
-- **Một kết quả PASS mới nhưng sai population hoặc sai môi trường không đủ chứng minh hiệu lực**; thiếu dữ liệu phải được báo trung thực, không tự động coi đạt.
-- Frequency gắn với **risk → security requirement → control → execution/test → evidence → audit/finding → remediation/retest**, và mọi lần thay đổi cần được version, phê duyệt và xem xét lại.
-- **Security assurance là quá trình liên tục**: control có thể trôi cấu hình, mất nguồn log, đổi quyền hoặc hết hạn ngoại lệ ngay cả khi lịch review gần nhất từng hoàn thành.
+- **Control frequency** describes **when a control must operate and when it must be tested**; never collapse execution, monitoring, evidence collection, and reviews into one field.
+- Cadences include **continuous, per-request, per-event, per-change, periodic, and hybrid**; critical controls usually need **continuous monitoring + periodic assessment + change-driven triggers**.
+- **No single frequency fits every framework and control.** Consider actual obligations, risk level, time-to-harm, rate of change, scope, and observation reliability.
+- Schedules require **anchors, timezones, due dates, owners, population, test criteria, evidence, escalations, and missed-run handling**.
+- **A recent PASS result with the wrong population or environment does not prove effectiveness**; missing data must be reported honestly rather than defaulted to pass.
+- Frequency links into **risk → security requirement → control → execution/test → evidence → audit/finding → remediation/retest**, and all changes require versioning, approval, and re-verification.
+- **Security assurance is continuous**: controls can drift, drop log sources, shift permissions, or expire exceptions even when the latest scheduled review completed.

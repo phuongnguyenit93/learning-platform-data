@@ -1,88 +1,88 @@
-# Khoanh vùng máy chủ hoặc subnet khi ứng phó sự cố mạng
+# Isolating hosts or subnets during network incident response
 
-## 1. Vì sao cần khoanh vùng trong một sự cố mạng?
+## 1. Why is isolation needed during a network incident?
 
-Một máy chủ Production bị phát hiện mở kết nối tới đích chưa phê duyệt; đồng thời, những máy khác cùng mạng xuất hiện đăng nhập quản trị bất thường. Nếu đội ứng phó chỉ **tắt cảnh báo** hoặc **khởi động lại máy**, kẻ tấn công có thể tiếp tục dùng credential bị đánh cắp để di chuyển sang nơi khác. Nếu vội **ngắt toàn bộ subnet**, dịch vụ thanh toán, hệ thống xác thực và kênh giám sát có thể cùng gián đoạn. Đây là bài toán **network containment**: giới hạn đường đi của rủi ro một cách **hiệu quả, có bằng chứng, ít tác động nhất có thể và có cơ chế khôi phục an toàn**.
+A production server is caught opening connections to an unapproved destination; meanwhile, other machines on the same network show unusual administrative logins. If the response team merely **silences the alert** or **reboots the host**, the attacker can keep using stolen credentials to move elsewhere. If they hastily **sever the entire subnet**, payment services, authentication systems, and monitoring channels may all go down together. This is the core problem of **network containment**: restricting risk paths **effectively, with evidence, minimal collateral impact, and a safe recovery mechanism**.
 
-Thuộc chương **Ứng phó sự cố mạng** của module **SECURITY_NETWORK_SECURITY**, chủ đề này kết hợp phân đoạn mạng, firewall, VPN, IDS/IPS, DNS, bảo mật cloud, quan sát lưu lượng và mô hình hóa mối đe dọa. Tính chất của laptop bị nhiễm malware, virtual machine, Kubernetes worker node, domain controller, database subnet và mạng OT/IoT rất khác nhau. Vì vậy, **không có một thao tác cô lập chung cho mọi hệ thống**.
+Belonging to the **Network Incident Response** chapter of the **SECURITY_NETWORK_SECURITY** module, this topic integrates network segmentation, firewalls, VPNs, IDS/IPS, DNS, cloud security, traffic visibility, and threat modeling. A malware-infected laptop, virtual machine, Kubernetes worker node, domain controller, database subnet, and OT/IoT network differ drastically in nature. Therefore, **no single isolation action fits every system**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-1. Phân biệt **containment, host isolation, subnet quarantine, eradication và recovery**.
-2. Lựa chọn phạm vi **máy chủ, port, flow, VLAN/subnet, security zone** dựa trên risk và blast radius.
-3. Hiểu cơ chế thực thi bằng **EDR, NAC/802.1X, switch ACL, firewall, cloud SG/NACL, VPN/ZTNA, hypervisor, Kubernetes CNI/NetworkPolicy**.
-4. Đánh giá **east-west, local L2, IPv4/IPv6, NAT, DNS, gateway, VPN và alternative interfaces**.
-5. Bảo vệ **forensic evidence, identity/credential revocation, SOC visibility và business-critical dependencies**.
-6. Thiết kế runbook, danh sách **ALLOW/DENY** có thể kiểm thử, cơ chế rollback và điều kiện phục hồi.
-7. Thực hành **mô phỏng offline** và diễn tập các tình huống rủi ro khác nhau.
+1. Distinguish **containment, host isolation, subnet quarantine, eradication, and recovery**.
+2. Select scoping by **host, port, flow, VLAN/subnet, and security zone** based on risk and blast radius.
+3. Understand enforcement via **EDR, NAC/802.1X, switch ACLs, firewalls, cloud SG/NACLs, VPN/ZTNA, hypervisors, and Kubernetes CNI/NetworkPolicy**.
+4. Evaluate **east–west, local L2, IPv4/IPv6, NAT, DNS, gateways, VPNs, and alternative interfaces**.
+5. Safeguard **forensic evidence, identity/credential revocation, SOC visibility, and business-critical dependencies**.
+6. Design runbooks, testable **ALLOW/DENY** lists, rollback mechanisms, and recovery conditions.
+7. Practice **offline simulation** and tabletop drills across varied risk scenarios.
 
-## 2. Khái niệm nền tảng và giới hạn
+## 2. Foundational concepts and boundaries
 
-| Khái niệm | Ý nghĩa | Không nên nhầm |
+| Concept | Meaning | Do not confuse with |
 | --- | --- | --- |
-| **Containment/khoanh vùng** | Giảm đường giao tiếp hoặc quyền dùng trong thời gian incident | Malware/attacker đã bị loại bỏ |
-| **Host isolation** | Hạn chế kết nối tới/từ một endpoint, server, VM hoặc workload | Đã vô hiệu hóa mọi credential mà host từng có |
-| **Subnet quarantine** | Áp hạn chế ở subnet/prefix/VLAN/VRF/security zone | Tất cả máy trong subnet bị compromise |
-| **Microsegmentation** | Kiểm soát luồng ở phạm vi workload/identity nhỏ | VLAN là phương pháp duy nhất |
-| **Eradication** | Xử lý persistence, root cause, malware và lỗ hổng | Chỉ cắt được Internet |
-| **Recovery** | Phục hồi dịch vụ từ trạng thái tin cậy và xác minh | Chỉ gỡ một firewall rule |
-| **Blast radius** | Tập tài nguyên/tác vụ chịu ảnh hưởng bởi incident hoặc containment | Chỉ số IP bị chặn |
-| **Quarantine zone** | Vùng có quyền hạn chế, thường còn đường remediation/DFIR nếu được phép | Mạng có quyền Internet tự do |
-| **EDR isolation** | Tính năng agent giới hạn network connectivity theo product | Agent luôn đáng tin khi host/root đã bị chiếm |
-| **NAC** | Network access control dùng identity/port/session posture | Application object authorization |
-| **Control plane** | Thành phần triển khai rule/route/policy | Data plane thực sự đang chặn packet |
-| **Data plane** | Host stack, switch, firewall, virtual network/CNI thực thi traffic | Rule vừa được lưu là đã áp mọi nơi |
+| **Containment** | Limiting communication paths or access during an incident | Malware/attacker having been eradicated |
+| **Host isolation** | Restricting connections to/from one endpoint, server, VM, or workload | Invalidating every credential the host ever held |
+| **Subnet quarantine** | Applying restrictions at subnet/prefix/VLAN/VRF/security zone level | All hosts in that subnet being compromised |
+| **Microsegmentation** | Controlling flows at granular workload/identity scope | VLANs being the sole segmentation method |
+| **Eradication** | Removing persistence, root causes, malware, and vulnerabilities | Merely cutting Internet access |
+| **Recovery** | Restoring services from a trusted state with verification | Merely removing a firewall rule |
+| **Blast radius** | Set of resources/operations impacted by the incident or containment | Just the number of blocked IPs |
+| **Quarantine zone** | Restricted zone, often retaining approved remediation/DFIR paths | A network with unrestricted Internet access |
+| **EDR isolation** | Agent capability restricting network connectivity per product design | The agent always remaining trustworthy after root/kernel compromise |
+| **NAC** | Network access control using identity/port/session posture | Application object-level authorization |
+| **Control plane** | Component deploying rules/routes/policies | Data plane actively dropping packets |
+| **Data plane** | Host stack, switch, firewall, virtual network/CNI enforcing traffic | A saved rule instantly applying everywhere |
 
-### 2.1. Cô lập mạng không thay thế thu hồi quyền
+### 2.1. Network isolation does not replace privilege revocation
 
-Nếu attacker đã lấy **API token, cloud STS session, VPN credentials, mTLS private key hoặc database password** từ host, bản sao có thể được dùng tại nơi khác. Khi cần, phải phối hợp **IAM revoke, session invalidation, account disable, application resource authorization và credential rotation**. Xóa VM/Pod hoặc đóng NIC không tự thu hồi external tokens.
+If an attacker extracted **API tokens, cloud STS sessions, VPN credentials, mTLS private keys, or database passwords** from a host, copies can be used elsewhere. Where necessary, coordinate **IAM revocation, session invalidation, account disabling, application resource authorization, and credential rotation**. Deleting a VM/Pod or shutting a NIC does not automatically revoke external tokens.
 
-### 2.2. Network reachability khác application authorization
+### 2.2. Network reachability differs from application authorization
 
-Một firewall chỉ cho phép TCP/443 tới Payments không thể biết request ấy có **quyền hoàn tiền cho người dùng khác** không. Ngược lại, API có xác thực mạnh vẫn cần giới hạn đường vào để giảm lateral movement. Containment nên kết hợp **L3/L4 network controls và L7/workload identity** tùy threat model.
+A firewall permitting TCP/443 to Payments cannot tell whether a request holds **permission to refund another user's order**. Conversely, strongly authenticated APIs still need path restrictions to curb lateral movement. Containment should pair **L3/L4 network controls with L7/workload identity** per the threat model.
 
-## 3. Quyết định cô lập host hay subnet
+## 3. Deciding between isolating a host or a subnet
 
-| Bối cảnh có bằng chứng | Phương án nên đánh giá | Ưu thế | Đánh đổi |
+| Evidenced context | Candidate option to evaluate | Strengths | Trade-offs |
 | --- | --- | --- | --- |
-| Một laptop có EDR malware alert đáng tin | **Host EDR isolation** | Đúng đối tượng, tác động hẹp | Agent bị lỗi/tamper, Wi-Fi/other NIC, đường ngoại lệ |
-| Một VM cloud nghi bị compromise | **VM/ENI SG + IAM revoke** | Giới hạn network của instance | Shared SG, active flows, cloud control-plane lag |
-| Một Pod có runtime alert; các replica khác sạch | **Pod-/namespace-level policy** | Giữ dịch vụ qua replicas còn lại | CNI enforcement, label/selector drift, node compromise |
-| Nhiều máy cùng VLAN lan truyền malware | **Subnet/VLAN zone containment** | Ngăn fan-out trong vùng | Phụ thuộc chung, L2 traffic, business disruption |
-| Switch edge có thiết bị lạ | **NAC port quarantine/role change** | Khống chế trước khi vào mạng | Nhầm uplink/trunk, alternate Wi-Fi, MAC spoofing |
-| Database subnet có dịch chuyển ngang | **Internal firewall/microsegmentation** | Chặn unauthorized east-west | HA/quorum, backup/replication, rule order |
-| Domain controller hoặc DNS nghi compromise | **Kế hoạch đặc thù + IC approval** | Giảm nguy cơ identity propagation | Cắt control dependency gây outage diện rộng |
-| Telemetry mất từ một region | **Tăng giám sát/guardrails theo risk, chưa mặc định cắt region** | Tránh tự gây outage | Visibility gap cần xử lý ngay |
+| One laptop with credible EDR malware alert | **Host EDR isolation** | Precise target, narrow impact | Agent failure/tampering, Wi-Fi/other NICs, exception paths |
+| One cloud VM suspected of compromise | **VM/ENI SG + IAM revoke** | Restricts instance networking | Shared SGs, active flows, cloud control-plane lag |
+| One Pod with runtime alert; clean replicas | **Pod-/namespace-level policy** | Preserves service via remaining replicas | CNI enforcement, label/selector drift, node compromise |
+| Multiple hosts on same VLAN spreading malware | **Subnet/VLAN zone containment** | Halts intra-zone fan-out | Shared dependencies, L2 traffic, business disruption |
+| Unfamiliar device on switch edge | **NAC port quarantine/role change** | Contains before network entry | Mistaking uplink/trunk, alternate Wi-Fi, MAC spoofing |
+| Lateral movement in database subnet | **Internal firewall/microsegmentation** | Blocks unauthorized east–west | HA/quorum, backup/replication, rule ordering |
+| Domain controller or DNS suspected compromised | **Dedicated plan + IC approval** | Curbs identity propagation risk | Severing control dependencies causes wide outages |
+| Telemetry lost from a region | **Increase monitoring/guardrails by risk; do not blindly cut region** | Avoids self-inflicted outage | Visibility gap requires urgent resolution |
 
-Không được dựa chỉ vào **IP address**: DHCP, NAT, cloud IP reuse, Kubernetes Pod churn và multi-homed endpoints có thể gây nhận dạng sai. Dùng **asset/instance/ENI/Pod UID, authenticated service identity, switch port, EDR agent ID** và historical time mapping.
+Never rely solely on **IP addresses**: DHCP, NAT, cloud IP reuse, Kubernetes Pod churn, and multi-homed endpoints cause misidentification. Use **asset/instance/ENI/Pod UID, authenticated service identity, switch port, EDR agent ID**, and time-anchored mappings.
 
-### 3.1. Cây quyết định vận hành
+### 3.1. Operational decision tree
 
 ~~~mermaid
 flowchart TD
-    S["Bằng chứng an ninh mới"] --> C{"Compromise/lan truyền đang diễn ra với confidence cao?"}
-    C -- "Không chắc" --> E["Giữ chứng cứ, tăng telemetry và khoanh luồng hẹp nếu phù hợp"]
-    C -- "Có" --> I{"Định danh chính xác host/workload?"}
-    I -- "Có" --> H["Cô lập host/workload + revoke credentials liên quan"]
-    I -- "Không" --> Z["Xác định affected subnet / zone / paths"]
-    Z --> B{"Lan truyền nghiêm trọng qua nhiều máy?"}
-    B -- "Có" --> Q["IC phê duyệt subnet/zone containment có ngoại lệ tối thiểu"]
-    B -- "Chưa" --> F["Chặn peer/protocol/egress được xác minh và mở điều tra"]
+    S["New security evidence"] --> C{"Ongoing compromise/spread with high confidence?"}
+    C -- "Uncertain" --> E["Preserve evidence, boost telemetry, narrow flow if appropriate"]
+    C -- "Yes" --> I{"Exact host/workload identified?"}
+    I -- "Yes" --> H["Isolate host/workload + revoke related credentials"]
+    I -- "No" --> Z["Identify affected subnet / zone / paths"]
+    Z --> B{"Severe spread across multiple hosts?"}
+    B -- "Yes" --> Q["IC approves subnet/zone containment with minimal exceptions"]
+    B -- "No" --> F["Block verified peer/protocol/egress and open investigation"]
     H --> V["Verify DENY, necessary ALLOW, audit, reassess"]
     Q --> V
     F --> V
     E --> V
 ~~~
 
-Sơ đồ là **khung phân tích**, không bắt buộc phải chờ hoàn tất mọi bước nếu malware/worm đang lan nhanh. Emergency containment theo quy trình có thể ưu tiên hành động trước rồi ghi lại approval/evidence ngay khi an toàn.
+This diagram is an **analytical framework**, not a requirement to finish every step while malware/worms spread rapidly. Procedural emergency containment may act first and record approvals/evidence as soon as safe.
 
-### 3.2. Cô lập theo giai đoạn
+### 3.2. Staged isolation
 
-Có thể bắt đầu bằng **deny destination C2 hoặc một service protocol**, tiến tới host isolation nếu nguồn rủi ro chưa khống chế, rồi subnet quarantine nếu phát hiện nhiều host affected. Ngược lại, khi sự cố high-confidence có tốc độ lan truyền lớn, có thể phải chọn **zone-level emergency deny** trước, sau đó thu hẹp khi có evidence mới. Mọi bước phải có **scope, TTL/reassessment, owner và rollback plan**.
+You can start by **denying a C2 destination or service protocol**, escalate to host isolation if the risk source persists, and move to subnet quarantine if multiple affected hosts emerge. Conversely, during high-confidence, fast-spreading incidents, a **zone-level emergency deny** may come first, narrowing later as evidence clarifies. Every step requires **scope, TTL/reassessment, owner, and a rollback plan**.
 
-## 4. Ranh giới mạng trước/sau khi containment
+## 4. Network boundaries before and after containment
 
-### 4.1. Topology tham chiếu
+### 4.1. Reference topology
 
 ~~~mermaid
 flowchart LR
@@ -91,39 +91,39 @@ flowchart LR
     A --> DB["DB subnet"]
     A --> I["Identity/DNS/NTP/logging"]
     A --> E["Egress gateway/Internet"]
-    X["Suspected host"] -. "Cùng app subnet" .-> A
+    X["Suspected host"] -. "Same app subnet" .-> A
 ~~~
 
-Nếu hai host trong cùng broadcast domain giao tiếp trực tiếp qua **L2 switch**, một ACL chỉ ở **gateway router** có thể không nhìn thấy traffic đó. Cần kiểm tra **VLAN, host firewall, distributed virtual switch, private VLAN/port isolation và east-west enforcement**. Nếu app subnet có nhiều replicas, chặn tất cả dễ làm giảm availability không cần thiết.
+If two hosts in the same broadcast domain communicate directly via an **L2 switch**, an ACL solely on the **gateway router** will not see that traffic. Check **VLANs, host firewalls, distributed virtual switches, private VLAN/port isolation, and east–west enforcement**. When an app subnet holds multiple replicas, blocking everything unnecessarily degrades availability.
 
-### 4.2. Topology mong muốn sau containment
+### 4.2. Desired topology after containment
 
 ~~~mermaid
 flowchart LR
     X["Suspected host"] --> P["Host/switch/firewall quarantine PEP"]
     P -->|"DENY"| R["Other hosts, DB, unauthorized Internet"]
-    P -->|"ALLOW nếu được phê duyệt"| M["EDR/SOC/remediation services"]
+    P -->|"ALLOW if approved"| M["EDR/SOC/remediation services"]
     C["Clean app replicas"] --> F["Segmentation firewall"]
     F --> D["Production DB"]
 ~~~
 
-**Sơ đồ là policy intent**, không khẳng định đã chặn thật. Cần xác minh traffic tại **enforcement points** và **đích**, gồm cả **IPv4/IPv6, Wi-Fi/other NIC, VPN/overlay, public IP/NAT, storage network và out-of-band management**.
+**Diagrams represent policy intent**, not proof of enforcement. Verify traffic at **enforcement points** and **destinations**, covering **IPv4/IPv6, Wi-Fi/other NICs, VPNs/overlays, public IPs/NAT, storage networks, and out-of-band management**.
 
-## 5. Quyền quyết định và trách nhiệm của đội ứng phó
+## 5. Decision authority and response team responsibilities
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibilities |
 | --- | --- |
-| Incident commander | Phê duyệt phạm vi, ưu tiên security/availability, duy trì quyết định và tình trạng |
-| SOC/DFIR | Kiểm chứng incident, IOC/TTP, timeline, bảo toàn bằng chứng |
-| Network/firewall team | ACL, VLAN/VRF, route, firewall, NAT, kiểm tra data-plane |
-| EDR/endpoint team | Isolate agent/device, host evidence, remediation status |
-| Cloud/platform team | Cloud IAM/SG/NACL, VM, Kubernetes CNI, security zones |
-| App/DB owners | Dependency, HA/quorum, transaction safety, service SLI |
-| IAM/PKI | Disable accounts, revoke tokens/sessions, rotate keys/certs |
-| NOC/SRE/observability | Đo outage, network/service SLO, alerting và recovery |
-| Data owner/legal/privacy | Quy trình dữ liệu nhạy cảm/regulatory response khi áp dụng |
+| Incident commander | Approves scope, balances security/availability, maintains decisions and status |
+| SOC/DFIR | Validates incident, IOCs/TTPs, timeline, evidence preservation |
+| Network/firewall team | ACLs, VLAN/VRF, routes, firewalls, NAT, data-plane checks |
+| EDR/endpoint team | Agent/device isolation, host evidence, remediation status |
+| Cloud/platform team | Cloud IAM/SG/NACLs, VMs, Kubernetes CNI, security zones |
+| App/DB owners | Dependencies, HA/quorum, transaction safety, service SLIs |
+| IAM/PKI | Disables accounts, revokes tokens/sessions, rotates keys/certs |
+| NOC/SRE/observability | Measures outages, network/service SLIs/SLOs, alerting, recovery |
+| Data owner/legal/privacy | Sensitive data / regulatory response procedures when applicable |
 
-### 5.1. Record quyết định containment
+### 5.1. Containment decision record
 
 ~~~text
 INCIDENT ID / UTC / SEVERITY:
@@ -139,82 +139,82 @@ Evidence preservation / logs / verification:
 Rollback condition, owner, reassessment time:
 ~~~
 
-### 5.2. Emergency exception không phải mở cửa hậu vô hạn
+### 5.2. Emergency exceptions are not unlimited backdoors
 
-Một security engineer có quyền sửa firewall không đương nhiên có thẩm quyền **ngắt cả subnet chứa domain controllers/production databases**. Cần **JIT permissions, MFA, break-glass audit, separation of duties** và emergency change procedure. Trong tình huống rủi ro đang lan nhanh, việc containment khẩn vẫn phải **ghi scope, thời điểm và hậu kiểm**.
+A security engineer authorized to edit firewalls does not automatically hold authority to **cut an entire subnet hosting domain controllers or production databases**. Enforce **JIT permissions, MFA, break-glass auditing, separation of duties**, and emergency change procedures. Even during rapid emergency containment, record **scope, timestamp, and post-action audit**.
 
-## 6. Preflight: kiểm kê host, mạng và phụ thuộc
+## 6. Preflight: inventorying hosts, networks, and dependencies
 
 1. **Host identity:** EDR agent ID, VM/cloud instance/ENI, hostname, IP/MAC, switch port, Pod UID, ServiceAccount, region, owner.
-2. **Time:** incident start, DHCP lease/NAT history, log event UTC, IP/Pod assignment validity.
-3. **Topology:** L2 broadcast domain, gateway, VLAN/VRF, route, stateful firewall, SG/NACL/CNI, tunnel.
-4. **Traffic flows:** ingress/egress, east-west, peer services, critical ports, return traffic, protocol versions.
+2. **Time:** incident start, DHCP lease/NAT history, UTC log events, IP/Pod assignment validity.
+3. **Topology:** L2 broadcast domain, gateway, VLAN/VRF, routes, stateful firewalls, SG/NACL/CNI, tunnels.
+4. **Traffic flows:** ingress/egress, east–west, peer services, critical ports, return traffic, protocol versions.
 5. **Dependencies:** DNS, DHCP, NTP, IdP/AD/Kerberos, KMS, EDR management, SIEM logs, backups, DB quorum/replication, monitoring.
 6. **Availability:** replicas, active DB transactions, VIP failover, cluster quorum, long-lived TCP/gRPC sessions.
-7. **Alternates:** IPv6, secondary NIC, Wi-Fi, VPN/split tunnel, storage network, BMC/out-of-band control.
-8. **Control access:** Who can apply/read back rules when IdP or VPN is unavailable?
-9. **Evidence:** volatile memory, active sockets, process tree, network flows, system/cloud audit and chain of custody.
-10. **Recovery:** clean image, entitlement/credential rotation, policy rollback and ALLOW/DENY tests.
+7. **Alternates:** IPv6, secondary NICs, Wi-Fi, VPN/split tunnel, storage networks, BMC/out-of-band control.
+8. **Control access:** Who can apply and read back rules if IdP or VPN is unavailable?
+9. **Evidence:** volatile memory, active sockets, process trees, network flows, system/cloud audits, and chain of custody.
+10. **Recovery:** clean images, entitlement/credential rotation, policy rollback, and ALLOW/DENY tests.
 
-### 6.1. Không kiểm chứng containment chỉ bằng ping
+### 6.1. Do not verify containment with ping alone
 
-ICMP bị chặn không chứng minh TCP/443, UDP/53, VPN tunnel hoặc connection đang mở đã bị cắt. Ngược lại **ping thành công** có thể chỉ là management exception hợp lệ. Xác minh theo **threat-specific flows** và tại **đúng điểm thực thi**.
+Blocked ICMP does not prove TCP/443, UDP/53, VPN tunnels, or already open connections are severed. Conversely, a **successful ping** might just be an authorized management exception. Verify against **threat-specific flows** at the **exact enforcement points**.
 
-### 6.2. Xác định đúng đối tượng trước khi block
+### 6.2. Confirm the right target before blocking
 
-Một rule chặn IP có thể ảnh hưởng **DHCP-reassigned user, shared NAT gateway, load balancer hay nhiều Pods cùng node**. Với subnet, tính đúng **CIDR/mask**, xét overlapping routes và address family. Ưu tiên **stable asset IDs** và ACL scope hẹp nếu implementation hỗ trợ.
+An IP block can hit a **DHCP-reassigned user, shared NAT gateway, load balancer, or multiple Pods on a node**. For subnets, verify **CIDR/masks**, overlapping routes, and address families. Prefer **stable asset IDs** and narrow ACL scopes where supported.
 
-## 7. Bảo toàn bằng chứng trước, trong và sau khi cô lập
+## 7. Preserving evidence before, during, and after isolation
 
-Một incident responder cần cân nhắc **giảm thiệt hại ngay** với **giữ chứng cứ dễ mất**. Nếu có attacker đang mã hóa dữ liệu hoặc exfiltrate, chờ thu đủ memory dump trước khi cắt kết nối có thể gây hậu quả lớn. Ngược lại, tắt nguồn một server trong khi chưa đánh giá có thể làm mất **RAM, active sockets, process state, decryption keys và volatile logs**.
+Incident responders must balance **stopping harm immediately** against **retaining fragile evidence**. If an attacker is actively encrypting or exfiltrating data, waiting for a full memory dump can be catastrophic. Conversely, powering off a server unassessed forfeits **RAM, active sockets, process state, decryption keys, and volatile logs**.
 
-### 7.1. Những nguồn bằng chứng cần phân loại
+### 7.1. Evidence sources to classify
 
-| Nguồn | Ví dụ | Vì sao thời gian quan trọng? |
+| Source | Examples | Why timing matters |
 | --- | --- | --- |
-| EDR/host | Process tree, parent-child, signed binaries, process/network events | Process có thể thoát; agent bị ngắt sau isolation |
-| RAM/volatile state | Running processes, sockets, ephemeral keys, malicious in-memory activity | Mất khi reboot/power-off, cực kỳ nhạy cảm |
-| Network flows | Source/destination, ports, protocol, bytes, NAT state | Flow buffers/translation table có thời gian giữ ngắn |
-| Packet capture | Packet headers/payload tùy khả năng/authorization | Capture sau containment không cho nội dung trước đó |
-| Firewall/IDS/IPS | Rule action, connection state, signature, timestamps | Đổi policy có thể thay counter/correlation |
-| Cloud control/audit | Instance/ENI, SG changes, assumed role, object accesses | Resource IDs có thể được thay hoặc xóa |
-| Kubernetes | Pod UID, node, labels, audit, security context, CNI drops | Pod reschedule và IP reuse gây sai attribution |
-| App/DB | User/resource/action, failed/successful requests, transaction IDs | Network ALLOW không chứng minh data access |
-| Identity/PKI | Authentication, token issuance, certificate principal | Credential có thể được dùng từ thiết bị khác |
+| EDR/host | Process tree, parent-child, signed binaries, process/network events | Processes may exit; agent may lose connectivity post-isolation |
+| RAM/volatile state | Running processes, sockets, ephemeral keys, in-memory malware | Lost on reboot/power-off; highly sensitive |
+| Network flows | Source/destination, ports, protocols, bytes, NAT state | Flow buffers/translation tables have short retention |
+| Packet capture | Headers/payloads depending on capability/authorization | Captures after containment miss prior traffic |
+| Firewall/IDS/IPS | Rule actions, connection states, signatures, timestamps | Policy changes alter counters/correlation |
+| Cloud control/audit | Instance/ENI, SG changes, assumed roles, object accesses | Resource IDs may be modified or deleted |
+| Kubernetes | Pod UID, node, labels, audit, security context, CNI drops | Pod rescheduling and IP reuse cause misattribution |
+| App/DB | User/resource/action, failed/successful requests, transaction IDs | Network ALLOW does not prove data access |
+| Identity/PKI | Authentication, token issuance, certificate principal | Credentials can be replayed from other devices |
 
 ### 7.2. Chain of custody
 
-Với evidence cần phục vụ điều tra chính thức, ghi **người thu, thời gian UTC, nguồn, scope, công cụ/phiên bản, checksum nếu phù hợp, nơi lưu, encryption/access, mọi lần chuyển giao**. Không gửi **memory dumps, raw bearer tokens, private keys, decrypted PCAP hoặc thông tin khách hàng** vào ticket/nhóm chat không được kiểm soát.
+For evidence supporting formal investigation, record **collector, UTC time, source, scope, tool/version, checksum where applicable, storage location, encryption/access, and all transfers**. Never paste **memory dumps, raw bearer tokens, private keys, decrypted PCAPs, or customer data** into uncontrolled tickets or chats.
 
-### 7.3. Chọn trình tự tùy mức cấp bách
+### 7.3. Sequencing by urgency
 
-- **High-confidence ransomware đang lan:** Cô lập trước theo emergency policy; lưu **minimal rapid snapshots/log pointers** nếu không làm chậm containment nghiêm trọng.
-- **Suspicious but low-confidence connection:** Có thể thu **EDR telemetry, flow history, process association** rồi chọn rule hẹp hơn.
-- **Critical DB/identity host:** Phối hợp app owner để tránh **cluster quorum loss hoặc transaction corruption**; ưu tiên ngắt **malicious path** thay vì tắt nguồn tùy tiện.
-- **Cloud ephemeral workloads:** Dùng **snapshot/quarantine/decommission plan** phù hợp provider; không tạo bản sao chứa malware rồi kết nối vào Production.
+- **High-confidence active ransomware:** Isolate immediately per emergency policy; capture **minimal rapid snapshots/log pointers** if it does not materially delay containment.
+- **Suspicious, low-confidence connection:** Gather **EDR telemetry, flow history, and process context** first, then apply narrower rules.
+- **Critical DB/identity host:** Coordinate with app owners to prevent **cluster quorum loss or transaction corruption**; sever **malicious paths** rather than arbitrarily powering off.
+- **Cloud ephemeral workloads:** Use provider-appropriate **snapshot/quarantine/decommission plans**; never attach a malware-infected clone into Production.
 
-### 7.4. Containment có thể làm thay đổi bằng chứng
+### 7.4. Containment changes evidence
 
-Một **host network isolation** có thể cắt command-and-control session và làm malware thay hành vi, đồng thời cắt collector connection. Một **firewall ACL** có thể thay source NAT/session counters. Ghi **before/after state, policy revision, log filters, precise activation time**, không gán tất cả post-change errors thành hành vi của attacker.
+**Host network isolation** can sever C2 sessions and alter malware behavior while cutting collector links. A **firewall ACL** alters NAT/session counters. Document **before/after states, policy revisions, log filters, and precise activation times** so post-change errors are not misattributed to the attacker.
 
-## 8. Cô lập tại host bằng EDR và host firewall
+## 8. Host isolation via EDR and host firewalls
 
-EDR isolation thường là cách nhanh để cách ly **một endpoint có agent đang quản lý**. Nó có thể giới hạn inbound/outbound network traffic và duy trì một số kết nối tới **EDR management/sensor hoặc remediation endpoints** theo implementation.
+EDR isolation is often the fastest way to isolate a **managed endpoint**. Depending on implementation, it restricts inbound/outbound traffic while keeping selective channels to **EDR management/sensors or remediation endpoints**.
 
-### 8.1. Những điều phải kiểm tra ở EDR
+### 8.1. What to verify in EDR
 
-1. **Agent online/healthy?** Máy có mất heartbeat, tamper protection hoặc root/kernel compromise không?
-2. **Isolation scope?** Có bao phủ **IPv4/IPv6, Ethernet/Wi-Fi/VPN, local subnet, host networking** không?
-3. **Exceptions?** Vendor management, DHCP/DNS, remediation, DFIR remote shell có thể được phép?
-4. **Applies to active sessions?** New connections bị chặn nhưng sockets cũ bị reset hay vẫn tồn tại?
-5. **Policy enforcement** ở host network stack nào? Có alternative boot path/OS bypass không?
-6. **Recovery?** Nếu agent chết hoặc command channel mất, có console/out-of-band alternative không?
+1. **Agent online/healthy?** Has the host lost heartbeat, tamper protection, or suffered root/kernel compromise?
+2. **Isolation scope?** Does it cover **IPv4/IPv6, Ethernet/Wi-Fi/VPN, local subnets, and host networking**?
+3. **Exceptions?** Are vendor management, DHCP/DNS, remediation, or DFIR remote shells permitted?
+4. **Applies to active sessions?** Are new connections blocked while existing sockets are reset or left open?
+5. **Policy enforcement** layer in the host stack? Are alternate boot paths/OS bypasses possible?
+6. **Recovery?** If the agent dies or loses its command channel, is there console/out-of-band access?
 
-**Đừng khẳng định mọi sản phẩm EDR cô lập giống nhau.** Cách giữ cloud management connectivity và hỗ trợ isolated-host investigation khác theo vendor/platform/version.
+**Do not assume all EDR products isolate identically.** Cloud management retention and isolated-host investigation workflows vary by vendor, platform, and version.
 
-### 8.2. Host firewall là lớp bổ sung
+### 8.2. Host firewalls as a complementary layer
 
-Host firewall (Windows Defender Firewall, nftables/iptables, pf hoặc host network policy tương đương) có thể **deny inbound/outbound flows theo interface, process, direction, address và port** tùy OS/capabilities. Với incident response, dùng **policy/management system được phê duyệt**, có backup và rollback; tránh áp lệnh firewall thô dẫn đến **khóa chính phiên quản trị đang cần**.
+Host firewalls (Windows Defender Firewall, nftables/iptables, pf, or equivalent) can **deny inbound/outbound flows by interface, process, direction, address, and port** depending on OS capabilities. During IR, deploy via **approved policy/management systems** with backup and rollback; avoid raw ad-hoc commands that **lock out your own active admin session**.
 
 ~~~text
 HOST QUARANTINE POLICY - conceptual, not executable
@@ -233,85 +233,85 @@ audit:
   log denies and permitted management traffic
 ~~~
 
-**Cẩn thận với default-deny:** Một số endpoint cần DNS/NTP/KMS để hoàn thành remediation, nhưng mở rộng “allow DNS to anywhere” có thể tạo đường exfil. Chỉ cấp **đúng destination và function đã kiểm chứng**.
+**Beware of default-deny:** endpoints may need DNS/NTP/KMS for remediation, yet opening "allow DNS anywhere" creates an exfiltration channel. Permit **only verified destinations and functions**.
 
-### 8.3. Khi host đã bị chiếm quyền cao
+### 8.3. When the host suffers high-privilege compromise
 
-Nếu attacker có quyền kernel/root hoặc điều khiển EDR agent, host firewall **có thể bị vô hiệu hóa**. Lúc này phải có điểm enforcement **bên ngoài host**: switch ACL/NAC, hypervisor virtual firewall, cloud ENI SG, upstream firewall hoặc network segmentation. Không dựa vào một policy cài trên chính máy nghi compromised để chứng minh nó đã bị cô lập.
+If an attacker gains kernel/root privileges or disables the EDR agent, the host firewall **can be bypassed or turned off**. You must enforce **outside the host**: switch ACL/NAC, hypervisor virtual firewall, cloud ENI SG, upstream firewall, or network segmentation. Never rely solely on a policy hosted on the suspected machine to prove it is isolated.
 
-### 8.4. Multi-homed host
+### 8.4. Multi-homed hosts
 
-Server có NIC cho **application traffic, backup/storage, management network**, hoặc laptop có cả Wi-Fi và Ethernet. Cô lập một NIC có thể không chặn đường khác. Inventory **all interfaces, virtual NICs, tunnels, link-local, IPv6, cloud public/private ENIs** và loại trừ những đường quản trị thật sự cần theo policy.
+Servers often have separate NICs for **application traffic, backup/storage, and management**, while laptops have Wi-Fi and Ethernet. Isolating one NIC leaves others open. Inventory **all interfaces, virtual NICs, tunnels, link-local, IPv6, and cloud public/private ENIs**, exempting only genuinely required management paths per policy.
 
-### 8.5. Tắt nguồn hay giữ máy?
+### 8.5. Power off or keep running?
 
-Tắt nguồn có thể ngăn thêm một số hành vi và bảo toàn dữ liệu trên disk, nhưng **mất volatile evidence**, thay đổi trạng thái cluster và không thu hồi thông tin xác thực đã bị copy. Quyết định **power-off/reboot** cần theo incident commander, forensic goals, business impact và yêu cầu an toàn vật lý — không coi “tắt máy” là phương án host isolation duy nhất.
+Powering off halts certain execution and preserves disk state, yet **destroys volatile evidence**, shifts cluster state, and fails to revoke copied credentials. **Power-off/reboot** decisions rest with the incident commander, forensic goals, business impact, and physical safety—never treat "shut down the box" as the sole host isolation option.
 
-## 9. Cô lập ở switch, NAC, 802.1X và Wi-Fi
+## 9. Isolating at switches, NAC, 802.1X, and Wi-Fi
 
-Với máy trong campus/office, **network access control** có thể chuyển thiết bị sang **quarantine VLAN, dynamic ACL/security role** hoặc ngắt quyền truy cập switch port/SSID sau khi nhận posture/incident signal.
+In campus/office networks, **network access control (NAC)** can move devices to a **quarantine VLAN, dynamic ACL/security role**, or disable switch port/SSID access upon posture or incident signals.
 
-### 9.1. Sơ đồ NAC
+### 9.1. NAC flow diagram
 
 ~~~mermaid
 flowchart LR
     E["Suspected endpoint"] --> SW["Access switch / AP"]
     SW --> NAC["NAC / RADIUS policy"]
     NAC -->|"Incident role"| Q["Quarantine VLAN / ACL"]
-    Q -->|"ALLOW có giới hạn"| REM["Remediation / SOC"]
+    Q -->|"Restricted ALLOW"| REM["Remediation / SOC"]
     Q -->|"DENY"| PROD["Production networks"]
 ~~~
 
-### 9.2. Cấp lại VLAN và role có thể làm đổi IP
+### 9.2. VLAN and role changes can change IPs
 
-Khi NAC chuyển host từ VLAN người dùng sang quarantine VLAN, **DHCP lease, IP/subnet, DNS và default gateway** có thể thay đổi. Existing sockets thường bị ảnh hưởng; monitoring agent có thể báo offline tạm thời. Không kết luận actor đã biến mất chỉ vì **IP cũ không còn trong flow log**. Correlate bằng **MAC/802.1X identity, switch port/session ID, EDR agent ID, timestamp**.
+When NAC moves a host from a user VLAN to a quarantine VLAN, **DHCP leases, IP/subnets, DNS, and default gateways** can change. Existing sockets break, and monitoring agents may briefly appear offline. Do not assume the actor vanished merely because the **old IP disappeared from flow logs**. Correlate by **MAC/802.1X identity, switch port/session ID, EDR agent ID, and timestamps**.
 
-### 9.3. Tránh chặn nhầm uplink hoặc trunk
+### 9.3. Avoid mistaking uplinks or trunks
 
-Một port trên switch có thể kết nối **hypervisor, access point hoặc downstream switch**, không phải một laptop. Chuyển VLAN/cắt trunk có thể cô lập hàng trăm thiết bị. Phải phân biệt **access port vs trunk, topology/LLDP, port-channel/bonding, VM virtual interfaces** trước khi thao tác.
+A switch port may serve a **hypervisor, access point, or downstream switch** rather than a single laptop. Changing VLANs or shutting down a trunk can isolate hundreds of devices. Verify **access port vs trunk, topology/LLDP, port-channels/bonding, and VM virtual interfaces** before acting.
 
-### 9.4. Bảo vệ ở L2
+### 9.4. Layer 2 protection
 
-Traffic giữa hai hosts cùng VLAN có thể không đi qua router. Các cơ chế như **private VLAN, port isolation, dynamic ACL, switch-level microsegmentation và endpoint firewall** có thể cần thiết. **ARP, IPv6 neighbor discovery và multicast** vẫn là những cơ chế local network cần hiểu; chặn tràn lan các control packets có thể khiến network/routing mất khả năng hoạt động.
+Traffic between two hosts in the same VLAN may never touch a router. Controls such as **private VLANs, port isolation, dynamic ACLs, switch-level microsegmentation, and endpoint firewalls** may be required. **ARP, IPv6 Neighbor Discovery, and multicast** remain essential local mechanisms; overly broad blocks on control packets can break network/routing functionality.
 
-### 9.5. Wi-Fi và thiết bị di động
+### 9.5. Wi-Fi and mobile devices
 
-Một laptop bị quarantine trên SSID doanh nghiệp vẫn có thể chuyển sang **cellular hotspot hoặc kết nối mạng khác**. NAC chỉ kiểm soát **mạng mà nó quản lý**; identity/EDR/session revocation mới hạn chế quyền tới backend từ các mạng khác.
+A laptop quarantined on the corporate SSID can still switch to a **cellular hotspot or another network**. NAC governs only **the network it manages**; identity/EDR/session revocation restricts access to backends from external networks.
 
-## 10. Cô lập tại hypervisor, VM và cloud instance
+## 10. Isolating at hypervisors, VMs, and cloud instances
 
-Trong hạ tầng ảo hóa, điểm enforcement nằm ở **vSwitch/distributed firewall, virtual NIC, security group hoặc upstream firewall**, nên có thể vẫn chặn traffic khi guest OS đã bị attacker điều khiển.
+In virtualized environments, enforcement sits at the **vSwitch/distributed firewall, virtual NIC, security group, or upstream firewall**, blocking traffic even if the guest OS is attacker-controlled.
 
-### 10.1. Hạn chế phạm vi theo VM/ENI
+### 10.1. Scoping by VM/ENI
 
-| Cơ chế | Phạm vi | Điều cần kiểm tra |
+| Mechanism | Scope | What to verify |
 | --- | --- | --- |
-| Hypervisor virtual switch port ACL | VM vNIC/port group | VLAN mapping, migration/vMotion, offload và policy sync |
-| Distributed firewall/microsegmentation | Workload/VM identity hoặc security group | East-west enforcement cùng host, rule order, tag source |
-| Cloud instance/ENI security group | Interface và security group rules theo provider | Shared SG, multiple ENIs, stateful semantics và existing flows |
-| Cloud network ACL | Subnet/boundary, có thể stateless | Inbound/outbound và return-path ephemeral ports |
-| Host firewall in guest | Guest network stack | Root compromise có thể tắt |
-| Cloud firewall/egress gateway | Network path trong VPC/VNet | Routes, NAT, private endpoints và bypass |
+| Hypervisor virtual switch port ACL | VM vNIC/port group | VLAN mapping, migration/vMotion, offload, policy sync |
+| Distributed firewall/microsegmentation | Workload/VM identity or security group | Same-host east–west enforcement, rule order, tag source |
+| Cloud instance/ENI security group | Interface and SG rules per provider | Shared SGs, multiple ENIs, stateful semantics, existing flows |
+| Cloud network ACL | Subnet/boundary, often stateless | Inbound/outbound and return-path ephemeral ports |
+| Guest host firewall | Guest network stack | Root compromise can disable it |
+| Cloud firewall/egress gateway | VPC/VNet network paths | Routes, NAT, private endpoints, and bypasses |
 
-**Một security group có thể được chia sẻ bởi hàng chục instances.** Sửa chính group đó có thể chặn tất cả members. Thường cần **dedicated quarantine group/policy** áp chính xác tài sản, sau khi kiểm tra implicit/default rules và cloud provider semantics. Không cho rằng cách attach/detach SG giống nhau trên mọi cloud.
+**A single security group may be shared across dozens of instances.** Editing it directly can cause an outage for every member. Usually you need a **dedicated quarantine group/policy** attached strictly to the target asset after reviewing implicit/default rules and cloud provider semantics. Do not assume SG attach/detach behaves identically across all clouds.
 
-### 10.2. Control-plane và data-plane consistency
+### 10.2. Control-plane and data-plane consistency
 
-API trả “update succeeded” chưa chắc mọi luồng đang chạy đã bị cắt tức thì. Đo **config/readback, propagation, stateful connection behavior, network flow logs, denied attempts và backend access**. Nhiều cloud security groups là **stateful**, còn subnet ACL có thể **stateless**; cần xem nhà cung cấp cụ thể về existing flows, tracking, rule evaluation và return packets.
+An API returning "update succeeded" does not guarantee active flows dropped instantaneously. Measure **config readback, propagation, stateful connection behavior, flow logs, denied attempts, and backend access**. Many cloud security groups are **stateful**, whereas subnet ACLs may be **stateless**; verify exact provider behavior for existing flows, tracking, rule evaluation, and return packets.
 
-### 10.3. VM snapshot và clone cách ly
+### 10.3. VM snapshots and isolated clones
 
-Nếu cần forensic snapshot, bảo đảm **evidence integrity, encryption/permissions và approved retention**. Bản clone nghi compromise nên chạy ở **isolation investigation network**, không tự attach vào Production VPC/VNet hay được cấp metadata/IAM role mạnh. Một snapshot chỉ của disk không thay thế **volatile memory/active network state**, và snapshot live có consistency implications cho database.
+For forensic snapshots, ensure **evidence integrity, encryption/permissions, and approved retention**. Suspect clones must run inside an **isolated investigation network**—never attached to Production VPCs/VNets or granted powerful metadata/IAM roles. Disk-only snapshots do not capture **volatile memory/active network state**, and live snapshots have consistency implications for databases.
 
-### 10.4. Metadata/instance role
+### 10.4. Metadata/instance roles
 
-Host isolation có thể chặn traffic nhưng attacker đã lấy được temporary cloud credentials qua metadata/STS. Xem **role/session validity, IAM/resource policy và audit**; cân nhắc deny/revoke theo provider. Không coi việc vô hiệu instance interface là thu hồi mọi cloud API permissions.
+Host isolation blocks network traffic, yet an attacker may have harvested temporary cloud credentials via metadata/STS. Inspect **role/session validity, IAM/resource policies, and audits**; deny/revoke per provider mechanics. Never equate disabling an instance NIC with revoking cloud API permissions.
 
-## 11. Cô lập ở Layer 3/4 firewall và chính sách phân đoạn
+## 11. Isolating at Layer 3/4 firewalls and segmentation policies
 
-Firewall giữa security zones là điểm tự nhiên để khoanh **source subnet, destination subnet, ports và direction**. Nhưng firewall chỉ thực thi trên đường traffic **thật sự đi qua nó**, và stateful policy có thể có connection tracking khác nhau.
+Firewalls between security zones are natural places to restrict **source subnets, destination subnets, ports, and directions**. However, a firewall enforces only traffic **actually passing through it**, and stateful tracking varies.
 
-### 11.1. Chọn điểm thực thi
+### 11.1. Choosing the enforcement point
 
 ~~~text
 Host A and Host B in same VLAN:
@@ -327,19 +327,19 @@ Multi-region or private link:
   Identify every policy point; no implicit central firewall guarantee.
 ~~~
 
-### 11.2. Quy tắc theo hướng
+### 11.2. Directional rules
 
-- **Ingress deny:** Chặn tài sản/người dùng truy cập host/subnet bị cô lập từ bên ngoài scope.
-- **Egress deny:** Chặn host/subnet bị nghi compromise truy cập các destinations không phê duyệt.
-- **East-west deny:** Chặn lateral movement trong vùng/các security zones.
-- **Return traffic:** Stateful firewall có thể cho phép responses của established flows theo connection tracking; stateless ACL cần return path rules chính xác.
+- **Ingress deny:** Prevents external assets/users from reaching the isolated host/subnet.
+- **Egress deny:** Stops the suspected host/subnet from reaching unapproved destinations.
+- **East–west deny:** Blocks lateral movement within/between security zones.
+- **Return traffic:** Stateful firewalls permit responses for established flows via connection tracking; stateless ACLs require explicit return-path rules.
 
-**Chặn chỉ inbound** nhưng cho toàn bộ outbound có thể không ngăn exfil. **Chặn chỉ egress ra Internet** mà để east-west vào DB không ngăn lateral movement. Mỗi threat hypothesis cần policy theo đúng hướng.
+**Blocking only inbound** while leaving outbound open fails to stop exfiltration. **Blocking only Internet egress** while leaving east–west DB access open fails to stop lateral movement. Match rule directions to each threat hypothesis.
 
-### 11.3. Mẫu intent ở firewall
+### 11.3. Firewall intent template
 
 ~~~yaml
-# Pseudocode policy intent; KHÔNG phải manifest vendor.
+# Pseudocode policy intent; NOT a vendor manifest.
 incident: IR-EXAMPLE-001
 subject:
   asset_id: app-host-423
@@ -367,35 +367,35 @@ audit:
   expiry_requires_review: true
 ~~~
 
-Đây là **policy-as-data** để thảo luận, không thể áp trực tiếp lên firewall hoặc Kubernetes. Các rule thật phải dùng **verified network objects, exact address/port definitions, security zones, route and NAT mapping, logging** tương thích product.
+This is **policy-as-data** for design review, not directly applicable to firewalls or Kubernetes. Production rules require **verified network objects, exact address/port definitions, security zones, route and NAT mappings, and logging** compatible with your product.
 
-### 11.4. Rule order, shadowing và exception creep
+### 11.4. Rule order, shadowing, and exception creep
 
-Một DENY hẹp có thể **bị shadow bởi ALLOW rộng phía trước**, hoặc route đi qua firewall khác. Một exception “ALLOW any DNS or HTTPS for investigation” có thể giữ đường exfil qua DoH/proxy. Cần kiểm tra **effective rule order, hit counters, policy optimizer/zone semantics, NAT placement, network path và allowed destination identity**. Exceptions có **owner, scope, lý do và expiry**; không giữ vô hạn sau incident.
+A narrow DENY can be **shadowed by a broader ALLOW above it**, or traffic may traverse a different firewall. An exception to "ALLOW any DNS or HTTPS for investigation" leaves exfiltration open via DoH/proxies. Inspect **effective rule order, hit counters, policy optimizer/zone semantics, NAT placement, network paths, and allowed destination identities**. Exceptions must carry an **owner, scope, rationale, and expiry**—never leave them open permanently.
 
-### 11.5. Existing connections có bị cắt ngay không?
+### 11.5. Are existing connections cut immediately?
 
-Không tự kết luận. Với stateful firewall, các **established sessions** có thể giữ state đến timeout hoặc bị flush; thay ACL ở một chiều có thể không chặn đường **asymmetric return**. Xác minh bằng các **new and existing connection tests có quyền**, policy readback, state table (theo privilege) và backend request logs. Chỉ xóa state table nếu được phép và đã đánh giá tác động vì có thể gây outage rộng.
+Never assume so. Stateful firewalls can preserve **established sessions** until timeout or flush; altering one-way ACLs may miss **asymmetric return paths**. Verify using **authorized new and existing connection tests**, policy readback, state tables (if privileged), and backend request logs. Flush state tables only when authorized and impact-assessed, as wide flushes cause outages.
 
-## 12. Khoanh vùng subnet bằng VLAN, VRF, route và ACL
+## 12. Subnet quarantine via VLANs, VRFs, routes, and ACLs
 
-Subnet containment thường có rủi ro cao hơn host isolation vì có thể ảnh hưởng cả **nhóm máy sạch, shared services và mạng điều hành**. Muốn thực hiện đúng phải hiểu **địa chỉ IP/prefix, broadcast domain, route table, VRF, policy routing và interface-level ACL**.
+Subnet containment carries higher risk than host isolation because it impacts **clean hosts, shared services, and management networks**. Execution requires understanding **IP prefixes, broadcast domains, routing tables, VRFs, policy routing, and interface ACLs**.
 
-### 12.1. Layer 2 và Layer 3 không cùng phạm vi
+### 12.1. Layer 2 and Layer 3 differ in scope
 
-| Điều khiển | Chặn được gì? | Giới hạn |
+| Control | What it blocks | Limitations |
 | --- | --- | --- |
-| **Switchport shutdown** | Toàn bộ traffic trên port đó | Nhầm uplink/trunk có thể cắt nhiều thiết bị |
-| **Quarantine VLAN** | Đổi network domain của endpoint/port | DHCP/ARP/ND/route phải đổi; alternate NIC vẫn hoạt động |
-| **Private VLAN/port isolation** | Một số host-to-host communication cùng Layer 2 | Phải xác minh topology và uplink exemptions |
-| **Interface/router ACL** | Luồng qua L3 interface/gateway | Không thấy same-VLAN traffic không qua gateway |
-| **VRF separation** | Tách routing tables/tenant domains | Route leaks, shared services và tunnels có thể nối các VRF |
-| **Internal/virtual firewall** | Chặn giữa zones/vNIC/workloads | Chỉ hữu hiệu nếu traffic thực qua enforcement point |
-| **Blackhole route** | Có thể drop traffic tới prefix tại route point | Quá rộng, không bảo vệ mọi local/east-west path |
+| **Switchport shutdown** | All traffic on that port | Mistaking an uplink/trunk cuts many devices |
+| **Quarantine VLAN** | Changes endpoint/port network domain | DHCP/ARP/ND/routes shift; alternate NICs keep working |
+| **Private VLAN/port isolation** | Specific same-Layer-2 host-to-host flows | Must verify topology and uplink exemptions |
+| **Interface/router ACL** | Flows crossing the L3 interface/gateway | Misses same-VLAN traffic bypassing the gateway |
+| **VRF separation** | Separates routing tables/tenant domains | Route leaks, shared services, and tunnels can bridge VRFs |
+| **Internal/virtual firewall** | Blocks between zones/vNICs/workloads | Effective only if traffic crosses the enforcement point |
+| **Blackhole route** | Drops traffic to a prefix at routing points | Too broad; misses local/east–west paths |
 
-**Không tự chặn ARP, ICMPv6 Neighbor Discovery hoặc DHCP toàn diện** khi cần mạng hoạt động để điều tra. Những control-plane packets hỗ trợ địa chỉ và reachability; chặn sai có thể làm toàn bộ VLAN mất kết nối và gây khó rollback.
+**Avoid blanket-blocking ARP, IPv6 Neighbor Discovery, or DHCP** when the network must stay up for investigation. Those control-plane packets maintain addressing and reachability; blocking them can sever the entire VLAN and complicate rollback.
 
-### 12.2. Đặc tả ranh giới cho subnet nghi nhiễm
+### 12.2. Boundary specification for a suspect subnet
 
 ~~~text
 Zone: incident-vlan-30
@@ -418,79 +418,79 @@ VERIFY:
   all firewall/ACL and cloud endpoints on the path
 ~~~
 
-**Địa chỉ trong ví dụ là mạng private, không phải chính sách Production.** Đừng cho phép toàn subnet tới bất kỳ Internet host chỉ để EDR nhận lệnh; phải xác định **vendor egress endpoint, proxy/NAT, certificate validation và quyền operator** phù hợp.
+**Example addresses are private, not Production policy.** Never open an entire subnet to arbitrary Internet hosts just so EDR receives commands; specify the exact **vendor egress endpoints, proxy/NAT, certificate validation, and operator permissions**.
 
-### 12.3. Asymmetric routing và multi-path
+### 12.3. Asymmetric routing and multi-path
 
-Trong mạng có ECMP, peering hoặc nhiều firewalls, **request đi firewall A nhưng response đi firewall B**; một số stateful controls sẽ không có state phù hợp. Khi cài containment:
+In networks with ECMP, peering, or multiple firewalls, **requests may cross firewall A while responses cross firewall B**; stateful controls lacking state will drop or mishandle them. When deploying containment:
 
-1. Xác định **forward and return paths** từ source và destination.
-2. Kiểm tra **pre/post NAT, policy-based routing, asymmetric network path**.
-3. Không dùng một traceroute đơn lẻ làm chứng minh mọi route/port.
-4. Xác minh traffic ở **hai phía**, và trạng thái sessions được thực thi theo vendor.
-5. Kiểm thử đường qua **DR site/secondary link/IPv6** khi có.
+1. Map **forward and return paths** from source and destination.
+2. Check **pre/post-NAT, policy-based routing, and asymmetric paths**.
+3. Do not treat a single traceroute as proof of all routes/ports.
+4. Verify traffic on **both sides** and check vendor session enforcement.
+5. Test paths across **DR sites/secondary links/IPv6** if present.
 
-### 12.4. Route leak và shared services
+### 12.4. Route leaks and shared services
 
-Một VRF quarantine vẫn có thể kết nối tới Production qua **route import/export, transit hub, shared DNS proxy, service mesh gateway, private link hoặc NAT**. Audit **route tables và permitted service-specific exceptions**, không chỉ so tên VRF. Với dịch vụ dùng chung, kiểm tra **reverse access** để không biến remediation service thành đường quay lại mạng khác.
+A quarantine VRF may still reach Production via **route import/export, transit hubs, shared DNS proxies, service mesh gateways, private links, or NAT**. Audit **route tables and permitted service-specific exceptions** rather than relying on VRF names. For shared services, check **reverse access** so a remediation server does not become a bridge back into other networks.
 
-### 12.5. Khôi phục không chỉ thay VLAN về cũ
+### 12.5. Recovery takes more than restoring the old VLAN
 
-Sau quarantine, endpoint có thể giữ **DHCP lease, DNS cache, application connection pools hoặc stale routes**. Phục hồi phải xác minh **IP assignment, gateway, DNS, NAC role, L3/L4 policies, service identity và app health**. Không để một máy đã được gỡ quarantine khỏi NAC nhưng **vẫn thuộc nhóm deny trên firewall** làm sự cố giả.
+Post-quarantine, endpoints may retain stale **DHCP leases, DNS caches, connection pools, or stale routes**. Recovery must check **IP assignment, gateway, DNS, NAC role, L3/L4 policies, service identity, and app health**. Do not leave a host released from NAC quarantine **still stuck in a firewall deny group**, creating a phantom outage.
 
-## 13. Cloud VPC/VNet: security group, NACL và network firewall
+## 13. Cloud VPC/VNet: security groups, NACLs, and network firewalls
 
-Nền tảng cloud thường phân tách **security policy gắn NIC/instance** với **subnet/network-level ACL**, route, transit/peering và cloud firewall. Các tên và behavior cụ thể phụ thuộc AWS/Azure/GCP/provider.
+Cloud platforms separate **NIC/instance-attached security policies** from **subnet/network ACLs**, routes, transit/peering, and cloud firewalls. Exact names and behaviors depend on AWS/Azure/GCP/provider specifics.
 
-### 13.1. Những ranh giới tiêu biểu
+### 13.1. Typical cloud boundaries
 
-| Cấp | Điểm kiểm soát | Điều cần xác minh |
+| Tier | Control point | What to verify |
 | --- | --- | --- |
 | Instance/ENI/VM | Security group/NSG, host firewall | Shared rule objects, multiple interfaces, priority/default policies |
 | Subnet | NACL/NSG/subnet policy | Stateful vs stateless, bidirectional return ports |
-| VPC/VNet | Network firewall, route tables, peering/transit | Bypass via private endpoints, NAT, alternate routes |
+| VPC/VNet | Network firewall, route tables, peering/transit | Bypasses via private endpoints, NAT, alternate routes |
 | Organization/project | Cloud IAM and security policy | Cross-account resource/API permissions |
-| Storage/API control plane | Bucket/resource policy, identity grants | Network deny không vô hiệu token đã sao chép |
-| DNS/metadata endpoints | Private resolver/identity metadata access | Provider routing và service endpoints đặc thù |
+| Storage/API control plane | Bucket/resource policy, identity grants | Network deny does not invalidate copied tokens |
+| DNS/metadata endpoints | Private resolver/identity metadata access | Provider-specific routing and service endpoints |
 
-### 13.2. Stateful security groups và stateless NACL (không khái quát sai provider)
+### 13.2. Stateful security groups vs stateless NACLs (do not overgeneralize across providers)
 
-Trong **AWS VPC**, security groups được mô tả là **stateful** còn network ACL là **stateless**. Vì vậy NACL cần tính **return path/ephemeral ports**; SG xử lý response theo connection tracking với quy tắc cụ thể. Nhưng không suy **Azure NSG, GCP VPC firewall và các cloud khác** dùng chính xác cùng object semantics, rule order hoặc hỗ trợ deny như nhau.
+In **AWS VPC**, security groups are **stateful** while network ACLs are **stateless**. Thus NACLs require **return-path/ephemeral port** rules, whereas SGs track responses per connection rules. However, do not assume **Azure NSGs, GCP VPC firewalls, and other clouds** use identical object semantics, rule ordering, or deny support.
 
-### 13.3. Cloud SG không nên sửa shared group bừa bãi
+### 13.3. Do not blindly edit shared cloud SGs
 
-Nếu SG tên **app-prod-shared** gắn cho 200 instances, sửa SG thành DENY/outbound zero có thể gây outage 200 instances. Với một instance nghi nhiễm, đánh giá **dedicated quarantine policy/SG** áp cho đúng attachment sau khi xét rules/defaults; kiểm tra **tất cả ENIs và security groups áp dụng cùng lúc**.
+If a security group named **app-prod-shared** attaches to 200 instances, switching its outbound to DENY causes an outage across all 200 instances. For one suspect instance, apply a **dedicated quarantine policy/SG** solely to that attachment after checking rules/defaults; audit **all attached ENIs and security groups simultaneously**.
 
-### 13.4. Cô lập subnet cloud có thể ảnh hưởng managed services
+### 13.4. Cloud subnet isolation can disrupt managed services
 
-Database subnet hoặc application subnet có thể chứa **managed DB, load balancer interfaces, node endpoints, private DNS resolver và storage interface endpoints**. Một NACL phủ toàn subnet có thể làm **quorum/replication/control-plane connections** thất bại. Phải inventory **provider-managed ENIs, dependencies và failover paths** trước khi áp.
+Database or application subnets may host **managed DBs, load balancer interfaces, node endpoints, private DNS resolvers, and storage interface endpoints**. A subnet-wide NACL can break **quorum/replication/control-plane connections**. Inventory **provider-managed ENIs, dependencies, and failover paths** before applying.
 
-### 13.5. Cloud network containment khác IAM containment
+### 13.5. Cloud network containment differs from IAM containment
 
-Một EC2/VM/Pod đã lấy temporary cloud credentials có thể bị xóa/chặn network nhưng token vẫn còn dùng được từ nơi khác. Cần **revoke/deny account/session role theo provider, thu hẹp trust, kiểm tra CloudTrail/audit/object access**. Tương tự, xóa public IP không tự loại bỏ quyền dùng cloud API.
+An EC2/VM/Pod holding temporary cloud credentials can have its network severed while its stolen token keeps working elsewhere. **Revoke/deny account/session roles per provider mechanics, narrow trust policies, and audit CloudTrail/object accesses**. Similarly, removing a public IP does not revoke cloud API permissions.
 
-### 13.6. Multi-account/region
+### 13.6. Multi-account / multi-region
 
-Traffic có thể đi qua **transit gateways, peering, service endpoints, inter-region networks hoặc shared egress**. Một rule chỉ trong region A không bảo vệ route ở region B. Kiểm tra **cloud account/project owner, policy replication và failover tests**, tránh cắt toàn bộ transit shared cho nhiều tenants khi chỉ một subnet affected.
+Traffic may cross **transit gateways, peering, service endpoints, inter-region links, or shared egress**. A rule in Region A does not protect routes in Region B. Check **cloud account/project owners, policy replication, and failover tests**, avoiding severing multi-tenant transit hubs when only one subnet is affected.
 
-## 14. Kubernetes: Pod, namespace, node và CNI isolation
+## 14. Kubernetes: Pod, namespace, node, and CNI isolation
 
-Kubernetes Pod có IP riêng trong nhiều CNI implementations; nhưng **Pod IP có thể thay đổi**, nhiều containers trong Pod dùng chung network namespace, node có nhiều workloads và có các đường **hostNetwork/metadata/sidecar** cần xem riêng.
+Kubernetes Pods receive individual IPs in many CNI implementations; however, **Pod IPs are ephemeral**, containers within a Pod share a network namespace, nodes host multiple workloads, and **hostNetwork/metadata/sidecar** paths require separate handling.
 
-### 14.1. Chọn đơn vị containment
+### 14.1. Choosing the containment unit
 
-| Target | Có thể làm | Cảnh báo |
+| Target | Possible actions | Warnings |
 | --- | --- | --- |
-| Một Pod | Selector/identity-based ingress/egress policy hoặc CNI host-specific action | Label bị sửa, IP reuse, proxy bypass, CNI enforcement |
-| Một Deployment | Scale/quarantine replicas, rollout clean version, tighten service identity | Kéo tất cả replicas sạch vào outage nếu không cần |
-| Một namespace | Default-deny và exact allowed flows | DNS, control sidecars, multi-tenant workloads, ops impact |
-| Một node | Cordon/taint/drain và network quarantine theo incident plan | **Cordon/drain không phải network isolation**, volumes/quorum; attacker trên node root có thể xem nhiều Pods |
-| Cluster/zone | Security control tại CNI/cloud firewall/VPC | Blast radius rất lớn, cần IC/owner approval |
-| Service mesh | Inbound peer identity DENY, egress restrictions | L7/mTLS policy chỉ ở proxy/data path không bị bypass |
+| One Pod | Selector/identity-based ingress/egress policy or CNI host-specific action | Mutable labels, IP reuse, proxy bypass, CNI enforcement |
+| One Deployment | Scale/quarantine replicas, roll out clean version, tighten service identity | Unnecessarily pulls clean replicas into outage |
+| One namespace | Default-deny plus explicit allowed flows | DNS, control sidecars, multi-tenant workloads, ops impact |
+| One node | Cordon/taint/drain plus network quarantine per incident plan | **Cordon/drain is not network isolation**; volumes/quorum; node root exposes all Pods |
+| Cluster/zone | CNI/cloud firewall/VPC controls | Massive blast radius; requires IC/owner approval |
+| Service mesh | Deny inbound peer identity, restrict egress | L7/mTLS policy works only if proxy/datapath is not bypassed |
 
-### 14.2. NetworkPolicy minh họa cho namespace cô lập
+### 14.2. Illustrative NetworkPolicy for an isolated namespace
 
-Một ví dụ **Kubernetes NetworkPolicy ingress + egress default deny** cho các Pods trong namespace **incident-quarantine**; nó chỉ phát huy tác dụng nếu **CNI hỗ trợ NetworkPolicy và namespace thật có scope phù hợp**.
+An example **Kubernetes NetworkPolicy ingress + egress default deny** for Pods in the **incident-quarantine** namespace; it takes effect only if the **CNI supports NetworkPolicy and the real namespace is scoped appropriately**.
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -505,156 +505,156 @@ spec:
     - Egress
 ~~~
 
-**Đây không phải hướng dẫn đặt trực tiếp lên namespace Production hiện có.** Nó có thể cắt toàn bộ service traffic, DNS, identity/monitoring và proxy control plane. Chỉ dùng trong lab hoặc namespace quarantine được thiết kế sẵn với approved exceptions và quy trình kiểm thử. Nếu muốn quarantine **một Pod**, phải tạo selector **đủ ổn định** và hiểu labels/Pod replacements; không đổi nhãn tùy ý để làm mất nhận dạng tài sản.
+**Do not apply this blindly to an existing Production namespace.** It can sever all service traffic, DNS, identity/monitoring, and proxy control planes. Use it only in a lab or a pre-designed quarantine namespace with approved exceptions and test validation. To quarantine **one Pod**, use **stable selectors** and account for labels/Pod replacements; never randomly mutate labels and break asset tracking.
 
-### 14.3. Cảnh báo về union semantics của NetworkPolicy
+### 14.3. Warning on NetworkPolicy union semantics
 
-Trong Kubernetes NetworkPolicy chuẩn, nhiều policies cho phép traffic có thể **cộng dồn theo kiểu additive**; một default-deny không tự thắng mọi rule ALLOW khác đang chọn cùng Pods. Không thể dùng một policy riêng rồi mặc định nó **override** một allow-all hiện có. Cần kiểm tra **effective allowed flows**, policies khác, **CNI-specific deny constructs nếu hỗ trợ**, và point enforcement.
+In standard Kubernetes NetworkPolicy, multiple policies permitting traffic combine **additively**; a default-deny policy does not override another existing ALLOW rule selecting the same Pods. Never assume adding a deny-intended policy blocks traffic permitted by an existing allow-all. Check **effective allowed flows**, sibling policies, **CNI-specific deny constructs if supported**, and actual enforcement.
 
-### 14.4. DNS và service mesh trong quarantine
+### 14.4. DNS and service meshes in quarantine
 
-Nhiều Pods cần DNS, service mesh CA/xDS/SDS, observability hoặc secrets broker. Nếu policy quá chặt, Pod có thể:
+Pods typically require DNS, service mesh CA/xDS/SDS, observability, or secret brokers. If overly restrictive, Pods may:
 
-- Không resolve service names.
-- Không gia hạn mTLS certificate hoặc nhận proxy config.
-- Không gửi logs/metrics tới SIEM.
-- Không hoàn thành app readiness, khiến Kubernetes thay thế liên tục.
+- Fail to resolve service names.
+- Fail to renew mTLS certificates or fetch proxy configs.
+- Stop sending logs/metrics to SIEM.
+- Fail readiness probes, triggering continuous Kubernetes replacement.
 
-Nếu những đường này là exception cần thiết, hãy **ALLOW đúng namespace/pods/ports/destination** đã xác minh; đừng mở rộng egress toàn bộ chỉ vì DNS/CA không hoạt động. Với **NodeLocal DNSCache, hostNetwork proxies hoặc CNI-specific datapath**, selectors và semantics có thể khác mẫu thông thường.
+If those paths are required exceptions, **ALLOW only verified namespaces/pods/ports/destinations** rather than opening unrestricted egress. For **NodeLocal DNSCache, hostNetwork proxies, or CNI-specific datapaths**, selectors and semantics may differ from standard patterns.
 
-### 14.5. Cordon và drain không thay containment
+### 14.5. Cordon and drain do not replace containment
 
-**kubectl cordon** chủ yếu ngăn scheduling Pod mới, không ngắt network của Pods đang chạy. **kubectl drain** di chuyển/evict workloads theo khả năng, có thể khiến compromised workload **chạy lại trên node sạch** hoặc làm ảnh hưởng stateful services nếu chưa có admission/isolation plan. Khi nghi **node compromised**, cần cô lập node ở **network/hypervisor/cloud layer**, bảo vệ evidence, rồi quyết định rebuild và xử lý workloads.
+**`kubectl cordon`** mainly prevents scheduling new Pods; it does not cut networking for running Pods. **`kubectl drain`** evicts/moves workloads, which can cause a compromised workload to **respawn on a clean node** or disrupt stateful services lacking an isolation/admission plan. When **node compromise** is suspected, isolate the node at the **network/hypervisor/cloud layer**, preserve evidence, and then plan rebuilds and workload handling.
 
-### 14.6. Runtime compromise và identities
+### 14.6. Runtime compromise and identities
 
-Nếu app Pod bị RCE, attacker có thể sử dụng **ServiceAccount token, cloud workload identity hoặc mTLS session** đã có. NetworkPolicy chỉ giảm reachability; IAM/RBAC/mesh resource authorization vẫn cần review và revoke. Không để compromised Pod truy cập **Kubernetes API, metadata identity service, runtime socket hoặc shared volumes** ngoài chức năng.
+If an app Pod suffers RCE, the attacker can abuse its **ServiceAccount token, cloud workload identity, or active mTLS session**. NetworkPolicy limits only reachability; IAM/RBAC/mesh authorization still requires audit and revocation. Ensure compromised Pods cannot reach the **Kubernetes API, metadata identity service, runtime socket, or shared volumes** outside their function.
 
-## 15. VPN, ZTNA, remote access và mạng người dùng
+## 15. VPN, ZTNA, remote access, and user networks
 
-Một máy đang có **VPN tunnel hoặc ZTNA app session** có thể tiếp tục dùng credential từ các network paths khác sau khi bị cô lập trên LAN. Để containment đạt hiệu lực:
+A host holding a **VPN tunnel or ZTNA app session** can keep abusing credentials over other network paths even after LAN quarantine. Effective containment requires:
 
-1. Xác định user/device identity và **active VPN/ZTNA sessions**.
-2. Revoke/disconnect sessions theo cơ chế sản phẩm, không chỉ chặn một physical interface.
-3. Kiểm tra **split tunnel, DNS resolution, remote desktop/bastion, client proxy**.
-4. Hạn chế quyền tới **resource/app cụ thể**, không cho người dùng broad subnet access mặc định.
-5. Đối chiếu **IdP account status, MFA, device posture, JIT/PAM grants và cloud login sessions**.
-6. Kiểm tra **server-side revocation** khi token có thể được dùng ngoài gateway.
+1. Identifying user/device identity and **active VPN/ZTNA sessions**.
+2. Revoking/disconnecting sessions via product mechanisms, not just blocking one physical interface.
+3. Checking **split tunnels, DNS resolution, remote desktop/bastions, and client proxies**.
+4. Restricting access to **specific resources/apps**, avoiding broad default subnet access.
+5. Correlating **IdP account status, MFA, device posture, JIT/PAM grants, and cloud logins**.
+6. Checking **server-side revocation** when tokens work outside the gateway.
 
-### 15.1. VPN disconnect chưa chắc cắt phiên ứng dụng
+### 15.1. Disconnecting VPN does not always end app sessions
 
-Một backend sử dụng **JWT/self-contained token** có thể tiếp tục chấp nhận token đã cấp qua một API public khác, dù VPN tunnel đã bị ngắt. Với long-lived **SSH/RDP/gRPC/WebSocket** cần thiết kế **active-session disconnect/recheck** ở broker/app/server, không suy network route change hủy mọi quyền.
+A backend accepting **JWT/self-contained tokens** may honor an already-issued token over another public API even after the VPN drops. Long-lived **SSH/RDP/gRPC/WebSocket** sessions require **active-session disconnect/recheck** at the broker/app/server—do not assume network route changes cancel all privileges.
 
-### 15.2. Không cô lập cả subnet remote users theo một account nghi nhiễm
+### 15.2. Do not quarantine an entire remote-user subnet for one suspect account
 
-Đằng sau một corporate NAT hoặc carrier NAT có thể có nhiều users; một IP bên ngoài không đủ định danh account. Ưu tiên cô lập **device identity, user session, credential và resource access**, dùng IP/ASN như tín hiệu phụ. Nếu risk chưa rõ, giám sát thêm để tránh gây outage nhiều người không liên quan.
+Behind corporate NAT or carrier-grade NAT sit many users; an external IP cannot identify one account. Isolate by **device identity, user session, credential, and resource access**, treating IP/ASN as secondary signals. If risk is uncertain, monitor further rather than disrupting unrelated users.
 
-### 15.3. Wireless và IoT/OT
+### 15.3. Wireless and IoT/OT
 
-Thiết bị Wi-Fi, IoT hoặc OT có thể không chạy EDR. Có thể dùng **SSID/VLAN/NAC role/firewall policy** để quarantine, nhưng với **OT/ICS, thiết bị y tế hoặc mạng an toàn vật lý**, việc chặn packet hoặc reboot có thể gây tác động vật lý. Phải phối hợp **operator, safety owner, maintenance window và vendor guidance**; không triển khai lệnh mạng chủ động theo runbook IT thông thường nếu chưa được phê duyệt.
+Wi-Fi, IoT, or OT gear often cannot run EDR. Use **SSID/VLAN/NAC role/firewall policies** for quarantine, yet for **OT/ICS, medical equipment, or physical-safety networks**, dropping packets or rebooting can cause physical harm. Coordinate with **operators, safety owners, maintenance windows, and vendor guidance**; never run standard IT network commands without approval.
 
-## 16. IPv4, IPv6, DNS, NAT và đường bypass
+## 16. IPv4, IPv6, DNS, NAT, and bypass paths
 
-### 16.1. IPv6 là một phần của phạm vi containment
+### 16.1. IPv6 is part of the containment scope
 
-Nếu host bị block theo IPv4 nhưng vẫn có **global IPv6 address hoặc tunnel**, nó có thể kết nối ra ngoài theo IPv6. Kiểm tra:
+If a host is blocked on IPv4 yet holds a **global IPv6 address or tunnel**, it can still reach outside over IPv6. Verify:
 
-- IPv6 enablement, address scope, default route, neighbor discovery.
-- Firewall/SG/NACL/CNI policy hỗ trợ IPv6 hay không.
-- DNS **A và AAAA** records, ứng dụng **Happy Eyeballs** hoặc fallback.
-- IPv6 overlay/transition tunnels theo topology nếu được dùng.
+- IPv6 enablement, address scope, default routes, neighbor discovery.
+- Whether firewall/SG/NACL/CNI policies enforce IPv6.
+- DNS **A and AAAA** records, application **Happy Eyeballs** fallback behavior.
+- IPv6 overlay/transition tunnels if present in topology.
 
-**Không tự tắt IPv6 trên toàn mạng** để chữa một incident vì có thể hỏng dịch vụ, discovery và routing; thay vào đó xác minh và áp **equivalent policy coverage** cho IP families cần bảo vệ.
+**Do not disable IPv6 network-wide** to solve one incident, as it can break services, discovery, and routing; instead apply **equivalent policy coverage** across all protected IP families.
 
-### 16.2. NAT và proxy attribution
+### 16.2. NAT and proxy attribution
 
-Một egress NAT public IP có thể đại diện nhiều hosts. Muốn chặn riêng compromised host, cần map **pre-NAT source, source port, destination tuple, session time, ENI/pod/host identity**. Chặn **public egress IP của NAT** tại Internet có thể ảnh hưởng toàn bộ organization và không chặn **internal lateral traffic**.
+One public egress NAT IP can mask many hosts. To block a single compromised host, correlate **pre-NAT source, source port, destination tuple, session timestamp, and ENI/pod/host identity**. Blocking the **NAT's public egress IP** externally impacts the whole organization and fails to stop **internal lateral traffic**.
 
-### 16.3. DNS không phải access control
+### 16.3. DNS is not an access control
 
-Xóa DNS record của host nghi nhiễm hoặc sinkhole một domain có thể giúp giảm một số đường liên lạc, nhưng attacker có thể gọi **direct IP, cached address, alternate resolver, DoH/DoT hoặc private link**. DNS-based controls cần kết hợp network deny, application identity và egress restriction. Không dùng “domain không resolve” làm bằng chứng mọi hoạt động đã chấm dứt.
+Deleting a suspect host's DNS record or sinkholing a domain curbs some connections, yet attackers can call **direct IPs, cached addresses, alternate resolvers, DoH/DoT, or private links**. Pair DNS controls with network denies, application identity, and egress restrictions. Never use "domain no longer resolves" as proof activity ceased.
 
-### 16.4. Loopback, link-local và metadata
+### 16.4. Loopback, link-local, and metadata
 
-Lệnh block subnet ở router không chặn traffic **localhost** và có thể không chặn **link-local/metadata service** tùy provider/CNI. Nếu attacker chiếm app process, nó có thể sử dụng các **local credentials, Unix sockets hoặc cloud instance metadata** còn được phép. Đánh giá riêng **host/process isolation và IAM**.
+Router subnet blocks do not stop **localhost** traffic and may miss **link-local/metadata services** depending on provider/CNI. If an attacker compromises an app process, it can still exploit permitted **local credentials, Unix sockets, or cloud instance metadata**. Assess **host/process isolation and IAM** separately.
 
 ### 16.5. Alternate paths
 
-Những đường cần kiểm tra theo kiến trúc:
+Paths to inspect by architecture:
 
-| Alternate path | Vì sao rule có thể bỏ sót? | Biện pháp |
+| Alternate path | Why rules may miss it | Mitigation |
 | --- | --- | --- |
-| Secondary Ethernet/Wi-Fi | Interface không thuộc VLAN/ACL bị chặn | Device/port inventory, EDR/NAC across interfaces |
-| VPN/split tunnel | Traffic tunneled ra điểm khác | Session revoke, tunnel/egress policy |
-| Cloud private endpoint | Không qua Internet egress firewall | Private endpoint/resource policy và route review |
-| Same-subnet L2 | Không đi qua router ACL | Switch/host/distributed firewall |
-| IPv6 | Chỉ có IPv4 deny | Equivalent IPv6 rules + test |
-| Service mesh passthrough | Proxy authZ chỉ áp khi traffic đi qua proxy | CNI/network enforcement + app auth |
-| OOB/storage/backup | Separate NIC/VLAN không nằm security zone | Owner-reviewed dedicated network policy |
-| Public API token use elsewhere | Credential đã bị copy khỏi host | IAM/resource-side revoke |
+| Secondary Ethernet/Wi-Fi | Interface outside blocked VLAN/ACL | Device/port inventory, multi-interface EDR/NAC |
+| VPN/split tunnel | Traffic tunnels out elsewhere | Session revocation, tunnel/egress policy |
+| Cloud private endpoint | Bypasses Internet egress firewall | Private endpoint/resource policy and route review |
+| Same-subnet L2 | Bypasses router ACLs | Switch/host/distributed firewalls |
+| IPv6 | IPv4-only deny rules | Equivalent IPv6 rules + tests |
+| Service mesh passthrough | Proxy authZ applies only to proxied traffic | CNI/network enforcement + app auth |
+| OOB/storage/backup | Separate NIC/VLAN outside security zone | Owner-reviewed dedicated network policy |
+| Public API token reuse elsewhere | Copied credential used off-host | IAM/resource-side revocation |
 
-## 17. Dịch vụ thiết yếu và ngoại lệ tối thiểu khi quarantine
+## 17. Essential services and minimal exceptions during quarantine
 
-Một host đã bị cô lập có thể cần **kênh điều tra và phục hồi**, nhưng mỗi exception đều là một **đường traffic attacker có khả năng lạm dụng** nếu host còn compromised.
+An isolated host may require **investigation and recovery channels**, yet every exception creates a **potential abuse path** while the host remains compromised.
 
-### 17.1. Những phụ thuộc thường phải đánh giá
+### 17.1. Dependencies commonly requiring evaluation
 
-| Dịch vụ | Tại sao có thể cần | Rủi ro mở exception rộng |
+| Service | Why it may be needed | Risk of broad exceptions |
 | --- | --- | --- |
-| **EDR management** | Nhận lệnh, giữ telemetry, lấy evidence | Cấp arbitrary outbound HTTPS |
-| **Secure DFIR collector** | Gửi forensic metadata/triage | Exfiltration qua collector path nếu upload không kiểm soát |
-| **DNS** | Resolve approved remediation endpoints | DNS tunneling/alternate resolver |
-| **NTP** | Giữ timestamp/crypto validity | Không cần thiết nếu chỉ open ngắn và time sync đã ổn |
-| **IdP/AD/Kerberos** | Một số workflows điều tra cần auth | Compromised host tiếp tục thử credential abuse |
-| **KMS/secrets manager** | Một số ứng dụng cần key để chạy | Host compromised tiếp tục lấy secrets |
-| **Log collector/SIEM** | Bảo toàn operational visibility | Log injection hoặc raw secret leakage |
-| **Package/patch repository** | Remediation có kiểm soát | Arbitrary downloads/updates từ Internet |
-| **Database/storage quorum** | Tránh hỏng cluster/stateful apps | Cho attacker tiếp tục tới dữ liệu nhạy cảm |
-| **Cloud metadata/control API** | Agent/provider operations | Temporary credential issuance có thể bị lạm dụng |
+| **EDR management** | Receive commands, retain telemetry, gather evidence | Opening arbitrary outbound HTTPS |
+| **Secure DFIR collector** | Transfer forensic metadata/triage data | Exfiltration over collector path if uploads are uncontrolled |
+| **DNS** | Resolve approved remediation endpoints | DNS tunneling/alternate resolvers |
+| **NTP** | Preserve timestamp/crypto validity | Unnecessary if window is brief and clock sync is stable |
+| **IdP/AD/Kerberos** | Certain investigative workflows require auth | Compromised host continues credential abuse |
+| **KMS/secrets manager** | Apps needing keys to function | Compromised host keeps fetching secrets |
+| **Log collector/SIEM** | Maintain operational visibility | Log injection or raw secret leakage |
+| **Package/patch repository** | Controlled remediation | Arbitrary downloads/updates from Internet |
+| **Database/storage quorum** | Prevent cluster/stateful app corruption | Attacker retains path to sensitive data |
+| **Cloud metadata/control API** | Agent/provider operations | Temporary credential issuance may be abused |
 
-### 17.2. Quy tắc cấp ngoại lệ
+### 17.2. Rules for granting exceptions
 
-1. Chỉ rõ **source asset, destination identity/address, protocol, port, direction và time window**.
-2. Nêu **business/DFIR reason**, người phê duyệt và biện pháp kiểm soát phía nhận.
-3. Cho phép **đường quản trị được bảo vệ** thay vì arbitrary remote shell.
-4. Kiểm tra **DNS/proxy chain**: ALLOW tới proxy không được biến thành truy cập Internet không giới hạn.
-5. Ghi logs cho **ALLOW và DENY** ở mức cần thiết, bảo vệ metadata/PII.
-6. **Expire/review** ngoại lệ khi evidence đã thu hoặc host chuyển sang recovery.
+1. Specify **source asset, destination identity/address, protocol, port, direction, and time window**.
+2. Document **business/DFIR rationale**, approver, and receiving-side safeguards.
+3. Permit **hardened administrative paths** instead of arbitrary remote shells.
+4. Check **DNS/proxy chains**: ALLOW to a proxy must not grant unrestricted Internet access.
+5. Log **ALLOW and DENY** appropriately while protecting metadata/PII.
+6. **Expire/review** exceptions once evidence is collected or the host enters recovery.
 
-### 17.3. Không dùng ngoại lệ “chữa cháy” để duy trì credential nguy hiểm
+### 17.3. Never use "band-aid" exceptions to preserve dangerous credentials
 
-Nếu máy bị nghi compromise vẫn cần access tới **Production database secrets**, giải pháp an toàn thường là **failover workload sạch** hoặc **read-only/controlled remediation path**, không tiếp tục cho máy đó sử dụng quyền cũ. App owner và incident commander phải đánh giá **data integrity và availability**.
+If a suspected host still needs **Production database secrets**, safer options are **failing over to a clean workload** or using a **read-only/controlled remediation path**—not letting the suspect host retain old privileges. App owners and the incident commander must weigh **data integrity and availability**.
 
-## 18. Policy matrix: xác định DENY, ALLOW và trạng thái UNKNOWN
+## 18. Policy matrix: defining DENY, ALLOW, and UNKNOWN states
 
-Mỗi quyết định containment cần một **bảng luồng cụ thể**, không chỉ ghi “isolate subnet A”. Bảng này giúp kỹ sư networking chuyển sang cấu hình đúng điểm enforcement, app owner dự đoán tác động, SOC kiểm chứng và IC quyết định khi phải đánh đổi.
+Every containment decision needs a **concrete flow table**, not just "isolate subnet A." This enables network engineers to configure exact enforcement points, app owners to gauge impact, SOC to verify, and ICs to weigh trade-offs.
 
-### 18.1. Ví dụ ứng dụng thanh toán
+### 18.1. Payment application example
 
-Giả định một host ở subnet ứng dụng nghi bị compromise; replicas sạch đã được kiểm tra và vẫn vận hành. Bảng minh họa:
+Suppose an app-subnet host is suspected compromised while clean replicas are verified and running. Illustrative table:
 
-| Source | Destination | Protocol / port | Mong muốn | Lý do |
+| Source | Destination | Protocol / port | Desired verdict | Rationale |
 | --- | --- | --- | --- | --- |
-| Suspected host | Production DB | TCP/DB port phù hợp | **DENY** | Giới hạn đường đọc dữ liệu nhạy cảm |
-| Suspected host | Internal app/admin subnets | Any ngoài ngoại lệ | **DENY** | Chặn lateral movement |
-| Suspected host | Unapproved Internet destinations | Any | **DENY** | Hạn chế exfil |
-| Suspected host | Approved EDR management | TLS/verified endpoint | **ALLOW có điều kiện** | Giữ kênh điều tra nếu cần |
-| Authorized IR jump host | Suspected host DFIR service | Specific secured port | **ALLOW có điều kiện** | Điều tra có kiểm toán |
-| Clean app replica | Production DB | Approved service port | **ALLOW** | Duy trì dịch vụ hợp lệ |
-| Dev subnet | Production DB | Any | **DENY** | Giữ segmentation bình thường |
-| Unknown source | Quarantined host | Any | **DENY** | Giảm đường truy cập mới |
-| Suspected host | Cloud identity/metadata | Theo policy | **REVIEW/DENY nếu không cần** | Ngăn lấy temporary credentials |
-| Any | Unmapped alternate path | Unknown | **UNKNOWN** | Cần bổ sung evidence, không coi là DENY |
+| Suspected host | Production DB | Appropriate TCP/DB port | **DENY** | Restrict path to sensitive data |
+| Suspected host | Internal app/admin subnets | Any outside exceptions | **DENY** | Stop lateral movement |
+| Suspected host | Unapproved Internet destinations | Any | **DENY** | Curb exfiltration |
+| Suspected host | Approved EDR management | TLS/verified endpoint | **Conditional ALLOW** | Keep investigation channel if needed |
+| Authorized IR jump host | Suspected host DFIR service | Specific secured port | **Conditional ALLOW** | Audited investigation |
+| Clean app replica | Production DB | Approved service port | **ALLOW** | Preserve legitimate service |
+| Dev subnet | Production DB | Any | **DENY** | Maintain normal segmentation |
+| Unknown source | Quarantined host | Any | **DENY** | Reduce new inbound paths |
+| Suspected host | Cloud identity/metadata | Per policy | **REVIEW/DENY if unneeded** | Prevent temporary credential theft |
+| Any | Unmapped alternate path | Unknown | **UNKNOWN** | Gather evidence; never assume DENY |
 
-**Không suy các tên “DB port”, “EDR TLS” hay “IR service” thành port/vendor cụ thể** khi chưa xác minh. Một port số đúng không đủ nếu **đích là một shared proxy** có thể forward đến nơi khác.
+**Do not substitute specific ports/vendors for labels like "DB port," "EDR TLS," or "IR service"** without verification. Even an exact port number fails if the **target is a shared proxy** forwarding elsewhere.
 
-### 18.2. Rule theo identity hay theo địa chỉ?
+### 18.2. Identity-based vs address-based rules
 
-Với máy trạm có IP động, security control có thể dùng **EDR device ID hoặc 802.1X identity**, đáng tin hơn IP snapshot. Với Kubernetes, dùng **workload namespace/ServiceAccount/Pod identity** khi CNI hỗ trợ. Với cloud, có thể dùng **instance/ENI SG**. Dù dùng identity, vẫn cần kiểm chứng **scope và enforcement**: một nhãn workload bị attacker có quyền chỉnh có thể khiến policy không còn chọn đúng Pod.
+For workstations with dynamic IPs, **EDR device IDs or 802.1X identities** are more reliable than IP snapshots. In Kubernetes, use **workload namespace/ServiceAccount/Pod identity** when CNI-supported. In the cloud, use **instance/ENI SGs**. Even with identity-based rules, verify **scope and enforcement**: an attacker able to alter workload labels can evade label-based policies.
 
-### 18.3. Deny intent không được coi là kết quả
+### 18.3. Deny intent is not an outcome
 
-Một firewall change ticket có thể ghi **DENY** nhưng policy bị shadow, route đi đường khác, CNI không hỗ trợ hoặc một flow đã established tiếp tục. Ghi riêng:
+A firewall change ticket may state **DENY**, yet the rule may be shadowed, bypassed by routing, unsupported by the CNI, or leave established flows intact. Track separately:
 
 ~~~text
 CONTROL INTENT:       DENY host-423 -> Prod DB
@@ -667,16 +667,16 @@ ALTERNATE PATH TEST:  IPv6/NAT/other NIC, if applicable
 BUSINESS ALLOW:       clean-app -> DB verified
 ~~~
 
-Các timestamp là **minh họa**, không phải SLA chuẩn.
+Timestamps are **illustrative**, not standard SLAs.
 
-## 19. Kiểm chứng containment trên data plane
+## 19. Verifying containment on the data plane
 
-### 19.1. Bốn lớp kiểm chứng
+### 19.1. Four verification layers
 
-1. **Control plane:** Rule/role đã được hệ thống chấp nhận, đúng object/identity/scope/version.
-2. **Data plane:** Packet/connection qua enforcement point bị DENY theo semantics, counters/logs phù hợp.
-3. **Destination/server:** Đích không nhận unauthorized request/operation; logs không có thành công sau cutoff.
-4. **Business:** Tài sản sạch/luồng thiết yếu vẫn hoạt động trong SLO, không có collateral damage ngoài phê duyệt.
+1. **Control plane:** Rule/role accepted by the system with right object/identity/scope/version.
+2. **Data plane:** Packets/connections crossing the enforcement point are DENIED per semantics, matching counters/logs.
+3. **Destination/server:** Target receives no unauthorized requests/operations; logs show zero successes post-cutoff.
+4. **Business:** Clean assets/essential flows remain within SLO without unapproved collateral damage.
 
 ~~~mermaid
 flowchart LR
@@ -687,25 +687,25 @@ flowchart LR
     E --> F["Evidence + confidence + remaining gaps"]
 ~~~
 
-### 19.2. Bảng kiểm thử kết nối
+### 19.2. Connectivity test table
 
-| Test | Kỳ vọng | Nơi ghi bằng chứng |
+| Test | Expected | Where to capture evidence |
 | --- | --- | --- |
-| New TCP connection từ suspected host tới DB | DENY | SG/firewall/CNI/endpoint logs, DB access audit |
-| Established DB session từ trước change | Terminate/restrict theo incident policy | Stateful connection table, DB logs, session metrics |
-| East-west sang host cùng VLAN | DENY | Switch/distributed firewall/host sensor |
-| External HTTPS tới unapproved destination | DENY | Egress firewall/NAT/flow logs |
-| IPv6 peer/Internet path | DENY tương đương nếu mạng dùng IPv6 | IPv6 firewall/flow records |
-| EDR management từ isolated host | ALLOW nếu exception được duyệt | Agent heartbeat + verified endpoint connection |
-| Authorized forensic jump access | ALLOW đúng source/method/time | Bastion/PEP/audit logs |
-| Clean app replica tới DB | ALLOW | App SLI và DB authenticated access |
-| Unsupported/unknown protocol/route | UNKNOWN cần kiểm tra hoặc DENY theo policy | Coverage inventory và logs |
+| New TCP connection from suspected host to DB | DENY | SG/firewall/CNI/endpoint logs, DB access audit |
+| Pre-change established DB session | Terminated/restricted per incident policy | Stateful connection table, DB logs, session metrics |
+| East–west to same-VLAN host | DENY | Switch/distributed firewall/host sensor |
+| External HTTPS to unapproved destination | DENY | Egress firewall/NAT/flow logs |
+| IPv6 peer/Internet path | Equivalent DENY if IPv6 enabled | IPv6 firewall/flow records |
+| EDR management from isolated host | ALLOW if exception approved | Agent heartbeat + verified endpoint connection |
+| Authorized forensic jump access | ALLOW for right source/method/time | Bastion/PEP/audit logs |
+| Clean app replica to DB | ALLOW | App SLI and DB authenticated access |
+| Unsupported/unknown protocol/route | UNKNOWN needing check or policy DENY | Coverage inventory and logs |
 
-Test cần diễn ra **chỉ trong môi trường được phép**, bằng **synthetic/harmless transactions**. Không gửi payload exfil hay quét mạng trái phép để “chứng minh” DENY. Khi cần thử một existing session, chuẩn bị **dedicated harmless test session**, không ngắt giao dịch khách hàng.
+Run tests **only in authorized environments** using **synthetic/harmless transactions**. Never send exfil payloads or scan networks without permission to "prove" DENY. To test an existing session, use a **dedicated harmless test session** rather than disrupting customer transactions.
 
-### 19.3. Đo effective containment latency
+### 19.3. Measuring effective containment latency
 
-Thời gian từ quyết định tới hiệu lực có thể gồm:
+Time from decision to enforcement can consist of:
 
 \[
 T_{\text{effective}} =
@@ -715,215 +715,215 @@ T_{\text{data-plane-converge}} +
 T_{\text{active-session-disconnect}}
 \]
 
-Đây là mô hình **đơn giản hóa**; các bước có thể song song hoặc không có cơ chế disconnect tự động. Nếu active session không bị cắt, **effective latency cho flow đó có thể không được giới hạn** bởi thời điểm API trả success. Đo **decision/submit/ACK/readback/observed-deny** riêng.
+This is a **simplified model**; steps can overlap or lack automatic session termination. If active sessions remain uncut, **effective latency for those flows is unbounded** by the API success timestamp. Measure **decision/submit/ACK/readback/observed-deny** separately.
 
-### 19.4. Không tuyên bố “cô lập 100%” khi chưa đủ visibility
+### 19.4. Never claim "100% isolated" without full visibility
 
-Nếu thiếu sensor trên một subnet/IPv6 path hoặc không quan sát được backplane, báo **PARTIALLY_VERIFIED/UNKNOWN** cùng danh sách blind spots. Không dùng absence of flow logs làm bằng chứng có DENY, nhất là khi collector đang lỗi.
+If a subnet/IPv6 path lacks sensors or a backplane is unmonitored, report **PARTIALLY_VERIFIED/UNKNOWN** alongside a list of blind spots. Never treat missing flow logs as proof of DENY, especially if collectors are failing.
 
-## 20. Forensic visibility sau khi cắt mạng
+## 20. Forensic visibility after cutting network access
 
-### 20.1. Những thay đổi quan sát thường gặp
+### 20.1. Common post-isolation observations
 
-- EDR agent có thể mất **heartbeat** vì exception chưa mở, hoặc vẫn báo online qua vendor cloud dù user traffic đã bị chặn.
-- Firewall **DENY counters** tăng; đừng coi điều đó là có malware nếu ứng dụng sạch liên tục retry tới dependency đã bị cắt.
-- NetFlow/VPC flow logs vẫn có **flow records đến muộn**, dù containment đang có hiệu lực.
-- Kết nối tới C2 có thể biến mất, nhưng **DNS cache, scheduled tasks, dropped packets** còn xuất hiện.
-- Ứng dụng có thể tăng **HTTP 5xx, timeout, gRPC UNAVAILABLE** do egress deny hợp lệ.
-- Cloud audit vẫn có API calls từ **stolen credentials bên ngoài host**, không đi qua host network nữa.
+- The EDR agent may lose **heartbeat** if exceptions were omitted, or still show online via vendor cloud even though user traffic is blocked.
+- Firewall **DENY counters** rise; do not assume malware is active if clean apps keep retrying a severed dependency.
+- NetFlow/VPC flow logs still emit **delayed flow records** even after containment takes effect.
+- C2 connections vanish, yet **DNS caches, scheduled tasks, and dropped packets** persist.
+- Apps log elevated **HTTP 5xx, timeouts, or gRPC UNAVAILABLE** due to legitimate egress denies.
+- Cloud audits still show API calls from **stolen credentials off-host**, bypassing the host network entirely.
 
-### 20.2. Kết hợp nguồn telemetry
+### 20.2. Combining telemetry sources
 
-| Nguồn | Cho biết gì? | Không cho biết chắc |
+| Source | What it tells you | What it cannot guarantee |
 | --- | --- | --- |
-| Firewall/SG/NACL/CNI | Enforcement action, flow/matching policy | Backend đã từ chối đúng object-level action |
-| EDR | Host/process/network isolation status theo agent | Host kernel không còn bị attacker kiểm soát |
-| VPC/NetFlow/IPFIX | IP/port/bytes/flow metadata tại điểm đo | Packet payload hoặc user identity đầy đủ |
-| IDS/IPS | Detection hits, anomaly signatures, block status | Intrusion thành công từ một alert duy nhất |
-| DNS/Proxy | Domain/query metadata, destination handling | Không có direct IP/DoH/alternate resolver |
-| Application/DB | Authenticated API actions, business resource, DB sessions | Traffic đã bị chặn trước app có tồn tại hay không |
-| IAM/STS/IdP | Sessions, token use, privilege/resource changes | Host có bị cô lập vật lý hay không |
-| NAC/Switch | Port state, VLAN/role, packets, MAC/802.1X session | Máy không có cellular/secondary NIC |
+| Firewall/SG/NACL/CNI | Enforcement action, matched flow/policy | That backend rejected object-level action |
+| EDR | Agent-reported host/process/network isolation | That host kernel is free of attacker control |
+| VPC/NetFlow/IPFIX | IP/port/bytes/flow metadata at capture point | Packet payloads or full user identity |
+| IDS/IPS | Detection hits, anomaly signatures, block status | Confirmed intrusion from a single alert |
+| DNS/Proxy | Domain/query metadata, destination handling | Direct IP/DoH/alternate resolver paths |
+| Application/DB | Authenticated API actions, business resources, DB sessions | Whether traffic was blocked before reaching app |
+| IAM/STS/IdP | Sessions, token usage, privilege/resource changes | Whether host is physically isolated |
+| NAC/Switch | Port state, VLAN/role, packets, MAC/802.1X session | Absence of cellular/secondary NICs |
 
-### 20.3. Không trộn observed time với received time
+### 20.3. Do not mix observed time with received time
 
-Flow logs có thể được tạo theo interval và ghi lên log sink muộn. Khi một record có event_end trước 10:00 nhưng ingested sau containment lúc 10:02, **không chứng minh traffic đã chạy qua DENY lúc 10:02**. Cần dùng **event start/end time, ingestion delay, source semantics, clock quality**.
+Flow logs batch at intervals and land in log sinks with lag. A record whose `event_end` occurred before 10:00 yet ingested after 10:02 containment **does not prove traffic bypassed DENY at 10:02**. Use **event start/end times, ingestion delay, source semantics, and clock quality**.
 
-### 20.4. Điều tra không được làm lộ thêm bí mật
+### 20.4. Investigation must not expose more secrets
 
-Memory dump/PCAP đôi khi chứa **access tokens, private keys, session cookies, mật khẩu hoặc dữ liệu cá nhân**. Chỉ lấy khi được phép, giới hạn scope/retention, dùng **evidence vault và RBAC**, tuyệt đối không dán raw secrets vào ticket/chat công khai. Với proxy/TLS keylogs, không bật trên Production chỉ để có thêm plaintext nếu không có ngoại lệ bảo mật cực kỳ kiểm soát.
+Memory dumps/PCAPs often hold **access tokens, private keys, session cookies, passwords, or personal data**. Collect only when authorized, limit scope/retention, enforce **evidence vaults and RBAC**, and never paste raw secrets into tickets or public chats. Never enable proxy/TLS keylogging in Production solely for extra plaintext unless governed by an extraordinarily controlled security exception.
 
-## 21. Kết hợp cô lập mạng với identity, endpoint và ứng dụng
+## 21. Pairing network isolation with identity, endpoint, and application actions
 
-Một incident có thể trải nhiều trust boundaries: **host bị RCE → ServiceAccount token bị copy → cloud IAM permission → object storage access**, hoặc **VPN credentials bị lấy → truy cập API từ máy khác**. Network containment một host mới chỉ xử lý một phần.
+An incident can cross multiple trust boundaries: **host RCE → copied ServiceAccount token → cloud IAM permission → object storage access**, or **stolen VPN credentials → API access from another host**. Isolating one host addresses only part of the chain.
 
-### 21.1. Ma trận containment đa lớp
+### 21.1. Multi-layer containment matrix
 
-| Rủi ro | Network action | Identity/endpoint/app action |
+| Risk | Network action | Identity/endpoint/app action |
 | --- | --- | --- |
-| Host phát C2 traffic | Deny C2/host isolation | EDR triage, process evidence, credential inventory |
-| Stolen VPN credential | Chặn session/target route khi cần | IdP disable/revoke, MFA/device binding, server-side session invalidation |
-| Cloud STS token bị lộ | Hạn chế VM egress/private endpoints | IAM deny/revoke theo provider, audit object access |
-| Kubernetes SA token bị lộ | Quarantine Pod/namespace | RBAC/service identity review, token-bound lifecycle, backend deny |
-| mTLS private key của workload bị lộ | Chặn path compromised workload | Rotate leaf credentials, deny peer principal, active session review |
-| Ransomware lateral movement | Segment host/subnet, disable SMB/admin paths | Host rebuild, restore backup, IAM/AD privilege review |
-| Exfil từ DB service | Chặn unauthorized egress | App authorization, DB accounts, storage audit, data owner incident |
+| Host generating C2 traffic | Deny C2 / host isolation | EDR triage, process evidence, credential inventory |
+| Stolen VPN credential | Block session/target route as needed | IdP disable/revoke, MFA/device binding, server-side session invalidation |
+| Exposed cloud STS token | Restrict VM egress/private endpoints | IAM deny/revoke per provider, audit object access |
+| Exposed Kubernetes SA token | Quarantine Pod/namespace | RBAC/service identity review, token-bound lifecycle, backend deny |
+| Exposed workload mTLS private key | Block compromised workload path | Rotate leaf credentials, deny peer principal, active session review |
+| Ransomware lateral movement | Segment host/subnet, disable SMB/admin paths | Host rebuild, restore backups, IAM/AD privilege review |
+| Exfil from DB service | Block unauthorized egress | App authorization, DB accounts, storage audit, data owner incident |
 
-### 21.2. Tại sao địa chỉ IP không đủ chứng minh attacker?
+### 21.2. Why IP addresses alone cannot prove an attacker
 
-Một IP public có thể là **corporate NAT, VPN concentrator, CDN, proxy hoặc shared mobile carrier**. Một Pod IP có thể được tái sử dụng sau phút. Khi thu hồi credential, cần gắn đúng **issuer/subject/session/resource**, không chỉ chặn IP nguồn quan sát được. Đồng thời kiểm tra **data-plane DENY** vì auth revocation không bảo vệ endpoint không có application auth.
+A public IP may belong to **corporate NAT, a VPN concentrator, CDN, proxy, or shared mobile carrier**. A Pod IP can recycle within minutes. Credential revocation must target the exact **issuer/subject/session/resource**, not just an observed source IP. Also verify **data-plane DENY**, since auth revocation does not protect unauthenticated endpoints.
 
-### 21.3. Quản lý credential đã được dùng trên host
+### 21.3. Managing credentials used on the host
 
-Inventory **SSH private keys, service passwords, API tokens, kubeconfig, cloud session credentials, certificate keys, database accounts** theo chính sách và bằng chứng có được. Revoke/rotate theo **scope, dependency và priority**; không đưa raw secrets vào báo cáo. **Leaf key compromise** khác **CA signing key compromise**, nên không tự rotate toàn CA khi chỉ có một workload key bị lộ.
+Inventory **SSH private keys, service passwords, API tokens, kubeconfigs, cloud session credentials, certificate keys, and database accounts** per policy and evidence. Revoke/rotate based on **scope, dependencies, and priority**; exclude raw secrets from reports. **Leaf key compromise** differs from **CA signing key compromise**, so never rotate an entire CA over one leaked workload key.
 
-### 21.4. Ngăn tái sử dụng compromised image
+### 21.4. Preventing reuse of compromised images
 
-Một host đã được network-isolate không nên tự quay lại Production chỉ bằng reboot và scan “clean”. Xem **persistence, firmware/boot integrity khi liên quan, patch root cause, image provenance, secrets rotation và trust attestation**; khôi phục từ **known-good image** khi cần. Với Kubernetes, không để deployment controller lập lại compromised Pod trên node khác bằng **cùng image/config/secrets** mà chưa kiểm soát.
+A network-isolated host should not return to Production merely after a reboot and a "clean" scan. Verify **persistence, firmware/boot integrity where relevant, root-cause patching, image provenance, secret rotation, and trust attestation**; restore from a **known-good image** when warranted. In Kubernetes, prevent deployment controllers from recreating a compromised Pod on another node using the **same image/config/secrets** before remediation.
 
-## 22. Tự động hóa containment có giới hạn an toàn
+## 22. Safe guardrails for automated containment
 
-SOAR/EDR/NAC/cloud controller có thể nhận cảnh báo và tự áp quarantine. Nhưng **automatic subnet-wide quarantine** là hành động tác động cao; một false positive, parser lỗi hoặc malicious alert injection có thể gây outage diện rộng.
+SOAR/EDR/NAC/cloud controllers can ingest alerts and trigger quarantine automatically. However, **automated subnet-wide quarantine** is a high-impact action; a false positive, parser bug, or malicious alert injection can trigger a sweeping outage.
 
-### 22.1. Phân tầng automation
+### 22.1. Automation tiers
 
-| Tier | Ví dụ hành động | Mức kiểm soát |
+| Tier | Example actions | Control level |
 | --- | --- | --- |
-| **Observe** | Thu evidence, tăng sampling/telemetry, tạo case | Có thể tự động với quyền đọc hẹp |
-| **Soft contain** | Chặn một verified malicious destination/identity scope hẹp | Rule chất lượng cao, TTL, audit |
-| **Host quarantine** | EDR isolate một device đã được xác minh | High-confidence trigger, exact asset ID, revert path |
-| **Zone containment** | Firewall/ACL hạn chế subnet hoặc security zone | IC/dual approval theo business impact, dry-run |
-| **Emergency broad deny** | Cô lập vùng lớn khi worm đang lan | Emergency authority, continuous review, safe restoration |
+| **Observe** | Collect evidence, boost sampling/telemetry, open case | Automatable with narrow read privileges |
+| **Soft contain** | Narrowly block a verified malicious destination/identity | High-quality rules, TTL, auditing |
+| **Host quarantine** | EDR isolate a verified device | High-confidence trigger, exact asset ID, revert path |
+| **Zone containment** | Firewall/ACL restricting subnet or security zone | IC/dual approval per business impact, dry-run |
+| **Emergency broad deny** | Isolate wide zone during fast worm spread | Emergency authority, continuous review, safe restoration |
 
-### 22.2. Automation guards
+### 22.2. Automation guardrails
 
-1. **Không tin alert payload tự khai:** Validate source, signature/auth, event schema, time/sequence, asset identity.
-2. **Blast-radius estimator:** Trước khi block, đếm resources/critical dependencies chịu ảnh hưởng theo inventory đã kiểm chứng.
-3. **Allow/deny protected objects:** Không auto-block **control plane, DNS/IdP, payment DB, SOC management** ngoài emergency policy.
-4. **Rate limits:** Không để một detector phát 10.000 events dẫn tới 10.000 firewall updates.
-5. **Idempotency:** Một incident/device action lặp phải có cùng desired state, không tạo ACL chồng chéo.
-6. **Dry-run/canary:** Preview policies và kiểm thử trước khi mở rộng.
-7. **Time-boxed exception:** TTL có owner; không tự hết hạn quarantine của compromised host nếu chưa có approval/recovery.
-8. **Readback/effective verification:** API ACK không thay bằng chứng thực thi.
-9. **Kill switch và rollback:** Người trực có quyền dừng automation nếu parser/identity mapping lỗi.
-10. **Full audit:** Ai/điều gì tạo decision, rule version, approvals, effect, risk gap.
+1. **Never trust self-reported alert payloads:** Validate source, signature/auth, event schema, timing/sequence, and asset identity.
+2. **Blast-radius estimator:** Before blocking, count impacted resources/critical dependencies against a verified inventory.
+3. **Allow/deny protected objects:** Never auto-block **control planes, DNS/IdP, payment DBs, or SOC management** outside emergency policy.
+4. **Rate limits:** Do not let a detector firing 10,000 events trigger 10,000 firewall updates.
+5. **Idempotency:** Repeated actions for an incident/device must converge to one desired state without stacking duplicate ACLs.
+6. **Dry-run/canary:** Preview and test policies before widening rollout.
+7. **Time-boxed exceptions:** Assign owner-backed TTLs; never auto-expire quarantine on a compromised host without approval/recovery.
+8. **Readback/effective verification:** An API ACK does not substitute for enforcement evidence.
+9. **Kill switch and rollback:** On-call staff must be able to halt automation if parser/identity mapping fails.
+10. **Full audit:** Log who/what triggered the decision, rule version, approvals, effect, and risk gaps.
 
-### 22.3. False positives nguy hiểm hơn một cảnh báo sai thông thường
+### 22.3. False positives carry higher risk than routine bad alerts
 
-Nếu detector nhầm **shared NAT IP** là attacker và automation cô lập một subnet chứa domain controllers, hậu quả có thể lớn hơn một đợt quét cổng ban đầu. Vì vậy **precision, verified asset binding và impact budget** phải được kiểm thử; một anomaly score đơn lẻ không nên được phép thay đổi routing hoặc firewall của Production diện rộng.
+If a detector mistakes a **shared NAT IP** for an attacker and automation isolates a subnet holding domain controllers, the fallout exceeds an initial port scan. Test **precision, verified asset binding, and impact budgets**; never let a standalone anomaly score rewrite Production routing or firewalls broadly.
 
-### 22.4. Không tạo đường vòng để “phục hồi” không có hạn
+### 22.4. Do not open unbounded bypasses to "recover"
 
-Trong outage do containment, có thể cần exception để service critical hoạt động. Nhưng mở **ANY/ANY internet egress, wildcard IAM hoặc mTLS permissive toàn mesh** có thể trả lại attacker đúng đường đã bị khóa. Exception phải **chỉ một function, có chủ, expiry và log**, và được IC/security approver xét.
+During containment-induced outages, critical services may need exceptions. Yet opening **ANY/ANY Internet egress, wildcard IAM, or mesh-wide permissive mTLS** hands back the exact path you closed. Every exception must be **single-function, owned, expiring, and logged**, reviewed by IC/security approvers.
 
-## 23. Định lượng tác động và điều kiện ra khỏi trạng thái quarantine
+## 23. Quantifying impact and quarantine exit criteria
 
-### 23.1. Các metric vận hành
+### 23.1. Operational metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Time to contain | Từ trigger đủ tin cậy tới effective block của flows mục tiêu |
-| Policy propagation lag | Từ approved change tới data plane áp đủ trên relevant points |
-| Unauthorized flow success after cutoff | Dấu hiệu containment chưa hiệu lực hoặc bypass |
+| Time to contain | From high-confidence trigger to effective blocking of target flows |
+| Policy propagation lag | From approved change to full data-plane enforcement across relevant points |
+| Unauthorized flow success after cutoff | Indicator of incomplete containment or bypass |
 | Business SLI impact | HTTP success/p95/p99, DB connectivity, queue lag, DNS/IdP health |
-| Collateral-denied flows | Số luồng hợp lệ bị chặn do policy quá rộng |
-| SOC visibility continuity | EDR heartbeat, log ingestion, missingness và sampling |
-| Active sessions remaining | Existing SSH/DB/VPN/gRPC sessions chưa terminate/recheck |
-| Credential revocation coverage | Phạm vi credentials đã disable so với inventory |
-| Time to safe recovery | Từ containment tới restored business access sau attestation |
-| Quarantine exception lifetime | Ngoại lệ tồn tại bao lâu, có owner/approval không |
+| Collateral-denied flows | Legitimate flows blocked by overly broad policy |
+| SOC visibility continuity | EDR heartbeat, log ingestion, missingness, and sampling |
+| Active sessions remaining | Existing SSH/DB/VPN/gRPC sessions still unterminated/unrechecked |
+| Credential revocation coverage | Scope of disabled credentials relative to inventory |
+| Time to safe recovery | From containment to restored business access post-attestation |
+| Quarantine exception lifetime | How long exceptions persist, with owners/approvals |
 
-### 23.2. Business continuity trước khi đổi subnet
+### 23.2. Business continuity before altering subnets
 
-Đo tình trạng **replication, DB quorum, auto-failover, storage connectivity, queue backlog, autoscaler, load balancer endpoints**. Một subnet quarantine có thể gây **partial failure** khó phát hiện hơn full outage, ví dụ worker still Ready nhưng không truy cập message broker, khiến transactions treo. Cần những **synthetic business checks** được phép.
+Check **replication, DB quorum, auto-failover, storage connectivity, queue backlogs, autoscalers, and load balancer endpoints**. Subnet quarantine often causes **partial failures** harder to spot than full outages—such as workers staying Ready while losing message-broker access, stalling transactions. Run authorized **synthetic business checks**.
 
-### 23.3. Không tự gỡ quarantine khi traffic giảm
+### 23.3. Do not lift quarantine just because traffic drops
 
-Mức flow DENY giảm có thể do **attacker dừng lại, host offline, agent mất log hoặc rule chặn hoạt động**; không chứng minh malware đã bị loại. Điều kiện recovery cần **forensic assessment, clean build/patch, credential reset, entitlement review, policy validation và approver sign-off**.
+Falling flow DENY rates can mean **the attacker paused, the host went offline, the agent stopped logging, or the blocking rule worked**; they do not prove malware is gone. Release criteria require **forensic assessment, clean build/patching, credential resets, entitlement reviews, policy validation, and approver sign-off**.
 
-### 23.4. Có thể cần duy trì cô lập lâu
+### 23.4. Preparing for long-duration isolation
 
-Một host đang chờ DFIR/legal review có thể ở quarantine nhiều ngày. Cần **đủ patch/log retention, credential expiry monitoring, dữ liệu backup được bảo vệ và exception review định kỳ**; không biến quarantine network thành một “vùng tin cậy mới” có Internet rộng và admin access mặc định.
+A host awaiting DFIR/legal review may stay quarantined for days. Maintain **adequate patch/log retention, credential expiry monitoring, protected backup data, and periodic exception reviews**; never let a quarantine network degrade into a "new trusted zone" with broad Internet and default admin access.
 
-## 24. Runbook đầy đủ: khoanh vùng một host hoặc subnet
+## 24. Complete runbook: isolating a host or subnet
 
-Một runbook tốt có **đầu vào, người có thẩm quyền, điểm quyết định, cơ chế thực thi, kiểm tra hiệu lực, fallback và exit criteria**. Không biến nó thành tập lệnh shell chạy trực tiếp trên mọi host: kiến trúc mạng, OS, CNI, cloud và mục tiêu điều tra luôn khác nhau.
+A strong runbook defines **inputs, authorities, decision points, enforcement mechanisms, effectiveness checks, fallbacks, and exit criteria**. Never turn it into a one-size-fits-all shell script: network architecture, OS, CNI, cloud, and investigative goals vary.
 
-### 24.1. Sơ đồ vòng đời
+### 24.1. Lifecycle flowchart
 
 ~~~mermaid
 flowchart TD
     A["Detection/alert/incident intake"] --> B["Validate evidence, asset identity, scope"]
     B --> C{"Urgent active compromise?"}
-    C -- "Có" --> D["Emergency containment authorization"]
-    C -- "Chưa rõ" --> E["Targeted evidence and risk assessment"]
+    C -- "Yes" --> D["Emergency containment authorization"]
+    C -- "Uncertain" --> E["Targeted evidence and risk assessment"]
     D --> F["Choose minimal effective PEP / quarantine tier"]
     E --> F
     F --> G["Preserve evidence and record change"]
     G --> H["Apply host/zone/network/identity controls"]
     H --> I["Read back policy + test DENY/ALLOW"]
     I --> J{"Effective and business SLI acceptable?"}
-    J -- "Không" --> K["Escalate, narrow/fix policy, safe rollback"]
+    J -- "No" --> K["Escalate, narrow/fix policy, safe rollback"]
     K --> I
-    J -- "Có" --> L["Monitor, investigate, eradicate, rebuild"]
+    J -- "Yes" --> L["Monitor, investigate, eradicate, rebuild"]
     L --> M{"Recovery criteria and approval satisfied?"}
-    M -- "Chưa" --> L
-    M -- "Có" --> N["Canary restore + validate access and DENY baseline"]
+    M -- "Not yet" --> L
+    M -- "Yes" --> N["Canary restore + validate access and DENY baseline"]
     N --> O["Close incident + postmortem + rule cleanup"]
 ~~~
 
-### 24.2. Giai đoạn 0 — tiếp nhận và xác thực tín hiệu
+### 24.2. Phase 0 — Intake and signal validation
 
-**Tối thiểu:** incident ID, who reported, current business impact, affected asset ID, observed flows, UTC time, source confidence, quality/coverage of telemetry, criticality. Tránh dựa một alert “IP suspicious” để đổi subnet routing nếu không có identity/time mapping hoặc bằng chứng cấp bách.
+**Minimum fields:** incident ID, reporter, current business impact, affected asset IDs, observed flows, UTC timestamps, source confidence, telemetry quality/coverage, criticality. Avoid changing subnet routing over a raw "suspicious IP" alert lacking identity/time mapping or urgent proof.
 
-**Các dấu hiệu cần ưu tiên containment nhanh:** verified ransomware worm lateral movement, active exfil from sensitive assets, compromised privileged management endpoint, confirmed malware with remote movement capability hoặc ongoing unauthorized admin sessions. Có thể cần hành động khẩn theo policy trước khi toàn bộ forensic collection hoàn tất.
+**Signals warranting rapid containment:** verified ransomware worm lateral movement, active exfiltration from sensitive assets, compromised privileged management endpoints, confirmed malware capable of remote propagation, or ongoing unauthorized admin sessions. Emergency policy may authorize acting before full forensic collection finishes.
 
-### 24.3. Giai đoạn 1 — chọn scope và enforcement
+### 24.3. Phase 1 — Choose scope and enforcement
 
-Chọn **nhỏ nhất mà chặn được đường nguy hiểm**:
+Pick the **smallest scope that severs the dangerous path**:
 
-1. Một **destination/protocol** nếu biết chính xác malicious path và host cần hoạt động để điều tra.
-2. Một **host/VM/Pod** nếu asset compromise được xác định.
-3. **Security group/segment/subnet** nếu nhiều hosts affected hoặc không thể phân biệt nguồn đủ nhanh.
-4. **Cross-zone emergency deny** nếu có worm/compromise lan rộng và IC chấp nhận business impact.
+1. A specific **destination/protocol** when the malicious path is precisely known and the host must stay live for investigation.
+2. A **host/VM/Pod** when the compromised asset is identified.
+3. A **security group/segment/subnet** when multiple hosts are affected or source attribution cannot keep pace.
+4. **Cross-zone emergency deny** when worm/compromise is spreading widely and the IC accepts the business impact.
 
-Ghi cụ thể **host ID, interface/port, source/destination, direction, IPv4/IPv6, route, NAT, allowed DFIR/management**. Mỗi phạm vi cần ràng buộc **thời gian đánh giá lại và người chịu trách nhiệm**.
+Specify exact **host ID, interface/port, source/destination, direction, IPv4/IPv6, route, NAT, and allowed DFIR/management paths**. Bind every scope to a **reassessment window and accountable owner**.
 
-### 24.4. Giai đoạn 2 — bảo toàn bằng chứng
+### 24.4. Phase 2 — Preserve evidence
 
-Ưu tiên **EDR timeline, process/network metadata, current sessions, memory nếu phù hợp và an toàn, firewall/flow logs, identity/cloud audit**. Với high-confidence compromise, **không trì hoãn containment để lấy thêm bằng chứng nếu thiệt hại đang tăng**. Ghi trạng thái trước/sau thay đổi và bảo vệ evidence storage.
+Prioritize **EDR timelines, process/network metadata, active sessions, memory if appropriate and safe, firewall/flow logs, and identity/cloud audits**. For high-confidence compromises, **do not delay containment to collect more evidence if harm is escalating**. Capture pre/post-change states and secure evidence storage.
 
-### 24.5. Giai đoạn 3 — triển khai thay đổi có kiểm soát
+### 24.5. Phase 3 — Deploy controlled changes
 
-- **Host:** EDR isolate, host firewall hoặc external switch/hypervisor/cloud policy nếu host không đáng tin.
-- **Subnet:** firewall/ACL/VRF/VLAN quarantine, kiểm tra intra-subnet L2 và routing đa điểm.
-- **Cloud:** SG/NSG/NACL/route với review stateful semantics, shared objects và attachments.
-- **Containers:** CNI/NetworkPolicy/mesh policy; không dùng cordon/drain thay isolation.
-- **Remote access:** ZTNA/VPN sessions revoke, IdP/credentials, server-side token acceptance.
+- **Host:** EDR isolation, host firewall, or external switch/hypervisor/cloud policy if the host is untrusted.
+- **Subnet:** firewall/ACL/VRF/VLAN quarantine, checking intra-subnet L2 and multi-point routing.
+- **Cloud:** SG/NSG/NACL/routes after reviewing stateful semantics, shared objects, and attachments.
+- **Containers:** CNI/NetworkPolicy/mesh policies; never use cordon/drain as isolation.
+- **Remote access:** ZTNA/VPN session revocation, IdP/credentials, server-side token enforcement.
 
-Luôn giữ **rollback path độc lập** khi thay đổi có thể cắt chính kết nối quản trị: console/OOB management hoặc pre-approved JIT break-glass, theo tài sản.
+Always keep an **independent rollback path** when a change could sever management access: console/OOB management or pre-approved JIT break-glass, depending on the asset.
 
-### 24.6. Giai đoạn 4 — kiểm tra hiệu lực
+### 24.6. Phase 4 — Verify effectiveness
 
-1. Đọc **effective policy and status** ở PEP.
-2. Thử **new harmless connection** từ source mục tiêu tới forbidden destination (chỉ nơi được phép).
-3. Kiểm tra **existing session** theo yêu cầu và vendor state semantics.
-4. Đối chiếu **destination/application audit** không có unauthorized success sau cutoff.
-5. Kiểm tra **sibling routes, same-VLAN, IPv6, VPN/overlay, private endpoint** theo inventory.
-6. Kiểm tra **authorized DFIR/remediation và clean app flows** vẫn ALLOW.
-7. Theo dõi **business SLI** và collateral-deny logs; lập ticket cho unknown paths.
+1. Read back **effective policy and status** at the PEP.
+2. Attempt a **new harmless connection** from the target source to a forbidden destination (only where authorized).
+3. Check **existing sessions** per requirements and vendor state semantics.
+4. Confirm via **destination/application audits** that zero unauthorized successes occurred post-cutoff.
+5. Check **sibling routes, same-VLAN, IPv6, VPN/overlays, and private endpoints** per inventory.
+6. Confirm **authorized DFIR/remediation and clean app flows** remain ALLOWED.
+7. Monitor **business SLIs** and collateral-deny logs; ticket any unknown paths.
 
-### 24.7. Giai đoạn 5 — điều tra, eradication và phục hồi
+### 24.7. Phase 5 — Investigate, eradicate, and recover
 
-1. Từ evidence xác định **root cause/initial access, persistence, compromised accounts/tokens, data impact**.
-2. **Rebuild/patch** affected host/workload từ nguồn tin cậy theo mức rủi ro.
-3. **Revoke/rotate credentials** và cập nhật IAM/RBAC/resource policies nếu cần.
-4. Kiểm tra **vulnerability fix, EDR health, service owner approval**, dependencies và HA.
-5. Phục hồi từng bước **canary/limited scope**, trước tiên xác minh business ALLOW cùng unauthorized DENY.
-6. **Retire exception rules** dùng cho investigation đúng thời hạn; ghi rollback hash/change.
-7. Ghi **timeline, detection gaps, containment effectiveness, false positives, remaining risk và postmortem**.
+1. Establish **root cause/initial access, persistence, compromised accounts/tokens, and data impact** from evidence.
+2. **Rebuild/patch** affected hosts/workloads from trusted sources commensurate with risk.
+3. **Revoke/rotate credentials** and tighten IAM/RBAC/resource policies if needed.
+4. Verify **vulnerability fixes, EDR health, service owner approvals**, dependencies, and HA.
+5. Recover incrementally via **canary/limited scope**, validating both business ALLOW and unauthorized DENY first.
+6. **Retire temporary investigation exceptions** on schedule; record rollback hashes/changes.
+7. Document **timeline, detection gaps, containment effectiveness, false positives, remaining risks, and postmortem**.
 
-### 24.8. Mẫu bảng giao ca
+### 24.8. Shift handoff template
 
 ~~~text
 CASE ID / IC / TIME UTC:
@@ -939,15 +939,15 @@ Pending investigation, owner, next review, escalation path:
 Recovery criteria and named approvers:
 ~~~
 
-### 24.9. Phản ứng khi containment gây outage
+### 24.9. Responding when containment causes an outage
 
-Khi ứng dụng quan trọng lỗi sau change, không tự mở **ANY/ANY** để “khôi phục ngay”. Xác định **điểm bị DENY**, sửa **destination/protocol cụ thể** hoặc failover sang clean replica; đánh giá business urgency với IC. Nếu phải rollback, đảm bảo **đường attacker bị ngăn bằng biện pháp thay thế** hoặc có quyết định risk acceptance tạm có hạn. Tất cả ngoại lệ cần audit.
+If a critical app fails after a change, do not open **ANY/ANY** for an "instant fix." Pinpoint the **DENY point**, fix the **exact destination/protocol** or fail over to clean replicas, and weigh business urgency with the IC. If a rollback is unavoidable, ensure the **attacker path is blocked via an alternate control** or a time-boxed risk acceptance exists. Audit every exception.
 
-## 25. Case study A — endpoint bị ransomware nghi lan qua SMB
+## 25. Case study A — Endpoint with ransomware suspected of spreading over SMB
 
-**Bối cảnh giả định:** Một laptop doanh nghiệp được EDR xác định chạy mã độc có khả năng mã hóa và mở nhiều connections tới các Windows file servers qua giao thức chia sẻ tệp. Một số máy cùng VLAN có hàng loạt failed access, SOC chưa xác định được dữ liệu đã bị sửa. Không tiến hành malware execution thật để kiểm thử.
+**Hypothetical scenario:** An enterprise laptop triggers EDR detection for encrypting malware opening multiple connections to Windows file servers over file-sharing protocols. Several machines on the same VLAN record bursts of failed access; SOC has not yet confirmed data modification. Never execute real malware for testing.
 
-### 25.1. Mối đe dọa và phạm vi
+### 25.1. Threat and scope
 
 ~~~mermaid
 flowchart LR
@@ -959,51 +959,51 @@ flowchart LR
     NAC["NAC/switch policy"] -. "Quarantine access port" .-> L
 ~~~
 
-**Giả thuyết:** Có lateral movement/unauthorized file activity. **Chưa xác minh:** Tất cả máy trong VLAN nhiễm, malware dùng SMB thành công, hoặc user credentials đã bị lộ.
+**Hypothesis:** Lateral movement / unauthorized file activity. **Unverified:** whether every host on the VLAN is infected, malware succeeded over SMB, or user credentials were stolen.
 
-### 25.2. Quyết định ban đầu
+### 25.2. Initial decisions
 
-1. Xác minh **agent ID, endpoint, switch port/SSID, IP/MAC + DHCP history, affected shares**.
-2. Nếu EDR alert đủ tin, áp **host isolation** và kiểm tra management telemetry.
-3. Nếu host kernel/EDR bị nghi tamper, dùng **NAC/switch/host-external firewall** làm enforcement bổ sung.
-4. Nếu nhiều endpoints đang lan, IC cân nhắc **temporary east-west SMB deny** hoặc quarantine cả user VLAN theo dependency analysis.
-5. Đồng thời kiểm tra **AD credentials, endpoint process, file server access audit**, mở incident theo mức độ thiệt hại thực.
+1. Verify **agent ID, endpoint, switch port/SSID, IP/MAC + DHCP history, and affected shares**.
+2. If the EDR alert is credible, apply **host isolation** and check management telemetry.
+3. If host kernel/EDR tampering is suspected, add **NAC/switch/host-external firewall** enforcement.
+4. If multiple endpoints are spreading, the IC weighs **temporary east–west SMB deny** or user-VLAN quarantine after dependency review.
+5. Concurrently inspect **AD credentials, endpoint processes, and file-server access audits**, scaling incident severity to actual harm.
 
-### 25.3. Dữ liệu kiểm chứng
+### 25.3. Verification data
 
-| Câu hỏi | Evidence |
+| Question | Evidence |
 | --- | --- |
-| Laptop còn mở SMB connections mới? | Switch/firewall/EDR flow logs, controlled harmless probes |
-| Các file servers có activity trái phép tiếp tục? | Server object access/SMB logs, data owner confirmation |
-| Có device khác cùng dấu hiệu? | EDR fleet/search, NAC telemetry, network flows |
-| Credential của user đã bị dùng ngoài host? | AD/IdP/Kerberos/VPN logs, privileged session audit |
-| Quarantine có chặn log collector? | EDR heartbeat, SOC evidence ingestion |
-| Dịch vụ sạch có bị collateral deny? | File server SLI, authorized client tests |
+| Is the laptop still opening new SMB connections? | Switch/firewall/EDR flow logs, controlled harmless probes |
+| Are unauthorized file-server actions continuing? | Server object access/SMB logs, data owner confirmation |
+| Do other devices show matching signs? | EDR fleet search, NAC telemetry, network flows |
+| Was the user's credential used off-host? | AD/IdP/Kerberos/VPN logs, privileged session audits |
+| Did quarantine block the log collector? | EDR heartbeat, SOC evidence ingestion |
+| Are clean services experiencing collateral denies? | File server SLIs, authorized client tests |
 
-### 25.4. Phục hồi
+### 25.4. Recovery
 
-Không đưa laptop trở lại VLAN chỉ vì **malware process ngừng chạy**. Cần **forensic review, approved rebuild/patch, credential reset, EDR clean posture, user access audit và network allow/deny regression**. Nếu có file bị mã hóa, phối hợp backup/data owner để restore và xác minh integrity.
+Never return the laptop to the VLAN merely because the **malware process stopped**. Require **forensic review, approved rebuild/patching, credential resets, clean EDR posture, user access audits, and network allow/deny regression tests**. If files were encrypted, coordinate with backup/data owners to restore and verify integrity.
 
-**Bài học:** Khi nguồn được định danh, **host isolation là đòn bẩy đầu tiên**; nếu có bằng chứng lan nhiều hosts, mở rộng containment theo threat path, không vội chặn cả doanh nghiệp từ một alert đơn lẻ.
+**Lesson learned:** When the source is identified, **host isolation is the first lever**; if multi-host spread is evidenced, expand containment along the threat path without blindly blocking the whole enterprise on one alert.
 
-## 26. Case study B — cloud web VM nghi exfil, nhưng security group dùng chung
+## 26. Case study B — Cloud web VM suspected of exfil, but sharing a security group
 
-**Bối cảnh giả định:** Một EC2-like web VM nghi truyền dữ liệu lớn tới external destination chưa được phê duyệt. VM là thành viên của **security group app-prod-shared** cùng 40 servers, với ENI thứ hai nối tới storage network.
+**Hypothetical scenario:** An EC2-like web VM is suspected of sending large data volumes to an unapproved external destination. The VM belongs to **security group `app-prod-shared`** alongside 40 servers, plus a second ENI attached to a storage network.
 
-### 26.1. Rủi ro nếu sửa shared SG
+### 26.1. Risk of editing the shared SG
 
-Nếu team xóa outbound ALLOW của shared SG, **40 servers cùng mất kết nối** tới DB/KMS/updates. Nếu chỉ chặn public IP ở Internet gateway, VM vẫn có thể truy cập storage/private endpoints và có thể đã bị đánh cắp IAM credentials. Cần lựa chọn **targeted instance/ENI policy**.
+Removing outbound ALLOW from the shared SG **cuts 40 servers** from DBs/KMS/updates simultaneously. Blocking only a public IP at the Internet gateway still leaves the VM able to hit storage/private endpoints and ignores stolen IAM credentials. You need a **targeted instance/ENI policy**.
 
-### 26.2. Kế hoạch có chứng cứ
+### 26.2. Evidence-based plan
 
-1. Xác minh **instance/ENI IDs, all attached SGs, private/public IPs, instance profile/IAM role, subnets, region và owner**.
-2. Kiểm tra **VPC flow semantics, NAT mapping, app/DB/object storage audit và out-of-band console**.
-3. Gán **dedicated quarantine policy** đúng asset với provider-supported semantics, hoặc dùng external network firewall/instance isolation nếu đổi SG không đảm bảo DENY.
-4. Xem **existing connections**, temporary IAM sessions, multi-ENI/storage paths và private endpoints.
-5. Giữ approved **forensic/EDR egress** nếu an toàn, log và expiry.
-6. Xác nhận các **40 clean servers** vẫn ALLOW, suspected VM bị DENY tới data/Internet, app capacity còn đủ.
+1. Verify **instance/ENI IDs, all attached SGs, private/public IPs, instance profile/IAM role, subnets, region, and owner**.
+2. Inspect **VPC flow semantics, NAT mappings, app/DB/object storage audits, and out-of-band console access**.
+3. Attach a **dedicated quarantine policy** to the exact asset using provider-supported semantics, or enforce via external network firewall/instance isolation if SG changes do not guarantee DENY.
+4. Inspect **existing connections**, temporary IAM sessions, multi-ENI/storage paths, and private endpoints.
+5. Keep approved **forensic/EDR egress** if safe, logged and time-boxed.
+6. Verify **all 40 clean servers** remain ALLOWED, the suspect VM is DENIED toward data/Internet, and app capacity suffices.
 
-### 26.3. Mẫu runbook outcome
+### 26.3. Sample runbook outcome
 
 ~~~text
 Affected: web-vm-07 / ENI-a / ENI-b
@@ -1015,95 +1015,95 @@ Business: load balancer reroutes to clean web replicas
 Remaining: private endpoint and active-session checks
 ~~~
 
-**Bài học:** Trong cloud, **SG attachment và identity scope** quan trọng hơn tên rule. Chặn đúng instance/ENI và revoke credential giúp hạn chế blast radius, không phá shared group một cách mù quáng.
+**Lesson learned:** In the cloud, **SG attachment and identity scope** matter more than rule names. Isolating the exact instance/ENI and revoking credentials limits blast radius without breaking shared groups blindly.
 
-## 27. Case study C — nhiều Pod cùng namespace bị nghi lateral movement
+## 27. Case study C — Multiple Pods in one namespace suspected of lateral movement
 
-**Bối cảnh giả định:** Kubernetes namespace **orders-prod** chứa nhiều microservices. Một Pod thuộc Deployment Orders có runtime alert và kết nối tới services ngoài expected service graph. Traffic giữa Pods sử dụng CNI và service mesh mTLS; một số Pods có **hostNetwork** và DNS dùng **NodeLocal DNSCache**.
+**Hypothetical scenario:** Kubernetes namespace **`orders-prod`** hosts several microservices. A Pod in the Orders Deployment triggers a runtime alert and connects to services outside the expected service graph. Pod traffic uses CNI and service mesh mTLS; several Pods use **`hostNetwork`** and DNS uses **NodeLocal DNSCache**.
 
-### 27.1. Điều cần xác định
+### 27.1. What to determine
 
-- Alert gắn với **Pod UID, namespace, node, ServiceAccount, image digest** hay chỉ Pod IP?
-- Có những Pods/replicas khác cũng hiện cùng dấu hiệu hay không?
-- NetworkPolicy hiện tại đã có **ALLOW all** hoặc CNI-specific policies không?
-- Có **mesh peer authorization** cho RPC trái quyền hay chỉ mTLS authentication?
-- **HostNetwork, metadata, runtime socket, shared volumes** có là đường bypass không?
-- Pod compromise có đi kèm **ServiceAccount token/cloud credential** bị lấy?
+- Is the alert bound to **Pod UID, namespace, node, ServiceAccount, and image digest**, or only Pod IP?
+- Do sibling Pods/replicas show the same behavior?
+- Do existing NetworkPolicies already contain **ALLOW all** or CNI-specific rules?
+- Is there **mesh peer authorization** blocking unauthorized RPCs, or only mTLS authentication?
+- Are **`hostNetwork`, metadata, runtime sockets, or shared volumes** acting as bypasses?
+- Did Pod compromise expose a **ServiceAccount token or cloud credential**?
 
-### 27.2. Kế hoạch scope nhỏ
+### 27.2. Narrow-scope plan
 
-1. Kiểm tra **effective CNI policy và existing NetworkPolicies** theo selected Pod labels/identity.
-2. Cân nhắc **targeted Pod quarantine** nếu chỉ một Pod affected và có thể ổn định selector.
-3. Nếu nhiều Pods/namespace compromised, chuẩn bị **namespace isolation** có approved DNS/EDR/mesh exceptions hoặc giải pháp hẹp hơn bằng CNI.
-4. Chặn **unauthorized peer identity** tại mesh/server-side policy, kiểm tra active connections.
-5. Đánh giá **controller auto-recreate** và image/config trước khi delete/evict Pod.
-6. Kiểm tra **node-level compromise**; nếu có, cô lập node/network ngoài Pod, không chỉ sửa NetworkPolicy.
+1. Inspect **effective CNI policies and existing NetworkPolicies** matching selected Pod labels/identities.
+2. Consider **targeted Pod quarantine** if only one Pod is affected and selectors can be stabilized.
+3. If multiple Pods or the namespace are compromised, prepare **namespace isolation** with approved DNS/EDR/mesh exceptions or narrower CNI rules.
+4. Deny **unauthorized peer identities** in mesh/server-side policies and inspect active connections.
+5. Account for **controller auto-recreation** and image/config integrity before deleting/evicting Pods.
+6. Check for **node-level compromise**; if present, isolate the node at the network/host layer beyond NetworkPolicy.
 
-### 27.3. Phát hiện sai lầm khi chỉ tạo default-deny
+### 27.3. Catching the "created default-deny only" mistake
 
-Một admin tạo policy **default-deny** cho Pods, nhưng vẫn có **allow-all-egress** policy đang chọn cùng Pod. Trong NetworkPolicy chuẩn, ALLOW policies có thể additive, nên traffic vẫn đi. Mẫu fix cần **review toàn bộ effective policies và data-plane tests**, không tuyên bố default deny đã thắng.
+An admin creates a **default-deny** policy for Pods, while an **`allow-all-egress`** policy still selects the same Pods. In standard NetworkPolicy, ALLOW rules combine additively, so traffic keeps flowing. Remediation requires **reviewing all effective policies and running data-plane tests** rather than assuming default-deny wins.
 
-### 27.4. Kết quả mong muốn
+### 27.4. Expected test results
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected |
 | --- | --- |
 | Suspected Pod → unauthorized internal service | DENY |
-| Suspected Pod → metadata/STS outside approved path | DENY hoặc hạn chế theo incident policy |
-| Suspected Pod → authorized DFIR agent | ALLOW nếu ngoại lệ được duyệt |
-| Clean Orders replica → Payments API | ALLOW với mTLS và app authZ đúng |
+| Suspected Pod → metadata/STS outside approved path | DENY or restricted per incident policy |
+| Suspected Pod → authorized DFIR agent | ALLOW if exception approved |
+| Clean Orders replica → Payments API | ALLOW with proper mTLS and app authZ |
 | Dev namespace → Production service admin RPC | DENY |
-| IPv6/hostNetwork/NodeLocal paths | Không có bypass ngoài scope đã ghi |
+| IPv6/hostNetwork/NodeLocal paths | No undocumented out-of-scope bypass |
 
-**Bài học:** Cô lập Kubernetes cần hiểu **Pod lifecycle, CNI semantics và workload identity**. NetworkPolicy, cordon/drain, mTLS và IAM đều có mục tiêu riêng; không có thành phần nào một mình đảm bảo mọi đường đã đóng.
+**Lesson learned:** Kubernetes isolation requires understanding **Pod lifecycle, CNI semantics, and workload identity**. NetworkPolicy, cordon/drain, mTLS, and IAM each serve distinct roles; no single control closes every path alone.
 
-## 28. Case study D — database subnet và nguy cơ phá quorum
+## 28. Case study D — Database subnet and the risk of breaking quorum
 
-**Bối cảnh giả định:** Ba nodes database Production tạo một cụm đồng thuận, cùng với storage replication và backup network. SOC thấy một node có credential theft alert; firewall team đề xuất **DENY toàn bộ DB subnet** để an toàn.
+**Hypothetical scenario:** Three production database nodes form a consensus cluster alongside storage replication and a backup network. SOC spots a credential-theft alert on one node; the firewall team proposes **DENYing the entire DB subnet** to be safe.
 
-### 28.1. Tác động có thể xảy ra
+### 28.1. Potential impact
 
-Nếu cô lập toàn subnet:
+Isolating the whole subnet risks:
 
-- DB replication/cluster membership có thể mất; **quorum** không đạt nếu topology cụ thể đòi hỏi.
-- App payments/orders có thể mất cả read/write, gây timeout/queue backlog.
-- Backup/storage/monitoring traffic bị cắt, mất khả năng restore/evidence.
-- Failing nodes có thể reconnect/tự elect leader gây rủi ro availability hoặc split brain theo database.
-- Attack surface ngoài DB subnet có thể vẫn tồn tại nếu **stolen credentials** đã bị copy ra ngoài.
+- Loss of DB replication/cluster membership; **quorum** may fail depending on topology requirements.
+- Payments/orders apps losing both reads and writes, causing timeouts and queue backlogs.
+- Severing backup/storage/monitoring traffic, blinding recovery and evidence.
+- Failing nodes reconnecting or self-electing leaders, causing availability faults or split-brain depending on the DB engine.
+- Leaving attack surface open outside the DB subnet if **stolen credentials** were already exfiltrated.
 
-### 28.2. Cách giảm phạm vi
+### 28.2. How to narrow the scope
 
-1. **IC + DBA/SRE + IAM + Network** xác định node/credential/operation bị nghi compromised.
-2. Giữ **forensic evidence** và đánh giá khả năng **failover sang clean node** theo sản phẩm cụ thể.
-3. Nếu một node affected, ưu tiên **isolation node/ENI ở mức hẹp**, đồng thời thay role/credential, **không tắt mọi node**.
-4. Nếu cả cluster bị xâm nhập, dùng **business continuity/DR decision** có owner, đánh giá data integrity và recovery point.
-5. Không cho compromised node giữ **database admin/session credentials** chỉ để cluster trông healthy.
-6. Kiểm thử **clean app connectivity, quorum state, replication lag, read/write SLI** và unauthorized DENY.
+1. **IC + DBA/SRE + IAM + Network** identify the suspected node, credential, and operation.
+2. Preserve **forensic evidence** and evaluate **failover to clean nodes** per product architecture.
+3. If one node is affected, prioritize **narrow node/ENI isolation** paired with role/credential rotation—**do not shut down every node**.
+4. If the entire cluster is compromised, invoke an owned **business continuity/DR decision**, assessing data integrity and recovery points.
+5. Never let a compromised node retain **database admin/session credentials** merely to make the cluster look healthy.
+6. Test **clean app connectivity, quorum state, replication lag, read/write SLIs**, and unauthorized DENYs.
 
-### 28.3. Bài học
+### 28.3. Lesson learned
 
-**Containment sai phạm vi có thể gây sự cố availability lớn hơn mức rủi ro ban đầu.** Nhưng không phải vì sợ downtime mà để attacker tiếp tục truy cập Prod database: cần **quyết định có thẩm quyền, kiểm soát hẹp hoặc DR**, với bằng chứng rõ.
+**Mis-scoped containment can trigger an availability crisis worse than the initial risk.** Yet fear of downtime must never leave an attacker accessing a Prod database: take **authorized decisions, narrow controls, or DR actions** backed by clear evidence.
 
-## 29. Lab Python offline: mô phỏng host isolation so với subnet quarantine
+## 29. Offline Python lab: simulating host isolation vs subnet quarantine
 
-Lab dưới đây sử dụng **Python 3.10+ với topology và kết nối tổng hợp trong bộ nhớ**. Nó **không đọc file, không mở socket, không gọi cloud/Kubernetes, không áp firewall, không quét mạng và không đụng hệ thống thật**. Mục đích là so sánh **scope, unauthorized DENY và collateral business impact** để người học thấy vì sao cùng một incident có thể cần chọn host-level thay vì subnet-level.
+The lab below uses **Python 3.10+ with synthetic in-memory topology and connections**. It **reads no files, opens no sockets, makes no cloud/Kubernetes calls, touches no firewalls, scans no networks, and affects no live systems**. Its purpose is to compare **scope, unauthorized DENYs, and collateral business impact** so learners see why an incident may favor host-level over subnet-level isolation.
 
-### 29.1. Mô hình
+### 29.1. Model
 
-Có bốn nhóm:
+There are four groups:
 
-- **app-07**: host nghi compromise trong subnet ứng dụng Production.
-- **app-08**: clean replica cùng subnet; vẫn cần kết nối tới DB.
-- **prod-db**: dịch vụ database nhạy cảm ở zone khác.
-- **edr-hub** và **ir-jump**: endpoint được phê duyệt làm việc với host cách ly.
+- **app-07**: suspected compromised host in the Production app subnet.
+- **app-08**: clean replica in the same subnet; still needs DB connectivity.
+- **prod-db**: sensitive database service in another zone.
+- **edr-hub** and **ir-jump**: approved endpoints communicating with the isolated host.
 
-Các giả định:
+Assumptions:
 
-1. **Host quarantine:** Chặn new flows chạm tới host **app-07**, trừ chính xác hai kênh IR được phép.
-2. **Subnet quarantine:** Chặn new flows chạm tới **bất kỳ host nào** trong app-prod zone, trừ các ngoại lệ IR cho app-07.
-3. Phân biệt **blocked threat path** với **blocked legitimate dependency**.
-4. **Không mô phỏng existing connection state, asymmetric routing, IPv6, NAT, protocol parsing hay policy union**.
+1. **Host quarantine:** Blocks new flows touching **app-07**, except the exact two approved IR channels.
+2. **Subnet quarantine:** Blocks new flows touching **any host** in `app-prod`, except the IR exceptions for `app-07`.
+3. Distinguishes **blocked threat paths** from **blocked legitimate dependencies**.
+4. **Does not simulate existing connection state, asymmetric routing, IPv6, NAT, protocol parsing, or policy unions.**
 
-### 29.2. Code Python mô phỏng
+### 29.2. Simulation Python code
 
 ~~~python
 from dataclasses import dataclass
@@ -1228,127 +1228,127 @@ assert outcome(host_plan, FLOWS[-1]) == "ALLOW_UNCHANGED"
 assert outcome(subnet_plan, FLOWS[-1]) == "DENY"
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 isolate-one-host {'scope': ['app-07'], 'denied_threat_flows': 2, 'denied_business_flows': 0, 'approved_ir_flows': 2}
 isolate-app-zone {'scope': ['app-07', 'app-08'], 'denied_threat_flows': 2, 'denied_business_flows': 1, 'approved_ir_flows': 2}
 ~~~
 
-### 29.3. Cách diễn giải kết quả
+### 29.3. Interpreting the results
 
-Cả hai phương án đều chặn **hai threat-relevant paths** từ app-07 theo mô hình. Nhưng subnet plan còn chặn **app-08 → prod-db**, là một kết nối hợp lệ được đánh dấu business required. Vì vậy, nếu tình huống chỉ có bằng chứng compromise **app-07**, host plan là một lựa chọn có blast radius nhỏ hơn trong topology giả định.
+Both plans block the **two threat-relevant paths** from `app-07` in the model. However, the subnet plan also blocks **`app-08 → prod-db`**, a legitimate flow marked `business_required`. Thus, when evidence implicates only **`app-07`**, the host plan minimizes blast radius in this hypothetical topology.
 
-**Kết quả không chứng minh subnet quarantine là sai trong mọi tình huống**: nếu attacker đã lan sang app-08 hoặc có host-level enforcement bị vô hiệu hóa, zone containment có thể cần thiết. Quyết định phụ thuộc **threat urgency, host identity trust, hidden paths, technical enforcement coverage và IC authority**.
+**This result does not prove subnet quarantine is always wrong**: if the attacker already spread to `app-08` or disabled host-level enforcement, zone containment may be essential. Decisions depend on **threat urgency, host identity trust, hidden paths, technical enforcement coverage, and IC authority**.
 
-### 29.4. Giới hạn bắt buộc khi chuyển từ lab tới thực
+### 29.4. Mandatory caveats when moving from lab to reality
 
-1. **Static assets:** Không có DHCP/IP reuse, Pod reschedule, cloud ENI lifecycle hoặc MAC spoofing.
-2. **Simple flow set:** Không có return packets, session tracking, ACK, NAT/conntrack, local L2, multicast/ARP.
-3. **No IPv6/VPN/alternate NIC:** Không thể kết luận coverage đầy đủ nếu topology thực có nhiều đường.
-4. **No service dependency graph:** Ứng dụng có thể có hàng trăm dependencies ngoài DB.
-5. **No IAM or secret state:** DENY network không xử lý token bị copy ra ngoài.
-6. **No timestamp/detection quality:** Code không phân biệt threat confirmed, telemetry stale hay flow log sampling.
-7. **No rule interactions:** Production có SG allow union, firewall rule order, NetworkPolicy additive semantics và vendor-specific control behavior.
-8. **No automation:** Không apply security groups, isolation ACL hoặc điều khiển thiết bị.
-9. **No forensic preservation:** Dữ liệu lab không chứa RAM/packet evidence và không có chain of custody.
-10. **No business transaction semantics:** Một luồng DB được phép không chứng minh payment thành công.
+1. **Static assets:** No DHCP/IP reuse, Pod rescheduling, cloud ENI lifecycles, or MAC spoofing.
+2. **Simple flow set:** No return packets, session tracking, ACKs, NAT/conntrack, local L2, or multicast/ARP.
+3. **No IPv6/VPN/alternate NICs:** Full coverage cannot be claimed when real topologies have multiple paths.
+4. **No service dependency graph:** Real apps can have hundreds of dependencies beyond DBs.
+5. **No IAM or secret state:** Network DENYs do not neutralize copied tokens.
+6. **No timestamps/detection quality:** Code does not model threat certainty, stale telemetry, or flow sampling.
+7. **No rule interactions:** Production involves SG allow unions, firewall rule ordering, NetworkPolicy additive semantics, and vendor quirks.
+8. **No automation:** Does not push SGs, isolation ACLs, or touch live devices.
+9. **No forensic preservation:** Lab data omits RAM/packet evidence and chain of custody.
+10. **No business transaction semantics:** A permitted DB flow does not guarantee payments succeed.
 
-### 29.5. Bài tập mở rộng
+### 29.5. Extension exercises
 
-1. Thêm **criticality và user_count** cho assets, tính blast-radius score nhưng không tự xem nó là quyết định.
-2. Thêm **IPv4/IPv6 paths** và xác minh plan chặn cả hai khi được yêu cầu.
-3. Mô phỏng **existing connection** khác new connection, policy stateful vs stateless.
-4. Thêm **shared SG** cho nhiều instances và một hành động nguy hiểm sửa policy object chung.
-5. Thêm **alternate ENI/storage network** để kiểm tra host plan bị bypass.
-6. Thêm **time-aware identity mapping** thay cho một IP không đổi.
-7. Thêm **policy propagation timestamps** và effective DENY tests.
-8. Thêm **approved exceptions có expiry**, không cho exception tràn sang service khác.
-9. Thêm **quorum nodes** và kiểm tra DB availability impact trước subnet-level isolation.
-10. Thêm **evidence confidence** và NO_DATA, yêu cầu người dùng xác nhận khi coverage thiếu.
-11. Phân biệt **APPROVED vs APPLIED vs VERIFIED** thay vì một cờ boolean.
-12. Mô phỏng **safe recovery** chỉ sau clean image, credential rotation và sign-off.
+1. Add **criticality and `user_count`** to assets and compute a blast-radius score without treating it as an automatic decision.
+2. Add **IPv4/IPv6 paths** and verify plans block both when required.
+3. Simulate **existing connections** vs new connections under stateful vs stateless policies.
+4. Add a **shared SG** across multiple instances and flag risky edits to shared policy objects.
+5. Add an **alternate ENI/storage network** to expose host-plan bypasses.
+6. Add **time-aware identity mappings** instead of static IPs.
+7. Add **policy propagation timestamps** and effective DENY checks.
+8. Add **approved expiring exceptions** ensuring exceptions cannot leak to other services.
+9. Add **quorum nodes** and check DB availability impact before subnet-level isolation.
+10. Add **evidence confidence** and `NO_DATA`, requiring human confirmation when coverage lags.
+11. Separate **APPROVED vs APPLIED vs VERIFIED** rather than a single boolean flag.
+12. Simulate **safe recovery** gated on clean image, credential rotation, and sign-off.
 
-**Không dùng output của mô hình offline để tự động áp thay đổi Production.** Nó chỉ giúp người học nhận diện cần hỏi gì trước khi chọn containment.
+**Never feed offline model output directly into Production automation.** It exists to train responders on which questions to ask before isolating.
 
-## 30. Ma trận kiểm thử containment và recovery
+## 30. Containment and recovery test matrix
 
-Chỉ kiểm thử trên **lab/staging hoặc tài sản/hệ thống có quyền**, với synthetic harmless traffic. Các hành động có thể gây ngừng dịch vụ như **host isolation, NACL subnet, VLAN/VRF, node quarantine hoặc connection table reset** cần có **approval, canary, window, rollback**. Không tự quét cổng, tạo malware traffic hay exfil thật để chứng minh mạng đã an toàn.
+Test only on **lab/staging or authorized assets/systems** using harmless synthetic traffic. Disruption-prone actions such as **host isolation, subnet NACLs, VLAN/VRF switches, node quarantine, or connection-table flushes** require **approval, canarying, windows, and rollbacks**. Never run live port scans, malware traffic, or real exfiltration to prove a network is safe.
 
-| Test ID | Tình huống | Kết quả/bằng chứng kỳ vọng |
+| Test ID | Scenario | Expected outcome / evidence |
 | --- | --- | --- |
-| IR-01 | Chỉ một host có high-confidence compromise | Chọn host-level containment trước nếu điểm chặn đủ hiệu quả |
-| IR-02 | Nhiều hosts trong subnet có dấu lan truyền nhanh | IC đánh giá zone containment và business dependencies |
-| IR-03 | Asset có IP DHCP thay đổi | Enforcement gắn đúng device/asset, không cô lập IP đã tái sử dụng |
-| IR-04 | Public NAT IP dùng chung nhiều endpoints | Không block tất cả từ một actor chưa xác minh |
-| IR-05 | Host có Wi-Fi và Ethernet | Isolation scope bao phủ hai interfaces theo yêu cầu |
-| IR-06 | Host dùng IPv6 global route | IPv6 DENY tương đương, không chỉ IPv4 |
-| IR-07 | Host có VPN split tunnel | VPN session/route và backend token kiểm soát riêng |
-| IR-08 | Host có cloud metadata/STS access | IAM/resource policies và metadata path được đánh giá |
-| IR-09 | Host EDR isolation thành công theo console | External network/data-plane DENY được kiểm chứng |
-| IR-10 | EDR agent offline/tampered | Có external enforcement alternative và forensic response |
-| IR-11 | Isolation giữ EDR management channel | ALLOW đúng verified endpoints, không arbitrary HTTPS |
-| IR-12 | Wrong endpoint/agent ID selected | Preflight identity guard chặn thao tác sai |
-| IR-13 | NAC chuyển laptop sang quarantine role/VLAN | Network reachability thay đúng, DHCP/DNS/identity được xem |
-| IR-14 | Port trên switch là uplink/trunk | Blast-radius guard không chặn nhầm hàng trăm devices |
-| IR-15 | Same-VLAN lateral connection | Switch/host/distributed enforcement DENY, router ACL alone không đủ |
-| IR-16 | ARP/IPv6 ND/DHCP cần cho quarantine network | Các control-plane flows cần thiết hoạt động có giới hạn |
-| IR-17 | VM dùng shared security group | Không sửa shared object gây outage clean instances |
-| IR-18 | VM có nhiều ENIs | Đánh giá/kiểm thử mọi đường gắn với host bị cô lập |
-| IR-19 | Cloud SG stateful với existing session | Kiểm tra vendor semantics, session termination/deny thực |
-| IR-20 | Subnet NACL stateless | Return-path/ephemeral ports được xét, không phá management vô ý |
-| IR-21 | Cloud private endpoint bypass Internet firewall | Resource/private network policy thực thi đúng |
-| IR-22 | DR/secondary region dùng route khác | Coverage ở mọi region liên quan, không còn bypass |
-| IR-23 | L3 ACL chặn inter-VLAN nhưng not L2 | Test ghi rõ same-subnet limitation và control bổ sung |
-| IR-24 | Route leak giữa quarantine VRF và Prod | DENY tại đúng điểm L3/firewall, không route leak trái phép |
-| IR-25 | Asymmetric return path qua firewall khác | Rule/state/path audit, không suy hiệu lực từ một chiều |
-| IR-26 | Rule DENY bị ALLOW ưu tiên cao hơn | Effective rule review phát hiện shadowing |
-| IR-27 | New TCP connection tới DB từ compromised host | DENY có firewall/DB evidence |
-| IR-28 | Established DB session trước containment | Terminate/restrict theo incident policy được chứng minh |
-| IR-29 | Clean replica cùng subnet truy cập DB | ALLOW không ảnh hưởng business nếu host-level containment |
-| IR-30 | Whole subnet quarantine chặn clean replica | Collateral impact được dự đoán và phê duyệt hoặc scope thu nhỏ |
-| IR-31 | Host không resolve DNS sau quarantine | Kiểm tra exception có kiểm soát; không mở DNS any/any |
-| IR-32 | EDR/DFIR collector mất heartbeat | Tách mất visibility khỏi tình trạng host an toàn |
-| IR-33 | Host bị suspected root/kernel compromise | Không dựa duy nhất vào host firewall/EDR status |
-| IR-34 | Kubernetes Pod targeted quarantine | Đúng Pod identity/labels/UID và CNI data plane DENY |
-| IR-35 | Kubernetes default-deny cộng allow-all policy | Test phát hiện NetworkPolicy additive ALLOW |
-| IR-36 | Kubernetes node chỉ bị cordon | Không gán tình trạng "isolated" khi Pods vẫn có network |
-| IR-37 | Pod rescheduled với identity mới | CNI/mesh policy vẫn chặn phạm vi bị compromise |
-| IR-38 | HostNetwork/NodeLocal path trong cluster | Không giả định NetworkPolicy tiêu chuẩn bao trùm mọi path |
-| IR-39 | mTLS peer identity revoked | New peer requests bị DENY, existing sessions được đánh giá |
-| IR-40 | VPN user disabled nhưng JWT API còn hợp lệ | Resource-server revocation và direct origin bypass được kiểm tra |
-| IR-41 | Stolen cloud STS credential | Host isolate không được coi là credential revoked |
-| IR-42 | Quarantine VM nhưng SG shared vẫn có other grants | Effective attachment/all SG rules được audit |
-| IR-43 | BMC/out-of-band management | Chỉ approved incident access; không bỏ quên host admin path |
-| IR-44 | Storage/backup network tách riêng | Đánh giá xem có bypass hoặc data loss qua network này |
-| IR-45 | DNS record bị xóa nhưng direct IP còn hoạt động | Detection không dùng DNS absence làm containment proof |
-| IR-46 | Flow log đến sau thời điểm cô lập | Phân biệt event-time và ingestion-time trước kết luận bypass |
-| IR-47 | Collector mất quyền IAM/KMS ghi logs | Data-quality incident, không khẳng định không còn traffic |
-| IR-48 | Cloud/VM snapshot tạo ở network không an toàn | Forensic clone giữ ở isolated evidence environment |
-| IR-49 | Memory dump chứa tokens/private keys | Evidence vault/RBAC/retention, không đưa raw vào ticket |
-| IR-50 | User/shared NAT có legitimate traffic | Security deny scope hẹp, không tạo false broad outage |
-| IR-51 | Malware alert high-confidence đang exfil | Emergency path nhanh, evidence/approval được ghi đúng |
-| IR-52 | Low-confidence anomaly chưa chứng minh compromise | Không auto-block cả subnet, có triage/targeted evidence |
-| IR-53 | SOAR nhận alert giả hoặc duplicate | Source verification và idempotency, không tạo ACL lặp |
-| IR-54 | Automation nhắm core DNS/IdP subnet | Protected object/approval guard ngăn collateral block |
-| IR-55 | Changes đã ACK nhưng packets vẫn pass | Effective data-plane validation phát hiện thiếu enforcement |
-| IR-56 | App healthy trước change nhưng gRPC lỗi sau containment | Business SLI/connection dependency triage và safe fix |
-| IR-57 | DB quorum sẽ mất khi chặn subnet | DBA/IC duyệt failover hoặc scope hẹp, không tự ngắt |
-| IR-58 | Trạng thái compromise được giải quyết | Clean rebuild, secrets rotate, sign-off trước khôi phục |
-| IR-59 | Host scan “clean” nhưng account bị lộ còn valid | Backend/IAM revoke vẫn bắt buộc |
-| IR-60 | Đã restore network nhưng ACL ngoại lệ còn hiệu lực | Retire exceptions, verify unauthorized DENY and desired ALLOW |
-| IR-61 | Incident kéo dài nhiều ngày | Exception TTL/review, EDR evidence health và ownership không mất |
-| IR-62 | Recovery diễn ra ở DR site khác region | Effective policy và restored service security đồng nhất |
-| IR-63 | Rule thay ở firewall nhưng app route đi direct peering | Test đường vòng phát hiện bypass chưa xử lý |
-| IR-64 | Wi-Fi/4G/cellular vẫn có kết nối sau NAC quarantine | Device/session revoke, không tự xem NAC là global isolation |
-| IR-65 | Service mesh mTLS cert vẫn được dùng sau Pod cô lập | Peer deny/credential rotation/active session checks |
-| IR-66 | Detection alert auto-resolved sau network drop | Không đồng nghĩa malware eradicated; incident vẫn mở |
-| IR-67 | IC yêu cầu khôi phục sớm vì SLO | Risk acceptance/alternate mitigation có audit, không mở ANY/ANY vô hạn |
-| IR-68 | Cùng subnet có mixed production/tenant data | Inventory, classification và blast-radius review trước quarantine |
-| IR-69 | Host chứa nhiều critical workloads/hypervisor | Không cô lập uplink/host chung mà thiếu impact approval |
-| IR-70 | Authorized DFIR channel qua proxy chung | Verify no unauthorized proxy tunneling/egress path |
+| IR-01 | Single host with high-confidence compromise | Choose host-level containment first if enforcement point suffices |
+| IR-02 | Multiple subnet hosts showing rapid spread | IC evaluates zone containment and business dependencies |
+| IR-03 | Asset with changing DHCP IP | Enforcement binds to device/asset, not reassigned IP |
+| IR-04 | Public NAT IP shared across endpoints | Do not block all users over an unattributed actor |
+| IR-05 | Host has both Wi-Fi and Ethernet | Isolation scope covers both interfaces as required |
+| IR-06 | Host uses global IPv6 route | Equivalent IPv6 DENY, not IPv4-only |
+| IR-07 | Host uses VPN split tunnel | VPN session/routes and backend tokens controlled separately |
+| IR-08 | Host has cloud metadata/STS access | IAM/resource policies and metadata path evaluated |
+| IR-09 | Console reports host EDR isolation succeeded | External network/data-plane DENY independently verified |
+| IR-10 | EDR agent offline/tampered | External enforcement alternative and forensic plan ready |
+| IR-11 | Isolation keeps EDR management channel | ALLOWs only verified endpoints, not arbitrary HTTPS |
+| IR-12 | Wrong endpoint/agent ID selected | Preflight identity guard blocks wrong isolation |
+| IR-13 | NAC moves laptop to quarantine role/VLAN | Reachability updates properly; DHCP/DNS/identity verified |
+| IR-14 | Switch port is an uplink/trunk | Blast-radius guard prevents dropping hundreds of devices |
+| IR-15 | Same-VLAN lateral connection | Switch/host/distributed control DENYs; router ACL alone insufficient |
+| IR-16 | ARP/IPv6 ND/DHCP needed for quarantine net | Essential control-plane flows work within tight bounds |
+| IR-17 | VM uses a shared security group | Shared object is not edited to break clean instances |
+| IR-18 | VM has multiple ENIs | All paths attached to isolated host evaluated/tested |
+| IR-19 | Stateful cloud SG with existing sessions | Provider semantics checked; actual session termination/deny verified |
+| IR-20 | Stateless subnet NACL | Return-path/ephemeral ports handled without breaking management |
+| IR-21 | Cloud private endpoint bypasses Internet FW | Resource/private network policies enforce properly |
+| IR-22 | DR/secondary region uses alternate route | Equivalent coverage across regions; no bypasses left |
+| IR-23 | L3 ACL blocks inter-VLAN but not L2 | Test documents same-subnet limit and supplemental control |
+| IR-24 | Route leak between quarantine VRF and Prod | DENY at right L3/firewall point; no unauthorized route leaks |
+| IR-25 | Asymmetric return path crosses another firewall | Rule/state/path audit conducted; no one-way assumptions |
+| IR-26 | DENY rule shadowed by higher-priority ALLOW | Effective rule review detects shadowing |
+| IR-27 | New TCP connection to DB from compromised host | DENY evidenced in firewall/DB logs |
+| IR-28 | Pre-containment established DB session | Termination/restriction per incident policy evidenced |
+| IR-29 | Clean same-subnet replica accesses DB | ALLOW preserves business under host-level containment |
+| IR-30 | Full subnet quarantine blocks clean replica | Collateral impact predicted/approved or scope narrowed |
+| IR-31 | Host cannot resolve DNS after quarantine | Controlled exception checked; never open DNS any/any |
+| IR-32 | EDR/DFIR collector loses heartbeat | Visibility loss distinguished from host safety |
+| IR-33 | Suspected root/kernel compromise on host | Do not rely solely on host firewall/EDR status |
+| IR-34 | Targeted Kubernetes Pod quarantine | Exact Pod identity/labels/UID and CNI data-plane DENY |
+| IR-35 | Kubernetes default-deny plus allow-all policy | Test exposes NetworkPolicy additive ALLOW behavior |
+| IR-36 | Kubernetes node merely cordoned | Never marked "isolated" while Pod networking remains open |
+| IR-37 | Pod rescheduled with new identity | CNI/mesh policy still blocks compromised scope |
+| IR-38 | `hostNetwork`/NodeLocal path in cluster | Do not assume standard NetworkPolicy covers every path |
+| IR-39 | mTLS peer identity revoked | New peer requests DENIED; existing sessions assessed |
+| IR-40 | VPN user disabled while API JWT stays valid | Resource-server revocation and direct origin bypass checked |
+| IR-41 | Stolen cloud STS credential | Host isolation never treated as credential revocation |
+| IR-42 | Quarantined VM still holds grants via shared SG | Effective attachment and all SG rules audited |
+| IR-43 | BMC/out-of-band management | Only approved incident access; host admin paths not overlooked |
+| IR-44 | Separate storage/backup network | Evaluated for bypasses or data loss |
+| IR-45 | DNS record deleted while direct IP works | Detection does not treat DNS absence as proof of containment |
+| IR-46 | Flow log arrives post-isolation | Event time vs ingestion time separated before claiming bypass |
+| IR-47 | Collector loses IAM/KMS write permissions | Treated as data-quality incident, not zero traffic |
+| IR-48 | Cloud/VM snapshot cloned in unsafe network | Forensic clone kept strictly in isolated evidence environment |
+| IR-49 | Memory dump holds tokens/private keys | Evidence vault/RBAC/retention enforced; raw secrets kept out of tickets |
+| IR-50 | User/shared NAT carries legitimate traffic | Security deny stays narrow, avoiding broad false outage |
+| IR-51 | High-confidence malware actively exfiltrating | Fast emergency path with properly logged evidence/approvals |
+| IR-52 | Low-confidence anomaly unconfirmed as compromise | Do not auto-block subnet; triage and collect targeted evidence |
+| IR-53 | SOAR receives spoofed or duplicate alert | Source verification and idempotency prevent stacked ACLs |
+| IR-54 | Automation targets core DNS/IdP subnet | Protected-object/approval guard prevents collateral outage |
+| IR-55 | Changes ACKed while packets still pass | Effective data-plane validation catches missing enforcement |
+| IR-56 | App healthy pre-change, gRPC fails post-containment | Business SLI/connection-dependency triage and safe fix |
+| IR-57 | DB quorum threatened by subnet block | DBA/IC approves failover or narrow scope instead of blind cut |
+| IR-58 | Compromise resolved | Clean rebuild, secret rotation, sign-off before restoration |
+| IR-59 | Host scans "clean" while leaked account stays valid | Backend/IAM revocation remains mandatory |
+| IR-60 | Network restored while exception ACL stays active | Exceptions retired; unauthorized DENY and desired ALLOW verified |
+| IR-61 | Multi-day incident | Exception TTLs/reviews, EDR evidence health, and ownership sustained |
+| IR-62 | Recovery occurs at cross-region DR site | Effective policies and restored security posture match |
+| IR-63 | Firewall rule updated while app uses direct peering | Alternate-path test catches unaddressed bypass |
+| IR-64 | Wi-Fi/4G/cellular active after NAC quarantine | Device/session revocation enforced; NAC not treated as global lock |
+| IR-65 | Mesh mTLS cert still usable after Pod isolation | Peer deny/credential rotation/active session checks performed |
+| IR-66 | Detection alert auto-resolves after network drop | Does not mean malware eradicated; incident remains open |
+| IR-67 | IC requests early restore due to SLO | Audited risk acceptance/compensating control; no unbounded ANY/ANY |
+| IR-68 | Subnet mixes production and tenant data | Inventory, classification, and blast-radius review prior to quarantine |
+| IR-69 | Host runs critical workloads/hypervisor | Shared uplink/host never isolated without impact approval |
+| IR-70 | Authorized DFIR channel traverses shared proxy | Verified free of unauthorized proxy tunneling/egress paths |
 
-### 30.1. Bản ghi kiểm thử tiêu chuẩn
+### 30.1. Standard test record
 
 ~~~text
 TEST ID / INCIDENT ID / CHANGE ID:
@@ -1370,156 +1370,156 @@ RESULT: PASS / FAIL / PARTIALLY_VERIFIED / NOT_TESTED:
 REMAINING RISK / OWNER / NEXT REVIEW:
 ~~~
 
-### 30.2. Kiểm thử ba chiều
+### 30.2. Three-way verification
 
-**Tối thiểu phải chứng minh cả ba:** (1) traffic trái quyền từ affected asset đến tài nguyên quan trọng **DENY**, (2) traffic cần thiết từ clean services hoặc secure DFIR path **ALLOW**, (3) alternate paths **được kiểm tra hoặc được ghi UNKNOWN**. Chỉ đọc thấy firewall rule tồn tại không đủ.
+**At a minimum, prove all three:** (1) unauthorized traffic from the affected asset to sensitive targets is **DENIED**, (2) essential traffic from clean services or secure DFIR channels is **ALLOWED**, and (3) alternate paths are **tested or recorded as UNKNOWN**. Simply reading a firewall rule in config is insufficient.
 
-### 30.3. Thử nghiệm không được tạo sự cố mới
+### 30.3. Testing must never create a new incident
 
-Không flood mạng, scan tài sản bên thứ ba, phát malware thật hoặc chuyển dữ liệu khách hàng làm payload để chứng minh deny. Dùng **test service, synthetic tokens, harmless connection attempt và lab**. Với Production, mọi thao tác active test phải theo **scope/approval**, chuẩn bị emergency rollback và application SLI monitoring.
+Do not flood networks, scan third-party assets, deploy real malware, or ship customer data to prove denies. Use **test services, synthetic tokens, harmless connection probes, and labs**. In Production, every active test requires **scope/approval**, an emergency rollback ready, and application SLI monitoring.
 
-## 31. Những hiểu nhầm thường gặp về khoanh vùng mạng
+## 31. Common misconceptions about network containment
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Cô lập host là đã loại bỏ malware.” | Containment giới hạn kết nối; eradication/recovery là các giai đoạn riêng. |
-| “Xóa một Pod/VM là đã thu hồi mọi token.” | Credentials và cloud sessions có thể còn được backend chấp nhận. |
-| “Không ping được nghĩa là máy đã cô lập hoàn toàn.” | ICMP khác TCP/UDP, local routes, existing sessions và IPv6. |
-| “Tắt Internet là ngăn được mọi lateral movement.” | East-west trong VLAN/cluster/private network vẫn có thể chạy. |
-| “Chặn inbound là đủ chống exfiltration.” | Egress hoặc existing connections có thể còn mở. |
-| “Chặn outbound là đủ chống lateral movement.” | Remote incoming paths, allowed proxies và local L2 vẫn cần xét. |
-| “Router ACL chặn được mọi traffic cùng VLAN.” | Same-L2 switched traffic có thể không qua router. |
-| “Một subnet chỉ có các máy nghi nhiễm.” | Có thể chứa shared services và clean workloads. |
-| “Một public IP bằng một máy attacker.” | NAT/VPN/CDN/shared address có thể chứa nhiều identities. |
-| “Pod IP hiện tại cho biết ai dùng IP hôm qua.” | IP có thể tái sử dụng, cần historical Pod UID/asset mapping. |
-| “Một security group chỉ gắn với một VM.” | Shared groups có thể áp nhiều instances/ENIs. |
-| “Security group đổi là mọi established session bị cắt ngay.” | Stateful connection tracking và hiệu lực phụ thuộc provider. |
-| “Network ACL stateless tự nhận biết return packets.” | Return-path/ephemeral ports phải xét theo semantics. |
-| “Đã đổi VLAN thì tất cả NIC của máy bị chặn.” | Wi-Fi/secondary NIC/VPN/cellular có thể còn đường khác. |
-| “VRF có tên quarantine là không thể sang Prod.” | Route leaks, shared services, transit/peering có thể nối VRFs. |
-| “Chặn IPv4 là đủ vì client thường dùng IPv4.” | IPv6/dual-stack có thể có route và DNS AAAA. |
-| “Xóa DNS record là không kết nối được tới host.” | Direct IP, cached DNS, DoH/alternate resolvers vẫn tồn tại. |
-| “Kubernetes cordon là network isolation.” | Cordon ngăn scheduling mới, không chặn traffic của Pods đang chạy. |
-| “Drain node tự động vô hiệu compromised workload.” | Có thể reschedule Pod/image/secrets sang node khác. |
-| “Default-deny NetworkPolicy luôn thắng allow-all.” | Các ALLOW NetworkPolicies chuẩn có thể additive. |
-| “Service mesh mTLS đảm bảo mọi traffic đều qua proxy.” | Có excluded paths, hostNetwork, ambient/no-sidecar hoặc CNI bypass. |
-| “mTLS cert valid nghĩa là Pod chưa bị compromise.” | Compromised process có thể sử dụng identity hợp lệ. |
-| “EDR isolate luôn an toàn dù attacker có kernel root.” | Agent/host controls có thể bị tamper; cần external enforcement. |
-| “EDR offline chứng minh attacker đã tắt nó.” | Cũng có thể do network policy, agent fault hoặc telemetry gap. |
-| “Một EDR isolation command ACK chứng minh không còn flow.” | Cần effective data-plane/server-side validation. |
-| “Firewall DENY hit tăng là malware vẫn đang chạy.” | Clean application retry hoặc health probes có thể tạo hits. |
-| “Flow log đến sau change nghĩa là rule bị bypass.” | Event time và ingestion time có thể chênh lệch. |
-| “Tất cả 443 là HTTPS an toàn.” | Port không chứng minh protocol/identity, proxy tunneling có thể xảy ra. |
-| “Mở DNS/HTTPS ANY để EDR liên lạc là exception nhỏ.” | Có thể giữ rộng exfil path; cần verified endpoints. |
-| “Chặn API IP đồng nghĩa revoke IAM.” | Attacker có thể dùng tokens ở IP/host khác. |
-| “Tắt máy là cách tốt nhất để giữ evidence.” | Mất RAM/sockets/volatile state; cân nhắc severity và forensics. |
-| “Memory dump có thể gửi vào ticket thường.” | Có thể chứa keys, tokens, PII; cần evidence vault/RBAC. |
-| “Snapshot disk chứng minh trạng thái memory.” | Disk snapshot không giữ volatile memory, consistency cần đánh giá. |
-| “Trước khi cách ly phải thu thập mọi bằng chứng.” | High-confidence active harm có thể cần containment ngay. |
-| “Chặn toàn subnet luôn an toàn hơn chặn một host.” | Collateral outage/quorum loss có thể làm khủng hoảng lớn hơn. |
-| “Business critical nên không bao giờ được cô lập.” | Có thể cần emergency action/DR, với phê duyệt và phạm vi phù hợp. |
-| “Một connection bị firewall block chứng minh app không thể bị lạm dụng.” | Còn alternative paths, cached tokens và application authorization. |
-| “IP allowlist là chứng cứ định danh user.” | NAT/IP reuse không bằng cryptographic session/workload identity. |
-| “Mất SIEM alerts nghĩa là containment thành công.” | Collector/permissions bị mất có thể gây blind spot. |
-| “Automation anomaly score cao có thể ngắt mọi subnet.” | Cần confidence, blast-radius guard, approval, scope và rollback. |
-| “Sửa được outage thì có thể mở ANY/ANY lâu dài.” | Exception phải time-boxed, owner-reviewed và còn deny threat path. |
-| “Host hết traffic nghĩa là an toàn để phục hồi.” | Có thể offline/collector missing; phải xử lý root cause/credentials. |
-| “Khôi phục mạng là hoàn tất incident.” | Recovery gồm clean state, entitlement, data integrity, SLO và postmortem. |
+| "Isolating a host removes the malware." | Containment limits connectivity; eradication and recovery are separate phases. |
+| "Deleting a Pod/VM revokes all tokens." | Credentials and cloud sessions may remain accepted by backends. |
+| "Cannot ping means fully isolated." | ICMP differs from TCP/UDP, local routes, existing sessions, and IPv6. |
+| "Cutting Internet stops all lateral movement." | East–west traffic inside VLANs/clusters/private nets keeps flowing. |
+| "Blocking inbound stops exfiltration." | Egress or existing connections may still remain open. |
+| "Blocking outbound stops lateral movement." | Remote ingress paths, permitted proxies, and local L2 still matter. |
+| "Router ACL blocks all traffic in the same VLAN." | Same-L2 switched traffic can bypass the router entirely. |
+| "A subnet contains only suspect hosts." | It often holds shared services and clean workloads. |
+| "One public IP equals one attacker machine." | NAT/VPN/CDN/shared addresses aggregate multiple identities. |
+| "Current Pod IP tells who used it yesterday." | IPs recycle; check historical Pod UID/asset mappings. |
+| "One security group attaches to one VM." | Shared groups can cover many instances/ENIs. |
+| "Editing a security group kills active sessions instantly." | Stateful tracking and enforcement timing depend on the provider. |
+| "Stateless Network ACLs auto-allow return packets." | Return paths and ephemeral ports must obey stateless semantics. |
+| "Changing VLAN blocks all host NICs." | Wi-Fi/secondary NICs/VPNs/cellular paths may remain active. |
+| "A VRF named quarantine cannot reach Prod." | Route leaks, shared services, and transit/peering can bridge VRFs. |
+| "Blocking IPv4 suffices since clients prefer IPv4." | IPv6/dual-stack routes and AAAA records can bypass IPv4 rules. |
+| "Deleting DNS records makes a host unreachable." | Direct IPs, cached DNS, DoH, and alternate resolvers still work. |
+| "Kubernetes cordon is network isolation." | Cordon stops new scheduling; running Pod traffic continues. |
+| "Draining a node neutralizes compromised workloads." | It may reschedule the Pod/image/secrets onto a clean node. |
+| "Default-deny NetworkPolicy always beats allow-all." | Standard ALLOW NetworkPolicies combine additively. |
+| "Service mesh mTLS guarantees all traffic hits the proxy." | Excluded paths, `hostNetwork`, ambient/no-sidecar, or CNI bypasses exist. |
+| "Valid mTLS cert means Pod is uncompromised." | A compromised process can abuse its valid identity. |
+| "EDR isolation stays safe under attacker kernel root." | Agent/host controls can be tampered with; external enforcement is needed. |
+| "EDR offline proves the attacker killed it." | Could also be network policy, agent bug, or telemetry gap. |
+| "EDR isolation ACK proves flows stopped." | Effective data-plane/server-side validation is still required. |
+| "Rising firewall DENY hits mean malware is still running." | Clean app retries or health probes also generate hits. |
+| "Flow log arriving post-change means rule bypass." | Event time and ingestion time can diverge. |
+| "All port 443 traffic is safe HTTPS." | Port does not prove protocol/identity; proxy tunneling can occur. |
+| "Allowing ANY DNS/HTTPS for EDR is a minor exception." | Leaves wide exfiltration paths open; restrict to verified endpoints. |
+| "Blocking API IP equals revoking IAM." | Attacker can replay tokens from other IPs/hosts. |
+| "Powering off is the best way to keep evidence." | Forfeits RAM/sockets/volatile state; weigh severity and forensics. |
+| "Memory dumps can go in ordinary tickets." | Often contain keys, tokens, and PII; use encrypted vault/RBAC. |
+| "Disk snapshots capture memory state." | Disk snapshots omit volatile memory and have consistency limits. |
+| "Collect all evidence before isolating." | High-confidence active harm may demand immediate containment. |
+| "Blocking the whole subnet is safer than blocking one host." | Collateral outages or quorum loss can worsen the crisis. |
+| "Business-critical systems can never be isolated." | Emergency actions/DR may be needed under proper approval and scope. |
+| "One firewall-blocked connection proves the app is safe." | Alternate paths, cached tokens, and app authorization remain. |
+| "An IP allowlist proves user identity." | NAT/IP reuse is no substitute for cryptographic session/workload identity. |
+| "Missing SIEM alerts mean containment succeeded." | Lost collectors or revoked permissions create blind spots. |
+| "High anomaly scores can auto-cut any subnet." | Needs confidence, blast-radius guards, approval, scope, and rollback. |
+| "To fix an outage, leave ANY/ANY open long-term." | Exceptions must be time-boxed, owned, and preserve threat denies. |
+| "Host traffic dropped to zero means safe to restore." | Host could be offline or collector broken; fix root cause/credentials first. |
+| "Restoring the network finishes the incident." | Recovery includes clean state, entitlements, data integrity, SLOs, and postmortem. |
 
-## 32. Câu hỏi ôn tập và bài tập tình huống
+## 32. Review questions and scenario exercises
 
-1. **Containment khác eradication ở đâu?** Containment hạn chế rủi ro đang diễn ra; eradication loại bỏ nguyên nhân/persistence.
-2. **Khi nào chọn host isolation?** Khi định danh được nguồn compromised và host-level/external enforcement đủ chặn threat paths.
-3. **Khi nào cân nhắc subnet containment?** Khi nhiều hosts cùng vùng affected hoặc threat lan nhanh không thể kiểm soát bằng host-level scope đủ nhanh.
-4. **Vì sao cần IC approval?** Thao tác subnet/zone có thể tác động an toàn, business continuity, identity và logging.
-5. **Tại sao ping không đủ kiểm chứng?** Nó chỉ thử một protocol/path, không bao phủ existing TCP, UDP hay IPv6.
-6. **EDR isolation có giới hạn nào?** Agent health/tamper, coverage của interfaces, exceptions và session semantics.
-7. **Vì sao external enforcement quan trọng khi kernel bị chiếm?** Attacker có thể thao túng host firewall/agent.
-8. **Cô lập bằng NAC có thể làm đổi điều gì?** VLAN/role/DHCP/IP/route và network reachability.
-9. **Port trunk khác access port trong phản ứng ra sao?** Chặn trunk có thể ngắt nhiều thiết bị, blast radius lớn.
-10. **Tại sao ACL tại gateway không luôn chặn host cùng VLAN?** Traffic local L2 có thể đi qua switch trực tiếp.
-11. **SG dùng chung nguy hiểm thế nào?** Sửa SG có thể ảnh hưởng nhiều instances ngoài mục tiêu.
-12. **NACL stateless cần xét gì?** Return traffic, ports, both directions và route.
-13. **Cloud instance bị cô lập mạng thì STS token đã copy có hết hiệu lực?** Không mặc định.
-14. **NetworkPolicy default deny có thắng ALLOW khác không?** Không mặc định với additive semantics.
-15. **Cordon/drain có thay cô lập node không?** Không; drain còn có thể tái triển khai compromised workload.
-16. **Tại sao cần kiểm tra IPv6?** Alternate address family có thể bypass IPv4-only policies.
-17. **DNS record biến mất có nghĩa host không thể reach?** Không; cached/direct IP/private links vẫn tồn tại.
-18. **Quarantine network phải có ngoại lệ nào?** Chỉ những remediation/EDR/forensic/control paths được phê duyệt và cần thiết.
-19. **Tại sao EDR heartbeat mất không chắc là compromise?** Có thể bị chính network isolation hoặc telemetry lỗi.
-20. **Tại sao phải giữ log event time và ingested time riêng?** Tránh kết luận bypass từ records được giao muộn.
-21. **Một active TLS session có thể còn sau firewall change không?** Có thể, tùy stateful tracking và enforcement.
-22. **Tại sao không chặn broad DNS/IdP/AD subnet khi chưa phân tích?** Có thể phá cả xác thực, name resolution và recovery.
-23. **Vì sao database cần xem quorum?** Ngắt node/subnet có thể ảnh hưởng consistency/availability của cụm.
-24. **Cách xác minh clean app flows?** Synthetic harmless app requests, DB/app logs và business SLI.
-25. **Một firewall DENY có đủ chứng minh exfil đã dừng?** Chỉ trong đúng path/flow được thử; cần xem alternate paths và data logs.
-26. **Một endpoint bị ransomware có nên reboot ngay?** Cân nhắc hiện trạng harm, volatile evidence, business effect và incident plan.
-27. **Chặn IP của VPN proxy có thể ảnh hưởng ai?** Nhiều users/devices chia sẻ NAT/egress IP.
-28. **Tại sao SOP phải phân biệt new vs existing connections?** Rule change có thể không ngắt sockets đã established.
-29. **Quyết định không tìm thấy logs là DENY hay UNKNOWN?** Thường là UNKNOWN/coverage gap nếu thiếu data-plane evidence.
-30. **Khi nào được gỡ quarantine?** Sau forensic/remediation/credential reset/validation và phê duyệt theo policy.
-31. **Vai trò của automation blast-radius guard là gì?** Tránh một alert/config lỗi dẫn tới chặn quá nhiều tài sản.
-32. **Nếu business outage do containment, nên làm gì?** Xác định flow cần thiết, sửa scope hẹp/DR, giữ unauthorized DENY, audit ngoại lệ.
+1. **How does containment differ from eradication?** Containment curbs ongoing risk; eradication removes root causes and persistence.
+2. **When choose host isolation?** When the compromised source is identified and host/external enforcement cleanly blocks threat paths.
+3. **When consider subnet containment?** When multiple hosts in a zone are affected or a fast-spreading threat outpaces host-level scoping.
+4. **Why require IC approval?** Subnet/zone actions affect safety, business continuity, identity, and logging.
+5. **Why is ping insufficient for verification?** It tests only one protocol/path, missing existing TCP, UDP, and IPv6.
+6. **What are EDR isolation's limits?** Agent health/tampering, interface coverage, exceptions, and active-session semantics.
+7. **Why does external enforcement matter under kernel compromise?** Attackers can tamper with host firewalls or agents.
+8. **What can NAC isolation change?** VLAN, role, DHCP lease, IP, route, and network reachability.
+9. **How do trunk ports differ from access ports during response?** Blocking a trunk disconnects many downstream devices, creating a huge blast radius.
+10. **Why do gateway ACLs miss same-VLAN hosts?** Local L2 traffic traverses switches directly without crossing the gateway.
+11. **Why are shared SGs dangerous?** Editing a shared SG impacts unrelated instances outside scope.
+12. **What must stateless NACLs account for?** Return traffic, ephemeral ports, both directions, and routes.
+13. **If a cloud instance is network-isolated, do copied STS tokens expire?** Not automatically.
+14. **Does a default-deny NetworkPolicy override other ALLOWs?** Not under standard additive semantics.
+15. **Do cordon/drain replace node isolation?** No; drain can even reschedule a compromised workload onto a clean node.
+16. **Why verify IPv6?** Alternate address families bypass IPv4-only policies.
+17. **Does a missing DNS record mean a host is unreachable?** No; cached IPs, direct IPs, and private links remain.
+18. **Which exceptions belong in a quarantine network?** Only approved, essential remediation/EDR/forensic/control paths.
+19. **Why is a lost EDR heartbeat not certain proof of compromise?** Isolation itself or telemetry failures can stop heartbeats.
+20. **Why keep event time separate from ingested time?** Prevents falsely diagnosing delayed log records as policy bypasses.
+21. **Can an active TLS session survive a firewall change?** Yes, depending on stateful tracking and enforcement behavior.
+22. **Why avoid blocking broad DNS/IdP/AD subnets unanalyzed?** It can break authentication, name resolution, and recovery itself.
+23. **Why check database quorum?** Dropping nodes or subnets threatens cluster consistency and availability.
+24. **How verify clean app flows?** Harmless synthetic app requests, DB/app logs, and business SLIs.
+25. **Does one firewall DENY prove exfiltration stopped?** Only on that tested path/flow; check alternate paths and data logs.
+26. **Should a ransomware-hit endpoint be rebooted immediately?** Weigh active harm, volatile evidence, business impact, and the incident plan.
+27. **Who is affected by blocking a VPN proxy IP?** Many users/devices sharing that NAT/egress IP.
+28. **Why must SOPs distinguish new vs existing connections?** Rule updates may leave already-established sockets running.
+29. **Do missing logs mean DENY or UNKNOWN?** Usually UNKNOWN / coverage gap when data-plane evidence is absent.
+30. **When may quarantine be lifted?** After forensic review, remediation, credential resets, validation, and policy-compliant approval.
+31. **What is the role of an automated blast-radius guard?** Prevents a faulty alert or config from blocking excessive assets.
+32. **If containment causes a business outage, what should you do?** Identify the essential flow, narrow scope or fail over to DR, keep unauthorized DENYs, and audit any exception.
 
-### Bài tập cuối chương
+### End-of-chapter capstone exercise
 
-Một doanh nghiệp vận hành **mạng người dùng, VPN/ZTNA, hai app subnets, Kubernetes cluster, database subnet, DNS/AD, cloud private endpoints và Internet egress gateway**. SOC nhận ba tín hiệu: một laptop có verified malware alert, một Pod Production kết nối tới peer lạ và từ DB subnet xuất hiện nhiều outbound flows chưa được giải thích.
+An enterprise operates **user networks, VPN/ZTNA, two app subnets, a Kubernetes cluster, a database subnet, DNS/AD, cloud private endpoints, and an Internet egress gateway**. The SOC receives three signals: a laptop triggers a verified malware alert, a Production Pod connects to an unfamiliar peer, and the DB subnet emits unexplained outbound flows.
 
-Hãy soạn **network incident containment plan** gồm:
+Draft a **network incident containment plan** covering:
 
-1. Inventory asset IDs, VLAN/subnet/VRF, IP families, NAT/ENI/Pod UID và user/workload identities.
-2. Vẽ **data flow và trust boundaries** trước/ sau containment cho mỗi đối tượng.
-3. Chọn **host vs subnet/zone containment** theo confidence, severity, business impact.
-4. Chỉ rõ **PEP**: EDR/NAC/switch/firewall/cloud SG/NACL/CNI/service mesh/VPN.
-5. Liệt kê **denied flows và approved exceptions**, cả forward/return path.
-6. Kiểm tra **same-subnet L2, alternate interfaces, IPv6, cloud private endpoints và split tunnel**.
-7. Bảo vệ **DNS, IdP, SIEM, EDR management và database quorum** theo threat model, không mở rộng quá mức.
-8. Ghi **forensic evidence plan** và chain of custody, quyết định volatile data khi cần.
-9. Lập **credential/session revocation plan**, gồm cloud STS, VPN/ZTNA, Kubernetes ServiceAccount và mTLS.
-10. Xây dựng **test matrix** với ALLOW/DENY/new-vs-existing flows, CNI/SG propagation, app business SLI.
-11. Tạo runbook **change approval, emergency containment, rollback, restoration và postmortem**.
-12. Đề xuất dashboard **effective containment latency, bypass risk, collateral deny, app SLO, telemetry coverage**.
+1. Asset inventory IDs, VLAN/subnet/VRF, IP families, NAT/ENI/Pod UIDs, and user/workload identities.
+2. **Data flow and trust boundary** diagrams before and after containment for each target.
+3. Selection of **host vs subnet/zone containment** based on confidence, severity, and business impact.
+4. Exact **PEPs**: EDR/NAC/switches/firewalls/cloud SG/NACL/CNI/service mesh/VPN.
+5. List of **denied flows and approved exceptions**, covering forward and return paths.
+6. Checks for **same-subnet L2, alternate interfaces, IPv6, cloud private endpoints, and split tunnels**.
+7. Protection for **DNS, IdP, SIEM, EDR management, and database quorum** per threat model without over-opening.
+8. A **forensic evidence plan** and chain of custody, including volatile-data decisions where needed.
+9. A **credential/session revocation plan**, covering cloud STS, VPN/ZTNA, Kubernetes ServiceAccounts, and mTLS.
+10. A **test matrix** covering ALLOW/DENY, new vs existing flows, CNI/SG propagation, and app business SLIs.
+11. Runbooks for **change approval, emergency containment, rollback, restoration, and postmortem**.
+12. Proposed dashboard metrics for **effective containment latency, bypass risk, collateral denies, app SLOs, and telemetry coverage**.
 
-**Tiêu chí chấm:** Bản thiết kế phải bảo vệ **tài nguyên quan trọng khỏi actor có thể bị compromise** nhưng không tự làm sập toàn bộ hệ thống khi một host affected. Các quyết định cần **phạm vi rõ, bằng chứng ở data plane, điều kiện kiểm chứng và phương án recovery có sign-off**. Không coi việc đổi firewall rule thành công là đích cuối.
+**Grading criteria:** The design must protect **critical resources from potentially compromised actors** without collapsing the entire environment over one affected host. Decisions require **clear scoping, data-plane evidence, verification criteria, and signed-off recovery plans**. Never treat updating a firewall rule as the finish line.
 
-## 33. Checklist khoanh vùng máy chủ hoặc subnet an toàn
+## 33. Safe host or subnet isolation checklist
 
-- [ ] Incident có **ID, severity, source evidence, confidence, UTC timeline và owner**?
-- [ ] Đã phân biệt **host compromise xác định** với chỉ một tín hiệu behavior bất thường?
-- [ ] Có người **incident commander/security approver** cho phạm vi/rủi ro containment?
-- [ ] Biết tài sản qua **EDR agent ID, instance/ENI, Pod UID, switch port, ServiceAccount**, không chỉ IP?
-- [ ] Đã xác minh **DHCP/NAT/POD-IP historical mapping**, subnet CIDR và owners?
-- [ ] Đã vẽ **ingress/egress/east-west path**, L2 same-VLAN, routing/peering?
-- [ ] Đã inventory **IPv4/IPv6, VPN/tunnel, Wi-Fi/alternate NIC, metadata/private endpoints**?
-- [ ] Phạm vi được chọn là **điểm nhỏ nhất đủ hiệu quả**, hoặc có phê duyệt emergency rộng?
-- [ ] Có **pre-change config snapshot**, rollback path và chính sách emergency access?
-- [ ] Đã cân nhắc **volatile memory/process/sockets, PCAP, EDR, cloud/K8s/audit logs**?
-- [ ] Forensic evidence có **RBAC, encryption, retention, checksum/chain of custody khi phù hợp**?
-- [ ] Có bảo vệ **DNS/DHCP/NTP, IdP/AD, EDR/IR/SIEM, KMS, storage/quorum** theo use case?
-- [ ] Mọi exception có **source/destination/port/protocol/time/owner/approval** cụ thể?
-- [ ] Không có exception rộng **ANY/ANY, wildcard proxy, arbitrary DNS/HTTPS** ngoài chính sách đã duyệt?
-- [ ] EDR/host firewall coverage được kiểm tra cùng **external PEP** khi host không đáng tin?
-- [ ] Nếu NAC, đã biết **switch access port vs uplink/trunk**, DHCP/VLAN effects?
-- [ ] Nếu firewall, đã kiểm tra **rule order, shadowing, state table, NAT, forward/return paths**?
-- [ ] Nếu VRF/VLAN, đã kiểm tra **route leaks, L2 local traffic và shared services**?
-- [ ] Nếu cloud, đã kiểm tra **shared SG/NSG, multi-ENI, NACL statefulness, private endpoints**?
-- [ ] Nếu Kubernetes, đã kiểm tra **CNI support, additive policies, hostNetwork/NodeLocal, Pod/controller lifecycle**?
-- [ ] Nếu VPN/ZTNA, đã xử lý **active sessions, end-user/resource authorization và copied bearer tokens**?
-- [ ] Đã đánh giá **IAM/STS, API keys, kubeconfig/ServiceAccount, mTLS/PKI và DB credentials** liên quan?
-- [ ] Không tự xem **network DENY** là đã thu hồi cloud/session/identity grants?
-- [ ] Có **policy intent vs effective PEP readback** rõ ràng?
-- [ ] Có thử **new denied connections và existing sessions**, đúng loại protocol?
-- [ ] Các luồng không được phép qua **IPv6/alternate interfaces/DR region** đã được kiểm chứng hoặc ghi UNKNOWN?
-- [ ] Đã đối chiếu **destination app/DB audit** để biết unauthorized requests còn thành công không?
-- [ ] **Clean workloads và approved IR/remediation** vẫn hoạt động trong SLO?
-- [ ] **Collector/EDR/SIEM heartbeat** còn khả dụng; không biến NO_DATA thành “safe”?
-- [ ] Đã ghi **policy propagation và effective containment time**, không chỉ API ACK?
-- [ ] Auto containment có **source integrity, idempotency, blast-radius guard, kill switch và approval**?
-- [ ] Có kiểm soát **quarantine exceptions/expiry** và review trong incident dài ngày?
-- [ ] Có kế hoạch **forensic investigation, root cause, trusted rebuild/patch, credential rotation**?
-- [ ] Recovery có **app/data integrity, identity posture và approval** trước khi đưa host về zone bình thường?
-- [ ] Có **canary restore**, kiểm tra legitimate ALLOW và unauthorized DENY sau change?
-- [ ] Đã gỡ **obsolete exception/routing rules**, cập nhật inventory và detection coverage?
-- [ ] Postmortem ghi **collateral impact, blind spots, false positives, remaining risk, owners và deadlines**?
+- [ ] Does the incident have an **ID, severity, evidence source, confidence, UTC timeline, and owner**?
+- [ ] Have you distinguished **confirmed host compromise** from a single anomalous behavior signal?
+- [ ] Is there an **incident commander/security approver** for containment scope and risk?
+- [ ] Are assets identified via **EDR agent ID, instance/ENI, Pod UID, switch port, or ServiceAccount**, not just IP?
+- [ ] Are **historical DHCP/NAT/Pod-IP mappings**, subnet CIDRs, and owners verified?
+- [ ] Are **ingress/egress/east–west paths**, same-VLAN L2, and routing/peering mapped?
+- [ ] Are **IPv4/IPv6, VPN/tunnels, Wi-Fi/alternate NICs, and metadata/private endpoints** inventoried?
+- [ ] Is the chosen scope the **smallest effective boundary**, or backed by broad emergency approval?
+- [ ] Are a **pre-change config snapshot**, rollback path, and emergency access policy ready?
+- [ ] Have **volatile memory/processes/sockets, PCAPs, EDR, cloud/K8s/audit logs** been weighed?
+- [ ] Does forensic evidence have **RBAC, encryption, retention, and checksums/chain of custody** where needed?
+- [ ] Are **DNS/DHCP/NTP, IdP/AD, EDR/IR/SIEM, KMS, and storage/quorum** protected per use case?
+- [ ] Does every exception specify **source/destination/port/protocol/window/owner/approval**?
+- [ ] Are there zero overly broad **ANY/ANY, wildcard proxy, or arbitrary DNS/HTTPS** exceptions outside approved policy?
+- [ ] Is EDR/host firewall coverage backed by an **external PEP** when the host cannot be trusted?
+- [ ] If using NAC, have **switch access ports vs uplinks/trunks** and DHCP/VLAN effects been verified?
+- [ ] If using firewalls, have **rule order, shadowing, state tables, NAT, and forward/return paths** been checked?
+- [ ] If using VRFs/VLANs, have **route leaks, local L2 traffic, and shared services** been checked?
+- [ ] If in cloud, have **shared SGs/NSGs, multi-ENI setups, NACL statefulness, and private endpoints** been verified?
+- [ ] If in Kubernetes, have **CNI enforcement, additive policies, `hostNetwork`/NodeLocal, and Pod/controller lifecycles** been checked?
+- [ ] If using VPN/ZTNA, have **active sessions, end-user/resource authorization, and copied bearer tokens** been addressed?
+- [ ] Have related **IAM/STS, API keys, kubeconfig/ServiceAccounts, mTLS/PKI, and DB credentials** been evaluated?
+- [ ] Is it clear that a **network DENY** does not revoke cloud/session/identity grants?
+- [ ] Are **policy intent vs effective PEP readback** cleanly separated?
+- [ ] Have **new denied connections and existing sessions** been tested with the right protocols?
+- [ ] Have unauthorized flows across **IPv6/alternate interfaces/DR regions** been verified or marked UNKNOWN?
+- [ ] Have **destination app/DB audits** confirmed zero unauthorized successes post-change?
+- [ ] Are **clean workloads and approved IR/remediation channels** operating within SLO?
+- [ ] Are **collector/EDR/SIEM heartbeats** healthy rather than mistaking NO_DATA for "safe"?
+- [ ] Are **policy propagation and effective containment times** logged, not just API ACKs?
+- [ ] Does automated containment enforce **source integrity, idempotency, blast-radius guards, kill switch, and approvals**?
+- [ ] Are **quarantine exceptions/expiries** tracked and reviewed across multi-day incidents?
+- [ ] Is there a plan for **forensic investigation, root cause, trusted rebuild/patching, and credential rotation**?
+- [ ] Does recovery verify **app/data integrity, identity posture, and approvals** before returning hosts to normal zones?
+- [ ] Are **canary restores**, legitimate ALLOW tests, and unauthorized DENY tests executed post-change?
+- [ ] Have **obsolete exception/routing rules** been retired, and inventories and detection coverage updated?
+- [ ] Does the postmortem record **collateral impact, blind spots, false positives, remaining risks, owners, and deadlines**?
 
-**Kết luận:** **Khoanh vùng máy chủ hoặc subnet** là bài toán giới hạn đường di chuyển của rủi ro mà không phá vỡ tùy tiện các hệ thống sạch. Một phản ứng tốt bắt đầu từ **định danh đúng tài sản và threat path**, chọn **host- hoặc zone-level enforcement** tương xứng, giữ **chứng cứ và các phụ thuộc điều hành cần thiết**, đồng thời **thu hồi credential/phiên có thể bị lộ**. Phải kiểm tra **L2/L3, ingress/egress, return path, cloud/Kubernetes, IPv4/IPv6 và các đường bypass**, phân biệt **cấu hình đã áp** với **unauthorized traffic thật sự bị từ chối**. Chỉ phục hồi khi **nguyên nhân đã được xử lý, quyền được kiểm tra lại, các luồng hợp lệ hoạt động và những đường trái quyền vẫn bị chặn**.
+**Conclusion:** **Isolating a host or subnet** is the discipline of severing risk propagation paths without blindly breaking clean systems. A sound response starts by **identifying the exact asset and threat path**, choosing proportional **host- or zone-level enforcement**, preserving **evidence and vital operational dependencies**, and **revoking potentially exposed credentials/sessions**. Always verify **L2/L3, ingress/egress, return paths, cloud/Kubernetes, IPv4/IPv6, and bypass channels**, distinguishing **applied configuration** from **unauthorized traffic actually being denied**. Restore normal access only after **root causes are fixed, privileges re-verified, legitimate flows confirmed working, and unauthorized paths confirmed blocked**.

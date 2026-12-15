@@ -1,458 +1,461 @@
-# Sinh trắc học để kích hoạt phương tiện: ranh giới và dữ liệu nhạy cảm
+# Biometrics for Authenticator Activation: Boundaries and Sensitive Data
 
-Một người dùng mở khóa điện thoại bằng vân tay rồi đăng nhập vào tài khoản bằng passkey. Họ có thể nghĩ: “Dịch vụ đã nhận vân tay của mình và so sánh với dữ liệu lưu trên máy chủ”. Trong nhiều hệ thống xác thực hiện đại, **đó không phải điều đã diễn ra**. Thiết bị có thể chỉ dùng phép kiểm tra sinh trắc học **ngay tại chỗ** để cho phép một phương tiện xác thực sử dụng khóa mật mã. Dịch vụ từ xa sau đó kiểm tra **chữ ký mật mã**, không kiểm tra ảnh vân tay hay khuôn mặt.
+A user unlocks their phone with a fingerprint and then signs into an account with a passkey. They might think: "The service received my fingerprint and compared it against data stored on its server." In many modern authentication systems, **that is not what happened**. The device may simply use a biometric check **locally** to allow an authenticator to use a cryptographic key. The remote service then verifies a **cryptographic signature**, not a fingerprint or face image.
 
-Sự phân biệt này quyết định cách đánh giá **tính độc lập của các yếu tố**, **mức bảo đảm xác thực**, **ranh giới tin cậy** và **cách bảo vệ dữ liệu sinh trắc học**. Nếu không hiểu rõ, tổ chức dễ mắc hai sai lầm trái chiều: thu thập quá nhiều dữ liệu sinh trắc học nhạy cảm mà không thật sự cần, hoặc coi bất kỳ thao tác chạm vân tay nào cũng tương đương xác thực đa yếu tố (MFA) có độ tin cậy cao.
+This distinction determines how you assess **factor independence**, **authentication assurance**, **trust boundaries**, and **how biometric data is protected**. Without understanding it, organizations easily make two opposite mistakes: collecting excessive sensitive biometric data unnecessarily, or treating any fingerprint tap as equivalent to high-assurance multi-factor authentication (MFA).
 
-Bài học thuộc chương **Tính độc lập và mức bảo đảm xác thực** trong chủ đề bảo mật chung về MFA. Kiến thức áp dụng cho thiết bị cá nhân, tài khoản trực tuyến, hệ thống doanh nghiệp và dịch vụ tài chính; **không phụ thuộc ngôn ngữ lập trình, hệ điều hành hay một nhà sản xuất cụ thể**.
+This lesson belongs to the **Factor Independence and Assurance** chapter within general MFA security. The knowledge applies to personal devices, online accounts, enterprise systems, and financial services; **it does not depend on any programming language, operating system, or manufacturer**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **đặc điểm sinh học**, **mẫu thu nhận**, **mẫu đặc trưng lưu trữ (template)**, **kết quả so khớp cục bộ** và **bằng chứng mật mã gửi tới dịch vụ**.
-- Giải thích cách sinh trắc học hoặc PIN **kích hoạt một authenticator**, thay vì tự động trở thành dữ liệu đăng nhập phải gửi lên mạng.
-- Đọc đúng các khái niệm **user presence (UP)**, **user verification (UV)** và **phương tiện xác thực có nhiều yếu tố**.
-- Xác định điểm mà một tuyên bố “hai yếu tố độc lập” không còn được chứng minh chỉ bằng giao diện.
-- Đánh giá rủi ro giả mạo, sai số, mất thiết bị, đăng ký lại phương tiện, cơ chế dự phòng và khôi phục tài khoản.
-- Đưa ra nguyên tắc bảo vệ dữ liệu sinh trắc học khi thu nhận, xử lý, lưu, ghi log, chia sẻ và xóa.
+- Distinguish **biometric characteristic**, **captured sample**, **stored template**, **local matching result**, and **cryptographic evidence sent to the service**.
+- Explain how biometrics or a PIN **activates an authenticator**, rather than automatically becoming login data sent over the network.
+- Properly interpret **user presence (UP)**, **user verification (UV)**, and **multi-factor authenticators**.
+- Pinpoint where a claim of "two independent factors" stops being proven by the UI alone.
+- Evaluate risks of spoofing, matching errors, device loss, authenticator re-enrollment, fallback mechanisms, and account recovery.
+- Establish principles for protecting biometric data during capture, processing, storage, logging, sharing, and deletion.
 
-## 1. Tách ba hoạt động thường bị hiểu nhầm là một
+## 1. Separating Three Activities Commonly Mistaken for One
 
-Hãy hình dung một lần đăng nhập có dòng chữ “Sử dụng vân tay để tiếp tục”.
+Imagine a login displaying "Use fingerprint to continue."
 
-| Hoạt động | Câu hỏi phải trả lời | Hệ thống thường liên quan |
+| Activity | Question to Answer | Typically Involved Systems |
 | --- | --- | --- |
-| **So khớp sinh trắc học** | Dữ liệu cảm biến có đủ giống mẫu đã đăng ký trên thiết bị không? | Cảm biến, hệ điều hành, thành phần xử lý sinh trắc học |
-| **Kích hoạt phương tiện xác thực** | Có cho phép khóa hoặc authenticator tạo bằng chứng xác thực ở thời điểm này không? | Authenticator, kho khóa bảo vệ, cơ chế xác minh người dùng |
-| **Xác thực ở dịch vụ từ xa** | Bằng chứng có hợp lệ, gắn với yêu cầu hiện tại và đúng tài khoản/dịch vụ không? | Máy chủ hoặc bên xác minh (*verifier*) |
+| **Biometric matching** | Does the sensor data sufficiently match the template enrolled on the device? | Sensor, operating system, biometric processing component |
+| **Authenticator activation** | Should the key or authenticator be permitted to produce authentication evidence right now? | Authenticator, protected key store, user verification mechanism |
+| **Remote service verification** | Is the evidence valid, bound to the current request, and tied to the right account/service? | Server or *verifier* |
 
-**Điểm quyết định:** một phép so khớp cục bộ thành công có thể chỉ mở quyền **sử dụng một khóa**. Dịch vụ không cần biết người dùng dùng ngón tay nào, khuôn mặt nào, hay họ đã chọn PIN thay thế, trừ khi giao thức và chính sách cụ thể cung cấp thông tin đó một cách được bảo vệ.
+**Decisive point:** a successful local match may only unlock **use of a key**. The service does not need to know which finger, which face, or whether a fallback PIN was chosen instead, unless a specific protocol and policy provide that information in a protected manner.
 
-So sánh hai thông báo:
+Compare two statements:
 
-- “Vân tay đã được nhận diện trên thiết bị”: mô tả kết quả **xác minh cục bộ**.
-- “Đã xác thực với dịch vụ”: cần thêm bằng chứng rằng **giao thức đăng nhập từ xa hoàn tất hợp lệ**.
+- "Fingerprint recognized on device": describes a **local verification** outcome.
+- "Authenticated with service": requires additional proof that the **remote login protocol completed validly**.
 
-Thông báo thứ nhất không tự kéo theo thông báo thứ hai.
+The first statement does not automatically entail the second.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-### 2.1. Đặc điểm sinh học, mẫu và template
+### 2.1. Biometric Characteristic, Sample, and Template
 
-- **Đặc điểm sinh học (biometric characteristic):** đặc tính của con người được sử dụng cho đối sánh, chẳng hạn đặc điểm vân tay, khuôn mặt hoặc mống mắt.
-- **Mẫu thu nhận (biometric sample):** dữ liệu lấy từ cảm biến khi đăng ký hoặc xác minh, có thể là ảnh hay tín hiệu đo.
-- **Mẫu đặc trưng (biometric template/reference):** biểu diễn đặc trưng được rút ra để so sánh trong những lần sau. Template **không nhất thiết là ảnh gốc**.
-- **Phép đối sánh (matching):** so sánh mẫu vừa thu với dữ liệu tham chiếu theo thuật toán và ngưỡng quyết định.
-- **Kết quả xác minh người dùng:** kết luận cục bộ theo cơ chế của authenticator, không nhất thiết chỉ ra phương thức sinh trắc học nào đã được dùng.
-- **Authenticator:** phương tiện tạo bằng chứng cho dịch vụ, ví dụ thiết bị giữ khóa riêng và ký thử thách.
+- **Biometric characteristic:** human trait used for matching, such as fingerprint, face, or iris traits.
+- **Biometric sample:** data captured from a sensor during enrollment or verification, such as an image or measurement signal.
+- **Biometric template/reference:** feature representation extracted for future comparisons. A template **is not necessarily the raw image**.
+- **Matching:** comparing a newly captured sample against reference data according to an algorithm and decision threshold.
+- **User verification result:** local conclusion per the authenticator's mechanism, not necessarily indicating which biometric modality was used.
+- **Authenticator:** medium generating evidence for the service, e.g., a device holding a private key and signing a challenge.
 
-Template dù khác ảnh thô vẫn là **dữ liệu sinh trắc học nhạy cảm**. Không được mặc định template là dữ liệu vô hại hay không thể suy ra, liên kết hoặc lạm dụng. Độ an toàn phụ thuộc thuật toán, mô hình lưu trữ, khả năng tấn công vào hệ thống và cách dữ liệu được sử dụng.
+Even though a template differs from a raw photo, it remains **sensitive biometric data**. Never assume templates are harmless or impossible to reverse, link, or abuse. Security depends on the algorithm, storage model, system attack surface, and how data is used.
 
-### 2.2. Sinh trắc học là yếu tố nào?
+### 2.2. Which Factor Is Biometrics?
 
-Trong phân loại MFA truyền thống:
+In traditional MFA classification:
 
-| Nhóm yếu tố | Ví dụ |
+| Factor Category | Examples |
 | --- | --- |
-| **Thứ bạn biết** (*knowledge*) | Mật khẩu, PIN |
-| **Thứ bạn có/kiểm soát** (*possession*) | Khóa bảo mật, thiết bị chứa khóa mật mã |
-| **Thuộc tính vốn có của bạn** (*inherence*) | Vân tay, khuôn mặt được xác minh qua cơ chế phù hợp |
+| **Something you know** (*knowledge*) | Password, PIN |
+| **Something you have/control** (*possession*) | Security key, device holding cryptographic key |
+| **Something you are** (*inherence*) | Fingerprint, face verified through an appropriate mechanism |
 
-Sinh trắc học thuộc nhóm **inherence**, nhưng **không phải một bí mật có thể thay đổi đơn giản như mật khẩu**. Dấu vân tay có thể được để lại trên vật dụng, khuôn mặt có thể xuất hiện trong ảnh, và một mẫu sinh trắc học khi bị xâm phạm có thể khó hoặc không thể “đổi” theo cách thay password.
+Biometrics belongs to **inherence**, yet **is not a secret that can be rotated as simply as a password**. Fingerprints can be left on surfaces, faces appear in photos, and a compromised biometric sample can be difficult or impossible to "change" the way you change a password.
 
-Do đó, một thiết kế tốt thường **không dùng sinh trắc học làm khóa truy cập gửi tới mọi dịch vụ**; thay vào đó dùng nó để kích hoạt một phương tiện được bảo vệ, với giao thức mật mã cung cấp bằng chứng từ xa.
+Consequently, sound designs typically **avoid using biometrics as an access credential sent directly to every service**; instead, they use biometrics to activate a protected authenticator, while a cryptographic protocol supplies remote evidence.
 
-## 3. Luồng mẫu: sinh trắc học mở quyền dùng khóa, dịch vụ xác minh chữ ký
+## 3. Reference Flow: Biometrics Unlocks Key Usage, Service Verifies Signature
 
-Trong một kiến trúc kiểu FIDO2/WebAuthn, phương tiện xác thực có thể giữ **khóa riêng** gắn với thông tin đăng ký tại dịch vụ; dịch vụ lưu **khóa công khai** hoặc bản ghi credential tương ứng.
+In a FIDO2/WebAuthn-style architecture, the authenticator can hold a **private key** tied to an account registration at the service; the service stores the corresponding **public key** or credential record.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant D as Thiết bị / Authenticator
-    participant B as Trình duyệt / Ứng dụng
-    participant S as Dịch vụ xác thực
-    U->>B: Yêu cầu đăng nhập
-    B->>S: Bắt đầu phiên đăng nhập
-    S-->>B: Thử thách mới và yêu cầu xác thực
-    B->>D: Yêu cầu tạo bằng chứng
-    D->>U: Yêu cầu xác minh tại thiết bị
-    U->>D: Vân tay / khuôn mặt / PIN theo chính sách
-    D->>D: Xác minh cục bộ, nếu thành công mới cho dùng khóa
-    D-->>B: Kết quả mật mã và thông tin trạng thái phù hợp
-    B-->>S: Bằng chứng theo giao thức
-    S->>S: Kiểm chữ ký, thử thách, origin/RP, chính sách
-    S-->>B: Chấp nhận hoặc từ chối xác thực
+    participant U as User
+    participant D as Device / Authenticator
+    participant B as Browser / App
+    participant S as Authentication Service
+    U->>B: Request sign-in
+    B->>S: Start login session
+    S-->>B: Fresh challenge and authentication requirements
+    B->>D: Request evidence generation
+    D->>U: Prompt for on-device verification
+    U->>D: Fingerprint / face / PIN per policy
+    D->>D: Verify locally; allow key usage only on success
+    D-->>B: Cryptographic result and appropriate status info
+    B-->>S: Protocol evidence
+    S->>S: Check signature, challenge, origin/RP, policy
+    S-->>B: Accept or reject authentication
 ```
 
-**Đăng ký diễn ra trước:** phải có quá trình liên kết credential với tài khoản và bảo vệ bước đăng ký authenticator. Sơ đồ trên chỉ mô tả một lần sử dụng credential đã đăng ký.
+**Enrollment occurs beforehand:** there must be a process binding the credential to the account and protecting authenticator enrollment. The diagram illustrates only a single use of an already-registered credential.
 
-Những ý chính:
+Key takeaways:
 
-1. Máy chủ đưa ra một **challenge mới** để hạn chế việc phát lại bằng chứng cũ.
-2. Thành phần thiết bị yêu cầu người dùng thực hiện thao tác theo chính sách, có thể là xác minh sinh trắc học **hoặc PIN của thiết bị**.
-3. Sau khi điều kiện kích hoạt đạt, phương tiện dùng khóa riêng tạo **chữ ký** cho dữ liệu xác thực được giao thức xác định.
-4. Dịch vụ kiểm chứng bằng khóa công khai và các thuộc tính an ninh liên quan.
-5. **Dữ liệu sinh trắc học thô không bắt buộc được gửi lên máy chủ**, và trong thiết kế WebAuthn thông thường không nằm trong assertion gửi tới relying party.
+1. The server issues a **fresh challenge** to limit replay of old evidence.
+2. The device component prompts the user to perform an action per policy, which may be biometric verification **or a device PIN**.
+3. Once activation succeeds, the authenticator uses the private key to generate a **signature** over protocol-defined authentication data.
+4. The service verifies via the public key and related security attributes.
+5. **Raw biometric data is not required to be sent to the server**, and in typical WebAuthn designs is absent from the assertion sent to the relying party.
 
-Không suy ra rằng mọi giải pháp mang nhãn “đăng nhập bằng khuôn mặt” đều hoạt động như vậy. Một hệ thống kiểm tra selfie từ xa có thể **thật sự tải ảnh hoặc video lên máy chủ** — đó là kiến trúc khác, có mức rủi ro dữ liệu khác.
+Do not assume every solution labeled "sign in with face" works this way. A remote selfie-check system may **genuinely upload photos or videos to a server**—a different architecture with different data risks.
 
-### Điều dịch vụ từ xa có thể và không thể kết luận
+### What the Remote Service Can and Cannot Conclude
 
-Dịch vụ có thể xác minh rằng một authenticator đã tạo bằng chứng hợp lệ cho yêu cầu và rằng các cờ/trường được giao thức hỗ trợ đáp ứng chính sách.
+The service can verify that an authenticator produced valid evidence for the request and that protocol-supported flags/fields meet policy.
 
-Dịch vụ **không tự nhiên biết**:
+The service **does not inherently know**:
 
-- Người dùng đã dùng ngón tay nào hoặc có sử dụng vân tay thay vì PIN không.
-- Người đang cầm thiết bị là ai về mặt danh tính pháp lý.
-- Cảm biến vừa dùng có mức chống giả mạo cao chỉ vì giao diện hiển thị biểu tượng sinh trắc học.
-- Thiết bị tuyệt đối không bị chiếm quyền.
-- Người dùng có quyền thực hiện mọi hành động sau đăng nhập.
+- Which finger the user used or whether they used a fingerprint instead of a PIN.
+- Who holds the device in terms of legal identity.
+- That the sensor used has high anti-spoofing strength simply because the UI shows a biometric icon.
+- That the device is completely uncompromised.
+- That the user is authorized to perform every post-login action.
 
-Những kết luận bổ sung cần **bằng chứng và chính sách riêng**, không thể suy từ một lần mở khóa thành công.
+Additional conclusions require **dedicated evidence and policies**, and cannot be inferred from a single successful unlock.
 
-## 4. Ranh giới tin cậy: dữ liệu đi qua đâu?
+## 4. Trust Boundaries: Where Does Data Travel?
 
-Có thể chia hệ thống thành các vùng:
+The system can be divided into zones:
 
 ```text
-[Con người]
-   │ đặc điểm sinh học
+[Human]
+   │ biometric characteristic
    ▼
-[Cảm biến / xử lý sinh trắc học]
-   │ kết quả đối sánh theo cơ chế thiết bị
+[Sensor / biometric processing]
+   │ matching result per device mechanism
    ▼
-[Thành phần xác minh người dùng / authenticator]
-   │ quyền dùng khóa và bằng chứng mật mã
+[User verification / authenticator component]
+   │ key usage right and cryptographic proof
    ▼
-[Trình duyệt hoặc ứng dụng]
-   │ thông điệp xác thực qua kênh được bảo vệ
+[Browser or app]
+   │ authentication message over protected channel
    ▼
-[Dịch vụ xác minh / tài khoản từ xa]
-   │ quyết định xác thực và chính sách
+[Verification service / remote account]
+   │ authentication decision and policy
    ▼
-[Phiên đăng nhập / yêu cầu tài nguyên]
+[Login session / resource request]
 ```
 
-Mỗi mũi tên là một **ranh giới** cần được đánh giá. Đặc biệt:
+Each arrow is a **boundary** requiring evaluation. Specifically:
 
-- **Cảm biến → thuật toán đối sánh:** dữ liệu có thể bị giả, thay thế hoặc bị thu thập quá mức nếu phần cứng/phần mềm không đáng tin.
-- **Đối sánh → kích hoạt khóa:** kẻ tấn công có thể tìm cách bỏ qua xác minh người dùng hoặc gọi API sử dụng khóa không đúng điều kiện.
-- **Authenticator → ứng dụng:** hệ điều hành, ứng dụng độc hại, quyền hệ thống và cơ chế xác nhận giao dịch có thể ảnh hưởng điều người dùng nhìn thấy.
-- **Ứng dụng → dịch vụ:** phải bảo vệ challenge, origin, định danh dịch vụ và tính toàn vẹn của bằng chứng.
-- **Dịch vụ → phiên:** một phiên bị đánh cắp sau đăng nhập có thể bị lạm dụng dù bước sinh trắc học trước đó hợp lệ.
+- **Sensor → matching algorithm:** data can be spoofed, substituted, or over-collected if hardware/software is untrusted.
+- **Matching → key activation:** attackers may try to bypass user verification or invoke key-usage APIs improperly.
+- **Authenticator → app:** the OS, malicious apps, system permissions, and transaction-confirmation mechanisms can affect what the user sees.
+- **App → service:** must protect challenge, origin, service identity, and evidence integrity.
+- **Service → session:** a session hijacked after login can be abused even if the preceding biometric step was valid.
 
-Nhiều thiết bị có thành phần bảo vệ khóa/cơ chế đối sánh như secure element hoặc vùng thực thi cô lập. **Không nên mặc định mọi thiết bị đều có cùng khả năng bảo vệ, hay mọi mẫu sinh trắc học luôn nằm trong một phần cứng cụ thể.** Cần đọc đặc tính và giới hạn của nền tảng/thiết bị được triển khai.
+Many devices feature key-protection or matching components like a secure element or isolated execution environment. **Do not assume all devices share equal protections, or that all biometric templates always stay inside specific hardware.** Check the properties and limits of the deployed platform/device.
 
-## 5. “Một chạm” có thể đại diện cho nhiều yếu tố không?
+## 5. Can "One Tap" Represent Multiple Factors?
 
-**Có thể**, nhưng không được kết luận chỉ bằng số thao tác giao diện.
+**Yes, it can**, though you must never conclude this solely from the number of UI actions.
 
-Ví dụ một authenticator được thiết kế để dùng khóa riêng do thiết bị kiểm soát (**possession**) và chỉ cho phép tạo bằng chứng sau khi xác minh người dùng bằng vân tay (**inherence**) hoặc PIN (**knowledge**). Theo cấu trúc và tiêu chí của hệ thống đánh giá, nó có thể hoạt động như một **authenticator đa yếu tố** dù người dùng chỉ chạm một lần.
+For example, an authenticator designed to use a device-controlled private key (**possession**) and permit proof generation only after verifying the user with a fingerprint (**inherence**) or PIN (**knowledge**). By structure and evaluation criteria, it can function as a **multi-factor authenticator** even if the user taps once.
 
-Tuy vậy, phải chứng minh các giả định an ninh:
+Still, security assumptions must be proven:
 
-| Câu hỏi | Vì sao cần hỏi? |
+| Question | Why Ask It? |
 | --- | --- |
-| Khóa riêng thực sự được bảo vệ thế nào? | Nếu khóa có thể bị sao chép/lấy ra dễ dàng thì yếu tố kiểm soát phương tiện suy yếu |
-| Xác minh người dùng có bắt buộc trước khi ký không? | Nếu được ký không cần UV, không được coi mọi assertion là bằng chứng đã xác minh người dùng |
-| Dùng vân tay, PIN hay chỉ chạm hiện diện? | Các cơ chế này có tính chất bảo đảm khác nhau |
-| Có phương thức mở khóa dự phòng yếu hơn không? | Kẻ tấn công có thể chọn đường dễ hơn |
-| Có thể đăng ký credential mới qua phiên yếu không? | Tài khoản có thể bị chiếm qua bước enrollment/recovery |
-| Thiết bị có bị chia sẻ hoặc người khác đăng ký mẫu sinh trắc học không? | “Có người được thiết bị chấp nhận” chưa đủ chứng minh đúng chủ tài khoản |
-| Authenticator bị sao lưu/đồng bộ ra sao? | Rủi ro và khả năng phục hồi khác nhau giữa credential gắn thiết bị và credential đồng bộ |
+| How is the private key actually protected? | If the key can be easily copied/extracted, authenticator control is weakened |
+| Is user verification mandatory before signing? | If signing happens without UV, assertions cannot be treated as user-verified evidence |
+| Is fingerprint, PIN, or presence-only touch used? | These mechanisms have different assurance properties |
+| Is there a weaker fallback unlock method? | Attackers can choose the easier route |
+| Can a new credential be enrolled via a weak session? | Accounts can be hijacked through enrollment/recovery |
+| Is the device shared or are other people's biometrics enrolled? | "Someone accepted by the device" does not suffice to prove the rightful account owner |
+| How is the authenticator backed up/synced? | Risks and recoverability differ between device-bound and synced credentials |
 
-**Tính độc lập yếu tố** không có nghĩa hai yếu tố không bao giờ dùng chung thiết bị. Điểm cốt lõi là một sự cố đơn lẻ có thể phá vỡ cả hai cơ chế đến mức nào, và có cơ chế bảo vệ để chống lạm dụng chung hay không.
+**Factor independence** does not mean two factors never share a device. The core question is how easily a single incident can break both mechanisms, and whether safeguards prevent simultaneous abuse.
 
-### Ví dụ cần phân biệt
+### Examples to Distinguish
 
-| Trải nghiệm | Có thể kết luận gì? | Không được suy diễn |
+| Experience | What Can Be Concluded? | What Must Not Be Inferred |
 | --- | --- | --- |
-| Nhập mật khẩu + PIN của cùng tài khoản | Hai giá trị thuộc nhóm knowledge | Không tự thành MFA |
-| Mật khẩu + mã từ ứng dụng OTP đã đăng ký | Có thể là hai nhóm yếu tố | Không tự chống phishing hoặc malware trên thiết bị |
-| Vân tay mở màn hình, rồi nhập mật khẩu website | Thiết bị đã qua mở khóa cục bộ | Website không nhất thiết biết hoặc xác minh yếu tố sinh trắc học |
-| Chạm vân tay rồi WebAuthn ký bằng khóa được bảo vệ | Có thể dùng authenticator có UV cùng khả năng kiểm soát khóa | Không thể mặc định server biết đã dùng vân tay thay vì PIN |
-| Mở ứng dụng OTP bằng khuôn mặt | Ứng dụng có một lớp khóa cục bộ | Không tự biến giao thức OTP thành phương thức chống phishing |
-| Nhận diện khuôn mặt từ camera gửi lên server | Dịch vụ có thể đang xử lý dữ liệu sinh trắc học từ xa | Không tương đương về riêng tư và bằng chứng với khóa bảo mật WebAuthn |
+| Enter account password + PIN | Two values in the knowledge category | Does not automatically make MFA |
+| Password + code from registered OTP app | Can be two factor categories | Not inherently resistant to phishing or device malware |
+| Unlock screen with fingerprint, then enter website password | Device passed local unlock | Website does not necessarily know or verify biometrics |
+| Tap fingerprint then WebAuthn signs with protected key | Can use an authenticator with UV and key control | Cannot assume server knows fingerprint was used instead of PIN |
+| Unlock OTP app with face | App has a local lock layer | Does not automatically make the OTP protocol phishing-resistant |
+| Facial recognition from camera sent to server | Service may be processing biometric data remotely | Not equivalent in privacy and evidence to WebAuthn security keys |
 
-## 6. User presence và user verification không phải một
+## 6. User Presence and User Verification Are Not the Same
 
-Trong những giao thức và authenticator hỗ trợ, cần phân biệt:
+In supporting protocols and authenticators, distinguish:
 
-- **User presence (UP):** có tương tác thể hiện người dùng hiện diện, ví dụ chạm vào khóa hoặc thực hiện thao tác xác nhận được thiết kế cho mục đích này.
-- **User verification (UV):** authenticator đã thực hiện một cơ chế xác minh người dùng cục bộ theo khả năng và chính sách của nó, chẳng hạn PIN hoặc sinh trắc học.
-- **Xác thực thành công ở dịch vụ:** verifier kiểm tra bằng chứng, yêu cầu của phiên và thuộc tính liên quan rồi chấp nhận.
+- **User presence (UP):** interaction demonstrating a user is present, such as touching a key or performing a confirmation gesture designed for this purpose.
+- **User verification (UV):** the authenticator executed a local user-verification mechanism per its capability and policy, such as PIN or biometrics.
+- **Service authentication success:** the verifier validates evidence, session requirements, and related attributes before accepting.
 
-Trong WebAuthn, các **cờ trạng thái có trong dữ liệu xác thực được bảo vệ bởi bằng chứng mật mã** cho phép relying party đánh giá liệu UP/UV có được báo cáo hay không. Khi chính sách yêu cầu UV, phía dịch vụ phải thực thi yêu cầu đó; không chỉ tin lời mô tả giao diện như “hãy dùng vân tay”.
+In WebAuthn, **status flags inside authentication data protected by cryptographic proof** allow the relying party to check whether UP/UV was reported. When policy requires UV, the service must enforce it rather than trusting UI text like "please use your fingerprint."
 
-Một vài giới hạn quan trọng:
+Several important boundaries:
 
-1. **UP không đồng nghĩa UV.** Chạm khóa có thể thể hiện sự hiện diện nhưng chưa xác minh danh tính người đang chạm.
-2. **UV không cho biết chính xác loại sinh trắc học.** Cờ UV có thể được thiết lập sau một phương thức được hỗ trợ khác như PIN.
-3. **UV thành công không tự xác định danh tính pháp lý.** Việc liên kết authenticator với tài khoản và quản lý người dùng đăng ký trên thiết bị vẫn quan trọng.
-4. **Không thể chỉ từ một cờ suy ra toàn bộ chất lượng phần cứng hoặc chống giả mạo.** Đánh giá authenticator cần thêm đặc tính sản phẩm/chính sách khi mức rủi ro đòi hỏi.
-5. **Máy chủ phải xác minh toàn bộ giao thức**, gồm tính hợp lệ của challenge, danh tính dịch vụ/origin theo ngữ cảnh, chữ ký và trạng thái credential, không chỉ một trường UV.
+1. **UP does not equal UV.** Touching a key shows presence without verifying who is touching it.
+2. **UV does not reveal the exact biometric modality.** The UV flag may be set after another supported method such as a PIN.
+3. **Successful UV does not establish legal identity.** Linking the authenticator to the account and managing users enrolled on the device remain critical.
+4. **A single flag cannot convey full hardware or anti-spoofing quality.** Evaluating authenticators requires product/policy attributes when risk demands.
+5. **The server must verify the entire protocol**, including challenge validity, contextual service identity/origin, signature, and credential status—not just a UV field.
 
-### User verification và step-up
+### User Verification and Step-Up
 
-Với giao dịch nhạy cảm, một dịch vụ có thể yêu cầu **bằng chứng xác thực mới với UV hoặc một phương thức mạnh hơn**, thay vì mặc định phiên đăng nhập trước đó vẫn đủ. Đây là **step-up authentication**.
+For sensitive transactions, a service may require **fresh authentication evidence with UV or a stronger method**, rather than assuming the prior login session remains sufficient. This is **step-up authentication**.
 
-Step-up không cấp thêm quyền nghiệp vụ. Nếu người dùng không có quyền duyệt giao dịch, họ vẫn bị từ chối sau khi thực hiện UV thành công.
+Step-up does not grant new business permissions. If a user lacks permission to approve a transaction, they are still denied after completing UV successfully.
 
-## 7. Mức bảo đảm xác thực không phải một nhãn “có vân tay”
+## 7. Authentication Assurance Is Not a "Has Fingerprint" Label
 
-Mức bảo đảm phụ thuộc **cả hệ thống** chứ không chỉ độ chính xác của cảm biến.
+Assurance depends on the **whole system**, not just sensor accuracy.
 
-Một phép đánh giá cần xét:
+An evaluation must check:
 
-- **Đăng ký danh tính và credential:** ai gắn phương tiện với tài khoản, qua quy trình nào, có kiểm tra phù hợp không?
-- **Kiểm soát phương tiện:** khóa riêng có thể bị xuất, sao chép, đồng bộ hay chia sẻ như thế nào?
-- **Xác minh người dùng:** có UV không, phương thức nào có thể thỏa mãn UV, kẻ tấn công có thể bỏ qua không?
-- **Chống giả mạo dữ liệu sinh trắc học:** cảm biến/thuật toán xử lý ảnh giả, vật mẫu giả và các bất thường ra sao?
-- **Giao thức:** bằng chứng có ràng buộc với dịch vụ và thử thách không, có chống phishing/phát lại không?
-- **Vòng đời:** thêm phương tiện, reset PIN, thay thiết bị, phục hồi tài khoản và thu hồi credential có được bảo vệ tương xứng không?
-- **Phiên và phân quyền:** khi đã đăng nhập, session/token và từng hành động có được bảo vệ đúng không?
-- **Điều kiện thiết bị:** hệ điều hành, bản vá, quyền ứng dụng, root/jailbreak, malware và vùng bảo vệ khóa có ảnh hưởng gì?
+- **Identity and credential enrollment:** who binds the authenticator to the account, via what workflow, and with what checks?
+- **Authenticator control:** how can the private key be exported, copied, synced, or shared?
+- **User verification:** is UV present, which methods satisfy UV, and can attackers bypass it?
+- **Biometric anti-spoofing:** how do sensor/algorithms handle fake photos, physical artifacts, and anomalies?
+- **Protocol:** is evidence bound to service and challenge; does it resist phishing/replay?
+- **Lifecycle:** are adding authenticators, resetting PINs, replacing devices, recovering accounts, and revoking credentials commensurately protected?
+- **Sessions and authorization:** once logged in, are sessions/tokens and each action properly protected?
+- **Device condition:** how do OS, patches, app permissions, root/jailbreak, malware, and key-protection zones affect risk?
 
-Một authenticator có độ chính xác so khớp sinh trắc học cao nhưng cho phép phục hồi tài khoản chỉ bằng một cuộc gọi xác minh yếu vẫn có thể tạo ra **đường chiếm quyền tài khoản dễ hơn bước đăng nhập chính**.
+An authenticator with high biometric matching accuracy that lets accounts be recovered via a weak verification phone call still creates an **account takeover path easier than primary login**.
 
-Tương tự, **các mức bảo đảm trong một tiêu chuẩn cụ thể** là kết quả đánh giá theo các tiêu chí và điều kiện được quy định, không thể tự gắn nhãn một cấp độ chỉ vì có cảm biến vân tay hay passkey. Nếu tổ chức áp dụng các mức AAL hoặc yêu cầu tuân thủ, cần đánh giá **toàn bộ phương thức, authenticator, phiên và quy trình vận hành** theo tiêu chuẩn/phiên bản thực sự áp dụng.
+Similarly, **assurance levels in a specific standard** are outcomes evaluated against prescribed criteria and conditions, never self-assigned merely for having a fingerprint sensor or passkey. If an organization applies AALs or compliance obligations, it must evaluate **the full method, authenticator, session, and operational workflow** against the genuinely applicable standard/version.
 
-## 8. Dữ liệu sinh trắc học nhạy cảm ở những lớp nào?
+## 8. At Which Layers Is Biometric Data Sensitive?
 
-Dữ liệu có thể xuất hiện dưới nhiều dạng:
+Data can appear in many forms:
 
-| Loại dữ liệu | Ví dụ | Rủi ro |
+| Data Type | Examples | Risks |
 | --- | --- | --- |
-| Mẫu thô | Ảnh khuôn mặt, ảnh vân tay, đoạn âm thanh hoặc video | Lộ đặc điểm nhận diện, dùng lại hoặc lạm dụng ngoài mục đích |
-| Template/đặc trưng | Vectơ đặc trưng, dữ liệu tham chiếu sinh trắc học | Có thể bị lạm dụng đối sánh, liên kết danh tính hoặc hỗ trợ tấn công tùy thiết kế |
-| Kết quả so khớp | Điểm tương đồng, quyết định pass/fail | Tiết lộ thông tin về đối sánh, có thể giúp dò đoán khi bị truy cập rộng |
-| Metadata đăng ký | Thiết bị, thời điểm, phương thức sinh trắc học, trạng thái đăng ký | Lộ thông tin về người dùng, thiết bị và lịch sử bảo mật |
-| Sự kiện xác thực | “UV hoàn tất”, loại authenticator, kết quả đăng nhập | Có thể cần audit nhưng vẫn là dữ liệu liên quan hành vi cá nhân |
-| Bản sao phụ | Crash dump, log, backup, telemetry, ảnh chụp màn hình | Bị bỏ quên ngoài vòng đời xóa dữ liệu chính |
+| Raw sample | Face photo, fingerprint image, audio or video clip | Exposure of identifying traits, reuse, or unintended repurposing |
+| Template / features | Feature vector, biometric reference data | May be misused for matching, identity linking, or attack assistance depending on design |
+| Matching score | Similarity score, pass/fail decision | Leaks matching information; may assist probing under broad access |
+| Enrollment metadata | Device, timestamp, biometric modality, enrollment state | Reveals user, device, and security history information |
+| Authentication events | "UV completed," authenticator type, login outcome | May be needed for auditing yet still constitutes personal behavioral data |
+| Secondary copies | Crash dumps, logs, backups, telemetry, screenshots | Left behind outside primary data-deletion lifecycles |
 
-**Không nên chỉ bảo vệ ảnh gốc rồi xem template, dữ liệu điểm số và backup là không nhạy cảm.** Mức độ rủi ro phụ thuộc khả năng liên kết, khai thác, ghép dữ liệu và tác động tới người dùng.
+**Do not protect only raw images while treating templates, score data, and backups as non-sensitive.** Risk depends on linkability, exploitability, data correlation, and user impact.
 
-### Vì sao dữ liệu này khác password?
+### Why Is This Data Different from a Password?
 
-Password có thể được thay đổi bằng cách tạo chuỗi mới và thu hồi mật khẩu cũ. Một người **không thể thay đổi vân tay hoặc khuôn mặt theo cách tương tự**. Nếu một mẫu sinh trắc học bị sử dụng trái phép, việc “xóa bản đã lộ” ở một hệ thống không bảo đảm bản sao ở nơi khác biến mất hoặc đặc điểm sinh học không còn bị lợi dụng.
+Passwords can be changed by creating a new string and revoking the old one. A person **cannot change their fingerprint or face the same way**. If a biometric sample is misused, "deleting the leaked copy" in one system does not ensure copies elsewhere vanish or that the biological trait can no longer be exploited.
 
-Một kỹ thuật tạo template có thể được thiết kế nhằm hạn chế việc tái dựng hoặc liên kết giữa các dịch vụ, nhưng **không nên hứa rằng mọi template là không thể đảo ngược hoặc hoàn toàn vô hại**. Cần bằng chứng bảo mật cụ thể cho thuật toán và cách vận hành.
+Template-generation techniques may be designed to hinder reconstruction or cross-service linking, yet **never promise that all templates are irreversible or completely harmless**. Specific security evidence is required for the algorithm and operations.
 
-## 9. Xác minh cục bộ và xác minh sinh trắc học từ xa là hai kiến trúc khác nhau
+## 9. Local Verification and Remote Biometric Verification Are Two Different Architectures
 
-### Kiến trúc A — Kích hoạt authenticator tại thiết bị
+### Architecture A — On-Device Authenticator Activation
 
 ```text
-Người dùng → cảm biến của thiết bị
-              ↓
-        đối sánh cục bộ
-              ↓
-       cho phép dùng khóa
-              ↓
-         chữ ký mật mã
-              ↓
-       dịch vụ kiểm chữ ký
+User → device sensor
+          ↓
+     local matching
+          ↓
+   permits key usage
+          ↓
+ cryptographic signature
+          ↓
+ service verifies signature
 ```
 
-Khi được thiết kế đúng, dịch vụ từ xa không cần thu ảnh vân tay/khuôn mặt để xử lý lần đăng nhập này. Nó vẫn cần quản lý **public key, credential ID, kết quả xác thực, metadata tài khoản và log thích hợp**.
+When properly designed, the remote service needs no fingerprint/face images to process this sign-in. It still must manage **public keys, credential IDs, authentication outcomes, account metadata, and appropriate logs**.
 
-### Kiến trúc B — Dịch vụ nhận ảnh hoặc video để đối sánh
+### Architecture B — Service Receives Photos or Videos for Matching
 
 ```text
-Người dùng → camera / ứng dụng thu nhận
-              ↓
-         ảnh/video hoặc đặc trưng
-              ↓
-       truyền và xử lý phía dịch vụ
-              ↓
-    so khớp / kiểm tra tính sống / quyết định
+User → camera / capture app
+          ↓
+   image/video or features
+          ↓
+ transmitted & processed server-side
+          ↓
+  matching / liveness check / decision
 ```
 
-Kiến trúc này có thể được sử dụng cho **identity proofing**, xác minh tài liệu hoặc xác minh sinh trắc học từ xa theo nhu cầu cụ thể. Nó mở thêm những câu hỏi về đồng ý, mục đích, truyền dữ liệu, bên xử lý, lưu trữ, xóa, bảo vệ mẫu, sai số và quyền khiếu nại.
+This architecture may be used for **identity proofing**, document checks, or remote biometric verification for specific needs. It raises additional questions regarding consent, purpose, data transmission, processors, retention, deletion, template protection, error rates, and dispute rights.
 
-**Không phải mọi ứng dụng có bước selfie đều là MFA theo nghĩa có hai yếu tố độc lập.** Chụp ảnh khuôn mặt đối chiếu với hồ sơ có thể là một phép kiểm tra sinh trắc học; cần xem liệu còn yếu tố nào khác, bằng chứng có thể bị thay thế và tài khoản đã được liên kết chính xác chưa.
+**Not every app with a selfie step is MFA in the sense of two independent factors.** Taking a face photo to match against a profile can be a biometric check; you must examine what other factors exist, whether evidence can be substituted, and whether the account was accurately bound.
 
-### Câu hỏi đầu tiên khi review một sản phẩm
+### First Question When Reviewing a Product
 
-**“Dữ liệu sinh trắc học thô và template có rời khỏi thiết bị không; nếu có, chúng được gửi đến ai, để làm gì và được giữ bao lâu?”**
+**"Do raw biometric data and templates leave the device; if so, who receives them, for what purpose, and how long are they kept?"**
 
-Đừng chấp nhận câu trả lời “chúng tôi dùng AI và mã hóa” như một mô tả kiến trúc đầy đủ. Mã hóa đường truyền không giải quyết quyền đọc ở phía người nhận hay bản sao dữ liệu trong hệ thống phân tích.
+Do not accept "we use AI and encryption" as a complete architectural description. Transport encryption does not address read access on the receiving side or data copies in analytics systems.
 
-## 10. Các điểm thất bại trong so khớp và giả mạo
+## 10. Failure Points in Matching and Spoofing
 
-Sinh trắc học là một **phép đo có sai số**, không phải so sánh chính xác hai mật khẩu giống hệt nhau.
+Biometrics is a **probabilistic measurement with error rates**, not an exact string comparison between identical passwords.
 
-Hai tình huống cần phân biệt:
+Two scenarios to distinguish:
 
-- **Chấp nhận nhầm (false accept):** hệ thống chấp nhận một mẫu không thuộc người được phép, hoặc chấp nhận tấn công giả mạo.
-- **Từ chối nhầm (false reject):** hệ thống từ chối người hợp lệ vì điều kiện thu nhận, sai số hoặc đặc điểm cơ thể thay đổi.
+- **False accept:** the system accepts a sample not belonging to an authorized person, or accepts a spoofing attack.
+- **False reject:** the system rejects a legitimate user due to capture conditions, noise, or physical changes.
 
-Những chỉ số như *false match rate* và *false non-match rate* đo các loại lỗi đối sánh trong điều kiện đánh giá đã định. **Tỷ lệ lỗi đối sánh không tự đại diện cho xác suất một hệ thống hoàn chỉnh bị chiếm tài khoản**, vì hệ thống còn có cơ chế chống giả mạo, giới hạn thử, bảo vệ khóa và phục hồi.
+Metrics such as *false match rate* and *false non-match rate* measure matching errors under defined test conditions. **Matching error rates alone do not represent the probability of complete system account takeover**, because systems also have anti-spoofing, retry limits, key protection, and recovery.
 
-### Giả mạo sinh trắc học và presentation attack
+### Biometric Spoofing and Presentation Attacks
 
-Một số dạng tấn công cần xét:
+Attacks to consider:
 
-- Sử dụng ảnh, mặt nạ, video hoặc vật mẫu nhằm đánh lừa cảm biến.
-- Phát lại dữ liệu ở đường vào hoặc thay kết quả của thành phần đối sánh nếu hệ thống thiếu bảo vệ ranh giới.
-- Lạm dụng một người dùng khác đã được đăng ký vân tay/khuôn mặt trên thiết bị dùng chung.
-- Ép buộc người dùng xác minh dưới áp lực; sinh trắc học không tự bảo vệ khỏi cưỡng ép.
-- Vượt qua bước xác minh người dùng bằng lỗi phần mềm hoặc khai thác thiết bị.
+- Presenting printed photos, screen displays, or videos to a facial-recognition camera.
+- Masks or materials simulating facial structure.
+- Artificial fingerprint molds applied to a fingerprint reader.
+- Playing synthesized or recorded voice audio over a speaker to voice recognition.
+- Replaying captured input data or tampering with matching component outputs where boundary protection is lacking.
+- Exploiting another person whose fingerprint/face is enrolled on a shared device.
+- Coercing a user to verify under duress; biometrics do not inherently protect against coercion.
+- Bypassing user verification via software flaws or device exploitation.
 
-**Presentation Attack Detection (PAD)** là cơ chế nhằm phát hiện một số kiểu trình bày mẫu giả. Không nên dịch PAD thành bảo đảm “không thể giả mạo”; khả năng phát hiện phụ thuộc cảm biến, thuật toán, loại tấn công và điều kiện đánh giá.
+**Presentation Attack Detection (PAD)** aims to detect certain types of fake sample presentations. Do not translate PAD into a guarantee of "unspoofable"; detection depends on sensor, algorithm, attack type, and test conditions.
 
-Các biện pháp phù hợp gồm bảo vệ đường cảm biến→authenticator, giới hạn số lần thử, chính sách khóa/tạm dừng, phần cứng và phần mềm đáng tin, kiểm thử khả năng chống giả mạo và kênh báo cáo sự cố. Không được sử dụng dữ liệu người thật cho thử nghiệm nếu chưa có cơ sở cho phép và biện pháp bảo vệ quyền riêng tư.
+Appropriate controls include protecting the sensor→authenticator path, retry limits, lockout/backoff policies, trusted hardware and software, anti-spoofing testing, and incident-reporting channels. Never use real people's biometric data for testing without proper authorization and privacy safeguards.
 
-### Tính công bằng và khả năng tiếp cận
+### Fairness and Accessibility
 
-Chất lượng thu nhận hoặc đối sánh có thể khác giữa người dùng, điều kiện ánh sáng, đặc điểm sinh học, tình trạng khuyết tật hoặc thiết bị. Vì vậy:
+Capture or matching quality can vary across users, lighting, biological traits, disabilities, or devices. Therefore:
 
-- Không dùng một phép đối sánh thất bại làm kết luận chắc chắn rằng người dùng gian lận.
-- Cần đường xác minh thay thế **có mức an toàn tương xứng**, không mang tính phân biệt đối xử.
-- Kiểm tra tỷ lệ từ chối sai và trải nghiệm trên nhóm người dùng/thiết bị đại diện theo cơ sở pháp lý và nguyên tắc riêng tư.
-- Cung cấp hỗ trợ nếu người dùng không thể sử dụng vân tay hoặc khuôn mặt.
+- Do not treat a failed match as conclusive proof of user fraud.
+- Provide **proportionately secure**, non-discriminatory alternative verification paths.
+- Check false-rejection rates and experiences across representative user groups/devices under lawful bases and privacy principles.
+- Offer support if a user cannot use fingerprints or facial recognition.
 
-Một phương thức an toàn nhưng loại trừ người dùng hợp lệ có thể khiến tổ chức phải mở đường trợ giúp quá yếu, từ đó vô tình làm giảm an toàn tổng thể.
+A secure method that locks out legitimate users can force the organization to open overly weak support overrides, inadvertently lowering overall security.
 
-## 11. Rủi ro của thiết bị dùng chung và nhiều mẫu được đăng ký
+## 11. Risks of Shared Devices and Multiple Enrolled Templates
 
-Giả sử một điện thoại có ba mẫu vân tay: chủ thiết bị, người thân và một người từng được cho mượn điện thoại. Một ứng dụng yêu cầu “xác minh bằng vân tay” có thể nhận kết quả xác minh người dùng cục bộ từ thiết bị, nhưng dịch vụ từ xa **không mặc định biết mẫu nào đã được sử dụng**.
+Suppose a phone holds three fingerprint templates: the device owner, a relative, and someone who borrowed the phone once. An app requesting "verify with fingerprint" may receive a local user-verification pass from the device, yet the remote service **does not by default know which template was used**.
 
-Điều đó tạo ra ranh giới quan trọng:
+That creates a critical boundary:
 
-- **Thiết bị xác minh một người được thiết bị chấp nhận**.
-- **Dịch vụ muốn xác thực đúng chủ tài khoản**.
+- **The device verified someone accepted by the device.**
+- **The service wants to authenticate the rightful account owner.**
 
-Hai câu không phải lúc nào cũng tương đương.
+The two statements are not always equivalent.
 
-Các câu hỏi phải giải quyết theo sản phẩm và chính sách:
+Questions to resolve per product and policy:
 
-1. Ai có quyền thêm hoặc xóa mẫu sinh trắc học trên thiết bị?
-2. Khi có mẫu mới được đăng ký, credential dùng cho dịch vụ còn được cho phép sử dụng không?
-3. Nền tảng có cơ chế khóa/vô hiệu hóa khóa khi cấu hình sinh trắc học thay đổi không?
-4. Tài khoản có thể được dùng bởi nhiều người trên cùng thiết bị không?
-5. Có yêu cầu credential riêng theo người hoặc thiết bị cho hành động nhạy cảm không?
+1. Who is allowed to add or remove biometric templates on the device?
+2. When a new template is enrolled, is the credential for the service still permitted to be used?
+3. Does the platform lock/invalidate keys when biometric configuration changes?
+4. Can an account be used by multiple people on the same device?
+5. Are separate per-user or per-device credentials required for sensitive actions?
 
-**Không được giả định mọi khóa bảo vệ bằng sinh trắc học đều tự hủy khi thêm một vân tay mới.** Hành vi phụ thuộc nền tảng, cách tạo khóa và chính sách phần cứng/phần mềm.
+**Never assume every biometrically protected key automatically invalidates when a new fingerprint is added.** Behavior depends on platform, key-creation flags, and hardware/software policy.
 
-## 12. PIN dự phòng: tiện ích cần thiết nhưng ảnh hưởng mức bảo đảm
+## 12. Fallback PIN: Necessary Utility That Impacts Assurance
 
-Nhiều authenticator cho phép **PIN hoặc một phương thức khác** khi sinh trắc học thất bại, cảm biến hỏng hoặc người dùng không thể sử dụng sinh trắc học.
+Many authenticators permit a **PIN or another method** when biometrics fail, a sensor breaks, or a user cannot use biometrics.
 
-Đây là thiết kế có thể hợp lý vì:
+This can be a reasonable design because:
 
-- Đặc điểm sinh học không phải lúc nào cũng thu được (tay bị thương, điều kiện môi trường, thay đổi ngoại hình).
-- Sinh trắc học có tỷ lệ từ chối nhầm.
-- Một số người không thể hoặc không muốn dùng phương thức sinh trắc học.
-- Cần có khả năng tiếp tục sử dụng tài khoản một cách tiếp cận được.
+- Biometric traits are not always capturable (injured hand, environment, appearance changes).
+- Biometrics have a false-rejection rate.
+- Some people cannot or prefer not to use biometric methods.
+- Accessible continued use of the account is necessary.
 
-Nhưng phải đánh giá **đường dễ nhất để kẻ tấn công kích hoạt phương tiện**.
+Yet you must assess the **easiest path for an attacker to activate the authenticator**.
 
-| Cơ chế | Lợi ích | Điều cần kiểm soát |
+| Mechanism | Benefit | What Must Be Controlled |
 | --- | --- | --- |
-| Sinh trắc học cục bộ | Nhanh, thuận tiện | Chống giả mạo, bảo vệ mẫu, sai số, thay đổi enrollment |
-| PIN của authenticator | Thay thế khi sinh trắc học không khả dụng | Độ khó đoán, giới hạn thử, chống dò trực tuyến/ngoại tuyến theo thiết kế |
-| Mật khẩu hệ điều hành | Hỗ trợ thiết bị và khôi phục | Ai có thể biết/reset và khả năng dùng để mở khóa credential |
-| Recovery code | Trợ giúp khi mất phương tiện | Cấp, lưu, sử dụng một lần, thu hồi và thông báo |
-| Helpdesk phục hồi | Cần cho một số trường hợp | Chống social engineering, xác minh có căn cứ, ghi audit |
+| Local biometrics | Fast, convenient | Anti-spoofing, template protection, error rates, enrollment changes |
+| Authenticator PIN | Alternative when biometrics are unavailable | Guessability, retry limits, online/offline brute-force resistance per design |
+| OS password | Supports device and recovery | Who knows/can reset it and whether it can unlock credentials |
+| Recovery code | Helps when authenticator is lost | Issuance, storage, single-use, revocation, and alerts |
+| Helpdesk recovery | Needed in some cases | Anti-social-engineering, evidence-based checks, audit logging |
 
-**PIN vẫn là yếu tố knowledge**. Khi dùng cùng một authenticator giữ khóa mật mã, nó có thể là phương thức UV thay cho sinh trắc học. Tuy nhiên, **việc có PIN dự phòng không có nghĩa mọi đường kích hoạt đều mạnh như nhau**. Tổ chức cần biết phương thức dự phòng nào được hỗ trợ và có phù hợp mức rủi ro không.
+**A PIN remains a knowledge factor.** When used with the same key-holding authenticator, it can act as the UV method in place of biometrics. However, **having a fallback PIN does not mean all activation paths are equally strong**. Organizations must know which fallback methods are supported and whether they match risk levels.
 
-## 13. Passkey gắn thiết bị và passkey đồng bộ
+## 13. Device-Bound Passkeys vs. Synced Passkeys
 
-Trong môi trường sử dụng passkey, khả năng lưu và sao lưu credential rất quan trọng.
+In passkey environments, credential storage and backup capabilities matter greatly.
 
-### Credential gắn với thiết bị
+### Device-Bound Credentials
 
-Khóa riêng được quản lý bởi authenticator và chính sách có thể giới hạn khả năng xuất/di chuyển. Mất thiết bị có thể đòi hỏi một credential dự phòng hoặc quy trình khôi phục được bảo vệ.
+The private key is managed by the authenticator, and policy may restrict export/migration. Device loss may require a backup credential or a protected recovery flow.
 
-### Credential có thể đồng bộ
+### Syncable Credentials
 
-Một số hệ sinh thái hỗ trợ đồng bộ credential giữa các thiết bị qua tài khoản/dịch vụ đồng bộ. Việc này cải thiện khả năng sử dụng và phục hồi, nhưng đưa thêm các ranh giới như:
+Some ecosystems support syncing credentials across devices via a sync account/service. This improves usability and recovery, yet introduces boundaries such as:
 
-- Bảo mật tài khoản đồng bộ.
-- Chính sách thêm thiết bị mới.
-- Cơ chế bảo vệ khóa khi đồng bộ và lưu.
-- Khả năng khôi phục tài khoản đồng bộ.
-- Quyền truy cập khi một thiết bị bị mất hoặc bị chiếm.
+- Sync account security.
+- Policy for adding new devices.
+- Key protection during sync and storage.
+- Sync account recovery capability.
+- Access when one device is lost or compromised.
 
-Đừng đánh đồng mọi passkey đồng bộ là không an toàn, cũng đừng coi mọi khóa gắn thiết bị tự đạt mức bảo đảm cao nhất. **Cần đánh giá vòng đời và khả năng bảo vệ thực tế** của hệ sinh thái, cùng mức rủi ro của giao dịch.
+Do not equate all synced passkeys with insecurity, nor assume every device-bound key automatically achieves the highest assurance level. **Evaluate the lifecycle and actual protections** of the ecosystem alongside transaction risk.
 
-Một máy chủ xác thực thường kiểm tra bằng chứng từ credential đã đăng ký; việc credential được đồng bộ có thể ảnh hưởng chính sách, nhưng **không làm máy chủ tự biết người dùng đã dùng vân tay ở thiết bị cụ thể nào**.
+An authentication server usually checks evidence from the registered credential; whether the credential is synced can affect policy, yet **does not make the server automatically know which specific device's fingerprint the user used**.
 
-## 14. Đăng ký và thay phương tiện: ranh giới dễ bị bỏ sót
+## 14. Enrollment and Replacing Authenticators: An Easily Overlooked Boundary
 
-Bảo vệ lần đăng nhập chính chưa đủ. Một tài khoản có thể bị chiếm qua việc:
+Protecting primary sign-in is not enough. An account can be hijacked by:
 
-- Thêm passkey/thiết bị mới từ một phiên đã bị đánh cắp.
-- Thay số điện thoại hoặc email phục hồi qua xác minh yếu.
-- Vô hiệu hóa yêu cầu MFA bằng một quy trình hỗ trợ thiếu kiểm tra.
-- Đăng ký mẫu sinh trắc học mới trên thiết bị dùng chung hoặc bị chiếm.
-- Dùng mã dự phòng bị lộ.
-- Lợi dụng chính sách tin thiết bị quá lâu sau khi nhân sự rời tổ chức.
+- Adding a new passkey/device from a stolen session.
+- Changing recovery phone number or email via weak verification.
+- Disabling MFA requirements through an under-verified support workflow.
+- Enrolling a new biometric template on a shared or compromised device.
+- Using exposed backup codes.
+- Abusing overly long trusted-device policies after personnel leave an organization.
 
-Một quy trình quản trị vòng đời nên phân biệt:
+A lifecycle governance process should distinguish:
 
-| Sự kiện | Kiểm soát gợi ý |
+| Event | Suggested Controls |
 | --- | --- |
-| Đăng ký authenticator đầu tiên | Xác minh tài khoản đúng và mức bằng chứng tương xứng |
-| Thêm authenticator mới | Yêu cầu phiên đủ mới, step-up nếu cần, cảnh báo kênh cũ |
-| Thay hoặc reset yếu tố mở khóa | Kiểm tra quy định của nền tảng và tín hiệu rủi ro |
-| Mất thiết bị | Thu hồi credential/session có nguy cơ, hỗ trợ khôi phục an toàn |
-| Đổi điện thoại hoặc chuyển thiết bị | Liên kết thiết bị mới với tài khoản qua quy trình được kiểm soát |
-| Tài khoản bị nghi chiếm | Tạm khóa, bảo toàn bằng chứng, đánh giá credential và recovery |
-| Người dùng rời tổ chức | Thu hồi quyền, phiên và phương tiện được tổ chức quản lý |
+| First authenticator enrollment | Proper account verification and commensurate evidence |
+| Adding a new authenticator | Sufficiently fresh session, step-up if needed, alert old channels |
+| Changing or resetting unlock factor | Check platform rules and risk signals |
+| Device loss | Revoke at-risk credentials/sessions, support secure recovery |
+| Switching phones or devices | Bind new device to account via controlled workflow |
+| Suspected account compromise | Temporarily lock, preserve evidence, inspect credentials and recovery |
+| User leaves organization | Revoke privileges, sessions, and organization-managed authenticators |
 
-Bất kỳ phương thức phục hồi nào cũng cần có **chủ sở hữu, tiêu chí cho phép, log kiểm toán và giới hạn lạm dụng**. Một quy trình “gọi điện cho hỗ trợ rồi bỏ MFA” có thể trở thành điểm yếu nghiêm trọng.
+Any recovery method needs an **owner, eligibility criteria, audit logs, and abuse limits**. A "call support and strip MFA" flow can become a critical vulnerability.
 
-## 15. Quyền riêng tư: giảm thu thập trước khi nghĩ đến mã hóa
+## 15. Privacy: Minimize Collection Before Thinking About Encryption
 
-Nguyên tắc tốt nhất với dữ liệu sinh trắc học là: **nếu bài toán có thể giải quyết bằng bằng chứng mật mã mà không cần thu mẫu sinh trắc học về máy chủ, hãy cân nhắc kiến trúc đó trước**.
+The best principle for biometric data is: **if the problem can be solved with cryptographic proof without sending biometric samples to the server, consider that architecture first**.
 
-Các câu hỏi thiết kế:
+Design questions:
 
-1. **Mục đích:** việc thu nhận có thực sự cần cho xác thực hay chỉ để tăng tiện ích?
-2. **Giảm thiểu dữ liệu:** có cần ảnh/video thô không, hay chỉ cần bằng chứng phương tiện đã xác minh người dùng?
-3. **Vị trí xử lý:** việc so khớp có thể diễn ra cục bộ trên thiết bị không?
-4. **Giới hạn mục đích:** dữ liệu có bị sử dụng để theo dõi, quảng cáo, phân tích hành vi hoặc huấn luyện hệ thống khác không?
-5. **Minh bạch:** người dùng có hiểu dữ liệu đi đâu, ai xử lý và khi nào bị xóa không?
-6. **Lựa chọn:** có phương thức khác an toàn, tiếp cận được và phù hợp với người không sử dụng sinh trắc học không?
-7. **Lưu trữ và xóa:** thời hạn nào hợp lý, có bản sao trong backup/telemetry không?
-8. **Chia sẻ:** bên thứ ba nào có thể đọc hoặc xử lý dữ liệu?
-9. **Quyền truy cập:** ai được phép xem dữ liệu thô/template và để làm gì?
-10. **Tác động:** nếu lộ dữ liệu, người dùng sẽ bị ảnh hưởng lâu dài ra sao?
+1. **Purpose:** is capture truly required for authentication or just convenience?
+2. **Data minimization:** are raw photos/videos needed, or only proof that an authenticator verified the user?
+3. **Processing location:** can matching occur locally on the device?
+4. **Purpose limitation:** will data be used for tracking, advertising, behavioral analytics, or training other systems?
+5. **Transparency:** do users understand where data goes, who processes it, and when it is deleted?
+6. **Choice:** is there a safe, accessible alternative suitable for people who do not use biometrics?
+7. **Retention and deletion:** what retention period is reasonable, and do copies remain in backups/telemetry?
+8. **Sharing:** which third parties can read or process the data?
+9. **Access permissions:** who may view raw data/templates and for what purpose?
+10. **Impact:** if data leaks, what long-term harm will users suffer?
 
-Dữ liệu sinh trắc học có thể chịu **quy định pháp luật đặc biệt** tùy khu vực, loại hệ thống và mục đích sử dụng. Vì thế phải đánh giá yêu cầu hiện hành với nhóm pháp lý/riêng tư có thẩm quyền, thay vì giả định chỉ cần người dùng bấm “đồng ý” là đủ cơ sở xử lý mọi loại dữ liệu.
+Biometric data may be subject to **special legal regulations** depending on jurisdiction, system type, and purpose. Evaluate applicable rules with qualified legal/privacy teams instead of assuming clicking "agree" justifies processing all data types.
 
-### Các biện pháp khi thật sự phải xử lý dữ liệu
+### Controls When Data Truly Must Be Processed
 
-- Giới hạn quyền truy cập và tách môi trường.
-- Mã hóa khi truyền và khi lưu theo mô hình đe dọa.
-- Không đưa ảnh/template vào log, crash dump, hệ thống phân tích hoặc ticket hỗ trợ.
-- Có kiểm soát sao chép, xuất dữ liệu, backup và thời hạn giữ.
-- Tách danh tính và mẫu sinh trắc học khi khả thi, hạn chế liên kết chéo.
-- Có quy trình xóa, xác nhận xóa, xử lý sự cố và phản hồi người dùng.
-- Kiểm thử bảo vệ template và khả năng chống giả mạo, không chỉ kiểm tra chức năng “mở khóa được”.
+- Restrict access and segregate environments.
+- Encrypt in transit and at rest according to the threat model.
+- Keep photos/templates out of logs, crash dumps, analytics systems, and support tickets.
+- Control copying, exports, backups, and retention limits.
+- Separate identity from biometric templates where feasible to limit cross-linking.
+- Maintain deletion workflows, deletion confirmation, incident response, and user recourse.
+- Test template protection and anti-spoofing, not merely "unlock works."
 
-**Mã hóa không xóa rủi ro từ bên đã được cấp quyền giải mã** hoặc từ việc người dùng bị ép cung cấp mẫu. Đây là lý do giảm thu thập và chọn ranh giới xử lý có giá trị ngang với biện pháp mật mã.
+**Encryption does not eliminate risk from parties granted decryption keys** or from users coerced into providing samples. That is why minimizing collection and choosing processing boundaries matter just as much as cryptographic controls.
 
-## 16. Log và bằng chứng: nên giữ điều gì?
+## 16. Logs and Evidence: What Should Be Kept?
 
-Hệ thống cần audit để điều tra đăng nhập bất thường nhưng không nên thu thập dữ liệu sinh trắc học nhiều hơn cần thiết.
+Systems need audits to investigate suspicious logins without collecting more biometric data than necessary.
 
-| Có thể cần ghi (theo chính sách) | Tránh ghi |
+| May Need to Log (Per Policy) | Avoid Logging |
 | --- | --- |
-| Thời điểm và mã sự kiện xác thực | Ảnh khuôn mặt, vân tay hoặc video thô |
-| Tài khoản/credential ID dạng tham chiếu phù hợp | Template sinh trắc học |
-| Kết quả thành công/thất bại | Mã PIN hoặc dữ liệu nhập để mở khóa |
-| Thông tin phương thức ở mức được phép (ví dụ UV có/không) | Đặc điểm sinh trắc học chi tiết không cần cho dịch vụ |
-| Thiết bị hoặc nguồn đăng nhập đã được giảm thiểu dữ liệu | Bản dump bộ nhớ chứa dữ liệu nhạy cảm |
-| Hoạt động đăng ký/thu hồi credential | Khóa riêng hoặc secret khôi phục |
-| Mã lý do chính sách và tương quan sự cố | Dữ liệu định danh pháp lý không cần thiết |
+| Timestamp and authentication event ID | Raw face photos, fingerprints, or video |
+| Account/credential ID in suitable reference form | Biometric templates |
+| Success/failure outcome | PINs or unlock input data |
+| Permitted method metadata (e.g., UV yes/no) | Detailed biometric features unnecessary for the service |
+| Data-minimized device or login source info | Memory dumps containing sensitive data |
+| Credential enrollment/revocation events | Private keys or recovery secrets |
+| Policy reason codes and incident correlation | Unnecessary legal identity details |
 
-Cũng không nên suy diễn **cờ UV bằng chứng “đã quét vân tay”** trong audit: đó có thể là kết quả xác minh bằng PIN. Mô tả log cần phản ánh đúng dữ liệu mà hệ thống thực sự có.
+Also never infer **"fingerprint scanned" from the UV flag** in audit logs: it could have been PIN verification. Log descriptions must accurately reflect data the system actually possesses.
 
-Ví dụ một record logic đã giảm dữ liệu:
+Illustrative data-minimized logical record:
 
 ```yaml
 event: authentication_completed
@@ -464,152 +467,152 @@ method_detail: "not_asserted_by_server"
 risk_decision: permitted
 ```
 
-Đây chỉ là cấu trúc minh họa, không phải định dạng log chuẩn cho mọi hệ thống. Trường `user_verification: true` **không có nghĩa hệ thống biết người dùng đã dùng vân tay**.
+This is merely an illustrative structure, not a universal log format. The field `user_verification: true` **does not mean the server knows the user used a fingerprint**.
 
-## 17. Đánh giá một thiết kế qua ma trận ranh giới
+## 17. Evaluating a Design via a Boundary Matrix
 
-Giả sử doanh nghiệp cân nhắc ba giải pháp:
+Suppose an enterprise considers three solutions:
 
-| Phương án | Dữ liệu về máy chủ | Điểm mạnh | Điểm cần làm rõ |
+| Option | Data Sent to Server | Strengths | Points to Clarify |
 | --- | --- | --- | --- |
-| A. Passkey có UV cục bộ | Bằng chứng mật mã và metadata cần thiết | Hạn chế thu mẫu sinh trắc học từ xa, hỗ trợ ràng buộc origin | Cách bảo vệ credential, UV, recovery, device sharing |
-| B. Mật khẩu + TOTP, ứng dụng OTP mở bằng vân tay | Mật khẩu và mã OTP qua giao thức đăng nhập | Có thể tăng độ an toàn so với chỉ mật khẩu | OTP vẫn có thể bị phishing; mở ứng dụng bằng vân tay không chứng minh verifier đã kiểm tra vân tay |
-| C. Selfie tải lên máy chủ để so khớp | Có thể có ảnh/video và dữ liệu đặc trưng | Có thể phục vụ bài toán xác minh danh tính từ xa | Mục đích, tính cần thiết, PAD, quyền riêng tư, lưu/xóa, sai số, kiểm soát truy cập |
+| A. Passkey with local UV | Cryptographic proof and necessary metadata | Limits remote biometric capture, supports origin binding | Credential protection, UV, recovery, device sharing |
+| B. Password + TOTP; OTP app unlocked via fingerprint | Password and OTP code over login protocol | Can improve security over password alone | OTP remains phishable; unlocking app with fingerprint does not prove verifier checked fingerprint |
+| C. Selfie uploaded to server for matching | May include photo/video and feature data | Can support remote identity-proofing problems | Purpose, necessity, PAD, privacy, retention/deletion, error rates, access controls |
 
-Không có một “điểm an toàn” duy nhất phù hợp mọi use case. Chọn giải pháp phải xuất phát từ **rủi ro cần giảm**, **mục tiêu xác thực hoặc chứng minh danh tính**, **quyền của người dùng** và **chi phí xử lý dữ liệu nhạy cảm**.
+No single "security score" fits all use cases. Selecting a solution must start from **risks to mitigate**, **authentication or identity-proofing objectives**, **user rights**, and **cost of handling sensitive data**.
 
-### Bộ câu hỏi review có thể dùng trong cuộc họp
+### Review Questions for Design Meetings
 
-1. Chúng ta đang **xác minh người dùng của authenticator**, **xác thực tài khoản từ xa** hay **chứng minh danh tính một người thật**?
-2. Sinh trắc học diễn ra ở đâu: cục bộ hay server?
-3. Dịch vụ nhận dữ liệu gì, có cần mẫu/template không?
-4. Nếu sử dụng khóa mật mã, khóa được bảo vệ và ràng buộc vào dịch vụ như thế nào?
-5. Phía dịch vụ có thực thi yêu cầu UV/challenge/credential đúng không?
-6. Có thể bỏ qua sinh trắc học bằng PIN, reset hoặc đường recovery nào?
-7. Khi một người thêm mẫu vân tay mới, khóa đã đăng ký còn dùng được theo chính sách nào?
-8. Khi mất thiết bị hoặc tài khoản đồng bộ bị chiếm, có thể thu hồi gì?
-9. Người không thể dùng sinh trắc học có lựa chọn tương đương không?
-10. Log, backup và nhà cung cấp phụ nào có thể tiếp cận dữ liệu nhạy cảm?
-11. Mức đảm bảo tuyên bố có dựa trên kiểm thử và tiêu chí cụ thể không?
-12. Khi người dùng thu hồi quyền hoặc xóa tài khoản, dữ liệu và credential được xử lý thế nào?
+1. Are we **verifying the authenticator's user**, **authenticating a remote account**, or **proofing a real person's identity**?
+2. Where does biometrics happen: locally or server-side?
+3. What data does the service receive; does it need samples/templates?
+4. If cryptographic keys are used, how are keys protected and bound to the service?
+5. Does the server properly enforce UV/challenge/credential checks?
+6. Which PIN, reset, or recovery path can bypass biometrics?
+7. When someone adds a new fingerprint template, under what policy does the registered key remain usable?
+8. On device loss or sync-account compromise, what can be revoked?
+9. Do users unable to use biometrics have an equivalent option?
+10. Which logs, backups, and sub-processors can access sensitive data?
+11. Are claimed assurance levels grounded in testing and specific criteria?
+12. When a user revokes consent or deletes their account, how are data and credentials handled?
 
-## 18. Các ca kiểm thử nên có
+## 18. Recommended Test Cases
 
-Không cần thu ảnh vân tay thật vào bộ test để đánh giá kiến trúc. Với môi trường thử nghiệm và tài khoản được phép, có thể kiểm tra:
+Real fingerprint photos need not enter the test suite to evaluate architecture. Using test environments and authorized accounts, verify:
 
-| Ca | Tình huống | Kỳ vọng |
+| Case | Scenario | Expectation |
 | --- | --- | --- |
-| T1 | Authenticator báo chỉ có UP trong khi chính sách yêu cầu UV | Dịch vụ không chấp nhận như một lần đăng nhập đã đạt UV |
-| T2 | Người dùng hủy bước xác minh tại thiết bị | Không cấp bằng chứng đăng nhập hợp lệ cho yêu cầu đó |
-| T3 | Nhập PIN sai nhiều lần ở authenticator | Chính sách giới hạn thử/khóa của authenticator được thực thi |
-| T4 | Challenge cũ bị dùng lại | Verifier từ chối bằng chứng không hợp lệ cho phiên hiện tại |
-| T5 | Bằng chứng không gắn với đúng dịch vụ/origin | Verifier từ chối theo kiểm tra giao thức |
-| T6 | Authenticator mới được thêm khi phiên yếu | Phải có quy trình nâng độ tin cậy hoặc phê duyệt phù hợp |
-| T7 | Thiết bị bị mất và credential bị thu hồi | Không chấp nhận credential đã thu hồi |
-| T8 | Tài khoản có nhiều mẫu sinh trắc học trên cùng thiết bị | Chính sách thể hiện đúng giới hạn về ai được thiết bị chấp nhận |
-| T9 | Người dùng không thể sử dụng sinh trắc học | Có đường thay thế an toàn, tiếp cận được |
-| T10 | Hệ thống ghi log lần đăng nhập | Không chứa ảnh/template/PIN hoặc khóa riêng |
-| T11 | Đăng nhập thành công nhưng thiếu quyền nghiệp vụ | Yêu cầu hành động vẫn bị từ chối |
-| T12 | Thu hồi vai trò hoặc kết thúc phiên | Yêu cầu mới tuân thủ chính sách cập nhật |
+| T1 | Authenticator reports UP only while policy requires UV | Service does not accept as a UV-satisfied login |
+| T2 | User cancels verification step on device | No valid login proof issued for that request |
+| T3 | Multiple wrong PIN attempts on authenticator | Authenticator's retry-limit/lockout policy is enforced |
+| T4 | Stale challenge replayed | Verifier rejects invalid proof for current session |
+| T5 | Proof not bound to genuine service/origin | Verifier rejects per protocol checks |
+| T6 | New authenticator added during weak session | Must have step-up verification or proper approval workflow |
+| T7 | Device lost and credential revoked | Revoked credential is rejected |
+| T8 | Account has multiple biometric templates on same device | Policy reflects limits on who the device accepts |
+| T9 | User cannot use biometrics | Secure, accessible alternative path exists |
+| T10 | System logs login event | Contains no images/templates/PINs or private keys |
+| T11 | Login succeeds yet lacks business authorization | Action request is still denied |
+| T12 | Role revoked or session terminated | New requests comply with updated policy |
 
-Đối với ca T4/T5, bài tập nên dùng **bộ kiểm thử giao thức hoặc môi trường giả lập được ủy quyền**, không thử tấn công các tài khoản/dịch vụ của người khác. Mục tiêu là xác minh chính sách và ranh giới, không phải thu thập sinh trắc học thật.
+For T4/T5, exercises should use **authorized protocol test harnesses or simulators**, never attacking others' accounts or services. The goal is verifying policies and boundaries, not collecting real biometrics.
 
-## 19. Ba tình huống cần lập luận
+## 19. Three Scenarios Requiring Reasoning
 
-### Tình huống A — Điện thoại có nhiều người đăng ký vân tay
+### Scenario A — Phone Has Multiple Enrolled Fingerprints
 
-Một người sử dụng điện thoại chung với người thân và lưu passkey cho tài khoản công việc. Hệ điều hành cho phép nhiều mẫu vân tay mở khóa.
+Someone shares a phone with a family member and stores a passkey for a work account. The OS allows multiple fingerprint templates to unlock.
 
-**Câu hỏi:** một thông báo “UV thành công” có chứng minh người đang đăng nhập là chính chủ tài khoản công việc không?
+**Question:** does a "UV succeeded" status prove the person signing in is the rightful work-account owner?
 
-**Phân tích:** không tự động. Authenticator có thể chứng minh thiết bị đã chấp nhận một người theo chính sách cục bộ, nhưng chủ sở hữu mẫu sinh trắc học cụ thể có thể không được chia sẻ cho dịch vụ từ xa. Với tài khoản nhạy cảm, cần chính sách thiết bị riêng, không chia sẻ hoặc kiểm soát enrollment/phục hồi. Không suy rằng server có khả năng nhận biết “ngón tay chính chủ”.
+**Analysis:** not automatically. The authenticator can prove the device accepted someone per local policy, yet the specific biometric template owner may not be communicated to the remote service. For sensitive accounts, require dedicated, unshared devices or enrollment/recovery controls. Never assume the server can recognize "the owner's finger."
 
-### Tình huống B — Ứng dụng yêu cầu gửi selfie ở mọi lần đăng nhập
+### Scenario B — App Requires Selfie on Every Login
 
-Một doanh nghiệp muốn tăng bảo mật bằng cách yêu cầu ảnh khuôn mặt ở mỗi lần vào ứng dụng, dù đã có đăng nhập bằng khóa mật mã có UV.
+An enterprise wants to boost security by requiring a face photo on every app launch, despite already using cryptographic key login with UV.
 
-**Câu hỏi:** việc thu selfie có luôn làm xác thực mạnh hơn không?
+**Question:** does collecting selfies always make authentication stronger?
 
-**Phân tích:** không thể kết luận như vậy. Cần chứng minh kiểm tra bổ sung chống được đe dọa nào, có độc lập với yếu tố cũ hay không, và vì sao cần tải dữ liệu sinh trắc học lên server. Nếu không có lý do cụ thể, có thể tăng rủi ro riêng tư, sai số, gánh nặng sử dụng mà không mang lại lợi ích tương xứng.
+**Analysis:** you cannot conclude that. You must prove which threat the extra check stops, whether it is independent of existing factors, and why biometric data must be uploaded to the server. Without specific justification, it may increase privacy risk, matching errors, and user friction without commensurate benefit.
 
-### Tình huống C — Mất điện thoại, helpdesk cấp lại quyền qua cuộc gọi
+### Scenario C — Lost Phone, Helpdesk Restores Access via Phone Call
 
-Một tổ chức dùng passkey có xác minh vân tay nhưng cho phép helpdesk xóa toàn bộ yếu tố và đăng ký thiết bị mới chỉ sau khi người gọi biết mã nhân viên và ngày sinh.
+An organization uses passkeys with fingerprint verification, yet lets helpdesk wipe all factors and enroll a new device after a caller gives employee ID and date of birth.
 
-**Câu hỏi:** ranh giới yếu nhất nằm ở đâu?
+**Question:** where is the weakest boundary?
 
-**Phân tích:** ở **quy trình khôi phục/đăng ký phương tiện mới**, vì thông tin cá nhân dễ biết không chứng minh đủ quyền kiểm soát tài khoản. Cần phương thức xác minh phục hồi mạnh và chống lừa đảo xã hội, kiểm soát cấp quyền, thông báo và audit. Độ tốt của cảm biến vân tay cũ không bù được lỗ hổng recovery.
+**Analysis:** in the **recovery / new-authenticator enrollment workflow**, because easily known personal details do not prove account control. Strong, anti-social-engineering recovery verification, privilege controls, alerts, and auditing are needed. High quality of the old fingerprint sensor cannot compensate for a recovery loophole.
 
-## 20. Bài tập thực hành và thảo luận
+## 20. Practical Exercises and Discussion
 
-**Bài 1 — Vẽ đường đi dữ liệu.** Với một ứng dụng đăng nhập bằng passkey có UV cục bộ, vẽ ranh giới con người → cảm biến → authenticator → ứng dụng → dịch vụ. Tại mỗi điểm ghi rõ loại dữ liệu/giá trị được truyền và nơi có thể xuất hiện dữ liệu sinh trắc học.
+**Exercise 1 — Trace the Data Path.** For an app logging in via a passkey with local UV, draw the boundaries human → sensor → authenticator → app → service. At each boundary, note the type of data/values transmitted and where biometric data may appear.
 
-**Bài 2 — So sánh UP/UV.** Giải thích tình huống một khóa bảo mật chỉ yêu cầu chạm và tình huống authenticator yêu cầu thêm PIN. Bằng chứng nào khác nhau? Vì sao chạm khóa không tự chứng minh đã xác minh người dùng?
+**Exercise 2 — Compare UP/UV.** Explain a scenario where a security key requires only touch and one where an authenticator also requires a PIN. What evidence differs? Why does touching a key not prove user verification?
 
-**Bài 3 — Phân loại bằng chứng.** Đánh giá bốn trải nghiệm: mật khẩu + PIN; mật khẩu + TOTP; mở ứng dụng OTP bằng vân tay; passkey dùng khóa riêng với UV. Chỉ ra yếu tố, tính độc lập, khả năng chống phishing và giả định cần kiểm chứng.
+**Exercise 3 — Classify Evidence.** Evaluate four experiences: password + PIN; password + TOTP; unlocking an OTP app with fingerprint; passkey using private key with UV. Identify factors, independence, phishing resistance, and assumptions needing verification.
 
-**Bài 4 — Review sản phẩm selfie.** Một nhà cung cấp nói “chúng tôi mã hóa ảnh khuôn mặt”. Hãy viết tám câu hỏi để làm rõ việc thu, lưu, so khớp, chia sẻ, thời hạn xóa, điểm yếu giả mạo và lựa chọn thay thế.
+**Exercise 4 — Review a Selfie Product.** A vendor says "we encrypt face photos." Write eight questions clarifying collection, storage, matching, sharing, deletion timelines, spoofing weaknesses, and alternatives.
 
-**Bài 5 — Đánh giá fallback.** Một thiết bị cho phép vân tay hoặc PIN để kích hoạt cùng credential. Viết các tiêu chí kiểm soát PIN và giới hạn thử; lý giải vì sao tổ chức không thể chỉ công bố “100% người dùng xác thực bằng vân tay”.
+**Exercise 5 — Evaluate Fallback.** A device allows fingerprint or PIN to activate the same credential. Write criteria for PIN controls and retry limits; explain why an organization cannot simply claim "100% of users authenticate by fingerprint."
 
-**Bài 6 — Chính sách thiết bị dùng chung.** Thiết kế quy định cho tài khoản công việc nhạy cảm khi nhiều người sử dụng cùng điện thoại. Phân biệt hạn chế ở thiết bị, authenticator, tài khoản và phía dịch vụ.
+**Exercise 6 — Shared-Device Policy.** Design rules for sensitive work accounts when multiple people share a phone. Separate controls at the device, authenticator, account, and service levels.
 
-**Bài 7 — Khôi phục phương tiện.** Lập kịch bản mất điện thoại và đăng ký thiết bị thay thế. Nêu bước kiểm soát danh tính, cảnh báo, trì hoãn/phê duyệt theo rủi ro, thu hồi credential cũ và kiểm tra session.
+**Exercise 7 — Authenticator Recovery.** Outline a lost-phone and replacement-device scenario. State identity checks, alerts, risk-based delays/approvals, old credential revocation, and session checks.
 
-**Bài 8 — Audit không lộ dữ liệu.** Thiết kế sự kiện audit tối thiểu cho một lần WebAuthn thành công, một lần UV thất bại và một lần thêm authenticator. Trình bày vì sao không cần ghi ảnh vân tay hoặc điểm đối sánh vào các log này.
+**Exercise 8 — Non-Leaking Audit.** Design minimal audit events for a successful WebAuthn login, a failed UV, and adding an authenticator. Explain why fingerprint images or match scores need not appear in these logs.
 
-**Bài 9 — Ma trận bảo đảm.** So sánh ba giải pháp tại mục 17 trên các trục: ràng buộc với dịch vụ, dữ liệu thu nhận, kiểm soát thiết bị, recovery, nguy cơ giả mạo, accessibility và khả năng thu hồi.
+**Exercise 9 — Assurance Matrix.** Compare the three solutions in Section 17 across: service binding, captured data, device control, recovery, spoofing risk, accessibility, and revocability.
 
-**Bài 10 — Kiểm thử chính sách.** Chọn ít nhất sáu ca tại mục 18, viết expected result và bằng chứng cần quan sát trong môi trường test được phép, không thu mẫu sinh trắc học thật.
+**Exercise 10 — Policy Testing.** Pick at least six cases from Section 18, write expected results and observable evidence in an authorized test environment without collecting real biometric samples.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Sinh trắc học dùng để kích hoạt authenticator khác gì với xác minh sinh trắc học trực tiếp ở máy chủ?
-2. Template sinh trắc học có nhất thiết là ảnh gốc không? Nó có phải dữ liệu nhạy cảm không?
-3. Trong luồng WebAuthn thông thường, dịch vụ xác minh điều gì thay vì nhận ảnh vân tay?
-4. Vì sao cờ UV không chứng minh chắc chắn phương thức vừa dùng là vân tay?
-5. UP và UV khác nhau ra sao?
-6. Một lần chạm có thể đi cùng một authenticator nhiều yếu tố trong điều kiện nào?
-7. Vì sao hai yếu tố nằm trên cùng thiết bị cần được phân tích về điểm lỗi chung?
-8. Mở ứng dụng TOTP bằng Face ID/vân tay có tự làm TOTP chống phishing không?
-9. Vì sao PIN dự phòng có thể quyết định mức an toàn của cả phương tiện?
-10. Những vấn đề nào phát sinh khi nhiều người đăng ký vân tay trên một thiết bị?
-11. Passkey đồng bộ và khóa gắn thiết bị khác nhau ở vòng đời nào?
-12. PAD giải quyết nhóm rủi ro gì và vì sao không bảo đảm tuyệt đối?
-13. Sai số đối sánh tác động tới bảo mật và trải nghiệm người dùng như thế nào?
-14. Vì sao dữ liệu sinh trắc học lộ khó xử lý như đổi một mật khẩu bị lộ?
-15. Khi nào thu selfie lên máy chủ có thể là một bước identity proofing thay vì MFA?
-16. Vì sao phải xem xét đăng ký lại, recovery và thu hồi credential khi đánh giá mức bảo đảm?
-17. Bằng chứng gì nên được lưu cho audit, và dữ liệu gì nên tránh?
-18. Xác thực mạnh có tự cấp quyền truy cập đối tượng hoặc hành động nhạy cảm không?
+1. How does biometrics used to activate an authenticator differ from direct server-side biometric verification?
+2. Is a biometric template necessarily the raw image? Is it sensitive data?
+3. In a standard WebAuthn flow, what does the service verify instead of receiving fingerprint images?
+4. Why does the UV flag not definitively prove a fingerprint was used?
+5. How do UP and UV differ?
+6. Under what conditions can a single tap correspond to a multi-factor authenticator?
+7. Why must two factors residing on the same device be analyzed for common failure modes?
+8. Does unlocking a TOTP app with Face ID/fingerprint automatically make TOTP phishing-resistant?
+9. Why can a fallback PIN determine the security of the entire authenticator?
+10. What issues arise when multiple people enroll fingerprints on one device?
+11. How do synced passkeys and device-bound keys differ in lifecycle?
+12. Which risks does PAD address and why is it not an absolute guarantee?
+13. How do matching error rates affect security and user experience?
+14. Why is exposed biometric data harder to remediate than changing a leaked password?
+15. When might uploading a selfie to a server be an identity-proofing step rather than MFA?
+16. Why must re-enrollment, recovery, and credential revocation be considered when assessing assurance?
+17. What evidence should be logged for audits, and what data should be avoided?
+18. Does strong authentication automatically grant access to sensitive objects or actions?
 
-## 21. Bảng thuật ngữ
+## 21. Glossary
 
-| Thuật ngữ | Nghĩa trong bài |
+| Term | Meaning in This Lesson |
 | --- | --- |
-| **Biometric sample** | Dữ liệu sinh trắc học thu từ cảm biến |
-| **Biometric template/reference** | Dữ liệu đặc trưng tham chiếu phục vụ đối sánh |
-| **Local biometric matching** | Đối sánh tại thiết bị hoặc thành phần cục bộ |
-| **Authenticator** | Phương tiện tạo bằng chứng xác thực |
-| **Possession / inherence / knowledge** | Yếu tố sở hữu / đặc tính sinh học / kiến thức |
-| **User presence (UP)** | Tín hiệu tương tác hiện diện theo cơ chế authenticator |
-| **User verification (UV)** | Cơ chế authenticator xác minh người sử dụng bằng phương thức được hỗ trợ |
-| **WebAuthn/FIDO2** | Họ cơ chế xác thực khóa công khai, với khả năng ràng buộc credential và dịch vụ |
-| **Challenge** | Dữ liệu thử thách mới mà bằng chứng xác thực phải gắn vào |
-| **Origin / RP** | Nguồn web và dịch vụ relying party trong ngữ cảnh giao thức |
-| **PAD** | Cơ chế phát hiện một số kiểu trình bày mẫu sinh trắc học giả |
-| **False accept / false reject** | Chấp nhận nhầm / từ chối nhầm trong đối sánh |
-| **Step-up** | Yêu cầu xác thực thêm khi một hành động cần mức đảm bảo cao hơn |
-| **Credential recovery** | Quy trình khôi phục hoặc cấp lại khả năng xác thực |
-| **Privacy by design** | Thiết kế giảm xử lý dữ liệu cá nhân/nhạy cảm ngay từ kiến trúc |
+| **Biometric sample** | Biometric data captured from a sensor |
+| **Biometric template/reference** | Reference feature data used for matching |
+| **Local biometric matching** | Matching on the device or a local component |
+| **Authenticator** | Medium generating authentication evidence |
+| **Possession / inherence / knowledge** | Possession / biometric trait / knowledge factors |
+| **User presence (UP)** | Presence interaction signal per authenticator mechanism |
+| **User verification (UV)** | Authenticator mechanism verifying the user via a supported method |
+| **WebAuthn/FIDO2** | Family of public-key authentication mechanisms supporting credential-to-service binding |
+| **Challenge** | Fresh challenge data to which authentication evidence must bind |
+| **Origin / RP** | Web origin and relying party service in protocol context |
+| **PAD** | Mechanism detecting certain types of fake biometric sample presentations |
+| **False accept / false reject** | Erroneous acceptance / erroneous rejection in matching |
+| **Step-up** | Requiring additional authentication when an action needs higher assurance |
+| **Credential recovery** | Process of restoring or re-issuing authentication capability |
+| **Privacy by design** | Architecture-level design minimizing personal/sensitive data processing |
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- **Sinh trắc học có thể chỉ là cơ chế kích hoạt phương tiện**, không phải dữ liệu phải gửi lên máy chủ để đăng nhập. Trong luồng WebAuthn thông dụng, dịch vụ xác minh bằng chứng mật mã.
-- **Đối sánh cục bộ, sử dụng khóa và xác thực từ xa là các bước khác nhau**; hiểu ranh giới này mới đánh giá đúng tính độc lập và mức bảo đảm.
-- **UP không đồng nghĩa UV**, và UV không chứng minh hệ thống biết chính xác vân tay/khuôn mặt nào đã được dùng; PIN cũng có thể đáp ứng UV theo thiết kế.
-- **Một thao tác giao diện có thể tương ứng với authenticator nhiều yếu tố**, nhưng phải kiểm tra cách bảo vệ khóa, điều kiện mở khóa, điểm lỗi chung và phương thức dự phòng.
-- **Mẫu thô, template và dữ liệu liên quan sinh trắc học đều cần bảo vệ**; không coi template vô hại hoặc dễ thu hồi như mật khẩu.
-- **Giảm thu thập là biện pháp riêng tư mạnh**: nếu có thể xác thực bằng chữ ký mật mã mà không nhận mẫu sinh trắc học từ xa, cần cân nhắc thiết kế đó.
-- **Mức bảo đảm đến từ toàn bộ vòng đời** gồm đăng ký, sử dụng, thiết bị, chống giả mạo, fallback, đồng bộ, khôi phục và thu hồi — không phải riêng một cảm biến.
-- **MFA và sinh trắc học không thay thế phân quyền hay bảo vệ phiên**. Mọi hành động nhạy cảm vẫn cần chính sách truy cập và kiểm soát phù hợp.
+- **Biometrics can simply be an authenticator-activation mechanism**, not data that must be uploaded to the server to log in. In typical WebAuthn flows, the service verifies cryptographic evidence.
+- **Local matching, key usage, and remote authentication are distinct steps**; understanding these boundaries is essential to properly evaluate independence and assurance.
+- **UP does not equal UV**, and UV does not prove the system knows exactly which fingerprint/face was used; a PIN can also satisfy UV depending on design.
+- **A single UI interaction can correspond to a multi-factor authenticator**, yet you must inspect key protection, unlock conditions, common failure modes, and fallback methods.
+- **Raw samples, templates, and biometric-related data all require protection**; never treat templates as harmless or as easily revocable as passwords.
+- **Minimizing collection is a powerful privacy control**: if you can authenticate via cryptographic signature without receiving remote biometric samples, evaluate that design first.
+- **Assurance comes from the entire lifecycle** including enrollment, usage, device, anti-spoofing, fallback, sync, recovery, and revocation—not from a sensor alone.
+- **MFA and biometrics do not replace authorization or session protection.** Every sensitive action still requires appropriate access policies and controls.

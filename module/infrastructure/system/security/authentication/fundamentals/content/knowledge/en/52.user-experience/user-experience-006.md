@@ -1,321 +1,321 @@
 # Device enrollment experience
 
-**Device enrollment experience** là trải nghiệm hướng dẫn người dùng đăng ký một thiết bị hoặc authenticator mới để thiết bị đó có thể tham gia vào các luồng xác thực của tài khoản. Tùy sản phẩm, người dùng có thể thêm passkey, security key, điện thoại nhận push, ứng dụng TOTP, thiết bị tin cậy hoặc một phương thức khôi phục. Enrollment thường tạo ra một liên kết bảo mật lâu dài giữa tài khoản, credential và thiết bị; vì vậy, thiết kế trải nghiệm cần giúp người dùng hiểu họ đang thêm gì, xác minh đúng người đang thực hiện thao tác và cho phép quản lý hoặc thu hồi liên kết đó về sau.
+**Device enrollment experience** is the experience of guiding users to register a new device or authenticator so it can participate in the account’s authentication flows. Depending on the product, users may add a passkey, security key, push-enabled phone, TOTP app, trusted device, or recovery method. Enrollment usually establishes a long-lived security association between an account, credential, and device; therefore, experience design must help users understand what they are adding, verify the right person is performing the action, and allow managing or revoking that association later.
 
-Một quy trình enrollment tốt phải đồng thời dễ hoàn tất và khó bị chiếm đoạt. Người dùng cần biết lý do hệ thống yêu cầu thêm thiết bị, dữ liệu nào được lưu, thiết bị có thể làm gì, cách dùng thiết bị khi đăng nhập và cách gỡ bỏ khi bị mất. Hệ thống cần xác minh phiên hiện tại, yêu cầu step-up phù hợp, chống CSRF và replay, kiểm tra challenge, ràng buộc đúng tài khoản và ghi audit event. Nếu một thiết bị bị mất hoặc người dùng đổi điện thoại, họ cần có con đường khôi phục an toàn mà không phải hạ thấp assurance cho toàn bộ tài khoản.
+A strong enrollment flow must be both easy to complete and hard to hijack. Users need to know why adding a device is requested, what data is stored, what the device can do, how to use it when signing in, and how to remove it if lost. The system must verify the current session, require appropriate step-up, prevent CSRF and replay, verify challenges, bind to the right account, and record audit events. If a device is lost or a user changes phones, they need a safe recovery path without lowering assurance for the entire account.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Module giúp người học hiểu xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản; đồng thời mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn. Trong chương **Trải nghiệm người dùng**, bài này tập trung vào trải nghiệm đăng ký thiết bị, authenticator và quản lý vòng đời của chúng.
+This lesson belongs to **SECURITY_AUTHENTICATION_FUNDAMENTALS**. The module teaches identity authentication from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery, while modeling trust boundaries, defending against phishing, replay, and login abuse, and designing secure authentication flows. Within the **User Experience** chapter, this lesson focuses on device and authenticator enrollment and lifecycle management.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt device enrollment, authenticator enrollment, device recognition và device binding.
-2. Thiết kế luồng thêm thiết bị có xác minh phiên, step-up authentication và transaction binding.
-3. Giải thích các lựa chọn enrollment cho passkey, security key, TOTP, push và thiết bị quản lý.
-4. Xây dựng UX giúp người dùng hiểu consent, phạm vi sử dụng, đồng bộ và quyền riêng tư.
-5. Ngăn enrollment takeover bằng re-authentication, CSRF defense, challenge một lần và thông báo ngoài băng.
-6. Quản lý thiết bị nhiều tài khoản, nhiều authenticator và nhiều nền tảng mà không trộn credential.
-7. Thiết kế trạng thái pending, active, suspended, revoked và expired.
-8. Xử lý đổi thiết bị, mất thiết bị, đồng bộ passkey và account recovery.
-9. Đảm bảo accessibility, localization và hỗ trợ người dùng khi enrollment thất bại.
-10. Xây dựng test plan đo cả completion rate, usability và các thuộc tính bảo mật của enrollment.
+1. Distinguish device enrollment, authenticator enrollment, device recognition, and device binding.
+2. Design device-addition flows with session verification, step-up authentication, and transaction binding.
+3. Explain enrollment options for passkeys, security keys, TOTP, push, and managed devices.
+4. Build UX that clarifies consent, usage scope, synchronization, and privacy.
+5. Prevent enrollment takeover via re-authentication, CSRF defenses, single-use challenges, and out-of-band alerts.
+6. Manage multiple accounts, multiple authenticators, and multiple platforms without mixing credentials.
+7. Design pending, active, suspended, revoked, and expired states.
+8. Handle device replacement, lost devices, passkey syncing, and account recovery.
+9. Ensure accessibility, localization, and user support when enrollment fails.
+10. Build a test plan measuring completion rate, usability, and security properties of enrollment.
 
-## 2. Phân biệt thiết bị, authenticator và device binding
+## 2. Distinguishing devices, authenticators, and device binding
 
-Từ “thiết bị tin cậy” thường được dùng cho nhiều khái niệm khác nhau. Cần tách chúng để UX và policy không hứa quá mức.
+The phrase “trusted device” is often overloaded across different concepts. Separate them so UX and policies do not overpromise.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Device enrollment | Ghi nhận một thiết bị hoặc installation trong tài khoản theo một quy trình xác minh | Người dùng thêm điện thoại mới vào danh sách thiết bị. |
-| Authenticator enrollment | Đăng ký một phương tiện có thể tạo bằng chứng xác thực | Tạo passkey, thêm security key hoặc TOTP authenticator. |
-| Device recognition | Nhận diện một thiết bị dựa trên tín hiệu hoặc cookie để điều chỉnh risk/UX | Hiển thị “thiết bị đã từng dùng” hoặc giảm bước kiểm tra phụ theo policy. |
-| Device binding | Ràng buộc credential/token với khóa hoặc thiết bị theo một giao thức cụ thể | DPoP key hoặc khóa thiết bị dùng để chứng minh possession. |
-| Managed device enrollment | Đăng ký thiết bị vào hệ thống quản lý của tổ chức | MDM/EMM áp policy cho thiết bị nhân viên. |
-| Trusted session | Một phiên đã được xác thực và có thể được đánh giá theo policy | Session cookie còn hiệu lực sau login và MFA. |
+| Device enrollment | Recording a device or installation on an account via a verification process | User adds a new phone to their device list. |
+| Authenticator enrollment | Registering a mechanism capable of producing authentication proof | Creating a passkey, adding a security key, or TOTP authenticator. |
+| Device recognition | Recognizing a device via signals or cookies to adjust risk/UX | Showing “previously used device” or reducing secondary prompts per policy. |
+| Device binding | Binding credentials/tokens to a key or device under a specific protocol | DPoP key or device key proving possession. |
+| Managed device enrollment | Enrolling a device into an organization’s management system | MDM/EMM applying policies to employee devices. |
+| Trusted session | An authenticated session evaluated against policy | Valid session cookie after login and MFA. |
 
-Device recognition không tự chứng minh người đang cầm thiết bị là chủ tài khoản. IP, user-agent, cookie nhận diện hoặc fingerprint có thể bị thay đổi, sao chép, chia sẻ hoặc sai lệch. Chúng có thể là tín hiệu risk nhưng không thay thế password, passkey, MFA hoặc bằng chứng possession của private key.
+Device recognition does not prove that the person holding the device is the account owner. IPs, user-agents, recognition cookies, or fingerprints can be altered, copied, shared, or inaccurate. They serve as risk signals but cannot replace passwords, passkeys, MFA, or proof-of-possession of a private key.
 
-Device binding mạnh hơn khi dựa trên khóa mật mã được tạo và giữ trong vùng bảo vệ của hệ điều hành/phần cứng, và server yêu cầu proof-of-possession theo giao thức. Tuy vậy, binding cũng không bảo đảm tuyệt đối thiết bị không bị compromise; malware có thể điều khiển app hoặc gọi thao tác ký nếu chiếm được runtime. UX phải mô tả chính xác mức bảo vệ đang có.
+Device binding is stronger when backed by cryptographic keys generated and kept in OS/hardware-protected storage with protocol-level proof-of-possession verified by the server. Even then, binding does not guarantee the device is uncompromised; malware controlling the runtime could still drive the app or invoke signing operations. UX must accurately describe the level of protection actually provided.
 
-### 2.1. Enrollment không đồng nghĩa login
+### 2.1. Enrollment does not equal login
 
-Login xác minh người dùng trong một transaction. Enrollment thay đổi các credential có thể dùng cho những lần login sau. Một attacker chiếm được session đang hoạt động có thể cố thêm passkey hoặc factor của họ để duy trì quyền truy cập sau khi session bị thu hồi. Vì vậy, enrollment là hành động nhạy cảm và thường cần re-authentication hoặc step-up.
+Login verifies the user for one transaction. Enrollment changes the credentials usable for future logins. An attacker who hijacks an active session might try to enroll their own passkey or factor to maintain access after the session is revoked. Consequently, enrollment is a sensitive action that generally requires re-authentication or step-up.
 
-### 2.2. Một thiết bị có thể có nhiều authenticator
+### 2.2. One device can hold multiple authenticators
 
-Điện thoại có thể chứa passkey platform, TOTP app, push authenticator và khóa thiết bị dùng cho ứng dụng. Ngược lại, một passkey có thể được đồng bộ qua credential provider tới nhiều thiết bị. UI nên hiển thị đúng đối tượng đang quản lý: authenticator, thiết bị vật lý, installation, hoặc bản sao đồng bộ. Không hiển thị một passkey đồng bộ như thể chỉ tồn tại trên một chiếc điện thoại nếu thực tế nó có thể được dùng trên các thiết bị khác.
+A phone can contain platform passkeys, TOTP apps, push authenticators, and app-specific device keys. Conversely, one passkey can sync across multiple devices via a credential provider. The UI should accurately display the object being managed: authenticator, physical device, installation, or synced copy. Never display a synced passkey as if it exists solely on one phone when it can actually be used on other devices.
 
-## 3. Nguyên tắc thiết kế trải nghiệm enrollment
+## 3. Principles for designing enrollment experiences
 
-Một trải nghiệm tốt cần làm rõ mục đích, giảm bất ngờ và giữ được kiểm soát bảo mật.
+A good experience clarifies intent, minimizes surprises, and preserves security control.
 
-### 3.1. Nói rõ người dùng đang thêm gì
+### 3.1. State clearly what the user is adding
 
-Dùng tên cụ thể như:
-- Thêm passkey trên thiết bị này.
-- Đăng ký security key.
-- Thêm ứng dụng xác thực tạo mã.
-- Cho phép điện thoại này nhận yêu cầu xác minh.
-- Đăng ký thiết bị công ty được quản lý.
+Use specific labels such as:
+- Add a passkey on this device.
+- Register a security key.
+- Add an authenticator app for codes.
+- Allow this phone to receive verification requests.
+- Enroll a managed company device.
 
-Tránh chỉ dùng nhãn chung chung như “Trust this device” nếu hành động thực tế là thêm một authenticator có thể đăng nhập tài khoản. Giải thích thiết bị hoặc credential có thể làm gì, chẳng hạn “Có thể dùng passkey này để đăng nhập mà không cần mật khẩu”.
+Avoid generic labels like “Trust this device” if the action actually adds an authenticator capable of signing into the account. Explain what the device or credential can do, such as “This passkey can be used to sign in without a password”.
 
-### 3.2. Nói rõ lý do và thời điểm
+### 3.2. State clearly why and when
 
-Giải thích tại sao enrollment được yêu cầu:
-- Người dùng chủ động thêm phương thức đăng nhập.
-- Tổ chức yêu cầu MFA cho tài khoản có quyền cao.
-- Người dùng vừa đăng nhập trên thiết bị mới.
-- Risk policy yêu cầu thêm yếu tố trước khi thực hiện hành động nhạy cảm.
-- Người dùng đang thay thế thiết bị sắp ngừng sử dụng.
+Explain why enrollment is requested:
+- The user proactively adds a sign-in method.
+- The organization requires MFA for privileged accounts.
+- The user just signed in on a new device.
+- Risk policy requires an extra factor before a sensitive action.
+- The user is replacing a retiring device.
 
-Không tạo cảm giác khẩn cấp giả hoặc dùng thông điệp gây sợ hãi để ép người dùng enroll. Nếu enrollment là bắt buộc, nêu rõ thời hạn, chức năng bị giới hạn và kênh hỗ trợ.
+Avoid creating false urgency or using fear-mongering messages to pressure enrollment. If enrollment is mandatory, clearly state deadlines, restricted features, and support channels.
 
-### 3.3. Consent có ý nghĩa
+### 3.3. Meaningful consent
 
-Trước khi tạo credential, giải thích:
-- Loại credential sẽ được tạo.
-- Credential gắn với tài khoản nào và relying party/organization nào.
-- Dữ liệu nào được lưu ở server và dữ liệu nào do OS/authenticator quản lý.
-- Credential có đồng bộ giữa thiết bị hay không, nếu sản phẩm biết điều đó.
-- Người dùng có thể đổi tên, xem lần sử dụng gần nhất hoặc thu hồi ra sao.
-- Việc thu hồi có ảnh hưởng các thiết bị hoặc bản sao khác hay không.
+Before creating credentials, explain:
+- Which credential type will be created.
+- Which account and relying party/organization it binds to.
+- Which data is stored server-side vs. managed by the OS/authenticator.
+- Whether the credential syncs across devices, if known by the product.
+- How users can rename it, view last usage, or revoke it.
+- Whether revocation affects other devices or synced copies.
 
-Không tuyên bố ứng dụng đọc hoặc lưu biometric template nếu thao tác thực tế do hệ điều hành xử lý. Không hứa passkey “chỉ nằm trên điện thoại này” nếu credential provider có thể đồng bộ.
+Never claim the app reads or stores biometric templates when the OS handles biometric verification locally. Never promise a passkey “stays only on this phone” if a credential provider can sync it.
 
-### 3.4. Bảo mật không được phụ thuộc vào lời nhắc khó hiểu
+### 3.4. Security must not rely on confusing prompts
 
-Nếu cần step-up, giải thích người dùng cần xác minh lại vì đang thêm phương thức có thể đăng nhập tài khoản. Không yêu cầu nhập lại password trong một form trông giống trang của bên thứ ba. Ưu tiên authentication flow đã đăng ký, passkey hoặc factor hiện có. Nếu phiên đã quá cũ, yêu cầu xác thực mới theo policy và gắn proof đó với đúng enrollment transaction.
+If step-up is needed, explain that the user must re-verify because they are adding a method capable of signing into the account. Never ask for a password inside a form mimicking a third-party page. Prefer registered authentication flows, passkeys, or existing factors. If a session is too old, require fresh authentication per policy and bind that proof to the exact enrollment transaction.
 
-## 4. Luồng enrollment tổng quát
+## 4. General enrollment flow
 
-Một flow có thể gồm các bước:
+A flow can follow these steps:
 
-1. Người dùng mở phần Security hoặc Devices trong account settings.
-2. Chọn loại thiết bị/authenticator muốn thêm.
-3. Hệ thống kiểm tra session, account status, risk và policy.
-4. Nếu cần, yêu cầu re-authentication hoặc step-up bằng factor hiện có.
-5. Server tạo enrollment transaction và challenge ngẫu nhiên, có thời hạn.
-6. Client gọi API/OS/browser authenticator để tạo hoặc xác minh credential.
-7. Server xác minh challenge, origin, RP ID, signature, transaction và account binding.
-8. Credential được lưu với trạng thái pending hoặc active theo protocol.
-9. UI hiển thị xác nhận, cho phép đặt tên và giải thích cách dùng.
-10. Hệ thống gửi thông báo bảo mật qua kênh đã xác minh.
-11. Audit event ghi actor, subject, credential reference, outcome và thời điểm.
-12. Người dùng có thể xem và thu hồi credential trong phần quản lý thiết bị.
+1. The user opens Security or Devices in account settings.
+2. Selects the type of device/authenticator to add.
+3. The system checks session, account status, risk, and policy.
+4. If needed, requires re-authentication or step-up with an existing factor.
+5. The server creates an enrollment transaction and a random, time-limited challenge.
+6. The client calls API/OS/browser authenticators to create or verify the credential.
+7. The server verifies challenge, origin, RP ID, signature, transaction, and account binding.
+8. The credential is stored in pending or active state per protocol.
+9. The UI shows confirmation, allows naming, and explains usage.
+10. The system sends a security notification via a verified channel.
+11. Audit events record actor, subject, credential reference, outcome, and timestamp.
+12. The user can inspect and revoke the credential in device management.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant UI as Account Security UI
     participant AS as Authentication Service
     participant A as OS / Authenticator
     participant DB as Credential Store
     participant N as Notification Service
-    U->>UI: Chọn thêm authenticator
-    UI->>AS: Yêu cầu bắt đầu enrollment
-    AS->>AS: Kiểm tra session, risk và policy
-    AS-->>UI: Step-up hoặc enrollment challenge
-    opt Cần step-up
-        UI->>AS: Bằng chứng xác thực bổ sung
-        AS-->>UI: Step-up được chấp nhận
+    U->>UI: Choose add authenticator
+    UI->>AS: Request start enrollment
+    AS->>AS: Check session, risk, and policy
+    AS-->>UI: Step-up or enrollment challenge
+    opt Step-up required
+        UI->>AS: Additional authentication proof
+        AS-->>UI: Step-up accepted
     end
-    UI->>A: Tạo credential / ký challenge
+    UI->>A: Create credential / sign challenge
     A-->>UI: Credential response
-    UI->>AS: Gửi response và transaction
+    UI->>AS: Submit response and transaction
     AS->>AS: Verify challenge, origin, account binding
-    AS->>DB: Lưu credential
-    AS->>N: Gửi thông báo bảo mật
-    AS-->>UI: Enrollment thành công
-    UI-->>U: Hiển thị thiết bị/authenticator mới
+    AS->>DB: Save credential
+    AS->>N: Send security notification
+    AS-->>UI: Enrollment succeeded
+    UI-->>U: Display new device/authenticator
 ~~~
 
-Thứ tự thực tế tùy protocol. Với WebAuthn, server tạo creation options/challenge, browser gọi authenticator và server xác minh attestation/credential response. Với TOTP, server tạo seed/provisioning URI, người dùng quét bằng authenticator app rồi nhập mã để xác minh khả năng tạo OTP. Không dùng một flow chung để bỏ qua semantics riêng của từng protocol.
+Exact sequencing depends on the protocol. For WebAuthn, the server generates creation options/challenge, the browser invokes the authenticator, and the server verifies attestation/credential responses. For TOTP, the server creates a seed/provisioning URI, the user scans it with an authenticator app, and enters a code to verify OTP generation capability. Never use one generic flow that ignores protocol-specific semantics.
 
-## 5. Xác minh người yêu cầu enrollment
+## 5. Verifying the enrollment requester
 
-Enrollment có thể làm thay đổi các phương thức đăng nhập của tài khoản. Trước khi thêm credential, cần xác minh request đến từ một chủ thể đã được xác thực và có quyền thay đổi security settings.
+Enrollment can alter account sign-in methods. Before adding credentials, verify that the request comes from an authenticated principal authorized to modify security settings.
 
-### 5.1. Re-authentication và step-up
+### 5.1. Re-authentication and step-up
 
-Có thể yêu cầu:
-- Password hiện tại, nếu tài khoản dùng password và policy cho phép.
-- Passkey hiện có với user verification.
-- Security key đã đăng ký.
-- TOTP hoặc factor mạnh hiện có.
-- Step-up theo assurance policy của tổ chức.
+May require:
+- Current password, if the account uses passwords and policy allows.
+- Existing passkey with user verification.
+- Registered security key.
+- TOTP or strong existing factor.
+- Step-up per organizational assurance policy.
 
-Chọn factor dựa trên risk và khả năng chống phishing. Nếu attacker đã chiếm password nhưng chưa có MFA, việc yêu cầu lại chính password không đủ bảo vệ enrollment. Với hành động thêm passkey hoặc thay recovery factor, ưu tiên proof mạnh đã đăng ký và gần thời điểm hiện tại.
+Select factors based on risk and phishing resistance. If an attacker already compromised the password without MFA, prompting for the same password again inadequately protects enrollment. For adding passkeys or changing recovery factors, prioritize strong, recently verified registered proofs.
 
 ### 5.2. Transaction binding
 
-Proof step-up phải gắn với hành động cụ thể:
-- Account/subject đúng.
-- Loại credential đang thêm.
+Step-up proof must bind to the specific action:
+- Exact account/subject.
+- Type of credential being added.
 - Enrollment transaction ID.
-- Challenge và thời hạn.
-- Client/origin hợp lệ.
-- Nonce/state không thể tái sử dụng.
-- Policy version và mức assurance đạt được.
+- Challenge and expiration.
+- Valid client/origin.
+- Nonce/state cannot be reused.
+- Policy version and achieved assurance level.
 
-Không cho phép một lần xác thực chung được tái sử dụng vô thời hạn để enroll nhiều thiết bị. Nếu người dùng mở nhiều tab, mỗi transaction phải có state riêng hoặc cơ chế đồng bộ được thiết kế rõ.
+Never allow one generic authentication to be reused indefinitely to enroll multiple devices. If a user opens multiple tabs, each transaction must maintain isolated state or explicitly designed synchronization.
 
-### 5.3. CSRF và session hijacking
+### 5.3. CSRF and session hijacking
 
-Endpoint enrollment thay đổi trạng thái phải có CSRF defense phù hợp với session model. Kiểm tra origin/referer theo policy, anti-CSRF token hoặc cơ chế tương đương; cookie SameSite chỉ là một lớp bảo vệ. Không để GET request tạo credential hoặc kích hoạt thao tác bảo mật. Chống session fixation, rotate session khi cần và yêu cầu step-up nếu session có dấu hiệu rủi ro.
+State-changing enrollment endpoints must enforce CSRF protections matching the session model. Validate origin/referer per policy, anti-CSRF tokens, or equivalent mechanisms; `SameSite` cookies are only one layer. Never let GET requests create credentials or trigger security mutations. Prevent session fixation, rotate sessions when appropriate, and require step-up when a session shows risk signals.
 
-### 5.4. Thông báo ngoài băng
+### 5.4. Out-of-band notifications
 
-Sau enrollment, gửi thông báo tới kênh đã xác minh trước đó, chẳng hạn email hoặc push hiện có:
-- Có thiết bị/authenticator mới được thêm.
-- Thời điểm và loại phương thức.
-- Cách xem danh sách và thu hồi nếu không phải người dùng thực hiện.
-- Liên kết tới trang quản lý tài khoản trên origin chính thức.
+After enrollment, send an alert to previously verified channels, such as email or existing push:
+- A new device/authenticator was added.
+- Timestamp and method type.
+- How to review the list and revoke if not performed by the user.
+- Link to the account management page on the official origin.
 
-Thông báo không được chứa secret, private key, TOTP seed hoặc token. Link quản lý phải chống phishing, dùng domain chính thức và yêu cầu xác thực khi thực hiện thao tác nhạy cảm. Không dựa vào email notification như bằng chứng enrollment hợp lệ; nó là kênh phát hiện và phản ứng.
+Notifications must never contain secrets, private keys, TOTP seeds, or tokens. Management links must resist phishing, point to the official domain, and require authentication for sensitive actions. Never treat email notifications as proof of valid enrollment; they serve as detection and response channels.
 
-## 6. Enrollment passkey và WebAuthn
+## 6. Passkey and WebAuthn enrollment
 
-Passkey enrollment cần giải thích rằng authenticator tạo một cặp khóa: private key được giữ bởi authenticator/credential provider, server lưu public key và metadata để xác minh assertion. Người dùng có thể dùng biometric hoặc PIN của thiết bị để mở khóa thao tác, nhưng ứng dụng không nhận biometric template.
+Passkey enrollment should explain that the authenticator generates a key pair: the private key stays with the authenticator/credential provider, while the server stores the public key and metadata to verify assertions. Users can unlock operations via device biometrics or PIN, but the application does not receive biometric templates.
 
-### 6.1. Trải nghiệm đề xuất
+### 6.1. Recommended experience
 
-1. Người dùng chọn “Tạo passkey”.
-2. UI nêu passkey dùng để đăng nhập và có thể được quản lý bởi password/passkey provider của hệ điều hành.
-3. Server tạo challenge, user/account binding và creation options.
-4. Browser/OS hiển thị prompt authenticator.
-5. Người dùng xác minh bằng biometric/PIN hoặc thao tác security key.
-6. Client gửi credential response.
-7. Server kiểm tra challenge, origin, RP ID, attestation policy nếu áp dụng và các thuộc tính bắt buộc.
-8. Server lưu credential ID, public key, transports và metadata.
-9. UI xác nhận passkey đã được thêm, cho phép đặt nhãn dễ nhận biết.
-10. Người dùng nhận thông báo bảo mật và có thể kiểm tra trong danh sách passkey.
+1. The user selects “Create passkey”.
+2. UI states the passkey is for signing in and may be managed by the OS password/passkey provider.
+3. Server creates challenge, user/account binding, and creation options.
+4. Browser/OS displays the authenticator prompt.
+5. User verifies via biometric/PIN or security key interaction.
+6. Client submits credential response.
+7. Server verifies challenge, origin, RP ID, attestation policy if applicable, and required properties.
+8. Server stores credential ID, public key, transports, and metadata.
+9. UI confirms the passkey was added and allows setting a recognizable label.
+10. User receives a security alert and can inspect the passkeys list.
 
-### 6.2. Không diễn giải sai về đồng bộ
+### 6.2. Avoid misrepresenting sync behavior
 
-Một passkey có thể:
-- Chỉ tồn tại trên authenticator/thiết bị cụ thể.
-- Được đồng bộ qua hệ sinh thái credential provider.
-- Được dùng qua cross-device authentication bằng QR hoặc Bluetooth-assisted flow tùy nền tảng.
-- Được lưu trên security key vật lý.
+A passkey may:
+- Reside solely on a specific authenticator/device.
+- Sync across a credential provider’s ecosystem.
+- Be used via cross-device authentication over QR or Bluetooth-assisted flows depending on platform.
+- Reside on a physical security key.
 
-UI không phải lúc nào cũng biết chính xác mọi bản sao đồng bộ tồn tại ở đâu. Dùng mô tả có điều kiện, ví dụ “Passkey được lưu bởi nhà cung cấp credential trên thiết bị/tài khoản của bạn; khả năng đồng bộ phụ thuộc cài đặt của nhà cung cấp”. Tránh khẳng định thu hồi credential phía server sẽ xóa mọi bản sao passkey khỏi cloud provider; server-side revoke thường chỉ làm credential không còn được chấp nhận cho tài khoản tại dịch vụ.
+The UI does not always know precisely where every synced copy resides. Use conditional wording such as “Your passkey is stored by your credential provider on your device/account; sync behavior depends on your provider’s settings”. Avoid claiming server-side credential revocation deletes all passkey copies from cloud providers; server-side revocation typically just stops the credential from being accepted for the account at this service.
 
-### 6.3. Attestation và quyền riêng tư
+### 6.3. Attestation and privacy
 
-Attestation có thể cung cấp thông tin về authenticator model hoặc nguồn gốc, nhưng có thể tạo fingerprint thiết bị. Chỉ yêu cầu attestation khi threat model, policy và ecosystem cần; chọn conveyance phù hợp và giảm thiểu dữ liệu. Không thu thập attestation chỉ vì có thể. Nêu rõ nếu tổ chức yêu cầu authenticator được quản lý hoặc chứng nhận.
+Attestation can reveal authenticator models or provenance, which can enable device fingerprinting. Request attestation only when required by threat model, policy, and ecosystem; choose appropriate conveyance and minimize collected data. Never collect attestation simply because it is available. Clearly state if the organization mandates managed or certified authenticators.
 
-### 6.4. Passkey enrollment thất bại
+### 6.4. Failed passkey enrollment
 
-Xử lý rõ các trường hợp:
-- Người dùng hủy prompt.
-- Browser/OS không hỗ trợ.
-- Không có authenticator phù hợp.
-- Challenge hết hạn.
-- Origin/RP ID không hợp lệ.
-- Credential đã được đăng ký.
-- Network timeout sau khi authenticator tạo credential.
-- Server lưu thành công nhưng response tới UI bị mất.
+Handle these cases clearly:
+- User cancels prompt.
+- Unsupported browser/OS.
+- No suitable authenticator available.
+- Challenge expired.
+- Invalid origin/RP ID.
+- Credential already registered.
+- Network timeout after authenticator created the credential.
+- Server persisted successfully, but UI response was lost.
 
-Không hiển thị “thất bại” chung chung nếu trạng thái có thể đã commit. Cung cấp nút kiểm tra danh sách passkey hoặc làm mới trạng thái từ server. Nếu transaction không rõ kết quả, không tự lặp tạo credential mù quáng; kiểm tra transaction/status trước khi retry.
+Do not show a generic “failed” message if the state might have committed. Offer a button to inspect the passkey list or refresh state from the server. When transaction outcome is unknown, do not blindly retry creation; check transaction/status first.
 
-## 7. Enrollment TOTP và ứng dụng xác thực
+## 7. TOTP and authenticator app enrollment
 
-TOTP enrollment thường cần trao đổi shared secret một lần, nên cần đặc biệt bảo vệ provisioning data.
+TOTP enrollment typically exchanges a one-time shared secret, requiring strict protection of provisioning data.
 
-### 7.1. Luồng
+### 7.1. Flow
 
-1. Người dùng chọn thêm ứng dụng xác thực.
-2. Hệ thống yêu cầu step-up theo policy.
-3. Server tạo TOTP seed bằng CSPRNG và enrollment transaction có expiry.
-4. UI hiển thị QR/provisioning URI chỉ trong phiên enrollment.
-5. Người dùng quét bằng authenticator app.
-6. Người dùng nhập mã hiện tại.
-7. Server xác minh mã trong time window và chống replay theo policy.
-8. Server kích hoạt factor và mã hóa seed để lưu.
-9. UI xác nhận, cung cấp recovery codes nếu policy yêu cầu.
-10. Gửi thông báo enrollment.
+1. User chooses to add an authenticator app.
+2. System enforces step-up per policy.
+3. Server generates a TOTP seed using a CSPRNG and an expiring enrollment transaction.
+4. UI displays QR/provisioning URI only during the enrollment session.
+5. User scans with an authenticator app.
+6. User enters a current code.
+7. Server verifies the code within the time window and prevents replay per policy.
+8. Server activates the factor and encrypts the seed for storage.
+9. UI confirms activation and provides recovery codes if policy requires.
+10. Enrollment alert is sent.
 
-Không ghi QR/provisioning URI, seed hoặc OTP vào log, analytics, screenshot, clipboard history hay support ticket. Khi người dùng đóng trang trước khi verify, seed pending phải hết hạn và được hủy theo policy.
+Never record QR/provisioning URIs, seeds, or OTPs in logs, analytics, screenshots, clipboard histories, or support tickets. If the user closes the page before verifying, pending seeds must expire and be purged per policy.
 
-### 7.2. UX cho nhập mã
+### 7.2. Code entry UX
 
-- Chấp nhận paste toàn bộ mã nếu an toàn.
-- Tự chuyển focus hợp lý nhưng không làm screen reader khó hiểu.
-- Không chỉ dựa vào màu để báo lỗi.
-- Hiển thị thời gian thử lại nếu mã hết hạn.
-- Cho phép nhập lại trong giới hạn rate limit.
-- Không tạo seed mới sau mỗi lần nhập sai.
-- Giải thích cần đồng bộ thời gian trên authenticator nếu có clock skew.
+- Allow pasting the entire code when safe.
+- Advance focus sensibly without confusing screen readers.
+- Do not rely solely on color to indicate errors.
+- Show retry timing if a code expires.
+- Allow retrying within rate limits.
+- Do not regenerate a new seed on every wrong entry.
+- Explain syncing device time on the authenticator if clock skew occurs.
 
 ### 7.3. Recovery codes
 
-Nếu cung cấp recovery code:
-- Nêu rõ mỗi mã chỉ dùng một lần.
-- Hiển thị một lần và khuyến nghị lưu ở nơi an toàn.
-- Không gửi lại mã qua email hoặc chat.
-- Cho phép tạo bộ mới sau step-up và thu hồi bộ cũ.
-- Thông báo khi một mã được dùng.
-- Có cách kiểm tra số mã còn lại mà không hiển thị mã gốc.
+When providing recovery codes:
+- Clearly state each code is single-use.
+- Display once and recommend storing securely.
+- Never resend codes over email or chat.
+- Allow generating a new set after step-up while revoking the old set.
+- Notify when a code is consumed.
+- Provide a way to check remaining code counts without revealing original codes.
 
-## 8. Enrollment push authenticator và thiết bị nhận challenge
+## 8. Push authenticator and challenge-receiving device enrollment
 
-Một số sản phẩm cho phép điện thoại nhận push challenge để phê duyệt đăng nhập. Enrollment cần ràng buộc app installation/device key với tài khoản và chứng minh người dùng kiểm soát thiết bị.
+Some products allow phones to receive push challenges to approve sign-ins. Enrollment must bind the app installation/device key to the account and prove the user controls the device.
 
-Quy trình gợi ý:
-1. Người dùng đã đăng nhập và vượt step-up.
-2. App đăng ký device public key hoặc installation credential theo protocol.
-3. Server tạo challenge enrollment.
-4. App chứng minh possession của private key hoặc hoàn tất xác minh kênh theo thiết kế.
-5. Server liên kết credential với account, device reference và app instance.
-6. App bật notification permission với lời giải thích rõ; permission hệ điều hành không phải bằng chứng xác thực.
-7. Gửi một challenge thử để người dùng xác nhận đúng thiết bị.
-8. UI hiển thị tên thiết bị, trạng thái và cách thu hồi.
+Suggested process:
+1. User is authenticated and passes step-up.
+2. App registers a device public key or installation credential per protocol.
+3. Server generates an enrollment challenge.
+4. App proves possession of the private key or completes channel verification per design.
+5. Server associates the credential with the account, device reference, and app instance.
+6. App requests notification permission with clear explanation; OS permission is not authentication proof.
+7. Send a test challenge so the user confirms the right device.
+8. UI displays device name, status, and revocation options.
 
-Push approval nên gắn với transaction, hiển thị context như dịch vụ, thời điểm hoặc số matching nếu có. Không chỉ hiển thị nút Approve/Reject chung chung cho mọi request. Chống notification fatigue bằng cooldown, rate limit, number matching và cảnh báo khi có nhiều challenge không mong muốn.
+Push approvals should bind to transactions and show context such as service, time, or number matching if available. Never show bare Approve/Reject buttons without context across requests. Counter notification fatigue with cooldowns, rate limits, number matching, and alerts for unexpected challenges.
 
-Nếu người dùng từ chối notification permission, không tự động bỏ MFA. Có thể cung cấp TOTP/security key đã enroll hoặc hướng dẫn bật notification nếu policy yêu cầu push.
+If a user declines notification permission, do not automatically disable MFA. Offer enrolled TOTP/security keys or instructions to enable notifications if policy mandates push.
 
-## 9. Enrollment security key vật lý
+## 9. Physical security key enrollment
 
-Security key có thể là authenticator chống phishing mạnh, nhưng UX phụ thuộc cổng kết nối, NFC/Bluetooth, PIN và thao tác chạm.
+Security keys are strong phishing-resistant authenticators, though UX depends on connectors, NFC/Bluetooth, PINs, and physical touch.
 
-Hướng dẫn nên:
-- Cho biết thiết bị hỗ trợ USB/NFC/Bluetooth nào.
-- Yêu cầu người dùng cắm/chạm key khi browser prompt xuất hiện.
-- Không yêu cầu nhập PIN vào trang web nếu PIN phải nhập qua browser/OS authenticator UI.
-- Giải thích touch/PIN có thể cần cho mỗi lần xác thực theo cấu hình.
-- Hỗ trợ hủy và thử lại mà không tạo credential trùng.
-- Cho phép đăng ký nhiều key dự phòng.
-- Gợi ý đặt nhãn vật lý như “Key dự phòng” hoặc “Key mang theo”.
+Guidance should:
+- Indicate which USB/NFC/Bluetooth interfaces are supported.
+- Prompt users to insert/tap the key when the browser prompt appears.
+- Never ask users to type a key PIN into a web page if the PIN belongs in the browser/OS authenticator UI.
+- Explain that touch/PIN may be required on every sign-in depending on configuration.
+- Support cancellation and retries without creating duplicate credentials.
+- Allow registering multiple backup keys.
+- Suggest physical labeling such as “Backup key” or “Travel key”.
 
-Không yêu cầu người dùng gửi security key cho support hoặc chụp ảnh mã định danh bí mật. Nếu cần inventory, chỉ lưu credential reference và metadata tối thiểu; không lưu private key.
+Never ask users to mail security keys to support or photograph secret identifiers. If inventory is needed, store only credential references and minimal metadata; never store private keys.
 
-## 10. Device naming và danh sách thiết bị
+## 10. Device naming and device lists
 
-Sau enrollment, người dùng cần nhận biết credential nào đang hoạt động. Một danh sách tốt có:
-- Tên do người dùng đặt hoặc nhãn mặc định có thể sửa.
-- Loại authenticator/device.
-- Ngày thêm.
-- Lần sử dụng gần nhất nếu có dữ liệu đáng tin.
-- Trạng thái active, pending, suspended hoặc revoked.
-- Thông tin đồng bộ/managed nếu hệ thống biết.
-- Hành động đổi tên, xem chi tiết hoặc thu hồi.
+After enrollment, users need to recognize active credentials. A good list includes:
+- User-assigned name or editable default label.
+- Authenticator/device type.
+- Date added.
+- Last used timestamp when reliable data exists.
+- Status: active, pending, suspended, or revoked.
+- Sync/managed status if known by the system.
+- Actions to rename, view details, or revoke.
 
-Tên thiết bị là nhãn do người dùng nhập, không phải bằng chứng danh tính. Sanitize nội dung, giới hạn độ dài, xử lý Unicode/control characters và không dùng tên làm authorization decision. Nếu dùng user-agent để gợi ý tên mặc định, phải coi là metadata không đáng tin và cho phép người dùng sửa.
+Device names are user-supplied labels, not identity proof. Sanitize values, enforce length limits, handle Unicode/control characters, and never use names in authorization decisions. If using user-agent strings to suggest default names, treat them as untrusted metadata and allow user edits.
 
-### 10.1. Tránh gây nhầm lẫn
+### 10.1. Avoid causing confusion
 
-Không hiển thị nhiều record giống nhau mà không có cách phân biệt. Nếu một credential được đồng bộ, diễn đạt rằng nó có thể xuất hiện trên nhiều thiết bị theo nhà cung cấp. Nếu một installation có nhiều authenticator, tách chúng trong UI. Khi xóa một credential, nêu rõ thao tác ảnh hưởng credential đó trên dịch vụ và không nhất thiết xóa bản sao trong OS/cloud provider.
+Never show identical records with no way to tell them apart. If a credential is synced, state that it may appear across multiple devices via the provider. If one installation contains multiple authenticators, separate them in the UI. When deleting a credential, clarify that the action affects the credential at this service and does not necessarily remove copies from the OS/cloud provider.
 
-### 10.2. Thiết bị hiện tại và thiết bị khác
+### 10.2. Current device vs. other devices
 
-Phân biệt “phiên đang dùng” với “thiết bị có authenticator”. Một người có thể đăng nhập bằng passkey được đồng bộ từ thiết bị khác; browser hiện tại không nhất thiết là nơi lưu credential. UI nên tránh khẳng định “thiết bị này đã được đăng ký” chỉ vì session hiện tại thành công.
+Distinguish “current session” from “device holding authenticator”. Someone can sign in using a passkey synced from another device; the current browser does not necessarily store the credential. UI should avoid claiming “this device is enrolled” simply because the current session succeeded.
 
-## 11. Vòng đời và state machine
+## 11. Lifecycle and state machine
 
-Một credential/device enrollment nên có trạng thái rõ ràng để UI và backend không bất đồng.
+Credential/device enrollments need explicit states so UI and backend never desynchronize.
 
 ~~~mermaid
 stateDiagram-v2
@@ -333,137 +333,137 @@ stateDiagram-v2
     Cancelled --> [*]
 ~~~
 
-Ý nghĩa:
-- **NotEnrolled:** chưa có credential được liên kết.
-- **Pending:** transaction đã bắt đầu nhưng chưa hoàn tất proof.
-- **Active:** credential được xác minh và có thể dùng theo policy.
-- **Suspended:** tạm thời không được chấp nhận trong khi điều tra hoặc revalidation.
-- **Revoked:** server không còn chấp nhận credential.
-- **Expired:** enrollment challenge hoặc credential đã hết hạn.
-- **Cancelled:** người dùng chủ động hủy transaction.
+Meanings:
+- **NotEnrolled:** no credential linked yet.
+- **Pending:** transaction started but proof incomplete.
+- **Active:** credential verified and usable per policy.
+- **Suspended:** temporarily rejected pending investigation or revalidation.
+- **Revoked:** server no longer accepts the credential.
+- **Expired:** enrollment challenge or credential expired.
+- **Cancelled:** user explicitly cancelled the transaction.
 
-Chỉ chuyển sang Active sau khi server xác minh proof và lưu credential bền vững. Không dựa vào việc browser prompt đóng hoặc app báo thành công để kích hoạt. Nếu server commit nhưng client mất response, client cần truy vấn trạng thái transaction/credential thay vì tạo thêm credential vô tình.
+Transition to Active only after the server verifies proof and persists the credential durably. Never activate based merely on a browser prompt closing or an app reporting success. If the server commits while the client loses the response, the client should query transaction/credential status instead of inadvertently creating another credential.
 
-### 11.1. Idempotency và nhiều tab
+### 11.1. Idempotency and multiple tabs
 
-Enrollment request có thể bị gửi lại do double-click, refresh, network retry hoặc nhiều tab:
-- Mỗi transaction có ID và challenge riêng.
-- Dùng idempotency key cho thao tác tạo/commit nếu API hỗ trợ.
-- Chỉ một commit được chấp nhận cho transaction.
-- Challenge một lần và có expiry.
-- Không để response đến muộn ghi đè trạng thái Revoked.
-- Khi account đổi hoặc logout, transaction pending phải bị hủy hoặc không còn quyền commit.
+Enrollment requests may be re-sent via double-clicks, refreshes, network retries, or multiple tabs:
+- Every transaction has a unique ID and challenge.
+- Use idempotency keys for creation/commit operations if the API supports them.
+- Only one commit is accepted per transaction.
+- Challenges are single-use and expiring.
+- Never allow late responses to overwrite a Revoked state.
+- Upon account switch or logout, pending transactions must be cancelled or lose commit authority.
 
-## 12. Đổi thiết bị, mất thiết bị và account recovery
+## 12. Replacing devices, lost devices, and account recovery
 
-Enrollment UX không hoàn chỉnh nếu chỉ hỗ trợ thêm thiết bị. Người dùng thường đổi điện thoại, mất security key, xóa authenticator app hoặc không còn truy cập thiết bị cũ.
+Enrollment UX is incomplete if it only supports adding devices. Users frequently replace phones, lose security keys, uninstall authenticator apps, or lose access to old devices.
 
-### 12.1. Người dùng còn thiết bị cũ
+### 12.1. User still has the old device
 
-Nếu người dùng còn một authenticator hợp lệ:
-1. Đăng nhập trên thiết bị mới.
-2. Step-up bằng passkey/security key/factor hiện có.
-3. Thêm authenticator mới.
-4. Kiểm tra thiết bị mới hoạt động.
-5. Chuyển dữ liệu hoặc đăng ký lại phương thức cần thiết.
-6. Thu hồi thiết bị cũ khi người dùng xác nhận.
-7. Thông báo thay đổi và cập nhật danh sách.
+If the user still possesses a valid authenticator:
+1. Sign in on the new device.
+2. Step-up using an existing passkey/security key/factor.
+3. Add the new authenticator.
+4. Verify the new device works.
+5. Migrate data or re-enroll necessary methods.
+6. Revoke the old device once confirmed by the user.
+7. Notify of changes and update the list.
 
-Không yêu cầu xóa thiết bị cũ trước khi thiết bị mới được xác minh, trừ khi threat model yêu cầu. Giữ ít nhất một phương thức dự phòng hợp lệ giúp tránh lockout.
+Do not require deleting the old device before verifying the new one, unless the threat model mandates it. Keeping at least one valid backup method avoids lockouts.
 
-### 12.2. Người dùng mất thiết bị cũ
+### 12.2. User lost the old device
 
-Nếu không còn factor hiện có:
-- Dùng account recovery đã thiết kế và xác minh độc lập.
-- Có thể yêu cầu recovery code, passkey khác, security key dự phòng hoặc quy trình proofing phù hợp.
-- Đánh giá risk và có cooling-off period cho thay đổi nhạy cảm nếu policy cần.
-- Thông báo qua kênh liên hệ đã xác minh trước đó.
-- Revoke session/device credential bị mất sau khi xác minh quyền sở hữu.
-- Không cho support agent bỏ qua mọi kiểm tra chỉ dựa vào thông tin dễ biết như tên, ngày sinh hoặc email.
+If no existing factor remains:
+- Use designed account recovery with independent verification.
+- May require recovery codes, another passkey, a backup security key, or suitable proofing workflows.
+- Assess risk and apply a cooling-off period for sensitive changes if policy requires.
+- Notify via previously verified contact channels.
+- Revoke lost sessions/device credentials after proving ownership.
+- Never allow support agents to bypass all checks using easily known info like name, date of birth, or email.
 
-Recovery phải có mức assurance phù hợp với hậu quả của việc chiếm tài khoản. Nếu không thể xác minh đủ, cần từ chối hoặc chuyển sang quy trình hỗ trợ có kiểm soát.
+Recovery must maintain assurance commensurate with the impact of account takeover. If sufficient verification is impossible, deny or route to a controlled support process.
 
-### 12.3. Thiết bị bị mất nhưng vẫn còn session khác
+### 12.3. Device lost while another session remains active
 
-Từ một session khác đã xác thực, người dùng có thể:
-- Xem danh sách session/device/authenticator.
-- Revoke session của thiết bị bị mất.
-- Revoke credential hoặc device key tương ứng.
-- Đổi password hoặc re-enroll MFA nếu có dấu hiệu compromise.
-- Kiểm tra hoạt động gần đây.
-- Nhận thông báo về các thay đổi.
+From another authenticated session, the user can:
+- Inspect sessions/devices/authenticators.
+- Revoke the session of the lost device.
+- Revoke the corresponding credential or device key.
+- Change password or re-enroll MFA if compromise is suspected.
+- Review recent activity.
+- Receive notifications of changes.
 
-Revoke session không nhất thiết revoke passkey đồng bộ trên mọi thiết bị. Cần giải thích khác biệt giữa session, credential và device key. Nếu tài khoản có nguy cơ bị takeover, có thể cần revoke nhiều session/token family và yêu cầu xác thực lại.
+Revoking a session does not necessarily revoke a synced passkey across devices. Clearly explain the difference between sessions, credentials, and device keys. If takeover risk exists, revoke multiple sessions/token families and require re-authentication.
 
-## 13. Quyền riêng tư và quản lý dữ liệu thiết bị
+## 13. Privacy and device data management
 
-Device enrollment có thể thu thập metadata về phần cứng, OS, browser, vị trí hoặc network. Thu thập quá mức làm tăng rủi ro privacy mà không chắc cải thiện security.
+Device enrollment may collect hardware, OS, browser, location, or network metadata. Excessive collection increases privacy risk without necessarily improving security.
 
-Nguyên tắc:
-- Thu thập tối thiểu để xác minh, hỗ trợ và quản lý credential.
-- Dùng internal device/credential reference thay vì hardware identifier không cần thiết.
-- Không dùng IMEI, advertising ID hoặc serial number làm secret hay yếu tố xác thực.
-- Giải thích dữ liệu nào được tổ chức quản lý nếu thiết bị thuộc doanh nghiệp.
-- Phân biệt device metadata và nội dung cá nhân trên thiết bị.
-- Có retention và deletion policy.
-- Cho người dùng xem, sửa nhãn và thu hồi thiết bị khi policy cho phép.
-- Không tạo fingerprint dài hạn bí mật mà không có cơ sở và thông báo phù hợp.
+Principles:
+- Collect the minimum required for verification, support, and credential management.
+- Use internal device/credential references instead of unnecessary hardware identifiers.
+- Never use IMEI, advertising IDs, or serial numbers as secrets or authentication factors.
+- Explain which data is organization-managed if the device is corporate.
+- Distinguish device metadata from personal content on the device.
+- Enforce retention and deletion policies.
+- Allow users to view, relabel, and revoke devices when policy permits.
+- Never silently build long-term fingerprints without justification and proper notice.
 
-Nếu doanh nghiệp yêu cầu MDM compliance, UI cần nói rõ điều kiện nào được kiểm tra, dữ liệu nào được gửi tới tổ chức và điều gì xảy ra nếu thiết bị không compliant. Không tuyên bố tổ chức chỉ nhìn thấy trạng thái compliance nếu MDM thực tế có quyền quản lý rộng hơn; mô tả đúng phạm vi theo cấu hình.
+If an enterprise requires MDM compliance, UI must explain which conditions are checked, what data is sent to the organization, and what happens if non-compliant. Never claim the organization sees only compliance state if MDM actually holds broader management permissions; describe exact scope per configuration.
 
-## 14. Multi-account, multi-device và household/shared device
+## 14. Multi-account, multi-device, and household/shared devices
 
-Một thiết bị có thể được dùng cho nhiều tài khoản, đặc biệt là máy tính gia đình hoặc thiết bị dùng chung. Enrollment cần ràng buộc credential đúng subject và tenant:
-- Mỗi enrollment transaction gắn account/tenant cụ thể.
-- Không tái sử dụng challenge giữa hai tài khoản.
-- UI hiển thị rõ tài khoản đang được thêm thiết bị.
-- Logout hoặc account switch không để transaction cũ commit vào account mới.
-- Device list không tiết lộ thông tin tài khoản khác cho người dùng không có quyền.
-- Shared device cần cảnh báo về việc credential có thể được lưu trong profile/OS account hiện tại.
-- Tổ chức có thể giới hạn enrollment theo device compliance hoặc managed profile.
+One device can serve multiple accounts, especially family computers or shared terminals. Enrollment must bind credentials to the right subject and tenant:
+- Every enrollment transaction binds to a specific account/tenant.
+- Never reuse challenges across two accounts.
+- UI clearly displays which account is receiving the device.
+- Logout or account switching prevents old transactions from committing to the new account.
+- Device lists must not leak details of other accounts to unauthorized users.
+- Shared devices must warn that credentials might be saved into the current OS/browser profile.
+- Organizations may restrict enrollment by device compliance or managed profiles.
 
-Không suy ra người dùng sở hữu thiết bị chỉ vì họ có thể mở browser trên thiết bị đó. Với thiết bị dùng chung, cần khuyến nghị profile OS riêng, khóa màn hình và không lưu credential vào profile không kiểm soát.
+Never assume a user owns a device merely because they can open a browser on it. On shared devices, recommend separate OS profiles, screen locking, and avoiding saving credentials into uncontrolled profiles.
 
-## 15. Accessibility và hỗ trợ người dùng
+## 15. Accessibility and user assistance
 
-Enrollment thường kết hợp browser prompt, OS dialog, camera/QR, keyboard, NFC hoặc biometric. Hướng dẫn phải hoạt động cho nhiều cách tương tác.
+Enrollment often blends browser prompts, OS dialogs, camera/QR, keyboard, NFC, and biometrics. Guidance must support diverse interaction modes.
 
-Kiểm tra:
-- Label và hướng dẫn có accessible name/description.
-- Keyboard navigation tới từng bước và focus được phục hồi sau OS dialog.
-- Screen reader đọc được trạng thái pending/success/failure.
-- Không dùng màu sắc hoặc icon đơn lẻ để biểu diễn trạng thái.
-- Có phương án nhập setup key thay QR nếu người dùng không thể quét.
-- Có hướng dẫn security key cho người không dùng touch/biometric.
-- Text zoom và responsive layout không che mã hoặc nút.
-- Localization không làm sai thứ tự ký tự/OTP hoặc hướng dẫn domain.
-- Thông báo lỗi nêu bước tiếp theo, không chỉ “Something went wrong”.
-- Có hỗ trợ khi OS prompt bị hủy hoặc browser không hỗ trợ.
+Verify:
+- Labels and instructions have accessible names/descriptions.
+- Keyboard navigation reaches every step and focus recovers after OS dialogs.
+- Screen readers announce pending/success/failure states.
+- Never rely solely on colors or icons to show status.
+- Provide manual setup keys as alternatives to QR codes when users cannot scan.
+- Provide security key guidance for users unable to use touch/biometrics.
+- Text zoom and responsive layouts never clip codes or buttons.
+- Localization never scrambles character/OTP order or domain instructions.
+- Error messages state next steps rather than just “Something went wrong”.
+- Support exists when OS prompts are cancelled or browsers are unsupported.
 
-Không tự động chuyển người dùng sang factor yếu hơn vì một thiết bị hỗ trợ accessibility không đáp ứng. Hãy cung cấp phương thức thay thế có assurance phù hợp và đã được enroll.
+Never silently downgrade a user to a weaker factor because one device fails accessibility needs. Provide an enrolled alternative method with suitable assurance.
 
-## 16. Error handling và UX khi enrollment thất bại
+## 16. Error handling and UX when enrollment fails
 
-Thông báo lỗi nên phân biệt lỗi người dùng có thể sửa, lỗi tạm thời và lỗi policy/security.
+Error messages should separate user-fixable errors, transient errors, and policy/security blocks.
 
-| Tình huống | UX phù hợp | Xử lý backend |
+| Situation | Appropriate UX | Backend handling |
 | --- | --- | --- |
-| User cancel authenticator prompt | Nêu enrollment chưa hoàn tất, cho phép thử lại | Hủy hoặc giữ transaction pending theo TTL. |
-| Browser không hỗ trợ | Nêu capability cần thiết và phương thức thay thế đã enroll | Không tạo credential. |
-| Challenge expired | Yêu cầu bắt đầu transaction mới | Vô hiệu challenge cũ. |
-| Network timeout | Cho phép kiểm tra trạng thái trước khi retry | Tra cứu transaction/commit status, tránh duplicate. |
-| Credential đã tồn tại | Nêu credential đã được thêm hoặc gợi ý quản lý danh sách | Idempotent response hoặc conflict có kiểm soát. |
-| Step-up thất bại | Dừng enrollment và hướng dẫn dùng factor hiện có | Không tạo/commit credential. |
-| Rate limit | Nêu thời gian có thể thử lại nếu phù hợp | Enforce server-side cooldown. |
-| Device policy không compliant | Giải thích yêu cầu tổ chức và kênh hỗ trợ | Không bypass compliance policy. |
-| Storage/provider error | Nêu trạng thái chưa xác định nếu commit có thể đã xảy ra | Reconcile transaction với store. |
-| Enrollment bị risk engine chặn | Thông báo chung, hướng dẫn kênh hỗ trợ an toàn | Ghi reason code nội bộ, tránh lộ detection logic. |
+| User cancels authenticator prompt | State enrollment is incomplete, allow retry | Cancel or hold transaction pending per TTL. |
+| Browser unsupported | State required capability and enrolled alternatives | Do not create credential. |
+| Challenge expired | Prompt starting a new transaction | Invalidate old challenge. |
+| Network timeout | Allow status check before retry | Query transaction/commit status, avoid duplicates. |
+| Credential already exists | State credential is already added or offer list management | Idempotent response or controlled conflict. |
+| Step-up failed | Halt enrollment and guide using existing factors | Do not create/commit credential. |
+| Rate limit | State when user can try again if appropriate | Enforce server-side cooldown. |
+| Non-compliant device policy | Explain org requirement and support channel | Do not bypass compliance policy. |
+| Storage/provider error | State outcome unknown if commit may have succeeded | Reconcile transaction with store. |
+| Risk engine blocks enrollment | Generic message, route to safe support channel | Log internal reason code, hide detection logic. |
 
-Không hiển thị stack trace, token, seed hoặc chi tiết risk rule. Nếu backend đã lưu credential nhưng client không nhận response, UI nên hiển thị trạng thái đã kiểm tra từ server. Nếu chưa rõ, nói “Đang kiểm tra trạng thái” thay vì báo thất bại và khuyến khích thử lại liên tục.
+Never expose stack traces, tokens, seeds, or risk rule details. If the backend persisted the credential while the client missed the response, UI should display the verified server state. When uncertain, say “Checking status” rather than claiming failure and encouraging endless retries.
 
-## 17. Pseudocode enrollment coordinator
+## 17. Enrollment coordinator pseudocode
 
-Pseudocode dưới đây mô tả nguyên tắc chung; triển khai thật cần dùng API và SDK chuẩn của authenticator/IdP.
+The pseudocode below outlines general principles; real implementations must use standard authenticator/IdP APIs and SDKs.
 
 ~~~text
 startEnrollment(account, authenticatorType, currentSession):
@@ -520,169 +520,169 @@ revokeCredential(subject, credentialRef, session):
     notifyOtherVerifiedChannels(subject, credentialRef)
 ~~~
 
-Các bất biến cần giữ:
-- Challenge đủ ngẫu nhiên, gắn transaction và chỉ dùng một lần.
-- Transaction không thể đổi subject hoặc authenticator type giữa chừng.
-- Proof được xác minh server-side trước khi Active.
-- Commit credential và transaction completion có semantics nguyên tử/idempotent.
-- Response không chứa private key hoặc raw shared secret ngoài trường hợp provisioning cần hiển thị một lần.
-- Audit event không chứa secret.
-- Logout/revoke có ưu tiên cao hơn response enrollment đến muộn.
+Invariants to maintain:
+- Challenges are sufficiently random, transaction-bound, and single-use.
+- Transactions cannot switch subjects or authenticator types mid-flight.
+- Proofs are verified server-side before moving to Active.
+- Persisting credentials and completing transactions have atomic/idempotent semantics.
+- Responses contain no private keys or raw shared secrets except when provisioning requires one-time display.
+- Audit events contain no secrets.
+- Logout/revocation takes precedence over late enrollment responses.
 
-## 18. Bài thực hành: thiết kế Device enrollment experience cho StudyHub
+## 18. Lab: designing the device enrollment experience for StudyHub
 
-**Bối cảnh:** StudyHub có web app và mobile app. Người dùng có thể đăng nhập bằng password, passkey hoặc TOTP. Giảng viên và quản trị viên phải có MFA. Người dùng có thể đăng nhập trên nhiều thiết bị; passkey có thể được đồng bộ qua hệ sinh thái của nhà cung cấp. Một số tổ chức dùng thiết bị được quản lý. Hỗ trợ khách hàng nhận yêu cầu khi người dùng mất điện thoại hoặc security key.
+**Context:** StudyHub has a web app and a mobile app. Users can sign in with passwords, passkeys, or TOTP. Instructors and administrators must have MFA. Users may sign in across multiple devices; passkeys may sync across provider ecosystems. Some organizations use managed devices. Customer support handles requests when users lose phones or security keys.
 
-Hãy thiết kế trải nghiệm thêm và quản lý thiết bị đáp ứng:
+Design an experience for adding and managing devices that meets these criteria:
 
-1. Người dùng hiểu đang thêm device, passkey, TOTP hay push authenticator.
-2. Enrollment yêu cầu session hợp lệ và step-up theo risk/policy.
-3. Challenge được gắn với account, transaction và origin đúng.
-4. Không thể enroll credential vào account khác khi đổi tab hoặc switch account.
-5. UI giải thích dữ liệu nào được lưu và passkey có thể đồng bộ hay không.
-6. TOTP seed/QR không bị log hoặc lưu ngoài flow enrollment.
-7. Push enrollment xác minh device key/installation theo protocol và permission notification không bị coi là proof.
-8. Người dùng có thể đặt tên, xem trạng thái và lần sử dụng gần nhất khi có dữ liệu.
-9. Có thể đăng ký phương thức dự phòng để tránh lockout.
-10. Logout/account switch hủy transaction pending theo policy.
-11. Người dùng còn thiết bị cũ có thể thêm và xác minh thiết bị mới trước khi revoke cũ.
-12. Người mất mọi thiết bị đi qua account recovery có assurance phù hợp.
-13. Người dùng có thể revoke session/device credential theo phạm vi rõ.
-14. Notification được gửi qua kênh đã xác minh và không chứa secret.
-15. Accessibility, localization và browser/OS capability được hỗ trợ.
-16. Backend chống replay, duplicate commit, timeout ambiguity và enrollment takeover.
+1. Users understand whether they are adding a device, passkey, TOTP, or push authenticator.
+2. Enrollment requires a valid session and step-up per risk/policy.
+3. Challenges bind to the right account, transaction, and origin.
+4. Credentials cannot be enrolled into another account when switching tabs or accounts.
+5. UI explains what data is stored and whether passkeys may sync.
+6. TOTP seeds/QRs are never logged or stored outside the enrollment flow.
+7. Push enrollment verifies device keys/installations per protocol, and notification permission is never treated as proof.
+8. Users can name devices, view statuses, and see last-used timestamps when available.
+9. Backup methods can be registered to prevent lockouts.
+10. Logout/account switches cancel pending transactions per policy.
+11. Users who still have an old device can add and verify a new one before revoking the old one.
+12. Users who lose all devices go through account recovery with commensurate assurance.
+13. Users can revoke sessions/device credentials with clear scope.
+14. Notifications are sent over verified channels and contain no secrets.
+15. Accessibility, localization, and browser/OS capabilities are supported.
+16. Backend defends against replay, duplicate commits, timeout ambiguity, and enrollment takeover.
 
-### 18.1. Quyết định thiết kế cần ghi lại
+### 18.1. Design decisions to document
 
-- Các loại device/authenticator được hỗ trợ.
-- Khác biệt giữa device recognition, device binding và authenticator enrollment.
-- Step-up policy và freshness requirement.
-- Challenge format, transaction ID, expiry và idempotency.
+- Supported device/authenticator types.
+- Distinctions between device recognition, device binding, and authenticator enrollment.
+- Step-up policy and freshness requirements.
+- Challenge format, transaction ID, expiry, and idempotency.
 - WebAuthn RP ID/origin/attestation policy.
-- TOTP provisioning, verification và seed encryption.
-- Push device key, notification permission và number matching.
-- Device metadata, privacy notice và retention.
-- State machine, pending cleanup và revoke semantics.
+- TOTP provisioning, verification, and seed encryption.
+- Push device keys, notification permissions, and number matching.
+- Device metadata, privacy notice, and retention.
+- State machine, pending cleanup, and revocation semantics.
 - Multi-account/multi-device behavior.
-- Recovery và lost-device runbook.
-- Audit event, notification và support escalation.
-- Accessibility và browser/OS compatibility.
+- Recovery and lost-device runbook.
+- Audit events, notifications, and support escalation.
+- Accessibility and browser/OS compatibility.
 
-### 18.2. Bộ ca kiểm thử chấp nhận
+### 18.2. Acceptance test suite
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| Session còn mới và step-up hợp lệ | Enrollment transaction được tạo cho đúng account. |
-| Session quá cũ | Yêu cầu re-authentication/step-up theo policy. |
-| CSRF token hoặc origin không hợp lệ | Enrollment request bị từ chối. |
-| Challenge bị replay | Server từ chối và không tạo credential thứ hai. |
-| Challenge hết hạn | Transaction bị đóng; cần bắt đầu mới. |
-| User cancel OS prompt | Không có credential Active; UI cho phép thử lại. |
-| Passkey origin/RP ID sai | Server từ chối response. |
-| Passkey provider đồng bộ | UI không tuyên bố credential chỉ tồn tại trên một thiết bị. |
-| TOTP seed/QR xuất hiện trong log | Security test thất bại. |
-| TOTP mã sai hoặc hết hạn | Factor chưa được kích hoạt. |
-| Push notification permission bị từ chối | Không tự động bỏ MFA; hiển thị phương thức thay thế hợp lệ. |
-| Push approval từ transaction khác | Server từ chối. |
-| Hai tab cùng commit một transaction | Chỉ một commit có hiệu lực. |
-| Account switch giữa enrollment | Transaction cũ không thể commit vào account mới. |
-| Network timeout sau khi server commit | UI kiểm tra trạng thái; không tạo credential trùng. |
-| Server commit nhưng response bị mất | Credential được hiển thị qua readback trạng thái server. |
-| Notification provider outage | Enrollment vẫn có audit; notification pending được retry theo policy. |
-| Device bị đánh dấu non-compliant | Enrollment bị chặn hoặc yêu cầu remediation theo policy. |
-| Device bị mất | Session/key/credential được revoke theo phạm vi đã chọn. |
-| Revoke một device session | Các thiết bị khác không bị ảnh hưởng ngoài policy. |
-| Revoke passkey server-side | Assertion tiếp theo từ credential đó bị từ chối tại dịch vụ. |
-| Recovery không đủ proof | Không thêm credential mới hoặc thay recovery factor. |
-| Recovery thành công | Event, notification và session review được thực hiện theo policy. |
-| User không dùng được QR | Có phương án setup thủ công an toàn nếu được hỗ trợ. |
-| Screen reader/keyboard | Có thể hoàn tất hoặc hủy flow và hiểu trạng thái. |
-| Enrollment response đến sau logout | Response muộn không kích hoạt credential/session. |
-| Audit event | Có actor, subject, credential reference, outcome; không có raw secret. |
-| Device label chứa markup/control characters | Được sanitize và không ảnh hưởng authorization. |
-| Một thiết bị dùng nhiều account | Credential và transaction tách biệt theo account/tenant. |
+| Fresh session and valid step-up | Enrollment transaction created for the right account. |
+| Stale session | Re-authentication/step-up required per policy. |
+| Invalid CSRF token or origin | Enrollment request rejected. |
+| Replayed challenge | Server rejects and does not create a second credential. |
+| Expired challenge | Transaction closed; must start a new one. |
+| User cancels OS prompt | No Active credential; UI allows retry. |
+| Wrong passkey origin/RP ID | Server rejects response. |
+| Syncing passkey provider | UI does not claim credential exists only on one device. |
+| TOTP seed/QR appears in logs | Security test fails. |
+| Wrong or expired TOTP code | Factor not activated. |
+| Push notification permission denied | Does not auto-skip MFA; displays valid alternative methods. |
+| Push approval from another transaction | Server rejects. |
+| Two tabs commit same transaction | Only one commit takes effect. |
+| Account switch during enrollment | Old transaction cannot commit to new account. |
+| Network timeout after server commit | UI checks status; does not create duplicate credentials. |
+| Server commits but response lost | Credential appears via server state readback. |
+| Notification provider outage | Enrollment still audited; pending notification retried per policy. |
+| Device flagged non-compliant | Enrollment blocked or remediation required per policy. |
+| Lost device | Sessions/keys/credentials revoked per selected scope. |
+| Revoke one device session | Other devices unaffected outside policy. |
+| Server-side passkey revocation | Subsequent assertions from that credential rejected at service. |
+| Recovery lacks sufficient proof | Neither new credential added nor recovery factor changed. |
+| Recovery succeeds | Events, notifications, and session review executed per policy. |
+| User cannot use QR | Secure manual setup option available if supported. |
+| Screen reader/keyboard | Can complete or cancel flow and understand statuses. |
+| Enrollment response arrives after logout | Late response does not activate credential/session. |
+| Audit event | Contains actor, subject, credential reference, outcome; no raw secrets. |
+| Device label has markup/control chars | Sanitized and does not affect authorization. |
+| One device used across accounts | Credentials and transactions isolated by account/tenant. |
 
-### 18.3. Câu hỏi tự đánh giá
+### 18.3. Self-assessment questions
 
-1. Device enrollment khác authenticator enrollment và device recognition như thế nào?
-2. Vì sao thêm passkey hoặc MFA factor là hành động nhạy cảm?
-3. Khi nào cần re-authentication hoặc step-up trước enrollment?
-4. Transaction binding ngăn việc tái sử dụng proof ra sao?
-5. Vì sao device fingerprint không phải bằng chứng possession?
-6. Passkey private key được giữ ở đâu và server lưu gì?
-7. Vì sao UI cần nói rõ passkey có thể đồng bộ qua provider?
-8. TOTP QR/provisioning URI cần được bảo vệ thế nào?
-9. Notification permission có chứng minh người dùng kiểm soát authenticator không?
-10. Xử lý thế nào khi server commit credential nhưng browser không nhận response?
-11. Vì sao không nên xóa thiết bị cũ trước khi thiết bị mới được xác minh?
-12. Khi mất mọi factor, recovery cần bảo đảm điều gì?
-13. Revoke session khác revoke authenticator credential ra sao?
-14. Làm thế nào để nhiều tab hoặc account switch không trộn enrollment transaction?
+1. How does device enrollment differ from authenticator enrollment and device recognition?
+2. Why is adding a passkey or MFA factor a sensitive action?
+3. When is re-authentication or step-up required prior to enrollment?
+4. How does transaction binding prevent reusing proof?
+5. Why is a device fingerprint not proof of possession?
+6. Where are passkey private keys kept and what does the server store?
+7. Why must UI clarify that passkeys may sync via providers?
+8. How must TOTP QRs/provisioning URIs be protected?
+9. Does notification permission prove the user controls an authenticator?
+10. How should you handle cases where the server commits a credential but the browser misses the response?
+11. Why should the old device not be deleted before the new device is verified?
+12. When all factors are lost, what must recovery ensure?
+13. How does revoking a session differ from revoking an authenticator credential?
+14. How do you prevent multiple tabs or account switches from mixing enrollment transactions?
 
-**Tiêu chí hoàn thành:** Người học có thể thiết kế luồng enrollment rõ ràng và dễ hiểu, xác minh đúng chủ tài khoản, ràng buộc challenge với transaction, bảo vệ credential, mô tả chính xác quyền riêng tư và đồng bộ, đồng thời xử lý multi-device, lost-device, recovery và revoke mà không tạo đường bypass authentication.
+**Completion criteria:** Learners can design clear, understandable enrollment flows, verify the true account owner, bind challenges to transactions, protect credentials, accurately describe privacy and syncing, and handle multi-device, lost-device, recovery, and revocation without creating authentication bypass paths.
 
-## 19. Các lỗi thiết kế phổ biến
+## 19. Common design mistakes
 
-- **Gọi device recognition là xác thực:** tín hiệu nhận diện không chứng minh possession hoặc danh tính.
-- **Cho phép enroll chỉ vì session còn cookie:** attacker chiếm session có thể thêm factor của họ.
-- **Không yêu cầu step-up cho hành động nhạy cảm:** enrollment takeover dễ duy trì quyền truy cập.
-- **Challenge không gắn transaction/account:** proof có thể bị dùng nhầm hoặc replay.
-- **Kích hoạt credential trước server verification:** UI có thể báo thành công trong khi proof chưa hợp lệ.
-- **Không xử lý timeout ambiguity:** retry có thể tạo credential trùng hoặc commit sai trạng thái.
-- **Mô tả sai về passkey sync:** người dùng hiểu nhầm credential chỉ ở một thiết bị.
-- **Lưu TOTP seed/QR trong log:** lộ shared secret cho người có quyền đọc telemetry.
-- **Coi notification permission là authenticator proof:** permission chỉ cho phép gửi thông báo.
-- **Không cung cấp factor dự phòng:** người dùng dễ bị lockout khi mất thiết bị.
-- **Xóa thiết bị cũ quá sớm:** người dùng mất đường đăng nhập trước khi thiết bị mới hoạt động.
-- **Revoke session nhưng không revoke credential bị lộ:** attacker có thể tạo session mới.
-- **Revoke credential nhưng không giải thích phạm vi:** người dùng tưởng mọi bản sao trên provider đã bị xóa.
-- **Dùng device fingerprint làm secret:** tín hiệu có thể bị giả mạo và gây vấn đề privacy.
-- **Tên thiết bị được dùng trong policy:** nhãn người dùng nhập không phải bằng chứng bảo mật.
-- **Enrollment không hỗ trợ accessibility:** người dùng bị đẩy sang recovery yếu hơn.
-- **Thông báo không qua kênh đã xác minh:** attacker có thể thay đổi contact trước khi nhận cảnh báo.
-- **Không audit factor change:** không thể điều tra ai đã thêm hoặc gỡ authenticator.
+- **Calling device recognition authentication:** recognition signals do not prove possession or identity.
+- **Allowing enrollment solely because a session cookie exists:** session hijackers can enroll their own factors.
+- **Skipping step-up on sensitive actions:** enrollment takeover easily persists access.
+- **Unbound challenges across transactions/accounts:** proofs can be misused or replayed.
+- **Activating credentials before server verification:** UI may show success while proof is invalid.
+- **Ignoring timeout ambiguity:** retries may create duplicate credentials or corrupt state.
+- **Misrepresenting passkey syncing:** users mistakenly think credentials live on one device only.
+- **Logging TOTP seeds/QRs:** exposes shared secrets to anyone reading telemetry.
+- **Treating notification permission as authenticator proof:** permission merely allows delivering notifications.
+- **Providing no backup factors:** users get locked out when losing devices.
+- **Deleting old devices too early:** users lose sign-in access before the new device works.
+- **Revoking sessions without revoking compromised credentials:** attackers can mint new sessions.
+- **Revoking credentials without explaining scope:** users think all provider copies were deleted.
+- **Using device fingerprints as secrets:** signals can be spoofed and raise privacy issues.
+- **Using device names in policies:** user-entered labels are not security evidence.
+- **Inaccessible enrollment:** pushes users toward weaker recovery paths.
+- **Sending alerts outside verified channels:** attackers can change contacts before alerts arrive.
+- **Not auditing factor changes:** impossible to investigate who added or removed authenticators.
 
-## 20. Vận hành và cải tiến trải nghiệm
+## 20. Operations and improving the experience
 
-Đo lường enrollment cần cân bằng completion và security:
-- Tỷ lệ bắt đầu và hoàn tất theo loại authenticator.
-- Tỷ lệ hủy ở từng bước và reason code.
-- Thời gian hoàn tất và số lần thử lại.
-- Tỷ lệ challenge hết hạn hoặc response không hợp lệ.
-- Tỷ lệ step-up failure và recovery escalation.
-- Tỷ lệ enrollment bị risk policy chặn.
-- Tỷ lệ credential được dùng lần đầu và lần gần nhất.
-- Tỷ lệ người dùng có phương thức dự phòng.
-- Số báo cáo enrollment không nhận ra hoặc account takeover.
-- Tỷ lệ notification delivery và thời gian gửi.
-- Tỷ lệ lỗi theo browser/OS/device class và accessibility mode.
+Enrollment measurement must balance completion and security:
+- Start and completion rates by authenticator type.
+- Cancellation rates by step and reason code.
+- Completion times and retry counts.
+- Expired challenge or invalid response rates.
+- Step-up failure and recovery escalation rates.
+- Rate of enrollments blocked by risk policy.
+- First-used and last-used credential rates.
+- Share of users with backup methods.
+- Reports of unrecognized enrollments or account takeovers.
+- Notification delivery rates and latency.
+- Error rates by browser/OS/device class and accessibility mode.
 
-Không tối ưu completion rate bằng cách bỏ step-up hoặc giảm yêu cầu proof. Một enrollment có tỷ lệ hoàn tất thấp có thể do UX khó hiểu, browser không hỗ trợ, authenticator prompt bị hủy hoặc policy đúng đang chặn hành vi rủi ro. Phân tích theo reason code và test usability trước khi thay đổi control.
+Never optimize completion rate by dropping step-up or weakening proof requirements. Low enrollment completion may stem from confusing UX, unsupported browsers, cancelled prompts, or policies legitimately blocking risky behavior. Analyze reason codes and run usability tests before changing controls.
 
-Khi có báo cáo enrollment trái phép:
-1. Xác định credential/device reference và transaction.
-2. Thu hồi credential và session liên quan theo policy.
-3. Kiểm tra authentication, recovery và admin event trước/sau enrollment.
-4. Xác minh contact channel và session nào còn tin cậy.
-5. Hỗ trợ người dùng khôi phục bằng quy trình đã xác minh.
-6. Kiểm tra transaction binding, step-up freshness, CSRF và notification.
-7. Giữ audit evidence, không ghi thêm secret trong ticket.
-8. Theo dõi xem credential cũ còn được chấp nhận ở mọi region/cache hay không.
+When an unauthorized enrollment is reported:
+1. Identify the credential/device reference and transaction.
+2. Revoke related credentials and sessions per policy.
+3. Inspect authentication, recovery, and admin events before/after enrollment.
+4. Verify which contact channels and sessions remain trustworthy.
+5. Help the user recover via a verified process.
+6. Audit transaction binding, step-up freshness, CSRF, and notifications.
+7. Preserve audit evidence without adding secrets to tickets.
+8. Monitor whether old credentials remain accepted in any region/cache.
 
-## 21. Tài liệu tham khảo và hướng đọc tiếp
+## 21. References and further reading
 
-- **W3C Web Authentication (WebAuthn):** credential creation, assertion, origin, RP ID và authenticator.
-- **FIDO Alliance — Passkeys:** mô hình passkey, synced credential và user experience.
-- **NIST SP 800-63B — Digital Identity Guidelines:** authenticator enrollment, binding, lifecycle và recovery.
-- **OWASP Authentication Cheat Sheet:** re-authentication, MFA và account management.
-- **OWASP Forgot Password Cheat Sheet:** recovery flow và xác minh chủ tài khoản.
-- **OWASP Session Management Cheat Sheet:** session lifecycle, rotation và revocation.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** ràng buộc token với khóa.
-- **Apple Platform Security / passkeys documentation:** Keychain, passkey và authenticator integration.
-- **Android Credential Manager documentation:** passkey và credential selection trên Android.
-- **WCAG 2.2:** accessibility cho form, focus, status message và authentication.
-- **OWASP Application Security Verification Standard (ASVS):** kiểm soát authentication, session và access control.
+- **W3C Web Authentication (WebAuthn):** credential creation, assertions, origins, RP IDs, and authenticators.
+- **FIDO Alliance — Passkeys:** passkey models, synced credentials, and user experience.
+- **NIST SP 800-63B — Digital Identity Guidelines:** authenticator enrollment, binding, lifecycle, and recovery.
+- **OWASP Authentication Cheat Sheet:** re-authentication, MFA, and account management.
+- **OWASP Forgot Password Cheat Sheet:** recovery flows and account owner verification.
+- **OWASP Session Management Cheat Sheet:** session lifecycle, rotation, and revocation.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** binding tokens to keys.
+- **Apple Platform Security / passkeys documentation:** Keychain, passkeys, and authenticator integration.
+- **Android Credential Manager documentation:** passkeys and credential selection on Android.
+- **WCAG 2.2:** accessibility for forms, focus, status messages, and authentication.
+- **OWASP Application Security Verification Standard (ASVS):** authentication, session, and access controls.
 
-Khi triển khai, cần đối chiếu phiên bản tiêu chuẩn và API nền tảng hiện hành. Passkey sync, attestation, device compliance và notification behavior phụ thuộc hệ sinh thái cụ thể. Chính sách enrollment cần được kiểm thử trên browser/OS thật, có threat model, privacy review và quy trình recovery được phê duyệt.
+When implementing, consult current standard versions and platform APIs. Passkey syncing, attestation, device compliance, and notification behavior depend on the specific ecosystem. Enrollment policies must be tested on real browsers/OSes with threat modeling, privacy reviews, and approved recovery workflows.
 
-**Kết luận:** Device enrollment experience là một phần của vòng đời xác thực, không chỉ là màn hình thêm thiết bị. Trải nghiệm tốt giải thích rõ loại credential và quyền của nó, xác minh người dùng bằng step-up phù hợp, ràng buộc proof với đúng transaction/account, bảo vệ dữ liệu và thông báo thay đổi. Quản lý nhiều thiết bị cần hỗ trợ đặt tên, kiểm tra trạng thái, thu hồi và khôi phục khi mất thiết bị. Mọi đường đi phải giữ nguyên assurance và không biến sự tiện lợi thành bypass authentication.
+**Conclusion:** Device enrollment experience is part of the authentication lifecycle, not just an “add device” screen. A good experience clearly explains credential types and permissions, verifies users with appropriate step-up, binds proofs to the right transaction/account, protects data, and notifies on changes. Managing multiple devices must support naming, status inspection, revocation, and lost-device recovery. Every path must preserve assurance and never turn convenience into an authentication bypass.

@@ -1,202 +1,202 @@
-# Dynamic application test
+# Dynamic Application Testing
 
-## Bối cảnh
+## Context
 
-Ứng dụng khi chạy có thể bộc lộ những điểm yếu không dễ nhận ra khi chỉ đọc mã nguồn hoặc kiểm tra cấu hình tĩnh. Một route có thể thiếu kiểm tra quyền, dữ liệu đầu vào có thể đi qua nhiều lớp xử lý, session có thể được quản lý sai hoặc API gateway có thể áp dụng chính sách khác với ứng dụng phía sau. Những hành vi này chỉ được quan sát đầy đủ khi gửi yêu cầu tới ứng dụng đang hoạt động và phân tích phản hồi.
+Running applications can expose weaknesses that are hard to spot by reading source code or inspecting static configurations alone. A route may omit permission checks, inputs may traverse multiple processing layers, sessions may be mishandled, or an API gateway may enforce policies different from the backend application. Such behaviors can only be observed fully by sending requests to a live running application and analyzing responses.
 
-Dynamic Application Security Testing (DAST), hay kiểm thử bảo mật ứng dụng động, đánh giá ứng dụng từ bên ngoài trong lúc ứng dụng đang chạy. Công cụ hoặc người kiểm thử gửi request, theo dõi response và kiểm tra cách hệ thống xử lý đầu vào, danh tính, phiên, quyền, dữ liệu và lỗi. DAST thường không cần truy cập source code, vì vậy có thể phát hiện vấn đề ở runtime, cấu hình triển khai, reverse proxy, API gateway và các thành phần tích hợp.
+Dynamic Application Security Testing (DAST) evaluates an application from the outside while it is running. Tools or testers send requests, monitor responses, and inspect how the system handles inputs, identities, sessions, permissions, data, and errors. DAST usually does not require source code access, allowing it to uncover issues in runtime behavior, deployment configurations, reverse proxies, API gateways, and integrated components.
 
-Trong quản lý bề mặt tấn công, DAST giúp xác minh các điểm vào thực sự hoạt động như thế nào: endpoint nào được công bố, chức năng nào cần xác thực, dữ liệu nào có thể truy cập, giới hạn nào được áp dụng và các thành phần có tạo ra đường tấn công ngoài thiết kế hay không. Kết quả cần được liên kết với tài sản, môi trường, owner và bằng chứng để khắc phục, sau đó kiểm thử lại.
+In attack surface management, DAST verifies how entry points behave in practice: which endpoints are exposed, which functions require authentication, what data is accessible, which limits apply, and whether components create unintended attack paths. Findings must be linked to assets, environments, owners, and evidence for remediation, followed by retesting.
 
-## Kết quả cần đạt
+## Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mục đích, phạm vi và giới hạn của DAST.
-- Phân biệt DAST với SAST, SCA, IAST và kiểm thử xâm nhập.
-- Chuẩn bị môi trường, tài khoản, dữ liệu và phạm vi kiểm thử an toàn.
-- Thiết lập kiểm thử cho website, SPA và API đang chạy.
-- Đánh giá xác thực, ủy quyền, session, đầu vào, đầu ra và cấu hình runtime.
-- Triage kết quả, xác minh false positive và lập kế hoạch khắc phục.
-- Tích hợp DAST vào quy trình release và kiểm thử lại sau thay đổi.
+- Explain the purpose, scope, and limitations of DAST.
+- Distinguish DAST from SAST, SCA, IAST, and penetration testing.
+- Prepare safe testing environments, accounts, data, and scope.
+- Configure tests for running websites, SPAs, and APIs.
+- Evaluate authentication, authorization, sessions, inputs, outputs, and runtime configurations.
+- Triage results, verify false positives, and plan remediation.
+- Integrate DAST into release workflows and retest after changes.
 
-## 1. DAST kiểm tra điều gì?
+## 1. What does DAST test?
 
-DAST quan sát ứng dụng qua giao diện mà client có thể sử dụng. Tùy phạm vi, client có thể là trình duyệt, API client, ứng dụng mobile hoặc một công cụ kiểm thử tự động. DAST tập trung vào hành vi của ứng dụng đang chạy, ví dụ:
+DAST observes an application through interfaces accessible to clients. Depending on scope, the client may be a browser, API client, mobile app, or automated testing tool. DAST focuses on the live behavior of the running application, such as:
 
-- Route, endpoint, phương thức và chức năng được công bố.
-- Cách server xác thực danh tính và kiểm tra quyền trên từng tài nguyên.
-- Cách ứng dụng xử lý input, encode output và phản hồi lỗi.
-- Quản lý session, cookie, token, logout và timeout.
-- Upload, download, export, search và các thao tác nghiệp vụ.
-- CORS, security headers, TLS, cache, redirect và cấu hình proxy.
-- API schema, version, rate limit và cách xử lý request không hợp lệ.
-- Tương tác với database, storage, queue, webhook và dịch vụ bên ngoài.
+- Exposed routes, endpoints, methods, and functions.
+- How the server authenticates identities and checks per-resource permissions.
+- How the application handles inputs, encodes outputs, and returns errors.
+- Session, cookie, token, logout, and timeout management.
+- Uploads, downloads, exports, search, and business operations.
+- CORS, security headers, TLS, caching, redirects, and proxy configurations.
+- API schemas, versions, rate limits, and handling of invalid requests.
+- Interactions with databases, storage, queues, webhooks, and external services.
 
-Một DAST scan thường có thể phát hiện một số lỗi injection, XSS, cấu hình sai, thông tin rò rỉ và điểm vào chưa được bảo vệ. Tuy nhiên, công cụ không tự hiểu mọi quy tắc nghiệp vụ. Các vấn đề như một người dùng có thể duyệt quy trình phê duyệt của người khác hoặc một thao tác hợp lệ về kỹ thuật nhưng sai chính sách kinh doanh thường cần kịch bản thủ công có ngữ cảnh.
+A DAST scan can detect certain injection flaws, XSS, misconfigurations, information leakage, and unprotected entry points. However, tools do not inherently understand every business rule. Issues such as one user approving another user's workflow or an operation that is technically valid yet violates business policy generally require contextual manual scenarios.
 
-## 2. DAST và các phương pháp kiểm thử khác
+## 2. DAST and other testing methods
 
-Các phương pháp bổ trợ cho nhau:
+Testing methods complement one another:
 
-| Phương pháp | Thời điểm và dữ liệu | Điểm mạnh | Giới hạn thường gặp |
+| Method | Timing and Inputs | Strengths | Common Limitations |
 |---|---|---|---|
-| SAST | Phân tích source code hoặc bytecode mà không cần chạy ứng dụng | Tìm luồng dữ liệu nguy hiểm, API sử dụng sai và lỗi trong mã | Có thể thiếu ngữ cảnh triển khai hoặc tạo false positive |
-| SCA | Phân tích dependency và thành phần bên thứ ba | Phát hiện thư viện, phiên bản và license có rủi ro | Không chứng minh thành phần dễ bị khai thác trong runtime |
-| DAST | Gửi request tới ứng dụng đang chạy | Quan sát hành vi thực tế qua ranh giới ứng dụng | Chỉ bao phủ route và trạng thái đã được kiểm tra |
-| IAST | Thu thập thông tin từ ứng dụng đang chạy qua agent hoặc instrumentation | Liên kết request với vị trí xử lý bên trong | Cần tích hợp agent và có thể không bao phủ mọi môi trường |
-| Penetration testing | Kiểm thử có mục tiêu do chuyên gia thực hiện | Đánh giá attack path, logic nghiệp vụ và chuỗi điểm yếu | Phụ thuộc phạm vi, thời gian và kỹ năng của đội kiểm thử |
+| SAST | Analyzes source code or bytecode without running the app | Finds risky data flows, API misuse, and code bugs | May lack deployment context or generate false positives |
+| SCA | Analyzes dependencies and third-party components | Flags risky libraries, versions, and licenses | Does not prove a component is exploitable at runtime |
+| DAST | Sends requests to the running application | Observes real behavior across app boundaries | Covers only explored routes and tested states |
+| IAST | Collects telemetry from the running app via agents or instrumentation | Correlates requests with internal code locations | Requires agent integration and may not cover all environments |
+| Penetration testing | Expert-led targeted testing | Evaluates attack paths, business logic, and flaw chains | Bounded by scope, time, and tester skill |
 
-DAST không thay thế SAST hoặc SCA. Một kết quả DAST sạch chỉ cho biết các kịch bản và điểm vào đã kiểm tra chưa cho thấy vấn đề theo cấu hình scan. Nó không chứng minh ứng dụng không có lỗi trong code path chưa được thực thi.
+DAST does not replace SAST or SCA. A clean DAST result only indicates the tested scenarios and entry points revealed no issues under the scan configuration. It does not prove unexecuted code paths are bug-free.
 
-## 3. Xác định phạm vi và ủy quyền
+## 3. Defining scope and authorization
 
-Trước khi chạy DAST, ghi rõ:
+Before running DAST, explicitly document:
 
-1. Ứng dụng, hostname, IP, API, version và môi trường được phép kiểm thử.
-2. Các route, vai trò người dùng và luồng nghiệp vụ nằm trong phạm vi.
-3. Thời gian, nguồn mạng, giới hạn request và mức concurrency.
-4. Loại scan được phép: passive, active mức thấp hay kiểm thử thủ công có kiểm soát.
-5. Những chức năng không được gọi, như thanh toán thật, gửi email/SMS, xóa dữ liệu hoặc thay đổi quyền production.
-6. Tài khoản thử nghiệm, dữ liệu giả, cách reset và đầu mối hỗ trợ.
-7. Điều kiện dừng khi có lỗi dịch vụ, tăng tải, dữ liệu thật xuất hiện hoặc phát hiện nghiêm trọng.
-8. Nơi lưu report, cách che dữ liệu và người được phép truy cập.
+1. Authorized applications, hostnames, IPs, APIs, versions, and environments.
+2. In-scope routes, user roles, and business flows.
+3. Timeframe, network sources, request rate limits, and concurrency.
+4. Permitted scan type: passive, low-impact active, or controlled manual testing.
+5. Disallowed actions, such as real payments, sending emails/SMS, deleting data, or changing production permissions.
+6. Test accounts, synthetic data, reset procedures, and support contacts.
+7. Stop conditions if service errors, high load, real data exposure, or critical findings occur.
+8. Report storage, data redaction, and authorized access list.
 
-Ưu tiên môi trường staging hoặc test có cấu hình gần production. Nếu chỉ có thể kiểm tra production, cần phê duyệt riêng, giới hạn chặt request và chỉ dùng các phép thử không làm thay đổi trạng thái. Không chạy active scan mặc định trên hệ thống chưa được ủy quyền. Không mở rộng crawl sang hostname bên thứ ba hoặc dịch vụ ngoài phạm vi khi gặp redirect hoặc liên kết ngoài.
+Prefer staging or test environments matching production closely. If testing production is unavoidable, secure separate approval, strictly throttle requests, and use only non-mutating checks. Never run default active scans on unauthorized systems. Never let crawlers follow redirects or external links onto third-party hostnames or out-of-scope services.
 
-## 4. Chuẩn bị môi trường và dữ liệu thử nghiệm
+## 4. Preparing test environments and data
 
-DAST có thể tạo nhiều request, làm thay đổi session hoặc kích hoạt chức năng nghiệp vụ. Chuẩn bị trước:
+DAST can generate high request volumes, alter sessions, or trigger business workflows. Prepare beforehand:
 
-- Bản triển khai và cấu hình tương ứng với phiên bản cần đánh giá.
-- Tài khoản thử nghiệm theo vai trò, tenant và mức quyền.
-- Dữ liệu giả có thể tạo lại hoặc xóa theo quy trình.
-- Hộp thư, webhook receiver và dịch vụ mock dành riêng cho kiểm thử nếu cần.
-- Nhật ký ứng dụng, gateway và hệ thống giám sát để đối chiếu request.
-- Cách khôi phục trạng thái sau kiểm thử và người có quyền dừng scan.
+- Deployment and configuration matching the target version under review.
+- Test accounts across roles, tenants, and privilege levels.
+- Synthetic data that can be recreated or purged per procedure.
+- Dedicated test inboxes, webhook receivers, and mock services if needed.
+- Application, gateway, and monitoring logs to correlate requests.
+- State recovery mechanisms and designated personnel authorized to halt scans.
 
-Không dùng tài khoản khách hàng hoặc dữ liệu cá nhân thật làm fixture nếu không cần thiết. Không dùng tài khoản quản trị production cho scan tự động nếu có thể cấp vai trò giới hạn. Credential thử nghiệm phải được lưu an toàn, có thời hạn và thu hồi sau khi hoàn tất.
+Avoid using real customer accounts or personal data as fixtures unless necessary. Never use production admin accounts for automated scans when scoped roles suffice. Test credentials must be stored securely, time-bound, and revoked upon completion.
 
-## 5. Lập bản đồ ứng dụng trước khi scan
+## 5. Mapping the application before scanning
 
-Một DAST scan chỉ kiểm tra được những route và trạng thái mà nó khám phá hoặc được cung cấp. Trước khi chạy, thu thập:
+A DAST scan tests only the routes and states it discovers or is fed. Before scanning, collect:
 
-- Sitemap, route list và điều hướng chính của website.
-- OpenAPI/Swagger hoặc API catalog đã được phê duyệt.
-- Luồng đăng nhập, đăng xuất, reset password và MFA.
-- Vai trò, tenant và chức năng theo quyền.
-- Các chức năng upload, download, search, export và webhook.
-- SPA route, API gọi nền, GraphQL, WebSocket hoặc gRPC gateway nếu có.
-- Các hostname phụ trợ, CDN, static storage và service dependency trong phạm vi.
+- Sitemaps, route lists, and primary website navigation.
+- Approved OpenAPI/Swagger specs or API catalogs.
+- Login, logout, password reset, and MFA flows.
+- Roles, tenants, and role-specific features.
+- Upload, download, search, export, and webhook features.
+- SPA routes, background API calls, GraphQL, WebSocket, or gRPC gateways if present.
+- In-scope auxiliary hostnames, CDNs, static storage, and service dependencies.
 
-Tạo danh sách route dự kiến và gắn nhãn public, authenticated, role-specific hoặc admin-only. Đối chiếu route do scanner phát hiện với danh sách thiết kế để tìm endpoint mới, route cũ và điểm vào chưa có owner.
+Build an expected route list tagged public, authenticated, role-specific, or admin-only. Reconcile scanner-discovered routes against the design list to find new endpoints, legacy routes, and ownerless entry points.
 
-## 6. Crawl và khám phá route
+## 6. Crawling and route discovery
 
-Crawl giúp tìm liên kết và request có thể truy cập từ các điểm bắt đầu. Có thể kết hợp crawl tự động với điều hướng thủ công qua các luồng nghiệp vụ. Với SPA, scanner có thể cần trình duyệt thật hoặc cấu hình hỗ trợ JavaScript để quan sát route và API được gọi sau khi trang tải.
+Crawling uncovers links and reachable requests from starting points. Combine automated crawling with manual walkthroughs of business flows. For SPAs, scanners may require real browsers or JavaScript execution support to observe routes and APIs invoked post-load.
 
-Kiểm soát crawl bằng:
+Control crawling with:
 
-- Danh sách hostname và context được phép.
-- Giới hạn độ sâu, số URL, thời gian và concurrency.
-- Loại trừ logout, delete, purchase, send, invite và các route làm thay đổi dữ liệu.
-- Quy tắc không theo redirect ra ngoài phạm vi.
-- Bộ lọc query parameter và đường dẫn sinh động để tránh vòng lặp.
-- Tài khoản và trạng thái session dành riêng cho từng vai trò.
+- Allowed hostnames and contexts.
+- Depth, URL count, duration, and concurrency caps.
+- Exclusions for logout, delete, purchase, send, invite, and state-mutating routes.
+- Rules blocking out-of-scope redirects.
+- Query parameter and dynamic path filters to avoid infinite loops.
+- Dedicated accounts and session states per role.
 
-Không để crawler tự gửi form hoặc thực hiện mọi action mà không đánh giá tác động. Những route thay đổi trạng thái cần được đánh dấu rõ và kiểm tra bằng test case riêng với dữ liệu giả.
+Never let a crawler blindly submit forms or execute every action without assessing impact. State-changing routes must be flagged and tested via dedicated test cases using synthetic data.
 
-## 7. Kiểm tra xác thực và session
+## 7. Testing authentication and sessions
 
-Với từng luồng xác thực, kiểm tra:
+For each authentication flow, verify:
 
-- Đăng nhập sai, thiếu trường hoặc định dạng không hợp lệ được xử lý an toàn.
-- Session ID được thay mới sau khi đăng nhập hoặc thay đổi quyền.
-- Cookie có thuộc tính phù hợp như Secure, HttpOnly và SameSite.
-- Session hết hạn theo idle timeout và absolute timeout đã định nghĩa.
-- Logout vô hiệu hóa session hoặc token theo thiết kế.
-- Reset password và MFA recovery không tạo đường vòng yếu hơn.
-- Redirect sau đăng nhập chỉ tới đích được phép.
-- Thông báo lỗi không tiết lộ quá mức trạng thái tài khoản hoặc chi tiết nội bộ.
+- Bad logins, missing fields, and invalid formats are handled safely.
+- Session IDs regenerate after login or privilege changes.
+- Cookies carry appropriate flags such as Secure, HttpOnly, and SameSite.
+- Sessions expire per defined idle and absolute timeouts.
+- Logout invalidates sessions or tokens per design.
+- Password resets and MFA recovery do not introduce weaker bypasses.
+- Post-login redirects go only to permitted targets.
+- Error messages do not excessively leak account status or internal details.
 
-DAST có thể dùng nhiều session để kiểm tra trạng thái khác nhau. Không chia sẻ một session quản trị cho nhiều scan đồng thời vì kết quả có thể lẫn trạng thái hoặc làm mất hiệu lực token. Ghi rõ cách scanner lấy và làm mới session; khi xác thực thất bại, kết quả của route được bảo vệ có thể không đáng tin.
+DAST may maintain multiple sessions to test different states. Never share a single admin session across concurrent scans, as state may collide or tokens invalidate. Record how the scanner acquires and refreshes sessions; if authentication fails, results on protected routes cannot be trusted.
 
-## 8. Kiểm tra authorization và ranh giới tenant
+## 8. Testing authorization and tenant boundaries
 
-Xác thực cho biết chủ thể là ai; authorization quyết định chủ thể được phép làm gì. DAST cần kiểm tra các route bằng vai trò và dữ liệu thử nghiệm khác nhau:
+Authentication identifies who a principal is; authorization decides what they may do. DAST must exercise routes across different test roles and data:
 
-- Người dùng thường không truy cập được chức năng quản trị.
-- Người dùng thuộc tenant A không xem hoặc sửa dữ liệu tenant B.
-- Người dùng không sở hữu đối tượng không thể đọc, cập nhật hoặc xóa đối tượng đó.
-- Vai trò chỉ đọc không thể thực hiện thao tác thay đổi.
-- Tài khoản bị vô hiệu hóa hoặc session đã hết hạn không tiếp tục truy cập.
-- API backend thực thi kiểm tra quyền độc lập với việc giao diện có ẩn nút hay không.
+- Regular users cannot access administrative functions.
+- Users in tenant A cannot view or modify tenant B data.
+- Non-owners cannot read, update, or delete objects they do not own.
+- Read-only roles cannot perform state-changing operations.
+- Disabled accounts or expired sessions lose access.
+- Backend APIs enforce permission checks regardless of whether UI buttons are hidden.
 
-Sử dụng hai hoặc nhiều tài khoản thử nghiệm do chủ hệ thống cấp, với đối tượng giả đã biết. Không dò ID thật hoặc thử truy cập dữ liệu khách hàng khác. Ghi request và response đã che, vai trò, tenant, đối tượng thử và kết quả mong đợi.
+Use two or more test accounts provisioned by the system owner with known synthetic objects. Never probe real IDs or attempt to access other customers' data. Record redacted requests and responses, role, tenant, test object, and expected outcome.
 
-## 9. Kiểm tra xử lý input và output
+## 9. Testing input and output handling
 
-DAST gửi dữ liệu thử nghiệm vào các điểm nhập liệu như query parameter, path, JSON body, form, header, cookie và upload. Mục tiêu là xác định ứng dụng có xác thực, chuẩn hóa và xử lý dữ liệu an toàn không.
+DAST submits test inputs into entry fields such as query parameters, paths, JSON bodies, forms, headers, cookies, and uploads to verify the application validates, normalizes, and handles data safely.
 
-Các nhóm cần xem xét:
+Categories to examine:
 
-- Injection vào truy vấn dữ liệu, template, command hoặc biểu thức.
-- XSS phản chiếu, lưu trữ hoặc dựa trên DOM.
-- Path traversal và truy cập tệp ngoài phạm vi cho phép.
-- SSRF trong chức năng lấy URL hoặc tích hợp server-to-server.
-- Deserialization hoặc parser xử lý dữ liệu không tin cậy.
-- Validation sai kiểu, giới hạn độ dài và cấu trúc JSON/XML.
-- Encoding output và xử lý ký tự đặc biệt theo ngữ cảnh.
-- Thông báo lỗi làm lộ stack trace, đường dẫn hoặc cấu hình.
+- Injection into data queries, templates, commands, or expressions.
+- Reflected, stored, or DOM-based XSS.
+- Path traversal and out-of-bounds file access.
+- SSRF in URL-fetching or server-to-server integrations.
+- Deserialization or parsers handling untrusted data.
+- Type validation, length limits, and JSON/XML structure checks.
+- Context-aware output encoding and special character handling.
+- Error messages leaking stack traces, paths, or configurations.
 
-Trong scan tự động, dùng payload an toàn của công cụ và giới hạn ở môi trường được phê duyệt. Không sử dụng payload phá hoại, không đọc file hệ thống, không thực thi lệnh, không gọi tới metadata service thật hoặc endpoint ngoài phạm vi. Khi cần chứng minh vấn đề, ưu tiên dấu hiệu phản hồi vô hại và dữ liệu giả.
+In automated scans, use safe tool payloads restricted to approved environments. Never use destructive payloads, read system files, execute OS commands, call real metadata services, or target out-of-scope endpoints. When proving an issue, prefer harmless reflection markers and synthetic data.
 
-## 10. Kiểm tra API
+## 10. Testing APIs
 
-API thường có nhiều route và schema hơn phần giao diện. Nếu có OpenAPI hoặc schema đã phê duyệt, nhập vào công cụ DAST để tăng độ bao phủ. Kiểm tra:
+APIs often expose far more routes and schemas than the UI. If an approved OpenAPI spec or schema exists, import it into the DAST tool to increase coverage. Verify:
 
-- Route, method và content type đúng với hợp đồng.
-- Authentication và authorization theo từng operation.
-- Kiểu dữ liệu, required field, enum, giới hạn số lượng và độ dài.
-- Object-level và function-level authorization.
-- Phản hồi chỉ chứa trường cần thiết, không lộ secret hoặc dữ liệu nội bộ.
-- Rate limit, quota, pagination và giới hạn tài nguyên.
-- Version cũ, endpoint deprecated và route không còn trong catalog.
-- CORS, cache, error handling và header bảo mật.
+- Routes, methods, and content types match the contract.
+- Per-operation authentication and authorization.
+- Data types, required fields, enums, quantity limits, and length limits.
+- Object-level and function-level authorization.
+- Responses contain only necessary fields without leaking secrets or internal data.
+- Rate limits, quotas, pagination, and resource caps.
+- Legacy versions, deprecated endpoints, and uncataloged routes.
+- CORS, caching, error handling, and security headers.
 
-Với GraphQL, kiểm tra schema và quyền ở resolver trong môi trường được phép; không tạo truy vấn lồng sâu hoặc truy vấn gây tải lớn. Với WebSocket, kiểm tra xác thực lúc thiết lập kết nối và quyền của từng message. Với gRPC, dùng schema và gateway được cung cấp, đồng thời giới hạn phương thức có thể làm thay đổi dữ liệu.
+For GraphQL, test schemas and resolver permissions in authorized environments; avoid crafting deeply nested or resource-heavy queries. For WebSockets, test authentication at handshake and authorization per message. For gRPC, use provided schemas and gateways while restricting state-mutating methods.
 
-## 11. Kiểm tra upload, download và luồng nghiệp vụ
+## 11. Testing uploads, downloads, and business flows
 
-Các chức năng file và workflow có thể tạo điểm phơi lộ lớn. Trong môi trường test, sử dụng file vô hại, dung lượng nhỏ và dữ liệu giả. Kiểm tra:
+File handling and workflows can create major exposure points. In test environments, use benign, small files and synthetic data. Verify:
 
-- Kiểu file, phần mở rộng, MIME type và giới hạn dung lượng.
-- Tên file, đường dẫn lưu và quyền truy cập sau upload.
-- Quyền đọc hoặc xóa file theo owner và tenant.
-- Nội dung trả về khi download và header xử lý file.
-- File tạm, preview, export và URL ký có thời hạn.
-- Quy trình duyệt, phê duyệt, hoàn tiền, thay đổi email hoặc reset tài khoản.
-- Chống lặp thao tác và xác minh trạng thái chuyển tiếp hợp lệ.
+- File types, extensions, MIME types, and size limits.
+- Filenames, storage paths, and post-upload access permissions.
+- Read or delete permissions by owner and tenant.
+- Download content and file-handling headers.
+- Temporary files, previews, exports, and time-bound signed URLs.
+- Approval, refund, email-change, and account recovery flows.
+- Replay prevention and valid state-transition enforcement.
 
-Không kích hoạt thanh toán, gửi thông báo thật, xóa dữ liệu hoặc thay đổi trạng thái kinh doanh trên production. Tạo stub hoặc sandbox cho dịch vụ ngoài và dùng tài khoản thử nghiệm. Nếu không thể tạo môi trường an toàn, đánh dấu chức năng cần kiểm thử thủ công có phê duyệt riêng.
+Never trigger real payments, real notifications, data deletion, or production business state changes. Provision stubs or sandboxes for external services and use test accounts. If a safe test environment cannot be provided, mark the feature for separately approved manual validation.
 
-## 12. Kiểm tra cấu hình runtime và kênh truyền
+## 12. Testing runtime and transport configurations
 
-DAST có thể quan sát các cấu hình được trình duyệt hoặc API client nhìn thấy:
+DAST observes settings visible to browsers or API clients:
 
-- TLS, chứng thư, redirect HTTP sang HTTPS và hostname.
-- Security headers như Content-Security-Policy, HSTS, X-Content-Type-Options và Referrer-Policy.
-- Cookie flags, CORS và chính sách cache.
-- Server banner, debug header và lỗi chi tiết.
-- Directory listing, file mặc định, source map và tài liệu API.
-- Redirect tới hostname ngoài, URL mở và callback.
-- Thông tin nhạy cảm trong response header hoặc body.
+- TLS, certificates, HTTP-to-HTTPS redirects, and hostnames.
+- Security headers such as Content-Security-Policy, HSTS, X-Content-Type-Options, and Referrer-Policy.
+- Cookie flags, CORS, and caching policies.
+- Server banners, debug headers, and verbose errors.
+- Directory listings, default files, source maps, and API documentation.
+- Open redirects to external hostnames and callbacks.
+- Sensitive information in response headers or bodies.
 
-Không kết luận một header thiếu là lỗ hổng nghiêm trọng nếu chưa đánh giá chức năng và mô hình đe dọa. Ghi cấu hình quan sát, route và tác động. Một số header chỉ phù hợp với loại ứng dụng hoặc nội dung nhất định.
+Do not classify a missing header as severe without assessing functionality and the threat model. Document the observed setting, route, and impact. Certain headers apply only to specific application or content types.
 
-## 13. Ví dụ chạy DAST baseline
+## 13. Example DAST baseline execution
 
-OWASP ZAP có chế độ baseline phù hợp để crawl và thực hiện passive scan với mức tác động thấp hơn active scan. Ví dụ dưới đây minh họa kiểm tra một ứng dụng staging đã được phê duyệt:
+OWASP ZAP offers a baseline mode suited for crawling and passive scanning with lower impact than active scanning. The example below illustrates checking an approved staging application:
 
 ```bash
 docker run --rm -t \
@@ -207,131 +207,131 @@ docker run --rm -t \
   -J zap-baseline-report.json
 ```
 
-Xác nhận phiên bản image và cú pháp theo tài liệu của phiên bản được tổ chức phê duyệt. Đảm bảo hostname nằm trong phạm vi, report được lưu an toàn và scanner không theo redirect ra ngoài. Baseline scan chủ yếu hỗ trợ crawl và passive checks; nó không thay thế active scan hoặc kiểm thử nghiệp vụ.
+Verify the image version and syntax against documentation for the organization-approved version. Confirm the hostname is in scope, reports are stored securely, and the scanner does not follow external redirects. Baseline scans primarily support crawling and passive checks; they do not replace active scans or business-logic testing.
 
-Active scan có thể gửi payload thay đổi cách ứng dụng xử lý dữ liệu và tạo tải. Chỉ bật trong môi trường test hoặc staging có dữ liệu giả, với chính sách scan, giới hạn tốc độ, danh sách loại trừ và điều kiện dừng đã được phê duyệt. Không dùng ví dụ này làm lý do chạy active scan trên một website bất kỳ.
+Active scanning sends payloads that alter how applications process data and adds load. Enable it only in test or staging environments with synthetic data, under approved scan policies, rate limits, exclusion lists, and stop conditions. Never use this example as justification to active-scan arbitrary websites.
 
-## 14. Quản lý độ bao phủ
+## 14. Managing coverage
 
-Một báo cáo DAST cần thể hiện phần nào đã được kiểm tra và phần nào chưa. Theo dõi:
+A DAST report must show what was tested and what was missed. Track:
 
-- Số route phát hiện so với route trong inventory hoặc API catalog.
-- Số route public, authenticated, role-specific và admin-only đã được kiểm tra.
-- Số vai trò, tenant và trạng thái session được bao phủ.
-- Số request thành công, bị chặn, lỗi hoặc không thể kiểm tra.
-- Các route bị loại trừ và lý do.
-- Các chức năng cần thao tác thủ công hoặc dữ liệu đặc biệt.
-- Môi trường, phiên bản build, thời gian và cấu hình scanner.
+- Discovered routes versus inventory or API catalog routes.
+- Public, authenticated, role-specific, and admin-only routes tested.
+- Roles, tenants, and session states covered.
+- Succeeded, blocked, errored, or untestable requests.
+- Excluded routes and rationales.
+- Features requiring manual steps or specialized data.
+- Environment, build version, timestamps, and scanner config.
 
-Không dùng số lượng request làm đại diện duy nhất cho độ bao phủ. Một scan có hàng nghìn request nhưng chỉ đi qua trang chủ có thể bỏ sót API và workflow quan trọng. Đối chiếu route, vai trò, dữ liệu và trạng thái với kế hoạch kiểm thử.
+Never use raw request count as the sole proxy for coverage. A scan sending thousands of requests that only hit the homepage can miss critical APIs and workflows. Cross-check routes, roles, data, and states against the test plan.
 
-## 15. Triage và xác minh phát hiện
+## 15. Triaging and verifying findings
 
-Mỗi cảnh báo cần được xem xét trước khi chuyển thành finding. Xác minh:
+Every alert requires review before becoming a finding. Verify:
 
-1. Request có nằm trong phạm vi và có được tạo bởi scanner đúng phiên không?
-2. Điều kiện có thể tái hiện trên cùng phiên bản và môi trường không?
-3. Phản hồi có thực sự chứng minh tác động hay chỉ là heuristic?
-4. Có kiểm soát ở gateway hoặc lớp khác làm thay đổi kết quả không?
-5. Dữ liệu thử có phải dữ liệu giả và có ảnh hưởng trạng thái không?
-6. Phát hiện đã có ticket hoặc ngoại lệ hợp lệ chưa?
+1. Was the request in scope and generated by the scanner in the right session?
+2. Is the condition reproducible on the same version and environment?
+3. Does the response genuinely prove impact or rely merely on a heuristic?
+4. Did a gateway or intermediary control alter the result?
+5. Was synthetic test data used and were state changes prevented?
+6. Does a valid ticket or exception already exist?
 
-Phân loại kết quả thành confirmed, likely, needs manual review, false positive hoặc not applicable. Giữ request/response đã che, route, thời gian, công cụ, rule ID và điều kiện tái hiện. Không đính kèm cookie, token, mật khẩu hoặc dữ liệu cá nhân thật vào report.
+Classify results as confirmed, likely, needs manual review, false positive, or not applicable. Preserve redacted requests/responses, route, timestamp, tool, rule ID, and reproduction steps. Never attach real cookies, tokens, passwords, or personal data to reports.
 
-Severity kỹ thuật cần được đánh giá cùng exposure, tài sản, dữ liệu, khả năng khai thác và attack path. Một lỗi chỉ lộ stack trace có tác động khác với lỗi cho phép truy cập hồ sơ của tenant khác. Không gán mức ưu tiên chỉ dựa trên nhãn của scanner.
+Technical severity must be evaluated alongside exposure, assets, data, exploitability, and attack paths. A stack trace leak differs in impact from accessing another tenant's records. Never assign priority solely from scanner labels.
 
-## 16. Khắc phục và kiểm thử lại
+## 16. Remediation and retesting
 
-Khi finding được xác nhận:
+Once a finding is confirmed:
 
-- Liên kết finding với owner ứng dụng, API, hạ tầng hoặc nhà cung cấp.
-- Mô tả nguyên nhân gốc và đường tấn công có thể xảy ra.
-- Chọn biện pháp sửa code, policy, gateway, cấu hình hoặc quyền.
-- Xác định mitigation nếu chưa thể sửa ngay.
-- Đặt tiêu chí nghiệm thu, phạm vi regression và thời hạn.
-- Triển khai qua quy trình thay đổi có kiểm soát.
-- Chạy lại test case và scan phù hợp trên phiên bản mới.
-- Kiểm tra không làm hỏng chức năng hợp lệ và không tạo lỗi mới.
+- Link the finding to the application, API, infrastructure, or vendor owner.
+- Describe the root cause and plausible attack path.
+- Choose code, policy, gateway, config, or permission fixes.
+- Identify interim mitigations if immediate patching is infeasible.
+- Define acceptance criteria, regression scope, and deadlines.
+- Deploy via controlled change management.
+- Re-run matching test cases and scans on the new build.
+- Verify legitimate functionality remains intact and no new flaws arise.
 
-Không đóng finding chỉ vì scanner không còn cảnh báo. Cần xác minh cùng route, vai trò, request và điều kiện ban đầu; kiểm tra cả những route tương tự hoặc instance khác có cùng nguyên nhân. Nếu scan không thể tái hiện do thay đổi môi trường, ghi rõ giới hạn và dùng bằng chứng cấu hình hoặc kiểm thử bổ sung.
+Do not close a finding simply because the scanner stops alerting. Verify the exact original route, role, request, and preconditions; check similar routes or other instances sharing the root cause. If environmental changes prevent re-reproducing via scan, document limitations and rely on config or supplemental test evidence.
 
-## 17. Tích hợp DAST vào SDLC và CI/CD
+## 17. Integrating DAST into SDLC and CI/CD
 
-Có thể bố trí các lớp kiểm thử theo giai đoạn:
+Testing layers can be staged across phases:
 
-- Khi pull request: chạy unit/integration security tests và kiểm tra route mới.
-- Sau deploy lên ephemeral environment: chạy DAST baseline với dữ liệu giả.
-- Trước release: chạy scan có xác thực theo vai trò và API schema.
-- Định kỳ trên staging: rà soát route, cấu hình và dependency runtime.
-- Sau thay đổi lớn: kiểm tra lại các điểm vào, trust boundary và workflow liên quan.
-- Sau sự cố: kiểm thử xác nhận biện pháp khắc phục và tìm đường truy cập tương tự.
+- On pull requests: run unit/integration security tests and verify new routes.
+- After deploying to ephemeral environments: run DAST baseline with synthetic data.
+- Before release: run role-authenticated and API-schema-driven scans.
+- Periodically on staging: review routes, configurations, and runtime dependencies.
+- After major changes: re-verify affected entry points, trust boundaries, and workflows.
+- Post-incident: test to confirm fixes and search for parallel access paths.
 
-Pipeline cần lưu phiên bản scanner, cấu hình, phạm vi và report có kiểm soát. Định nghĩa điều kiện fail cho finding nghiêm trọng, cơ chế triage và ngoại lệ có thời hạn. Không để scan tự động làm gián đoạn production hoặc tạo thay đổi dữ liệu không được phê duyệt.
+Pipelines must store scanner versions, configurations, scopes, and reports under access control. Define failure thresholds for critical findings, triage mechanisms, and time-bound exceptions. Never let automated scans disrupt production or cause unapproved data mutations.
 
-## 18. Chỉ số và quản trị kết quả
+## 18. Metrics and governance
 
-Theo dõi các chỉ số:
+Track metrics:
 
-- Tỷ lệ ứng dụng và API quan trọng có DAST trong chu kỳ release.
-- Tỷ lệ route và vai trò được bao phủ so với kế hoạch.
-- Số finding xác nhận theo mức severity và loại điểm yếu.
-- Tỷ lệ false positive và cảnh báo cần xác minh thủ công.
-- Thời gian từ phát hiện đến owner nhận việc và khắc phục.
-- Tỷ lệ finding được xác minh lại sau thay đổi.
-- Số route mới hoặc route không có owner được phát hiện.
-- Số lần scan bị dừng do lỗi, tải hoặc phạm vi sai.
-- Tỷ lệ ngoại lệ quá hạn và finding tái xuất hiện.
+- Percentage of critical apps and APIs scanned with DAST per release cycle.
+- Percentage of planned routes and roles covered.
+- Confirmed findings by severity and weakness category.
+- False positive rate and alerts requiring manual verification.
+- Time from discovery to owner assignment and remediation.
+- Percentage of findings re-verified after changes.
+- Number of new or ownerless routes discovered.
+- Scans aborted due to errors, load, or scope issues.
+- Rate of overdue exceptions and recurring findings.
 
-Đánh giá xu hướng theo ứng dụng, môi trường và nhóm owner. Một ứng dụng có ít finding nhưng coverage thấp không nhất thiết an toàn hơn ứng dụng có nhiều finding được phát hiện nhờ scan sâu. Báo cáo cần thể hiện cả rủi ro lẫn độ bao phủ.
+Evaluate trends by application, environment, and owner team. An application with few findings but low coverage is not necessarily safer than one with many findings uncovered by thorough scanning. Reports must convey both risk and coverage.
 
-## 19. Sai lầm thường gặp
+## 19. Common mistakes
 
-**Chạy scan mà không xác định phạm vi.** Crawler có thể theo redirect hoặc link ra hệ thống ngoài. Khóa hostname, context và giới hạn trước khi chạy.
+**Running scans without defining scope.** Crawlers can follow redirects or links onto external systems. Lock hostnames, contexts, and limits before starting.
 
-**Chỉ scan khi chưa đăng nhập.** Nhiều chức năng và dữ liệu chỉ xuất hiện sau xác thực. Cần kiểm thử theo vai trò và tenant bằng tài khoản thử nghiệm.
+**Scanning only unauthenticated.** Many features and data appear only after authentication. Test across roles and tenants using test accounts.
 
-**Tin rằng một scan sạch chứng minh ứng dụng an toàn.** Route chưa khám phá, workflow chưa chạy và logic nghiệp vụ vẫn có thể chứa lỗi.
+**Believing a clean scan proves security.** Unexplored routes, unexecuted workflows, and business logic can still contain bugs.
 
-**Bật active scan trên production theo mặc định.** Payload và request lặp có thể gây tải hoặc thay đổi trạng thái. Dùng môi trường test và dữ liệu giả.
+**Enabling active scanning in production by default.** Repeated payloads and requests can cause load or mutate state. Use test environments and synthetic data.
 
-**Bỏ qua lỗi xác thực của scanner.** Nếu session hết hạn, route được bảo vệ có thể chưa được kiểm tra. Theo dõi coverage và trạng thái đăng nhập.
+**Ignoring scanner authentication failures.** If sessions expire, protected routes go untested. Monitor coverage and login status.
 
-**Đóng finding theo nhãn công cụ.** Cần xác minh tác động, điều kiện và bằng chứng trước khi phân loại.
+**Closing findings solely by tool labels.** Verify impact, preconditions, and evidence before classifying.
 
-**Không kiểm thử lại sau sửa.** Một thay đổi ở gateway có thể không áp dụng cho mọi route hoặc instance. Lặp lại test case ban đầu và kiểm tra vùng lân cận.
+**Not retesting after fixes.** A gateway change might miss certain routes or instances. Repeat initial test cases and inspect adjacent areas.
 
-## 20. Checklist DAST
+## 20. DAST checklist
 
-- [ ] Phạm vi, môi trường, hostname và ủy quyền đã được ghi nhận.
-- [ ] Tài khoản thử nghiệm, vai trò, tenant và dữ liệu giả đã sẵn sàng.
-- [ ] Route, API schema và workflow quan trọng đã được lập danh sách.
-- [ ] Crawler có giới hạn độ sâu, concurrency, redirect và route loại trừ.
-- [ ] Passive và active scan được phân biệt, mức scan được phê duyệt.
-- [ ] Đã kiểm tra xác thực, session, authorization và ranh giới tenant.
-- [ ] Đã kiểm tra input/output, API, upload/download và cấu hình runtime phù hợp.
-- [ ] Các thao tác làm thay đổi trạng thái có sandbox và dữ liệu thử riêng.
-- [ ] Report có coverage, phiên bản scanner, cấu hình và bằng chứng đã che.
-- [ ] Finding đã được triage, gán owner, mức ưu tiên và tiêu chí khắc phục.
-- [ ] Kiểm thử lại xác nhận sửa lỗi và không phá chức năng hợp lệ.
-- [ ] Kết quả được đưa vào quy trình release và inventory bề mặt tấn công.
+- [ ] Scope, environment, hostnames, and authorization are documented.
+- [ ] Test accounts, roles, tenants, and synthetic data are ready.
+- [ ] Critical routes, API schemas, and workflows are listed.
+- [ ] Crawler has depth, concurrency, redirect, and route-exclusion limits.
+- [ ] Passive and active scans are distinguished, with scan level approved.
+- [ ] Authentication, sessions, authorization, and tenant boundaries are tested.
+- [ ] Input/output handling, APIs, uploads/downloads, and runtime configs are checked appropriately.
+- [ ] State-mutating operations use isolated sandboxes and dedicated test data.
+- [ ] Reports include coverage, scanner version, config, and redacted evidence.
+- [ ] Findings are triaged with owners, priorities, and remediation criteria.
+- [ ] Retesting confirms fixes without breaking valid features.
+- [ ] Results feed back into release gates and the attack surface inventory.
 
-## 21. Bài tập áp dụng
+## 21. Applied exercise
 
-Một ứng dụng quản lý đơn hàng có website SPA, API REST, trang quản trị, upload hóa đơn và webhook từ nhà cung cấp vận chuyển. Chủ hệ thống cung cấp staging có dữ liệu giả và ba tài khoản thử nghiệm: khách hàng, nhân viên hỗ trợ và quản trị viên. API catalog có 42 route; inventory chỉ ghi nhận 35 route. Scan baseline tìm thấy 48 route, trong đó một số route trùng theo version và một route debug chưa có owner.
+An order management application includes an SPA website, REST API, admin page, invoice upload, and shipping-provider webhooks. The system owner provides staging with synthetic data and three test accounts: customer, support agent, and administrator. The API catalog lists 42 routes; the inventory lists only 35 routes. Baseline scanning discovers 48 routes, including duplicate versioned routes and one ownerless debug route.
 
-Hãy lập kế hoạch DAST:
+Design a DAST plan:
 
-1. Xác định phạm vi, loại scan, giới hạn request và điều kiện dừng.
-2. Lập ma trận route theo public, authenticated, role-specific và admin-only.
-3. Chọn luồng kiểm thử cho ba vai trò, tenant và session.
-4. Xác định cách kiểm tra upload, API authorization, webhook, cache và lỗi runtime bằng dữ liệu giả.
-5. Đối chiếu 42 route trong catalog, 35 route trong inventory và 48 route scanner phát hiện; phân loại phần chênh lệch cần xác minh.
-6. Xác định bằng chứng và cách triage route debug chưa có owner.
-7. Viết tiêu chí nghiệm thu và kiểm thử lại sau khi khắc phục.
-8. Đề xuất chỉ số coverage và quy trình đưa DAST vào mỗi lần release.
+1. Define scope, scan types, request limits, and stop conditions.
+2. Build a route matrix segmented by public, authenticated, role-specific, and admin-only.
+3. Choose test flows across the three roles, tenants, and sessions.
+4. Specify how to test uploads, API authorization, webhooks, caching, and runtime errors using synthetic data.
+5. Reconcile the 42 catalog routes, 35 inventory routes, and 48 scanner-discovered routes; categorize discrepancies needing verification.
+6. Specify evidence and triage approach for the ownerless debug route.
+7. Write acceptance and post-remediation retest criteria.
+8. Propose coverage metrics and a workflow to integrate DAST into every release.
 
-Đầu ra cần có scope statement, route matrix, test case, cấu hình scan, danh sách finding giả lập, owner, tiêu chí dừng và kế hoạch retest. Không chạy thử trên hệ thống thật ngoài môi trường được cấp.
+Deliverables must include a scope statement, route matrix, test cases, scan configuration, simulated finding list, owners, stop criteria, and a retest plan. Do not test against real systems outside the provided environment.
 
-## Kết luận
+## Conclusion
 
-DAST kiểm tra hành vi bảo mật của ứng dụng khi đang chạy, qua những request và trạng thái mà client thực sự có thể tiếp cận. Xác định phạm vi và môi trường an toàn, lập bản đồ route, kiểm thử theo vai trò, đánh giá input/output và cấu hình runtime, rồi triage bằng chứng và xác minh sau khắc phục. Khi được tích hợp vào release và theo dõi cùng độ bao phủ, DAST giúp tổ chức phát hiện điểm yếu tại các ranh giới ứng dụng đang vận hành và giữ bề mặt tấn công phù hợp với thiết kế.
+DAST validates an application's security behavior while running, through requests and states reachable by actual clients. Define safe scope and environments, map routes, test across roles, evaluate inputs/outputs and runtime configurations, then triage evidence and verify post-remediation. When integrated into releases and tracked alongside coverage, DAST uncovers weaknesses at live application boundaries and keeps the attack surface aligned with design.

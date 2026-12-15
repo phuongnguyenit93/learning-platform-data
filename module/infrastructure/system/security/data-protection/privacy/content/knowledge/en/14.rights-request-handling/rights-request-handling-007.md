@@ -1,305 +1,305 @@
-# Phối hợp với bên xử lý dữ liệu
+# Coordinating with Data Processors
 
-> **Chương:** Tiếp nhận và xử lý yêu cầu  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư xuyên suốt vòng đời dữ liệu cá nhân, từ xác định mục đích và tối thiểu hóa thu thập tới minh bạch, thực thi quyền của chủ thể dữ liệu, Privacy by Design, chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.  
-> **Đối tượng:** Product, Privacy/Legal, Procurement/Vendor Management, Security, Engineering, Data, SRE, Support và QA.  
-> **Kết quả cần đạt:** Biết tổ chức một quy trình phối hợp có thể kiểm chứng với bên xử lý dữ liệu và bên xử lý phụ khi có yêu cầu thực hiện quyền của chủ thể; xác định trách nhiệm, đầu việc, thời hạn, bằng chứng, lỗi và ngoại lệ.
+> **Chapter:** Request Intake and Handling  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification and collection minimization to transparency, data subject rights, Privacy by Design, sharing, retention, deletion, and privacy impact assessments.  
+> **Audience:** Product, Privacy/Legal, Procurement/Vendor Management, Security, Engineering, Data, SRE, Support, and QA.  
+> **Target Outcome:** Know how to organize a verifiable coordination workflow with data processors and subprocessors when a data subject exercises rights; define roles, deliverables, deadlines, evidence, errors, and exceptions.
 
-> **Lưu ý pháp lý:** Khung nghĩa vụ của bên kiểm soát, bên xử lý, bên thứ ba và quyền của cá nhân khác nhau theo quốc gia, quan hệ pháp lý, mục đích và hợp đồng. Ví dụ kỹ thuật và thời hạn nội bộ trong bài chỉ để thực hành. Khi áp dụng thật, Legal/Privacy phải xác minh văn bản pháp luật còn hiệu lực, yêu cầu chuyên ngành, quy định chuyển dữ liệu và thỏa thuận có hiệu lực; không dùng một thời hạn hoặc biểu mẫu chung cho mọi chế độ pháp lý.
+> **Legal Notice:** Controller, processor, third-party obligations, and individual rights vary by jurisdiction, legal relationship, purpose, and contract. Technical examples and internal timelines in this lesson are for practice only. In production, Legal/Privacy must verify currently effective statutes, sector rules, data transfer regulations, and active agreements; never apply one global deadline or template across every legal regime.
 
-## 1. Vì sao một yêu cầu của chủ thể không thể chỉ xử lý trong hệ thống chính?
+## 1. Why Can’t a Subject Request Be Handled Only in the Core System?
 
-Một khách hàng yêu cầu xóa thông tin phục vụ tiếp thị sau khi thôi sử dụng ứng dụng thương mại điện tử. Công ty đã xóa hồ sơ marketing trong database nội bộ và gửi thư “Đã hoàn tất”. Nhưng địa chỉ email còn trong nền tảng gửi bản tin, nhóm đối tượng quảng cáo vẫn nằm ở một nhà cung cấp khác, file xuất đã được bộ phận hỗ trợ tải xuống và bản sao ở hệ thống phân tích tiếp tục được dùng cho chiến dịch mới.
+A customer requests deleting marketing data after leaving an e-commerce app. The company deletes the marketing profile in its internal database and emails “Completed.” Yet their email address remains in the newsletter platform, ad audiences stay in another vendor, support downloaded an export CSV, and an analytics copy keeps feeding new campaigns.
 
-Vấn đề không chỉ là “chưa gọi đủ API xóa”. Tổ chức thiếu quy trình **phân định ai chịu trách nhiệm, bên nào đang xử lý cho mục đích gì, bên nào có quyền nhận hướng dẫn, phải phối hợp thế nào và kiểm chứng kết quả ra sao**. Khi dữ liệu đã được chia sẻ, một quyết định thực hiện quyền có thể đòi hỏi nhiều bên phối hợp theo những vai trò khác nhau.
+The root issue is not merely “missing a delete API call.” The organization lacks a workflow **defining who is accountable, who processes what for which purpose, who holds authority to issue instructions, how parties coordinate, and how outcomes are verified**. Once data is shared, fulfilling a rights decision often requires coordinated action across multiple roles.
 
-**Phối hợp với bên xử lý dữ liệu** trong quy trình tiếp nhận và xử lý yêu cầu (*data subject rights request handling*) là việc bên chịu trách nhiệm quản trị hoạt động xử lý và những bên thực hiện xử lý theo giao việc trao đổi thông tin, chỉ dẫn, trạng thái và bằng chứng an toàn để đánh giá và thực hiện một yêu cầu hợp lệ.
+**Coordinating with data processors** in *data subject rights request handling* means the parties governing processing and the parties executing processing on instructions securely exchange details, instructions, statuses, and evidence to evaluate and fulfill valid requests.
 
-Mục tiêu không phải chuyển toàn bộ yêu cầu sang nhà cung cấp rồi hết trách nhiệm. Mục tiêu là để người yêu cầu nhận **một quy trình nhất quán, minh bạch, đúng điều kiện và có thể kiểm tra**, ngay cả khi dữ liệu tồn tại ở nhiều hệ thống và nhà cung cấp.
+The goal is not tossing the entire request over the wall to a vendor and washing your hands of it. The goal is giving the requester **a consistent, transparent, compliant, and verifiable process**, even when data spans multiple systems and vendors.
 
-### Sáu câu hỏi phải trả lời được
+### Six Questions You Must Answer
 
-1. **Ai là bên kiểm soát, bên xử lý hoặc bên xử lý phụ** đối với hoạt động và dữ liệu đang xét?
-2. **Yêu cầu thuộc quyền nào**, có hợp lệ và nằm trong phạm vi của bên nhận không?
-3. **Dữ liệu của chủ thể ở đâu**, qua những dịch vụ, API, file xuất, bản sao và bên nhận nào?
-4. **Bên xử lý được chỉ dẫn làm gì**, cần thông tin nào là đủ và có giới hạn gì?
-5. **Khi nào cần hoàn thành từng bước**, ai theo dõi deadline, lỗi và ngoại lệ?
-6. **Bằng chứng nào xác nhận đã hoàn tất**, khác gì với việc chỉ gửi yêu cầu hoặc nhận HTTP 200?
+1. **Who is the controller, processor, or subprocessor** for the activity and data in question?
+2. **Which right** is invoked, is it valid, and is it within the recipient’s scope?
+3. **Where does the subject’s data live** across services, APIs, exports, copies, and recipients?
+4. **What is the processor instructed to do**, what minimum info suffices, and what limits apply?
+5. **When must each step finish**, and who tracks deadlines, errors, and exceptions?
+6. **What evidence confirms completion**, as distinct from merely sending a request or getting HTTP 200?
 
-Sau bài này, bạn có thể vẽ luồng phối hợp, xác lập hợp đồng công việc và SLA vận hành, thiết kế request envelope tối thiểu, triển khai workflow idempotent, kiểm thử quyền xóa/tra cứu/sửa/hạn chế/rút lại và giám sát bên xử lý phụ.
+After this lesson, you can map coordination flows, establish operational SLAs and work contracts, design minimal request envelopes, build idempotent workflows, test access/rectification/erasure/restriction/withdrawal rights, and oversee subprocessors.
 
-## 2. Phân biệt vai trò trước khi gửi bất kỳ hướng dẫn nào
+## 2. Distinguish Roles Before Sending Any Instructions
 
-Tên gọi trong hợp đồng, sơ đồ kiến trúc và thực tế có thể không giống nhau. Vai trò phải được xác định **theo từng hoạt động xử lý và mục đích**, không chỉ dựa vào nhãn “vendor”.
+Labels in contracts, architecture diagrams, and live systems may diverge. Roles must be determined **per processing activity and purpose**, not merely from the word “vendor.”
 
-| Vai trò | Mô tả thực hành | Ví dụ | Khi có yêu cầu thực hiện quyền |
+| Role | Practical Description | Example | Upon a Rights Request |
 | --- | --- | --- | --- |
-| **Bên kiểm soát dữ liệu (controller)** | Quyết định mục đích và phương tiện cốt lõi của hoạt động xử lý trong phạm vi luật áp dụng | Công ty thương mại điện tử quyết định dùng email để gửi bản tin | Thường chịu trách nhiệm xác định điều kiện xử lý quyền, phạm vi và chỉ dẫn cần thiết; theo dõi kết quả |
-| **Bên xử lý (processor)** | Xử lý dữ liệu thay mặt bên kiểm soát, trong phạm vi giao việc và luật áp dụng | Nhà cung cấp email gửi bản tin theo danh sách của công ty | Hỗ trợ và thực hiện chỉ dẫn phù hợp, báo trạng thái, không tự thay đổi mục đích |
-| **Bên xử lý phụ (subprocessor)** | Được bên xử lý sử dụng cho một phần công việc theo điều kiện cho phép | Hạ tầng lưu email hoặc xử lý bounce của nhà gửi thư | Phối hợp qua chuỗi trách nhiệm/hướng dẫn được phê duyệt; có đầu mối và bằng chứng |
-| **Bên kiểm soát độc lập** | Tự quyết mục đích và phương tiện của hoạt động xử lý riêng | Đối tác dùng thông tin cho nghĩa vụ riêng của mình trong bối cảnh được luật cho phép | Phải đánh giá trách nhiệm quyền riêng và cơ chế chuyển tiếp yêu cầu; không thể giả định có quyền ra lệnh xóa toàn bộ |
-| **Bên kiểm soát chung (nếu áp dụng)** | Các bên cùng quyết định những yếu tố thuộc phạm vi kiểm soát chung | Hai tổ chức cùng thiết kế một hoạt động phân tích/chiến dịch | Cần phân định trách nhiệm, đầu mối và cách thực hiện quyền theo chế độ pháp lý liên quan |
-| **Bên kiểm soát và xử lý dữ liệu cá nhân** | Thuật ngữ về vai trò được sử dụng trong pháp luật Việt Nam | Tổ chức đồng thời quyết định và trực tiếp thực hiện xử lý | Xác định đúng nghĩa vụ theo Luật Bảo vệ dữ liệu cá nhân và văn bản hướng dẫn |
+| **Data controller** | Determines core purposes and means of processing within applicable law | E-commerce company deciding to use email for newsletters | Typically determines eligibility, scope, and required instructions; tracks completion |
+| **Data processor** | Processes data on the controller’s behalf within assigned scope and law | Email platform sending newsletters from the company’s list | Assists and executes valid instructions, reports status, never alters purposes unilaterally |
+| **Subprocessor** | Engaged by a processor for part of the work under permitted conditions | Email host’s storage or bounce-handling infra | Coordinates through approved accountability/instruction chains with contacts and evidence |
+| **Independent controller** | Determines its own purposes and means of separate processing | Partner using details for its own statutory obligations where permitted | Requires independent rights assessment and forwarding rules; cannot simply be ordered to wipe everything |
+| **Joint controller (if applicable)** | Parties jointly determining elements within shared control | Two organizations co-designing an analytics campaign | Must allocate duties, contact points, and rights handling under relevant regime |
+| **Personal data controller and processor** | Role term used under Vietnamese law | Organization simultaneously deciding and directly executing processing | Determine exact duties under the Personal Data Protection Law and implementing decrees |
 
-**Một nhà cung cấp có thể giữ nhiều vai trò.** Ví dụ nhà cung cấp email có thể xử lý danh sách người nhận theo chỉ dẫn cho một mục đích, nhưng xử lý dữ liệu hóa đơn của chính họ cho mục đích và nghĩa vụ riêng. Quy trình xóa danh sách bản tin không tự cho phép buộc họ xóa mọi chứng từ hợp lệ; cũng không cho phép họ tiếp tục dùng email tiếp thị sau khi hoạt động thay mặt đã phải dừng.
+**One vendor can wear multiple hats.** An email provider may process mailing lists strictly on instructions for one purpose while processing its own billing invoices for its own purposes and obligations. Deleting a newsletter list does not authorize forcing them to erase valid tax/accounting records; equally, it forbids continuing marketing sends once the instructed activity must stop.
 
-### Ví dụ dễ nhầm
+### Easy-to-Confuse Examples
 
-**Tình huống A — CRM thuê ngoài:** Công ty quyết định dùng CRM để chăm sóc khách hàng, cấu hình trường và chiến dịch; nhà cung cấp vận hành hệ thống theo hợp đồng xử lý. Có thể có quan hệ controller–processor.
+**Scenario A — Outsourced CRM:** A company decides to use a CRM for customer care, configuring fields and campaigns; the vendor runs the platform under a processing contract. A controller–processor relationship likely applies.
 
-**Tình huống B — Đơn vị vận chuyển:** Một đối tác nhận địa chỉ giao hàng để thực hiện việc vận chuyển, nhưng cũng có thể chịu nghĩa vụ và quyết định riêng ở một số hoạt động. Không tự kết luận toàn bộ quan hệ là xử lý thay mặt chỉ từ việc tích hợp API.
+**Scenario B — Courier / Delivery Partner:** A courier receives shipping addresses to deliver parcels, yet also carries independent statutory duties and operational decisions in certain activities. Do not assume full processor status purely from an API integration.
 
-**Tình huống C — Nhà cung cấp SDK quảng cáo:** Nhà cung cấp có thể xác định mục đích riêng khi dùng dữ liệu của người dùng. Cần kiểm tra hợp đồng và hoạt động thực tế; không coi nhãn “bên xử lý” trong tài liệu marketing là chứng cứ đủ.
+**Scenario C — Advertising SDK Vendor:** The vendor may define its own purposes when consuming user data. Inspect both contract and actual data behavior; never rely on a “processor” label in marketing brochures as sufficient proof.
 
-**Quy tắc:** Phân vai theo **dataset + activity + purpose + contractual terms + actual behavior**. Khi chưa xác định được, ghi trạng thái chờ Legal/Privacy review thay vì gửi dữ liệu hoặc yêu cầu có tác động không thể đảo ngược.
+**Rule:** Assign roles by **dataset + activity + purpose + contractual terms + actual behavior**. When uncertain, set status to awaiting Legal/Privacy review rather than sending data or irreversible commands.
 
-## 3. Khung trách nhiệm cần nhận thức
+## 3. Frameworks of Responsibility to Understand
 
-### 3.1. Theo GDPR của EU
+### 3.1. Under the EU GDPR
 
-GDPR **Điều 28(3)(e)** yêu cầu thỏa thuận giữa controller và processor quy định bên xử lý hỗ trợ bên kiểm soát, xét tính chất hoạt động xử lý và trong phạm vi có thể, thông qua biện pháp kỹ thuật và tổ chức phù hợp để đáp ứng nghĩa vụ trả lời yêu cầu thực hiện quyền của chủ thể theo Chương III.
+GDPR **Article 28(3)(e)** requires the controller–processor contract to stipulate that the processor assists the controller, taking into account the nature of processing and insofar as possible, via appropriate technical and organizational measures for fulfilling the controller’s obligation to respond to Chapter III data subject requests.
 
-Những quy định liên quan khác cần xem:
+Related articles to inspect:
 
-- **Điều 28(3)(a):** xử lý theo chỉ dẫn có tài liệu của controller, trừ yêu cầu luật áp dụng và những điều kiện liên quan.
-- **Điều 28(2), 28(4):** điều kiện sử dụng bên xử lý phụ và nghĩa vụ tương ứng khi giao công việc tiếp.
-- **Điều 28(3)(g):** khi kết thúc việc cung cấp dịch vụ, tùy lựa chọn của controller, xóa hoặc trả lại dữ liệu và xóa bản sao, trừ khi luật EU/quốc gia thành viên yêu cầu lưu theo điều kiện.
-- **Điều 28(3)(h):** cung cấp thông tin cần thiết để chứng minh tuân thủ và tạo điều kiện cho hoạt động kiểm toán/kiểm tra trong phạm vi quy định.
-- **Điều 12 và Chương III:** nghĩa vụ thông tin và thực hiện quyền, thời hạn/ngoại lệ tùy yêu cầu.
-- **Điều 19:** những điều kiện thông báo việc sửa, xóa hoặc hạn chế cho bên nhận.
-- **Điều 32:** bảo mật xử lý; quy định về biện pháp kỹ thuật và tổ chức thích hợp.
+- **Article 28(3)(a):** process only on documented instructions from the controller, subject to applicable statutory exceptions.
+- **Articles 28(2), 28(4):** conditions for engaging subprocessors and flowing down equivalent obligations.
+- **Article 28(3)(g):** at the end of services, at the controller’s choice, delete or return all personal data and delete existing copies unless EU/Member State law requires retention.
+- **Article 28(3)(h):** provide information necessary to demonstrate compliance and allow audits/inspections within agreed bounds.
+- **Article 12 and Chapter III:** transparency and rights fulfillment duties, deadlines, and exceptions by right.
+- **Article 19:** conditions for notifying recipients regarding rectification, erasure, or restriction.
+- **Article 32:** security of processing; appropriate technical and organizational measures.
 
-GDPR nhìn chung yêu cầu controller phản hồi yêu cầu về quyền **không chậm trễ và trong vòng một tháng** theo Điều 12, có thể gia hạn khi thỏa điều kiện; đây là **deadline pháp lý của quy trình phù hợp**, không phải mục tiêu để processor chờ đến sát ngày mới phản hồi. Bộ phận vận hành thường cần SLA nội bộ ngắn hơn để dành thời gian xác minh, hợp nhất bằng chứng và phản hồi người yêu cầu.
+GDPR generally requires controllers to respond **without undue delay and within one month** under Article 12, subject to conditional extensions; that is the **statutory deadline of the overall process**, not a target for processors to wait until day 29 to reply. Operations usually need shorter internal SLAs to leave time for verification, evidence reconciliation, and user communication.
 
-Nguồn: [GDPR — EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) (đặc biệt Điều 12, 15–22, 28 và 32).
+Source: [GDPR — EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) (notably Articles 12, 15–22, 28, and 32).
 
-### 3.2. Theo pháp luật Việt Nam
+### 3.2. Under Vietnamese Law
 
-**Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15** có hiệu lực từ **01/01/2026**, cùng **Nghị định số 356/2025/NĐ-CP** quy định chi tiết và biện pháp thi hành. Pháp luật Việt Nam sử dụng các khái niệm về bên kiểm soát, bên xử lý, bên kiểm soát và xử lý, bên thứ ba; có những quy định riêng về quyền chủ thể, xử lý yêu cầu, chia sẻ và trách nhiệm theo vai trò.
+**Personal Data Protection Law No. 91/2025/QH15**, effective **01/01/2026**, together with **Decree No. 356/2025/ND-CP** detailing implementation measures, establishes Vietnam’s framework. Vietnamese law defines data controllers, processors, controller-processors, and third parties, with dedicated rules on subject rights, request handling, sharing, and role-based responsibilities.
 
-Không sao chép một-một cấu trúc GDPR vào thủ tục tại Việt Nam. Cần đối chiếu **điều kiện quyền được yêu cầu, thủ tục đúng, thời hạn theo từng quyền, bên phải thực hiện, trường hợp giới hạn/không đáp ứng và trách nhiệm với bên xử lý hoặc bên thứ ba**. Chẳng hạn, thời hạn xử lý yêu cầu xóa được quy định trong **Điều 5 Nghị định 356/2025/NĐ-CP** theo các điều kiện cụ thể; không biến con số của một loại quyền thành SLA chung cho mọi yêu cầu.
+Never copy GDPR workflows 1:1 into Vietnamese procedures. Cross-check **eligibility conditions, required procedures, right-specific deadlines, responsible actors, limitations/refusal grounds, and obligations toward processors or third parties**. For example, deletion request deadlines appear in **Article 5 of Decree 356/2025/ND-CP** under specific conditions; never turn one right’s timeframe into a blanket SLA for all requests.
 
-Nguồn: [Luật số 91/2025/QH15 — Công báo Chính phủ](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm); [Nghị định số 356/2025/NĐ-CP — Cổng văn bản Chính phủ](https://vanban.chinhphu.vn/?classid=1&docid=216387&pageid=27160).
+Sources: [Law No. 91/2025/QH15 — Government Gazette](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm); [Decree No. 356/2025/ND-CP — Government Legal Portal](https://vanban.chinhphu.vn/?classid=1&docid=216387&pageid=27160).
 
-### 3.3. Ba phân biệt rất quan trọng
+### 3.3. Three Vital Distinctions
 
-1. **Hợp đồng xử lý dữ liệu không thay luật:** DPA (data processing agreement) phải phản ánh vai trò và yêu cầu áp dụng; việc có hợp đồng không đủ chứng minh mọi xử lý đều hợp pháp.
-2. **Gửi yêu cầu tới processor không chuyển hết trách nhiệm:** Bên chịu trách nhiệm phản hồi/đánh giá quyền phải theo dõi, tổng hợp và quyết định theo luật/hợp đồng.
-3. **Processor không được tự tạo cơ sở xử lý mới:** Khi nhận lệnh dừng marketing, không tự đổi nhãn sang “phân tích an ninh” để tiếp tục cùng hoạt động; các hoạt động thực sự có cơ sở độc lập cần được phân tách và đánh giá.
+1. **A processing contract does not replace the law:** A DPA (data processing agreement) must reflect actual roles and legal duties; having a contract does not automatically make processing lawful.
+2. **Forwarding to a processor does not offload accountability:** The party responsible for evaluating/responding must track, aggregate, and decide under law and contract.
+3. **Processors cannot invent a new legal basis:** Upon receiving a stop-marketing instruction, never relabel the activity “security analytics” to keep running it; genuinely separate grounded activities require separate assessment.
 
-## 4. RACI và đường quyết định cho một yêu cầu
+## 4. RACI and Decision Path for a Request
 
-Một quy trình có thể tham khảo ma trận sau; R là thực hiện (*Responsible*), A là chịu trách nhiệm cuối cho công việc (*Accountable*), C là tham vấn (*Consulted*), I là được thông tin (*Informed*). RACI nội bộ **không tự thay thế** trách nhiệm pháp lý.
+Workflows can adapt the following matrix (`R` = Responsible, `A` = Accountable, `C` = Consulted, `I` = Informed). Internal RACI **never overrides** statutory liability.
 
-| Công việc | Privacy/Legal bên kiểm soát | Support/DSAR Operations | Engineering/Data bên kiểm soát | Bên xử lý | Security/Vendor Management |
+| Activity | Controller Privacy/Legal | Controller Support/DSAR Ops | Controller Eng/Data | Processor | Security / Vendor Mgmt |
 | --- | --- | --- | --- | --- | --- |
-| Chọn điều kiện/ngoại lệ và căn cứ đánh giá quyền | A/R | C | C | I/C khi cần | C |
-| Tiếp nhận, theo dõi deadline và liên lạc chủ thể | A/C | R | I | I/C | I |
-| Xác minh người yêu cầu và thẩm quyền | A/C | R | C | I theo phạm vi | C |
-| Định vị dữ liệu và xây danh sách nơi nhận | A/C | C | R | R đối với hệ thống được giao | C |
-| Gửi hướng dẫn chính thức tới processor | A | R | C | I | C |
-| Thực thi tại hệ thống do processor vận hành | I/C | I | C | A/R trong phạm vi nhiệm vụ và hợp đồng | C |
-| Điều phối subprocessor theo chuỗi đã cho phép | C | I | C | A/R | C |
-| Kiểm tra bằng chứng và xử lý sai lệch | A | R | R | R cung cấp bằng chứng | R/C |
-| Quyết định phản hồi cuối cho chủ thể | A | R | C | C theo phạm vi | C |
-| Sửa DPA, runbook, SLA hoặc offboarding | A/C | C | C | C | R/A nội bộ |
+| Determine conditions/exceptions and rights assessment basis | A/R | C | C | I/C as needed | C |
+| Intake, deadline tracking, and subject communication | A/C | R | I | I/C | I |
+| Verify requester and authority | A/C | R | C | I per scope | C |
+| Locate data and map recipients | A/C | C | R | R for assigned systems | C |
+| Issue formal instructions to processor | A | R | C | I | C |
+| Execute on processor-operated systems | I/C | I | C | A/R within contract scope | C |
+| Coordinate authorized subprocessors | C | I | C | A/R | C |
+| Inspect evidence and handle gaps | A | R | R | R supplies evidence | R/C |
+| Final response decision to subject | A | R | C | C per scope | C |
+| Update DPAs, runbooks, SLAs, or offboarding | A/C | C | C | C | R/A internally |
 
-**Không nên hiểu “A/R bên xử lý” là bên xử lý tự quyết ngoại lệ pháp lý**. A ở đây là trách nhiệm **đối với phần triển khai mà bên xử lý được giao**, không phải quyền quyết định mục đích hoặc quyền của chủ thể thay controller.
+**Never read “A/R for processor” as authority for the processor to decide legal exceptions.** Here `A` means accountability **for executing the assigned technical scope**, never deciding purposes or subject rights in the controller’s place.
 
-### Quy tắc phê duyệt
+### Approval Governance
 
-Những quyết định về phạm vi quyền, căn cứ tiếp tục lưu, nghĩa vụ thông tin, từ chối hoặc giới hạn yêu cầu phải có **đầu mối được phân quyền**. Processor cần biết người có quyền ra chỉ dẫn và cách từ chối/chuyển thẩm định hướng dẫn mâu thuẫn, ngoài hợp đồng hoặc có dấu hiệu trái luật.
+Decisions on rights scope, continued retention grounds, notice duties, denials, or restrictions must rest with an **authorized owner**. Processors must know who holds authority to instruct and how to flag/escalate conflicting, out-of-contract, or potentially unlawful instructions.
 
-## 5. Chuẩn bị trước khi yêu cầu đầu tiên xuất hiện
+## 5. Preparing Before the First Request Arrives
 
-Nếu đợi đến khi người dùng gửi yêu cầu mới hỏi “dữ liệu nằm ở nhà cung cấp nào?”, tổ chức có thể đã không còn đủ thời gian xử lý. Một số thông tin cần chuẩn bị ngay khi lựa chọn và tích hợp vendor.
+Waiting until a user files a request to ask “which vendors hold this data?” leaves too little time to act. Capture key details during vendor selection and onboarding.
 
-### 5.1. Hồ sơ bên xử lý gắn với data inventory
+### 5.1. Processor Profile Tied to Data Inventory
 
-| Trường cần quản lý | Ý nghĩa |
+| Field to Maintain | Meaning |
 | --- | --- |
-| Vendor/processor ID | Mã ổn định, tên pháp nhân, đầu mối kỹ thuật và pháp lý |
-| Vai trò theo activity | Processor, subprocessor, controller độc lập hoặc vai trò khác được xác minh |
-| Controller/contract owner | Ai có quyền gửi chỉ dẫn và ai phụ trách hợp đồng |
-| Purpose và dataset IDs | Mục đích nào, nhóm dữ liệu nào, chủ thể nào được xử lý |
-| Data flows | Nguồn → processor → subprocessor, API, export, vùng lưu nếu liên quan |
-| DPA và điều kiện hỗ trợ quyền | Dịch vụ hỗ trợ quyền gì, phạm vi, trách nhiệm, ngoại lệ và kiểm toán |
-| Data locator | Cách tìm dữ liệu ở vendor mà không phát tán định danh thô không cần thiết |
-| DSR contact/API | Endpoint, phương thức xác thực, kênh hỗ trợ, kênh khẩn |
-| SLA nội bộ và escalation | Mốc phản hồi, xử lý, xác minh, retry, lỗi và đầu mối thay thế |
-| Retention và deletion behavior | Kho chính, cache, log, backup, bản sao và điều kiện khi hợp đồng kết thúc |
-| Evidence and audit | Loại xác nhận vendor có thể cung cấp, cách đối chiếu và quyền truy cập |
-| Subprocessors | Danh sách, phạm vi, cách thông báo thay đổi và trách nhiệm truyền tiếp |
-| Security constraints | Mã hóa, quyền, xác thực, phân vùng khách hàng, log và xử lý sự cố |
-| Coverage / blind spots | Việc có thể làm qua API, cần support thủ công hoặc chưa kiểm chứng |
+| Vendor/processor ID | Stable code, legal entity name, technical and legal contacts |
+| Role per activity | Verified processor, subprocessor, independent controller, or other |
+| Controller/contract owner | Who may send instructions and who owns the contract |
+| Purpose & dataset IDs | Which purposes, data classes, and subject groups are processed |
+| Data flows | Source → processor → subprocessor, APIs, exports, storage regions if relevant |
+| DPA & rights support terms | Supported rights, scope, obligations, exceptions, audit terms |
+| Data locator | How to locate vendor records without spreading raw identifiers needlessly |
+| DSR contact/API | Endpoint, auth method, support channel, escalation channel |
+| Internal SLAs & escalation | Ack, execution, verification targets, retries, failures, backup contacts |
+| Retention & deletion behavior | Primary store, caches, logs, backups, copies, end-of-contract rules |
+| Evidence and audit | Confirmation types vendor provides, reconciliation method, access permissions |
+| Subprocessors | List, scope, change-notice process, flow-down duties |
+| Security constraints | Encryption, access controls, tenant isolation, logs, incident response |
+| Coverage / blind spots | What runs via API, needs manual support, or remains unverified |
 
-**Không cần tạo một bản sao dữ liệu cá nhân trong catalog.** Lưu metadata và đường dẫn đến hồ sơ bảo mật; chỉ truy cập bản ghi cụ thể khi có yêu cầu hợp lệ với phân quyền.
+**Never duplicate personal data inside the catalog.** Store metadata and pointers to secured records; access live subject records only for valid, permissioned cases.
 
-### 5.2. Câu hỏi mua sắm và thẩm định vendor
+### 5.2. Procurement and Vendor Due Diligence Questions
 
-Trước ký hợp đồng/tích hợp, hỏi:
+Before signing or integrating, ask:
 
-1. Vendor có API hoặc portal cho yêu cầu truy cập, sửa, xóa và hạn chế không?
-2. Có thể tra dữ liệu theo **ID của bên kiểm soát**, hay phải cung cấp email/số điện thoại thô?
-3. Khi xóa, dữ liệu ở kho chính, replica, search, cache, log và backup được xử lý ra sao?
-4. Vendor có cho phép trả về dữ liệu ở định dạng hữu ích và bảo mật, không kèm dữ liệu người khác?
-5. Vendor dùng những subprocessor nào, ở đâu, theo điều kiện gì và thay đổi được thông báo thế nào?
-6. Ai được phép gửi request, có xác thực ký/mTLS/OAuth và cơ chế hạn chế phạm vi không?
-7. Thời gian phản hồi và hoàn tất có phù hợp thời hạn mà controller phải đáp ứng không?
-8. Vendor cung cấp những bằng chứng nào: ticket ID, kết quả per-record, báo lỗi, xác nhận xóa, báo cáo kiểm tra?
-9. Có quy trình xử lý tranh chấp về luật chuyên ngành, legal hold hoặc nghĩa vụ giữ riêng không?
-10. Khi chấm dứt dịch vụ, dữ liệu được trả lại/xóa ra sao và có thể xác minh không?
+1. Does the vendor offer an API or portal for access, rectification, erasure, and restriction?
+2. Can records be looked up by **controller-supplied ID**, or must raw emails/phones be sent?
+3. Upon deletion, how are primary stores, replicas, search indexes, caches, logs, and backups handled?
+4. Can the vendor export data in useful, secure formats free of third-party records?
+5. Which subprocessors are used, where, under what terms, and how are changes notified?
+6. Who may submit requests, and is signed auth/mTLS/OAuth with narrow scoping supported?
+7. Do turnaround times fit within the deadlines the controller must meet?
+8. What evidence is returned: ticket IDs, per-record statuses, error reports, deletion confirmations, audit reports?
+9. What process governs sector-law conflicts, legal holds, or independent retention duties?
+10. At contract termination, how is data returned/deleted and verified?
 
-Một câu “chúng tôi tuân thủ GDPR” trong hồ sơ marketing **không phải câu trả lời đủ** cho các câu hỏi này.
+A marketing line saying “we are GDPR compliant” **does not answer any of these questions**.
 
-## 6. Quy trình mười bước phối hợp khi chủ thể gửi yêu cầu
+## 6. Ten-Step Coordination Workflow When a Subject Submits a Request
 
-### Bước 1 — Tiếp nhận yêu cầu tại kênh được công bố
+### Step 1 — Intake via Published Channels
 
-Tạo case ID, ghi thời điểm nhận, kênh và loại quyền người dùng muốn thực hiện. Tránh buộc người nhận hàng, người trong hồ sơ hỗ trợ hoặc chủ thể không có tài khoản phải đăng nhập bằng tài khoản mà họ không sở hữu.
+Generate a case ID, receipt timestamp, channel, and right requested. Never force order recipients, support contacts, or non-account subjects to sign into accounts they do not own.
 
-**Đầu ra:** Case ở trạng thái RECEIVED, đầu mối DSAR Operations và danh sách việc cần xác minh.
+**Output:** Case in `RECEIVED`, DSAR Ops owner, and verification checklist.
 
-### Bước 2 — Xác minh danh tính và quyền đại diện tương xứng
+### Step 2 — Proportionate Identity and Authority Verification
 
-Xác minh trước khi cung cấp dữ liệu hoặc thực hiện hành động không thể đảo ngược, bằng phương pháp phù hợp với rủi ro. Đừng thu ảnh giấy tờ tùy thân đầy đủ chỉ vì vendor “thường làm vậy” nếu có phương án ít dữ liệu hơn. Nếu request liên quan người được đại diện, xác định phạm vi thẩm quyền theo luật áp dụng.
+Verify before releasing data or executing irreversible actions using risk-proportionate methods. Never collect full ID scans merely because a vendor “prefers it” when lighter proof suffices. Check legal standing where acting via representatives.
 
-**Đầu ra:** Kết luận xác minh, bằng chứng tối thiểu được bảo vệ; không gửi toàn bộ hồ sơ xác minh cho mọi processor.
+**Output:** Verification decision with minimal protected evidence; never forward full verification dossiers to every processor.
 
-### Bước 3 — Legal/Privacy xác định loại quyền, điều kiện và chế độ
+### Step 3 — Legal/Privacy Determines Rights, Conditions, and Regime
 
-Yêu cầu “Không muốn nhận quảng cáo” có thể liên quan lựa chọn, phản đối, rút đồng ý hoặc xóa dữ liệu phục vụ tiếp thị; không tự coi là một lệnh xóa toàn bộ. Phân loại yêu cầu theo mục đích, quyền áp dụng, ngoại lệ và thời hạn theo chế độ pháp lý.
+“Stop sending ads” may implicate preferences, objection, consent withdrawal, or marketing-profile deletion—not automatically full erasure. Classify by purpose, applicable right, exceptions, and statutory deadlines.
 
-**Đầu ra:** Quyết định phạm vi yêu cầu, điều kiện, hạn phản hồi và điểm cần rà soát.
+**Output:** Scoped decision, conditions, response deadline, and review flags.
 
-### Bước 4 — Data/Engineering tìm những bên đang xử lý dữ liệu liên quan
+### Step 4 — Data/Engineering Maps Involved Parties
 
-Từ inventory, data map và lineage, liệt kê kho chính, SaaS, nhà cung cấp, dữ liệu dẫn xuất, file xuất, pipeline, backup và subprocessor đã biết. Với mỗi bên, đánh giá dữ liệu **thực sự** đã tới đó hay chỉ được dự kiến sẽ tới.
+Using inventory, data map, and lineage, list primary stores, SaaS tools, vendors, derived stores, exports, pipelines, backups, and known subprocessors. Confirm whether data **actually** reached each party rather than merely might reach it.
 
-**Đầu ra:** Bản kê vendor + dataset + mục đích + role + loại tác vụ.
+**Output:** Inventory of vendor + dataset + purpose + role + task type.
 
-### Bước 5 — Chia yêu cầu thành chỉ dẫn riêng cho từng bên
+### Step 5 — Split Request into Per-Party Instructions
 
-Gửi một request **đã xác thực, đủ thông tin nhưng tối thiểu**: case reference, subject/vendor reference, operation, scope, purpose, data category, căn cứ quyết định phù hợp, thời hạn nội bộ, kênh trả kết quả và cách escalation. Không đưa toàn bộ lịch sử giao dịch vào lệnh xóa nếu vendor chỉ cần contact ID.
+Send an **authenticated, sufficient, yet minimal** instruction: case reference, subject/vendor locator, operation, scope, purpose, data class, approval reference, internal target, reply channel, and escalation path. Never include full order histories in a deletion command if the vendor needs only a `contactId`.
 
-**Đầu ra:** Instruction ID, request envelope và bằng chứng gửi.
+**Output:** Instruction ID, request envelope, and dispatch proof.
 
-### Bước 6 — Processor nhận và kiểm tra tính hợp lệ của chỉ dẫn
+### Step 6 — Processor Receives and Validates Instruction
 
-Bên xử lý xác minh kênh/controller được phép đưa chỉ dẫn, customer/tenant, subject mapping, hoạt động trong phạm vi hợp đồng, rủi ro với người khác và điều kiện kỹ thuật. Nếu chỉ dẫn không rõ hoặc có dấu hiệu ngoài thẩm quyền, processor phải thông báo/chuyển xử lý theo hợp đồng và luật, **không tự suy diễn rồi thực hiện rộng hơn**.
+The processor verifies the instructing controller/channel, customer/tenant, subject mapping, contractual scope, third-party risks, and technical prerequisites. If unclear or seemingly outside authority, the processor notifies/escalates per contract and law—**never guessing and acting more broadly**.
 
-**Đầu ra:** ACK có mã ticket, thời điểm và trạng thái Accepted/Needs Clarification/Rejected with reason.
+**Output:** ACK with ticket ID, timestamp, and status (`Accepted` / `Needs Clarification` / `Rejected with Reason`).
 
-### Bước 7 — Processor điều phối bên xử lý phụ và thực thi
+### Step 7 — Processor Coordinates Subprocessors and Executes
 
-Processor thực hiện ở hệ thống mình kiểm soát, gửi chỉ dẫn phù hợp cho subprocessor được cho phép và theo dõi trạng thái từng nơi. Nếu dữ liệu ở một thành phần do bên thứ ba làm controller độc lập, cần quy trình trách nhiệm riêng, không giả định subprocessor.
+The processor executes across systems it controls, relays valid scoped instructions to authorized subprocessors, and tracks per-target status. Where a component operates as an independent controller, invoke separate accountability flows rather than treating it as a subprocessor.
 
-**Đầu ra:** Per-system/per-subprocessor outcomes, danh sách phần đã thực hiện, ngoại lệ và lỗi.
+**Output:** Per-system/per-subprocessor outcomes, completed scope, exceptions, and errors.
 
-### Bước 8 — Đối chiếu bằng chứng và các phần còn mở
+### Step 8 — Reconcile Evidence and Open Items
 
-Controller hoặc đầu mối có trách nhiệm kiểm tra kết quả vendor có đủ phạm vi chưa. API trả 200 hoặc “ticket closed” có thể chỉ xác nhận đã nhận. Cần phân biệt **queued, accepted, executed, verified**; đối chiếu dữ liệu đã xuất, bản sao và hành vi xử lý tiếp sau yêu cầu.
+The controller or coordinator checks whether vendor outputs cover the approved scope. HTTP 200 or “ticket closed” may confirm only receipt. Separate **queued, accepted, executed, verified**; reconcile exported copies and verify ongoing processing actually halted.
 
-**Đầu ra:** Bảng tiến độ với bằng chứng; những phần chưa rõ có owner và deadline.
+**Output:** Progress ledger with evidence; open items retain owners and due dates.
 
-### Bước 9 — Giải quyết ngoại lệ, lỗi và deadline
+### Step 9 — Resolve Exceptions, Failures, and Deadlines
 
-Nếu vendor không tìm thấy dữ liệu, gặp lỗi hoặc viện dẫn nghĩa vụ lưu, cần phân loại và kiểm tra. Không tự đóng case; xác minh điều khoản nếu có lý do pháp lý, kênh hỗ trợ thay thế nếu API lỗi, và biện pháp hạn chế xử lý trong lúc chờ nếu phù hợp. Nếu nguy cơ ảnh hưởng đến hạn phản hồi, báo escalation sớm.
+If a vendor reports “not found,” hits errors, or cites retention obligations, triage and verify. Never close blindly; check statutory/contractual bases for claimed holds, switch to fallback channels if APIs break, and apply processing restrictions where warranted. Escalate early if statutory deadlines face risk.
 
-**Đầu ra:** Quyết định xử lý điểm mở và kế hoạch hợp lệ, không “gia hạn” tùy tiện.
+**Output:** Disposition of open items and compliant action plan—no arbitrary “extensions.”
 
-### Bước 10 — Phản hồi chủ thể và cải tiến
+### Step 10 — Respond to the Subject and Improve
 
-Tổng hợp kết quả theo **phạm vi thực sự đã xác minh**, thông tin về phần được thực hiện hoặc lý do hợp lệ chưa thực hiện; bảo vệ dữ liệu của chủ thể khác và thông tin bí mật. Sau đó cập nhật vendor inventory, hợp đồng, test case hoặc kiểm soát nếu phát hiện điểm mù.
+Synthesize outcomes strictly within **verified actual scope**, communicating completed items or valid reasons for unfulfilled portions while protecting third-party data and confidential secrets. Update vendor inventories, contracts, test cases, or controls whenever blind spots surface.
 
-**Đầu ra:** Phản hồi đúng thực tế, hồ sơ quyết định và bằng chứng tối thiểu.
+**Output:** Factual response, decision record, and minimal evidence.
 
-### Sơ đồ phối hợp
+### Coordination Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Chủ thể gửi yêu cầu"] --> B["Support / DSAR intake"]
-    B --> C["Xác minh người yêu cầu<br/>và Privacy/Legal review"]
-    C --> D["Data inventory + data map<br/>xác định các bên liên quan"]
-    D --> E["Hướng dẫn có xác thực<br/>và scope tối thiểu"]
+    A["Subject submits request"] --> B["Support / DSAR intake"]
+    B --> C["Verify requester<br/>& Privacy/Legal review"]
+    C --> D["Data inventory + data map<br/>identify involved parties"]
+    D --> E["Authenticated instruction<br/>with minimal scope"]
     E --> P1["Processor A"]
     E --> P2["Processor B"]
-    P1 --> S["Subprocessor<br/>được cho phép"]
+    P1 --> S["Authorized<br/>subprocessor"]
     P1 --> V["ACK / Execute / Verify"]
     S --> V
     P2 --> V
-    V --> F{"Bằng chứng đủ<br/>phạm vi được duyệt?"}
-    F -->|"Không"| G["Điều tra, retry, escalation<br/>hoặc xử lý ngoại lệ"]
+    V --> F{"Evidence covers<br/>approved scope?"}
+    F -->|"No"| G["Investigate, retry, escalate<br/>or handle exceptions"]
     G --> V
-    F -->|"Có"| H["Tổng hợp phản hồi,<br/>lưu dấu vết tối thiểu"]
+    F -->|"Yes"| H["Compile response,<br/>store minimal trail"]
     H --> A
 ~~~
 
-## 7. Khi bên xử lý nhận yêu cầu trực tiếp từ chủ thể
+## 7. When a Processor Receives Requests Directly from Subjects
 
-Nhiều người dùng gửi thẳng yêu cầu vào trang hỗ trợ của nhà cung cấp email hoặc dịch vụ lưu trữ, dù dữ liệu đó được vendor xử lý thay mặt một doanh nghiệp khác. Nếu vendor tự động xóa hoặc cung cấp dữ liệu mà không xác định đúng vai trò, có thể gây mất dữ liệu, tiết lộ chéo khách hàng hoặc vi phạm hợp đồng.
+Users frequently contact an email host or storage provider directly even though that vendor processes data on behalf of another business. If the vendor unilaterally deletes or exports data without checking roles, it risks data loss, cross-tenant exposure, or contract breach.
 
-### Quy trình tiếp nhận trực tiếp
+### Direct Intake Procedure
 
-1. **Phân loại hoạt động:** Vendor đang giữ dữ liệu với tư cách processor của controller nào, hay là controller độc lập đối với dữ liệu này?
-2. **Không tiết lộ thông tin tenant:** Không xác nhận người đó có hồ sơ tại khách hàng X nếu chưa đủ điều kiện pháp lý và xác minh.
-3. **Chuyển yêu cầu theo kênh thích hợp:** Trong quan hệ processor, thông báo cho controller và hỗ trợ theo DPA/chỉ dẫn; không tự lấy quyền quyết định cuối về phạm vi xóa.
-4. **Bảo vệ deadline:** Chuyển sớm theo SLA nội bộ để controller còn đủ thời gian đánh giá, không đợi đến cuối thời hạn hợp đồng.
-5. **Phân biệt quyền liên quan dữ liệu riêng của vendor:** Nếu vendor có hoạt động với tư cách controller độc lập, phải có quy trình quyền riêng cho phần đó.
-6. **Ghi tối thiểu:** Case ID, nguồn, thời điểm, controller contact, trạng thái chuyển tiếp; không tự tạo thêm bản sao nội dung nhạy cảm ngoài nhu cầu.
+1. **Classify the activity:** Does the vendor hold this data as processor for a given controller, or as an independent controller?
+2. **Protect tenant confidentiality:** Never confirm the person has records at Customer X without satisfying legal and verification rules.
+3. **Route via proper channels:** In a processor role, notify the controller and assist per DPA/instructions; never usurp final scope decisions.
+4. **Protect deadlines:** Forward promptly per internal SLA so the controller retains time to assess rather than waiting until contract limits expire.
+5. **Separate vendor’s own controller data:** If the vendor processes separate data as an independent controller, run its own rights workflow for that portion.
+6. **Log minimally:** Case ID, source, timestamp, controller contact, forwarding state—never spawn extra sensitive copies.
 
-### Bảng quyết định ngắn
+### Quick Decision Table
 
-| Yêu cầu nhận tại vendor | Tình huống | Bước hợp lý |
+| Request Received at Vendor | Context | Reasonable Step |
 | --- | --- | --- |
-| “Xóa email tôi khỏi danh sách gửi tin của công ty X” | Vendor gửi thư theo chỉ dẫn X | Tiếp nhận an toàn, xác định tenant, chuyển controller hoặc xử lý theo chỉ dẫn đã được phê duyệt. |
-| “Cho tôi xem dữ liệu công ty X giữ về tôi” | Vendor không quyết mục đích của X | Không tự xuất toàn bộ; phối hợp X để xác minh và thực hiện. |
-| “Xóa hóa đơn mua dịch vụ trực tiếp từ vendor” | Vendor có thể là controller của chính giao dịch đó | Kích hoạt quy trình của vendor với căn cứ/ngoại lệ riêng. |
-| “Xóa mọi nội dung trên nhiều tài khoản doanh nghiệp” | Dữ liệu có thể thuộc nhiều controller | Không hợp nhất/trả dữ liệu chéo tenant; phân loại và chuyển đúng đầu mối. |
+| “Remove my email from Company X’s mailing list” | Vendor sends mail on X’s instructions | Securely log, identify tenant, forward to controller or act per pre-approved instructions. |
+| “Show me what data Company X keeps on me” | Vendor does not determine X’s purposes | Never dump unilaterally; coordinate with X for verification and fulfillment. |
+| “Delete invoice from buying service directly from vendor” | Vendor may be controller for that transaction | Trigger vendor’s own workflow with its distinct bases/exceptions. |
+| “Delete all content across multiple corporate accounts” | Data may belong to several controllers | Never merge/disclose cross-tenant; classify and route to respective owners. |
 
-## 8. Phân loại loại quyền để giao đúng việc cho bên xử lý
+## 8. Matching Right Type to Processor Instructions
 
-Một lệnh chung “handleDSR” thường quá mơ hồ. Mỗi quyền có yêu cầu kỹ thuật, dữ liệu và ngoại lệ khác nhau, phụ thuộc khung luật.
+A generic “handleDSR” command is too vague. Each right imposes distinct technical, data, and exception requirements depending on legal regime.
 
-| Loại yêu cầu | Công việc processor có thể được giao | Cần tránh |
+| Request Type | Tasks Assignable to Processor | What to Avoid |
 | --- | --- | --- |
-| **Truy cập/thông tin dữ liệu** | Tìm và xuất thông tin thuộc phạm vi controller, trong định dạng được duyệt | Trả dữ liệu của người khác hoặc metadata bí mật vượt quyền. |
-| **Sửa dữ liệu không chính xác** | Cập nhật bản ghi đúng nguồn, index, bản sao, cơ chế đồng bộ | Sửa một bản sao rồi đêm sau bị nguồn cũ ghi đè. |
-| **Xóa/hủy** | Xóa đúng bản ghi, dữ liệu dẫn xuất, cache và xử lý downstream khi có chỉ dẫn hợp lệ | Xóa cả hồ sơ có nghĩa vụ giữ hoặc ghi “done” khi mới enqueue. |
-| **Hạn chế xử lý** | Gắn trạng thái/hạn chế đối với một hoạt động hoặc dữ liệu cụ thể; chặn job phù hợp | Xóa nhầm hoặc tiếp tục dùng dữ liệu cho mục đích bị hạn chế. |
-| **Phản đối xử lý** | Dừng/chặn loại hoạt động được xác định sau đánh giá, điều chỉnh quyền | Xem phản đối là xóa mọi dữ liệu bất chấp căn cứ khác. |
-| **Rút lại đồng ý** | Đồng bộ trạng thái mới, chặn tác vụ dựa trên consent bị rút | Coi withdrawal như yêu cầu xóa toàn bộ tài khoản hoặc tự dùng consent cũ. |
-| **Di chuyển/cung cấp dữ liệu theo định dạng** | Chuẩn bị bản xuất cấu trúc ở phạm vi quyền và điều kiện áp dụng | Trả bản dump chứa thông tin nhân viên, khách khác hoặc token. |
-| **Yêu cầu liên quan quyết định tự động** | Tìm dữ liệu đầu vào, model/version, kết quả và dấu vết phù hợp | Tự kết luận mọi người đều có quyền nhận toàn bộ mã nguồn/mô hình. |
+| **Access / information** | Locate and export controller-scoped data in approved format | Returning third-party data or confidential system secrets |
+| **Rectification** | Update authoritative records, indexes, copies, sync mechanisms | Fixing one copy only for an overnight batch to overwrite it |
+| **Erasure / destruction** | Delete eligible records, derived data, caches, downstream items per valid instruction | Deleting legally retained records or marking “done” on enqueue |
+| **Restriction of processing** | Apply activity- or field-level hold status; block relevant jobs | Wrongfully deleting or continuing restricted processing |
+| **Objection** | Halt/block specified activity post-assessment; adjust permissions | Treating objection as blanket deletion regardless of other bases |
+| **Consent withdrawal** | Sync updated consent state; block tasks relying on withdrawn consent | Treating withdrawal as full account deletion or reusing stale consent |
+| **Portability / structured export** | Prepare structured export within eligible scope and conditions | Dumping staff details, other customers, or tokens |
+| **Automated-decision inquiries** | Locate input data, model/version, outputs, and relevant audit traces | Assuming everyone is entitled to proprietary source code/models |
 
-**Khi yêu cầu thực tế không thuộc một quyền phổ biến hoặc có tình huống ngành đặc biệt**, phải ghi loại yêu cầu theo luật áp dụng và thiết kế công việc tương ứng, thay vì ép vào enum rồi tự phán đoán.
+**When a real request falls outside standard enums or involves sector rules**, record the exact statutory right and tailor tasks rather than forcing an enum and guessing.
 
-### Ví dụ: sửa email ở CRM
+### Example: Updating Email in a CRM
 
-Controller xác nhận email người dùng đã thay đổi. CRM processor có thể cần cập nhật contact record, index tìm kiếm và job email gửi trong tương lai. Nếu hệ thống ERP vẫn gửi email cũ sang CRM mỗi đêm, yêu cầu sửa sẽ không bền vững. Data lineage giúp xác định **nguồn sự thật** và chiều đồng bộ, không chỉ cập nhật màn hình CRM.
+The controller confirms a user changed emails. The CRM processor updates contact records, search indexes, and upcoming mail jobs. Yet if an ERP nightly sync keeps pushing the legacy email back into CRM, rectification fails. Data lineage identifies the **source of truth** and sync directions rather than patching only the CRM UI.
 
-## 9. Giao thức trao đổi: tối thiểu, có xác thực, không lộ dữ liệu thừa
+## 9. Exchange Protocol: Minimal, Authenticated, No Over-Disclosure
 
-Một yêu cầu gửi vendor cần đủ thông tin để thi hành nhưng không biến hệ thống điều phối thành kho chứa tài liệu nhân thân hoặc dữ liệu khách thô.
+Vendor instructions need enough information to execute accurately without turning orchestration into a warehouse for raw identity documents or customer dossiers.
 
-### 9.1. Trường đề xuất
+### 9.1. Suggested Fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| instruction_id | Khóa idempotency và tham chiếu giữa hai bên |
-| controller_ref / tenant_ref | Biết ai có quyền chỉ dẫn theo hợp đồng |
-| case_ref | Liên kết tới hồ sơ quyền được quản lý; tránh chứa tên thật |
-| operation | ERASE, ACCESS_EXPORT, RECTIFY, RESTRICT, WITHDRAWAL_SYNC... |
-| subject_locator | ID/khóa tương quan do vendor biết, tránh email thô nếu có thể |
-| dataset_scope / purpose_scope | Giới hạn dữ liệu và hoạt động áp dụng |
-| authorization_reference | Xác minh rằng yêu cầu đã được đánh giá và phê duyệt theo quy trình |
-| requested_action / constraints | Trường, nơi lưu, loại bản sao, ngoại lệ, bảo vệ dữ liệu bên thứ ba |
-| deadline / priority | SLA nội bộ và cảnh báo, không tự thay thế hạn pháp luật |
-| response_channel | Endpoint và cơ chế xác thực cho ACK, tiến độ, kết quả |
-| evidence_requirements | Trạng thái và loại bằng chứng tối thiểu cần trả |
-| policy_version | Phát hiện thay đổi phạm vi hoặc lệnh cũ đã bị thay thế |
+| `instruction_id` | Idempotency key and shared bilateral reference |
+| `controller_ref` / `tenant_ref` | Identifies authorized instructing party under contract |
+| `case_ref` | Links to managed rights case; avoid embedding real names |
+| `operation` | `ERASE`, `ACCESS_EXPORT`, `RECTIFY`, `RESTRICT`, `WITHDRAWAL_SYNC`… |
+| `subject_locator` | Vendor-known correlation ID/key; avoid raw emails where possible |
+| `dataset_scope` / `purpose_scope` | Bounds affected data and activities |
+| `authorization_reference` | Confirms workflow review and approval |
+| `requested_action` / `constraints` | Fields, stores, copy types, exceptions, third-party safeguards |
+| `deadline` / `priority` | Internal SLA and alerts; never substitutes for statutory deadlines |
+| `response_channel` | Authenticated endpoint for ACKs, progress, outcomes |
+| `evidence_requirements` | Minimum statuses and confirmation types required |
+| `policy_version` | Detects scope edits or superseded older commands |
 
-### 9.2. Ví dụ JSON giả lập
+### 9.2. Fictional JSON Example
 
 ~~~json
 {
@@ -324,88 +324,88 @@ Một yêu cầu gửi vendor cần đủ thông tin để thi hành nhưng khô
 }
 ~~~
 
-Ngày và ID trong ví dụ **chỉ là dữ liệu mô phỏng**. Không suy ra 03/12 là hạn pháp luật; giá trị chỉ minh họa SLA nội bộ. Hệ thống thật phải kiểm tra căn cứ yêu cầu, quyền đại diện, nơi xử lý và tính nhất quán với DPA.
+Dates and IDs here are **purely simulated**. Do not treat Dec 3 as a statutory deadline; it illustrates an internal SLA. Real systems must verify legal grounds, representative authority, processing locations, and DPA alignment.
 
-### 9.3. Bảo vệ kênh trao đổi
+### 9.3. Securing the Exchange Channel
 
-- Xác thực cả hai phía và giới hạn tenant, API key hoặc credential theo phạm vi nhỏ nhất.
-- Dùng kênh truyền được phê duyệt, kiểm soát replay, ký yêu cầu/webhook hoặc biện pháp tương đương theo kiến trúc.
-- Có request ID, phiên bản, timestamp, TTL khi phù hợp và ràng buộc operation/subject.
-- Không gửi toàn bộ export qua email thường nếu không có bảo vệ phù hợp.
-- Che giá trị dữ liệu cá nhân trong log; audit metadata vẫn cần quyền và retention.
-- Có cơ chế kiểm tra callback giả mạo và sai tenant; không tự tin webhook “completed” từ nguồn chưa xác thực.
+- Mutual authentication and least-privilege tenant-scoped API keys/credentials.
+- Approved transport, replay protection, request/webhook signing, or architectural equivalent.
+- Include request ID, version, timestamp, TTL where appropriate, and bind operation/subject.
+- Never email full exports unencrypted without appropriate safeguards.
+- Redact personal data values in logs; audit metadata still needs access control and retention.
+- Verify callbacks against spoofing and tenant mismatches; never trust an unauthenticated “completed” webhook.
 
-## 10. Thời hạn: một đồng hồ pháp lý, nhiều đồng hồ vận hành
+## 10. Deadlines: One Statutory Clock, Multiple Operational Clocks
 
-Controller phải hiểu thời điểm bắt đầu và hạn xử lý theo quy định áp dụng. Processor cần các **mốc nội bộ ngắn hơn** để controller còn thời gian hợp nhất bằng chứng, review ngoại lệ và phản hồi. Không để deadline của vendor quyết định trái với thời hạn pháp luật.
+The controller must understand statutory start dates and deadlines under applicable law. Processors need **shorter internal milestones** leaving the controller room to consolidate evidence, review exceptions, and reply. Never let vendor SLAs dictate non-compliance with statutory deadlines.
 
-| Loại mốc | Ai theo dõi | Ví dụ hành động |
+| Milestone Type | Tracked By | Example Action |
 | --- | --- | --- |
-| Ngày tiếp nhận yêu cầu | DSAR Operations | Ghi mốc, kênh, tính hợp lệ theo thủ tục |
-| Ngày hoàn thành xác minh | Controller | Xác định chủ thể/quyền đại diện, không thu thừa |
-| Hạn thông tin/phản hồi ban đầu | Controller theo khung áp dụng | Xác nhận đã nhận và cung cấp thông tin thủ tục theo yêu cầu |
-| Hạn gửi yêu cầu đến vendor | Operations | Phát instruction đủ scope càng sớm càng phù hợp |
-| SLA ACK của vendor | Vendor Management/processor | Xác nhận đã nhận, phạm vi hỗ trợ hoặc câu hỏi cần bổ sung |
-| SLA thực thi tại vendor | Processor | Chạy công việc, báo lỗi, các ngoại lệ |
-| Hạn xác minh kết quả | Controller + vendor | Đối chiếu dữ liệu còn tồn tại, subprocessor và yêu cầu còn mở |
-| Hạn phản hồi/hoàn tất theo luật | Controller/bên có trách nhiệm theo luật áp dụng | Gửi phản hồi phù hợp, xem điều kiện gia hạn nếu hợp lệ |
-| Mốc xử lý dữ liệu ở backup | Owner vận hành | Theo retention, restore guard và quy tắc thông tin phù hợp |
+| Request receipt date | DSAR Operations | Log timestamp, channel, procedural validity |
+| Verification completion date | Controller | Confirm subject/authority without over-collecting |
+| Initial notice/reply target | Controller per applicable framework | Acknowledge receipt and share procedural info as required |
+| Vendor dispatch target | Operations | Issue properly scoped instruction promptly |
+| Vendor ACK SLA | Vendor Mgmt / processor | Confirm receipt, supported scope, or clarification needs |
+| Vendor execution SLA | Processor | Run jobs, report failures and exceptions |
+| Verification deadline | Controller + vendor | Reconcile lingering data, subprocessors, open items |
+| Statutory response/completion deadline | Controller / legally accountable party | Deliver reply; assess valid extension rules if applicable |
+| Backup lifecycle milestone | Ops owner | Follow retention, restore guards, and accurate disclosure rules |
 
-### Một kế hoạch thời gian mang tính minh họa
+### Illustrative Timeline
 
-Giả sử quy trình có deadline nội bộ do tổ chức tự đặt là T+10 ngày để tổng hợp:
+Suppose internal operations set an internal consolidation target of T+10 days:
 
-- T+0: Tiếp nhận, gắn chủ sở hữu, xác minh tình trạng và áp dụng mốc pháp luật thực tế.
-- T+1: Xác định phạm vi, tìm vendor, gửi instruction đã phê duyệt.
-- T+2: Vendor ACK hoặc hỏi làm rõ.
-- T+5: Vendor thực thi và gửi trạng thái từng hệ thống.
-- T+7: Controller đối chiếu, xử lý lỗi và yêu cầu bổ sung.
-- T+10: Phản hồi nội bộ đã có kết quả hoặc escalation theo quy trình.
+- T+0: Intake, assign owner, assess verification, apply real statutory deadline rule.
+- T+1: Define scope, identify vendors, dispatch approved instructions.
+- T+2: Vendor ACKs or requests clarification.
+- T+5: Vendor executes and returns per-system statuses.
+- T+7: Controller reconciles, resolves errors and follow-ups.
+- T+10: Internal outcome ready for response or escalated per workflow.
 
-**Đây không phải SLA khuyến nghị cho mọi trường hợp**. Nếu luật yêu cầu sớm hơn hoặc quy trình có nhiều bên/loại dữ liệu đặc thù, phải thiết kế phù hợp. Thời hạn nội bộ cần có **buffer** cho ngày nghỉ, vùng giờ, sự cố, yêu cầu liên quan bên thứ ba và gia hạn chỉ khi pháp luật cho phép.
+**This is not a universal recommended SLA.** Where law requires faster turnaround or multiple parties/sensitive data add complexity, adjust accordingly. Build **buffer** for holidays, timezones, outages, third-party dependencies, and extensions only when legally permitted.
 
-### Đừng tự “dừng đồng hồ”
+### Never “Stop the Clock” Unilaterally
 
-Không tự coi việc chuyển ticket sang vendor, yêu cầu thêm tài liệu bất kỳ hoặc đổi trạng thái “Waiting” là lý do đương nhiên tạm dừng/gia hạn hạn pháp luật. Case manager phải ghi điều kiện và người xác minh căn cứ tính thời hạn, cùng bằng chứng đã thông báo khi cần.
+Never assume handing a ticket to a vendor, requesting arbitrary extra documents, or setting status to “Waiting” automatically pauses or extends statutory deadlines. Case managers must document verified legal rules, conditions, and notice evidence where required.
 
-## 11. Trạng thái phối hợp và tính idempotent
+## 11. Coordination Statuses and Idempotency
 
-Một trạng thái “DONE” duy nhất quá thô. Có thể quản lý song song **case của controller** và **instruction của từng vendor**.
+A single `DONE` flag is too coarse. Track **controller case status** alongside **per-vendor instruction status**.
 
-| Trạng thái instruction | Ý nghĩa |
+| Instruction Status | Meaning |
 | --- | --- |
-| CREATED | Đã chuẩn bị nhưng chưa gửi |
-| SENT | Đã gửi qua kênh được phê duyệt, chưa chắc vendor đã nhận |
-| ACKNOWLEDGED | Vendor xác nhận nhận, xác định phạm vi sơ bộ |
-| NEEDS_CLARIFICATION | Thiếu subject locator hoặc phạm vi chưa rõ |
-| ACCEPTED | Vendor xác nhận có thể thực thi theo chỉ dẫn |
-| IN_PROGRESS | Đang xử lý tại một hoặc nhiều thành phần |
-| PARTIALLY_COMPLETED | Một phần xong, phần khác chưa xong/lỗi/ngoại lệ |
-| EXECUTED | Vendor báo đã thực thi công việc |
-| VERIFIED | Kết quả được đối chiếu đủ theo tiêu chí của phạm vi |
-| REJECTED_WITH_REASON | Chỉ dẫn bị từ chối, có lý do và đường xử lý |
-| ESCALATED | Cần đầu mối pháp lý/kỹ thuật/quản lý hợp đồng |
-| CLOSED | Instruction hoàn tất theo quyết định được ghi; không thay thế đóng case quyền |
+| `CREATED` | Prepared, not yet dispatched |
+| `SENT` | Sent via approved channel; receipt unconfirmed |
+| `ACKNOWLEDGED` | Vendor confirmed receipt; preliminary scoping |
+| `NEEDS_CLARIFICATION` | Missing subject locator or unclear scope |
+| `ACCEPTED` | Vendor confirms ability to execute instruction |
+| `IN_PROGRESS` | Running across one or more components |
+| `PARTIALLY_COMPLETED` | Some parts finished; others pending/errored/excepted |
+| `EXECUTED` | Vendor reports task execution completed |
+| `VERIFIED` | Results reconciled against scope criteria |
+| `REJECTED_WITH_REASON` | Instruction declined with reasons and follow-up path |
+| `ESCALATED` | Requires legal, technical, or contract-management intervention |
+| `CLOSED` | Instruction concluded per recorded decision; does not close parent rights case |
 
-### Vì sao cần idempotency?
+### Why Is Idempotency Required?
 
-Webhook lỗi, client retry, message queue lặp và hệ thống vùng khác cập nhật muộn. Một chỉ dẫn có thể được nhận **nhiều lần**; processor phải không xóa nhầm đối tượng khác hoặc tạo kết quả mâu thuẫn. Sử dụng **instruction ID**, version và subject scope đã xác minh để bảo đảm chạy lại không làm sai trạng thái.
+Webhooks fail, clients retry, message queues redeliver, and regional replicas sync late. An instruction can arrive **multiple times**; processors must never delete the wrong entity or create conflicting state. Use **instruction IDs**, versions, and verified subject scopes so re-execution preserves exact state.
 
-### Sự kiện không được ghi đè nhau trái thứ tự
+### Out-of-Order Events Must Not Overwrite Newer Decisions
 
-Ví dụ instruction version 4 yêu cầu ngừng gửi bản tin, nhưng bản ghi cũ version 3 vẫn nói được gửi. Khi version 3 đến muộn, consumer không được khôi phục xử lý đã bị hạn chế. Có thể dùng kiểm tra phiên bản, transaction, sự kiện có thứ tự hoặc cơ chế tương đương phù hợp hệ thống.
+If instruction version 4 stops newsletters while stale record version 3 allowed them, late arrival of version 3 must never re-enable restricted processing. Enforce version checks, transactions, ordered events, or equivalent system controls.
 
-### Một phản hồi “đã nhận” không phải “đã xóa”
+### “Received” Is Not “Deleted”
 
-Tách ba bằng chứng:
+Separate three evidence tiers:
 
-1. **Delivery/ACK evidence:** Thông điệp tới đúng processor và đã được tiếp nhận.
-2. **Execution evidence:** Tác vụ cụ thể đã chạy, báo thành công/thất bại theo nơi lưu.
-3. **Verification evidence:** Hệ thống còn dữ liệu hay không, liệu có bản sao/nguồn tạo lại và các điểm mở đã được xử lý phù hợp.
+1. **Delivery/ACK evidence:** Message reached the right processor and was accepted.
+2. **Execution evidence:** Specific jobs ran, reporting success/failure per store.
+3. **Verification evidence:** Target stores confirm absence/update, copy/source regeneration checks passed, and open items resolved.
 
-## 12. Điều phối bằng workflow: giả mã kỹ thuật
+## 12. Workflow Orchestration: Technical Pseudocode
 
-Đoạn code giả lập sau nhấn mạnh **quyền quyết định, phạm vi, idempotency và phân biệt kết quả thực thi với kết quả xác minh**; không phải mã production.
+This mock code highlights **decision authorization, scoping, idempotency, and separating dispatch from verified completion**; it is not production code.
 
 ~~~typescript
 type RightsAction =
@@ -438,7 +438,7 @@ async function dispatchApprovedInstruction(item: VendorInstruction) {
     return { status: "ESCALATE_VENDOR_SCOPE" };
   }
 
-  // Chặn gửi nhầm tenant/subject, giữ idempotency khi retry.
+  // Block wrong-tenant/subject dispatch; keep retries idempotent.
   const existing = await findInstruction(item.instructionId);
   if (existing && existing.policyVersion > item.policyVersion) {
     return { status: "STALE_INSTRUCTION_REJECTED" };
@@ -455,326 +455,326 @@ async function dispatchApprovedInstruction(item: VendorInstruction) {
     status: response.status
   });
 
-  // Không coi accepted hoặc HTTP 200 là đã hoàn thành quyền.
+  // Never equate accepted or HTTP 200 with rights completion.
   return { status: "AWAITING_EXECUTION_AND_VERIFICATION" };
 }
 ~~~
 
-**Không chạy mã minh họa trực tiếp:** Chưa có cơ chế xác thực hai phía, mapping chủ thể, phân quyền theo tenant, chống replay, hệ thống retry/outbox, chứng cứ chữ ký, kiểm soát phiên bản callback, logic ngoại lệ pháp lý hay quản lý dữ liệu nhạy cảm. Một hệ thống thực phải được Security, Privacy/Legal và Engineering review trước khi sử dụng.
+**Do not run directly:** Lacks mutual auth, subject mapping, tenant authorization, replay protection, transactional outbox/retries, cryptographic evidence, callback versioning, statutory exception logic, and sensitive-data protections. Live code requires Security, Privacy/Legal, and Engineering review.
 
-### Event-driven hay API đồng bộ?
+### Event-Driven vs. Synchronous APIs
 
-**API đồng bộ** có thể hợp với thao tác nhỏ có kết quả tức thời, nhưng không thay yêu cầu kiểm tra bản sao và hệ thống phụ. **Event-driven workflow** phù hợp chuỗi tác vụ dài và nhiều bên, nhưng cần correlation ID, trạng thái, idempotency, retry, dead-letter và cơ chế xác nhận không xử lý trùng ngoài phạm vi.
+**Synchronous APIs** fit small immediate operations, yet cannot replace checking copies and downstream systems. **Event-driven workflows** fit long multi-party chains, demanding correlation IDs, state tracking, idempotency, retries, dead-letter queues, and duplicate/scope protections.
 
-Không đưa dữ liệu cá nhân thô vào message queue chỉ vì tiện theo dõi; tham chiếu có kiểm soát thường phù hợp hơn khi có hệ thống tra cứu an toàn.
+Never push raw personal data into message queues merely for convenience; use permissioned lookup references wherever secure lookup exists.
 
-## 13. Bên xử lý phụ: trách nhiệm không dừng ở vendor cấp một
+## 13. Subprocessors: Accountability Does Not Stop at Tier-1 Vendors
 
-Giả sử công ty dùng nhà cung cấp gửi email **A**; A sử dụng dịch vụ lưu trữ **B** và dịch vụ phân tích gửi thư **C**. Yêu cầu xóa contact ở A **chưa chắc** đồng nghĩa B và C đã xử lý các bản sao liên quan.
+Suppose a company uses email vendor **A**; A uses storage service **B** and delivery analytics **C**. Erasing a contact at A **does not guarantee** B and C handled their copies.
 
 ~~~mermaid
 flowchart LR
-    U["Chủ thể dữ liệu"] --> C["Controller / DSAR team"]
+    U["Data subject"] --> C["Controller / DSAR team"]
     C --> A["Processor A:<br/>Email platform"]
     A --> B["Subprocessor B:<br/>Storage"]
     A --> D["Subprocessor C:<br/>Delivery analytics"]
     B --> A
     D --> A
-    A --> R["Bằng chứng +<br/>ngoại lệ + trạng thái"]
+    A --> R["Evidence +<br/>exceptions + statuses"]
     R --> C
     C --> U
 ~~~
 
-### Những điều phải ghi trong chain
+### Chain Requirements to Document
 
-- **Ai được phép thuê subprocessor:** cơ chế chấp thuận/thông báo theo luật và DPA.
-- **Đối tượng và dữ liệu nào đi tiếp:** field set, purpose, nơi lưu và thời hạn.
-- **Đầu mối chuyển instruction:** controller chỉ dẫn A, A có nghĩa vụ phối hợp B/C trong phạm vi hợp đồng; không phát lệnh tùy tiện tới một bên chưa có quan hệ/thẩm quyền.
-- **Cách nhận bằng chứng:** A tổng hợp theo từng nơi, nêu kết quả, giới hạn và ngoại lệ; controller có quyền kiểm tra theo thỏa thuận/quy định áp dụng.
-- **Khi subprocessor thay đổi:** cập nhật bản đồ luồng, phạm vi quyền, nơi dữ liệu còn lưu và tài liệu minh bạch nếu cần.
+- **Subprocessor authorization:** consent/notice mechanisms under law and DPA.
+- **Scope and fields flowing downstream:** field set, purpose, storage region, retention.
+- **Instruction relay point:** controller instructs A, A coordinates B/C under contract; avoid issuing ad-hoc commands directly to parties lacking contractual/legal privity.
+- **Evidence collection:** A aggregates per-location outcomes, limits, and exceptions; controller retains audit rights under contract/law.
+- **Subprocessor changes:** update data-flow maps, rights scope, lingering locations, and transparency notices as needed.
 
-### Trường hợp processor sử dụng bên xử lý phụ không được duyệt
+### Unauthorized Subprocessor Usage
 
-Không xử lý bằng cách chỉ cập nhật danh sách vendor cho “khớp thực tế”. Cần xem xét **vi phạm quy trình/hợp đồng, rủi ro với chủ thể, dữ liệu đã chia sẻ và biện pháp ngăn/khắc phục**, cùng nghĩa vụ liên quan dưới luật áp dụng. Privacy/Legal, Security và Vendor Management phối hợp điều tra.
+Never fix an unapproved subprocessor merely by updating a vendor list to “match reality.” Evaluate **process/contract breach, subject risk, shared data, containment/remediation**, and statutory notification duties across Privacy/Legal, Security, and Vendor Management.
 
-## 14. Quyền truy cập: thu dữ liệu từ vendor để phản hồi chủ thể
+## 14. Access Rights: Retrieving Vendor Data to Reply to the Subject
 
-Một người yêu cầu xem dữ liệu của mình. Nhà cung cấp CRM có thể trả về contact, lịch sử giao tiếp, segment và dấu vết xử lý. Không thể tải toàn bộ database của tenant rồi gửi nguyên file cho người dùng.
+A person requests access to their data. A CRM vendor may return contacts, communication history, segments, and processing logs. You cannot dump the whole tenant database and send the raw file to the user.
 
-### Quy trình tiếp cận có kiểm soát
+### Controlled Retrieval Process
 
-1. Controller xác minh người yêu cầu và quyết định phạm vi quyền, điều kiện/ngoại lệ.
-2. Data team xác định cách mapping ID của người đó tại CRM.
-3. Processor chuẩn bị bản xuất giới hạn **đúng dataset và đúng người**, theo định dạng đã thỏa thuận.
-4. Áp dụng lọc, đối chiếu với dữ liệu của người khác, tài liệu bí mật và yêu cầu bảo mật trước khi trả.
-5. Controller tổng hợp dữ liệu từ nhiều nguồn và kiểm tra độ trùng, ngữ cảnh, tính chính xác.
-6. Trả kết quả qua kênh xác thực/an toàn phù hợp, ghi bằng chứng tối thiểu.
+1. Controller verifies requester and decides rights scope, conditions, and exceptions.
+2. Data team resolves the subject’s ID mapping inside the CRM.
+3. Processor prepares a scoped export **strictly for the dataset and person** in agreed format.
+4. Apply filtering and inspect against third-party data, secrets, and security rules before delivery.
+5. Controller consolidates across sources, checking duplicates, context, and accuracy.
+6. Deliver via authenticated/secure channel; store minimal evidence.
 
-### Kiểm tra chất lượng bản xuất
+### Export Quality Checks
 
-| Câu hỏi | Dấu hiệu lỗi |
+| Question | Error Indicator |
 | --- | --- |
-| Đúng chủ thể không? | File có data của contact khác cùng email cũ hoặc cùng thiết bị. |
-| Đủ phạm vi không? | Thiếu nhóm dữ liệu dẫn xuất mà controller đã đánh giá cần cung cấp. |
-| Có thông tin người khác không? | Ticket có tên/điện thoại người mua hoặc nhân viên ngoài phạm vi. |
-| Có dữ liệu bí mật không? | File chứa API key, token hoặc cấu hình hệ thống. |
-| Có thể mở và hiểu không? | Export chỉ là mã nội bộ không có mô tả đủ dùng. |
-| Có thể gửi an toàn không? | Link tải công khai không kiểm soát người nhận. |
+| Right subject? | File holds another contact sharing an old email or device. |
+| Complete scope? | Missing derived datasets the controller ruled disclosable. |
+| Any others’ info? | Ticket names buyers or staff outside scope. |
+| Any confidential data? | File exposes API keys, tokens, or system configs. |
+| Usable and understandable? | Export contains opaque internal codes lacking clear labels. |
+| Deliverable securely? | Public download link lacking recipient access control. |
 
-**Bên xử lý trả dữ liệu để controller review không đồng nghĩa vendor tự phản hồi tất cả chủ thể**. Quy trình phân vai phải được quyết định trong DPA và theo luật áp dụng.
+**A processor returning data for controller review does not mean the vendor replies to subjects directly.** Role allocation must be defined in the DPA and governing law.
 
-## 15. Quyền sửa: thay đổi phải bền vững xuyên nguồn và bản sao
+## 15. Rectification: Making Fixes Stick Across Sources and Copies
 
-Ví dụ khách đổi số điện thoại ở ứng dụng. Processor vận hành CRM và processor gửi SMS vẫn có số cũ. Nếu một job đồng bộ ngày mai lấy dữ liệu từ kho cũ, giá trị sai sẽ quay lại.
+Suppose a customer updates their phone number in the app. The CRM processor and SMS processor still hold the old number. If tomorrow’s batch sync pulls from an older store, the wrong number returns.
 
-### Điều cần xác định
+### What to Determine
 
-- **Nguồn sự thật (source of truth)** cho thuộc tính; ai có quyền sửa.
-- **Hướng đồng bộ:** A → B → C, batch hay thời gian thực, thứ tự và xung đột.
-- **Phiên bản dữ liệu và timestamp:** cập nhật mới không bị event cũ ghi đè.
-- **Những nơi đã xuất dữ liệu:** có cần cập nhật, hạn chế hoặc thông tin cho bên nhận theo điều kiện áp dụng không?
-- **Lịch sử thay đổi:** những dữ liệu cần giữ vì nghĩa vụ hoặc kiểm toán không bị chỉnh sai; phải có quyết định về cách ghi bổ sung phù hợp.
-- **Bằng chứng xác minh:** đọc lại kho nguồn, CRM, công cụ gửi SMS và kiểm thử job ban đêm.
+- **Source of truth** per attribute and who holds edit authority.
+- **Sync direction:** A → B → C, batch vs. real-time, ordering, and conflict handling.
+- **Data versions and timestamps:** newer updates must never be overwritten by older events.
+- **Downstream exports:** must recipients be updated, restricted, or notified under applicable rules?
+- **Change history:** records requiring retention for statutory or audit purposes must not be silently falsified; determine proper addendum/amendment logging.
+- **Verification proof:** re-read source store, CRM, SMS vendor, and verify overnight jobs.
 
-**Sửa nội dung một email/ticket chứa thông tin nhiều người** cần rà soát quyền của từng chủ thể; không tự sửa tài liệu pháp lý gốc khi cơ chế phù hợp là lập bản bổ sung/chỉnh lý theo quy định.
+**Editing an email/ticket mentioning multiple people** requires reviewing each subject’s rights; never alter original legal records where an addendum/annotation is the proper mechanism.
 
-## 16. Quyền xóa, retention và bản sao lưu tại processor
+## 16. Erasure, Retention, and Backups at Processors
 
-Trong yêu cầu xóa, controller có thể phải gửi instruction tới một hoặc nhiều processor để xóa đúng dữ liệu. Nhưng **xóa tại vendor không nhất thiết là một API call có hiệu lực lập tức với mọi bản sao**.
+For deletion requests, controllers may instruct one or more processors to erase eligible data. Yet **deletion at a vendor is rarely one API call taking instant effect across all copies**.
 
-### Ma trận vị trí cần kiểm tra
+### Locations to Check
 
-| Nơi dữ liệu | Ví dụ | Bằng chứng cần lấy từ processor |
+| Data Location | Example | Evidence Needed from Processor |
 | --- | --- | --- |
-| Kho chính | Contact row, user profile | Xóa đã thực thi và có xác nhận đối chiếu |
-| Replica/cache | Bản sao phục vụ truy vấn, cache gửi thư | Invalidation/replication status; kiểm tra tránh trả giá trị cũ |
-| Search index | Chỉ mục tra cứu contact | Đã reindex hoặc xóa ID đúng phạm vi |
-| Event/queue | Email job chưa gửi, dead-letter | Chặn hoạt động không còn được phép, tránh tái tạo |
-| File export | CSV, dữ liệu tạm từ chiến dịch | Truy vết nơi lưu, owner, phạm vi xóa hoặc xử lý phù hợp |
-| Analytics/derived data | Segment, thống kê cấp người | Xác định khả năng liên kết với cá nhân và phương án xử lý |
-| Logs | Sự kiện chứa email hoặc metadata khác | Cần retention, giới hạn truy cập và điều kiện xử lý thích hợp |
-| Backup/snapshot | Bản sao phục hồi | Chính sách vòng quay, kiểm soát restore, bảo vệ, cách tránh tái kích hoạt |
-| Subprocessor | Storage/analytics bên thứ hai | Xác nhận phạm vi và kết quả qua chuỗi trách nhiệm |
+| Primary store | Contact row, user profile | Deletion executed and reconciled |
+| Replicas/caches | Query replicas, mail-send caches | Invalidation/replication status; stale read checks |
+| Search index | Contact lookup index | Reindexed or ID removed within scope |
+| Events/queues | Queued mail jobs, dead-letter | Blocked barred activities; no regeneration |
+| File exports | CSVs, campaign temp data | Location, owner, deletion/handling scope |
+| Analytics/derived | Segments, user-level stats | Linkability check and handling plan |
+| Logs | Events with emails or metadata | Appropriate retention, access restriction, handling conditions |
+| Backups/snapshots | Recovery copies | Rotation policy, restore controls, protection against reactivation |
+| Subprocessors | Downstream storage/analytics | Scope confirmation and results through contract chain |
 
-### Backup không hỗ trợ xóa từng hàng
+### Backups Do Not Support Row-by-Row Deletion
 
-Vendor cần giải thích **cách lưu, thời hạn, quyền truy cập, liệu dữ liệu có được dùng ngoài khôi phục hay không, và điều gì xảy ra khi restore**. Một phương án có thể dùng deletion ledger tối thiểu để áp dụng lại quyết định xóa/hạn chế trước khi đưa dữ liệu phục hồi vào xử lý mới. Điều này không tự chứng minh mọi yêu cầu đáp ứng luật; Legal/Privacy phải đánh giá theo chế độ áp dụng.
+Vendors must explain **storage method, retention, access limits, whether backups are used outside disaster recovery, and what occurs on restore**. One pattern uses a minimal deletion ledger reapplying deletions/restrictions before restored data serves new processing. This alone does not guarantee compliance everywhere; Legal/Privacy must assess against governing law.
 
-### Nghĩa vụ giữ độc lập của vendor
+### Independent Retention Duties of Vendors
 
-Nếu processor hoặc một bên nhận có nghĩa vụ pháp lý riêng đối với dữ liệu nhất định, cần xem **vai trò pháp lý của hoạt động lưu đó**, điều khoản, dữ liệu tối thiểu và giới hạn sử dụng. Không để một lời giải thích “chúng tôi cần giữ vì compliance” chung chung làm cơ sở từ chối toàn bộ instruction.
+If a processor or recipient holds independent statutory retention duties for specific records, verify the **legal role of that retention**, exact clauses, minimal fields, and usage restrictions. Never let a vague “we keep everything for compliance” block an entire instruction.
 
-## 17. Hạn chế xử lý, phản đối và rút lại đồng ý ở hệ thống bên ngoài
+## 17. Restriction, Objection, and Consent Withdrawal Across External Systems
 
-Không phải yêu cầu nào cũng là lệnh xóa.
+Not every request is a deletion order.
 
-### 17.1. Hạn chế xử lý
+### 17.1. Restriction of Processing
 
-Có thể cần chặn một số hoạt động trong khi dữ liệu vẫn còn vì căn cứ được xác minh. Ví dụ một contact không được dùng cho quảng cáo nhưng thông tin giao dịch cần tiếp tục tồn tại trong phạm vi hợp lệ. Processor có thể cần **status theo purpose**, chính sách API và kiểm tra consumer; một thuộc tính “is_deleted=false” không đủ thể hiện phạm vi.
+Certain activities may need blocking while underlying records remain under verified grounds—for instance, barring a contact from ads while keeping valid transaction details. Processors may need **per-purpose statuses**, API enforcement, and consumer checks; a single `is_deleted=false` flag cannot capture this scope.
 
-### 17.2. Phản đối xử lý
+### 17.2. Objection to Processing
 
-Quyền và hệ quả phụ thuộc cơ sở xử lý và tình huống. Khi controller kết luận cần dừng một mục đích, chỉ dẫn phải thể hiện **đúng hoạt động bị dừng**; không để vendor tự chuyển cùng hoạt động sang một căn cứ khác để tiếp tục.
+Rights and consequences vary by legal basis and context. Once the controller determines a purpose must halt, instructions must target **the exact stopped activity**—never allowing a vendor to switch the same activity to another basis to keep running it.
 
-### 17.3. Rút lại đồng ý
+### 17.3. Consent Withdrawal
 
-Nếu một hoạt động dựa trên consent, sự kiện withdrawal cần tới những nơi có thể tiếp tục chạy SDK, gửi thư, tạo segment, chấm điểm hoặc chia sẻ. Một hệ thống ghi “WITHDRAWN” tại controller không có nghĩa vendor đã cập nhật. Cần:
+For consent-based activities, withdrawal events must reach every component capable of firing SDKs, sending emails, building segments, scoring, or sharing. Recording `WITHDRAWN` inside the controller does not update vendors automatically:
 
-1. Tăng version hoặc ghi event có thứ tự.
-2. Chặn tác vụ mới ở nơi thực thi.
-3. Gửi yêu cầu cập nhật phạm vi tới processor và subprocessor liên quan.
-4. Xác minh trạng thái bên nhận, xử lý retry và lỗi.
-5. Rà soát dữ liệu đã xử lý trước đó, retention và quyền xóa khi điều kiện áp dụng.
+1. Increment version or emit ordered withdrawal events.
+2. Block new execution at enforcement points.
+3. Send scoped update instructions to relevant processors and subprocessors.
+4. Verify recipient states, handling retries and errors.
+5. Review previously collected data, retention, and deletion rights where conditions apply.
 
-**Rút lại đồng ý không tự động xóa mọi dữ liệu còn có cơ sở hợp lệ khác**, nhưng cũng không cho phép tiếp tục dùng dữ liệu cho mục đích đã bị rút lại.
+**Withdrawing consent does not automatically erase data backed by separate valid bases**, yet forbids continuing processing for the withdrawn purpose.
 
-## 18. Người không có tài khoản, dữ liệu nhiều người và yêu cầu đại diện
+## 18. Non-Account Users, Multi-Person Records, and Representatives
 
-### 18.1. Người nhận hàng không có tài khoản
+### 18.1. Delivery Recipients Without Accounts
 
-Một người nhận được đơn hàng từ người mua khác. Dữ liệu số điện thoại của họ nằm ở CRM, nền tảng giao vận và hệ thống thông báo. Họ liên hệ yêu cầu xóa số điện thoại sau khi giao.
+A gift recipient receives a parcel ordered by someone else. Their phone number sits in CRM, courier, and notification systems. They request deleting their number post-delivery.
 
-Không được từ chối chỉ vì họ không có tài khoản người mua. Controller phải xác minh **liên hệ giữa người yêu cầu với dữ liệu** bằng cách tương xứng, đánh giá dữ liệu phải giữ và phân biệt các mục đích. Vendor có thể định vị bằng **order recipient reference** do controller cung cấp sau xác minh, tránh gửi nguyên dữ liệu đơn hàng có thông tin người mua.
+Never refuse simply because they lack a buyer account. The controller must verify the **link between requester and data** proportionately, assess retained records, and separate purposes. Vendors can locate records via a controller-provided **order recipient reference** post-verification instead of sharing the full order exposing buyer details.
 
-### 18.2. Một ticket có dữ liệu của nhiều người
+### 18.2. Tickets Holding Multiple People’s Data
 
-Người mua, người nhận và nhân viên hỗ trợ có thể cùng xuất hiện trong ticket. Khi một người yêu cầu truy cập/xóa/sửa, processor không nên đơn giản xuất hoặc xóa toàn bộ ticket. Cần xác định **phần liên quan, quyền và ngoại lệ**; có thể che thông tin, tách nội dung hoặc áp dụng biện pháp khác theo quyết định hợp lệ.
+Buyer, recipient, and support agents can all appear in one ticket. On an access/erasure/rectification request, processors must not blindly dump or wipe the entire ticket. Identify **relevant portions, rights, and exceptions**, applying redaction, splitting, or other measures per valid decision.
 
-### 18.3. Người đại diện và dữ liệu trẻ em
+### 18.3. Representatives and Children’s Data
 
-Trước khi thực hiện yêu cầu từ phụ huynh/người giám hộ, cần xác minh thẩm quyền và phạm vi theo luật áp dụng. Processor không tự kết luận người có quyền quản lý tài khoản là người có quyền xem/xóa mọi dữ liệu của chủ thể khác. Tài liệu xác minh đại diện là dữ liệu có thể nhạy cảm; chỉ chia sẻ mức tối thiểu cần thiết.
+Before executing parent/guardian requests, verify authority and scope under applicable law. Processors must never assume account-management permissions grant access/deletion across another person’s records. Representative proof is sensitive data; share only minimally needed details.
 
-### 18.4. Nhầm danh tính khi mapping
+### 18.4. Identity Collisions During Mapping
 
-Email có thể thay đổi, được tái sử dụng hoặc trùng trong các hệ thống khác nhau. Một contact ID có thể liên kết nhiều địa chỉ; một tài khoản gia đình có nhiều chủ thể. Mapping thiếu kiểm soát có thể dẫn đến **xóa hoặc xuất dữ liệu nhầm người**. Với thao tác không thể đảo ngược hoặc phạm vi lớn, áp dụng kiểm tra bổ sung, dry-run và sự phê duyệt phù hợp rủi ro.
+Emails change, get recycled, or overlap across systems. One contact ID may link multiple addresses; a family account may span multiple individuals. Uncontrolled mapping risks **erasing or exporting the wrong person’s data**. For irreversible or broad operations, enforce extra checks, dry-runs, and risk-matched approvals.
 
-## 19. Tình huống xuyên suốt: yêu cầu xóa dữ liệu marketing tại sàn bán hàng
+## 19. End-to-End Scenario: Marketing Deletion at an E-Commerce Marketplace
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Sàn thương mại điện tử có:
+An e-commerce marketplace operates:
 
-- **CRM nội bộ:** lưu hồ sơ marketing, lựa chọn liên lạc.
-- **Processor A — nhà cung cấp email:** lưu contact list và lịch sử chiến dịch trong phạm vi dịch vụ.
-- **Processor B — nền tảng phân tích:** nhận sự kiện truy cập, tạo segment nếu được phép.
-- **Subprocessor A1:** lưu thông tin giao nhận email cho A.
-- **Đối tác vận chuyển C:** có thể có vai trò và nghĩa vụ độc lập theo hoạt động, cần xác minh.
-- **Kho chứng từ:** lưu thông tin thuộc nghĩa vụ được đánh giá riêng.
+- **Internal CRM:** stores marketing profiles and contact preferences.
+- **Processor A — email provider:** holds contact lists and campaign logs within service scope.
+- **Processor B — analytics platform:** ingests browsing events and builds segments where permitted.
+- **Subprocessor A1:** stores email delivery telemetry for A.
+- **Courier partner C:** may hold independent roles and duties by activity, requiring verification.
+- **Invoice archive:** stores records under separately assessed obligations.
 
-Khách hàng Lan yêu cầu: “Dừng sử dụng thông tin của tôi để quảng cáo và xóa các hồ sơ tiếp thị không còn cần thiết”. Lan vẫn có một đơn hàng đang được vận chuyển.
+Customer Lan requests: “Stop using my information for advertising and delete marketing profiles no longer needed.” Lan still has an order in transit.
 
-### 19.2. Phân biệt mục đích
+### 19.2. Separating Purposes
 
-| Purpose | Xử lý đang diễn ra | Điều phải đánh giá |
+| Purpose | Active Processing | Must Evaluate |
 | --- | --- | --- |
-| P-AD | Gửi quảng cáo hoặc chia sẻ nhóm khách hàng | Điều kiện tiếp tục xử lý, lựa chọn của Lan, xóa/hạn chế, bên nhận |
-| P-NEWS | Gửi bản tin khuyến mại | Lựa chọn, suppression logic, danh sách ở email vendor |
-| P-ORDER | Thực hiện đơn hàng đang giao | Phạm vi dữ liệu cần thiết để giao dịch tiếp tục hợp lệ |
-| P-INVOICE | Lập/lưu chứng từ khi có nghĩa vụ | Nguồn luật, dữ liệu phải lưu, thời hạn và quyền |
-| P-SECURITY | Chống lạm dụng/xác thực theo điều kiện áp dụng | Dữ liệu log nào thực sự cần và retention |
+| P-AD | Targeted ads or audience sharing | Conditions to continue, Lan’s choices, deletion/restriction, recipients |
+| P-NEWS | Promotional newsletters | Preferences, suppression logic, lists at email vendor |
+| P-ORDER | Fulfilling order currently in transit | Data scope strictly needed to complete valid transaction |
+| P-INVOICE | Issuing/retaining statutory records if required | Legal source, required fields, retention, rights |
+| P-SECURITY | Anti-abuse/auth under applicable conditions | Actually needed log data and retention |
 
-Một lệnh “erase all user data” tới tất cả vendor có thể làm ảnh hưởng đơn hàng và nghĩa vụ hợp lệ; ngược lại một lệnh “unsubscribe” tại frontend **không đủ** nếu bộ phận quảng cáo vẫn dùng segment cũ.
+Sending a blanket “erase all user data” command to every vendor disrupts live deliveries and valid duties; conversely, clicking “unsubscribe” on the frontend **fails** if ad teams reuse legacy segments.
 
-### 19.3. Bản đồ trao đổi
+### 19.3. Interaction Diagram
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Lan / chủ thể
+    participant U as Lan / subject
     participant C as Controller / Privacy
     participant A as Email processor A
     participant A1 as Subprocessor A1
     participant B as Analytics processor B
-    U->>C: Yêu cầu dừng và xóa marketing
-    C->>C: Xác minh, tách P-AD/P-NEWS khỏi P-ORDER
-    C->>A: ERASURE/RESTRICTION theo contact và purpose
-    C->>B: Dừng xử lý P-AD + dữ liệu liên quan
-    A->>A1: Chuyển instruction trong phạm vi hợp lệ
-    A1-->>A: Kết quả và ngoại lệ
-    A-->>C: ACK rồi EXECUTED/VERIFIED
-    B-->>C: Kết quả ở segment, event, downstream
-    C->>C: Kiểm tra job cũ, dữ liệu dẫn xuất và quyền
-    C-->>U: Phản hồi phần đã xử lý và phần giữ hợp lệ
+    U->>C: Request stop & delete marketing
+    C->>C: Verify, separate P-AD/P-NEWS from P-ORDER
+    C->>A: ERASURE/RESTRICTION per contact & purpose
+    C->>B: Halt P-AD processing + related data
+    A->>A1: Relay in-scope instruction
+    A1-->>A: Outcomes and exceptions
+    A-->>C: ACK then EXECUTED/VERIFIED
+    B-->>C: Outcomes across segments, events, downstream
+    C->>C: Check queued jobs, derived data & rights
+    C-->>U: Reply on completed scope & valid retained scope
 ~~~
 
-### 19.4. Một bảng quyết định minh họa
+### 19.4. Illustrative Decision Table
 
-| Dataset / bên giữ | Hướng xử lý cho yêu cầu của Lan | Cần xác minh |
+| Dataset / Holder | Handling for Lan’s Request | Must Verify |
 | --- | --- | --- |
-| CRM marketing nội bộ | Hạn chế/xóa phần không còn được phép theo quyết định | Dữ liệu khác mục đích và trạng thái quyền |
-| Email contacts tại A | Chỉ dẫn về suppression/xóa tương ứng; phân biệt danh sách cần để không gửi nhầm | Cách vendor duy trì danh sách chặn có phạm vi và retention phù hợp |
-| Segment quảng cáo tại B | Dừng tạo/sử dụng, xử lý segment đã có theo điều kiện áp dụng | Event ở kho phụ, đối tác và dữ liệu dẫn xuất |
-| Subprocessor A1 | A điều phối và cung cấp bằng chứng về phạm vi dữ liệu liên quan | Bản sao, retention và trạng thái xóa |
-| Đơn hàng đang giao và C | Không tự hủy giao dịch hoặc xóa địa chỉ chỉ vì yêu cầu dừng quảng cáo | Nghĩa vụ và dữ liệu cần cho giao hàng |
-| Chứng từ | Có thể giữ phần thuộc nghĩa vụ hợp lệ, truy cập hạn chế | Điều khoản, thời hạn, mục đích và hệ thống |
-| Queue marketing | Hủy job không còn được phép; kiểm tra consumer | Job gửi mail đã enqueue trước yêu cầu |
+| Internal marketing CRM | Restrict/erase no longer permitted parts per decision | Cross-purpose data and rights state |
+| Email contacts at A | Instruct suppression/deletion accordingly; preserve blocklist strictly to avoid re-sending | How vendor scopes and retains suppression lists |
+| Ad segments at B | Stop creation/use; handle existing segments per applicable rules | Sub-store events, partners, derived outputs |
+| Subprocessor A1 | A coordinates and supplies evidence across relevant scope | Copies, retention, deletion status |
+| In-transit order & C | Never cancel active order or erase shipping address just for marketing opt-out | Fulfillment duties and required delivery data |
+| Invoices | Retain validly obligated subset under restricted access | Clauses, periods, purposes, systems |
+| Marketing queue | Cancel disallowed jobs; inspect consumers | Pre-request enqueued email jobs |
 
-### 19.5. Thất bại cần phát hiện
+### 19.5. Failures to Catch
 
-- A trả HTTP 202 nhưng chưa có kết quả xử lý, controller lại báo “đã xóa”.
-- B xóa segment hiện tại nhưng job hằng đêm tạo lại từ event cũ.
-- Subprocessor A1 giữ bản sao lâu hơn dự kiến và A không có thông tin.
-- Email contact đã xóa nhưng suppression bị thiết kế sai, khiến người dùng được nhập lại và gửi bản tin.
-- Đối tác vận chuyển bị gửi lệnh xóa toàn bộ địa chỉ trong khi đơn chưa hoàn tất.
-- Case thiếu deadline và không có owner khi vendor ngừng phản hồi.
+- A returns HTTP 202 with no execution result, yet controller replies “deleted.”
+- B deletes current segments, then a nightly job rebuilds them from old events.
+- Subprocessor A1 retains copies longer than stated and A has no visibility.
+- Contact is deleted while poorly designed suppression lets the user get re-imported and emailed.
+- Courier receives a full address wipe while the shipment is still out for delivery.
+- Case lacks deadlines and owners when a vendor stops replying.
 
-### 19.6. Tiêu chí hoàn thành
+### 19.6. Completion Criteria
 
-Controller có thể chứng minh đã đánh giá đúng yêu cầu, gửi instruction đúng phạm vi, chặn các hoạt động marketing không còn được phép, kiểm tra kết quả từng bên nhận, giải quyết ngoại lệ hợp lệ và phản hồi rõ ràng. Không coi việc có một số ticket thành công là đủ cho toàn bộ chuỗi dữ liệu.
+The controller can prove accurate request assessment, properly scoped instructions, cessation of disallowed marketing, verified outcomes per recipient, resolution of valid exceptions, and truthful communication. Never treat a few green tickets as sufficient across the whole chain.
 
-## 20. Tình huống thứ hai: học viên yêu cầu dữ liệu tại nhà cung cấp EdTech
+## 20. Second Scenario: EdTech Learner Requesting Vendor-Held Data
 
-Một nền tảng học trực tuyến thuê processor lưu video bài luyện nói và subprocessor phân tích âm thanh. Học viên yêu cầu truy cập và xóa bản ghi giọng nói. Một số bản ghi còn nằm trong dự án thử nghiệm mô hình gợi ý.
+An online learning platform uses a processor to store speaking-practice videos and a subprocessor for audio analysis. A learner requests access and deletion of voice recordings. Some recordings sit in an experimental recommendation model project.
 
-### Các câu hỏi phải giải quyết
+### Questions to Resolve
 
-1. Nền tảng và đối tác giữ vai trò gì đối với **lưu video**, **phân tích âm thanh** và **huấn luyện mô hình**? Vai trò có giống nhau cho cả ba hoạt động không?
-2. Yêu cầu đến từ học viên, phụ huynh hay người đại diện? Cần xác minh gì theo bối cảnh?
-3. Video có chứa tiếng nói hoặc hình ảnh của người khác không?
-4. Những phiên bản/bản sao nào ở hệ thống lưu trữ, CDN, feature store và subprocessor?
-5. Việc dùng dữ liệu cho huấn luyện mô hình có được đánh giá như mục đích riêng không?
-6. Nếu processor chỉ xóa file gốc, embeddings và output dẫn xuất có còn liên quan đến học viên không?
-7. Có điều kiện lưu giữ riêng hoặc ngoại lệ hợp lệ nào không?
-8. Bằng chứng nào chứng minh hoạt động đã dừng hoặc dữ liệu đã được xử lý theo quyết định?
+1. What roles do the platform and partners hold for **video storage**, **audio analysis**, and **model training**? Are roles identical across all three?
+2. Did the request come from the learner, a parent, or a representative? What verification fits the context?
+3. Do videos capture voices or faces of other individuals?
+4. Which versions/copies exist across storage, CDN, feature stores, and subprocessors?
+5. Must model training be evaluated as a distinct processing purpose?
+6. If the processor deletes only the raw audio file, do embeddings and derived outputs still relate to the learner?
+7. Do special retention conditions or valid exceptions apply?
+8. What evidence proves processing stopped or data was handled as decided?
 
-**Hướng triển khai:** Data mapping theo source → processor → subprocessor → derived output; tách quyền đối với dữ liệu học tập khỏi mục đích mô hình; Legal/Privacy đánh giá điều kiện và ngoại lệ; processor hỗ trợ theo chỉ dẫn đúng phạm vi. Không tự kết luận việc xóa file âm thanh khiến mô hình đã được huấn luyện “quên hoàn toàn” dữ liệu.
+**Implementation direction:** Map source → processor → subprocessor → derived outputs; separate learning-record rights from model-training purposes; Legal/Privacy assesses conditions and exceptions; processors act strictly on scoped instructions. Never assume deleting an audio file makes a trained model “completely forget” the data.
 
-## 21. Xử lý lỗi, tranh chấp và sự cố
+## 21. Handling Errors, Disputes, and Incidents
 
-### 21.1. Vendor nói “không tìm thấy dữ liệu”
+### 21.1. Vendor Claims “No Data Found”
 
-Có thể đúng vì không có dữ liệu, nhưng cũng có thể do locator sai, dữ liệu ở subprocessor, dữ liệu đã dẫn xuất, hoặc vendor tìm sai tenant. Controller cần so data flow và bằng chứng đã chuyển dữ liệu; yêu cầu vendor kiểm tra bằng ID tương quan khác đã được cho phép. **Không tự ghi “không có dữ liệu” chỉ từ một lookup thất bại**.
+May be true—or caused by wrong locators, data sitting at a subprocessor, derived data, or wrong-tenant lookup. Cross-check data flows and transfer logs; ask the vendor to check approved correlation IDs. **Never log “no data” from a single failed lookup.**
 
-### 21.2. Vendor viện dẫn nghĩa vụ giữ dữ liệu
+### 21.2. Vendor Cites Retention Obligations
 
-Yêu cầu văn bản và vai trò áp dụng, loại dữ liệu, mục đích, thời hạn và giới hạn truy cập. Legal/Privacy xem liệu bên đó là processor đang giữ theo chỉ dẫn, controller riêng cho hoạt động khác hay có căn cứ giữ hợp lệ. Không tự bắt vendor xóa chứng từ có nghĩa vụ độc lập; cũng không để họ dùng câu “compliance” để giữ toàn bộ dữ liệu marketing.
+Request exact statutory basis and applicable role, data classes, purpose, retention period, and access limits. Legal/Privacy evaluates whether the vendor holds as processor under instructions, independent controller for a separate activity, or under valid retention grounds. Never force vendors to wipe independently mandated tax records; equally, never let vague “compliance” claims justify keeping all marketing data.
 
-### 21.3. API vendor lỗi kéo dài
+### 21.3. Prolonged Vendor API Outage
 
-Chuyển sang kênh support được phê duyệt, kích hoạt escalation, ghi trạng thái PARTIALLY_COMPLETED và thời hạn; cân nhắc chặn luồng dữ liệu mới tới vendor nếu phù hợp rủi ro. Không gửi dữ liệu cá nhân sang email riêng của nhân viên vendor để “làm nhanh” nếu kênh đó chưa được phê duyệt.
+Switch to approved support channels, trigger escalation, set status `PARTIALLY_COMPLETED` with deadlines, and consider halting new data feeds if risk warrants. Never email personal data to a vendor employee’s personal inbox “to move faster” through unapproved channels.
 
-### 21.4. Dữ liệu đã xử lý ngoài phạm vi
+### 21.4. Out-of-Scope Processing Discovered
 
-Nếu phát hiện processor dùng dữ liệu sai mục đích hoặc gửi cho bên không được phê duyệt, đây không còn chỉ là yêu cầu quyền thông thường. Cần cân nhắc **quy trình điều tra/sự cố, giới hạn luồng, đánh giá tác động, nghĩa vụ thông báo và quyền cá nhân** theo chế độ áp dụng, với phối hợp Security và Legal/Privacy.
+If a processor uses data beyond permitted purposes or shares with unapproved parties, this ceases to be a routine rights request. Evaluate **incident investigation workflows, flow restrictions, impact assessments, breach notification duties, and individual rights** under applicable regimes with Security and Legal/Privacy.
 
-### 21.5. Yêu cầu có dấu hiệu xóa nhầm/chống điều tra
+### 21.5. Suspected Accidental Deletion or Investigation Tampering
 
-Kẻ tấn công có thể giả chủ tài khoản yêu cầu xóa log; nhân viên có thể gửi instruction ngoài thẩm quyền. Phải xác minh và phân quyền tương xứng, có cơ chế review hoạt động không thể đảo ngược. Không mặc định từ chối mọi yêu cầu xóa vì lý do an ninh không được cụ thể hóa.
+Attackers may impersonate account owners to wipe logs; staff may issue unauthorized instructions. Enforce proportionate verification, least-privilege approvals, and review gates on irreversible actions. Never blanket-deny deletion requests citing unspecified “security reasons.”
 
-## 22. Kiểm thử tích hợp và kiểm soát hợp đồng
+## 22. Integration Testing and Contractual Controls
 
-| Test | Dữ liệu/kịch bản thử | Kết quả cần chứng minh |
+| Test | Test Data / Scenario | Outcome to Verify |
 | --- | --- | --- |
-| Vendor nhận đúng tenant | Request cho tenant X, ID có thể trùng tenant Y | Chỉ tác động X; không tiết lộ/yêu cầu xử lý của Y |
-| Request không có chỉ dẫn hợp lệ | API gọi trực tiếp thiếu authorization | Vendor từ chối/chuyển xác minh, không xuất hay xóa |
-| Phạm vi mục đích hẹp | Yêu cầu xóa P-NEWS, giữ mục đích giao dịch hợp lệ | Không xóa hoặc cung cấp ngoài scope |
-| Một người có nhiều ID | Mã CRM khác mã email vendor | Mapping chính xác, không bỏ sót và không nhầm người |
-| Dữ liệu của nhiều chủ thể | Một ticket có khách và nhân viên | Không tiết lộ/xóa sai phần người khác |
-| Lệnh lặp | Gửi instruction cùng ID hai lần | Idempotent, không đảo/nhân đôi kết quả |
-| Lệnh cũ đến sau | Version 3 tới sau version 4 | Không khôi phục lựa chọn/xử lý trái trạng thái mới |
-| Vendor ACK nhưng chưa thực thi | Trả accepted/202 | Case không được đóng là VERIFIED |
-| Vendor xử lý một phần | Main DB xong, cache lỗi | PARTIAL; retry, owner và bằng chứng riêng |
-| Subprocessor không phản hồi | Processor đã chạy nhưng subprocessor pending | Không tuyên bố tất cả xong; escalation theo trách nhiệm |
-| Dữ liệu xuất sang bên thứ ba | Bên nhận có vai trò độc lập | Chuyển đúng quy trình pháp lý, không tự ra lệnh ngoài quyền |
-| Queue xử lý sau withdrawal | Message marketing chờ trong hàng đợi | Chặn side effect không còn được phép |
-| Backup restore | Khôi phục snapshot trước yêu cầu xóa | Không tái kích hoạt dữ liệu đã phải xử lý xóa |
-| Access export | Vendor gửi file có record khác người | Filter/redact, không đưa dữ liệu người khác cho chủ thể |
-| Deadline sát hạn | Vendor timeout và case chờ review | Escalation trước hạn, thông báo/gia hạn chỉ khi hợp lệ |
-| Kết thúc hợp đồng | Processor trả hoặc xóa dữ liệu theo thỏa thuận/luật | Biên bản, bản sao, subprocessor và bằng chứng phù hợp |
+| Vendor honors exact tenant | Request for tenant X where IDs overlap tenant Y | Impacts X only; never leaks/alters Y |
+| Instruction lacking authorization | Direct API call without valid approval | Vendor rejects/escalates; never exports or deletes |
+| Narrow purpose scope | Delete P-NEWS while preserving valid order purposes | No out-of-scope deletion or disclosure |
+| One person, multiple IDs | CRM ID differs from email-vendor ID | Accurate mapping; no misses or wrong merges |
+| Multi-subject data | Ticket holds customer and staff | No wrong disclosure or deletion of others |
+| Duplicate command | Same instruction ID sent twice | Idempotent; no flipped or doubled effects |
+| Stale command arrives late | Version 3 arrives after Version 4 | Never reverts newer restriction/state |
+| Vendor ACKs without executing | Returns accepted/202 | Case never marks `VERIFIED` |
+| Partial vendor execution | Main DB clears; cache fails | `PARTIAL`; retries, owner, separate evidence |
+| Unresponsive subprocessor | Processor ran; subprocessor pending | Never claims full done; escalates per duties |
+| Data exported to third party | Independent recipient role | Follows legal coordination; no invalid orders |
+| Queue runs post-withdrawal | Queued marketing message in queue | Disallowed side effect blocked |
+| Backup restore | Restore pre-deletion snapshot | Deleted data not reactivated into live processing |
+| Access export | Vendor file contains another user’s row | Filtered/redacted; never sent to subject |
+| Deadline near breach | Vendor times out while case awaits review | Escalates before deadline; extends only if valid |
+| Contract termination | Processor returns or deletes data per contract/law | Handover record, copies, subprocessors, valid proof |
 
-### Mức độ bằng chứng
+### Evidence Depth
 
-Tùy rủi ro, bằng chứng có thể gồm receipt có xác thực, per-dataset result, thống kê thực thi, kiểm tra truy vấn bằng tài khoản test, xác nhận subprocessor, log đối chiếu field contract, hồ sơ kiểm toán phù hợp. **Không đòi vendor gửi nguyên bản dữ liệu cá nhân đã xóa để “chứng minh trước khi xóa”** nếu có phương án minh chứng ít dữ liệu hơn.
+Matched to risk, evidence includes authenticated receipts, per-dataset statuses, execution counts, test-account verification queries, subprocessor confirmations, field-contract reconciliation logs, and audit records. **Never ask vendors to send back deleted raw personal data “to prove deletion”** when low-exposure verification suffices.
 
-### Thử nghiệm trước khi tích hợp chính thức
+### Pre-Production Testing
 
-Dùng dữ liệu giả lập, mô phỏng cả timeout, retry, duplicate, out-of-order, wrong tenant, wrong subject, partial failure, legal hold, vendor suspension và restore. Kiểm tra đường vận hành thật ngoài API: ai tiếp nhận escalation, ai có quyền yêu cầu lại, ai xác nhận cuối và thông tin sẽ gửi cho người dùng.
+Use synthetic data simulating timeouts, retries, duplicates, out-of-order events, wrong tenants, wrong subjects, partial failures, legal holds, vendor suspension, and restores. Test human ops beyond APIs: who catches escalations, who re-triggers, who signs off, and what reaches the user.
 
-## 23. Hợp đồng DPA và offboarding phải hỗ trợ quyền thực tế
+## 23. DPAs and Offboarding Must Support Real Rights Fulfillment
 
-Một hợp đồng xử lý dữ liệu có thể đề cập các nghĩa vụ rộng, nhưng vẫn thiếu **API, đầu mối, phạm vi hỗ trợ và bằng chứng** khiến quy trình quyền không khả thi. Khi xây/chỉnh DPA, cần trao đổi với Legal/Privacy và Procurement:
+A DPA may promise broad compliance while lacking **APIs, contacts, operational scope, and evidence** needed in practice. Review with Legal/Privacy and Procurement:
 
-| Nội dung | Câu hỏi thương lượng/kiểm tra |
+| Clause Area | Negotiation / Verification Questions |
 | --- | --- |
-| Chỉ dẫn có tài liệu | Ai được phép chỉ dẫn, kênh nào, phạm vi nào và khi nào processor phải báo mâu thuẫn? |
-| Hỗ trợ quyền chủ thể | Quyền nào được hỗ trợ, bằng kỹ thuật hay thủ công, có giới hạn và phí nào? |
-| Thời hạn và escalation | ACK, thực thi, xác minh, khẩn cấp, thứ tự ưu tiên, liên hệ thay thế |
-| Phân quyền | Chống yêu cầu giả, tách tenant, log và kiểm soát dữ liệu trong hồ sơ quyền |
-| Subprocessor | Điều kiện chấp thuận, ràng buộc tương đương, chuỗi trách nhiệm và báo cáo |
-| Xóa và trả dữ liệu | Format export, cơ chế xóa, bản sao, backup, thời hạn và chứng nhận phù hợp |
-| Quyền kiểm tra | Hồ sơ và khả năng audit/kiểm tra theo quy định và hợp đồng |
-| Dữ liệu dẫn xuất | Analytics, log, AI, feature store và phạm vi dùng riêng của processor |
-| Chấm dứt dịch vụ | Dữ liệu cần chuyển về, xóa, tạm giữ hợp lệ, subprocessor, bằng chứng cuối |
-| Thay đổi dịch vụ | Tích hợp, schema, bên nhận, vùng lưu, purpose mới, thông báo thay đổi |
+| Documented instructions | Who may instruct, via which channel, what scope, and when must processor flag conflicts? |
+| Rights assistance | Which rights are supported technically vs. manually, with what limits or fees? |
+| Turnaround & escalation | ACK, execution, verification, urgency, priority tiers, backup contacts |
+| Authorization | Preventing spoofed requests, tenant isolation, logs, protecting rights records |
+| Subprocessors | Approval terms, flow-down obligations, accountability chain, reporting |
+| Deletion & data return | Export formats, erasure scope across copies/backups, timelines, certifications |
+| Audit rights | Records and inspection rights under regulations and contracts |
+| Derived data | Analytics, logs, AI, feature stores, and vendor’s own usage boundaries |
+| Termination | Data return, deletion, valid holds, subprocessors, final evidence |
+| Service changes | Integrations, schemas, recipients, storage regions, new purposes, change notices |
 
-### Quy trình offboarding
+### Offboarding Workflow
 
-Khi thay vendor, không chỉ tắt API key. Cần xác định hoạt động còn diễn ra, dữ liệu cần chuyển để duy trì dịch vụ và quyền của cá nhân, dữ liệu cần xóa/trả theo luật và hợp đồng, dữ liệu đang giữ vì nghĩa vụ hợp lệ, các bản sao/subprocessor, bằng chứng và kênh liên hệ cho các yêu cầu còn mở.
+When leaving a vendor, do more than revoking API keys. Identify active processing, data needed to sustain service and subject rights, data requiring return/deletion per law and contract, validly retained data, copies/subprocessors, evidence, and contacts for open requests.
 
-Các ticket quyền chưa hoàn thành phải **được bàn giao có chủ sở hữu**; không để yêu cầu “mất” do đổi nhà cung cấp hoặc xóa tài khoản quản trị cũ.
+Open rights tickets must **transfer cleanly with assigned owners**; never lose requests because a vendor changed or admin accounts closed.
 
-## 24. Mẫu runbook cho DSAR vendor coordination
+## 24. Sample Runbook for DSAR Vendor Coordination
 
-Mẫu dưới đây dùng **metadata và định danh giả lập**, không được coi là mẫu pháp lý bắt buộc hay cấu hình đã được phê duyệt.
+This sample uses **mock metadata and identifiers**; never treat it as a mandatory legal template or approved configuration.
 
 ~~~yaml
 case_id: "DSAR-demo-024"
@@ -838,170 +838,170 @@ review_triggers:
   - "deadline_risk"
 ~~~
 
-### Diễn giải
+### Interpretation
 
-Mỗi vendor có một instruction riêng, dataset scope riêng và trạng thái riêng. Một vendor hoàn thành không khiến case tự hoàn thành. Trường **legal_deadline** cần được tính theo khung luật cụ thể, không dùng SLA nội bộ làm thay thế. **Evidence_ref** nên trỏ tới hồ sơ đã phân quyền, không chép nguyên nội dung của chủ thể vào YAML quản lý chung.
+Each vendor carries its own instruction, dataset scope, and status. One vendor completing does not mark the case complete. `legal_deadline` must come from the governing statutory framework rather than internal SLAs. `evidence_ref` points to permissioned records rather than copying subject contents into general YAML files.
 
-## 25. Chỉ số đo chất lượng phối hợp
+## 25. Coordination Quality Metrics
 
-| Chỉ số | Ý nghĩa | Hạn chế |
+| Metric | Meaning | Limitation |
 | --- | --- | --- |
-| Tỷ lệ processor có owner, DPA và DSR contact | Mức độ sẵn sàng trước yêu cầu | Có đầu mối không chứng minh họ phản hồi được. |
-| Tỷ lệ dataset có vendor/subprocessor map | Mức độ nhìn thấy luồng | Không chứng minh mọi luồng ngoài catalog đã được phát hiện. |
-| Thời gian từ tiếp nhận tới instruction hợp lệ | Khả năng điều phối ban đầu | Gửi nhanh nhưng sai phạm vi có thể gây hại. |
-| Tỷ lệ instruction có ACK trong SLA | Khả năng nhận và xác nhận | ACK không phải thực thi. |
-| Tỷ lệ thực thi đã được xác minh | Mức độ kết thúc có bằng chứng | Chứng nhận bề mặt không thay kiểm tra phù hợp rủi ro. |
-| Số subprocessor chưa có trạng thái | Khoảng trống downstream | Cần phân loại rủi ro và mức quyền để không đòi vô lý. |
-| Số case có nguy cơ trễ hạn theo luật | Cần escalation sớm | Hạn tính sai có thể khiến chỉ số đánh lừa. |
-| Số sai lệch wrong-subject/wrong-tenant | Sự cố nghiêm trọng về phân quyền/mapping | Mục tiêu phải là phòng ngừa, không chỉ thống kê. |
-| Số trường hợp dữ liệu tái sinh sau xóa/rút lại | Chất lượng orchestration và đồng bộ | Cần kiểm tra nguyên nhân ở producer/consumer và vendor. |
-| Tỷ lệ vendor được test khi thay đổi schema/API | Khả năng chống drift | Kiểm tra tài liệu thôi chưa đủ, cần quan sát thực. |
+| % processors with owner, DPA, DSR contact | Readiness ahead of requests | Having a contact does not prove responsiveness. |
+| % datasets with vendor/subprocessor map | Flow visibility | Does not prove uncataloged flows don’t exist. |
+| Time from intake to valid instruction | Initial orchestration speed | Fast dispatch with wrong scope causes harm. |
+| % instructions ACKed within SLA | Receipt responsiveness | ACK is not execution. |
+| Verified execution rate | Evidence-backed completion | Surface certificates never replace risk-matched checks. |
+| Subprocessors lacking status | Downstream blind spots | Balance risk and permissions without unreasonable demands. |
+| Cases risking statutory deadline breach | Early escalation need | Wrong deadline math skews this metric. |
+| Wrong-subject / wrong-tenant errors | Severe auth/mapping failure | Goal is zero prevention, not just counting. |
+| Post-deletion/withdrawal data resurrection | Orchestration and sync quality | Inspect producers, consumers, and vendors. |
+| % vendors tested on schema/API changes | Drift resilience | Paper reviews alone miss live behavior. |
 
-### Điều không nên tối ưu
+### What Not to Optimize Blindly
 
-Không chạy theo tỷ lệ “đóng ticket nhanh” bằng cách mặc định trạng thái VERIFIED, bỏ qua ngoại lệ, giấu lỗi hoặc yêu cầu thêm dữ liệu cá nhân vô ích. Chỉ số tốt phải giúp **phát hiện vấn đề và xử lý quyền đúng**, không làm mất minh bạch.
+Never chase “fast ticket closure” by defaulting `VERIFIED`, skipping exceptions, hiding errors, or collecting unneeded personal data. Sound metrics **surface problems and ensure accurate fulfillment**, preserving transparency.
 
-## 26. Các sai lầm thường gặp
+## 26. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi mọi bên nhận là processor | Đưa chỉ dẫn sai vai trò, bỏ qua controller độc lập | Phân vai theo hoạt động và mục đích, có Legal/Privacy review |
-| Controller giao toàn bộ việc cho vendor | Không còn đầu mối pháp lý/tổng hợp phản hồi | Gắn case owner và quyết định tập trung với phạm vi được xác minh |
-| Chỉ ghi vendor chính, bỏ subprocessor | Dữ liệu còn ở bản sao ngoài sơ đồ | Duy trì subprocessor map và trách nhiệm qua chuỗi hợp đồng |
-| Dùng email thô để xác định mọi tài khoản | Sai hoặc lộ dữ liệu giữa người/tenant | Mapping theo tham chiếu có thẩm quyền và xác minh |
-| Gửi cả giấy tờ tùy thân cho mọi vendor | Tạo thêm nơi lưu dữ liệu nhạy cảm | Tối thiểu hóa thông tin xác minh, dùng attestation phù hợp |
-| Một lệnh DELETE cho tất cả purpose | Xóa nhầm hồ sơ hợp lệ và quyền người khác | Chia scope theo hoạt động, dataset, chủ thể và ngoại lệ |
-| Processor tự quyết “dữ liệu này cần giữ mãi” | Vượt vai trò hoặc giữ thừa | Yêu cầu nguồn luật/điều kiện, review theo vai trò |
-| API trả 200 là đã xóa | Thực tế mới ACK hoặc job chưa hoàn tất | Tách ACK, EXECUTED, VERIFIED |
-| Không xử lý lỗi partial | Case đóng dù một số hệ thống chưa xong | Per-vendor status, retry, escalation và phản hồi chính xác |
-| Batch cũ tái tạo dữ liệu sau withdrawal | Tiếp tục xử lý ngoài phạm vi | Recheck policy, versioning, chặn consumer |
-| Báo kết quả trước khi có vendor evidence | Người dùng được thông tin không đúng thực tế | Tổng hợp phần đã xác minh, ghi điểm mở |
-| Dùng SLA vendor thay hạn pháp luật | Trễ hoặc tính sai thời hạn | Cấu hình mốc theo luật, có buffer nội bộ |
-| Không test wrong tenant hoặc người không có account | Xóa nhầm/lộ dữ liệu hoặc bỏ sót chủ thể | Test identity, authorization, subject relation và alternative intake |
-| Chỉ sửa privacy notice khi phát hiện sai luồng | Xử lý ngoài phạm vi vẫn diễn ra | Hạn chế/khắc phục hoạt động, review điều kiện, cập nhật tài liệu phù hợp |
-| Khi rời vendor chỉ tắt API | Bản sao và case cũ tồn tại ngoài quản trị | Offboarding với return/delete, subprocessor và chứng cứ |
+| Calling every recipient a processor | Wrong instructions, ignores independent controllers | Assign roles by activity and purpose with Legal/Privacy |
+| Controller delegates everything to vendor | Loses legal owner and response synthesis | Keep central case owner and verified scope decisions |
+| Tracking tier-1 vendors while ignoring subprocessors | Copies linger off-map | Maintain subprocessor maps and contractual flow-downs |
+| Using raw emails to identify all accounts | Cross-person/tenant exposure | Scoped authoritative ID mappings and verification |
+| Forwarding ID scans to every vendor | Spawns extra sensitive stores | Minimize verification payloads; send attestations |
+| One `DELETE` across all purposes | Wipes valid records and others’ rights | Split scope by activity, dataset, subject, exceptions |
+| Processor unilaterally decides “must retain forever” | Exceeds role or over-retains | Demand statutory grounds; review by role |
+| API HTTP 200 equals deleted | Actually only ACKed or queued | Separate `ACK`, `EXECUTED`, `VERIFIED` |
+| Ignoring partial failures | Case closes while systems lag | Per-vendor status, retries, escalation, truthful reply |
+| Old batches recreate data post-withdrawal | Disallowed processing resumes | Policy rechecks, versioning, consumer blocks |
+| Replying before vendor evidence arrives | Subject gets inaccurate assurance | Report verified parts; list open items |
+| Treating vendor SLA as statutory deadline | Late or miscalculated compliance | Configure statutory rules with internal buffers |
+| Skipping wrong-tenant or non-account tests | Wrongful wipes/leaks or missed subjects | Test identity, auth, linkage, fallback intake |
+| Editing only privacy notices when bad flows appear | Out-of-scope processing continues | Contain/fix flows, check legal bases, then update docs |
+| Turning off APIs as sole vendor offboarding | Orphaned copies and open cases | Offboard with return/delete, subprocessors, evidence |
 
-## 27. Bài tập thực hành có hướng dẫn
+## 27. Guided Practice Exercises
 
-### Bài tập A — Hai processor và một subprocessor không phản hồi
+### Exercise A — Two Processors and an Unresponsive Subprocessor
 
-Một khách hàng yêu cầu xóa hồ sơ quảng cáo. CRM nội bộ đã xóa; nhà gửi email A xác nhận thực hiện; bên phân tích B chưa trả lời; A có subprocessor C chưa xác minh đã xử lý bản sao. Deadline phản hồi đang đến gần.
+A customer requests erasing ad profiles. Internal CRM deleted theirs; email vendor A confirmed execution; analytics B hasn’t replied; A’s subprocessor C lacks confirmation. Deadline approaches.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ sơ đồ controller–A–B–C, phân biệt vai trò và nguồn dữ liệu.
-2. Tạo bảng status từng instruction, không gộp thành DONE.
-3. Nêu chủ sở hữu escalation của B và A/C.
-4. Xác định phần nào có thể xác nhận đã xử lý, phần nào còn mở.
-5. Viết phản hồi cho khách không tuyên bố đã xóa hoàn tất khi chưa có bằng chứng.
+1. Diagram controller–A–B–C showing roles and data locations.
+2. Build a per-instruction status table without collapsing to `DONE`.
+3. Name escalation owners for B and A/C.
+4. Separate provably completed items from open items.
+5. Draft a customer reply without falsely claiming full deletion before evidence exists.
 
-**Định hướng:** Controller giữ ownership của case; A chịu trách nhiệm phối hợp C theo DPA; B phải được escalation; có thể phân biệt kết quả đã xong và chưa xác minh, cùng quyền/thời hạn áp dụng.
+**Guidance:** Controller keeps case ownership; A coordinates C under the DPA; B escalates; reply separates completed vs. unverified portions alongside applicable rights/deadlines.
 
-### Bài tập B — Vendor nhận yêu cầu trực tiếp từ người dùng
+### Exercise B — Vendor Receives Direct User Request
 
-Một người nhắn đến nhà cung cấp email: “Hãy cho tôi biết công ty X đã thu thập những gì về tôi”. Vendor tìm thấy ba tenant chứa cùng địa chỉ email, nhưng chưa xác minh được người gửi.
+Someone messages an email provider: “Tell me what Company X collected about me.” Vendor finds that email in three tenants without verified identity.
 
-**Yêu cầu:** Thiết kế quy trình tiếp nhận, phân vai, bảo vệ dữ liệu cross-tenant, chuyển đúng controller và ghi bằng chứng tối thiểu. Trả lời vì sao vendor không thể tự gửi ba bản xuất.
+**Tasks:** Design intake, role split, cross-tenant protection, routing to the right controller, and minimal logging. Explain why the vendor cannot export all three tenants.
 
-**Định hướng:** Không coi cùng email là đủ chứng minh quyền xem mọi hồ sơ; phải xác định vai trò theo tenant và phạm vi, không tiết lộ dữ liệu hoặc quan hệ khách hàng sai thẩm quyền.
+**Guidance:** Matching email never proves cross-tenant access; determine role per tenant and scope without leaking records or customer relationships.
 
-### Bài tập C — Lỗi đồng bộ khi sửa dữ liệu
+### Exercise C — Sync Bug Breaking Rectification
 
-Khách đổi số điện thoại ở ứng dụng. CRM vendor đã sửa, nhưng kho ERP cũ tiếp tục gửi thông tin trước sửa mỗi đêm.
+Customer updates phone number in the app. CRM vendor updates it, yet legacy ERP keeps overwriting it nightly.
 
-**Yêu cầu:** Xác định source of truth, điểm mapping, version xung đột, job cần sửa, metadata chứng minh và ba ca kiểm thử sau khi sửa.
+**Tasks:** Identify source of truth, mapping keys, version conflict, jobs to fix, verification metadata, and three post-fix test cases.
 
-**Định hướng:** Quyền sửa không hoàn thành khi chỉ thay ở một nơi; phải bảo đảm dữ liệu đúng không bị nguồn cũ ghi đè và những bên nhận liên quan được cập nhật phù hợp.
+**Guidance:** Rectification fails if fixed in one place only; prevent stale sources from overwriting newer truths and sync relevant recipients.
 
-### Bài tập D — Yêu cầu xóa của người nhận hàng không có tài khoản
+### Exercise D — Deletion Request from Non-Account Recipient
 
-Người nhận hàng Bình yêu cầu xóa điện thoại sau giao hàng. Dữ liệu ở hệ thống đơn hàng, bên vận chuyển và nhà gửi SMS. Người mua An có tài khoản và một phần thông tin riêng.
+Parcel recipient Binh asks to delete their phone number post-delivery. Data sits across orders, courier, and SMS vendor. Buyer An holds the account and separate info.
 
-**Yêu cầu:** Xác minh quyền của Bình mà không tiết lộ đơn hàng của An; xác định vai trò của vận chuyển/SMS theo từng hoạt động; lập instruction tối thiểu cho mỗi bên; nêu những điều kiện phải review trước khi xóa.
+**Tasks:** Verify Binh’s request without exposing An’s order; determine courier/SMS roles per activity; draft minimal per-party instructions; list retention checks before deletion.
 
-**Định hướng:** Chủ thể không cần là người mua để có dữ liệu liên quan; không xóa hoặc tiết lộ thông tin của An vô căn cứ; xét nghĩa vụ giao vận và dữ liệu lưu theo luật nếu có.
+**Guidance:** Non-buyers can still be data subjects; never delete or expose An’s details baselessly; inspect delivery duties and statutory retention if any.
 
-### Bài tập E — Rút lại đồng ý trong hàng đợi
+### Exercise E — Consent Withdrawal vs. Queued Job
 
-Người dùng rút lại đồng ý nhận bản tin lúc 12:00. Vendor A đã enqueue email lúc 11:00, sẽ gửi lúc 16:00. Hệ thống B nhận sự kiện WITHDRAWN version 10, nhưng một sự kiện GRANTED version 9 đến muộn.
+User withdraws newsletter consent at 12:00. Vendor A enqueued mail at 11:00 for 16:00 delivery. System B receives `WITHDRAWN` v10, while delayed `GRANTED` v9 arrives later.
 
-**Yêu cầu:** Xác định các điểm chặn, cách so version, kết quả cần lưu ở A và B, điều gì phải được trả cho người dùng và các test concurrency.
+**Tasks:** Identify block points, version checks, state required at A and B, user disclosure, and concurrency tests.
 
-**Định hướng:** Việc xếp hàng trước đó không tự cho phép gửi sau khi điều kiện xử lý thay đổi; consumer cần kiểm tra trạng thái thích hợp, version cũ không được đảo withdrawal.
+**Guidance:** Prior queueing never authorizes sending after legal conditions change; consumers verify live state, and stale versions never revert withdrawals.
 
-### Bài tập F — Offboarding nền tảng SaaS
+### Exercise F — SaaS Platform Offboarding
 
-Công ty chuyển CRM sang nhà cung cấp mới. Nhà cung cấp cũ nói đã xóa dữ liệu chính nhưng giữ log và backup trong thời hạn do họ quy định; có hai yêu cầu truy cập đang chờ.
+A company migrates CRMs. Old vendor says primary records are deleted while retaining logs and backups on its own schedule; two access requests remain open.
 
-**Yêu cầu:** Lập checklist chuyển dữ liệu, xác minh backup/log, subprocessor, nghĩa vụ giữ hợp lệ, cách xử lý request chưa xong, nguồn bằng chứng và owner duyệt kết thúc hợp đồng.
+**Tasks:** Build checklist covering transfer, log/backup checks, subprocessors, valid retention, open requests, evidence sources, and sign-off owner.
 
-**Định hướng:** Không coi khóa tài khoản admin là offboarding hoàn tất. Kiểm tra điều khoản, vai trò, retention, xử lý quyền dang dở và bằng chứng có thể đối chiếu.
+**Guidance:** Locking admin logins is not offboarding. Audit terms, roles, retention, in-flight requests, and reconcilable proof.
 
-## 28. Checklist trước phát hành tính năng xử lý quyền với vendor
+## 28. Pre-Release Checklist for Vendor Rights Workflows
 
-- [ ] Đã xác định đúng vai trò của từng bên theo dataset, mục đích và hoạt động.
-- [ ] Có hồ sơ vendor/subprocessor, DPA hoặc cơ chế tương ứng, đầu mối kỹ thuật và pháp lý.
-- [ ] Có data inventory, data flow và data subject linkage đủ để định vị dữ liệu.
-- [ ] Quy trình tiếp nhận không bỏ sót chủ thể không có tài khoản.
-- [ ] Việc xác minh danh tính/đại diện có phạm vi tương xứng và bảo vệ dữ liệu nhạy cảm.
-- [ ] Legal/Privacy xác minh loại quyền, điều kiện, ngoại lệ và thời hạn theo khung áp dụng.
-- [ ] Có case owner và thẩm quyền quyết định; vendor không tự suy đoán phạm vi quyền.
-- [ ] Chỉ dẫn tới vendor được xác thực, giới hạn tenant, subject, purpose và dataset.
-- [ ] Không gửi dữ liệu thô hoặc tài liệu xác minh vượt mức cần cho vendor.
-- [ ] Có SLA ACK, execution, verification và escalation nội bộ phù hợp deadline luật.
-- [ ] Controller không coi ACK hoặc HTTP 200 là bằng chứng hoàn tất.
-- [ ] Có status riêng theo vendor và theo subprocessor; lỗi partial không bị giấu.
-- [ ] Có idempotency, versioning, retry, dead-letter và kiểm soát callback.
-- [ ] Có biện pháp chống đồng bộ cũ/tác vụ chờ tạo lại dữ liệu không còn được phép.
-- [ ] Quy trình xóa xét log, backup, cache, index, dữ liệu dẫn xuất và vendor.
-- [ ] Quyền truy cập/xuất dữ liệu có kiểm soát thông tin người khác và kênh truyền.
-- [ ] Quyền sửa có source of truth và kiểm tra đồng bộ nhiều chiều.
-- [ ] Consent withdrawal và hạn chế xử lý được truyền tới đúng mục đích và bên nhận.
-- [ ] Có cơ chế xử lý yêu cầu trực tiếp đến processor, controller độc lập và tranh chấp vai trò.
-- [ ] Có quyết định, bằng chứng, phản hồi người dùng trung thực về phần đã làm/chưa xong.
-- [ ] Audit log của chính quy trình có mục đích, quyền truy cập, dữ liệu tối thiểu và retention.
-- [ ] Có test wrong-subject, wrong-tenant, subprocessor, retry, timeout, restore và offboarding.
+- [ ] Roles mapped accurately per dataset, purpose, and activity.
+- [ ] Vendor/subprocessor profiles, DPAs/equivalents, technical and legal contacts established.
+- [ ] Data inventory, data flows, and subject linkage sufficient to locate records.
+- [ ] Intake handles non-account data subjects.
+- [ ] Identity/representative verification proportionate and safeguards sensitive data.
+- [ ] Legal/Privacy confirms right types, conditions, exceptions, and governing deadlines.
+- [ ] Case owner and decision authority clear; vendors never guess rights scope.
+- [ ] Vendor instructions authenticated and scoped by tenant, subject, purpose, dataset.
+- [ ] Raw dossiers or excessive verification docs never broadcast to vendors.
+- [ ] Internal ACK, execution, verification, and escalation SLAs fit statutory deadlines.
+- [ ] Controller never treats ACK or HTTP 200 as completion proof.
+- [ ] Per-vendor and per-subprocessor statuses maintained; partial errors never hidden.
+- [ ] Idempotency, versioning, retries, dead-letter queues, and callback validation implemented.
+- [ ] Safeguards prevent stale syncs or queued jobs from recreating restricted/deleted data.
+- [ ] Erasure covers logs, backups, caches, indexes, derived data, and vendors.
+- [ ] Access/exports enforce third-party protection and secure transfer.
+- [ ] Rectification tracks source of truth and multi-directional syncs.
+- [ ] Withdrawals and restrictions propagate to exact purposes and recipients.
+- [ ] Workflows handle direct-to-processor requests, independent controllers, and role disputes.
+- [ ] Decisions, evidence, and truthful user replies cover completed vs. pending items.
+- [ ] Workflow audit logs enforce purpose limits, access controls, minimal fields, and retention.
+- [ ] Tests cover wrong-subject, wrong-tenant, subprocessors, retries, timeouts, restores, offboarding.
 
-### Tiêu chí hoàn thành
+### Definition of Done
 
-Người review có thể lần theo một yêu cầu bất kỳ:
+A reviewer can trace any request end-to-end:
 
-**Chủ thể → xác minh và quyền → controller/processor roles → purpose/dataset/recipient map → chỉ dẫn có thẩm quyền → trạng thái từng vendor/subprocessor → ngoại lệ và deadline → bằng chứng thực thi/xác minh → phản hồi chủ thể**.
+**Subject → verification & right → controller/processor roles → purpose/dataset/recipient map → authorized instructions → per-vendor/subprocessor statuses → exceptions & deadlines → execution/verification evidence → subject response**.
 
-Nếu một mắt xích chưa rõ, phải ghi **điểm chưa xác minh**, đầu mối, rủi ro và bước xử lý; không tự đặt status hoàn tất chỉ vì trường dữ liệu trong dashboard đã chuyển sang màu xanh.
+Wherever a link lacks clarity, record **unverified gap**, owner, risk, and next steps—never flip a dashboard green prematurely.
 
-## 29. Câu hỏi tự kiểm tra cuối bài
+## 29. End-of-Lesson Self-Check Questions
 
-1. Vì sao bên nhận dữ liệu không mặc nhiên là processor đối với mọi hoạt động?
-2. GDPR Điều 28(3)(e) liên quan thế nào đến việc controller trả lời yêu cầu của chủ thể?
-3. Tại sao controller không thể coi việc gửi yêu cầu tới vendor là hoàn tất trách nhiệm?
-4. Một processor nhận yêu cầu trực tiếp từ người dùng nên làm gì trước khi cung cấp dữ liệu?
-5. Cần những metadata tối thiểu nào để vendor xử lý một instruction xóa đúng đối tượng và mục đích?
-6. Tại sao không nên gửi bản sao CCCD/hộ chiếu tới tất cả nhà cung cấp để xác minh chủ thể?
-7. ACK, EXECUTED và VERIFIED khác nhau như thế nào?
-8. Vì sao một subprocessor chậm phản hồi có thể ảnh hưởng đến kết luận về case?
-9. Cách tránh event cũ khôi phục consent hoặc dữ liệu đã xóa là gì?
-10. Một người nhận hàng không có tài khoản có thể có dữ liệu ở những bên nào?
-11. Vendor tuyên bố phải giữ toàn bộ dữ liệu vì “compliance”; controller nên yêu cầu giải thích gì?
-12. Lệnh rút đồng ý quảng cáo có được tự động xóa hồ sơ đơn hàng còn căn cứ hợp lệ không?
-13. Vì sao quyền sửa phải truy theo source of truth và lineage?
-14. Các thành phần nào của backup/restore cần kiểm tra khi vendor xử lý yêu cầu xóa?
-15. Những ca kiểm thử nào phát hiện việc gửi dữ liệu người khác trong bản xuất quyền truy cập?
-16. Khi kết thúc hợp đồng, vì sao các DSAR còn mở vẫn cần owner và chứng cứ?
+1. Why isn’t a data recipient automatically a processor for every activity?
+2. How does GDPR Article 28(3)(e) relate to a controller answering subject requests?
+3. Why can’t a controller treat forwarding a request to a vendor as fulfilling its duty?
+4. What should a processor do upon receiving a user request directly before disclosing data?
+5. Which minimum metadata does a vendor need to execute a deletion instruction accurately?
+6. Why avoid sending national ID/passport scans to every vendor to verify identity?
+7. How do `ACK`, `EXECUTED`, and `VERIFIED` differ?
+8. Why can a slow subprocessor alter overall case conclusions?
+9. How do you prevent stale events from restoring withdrawn consent or deleted data?
+10. Which parties may hold data about a non-account delivery recipient?
+11. If a vendor claims it must keep all data for “compliance,” what clarifications should the controller demand?
+12. Should withdrawing ad consent automatically wipe valid order records?
+13. Why must rectification trace sources of truth and lineage?
+14. Which backup/restore elements require verification during vendor erasure handling?
+15. Which test cases catch third-party data leaking in access exports?
+16. Why do open DSARs still require owners and evidence when terminating a vendor contract?
 
-**Gợi ý trả lời:** Vai trò xác định theo mục đích và hoạt động thực tế, không chỉ danh xưng vendor. Controller phải điều phối và xác minh, processor hỗ trợ theo chỉ dẫn và trách nhiệm phù hợp; subprocessor nằm trong chuỗi cần được quản trị. Mỗi instruction cần scope, identity mapping, xác thực, version và bằng chứng. ACK chỉ nhận yêu cầu, EXECUTED cho biết đã chạy, VERIFIED cho biết kết quả được đối chiếu. Không dùng một lệnh xóa/withdrawal cho mọi mục đích; xử lý dữ liệu nhiều người và bản sao cần review. Deadline, ngoại lệ và việc thông báo phải theo luật áp dụng.
+**Suggested Answers:** Roles derive from actual purpose and activity, not vendor labels. Controllers coordinate and verify; processors assist per instructions and duties; subprocessors require managed chains. Instructions need scope, identity mapping, auth, versioning, and proof. ACK confirms receipt; EXECUTED reports run completion; VERIFIED confirms reconciled outcomes. Never apply one delete/withdrawal across unrelated purposes; multi-subject data and copies demand review. Deadlines, exceptions, and notices follow applicable law.
 
-## 30. Tài liệu tham khảo và nguyên tắc sử dụng
+## 30. References and Principles of Use
 
-1. **EU GDPR — Regulation (EU) 2016/679**, đặc biệt Điều 12, Chương III, Điều 19, Điều 28 và Điều 32. Văn bản chính thức: [EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
-2. **European Data Protection Board (EDPB)** — hướng dẫn cho tổ chức về vai trò controller/processor và nghĩa vụ khi xử lý dữ liệu: [Hướng dẫn EDPB về controller và processor](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-072020-concepts-controller-and-processor-gdpr_en).
-3. **Việt Nam — Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15**, hiệu lực từ 01/01/2026: [Công báo Chính phủ](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm).
-4. **Việt Nam — Nghị định số 356/2025/NĐ-CP**, hiệu lực từ 01/01/2026, quy định chi tiết một số điều và biện pháp thi hành Luật Bảo vệ dữ liệu cá nhân: [Cổng văn bản Chính phủ](https://vanban.chinhphu.vn/?classid=1&docid=216387&pageid=27160).
+1. **EU GDPR — Regulation (EU) 2016/679**, notably Article 12, Chapter III, Article 19, Article 28, and Article 32. Official text: [EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/).
+2. **European Data Protection Board (EDPB)** — controller/processor role guidelines: [EDPB Guidelines on Controller and Processor](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-072020-concepts-controller-and-processor-gdpr_en).
+3. **Vietnam — Personal Data Protection Law No. 91/2025/QH15**, effective 01/01/2026: [Government Gazette](https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm).
+4. **Vietnam — Decree No. 356/2025/ND-CP**, effective 01/01/2026, detailing implementation of the Personal Data Protection Law: [Government Legal Portal](https://vanban.chinhphu.vn/?classid=1&docid=216387&pageid=27160).
 
-**Khi áp dụng thật:** tra cứu bản có hiệu lực hiện tại, quy định ngành, tình huống bên kiểm soát/chung/bên xử lý, hợp đồng, chuyển dữ liệu và điều kiện của từng quyền. Bài tập và giả mã trong bài không thay kết luận của đầu mối pháp lý có thẩm quyền.
+**In live application:** check currently effective laws, sector rules, joint/independent/processor roles, contracts, transfers, and specific right conditions. Exercises and pseudocode never substitute for authorized legal advice.
 
-## 31. Ghi nhớ và áp dụng
+## 31. Remember and Apply
 
-**Một yêu cầu thực hiện quyền của chủ thể không kết thúc tại ranh giới hệ thống của tổ chức.** Khi dữ liệu nằm ở SaaS, nhà cung cấp, subprocessor hoặc bên nhận độc lập, tổ chức phải biết ai chịu trách nhiệm gì, ra chỉ dẫn đúng thẩm quyền, theo dõi từng nơi và kiểm chứng phạm vi đã hoàn thành. Bên xử lý phải được thiết kế để hỗ trợ quyền riêng tư từ đầu, chứ không chỉ nhận một email khi sự cố xảy ra.
+**A data subject rights request does not stop at your organizational perimeter.** Whenever data sits in SaaS tools, vendors, subprocessors, or independent recipients, know who owns what, issue authorized instructions, track each target, and verify completed scope. Processors must be architected to support privacy from day one—not improvised via ad-hoc emails during incidents.
 
-Trong dự án tiếp theo, hãy chọn **một yêu cầu quyền của chủ thể có liên quan ít nhất hai vendor**, vẽ controller–processor–subprocessor và data flow, tạo instruction envelope cho từng bên, mô phỏng một trường hợp vendor ACK nhưng chưa EXECUTED cùng một lỗi ở subprocessor, rồi viết phản hồi thể hiện đúng phần đã xác minh. Đó là cách biến **Privacy by Design, minh bạch và quyền chủ thể** thành một quy trình phối hợp có chủ sở hữu, thời hạn, kiểm soát và bằng chứng đáng tin cậy.
+In your next project, pick **one rights request spanning at least two vendors**, diagram controller–processor–subprocessor data flows, draft minimal instruction envelopes per party, simulate one vendor returning `ACK` without `EXECUTED` alongside a subprocessor error, and write a user reply stating strictly verified outcomes. That turns **Privacy by Design, transparency, and subject rights** into an owned, timely, controlled, and provable coordination process.

@@ -1,67 +1,67 @@
-# Per account rate limit — Giới hạn tần suất theo tài khoản
+# Per account rate limit
 
-## 1. Vì sao cần giới hạn theo tài khoản?
+## 1. Why is per-account rate limiting needed?
 
-Trong luồng khôi phục, giới hạn theo IP giúp kiểm soát nguồn gửi nhưng không đủ bảo vệ một tài khoản cụ thể. Kẻ tấn công có thể dùng nhiều nguồn mạng để cùng yêu cầu gửi mã hoặc thử đoán mã của một nạn nhân.
+In a recovery flow, IP-based rate limiting helps control the request source, but it is not enough to protect a specific account. Attackers can use multiple network sources simultaneously to request codes or try to guess a victim's code.
 
-**Per account rate limit** là cơ chế áp dụng ngân sách hoặc hạn mức dựa trên tài khoản đích, bất kể yêu cầu đi qua IP, trình duyệt hoặc node xử lý nào.
+**Per account rate limit** is a mechanism that applies a budget or quota based on the target account, regardless of which IP, browser, or processing node the request passes through.
 
-Ví dụ:
+For example:
 
 ```text
-Nguồn A -> tài khoản U -> thử mã
-Nguồn B -> tài khoản U -> thử mã
-Nguồn C -> tài khoản U -> thử mã
+Source A -> account U -> code attempt
+Source B -> account U -> code attempt
+Source C -> account U -> code attempt
 
-Ngân sách tài khoản U phải nhìn thấy cả ba lần thử.
+Account U's budget must see all three attempts.
 ```
 
-Đối với khôi phục tài khoản khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, cơ chế này phục vụ những mục tiêu khác nhau:
+For account recovery when a password, MFA, passkey, or authentication device is lost, this mechanism serves several goals:
 
-- Giảm khả năng đoán bằng chứng có không gian giá trị nhỏ, như OTP.
-- Giảm gửi email, SMS hoặc push dồn dập tới cùng một người.
-- Hạn chế tạo quá nhiều hồ sơ recovery cho cùng tài khoản.
-- Giảm tác động của việc đổi IP, mở phiên mới hoặc chuyển kênh để né hạn mức.
+- Reducing the probability of guessing evidence with a small value space, such as an OTP.
+- Reducing excessive email, SMS, or push notifications sent to the same person.
+- Limiting the creation of too many recovery cases for the same account.
+- Reducing the impact of switching IPs, opening new sessions, or changing channels to bypass quotas.
 
-Giới hạn theo tài khoản là một lớp kiểm soát. Dịch vụ vẫn cần giới hạn theo nguồn gửi, endpoint, năng lực hạ tầng và mức rủi ro.
+Per-account rate limiting is one layer of control. The service still needs limits by request source, endpoint, infrastructure capacity, and risk level.
 
-OWASP đề cập rate limiting theo tài khoản như một biện pháp chống gửi yêu cầu khôi phục tự động quá mức. [OWASP, Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request)
+OWASP mentions per-account rate limiting as a measure against excessive automated recovery requests. [OWASP, Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#forgot-password-request)
 
-## 2. Phải xác định đang đếm hành động nào
+## 2. You must define which action is being counted
 
-Một bộ đếm duy nhất có tên `recoveryCount` thường không đủ rõ để thiết kế chính sách. Một request khởi tạo không giống một lần gửi SMS, và một lần gửi SMS không giống một lần so sánh OTP.
+A single counter named `recoveryCount` is usually not clear enough for policy design. An initiation request is not the same as an SMS send, and an SMS send is not the same as an OTP comparison.
 
-| Loại ngân sách | Đơn vị được đếm | Mục đích |
+| Budget type | Unit counted | Purpose |
 | --- | --- | --- |
-| Khởi tạo recovery | Yêu cầu hoặc hồ sơ mới được tiếp nhận theo chính sách | Giảm tạo hồ sơ dồn dập |
-| Gửi hướng dẫn | Một lần tạo lệnh gửi hợp lệ | Giảm làm phiền và chi phí |
-| Thử bằng chứng | Một ứng viên được phép đưa vào kiểm tra | Giới hạn khả năng đoán |
-| Thử sai liên tiếp | Lần xác minh thất bại trong phạm vi credential hoặc chính sách tương ứng | Thực thi giới hạn retry |
-| Thao tác nhạy cảm | Số lần được phép thực hiện thay đổi đã ủy quyền | Kiểm soát lạm dụng nghiệp vụ |
+| Recovery initiation | New request or case admitted according to policy | Reduce burst case creation |
+| Instruction delivery | A valid send command issued | Reduce user annoyance and cost |
+| Evidence attempt | A candidate permitted to be checked | Limit guessing probability |
+| Consecutive failures | Failed verification within the scope of the corresponding credential or policy | Enforce retry limits |
+| Sensitive operation | Number of times an authorized change is permitted | Control business-logic abuse |
 
-Các ngân sách có thể phối hợp nhưng không nên bị xóa hoặc tăng cùng nhau chỉ vì có chung từ “recovery”.
+Budgets can work together, but they should not be cleared or incremented together merely because they share the word "recovery."
 
-Ví dụ, việc gửi thành công một email không phải xác thực thành công. Nó không được tự xóa số lần thử sai của người đang cố đoán mã.
+For example, successfully sending an email is not a successful authentication. It must not automatically clear the failed attempt count of someone trying to guess a code.
 
-### Một bảng chính sách minh họa
+### An illustrative policy table
 
-Các con số dưới đây chỉ để giải thích cách chia phạm vi, không phải khuyến nghị áp dụng mặc định:
+The numbers below only explain how scopes are divided, not default recommendations to apply:
 
-| Hành động | Phạm vi | Chính sách minh họa |
+| Action | Scope | Illustrative policy |
 | --- | --- | --- |
-| Gửi hướng dẫn | Tài khoản, tổng các kênh được hỗ trợ | Tối đa 3 lệnh gửi trong 15 phút |
-| Gửi lại quá gần lần trước | Tài khoản | Gộp hoặc trì hoãn trong khoảng chờ tối thiểu |
-| So sánh mã | Một challenge | Tối đa 5 ứng viên trong toàn bộ vòng đời challenge |
-| So sánh mã | Tài khoản, nhóm bằng chứng mã ngắn | Tối đa 12 ứng viên trong cửa sổ trượt 30 phút |
-| Retry của authenticator | Theo loại authenticator và yêu cầu bảo đảm | Hạn mức liên tiếp riêng, nếu được yêu cầu |
+| Send instructions | Account, across all supported channels | Maximum 3 send commands in 15 minutes |
+| Resend too close to previous | Account | Coalesce or delay during minimum wait interval |
+| Code comparison | One challenge | Maximum 5 candidates across the entire challenge lifetime |
+| Code comparison | Account, short-code evidence group | Maximum 12 candidates in a 30-minute sliding window |
+| Authenticator retries | By authenticator type and assurance requirements | Separate consecutive limit, if required |
 
-Hạn mức trong cửa sổ thời gian không tự thay thế yêu cầu về số lần thất bại liên tiếp. Khi áp dụng một chuẩn bảo đảm cụ thể, phải đáp ứng đồng thời các điều kiện liên quan.
+A quota within a time window does not automatically replace a requirement on consecutive failures. When applying a specific assurance standard, all relevant conditions must be satisfied simultaneously.
 
-## 3. Xác định đúng khóa tài khoản
+## 3. Identifying the right account key
 
-### 3.1. Đếm theo danh tính nội bộ ổn định
+### 3.1. Count by stable internal identity
 
-Khi đã xác định được tài khoản trong ngữ cảnh phù hợp, nên dùng ID nội bộ cùng phạm vi dịch vụ hoặc tenant để đặt khóa ngân sách.
+Once the account has been identified in the appropriate context, the internal ID along with the service or tenant scope should be used to construct the budget key.
 
 ```text
 account-budget:
@@ -70,145 +70,145 @@ account-budget:
     action_group
 ```
 
-Không chỉ dùng chuỗi email mà người gọi nhập nếu cùng một tài khoản có nhiều định danh được dịch vụ công nhận. Nếu mỗi alias có một hạn mức độc lập, người gửi có thể luân phiên alias để tăng tổng số lần thử trên cùng tài khoản.
+Do not rely solely on the email string entered by the caller if the same account has multiple identifiers recognized by the service. If each alias has an independent quota, a sender can rotate aliases to increase total attempts on the same account.
 
-Cũng không nên dùng riêng:
+Also avoid relying solely on:
 
-- IP: nhiều IP vẫn có thể cùng nhắm một tài khoản.
-- Cookie hoặc device ID: người gửi có thể mở phiên mới hoặc sao chép giá trị.
-- Request ID: tạo request mới có thể tạo ngân sách mới.
-- Tên endpoint: chuyển endpoint có thể né một chính sách vốn phải dùng chung.
+- IP: multiple IPs can still target the same account.
+- Cookie or device ID: a sender can open a new session or copy values.
+- Request ID: creating a new request can create a new budget.
+- Endpoint name: switching endpoints can bypass a policy that was meant to be shared.
 
-### 3.2. Phân biệt đếm theo đầu vào và đếm theo tài khoản đã xác định
+### 3.2. Distinguish counting by input from counting by resolved account
 
-Endpoint công khai thường nhận một định danh trước khi người gọi chứng minh quyền kiểm soát tài khoản. Lúc này cần tránh để chính việc đặt hạn mức tiết lộ tài khoản tồn tại.
+Public endpoints typically receive an identifier before the caller proves control over the account. At this stage, rate limiting itself must not reveal account existence.
 
-Có thể chia hai lớp:
+This can be split into two layers:
 
-1. **Lớp theo định danh đầu vào:** chuẩn hóa theo quy tắc của dịch vụ và tính ngân sách cho cả định danh tồn tại lẫn không tồn tại.
-2. **Lớp theo tài khoản nội bộ:** sau khi xử lý nội bộ xác định tài khoản, áp dụng ngân sách chung cho mọi alias và kênh tương ứng.
+1. **Input-identifier layer:** normalize according to the service's rules and track budgets for both existing and non-existing identifiers.
+2. **Internal-account layer:** after internal processing resolves the account, apply a shared budget across all corresponding aliases and channels.
 
-Lớp thứ nhất không thay thế lớp thứ hai. Lớp thứ hai cũng không được tạo thông báo công khai chỉ xuất hiện với tài khoản có thật.
+The first layer does not replace the second. Nor may the second layer produce a public message that appears only for real accounts.
 
-Nếu cần giảm lộ định danh trong tên khóa, có thể sử dụng HMAC với khóa bí mật phía máy chủ và dữ liệu được mã hóa cấu trúc rõ ràng. Đây là biện pháp giảm lộ dữ liệu, không phải cơ chế xác thực người gửi hoặc bảo đảm dữ liệu hoàn toàn vô danh.
+If reducing identifier exposure in key names is needed, HMAC with a server-side secret key and clearly structured encoded data can be used. This is a data-exposure reduction measure, not a sender authentication mechanism or a guarantee of full data anonymity.
 
-Không tự áp dụng quy tắc xóa dấu chấm hoặc phần sau dấu cộng cho mọi email. Quy tắc định danh phải nhất quán với hệ thống tài khoản.
+Do not arbitrarily apply dot-removal or plus-address stripping rules to all emails. Identifier normalization rules must be consistent with the account system.
 
-## 4. Giới hạn đoán mã cần nhìn vào tổng ngân sách
+## 4. Code-guessing limits must look at the total budget
 
-### 4.1. Độ dài mã và số lần thử liên quan trực tiếp
+### 4.1. Code length and attempt count are directly related
 
-Giả sử có một mã ngẫu nhiên đều gồm 6 chữ số, với một giá trị hợp lệ trong tập một triệu giá trị. Nếu được thử 5 giá trị khác nhau cho cùng mã, xác suất đoán trúng là:
-
-```text
-5 / 1.000.000 = 0,000005 = 0,0005%
-```
-
-Ví dụ này chỉ xét đoán trực tuyến đối với một mã được sinh đều. Nó không tính việc đánh cắp mã, phishing, lỗi sinh ngẫu nhiên hoặc các bằng chứng khác được chấp nhận đồng thời.
-
-Nếu hệ thống tạo nhiều challenge độc lập, mỗi challenge lại cho 5 lần thử mà không có ngân sách chung, tổng cơ hội sẽ tăng. Một giới hạn nhỏ trên từng request không bảo đảm giới hạn nhỏ trên tài khoản.
-
-### 4.2. Gửi mã mới không được cấp lại vô hạn lượt đoán
-
-Một đường né hạn mức:
+Suppose there is a uniformly random 6-digit code, with one valid value out of a set of one million values. If 5 distinct values are allowed to be tried for the same code, the probability of guessing correctly is:
 
 ```text
-Thử sai gần hết lượt
-    -> yêu cầu gửi mã mới
-    -> bộ đếm về 0
-    -> tiếp tục thử
+5 / 1,000,000 = 0.000005 = 0.0005%
 ```
 
-NIST quy định giới hạn thử trực tuyến cho các loại authenticator liên quan; với bí mật xác thực ngoài băng được đề cập trong tài liệu, việc sinh bí mật mới không được đặt lại số lần thất bại. [NIST SP 800-63B-4, Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)
+This example only considers online guessing against a uniformly generated code. It does not account for code theft, phishing, random generation flaws, or other concurrently accepted evidence.
 
-Áp dụng vào mô hình của bài:
+If the system creates multiple independent challenges, each allowing 5 attempts without a shared budget, the total probability increases. A small limit per request does not guarantee a small limit per account.
 
-- Challenge mới có trạng thái và hạn dùng riêng.
-- Ngân sách thử theo tài khoản tiếp tục phản ánh các lần thử đã được phép.
-- Bộ đếm thất bại liên tiếp được giữ theo chính sách của authenticator.
-- Chuyển SMS sang email không tự cấp lại một ngân sách mã ngắn hoàn toàn độc lập nếu chính sách yêu cầu ngân sách chung.
+### 4.2. Sending a new code must not grant unlimited guesses
 
-Nếu một tiêu chuẩn đưa ra ngưỡng tối đa cho authenticator, không nên hiểu ngưỡng đó thành số lượt mặc định phải cấp cho mọi OTP. Dịch vụ cần lựa chọn mức phù hợp với rủi ro và đáp ứng các yêu cầu áp dụng.
+One quota-bypass path:
 
-## 5. Chọn mô hình thời gian phù hợp
+```text
+Nearly exhaust attempts
+    -> request a new code
+    -> counter resets to 0
+    -> continue trying
+```
+
+NIST specifies online guessing limits for relevant authenticator types; for out-of-band authentication secrets referenced in the specification, generating a new secret must not reset the failure count. [NIST SP 800-63B-4, Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)
+
+Applied to this lesson's model:
+
+- A new challenge has its own state and expiration.
+- The per-account attempt budget continues to reflect permitted attempts.
+- The consecutive failure counter is preserved according to the authenticator's policy.
+- Switching from SMS to email does not automatically grant a completely independent short-code budget if policy requires a shared budget.
+
+If a standard sets a maximum threshold for an authenticator, that threshold should not be interpreted as the default number of attempts that must be granted for every OTP. The service must choose a level appropriate to its risk and satisfy applicable requirements.
+
+## 5. Choosing the right time model
 
 ### 5.1. Fixed window
 
-Một cửa sổ cố định đơn giản có thể đếm số lượt trong từng khoảng thời gian, chẳng hạn các khoảng 15 phút theo mốc đồng hồ.
+A simple fixed window can count attempts within each time interval, such as 15-minute intervals aligned to clock boundaries.
 
-Điểm cần chú ý là ranh giới: nếu cho 3 lượt mỗi cửa sổ, người gửi có thể sử dụng 3 lượt ngay trước khi hết cửa sổ và 3 lượt ngay sau khi sang cửa sổ mới.
+The point to watch is the boundary: if 3 attempts are allowed per window, a sender can use 3 attempts right before the window ends and 3 attempts right after entering the new window.
 
-Đây không nhất thiết là lỗi triển khai. Nó là hành vi của thuật toán và phải phù hợp với điều mà chính sách hứa bảo vệ.
+This is not necessarily an implementation bug. It is the behavior of the algorithm and must align with what the policy promises to protect.
 
 ### 5.2. Sliding window
 
-Cửa sổ trượt xem xét hoạt động trong khoảng gần nhất, chẳng hạn 30 phút tính từ thời điểm quyết định.
+A sliding window examines activity over the most recent interval, such as 30 minutes measured backward from the decision timestamp.
 
-Cách lưu toàn bộ thời điểm cho kết quả khác với cách xấp xỉ bằng các bucket. Cần biết mức sai số của triển khai trước khi dùng cho giới hạn có yêu cầu nghiêm ngặt.
+Storing every timestamp yields different results from approximating with buckets. You need to know the error margin of the implementation before using it for strict limits.
 
 ### 5.3. Token bucket
 
-Token bucket cho phép một lượng burst có kiểm soát rồi bổ sung ngân sách theo tốc độ quy định. Nó phù hợp khi cần mô tả rõ khả năng tiếp nhận ngắn hạn và tốc độ dài hạn.
+A token bucket allows a controlled burst and then refills budget at a defined rate. It is suitable when you need to clearly describe short-term admission capacity and long-term rate.
 
-Đối với đoán OTP, chỉ một token bucket bổ sung đều chưa chắc đáp ứng được giới hạn retry liên tiếp hoặc giới hạn trong vòng đời challenge. Những điều kiện này cần được kiểm tra riêng.
+For OTP guessing, a steadily refilling token bucket alone may not satisfy consecutive retry limits or challenge-lifetime limits. Those conditions must be checked separately.
 
-### 5.4. TTL không phải chính sách reset cho mọi loại bộ đếm
+### 5.4. TTL is not a reset policy for every counter type
 
-Bộ đếm của một cửa sổ thời gian có thể hết hạn theo cửa sổ đó. Bộ đếm thử sai liên tiếp không nên bị xóa chỉ vì developer tái sử dụng cùng một TTL cache.
+A time-window counter can expire with its window. A consecutive failure counter should not be cleared simply because a developer reused the same cache TTL.
 
-Tương tự, không vô tình kéo dài thời gian chờ mãi mãi mỗi khi có thêm request bị từ chối, trừ khi đó là chính sách có chủ đích và đã cân nhắc tác động với nạn nhân.
+Similarly, do not inadvertently extend the wait duration indefinitely every time another request is rejected, unless that is an intentional policy whose impact on the victim has been weighed.
 
-Một thiết kế cần mô tả được:
+A design must be able to specify:
 
-- Khi nào ngân sách được bổ sung hoặc cửa sổ hết hiệu lực.
-- Request bị từ chối có làm thay đổi thời gian mở lại hay không.
-- Điều kiện nào cho phép reset bộ đếm liên tiếp.
-- Trạng thái nào cần được giữ lâu hơn vòng đời của một challenge.
+- When a budget is replenished or a window expires.
+- Whether rejected requests alter the reopening time.
+- What conditions allow resetting the consecutive counter.
+- Which state must be retained longer than the lifetime of a single challenge.
 
-## 6. Quyết định hạn mức phải nguyên tử trên mọi node
+## 6. Quota decisions must be atomic across all nodes
 
-### 6.1. Đọc rồi tăng có thể cấp vượt lượt
+### 6.1. Read-then-increment can over-admit
 
-Ví dụ, tài khoản còn đúng một lượt:
+For example, the account has exactly one attempt remaining:
 
 ```text
-Node A đọc remaining = 1
-Node B đọc remaining = 1
+Node A reads remaining = 1
+Node B reads remaining = 1
 
-A cho phép kiểm tra mã
-B cũng cho phép kiểm tra mã
+A allows code check
+B also allows code check
 ```
 
-Hai node đã cấp hai lượt trong khi ngân sách chỉ còn một.
+Two nodes granted two attempts when only one remained in the budget.
 
-Quy trình “kiểm tra còn ngân sách rồi mới tăng sau” cần có ranh giới nguyên tử. Chỉ dùng một kho dữ liệu chung nhưng tách các thao tác không có bảo vệ vẫn có thể xảy ra cuộc đua.
+A "check remaining budget, then increment later" flow requires an atomic boundary. Simply using a shared data store while separating operations without protection can still result in a race condition.
 
-Tài liệu Redis mô tả Lua script như một cách thực hiện chu trình đọc, quyết định và cập nhật nguyên tử tại nơi xử lý. Điều này cần được xem xét cùng phạm vi khóa và kiến trúc triển khai. [Redis, Rate Limiter](https://redis.io/docs/latest/develop/use-cases/rate-limiter/)
+Redis documentation describes Lua scripts as a way to execute the read, decision, and update cycle atomically where processing occurs. This must be considered together with lock scope and deployment architecture. [Redis, Rate Limiter](https://redis.io/docs/latest/develop/use-cases/rate-limiter/)
 
-### 6.2. Không đợi xác minh thất bại rồi mới quyết định có được thử
+### 6.2. Do not wait until verification fails to decide whether an attempt is allowed
 
-Nếu chỉ tăng số lần sai sau khi so sánh, nhiều request song song có thể cùng được kiểm tra trước khi bộ đếm đạt ngưỡng.
+If failures are only incremented after comparison, multiple parallel requests can all be checked before the counter reaches the threshold.
 
-Một thiết kế đơn giản hơn để giải thích là **giữ chỗ một lượt trước khi so sánh bằng chứng**. Mỗi ứng viên được phép so sánh đã chiếm ngân sách tài khoản và challenge.
+A simpler design to reason about is to **reserve one attempt before comparing evidence**. Every candidate permitted to be compared already consumes from the account and challenge budgets.
 
-Sau đó có thể cập nhật thêm số lần thất bại liên tiếp nếu kết quả sai. Đây là hai đại lượng khác nhau:
+Afterward, consecutive failures can be updated additionally if the result is wrong. These are two distinct quantities:
 
-- Số ứng viên đã được phép kiểm tra.
-- Số lần xác minh thất bại liên tiếp theo chính sách.
+- Number of candidates permitted to be checked.
+- Number of consecutive verification failures per policy.
 
-Không nên cho rằng vì ứng viên đúng thì mọi ngân sách gửi và tiếp nhận cũng cần được hoàn lại.
+Do not assume that because a candidate is correct, all send and admission budgets should also be refunded.
 
-### 6.3. Nếu dùng nhiều vùng
+### 6.3. When operating across multiple regions
 
-Cần xác định nơi nào có thẩm quyền cấp lượt cho một tài khoản. Nếu mỗi vùng tự cấp đầy đủ hạn mức, tổng hạn mức thực tế có thể bị nhân theo số vùng.
+It must be clear where authority lies to grant attempts for an account. If each region independently grants the full quota, the effective total quota can be multiplied by the number of regions.
 
-Một lựa chọn là định tuyến quyết định của cùng tài khoản về cùng chủ sở hữu trạng thái. Lựa chọn khác là cơ chế ngân sách phân bổ có giới hạn rõ ràng.
+One option is routing decisions for the same account to the same state owner. Another option is a budget allocation mechanism with explicit bounds.
 
-Chỉ đồng bộ cuối cùng các bộ đếm không tự bảo đảm một ngưỡng toàn cục nghiêm ngặt.
+Eventual synchronization of counters alone does not guarantee a strict global threshold.
 
-## 7. Giả mã cho kiểm tra OTP theo tài khoản
+## 7. Pseudocode for per-account OTP verification
 
-Ví dụ sau dùng giao dịch cơ sở dữ liệu và ngân sách cửa sổ trượt. Nó minh họa ranh giới trạng thái, không phải mã sản phẩm hoàn chỉnh.
+The following example uses a database transaction and a sliding-window budget. It illustrates state boundaries, not complete production code.
 
 ```text
 verifyRecoveryCode(requestRef, candidateCode, recoveryContext):
@@ -272,139 +272,139 @@ verifyRecoveryCode(requestRef, candidateCode, recoveryContext):
     return mapResultToAuthorizedResponse(result, recoveryContext)
 ```
 
-### Những điều kiện ngầm phải được triển khai đúng
+### Implicit conditions that must be implemented correctly
 
-**Trả kết quả sai vẫn phải commit bộ đếm.** Nếu dùng exception khiến giao dịch rollback mỗi lần mã sai, số lượt đã dùng và số lần thất bại có thể biến mất. Phản hồi xác minh thất bại là kết quả nghiệp vụ, không mặc nhiên là lỗi hạ tầng cần hoàn tác.
+**Returning an incorrect result must still commit the counters.** If an exception causes the transaction to roll back every time a code is wrong, used attempts and failure counts may vanish. A failed verification response is a business outcome, not by default an infrastructure error to undo.
 
-**Ngữ cảnh phải được kiểm tra ở backend.** Client không được tự gửi một `accountId` khác để chọn bộ đếm rẻ hơn hoặc một cờ “đã xác minh” để bỏ qua kiểm soát.
+**Context must be verified on the backend.** The client must not be able to submit a different `accountId` to pick a cheaper counter or a "verified" flag to bypass controls.
 
-**Cơ chế khóa cần nhất quán.** Tất cả luồng có thể thay trạng thái liên quan phải tuân theo cùng ranh giới đồng bộ; việc ghi thêm dòng ngân sách từ một endpoint khác không được bỏ qua khóa tài khoản.
+**Locking mechanisms must be consistent.** All flows that can mutate related state must follow the same synchronization boundary; writing additional budget rows from another endpoint must not bypass the account lock.
 
-**Kết quả đúng chỉ cho phép bước tiếp theo đã định nghĩa.** Một OTP đúng không tự trở thành quyền tắt toàn bộ MFA, đổi mọi địa chỉ recovery hoặc cấp session đặc quyền.
+**A correct result only authorizes the defined next step.** A valid OTP does not automatically become permission to disable all MFA, change all recovery addresses, or grant a privileged session.
 
-**Không gọi nhà cung cấp email hoặc SMS trong giao dịch giữ khóa.** Tác động bên ngoài cần cơ chế xử lý riêng, với khả năng tránh gửi lặp và trạng thái phù hợp.
+**Do not call email or SMS providers inside a lock-holding transaction.** External side effects need their own handling mechanism, with duplicate-send prevention and appropriate state tracking.
 
-## 8. Giới hạn theo tài khoản không được làm lộ sự tồn tại tài khoản
+## 8. Per-account limits must not leak account existence
 
-### 8.1. Một lỗi phản hồi thường gặp
+### 8.1. A common response mistake
 
 ```text
-Định danh có tài khoản:
-    sau vài request -> "Tài khoản đã hết lượt recovery."
+Identifier has an account:
+    after a few requests -> "Account has run out of recovery attempts."
 
-Định danh không có tài khoản:
-    luôn -> "Nếu phù hợp, hướng dẫn sẽ được gửi."
+Identifier has no account:
+    always -> "If eligible, instructions will be sent."
 ```
 
-Người gọi có thể dùng khác biệt đó để xác nhận tài khoản.
+A caller can use that difference to confirm account existence.
 
-Đối với bước khởi tạo công khai, thiết kế của bài áp dụng thông báo chung cho việc gửi hướng dẫn. Hạn mức nội bộ có thể khiến dịch vụ không gửi thêm, nhưng không trả chi tiết ngân sách tài khoản cho người chưa có quyền.
+For the public initiation step, this design applies a generic message for instruction delivery. An internal quota may stop the service from sending further messages, without returning account budget details to an unprivileged caller.
 
-Các trường như `remainingAttempts`, `accountLocked`, `nextAccountResetAt` và header tương ứng đều có thể tiết lộ thông tin. Không chỉ body mới cần được xem xét.
+Fields such as `remainingAttempts`, `accountLocked`, `nextAccountResetAt`, and corresponding headers can all leak information. Not only the response body needs to be reviewed.
 
-### 8.2. 429 và thông báo chờ
+### 8.2. 429 and wait notices
 
-HTTP 429 biểu thị người gọi gửi quá nhiều yêu cầu và có thể kèm `Retry-After`; chuẩn không áp đặt một cách duy nhất để xác định phạm vi đếm. [RFC 6585, 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
+HTTP 429 indicates that the caller has sent too many requests and may include `Retry-After`; the standard does not mandate a single way to define the counting scope. [RFC 6585, 429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585.html#section-4)
 
-Trong mô hình này:
+In this model:
 
-- Giới hạn nguồn gửi công khai có thể trả phản hồi yêu cầu chờ theo hợp đồng chung.
-- Quyết định không gửi thêm thông báo theo tài khoản được thực thi nội bộ.
-- Ở bước có ngữ cảnh recovery phù hợp, dịch vụ có thể cung cấp hướng dẫn chờ cần thiết nhưng không mở quyền xem toàn bộ trạng thái bảo mật của tài khoản.
+- Public source-based limits can return a wait response under a generic contract.
+- Decisions not to send additional notifications per account are enforced internally.
+- At a step with an appropriate recovery context, the service may provide necessary wait guidance without exposing full access to the account's security state.
 
-Không coi việc có một request ID là đủ để tiết lộ mọi hạn mức hoặc xác nhận một tài khoản có thật.
+Do not treat possessing a request ID as sufficient grounds to expose all quotas or confirm that an account is real.
 
-## 9. Tránh biến hạn mức thành công cụ gây gián đoạn
+## 9. Avoid turning quotas into a disruption tool
 
-### 9.1. Giới hạn một hành động khác với khóa toàn tài khoản
+### 9.1. Limiting one action differs from locking the entire account
 
-Một người chưa xác thực có thể cố tình tiêu thụ ngân sách của nạn nhân. Vì vậy, việc đạt hạn mức gửi email không nên tự khóa đăng nhập bằng passkey đang hoạt động hoặc tự thu hồi mọi session hợp lệ.
+An unauthenticated actor can intentionally consume a victim's budget. Therefore, hitting an email-sending quota should not automatically lock active passkey sign-in or revoke all valid sessions.
 
-Cần tách:
+Separate the following:
 
-- Tạm không gửi thêm hướng dẫn.
-- Tạm không cho thử thêm mã ở nhánh recovery cụ thể.
-- Đình chỉ một authenticator theo yêu cầu retry và chính sách bảo đảm.
-- Khóa hoặc hạn chế toàn tài khoản do một quyết định xử lý sự cố riêng.
+- Temporarily not sending additional instructions.
+- Temporarily disallowing additional code attempts on a specific recovery branch.
+- Suspending an authenticator per retry requirements and assurance policy.
+- Locking or restricting the entire account due to a separate incident-response decision.
 
-Đây là các hành động có phạm vi và hậu quả khác nhau.
+These are actions with different scopes and consequences.
 
-### 9.2. Thừa nhận giới hạn về tính sẵn sàng
+### 9.2. Acknowledging availability trade-offs
 
-Một giới hạn nghiêm ngặt theo tài khoản có thể bị người ngoài làm cạn. Không có lựa chọn vừa cho mọi lần thử vô hạn vừa bảo đảm ngân sách đoán hữu hạn.
+A strict per-account limit can be exhausted by outsiders. There is no option that simultaneously grants unlimited attempts and guarantees a bounded guessing budget.
 
-Để giảm tác động, dịch vụ có thể phối hợp giới hạn nguồn, thử thách chống tự động hóa, thời gian chờ có giới hạn và phương thức xác thực mạnh còn hoạt động.
+To reduce impact, the service can combine source limits, anti-automation challenges, bounded wait periods, and still-active strong authentication methods.
 
-Một credential dự phòng đã đăng ký có thể dẫn tới một nhánh được ủy quyền khác, với chính sách riêng phù hợp. Đây không phải nút “bỏ qua hạn mức” chỉ cần người dùng tự nhận mình là chủ tài khoản.
+An already-registered backup credential may lead to another authorized branch, with its own appropriate policy. This is not a "skip rate limit" button available merely because a user claims to be the account owner.
 
-Hỗ trợ viên cũng không được xóa bộ đếm hoặc cấp lại quyền chỉ vì người gọi yêu cầu. Việc reset cần có điều kiện, phạm vi và dấu vết nội bộ.
+Support agents must likewise not clear counters or re-grant permissions merely because a caller asks. Resets require defined conditions, scope, and an internal audit trail.
 
-## 10. Khi nào được reset và phải giữ lại điều gì?
+## 10. When can counters be reset and what must be preserved?
 
-Một chính sách reset cần trả lời chính xác loại trạng thái được thay đổi.
+A reset policy must answer precisely which type of state is modified.
 
-| Sự kiện | Điều cần cân nhắc |
+| Event | What to consider |
 | --- | --- |
-| Người dùng bấm gửi lại | Không cấp lại vô hạn ngân sách thử theo tài khoản |
-| Challenge hết hạn | Kết thúc challenge; không mặc nhiên xóa lịch sử retry liên quan |
-| Đổi IP hoặc mở trình duyệt mới | Không reset ngân sách tài khoản |
-| Mã được xác minh thành công | Chỉ điều chỉnh retry ở phạm vi được chính sách cho phép |
-| Recovery hoàn tất có ủy quyền | Vô hiệu hóa bằng chứng đã dùng và ghi lại chuyển trạng thái |
-| Đổi cấu hình hoặc triển khai phiên bản mới | Không vô tình tạo ngân sách mới bằng cách đổi tên key |
+| User clicks resend | Do not grant unlimited per-account attempt budget |
+| Challenge expires | End the challenge; do not automatically clear related retry history |
+| IP changes or new browser opens | Do not reset account budget |
+| Code is verified successfully | Only adjust retries within policy-permitted scope |
+| Authorized recovery completes | Invalidate used evidence and record state transition |
+| Configuration changes or new version deploys | Do not accidentally create a new budget by renaming keys |
 
-Với bộ đếm cửa sổ, dữ liệu cũ có thể được dọn khi không còn ảnh hưởng quyết định. Với trạng thái đình chỉ hoặc retry liên tiếp, thời gian giữ phải theo quy tắc của chính sách tương ứng.
+For window counters, old data can be cleaned up once it no longer affects decisions. For suspension or consecutive-retry state, retention duration must follow the rules of the corresponding policy.
 
-Nếu thay thuật toán hoặc đổi schema key, cần xác định cách chuyển tiếp ngân sách đang có. Việc deploy không phải lý do để mọi tài khoản tự được cấp lại toàn bộ lượt thử.
+If changing the algorithm or key schema, determine how existing budgets will be migrated. A deployment is not a reason for every account to automatically be re-granted a full set of attempts.
 
-## 11. Xử lý lỗi kho hạn mức
+## 11. Handling rate-limit store failures
 
-Nếu kho trạng thái không truy cập được, ứng dụng không nên tự coi ngân sách của mọi tài khoản là chưa dùng.
+If the state store is unreachable, the application should not treat every account's budget as unused.
 
-Đối với kiểm tra OTP có rủi ro cao, một chính sách an toàn là tạm dừng bước xác minh khi không thể xác định còn lượt hay không. Với gửi thông báo, có thể tạm dừng hoặc trì hoãn để bảo vệ người nhận và chi phí.
+For high-risk OTP verification, a safe policy is to pause the verification step when it cannot determine whether attempts remain. For sending notifications, sending can be paused or delayed to protect recipients and cost.
 
-Không tự chuyển sang một bộ đếm bộ nhớ riêng trên mỗi node rồi vẫn tuyên bố giữ nguyên hạn mức toàn hệ thống.
+Do not silently fall back to an in-memory counter per node while still claiming to preserve system-wide quotas.
 
-Một chế độ suy giảm, nếu được thiết kế, phải có phạm vi và ngân sách rõ ràng. Nó không được âm thầm biến lỗi phụ thuộc thành quyền thử mã không giới hạn.
+A degraded mode, if designed, must have an explicit scope and budget. It must not quietly turn a dependency failure into unlimited code-guessing rights.
 
-Cần phân biệt nội bộ:
+Internally, distinguish between:
 
-- Hết ngân sách.
-- Bằng chứng sai.
-- Challenge đã hết hạn hoặc dùng rồi.
-- Credential bị đình chỉ.
-- Không kiểm tra được trạng thái do lỗi hạ tầng.
+- Out of budget.
+- Wrong evidence.
+- Challenge expired or already used.
+- Credential suspended.
+- Unable to check state due to infrastructure error.
 
-Lỗi kho dữ liệu không phải bằng chứng người dùng đang tấn công. Phản hồi và thông báo cần phản ánh đúng khả năng tiếp tục của hệ thống.
+A data-store error is not evidence that the user is attacking. Responses and notices must accurately reflect the system's ability to proceed.
 
-## 12. Quan sát vận hành và tình huống vận dụng
+## 12. Operational observability and applied scenarios
 
-Có thể theo dõi số lượt được cấp, số lượt bị giới hạn, số thông báo thực gửi, số request bị gộp và lỗi phụ thuộc. Hạn chế đưa account ID làm nhãn metric công khai hoặc có số lượng giá trị không kiểm soát.
+You can track admitted attempts, rate-limited attempts, actual notifications sent, coalesced requests, and dependency errors. Avoid placing account IDs as public metric labels or labels with unbounded cardinality.
 
-Log không nên chứa OTP, token recovery, cookie hoặc địa chỉ liên hệ đầy đủ nếu không cần thiết. Tham chiếu giả danh hóa vẫn cần được quản lý như dữ liệu có khả năng liên kết.
+Logs should not contain OTPs, recovery tokens, cookies, or full contact addresses unless necessary. Pseudonymous references must still be managed as linkable data.
 
-Các tình huống cần giải thích được:
+Scenarios you must be able to explain:
 
-**Nhiều IP cùng nhắm một tài khoản:** các nguồn có ngân sách riêng nhưng chia sẻ ngân sách tài khoản; thay IP không cấp lại lượt.
+**Multiple IPs targeting one account:** sources have separate budgets but share the account budget; changing IPs does not grant fresh attempts.
 
-**Tạo challenge mới sau khi thử sai:** challenge mới không xóa ngân sách cửa sổ hoặc retry liên tiếp của phạm vi cần bảo vệ.
+**Creating a new challenge after failed attempts:** a new challenge does not clear the window budget or consecutive retries of the protected scope.
 
-**Hai request tranh lượt cuối:** quyết định cấp lượt phải nguyên tử; chỉ một request được phép kiểm tra nếu chỉ còn một lượt.
+**Two requests racing for the last attempt:** the admission decision must be atomic; only one request is allowed to check if only one attempt remains.
 
-**Mã sai làm giao dịch rollback:** cần sửa ranh giới xử lý để trạng thái hạn mức đã sử dụng vẫn được lưu như kết quả nghiệp vụ.
+**Wrong code rolling back the transaction:** processing boundaries must be fixed so that used rate-limit state is still saved as a business outcome.
 
-**Gửi quá nhiều hướng dẫn:** dịch vụ hạn chế gửi, không tự biến yêu cầu chưa xác minh thành việc khóa toàn bộ tài khoản.
+**Sending too many instructions:** the service restricts sending rather than automatically turning unverified requests into a full-account lockout.
 
-**Kho hạn mức bị lỗi:** bước nhạy cảm dừng hoặc suy giảm theo chính sách đã định; không mặc định mở hoàn toàn.
+**Rate-limit store failing:** sensitive steps pause or degrade according to defined policy; do not default to failing completely open.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Hạn mức theo IP khác hạn mức theo tài khoản ở điểm nào?
-2. Vì sao nên tách ngân sách gửi mã và ngân sách thử mã?
-3. Một tài khoản có nhiều alias có thể né hạn mức ra sao nếu khóa được thiết kế sai?
-4. Vì sao tạo challenge mới không được cấp lại vô hạn lượt đoán?
-5. Điều gì xảy ra khi nhiều request cùng kiểm tra trước rồi mới tăng bộ đếm?
-6. Vì sao một kết quả mã sai vẫn cần commit trạng thái hạn mức?
-7. Khi nào phản hồi hết lượt có thể trở thành công cụ dò tài khoản?
-8. Làm thế nào giữ một nhánh xác thực mạnh còn hợp lệ mà không cho người ngoài bỏ qua hạn mức?
+1. How do IP-based limits differ from account-based limits?
+2. Why should code-sending budgets and code-attempt budgets be separated?
+3. How can an account with multiple aliases bypass limits if keys are poorly designed?
+4. Why must creating a new challenge not grant unlimited guessing attempts?
+5. What happens when multiple requests check first and increment the counter afterward?
+6. Why must a wrong-code result still commit rate-limit state?
+7. When can an out-of-attempts response become an account enumeration tool?
+8. How can a still-valid strong authentication branch be preserved without letting outsiders bypass limits?
 
-Điểm cốt lõi là xác định đúng phạm vi tài khoản, đúng loại hành động và đúng điều kiện reset. Một hạn mức chỉ bảo vệ được recovery khi các node cùng thực thi quyết định nhất quán, việc đổi request không cấp lại ngân sách và người chưa xác minh không thể dùng cơ chế đó để tiết lộ hoặc khóa tùy ý tài khoản của người khác.
+The core point is defining the right account scope, the right action type, and the right reset conditions. A rate limit only protects recovery when nodes enforce decisions consistently, changing requests does not re-grant budgets, and unverified actors cannot use the mechanism to disclose or arbitrarily lock someone else's account.

@@ -1,58 +1,58 @@
-# Credential renewal
+# Credential Renewal
 
-> **Chương:** Credential lifecycle  
+> **Chapter:** Credential lifecycle  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Trọng tâm:** Gia hạn và thay thế credential an toàn trong suốt vòng đời, xử lý thời hạn, xoay vòng khóa/secret, chuyển đổi không gián đoạn, thu hồi credential cũ và phản ứng khi có dấu hiệu lộ.
+> **Focus:** Renewing and replacing credentials securely throughout their lifecycle, managing lifetimes, rotating keys/secrets, zero-downtime transitions, revoking old credentials, and responding to signs of exposure.
 
-## 1. Credential renewal là gì?
+## 1. What Is Credential Renewal?
 
-**Credential renewal (gia hạn credential)** là quá trình duy trì khả năng xác thực bằng cách cấp mới, thay thế hoặc cập nhật một credential trước khi nó hết hiệu lực hoặc khi có lý do bảo mật/nghiệp vụ. Credential có thể là mật khẩu, khóa API, chứng chỉ số, khóa SSH, passkey, seed MFA hoặc credential của workload/service account.
+**Credential renewal** is the process of maintaining authentication capability by re-issuing, replacing, or updating a credential before it expires or when security/business needs require it. A credential can be a password, API key, digital certificate, SSH key, passkey, MFA seed, or workload/service-account credential.
 
-Ví dụ, một dịch vụ nội bộ dùng API key để gọi hệ thống thanh toán. Trước khi key hiện tại hết hạn hoặc theo chính sách xoay vòng, nhóm vận hành tạo key mới, cập nhật secret store, triển khai ứng dụng dùng key mới, xác nhận request thành công rồi thu hồi key cũ. Nếu thu hồi key cũ trước khi mọi instance chuyển đổi, dịch vụ có thể ngừng hoạt động; nếu giữ key cũ quá lâu, rủi ro khi key đã lộ sẽ kéo dài.
+For example, an internal service uses an API key to call a payment system. Before the current key expires or per rotation policy, the operations team creates a new key, updates the secret store, deploys the application with the new key, confirms requests succeed, and then revokes the old key. Revoking the old key before all instances switch can take down the service; keeping the old key too long prolongs exposure if the key was leaked.
 
-Renewal không chỉ là đổi một chuỗi bí mật. Đó là một thay đổi có kiểm soát đối với danh tính, quyền, hệ thống tiêu thụ credential, trạng thái phiên và khả năng khôi phục. Quy trình phải biết credential nào đang tồn tại, ai sở hữu, dùng ở đâu, khi nào hết hạn, cách thay thế và cách xác nhận credential cũ không còn được chấp nhận.
+Renewal is more than swapping a secret string. It is a controlled change affecting identity, permissions, consuming systems, session state, and recovery paths. The process must track what credentials exist, who owns them, where they are used, when they expire, how they are replaced, and how to verify the old credential is no longer accepted.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt renewal, rotation, replacement, rekeying, re-issuance và revocation.
-- Xây dựng inventory và ownership cho credential.
-- Chọn cách gia hạn phù hợp với mật khẩu, chứng chỉ, API key, SSH key, passkey và credential của workload.
-- Thiết kế chuyển đổi có overlap, kiểm tra và rollback an toàn.
-- Xử lý credential hết hạn, mất, bị lộ hoặc không còn được phép sử dụng.
-- Tự động hóa renewal mà không để secret xuất hiện trong log hoặc pipeline.
-- Kiểm thử việc thu hồi credential cũ và xử lý sự cố.
+- Distinguish renewal, rotation, replacement, rekeying, re-issuance, and revocation.
+- Build an inventory and ownership model for credentials.
+- Choose renewal approaches suited to passwords, certificates, API keys, SSH keys, passkeys, and workload credentials.
+- Design transitions with overlap, validation, and safe rollback.
+- Handle expired, lost, leaked, or no-longer-permitted credentials.
+- Automate renewal without leaking secrets into logs or pipelines.
+- Test old-credential revocation and incident handling.
 
-## 2. Renewal, rotation và revocation khác nhau thế nào?
+## 2. How Do Renewal, Rotation, and Revocation Differ?
 
-Các thuật ngữ liên quan thường được dùng lẫn nhau, nhưng mô tả những thay đổi khác nhau:
+Related terms are often used interchangeably, yet they describe different changes:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Renewal** | Duy trì hiệu lực bằng cách cấp mới/gia hạn theo chính sách | Gia hạn chứng chỉ TLS trước ngày hết hạn |
-| **Rotation** | Thay credential đang dùng bằng credential mới theo chu kỳ hoặc sự kiện | Tạo API key mới rồi chuyển ứng dụng sang key đó |
-| **Replacement** | Thay credential cũ bằng credential khác, thường do mất hoặc đổi phương thức | Thay khóa bảo mật bị mất |
-| **Rekeying** | Tạo cặp khóa mới thay cho cặp khóa hiện tại | Tạo private/public key mới cho chứng chỉ client |
-| **Re-issuance** | Cấp lại credential hoặc chứng thư theo quy trình phát hành | CA cấp lại chứng chỉ sau khi tạo CSR mới |
-| **Revocation** | Vô hiệu hóa credential trước khi hết hạn | Thu hồi chứng chỉ hoặc API key bị lộ |
-| **Expiration** | Credential tự hết hiệu lực theo thời gian | Chứng chỉ hết hạn hoặc token quá thời điểm exp |
+| **Renewal** | Maintaining validity by re-issuing/extending per policy | Renewing a TLS certificate before its expiration date |
+| **Rotation** | Replacing an active credential with a new one on a schedule or event | Creating a new API key and migrating the application to it |
+| **Replacement** | Swapping an old credential for another, often due to loss or method change | Replacing a lost security key |
+| **Rekeying** | Generating a new key pair to replace the current key pair | Generating a new private/public key pair for a client certificate |
+| **Re-issuance** | Issuing a credential or certificate again through the issuance flow | CA re-issuing a certificate after a new CSR is generated |
+| **Revocation** | Invalidating a credential prior to expiration | Revoking a compromised certificate or API key |
+| **Expiration** | Credential automatically loses validity over time | Certificate expiring or token passing its `exp` timestamp |
 
-Renewal có thể đi cùng rotation hoặc rekeying, nhưng không phải lúc nào cũng vậy. Một chứng chỉ có thể được cấp lại với cùng public key, trong khi một quy trình bảo mật tốt hơn có thể yêu cầu tạo key pair mới. Gia hạn thời hạn không đồng nghĩa private key đã được thay mới.
+Renewal may accompany rotation or rekeying, though not always. A certificate might be re-issued with the same public key, whereas a stronger security workflow may require generating a new key pair. Extending a validity period does not mean the private key was replaced.
 
-### Credential không có cùng cơ chế hết hạn
+### Different Credentials Have Different Expiration Mechanisms
 
-- Chứng chỉ số thường có thời điểm hết hiệu lực và cần gia hạn trước khi hết hạn.
-- Access token thường có thời hạn ngắn và được cấp mới qua authorization server.
-- API key có thể có hạn hoặc tồn tại đến khi bị thu hồi tùy thiết kế.
-- Mật khẩu có thể không có ngày hết hạn định kỳ; thay đổi khi có dấu hiệu lộ, người dùng yêu cầu hoặc chính sách phù hợp yêu cầu.
-- Passkey thường không cần gia hạn định kỳ như chứng chỉ; cần quản lý đăng ký, thay thế, mất thiết bị và thu hồi.
+- Digital certificates have explicit validity windows and require renewal before expiration.
+- Access tokens are typically short-lived and re-issued via an authorization server.
+- API keys may have an expiry or persist until revoked depending on design.
+- Passwords might not have periodic expiration dates; change them upon signs of exposure, user request, or justified policy mandate.
+- Passkeys generally do not need periodic certificate-like renewal; manage enrollment, replacement, lost devices, and revocation instead.
 
-Không áp dụng một lịch rotation chung cho mọi loại credential.
+Do not force one uniform rotation schedule onto every credential type.
 
-## 3. Vòng đời credential
+## 3. The Credential Lifecycle
 
-Một credential thường đi qua các trạng thái:
+A credential typically progresses through these states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -71,142 +71,142 @@ stateDiagram-v2
     Expired --> [*]
 ~~~
 
-Một quy trình renewal cần quản lý cả trạng thái của credential mới lẫn credential cũ. Không nên đánh dấu credential cũ đã nghỉ hưu chỉ vì credential mới được tạo; phải xác minh các client đã chuyển đổi và chính sách chấp nhận credential cũ đã được cập nhật.
+A renewal workflow must manage the state of both the new and old credentials. Do not mark the old credential retired simply because the new credential was created; verify that clients have migrated and acceptance policies for the old credential have been updated.
 
-### Các giai đoạn
+### Phases
 
-1. **Inventory:** xác định credential, chủ sở hữu, mục đích, quyền và nơi sử dụng.
-2. **Plan:** chọn thời điểm, phương thức, người phê duyệt và phương án dự phòng.
-3. **Issue:** tạo credential mới qua hệ thống phát hành đáng tin cậy.
-4. **Distribute:** chuyển secret/key/certificate tới đúng thành phần bằng kênh bảo vệ.
-5. **Activate:** bật credential mới và kiểm tra hoạt động.
-6. **Migrate:** chuyển từng consumer sang credential mới.
-7. **Verify:** xác nhận request mới thực sự dùng credential mới.
-8. **Retire/revoke:** ngừng chấp nhận credential cũ.
-9. **Audit:** lưu kết quả, thời điểm, người/phần mềm thực hiện và ngoại lệ.
+1. **Inventory:** identify the credential, owner, purpose, permissions, and usage locations.
+2. **Plan:** select timing, method, approvers, and fallback plan.
+3. **Issue:** generate the new credential through a trusted issuance system.
+4. **Distribute:** deliver the secret/key/certificate to the right components over a protected channel.
+5. **Activate:** enable the new credential and verify functionality.
+6. **Migrate:** transition each consumer to the new credential.
+7. **Verify:** confirm live requests actually use the new credential.
+8. **Retire/revoke:** stop accepting the old credential.
+9. **Audit:** record outcome, timestamps, human/software actors, and exceptions.
 
-## 4. Inventory và ownership
+## 4. Inventory and Ownership
 
-Không thể gia hạn an toàn một credential mà tổ chức không biết nó tồn tại hoặc đang được dùng ở đâu.
+You cannot safely renew a credential if the organization does not know it exists or where it is used.
 
-Một credential inventory nên ghi nhận:
+A credential inventory should record:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| credential_id | Định danh bản ghi, không phải secret |
-| credential_type | Password, API key, certificate, passkey, SSH key... |
-| subject_or_owner | Người dùng, service account hoặc workload sở hữu |
-| issuer | Hệ thống/CA phát hành |
-| consumer | Ứng dụng, host, API hoặc RP sử dụng |
-| scope_or_permissions | Quyền được credential đại diện |
-| created_at | Thời điểm phát hành |
-| expires_at | Hạn hết hiệu lực nếu có |
-| last_used_at | Lần cuối được sử dụng nếu có telemetry |
-| rotation_policy | Chu kỳ hoặc trigger renewal |
-| status | Planned, active, pending, revoked, expired... |
-| owner_team | Nhóm chịu trách nhiệm |
+| `credential_id` | Record identifier, not the secret |
+| `credential_type` | Password, API key, certificate, passkey, SSH key, etc. |
+| `subject_or_owner` | Owning user, service account, or workload |
+| `issuer` | Issuing system or CA |
+| `consumer` | Consuming application, host, API, or RP |
+| `scope_or_permissions` | Permissions represented by the credential |
+| `created_at` | Issuance timestamp |
+| `expires_at` | Expiration timestamp if applicable |
+| `last_used_at` | Last usage timestamp if telemetry is available |
+| `rotation_policy` | Renewal cadence or trigger |
+| `status` | Planned, active, pending, revoked, expired, etc. |
+| `owner_team` | Accountable team |
 
-Không lưu secret thô trong inventory. Lưu tham chiếu tới secret manager, certificate store hoặc credential registry. Phân biệt chủ sở hữu nghiệp vụ với hệ thống phát hành và đội vận hành.
+Never store raw secrets in the inventory. Store references to a secret manager, certificate store, or credential registry. Distinguish the business owner from the issuing system and operations team.
 
-### Phát hiện credential không còn owner
+### Detecting Orphaned Credentials
 
-Credential mồ côi thường xuất hiện khi nhân viên nghỉ việc, service bị thay thế hoặc môi trường cũ không được dọn. Quy trình cần:
+Orphaned credentials often appear when employees depart, services are replaced, or old environments are left uncleaned. Procedures must:
 
-- Tìm credential không có owner/team đang hoạt động.
-- Xác định consumer còn sử dụng hay không.
-- Kiểm tra quyền và lịch sử sử dụng.
-- Chuyển ownership hoặc thu hồi có kiểm soát.
-- Không xóa một key chỉ vì không có metadata nếu chưa kiểm tra tác động.
+- Find credentials without an active owner/team.
+- Determine whether any consumers still use them.
+- Review permissions and usage history.
+- Reassign ownership or perform controlled revocation.
+- Never delete a key merely because metadata is missing without checking impact first.
 
-## 5. Khi nào cần renewal hoặc rotation?
+## 5. When Is Renewal or Rotation Needed?
 
-Trigger phụ thuộc loại credential và mức rủi ro:
+Triggers depend on credential type and risk level:
 
-- Đến gần ngày hết hạn của chứng chỉ hoặc credential có lifetime.
-- Credential bị lộ, bị mất hoặc nghi bị sao chép.
-- Người sở hữu rời tổ chức hoặc thay đổi vai trò.
-- Thay đổi quyền, tenant, môi trường hoặc mục đích sử dụng.
-- Có sự cố ở CA, secret manager, endpoint hoặc hệ thống phát hành.
-- Thuật toán hoặc kích thước khóa không còn được chấp nhận.
-- Phát hiện credential dùng ở vị trí không mong đợi.
-- Có yêu cầu tuân thủ hoặc chính sách nội bộ cụ thể.
-- Đến lịch rotation đã được đánh giá cho loại secret đó.
+- Approaching expiration of a certificate or lifetime-bounded credential.
+- Credential exposed, lost, or suspected copied.
+- Owner leaves the organization or changes roles.
+- Changes in permissions, tenant, environment, or intended use.
+- An incident at the CA, secret manager, endpoint, or issuing system.
+- Algorithm or key size no longer acceptable.
+- Credential detected in use from an unexpected location.
+- Specific compliance or internal policy requirements.
+- Reaching a scheduled rotation interval evaluated for that secret type.
 
-### Rotation định kỳ không giải quyết mọi vấn đề
+### Periodic Rotation Alone Does Not Solve Everything
 
-Rotation thường xuyên có thể giảm thời gian sử dụng của một secret bị lộ, nhưng cũng tạo rủi ro vận hành nếu quy trình triển khai sai. Nếu key mới được lưu ở cùng nơi không an toàn, hoặc pipeline ghi secret vào log, rotation chỉ tạo thêm bản sao của secret.
+Frequent rotation can shrink the window of usability for a leaked secret, but it also introduces operational risk if deployed improperly. If the new key is stored in the same insecure place, or pipelines print secrets to logs, rotation simply creates more copies of the secret.
 
-Với mật khẩu người dùng, ép thay đổi theo lịch ngắn mà không có dấu hiệu compromise có thể khiến người dùng chọn biến thể dễ đoán hoặc ghi lại ở nơi không an toàn. Nên ưu tiên mật khẩu dài, kiểm tra mật khẩu bị lộ, MFA chống phishing và đổi mật khẩu khi có bằng chứng lộ hoặc yêu cầu hợp lệ. Tuân thủ tiêu chuẩn/nghĩa vụ áp dụng cho tổ chức nếu chúng quy định khác.
+For user passwords, forcing short-interval changes without signs of compromise can drive users to pick predictable variations or write them down unsafely. Prioritize long passwords, breached-password checks, phishing-resistant MFA, and changing passwords when there is evidence of exposure or a valid request. Follow applicable standards/obligations for your organization if they stipulate otherwise.
 
-## 6. Gia hạn mật khẩu người dùng
+## 6. Renewing User Passwords
 
-Mật khẩu thường được thay đổi qua luồng đổi mật khẩu hoặc reset password. Hai thao tác có mức assurance khác nhau:
+Passwords are typically changed via a change-password flow or a password reset. The two carry different assurance levels:
 
-- **Change password:** người dùng đang đăng nhập và chứng minh quyền kiểm soát tài khoản theo chính sách trước khi đặt mật khẩu mới.
-- **Password reset:** người dùng không có mật khẩu hiện tại hoặc đã mất quyền truy cập; cần recovery flow để xác minh lại chủ thể.
+- **Change password:** the signed-in user proves account control per policy before setting a new password.
+- **Password reset:** the user lacks the current password or has lost access; a recovery flow is needed to re-verify the subject.
 
-### Quy trình đổi mật khẩu an toàn
+### Secure Password Change Flow
 
-1. Xác thực lại khi cần, đặc biệt với session cũ hoặc hành động nhạy cảm.
-2. Kiểm tra mật khẩu mới theo chính sách độ dài, blocklist và chống mật khẩu phổ biến/bị lộ.
-3. Không áp đặt quy tắc thay ký tự máy móc nếu không cần thiết.
-4. Hash mật khẩu bằng password hashing scheme phù hợp với salt riêng và tham số chi phí được quản lý.
-5. Cập nhật verifier một cách nguyên tử.
-6. Xử lý session/refresh token theo chính sách, nhất là khi đổi do nghi ngờ compromise.
-7. Gửi thông báo bảo mật tới kênh đã xác minh.
-8. Ghi audit nhưng không log mật khẩu cũ hoặc mới.
+1. Reauthenticate when necessary, especially for older sessions or sensitive actions.
+2. Validate the new password against length policies, blocklists, and common/breached-password checks.
+3. Do not impose mechanical character-substitution rules unnecessarily.
+4. Hash the password using an appropriate password hashing scheme with a unique salt and managed cost parameters.
+5. Update the verifier atomically.
+6. Handle sessions/refresh tokens per policy, especially when changing due to suspected compromise.
+7. Send a security notification to a verified channel.
+8. Record an audit entry without logging either the old or new password.
 
-### Khi nào nên yêu cầu đổi?
+### When Should a Change Be Required?
 
-- Người dùng chủ động yêu cầu.
-- Có bằng chứng mật khẩu bị lộ hoặc xuất hiện trong credential stuffing.
-- Tổ chức phát hiện kho verifier hoặc hệ thống xử lý mật khẩu bị compromise.
-- Tài khoản được khôi phục và chính sách yêu cầu credential mới.
-- Chính sách pháp lý/ngành nghề cụ thể yêu cầu.
+- User-initiated request.
+- Evidence that the password leaked or appeared in credential stuffing.
+- Discovery that the verifier store or password-handling system was compromised.
+- Account recovery where policy requires establishing a new credential.
+- Specific regulatory or industry policy mandate.
 
-Không coi việc hết một khoảng thời gian tùy ý là bằng chứng mật khẩu bị lộ. Nếu có dấu hiệu compromise, ngoài đổi mật khẩu còn cần thu hồi session, refresh token và kiểm tra MFA/recovery method.
+Do not treat the passage of an arbitrary time interval as evidence of password compromise. When compromise is indicated, besides changing the password, revoke sessions, refresh tokens, and review MFA/recovery methods.
 
-### Không gửi mật khẩu qua notification
+### Never Send Passwords in Notifications
 
-Thông báo chỉ xác nhận thay đổi và hướng dẫn người dùng tự truy cập website/app chính thức. Không gửi mật khẩu mới, link có quyền reset lâu dài hoặc mã bí mật trong email/SMS.
+Notifications should only confirm the change and direct the user to visit the official website/app themselves. Never send a new password, a long-lived reset link, or a secret code in email/SMS.
 
-## 7. Gia hạn chứng chỉ số
+## 7. Renewing Digital Certificates
 
-Chứng chỉ số liên kết public key với danh tính hoặc thuộc tính của một chủ thể theo chính sách của Certificate Authority (CA). Chứng chỉ có thời hạn hiệu lực; ứng dụng cần thay mới trước khi hết hạn để tránh lỗi TLS, mTLS hoặc xác thực client.
+Digital certificates bind a public key to a subject's identity or attributes under a Certificate Authority (CA) policy. Certificates have finite validity; applications must replace them before expiry to prevent TLS, mTLS, or client-authentication failures.
 
-### Renewal và rekeying
+### Renewal vs. Rekeying
 
-- **Renew với cùng key pair:** tạo CSR hoặc yêu cầu cấp mới dùng lại public key hiện tại. Việc này có thể giảm thay đổi ở consumer nhưng không thay private key.
-- **Renew với key pair mới:** tạo private/public key mới, cấp chứng chỉ mới và chuyển consumer sang key mới. Cách này phù hợp khi cần giảm rủi ro key cũ hoặc theo chính sách.
+- **Renew with the same key pair:** create a CSR or renewal request reusing the existing public key. This may reduce consumer churn, though it does not replace the private key.
+- **Renew with a new key pair:** generate a new private/public key pair, issue a new certificate, and migrate consumers to the new key. This mitigates old-key risk or meets policy mandates.
 
-Nếu private key nghi bị lộ, cấp chứng chỉ mới với cùng key pair không xử lý được nguyên nhân. Phải tạo key pair mới, thu hồi chứng chỉ cũ và đánh giá nơi key đã bị lộ.
+If the private key is suspected compromised, issuing a new certificate with the same key pair does not fix the root cause. You must generate a new key pair, revoke the old certificate, and investigate how the key leaked.
 
-### Quy trình certificate renewal
+### Certificate Renewal Workflow
 
-1. Theo dõi thời điểm hết hạn và đặt cảnh báo trước thời hạn đủ để xử lý sự cố.
-2. Xác định subject/SAN, EKU, key usage, CA, thuật toán và consumer.
-3. Quyết định giữ key hay rekey dựa trên threat model.
-4. Tạo CSR và private key trong vùng bảo vệ phù hợp.
-5. Xác minh yêu cầu cấp phát và domain/identity control theo chính sách CA.
-6. Nhận certificate mới và kiểm tra chain, SAN, EKU, validity, algorithm.
-7. Triển khai vào keystore/secret store và cập nhật consumer.
-8. Kiểm tra handshake hoặc xác thực mTLS trên môi trường thực tế.
-9. Thu hồi chứng chỉ cũ nếu cần, rồi gỡ key/certificate cũ khỏi nơi sử dụng.
-10. Cập nhật inventory và cảnh báo.
+1. Track expiration dates and set alerts far enough ahead to handle incidents.
+2. Confirm subject/SAN, EKU, key usage, CA, algorithm, and consumers.
+3. Decide whether to keep the key or rekey based on the threat model.
+4. Generate the CSR and private key inside an appropriate protected boundary.
+5. Verify issuance authorization and domain/identity control per CA policy.
+6. Receive the new certificate and verify chain, SAN, EKU, validity, and algorithm.
+7. Deploy to the keystore/secret store and update consumers.
+8. Test real-environment handshakes or mTLS authentication.
+9. Revoke the old certificate if necessary, then remove the old key/certificate from active use.
+10. Update inventory and alerts.
 
-### Overlap có kiểm soát
+### Controlled Overlap
 
-Có thể cho phép chứng chỉ cũ và mới cùng hợp lệ trong một khoảng chuyển đổi để các node cập nhật lần lượt. Overlap phải có giới hạn và kết thúc bằng việc gỡ bỏ hoặc thu hồi chứng chỉ cũ. Không để hai chứng chỉ cùng hoạt động vô thời hạn chỉ vì không biết consumer nào còn dùng bản cũ.
+Both old and new certificates can be allowed simultaneously during a transition window so nodes can update sequentially. Overlap must be bounded and end with removing or revoking the old certificate. Never leave two certificates active indefinitely simply because it is unclear which consumers still use the old one.
 
-### Thu hồi và trạng thái chứng chỉ
+### Revocation and Certificate Status
 
-Khi chứng chỉ bị compromise, CA có thể thu hồi và công bố trạng thái qua CRL hoặc OCSP tùy hệ sinh thái. Consumer cần được cấu hình và vận hành để kiểm tra trạng thái theo yêu cầu. Việc thu hồi không đảm bảo mọi client lập tức ngừng chấp nhận chứng chỉ nếu chúng không kiểm tra trạng thái hoặc dùng cache cũ.
+When a certificate is compromised, the CA can revoke it and publish status via CRL or OCSP depending on the ecosystem. Consumers must be configured and operated to check status as required. Revocation does not guarantee every client immediately stops trusting the certificate if they skip status checks or rely on stale caches.
 
-## 8. Xoay vòng API key và application secret
+## 8. Rotating API Keys and Application Secrets
 
-API key và client secret thường được dùng bởi ứng dụng, script, tích hợp hoặc service account. Chúng có thể được lưu trong secret manager, biến môi trường hoặc cấu hình triển khai.
+API keys and client secrets are commonly used by applications, scripts, integrations, or service accounts. They may live in secret managers, environment variables, or deployment configurations.
 
-### Quy trình xoay vòng không gián đoạn
+### Zero-Downtime Rotation Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -214,289 +214,289 @@ sequenceDiagram
     participant M as Secret manager
     participant A as Application instances
     participant S as API server
-    O->>M: Tạo key version mới
-    M->>S: Đăng ký public verifier / key mới
-    M-->>A: Cấp key mới qua kênh bảo vệ
-    A->>S: Gửi request bằng key mới
-    S->>S: Xác minh key mới và scope
-    S-->>A: Request thành công
-    A->>S: Ngừng dùng key cũ trên mọi instance
-    O->>S: Thu hồi key cũ
-    S-->>O: Key cũ không còn hợp lệ
-    O->>M: Đánh dấu version cũ retired
+    O->>M: Create new key version
+    M->>S: Register new public verifier / key
+    M-->>A: Deliver new key over protected channel
+    A->>S: Send requests with new key
+    S->>S: Verify new key and scope
+    S-->>A: Request succeeds
+    A->>S: Stop using old key across all instances
+    O->>S: Revoke old key
+    S-->>O: Old key no longer valid
+    O->>M: Mark old version retired
 ~~~
 
-### Các bước
+### Steps
 
-1. Tạo key mới với scope tối thiểu và owner rõ ràng.
-2. Đăng ký key mới ở phía server mà không xóa key cũ ngay.
-3. Cập nhật secret manager và triển khai consumer theo từng đợt.
-4. Xác nhận mọi instance, job và worker đã dùng key mới.
-5. Theo dõi request còn sử dụng key cũ.
-6. Thu hồi key cũ sau khi đạt điều kiện chuyển đổi.
-7. Kiểm tra key cũ bị từ chối và lưu audit.
+1. Create a new key with minimal scopes and a clear owner.
+2. Register the new key server-side without immediately deleting the old key.
+3. Update the secret manager and roll out consumers in waves.
+4. Confirm all instances, jobs, and workers use the new key.
+5. Monitor requests still using the old key.
+6. Revoke the old key once migration criteria are met.
+7. Verify the old key is rejected and record the audit event.
 
-### Dual-active không có nghĩa dual-trust vô thời hạn
+### Dual-Active Does Not Mean Indefinite Dual-Trust
 
-Trong thời gian overlap, cả hai key có thể được chấp nhận để tránh downtime. Hãy giới hạn cửa sổ overlap, theo dõi từng key ID và có deadline thu hồi. Nếu key cũ bị lộ, không nhất thiết chờ migration bình thường; có thể cần thu hồi khẩn cấp và chấp nhận gián đoạn có kiểm soát.
+During overlap, both keys may be accepted to prevent downtime. Bound the overlap window, monitor each key ID, and enforce a revocation deadline. If the old key is compromised, do not wait for normal migration; emergency revocation and a controlled outage may be necessary.
 
-### Không ghi secret vào log hoặc pipeline
+### Never Write Secrets to Logs or Pipelines
 
-- Không in giá trị secret trong lệnh shell, build log hoặc exception.
-- Dùng secret manager và cơ chế cấp phát ngắn hạn nếu có thể.
-- Giới hạn quyền đọc secret theo workload/role.
-- Tránh đưa secret vào source code, image layer hoặc artifact.
-- Không gửi key qua chat hoặc ticket không được bảo vệ.
-- Kiểm tra telemetry để chắc rằng log không chứa Authorization header.
+- Never print secret values in shell commands, build logs, or exceptions.
+- Use a secret manager and short-lived issuance where possible.
+- Restrict secret read access by workload/role.
+- Keep secrets out of source code, image layers, and artifacts.
+- Never send keys via unprotected chat or tickets.
+- Inspect telemetry to ensure logs do not capture `Authorization` headers.
 
-## 9. SSH key và khóa truy cập quản trị
+## 9. SSH Keys and Administrative Access Keys
 
-SSH key thường có cặp public/private. Public key được cài trên server hoặc hệ thống quản lý danh tính; private key được giữ ở client hoặc hardware authenticator.
+SSH keys typically consist of a public/private pair. The public key is installed on servers or identity management systems; the private key stays on the client or hardware authenticator.
 
-### Thay SSH key
+### Replacing an SSH Key
 
-1. Tạo key pair mới bằng thuật toán được tổ chức chấp nhận.
-2. Bảo vệ private key bằng passphrase và/hoặc hardware security key khi phù hợp.
-3. Đăng ký public key mới trên hệ thống quản lý hoặc host mục tiêu.
-4. Kiểm tra truy cập bằng key mới ở một phiên riêng.
-5. Gỡ public key cũ khỏi mọi nơi đã cài.
-6. Thu hồi key qua central access management nếu có.
-7. Kiểm tra log đăng nhập và cập nhật inventory.
+1. Generate a new key pair using an organization-approved algorithm.
+2. Protect the private key with a passphrase and/or hardware security key where appropriate.
+3. Register the new public key on the management system or target hosts.
+4. Test access with the new key in a separate session.
+5. Remove the old public key from every installed location.
+6. Revoke the key via central access management if available.
+7. Review login logs and update the inventory.
 
-Nếu private key cũ bị lộ, phải coi mọi hệ thống đã tin public key đó có nguy cơ. Xác định phạm vi host, account, agent forwarding và các bản sao private key.
+If an old private key is leaked, treat every system trusting that public key as at risk. Identify affected hosts, accounts, agent forwarding paths, and private key copies.
 
-### Tránh lockout
+### Avoiding Lockouts
 
-Đừng xóa key duy nhất đang hoạt động trước khi kiểm tra key mới và phương thức break-glass. Với hệ thống quan trọng, có thể cần hai người phê duyệt, console access hoặc phương thức khôi phục được kiểm soát.
+Never delete the sole active key before verifying the new key and break-glass methods. On critical systems, require two-person approval, console access, or a controlled recovery mechanism.
 
-## 10. Passkey và MFA credential
+## 10. Passkeys and MFA Credentials
 
-Passkey và authenticator MFA có vòng đời khác chứng chỉ hoặc API key.
+Passkeys and MFA authenticators have different lifecycles from certificates or API keys.
 
-### Passkey
+### Passkeys
 
-Passkey thường không có ngày hết hạn ngắn theo kiểu chứng chỉ. Thay vì gia hạn định kỳ, tổ chức quản lý:
+Passkeys typically lack short certificate-style expiration dates. Instead of periodic renewal, organizations manage:
 
-- Đăng ký passkey sau khi xác thực đủ mạnh.
-- Cho phép người dùng đăng ký nhiều passkey/khóa bảo mật dự phòng.
-- Xem và thu hồi credential theo thiết bị hoặc credential ID.
-- Thay thế khi thiết bị mất, credential bị nghi lộ hoặc tài khoản bị compromise.
-- Xử lý passkey đồng bộ theo hệ sinh thái và chính sách của nhà cung cấp.
-- Yêu cầu xác thực lại trước khi xóa credential cuối cùng hoặc thêm phương thức recovery mới.
+- Passkey enrollment following sufficiently strong authentication.
+- Allowing users to register multiple backup passkeys or security keys.
+- Viewing and revoking credentials by device or credential ID.
+- Replacing when a device is lost, a credential is suspected leaked, or an account is compromised.
+- Handling synced passkeys according to ecosystem and provider policies.
+- Requiring reauthentication before deleting the last credential or adding a new recovery method.
 
-Không xóa passkey cũ chỉ vì người dùng vừa đăng ký passkey mới. Trước tiên xác nhận credential mới dùng được và người dùng còn phương thức dự phòng phù hợp.
+Do not delete an old passkey simply because the user just enrolled a new one. First verify the new credential works and the user retains an appropriate backup method.
 
-### TOTP và authenticator seed
+### TOTP and Authenticator Seeds
 
-Seed TOTP là secret dài hạn dùng tạo mã theo thời gian. Nếu thiết bị mất hoặc seed bị lộ:
+A TOTP seed is a long-lived secret used to generate time-based codes. If a device is lost or a seed leaks:
 
-1. Xác minh người yêu cầu reset MFA bằng recovery process phù hợp.
-2. Vô hiệu hóa seed cũ và recovery code đã dùng/không còn an toàn.
-3. Tạo seed mới bằng nguồn ngẫu nhiên an toàn.
-4. Đăng ký authenticator mới và kiểm tra mã.
-5. Cấp recovery code mới nếu chính sách cho phép.
-6. Thông báo và xem xét thu hồi session.
+1. Verify the user requesting the MFA reset through an appropriate recovery process.
+2. Invalidate the old seed and any used/unsafe recovery codes.
+3. Generate a new seed from a secure random source.
+4. Enroll the new authenticator and verify a code.
+5. Issue new recovery codes if policy permits.
+6. Notify the user and evaluate revoking sessions.
 
-Không gửi seed TOTP hoặc recovery code qua email. Không để người dùng tiếp tục dùng seed cũ sau khi đã xác định compromise.
+Never email TOTP seeds or recovery codes. Never allow continued use of an old seed once compromise is confirmed.
 
-### Push authenticator
+### Push Authenticators
 
-Khi thay điện thoại hoặc cài lại ứng dụng, cần đăng ký thiết bị mới và thu hồi registration cũ theo quy trình. Push approval cần chống MFA fatigue và number matching/context binding khi nền tảng hỗ trợ. Một push token mới không tự chứng minh người đăng ký là chủ tài khoản.
+When changing phones or reinstalling the app, enroll the new device and revoke the old registration per workflow. Push approvals need MFA fatigue protections and number matching/context binding where supported. A new push token does not by itself prove the enroller owns the account.
 
-## 11. Workload identity và credential ngắn hạn
+## 11. Workload Identity and Short-Lived Credentials
 
-Service account, container, VM, job và workload có thể dùng certificate, signed token hoặc credential được cấp động. Credential ngắn hạn giúp giảm cửa sổ sử dụng khi bị lộ và giảm nhu cầu lưu secret tĩnh lâu dài.
+Service accounts, containers, VMs, jobs, and workloads can use certificates, signed tokens, or dynamically issued credentials. Short-lived credentials narrow the exposure window if leaked and reduce the need to store long-lived static secrets.
 
-### Ưu tiên cấp credential theo danh tính workload
+### Prefer Credential Issuance Based on Workload Identity
 
-Thay vì đặt một API key dùng chung trong image, workload có thể chứng minh danh tính với hệ thống cấp phát rồi nhận credential ngắn hạn theo quyền cần thiết. Mô hình có thể dùng workload identity federation, mTLS hoặc hệ thống cấp certificate nội bộ.
+Rather than baking a shared API key into an image, a workload can prove its identity to an issuing system and receive a short-lived credential scoped to required permissions. Models may use workload identity federation, mTLS, or an internal certificate authority.
 
-### Renewal tự động
+### Automatic Renewal
 
-- Workload lấy credential từ issuer đã cấu hình và xác thực.
-- Credential mới được cấp trước khi credential cũ hết hạn.
-- Consumer cập nhật credential trong bộ nhớ hoặc secret store.
-- Health check xác nhận request dùng credential mới.
-- Credential cũ hết hiệu lực theo TTL hoặc bị thu hồi.
-- Nếu issuer không khả dụng, workload xử lý theo giới hạn an toàn đã định; không kéo dài credential vô thời hạn.
+- The workload fetches credentials from a configured, authenticated issuer.
+- A new credential is issued before the old one expires.
+- The consumer updates the credential in memory or a secret store.
+- Health checks confirm requests use the new credential.
+- The old credential expires per TTL or is revoked.
+- If the issuer is unavailable, the workload handles failure within defined safe limits; never extend credentials indefinitely.
 
-### Không biến fallback thành credential vĩnh viễn
+### Do Not Turn Fallbacks into Permanent Credentials
 
-Nếu hệ thống cấp phát tạm ngừng, việc dùng một secret tĩnh dự phòng không thời hạn có thể làm mất lợi ích của credential ngắn hạn. Fallback cần thời gian giới hạn, quyền tối thiểu, audit và điều kiện quay lại luồng chuẩn.
+If the issuing system goes down temporarily, using an unexpiring static backup secret defeats the benefit of short-lived credentials. Fallbacks require bounded lifetimes, minimal privileges, auditing, and criteria to return to the standard flow.
 
-## 12. Overlap, migration và rollback
+## 12. Overlap, Migration, and Rollback
 
-Gia hạn credential trong hệ thống phân tán thường không thể cập nhật mọi consumer cùng một thời điểm. Overlap giúp chuyển đổi an toàn nhưng tạo khoảng thời gian hai credential cùng có hiệu lực.
+Renewing credentials in distributed systems rarely updates every consumer at the same instant. Overlap allows safe migration, though it creates a period where two credentials are simultaneously valid.
 
-### Mẫu triển khai
+### Deployment Pattern
 
 ~~~mermaid
 flowchart TD
-    A["Inventory + owner + consumers"] --> B["Issue credential mới"]
+    A["Inventory + owner + consumers"] --> B["Issue new credential"]
     B --> C["Register new credential"]
-    C --> D["Deploy consumers theo từng đợt"]
-    D --> E{"Health check và telemetry đạt?"}
-    E -->|"Không"| F["Dừng rollout / rollback consumer"]
-    F --> G["Điều tra, giữ trạng thái an toàn"]
-    E -->|"Có"| H["Xác nhận không còn traffic dùng credential cũ"]
-    H --> I["Revoke credential cũ"]
-    I --> J["Verify old credential bị từ chối"]
-    J --> K["Close change và audit"]
+    C --> D["Deploy consumers in batches"]
+    D --> E{"Health checks and telemetry pass?"}
+    E -->|"No"| F["Halt rollout / roll back consumers"]
+    F --> G["Investigate, maintain safe state"]
+    E -->|"Yes"| H["Confirm no traffic uses old credential"]
+    H --> I["Revoke old credential"]
+    I --> J["Verify old credential is rejected"]
+    J --> K["Close change and audit"]
 ~~~
 
-### Điều kiện trước khi thu hồi key cũ
+### Preconditions Before Revoking the Old Key
 
-- Mọi consumer đã được xác định.
-- Các instance/worker/job đã chuyển sang key mới.
-- Request thực tế thành công bằng key mới.
-- Không còn traffic hợp lệ dùng key cũ trong cửa sổ quan sát đã chọn.
-- Có phương án rollback không yêu cầu tái sử dụng key đã bị compromise.
-- Người chịu trách nhiệm phê duyệt thu hồi đã rõ.
+- All consumers are identified.
+- Instances, workers, and jobs have switched to the new key.
+- Live requests succeed using the new key.
+- No legitimate traffic uses the old key within the chosen observation window.
+- A rollback plan exists that does not require reusing a compromised key.
+- Accountable approver for revocation is clearly identified.
 
-### Rollback không phải luôn khôi phục credential cũ
+### Rollback Does Not Always Mean Restoring the Old Credential
 
-Nếu key mới gây lỗi do cấu hình, có thể rollback ứng dụng trong khi key cũ vẫn còn hợp lệ trong overlap. Nhưng nếu key cũ bị lộ, không được khôi phục nó chỉ để làm dịch vụ chạy lại. Cần sửa cấu hình hoặc cấp credential khác.
+If the new key fails due to misconfiguration, applications can roll back while the old key remains valid during overlap. However, if the old key was leaked, never restore it just to get the service running again. Fix the configuration or issue another credential.
 
-## 13. Thu hồi khẩn cấp khi credential bị lộ
+## 13. Emergency Revocation When Credentials Leak
 
-Renewal theo lịch và phản ứng compromise là hai quy trình khác nhau. Khi có bằng chứng credential bị lộ, ưu tiên containment và điều tra; không chờ đến ngày rotation kế tiếp.
+Scheduled renewal and compromise response are distinct workflows. When evidence shows a credential leaked, prioritize containment and investigation; do not wait for the next rotation date.
 
-### Quy trình ứng phó
+### Response Workflow
 
-1. Xác định loại credential, owner, scope và consumer.
-2. Đánh giá khả năng attacker đang sử dụng credential.
-3. Thu hồi hoặc vô hiệu hóa credential bị lộ theo thứ tự giảm tác động.
-4. Cấp credential mới qua kênh an toàn nếu hệ thống cần tiếp tục hoạt động.
-5. Thu hồi session, refresh token hoặc quyền ủy quyền liên quan khi phù hợp.
-6. Kiểm tra log truy cập, thay đổi quyền và dữ liệu đã bị truy cập.
-7. Xác định nguồn lộ: log, source code, CI/CD, endpoint, backup hay con người.
-8. Xóa secret khỏi nơi lưu không an toàn và xử lý bản sao theo quy trình.
-9. Thông báo người dùng/đội vận hành theo chính sách sự cố.
-10. Cập nhật inventory, incident record và biện pháp phòng ngừa.
+1. Identify credential type, owner, scope, and consumers.
+2. Assess the likelihood that attackers are actively using the credential.
+3. Revoke or disable the leaked credential in impact-reducing order.
+4. Issue a replacement credential over a secure channel if service continuity is required.
+5. Revoke related sessions, refresh tokens, or grants as appropriate.
+6. Inspect access logs, permission changes, and accessed data.
+7. Identify the leak source: logs, source code, CI/CD, endpoints, backups, or people.
+8. Remove secrets from insecure locations and handle copies per procedure.
+9. Notify users/operations teams per incident policy.
+10. Update inventory, incident records, and preventive controls.
 
-### Thu hồi không đồng nghĩa mọi bản sao lập tức mất hiệu lực
+### Revocation Does Not Instantly Invalidate Every Copy
 
-Một JWT tự chứa có thể tiếp tục được chấp nhận đến thời điểm hết hạn nếu resource server không kiểm tra trạng thái. Một chứng chỉ đã thu hồi có thể vẫn được client chấp nhận nếu client không kiểm tra CRL/OCSP hoặc dùng cache cũ. Một API key có thể vẫn được một node cache chấp nhận.
+A self-contained JWT can remain accepted until expiration if resource servers perform no state checks. A revoked certificate may still be trusted by clients that skip CRL/OCSP checks or use stale caches. An API key might still be accepted by a caching node.
 
-Sau khi revoke, cần kiểm tra từng consumer và cơ chế cache/introspection/denylist để xác nhận trạng thái có hiệu lực trên toàn hệ thống.
+After revocation, check each consumer and caching/introspection/denylist mechanism to confirm enforcement system-wide.
 
-## 14. Tự động hóa renewal
+## 14. Automating Renewal
 
-Tự động hóa giảm lỗi do con người và giúp xử lý nhiều credential đúng hạn, nhưng automation có quyền phát hành/thu hồi credential cũng là một tài sản nhạy cảm.
+Automation reduces human error and handles large credential fleets on time, yet automation holding issuance/revocation authority is itself a sensitive asset.
 
-### Nguyên tắc
+### Principles
 
-- Tự động phát hiện credential sắp hết hạn.
-- Có owner và consumer rõ trước khi thực hiện.
-- Dùng workload identity hoặc quyền tối thiểu để gọi issuer/secret manager.
-- Không ghi secret vào log, artifact hoặc thông báo.
-- Có idempotency để retry không tạo nhiều credential không cần thiết.
-- Có health check sau khi triển khai.
-- Có deadline thu hồi credential cũ.
-- Có cảnh báo khi renewal thất bại hoặc sắp hết hạn.
-- Có audit và phê duyệt cho thay đổi đặc quyền hoặc rủi ro cao.
+- Automatically detect credentials nearing expiration.
+- Establish clear owners and consumers before acting.
+- Use workload identity or least privilege to call issuers/secret managers.
+- Never write secrets to logs, artifacts, or notifications.
+- Enforce idempotency so retries do not spawn unnecessary credentials.
+- Run post-deployment health checks.
+- Enforce a revocation deadline for old credentials.
+- Alert on failed renewals or approaching expirations.
+- Require auditing and approval for privileged or high-risk changes.
 
-### Lập lịch theo thời hạn còn lại
+### Scheduling by Remaining Lifetime
 
-Hệ thống nên cảnh báo theo nhiều mốc trước khi hết hạn, đủ thời gian xử lý lỗi CA, DNS, approval hoặc deployment. Không đợi đến phút cuối mới chạy renewal.
+Systems should alert at multiple thresholds before expiration, leaving ample time for CA, DNS, approval, or deployment failures. Never wait until the last minute to run renewal.
 
-### Xử lý lỗi tự động
+### Handling Automation Failures
 
-Nếu renewal thất bại:
+If renewal fails:
 
-- Giữ credential hiện tại nếu nó còn hợp lệ và chưa bị compromise.
-- Retry có backoff và giới hạn.
-- Báo owner khi vượt ngưỡng.
-- Không xóa credential cũ chỉ vì job renewal đã bắt đầu.
-- Nếu credential cũ sắp hết hạn, chuyển sang quy trình khẩn cấp/maintenance đã chuẩn bị.
+- Retain the current credential if it remains valid and uncompromised.
+- Retry with bounded backoff.
+- Notify the owner when thresholds are breached.
+- Never delete the old credential merely because a renewal job started.
+- If the old credential nears expiry, escalate to a prepared emergency/maintenance procedure.
 
-Nếu credential cũ bị lộ, không tiếp tục dùng nó chỉ vì automation cấp mới thất bại. Cần áp dụng incident response và phương án tạm thời có kiểm soát.
+If the old credential is leaked, do not keep using it just because renewal automation failed. Apply incident response and a controlled interim workaround.
 
-## 15. Ví dụ quy trình xoay vòng API key
+## 15. API Key Rotation Workflow Example
 
-**Bối cảnh:** Một backend gọi dịch vụ báo cáo bằng API key. Key cũ còn hoạt động, nhưng đến kỳ rotation theo chính sách. Ứng dụng chạy nhiều instance ở hai vùng triển khai.
+**Context:** A backend calls a reporting service with an API key. The old key still works, yet policy rotation is due. The application runs multiple instances across two deployment regions.
 
-### Kế hoạch
+### Plan
 
-1. Inventory xác định key ID, owner team, quyền reports:read và các instance tiêu thụ.
-2. Secret manager tạo version mới; secret chỉ được phân phối cho workload được phép.
-3. API server chấp nhận key mới và key cũ trong khoảng overlap có deadline.
-4. Triển khai instance theo từng vùng, kiểm tra health check và request metrics theo key ID.
-5. Chờ hết chu kỳ của worker/job cũ; xác nhận không còn request hợp lệ bằng key cũ.
-6. Thu hồi key cũ ở API server.
-7. Gửi request thử bằng key cũ trong môi trường kiểm thử để xác nhận bị từ chối.
-8. Đóng change, cập nhật inventory và lưu audit.
+1. Inventory identifies the key ID, owning team, `reports:read` scope, and consuming instances.
+2. Secret manager creates a new version; the secret is distributed only to authorized workloads.
+3. The API server accepts both new and old keys during an overlap window with a deadline.
+4. Roll out instances region by region, checking health checks and request metrics per key ID.
+5. Wait through old worker/job cycles; confirm no legitimate requests still use the old key.
+6. Revoke the old key on the API server.
+7. Send a test request using the old key in a test environment to confirm rejection.
+8. Close the change, update inventory, and retain audit records.
 
-### Nếu một vùng chưa chuyển đổi
+### If One Region Has Not Migrated
 
-Không thu hồi key cũ một cách mù quáng nếu đây là rotation bình thường và chưa có dấu hiệu compromise. Dừng rollout, xác định instance chưa cập nhật và xử lý. Nếu key cũ bị lộ, ưu tiên thu hồi và chuyển vùng còn lại sang key mới hoặc phương án khẩn cấp; chấp nhận gián đoạn có kiểm soát nếu cần.
+Do not blindly revoke the old key if this is a routine rotation with no signs of compromise. Pause rollout, identify un-updated instances, and remediate. If the old key leaked, prioritize revocation and migrate the remaining region to the new key or emergency fallback; accept a controlled outage if needed.
 
-### Kết quả mong đợi
+### Expected Outcome
 
-Key mới hoạt động trên mọi consumer, key cũ bị từ chối, không có secret trong log và quyền của key mới không rộng hơn mức cần thiết.
+The new key works across all consumers, the old key is rejected, no secrets appear in logs, and the new key holds no broader permissions than required.
 
-## 16. Kiểm thử credential renewal
+## 16. Testing Credential Renewal
 
-Kiểm thử trong môi trường được phép với credential và consumer thử nghiệm:
+Test in authorized environments with test credentials and consumers:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Credential sắp hết hạn | Cảnh báo đến đúng owner trước thời hạn |
-| Certificate được cấp mới | Chain, SAN, EKU, key usage và validity được kiểm tra |
-| Certificate re-issue với key cũ | Hệ thống ghi nhận key không đổi; không tuyên bố đã rekey |
-| Certificate được rekey | Consumer xác minh được key mới và chain |
-| API key mới được đăng ký | Consumer dùng key mới thành công trong overlap |
-| Một instance chưa chuyển key | Rotation chưa đóng; có cảnh báo và owner |
-| Key cũ bị revoke | Mọi consumer tuân thủ chính sách từ chối key cũ |
-| Secret manager timeout | Không log secret; job retry có giới hạn và giữ trạng thái an toàn |
-| Job renewal chạy lặp | Idempotency ngăn tạo thay đổi trùng không cần thiết |
-| Password reset do compromise | Session/token liên quan được xử lý theo policy |
-| Password không bị lộ nhưng đến kỳ tùy ý | Không ép đổi nếu policy hiện hành không yêu cầu |
-| Passkey mới được thêm | Credential mới được kiểm tra trước khi xóa credential dự phòng |
-| TOTP seed bị lộ | Seed cũ bị vô hiệu hóa và seed mới được đăng ký an toàn |
-| SSH key mới được cài | Truy cập bằng key mới thành công trước khi gỡ key cũ |
-| Workload credential hết hạn | Workload lấy credential mới trước khi credential cũ hết hiệu lực |
-| Renewal thất bại | Có alert, retry và fallback; không xóa credential còn hợp lệ |
-| Credential cũ bị lộ | Thu hồi khẩn cấp và điều tra consumer/cache |
-| Rollback sau deploy lỗi | Không tái kích hoạt credential đã compromise |
-| Secret xuất hiện trong build log | Kiểm soát redaction/secret scanning phát hiện và ngăn lộ |
-| Credential không còn owner | Có quy trình gán owner hoặc thu hồi có kiểm soát |
+| Credential nearing expiry | Alert reaches the right owner ahead of expiry |
+| Re-issued certificate | Chain, SAN, EKU, key usage, and validity verified |
+| Certificate re-issued with old key | System records key unchanged; does not claim rekeying occurred |
+| Rekeyed certificate | Consumers validate new key and chain |
+| New API key registered | Consumers use new key successfully during overlap |
+| One instance has not switched keys | Rotation stays open; alert sent and owner assigned |
+| Old key revoked | All consumers enforce old-key rejection per policy |
+| Secret manager timeout | No secret logged; job retries within bounds and keeps safe state |
+| Repeated renewal job execution | Idempotency prevents duplicate unnecessary changes |
+| Password reset due to compromise | Related sessions/tokens handled per policy |
+| Uncompromised password reaches arbitrary interval | Not forced to change unless current policy requires it |
+| New passkey added | New credential verified before deleting backup credential |
+| TOTP seed leaked | Old seed invalidated and new seed safely enrolled |
+| New SSH key installed | Access succeeds with new key before removing old key |
+| Workload credential expires | Workload fetches new credential before old one expires |
+| Renewal fails | Alerts, retries, and fallback trigger; valid credential not deleted |
+| Old credential leaked | Emergency revocation and consumer/cache investigation |
+| Rollback after bad deploy | Compromised credential never re-activated |
+| Secret appears in build log | Redaction/secret scanning detects and blocks exposure |
+| Orphaned credential | Process assigns owner or executes controlled revocation |
 
-### Chỉ số vận hành
+### Operational Metrics
 
-- Tỷ lệ renewal thành công trước expiry.
-- Số credential hết hạn ngoài dự kiến.
-- Số credential active không có owner.
-- Thời gian từ phát hiện compromise đến revoke có hiệu lực.
-- Thời gian overlap trung bình và số key cũ còn được sử dụng.
-- Tỷ lệ consumer chuyển đổi thành công ở lần triển khai đầu.
-- Số lần rollback và nguyên nhân.
-- Số secret bị phát hiện trong log, source hoặc artifact.
-- Tỷ lệ credential có inventory, owner và rotation policy đầy đủ.
+- Rate of successful renewals before expiry.
+- Number of unexpected credential expirations.
+- Number of active credentials without an owner.
+- Time from compromise detection to effective revocation.
+- Average overlap duration and count of old keys still in use.
+- Percentage of consumers migrating cleanly on first rollout.
+- Number of rollbacks and root causes.
+- Number of secrets detected in logs, source, or artifacts.
+- Percentage of credentials with complete inventory, owner, and rotation policy.
 
-## 17. Checklist thiết kế credential renewal
+## 17. Credential Renewal Design Checklist
 
-- [ ] Phân biệt renewal, rotation, rekey, replacement, re-issuance và revocation.
-- [ ] Có inventory, owner, issuer, consumer, scope và trạng thái cho credential.
-- [ ] Secret thô không được lưu trong inventory, ticket hoặc log.
-- [ ] Chính sách renewal phù hợp với loại credential và threat model.
-- [ ] Password không bị ép đổi định kỳ tùy tiện khi không có căn cứ hoặc yêu cầu áp dụng.
-- [ ] Certificate được theo dõi expiry; quyết định rõ giữ key hay rekey.
-- [ ] API key/client secret có overlap giới hạn, telemetry và deadline revoke key cũ.
-- [ ] SSH key được triển khai và kiểm tra trước khi xóa key cũ.
-- [ ] Passkey/MFA credential có phương thức dự phòng và quy trình thu hồi khi mất/lộ.
-- [ ] Workload identity ưu tiên credential ngắn hạn và cấp phát theo danh tính.
-- [ ] Credential mới được phân phối qua secret manager/keystore an toàn.
-- [ ] Consumer đã chuyển đổi được xác minh bằng telemetry/health check.
-- [ ] Có rollback nhưng không tái sử dụng credential đã compromise.
-- [ ] Thu hồi được kiểm tra tại mọi consumer, cache và resource server liên quan.
-- [ ] Automation có quyền tối thiểu, idempotency, retry/backoff và audit.
-- [ ] Có cảnh báo trước expiry và quy trình xử lý renewal thất bại.
-- [ ] Có quy trình khẩn cấp khi secret/key bị lộ.
-- [ ] Có kiểm thử expiry, overlap, revoke, failover, rollback và log redaction.
+- [ ] Distinguish renewal, rotation, rekey, replacement, re-issuance, and revocation.
+- [ ] Maintain inventory, owner, issuer, consumers, scopes, and status for credentials.
+- [ ] Raw secrets are never stored in inventory, tickets, or logs.
+- [ ] Renewal policies match credential types and threat models.
+- [ ] Passwords are not arbitrarily forced to rotate periodically without cause or mandate.
+- [ ] Certificate expirations are monitored; key reuse vs. rekeying is explicitly decided.
+- [ ] API keys/client secrets have bounded overlap, telemetry, and old-key revocation deadlines.
+- [ ] SSH keys are deployed and tested before removing old keys.
+- [ ] Passkeys/MFA credentials have backup methods and revocation workflows for loss/exposure.
+- [ ] Workload identities prefer short-lived credentials issued per identity.
+- [ ] New credentials are delivered via secure secret managers/keystores.
+- [ ] Consumer migration is verified via telemetry/health checks.
+- [ ] Rollback exists without reusing compromised credentials.
+- [ ] Revocation is verified across all relevant consumers, caches, and resource servers.
+- [ ] Automation has least privilege, idempotency, retry/backoff, and auditing.
+- [ ] Pre-expiry alerts and failed-renewal procedures exist.
+- [ ] Emergency procedures exist for exposed secrets/keys.
+- [ ] Expiry, overlap, revocation, failover, rollback, and log redaction are tested.
 
-## Ghi nhớ
+## Key Takeaways
 
-Credential renewal là quá trình duy trì và thay thế khả năng xác thực một cách có kiểm soát. Mỗi loại credential có vòng đời khác nhau: chứng chỉ cần gia hạn trước expiry; API key và secret cần rotation có overlap; mật khẩu thay đổi theo sự kiện và chính sách; passkey/MFA cần quản lý đăng ký, thay thế và thu hồi; workload identity có thể dùng credential ngắn hạn.
+Credential renewal is the controlled process of maintaining and replacing authentication capabilities. Different credential types have distinct lifecycles: certificates need renewal before expiry; API keys and secrets need rotation with overlap; passwords change based on events and policy; passkeys/MFA need enrollment, replacement, and revocation management; workload identities can rely on short-lived credentials.
 
-Hãy biết credential đang ở đâu, ai sở hữu và hệ thống nào sử dụng. Cấp credential mới, triển khai và xác minh trước khi retire credential cũ trong rotation bình thường; thu hồi khẩn cấp khi có bằng chứng compromise. Gia hạn chỉ hoàn tất khi consumer dùng credential mới, credential cũ không còn được chấp nhận và kết quả đã được kiểm toán.
+Know where credentials live, who owns them, and which systems consume them. Issue, deploy, and verify new credentials before retiring old ones during routine rotations; revoke immediately upon evidence of compromise. Renewal is complete only when consumers use the new credential, the old credential is no longer accepted, and the outcome has been audited.

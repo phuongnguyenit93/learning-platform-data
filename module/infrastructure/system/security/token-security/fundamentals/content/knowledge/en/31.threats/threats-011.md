@@ -1,206 +1,206 @@
-# Open redirect: lỗ hổng chuyển hướng trong OAuth 2.0/OIDC và an toàn token
+# Open Redirect: Redirect Vulnerabilities in OAuth 2.0/OIDC and Token Security
 
-## 1. Open redirect là gì và vì sao ảnh hưởng đến token?
+## 1. What Is an Open Redirect and Why Does It Affect Tokens?
 
-**Open redirect** (chuyển hướng mở) xảy ra khi ứng dụng dùng một địa chỉ do người gọi kiểm soát để chuyển trình duyệt sang trang khác, nhưng không kiểm tra đích đến theo một chính sách tin cậy. Bản thân phản hồi HTTP `302` hoặc `303` là tính năng hợp lệ; lỗ hổng nằm ở **quyền quyết định URL đích bị trao cho đầu vào không đáng tin**.
+An **open redirect** occurs when an application uses a caller-controlled address to redirect the browser to another page without validating the destination against a trusted policy. Returning an HTTP `302` or `303` itself is legitimate functionality; the vulnerability lies in **handing control of the target URL to untrusted input**.
 
-Ví dụ chức năng "đăng nhập xong quay lại trang cũ":
+Example of a "return to previous page after login" feature:
 
 ```http
 GET /login?next=https%3A%2F%2Fattacker.example%2Flanding HTTP/1.1
 Host: app.example.com
 ```
 
-Nếu server lấy nguyên `next` và trả:
+If the server takes `next` verbatim and returns:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://attacker.example/landing
 ```
 
-thì một liên kết bắt đầu từ `https://app.example.com` có thể điều hướng người dùng đến website do kẻ tấn công kiểm soát. Đây là ví dụ cơ bản của open redirect.
+then a link starting at `https://app.example.com` can steer the user to an attacker-controlled website. This is the classic open redirect example.
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, open redirect đáng quan tâm vì luồng xác thực OAuth 2.0/OIDC dựa trên **chuỗi chuyển hướng giữa trình duyệt, OAuth client (relying party) và Authorization Server (AS)/OpenID Provider (OP)**. Nếu một điểm chuyển hướng bị khai thác hoặc kiểm tra `redirect_uri` lỏng lẻo, hậu quả có thể gồm:
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, open redirects matter because OAuth 2.0/OIDC authentication flows rely on a **redirect chain across the browser, the OAuth client (relying party), and the Authorization Server (AS)/OpenID Provider (OP)**. If a redirect point is abused or `redirect_uri` validation is lax, consequences can include:
 
-- Dẫn người dùng từ tên miền đáng tin đến trang giả mạo nhằm lừa nhập thông tin đăng nhập hoặc cấp quyền.
-- Chuyển authorization response chứa `code`, `state` hoặc (ở các flow cũ) token đến đích ngoài dự kiến, **khi luồng và cách xây dựng URL cho phép dữ liệu đi theo**.
-- Làm rò rỉ dữ liệu xác thực qua URL, trang trung gian, script, lịch sử trình duyệt hoặc log nếu ứng dụng đặt dữ liệu nhạy cảm trong URL.
-- Chuyển người dùng đến vị trí bất ngờ sau login/logout, gây nhầm lẫn phiên, phá luồng ứng dụng hoặc tạo bước đệm cho cuộc tấn công khác.
+- Leading users from a trusted domain to a spoofed page to phish credentials or consent.
+- Sending an authorization response containing `code`, `state`, or (in legacy flows) tokens to an unintended destination, **when the flow and URL construction allow data to travel along**.
+- Leaking authentication data via URLs, intermediate pages, scripts, browser history, or logs if sensitive data is placed in URLs.
+- Sending users to unexpected locations after login/logout, causing session confusion, breaking app flows, or serving as a stepping stone for another attack.
 
-**Phân biệt quan trọng:** open redirect **không tự động đồng nghĩa** access token bị đánh cắp. Tính khai thác phụ thuộc điểm chuyển hướng, nội dung authorization response, kiểu flow, nơi token được lưu, PKCE, cách callback xử lý mã và các lớp bảo vệ khác.
+**Important distinction:** an open redirect **does not automatically mean** an access token was stolen. Exploitability depends on the redirect point, the authorization response contents, flow type, token storage location, PKCE, how the callback processes codes, and other protections.
 
-## 2. Nhận diện các điểm chuyển hướng
+## 2. Identifying Redirect Points
 
-| Điểm chuyển hướng | Chủ thể quyết định đích | Ý nghĩa trong OAuth/OIDC | Rủi ro nếu chấp nhận URL tùy ý |
+| Redirect Point | Who Decides the Destination | Meaning in OAuth/OIDC | Risk if Arbitrary URLs Are Accepted |
 | --- | --- | --- | --- |
-| `redirect_uri` trong `/authorize` | OAuth client đăng ký với AS/OP; AS phải đối chiếu | Địa chỉ AS đưa trình duyệt về cùng `code`/`state` sau xác thực | Authorization response có thể đi tới trang do kẻ tấn công kiểm soát |
-| Callback của client, ví dụ `/oauth/callback` | Client xử lý response | Kiểm tra `state`, đổi `code`, xác thực ID Token, lập phiên | Có thể chuyển tiếp response hoặc token trước khi xác minh |
-| Tham số quay về sau đăng nhập, ví dụ `next`, `returnUrl` | Ứng dụng client | Điều hướng người dùng tới màn hình họ cần | Open redirect/phishing, đôi khi rò rỉ dữ liệu qua URL |
-| Endpoint chuyển hướng tiện ích, ví dụ `/redirect?url=...` | Ứng dụng hoặc dịch vụ trung gian | Điều hướng tới tài nguyên khác | Có thể bị lạm dụng nếu đặt làm `redirect_uri` hoặc trên luồng nhạy cảm |
-| `post_logout_redirect_uri` trong OIDC RP-Initiated Logout | RP đã đăng ký đích tại OP | Sau khi OP kết thúc phiên, chuyển browser về RP | Chuyển sang website ngoài dự kiến sau logout |
-| Link do frontend tự xử lý | JavaScript đọc query/hash rồi gán `location` | Điều hướng trong ứng dụng | Có thể là **client-side open redirect** dù backend không trả `302` |
+| `redirect_uri` in `/authorize` | OAuth client registers with AS/OP; AS must match | Address where AS returns browser with `code`/`state` post-auth | Authorization response may go to an attacker-controlled page |
+| Client callback, e.g., `/oauth/callback` | Client handles response | Validates `state`, exchanges `code`, verifies ID Token, creates session | May forward response or tokens before verification |
+| Post-login return parameter, e.g., `next`, `returnUrl` | Client application | Routes users to their intended screen | Open redirect/phishing, occasionally data leakage via URL |
+| Utility redirect endpoint, e.g., `/redirect?url=...` | Application or intermediary service | Navigates to another resource | Abusable if registered as `redirect_uri` or on sensitive flows |
+| `post_logout_redirect_uri` in OIDC RP-Initiated Logout | RP registered destination at OP | After OP terminates session, redirects browser back to RP | Redirects to unexpected websites after logout |
+| Frontend-handled link | JavaScript reads query/hash and assigns `location` | In-app navigation | Can be a **client-side open redirect** even if backend returns no `302` |
 
-Một dạng open redirect đơn giản trong Java Servlet:
+A simple open redirect in a Java Servlet:
 
 ```java
-// Ví dụ KHÔNG AN TOÀN: chỉ dùng để nhận diện lỗi.
+// UNSAFE example: solely for recognizing the flaw.
 String target = request.getParameter("next");
 response.sendRedirect(target);
 ```
 
-Nếu `target` đến từ query, body, cookie hoặc từ một giá trị chưa kiểm soát trong `state`, caller có thể điều khiển đích. Việc chuyển redirect từ server sang JavaScript cũng không làm rủi ro biến mất:
+If `target` comes from a query, body, cookie, or an unvalidated value inside `state`, the caller controls the destination. Moving the redirect from server to JavaScript does not eliminate the risk:
 
 ```javascript
-// Ví dụ KHÔNG AN TOÀN.
+// UNSAFE example.
 const target = new URLSearchParams(location.search).get("next");
 if (target) location.assign(target);
 ```
 
-Cả hai ví dụ đều bỏ qua bước kiểm tra URL đích.
+Both examples omit target URL validation.
 
-## 3. Ranh giới tin cậy trong Authorization Code Flow
+## 3. Trust Boundaries in the Authorization Code Flow
 
-Luồng khuyến nghị cho ứng dụng web hiện đại thường là **Authorization Code Flow + PKCE**, phối hợp `state` (và `nonce` khi dùng OIDC):
+The recommended flow for modern web apps is generally **Authorization Code Flow + PKCE**, paired with `state` (and `nonce` when using OIDC):
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Trình duyệt
+    participant U as Browser
     participant C as OAuth Client / RP
     participant A as Authorization Server / OP
-    U->>C: GET /login (màn hình muốn quay về)
-    C->>C: Tạo state, PKCE verifier/challenge, nonce nếu OIDC
-    C->>C: Lưu giao dịch và đích quay về đã kiểm duyệt
-    C-->>U: Redirect tới /authorize với redirect_uri đã đăng ký
-    U->>A: Yêu cầu xác thực
-    A->>A: Xác minh client, redirect_uri, yêu cầu
-    A-->>U: Redirect về callback?code=...&state=...
-    U->>C: Gọi callback của client
-    C->>C: Xác minh state và issuer, tiêu thụ giao dịch
-    C->>A: Đổi code với PKCE code_verifier
+    U->>C: GET /login (screen to return to)
+    C->>C: Create state, PKCE verifier/challenge, nonce if OIDC
+    C->>C: Store transaction and vetted return target
+    C-->>U: Redirect to /authorize with registered redirect_uri
+    U->>A: Authentication request
+    A->>A: Validate client, redirect_uri, request
+    A-->>U: Redirect to callback?code=...&state=...
+    U->>C: Invoke client callback
+    C->>C: Verify state and issuer, consume transaction
+    C->>A: Exchange code with PKCE code_verifier
     A-->>C: Token response
-    C->>C: Xác minh ID Token nếu OIDC; tạo phiên
-    C-->>U: Redirect tới route nội bộ đã cho phép
+    C->>C: Verify ID Token if OIDC; establish session
+    C-->>U: Redirect to permitted internal route
 ```
 
-Ba quyết định cần tách biệt:
+Separate three decisions:
 
-1. **AS/OP quyết định địa chỉ callback hợp lệ** bằng cách so `redirect_uri` trong authorization request với các URI client đã đăng ký.
-2. **Client quyết định có chấp nhận authorization response** bằng cách đối chiếu `state` với giao dịch phiên, ràng buộc issuer, đổi code qua đúng token endpoint và xác minh token.
-3. **Ứng dụng quyết định màn hình sau đăng nhập** từ danh sách các đường dẫn được phép, không tin giá trị đích do callback hoặc trình duyệt tự cung cấp.
+1. **The AS/OP decides valid callback addresses** by comparing `redirect_uri` in the authorization request against the client's registered URIs.
+2. **The client decides whether to accept the authorization response** by matching `state` to the session transaction, binding the issuer, exchanging the code at the right token endpoint, and verifying tokens.
+3. **The application decides the post-login screen** from a list of permitted paths, never trusting a destination supplied by the callback or browser.
 
-Điểm thứ ba hay bị bỏ sót vì developer nghĩ rằng "đã xác thực thành công thì redirect đi đâu cũng được". Tuy nhiên một callback an toàn vẫn có thể kết thúc bằng open redirect nếu sử dụng `next` tùy ý.
+The third point is frequently overlooked because developers assume "once authenticated, redirecting anywhere is fine." Yet a secure callback can still end in an open redirect if it obeys an arbitrary `next`.
 
-### 3.1. Vì sao không thể lấy "đã cùng domain" làm bằng chứng an toàn?
+### 3.1. Why Can't "Same Domain" Serve as Proof of Safety?
 
-Giả sử AS chỉ cho phép:
+Suppose the AS permits only:
 
 ```text
 https://app.example.com/oauth/redirect?target=https://attacker.example/collect
 ```
 
-Nếu chính `/oauth/redirect` là endpoint chuyển hướng mở, AS có thể hoàn thành redirect tới URL dưới tên miền client và **endpoint đó lại chuyển trình duyệt sang nơi khác**. Exact matching chỉ có ý nghĩa khi URI được đăng ký thực sự là một endpoint an toàn, cố định và không đẩy dữ liệu xác thực ra ngoài.
+If `/oauth/redirect` itself is an open redirect endpoint, the AS completes its redirect to a URL on the client's domain, and **that endpoint forwards the browser elsewhere**. Exact matching is meaningful only when the registered URI is truly a safe, fixed endpoint that does not forward authentication data externally.
 
-Một URI kiểu `https://app.example.com/redirect?to=...` vì vậy không nên được dùng làm callback OAuth, kể cả khi thuộc domain của ứng dụng.
+A URI like `https://app.example.com/redirect?to=...` should therefore never be registered as an OAuth callback, even though it belongs to the app's domain.
 
-## 4. Các chuỗi tấn công cần hiểu đúng
+## 4. Attack Chains to Understand Properly
 
-### 4.1. Authorization Server kiểm tra `redirect_uri` yếu
+### 4.1. Authorization Server Validates `redirect_uri` Weakly
 
-Kịch bản: AS cho phép client đăng ký `https://client.example.com/oauth/callback` nhưng khi xử lý authorization request lại chấp nhận mọi URL bắt đầu bằng chuỗi `https://client.example.com`. Một URL như:
+Scenario: the AS lets a client register `https://client.example.com/oauth/callback` yet accepts any URL starting with `https://client.example.com` in authorization requests. A URL such as:
 
 ```text
 https://client.example.com.attacker.example/callback
 ```
 
-**không** thuộc hostname `client.example.com`. Nếu AS vẫn gửi authorization response đến đó, kẻ tấn công có thể nhận authorization code hoặc dữ liệu response.
+does **not** belong to hostname `client.example.com`. If the AS delivers the authorization response there, the attacker can receive the authorization code or response data.
 
-Khi code bị lộ, PKCE S256 làm giảm khả năng đổi code thành token nếu kẻ tấn công không có `code_verifier` tương ứng. Nhưng PKCE không biến cấu hình `redirect_uri` thiếu chính xác thành an toàn: vẫn có nguy cơ lộ dữ liệu và nhiều cách kết hợp lỗi khác.
+When a code leaks, PKCE S256 reduces the chance of exchanging it for tokens if the attacker lacks the matching `code_verifier`. Yet PKCE does not turn loose `redirect_uri` validation into a safe setup: data exposure risks and chained vulnerabilities remain.
 
-### 4.2. OAuth client có open redirect tại callback hoặc endpoint trung gian
+### 4.2. OAuth Client Has an Open Redirect at the Callback or Intermediary Endpoint
 
-Kịch bản: client đăng ký endpoint nhận response hợp lệ nhưng sau khi nhận `code`/`state` lại chuyển hướng đến `next` tùy ý, hoặc sử dụng một redirector khác làm callback. Hậu quả thay đổi theo thứ tự xử lý:
+Scenario: the client registers a valid response-handling endpoint, yet after receiving `code`/`state` redirects to an arbitrary `next`, or uses another redirector as its callback. Impact varies by processing order:
 
-- Nếu client **đổi code thành token, xác minh và xóa tham số nhạy cảm** trước khi chuyển trang, việc redirect ra ngoài có thể chủ yếu tạo đường dẫn phishing; vẫn cần chặn.
-- Nếu client **chuyển tiếp nguyên query chứa authorization code** sang đích khác hoặc phản chiếu code vào URL mới, code có thể bị lộ.
-- Với các flow cũ đưa token trong fragment (`#access_token=...`), hành vi xử lý fragment và chuyển hướng của browser/script có thể khiến token đi theo hoặc được đọc tại trang ngoài; không dựa vào đặc tính fragment để bảo vệ token.
+- If the client **exchanges the code for tokens, verifies them, and strips sensitive parameters** before navigating, an external redirect may primarily create a phishing vector—still needs blocking.
+- If the client **forwards the raw query containing the authorization code** to another target or reflects the code into the new URL, the code can leak.
+- In legacy flows placing tokens in fragments (`#access_token=...`), browser/script fragment handling across redirects can let tokens follow along or be read by external pages; never rely on fragment behavior to protect tokens.
 
-Không suy luận rằng mọi `302` trên callback đều làm rò rỉ code: cần kiểm tra thực tế `Location` và dữ liệu có được chuyển tiếp hay không.
+Never infer that every `302` on a callback leaks the code: inspect the actual `Location` and whether data gets forwarded.
 
-### 4.3. Return URL bị nhét vào `state`
+### 4.3. Return URL Stuffed into `state`
 
-`state` được dùng để liên kết authorization response với yêu cầu xác thực; nó **không phải nơi để tin tưởng URL trả về**. Lỗi thiết kế thường gặp:
+`state` exists to bind an authorization response to its initiating request; it is **not a place to blindly trust a return URL**. Common design mistake:
 
 ```text
 state = "https://attacker.example/after-login"
 ...
-sau callback: redirect(state)
+after callback: redirect(state)
 ```
 
-Hoặc ứng dụng mã hóa cả URL vào `state` nhưng không bảo vệ tính toàn vẹn và ràng buộc phiên. Kẻ tấn công có thể dẫn nạn nhân vào quy trình xác thực có đích kết thúc do mình chọn.
+Or the app encodes a full URL inside `state` without integrity protection and session binding. An attacker can send a victim through an authentication flow ending at a destination of the attacker's choosing.
 
-Mẫu tốt hơn: tạo `state` ngẫu nhiên không đoán được, lưu một bản ghi giao dịch phía server gồm `state`, session ID, mã route đã cho phép, PKCE verifier, nonce và thời hạn. Khi callback, kiểm tra và **tiêu thụ giao dịch một lần**, rồi chọn đích từ dữ liệu đã kiểm duyệt.
+Better pattern: generate an unpredictable random `state` and store a server-side transaction record holding `state`, session ID, approved route key, PKCE verifier, nonce, and expiry. On callback, verify and **consume the transaction once**, then pick the destination from the vetted record.
 
-### 4.4. Open redirect hỗ trợ phishing
+### 4.4. Open Redirect Assisting Phishing
 
-Một URL khởi đầu từ domain tin cậy khiến nạn nhân ít nghi ngờ:
+A URL starting at a trusted domain lowers the victim's suspicion:
 
 ```text
 https://app.example.com/go?next=https%3A%2F%2Fattacker.example%2Ffake-login
 ```
 
-Người dùng được điều hướng tới trang giả. Đây là rủi ro ngay cả khi URL không làm lộ token tự động. Kẻ tấn công có thể lợi dụng độ tin cậy của domain để thuyết phục người dùng cung cấp mật khẩu, OTP hoặc chấp thuận quyền truy cập.
+The user is steered to a spoofed page. This is a risk even when the URL does not leak tokens automatically. Attackers leverage domain trust to trick users into entering passwords, OTPs, or granting access.
 
-### 4.5. Logout redirect
+### 4.5. Logout Redirects
 
-OIDC RP-Initiated Logout có thể dùng `post_logout_redirect_uri` để chuyển trình duyệt về RP. OP cần xác minh giá trị đó theo cơ chế đăng ký của client; client cũng không nên tự tạo "logout thành công rồi redirect đến `next` tùy ý". Kết thúc phiên thành công không làm một URL bên ngoài trở nên đáng tin cậy.
+OIDC RP-Initiated Logout can use `post_logout_redirect_uri` to return the browser to the RP. The OP must validate that value per client registration; clients likewise must not implement "logout succeeded, now redirect to arbitrary `next`." Ending a session successfully does not make an external URL trustworthy.
 
-## 5. Bảo vệ `redirect_uri` tại Authorization Server
+## 5. Protecting `redirect_uri` at the Authorization Server
 
-Theo OAuth 2.0 Security Best Current Practice (RFC 9700), cách kiểm tra cơ bản cho authorization endpoint là **so khớp chính xác** với URI đã đăng ký, với ngoại lệ được chuẩn quy định như cổng thay đổi đối với loopback redirect URI của native app theo RFC 8252.
+Per OAuth 2.0 Security Best Current Practice (RFC 9700), the baseline check at the authorization endpoint is **exact matching** against registered URIs, with standard-defined exceptions such as variable ports on native app loopback redirect URIs per RFC 8252.
 
-| Cách kiểm tra | Đánh giá | Vì sao |
+| Validation Approach | Assessment | Why |
 | --- | --- | --- |
-| So khớp chuỗi URI chính xác với redirect URI đã đăng ký | Nên dùng cho web client | Tránh khác biệt host/path/query không dự kiến |
-| Chỉ kiểm tra hostname bằng `startsWith` | Nguy hiểm | Có thể bị qua mặt bởi hostname trông giống hoặc userinfo |
-| Cho phép wildcard `https://*.example.com/*` | Nên tránh | Mở rộng bề mặt tới subdomain hoặc endpoint có open redirect |
-| Chỉ kiểm tra `endsWith("example.com")` | Không đủ | Có thể nhận domain sai nếu thiếu ranh giới dấu chấm và chính sách URI đầy đủ |
-| Cho phép mọi URL khi client_id đã hợp lệ | Không an toàn | Đưa authorization response ra ngoài client đã đăng ký |
-| Khớp toàn bộ URL nhưng endpoint đích là redirector | Vẫn rủi ro | Endpoint hợp lệ tiếp tục chuyển dữ liệu ra nơi khác |
+| Exact URI string match against registered redirect URIs | Recommended for web clients | Prevents unexpected host/path/query differences |
+| Checking hostname with `startsWith` only | Dangerous | Bypassable via lookalike hostnames or userinfo |
+| Allowing wildcards `https://*.example.com/*` | Avoid | Expands surface to subdomains or open-redirect endpoints |
+| Checking `endsWith("example.com")` only | Insufficient | Can accept wrong domains without dot-boundary and full URI policy |
+| Allowing any URL once `client_id` is valid | Unsafe | Sends authorization responses outside the registered client |
+| Exact URL match where target endpoint is a redirector | Still risky | Valid endpoint forwards data onward elsewhere |
 
-Ví dụ mô tả quy tắc kiểm tra tại AS:
+Illustrative rule check at the AS:
 
 ```java
-// Giả mã: danh sách đã đăng ký lấy từ dữ liệu client tin cậy.
+// Pseudocode: registered list comes from trusted client data.
 Set<String> registeredUris = registeredClient.redirectUris();
 String requestedUri = authorizationRequest.redirectUri();
 
 if (requestedUri == null || !registeredUris.contains(requestedUri)) {
-    // Trả thông báo lỗi tại AS; KHÔNG redirect về requestedUri.
+    // Render error at the AS; DO NOT redirect to requestedUri.
     renderLocalAuthorizationError();
     return;
 }
 
-// Tiếp tục kiểm tra client, response_type, scope, PKCE, consent...
+// Proceed to validate client, response_type, scope, PKCE, consent...
 ```
 
-Đây là **mô tả chính sách**, không phải một authorization server đầy đủ. Trong hệ thống có nhiều hình thức redirect hợp lệ, thư viện OAuth đã được bảo trì cần thực hiện các điều kiện tiêu chuẩn tương ứng. Nếu `redirect_uri` thiếu, AS xử lý theo quy định của giao thức/profile và cấu hình client; không tự nhận giá trị từ một URL người dùng gửi lên.
+This is a **policy illustration**, not a complete authorization server. In systems supporting multiple valid redirect forms, a maintained OAuth library must enforce the corresponding standard rules. If `redirect_uri` is omitted, the AS acts per protocol/profile rules and client registration—never pulling a value from a user-supplied URL.
 
-Các nguyên tắc đi kèm:
+Accompanying principles:
 
-1. **Đăng ký URI cụ thể**, ưu tiên HTTPS đối với web client. Chỉ dùng redirect scheme/loopback cho native app theo profile và RFC áp dụng.
-2. **Không redirect đến `redirect_uri` khi xác thực URI thất bại.** AS nên hiển thị lỗi cục bộ để tránh biến chính AS thành open redirector.
-3. **Không cho open redirect endpoint làm callback.** Việc URI có ở danh sách đăng ký không bảo đảm nội dung endpoint an toàn.
-4. **Ràng buộc authorization code với client và redirect URI**, kiểm tra redirect URI tại token endpoint theo quy tắc của giao thức, dùng code một lần và tuổi thọ ngắn.
-5. **Bắt buộc hoặc sử dụng PKCE S256 theo profile phù hợp**, và ở client kiểm tra `state`/issuer; PKCE, `state` và `nonce` bảo vệ các giai đoạn khác nhau.
+1. **Register concrete URIs**, preferring HTTPS for web clients. Use custom schemes/loopback only for native apps per applicable profiles and RFCs.
+2. **Never redirect to `redirect_uri` when URI validation fails.** Display errors locally on the AS so the AS itself never becomes an open redirector.
+3. **Never register an open redirect endpoint as a callback.** Being on the registration list does not guarantee the endpoint is safe.
+4. **Bind authorization codes to client and redirect URI**, validate redirect URIs at the token endpoint per protocol rules, and enforce single-use short-lived codes.
+5. **Require or use PKCE S256 per appropriate profile**, and check `state`/issuer at the client; PKCE, `state`, and `nonce` protect different stages.
 
-## 6. Bảo vệ đích chuyển trang bên trong client
+## 6. Protecting Post-Login Navigation Inside the Client
 
-### 6.1. Lựa chọn an toàn nhất: route ID thay vì URL do người dùng nhập
+### 6.1. Safest Option: Route IDs Instead of User-Supplied URLs
 
-Nếu sản phẩm chỉ cần quay về vài màn hình đã biết, hãy nhận một **mã route** rồi map sang đường dẫn nội bộ cố định. Đây là cách tránh toàn bộ bài toán phân tích URL phức tạp.
+If the product only needs to return to a few known screens, accept a **route key** and map it to a fixed internal path. This eliminates complex URL parsing entirely.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.util.Map;
@@ -220,47 +220,47 @@ public final class PostLoginRoutes {
 }
 ```
 
-Trong một luồng có session phía server:
+Within a server-side session flow:
 
 ```java
-// Bắt đầu login: routeKey lấy từ request chỉ là mã lựa chọn.
+// Start login: routeKey from the request is merely a selection key.
 String approvedReturnPath = PostLoginRoutes.resolve(requestedRouteKey);
 String state = cryptographicallyRandomState();
 
-// Lưu state, sessionId, approvedReturnPath, PKCE verifier,
-// issuer dự kiến, OIDC nonce (nếu dùng), expiresAt.
+// Store state, sessionId, approvedReturnPath, PKCE verifier,
+// expected issuer, OIDC nonce (if used), expiresAt.
 loginAttemptStore.save(state, sessionId, approvedReturnPath /* ... */);
 
-// Callback: kiểm tra state + session, issuer, code/PKCE, token trước.
-// consumeAtomically phải trả về đúng giao dịch chưa từng được dùng.
+// Callback: verify state + session, issuer, code/PKCE, tokens first.
+// consumeAtomically must return only an unconsumed transaction.
 LoginAttempt attempt = loginAttemptStore.consumeAtomically(sessionId, callbackState)
     .orElseThrow(() -> new SecurityException("Invalid or replayed state"));
 
 verifyOAuthCallbackAndCreateSession(attempt, callbackParams);
 
-// Chỉ đích đã được chọn từ bảng route được sử dụng.
+// Only the destination picked from the route map is used.
 response.sendRedirect(attempt.approvedReturnPath());
 ```
 
-Các tên `cryptographicallyRandomState`, `loginAttemptStore` và `verifyOAuthCallbackAndCreateSession` là API **minh họa**, không có sẵn trong JDK. Triển khai thực tế nên dùng thư viện OAuth/OIDC được bảo trì, có kiểm tra state, issuer, PKCE và xác minh ID Token khi OIDC.
+`cryptographicallyRandomState`, `loginAttemptStore`, and `verifyOAuthCallbackAndCreateSession` are **illustrative** APIs, not built into the JDK. Production implementations should use a maintained OAuth/OIDC library verifying `state`, issuer, PKCE, and ID Tokens for OIDC.
 
-Nếu ứng dụng cần trở về đường dẫn với tham số như `/app/orders/42`, tốt hơn nên lưu mã định danh nghiệp vụ đã xác thực và tạo URL bằng **route builder** tin cậy với encode từng thành phần. Không nối một URL đầy đủ do client nhập vào `Location`.
+If the application must return to parameterized paths like `/app/orders/42`, store the validated business ID and construct the URL via a trusted **route builder** encoding each segment. Never pass a full client-supplied URL into `Location`.
 
-### 6.2. Khi phải chấp nhận đường dẫn nội bộ động
+### 6.2. When Dynamic Internal Paths Must Be Accepted
 
-Có thể cho phép **đường dẫn tương đối thuộc ứng dụng** với chính sách kiểm tra chặt chẽ, nhưng cần tính cả quy tắc phân tích URL của browser và thư viện framework. Ví dụ:
+**Application-relative paths** may be allowed under strict validation, accounting for browser and framework URL parsing quirks. For example:
 
-- Đường dẫn `/app/orders` có thể hợp lệ nếu thuộc nhóm route được cho phép.
-- Chuỗi bắt đầu bằng `//` là **scheme-relative URL**: `//attacker.example/path` có thể đưa browser ra ngoài domain hiện tại.
-- Dấu gạch chéo ngược `\`, percent encoding, double encoding và chuỗi Unicode dễ tạo cách hiểu khác nhau giữa bộ lọc, proxy, framework và browser.
-- Các đường dẫn `/app/../redirect` hoặc path đã chuẩn hóa khác với đường dẫn kiểm tra ban đầu phải được xử lý nhất quán.
-- Phải xét query và fragment riêng; không cho một query như `?next=https://...` kích hoạt redirector ở trang đích.
+- `/app/orders` can be valid if within the permitted route group.
+- Strings starting with `//` are **scheme-relative URLs**: `//attacker.example/path` takes the browser off the current domain.
+- Backslashes `\`, percent encoding, double encoding, and Unicode sequences frequently cause discrepancies across filters, proxies, frameworks, and browsers.
+- Paths like `/app/../redirect` or normalized paths differing from the initially checked path must be handled consistently.
+- Inspect queries and fragments separately; never let a query like `?next=https://...` trigger a redirector on the destination page.
 
-Vì vậy quy tắc `target.startsWith("/")` **không đủ**; cần tối thiểu chặn `//`, dấu gạch chéo ngược và các biến thể phân tích mơ hồ, chuẩn hóa rồi kiểm tra chính xác route/prefix theo ranh giới phân đoạn. Với đầu vào URL không thể kiểm chứng rõ ràng, sử dụng route ID là giải pháp ít sai sót hơn.
+Thus `target.startsWith("/")` **is insufficient**; at minimum block `//`, backslashes, and ambiguous encodings, normalize first, and verify exact route/prefix segment boundaries. When URL input cannot be verified cleanly, route IDs are far less error-prone.
 
-### 6.3. Chuyển đến dịch vụ bên ngoài có chủ đích
+### 6.3. Intentional Redirects to External Services
 
-Nếu sản phẩm bắt buộc chuyển người dùng sang một số dịch vụ đối tác, đăng ký **danh sách URL đích cố định** và để client chọn bằng mã:
+If business requirements compel redirecting users to specific partner services, register a **fixed list of target URLs** and let clients select by key:
 
 ```java
 import java.net.URI;
@@ -280,52 +280,52 @@ public final class ExternalDestinations {
 }
 ```
 
-Nếu không tìm thấy mã, từ chối hoặc điều hướng tới trang nội bộ an toàn. Không xây URL động như `"https://partner.example/" + userInput` khi phần đường dẫn có thể điều hướng ngoài hoặc gọi tiếp endpoint khác không được kiểm soát. Đối với luồng rời khỏi ứng dụng nhạy cảm, cân nhắc trang thông báo chuyển sang domain khác.
+If the key is unknown, reject or route to a safe internal page. Never build dynamic URLs like `"https://partner.example/" + userInput` where the path portion could redirect externally or invoke unintended endpoints. For flows leaving sensitive apps, consider an interstitial notice page.
 
-**Không** sử dụng whitelist dựa trên substring, userinfo, regex tùy tiện hoặc giả định hậu tố domain. Ví dụ `https://app.example.com@attacker.example/path` hiển thị chuỗi tên miền quen thuộc trước ký tự `@`, nhưng hostname thực tế là `attacker.example`.
+**Never** rely on substring whitelists, userinfo tricks, ad-hoc regexes, or domain-suffix assumptions. For instance, `https://app.example.com@attacker.example/path` displays the familiar domain before `@`, yet the actual hostname is `attacker.example`.
 
-## 7. Những trường hợp kiểm tra URL dễ bị vượt qua
+## 7. URL Validation Edge Cases Easily Bypassed
 
-| Dữ liệu do kẻ tấn công nhập (minh họa) | Vì sao nguy hiểm | Kiểm tra cần có |
+| Attacker-Supplied Input (Illustrative) | Why It Is Dangerous | Required Check |
 | --- | --- | --- |
-| `https://app.example.com.attacker.example` | Nhìn có prefix đúng nhưng host khác | So khớp URI/host chính xác theo chính sách |
-| `https://app.example.com@attacker.example` | Phần trước `@` là userinfo, không phải host | Không dùng prefix; chặn userinfo nếu không cần |
-| `//attacker.example/path` | Browser hiểu là URL theo scheme hiện tại nhưng host ngoài | Không chấp nhận scheme-relative URL làm local path |
-| `\\attacker.example\path` | Một số bộ phân tích/chuẩn hóa xử lý backslash gần giống slash | Không dựa vào parser bất nhất; chặn dạng mơ hồ |
-| `%2F%2Fattacker.example` | Decoding ở tầng sau có thể tạo `//` | Chặn/chuẩn hóa một cách nhất quán; tránh decode hai lần |
-| `https://app.example.com/redirect?to=https://attacker.example` | Host đầu tiên hợp lệ nhưng endpoint cuối là redirector | Kiểm tra cả hành vi endpoint; không đăng ký redirector |
-| `javascript:alert(1)`, `data:text/html,...` | Không phải HTTP(S) điều hướng an toàn | Chỉ cho scheme được phép hoặc dùng route ID |
-| `/app/../redirect?to=...` | Dot segment có thể đổi route đích sau chuẩn hóa | Normalize path và kiểm tra route cuối |
-| `https://аpp.example.com` (ký tự giống Latin) | Tên miền Unicode có thể gây nhầm lẫn thị giác | Kiểm tra danh tính host đã xác thực và hạn chế homograph |
+| `https://app.example.com.attacker.example` | Looks like a matching prefix, different host | Exact URI/host matching per policy |
+| `https://app.example.com@attacker.example` | Portion before `@` is userinfo, not host | Never use prefix checks; reject userinfo when unneeded |
+| `//attacker.example/path` | Browsers resolve under current scheme to external host | Reject scheme-relative URLs as local paths |
+| `\\attacker.example\path` | Some parsers/normalizers treat backslashes like slashes | Never rely on inconsistent parsers; block ambiguous forms |
+| `%2F%2Fattacker.example` | Downstream decoding can produce `//` | Block/normalize consistently; avoid double decoding |
+| `https://app.example.com/redirect?to=https://attacker.example` | Initial host is valid, target endpoint is a redirector | Audit endpoint behavior; never register redirectors |
+| `javascript:alert(1)`, `data:text/html,...` | Not safe HTTP(S) navigation | Allow only permitted schemes or use route IDs |
+| `/app/../redirect?to=...` | Dot segments can shift route post-normalization | Normalize paths and check final route |
+| `https://аpp.example.com` (Cyrillic lookalike) | Unicode domains cause visual spoofing | Validate verified host identity and restrict homographs |
 
-Các giá trị ở bảng dùng để giải thích cơ chế lọc sai. URL hợp lệ cuối cùng phụ thuộc browser, proxy và framework; thử nghiệm phải xác định **Location thực tế và nguồn gốc cuối cùng** thay vì chỉ so chuỗi đầu vào.
+These values explain flawed filtering mechanics. Final URL resolution depends on browsers, proxies, and frameworks; testing must verify the **actual `Location` and final origin**, not merely compare input strings.
 
-Đặc biệt cần phân biệt **canonicalization để so sánh host** với quy tắc **exact redirect URI matching của OAuth**. AS không nên tự chuẩn hóa/sửa URI theo ý mình để làm hai `redirect_uri` khác nhau trở thành một URI được chấp nhận.
+Distinguish **canonicalization for host comparison** from OAuth's **exact `redirect_uri` matching**. The AS should not rewrite or normalize URIs on its own in ways that collapse two distinct `redirect_uri` strings into one accepted value.
 
-## 8. Các cơ chế token security nào liên quan?
+## 8. Which Token Security Mechanisms Are Relevant?
 
-| Cơ chế | Giúp hạn chế điều gì? | Điều vẫn phải kiểm tra |
+| Mechanism | What It Helps Limit | What Still Must Be Checked |
 | --- | --- | --- |
-| Exact `redirect_uri` registration/matching | Không cho AS gửi authorization response đến callback chưa đăng ký | Callback đã đăng ký không được là open redirector |
-| Authorization Code + PKCE S256 | Authorization code bị lấy cắp khó đổi thành token nếu thiếu verifier | Client vẫn phải giữ verifier, kiểm tra state và token |
-| `state` gắn phiên và dùng một lần | Giảm login CSRF và callback không thuộc giao dịch | Không dùng raw state như URL đích; không thay thế allowlist |
-| OIDC `nonce` | Ràng buộc ID Token với yêu cầu xác thực tương ứng | Không ngăn redirect sang trang khác, không chống mọi access-token replay |
-| Issuer binding, kiểm tra `iss`/`aud` | Hạn chế mix-up, token từ issuer/audience sai | Không cho token lọt qua URL/log; kiểm tra đúng loại token |
-| Quyền tối thiểu `scope`, `aud`, token ngắn hạn | Giảm phạm vi và khoảng thời gian token bị lộ có thể bị dùng | Không làm open redirect biến mất |
-| DPoP/mTLS sender constraint | Token bị sao chép khó sử dụng nếu thiếu khóa/chứng chỉ | Không cứu luồng có token và private key cùng bị chiếm; không chống phishing |
-| Refresh token rotation/reuse detection | Giúp phát hiện dùng lại refresh token đã luân chuyển | Bảo vệ lưu trữ refresh token và cơ chế thu hồi |
-| Không lưu token trong URL/log | Hạn chế đường rò rỉ qua referrer, lịch sử, proxy/analytics | Kiểm soát XSS, CSRF, lưu trữ và bên nhận token |
+| Exact `redirect_uri` registration/matching | Stops AS from sending authorization responses to unregistered callbacks | Registered callback must not be an open redirector |
+| Authorization Code + PKCE S256 | Stolen authorization code is hard to exchange without verifier | Client must still protect verifier, check `state` and tokens |
+| Session-bound single-use `state` | Mitigates login CSRF and cross-transaction callbacks | Never use raw `state` as redirect target; does not replace allowlists |
+| OIDC `nonce` | Binds ID Token to the matching authentication request | Does not stop page redirects or all access-token replay |
+| Issuer binding, `iss`/`aud` validation | Mitigates mix-up and wrong-issuer/audience tokens | Keep tokens out of URLs/logs; check exact token type |
+| Least-privilege `scope`, `aud`, short-lived tokens | Shrinks blast radius and window if a token leaks | Does not eliminate open redirects |
+| DPoP/mTLS sender constraints | Copied tokens are hard to use without keys/certs | Does not save flows where both token and private key leak; does not stop phishing |
+| Refresh token rotation/reuse detection | Helps detect reuse of rotated refresh tokens | Protect refresh token storage and revocation mechanisms |
+| Keeping tokens out of URLs/logs | Limits leaks via referrers, history, proxies/analytics | Control XSS, CSRF, storage, and token recipients |
 
-**JWT và opaque token đều có thể bị lộ qua open redirect** nếu ứng dụng đưa chính giá trị token vào vị trí có thể chuyển tiếp/đọc được. JWT được ký chỉ bảo đảm tính toàn vẹn và nguồn phát hành; chữ ký không giúp giữ bí mật nội dung. Opaque token không chứa claims đọc được nhưng thường vẫn có giá trị như một bearer secret.
+**Both JWTs and opaque tokens can leak via open redirects** if an application places token values where they can be forwarded or read. Signed JWTs guarantee integrity and issuer origin; signatures do not keep payloads confidential. Opaque tokens expose no readable claims, yet generally remain valuable bearer secrets.
 
-Không dùng **ID Token** làm access token để gọi API. RS phải xác thực access token theo loại token/profile thích hợp, bao gồm issuer, audience, thời hạn, quyền và cơ chế sender constraint nếu có.
+Never use an **ID Token** as an access token to call APIs. RSs must validate access tokens per the appropriate token type/profile, including issuer, audience, lifetime, permissions, and sender-constraint mechanisms where present.
 
-## 9. Thực hành với Java/Spring: mẫu nên tránh và mẫu nên dùng
+## 9. Java/Spring Practice: Patterns to Avoid and Patterns to Use
 
-### 9.1. Mẫu sai: tin `returnUrl` từ callback
+### 9.1. Anti-Pattern: Trusting `returnUrl` from Callback
 
 ```java
-// KHÔNG AN TOÀN. Người gọi có thể tự chọn địa chỉ bên ngoài.
+// UNSAFE. Callers can pick arbitrary external addresses.
 @GetMapping("/oauth/callback")
 public void callback(HttpServletRequest request, HttpServletResponse response)
         throws IOException {
@@ -334,23 +334,23 @@ public void callback(HttpServletRequest request, HttpServletResponse response)
 }
 ```
 
-Đoạn mã còn thiếu hoàn toàn xác minh OAuth; nó chỉ dùng để chỉ ra lỗi chuyển hướng. Không nên tự bổ sung "kiểm tra đã có code" rồi coi callback an toàn.
+This snippet omits OAuth verification completely; it exists purely to show the redirect flaw. Adding "check that `code` is present" does not make the callback safe.
 
-### 9.2. Mẫu sai: chỉ kiểm tra tiền tố
+### 9.2. Anti-Pattern: Prefix Check Only
 
 ```java
-// KHÔNG AN TOÀN.
+// UNSAFE.
 String returnUrl = request.getParameter("returnUrl");
 if (returnUrl != null && returnUrl.startsWith("https://app.example.com")) {
     response.sendRedirect(returnUrl);
 }
 ```
 
-Chuỗi `https://app.example.com.attacker.example` vượt qua kiểm tra trên dù hostname không nằm trong hệ thống. Tương tự, kiểm tra bằng `contains("example.com")` không có giá trị ràng buộc nguồn gốc.
+`https://app.example.com.attacker.example` passes this check despite not belonging to the system. Likewise, `contains("example.com")` provides zero origin binding.
 
-### 9.3. Mẫu nên dùng: đích quay về nằm trong giao dịch đã xác minh
+### 9.3. Recommended Pattern: Return Destination Stored in Verified Transaction
 
-Với Spring Security OAuth2 Client/OIDC Client, nên dùng bộ xử lý authorization request và authentication success handler của framework, cấu hình `redirect-uri` cố định và lưu `state`/PKCE trong kho giao dịch tin cậy. Khi xác thực thành công, dùng route ID đã kiểm duyệt, ví dụ:
+With Spring Security OAuth2 Client / OIDC Client, use the framework's authorization request resolver and authentication success handler, configure a fixed `redirect-uri`, and persist `state`/PKCE in a trusted transaction store. On authentication success, resolve an approved route ID, for example:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -359,9 +359,9 @@ import java.io.IOException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 
-// Ví dụ bộ điều hướng sau khi Spring Security đã xác thực thành công.
-// approvedRouteKey phải lấy từ login-attempt store gắn với state/session
-// đã được framework hoặc luồng OAuth đáng tin cậy xác minh.
+// Example handler after Spring Security has authenticated successfully.
+// approvedRouteKey must come from a login-attempt store bound to state/session
+// verified by the framework or a trusted OAuth flow.
 public final class ApprovedRouteSuccessHandler
         implements AuthenticationSuccessHandler {
 
@@ -385,73 +385,72 @@ public final class ApprovedRouteSuccessHandler
     }
 }
 
-// ApprovedRouteLookup là giao diện do ứng dụng định nghĩa để lấy
-// giao dịch đã gắn với phiên và được xác thực, không đọc query tùy ý.
+// ApprovedRouteLookup is an application-defined interface retrieving the
+// session-bound authenticated transaction, never reading arbitrary queries.
 ```
 
-Đây là **ví dụ thành phần**, không phải một chương trình Spring hoàn chỉnh: `ApprovedRouteLookup` và kho giao dịch phải do ứng dụng triển khai và kiểm tra. Tùy phiên bản Spring Security, các cách tích hợp cụ thể có thể khác. Cần bảo đảm không lấy `routeKey` từ query callback hoặc từ dữ liệu có thể bị sửa sau khi xác thực; nếu không, lỗi open redirect có thể tái xuất hiện ở tầng điều hướng.
+This is a **component illustration**, not a complete Spring application: `ApprovedRouteLookup` and the transaction store must be implemented and tested by the application. Integration details vary across Spring Security versions. Ensure `routeKey` is never read from callback queries or modifiable post-authentication; otherwise open redirect can re-emerge at the navigation layer.
 
-## 10. Kiểm thử open redirect
+## 10. Testing for Open Redirects
 
-Nên kiểm thử theo **điểm vào – giá trị nhập – Location thực tế – nguồn gốc cuối cùng – dữ liệu nhạy cảm có bị truyền đi không**. Các trường hợp sau vừa dùng cho unit/integration test vừa dùng cho kiểm thử bảo mật có kiểm soát.
+Test across **entry point – input value – actual `Location` – final origin – whether sensitive data was transmitted**. The cases below serve both unit/integration tests and authorized security testing.
 
-| Thử nghiệm | Kỳ vọng an toàn |
+| Test Case | Safe Expectation |
 | --- | --- |
-| `next=https://attacker.example` | Bị từ chối hoặc quy về route nội bộ cố định |
-| `next=//attacker.example` | Không xuất hiện `Location` trỏ ra host ngoài |
-| `next=\\attacker.example\path` | Bị từ chối nếu parser có thể hiểu thành địa chỉ ngoài |
-| `next=https://app.example.com.attacker.example` | Không được coi là host ứng dụng |
-| `next=https://app.example.com@attacker.example` | Không được coi là host ứng dụng |
-| `next=javascript:...` hoặc `data:...` | Không dùng làm đích redirect |
-| `next=%2F%2Fattacker.example`, double encoding | Không vượt được kiểm tra sau các tầng decode |
-| `next=/app/../redirect?to=...` | Kiểm tra route cuối sau chuẩn hóa, không tới redirector |
-| `redirect_uri` chưa đăng ký tại AS | AS hiển thị lỗi cục bộ, không redirect đến giá trị không hợp lệ |
-| URI có đúng host nhưng khác path/query so với URI đăng ký | Không được chấp nhận trái quy tắc exact matching |
-| Client callback nhận `state` lạ, sai phiên hoặc dùng lại | Từ chối, không đổi code và không tạo session |
-| Client callback nhận `code` kèm `returnUrl` ngoài danh sách | Không dùng `returnUrl` tùy ý để chuyển hướng |
-| Callback hợp lệ | Đổi code qua PKCE, xác minh ID Token khi OIDC, điều hướng đúng route đã lưu |
-| Thử redirect endpoint đặt trong redirect URI đã đăng ký | Không chuyển tiếp code/token/query sang trang ngoài |
-| OIDC `post_logout_redirect_uri` không đăng ký | Không cho logout flow redirect đến URL đó |
-| Frontend có xử lý query/hash để redirect | Không cho script điều hướng đến nguồn gốc ngoài trái chính sách |
+| `next=https://attacker.example` | Rejected or defaulted to a fixed internal route |
+| `next=//attacker.example` | No `Location` pointing to external host |
+| `next=\\attacker.example\path` | Rejected if parser could treat it as external address |
+| `next=https://app.example.com.attacker.example` | Not treated as application host |
+| `next=https://app.example.com@attacker.example` | Not treated as application host |
+| `next=javascript:...` or `data:...` | Never used as redirect target |
+| `next=%2F%2Fattacker.example`, double encoding | Cannot bypass checks after decoding layers |
+| `next=/app/../redirect?to=...` | Final route checked post-normalization; never hits redirector |
+| Unregistered `redirect_uri` at AS | AS renders local error; never redirects to invalid URI |
+| URI with right host but differing path/query from registration | Rejected under exact-matching rules |
+| Client callback gets unknown, wrong-session, or reused `state` | Rejected; never exchanges code or creates session |
+| Client callback gets `code` plus unlisted `returnUrl` | Never uses arbitrary `returnUrl` to redirect |
+| Valid callback | Exchanges code with PKCE, verifies ID Token if OIDC, navigates to stored route |
+| Attempting to put a redirect endpoint in registered redirect URI | Never forwards code/token/query to external page |
+| Unregistered OIDC `post_logout_redirect_uri` | Logout flow refuses redirect to that URL |
+| Frontend parses query/hash to redirect | Script refuses navigating to out-of-policy external origins |
 
-Kiểm thử nên được thực hiện ở cả **AS**, **OAuth client**, **frontend**, **reverse proxy** và bộ xử lý logout nếu có. Test đầu vào chỉ kiểm tra chuỗi `Location` là chưa đủ: có thể có nhiều lần redirect liên tiếp dẫn tới điểm đến bên ngoài.
+Test across **AS**, **OAuth client**, **frontend**, **reverse proxies**, and logout handlers if present. Testing only the initial `Location` string is insufficient: multi-hop redirects can still lead to external targets.
 
-Khi giả lập luồng OAuth, không đưa token thật vào địa chỉ kiểm thử, log hoặc công cụ chia sẻ URL. Dùng tenant/môi trường test, tài khoản test và token có phạm vi tối thiểu.
+When simulating OAuth flows, never put real tokens into test URLs, logs, or URL-sharing tools. Use test tenants/environments, test accounts, and least-privilege tokens.
 
-## 11. Xử lý khi phát hiện open redirect trong luồng xác thực
+## 11. Responding to Open Redirects Discovered in Auth Flows
 
-1. **Khoanh vùng endpoint:** xác định đầu vào điều khiển redirect, điều kiện kích hoạt, client/AS/OP liên quan, liệu endpoint có được đăng ký làm `redirect_uri` hoặc `post_logout_redirect_uri` hay không.
-2. **Xác định dữ liệu có thể lộ:** code, state, ID Token, access token, refresh token, cookie hoặc tham số nội bộ. Kiểm tra hành vi chuyển tiếp query, fragment, `Referer` và log; không giả định chắc chắn có lộ token.
-3. **Chặn đường khai thác:** sửa điều hướng sang route/URL cho phép, vô hiệu endpoint redirector nếu cần, loại bỏ URI rủi ro khỏi đăng ký OAuth, tránh làm gián đoạn các callback hợp lệ.
-4. **Đánh giá khả năng đổi code và dùng token:** có PKCE S256 không, code đã hết hạn/dùng một lần chưa, token còn hạn và dành cho audience/scope nào, refresh token có bị lộ không.
-5. **Thu hồi theo mức ảnh hưởng:** thu hồi session, grant, refresh token hoặc access token qua cơ chế khả dụng; RS xác minh JWT offline có thể không nhận biết việc thu hồi ngay khi chưa có giải pháp hỗ trợ.
-6. **Điều tra và giám sát:** rà soát sự kiện auth/token/API, cảnh báo chuyển hướng bất thường, phát hiện token reuse; không sao chép token nguyên văn vào ticket/chat/log.
-7. **Chống tái diễn:** bổ sung kiểm thử URI mơ hồ, exact redirect URI matching, kiểm tra quyền sở hữu URI đã đăng ký, kiểm soát thay đổi cấu hình OAuth và rà soát mã dùng `sendRedirect`/`location.assign`.
+1. **Scope the endpoint:** identify which input controls the redirect, trigger conditions, involved client/AS/OP, and whether the endpoint is registered as a `redirect_uri` or `post_logout_redirect_uri`.
+2. **Determine potentially exposed data:** `code`, `state`, ID Token, access token, refresh token, cookies, or internal parameters. Inspect query/fragment forwarding, `Referer`, and logs without assuming token leakage automatically.
+3. **Block exploitation:** restrict navigation to approved routes/URLs, disable redirector endpoints if needed, and remove risky URIs from OAuth registrations without breaking valid callbacks.
+4. **Assess code exchange and token usability:** was PKCE S256 active, had codes expired or been consumed once, are tokens still unexpired, which audience/scopes apply, and did refresh tokens leak?
+5. **Revoke per impact:** revoke sessions, grants, refresh tokens, or access tokens via available mechanisms; RSs verifying JWTs offline may not see revocations immediately without supporting controls.
+6. **Investigate and monitor:** audit auth/token/API events, alert on anomalous redirects, and watch for token reuse; never copy raw tokens into tickets/chats/logs.
+7. **Prevent recurrence:** add tests for ambiguous URIs, exact `redirect_uri` matching, registered URI ownership checks, OAuth config change controls, and code reviews of `sendRedirect`/`location.assign`.
 
-Không nên chỉ cố gắng "che URL xấu" bằng cách encode mà không đổi cơ chế chọn đích: trình duyệt hoặc tầng khác có thể decode và điều hướng lại. Cần sửa **chính sách tin cậy đối với đích chuyển hướng**.
+Do not try to merely "hide ugly URLs" by encoding without changing destination selection: browsers or intermediate layers may decode and redirect anyway. Fix the **destination trust policy**.
 
-## 12. Câu hỏi tình huống
+## 12. Scenario Questions
 
-**Tình huống A.** AS chỉ kiểm tra `redirect_uri.startsWith("https://client.example.com")`. Vì sao đây là lỗi, và client có PKCE thì có cần sửa không?
+**Scenario A.** The AS checks only `redirect_uri.startsWith("https://client.example.com")`. Why is this flawed, and does it still need fixing if the client uses PKCE?
 
-**Gợi ý:** URI thuộc `client.example.com.attacker.example` vượt qua kiểm tra chuỗi; PKCE có thể hạn chế việc đổi code bị đánh cắp nhưng không thay thế exact matching hoặc ngăn phishing.
+**Hint:** A URI under `client.example.com.attacker.example` passes the prefix check; PKCE can restrict exchanging a stolen code yet does not replace exact matching or prevent phishing.
 
-**Tình huống B.** Ứng dụng nhận query `next` trước login, lưu nó vào `state`, rồi sau callback `response.sendRedirect(state)`. Vì sao kiểm tra state khớp cũng chưa chắc đủ?
+**Scenario B.** Before login, the app reads query `next`, stores it in `state`, and after callback runs `response.sendRedirect(state)`. Why might matching `state` still be insufficient?
 
-**Gợi ý:** state có thể khớp giao dịch nhưng giá trị đích ngay từ đầu đã do attacker chọn. Cần ràng buộc state với session và lưu **route đã kiểm duyệt** tách biệt khỏi state.
+**Hint:** `state` may match the transaction, yet the destination value was chosen by the attacker from the start. Bind `state` to the session and store an **approved route** separately from `state`.
 
-**Tình huống C.** Sau login, backend chỉ chuyển tới URL ngoài qua `302`; access token nằm trong cookie `HttpOnly` riêng. Token có bị lộ ngay qua `Location` hay không?
+**Scenario C.** After login, the backend redirects to an external URL via `302`; the access token lives in a separate `HttpOnly` cookie. Does the token leak immediately via `Location`?
 
-**Gợi ý:** Không thể kết luận token tự động lộ chỉ từ redirect. Cần kiểm tra cookie scope, query/fragment, referrer, script, redirect chain và việc gửi dữ liệu từ client. Tuy vậy open redirect vẫn là lỗi cần sửa vì phishing và khả năng kết hợp với các lỗ hổng khác.
+**Hint:** You cannot conclude tokens automatically leak from the redirect alone. Inspect cookie scope, query/fragment, referrer, scripts, redirect chains, and client transmissions. Still, open redirect remains a bug to fix due to phishing and chaining risks.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Open redirect** phát sinh khi đích redirect được quyết định bởi đầu vào không đáng tin; đây là rủi ro đặc biệt trong những giao dịch OAuth/OIDC có nhiều bước chuyển hướng.
-- **AS** phải kiểm tra `redirect_uri` theo đăng ký và quy tắc exact matching, không trả redirect tới URI không hợp lệ, cũng không đăng ký open redirector làm callback.
-- **Client** phải kiểm tra `state`/phiên, PKCE, issuer và token, sau đó chỉ chuyển người dùng đến **đích đã kiểm duyệt**. Mã route và bảng URL cố định giúp giảm sai sót.
-- **PKCE, `state`, OIDC `nonce`, xác minh JWT/opaque token, `aud` và `scope`** là các lớp bảo vệ khác nhau; không lớp nào một mình sửa được open redirect.
-- **Không đặt token trong URL hoặc log.** Phải xem xét toàn bộ chuỗi redirect và các tầng xử lý URL để đánh giá nguy cơ lộ token thực tế.
-- Với các endpoint login/logout, kiểm tra cả giá trị đặc biệt (`//`, `@`, percent encoding, backslash, dot segment), frontend redirect và cấu hình reverse proxy.
+- **Open redirects** occur when untrusted input dictates redirect destinations—a particular risk in multi-redirect OAuth/OIDC transactions.
+- **The AS** must verify `redirect_uri` against registrations with exact matching, never redirecting to invalid URIs and never registering open redirectors as callbacks.
+- **The client** must verify `state`/session, PKCE, issuer, and tokens, then redirect users only to **approved destinations**. Fixed route IDs and URL lookup tables cut down mistakes.
+- **PKCE, `state`, OIDC `nonce`, JWT/opaque verification, `aud`, and `scope`** protect different layers; none of them fixes open redirects alone.
+- **Never put tokens in URLs or logs.** Evaluate the entire redirect chain and URL-processing layers to gauge real token leakage risk.
+- On login/logout endpoints, test tricky inputs (`//`, `@`, percent encoding, backslashes, dot segments), frontend redirects, and reverse proxy configs.
 
-**Chuẩn tham khảo:** OAuth 2.0 (RFC 6749); OAuth 2.0 Security Best Current Practice (RFC 9700); Proof Key for Code Exchange – PKCE (RFC 7636); OAuth 2.0 for Native Apps (RFC 8252); OAuth 2.0 Authorization Server Issuer Identification (RFC 9207); OpenID Connect Core 1.0; OpenID Connect RP-Initiated Logout 1.0.
-
+**Reference standards:** OAuth 2.0 (RFC 6749); OAuth 2.0 Security Best Current Practice (RFC 9700); Proof Key for Code Exchange – PKCE (RFC 7636); OAuth 2.0 for Native Apps (RFC 8252); OAuth 2.0 Authorization Server Issuer Identification (RFC 9207); OpenID Connect Core 1.0; OpenID Connect RP-Initiated Logout 1.0.

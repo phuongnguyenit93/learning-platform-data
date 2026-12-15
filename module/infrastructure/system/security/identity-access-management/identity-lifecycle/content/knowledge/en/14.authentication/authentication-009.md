@@ -1,213 +1,213 @@
-# Step-up authentication – xác thực tăng cường trong IAM lifecycle
+# Step-Up Authentication – Strengthened Authentication in the IAM Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **step-up authentication** là gì và phân biệt với đăng nhập ban đầu, xác thực lại, MFA, identity proofing và authorization.
-- Xác định các hành động nhạy cảm cần nâng mức bảo đảm xác thực, dựa trên rủi ro, phương thức đã sử dụng, độ mới của lần xác thực và ngữ cảnh phiên.
-- Thiết kế luồng step-up giữa ứng dụng, **Identity Provider (IdP)**, người dùng và điểm thực thi quyền ở backend.
-- Hiểu cách sử dụng và xác minh các tín hiệu **OIDC, SAML và WebAuthn/passkey**, cùng giới hạn của mỗi loại tín hiệu.
-- Liên kết step-up với **Joiner–Mover–Leaver (JML)**, SSO, SCIM, RBAC/ABAC, tài khoản đặc quyền và danh tính phi con người.
-- Kiểm soát phiên, challenge, hành động có rủi ro cao, khôi phục authenticator, truy cập tồn dư và bằng chứng kiểm toán.
+- Explain what **step-up authentication** is and distinguish it from initial login, reauthentication, MFA, identity proofing, and authorization.
+- Identify sensitive actions requiring higher authentication assurance, based on risk, method used, authentication recency, and session context.
+- Design step-up flows across applications, the **Identity Provider (IdP)**, users, and backend authorization enforcement points.
+- Understand how to use and verify **OIDC, SAML, and WebAuthn/passkey** signals, along with each signal's limitations.
+- Connect step-up with **Joiner–Mover–Leaver (JML)**, SSO, SCIM, RBAC/ABAC, privileged accounts, and non-human identities.
+- Control sessions, challenges, high-risk actions, authenticator recovery, residual access, and audit evidence.
 
-## 1. Step-up authentication là gì?
+## 1. What is Step-Up Authentication?
 
-**Step-up authentication (xác thực tăng cường)** là quá trình yêu cầu người dùng **chứng minh lại hoặc bổ sung bằng chứng xác thực với mức bảo đảm phù hợp hơn** trước một tác vụ có rủi ro cao hơn so với hoạt động thông thường của phiên hiện tại.
+**Step-up authentication** is the process of requiring a user to **re-prove or supply additional authentication evidence at a more suitable assurance level** before an operation carrying higher risk than the current session's routine activity.
 
-Ví dụ, nhân viên đã đăng nhập SSO để đọc tài liệu. Khi họ yêu cầu cấp quyền quản trị, xuất dữ liệu nhạy cảm hoặc đổi phương thức MFA, ứng dụng có thể yêu cầu xác thực mạnh hơn hoặc xác thực lại đủ mới, dù phiên hiện tại chưa hết hạn.
+For example, an employee logged in via SSO to read documents. When they request administrative privileges, export sensitive data, or change MFA methods, the application may demand stronger or fresher authentication even if the current session has not expired.
 
-Step-up dựa trên nguyên tắc **phiên đăng nhập hợp lệ không tự động đủ tin cậy cho mọi thao tác trong toàn bộ thời gian phiên tồn tại**.
+Step-up rests on the principle that **a valid login session is not automatically trustworthy enough for every action across the entire session lifetime**.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, step-up hỗ trợ bảo vệ thao tác dùng danh tính đã được provision và xác thực. Nó **không thay thế** việc xác minh danh tính ban đầu, phê duyệt quyền, quản lý RBAC/ABAC, đồng bộ SCIM hay thu hồi quyền khi Mover/Leaver.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, step-up helps protect actions using already-provisioned and authenticated identities. It **does not replace** initial identity proofing, access approvals, RBAC/ABAC governance, SCIM sync, or privilege revocation on Mover/Leaver.
 
-### 1.1. Các khái niệm liên quan
+### 1.1. Related concepts
 
-| Khái niệm | Câu hỏi cần trả lời | Điểm khác biệt |
+| Concept | Question to Answer | Key Difference |
 | --- | --- | --- |
-| **Identity proofing** | Chủ thể được khai báo có đúng là người/thực thể trong hồ sơ? | Tạo cơ sở tin cậy về danh tính, không cấp quyền |
-| **Authentication** | Người dùng có kiểm soát authenticator đã đăng ký không? | Là một lần chứng minh danh tính trong ngữ cảnh xác thực |
-| **MFA** | Có kết hợp các yếu tố xác thực theo yêu cầu không? | Không mặc nhiên chống phishing hoặc đủ độ mới |
-| **Reauthentication** | Người dùng có thực hiện xác thực lại không? | Có thể dùng phương thức cũ, chưa nâng assurance |
-| **Step-up** | Với hành động này, mức bảo đảm và độ mới hiện tại đã đủ chưa? | Có thể đòi phương thức mạnh hơn hoặc một lần xác thực mới |
-| **Authorization** | Người dùng có được phép làm thao tác đó không? | Cần role, thuộc tính, resource, approval và policy |
-| **Transaction authorization** | Chủ thể có chấp thuận đúng nội dung giao dịch không? | Cần cơ chế ràng buộc kết quả với giao dịch cụ thể |
+| **Identity proofing** | Is the declared subject genuinely the person/entity on record? | Establishes identity trust basis; grants no access |
+| **Authentication** | Does the user control an enrolled authenticator? | A single proof of identity in an authentication context |
+| **MFA** | Are required authentication factors combined? | Not automatically phishing-resistant or sufficiently recent |
+| **Reauthentication** | Did the user re-authenticate? | May reuse the old method without elevating assurance |
+| **Step-up** | For this action, are current assurance and recency sufficient? | May demand a stronger method or a fresh authentication event |
+| **Authorization** | Is the user allowed to perform that operation? | Requires roles, attributes, resource, approvals, and policy |
+| **Transaction authorization** | Did the subject approve the exact transaction details? | Requires binding the outcome to the specific transaction |
 
-**Xác thực thành công không đồng nghĩa được cấp quyền.** Nhân viên không có entitlement quản trị thì vẫn phải bị từ chối ngay cả sau khi hoàn thành step-up.
+**Successful authentication does not mean permission is granted.** An employee lacking admin entitlements must still be denied even after completing step-up.
 
-**Xác thực lại không đồng nghĩa nâng mức bảo đảm.** Việc nhập lại mật khẩu có thể đáp ứng freshness trong một số trường hợp, nhưng không tự đạt yêu cầu MFA hay phishing-resistant authentication.
+**Reauthentication does not mean elevating assurance.** Re-entering a password may satisfy freshness in some cases, yet does not automatically satisfy MFA or phishing-resistant authentication.
 
-## 2. Vì sao đăng nhập SSO một lần chưa đủ?
+## 2. Why Single SSO Login is Insufficient
 
-Khi đăng nhập qua IdP, ứng dụng có thể nhận ID token hoặc assertion và thiết lập phiên cục bộ. Phiên đó có thể sống lâu hơn bối cảnh đã dùng để đánh giá rủi ro ban đầu:
+When logging in via an IdP, an app may receive an ID token or assertion and establish a local session. That session can outlive the context used for initial risk evaluation:
 
-- Người dùng chuyển từ xem tài liệu sang xóa dữ liệu hoặc đổi quyền production.
-- Thiết bị, mạng hoặc hành vi truy cập có tín hiệu bất thường.
-- Cookie/phiên bị đánh cắp và được dùng lại bởi kẻ tấn công.
-- Người dùng được bổ sung role đặc quyền theo workflow Mover.
-- Claim về department hoặc role trong phiên/ID token đã cũ.
-- Chính sách yêu cầu xác thực **gần thời điểm phê duyệt giao dịch**.
-- Người dùng vừa khôi phục MFA, nên quyền nhạy cảm cần thêm kiểm soát.
+- User shifts from viewing documents to deleting data or changing production permissions.
+- Device, network, or access behavior exhibits anomalies.
+- Session cookie was stolen and replayed by an attacker.
+- User received a privileged role via a Mover workflow.
+- Department or role claims inside the session/ID token became stale.
+- Policy demands authentication **close to transaction approval time**.
+- User just completed MFA recovery, so sensitive rights need extra control.
 
-**SSO giúp ứng dụng tin vào việc xác thực từ IdP, nhưng không phải giấy phép thực hiện mọi tác vụ.** Step-up kiểm tra điều kiện bảo đảm trước hành động; backend vẫn phải đánh giá authorization hiện hành.
+**SSO helps applications trust IdP authentication, yet is not a license to run every task.** Step-up checks assurance conditions before actions; the backend still must evaluate current authorization.
 
-### 2.1. Ba chiều thiết yếu
+### 2.1. Three essential dimensions
 
-1. **Assurance:** phương thức và quy trình xác thực đã dùng có đáp ứng yêu cầu của hành động không?
-2. **Freshness:** lần xác thực đạt mức yêu cầu có đủ gần thời điểm quyết định không?
-3. **Context/transaction binding:** chứng cứ có dành cho đúng chủ thể, phiên, ứng dụng, hành động, tài nguyên và tham số giao dịch không?
+1. **Assurance:** do the authentication method and flow used meet the action's requirement?
+2. **Freshness:** was the required-level authentication recent enough relative to the decision timestamp?
+3. **Context/transaction binding:** is the evidence scoped to the right subject, session, application, action, resource, and transaction parameters?
 
-Một chứng cứ rất mạnh nhưng cũ nhiều giờ có thể không đạt freshness. Một lần MFA mới nhưng không liên kết tới hành động có thể bị lợi dụng để xác nhận một thao tác khác.
+Very strong evidence from hours ago may fail freshness. A fresh MFA event unbound to the action can be abused to authorize a different operation.
 
-## 3. Khi nào nên yêu cầu step-up?
+## 3. When Should Step-Up Be Required?
 
-Tổ chức nên có **bảng chính sách rủi ro theo hành động**, thay vì yêu cầu step-up theo cảm tính hoặc chỉ ở giao diện.
+Organizations should maintain a **risk-based policy table by action**, rather than prompting step-up arbitrarily or only in the UI.
 
-| Hoạt động | Rủi ro chính | Yêu cầu minh họa |
+| Activity | Key Risk | Illustrative Requirement |
 | --- | --- | --- |
-| Đọc thông báo nội bộ | Thấp | Phiên hợp lệ, quyền cơ bản |
-| Xem bảng lương phòng ban | Cao | Quyền PayrollReader, xác thực đủ mức và còn mới |
-| Xuất dữ liệu khách hàng số lượng lớn | Cao | Quyền export, step-up, giới hạn phạm vi và audit |
-| Cấp role admin production | Rất cao | Phishing-resistant step-up, phê duyệt, SoD, quyền có thời hạn |
-| Xóa workload production | Rất cao | Step-up người vận hành, change approval, kiểm tra dependency |
-| Đổi passkey hoặc địa chỉ recovery | Cao | Reauthentication/step-up theo chính sách recovery |
-| Đổi người thụ hưởng khoản thanh toán | Rất cao | Step-up và ràng buộc rõ số tiền/đối tượng giao dịch |
-| Thao tác hỗ trợ thông thường | Thấp/trung bình | Yêu cầu tùy dữ liệu, vai trò và trạng thái phiên |
+| Read internal announcements | Low | Valid session, baseline permissions |
+| View department payroll | High | PayrollReader role, sufficient assurance level and recency |
+| Bulk export customer data | High | Export permission, step-up, scope limits, and auditing |
+| Grant production admin role | Very high | Phishing-resistant step-up, approval, SoD, time-bound access |
+| Delete production workload | Very high | Operator step-up, change approval, dependency checks |
+| Change passkey or recovery address | High | Reauthentication/step-up per recovery policy |
+| Change payment beneficiary | Very high | Step-up and explicit binding of amount/payee |
+| Routine support tasks | Low/medium | Requirements depend on data, role, and session state |
 
-Đây là **ma trận ví dụ**, không quy định một thời hạn hay phương thức chung. Yêu cầu thực tế phải theo mức tác động, dữ liệu, nền tảng, quy định áp dụng và năng lực IdP.
+This is an **example matrix**, not prescribing a universal timeout or method. Real requirements must reflect impact, data, platform, applicable regulations, and IdP capabilities.
 
-### 3.1. Trigger dựa trên rủi ro
+### 3.1. Risk-based triggers
 
-Một số tín hiệu hữu ích gồm phiên đã cũ, quyền đặc biệt mới được duyệt, thay đổi thiết bị, vị trí bất thường, tín hiệu chiếm tài khoản hoặc lượng dữ liệu xuất vượt ngưỡng.
+Useful signals include stale sessions, newly approved privileges, device changes, anomalous locations, account takeover indicators, or export volumes exceeding thresholds.
 
-Tuy nhiên IP, vị trí, device fingerprint và risk score có thể thiếu chính xác. Chúng nên được xem là **tín hiệu hỗ trợ chính sách**, không tự động chứng minh người dùng đáng tin hoặc đáng ngờ. Nếu tín hiệu thiếu, ứng dụng cần hành vi an toàn được định nghĩa trước và hỗ trợ người dùng hợp lệ.
+However, IP, location, device fingerprint, and risk scores can be imprecise. They should act as **policy-supporting signals**, neither automatically proving a user trustworthy nor malicious. When signals are missing, apps need predefined safe fallback behavior supporting legitimate users.
 
-## 4. Kiến trúc step-up và các ranh giới tin cậy
+## 4. Step-Up Architecture and Trust Boundaries
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant App as Ứng dụng / Backend
+    actor U as User
+    participant App as App / Backend
     participant PDP as Policy Engine
     participant IdP as IdP / Authentication Service
-    participant Res as Tài nguyên nhạy cảm
+    participant Res as Sensitive Resource
 
-    U->>App: Yêu cầu hành động nhạy cảm
-    App->>PDP: Kiểm tra quyền và yêu cầu assurance
-    PDP-->>App: Có quyền nhưng cần step-up
-    App-->>U: Phát challenge và mở luồng IdP
-    U->>IdP: Hoàn thành xác thực phù hợp
-    IdP-->>App: Trả kết quả có thể kiểm chứng
-    App->>App: Kiểm phiên, assurance, auth_time, challenge
-    App->>PDP: Đánh giá lại RBAC/ABAC và JML status
-    PDP-->>App: PERMIT hoặc DENY
-    App->>Res: Thực thi đúng hành động được bảo vệ
-    Res-->>App: Kết quả
-    App-->>U: Thành công hoặc từ chối
+    U->>App: Request sensitive action
+    App->>PDP: Check permissions and assurance requirements
+    PDP-->>App: Permitted but requires step-up
+    App-->>U: Issue challenge and start IdP flow
+    U->>IdP: Complete compliant authentication
+    IdP-->>App: Return verifiable result
+    App->>App: Verify session, assurance, auth_time, challenge
+    App->>PDP: Re-evaluate RBAC/ABAC and JML status
+    PDP-->>App: PERMIT or DENY
+    App->>Res: Execute exact protected action
+    Res-->>App: Result
+    App-->>U: Success or denial
 ~~~
 
-Thành phần chính:
+Key components:
 
-- **IdP:** xác thực người dùng, có thể hỗ trợ yêu cầu assurance/freshness và phát hành bằng chứng qua OIDC/SAML.
-- **Ứng dụng/backend:** xác định hành động nhạy cảm, phát challenge, kiểm chứng kết quả và thực thi bảo vệ tại server.
-- **Policy Decision Point (PDP):** tính quyền và điều kiện dựa trên RBAC/ABAC, danh tính, tài nguyên, trạng thái và rủi ro.
-- **Policy Enforcement Point (PEP):** chặn hành động khi thiếu bằng chứng, ở backend hoặc thành phần đáng tin trước tài nguyên.
-- **Identity registry/IGA:** duy trì danh tính, role, phê duyệt, quan hệ JML và lịch sử thay đổi.
-- **SCIM/API:** provision/deprovision account hoặc nhóm; không tự kiểm soát mọi phiên.
-- **Audit/SIEM:** truy vết ai yêu cầu, kết quả step-up, quyết định quyền và thực thi thực tế.
+- **IdP:** authenticates users, optionally supports assurance/freshness parameters, and issues evidence via OIDC/SAML.
+- **App/backend:** identifies sensitive actions, issues challenges, verifies results, and enforces server-side protection.
+- **Policy Decision Point (PDP):** evaluates permissions and conditions based on RBAC/ABAC, identity, resource, state, and risk.
+- **Policy Enforcement Point (PEP):** blocks actions lacking evidence, placed in the backend or trusted layer before the resource.
+- **Identity registry/IGA:** maintains identities, roles, approvals, JML relationships, and change history.
+- **SCIM/API:** provisions/deprovisions accounts or groups; does not itself control every session.
+- **Audit/SIEM:** traces who requested, step-up outcome, permission decisions, and actual execution.
 
-**Kiểm soát chỉ nằm ở frontend là không đủ.** Nếu nút trên trang web yêu cầu step-up nhưng endpoint API không kiểm tra, kẻ tấn công có thể gọi API trực tiếp để bỏ qua.
+**Frontend-only controls are insufficient.** If a web button prompts step-up yet the API endpoint skips verification, an attacker can call the API directly to bypass it.
 
-## 5. Mức bảo đảm và phương thức xác thực
+## 5. Assurance Levels and Authentication Methods
 
-**Authentication assurance** phản ánh mức độ tin cậy rằng người đang tương tác kiểm soát authenticator đã đăng ký. Các tổ chức có thể tham chiếu mức AAL từ các khung danh tính số, nhưng mức đạt được phụ thuộc **toàn bộ phương thức và quy trình triển khai**, không chỉ tên sản phẩm.
+**Authentication assurance** reflects confidence that the interacting party controls an enrolled authenticator. Organizations may reference AAL levels from digital identity frameworks, yet achieved levels depend on **the complete method and deployment process**, not merely product names.
 
-| Phương thức | Giá trị | Giới hạn cần hiểu |
+| Method | Value | Limits to Understand |
 | --- | --- | --- |
-| **Passkey/WebAuthn** | Khóa công khai có ràng buộc với relying party và origin | Phải xác minh chữ ký, challenge, UV, origin; loại passkey và chính sách thiết bị có thể khác |
-| **Khóa bảo mật FIDO2** | Có thể hỗ trợ phishing resistance và xác minh người dùng | Mức assurance còn phụ thuộc credential và cấu hình thực tế |
-| **Push MFA** | Có yếu tố trên thiết bị được đăng ký | MFA fatigue/social engineering; number matching không tự làm nó phishing-resistant |
-| **TOTP** | Mã thay đổi theo thời gian | Có thể bị phishing chuyển tiếp thời gian thực |
-| **SMS/voice OTP** | Dễ tiếp cận trong một số bối cảnh | SIM swap, phishing và rủi ro mạng viễn thông |
-| **Nhập lại mật khẩu** | Có thể chứng minh lại bí mật đã biết | Không tự đạt MFA hay mức bảo đảm cao hơn |
-| **Chứng chỉ/smart card** | Phù hợp một số môi trường doanh nghiệp | Cần quản trị khóa, chủ thể, cấp phát và thu hồi |
+| **Passkey/WebAuthn** | Public key bound to relying party and origin | Must check signature, challenge, UV, origin; passkey types and device policies vary |
+| **FIDO2 security key** | Can support phishing resistance and user verification | Assurance also depends on credential and actual config |
+| **Push MFA** | Factor on an enrolled device | MFA fatigue/social engineering; number matching does not automatically make it phishing-resistant |
+| **TOTP** | Time-varying code | Can be phished and relayed in real time |
+| **SMS/voice OTP** | Accessible in some contexts | SIM swap, phishing, and telecom network risks |
+| **Re-entering password** | Re-proves a known secret | Does not by itself achieve MFA or higher assurance |
+| **Certificate/smart card** | Fits some enterprise environments | Requires key, subject, issuance, and revocation governance |
 
-Không nên kết luận **mọi MFA đều chống phishing** hoặc **mọi passkey đều đáp ứng mức assurance cao nhất**. Yêu cầu cho quyền nhạy cảm nên mô tả các thuộc tính kiểm chứng được.
+Never conclude **all MFA is phishing-resistant** or **every passkey meets the highest assurance level**. Requirements for sensitive access should state verifiable properties.
 
 ### 5.1. Freshness
 
-Thời hạn xác thực gần nhất phải được policy quyết định. Ví dụ tổ chức có thể yêu cầu xác thực đủ mức trong vài phút gần nhất trước khi cấp role đặc quyền, nhưng có thể chấp nhận thời gian dài hơn cho thao tác thông thường.
+Maximum authentication age must be set by policy. For instance, an organization may require qualifying authentication within the last few minutes before granting privileged roles, while allowing longer windows for routine actions.
 
-Không nên dùng một cờ toàn cục cho biết “đã MFA trước đây” mà thiếu **timestamp và phạm vi**. Freshness phải dựa trên thông tin từ hệ thống đáng tin, không nhận thời gian do trình duyệt tự khai.
+Never use a global "MFA done previously" flag lacking **timestamp and scope**. Freshness must derive from trusted system records, never browser-reported timestamps.
 
-## 6. Luồng xử lý step-up từ đầu đến cuối
+## 6. End-to-End Step-Up Processing Flow
 
-### Bước 1 – Kiểm tra quyền nền tảng
+### Step 1 – Check baseline permissions
 
-Backend tải danh tính và trạng thái hiện hành, xác định quyền cơ bản. Nếu người dùng không có quyền yêu cầu thao tác, cần từ chối thay vì cung cấp một luồng step-up có khả năng cấp quyền vượt chính sách.
+The backend loads the identity and current status to determine baseline permissions. If the user lacks authority to request the operation, deny rather than offering a step-up flow that might grant unauthorized access.
 
-### Bước 2 – Tính yêu cầu bảo đảm
+### Step 2 – Compute assurance requirements
 
-Policy đánh giá role, tài nguyên, action, mức nhạy cảm, tình trạng phiên và rủi ro. Kết quả có thể là **PERMIT**, **DENY** hoặc **STEP_UP_REQUIRED**.
+Policy evaluates role, resource, action, sensitivity, session state, and risk. Outcomes may be **PERMIT**, **DENY**, or **STEP_UP_REQUIRED**.
 
-### Bước 3 – Tạo challenge an toàn
+### Step 3 – Create a secure challenge
 
-Nếu cần step-up, backend tạo challenge có entropy đủ, thời hạn ngắn và ràng buộc với identity, session, action/resource và tham số quan trọng. Với giao dịch giá trị cao, nên thiết kế **transaction-level challenge** thay vì nâng cả phiên thành “admin mãi mãi”.
+If step-up is needed, the backend generates a challenge with sufficient entropy, short TTL, bound to identity, session, action/resource, and critical parameters. For high-value transactions, design **transaction-level challenges** instead of elevating an entire session to "admin forever."
 
-### Bước 4 – Người dùng xác thực
+### Step 4 – User authenticates
 
-IdP thực hiện phương thức đáp ứng chính sách; ứng dụng dùng giao thức tích hợp phù hợp. Một số IdP yêu cầu cấu hình step-up riêng, không mặc định hỗ trợ tất cả các mức assurance.
+The IdP executes a policy-compliant method; the app uses the appropriate integration protocol. Some IdPs require dedicated step-up configurations and do not support all assurance levels out of the box.
 
-### Bước 5 – Backend kiểm chứng
+### Step 5 – Backend verification
 
-Xác minh bằng chứng giao thức, mức bảo đảm đạt được, thời điểm xác thực, identity, session và challenge. Nếu IdP không trả đủ thông tin hoặc assurance không đạt, không được đánh dấu thành công.
+Verify protocol evidence, achieved assurance level, authentication time, identity, session, and challenge. If the IdP omits required details or fails assurance, never mark step-up successful.
 
-### Bước 6 – Kiểm tra lại authorization
+### Step 6 – Re-check authorization
 
-Giữa lúc tạo challenge và kết quả quay về, HRIS/IGA có thể cập nhật Mover hoặc Leaver; quyền, phiên hoặc policy có thể thay đổi. Backend phải kiểm tra **điều kiện hiện hành ngay trước thực thi**.
+Between issuing a challenge and receiving the result, HRIS/IGA may emit Mover or Leaver updates; permissions, sessions, or policies may shift. The backend must check **current conditions right before execution**.
 
-### Bước 7 – Thực hiện và ghi audit
+### Step 7 – Execute and audit
 
-Thao tác được thực thi theo đúng tham số, chống replay và idempotency. Ghi riêng **step-up result**, **authorization result** và **business execution result**.
+Execute the operation strictly per bound parameters, preventing replays and ensuring idempotency. Log **step-up result**, **authorization result**, and **business execution result** separately.
 
-### 6.1. Mô hình trạng thái minh họa
+### 6.1. Illustrative state machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> DENIED: Không có quyền yêu cầu
-    REQUESTED --> EVALUATING: Có quyền cơ bản
-    EVALUATING --> AUTHORIZED: Đủ assurance và freshness
-    EVALUATING --> CHALLENGE: Thiếu điều kiện xác thực
-    CHALLENGE --> EXPIRED: Quá hạn
-    CHALLENGE --> FAILED: Không xác thực thành công
-    CHALLENGE --> VERIFIED: IdP trả bằng chứng hợp lệ
-    VERIFIED --> RECHECKING: Kiểm quyền, trạng thái và giao dịch
-    RECHECKING --> DENIED: Điều kiện đã đổi
-    RECHECKING --> AUTHORIZED: Vẫn đủ điều kiện
-    AUTHORIZED --> EXECUTED: Thực thi chống lặp
+    REQUESTED --> DENIED: No baseline permission
+    REQUESTED --> EVALUATING: Has baseline permission
+    EVALUATING --> AUTHORIZED: Meets assurance & freshness
+    EVALUATING --> CHALLENGE: Lacks auth conditions
+    CHALLENGE --> EXPIRED: Timed out
+    CHALLENGE --> FAILED: Auth unsuccessful
+    CHALLENGE --> VERIFIED: IdP returns valid proof
+    VERIFIED --> RECHECKING: Re-check perms, status, & transaction
+    RECHECKING --> DENIED: Conditions changed
+    RECHECKING --> AUTHORIZED: Still eligible
+    AUTHORIZED --> EXECUTED: Idempotent execution
     EXECUTED --> [*]
     EXPIRED --> [*]
     FAILED --> [*]
     DENIED --> [*]
 ~~~
 
-## 7. Step-up trong OIDC
+## 7. Step-Up in OIDC
 
-**OpenID Connect (OIDC)** cho phép relying party nhận kết quả xác thực từ OpenID Provider (IdP). Một số tín hiệu có thể dùng để yêu cầu hoặc xác minh mức bảo đảm và độ mới.
+**OpenID Connect (OIDC)** enables relying parties to receive authentication outcomes from an OpenID Provider (IdP). Several signals can request or verify assurance and recency.
 
-| Tín hiệu OIDC | Vai trò | Điều cần tránh |
+| OIDC Signal | Role | Pitfalls to Avoid |
 | --- | --- | --- |
-| **acr** | Authentication Context Class Reference do IdP khẳng định | Không suy ra mức từ tên chuỗi tùy ý; cần contract/mapping của IdP |
-| **amr** | Authentication Methods References mô tả phương thức | Một nhãn MFA không tự chứng minh phishing resistance |
-| **auth_time** | Thời điểm người dùng đã xác thực | Phải có, đáng tin và đủ mới theo policy |
-| **acr_values** | Giá trị ACR ứng dụng yêu cầu | Tham số yêu cầu không phải bằng chứng kết quả thực tế |
-| **max_age** | Giới hạn tuổi xác thực chấp nhận được | Không tự đảm bảo dùng phương thức mạnh hơn |
-| **prompt=login** | Yêu cầu IdP xác thực lại | Reauthentication chưa chắc là step-up đủ assurance |
-| **state, nonce, PKCE** | Bảo vệ liên kết yêu cầu–đáp ứng theo luồng | Không bỏ qua kiểm tra dù step-up thành công |
+| **acr** | Authentication Context Class Reference asserted by IdP | Never infer levels from arbitrary string names; need IdP contract/mapping |
+| **amr** | Authentication Methods References describing methods | An MFA label alone does not prove phishing resistance |
+| **auth_time** | Timestamp when user authenticated | Must be present, trusted, and fresh per policy |
+| **acr_values** | ACR values requested by application | Request parameter is not proof of actual outcome |
+| **max_age** | Maximum acceptable authentication age | Does not guarantee a stronger method was used |
+| **prompt=login** | Prompts IdP to re-authenticate | Reauthentication is not guaranteed to meet higher assurance |
+| **state, nonce, PKCE** | Protects request–response binding across flow | Never skip checks even when step-up succeeds |
 
-### 7.1. Ví dụ yêu cầu step-up
+### 7.1. Example step-up request
 
 ~~~text
 GET /authorize?
@@ -223,22 +223,22 @@ GET /authorize?
   &acr_values=urn%3Aexample%3Aassurance%3Aphishing-resistant
 ~~~
 
-Đây là **URL minh họa**, không thể gửi trực tiếp. Giá trị ACR ví dụ không phải giá trị chuẩn áp dụng mọi IdP. OIDC **max_age=0** có thể được dùng để yêu cầu xác thực mới, nhưng nó không tự đảm bảo MFA/phishing resistance; ứng dụng vẫn phải kiểm tra kết quả trả về.
+This is an **illustrative URL**, not directly runnable. Example ACR values are not universal defaults across all IdPs. OIDC **max_age=0** can request fresh authentication, yet does not itself guarantee MFA/phishing resistance; the application still must validate returned outcomes.
 
-### 7.2. Xác minh kết quả từ IdP
+### 7.2. Verifying IdP results
 
-Backend cần thực hiện các bước xác minh OIDC tương ứng với luồng được dùng: kiểm tra **issuer, audience, chữ ký hoặc cách kiểm chứng hợp lệ, hạn token, nonce/state và việc đổi authorization code**. Sau đó:
+The backend must execute OIDC checks matching the flow: validate **issuer, audience, signature or valid verification method, token expiry, nonce/state, and authorization code exchange**. Then:
 
-1. Liên kết đúng subject bằng **issuer + subject identifier**, không dùng email đơn độc làm khóa.
-2. Xác minh **auth_time** và độ mới theo ngưỡng policy.
-3. Xác minh **acr/amr** khi liên quan, dựa vào ý nghĩa đã thống nhất với IdP.
-4. Nếu thông tin thiếu, không đạt hoặc không đáng tin, không cho qua step-up.
-5. Gắn kết quả với challenge và phiên do backend quản lý.
-6. Đánh giá lại quyền, trạng thái danh tính và nội dung giao dịch trước khi thực thi.
+1. Bind the right subject via **issuer + subject identifier**, never email alone.
+2. Verify **auth_time** and recency against policy thresholds.
+3. Verify **acr/amr** where relevant, based on meanings agreed with the IdP.
+4. If details are missing, non-compliant, or untrusted, refuse step-up.
+5. Bind outcome to the backend-managed challenge and session.
+6. Re-evaluate permissions, identity status, and transaction content before execution.
 
-**ID token dùng cho xác thực ở relying party, không phải mặc nhiên là access token để gọi API.** Nếu API cần bằng chứng step-up, phải dùng ngữ cảnh phiên đáng tin ở server hoặc token/cơ chế có audience và claim phù hợp, thay vì tin cờ từ frontend.
+**ID tokens authenticate to relying parties, and are not default access tokens for APIs.** If an API needs step-up proof, use trusted server-side session context or tokens/mechanisms with proper audience and claims rather than trusting frontend flags.
 
-### 7.3. Ví dụ kết quả minh họa
+### 7.3. Illustrative outcome example
 
 ~~~json
 {
@@ -251,13 +251,13 @@ Backend cần thực hiện các bước xác minh OIDC tương ứng với lu�
 }
 ~~~
 
-Dữ liệu này chỉ minh họa cấu trúc claim; **không khẳng định một sản phẩm IdP cụ thể đáp ứng mức AAL**. Kết quả phải được kiểm tra với chính sách, định nghĩa ACR/AMR của nguồn phát và giao thức xác minh đầy đủ.
+This illustrates claim structure only; **it does not assert any specific IdP meets an AAL level**. Outcomes must be validated against policy, the issuer's ACR/AMR definitions, and full protocol verification.
 
-## 8. Step-up trong SAML
+## 8. Step-Up in SAML
 
-Với **SAML 2.0**, Service Provider có thể dùng **RequestedAuthnContext** để yêu cầu ngữ cảnh xác thực và **ForceAuthn** để yêu cầu IdP xác thực mới theo khả năng hỗ trợ.
+In **SAML 2.0**, Service Providers can use **RequestedAuthnContext** to request an authentication context and **ForceAuthn** to ask the IdP for fresh authentication where supported.
 
-Một ví dụ XML rút gọn nhằm minh họa ý tưởng:
+An abbreviated XML snippet illustrating the concept:
 
 ~~~xml
 <samlp:AuthnRequest
@@ -275,58 +275,58 @@ Một ví dụ XML rút gọn nhằm minh họa ý tưởng:
 </samlp:AuthnRequest>
 ~~~
 
-XML trên **không phải AuthnRequest đầy đủ**. Khi tích hợp, ứng dụng phải xác minh chữ ký, issuer, audience, recipient, InResponseTo, Conditions, SubjectConfirmation và thời hạn theo profile áp dụng.
+The XML above **is not a complete AuthnRequest**. During integration, apps must validate signatures, issuer, audience, recipient, InResponseTo, Conditions, SubjectConfirmation, and validity windows per applicable profile.
 
-**ForceAuthn chỉ liên quan tới yêu cầu xác thực lại, không tự chứng minh phương thức mạnh hơn.** SP phải đọc AuthnContext trả về, kiểm tra mapping policy và ràng buộc với yêu cầu thực tế. Nếu IdP không hỗ trợ yêu cầu step-up phù hợp, không bỏ qua kiểm soát bảo mật chỉ vì luồng federation vẫn đăng nhập thành công.
+**ForceAuthn only requests reauthentication; it does not prove a stronger method.** The SP must read the returned AuthnContext, check policy mappings, and bind to real requirements. If an IdP cannot support the needed step-up, never bypass security controls merely because federation login succeeded.
 
-## 9. WebAuthn/passkey trong step-up
+## 9. WebAuthn/Passkeys in Step-Up
 
-**WebAuthn** sử dụng xác thực khóa công khai ràng buộc với **origin và relying party**, có khả năng chống nhiều dạng phishing khi triển khai đúng. Authenticator tạo assertion ký trên challenge từ RP, thay vì gửi secret có thể tái sử dụng.
+**WebAuthn** uses public-key authentication bound to **origin and relying party**, resisting many phishing forms when implemented correctly. The authenticator generates a signed assertion over an RP challenge instead of transmitting reusable secrets.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant RP as RP Backend
     participant A as Authenticator
 
-    U->>RP: Thực hiện hành động nhạy cảm
-    RP->>RP: Sinh challenge riêng có TTL
+    U->>RP: Perform sensitive action
+    RP->>RP: Generate dedicated challenge with TTL
     RP-->>B: WebAuthn request options
-    B->>A: Yêu cầu xác thực cho đúng RP
+    B->>A: Request auth for exact RP
     A->>U: User presence / user verification
-    U-->>A: Xác nhận
-    A-->>B: Assertion đã ký
-    B->>RP: Trả assertion
-    RP->>RP: Kiểm signature, challenge, origin, RP ID, flags
-    RP->>RP: Kiểm lại action, entitlement và phiên
-    RP-->>U: Thực thi hoặc từ chối
+    U-->>A: Confirm
+    A-->>B: Signed assertion
+    B->>RP: Return assertion
+    RP->>RP: Verify signature, challenge, origin, RP ID, flags
+    RP->>RP: Re-check action, entitlement, and session
+    RP-->>U: Execute or deny
 ~~~
 
-### 9.1. Kiểm tra bắt buộc ở backend
+### 9.1. Mandatory backend checks
 
-- Challenge đúng với challenge đã phát và chưa hết hạn/sử dụng lại.
-- Origin và RP ID đúng; kiểm tra rpIdHash.
-- Chữ ký hợp lệ với public key của credential đã đăng ký.
-- Credential thuộc đúng identity/account và chưa bị thu hồi.
-- Các flags **User Presence (UP)** và **User Verification (UV)** đáp ứng policy.
-- Điều kiện về loại authenticator, backup/sync, thiết bị hoặc attestation theo mức rủi ro nếu có yêu cầu hợp lệ.
-- Kết quả thuộc đúng phiên và tác vụ được bảo vệ.
+- Challenge matches issued challenge and is neither expired nor reused.
+- Origin and RP ID match; verify rpIdHash.
+- Signature is valid against the enrolled credential's public key.
+- Credential belongs to the right identity/account and has not been revoked.
+- **User Presence (UP)** and **User Verification (UV)** flags satisfy policy.
+- Requirements on authenticator type, backup/sync, device, or attestation per risk if validly required.
+- Outcome matches the protected session and task.
 
-**UV không tự chứng minh mọi yêu cầu assurance cao nhất đã đáp ứng.** Cần xét thêm vòng đời credential, phương pháp binding và chính sách hệ thống.
+**UV alone does not prove every highest-assurance requirement is met.** Also evaluate credential lifecycle, binding method, and system policies.
 
-### 9.2. Phishing resistance không tự là phê duyệt giao dịch
+### 9.2. Phishing resistance is not transaction approval
 
-WebAuthn ràng buộc xác thực với RP/origin. Nhưng một assertion xác thực thông thường **không tự chứng minh người dùng đã đọc và chấp thuận đúng số tiền, người thụ hưởng hoặc role cần cấp**.
+WebAuthn binds authentication to RP/origin. Yet a standard authentication assertion **does not automatically prove the user read and approved the exact amount, beneficiary, or role being granted**.
 
-Nếu cần transaction authorization, ứng dụng phải bảo vệ nội dung giao dịch, cho người dùng thấy thông tin quan trọng qua cơ chế đáng tin và ràng buộc kết quả step-up ở server với **hành động thực sự được thực thi**.
+Where transaction authorization is needed, apps must protect transaction content, present critical info to the user through a trustworthy channel, and bind the server-side step-up outcome to **the exact action executed**.
 
-## 10. Kết hợp RBAC/ABAC và step-up
+## 10. Combining RBAC/ABAC and Step-Up
 
-**RBAC** quy định role nào mang quyền gì; **ABAC** áp điều kiện theo chủ thể, tài nguyên, hành động và ngữ cảnh. Step-up là một điều kiện bổ sung, không biến quyền không hợp lệ thành hợp lệ.
+**RBAC** defines which roles carry which permissions; **ABAC** evaluates conditions on subject, resource, action, and context. Step-up is an additional condition, never turning unauthorized rights into valid ones.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ~~~text
 PERMIT sensitive_report.export IF
@@ -340,21 +340,21 @@ PERMIT sensitive_report.export IF
 ELSE DENY
 ~~~
 
-Mã giả không phải cú pháp của policy engine cụ thể. Mức assurance phải được **ánh xạ theo thứ bậc và tiêu chí rõ ràng**, không so sánh các chuỗi ACR tùy ý.
+Pseudocode does not match any specific policy engine syntax. Assurance levels must be **mapped with clear ordering and criteria**, rather than comparing arbitrary ACR strings.
 
-### 10.1. Sau step-up vẫn cần kiểm tra lại quyền
+### 10.1. Permissions still must be re-checked after step-up
 
-Người dùng có thể bắt đầu step-up lúc còn role FinanceReader, nhưng trong khi chờ, HRIS gửi Mover hoặc Leaver khiến role bị thu hồi. Backend phải kiểm tra **trạng thái và quyền hiện hành** ngay trước khi thực thi.
+A user might begin step-up while holding FinanceReader, yet during the flow the HRIS emits a Mover or Leaver revoking the role. The backend must check **current status and permissions** right before execution.
 
-Không dùng token có role cũ làm bằng chứng quyền đã tồn tại vĩnh viễn. Có thể cần phiên mới, token mới hoặc kiểm tra chính sách trực tiếp theo kiến trúc và mức rủi ro.
+Never treat a token containing an old role as permanent proof of access. A fresh session, fresh token, or direct policy lookup may be needed depending on architecture and risk.
 
-## 11. Session-level và transaction-level step-up
+## 11. Session-Level vs. Transaction-Level Step-Up
 
-**Session-level:** phiên được đánh dấu đã đáp ứng mức xác thực trong một khoảng ngắn, với phạm vi ứng dụng/chức năng đã định. Hữu ích khi người dùng thực hiện nhiều thao tác liên quan; cần TTL, giới hạn phạm vi và cơ chế hạ mức.
+**Session-level:** the session is marked as meeting an assurance tier for a brief period within a defined app/feature scope. Useful when a user performs related operations; needs TTL, narrow scope, and downgrade capability.
 
-**Transaction-level:** một challenge chỉ hợp lệ cho một yêu cầu cụ thể, ví dụ cấp role Admin cho đúng tài khoản/đúng dự án. Phù hợp khi nguy cơ đánh tráo tham số cao.
+**Transaction-level:** one challenge is valid solely for one specific request, such as granting Admin role to a specific account/project. Suited when parameter-tampering risk is high.
 
-### 11.1. Ví dụ challenge do server giữ
+### 11.1. Example server-held challenge
 
 ~~~json
 {
@@ -374,27 +374,27 @@ Không dùng token có role cũ làm bằng chứng quyền đã tồn tại vĩ
 }
 ~~~
 
-Đây là **JSON minh họa**, không phải schema chuẩn. Digest phải được tính từ nội dung canonical do backend tin cậy, không chấp nhận một chuỗi tùy ý từ frontend làm bằng chứng toàn vẹn.
+This is **illustrative JSON**, not a standard schema. Digests must be computed from canonical content trusted by the backend; never accept an arbitrary frontend-supplied string as integrity proof.
 
-### 11.2. Chống replay và đánh tráo tham số
+### 11.2. Preventing replay and parameter swapping
 
-1. Sinh challenge ngẫu nhiên ở server.
-2. Gắn với subject, session, action, target identity, role, resource và tham số quan trọng.
-3. Đặt thời hạn ngắn và trạng thái dùng một lần.
-4. Kiểm tra kết quả IdP/authenticator thuộc đúng challenge.
-5. Khi client đổi tham số sau step-up, yêu cầu quyết định/challenge mới.
-6. **Consume atomically** để không cho hai request đồng thời dùng cùng một challenge.
-7. Kiểm tra authorization hiện hành ngay trước commit.
-8. Ghi audit và không tái sử dụng chứng cứ cho hành động khác.
+1. Generate random server-side challenges.
+2. Bind to subject, session, action, target identity, role, resource, and critical parameters.
+3. Enforce short lifetimes and single-use state.
+4. Verify IdP/authenticator results belong to the exact challenge.
+5. If client changes parameters post-step-up, require a fresh decision/challenge.
+6. **Consume atomically** so concurrent requests cannot reuse one challenge.
+7. Re-check current authorization right before commit.
+8. Log audit and never reuse evidence for another action.
 
-Đặc biệt khi cấp quyền, xác thực cho thao tác cấp role Reader **không được** áp cho lệnh cấp Admin chỉ vì cùng một người yêu cầu.
+In particular, when granting permissions, authentication for granting a Reader role **must never** apply to granting Admin simply because the same person requested it.
 
-## 12. Mã giả cho backend Java
+## 12. Pseudocode for a Java Backend
 
-Ví dụ dưới đây chỉ trình bày các bước logic, **không phải code chạy trực tiếp** và không thay thế API thật của Java/Spring Security hay IdP.
+The snippet below illustrates logical steps only, **is not runnable code**, and does not replace real Java/Spring Security or IdP APIs.
 
 ~~~java
-// PSEUDOCODE - không dùng nguyên xi làm triển khai sản xuất.
+// PSEUDOCODE - do not use verbatim as a production implementation.
 Decision authorizeSensitiveAction(
         Actor actor,
         SessionContext session,
@@ -435,7 +435,7 @@ Decision authorizeSensitiveAction(
         return Decision.deny("STEP_UP_CONTEXT_MISMATCH");
     }
 
-    // Mover/Leaver/policy có thể thay đổi khi xác thực đang diễn ra.
+    // Mover/Leaver/policy may change while authentication is in flight.
     Identity latest = identityService.loadCurrent(actor.identityId());
     if (!latest.isActive() ||
             !policy.mayExecute(actor, action, latest)) {
@@ -451,9 +451,9 @@ Decision authorizeSensitiveAction(
 }
 ~~~
 
-Ví dụ đơn giản hóa transaction boundary, session store và concurrency. Trong triển khai thật, cần bảo đảm việc tiêu thụ challenge và thực hiện giao dịch không tạo lỗ hổng race condition. Nếu action thất bại sau khi challenge đã được dùng, việc retry phải có **chính sách và idempotency** riêng.
+This example simplifies transaction boundaries, session stores, and concurrency. Real deployments must ensure challenge consumption and transaction execution do not open race conditions. If an action fails after consuming the challenge, retries require explicit **policy and idempotency**.
 
-Một ví dụ **không an toàn**:
+An **unsafe** example:
 
 ~~~text
 if (request.header("X-MFA-Completed") == "true") {
@@ -461,131 +461,131 @@ if (request.header("X-MFA-Completed") == "true") {
 }
 ~~~
 
-Header tự khai của client không phải bằng chứng xác thực. Backend phải kiểm tra tín hiệu từ nguồn đáng tin và policy đã cấu hình.
+Client-asserted headers are not authentication evidence. Backends must check signals from trusted sources and configured policies.
 
-## 13. Step-up trong Joiner–Mover–Leaver
+## 13. Step-Up in Joiner–Mover–Leaver
 
-### 13.1. Joiner: xác lập đúng danh tính và authenticator
+### 13.1. Joiner: establishing the right identity and authenticator
 
-Joiner bắt đầu từ nguồn HRIS/hợp đồng và identity proofing. IdP đăng ký phương thức xác thực vào đúng danh tính; SCIM/API có thể tạo tài khoản ứng dụng, RBAC/ABAC cấp quyền theo nhiệm vụ. Step-up có thể cần khi nhân viên mới thực hiện **tác vụ nhạy cảm đầu tiên** hoặc quản lý yếu tố xác thực.
+Joiner starts from HRIS/contract sources and identity proofing. The IdP binds authenticators to the right identity; SCIM/APIs can create app accounts, and RBAC/ABAC grants duties per role. Step-up may be required when a new hire performs **initial sensitive tasks** or manages authentication factors.
 
-Xác minh danh tính ban đầu và liên kết authenticator phải đúng chủ thể. **Hoàn thành MFA không sửa được account link sai**, và không được dùng step-up để bỏ qua role approval.
+Initial identity verification and authenticator binding must match the right subject. **Completing MFA cannot fix a wrong account link**, and step-up must never bypass role approvals.
 
-### 13.2. Mover: quyền mới có thể đòi assurance cao hơn
+### 13.2. Mover: new privileges may require higher assurance
 
-Nhân viên chuyển từ Development sang Production Operations:
+An employee transfers from Development to Production Operations:
 
-- IAM tính lại role, gỡ quyền cũ và đánh giá xung đột SoD.
-- Chủ sở hữu tài nguyên phê duyệt quyền quản trị có thời hạn.
-- Ứng dụng có thể yêu cầu step-up chống phishing khi kích hoạt quyền.
-- Bộ điều phối xử lý claim/phiên/token chứa quyền cũ theo khả năng hệ thống.
-- Reconciliation xác minh các quyền đã cấp và thu hồi đúng.
+- IAM recalculates roles, removes old access, and checks SoD conflicts.
+- Resource owners approve time-bound administrative access.
+- Applications may require phishing-resistant step-up when activating privileges.
+- Orchestration handles sessions/tokens/claims holding stale rights per system capabilities.
+- Reconciliation verifies granted and revoked permissions accurately.
 
-**Step-up không thay thế việc gỡ quyền cũ sau Mover.**
+**Step-up does not replace removing old privileges post-Mover.**
 
-### 13.3. Leaver: phải thu hồi, không phải yêu cầu xác thực thêm
+### 13.3. Leaver: must revoke, not prompt for extra authentication
 
-Khi người dùng đã nghỉ việc:
+When a user has left:
 
-- HRIS/nguồn hợp đồng phát sự kiện Leaver có effectiveAt.
-- IdP và ứng dụng vô hiệu hóa account, gỡ quyền, thu hồi session/token theo phạm vi hỗ trợ.
-- Backend kiểm tra trạng thái danh tính ngay cả khi đang có kết quả step-up hợp lệ.
-- Một phiên cũ hoặc một authenticator vẫn dùng được không biến người đó thành người còn quyền.
+- HRIS/contract sources emit a Leaver event with effectiveAt.
+- IdP and apps disable accounts, remove permissions, and revoke sessions/tokens within supported scope.
+- Backends check identity status even when a valid step-up result is presented.
+- A lingering old session or still-usable authenticator does not make that person authorized.
 
-**Sai lầm:** Leaver còn phiên SaaS; ứng dụng yêu cầu MFA rồi cho thao tác dữ liệu vì MFA thành công. Việc người đó không còn quyền phải được ưu tiên trước mức assurance.
+**Mistake:** Leaver retains a SaaS session; app prompts MFA and then allows data actions because MFA passed. Their lack of eligibility must take precedence over assurance level.
 
-### 13.4. Reconciliation vẫn cần thiết
+### 13.4. Reconciliation remains necessary
 
-IdP cập nhật group không mặc nhiên gỡ mọi quyền ở SaaS, nhất là token, local account hoặc role ngoài SCIM. Reconciliation đọc lại desired/observed entitlements sau JML. Step-up chỉ là hàng rào bổ sung khi **quyền vốn đã hợp lệ**.
+IdP group updates do not automatically strip every SaaS entitlement, especially tokens, local accounts, or non-SCIM roles. Reconciliation reads back desired/observed entitlements after JML. Step-up is merely an additional barrier when **access is already legitimately held**.
 
-## 14. Service account và API không tương tác
+## 14. Service Accounts and Non-Interactive APIs
 
-Không phải mọi principal là con người. **Workload identity, service account, bot, CI/CD pipeline** không thể tự xác nhận push MFA hoặc nhập OTP của nhân viên một cách hợp lệ.
+Not every principal is human. **Workload identities, service accounts, bots, CI/CD pipelines** cannot validly tap push MFA or type human OTPs.
 
-Các kiểm soát phù hợp hơn cho non-human identity:
+Better controls for non-human identities:
 
-- Managed identity hoặc workload federation, credential ngắn hạn theo môi trường đáng tin.
-- mTLS, token ràng buộc người gửi hoặc proof-of-possession khi hệ thống hỗ trợ.
-- Scope và audience hẹp, tenant và resource cụ thể.
-- Just-In-Time privilege và approval có kiểm soát nếu workload cần quyền nhạy cảm.
-- Quản lý secret, rotation, revoke và theo dõi sử dụng.
-- Chủ sở hữu, ngày/điều kiện kết thúc và quy trình chuyển owner khi người vận hành Mover/Leaver.
+- Managed identities or workload federation with short-lived credentials in trusted environments.
+- mTLS, sender-constrained tokens, or proof-of-possession where supported.
+- Narrow scopes and audiences, specific tenants and resources.
+- Just-In-Time privileges and controlled approvals if a workload needs sensitive access.
+- Secret management, rotation, revocation, and usage monitoring.
+- Owner, end dates/conditions, and ownership transfer when operators go through Mover/Leaver.
 
-Nếu một người phê duyệt việc deploy production, chính **người phê duyệt** có thể bị yêu cầu step-up; workload sau đó dùng credential riêng có scope/hạn ngắn. Không nhúng OTP cá nhân vào pipeline hay để service principal giả làm session admin của người vận hành.
+If a human approves a production deploy, that **human approver** may face step-up; the workload then uses its own short-lived, narrowly scoped credentials. Never embed personal OTPs in pipelines or let service principals impersonate an operator's admin session.
 
-## 15. Những rủi ro thường gặp
+## 15. Common Risks
 
-| Rủi ro | Cơ chế | Biện pháp |
+| Risk | Mechanism | Mitigation |
 | --- | --- | --- |
-| **Frontend-only step-up** | API phụ không kiểm tra MFA | PEP tại backend/domain service và test bypass |
-| **Chỉ tin cờ MFA từ client** | Header hoặc local state bị giả mạo | Kiểm chứng IdP/assertion/server session |
-| **Coi mọi OTP là phishing-resistant** | Mã bị chuyển tiếp theo thời gian thực | Chọn authenticator đúng mức rủi ro |
-| **MFA fatigue** | Người dùng duyệt push ngoài ý muốn | Phương thức mạnh hơn, rate limit, phát hiện bất thường |
-| **Dùng lại kết quả vô hạn** | Một lần step-up cho mọi hành động | TTL, scope hẹp, single-use khi phù hợp |
-| **Đánh tráo tham số** | Challenge cho Reader bị dùng cấp Admin | Transaction binding và recheck |
-| **Không xét auth_time** | Assurance mạnh nhưng quá cũ | Freshness policy rõ |
-| **Sai issuer/audience/subject** | Dùng chứng cứ của ứng dụng/người khác | Kiểm giao thức và liên kết identity |
-| **Role đã bị thu hồi** | Mover/Leaver trong lúc challenge | Revalidate authorization trước commit |
-| **Recovery yếu** | Kẻ tấn công thay MFA rồi step-up | Recovery proofing, thông báo, delay theo policy |
-| **Token/phiên bị đánh cắp** | Lạm dụng session sau đăng nhập | Session hardening, step-up cho thao tác nhạy cảm |
-| **IdP outage dẫn tới bypass** | Bỏ qua xác thực vì cần phục vụ công việc | Fail-safe, ngoại lệ break-glass có owner |
+| **Frontend-only step-up** | Secondary APIs skip MFA checks | PEP at backend/domain services and bypass testing |
+| **Trusting client MFA flags** | Spoofed headers or local state | Validate IdP/assertions/server sessions |
+| **Assuming all OTPs resist phishing** | Codes relayed in real time | Choose authenticators matching risk |
+| **MFA fatigue** | Users accidentally approve push prompts | Stronger methods, rate limits, anomaly detection |
+| **Indefinite result reuse** | One step-up covers all actions | TTL, narrow scope, single-use where appropriate |
+| **Parameter swapping** | Reader challenge used to grant Admin | Transaction binding and re-checks |
+| **Ignoring auth_time** | Strong yet overly stale assurance | Clear freshness policies |
+| **Wrong issuer/audience/subject** | Evidence from another app/user accepted | Protocol checks and identity binding |
+| **Revoked role** | Mover/Leaver during in-flight challenge | Revalidate authorization prior to commit |
+| **Weak recovery** | Attacker swaps MFA then steps up | Recovery proofing, alerts, policy delays |
+| **Stolen tokens/sessions** | Post-login session abuse | Session hardening, step-up for sensitive actions |
+| **IdP outage leading to bypass** | Skipping auth to keep work moving | Fail-safe defaults, owned break-glass exceptions |
 
-### 15.1. Không để đường API phụ bypass
+### 15.1. Do not leave secondary API paths open to bypass
 
-Nếu giao diện yêu cầu step-up trước thao tác export, nhưng API tạo job nền hoặc URL download không kiểm tra tương tự, kẻ tấn công có thể bỏ qua luồng bảo vệ.
+If the UI prompts step-up before an export, yet a background job API or download URL skips the same check, attackers can bypass the protection.
 
-Nên gắn chính sách tại **lớp service thực thi nghiệp vụ** và kiểm thử tất cả đường dẫn có tác động tương đương, kể cả API batch, queue, webhook và thao tác bất đồng bộ.
+Enforce policy at the **business-executing service layer** and test all equivalent execution paths, including batch APIs, queues, webhooks, and asynchronous operations.
 
-## 16. Khôi phục authenticator và xử lý ngoại lệ
+## 16. Authenticator Recovery and Exception Handling
 
-**Recovery** thường là điểm yếu nếu tổ chức cho đổi phương thức MFA bằng một yêu cầu hỗ trợ dễ giả mạo.
+**Recovery** is often the weak spot if an organization lets MFA methods change via easily spoofed support requests.
 
-Quy trình hợp lý:
+Sound workflow:
 
-1. Xác định chủ thể bằng phương pháp phù hợp rủi ro, có thể gồm proofing lại.
-2. Kiểm tra account chưa bị chặn bởi sự cố hoặc Leaver.
-3. Thu hồi authenticator bị mất hoặc không còn đáng tin.
-4. Đăng ký phương thức mới vào đúng identity/account qua quy trình được kiểm soát.
-5. Thông báo thay đổi qua kênh độc lập khi cần.
-6. Hạn chế tạm thời thao tác đặc quyền hoặc áp dụng waiting period theo chính sách nếu rủi ro cao.
-7. Lưu đầy đủ phê duyệt và audit.
+1. Verify subject via risk-appropriate methods, potentially including re-proofing.
+2. Confirm account is not blocked by an incident or Leaver.
+3. Revoke lost or untrusted authenticators.
+4. Enroll new method onto the right identity/account via controlled workflow.
+5. Notify change via independent channels when needed.
+6. Temporarily restrict privileged actions or enforce policy waiting periods if risk is high.
+7. Retain full approvals and audit records.
 
-Nếu người dùng cần hỗ trợ tiếp cận, nên cung cấp phương thức thay thế **đáp ứng cùng yêu cầu bảo đảm**, thay vì mở một đường tắt dễ bị mạo danh.
+If users need accessibility accommodations, offer alternative methods **meeting equivalent assurance**, rather than opening impersonation-prone shortcuts.
 
-### 16.1. Khi IdP không sẵn sàng
+### 16.1. When the IdP is unavailable
 
-Với hành động nhạy cảm, không bật cờ **skip-step-up** toàn hệ thống. Lựa chọn có thể là tạm hoãn tác vụ, dùng phương thức dự phòng đã được chấp thuận, hoặc quy trình break-glass khẩn cấp có thẩm quyền, phạm vi/hạn sử dụng và review sau sự cố.
+For sensitive actions, never flip a system-wide **skip-step-up** flag. Options include temporarily deferring the task, using pre-approved fallback methods, or an authorized emergency break-glass flow with bounded scope/expiry and post-incident review.
 
-## 17. Audit, quyền riêng tư và bằng chứng
+## 17. Auditing, Privacy, and Evidence
 
-Một bản ghi step-up cần đủ thông tin để xác định **ai yêu cầu tác vụ gì, vì sao bị thách thức, bằng chứng có đáp ứng không, quyền hiện hành ra sao và hành động có thực sự chạy không**.
+A step-up record needs enough data to identify **who requested what task, why they were challenged, whether evidence qualified, what permissions currently apply, and whether the action actually ran**.
 
-| Trường minh họa | Ý nghĩa |
+| Illustrative Field | Meaning |
 | --- | --- |
-| eventId / correlationId | Nối yêu cầu, challenge, xác thực và thực thi |
-| identityId / actorId | Chủ thể yêu cầu |
-| sessionRef / clientId | Ngữ cảnh phiên và ứng dụng, không lưu cookie thực |
-| action / resourceId | Tác vụ và tài nguyên được bảo vệ |
-| policyId / policyVersion | Yêu cầu bảo đảm được áp dụng |
-| requiredAssurance / observedAssurance | Mức cần có và mức đã xác minh |
-| authTime / verifiedAt | Thời gian xác thực và thời gian kiểm chứng |
-| methodCategory | Loại authenticator phù hợp, không chứa bí mật |
-| challengeRef / transactionRef | Bằng chứng ràng buộc hành động |
+| eventId / correlationId | Links request, challenge, authentication, and execution |
+| identityId / actorId | Requesting subject |
+| sessionRef / clientId | Session and app context, without storing usable cookies |
+| action / resourceId | Protected task and resource |
+| policyId / policyVersion | Applied assurance requirement |
+| requiredAssurance / observedAssurance | Needed level and verified level |
+| authTime / verifiedAt | Authentication timestamp and verification timestamp |
+| methodCategory | Compliant authenticator category, containing no secrets |
+| challengeRef / transactionRef | Action-binding evidence |
 | stepUpResult | SUCCEEDED, FAILED, CANCELLED, EXPIRED |
-| authorizationResult | PERMIT hoặc DENY sau kiểm tra quyền |
+| authorizationResult | PERMIT or DENY after permission check |
 | businessExecutionResult | EXECUTED, NOT_EXECUTED, FAILED |
 
-**Không ghi OTP, access token, refresh token, private key, full session cookie hoặc thông tin khôi phục bí mật** vào log.
+**Never log OTPs, access tokens, refresh tokens, private keys, full session cookies, or secret recovery details.**
 
-Ba kết quả cần giữ riêng:
+Three outcomes to keep distinct:
 
 ~~~text
 Step-up authentication: SUCCEEDED
-Authorization re-check: DENIED (role vừa bị thu hồi)
+Authorization re-check: DENIED (role was just revoked)
 Business action: NOT_EXECUTED
 ~~~
 
-Đây là **kết quả an toàn**, không phải lỗi step-up.
+This is a **safe outcome**, not a step-up bug.
 
 ~~~text
 Step-up authentication: SUCCEEDED
@@ -593,118 +593,118 @@ Authorization re-check: PERMITTED
 Business action: FAILED (service timeout)
 ~~~
 
-Trường hợp này cần chiến lược idempotency/retry của giao dịch; không mặc định tái dùng một challenge đã tiêu thụ hoặc chạy lại hành động hai lần.
+This case requires transaction idempotency/retry strategies; never blindly reuse a consumed challenge or run the action twice.
 
-## 18. Chỉ số vận hành và kiểm thử
+## 18. Operational Metrics and Testing
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Challenge rate theo hành động | Xem các tác vụ nào tạo nhiều step-up |
-| Completion / failure / abandonment rate | Đánh giá trải nghiệm và lỗi xác thực |
-| Time to step-up | Độ trễ từ challenge đến kiểm chứng |
-| Assurance downgrade attempts | Theo dõi yêu cầu fallback không đạt policy |
-| Replay/context mismatch count | Phát hiện challenge bị sử dụng sai |
-| Stale authentication denials | Theo dõi yêu cầu vượt giới hạn freshness |
-| Denied-after-step-up | Phát hiện quyền thay đổi hoặc sai policy |
-| Recovery-sensitive actions | Rà soát hành động nhạy cảm gần thời điểm recovery |
-| IdP outage impact | Chuẩn bị vận hành an toàn khi IdP không khả dụng |
-| Privileged action without verified step-up | Kiểm tra việc bỏ qua PEP, nếu có |
+| Challenge rate by action | See which tasks trigger the most step-ups |
+| Completion / failure / abandonment rate | Evaluate UX and authentication errors |
+| Time to step-up | Latency from challenge to verification |
+| Assurance downgrade attempts | Track non-compliant fallback attempts |
+| Replay/context mismatch count | Detect misused challenges |
+| Stale authentication denials | Track requests exceeding freshness limits |
+| Denied-after-step-up | Detect shifting permissions or policy mismatches |
+| Recovery-sensitive actions | Review sensitive actions near recovery events |
+| IdP outage impact | Prepare safe operations during IdP downtime |
+| Privileged action without verified step-up | Check for PEP bypasses, if any |
 
-Các kiểm thử cần bao gồm:
+Tests should include:
 
-- Gọi trực tiếp API khi frontend đã bị bỏ qua.
-- Sử dụng challenge đã hết hạn, đã dùng hoặc của session khác.
-- Đổi role/resource/target identity sau khi step-up.
-- Concurrent requests cùng dùng một challenge.
-- IdP trả ACR không đạt, thiếu auth_time hoặc sai issuer/audience.
-- Người dùng bị Mover/Leaver trong lúc xác thực.
-- Thu hồi credential, recovery vừa hoàn tất và fallback yếu.
-- IdP không sẵn sàng; application phải hành xử theo chính sách.
-- Đường API batch, job nền và webhook có thể thực hiện cùng nghiệp vụ.
+- Calling APIs directly while bypassing the frontend.
+- Reusing expired, consumed, or cross-session challenges.
+- Altering role/resource/target identity after step-up.
+- Concurrent requests racing on the same challenge.
+- IdP returning insufficient ACR, missing auth_time, or wrong issuer/audience.
+- User undergoing Mover/Leaver mid-authentication.
+- Credential revocation, recent recovery, and weak fallbacks.
+- IdP unavailability; app must behave per policy.
+- Batch APIs, background jobs, and webhooks performing equivalent business actions.
 
-Không tối ưu completion rate bằng cách hạ yêu cầu cho toàn bộ hành động. Kết quả đo nên phân theo **mức rủi ro, tài nguyên, phương thức, loại người dùng và nguyên nhân thất bại**.
+Never optimize completion rate by lowering requirements across all actions. Break metrics down by **risk tier, resource, method, user type, and failure reason**.
 
-## 19. Tình huống tổng hợp
+## 19. Comprehensive Scenarios
 
-### 19.1. Cấp quyền production sau Mover
+### 19.1. Granting production access post-Mover
 
-Nhân viên **Lan** chuyển từ Development sang Production Operations. HRIS cập nhật vai trò, IGA thu hồi quyền cũ và phê duyệt một quyền quản trị production có thời hạn.
+Employee **Lan** transfers from Development to Production Operations. HRIS updates her role; IGA revokes old access and approves a time-bound production admin privilege.
 
-Lan đăng nhập SSO buổi sáng. Chiều cùng ngày, Lan muốn kích hoạt ProductionAdmin. Backend kiểm tra role được duyệt nhưng phiên hiện tại không đủ **assurance và freshness**. IdP thực hiện step-up bằng phương thức theo chính sách; backend kiểm chứng kết quả, đánh giá lại SoD, trạng thái account và mục tiêu role, rồi cấp quyền đúng phạm vi/hạn sử dụng.
+Lan logged into SSO in the morning. That afternoon, Lan requests activating ProductionAdmin. The backend checks the approved role, yet her current session lacks **assurance and freshness**. The IdP executes policy-compliant step-up; the backend validates the result, re-checks SoD, account state, and target role, then grants time/scope-bounded access.
 
-Nếu Lan đã Leaver trong lúc challenge mở, backend phải từ chối dù xác thực mạnh thành công. Sau khi quyền hết hạn, IAM thu hồi và reconciliation xác minh không còn entitlement.
+If Lan became a Leaver while the challenge was open, the backend must deny even if strong authentication succeeded. After the privilege expires, IAM revokes it and reconciliation verifies no entitlement remains.
 
-### 19.2. Xuất dữ liệu và thay đổi tham số
+### 19.2. Data export and parameter tampering
 
-Nhân viên có quyền xuất 100 bản ghi của phòng ban A. Backend phát challenge ràng buộc phạm vi **department=A, maxRows=100**. Trong khi xác thực, client thay yêu cầu thành xuất toàn bộ dữ liệu công ty.
+An employee has permission to export 100 records for Department A. The backend issues a challenge bound to **department=A, maxRows=100**. Mid-authentication, the client alters the request to export all company data.
 
-Nếu backend chỉ lưu cờ MFA thành công, việc đánh tráo có thể được phép. Thiết kế đúng so lại tham số với nội dung đã bảo vệ; challenge cũ không còn phù hợp, nên phải từ chối hoặc yêu cầu quyết định mới.
+If the backend only stored an MFA-passed flag, the swap might succeed. Sound design re-verifies parameters against protected digests; the old challenge no longer matches, so the request must be denied or require a fresh decision.
 
-### 19.3. Khôi phục MFA sau khi mất điện thoại
+### 19.3. Recovering MFA after losing a phone
 
-Nhân viên mất thiết bị push MFA. Một phiên web cũ không đủ để tự đăng ký MFA mới. Bộ phận hỗ trợ cần kiểm tra danh tính theo quy trình recovery, thu hồi yếu tố cũ, đăng ký yếu tố mới đúng account và ghi audit. Các hành động nhạy cảm ngay sau recovery phải tuân thủ chính sách bảo vệ bổ sung.
+An employee loses their push MFA device. An old web session is insufficient to self-enroll a new MFA factor. Support must verify identity per recovery workflow, revoke the old factor, bind the new factor to the right account, and audit. Sensitive actions immediately post-recovery must follow extra protective policies.
 
-### 19.4. Leaver còn session SaaS
+### 19.4. Leaver retaining a SaaS session
 
-IdP đã khóa account của nhân viên nghỉ việc nhưng ứng dụng SaaS chưa hủy local session. Người dùng gọi endpoint xóa dữ liệu, ứng dụng yêu cầu step-up.
+The IdP locked a departed employee's account yet a SaaS app has not invalidated local sessions. The user calls a data-deletion endpoint and the app prompts step-up.
 
-Hệ thống **không được** cho qua chỉ vì một yếu tố xác thực hoàn thành; trạng thái Leaver đã làm quyền không còn hợp lệ. Backend phải chặn, đồng thời hệ thống deprovision và reconciliation cần xử lý session/token, account và quyền tồn dư.
+The system **must not** allow it through merely because a factor succeeded; Leaver status has already invalidated permissions. The backend must block, while deprovisioning and reconciliation must clean up residual sessions/tokens, accounts, and entitlements.
 
-## 20. Checklist triển khai step-up
+## 20. Step-Up Implementation Checklist
 
-| Câu hỏi | Bằng chứng mong đợi |
+| Question | Expected Evidence |
 | --- | --- |
-| Hành động có rủi ro cao được định danh đầy đủ? | Policy theo action/resource |
-| Quyền nghiệp vụ tách khỏi assurance? | RBAC/ABAC + điều kiện step-up |
-| Yêu cầu về phương thức và freshness rõ ràng? | Contract IdP và policy version |
-| Có kiểm chứng OIDC/SAML đầy đủ? | Issuer, audience, signature, nonce/state, conditions tùy giao thức |
-| Kết quả assurance có được kiểm tra, không chỉ yêu cầu? | Mapping ACR/AMR, auth_time và giới hạn |
-| Backend có thể chặn mọi đường thực thi? | PEP và negative tests |
-| Challenge ràng buộc đúng identity/session/action? | Server-side context, TTL và single-use |
-| Có ngăn replay/đánh tráo tham số không? | Atomic consume, digest/context và idempotency |
-| Quyền và JML status được đọc lại sau step-up? | Current-state guard |
-| Có xử lý session/token tồn dư? | Session control và deprovision workflow |
-| Có khôi phục authenticator an toàn? | Recovery proofing, rebind, audit |
-| Có hỗ trợ non-human identity riêng? | Workload credential và owner management |
-| IdP outage không dẫn tới bypass? | Fail-safe hoặc break-glass được duyệt |
-| Có phương thức thay thế hỗ trợ tiếp cận? | Cùng mức bảo đảm, được kiểm soát |
-| Audit tách xác thực, quyền, thao tác? | Ba kết quả và correlation ID |
-| Có đo lường rủi ro/UX và test concurrency? | KPI, replay test và bypass test |
+| Are high-risk actions fully identified? | Policy per action/resource |
+| Are business permissions separate from assurance? | RBAC/ABAC + step-up conditions |
+| Are method and freshness requirements explicit? | IdP contract and policy version |
+| Are OIDC/SAML validations complete? | Issuer, audience, signature, nonce/state, conditions per protocol |
+| Are assurance results checked, not just requested? | ACR/AMR mapping, auth_time, and bounds |
+| Can the backend block every execution path? | PEP and negative tests |
+| Are challenges bound to the right identity/session/action? | Server-side context, TTL, and single-use |
+| Are replay and parameter swapping blocked? | Atomic consume, digest/context, and idempotency |
+| Are permissions and JML status re-read post-step-up? | Current-state guard |
+| Are residual sessions/tokens handled? | Session controls and deprovisioning workflows |
+| Is authenticator recovery secured? | Recovery proofing, rebinding, audit |
+| Are non-human identities handled separately? | Workload credentials and owner governance |
+| Do IdP outages avoid bypasses? | Fail-safe defaults or approved break-glass |
+| Are accessible alternative methods provided? | Equivalent assurance, governed |
+| Does auditing separate auth, permission, and action? | Three outcomes and correlation IDs |
+| Are risk/UX metrics and concurrency tests in place? | KPIs, replay tests, and bypass tests |
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-1. **“Đã bật MFA nên không bao giờ cần step-up.”** Mức bảo đảm và độ mới có thể chưa đủ cho tác vụ.
-2. **“Nhập lại mật khẩu luôn nâng assurance.”** Có thể chỉ là reauthentication cùng mức.
-3. **“OIDC acr_values ghi mức cao nghĩa là IdP đã thực hiện.”** Phải kiểm tra kết quả thực và hợp đồng ACR.
-4. **“prompt=login nghĩa là phishing-resistant MFA.”** Nó yêu cầu xác thực lại, không định nghĩa phương thức.
-5. **“Push kèm number matching luôn chống phishing.”** Không tương đương xác thực ràng buộc origin của WebAuthn.
-6. **“WebAuthn đã ký thì người dùng đã xác nhận số tiền.”** Assertion xác thực không tự ký mọi nội dung giao dịch nghiệp vụ.
-7. **“Frontend biết step-up thành công là đủ.”** Backend phải kiểm chứng bằng chứng đáng tin.
-8. **“Sau step-up khỏi cần kiểm tra quyền.”** Mover/Leaver hoặc policy có thể thay đổi trong lúc chờ.
-9. **“Step-up sửa được quyền cấp nhầm.”** Cần quản trị entitlement và reconciliation.
-10. **“Leaver chỉ cần MFA mạnh hơn.”** Người không còn quyền phải bị chặn, không phải xác thực thêm rồi truy cập.
-11. **“Service account dùng OTP của nhân viên.”** Workload cần authentication và governance không tương tác.
-12. **“IdP lỗi thì bỏ qua step-up.”** Cần fail-safe và ngoại lệ có kiểm soát.
+1. **"MFA is enabled so step-up is never needed."** Assurance and recency may still fall short for the task.
+2. **"Re-entering password always raises assurance."** It may just be same-level reauthentication.
+3. **"Setting high OIDC acr_values means the IdP enforced it."** Must verify actual returned results and ACR contract.
+4. **"prompt=login means phishing-resistant MFA."** It requests reauthentication, not a specific method.
+5. **"Push with number matching is always phishing-resistant."** Not equivalent to WebAuthn's origin-bound authentication.
+6. **"WebAuthn signed so the user confirmed the amount."** Authentication assertions do not automatically sign arbitrary business payloads.
+7. **"Frontend knowing step-up passed is enough."** Backend must validate trusted evidence.
+8. **"No need to check permissions after step-up."** Mover/Leaver or policy can change mid-flow.
+9. **"Step-up fixes wrongly granted permissions."** Entitlement governance and reconciliation are still needed.
+10. **"Leavers just need stronger MFA."** Ineligible subjects must be blocked, not prompted to re-auth and proceed.
+11. **"Service accounts use employee OTPs."** Workloads require non-interactive authentication and governance.
+12. **"If the IdP errors, skip step-up."** Fail-safe behavior and controlled exceptions are required.
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. Step-up khác authentication ban đầu, MFA và reauthentication như thế nào?
-2. Vì sao phiên SSO hợp lệ vẫn có thể không đủ khi cấp role production?
-3. Ba yếu tố assurance, freshness và transaction binding giải quyết những rủi ro khác nhau nào?
-4. Trong OIDC, acr, amr, auth_time, acr_values, max_age và prompt=login có vai trò gì?
-5. Vì sao backend phải kiểm tra issuer, audience, nonce/state và đúng subject?
-6. WebAuthn có đặc tính chống phishing như thế nào và giới hạn của nó đối với transaction authorization là gì?
-7. Vì sao sau step-up vẫn phải kiểm tra lại RBAC/ABAC và JML status?
-8. Điều gì xảy ra nếu challenge cho Reader bị dùng để cấp Admin?
-9. Vì sao service principal không nên dùng OTP tương tác của nhân viên?
-10. Quy trình recovery cần gì để không trở thành lỗ hổng yếu hơn step-up?
-11. IdP/SCIM có tự thu hồi mọi session của Leaver không?
-12. Audit nên phản ánh thế nào khi xác thực mạnh thành công nhưng quyền bị từ chối?
-13. Những test nào phát hiện endpoint phụ bypass step-up?
-14. Khi IdP gián đoạn, hành vi fail-safe và break-glass nên khác nhau ở điểm nào?
+1. How does step-up differ from initial authentication, MFA, and reauthentication?
+2. Why might a valid SSO session still be insufficient when granting a production role?
+3. What distinct risks do assurance, freshness, and transaction binding address?
+4. In OIDC, what roles do acr, amr, auth_time, acr_values, max_age, and prompt=login play?
+5. Why must the backend verify issuer, audience, nonce/state, and the exact subject?
+6. How does WebAuthn provide phishing resistance and what are its limits for transaction authorization?
+7. Why must RBAC/ABAC and JML status be re-checked after step-up?
+8. What happens if a Reader challenge can be reused to grant Admin?
+9. Why shouldn't service principals use employees' interactive OTPs?
+10. What does a recovery workflow need so it doesn't become weaker than step-up?
+11. Do IdP/SCIM automatically revoke every Leaver session?
+12. How should audit logs reflect when strong authentication succeeds yet authorization denies?
+13. Which tests uncover secondary endpoints bypassing step-up?
+14. During an IdP outage, how should fail-safe behavior and break-glass differ?
 
-## 23. Ghi nhớ
+## 23. Remember
 
-**Step-up authentication** tăng mức yêu cầu xác thực theo **rủi ro hành động, assurance đang có, độ mới và ngữ cảnh phiên/giao dịch**. Để hiệu quả, nó cần được **kiểm chứng tại backend**, ràng buộc đúng chủ thể và hành động, giới hạn TTL, chống replay và đi cùng kiểm tra authorization hiện hành.
+**Step-up authentication** elevates authentication requirements according to **action risk, current assurance, recency, and session/transaction context**. To be effective, it must be **backend-verified**, bound to the right subject and action, TTL-bounded, replay-resistant, and paired with current authorization checks.
 
-Trong **Joiner–Mover–Leaver**, step-up bảo vệ việc đăng ký/thay đổi authenticator và thao tác nhạy cảm sau khi quyền mới được cấp; nó **không thay thế** identity proofing, phê duyệt, thu hồi quyền khi Mover hoặc chặn truy cập của Leaver. **IdP/SSO** cung cấp xác thực, **SCIM/API** quản lý tài khoản, **RBAC/ABAC** quyết định quyền, còn **reconciliation và audit** phát hiện quyền, phiên và token tồn dư. Hành động nhạy cảm chỉ nên được thực thi khi đồng thời thỏa **danh tính hợp lệ, quyền hiện hành, mức bảo đảm phù hợp, xác thực đủ mới và ràng buộc giao dịch chính xác**.
+Within **Joiner–Mover–Leaver**, step-up protects enrolling/changing authenticators and sensitive operations after new privileges are granted; it **does not replace** identity proofing, approvals, Mover privilege revocation, or Leaver access blocking. **IdP/SSO** supplies authentication, **SCIM/APIs** manage accounts, **RBAC/ABAC** govern permissions, and **reconciliation and auditing** uncover residual entitlements, sessions, and tokens. Sensitive actions should execute only when **valid identity, current permissions, appropriate assurance, fresh authentication, and exact transaction binding** are all satisfied simultaneously.

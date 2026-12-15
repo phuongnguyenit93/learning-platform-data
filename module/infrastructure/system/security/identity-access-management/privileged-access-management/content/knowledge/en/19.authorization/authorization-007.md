@@ -1,190 +1,190 @@
-# Policy condition theo location
+# Location-Based Policy Conditions
 
-## 1. Location là điều kiện bổ sung, không phải danh tính
+## 1. Location Is an Additional Condition, Not Identity
 
-Policy condition theo location là điều kiện dùng thông tin vị trí hoặc đường mạng để tham gia quyết định truy cập. Trong PAM, điều kiện này có thể giới hạn việc kích hoạt grant production từ một đường vào quản trị đã xác định, yêu cầu xác thực bổ sung khi kết nối ngoài phạm vi dự kiến hoặc chặn một hành động khi không đủ dữ liệu vị trí cần thiết.
+A location-based policy condition uses location or network path information to participate in access decisions. In PAM, this condition can restrict activating production grants to a defined administrative ingress, require step-up authentication when connecting outside expected scope, or block an action when required location data is insufficient.
 
-Ví dụ, kỹ sư đã có quyền chẩn đoán vẫn phải kết nối qua đường quản trị được phép trước khi mở phiên tới máy nhạy cảm. Việc request được duyệt không tự bỏ điều kiện mạng; ngược lại, đi qua mạng được phép không tự tạo quyền quản trị.
+For example, an engineer who already holds diagnostic privileges must still connect via an allowed administrative path before opening a session to a sensitive host. Request approval does not automatically waive network conditions; conversely, traversing an allowed network does not automatically create administrative privileges.
 
-NIST SP 800-207 nêu rằng không có sự tin cậy ngầm chỉ dựa trên vị trí vật lý, vị trí mạng hoặc quyền sở hữu thiết bị. [NIST — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final)
+NIST SP 800-207 states that no implicit trust is granted based solely on physical location, network location, or device ownership. [NIST — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final)
 
-Trong thiết kế PAM, location nên trả lời một câu hỏi có phạm vi:
+In PAM design, location should answer a scoped question:
 
-> Với hành động và tài nguyên này, tín hiệu vị trí nào phải có, nguồn nào được tin cậy và kết quả nào được phép?
+> For this action and resource, which location signal must be present, which source is trusted, and which outcome is permitted?
 
-Không nên đặt câu hỏi đơn giản thành “IP này có đáng tin không?” rồi dùng câu trả lời cho mọi người dùng, mọi thiết bị và mọi loại quyền.
+Do not simplify the question to "Is this IP trustworthy?" and reuse the answer for every user, every device, and every kind of privilege.
 
-Bài học thuộc chương Authorization, kết hợp điều kiện location với kiểm kê tài nguyên, least privilege, JIT/JEA, vault, giám sát phiên và bằng chứng. Các cấu hình dưới đây là mô hình tham khảo, không phải syntax của một sản phẩm cụ thể.
+This lesson belongs to the Authorization chapter, combining location conditions with resource inventory, least privilege, JIT/JEA, vaults, session monitoring, and evidence. Configurations below are reference models, not syntax of any specific product.
 
-## 2. Có nhiều ý nghĩa khác nhau của location
+## 2. Different Meanings of Location
 
-| Loại location | Nó mô tả gì? | Điều không được suy ra |
+| Location Type | What Does It Describe? | What Must Not Be Inferred |
 |---|---|---|
-| IP nguồn quan sát được | Điểm mạng mà một thành phần thấy request đến từ đó | Vị trí vật lý chính xác hoặc danh tính cá nhân |
-| Named network location | Một tập dải mạng được quản trị đặt tên | Mọi thiết bị trong tập đều an toàn |
-| Quốc gia/khu vực suy từ IP | Phân loại dựa trên dữ liệu địa chỉ mạng | Người dùng thật sự đang đứng ở khu vực đó |
-| Vị trí từ thiết bị | Dữ liệu do cơ chế thiết bị cung cấp theo mô hình tin cậy | Client tự khai là đủ làm bằng chứng |
-| Đường mạng riêng | Request đi qua endpoint, mạng hoặc kênh cụ thể | Đúng workload hoặc đúng người dùng |
-| Vị trí tài nguyên | Region, site hoặc môi trường của tài nguyên | Vị trí hiện tại của bên gọi |
+| Observed source IP | Network point from which a component sees the request arriving | Exact physical location or individual identity |
+| Named network location | A governed, named set of network ranges | All devices inside the set are safe |
+| Country/region inferred from IP | Classification based on network address data | The user is physically standing in that region |
+| Device-reported location | Data provided by device mechanisms per trust model | Client self-assertion suffices as evidence |
+| Private network path | Request traverses a specific endpoint, network, or channel | Right workload or right user |
+| Resource location | Region, site, or environment of the resource | Current location of the caller |
 
-Microsoft Entra Conditional Access sử dụng tín hiệu mạng như IP công khai IPv4/IPv6, named location và phân loại quốc gia/khu vực; nguồn và cách dùng phụ thuộc cấu hình. [Microsoft — Conditional Access network assignment](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-assignment-network)
+Microsoft Entra Conditional Access uses network signals such as public IPv4/IPv6 addresses, named locations, and country/region classifications; sources and usage depend on configuration. [Microsoft — Conditional Access network assignment](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-assignment-network)
 
-Điểm thiết kế quan trọng là đặt tên đúng cho dữ liệu. Một field `location=office` không đủ nếu không biết nó có nghĩa là IP egress văn phòng, thiết bị được quản lý hay vị trí địa lý đã được kiểm tra.
+An important design point is naming data accurately. A `location=office` field is insufficient if it is unclear whether it means office egress IP, a managed device, or verified geographic location.
 
-### 2.1. Vị trí tài nguyên và vị trí người dùng không thay thế nhau
+### 2.1. Resource Location and User Location Do Not Substitute for Each Other
 
-Một database ở region A có thể nhận request từ broker ở region B, trong khi kỹ sư ở nơi khác. Ba vị trí này cần được phân biệt trong policy và audit.
+A database in region A may receive requests from a broker in region B, while the engineer is elsewhere. These three locations must be distinguished in policy and audit.
 
-Một điều kiện giới hạn region mà API được gọi không tự xác nhận nơi người dùng đang ở. Tương tự, việc truy cập qua một gateway trong nước không chứng minh vị trí vật lý của người dùng hoặc vị trí mọi dữ liệu được xử lý.
+A condition restricting the region where an API is called does not confirm where the user is located. Similarly, accessing via an in-country gateway does not prove the user's physical location or where all data is processed.
 
-Nếu có yêu cầu riêng về nơi dữ liệu được lưu hoặc xử lý, phải mô tả và kiểm tra bằng kiểm soát phù hợp. Không suy ra yêu cầu đó chỉ từ GeoIP của người đăng nhập.
+If there are specific requirements on where data is stored or processed, describe and verify them with appropriate controls. Do not infer compliance solely from the login user's GeoIP.
 
-### 2.2. Location quan sát được có thể thay đổi
+### 2.2. Observed Location Can Change
 
-Thiết bị có thể đổi Wi-Fi sang mạng di động, VPN có thể đổi egress, hạ tầng có thể failover và địa chỉ có thể được cấp lại. Một điều kiện tốt cần nói rõ thay đổi nào liên quan và lúc nào hệ thống đánh giá lại.
+A device may switch from Wi-Fi to cellular, a VPN may shift egress, infrastructure may fail over, and addresses may be reassigned. A good condition states which changes matter and when the system re-evaluates.
 
-Không phải thay đổi IP nào cũng chứng minh xâm nhập. Tuy vậy, không nên giữ mãi một kết quả allow cũ nếu policy yêu cầu ngữ cảnh hiện tại.
+Not every IP change proves compromise. Still, an old allow result should not persist indefinitely when policy requires current context.
 
-## 3. Đặt mục tiêu theo hành động và rủi ro
+## 3. Set Objectives by Action and Risk
 
-Trước khi tạo danh sách IP, cần xác định đang bảo vệ hành động gì.
+Before creating IP lists, identify what action is being protected.
 
-| Hành động PAM | Ví dụ về cách dùng location |
+| PAM Action | Example of Using Location |
 |---|---|
-| Xem trạng thái request cá nhân | Có thể cho phép phạm vi rộng hơn với xác thực phù hợp |
-| Kích hoạt grant production | Yêu cầu đường quản trị được phép cùng MFA và thiết bị |
-| Đọc giá trị credential | Có thể cần điều kiện chặt hơn mở phiên qua broker |
-| Sửa policy hoặc role mạnh | Xét ngữ cảnh quản trị, xác thực mới và thẩm quyền |
-| Mở hoặc nối lại phiên | Kiểm tra nguồn quan sát ở điểm nhận kết nối tương ứng |
-| Export recording | Xét phạm vi dữ liệu và đường nhận phù hợp |
+| View personal request status | May allow broader scope with appropriate authentication |
+| Activate production grant | Require allowed administrative path plus MFA and device posture |
+| Read credential value | May need stricter conditions than brokered session open |
+| Edit strong policies or roles | Consider admin context, fresh authentication, and authority |
+| Open or resume session | Check observed source at the corresponding connection-receiving point |
+| Export recordings | Consider data scope and suitable receiving path |
 
-Không cần mọi hành động có cùng điều kiện. Nhưng khác biệt phải là quyết định chính sách có chủ ý, không phải do một API bị quên kiểm tra.
+Not every action needs the same conditions. Differences must be deliberate policy decisions, not the result of an API forgetting to check.
 
-Một mục tiêu rõ có thể là:
+A clear objective might be:
 
-> Chỉ cho kích hoạt grant chẩn đoán production khi kết nối người dùng được quan sát qua một ingress quản trị đã phê duyệt, thiết bị đáp ứng điều kiện, xác thực đủ mới và grant còn hiệu lực.
+> Allow activating production diagnostic grants only when the user connection is observed through an approved administrative ingress, the device meets conditions, authentication is sufficiently fresh, and the grant remains valid.
 
-Mục tiêu này không nói rằng ingress là bằng chứng duy nhất về người dùng. Nó cũng không nói hệ thống biết chính xác tọa độ vật lý của họ.
+This objective does not claim the ingress is the sole proof of the user. Nor does it claim the system knows their exact physical coordinates.
 
-Đối với nhà cung cấp, có thể chuẩn bị một đường remote access riêng với danh tính cá nhân, sponsor, scope và thời hạn. Không mở cả một dải mạng đối tác rồi mặc định mọi người trong đó được sử dụng mọi tài khoản quản trị.
+For vendors, a separate remote access path can be prepared with individual identities, sponsors, scope, and duration. Do not open an entire partner network range and assume everyone inside it may use any administrative account.
 
-## 4. Xác định đúng điểm quan sát
+## 4. Identifying the Right Observation Point
 
-### 4.1. Mỗi thành phần nhìn một nguồn khác nhau
+### 4.1. Each Component Sees a Different Source
 
-Một đường truy cập điển hình:
+A typical access path:
 
 ```mermaid
 flowchart LR
-    U[Người dùng và endpoint] --> V[VPN / egress / proxy]
-    V --> E[Ingress quản trị]
-    E --> P[PAM policy và portal]
+    U[User and endpoint] --> V[VPN / egress / proxy]
+    V --> E[Administrative ingress]
+    E --> P[PAM policy and portal]
     P --> B[Session broker]
-    B --> T[Tài nguyên đích]
+    B --> T[Target resource]
     I[IdP] --> P
 ```
 
-Trong đường này:
+Along this path:
 
-- IdP có thể thấy nguồn của lần đăng nhập.
-- Ingress thấy kết nối đi vào PAM.
-- PAM backend có thể chỉ thấy peer là reverse proxy.
-- Broker thấy nguồn kết nối người dùng theo giao thức triển khai.
-- Tài nguyên đích thường thấy broker làm bên kết nối.
+- The IdP may see the login source.
+- The ingress sees the connection entering PAM.
+- The PAM backend may see only the reverse proxy as its peer.
+- The broker sees the user's connection source per deployment protocol.
+- The target resource usually sees the broker as the connecting party.
 
-Do đó, “source IP” ở log đích có thể là IP broker, không phải IP endpoint của người dùng. Policy không nên coi hai dữ liệu đó tương đương.
+Thus, "source IP" in target logs may be the broker IP, not the user's endpoint IP. Policy must not treat those two facts as equivalent.
 
-Cần định nghĩa dữ liệu nào được dùng cho mỗi quyết định. Ví dụ, kiểm tra location người dùng lúc kích hoạt có thể dựa trên observation ở ingress, còn giới hạn broker tới tài nguyên dựa trên đường mạng riêng giữa broker và đích.
+Define which data is used for each decision. For instance, checking user location at activation may rely on the ingress observation, while restricting broker-to-target traffic relies on the private network path between broker and target.
 
-### 4.2. Context từ IdP có thể không còn là context hiện tại
+### 4.2. Context from the IdP May No Longer Be Current Context
 
-Một kết quả xác thực có thể dựa trên SSO đã tồn tại. Nếu người dùng đổi mạng sau đăng nhập, location lúc xác thực và location lúc gọi PAM có thể khác nhau.
+An authentication result may rest on pre-existing SSO. If a user changes networks after logging in, location at authentication and location when calling PAM can differ.
 
-PAM cần biết thời điểm và nguồn của dữ liệu, không chỉ một giá trị country hoặc một nhãn “trusted”. Token mới được phát hành cũng không tự chứng minh location vừa được quan sát lại nếu hợp đồng tích hợp không bảo đảm điều đó.
+PAM needs the timestamp and provenance of the data, not just a country string or a "trusted" label. Newly issued tokens also do not prove location was freshly re-observed unless the integration contract guarantees it.
 
-Không dùng “vị trí gần nhất của người dùng” làm ngữ cảnh cho mọi phiên. Một người có thể có nhiều thiết bị và phiên đồng thời; observation cần gắn với đúng lần tương tác và đối tượng liên quan.
+Do not use "user's latest location" as context for all sessions. One person can have multiple devices and concurrent sessions; observations must bind to the exact interaction and relevant object.
 
-### 4.3. Request đi qua dịch vụ trung gian cần mô hình riêng
+### 4.3. Requests Traversing Intermediary Services Need a Separate Model
 
-Một automation gọi vault hoặc một cloud service gọi API thay workload có thể không mang ngữ cảnh mạng của người khởi tạo. Chính sách dành cho người dùng tương tác không nên được áp dụng máy móc cho mọi service-to-service call.
+An automation calling the vault or a cloud service calling an API on behalf of a workload may not carry the initiator's network context. Policies designed for interactive users should not be applied mechanically to every service-to-service call.
 
-Ví dụ, AWS nêu rằng `aws:SourceIp` không có khi request đi qua VPC endpoint; một số ngữ cảnh mạng cũng không được giữ nguyên trong lời gọi giữa dịch vụ. Phải dùng condition key phù hợp và xét tính sẵn có của key. [AWS — Global condition context keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html#condition-keys-sourceip)
+For example, AWS notes that `aws:SourceIp` is absent when requests pass through VPC endpoints; some network context is also not preserved across service calls. Appropriate condition keys must be used while accounting for key availability. [AWS — Global condition context keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html#condition-keys-sourceip)
 
-Thiếu một key không tự là lý do bỏ mọi điều kiện cho dịch vụ. Cần có nhánh policy rõ cho đúng principal, đường gọi và loại bằng chứng mà nền tảng thực sự cung cấp.
+Absence of a key is not a reason to drop all conditions for services. Clear policy branches are needed for the exact principal, call path, and evidence types the platform actually supplies.
 
-## 5. Proxy header chỉ có giá trị trong một chuỗi tin cậy
+## 5. Proxy Headers Have Value Only Within a Trust Chain
 
-Một backend sau proxy có thể nhận `Forwarded` hoặc `X-Forwarded-For`. Những header này có thể chứa thông tin client, nhưng không tự là bằng chứng xác thực.
+A backend behind a proxy may receive `Forwarded` or `X-Forwarded-For`. These headers can contain client information, yet are not self-authenticating evidence.
 
-RFC 7239 lưu ý rằng `Forwarded` có thể bị sửa bởi các node trên đường đi, gồm cả client; độ tin cậy cần xét proxy và bảo vệ kết nối giữa các thành phần. [IETF RFC 7239, mục 8.1](https://datatracker.ietf.org/doc/html/rfc7239#section-8.1)
+RFC 7239 notes that `Forwarded` can be modified by nodes along the path, including the client; trustworthiness requires evaluating proxies and securing connections between components. [IETF RFC 7239, Section 8.1](https://datatracker.ietf.org/doc/html/rfc7239#section-8.1)
 
-Trong mô hình PAM, thiết kế ingress cần làm rõ:
+In the PAM model, ingress design must clarify:
 
-1. Những proxy nào được phép gửi ngữ cảnh nguồn.
-2. Backend xác minh peer hoặc đường kết nối proxy bằng cơ chế nào.
-3. Header do client tự gửi bị loại bỏ, ghi đè hoặc xử lý ra sao tại trust boundary.
-4. Chuỗi nhiều proxy được phân giải bằng quy tắc nào.
-5. Request đi thẳng tới backend có được chấp nhận không.
-6. Khi chuỗi không hợp lệ hoặc thiếu dữ liệu, policy xử lý thế nào.
+1. Which proxies are permitted to assert source context.
+2. How the backend authenticates the proxy peer or connection path.
+3. How client-sent headers are stripped, overwritten, or handled at the trust boundary.
+4. By which rules multi-proxy chains are resolved.
+5. Whether direct requests to the backend are accepted.
+6. How policy behaves when the chain is invalid or data is missing.
 
-Không đơn giản lấy phần tử đầu tiên của một danh sách header rồi coi đó là client thật. Cũng không nên đánh dấu mọi địa chỉ private là proxy tin cậy chỉ vì chúng cùng nằm trong mạng nội bộ.
+Do not simply take the first element of a header list and treat it as the true client. Also do not mark all private addresses as trusted proxies merely because they reside on an internal network.
 
-Cần dùng cơ chế phân giải nguồn được cấu hình đúng với topology thực tế. Khi thêm load balancer, CDN, gateway hoặc đường failover, phải kiểm tra lại chuỗi quan sát thay vì giả định kết quả vẫn như trước.
+Use source-resolution mechanisms configured to match actual topology. Whenever adding load balancers, CDNs, gateways, or failover paths, re-verify the observation chain rather than assuming results remain unchanged.
 
-### Ví dụ về trust boundary
+### Trust Boundary Example
 
-Giả sử chỉ ingress quản trị E được phép cung cấp observation cho PAM backend. Khi nhận request từ peer không phải E, backend không dùng một header tự khai để tạo `source_location=approved_network`.
+Suppose only administrative ingress E is permitted to supply observations to the PAM backend. When receiving a request from a peer other than E, the backend does not use a self-asserted header to construct `source_location=approved_network`.
 
-Khi peer là E và quan hệ tin cậy được xác minh, backend vẫn chỉ tin phần ngữ cảnh mà E có trách nhiệm xác lập. Việc E chuyển nguyên một header không được kiểm tra từ client không làm dữ liệu đó trở nên đáng tin.
+When the peer is E and trust is verified, the backend still trusts only the context E is responsible for establishing. E forwarding an unvalidated header directly from the client does not make that data trustworthy.
 
-Nếu truyền context giữa nhiều service, cần bảo vệ nguồn, tính toàn vẹn, mục đích và liên kết với giao dịch theo giao thức đã chọn. Một chuỗi JSON có trường `verified=true` không tự đáp ứng các yêu cầu đó.
+When passing context across services, protect origin, integrity, purpose, and transaction binding per chosen protocol. A JSON string with `verified=true` does not by itself meet those requirements.
 
-## 6. IP, NAT, VPN và giới hạn của GeoIP
+## 6. IP, NAT, VPN, and Limits of GeoIP
 
-### 6.1. Một IP có thể đại diện cho nhiều chủ thể
+### 6.1. One IP Can Represent Many Subjects
 
-Egress doanh nghiệp, VPN, NAT và proxy có thể làm nhiều người dùng xuất hiện dưới cùng một IP công khai. IP được phép không cho biết ai trong số họ có quyền quản trị.
+Corporate egress, VPNs, NAT, and proxies can place many users behind the same public IP. An allowed IP does not tell which of them holds administrative privileges.
 
-Vì vậy, policy cần kết hợp với danh tính, quyền, thiết bị và grant. Audit cũng cần session/tunnel reference hoặc quan hệ phù hợp, không chỉ ghép mọi sự kiện cùng IP thành một người.
+Therefore, policy must combine location with identity, permissions, device, and grants. Audit also needs session/tunnel references or appropriate bindings rather than conflating all events sharing an IP into one person.
 
-Một allowlist egress VPN thể hiện đường kết nối đã đi qua một điểm nhất định. Nó không tự chứng minh endpoint an toàn, người dùng còn làm việc cho tổ chức hoặc mọi phiên sau đó đều bị ghi.
+A VPN egress allowlist indicates a connection traversed a given point. It does not prove the endpoint is secure, the user still works for the organization, or all subsequent sessions are recorded.
 
-### 6.2. VPN làm thay đổi ý nghĩa vị trí mạng
+### 6.2. VPN Changes the Meaning of Network Location
 
-Một người ở xa có thể đi qua egress tại văn phòng. GeoIP khi đó có thể phản ánh egress chứ không phản ánh vị trí vật lý của người đó.
+A remote person may route through an office egress. GeoIP then reflects the egress rather than that person's physical location.
 
-Nếu policy thực sự chỉ yêu cầu đường mạng quản trị, điều này có thể đúng với mục tiêu. Nếu policy đòi biết vị trí vật lý, dùng cùng tín hiệu IP rồi kết luận đã đáp ứng là sai ý nghĩa.
+If policy genuinely requires only the governed network path, this aligns with the goal. If policy demands physical location, using the same IP signal and claiming compliance misstates its meaning.
 
-Không nên đặt tên một điều kiện là “người dùng đang ở trụ sở” khi thực tế nó chỉ kiểm tra IP egress trụ sở.
+Do not name a condition "user is at headquarters" when it actually checks only the headquarters egress IP.
 
-### 6.3. GeoIP là dữ liệu suy luận
+### 6.3. GeoIP Is Inferred Data
 
-Phân loại theo quốc gia hoặc khu vực phụ thuộc dữ liệu ánh xạ, thời điểm cập nhật và cách định tuyến. Địa chỉ mới, mạng di động, proxy hoặc thay đổi nhà cung cấp có thể tạo kết quả khác với dự kiến.
+Country or region classification depends on mapping datasets, update schedules, and routing. New addresses, mobile networks, proxies, or ISP changes can yield unexpected results.
 
-Thiết kế cần có trạng thái unknown và cách xử lý. Không tự biến unknown thành một quốc gia được phép; cũng không tự coi mọi sai khác là bằng chứng chắc chắn về xâm nhập.
+Design needs an `unknown` state and handling behavior. Do not turn `unknown` into an allowed country; nor treat every discrepancy as definitive proof of compromise.
 
-Các tín hiệu như thay đổi khu vực nhanh hoặc phiên đồng thời ở nhiều nơi có thể hỗ trợ đánh giá. Chúng cần được đối chiếu với VPN, egress và ngữ cảnh người dùng trước khi kết luận.
+Signals like rapid region changes or simultaneous sessions from different locations can aid assessment. They must be cross-checked against VPNs, egresses, and user context before concluding.
 
-### 6.4. Vị trí do thiết bị cung cấp cũng cần nguồn tin cậy
+### 6.4. Device-Provided Location Also Needs a Trusted Source
 
-Dữ liệu tọa độ hoặc nhãn địa điểm từ một client cần có cơ chế thu thập, xác thực, độ mới và liên kết thiết bị phù hợp. Không dùng tọa độ tùy ý do ứng dụng gửi như một thuộc tính đã được xác minh.
+Coordinates or place labels from a client require appropriate collection, authentication, freshness, and device-binding mechanisms. Do not use arbitrary coordinates submitted by an app as a verified attribute.
 
-Chỉ thu thập mức chi tiết phục vụ mục tiêu. Nếu policy chỉ cần biết đường vào đã được quản lý, việc lưu liên tục tọa độ chi tiết có thể không cần thiết.
+Collect only the granularity serving the goal. If policy only needs to know the entry path was governed, continuously storing detailed coordinates may be unnecessary.
 
-## 7. Xử lý IPv4, IPv6 và danh sách mạng
+## 7. Handling IPv4, IPv6, and Network Lists
 
-Một môi trường có thể dùng cả IPv4 và IPv6. Chỉ cấu hình một họ địa chỉ có thể làm hành vi không nhất quán giữa các đường kết nối.
+An environment may use both IPv4 and IPv6. Configuring only one address family can produce inconsistent behavior across connection paths.
 
-Trong thiết kế kỹ thuật cần:
+Technical design requires:
 
-- Phân tích địa chỉ bằng cơ chế hỗ trợ đúng định dạng.
-- So khớp CIDR theo địa chỉ mạng, không bằng tiền tố chuỗi.
-- Chuẩn hóa các biểu diễn tương đương theo quy tắc được chọn.
-- Phân biệt địa chỉ với port hoặc cú pháp của header.
-- Xử lý dữ liệu thiếu, không hợp lệ và các dạng địa chỉ được hỗ trợ.
-- Kiểm tra cả đường kết nối trực tiếp và qua proxy.
+- Parsing addresses with format-aware mechanisms.
+- Matching CIDRs by network address, not string prefix.
+- Normalizing equivalent representations per chosen rules.
+- Separating addresses from ports or header syntax.
+- Handling missing, invalid, and supported address forms.
+- Testing both direct and proxied connection paths.
 
-Danh sách mạng minh họa:
+Illustrative network list:
 
 ```yaml
 network_location_ref: approved-admin-ingress-v4
@@ -201,91 +201,91 @@ lifecycle:
   changes_require_authorization: true
 ```
 
-Các dải trên chỉ dùng minh họa tài liệu, không phải mạng doanh nghiệp thật và không được sao chép để tạo allowlist production. Cấu trúc YAML cũng không phải cấu hình có thể áp dụng trực tiếp cho một sản phẩm.
+These ranges are strictly for documentation illustration, not real corporate networks, and must not be copied to build production allowlists. The YAML structure is also not directly applicable product configuration.
 
-Danh sách cần có owner, mục đích và vòng đời. Khi doanh nghiệp đổi ISP hoặc VPN egress, cần cập nhật cả đường chính, dự phòng và những đường không còn được sử dụng.
+Lists require an owner, purpose, and lifecycle. When an enterprise changes ISPs or VPN egresses, update primary, backup, and decommissioned paths alike.
 
-Một dải cũ không còn thuộc quyền kiểm soát có thể trở thành đường cấp điều kiện cho bên khác. “Đã từng là mạng văn phòng” không đủ để giữ mãi trong tập được phép.
+An old range no longer under control can become a condition-granting path for another party. "Previously an office network" is insufficient to keep it in the allowed set forever.
 
-## 8. Kết hợp location với quyền, MFA và grant
+## 8. Combining Location with Privileges, MFA, and Grants
 
-Một biểu thức ý nghĩa cho hành động kích hoạt có thể là:
+An expression of intent for activation might be:
 
 ```text
-Cho phép activate_grant khi:
-    subject đã xác thực phù hợp
-    AND có quyền kích hoạt grant này
-    AND grant thuộc đúng subject, tài nguyên và phạm vi
-    AND grant còn hiệu lực
-    AND location observation có nguồn được chấp nhận và đủ mới
-    AND network location thuộc tập quản trị được phép
-    AND thiết bị và mức xác thực đáp ứng yêu cầu
-    AND broker/recording bắt buộc sẵn sàng
+Allow activate_grant when:
+    subject is appropriately authenticated
+    AND has permission to activate this grant
+    AND grant belongs to exact subject, resource, and scope
+    AND grant remains active
+    AND location observation has an accepted source and sufficient freshness
+    AND network location belongs to allowed administrative set
+    AND device and authentication level meet requirements
+    AND mandatory broker/recording is ready
 ```
 
-Đây là cách mô tả ý định. Khi triển khai, phải định nghĩa rõ thứ tự và cách kết hợp policy, explicit deny, ngoại lệ và hành vi khi thiếu thuộc tính. Không nên suy ra một engine có đúng ngữ nghĩa chỉ vì nhìn biểu thức tương tự.
+This describes intent. When implementing, clearly define policy order and combining, explicit denies, exceptions, and missing-attribute behavior. Do not infer an engine shares exact semantics simply by looking at a similar expression.
 
-### 8.1. Ba trạng thái cần phân biệt
+### 8.1. Three States to Distinguish
 
-| Kết quả location | Ví dụ | Cách xử lý theo mô hình |
+| Location Outcome | Example | Handling Under the Model |
 |---|---|---|
-| Known and allowed | Observation hợp lệ thuộc ingress đã quản trị | Tiếp tục kiểm tra các điều kiện khác |
-| Known and not allowed | Observation hợp lệ nhưng ngoài tập cho hành động | Từ chối hoặc đi theo quy trình được quy định |
-| Unknown/unusable | Thiếu nguồn, dữ liệu lỗi hoặc quá cũ | Chưa cho hành động cần điều kiện đó |
+| Known and allowed | Valid observation belonging to governed ingress | Continue checking remaining conditions |
+| Known and not allowed | Valid observation outside set for this action | Deny or follow defined workflow |
+| Unknown/unusable | Missing source, malformed data, or too stale | Do not yet permit the action requiring that condition |
 
-Unknown không nhất thiết phải khóa mọi chức năng. Hệ thống có thể vẫn cho xem hướng dẫn hoặc trạng thái request nếu policy cho phép. Nhưng không tự bỏ một điều kiện bắt buộc chỉ vì không thu thập được dữ liệu.
+`Unknown` does not necessarily lock every function. The system might still allow viewing instructions or request status if policy permits. However, do not drop a mandatory condition merely because data could not be collected.
 
-### 8.2. Step-up không thay cho mọi điều kiện mạng
+### 8.2. Step-Up Does Not Replace Every Network Condition
 
-Nếu yêu cầu là “phải đi qua ingress quản trị”, việc người dùng hoàn thành MFA bên ngoài ingress không tự đáp ứng yêu cầu đó.
+If the requirement is "must traverse administrative ingress," a user completing MFA outside the ingress does not satisfy that requirement.
 
-Một policy khác có thể cho phép ngoài mạng được quản trị khi tăng mức xác thực và đáp ứng điều kiện bổ sung. Đó là một nhánh thiết kế riêng phải được phê duyệt, không phải fallback tự động của nhánh đầu.
+Another policy may allow access outside governed networks when raising authentication assurance and meeting additional conditions. That is a separate, approved design branch, not an automatic fallback for the first branch.
 
-Cũng không nên bỏ MFA chỉ vì IP thuộc allowlist. Một actor đang dùng một endpoint trong mạng đó vẫn cần chứng minh danh tính theo chính sách quản trị.
+Nor should MFA be waived simply because an IP is on an allowlist. An actor using an endpoint inside that network still needs to prove identity per governance policy.
 
-### 8.3. Tách policy cho các loại chủ thể
+### 8.3. Separate Policies for Principal Types
 
-Một người dùng tương tác, một workload và broker có thể có nguồn location khác nhau. Policy cần xác định loại principal và đường thực thi từ bằng chứng có thẩm quyền, không từ nhãn client tự khai.
+An interactive user, a workload, and a broker may have different location sources. Policy must determine principal type and execution path from authoritative evidence, not self-declared client labels.
 
-Đặc biệt, không cho mọi request mang nhãn “internal service” vượt điều kiện. Nhánh dịch vụ cần principal, quyền, tài nguyên và đường kết nối rõ.
+In particular, do not let every request labeled "internal service" bypass conditions. Service branches need clear principals, permissions, resources, and connection paths.
 
-## 9. Ví dụ: mở phiên qua ingress quản trị
+## 9. Example: Opening a Session Through an Administrative Ingress
 
-### 9.1. Bối cảnh và mục tiêu
+### 9.1. Context and Objective
 
-Kỹ sư trực ca cần đọc trạng thái dịch vụ và log vận hành trên một máy ứng dụng production. Grant chỉ cho profile chẩn đoán, không cho đọc password hoặc truyền file.
+An on-call engineer needs to read service status and operational logs on a production application host. The grant allows only a diagnostic profile, forbidding password reading or file transfer.
 
-Tổ chức muốn người dùng đi qua ingress quản trị đã kiểm soát. Policy không tuyên bố biết vị trí vật lý của kỹ sư. Máy đích chỉ nhận kết nối từ broker theo thiết kế mạng.
+The organization wants users to traverse a controlled administrative ingress. Policy does not claim to know the engineer's physical location. The target host accepts connections only from the broker per network design.
 
-Các điều kiện:
+Conditions:
 
-| Nội dung | Giá trị minh họa |
+| Item | Illustrative Value |
 |---|---|
-| Actor | Danh tính cá nhân được cấp grant |
-| Tài nguyên | Máy ứng dụng A trong payments production |
-| Network observation | Do ingress được tin cậy cung cấp |
-| Network location | Thuộc tập administrative egress đang có hiệu lực |
-| Thiết bị | Đáp ứng profile quản trị |
-| Xác thực | Mức cần thiết và đủ mới khi kích hoạt |
-| Grant | Kích hoạt từ 09:00 đến trước 09:10 |
-| Phiên | Tối đa 20 phút, hạn tuyệt đối 09:30 |
-| Bằng chứng | Recording và liên kết audit bắt buộc |
+| Actor | Individual identity issued the grant |
+| Resource | Application host A in payments production |
+| Network observation | Supplied by trusted ingress |
+| Network location | Within active administrative egress set |
+| Device | Meets administrative profile |
+| Authentication | Required level and fresh at activation |
+| Grant | Activate from 09:00 until before 09:10 |
+| Session | Maximum 20 minutes, absolute limit 09:30 |
+| Evidence | Mandatory recording and audit linkage |
 
-Các mốc cùng ngày và UTC+07:00; đây là thời hạn tùy chọn cho ví dụ.
+Times are on the same day in UTC+07:00; these durations are arbitrary for the example.
 
-### 9.2. Luồng hợp lệ
+### 9.2. Valid Flow
 
-1. Kỹ sư đi qua đường quản trị đã được phép và xác thực.
-2. Ingress xác định observation theo topology và trust configuration.
-3. PAM kiểm tra nguồn, thời điểm observation và liên kết với đúng tương tác.
-4. PAM phân giải grant và tài nguyên, kiểm tra quyền cùng các điều kiện.
-5. Broker mở phiên đúng profile và sử dụng credential theo tích hợp vault.
-6. Audit giữ reference từ actor, observation và quyết định tới grant/session.
-7. Tài khoản hoặc cơ chế JEA ở đích giới hạn tác vụ chẩn đoán.
+1. Engineer traverses an allowed administrative path and authenticates.
+2. Ingress establishes the observation per topology and trust configuration.
+3. PAM checks observation provenance, timestamp, and binding to the exact interaction.
+4. PAM resolves grant and resource, checking permissions and conditions.
+5. Broker opens session with exact profile and uses credentials via vault integration.
+6. Audit retains references from actor, observation, and decision to grant/session.
+7. Target account or JEA mechanism constrains diagnostic tasks.
 
-Giả sử phiên bắt đầu 09:05, deadline theo thời lượng là 09:25, trước hạn tuyệt đối 09:30. Việc location đạt yêu cầu không kéo dài deadline đó.
+Suppose the session starts at 09:05; the duration deadline is 09:25, before the absolute limit of 09:30. Passing location checks does not extend that deadline.
 
-### 9.3. Dữ liệu quyết định minh họa
+### 9.3. Illustrative Decision Data
 
 ```yaml
 authorization_context_ref: authz-remote-diagnostic-518
@@ -310,138 +310,138 @@ decision:
     - do_not_disclose_target_credential
 ```
 
-Đây là mô tả trạng thái máy chủ, không phải một payload cho client tự điền. Trường `classification: allowed` chỉ có ý nghĩa nếu được tạo từ nguồn và quy trình xác minh thực tế.
+This describes server-side state, not a payload for clients to populate. The `classification: allowed` field has meaning only if produced from an actual verification source and process.
 
-### 9.4. Những nhánh cần xử lý rõ
+### 9.4. Branches Requiring Explicit Handling
 
-| Tình huống | Kết quả theo mô hình |
+| Scenario | Outcome Under the Model |
 |---|---|
-| IP hợp lệ nhưng actor không có grant | Từ chối mở phiên |
-| Grant đúng nhưng observation ngoài tập cho phép | Không cho kích hoạt theo nhánh thông thường |
-| Client tự gửi header mang IP trong allowlist | Không dùng như observation đã xác minh |
-| Backend chỉ thấy IP broker | Không gọi đó là vị trí endpoint của người dùng |
-| IdP có location cũ nhưng ingress hiện tại khác | Xét nguồn và độ mới theo policy, không tự dùng kết quả cũ |
-| Observation đạt nhưng recorder lỗi | Không tự mở phiên trực tiếp |
-| Người dùng đổi tài nguyên ngoài grant | Từ chối dù location không đổi |
+| Valid IP but actor has no grant | Deny session open |
+| Valid grant but observation outside allowed set | Do not permit activation via routine branch |
+| Client self-sends header with allowlisted IP | Do not use as verified observation |
+| Backend sees only broker IP | Do not call it the user's endpoint location |
+| IdP has stale location while current ingress differs | Check source and freshness per policy, do not reuse stale result |
+| Observation passes but recorder fails | Do not automatically open direct session |
+| User swaps resource outside grant | Deny even though location did not change |
 
-## 10. Đánh giá lại khi kết nối hoặc ngữ cảnh thay đổi
+## 10. Re-Evaluating When Connections or Context Change
 
-### 10.1. Kiểm tra lúc đăng nhập chưa bao phủ cả vòng đời
+### 10.1. Checking at Login Does Not Cover the Whole Lifecycle
 
-Policy có thể được đánh giá ở các điểm khác nhau:
+Policies can be evaluated at different points:
 
-- Đăng nhập hoặc nhận kết quả federation.
-- Tạo request hoặc kích hoạt grant.
-- Mở phiên, reconnect hoặc chuyển kênh.
-- Đọc secret hoặc thực hiện hành động nhạy cảm tiếp theo.
-- Nhận một sự kiện thay đổi rủi ro hoặc mạng.
-- Đánh giá lại định kỳ nếu hạ tầng hỗ trợ.
+- Login or receiving federation results.
+- Creating requests or activating grants.
+- Opening sessions, reconnecting, or switching channels.
+- Reading secrets or performing subsequent sensitive actions.
+- Receiving risk or network change events.
+- Periodic re-evaluation if infrastructure supports it.
 
-Cần ghi rõ điểm nào thực sự được triển khai. Không nên gọi một điều kiện là “liên tục” nếu chỉ kiểm tra IP lúc login.
+State explicitly which points are actually enforced. Do not call a condition "continuous" if IP is checked only at login.
 
-### 10.2. Chỉ hành động trên thay đổi quan sát được
+### 10.2. Act Only on Observable Changes
 
-Một người có thể đổi vị trí vật lý mà vẫn đi qua cùng một egress. Một phiên tồn tại cũng có thể không tạo sự kiện mạng mới mà PAM nhìn thấy.
+A person can change physical locations while still traversing the same egress. An existing session may also generate no new network events visible to PAM.
 
-Vì vậy, không hứa phát hiện mọi thay đổi ngoài đời chỉ từ source IP. Nếu mục tiêu cần một mức đánh giá lại cụ thể, phải có nguồn tín hiệu, kênh sự kiện, giới hạn độ cũ và khả năng thực thi phù hợp.
+Therefore, do not promise detection of every real-world move solely from source IP. If objectives require a specific re-evaluation level, matching signal sources, event channels, staleness limits, and enforcement capabilities are needed.
 
-Nếu hệ thống quan sát reconnect từ nguồn không còn đáp ứng, có thể chặn reconnect hoặc yêu cầu luồng mới theo policy. Không tự đặt lại thời hạn grant hoặc bỏ xác thực để nối vào phiên cũ.
+If the system observes a reconnect from a non-compliant source, it can block reconnects or require a new flow per policy. Do not reset grant durations or skip authentication to rejoin an old session.
 
-### 10.3. Chặn lần dùng mới và đóng phiên cũ là hai việc
+### 10.3. Blocking New Uses and Closing Old Sessions Are Two Different Things
 
-Khi location không còn đáp ứng điều kiện, policy có thể yêu cầu ngăn hành động mới, đánh giá lại hoặc kết thúc phiên chịu ảnh hưởng. Phải xác định phạm vi và khả năng thực thi cho từng kênh.
+When location no longer meets conditions, policy may require preventing new actions, re-evaluating, or terminating affected sessions. Define scope and enforcement capability per channel.
 
-Gửi lệnh đóng broker không chứng minh task nền trên đích đã dừng. Thu hồi grant không tự làm mật khẩu đã tiết lộ mất hiệu lực. Tùy mô hình, cần xử lý phiên, quyền tạm và credential riêng.
+Issuing a broker close command does not prove background tasks on the target stopped. Revoking a grant does not automatically invalidate already-disclosed passwords. Depending on the model, handle sessions, temporary privileges, and credentials separately.
 
-Giữ trạng thái “đã yêu cầu”, “đang chờ” và “đã xác nhận” khác nhau. Không báo mọi truy cập đã chấm dứt chỉ vì policy engine vừa quyết định deny.
+Keep "requested," "pending," and "confirmed" states distinct. Do not report all access terminated simply because the policy engine just returned deny.
 
-## 11. Cache, thay policy và thay danh sách mạng
+## 11. Caching, Policy Changes, and Network List Changes
 
-### 11.1. Không cache một kết quả allow quá rộng
+### 11.1. Do Not Cache an Allow Result Too Broadly
 
-Một kết quả cho subject S mở phiên tới máy A từ context C không nên được dùng để subject đó đọc secret của máy B hoặc dùng ở tenant khác.
+A result allowing subject S to open a session to host A from context C should not allow that subject to read secrets of host B or operate in another tenant.
 
-Cache cần xét những dữ liệu có ý nghĩa đối với quyết định: subject, hành động, phạm vi, grant, ngữ cảnh quan sát, thời hạn và phiên bản chính sách phù hợp. Không dùng một bảng “IP này được phép” để thay mọi authorization.
+Caches must key on data meaningful to the decision: subject, action, scope, grant, observation context, expiration, and applicable policy version. Do not use a table of "this IP is permitted" to replace all authorization.
 
-Khi một điều kiện có hiệu lực ngắn hơn cache TTL, kết quả cache không được kéo dài điều kiện đó.
+When a condition's validity is shorter than cache TTL, cached results must not extend that condition.
 
-### 11.2. Thay named location có thể là thay đặc quyền
+### 11.2. Changing Named Locations Can Be a Privilege Change
 
-Thêm một dải vào tập mạng quản trị có thể mở điều kiện truy cập cho nhiều người và nhiều tài nguyên. Quyền sửa danh sách vì vậy cần được xem như khả năng ảnh hưởng tới hệ thống phân quyền.
+Adding a range to the administrative network set can open access conditions for many people and resources. Permission to edit lists should therefore be viewed as a capability affecting authorization.
 
-Nên có owner, lý do, người thay đổi, phiên bản và phạm vi tác động. Những thay đổi nhạy cảm có thể cần kiểm soát nhiều người hoặc giới hạn JIT theo thiết kế tổ chức.
+Require owners, reasons, changers, versions, and blast radius. Sensitive changes may require multi-party controls or JIT limits per organizational design.
 
-Không nên cho người có request đang chờ tự sửa named location để request của mình được chấp nhận.
+Someone with a pending request should not edit a named location to get their own request accepted.
 
-### 11.3. Failover cần được diễn tập
+### 11.3. Failover Must Be Rehearsed
 
-Một gateway hoặc egress dự phòng có thể dùng địa chỉ khác. Nếu chưa được kiểm kê, policy có thể chặn người vận hành trong lúc sự cố.
+A backup gateway or egress may use different addresses. If uninventoried, policy may block operators during an incident.
 
-Cách xử lý là chuẩn bị và kiểm tra đường dự phòng theo ranh giới được phép. Không giải quyết bằng cách thêm mọi mạng vào allowlist hoặc tắt điều kiện cho toàn bộ production.
+Handle this by preparing and testing backup paths within allowed boundaries. Do not solve it by allowlisting every network or disabling conditions across all of production.
 
-Nếu rollback cấu hình, cần tránh khôi phục những dải đã bị thu hồi do mất kiểm soát. Bản cấu hình cũ không tự là trạng thái an toàn hiện tại.
+When rolling back configurations, avoid restoring ranges previously revoked due to loss of control. An old configuration is not automatically a safe current state.
 
-## 12. Ngoại lệ, đi công tác và break-glass
+## 12. Exceptions, Travel, and Break-Glass
 
-Một người được phép làm việc từ xa hoặc đi công tác có thể cần quy trình cập nhật bối cảnh. Điều đó không nhất thiết yêu cầu thêm IP khách sạn hay mạng di động vào allowlist rộng dùng chung.
+Someone authorized to work remotely or travel may need a context-update process. That does not necessarily require adding hotel IPs or cellular networks to a broad shared allowlist.
 
-Có thể cung cấp đường quản trị từ xa đã kiểm soát, cấp ngoại lệ có thời hạn theo subject/phạm vi hoặc dùng một nhánh policy khác đáp ứng mục tiêu rủi ro. Những lựa chọn này phải nêu rõ nguồn tín hiệu và điều kiện thực thi.
+One can provide a controlled remote admin path, issue time-bounded per-subject/scope exceptions, or use an alternative policy branch meeting risk objectives. These options must specify signal sources and enforcement conditions.
 
-Ngoại lệ nên có:
+Exceptions should include:
 
-- Chủ thể, thiết bị và tài nguyên chịu ảnh hưởng.
-- Hành động được phép và điều kiện còn bắt buộc.
-- Lý do, người có thẩm quyền và thời hạn.
-- Bằng chứng, cảnh báo và cách thu hồi.
-- Cách xử lý khi hết hạn hoặc công việc kết thúc.
+- Affected subject, device, and resources.
+- Permitted actions and remaining mandatory conditions.
+- Reason, authorizing party, and duration.
+- Evidence, alerts, and revocation method.
+- Handling when expired or work completes.
 
-Không dùng lý do “urgent” do client tự khai để bỏ mọi ràng buộc location. Nếu có break-glass khi hạ tầng mạng hoặc IdP lỗi, cần một đường được chuẩn bị với danh tính, phạm vi, thời hạn và hậu kiểm riêng.
+Do not use client-declared "urgent" flags to waive all location constraints. If break-glass exists for network or IdP outages, prepare a dedicated path with distinct identity, scope, duration, and post-review.
 
-Một ngoại lệ location cũng không tự cho phép đọc secret, thay role hoặc bỏ recording. Mỗi khả năng vẫn cần quyền và điều kiện tương ứng.
+A location exception also does not permit reading secrets, changing roles, or skipping recording. Each capability still requires its own permissions and conditions.
 
-## 13. Audit, điều tra và dữ liệu nhạy cảm
+## 13. Audit, Investigation, and Sensitive Data
 
-Một sự kiện quyết định nên giúp trả lời:
+A decision event should help answer:
 
-| Nhóm | Dữ liệu cần liên kết |
+| Category | Data to Link |
 |---|---|
-| Actor | Subject đã xác minh, device/session reference nếu có |
-| Observation | Điểm quan sát, ý nghĩa nguồn, thời điểm và reference |
-| Phân loại | Named location hoặc kết quả suy luận cùng phiên bản dữ liệu cần thiết |
-| Quyền | Role/assignment, request, grant và tài nguyên |
-| Quyết định | Policy version, kết quả, điều kiện đạt hoặc thiếu |
-| Thực thi | Broker/session reference, nghĩa vụ và kết quả |
-| Thay đổi | Sự kiện đổi ngữ cảnh, thu hồi và xác nhận |
+| Actor | Verified subject, device/session reference if any |
+| Observation | Observation point, source meaning, timestamp, and reference |
+| Classification | Named location or inference result with needed dataset version |
+| Privileges | Role/assignment, request, grant, and resource |
+| Decision | Policy version, outcome, passed or missing conditions |
+| Enforcement | Broker/session reference, obligations, and outcome |
+| Changes | Context change events, revocation, and confirmation |
 
-Không chỉ lưu “location trusted=true”. Nhãn đó không cho biết trusted theo nguồn nào, lúc nào, cho hành động gì và danh sách mạng nào.
+Do not store merely `location trusted=true`. That label fails to show trusted according to which source, when, for which action, and against which network list.
 
-Đối với GeoIP hoặc tín hiệu rủi ro, audit nên phản ánh tính chất suy luận. Một log “country changed” không tự là kết luận người dùng đã di chuyển hoặc tài khoản bị chiếm.
+For GeoIP or risk signals, audit should reflect their inferred nature. A `country changed` log is not by itself a conclusion that the user traveled or the account was compromised.
 
-Địa chỉ IP, chuỗi proxy và dữ liệu vị trí có thể nhạy cảm. Cần hạn chế chi tiết thu thập theo mục tiêu, quyền xem, export và thời gian lưu phù hợp với quy trình. Không tự ghi tọa độ chi tiết nếu quyết định chỉ cần phân loại đường mạng.
+IP addresses, proxy chains, and location data can be sensitive. Limit collection detail to purpose, read access, exports, and retention per process. Do not record detailed coordinates if decisions need only network path classification.
 
-Không ghi token, cookie, mật khẩu hoặc private key vào log để “chứng minh nguồn”. Dùng reference của các sự kiện đã xác minh và bảo vệ kho bằng chứng.
+Do not log tokens, cookies, passwords, or private keys to "prove origin." Use references to verified events and protect the evidence store.
 
-Các dấu hiệu như nhiều lần bị chặn, đường ingress bất thường hoặc thay allowlist cần được đối chiếu với thay đổi mạng có kế hoạch, failover và người trực. Giám sát có ích khi nó giữ được ngữ cảnh, không chỉ cộng số lần deny.
+Signals such as repeated blocks, unusual ingress paths, or allowlist edits should be reconciled against planned network changes, failovers, and on-call personnel. Monitoring is useful when it preserves context rather than merely counting denials.
 
-## 14. Lỗi thường gặp và thực hành lab
+## 14. Common Mistakes and Lab Practice
 
-| Lỗi | Vì sao không đủ? | Cách điều chỉnh |
+| Mistake | Why Is It Insufficient? | Adjustment |
 |---|---|---|
-| IP trong văn phòng nên bỏ MFA | Mạng không chứng minh danh tính | Kết hợp xác thực và quyền theo hành động |
-| GeoIP là vị trí vật lý chính xác | Có proxy, VPN và dữ liệu suy luận | Ghi đúng ý nghĩa và giới hạn tín hiệu |
-| Tin mọi X-Forwarded-For | Client hoặc hop không tin cậy có thể tác động | Thiết lập trust boundary và phân giải nguồn đúng |
-| Chỉ cấu hình IPv4 | Hành vi khác trên IPv6 | Kiểm kê và kiểm tra cả hai đường |
-| Backend thấy broker nên mọi người đều đúng location | Nhầm peer trung gian với endpoint | Tách observation theo từng đoạn |
-| Unknown thì bỏ điều kiện | Mất kiểm soát khi dữ liệu thiếu | Định nghĩa hành vi cho hành động cần tín hiệu đó |
-| Login đạt location nên giữ mãi | Ngữ cảnh có thể đổi hoặc hết độ mới | Xác định điểm đánh giá lại |
-| MFA mới thay mọi điều kiện mạng | Xác thực không tạo đường mạng bắt buộc | Thiết kế nhánh policy có chủ ý |
-| Thêm mạng dự phòng không cần review | Mở rộng điều kiện của nhiều quyền | Quản trị named location như thay đổi đặc quyền |
-| Đã deny là mọi phiên đã dừng | Quyết định khác với kết quả thu hồi | Xác nhận từng lớp thực thi |
+| Office IP so skip MFA | Network does not prove identity | Combine authentication and action-based privileges |
+| GeoIP equals exact physical location | Proxies, VPNs, and inferred data exist | Record exact meaning and signal limits |
+| Trust any X-Forwarded-For | Clients or untrusted hops can influence it | Establish trust boundary and proper source resolution |
+| Configure only IPv4 | Different behavior on IPv6 | Inventory and test both paths |
+| Backend sees broker so everyone has valid location | Confuses intermediary peer with endpoint | Separate observations per hop |
+| Unknown so skip condition | Loses control when data is missing | Define behavior for actions requiring that signal |
+| Login passed location so keep forever | Context can change or go stale | Define re-evaluation checkpoints |
+| Fresh MFA replaces all network conditions | Authentication does not create required network path | Design deliberate policy branches |
+| Add backup network without review | Widens conditions for many privileges | Govern named locations as privileged changes |
+| Denied means all sessions stopped | Decision differs from revocation outcome | Confirm each enforcement layer |
 
-Để thực hành, dựng mô hình lab có một ingress được kiểm soát, PAM giả lập hoặc môi trường thử nghiệm và một tài nguyên không có dữ liệu production. Chọn một hành động cần location, chẳng hạn mở phiên chẩn đoán với grant có hạn.
+For practice, build a lab model with a controlled ingress, simulated PAM or test environment, and a resource without production data. Choose an action requiring location, such as opening a diagnostic session with a time-bounded grant.
 
-Mô tả nguồn observation, quy tắc proxy trust, tập mạng được phép, điều kiện MFA/thiết bị và hành vi khi thiếu dữ liệu. Không cần triển khai chiến dịch giả mạo hoặc sửa cấu hình hệ thống thật để hoàn thành bài tập.
+Describe observation sources, proxy trust rules, allowed network sets, MFA/device conditions, and missing-data behavior. No spoofing campaigns or real-system edits are needed to complete the exercise.
 
-Kiểm tra các trường hợp: nguồn hợp lệ; source ngoài tập; header do client tự khai; IPv4/IPv6; peer proxy thay đổi; location ở IdP đã cũ; request đi qua broker; grant hết hạn; recorder không sẵn sàng và reconnect từ đường không đáp ứng.
+Test cases: valid source; out-of-set source; client-declared header; IPv4/IPv6; changed proxy peer; stale IdP location; brokered request; expired grant; unavailable recorder; and reconnect from a non-compliant path.
 
-Với mỗi trường hợp, ghi riêng kết quả phân loại location, quyết định authorization và kết quả thực thi. Đầu ra cần chứng minh tín hiệu vị trí giúp thu hẹp quyền theo ngữ cảnh mà không bị nhầm thành danh tính, bằng chứng thiết bị an toàn hoặc sự cho phép quản trị toàn bộ.
+For each case, record separately the location classification result, authorization decision, and enforcement outcome. Output must demonstrate that location signals narrow access by context without being mistaken for identity, proof of a secure device, or blanket administrative permission.

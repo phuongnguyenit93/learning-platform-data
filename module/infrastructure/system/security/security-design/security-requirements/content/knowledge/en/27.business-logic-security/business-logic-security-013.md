@@ -1,254 +1,254 @@
-# Idempotent business operation — Đặc tả thao tác nghiệp vụ có tính lũy đẳng
+# Idempotent business operation — Specifying Idempotent Business Operations
 
-## 1. Vì sao cần lũy đẳng ở cấp nghiệp vụ?
+## 1. Why Is Business-Level Idempotency Needed?
 
-Một client gửi lệnh, không nhận được phản hồi rồi thử lại. Điều đó không cho biết lần đầu chưa chạy: máy chủ có thể đã commit nhưng mất kết nối trước khi trả kết quả.
+A client sends a command, receives no response, and retries. That does not mean the first attempt did not run: the server may have committed yet lost the connection before returning the result.
 
-Nếu mỗi lần gửi đều tạo tác dụng mới, một lỗi mạng có thể biến thành hai khoản thu, hai lần hoàn tiền, hai lượt sử dụng khuyến mãi hoặc hai công việc xuất dữ liệu. Idempotency — tính lũy đẳng — giúp các lần thực thi lại cùng một lệnh logic không tạo thêm tác dụng nghiệp vụ ngoài hợp đồng.
+If every submission creates a new effect, a network glitch can turn into two charges, two refunds, two promo redemptions, or two data-export jobs. Idempotency ensures re-executing the same logical command creates no additional business effects beyond contract.
 
-Trong module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, yêu cầu cần đi xa hơn câu “API phải hỗ trợ idempotency key”. Phải xác định:
+In module `SECURITY_SECURITY_DESIGN_SECURITY_REQUIREMENTS`, requirements must go further than "the API must support an idempotency key." Specify:
 
-- Thế nào là cùng một ý định nghiệp vụ?
-- Phạm vi nhận diện lệnh gồm tenant, chủ thể và loại thao tác nào?
-- Cùng khóa nhưng khác nội dung được xử lý ra sao?
-- Các bản gửi đồng thời có thể cùng vượt qua kiểm tra chống lặp không?
-- Sau crash, timeout hoặc mất phản hồi, trạng thái nào là đáng tin?
-- Điều gì còn được bảo đảm sau khi hết thời gian lưu kết quả?
-- Khi gọi bên ngoài, bằng chứng nào xác nhận tác dụng đã xảy ra hay chưa?
+- What constitutes the same business intent?
+- Which tenant, subject, and operation types scope command identification?
+- How is the same key with different content handled?
+- Can concurrent submissions both slip past deduplication checks?
+- After crashes, timeouts, or lost responses, which state is trustworthy?
+- What remains guaranteed after outcome retention expires?
+- When calling externally, what evidence confirms whether effects occurred?
 
-Bài học sử dụng ví dụ hoàn tiền một phần cho một giao dịch thanh toán. Các con số và chính sách là giả định minh họa, không phải giá trị áp dụng mặc định cho mọi hệ thống.
+This lesson uses partial refunds on a payment transaction. Numbers and policies are illustrative assumptions, not default values for every system.
 
-## 2. Hiểu đúng ý nghĩa của idempotency
+## 2. Understanding the Exact Meaning of Idempotency
 
-### 2.1. Lũy đẳng gắn với cùng lệnh và cùng hợp đồng
+### 2.1. Idempotency Binds to the Same Command and Contract
 
-Ở mức khái niệm, với một lệnh cố định C và trạng thái S:
+Conceptually, for a fixed command `C` and state `S`:
 
 ```text
-apply(C, apply(C, S)) có cùng tác dụng nghiệp vụ được phép
-với apply(C, S)
+apply(C, apply(C, S)) has the same permitted business effects
+as apply(C, S)
 ```
 
-Điều này không bắt buộc mọi response phải giống từng byte. Lần đầu có thể báo vừa tạo, lần sau báo kết quả đã tồn tại. Timestamp phản hồi hoặc dấu vết mỗi lần gọi cũng có thể khác, miễn không tạo thêm tác dụng nghiệp vụ bị cấm.
+This does not require every response to be byte-identical. The first call may report newly created, subsequent calls may report existing outcomes. Response timestamps or per-call traces may also differ, provided no prohibited extra business effects occur.
 
-Cần xác định tác dụng nào thuộc cam kết. Hoàn tiền không được lặp, nhưng hệ thống vẫn có thể ghi một audit event cho mỗi lần client thử lại. Ngược lại, nếu một thông báo có ý nghĩa pháp lý hoặc nghiệp vụ không được phát nhiều lần, nó phải nằm trong phạm vi chống lặp tương ứng.
+Define which effects are covered by the commitment. Refunds must not repeat, yet the system can still record an audit event for each client retry. Conversely, if a legally or business-significant notification must not emit multiple times, it belongs inside the corresponding deduplication scope.
 
-### 2.2. Idempotency không đồng nghĩa thao tác không có tác dụng
+### 2.2. Idempotency Does Not Mean No-Op
 
-Một lệnh hoàn tiền có thể thay đổi số dư và trạng thái. Nó vẫn có tính lũy đẳng nếu retry cùng lệnh không tạo khoản hoàn thứ hai.
+A refund command alters balances and state. It remains idempotent if retrying the same command creates no second refund.
 
-Tương tự, “tạo tài khoản” không tự nhiên lũy đẳng chỉ vì cùng email bị từ chối. Hợp đồng có thể cần trả lại đúng kết quả tạo trước đó, kiểm tra quyền đọc và phân biệt một lần thử mới với replay của lệnh cũ.
+Similarly, "create account" is not naturally idempotent merely because duplicate emails are rejected. Contracts may require returning the prior creation result, checking read permissions, and distinguishing a fresh attempt from replaying an old command.
 
-### 2.3. Các khái niệm gần nhau
+### 2.3. Related Concepts
 
-| Khái niệm | Bảo đảm chính | Điều chưa tự bảo đảm |
+| Concept | Main Guarantee | What Is Not Automatically Guaranteed |
 | --- | --- | --- |
-| Request deduplication | Nhận diện một số request trùng | Tác dụng nghiệp vụ không lặp trên mọi đường ghi |
-| Idempotency key | Cung cấp định danh cho các lần gửi lại cùng lệnh | Khóa đúng phạm vi, được lưu bền và ràng buộc nội dung |
-| Unique constraint | Ngăn trùng theo bộ cột được chọn | Bộ cột đó đã mô hình hóa đúng ý nghĩa nghiệp vụ |
-| Optimistic concurrency | Phát hiện thay đổi phiên bản cạnh tranh | Hai lệnh khác ID không cùng tạo tác dụng bị cấm |
-| Message deduplication | Nhận diện message đã xử lý | Hai message ID khác nhau không đại diện cùng thao tác logic |
-| Rate limit | Giới hạn tốc độ hoặc tần suất gọi | Một vài lần gọi được phép vẫn có thể tạo tác dụng lặp |
-| Xác thực/phân quyền | Đúng chủ thể và quyền | Retry không tạo thêm tác dụng |
-| Chống phát lại bảo mật | Hạn chế dùng lại thông điệp ngoài điều kiện cho phép | Mọi retry hợp lệ đều được xử lý lũy đẳng |
+| Request deduplication | Detects some duplicate requests | Business effects do not repeat across all write paths |
+| Idempotency key | Provides an identifier for retries of the same command | Key is properly scoped, durably stored, and content-bound |
+| Unique constraint | Prevents duplicates across chosen columns | Those columns accurately model business meaning |
+| Optimistic concurrency | Detects concurrent version changes | Two commands with different IDs do not jointly create prohibited effects |
+| Message deduplication | Identifies already-processed messages | Two different message IDs do not represent the same logical operation |
+| Rate limit | Limits call rate or frequency | A few permitted calls can still create duplicate effects |
+| Authentication/authorization | Right subject and permissions | Retries create no extra effects |
+| Security replay protection | Restricts reusing messages outside permitted conditions | All valid retries are processed idempotently |
 
-Một idempotency key không phải credential, không phải quyền truy cập và cũng không mặc nhiên là cơ chế chống phát lại đầy đủ cho một giao thức.
+An idempotency key is not a credential, not an access permission, and not automatically a complete protocol replay-protection mechanism.
 
-## 3. Ví dụ xuyên suốt: hoàn tiền một phần
+## 3. Running Example: Partial Refund
 
-Giả sử thanh toán `payment-719` có số tiền có thể hoàn là 1.000.000 theo đơn vị lưu của hệ thống. Nhân viên muốn hoàn 200.000 cho một yêu cầu nghiệp vụ `refund-case-42`.
+Suppose `payment-719` has a refundable amount of 1,000,000 in the system's storage unit. Staff wishes to refund 200,000 for a business case `refund-case-42`.
 
-Các bất biến minh họa:
+Illustrative invariants:
 
 ```text
-Một refund_case được phép tạo một thao tác hoàn tiền logic theo chính sách.
+One refund_case may create one logical refund operation per policy.
 
-Retry cùng thao tác không tạo thêm khoản hoàn.
+Retries of the same operation create no additional refunds.
 
-Tổng đã hoàn + phần hoàn đang được giữ chỗ không vượt số tiền được phép hoàn.
+Total refunded + held for refund never exceeds refundable amount.
 
-Mỗi khoản hoàn phải thuộc đúng tenant, giao dịch và chủ thể được phân quyền.
+Each refund belongs to the exact tenant, transaction, and authorized subject.
 
-Một kết quả chưa rõ từ bên thanh toán không được coi là chưa có tác dụng.
+An undetermined outcome from the payment provider is never treated as having no effect.
 ```
 
-Nếu nghiệp vụ cho phép hoàn nhiều phần, hai khoản cùng 200.000 không nhất thiết là trùng. Chúng có thể là hai quyết định độc lập. Vì vậy, không dùng riêng số tiền và payment ID để suy ra cùng một ý định.
+If business rules permit multiple partial refunds, two 200,000 refunds are not necessarily duplicates. They may be two independent decisions. Thus, never infer identical intent solely from amount and payment ID.
 
-Ngược lại, client thay idempotency key không được tạo một khoản hoàn mới cho cùng `refund-case-42` nếu chính sách chỉ cho một thao tác. Đây là khác biệt giữa chống lặp ở lớp API và bất biến ở lớp nghiệp vụ.
+Conversely, a client changing the idempotency key must not create a new refund for the same `refund-case-42` if policy allows only one operation. That is the difference between API-layer deduplication and business-layer invariants.
 
-### 3.1. Hai loại định danh cần phân biệt
+### 3.1. Two Identifier Types to Distinguish
 
-| Định danh | Vai trò |
+| Identifier | Role |
 | --- | --- |
-| Idempotency key | Liên kết các lần gửi lại một lệnh qua hợp đồng API |
-| Business operation ID | Nhận diện thao tác nghiệp vụ cần được kiểm soát suốt vòng đời |
-| Message/event ID | Nhận diện một đơn vị giao nhận trong hệ thống sự kiện |
-| Provider reference | Liên kết với lần xử lý hoặc kết quả tại bên ngoài |
-| Correlation ID | Hỗ trợ truy vết nhiều bước; không tự là khóa chống lặp |
+| Idempotency key | Links retries of a command across the API contract |
+| Business operation ID | Identifies the business operation controlled across its lifecycle |
+| Message/event ID | Identifies one delivery unit in event systems |
+| Provider reference | Links to external processing attempts or outcomes |
+| Correlation ID | Aids multi-step tracing; not itself a deduplication key |
 
-Các định danh có thể được ánh xạ với nhau nhưng không được tùy ý thay thế. Một correlation ID mới cho mỗi retry không nên làm thay đổi operation ID.
+Identifiers can map to one another yet must not be arbitrarily swapped. A new correlation ID on each retry must not alter the operation ID.
 
-### 3.2. Không suy ra ý định chỉ từ payload
+### 3.2. Do Not Infer Intent Solely from Payload
 
-Hai lệnh có payload giống nhau có thể là hai giao dịch hợp lệ khác nhau. Một lệnh có payload khác do trường thời gian gửi lại nhưng vẫn đại diện cùng ý định.
+Two commands with identical payloads may be two distinct valid transactions. One command with a different payload due to retry timestamp fields can still represent the same intent.
 
-Yêu cầu phải xác định những thuộc tính làm nên ý nghĩa lệnh. Định danh do quy trình nghiệp vụ quản lý thường cần thiết khi phải ngăn client đổi khóa để vượt kiểm soát.
+Requirements must identify attributes defining command meaning. Identifiers managed by the business workflow are often necessary when preventing clients from swapping keys to bypass controls.
 
-## 4. Đi từ mô hình đe dọa đến yêu cầu
+## 4. From Threat Model to Requirements
 
-| Kịch bản | Hậu quả | Hướng yêu cầu |
+| Scenario | Consequence | Requirement Direction |
 | --- | --- | --- |
-| Client retry sau mất phản hồi | Hai khoản hoàn cho một ý định | Lưu kết quả bền vững, tra cứu và replay theo cùng lệnh |
-| Hai request cùng khóa đến đồng thời | Cả hai cùng thấy chưa tồn tại | Quyết định chiếm quyền xử lý phải nguyên tử |
-| Cùng khóa nhưng tăng số tiền | Thay nội dung lệnh đã được nhận | Ràng buộc khóa với fingerprint do máy chủ xác định |
-| Đổi khóa nhưng giữ cùng refund case | Vượt giới hạn nghiệp vụ | Ràng buộc duy nhất hoặc guard theo operation ID |
-| Tenant khác dùng khóa đoán được | Rò rỉ kết quả hoặc chiếm lệnh | Phạm vi khóa từ ngữ cảnh xác thực; phân quyền khi đọc kết quả |
-| Token được làm mới làm đổi namespace | Retry bị xem là lệnh mới | Danh tính logic ổn định theo hợp đồng, không dựa vào token tạm thời |
-| Worker chết sau tác dụng nhưng trước marker | Consumer chạy lại tác dụng | Marker và thay đổi cùng commit khi trong một kho dữ liệu |
-| Lease hết hạn nhưng worker cũ còn chạy | Hai worker đồng thời tạo tác dụng | Không dùng hết lease làm bằng chứng tác vụ cũ đã dừng |
-| Bên ngoài xử lý nhưng response mất | Gửi lệnh mới gây hoàn thêm | Trạng thái chưa rõ, định danh ổn định và đối soát |
-| Xóa lịch sử chống lặp quá sớm | Replay cũ trở thành lệnh mới | Retention và bất biến nghiệp vụ không phụ thuộc riêng cache kết quả |
-| Kho chống lặp mất truy cập | Hệ thống bỏ qua kiểm soát để tiếp tục | Chính sách suy giảm rõ; lệnh nhạy cảm không chạy mù |
-| Tạo vô hạn khóa mới | Cạn bộ nhớ, lưu trữ hoặc metric | Giới hạn độ dài, lưu lượng và cardinality |
+| Client retries after lost response | Two refunds for one intent | Durable result storage, lookup, and replay under same command |
+| Two requests with same key arrive concurrently | Both see key nonexistent | Claiming processing authority must be atomic |
+| Same key with increased amount | Alters content of already-received command | Bind key to server-computed fingerprint |
+| Swap key while keeping same refund case | Exceeds business limits | Unique constraint or guard by operation ID |
+| Another tenant uses guessable key | Leaks outcomes or hijacks command | Scope keys from auth context; authorize reads on replay |
+| Token refresh shifts namespace | Retry misread as new command | Logical identity stable per contract, not tied to ephemeral tokens |
+| Worker dies after effect before marker | Consumer re-executes effect | Marker and mutation commit together when in one data store |
+| Lease expires while old worker still runs | Two workers concurrently create effects | Never treat expired leases as proof old task stopped |
+| External processes then response drops | Sending new command causes extra refund | Unclear state, stable ID, and reconciliation |
+| Purging dedup history too early | Old replay becomes new command | Retention and business invariants do not rely solely on result caches |
+| Dedup store loses connectivity | System skips controls to continue | Explicit degradation policy; sensitive commands never run blind |
+| Minting infinite new keys | Exhausts memory, storage, or metrics | Bound key length, traffic, and cardinality |
 
-Idempotency phải chống được cả lỗi vô tình và hành vi cố ý khai thác retry. Tuy nhiên, nó không thay thế kiểm tra tổng hạn mức hoàn tiền hoặc quyền thao tác.
+Idempotency must defend against both accidental faults and intentional retry abuse. However, it does not replace total refund limit checks or action authorization.
 
-## 5. Hợp đồng idempotency key
+## 5. Idempotency Key Contract
 
-### 5.1. Phạm vi khóa
+### 5.1. Key Scope
 
-Một namespace có thể được đặc tả như sau:
+A namespace may be specified as:
 
 ```text
-scope = tenant_đã_xác_minh
-      + danh_tính_logic_theo_hợp_đồng
-      + loại_thao_tác
+scope = verified_tenant
+      + contract_logical_identity
+      + operation_type
 
 dedup_identity = scope + idempotency_key
 ```
 
-Danh tính logic có thể là người dùng, ứng dụng khách hoặc dịch vụ theo chính sách. Cần quyết định rõ để một lần đổi access token không vô tình đổi lệnh, và một người khác không đọc được kết quả chỉ vì biết khóa.
+Logical identity can be user, client app, or service per policy. Decide clearly so rotating an access token does not inadvertently change the command, and someone else cannot read outcomes merely by knowing a key.
 
-Tenant và principal không được lấy từ các trường tùy ý trong payload. Nếu một hệ thống hỗ trợ ủy quyền hoặc hành động thay người khác, phải chỉ rõ actor, chủ thể được đại diện và phạm vi chống lặp tương ứng.
+Tenant and principal must never come from arbitrary payload fields. If a system supports delegation or acting on behalf of others, specify actor, represented subject, and corresponding deduplication scope.
 
-### 5.2. Tạo và tái sử dụng khóa
+### 5.2. Generating and Reusing Keys
 
-Client phải tạo khóa cho một ý định và dùng lại khóa đó khi retry. Không tạo khóa mới cho mỗi lần timeout.
+Clients must generate one key per intent and reuse that key when retrying. Never mint a new key on every timeout.
 
-Trong ví dụ, hợp đồng chấp nhận khóa ASCII theo schema được công bố, độ dài từ 16 đến 128 byte. Khóa nên được tạo bằng nguồn ngẫu nhiên thích hợp hoặc cơ chế bảo đảm duy nhất theo thiết kế; độ dài tự nó không chứng minh có đủ độ khó đoán.
+In the example, the contract accepts ASCII keys per published schema, 16 to 128 bytes long. Keys should come from suitable random sources or design-guaranteed unique generators; length alone does not prove unpredictability.
 
-Máy chủ vẫn phải xác thực và phân quyền. Khóa khó đoán giảm một số nguy cơ nhưng không phải lý do bỏ kiểm tra truy cập.
+The server must still authenticate and authorize. Hard-to-guess keys reduce some risks yet never excuse skipping access checks.
 
-### 5.3. Thời điểm bắt đầu ghi nhận
+### 5.3. When Recording Begins
 
-Cần nêu loại lỗi nào được ghi thành kết quả của lệnh và loại lỗi nào xảy ra trước khi lệnh được chấp nhận.
+Specify which errors are recorded as command outcomes and which occur prior to command acceptance.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-- Lỗi định dạng hoặc không xác thực: không thực hiện nghiệp vụ; không cung cấp thông tin về khóa ngoài phạm vi.
-- Lệnh đã được chấp nhận rồi bị từ chối bởi một quyết định nghiệp vụ cuối cùng: lưu kết quả từ chối nếu hợp đồng chọn cách đó.
-- Lỗi tạm thời trước khi có tiếp nhận bền vững: client có thể retry cùng khóa.
-- Đã tạo ý định bền vững nhưng chưa biết kết quả tác dụng: không tự xóa lệnh; chuyển sang chờ hoặc chưa rõ.
+- Malformed or unauthenticated errors: perform no business logic; disclose no information about keys outside scope.
+- Command accepted then rejected by a final business decision: persist rejection outcome if contract chooses so.
+- Transient error prior to durable intake: client may retry with same key.
+- Durable intent created yet effect outcome unknown: never auto-delete command; move to pending or unclear.
 
-Không được tùy ý lưu mọi lỗi thành kết quả vĩnh viễn. Cũng không được xóa mọi lỗi để thử lại, vì lỗi phản hồi có thể xảy ra sau khi tác dụng đã được commit.
+Never arbitrarily store every error as a permanent outcome. Nor delete every error to allow retries, since response failures can happen after effects committed.
 
-### 5.4. Phản hồi không bắt buộc giống từng byte
+### 5.4. Responses Need Not Be Byte-Identical
 
-Cùng lệnh có thể trả một operation ID ổn định và kết quả nghiệp vụ nhất quán. Mã phản hồi hoặc thông tin “đã xử lý trước đó” phải theo hợp đồng API.
+The same command can return a stable operation ID and consistent business outcome. Response codes or "already processed" indicators must follow the API contract.
 
-Nếu lưu response để replay, cần bảo vệ dữ liệu nhạy cảm và kiểm tra quyền hiện hành trước khi trả. Một response đã lưu không được trở thành đường vòng đọc dữ liệu sau khi quyền đã bị thu hồi.
+If storing responses for replay, protect sensitive data and check current permissions before returning them. Stored responses must never become a bypass to read data after permissions were revoked.
 
-## 6. Ràng buộc khóa với nội dung lệnh
+## 6. Binding Keys to Command Content
 
-### 6.1. Fingerprint do máy chủ xác định
+### 6.1. Server-Determined Fingerprint
 
-Nếu cùng khóa có thể được dùng với nội dung khác, máy chủ cần nhận diện xung đột thay vì âm thầm dùng hoặc thực hiện nội dung mới.
+If the same key can be sent with different content, the server must detect conflicts rather than silently using or executing the new content.
 
-Dữ liệu tạo fingerprint có thể gồm:
+Fingerprint input data may include:
 
 ```text
-loại thao tác
+operation type
 business operation ID
 payment ID
-số tiền và đồng tiền đã chuẩn hóa
-đối tượng nhận liên quan
-revision hoặc các thuộc tính quyết định ý nghĩa
-phiên bản ngữ nghĩa của lệnh khi cần
+normalized amount and currency
+related recipient objects
+revision or meaning-determining attributes
+command semantic version when needed
 ```
 
-Máy chủ tự tạo fingerprint từ dữ liệu được kiểm tra. Không tin fingerprint do client gửi là bằng chứng payload không đổi.
+The server computes the fingerprint from validated data. Never trust a client-sent fingerprint as proof of unchanged payload.
 
-### 6.2. Chuẩn hóa phải theo schema
+### 6.2. Canonicalization Must Follow Schema
 
-Cần quy định rõ:
+Specify clearly:
 
-- Kiểu số, đơn vị và cách biểu diễn.
-- Trường nào bắt buộc, giá trị mặc định có ý nghĩa gì.
-- Thứ tự phần tử nào có ý nghĩa và thứ tự nào không.
-- Cách xử lý khoảng trắng hoặc ký tự theo từng loại trường.
-- Những thuộc tính nào thuộc nội dung nghiệp vụ.
-- Những thuộc tính nào chỉ là metadata từng lần gửi.
+- Numeric types, units, and representation forms.
+- Which fields are mandatory and what defaults mean.
+- Which element orderings matter and which do not.
+- Whitespace or character handling per field type.
+- Which attributes belong to business content.
+- Which attributes are merely per-submission metadata.
 
-Không đưa trace ID hoặc timestamp phát sinh mỗi retry vào fingerprint nếu chúng không đổi ý nghĩa lệnh. Ngược lại, bỏ người nhận, revision hoặc đồng tiền khỏi fingerprint có thể làm hai lệnh khác nhau bị coi là một.
+Exclude per-retry trace IDs or transport timestamps from fingerprints when they do not alter command meaning. Conversely, omitting recipient, revision, or currency from fingerprints can collapse two different commands into one.
 
-Không tự chuẩn hóa tên tài khoản, mã đối tượng hoặc Unicode theo cách làm nhập nhằng các giá trị vốn khác nhau. Việc sắp xếp khóa JSON cũng không đủ nếu schema còn có vấn đề về kiểu số hoặc giá trị mặc định.
+Do not normalize account names, object codes, or Unicode in ways that conflate distinct values. Sorting JSON keys alone is insufficient if the schema still suffers numeric-type or default-value ambiguities.
 
-### 6.3. Cùng khóa, khác nội dung
+### 6.3. Same Key, Different Content
 
-Một hành vi minh họa là trả lỗi xung đột theo hợp đồng, không thực hiện tác dụng mới và không sửa fingerprint cũ.
+An illustrative behavior returns a conflict error per contract, executes no new effects, and leaves the old fingerprint unchanged.
 
-Xung đột cần có metric và dấu vết thích hợp, nhưng không ghi toàn bộ payload nhạy cảm. Fingerprint của dữ liệu ít khả năng hoặc có cấu trúc đoán được cũng không nên được xem là đã ẩn danh hoàn toàn.
+Conflicts need appropriate metrics and trails, without logging full sensitive payloads. Fingerprints of low-entropy or predictable-structure data should also not be treated as fully anonymized.
 
-## 7. Mô hình trạng thái xử lý
+## 7. Processing State Model
 
-Một mô hình tối thiểu có thể sử dụng:
+A minimal model that can be used:
 
-| Trạng thái | Ý nghĩa | Hành vi với retry cùng lệnh |
+| State | Meaning | Behavior on Same-Command Retry |
 | --- | --- | --- |
-| IN_PROGRESS | Có ý định bền vững hoặc đang có quyền xử lý theo mô hình đã chọn | Không tạo tác dụng mới; trả trạng thái hoặc chờ hữu hạn |
-| SUCCEEDED | Kết quả nghiệp vụ theo hợp đồng đã được ghi nhận bền vững | Trả lại kết quả được phép đọc |
-| REJECTED | Quyết định từ chối cuối cùng đã được ghi nhận cho lệnh này | Trả lại quyết định theo hợp đồng, không âm thầm đánh giá thành lệnh mới |
-| UNKNOWN | Có khả năng tác dụng đã xảy ra nhưng chưa xác định được kết quả | Tra cứu/đối soát, không coi là chưa thực hiện |
+| `IN_PROGRESS` | Durable intent exists or holding processing right per chosen model | Creates no new effects; returns status or bounded wait |
+| `SUCCEEDED` | Contract business outcome durably recorded | Returns readable outcome |
+| `REJECTED` | Final rejection decision recorded for this command | Returns decision per contract; never silently re-evaluates as new |
+| `UNKNOWN` | Effect may have occurred but outcome undetermined | Looks up/reconciles; never treats as unexecuted |
 
-Đây là mô hình minh họa, không phải tên trạng thái bắt buộc. Một hệ thống chỉ xử lý cục bộ có thể không cần lưu trạng thái UNKNOWN. Một hệ thống nhiều bước có thể cần thêm trạng thái cụ thể.
+This is an illustrative model, not mandatory state names. A strictly local-processing system might not need `UNKNOWN`. A multi-step system may need finer-grained states.
 
-### 7.1. Từ chối cuối cùng khác lỗi tạm thời
+### 7.1. Final Rejection vs. Transient Errors
 
-Giả sử lệnh đã được chấp nhận rồi bị từ chối vì quyết định nghiệp vụ không cho hoàn. Nếu hợp đồng ghi nhận đây là kết quả cuối, retry cùng lệnh vẫn trả quyết định đó.
+Suppose a command was accepted and rejected because business rules disallow the refund. If the contract records this as a final outcome, retrying the same command returns that decision.
 
-Nếu người có quyền muốn tạo một quyết định nghiệp vụ mới sau khi điều kiện thay đổi, phải qua quy trình mới với định danh và quyền phù hợp. Không đơn giản đổi khóa để làm sống lại một yêu cầu bị cấm.
+If an authorized person wants a new business decision after conditions change, they must go through a new workflow with appropriate IDs and authority. Never simply swap keys to resurrect a disallowed request.
 
-Ngược lại, một sự cố mạng trước khi lệnh được tiếp nhận bền vững không nhất thiết tạo ra một quyết định REJECTED. Cần phân loại theo bằng chứng thực tế.
+Conversely, a network glitch before durable command intake need not produce a `REJECTED` decision. Classify based on actual evidence.
 
-### 7.2. Hủy là một thao tác có kiểm soát
+### 7.2. Cancellation Is a Controlled Operation
 
-Không hủy công việc bằng cách xóa idempotency record. Việc xóa không hoàn tác tác dụng đã xảy ra và có thể cho phép replay thành lệnh mới.
+Never cancel work by deleting the idempotency record. Deleting does not undo already-occurred effects and can let replays run as new commands.
 
-Nếu cho hủy, cần một lệnh hủy có quyền, guard, định danh riêng và audit. Một thao tác đã gửi ra bên ngoài có thể không hủy được ngay; kết quả phải được biểu diễn trung thực.
+If cancellation is allowed, provide a cancel command with permissions, guards, separate ID, and audit. An operation already dispatched externally may not cancel immediately; outcomes must be represented honestly.
 
-### 7.3. Trạng thái cũ không được ghi đè kết quả mới
+### 7.3. Stale States Must Not Overwrite New Outcomes
 
-Worker hoặc callback đến muộn không được chuyển SUCCEEDED trở lại IN_PROGRESS hoặc REJECTED tùy ý. Cập nhật cần có điều kiện trạng thái, phiên bản hoặc cơ chế tương đương.
+Late workers or callbacks must not arbitrarily revert `SUCCEEDED` back to `IN_PROGRESS` or `REJECTED`. Updates require state conditions, versions, or equivalent guards.
 
-Một phản hồi lỗi từ lần thử trước không chứng minh lệnh cuối cùng đã thất bại nếu một lần xử lý khác hoặc việc đối soát đã xác nhận thành công.
+An error response from an earlier attempt does not prove the command ultimately failed if another attempt or reconciliation already confirmed success.
 
-## 8. Thực thi nguyên tử trong một kho dữ liệu
+## 8. Atomic Execution Within One Data Store
 
-### 8.1. Mẫu kiểm tra rồi thực hiện có race
+### 8.1. Check-Then-Execute Pattern with a Race
 
 ```text
-Request A: chưa có khóa K → cho thực hiện
-Request B: chưa có khóa K → cho thực hiện
-A tạo khoản hoàn
-B tạo khoản hoàn
-A và B mới ghi dấu đã xử lý
+Request A: key K absent → allow execution
+Request B: key K absent → allow execution
+A creates refund
+B creates refund
+A and B then record processed markers
 ```
 
-Việc có bảng chống lặp không đủ nếu quyết định nhận quyền và tác dụng không được bảo vệ.
+Having a deduplication table is insufficient if claiming execution authority and effects are unprotected.
 
-### 8.2. Ràng buộc duy nhất cho danh tính lệnh
+### 8.2. Unique Constraint for Command Identity
 
-Một cấu trúc khái niệm có thể gồm:
+A conceptual structure might include:
 
 ```text
 idempotency_command:
@@ -267,348 +267,348 @@ idempotency_command:
 UNIQUE(tenant_id, principal_scope, operation_type, idempotency_key)
 ```
 
-Cần định nghĩa thêm ràng buộc theo business operation ID phù hợp chính sách. Unique constraint phải tồn tại ở nơi thực sự điều phối được các request cạnh tranh; một map trong bộ nhớ từng instance không bảo vệ toàn cụm.
+Define additional constraints by business operation ID per policy. Unique constraints must exist where competing requests actually coordinate; an in-memory map per instance does not protect the whole cluster.
 
-### 8.3. Mẫu đồng bộ với tác dụng cục bộ
+### 8.3. Synchronous Pattern with Local Effects
 
-Khi tất cả thay đổi liên quan nằm trong một kho có transaction phù hợp, có thể đặt nhận diện lệnh, thay đổi nghiệp vụ và kết quả trong cùng đơn vị commit:
+When all related mutations reside in one store with suitable transactions, command recognition, business mutations, and outcomes can share one commit unit:
 
 ```text
 authenticate_and_authorize(command)
 
 begin transaction
-    try claim dedup_identity bằng cơ chế nguyên tử
-    nếu đã có:
-        xác minh fingerprint và đọc kết quả theo chính sách
-        không thực hiện tác dụng lần nữa
-    nếu giành quyền xử lý:
-        kiểm tra guard và giữ phần hạn mức hoàn
-        tạo refund operation duy nhất theo chính sách
-        thực hiện các thay đổi cục bộ cần thiết
-        ghi kết quả, audit/ý định audit và sự kiện cần thiết
+    try claiming dedup_identity atomically
+    if already present:
+        verify fingerprint and read outcome per policy
+        do not execute effects again
+    if claim succeeded:
+        check guards and reserve refund limit
+        create unique refund operation per policy
+        perform required local mutations
+        write outcome, audit/audit intent, and required events
 commit
 
-trả kết quả sau khi điều kiện commit và độ bền đã đạt
+return outcome after commit and durability conditions are met
 ```
 
-Đây là mã giả. Hành vi đọc request đang cạnh tranh phụ thuộc transaction và mức cô lập. Nếu bản ghi của bên xử lý chưa commit, request khác có thể phải chờ hoặc gặp xung đột, không thể mặc định luôn đọc được một hàng IN_PROGRESS.
+This is pseudocode. Read behavior for competing requests depends on transactions and isolation levels. If the processor's row is uncommitted, another request may block or hit conflicts rather than always reading an `IN_PROGRESS` row.
 
-Thời gian chờ phải hữu hạn. Sau timeout chờ, không được bỏ khóa để chạy thêm một bản độc lập.
+Wait times must be finite. After wait timeouts, never drop locks to run an independent duplicate copy.
 
-### 8.4. Marker và tác dụng phải gắn nhau
+### 8.4. Markers and Effects Must Bind Together
 
-Nếu tạo khoản hoàn rồi mới ghi marker trong transaction khác, crash ở giữa tạo cửa sổ chạy lặp.
+Creating a refund and recording the marker in a separate transaction opens a crash window allowing duplicates.
 
-Nếu ghi SUCCEEDED trước khi tạo tác dụng, crash ở giữa có thể khiến retry bỏ qua công việc chưa từng hoàn tất.
+Recording `SUCCEEDED` before creating effects can cause crashes in between to make retries skip uncompleted work.
 
-Với tác dụng cục bộ, marker cuối và thay đổi nghiệp vụ phải cùng commit hoặc dùng cơ chế tương đương có bằng chứng. Đừng coi thứ tự gọi hai hàm là bảo đảm nguyên tử.
+For local effects, final markers and business mutations must commit together or use proven equivalent mechanisms. Never treat the call order of two functions as an atomicity guarantee.
 
-### 8.5. Tranh chấp hạn mức vẫn cần kiểm soát riêng
+### 8.5. Limit Contention Still Needs Separate Control
 
-Hai lệnh khác operation ID có thể đều hợp lệ nhưng cùng vượt tổng tiền được hoàn. Idempotency không ngăn điều này vì chúng không phải cùng lệnh.
+Two commands with different operation IDs can both be valid yet jointly exceed the refundable total. Idempotency does not prevent this because they are not the same command.
 
-Phải bảo vệ bất biến:
+Preserve the invariant:
 
 ```text
-đã_hoàn + đang_giữ_chỗ + khoản_mới ≤ số_tiền_được_phép_hoàn
+refunded + held_for_refund + new_amount ≤ refundable_amount
 ```
 
-Cần kiểm tra và cập nhật hạn mức bằng cơ chế nhất quán phù hợp. Version từng refund không tự bảo vệ được tổng trên payment.
+Check and update limits via appropriate consistent mechanisms. Per-refund versions do not protect payment-level aggregates.
 
-## 9. Worker, lease và xử lý bất đồng bộ
+## 9. Workers, Leases, and Asynchronous Processing
 
-### 9.1. Tiếp nhận bền vững khác hoàn tất nghiệp vụ
+### 9.1. Durable Intake Differs from Business Completion
 
-Trong mô hình bất đồng bộ, bước tiếp nhận có thể commit IN_PROGRESS, business operation và ý định đưa việc vào hàng đợi trong một transaction cục bộ.
+In asynchronous models, intake can commit `IN_PROGRESS`, the business operation, and queue-enqueuing intent in one local transaction.
 
-Client nhận operation ID để tra cứu. Phản hồi này không được trình bày là đã hoàn tiền xong.
+Clients receive an operation ID for lookup. This response must not be presented as refund completed.
 
-Worker sau đó thực hiện guard, thay đổi và kết quả theo mô hình đã thiết kế. Nếu điều kiện nghiệp vụ hoặc quyền cần đánh giá lại tại thời điểm thực thi, hợp đồng phải nói rõ và worker phải làm thật.
+Workers subsequently enforce guards, mutations, and outcomes per designed model. If business conditions or permissions require re-evaluation at execution time, the contract must state so and workers must execute it.
 
-### 9.2. Lease không thay thế chống lặp
+### 9.2. Leases Do Not Replace Deduplication
 
-Lease hoặc lock phân tán giúp phân công công việc, nhưng một worker có thể bị treo, mất mạng hoặc chạy chậm trong khi lease hết hạn. Worker mới có thể được giao việc khi worker cũ vẫn đang thực hiện.
+Leases or distributed locks assist work assignment, yet a worker may hang, disconnect, or run slowly while its lease expires. A new worker may get assigned while the old worker is still executing.
 
-Nếu cả hai đều có khả năng tạo tác dụng, cần bảo vệ tại nơi tác dụng được ghi nhận, chẳng hạn cập nhật có điều kiện, định danh duy nhất hoặc cơ chế kiểm soát chủ thực thi phù hợp.
+If both can create effects, protect where effects are recorded, via conditional updates, unique identifiers, or suitable execution-owner controls.
 
-Không kết luận “lease hết hạn nên công việc cũ chắc chắn chưa thực hiện”. Cũng không trả IN_PROGRESS về trạng thái cho phép chạy lại chỉ vì đã quá một timer.
+Never conclude "lease expired so old job definitely did not run." Nor revert `IN_PROGRESS` back to runnable merely because a timer elapsed.
 
-### 9.3. Message lặp phải đi tới cùng operation
+### 9.3. Duplicate Messages Must Route to the Same Operation
 
-Một queue có thể giao lại cùng message. Producer cũng có thể tạo message ID mới cho cùng một business operation.
+Queues can redeliver the same message. Producers can also mint new message IDs for the same business operation.
 
-Consumer cần nhận diện theo ngữ nghĩa đúng. Với tác dụng trong cùng DB, ghi dấu đã xử lý và thay đổi cần gắn nguyên tử. Với bên ngoài, phải dùng chiến lược của phần tiếp theo.
+Consumers must identify by exact business semantics. For effects in the same DB, recording processed markers and mutations must bind atomically. For external effects, use strategies from the next section.
 
-### 9.4. Restart và takeover
+### 9.4. Restarts and Takeovers
 
-Sau restart, worker phải đọc trạng thái bền vững, kết quả và dữ kiện đối soát. Không dùng bộ nhớ cũ hoặc kết quả “chưa thấy response” làm bằng chứng chưa có tác dụng.
+After restarting, workers must read durable state, outcomes, and reconciliation facts. Never use stale memory or "no response seen" as proof no effect occurred.
 
-Quy trình takeover phải có điều kiện, quyền, audit và phương án khi chủ cũ quay lại. Những công việc chưa rõ cần được quan sát và có người chịu trách nhiệm xử lý.
+Takeover procedures need conditions, permissions, audits, and plans for when old owners return. Uncertain jobs must be observable with clear owners.
 
-## 10. Tác dụng ở hệ thống bên ngoài
+## 10. Effects in External Systems
 
-### 10.1. Transaction cục bộ không bao phủ bên cung cấp
+### 10.1. Local Transactions Do Not Cover Providers
 
-Một marker trong DB không tự làm lời gọi hoàn tiền bên ngoài nguyên tử với DB.
+A marker in the DB does not automatically make an external refund call atomic with the DB.
 
-Hai khoảng trống cần xét:
+Two gaps to consider:
 
 ```text
-Đánh dấu thành công trước → tiến trình chết, bên ngoài chưa được gọi.
+Mark succeeded first → process dies, external party never called.
 
-Gọi bên ngoài trước → bên ngoài đã hoàn, tiến trình chết trước khi lưu kết quả.
+Call external party first → external refunded, process dies before saving outcome.
 ```
 
-Outbox có thể giúp lưu ý định gửi cùng commit với dữ liệu nội bộ, nhưng không tự loại giao nhận lặp hoặc tác dụng lặp ở hệ thống nhận.
+Outboxes persist dispatch intent alongside internal data commits, yet do not eliminate duplicate deliveries or duplicate effects at receiving systems.
 
-### 10.2. Giữ định danh ổn định khi gọi lại
+### 10.2. Keep Stable Identifiers When Retrying
 
-Nếu bên cung cấp hỗ trợ idempotency, dùng khóa hoặc operation reference ổn định theo hợp đồng của họ, gắn với đúng nội dung.
+If the provider supports idempotency, use stable keys or operation references per their contract, bound to exact content.
 
-Cần xác định:
+Identify:
 
-- Phạm vi khóa của bên cung cấp.
-- Thời gian họ giữ kết quả chống lặp.
-- Hành vi cùng khóa khác payload.
-- Khả năng truy vấn trạng thái sau timeout.
-- Cách đối chiếu callback với operation nội bộ.
-- Hành vi khi retry vượt thời hạn bảo đảm của bên cung cấp.
+- Provider's key scope.
+- How long they retain deduplication outcomes.
+- Behavior for same key with different payload.
+- Ability to query status after timeout.
+- How callbacks reconcile to internal operations.
+- Behavior when retries exceed the provider's guarantee window.
 
-Thời hạn idempotency nội bộ 24 giờ không tự kéo dài thời hạn bảo đảm của bên ngoài. Nếu bên ngoài chỉ bảo đảm ngắn hơn, không được retry mù ngoài khoảng đó rồi tuyên bố an toàn.
+An internal 24-hour idempotency window does not extend external guarantee windows. If the external party guarantees less, never blindly retry outside that window and claim safety.
 
-### 10.3. UNKNOWN cần đường đối soát
+### 10.3. `UNKNOWN` Needs a Reconciliation Path
 
-Nếu mất phản hồi sau khi bên ngoài có thể đã nhận lệnh, trạng thái cần thể hiện chưa rõ. Hệ thống có thể truy vấn theo reference, chờ callback được xác minh hoặc đối soát bằng kênh đã phê duyệt.
+If responses drop after the external party may have received the command, state must reflect uncertainty. The system may query by reference, await verified callbacks, or reconcile via approved channels.
 
-Không tự giải phóng phần tiền giữ chỗ rồi nhận một thao tác mới có thể hoàn thêm, khi khoản trước vẫn có thể thành công.
+Never automatically release reserved funds and accept a new operation that could over-refund while the prior attempt may still succeed.
 
-Khi không có cơ chế đủ để xác định hoặc chống lặp tác dụng ngoài, phải ghi nhận giới hạn thiết kế và quy trình xử lý. Không hứa “exactly once đầu cuối” chỉ vì đã dùng idempotency key ở API của mình.
+When mechanisms cannot verify or deduplicate external effects, document design limits and handling procedures. Never promise "end-to-end exactly once" merely because your own API uses idempotency keys.
 
-### 10.4. Callback lặp và sai thứ tự
+### 10.4. Duplicate and Out-of-Order Callbacks
 
-Một callback phải được xác minh nguồn và liên kết đúng operation, giao dịch gốc, số tiền, đồng tiền và trạng thái hiện hành.
+Callbacks must have verified sources and link to exact operation, root transaction, amount, currency, and current state.
 
-Callback lặp không được cộng lại tiền đã hoàn. Callback cũ cũng không được làm lùi trạng thái đã xác nhận. Một callback có chữ ký đúng vẫn có thể thuộc một operation khác hoặc đến muộn; tính xác thực nguồn chưa đủ để bỏ qua kiểm tra nghiệp vụ.
+Duplicate callbacks must not re-credit refunded amounts. Old callbacks must not regress confirmed states. A validly signed callback may belong to another operation or arrive late; source authenticity does not excuse skipping business checks.
 
-## 11. Retention, cache và phục hồi
+## 11. Retention, Caching, and Recovery
 
-### 11.1. Tách thời gian lưu response khỏi thời gian giữ ràng buộc
+### 11.1. Separate Response Retention from Constraint Retention
 
-Có thể chỉ lưu response đầy đủ 24 giờ, nhưng vẫn cần giữ liên kết khóa hoặc tombstone, operation ID và kết quả nghiệp vụ trong thời gian replay còn phải bị ngăn theo chính sách.
+Full responses may be kept for only 24 hours, yet key links or tombstones, operation IDs, and business outcomes must remain as long as policy forbids replays.
 
-Tombstone là bản ghi tối thiểu cho biết định danh đã được dùng và cách tìm kết quả hoặc từ chối replay; nó không tự chứng minh kết quả nếu không còn liên kết đáng tin.
+A tombstone is a minimal record showing an identifier was used and how to locate outcomes or reject replays; it does not prove outcomes alone without trustworthy links.
 
-Không bắt buộc giữ mọi payload mãi mãi. Cần cân bằng khả năng chống lặp, quyền riêng tư, dung lượng và chính sách retention đã được xác định.
+Retaining every full payload forever is not mandatory. Balance replay prevention, privacy, storage, and defined retention policies.
 
-### 11.2. Không thể quên mọi bằng chứng rồi hứa nhận ra replay
+### 11.2. Cannot Forget All Evidence and Promise Replay Detection
 
-Nếu xóa cả khóa, tombstone, operation ID và mọi ràng buộc nghiệp vụ liên quan, hệ thống có thể không phân biệt request cũ với request mới.
+Deleting keys, tombstones, operation IDs, and all related business constraints can leave the system unable to tell old requests from new ones.
 
-Hợp đồng phải nêu bảo đảm sau hết hạn, nguồn nhận diện còn lại và giới hạn của nó. Nếu chỉ bảo đảm trong một cửa sổ, phải nói rõ. Nếu nghiệp vụ cấm lặp lâu hơn, phải có một lớp ràng buộc bền vững tương ứng.
+Contracts must state post-expiration guarantees, remaining detection sources, and their limits. If guaranteed only within a window, state so explicitly. If business rules forbid repetition longer, maintain a corresponding durable constraint layer.
 
-Không dùng thời gian hết hạn cache làm thời điểm tự động cho phép hoàn lại cùng refund case.
+Never use cache expiration time as an automatic permission to re-refund the same refund case.
 
-### 11.3. Cache không phải nguồn sự thật duy nhất
+### 11.3. Cache Is Not the Sole Source of Truth
 
-Cache có thể tăng tốc replay kết quả nhưng có thể mất, bị eviction hoặc khác nhau giữa instance. Với thao tác nhạy cảm, mất cache không được biến thành quyền tạo thêm tác dụng.
+Caches can speed up outcome replay but can drop, evict, or diverge across instances. For sensitive operations, cache misses must not turn into authority to create extra effects.
 
-Quyết định thực hiện cần dựa trên nguồn chống lặp và trạng thái có thẩm quyền theo mô hình đã chọn. Nếu dùng một kho riêng, phải phân tích khoảng trống nguyên tử giữa kho đó và nơi có tác dụng nghiệp vụ.
+Execution decisions must rely on authoritative deduplication stores and states per chosen model. When using a separate store, analyze atomicity gaps between that store and where business effects occur.
 
-### 11.4. Backup và restore phải giữ quan hệ
+### 11.4. Backups and Restores Must Preserve Relationships
 
-Khôi phục dữ liệu nghiệp vụ mà không khôi phục hoặc đối soát marker chống lặp có thể khiến lệnh cũ được chạy lại. Ngược lại, marker nói đã thành công trong khi nghiệp vụ bị phục hồi về trước commit có thể khiến công việc bị bỏ mất.
+Restoring business data without restoring or reconciling deduplication markers can cause old commands to re-run. Conversely, markers saying succeeded while business data reverted pre-commit can drop work.
 
-Kế hoạch phục hồi cần giữ điểm nhất quán hoặc có quy trình đối soát với nguồn đáng tin, đặc biệt với tác dụng đã xảy ra bên ngoài. Không tự replay toàn bộ queue sau restore mà chưa kiểm tra operation và kết quả thực tế.
+Recovery plans must preserve consistent points or provide reconciliation against trusted sources, especially for already-occurred external effects. Never blindly replay entire queues after restore without checking operations and actual outcomes.
 
-## 12. Hành vi lỗi, phân quyền và quan sát
+## 12. Error Behavior, Authorization, and Observability
 
-### 12.1. Hợp đồng phản hồi minh họa
+### 12.1. Illustrative Response Contract
 
-| Điều kiện | Hành vi cần có |
+| Condition | Required Behavior |
 | --- | --- |
-| Cùng lệnh đã thành công | Trả kết quả hoặc reference ổn định trong quyền được phép |
-| Cùng lệnh đang xử lý | Trả trạng thái đang xử lý hoặc chờ có giới hạn |
-| Cùng khóa khác nội dung | Lỗi xung đột; không đổi lệnh cũ |
-| Không có quyền hiện hành | Không lộ nội dung kết quả chỉ vì khóa đã tồn tại |
-| Kho chống lặp không truy cập được | Không chạy mù thao tác nhạy cảm; trả lỗi tạm thời hoặc xử lý theo mô hình an toàn đã duyệt |
-| Kết quả ngoài hệ thống chưa rõ | Trả trạng thái đối soát, không gọi đó là hoàn tất hoặc chưa từng thực hiện |
-| Response đầy đủ đã hết hạn | Hành vi theo hợp đồng, dựa trên bằng chứng còn lại; không mặc định tạo tác dụng mới |
+| Same command succeeded | Return outcome or stable reference within permitted scope |
+| Same command in progress | Return processing status or bounded wait |
+| Same key, different content | Conflict error; do not alter old command |
+| Lacking current permissions | Do not disclose outcome content merely because key exists |
+| Dedup store unreachable | Do not run sensitive operations blind; return transient error or handle per approved safe model |
+| External outcome undetermined | Return reconciling status; never report completed or unattempted |
+| Full response expired | Follow contract based on remaining evidence; never default to creating new effects |
 
-HTTP 202 hoặc 409 có thể phù hợp cho một số nhánh, nhưng mã cụ thể phải theo thiết kế API. Cần chú ý cả nội dung, quyền truy vấn và điều kiện retry, không chỉ mã HTTP.
+HTTP 202 or 409 may suit some branches, yet specific codes depend on API design. Pay attention to payload, lookup permissions, and retry conditions, not HTTP codes alone.
 
-### 12.2. Quyền phải được kiểm tra khi replay
+### 12.2. Permissions Must Be Checked on Replay
 
-Một lệnh hợp lệ được tạo hôm qua không tự cho phép người gọi hôm nay đọc lại dữ liệu nhạy cảm sau khi họ đã bị thu hồi quyền.
+A valid command created yesterday does not allow a caller today to re-read sensitive data after their permissions were revoked.
 
-Tách quyết định “có được tạo thêm tác dụng không” khỏi quyết định “có được xem kết quả không”. Việc từ chối đọc kết quả không có nghĩa xóa operation hoặc cho phép thực hiện lại.
+Separate "may it create additional effects" from "may the caller view the outcome." Denying outcome reads does not mean deleting the operation or allowing re-execution.
 
-### 12.3. Các tín hiệu cần quan sát
+### 12.3. Signals to Observe
 
-- Số lệnh mới, số replay và số xung đột nội dung.
-- Số operation IN_PROGRESS và tuổi của chúng.
-- Số operation UNKNOWN, tuổi và thời gian đối soát.
-- Tình trạng kho chống lặp, constraint và đường ghi kết quả.
-- Số tác dụng thực tế theo business operation, không chỉ số request.
-- Số lần takeover, worker cũ quay lại và sự kiện đến muộn.
-- Kết quả kiểm tra sau cleanup hoặc restore.
+- New command counts, replay counts, and content conflicts.
+- `IN_PROGRESS` operation counts and ages.
+- `UNKNOWN` operation counts, ages, and reconciliation times.
+- Health of dedup store, constraints, and outcome write paths.
+- Actual effect counts per business operation, not request counts alone.
+- Takeover counts, returning stale workers, and late events.
+- Verification results post-cleanup or post-restore.
 
-Không dùng raw idempotency key, payload nhạy cảm hoặc định danh tùy ý làm nhãn metric không giới hạn. Dấu vết cần đủ liên kết nhưng phải có kiểm soát cardinality, truy cập và retention.
+Never use raw idempotency keys, sensitive payloads, or arbitrary IDs as unbounded metric labels. Trails need linkage yet require cardinality, access, and retention controls.
 
-Bão retry cũng không được làm đầy log. Có thể tổng hợp metric và kiểm soát log từng lần, trong khi giữ audit nghiệp vụ bắt buộc theo chính sách.
+Retry storms must not flood logs. Aggregate metrics and control per-attempt logs while preserving mandatory business audits per policy.
 
-## 13. Bộ yêu cầu bảo mật minh họa
+## 13. Illustrative Security Requirements Set
 
-Các yêu cầu dưới đây áp dụng cho quy trình hoàn tiền đã mô tả. Phạm vi triển khai, nguồn dữ liệu và giới hạn bên cung cấp phải được thay bằng thông tin dự án trước khi nghiệm thu thực tế.
+The following requirements apply to the described refund workflow. Implementation scope, data sources, and provider limits must be filled with project specifics before real acceptance.
 
-| ID | Yêu cầu có thể kiểm chứng | Chủ sở hữu | Bằng chứng đạt |
+| ID | Verifiable Requirement | Owner | Passing Evidence |
 | --- | --- | --- | --- |
-| IDEM-01 | API phải xác định danh tính lệnh từ tenant, principal scope, loại thao tác và khóa theo hợp đồng; token làm mới không được vô tình biến retry thành lệnh mới. | Ứng dụng/bảo mật | Retry qua phiên/token hợp lệ mới vẫn ánh xạ đúng; tenant hoặc chủ thể khác không đọc/chiếm lệnh ngoài quyền. |
-| IDEM-02 | Khóa phải tuân thủ schema, trong ví dụ dài 16–128 byte ASCII; máy chủ không dùng khóa làm quyền truy cập và phải kiểm soát lưu lượng tạo khóa. | Chủ API | Test khóa sai cấu trúc, quá dài, khóa đoán được và tải tạo khóa; không bỏ qua xác thực hoặc làm tài nguyên tăng không giới hạn. |
-| IDEM-03 | Khóa phải ràng buộc fingerprint do máy chủ tính từ nội dung chuẩn; cùng khóa khác nội dung có ý nghĩa bị từ chối, không thay lệnh đã nhận. | Ứng dụng | Đổi số tiền, đồng tiền, payment ID hoặc operation ID bị phát hiện; thay metadata không có ý nghĩa được xử lý đúng hợp đồng. |
-| IDEM-04 | Claim quyền xử lý cùng dedup identity phải nguyên tử trên toàn phạm vi triển khai; các request cạnh tranh không được cùng tạo tác dụng cục bộ bị cấm. | Dữ liệu/ứng dụng | Đồng bộ nhiều request ở điểm claim; chỉ một quyền thực thi được cấp hoặc chỉ một commit nghiệp vụ hợp lệ tồn tại theo thiết kế. |
-| IDEM-05 | Với tác dụng cục bộ, thay đổi nghiệp vụ và marker/kết quả cuối phải cùng commit hoặc có cơ chế tương đương được chứng minh; không có cửa sổ crash tạo lặp hoặc bỏ mất việc. | Dữ liệu | Tiêm lỗi trước/sau từng điểm ghi và khởi động lại; đối chiếu marker với tác dụng thực tế. |
-| IDEM-06 | Mỗi refund case trong ví dụ chỉ tạo một refund operation logic theo chính sách, kể cả dùng khóa API hoặc message ID khác; tổng tiền vẫn chịu hạn mức độc lập. | Nghiệp vụ/ứng dụng | Đổi khóa không vượt ràng buộc; hai case khác nhau vẫn không vượt tổng tiền được phép hoàn. |
-| IDEM-07 | Phản hồi phải phân biệt đang xử lý, thành công, từ chối cuối cùng và chưa rõ; tiếp nhận bền vững không được trình bày như đã hoàn tiền xong. | Chủ API | Contract test so với trạng thái và kết quả nghiệp vụ thực tế tại từng mốc. |
-| IDEM-08 | Kết quả replay được lưu tối thiểu 24 giờ trong ví dụ; cleanup không được làm mất ràng buộc chống lặp nghiệp vụ khi nó còn phải có hiệu lực. | Dữ liệu/chủ dịch vụ | Retry trước/sau thời hạn lưu response không tạo thêm tác dụng bị cấm; đối chiếu tombstone hoặc nguồn ràng buộc còn lại. |
-| IDEM-09 | IN_PROGRESS hoặc UNKNOWN không được tự động cho thực hiện lại chỉ vì hết lease hoặc TTL; takeover phải tuân thủ guard và xử lý worker cũ còn chạy. | Nền tảng/ứng dụng | Làm lease hết hạn khi worker cũ còn hoạt động; không tạo tác dụng lặp, có dấu vết takeover. |
-| IDEM-10 | Mọi lần gửi tới bên cung cấp phải liên kết một operation ổn định; timeout hoặc retry ngoài cửa sổ bảo đảm của họ phải đi qua chính sách tra cứu/đối soát đã duyệt. | Tích hợp | Giả lập bên ngoài nhận lệnh rồi mất response; không tạo lệnh mới tùy ý hoặc retry mù ngoài bảo đảm. |
-| IDEM-11 | Callback và message lặp phải được xác minh, gắn đúng operation và kiểm tra trạng thái; không cộng lại tác dụng hoặc ghi đè kết quả cuối bằng dữ kiện cũ. | Tích hợp/ứng dụng | Test lặp, sai tham chiếu, sai dữ kiện và sai thứ tự; trạng thái và số tiền giữ đúng bất biến. |
-| IDEM-12 | Replay kết quả phải kiểm tra quyền đọc hiện hành; lỗi kho chống lặp không được làm thao tác nhạy cảm bỏ qua kiểm soát. | Bảo mật | Thu hồi quyền rồi replay; mất kho chống lặp trong khi client retry; không lộ kết quả hoặc tạo tác dụng mới trái phép. |
-| IDEM-13 | Phải có metric, audit và chủ xử lý cho operation treo/chưa rõ; log và nhãn metric không được tăng không giới hạn theo khóa do client tạo. | Vận hành | Quan sát tuổi operation, cảnh báo và dữ liệu audit; thử tải replay và khóa mới. |
-| IDEM-14 | Mọi đường thực thi và kế hoạch restore phải giữ quan hệ operation–marker–tác dụng; thay đổi retention, nhà cung cấp hoặc queue phải đánh giá lại bảo đảm. | Chủ dịch vụ | Kiểm kê API, worker, batch, công cụ quản trị và diễn tập phục hồi; không replay mù sau restore. |
+| IDEM-01 | API must identify commands from tenant, principal scope, operation type, and key per contract; refreshed tokens must not turn retries into new commands. | Application/Security | Retries across new valid sessions/tokens map accurately; other tenants/subjects cannot read/claim out-of-scope commands. |
+| IDEM-02 | Keys must follow schema, e.g., 16–128 ASCII bytes; server never treats keys as access authority and controls key-creation traffic. | API Owner | Malformed, oversized, guessable keys, and key-creation load tests; no auth bypass or unbounded resource growth. |
+| IDEM-03 | Keys bind to server-computed fingerprints from canonical content; same key with meaningful content changes rejected without altering received commands. | Application | Altered amount, currency, payment ID, or operation ID detected; meaningless metadata changes handled per contract. |
+| IDEM-04 | Claiming processing rights for a dedup identity is atomic across deployment scope; competing requests never jointly create prohibited local effects. | Data/Application | Synchronize multiple requests at claim point; only one execution authority granted or one valid business commit exists per design. |
+| IDEM-05 | For local effects, business mutations and final markers/outcomes commit together or use proven equivalents; no crash windows duplicate or drop work. | Data | Fault-inject pre/post each write point and restart; reconcile markers with real effects. |
+| IDEM-06 | Each refund case in example creates one logical refund operation per policy, even with different API keys or message IDs; totals still obey independent limits. | Business/Application | Swapping keys bypasses no constraints; distinct cases never exceed refundable total. |
+| IDEM-07 | Responses distinguish processing, succeeded, final rejection, and unclear; durable intake is never presented as refund finished. | API Owner | Contract tests against actual states and business outcomes at each milestone. |
+| IDEM-08 | Replay outcomes retained at least 24 hours in example; cleanup must not erase business deduplication constraints while still effective. | Data/Service Owner | Retries before/after response retention create no prohibited effects; verify tombstones or remaining constraint sources. |
+| IDEM-09 | `IN_PROGRESS` or `UNKNOWN` must not auto-retry merely on lease or TTL expiration; takeovers obey guards and handle still-running stale workers. | Platform/Application | Expire lease while old worker runs; zero duplicate effects, takeover trail present. |
+| IDEM-10 | All external provider calls bind to one stable operation; timeouts or retries outside their guarantee window go through approved lookup/reconciliation policy. | Integration | Simulate external receiving command then losing response; no arbitrary new commands or blind retries past guarantees. |
+| IDEM-11 | Duplicate callbacks and messages must be verified, bound to exact operation, and state-checked; never re-credit or overwrite final outcomes with stale facts. | Integration/Application | Duplicate, wrong-ref, wrong-facts, and out-of-order tests; states and amounts preserve invariants. |
+| IDEM-12 | Outcome replay checks current read permissions; dedup store failures must not let sensitive operations skip controls. | Security | Revoke permissions then replay; drop dedup store during client retry; no unauthorized leaks or new effects. |
+| IDEM-13 | Metrics, audits, and owners exist for stuck/unclear operations; logs and metric labels must not grow unbounded from client-generated keys. | Operations | Observe operation ages, alerts, and audit data; load test replays and fresh keys. |
+| IDEM-14 | All execution paths and restore plans preserve operation–marker–effect relationships; retention, provider, or queue changes require re-evaluating guarantees. | Service Owner | Inventory APIs, workers, batches, admin tools, and recovery drills; no blind post-restore replay. |
 
-Các yêu cầu về cảnh báo cần có thời hạn cụ thể. Ví dụ, hệ thống có thể kiểm tra operation mỗi phút, coi IN_PROGRESS quá 5 phút là cần điều tra và gửi cảnh báo trong 2 phút từ lúc phát hiện. Đây chỉ là ngưỡng quan sát; nó không cho phép tự động chạy lại operation sau 5 phút.
+Alerting requirements need concrete deadlines. For example, check operations every minute, flag `IN_PROGRESS` over 5 minutes for investigation, and alert within 2 minutes of detection. This is merely an observability threshold; it does not authorize auto-rerunning operations after 5 minutes.
 
-UNKNOWN cần thời hạn đối soát và người xử lý phù hợp với bên cung cấp. Nếu thời gian xác nhận hợp lệ của họ dài hơn, phải đặc tả riêng thay vì dùng ngưỡng trên để kết luận thất bại.
+`UNKNOWN` needs reconciliation deadlines and owners suited to the provider. If their valid confirmation time is longer, specify separately rather than using the threshold above to conclude failure.
 
-### Mẫu đặc tả chi tiết
+### Detailed Specification Template
 
 ```text
 ID: IDEM-05
-Mục tiêu: crash không tạo thêm hoặc bỏ mất tác dụng hoàn tiền cục bộ
-Rủi ro: R-IDEM-03 — tác dụng và dấu đã xử lý không cùng bền vững
-Phạm vi: refund operation và dữ liệu hạn mức trong kho được chỉ định
-Dữ kiện bắt buộc:
-  - Dedup identity và fingerprint
-  - Business operation ID theo chính sách
-  - Thay đổi nghiệp vụ, reservation/hạn mức liên quan
-  - Kết quả cuối và ý định sự kiện/audit cần thiết
-Điều kiện:
-  - Tập thay đổi bắt buộc cùng commit hoặc cùng không có hiệu lực
-  - Crash rồi retry không tạo tác dụng cục bộ thứ hai
-  - Không báo SUCCEEDED khi tác dụng bắt buộc chưa đạt
-Ngoài phạm vi:
-  - Không tự suy ra nguyên tử với dịch vụ ngoài
-Chủ sở hữu: đội dữ liệu, phối hợp đội ứng dụng
-Kiểm thử: T-IDEM-03, T-IDEM-04, T-IDEM-05
-Bằng chứng: failpoint, marker, operation, số tiền và phản hồi
+Goal: crashes neither duplicate nor drop local refund effects
+Risk: R-IDEM-03 — effects and processed markers lack shared durability
+Scope: refund operation and limit data within designated store
+Mandatory facts:
+  - Dedup identity and fingerprint
+  - Business operation ID per policy
+  - Business mutations, related reservations/limits
+  - Final outcome and required event/audit intents
+Conditions:
+  - Mandatory change set commits together or takes no effect together
+  - Crash then retry creates no second local effect
+  - Never report SUCCEEDED when mandatory effects are unmet
+Out of scope:
+  - Do not infer atomicity with external services
+Owner: data team, coordinating with application team
+Tests: T-IDEM-03, T-IDEM-04, T-IDEM-05
+Evidence: failpoints, markers, operations, amounts, and responses
 ```
 
-## 14. Ma trận kiểm thử nghiệm thu
+## 14. Acceptance Test Matrix
 
-Thực hiện trên môi trường kiểm soát với dữ liệu giả và bên ngoài giả lập hoặc sandbox. Test cạnh tranh cần điểm đồng bộ hoặc lịch thực thi quan sát được; chỉ tăng số request mà chưa gặp lỗi không đủ chứng minh tính nguyên tử.
+Execute in controlled environments with synthetic data and external mocks or sandboxes. Concurrency tests need synchronization points or observable execution schedules; raising request volume without hitting failures does not prove atomicity.
 
-| Test ID | Điều kiện thử | Kết quả mong đợi | Truy vết |
+| Test ID | Test Condition | Expected Outcome | Traceability |
 | --- | --- | --- | --- |
-| T-IDEM-01 | Gửi lại cùng lệnh và khóa sau khi đã có kết quả; làm mới token nhưng giữ danh tính logic. | Ánh xạ đúng lệnh; không thêm khoản hoàn; phản hồi theo hợp đồng và quyền hiện hành. | IDEM-01, 07, 12 |
-| T-IDEM-02 | Cùng khóa nhưng đổi số tiền, đồng tiền, payment ID hoặc operation ID; riêng lượt khác chỉ đổi trace ID. | Phát hiện thay đổi ngữ nghĩa; xử lý metadata đúng schema; không đổi lệnh cũ. | IDEM-03 |
-| T-IDEM-03 | Cho nhiều instance cùng tiếp cận điểm claim của một dedup identity. | Không có hai tác dụng cục bộ bị cấm; chờ/xung đột có giới hạn và có bằng chứng. | IDEM-04, 05 |
-| T-IDEM-04 | Crash sau marker, sau thay đổi nghiệp vụ, sau kết quả và trước/sau commit theo từng lượt. | Sau recovery, marker khớp tác dụng; không bỏ mất việc hoặc thực hiện thêm ngoài chính sách. | IDEM-05 |
-| T-IDEM-05 | Commit thành công nhưng cắt response; client retry cùng khóa. | Trả lại kết quả đã có hoặc đường tra cứu hợp lệ; không hoàn lần hai. | IDEM-05, 07, 08 |
-| T-IDEM-06 | Dùng khóa khác hoặc message ID khác cho cùng refund case; cho hai case cạnh tranh tổng tiền còn lại. | Ràng buộc nghiệp vụ và hạn mức vẫn đúng, không chỉ dựa vào khóa API. | IDEM-06, 11 |
-| T-IDEM-07 | Hết thời gian lưu response và chạy cleanup; retry operation cũ; giữ một operation UNKNOWN qua mốc TTL. | Không tạo tác dụng bị cấm; UNKNOWN không tự mất bảo vệ; hành vi sau hết hạn đúng hợp đồng. | IDEM-08, 09 |
-| T-IDEM-08 | Cho lease hết hạn khi worker cũ đang bị chậm; worker mới tiếp quản rồi worker cũ tiếp tục. | Chỉ kết quả được phép được ghi nhận; tác dụng không nhân đôi; phát hiện hoặc kiểm soát chủ cũ theo thiết kế. | IDEM-09 |
-| T-IDEM-09 | Bên ngoài nhận lệnh rồi mất response; thử lại gần và sau cửa sổ idempotency của họ. | Giữ operation/reference, chuyển đối soát khi cần; không gửi mù lệnh mới ngoài bảo đảm. | IDEM-10 |
-| T-IDEM-10 | Callback lặp, sai operation, sai số tiền hoặc sai thứ tự. | Không cộng lại tiền hoàn, không ghi đè kết quả cuối bằng sự kiện không phù hợp. | IDEM-11 |
-| T-IDEM-11 | Tenant/người dùng khác dùng cùng khóa; chủ cũ bị thu hồi quyền rồi replay. | Không lộ kết quả hoặc chiếm lệnh ngoài phạm vi; không xóa operation để cho phép thực hiện lại. | IDEM-01, 12 |
-| T-IDEM-12 | Mất cache, ngắt kho chống lặp, dừng worker hoặc luồng đối soát trong các lượt riêng. | Không chạy mù; trạng thái và cảnh báo đúng; không tuyên bố đã hoàn tất khi thiếu bằng chứng. | IDEM-12, 13 |
-| T-IDEM-13 | Tạo nhiều khóa mới, khóa quá dài, replay dồn dập và label tùy ý. | Giới hạn đầu vào/tài nguyên có hiệu lực; metric/log không tạo điểm cạn tài nguyên mới. | IDEM-02, 13 |
-| T-IDEM-14 | Restore DB và queue theo kịch bản; có tác dụng ngoài đã xảy ra trước restore. | Đối soát operation–marker–tác dụng trước khi mở xử lý; không chạy lại queue mù. | IDEM-14 |
+| T-IDEM-01 | Resend same command and key after outcome exists; refresh token while keeping logical identity. | Maps to exact command; no extra refund; response follows contract and current permissions. | IDEM-01, 07, 12 |
+| T-IDEM-02 | Same key altering amount, currency, payment ID, or operation ID; separate run alters only trace ID. | Detects semantic change; handles metadata per schema; leaves old command untouched. | IDEM-03 |
+| T-IDEM-03 | Have multiple instances hit claim point of one dedup identity simultaneously. | Zero prohibited duplicate local effects; bounded wait/conflict with evidence. | IDEM-04, 05 |
+| T-IDEM-04 | Crash after marker, after business mutation, after outcome, and pre/post-commit across runs. | Post-recovery, markers match effects; no dropped work or extra executions outside policy. | IDEM-05 |
+| T-IDEM-05 | Commit succeeds then sever response; client retries same key. | Returns existing outcome or valid lookup path; no second refund. | IDEM-05, 07, 08 |
+| T-IDEM-06 | Use different keys or message IDs for same refund case; race two cases against remaining total. | Business constraints and limits still hold, not relying solely on API keys. | IDEM-06, 11 |
+| T-IDEM-07 | Expire response retention and run cleanup; retry old operation; hold one `UNKNOWN` past TTL. | Creates no prohibited effects; `UNKNOWN` does not lose protection; post-expiry behavior matches contract. | IDEM-08, 09 |
+| T-IDEM-08 | Expire lease while old worker stalls; new worker takes over then old worker resumes. | Only permitted outcome recorded; effects not doubled; stale owner detected or blocked per design. | IDEM-09 |
+| T-IDEM-09 | External receives command then response drops; retry near and past their idempotency window. | Retains operation/reference, shifts to reconciliation when needed; no blind new commands past guarantees. | IDEM-10 |
+| T-IDEM-10 | Duplicate, wrong-operation, wrong-amount, or out-of-order callbacks. | Never re-credits refund or overwrites final outcome with unsuitable events. | IDEM-11 |
+| T-IDEM-11 | Another tenant/user reuses same key; original owner loses rights then replays. | No out-of-scope outcome leaks or hijacks; never deletes operation to permit re-execution. | IDEM-01, 12 |
+| T-IDEM-12 | Drop cache, disconnect dedup store, halt workers or reconciliation streams in separate runs. | Never runs blind; accurate states and alerts; never claims completed without evidence. | IDEM-12, 13 |
+| T-IDEM-13 | Mint many new keys, oversized keys, heavy replays, and arbitrary labels. | Input/resource limits hold; metrics/logs create no new exhaustion vectors. | IDEM-02, 13 |
+| T-IDEM-14 | Restore DB and queues per scenario; external effect occurred prior to restore. | Reconciles operation–marker–effect before reopening processing; no blind queue replay. | IDEM-14 |
 
-Bằng chứng cần có phiên bản ứng dụng, schema, chính sách scope/fingerprint, thời điểm failpoint, định danh liên kết, marker và tác dụng thực tế. Với bên ngoài, phải đối chiếu reference và kết quả đã xác minh.
+Evidence needs application version, schema, scope/fingerprint policy, failpoint timing, linked identifiers, markers, and actual effects. For external systems, reconcile references and verified outcomes.
 
-Không kết luận đạt chỉ vì các response đều giống nhau. Hai response giống hệt vẫn có thể che hai tác dụng. Ngược lại, response khác mã nhưng cùng một operation và không tạo tác dụng mới có thể đúng hợp đồng.
+Do not conclude passing merely because responses match. Two identical responses can hide two effects. Conversely, responses with different codes tied to one operation and zero new effects can be contract-compliant.
 
-## 15. Truy vết qua vòng đời phát triển
+## 15. Traceability Across the Development Lifecycle
 
-Chuỗi truy vết tối thiểu:
+Minimum traceability chain:
 
 ```text
-Mục tiêu bảo mật và ý nghĩa thao tác
-    → Rủi ro lặp, đổi nội dung hoặc mất kết quả
-    → Định danh lệnh và bất biến nghiệp vụ
-    → Yêu cầu IDEM-xx
-    → Scope, fingerprint, trạng thái và ranh giới commit
-    → Test T-IDEM-xx
-    → Audit, metric, đối soát và phục hồi
+Security objectives and operation semantics
+    → Duplication, content-tampering, or lost-outcome risks
+    → Command identifiers and business invariants
+    → Requirements IDEM-xx
+    → Scope, fingerprint, states, and commit boundary
+    → Tests T-IDEM-xx
+    → Audit, metrics, reconciliation, and recovery
 ```
 
-| Mục tiêu | Rủi ro | Yêu cầu | Thiết kế/kiểm chứng |
+| Objective | Risk | Requirement | Design/Verification |
 | --- | --- | --- | --- |
-| Không hoàn hai lần khi retry | Mất response hoặc race | IDEM-04, 05, 07 | Claim nguyên tử và kết quả bền vững; T-IDEM-03, 04, 05 |
-| Không đổi ý nghĩa lệnh cũ | Cùng khóa khác số tiền/người nhận | IDEM-03 | Fingerprint từ schema có thẩm quyền; T-IDEM-02 |
-| Không vượt bất biến bằng khóa mới | Nhiều khóa cho cùng refund case | IDEM-06 | Operation ID và guard nghiệp vụ; T-IDEM-06 |
-| Không lộ kết quả qua replay | Biết khóa nhưng không có quyền | IDEM-01, 12 | Scope đáng tin và phân quyền hiện hành; T-IDEM-11 |
-| Không lặp sau cleanup/restore | Quên marker nhưng tác dụng còn | IDEM-08, 14 | Retention nhiều lớp và đối soát; T-IDEM-07, 14 |
-| Không gọi ngoài mù khi kết quả chưa rõ | Timeout sau khi bên ngoài đã nhận | IDEM-09, 10 | UNKNOWN, reference ổn định và đối soát; T-IDEM-08, 09 |
+| No double refunds on retries | Lost responses or races | IDEM-04, 05, 07 | Atomic claims and durable outcomes; T-IDEM-03, 04, 05 |
+| No altering old command meaning | Same key, different amount/recipient | IDEM-03 | Fingerprints from authoritative schema; T-IDEM-02 |
+| No bypassing invariants via new keys | Multiple keys for same refund case | IDEM-06 | Operation IDs and business guards; T-IDEM-06 |
+| No outcome leaks via replay | Knowing key without permissions | IDEM-01, 12 | Trusted scope and current authorization; T-IDEM-11 |
+| No duplicates post-cleanup/restore | Forgotten markers while effects persist | IDEM-08, 14 | Layered retention and reconciliation; T-IDEM-07, 14 |
+| No blind external calls when unclear | Timeout after external received command | IDEM-09, 10 | `UNKNOWN`, stable references, and reconciliation; T-IDEM-08, 09 |
 
-Thay đổi schema fingerprint, namespace, identity provider, retention, queue hoặc nhà cung cấp có thể làm đổi bảo đảm, dù endpoint giữ nguyên.
+Changes to fingerprint schemas, namespaces, identity providers, retention, queues, or external providers can alter guarantees even if endpoints stay unchanged.
 
-Khi thay phiên bản, cần có chính sách cho khóa và lệnh cũ: chúng tiếp tục được nhận diện theo ngữ nghĩa nào, kết quả cũ có đọc được không, và migration có bảo toàn ràng buộc nghiệp vụ không.
+When versioning, define policies for old keys and commands: under what semantics they continue being recognized, whether old outcomes remain readable, and whether migrations preserve business constraints.
 
-Ngoại lệ phải có phạm vi, thời hạn, rủi ro còn lại, biện pháp bù và người phê duyệt. Không bỏ worker hoặc công cụ quản trị khỏi phạm vi chỉ vì chúng không đi qua API công khai.
+Exceptions need scope, expiration, residual risk, compensating controls, and approvers. Never exclude workers or admin tools from scope merely because they bypass public APIs.
 
-## 16. Những lỗi đặc tả thường gặp
+## 16. Common Specification Pitfalls
 
-| Cách viết hoặc triển khai | Vì sao chưa đủ | Cách cải thiện |
+| Writing or Implementation | Why It Is Insufficient | How to Improve |
 | --- | --- | --- |
-| “Có header Idempotency-Key là xong.” | Không nói scope, độ bền, cạnh tranh và nội dung | Đặc tả đầy đủ hợp đồng và đường thực thi |
-| “Cùng payload là cùng lệnh.” | Hai ý định độc lập có thể giống dữ liệu | Dùng định danh ý định nghiệp vụ phù hợp |
-| “Có key mới thì được chạy mới.” | Có thể cùng một nghiệp vụ bị cấm lặp | Ràng buộc operation ID và hạn mức độc lập |
-| “SELECT chưa có rồi INSERT sau.” | Hai request cùng thấy chưa có | Claim nguyên tử trong phạm vi toàn hệ thống cần bảo vệ |
-| “Lock hết hạn là retry an toàn.” | Worker cũ có thể còn tạo tác dụng | Guard ở nơi ghi tác dụng và takeover có kiểm soát |
-| “Timeout nghĩa là chưa chạy.” | Có thể đã commit hoặc bên ngoài đã nhận | Tra cứu kết quả và biểu diễn UNKNOWN khi cần |
-| “Lưu key trong cache là đủ.” | Cache có thể mất hoặc eviction | Nguồn bền vững và ranh giới nhất quán phù hợp |
-| “TTL hết thì xóa để chạy lại.” | Lịch sử nghiệp vụ vẫn có thể cấm lặp | Tách response retention khỏi ràng buộc chống lặp |
-| “Biết key thì trả response cũ.” | Có thể lộ dữ liệu sau thu hồi quyền | Kiểm tra quyền đọc hiện hành và scope |
-| “Outbox bảo đảm exactly once đầu cuối.” | Bên nhận và tác dụng ngoài có thể lặp | Định danh ổn định, consumer phù hợp và đối soát |
-| “Hai response như nhau chứng minh lũy đẳng.” | Tác dụng bên dưới có thể đã nhân đôi | Đo tác dụng nghiệp vụ thực tế |
-| “Restore xong thì chạy lại toàn bộ queue.” | Marker và tác dụng ngoài có thể khác điểm phục hồi | Đối soát trước khi tiếp tục xử lý |
+| "Adding `Idempotency-Key` header is enough." | Omits scope, durability, concurrency, and content | Specify complete contract and execution paths |
+| "Same payload means same command." | Two independent intents can share identical data | Use appropriate business-intent identifiers |
+| "New key means allowed to run anew." | May belong to a non-repeatable business item | Business operation ID constraints and independent limits |
+| "`SELECT` missing then `INSERT` later." | Two requests both see missing | Atomic claims across the whole system needing protection |
+| "Lock expired means safe to retry." | Old worker may still produce effects | Guards at effect write points and controlled takeovers |
+| "Timeout means unexecuted." | May have committed or external received | Outcome lookup and `UNKNOWN` representation when needed |
+| "Storing keys in cache suffices." | Caches can drop or evict | Durable stores and appropriate consistency boundaries |
+| "TTL expired so delete and rerun." | Business history may still forbid repetition | Separate response retention from deduplication constraints |
+| "Knowing key returns old response." | Can leak data post-revocation | Check current read permissions and scope |
+| "Outbox ensures end-to-end exactly once." | Delivery and external effects can repeat | Stable identifiers, idempotent consumers, and reconciliation |
+| "Two identical responses prove idempotency." | Underlying effects may have doubled | Measure actual business effects |
+| "After restore, rerun the entire queue." | Markers and external effects may sit at different recovery points | Reconcile before resuming processing |
 
-## 17. Bài tập áp dụng
+## 17. Practice Exercise
 
-Một nền tảng cho phép tạo đơn hàng, thu tiền và hoàn tiền một phần. Mobile app tự tạo khóa mới mỗi lần timeout. Worker lưu marker trong cache sau khi gọi bên thanh toán. Cache có TTL 30 phút; bên thanh toán có hợp đồng idempotency riêng chưa được đội phát triển kiểm tra.
+A platform supports creating orders, capturing payments, and partial refunds. The mobile app generates a new key on every timeout. Workers save markers in a cache after calling the payment provider. The cache has a 30-minute TTL; the payment provider has its own idempotency contract not yet verified by the engineering team.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Nêu ít nhất năm kịch bản có thể tạo tác dụng lặp hoặc bỏ mất công việc.
-2. Xác định idempotency key, business operation ID và provider reference cho từng loại thao tác.
-3. Thiết kế scope và fingerprint; giải thích trường nào có ý nghĩa nghiệp vụ.
-4. Viết sáu yêu cầu có ID, phạm vi, điều kiện đạt, thời hạn lưu và chủ sở hữu.
-5. Đề xuất mô hình trạng thái cho đã tiếp nhận, đang xử lý, thành công, từ chối và chưa rõ.
-6. Thiết kế test đồng thời, crash, mất response, hết TTL và callback lặp.
-7. Nêu cách bảo vệ quyền khi trả kết quả replay và cách xử lý lúc kho chống lặp mất.
-8. Chỉ ra điều cần xác minh với bên thanh toán trước khi cam kết không tạo khoản thu/hoàn lặp.
-9. Đề xuất cách restore dữ liệu và queue mà không chạy lại tác dụng bên ngoài đã xảy ra.
+1. List at least five scenarios capable of duplicating effects or dropping work.
+2. Identify idempotency keys, business operation IDs, and provider references for each operation type.
+3. Design scope and fingerprint; explain which fields carry business meaning.
+4. Write six requirements with IDs, scope, pass conditions, retention durations, and owners.
+5. Propose a state model for accepted, processing, succeeded, rejected, and undetermined.
+6. Design tests for concurrency, crashes, lost responses, TTL expiration, and duplicate callbacks.
+7. Explain how to protect permissions when returning replay outcomes and how to handle dedup store outages.
+8. Point out what must be verified with the payment provider before committing to zero duplicate charges/refunds.
+9. Propose how to restore data and queues without re-running already-occurred external effects.
 
-Đáp án tốt cần chứng minh một retry ánh xạ vào đúng ý định, dữ kiện chống lặp còn tồn tại trong khoảng cần bảo vệ và tác dụng thực tế không bị nhân đôi khi có lỗi.
+A good solution must prove retries map to the exact intent, deduplication facts persist across the needed window, and actual effects never double under failures.
 
-## 18. Checklist chấp nhận yêu cầu
+## 18. Requirements Acceptance Checklist
 
-- Cùng lệnh logic đã được phân biệt với cùng payload và cùng message chưa?
-- Scope có tenant và danh tính đáng tin, ổn định theo hợp đồng không?
-- Khóa có schema, giới hạn và quy tắc tái sử dụng rõ ràng không?
-- Fingerprint có do máy chủ tạo và bao phủ đầy đủ nội dung có ý nghĩa không?
-- Cùng khóa khác nội dung có bị xử lý xung đột mà không đổi lệnh cũ không?
-- Claim và ghi tác dụng cục bộ có được bảo vệ nguyên tử không?
-- Bất biến nghiệp vụ và hạn mức có còn hiệu lực khi client đổi khóa không?
-- IN_PROGRESS, kết quả cuối và UNKNOWN có ngữ nghĩa rõ không?
-- Timeout, hết lease hoặc TTL có tránh bị hiểu nhầm là chưa có tác dụng không?
-- Response retention có được tách khỏi vòng đời chống lặp nghiệp vụ không?
-- Bên ngoài có định danh ổn định, cửa sổ bảo đảm và đường đối soát được kiểm chứng không?
-- Replay kết quả có kiểm tra quyền hiện hành không?
-- Metric, audit và cảnh báo có quan sát tác dụng mà không gây cardinality vô hạn không?
-- Cleanup, migration và restore có bảo toàn quan hệ marker–operation–tác dụng không?
-- Test có kiểm tra số tác dụng thực tế trên mọi đường thực thi không?
+- Is "same logical command" distinguished from same payload and same message?
+- Does scope use trustworthy, contract-stable tenants and identities?
+- Do keys have clear schemas, bounds, and reuse rules?
+- Are fingerprints server-generated and covering all meaningful content?
+- Is same key with different content handled as a conflict without altering the old command?
+- Are claiming and local effect recording protected atomically?
+- Do business invariants and limits still hold when clients swap keys?
+- Do `IN_PROGRESS`, final outcomes, and `UNKNOWN` have clear semantics?
+- Do timeouts, lease expirations, or TTL expirations avoid being misread as no effect?
+- Is response retention decoupled from business deduplication lifecycles?
+- Do external boundaries have verified stable identifiers, guarantee windows, and reconciliation paths?
+- Does outcome replay check current permissions?
+- Do metrics, audits, and alerts observe effects without causing unbounded cardinality?
+- Do cleanup, migrations, and restores preserve marker–operation–effect relationships?
+- Do tests verify actual effect counts across every execution path?
 
-Thao tác nghiệp vụ có tính lũy đẳng khi các lần gửi lại được ràng buộc vào đúng ý định, quyền thực thi và kết quả được quản lý bền vững, còn trạng thái chưa rõ luôn có đường kiểm chứng thay vì bị biến thành một lệnh mới.
+Business operations are idempotent when retries bind to exact intent, execution authority and outcomes are managed durably, and undetermined states always have a verification path rather than being turned into a new command.

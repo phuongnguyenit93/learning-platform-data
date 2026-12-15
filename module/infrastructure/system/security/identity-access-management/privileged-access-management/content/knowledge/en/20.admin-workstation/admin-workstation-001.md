@@ -1,351 +1,351 @@
-# Privileged Access Workstation — Máy trạm dành cho truy cập đặc quyền
+# Privileged Access Workstation — Workstation for Privileged Access
 
-## 1. PAW là gì?
+## 1. What is a PAW?
 
-**Privileged Access Workstation (PAW)** là máy trạm được xây dựng, quản lý và sử dụng theo một mức bảo vệ phù hợp để thực hiện công việc quản trị đặc quyền.
+A **Privileged Access Workstation (PAW)** is a workstation built, managed, and operated at an appropriate level of protection to perform privileged administrative work.
 
-PAW bảo vệ điểm khởi đầu của thao tác quản trị: nơi người vận hành đăng nhập, sử dụng yếu tố xác thực, mở portal PAM, chạy công cụ quản trị và tương tác với hệ thống đích.
+A PAW protects the starting point of administrative operations: where the operator signs in, uses authentication factors, opens the PAM portal, runs administrative tools, and interacts with target systems.
 
-Một PAW không chỉ là laptop có thêm tài khoản administrator. Giá trị của nó đến từ việc giảm hoạt động không cần thiết, bảo vệ danh tính và phiên quản trị, kiểm soát phần mềm, quản lý trạng thái thiết bị và giới hạn đường truy cập.
+A PAW is not merely a laptop with an extra administrator account. Its value comes from reducing unnecessary activity, protecting administrative identities and sessions, controlling software, managing device state, and restricting access paths.
 
-Trong quản lý truy cập đặc quyền (PAM), câu hỏi thường được đặt ra là:
+In Privileged Access Management (PAM), the question commonly asked is:
 
-> Ai được quyền quản trị hệ thống nào, bằng cách nào và trong bao lâu?
+> Who is authorized to administer which systems, by what means, and for how long?
 
-PAW bổ sung một câu hỏi quan trọng:
+PAW adds an essential question:
 
-> Người đó đang thao tác từ một môi trường có đủ mức tin cậy hay không?
+> Is that person operating from an environment with a sufficient level of trust?
 
-Ví dụ, một kỹ sư có thể xác thực MFA thành công và được duyệt quyền restart dịch vụ. Nhưng nếu máy đang dùng đã bị kiểm soát, mã độc có thể tìm cách lấy token, đọc nội dung phiên hoặc thực hiện hành động qua phiên của kỹ sư.
+For example, an engineer may successfully authenticate with MFA and receive approval to restart a service. However, if the machine being used has already been compromised, malware could attempt to obtain tokens, read session contents, or perform actions through the engineer's session.
 
-PAW giúp giảm rủi ro đó. Nó vẫn cần kết hợp với least privilege, JIT, JEA, vault, kiểm soát phiên và giám sát hệ thống đích.
+A PAW helps reduce that risk. It still must be combined with least privilege, JIT, JEA, a vault, session controls, and target-system monitoring.
 
-Bài học này tập trung vào mục đích, ranh giới tin cậy, kiến trúc, vòng đời và cách kiểm chứng một PAW trong luồng PAM.
+This lesson focuses on the purpose, trust boundaries, architecture, lifecycle, and verification of a PAW within a PAM flow.
 
-## 2. PAW bảo vệ những tài sản nào?
+## 2. Which assets does a PAW protect?
 
-### 2.1. Không chỉ mật khẩu
+### 2.1. Not just passwords
 
-Một máy quản trị có thể tiếp xúc với nhiều tài sản nhạy cảm:
+An administrative machine may come into contact with many sensitive assets:
 
-| Tài sản | Rủi ro khi bị lộ hoặc lạm dụng |
+| Asset | Risk if exposed or abused |
 |---|---|
-| Mật khẩu hoặc credential đã checkout | Có thể bị sử dụng ngoài phiên được kiểm soát |
-| Private key và quyền sử dụng khóa | Có thể được dùng để giả mạo danh tính hoặc mở kết nối |
-| Cookie và token | Có thể cho phép tiếp tục phiên mà không lặp lại toàn bộ MFA |
-| Phiên quản trị đang mở | Người khác có thể thao tác với quyền hiện tại |
-| Nội dung terminal hoặc giao diện quản trị | Có thể chứa cấu hình, thông tin hệ thống hoặc dữ liệu nhạy cảm |
-| File cấu hình công cụ và context CLI | Có thể chỉ tới môi trường quan trọng hoặc chứa thông tin xác thực |
-| Script, module và công cụ | Có thể trở thành phương tiện chạy mã với quyền cao |
-| Log, bản xuất dữ liệu và file tạm | Có thể giữ bí mật sau khi công việc kết thúc |
+| Checked-out passwords or credentials | Could be used outside the controlled session |
+| Private keys and key-usage rights | Could be used to impersonate an identity or open connections |
+| Cookies and tokens | Could allow continuing a session without repeating full MFA |
+| Open administrative sessions | Someone else could operate with the current privileges |
+| Terminal contents or administrative interfaces | Could contain configurations, system information, or sensitive data |
+| Tool configuration files and CLI contexts | Could point to critical environments or contain authentication details |
+| Scripts, modules, and tools | Could become a vehicle to execute code with elevated privileges |
+| Logs, data exports, and temporary files | Could retain secrets after the task ends |
 
-Một thiết kế không cho hiển thị mật khẩu vẫn cần bảo vệ endpoint. Người kiểm soát máy trạm có thể không cần biết mật khẩu nếu họ dùng được phiên đang hoạt động.
+A design that hides passwords from display still needs endpoint protection. Whoever controls the workstation might not need to know the password if they can use an active session.
 
-### 2.2. MFA không làm endpoint sạch
+### 2.2. MFA does not make an endpoint clean
 
-MFA giúp chứng minh danh tính theo cơ chế được lựa chọn. Nó không tự phát hiện mọi mã độc trên máy.
+MFA helps prove identity according to the chosen mechanism. It does not automatically detect all malware on the machine.
 
-Một cơ chế chống phishing có thể ngăn dùng kết quả xác thực cho một dịch vụ giả, nhưng không bảo đảm rằng mọi hành động sau đăng nhập trên endpoint bị kiểm soát đều là ý muốn của người dùng.
+A phishing-resistant mechanism can prevent using an authentication result for a fraudulent service, but it does not guarantee that every post-login action on a compromised endpoint reflects the user's intent.
 
-Tương tự, khóa được bảo vệ bằng phần cứng có thể khó bị trích xuất hơn. Tuy vậy, nếu môi trường điều khiển bị ảnh hưởng, kẻ tấn công có thể tìm cách yêu cầu sử dụng khóa hoặc điều khiển phiên trong phạm vi được phép.
+Similarly, hardware-backed keys may be harder to extract. However, if the controlling environment is compromised, an attacker may attempt to request key usage or control the session within permitted bounds.
 
-Vì thế, cần bảo vệ cả yếu tố xác thực lẫn môi trường sử dụng yếu tố đó.
+Therefore, both the authentication factor and the environment in which that factor is used must be protected.
 
-### 2.3. Quyền quản trị hệ thống khác quyền quản trị máy trạm
+### 2.3. System administration privileges differ from workstation administration privileges
 
-Người vận hành cần quản trị production không có nghĩa họ phải có quyền quản trị cục bộ thường trực trên PAW.
+An operator needing to administer production does not mean they must have standing local administrator privileges on the PAW.
 
-Nếu người dùng có thể tùy ý tắt bảo vệ, cài phần mềm hoặc sửa chính sách máy trạm, nhiều kiểm soát của PAW sẽ mất hiệu lực.
+If a user can arbitrarily disable protections, install software, or modify workstation policies, many PAW controls lose effectiveness.
 
-Công cụ cần quyền cục bộ cao nên được triển khai qua cơ chế quản lý hoặc nâng quyền có giới hạn. Phải phân biệt rõ:
+Tools requiring elevated local privileges should be deployed via a management mechanism or bounded elevation. A clear distinction must be made between:
 
-- Danh tính dùng hằng ngày.
-- Danh tính quản trị hệ thống đích.
-- Danh tính quản lý chính PAW.
-- Tài khoản hoặc dịch vụ vận hành nền tảng quản lý thiết bị.
+- Daily-use identity.
+- Target-system administrative identity.
+- Identity managing the PAW itself.
+- Accounts or services operating the device management platform.
 
-## 3. PAW, bastion và PAM giữ vai trò khác nhau
+## 3. PAW, bastion, and PAM serve different roles
 
-| Thành phần | Vai trò chính | Điều không tự bảo đảm |
+| Component | Primary role | What it does not guarantee on its own |
 |---|---|---|
-| PAW | Bảo vệ môi trường đầu cuối của người quản trị | Không tự cấp đúng quyền hoặc thu hồi mọi phiên đích |
-| Bastion hoặc jump host | Tạo điểm trung gian cho đường quản trị | Không tự làm máy khách đầu vào trở nên đáng tin cậy |
-| PAM portal và control plane | Điều phối yêu cầu, phê duyệt, cấp quyền và vòng đời | Không tự loại bỏ mã độc trên máy người dùng |
-| Vault | Quản lý credential theo chính sách | Không tự ngăn mọi hành động qua một phiên đã bị chiếm |
-| Gateway hoặc session proxy | Kiểm soát đường kết nối và khả năng quan sát được hỗ trợ | Không nhất thiết hiểu hoặc giới hạn được mọi thao tác của giao thức |
-| Hệ thống đích | Thực thi quyền và hành động cuối cùng | Không tự biết đầy đủ bối cảnh người vận hành nếu chỉ thấy tài khoản kỹ thuật |
+| PAW | Protects the administrator's endpoint environment | Does not automatically grant the right privileges or revoke all target sessions |
+| Bastion or jump host | Creates an intermediary point for the administrative path | Does not automatically make the incoming client machine trustworthy |
+| PAM portal and control plane | Coordinates requests, approvals, authorization, and lifecycle | Does not automatically remove malware on the user's machine |
+| Vault | Manages credentials according to policy | Does not automatically prevent all actions through a hijacked session |
+| Gateway or session proxy | Controls the connection path and supported observability | Does not necessarily understand or restrict every protocol operation |
+| Target system | Enforces final permissions and actions | Does not automatically know full operator context if it only sees a technical account |
 
-Một luồng tham chiếu:
+A reference flow:
 
 ~~~mermaid
 flowchart LR
-    A[Người quản trị và MFA] --> B[PAW được quản lý]
-    B --> C[PAM: kiểm tra thiết bị, yêu cầu và phê duyệt]
-    C --> D[Gateway hoặc tác vụ quản trị có giới hạn]
-    D --> E[Hệ thống đích]
-    F[Quản lý thiết bị, cập nhật và giám sát] --> B
-    B --> G[Bằng chứng thiết bị và hoạt động]
+    A[Administrator and MFA] --> B[Managed PAW]
+    B --> C[PAM: device check, request, and approval]
+    C --> D[Gateway or bounded administrative task]
+    D --> E[Target system]
+    F[Device management, updates, and monitoring] --> B
+    B --> G[Device and activity evidence]
     C --> G
     D --> G
     E --> G
 ~~~
 
-Các lớp hỗ trợ nhau. Nếu người dùng có thể truy cập trực tiếp hệ thống đích từ một laptop thông thường bằng credential dài hạn, chỉ bổ sung PAW vào đường portal chưa giải quyết được đường truy cập đó.
+The layers support one another. If a user can access a target system directly from an ordinary laptop using long-lived credentials, simply adding a PAW to the portal path does not resolve that access path.
 
-Phải xác định và kiểm soát các đường thực sự dẫn tới quyền quản trị.
+The actual paths leading to administrative privileges must be identified and controlled.
 
-## 4. Nguyên tắc tin cậy của môi trường quản trị
+## 4. Trust principles for the administrative environment
 
-### 4.1. Không dùng môi trường dễ bị ảnh hưởng để điều khiển môi trường quan trọng hơn
+### 4.1. Do not use a high-exposure environment to control a more critical environment
 
-Một máy dùng để đọc email, mở tài liệu từ nhiều nguồn, truy cập web tùy ý và cài công cụ cá nhân có nhiều bề mặt tiếp xúc.
+A machine used for reading email, opening documents from many sources, browsing arbitrary websites, and installing personal tools has a large exposure surface.
 
-Nếu cùng môi trường đó giữ phiên quản trị nhạy cảm, một sự cố từ công việc thông thường có thể tác động đến quyền cao hơn.
+If that same environment holds sensitive administrative sessions, an incident from routine work can impact higher privileges.
 
-PAW hướng tới giảm sự pha trộn này. Các hoạt động được phép nên phục vụ trực tiếp công việc quản trị và khả năng vận hành máy trạm.
+A PAW aims to reduce this mixing. Permitted activities should directly serve administrative work and workstation operability.
 
-Điều đó không có nghĩa cấm mọi kết nối mạng. PAW vẫn cần cập nhật, xác thực, phân giải tên, kiểm tra chứng thư, quản lý thiết bị và chuyển log qua những đường đã được kiểm soát.
+That does not mean blocking all network connections. A PAW still needs updates, authentication, name resolution, certificate checking, device management, and log forwarding over controlled paths.
 
-### 4.2. Phân vùng theo mức tác động
+### 4.2. Partition by impact level
 
-Không phải mọi loại quản trị có cùng hậu quả khi bị chiếm.
+Not every type of administration carries the same consequences if compromised.
 
-Ví dụ, tài khoản có thể thay đổi IdP, CA, PAM hoặc nền tảng quản lý thiết bị có thể ảnh hưởng nhiều danh tính và hệ thống khác. Công việc hỗ trợ một ứng dụng giới hạn có phạm vi khác.
+For example, an account capable of modifying the IdP, CA, PAM, or device management platform can affect many other identities and systems. Work supporting a limited application has a different scope.
 
-Tổ chức có thể phân vùng quản trị theo mức tác động và ranh giới tin cậy:
+An organization can partition administration by impact level and trust boundary:
 
-- Hệ thống danh tính và các thành phần quyết định tin cậy.
-- Hạ tầng hoặc nền tảng.
-- Ứng dụng, dịch vụ và dữ liệu thuộc phạm vi cụ thể.
+- Identity systems and components that determine trust.
+- Infrastructure or platform.
+- Applications, services, and data within specific scopes.
 
-Đây là cách phân loại minh họa, không phải sơ đồ bắt buộc cho mọi tổ chức.
+This is an illustrative classification, not a mandatory diagram for every organization.
 
-Cần quyết định nhóm công việc nào có thể dùng chung một PAW, nhóm nào cần cách ly mạnh hơn. Không để credential của vùng nhạy cảm xuất hiện trên một môi trường được quản lý bởi vùng có mức bảo vệ thấp hơn.
+It is necessary to decide which work groups can share a PAW and which require stronger isolation. Do not let credentials of a sensitive zone appear on an environment managed by a zone with a lower level of protection.
 
-### 4.3. Hệ thống quản lý PAW cũng là một tài sản đặc quyền
+### 4.3. The PAW management system is also a privileged asset
 
-Nền tảng có thể đẩy phần mềm hoặc cấu hình xuống PAW có khả năng tác động tới người quản trị.
+A platform capable of pushing software or configurations down to a PAW has the ability to impact administrators.
 
-Vì vậy cần quản lý:
+Therefore, it is necessary to govern:
 
-- Ai có thể thay baseline hoặc cài agent.
-- Ai có thể điều khiển từ xa.
-- Ai có thể thay trust store hoặc chính sách xác thực.
-- Ai đọc được dữ liệu chẩn đoán.
-- Cơ chế phê duyệt, ghi nhận và thu hồi các quyền đó.
+- Who can modify the baseline or install agents.
+- Who can perform remote control.
+- Who can modify the trust store or authentication policies.
+- Who can read diagnostic data.
+- Mechanisms for approving, logging, and revoking those privileges.
 
-Không bảo vệ chặt tài khoản production rồi để một tài khoản hỗ trợ thông thường điều khiển tùy ý mọi PAW.
+Do not tightly protect production accounts only to let an ordinary support account arbitrarily control every PAW.
 
-## 5. Các mô hình triển khai và giới hạn của chúng
+## 5. Deployment models and their limitations
 
-### 5.1. Thiết bị vật lý chuyên dụng
+### 5.1. Dedicated physical device
 
-Một máy vật lý dành cho quản trị giúp tách công việc này khỏi môi trường hằng ngày.
+A physical machine dedicated to administration helps separate this work from the daily environment.
 
-Ưu điểm là ranh giới sử dụng dễ hiểu và có thể giảm phần mềm, dữ liệu không liên quan. Đổi lại, tổ chức phải quản lý thiết bị, cập nhật, dự phòng và trải nghiệm làm việc phù hợp.
+The advantage is an easy-to-understand usage boundary and the ability to reduce unrelated software and data. In return, the organization must manage the device, updates, spares, and a workable user experience.
 
-“Chuyên dụng” không tự có nghĩa an toàn. Máy vẫn cần baseline, quản lý danh tính, hạn chế phần mềm và giám sát.
+“Dedicated” does not automatically mean secure. The machine still needs a baseline, identity management, software restrictions, and monitoring.
 
-### 5.2. Máy quản trị từ xa hoặc VDI
+### 5.2. Remote administrative machine or VDI
 
-Một môi trường quản trị từ xa có thể tập trung công cụ và giảm dữ liệu nằm trên client. Tuy nhiên, client vẫn có thể nhìn màn hình, nhận bàn phím và tương tác với phiên.
+A remote administrative environment can centralize tools and reduce data residing on the client. However, the client can still view the screen, receive keyboard input, and interact with the session.
 
-Nếu client bị kiểm soát, có thể có rủi ro lấy nội dung, điều khiển phiên hoặc thay đổi thao tác. Không nên mặc định truy cập VDI từ mọi máy cá nhân đều đạt mức bảo đảm của một PAW được quản lý.
+If the client is compromised, there may be risks of capturing content, controlling the session, or altering operations. Accessing VDI from any personal machine should not be assumed by default to achieve the assurance level of a managed PAW.
 
-Cần đánh giá cả:
+All of the following must be evaluated:
 
-- Môi trường quản trị từ xa.
-- Endpoint đầu vào.
-- Giao thức và cấu hình phiên.
-- Clipboard, truyền file và chuyển hướng thiết bị.
-- Danh tính, token và khả năng thu hồi.
+- The remote administrative environment.
+- The incoming endpoint.
+- The session protocol and configuration.
+- Clipboard, file transfer, and device redirection.
+- Identities, tokens, and revocation capability.
 
-### 5.3. Máy ảo quản trị trên laptop thông thường
+### 5.3. Administrative virtual machine on an ordinary laptop
 
-Nếu host bị kiểm soát, nó có thể tác động đến máy ảo thông qua màn hình, đầu vào, bộ nhớ, lưu trữ hoặc thành phần ảo hóa tùy kiến trúc.
+If the host is compromised, it can affect the virtual machine through display, input, memory, storage, or virtualization components depending on the architecture.
 
-Vì vậy, đặt một VM quản trị trên host không được bảo vệ tương xứng không tự tạo ra môi trường quản trị đáng tin cậy.
+Therefore, placing an administrative VM on a host without commensurate protection does not automatically create a trustworthy administrative environment.
 
-Máy ảo có thể hữu ích, nhưng phải xem ai quản lý host và ranh giới cách ly thực tế.
+Virtual machines can be useful, but one must examine who manages the host and the actual isolation boundary.
 
-### 5.4. Host được bảo vệ mạnh và môi trường công việc thông thường được cách ly
+### 5.4. Strongly protected host with isolated routine-work environment
 
-Một thiết kế khác đặt môi trường quản trị trên host được quản lý chặt, còn công việc ít tin cậy hơn nằm trong môi trường cách ly.
+Another design places the administrative environment on a tightly managed host, while less-trusted routine work runs inside an isolated environment.
 
-Cách này vẫn cần kiểm soát hypervisor, clipboard, ổ đĩa chia sẻ, thiết bị và việc chuyển dữ liệu. Không có mô hình ảo hóa nào tự loại bỏ mọi rủi ro chỉ bằng một tùy chọn cấu hình.
+This approach still requires controlling the hypervisor, clipboard, shared drives, devices, and data transfer. No virtualization model eliminates all risks simply through a configuration option.
 
-| Mô hình | Điểm cần kiểm chứng |
+| Model | Points to verify |
 |---|---|
-| PAW vật lý | Baseline, phần mềm, danh tính, quản lý và dự phòng |
-| PAW từ xa | Mức tin cậy của cả client và môi trường từ xa |
-| VM quản trị trên host thường | Khả năng host tác động tới môi trường quản trị |
-| Host quản trị với vùng công việc cách ly | Ranh giới cách ly và luồng dữ liệu giữa các vùng |
+| Physical PAW | Baseline, software, identity, management, and spares |
+| Remote PAW | Trust level of both the client and the remote environment |
+| Admin VM on ordinary host | Ability of the host to impact the administrative environment |
+| Admin host with isolated work zone | Isolation boundary and data flows between zones |
 
-Lựa chọn phải dựa trên mô hình đe dọa và yêu cầu vận hành, không chỉ chi phí thiết bị hoặc sự tiện dụng.
+The choice must be based on the threat model and operational requirements, not just hardware cost or convenience.
 
-## 6. Baseline của một PAW
+## 6. Baseline of a PAW
 
-### 6.1. Nguồn triển khai và trạng thái nền
+### 6.1. Deployment source and baseline state
 
-PAW cần được triển khai từ nguồn được quản trị, có cấu hình và lịch sử thay đổi kiểm soát được.
+A PAW must be deployed from a managed source with controllable configuration and change history.
 
-Các cơ chế như bảo vệ quá trình khởi động, mã hóa lưu trữ và kiểm tra tính toàn vẹn có thể hỗ trợ. Tuy nhiên, chúng có mục đích khác nhau:
+Mechanisms such as boot protection, storage encryption, and integrity checking can help. However, they serve different purposes:
 
-- Bảo vệ khởi động hỗ trợ kiểm soát chuỗi khởi động theo khả năng triển khai.
-- Mã hóa lưu trữ bảo vệ dữ liệu khi thiết bị hoặc ổ đĩa bị lấy trong những điều kiện tương ứng.
-- Quản lý cấu hình giúp giữ baseline.
-- Giám sát endpoint hỗ trợ phát hiện và phản ứng.
+- Boot protection supports controlling the boot chain according to deployment capabilities.
+- Storage encryption protects data if the device or drive is taken under the corresponding conditions.
+- Configuration management helps maintain the baseline.
+- Endpoint monitoring supports detection and response.
 
-Mã hóa ổ đĩa không ngăn mã độc đọc dữ liệu qua một phiên đang mở. Một chỉ số “compliant” cũng không chứng minh tuyệt đối rằng máy không bị ảnh hưởng.
+Disk encryption does not prevent malware from reading data through an open session. A “compliant” indicator also does not prove absolutely that the machine has not been affected.
 
-### 6.2. Các nhóm kiểm soát
+### 6.2. Control groups
 
-| Nhóm | Mục tiêu thiết kế |
+| Group | Design objective |
 |---|---|
-| Hệ điều hành và firmware | Duy trì phiên bản, cấu hình và cập nhật được quản lý |
-| Quyền cục bộ | Hạn chế quản trị thường trực của người vận hành |
-| Ứng dụng | Chỉ triển khai công cụ cần thiết và kiểm soát nguồn |
-| Trình duyệt | Giới hạn extension, đồng bộ và các chức năng không phù hợp |
-| Danh tính | Tách tài khoản quản trị với tài khoản công việc thường |
-| Credential | Bảo vệ khóa và hạn chế bí mật tồn tại lâu trên máy |
-| Mạng | Giới hạn đường quản trị và kết nối cần thiết |
-| Giám sát | Quan sát trạng thái, thay đổi và tín hiệu bất thường |
-| Dữ liệu | Quản lý file tạm, bản xuất, clipboard và lưu trữ |
-| Phục hồi | Có thể xây dựng lại từ nguồn được tin cậy và quản lý phương tiện dự phòng |
+| Operating system and firmware | Maintain managed versions, configurations, and updates |
+| Local privileges | Restrict standing administration by the operator |
+| Applications | Deploy only necessary tools and control sources |
+| Browser | Restrict extensions, sync, and inappropriate features |
+| Identity | Separate administrative accounts from routine-work accounts |
+| Credentials | Protect keys and limit long-lived secrets on the machine |
+| Network | Restrict administrative paths and required connections |
+| Monitoring | Observe state, changes, and anomalous signals |
+| Data | Manage temporary files, exports, clipboard, and storage |
+| Recovery | Ability to rebuild from a trusted source and manage spare media |
 
-Danh sách cụ thể phụ thuộc hệ điều hành, công cụ và môi trường. Cần ánh xạ mục tiêu sang khả năng thực thi, thay vì chỉ đặt tên các kiểm soát trong tài liệu.
+The specific list depends on the operating system, tools, and environment. Objectives must be mapped to enforceable capabilities rather than merely naming controls in documentation.
 
-### 6.3. Cập nhật và công cụ quản trị
+### 6.3. Updates and administrative tools
 
-PAW cần bản vá và công cụ tương thích. Trì hoãn cập nhật vô hạn để “giữ ổn định” có thể làm tăng rủi ro; cập nhật không kiểm thử cũng có thể làm mất đường quản trị.
+PAWs need patches and compatible tools. Delaying updates indefinitely to “preserve stability” can increase risk; untested updates can also break administrative paths.
 
-Cần có vòng thử nghiệm, triển khai, theo dõi và khôi phục phù hợp. Các công cụ mới nên qua nguồn phân phối được quản trị.
+Appropriate testing, deployment, monitoring, and recovery cycles are needed. New tools should pass through a managed distribution source.
 
-Chữ ký phần mềm giúp xác minh nguồn và tính toàn vẹn theo cơ chế sử dụng, không tự chứng minh phần mềm phù hợp hoặc không có hành vi nguy hiểm. Cần quản lý cả nguồn, phiên bản, quyền và mục đích sử dụng.
+Software signatures help verify origin and integrity according to the mechanism used, without automatically proving the software is appropriate or free of dangerous behavior. Source, version, permissions, and intended purpose must all be managed.
 
-## 7. Danh tính, credential và phiên trên PAW
+## 7. Identities, credentials, and sessions on a PAW
 
-### 7.1. Tách danh tính theo mục đích
+### 7.1. Separate identities by purpose
 
-Danh tính quản trị nên được sử dụng cho công việc đặc quyền đã xác định. Không dùng để đọc email thông thường, đăng ký dịch vụ bên ngoài hoặc đồng bộ hồ sơ cá nhân.
+An administrative identity should be used for defined privileged work. Do not use it to read routine email, register for external services, or sync personal profiles.
 
-Việc chỉ tạo hai tài khoản trên cùng một môi trường không tự tạo ra ranh giới cách ly mạnh. Cần xem credential, phiên, quyền cục bộ và phần mềm có thể tác động lẫn nhau như thế nào.
+Merely creating two accounts within the same environment does not automatically create a strong isolation boundary. One must examine how credentials, sessions, local privileges, and software can interact with one another.
 
-### 7.2. Hạn chế credential lưu lâu dài
+### 7.2. Limit long-lived stored credentials
 
-Ưu tiên đường truy cập không yêu cầu người dùng giữ bí mật dài hạn khi kiến trúc cho phép, chẳng hạn phiên qua PAM hoặc credential ngắn hạn.
+Prefer access paths that do not require the user to hold long-term secrets when the architecture allows, such as sessions through PAM or short-lived credentials.
 
-Cần quản lý các vị trí dễ giữ lại bí mật:
+Locations prone to retaining secrets must be managed:
 
-- Lịch sử terminal.
-- File cấu hình và biến môi trường.
-- Script.
-- Bộ nhớ công cụ hoặc agent.
-- Cache của CLI.
-- Trình duyệt và extension.
-- Snapshot, bản sao lưu và file chẩn đoán.
+- Terminal history.
+- Configuration files and environment variables.
+- Scripts.
+- Tool or agent memory.
+- CLI caches.
+- Browsers and extensions.
+- Snapshots, backups, and diagnostic files.
 
-Không chỉ kiểm tra có file password.txt hay không. Token và context đăng nhập cũng có thể tạo quyền truy cập.
+Do not check only for the presence of a `password.txt` file. Tokens and login contexts can also grant access.
 
-### 7.3. MFA và khóa được bảo vệ
+### 7.3. MFA and protected keys
 
-MFA phù hợp với rủi ro giúp bảo vệ đăng nhập và hành động nhạy cảm. Có thể sử dụng phương thức chống phishing và bảo vệ khóa bằng phần cứng theo chính sách.
+Risk-appropriate MFA helps protect sign-ins and sensitive actions. Phishing-resistant methods and hardware-backed key protection can be used per policy.
 
-Cần phân biệt:
+Distinguish among:
 
-- Thiết bị đã được đăng ký.
-- Người dùng đã xác thực.
-- Người dùng đã xác thực đủ mới cho hành động.
-- Tài khoản có entitlement hợp lệ.
-- Yêu cầu đã được phê duyệt.
+- Enrolled device.
+- Authenticated user.
+- User authenticated freshly enough for the action.
+- Account with a valid entitlement.
+- Approved request.
 
-Không dùng chứng thư thiết bị như bằng chứng duy nhất rằng một cá nhân cụ thể được phép quản trị.
+Do not use a device certificate as the sole proof that a specific individual is authorized to administer.
 
-### 7.4. Phiên có vòng đời riêng
+### 7.4. Sessions have their own lifecycle
 
-PAW cần tự khóa khi không sử dụng và quản lý phiên đăng nhập. Nhưng khóa màn hình không tự kết thúc phiên PAM hoặc quyền trên đích.
+A PAW must auto-lock when idle and manage login sessions. However, locking the screen does not automatically terminate PAM sessions or target privileges.
 
-Tương tự, đăng xuất portal không nhất thiết thu hồi mọi token hoặc phiên quản trị. Cần có quy trình kết thúc phù hợp với từng công cụ và điểm thực thi.
+Similarly, logging out of the portal does not necessarily revoke all tokens or administrative sessions. Termination procedures appropriate to each tool and enforcement point are required.
 
-Không xóa dữ liệu tùy tiện để “dọn máy” nếu việc đó làm mất bằng chứng cần giữ. Việc dọn cache và dữ liệu phải theo quy trình, phạm vi và khả năng của công cụ.
+Do not delete data arbitrarily to “clean the machine” if doing so destroys evidence that must be retained. Clearing caches and data must follow policy, scope, and tool capabilities.
 
-## 8. Mạng, trình duyệt và chuyển dữ liệu
+## 8. Network, browser, and data transfer
 
-### 8.1. Giới hạn kết nối theo mục đích
+### 8.1. Restrict connections by purpose
 
-PAW thường cần tới các dịch vụ như:
+A PAW typically needs to reach services such as:
 
-- IdP hoặc bộ xác thực.
-- PAM portal, vault và gateway.
-- Hệ thống quản lý thiết bị.
-- Nguồn cập nhật và kho công cụ.
-- DNS, thời gian và dịch vụ kiểm tra chứng thư theo kiến trúc.
-- Nơi thu thập log.
-- Các endpoint quản trị được phép.
+- IdP or authenticator services.
+- PAM portal, vault, and gateway.
+- Device management systems.
+- Update sources and tool repositories.
+- DNS, time, and certificate-checking services per the architecture.
+- Log collection destinations.
+- Permitted administrative endpoints.
 
-Không nên coi vị trí trong mạng nội bộ là bằng chứng đủ để tin cậy. Kết nối vẫn cần xác thực và cấp quyền tương ứng.
+Location on an internal network should not be treated as sufficient proof of trust. Connections still require corresponding authentication and authorization.
 
-Nếu truy cập từ xa, phải có đường mạng được bảo vệ theo chính sách. VPN có thể cung cấp một lớp kết nối nhưng không tự chứng minh endpoint khỏe hoặc người dùng đủ quyền.
+For remote access, a network path protected per policy is required. A VPN can provide a connectivity layer, but it does not prove on its own that the endpoint is healthy or the user is authorized.
 
-### 8.2. Giảm hoạt động web không liên quan
+### 8.2. Reduce unrelated web activity
 
-Trình duyệt trên PAW có thể cần để dùng portal quản trị. Điều đó không có nghĩa nên dùng cùng môi trường cho email, mạng xã hội hoặc mở liên kết tùy ý.
+A browser on a PAW may be needed to use administrative portals. That does not mean the same environment should be used for email, social media, or opening arbitrary links.
 
-Một profile trình duyệt riêng giúp tổ chức công việc nhưng không tự tạo ra ranh giới an toàn tương đương một môi trường cách ly.
+A separate browser profile helps organize work, but does not automatically create a security boundary equivalent to an isolated environment.
 
-Cần quản lý extension, đồng bộ, lưu mật khẩu, download và quyền của website theo nhu cầu. Các giao diện quản trị cũng có thể hiển thị nội dung không đáng tin cậy, nên vẫn cần bảo vệ trình duyệt và ứng dụng.
+Extensions, sync, password saving, downloads, and website permissions must be managed as needed. Administrative interfaces can also display untrusted content, so browser and application protections remain necessary.
 
-### 8.3. Đưa script và công cụ vào vùng quản trị
+### 8.3. Bringing scripts and tools into the administrative zone
 
-Sao chép một đoạn lệnh từ ticket hoặc tài liệu không được kiểm tra có thể đưa hành vi không mong muốn vào phiên đặc quyền.
+Copying a command snippet from a ticket or unreviewed document can introduce unintended behavior into a privileged session.
 
-Nên có đường đưa công cụ và nội dung vào PAW:
+There should be a defined path for bringing tools and content into a PAW:
 
-1. Xác định nguồn và mục đích.
-2. Kiểm tra nội dung, phiên bản và phụ thuộc theo mức rủi ro.
-3. Phân phối qua kho hoặc cơ chế được quản trị.
-4. Ghi nhận thay đổi và người chịu trách nhiệm.
-5. Giới hạn quyền thực thi.
+1. Identify source and purpose.
+2. Inspect content, version, and dependencies according to risk level.
+3. Distribute via a managed repository or mechanism.
+4. Record the change and accountable person.
+5. Restrict execution permissions.
 
-Không nên dùng clipboard hoặc ổ chia sẻ không kiểm soát làm kênh phân phối mặc định cho mọi script.
+The clipboard or uncontrolled file shares should not be used as the default distribution channel for all scripts.
 
-### 8.4. Đưa dữ liệu ra khỏi vùng quản trị
+### 8.4. Moving data out of the administrative zone
 
-Log, ảnh chụp màn hình và bản xuất có thể chứa thông tin nhạy cảm. Cần xác định dữ liệu nào được đưa ra, qua kênh nào và ai được nhận.
+Logs, screenshots, and exports may contain sensitive information. It is necessary to define which data may be moved out, through which channels, and who may receive it.
 
-Với phiên từ xa, các chức năng clipboard, drive redirection, in và truyền file nên được quyết định theo nhu cầu. Bật toàn bộ mặc định có thể làm suy yếu ranh giới dữ liệu; tắt toàn bộ mà không có đường làm việc thay thế có thể khiến người dùng tìm cách đi vòng.
+For remote sessions, clipboard, drive redirection, printing, and file transfer capabilities should be decided based on need. Enabling everything by default can weaken data boundaries; disabling everything without an alternative workflow can push users to find workarounds.
 
-## 9. Dùng trạng thái thiết bị trong quyết định PAM
+## 9. Using device posture in PAM decisions
 
-### 9.1. Device posture là một đầu vào có nguồn tin cậy
+### 9.1. Device posture is an input with a trusted source
 
-PAM có thể kiểm tra thiết bị đã được quản lý, baseline hiện hành, trạng thái giám sát hoặc tín hiệu rủi ro theo kiến trúc.
+PAM can check whether a device is managed, its current baseline, monitoring state, or risk signals per the architecture.
 
-Dữ liệu cần được lấy hoặc xác minh từ nguồn đáng tin cậy, với thông tin về độ mới và liên kết tới thiết bị.
+Data must be obtained or verified from a trusted source, with freshness metadata and binding to the device.
 
-Không tin các dữ liệu như:
+Do not trust data such as:
 
 ~~~text
-Một header client tự gửi: managed-device=true
-Tên máy do người dùng nhập
-Một ảnh chụp màn hình chứng minh đã cài agent
-User-Agent của trình duyệt
-Một bản báo cáo cũ không còn gắn với phiên hiện tại
+A self-sent client header: managed-device=true
+A user-entered hostname
+A screenshot proving an agent is installed
+Browser User-Agent
+An old report no longer bound to the current session
 ~~~
 
-Định danh thiết bị, bằng chứng sở hữu khóa và trạng thái thiết bị là những thành phần khác nhau. Cần biết mỗi thành phần chứng minh điều gì.
+Device identity, proof of key possession, and device posture are distinct components. One must know what each component proves.
 
-### 9.2. Trạng thái thiếu hoặc quá cũ
+### 9.2. Missing or stale posture
 
-Một trạng thái “healthy” từ lâu có thể không phản ánh máy hiện tại. Chính sách nên quy định tuổi dữ liệu, điều kiện đánh giá lại và hành vi khi không có kết quả.
+A “healthy” state from long ago may not reflect the current machine. Policy should specify data age, re-evaluation conditions, and behavior when results are unavailable.
 
-Đối với quyền nhạy cảm, không nên tự coi unknown là đạt. Nếu nền tảng quản lý thiết bị lỗi, cần tuyến vận hành hoặc khẩn cấp đã định nghĩa, không cho phép mọi máy không quản lý truy cập thay thế.
+For sensitive privileges, unknown should not automatically be treated as passing. If the device management platform fails, a defined operational or emergency route is needed, rather than allowing any unmanaged machine to access as a fallback.
 
-Phiên đang hoạt động cũng cần chính sách riêng: khi nào phải chặn thao tác mới, yêu cầu đánh giá lại hoặc thu hồi. Không tự gia hạn quyền vô hạn vì dịch vụ posture đang không phản hồi.
+Active sessions also need their own policy: when new operations must be blocked, re-evaluation required, or sessions revoked. Do not indefinitely extend privileges just because the posture service is unresponsive.
 
-### 9.3. Chính sách minh họa
+### 9.3. Illustrative policy
 
-Mô hình dưới đây chỉ diễn tả ý định thiết kế:
+The model below expresses design intent only:
 
 ~~~yaml
 privileged_workstation_access:
@@ -378,204 +378,204 @@ privileged_workstation_access:
     maintain_tested_recovery_workstation: true
 ~~~
 
-Một thuộc tính trong cấu hình không tự tạo ra kiểm soát. Cần xác định thành phần nào xác minh, thành phần nào thực thi và bằng chứng nào chứng minh kết quả.
+An attribute in configuration does not create a control on its own. One must determine which component verifies, which component enforces, and what evidence proves the outcome.
 
-## 10. Quy trình làm việc tham chiếu
+## 10. Reference workflow
 
-### 10.1. Trước khi truy cập
+### 10.1. Before access
 
-Người vận hành cần biết mình đang dùng đúng PAW, đúng vùng quản trị và đúng danh tính.
+Operators must know they are using the right PAW, the right administrative zone, and the right identity.
 
-Luồng chuẩn có thể gồm:
+A standard flow may include:
 
-- Xác nhận trạng thái thiết bị theo cơ chế được quản lý.
-- Đăng nhập bằng danh tính quản trị phù hợp.
-- Thực hiện MFA hoặc step-up theo chính sách.
-- Chọn đúng tài nguyên và môi trường.
-- Tạo yêu cầu với action hoặc role tối thiểu.
-- Nhận phê duyệt nếu cần và kiểm tra cửa sổ.
-- Mở phiên hoặc tác vụ qua đường được kiểm soát.
+- Confirming device posture through a managed mechanism.
+- Signing in with the appropriate administrative identity.
+- Performing MFA or step-up authentication per policy.
+- Selecting the right resource and environment.
+- Creating a request with the minimal action or role.
+- Obtaining approval if required and checking the access window.
+- Opening a session or task through a controlled path.
 
-Tính đủ điều kiện của thiết bị không thay thế quyền người dùng. Một PAW hợp lệ không cho phép người sử dụng quản trị mọi hệ thống.
+Device eligibility does not replace user authorization. A valid PAW does not allow its user to administer every system.
 
-### 10.2. Trong lúc thao tác
+### 10.2. During operation
 
-Chỉ thực hiện công việc trong phạm vi đã được cấp. Nếu cần quyền rộng hơn, dùng quy trình thay đổi yêu cầu.
+Perform only work within the granted scope. If broader privileges are needed, use the request-modification process.
 
-Cần thận trọng với:
+Exercise caution with:
 
-- Nội dung copy từ nguồn bên ngoài.
-- Credential xuất hiện trong output.
-- Chạy công cụ ở chế độ debug có thể ghi bí mật.
-- Chuyển sang tài khoản hoặc context khác ngoài ý định.
-- Mở thêm phiên tới môi trường khác mà không nhận ra.
-- Để phiên mở khi rời máy.
+- Content copied from external sources.
+- Credentials appearing in output.
+- Running tools in debug mode that may log secrets.
+- Switching to an unintended account or context.
+- Opening additional sessions to another environment without noticing.
+- Leaving sessions open when stepping away from the machine.
 
-Đối với công việc có action được đóng gói hoặc JEA, nên sử dụng khả năng được cấp thay vì tìm cách lấy shell toàn quyền chỉ để tiện hơn.
+For tasks with packaged actions or JEA, use the granted capability rather than seeking a full-privilege shell merely for convenience.
 
-### 10.3. Sau khi hoàn tất
+### 10.3. After completion
 
-Kết thúc phiên và quyền theo vòng đời của hệ thống. Đối chiếu yêu cầu, lease hoặc entitlement nếu quy trình yêu cầu.
+Terminate sessions and privileges according to the system's lifecycle. Reconcile requests, leases, or entitlements if required by process.
 
-Dữ liệu cần giữ phải đi vào nơi lưu bằng chứng phù hợp. File tạm hoặc bản xuất không còn cần thiết được xử lý theo chính sách dữ liệu, không để tích lũy trên PAW.
+Data that must be retained goes to the appropriate evidence store. Temporary files or exports no longer needed are handled per data policy, rather than accumulating on the PAW.
 
-Nếu có công việc nền tiếp tục chạy, phải có danh tính, trách nhiệm và cơ chế kết thúc riêng. Không giữ một phiên tương tác đặc quyền mở vô hạn để duy trì công việc đó.
+If background jobs continue running, they must have their own identity, accountability, and termination mechanism. Do not leave an interactive privileged session open indefinitely to sustain that job.
 
-## 11. Giám sát và bằng chứng
+## 11. Monitoring and evidence
 
-### 11.1. Liên kết thiết bị với quyền thực tế
+### 11.1. Linking device to actual privileges
 
-Một chuỗi bằng chứng hữu ích:
+A useful evidence chain:
 
 ~~~text
-Thiết bị và phiên bản baseline
-    → danh tính quản trị
-    → bằng chứng xác thực
-    → yêu cầu và phê duyệt
-    → entitlement hoặc lease
-    → phiên đích hoặc action
-    → kết quả và thu hồi
+Device and baseline version
+    → administrative identity
+    → authentication evidence
+    → request and approval
+    → entitlement or lease
+    → target session or action
+    → outcome and revocation
 ~~~
 
-Các dữ liệu có thể gồm device ID, thời điểm posture, principal, request ID, session ID, tài nguyên và kết quả.
+Data may include device ID, posture timestamp, principal, request ID, session ID, resource, and outcome.
 
-Không đưa token, cookie hoặc private key vào log để tiện đối chiếu. Bản ghi phiên hoặc output có thể chứa dữ liệu nhạy cảm và cần quyền truy cập, thời gian lưu phù hợp.
+Do not put tokens, cookies, or private keys into logs for correlation convenience. Session recordings or outputs may contain sensitive data and require appropriate access controls and retention periods.
 
-### 11.2. Những thay đổi cần quan sát
+### 11.2. Changes to observe
 
-Ví dụ các sự kiện đáng chú ý:
+Examples of notable events:
 
-- Tắt hoặc mất liên lạc với cơ chế bảo vệ endpoint.
-- Thay đổi baseline hoặc trust store.
-- Cài ứng dụng hoặc extension ngoài quy trình.
-- Thêm quyền quản trị cục bộ.
-- Sử dụng đường điều khiển từ xa không được phép.
-- Chuyển credential hoặc dữ liệu ra ngoài phạm vi.
-- Truy cập trực tiếp tới đích thay vì qua đường PAM.
-- Sử dụng danh tính quản trị từ một thiết bị không được chấp nhận.
-- Phiên hoặc quyền còn tồn tại sau một sự kiện thu hồi.
+- Disabling or losing contact with endpoint protection mechanisms.
+- Changes to the baseline or trust store.
+- Installing applications or extensions outside the process.
+- Adding local administrative privileges.
+- Using unauthorized remote-control paths.
+- Moving credentials or data outside scope.
+- Accessing targets directly instead of through the PAM path.
+- Using an administrative identity from an unapproved device.
+- Sessions or privileges persisting after a revocation event.
 
-Một chỉ số riêng lẻ không luôn đủ để kết luận xâm nhập. Cần kết hợp bằng chứng và ngữ cảnh, nhưng không nên bỏ qua tín hiệu chỉ vì công việc đang gấp.
+A single indicator is not always enough to conclude compromise. Evidence and context must be combined, yet signals should not be ignored simply because work is urgent.
 
-### 11.3. Quan sát khả năng hoạt động
+### 11.3. Operational observability
 
-Ngoài an toàn, cần theo dõi khả năng vận hành:
+Beyond security, operational viability must be monitored:
 
-- Tỷ lệ PAW đạt baseline.
-- Cập nhật và triển khai công cụ thất bại.
-- Số lần bị chặn do posture quá cũ.
-- Khả năng đăng nhập và mở phiên đúng đường.
-- Thiết bị dự phòng có còn sử dụng được không.
-- Thời gian xây dựng lại và khôi phục công việc quản trị.
+- Percentage of PAWs meeting the baseline.
+- Failed updates and tool deployments.
+- Number of blocks due to stale posture.
+- Ability to sign in and open sessions via the proper path.
+- Whether spare devices remain usable.
+- Time to rebuild and restore administrative work.
 
-Nếu đường chuẩn thường xuyên không dùng được, người vận hành có thể tìm đường khác. Cần sửa nguyên nhân và cung cấp tuyến dự phòng phù hợp.
+If the standard path frequently fails to work, operators may seek other paths. Root causes must be fixed and suitable backup routes provided.
 
-## 12. Khi PAW bị mất hoặc nghi xâm nhập
+## 12. When a PAW is lost or suspected compromised
 
-### 12.1. Giới hạn tác động bằng một môi trường còn đáng tin cậy
+### 12.1. Limit impact using a still-trustworthy environment
 
-Khi có dấu hiệu máy bị kiểm soát, không nên tiếp tục dùng chính máy đó để xử lý toàn bộ bí mật và quyền của sự cố.
+When there are signs a machine is compromised, do not continue using that same machine to handle all secrets and privileges for the incident.
 
-Theo quy trình ứng phó, có thể cần:
+Depending on the response process, it may be necessary to:
 
-- Cô lập thiết bị hoặc hạn chế kết nối.
-- Thu thập và bảo vệ bằng chứng.
-- Chuyển việc điều phối sang một PAW khác đủ điều kiện.
-- Chặn thiết bị tiếp tục nhận quyền mới.
-- Đánh giá phiên, token, chứng thư và credential liên quan.
-- Xác định hệ thống đích đã được truy cập.
-- Theo dõi các quyền hoặc thay đổi tồn tại trên đích.
+- Isolate the device or restrict connectivity.
+- Collect and preserve evidence.
+- Shift coordination to another eligible PAW.
+- Block the device from receiving new privileges.
+- Assess related sessions, tokens, certificates, and credentials.
+- Identify target systems that were accessed.
+- Track persistent privileges or changes on targets.
 
-Quyết định thu thập bằng chứng, cô lập hoặc khôi phục phải phối hợp với yêu cầu vận hành. Không tự xóa toàn bộ máy trước khi xem xét bằng chứng cần giữ.
+Decisions on evidence collection, isolation, or recovery must coordinate with operational requirements. Do not wipe the entire machine before considering what evidence must be preserved.
 
-### 12.2. Thu hồi theo phạm vi thực tế
+### 12.2. Revoke according to actual scope
 
-Một PAW bị ảnh hưởng có thể liên quan tới nhiều lớp:
+An affected PAW may involve multiple layers:
 
-| Lớp | Việc cần đánh giá |
+| Layer | What needs assessment |
 |---|---|
-| Đăng nhập thiết bị | Khóa hoặc vô hiệu hóa khả năng dùng thiết bị |
-| Danh tính quản trị | Trạng thái tài khoản, yếu tố xác thực và quyền |
-| Portal, API và CLI | Phiên, cookie, token hoặc context đã tạo |
-| PAM | Yêu cầu, lease, entitlement và phiên đang hoạt động |
-| Hệ thống đích | Phiên, tài khoản, tác vụ hoặc cấu hình đã phát sinh |
-| Credential | Bí mật đã tiết lộ hoặc có khả năng bị sử dụng |
-| Nền tảng quản lý PAW | Khả năng thay đổi chính sách hoặc phân phối phần mềm |
+| Device sign-in | Lock or disable the ability to use the device |
+| Administrative identity | Account status, authentication factors, and privileges |
+| Portal, API, and CLI | Sessions, cookies, tokens, or contexts created |
+| PAM | Requests, leases, entitlements, and active sessions |
+| Target systems | Sessions, accounts, tasks, or configurations created |
+| Credentials | Secrets disclosed or potentially used |
+| PAW management platform | Ability to alter policies or distribute software |
 
-Không coi khóa màn hình hoặc đổi mật khẩu là đủ để xử lý mọi lớp.
+Do not treat locking the screen or changing a password as sufficient to address all layers.
 
-Nếu thiết bị bị mất khi đã mã hóa và tắt, mức phơi nhiễm có thể khác với mất thiết bị đang mở phiên. Cần đánh giá trạng thái thực tế; mã hóa lưu trữ không thay thế thu hồi danh tính thiết bị khi cần.
+If a device is lost while encrypted and powered off, exposure may differ from losing a device with active open sessions. Actual state must be assessed; storage encryption does not replace revoking device identity when required.
 
-### 12.3. Xây dựng lại và khôi phục tin cậy
+### 12.3. Rebuilding and restoring trust
 
-Sau xâm nhập, chỉ chạy một lần quét rồi tiếp tục dùng có thể không đủ cơ sở để khôi phục mức tin cậy.
+After a compromise, simply running a scan and resuming use may not provide sufficient basis to restore trust.
 
-Có thể cần xây dựng lại từ nguồn được quản trị, cấp lại danh tính thiết bị, xử lý khóa và xác minh baseline trước khi cho nhận quyền mới.
+It may be necessary to rebuild from a managed source, re-issue device identity, handle keys, and verify the baseline before allowing new privileges.
 
-Nếu chính nguồn triển khai hoặc nền tảng quản lý bị ảnh hưởng, xây dựng lại từ cùng nguồn đó chưa giải quyết được vấn đề. Phải xác định lại ranh giới tin cậy và phạm vi sự cố.
+If the deployment source or management platform itself was affected, rebuilding from that same source does not solve the problem. Trust boundaries and incident scope must be re-established.
 
-Việc đưa PAW trở lại sử dụng cần có bằng chứng về nguồn, cấu hình và các bước xác minh phù hợp.
+Returning a PAW to service requires evidence of source, configuration, and appropriate verification steps.
 
-## 13. Dự phòng và break-glass
+## 13. Spares and break-glass
 
-PAW là một thành phần của đường quản trị, nên cũng có thể hỏng hoặc không lấy được trong sự cố.
+A PAW is a component of the administrative path, so it too can fail or be unavailable during an incident.
 
-Cần chuẩn bị phương tiện dự phòng đáp ứng kịch bản:
+Backup means must be prepared to meet scenarios:
 
-- Thiết bị hoặc môi trường quản trị dự phòng được quản lý.
-- Người đủ điều kiện sử dụng.
-- Phương tiện xác thực còn hiệu lực.
-- Công cụ và đường mạng cần thiết.
-- Khả năng ghi bằng chứng khi một số hệ thống trung tâm không hoạt động.
-- Quy trình kết thúc và trả thiết bị về trạng thái sẵn sàng.
+- Managed spare administrative devices or environments.
+- Eligible personnel authorized to use them.
+- Valid authentication factors.
+- Necessary tools and network paths.
+- Ability to record evidence when some central systems are down.
+- Procedures to close out and return the device to a ready state.
 
-Không nên giải quyết bằng cách cho phép mọi laptop cá nhân dùng tài khoản quản trị khẩn cấp. Một tuyến có mức bảo đảm thấp hơn, nếu thật sự cần, phải là ngoại lệ có thẩm quyền, phạm vi và thời hạn rõ.
+Do not solve this by allowing any personal laptop to use emergency administrative accounts. A lower-assurance path, if genuinely required, must be an exception with clear authority, scope, and expiration.
 
-Thiết bị để trong kho vẫn cần kiểm tra cập nhật, chứng thư, pin, phương tiện kết nối và khả năng đăng nhập. “Có một máy dự phòng” không đồng nghĩa đường khôi phục đã dùng được.
+Devices stored in inventory still need checks for updates, certificates, battery, connectivity media, and sign-in capability. “Having a spare machine” does not mean the recovery path is usable.
 
-Diễn tập nên kiểm tra cả tình huống dịch vụ quản lý hoặc xác thực chính bị lỗi, theo phạm vi được phép.
+Exercises should also test scenarios where primary management or authentication services fail, within authorized scope.
 
-## 14. Tình huống: vận hành production từ PAW
+## 14. Scenario: operating production from a PAW
 
-Một kỹ sư dùng máy hằng ngày để đọc ticket và trao đổi về sự cố. Khi cần thao tác production, kỹ sư chuyển sang PAW thuộc vùng quản trị phù hợp.
+An engineer uses a daily machine to read tickets and discuss incidents. When production operations are needed, the engineer switches to a PAW belonging to the appropriate administrative zone.
 
-Quy trình:
+Workflow:
 
-1. PAW được nhận diện và có trạng thái đủ mới theo chính sách.
-2. Kỹ sư dùng danh tính quản trị riêng và xác thực phù hợp.
-3. Yêu cầu được giới hạn vào hai instance dịch vụ và action restart.
-4. Chủ hệ thống phê duyệt cửa sổ một giờ.
-5. PAM mở tác vụ hoặc phiên theo phạm vi được cấp.
-6. Kỹ sư không nhận quyền quản trị cục bộ trên PAW chỉ vì đang quản trị production.
-7. Một script gửi trong ticket không được chạy trực tiếp; nếu cần, nó đi qua đường kiểm tra và phân phối công cụ.
-8. Sau công việc, phiên và quyền được kết thúc, bằng chứng được liên kết và dữ liệu tạm được xử lý.
+1. The PAW is identified and has posture fresh enough per policy.
+2. The engineer uses a dedicated administrative identity and appropriate authentication.
+3. The request is scoped to two service instances and the restart action.
+4. The system owner approves a one-hour window.
+5. PAM opens the task or session within the granted scope.
+6. The engineer does not receive local admin privileges on the PAW merely because they administer production.
+7. A script sent in a ticket is not run directly; if needed, it passes through the tool inspection and distribution path.
+8. After the task, sessions and privileges are terminated, evidence is linked, and temporary data is handled.
 
-Nếu máy hằng ngày bị ảnh hưởng, ranh giới sử dụng giúp giảm khả năng sự cố đó trực tiếp tiếp cận phiên và credential quản trị. Tuy nhiên, ranh giới chỉ có giá trị khi không có đường đồng bộ, điều khiển hoặc chia sẻ dữ liệu làm mất sự tách biệt đã thiết kế.
+If the daily machine is affected, the usage boundary helps reduce the likelihood of that incident directly reaching administrative sessions and credentials. However, the boundary only holds when there are no sync, control, or data-sharing paths that break the designed separation.
 
-Nếu kỹ sư có thể mở cùng quyền production từ máy hằng ngày bằng một đường khác, cần xem lại phạm vi thực thi của chính sách.
+If the engineer can open the same production privileges from the daily machine via another path, policy enforcement scope must be reviewed.
 
-## 15. Kiểm chứng trước khi đưa vào vận hành
+## 15. Pre-production verification
 
-Kiểm tra phải bao phủ thiết bị, luồng PAM và khả năng phục hồi.
+Testing must cover the device, PAM flow, and recovery capability.
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected outcome |
 |---|---|
-| Máy không được quản lý yêu cầu quyền đặc quyền | Bị chặn theo chính sách |
-| Client tự khai trạng thái managed | Không được tin như bằng chứng hợp lệ |
-| Posture thiếu hoặc quá cũ | Không tự được coi là đạt |
-| PAW hợp lệ nhưng người dùng không có entitlement | Không được cấp quyền |
-| Danh tính hằng ngày dùng đường quản trị nhạy cảm | Bị xử lý theo chính sách tách danh tính |
-| Người vận hành cài công cụ hoặc extension ngoài quy trình | Bị chặn hoặc được phát hiện theo kiểm soát |
-| Người dùng tìm cách tắt bảo vệ hoặc sửa baseline | Không có quyền tùy ý thực hiện |
-| Gọi API hoặc truy cập đích trực tiếp từ máy khác | Không có đường bỏ qua ngoài phạm vi được chấp nhận |
-| Chuyển script, file hoặc clipboard giữa các vùng | Áp dụng đúng ranh giới dữ liệu |
-| Session đang mở khi thiết bị không còn đủ điều kiện | Xử lý đúng cơ chế đã công bố |
-| Khóa hoặc đăng xuất PAW | Không bị hiểu nhầm là đã thu hồi mọi phiên đích |
-| Thiết bị bị báo mất | Có thể chặn, thu hồi và theo dõi các lớp liên quan |
-| Nền tảng quản lý PAW thay cấu hình | Có thẩm quyền, bằng chứng và giám sát |
-| Xây dựng lại thiết bị | Có nguồn, baseline và xác minh trước khi cấp quyền |
-| PAW chính không sử dụng được | Phương tiện dự phòng hoạt động trong kịch bản đã thiết kế |
-| Kiểm tra log và file chẩn đoán | Không chứa credential hoặc token dùng lại ngoài kiểm soát |
-| Kết thúc công việc | Quyền, phiên và dữ liệu được xử lý theo vòng đời |
+| Unmanaged machine requests privileged access | Blocked per policy |
+| Client self-asserts managed status | Not trusted as valid evidence |
+| Missing or stale posture | Not automatically treated as passing |
+| Valid PAW but user lacks entitlement | Privilege is not granted |
+| Daily identity uses sensitive administrative path | Handled per identity-separation policy |
+| Operator installs tools or extensions outside process | Blocked or detected per control |
+| User attempts to disable protections or alter baseline | Lacks arbitrary permission to do so |
+| Calling APIs or accessing targets directly from another machine | No bypass path outside accepted scope |
+| Transferring scripts, files, or clipboard across zones | Proper data boundaries applied |
+| Open session when device is no longer eligible | Handled per published mechanism |
+| Locking or signing out of PAW | Not mistaken for revoking all target sessions |
+| Device reported lost | Can block, revoke, and track related layers |
+| PAW management platform modifies configuration | Has authority, evidence, and monitoring |
+| Device rebuild | Has source, baseline, and verification before granting privileges |
+| Primary PAW unavailable | Spare means work within the designed scenario |
+| Inspecting logs and diagnostic files | Do not contain uncontrolled reusable credentials or tokens |
+| Task completion | Privileges, sessions, and data handled per lifecycle |
 
-PAW tạo một điểm khởi đầu được bảo vệ cho công việc đặc quyền. Để ranh giới đó có hiệu lực, tổ chức cần quản lý cả thiết bị, nền tảng điều khiển thiết bị, danh tính, công cụ, đường dữ liệu và phiên PAM; đồng thời kiểm chứng được cách khôi phục khi chính máy trạm quản trị gặp sự cố.
+A PAW establishes a protected starting point for privileged work. For that boundary to be effective, the organization must manage the device, the device-control platform, identities, tools, data paths, and PAM sessions—while also verifying how to recover when the administrative workstation itself encounters an incident.

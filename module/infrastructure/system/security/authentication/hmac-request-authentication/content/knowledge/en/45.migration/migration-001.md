@@ -1,72 +1,72 @@
-# Di trú scheme cũ — Chuyển cơ chế xác thực HTTP sang HMAC có phiên bản
+# Legacy Scheme Migration — Transitioning HTTP Authentication to Versioned HMAC
 
-## 1. Di trú scheme cũ là gì và vì sao cần làm?
+## 1. What Is Legacy Scheme Migration and Why Is It Needed?
 
-Trong hệ thống **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, HTTP request được xác thực bằng HMAC với shared secret trên một **canonical request**. Hợp đồng ký cần quy định chính xác method, URI, header và/hoặc body nào được bảo vệ. Timestamp và nonce hỗ trợ chống replay; key rotation quản lý vòng đời credential; proxy/gateway có thể ảnh hưởng đến cách hai phía diễn giải request. Sau khi xác thực thành công, hệ thống vẫn phải kiểm tra **phân quyền** trước khi thực hiện nghiệp vụ.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** system, HTTP requests are authenticated using HMAC with a shared secret over a **canonical request**. The signing contract must specify exactly which method, URI, headers, and/or body are protected. Timestamp and nonce support anti-replay protection; key rotation manages credential lifecycles; proxies/gateways can affect how both sides interpret a request. After successful authentication, the system must still check **authorization** before executing business logic.
 
-**Di trú scheme cũ (legacy authentication scheme migration)** là chuyển từng client, credential và tuyến xác thực từ hợp đồng cũ sang hợp đồng mới, có cơ chế tương thích tạm thời và thời điểm chấm dứt rõ ràng. Scheme ở đây là **toàn bộ quy tắc xác thực**, không chỉ tên thuật toán HMAC: header trên wire, cách chọn key, thành phần được ký, chuẩn canonicalization, định dạng chữ ký, anti-replay, policy và cách báo lỗi.
+**Legacy authentication scheme migration** is the process of transitioning each client, credential, and authentication path from the old contract to the new contract, with a temporary compatibility mechanism and a clearly defined cutoff time. Here, a scheme means **the entire set of authentication rules**, not just the HMAC algorithm name: headers on the wire, how keys are selected, signed components, canonicalization rules, signature format, anti-replay, policy, and error reporting.
 
-Ví dụ một hệ thống hiện đang có:
+For example, an existing system currently has:
 
-- **Legacy v0:** HMAC-SHA256 chỉ ký `METHOD + "\n" + PATH`, không ký query, header nghiệp vụ, body, timestamp hay nonce. Request cũ có thể bị replay trong cửa sổ key còn hiệu lực hoặc bị thay query/body mà chữ ký vẫn đúng.
-- **HMAC v2:** HMAC-SHA256 ký version, key ID, method, request-target đầy đủ (path + query), `Content-Type`, timestamp, nonce và SHA-256 của body. Server chỉ chấp nhận credential đúng profile, đồng thời kiểm tra timestamp và reserve nonce nguyên tử.
+- **Legacy v0:** HMAC-SHA256 signs only `METHOD + "\n" + PATH`, without signing query parameters, business headers, body, timestamp, or nonce. Old requests can be replayed within the key's validity window, or their query/body can be modified while the signature remains valid.
+- **HMAC v2:** HMAC-SHA256 signs the version, key ID, method, full request-target (path + query), `Content-Type`, timestamp, nonce, and SHA-256 digest of the body. The server accepts only credentials matching the profile, while also checking the timestamp and atomically reserving the nonce.
 
-Đây là **hai scheme minh họa cho bài học**, không khẳng định mọi hệ thống legacy đều dùng v0 như vậy. Dịch vụ thực tế có thể đang dùng static API key, Basic Auth, custom MAC hoặc một phiên bản HMAC khác. Trước khi triển khai, phải **kiểm kê và ghi lại scheme đang vận hành**, không tự thay thế bằng giả định của ví dụ.
+These are **two illustrative schemes for this lesson**, not a claim that all legacy systems use v0 in this exact way. Real services may be using static API keys, Basic Auth, a custom MAC, or another HMAC version. Before implementation, you must **inventory and document the scheme currently in operation**, rather than substituting the example's assumptions.
 
-### Mục tiêu của migration
+### Goals of migration
 
-1. Hỗ trợ client hợp lệ chuyển đổi mà vẫn đảm bảo đường phục vụ mới hoạt động ổn định.
-2. Không tạo đường **downgrade** hoặc fallback xác thực yếu hơn chỉ vì request mới bị lỗi chữ ký.
-3. Không dùng lại secret yếu/lộ hoặc để credential cũ được chấp nhận vô thời hạn.
-4. Chuẩn hóa byte-level contract cho method, URI, header và body giữa client, gateway và backend.
-5. Bật chống replay với timestamp/nonce, kiểm soát idempotency và giữ phân quyền độc lập.
-6. Chỉ ngừng scheme cũ khi có bằng chứng các client đã chuyển và server **thực sự từ chối** legacy sau cutoff.
+1. Support valid clients during the transition while keeping the new serving path operating reliably.
+2. Do not create a **downgrade** path or weaker authentication fallback just because a new request fails signature verification.
+3. Do not reuse weak/compromised secrets or leave old credentials accepted indefinitely.
+4. Standardize the byte-level contract for method, URI, headers, and body across clients, gateways, and backends.
+5. Enable anti-replay with timestamp/nonce, control idempotency, and keep authorization independent.
+6. Retire the old scheme only when there is evidence that clients have migrated and the server **actually rejects** legacy requests after cutoff.
 
-**Đổi client sang ký scheme mới không đồng nghĩa migration đã hoàn tất.** Nếu backend vẫn có nhánh nhận scheme cũ hoặc một gateway đang cache policy legacy, bề mặt xác thực cũ còn tồn tại.
+**Switching a client to sign with the new scheme does not mean migration is complete.** If the backend still has a branch accepting the old scheme or a gateway is caching legacy policy, the legacy authentication surface still exists.
 
-## 2. Khảo sát trước khi thiết kế migration
+## 2. Surveying Before Designing the Migration
 
-Trước khi tạo mã xác minh mới, cần vẽ được bức tranh các đường request thực tế và điều kiện chấp nhận của scheme cũ.
+Before writing new verification code, you need to map out the actual request paths and acceptance conditions of the old scheme.
 
-| Câu hỏi kiểm kê | Ví dụ dữ liệu cần thu | Rủi ro nếu bỏ qua |
+| Inventory question | Example data to collect | Risk if skipped |
 | --- | --- | --- |
-| Ai đang dùng scheme cũ? | Client/tenant, owner, SDK, số lượng request, endpoint | Client bị gián đoạn hoặc tiếp tục dùng legacy mà không biết |
-| Scheme cũ ký những gì? | Method, path/query, header, body, canonicalization, encoding | Giữ lại khả năng sửa nội dung chưa được ký |
-| Secret được dùng ra sao? | Key ID, entropy, nơi lưu, scope, key reuse, ngày hết hạn | Một key cũ mở quyền cho nhiều client/tenant |
-| Anti-replay có gì? | Timestamp, nonce, replay store, TTL, namespace, clock skew | Replay vẫn có thể xảy ra trong giai đoạn hỗ trợ kép |
-| Có bao nhiêu điểm xác minh? | Gateway, reverse proxy, backend, sidecar, region, batch/worker | Một tuyến còn chấp nhận scheme cũ sau cutoff |
-| Đường đi HTTP biến đổi gì? | Path decoding, query order, header folding, body compression | Chữ ký client và server bị lệch |
-| Client có thể nâng cấp không? | SDK/client version, cấu hình, kênh phát secret mới | Không thể cắt legacy đúng hạn |
-| Có request đang chạy/retry không? | Queue, timeout, idempotency, circuit breaker | Thực thi lặp nghiệp vụ giữa hai scheme |
+| Who is using the old scheme? | Client/tenant, owner, SDK, request volume, endpoints | Clients suffer outages or continue using legacy unnoticed |
+| What does the old scheme sign? | Method, path/query, headers, body, canonicalization, encoding | Retains the ability to alter unsigned content |
+| How are secrets used? | Key ID, entropy, storage location, scope, key reuse, expiration date | One old key grants access across multiple clients/tenants |
+| What anti-replay exists? | Timestamp, nonce, replay store, TTL, namespace, clock skew | Replay can still occur during the dual-support phase |
+| How many verification points exist? | Gateway, reverse proxy, backend, sidecar, regions, batch/workers | One path continues accepting the old scheme after cutoff |
+| What does the HTTP path transform? | Path decoding, query order, header folding, body compression | Client and server signatures diverge |
+| Can clients upgrade? | SDK/client version, configuration, new secret distribution channel | Unable to cut off legacy on schedule |
+| Are there in-flight/retried requests? | Queues, timeouts, idempotency, circuit breakers | Duplicate business execution across the two schemes |
 
-Gắn mỗi client với một **trạng thái migration** do server quản lý, ví dụ `LEGACY_ONLY`, `DUAL_ALLOWED`, `NEW_ONLY` và `DISABLED`. Đây là tên chính sách minh họa; cần có một nguồn sự thật đáng tin cậy và audit được các thay đổi trạng thái.
+Bind each client to a server-managed **migration state**, such as `LEGACY_ONLY`, `DUAL_ALLOWED`, `NEW_ONLY`, and `DISABLED`. These are illustrative policy names; there must be a trusted source of truth and auditable state transitions.
 
-Phân biệt ba thứ dễ bị trộn:
+Distinguish three things that are easily conflated:
 
-- **Scheme/profile:** cách ký và xác minh request; thay canonicalization dù vẫn dùng HMAC-SHA256 cũng có thể phải tạo profile mới.
-- **Key ID và secret:** credential cụ thể dùng với scheme. Có thể rotate key trong cùng một scheme mà không đổi format request.
-- **API/business version:** ví dụ endpoint `/v2/orders`; không nhất thiết đồng nghĩa dùng scheme xác thực `hmac-v2`.
+- **Scheme/profile:** how requests are signed and verified; changing canonicalization even while still using HMAC-SHA256 may require creating a new profile.
+- **Key ID and secret:** the specific credential used with a scheme. Keys can be rotated within the same scheme without changing the request format.
+- **API/business version:** for example, endpoint `/v2/orders`; this does not necessarily mean using the `hmac-v2` authentication scheme.
 
-Không dùng số phiên bản API để tự đoán scheme ký. Cũng không cho phép client tự quyết định scheme nào được cấp quyền sử dụng bằng một header chưa được kiểm chứng.
+Do not use the API version number to guess the signing scheme. Also do not allow clients to self-determine which scheme they are authorized to use via an unverified header.
 
-## 3. Hợp đồng minh họa: từ legacy-v0 sang hmac-v2
+## 3. Illustrative Contract: From legacy-v0 to hmac-v2
 
-Giả sử cả hai scheme đều dùng HMAC-SHA256 nhưng có **hai shared secret độc lập** và **hai canonical schema khác nhau**. Sự thay đổi lớn là các trường được bảo vệ và anti-replay, thay vì thay thuật toán MAC chỉ để tạo tên version mới.
+Suppose both schemes use HMAC-SHA256 but have **two independent shared secrets** and **two different canonical schemas**. The major change is the protected fields and anti-replay, rather than changing the MAC algorithm merely to justify a new version name.
 
-| Đặc điểm | `legacy-v0` | `hmac-v2` |
+| Characteristic | `legacy-v0` | `hmac-v2` |
 | --- | --- | --- |
-| Thuật toán MAC | HMAC-SHA256 | HMAC-SHA256 |
-| Dữ liệu được ký | `METHOD` + LF + `PATH` | Domain + scheme + key ID + method + full target + content type + timestamp + nonce + body digest |
-| Query string | **Không ký** | Ký đúng byte canonical theo hợp đồng |
-| Header nghiệp vụ | **Không ký** | `Content-Type` được ký trong ví dụ |
-| Body | **Không ký** | SHA-256 của body bytes được đưa vào canonical request |
-| Chống replay | Không có nonce đã ký | Timestamp hợp lệ + nonce mới, reserve nguyên tử |
-| Secret | Secret legacy riêng | Secret mới, scope theo client/tenant, không tái sử dụng legacy |
-| Chữ ký trên wire | Base64url không padding | Base64url không padding của 32-byte MAC |
-| Chính sách | Chỉ dùng khi client còn trong kỳ migration | Bắt buộc khi client đã `NEW_ONLY` |
-| Kết thúc vòng đời | Thu hồi credential, tắt đường nhận legacy | Duy trì rotation, revoke và monitoring |
+| MAC algorithm | HMAC-SHA256 | HMAC-SHA256 |
+| Signed data | `METHOD` + LF + `PATH` | Domain + scheme + key ID + method + full target + content type + timestamp + nonce + body digest |
+| Query string | **Not signed** | Signed with exact canonical bytes per contract |
+| Business headers | **Not signed** | `Content-Type` is signed in this example |
+| Body | **Not signed** | SHA-256 of body bytes is included in the canonical request |
+| Anti-replay | No signed nonce | Valid timestamp + fresh nonce, atomically reserved |
+| Secret | Dedicated legacy secret | New secret, scoped per client/tenant, no legacy reuse |
+| Signature on wire | Unpadded Base64url | Unpadded Base64url of the 32-byte MAC |
+| Policy | Used only while client is within migration period | Mandatory once client is `NEW_ONLY` |
+| End of lifecycle | Revoke credentials, disable legacy acceptance path | Maintain rotation, revocation, and monitoring |
 
-### 3.1. Ví dụ request của scheme mới
+### 3.1. Example request of the new scheme
 
 ```http
 POST /v1/orders?customer=a%2Fb HTTP/1.1
@@ -74,16 +74,16 @@ Host: api.example.test
 Content-Type: application/json
 X-Auth-Scheme: hmac-v2
 X-Key-Id: partner-a-key-2026
-X-Timestamp: <epoch-seconds-hop-le>
-X-Nonce: <nonce-moi>
+X-Timestamp: <valid-epoch-seconds>
+X-Nonce: <fresh-nonce>
 X-Signature: <base64url-no-padding>
 
 {"sku":"A1","quantity":2}
 ```
 
-Các giá trị `<...>` chỉ là placeholder, phải được thay bằng dữ liệu tạo trong test/SDK. Tên host và đường dẫn là minh họa, không phải endpoint triển khai thật.
+Values in `<...>` are placeholders only and must be replaced with values generated in tests/SDKs. Hostnames and paths are illustrative, not real deployment endpoints.
 
-Định nghĩa **canonical request v2** trong ví dụ là UTF-8 của **chín dòng**, nối bằng LF (`\n`), không có LF cuối:
+Define the **canonical request v2** in the example as UTF-8 of **nine lines**, joined by LF (`\n`), with no trailing LF:
 
 ```text
 HMAC-REQUEST
@@ -92,151 +92,151 @@ partner-a-key-2026
 POST
 /v1/orders?customer=a%2Fb
 application/json
-<timestamp-dang-ky>
-<nonce-dang-ky>
+<signed-timestamp>
+<signed-nonce>
 <lowercase-hex-SHA256-of-raw-body>
 ```
 
-Quy tắc ký phải được mô tả đủ chính xác:
+Signing rules must be specified with sufficient precision:
 
-- `METHOD` được viết hoa theo quy định của profile. HTTP method không được tùy ý sửa sau khi ký.
-- `REQUEST_TARGET` dùng dạng origin-form gồm path và query, theo byte/encoding đã được thỏa thuận. Trong ví dụ, `%2F` khác `/`; không decode, normalize hay sắp xếp lại query một cách ngầm định.
-- `Content-Type` trong profile ví dụ được yêu cầu là một giá trị duy nhất, đúng byte đã xác định; duplicate và whitespace mơ hồ phải bị parser từ chối hoặc chuẩn hóa theo **một** quy tắc được công bố. Không giả định mọi header khác đều được ký.
-- `TIMESTAMP` là số epoch giây dạng ASCII, với clock-skew window được server cấu hình; `NONCE` là giá trị duy nhất trong namespace đã quy định.
-- `BODY_SHA256` được tính trên body bytes tại điểm ký đã thống nhất với gateway/backend; không tự deserialize rồi serialize JSON lại.
-- Version `hmac-v2` và key ID được **đưa vào canonical request**. Thay đổi scheme hoặc key ID sau khi ký phải làm xác minh không khớp.
-- Chữ ký là Base64url không padding của **toàn bộ** 32 byte HMAC-SHA256. Parser phải chặn biểu diễn sai hoặc MAC bị cắt ngắn nếu không có thỏa thuận riêng.
+- `METHOD` is uppercase as defined by the profile. The HTTP method must not be arbitrarily altered after signing.
+- `REQUEST_TARGET` uses origin-form consisting of path and query, with agreed bytes/encoding. In the example, `%2F` differs from `/`; do not implicitly decode, normalize, or reorder query parameters.
+- `Content-Type` in the example profile is required to be a single value with exact defined bytes; duplicates and ambiguous whitespace must be rejected by the parser or normalized according to **one** published rule. Do not assume other headers are signed.
+- `TIMESTAMP` is ASCII epoch seconds, with a server-configured clock-skew window; `NONCE` is a unique value within the specified namespace.
+- `BODY_SHA256` is computed over the body bytes at the signing boundary agreed with the gateway/backend; do not deserialize and re-serialize JSON.
+- The `hmac-v2` version and key ID are **included in the canonical request**. Modifying the scheme or key ID after signing must cause verification to fail.
+- The signature is unpadded Base64url of the **full** 32-byte HMAC-SHA256. The parser must reject malformed encodings or truncated MACs unless explicitly agreed otherwise.
 
-`HMAC-REQUEST` là domain separator. Key material nên được tách riêng theo client, mục đích và scheme; domain separator **không thay thế** việc quản lý khóa.
+`HMAC-REQUEST` is a domain separator. Key material should be separated by client, purpose, and scheme; a domain separator **does not replace** key management.
 
-### 3.2. Nếu client cũ không có header version thì sao?
+### 3.2. What if legacy clients do not send a version header?
 
-Một client legacy có thể chỉ gửi `X-Legacy-Signature` hoặc gọi một đường vào chuyên biệt. Khi đó **adapter ở ingress** được phép nhận biết scheme từ **hình dạng request legacy đã đặc tả** (ví dụ tên header riêng hoặc route riêng), sau khi kiểm tra duplicate và ambiguity. Nó chuyển request sang đúng verifier legacy, với policy `LEGACY_ONLY` hoặc `DUAL_ALLOWED`.
+A legacy client might only send `X-Legacy-Signature` or call a dedicated ingress path. In that case, an **ingress adapter** is allowed to identify the scheme from the **specified legacy request shape** (such as a distinct header name or dedicated route), after checking for duplicates and ambiguity. It routes the request to the legacy verifier under a `LEGACY_ONLY` or `DUAL_ALLOWED` policy.
 
-Không được triển khai:
+Do not implement:
 
 ```text
 if verifyHmacV2(request) fails:
-    try verifyLegacyV0(request)  // NGUY HIỂM: fallback sau lỗi
+    try verifyLegacyV0(request)  // DANGEROUS: fallback after failure
 ```
 
-Từng request phải được phân loại **trước khi xác minh**, rồi chỉ đi qua **một nhánh xác thực**. Nếu request đồng thời mang credential legacy và mới hoặc không phân loại được, hãy từ chối theo hợp đồng; không tự chọn nhánh nào dễ chấp nhận hơn.
+Each request must be classified **before verification** and pass through **only one authentication branch**. If a request carries both legacy and new credentials or cannot be classified, reject it according to the contract; do not pick whichever branch is more permissive.
 
-## 4. Thiết kế đường đi xác thực và ngăn downgrade
+## 4. Designing the Authentication Path and Preventing Downgrade
 
 ```mermaid
 flowchart TD
-    A["HTTP request tới gateway"] --> B["Parse/validate headers, chặn duplicate"]
-    B -->|Malformed hoặc hai scheme| X["Từ chối"]
-    B --> C{"Chọn duy nhất một scheme"}
-    C -->|Legacy được nhận diện| D["Tra policy legacy theo client"]
-    C -->|HMAC v2| E["Tra policy v2 theo client"]
+    A["HTTP request arrives at gateway"] --> B["Parse/validate headers, block duplicates"]
+    B -->|Malformed or both schemes| X["Reject"]
+    B --> C{"Select exactly one scheme"}
+    C -->|Recognized legacy| D["Look up legacy policy for client"]
+    C -->|HMAC v2| E["Look up v2 policy for client"]
     C -->|Unknown| X
-    D -->|Không cho legacy| X
-    E -->|Không cho v2| X
-    D --> F["Dựng canonical legacy đã công bố"]
-    E --> G["Dựng canonical hmac-v2"]
-    F --> H["Chọn secret đúng key/profile"]
+    D -->|Legacy disallowed| X
+    E -->|v2 disallowed| X
+    D --> F["Build published legacy canonical string"]
+    E --> G["Build hmac-v2 canonical string"]
+    F --> H["Select secret for exact key/profile"]
     G --> H
-    H --> I{"MAC có hợp lệ?"}
-    I -->|Không| X
-    I -->|Có| J{"Scheme mới?"}
-    J -->|Có| K["Kiểm tra freshness và reserve nonce nguyên tử"]
-    J -->|Không| L["Áp kiểm soát hạn chế legacy trong thời gian chuyển đổi"]
-    K -->|Thất bại| X
-    K -->|Thành công| M["Tạo principal theo scope credential"]
+    H --> I{"Is MAC valid?"}
+    I -->|No| X
+    I -->|Yes| J{"New scheme?"}
+    J -->|Yes| K["Check freshness and reserve nonce atomically"]
+    J -->|No| L["Apply transitional legacy restrictions"]
+    K -->|Failure| X
+    K -->|Success| M["Establish principal per credential scope"]
     L --> M
-    M --> N["Authorization + idempotency nghiệp vụ"]
+    M --> N["Authorization + business idempotency"]
     N --> O["Handler"]
 ```
 
-Các điểm cần kiểm soát:
+Control points:
 
-1. **Lựa chọn scheme là thao tác phân luồng, không phải quyền.** Header phiên bản hoặc tên trường legacy được coi là dữ liệu không đáng tin cậy cho đến khi signature hợp lệ. Server policy quyết định chủ thể/key nào được dùng scheme đó.
-2. **Mỗi credential gắn một scheme.** Registry nên tra cứu theo `(tenant/client, keyId, scheme)`; key mới phải có secret mới. Nếu dùng key ID trùng giữa scheme, backend vẫn phải có key binding không mơ hồ.
-3. **Ký version trong schema mới.** Kẻ tấn công sửa `X-Auth-Scheme` từ v2 thành legacy sẽ không thể tái sử dụng chữ ký v2 trong canonical legacy. Điều này **chưa đủ** nếu vẫn sở hữu secret legacy có hiệu lực: policy `NEW_ONLY` phải chặn mọi request legacy mới.
-4. **Chống replay ở scheme mới.** Sau khi signature và timestamp hợp lệ, reserve nonce nguyên tử theo principal/tenant, có TTL đáp ứng cửa sổ thời gian. Không lạm dụng `keyId` hay scheme làm namespace để cùng principal tái sử dụng nonce qua các key khác nhau mà không được thiết kế.
-5. **Giới hạn legacy trong cửa sổ quá độ.** Với scheme không ký timestamp/nonce, header timestamp/nonce thêm vào không tạo ra anti-replay mật mã. Có thể tạm giảm quyền, rate-limit, giới hạn endpoint hoặc chặn nghiệp vụ nhạy cảm, nhưng phải xác định rằng những biện pháp đó **không biến legacy thành v2**.
-6. **Phân quyền vẫn độc lập.** MAC hợp lệ chỉ đưa tới authenticated principal với scope đã đăng ký; bộ kiểm tra quyền vẫn phải xác minh tenant ownership, action và resource. Không cấp quyền cao hơn chỉ vì scheme cũ hoặc scheme mới.
+1. **Scheme selection is routing, not authorization.** Version headers or legacy field names are treated as untrusted input until the signature is valid. Server policy decides which principal/key is allowed to use that scheme.
+2. **Each credential is bound to one scheme.** The registry should look up by `(tenant/client, keyId, scheme)`; new keys must have new secrets. If a key ID is shared across schemes, the backend must still enforce unambiguous key binding.
+3. **Sign the version in the new schema.** An attacker changing `X-Auth-Scheme` from v2 to legacy cannot reuse a v2 signature in a legacy canonical request. However, this is **not sufficient** if the attacker still holds a valid legacy secret: the `NEW_ONLY` policy must reject all new legacy requests.
+4. **Anti-replay in the new scheme.** After signature and timestamp validation succeed, atomically reserve the nonce scoped to principal/tenant with a TTL covering the time window. Do not misuse `keyId` or scheme as a namespace that lets the same principal reuse a nonce across different keys unintentionally.
+5. **Restrict legacy during the transition window.** For a scheme that does not sign timestamp/nonce, adding unauthenticated timestamp/nonce headers does not create cryptographic anti-replay. You can temporarily reduce permissions, rate-limit, restrict endpoints, or block sensitive operations, while recognizing that those controls **do not turn legacy into v2**.
+6. **Authorization remains independent.** A valid MAC yields only an authenticated principal with its registered scope; the authorization layer must still verify tenant ownership, action, and resource. Do not grant elevated privileges based on either the old or new scheme.
 
-Một chính sách mẫu:
+An example policy table:
 
-| Client policy | Request legacy được ký đúng | Request v2 được ký đúng | Ý nghĩa |
+| Client policy | Properly signed legacy request | Properly signed v2 request | Meaning |
 | --- | --- | --- | --- |
-| `LEGACY_ONLY` | Cho qua bước MAC nếu credential còn hiệu lực | Từ chối | Client chưa chuẩn bị chuyển |
-| `DUAL_ALLOWED` | Cho qua bước MAC với key legacy được cấp | Cho qua bước MAC với key v2 được cấp | Chuyển đổi có thời hạn |
-| `NEW_ONLY` | **Từ chối dù MAC legacy hợp lệ** | Cho qua bước MAC | Đã cutoff cho client |
-| `DISABLED` | Từ chối | Từ chối | Credential/client bị khóa |
+| `LEGACY_ONLY` | Passes MAC step if credential is active | Rejected | Client not ready to migrate |
+| `DUAL_ALLOWED` | Passes MAC step with provisioned legacy key | Passes MAC step with provisioned v2 key | Time-bounded transition |
+| `NEW_ONLY` | **Rejected even if legacy MAC is valid** | Passes MAC step | Client has reached cutoff |
+| `DISABLED` | Rejected | Rejected | Credential/client locked |
 
-Trong sơ đồ, việc một request đi qua bước MAC **không đồng nghĩa toàn bộ xác thực đã hoàn thành**. Với v2, timestamp, nonce và các policy bắt buộc phải thành công trước khi tạo principal. Với legacy, giới hạn của scheme phải được chấp nhận một cách tường minh và được loại bỏ theo kế hoạch.
+In the diagram, a request passing the MAC step **does not mean full authentication is complete**. For v2, timestamp, nonce, and required policies must all succeed before creating a principal. For legacy, the scheme's limitations must be explicitly accepted and retired on schedule.
 
-## 5. Triển khai từng giai đoạn, có điểm dừng và bằng chứng
+## 5. Phased Rollout with Stop Conditions and Evidence
 
-### Giai đoạn 0 — Chốt hợp đồng và dữ liệu nền
+### Phase 0 — Freeze the contract and baseline data
 
-Lập danh sách client/tenant còn dùng legacy, endpoint và phiên bản SDK, owner, key ID, request rate và khả năng di trú. Công bố tài liệu profile v2 có byte-level canonical request, lỗi HTTP dự kiến, timestamp window, nonce scope, key rotation và ví dụ chữ ký đã kiểm chứng độc lập.
+List clients/tenants still using legacy, endpoints and SDK versions, owners, key IDs, request rates, and migration readiness. Publish the v2 profile specification with byte-level canonical requests, expected HTTP errors, timestamp window, nonce scope, key rotation, and independently verified signature examples.
 
-Thiết lập baseline trên dashboard: lưu lượng legacy/v2, `INVALID_SIGNATURE`, `UNKNOWN_SCHEME`, `STALE_TIMESTAMP`, `NONCE_REPLAY`, `KEY_REVOKED`, response latency và business errors. Metadata cần được bảo vệ; không log shared secret, chữ ký đầy đủ hay body chứa dữ liệu nhạy cảm.
+Establish dashboard baselines: legacy/v2 traffic, `INVALID_SIGNATURE`, `UNKNOWN_SCHEME`, `STALE_TIMESTAMP`, `NONCE_REPLAY`, `KEY_REVOKED`, response latency, and business errors. Protect metadata; do not log shared secrets, full signatures, or bodies containing sensitive data.
 
-### Giai đoạn 1 — Deploy verifier mới nhưng chưa buộc client đổi ngay
+### Phase 1 — Deploy the new verifier without forcing immediate client switchover
 
-Đưa parser và verifier v2 tới **toàn bộ** backend/gateway/region trước khi cấp key v2 cho client. Giữ routing legacy rõ ràng theo policy đã có. Kiểm thử canary nội bộ để chắc chắn mọi node có cùng signature profile và cùng quy tắc URI/header/body.
+Roll out the v2 parser and verifier to **all** backends/gateways/regions before issuing v2 keys to clients. Keep legacy routing explicit under existing policy. Run internal canary tests to confirm every node shares the same signature profile and URI/header/body rules.
 
-Nếu gateway thực hiện HMAC verification, cần xác định **nơi xác thực có thẩm quyền** và cơ chế truyền identity xuống backend. Backend không được tin header principal do client tự gửi; gateway phải loại bỏ header do client đặt cùng tên, chỉ cấp identity nội bộ qua kênh đáng tin cậy.
+If the gateway performs HMAC verification, define the **authoritative verification point** and the mechanism for propagating identity downstream to the backend. The backend must not trust client-supplied principal headers; the gateway must strip client-supplied headers of the same name and pass internal identity only over a trusted channel.
 
-### Giai đoạn 2 — Cấp credential v2 và cho phép song song có kiểm soát
+### Phase 2 — Provision v2 credentials and enable controlled dual support
 
-Tạo key ID và shared secret **mới**, riêng cho từng client/tenant. Cấp secret qua kênh credential an toàn. Bật `DUAL_ALLOWED` cho những client đã sẵn sàng, trong một khoảng thời gian và phạm vi được duyệt.
+Generate **new**, dedicated key IDs and shared secrets per client/tenant. Distribute secrets through a secure credential channel. Enable `DUAL_ALLOWED` for ready clients within an approved time window and scope.
 
-Mỗi request phải khai báo/được phân loại đúng một scheme. Không được phép ký thất bại bằng v2 rồi thử v0. Với hệ thống gửi lệnh thay đổi trạng thái, idempotency key nên gắn với ý nghĩa nghiệp vụ và principal qua **cả hai scheme** để tránh một hành động được thực thi hai lần do client retry bằng cách khác.
+Each request must declare/be classified into exactly one scheme. Failing v2 signing and retrying v0 is prohibited. For state-changing endpoints, idempotency keys should be bound to business intent and principal across **both schemes** to prevent an action from executing twice when a client retries via the other scheme.
 
-### Giai đoạn 3 — Canary và tăng dần tỷ lệ client v2
+### Phase 3 — Canary and progressively increase v2 client share
 
-Chọn một nhóm client có thể rollback có kiểm soát, đo kết quả rồi mở rộng. Theo dõi theo **client, route, region, gateway revision và key/profile**; không chỉ dựa vào tỷ lệ `2xx` tổng. Lỗi body/signature, clock skew, nonce collision hoặc retry thường chỉ xuất hiện ở một nhóm client có SDK/cách encode khác.
+Select a client cohort that can roll back cleanly, measure outcomes, and then expand. Monitor by **client, route, region, gateway revision, and key/profile**; do not rely solely on aggregate `2xx` rates. Body/signature mismatches, clock skew, nonce collisions, or retry issues often surface only for a subset of clients with a particular SDK or encoding behavior.
 
-Nếu số lỗi tăng, **tạm dừng việc mở rộng** và điều tra. Có thể giữ client chưa chuyển ở policy legacy theo thời hạn đã công bố; không tự bật lại legacy cho client đã `NEW_ONLY`, đặc biệt khi key cũ bị nghi lộ.
+If error rates rise, **pause expansion** and investigate. Unmigrated clients can stay on legacy policy until the announced deadline; do not automatically re-enable legacy for clients already at `NEW_ONLY`, especially if an old key is suspected compromised.
 
-### Giai đoạn 4 — Cutoff theo client và thu hồi legacy
+### Phase 4 — Per-client cutoff and legacy revocation
 
-Khi client đã qua positive test v2 và hết cửa sổ chuyển đổi, cập nhật policy thành `NEW_ONLY`, thu hồi key legacy và vô hiệu tuyến verify cũ. Cần thử request **ký đúng bằng secret legacy** trên mọi gateway/backend/region: hệ thống phải từ chối do policy hoặc revoked key, dù chữ ký legacy tự nó đúng.
+Once a client passes positive v2 tests and the transition window ends, update its policy to `NEW_ONLY`, revoke legacy keys, and disable the old verification path. Test requests **validly signed with the legacy secret** across every gateway/backend/region: the system must reject them due to policy or revoked key, even though the legacy signature itself is mathematically valid.
 
-Sau khi tất cả client chuyển xong, xóa branch legacy và config liên quan theo quy trình release. Giữ **negative regression test** để đảm bảo đường legacy không vô tình tái xuất hiện khi rollback cấu hình hoặc rolling deploy.
+After all clients finish migrating, remove the legacy branch and related configuration through the standard release process. Retain **negative regression tests** to ensure the legacy path cannot accidentally reappear during config rollbacks or rolling deploys.
 
-### Giai đoạn 5 — Theo dõi hậu migration
+### Phase 5 — Post-migration monitoring
 
-Xác nhận không còn request legacy được **chấp nhận**, không có node cũ và không tồn tại key registry entry legacy còn active. Xem xét metrics, error budget, idempotency, độ trễ và chi phí HMAC; lưu lại danh sách các ngoại lệ có hạn chót, owner và điều kiện gỡ bỏ.
+Confirm zero legacy requests are **accepted**, no old nodes remain, and no active legacy key registry entries exist. Review metrics, error budgets, idempotency, latency, and HMAC overhead; track any remaining exceptions with deadlines, owners, and removal criteria.
 
-## 6. Credential lifecycle, replay và continuity khi chuyển đổi
+## 6. Credential Lifecycle, Replay, and Continuity During Transition
 
-### 6.1. Không tái sử dụng shared secret legacy
+### 6.1. Do not reuse legacy shared secrets
 
-**Tạo secret mới** cho v2. Một key cũ yếu về entropy, có nguy cơ bị lộ hoặc đã tồn tại trong nhiều nơi sẽ không trở nên an toàn chỉ vì dùng canonical request mới. Key registry cần biết chủ thể sở hữu, scope, scheme, trạng thái `ACTIVE`/`SUSPENDED`/`REVOKED` và revision policy.
+**Generate new secrets** for v2. An old key with weak entropy, suspected exposure, or wide historical distribution does not become safe merely by using a new canonical request. The key registry must track owner principal, scope, scheme, `ACTIVE`/`SUSPENDED`/`REVOKED` state, and policy revision.
 
-Trong rotation thông thường, server có thể tạm chấp nhận hai key **độc lập và đang được cấp phép** trong một profile nếu chính sách quy định. Nếu secret bị compromise, phải **revoke** nó; không duy trì `VERIFY_ONLY` rồi tiếp tục xác minh chữ ký bằng secret đã lộ.
+During normal rotation, the server may temporarily accept two **independent, provisioned** keys within a profile if policy allows. If a secret is compromised, you must **revoke** it; do not leave it in `VERIFY_ONLY` and continue verifying signatures made with the leaked secret.
 
-### 6.2. Replay protection ở v2
+### 6.2. Replay protection in v2
 
-Ký timestamp và nonce theo hợp đồng. Trong ví dụ, timestamp là epoch seconds ASCII; server so sánh với đồng hồ tin cậy và giới hạn clock skew. Nonce nên có độ ngẫu nhiên/khả năng duy nhất phù hợp với lưu lượng, và được lưu bằng thao tác **put-if-absent nguyên tử** trên toàn bộ node. Replay store nên dùng namespace theo principal/tenant và phạm vi nghiệp vụ đã định nghĩa; việc key rotation không tự tạo cơ hội replay một nonce đã dùng.
+Sign the timestamp and nonce per contract. In the example, the timestamp is ASCII epoch seconds; the server compares it against a trusted clock and clock-skew limit. The nonce should have randomness/uniqueness appropriate for the traffic rate and be stored using an **atomic put-if-absent** operation across all nodes. The replay store should be namespaced by principal/tenant and defined business scope; key rotation must not inadvertently open an opportunity to replay an already-used nonce.
 
-Nếu replay store lỗi, phải có chính sách rõ cho request nhạy cảm, thường ưu tiên **fail closed**. Không âm thầm bỏ qua nonce chỉ vì hệ thống muốn giữ availability.
+If the replay store fails, there must be an explicit policy for sensitive requests, typically preferring **fail closed**. Do not silently skip nonce checks just to preserve availability.
 
-### 6.3. Retry, idempotency và chuyển scheme
+### 6.3. Retries, idempotency, and scheme switching
 
-Replay nonce ngăn phát lại **cùng nonce**, còn idempotency ngăn lặp **cùng ý định nghiệp vụ** khi client retry sau timeout. Giả sử client gửi một lệnh bằng legacy, response mất, sau đó gửi lại bằng v2 với nonce mới: dù v2 HMAC hợp lệ, nghiệp vụ vẫn có nguy cơ được thực thi hai lần.
+The replay nonce blocks replaying **the same nonce**, whereas idempotency blocks duplicating **the same business intent** when a client retries after a timeout. Suppose a client sends an order via legacy, loses the response, and retries via v2 with a fresh nonce: even though the v2 HMAC is valid, the business action risks executing twice.
 
-Với endpoint thanh toán/đặt hàng, nên thiết kế idempotency key có scope `(principal, business operation)` và thời hạn phù hợp. Nếu idempotency key là một header quyết định hành vi nghiệp vụ, cân nhắc **đưa header này vào canonical request v2**. Legacy không ký header đó nên không thể coi nó đã được bảo vệ như v2; cần biện pháp kiểm soát hoặc hạn chế tương ứng khi di trú.
+For payment/order endpoints, design an idempotency key scoped to `(principal, business operation)` with an appropriate retention period. If the idempotency key is a header governing business behavior, consider **including it in the v2 canonical request**. Because legacy does not sign that header, it cannot be treated as protected to the same standard as v2; apply appropriate controls or restrictions during migration.
 
-## 7. Java 17: dispatcher tường minh, không fallback scheme
+## 7. Java 17: Explicit Dispatcher Without Scheme Fallback
 
-Ví dụ code dưới đây diễn giải **lựa chọn scheme, key binding và policy cutoff**. Nó là một **test fixture về HMAC**, không phải Spring Security filter production: lớp HTTP parser, timestamp validation, nonce reservation, giới hạn kích thước, authorization và quản trị secret vẫn phải được triển khai độc lập.
+The code example below illustrates **scheme selection, key binding, and policy cutoff**. It is an **HMAC test fixture**, not a production Spring Security filter: HTTP parsing, timestamp validation, nonce reservation, size limits, authorization, and secret management must still be implemented independently.
 
-Giả định:
+Assumptions:
 
-- `legacy-v0` ký `METHOD + LF + PATH`, cố ý bỏ qua query/body để minh họa rủi ro legacy.
-- `hmac-v2` ký schema ở mục 3, bao gồm scheme và key ID.
-- Hai scheme dùng HMAC-SHA256 với **hai secret khác nhau**.
-- Khóa lưu theo `(clientId, keyId, scheme)`, và server policy chỉ định scheme được phép. Tên `clientId` ban đầu được hiểu như **identity claim để tìm key**; principal chỉ được xác thực sau MAC và các kiểm tra bắt buộc.
-- Chữ ký dùng Base64url không padding, đúng 32 byte. Mọi string và body đầu vào đã được kiểm tra cú pháp và giới hạn tại HTTP parser.
+- `legacy-v0` signs `METHOD + LF + PATH`, intentionally omitting query/body to demonstrate legacy risk.
+- `hmac-v2` signs the schema from Section 3, including scheme and key ID.
+- Both schemes use HMAC-SHA256 with **two distinct secrets**.
+- Keys are stored by `(clientId, keyId, scheme)`, and server policy specifies allowed schemes. `clientId` initially serves as an **identity claim for key lookup**; the principal is authenticated only after MAC and mandatory checks pass.
+- Signatures use unpadded Base64url of exactly 32 bytes. All input strings and bodies have already been syntactically validated and bounded at the HTTP parser.
 
 ```java
 import javax.crypto.Mac;
@@ -311,7 +311,7 @@ public final class SchemeMigrationVerifier {
                 signBytes(scheme, key, r));
     }
 
-    // Chỉ xác minh MAC + chính sách scheme; KHÔNG phải toàn bộ HTTP auth.
+    // Verifies MAC + scheme policy only; NOT complete HTTP auth.
     public static boolean verifyMacOnly(
             String wireScheme, RequestFields r, String wireSignature,
             Map<KeyRef, Credential> registry,
@@ -360,13 +360,13 @@ public final class SchemeMigrationVerifier {
 }
 ```
 
-Trong production, `Scheme.parse` không được gọi trên một header tùy ý sau khi nhiều trường credential đã bị gộp/trùng; HTTP parser phải xác định một scheme duy nhất theo contract. Với client legacy không mang version, ingress adapter cần chọn đúng `LEGACY_V0` trước khi gọi verifier theo dấu hiệu legacy duy nhất đã công bố.
+In production, `Scheme.parse` must not be called on an arbitrary header after multiple credential fields have been merged/duplicated; the HTTP parser must determine a single unique scheme per contract. For legacy clients that do not send a version, the ingress adapter must select `LEGACY_V0` before calling the verifier based on the published unambiguous legacy indicator.
 
-**Đặc biệt:** `verifyMacOnly() == true` **không** đồng nghĩa request đã được xác thực hoàn chỉnh. Với v2, bộ điều phối phải tiếp tục kiểm tra timestamp và reserve nonce nguyên tử rồi mới tạo principal. Với legacy, cần kiểm soát bổ sung và thời hạn chấm dứt. Không copy code mẫu này thành filter xác thực production.
+**Specifically:** `verifyMacOnly() == true` does **not** mean the request is fully authenticated. For v2, the coordinator must continue with timestamp verification and atomic nonce reservation before establishing the principal. For legacy, additional compensating controls and a retirement deadline are required. Do not copy this sample code as a production authentication filter.
 
-## 8. JUnit 5: legacy có rủi ro, v2 bảo vệ body và cutoff chặn downgrade
+## 8. JUnit 5: Legacy Exposure, v2 Body Protection, and Cutoff Preventing Downgrade
 
-Các test sau minh họa vì sao migration cần cả **cơ chế ký mới** và **policy cắt legacy**. Chúng chạy với lớp `SchemeMigrationVerifier` ở mục 7, sử dụng Java 17 và JUnit 5. Secret và timestamp chỉ dùng làm fixture; test HTTP thực tế phải lấy timestamp hiện hành và nonce riêng.
+The following tests demonstrate why migration requires both **a new signing mechanism** and **legacy cutoff policy**. They run against `SchemeMigrationVerifier` from Section 7 using Java 17 and JUnit 5. Secrets and timestamps are fixture-only; real HTTP tests must use current timestamps and fresh nonces.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -457,7 +457,7 @@ class SchemeMigrationVerifierTest {
         assertTrue(SchemeMigrationVerifier.verifyMacOnly(
                 "hmac-v2", modern, newSig, KEYS, dual));
 
-        // Sau cutoff: chữ ký legacy ĐÚNG vẫn không được chấp nhận.
+        // After cutoff: even a VALID legacy signature must be rejected.
         var newOnly = policy(SchemeMigrationVerifier.Scheme.HMAC_V2);
         assertFalse(SchemeMigrationVerifier.verifyMacOnly(
                 "legacy-v0", legacy, oldSig, KEYS, newOnly));
@@ -486,84 +486,84 @@ class SchemeMigrationVerifierTest {
 }
 ```
 
-Kết quả legacy body tampering trong `legacyDoesNotProtectBodyButV2Does` là **hành vi yếu có chủ ý của profile ví dụ**, không phải một “test thành công” về bảo mật. Test phải được dùng làm bằng chứng tại sao cần bỏ scheme cũ. Với hệ thống thực, hãy thay fixture bằng cách ký và verify của client/backend cũ thực tế rồi cập nhật kỳ vọng theo đúng hợp đồng được kiểm kê.
+The legacy body-tampering outcome in `legacyDoesNotProtectBodyButV2Does` is an **intentional weakness of the example profile**, not a security "success test." The test should be used as evidence of why the old scheme must be retired. In a real system, replace the fixture with the actual legacy client/backend signing and verification logic and update assertions to match the inventoried contract.
 
-Những test trên chỉ chứng minh **cryptographic dispatch và policy**. Cần thêm HTTP integration test để xác nhận parser, gateway và security filter thật từ chối request sai trước khi handler nghiệp vụ chạy.
+These tests prove only **cryptographic dispatch and policy**. You must add HTTP integration tests to confirm that the actual parser, gateway, and security filter reject invalid requests before business handlers execute.
 
-## 9. Ma trận test migration ở HTTP stack và gateway
+## 9. Migration Test Matrix Across the HTTP Stack and Gateway
 
-| Tình huống | Kỳ vọng / phép kiểm |
+| Scenario | Expectation / check |
 | --- | --- |
-| Legacy đúng, client `LEGACY_ONLY` trong cửa sổ chuyển đổi | MAC legacy hợp lệ; vẫn phải qua authorization và kiểm soát legacy |
-| V2 đúng, client `DUAL_ALLOWED` | MAC, timestamp, nonce hợp lệ; chỉ sau đó tạo principal |
-| V2 đúng, client `NEW_ONLY` | Thành công qua authn, rồi xét authorization |
-| Legacy **ký đúng**, client `NEW_ONLY` | Từ chối do policy, không có principal hay side effect |
-| Request khai báo `hmac-v2` nhưng chữ ký tạo theo legacy | Từ chối; không fallback |
-| Request mang cả header legacy và v2 | Từ chối theo contract phân loại scheme duy nhất |
-| Missing/duplicate/unknown scheme header | Từ chối theo parser contract |
-| Đổi `keyId` sau khi v2 đã ký | HMAC mismatch hoặc key policy reject |
-| Đổi body, `Content-Type`, method, query/URI sau khi ký v2 | HMAC mismatch theo profile v2 |
-| Chỉ đổi chữ hoa/thường tên HTTP header | Kết quả tương đương theo HTTP semantics, trừ khi tên đó không thuộc contract |
-| Body JSON giữ nghĩa nhưng khác whitespace | HMAC mismatch nếu ký raw body bytes |
-| Gateway đổi `%2F` thành `/` hoặc đổi query order | Test phải phát hiện khác canonical bytes và bảo đảm không xác thực sai |
-| Timestamp cũ/quá xa tương lai | Từ chối do freshness; tránh nhầm với lỗi MAC |
-| Nonce trùng trên hai node | Tối đa một request được reserve nonce thành công trong namespace quy định |
-| Replay store unavailable | Fail theo chính sách đã công bố; không tự bỏ qua anti-replay |
-| Retry cùng nghiệp vụ qua legacy và v2 | Idempotency không cho double side effect |
-| Key legacy `REVOKED` nhưng chữ ký còn hợp lệ | Từ chối trên gateway/backend/region, kể cả sau restart |
-| V2 xác thực đúng nhưng principal không có quyền | Phân quyền từ chối; không nhầm thành signature mismatch |
-| Rolling deploy xen kẽ node cũ và mới | Không có node cho phép downgrade hoặc xử lý canonical khác |
-| Credential sai định dạng/giá trị quá dài | 400/401 hoặc lỗi gateway đúng contract, không 5xx bất ngờ |
+| Valid legacy, client `LEGACY_ONLY` within transition window | Legacy MAC valid; must still pass authorization and legacy controls |
+| Valid v2, client `DUAL_ALLOWED` | MAC, timestamp, nonce valid; only then establish principal |
+| Valid v2, client `NEW_ONLY` | Passes authn, then evaluated by authorization |
+| **Validly signed** legacy, client `NEW_ONLY` | Rejected by policy, no principal or side effects |
+| Request declares `hmac-v2` with legacy-computed signature | Rejected; no fallback |
+| Request carries both legacy and v2 headers | Rejected under single-scheme classification contract |
+| Missing/duplicate/unknown scheme header | Rejected per parser contract |
+| `keyId` changed after v2 signing | HMAC mismatch or key policy reject |
+| Body, `Content-Type`, method, or query/URI changed after v2 signing | HMAC mismatch per v2 profile |
+| Only HTTP header name casing changed | Equivalent outcome per HTTP semantics, unless excluded by contract |
+| Semantically equivalent JSON body with different whitespace | HMAC mismatch when signing raw body bytes |
+| Gateway changes `%2F` to `/` or reorders query | Test must detect canonical byte drift and ensure no mis-authentication |
+| Stale or too-far-future timestamp | Rejected for freshness; avoid confusing with MAC error |
+| Duplicate nonce across two nodes | At most one request succeeds in reserving the nonce in the defined namespace |
+| Replay store unavailable | Fails per published policy; never silently skips anti-replay |
+| Retrying same business operation via legacy and v2 | Idempotency prevents double side effects |
+| Legacy key `REVOKED` with otherwise valid signature | Rejected across gateway/backend/regions, including after restarts |
+| Valid v2 authentication, insufficient principal permissions | Authorization denies; do not confuse with signature mismatch |
+| Rolling deploy mixing old and new nodes | No node permits downgrade or interprets canonical bytes differently |
+| Malformed/oversized credential values | 400/401 or contract-compliant gateway error, no unexpected 5xx |
 
-Đối với Spring MVC có thể dùng `MockMvc` với filter chain thực; với Spring WebFlux dùng `WebTestClient`. Những hành vi dựa trên **raw HTTP bytes** hoặc proxy rewrite cần test qua chính gateway/server triển khai, vì mock HTTP client có thể tự normalize URI và header trước khi gửi.
+For Spring MVC, use `MockMvc` with the real filter chain; for Spring WebFlux, use `WebTestClient`. Behaviors relying on **raw HTTP bytes** or proxy rewrites must be tested through the actual deployed gateway/server, because mock HTTP clients may normalize URIs and headers before sending.
 
-Cần có **positive control** cho mỗi nhánh (legacy khi còn được phép, v2 hợp lệ) và **negative control** với timestamp/nonce hợp lệ nhưng signature/policy bị cố ý làm sai. Nếu gửi lại nonce đã dùng, test có thể nhận `401` vì replay mà không hề kiểm chứng downgrade hoặc body integrity.
+Include a **positive control** for each branch (legacy while still allowed, valid v2) and **negative controls** with valid timestamp/nonce but intentionally invalid signature/policy. If you resend an already-used nonce, a test may receive `401` due to replay without ever verifying downgrade prevention or body integrity.
 
-Không chỉ assert HTTP status: phải quan sát mã lỗi nội bộ như `SCHEME_DISABLED`, `INVALID_SIGNATURE`, `NONCE_REPLAY` và kiểm tra handler, database, message publisher **không có side effect** cho request thất bại authentication. Phản hồi công khai không cần tiết lộ client/key ID có tồn tại hay không.
+Do not assert only HTTP status: inspect internal reason codes such as `SCHEME_DISABLED`, `INVALID_SIGNATURE`, and `NONCE_REPLAY`, and verify that handlers, databases, and message publishers **produce zero side effects** for requests failing authentication. Public responses must not reveal whether a client/key ID exists.
 
-## 10. Observability, rollback và tiêu chí cắt scheme cũ
+## 10. Observability, Rollback, and Old-Scheme Cutoff Criteria
 
-### Theo dõi sự tiến triển
+### Tracking progress
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Số request thành công theo scheme, client và region | Đo mức adoption v2 |
-| Request legacy sau mốc cutoff | Phát hiện client chưa chuyển hoặc đường cũ còn nhận |
-| `INVALID_SIGNATURE` theo gateway revision | Phát hiện canonical drift khi thay proxy |
-| `CLOCK_SKEW` / `NONCE_REPLAY` | Phát hiện lỗi timestamp và nonce ở SDK mới |
-| Key registry revision / revoke propagation | Chứng minh policy `NEW_ONLY` có hiệu lực trên toàn bộ verifier |
-| Số request authn thất bại nhưng có side effect | Phải bằng 0 |
-| Idempotency duplicate across schemes | Bắt tình huống retry cùng tác vụ bằng hai scheme |
-| Lỗi nghiệp vụ sau xác thực và `403` | Không đánh đồng quyền/validation với lỗi MAC |
+| Successful requests by scheme, client, and region | Measure v2 adoption |
+| Legacy requests after cutoff | Detect unmigrated clients or open legacy paths |
+| `INVALID_SIGNATURE` by gateway revision | Detect canonical drift across proxy changes |
+| `CLOCK_SKEW` / `NONCE_REPLAY` | Detect timestamp and nonce issues in new SDKs |
+| Key registry revision / revocation propagation | Prove `NEW_ONLY` policy is enforced across all verifiers |
+| Authn-failed requests producing side effects | Must be zero |
+| Idempotency duplicates across schemes | Catch retries of the same operation via both schemes |
+| Post-auth business errors and `403` | Avoid conflating authorization/validation with MAC errors |
 
-### Rollback có kiểm soát
+### Controlled rollback
 
-Rollback cấu hình deployment **không được tự động bật lại** scheme legacy cho client đã cutoff hoặc key đã `REVOKED`. Nếu v2 phát sinh lỗi nghiêm trọng, ưu tiên sửa canonicalization/key registry/clock và tạm dừng mở rộng. Việc mở lại legacy là **thay đổi chính sách bảo mật**, cần đánh giá theo client, quyền và thời hạn, đặc biệt nếu scheme legacy có nguy cơ sửa body hoặc replay.
+A deployment configuration rollback **must not automatically re-enable** the legacy scheme for clients past cutoff or keys marked `REVOKED`. If v2 hits severe issues, prioritize fixing canonicalization/key registry/clock issues and pausing expansion. Reopening legacy is a **security policy change** that requires per-client, permission, and time-bound review, especially when the legacy scheme carries body-tampering or replay risk.
 
-Với credential đã bị compromise, rollback **không** được đưa secret lộ trở lại `ACTIVE` hoặc `VERIFY_ONLY`. Cấp secret mới và khôi phục tương thích an toàn là đường xử lý phù hợp.
+For compromised credentials, rollback **must not** return the exposed secret to `ACTIVE` or `VERIFY_ONLY`. Provisioning a new secret and restoring safe compatibility is the proper remediation path.
 
-### Điều kiện kết thúc migration
+### Migration completion criteria
 
-Migration có thể được đánh dấu hoàn thành khi:
+Migration can be marked complete when:
 
-1. Mọi client/tenant trong phạm vi đều ở trạng thái `NEW_ONLY` hoặc đã bị `DISABLED` theo quyết định có ghi nhận; ngoại lệ chưa xử lý có owner và deadline.
-2. Key legacy đã bị thu hồi và không có đường gateway/backend/region nào tiếp tục xác thực request legacy, kể cả khi MAC legacy được tính đúng.
-3. Bộ test vector mới thống nhất giữa client SDK, gateway và backend đối với method, URI/query, signed header và body bytes.
-4. Timestamp/nonce được kiểm thử qua nhiều node với atomic reserve và clock skew, có chiến lược xử lý lỗi replay store.
-5. Idempotency và authorization tiếp tục hoạt động đúng khi client chuyển scheme; không có side effect sau authentication failure.
-6. Dashboard theo dõi `unknown scheme`, `legacy attempt`, `signature mismatch` và key policy; regression test chặn việc bật lại legacy không chủ ý.
-7. Mọi thao tác đóng legacy có record, owner, bằng chứng và kế hoạch dọn code/config. **Không** tuyên bố “đã di trú” chỉ vì v2 chiếm đa số traffic.
+1. Every in-scope client/tenant is in `NEW_ONLY` or `DISABLED` under a documented decision; unresolved exceptions have an owner and deadline.
+2. Legacy keys are revoked and no gateway/backend/region path continues authenticating legacy requests, even when a legacy MAC is validly computed.
+3. New test vectors agree across client SDKs, gateways, and backends for method, URI/query, signed headers, and body bytes.
+4. Timestamp/nonce checks are verified across multiple nodes with atomic reservation and clock skew, with a documented replay-store failure strategy.
+5. Idempotency and authorization continue working properly across client scheme transitions; zero side effects occur after authentication failure.
+6. Dashboards monitor `unknown scheme`, `legacy attempt`, `signature mismatch`, and key policy; regression tests block accidental re-enabling of legacy.
+7. Every legacy shutdown step has records, owners, evidence, and a code/config cleanup plan. **Do not** declare "migrated" solely because v2 accounts for the majority of traffic.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài tập A — Phân tích legacy.** Một scheme cũ chỉ ký HTTP method và path, không ký body, query, timestamp hay nonce. Hãy mô tả những sửa đổi request có thể vượt qua MAC và vì sao một header nonce thêm sau này nhưng không được ký vẫn không giải quyết replay.
+**Exercise A — Legacy analysis.** An old scheme signs only the HTTP method and path, without signing body, query, timestamp, or nonce. Describe which request modifications can bypass the MAC and why adding an unsigned nonce header later still fails to stop replay.
 
-**Bài tập B — Cắt legacy có kiểm chứng.** Thiết kế test gửi một request legacy được ký đúng bằng secret cũ sau khi client chuyển `NEW_ONLY`. Test phải chứng minh request bị từ chối vì **policy**, không phải do timestamp hết hạn hay chữ ký ngẫu nhiên sai. Lặp test qua gateway và backend tại mỗi region.
+**Exercise B — Verifiable legacy cutoff.** Design a test that sends a request validly signed with the old secret after the client switches to `NEW_ONLY`. The test must prove the request is rejected due to **policy**, not an expired timestamp or an accidentally wrong signature. Repeat the test across the gateway and backend in every region.
 
-**Bài tập C — Gateway và canonical URI.** Client ký `/v1/orders?customer=a%2Fb` nhưng proxy chuyển thành `/v1/orders?customer=a/b`. Hãy xác định hai hướng sửa hợp đồng hợp lệ: bảo toàn request-target được ký qua trusted ingress hoặc quy định chuẩn canonicalization chung cho hai phía. Giải thích vì sao không nên thử cả hai dạng đến khi chữ ký khớp.
+**Exercise C — Gateway and canonical URI.** The client signs `/v1/orders?customer=a%2Fb`, but the proxy rewrites it to `/v1/orders?customer=a/b`. Identify two valid contract fixes: preserving the signed request-target through a trusted ingress or defining a shared canonicalization standard for both sides. Explain why you should not try both forms until a signature matches.
 
-**Bài tập D — Migration có retry.** Một client gửi lệnh tạo đơn bằng legacy, mất response, rồi retry bằng v2 với nonce mới. Đề xuất khóa idempotency và assertion rằng chỉ một đơn được tạo, đồng thời kiểm tra request v2 vẫn vượt qua signature/freshness/replay đúng quy trình.
+**Exercise D — Migration with retries.** A client sends an order-creation request via legacy, loses the response, and retries via v2 with a fresh nonce. Propose an idempotency key and assertions confirming only one order is created, while verifying the v2 request still passes signature/freshness/replay checks properly.
 
-**Bài tập E — Kiểm tra scheme confusion.** Mở rộng `SchemeMigrationVerifierTest` để mô phỏng key mới bị đánh dấu `inactive`, một client khác dùng trùng `keyId` và một request thay `X-Auth-Scheme` sau khi ký. Với từng ca, phân biệt lỗi parser, key policy và cryptographic verification.
+**Exercise E — Testing scheme confusion.** Extend `SchemeMigrationVerifierTest` to simulate a new key marked `inactive`, a different client reusing the same `keyId`, and a request modifying `X-Auth-Scheme` after signing. For each case, distinguish parser errors, key policy rejections, and cryptographic verification failures.
 
-**Ghi nhớ:** Di trú scheme cũ thành công khi **hợp đồng ký mới được định nghĩa ở mức byte, mọi client và verifier hiểu giống nhau, key/algorithm/profile có chính sách rõ, request cũ không thể fallback và scheme legacy thực sự bị vô hiệu sau cutoff**. Độ ổn định vận hành và an toàn HMAC phải được xác nhận bằng test xuyên gateway, chống replay, key rotation và phân quyền, không chỉ bằng thống kê số client đã nâng cấp.
+**Takeaway:** Legacy scheme migration succeeds when **the new signing contract is defined at the byte level, all clients and verifiers agree on it, keys/algorithms/profiles have explicit policies, old requests cannot trigger fallback, and the legacy scheme is genuinely disabled after cutoff**. Operational stability and HMAC security must be verified with tests spanning gateways, anti-replay, key rotation, and authorization, not merely by counting upgraded clients.

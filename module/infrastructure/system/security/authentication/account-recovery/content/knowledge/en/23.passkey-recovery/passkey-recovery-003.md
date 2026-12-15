@@ -1,189 +1,189 @@
-# Roaming authenticator recovery — Khôi phục quyền truy cập khi mất bộ xác thực rời
+# Roaming Authenticator Recovery — Restoring Access When a Portable Authenticator Is Lost
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Passkey Recovery** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, roaming authenticator là phương tiện xác thực có thể kết nối với nhiều thiết bị client. Ví dụ thường gặp là khóa bảo mật FIDO2 dùng qua USB hoặc NFC. Mất khóa này có thể khiến người dùng không đăng nhập được dù họ vẫn nhớ mật khẩu, còn máy tính và chưa mất tài khoản email.
+In the **Passkey Recovery** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, a roaming authenticator is an authentication means capable of connecting to multiple client devices. A common example is a FIDO2 security key used over USB or NFC. Losing this key can prevent users from signing in even when they still remember their password, still have their computer, and have not lost their email account.
 
-Bài học tập trung vào **roaming authenticator recovery**: duy trì hoặc lấy lại quyền truy cập khi bộ xác thực rời không còn dùng được, đồng thời hạn chế khả năng kẻ nhặt được khóa hoặc người lạm dụng quy trình hỗ trợ chiếm tài khoản.
+This lesson focuses on **roaming authenticator recovery**: maintaining or regaining access when a portable authenticator is no longer usable, while limiting the ability of someone who finds the key or abuses the support workflow to take over the account.
 
-Mục tiêu gồm:
+Objectives include:
 
-- Phân biệt mất authenticator với lỗi kết nối hoặc mất client.
-- Hiểu vai trò của khóa dự phòng đã đăng ký từ trước.
-- Thiết kế nhánh khôi phục khi không còn khóa sử dụng được.
-- Đăng ký và kiểm tra phương tiện thay thế qua quyền được cấp rõ ràng.
-- Thu hồi credential của khóa mất, xử lý session và tránh phục hồi quyền cũ ngoài ý định.
+- Distinguishing authenticator loss from connection errors or client loss.
+- Understanding the role of pre-registered backup keys.
+- Designing a recovery branch when no usable key remains.
+- Registering and verifying replacement authenticators under explicitly granted authority.
+- Revoking credentials of the lost key, handling sessions, and avoiding unintended restoration of old privileges.
 
-Các trạng thái, API, tùy chọn và thời hạn dưới đây là thiết kế minh họa. Chúng cần được điều chỉnh theo giao thức, loại tài khoản và mức bảo đảm của sản phẩm, không tự xác lập một mức AAL cụ thể.
+The states, APIs, options, and timeouts below are illustrative designs. They must be tailored to the protocol, account type, and assurance level of the product, and do not by themselves establish a specific AAL level.
 
-## 2. Roaming authenticator là gì?
+## 2. What Is a Roaming Authenticator?
 
-### 2.1. Authenticator và client là hai thành phần khác nhau
+### 2.1. Authenticator and Client Are Two Distinct Components
 
-Trong một lượt xác thực WebAuthn:
+In a WebAuthn authentication ceremony:
 
-- **Relying Party, RP** là dịch vụ cần xác thực người dùng.
-- **Client** thường là trình duyệt và hệ điều hành trên máy tính hoặc điện thoại.
-- **Authenticator** tạo hoặc sử dụng credential để thực hiện phép chứng minh mật mã.
+- **Relying Party (RP)** is the service that needs to authenticate the user.
+- **Client** is typically the browser and operating system on a computer or phone.
+- **Authenticator** creates or uses a credential to perform cryptographic proof.
 
-Một roaming authenticator có thể kết nối với client qua phương thức mà hai bên hỗ trợ. Người dùng có thể mang cùng một khóa bảo mật đến một máy tính khác để đăng nhập, nếu credential đã được đăng ký cho đúng dịch vụ và các điều kiện xác thực được đáp ứng.
+A roaming authenticator can connect to a client over a transport supported by both sides. A user can bring the same security key to another computer to sign in, provided the credential is registered for that exact service and authentication conditions are met.
 
-WebAuthn tách các đặc tính như attachment modality, khả năng user verification và khả năng dùng discoverable credential. Vì vậy, nhãn “roaming” hoặc lựa chọn `cross-platform` không tự nói rằng khóa hỗ trợ đăng nhập không mật khẩu hay xác minh người dùng. [W3C WebAuthn, Authenticator Types](https://www.w3.org/TR/webauthn-3/)
+WebAuthn separates characteristics such as attachment modality, user verification capability, and discoverable credential support. Therefore, the label “roaming” or the `cross-platform` option does not by itself state that the key supports passwordless sign-in or user verification. [W3C WebAuthn, Authenticator Types](https://www.w3.org/TR/webauthn-3/)
 
-### 2.2. Không phải mọi khóa rời đều đóng cùng vai trò
+### 2.2. Not All Roaming Keys Play the Same Role
 
-| Trường hợp | Vai trò của khóa | Điều còn phải đáp ứng |
+| Case | Role of the key | Remaining conditions to satisfy |
 | --- | --- | --- |
-| Khóa chỉ dùng làm yếu tố thứ hai | Chứng minh quyền giữ credential sau bước xác thực khác | Ví dụ mật khẩu và chính sách MFA tương ứng |
-| Khóa chứa passkey có user verification | Có thể tham gia đăng nhập bằng passkey | Verifier phải kiểm tra các yêu cầu thực tế |
-| Khóa hỗ trợ nhiều giao thức | Có thể chứa FIDO, OTP, chứng thư hoặc chức năng khác | Mỗi ứng dụng có vòng đời và quy trình riêng |
-| Điện thoại làm authenticator cho client khác | Có thể xác thực qua luồng cross-device được hỗ trợ | Credential phải đã được thiết lập, không tự được cấp quyền từ QR |
+| Key used only as a second factor | Proves possession of credential after another authentication step | For example, password and corresponding MFA policy |
+| Key holding a passkey with user verification | Can participate in passkey sign-in | Verifier must check actual requirements |
+| Multi-protocol key | May hold FIDO, OTP, certificates, or other functions | Each application has its own lifecycle and workflow |
+| Phone acting as authenticator for another client | Can authenticate via supported cross-device flow | Credential must already be established; not granted authority by QR alone |
 
-Nút chạm trên khóa có thể chỉ thể hiện **user presence**, tức có thao tác hiện diện. Nó không tự tương đương **user verification**, chẳng hạn xác minh bằng PIN hoặc sinh trắc học theo giao thức.
+Touching a button on a key may only indicate **user presence**, i.e., a physical presence action. It is not automatically equivalent to **user verification**, such as protocol-level verification via PIN or biometrics.
 
-Vì vậy, không được tuyên bố “có khóa rời là đủ mọi yếu tố” hoặc tự bỏ mật khẩu trong một tài khoản vốn đăng ký khóa làm yếu tố thứ hai.
+Therefore, never declare “having a roaming key satisfies all factors” or automatically drop the password on an account where the key was registered as a second factor.
 
-### 2.3. Phân biệt với passkey đồng bộ
+### 2.3. Distinguishing from Synced Passkeys
 
-Khóa bảo mật có thể giữ credential gắn với authenticator và không cung cấp cơ chế xuất hoặc đồng bộ khóa đó. Khi authenticator mất, dịch vụ không có private key để tải lại cho người dùng.
+A security key may hold credentials bound to the authenticator without providing an export or sync mechanism for those keys. When the authenticator is lost, the service has no private key to download again for the user.
 
-Passkey đồng bộ có cơ chế phục hồi qua hệ sinh thái quản lý riêng. Một bản sao được khôi phục từ nhà cung cấp passkey không phải tự động là một credential mới.
+Synced passkeys have recovery mechanisms through their own managed ecosystem. A copy restored from a passkey provider is not automatically a new credential.
 
-Không suy luận rằng mọi phương tiện dùng `cross-platform` đều không đồng bộ, hoặc mọi passkey đều có thể lấy lại từ cloud. Cần biết loại credential và chính sách thực tế.
+Do not assume that every `cross-platform` means is non-synced, or that every passkey can be retrieved from the cloud. The actual credential type and policy must be known.
 
-## 3. Phân loại sự cố trước khi mở nhánh khôi phục
+## 3. Triaging the Incident Before Opening a Recovery Branch
 
-### 3.1. Mất client nhưng còn khóa rời
+### 3.1. Lost Client, Roaming Key Still Available
 
-Người dùng mất điện thoại hoặc máy tính nhưng vẫn giữ khóa bảo mật đã đăng ký. Họ có thể dùng khóa đó trên một client tin cậy và tương thích.
+The user loses their phone or computer but still holds the registered security key. They can use that key on a trusted, compatible client.
 
-Đây có thể là một lượt xác thực bình thường bằng credential hiện có, không cần reset khóa hoặc cấp lại private key. Nếu còn đủ phương tiện đáp ứng yêu cầu, ưu tiên xác thực theo cơ chế đã thiết lập.
+This can be a normal authentication using the existing credential, without needing to reset the key or reissue a private key. If sufficient policy-compliant means remain, prioritize authenticating through established mechanisms.
 
-Tuy nhiên, client mất có thể còn session, email hoặc passkey khác. Việc khóa rời vẫn dùng được không tự xử lý các quyền nằm trên client mất.
+However, the lost client might still hold sessions, email, or other passkeys. The roaming key still working does not automatically handle privileges residing on the lost client.
 
-### 3.2. Còn khóa nhưng không kết nối được
+### 3.2. Key Still Available, Unable to Connect
 
-Các nguyên nhân có thể là:
+Possible causes include:
 
-- Cổng USB, đầu chuyển hoặc đầu đọc không phù hợp.
-- Client hiện tại không hỗ trợ transport cần dùng.
-- NFC chưa sẵn sàng hoặc thao tác đặt khóa chưa đúng.
-- Trình duyệt, hệ điều hành hoặc chính sách tổ chức chặn thao tác.
-- Người dùng đang chọn sai phương thức trong giao diện.
-- Credential thuộc RP khác hoặc một tài khoản khác.
-- Khóa không hỗ trợ yêu cầu của ceremony hiện tại.
+- Incompatible USB port, adapter, or reader.
+- Current client does not support the required transport.
+- NFC is not ready or key placement is incorrect.
+- Browser, operating system, or organizational policy blocks the operation.
+- The user is selecting the wrong method in the UI.
+- The credential belongs to a different RP or another account.
+- The key does not support the current ceremony's requirements.
 
-Một timeout hoặc thao tác bị hủy không chứng minh private key đã mất hoặc có tấn công. Giao diện nên hỗ trợ thử một kết nối phù hợp trên client tin cậy trước khi hướng người dùng vào quy trình khôi phục tài khoản.
+A timeout or cancelled operation does not prove the private key was lost or an attack occurred. The UI should assist retrying a suitable connection on a trusted client before directing the user into account recovery.
 
-Không tự xóa binding hoặc hạ chính sách xác thực chỉ vì một lượt kết nối thất bại.
+Do not automatically delete bindings or downgrade authentication policy merely because a connection attempt failed.
 
-### 3.3. Quên PIN hoặc khóa bị chặn
+### 3.3. Forgotten PIN or Blocked Key
 
-PIN của authenticator không phải mật khẩu của tài khoản tại RP. Dịch vụ không biết PIN và không nên yêu cầu người dùng nhập PIN vào form hỗ trợ để kiểm tra.
+An authenticator PIN is not the RP account password. The service does not know the PIN and should not ask users to enter their PIN into a support form for verification.
 
-Cần phân biệt đổi PIN khi còn biết PIN, xử lý trạng thái khóa tạm thời và reset ứng dụng FIDO theo tài liệu thiết bị. Không cố đoán PIN liên tục để “thử cho đến khi được”.
+Distinguish changing a PIN while the current PIN is still known, handling temporary lockouts, and resetting the FIDO application per device documentation. Do not repeatedly guess the PIN to “try until it works.”
 
-Ví dụ, tài liệu Yubico cho biết reset ứng dụng FIDO2 xóa các credential liên quan và đưa ứng dụng về trạng thái chưa có PIN. Đây là hành động có thể làm mất khả năng sử dụng các credential cũ, không phải chỉ thay một PIN của một website. [Yubico, FIDO2 Reset](https://docs.yubico.com/yesdk/users-manual/application-fido2/fido2-reset.html)
+For example, Yubico documentation states that resetting the FIDO2 application deletes associated credentials and returns the application to a state without a PIN. This is an action that can destroy usability of old credentials, not merely changing a PIN for one website. [Yubico, FIDO2 Reset](https://docs.yubico.com/yesdk/users-manual/application-fido2/fido2-reset.html)
 
-Quy trình cụ thể phụ thuộc thiết bị. Bài học không thực hiện reset và không coi reset là bước mặc định khi người dùng không đăng nhập được.
+Exact procedures depend on the device. This lesson does not perform resets and does not treat a reset as the default step when a user fails to sign in.
 
-### 3.4. Mất hoặc bị đánh cắp khóa
+### 3.4. Lost or Stolen Key
 
-Nếu khóa thực sự mất, người dùng cần xử lý credential có thể bị sử dụng bởi người khác. Không giả định khóa luôn an toàn chỉ vì có PIN: khả năng bảo vệ phụ thuộc loại credential, yêu cầu xác thực và điều kiện sự cố.
+If a key is genuinely lost, the user needs to address credentials that someone else might use. Do not assume a key is always safe merely because it has a PIN: protection depends on credential type, authentication requirements, and incident conditions.
 
-NIST SP 800-63B-4 yêu cầu xử lý kịp thời authenticator bị mất, bị đánh cắp hoặc nghi bị sao chép bằng các biện pháp ngừng hay vô hiệu hóa phù hợp. Việc phản ứng với báo mất có căn cứ không nên chờ đến khi đăng ký khóa thay thế xong. [NIST SP 800-63B-4, mục 4.3](https://pages.nist.gov/800-63-4/sp800-63b.html#loss-theft-damage-and-compromise)
+NIST SP 800-63B-4 requires timely handling of lost, stolen, or suspected-compromised authenticators through appropriate suspension or revocation measures. Responding to a substantiated loss report should not wait until replacement key enrollment finishes. [NIST SP 800-63B-4, Section 4.3](https://pages.nist.gov/800-63-4/sp800-63b.html#loss-theft-damage-and-compromise)
 
-Báo mất cũng cần được xác thực theo quy trình thích hợp. Một người ngoài chỉ biết tên đăng nhập không được quyền thu hồi tất cả credential của nạn nhân.
+Loss reports must also be authenticated through an appropriate workflow. An outsider who merely knows a username must not be authorized to revoke all of a victim's credentials.
 
-### 3.5. Không còn phương tiện nào đáp ứng yêu cầu
+### 3.5. No Policy-Compliant Method Remains
 
-Nếu không còn khóa chính, khóa dự phòng, passkey khác hoặc bằng chứng đáp ứng nhánh được hỗ trợ, người dùng phải đi qua quy trình khôi phục tài khoản riêng.
+If no primary key, backup key, other passkey, or evidence matching a supported branch remains, the user must go through a dedicated account recovery workflow.
 
-Không có cơ sở để hứa rằng bộ phận hỗ trợ luôn có thể khôi phục mọi tài khoản. Một số tài khoản có chính sách bảo vệ cao có thể không hỗ trợ đường lấy lại quyền nếu mọi phương tiện đã thiết lập đều mất.
+There is no basis to promise that support can always recover every account. Some accounts with high protection policies may not support an access recovery path if all established means are lost.
 
-## 4. Khóa dự phòng phải được đăng ký trước sự cố
+## 4. Backup Keys Must Be Registered Before an Incident
 
-### 4.1. Có hai khóa vật lý chưa có nghĩa có hai phương tiện truy cập
+### 4.1. Owning Two Physical Keys Does Not Mean Having Two Access Means
 
-Một khóa dự phòng chưa được đăng ký cho RP không biết cách xác thực vào tài khoản tại RP đó.
+A backup key that has not been registered with an RP does not know how to authenticate to the account at that RP.
 
-Ví dụ:
+Example:
 
 ```text
-Tài khoản A tại RP R:
-    C1 -> khóa vật lý K1
-    C2 -> khóa vật lý K2
+Account A at RP R:
+    C1 -> physical key K1
+    C2 -> physical key K2
 
-C1 và C2 là hai credential riêng.
-K2 không phải bản sao private key của K1.
+C1 and C2 are two separate credentials.
+K2 is not a private key copy of K1.
 ```
 
-Nếu người dùng chỉ mua K2 và cất đi nhưng chưa đăng ký, K2 không tự trở thành phương thức khôi phục khi K1 mất. Họ vẫn cần quyền đăng ký K2 bằng một cơ chế đã được chấp nhận.
+If a user merely buys K2 and stores it away without registering it, K2 does not automatically become a recovery method when K1 is lost. They still need authorization to register K2 through an accepted mechanism.
 
-FIDO Alliance mô tả security key như một phương tiện có thể dùng cho khôi phục khi người dùng mất quyền tiếp cận các thiết bị chứa passkey khác. Trong thiết kế sản phẩm, khả năng đó cần được hiện thực bằng việc đăng ký credential và cấp quyền tương ứng từ trước. [FIDO Alliance, Passkeys](https://fidoalliance.org/passkeys/)
+FIDO Alliance describes a security key as a means that can be used for recovery when a user loses access to devices holding other passkeys. In product design, that capability must be realized by registering the credential and granting appropriate authority beforehand. [FIDO Alliance, Passkeys](https://fidoalliance.org/passkeys/)
 
-### 4.2. Đăng ký độc lập tại từng RP
+### 4.2. Independent Registration at Each RP
 
-Một khóa có thể dùng với nhiều dịch vụ nhưng liên kết tại từng RP là riêng biệt. Thêm K2 ở dịch vụ X không tự thêm K2 ở dịch vụ Y.
+A key can be used across many services, but the binding at each RP is separate. Adding K2 at service X does not automatically add K2 at service Y.
 
-Tương tự, đăng ký cùng khóa cho hai tài khoản trong cùng dịch vụ thường tạo các credential riêng theo từng tài khoản. Không được chuyển một credential đã thuộc A sang B chỉ vì người dùng đang cầm cùng một thiết bị vật lý.
+Similarly, registering the same key for two accounts within the same service typically creates separate credentials per account. Never transfer a credential belonging to A over to B merely because the user is holding the same physical device.
 
-### 4.3. Kiểm tra dự phòng bằng một lượt xác thực
+### 4.3. Verifying Backups with an Actual Authentication
 
-Sau đăng ký, nên kiểm tra khóa dự phòng bằng một lượt xác thực thực tế trong điều kiện được kiểm soát:
+After registration, test the backup key with an actual authentication under controlled conditions:
 
-1. Đảm bảo phương tiện chính hoặc đường truy cập hợp lệ vẫn còn.
-2. Chọn đúng tài khoản và RP.
-3. Thử credential của khóa dự phòng.
-4. Xác minh phía server rằng lượt xác thực đáp ứng chính sách.
-5. Ghi nhận phương tiện dự phòng đã được kiểm tra.
+1. Ensure the primary means or a valid access path still remains.
+2. Select the right account and RP.
+3. Test the backup key's credential.
+4. Verify server-side that the authentication satisfies policy.
+5. Record that the backup means has been tested.
 
-Không xóa khóa chính chỉ để thử khóa dự phòng. Một bản ghi “đăng ký thành công” chưa giải quyết mọi lỗi tương thích hoặc khả năng sử dụng sau này.
+Do not delete the primary key just to test the backup key. A “registration succeeded” record does not resolve all compatibility issues or future usability concerns.
 
-### 4.4. Độc lập cả về lưu giữ
+### 4.4. Independence in Physical Storage as Well
 
-Hai khóa để cùng chùm chìa khóa, cùng túi hoặc cùng két có thể bị mất trong một sự kiện. Recovery code cất trong túi cùng khóa chính cũng chịu cùng rủi ro vật lý.
+Two keys on the same keyring, in the same bag, or in the same safe can be lost in a single event. Recovery codes kept in the same bag as the primary key share the same physical risk.
 
-Độc lập về credential và độc lập về điều kiện lưu giữ là hai khía cạnh khác nhau. Chính sách nên hướng dẫn cất giữ và kiểm tra phương tiện dự phòng mà không yêu cầu người dùng tiết lộ vị trí cất giữ nhạy cảm cho dịch vụ.
+Credential independence and storage-condition independence are two different dimensions. Policy should guide storing and testing backup means without requiring users to disclose sensitive storage locations to the service.
 
-## 5. Chọn nhánh xử lý phù hợp
+## 5. Selecting the Appropriate Handling Branch
 
-| Phương tiện còn lại | Nhánh có thể dùng | Điều kiện không được bỏ qua |
+| Remaining means | Usable branch | Conditions that must not be skipped |
 | --- | --- | --- |
-| Khóa chính còn dùng được, chỉ đổi client | Đăng nhập bình thường | Client tin cậy, yêu cầu xác thực vẫn đáp ứng |
-| Khóa dự phòng đã đăng ký | Xác thực lại rồi quản lý credential mất | Khóa dự phòng phải đáp ứng vai trò đã được cấp |
-| Passkey khác đã thiết lập | Xác thực theo chính sách tài khoản | Không mặc định mọi passkey đều đạt cùng mức bảo đảm |
-| Recovery code hoặc recovery contact hợp lệ | Nhánh khôi phục tương ứng | Đúng tổ hợp, thời hạn, phạm vi và chống dùng lại |
-| Chỉ còn session đang hoạt động | Có thể dùng để tiếp tục bước được phép | Session không tự đủ để thêm khóa hoặc xóa MFA |
-| Chỉ xác nhận được email hoặc số mới tự khai | Chỉ chứng minh quyền tiếp cận kênh mới | Chưa chứng minh quyền với tài khoản |
-| Không có bằng chứng được hỗ trợ | Xem xét hoặc kết thúc theo chính sách | Không tự hạ chuẩn vì người dùng có câu chuyện hợp lý |
+| Primary key still usable, only client changed | Normal sign-in | Trusted client, authentication requirements still met |
+| Registered backup key | Re-authenticate then manage lost credential | Backup key must fulfill its granted role |
+| Another established passkey | Authenticate per account policy | Do not assume all passkeys achieve the same assurance level |
+| Valid recovery code or recovery contact | Corresponding recovery branch | Correct combination, validity window, scope, and anti-replay |
+| Only an active session remains | May be used to continue permitted steps | A session is not sufficient on its own to add a key or remove MFA |
+| Only a newly self-entered email or number is verified | Proves access to the new channel only | Does not prove authority over the account |
+| No supported evidence | Review or conclude per policy | Do not lower standards because the user has a plausible story |
 
-Đối với một khóa chỉ cung cấp yếu tố thứ hai, xác thực bằng khóa đó có thể vẫn cần bước mật khẩu. Với một passkey có user verification phù hợp, nhánh xác thực có thể khác. Quyết định phải dựa trên kết quả verifier và chính sách, không dựa vào hình dạng hoặc nhãn thương mại của khóa.
+For a key providing only a second factor, authenticating with that key may still require a password step. For a passkey with appropriate user verification, the authentication branch may differ. Decisions must rely on verifier results and policy, not the key's form factor or commercial brand label.
 
-Nếu quy trình khôi phục đặt điều kiện quá yếu, hệ thống có thể bị chiếm qua đường khôi phục dù WebAuthn chống phishing tốt ở đường đăng nhập. Đây là rủi ro cấp quyền trong luồng khôi phục, không phải bằng chứng giao thức WebAuthn bị phá vỡ.
+If the recovery process sets overly weak conditions, the system can be compromised through recovery even though WebAuthn resists phishing well on the sign-in path. This is an authorization risk in the recovery flow, not evidence that the WebAuthn protocol is broken.
 
-## 6. Những bất biến cần giữ
+## 6. Invariants to Uphold
 
-1. **Khóa mới chưa đăng ký không tự có quyền với tài khoản.**
-2. **Không yêu cầu private key, PIN hoặc recovery code thô qua nhân viên hỗ trợ.**
-3. **Credential được quản lý trong đúng phạm vi RP và chủ tài khoản.**
-4. **Tên khóa, hình dạng, transport hoặc model không thay thế xác minh mật mã.**
-5. **Quyền báo mất và quyền thêm credential được kiểm tra riêng.**
-6. **Credential bị ngừng hoặc thu hồi không được phê duyệt một thay đổi mới trái chính sách.**
-7. **Khóa thay thế chỉ hoạt động sau khi được xác minh và commit.**
-8. **Mỗi challenge thuộc đúng hồ sơ, tài khoản, mục đích và phiên bản.**
-9. **Hủy enrollment không tự bật lại credential đã được báo mất và xử lý.**
-10. **Thu hồi tại một RP không được mô tả như reset toàn bộ khóa vật lý.**
-11. **Thu hồi credential không tự chấm dứt session đã phát hành.**
-12. **Người tìm lại khóa không tự phục hồi quyền của credential đã thu hồi.**
+1. **An unregistered new key does not automatically have authority over the account.**
+2. **Never request private keys, PINs, or raw recovery codes through support staff.**
+3. **Credentials are managed within the exact RP and account-owner scope.**
+4. **Key name, form factor, transport, or model do not replace cryptographic verification.**
+5. **Loss-reporting authority and add-credential authority are verified separately.**
+6. **Suspended or revoked credentials must not approve new out-of-policy changes.**
+7. **A replacement key only becomes active after verification and commit.**
+8. **Each challenge belongs to the exact case, account, purpose, and version.**
+9. **Cancelling enrollment does not automatically re-enable a credential reported lost and processed.**
+10. **Revocation at one RP must not be described as resetting the entire physical key.**
+11. **Credential revocation does not automatically terminate already issued sessions.**
+12. **Finding a lost key does not automatically restore privileges of a revoked credential.**
 
-Các bất biến phải được áp dụng cho cả API người dùng, công cụ hỗ trợ và tác vụ quản trị.
+These invariants must apply to user APIs, support tools, and administrative tasks alike.
 
-## 7. Thiết kế hồ sơ khôi phục
+## 7. Designing the Recovery Case
 
-### 7.1. Không dùng một cờ “lost device” chung cho tất cả
+### 7.1. Do Not Use a Single Generic “Lost Device” Flag
 
-Một tài khoản có thể có nhiều credential trên nhiều phương tiện. Hồ sơ nên ghi cụ thể:
+An account can have multiple credentials across multiple authenticators. The case record should explicitly capture:
 
 ```text
 recovery_case_id
@@ -200,39 +200,39 @@ expires_at
 status
 ```
 
-`reported_problem` có thể phân biệt không kết nối được, quên PIN, mất khóa hoặc nghi bị chiếm. Tuy nhiên, lời khai của người dùng là đầu vào để đánh giá, không tự quyết định quyền.
+`reported_problem` can distinguish connection failure, forgotten PIN, lost key, or suspected compromise. However, the user's statement is an input for evaluation, not self-granting authority.
 
-`affected_credential_refs` được xác định từ dữ liệu server và phạm vi được xác minh. Không cho client gửi một danh sách ID tùy ý rồi thu hồi toàn bộ mà không kiểm tra.
+`affected_credential_refs` are determined from server data and verified scope. Do not allow the client to send an arbitrary list of IDs and revoke all of them without validation.
 
-### 7.2. Bản ghi credential
+### 7.2. Credential Records
 
-Những dữ liệu có thể cần:
+Data that may be required:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Credential ID | Định danh credential trong phạm vi giao thức |
-| Account ID và RP scope | Chủ thể và miền chấp nhận |
-| Public key và thuật toán | Dữ liệu xác minh theo giao thức |
-| Trạng thái và version | Quyền hiện tại và chống quyết định cũ |
-| Ngày đăng ký, lần sử dụng gần nhất | Bối cảnh vận hành |
-| Yêu cầu hoặc kết quả UV phù hợp | Thông tin cần cho chính sách |
-| Transport hints | Hỗ trợ chọn cách kết nối |
-| Metadata đã kiểm chứng nếu có | Hỗ trợ chính sách authenticator |
-| Nhãn người dùng đặt | Hỗ trợ nhận biết, không phải bằng chứng |
+| Credential ID | Protocol-scoped credential identifier |
+| Account ID and RP scope | Subject and acceptance domain |
+| Public key and algorithm | Protocol verification data |
+| Status and version | Current authority and stale-decision prevention |
+| Registration date, last used | Operational context |
+| Required or verified UV outcome | Information needed for policy |
+| Transport hints | Assist selecting connection method |
+| Verified metadata if any | Support authenticator policy |
+| User-defined label | Recognition aid, not evidence |
 
-AAGUID chủ yếu giúp nhận biết loại hoặc model theo hệ sinh thái metadata; không được dùng như số sê-ri duy nhất của một cá nhân hoặc một khóa. Hai authenticator cùng model có thể có cùng AAGUID.
+AAGUID primarily helps identify authenticator type or model within a metadata ecosystem; it must not be used as a unique serial number of an individual or a single key. Two authenticators of the same model can share the same AAGUID.
 
-Nếu không có liên kết thiết bị đáng tin cậy, server không thể tự biết mọi credential nào ở nhiều tài khoản đều nằm trên cùng khóa vật lý. Việc thu hồi cần dựa trên dữ liệu và quyền thực tế, không quét theo model để xóa hàng loạt.
+Without reliable device linkage, the server cannot know which credentials across different accounts reside on the same physical key. Revocation must rely on actual data and authority, not bulk-deleting by scanning models.
 
-### 7.3. Vòng đời chính
+### 7.3. Main Lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> TRIAGE
-    TRIAGE --> NORMAL_AUTHENTICATION: Khóa còn dùng được
-    TRIAGE --> AUTHORITY_CHECK: Mất hoặc không thể tiếp tục dùng
-    NORMAL_AUTHENTICATION --> MANAGE_CREDENTIALS: Xác thực đủ điều kiện
-    AUTHORITY_CHECK --> LIMITED_RECOVERY: Đáp ứng nhánh khôi phục
+    TRIAGE --> NORMAL_AUTHENTICATION: Key still usable
+    TRIAGE --> AUTHORITY_CHECK: Lost or no longer usable
+    NORMAL_AUTHENTICATION --> MANAGE_CREDENTIALS: Authentication meets criteria
+    AUTHORITY_CHECK --> LIMITED_RECOVERY: Meets recovery branch
     LIMITED_RECOVERY --> ENROLLMENT_PENDING
     ENROLLMENT_PENDING --> CANDIDATE_PROVED
     CANDIDATE_PROVED --> READY_TO_COMMIT
@@ -241,63 +241,63 @@ stateDiagram-v2
     COMPLETED --> [*]
 ```
 
-Hồ sơ chưa hoàn tất còn có thể bị giữ để xem xét, từ chối, hủy hoặc hết hạn. Trạng thái ngừng credential mất là một quyết định riêng, không bị đảo ngược tự động theo trạng thái enrollment.
+Incomplete cases may also be held for review, rejected, cancelled, or expired. Disabling a lost credential is a separate decision and must not be automatically reversed based on enrollment status.
 
-## 8. Luồng khi còn khóa dự phòng đã đăng ký
+## 8. Flow When a Registered Backup Key Remains
 
-### Bước 1: Sử dụng client phù hợp và tin cậy
+### Step 1: Use a Suitable and Trusted Client
 
-Người dùng mở đúng dịch vụ trên một client hỗ trợ transport của khóa dự phòng. Không hướng họ đến một trang do người lạ gửi để nhập PIN hoặc “đồng bộ khóa”.
+The user opens the right service on a client supporting the backup key's transport. Do not direct them to a stranger-sent page to enter a PIN or “sync the key.”
 
-Nếu client chỉ hỗ trợ NFC còn khóa chỉ hỗ trợ USB, cần phương tiện kết nối phù hợp hoặc một nhánh xác thực khác đã có. Không giảm yêu cầu user verification để bù cho thiếu tương thích.
+If the client only supports NFC while the key only supports USB, a compatible connection means or another existing authentication branch is needed. Do not lower user verification requirements to compensate for incompatibility.
 
-### Bước 2: Xác thực bằng credential dự phòng
+### Step 2: Authenticate with the Backup Credential
 
-Server tạo challenge cho lượt xác thực và kiểm tra phản hồi theo WebAuthn. Nhánh nghiệp vụ cần biết bằng chứng đến từ credential nào, thuộc tài khoản nào và còn được phép dùng không.
+The server generates an authentication challenge and verifies the response per WebAuthn. The business branch must know which credential produced the evidence, which account it belongs to, and whether it is still allowed.
 
-Một assertion hợp lệ của credential C2 không có nghĩa C1 còn an toàn. Nó chỉ giúp xác minh quyền theo vai trò của C2 và chính sách.
+A valid assertion for credential C2 does not mean C1 is still safe. It only helps verify authority according to C2's role and policy.
 
-### Bước 3: Xác nhận phạm vi khóa mất
+### Step 3: Confirm Lost Key Scope
 
-Giao diện hiển thị thông tin có ích như nhãn người dùng đã đặt, ngày đăng ký và lần dùng gần nhất. Tránh cam kết rằng nhãn đó xác định chắc chắn thiết bị vật lý.
+The UI displays helpful information such as the user-defined label, registration date, and last-used time. Avoid guaranteeing that the label definitively identifies a physical device.
 
-Người dùng lựa chọn credential cần xử lý trong phạm vi đã được cấp. Nếu họ không nhận biết được, có thể cần nhánh hỗ trợ hoặc kiểm soát rộng hơn theo chính sách.
+The user selects the credential to handle within the granted scope. If they cannot identify it, a support branch or broader policy-based control may be necessary.
 
-### Bước 4: Ngừng hoặc thu hồi credential bị mất
+### Step 4: Suspend or Revoke the Lost Credential
 
-Thực hiện theo quyết định có quyền, tăng version và chặn tại mọi đường xác thực. Không chỉ xóa dòng khỏi giao diện.
+Execute according to an authorized decision, increment the version, and block across all authentication paths. Do not merely remove the row from the UI.
 
-Nếu khóa mất có credential tại nhiều RP, người dùng cần xử lý riêng tại các dịch vụ liên quan. Một RP không có quyền thu hồi credential ở những RP khác.
+If the lost key holds credentials at multiple RPs, the user must handle each relevant service separately. One RP has no authority to revoke credentials at other RPs.
 
-### Bước 5: Thiết lập lại dự phòng
+### Step 5: Re-Establish Redundancy
 
-Sau khi xử lý khóa mất, người dùng có thể chỉ còn một phương tiện. Đăng ký một phương tiện thay thế và kiểm tra nó giúp khôi phục khả năng dự phòng.
+After handling the lost key, the user may have only one remaining authenticator. Registering a replacement and testing it restores redundancy.
 
-Việc thêm khóa mới vẫn là hành động nhạy cảm. Có thể cần xác thực lại hoặc một chấp thuận ràng buộc giao dịch dù người dùng vừa đăng nhập.
+Adding a new key remains a sensitive action. Re-authentication or transaction-bound approval may be required even if the user just signed in.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Khóa dự phòng
+    participant U as User
+    participant B as Backup key
     participant R as RP
-    participant D as Kho credential
-    U->>R: Chọn xác thực bằng khóa đã đăng ký
+    participant D as Credential store
+    U->>R: Choose authentication with registered key
     R-->>U: Challenge
-    U->>B: Thực hiện xác thực
+    U->>B: Perform authentication
     B-->>U: Assertion
-    U->>R: Gửi assertion
-    R->>D: Kiểm tra C2, trạng thái và chính sách
-    U->>R: Báo mất C1, chấp thuận xử lý theo quyền
-    R->>D: Ngừng hoặc thu hồi C1
-    U->>R: Đề nghị đăng ký C3 thay dự phòng
-    Note over U,R: C3 chỉ hoạt động sau đăng ký, kiểm tra và commit
+    U->>R: Submit assertion
+    R->>D: Verify C2, status, and policy
+    U->>R: Report C1 lost, approve authorized handling
+    R->>D: Suspend or revoke C1
+    U->>R: Request to register C3 as backup replacement
+    Note over U,R: C3 works only after registration, verification, and commit
 ```
 
-## 9. Luồng khi không còn khóa nào sử dụng được
+## 9. Flow When No Usable Key Remains
 
-### 9.1. Cấp recovery capability giới hạn
+### 9.1. Issuing Limited Recovery Capability
 
-Sau khi vượt qua nhánh khôi phục được chấp nhận, người dùng nhận quyền giới hạn, chẳng hạn:
+After passing an accepted recovery branch, the user receives limited capability, such as:
 
 ```json
 {
@@ -313,41 +313,41 @@ Sau khi vượt qua nhánh khôi phục được chấp nhận, người dùng n
 }
 ```
 
-Đây là dữ liệu do server tạo. Nó không phải một request cho client tự chọn quyền.
+This is server-generated data. It is not a request allowing the client to choose its own privileges.
 
-Recovery capability không nên cho phép đọc mọi dữ liệu tài khoản, chuyển tài sản, thay email, thay số điện thoại hoặc xóa các yếu tố khác ngoài phạm vi đã được phê duyệt.
+Recovery capability should not permit reading all account data, transferring assets, changing email, changing phone numbers, or deleting other factors outside the approved scope.
 
-### 9.2. Bằng chứng không được tạo thành vòng tin cậy
+### 9.2. Evidence Must Not Form a Trust Loop
 
-Nhánh nguy hiểm:
+Dangerous branch:
 
 ```text
-Người yêu cầu tự nhập email mới
-    -> nhận mã ở email mới
-    -> được đăng ký khóa của họ vào tài khoản nạn nhân
+Requester enters a new email themselves
+    -> receives code at the new email
+    -> allowed to register their key to the victim's account
 ```
 
-Mã ở kênh mới chỉ chứng minh quyền tiếp cận kênh mới. Khóa mới chỉ chứng minh khả năng dùng khóa mới. Cả hai chưa tạo được mối liên hệ với tài khoản cũ.
+A code at a new channel only proves access to the new channel. A new key only proves ability to use the new key. Neither establishes a link to the old account.
 
-Nhánh khôi phục phải dựa trên những bằng chứng và tổ hợp được chính sách chấp nhận. Mức yêu cầu phụ thuộc tài khoản và cách thiết lập danh tính từ trước.
+The recovery branch must rely on policy-accepted evidence and combinations. Required assurance depends on the account and how identity was originally established.
 
-### 9.3. Không buộc khóa mất tham gia phê duyệt
+### 9.3. Do Not Force the Lost Key to Participate in Approval
 
-Nếu quy trình luôn đòi chữ ký của chính C1 đã mất để đăng ký C3, người dùng không thể hoàn tất. Cần có nhánh khôi phục độc lập được thiết kế trước.
+If the workflow always requires a signature from the lost C1 to register C3, the user cannot complete it. An independent recovery branch designed beforehand is needed.
 
-Ngược lại, không để một session phát sinh từ C1 sau thời điểm bị ngừng tự phê duyệt C3. Trạng thái credential và quyền của session liên quan phải được xét theo chính sách sự cố.
+Conversely, do not allow a session originating from C1 after its suspension time to self-approve C3. Credential status and related session privileges must be evaluated under incident policy.
 
-### 9.4. Thời gian chờ và hỗ trợ
+### 9.4. Waiting Periods and Support
 
-Có thể cần thời gian chờ hoặc reviewer với tài khoản rủi ro cao. Thời gian chờ không tự biến bằng chứng thiếu thành đủ. Reviewer không được dùng ảnh chụp khóa, mã đơn hàng hoặc số sê-ri làm bằng chứng duy nhất cho quyền với tài khoản.
+Waiting periods or reviewers may be needed for high-risk accounts. Waiting periods do not automatically turn insufficient evidence into sufficient evidence. Reviewers must not use key photos, order numbers, or serial numbers as sole evidence of account authority.
 
-Một thiết bị mới có attestation hợp lệ cũng chưa chứng minh người cầm nó là chủ tài khoản. Attestation phục vụ kết luận về authenticator theo mô hình tin cậy, không tự cấp quyền khôi phục.
+A new device with valid attestation also does not prove the holder is the account owner. Attestation informs authenticator conclusions under a trust model; it does not grant recovery authority.
 
-## 10. Đăng ký phương tiện thay thế
+## 10. Registering a Replacement Authenticator
 
-### 10.1. Chọn đúng chính sách
+### 10.1. Choosing the Right Policy
 
-Nếu sản phẩm muốn đăng ký passkey trên khóa rời, một phần tùy chọn minh họa có thể là:
+If a product intends to register a passkey on a roaming key, illustrative partial options could be:
 
 ```json
 {
@@ -360,21 +360,21 @@ Nếu sản phẩm muốn đăng ký passkey trên khóa rời, một phần tù
 }
 ```
 
-Đây chỉ là phần tùy chọn, không phải một request WebAuthn hoàn chỉnh. Server vẫn cần tạo RP, user handle, challenge, thuật toán được chấp nhận và các trường phù hợp.
+These are partial options only, not a complete WebAuthn request. The server still needs to generate RP, user handle, challenge, accepted algorithms, and appropriate fields.
 
-Trong ví dụ này:
+In this example:
 
-- Sản phẩm yêu cầu credential có khả năng dùng như passkey và có user verification.
-- Khóa không đáp ứng yêu cầu cần được thay bằng phương tiện phù hợp hoặc một nhánh đã được phê duyệt.
-- Không tự đổi `required` thành `discouraged` chỉ để enrollment hoàn tất.
-- Lựa chọn `cross-platform` hỗ trợ chọn cách gắn authenticator, không phải chứng nhận private key không thể xuất.
-- `attestation: none` trong ví dụ không cung cấp căn cứ để khẳng định model phần cứng hoặc đáp ứng một chính sách chỉ chấp nhận thiết bị đã chứng thực.
+- The product requires a credential capable of acting as a passkey with user verification.
+- Keys failing to meet requirements must be replaced with a compliant authenticator or routed through an approved branch.
+- Do not silently change `required` to `discouraged` just to let enrollment finish.
+- The `cross-platform` option guides attachment selection, not certification that the private key is non-exportable.
+- `attestation: none` in the example provides no basis to assert hardware model or satisfy a policy accepting only attested devices.
 
-Nếu sản phẩm hỗ trợ khóa làm yếu tố thứ hai, tùy chọn và luồng có thể khác. Không gọi mọi credential được tạo trên khóa rời là cùng một loại passkey có cùng khả năng.
+If the product supports keys as a second factor, options and flows may differ. Do not label every credential created on a roaming key as the same passkey type with identical capabilities.
 
-### 10.2. Khóa mới phải được gắn qua quyền hợp lệ
+### 10.2. New Key Must Be Bound Through Valid Authority
 
-Server kiểm tra phản hồi đăng ký bằng verifier đúng giao thức và gắn nó với:
+The server verifies the registration response using a protocol-compliant verifier and binds it to:
 
 ```text
 account_id
@@ -386,190 +386,190 @@ challenge_id
 expires_at
 ```
 
-Mục đích trên là trạng thái nghiệp vụ phía server; không thay đổi các giá trị chuẩn của WebAuthn như loại ceremony trong client data.
+The purpose above is server-side business state; do not alter standard WebAuthn values such as the ceremony type in client data.
 
-Credential ID không được ghi đè một binding của tài khoản khác hoặc phục hồi credential đã thu hồi bằng một đường vòng. Dữ liệu server và ràng buộc duy nhất trong phạm vi phù hợp phải bảo vệ điều đó.
+A credential ID must not overwrite another account's binding or revive a revoked credential via a side door. Server data and appropriately scoped unique constraints must enforce this.
 
-### 10.3. Transport là gợi ý kết nối
+### 10.3. Transports Are Connection Hints
 
-Các transport đã thu được có thể giúp client biết cách tìm authenticator trong lượt sau. Tuy nhiên:
+Collected transports can help the client locate the authenticator on subsequent uses. However:
 
-- Không dùng transport như chứng minh danh tính hoặc quyền.
-- Không suy ra credential của hai tài khoản là cùng một người vì đều dùng NFC.
-- Không coi thiếu một transport hint là bằng chứng credential giả.
-- Không coi việc người dùng chuyển từ USB sang NFC là tạo một credential mới.
+- Do not use transports as proof of identity or authority.
+- Do not infer that credentials of two accounts belong to the same person because both use NFC.
+- Do not treat a missing transport hint as proof of a fake credential.
+- Do not treat a user switching from USB to NFC as creating a new credential.
 
-Các tùy chọn và kết quả phải được mã hóa, giải mã theo giao thức; bản JSON truyền qua HTTP không tự tương đương cấu trúc dữ liệu nhị phân mà browser API sử dụng.
+Options and results must be encoded and decoded according to protocol; JSON over HTTP is not automatically equivalent to the binary structures used by browser APIs.
 
-### 10.4. Kiểm tra khả năng dùng credential mới
+### 10.4. Verifying Usability of the New Credential
 
-Thiết kế minh họa lưu credential mới ở trạng thái chờ rồi yêu cầu một assertion riêng bằng chính credential đó.
+The illustrative design stores the new credential in a pending state and then requires a separate assertion using that exact credential.
 
-Server xác minh ceremony theo đặc tả, bao gồm challenge, origin, RP ID, chữ ký và yêu cầu user verification phù hợp. Không tin một cờ frontend gửi rằng người dùng đã chạm hoặc đã nhập PIN. [W3C WebAuthn, Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)
+The server verifies the ceremony per specification, including challenge, origin, RP ID, signature, and appropriate user verification requirements. Do not trust a frontend flag claiming the user touched the key or entered a PIN. [W3C WebAuthn, Verifying an Authentication Assertion](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)
 
-Endpoint kích hoạt chỉ được dùng bởi recovery context có quyền trên candidate. Credential đang chờ không tham gia đường đăng nhập bình thường.
+The activation endpoint may only be used by a recovery context authorized for the candidate. Pending credentials do not participate in the normal sign-in path.
 
-Bước thử này là lựa chọn thiết kế để kiểm tra khả năng sử dụng. Nó không thay thế việc xác minh quyền khôi phục và không tuyên bố mọi sản phẩm phải có cùng cách chia endpoint.
+This test step is a design choice to verify usability. It does not replace verifying recovery authority and does not claim every product must split endpoints the same way.
 
-## 11. Commit, chống replay và xử lý cạnh tranh
+## 11. Commit, Anti-Replay, and Concurrency Handling
 
-### 11.1. Trạng thái cần kiểm tra lại
+### 11.1. State to Re-Verify
 
-Quyết định hoàn tất phải ràng buộc:
+The completion decision must bind:
 
-- Đúng tài khoản và RP scope.
-- Đúng hồ sơ còn hiệu lực.
-- Đúng credential bị ảnh hưởng và version.
-- Đúng candidate, public key và revision.
-- Đúng bằng chứng cấp quyền còn được chấp nhận.
-- Đúng phiên bản chính sách hoặc quy tắc xử lý thay đổi chính sách.
-- Không có hold có thẩm quyền hoặc hồ sơ cạnh tranh đã hoàn tất.
+- Exact account and RP scope.
+- Valid, active case.
+- Exact affected credentials and versions.
+- Exact candidate, public key, and revision.
+- Authorizing evidence still accepted.
+- Matching policy version or rules for handling policy changes.
+- No authoritative hold or competing completed case.
 
-Không chỉ kiểm tra `approved = true`.
+Do not check `approved = true` alone.
 
-### 11.2. Transaction minh họa
+### 11.2. Illustrative Transaction
 
 ```text
 BEGIN
 
-Khóa account
-Khóa recovery case và decision
-Khóa các credential bị ảnh hưởng theo thứ tự thống nhất
-Khóa candidate và proof của candidate
+Lock account
+Lock recovery case and decision
+Lock affected credentials in consistent order
+Lock candidate and candidate proof
 
-Kiểm tra:
-    caller có recovery capability phù hợp
-    decision đúng action, scope, account và case
-    case/decision/proof chưa hết hạn
-    candidate revision và public key không thay đổi
-    candidate có proof sử dụng thành công theo chính sách
-    evidence và trạng thái bảo mật vẫn phù hợp
-    credential cũ đúng ID, version và phạm vi được xử lý
-    credential mới không xung đột binding khác
+Verify:
+    caller holds matching recovery capability
+    decision matches action, scope, account, and case
+    case/decision/proof have not expired
+    candidate revision and public key have not changed
+    candidate has successful usability proof per policy
+    evidence and security state remain valid
+    old credentials match ID, version, and handled scope
+    new credential does not conflict with another binding
 
-Kích hoạt credential mới
-Thu hồi các credential cũ thuộc quyết định
-Tăng security/session version theo phạm vi được cấp
-Tiêu thụ decision và đóng case
-Thu hồi challenge và recovery capability không còn dùng
-Ghi audit và outbox
+Activate new credential
+Revoke old credentials in decision
+Increment security/session version per granted scope
+Consume decision and close case
+Revoke unused challenges and recovery capability
+Write audit and outbox
 
 COMMIT
 ```
 
-Việc ngừng credential mất có thể đã được thực hiện trước transaction này. Nếu enrollment thất bại, không tự rollback quyết định báo mất đã được thực thi.
+Disabling the lost credential may already have occurred prior to this transaction. If enrollment fails, do not automatically roll back an executed loss-report decision.
 
-### 11.3. Tiêu thụ token dùng một lần
+### 11.3. Consuming Single-Use Tokens
 
-Challenge đăng ký, challenge kích hoạt và recovery token có vai trò khác nhau. Mỗi loại cần thời hạn, phạm vi và trạng thái chống dùng lại tương ứng.
+Registration challenges, activation challenges, and recovery tokens serve different roles. Each type requires corresponding lifetimes, scopes, and anti-replay state.
 
-Nếu recovery code được dùng làm bằng chứng, tiêu thụ code và ghi kết quả xác minh trong một thao tác có bảo đảm nguyên tử. Không yêu cầu dùng lại code đã tiêu thụ ở bước commit; dùng kết quả đã ghi cho chính hồ sơ đó nếu còn hiệu lực.
+If a recovery code is used as evidence, consume the code and record the verification outcome in an operation with atomic guarantees. Do not require re-entering the already-consumed code at commit; use the recorded outcome for that exact case if still valid.
 
-Hai request trình cùng mã hoặc hai hồ sơ thay cùng credential không được cùng tạo hai quyền độc lập ngoài ý định. Khóa hàng, optimistic locking và các ràng buộc dữ liệu cần được áp dụng phù hợp.
+Two requests presenting the same code or two cases replacing the same credential must not produce two unintended independent authorities. Row locking, optimistic locking, and data constraints must be applied appropriately.
 
-### 11.4. Retry sau khi mất response
+### 11.4. Retries After Lost Responses
 
-Nếu server đã commit nhưng client không nhận response, retry nên trả trạng thái đã lưu hoặc kết quả theo idempotency key có phạm vi đúng.
+If the server committed but the client lost the response, retries should return the stored state or result by an appropriately scoped idempotency key.
 
-Không tạo thêm credential, không phát sinh quyết định mới và không bật lại khóa cũ chỉ vì người dùng bấm thử lại.
+Do not create an extra credential, generate a new decision, or re-enable the old key merely because the user clicked retry.
 
-Nếu ứng dụng chưa cấp session mới sau commit, người dùng có thể đăng nhập bằng credential đã kích hoạt theo luồng bình thường. Không cần khôi phục credential mất để giải quyết lỗi response.
+If the application has not yet issued a new session after commit, the user can sign in with the activated credential via the normal flow. There is no need to recover the lost credential to work around a response error.
 
-## 12. Thu hồi tại RP khác với reset khóa vật lý
+## 12. RP Revocation Differs from Resetting a Physical Key
 
-### 12.1. Thu hồi một credential
+### 12.1. Revoking a Credential
 
-Thu hồi tại RP làm liên kết credential không còn được chấp nhận ở RP đó. Private key có thể vẫn còn trên authenticator nếu thiết bị chưa bị reset hoặc xóa.
+Revocation at the RP means the credential binding is no longer accepted at that RP. The private key may still remain on the authenticator if the device has not been reset or deleted.
 
-Một chữ ký đúng từ credential đã thu hồi vẫn phải bị từ chối. Verifier mật mã không thay thế kiểm tra trạng thái binding.
+A valid signature from a revoked credential must still be rejected. Cryptographic verification does not replace binding-state checks.
 
-### 12.2. Reset authenticator
+### 12.2. Resetting an Authenticator
 
-Reset là thao tác trên authenticator hoặc một ứng dụng của thiết bị theo tài liệu nhà sản xuất. Nó có thể ảnh hưởng credential của nhiều website, không chỉ tài khoản đang khôi phục.
+A reset is an operation on the authenticator or a device application per manufacturer documentation. It may affect credentials for many websites, not only the account being recovered.
 
-Vì vậy, khi người dùng còn khóa nhưng quên PIN:
+Therefore, when a user still has the key but forgot the PIN:
 
-1. Xác định đúng loại khóa và vấn đề.
-2. Kiểm tra đường truy cập thay thế cho các tài khoản quan trọng.
-3. Hiểu phạm vi dữ liệu sẽ mất theo tài liệu thiết bị.
-4. Chỉ thực hiện reset trong quy trình phù hợp.
-5. Đăng ký lại credential cho các RP cần dùng.
+1. Identify the exact key type and problem.
+2. Check alternative access paths for important accounts.
+3. Understand the scope of data that will be lost per device documentation.
+4. Perform the reset only within an appropriate procedure.
+5. Re-register credentials for the RPs needed.
 
-Bài học không cung cấp một lệnh reset chung vì thiết bị và ứng dụng có hành vi khác nhau. Dịch vụ cũng không thể reset từ xa một khóa đã mất chỉ bằng cách xóa public key.
+This lesson does not provide a universal reset command because devices and applications behave differently. A service also cannot remotely reset a lost key merely by deleting its public key.
 
-### 12.3. Khóa được tìm lại
+### 12.3. Recovered Keys
 
-Nếu credential đã bị thu hồi, cắm lại khóa không tự khôi phục quyền. Người dùng có thể cần đăng ký credential mới bằng một đường được cấp quyền, nếu sản phẩm cho phép.
+If a credential was revoked, plugging the key back in does not automatically restore privileges. The user may need to register a new credential through an authorized path, if the product allows it.
 
-Nếu trạng thái chỉ tạm ngừng, việc phục hồi phải qua nhánh riêng có kiểm tra phù hợp. Không chuyển sang active chỉ vì một assertion hợp lệ bất ngờ xuất hiện.
+If the state was only temporary suspension, restoration must go through a separate branch with appropriate checks. Do not flip to active simply because a valid assertion unexpectedly arrives.
 
-Đối với khóa từng nằm ngoài kiểm soát trong một khoảng thời gian, quyết định có tiếp tục sử dụng thiết bị hay không cần theo chính sách rủi ro và loại authenticator; không mặc định tìm thấy là sự cố đã kết thúc.
+For a key that was out of the user's control for a period of time, whether to continue using the device depends on risk policy and authenticator type; finding it does not automatically mean the incident is over.
 
-## 13. Session và các quyền phát sinh
+## 13. Sessions and Derived Privileges
 
-### 13.1. Khóa mất không nhất thiết chứa session của client
+### 13.1. A Lost Key Does Not Necessarily Hold Client Sessions
 
-Khóa rời thường thực hiện phép xác thực, còn session nằm ở trình duyệt hoặc ứng dụng. Nếu chỉ mất một khóa vật lý độc lập, không thể tự kết luận mọi session trên client đều đã bị đánh cắp.
+A roaming key typically performs authentication, while sessions reside in browsers or applications. If only an isolated physical key is lost, one cannot automatically conclude all client sessions were stolen.
 
-Ngược lại, nếu mất cả túi có khóa và laptop đang đăng nhập, phạm vi sự cố rộng hơn. Hệ thống cần xử lý session và các bí mật trên client, không chỉ credential của khóa.
+Conversely, if a bag containing both the key and a signed-in laptop is lost, the incident scope is wider. The system must address client sessions and secrets, not only the key's credential.
 
-### 13.2. Thu hồi theo bằng chứng và chính sách
+### 13.2. Revocation Based on Evidence and Policy
 
-Các phạm vi có thể xét:
+Scopes to consider:
 
-| Đối tượng | Điều cần kiểm tra |
+| Subject | What to verify |
 | --- | --- |
-| Session tạo bằng credential mất | Có cần thu hồi hoặc xác thực lại theo chính sách không |
-| Session trên client bị mất | Có thể nhận diện và thu hồi đến mức nào |
-| Refresh token | Có bị vô hiệu hóa thật sự hay chỉ xóa hiển thị thiết bị |
-| Recovery session | Chỉ còn quyền giới hạn và phải kết thúc sau sử dụng |
-| Token đặt lại mật khẩu hoặc enrollment khác | Có còn mở đường truy cập ngoài ý định không |
-| Kênh thông báo | Có còn tin cậy nếu client chứa email cũng mất không |
+| Sessions created by the lost credential | Whether revocation or re-authentication is required per policy |
+| Sessions on a lost client | To what extent they can be identified and revoked |
+| Refresh tokens | Whether truly invalidated or merely hidden from device display |
+| Recovery session | Holds only limited authority and must terminate after use |
+| Other password-reset or enrollment tokens | Whether unintended access paths remain open |
+| Notification channels | Whether still trustworthy if a client holding email was also lost |
 
-Không cần tự đăng xuất toàn bộ tài khoản chỉ vì có một yêu cầu báo mất chưa được xác minh. Một quyết định sự cố có căn cứ có thể yêu cầu phạm vi rộng hơn.
+There is no need to sign out the entire account automatically on an unverified loss report. A substantiated incident decision may require broader scope.
 
-### 13.3. Hiệu lực thu hồi trong hệ thống phân tán
+### 13.3. Revocation Effectiveness in Distributed Systems
 
-Cache public key hoặc trạng thái credential cần nhận được thay đổi. Sự kiện nên mang credential ID, version và thời điểm hiệu lực; consumer xử lý idempotent và không để sự kiện cũ phục hồi quyền.
+Caches of public keys or credential states must receive the change. Events should carry credential ID, version, and effective timestamp; consumers must process idempotently and prevent stale events from restoring privileges.
 
-Với access token được xác minh ngoại tuyến, thu hồi credential không tự làm token đã cấp hết hiệu lực ngay. Cần cơ chế session version, revocation, introspection hoặc thời gian sống phù hợp.
+For access tokens verified offline, revoking a credential does not immediately expire already-issued tokens. Appropriate session version, revocation, introspection, or lifetime mechanisms are required.
 
-Nếu độ trễ chưa được loại bỏ, tài liệu và giao diện phải phản ánh đúng giới hạn. Không tuyên bố mọi quyền trên thiết bị mất đã biến mất chỉ vì một hàng credential đã chuyển trạng thái.
+If propagation delay is not eliminated, documentation and UI must accurately reflect limits. Never claim all privileges on a lost device vanished simply because one credential row changed status.
 
-## 14. Chống lạm dụng, quyền riêng tư và hỗ trợ
+## 14. Abuse Prevention, Privacy, and Support
 
-### 14.1. Tấn công qua nhánh khôi phục
+### 14.1. Attacks Through the Recovery Branch
 
-| Rủi ro | Kiểm soát cần có |
+| Risk | Required control |
 | --- | --- |
-| Kẻ ngoài báo mất để khóa nạn nhân | Xác minh quyền báo mất, hạn mức và phạm vi tác động |
-| Session bị đánh cắp đăng ký khóa của đối tượng tấn công | Xác thực lại hoặc bằng chứng khôi phục phù hợp |
-| Hỗ trợ tin ảnh chụp khóa hoặc số sê-ri | Kiểm tra bằng chứng quyền với tài khoản theo chính sách |
-| Trình một khóa mới có attestation để xin tài khoản | Tách thuộc tính authenticator khỏi quyền khôi phục |
-| Phát lại registration hoặc activation result | Challenge một lần, gắn case và candidate revision |
-| Dùng khóa đã thu hồi để phê duyệt khóa mới | Kiểm tra trạng thái hiện tại ở mọi đường xác thực |
-| Hạ UV hoặc bỏ MFA để vượt lỗi tương thích | Dùng nhánh được phê duyệt, không tự thay chính sách |
-| Tạo vô hạn hồ sơ hoặc challenge | Hạn mức theo account, hồ sơ, nguồn và chi phí |
-| Dùng link hoặc QR của phiên khác | Capability có phạm vi, thời hạn và kiểm tra chấp thuận |
-| Hồ sơ cũ hoàn tất sau một thay đổi bảo mật | Kiểm tra version và đánh giá lại |
+| Outsider reports loss to lock out victim | Verify loss-reporting authority, rate limits, and impact scope |
+| Stolen session registers attacker's key | Re-authentication or appropriate recovery evidence |
+| Support trusts key photo or serial number | Verify account authority evidence per policy |
+| Presenting a new attested key to claim an account | Separate authenticator properties from recovery authority |
+| Replaying registration or activation results | Single-use challenge bound to case and candidate revision |
+| Using a revoked key to approve a new key | Check current state on all authentication paths |
+| Downgrading UV or skipping MFA to bypass compatibility error | Use approved branches; do not silently alter policy |
+| Creating unlimited cases or challenges | Rate limits by account, case, source, and cost |
+| Using another session's link or QR | Scoped, time-limited capability with explicit approval check |
+| Stale case completes after a security change | Check version and re-evaluate |
 
-IP, vị trí, User-Agent và model khóa có thể là tín hiệu rủi ro. Chúng không thay thế bằng chứng quyền. Việc chuyển sang máy tính khác là hành vi bình thường của roaming authenticator nên không tự là dấu hiệu gian lận.
+IP, location, User-Agent, and key model can serve as risk signals. They do not replace authority evidence. Moving to another computer is normal behavior for a roaming authenticator and is not by itself a sign of fraud.
 
-### 14.2. Dữ liệu không nên yêu cầu hoặc làm lộ
+### 14.2. Data That Must Not Be Requested or Exposed
 
-Không yêu cầu:
+Do not request:
 
-- Private key hoặc bản sao bí mật từ khóa.
-- PIN của authenticator qua chat, email hoặc điện thoại hỗ trợ.
-- Recovery code thô để nhân viên ghi vào ticket.
-- Liệt kê mọi tài khoản dùng khóa trong một API công khai.
-- Ảnh hoặc dữ liệu cá nhân không giải quyết kết luận còn thiếu.
+- Private keys or secret backups from the key.
+- Authenticator PINs via chat, email, or phone support.
+- Raw recovery codes for staff to paste into tickets.
+- Listing all accounts using a key in a public API.
+- Photos or personal data that do not resolve missing conclusions.
 
-Trước khi người gọi có quyền, không hiển thị đầy đủ danh sách credential, tên thiết bị hoặc metadata nhạy cảm của tài khoản chỉ từ một tên đăng nhập.
+Before the caller is authorized, do not expose full credential lists, device names, or sensitive account metadata from a username alone.
 
-### 14.3. Nhật ký và quyền tác nghiệp
+### 14.3. Logs and Operational Authority
 
-Sự kiện minh họa:
+Illustrative events:
 
 ```text
 ROAMING_AUTHENTICATOR_ISSUE_REPORTED
@@ -583,76 +583,76 @@ ROAMING_RECOVERY_COMPLETED
 RELATED_SESSIONS_REVOKED
 ```
 
-Ghi case ID, credential ref, verifier hoặc reviewer, policy version, version trước/sau và reason code theo quyền truy cập. Không ghi PIN, session cookie hoặc token khôi phục.
+Record case ID, credential ref, verifier or reviewer, policy version, before/after versions, and reason codes according to access controls. Never log PINs, session cookies, or recovery tokens.
 
-Reviewer phải thấy rõ hành động nào được phép và bằng chứng nào còn thiếu. Nếu có ngoại lệ, dùng nhánh có thẩm quyền và audit; không có nút force approve vô điều kiện.
+Reviewers must clearly see which actions are permitted and which evidence is missing. If exceptions exist, use an authorized and audited branch; do not provide an unconditional force-approve button.
 
-Hai người xem cùng ảnh chụp khóa không tạo thành hai bằng chứng độc lập về danh tính. Kiểm soát nhiều người chủ yếu giảm lạm quyền và bỏ qua quy trình, không biến dữ liệu yếu thành dữ liệu mạnh.
+Two people looking at the same photo of a key do not constitute two independent pieces of identity evidence. Dual control primarily reduces privilege abuse and process bypassing; it does not turn weak data into strong data.
 
-## 15. Ví dụ xuyên suốt
+## 15. End-to-End Examples
 
-### 15.1. Còn khóa dự phòng
+### 15.1. Backup Key Remains
 
-Minh đã đăng ký K1 và K2 tại dịch vụ R. Mỗi khóa có credential riêng; K2 được lưu giữ tách khỏi K1.
+Minh registered K1 and K2 at service R. Each key has its own credential; K2 is stored separately from K1.
 
-1. Minh mất K1 nhưng còn K2.
-2. Minh dùng K2 trên một client tin cậy, đáp ứng đầy đủ yêu cầu xác thực.
-3. Server ghi nhận bằng chứng từ credential C2.
-4. Minh chọn C1 tương ứng khóa mất và chấp thuận xử lý theo quyền.
-5. Server ngừng hoặc thu hồi C1, kiểm tra các session liên quan theo chính sách.
-6. Minh đăng ký K3 để phục hồi dự phòng.
-7. Server kiểm tra đăng ký, thử xác thực C3 và chỉ kích hoạt sau commit.
-8. C2 vẫn là credential độc lập đang được chấp nhận.
+1. Minh loses K1, while K2 remains.
+2. Minh uses K2 on a trusted client, meeting all authentication requirements.
+3. The server records evidence from credential C2.
+4. Minh selects C1 corresponding to the lost key and approves authorized handling.
+5. The server suspends or revokes C1 and inspects related sessions per policy.
+6. Minh registers K3 to restore redundancy.
+7. The server verifies registration, tests C3 authentication, and activates only after commit.
+8. C2 remains an accepted independent credential.
 
-K3 không nhận private key của K1. Minh không cần cung cấp PIN K2 cho dịch vụ.
+K3 does not receive K1's private key. Minh never needs to give K2's PIN to the service.
 
-### 15.2. Có khóa mới nhưng chưa đăng ký
+### 15.2. New Key Purchased, Not Yet Registered
 
-Lan mất khóa duy nhất và mua một khóa mới cùng model.
+Lan loses the only key and buys a new key of the same model.
 
-Khóa mới có cùng hình dạng hoặc AAGUID không giúp Lan đăng nhập. Lan phải dùng phương thức khôi phục đã được hỗ trợ để lấy quyền đăng ký credential mới. Nếu không còn bằng chứng đủ, có thể chưa khôi phục được tài khoản.
+Having the same form factor or AAGUID does not let Lan sign in. Lan must use a supported recovery method to obtain authority to register a new credential. If insufficient evidence remains, the account may not be recoverable yet.
 
-Điều này giải thích vì sao đăng ký phương tiện dự phòng trước sự cố có giá trị hơn việc chỉ giữ một thiết bị chưa thiết lập.
+This explains why registering backup authenticators before an incident is more valuable than merely keeping an unconfigured spare device.
 
-### 15.3. Không phải mất authenticator
+### 15.3. Not an Authenticator Loss
 
-Hà đổi sang một điện thoại không có cổng USB phù hợp và nghĩ khóa đã hỏng. Sau khi dùng client tương thích hoặc transport đã được khóa hỗ trợ, credential cũ xác thực bình thường.
+Ha switches to a phone without a compatible USB port and thinks the key is broken. After using a compatible client or a transport supported by the key, the old credential authenticates normally.
 
-Không có lý do tự động xóa credential hoặc reset authenticator trong trường hợp này. Nếu điện thoại cũ bị mất, các session trên điện thoại cũ vẫn cần được xử lý riêng.
+There is no reason to automatically delete credentials or reset the authenticator in this case. If the old phone was lost, sessions on the old phone still need separate handling.
 
-### 15.4. Reset do quên PIN
+### 15.4. Reset Due to Forgotten PIN
 
-Phúc còn khóa nhưng không dùng được vì vấn đề PIN. Nếu cần reset theo tài liệu thiết bị, Phúc phải hiểu các credential liên quan có thể mất khả năng sử dụng và cần đăng ký lại.
+Phuc still has the key but cannot use it due to a PIN issue. If a reset per device documentation is necessary, Phuc must understand that associated credentials may lose usability and require re-registration.
 
-Việc đặt PIN mới sau reset không làm các public key cũ phía server tự nhận một private key mới. Các liên kết cũ phải được xử lý và credential mới được đăng ký qua quyền phù hợp.
+Setting a new PIN after a reset does not make old server-side public keys automatically accept a new private key. Old bindings must be handled and new credentials registered through proper authority.
 
-## 16. Các tình huống cần kiểm chứng khi triển khai
+## 16. Scenarios to Verify During Implementation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Mất client nhưng khóa đã đăng ký vẫn còn | Có thể dùng client tương thích theo luồng xác thực bình thường |
-| Lỗi USB hoặc timeout | Không tự thu hồi credential hoặc hạ yêu cầu xác thực |
-| Khóa chỉ hỗ trợ vai trò yếu tố thứ hai | Không tự coi là passkey đủ mọi điều kiện |
-| Chạm khóa nhưng UV không đạt khi chính sách yêu cầu | Không chấp nhận như user verification |
-| Khóa dự phòng đã đăng ký và đủ điều kiện | Có thể cấp quyền quản lý theo chính sách |
-| Khóa mới cùng model nhưng chưa đăng ký | Không cấp quyền tài khoản |
-| Một credential khác tài khoản có assertion hợp lệ | Không gắn vào tài khoản đích |
-| Session cũ muốn xóa MFA hoặc thêm khóa | Vẫn kiểm tra điều kiện nhạy cảm, không tin session đơn lẻ |
-| Chỉ xác nhận email mới do người yêu cầu tự nhập | Không đủ quyền khôi phục tài khoản cũ |
-| Registration result bị phát lại | Không tạo candidate hoặc binding lần hai |
-| Candidate chưa thử thành công | Không xuất hiện trong đường đăng nhập thông thường |
-| Candidate thay đổi sau phê duyệt | Proof và quyết định không đúng revision bị vô hiệu |
-| Hai hồ sơ cùng xử lý credential mất | Phát hiện version thay đổi và đánh giá lại |
-| Enrollment lỗi sau khi C1 đã bị ngừng | C1 không tự hoạt động trở lại |
-| Credential đã thu hồi vẫn tạo chữ ký đúng | Bị từ chối vì trạng thái binding |
-| Khóa được tìm lại sau khi thu hồi | Không tự phục hồi quyền |
-| Reset khóa vật lý | Không coi đó chỉ là đổi PIN tại một website |
-| Thu hồi tại RP R | Không tuyên bố đã xóa credential ở mọi RP |
-| Access token cũ còn hạn | Áp dụng cơ chế thu hồi hoặc giới hạn thực tế của kiến trúc |
-| Response commit bị mất | Retry trả kết quả đã lưu, không đăng ký credential thêm lần nữa |
-| Sự kiện cũ đến sau revocation | Không phục hồi trạng thái active |
-| Reviewer gặp bằng chứng không đủ | Không tự cấp quyền vì người dùng mô tả khẩn cấp |
-| Kiểm tra log và ticket | Không có PIN, private key hoặc token nhạy cảm |
-| Dịch vụ xác minh bắt buộc đang lỗi | Giữ trạng thái chưa đủ hoặc chờ, không tự bỏ kiểm tra |
+| Lost client, registered key still available | Can use a compatible client through the normal authentication flow |
+| USB error or timeout | Do not automatically revoke credential or lower authentication requirements |
+| Key only supports second-factor role | Do not automatically treat as a passkey meeting all conditions |
+| Key touched, but UV not satisfied when required by policy | Do not accept as user verification |
+| Registered backup key satisfying requirements | Can grant management authority per policy |
+| New key of same model, unregistered | Do not grant account authority |
+| Another account's credential produces a valid assertion | Do not bind to the target account |
+| Old session attempts to delete MFA or add key | Still check sensitive action requirements; do not trust a lone session |
+| Only newly self-entered email verified | Insufficient authority to recover the old account |
+| Registration result replayed | Do not create candidate or binding a second time |
+| Untested candidate | Does not appear in the normal login path |
+| Candidate changes after approval | Proof and decision for wrong revision are invalidated |
+| Two cases simultaneously handle lost credential | Detect version change and re-evaluate |
+| Enrollment fails after C1 was suspended | C1 does not automatically reactivate |
+| Revoked credential still produces valid signature | Rejected due to binding state |
+| Key found after revocation | Authority is not automatically restored |
+| Physical key reset | Do not treat as merely changing a PIN at one website |
+| Revocation at RP R | Do not claim credentials were deleted across all RPs |
+| Old access token still unexpired | Apply the architecture's revocation mechanism or stated limits |
+| Commit response lost | Retry returns stored result; do not register credential another time |
+| Stale event arrives after revocation | Do not restore active status |
+| Reviewer encounters insufficient evidence | Do not grant authority simply because user describes urgency |
+| Logs and tickets inspected | Contain no PINs, private keys, or sensitive tokens |
+| Mandatory verification service down | Keep insufficient or waiting status; do not silently skip checks |
 
-Khôi phục roaming authenticator đạt yêu cầu khi người dùng có một phương tiện được chấp nhận để xác thực, credential mất đã được xử lý đúng phạm vi và các quyền tồn tại sau sự cố được kiểm soát. Khả năng mang một khóa sang client khác giúp duy trì truy cập; quyền khôi phục tài khoản vẫn phải đến từ những bằng chứng và quyết định được thiết lập rõ ràng.
+Roaming authenticator recovery succeeds when the user has an accepted means to authenticate, the lost credential has been handled within the proper scope, and post-incident privileges are controlled. Carrying a key to another client maintains access; account recovery authority must still originate from clearly established evidence and decisions.

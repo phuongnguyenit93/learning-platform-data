@@ -1,65 +1,65 @@
-# SQL injection qua GET: nhận diện điểm vào và bảo vệ truy vấn
+# SQL Injection via GET: Identifying Entry Points and Protecting Queries
 
-## 1. SQL injection qua GET là gì?
+## 1. What Is SQL Injection via GET?
 
-**SQL injection (SQLi)** là lỗ hổng xảy ra khi dữ liệu ít tin cậy được ghép hoặc diễn giải thành **cú pháp SQL** thay vì được xử lý như giá trị dữ liệu. Nếu một ứng dụng xây dựng câu truy vấn bằng cách nối thẳng dữ liệu từ HTTP request vào chuỗi SQL, người gọi có thể thay đổi ý nghĩa của câu truy vấn ngoài dự kiến.
+**SQL injection (SQLi)** is a vulnerability that occurs when low-trust data is concatenated or interpreted as **SQL syntax** rather than being treated as a data value. If an application builds a query by concatenating data straight from an HTTP request into a SQL string, callers can unexpectedly alter the query's meaning.
 
-**SQL injection qua GET** mô tả trường hợp các giá trị có trong một HTTP `GET` request, đặc biệt là **query parameter** và **path parameter**, đi vào câu lệnh SQL theo cách không an toàn. Chẳng hạn:
+**SQL injection via GET** describes cases where values carried in an HTTP `GET` request—especially **query parameters** and **path parameters**—enter a SQL statement unsafely. For example:
 
 ```http
 GET /api/products?keyword=ban&sort=newest&limit=20 HTTP/1.1
 Host: shop.example
 ```
 
-Trong request trên, `keyword`, `sort` và `limit` đều là input do caller có thể tự thay đổi. Frontend có thể chỉ hiển thị lựa chọn từ menu, nhưng HTTP client tùy chỉnh vẫn gửi được chuỗi khác, số ngoài giới hạn hoặc nhiều giá trị trùng tên.
+In the request above, `keyword`, `sort`, and `limit` are all inputs controllable by the caller. The frontend may only display menu selections, yet a custom HTTP client can still send arbitrary strings, out-of-bounds numbers, or duplicate parameter names.
 
-Điểm cốt lõi của mô-đun **Injection Prevention** là giữ tách biệt **dữ liệu** và **cú pháp thực thi**. Với SQL, biện pháp chính là **prepared statement/parameterized query** cho giá trị và **allowlist/mapping** cho các phần cú pháp không thể bind thành giá trị, như tên cột, tên bảng và chiều sắp xếp.
+The core principle of the **Injection Prevention** module is keeping **data** separate from **execution syntax**. For SQL, the primary controls are **prepared statements/parameterized queries** for values and **allowlists/mappings** for syntax parts that cannot be bound as values, such as column names, table names, and sort directions.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Liệt kê các nguồn input trong GET request và mô tả đường đi tới database.
-- Nhận diện SQLi khi ứng dụng nội suy query/path parameter vào `WHERE`, `ORDER BY`, `LIMIT` hoặc raw SQL.
-- Phân biệt validation kiểu dữ liệu với parameterization và authorization.
-- Xử lý an toàn GET request bằng ví dụ Node.js, Express, Zod và PostgreSQL.
-- Thiết kế kiểm thử xác nhận query không đổi cấu trúc và dữ liệu không vượt phạm vi quyền.
+- List input sources in a GET request and describe paths to the database.
+- Recognize SQLi when an application interpolates query/path parameters into `WHERE`, `ORDER BY`, `LIMIT`, or raw SQL.
+- Distinguish data-type validation from parameterization and authorization.
+- Handle GET requests safely with Node.js, Express, Zod, and PostgreSQL examples.
+- Design tests verifying queries do not change structure and data does not exceed permission scope.
 
-**GET không tự gây SQL injection**; SQLi phụ thuộc vào cách backend dùng dữ liệu. Đổi endpoint sang POST hoặc PUT mà vẫn nối chuỗi SQL sẽ không khắc phục lỗ hổng.
+**GET does not cause SQL injection by itself**; SQLi depends on how the backend uses data. Changing an endpoint to POST or PUT while still concatenating SQL strings does not fix the vulnerability.
 
-## 2. Ranh giới tin cậy trong GET request
+## 2. Trust Boundaries in a GET Request
 
-Một ứng dụng thường nhận dữ liệu từ nhiều phần của GET request:
+An application typically receives data from several parts of a GET request:
 
-| Nguồn | Ví dụ | Điểm cần kiểm soát |
+| Source | Example | Control Point |
 | --- | --- | --- |
-| Query parameter | `/products?keyword=book` | Chuỗi tìm kiếm phải là giá trị dữ liệu trong SQL. |
-| Query parameter dùng điều khiển cấu trúc | `?sort=price_desc` | Chỉ cho chọn giá trị enum, không đưa raw string vào `ORDER BY`. |
-| Query parameter dạng số | `?page=2&limit=20` | Kiểm tra kiểu, phạm vi và phép tính offset; không ghép chuỗi SQL. |
-| Path parameter | `/orders/8b81...` | Kiểm tra định dạng ID, bind parameter và phân quyền tài nguyên. |
-| Query parameter lặp | `?sort=name&sort=price` | Quy định rõ parser nhận array, lấy phần tử nào hoặc từ chối nhập nhằng. |
-| Giá trị đã percent-encode | `?keyword=%27` | `%27` có thể được parser giải mã thành dấu nháy đơn; encoding không phải bảo vệ SQL. |
-| Header/cookie trong GET | Cookie phiên, header tùy biến | Dùng nguồn đã xác minh để nhận diện người gọi; cookie/header khác vẫn là dữ liệu client. |
+| Query parameter | `/products?keyword=book` | Search string must remain a data value in SQL. |
+| Query parameter controlling structure | `?sort=price_desc` | Allow only enum values; never place raw strings into `ORDER BY`. |
+| Numeric query parameter | `?page=2&limit=20` | Validate type, range, and offset math; never concatenate SQL strings. |
+| Path parameter | `/orders/8b81...` | Validate ID format, bind parameter, and enforce resource authorization. |
+| Repeated query parameter | `?sort=name&sort=price` | Specify explicitly whether parser accepts arrays, which element wins, or reject ambiguity. |
+| Percent-encoded value | `?keyword=%27` | `%27` can be decoded by the parser into a single quote; encoding is not SQL defense. |
+| Header/cookie in GET | Session cookie, custom headers | Use verified sources to identify callers; other cookies/headers remain client data. |
 
-Lưu ý: `%27` là biểu diễn percent-encoding của ký tự `'` trong URL. Proxy/framework có thể giải mã một số thành phần trước khi code ứng dụng xử lý. **Cần kiểm tra đúng giá trị được sử dụng sau bước parse/decode được phép**, và tránh tự ý decode lặp đi lặp lại ở nhiều tầng.
+Note: `%27` is the percent-encoded representation of `'` in URLs. Proxies/frameworks may decode some components before application code runs. **Validate the exact value used after permitted parse/decode steps**, and avoid repeatedly decoding across multiple layers.
 
 ```mermaid
 flowchart LR
     A["Client / URL / path"] --> B["Gateway & GET parser"]
     B --> C["Server schema validation"]
-    C --> D["Authn / authz và service"]
+    C --> D["Authn / authz and service"]
     D --> E["SQL query builder"]
     E --> F["Database"]
-    C -.->|"Không coi input đã tin cậy"| E
-    E -.->|"Bind giá trị; allowlist cấu trúc"| F
+    C -.->|"Do not treat input as trusted"| E
+    E -.->|"Bind values; allowlist structure"| F
 ```
 
-Vấn đề phát sinh rõ nhất tại **điểm đưa dữ liệu vào SQL**. Một query parameter đã đi qua router, controller, service và ORM vẫn có thể gây SQLi nếu cuối cùng bị ghép vào raw query. Kể cả dữ liệu đọc từ database hoặc bộ nhớ đệm cũng cần xử lý an toàn khi tái sử dụng ở truy vấn mới: lưu trữ không tự biến nó thành giá trị tin cậy.
+Problems surface most clearly at **the point where data enters SQL**. A query parameter passing through a router, controller, service, and ORM can still cause SQLi if concatenated into a raw query at the end. Even data read from a database or cache must be handled safely when reused in a new query: storage does not turn it into a trusted value.
 
-## 3. Cơ chế gây SQL injection qua GET
+## 3. Mechanism of SQL Injection via GET
 
-Xét API tìm sản phẩm có hai tham số `keyword` và `sort`. Code minh họa dưới đây **không an toàn**:
+Consider a product search API with two parameters `keyword` and `sort`. The illustrative code below is **unsafe**:
 
 ```ts
-// Chỉ minh họa mẫu lỗi, không dùng trong production.
+// Illustrates a buggy pattern only; do not use in production.
 async function unsafeSearch(req: { query: Record<string, string> }) {
   const sql =
     "SELECT id, name FROM products WHERE name ILIKE '%" +
@@ -71,39 +71,39 @@ async function unsafeSearch(req: { query: Record<string, string> }) {
 }
 ```
 
-Chương trình đã gắn hai giá trị không tin cậy vào SQL:
+The program embedded two untrusted values into SQL:
 
-1. `keyword` nằm trong **chuỗi literal SQL** ở điều kiện `ILIKE`. Nếu input chứa ký tự có ý nghĩa kết thúc chuỗi hoặc toán tử SQL, query có thể không còn biểu diễn phép tìm kiếm ban đầu.
-2. `sort` được đưa trực tiếp vào **cấu trúc** `ORDER BY`. Đây là vị trí không thể thay bằng cách bind một tên cột dưới dạng giá trị; phải chọn cú pháp từ tập cố định do server định nghĩa.
+1. `keyword` sits inside a **SQL string literal** in the `ILIKE` condition. If input contains characters carrying string-termination or SQL-operator meaning, the query may no longer express the original search.
+2. `sort` goes straight into **`ORDER BY` structure**. This position cannot be replaced by binding a column name as a value; syntax must be selected from a server-defined fixed set.
 
-Để hiểu ranh giới, hãy xét một chuỗi thử nghiệm rất ngắn:
+To understand the boundary, examine a very short test string:
 
 ```text
 ' OR '1'='1
 ```
 
-Khi đi qua query string, dấu nháy có thể được percent-encode trong URL; sau khi framework giải mã, backend vẫn nhận chính chuỗi trên. Trong code không an toàn, nó có thể thay đổi cách SQL parser hiểu chuỗi truy vấn. **Không nên đánh giá an toàn dựa vào việc input có chứa một “mẫu tấn công” cụ thể**: sự cố nằm ở việc dữ liệu được dùng để tạo cú pháp.
+When passed in a query string, quotes may be percent-encoded in the URL; after framework decoding, the backend still receives that exact string. In unsafe code, it can change how the SQL parser interprets the query string. **Never judge safety by checking whether input contains a specific "attack pattern"**: the flaw lies in using data to construct syntax.
 
-Trong code an toàn, chuỗi đó vẫn có thể là **một từ khóa tìm kiếm bình thường**. Driver truyền nó trong tham số riêng và database xử lý như dữ liệu, không biến thành mệnh đề `OR`.
+In safe code, that string can simply act as **an ordinary search keyword**. The driver passes it in a separate parameter and the database handles it as data, never turning it into an `OR` clause.
 
-### Ba dạng lỗi phổ biến trong GET
+### Common Bug Patterns in GET
 
-| Vị trí | Anti-pattern | Hậu quả có thể xảy ra |
+| Location | Anti-Pattern | Possible Consequence |
 | --- | --- | --- |
-| `WHERE` | `"WHERE id = '" + req.params.id + "'"` | Chuỗi từ URL có khả năng thay đổi biểu thức điều kiện khi được nối thành SQL. |
-| `ORDER BY` | `"ORDER BY " + req.query.sort` | Client có thể điều khiển cấu trúc sắp xếp hoặc biểu thức được tính toán. |
-| Tìm kiếm | `"LIKE '%" + req.query.keyword + "%'"` | Dữ liệu có dấu nháy/cú pháp SQL được diễn giải trong literal. |
-| Phân trang | `"LIMIT " + req.query.limit` | Input có thể phá cú pháp; giá trị cực lớn còn có nguy cơ lạm dụng tài nguyên. |
-| Dynamic filter | Nối `req.query.field` và `req.query.operator` thành SQL | Client kiểm soát cả tên cột/toán tử, không chỉ giá trị. |
-| ORM raw query | Ghép query string vào `$queryRawUnsafe`/`raw` | ORM không thể bảo vệ phần chuỗi SQL đã được tạo không an toàn. |
+| `WHERE` | `"WHERE id = '" + req.params.id + "'"` | URL strings can alter conditional expressions when concatenated into SQL. |
+| `ORDER BY` | `"ORDER BY " + req.query.sort` | Clients can control sort structure or evaluated expressions. |
+| Search | `"LIKE '%" + req.query.keyword + "%'"` | Data with quotes/SQL syntax is interpreted inside the literal. |
+| Pagination | `"LIMIT " + req.query.limit` | Input can break syntax; huge values also risk resource exhaustion. |
+| Dynamic filters | Joining `req.query.field` and `req.query.operator` into SQL | Clients control column names/operators, not just values. |
+| ORM raw queries | Concatenating query strings into `$queryRawUnsafe`/`raw` | The ORM cannot protect an unsafely constructed SQL string. |
 
-Không phải mọi driver/database đều cho chạy nhiều statement trong một lần query, và không phải mọi chuỗi bất thường đều khai thác thành công. Cách đánh giá đúng là kiểm tra **cấu trúc truy vấn có phụ thuộc dữ liệu do caller kiểm soát hay không**, thay vì dựa vào một payload hay khả năng thực thi nhiều câu SQL.
+Not every driver/database allows executing multiple statements in one query, and not every unusual string succeeds in exploitation. The right way to assess safety is checking **whether query structure depends on caller-controlled data**, rather than relying on one payload or multi-statement execution support.
 
-## 4. Phòng vệ nền tảng: binding, allowlist và validation
+## 4. Foundational Defenses: Binding, Allowlists, and Validation
 
-### 4.1. Bind giá trị bằng parameterized query
+### 4.1. Bind Values Using Parameterized Queries
 
-Với PostgreSQL và thư viện `pg`, tham số `$1`, `$2` được gửi riêng với query text:
+With PostgreSQL and the `pg` library, `$1` and `$2` parameters are sent separately from query text:
 
 ```ts
 const result = await pool.query(
@@ -112,13 +112,13 @@ const result = await pool.query(
 );
 ```
 
-Ngay cả khi `rawName` là một chuỗi chứa dấu nháy, SQL keyword hoặc dấu chấm phẩy, nó vẫn là giá trị của `$2`. Driver/protocol không ghép rawName thành cú pháp SQL trong query text.
+Even if `rawName` contains quotes, SQL keywords, or semicolons, it remains the value of `$2`. The driver/protocol never concatenates `rawName` into SQL syntax within the query text.
 
-Các hệ quản trị và driver khác có placeholder khác nhau: PostgreSQL thường dùng `$1`, `$2`; nhiều driver MySQL và SQLite hỗ trợ `?`. Dùng đúng API bind parameters của thư viện đang triển khai, không tự tạo query mới bằng cách nội suy giá trị rồi gọi `query(sql)`.
+Other DBMSs and drivers use different placeholders: PostgreSQL typically uses `$1`, `$2`; many MySQL and SQLite drivers support `?`. Use the proper parameter-binding API of your library, rather than building queries by interpolating values and calling `query(sql)`.
 
-### 4.2. Allowlist khi cần chọn cấu trúc SQL
+### 4.2. Allowlists When Selecting SQL Structure
 
-Tham số bind **không** thể đại diện cho tên cột, bảng, hướng `ASC`/`DESC` hay toàn bộ mệnh đề SQL. Với tùy chọn sắp xếp từ GET, sử dụng mapping cố định:
+Bind parameters **cannot** represent column names, tables, `ASC`/`DESC` directions, or entire SQL clauses. For GET sort options, use a fixed mapping:
 
 ```ts
 const orderBySql = {
@@ -127,40 +127,40 @@ const orderBySql = {
   price_asc: "price ASC",
 } as const;
 
-// sort phải được xác nhận thuộc enum keyof orderBySql trước đó.
+// sort must have already been verified against keyof orderBySql enum.
 const chosenOrder = orderBySql[sort];
 ```
 
-Chỉ ba mảnh SQL **do lập trình viên viết sẵn** có thể được đưa vào `ORDER BY`. Nếu API yêu cầu sắp xếp linh hoạt nhiều trường, hãy tạo từng thành phần từ enum đã được kiểm tra, không cho phép nhập một biểu thức SQL tùy ý.
+Only three SQL fragments **pre-written by the developer** can enter `ORDER BY`. If an API needs flexible multi-field sorting, build each component from validated enums rather than accepting arbitrary SQL expressions.
 
-### 4.3. Validation phục vụ hợp đồng và tài nguyên
+### 4.3. Validation for Contract and Resources
 
-Kiểm tra kiểu dữ liệu thực ở backend: `keyword` phải là chuỗi, `limit` phải là số nguyên trong khoảng cho phép, `sort` phải thuộc enum, ID phải đúng định dạng. Từ chối array/object hoặc tham số trùng nếu hợp đồng chỉ nhận một scalar.
+Check actual data types on the backend: `keyword` must be a string, `limit` must be an integer within bounds, `sort` must belong to an enum, and IDs must match expected formats. Reject arrays/objects or duplicate parameters if the contract expects a single scalar.
 
-Validation giúp giảm lỗi và giới hạn tài nguyên. Tuy nhiên, **regex lọc dấu nháy hoặc blacklist từ khóa không thay thế parameterization**. Một chuỗi tìm kiếm hợp lệ vẫn có thể chứa `'`, `&`, Unicode hoặc dấu chấm phẩy. Cách bảo vệ đúng là để dữ liệu giữ vai trò dữ liệu.
+Validation reduces bugs and caps resource usage. However, **regex quote filtering or keyword blacklists do not replace parameterization**. Valid search strings can legitimately contain `'`, `&`, Unicode, or semicolons. The proper defense is keeping data in the role of data.
 
-### 4.4. Phân quyền từ nguồn phía server
+### 4.4. Server-Side Authorization
 
-`GET /api/orders/:id` có thể nhận ID đúng định dạng và dùng prepared statement an toàn, nhưng vẫn lộ đơn hàng nếu người gọi có thể xem ID của người khác. Đây là vấn đề **BOLA/IDOR (kiểm soát quyền ở cấp đối tượng)**, khác SQLi.
+`GET /api/orders/:id` may receive a properly formatted ID and use a safe prepared statement, yet still leak orders if callers can view someone else's ID. That is **BOLA/IDOR (object-level authorization)**, distinct from SQLi.
 
-Backend phải lấy user/tenant từ phiên hoặc token **đã xác minh**, rồi kiểm tra quyền với bản ghi cụ thể. Không nhận `tenantId` hoặc `isAdmin` do client tự gửi để quyết định phạm vi truy vấn.
+The backend must obtain user/tenant identity from a **verified** session or token, then verify permissions for the specific record. Never accept client-supplied `tenantId` or `isAdmin` values to decide query scope.
 
-## 5. Ví dụ TypeScript: GET tìm kiếm sản phẩm an toàn
+## 5. TypeScript Example: Safe GET Product Search
 
-Giả sử hệ thống cung cấp endpoint:
+Suppose the system provides the endpoint:
 
 ```http
 GET /api/products?keyword=ban&sort=price_asc&limit=10 HTTP/1.1
 Host: shop.example
 ```
 
-Hợp đồng:
+Contract:
 
-- `keyword`: chuỗi sau `trim`, dài 1–80 UTF-16 code unit theo bộ kiểm tra minh họa.
-- `sort`: chỉ `newest`, `name` hoặc `price_asc`; mặc định `newest`.
-- `limit`: chuỗi chữ số biểu diễn số nguyên 1–50, mặc định 20.
-- Không chấp nhận field ngoài danh sách; `tenantId` đến từ phiên đã xác minh.
-- Sắp xếp dùng mapping cố định; từ khóa và giới hạn được bind parameters.
+- `keyword`: trimmed string, 1–80 UTF-16 code units per the illustrative validator.
+- `sort`: strictly `newest`, `name`, or `price_asc`; defaults to `newest`.
+- `limit`: digit string representing an integer 1–50, defaults to 20.
+- Reject unlisted fields; `tenantId` comes from a verified session.
+- Sorting uses a fixed mapping; keyword and limit use bind parameters.
 
 ```ts
 import { Pool } from "pg";
@@ -201,30 +201,30 @@ export async function searchProducts(
 }
 ```
 
-Trong Express, HTTP handler có thể lấy `req.query` sau khi router/framework parse request, chạy middleware xác thực, rồi gọi `searchProducts(req.query, verifiedTenantId)`. Nếu `querySchema.parse` thất bại, handler nên chuyển lỗi thành `400 Bad Request` (hoặc `422` theo hợp đồng). Không trả raw SQL hay stack trace cho client.
+In Express, the HTTP handler can take `req.query` after the router/framework parses the request, run authentication middleware, and call `searchProducts(req.query, verifiedTenantId)`. If `querySchema.parse` fails, the handler should translate the error into `400 Bad Request` (or `422` per contract). Never return raw SQL or stack traces to clients.
 
-**Phân tích cơ chế:**
+**Mechanism analysis:**
 
-1. `rawQuery: unknown` yêu cầu validation runtime; không tin kiểu do frontend khai báo. `strict()` từ chối các field ngoài hợp đồng.
-2. `sort` được kiểm tra bằng enum trước khi dùng làm khóa của `ORDER_BY`; giá trị đưa vào SQL là một mảnh cú pháp cố định.
-3. `keyword` được truyền thành giá trị `$2`. Nó có thể chứa các ký tự giống cú pháp SQL nhưng không phá cấu trúc query.
-4. `limit` được parse rõ ràng và kiểm tra khoảng 1–50, sau đó bind vào `$3`.
-5. `tenantIdFromVerifiedSession` phải do hệ thống xác thực thiết lập từ nguồn đáng tin cậy; nó được bind vào `$1` nhằm hạn chế kết quả theo tenant.
+1. `rawQuery: unknown` enforces runtime validation; never trust frontend-declared types. `.strict()` rejects out-of-contract fields.
+2. `sort` is enum-validated before indexing `ORDER_BY`; what enters SQL is a fixed syntax fragment.
+3. `keyword` is passed as the `$2` value. It can contain SQL-syntax-like characters without breaking query structure.
+4. `limit` is explicitly parsed and bounded to 1–50, then bound into `$3`.
+5. `tenantIdFromVerifiedSession` must be set by authentication from a trusted source; it is bound into `$1` to scope results by tenant.
 
-**Phân biệt SQL injection và wildcard:** Trong PostgreSQL, `ILIKE` dùng `%` và `_` như ký tự đại diện. Dù chuỗi được bind an toàn, nếu client nhập các ký tự này, phạm vi tìm kiếm có thể rộng hơn. Nếu chức năng yêu cầu **tìm literal substring**, hãy escape wildcard theo quy tắc `LIKE` của PostgreSQL hoặc dùng một API tìm kiếm literal đã kiểm chứng. Đây là vấn đề **ngữ nghĩa tìm kiếm**, tách biệt với SQL injection.
+**Distinguishing SQL injection from wildcards:** In PostgreSQL, `ILIKE` treats `%` and `_` as wildcards. Even when the string is safely bound, if a client supplies these characters, the search scope can broaden. If the feature requires **literal substring matching**, escape wildcards per PostgreSQL `LIKE` rules or use a verified literal search API. This is a **search semantics** issue, separate from SQL injection.
 
-Đoạn code minh họa chỉ áp dụng cho PostgreSQL với bảng/cột như mô tả. Trong hệ thống thực tế cần thêm giới hạn tốc độ, phân quyền truy cập tài nguyên, chỉ mục tìm kiếm thích hợp, xử lý exception từ database và hợp đồng pagination ổn định.
+This illustrative code applies to PostgreSQL with the described table/columns. Real systems also need rate limiting, resource authorization checks, proper search indexes, database exception handling, and a stable pagination contract.
 
-## 6. Path parameter cũng là điểm vào: GET theo ID
+## 6. Path Parameters Are Entry Points Too: GET by ID
 
-Tham số nằm trong URL path thường bị bỏ sót vì nhìn giống một định danh:
+Parameters in the URL path are often overlooked because they look like identifiers:
 
 ```http
 GET /api/orders/8c81b9c6-91eb-4c45-9256-f15c66c418b5 HTTP/1.1
 Host: shop.example
 ```
 
-Nếu handler lấy `req.params.orderId` rồi nối vào SQL, rủi ro SQLi vẫn tồn tại. Một cách xử lý với PostgreSQL:
+If a handler grabs `req.params.orderId` and concatenates it into SQL, SQLi risk remains. One PostgreSQL approach:
 
 ```ts
 import { z } from "zod";
@@ -248,58 +248,58 @@ export async function getOrderForTenant(
 }
 ```
 
-Ở đây, kiểm tra UUID giúp đảm bảo định dạng đầu vào; bind parameters đảm bảo ID không trở thành cú pháp SQL; điều kiện `tenant_id` giúp ràng buộc phạm vi truy cập. Với mô hình quyền phức tạp, backend còn phải xác nhận người gọi được phép xem đúng đơn hàng đó. Khi tài nguyên không tồn tại hoặc không có quyền, phản hồi theo chính sách tránh tiết lộ sự tồn tại của tài nguyên (thường dùng 404 trong một số thiết kế).
+Here, UUID validation ensures input format; bind parameters ensure the ID cannot become SQL syntax; the `tenant_id` condition scopes access. With complex permission models, the backend must also verify the caller is allowed to view that specific order. When a resource does not exist or is unauthorized, respond according to policies that avoid revealing resource existence (often `404` in certain designs).
 
-## 7. Các tình huống dễ gây hiểu nhầm
+## 7. Situations That Easily Cause Confusion
 
-### 7.1. URL encoding không phải SQL escaping
+### 7.1. URL Encoding Is Not SQL Escaping
 
-`%27` trong URL có thể được giải mã thành `'`. Thêm các lớp encode ở frontend không loại bỏ nhu cầu bind parameters ở backend. Hãy để parser giao thức xử lý URL theo quy tắc thống nhất; không tự decode nhiều lần, không dùng `encodeURIComponent` làm biện pháp chống SQL injection.
+`%27` in a URL can be decoded into `'`. Adding frontend encoding layers does not eliminate the need for backend bind parameters. Let protocol parsers handle URLs under consistent rules; avoid decoding repeatedly and never use `encodeURIComponent` as a SQL injection defense.
 
-### 7.2. Chỉ dựa vào client-side validation
+### 7.2. Relying Only on Client-Side Validation
 
-Một dropdown trên frontend có thể chỉ gửi `sort=newest`, nhưng bất cứ người gọi HTTP nào cũng có thể gửi `sort=...` khác. Backend phải kiểm tra enum và từ chối mọi trường hợp khác. TypeScript type chỉ được kiểm tra ở thời điểm build, không chứng minh dữ liệu HTTP đã đúng kiểu ở runtime.
+A frontend dropdown might only send `sort=newest`, yet any HTTP caller can send a different `sort=...`. The backend must validate the enum and reject everything else. TypeScript types are checked only at build time and do not prove HTTP data matches types at runtime.
 
-### 7.3. ORM mặc định an toàn trong mọi trường hợp
+### 7.3. Assuming ORMs Are Safe in All Cases
 
-ORM thường bind tham số trong các API chuẩn, nhưng một API raw query hoặc phép ghép SQL tự viết vẫn có thể gây injection. Cần xác minh cách thư viện xử lý tham số, identifier và biểu thức động. Một helper `sql` có template tag an toàn chỉ an toàn nếu được dùng đúng API và không phá cơ chế binding bằng các hàm raw/unsafe.
+ORMs generally bind parameters in standard APIs, yet raw query APIs or hand-written SQL concatenation can still introduce injection. Verify how the library handles parameters, identifiers, and dynamic expressions. Even a safe tagged-template `sql` helper stays safe only when used via its proper API without breaking binding via raw/unsafe functions.
 
-### 7.4. Đã bind SQL thì không cần kiểm tra quyền
+### 7.4. Thinking SQL Binding Eliminates Authorization Checks
 
-Bind parameter bảo vệ **cú pháp câu truy vấn**, không tự chứng minh quyền truy cập. `GET /api/orders/:id` vẫn có thể là BOLA/IDOR nếu backend tìm theo ID mà không giới hạn owner/tenant hoặc kiểm tra role. Không dùng `tenantId`, `userId`, `role` từ GET query để quyết định quyền người gọi.
+Bind parameters protect **query syntax**, not access permissions. `GET /api/orders/:id` can still be BOLA/IDOR if the backend looks up by ID without scoping owner/tenant or checking roles. Never use `tenantId`, `userId`, or `role` from a GET query to decide caller permissions.
 
-### 7.5. Một giá trị có thể đi qua nhiều sink
+### 7.5. One Value Flowing Through Multiple Sinks
 
-Kết quả tìm kiếm lấy từ SQL có thể được đưa lên HTML, JSON, email template hoặc prompt LLM. Dữ liệu từ database không tự trở thành an toàn để render như HTML. Khi hiển thị trên web, dùng HTML output encoding hoặc `textContent` đúng ngữ cảnh; với LLM, giữ nội dung tìm kiếm là dữ liệu ít tin cậy, không cho nó điều khiển công cụ hoặc quyền ứng dụng.
+Search results fetched from SQL may be rendered into HTML, JSON, email templates, or LLM prompts. Data from a database does not automatically become safe to render as HTML. When displaying on the web, use context-aware HTML output encoding or `textContent`; with LLMs, keep search content as low-trust data without letting it control tools or application permissions.
 
-## 8. Kiểm thử SQL injection qua GET
+## 8. Testing SQL Injection via GET
 
-Kiểm thử nên chạy trên môi trường dành cho phát triển/QA, với dữ liệu giả và tài khoản quyền tối thiểu. Mục tiêu là chứng minh query cấu trúc cố định, các giá trị được bind, và dữ liệu của tenant khác không bị lộ.
+Run tests in dev/QA environments using synthetic data and least-privilege accounts. The goal is proving query structure stays fixed, values are bound, and other tenants' data cannot leak.
 
-| Ca kiểm thử | GET input | Hành vi mong đợi |
+| Test Case | GET Input | Expected Behavior |
 | --- | --- | --- |
-| Tìm kiếm hợp lệ | `?keyword=book&sort=name&limit=10` | Query được thực hiện với bind parameters; chỉ trả dữ liệu tenant được phép. |
-| Chuỗi có dấu nháy | `?keyword=O%27Reilly` | Parser đưa ra `O'Reilly`; không lỗi cú pháp SQL và tìm kiếm như dữ liệu. |
-| Chuỗi giống SQLi | `?keyword=%27%20OR%20%271%27%3D%271` | Giá trị vẫn là một pattern được bind; không làm mất điều kiện tenant. |
-| Cố chọn cấu trúc ORDER BY | `?keyword=book&sort=price%20DESC` | `sort` không thuộc enum và bị từ chối. |
-| Giá trị limit sai | `?keyword=book&limit=100000` | Bị từ chối; không chạy truy vấn ngoài phạm vi. |
-| Limit không phải số nguyên | `?keyword=book&limit=2.5` | Bị từ chối. |
-| Query parameter lặp | `?keyword=book&sort=name&sort=newest` | Schema/parser xử lý đúng chính sách; không âm thầm lấy giá trị khác nhau giữa các lớp. |
-| Array/object ở query | `?keyword[term]=book` nếu parser hỗ trợ dạng nested | `keyword` không đúng kiểu chuỗi nên bị từ chối. |
-| Thêm trường tenant | `?keyword=book&tenantId=other` | Schema từ chối field thừa, không dùng để thay phạm vi quyền. |
-| ID không phải UUID | `GET /api/orders/not-an-id` | Schema từ chối trước khi truy vấn. |
-| ID thuộc tenant khác | `GET /api/orders/{foreign-uuid}` | Không trả bản ghi trái quyền, kể cả ID hợp lệ. |
-| Ký tự wildcard | `?keyword=%25` hoặc `?keyword=_` | Không gây SQLi; xác minh chính sách tìm kiếm wildcard/literal. |
-| Unicode và decode | Từ khóa Unicode có percent-encoding | Được parse đúng một lần, không thay đổi cú pháp SQL. |
-| Dữ liệu lưu rồi dùng lại | Từ khóa được lưu trong lịch sử tìm kiếm | Truy vấn về sau vẫn dùng binding và encode đúng khi render HTML. |
-| GET có thông tin nhạy cảm | Session token hoặc mật khẩu trong query string | Từ chối thiết kế hoặc chuyển sang kênh phù hợp; không đưa bí mật vào URL. |
+| Valid search | `?keyword=book&sort=name&limit=10` | Query executes with bind parameters; returns only authorized tenant data. |
+| String with apostrophe | `?keyword=O%27Reilly` | Parser yields `O'Reilly`; no SQL syntax error and searches as data. |
+| SQLi-like string | `?keyword=%27%20OR%20%271%27%3D%271` | Value remains a bound pattern; does not drop tenant condition. |
+| Attempting ORDER BY structure | `?keyword=book&sort=price%20DESC` | `sort` is outside enum and rejected. |
+| Invalid limit value | `?keyword=book&limit=100000` | Rejected; does not run out-of-range query. |
+| Non-integer limit | `?keyword=book&limit=2.5` | Rejected. |
+| Repeated query parameter | `?keyword=book&sort=name&sort=newest` | Schema/parser follows policy; no silent discrepancy across layers. |
+| Array/object in query | `?keyword[term]=book` if parser supports nesting | `keyword` is not a string and is rejected. |
+| Extra tenant field | `?keyword=book&tenantId=other` | Schema rejects unknown field; not used to change permission scope. |
+| Non-UUID ID | `GET /api/orders/not-an-id` | Schema rejects before querying. |
+| Cross-tenant ID | `GET /api/orders/{foreign-uuid}` | Returns no unauthorized record, even with a valid ID. |
+| Wildcard characters | `?keyword=%25` or `?keyword=_` | Causes no SQLi; verifies wildcard/literal search policy. |
+| Unicode and decoding | Percent-encoded Unicode keyword | Parsed once cleanly without altering SQL syntax. |
+| Stored then reused data | Keyword saved in search history | Subsequent queries still bind and encode properly when rendered in HTML. |
+| Sensitive data in GET | Session token or password in query string | Reject design or move to proper channel; never put secrets in URLs. |
 
-**Không chỉ assert HTTP status.** Unit test có thể dùng mock database driver để xác nhận `queryText` không bị thay đổi khi input biến đổi và `values` chứa đúng các giá trị do client cung cấp. Integration test nên dùng nhiều tenant và dữ liệu thử nghiệm để kiểm tra quyền truy cập thực tế, cùng hành vi của parser với tham số lặp, ký tự Unicode và percent-encoding.
+**Do not assert HTTP status alone.** Unit tests can use a mock database driver to verify `queryText` never changes as inputs vary and `values` holds the exact client-supplied values. Integration tests should use multiple tenants and test fixtures to verify real access control alongside parser behavior for repeated parameters, Unicode, and percent-encoding.
 
-Một test mẫu cho hàm tìm kiếm, sử dụng database fake do bộ kiểm thử cung cấp, có thể xác nhận ý tưởng:
+A sample test for the search function, using a fake database provided by the test suite, illustrates the idea:
 
 ```ts
-// Pseudocode kiểm thử: mock pool.query để ghi lại đối số.
+// Test pseudocode: mock pool.query to record arguments.
 const calls: Array<{ sql: string; values: unknown[] }> = [];
 pool.query = async (sql: string, values: unknown[]) => {
   calls.push({ sql, values });
@@ -321,33 +321,33 @@ expect(calls[0].values[1]).toBe("%' OR '1'='1%");
 expect(calls[0].values[2]).toBe(10);
 ```
 
-Đây là *pseudocode* để minh họa ý tưởng; ở dự án thực, nên dependency-inject database client hoặc dùng mock/spies phù hợp với type/runtime thay vì gán lại phương thức `pool.query` trên một kết nối thực.
+This is *pseudocode* illustrating the concept; in a real project, dependency-inject the database client or use type/runtime-safe mocks/spies instead of reassigning `pool.query` on a live connection.
 
-## 9. Những phòng vệ bổ sung cần có
+## 9. Essential Additional Defenses
 
-### Logging, caching và URL có thông tin nhạy cảm
+### Logging, Caching, and Sensitive Data in URLs
 
-GET URL thường xuất hiện trong lịch sử trình duyệt, access log, hệ thống giám sát, analytics và có thể trong header `Referer` theo chính sách referrer. **Không đặt mật khẩu, API key, session token hoặc thông tin nhạy cảm vào query string**. Khi log request bất thường, dùng request ID, loại lỗi, các trường đã được lọc/giảm độ chi tiết; không ghi toàn bộ dữ liệu bí mật hay stack trace.
+GET URLs frequently appear in browser history, access logs, monitoring systems, analytics, and potentially `Referer` headers depending on referrer policy. **Never put passwords, API keys, session tokens, or sensitive information in query strings.** When logging anomalous requests, record request IDs, error categories, and sanitized/minimized fields; never log full secrets or stack traces.
 
-GET response cũng có thể được cache ở browser, reverse proxy hoặc CDN. Nếu trả dữ liệu cá nhân, cần cấu hình cache đúng phạm vi quyền (chẳng hạn `Cache-Control: private, no-store` khi phù hợp) và kiểm tra các cache key/vary theo kiến trúc. Lỗi cache không đồng nghĩa SQL injection nhưng có thể làm lộ dữ liệu dù truy vấn đã an toàn.
+GET responses can also be cached by browsers, reverse proxies, or CDNs. When returning personal data, configure cache scopes properly (such as `Cache-Control: private, no-store` where appropriate) and verify cache keys/`Vary` headers per architecture. Cache misconfigurations are not SQL injection, yet can still leak data even when queries are safe.
 
-### Database privileges, error handling và giới hạn tài nguyên
+### Database Privileges, Error Handling, and Resource Limits
 
-Dùng database account có quyền tối thiểu và tách quyền đọc/ghi theo chức năng khi khả thi. Giới hạn `limit`, timeout query, rate limit, độ dài keyword và tài nguyên tìm kiếm giúp giảm hậu quả khi bị lạm dụng. Không gửi raw SQL exception cho client; mã lỗi nên ổn định, có log nội bộ đủ để chẩn đoán nhưng đã loại thông tin nhạy cảm.
+Use least-privilege database accounts and split read/write permissions by function when feasible. Capping `limit`, query timeouts, rate limits, keyword lengths, and search resources limits abuse impact. Never send raw SQL exceptions to clients; keep error codes stable and internal logs sufficient for diagnosis while scrubbed of sensitive data.
 
-**GET phải được thiết kế như thao tác đọc theo ngữ nghĩa HTTP**, không tận dụng query parameter để chạy hành động thay đổi trạng thái. Tuy nhiên, tính “read-only” của GET là quy tắc giao thức/nghiệp vụ; nó không thay thế phòng chống SQLi nếu backend vẫn ghép dữ liệu thành SQL.
+**GET must be designed as a read operation per HTTP semantics**, never using query parameters to execute state-mutating actions. However, keeping GET "read-only" is a protocol/business rule; it does not substitute for SQLi defense if the backend still concatenates data into SQL.
 
-## 10. Checklist khi review một GET endpoint
+## 10. Checklist for Reviewing a GET Endpoint
 
-1. Đã liệt kê tất cả path/query parameters, cookie/header liên quan và xác định trường nào do client kiểm soát chưa?
-2. Có validation runtime cho kiểu, độ dài, enum, khoảng số, tham số trùng và field thừa không?
-3. Có trường nào được nối vào `SELECT`, `WHERE`, `ORDER BY`, `LIMIT`, bảng/cột hoặc raw SQL không? Nếu có, liệu nó được bind thành **giá trị** hay chọn từ mapping cú pháp do server quản lý?
-4. Tất cả giá trị điều kiện có dùng prepared statements của driver/ORM không? Query text có ổn định khi input thay đổi không?
-5. Các lựa chọn không thể bind (tên cột, hướng sort, biểu thức động) có allowlist rõ ràng không?
-6. Bộ parser có giải mã URL nhất quán và xử lý giá trị array/object/trùng tham số theo hợp đồng không?
-7. ID tài nguyên và tenant/user có được xác minh, ràng buộc quyền truy cập bằng nguồn phía server không?
-8. Có giới hạn kích thước, phân trang, timeout, rate limit, quyền database và thông báo lỗi an toàn không?
-9. URL và log có chứa bí mật không? Cache response cá nhân có được cấu hình đúng mức không?
-10. Bộ kiểm thử đã bao gồm input có dấu nháy, ký tự percent-encode, SQL-like text, wildcard, sort sai, limit sai và truy cập trái tenant chưa?
+1. Are all path/query parameters and relevant cookies/headers listed, with client-controlled fields identified?
+2. Is runtime validation enforced for types, lengths, enums, numeric ranges, duplicate parameters, and unknown fields?
+3. Is any field concatenated into `SELECT`, `WHERE`, `ORDER BY`, `LIMIT`, table/column names, or raw SQL? If so, is it bound as a **value** or selected from a server-managed syntax mapping?
+4. Do all condition values use prepared statements of the driver/ORM? Does query text stay constant as inputs vary?
+5. Do non-bindable choices (column names, sort directions, dynamic expressions) have explicit allowlists?
+6. Does the parser decode URLs consistently and handle array/object/duplicate parameters per contract?
+7. Are resource IDs and tenant/user verified and scoped using server-side sources?
+8. Are size limits, pagination, timeouts, rate limits, database privileges, and safe error responses enforced?
+9. Are URLs and logs free of secrets? Is caching of personal responses properly configured?
+10. Does the test suite cover quotes, percent-encoded characters, SQL-like text, wildcards, invalid sorts, invalid limits, and cross-tenant access?
 
-**Nguyên tắc cốt lõi:** GET chỉ là cách vận chuyển dữ liệu đến server. Để chống SQL injection, backend phải giữ **giá trị của client tách khỏi cú pháp SQL**, dùng **binding** cho giá trị và **allowlist/mapping** cho cấu trúc. Validation, authorization và kiểm soát tài nguyên bổ sung khả năng bảo vệ nhưng không thể thay thế cơ chế đó.
+**Core principle:** GET is merely a transport carrying data to the server. To prevent SQL injection, the backend must keep **client values separate from SQL syntax**, using **binding** for values and **allowlists/mappings** for structure. Validation, authorization, and resource controls strengthen protection, yet cannot replace that core mechanism.

@@ -1,76 +1,76 @@
-# Kiểm thử thu hồi quyền truy cập đặc quyền (Test revocation)
+# Testing Privileged Access Revocation
 
-Một yêu cầu thu hồi quyền có thể trả về thành công trong khi phiên SSH vẫn chạy, token cũ vẫn gọi được API hoặc tài khoản dịch vụ vẫn dùng được mật khẩu đã checkout. Trong PAM, kiểm thử thu hồi quyền phải trả lời câu hỏi ở nơi thực thi: **sau khi bị thu hồi, chủ thể còn thực hiện được hành động đặc quyền nào, qua đường nào và trong bao lâu?**
+A permission revocation request may return success while an SSH session continues running, an old token still calls the API, or a service account still uses a checked-out password. In PAM, revocation testing must answer the question at the enforcement point: **after revocation, which privileged actions can the subject still perform, via which paths, and for how long?**
 
-Bài học này tập trung vào kiểm thử revocation đối với tài khoản quản trị, tài khoản dịch vụ và tài nguyên nhạy cảm. Mục tiêu là xây dựng phép thử có điều kiện ban đầu rõ ràng, tiêu chí đạt đo được và bằng chứng đủ để giải thích kết quả. Nút “Revoke”, trạng thái trên giao diện hay một dòng log riêng lẻ chưa đủ chứng minh quyền đã mất hiệu lực.
+This lesson focuses on testing revocation for administrative accounts, service accounts, and sensitive resources. The goal is to build tests with clear initial conditions, measurable pass criteria, and sufficient evidence to explain outcomes. A "Revoke" button, a UI status, or a single log line is not enough to prove permissions have lost validity.
 
-## 1. Kết quả cần đạt sau bài học
+## 1. Learning Outcomes
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Phân biệt thu hồi grant, entitlement, lease, credential, token và phiên thực thi.
-- Thiết kế phép thử cho cả truy cập mới và phiên đã tồn tại.
-- Đo khoảng thời gian từ yêu cầu thu hồi đến khi việc thực thi quyền bị chặn.
-- Kiểm thử các đường truy cập trực tiếp, bộ nhớ đệm, tác vụ đang chạy và sự cố truyền thông.
-- Xác định kết quả PASS, FAIL hoặc INCONCLUSIVE dựa trên hành vi thực tế.
-- Lưu bằng chứng phục vụ kiểm toán và điều tra mà không làm lộ secret hoặc nội dung nhạy cảm.
+- Distinguish revoking grants, entitlements, leases, credentials, tokens, and active sessions.
+- Design tests for both new access and pre-existing sessions.
+- Measure the time interval from the revocation request until permission enforcement is blocked.
+- Test direct access paths, caches, running jobs, and communication failures.
+- Determine PASS, FAIL, or INCONCLUSIVE outcomes based on observed behavior.
+- Retain evidence for auditing and investigation without exposing secrets or sensitive content.
 
-## 2. Xác định chính xác thứ đang được thu hồi
+## 2. Precisely Identifying What Is Being Revoked
 
-“Thu hồi quyền của người dùng” là mô tả quá rộng để làm tiêu chí kiểm thử. Một người có thể có nhiều nguồn cấp quyền, nhiều loại credential và nhiều phiên đồng thời.
+"Revoke user permissions" is too broad a description to serve as a test criterion. A person may hold multiple grant sources, multiple credential types, and multiple concurrent sessions.
 
-Ví dụ, kỹ sư được cấp quyền JIT để xem trạng thái dịch vụ trên máy chủ A. Người đó đồng thời có quyền đọc dashboard qua một nhóm khác. Thu hồi grant JIT phải loại bỏ quyền đến từ grant này; không mặc nhiên loại bỏ quyền đọc dashboard hợp lệ.
+For example, an engineer is granted JIT permission to view service status on Server A. That same person also has dashboard read permission via another group. Revoking the JIT grant must remove permissions coming from that grant; it must not implicitly remove legitimate dashboard read access.
 
-Một đối tượng kiểm thử nên được mô tả bằng bộ thông tin:
+A test subject should be described using a full attribute set:
 
 ```text
-Chủ thể:          user-lab-17
-Nguồn cấp quyền:  grant-jit-204
-Vai trò:         operator-read
-Tài nguyên:      host-lab-a
-Hành động:       đọc thông tin trạng thái dịch vụ thử nghiệm
-Đường truy cập:  PAM broker và đường trực tiếp nếu được thiết kế cho phép
-Credential:      chứng thư/credential có định danh thử nghiệm
-Phiên:           session-lab-301
-Lý do thu hồi:   thao tác quản trị chủ động
+Subject:          user-lab-17
+Grant source:     grant-jit-204
+Role:             operator-read
+Resource:         host-lab-a
+Action:           read test service status information
+Access path:      PAM broker and direct path if permitted by design
+Credential:       certificate/credential with test identifier
+Session:          session-lab-301
+Revocation reason: proactive administrative action
 ```
 
-Định danh grant và phiên giúp tránh trường hợp kiểm thử nhầm quyền do một nguồn khác cấp.
+Grant and session identifiers prevent mistakenly testing permissions supplied by another source.
 
-| Đối tượng | Thu hồi có thể có nghĩa là gì? | Điều phải quan sát thêm |
+| Object | What Revocation Can Mean | Additional Observations Required |
 |---|---|---|
-| Yêu cầu hoặc phê duyệt | Không cho sử dụng phê duyệt để tạo grant mới | Grant đã tạo trước đó có được xử lý theo chính sách không? |
-| Grant JIT hoặc role assignment | Loại bỏ một nguồn cấp quyền có thời hạn | Quyền hiệu lực còn đến từ nhóm, vai trò hay grant khác không? |
-| Lease trong vault | Không cho gia hạn hoặc tiếp tục dùng lease theo hợp đồng của backend | Backend có thực sự vô hiệu hóa credential tại đích không? |
-| Credential đã checkout | Chặn khả năng dùng bản credential đã cấp | Đổi mật khẩu, xóa khóa hay vô hiệu hóa tại đích đã xảy ra chưa? |
-| Access token hoặc refresh token | Ngăn sử dụng hoặc phát hành tiếp token theo cơ chế hỗ trợ | Các token liên quan có bị ảnh hưởng giống nhau không? |
-| Phiên PAM | Chấm dứt hoặc giảm quyền phiên theo chính sách | Kết nối đích, tiến trình và phiên con còn tồn tại không? |
-| Quyền của workload | Ngăn workload thực hiện hành động thuộc quyền bị thu hồi | Worker đã nhận việc, connection pool và credential cache phản ứng thế nào? |
+| Request or approval | Prevent using the approval to create new grants | Are previously created grants handled per policy? |
+| JIT grant or role assignment | Remove a time-bound privilege source | Does effective privilege still come from other groups, roles, or grants? |
+| Vault lease | Prevent renewing or continuing to use the lease per backend contract | Did the backend actually invalidate the credential at the target? |
+| Checked-out credential | Block ability to use the issued credential version | Did password change, key removal, or disabling happen at the target? |
+| Access token or refresh token | Prevent using or further issuing tokens per supported mechanism | Are related tokens affected identically? |
+| PAM session | Terminate or downgrade session permissions per policy | Do target connections, processes, and child sessions still exist? |
+| Workload permissions | Prevent workload from performing actions under the revoked permission | How do in-flight workers, connection pools, and credential caches react? |
 
-Không suy luận rằng thu hồi một loại đối tượng tự động thu hồi mọi loại khác. Chẳng hạn, ngăn đọc secret mới từ vault không làm một bản secret đã sao chép tự biến mất khỏi bộ nhớ của ứng dụng.
+Do not infer that revoking one object type automatically revokes all others. For instance, blocking fresh secret reads from the vault does not make a copied secret vanish from application memory.
 
-## 3. Tách ý định thu hồi khỏi hiệu lực thu hồi
+## 3. Separating Revocation Intent from Revocation Effect
 
-Một luồng revocation thường đi qua nhiều bước:
+A revocation flow typically passes through multiple steps:
 
 ```mermaid
 sequenceDiagram
-    participant O as Người vận hành
-    participant C as Bộ điều khiển PAM
-    participant E as Điểm thực thi quyền
-    participant R as Tài nguyên đích
-    O->>C: Yêu cầu thu hồi grant
-    C-->>O: Xác nhận tiếp nhận yêu cầu
-    C->>E: Truyền thay đổi chính sách / đóng phiên
-    E->>R: Cập nhật quyền hoặc xử lý credential
-    Note over E,R: Các thao tác cụ thể phụ thuộc thiết kế
-    O->>R: Thăm dò hành động thuộc quyền vừa thu hồi
-    R-->>O: Từ chối, giảm quyền hoặc kết thúc phiên
+    participant O as Operator
+    participant C as PAM Controller
+    participant E as Enforcement Point
+    participant R as Target Resource
+    O->>C: Request grant revocation
+    C-->>O: Acknowledge request receipt
+    C->>E: Propagate policy change / close session
+    E->>R: Update permissions or handle credential
+    Note over E,R: Specific actions depend on design
+    O->>R: Probe action under newly revoked permission
+    R-->>O: Deny, downgrade permissions, or end session
 ```
 
-Xác nhận tiếp nhận yêu cầu chỉ chứng minh bộ điều khiển đã nhận việc. Xác nhận truyền thay đổi chứng minh thêm một bước xử lý, nhưng vẫn cần kiểm tra hành vi tại điểm thực thi.
+Acknowledging receipt of the request only proves the controller accepted the work. Confirming change propagation proves one more processing step, but behavior at the enforcement point still must be checked.
 
-Có thể dùng mô hình trạng thái quan sát trong bài kiểm thử:
+An observation state model can be used in testing:
 
 ```text
 ACTIVE
@@ -80,21 +80,21 @@ ACTIVE
   → VERIFIED_DURING_OBSERVATION_WINDOW
 ```
 
-Đây là mô hình của phép thử, không phải yêu cầu đặt tên trạng thái trong sản phẩm. Một lần từ chối chưa đủ chứng minh hiệu lực ổn định: hệ thống có thể cho phép trở lại khi request đi qua node khác hoặc cache khác.
+This is a test model, not a requirement for product state naming. A single denial is insufficient to prove stable enforcement: the system might allow access again when a request hits another node or different cache.
 
-Cần kiểm tra ít nhất ba lớp:
+At least three layers must be checked:
 
-1. **Nguồn cấp quyền:** grant hoặc entitlement có chuyển sang trạng thái đúng không?
-2. **Điểm thực thi:** broker, API gateway, hệ điều hành, cơ sở dữ liệu hoặc dịch vụ đích có áp dụng thay đổi không?
-3. **Tác động còn lại:** phiên, credential, tiến trình và công việc đã được khởi tạo có còn khả năng sử dụng quyền cũ không?
+1. **Privilege source:** did the grant or entitlement transition to the right state?
+2. **Enforcement point:** did the broker, API gateway, OS, database, or target service apply the change?
+3. **Residual effects:** do existing sessions, credentials, processes, and initiated jobs retain the ability to use the old privilege?
 
-Chỉ đánh dấu các lớp đã có bằng chứng. Không thay bằng suy đoán từ sơ đồ kiến trúc.
+Mark only layers backed by evidence. Do not substitute inference from architecture diagrams.
 
-## 4. Viết hợp đồng kiểm thử trước khi thao tác
+## 4. Writing the Test Contract Before Acting
 
-Hợp đồng revocation xác định hành vi mong đợi, phạm vi và giới hạn thời gian. Nếu thiếu hợp đồng này, hai người kiểm thử có thể nhìn cùng một kết quả nhưng đưa ra hai kết luận trái ngược.
+A revocation contract defines expected behavior, scope, and time bounds. Without this contract, two testers can observe the exact same result and draw opposite conclusions.
 
-Ví dụ hợp đồng giả định cho môi trường lab:
+Example hypothetical contract for a lab environment:
 
 ```yaml
 testId: REV-LAB-004
@@ -114,300 +114,300 @@ timing:
   probeIntervalMilliseconds: 500
 ```
 
-Các con số trên chỉ minh họa cách đặt tiêu chí. Không phải mọi hệ thống PAM đều phải dùng deadline 15 giây hoặc cùng một chính sách đối với phiên đang mở.
+These numbers merely illustrate how criteria are defined. Not every PAM system must use a 15-second deadline or the same policy for open sessions.
 
-Hợp đồng phải làm rõ:
+The contract must clarify:
 
-- Đồng hồ bắt đầu từ lúc người vận hành gửi yêu cầu, lúc máy chủ tiếp nhận hay lúc hệ thống cam kết thay đổi.
-- Quyền bị thu hồi là một grant cụ thể hay toàn bộ quyền hiệu lực của chủ thể trong phạm vi tài nguyên.
-- Phiên đang mở phải bị đóng, phải giảm quyền hay chỉ bị ngăn tạo thao tác mới.
-- Credential cũ phải bị từ chối ở đâu và khi nào.
-- Công việc đã nhận trước thời điểm thu hồi được phép hoàn thành đến bước nào.
-- Khi một thành phần mất kết nối, hành vi được yêu cầu là gì.
-- Những quyền hợp lệ ngoài phạm vi nào phải tiếp tục hoạt động.
-- Bằng chứng nào cần có để kết luận.
+- Whether the clock starts when the operator submits the request, when the server accepts it, or when the system commits the change.
+- Whether the revoked privilege is a specific grant or all effective privileges of the subject within the resource scope.
+- Whether open sessions must be closed, downgraded in privilege, or only blocked from creating new operations.
+- Where and when old credentials must be rejected.
+- To what stage jobs accepted prior to revocation are allowed to finish.
+- What behavior is required when a component loses connectivity.
+- Which valid out-of-scope permissions must continue working.
+- What evidence is needed to reach a conclusion.
 
-Nếu thiết kế chỉ ngăn đăng nhập mới nhưng không thu hồi phiên đang mở, bài kiểm thử phải thể hiện giới hạn đó. Nếu yêu cầu nghiệp vụ đòi chặn phiên cũ, kết quả này là không đạt yêu cầu dù sản phẩm đã hoạt động đúng theo cấu hình hiện tại.
+If the design only blocks new logins without revoking open sessions, the test must capture that limitation. If business requirements demand blocking old sessions, this outcome fails to meet requirements even if the product works according to its current configuration.
 
-## 5. Chuẩn bị môi trường và bằng chứng ban đầu
+## 5. Preparing the Environment and Initial Evidence
 
-Dùng tài khoản, tài nguyên và workload chuyên biệt trong môi trường kiểm thử được phép. Hành động thăm dò nên ít tác động, có thể lặp lại và cần đúng quyền đang được kiểm tra. Không chọn thao tác phá hủy dữ liệu để chứng minh một tài khoản “vẫn còn quyền”.
+Use dedicated accounts, resources, and workloads in an authorized test environment. Probes should be low-impact, repeatable, and require the exact privilege being tested. Never choose data-destructive operations to prove an account "still has permission".
 
-### 5.1. Các vai trò của phép thử
+### 5.1. Test Roles
 
-Tách các vai trò sau khi có thể:
+Separate these roles where possible:
 
-- **Chủ thể thử nghiệm:** tài khoản nhận quyền đặc biệt.
-- **Người yêu cầu thu hồi:** tài khoản đủ quyền quản lý grant hoặc phiên.
-- **Bộ chạy thăm dò:** gửi các request có định danh và lưu kết quả.
-- **Người thu thập bằng chứng:** đọc log từ PAM và tài nguyên đích.
+- **Test subject:** account receiving special privileges.
+- **Revocation requester:** account with sufficient permissions to manage grants or sessions.
+- **Probe runner:** sends identified requests and logs outcomes.
+- **Evidence collector:** reads logs from PAM and target resources.
 
-Nếu công cụ thăm dò chạy bằng tài khoản quản trị riêng, phải chắc chắn request kiểm tra vẫn đại diện cho chủ thể thử nghiệm. Một lệnh thành công dưới danh tính của người kiểm thử không chứng minh tài khoản đã thu hồi còn quyền.
+If the probing tool runs under a separate administrative account, ensure test requests still represent the test subject. A command succeeding under the tester's own identity does not prove the revoked account still holds permissions.
 
-### 5.2. Baseline tối thiểu
+### 5.2. Minimal Baseline
 
-Trước khi cấp quyền, chứng minh hành động đặc quyền bị từ chối. Sau khi cấp quyền, chứng minh đúng hành động đó được phép. Chuỗi quan sát mong muốn là:
-
-```text
-Chưa có grant:              DENY
-Grant đã có hiệu lực:       ALLOW
-Đã yêu cầu thu hồi:         theo dõi chuyển trạng thái
-Sau deadline thu hồi:       DENY hoặc phiên kết thúc theo hợp đồng
-Trong cửa sổ quan sát tiếp: tiếp tục không sử dụng được quyền đã thu hồi
-```
-
-Nếu baseline sau cấp quyền chưa từng ALLOW, lần DENY sau thu hồi không chứng minh cơ chế revocation hoạt động. Nguyên nhân có thể là grant chưa bao giờ tới được tài nguyên.
-
-### 5.3. Kiểm tra quyền hiệu lực và đường truy cập
-
-Ghi lại:
-
-- Các nguồn quyền liên quan: grant, nhóm, role, tài khoản local và quyền kế thừa.
-- Những phiên tồn tại trước thu hồi cùng định danh phiên.
-- Loại credential đã được phát hành, thời hạn và định danh phiên bản nếu có.
-- Node hoặc endpoint xử lý mỗi lần thăm dò, nếu có thể quan sát.
-- Đường đi qua PAM và những đường trực tiếp thuộc phạm vi kiểm thử.
-- Chính sách cache, gia hạn và xử lý tác vụ đã nhận.
-
-Không cần sao chép toàn bộ cấu hình nhạy cảm vào báo cáo. Chỉ thu thông tin cần để tái hiện và giải thích quyền hiệu lực.
-
-## 6. Chọn phép thăm dò có thể giải thích kết quả
-
-Phép thăm dò phải phân biệt được “bị từ chối quyền” với “không kết nối được”.
-
-Một kết quả HTTP 403 có thể đến từ gateway không liên quan đến quyền vừa thu hồi. Một timeout có thể do tài nguyên ngừng hoạt động. Một shell không in thêm dữ liệu có thể đang rảnh chứ chưa bị đóng.
-
-Thiết kế mỗi phép thăm dò với bốn thành phần:
-
-| Thành phần | Ví dụ trong lab | Mục đích |
-|---|---|---|
-| Hành động cần quyền | Đọc một trạng thái quản trị thử nghiệm | Chứng minh khả năng sử dụng quyền đích |
-| Dấu hiệu danh tính | Subject ID và session ID được hệ thống ghi nhận | Tránh kiểm thử bằng nhầm tài khoản |
-| Dấu hiệu kết quả | Mã quyết định và log đích tương ứng | Xác định đúng nguyên nhân ALLOW hoặc DENY |
-| Phép đối chứng sức khỏe | Đọc endpoint kiểm tra sức khỏe bằng quyền riêng | Phân biệt thu hồi quyền với lỗi toàn dịch vụ |
-
-Không gửi lại một response đã cache và coi đó là thực thi mới. Mỗi lần thăm dò cần request ID riêng; nếu hệ thống có cache dữ liệu, chọn cách xác minh rằng quyết định quyền hoặc hành động thật đã được thực hiện lại.
-
-Đối với phiên đang mở, thử gửi một thao tác mới sau thu hồi bằng chính phiên cũ. Đối với credential đã phát hành, thử tạo kết nối mới bằng credential cũ trong phạm vi lab. Hai phép thử này kiểm tra hai rủi ro khác nhau.
-
-## 7. Ma trận tình huống revocation
-
-Một test case đơn lẻ thường bỏ sót đường truy cập hoặc loại trạng thái tồn dư. Ma trận sau giúp lựa chọn các phép thử đúng với thiết kế.
-
-| Mã | Tình huống | Quan sát quan trọng |
-|---|---|---|
-| REV-01 | Thu hồi grant chủ động khi chưa có phiên | Truy cập đặc quyền mới bị từ chối trong deadline |
-| REV-02 | Thu hồi grant khi có phiên đang hoạt động | Phiên cũ đóng hoặc giảm quyền đúng hợp đồng |
-| REV-03 | Grant tự hết hạn | Không gia hạn ngầm; quyền hết hiệu lực theo mốc đã định |
-| REV-04 | Thu hồi sau khi credential đã checkout | Bản credential cũ không còn dùng được tại đích khi chính sách yêu cầu |
-| REV-05 | Thu hồi token hoặc quyền gắn với token | Token cũ và cơ chế làm mới được kiểm tra riêng |
-| REV-06 | Cùng chủ thể có nhiều nguồn quyền | Quyền hiệu lực khớp chính sách; không kết luận sai do grant khác |
-| REV-07 | Cùng grant có nhiều phiên | Tất cả phiên thuộc phạm vi được xử lý, kể cả phiên ít hoạt động |
-| REV-08 | Điểm thực thi bị mất kết nối | Hành vi khi lỗi và sau phục hồi khớp hợp đồng |
-| REV-09 | Nhiều node với cache khác nhau | Không còn node tiếp tục cho phép ngoài deadline |
-| REV-10 | Thu hồi đồng thời với tạo phiên hoặc gia hạn | Không phát hành quyền mới trái chính sách tại ranh giới tranh chấp |
-| REV-11 | Gửi lặp yêu cầu thu hồi | Không làm quyền sống lại, mở rộng phạm vi hoặc gây sai trạng thái |
-| REV-12 | Workload đang giữ kết nối hoặc công việc đã nhận | Giới hạn thực thi và xử lý việc đang chạy được đáp ứng |
-| REV-13 | Cấp quyền lại sau thu hồi | Chỉ grant mới hợp lệ hoạt động; không phục hồi credential cũ ngoài ý muốn |
-| REV-14 | Người không đủ quyền gửi yêu cầu thu hồi | Yêu cầu bị từ chối và quyền đang hợp lệ không bị thay đổi |
-| REV-15 | Thu hồi quyền nhạy cảm nhưng giữ quyền độc lập | Quyền cần loại bỏ mất hiệu lực; quyền ngoài phạm vi được bảo toàn |
-
-Không phải mọi hệ thống đều có token, lease hay nhiều node. Đánh dấu NOT_APPLICABLE kèm lý do và bằng chứng về phạm vi, thay vì tạo tình huống giả để tăng số lượng test.
-
-## 8. Thực hiện một phép thử đầu cuối
-
-Ví dụ dưới đây dùng grant JIT cho hành động đọc thông tin quản trị trên tài nguyên lab. Hợp đồng yêu cầu chặn truy cập mới và kết thúc phiên đặc quyền cũ trong deadline.
-
-### Bước 1 — Chứng minh trạng thái chưa được cấp quyền
-
-Dùng chủ thể thử nghiệm gửi hành động cần quyền. Kết quả phải là DENY do thiếu quyền phù hợp. Đồng thời xác nhận tài nguyên vẫn hoạt động bình thường.
-
-Lưu request ID, danh tính được nhận diện và mã lý do quyết định quyền. Nếu request thất bại do mạng, sửa điều kiện kiểm thử trước khi tiếp tục.
-
-### Bước 2 — Cấp grant và chứng minh grant có hiệu lực
-
-Tạo grant thử nghiệm với phạm vi đã chốt. Chờ hoặc kiểm tra đến khi hành động đặc quyền ALLOW đúng danh tính, đúng tài nguyên.
-
-Mở ít nhất một phiên sẽ được giữ lại qua thời điểm thu hồi. Nếu kiểm tra credential checkout, lấy credential qua quy trình được phép và chỉ giữ trong bộ nhớ hoặc cơ chế lưu bảo mật của lab. Báo cáo chỉ chứa định danh tham chiếu.
-
-### Bước 3 — Bắt đầu các phép thăm dò
-
-Chạy đồng thời những phép thăm dò cần thiết:
-
-1. Tạo truy cập mới qua PAM bằng chủ thể thử nghiệm.
-2. Thực hiện thao tác mới trên phiên đã mở.
-3. Tạo kết nối mới bằng credential cũ nếu tình huống áp dụng.
-4. Kiểm tra sức khỏe tài nguyên bằng đường đối chứng độc lập.
-
-Ghi thời gian và kết quả của từng probe. Giữ tải đủ nhỏ để bản thân phép thử không gây quá tải hoặc kích hoạt khóa tài khoản ngoài ý muốn.
-
-### Bước 4 — Gửi yêu cầu thu hồi
-
-Ghi lại thời điểm bắt đầu theo hợp đồng và định danh yêu cầu thu hồi. Phân biệt:
-
-- Yêu cầu được tiếp nhận.
-- Hệ thống công bố grant đã thu hồi.
-- Điểm thực thi bắt đầu từ chối.
-- Phiên cũ thực sự kết thúc hoặc mất quyền.
-
-Nếu yêu cầu thu hồi bị từ chối, đừng tiếp tục diễn giải một lần DENY sau đó như bằng chứng thu hồi thành công.
-
-### Bước 5 — Theo dõi đến deadline và hết cửa sổ quan sát
-
-Không dừng ngay tại lần DENY đầu tiên. Tiếp tục thăm dò các đường nằm trong phạm vi và phân bố request qua các điểm thực thi cần kiểm tra.
-
-Nếu có bất kỳ ALLOW nào sau deadline, ghi nhận vi phạm với request ID và điểm thực thi tương ứng. Nếu probe không thể thực hiện vì lỗi hạ tầng, ghi nhận khoảng thiếu quan sát; không tự đổi timeout thành DENY.
-
-### Bước 6 — Đối chiếu và kết luận
-
-Đối chiếu log bộ điều khiển, broker và tài nguyên đích theo correlation ID. Kiểm tra quyền không liên quan vẫn hoạt động nếu hợp đồng có yêu cầu bảo toàn.
-
-Kết luận cho từng đường truy cập trước, sau đó mới kết luận chung. Ví dụ: broker PASS nhưng credential cũ đăng nhập trực tiếp được sau deadline là FAIL của phạm vi revocation yêu cầu chặn cả hai đường.
-
-### Bước 7 — Thu dọn dữ liệu lab
-
-Kết thúc phiên và công việc thử nghiệm còn lại, loại bỏ grant thử nghiệm, xử lý credential theo cơ chế đã định và xác nhận tài nguyên về trạng thái mong muốn.
-
-Việc cleanup có thể làm quyền mất hiệu lực sau cùng, nhưng không được dùng kết quả cleanup để thay thế kết quả kiểm thử tại deadline ban đầu.
-
-## 9. Đo thời gian thu hồi một cách có ý nghĩa
-
-Đặt các mốc:
-
-- `t0`: mốc bắt đầu revocation theo hợp đồng.
-- `tAck`: thời điểm nhận xác nhận từ bộ điều khiển.
-- `tLastAllow`: lần gần nhất vẫn quan sát thấy ALLOW.
-- `tFirstDeny`: lần đầu quan sát thấy từ chối có căn cứ.
-- `tSessionEnd`: thời điểm xác nhận phiên cần đóng đã chấm dứt.
-- `tEnd`: kết thúc cửa sổ quan sát.
-
-Một chỉ số có thể báo cáo là:
+Before granting permissions, prove the privileged action is denied. After granting permissions, prove that exact action is allowed. The desired observation sequence is:
 
 ```text
-Độ trễ từ chối quan sát được = tFirstDeny - t0
-Độ trễ kết thúc phiên        = tSessionEnd - t0
-Thời gian phản hồi điều khiển = tAck - t0
+No grant yet:               DENY
+Grant active:               ALLOW
+Revocation requested:       monitor state transitions
+After revocation deadline:  DENY or session ended per contract
+During next observation:    revoked permission remains unusable
 ```
 
-Ba chỉ số này không thay thế cho nhau. API điều khiển phản hồi nhanh không chứng minh phiên đóng nhanh.
+If the post-grant baseline never reached ALLOW, a DENY after revocation does not prove the revocation mechanism works. The cause might be that the grant never reached the resource at all.
 
-### 9.1. Sai số do chu kỳ thăm dò
+### 5.3. Checking Effective Permissions and Access Paths
 
-Nếu lần cuối ALLOW ở giây 3,0 và lần đầu DENY ở giây 3,5, bạn chỉ biết có chuyển trạng thái trong khoảng quan sát đó, với điều kiện đang kiểm tra cùng điểm thực thi và không có thay đổi trở lại.
+Record:
 
-Không báo rằng hệ thống thu hồi “chính xác sau 3,5 giây”. Báo độ trễ quan sát được, chu kỳ probe và khoảng không chắc chắn. Khi deadline nằm trong khoảng chưa quan sát, tăng độ phân giải hoặc chạy lại; đừng tự suy ra PASS.
+- Relevant privilege sources: grants, groups, roles, local accounts, and inherited permissions.
+- Existing sessions prior to revocation along with session IDs.
+- Type of issued credential, expiration, and version ID if available.
+- Node or endpoint handling each probe, if observable.
+- Paths through PAM and direct paths within test scope.
+- Cache, renewal, and in-flight task handling policies.
 
-Trong hệ thống nhiều node, `tLastAllow` và `tFirstDeny` từ hai node khác nhau không xác định được một thời điểm chuyển trạng thái chung. Cần theo dõi theo node hoặc đường truy cập, đồng thời tìm ALLOW muộn nhất trên toàn phạm vi.
+Do not copy entire sensitive configurations into reports. Collect only information needed to reproduce and explain effective permissions.
 
-### 9.2. Đồng hồ và dữ liệu thiếu
+## 6. Choosing Explainable Probes
 
-Dùng đồng hồ đơn điệu của bộ chạy test để tính khoảng thời gian cục bộ. Dùng timestamp đã đồng bộ phù hợp để ghép log giữa hệ thống, và ghi nhận độ lệch đồng hồ có thể ảnh hưởng kết luận.
+Probes must distinguish "permission denied" from "unreachable".
 
-Với kiểm thử hết hạn, kiểm tra cả nguồn thời gian mà chính sách thực sự sử dụng. Không chỉnh đồng hồ trên hệ thống dùng chung chỉ để tạo tình huống; dùng môi trường hoặc cơ chế giả lập thời gian được thiết kế cho test.
+An HTTP 403 result might come from a gateway unrelated to the newly revoked privilege. A timeout might mean the resource is down. A shell printing no further output might simply be idle rather than closed.
 
-Nếu bộ chạy test bị ngắt trong giai đoạn quan trọng, kết quả có thể là INCONCLUSIVE. Không được coi khoảng không có mẫu là khoảng “không có truy cập trái phép”.
+Design each probe with four elements:
 
-## 10. Các loại phiên và credential cần kiểm tra riêng
+| Element | Lab Example | Purpose |
+|---|---|---|
+| Privileged action | Read a test administrative status | Prove usability of target privilege |
+| Identity marker | Subject ID and session ID logged by system | Avoid testing under the wrong account |
+| Outcome marker | Decision code and corresponding target log | Identify exact cause of ALLOW or DENY |
+| Health control check | Read a health check endpoint via separate privilege | Distinguish permission revocation from full service outage |
 
-### 10.1. Phiên SSH, shell và tiến trình
+Do not replay a cached response and treat it as a fresh execution. Each probe needs its own request ID; if the system caches data, choose a way to verify that the authorization decision or real action actually re-executed.
 
-Đóng phiên trên giao diện PAM có thể chưa đủ để xử lý mọi tài nguyên thực thi:
+For open sessions, try sending a new operation after revocation over the exact old session. For issued credentials, try opening a fresh connection using the old credential within lab scope. These two probes test two different risks.
 
-- Kết nối từ broker đến máy đích có thể còn tồn tại.
-- Chủ thể có thể có nhiều phiên song song.
-- Tiến trình được khởi chạy trước thu hồi có thể tiếp tục thực thi.
-- Phiên ghép kênh hoặc tác vụ nền có thể có vòng đời khác phiên tương tác.
-- Một lần nâng quyền trước đó có thể tạo shell hoặc ngữ cảnh thực thi với quyền riêng.
+## 7. Revocation Scenario Matrix
 
-Bài kiểm thử phải xác định những đối tượng nào thuộc chính sách kết thúc. Ngắt kênh điều khiển không tự chứng minh mọi tiến trình của chủ thể đã dừng. Ngược lại, không được tự yêu cầu diệt mọi tiến trình nếu hợp đồng cho phép tác vụ đã nhận hoàn tất.
+A single test case often misses access paths or residual state types. The matrix below helps select tests matching the design.
 
-Dùng tiến trình lab không gây hại, có định danh và trạng thái quan sát rõ ràng để kiểm tra. Đối chiếu danh tính và tiến trình trên đích; không dựa riêng vào việc cửa sổ terminal biến mất.
+| Code | Scenario | Key Observation |
+|---|---|---|
+| REV-01 | Proactive grant revocation with no active session | New privileged access denied within deadline |
+| REV-02 | Grant revocation with an active session | Old session closes or downgrades permissions per contract |
+| REV-03 | Grant expires naturally | No silent renewal; privilege expires at defined milestone |
+| REV-04 | Revocation after credential checkout | Old credential no longer works at target when required by policy |
+| REV-05 | Revocation of token or token-bound permissions | Old token and refresh mechanism tested separately |
+| REV-06 | Same subject has multiple privilege sources | Effective privilege matches policy; no misconclusion from other grants |
+| REV-07 | Same grant has multiple sessions | All in-scope sessions handled, including idle sessions |
+| REV-08 | Enforcement point loses connectivity | Behavior during failure and after recovery matches contract |
+| REV-09 | Multiple nodes with separate caches | No node continues allowing past deadline |
+| REV-10 | Revocation concurrent with session creation or renewal | No out-of-policy new privileges issued at race boundary |
+| REV-11 | Repeated revocation requests | Does not resurrect permissions, expand scope, or corrupt state |
+| REV-12 | Workload holds open connection or accepted job | Execution limits and in-flight work handling met |
+| REV-13 | Re-granting permissions after revocation | Only valid new grant works; old credential not inadvertently restored |
+| REV-14 | Unauthorized user submits revocation request | Request rejected and active valid permissions unchanged |
+| REV-15 | Revoke sensitive privilege while keeping independent privilege | Targeted privilege invalidated; out-of-scope privilege preserved |
 
-### 10.2. Mật khẩu, SSH key và chứng thư
+Not every system has tokens, leases, or multiple nodes. Mark NOT_APPLICABLE with justification and scope evidence, rather than inventing fake scenarios to inflate test counts.
 
-Đổi mật khẩu thường ảnh hưởng lần xác thực bằng mật khẩu tiếp theo; không nên suy ra phiên đã xác thực sẽ tự bị ngắt. Tương tự, xóa khóa khỏi nơi cấp phát không chứng minh mọi máy đích đã loại bỏ khả năng chấp nhận khóa đó.
+## 8. Executing an End-to-End Test
 
-Với chứng thư có thời hạn, phải biết verifier kiểm tra thu hồi bằng cơ chế nào. Thời hạn ngắn giúp giới hạn thời gian sử dụng trong một số thiết kế, nhưng “sẽ hết hạn” không đồng nghĩa “đã bị thu hồi ngay”.
+The example below uses a JIT grant to read administrative info on a lab resource. The contract requires blocking new access and ending old privileged sessions within the deadline.
 
-Các phép thử cần tách:
+### Step 1 — Prove the Unprivileged State
 
-1. Không cấp thêm credential từ vault.
-2. Credential đã cấp không thể tạo kết nối mới tại đích theo chính sách.
-3. Phiên đã xác thực được xử lý đúng hợp đồng.
-4. Gia hạn, cấp lại và cache không làm credential cũ có hiệu lực trở lại.
+Use the test subject to send the privileged action. The outcome must be DENY due to missing appropriate permissions. Concurrently confirm the resource operates normally.
 
-Đối với lease, hiệu ứng revocation phụ thuộc backend và cách credential được quản lý. Kiểm chứng tại tài nguyên đích thay vì coi trạng thái lease là bằng chứng cuối cùng.
+Save the request ID, recognized identity, and authorization decision reason code. If the request fails due to networking, fix test conditions before continuing.
 
-### 10.3. Access token, refresh token và kết nối dài hạn
+### Step 2 — Issue the Grant and Prove It Takes Effect
 
-Một access token được kiểm tra ngoại tuyến có thể vẫn được chấp nhận tới khi hết hạn nếu hệ thống không có cơ chế thu hồi hoặc tái đánh giá quyền phù hợp. Thu hồi refresh token có thể ngăn xin token mới mà chưa ngăn mọi access token đã phát hành.
+Create the test grant with the agreed scope. Wait or check until the privileged action returns ALLOW for the right identity and right resource.
 
-Bài kiểm thử nên có các nhánh riêng:
+Open at least one session to be held open across the revocation point. If testing checked-out credentials, retrieve the credential via an authorized process and hold it only in memory or secure lab storage. Reports contain only reference IDs.
 
-- Dùng access token cũ để tạo request mới.
-- Dùng refresh token cũ để xin token mới.
-- Mở phiên hoặc kết nối mới.
-- Gửi thao tác trên kết nối đã mở như WebSocket hoặc luồng RPC.
-- Thử lại qua các điểm thực thi khác nhau thuộc phạm vi.
+### Step 3 — Start Probes
 
-Không mặc định rằng mọi request HTTP đều kiểm tra quyền mới nhất, hoặc rằng đóng kết nối là cách duy nhất để giảm quyền. Tiêu chí là hành động đặc quyền còn được cho phép hay không theo hợp đồng.
+Run the necessary probes concurrently:
 
-### 10.4. Tài khoản dịch vụ và automation
+1. Create new access through PAM as the test subject.
+2. Execute a new operation in the open session.
+3. Open a fresh connection using the old credential if applicable to the scenario.
+4. Check resource health via an independent control path.
 
-Workload có thể giữ secret trong bộ nhớ, kết nối cơ sở dữ liệu trong pool hoặc một công việc đã được cấp quyền từ trước. Chặn đọc secret mới không đủ nếu workload vẫn dùng credential cũ.
+Record timestamps and results for each probe. Keep load small enough that the test itself does not cause overload or trigger unintended account lockouts.
 
-Kiểm tra ít nhất:
+### Step 4 — Submit the Revocation Request
 
-- Công việc mới sau thu hồi.
-- Công việc đã xếp hàng nhưng chưa thực thi.
-- Công việc đang thực thi.
-- Kết nối đang mở và kết nối được tạo mới.
-- Cơ chế retry, refresh và fallback credential.
-- Hành vi sau khi workload hoặc worker khởi động lại.
+Record the contract start time and revocation request ID. Distinguish:
 
-Nếu mục tiêu là thu hồi một workload cụ thể, dùng định danh phù hợp trong môi trường test. Thu hồi một tài khoản dùng chung có thể ảnh hưởng nhiều workload; kết quả phải phản ánh phạm vi ảnh hưởng thực tế.
+- Request accepted.
+- System publishes grant as revoked.
+- Enforcement point begins denying.
+- Old session actually terminates or loses privilege.
 
-## 11. Kiểm thử tranh chấp, cache và sự cố
+If the revocation request was rejected, do not proceed to interpret a subsequent DENY as evidence of successful revocation.
 
-### 11.1. Thu hồi đồng thời với phát hành quyền
+### Step 5 — Monitor Until Deadline and End of Observation Window
 
-Một tình huống khó là request tạo phiên hoặc gia hạn lease đã bắt đầu trước thu hồi nhưng hoàn tất sau thu hồi.
+Do not stop at the first DENY. Continue probing in-scope paths and distributing requests across the enforcement points under test.
 
-Để kiểm thử:
+If any ALLOW occurs past the deadline, record the violation with its request ID and corresponding enforcement point. If a probe cannot run due to infrastructure failure, record an observation gap; do not turn timeouts into DENY.
 
-1. Xác định mốc quyết định mà thiết kế dùng để chấp nhận hoặc từ chối request.
-2. Tạo các request gần mốc thu hồi, có request ID riêng.
-3. Lưu thời điểm gửi, tiếp nhận, ra quyết định và phát hành nếu có thể.
-4. Kiểm tra những quyền được phát hành ở ranh giới đó có bị xử lý theo chính sách không.
-5. Kiểm tra kết quả cuối cùng tại tài nguyên đích.
+### Step 6 — Reconcile and Conclude
 
-Không kết luận chỉ từ thứ tự response đến bộ chạy test; response có thể đến khác thứ tự quyết định tại máy chủ. Nếu không đủ dữ liệu xác định thứ tự, báo giới hạn bằng chứng và bổ sung khả năng quan sát.
+Correlate controller, broker, and target resource logs by correlation ID. Check that unrelated permissions still work if the contract requires preserving them.
 
-### 11.2. Cache và nhiều điểm thực thi
+Draw conclusions per access path first, then overall. For example: broker PASSES while old credential logs in directly past the deadline is a FAIL for a revocation scope requiring blocking both paths.
 
-Gửi một request tới node A và thấy DENY có thể bỏ sót node B vẫn ALLOW. Đường kiểm thử nên bao phủ các điểm thực thi liên quan, kể cả tuyến dự phòng nếu nằm trong kiến trúc được kiểm tra.
+### Step 7 — Clean Up Lab Data
 
-Kiểm tra cache được làm mới khi có tín hiệu thu hồi, khi TTL hết hạn và khi node tái kết nối. Một node trở lại sau thời gian mất kết nối không được tự khôi phục quyền cũ trái hợp đồng.
+Close remaining test sessions and jobs, remove the test grant, handle credentials per defined mechanism, and verify the resource returns to the desired state.
 
-Không xóa cache thủ công trước mỗi phép đo thông thường: điều đó có thể che mất chính độ trễ cần đo. Nếu xóa cache để chẩn đoán, tách kết quả chẩn đoán khỏi phép thử chấp nhận.
+Cleanup may eventually invalidate permissions, but cleanup outcomes must never replace test outcomes at the original deadline.
 
-### 11.3. Mất kết nối và xử lý yêu cầu lặp
+## 9. Measuring Revocation Time Meaningfully
 
-Mô phỏng có kiểm soát các tình huống áp dụng được:
+Define the milestones:
 
-- Bộ điều khiển không gửi được thay đổi tới broker.
-- Broker không cập nhật được tài nguyên đích.
-- Một điểm thực thi mất kết nối với nguồn chính sách.
-- Hệ thống xử lý thay đổi xong nhưng response về người gọi bị mất.
-- Người vận hành gửi lại yêu cầu do timeout.
+- `t0`: start of revocation per contract.
+- `tAck`: timestamp when acknowledgment is received from controller.
+- `tLastAllow`: last observed ALLOW.
+- `tFirstDeny`: first observed substantiated denial.
+- `tSessionEnd`: timestamp confirming sessions requiring closure have terminated.
+- `tEnd`: end of observation window.
 
-Đối với từng tình huống, kiểm tra hành vi trong thời gian lỗi, cơ chế cảnh báo và trạng thái sau phục hồi. Yêu cầu lặp phải tạo hiệu ứng cuối cùng phù hợp; lỗi “đã thu hồi” cần được phân biệt với thất bại khiến grant vẫn còn hiệu lực.
+Reportable metrics include:
 
-Không áp đặt cùng một hành vi khi mất kết nối cho mọi hệ thống. Hợp đồng phải nêu hành vi được chấp nhận và giới hạn rủi ro. Nếu yêu cầu bảo mật buộc chặn quyền trong thời gian lỗi mà hệ thống vẫn cho phép ngoài giới hạn, đánh dấu FAIL.
+```text
+Observed denial latency           = tFirstDeny - t0
+Session termination latency       = tSessionEnd - t0
+Control response time             = tAck - t0
+```
 
-## 12. Mẫu logic tự động hóa phép thử
+These three metrics are not interchangeable. A fast control API response does not prove sessions close quickly.
 
-Mã giả dưới đây mô tả thuật toán, không phải API của một sản phẩm cụ thể. Các hàm tích hợp phải được triển khai theo hệ thống thực tế và chỉ dùng tài nguyên lab.
+### 9.1. Uncertainty from Probe Intervals
+
+If the last ALLOW was at 3.0s and the first DENY at 3.5s, you only know a state transition occurred within that observation interval, provided the same enforcement point was checked and no revert happened.
+
+Do not report that the system revokes "in exactly 3.5 seconds". Report observed latency, probe interval, and the uncertainty interval. When the deadline falls inside an unobserved interval, increase resolution or rerun; do not assume PASS.
+
+In multi-node systems, `tLastAllow` and `tFirstDeny` from two different nodes do not define a single shared transition timestamp. Track per node or access path while finding the latest ALLOW across the entire scope.
+
+### 9.2. Clocks and Missing Data
+
+Use the test runner's monotonic clock for local durations. Use properly synchronized timestamps to join logs across systems, and document clock skew that could affect conclusions.
+
+For expiration tests, check the exact time source actually used by policy. Never adjust clocks on shared systems just to create a scenario; use test-designed environments or time-mocking mechanisms.
+
+If the test runner is interrupted during a critical window, the outcome may be INCONCLUSIVE. Never treat an unsampled interval as an interval with "no unauthorized access".
+
+## 10. Specific Session and Credential Types to Test Separately
+
+### 10.1. SSH Sessions, Shells, and Processes
+
+Closing a session in the PAM UI may not handle all execution resources:
+
+- Connections from the broker to the target machine may still exist.
+- The subject may hold multiple parallel sessions.
+- Processes launched prior to revocation may keep executing.
+- Multiplexed sessions or background tasks may have a different lifecycle from interactive sessions.
+- A prior privilege escalation may have spawned a shell or execution context with its own permissions.
+
+Tests must identify which objects belong to the termination policy. Cutting the control channel does not prove every process of the subject stopped. Conversely, do not demand killing every process if the contract allows already-accepted tasks to finish.
+
+Use harmless lab processes with clear identifiers and observable states to test. Cross-check identities and processes on the target; do not rely solely on a terminal window disappearing.
+
+### 10.2. Passwords, SSH Keys, and Certificates
+
+Password changes typically affect subsequent password authentications; do not infer that already-authenticated sessions will drop automatically. Similarly, deleting a key from the issuer does not prove every target machine has stopped accepting that key.
+
+For time-bound certificates, know which revocation checking mechanism the verifier uses. Short lifetimes bound usage windows in some designs, but "will expire" does not mean "immediately revoked".
+
+Tests must separate:
+
+1. No further credentials issued from the vault.
+2. Issued credentials cannot create new connections at the target per policy.
+3. Authenticated sessions are handled per contract.
+4. Renewals, re-issuance, and caches do not bring old credentials back into effect.
+
+For leases, revocation effects depend on the backend and credential management method. Verify at the target resource rather than treating lease status as final proof.
+
+### 10.3. Access Tokens, Refresh Tokens, and Long-Lived Connections
+
+An access token validated offline may continue to be accepted until expiration if the system lacks a suitable revocation or permission re-evaluation mechanism. Revoking a refresh token may block requesting new tokens without blocking all already-issued access tokens.
+
+Tests should include separate branches:
+
+- Using an old access token to make new requests.
+- Using an old refresh token to request a new token.
+- Opening a new session or connection.
+- Sending operations over an already-open connection such as WebSocket or an RPC stream.
+- Retrying across different in-scope enforcement points.
+
+Do not assume every HTTP request checks fresh permissions, or that closing a connection is the only way to drop privileges. The criterion is whether privileged actions remain permitted per contract.
+
+### 10.4. Service Accounts and Automation
+
+Workloads can hold secrets in memory, database connections in a pool, or pre-authorized jobs. Blocking fresh secret reads is insufficient if the workload keeps using the old credential.
+
+Test at least:
+
+- New jobs after revocation.
+- Jobs queued but not yet executing.
+- Jobs currently executing.
+- Existing open connections and newly created connections.
+- Retry, refresh, and credential fallback mechanisms.
+- Behavior after workload or worker restart.
+
+If the goal is revoking a specific workload, use an appropriate identity in the test environment. Revoking a shared account can impact multiple workloads; results must reflect actual impact scope.
+
+## 11. Testing Contention, Caching, and Failures
+
+### 11.1. Revocation Concurrent with Privilege Issuance
+
+A difficult scenario is a session creation or lease renewal request that starts before revocation but completes after revocation.
+
+To test:
+
+1. Identify the decision point the design uses to accept or reject a request.
+2. Generate requests near the revocation point with distinct request IDs.
+3. Record timestamps of submission, receipt, decision, and issuance if possible.
+4. Check whether privileges issued at that boundary are handled per policy.
+5. Verify the final outcome at the target resource.
+
+Do not conclude solely from the order responses arrive at the test runner; responses may arrive in a different order than server-side decisions. If data is insufficient to establish ordering, report the evidence limitation and improve observability.
+
+### 11.2. Caching and Multiple Enforcement Points
+
+Sending one request to Node A and observing DENY can miss Node B still returning ALLOW. Test paths should cover relevant enforcement points, including failover paths if part of the architecture under test.
+
+Verify that caches refresh on revocation signals, upon TTL expiration, and when nodes reconnect. A node returning after an outage must not restore old privileges in violation of the contract.
+
+Do not manually clear caches before every routine measurement: doing so can hide the exact latency being measured. If clearing cache for diagnostics, separate diagnostic results from acceptance tests.
+
+### 11.3. Connectivity Loss and Repeated Requests
+
+Simulate applicable scenarios in a controlled manner:
+
+- Controller fails to push changes to the broker.
+- Broker fails to update the target resource.
+- An enforcement point loses connectivity to the policy source.
+- System processes the change, but the response to the caller is lost.
+- Operator resends the request due to a timeout.
+
+For each scenario, check behavior during the failure, alerting mechanisms, and post-recovery state. Repeated requests must yield appropriate final effects; "already revoked" errors must be distinguished from failures leaving the grant active.
+
+Do not impose identical disconnect behavior on all systems. The contract must state acceptable behavior and risk limits. If security requirements mandate blocking privileges during outages yet the system allows access beyond limits, mark FAIL.
+
+## 12. Test Automation Logic Pattern
+
+The pseudocode below describes the algorithm, not a specific product's API. Integration functions must be implemented for the real system using only lab resources.
 
 ```text
 verify_revocation(contract):
@@ -457,43 +457,43 @@ verify_revocation(contract):
     return classified_result_with_evidence_gaps()
 ```
 
-Bộ chạy thực tế cần có timeout cho từng thao tác, xử lý ngoại lệ và cleanup trong nhánh luôn được thực hiện. Timeout của toàn test không được ngắn đến mức cắt mất cửa sổ quan sát.
+An actual runner needs per-operation timeouts, exception handling, and cleanup in a `finally`-style branch. The overall test timeout must not be so short that it truncates the observation window.
 
-Một nhánh trả về UNKNOWN phải giữ nguyên sự không chắc chắn khi tổng hợp. Không chuyển tất cả exception thành DENY vì điều đó sẽ tạo PASS giả mỗi khi dịch vụ gặp lỗi.
+A branch returning UNKNOWN must preserve that uncertainty during aggregation. Never convert all exceptions into DENY, as doing so creates false PASSes whenever a service errors out.
 
-Khi đo thời gian, lưu sự kiện liên tục thay vì chỉ giữ trạng thái cuối. Nếu có ALLOW sau deadline rồi lại DENY, bản ghi cuối cùng DENY không xóa được vi phạm đã quan sát.
+When measuring time, persist continuous events rather than keeping only the final state. If an ALLOW occurs past the deadline followed by DENY, the final DENY record does not erase the observed violation.
 
-## 13. Quy tắc kết luận và mẫu bằng chứng
+## 13. Decision Rules and Evidence Templates
 
-### 13.1. Phân loại kết quả
+### 13.1. Result Classification
 
-| Kết quả | Điều kiện điển hình |
+| Result | Typical Conditions |
 |---|---|
-| PASS | Các điều kiện trước thử nghiệm hợp lệ; mọi đường bắt buộc đáp ứng chính sách và deadline; cửa sổ quan sát đủ; quyền độc lập cần giữ vẫn hoạt động |
-| FAIL | Có hành vi trái hợp đồng được quan sát, như ALLOW sau deadline, phiên cần đóng vẫn thực thi được hoặc credential cũ tiếp tục được chấp nhận |
-| INCONCLUSIVE | Không đủ bằng chứng để quyết định, như thiếu baseline, lỗi mạng kéo dài hoặc mất dữ liệu tại mốc thời gian quan trọng |
-| NOT_APPLICABLE | Tình huống không thuộc thiết kế hoặc phạm vi đã được xác minh, kèm lý do |
+| PASS | Preconditions valid; all mandatory paths meet policy and deadline; observation window sufficient; independent permissions needing preservation still work |
+| FAIL | Contract-violating behavior observed, such as ALLOW past deadline, session requiring closure still executing, or old credential still accepted |
+| INCONCLUSIVE | Insufficient evidence to decide, such as missing baseline, prolonged network failure, or data loss at critical timestamp |
+| NOT_APPLICABLE | Scenario outside verified design or scope, with justification |
 
-Một vi phạm được xác thực vẫn là FAIL dù các probe khác bị lỗi. Ngược lại, nếu chỉ có lỗi hạ tầng và không chứng minh được vi phạm hay tuân thủ, INCONCLUSIVE phản ánh đúng tình trạng.
+A confirmed violation remains FAIL even if other probes errored. Conversely, if only infrastructure errors occurred and neither violation nor compliance can be proven, INCONCLUSIVE accurately reflects the situation.
 
-### 13.2. Ví dụ kết quả có một đường còn hiệu lực
+### 13.2. Example Outcome with One Path Still Active
 
-Giả sử hợp đồng yêu cầu chặn cả broker và credential cũ tại đích trong 15 giây:
+Suppose the contract requires blocking both the broker and old credential at the target within 15 seconds:
 
 ```text
-T+00.000  Yêu cầu thu hồi được tiếp nhận
-T+00.180  Bộ điều khiển xác nhận xử lý
-T+02.000  Broker từ chối truy cập mới
-T+04.100  Phiên cũ chấm dứt
-T+16.000  Credential cũ vẫn mở được kết nối trực tiếp tới tài nguyên lab
-T+21.000  Credential cũ bị từ chối tại đích
+T+00.000  Revocation request accepted
+T+00.180  Controller confirms processing
+T+02.000  Broker denies new access
+T+04.100  Old session terminates
+T+16.000  Old credential still opens direct connection to lab resource
+T+21.000  Old credential rejected at target
 ```
 
-Kết luận: **FAIL** do có ALLOW ở giây 16 trên đường nằm trong phạm vi. Trạng thái cuối cùng đã thu hồi không làm phép thử đạt deadline ban đầu.
+Conclusion: **FAIL** due to ALLOW at second 16 on an in-scope path. Final revoked state does not make the test meet the original deadline.
 
-Báo cáo cũng nên ghi broker và phiên cũ đã đáp ứng tiêu chí riêng để giúp khoanh vùng phần cần sửa. Không rút gọn thành “PAM không hoạt động” vì kết luận đó thiếu định vị.
+The report should also note that the broker and old session met their individual criteria to help pinpoint what needs fixing. Do not reduce this to "PAM does not work", as that conclusion lacks localization.
 
-### 13.3. Bản ghi bằng chứng gọn
+### 13.3. Compact Evidence Record
 
 ```json
 {
@@ -532,75 +532,75 @@ Báo cáo cũng nên ghi broker và phiên cũ đã đáp ứng tiêu chí riên
 }
 ```
 
-Bản ghi trên chỉ minh họa cấu trúc báo cáo. Khi thực hiện, lưu thêm phạm vi cửa sổ quan sát, chất lượng dữ liệu thời gian, khoảng mất mẫu và kết quả đối chứng. Các số liệu phải xuất phát từ phép thử, không điền theo giá trị mong đợi.
+The record above only illustrates report structure. During execution, additionally store observation window scope, timestamp data quality, sampling gaps, and control check results. Metrics must come from actual tests, never filled in with expected values.
 
-Không đưa mật khẩu, private key, bearer token, cookie phiên hay nội dung nhạy cảm của tài nguyên vào log test. Dùng định danh credential hoặc tham chiếu bằng chứng đã được bảo vệ; bảo đảm người xem báo cáo không thể dùng chúng để truy cập hệ thống.
+Do not place passwords, private keys, bearer tokens, session cookies, or sensitive resource content into test logs. Use credential IDs or protected evidence references; ensure report readers cannot use them to access systems.
 
-## 14. Những lỗi làm kiểm thử thu hồi quyền mất giá trị
+## 14. Mistakes That Invalidate Revocation Testing
 
-### Chỉ kiểm tra trạng thái trên giao diện
+### Checking Only UI Status
 
-Giao diện hiển thị REVOKED nhưng điểm thực thi chưa cập nhật. Cần bổ sung probe tại đích và bằng chứng quyết định quyền.
+The UI displays REVOKED while the enforcement point has not updated. Add target probes and authorization decision evidence.
 
-### Chỉ thử đăng nhập mới
+### Testing Only New Logins
 
-Truy cập mới bị chặn trong khi phiên cũ vẫn thực hiện được hành động đặc quyền. Phải kiểm tra riêng phiên tồn tại trước thu hồi.
+New access is blocked while old sessions still execute privileged actions. Separately test sessions existing prior to revocation.
 
-### Chỉ thử đi qua PAM
+### Testing Only Through PAM
 
-Broker chặn nhưng đường trực tiếp bằng credential cũ vẫn hoạt động. Nếu đường này thuộc phạm vi rủi ro, phải đưa vào hợp đồng kiểm thử.
+The broker blocks, yet direct paths with old credentials still work. If that path is in risk scope, include it in the test contract.
 
-### Dùng tài khoản có quyền khác mà không biết
+### Using an Account with Unnoticed Extra Permissions
 
-Grant đã thu hồi đúng nhưng quyền kế thừa vẫn cho phép thao tác. Kiểm tra nguồn quyền hiệu lực để phân biệt lỗi test với lỗi sản phẩm. Nếu yêu cầu là loại bỏ toàn bộ quyền trong phạm vi, chính nguồn quyền khác cũng phải được xử lý theo yêu cầu đó.
+The grant was properly revoked, yet inherited permissions still allow the operation. Inspect effective privilege sources to separate test setup errors from product bugs. If the requirement is removing all in-scope privileges, that alternative source must also be handled per that requirement.
 
-### Xem timeout là bằng chứng bị từ chối
+### Treating Timeouts as Proof of Denial
 
-Tài nguyên có thể đang ngừng hoạt động. Kết quả cần được phân loại UNKNOWN và đối chiếu phép kiểm tra sức khỏe.
+The resource might simply be down. Classify the result as UNKNOWN and cross-check with the health probe.
 
-### Dừng sau lần DENY đầu tiên
+### Stopping After the First DENY
 
-Một node khác có thể vẫn ALLOW. Duy trì cửa sổ quan sát và kiểm tra các điểm thực thi liên quan.
+Another node may still return ALLOW. Maintain the observation window and test relevant enforcement points.
 
-### Luân chuyển credential trước khi bắt đầu đo
+### Rotating Credentials Before Starting Measurement
 
-Nếu mục tiêu là đo toàn bộ luồng thu hồi và xử lý credential, việc đổi credential thủ công trước mốc bắt đầu làm mất điều kiện kiểm thử. Các thao tác hỗ trợ chẩn đoán phải được ghi tách biệt.
+If the goal is measuring the full revocation and credential handling flow, manually changing the credential before the start milestone destroys test preconditions. Record diagnostic actions separately.
 
-### Đồng nhất thu hồi với hoàn tác
+### Equating Revocation with Rollback
 
-Revocation hạn chế khả năng thực thi tiếp theo. Nó không tự hoàn tác dữ liệu đã đọc, lệnh đã hoàn thành hay secret đã bị sao chép. Bài kiểm thử phải chỉ rõ tác động tồn dư và cơ chế xử lý bổ sung nếu có yêu cầu.
+Revocation restricts future execution capabilities. It does not automatically undo already-read data, completed commands, or copied secrets. Tests must clearly specify residual impact and additional remediation mechanisms if required.
 
-### Coi một lần PASS là bảo đảm cho mọi điều kiện
+### Treating One PASS as a Guarantee for All Conditions
 
-Kết quả chỉ áp dụng cho phiên bản, cấu hình, đường truy cập, loại credential và điều kiện đã kiểm tra. Thay đổi cache, cơ chế token, topology hoặc đường dự phòng có thể làm thay đổi hành vi cần kiểm thử lại.
+Results apply only to the tested version, configuration, access paths, credential types, and conditions. Changes to caches, token mechanisms, topology, or failover paths can alter behavior and require retesting.
 
-## 15. Bài tập thực hành
+## 15. Practical Exercise
 
-Thiết kế bộ test cho tình huống sau:
+Design a test suite for the following scenario:
 
-> Một kỹ sư được cấp quyền JIT trong 10 phút để đọc trạng thái dịch vụ trên hai máy chủ lab. Kỹ sư có một phiên PAM đang mở và đã nhận một credential tạm thời. Sau 3 phút, người vận hành chủ động thu hồi grant. Hợp đồng yêu cầu chặn truy cập mới, kết thúc phiên đặc quyền và vô hiệu hóa khả năng đăng nhập mới bằng credential cũ trong 20 giây. Quyền đọc dashboard từ một nhóm độc lập phải tiếp tục hoạt động.
+> An engineer is granted 10-minute JIT access to read service status on two lab servers. The engineer has an open PAM session and has received a temporary credential. After 3 minutes, an operator proactively revokes the grant. The contract requires blocking new access, ending privileged sessions, and invalidating new logins with the old credential within 20 seconds. Dashboard read access from an independent group must continue working.
 
-Hãy chuẩn bị:
+Prepare:
 
-1. Bộ định danh tài khoản, grant, phiên, credential và hai tài nguyên.
-2. Baseline trước và sau khi grant có hiệu lực.
-3. Phép thăm dò cho từng đường truy cập trên cả hai máy chủ.
-4. Phép đối chứng sức khỏe và phép kiểm tra quyền dashboard.
-5. Mốc bắt đầu đo, chu kỳ probe, cửa sổ quan sát và sai số dự kiến.
-6. Cách phân loại timeout hoặc thiếu log.
-7. Một tình huống node thực thi mất kết nối rồi phục hồi.
-8. Bản ghi bằng chứng đã loại secret và các bước cleanup.
+1. Identifier set for account, grant, session, credential, and both resources.
+2. Baselines before and after the grant takes effect.
+3. Probes for each access path on both servers.
+4. Health control checks and dashboard permission checks.
+5. Measurement start milestone, probe interval, observation window, and expected uncertainty.
+6. Classification rules for timeouts or missing logs.
+7. A scenario where an enforcement node loses connectivity and then recovers.
+8. A secret-sanitized evidence record and cleanup steps.
 
-Tự đánh giá ba kết quả giả định:
+Self-evaluate three hypothetical outcomes:
 
-- Máy chủ A từ chối sau 5 giây; máy chủ B còn cho phép ở giây 23.
-- Cả hai máy chủ không kết nối được từ giây 2 đến giây 40, không có log quyết định quyền.
-- Mọi đường đặc quyền bị chặn trong deadline, nhưng dashboard cũng bị mất quyền do bị xóa nhầm khỏi nhóm độc lập.
+- Server A denies after 5 seconds; Server B still allows at second 23.
+- Both servers are unreachable from second 2 to second 40, with no authorization decision logs.
+- All privileged paths are blocked within deadline, yet dashboard access is also lost due to accidental removal from the independent group.
 
-Gợi ý phân loại: trường hợp đầu FAIL vì vượt deadline ở một tài nguyên; trường hợp hai INCONCLUSIVE nếu không có bằng chứng khác xác định vi phạm hoặc tuân thủ; trường hợp ba FAIL theo yêu cầu bảo toàn quyền ngoài phạm vi. Mỗi kết luận cần chỉ ra tiêu chí bị vi phạm hoặc khoảng bằng chứng còn thiếu.
+Classification hint: the first case FAILS due to exceeding the deadline on one resource; the second case is INCONCLUSIVE if no other evidence proves compliance or violation; the third case FAILS on the requirement to preserve out-of-scope permissions. Each conclusion must cite the violated criterion or missing evidence gap.
 
-## 16. Điểm cần nhớ
+## 16. Key Takeaways
 
-Kiểm thử revocation bắt đầu từ một phạm vi quyền cụ thể và kết thúc bằng bằng chứng tại nơi quyền được sử dụng. Cần kiểm tra truy cập mới, trạng thái đã tồn tại và các đường thay thế phù hợp với thiết kế; đo độ trễ với mốc thời gian rõ ràng; giữ sự khác biệt giữa DENY và lỗi kỹ thuật.
+Revocation testing starts with a specific privilege scope and ends with evidence at the point where the privilege is exercised. Test new access, pre-existing state, and alternative paths matching the design; measure latency with explicit timestamps; maintain the distinction between DENY and technical errors.
 
-Một phép thử có giá trị phải chứng minh quyền từng có hiệu lực, sau đó mất hiệu lực đúng phạm vi và thời hạn, đồng thời quan sát đủ lâu để phát hiện việc quyền xuất hiện trở lại. Log điều khiển, log tài nguyên và probe hành vi bổ sung cho nhau để tạo bằng chứng có thể giải thích và tái hiện.
+A valid test must prove the permission was once active, then lost validity within the right scope and deadline, while observing long enough to detect permissions reappearing. Control logs, resource logs, and behavioral probes complement each other to produce explainable and reproducible evidence.

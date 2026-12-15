@@ -1,55 +1,55 @@
 # Web application entry point
 
-Web application entry point là điểm mà một yêu cầu, dữ liệu hoặc phiên làm việc có thể đi vào ứng dụng web và kích hoạt xử lý. Điểm vào thường là một URL kết hợp với HTTP method, nhưng cũng có thể là callback đăng nhập, webhook, kênh WebSocket, giao diện quản trị, API, điểm tải tệp hoặc một endpoint nội bộ được gọi bởi dịch vụ khác.
+A web application entry point is a point at which a request, data, or session can enter a web application and trigger processing. An entry point is typically a URL combined with an HTTP method, but it can also be a login callback, webhook, WebSocket channel, administrative interface, API, file upload point, or an internal endpoint called by another service.
 
-Trong quản lý attack surface, việc lập inventory các điểm vào giúp tổ chức biết ứng dụng nhận yêu cầu từ đâu, chức năng nào được phơi lộ, dữ liệu nào có thể đi vào, danh tính nào được chấp nhận và kiểm soát bảo mật được thực hiện ở lớp nào. Danh sách chỉ gồm domain hoặc trang chủ sẽ bỏ sót nhiều đường truy cập có ý nghĩa, chẳng hạn endpoint đổi mật khẩu, route quản trị, API phiên bản cũ, webhook và chức năng upload.
+In attack surface management, inventorying entry points helps an organization know where the application receives requests from, which functionality is exposed, what data can enter, which identities are accepted, and at which layer security controls are enforced. A list containing only domains or the home page misses many meaningful access paths, such as password change endpoints, administrative routes, legacy API versions, webhooks, and upload functionality.
 
-Một điểm vào cần được hiểu trong toàn bộ đường đi của request. Yêu cầu có thể đi qua DNS, CDN, WAF, load balancer, API gateway, reverse proxy, middleware, router, controller và các dịch vụ phía sau. Mỗi lớp có thể thay đổi host, path, header, danh tính hoặc cách định tuyến. Vì vậy, inventory phải liên kết điểm vào công khai với route thực tế và thành phần xử lý bên trong, đồng thời ghi nhận nguồn dữ liệu, owner và thời điểm xác minh.
+An entry point must be understood across the entire request path. A request can pass through DNS, CDN, WAF, load balancer, API gateway, reverse proxy, middleware, router, controller, and downstream services. Each layer can alter the host, path, headers, identity, or routing behavior. Therefore, the inventory must link public entry points to actual internal routes and handling components while recording the data source, owner, and verification timestamp.
 
-## 1. Web application entry point là gì?
+## 1. What is a web application entry point?
 
-Entry point là giao diện mà qua đó một tác nhân bên ngoài hoặc một thành phần khác có thể yêu cầu ứng dụng thực hiện hành động hoặc tiếp nhận dữ liệu. Trong web application, điểm vào thường được xác định bởi một tổ hợp thuộc tính:
+An entry point is an interface through which an external actor or another component can request the application to perform an action or ingest data. In a web application, an entry point is typically defined by a combination of attributes:
 
-- **Host hoặc domain:** tên miền, subdomain hoặc virtual host tiếp nhận request.
-- **Path hoặc route:** đường dẫn được router ánh xạ đến chức năng, ví dụ `/api/v1/orders/{orderId}`.
-- **HTTP method:** GET, POST, PUT, PATCH, DELETE hoặc method khác được hỗ trợ.
-- **Giao thức và kiểu nội dung:** HTTP/HTTPS, JSON, form data, multipart upload hoặc giao thức mở rộng.
-- **Cơ chế xác thực:** anonymous, session cookie, bearer token, mutual TLS hoặc danh tính workload.
-- **Quyền truy cập:** hành động và đối tượng mà caller được phép sử dụng.
-- **Ngữ cảnh xử lý:** controller, handler, service, queue hoặc tài nguyên dữ liệu được tác động.
+- **Host or domain:** the domain name, subdomain, or virtual host receiving the request.
+- **Path or route:** the path mapped by the router to functionality, for example `/api/v1/orders/{orderId}`.
+- **HTTP method:** GET, POST, PUT, PATCH, DELETE, or another supported method.
+- **Protocol and content type:** HTTP/HTTPS, JSON, form data, multipart upload, or extended protocols.
+- **Authentication mechanism:** anonymous, session cookie, bearer token, mutual TLS, or workload identity.
+- **Access permissions:** actions and objects that the caller is permitted to use.
+- **Processing context:** controller, handler, service, queue, or data resource affected.
 
-Ví dụ, `https://shop.example.test/orders/123` có thể hiển thị trang đơn hàng qua GET; `POST /api/v1/orders` tạo đơn hàng; `GET /api/v1/orders/{orderId}` đọc đơn hàng theo ID; và `POST /webhooks/payment` nhận sự kiện từ cổng thanh toán. Các request này có thể đi đến cùng một dịch vụ nhưng có caller, quyền, dữ liệu và rủi ro khác nhau.
+For example, `https://shop.example.test/orders/123` may display an order page via GET; `POST /api/v1/orders` creates an order; `GET /api/v1/orders/{orderId}` reads an order by ID; and `POST /webhooks/payment` receives events from a payment gateway. These requests may go to the same service yet have different callers, permissions, data, and risks.
 
-Không nên đồng nhất một trang web với một entry point. Một trang có thể gọi nhiều API; một route có thể hỗ trợ nhiều method; một API gateway có thể định tuyến nhiều host hoặc path đến backend khác nhau. Ngược lại, nhiều URL có thể chỉ là alias hoặc route rewrite đến cùng một handler. Inventory cần ghi nhận ở mức đủ chi tiết để đánh giá từng hành vi và quyền truy cập.
+A web page should not be equated with a single entry point. One page can call multiple APIs; one route can support multiple methods; one API gateway can route multiple hosts or paths to different backends. Conversely, multiple URLs can simply be aliases or route rewrites pointing to the same handler. The inventory needs to record detail at a granular enough level to evaluate each behavior and access permission.
 
-## 2. Các nhóm điểm vào thường gặp
+## 2. Common entry point categories
 
-Một web application có nhiều loại giao diện. Khi lập inventory, nên phân nhóm để không bỏ sót chức năng ít được nhìn thấy trong luồng sử dụng thông thường.
+A web application has many types of interfaces. When building an inventory, categorize them so that functionality rarely seen in normal user flows is not overlooked.
 
-| Nhóm | Ví dụ | Câu hỏi bảo mật chính |
+| Category | Examples | Key security questions |
 |---|---|---|
-| Trang web và route giao diện | Trang chủ, tìm kiếm, hồ sơ, giỏ hàng, trang thanh toán | Có dữ liệu đầu vào nào và nội dung nào được hiển thị theo người dùng? |
-| Form và hành động người dùng | Đăng ký, đăng nhập, đổi email, cập nhật hồ sơ | Xác thực, CSRF, kiểm tra dữ liệu và xác minh quyền được thực hiện ở đâu? |
-| API REST/HTTP | `/api/v1/orders`, `/api/users/{id}` | Caller nào được gọi, method nào được hỗ trợ và quyền được kiểm tra theo đối tượng ra sao? |
-| GraphQL | `/graphql` với query, mutation và subscription | Operation nào được phép, giới hạn độ sâu/chi phí và quyền ở resolver như thế nào? |
-| Webhook | Sự kiện thanh toán, giao hàng, CRM hoặc CI/CD | Chữ ký, timestamp, chống phát lại và xác minh nguồn được thực hiện thế nào? |
-| Callback xác thực | OAuth/OIDC redirect URI, SAML ACS endpoint | `state`, nonce, chữ ký và liên kết phiên có được xác minh không? |
-| Tải lên và tải xuống tệp | Avatar, tài liệu, báo cáo, export | Loại tệp, kích thước, lưu trữ, quyền truy cập và xử lý nội dung được kiểm soát ra sao? |
-| Kết nối thời gian thực | WebSocket, Server-Sent Events | Danh tính và quyền có được kiểm tra khi mở kênh và trong từng message không? |
-| Giao diện quản trị | Admin console, support portal, internal dashboard | Ai được truy cập, có yêu cầu truy cập đặc quyền và ghi nhận thao tác không? |
-| Endpoint vận hành | Health, readiness, metrics, debug, diagnostics | Có lộ thông tin nội bộ hoặc cho phép hành động quản trị không? |
-| Tích hợp máy-máy | Service callback, API đối tác, gRPC hoặc gRPC-Web | Danh tính workload, quyền và giới hạn caller được quản lý thế nào? |
-| Tài nguyên tĩnh | JavaScript bundle, source map, file cấu hình công khai | Có vô tình chứa secret, endpoint nội bộ hoặc metadata nhạy cảm không? |
+| Web pages and UI routes | Home page, search, profile, cart, checkout page | What input data exists and what content is rendered per user? |
+| Forms and user actions | Registration, login, email change, profile update | Where are authentication, CSRF, input validation, and authorization checks performed? |
+| REST/HTTP APIs | `/api/v1/orders`, `/api/users/{id}` | Which callers are allowed, which methods are supported, and how are object-level permissions checked? |
+| GraphQL | `/graphql` with query, mutation, and subscription | Which operations are permitted, what depth/cost limits apply, and how is authorization handled in resolvers? |
+| Webhooks | Payment, shipping, CRM, or CI/CD events | How are signatures, timestamps, replay protection, and source verification implemented? |
+| Authentication callbacks | OAuth/OIDC redirect URI, SAML ACS endpoint | Are `state`, nonce, signatures, and session binding verified? |
+| File upload and download | Avatars, documents, reports, exports | How are file type, size, storage, access permissions, and content processing controlled? |
+| Real-time connections | WebSocket, Server-Sent Events | Are identity and permissions checked at channel open and on every message? |
+| Administrative interfaces | Admin console, support portal, internal dashboard | Who has access, is privileged access required, and are operations logged? |
+| Operational endpoints | Health, readiness, metrics, debug, diagnostics | Does it leak internal information or allow administrative actions? |
+| Machine-to-machine integrations | Service callbacks, partner APIs, gRPC or gRPC-Web | How are workload identities, permissions, and caller limits managed? |
+| Static assets | JavaScript bundles, source maps, public config files | Do they inadvertently contain secrets, internal endpoints, or sensitive metadata? |
 
-Các tài nguyên tĩnh thường không phải route xử lý nghiệp vụ, nhưng vẫn là phần bề mặt web cần rà soát. Chúng có thể tiết lộ cấu trúc ứng dụng, API path, tên môi trường hoặc thông tin build. Không đưa secret vào client-side bundle vì mọi nội dung được gửi xuống trình duyệt đều có thể được người dùng xem.
+Static assets are generally not business-logic routes, yet they remain part of the web surface that requires review. They can reveal application structure, API paths, environment names, or build information. Do not place secrets in client-side bundles because anything sent to the browser can be viewed by users.
 
-## 3. Nhìn entry point theo đường đi của request
+## 3. Viewing entry points along the request path
 
-Một request có thể đi qua nhiều thành phần trước khi đến handler. Sơ đồ dưới đây minh họa một đường đi phổ biến:
+A request can pass through many components before reaching a handler. The diagram below illustrates a common path:
 
 ```mermaid
 flowchart LR
-    C[Browser hoặc API client] --> D[DNS]
+    C[Browser or API client] --> D[DNS]
     D --> E[CDN / WAF]
     E --> L[Load Balancer]
     L --> G[API Gateway / Reverse Proxy]
@@ -60,39 +60,39 @@ flowchart LR
     S --> Q[Queue / External Service]
 ```
 
-Mỗi lớp có trách nhiệm khác nhau:
+Each layer has different responsibilities:
 
-- DNS và CDN xác định nơi request được gửi đến, có thể kết thúc TLS hoặc cache nội dung.
-- WAF và gateway có thể lọc request, áp dụng giới hạn tốc độ, xác thực hoặc định tuyến.
-- Load balancer và reverse proxy chuyển tiếp request, có thể rewrite host/path hoặc thêm header.
-- Middleware xử lý session, xác thực, kiểm tra CSRF, validation và logging trước khi gọi handler.
-- Router/controller ánh xạ method và path đến chức năng cụ thể.
-- Service layer thực hiện quy tắc nghiệp vụ và truy cập database, queue hoặc dịch vụ bên ngoài.
+- DNS and CDN determine where requests are routed, and may terminate TLS or cache content.
+- WAF and gateway can filter requests, enforce rate limits, authenticate, or route traffic.
+- Load balancers and reverse proxies forward requests and may rewrite hosts/paths or add headers.
+- Middleware handles sessions, authentication, CSRF checks, validation, and logging before invoking the handler.
+- Router/controller maps the method and path to specific functionality.
+- Service layer executes business rules and accesses databases, queues, or external services.
 
-Không mặc định rằng một kiểm soát ở edge bảo vệ mọi đường đến backend. Nếu backend có thể được truy cập trực tiếp qua địa chỉ hoặc route khác, request có thể bỏ qua WAF hoặc gateway. Ngược lại, một route được khai báo trong ứng dụng có thể không thể tiếp cận từ Internet do gateway hoặc firewall giới hạn. Cần xác định cả đường đi dự kiến và đường đi thực tế.
+Do not assume that an edge control protects every path to the backend. If the backend can be accessed directly via another address or route, requests can bypass the WAF or gateway. Conversely, a route declared in the application may not be reachable from the Internet due to gateway or firewall restrictions. Both the intended path and the actual path must be identified.
 
-## 4. Thiết kế inventory cho web entry point
+## 4. Designing an inventory for web entry points
 
-Một bản ghi entry point nên đủ chi tiết để nhóm bảo mật trả lời ai có thể gọi, chức năng làm gì, dữ liệu nào bị tác động và kiểm soát nằm ở đâu. Nên dùng route template thay vì lưu một URL có giá trị động như `/orders/12345`.
+An entry point record should be detailed enough for security teams to answer who can call it, what the functionality does, what data is affected, and where controls reside. Use route templates instead of storing a URL with dynamic values such as `/orders/12345`.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Định danh | Entry point ID, application ID, service ID | Liên kết với tài sản ứng dụng |
-| Địa chỉ | Host/domain, base path, route template, API version | Xác định điểm vào |
-| Request | HTTP method, content type, protocol, headers liên quan | Xác định hình thức gọi |
-| Chức năng | Business purpose, handler/controller, operation name | Hiểu hành động được thực hiện |
-| Caller | Public user, authenticated user, partner, service identity | Xác định ai hoặc hệ thống nào gọi được |
-| Xác thực | Anonymous, session, OAuth/OIDC, API key, mTLS | Xác định danh tính được xác minh thế nào |
-| Phân quyền | Role, scope, tenant, object-level policy | Xác định quyền được kiểm tra ở đâu |
-| Dữ liệu | Input fields, output category, data classification | Đánh giá dữ liệu đi vào và đi ra |
-| Exposure | Internet, partner, internal, admin-only, restricted | Hiểu phạm vi tiếp cận |
-| Kiểm soát | CSRF, validation, rate limit, WAF, logging | Ghi nhận biện pháp bảo vệ |
-| Phụ thuộc | Backend service, database, queue, third party | Theo dõi đường đi và tác động |
-| Trách nhiệm | Business owner, technical owner, operations contact | Giao rà soát và xử lý |
-| Trạng thái | Active, deprecated, retired, exception | Quản lý vòng đời |
-| Bằng chứng | Source, observed_at, review date, change reference | Truy vết và đánh giá độ mới |
+| Identifier | Entry point ID, application ID, service ID | Link to application assets |
+| Address | Host/domain, base path, route template, API version | Identify the entry point |
+| Request | HTTP method, content type, protocol, relevant headers | Define invocation shape |
+| Functionality | Business purpose, handler/controller, operation name | Understand the action performed |
+| Caller | Public user, authenticated user, partner, service identity | Identify which actors or systems can call it |
+| Authentication | Anonymous, session, OAuth/OIDC, API key, mTLS | Define how identity is verified |
+| Authorization | Role, scope, tenant, object-level policy | Identify where permissions are checked |
+| Data | Input fields, output category, data classification | Assess inbound and outbound data |
+| Exposure | Internet, partner, internal, admin-only, restricted | Understand reachability scope |
+| Controls | CSRF, validation, rate limit, WAF, logging | Record protective measures |
+| Dependencies | Backend service, database, queue, third party | Track data paths and impact |
+| Ownership | Business owner, technical owner, operations contact | Assign review and remediation |
+| Status | Active, deprecated, retired, exception | Manage lifecycle |
+| Evidence | Source, observed_at, review date, change reference | Traceability and freshness assessment |
 
-Ví dụ bản ghi cho một API tạo đơn hàng:
+Example record for an order-creation API:
 
 ```yaml
 entry_point_id: orders-api-create-v1
@@ -126,156 +126,156 @@ owner: commerce-platform
 lifecycle_status: active
 ```
 
-Các giá trị trong ví dụ chỉ minh họa. Schema thực tế cần chuẩn hóa tên trường, enum, ID và cách tham chiếu đến service catalog. Không lưu token, cookie, mật khẩu hoặc dữ liệu khách hàng thật trong inventory.
+The values in the example are illustrative only. An actual schema must standardize field names, enums, IDs, and references to the service catalog. Do not store real tokens, cookies, passwords, or customer data in the inventory.
 
-## 5. Thu thập điểm vào từ nhiều nguồn
+## 5. Collecting entry points from multiple sources
 
-Không có một nguồn đơn lẻ luôn chứa đầy đủ web entry point. Hãy kết hợp mã nguồn, cấu hình triển khai, tài liệu API, gateway và dữ liệu runtime.
+No single source always contains every web entry point. Combine source code, deployment configurations, API documentation, gateways, and runtime data.
 
-| Nguồn | Có thể phát hiện | Giới hạn cần lưu ý |
+| Source | Can discover | Limitations to note |
 |---|---|---|
-| Router và controller trong mã nguồn | Route, method, handler, middleware, tham số | Có thể chứa route không được deploy hoặc thiếu cấu hình runtime |
-| OpenAPI/Swagger | API path, method, schema, security scheme | Tài liệu có thể cũ hoặc không liệt kê endpoint nội bộ |
-| GraphQL schema | Query, mutation, subscription, type và resolver | Một URL có thể chứa nhiều operation khác nhau |
-| API gateway/ingress/reverse proxy | Public host, route, rewrite, auth policy, backend mapping | Có thể bỏ sót route được truy cập trực tiếp vào backend |
-| CDN/WAF và access log | Request thực tế, host, path, method, status, source | Chỉ thấy lưu lượng đi qua điểm thu thập và trong thời gian lưu log |
-| Frontend bundle và browser network | API được gọi từ trình duyệt, route và callback | Không thấy mọi API chỉ dành cho máy-máy hoặc quản trị |
-| Identity provider | Login, redirect URI, logout, SSO và callback | Cần liên kết với ứng dụng và route thực tế |
-| IaC và deployment manifest | Domain, listener, ingress, environment và policy | Cấu hình mong muốn có thể khác trạng thái đang chạy |
-| Service catalog/CMDB | Owner, mục đích, phân loại và phụ thuộc | Thường không có đầy đủ route và method |
-| Webhook/partner registry | Callback, đối tác, sự kiện và secret reference | Có thể tồn tại tích hợp ngoài luồng quản lý ứng dụng |
+| Routers and controllers in source code | Routes, methods, handlers, middleware, parameters | May contain undeployed routes or lack runtime configuration |
+| OpenAPI/Swagger | API paths, methods, schemas, security schemes | Documentation may be outdated or omit internal endpoints |
+| GraphQL schema | Queries, mutations, subscriptions, types, and resolvers | A single URL can serve many different operations |
+| API gateway/ingress/reverse proxy | Public hosts, routes, rewrites, auth policies, backend mappings | May miss routes accessed directly on the backend |
+| CDN/WAF and access logs | Actual requests, hosts, paths, methods, statuses, sources | Only sees traffic passing through the collection point within log retention |
+| Frontend bundles and browser network | APIs called from the browser, routes, and callbacks | Does not show all machine-to-machine or administrative APIs |
+| Identity provider | Login, redirect URIs, logout, SSO, and callbacks | Must be correlated with actual applications and routes |
+| IaC and deployment manifests | Domains, listeners, ingress, environments, and policies | Desired configuration may differ from running state |
+| Service catalog/CMDB | Owners, purpose, classification, and dependencies | Often lacks full route and method detail |
+| Webhook/partner registry | Callbacks, partners, events, and secret references | Integrations may exist outside the application management flow |
 
-### Kết hợp static discovery và runtime evidence
+### Combining static discovery and runtime evidence
 
-Phân tích tĩnh giúp tìm route được khai báo trong router, controller, annotation, framework config và OpenAPI. Runtime evidence cho biết route nào thực sự được triển khai và có request đi qua. Cả hai đều có thể thiếu thông tin nếu đứng riêng.
+Static analysis helps find routes declared in routers, controllers, annotations, framework configs, and OpenAPI. Runtime evidence indicates which routes are actually deployed and receiving requests. Either source can be incomplete on its own.
 
-Một route trong mã nguồn có thể không được deploy ở môi trường production; một endpoint cũ có thể vẫn tồn tại trong gateway sau khi code đã bị xóa; một route nội bộ có thể chỉ được gọi từ job định kỳ và không xuất hiện trong browser traffic. Đối chiếu các nguồn giúp phát hiện route mồ côi, endpoint chưa tài liệu hóa và khác biệt giữa cấu hình với runtime.
+A route in source code may not be deployed in production; an old endpoint may still exist in the gateway after its code was deleted; an internal route may only be called by scheduled jobs and never appear in browser traffic. Reconciling sources helps detect orphaned routes, undocumented endpoints, and drift between configuration and runtime.
 
-Không nên coi access log là danh sách đầy đủ. Endpoint ít được sử dụng, chỉ hoạt động trong quy trình khôi phục hoặc chỉ được gọi bởi một đối tác có thể không xuất hiện trong khoảng thời gian quan sát ngắn. Hãy ghi thời gian và phạm vi dữ liệu log khi đánh giá độ bao phủ.
+Access logs should not be treated as a complete list. Rarely used endpoints, endpoints only active during recovery workflows, or endpoints called by a single partner may not appear during a short observation window. Record the time window and scope of log data when assessing coverage.
 
-## 6. Chuẩn hóa route, method và phiên bản API
+## 6. Normalizing routes, methods, and API versions
 
-Để inventory có thể so sánh, cần chuẩn hóa cách biểu diễn route. Ví dụ `/api/v1/orders/1001` và `/api/v1/orders/1002` thường là cùng route template `/api/v1/orders/{orderId}`. Không lưu từng ID thực tế thành một entry point riêng.
+To keep the inventory comparable, normalize how routes are represented. For example, `/api/v1/orders/1001` and `/api/v1/orders/1002` are typically the same route template `/api/v1/orders/{orderId}`. Do not store every concrete ID as a separate entry point.
 
-Các quy tắc chuẩn hóa nên thống nhất:
+Normalization rules should be consistent:
 
-- Ghi hostname hoặc virtual host cùng route; cùng path trên hai domain khác nhau có thể có exposure và owner khác nhau.
-- Lưu HTTP method riêng; GET và DELETE trên cùng path là hai hành vi khác nhau.
-- Dùng tham số mẫu cho path động, ví dụ `{userId}`, `{orderId}` hoặc `{fileId}`.
-- Phân biệt query parameter với path parameter và ghi các trường quan trọng theo schema.
-- Ghi API version và trạng thái hỗ trợ; route v1 có thể còn tồn tại khi v2 đã phát hành.
-- Chuẩn hóa trailing slash, chữ hoa/chữ thường và URL encoding theo cách router thực sự xử lý.
-- Ghi route rewrite ở gateway và route nội bộ mà backend nhận được.
-- Với route đa chức năng, ghi operation hoặc handler riêng nếu quyền và dữ liệu khác nhau.
+- Record the hostname or virtual host alongside the route; the same path on two different domains may have different exposure and ownership.
+- Store HTTP methods separately; GET and DELETE on the same path are two distinct behaviors.
+- Use template parameters for dynamic paths, such as `{userId}`, `{orderId}`, or `{fileId}`.
+- Distinguish query parameters from path parameters and record important fields according to the schema.
+- Record the API version and support status; a v1 route may still exist after v2 is released.
+- Normalize trailing slashes, case sensitivity, and URL encoding according to how the router actually processes them.
+- Record route rewrites at the gateway and the internal route received by the backend.
+- For multi-purpose routes, record separate operations or handlers if permissions and data differ.
 
-Một endpoint có thể hỗ trợ nhiều content type. Ví dụ, `POST /files` có thể nhận `multipart/form-data`, trong khi `POST /api/v1/orders` nhận JSON. Content type ảnh hưởng cách parser xử lý dữ liệu và các kiểm soát đầu vào cần thiết.
+An endpoint can support multiple content types. For example, `POST /files` may accept `multipart/form-data`, while `POST /api/v1/orders` accepts JSON. Content type affects how parsers handle data and which input controls are required.
 
-## 7. Phân loại exposure và caller
+## 7. Classifying exposure and callers
 
-Không nên phân loại một entry point chỉ bằng việc nó có public hostname hay không. Cần xác định ai có thể gửi request và từ vùng nào.
+An entry point should not be classified solely by whether it has a public hostname. Identify who can send requests and from which zones.
 
-| Mức tiếp cận | Ví dụ | Điều cần xác minh |
+| Exposure level | Examples | What to verify |
 |---|---|---|
-| Internet-facing | Website, public API, OAuth callback | Có xác thực khi cần, phân quyền, rate limit và bảo vệ dữ liệu phù hợp không? |
-| Partner-facing | Webhook hoặc API dành cho đối tác | Caller có được xác minh bằng credential/chữ ký và giới hạn theo đối tác không? |
-| Internal | API chỉ dành cho mạng hoặc workload nội bộ | Backend có bị truy cập trực tiếp ngoài gateway không? Có kiểm tra danh tính workload không? |
-| Administrative | Admin console, support tools, diagnostics | Có kiểm soát truy cập đặc quyền, MFA, audit và phân tách nhiệm vụ không? |
-| Restricted | Endpoint chỉ dùng trong quy trình hoặc môi trường cụ thể | Có thể bị gọi qua đường khác hoặc từ môi trường không mong muốn không? |
+| Internet-facing | Website, public API, OAuth callback | Are authentication when required, authorization, rate limiting, and appropriate data protection in place? |
+| Partner-facing | Partner webhooks or APIs | Are callers verified with credentials/signatures and scoped per partner? |
+| Internal | APIs intended only for internal networks or workloads | Can the backend be accessed directly outside the gateway? Are workload identities verified? |
+| Administrative | Admin console, support tools, diagnostics | Are privileged access controls, MFA, auditing, and separation of duties enforced? |
+| Restricted | Endpoints used only in specific workflows or environments | Can they be invoked via another path or from unintended environments? |
 
-Phân biệt caller con người với caller máy-máy. Một API nội bộ vẫn cần xác thực workload và phân quyền; vị trí mạng không chứng minh danh tính. Với đối tác, cần biết credential thuộc tổ chức nào, quyền có thể thực hiện, thời hạn và cách thu hồi.
+Distinguish human callers from machine-to-machine callers. An internal API still requires workload authentication and authorization; network location does not prove identity. For partners, know which organization owns the credentials, what permissions they grant, their expiration, and how they are revoked.
 
-## 8. Xác thực, phiên và luồng tài khoản
+## 8. Authentication, sessions, and account flows
 
-Các điểm vào liên quan đến danh tính thường có tác động cao vì chúng tạo, duy trì hoặc thay đổi quyền truy cập. Inventory nên ghi nhận toàn bộ luồng thay vì chỉ route đăng nhập.
+Identity-related entry points typically have high impact because they create, maintain, or modify access privileges. The inventory should capture the entire flow rather than only the login route.
 
-Những route và hành động cần xem xét:
+Routes and actions to review include:
 
-- Đăng ký, đăng nhập, logout và xác minh email.
-- Khôi phục mật khẩu, đặt lại mật khẩu và đổi thông tin xác thực.
-- Thiết lập, thay đổi và khôi phục MFA.
-- OAuth/OIDC authorization, token, callback và revoke.
-- SAML assertion consumer service (ACS) và Single Logout.
-- Liên kết tài khoản, mời người dùng, thay đổi role và chuyển quyền sở hữu.
-- Tạo API key, personal access token hoặc credential cho tích hợp.
-- Đăng nhập quản trị, hỗ trợ khách hàng và tài khoản khẩn cấp.
+- Registration, login, logout, and email verification.
+- Account recovery, password reset, and credential changes.
+- MFA setup, modification, and recovery.
+- OAuth/OIDC authorization, token, callback, and revocation.
+- SAML assertion consumer service (ACS) and Single Logout.
+- Account linking, user invitations, role changes, and ownership transfers.
+- Creation of API keys, personal access tokens, or integration credentials.
+- Administrative login, customer support access, and break-glass accounts.
 
-Với mỗi luồng, ghi trạng thái xác thực trước và sau request, session hoặc token được tạo ở đâu, quyền nào thay đổi và sự kiện nào được ghi lại. Đặc biệt, endpoint khôi phục tài khoản có thể là con đường vượt qua kiểm soát đăng nhập thông thường nếu quy trình xác minh danh tính yếu.
+For each flow, record the authentication state before and after the request, where the session or token is created, which permissions change, and which events are logged. In particular, account recovery endpoints can become a path to bypass standard login controls if identity verification procedures are weak.
 
-Nếu ứng dụng dùng cookie để duy trì session, đánh giá thuộc tính `Secure`, `HttpOnly`, `SameSite`, thời hạn và cơ chế xoay vòng session. Với thao tác thay đổi trạng thái được trình duyệt gửi bằng cookie, xem xét CSRF protection. Với OAuth/OIDC, xác minh redirect URI, `state`, nonce và cách liên kết callback với phiên khởi tạo. CORS không thay thế xác thực hoặc phân quyền.
+If the application uses cookies to maintain sessions, evaluate `Secure`, `HttpOnly`, and `SameSite` attributes, lifetime, and session rotation mechanisms. For state-changing operations sent by browsers using cookies, evaluate CSRF protection. For OAuth/OIDC, verify redirect URIs, `state`, nonce, and how callbacks are bound to the initiating session. CORS does not replace authentication or authorization.
 
-## 9. Dữ liệu đầu vào và hành vi xử lý
+## 9. Input data and processing behavior
 
-Một entry point có thể nhận dữ liệu qua nhiều vị trí. Inventory nên mô tả nhóm đầu vào để nhóm bảo mật biết dữ liệu nào cần validation, giới hạn và kiểm soát theo ngữ cảnh.
+An entry point can receive data through multiple locations. The inventory should describe input categories so security teams know which data requires validation, limits, and context-specific controls.
 
-| Vị trí dữ liệu | Ví dụ | Kiểm soát cần xem xét |
+| Data location | Examples | Controls to review |
 |---|---|---|
-| Path parameter | `/users/{userId}` | Kiểm tra định dạng và quyền trên đúng đối tượng |
-| Query parameter | `?sort=createdAt&limit=20` | Allowlist giá trị, giới hạn số lượng và xử lý encoding |
-| Request body | JSON, XML, form-urlencoded | Schema validation, giới hạn kích thước và kiểm tra nghiệp vụ |
-| Header | Authorization, Content-Type, custom header | Xác minh token, parser, trust proxy và header do client kiểm soát |
-| Cookie | Session ID, preference | Cookie flags, session lifecycle và CSRF |
-| File upload | Ảnh, PDF, CSV, archive | Giới hạn kích thước, loại nội dung, tên file, storage và malware scanning |
-| Webhook payload | Sự kiện từ đối tác | Chữ ký, timestamp, chống replay, schema và idempotency |
-| Realtime message | WebSocket JSON event | Xác thực channel, phân quyền từng message, giới hạn kích thước và tốc độ |
+| Path parameter | `/users/{userId}` | Format validation and authorization on the exact object |
+| Query parameter | `?sort=createdAt&limit=20` | Value allowlists, count limits, and encoding handling |
+| Request body | JSON, XML, form-urlencoded | Schema validation, size limits, and business-logic checks |
+| Header | Authorization, Content-Type, custom headers | Token verification, parsers, trusted proxies, and client-controlled headers |
+| Cookie | Session ID, preferences | Cookie flags, session lifecycle, and CSRF |
+| File upload | Images, PDF, CSV, archives | Size limits, content type, filename handling, storage, and malware scanning |
+| Webhook payload | Partner events | Signatures, timestamps, replay protection, schema, and idempotency |
+| Realtime message | WebSocket JSON events | Channel authentication, per-message authorization, size and rate limits |
 
-Không chỉ ghi dữ liệu đầu vào. Cần biết handler có thể trả về dữ liệu gì, ghi vào đâu, kích hoạt hành động nào và gọi dịch vụ bên ngoài nào. Ví dụ, endpoint upload có thể lưu object vào storage rồi đưa message vào queue để xử lý; đường đi này tạo thêm điểm tin cậy và phụ thuộc.
+Do not record input data alone. Know what data the handler can return, where it writes, which actions it triggers, and which external services it calls. For example, an upload endpoint may store an object in storage and enqueue a processing message; this path introduces additional trust boundaries and dependencies.
 
-### Upload và download
+### Upload and download
 
-Đối với upload, ghi route, method, content type, giới hạn kích thước, loại tệp được chấp nhận, cách đặt tên, vị trí lưu, quyền truy cập và bước xử lý sau upload. Không dựa riêng vào phần mở rộng tên tệp hoặc MIME type do client gửi. File cần được xử lý trong vùng phù hợp và không tự động thực thi.
+For uploads, record the route, method, content type, size limits, accepted file types, naming scheme, storage location, access permissions, and post-upload processing steps. Do not rely solely on filename extensions or client-supplied MIME types. Files must be processed in an appropriate isolated area and must not be executed automatically.
 
-Đối với download, xác định người dùng có thể tải tệp nào, quyền được kiểm tra theo owner/tenant ra sao, URL có thể chia sẻ công khai hay có thời hạn và liệu response có chứa dữ liệu nhạy cảm. Endpoint export có thể tạo file lớn hoặc chứa nhiều bản ghi hơn một request xem thông thường.
+For downloads, determine which files a user can retrieve, how permissions are checked by owner/tenant, whether URLs are publicly shareable or time-limited, and whether responses contain sensitive data. Export endpoints can generate large files or contain more records than a typical view request.
 
-## 10. API, GraphQL và giao diện thời gian thực
+## 10. APIs, GraphQL, and real-time interfaces
 
-API có thể không có trang giao diện tương ứng nhưng vẫn là điểm vào quan trọng. Cần inventory route, method, operation, schema, auth requirement, rate limit và dependency.
+APIs may lack a corresponding UI page yet remain critical entry points. Inventory routes, methods, operations, schemas, auth requirements, rate limits, and dependencies.
 
-Với REST API, ghi path template, method, version, request/response schema và kiểm soát theo tài nguyên. Kiểm tra các route quản trị hoặc phiên bản cũ còn được deploy. Không giả định rằng xác thực ở gateway đảm bảo handler luôn kiểm tra quyền đối tượng.
+For REST APIs, record path templates, methods, versions, request/response schemas, and resource-level controls. Check administrative routes or legacy versions still deployed. Do not assume gateway authentication guarantees that handlers always enforce object-level permissions.
 
-Với GraphQL, một endpoint như `/graphql` có thể cung cấp nhiều query, mutation và subscription. Inventory ở mức URL là chưa đủ; cần liên kết schema, operation quan trọng, resolver, quyền, giới hạn depth/complexity, pagination và introspection policy. Một query hợp lệ có thể kết hợp nhiều trường và tạo tải lớn nếu không có giới hạn phù hợp.
+For GraphQL, a single endpoint such as `/graphql` can expose many queries, mutations, and subscriptions. URL-level inventory is insufficient; link the schema, critical operations, resolvers, permissions, depth/complexity limits, pagination, and introspection policy. A valid query can combine many fields and generate heavy load if proper limits are absent.
 
-Với WebSocket, kiểm kê URL handshake, origin policy, cơ chế xác thực khi kết nối, quyền của channel và quy tắc kiểm tra từng message. Không chỉ xác minh người dùng lúc mở kết nối rồi mặc định mọi message sau đó đều hợp lệ; quyền có thể thay đổi trong thời gian session tồn tại.
+For WebSockets, inventory the handshake URL, origin policy, connection authentication mechanism, channel permissions, and per-message validation rules. Do not verify the user only at connection open and assume all subsequent messages remain valid; permissions can change during a session's lifetime.
 
-Với Server-Sent Events (SSE), ghi endpoint mở stream, thời hạn kết nối, xác thực, dữ liệu phát ra và cách đóng/revoke stream khi session hết hiệu lực. Với gRPC-Web hoặc giao thức tương tự, ghi service/method và lớp proxy chuyển đổi.
+For Server-Sent Events (SSE), record the stream endpoint, connection lifetime, authentication, emitted data, and how streams are closed/revoked when a session expires. For gRPC-Web or similar protocols, record the service/method and the proxy translation layer.
 
-## 11. Webhook và tích hợp bên thứ ba
+## 11. Webhooks and third-party integrations
 
-Webhook là điểm vào mà một hệ thống bên ngoài gửi sự kiện đến ứng dụng. Chúng thường được gọi tự động, có thể chạy ngoài giờ và ít được quan sát qua browser traffic.
+Webhooks are entry points where an external system sends events to the application. They are typically invoked automatically, can run outside business hours, and are rarely observed in browser traffic.
 
-Inventory webhook nên có:
+A webhook inventory should include:
 
-- Tên đối tác và hệ thống gửi.
-- Host, route, method và content type.
-- Loại sự kiện được chấp nhận.
-- Cơ chế xác thực, chữ ký, timestamp và quản lý secret reference.
-- Chống replay, idempotency và xử lý sự kiện trùng.
-- Giới hạn tốc độ, kích thước payload và timeout.
-- Dịch vụ, queue hoặc quy trình nghiệp vụ được kích hoạt.
-- Owner hai phía, thời hạn tích hợp và quy trình thu hồi.
+- Partner name and sending system.
+- Host, route, method, and content type.
+- Accepted event types.
+- Authentication mechanism, signature, timestamp, and secret reference management.
+- Replay protection, idempotency, and duplicate event handling.
+- Rate limits, payload size limits, and timeouts.
+- Services, queues, or business workflows triggered.
+- Owners on both sides, integration expiration, and revocation procedures.
 
-Không tin cậy địa chỉ IP nguồn như cơ chế xác thực duy nhất nếu nhà cung cấp có thể thay đổi hạ tầng. Chữ ký webhook cần được kiểm tra trên đúng payload và theo tài liệu của nhà cung cấp; timestamp và cơ chế chống replay giúp hạn chế việc gửi lại một sự kiện hợp lệ. Không ghi secret webhook trực tiếp vào inventory.
+Do not rely on source IP address as the sole authentication mechanism if the provider can change infrastructure. Webhook signatures must be verified against the exact payload according to the provider's documentation; timestamps and replay protection help limit re-submission of valid events. Do not record webhook secrets directly in the inventory.
 
-Đối với API outbound gọi nhà cung cấp, endpoint của nhà cung cấp không phải entry point inbound của ứng dụng, nhưng vẫn là một phần của bề mặt tích hợp và luồng dữ liệu. Hãy liên kết quan hệ outbound với route hoặc job kích hoạt để hiểu dữ liệu được gửi đi và quyền mà credential tích hợp mang lại.
+For outbound APIs calling providers, the provider's endpoint is not an inbound entry point of the application, yet it remains part of the integration surface and data flow. Link outbound relationships to the triggering route or job to understand what data is sent out and what permissions the integration credential carries.
 
-## 12. Ranh giới tin cậy và luồng dữ liệu
+## 12. Trust boundaries and data flows
 
-Ranh giới tin cậy xuất hiện khi request chuyển từ một miền kiểm soát hoặc mức tin cậy sang miền khác. Trong web application, ranh giới có thể nằm giữa Internet và CDN, CDN và origin, gateway và backend, người dùng và tenant, ứng dụng và database, hoặc tổ chức và đối tác.
+A trust boundary appears when a request crosses from one control domain or trust level to another. In a web application, boundaries may exist between the Internet and CDN, CDN and origin, gateway and backend, user and tenant, application and database, or organization and partner.
 
-Với từng entry point, hãy xác định:
+For each entry point, determine:
 
-- Ai tạo request và danh tính được xác minh ở đâu?
-- Header hoặc thông tin nào do proxy thêm, thông tin nào client có thể giả mạo?
-- Dữ liệu đi qua những lớp nào và được biến đổi ở đâu?
-- Quyền được kiểm tra ở gateway, middleware, handler hay service layer?
-- Dữ liệu được ghi vào database, object storage, queue hoặc gửi đến bên thứ ba nào?
-- Log có lưu đủ ngữ cảnh để truy vết nhưng tránh ghi token, cookie hoặc payload nhạy cảm không?
+- Who creates the request and where identity is verified?
+- Which headers or metadata are added by proxies, and which can be spoofed by clients?
+- Which layers does data traverse and where is it transformed?
+- Are permissions checked at the gateway, middleware, handler, or service layer?
+- Which databases, object storage, queues, or third parties receive written data?
+- Do logs capture sufficient context for traceability while avoiding tokens, cookies, or sensitive payloads?
 
-Ví dụ một luồng tải tệp:
+Example of a file upload flow:
 
 ```mermaid
 flowchart LR
-    U[Người dùng đã đăng nhập] --> W[Web upload endpoint]
-    W --> V[Validation và authorization]
+    U[Authenticated user] --> W[Web upload endpoint]
+    W --> V[Validation and authorization]
     V --> S[(Object Storage quarantine)]
     S --> Q[Scan/processing queue]
     Q --> P[File processing service]
@@ -285,159 +285,159 @@ flowchart LR
     V --> A[Audit event]
 ```
 
-Trong luồng này, upload endpoint cần kiểm tra người dùng có quyền gửi tệp vào đúng tenant hoặc hồ sơ không. File chưa được kiểm tra có thể được lưu ở vùng cách ly; dịch vụ xử lý cần quyền tối thiểu và giới hạn loại tệp; download endpoint cần kiểm tra quyền lại khi người dùng yêu cầu lấy tệp. Chỉ kiểm tra quyền ở thời điểm upload là chưa đủ vì quyền có thể thay đổi trước khi download.
+In this flow, the upload endpoint must check whether the user is authorized to submit files to the correct tenant or profile. Unchecked files can be stored in a quarantine area; the processing service requires least privilege and file-type restrictions; the download endpoint must re-check permissions when a user requests the file. Checking permissions only at upload time is insufficient because permissions may change before download.
 
-## 13. Đánh giá kiểm soát tại từng entry point
+## 13. Assessing controls at each entry point
 
-Không có một kiểm soát đơn lẻ bảo vệ mọi route. Hãy đánh giá theo hành vi và dữ liệu của từng điểm vào.
+No single control protects every route. Evaluate based on the behavior and data of each entry point.
 
-| Kiểm soát | Câu hỏi rà soát |
+| Control | Review questions |
 |---|---|
-| Authentication | Endpoint có cần xác thực không? Cơ chế có phù hợp với loại caller không? |
-| Authorization | Có kiểm tra quyền theo action, object và tenant ở phía server không? |
-| Input validation | Path, query, header, body và file có được xác thực theo schema và giới hạn không? |
-| CSRF | Với session cookie, thao tác thay đổi trạng thái có cơ chế chống CSRF phù hợp không? |
-| CORS | Origin nào được phép đọc response? Cấu hình có khớp nhu cầu và credential mode không? |
-| Rate limiting | Có giới hạn theo caller, IP, token, route hoặc tài nguyên để tránh lạm dụng không? |
-| Session/token | Token có scope, audience, expiry và cơ chế revoke phù hợp không? |
-| Error handling | Response có lộ stack trace, query, internal path hoặc dữ liệu nhạy cảm không? |
-| Logging/audit | Có ghi caller, route, action, kết quả và correlation ID mà không lưu secret không? |
-| Dependency protection | Backend, queue và third party có xác thực và giới hạn quyền riêng không? |
-| Security headers | Các header như CSP, HSTS, frame protection và content type được áp dụng phù hợp không? |
+| Authentication | Does the endpoint require authentication? Is the mechanism appropriate for the caller type? |
+| Authorization | Are action-, object-, and tenant-level permissions enforced server-side? |
+| Input validation | Are paths, queries, headers, bodies, and files validated against schemas and limits? |
+| CSRF | With session cookies, do state-changing operations have appropriate CSRF protection? |
+| CORS | Which origins are allowed to read responses? Does the configuration match needs and credential mode? |
+| Rate limiting | Are limits enforced per caller, IP, token, route, or resource to prevent abuse? |
+| Session/token | Do tokens have appropriate scopes, audiences, expirations, and revocation mechanisms? |
+| Error handling | Do responses leak stack traces, queries, internal paths, or sensitive data? |
+| Logging/audit | Are caller, route, action, outcome, and correlation ID logged without storing secrets? |
+| Dependency protection | Do backends, queues, and third parties have their own authentication and permission boundaries? |
+| Security headers | Are headers such as CSP, HSTS, frame protection, and content type applied appropriately? |
 
-CORS là chính sách của trình duyệt quyết định trang web ở origin khác có thể đọc response hay không; nó không phải cơ chế xác thực caller và không thay thế authorization. WAF có thể chặn một số mẫu request nhưng không thay thế kiểm tra quyền trong ứng dụng. API gateway có thể xác thực token nhưng handler vẫn phải kiểm tra người gọi có quyền với đối tượng cụ thể hay không.
+CORS is a browser policy that determines whether a web page at another origin can read responses; it is not a caller authentication mechanism and does not replace authorization. A WAF can block certain request patterns but does not replace in-application permission checks. An API gateway can validate tokens, yet the handler must still verify whether the caller is authorized for the specific object.
 
-## 14. Ưu tiên rủi ro theo chức năng và tác động
+## 14. Prioritizing risks by function and impact
 
-Không phải entry point nào cũng có mức rủi ro như nhau. Ưu tiên dựa trên exposure, chức năng, danh tính, dữ liệu, quyền và hậu quả nếu bị lạm dụng.
+Not every entry point carries the same level of risk. Prioritize based on exposure, functionality, identity, data, privileges, and consequences of abuse.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Assessment questions |
 |---|---|
-| Exposure | Internet, partner, internal hay admin-only? Có đường truy cập trực tiếp đến backend không? |
-| Authentication | Có anonymous access? Luồng khôi phục hoặc callback có yếu hơn login chính không? |
-| Authorization | Có thể truy cập dữ liệu người dùng/tenant khác hoặc thực hiện hành động vượt quyền không? |
-| Input | Có nhận file, URL, truy vấn phức tạp hoặc payload lớn không? |
-| Data | Có xử lý dữ liệu cá nhân, tài chính, credential hoặc dữ liệu nghiệp vụ nhạy cảm không? |
-| Privilege | Handler có quyền quản trị, ghi dữ liệu, phát hành hoặc gọi hệ thống khác không? |
-| Dependency | Request có kích hoạt queue, job, cloud API hoặc third-party integration không? |
-| Abuse potential | Có thể bị dùng để dò tài khoản, spam, tạo chi phí hoặc gây cạn tài nguyên không? |
-| Monitoring | Có audit event, cảnh báo và owner tiếp nhận bất thường không? |
-| Business criticality | Endpoint có ảnh hưởng thanh toán, đăng nhập, vận hành hoặc phục hồi không? |
+| Exposure | Internet, partner, internal, or admin-only? Is there a direct access path to the backend? |
+| Authentication | Is anonymous access allowed? Are recovery or callback flows weaker than primary login? |
+| Authorization | Can it access another user's or tenant's data or perform privileged actions? |
+| Input | Does it accept files, URLs, complex queries, or large payloads? |
+| Data | Does it process personal, financial, credential, or sensitive business data? |
+| Privilege | Does the handler have administrative, write, publish, or cross-system invocation privileges? |
+| Dependency | Does the request trigger queues, jobs, cloud APIs, or third-party integrations? |
+| Abuse potential | Can it be used for account enumeration, spam, cost generation, or resource exhaustion? |
+| Monitoring | Are there audit events, alerts, and an owner to receive anomaly notifications? |
+| Business criticality | Does the endpoint affect payments, authentication, operations, or recovery? |
 
-Những điểm vào thường cần xem xét sớm gồm login và password reset, admin console, upload, export, webhook, endpoint thay đổi quyền, API truy cập dữ liệu theo ID, debug/diagnostics và route cũ không còn owner. Một endpoint công khai được thiết kế đúng có thể chấp nhận được; một endpoint nội bộ với quyền rộng và không có kiểm soát danh tính vẫn có thể có rủi ro cao.
+Entry points that typically warrant early review include login and password reset, admin consoles, upload, export, webhooks, permission-changing endpoints, ID-based data access APIs, debug/diagnostics, and legacy routes without an owner. A properly designed public endpoint can be acceptable; an internal endpoint with broad privileges and no identity controls can still pose high risk.
 
-## 15. Xác minh entry point có phạm vi
+## 15. Scoped entry point verification
 
-Việc xác minh nên dựa trên tài liệu, cấu hình và kiểm thử an toàn được phê duyệt. Mục tiêu là xác nhận route tồn tại, hành vi mong đợi, caller và kiểm soát; không tự mở rộng sang khai thác hoặc truy cập dữ liệu thật.
+Verification should rely on documentation, configurations, and approved safe testing. The objective is to confirm route existence, expected behavior, callers, and controls; do not expand scope into exploitation or accessing real data.
 
-Một kế hoạch xác minh nên ghi:
+A verification plan should record:
 
-- Host, route, method, môi trường và owner.
-- Tài khoản thử nghiệm, role và tenant được phép.
-- Endpoint hoặc dữ liệu thử nghiệm được sử dụng.
-- Request mẫu, content type, header và response metadata cần lưu.
-- Giới hạn tốc độ, số request, thời gian và điều kiện dừng.
-- Các hành động bị loại trừ như xóa dữ liệu, gửi thanh toán thật hoặc thay đổi quyền production.
-- Người liên hệ và cách xử lý khi kết quả khác với dự kiến.
+- Host, route, method, environment, and owner.
+- Permitted test accounts, roles, and tenants.
+- Endpoints or test data to be used.
+- Sample requests, content types, headers, and response metadata to retain.
+- Rate limits, request counts, schedule window, and stop conditions.
+- Excluded actions such as deleting data, submitting real payments, or modifying production permissions.
+- Contacts and escalation procedures when results differ from expectations.
 
-Các bước xác minh có thể gồm:
+Verification steps may include:
 
-1. Đối chiếu route trong router, OpenAPI, gateway và service catalog.
-2. Gọi endpoint health hoặc request đọc an toàn bằng tài khoản thử nghiệm.
-3. Xác minh response, redirect, authentication requirement và security headers.
-4. Dùng role được phê duyệt để kiểm tra quyền trong phạm vi dữ liệu thử nghiệm.
-5. Kiểm tra log/audit event có ghi nhận đúng caller, route và action không.
-6. So sánh kết quả với cấu hình dự kiến và ghi sai lệch.
-7. Sau khắc phục, lặp lại phép thử phù hợp và cập nhật inventory.
+1. Cross-check routes across routers, OpenAPI, gateways, and the service catalog.
+2. Call health endpoints or safe read requests using test accounts.
+3. Verify responses, redirects, authentication requirements, and security headers.
+4. Use approved roles to verify permissions within test data scope.
+5. Check whether logs/audit events accurately record caller, route, and action.
+6. Compare results against expected configurations and document discrepancies.
+7. After remediation, repeat appropriate checks and update the inventory.
 
-Không dùng tài khoản thật của người khác, không thử credential hàng loạt, không tải xuống dữ liệu thật ngoài nhu cầu được duyệt và không gửi payload phá hoại. Nếu phát hiện dấu hiệu truy cập vượt quyền, dừng ở mức bằng chứng tối thiểu cần thiết và chuyển cho owner xử lý theo quy trình bảo mật.
+Do not use other people's real accounts, do not test credentials in bulk, do not download real data beyond approved needs, and do not send destructive payloads. If signs of unauthorized access are observed, stop at the minimum evidence required and hand off to the owner per security procedures.
 
-## 16. Quản lý vòng đời và thay đổi route
+## 16. Lifecycle management and route changes
 
-Entry point thay đổi theo từng lần phát hành. Một route mới có thể được thêm vào backend nhưng chưa được cập nhật tài liệu; gateway có thể giữ route cũ; callback OAuth có thể tồn tại sau khi tích hợp đã ngừng; endpoint thử nghiệm có thể bị đưa vào production.
+Entry points change with every release. A new route may be added to the backend without updating documentation; a gateway may retain old routes; an OAuth callback may remain after an integration is retired; a test endpoint may reach production.
 
-Những thay đổi cần theo dõi:
+Changes to track:
 
-- Thêm hoặc xóa host, subdomain, route, method và API version.
-- Thay đổi authentication, authorization, role, scope hoặc session policy.
-- Thay đổi CORS, CSRF, rate limit, WAF rule hoặc gateway policy.
-- Thêm webhook, callback URI, partner hoặc third-party integration.
-- Thay đổi upload/download, file storage, export và data retention.
-- Thay đổi GraphQL schema, WebSocket channel, SSE stream hoặc API operation.
-- Thay đổi backend mapping, middleware, route rewrite và network exposure.
-- Route deprecated, endpoint không còn owner hoặc ngoại lệ sắp hết hạn.
+- Addition or removal of hosts, subdomains, routes, methods, and API versions.
+- Changes to authentication, authorization, roles, scopes, or session policies.
+- Changes to CORS, CSRF, rate limits, WAF rules, or gateway policies.
+- Addition of webhooks, callback URIs, partners, or third-party integrations.
+- Changes to upload/download, file storage, exports, and data retention.
+- Changes to GraphQL schemas, WebSocket channels, SSE streams, or API operations.
+- Changes to backend mappings, middleware, route rewrites, and network exposure.
+- Deprecated routes, unowned endpoints, or expiring exceptions.
 
-Với API và route được quản lý bằng code, đưa thay đổi vào pull request và cập nhật OpenAPI/service catalog cùng lúc. Có thể dùng kiểm tra tự động để so sánh route đã khai báo với tài liệu API và policy gateway. Với endpoint được cấu hình thủ công, lấy sự kiện audit từ gateway, identity provider và cloud platform.
+For APIs and routes managed as code, include changes in pull requests and update OpenAPI/service catalogs simultaneously. Automated checks can compare declared routes against API specs and gateway policies. For manually configured endpoints, collect audit events from gateways, identity providers, and cloud platforms.
 
-Khi ngừng một route, xác minh không còn caller, callback, client cũ hoặc job định kỳ phụ thuộc. Thu hồi credential liên quan, xóa route khỏi gateway, cập nhật DNS hoặc redirect nếu cần và giữ lịch sử thay đổi theo chính sách. Không đánh dấu retired chỉ vì route không xuất hiện trong access log ngắn hạn.
+When retiring a route, verify that no callers, callbacks, legacy clients, or scheduled jobs still depend on it. Revoke related credentials, remove the route from the gateway, update DNS or redirects if needed, and retain change history per policy. Do not mark a route retired merely because it did not appear in short-term access logs.
 
-## 17. Chỉ số quản lý web entry point
+## 17. Web entry point management metrics
 
-Chỉ số cần phản ánh inventory có đầy đủ và hỗ trợ xử lý rủi ro hay không.
+Metrics should reflect whether the inventory is complete and supports risk remediation.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ route production có owner | Đo mức độ rõ ràng của trách nhiệm |
-| Tỷ lệ API route có tài liệu hoặc schema | Đo mức độ mô tả giao diện |
-| Số endpoint chưa được phân loại exposure | Phát hiện điểm vào chưa rõ phạm vi |
-| Số route admin hoặc debug công khai | Theo dõi bề mặt có đặc quyền |
-| Số endpoint không có authentication nhưng xử lý dữ liệu nhạy cảm | Phát hiện nguy cơ truy cập trái phép |
-| Tỷ lệ route có authorization được xác minh | Đo mức độ kiểm soát quyền |
-| Số webhook/callback không có owner hoặc ngày rà soát | Theo dõi tích hợp mồ côi |
-| Số route deprecated vẫn nhận request | Phát hiện API cũ còn được sử dụng |
-| Thời gian từ khi route mới xuất hiện đến khi được inventory | Đo độ trễ cập nhật |
-| Thời gian khắc phục entry point phơi lộ sai | Đo hiệu quả giảm attack surface |
+| Percentage of production routes with an owner | Measures clarity of accountability |
+| Percentage of API routes with documentation or schema | Measures interface specification coverage |
+| Number of endpoints without exposure classification | Identifies entry points with unclear reachability |
+| Number of publicly exposed admin or debug routes | Tracks privileged surface |
+| Number of unauthenticated endpoints processing sensitive data | Identifies unauthorized access risk |
+| Percentage of routes with verified authorization | Measures permission control coverage |
+| Number of webhooks/callbacks without owner or review date | Tracks orphaned integrations |
+| Number of deprecated routes still receiving requests | Identifies legacy APIs still in use |
+| Time from new route appearance to inventory coverage | Measures update latency |
+| Time to remediate improperly exposed entry points | Measures attack surface reduction effectiveness |
 
-Mỗi chỉ số cần có phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không nên đặt mục tiêu giảm số route bằng mọi giá; ứng dụng cần giao diện để hoạt động. Mục tiêu là mọi entry point quan trọng có mục đích, owner, exposure và kiểm soát phù hợp.
+Each metric needs a clear scope, denominator, data source, and cadence. Do not aim to reduce route counts at all costs; applications need interfaces to operate. The goal is for every critical entry point to have a defined purpose, owner, exposure, and appropriate controls.
 
-## 18. Ví dụ thực hành: lập inventory điểm vào của ứng dụng thương mại
+## 18. Practical example: inventorying entry points of a commerce application
 
-Một ứng dụng thương mại có website, API cho mobile app, tích hợp thanh toán và giao diện hỗ trợ khách hàng. Ban đầu, service catalog chỉ liệt kê `shop.example.test` và trang chủ. Nhóm bảo mật đối chiếu router, OpenAPI, gateway, identity provider, webhook registry và access log trong một khoảng thời gian đủ đại diện.
+A commerce application has a website, mobile app APIs, payment integrations, and a customer support interface. Initially, the service catalog lists only `shop.example.test` and the home page. The security team reconciles routers, OpenAPI, gateways, the identity provider, the webhook registry, and access logs over a representative timeframe.
 
-Nhóm tìm thấy các điểm vào chính:
+The team identifies key entry points:
 
-| Entry point | Caller | Dữ liệu/hành động | Kiểm soát cần xác minh |
+| Entry point | Caller | Data/action | Controls to verify |
 |---|---|---|---|
-| `GET /products` | Public user | Đọc danh mục công khai | Validation query, cache policy, rate limit |
-| `POST /api/v1/orders` | Customer đã đăng nhập | Tạo đơn hàng và địa chỉ giao | Token, quyền tenant, schema validation, audit |
-| `GET /api/v1/orders/{id}` | Customer đã đăng nhập | Đọc đơn hàng | Kiểm tra owner của đúng order ID |
-| `POST /webhooks/payment` | Payment provider | Cập nhật trạng thái thanh toán | Chữ ký, timestamp, replay protection, idempotency |
-| `POST /account/password-reset` | Public user | Khởi tạo khôi phục tài khoản | Giới hạn tốc độ, token dùng một lần, thông báo an toàn |
-| `POST /admin/reports/export` | Support/admin | Tạo file export | MFA, role, phạm vi dữ liệu, audit và download policy |
-| `GET /internal/health` | Monitoring system | Trạng thái vận hành | Chỉ cho phép nguồn monitoring, không lộ thông tin nội bộ |
+| `GET /products` | Public user | Read public catalog | Query validation, cache policy, rate limit |
+| `POST /api/v1/orders` | Authenticated customer | Create order and shipping address | Token, tenant permissions, schema validation, audit |
+| `GET /api/v1/orders/{id}` | Authenticated customer | Read order | Ownership check for the exact order ID |
+| `POST /webhooks/payment` | Payment provider | Update payment status | Signature, timestamp, replay protection, idempotency |
+| `POST /account/password-reset` | Public user | Initiate account recovery | Rate limit, single-use token, safe messaging |
+| `POST /admin/reports/export` | Support/admin | Generate export file | MFA, role, data scope, audit, and download policy |
+| `GET /internal/health` | Monitoring system | Operational status | Allow only monitoring sources, no internal details leaked |
 
-Đối chiếu cho thấy route export chỉ được bảo vệ bằng role `support`, nhưng một số tài khoản support có thể xuất dữ liệu rộng hơn phạm vi ticket đang xử lý. Nhóm ghi nhận đây là vấn đề phân quyền cần owner xác minh, bổ sung kiểm tra phạm vi đối tượng và audit event. Webhook thanh toán được bổ sung thông tin về chữ ký và chống replay; endpoint health được giới hạn theo nguồn monitoring. Inventory sau đó liên kết từng route với service, owner, dữ liệu và dependency để lần rà soát tiếp theo có thể nhận diện thay đổi.
+Reconciliation shows that the export route is protected only by the `support` role, allowing some support accounts to export data broader than the tickets they handle. The team records this as an authorization issue requiring owner verification, adding object-scope checks and audit events. The payment webhook record is updated with signature and replay-protection details; the health endpoint is restricted to monitoring sources. The inventory then links each route to its service, owner, data, and dependencies so future reviews can detect changes.
 
-## 19. Sai lầm thường gặp
+## 19. Common mistakes
 
-- **Chỉ kiểm kê domain và trang chủ:** bỏ sót API, callback, webhook, upload, admin và endpoint vận hành.
-- **Chỉ dựa vào OpenAPI:** bỏ qua route nội bộ, route cũ, callback hoặc endpoint không được tài liệu hóa.
-- **Chỉ dựa vào access log:** không thấy route ít dùng, luồng khôi phục hoặc tích hợp chạy theo lịch.
-- **Gộp mọi method vào một route:** bỏ qua khác biệt giữa đọc, tạo, sửa và xóa dữ liệu.
-- **Coi xác thực là phân quyền:** người dùng đã đăng nhập vẫn có thể truy cập đối tượng hoặc hành động không thuộc quyền.
-- **Coi CORS là kiểm soát truy cập:** CORS không xác thực caller và không thay thế authorization.
-- **Tin rằng gateway bảo vệ backend:** bỏ sót đường truy cập trực tiếp đến origin hoặc service nội bộ.
-- **Không inventory callback và webhook:** bỏ sót luồng máy-máy và credential tích hợp.
-- **Bỏ qua route debug, health và admin:** endpoint phụ trợ có thể lộ thông tin hoặc quyền cao.
-- **Không theo dõi route cũ:** API deprecated vẫn có thể nhận request và xử lý dữ liệu thật.
-- **Lưu request/response thô không kiểm soát:** có thể làm lộ token, cookie hoặc dữ liệu khách hàng.
+- **Inventorying only domains and home pages:** misses APIs, callbacks, webhooks, uploads, admin, and operational endpoints.
+- **Relying solely on OpenAPI:** misses internal routes, legacy routes, callbacks, or undocumented endpoints.
+- **Relying solely on access logs:** misses rarely used routes, recovery flows, or scheduled integrations.
+- **Collapsing all methods into one route:** ignores differences between reading, creating, modifying, and deleting data.
+- **Treating authentication as authorization:** authenticated users may still access objects or actions outside their permissions.
+- **Treating CORS as access control:** CORS does not authenticate callers and does not replace authorization.
+- **Assuming the gateway protects the backend:** misses direct access paths to origin or internal services.
+- **Failing to inventory callbacks and webhooks:** misses machine-to-machine flows and integration credentials.
+- **Ignoring debug, health, and admin routes:** auxiliary endpoints can expose sensitive details or high privileges.
+- **Not tracking legacy routes:** deprecated APIs can still accept requests and process real data.
+- **Storing raw requests/responses without controls:** can expose tokens, cookies, or customer data.
 
-## 20. Checklist quản lý Web application entry point
+## 20. Web application entry point management checklist
 
-- [ ] Đã liệt kê host, domain, subdomain và môi trường của ứng dụng.
-- [ ] Đã thu thập route, method, API version và route rewrite ở gateway/backend.
-- [ ] Đã phân loại trang web, form, API, GraphQL, webhook, callback, upload, realtime và admin.
-- [ ] Mỗi entry point quan trọng có mục đích, caller, owner và trạng thái vòng đời.
-- [ ] Authentication và authorization được mô tả riêng.
-- [ ] Dữ liệu đầu vào, đầu ra và phân loại dữ liệu được ghi nhận.
-- [ ] Đã xác định trust boundary và dependency phía sau từng điểm vào.
-- [ ] Đã rà soát CSRF, CORS, validation, rate limit, session/token và logging theo ngữ cảnh.
-- [ ] Backend không thể bị truy cập ngoài dự kiến để bỏ qua gateway/WAF.
-- [ ] Webhook và callback có owner, cơ chế xác minh và quy trình thu hồi.
-- [ ] Upload/download có giới hạn, quyền theo đối tượng và kiểm soát lưu trữ.
-- [ ] Route admin, debug, health và API cũ được rà soát exposure.
-- [ ] Kiểm thử entry point có phạm vi, tài khoản và dữ liệu thử nghiệm rõ ràng.
-- [ ] Thay đổi route, method, policy và dependency được theo dõi.
-- [ ] Route ngừng sử dụng được xác minh không còn caller và credential liên quan.
+- [ ] Application hosts, domains, subdomains, and environments are enumerated.
+- [ ] Routes, methods, API versions, and gateway/backend route rewrites are collected.
+- [ ] Web pages, forms, APIs, GraphQL, webhooks, callbacks, uploads, real-time, and admin interfaces are categorized.
+- [ ] Each critical entry point has a purpose, caller, owner, and lifecycle status.
+- [ ] Authentication and authorization are described separately.
+- [ ] Input data, output data, and data classification are recorded.
+- [ ] Trust boundaries and downstream dependencies behind each entry point are identified.
+- [ ] CSRF, CORS, validation, rate limiting, session/token handling, and logging are reviewed in context.
+- [ ] The backend cannot be accessed unexpectedly to bypass the gateway/WAF.
+- [ ] Webhooks and callbacks have owners, verification mechanisms, and revocation procedures.
+- [ ] Uploads/downloads have limits, object-level permissions, and storage controls.
+- [ ] Admin, debug, health, and legacy API routes are reviewed for exposure.
+- [ ] Entry point testing has clear scope, test accounts, and test data.
+- [ ] Changes to routes, methods, policies, and dependencies are tracked.
+- [ ] Retired routes are verified to have no remaining callers or associated credentials.
 
-Quản lý Web application entry point hiệu quả đòi hỏi nhìn từng route trong ngữ cảnh caller, hành động, dữ liệu và đường đi đến backend. Khi inventory được liên kết với owner, trust boundary, kiểm soát và lịch sử thay đổi, tổ chức có thể nhận diện giao diện chưa được quản lý, ưu tiên gia cố chức năng quan trọng và giữ bề mặt web phù hợp với nhu cầu thực tế.
+Effective web application entry point management requires viewing each route in the context of its callers, actions, data, and path to the backend. When the inventory is linked to owners, trust boundaries, controls, and change history, an organization can identify unmanaged interfaces, prioritize hardening critical functions, and keep its web surface aligned with actual needs.

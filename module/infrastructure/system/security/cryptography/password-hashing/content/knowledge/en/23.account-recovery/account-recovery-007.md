@@ -1,80 +1,80 @@
-# Phê duyệt khôi phục tài khoản: kiểm chứng quyền sở hữu trước khi cấp lại thông tin xác thực
+# Account recovery approval: verifying ownership before reissuing credentials
 
-> **Chương:** Khôi phục tài khoản
+> **Chapter:** Account recovery
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — nắm cách lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; thực hành dùng salt, điều chỉnh chi phí, nâng cấp hash và bảo vệ luồng đăng nhập.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — mastering secure password storage and verification against offline guessing; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salting, cost tuning, hash upgrades, and securing login flows.
 >
-> **Mục tiêu bài học:** Phân biệt **quyết định phê duyệt khôi phục** với việc đặt lại mật khẩu; xây dựng chính sách xét duyệt dựa trên bằng chứng và mức rủi ro, hạn chế lạm quyền nội bộ, chống social engineering, cấp quyền khôi phục có thời hạn và thực thi thay đổi credential một cách nguyên tử, kiểm toán được.
+> **Lesson objective:** Distinguish a **recovery approval decision** from resetting a password; build risk- and evidence-based review policies, limit insider privilege abuse, counter social engineering, issue time-bound recovery grants, and execute atomic, auditable credential updates.
 
-## 1. Phê duyệt khôi phục là gì?
+## 1. What is recovery approval?
 
-**Account recovery** là quy trình khôi phục quyền kiểm soát tài khoản khi chủ tài khoản không thể sử dụng cách đăng nhập thông thường, chẳng hạn mất mật khẩu, thiết bị chứa passkey, trình xác thực MFA hoặc mất quyền kiểm soát một kênh liên lạc. Khác với việc đổi mật khẩu khi đã đăng nhập, người yêu cầu khôi phục có thể **không thể chứng minh danh tính bằng credential hiện có**.
+**Account recovery** is the process of restoring account control when an owner cannot use normal login methods—such as losing a password, passkey device, MFA authenticator, or access to a communication channel. Unlike an authenticated password change, a recovery requester may **be unable to prove identity using existing credentials**.
 
-**Phê duyệt khôi phục** là quyết định có kiểm soát rằng các bằng chứng và điều kiện của một yêu cầu khôi phục đã **đủ theo chính sách**, nên hệ thống được phép cấp một **quyền khôi phục giới hạn**. Quyền này có thể là một reset token ngẫu nhiên dùng một lần, một phiên khôi phục có phạm vi hẹp hoặc bước kích hoạt một credential mới sau xác minh bổ sung.
+**Recovery approval** is the controlled determination that a recovery request's evidence and conditions **satisfy policy**, permitting the system to issue a **restricted recovery grant**. That grant may be a single-use random reset token, a narrowly scoped recovery session, or a step enabling a new credential after supplemental checks.
 
-Điểm quan trọng: **phê duyệt không đồng nghĩa tự động đăng nhập, cấp mật khẩu mới cho nhân viên hỗ trợ hay mở khóa mọi lớp bảo vệ**. Một quyết định được phê duyệt phải gắn với:
+Key point: **approval does not mean automatic login, handing a new password to support staff, or unlocking every protective layer**. An approved decision must bind to:
 
-- **Tài khoản đích** và hành động cụ thể, ví dụ chỉ đặt lại mật khẩu.
-- **Bằng chứng** đã được xác minh qua quy trình được phê duyệt.
-- **Chính sách, mức rủi ro, vai trò người duyệt** và thời điểm quyết định.
-- **Thời hạn hiệu lực**, giới hạn một lần dùng và ràng buộc với trạng thái credential.
-- **Audit trail** để truy vết nhưng không lưu mật khẩu hoặc token thô.
+- **Target account** and exact action, e.g., password reset only.
+- **Evidence** verified through an approved workflow.
+- **Policy, risk tier, approver role**, and decision timestamp.
+- **Validity window**, single-use restriction, and binding to credential state.
+- **Audit trail** for traceability without storing passwords or raw tokens.
 
-Nếu người dùng vẫn kiểm soát kênh khôi phục đã đăng ký và mức rủi ro thấp, phần lớn quy trình có thể tự động hóa. Với mất nhiều yếu tố, nghi ngờ chiếm quyền hoặc tài khoản đặc quyền, quyết định có thể cần **xác minh mạnh hơn và nhiều người phê duyệt độc lập**. Con người không phải lớp bảo mật mặc định tốt hơn: nhân viên hỗ trợ cũng có thể bị lừa, nhầm lẫn hoặc lạm quyền.
+If users still control a registered recovery channel and risk is low, most of the workflow can be automated. When multiple factors are lost, takeover is suspected, or accounts are privileged, the decision may require **stronger verification and multiple independent approvers**. Humans are not inherently superior security controls: support agents can also be deceived, make mistakes, or abuse privileges.
 
-### Phân biệt bốn thao tác thường bị gộp chung
+### Distinguishing four commonly conflated operations
 
-| Hoạt động | Bằng chứng chính | Kết quả được phép |
+| Activity | Primary evidence | Permitted outcome |
 | --- | --- | --- |
-| **Đổi mật khẩu** | Session hợp lệ, xác minh mật khẩu hiện tại hoặc step-up theo chính sách. | Tạo password hash mới và áp dụng chính sách phiên. |
-| **Reset mật khẩu thông thường** | Quyền kiểm soát kênh khôi phục đã đăng ký, token hợp lệ. | Đặt lại mật khẩu qua token ngẫu nhiên, có hạn và một lần dùng. |
-| **Khôi phục tài khoản cần phê duyệt** | Kết hợp bằng chứng độc lập, đánh giá rủi ro và quyết định theo chính sách. | **Cấp quyền khôi phục giới hạn**, không trao toàn quyền ngay. |
-| **Điều tra/từ chối khôi phục** | Bằng chứng không đủ, không nhất quán hoặc nguy cơ chiếm quyền. | Không đổi credential; đưa yêu cầu vào trạng thái cần bổ sung/từ chối. |
+| **Password change** | Valid session, current password verification, or policy step-up. | Compute new password hash and enforce session policy. |
+| **Routine password reset** | Control over registered recovery channel, valid token. | Reset password via random, bounded, single-use token. |
+| **Approval-required account recovery** | Combination of independent evidence, risk evaluation, and policy decision. | **Issue a restricted recovery grant**, not immediate full access. |
+| **Recovery investigation/rejection** | Insufficient, inconsistent evidence or takeover risk. | No credential change; move request to needs-evidence or rejected state. |
 
-## 2. Mô hình đe dọa: người yêu cầu có thể không phải chủ tài khoản
+## 2. Threat model: the requester may not be the account owner
 
-Khó khăn lớn nhất của phê duyệt là **người thật và người giả mạo có thể cùng đưa ra những thông tin bề ngoài rất hợp lý**.
+The hardest challenge in approval is that **the true owner and an impersonator can both present superficially plausible details**.
 
-Một số kịch bản:
+Several scenarios:
 
-1. Kẻ tấn công biết email, số điện thoại, ngày sinh hoặc thông tin công khai của nạn nhân rồi yêu cầu nhân viên hỗ trợ bỏ qua MFA.
-2. Hộp thư đã bị chiếm quyền nên email xác nhận thông thường **không còn là bằng chứng độc lập**.
-3. SIM bị chuyển chủ/swap hoặc thiết bị nhận SMS không còn nằm trong tay chủ tài khoản.
-4. Nhân viên hỗ trợ có quyền thao tác cao tạo hoặc phê duyệt yêu cầu cho chính tài khoản mình muốn chiếm.
-5. Hai người hỗ trợ thông đồng, hoặc một approver bị tấn công phishing và kẻ xấu dùng session quản trị để duyệt.
-6. Một quyết định phê duyệt hợp lệ đã hết hạn nhưng bị dùng lại sau khi chủ tài khoản đổi mật khẩu.
-7. Một người gửi hàng loạt yêu cầu để ép đội hỗ trợ giảm tiêu chuẩn vì tồn đọng công việc.
+1. An attacker knows the victim's email, phone number, birth date, or public details and asks support to bypass MFA.
+2. The mailbox is compromised, so routine email confirmation is **no longer independent evidence**.
+3. SIM was ported/swapped or the SMS-receiving device is no longer in the owner's hands.
+4. A highly privileged support agent creates or approves a request for an account they intend to hijack.
+5. Two support staff collude, or an approver is phished and an adversary uses their admin session to approve.
+6. An older valid approval expires yet gets replayed after the owner already changed their password.
+7. An actor floods requests to pressure support into lowering standards to clear a backlog.
 
-**Mục tiêu bảo mật** không phải đơn giản tăng số bước. Mỗi bước phải cung cấp **bằng chứng có giá trị**, độc lập với nguồn có thể đã bị xâm phạm, hoặc bảo đảm một người duy nhất không thể tự ý cấp quyền khôi phục rủi ro cao.
+The **security goal** is not simply adding more steps. Every step must contribute **meaningful evidence** independent of potentially compromised sources, or ensure no single individual can unilaterally grant high-risk recovery authority.
 
-### Bằng chứng mạnh không đồng nghĩa nhiều thông tin cá nhân
+### Strong evidence does not mean lots of personal info
 
-Câu hỏi kiểu “ngày sinh của bạn?”, “tên thú cưng?”, “bốn số cuối số điện thoại?” là dữ liệu có thể bị lộ, mua được, suy đoán hoặc biết qua mạng xã hội. Không nên dùng **knowledge-based authentication (KBA)** như phương án độc lập để phê duyệt quyền khôi phục có rủi ro cao.
+Questions like "date of birth?", "pet's name?", or "last four digits of phone number?" are facts that can be leaked, bought, guessed, or scraped from social media. Never rely on **knowledge-based authentication (KBA)** independently to approve high-risk recovery rights.
 
-Bằng chứng thường có giá trị hơn có thể bao gồm:
+Stronger evidence typically includes:
 
-- **Recovery code** ngẫu nhiên đã cấp trước, được giữ riêng và dùng một lần.
-- Quyền sở hữu **một authenticator/phương thức khôi phục đã liên kết trước** mà hệ thống còn tin cậy.
-- Một bước xác minh danh tính được quy định theo mô hình identity proofing và yêu cầu pháp lý thực tế, có quy trình kiểm tra gian lận.
-- **Kênh liên lạc độc lập đã đăng ký trước** và được xác nhận không cùng yếu tố đang nghi bị chiếm.
-- Quy trình đặc biệt của tổ chức với kiểm tra trực tiếp và **maker-checker** khi không còn cách tự phục vụ an toàn.
+- Pre-issued random **recovery codes**, kept privately and single-use.
+- Possession of a **previously bound authenticator/recovery method** still trusted by the system.
+- An identity verification step defined under an identity-proofing model and real regulatory needs, backed by anti-fraud controls.
+- **Pre-registered independent communication channels** verified not to share the suspected compromised factor.
+- Dedicated organizational procedures with in-person checks and **maker-checker** when no safe self-service path remains.
 
-Ảnh chụp giấy tờ hoặc cuộc gọi video **không tự bảo đảm đúng người**. Các bằng chứng này có rủi ro giả mạo, deepfake, dữ liệu rò rỉ và vấn đề riêng tư; chỉ dùng khi có cơ sở pháp lý, mức bảo vệ dữ liệu và quy trình kiểm chứng phù hợp.
+ID photos or video calls **do not automatically guarantee the right person**. They carry spoofing, deepfake, data-leak, and privacy risks, and should be used only with proper legal basis, data protection, and verification procedures.
 
-## 3. Chính sách phê duyệt theo mức rủi ro
+## 3. Risk-tiered approval policies
 
-Một chính sách tốt xác định trước **điều kiện nào đủ để phê duyệt**, ai được quyết định và khi nào phải từ chối. Không để nhân viên tùy ý hạ tiêu chuẩn để xử lý nhanh.
+A sound policy predefines **what conditions suffice for approval**, who may decide, and when to refuse. Never let staff arbitrarily relax standards to move faster.
 
-| Mức rủi ro minh họa | Ví dụ tình huống | Điều kiện xét duyệt | Quyền sau phê duyệt |
+| Illustrative risk tier | Example situation | Review conditions | Post-approval authority |
 | --- | --- | --- | --- |
-| **Thấp** | Quên mật khẩu nhưng còn kênh khôi phục được xác minh đáng tin. | Có thể tự động kiểm tra reset token và chính sách chống lạm dụng. | Token đặt lại mật khẩu một lần, TTL ngắn. |
-| **Trung bình** | Không dùng được MFA nhưng còn bằng chứng độc lập đã liên kết trước. | Xác minh thêm, kiểm tra các tín hiệu rủi ro và có thể yêu cầu review. | Quyền khôi phục có hạn và thông báo bảo mật. |
-| **Cao** | Mất cả mật khẩu/MFA, nghi ngờ email bị chiếm, thay đổi số điện thoại gần đây. | Identity proofing mạnh hơn, xem xét dấu hiệu chiếm quyền, nhân sự có quyền thích hợp, có thể cần **hai phê duyệt độc lập**. | Grant rất hạn chế, có thời gian chờ theo chính sách và kiểm soát phiên. |
-| **Đặc biệt** | Tài khoản admin, tài chính, chủ sở hữu tổ chức, nghi insider threat. | Chính sách chuyên biệt, phê duyệt nhiều vai trò độc lập, xác minh qua kênh được quản lý. | Không mặc định khôi phục toàn bộ đặc quyền; có thể cần quy trình riêng. |
+| **Low** | Forgot password while keeping a trusted verified recovery channel. | Automated reset-token validation and anti-abuse policy checks. | Single-use password-reset token with short TTL. |
+| **Medium** | MFA unusable while keeping pre-bound independent proof. | Additional verification, risk-signal checks, and potential review. | Bounded recovery grant and security notification. |
+| **High** | Lost password/MFA, suspected compromised email, recent phone change. | Stronger identity proofing, takeover checks, qualified staff, possibly **two independent approvals**. | Tightly restricted grant, policy waiting period, session controls. |
+| **Critical** | Admin, financial, org-owner accounts, suspected insider threat. | Specialized policy, multi-role independent approvals, verification over managed channels. | Never restore full privileges by default; may require dedicated workflow. |
 
-Đây là **ma trận minh họa**, không phải quy định pháp lý hoặc tiêu chuẩn áp dụng cho mọi tổ chức. Một tài khoản có nhiều dữ liệu nhạy cảm có thể cần mức bảo vệ cao ngay cả khi yêu cầu trông bình thường.
+This is an **illustrative matrix**, not a legal mandate or standard applicable to all organizations. An account holding highly sensitive data may require high protection even when a request looks routine.
 
-Một bộ luật phê duyệt nên mô tả được bằng dữ liệu:
+An approval rule set should be data-driven:
 
 ~~~text
 risk_tier
@@ -89,105 +89,105 @@ cooldown_or_hold_if_needed
 session_revocation_policy
 ~~~
 
-Giá trị chính sách phải do **backend tin cậy** quyết định, không nhận từ body request. Nếu mức rủi ro tăng trong thời gian chờ, không được tiếp tục áp dụng một policy yếu hơn mà bỏ qua tình trạng mới; cần đánh giá lại theo quy định.
+Policy values must be determined by a **trusted backend**, never accepted from the request body. If risk rises during a waiting period, never proceed under a weaker policy while ignoring the new state; re-evaluate under rules.
 
-### Quyết định phê duyệt phải tách khỏi đánh giá cảm tính
+### Approval decisions must be separated from gut feelings
 
-Bản ghi phê duyệt nên có **reason code**, loại bằng chứng đã kiểm chứng, phiên bản chính sách, người duyệt và timestamp. Không chỉ ghi một câu “Đã trao đổi, thấy có vẻ đúng”. Đồng thời, không biến audit log thành nơi lưu toàn bộ giấy tờ, mật khẩu hoặc bí mật khôi phục.
+Approval records should capture a **reason code**, verified evidence types, policy version, approver, and timestamp—never just a note reading "Spoke with user, seemed legit." At the same time, do not turn audit logs into storage for raw ID documents, passwords, or recovery secrets.
 
-Nếu không đủ bằng chứng, phương án an toàn có thể là **từ chối, trì hoãn hoặc hướng dẫn một quy trình xác minh mạnh hơn**. Không được tự bỏ bước chỉ vì người dùng gây áp lực, viện dẫn chức vụ hoặc nói đây là trường hợp khẩn cấp.
+When evidence is insufficient, the safe choice may be **denying, delaying, or guiding toward a stronger verification flow**. Never skip steps because a requester applies pressure, cites executive rank, or declares an emergency.
 
-## 4. Phân quyền và nguyên tắc maker-checker
+## 4. Role separation and the maker-checker principle
 
-**Maker-checker** (người lập/người kiểm) phân tách việc **tạo yêu cầu hoặc thu thập hồ sơ** với việc **quyết định phê duyệt**. Với tài khoản rủi ro cao, có thể yêu cầu **hai người phê duyệt độc lập** hoặc các nhóm chức năng khác nhau.
+**Maker-checker** separates **creating a request or collecting a case file** from **making the approval decision**. High-risk accounts may require **two independent approvers** or distinct functional groups.
 
-Các vai trò ví dụ:
+Example roles:
 
-| Vai trò | Được làm gì? | Không được làm gì? |
+| Role | Permitted | Prohibited |
 | --- | --- | --- |
-| **Requester** | Khởi tạo hồ sơ khôi phục, cung cấp bằng chứng qua kênh phù hợp. | Tự thay đổi kết luận review hoặc nhận quyền admin bằng token yêu cầu. |
-| **Support maker** | Ghi nhận yêu cầu và xác minh sơ bộ theo checklist. | Tự duyệt yêu cầu do mình tạo nếu chính sách cấm. |
-| **Approver** | Xem bằng chứng đã được phép, xác nhận/từ chối với MFA quản trị. | Duyệt chính tài khoản của mình hoặc dùng vai trò khác để lách xung đột lợi ích. |
-| **Security reviewer** | Kiểm tra rủi ro cao, đưa ra ý kiến hoặc phê duyệt độc lập. | Sửa trạng thái hash hoặc bỏ audit trail ngoài luồng chuẩn. |
-| **Recovery executor** | Cấp grant có thời hạn sau khi đủ phê duyệt, hoặc hoàn tất reset hợp lệ. | Cấp grant khi yêu cầu chưa được duyệt hoặc đã hết hiệu lực. |
-| **Auditor** | Xem log và quyết định theo quyền read-only. | Tự phê duyệt hoặc đọc token/mật khẩu thô nếu không cần thiết. |
+| **Requester** | Initiates recovery case, supplies evidence via appropriate channel. | Alters review conclusions or claims admin privileges via request token. |
+| **Support maker** | Logs request and performs preliminary checklist checks. | Approves requests they created when policy forbids it. |
+| **Approver** | Inspects permitted evidence, approves/rejects using admin MFA. | Approves own account or uses another role to bypass conflicts of interest. |
+| **Security reviewer** | Reviews high-risk cases, advises or gives independent approval. | Directly edits hash state or bypasses standard audit trails. |
+| **Recovery executor** | Issues time-bound grant once approvals pass, or completes valid reset. | Issues grants for unapproved or expired requests. |
+| **Auditor** | Views logs and decisions with read-only access. | Approves cases or reads raw tokens/passwords unnecessarily. |
 
-**Tách người** không đủ khi mọi vai trò dùng chung tài khoản quản trị hoặc cùng một bí mật. Approver cần định danh cá nhân, xác thực mạnh (ưu tiên phương thức kháng phishing khi có thể), phân quyền tối thiểu và phiên làm việc được quản lý.
+**Separating people** is pointless if all roles share one admin account or secret. Approvers need individual identities, strong authentication (preferring phishing-resistant methods where possible), least privilege, and managed sessions.
 
-### Chống tự duyệt và trùng người duyệt
+### Preventing self-approval and duplicate approvers
 
-Tại lớp ứng dụng và database cần bảo đảm:
+At both application and database layers, ensure:
 
-- Người tạo request không tự phê duyệt nếu chính sách yêu cầu độc lập.
-- Một approver không được đếm hai lần cho cùng yêu cầu.
-- Hai tài khoản quản trị của **cùng một người** không được coi là hai approver độc lập khi chính sách yêu cầu tách người thật.
-- Một approver không được duyệt tài khoản do mình sở hữu/quản trị nếu đó là xung đột lợi ích.
-- Nếu chính sách yêu cầu hai **nhóm chức năng** khác nhau, hai người thuộc cùng nhóm chưa đủ.
-- Mọi thay đổi role/policy của approver cần có audit trail và không có hiệu lực hồi tố nhằm hợp thức hóa quyết định sai.
+- Request creators cannot self-approve when policy mandates independence.
+- One approver cannot be counted twice on the same request.
+- Two admin accounts belonging to **the same human** cannot count as two independent approvers when policy requires distinct individuals.
+- An approver cannot approve an account they own/administer if that creates a conflict of interest.
+- If policy demands two distinct **functional groups**, two people from the same group are insufficient.
+- All approver role/policy changes carry an audit trail and never apply retroactively to legitimize bad decisions.
 
-Quy tắc quorum (ví dụ hai phê duyệt) chỉ an toàn khi đi kèm **kiểm chứng độc lập và chống tài khoản quản trị bị chiếm quyền**. Nó không thay thế bước chứng minh người yêu cầu là chủ tài khoản.
+Quorum rules (like two approvals) are safe only alongside **independent verification and anti-compromise controls on admin accounts**. Quorum does not replace proving the requester owns the account.
 
-## 5. Vòng đời của yêu cầu phê duyệt
+## 5. Approval request lifecycle
 
-Không nên dùng một cờ approved=true vì không thể hiện trạng thái bổ sung bằng chứng, hết hạn, bị hủy hoặc grant đã tiêu thụ.
+Never use a single `approved=true` flag, as it cannot represent requests needing more evidence, expired, cancelled, or consumed grants.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PendingReview: Tạo yêu cầu và kiểm soát đầu vào
-    PendingReview --> NeedsEvidence: Bằng chứng chưa đủ
-    NeedsEvidence --> PendingReview: Bổ sung hợp lệ
-    PendingReview --> Rejected: Không đạt chính sách
-    PendingReview --> Approved: Đủ bằng chứng và quorum
-    PendingReview --> Expired: Quá hạn review
-    NeedsEvidence --> Expired: Quá hạn
-    Approved --> Completed: Grant hợp lệ được dùng một lần
-    Approved --> Cancelled: Rút yêu cầu / phát hiện rủi ro
-    Approved --> Expired: Hết hạn grant
+    [*] --> PendingReview: Create request and validate input
+    PendingReview --> NeedsEvidence: Insufficient evidence
+    NeedsEvidence --> PendingReview: Valid evidence added
+    PendingReview --> Rejected: Fails policy
+    PendingReview --> Approved: Sufficient evidence and quorum
+    PendingReview --> Expired: Review window elapsed
+    NeedsEvidence --> Expired: Timed out
+    Approved --> Completed: Valid grant consumed once
+    Approved --> Cancelled: Request withdrawn / risk detected
+    Approved --> Expired: Grant expired
     Rejected --> [*]
     Cancelled --> [*]
     Expired --> [*]
     Completed --> [*]
 ~~~
 
-**Approved** là một quyết định **có điều kiện, có thời hạn**, không phải trạng thái cho phép thay đổi tài khoản vĩnh viễn. Mỗi lần thực thi phải kiểm tra:
+**Approved** is a **conditional, time-bound** decision, not a permanent license to modify the account. Every execution must check:
 
-1. Yêu cầu đúng tài khoản và hành động đã được phê duyệt.
-2. Trạng thái hiện tại là **approved**, chưa cancelled/expired/completed.
-3. Thời hạn phê duyệt/grant chưa hết.
-4. Bằng chứng và ngưỡng approver vẫn hợp lệ theo chính sách áp dụng.
-5. **Password revision hoặc recovery epoch** chưa thay đổi theo cách làm mất hiệu lực grant.
-6. Grant do server cấp đúng mục đích, còn hạn và chưa dùng lần nào.
-7. Trạng thái tài khoản không bị khóa theo một quy tắc cấm khôi phục.
+1. Request matches the target account and approved action.
+2. Current state is **approved**, not cancelled/expired/completed.
+3. Approval/grant lifetime has not elapsed.
+4. Evidence and approver quorum remain valid under applicable policy.
+5. **Password revision or recovery epoch** has not changed in a way that invalidates the grant.
+6. Server-issued grant matches purpose, is unexpired, and has never been used.
+7. Account status is not locked under a rule forbidding recovery.
 
-Nếu một người dùng đổi mật khẩu bằng kênh hợp lệ trong lúc hồ sơ khôi phục vẫn pending, hệ thống phải vô hiệu hóa hoặc đánh giá lại hồ sơ cũ theo chính sách. Không để quyết định từ ngày trước ghi đè mật khẩu vừa được thay đổi.
+If a user changes their password through a valid channel while a recovery case remains pending, the system must invalidate or re-evaluate the stale case per policy. Never let yesterday's decision overwrite a freshly changed password.
 
-## 6. Bằng chứng, quyền riêng tư và kênh phê duyệt
+## 6. Evidence, privacy, and delivery channels
 
-Hồ sơ khôi phục có thể chứa dữ liệu nhạy cảm hơn cả thông tin đăng nhập: tài liệu danh tính, số liên lạc, lịch sử hoạt động và thông tin nội bộ. Chỉ thu thập **dữ liệu cần thiết**, theo cơ sở pháp lý/chính sách phù hợp, giới hạn người xem và thời gian giữ.
+Recovery case files can hold data more sensitive than login credentials: identity documents, contact numbers, activity logs, and internal notes. Collect only **necessary data** under valid legal/policy grounds, restricting viewers and retention periods.
 
-Các nguyên tắc:
+Principles:
 
-- **Dữ liệu đã lộ công khai** chỉ là ngữ cảnh, không phải bằng chứng quyền sở hữu mạnh.
-- Bằng chứng từ **cùng một kênh nghi bị chiếm** không được coi là nhiều yếu tố độc lập.
-- Recovery code phải là giá trị ngẫu nhiên, lưu theo cơ chế an toàn, **dùng một lần** và được thu hồi khi sử dụng.
-- Liên lạc với người dùng thông qua kênh đã xác lập **trước khi xảy ra sự cố**, nếu kênh đó còn đáng tin; không tùy tiện gửi token tới email/số điện thoại mới do requester vừa khai.
-- Nhân viên chỉ được xem **bản tóm tắt đủ ra quyết định**, không cần mật khẩu gốc, session token hoặc toàn bộ tài liệu cho mọi người.
-- Tài liệu gốc nếu phải lưu phải được mã hóa, kiểm soát truy cập, có retention/deletion và chống tải xuống không cần thiết.
-- Khi từ chối, thông báo cho requester một cách phù hợp mà **không tiết lộ chính xác quy tắc chấm điểm hoặc metadata bí mật** có thể giúp vượt kiểm tra lần sau.
+- **Publicly leaked data** is context at best, never strong proof of ownership.
+- Evidence from **the same channel suspected of compromise** cannot count as multiple independent factors.
+- Recovery codes must be random, safely stored, **single-use**, and revoked upon use.
+- Contact users through channels established **before the incident** if still trustworthy; never arbitrarily send tokens to a new email/phone supplied by the requester.
+- Staff should view only a **decision-sufficient summary**, without exposing plaintext passwords, session tokens, or full documents to everyone.
+- Raw documents, if retained, must be encrypted, access-controlled, retention/deletion-managed, and protected against unnecessary downloads.
+- On rejection, notify the requester appropriately **without exposing exact scoring rules or secret metadata** that would aid bypassing future checks.
 
-### Thông báo không đồng nghĩa cấp quyền
+### Notification is not authorization
 
-Hệ thống có thể gửi cảnh báo “Có yêu cầu khôi phục tài khoản của bạn” tới kênh liên lạc cũ, nhưng một email cảnh báo **không phải reset token**. Nếu email bị chiếm, gửi thông báo vẫn có thể hữu ích cho điều tra nhưng **không được xem đó là xác thực người nhận**.
+The system may send a warning—"An account recovery request was made"—to old contact channels, yet a warning email **is not a reset token**. If email is compromised, sending a notice can still help investigations, though it **must never be treated as authenticating the recipient**.
 
-Khi approval hoàn tất, token hành động phải được phân phối qua một **kênh được chính sách xác nhận còn an toàn**. Nếu không tồn tại kênh như vậy, có thể yêu cầu người dùng hoàn thành bước proofing bổ sung hoặc nhận quyền qua một quy trình bảo đảm tương đương; không cấp thẳng reset link cho bất kỳ người nào liên hệ tổng đài.
+Once approval completes, action tokens must be delivered over a **channel confirmed safe by policy**. If no such channel exists, require supplemental proofing or deliver access through an equivalent-assurance process; never hand reset links casually to anyone calling the helpdesk.
 
-## 7. Thiết kế lưu trữ cho yêu cầu, phê duyệt và grant
+## 7. Storage design for requests, approvals, and grants
 
-Một thiết kế minh họa với PostgreSQL tách ba đối tượng:
+An illustrative PostgreSQL design separates three entities:
 
-- **recovery_requests:** hồ sơ và trạng thái quyết định.
-- **recovery_approvals:** ai duyệt/từ chối và căn cứ chính sách.
-- **recovery_grants:** token hành động có thời hạn, dùng một lần, chỉ được tạo sau khi đủ điều kiện.
+- **recovery_requests:** case file and decision state.
+- **recovery_approvals:** who approved/rejected and under which policy basis.
+- **recovery_grants:** time-bound, single-use action tokens created only after conditions pass.
 
 ~~~sql
 CREATE TABLE recovery_requests (
@@ -237,53 +237,53 @@ CREATE TABLE recovery_grants (
 );
 ~~~
 
-Đây là **một mô hình giảng dạy**, chưa bao gồm đầy đủ bảng outbox, audit, evidence vault, tenant, permission hay retention. Trong production, cần xác minh tính toàn vẹn giữa request.user_id và grant.user_id (ví dụ bằng khóa ghép/ràng buộc hoặc code transaction tin cậy), đồng thời thêm các kiểm tra role/quorum ở lớp chính sách.
+This is a **teaching model** and omits complete outbox, audit, evidence vault, tenant, permission, or retention tables. In production, enforce integrity between `request.user_id` and `grant.user_id` (e.g., via composite keys/constraints or trusted transactional code), and add role/quorum enforcement in the policy layer.
 
-### Vì sao tách bảng grant?
+### Why separate the grant table?
 
-**Approval record không nên là bearer credential.** Một approver bấm “Approve” không được làm cho người đang giữ ID yêu cầu có thể tự động đặt lại mật khẩu. Server chỉ tạo grant khi chính sách đã thỏa, rồi chuyển **token ngẫu nhiên có entropy cao** tới kênh đã được phê duyệt.
+**An approval record must not be a bearer credential.** Clicking "Approve" must not let anyone holding a request ID automatically reset a password. The server mints a grant only once policy passes, then delivers a **high-entropy random token** to the approved channel.
 
-Để lưu grant:
+To store grants:
 
-- Sinh token bằng CSPRNG, ví dụ **32 byte ngẫu nhiên**.
-- Lưu digest (hoặc HMAC theo thiết kế) của token, **không lưu raw token**.
-- Gắn token với request ID, user ID, mục đích password_reset, expiry và password_revision.
-- Thu hồi sau khi dùng; thu hồi sớm nếu request bị hủy, tài khoản đổi mật khẩu hoặc phát hiện rủi ro.
-- Nếu cần gửi token bằng worker, ghi **outbox payload được mã hóa bằng AEAD** trong cùng transaction cấp grant, giữ khóa ngoài database và kiểm soát quyền worker. Không ghi token rõ trong log/queue.
+- Generate the token with a CSPRNG, e.g., **32 random bytes**.
+- Store the token's digest (or HMAC per design), **never the raw token**.
+- Bind the token to request ID, user ID, `password_reset` purpose, expiry, and `password_revision`.
+- Revoke after use; revoke early if the request is cancelled, the account changes password, or risk emerges.
+- If a worker must deliver the token, write an **AEAD-encrypted outbox payload** in the same transaction that issues the grant, keeping keys outside the DB and controlling worker privileges. Never log/queue plaintext tokens.
 
-SHA-256 digest có thể phù hợp để lưu **token ngẫu nhiên 256 bit** nhằm đối chiếu, vì token không được chọn theo trí nhớ con người. **Không dùng SHA-256(password) để lưu mật khẩu:** mật khẩu có thể bị đoán ngoại tuyến, cần Argon2id hoặc thuật toán password hashing chuyên dụng có salt và work factor.
+A SHA-256 digest can work for storing a **256-bit random token** for matching, since tokens are not human-memorized. **Never use SHA-256(password) to store passwords:** passwords can be guessed offline and need Argon2id or a dedicated password hashing algorithm with salts and work factors.
 
-## 8. Phê duyệt nguyên tử và chống race condition
+## 8. Atomic approvals and preventing race conditions
 
-Hai approver có thể bấm duyệt gần như cùng lúc. Một yêu cầu cũng có thể vừa bị **cancelled** khi một người duyệt, hoặc mật khẩu tài khoản vừa được đổi. Nếu code chỉ kiểm tra trạng thái trước rồi cập nhật không có điều kiện, hệ thống có thể tạo grant cho hồ sơ không còn hợp lệ.
+Two approvers can click approve nearly simultaneously. A request could also be **cancelled** right as someone approves, or the account's password could just have been changed. Checking state first and updating unconditionally later can mint grants for invalid cases.
 
-**Cách tiếp cận:** đóng mọi bước làm thay đổi quyết định vào transaction. Cần có một **điểm tuần tự hóa** theo user hoặc request và thứ tự khóa nhất quán.
+**Approach:** wrap all decision-mutating steps in a transaction. Establish a **serialization point** per user or request with consistent lock ordering.
 
 ~~~text
 BEGIN TRANSACTION
-    khóa user theo id
-    khóa recovery_request theo id
-    xác minh lại status, expiry, policy, password_revision
-    kiểm tra approver, xung đột lợi ích, role và MFA
+    lock user by id
+    lock recovery_request by id
+    re-verify status, expiry, policy, password_revision
+    verify approver, conflict of interest, role, and MFA
     insert approval (unique request + approver)
-    đọc lại tập approvals trong giao dịch
-    nếu đạt quorum và đủ loại bằng chứng:
+    re-read approval set inside transaction
+    if quorum and required evidence types are met:
         set request.status = approved, approved_until = ...
-        tạo recovery_grant một lần, token_digest + expiry
-        ghi outbox event được bảo vệ + audit decision
-    nếu chưa đạt:
-        chỉ lưu approval và audit, request vẫn pending
+        create recovery_grant once, token_digest + expiry
+        write protected outbox event + decision audit
+    if not yet met:
+        save approval and audit only, request remains pending
 COMMIT
 ~~~
 
-Các điều kiện chỉ có thể được áp dụng chính xác khi lớp điều phối **kiểm tra số hàng bị ảnh hưởng** và bảo đảm transaction thật. Nếu một bước lỗi, **ROLLBACK toàn bộ**, không để lại approval/decision/grant không nhất quán.
+Conditions hold accurately only when orchestration **checks affected row counts** and enforces real transactions. If any step fails, **ROLLBACK everything**, leaving no inconsistent approval/decision/grant.
 
-### SQL minh họa cho quyết định (không phải script độc lập)
+### Illustrative decision SQL (not a standalone script)
 
 ~~~sql
 BEGIN;
 
--- Sau khi đã xác định user_id theo request_id ở bước định tuyến:
+-- After resolving user_id by request_id at routing step:
 SELECT id, password_revision, status
 FROM users
 WHERE id = :user_id
@@ -296,12 +296,12 @@ FROM recovery_requests
 WHERE id = :request_id AND user_id = :user_id
 FOR UPDATE;
 
--- Ứng dụng bắt buộc kiểm tra:
+-- Application must verify:
 -- status = 'pending_review'
--- review_expires_at > thời điểm quyết định
--- revision hiện tại khớp hoặc chính sách tái thẩm định áp dụng
--- approver đang đủ quyền, MFA/step-up hợp lệ, không xung đột lợi ích
--- evidence policy đã thỏa; nếu không thì ROLLBACK.
+-- review_expires_at > decision timestamp
+-- current revision matches or re-evaluation policy applies
+-- approver holds active permissions, valid MFA/step-up, no conflict of interest
+-- evidence policy satisfied; otherwise ROLLBACK.
 
 INSERT INTO recovery_approvals (
     id, request_id, approver_id, decision,
@@ -312,34 +312,34 @@ VALUES (
     :role, :policy_version, :reason_code
 );
 
--- Đọc và đánh giá quorum từ danh sách approver độc lập,
--- không chỉ COUNT(*) nếu policy yêu cầu nhóm/vai trò khác nhau.
+-- Read and evaluate quorum from independent approvers,
+-- not merely COUNT(*) if policy mandates distinct groups/roles.
 SELECT approver_id, role_at_decision, decision
 FROM recovery_approvals
 WHERE request_id = :request_id;
 
--- Nếu policy đã đạt: UPDATE request với expected version,
--- INSERT grant một lần và outbox. Nếu chưa đạt, giữ pending.
--- Chỉ COMMIT khi mọi điều kiện và ghi đều hợp lệ.
+-- If policy met: UPDATE request with expected version,
+-- INSERT grant once and outbox. Otherwise keep pending.
+-- COMMIT ONLY when all checks and writes succeed.
 
 COMMIT;
 ~~~
 
-**Lưu ý về CHECK policy:** Với hai nhóm approver bắt buộc, COUNT(*) = 2 **chưa đủ** nếu cả hai cùng nhóm không hợp lệ; cần policy engine kiểm tra vai trò, tính độc lập và dữ liệu xác minh. UNIQUE (request_id, approver_id) ngăn một ID tự bấm hai lần nhưng không phát hiện hai tài khoản được cấp cho cùng một con người. Hệ thống IAM và chính sách phân quyền cần xử lý điều đó.
+**Note on policy CHECKs:** With two mandatory approver groups, `COUNT(*) = 2` is **insufficient** if both belong to an invalid/same group; a policy engine must verify roles, independence, and verification data. `UNIQUE (request_id, approver_id)` stops one ID from clicking twice, yet cannot detect two admin accounts held by one person. The IAM system and authorization policy must enforce that.
 
-### Không cấp hai grant do callback chạy lại
+### Never issue two grants due to callback retries
 
-Nhà cung cấp thông báo, gateway hoặc trình duyệt có thể retry. Cần:
+Notification providers, gateways, or browsers can retry. Ensure:
 
-- Kiểm tra request.status, version và password_revision ngay trong transaction.
-- Có UNIQUE trên request_id trong **recovery_grants** nếu mỗi request chỉ được phép có một grant.
-- Không gửi token khi transaction rollback.
-- Tách event ID và idempotency khỏi token, tránh thay token/cấp lại vô tình sau một lỗi mạng.
-- Nếu approval đã commit nhưng response bị mất, truy hồi trạng thái đã lưu; không diễn giải request retry như một phê duyệt mới.
+- `request.status`, `version`, and `password_revision` are checked inside the transaction.
+- `UNIQUE` constraint on `request_id` in **recovery_grants** if each request permits at most one grant.
+- No token is sent if the transaction rolls back.
+- Decouple event IDs and idempotency from tokens so network errors do not accidentally regenerate/reissue tokens.
+- If approval committed but the response dropped, fetch stored state; never interpret a retried request as a fresh approval.
 
-## 9. Pseudocode điều phối phê duyệt
+## 9. Approval orchestration pseudocode
 
-Pseudocode này tập trung **quyết định có kiểm soát**, không hiện thực đầy đủ framework hay identity proofing:
+This pseudocode focuses on **controlled decision-making**, without implementing the full framework or identity proofing:
 
 ~~~python
 from dataclasses import dataclass
@@ -351,11 +351,11 @@ class DecisionResult:
 
 
 def approve_recovery(request_id, approver, policy, repo):
-    # Trước đó: approver đã đăng nhập ở phiên quản trị,
-    # thực hiện step-up/MFA và được rate limit.
+    # Prior: approver signed into admin session,
+    # completed step-up/MFA, and passed rate limits.
     require_admin_step_up(approver)
 
-    # Lookup chỉ phục vụ định tuyến khóa, KHÔNG quyết định quyền.
+    # Lookup routes locks ONLY; it does NOT decide authorization.
     user_id = repo.lookup_request_user_id(request_id)
     if user_id is None:
         return DecisionResult("not_available")
@@ -375,14 +375,14 @@ def approve_recovery(request_id, approver, policy, repo):
             tx.rollback()
             return DecisionResult("not_available")
 
-        # Không nhận risk_tier hoặc required_approvals từ client.
-        # Đánh giá role, conflict of interest, bằng chứng và policy
-        # từ server-side state mới nhất.
+        # Never accept risk_tier or required_approvals from the client.
+        # Evaluate role, conflict of interest, evidence, and policy
+        # from the latest server-side state.
         if not policy.can_approve(approver, user, request):
             tx.rollback()
             return DecisionResult("not_available")
 
-        # Unique(request_id, approver_id) chống ghi trùng.
+        # Unique(request_id, approver_id) prevents duplicate inserts.
         tx.add_approval(
             request_id=request.id,
             approver_id=approver.id,
@@ -394,11 +394,11 @@ def approve_recovery(request_id, approver, policy, repo):
         if policy.quorum_and_evidence_satisfied(
             request, approvals, user
         ):
-            # Hàm này chỉ được gọi một lần trên request; trong cùng TX:
-            # - request -> approved với approved_until
-            # - tạo grant ngẫu nhiên với digest và TTL
-            # - ghi encrypted outbox event cho kênh đã xác minh
-            # - ghi audit an toàn
+            # Called at most once per request; inside the same TX:
+            # - request -> approved with approved_until
+            # - create random grant with digest and TTL
+            # - write encrypted outbox event for verified channel
+            # - write secure audit
             tx.approve_and_issue_recovery_grant(request, user)
             return DecisionResult("approved")
 
@@ -406,36 +406,36 @@ def approve_recovery(request_id, approver, policy, repo):
         return DecisionResult("awaiting_other_approvers")
 ~~~
 
-**Giới hạn của ví dụ:** Đây là pseudocode có các API giả định như require_admin_step_up và repo.transaction, không phải chương trình chạy độc lập. Nó chỉ đúng nếu transaction manager commit khi thoát khối thành công, mọi hàm kiểm tra dữ liệu đều dùng trạng thái trong transaction, và **approve_and_issue_recovery_grant** đảm bảo không tạo token ngoài cơ chế lưu trữ/audit/outbox được bảo vệ. Trong bản triển khai thật, nên lấy mật khẩu/token/raw evidence ra khỏi mọi logger và tuân thủ giao thức notification.
+**Scope limitations of this example:** This is pseudocode using hypothetical APIs such as `require_admin_step_up` and `repo.transaction`, not a standalone runnable program. It is sound only if the transaction manager commits cleanly on block exit, all validation helpers read in-transaction state, and `approve_and_issue_recovery_grant` guarantees tokens are never emitted outside protected storage/audit/outbox mechanisms. In real deployments, keep passwords/tokens/raw evidence out of every logger and follow notification protocols.
 
-Nhánh từ chối không nên tiết lộ chi tiết policy hoặc lý do từ chối cho requester chưa được xác minh. Nhân viên có quyền audit có thể xem reason code qua kênh đã xác thực.
+The rejection branch should not leak policy details or refusal reasons to an unverified requester. Staff with audit privileges can inspect reason codes via authenticated channels.
 
-## 10. Sau phê duyệt: cấp grant và đặt mật khẩu mới an toàn
+## 10. Post-approval: issuing grants and setting a new password safely
 
-**Approval chưa kết thúc khôi phục.** Sau khi đủ điều kiện, server tạo **grant ngắn hạn, một lần dùng** cho đúng tài khoản và gửi qua kênh khôi phục đã được xác minh. Người dùng cần chứng minh sở hữu grant ở bước thực thi. Grant **không được dùng trực tiếp như session login đầy đủ**.
+**Approval does not finish recovery.** Once criteria are satisfied, the server creates a **short-lived, single-use grant** for the exact account and sends it over a verified recovery channel. The user must prove possession of the grant at execution time. Grants **must never be used directly as full login sessions**.
 
-Luồng thực thi:
+Execution flow:
 
 ~~~mermaid
 flowchart TD
-    A["Review đủ chính sách và quorum"] --> B["Cấp grant ngẫu nhiên, lưu digest, expiry"]
-    B --> C["Worker gửi grant qua kênh phục hồi đã xác minh"]
-    C --> D["Người dùng gửi grant + mật khẩu mới qua TLS"]
-    D --> E["Kiểm tra token, rate limit và chính sách mật khẩu"]
-    E --> F["Argon2id hash mật khẩu mới với salt mới"]
-    F --> G["BEGIN transaction ngắn"]
-    G --> H["Khóa user rồi recovery request/grant"]
-    H --> I{"Approval/grant/revision còn hợp lệ?"}
-    I -- "Không" --> J["ROLLBACK; từ chối an toàn"]
-    I -- "Có" --> K["Thay credential, tăng revision/epoch"]
-    K --> L["Consume grant + complete request + revoke grant khác"]
-    L --> M["Ghi audit/outbox, COMMIT"]
-    M --> N["Thu hồi phiên theo policy; thông báo bảo mật"]
+    A["Review meets policy and quorum"] --> B["Issue random grant, store digest, expiry"]
+    B --> C["Worker delivers grant via verified recovery channel"]
+    C --> D["User submits grant + new password over TLS"]
+    D --> E["Validate token, rate limit, and password policy"]
+    E --> F["Argon2id hash new password with fresh salt"]
+    F --> G["BEGIN short transaction"]
+    G --> H["Lock user then recovery request/grant"]
+    H --> I{"Approval/grant/revision still valid?"}
+    I -- "No" --> J["ROLLBACK; safe rejection"]
+    I -- "Yes" --> K["Replace credential, increment revision/epoch"]
+    K --> L["Consume grant + complete request + revoke other grants"]
+    L --> M["Write audit/outbox, COMMIT"]
+    M --> N["Revoke sessions per policy; security notification"]
 ~~~
 
-### Password hashing trong bước thực thi
+### Password hashing in the execution step
 
-Hash mật khẩu mới bằng **Argon2id**, hoặc thuật toán password hashing được phê duyệt, với salt ngẫu nhiên mới và chi phí được benchmark trên hệ thống mục tiêu. Ví dụ Python với argon2-cffi:
+Hash the new password with **Argon2id**, or an approved password hashing algorithm, using a fresh random salt and costs benchmarked on the target system. Python example using `argon2-cffi`:
 
 ~~~python
 from argon2 import PasswordHasher, Type
@@ -451,140 +451,140 @@ hasher = PasswordHasher(
 
 
 def new_credential_from_recovery(new_password: str) -> str:
-    # Chỉ gọi sau validation password, rate limit và kiểm tra
-    # sơ bộ rằng grant có tồn tại, chưa bị từ chối.
-    # Thư viện tự tạo salt ngẫu nhiên cho từng lần hash.
+    # Call only after password validation, rate limiting, and preliminary
+    # checks that the grant exists and is not rejected.
+    # The library generates a fresh random salt per hash call.
     return hasher.hash(new_password)
 ~~~
 
-Cost ở trên chỉ minh họa, **không phải ngưỡng cố định cho mọi ứng dụng**. Argon2id dùng CPU/RAM đáng kể, nên cần giới hạn số yêu cầu hash đồng thời. Hash nên được chuẩn bị **ngoài transaction ngắn** để không giữ khóa DB trong lúc KDF chạy; sau đó kiểm tra lại toàn bộ quyền grant **bên trong transaction**.
+Costs above are illustrative, **not fixed thresholds for every application**. Argon2id uses substantial CPU/RAM, so bound concurrent hashing requests. Hashing should happen **outside the short DB transaction** to avoid holding locks while the KDF runs; then re-verify all grant permissions **inside the transaction**.
 
-Hash cũ có thể là bcrypt, scrypt hoặc PBKDF2; quá trình recovery không cần biết mật khẩu cũ nếu đã **xác minh đầy đủ quyền khôi phục qua quy trình độc lập**. Hash mới phải được tạo **trực tiếp từ mật khẩu mới**, không từ digest legacy. Nếu dùng pepper, áp dụng thiết kế pepper hiện hành và lưu pepper version tương ứng trong cùng giao dịch; không để pepper lộ trong database.
+The old hash might be bcrypt, scrypt, or PBKDF2; recovery does not need the old password once **recovery rights are thoroughly verified via an independent workflow**. The new hash must be computed **directly from the new password**, never from a legacy digest. If using a pepper, apply the current pepper design and store the corresponding pepper version in the same transaction; never expose the pepper inside the database.
 
-### Bảo đảm token không dùng lại
+### Guaranteeing tokens are never reused
 
-Cần liên kết các thao tác sau **atomically trong một transaction**:
+Bind the following operations **atomically inside one transaction**:
 
-1. Khóa user, request và grant theo thứ tự nhất quán.
-2. Xác minh request đã được approved, còn hạn, grant đúng purpose và **chưa consumed/revoked**, password_revision trùng với lúc cấp.
-3. Cập nhật scheme/hash/pepper_version/revision cho credential mới.
-4. Consume grant, đánh dấu request completed; thu hồi các grant/reset token khác chưa dùng cho user theo chính sách.
-5. Tăng session epoch hoặc ghi lệnh thu hồi phiên phù hợp; ghi audit và event outbox không chứa mật khẩu/token.
-6. COMMIT. Nếu một điều kiện hoặc ghi thất bại, ROLLBACK tất cả.
+1. Lock user, request, and grant in a consistent order.
+2. Verify the request is approved, unexpired, the grant matches purpose and is **unconsumed/unrevoked**, and `password_revision` matches issuance.
+3. Update `scheme`/`hash`/`pepper_version`/`revision` for the new credential.
+4. Consume the grant, mark the request completed, and revoke other unused grants/reset tokens for the user per policy.
+5. Increment the session epoch or record appropriate session-revocation commands; write audits and outbox events without passwords/tokens.
+6. COMMIT. If any check or write fails, ROLLBACK everything.
 
-Nếu chỉ **đổi hash rồi commit**, sau đó mới xóa grant, tiến trình có thể chết ở giữa và grant vẫn còn quyền reset. Đó là lỗi nghiêm trọng. Việc consume token và thay credential phải có cùng ranh giới transaction hoặc cơ chế phân tán được thiết kế với bất biến tương đương.
+If you **update the hash and commit** first and delete the grant afterward, the process could crash in between, leaving the grant reusable. That is a severe bug. Token consumption and credential replacement must share the same transaction boundary or a distributed mechanism enforcing equivalent invariants.
 
-## 11. Quy trình phê duyệt và chính sách phiên đăng nhập
+## 11. Approval workflows and session policy
 
-Một approval thành công thường cần có cơ chế phát hiện sự kiện trái phép và xử lý session:
+A successful approval normally requires unauthorized-event detection and session handling:
 
-| Thành phần | Quy tắc cần quyết định |
+| Component | Rule to decide |
 | --- | --- |
-| **Session đang hoạt động** | Thu hồi hoặc yêu cầu tái xác thực theo rủi ro; trường hợp account takeover nên ưu tiên chặn những phiên cũ. |
-| **Refresh token** | Revoke/rotate token cũ; không chỉ thay password hash. |
-| **JWT tự chứa** | Đổi mật khẩu **không tự vô hiệu hóa JWT đã ký**; dùng TTL ngắn, phiên bản session hoặc cơ chế revocation phù hợp. |
-| **MFA/passkey** | Nếu quá trình recovery bao gồm thay một yếu tố, bắt buộc quy trình riêng để đăng ký lại; không tự loại bỏ tất cả MFA. |
-| **Kênh liên lạc đã đăng ký** | Thông báo sự kiện bảo mật qua các kênh đáng tin, tránh gửi grant vào kênh đang nghi bị chiếm. |
-| **API key hoặc khóa tổ chức** | Đánh giá riêng; reset password không mặc nhiên thu hồi mọi credential độc lập. |
-| **Audit/incident response** | Ghi sự kiện, policy version và approver ID; theo dõi bất thường, không log bí mật. |
+| **Active sessions** | Revoke or demand reauthentication per risk; in takeover scenarios prioritize blocking old sessions. |
+| **Refresh tokens** | Revoke/rotate old tokens; do not merely swap the password hash. |
+| **Self-contained JWTs** | Changing the password **does not auto-invalidate signed JWTs**; use short TTLs, session versions, or proper revocation mechanisms. |
+| **MFA/passkeys** | If recovery replaces a factor, require a separate re-enrollment flow; never strip all MFA automatically. |
+| **Registered channels** | Notify security events across trusted channels; avoid sending grants to channels suspected of compromise. |
+| **API keys or org keys** | Evaluate separately; password resets do not implicitly revoke all independent credentials. |
+| **Audit/incident response** | Record events, policy versions, and approver IDs; monitor anomalies without logging secrets. |
 
-**Quyền được phê duyệt phải có phạm vi tối thiểu.** Ví dụ quyền password_reset không tự cho phép thay email, thêm phương thức MFA mới, chuyển quyền sở hữu tổ chức hoặc vô hiệu hóa kiểm soát chống gian lận.
+**Approved authority must be minimally scoped.** For instance, `password_reset` authority does not implicitly permit changing email, adding new MFA methods, transferring org ownership, or disabling anti-fraud controls.
 
-Không tuyên bố “đã đăng xuất mọi thiết bị” nếu hệ thống chỉ mới xếp hàng yêu cầu thu hồi tới một session store khác mà chưa có xác nhận thực thi.
+Never claim "logged out of all devices" if the system merely enqueued revocation messages to another session store without execution confirmation.
 
-## 12. Các trường hợp cần từ chối hoặc chuyển lên cấp cao hơn
+## 12. Cases requiring rejection or escalation
 
-| Tình huống | Phản ứng an toàn |
+| Situation | Safe response |
 | --- | --- |
-| Người yêu cầu chỉ biết thông tin hồ sơ công khai. | Không xem đó là chứng cứ đủ; yêu cầu phương thức kiểm chứng mạnh hơn. |
-| Email khôi phục nghi đã bị chiếm. | Không gửi grant vào đúng email đó chỉ vì nó có trong database. |
-| Approver tự duyệt hồ sơ mình tạo hoặc tài khoản của mình. | Từ chối quyết định, ghi audit và chuyển cho approver độc lập. |
-| Hai phê duyệt đến từ cùng một người qua hai tài khoản admin. | Không đếm là độc lập nếu policy yêu cầu hai người thật khác nhau. |
-| Request đã expired/cancelled nhưng callback approval đến trễ. | Không chấp nhận; không tạo grant. |
-| Tài khoản vừa đổi mật khẩu sau khi mở hồ sơ recovery. | Kiểm tra revision/epoch; thu hồi hoặc yêu cầu đánh giá lại. |
-| Approval chỉ đủ số lượng nhưng thiếu vai trò/nhóm bắt buộc. | Giữ pending; không được tự cấp grant. |
-| Không có kênh độc lập nào còn tin cậy. | Không hạ cấp bằng việc gửi token vào kênh mới do requester tự khai; dùng quy trình proofing đã phê duyệt. |
-| Có dấu hiệu tấn công hỗ trợ khách hàng hoặc cưỡng ép nhân viên. | Tạm dừng, escalation tới security và giữ bằng chứng/audit an toàn. |
-| Thư viện hash hoặc secret manager gặp lỗi. | Fail closed; không lưu mật khẩu bản rõ/không bỏ pepper để “cho kịp xử lý”. |
-| Khôi phục đã approved nhưng grant bị dùng trước đó. | Không cho dùng lại; yêu cầu luồng mới nếu cần. |
-| App mất kết nối ngay lúc COMMIT. | Truy hồi trạng thái transaction bằng ID/grant trước khi retry; không cấp quyền lần nữa một cách mù quáng. |
+| Requester knows only public profile info. | Do not treat as sufficient proof; demand stronger verification methods. |
+| Recovery email is suspected compromised. | Never send grants to that email merely because it sits in the DB. |
+| Approver approves a case they created or their own account. | Reject decision, log audit, and route to an independent approver. |
+| Two approvals come from one person via two admin accounts. | Do not count as independent if policy demands two distinct humans. |
+| Request expired/cancelled when approval callback arrives late. | Reject; mint no grant. |
+| Account just changed password after recovery case opened. | Check revision/epoch; revoke or mandate re-evaluation. |
+| Approvals meet count yet lack a mandatory role/group. | Keep pending; never issue grant. |
+| No independent trusted channel remains. | Do not downgrade by sending tokens to a requester-supplied channel; use approved proofing workflow. |
+| Signs of customer-support attacks or staff coercion. | Pause, escalate to security, and preserve safe evidence/audits. |
+| Hash library or secret manager fails. | Fail closed; never store plaintext or drop pepper "to meet SLAs." |
+| Recovery approved yet grant already consumed earlier. | Disallow reuse; require a new flow if needed. |
+| App loses connection right at COMMIT. | Query transaction state by ID/grant before retrying; never blindly re-grant. |
 
-**Phê duyệt rủi ro cao cần có đường ngoại lệ có quản lý** cho các sự cố thật sự đặc biệt, nhưng đường ngoại lệ cũng phải có quyền hạn rõ, bằng chứng được lưu theo quy định, thời hạn và audit. “Break-glass” không đồng nghĩa với khả năng một admin bỏ qua mọi cơ chế kiểm chứng mà không ai biết.
+**High-risk approvals need a governed exception path** for truly extraordinary incidents, yet exception paths also require explicit permissions, policy-retained evidence, expirations, and audits. "Break-glass" does not mean an admin bypassing every check unnoticed.
 
-## 13. Audit, metric và kiểm thử bảo mật
+## 13. Auditing, metrics, and security testing
 
-Audit trail cần cho phép trả lời **ai, vào lúc nào, theo chính sách gì, cho tài khoản nào và dựa vào loại bằng chứng nào** đã ra quyết định. Những sự kiện nên lưu ở kênh được bảo vệ chống sửa trái phép:
+Audit trails must answer **who, when, under what policy, for which account, and based on which evidence types** a decision was made. Events to store in tamper-resistant channels:
 
 - Recovery request created, evidence requested, evidence verified, risk tier changed.
-- Review approval/rejection với approver ID, role, policy version, reason code.
-- Approval quorum reached, grant issued, delivered (nếu biết), expired, revoked hoặc consumed.
+- Review approval/rejection with approver ID, role, policy version, and reason code.
+- Approval quorum reached, grant issued, delivered (if known), expired, revoked, or consumed.
 - Credential changed, password revision/session epoch updated, session revocation requested/applied.
-- Attempt to approve own request, duplicate approval, mismatched role, conflict of interest hoặc yêu cầu ngoài hạn.
+- Attempts to self-approve, duplicate approvals, role mismatches, conflicts of interest, or out-of-window actions.
 
-**Không lưu** mật khẩu, raw reset token, URL chứa token, khóa pepper, đầy đủ giấy tờ nhận dạng trong audit log chung. Với evidence vault, ghi reference ID và áp dụng retention, mã hóa, quyền xem tối thiểu. Những người có quyền đọc log không được tự động có quyền reset tài khoản.
+**Never store** passwords, raw reset tokens, token-bearing URLs, pepper keys, or full identity documents in general audit logs. For evidence vaults, log a reference ID and enforce retention, encryption, and least-privilege viewing. People with log-read permissions must not automatically hold account-reset rights.
 
-### Metric cần theo dõi
+### Metrics to track
 
-- Thời gian chờ phê duyệt theo risk tier, tỷ lệ pending/rejected/approved/expired.
-- Tỷ lệ escalation và thiếu bằng chứng, số yêu cầu bị hủy vì credential revision đổi.
-- Số lần tự phê duyệt bị chặn, yêu cầu từ một approver bất thường, grant phát hành không được dùng.
-- Lỗi outbox/notification, thời gian grant còn sống, số lần thử token đã consumed.
-- Độ trễ và tài nguyên Argon2id khi thực thi reset; số login thất bại hoặc rủi ro sau recovery.
+- Approval wait time by risk tier; pending/rejected/approved/expired rates.
+- Escalation and missing-evidence rates; requests cancelled due to credential revision changes.
+- Blocked self-approvals, anomalous activity from one approver, grants issued unused.
+- Outbox/notification failures, remaining grant lifetimes, attempts against consumed tokens.
+- Argon2id latency and resource usage during resets; post-recovery failed logins or risk events.
 
-Metric không được trở thành mục tiêu ép nhân viên tăng **tỷ lệ approval** bằng cách giảm yêu cầu kiểm chứng.
+Metrics must never become targets pressuring staff to boost **approval rates** by lowering verification rigor.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum test matrix
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Request hợp lệ, evidence đủ, approver được phép. | Ghi decision/audit; nếu đủ quorum thì chuyển approved đúng policy. |
-| Chưa đủ số approver hoặc thiếu nhóm bắt buộc. | Vẫn pending, không tạo grant. |
-| Maker tự approve, hai tài khoản của cùng người hoặc approval trùng. | Bị chặn, không tăng quorum. |
-| Request expired/rejected/cancelled. | Không chấp nhận approval đến trễ, không cấp grant. |
-| Mật khẩu vừa đổi giữa lúc review. | Revision mismatch, yêu cầu đánh giá lại hoặc vô hiệu hóa hồ sơ. |
-| Hai approver bấm đồng thời vào quyết định cuối. | Chỉ một transition approved và tối đa một grant cho request. |
-| Mất phản hồi ngay sau COMMIT approval. | Retry truy hồi trạng thái, không tạo grant thứ hai. |
-| Approval đủ nhưng kênh gửi grant không còn tin cậy. | Không gửi token sang kênh nghi bị chiếm; chuyển quy trình theo chính sách. |
-| Token grant sai purpose/expired/revoked/consumed. | Không reset credential. |
-| Hai request dùng cùng grant đồng thời. | Tối đa một thay đổi mật khẩu thành công. |
-| Hai grant cũ cùng user đã được phát hành trong những request trước. | Sau một reset thành công, grant còn lại không thể dùng do revoke/revision. |
-| Argon2id tạo hash nhưng transaction thực thi rollback. | Credential cũ còn nguyên, grant không bị consumed. |
-| Password reset commit nhưng thông báo lỗi. | Credential mới có hiệu lực; outbox có thể retry sau commit. |
-| Tài khoản có session cũ/JWT còn hiệu lực. | Thu hồi đúng chính sách bằng session epoch/revocation; không tuyên bố thu hồi nếu chưa xảy ra. |
-| Tài khoản đặc quyền hoặc nghi chiếm quyền. | Dùng policy tăng cường, không giảm quyền kiểm duyệt. |
+| Valid request, sufficient evidence, authorized approver. | Record decision/audit; transition to approved per policy once quorum passes. |
+| Insufficient approvers or missing required group. | Remains pending; no grant created. |
+| Maker self-approves, two accounts of one person, or duplicate approval. | Blocked; does not advance quorum. |
+| Expired/rejected/cancelled request. | Rejects late approvals; mints no grant. |
+| Password changed mid-review. | Revision mismatch triggers re-evaluation or case invalidation. |
+| Two approvers click final approval simultaneously. | Only one `approved` transition and at most one grant per request. |
+| Response lost immediately after approval COMMIT. | Retry resolves stored state; no second grant created. |
+| Approvals met yet delivery channel untrusted. | Never sends token to suspected compromised channel; escalates per policy. |
+| Grant token wrong purpose/expired/revoked/consumed. | Does not reset credential. |
+| Two requests redeem the same grant concurrently. | At most one password change succeeds. |
+| Two older grants for the same user from earlier requests. | After one successful reset, remaining grant fails via revocation/revision. |
+| Argon2id computes hash but execution transaction rolls back. | Old credential stays intact; grant remains unconsumed. |
+| Password reset commits yet notification fails. | New credential takes effect; outbox can retry post-commit. |
+| Account has active old sessions/JWTs. | Revoked per policy via session epoch/revocation; never claim revoked if not executed. |
+| Privileged account or suspected takeover. | Applies elevated policy; never lowers review rigor. |
 
-## 14. Tình huống thực tế và checklist
+## 14. Practical scenario and checklist
 
-Một nhân viên vận hành hệ thống mất điện thoại chứa MFA và không nhớ mật khẩu. Email công việc cũng đang bị nghi đã bị truy cập trái phép. Người đó yêu cầu bộ phận hỗ trợ “bỏ MFA và gửi password reset link ngay” vì công việc khẩn cấp.
+A systems operator loses their MFA phone and cannot remember their password. Their work email is also suspected of unauthorized access. They ask support to "drop MFA and send a password reset link right now" due to an urgent incident.
 
-**Không nên làm:** chỉ hỏi tên, ngày sinh và số điện thoại trong hồ sơ; gửi reset token tới email đang nghi bị chiếm; để người nhận cuộc gọi tự duyệt và đặt mật khẩu cho người yêu cầu. Cách này biến bộ phận hỗ trợ thành đường vòng qua kiểm soát đăng nhập.
+**Do not:** merely ask for name, birth date, and phone number on file; send a reset token to the suspected compromised email; or let the call handler unilaterally approve and set a password for the caller. That turns support into a bypass around login controls.
 
-**Luồng phê duyệt có thể phù hợp:**
+**Suitable approval workflow:**
 
-1. Tạo recovery request ở trạng thái pending_review, xác định tài khoản đích và risk tier cao theo chính sách.
-2. Yêu cầu bằng chứng độc lập được chuẩn bị trước hoặc identity proofing theo quy định, **không dựa riêng vào email đang bị nghi xâm nhập**.
-3. Người làm support ghi nhận bằng chứng; một hoặc nhiều approver độc lập được quyền phù hợp đánh giá. Không dùng chung tài khoản quản trị.
-4. Nếu thiếu bằng chứng, giữ pending hoặc từ chối; nếu đủ quorum, ghi approval có hạn trong transaction, cấp grant phục hồi giới hạn.
-5. Deliver grant qua kênh an toàn đã được xác nhận hoặc quy trình tương đương; không đưa token vào log hoặc màn hình hỗ trợ có người xem không liên quan.
-6. Người dùng đặt mật khẩu mới. Server tạo hash Argon2id với **salt mới**, rồi transaction atomically đổi credential, consume grant, revoke grant cũ và tăng password_revision/session_epoch.
-7. Thực hiện chính sách thu hồi session và đăng ký lại MFA bằng **quy trình tách biệt** có kiểm soát; phát cảnh báo bảo mật sau commit.
-8. Audit lại quyền phê duyệt, grant issuance và những phiên/thiết bị còn hoạt động, có đường xử lý incident nếu phát hiện giả mạo.
+1. Create a recovery request in `pending_review`, resolving the target account and high risk tier per policy.
+2. Require pre-established independent evidence or policy-defined identity proofing, **never relying solely on the suspected breached email**.
+3. Support logs the evidence; one or more appropriately authorized independent approvers review it. Never use shared admin accounts.
+4. If evidence is lacking, keep pending or deny; if quorum passes, record a time-bound approval in a transaction and mint a restricted recovery grant.
+5. Deliver the grant via a confirmed secure channel or equivalent process; keep tokens out of logs and support screens visible to unrelated viewers.
+6. User sets a new password. Server computes an Argon2id hash with a **fresh salt**, then transactionally swaps credentials, consumes the grant, revokes old grants, and increments `password_revision`/`session_epoch`.
+7. Execute session revocation policy and re-enroll MFA through a **separate controlled workflow**; emit security alerts post-commit.
+8. Audit approval authority, grant issuance, and remaining active sessions/devices, with an incident path if impersonation is discovered.
 
-### Checklist phê duyệt khôi phục
+### Recovery approval checklist
 
-1. **Tài khoản và hành động** được định danh chính xác; requester không thể tự chọn chính sách hoặc mức rủi ro.
-2. **Bằng chứng đủ mạnh và phù hợp** với tình huống mất credential; không dựa duy nhất vào KBA hay kênh nghi bị chiếm.
-3. **Approver định danh cá nhân, MFA mạnh, phân quyền tối thiểu**; maker-checker/two-person integrity theo risk tier.
-4. **Không tự duyệt, không đếm trùng, không xung đột lợi ích**; audit đầy đủ quyết định và policy version.
-5. Yêu cầu có **state machine, expiry, cancellation và password_revision binding**; approval không có hiệu lực vô hạn.
-6. Quyết định và grant issuance diễn ra **trong transaction**, chống race với hai approver và retry.
-7. Grant là **bearer token entropy cao**, một lần dùng, thời hạn ngắn, chỉ dành cho password_reset; không phải session đăng nhập.
-8. Token chỉ được gửi qua **kênh khôi phục đã xác minh tin cậy**, lưu digest/HMAC, không lưu token thô trong log/DB.
-9. Mật khẩu mới được **hash trực tiếp bằng Argon2id hoặc thuật toán phù hợp** với salt mới, cost đã benchmark, và không bị lưu dạng rõ.
-10. Credential change + token consume + revocation + revision được ghi **atomically**, có chính sách session/refresh token rõ ràng.
-11. Có bảo vệ chống enumeration, rate limiting, giới hạn tác vụ hash đồng thời, xử lý lỗi fail closed và thông báo không lộ bí mật.
-12. Bằng chứng nhạy cảm được bảo vệ, audit có retention và đội security có khả năng phát hiện approval bất thường.
+1. **Account and action** are accurately resolved; requesters cannot choose their own policy or risk tier.
+2. **Evidence is strong and suited** to the credential-loss scenario; never rely solely on KBA or suspected compromised channels.
+3. **Individual approver identities, strong MFA, least privilege**; maker-checker/two-person integrity by risk tier.
+4. **No self-approval, double-counting, or conflicts of interest**; full auditing of decisions and policy versions.
+5. Requests have a **state machine, expiration, cancellation, and `password_revision` binding**; approvals never last indefinitely.
+6. Decisions and grant issuance occur **inside a transaction**, preventing races between two approvers and retries.
+7. Grants are **high-entropy bearer tokens**, single-use, short-lived, strictly for `password_reset`—never login sessions.
+8. Tokens travel solely via **trusted verified recovery channels**, storing digests/HMACs and zero raw tokens in logs/DB.
+9. New passwords are **hashed directly with Argon2id or an approved algorithm** using a fresh salt and benchmarked cost, never stored in plaintext.
+10. Credential change + token consumption + revocation + revision write **atomically**, paired with clear session/refresh-token policies.
+11. Anti-enumeration, rate limiting, concurrent hash-job caps, fail-closed errors, and secret-free notifications are enforced.
+12. Sensitive evidence is protected, audits have defined retention, and security teams can detect anomalous approvals.
 
-**Ghi nhớ:** Phê duyệt khôi phục là **quyết định về quyền sở hữu và rủi ro**, không phải một nút bấm bỏ qua mật khẩu/MFA. Một thiết kế an toàn kết hợp bằng chứng đáng tin, vai trò phê duyệt độc lập, trạng thái và thời hạn rõ ràng, grant giới hạn mục đích, transaction chống race và password hash mới có salt/chi phí phù hợp. Quy trình chỉ hoàn tất khi người dùng hợp lệ lấy lại quyền truy cập mà không tạo một đường chiếm quyền dễ khai thác hơn đăng nhập bình thường.
+**Key takeaway:** Recovery approval is a **decision about ownership and risk**, not a button to bypass passwords/MFA. A secure design combines trustworthy evidence, independent approval roles, explicit states and lifetimes, narrowly scoped grants, race-proof transactions, and fresh salted/cost-tuned password hashes. The workflow succeeds only when legitimate users regain access without creating a takeover path easier to exploit than normal login.
 
-**Tài liệu tham khảo:** [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106). Khi triển khai cần đối chiếu chính sách định danh, tuân thủ và quyền riêng tư thực tế của tổ chức.
+**References:** [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html), [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106). Always align implementations with actual organizational identity, compliance, and privacy policies.

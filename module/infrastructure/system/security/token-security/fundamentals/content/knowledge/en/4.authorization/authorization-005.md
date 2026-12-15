@@ -1,19 +1,19 @@
-# Policy evaluation tại Resource Server
+# Policy Evaluation at the Resource Server
 
-Khi một API nhận **access token** có chữ ký hợp lệ, điều đó **chưa đủ** để cho phép yêu cầu. Token có thể được phát hành bởi đúng **Authorization Server**, chưa hết hạn và dành cho API này, nhưng người gọi vẫn có thể không được quyền xem hóa đơn của khách hàng khác, thay đổi đơn hàng đã chốt hoặc truy cập dữ liệu thuộc tenant khác. Quyết định cuối cùng thuộc về **Resource Server**: tại đây hệ thống đánh giá chính sách phân quyền (**policy evaluation**) đối với **hành động, tài nguyên và ngữ cảnh cụ thể**.
+When an API receives an **access token** with a valid signature, that is **still not enough** to permit the request. The token may have been issued by the right **Authorization Server**, be unexpired, and be intended for this API, yet the caller may still lack permission to view another customer's invoice, modify a finalized order, or access data belonging to a different tenant. The final decision rests with the **Resource Server**: here the system performs authorization **policy evaluation** for the **specific action, resource, and context**.
 
-Bài học nằm trong chương **Authorization** của module SECURITY_TOKEN_SECURITY_FUNDAMENTALS. Nội dung kết nối mô hình tin cậy của token với OAuth 2.0/OIDC, JWT và opaque token, các claim như *iss*, *aud*, *scope*, thời hạn token, cùng quyền nghiệp vụ luôn thay đổi trong hệ thống thực tế.
+This lesson sits in the **Authorization** chapter of the SECURITY_TOKEN_SECURITY_FUNDAMENTALS module. Its content bridges the token trust model with OAuth 2.0/OIDC, JWT and opaque tokens, claims such as *iss*, *aud*, *scope*, token lifetimes, and dynamically changing business entitlements in real-world systems.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **token validation** (token có hợp lệ, đáng tin không?) với **authorization policy evaluation** (yêu cầu này có được phép không?).
-- Xác định dữ liệu Resource Server phải dùng để ra quyết định: danh tính/chủ thể, client, scope, tài nguyên, quan hệ sở hữu, tenant, trạng thái nghiệp vụ và ngữ cảnh.
-- Hiểu **Policy Enforcement Point (PEP)**, **Policy Decision Point (PDP)**, vai trò của API gateway và chính sách tại tầng dịch vụ.
-- Thiết kế ví dụ phân quyền cho một API đa tenant, xử lý **401/403/404**, kiểm thử trường hợp bị từ chối và cân bằng giữa cache với độ mới của quyền.
+- Distinguish **token validation** (is the token valid and trustworthy?) from **authorization policy evaluation** (is this request permitted?).
+- Identify the data a Resource Server must use to make decisions: identity/subject, client, scope, resource, ownership relationships, tenant, business state, and context.
+- Understand **Policy Enforcement Point (PEP)**, **Policy Decision Point (PDP)**, the role of an API gateway, and service-layer policies.
+- Design an authorization example for a multi-tenant API, handle **401/403/404**, test denial paths, and balance caching against permission freshness.
 
-## 1. Token hợp lệ và được phép truy cập là hai câu hỏi khác nhau
+## 1. Valid Token and Authorized Access Are Two Different Questions
 
-Giả sử một ứng dụng quản lý hóa đơn có endpoint:
+Suppose an invoicing application exposes an endpoint:
 
 ~~~http
 GET /tenants/t-17/invoices/inv-900 HTTP/1.1
@@ -21,18 +21,18 @@ Host: billing.example.org
 Authorization: Bearer <access_token>
 ~~~
 
-Ở đây, hóa đơn *inv-900* thuộc tenant *t-17*. Token có thể cho biết người gọi là tài khoản *user-42* và được cấp scope *invoices:read*. Nhưng chỉ dựa vào token, API **chưa biết** người này còn là thành viên tenant hay không, có vai trò được phép đọc hóa đơn hay không, và hóa đơn thực tế có thuộc tenant đó hay không.
+Here, invoice *inv-900* belongs to tenant *t-17*. The token may indicate the caller is account *user-42* and was granted scope *invoices:read*. Yet from the token alone, the API **does not know** whether this user is still a member of the tenant, holds a role permitted to read invoices, or whether the invoice actually belongs to that tenant.
 
-Hai lớp quyết định:
+Two decision layers:
 
-| Lớp | Câu hỏi | Ví dụ dữ liệu cần kiểm tra | Kết quả |
+| Layer | Question | Example Data to Check | Outcome |
 |---|---|---|---|
-| **Xác thực token (token validation)** | Đây có phải access token đáng tin và có hiệu lực cho API? | Chữ ký hoặc introspection, *iss*, *aud*, *exp*, *nbf*, loại token | Xác lập principal/claims tin cậy hoặc từ chối |
-| **Đánh giá chính sách (policy evaluation)** | Principal này được làm hành động này trên tài nguyên này, trong điều kiện này không? | Scope, membership, role, ownership, trạng thái hóa đơn, tenant, thời điểm | Permit/Deny, có thể kèm các điều kiện thực thi |
+| **Token validation** | Is this a trustworthy and active access token for this API? | Signature or introspection, *iss*, *aud*, *exp*, *nbf*, token type | Establishes trusted principal/claims or rejects |
+| **Policy evaluation** | Is this principal allowed to perform this action on this resource under these conditions? | Scope, membership, role, ownership, invoice state, tenant, timestamp | Permit/Deny, optionally with enforcement obligations |
 
-Một **scope hợp lệ không phải quyền truy cập vô điều kiện**. Scope thường biểu thị mức quyền mà client đã được cấp hoặc giới hạn quyền dùng access token, chẳng hạn *invoices:read*. Quyền thực tế thường là **giao** giữa quyền đã cấp trong token và chính sách hiện hành của Resource Server.
+A **valid scope is not unconditional access**. Scope generally expresses the permission boundary granted to the client or limits how the access token can be used, such as *invoices:read*. Effective permission is usually the **intersection** of token-granted scopes and the Resource Server's current policies.
 
-Có thể diễn đạt ở mức khái niệm:
+Conceptually:
 
 ~~~text
 Permit = valid_access_token
@@ -43,18 +43,18 @@ Permit = valid_access_token
          AND applicable_context_constraints
 ~~~
 
-Nếu một điều kiện bắt buộc không được chứng minh hoặc dữ liệu phân quyền không đáng tin, hệ thống nên **mặc định từ chối** (*deny by default*). Công thức chỉ mô tả các nhóm điều kiện; từng hệ thống cần định nghĩa chính xác policy, cách xử lý thiếu dữ liệu và thứ tự thực thi.
+If a required condition is not proven or authorization data is untrusted, the system should **deny by default**. The formula merely outlines groups of conditions; each system must define exact policies, missing-data handling, and execution order.
 
-### OAuth 2.0/OIDC đặt ranh giới ở đâu?
+### Where Does OAuth 2.0/OIDC Draw the Boundary?
 
-- **Authorization Server** xác thực hoặc kiểm tra ủy quyền theo flow, cấp access token và quyết định phạm vi token được cấp.
-- **Resource Server** nhận access token và phải kiểm tra token dành cho mình, sau đó **tự thực thi chính sách bảo vệ tài nguyên**.
-- **Client** là ứng dụng mang token. Client không thể tự tuyên bố mình được phép chỉ vì UI đã ẩn/hiện một nút.
-- **OpenID Connect** cấp ID token phục vụ xác thực danh tính với client. **Không dùng ID token thay access token** để truy cập API.
+- **Authorization Server** authenticates or evaluates authorization per flow, issues access tokens, and decides granted token scopes.
+- **Resource Server** receives the access token, must verify the token is meant for itself, and then **enforces resource-protection policies on its own**.
+- **Client** is the application carrying the token. The client cannot declare itself authorized merely because the UI showed or hid a button.
+- **OpenID Connect** issues ID tokens for client identity authentication. **Do not use ID tokens in place of access tokens** to access APIs.
 
-Trong flow **client credentials**, principal có thể đại diện cho một dịch vụ hoặc một client, **không có người dùng cuối**. Policy phải phân biệt quyền của client máy với quyền của người dùng, tránh mặc nhiên diễn giải mọi giá trị *sub* là một tài khoản người dùng đang đăng nhập.
+In the **client credentials** flow, the principal may represent a service or client **with no end user**. Policy must distinguish machine client privileges from user privileges, avoiding treating every *sub* value as a signed-in user account.
 
-## 2. Quy trình đánh giá chính sách tại Resource Server
+## 2. Policy Evaluation Workflow at the Resource Server
 
 ~~~mermaid
 sequenceDiagram
@@ -82,74 +82,74 @@ sequenceDiagram
     end
 ~~~
 
-Quy trình thường gồm:
+The workflow typically consists of:
 
-1. **Chuẩn hóa request và xác định hành động**: ví dụ HTTP GET ở endpoint hóa đơn tương ứng action *invoice.read*. Không chỉ dựa vào URL: service phải biết thao tác nghiệp vụ nào thực sự được yêu cầu.
-2. **Xác minh access token**: Resource Server xác nhận issuer đã tin cậy, audience đúng, loại token, hiệu lực thời gian, chữ ký và thuật toán (với JWT), hoặc kiểm tra trạng thái qua nguồn introspection đáng tin (với opaque token).
-3. **Tạo principal từ dữ liệu đã được xác minh**: xác định user/service và client, các scope/claims liên quan. Không coi claims chỉ vừa giải mã Base64url là đáng tin trước khi kiểm tra chữ ký và những điều kiện hợp lệ.
-4. **Nạp thông tin tài nguyên và quyền hiện hành**: ví dụ tenant sở hữu hóa đơn, tư cách thành viên, role, quan hệ sở hữu và trạng thái khóa/sửa của hóa đơn từ dữ liệu server kiểm soát.
-5. **Đánh giá policy**: kết hợp token scopes, chính sách vai trò/thuộc tính/quan hệ, ràng buộc nghiệp vụ và ngữ cảnh. Trả về quyết định rõ ràng.
-6. **Thực thi quyết định trong đúng điểm truy cập**: chỉ truy vấn dữ liệu nhạy cảm, trả kết quả hoặc thực hiện side effect khi đã được phép. Với cập nhật dữ liệu, bảo đảm điều kiện quyền không trở nên sai giữa lúc kiểm tra và lúc ghi.
+1. **Normalize request and identify action**: for example, HTTP GET on an invoice endpoint corresponds to action *invoice.read*. Do not rely solely on the URL: the service must know which business operation is actually requested.
+2. **Verify the access token**: the Resource Server confirms a trusted issuer, matching audience, token type, temporal validity, signature and algorithm (for JWTs), or checks status via a trusted introspection source (for opaque tokens).
+3. **Construct principal from verified data**: determine user/service and client, along with relevant scopes/claims. Never treat Base64url-decoded claims as trustworthy before checking signatures and validity conditions.
+4. **Load resource details and current entitlements**: such as the tenant owning the invoice, membership, role, ownership relationship, and lock/edit state of the invoice from server-controlled data.
+5. **Evaluate policy**: combine token scopes, role/attribute/relationship policies, business constraints, and context. Return an explicit decision.
+6. **Enforce the decision at the actual access point**: only query sensitive data, return results, or perform side effects when permitted. For updates, ensure authorization conditions do not become false between check and write.
 
-Sơ đồ trên tách PEP/PDP để minh họa vai trò. Trên thực tế, PEP và PDP có thể là **cùng một ứng dụng**; không bắt buộc phát sinh HTTP call sang dịch vụ PDP cho mỗi request.
+The diagram separates PEP/PDP to illustrate roles. In practice, PEP and PDP can reside in **the same application**; an HTTP call to a separate PDP service per request is not mandatory.
 
-## 3. Policy được đánh giá dựa trên những dữ liệu nào?
+## 3. What Data Is Policy Evaluated On?
 
-Một quyết định đủ rõ thường được mô hình hóa theo **subject – action – resource – context**, đồng thời có thông tin về client và scope:
+A sufficiently explicit decision is typically modeled along **subject – action – resource – context**, along with client and scope information:
 
-| Nhóm dữ liệu | Ví dụ | Nguồn nên tin và lưu ý |
+| Data Group | Example | Trusted Source and Notes |
 |---|---|---|
-| **Subject (chủ thể)** | User ID, service account, trạng thái tài khoản | Danh tính từ token đã xác minh; trạng thái hiện hành có thể cần tra kho người dùng |
-| **Client** | Client ID, loại ứng dụng, dịch vụ gọi | Claim hoặc ngữ cảnh đã kiểm chứng; phân biệt token người dùng với token máy |
-| **Action (hành động)** | *invoice.read*, *invoice.approve*, *invoice.export* | Được ánh xạ từ endpoint/nghiệp vụ ở server, không để client tự chọn mức quyền |
-| **Resource (tài nguyên)** | ID, tenant sở hữu, chủ tạo, trạng thái hóa đơn | Từ database/trusted service; không chỉ lấy thuộc tính từ request body |
-| **Token grant** | Audience, scopes, loại token, thời hạn | JWT đã xác minh hoặc introspection từ Authorization Server tin cậy |
-| **Quan hệ/quyền hiện hành** | Membership đang hoạt động, vai trò kế toán, ownership, ủy quyền | Kho phân quyền tin cậy; chú ý hiệu lực cập nhật/thu hồi |
-| **Context (ngữ cảnh)** | Thời điểm, phương thức xác thực, mức rủi ro, trạng thái quy trình | Nguồn đáng tin; không trực tiếp tin IP/header tự khai khi chưa qua proxy đáng tin |
+| **Subject** | User ID, service account, account status | Identity from verified token; current status may require querying user store |
+| **Client** | Client ID, application type, calling service | Verified claim or context; distinguish user tokens from machine tokens |
+| **Action** | *invoice.read*, *invoice.approve*, *invoice.export* | Mapped from endpoint/business operation on server; do not let client pick privilege level |
+| **Resource** | ID, owning tenant, creator, invoice state | From database/trusted service; do not take attributes solely from request body |
+| **Token grant** | Audience, scopes, token type, lifetime | Verified JWT or introspection from trusted Authorization Server |
+| **Current relationships/entitlements** | Active membership, accountant role, ownership, delegation | Trusted entitlement store; mind update/revocation latency |
+| **Context** | Timestamp, authentication method, risk level, workflow state | Trusted source; never directly trust self-asserted IP/headers unless via trusted proxy |
 
-### Những claim không thể tự biến thành quyền hiện hành
+### Claims That Cannot Automatically Become Current Entitlements
 
-Giả sử JWT được phát hành lúc 09:00 có role *ACCOUNTANT* và hạn 30 phút. Đến 09:05, quản trị viên gỡ vai trò kế toán. Nếu API chỉ kiểm tra chữ ký và role lưu trong JWT, đến 09:30 token vẫn có thể chứa role cũ. Khi cần **thu hồi quyền ngay**, Resource Server phải có cách kiểm tra chính sách hiện hành, phiên bản quyền hoặc trạng thái thu hồi; hoặc sử dụng token sống ngắn với độ trễ được chấp nhận rõ ràng.
+Suppose a JWT issued at 09:00 contains role *ACCOUNTANT* with a 30-minute lifetime. At 09:05, an administrator revokes the accountant role. If the API only verifies the signature and the role stored inside the JWT, until 09:30 the token still carries the stale role. When **immediate privilege revocation** is required, the Resource Server needs a way to check current policy, entitlement version, or revocation state; or use short-lived tokens with an explicitly accepted latency window.
 
-Tương tự, claim *tenant_id* có thể hỗ trợ giới hạn phạm vi nhưng **không thay thế** việc kiểm tra hóa đơn thực sự thuộc tenant nào và subject còn quyền trong tenant đó. Tham số *tenantId* trong đường dẫn là **đầu vào không đáng tin** cho đến khi so sánh với dữ liệu server.
+Similarly, a *tenant_id* claim can help narrow scope, but **does not replace** checking which tenant the invoice actually belongs to and whether the subject still holds rights in that tenant. The *tenantId* parameter in a URL path is **untrusted input** until compared against server data.
 
-## 4. RBAC, ABAC và ReBAC trong cùng một chính sách
+## 4. RBAC, ABAC, and ReBAC in the Same Policy
 
-Resource Server có thể kết hợp nhiều cách biểu diễn quyền:
+A Resource Server can combine multiple ways of expressing privileges:
 
-| Mô hình | Ý tưởng | Ví dụ | Giới hạn khi dùng một mình |
+| Model | Idea | Example | Limitation When Used Alone |
 |---|---|---|---|
-| **RBAC** (Role-Based Access Control) | Gán quyền theo vai trò | *ACCOUNTANT* được xem hóa đơn trong tenant mà họ đang tham gia | Có role chưa chắc chứng minh hóa đơn thuộc tenant đó |
-| **ABAC** (Attribute-Based Access Control) | Quyết định theo thuộc tính của chủ thể, tài nguyên và ngữ cảnh | Chỉ cho phép duyệt khi hóa đơn ở trạng thái *PENDING* và số tiền dưới hạn mức | Thuộc tính phải được lấy từ nguồn đủ tin và đủ mới |
-| **ReBAC** (Relationship-Based Access Control) | Quyền dựa trên quan hệ | Người tạo được xem hóa đơn của mình, người quản lý xem hóa đơn của nhóm | Quan hệ phải được xác định đúng ngữ cảnh/tenant |
+| **RBAC** (Role-Based Access Control) | Assign permissions by role | *ACCOUNTANT* can view invoices in tenants they belong to | Having a role does not prove the invoice belongs to that tenant |
+| **ABAC** (Attribute-Based Access Control) | Decide based on attributes of subject, resource, and context | Allow approval only when invoice is *PENDING* and amount is under threshold | Attributes must come from a sufficiently trusted and fresh source |
+| **ReBAC** (Relationship-Based Access Control) | Rights based on relationships | Creator can view own invoices; manager views team invoices | Relationships must be scoped to the right context/tenant |
 
-Ba mô hình có thể cùng xuất hiện. Ví dụ để cho phép xem hóa đơn:
+All three models can appear together. For example, to allow viewing an invoice:
 
 ~~~text
-token có scope invoices:read
-AND subject còn là thành viên của tenant sở hữu hóa đơn
+token has scope invoices:read
+AND subject is still a member of the tenant owning the invoice
 AND (
-      role trong tenant là ACCOUNTANT hoặc AUDITOR
-      OR subject là người tạo hóa đơn
+      role in tenant is ACCOUNTANT or AUDITOR
+      OR subject is the invoice creator
     )
 ~~~
 
-Để **duyệt** hóa đơn, ngoài scope *invoices:approve*, có thể còn yêu cầu role *APPROVER*, hóa đơn ở trạng thái *PENDING* và không cho phép người tạo tự duyệt. Đây là **policy nghiệp vụ** do Resource Server thực thi; Authorization Server không thể suy ra đầy đủ từ một scope chung.
+To **approve** an invoice, in addition to scope *invoices:approve*, policy may require the *APPROVER* role, invoice status *PENDING*, and disallowing the creator from self-approving. This is **business policy** enforced by the Resource Server; the Authorization Server cannot fully infer it from a generic scope.
 
-**Nguyên tắc đặc quyền tối thiểu:** scope đặt một giới hạn có tính giao thức và cấp quyền, trong khi các role/attribute/relationship đặt điều kiện cụ thể theo tài nguyên. Không suy diễn rằng một scope như *invoices:read* cấp quyền đọc **mọi** hóa đơn trong hệ thống.
+**Least-privilege principle:** scopes set a protocol- and grant-level boundary, while roles/attributes/relationships enforce resource-specific conditions. Never infer that a scope such as *invoices:read* grants permission to read **every** invoice in the system.
 
-## 5. Ví dụ xuyên suốt: Policy evaluation cho API hóa đơn nhiều tenant
+## 5. Running Example: Policy Evaluation for a Multi-Tenant Invoice API
 
-### 5.1. Thiết kế policy rõ ràng
+### 5.1. Explicit Policy Design
 
-Giả sử dịch vụ *billing-api* có hai hành động:
+Suppose *billing-api* has two actions:
 
-| Hành động | Điều kiện token | Điều kiện dữ liệu hiện hành |
+| Action | Token Conditions | Current Data Conditions |
 |---|---|---|
-| **invoice.read** | Access token dành cho *billing-api* có scope *invoices:read* | Hóa đơn thuộc tenant chỉ định; subject là thành viên đang hoạt động; có role *ACCOUNTANT*/*AUDITOR* hoặc là người tạo hóa đơn |
-| **invoice.approve** | Token dành cho *billing-api* có scope *invoices:approve* | Subject là thành viên đang hoạt động, role *APPROVER*, hóa đơn thuộc tenant, trạng thái *PENDING*, subject không phải người tạo |
+| **invoice.read** | Access token for *billing-api* with scope *invoices:read* | Invoice belongs to target tenant; subject is an active member; has *ACCOUNTANT*/*AUDITOR* role or is invoice creator |
+| **invoice.approve** | Token for *billing-api* with scope *invoices:approve* | Subject is active member, *APPROVER* role, invoice belongs to tenant, status *PENDING*, subject is not creator |
 
-Giả sử issuer là *https://auth.example.org*. Một payload JWT chỉ để minh họa:
+Suppose the issuer is *https://auth.example.org*. An illustrative-only JWT payload:
 
 ~~~json
 {
@@ -161,28 +161,28 @@ Giả sử issuer là *https://auth.example.org*. Một payload JWT chỉ để 
 }
 ~~~
 
-Đây chỉ là **nội dung minh họa claims**, không phải JWT có thể sử dụng. Resource Server phải kiểm tra chữ ký, issuer, audience, hiệu lực và chính sách thu hồi phù hợp trước khi dùng claims làm đầu vào cho quyết định phân quyền. Chuỗi scope gồm các quyền cách nhau bởi dấu cách trong profile thường gặp; parsing và yêu cầu scope cần theo hợp đồng API thực tế.
+This is merely **illustrative claim content**, not a usable JWT. The Resource Server must verify signature, issuer, audience, validity, and applicable revocation policies before feeding claims into authorization decisions. Space-delimited scopes are a common profile convention; scope parsing and requirements must follow the actual API contract.
 
-Xét các yêu cầu sau:
+Consider these requests:
 
-| Tình huống | Token | Dữ liệu tại server | Quyết định |
+| Scenario | Token | Server-Side Data | Decision |
 |---|---|---|---|
-| User-42 đọc hóa đơn của tenant T17 | Token hợp lệ, có *invoices:read* | Membership T17 đang hoạt động, role *ACCOUNTANT* | **Permit** |
-| User-42 đọc hóa đơn của tenant T99 | Token hợp lệ, có *invoices:read* | Không có membership T99 | **Deny** |
-| User-42 duyệt hóa đơn T17 | Có *invoices:approve* | Role *APPROVER*, nhưng user-42 là người tạo | **Deny** |
-| User-42 đọc hóa đơn T17 sau khi bị xóa membership | Token còn hạn, có *invoices:read* | Membership đã bị thu hồi | **Deny** nếu policy kiểm tra trạng thái hiện hành |
-| Token dành cho *reports-api* gọi *billing-api* | Có scope giống nhau | Audience không khớp | **Reject token** trước khi đánh giá quyền |
-| Service A dùng client credentials | Token hợp lệ dành cho *billing-api* | Policy chỉ cho phép user có membership | **Deny** trừ khi có policy riêng cho machine principal |
+| User-42 reads tenant T17 invoice | Valid token, has *invoices:read* | Active T17 membership, role *ACCOUNTANT* | **Permit** |
+| User-42 reads tenant T99 invoice | Valid token, has *invoices:read* | No T99 membership | **Deny** |
+| User-42 approves T17 invoice | Has *invoices:approve* | Role *APPROVER*, but user-42 is creator | **Deny** |
+| User-42 reads T17 invoice after membership removal | Unexpired token, has *invoices:read* | Membership revoked | **Deny** if policy checks current state |
+| Token for *reports-api* calls *billing-api* | Similar scope | Audience mismatch | **Reject token** before evaluating permissions |
+| Service A uses client credentials | Valid token for *billing-api* | Policy only allows users with membership | **Deny** unless separate policy exists for machine principals |
 
-Những trường hợp trên cho thấy chính sách phải xử lý **cả mức token và mức tài nguyên**. Thậm chí hai yêu cầu sử dụng cùng một token có thể nhận kết quả khác nhau vì đối tượng hoặc trạng thái đã thay đổi.
+These cases show that policies must enforce **both token-level and resource-level checks**. Even two requests using the same token can yield different outcomes because the target object or state has changed.
 
-### 5.2. Pseudocode kiểm tra đọc hóa đơn
+### 5.2. Pseudocode for Evaluating Invoice Read Access
 
 ~~~text
 handleGetInvoice(request):
     token = extractBearerToken(request)
 
-    # Dùng thư viện/gateway cấu hình sẵn để xác minh đầy đủ
+    # Use preconfigured library/gateway for full validation
     principal = validateAccessToken(
         token,
         trustedIssuer = "https://auth.example.org",
@@ -201,7 +201,7 @@ handleGetInvoice(request):
     routeTenant = request.path.tenantId
     invoiceId = request.path.invoiceId
 
-    # Không trả về hóa đơn ở tenant khác dù ID đoán đúng
+    # Never return an invoice from another tenant even if ID is guessed
     invoice = repository.findByIdAndTenant(invoiceId, routeTenant)
     if invoice is missing:
         return 404
@@ -210,7 +210,7 @@ handleGetInvoice(request):
         principal.userId, invoice.tenantId
     )
     if membership is missing:
-        return 404  # Chính sách có thể che giấu sự tồn tại
+        return 404  # Policy may hide existence
 
     permitted = membership.role in ["ACCOUNTANT", "AUDITOR"]
                 or invoice.createdBy == principal.userId
@@ -220,20 +220,20 @@ handleGetInvoice(request):
     return 200, projectAllowedInvoiceFields(invoice, principal)
 ~~~
 
-Pseudocode này cố ý tách **xác minh access token**, **nạp dữ liệu hiện hành** và **thực thi policy**. Trong ứng dụng thật, cần thư viện bảo mật uy tín xử lý JWT/introspection, chữ ký, các profile token và ngoại lệ; không tự viết bộ giải mã/chữ ký. Phép tra cứu dữ liệu phải an toàn trước truy vấn sai tenant và không làm lộ dữ liệu trong log/exception.
+This pseudocode intentionally separates **access token verification**, **loading current data**, and **policy enforcement**. In production applications, use reputable security libraries for JWT/introspection, signatures, token profiles, and exception handling; never write custom signature/decoding logic. Data lookups must be safe against cross-tenant queries and avoid leaking data in logs/exceptions.
 
-Điểm then chốt:
+Key points:
 
-- User không thể đổi *tenantId* trên URL để đi sang tenant khác chỉ vì có scope.
-- Client không được gửi *role=ADMIN* trong request rồi yêu cầu API tin role đó.
-- Kết quả được lọc bằng *projectAllowedInvoiceFields* nếu các trường dữ liệu có quyền hiển thị khác nhau. Được xem hóa đơn **không nhất thiết** được xem mọi trường nhạy cảm của hóa đơn.
-- Có thể trả **404** thay vì **403** nhằm che giấu sự tồn tại của tài nguyên. Cần áp dụng nhất quán và tránh biến phản hồi hoặc thời gian xử lý thành kênh rò rỉ thông tin.
+- A user cannot change *tenantId* in the URL to cross into another tenant simply because they hold a scope.
+- A client cannot send *role=ADMIN* in a request and expect the API to trust that role.
+- Results are filtered via *projectAllowedInvoiceFields* when fields have differing visibility rules. Viewing an invoice **does not necessarily** grant viewing every sensitive field on it.
+- Returning **404** instead of **403** can hide resource existence. Apply this consistently and avoid turning responses or timing into information leakage channels.
 
-### 5.3. Ghi dữ liệu đòi hỏi tránh khoảng hở kiểm tra–sử dụng
+### 5.3. Writes Require Avoiding Time-of-Check to Time-of-Use Gaps
 
-Với một hành động như duyệt hóa đơn, policy có thể yêu cầu trạng thái *PENDING*. Nếu kiểm tra quyền rồi chờ một luồng khác thay đổi dữ liệu trước khi cập nhật, quyết định ban đầu có thể đã lỗi thời. Đây là vấn đề **time-of-check to time-of-use (TOCTOU)**.
+For an action like approving an invoice, policy may require *PENDING* state. If permissions are checked and then another thread alters data before the update occurs, the initial decision can become stale. This is the **time-of-check to time-of-use (TOCTOU)** problem.
 
-Một cách triển khai đáng cân nhắc là thực hiện kiểm tra điều kiện trạng thái và thay đổi dữ liệu trong **cùng transaction** và ràng buộc điều kiện ngay trong câu lệnh cập nhật:
+A worthwhile implementation approach is to check state conditions and modify data within the **same transaction** and bind conditions directly into the update statement:
 
 ~~~sql
 UPDATE invoices
@@ -244,14 +244,14 @@ WHERE id = :invoice_id
   AND created_by <> :approver_id;
 ~~~
 
-**Lưu ý:** câu lệnh trên **không tự thực hiện toàn bộ authorization**. Trước đó hệ thống vẫn phải xác minh token, scope và membership/role; trong transaction cần bảo đảm entitlement hiện hành theo mức nhất quán đã chọn. Ví dụ SQL chỉ cho thấy cách ràng buộc đồng thời các điều kiện bất biến, tenant và trạng thái để tránh cập nhật một tài nguyên không còn phù hợp. Nếu affected rows bằng 0, không nên báo duyệt thành công.
+**Note:** the statement above **does not perform full authorization by itself**. Beforehand, the system must still verify token, scope, and membership/role; within the transaction, current entitlements must hold per the chosen consistency level. The SQL merely shows how to bind invariants, tenant, and state simultaneously to prevent updating a resource that no longer qualifies. If affected rows is 0, never report approval success.
 
-## 6. PEP, PDP và vị trí đặt kiểm soát quyền
+## 6. PEP, PDP, and Placement of Permission Controls
 
-- **PEP – Policy Enforcement Point:** vị trí chặn hoặc cho phép thao tác theo quyết định chính sách. Có thể nằm ở gateway, middleware, controller hoặc tầng service; phải ngăn được truy cập dữ liệu và side effect nếu quyết định là Deny.
-- **PDP – Policy Decision Point:** nơi áp dụng rules lên subject, action, resource, context và đưa ra quyết định. Có thể là một hàm trong ứng dụng, thư viện policy hoặc dịch vụ policy tập trung.
-- **Policy Information Point (PIP):** nguồn thuộc tính cho PDP, ví dụ dữ liệu membership/role, ownership và trạng thái tài nguyên.
-- **Policy Administration Point (PAP):** nơi quản lý/vận hành phiên bản policy và quy trình thay đổi quyền; không nhất thiết là một dịch vụ riêng.
+- **PEP – Policy Enforcement Point:** where operations are blocked or allowed per policy decision. Can reside at a gateway, middleware, controller, or service layer; must prevent data access and side effects when the decision is Deny.
+- **PDP – Policy Decision Point:** where rules are applied to subject, action, resource, and context to produce a decision. Can be a function inside the app, a policy library, or a centralized policy service.
+- **Policy Information Point (PIP):** attribute source for the PDP, such as membership/role data, ownership, and resource state.
+- **Policy Administration Point (PAP):** where policy versions and entitlement change workflows are managed/operated; not necessarily a separate service.
 
 ~~~mermaid
 flowchart LR
@@ -263,91 +263,91 @@ flowchart LR
     API --> DB["Protected data / operation"]
 ~~~
 
-**Gateway** có thể xác minh token, audience, scope ở mức endpoint và chặn yêu cầu sớm. Tuy vậy, gateway thường **không biết** invoice thuộc tenant nào hoặc ai tạo ra nó. Policy về sở hữu, quyền theo tenant, trạng thái đơn hàng hoặc dữ liệu theo từng bản ghi cần được thực thi tại nơi có **ngữ cảnh nghiệp vụ đáng tin**.
+A **Gateway** can validate tokens, audience, and endpoint-level scopes to reject requests early. However, gateways typically **do not know** which tenant an invoice belongs to or who created it. Policies regarding ownership, per-tenant rights, order state, or record-level data must be enforced where **trusted business context** exists.
 
-Nếu PDP được tách thành dịch vụ dùng chung, API vẫn là PEP và phải chịu trách nhiệm **thi hành** kết quả. Quyết định từ PDP phải gắn với đúng subject, action, resource, tenant và ngữ cảnh đầu vào; tránh tái dùng một kết quả Permit cho một hóa đơn hoặc subject khác. Khi PDP không thể trả kết quả hợp lệ, thao tác nhạy cảm nên **từ chối theo chính sách đã định** thay vì mặc định cho phép.
+If the PDP is separated into a shared service, the API remains the PEP and bears responsibility for **enforcing** the outcome. A PDP decision must stay bound to the exact input subject, action, resource, tenant, and context; avoid reusing a Permit result for another invoice or subject. When the PDP cannot return a valid result, sensitive operations should **deny per defined policy** instead of defaulting to allow.
 
-## 7. JWT, opaque token, cache và độ mới của quyền
+## 7. JWT, Opaque Tokens, Caching, and Permission Freshness
 
-Resource Server có thể xác thực các kiểu access token khác nhau:
+A Resource Server may validate different access token styles:
 
-| Cơ chế | Bước xác minh token | Ảnh hưởng đến policy evaluation |
+| Mechanism | Token Validation Step | Impact on Policy Evaluation |
 |---|---|---|
-| **JWT tự chứa, có chữ ký** | Kiểm chữ ký, issuer, audience, thời hạn, loại token, các điều kiện bảo mật | Claims sẵn có tại chỗ nhưng membership, ownership và quyền hiện hành vẫn có thể cần tra dữ liệu |
-| **Opaque token** | Introspection hoặc tra trạng thái ở nguồn tin cậy | Có thể nhận trạng thái *active*, scope và claims được trả về; vẫn phải áp dụng policy trên tài nguyên |
-| **JWT + kiểm tra thu hồi** | Xác minh token và kiểm thêm denylist/epoch/trạng thái theo chính sách | Giảm cửa sổ tồn tại quyền lỗi thời nhưng tăng phụ thuộc vào trạng thái và cache |
+| **Self-contained, signed JWT** | Verify signature, issuer, audience, lifetime, token type, security conditions | Claims are locally available, yet current membership, ownership, and entitlements may still require querying data |
+| **Opaque token** | Introspection or state lookup at trusted source | Can obtain *active* status, scopes, and returned claims; must still enforce resource policies |
+| **JWT + revocation check** | Verify token plus check denylist/epoch/state per policy | Shrinks stale-permission window at the cost of state and cache dependencies |
 
-Với access token tự chứa, **không có lời hứa rằng role trong JWT phản ánh quyền hiện tại** đến từng giây. Nếu role hoặc membership được copy vào token khi cấp, Resource Server phải quyết định mức độ “cũ” có thể chấp nhận. Các chiến lược gồm:
+With self-contained access tokens, **there is no guarantee that roles inside a JWT reflect current entitlements** down to the second. If roles or memberships are copied into the token at issuance, the Resource Server must decide how much staleness is acceptable. Strategies include:
 
-1. **Tra quyền hiện hành ở Resource Server** cho thao tác nhạy cảm, ví dụ duyệt thanh toán, xem dữ liệu cá nhân hoặc quản lý quyền.
-2. **Token sống ngắn** để hạn chế thời gian claims cũ còn hiệu lực; chỉ thích hợp khi chấp nhận được độ trễ thu hồi theo thời hạn token.
-3. **Version/epoch quyền** hoặc trạng thái phiên được kiểm tra tại API khi cần khả năng thu hồi nhanh; đánh đổi chi phí tra cứu.
-4. **Cache decision/entitlement** với key đầy đủ (subject, client khi cần, action, resource, tenant, phiên bản policy...), TTL ngắn và cơ chế invalidation. Cache làm giảm tải nhưng có thể giữ Permit cũ sau khi quyền bị thu hồi.
+1. **Query current entitlements at the Resource Server** for sensitive operations, such as payment approval, viewing personal data, or managing permissions.
+2. **Short-lived tokens** to limit how long stale claims remain valid; suitable only when token-lifetime revocation latency is acceptable.
+3. **Permission version/epoch** or session status checked at the API when rapid revocation is needed; trades off lookup cost.
+4. **Decision/entitlement caching** with complete keys (subject, client when needed, action, resource, tenant, policy version...), short TTL, and invalidation mechanisms. Caching reduces load but can retain stale Permits after revocation.
 
-Không nên cache kết quả **Permit cho toàn bộ endpoint** chỉ dựa vào *sub* hoặc *scope* vì các tài nguyên cùng endpoint có thể có quyền khác nhau. Với cache, cần cân nhắc cả thay đổi ở **tài nguyên** (tenant, chủ sở hữu, trạng thái), **chủ thể** (bị khóa, role bị gỡ) và **policy** (quy tắc mới), không chỉ thời điểm hết hạn JWT.
+Never cache a **Permit for an entire endpoint** keyed only on *sub* or *scope* because different resources under the same endpoint can have different permissions. With caching, account for changes in **resource** (tenant, owner, state), **subject** (locked, role removed), and **policy** (new rules), not just JWT expiration time.
 
-**Introspection không loại bỏ policy evaluation.** Một opaque token *active=true* chứng minh token vẫn có hiệu lực theo Authorization Server, không tự cho phép đọc mọi tài nguyên. Ngược lại, cache introspection có thể tạo khoảng trễ thu hồi tương tự cache JWT claims, dù nguồn kiểm tra là tập trung.
+**Introspection does not eliminate policy evaluation.** An opaque token with *active=true* proves the token remains valid per the Authorization Server; it does not grant reading every resource. Conversely, introspection caching can create revocation lag similar to caching JWT claims, even though validation is centralized.
 
-## 8. Phản hồi HTTP và cách tránh rò rỉ thông tin
+## 8. HTTP Responses and Avoiding Information Leakage
 
-Với API dùng Bearer token, phân biệt lỗi theo **nguồn quyết định**:
+For APIs using Bearer tokens, distinguish errors by **decision source**:
 
-| Trường hợp | Phản hồi thường gặp | Lý do |
+| Case | Common Response | Reason |
 |---|---|---|
-| Thiếu token, sai chữ ký, hết hạn, sai issuer/audience hoặc token không chấp nhận được | **401 Unauthorized** | Chưa có thông tin xác thực hợp lệ cho tài nguyên |
-| Token hợp lệ nhưng thiếu scope bắt buộc | **403 Forbidden** | Thiếu quyền đã cấp; có thể dùng Bearer challenge với *insufficient_scope* theo chuẩn liên quan |
-| Token hợp lệ, đủ scope nhưng không đủ role/membership/quyền trên bản ghi | **403 Forbidden** | Policy nghiệp vụ từ chối |
-| Tài nguyên không tồn tại hoặc policy cố ý che giấu tồn tại | **404 Not Found** | Tránh tiết lộ tài nguyên mà người gọi không được biết, khi áp dụng nhất quán |
+| Missing token, bad signature, expired, wrong issuer/audience, or unacceptable token | **401 Unauthorized** | Lacks valid authentication credentials for the resource |
+| Valid token but missing required scope | **403 Forbidden** | Lacks granted scope; may return Bearer challenge with *insufficient_scope* per relevant standard |
+| Valid token and scope, but insufficient role/membership/record permission | **403 Forbidden** | Business policy denied |
+| Resource does not exist or policy intentionally hides existence | **404 Not Found** | Avoids disclosing resources the caller must not know about, when applied consistently |
 
-Ví dụ phản hồi cho token không hợp lệ:
+Example response for invalid token:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="billing-api", error="invalid_token"
 ~~~
 
-Ví dụ từ chối do scope không đủ:
+Example denial due to insufficient scope:
 
 ~~~http
 HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer realm="billing-api", error="insufficient_scope"
 ~~~
 
-Thông điệp gửi client không nên tiết lộ thông tin nhạy cảm về membership, tenant, tài nguyên bị che giấu hoặc các quy tắc nội bộ. Bên phía server nên ghi nhận đủ thông tin phục vụ audit, ví dụ **principal ID đã xác minh, client, action, resource ID phù hợp, policy version, kết quả và reason code**, nhưng không ghi nguyên access token, refresh token, mật khẩu hoặc khóa.
+Client-facing messages must not expose sensitive info about memberships, tenants, hidden resources, or internal rules. Server-side logs should capture enough information for auditing, such as **verified principal ID, client, action, relevant resource ID, policy version, decision, and reason code**, without logging raw access tokens, refresh tokens, passwords, or keys.
 
-Lưu ý **401** không có nghĩa là người dùng cần “đăng nhập lại” trong mọi trường hợp; có thể token sai audience hoặc client dùng sai loại token. Và **403** không đồng nghĩa UI có thể quyết định cho phép nếu API đã từ chối.
+Note that **401** does not always mean the user needs to "log in again"; the token may have the wrong audience or the client may be sending the wrong token type. And **403** does not mean the UI can override access if the API denied it.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-1. **Chỉ kiểm chữ ký JWT rồi cho phép mọi request.** Token hợp lệ mới qua bước xác thực token; còn audience, scope, quyền trên tài nguyên và trạng thái hiện hành.
-2. **Lấy role/tenant từ request body hoặc query parameter làm nguồn sự thật.** Client có thể sửa dữ liệu này. Chỉ dùng làm bộ lọc/yêu cầu rồi đối chiếu dữ liệu đáng tin.
-3. **Coi mọi bearer token có scope giống nhau là tương đương.** Phải xác minh issuer, audience, token type và ngữ cảnh ủy quyền; API không được nhận ID token hoặc token cấp cho API khác.
-4. **Coi scope là toàn bộ phân quyền nghiệp vụ.** Scope *invoices:read* không xác nhận quyền với từng invoice, tenant hay trường dữ liệu.
-5. **Chỉ đặt policy ở gateway.** Gateway không đủ dữ liệu để thực hiện object-level authorization; service cần chặn tại điểm truy cập tài nguyên.
-6. **Trả về dữ liệu trước rồi mới kiểm quyền.** Điều này làm rò rỉ qua response, log, background job hoặc thông điệp sự kiện dù controller cuối cùng trả 403.
-7. **Cache Permit quá lâu hoặc key cache không có resource/tenant.** Khi membership hay policy đổi, có thể tiếp tục cho truy cập trái phép.
-8. **Fail open khi PDP, JWKS, introspection hoặc kho membership lỗi.** Không được bỏ qua kiểm tra quan trọng chỉ để request tiếp tục chạy; cần chính sách xử lý lỗi rõ và ưu tiên không lộ tài nguyên.
-9. **Chỉ kiểm quyền lúc tạo yêu cầu bất đồng bộ.** Worker xử lý job sau đó phải nhận được ngữ cảnh ủy quyền đáng tin hoặc đánh giá lại quyền theo policy đã thiết kế; không dựa vào user ID tự khai trong payload.
-10. **Bỏ qua giao dịch khi cập nhật tài nguyên.** Trạng thái/quan hệ có thể đổi giữa lúc kiểm tra và ghi; ràng buộc điều kiện cập nhật, transaction hoặc locking khi cần.
+1. **Verifying only the JWT signature and allowing all requests.** A valid token only passes token validation; audience, scope, resource permissions, and current state remain.
+2. **Using role/tenant from request body or query parameters as truth.** Clients can tamper with these. Only use them as filters/requests to compare against trusted data.
+3. **Treating any bearer token with matching scopes as equivalent.** Must verify issuer, audience, token type, and delegation context; APIs must reject ID tokens or tokens issued for other APIs.
+4. **Treating scope as complete business authorization.** Scope *invoices:read* does not confirm permission for a specific invoice, tenant, or data field.
+5. **Placing policies only at the gateway.** Gateways lack sufficient data for object-level authorization; services must block at the resource access point.
+6. **Fetching/returning data before checking permissions.** This leaks data via responses, logs, background jobs, or event messages even if the controller eventually returns 403.
+7. **Caching Permits too long or omitting resource/tenant from cache keys.** When memberships or policies change, unauthorized access may persist.
+8. **Failing open when PDP, JWKS, introspection, or membership store errors.** Never skip critical checks just to keep requests flowing; define explicit error-handling policies prioritizing resource protection.
+9. **Checking permissions only when enqueuing async requests.** Workers executing jobs later must receive trusted authorization context or re-evaluate permissions per designed policy; never rely on a self-asserted user ID in the payload.
+10. **Ignoring transactions when updating resources.** State/relationships may change between check and write; bind update conditions, transactions, or locking when needed.
 
-### Các tình huống kiểm thử tối thiểu
+### Minimum Test Scenarios
 
-Hãy kiểm thử cả đường **Permit** và các đường **Deny** độc lập: không token, token hết hạn, issuer/audience sai, thiếu scope, quyền đã bị gỡ nhưng token chưa hết hạn, role đúng nhưng sai tenant, thuộc tenant nhưng sai owner, resource đã đổi trạng thái, service token dùng nhầm policy user, resource không tồn tại, PDP/entitlement store lỗi, cache chưa được invalidated sau thu hồi quyền.
+Test both **Permit** paths and independent **Deny** paths: missing token, expired token, wrong issuer/audience, missing scope, revoked permissions with unexpired token, right role in wrong tenant, right tenant with wrong owner, changed resource state, service token misapplied to user policy, nonexistent resource, PDP/entitlement store failure, and un-invalidated cache after revocation.
 
-Một test có ý nghĩa cần đi từ request đến dữ liệu/tác dụng cuối cùng và xác nhận **không có tác dụng phụ** khi policy từ chối, không chỉ kiểm tra một hàm trả về boolean.
+A meaningful test traces from request to final data/side effect and asserts **no side effects occur** when policy denies, rather than just testing a helper function returning boolean.
 
-## 10. Câu hỏi ôn tập và nguyên tắc ghi nhớ
+## 10. Review Questions and Key Principles
 
-**1. JWT có chữ ký đúng, chưa hết hạn và chứa scope đọc. Vì sao API vẫn trả 403?** Vì quyền có thể phụ thuộc vào membership, role, tenant, ownership hoặc trạng thái tài nguyên. Token validation và policy evaluation là hai bước độc lập.
+**1. A JWT has a valid signature, is unexpired, and includes a read scope. Why does the API still return 403?** Because permissions may depend on membership, role, tenant, ownership, or resource state. Token validation and policy evaluation are two independent steps.
 
-**2. Resource Server có thể ủy quyền toàn bộ cho Authorization Server không?** Authorization Server quyết định token được cấp theo giao thức và chính sách cấp quyền; Resource Server vẫn chịu trách nhiệm thực thi quyết định truy cập tài nguyên cụ thể. Có thể dùng PDP tập trung, nhưng PEP tại điểm truy cập vẫn phải thi hành kết quả.
+**2. Can a Resource Server delegate everything to the Authorization Server?** The Authorization Server decides which tokens to issue under protocol and grant policies; the Resource Server remains responsible for enforcing access decisions on specific resources. A centralized PDP may be used, yet the PEP at the access point must still enforce the outcome.
 
-**3. Tại sao claim role trong JWT có thể không đủ?** Claim phản ánh thời điểm phát hành; role/membership có thể đã bị thay đổi. Nếu yêu cầu cập nhật tức thì, cần trạng thái hiện hành hoặc cơ chế thu hồi.
+**3. Why can a role claim in a JWT be insufficient?** Claims reflect issuance time; roles/memberships may have changed since. If immediate updates are needed, current state or revocation mechanisms are required.
 
-**4. Vì sao policy phải quan tâm tới audience?** Một access token được cấp cho API khác không được dùng để đi vòng qua ranh giới tin cậy của API hiện tại dù có scope trùng tên.
+**4. Why must policies care about audience?** An access token issued for another API must not bypass the current API's trust boundary even if scope names overlap.
 
-**5. Opaque access token với kết quả introspection active=true có tự động cho phép đọc hóa đơn không?** Không. API vẫn phải xác định action và kiểm quyền trên hóa đơn cụ thể.
+**5. Does an opaque access token with introspection result `active=true` automatically permit reading an invoice?** No. The API must still identify the action and verify permissions on the specific invoice.
 
-**6. Khi nào 404 có thể thay 403?** Khi chính sách muốn che giấu sự tồn tại tài nguyên mà người gọi không được phép biết, miễn xử lý nhất quán và không tạo kênh rò rỉ thông tin khác.
+**6. When can 404 replace 403?** When policy wants to hide the existence of a resource the caller is not permitted to know about, provided it is handled consistently and creates no other information leak channels.
 
-**Ghi nhớ:** **Access token là đầu vào xác thực và giới hạn quyền, còn Resource Server là nơi thực thi quyền truy cập cuối cùng cho tài nguyên.** Một quyết định đáng tin phải kết hợp token đã xác minh, audience/scope, subject/client, action, tài nguyên, quyền hiện hành và ngữ cảnh; mặc định từ chối khi thiếu bằng chứng. Thiết kế policy đúng còn phải đặt kiểm soát ở đúng điểm, xử lý thu hồi/cache và kiểm chứng bằng các tình huống quyền bị từ chối.
+**Key Takeaway:** **An access token serves as an authenticated input and privilege boundary, while the Resource Server is where final resource access is enforced.** A trustworthy decision combines a verified token, audience/scope, subject/client, action, resource, current entitlements, and context; defaulting to deny when evidence is lacking. Proper policy design also places controls at the right points, handles revocation/caching, and verifies behavior with negative test cases.

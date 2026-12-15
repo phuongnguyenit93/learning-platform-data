@@ -1,152 +1,152 @@
-# Command từ filename: ngăn tên tệp trở thành lệnh, tùy chọn hoặc đường dẫn ngoài quyền
+# Commands from filenames: preventing filenames from becoming commands, options, or unauthorized paths
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **filename** (tên tệp) là dữ liệu không tin cậy khi lấy từ upload, archive, database, API, webhook hoặc người dùng khác, ngay cả khi có đuôi `.jpg` hay `.pdf`.
-2. Phân biệt ba nhóm lỗi dễ bị gộp chung: **shell command injection**, **command argument/option injection** và **path traversal/file access**.
-3. Phân tích đường đi từ tên tệp đến `sh -c`, `cmd /c`, `exec`, `subprocess`, `ProcessBuilder` và parser tùy chọn của chương trình ngoài.
-4. Biết vì sao `shell: false` và **argv array** giúp loại bỏ một lớp shell interpretation nhưng **không tự bảo vệ** khỏi cờ/tùy chọn CLI, URI/protocol đặc biệt, tệp sai quyền hoặc resource exhaustion.
-5. Thiết kế storage bằng **opaque file ID do server cấp**, tách tên hiển thị khỏi đường dẫn thật; kiểm quyền user/tenant trước khi mở tệp.
-6. Sử dụng file APIs/library thay vì external commands khi có thể; nếu buộc chạy chương trình ngoài, dùng executable đã duyệt, arguments cố định, `--` khi được hỗ trợ, timeout và quyền OS tối thiểu.
-7. Hiểu cách Unicode, separators, Windows/POSIX khác nhau, symlink, race condition (TOCTOU), archive extraction và filename từ dữ liệu đã lưu tác động tới tính an toàn.
-8. Viết unit/integration tests chứng minh dữ liệu không đi vào shell syntax hoặc biến thành option, không thoát storage root và không vượt resource authorization.
+1. Explain why a **filename** is untrusted data when sourced from uploads, archives, databases, APIs, webhooks, or other users, even with extensions like `.jpg` or `.pdf`.
+2. Distinguish three bug classes often conflated: **shell command injection**, **command argument/option injection**, and **path traversal/file access**.
+3. Trace data flow from filenames into `sh -c`, `cmd /c`, `exec`, `subprocess`, `ProcessBuilder`, and external option parsers.
+4. Know why `shell: false` and **argv arrays** remove one layer of shell interpretation yet **do not automatically protect** against CLI flags/options, special URIs/protocols, unauthorized file access, or resource exhaustion.
+5. Design storage using **server-issued opaque file IDs**, separating display names from real paths; check user/tenant permissions before opening files.
+6. Prefer file APIs/libraries over external commands whenever possible; if an external program is required, use an approved executable, fixed arguments, `--` where supported, timeouts, and minimal OS privileges.
+7. Understand how Unicode, separators, Windows/POSIX differences, symlinks, race conditions (TOCTOU), archive extraction, and stored filenames affect safety.
+8. Write unit/integration tests proving data never enters shell syntax or turns into options, never escapes the storage root, and never exceeds resource authorization.
 
-Bài thuộc chương **File và path** trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi; nội dung bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng các biện pháp tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trọng tâm của bài là **Command từ filename**: khi một trường vốn chỉ nên nhận dạng tệp vô tình được dùng để xây lệnh, đối số, tùy chọn hoặc đường dẫn có quyền truy cập vượt quá người gửi.
+This lesson belongs to the **Files and paths** chapter in the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module explores injection when untrusted data is interpreted as commands, queries, or execution syntax; it covers SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, along with parameterization, output encoding, testing, and context-aware defense. The focus of this lesson is **Commands from filenames**: when a field meant solely to identify a file is inadvertently used to construct commands, arguments, options, or paths with access exceeding the sender's privileges.
 
-## 1. Filename là dữ liệu, không phải lệnh
+## 1. A filename is data, not a command
 
-Một chức năng có thể cần chạy công cụ để nhận diện định dạng, chuyển ảnh hoặc xuất bản tài liệu:
+A feature may need to invoke a tool to detect format, transform images, or export documents:
 
 ~~~text
-Người dùng tải tệp lên
-   -> API nhận tên file và bytes
-   -> backend lưu object
-   -> worker nhận task chuyển đổi
-   -> worker gọi chương trình ngoài
-   -> trả kết quả cho người dùng
+User uploads file
+   -> API receives filename and bytes
+   -> backend saves object
+   -> worker receives conversion task
+   -> worker invokes external program
+   -> returns result to user
 ~~~
 
-Trong thiết kế đúng, tên như `report-final.pdf` chỉ là **metadata** hoặc một phần cấu trúc lưu trữ được server kiểm soát. Nó không được quyền quyết định **lệnh nào được chạy, có thêm flags nào, đọc tệp nào khác hay ghi kết quả ở đâu**.
+In a sound design, a name like `report-final.pdf` is purely **metadata** or part of a server-controlled storage structure. It must never decide **which command runs, which flags are added, which other files are read, or where output is written**.
 
-Điểm mất ranh giới:
+Boundary failure:
 
 ~~~javascript
-// SAI: tên file từ request được nội suy vào command string.
+// WRONG: request filename is interpolated into a command string.
 exec("file " + uploadedFile.originalname, callback);
 ~~~
 
-`exec` trong ví dụ này là API Node.js sử dụng shell để thực thi command string. Nếu `originalname` chứa ký tự mang nghĩa đặc biệt đối với shell, dữ liệu có thể trở thành một phần ngữ pháp lệnh. Một tên file hợp lệ ở hệ điều hành cũng có thể chứa dấu cách, quotes hoặc dấu chấm phẩy — vì thế không thể coi chuỗi tên tệp là command fragment.
+`exec` in this example is a Node.js API that executes command strings through a shell. If `originalname` contains characters with special meaning to the shell, data becomes part of command grammar. Even legitimate OS filenames can contain spaces, quotes, or semicolons—so a filename string must never be treated as a command fragment.
 
-**Nguyên tắc:** quyền chọn tệp không đồng nghĩa với quyền chọn cú pháp lệnh.
+**Principle:** permission to pick a file does not grant permission to choose command syntax.
 
-## 2. Sơ đồ các ranh giới tin cậy
+## 2. Trust boundary diagram
 
 ~~~mermaid
 flowchart TD
-    A["Upload/archive/API/database/webhook"] --> B["Tên hiển thị và bytes chưa tin cậy"]
-    B --> C["Xác thực người gọi + schema"]
-    C --> D["Cấp opaque file ID; lưu ở storage riêng"]
-    D --> E["Kiểm quyền trên file ID và tenant"]
-    E --> F["Resolve storage object do server sở hữu"]
-    F --> G{"Có cần chương trình ngoài?"}
-    G -->|Không| H["File/library API"]
-    G -->|Có| I["Executable cố định + argv có cấu trúc"]
+    A["Upload/archive/API/database/webhook"] --> B["Untrusted display name and bytes"]
+    B --> C["Caller authentication + schema"]
+    C --> D["Issue opaque file ID; store in private storage"]
+    D --> E["Check permissions on file ID and tenant"]
+    E --> F["Resolve server-owned storage object"]
+    F --> G{"External program needed?"}
+    G -->|No| H["File/library API"]
+    G -->|Yes| I["Fixed executable + structured argv"]
     I --> J["CLI option parser / nested interpreters"]
-    H --> K["Output kiểm quyền + giới hạn dung lượng"]
+    H --> K["Authorized output + size limits"]
     J --> K
 ~~~
 
-Các ranh giới quan trọng:
+Key boundaries:
 
-| Ranh giới | Ai được kiểm soát? | Nếu bị vượt có thể xảy ra |
+| Boundary | Who controls it? | What happens if crossed? |
 |---|---|---|
-| Upload name → metadata | Client chọn tên ban đầu | Metadata bị hiểu như path/command |
-| Metadata → storage path | Server phải chọn object location | Path traversal, overwrite |
-| Path → shell string | **Không cho client điều khiển cú pháp** | Shell command injection |
-| Path → CLI argv | Tên chương trình và flags do code quyết định | Argument/option injection |
-| CLI argv → nested parser | Công cụ có thể hiểu URI, response file, plugin | Vượt phạm vi chỉ đọc một local file |
-| Storage lookup → file bytes | Kiểm resource ID/tenant/quyền OS | Đọc tệp của user khác hoặc file nội bộ |
-| Tool output → response | Chỉ công bố dữ liệu được phép | Lộ stdout/stderr/path/secret |
+| Upload name → metadata | Client picks initial name | Metadata interpreted as path/command |
+| Metadata → storage path | Server must choose object location | Path traversal, overwrite |
+| Path → shell string | **Never let client control syntax** | Shell command injection |
+| Path → CLI argv | Code decides program and flags | Argument/option injection |
+| CLI argv → nested parser | Tool may interpret URIs, response files, plugins | Scope exceeds reading a single local file |
+| Storage lookup → file bytes | Check resource ID/tenant/OS permissions | Reading other users' or internal files |
+| Tool output → response | Publish only permitted data | Leaking stdout/stderr/paths/secrets |
 
-Không có một hàm “sanitize filename” chung bảo vệ đồng thời mọi ranh giới trên. Cần áp dụng **policy theo nơi dữ liệu thực sự được sử dụng**.
+No single "sanitize filename" function protects all boundaries at once. Apply **policies where data is actually consumed**.
 
-## 3. Ba nhóm rủi ro: shell, argv và path
+## 3. Three risk classes: shell, argv, and path
 
-| Nhóm | Đường dữ liệu | Dấu hiệu | Phòng vệ trọng tâm |
+| Class | Data flow | Sign | Core defense |
 |---|---|---|---|
-| **Shell command injection** | Filename bị nối vào `sh -c`, `exec`, `bash -c`, `cmd /c`, PowerShell expression | Chuỗi được shell diễn giải như grammar | Không tạo command string từ input; dùng API không qua shell |
-| **Argument/option injection** | Filename là một `argv` element nhưng CLI hiểu nó như flag/option | Filename bắt đầu bằng `-` hoặc CLI hỗ trợ cú pháp đặc biệt | Cố định flags; `--` nơi hỗ trợ; đường dẫn tuyệt đối; hạn chế semantics của CLI |
-| **Path traversal/unauthorized file** | Filename được dùng làm path để mở/copy/xóa | Relative path, `..`, symlink, UNC, root khác | Opaque ID, resolved resource thuộc root và tenant, sandbox |
+| **Shell command injection** | Filename concatenated into `sh -c`, `exec`, `bash -c`, `cmd /c`, PowerShell expression | String interpreted as shell grammar | Never build command strings from input; use shell-less APIs |
+| **Argument/option injection** | Filename is an `argv` element yet CLI treats it as a flag/option | Filename starts with `-` or CLI supports special syntax | Fix flags; `--` where supported; absolute paths; constrain CLI semantics |
+| **Path traversal/unauthorized file** | Filename used as path to open/copy/delete | Relative path, `..`, symlinks, UNC, other roots | Opaque ID, resolved resource within root and tenant, sandbox |
 
-Ba lỗi có thể xuất hiện cùng nhau. Ví dụ:
+All three bugs can appear together. For example:
 
 ~~~text
 req.file.originalname
   -> path.join(storageRoot, originalname)    [path boundary]
   -> "convert " + path + " out.png"          [shell boundary]
-  -> Image tool phân tích các arguments       [CLI boundary]
+  -> Image tool parses arguments             [CLI boundary]
 ~~~
 
-Sửa **chỉ** đường shell mà vẫn cho user chọn path ra ngoài root thì chưa giải quyết unauthorized file access. Ngược lại, kiểm path đúng nhưng vẫn ghép nó vào shell string có thể mở shell injection nếu các ký tự có ý nghĩa cú pháp.
+Fixing **only** the shell path while still letting users pick paths outside root leaves unauthorized file access open. Conversely, checking paths properly yet concatenating them into a shell string reopens shell injection via syntax-significant characters.
 
-## 4. Shell là bộ thông dịch cú pháp, không phải API mở tệp
+## 4. The shell is a syntax interpreter, not a file-opening API
 
-Một command string do ứng dụng nối:
+An application-concatenated command string:
 
 ~~~javascript
-// SAI: minh họa ranh giới nguy hiểm, không dùng ở production.
+// WRONG: illustrates dangerous boundary, never use in production.
 const command = "file " + rawFilename;
 exec(command, callback);
 ~~~
 
-Khi `rawFilename` chứa dấu cách, quote, `;`, `&`, `|`, substitution syntax hoặc newline, shell có thể diễn giải chuỗi theo quy tắc của nó. Không phải chuỗi chứa ký tự lạ nào cũng thực thi thêm lệnh; hành vi còn phụ thuộc shell, platform và cách escape/quote. Nhưng chính việc **cho dữ liệu tham gia grammar** đã sai thiết kế.
+When `rawFilename` contains spaces, quotes, `;`, `&`, `|`, substitution syntax, or newlines, the shell can interpret the string under its grammar. Not every strange character executes extra commands; behavior depends on the shell, platform, and quoting. Still, **letting data enter command grammar** is fundamentally flawed design.
 
-### Minh họa vô hại
+### Harmless illustration
 
 ~~~text
-Tên tệp có thể nhìn thấy:
+Visible filename:
   "report; echo DEMO.txt"
 
-Ý định ứng dụng:
-  đọc một file có tên như vậy
+Application intent:
+  read a file with that name
 
-Nguy cơ nếu ghép với shell:
-  dấu ";" được xem như dấu phân tách lệnh
+Risk when concatenated into shell:
+  ";" is treated as a command separator
 ~~~
 
-Ví dụ chỉ minh họa cú pháp. Không cần chạy lệnh lên máy thật để chứng minh nguy cơ; unit test có thể xác nhận **không có lời gọi shell**, và integration test chạy với fixture trong sandbox.
+This illustrates syntax only. You do not need to run commands on a real host to demonstrate risk; unit tests can verify **no shell call occurs**, and integration tests run with fixtures in a sandbox.
 
-### Tại sao thêm quotes không phải giải pháp tổng quát?
+### Why adding quotes is not a universal solution
 
 ~~~javascript
-// VẪN KHÔNG NÊN cho filename chưa tin cậy.
+// STILL UNSAFE for untrusted filenames.
 exec('file "' + rawFilename + '"', callback);
 ~~~
 
-Vì tên file có thể chứa ký tự quote, escape, shell expansion hoặc có behavior khác giữa POSIX sh, Bash, CMD và PowerShell. Một hàm escape chỉ đúng cho một shell và một vị trí ngữ pháp cũng không tự bảo vệ **CLI option parser** và quyền đọc path. Nếu không cần shell features, **đừng gọi shell**.
+Filenames can contain quotes, escapes, or shell expansions, and behavior differs across POSIX sh, Bash, CMD, and PowerShell. An escaping helper tailored to one shell and grammar position also fails to protect **CLI option parsers** and path access rights. If shell features are unnecessary, **do not invoke a shell**.
 
-## 5. Shell injection không đồng nghĩa với argument injection
+## 5. Shell injection is not identical to argument injection
 
-Khi gọi chương trình trực tiếp bằng `argv`, một phần tử dữ liệu **thường không bị chia thành nhiều shell commands**:
+When executing a program directly via `argv`, one data element **usually cannot split into multiple shell commands**:
 
 ~~~javascript
-// Cấu trúc argv: arguments là một mảng phần tử riêng.
+// Structured argv: arguments are an array of distinct elements.
 execFile("/usr/bin/file", ["--brief", "--", filePath], options);
 ~~~
 
-Tuy nhiên, nếu trực tiếp dùng raw filename làm argument:
+However, passing a raw filename directly as an argument:
 
 ~~~javascript
 execFile("/usr/bin/example-tool", [rawFilename], options);
 ~~~
 
-CLI có thể hiểu một string bắt đầu bằng `-` là **option**, không phải filename. Một công cụ khác có thể nhận `@response-file`, `-I`, `--config`, file-list syntax hoặc resource URI theo quy tắc riêng.
+allows the CLI to interpret a string starting with `-` as an **option**, not a filename. Other tools accept `@response-file`, `-I`, `--config`, file-list syntax, or resource URIs under their own rules.
 
-**Tách argv giúp tránh shell parsing; nó không tự định nghĩa semantics của CLI.**
+**Separating argv avoids shell parsing; it does not define CLI semantics.**
 
-### Ví dụ option-like filename
+### Option-like filename examples
 
 ~~~text
 --help
@@ -155,49 +155,49 @@ CLI có thể hiểu một string bắt đầu bằng `-` là **option**, không
 @manifest.txt
 ~~~
 
-Những chuỗi trên không phải tên file độc hại trong mọi trường hợp; vấn đề là chúng có thể **được công cụ hiểu như cú pháp**, tùy option parser và vị trí argument. Không nên xây quy tắc “mọi filename bắt đầu bằng dấu trừ đều nguy hiểm” rồi kết luận đã giải quyết hết. Tốt hơn là không cho attacker chỉ định đối số tùy ý, dùng đường dẫn thật do server tạo và `--` nếu CLI hỗ trợ.
+These strings are not malicious filenames in every setting; the issue is that **tools can interpret them as syntax**, depending on option parsers and argument positions. Do not write a rule saying "every filename starting with a hyphen is dangerous" and consider everything solved. Prefer preventing attackers from supplying arbitrary arguments, using server-generated real paths, and placing `--` where supported by the CLI.
 
-## 6. Dấu phân cách `--`: có ích nhưng không phải phép màu
+## 6. The `--` separator: helpful, not magic
 
-Nhiều lệnh POSIX/GNU chấp nhận `--` để báo **kết thúc danh sách tùy chọn**:
+Many POSIX/GNU commands accept `--` to mark the **end of options**:
 
 ~~~text
 tool [flags...] -- /absolute/storage/path
 ~~~
 
-Khi được công cụ hỗ trợ, tên file đứng sau `--` sẽ không còn được parser flags chính diễn giải như option.
+When supported by the tool, a filename after `--` is no longer parsed as an option by the primary flag parser.
 
-Nhưng:
+However:
 
-- Không phải **mọi chương trình** đều hỗ trợ `--`.
-- Một CLI có thể có **subcommands hoặc nested parsers** tiếp tục diễn giải input.
-- Một argument có thể mang **URI/protocol syntax** bất kể có dấu `--`.
-- `--` không ngăn **path traversal**, symlinks, resource IDOR hoặc đọc tệp sai quyền.
-- `--` không ngăn **tool parser** hiểu nội dung file như script/config.
-- Nếu có một wrapper `sh -c`, dấu `--` của child CLI không bảo vệ khỏi shell parsing xảy ra **trước** đó.
+- Not **every program** supports `--`.
+- A CLI may have **subcommands or nested parsers** that still interpret input.
+- An argument can carry **URI/protocol syntax** regardless of `--`.
+- `--` does not prevent **path traversal**, symlinks, resource IDOR, or unauthorized file reads.
+- `--` does not prevent a **tool parser** from interpreting file contents as scripts/configs.
+- If a `sh -c` wrapper is present, a child CLI's `--` offers no protection against shell parsing occurring **earlier**.
 
-Vì thế cần xác minh **tài liệu/version** của chương trình thực tế: option terminator hỗ trợ ở vị trí nào, và file argument có semantics gì.
+Therefore, check the **documentation/version** of the actual program: where option terminators work and what semantics file arguments have.
 
-## 7. Filename đến từ đâu trong hệ thống?
+## 7. Where do filenames come from in a system?
 
-| Nguồn | Tại sao chưa đáng tin? | Rủi ro thứ cấp |
+| Source | Why untrusted? | Secondary risk |
 |---|---|---|
-| Multipart upload `filename` | Client tự đặt, có thể bị sửa bằng HTTP client | Path, shell, log injection |
-| Web form đổi tên | Người dùng nhập trực tiếp | CLI flags, encoding, overwrite |
-| Object storage metadata | Giá trị nguồn ban đầu có thể do user cung cấp | Second-order khi worker xử lý |
-| File trong ZIP/TAR | Archive entry name có thể gồm path/option-like tokens | Zip Slip, extract rồi command |
-| Database document title | User lưu từ trước | Export/download job dùng tên làm command |
-| Webhook `attachment.name` | Hệ thống ngoài gửi, không phải server-owned | Worker tự động xử lý |
-| Git/repository filenames | Người khác có thể commit/đổi tên | Build/test pipeline shell injection |
-| CSV/JSON import | Tên file biểu diễn như một field | Batch jobs ghép vào CLI |
-| Log/event record | Dữ liệu từng được ghi từ request | Log parser/tool invocation |
-| AI-generated suggested filename | Văn bản sinh ra không được cấp quyền thực thi | Tool-use/agent command boundary |
+| Multipart upload `filename` | Client-supplied, easily forged with HTTP clients | Path, shell, log injection |
+| Web rename form | User-entered directly | CLI flags, encoding, overwrites |
+| Object storage metadata | Original value may be user-supplied | Second-order when processed by workers |
+| Files inside ZIP/TAR | Archive entry names can hold path/option-like tokens | Zip Slip, extract then command |
+| Database document title | Stored earlier by a user | Export/download job uses name in CLI |
+| Webhook `attachment.name` | Sent by external system, not server-owned | Automated worker processing |
+| Git/repository filenames | Contributors can commit/rename files | Build/test pipeline shell injection |
+| CSV/JSON imports | Filenames stored as fields | Batch jobs interpolated into CLI |
+| Log/event records | Data previously logged from requests | Log parser/tool invocation |
+| AI-generated suggested filename | Generated text lacks execution authority | Tool-use/agent command boundary |
 
-**Mức tin cậy của filename không tăng chỉ vì nó đã đi qua database hoặc một dịch vụ nội bộ.** Quyền và ngữ nghĩa chỉ rõ khi nơi tiêu thụ kiểm tra nó.
+**A filename does not become trustworthy merely by passing through a database or internal service.** Trust and semantics are clear only when checked by the consumer.
 
-## 8. Tách ba khái niệm: display name, file ID và storage path
+## 8. Separate three concepts: display name, file ID, and storage path
 
-Một thiết kế an toàn nên phân biệt:
+A safe design distinguishes:
 
 ~~~json
 {
@@ -207,84 +207,84 @@ Một thiết kế an toàn nên phân biệt:
 }
 ~~~
 
-Trong đó:
+Where:
 
-- `fileId`: định danh mờ (*opaque identifier*) được ứng dụng cấp; không chứa đường dẫn và không tự chứng minh quyền.
-- `displayName`: giá trị để **hiển thị** cho người dùng, có thể mang dấu cách, dấu, Unicode hoặc ký tự không phù hợp với shell.
-- `storageKey`: khóa lưu trữ do backend quản lý; không lấy nguyên `displayName` làm path.
+- `fileId`: an application-issued *opaque identifier*; contains no paths and proves no permissions by itself.
+- `displayName`: value for **displaying** to users; may contain spaces, diacritics, Unicode, or shell-unfriendly characters.
+- `storageKey`: backend-managed storage key; never derived verbatim from `displayName`.
 
-Frontend hiển thị `displayName` bằng `textContent` hoặc template escaping phù hợp, **không** dùng nó để dựng shell command. Service xử lý file sử dụng **authorized storageKey** hoặc một file descriptor được cấp từ storage service.
+The frontend renders `displayName` using `textContent` or appropriate template escaping, **never** using it to build shell commands. File-processing services use the **authorized storageKey** or an opened file descriptor issued by the storage service.
 
-### Các lợi ích
+### Benefits
 
-1. Không cần “làm cho mọi tên hiển thị trở thành shell-safe filename”.
-2. Ngăn trùng tên gây overwrite giữa users/tenants.
-3. Dễ tách quyền `view`, `download`, `process`, `delete`.
-4. Bảo toàn tên gốc để hiển thị mà không nhầm nó với đường dẫn thật.
-5. Có thể đổi storage backend mà không thay API public.
+1. Eliminates trying to "make every display name a shell-safe filename."
+2. Prevents filename collisions from overwriting across users/tenants.
+3. Simplifies separating `view`, `download`, `process`, and `delete` permissions.
+4. Preserves original names for display without confusing them with physical paths.
+5. Allows swapping storage backends without altering public APIs.
 
-## 9. Không lấy nguyên upload filename làm đường dẫn lưu
+## 9. Never use raw upload filenames as storage paths
 
-Một mẫu không nên dùng:
+Pattern to avoid:
 
 ~~~javascript
-// SAI: originalname có thể chứa separators/traversal/collision.
+// WRONG: originalname may carry separators/traversal/collisions.
 const target = path.join(uploadRoot, req.file.originalname);
 await fs.promises.writeFile(target, req.file.buffer);
 ~~~
 
-Ngay cả khi ứng dụng chỉ kiểm `.jpg` hoặc `.pdf`, phần trước extension vẫn có thể ảnh hưởng path. Một số upload middlewares có chính sách xử lý đường dẫn riêng; không nên giả định chúng đã chuẩn hóa hoàn hảo cho mọi client/platform.
+Even if the application checks only `.jpg` or `.pdf`, the part before the extension can influence the path. Upload middleware may apply custom path handling; never assume it normalizes safely for every client/platform.
 
-Thiết kế nên là:
+Better design:
 
 ~~~text
 Client: originalname + file bytes
 Backend:
-  -> kiểm user/session và quota
-  -> cấp random file ID
-  -> chọn storage path từ server-side ID
-  -> ghi file vào directory/volume kiểm soát
-  -> kiểm nội dung và chính sách loại file
-  -> lưu displayName như metadata
-  -> worker xử lý bằng storage path đã cấp quyền
+  -> check user/session and quota
+  -> issue random file ID
+  -> derive storage path from server-side ID
+  -> write file into controlled directory/volume
+  -> verify content and file-type policy
+  -> save displayName as metadata
+  -> worker processes using authorized storage path
 ~~~
 
-**Đuôi file không chứng minh nội dung.** File tên `image.png` có thể chứa bytes khác PNG. Nếu công cụ xử lý nội dung nhạy cảm với format/polyglot, cần nhận diện MIME/file signature bằng library và giới hạn decoder riêng.
+**File extensions do not prove contents.** A file named `image.png` can hold non-PNG bytes. If processing tools are sensitive to formats/polyglots, identify MIME/file signatures with libraries and constrain decoders separately.
 
-## 10. Chuỗi “sanitize filename” không giải quyết mọi ngữ cảnh
+## 10. Naive "sanitize filename" strings do not cover every context
 
-Một số code chỉ làm:
+Some code only does:
 
 ~~~javascript
-// Chưa đủ; không dùng thay cho kiểm path/command.
+// Insufficient; never substitute for path/command checks.
 const safeName = rawName.replace(/[\\/]/g, "_");
 ~~~
 
-Nó có thể giảm một vài path separators nhưng không chứng minh:
+This reduces some path separators yet does not prove:
 
-- File thuộc đúng tenant/resource.
-- Không có symlink hoặc race condition.
-- Không bị collision/overwrite.
-- Không có Unicode normalization issues.
-- Không có Windows reserved names/device paths.
-- Không có shell syntax nếu tiếp tục nối vào command string.
-- Không có option-like names hoặc CLI URI schemes.
-- Nội dung tệp được xử lý an toàn.
+- That the file belongs to the rightful tenant/resource.
+- Absence of symlinks or race conditions.
+- Absence of collisions/overwrites.
+- Absence of Unicode normalization issues.
+- Absence of Windows reserved names/device paths.
+- Absence of shell syntax if concatenated into command strings.
+- Absence of option-like names or CLI URI schemes.
+- Safe handling of file contents.
 
-Nếu business cần một **download filename** dễ đọc, dùng policy cho display/download name và serializer của `Content-Disposition`. Nếu business cần **storage object**, dùng ID do server cấp. Nếu business cần **lệnh**, không lấy tên hiển thị làm source lệnh.
+If business logic needs a readable **download filename**, enforce a display/download name policy and a `Content-Disposition` serializer. If it needs a **storage object**, use server-issued IDs. If it needs a **command**, never use display names as command source.
 
-## 11. Ưu tiên thư viện/file API thay vì chương trình ngoài
+## 11. Prefer libraries/file APIs over external programs
 
-Nếu mục tiêu chỉ là tính SHA-256, đọc kích thước tệp, đổi tên, kiểm định dạng ảnh hoặc lưu object, thường có một API/library trực tiếp phù hợp hơn `sh -c` hoặc CLI.
+If the goal is computing SHA-256, reading file size, renaming, checking image formats, or storing objects, a direct API/library is almost always preferable to `sh -c` or a CLI.
 
-Ví dụ Node.js tính digest bằng API thay vì chạy `sha256sum` qua shell:
+Node.js example computing a digest via API instead of invoking `sha256sum` through a shell:
 
 ~~~javascript
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 
 async function sha256File(authorizedPath) {
-  // authorizedPath phải đến từ storage mapping đã kiểm quyền.
+  // authorizedPath must come from an authorized storage mapping.
   const hash = createHash("sha256");
 
   for await (const chunk of createReadStream(authorizedPath)) {
@@ -295,24 +295,24 @@ async function sha256File(authorizedPath) {
 }
 ~~~
 
-Điểm tốt: không có shell, không có CLI parser, không có flags bắt nguồn từ tên tệp. Tuy nhiên **quyền truy cập path, symlink và thời điểm mở file** vẫn quan trọng. Đoạn mã không tự chứng minh `authorizedPath` thuộc storage root hoặc người dùng có quyền.
+Advantages: no shell, no CLI parser, no flags derived from filenames. Still, **path permissions, symlinks, and file-open timing** remain critical. This snippet alone does not prove `authorizedPath` belongs to the storage root or that the user is authorized.
 
-Nếu chức năng chỉ cần đọc metadata, sử dụng `fs.stat`, `fs.open` hoặc library đáng tin sẽ giảm bề mặt. Đừng chọn CLI chỉ vì nó quen thuộc.
+When only reading metadata, `fs.stat`, `fs.open`, or trusted libraries shrink the surface. Never pick a CLI merely out of habit.
 
-## 12. Node.js: API nào đi qua shell?
+## 12. Node.js: which APIs invoke a shell?
 
-Một số APIs có hành vi khác nhau:
+Different APIs behave differently:
 
-| API Node.js | Cách dùng | Tác động bảo mật |
+| Node.js API | Usage | Security implication |
 |---|---|---|
-| `child_process.exec(command)` | Chạy command string bằng shell | Không nối filename chưa tin cậy |
-| `execFile(file, args)` | Chạy executable trực tiếp theo argv theo mặc định | Thích hợp hơn, vẫn phải kiểm CLI arguments |
-| `spawn(file, args, {shell:false})` | Tạo process trực tiếp, streams I/O | Kiểm executable, flags, path và resource caps |
-| `spawn(file, args, {shell:true})` | Chạy qua shell | Mở lại shell interpretation |
-| `execFile(..., {shell:true})` | Chạy qua shell theo option | Không dùng cho untrusted filenames |
-| `fork(modulePath)` | Khởi tạo Node child/module | Không dùng modulePath tùy ý từ user |
+| `child_process.exec(command)` | Runs command string via shell | Never concatenate untrusted filenames |
+| `execFile(file, args)` | Runs executable directly with argv by default | Safer, still must check CLI arguments |
+| `spawn(file, args, {shell:false})` | Spawns process directly, streams I/O | Control executable, flags, paths, and resource caps |
+| `spawn(file, args, {shell:true})` | Runs through shell | Reopens shell interpretation |
+| `execFile(..., {shell:true})` | Runs through shell via option | Never use for untrusted filenames |
+| `fork(modulePath)` | Spawns Node child/module | Never accept arbitrary user `modulePath` |
 
-### Mẫu không an toàn
+### Unsafe pattern
 
 ~~~javascript
 import { exec } from "node:child_process";
@@ -322,7 +322,7 @@ function inspectUploadUnsafe(rawFilename, callback) {
 }
 ~~~
 
-### Tách executable và arguments
+### Separating executable and arguments
 
 ~~~javascript
 import { execFile } from "node:child_process";
@@ -331,7 +331,7 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 
 async function inspectStoredFile(storagePath) {
-  // storagePath đã được resolve từ authorized storage object.
+  // storagePath is already resolved from an authorized storage object.
   const { stdout } = await execFileAsync(
     "/usr/bin/file",
     ["--brief", "--mime-type", "--", storagePath],
@@ -346,13 +346,13 @@ async function inspectStoredFile(storagePath) {
 }
 ~~~
 
-Ví dụ giả định hệ thống Linux có công cụ `file` hỗ trợ options tương ứng; phải xác nhận đường dẫn binary và `--` của công cụ/version thực tế. Đối với Windows hoặc image container khác, không sao chép nguyên đường dẫn `/usr/bin/file`. Độ tin cậy của **bytes file được đọc** và loại nội dung vẫn cần kiểm riêng.
+This example assumes a Linux system with the `file` utility supporting those options; verify actual binary paths and `--` behavior for your target tool/version. On Windows or different container images, do not copy `/usr/bin/file` verbatim. Trustworthiness of **read file bytes** and content type still requires separate inspection.
 
-`execFile` mặc định không dùng shell, còn `timeout`/`maxBuffer` hạn chế một số tài nguyên. Nhưng **`maxBuffer` không giới hạn bộ nhớ nội bộ của child process**; nếu công cụ xử lý file độc hại gây tiêu thụ CPU/RAM, cần process isolation và OS-level budgets.
+`execFile` avoids a shell by default, and `timeout`/`maxBuffer` bound certain resources. Yet **`maxBuffer` does not limit the child process's internal memory**; if a malicious file triggers heavy CPU/RAM usage in the tool, process isolation and OS-level budgets are required.
 
-## 13. Node.js: tạo server-owned filename ở thời điểm upload
+## 13. Node.js: creating server-owned filenames at upload time
 
-Ví dụ một storage service ghi bytes vào thư mục do server sở hữu:
+Example storage service writing bytes into a server-owned directory:
 
 ~~~javascript
 import { randomUUID } from "node:crypto";
@@ -375,11 +375,11 @@ async function storeUploadedBytes(fileBytes, originalName) {
     throw new TypeError("Invalid display name");
   }
 
-  // ID do server cấp; originalName tuyệt đối không làm storage path.
+  // Server-issued ID; originalName never becomes a storage path.
   const fileId = randomUUID();
   const storagePath = path.join(STORAGE_ROOT, fileId + ".bin");
 
-  // Exclusive create, owner-only permissions theo Unix platform.
+  // Exclusive create, owner-only permissions on Unix platforms.
   const handle = await open(storagePath, "wx", 0o600);
   try {
     await handle.writeFile(fileBytes);
@@ -387,8 +387,8 @@ async function storeUploadedBytes(fileBytes, originalName) {
     await handle.close();
   }
 
-  // Bước tiếp theo phải ghi metadata vào DB kèm owner/tenant
-  // và xử lý cleanup nếu transaction không hoàn tất.
+  // Next step must persist metadata in DB with owner/tenant
+  // and clean up if the transaction fails.
   return {
     fileId,
     displayName: originalName,
@@ -397,22 +397,22 @@ async function storeUploadedBytes(fileBytes, originalName) {
 }
 ~~~
 
-**Đây là ví dụ hẹp về filename-to-path boundary**, không phải upload service hoàn chỉnh:
+**This is a narrow filename-to-path boundary example**, not a complete upload service:
 
-- `STORAGE_ROOT` phải tồn tại, nằm ngoài web root, và có quyền filesystem chỉ cho service/worker cần thiết.
-- Không giữ toàn bộ file lớn trong RAM như buffer nếu ứng dụng hỗ trợ streaming uploads.
-- Cần authentication, per-tenant quota, rate limits, content scanning, file type validation và audit.
-- `wx` giảm nguy cơ ghi đè file đã tồn tại; storage directory không được cho attacker tạo symlink/file tùy ý.
-- `fileId` chỉ là định danh; trong bản ghi DB phải gắn owner/tenant/visibility, và **tất cả API đọc/xử lý** phải kiểm quyền.
-- Không trả `storagePath` nội bộ cho client; return ở ví dụ thể hiện phần dùng bên trong service.
+- `STORAGE_ROOT` must exist outside the web root with filesystem permissions restricted to needed services/workers.
+- Never buffer entire large files in RAM if streaming uploads are supported.
+- Authentication, per-tenant quotas, rate limits, content scanning, file type validation, and auditing are still needed.
+- `wx` reduces risk of overwriting existing files; attackers must not be able to plant symlinks/files in the storage directory.
+- `fileId` is only an identifier; DB records must bind owner/tenant/visibility, and **every read/process API** must check permissions.
+- Never return internal `storagePath` to clients; returning it here is purely for internal service use.
 
-### Vì sao chỉ dùng phần mở rộng từ originalname chưa đủ?
+### Why using extensions from originalname is insufficient
 
-Nếu lấy `extname(originalName)` để quyết định decoder hoặc command, một file có tên hợp lệ nhưng chứa bytes sai định dạng vẫn có thể kích hoạt lỗi trong native decoder. Kiểm **nội dung thực** và giới hạn parser, không dùng extension như chứng chỉ an toàn.
+If `extname(originalName)` determines which decoder or command runs, a benignly named file with malformed bytes can still trigger vulnerabilities in native decoders. Inspect **actual contents** and constrain parsers rather than treating extensions as safety certificates.
 
-## 14. Node.js: luồng từ file ID tới chương trình ngoài
+## 14. Node.js: flow from file ID to external program
 
-Ví dụ service lấy đường dẫn file từ một repository đã kiểm quyền:
+Example service obtaining a file path from an authorized repository:
 
 ~~~javascript
 async function inspectAuthorizedUpload(principal, rawFileId, repo) {
@@ -431,25 +431,25 @@ async function inspectAuthorizedUpload(principal, rawFileId, repo) {
     throw new Error("File not found or not authorized");
   }
 
-  // Repo/server storage layer tạo absolute storagePath.
-  // KHÔNG dùng displayName để suy storagePath.
+  // Repo/server storage layer constructs absolute storagePath.
+  // NEVER derive storagePath from displayName.
   return inspectStoredFile(fileRecord.storagePath);
 }
 ~~~
 
-`repo.getVisibleFile` là interface **giả định**: phải thực sự ràng buộc tenant, owner và scope ở query/authorization. Pattern UUID trên chỉ là **format validation**, không chứng minh người gọi có quyền. Nếu dùng UUID trong ví dụ, có thể thay bằng parser UUID cụ thể của dự án để chặn các biến thể không muốn nhận.
+`repo.getVisibleFile` is an **assumed** interface: it must genuinely enforce tenant, owner, and scope in its query/authorization logic. The UUID regex is only **format validation**, not proof of caller authorization. In production, swap it for the project's strict UUID parser to block unwanted variants.
 
-Một thiết kế còn tốt hơn là để storage service trả **file descriptor/handle** đã được mở với chính sách truy cập phù hợp, nếu công cụ xử lý hỗ trợ nhận fd/stdin, thay vì trả một path có thể bị đổi trước lúc child mở.
+An even stronger design has the storage service return an already-opened **file descriptor/handle** under appropriate access policies, if the processing tool supports fd/stdin, instead of passing a path that could change before the child opens it.
 
-## 15. Python: subprocess với argv, không ghép shell
+## 15. Python: subprocess with argv, no shell concatenation
 
-Không an toàn:
+Unsafe:
 
 ~~~python
 import subprocess
 
 def inspect_unsafe(raw_filename: str):
-    # SAI: raw filename trở thành shell syntax.
+    # WRONG: raw filename becomes shell syntax.
     return subprocess.run(
         "file " + raw_filename,
         shell=True,
@@ -458,7 +458,7 @@ def inspect_unsafe(raw_filename: str):
     )
 ~~~
 
-Mẫu an toàn hơn khi đường dẫn **đã được cấp quyền**:
+Safer pattern when the path **is already authorized**:
 
 ~~~python
 import subprocess
@@ -486,11 +486,11 @@ def inspect_authorized_file(authorized_path: Path) -> str:
     return completed.stdout.strip()
 ~~~
 
-Với Python, **list argv + `shell=False`** giúp tránh shell parsing. Cần đảm bảo `authorized_path` đến từ resource mapping đáng tin; chỉ yêu cầu type `Path` không phải bảo mật vì user code vẫn có thể khởi tạo `Path(rawInput)`.
+In Python, **list argv + `shell=False`** avoids shell parsing. Ensure `authorized_path` comes from a trusted resource mapping; checking `isinstance(..., Path)` alone is not security because user code could construct `Path(rawInput)`.
 
-`subprocess.run(timeout=...)` có deadline cho quá trình giao tiếp với child sau khi process được tạo; khởi tạo process và OS-level killing có các đặc tính riêng. `capture_output=True` có thể tích lũy output vào bộ nhớ; nếu output không được kiểm soát, dùng streaming/bounded output hoặc chạy trong sandbox. Tránh tùy tiện ghép `stderr` vào response lỗi.
+`subprocess.run(timeout=...)` sets a communication deadline after spawning the child; process creation and OS-level termination have their own specifics. `capture_output=True` accumulates output in memory; for untrusted output, stream/bound output or run in a sandbox. Avoid casually leaking `stderr` in error responses.
 
-### Python: dùng API chuẩn nếu chỉ cần tính hash
+### Python: use standard APIs if only hashing is needed
 
 ~~~python
 import hashlib
@@ -506,11 +506,11 @@ def sha256_authorized_file(authorized_path: Path) -> str:
     return digest.hexdigest()
 ~~~
 
-Đoạn này không tạo process nào, nhưng **path authorization và symlink controls** vẫn cần thực hiện trước/sát lúc mở file.
+This spawns no processes, though **path authorization and symlink controls** still apply before/at file open.
 
-## 16. Java: ProcessBuilder và cấu trúc arguments
+## 16. Java: ProcessBuilder and structured arguments
 
-Java `ProcessBuilder` nhận danh sách command arguments. Ví dụ tối giản:
+Java's `ProcessBuilder` takes a list of command arguments. Minimal example:
 
 ~~~java
 import java.nio.file.Path;
@@ -531,7 +531,7 @@ public final class FileInspector {
             authorizedStoragePath.toString()
         );
 
-        // Ví dụ chỉ quan tâm exit code, không đọc nội dung stdout.
+        // Example cares only about exit code, discarding stdout.
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         builder.redirectError(ProcessBuilder.Redirect.DISCARD);
 
@@ -546,20 +546,20 @@ public final class FileInspector {
 }
 ~~~
 
-Ví dụ này dành cho **Java 17 trên môi trường có `/usr/bin/file`**. `ProcessBuilder` không phải shell theo mặc định, nhưng nếu child executable là `sh`, `bash`, `cmd.exe` hoặc PowerShell thì chính child đó lại là command interpreter.
+This targets **Java 17 on an environment with `/usr/bin/file`**. `ProcessBuilder` does not use a shell by default, yet if the child executable is `sh`, `bash`, `cmd.exe`, or PowerShell, that child itself is a command interpreter.
 
-Quy tắc cần nhớ:
+Rules to remember:
 
-- **Executable path** và flags là hằng số do server quyết định.
-- Path phải đến từ authorized storage record.
-- `--` chỉ có ý nghĩa nếu child tool hỗ trợ.
-- `redirectOutput(DISCARD)` và `redirectError(DISCARD)` được dùng để tránh deadlock vì output pipes trong ví dụ không cần nội dung; khi cần stdout, phải đọc và giới hạn stream.
-- Timeout và `destroyForcibly()` giới hạn lifetime của child chính, **không chắc tự giết toàn bộ process tree** nếu tool spawn descendants. Với tác vụ rủi ro cao cần process-group/job/container isolation.
-- Không trả child stderr chứa đường dẫn hoặc nội dung nhạy cảm cho người gọi.
+- **Executable paths** and flags are server-controlled constants.
+- Paths must originate from authorized storage records.
+- `--` matters only if the child tool supports it.
+- `redirectOutput(DISCARD)` and `redirectError(DISCARD)` prevent pipe deadlocks when output isn't needed; when stdout is needed, read and bound streams carefully.
+- Timeouts and `destroyForcibly()` bound the primary child's lifetime, **without guaranteeing termination of the entire process tree** if the tool spawns descendants. High-risk tasks need process-group/job/container isolation.
+- Never return child stderr containing sensitive paths or data to callers.
 
-## 17. Go: os/exec.CommandContext với filename là một argv element
+## 17. Go: `os/exec.CommandContext` with filename as an argv element
 
-Trong Go, `exec.CommandContext` chạy executable với arguments được tách sẵn:
+In Go, `exec.CommandContext` runs an executable with separated arguments:
 
 ~~~go
 package fileinspect
@@ -572,7 +572,7 @@ import (
 )
 
 func InspectAuthorizedFile(parent context.Context, storagePath string) error {
-    // storagePath phải do storage/authorization layer cung cấp.
+    // storagePath must be provided by storage/authorization layer.
     ctx, cancel := context.WithTimeout(parent, 3*time.Second)
     defer cancel()
 
@@ -585,51 +585,51 @@ func InspectAuthorizedFile(parent context.Context, storagePath string) error {
         storagePath,
     )
 
-    // Ví dụ chỉ kiểm exit status, không gom stdout/stderr.
+    // Example checks exit status only, discarding stdout/stderr.
     cmd.Stdout = io.Discard
     cmd.Stderr = io.Discard
     return cmd.Run()
 }
 ~~~
 
-Ví dụ hướng dẫn về argument boundary. **Trong production**, nếu cần output, dùng sink giới hạn, redact hoặc cơ chế bounded reader; không chuyển raw stderr/filename do user điều khiển vào logs dùng chung. `CommandContext` chủ yếu hủy child chính khi context kết thúc; cần xử lý descendants/process groups riêng trong một số use cases.
+This demonstrates argument boundaries. **In production**, if output is needed, use bounded sinks, redaction, or bounded readers; never forward raw user-controlled stderr/filenames into shared logs. `CommandContext` mainly kills the primary child on cancellation; descendants/process groups require separate handling in certain use cases.
 
-Không dùng:
+Do not use:
 
 ~~~go
-// SAI: filename được nối vào shell command string.
+// WRONG: filename concatenated into shell command string.
 exec.Command("sh", "-c", "file "+rawFilename)
 ~~~
 
-Ở đây `exec.Command` không tự gọi shell, nhưng ta **đã cố ý gọi `sh -c`**; shell vẫn được giao quyền diễn giải dữ liệu.
+Here `exec.Command` does not invoke a shell implicitly, yet we **explicitly invoked `sh -c`**; the shell is still handed data to interpret.
 
-## 18. Windows: CreateProcess, cmd.exe và PowerShell khác POSIX shell
+## 18. Windows: CreateProcess, cmd.exe, and PowerShell differ from POSIX shells
 
-Trên Windows, cần phân biệt:
+On Windows, distinguish:
 
-1. **Process creation API**: nhiều chương trình dùng command line string theo quy tắc tách arguments riêng; thư viện runtime thực hiện quoting.
-2. **`cmd.exe /c`**: một command interpreter có metacharacters như `&`, `|`, `%` và các quy tắc expansion/escaping riêng.
-3. **PowerShell `-Command`**: một ngôn ngữ lệnh khác, không thể dùng quy tắc escape của Bash/CMD để bảo vệ.
-4. **Batch files `.bat/.cmd`**: có thể bị đưa qua command interpreter hoặc có những trường hợp quoting đặc biệt tùy runtime/tool.
-5. **Ứng dụng đích**: có thể tự parse raw command line khác với các quy tắc chuẩn C runtime.
+1. **Process creation APIs:** many programs consume a single command-line string with custom argument-splitting rules; runtimes handle quoting.
+2. **`cmd.exe /c`:** a command interpreter with metacharacters like `&`, `|`, `%`, and its own expansion/escaping rules.
+3. **PowerShell `-Command`:** a distinct command language where Bash/CMD escaping rules fail.
+4. **Batch files `.bat/.cmd`:** may route through the command interpreter or exhibit runtime/tool-specific quoting edge cases.
+5. **Target applications:** may parse raw command lines differently from standard C runtime conventions.
 
-Vì vậy **argv APIs là phương án ưu tiên**, nhưng không được suy luận rằng mọi executable trên Windows đều áp dụng cùng cách nhận arguments an toàn. Với phần mềm chạy đa nền tảng, kiểm thử trên OS và phiên bản child tool thật.
+Therefore **argv APIs remain preferred**, yet never assume every Windows executable handles arguments uniformly. For cross-platform software, test on the real OS and child tool version.
 
-### Lỗi kiểu “dùng list nhưng vẫn mở shell”
+### The "using a list yet still opening a shell" mistake
 
 ~~~python
-# VẪN có shell interpretation vì executable là cmd.exe.
+# STILL invokes shell interpretation because executable is cmd.exe.
 subprocess.run(
     ["cmd.exe", "/c", "tool " + raw_filename],
     shell=False
 )
 ~~~
 
-Đừng biến `shell=False` thành một chỉ số kiểm tra máy móc. Phải hỏi **chương trình đầu tiên được chạy có phải một interpreter không**, và dữ liệu được dùng ở vị trí nào của cú pháp interpreter đó.
+Never treat `shell=False` as a mechanical checkbox. Always ask **whether the first program launched is an interpreter**, and where data sits inside that interpreter's syntax.
 
-## 19. CLI có thể tự hiểu file argument như URI/protocol
+## 19. CLIs can interpret file arguments as URIs/protocols
 
-Không phải argument trông giống file path đều được công cụ coi là **file trên filesystem**. Một số chương trình chấp nhận:
+Not every argument resembling a file path is treated by a tool as a **local filesystem file**. Some programs accept:
 
 ~~~text
 https://...
@@ -637,64 +637,64 @@ file:...
 concat:...
 pipe:...
 @response-file
--  (stdin trong một số CLI)
+-  (stdin in some CLIs)
 ~~~
 
-Các cú pháp chỉ mang tính **minh họa**, không phải mọi công cụ đều hỗ trợ chúng. Với multimedia tools, compiler, archive tools hoặc package managers, một argument có thể kích hoạt HTTP fetch, pipeline, file list, plugin hoặc nested interpreter.
+These syntaxes are **illustrative**; not every tool supports them. In multimedia tools, compilers, archive tools, or package managers, an argument can trigger HTTP fetches, pipelines, file lists, plugins, or nested interpreters.
 
-**`--` không kiểm soát những semantics này.** Nó chỉ ngăn hoặc hạn chế option parser ở những chương trình hỗ trợ.
+**`--` does not control these semantics.** It only stops or constrains option parsing in supporting programs.
 
-### Nguyên tắc
+### Principles
 
-- Nếu công cụ cần **một tệp local đã upload**, backend phải chọn storage object do server quản lý.
-- Không cho client nhập raw URI hoặc raw CLI input spec rồi chuyển nguyên cho công cụ.
-- Khi bắt buộc xử lý URL, áp dụng chính sách URL/SSRF độc lập, bao gồm scheme, host, DNS/IP, redirects và egress.
-- Nếu công cụ hỗ trợ các protocol hoặc “demuxer” đặc biệt, giới hạn theo tool documentation/config, không chỉ theo extension.
-- Với text configuration/response file, xem nội dung của nó là **một ngôn ngữ riêng** có parser và trust boundary mới.
+- If the tool needs **an uploaded local file**, the backend must supply the server-managed storage object.
+- Never accept raw URIs or raw CLI input specs from clients and pass them straight to tools.
+- When URLs must be processed, enforce an independent URL/SSRF policy covering scheme, host, DNS/IP, redirects, and egress.
+- If tools support special protocols or "demuxers," restrict them via tool docs/config, not extensions alone.
+- For text configs/response files, treat their contents as **a separate language** with its own parser and trust boundary.
 
-## 20. Chọn executable, environment và working directory
+## 20. Choosing executable, environment, and working directory
 
-Một câu lệnh được tạo bằng argv array vẫn có thể không an toàn nếu:
+An argv-array command can still be unsafe if:
 
 ~~~text
 program = userSelectedExecutable
 PATH = userControlledDirectory
-cwd = directory mà attacker có quyền ghi
-HOME/TMPDIR/plugin config = nguồn chưa tin cậy
+cwd = directory writable by attacker
+HOME/TMPDIR/plugin config = untrusted source
 ~~~
 
-Các rủi ro:
+Risks:
 
-- **Executable substitution:** thay tool thật bằng chương trình khác nếu tìm qua `PATH` không đáng tin.
-- **Environment influence:** một số tools đọc environment variables, plugin paths, proxy settings hoặc config files.
-- **Working directory:** relative path có thể trỏ tới một file khác; một tool tự load config từ `cwd`.
-- **Output destination:** tool có thể ghi đè tài nguyên ngoài quyền nếu output path không được server quản lý.
-- **Privilege:** child được chạy bằng service account có quyền file/network vượt nhu cầu.
+- **Executable substitution:** swapping the real tool when resolved via an untrusted `PATH`.
+- **Environment influence:** tools reading environment variables, plugin paths, proxy settings, or config files.
+- **Working directory:** relative paths resolving elsewhere, or tools autoloading config from `cwd`.
+- **Output destination:** tools overwriting out-of-scope resources when output paths are not server-managed.
+- **Privilege:** child running under a service account with excess file/network privileges.
 
-Hướng thiết kế:
+Design direction:
 
-1. Chọn executable bằng **đường dẫn rõ ràng** đã được quản trị kiểm soát.
-2. Đưa arguments vào **mảng** với flags cố định.
-3. Thiết lập environment/cwd tối thiểu và đáng tin nếu tool cần.
-4. Không cho user chọn output folder hoặc config file tùy ý.
-5. Chạy process bằng identity ít quyền, container/sandbox/egress policy nếu tác vụ nguy hiểm.
-6. Giới hạn thời gian, RAM, CPU, dung lượng file và số processes theo hệ thống.
+1. Specify executables using **explicit, admin-controlled paths**.
+2. Pass arguments in an **array** with fixed flags.
+3. Set minimal, trusted environment variables and `cwd` as required by the tool.
+4. Never let users pick arbitrary output folders or config files.
+5. Run child processes under least-privilege identities with containers/sandboxes/egress policies for risky tasks.
+6. Enforce limits on time, RAM, CPU, file sizes, and process counts.
 
-**Không coi việc dùng absolute executable path là thay thế kiểm file input.** Nó chỉ bảo vệ một ranh giới: lệnh nào được chạy.
+**Never treat an absolute executable path as a substitute for file input checks.** It protects only one boundary: which binary runs.
 
-## 21. Path traversal: tên file có thể thoát vùng lưu trữ
+## 21. Path traversal: filenames can escape the storage area
 
-Nếu API nhận relative filename và tự nối với storage root, một giá trị có thể tham chiếu đường dẫn ngoài phạm vi dự định:
+If an API takes a relative filename and joins it onto a storage root, values can reference paths outside the intended scope:
 
 ~~~text
 root: /srv/app/uploads-private
 input: ../config/settings.yml
-output dự định: chỉ file trong uploads-private
+intended output: files inside uploads-private only
 ~~~
 
-Đường dẫn thực tế phụ thuộc path normalization, base directory và OS. Windows có thêm drive letters, UNC paths, separators và rules khác; không dùng một regex kiểu POSIX để chứng minh mọi path hợp lệ.
+Actual resolution depends on path normalization, base directory, and OS. Windows adds drive letters, UNC paths, separators, and extra rules; never rely on a POSIX regex to validate paths across platforms.
 
-### Phép kiểm lexical path boundary
+### Lexical path boundary check
 
 ~~~javascript
 import path from "node:path";
@@ -710,69 +710,69 @@ function isLexicallyWithin(root, candidate) {
 }
 ~~~
 
-Hàm chỉ so sánh **đường dẫn sau normalize ở mức path components**, không chứng minh filesystem object thực tế an toàn. Nó **không ngăn symlinks, mount points, race conditions** hoặc đường dẫn được tool diễn giải theo URI scheme khác.
+This function compares **normalized paths at the component level**; it does not prove the real filesystem object is safe. It **does not stop symlinks, mount points, race conditions**, or arguments interpreted by a tool as another URI scheme.
 
 ~~~text
 /srv/app/uploads-private
 /srv/app/uploads-private-old
 ~~~
 
-Cả hai có chung prefix chuỗi, nhưng không cùng root. Dùng `rawPath.startsWith(root)` là không đủ. Ưu tiên opaque IDs và storage directories chỉ server được quyền ghi.
+Both share a string prefix, yet not the same root. `rawPath.startsWith(root)` is insufficient. Prefer opaque IDs and storage directories writable only by the server.
 
-## 22. Symlink, hardlink và race condition (TOCTOU)
+## 22. Symlinks, hardlinks, and race conditions (TOCTOU)
 
-Một path nằm trong root có thể là symbolic link đến nơi khác:
+A path inside root can be a symbolic link pointing elsewhere:
 
 ~~~text
 uploads-private/
   document.bin -> /some/other/location
 ~~~
 
-Ngay cả nếu backend kiểm `realpath` rồi gọi tool với tên file, filesystem object có thể bị thay giữa **time-of-check** và **time-of-use**:
+Even if the backend checks `realpath` before invoking the tool with the filename, the filesystem object can change between **time-of-check** and **time-of-use**:
 
 ~~~text
 check realpath(file)
-    [thời gian]
+    [time window]
 execFile(tool, [file])
 ~~~
 
-Giải pháp theo lớp:
+Layered defenses:
 
-1. Đặt uploads trong directory user/tenant khác **không được sửa filenames/symlinks**.
-2. Dùng server-generated IDs và ownership metadata.
-3. Nếu xử lý path phức tạp, cân nhắc APIs mở file ràng buộc theo directory handle như `openat`/`openat2` với flags phù hợp trên Linux, hoặc OS-specific equivalents.
-4. Hiểu giới hạn của `O_NOFOLLOW`: riêng cờ này không tự kiểm mọi ancestor component.
-5. Nếu tool hỗ trợ, truyền **file descriptor/handle hoặc stdin** từ file đã được mở an toàn thay vì path mà child phải resolve lần nữa.
-6. Chạy child trong filesystem sandbox/namespace ít quyền, không có quyền đọc file nhạy cảm ngoài root.
+1. Place uploads in a directory where other users/tenants **cannot modify filenames/symlinks**.
+2. Use server-generated IDs and ownership metadata.
+3. For complex path handling, consider directory-handle-bound APIs such as `openat`/`openat2` with appropriate flags on Linux, or OS-specific equivalents.
+4. Understand `O_NOFOLLOW` limits: alone, it does not verify ancestor components.
+5. When tools support it, pass an **already-opened file descriptor/handle or stdin** instead of a path the child must re-resolve.
+6. Run children inside a least-privilege filesystem sandbox/namespace lacking read access to sensitive files outside root.
 
-`Path.resolve()`, `fs.realpath()` và việc so sánh path sau normalization **không phải bảo đảm tuyệt đối chống TOCTOU** nếu attacker còn khả năng thay filesystem entries.
+`Path.resolve()`, `fs.realpath()`, and post-normalization comparisons **are not absolute TOCTOU guarantees** if attackers can still mutate filesystem entries.
 
-## 23. Unicode, NUL và khác biệt giữa Windows/POSIX
+## 23. Unicode, NUL, and Windows/POSIX differences
 
-Tên file có thể chứa dấu tiếng Việt, emoji, dấu cách hoặc nhiều cách biểu diễn Unicode. Chính sách cần phân biệt:
+Filenames can contain Vietnamese diacritics, emoji, spaces, or multiple Unicode representations. Policies must distinguish:
 
-| Loại giá trị | Hợp đồng đề xuất |
+| Value type | Recommended contract |
 |---|---|
-| Display name | Unicode text có giới hạn length, render bằng text API |
-| Storage key | ASCII opaque ID do server cấp |
-| Download filename | Thông qua `Content-Disposition` builder |
-| CLI argument | Authorized server-managed path, không dùng display name |
-| Output basename | Server-generated ID và extension từ enum |
+| Display name | Length-bounded Unicode text, rendered via text APIs |
+| Storage key | Server-issued ASCII opaque ID |
+| Download filename | Via `Content-Disposition` builder |
+| CLI argument | Authorized server-managed path, never display name |
+| Output basename | Server-generated ID and allowlisted extension |
 
-Những vấn đề cần cân nhắc:
+Issues to consider:
 
-- **NUL (`U+0000`)** thường không hợp lệ ở filesystem/process APIs.
-- **CR/LF/control characters** có thể gây log/header injection khi tên được dùng lại.
-- **Normalization/case** có thể khác giữa filesystems, tạo collision giữa tên nhìn giống nhau.
-- **Windows device names** như `CON`, `NUL`, `PRN`, trailing dots/spaces, drive letters và UNC paths có rules riêng.
-- **Dấu gạch chéo xuôi và dấu gạch chéo ngược** không có cùng semantics trên mọi OS.
-- **UTF-8 byte length** có thể lớn hơn số ký tự trông thấy.
+- **NUL (`U+0000`)** is normally invalid in filesystem/process APIs.
+- **CR/LF/control characters** can cause log/header injection when names are reused.
+- **Normalization/casing** can vary across filesystems, causing collisions between visually similar names.
+- **Windows device names** like `CON`, `NUL`, `PRN`, trailing dots/spaces, drive letters, and UNC paths have special rules.
+- **Forward slashes and backslashes** do not share identical semantics across all OSes.
+- **UTF-8 byte length** can exceed visible character count.
 
-Các vấn đề này được giảm đáng kể khi storage path chỉ dùng **server-generated ASCII IDs**; không cần ép tên hiển thị thành shell-safe path.
+These issues shrink dramatically when storage paths use only **server-generated ASCII IDs**; there is no need to force display names into shell-safe paths.
 
-## 24. Archive filenames: từ ZIP/TAR entry tới command
+## 24. Archive filenames: from ZIP/TAR entry to command
 
-Một archive có thể có các entry:
+An archive can contain entries:
 
 ~~~text
 photos/holiday.jpg
@@ -782,159 +782,159 @@ documents/report.pdf
 folder/../../escape.txt
 ~~~
 
-Chúng là input chưa tin cậy dù archive có tên `backup.zip`.
+These remain untrusted inputs even if the archive is named `backup.zip`.
 
-**Hai lỗi khác nhau**:
+**Two distinct bugs**:
 
-1. **Zip Slip/path traversal:** extraction ghi entry ra ngoài thư mục đích.
-2. **Command từ filename:** worker quét extracted files và nối từng tên vào shell/CLI command.
+1. **Zip Slip/path traversal:** extraction writes entries outside the destination directory.
+2. **Command from filename:** a worker scans extracted files and concatenates each name into a shell/CLI command.
 
-Sửa lỗi extraction không tự bảo vệ bước command, và bỏ shell không tự ngăn Zip Slip.
+Fixing extraction does not automatically protect the command step, and removing the shell does not prevent Zip Slip.
 
 ~~~text
 Upload archive
- -> giới hạn bytes/loại file
- -> archive reader giới hạn entries/decompressed size/depth
- -> từ chối absolute/traversal paths, symlinks ngoài policy
- -> giải nén vào sandbox do server sở hữu
- -> tạo server file IDs cho entries
- -> xử lý bằng file APIs hoặc argv cố định
- -> kiểm output/cleanup trong tenant scope
+ -> bound bytes/file type
+ -> archive reader bounds entries/decompressed size/depth
+ -> reject absolute/traversal paths, out-of-policy symlinks
+ -> extract into server-owned sandbox
+ -> issue server file IDs for entries
+ -> process with file APIs or fixed argv
+ -> verify output/cleanup within tenant scope
 ~~~
 
-Đánh giá thêm zip bombs, hardlinks, permissions, device entries, overwrites và nested archives. Một tên entry hợp lệ không chứng minh nội dung an toàn cho decoder.
+Also evaluate zip bombs, hardlinks, permissions, device entries, overwrites, and nested archives. A valid entry name does not prove contents are safe for decoders.
 
-## 25. Filename từ Git hoặc CI/CD
+## 25. Filenames from Git or CI/CD
 
-Trong repository, contributor có thể tạo filename chứa ký tự đặc biệt. CI shell script như:
+In a repository, contributors can create filenames containing special characters. A CI shell script like:
 
 ~~~sh
-# Không an toàn nếu output filenames được chèn vào command string.
+# Unsafe if output filenames are interpolated into a command string.
 tool $(some-command-that-prints-file-names)
 ~~~
 
-có thể split/glob các tên chứa whitespace, newline hoặc có argument semantics khác dự định.
+can word-split/glob names containing whitespace or newlines, or create unintended argument semantics.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng APIs trả danh sách file paths như **các phần tử riêng**.
-- Khi shell interface bắt buộc, dùng **NUL-delimited paths** với các công cụ hỗ trợ, không parse `ls` output theo dòng.
-- Tạo argv từ code; executable/subcommands/flags cố định.
-- Đối với CI chạy untrusted pull requests, hạn chế credentials và quyền của runners.
+- Use APIs returning file paths as **distinct elements**.
+- Where a shell interface is unavoidable, use **NUL-delimited paths** with supporting tools rather than parsing `ls` output line-by-line.
+- Construct argv in code with fixed executables/subcommands/flags.
+- For CI running untrusted pull requests, restrict runner credentials and privileges.
 
-NUL-delimited streams giúp bảo toàn filenames trong những workflows hỗ trợ, nhưng **không phải authorization** và không tự ngăn option injection của child CLI.
+NUL-delimited streams preserve filenames in supporting workflows, yet **are not authorization** and do not prevent option injection in child CLIs.
 
-## 26. File content có thể điều khiển parser tiếp theo
+## 26. File contents can drive downstream parsers
 
-Ngay cả khi child nhận argv an toàn, **nội dung file** vẫn có thể là một ngôn ngữ được thực thi/diễn giải:
+Even when the child receives safe argv, **file contents** can still be an interpreted/executed language:
 
 ~~~text
-fileId đã kiểm quyền
+authorized fileId
  -> storagePath
  -> execFile("processor", ["--", storagePath])
- -> tool đọc file và xử lý scripts/config/templates
+ -> tool reads file and evaluates scripts/configs/templates
 ~~~
 
-Ví dụ: compiler, template engine, multimedia parser, archive tool, response file, manifest, plugin loader hoặc script interpreter. Một user upload `script.txt` **không có nghĩa server được quyền thực thi nội dung đó như script**.
+Examples: compilers, template engines, multimedia parsers, archive tools, response files, manifests, plugin loaders, or script interpreters. A user uploading `script.txt` **does not entitle the server to execute its contents as a script**.
 
-Nếu business yêu cầu xử lý file dưới dạng code/config, cần **parser-specific policy, sandbox, giới hạn tài nguyên và capabilities riêng**. Không dừng review tại “đã đặt shell:false”.
+If business needs require processing files as code/config, enforce **parser-specific policies, sandboxes, resource limits, and separate capabilities**. Never stop reviewing at "`shell: false` is set."
 
-## 27. Stdin và file descriptors: bớt phụ thuộc pathname
+## 27. Stdin and file descriptors: reducing pathname reliance
 
-Khi tool hỗ trợ stdin, có thể:
+When a tool supports stdin:
 
 ~~~text
-1. Backend kiểm quyền file ID.
-2. Storage service mở file trong root/sandbox đúng quyền.
-3. Stream bytes từ handle đã mở tới child stdin.
-4. Child nhận flags cố định; không nhận user filename.
+1. Backend authorizes file ID.
+2. Storage service opens file inside root/sandbox with proper permissions.
+3. Streams bytes from opened handle to child stdin.
+4. Child receives fixed flags; never receives user filenames.
 ~~~
 
-Lợi ích: tránh một số option-like filename, giảm nguy cơ child tự resolve một pathname bị thay sau validation, và có thể thực thi stream byte budget.
+Benefits: avoids option-like filenames, reduces risks of the child resolving a path swapped after validation, and enforces streaming byte budgets.
 
-Nhưng không phải tool nào cũng hỗ trợ stdin/seekless input. Stdin không chặn parser bugs, decompression bombs, custom protocols, child mở thêm file hay network, và phải kiểm backpressure/cancellation. Đây là cách **thu hẹp filename boundary**, không phải sanitizer.
+However, not every tool supports stdin/non-seekable input. Stdin does not stop parser bugs, decompression bombs, custom protocols, or the child opening additional files/network connections, and backpressure/cancellation must be managed. It **narrows the filename boundary**, rather than acting as a sanitizer.
 
-## 28. Output filenames và destinations cũng là trust boundary
+## 28. Output filenames and destinations are also trust boundaries
 
-Một converter nhận đường dẫn input và output:
+A converter taking input and output paths:
 
 ~~~text
 converter --input INPUT_FILE --output OUTPUT_FILE
 ~~~
 
-Input có thể đúng quyền nhưng output path do user chọn có thể tạo/ghi đè file ngoài phạm vi.
+Input may be authorized while a user-chosen output path creates/overwrites files out of scope.
 
 ~~~javascript
-// SAI: rawOutput từ client điều khiển nơi tool ghi file.
+// WRONG: rawOutput from client controls where tool writes.
 execFile("/usr/bin/converter", [
   "--input", authorizedInput,
   "--output", rawOutput
 ]);
 ~~~
 
-Thiết kế an toàn:
+Safe design:
 
-1. Server cấp output ID và workspace riêng của job.
-2. Output extension/type được chọn từ enum.
-3. Dùng exclusive creation/atomic rename khi phù hợp.
-4. Giới hạn filesystem write permissions của child.
-5. Kiểm size/count/content của output và symbolic links.
-6. Lưu kết quả vào authorized storage record, không tin raw path tool báo ra.
+1. Server issues output IDs and a dedicated job workspace.
+2. Output extension/type is chosen from an enum.
+3. Use exclusive creation/atomic rename where suitable.
+4. Restrict child filesystem write permissions.
+5. Verify output size/count/content and symbolic links.
+6. Save results to authorized storage records rather than trusting raw paths reported by tools.
 
-Đây là **unauthorized file write**, có thể xảy ra ngay cả khi không có shell injection.
+This is **unauthorized file write**, possible even without shell injection.
 
-## 29. Worker, queue và second-order command injection
+## 29. Workers, queues, and second-order command injection
 
-Một API an toàn lúc upload vẫn có thể có worker không an toàn:
+An API safe at upload time can still feed an unsafe worker:
 
 ~~~text
 POST /upload
- -> lưu {fileId, originalName, bytes}
- -> queue {fileId}
- -> worker đọc metadata từ DB
+ -> save {fileId, originalName, bytes}
+ -> enqueue {fileId}
+ -> worker reads metadata from DB
  -> exec("tool " + fileRecord.originalName)
 ~~~
 
-Đây là **second-order command injection**: tên file không được thực thi khi nhập liệu, mà chỉ trở thành command grammar khi job chạy về sau.
+This is **second-order command injection**: the filename is not executed at ingestion, becoming command grammar only when the background job runs later.
 
-Phòng vệ:
+Defenses:
 
-- Queue chỉ mang opaque file ID/job ID, không mang command string.
-- Worker kiểm owner, tenant, allowed operation và trạng thái file **lúc thực thi**.
-- Worker resolve storage path từ backend; không dùng originalName trong CLI/path.
-- Worker có policy về executable, flags, env, workspace và resource budgets.
-- Dữ liệu cũ được revalidate; không fallback sang shell khi job lỗi.
+- Queues carry only opaque file IDs/job IDs, never command strings.
+- Workers verify owner, tenant, allowed operation, and file status **at execution time**.
+- Workers resolve storage paths from the backend; never use `originalName` in CLI/paths.
+- Workers enforce policies for executables, flags, env, workspaces, and resource budgets.
+- Revalidate legacy data; never fall back to shells when jobs fail.
 
-Không chỉ kiểm tên file ở frontend hoặc lúc upload rồi tin mọi consumer phía sau.
+Never check filenames only on the frontend or at upload time and blindly trust every downstream consumer.
 
-## 30. Tool output, error handling và logging
+## 30. Tool output, error handling, and logging
 
-Một CLI có thể trả stderr chứa tên file hoặc đường dẫn:
+A CLI can emit stderr containing filenames or paths:
 
 ~~~text
 Cannot open: report; echo DEMO.txt
 ~~~
 
-Nếu output được phản chiếu raw, nó có thể tạo:
+If output is reflected raw, it can cause:
 
-- **Log forging** khi chứa CR/LF hoặc control characters.
-- Lộ absolute internal paths/arguments.
-- **DOM XSS** nếu gắn vào `innerHTML` trên dashboard.
-- Một vòng command injection nữa nếu retry script dùng stderr làm command fragment.
+- **Log forging** when containing CR/LF or control characters.
+- Disclosure of absolute internal paths/arguments.
+- **DOM XSS** if injected into `innerHTML` on a dashboard.
+- Another command-injection cycle if a retry script reuses stderr as a command fragment.
 
-Hướng xử lý:
+Handling guidelines:
 
-1. Trả error category ổn định: `PROCESS_TIMEOUT`, `UNSUPPORTED_FILE`, `NOT_AUTHORIZED`.
-2. Log qua structured fields có encoding, length limits, không chứa secrets.
-3. Không trả raw stderr/env/command vào HTTP response.
-4. Khi hiển thị filename, dùng text renderer và kiểm quyền.
-5. Không đưa tool output sang shell/URL/HTML parser khác khi thiếu policy.
+1. Return stable error categories: `PROCESS_TIMEOUT`, `UNSUPPORTED_FILE`, `NOT_AUTHORIZED`.
+2. Log via structured fields with encoding, length bounds, and no secrets.
+3. Never return raw stderr/env/commands in HTTP responses.
+4. Render filenames in UIs with text renderers after checking permissions.
+5. Never forward tool outputs to shell/URL/HTML parsers without sink-specific policies.
 
-**Ngăn command injection không kết thúc sau lúc tạo process**; mọi dữ liệu output đi vào parser tiếp theo đều cần ranh giới riêng.
+**Preventing command injection does not end once the process spawns**; every output entering another parser needs its own boundary.
 
-## 31. Thiết kế command plan có cấu trúc để dễ kiểm thử
+## 31. Designing a structured command plan for testability
 
-Thay vì xây command string, có thể tách **plan lệnh** khỏi hành động thực thi:
+Rather than assembling command strings, separate the **command plan** from execution:
 
 ~~~javascript
 import path from "node:path";
@@ -951,7 +951,7 @@ function buildInspectionPlan(fileId) {
     throw new TypeError("Invalid server-issued file ID");
   }
 
-  // Path được tạo hoàn toàn từ root đáng tin và opaque file ID.
+  // Path built strictly from trusted root and opaque file ID.
   const storagePath = path.join(
     SERVER_STORAGE_ROOT,
     fileId + ".bin"
@@ -969,100 +969,100 @@ function buildInspectionPlan(fileId) {
 }
 ~~~
 
-Hàm này chỉ xác nhận **file ID đúng format** và tạo một argv plan. Nó không chứng minh file tồn tại hay caller được cấp quyền. Một service thực thi phải:
+This function validates **file ID format** and constructs an argv plan. It does not prove file existence or caller authorization. Executing services must:
 
-1. Xác thực caller.
-2. Kiểm `fileId` gắn với owner/tenant và trạng thái cho phép xử lý.
-3. Kiểm workspace/storage root do service sở hữu, không cho attacker thay tên hoặc symlink.
-4. Gọi `buildInspectionPlan` với **server-issued file ID**, không lấy display name.
-5. Dùng `execFile` với plan đã duyệt; không tự ghép lại thành command string.
+1. Authenticate the caller.
+2. Verify `fileId` belongs to the owner/tenant and is in an allowed state.
+3. Ensure the workspace/storage root is service-owned, preventing attacker swaps/symlinks.
+4. Call `buildInspectionPlan` with the **server-issued file ID**, never the display name.
+5. Run `execFile` with the approved plan; never reassemble it into a command string.
 
-### Vì sao tách plan?
+### Why separate the plan?
 
-Unit test có thể kiểm `file`, `args`, `shell` và path **mà không chạy external process**. Nó giúp phát hiện regression khi một developer đổi từ `execFile` sang `exec("..."+rawName)`.
+Unit tests can verify `file`, `args`, `shell`, and paths **without spawning external processes**. This catches regressions if a developer switches from `execFile` to `exec("..."+rawName)`.
 
-Nhưng **không lưu raw command plan tùy ý từ client vào queue**. Queue nên giữ `fileId` và operation enum, còn worker tự xây plan theo code và policy hiện hành.
+However, **never store arbitrary client-supplied command plans in queues**. Queues should hold `fileId` and an operation enum, letting workers build plans from current code and policy.
 
-## 32. Quyền và ngân sách tài nguyên khi chạy child process
+## 32. Privileges and resource budgets for child processes
 
-Command injection và file processing abuse đều có thể dẫn tới chi phí hoặc quyền quá lớn. Một child tool được gọi bằng argv đúng vẫn có thể xử lý file độc hại.
+Command injection and file-processing abuse can both cause excessive cost or privilege escalation. A child tool invoked with clean argv can still process malicious files.
 
-| Nguồn chi phí | Chính sách đề xuất |
+| Cost vector | Recommended policy |
 |---|---|
-| Số upload/job | Quota theo account/tenant |
-| Số process đồng thời | Per-worker concurrency limit |
-| CPU | OS/container CPU quota, per-job budget |
-| Memory | cgroup/job object/container memory limit |
-| Thời gian | Deadline cho job và child process |
-| Output stdout/stderr | Bounded stream hoặc discard nếu không cần |
-| Bytes file input | Upload size và decoded size limits |
-| Output files | Max count/size; workspace riêng |
-| Network | Không cho egress nếu tool không cần, hoặc allowlist |
-| Filesystem | Read/write chỉ trong được cấp quyền |
-| Temporary files | Private tmp directory, quotas và cleanup |
-| Retry | Bounded retries, không tự mở rộng quyền khi lỗi |
+| Upload/job count | Per-account/tenant quotas |
+| Concurrent processes | Per-worker concurrency limits |
+| CPU | OS/container CPU quotas, per-job budgets |
+| Memory | cgroup/job object/container memory limits |
+| Time | Deadlines for jobs and child processes |
+| Stdout/stderr output | Bounded streams or discard if unused |
+| Input file bytes | Upload size and decoded size limits |
+| Output files | Max count/size; dedicated workspaces |
+| Network | Deny egress if unneeded, or allowlist |
+| Filesystem | Read/write strictly within granted scope |
+| Temporary files | Private tmp directory, quotas, and cleanup |
+| Retries | Bounded retries; never broaden privileges on failure |
 
-`timeout` của Node/Python hoặc `CommandContext` của Go là một lớp có ích, nhưng có thể **không tự dừng toàn process tree**, không giới hạn RSS/memory và không phân quyền network/file. Với converter/plugin nhận input chưa tin cậy, nên chạy trong môi trường có khả năng cô lập và dừng toàn job.
+Node/Python `timeout` or Go `CommandContext` helps, yet may **fail to kill entire process trees**, limit RSS/memory, or restrict network/file access. Run converters/plugins handling untrusted inputs inside environments capable of isolating and terminating entire jobs.
 
-### Idempotency và retry
+### Idempotency and retries
 
-Nếu job bị hủy ở giữa, output có thể chưa hoàn chỉnh. Đặt output trong workspace riêng, ghi với tên tạm do server tạo, rồi **publish/atomic move** sau khi xác minh thành công. Không retry bằng cách đổi sang shell hoặc bỏ những validation checks đã thất bại.
+If a job cancels mid-way, outputs may be incomplete. Write outputs inside an isolated workspace under server-generated temporary names, then **publish/atomic move** after verification succeeds. Never retry by switching to a shell or dropping failed validation checks.
 
-## 33. Ma trận kiểm thử: command từ filename
+## 33. Test matrix: commands from filenames
 
-| ID | Trường hợp | Kỳ vọng |
+| ID | Case | Expectation |
 |---|---|---|
-| FC-01 | Tên file ASCII thông thường | Lưu làm display name, storage key server tự cấp |
-| FC-02 | Filename có dấu cách | Không bị shell split |
-| FC-03 | Filename có dấu `;` | Không thành shell command separator |
-| FC-04 | Filename có dấu `&` hoặc `|` | Không thành operator của shell |
-| FC-05 | Filename có quotes/backticks | Không qua command string; chỉ là text |
-| FC-06 | Filename có literal `$(...)` | Không thành shell substitution |
-| FC-07 | Filename chứa CR/LF | Không tạo fake logs/headers khi display/export |
-| FC-08 | Filename chứa Unicode/emoji | Metadata có thể được giữ, không làm storage path |
-| FC-09 | Filename chứa NUL | Từ chối nếu schema/path APIs không cho phép |
-| FC-10 | Filename bắt đầu `-` | Không thành option của CLI |
-| FC-11 | Filename là `--help` | Không làm đổi hành vi công cụ |
-| FC-12 | Filename là `@` response-file syntax | Không được CLI tự hiểu thành file arguments |
-| FC-13 | Filename là URL/protocol-looking text | Không làm công cụ truy cập mạng ngoài quyền |
-| FC-14 | Filename trông như path `../...` | Không ảnh hưởng storage lookup |
-| FC-15 | Absolute path từ request | Không dùng làm storage path |
-| FC-16 | Windows drive/UNC path | Không thay storage root |
-| FC-17 | File ID sai type/null/array | Từ chối |
-| FC-18 | File ID đúng format nhưng không tồn tại | Trả not found |
-| FC-19 | File ID đúng format nhưng sai tenant | Từ chối trước I/O |
-| FC-20 | File ID thuộc caller nhưng không có quyền process | Từ chối operation |
-| FC-21 | Symlink trong storage root ra ngoài | Không được truy cập ngoài sandbox |
-| FC-22 | Symlink swap giữa check và exec | Process không vượt root nhờ OS isolation/handle policy |
-| FC-23 | Directory attacker-writable | Không được dùng làm trusted storage root |
-| FC-24 | Hai upload cùng displayName | Server tạo file IDs khác; không overwrite |
-| FC-25 | File có extension giả | Chọn decoder/content policy từ bytes, không chỉ tên |
-| FC-26 | File input quá lớn | Reject/quota trước processing |
-| FC-27 | Archive entry `../` | Không extract ngoài root |
-| FC-28 | Archive symlink/hardlink entry | Xử lý theo archive policy |
-| FC-29 | Archive decompression bomb | Dừng theo decoded bytes/count/depth budgets |
-| FC-30 | CLI không hỗ trợ `--` | Không giả định separator có hiệu lực |
-| FC-31 | CLI có nested parser hoặc URI schemes | Giới hạn semantics/allowlist riêng |
-| FC-32 | `shell:false` nhưng chạy `sh -c` | Bị policy/code review từ chối |
-| FC-33 | Child output path từ user | Từ chối; output server-generated |
-| FC-34 | Child stdout/stderr cực lớn | Có output cap, không OOM |
-| FC-35 | Child bị timeout | Job dừng và cleanup đúng |
-| FC-36 | Child tạo descendants | Sandbox/process-group limits vẫn hoạt động |
-| FC-37 | Worker đọc legacy originalName từ DB | Không xây lệnh từ metadata |
-| FC-38 | Service được gọi lại sau quyền bị thu hồi | Recheck quyền tại run time |
-| FC-39 | Tool output chứa tên file có HTML syntax | UI render như text |
-| FC-40 | Tool output chứa newline | Log không bị giả record |
-| FC-41 | Binary khác được chèn qua PATH | Executable path/config do admin kiểm soát |
-| FC-42 | Env/cwd bị user thay | Tool không đọc config/plugin ngoài ý định |
-| FC-43 | CI filename chứa whitespace/newline | Dùng danh sách paths có cấu trúc, không parse lines |
-| FC-44 | File được chọn từ object storage tenant khác | Storage lookup từ chối |
-| FC-45 | Retry sau lỗi tool | Không fallback sang shell hoặc bỏ checks |
+| FC-01 | Normal ASCII filename | Stored as display name, server assigns storage key |
+| FC-02 | Filename with spaces | Not split by shell |
+| FC-03 | Filename with `;` | Never becomes shell command separator |
+| FC-04 | Filename with `&` or `|` | Never becomes shell operator |
+| FC-05 | Filename with quotes/backticks | Never enters command string; remains text |
+| FC-06 | Filename with literal `$(...)` | Never triggers shell substitution |
+| FC-07 | Filename with CR/LF | Never forges logs/headers on display/export |
+| FC-08 | Filename with Unicode/emoji | Metadata preserved, never becomes storage path |
+| FC-09 | Filename with NUL | Rejected if schema/path APIs forbid it |
+| FC-10 | Filename starting with `-` | Never becomes CLI option |
+| FC-11 | Filename is `--help` | Does not alter tool behavior |
+| FC-12 | Filename has `@` response-file syntax | Not parsed by CLI as file arguments |
+| FC-13 | Filename looks like URL/protocol | Does not trigger unauthorized network access |
+| FC-14 | Path-like filename `../...` | Does not affect storage lookup |
+| FC-15 | Absolute path from request | Never used as storage path |
+| FC-16 | Windows drive/UNC path | Never alters storage root |
+| FC-17 | File ID wrong type/null/array | Rejected |
+| FC-18 | Valid-format file ID, missing | Returns not found |
+| FC-19 | Valid-format file ID, wrong tenant | Denied before I/O |
+| FC-20 | Caller owns file ID, lacks process permission | Operation denied |
+| FC-21 | Symlink inside storage root pointing out | Never accessed outside sandbox |
+| FC-22 | Symlink swap between check and exec | Process cannot escape root due to OS isolation/handle policy |
+| FC-23 | Attacker-writable directory | Never used as trusted storage root |
+| FC-24 | Two uploads sharing `displayName` | Distinct server file IDs; no overwrite |
+| FC-25 | Spoofed extension | Decoder/content policy chosen by bytes, not name |
+| FC-26 | Oversized input file | Rejected/quota-capped before processing |
+| FC-27 | Archive entry `../` | Not extracted outside root |
+| FC-28 | Archive symlink/hardlink entry | Handled per archive policy |
+| FC-29 | Archive decompression bomb | Halted at decoded bytes/count/depth budgets |
+| FC-30 | CLI lacks `--` support | Never assume separator works |
+| FC-31 | CLI has nested parser or URI schemes | Dedicated semantics/allowlist restrictions |
+| FC-32 | `shell:false` yet invokes `sh -c` | Rejected by policy/code review |
+| FC-33 | User-supplied child output path | Rejected; output is server-generated |
+| FC-34 | Huge child stdout/stderr | Output capped, no OOM |
+| FC-35 | Child timeout | Job terminated and cleaned up properly |
+| FC-36 | Child spawns descendants | Sandbox/process-group limits hold |
+| FC-37 | Worker reads legacy `originalName` from DB | Never builds commands from metadata |
+| FC-38 | Service re-invoked after permission revocation | Permissions re-checked at runtime |
+| FC-39 | Tool output contains HTML-like filename | UI renders as text |
+| FC-40 | Tool output contains newlines | Logs cannot be forged |
+| FC-41 | Alternate binary planted via PATH | Admin-controlled executable path/config |
+| FC-42 | User alters env/cwd | Tool loads no unintended configs/plugins |
+| FC-43 | CI filename with whitespace/newlines | Structured path lists, never line-parsed |
+| FC-44 | File chosen from another tenant's object storage | Storage lookup denied |
+| FC-45 | Retry after tool error | No fallback to shell or skipping checks |
 
-Các assertions quan trọng phải kiểm **child được yêu cầu chạy executable nào với đúng argv nào**, **có thực sự không qua shell hay không**, **đã kiểm quyền file và output chưa**, và **có I/O vượt sandbox không**. Một test chỉ kiểm HTTP response `400` chưa đủ nếu backend đã chạy process trước khi từ chối.
+Key assertions must verify **which executable and exact argv the child is asked to run**, **whether a shell is truly bypassed**, **whether file and output permissions are checked**, and **whether any I/O leaves the sandbox**. A test checking only HTTP `400` is insufficient if the backend spawned a process before rejecting.
 
-## 34. Unit tests Node.js: command plan không nhận filename
+## 34. Node.js unit tests: command plan rejects filenames
 
-Ví dụ test `node:test`. Giả định `buildInspectionPlan` đã được export từ module ứng dụng:
+Example using `node:test`, assuming `buildInspectionPlan` is exported from the application module:
 
 ~~~javascript
 import test from "node:test";
@@ -1121,11 +1121,11 @@ test("path derives from server ID, never from displayName", () => {
 });
 ~~~
 
-Test này chứng minh một phần **command plan contract**, không chứng minh permission check hoặc realpath/TOCTOU. Cần test ở tầng repository/worker và OS sandbox riêng.
+This test verifies part of the **command plan contract**, not permission checks or `realpath`/TOCTOU. Repository/worker layers and OS sandboxes need separate tests.
 
-## 35. Unit tests Python: subprocess không nhận raw filename
+## 35. Python unit tests: subprocess never receives raw filenames
 
-Sử dụng mock để kiểm lời gọi `subprocess.run` mà **không thực thi chương trình ngoài**:
+Use mocks to inspect `subprocess.run` calls **without executing external programs**:
 
 ~~~python
 import unittest
@@ -1171,11 +1171,11 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-Mock test chỉ xác minh **tính cấu trúc arguments**, không chứng minh một `Path` nào đó thực sự đã qua authorization. Trong production, `inspect_authorized_file` nên nằm sau storage service chỉ cấp path từ file ID đã được kiểm quyền.
+Mock tests verify only **argument structure**, not whether a given `Path` actually passed authorization. In production, `inspect_authorized_file` must sit behind a storage service issuing paths strictly from authorized file IDs.
 
-## 36. Test authorization và worker khi filename được lưu từ trước
+## 36. Testing authorization and workers on stored filenames
 
-Một test cho service xử lý nên seed các records:
+A processing service test should seed records:
 
 ~~~json
 {
@@ -1187,141 +1187,141 @@ Một test cho service xử lý nên seed các records:
 }
 ~~~
 
-### Các trường hợp cần assert
+### Cases to assert
 
-1. **User A** có quyền process file: repository trả đúng server-owned path; worker chỉ gọi executable với argv cố định.
-2. **User B cùng tenant** chỉ có quyền xem, không có quyền process: worker từ chối trước khi tạo process.
-3. **User C khác tenant** đoán đúng file ID: worker không đọc record/storage object hoặc tiết lộ đường dẫn.
-4. `displayName` chứa shell operators: không có ký tự đó trong command plan.
-5. Worker đọc legacy record có `storageKey` sai policy: fail closed, không dùng `displayName` thay thế.
-6. Quyền file bị thu hồi trước khi queued job chạy: worker kiểm lại authorization và không chạy child.
-7. Output path từ request bị bỏ qua/từ chối; backend tự cấp output ID.
-8. Child exit nonzero hoặc timeout: trả lỗi có kiểm soát, không expose stderr/secret.
+1. **User A** has process permission: repository returns server-owned path; worker invokes only the fixed executable with fixed argv.
+2. **User B in the same tenant** has view-only permission: worker denies before spawning any process.
+3. **User C in another tenant** guesses the file ID: worker neither reads the record/storage object nor leaks paths.
+4. `displayName` contains shell operators: none appear in the command plan.
+5. Worker encounters a legacy record with an out-of-policy `storageKey`: fail closed, never substitute `displayName`.
+6. File permissions are revoked before a queued job runs: worker re-checks authorization and never spawns the child.
+7. Request-supplied output paths are ignored/rejected; backend assigns output ID.
+8. Child exits nonzero or times out: controlled error returned, never exposing stderr/secrets.
 
-### Spy thay thế process runner
+### Spy replacing process runner
 
-Trong kiểm thử worker, inject một `runner` giả có `execFile(file, args, options)` để ghi lại lời gọi. Khi test input trái quyền, assert **runner không được gọi**, không chỉ assert API trả lỗi. Điều này chứng minh authorization diễn ra **trước** external command boundary.
+In worker tests, inject a fake `runner` with `execFile(file, args, options)` to record calls. When testing unauthorized inputs, assert **the runner was never called**, not just that the API returned an error. This proves authorization runs **before** the external command boundary.
 
-## 37. Integration tests: kiểm đường I/O thực bằng fixture an toàn
+## 37. Integration tests: testing real I/O paths with safe fixtures
 
-Unit test không thể chứng minh chương trình đích thực sự hiểu argv như dự định hoặc OS isolation đã chặn symlink/đường dẫn ngoài quyền. Dùng môi trường **staging/lab được phép**, với file fixture vô hại:
+Unit tests cannot prove the target binary actually parses argv as intended or that OS isolation blocks out-of-scope symlinks/paths. Use an **authorized staging/lab environment** with harmless fixture files:
 
 ~~~text
 test-workspace/
   allowed/
-    upload-1.bin          -> nội dung "SAFE_FIXTURE"
+    upload-1.bin          -> content "SAFE_FIXTURE"
   forbidden/
-    private-fixture.txt   -> nội dung "NOT_FOR_THIS_USER"
+    private-fixture.txt   -> content "NOT_FOR_THIS_USER"
   output/
 ~~~
 
-### Test đường xử lý hợp lệ
+### Valid processing path tests
 
-1. Tạo file fixture bằng storage layer và lấy server-issued ID.
-2. Gọi API process với account có quyền.
-3. Quan sát executable path và argv qua process spy/instrumentation.
-4. Kiểm child chỉ đọc file đã được map từ ID (hoặc stdin từ handle tương ứng).
-5. Kiểm output type, owner và số bytes nằm trong limits.
+1. Create fixture files through the storage layer and obtain server-issued IDs.
+2. Call the processing API with an authorized account.
+3. Observe executable path and argv via process spy/instrumentation.
+4. Verify the child reads only the ID-mapped file (or stdin from its handle).
+5. Verify output type, owner, and byte counts remain within limits.
 
-### Test sai quyền và symlink
+### Unauthorized and symlink tests
 
-1. Một account khác gửi cùng file ID: authorization từ chối **trước khi child start**.
-2. Đặt một symlink fixture ở khu vực mà threat model cho phép attacker sửa (nếu phù hợp); sandbox phải chặn child đọc file ngoài vùng.
-3. Nếu chính sách chỉ cấm symlinks, kiểm tool không nạp nội dung dù filename đã vượt lexical check.
-4. Kiểm process không thể truy cập các path ngoài root bằng OS policy, thay vì chỉ dựa vào response code.
-5. Không dùng file bí mật hoặc đường dẫn production; fixture phải do nhóm sở hữu.
+1. Another account sends the same file ID: authorization rejects **before the child starts**.
+2. Place a fixture symlink in an area the threat model allows attackers to write (if applicable); the sandbox must prevent the child from reading out-of-scope files.
+3. If policy forbids symlinks altogether, verify tools never read content even if the filename passed lexical checks.
+4. Verify the process cannot reach out-of-root paths via OS policy rather than relying solely on response codes.
+5. Never use real secret files or production paths; fixtures must be team-owned.
 
-### Test môi trường và CLI semantics
+### Environment and CLI semantics tests
 
-- Xác minh công cụ/version hỗ trợ `--` ở vị trí đã dùng.
-- Kiểm một file có display name `--help`, `a b`, `a; echo DEMO` nhưng **server storage name vẫn là opaque ID**.
-- Kiểm executable không được tìm từ directory mà user có quyền ghi.
-- Kiểm env/cwd không làm công cụ tự load plugin/config ngoài policy.
-- Kiểm timeout, output cap, process termination và cleanup bằng tác vụ test vô hại.
-- Kiểm trên **Windows và Unix** nếu sản phẩm hỗ trợ cả hai, không suy từ kết quả POSIX sang Windows.
+- Verify the tool/version honors `--` in the exact position used.
+- Test a file with display name `--help`, `a b`, `a; echo DEMO` while confirming the **server storage name stays an opaque ID**.
+- Verify executables cannot be resolved from user-writable directories.
+- Verify env/cwd cannot cause tools to autoload out-of-policy plugins/configs.
+- Test timeouts, output caps, process termination, and cleanup using harmless test tasks.
+- Test on **both Windows and Unix** if both are supported; never extrapolate POSIX results to Windows.
 
-### Không kiểm bằng cách chạy command injection trên máy thật
+### Do not test by running command injection on a live machine
 
-Để chứng minh đường shell đã bị loại bỏ, có thể assert **không có lời gọi `sh -c`/`cmd /c`** và arguments được tách, thay vì chạy filename cố thực thi thêm chương trình. Chỉ chạy integration tests trong môi trường cô lập và được cấp quyền; không cần tạo side effect ngoài vùng fixture.
+To prove shell paths were eliminated, assert **no `sh -c`/`cmd /c` calls occur** and arguments are separated, rather than running filenames that attempt to execute extra programs. Run integration tests only in isolated, authorized environments without creating side effects outside the fixture zone.
 
-## 38. Những hiểu lầm và phản mẫu
+## 38. Misconceptions and anti-patterns
 
-| Nhận định sai | Vì sao chưa đúng | Hướng sửa |
+| Misconception | Why inaccurate | Fix |
 |---|---|---|
-| “Tên file từ multipart là do browser tạo nên đáng tin” | Client có thể tự gửi HTTP request/metadata | Coi filename là untrusted text |
-| “Chỉ cần chặn dấu `;`” | Shell có nhiều operators, Windows khác POSIX | Tránh shell, dùng argv |
-| “Thêm quotes quanh filename là đủ” | Quoting/expansion phụ thuộc shell và vị trí | Không tạo command string |
-| “`shell:false` là đủ” | Child có thể là `sh -c` hoặc CLI có parser riêng | Kiểm executable + grammar từng layer |
-| “Dùng argv array thì không có option injection” | CLI vẫn hiểu một argv bắt đầu bằng flag | Fix flags, `--` nếu hỗ trợ, path server-owned |
-| “`--` ngăn mọi khai thác” | Không chặn URI syntax, file content, path và quyền | Policy theo CLI/resource parser |
-| “File extension .png chứng minh ảnh PNG” | Bytes có thể là format khác | Content sniffing và decoder limits |
-| “`basename` làm mọi path an toàn” | Không kiểm quyền/collision/TOCTOU và semantics | Opaque file ID + storage root |
-| “Regex filename allowlist là đủ” | Không kiểm symlink/file ownership/authorization | OS sandbox + resource policy |
-| “`realpath` một lần giải quyết symlinks” | File tree có thể thay giữa check và open | Secure open/handles/sandbox |
-| “File ID đúng UUID là đã được cấp quyền” | ID chỉ nhận diện resource | Kiểm owner/tenant/capability |
-| “Đã lưu tên file trong DB là an toàn” | Worker có thể dùng lại làm shell command | Revalidate và không dùng displayName làm path |
-| “`execFile` ngăn child đọc URL” | Child có thể hiểu URI/protocol syntax | Cố định input type và CLI semantics |
-| “Child chỉ đọc nên không cần giới hạn tài nguyên” | Decoder/parser vẫn có thể tốn CPU/RAM | Time/CPU/memory/quota isolation |
-| “Timeout dừng toàn process tree” | Descendants có thể sống tiếp | Process-group/container-level termination |
-| “Output path không nguy hiểm vì input path đã kiểm” | Tool có thể ghi/overwrite file ngoài quyền | Output workspace server-owned |
-| “Bất kỳ data trong filename đều nên bị strip” | Có thể đổi nghĩa tên, collision; không cần dùng cho path | Tách displayName và storageKey |
-| “Dùng NUL-delimited names đã ngăn mọi injection” | Chỉ giúp bảo toàn filename list | Vẫn cần argv/CLI/authorization |
-| “Tool stderr được tạo bởi hệ thống nên trusted” | Có thể phản chiếu filename/nội dung attacker | Structured logging, safe UI output |
-| “CI filenames không do user nhập” | Contributors/PRs có thể kiểm soát filenames | Treat repo filenames as untrusted |
-| “Giới hạn upload bytes là đủ chống archive bombs” | Decoded size và file count có thể tăng lớn | Archive expansion budgets |
-| “Một loại sanitizer bảo vệ shell, URL, SQL và HTML” | Mỗi parser dùng grammar riêng | Giữ dữ liệu đúng vai trò ở từng sink |
+| "Multipart filenames are browser-generated so they're trusted" | Clients can craft arbitrary HTTP requests/metadata | Treat filenames as untrusted text |
+| "Just block `;`" | Shells have many operators; Windows differs from POSIX | Avoid shells, use argv |
+| "Wrapping filenames in quotes is enough" | Quoting/expansion depends on shell and context | Never build command strings |
+| "`shell:false` is enough" | Child could be `sh -c` or CLI may have its own parser | Check executable + every layer's grammar |
+| "Using argv array eliminates option injection" | CLIs still treat `-`-prefixed argv elements as flags | Fix flags, `--` if supported, server-owned paths |
+| "`--` blocks all exploitation" | Does not stop URI syntax, file contents, paths, or permissions | Per-CLI and resource-parser policies |
+| "`.png` extension proves PNG image" | Bytes can be a completely different format | Content sniffing and decoder limits |
+| "`basename` makes every path safe" | Checks neither permissions/collisions/TOCTOU nor semantics | Opaque file IDs + storage root |
+| "Filename regex allowlist is enough" | Does not address symlinks/file ownership/authorization | OS sandbox + resource policies |
+| "One `realpath` solves symlinks" | Tree can mutate between check and open | Secure open/handles/sandboxes |
+| "UUID-format file ID proves access rights" | IDs only identify resources | Verify owner/tenant/capabilities |
+| "Filename stored in DB is safe" | Workers can still feed it to shell commands | Revalidate and never use displayName as path |
+| "`execFile` prevents child from reading URLs" | Child may parse URI/protocol syntax | Fix input types and CLI semantics |
+| "Read-only children need no resource limits" | Decoders/parsers can still exhaust CPU/RAM | Time/CPU/memory/quota isolation |
+| "Timeout kills entire process tree" | Descendants can survive | Process-group/container-level termination |
+| "Output paths are safe because input paths were checked" | Tools can write/overwrite out-of-scope files | Server-owned output workspaces |
+| "All special chars in filenames must be stripped" | Can alter meaning, collide; paths shouldn't use it anyway | Separate `displayName` and `storageKey` |
+| "NUL-delimited names stop all injection" | Preserves filename lists only | Still need argv/CLI/authorization |
+| "Tool stderr is system-generated so it's trusted" | Can reflect attacker filenames/contents | Structured logging, safe UI output |
+| "CI filenames aren't user input" | Contributors/PRs control filenames | Treat repo filenames as untrusted |
+| "Upload byte limits stop archive bombs" | Decoded sizes and entry counts can explode | Archive expansion budgets |
+| "One sanitizer protects shell, URL, SQL, and HTML" | Each parser has its own grammar | Keep data in its proper role at each sink |
 
-## 39. Checklist code review: Command từ filename
+## 39. Code review checklist: Commands from filenames
 
-1. **Nguồn:** filename đến từ upload, archive, repo, database, webhook hay AI output?
-2. Tên file đó là **display metadata**, storage key, CLI argument hay command fragment?
-3. Có chỗ nào dùng `exec`, `sh -c`, `bash -c`, `cmd /c`, `powershell -Command`, `os.system` hoặc tương đương với filename không?
-4. Có `spawn(...,{shell:true})` hoặc `execFile(...,{shell:true})` không?
-5. Có child executable nào là interpreter dù API tạo process đặt `shell:false` không?
-6. Có thể thay external command bằng file/library API không?
-7. Nếu cần CLI, executable path có cố định, do admin kiểm soát không?
-8. Arguments có là array/argv với cấu trúc do code quyết định không?
-9. Có flags/subcommands từ user hoặc từ filename không?
-10. Có dùng `--` đúng vị trí khi công cụ thật hỗ trợ không?
-11. CLI có cú pháp response-file, URI/protocol, nested interpreter hoặc default config loading không?
-12. Path input có đến từ authorized file ID thay vì originalName không?
-13. Có giữ displayName tách biệt storageKey/path không?
-14. Upload có dùng server-generated IDs và chống overwrite không?
-15. Storage root/workspace có nằm ngoài web root và chỉ service được ghi không?
-16. Có kiểm path theo components và xét symlink/TOCTOU trong threat model không?
-17. Có thể truyền handle/stdin thay path khi công cụ hỗ trợ không?
-18. Windows/Unix differences có được test trên OS thực tế không?
-19. Có xử lý Windows device names, NUL, Unicode, separators hoặc collisions theo vị trí sử dụng không?
-20. Có kiểm file owner/tenant/operation trước I/O không?
-21. Có tránh để raw filename tự chọn output path hoặc overwrite file khác không?
-22. Có kiểm archive entries, links, decompressed bytes, entry count và depth nếu xử lý ZIP/TAR không?
-23. Có kiểm loại nội dung thực tế thay vì chỉ extension không?
-24. Child chạy với quyền filesystem/network thấp nhất phù hợp không?
-25. Có giới hạn timeout, CPU, memory, stdout/stderr, số process và concurrency không?
-26. Có cơ chế terminate toàn job/process tree và cleanup outputs không?
-27. Queue/worker có chỉ nhận IDs/operation enums, không nhận command strings không?
-28. Worker có recheck authorization khi scheduled task chạy không?
-29. Dữ liệu cũ trong DB/cache/queue có được coi là chưa tin cậy tại sink không?
-30. Khi lỗi, có tránh retry bằng shell, bỏ flags hoặc mở rộng resource rights không?
-31. Logs có structure/escape filenames và không tiết lộ secret/path không?
-32. UI hiển thị tool output bằng text API thay vì raw HTML không?
-33. Test có assert executable/argv/shell mode mà không cần chạy command độc hại không?
-34. Test có trường hợp `--help`, `-v`, spaces, quotes, CRLF, Unicode, path traversal, URI-looking names không?
-35. Có test file ID đúng format nhưng sai tenant hoặc không có quyền process không?
-36. Có integration test chứng minh không đọc/ghi ngoài filesystem sandbox không?
-37. Có test timeout, child descendants, output size và cleanup không?
-38. Có kiểm từng bước *source → filename metadata → file ID → path → argv → CLI parser → output* không?
+1. **Source:** does the filename come from upload, archive, repo, database, webhook, or AI output?
+2. Is the filename **display metadata**, a storage key, a CLI argument, or a command fragment?
+3. Does anything pass filenames to `exec`, `sh -c`, `bash -c`, `cmd /c`, `powershell -Command`, `os.system`, or equivalents?
+4. Is `spawn(..., {shell:true})` or `execFile(..., {shell:true})` used anywhere?
+5. Is any child executable an interpreter even when `shell:false` is set?
+6. Can the external command be replaced by a file/library API?
+7. If a CLI is required, is the executable path fixed and admin-controlled?
+8. Are arguments passed as an array/argv structured by code?
+9. Do any flags/subcommands originate from users or filenames?
+10. Is `--` placed in the right position when truly supported by the tool?
+11. Does the CLI support response-file syntax, URIs/protocols, nested interpreters, or default config loading?
+12. Do input paths derive from authorized file IDs rather than `originalName`?
+13. Is `displayName` kept separate from `storageKey`/paths?
+14. Do uploads use server-generated IDs and prevent overwrites?
+15. Are storage roots/workspaces outside the web root and writable only by the service?
+16. Are paths checked by components, with symlinks/TOCTOU evaluated per threat model?
+17. Can handles/stdin be passed instead of paths where tools support it?
+18. Are Windows/Unix differences tested on actual OSes?
+19. Are Windows device names, NUL, Unicode, separators, or collisions handled where used?
+20. Are file owner/tenant/operation checked before I/O?
+21. Are raw filenames prevented from picking output paths or overwriting other files?
+22. Are archive entries, links, decompressed bytes, entry counts, and depth checked for ZIP/TAR?
+23. Are actual content types verified rather than trusting extensions alone?
+24. Do child processes run with minimal appropriate filesystem/network privileges?
+25. Are timeouts, CPU, memory, stdout/stderr, process counts, and concurrency bounded?
+26. Is there a mechanism to terminate entire jobs/process trees and clean up outputs?
+27. Do queues/workers pass only IDs/operation enums, never command strings?
+28. Do workers re-check authorization when scheduled tasks run?
+29. Is legacy DB/cache/queue data treated as untrusted at sinks?
+30. On errors, do retries avoid falling back to shells, dropping flags, or broadening resource rights?
+31. Do logs structure/escape filenames without leaking secrets/paths?
+32. Does the UI render tool outputs via text APIs instead of raw HTML?
+33. Do tests assert executable/argv/shell mode without executing malicious commands?
+34. Do tests cover `--help`, `-v`, spaces, quotes, CRLF, Unicode, path traversal, and URI-like names?
+35. Are valid-format file IDs tested for wrong tenants or missing process permissions?
+36. Do integration tests prove no reads/writes occur outside the filesystem sandbox?
+37. Are timeouts, child descendants, output sizes, and cleanup tested?
+38. Is every step *source → filename metadata → file ID → path → argv → CLI parser → output* audited?
 
-**Một checklist đạt yêu cầu phải tìm được chính xác parser nào có thể đọc filename như cú pháp và ai có quyền cấp resource.** Việc chỉ grep `exec` hoặc chỉ kiểm extension không đủ.
+**An adequate checklist pinpoints exactly which parser can read filenames as syntax and who holds authority to grant resources.** Merely grepping for `exec` or checking extensions is not enough.
 
-## 40. Bài tập tình huống: dịch vụ chuyển đổi hồ sơ nhiều tenant
+## 40. Scenario exercise: multi-tenant document conversion service
 
-Một SaaS cho phép người dùng tải lên PDF/ảnh, chuyển đổi thumbnail, nhận diện nội dung và tải lại kết quả. Nền tảng có nhiều tenants và background workers.
+A SaaS platform lets users upload PDFs/images, generate thumbnails, extract content, and download results. It serves multiple tenants with background workers.
 
-### Thiết kế cũ có vấn đề
+### Flawed legacy design
 
 ~~~javascript
-// SAI: originalName và outputName được tạo từ input chưa đáng tin.
+// WRONG: originalName and outputName come from untrusted input.
 app.post("/api/convert", async (req, res) => {
   const originalName = req.file.originalname;
   const outputName = originalName + ".png";
@@ -1336,20 +1336,20 @@ app.post("/api/convert", async (req, res) => {
 });
 ~~~
 
-Mẫu này trộn nhiều trust boundaries: tên upload làm pathname, command shell string, output path và phản hồi lỗi raw. Nó cũng chưa cho thấy user authentication, file ownership, quotas, content checks, isolation hoặc cleanup.
+This mixes multiple trust boundaries: upload name as pathname, shell command string, output path, and raw error responses. It also omits user authentication, file ownership, quotas, content inspection, isolation, and cleanup.
 
-### Nghiệp vụ cần bảo vệ
+### Business properties to protect
 
-- Tenant A chỉ xem/xử lý files của Tenant A.
-- Mỗi upload có display name Unicode do user nhập; tên này được hiển thị trên UI.
-- Storage key phải là server-generated ID, không dựa vào originalName.
-- Conversion type là enum như `thumbnail` hoặc `pdf-preview`; user không được chọn arbitrary CLI flags.
-- Worker được chạy asynchronous, có deadline và workspace riêng.
-- Converter chỉ đọc input object đã được cấp quyền và ghi output vào workspace.
-- Số lượng ảnh/pages, pixel dimensions, output bytes và CPU time được giới hạn.
-- Một job đã queued phải kiểm lại resource permission trước khi chạy.
+- Tenant A can view/process only Tenant A's files.
+- Each upload has a user-entered Unicode display name rendered on the UI.
+- Storage keys must be server-generated IDs, never derived from `originalName`.
+- Conversion types are enums like `thumbnail` or `pdf-preview`; users cannot pick arbitrary CLI flags.
+- Workers run asynchronously with deadlines and isolated workspaces.
+- Converters read only authorized input objects and write outputs into workspaces.
+- Page/image counts, pixel dimensions, output bytes, and CPU time are bounded.
+- Queued jobs re-verify resource permissions before running.
 
-### API đề xuất
+### Recommended API
 
 ~~~json
 {
@@ -1358,7 +1358,7 @@ Mẫu này trộn nhiều trust boundaries: tên upload làm pathname, command s
 }
 ~~~
 
-Response sau khi xử lý:
+Post-processing response:
 
 ~~~json
 {
@@ -1368,9 +1368,9 @@ Response sau khi xử lý:
 }
 ~~~
 
-Không trả raw output path hoặc child command line cho user. `outputFileId` là ID mà API download sẽ kiểm quyền riêng.
+Never return raw output paths or child command lines to users. `outputFileId` is an ID whose download API independently checks permissions.
 
-### Thiết kế luồng đề xuất
+### Recommended flow design
 
 ~~~mermaid
 flowchart TD
@@ -1387,63 +1387,63 @@ flowchart TD
     K --> L["Authorized download + safe filename builder"]
 ~~~
 
-### Yêu cầu kiểm thử
+### Testing requirements
 
-1. Tên file `report; echo DEMO.pdf`, `--help`, `invoice 2026.pdf`, `../private.pdf` và tên Unicode **không xuất hiện ở executable/argv làm path**.
-2. Upload cùng display name từ hai tenants tạo **storage IDs khác nhau**.
-3. User A không thể process/download file của Tenant B dù đoán được file ID.
-4. Operation `thumbnail; ...` hoặc `--output` không thuộc enum nên bị từ chối.
-5. Mỗi job chỉ dùng paths trong workspace của mình; không overwrite file outside.
-6. ZIP upload bị ràng buộc entry paths và expanded sizes nếu sản phẩm hỗ trợ archive.
-7. Tệp giả định là ảnh nhưng bytes không phải ảnh bị từ chối qua content policy.
-8. Child quá hạn bị hủy/cleanup; stderr không đi vào response raw.
-9. Một record cũ có originalName nguy hiểm không ảnh hưởng job sau khi worker đọc lại.
-10. Chạy tests trên các OS/tool versions hỗ trợ, không suy rằng `--` được hỗ trợ ở mọi nơi.
+1. Filenames `report; echo DEMO.pdf`, `--help`, `invoice 2026.pdf`, `../private.pdf`, and Unicode names **never appear in executable/argv paths**.
+2. Uploading identical display names from two tenants produces **distinct storage IDs**.
+3. User A cannot process/download Tenant B's file even by guessing the file ID.
+4. Operations like `thumbnail; ...` or `--output` outside the enum are rejected.
+5. Each job accesses only paths inside its workspace; no external files overwritten.
+6. ZIP uploads enforce entry path and expanded-size constraints if archives are supported.
+7. Files claiming to be images with non-image bytes are rejected by content policy.
+8. Timed-out children are terminated/cleaned up; raw stderr never enters responses.
+9. Legacy DB records with dangerous `originalName` values do not affect worker execution.
+10. Tests run on supported OS/tool versions without assuming `--` works everywhere.
 
-### Hướng trả lời
+### Solution guidance
 
-Hãy thiết kế `UploadStorageRepository` và `ConversionWorker` để chỉ truyền **file ID, authorized storage key, operation enum và output ID** qua API. Nếu dùng external converter, ghi cụ thể executable path, argv được tạo từ constants, filesystem/network sandbox, resource caps và bộ tests kiểm CLI semantics. Nếu có library đủ đáp ứng, ưu tiên loại bỏ external command.
+Design `UploadStorageRepository` and `ConversionWorker` to pass only **file IDs, authorized storage keys, operation enums, and output IDs** across APIs. When using an external converter, specify exact executable paths, constant-derived argv, filesystem/network sandboxes, resource caps, and CLI semantics tests. Whenever a library meets the need, eliminate external commands altogether.
 
-Điểm quan trọng nhất là **không dùng filename để quyết định lệnh hoặc tài nguyên**, ngay cả khi filename hợp lệ về mặt chữ cái/đuôi file.
+Most importantly, **never let filenames decide commands or resources**, even when a filename looks clean alphabetically or by extension.
 
-## 41. Câu hỏi tự kiểm tra
+## 41. Self-check questions
 
-1. Vì sao filename từ multipart upload phải được coi là chưa tin cậy?
-2. Shell command injection và argument injection khác nhau ở bước parsing nào?
-3. Path traversal có cần shell injection mới xảy ra không?
-4. `exec("tool " + filename)` đặt dữ liệu ở ngữ cảnh nào?
-5. Vì sao thêm dấu quote quanh filename vẫn không phải bảo vệ đầy đủ?
-6. `execFile` và `spawn(..., {shell:false})` giúp loại bỏ rủi ro nào?
-7. Tại sao `shell:false` vẫn có thể nguy hiểm nếu executable là `sh -c`?
-8. Dấu `--` dùng để làm gì? Khi nào nó không có tác dụng?
-9. Vì sao `--output=...` hoặc `@file` có thể có nghĩa khác một filename?
-10. Một CLI có URL/response-file semantics có được bảo vệ chỉ bằng argv array không?
-11. Vì sao nên tách displayName, fileId và storageKey?
-12. Một file ID đúng format có chứng minh user có quyền process không?
-13. Vì sao không nên nối `uploadRoot` với raw originalName để lưu file?
-14. `wx` giảm rủi ro nào khi tạo server storage file?
-15. Vì sao extensions như `.jpg` không chứng minh nội dung đúng format?
-16. Vì sao có thể tính SHA-256 bằng API thay vì gọi CLI?
-17. `fs.realpath` hoặc `Path.resolve` có giải quyết hoàn toàn TOCTOU không?
-18. Symlink và hardlink có thể ảnh hưởng tới resource authorization thế nào?
-19. Vì sao lexical path prefix checking có thể nhận nhầm hai thư mục?
-20. Windows có những khác biệt nào về separators, device names và argument quoting?
-21. Trong Python, list argv khác `shell=True` thế nào?
-22. Trong Go `exec.Command("sh", "-c", ...)` có an toàn chỉ vì không dùng `shell=True` không?
-23. Trong Java, tại sao `ProcessBuilder` không tự bảo vệ nếu child tool hiểu URI/scripts?
-24. Khi xử lý ZIP/TAR, cần kiểm entry paths và decompressed budgets nào?
-25. Vì sao stream qua stdin có thể giảm pathname boundary nhưng không chặn content parser injection?
-26. Một output path do user chọn có thể gây lỗi gì dù input đã an toàn?
-27. Tại sao worker phải kiểm quyền khi job chạy, không chỉ ở thời điểm enqueue?
-28. Một originalName đã lưu trong database có thể tạo second-order command injection không?
-29. Vì sao PATH, cwd và environment có liên quan đến quyền thực thi?
-30. Vì sao timeout của child chưa chắc giết mọi descendants hoặc giới hạn memory?
-31. Làm thế nào kiểm lệnh được xây đúng mà không chạy payload shell injection?
-32. Một test chỉ assert API trả `400` có đủ chứng minh chưa đọc file trái quyền không?
-33. Nếu tool stderr chứa filename và được hiển thị qua `innerHTML`, có thể phát sinh lỗi gì?
-34. Khi sản phẩm chỉ cần đổi định dạng ảnh, các quyền và giới hạn tối thiểu của worker là gì?
-35. Cách xử lý an toàn nhất cho tên file có Unicode/quotes là gì khi tên đó chỉ để hiển thị?
+1. Why must filenames from multipart uploads be treated as untrusted?
+2. At which parsing step do shell command injection and argument injection differ?
+3. Does path traversal require shell injection in order to happen?
+4. In which context does `exec("tool " + filename)` place data?
+5. Why is wrapping filenames in quotes still an incomplete defense?
+6. Which risk do `execFile` and `spawn(..., {shell:false})` eliminate?
+7. Why can `shell:false` still be dangerous if the executable is `sh -c`?
+8. What is `--` for, and when does it fail to help?
+9. Why can `--output=...` or `@file` mean something other than a filename?
+10. Is a CLI with URL/response-file semantics protected by an argv array alone?
+11. Why separate `displayName`, `fileId`, and `storageKey`?
+12. Does a format-valid file ID prove the user has permission to process it?
+13. Why should `uploadRoot` not be joined with raw `originalName` when saving files?
+14. Which risk does `wx` mitigate when creating server storage files?
+15. Why do extensions like `.jpg` fail to prove valid format contents?
+16. Why compute SHA-256 via API instead of invoking a CLI?
+17. Do `fs.realpath` or `Path.resolve` completely eliminate TOCTOU?
+18. How can symlinks and hardlinks affect resource authorization?
+19. Why can lexical path prefix checks confuse two directories?
+20. What differences does Windows have regarding separators, device names, and argument quoting?
+21. In Python, how does a list argv differ from `shell=True`?
+22. In Go, is `exec.Command("sh", "-c", ...)` safe simply because `shell=True` wasn't used?
+23. In Java, why doesn't `ProcessBuilder` inherently protect if the child tool parses URIs/scripts?
+24. When handling ZIP/TAR, which entry paths and decompressed budgets must be checked?
+25. Why does streaming via stdin shrink pathname boundaries without blocking content parser injection?
+26. What bug can a user-chosen output path cause even if the input path is safe?
+27. Why must workers re-check permissions at job execution rather than only at enqueue time?
+28. Can a database-stored `originalName` cause second-order command injection?
+29. How do `PATH`, `cwd`, and environment relate to execution privileges?
+30. Why might child timeouts fail to kill all descendants or bound memory?
+31. How do you test that commands are constructed properly without running shell-injection payloads?
+32. Does a test asserting an API returns `400` prove no unauthorized file was read?
+33. If tool stderr contains a filename and is rendered via `innerHTML`, what bug can occur?
+34. When a product only converts image formats, what are the minimum worker permissions and limits?
+35. What is the safest way to handle filenames with Unicode/quotes when used strictly for display?
 
-## Kết luận
+## Conclusion
 
-**Command từ filename** là một ví dụ điển hình của injection do **dữ liệu không đáng tin được đưa vào vị trí cú pháp**. Tên tệp vốn chỉ là metadata có thể trở thành shell script khi bị nối vào command string; ngay cả khi dùng `argv`, nó vẫn có thể được chương trình hiểu như một option, URI, response file hoặc một path ngoài quyền. Vì thế biện pháp cốt lõi là **không dùng original filename để tạo lệnh hoặc storage path**: cấp opaque file ID, tách display name khỏi server-owned storage key, kiểm quyền user/tenant ở cả API và worker, ưu tiên file/library APIs, và nếu cần process ngoài thì sử dụng executable/flags cố định, arguments có cấu trúc, `--` chỉ khi được hỗ trợ cùng sandbox và resource limits. Đánh giá thêm traversal, symlink/TOCTOU, nội dung archive, output paths, child parsers và các consumers sử dụng dữ liệu đã lưu. Xác minh bằng **unit tests của command plan, integration tests với filesystem fixture và authorization tests**, không dựa vào việc tên file trông “sạch” hoặc một biểu thức escape. Khi filename không còn khả năng quyết định cấu trúc lệnh hay phạm vi tệp, ta mới thực sự giữ được ranh giới bảo mật của hệ thống xử lý file.
+**Commands from filenames** is a classic example of injection caused by **placing untrusted data into syntactic positions**. A filename meant solely as metadata can turn into a shell script when concatenated into a command string; even with `argv`, it can still be parsed by a tool as an option, URI, response file, or unauthorized path. Therefore, the core control is **never using original filenames to construct commands or storage paths**: issue opaque file IDs, keep display names separate from server-owned storage keys, enforce user/tenant authorization in both APIs and workers, prefer file/library APIs, and when external processes are necessary, use fixed executables/flags, structured arguments, `--` only where supported, sandboxes, and resource limits. Account for traversal, symlinks/TOCTOU, archive contents, output paths, child parsers, and consumers reading stored metadata. Verify with **command-plan unit tests, filesystem-fixture integration tests, and authorization tests**, rather than relying on names looking "clean" or escaping tricks. Only when filenames can no longer dictate command structure or file scope is the boundary of a file-processing system truly held.

@@ -1,194 +1,194 @@
 # Key rotation
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-Key rotation là quá trình đưa key material mới vào sử dụng và điều chỉnh cách hệ thống sử dụng khóa cũ theo một chính sách đã xác định. Một lần rotation có thể tạo phiên bản mới trong cùng một tài nguyên khóa hoặc tạo tài nguyên khóa mới rồi chuyển các bên sử dụng sang nó.
+Key rotation is the process of bringing new key material into use and adjusting how the system uses the old key according to a defined policy. A rotation may create a new version within the same key resource or create a new key resource and transition consumers to it.
 
-Rotation không chỉ là tạo thêm một khóa. Hệ thống phải chuyển đúng các thao tác mới, giữ khả năng xử lý dữ liệu cũ còn cần thiết, kiểm soát cache và những thành phần chưa cập nhật, rồi kết thúc việc dùng khóa cũ ở thời điểm phù hợp.
+Rotation is not merely generating an extra key. The system must switch new operations accurately, retain the ability to process old data that is still needed, control caches and un-updated components, and end usage of the old key at the right time.
 
-Trong thiết kế yêu cầu bảo mật, câu “khóa được xoay định kỳ” chưa xác định đủ điều kiện hoàn thành. Cần biết đang xoay loại khóa nào, mục tiêu giảm rủi ro là gì, tác động tới dữ liệu hoặc chữ ký cũ ra sao và bằng chứng nào xác nhận toàn bộ quá trình.
+In security requirements design, saying "keys are rotated periodically" does not specify completion criteria sufficiently. We need to know which key type is rotating, the risk-reduction goal, the impact on old data or signatures, and what evidence confirms the entire process.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt rotation với re-encryption, rewrap, disable và destruction.
-- Đặc tả thời điểm ngừng dùng khóa cũ cho thao tác mới mà vẫn xử lý dữ liệu lịch sử theo policy.
-- Thiết kế chuyển đổi cho khóa mã hóa dữ liệu, khóa bọc khóa và khóa ký.
-- Xử lý cache, cạnh tranh, retry, backup và khả năng khôi phục.
-- Viết tiêu chí nghiệm thu cho rotation thông thường và rotation khi nghi ngờ lộ khóa.
+- Distinguish rotation from re-encryption, rewrap, disabling, and destruction.
+- Specify when to stop using an old key for new operations while continuing to process historical data under policy.
+- Design transitions for data encryption keys, key-wrapping keys, and signing keys.
+- Handle caching, concurrency, retries, backups, and recoverability.
+- Write acceptance criteria for routine rotation and rotation upon suspected key compromise.
 
-Bài dùng các phiên bản `v1`, `v2` để mô tả logic. API và trạng thái của từng KMS/HSM có thể khác mô hình này; không mặc định mọi sản phẩm đều cho người dùng truy cập hoặc quản lý từng phiên bản key material theo cùng một cách.
+This lesson uses versions `v1` and `v2` to describe the logic. Actual APIs and states of individual KMS/HSM offerings may differ from this model; do not assume all products expose or manage key material versions in the same way.
 
-## 2. Những khái niệm phải phân biệt
+## 2. Concepts that must be distinguished
 
-### 2.1. Key identity khác key material
+### 2.1. Key identity differs from key material
 
-Key material là phần bí mật hoặc cặp giá trị mật mã thực sự được dùng. Key ID, alias và URI là cách hệ thống tham chiếu hoặc chọn khóa theo hợp đồng của nền tảng.
+Key material is the actual secret or cryptographic value pair used in operations. Key IDs, aliases, and URIs are how the system references or selects keys per platform contract.
 
-Đổi tên một khóa hoặc cập nhật một nhãn không tự tạo key material mới. Ngược lại, một nhà cung cấp có thể thay key material trong khi giữ nguyên định danh tài nguyên khóa.
+Renaming a key or updating a label does not automatically create new key material. Conversely, a provider may replace key material while keeping the same key resource identifier.
 
-Ví dụ, AWS KMS mô tả rotation key material trong cùng logical key và tự chọn material phù hợp khi giải mã ciphertext cũ. Vì vậy, không thể chỉ nhìn Key ID không đổi rồi kết luận không có rotation. [AWS KMS: Rotate keys](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html)
+For instance, AWS KMS describes rotating key material inside the same logical key and automatically selecting the matching material when decrypting old ciphertexts. Therefore, one cannot conclude no rotation occurred merely because the Key ID stayed constant. [AWS KMS: Rotate keys](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html)
 
-### 2.2. Các thao tác có tác động khác nhau
+### 2.2. Operations with distinct effects
 
-| Thao tác | Điều thay đổi | Điều không nên tự suy ra |
+| Operation | What changes | What must not be inferred automatically |
 | --- | --- | --- |
-| Rotation | Key material/phiên bản hoặc khóa được chọn cho sử dụng tiếp theo | Dữ liệu cũ đã được mã hóa lại |
-| Re-encryption | Dữ liệu được bảo vệ lại bằng khóa hoặc profile đích | Mọi bản sao lịch sử đã biến mất |
-| Rewrap | Bản bọc của một DEK được thay sang KEK khác | Chính DEK hoặc nội dung được mã hóa bằng DEK đã thay đổi |
-| Disable/restrict usage | Hệ thống không cho dùng khóa ở một số hoặc mọi thao tác | Key material đã bị xóa vĩnh viễn |
-| Revocation | Thay đổi việc chấp nhận hoặc quyền dùng khóa theo policy | Mọi cache hoặc bên ngoài đã nhận thay đổi ngay lập tức |
-| Destruction | Loại bỏ key material theo khả năng và quy trình của nền tảng | Không còn dữ liệu cần khóa đó để phục hồi |
+| Rotation | Key material/version or key selected for subsequent use | Old data has been re-encrypted |
+| Re-encryption | Data is protected anew using a target key or profile | All historical copies have disappeared |
+| Rewrap | A DEK's wrapper is changed to another KEK | The DEK itself or content encrypted under it changed |
+| Disable/restrict usage | System disallows using the key for some or all operations | Key material has been permanently deleted |
+| Revocation | Changes acceptance or key usage rights per policy | All caches or external parties received the change immediately |
+| Destruction | Eliminates key material per platform capabilities and workflow | No data still needs that key for recovery |
 
-Một kế hoạch có thể gồm nhiều thao tác, nhưng phải ghi rõ thứ tự và điều kiện. Không dùng từ “rotate” để che việc chỉ thay alias hoặc để ngầm bao gồm một bước xóa khóa chưa được kiểm chứng.
+A plan may include multiple operations, yet must record their sequence and conditions clearly. Do not use the word "rotate" to obscure merely changing an alias or to implicitly include an unverified key deletion step.
 
-### 2.3. Thời gian tạo bảo vệ và thời gian xử lý dữ liệu cũ
+### 2.3. Protection creation period vs. old data processing period
 
-NIST phân biệt thời gian khóa được dùng để áp dụng bảo vệ với thời gian khóa tương ứng được dùng để xử lý dữ liệu đã được bảo vệ. Hai khoảng có thể khác nhau, chẳng hạn ngừng ký bằng private key nhưng vẫn giữ khả năng kiểm tra chữ ký bằng public key. [NIST SP 800-57 Part 1 Rev. 5](https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-57pt1r5.pdf)
+NIST distinguishes the time during which a key is used to apply protection from the time during which the corresponding key is used to process already-protected data. The two periods can differ—for example, stopping signing with a private key while keeping signature verification with the public key. [NIST SP 800-57 Part 1 Rev. 5](https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-57pt1r5.pdf)
 
-Trong ứng dụng mã hóa, điều này có thể được thể hiện thành policy: không dùng `v1` cho dữ liệu mới nữa, nhưng vẫn cho giải mã những bản ghi `v1` còn nằm trong thời gian lưu và trong phạm vi được phép.
+In an encryption application, this can be expressed as policy: no longer use `v1` for new data, yet continue allowing decryption of `v1` records remaining within retention and authorized scope.
 
-Không coi mọi khóa đã hết thời gian tạo bảo vệ mới là khóa có thể xóa ngay.
+Do not treat every key past its new-protection creation period as immediately eligible for deletion.
 
-## 3. Khi nào cần rotation và mục tiêu thực tế
+## 3. When rotation is needed and realistic goals
 
-### 3.1. Policy phải gắn với loại khóa và rủi ro
+### 3.1. Policy must bind to key type and risk
 
-Các yếu tố cần xem xét gồm thuật toán/profile, số lần sử dụng, khối lượng dữ liệu, cách bảo vệ khóa, mức độ phân phối key material và hậu quả nếu một phiên bản bị lộ. NIST thảo luận cryptoperiod dựa trên rủi ro và điều kiện sử dụng, không chỉ một mốc lịch tùy ý. [NIST SP 800-57 Part 1 Rev. 5, mục 5.3](https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-57pt1r5.pdf)
+Factors to consider include algorithm/profile, invocation count, data volume, key protection strength, distribution extent of key material, and impact if a version is exposed. NIST discusses cryptoperiods based on risk and usage conditions rather than an arbitrary calendar milestone. [NIST SP 800-57 Part 1 Rev. 5, Section 5.3](https://nvlpubs.nist.gov/nistpubs/specialpublications/nist.sp.800-57pt1r5.pdf)
 
-Một policy có thể kích hoạt rotation theo thời gian, giới hạn số lần dùng khóa hoặc một sự kiện thay đổi mức tin cậy. Khi có nhiều giới hạn, cần quy định điều kiện nào đến trước sẽ kích hoạt việc chuyển đổi.
+A policy may trigger rotation based on time, usage count limits, or an event altering trust levels. When multiple limits exist, specify whichever triggers first initiates the transition.
 
-Một con số như “90 ngày” chỉ có ý nghĩa khi gắn với loại khóa, phạm vi và căn cứ cụ thể. Không lấy cùng một chu kỳ áp cho DEK, KEK, khóa ký và mọi loại secret rồi coi tất cả có cùng mức bảo vệ.
+A number like "90 days" only makes sense when tied to a concrete key type, scope, and rationale. Do not apply a single cycle to DEKs, KEKs, signing keys, and all secret types and assume all share equal protection.
 
-### 3.2. Rotation thông thường khác xử lý lộ khóa
+### 3.2. Routine rotation differs from compromise handling
 
-Rotation thông thường có thể cho phép thời gian chồng lấp và tiếp tục đọc bằng khóa cũ. Khi nghi ngờ hoặc xác nhận lộ khóa, thời gian chồng lấp đó có thể không còn phù hợp.
+Routine rotation may permit an overlap window and continued reading under the old key. When key exposure is suspected or confirmed, that overlap window may no longer be appropriate.
 
-Kế hoạch sự cố cần đánh giá ai có thể đã lấy key material, ciphertext, bản bọc DEK hoặc chữ ký liên quan; có cần ngừng ghi, hạn chế đọc, mã hóa lại hoặc thu hồi việc chấp nhận chữ ký không.
+Incident plans must assess who may have obtained key material, ciphertexts, wrapped DEKs, or related signatures; and whether writes must halt, reads be restricted, data re-encrypted, or signature acceptance revoked.
 
-Không tự động áp kế hoạch chuyển đổi chậm theo lịch cho một khóa đã bị nghi ngờ chiếm quyền. Cũng không xóa khóa tức thì mà bỏ qua hậu quả mất dữ liệu cần giữ; hành động phải theo quyết định ứng phó có căn cứ.
+Do not automatically apply a slow scheduled transition plan to a key suspected of compromise. Likewise, do not delete a key instantaneously while ignoring data loss of retained records; actions must follow evidence-backed response decisions.
 
-### 3.3. Rotation không thu hồi một bản sao khóa đã bị lấy đi
+### 3.3. Rotation does not revoke an already-extracted key copy
 
-Nếu một bên đã có khóa cũ và ciphertext cũ, đổi khóa đang dùng trong hệ thống không làm họ mất khả năng tính toán trên những bản sao đó.
+If an adversary already obtained the old key and old ciphertexts, switching the active key in the system does not take away their ability to compute over those copies.
 
-Tương tự, mã hóa lại dữ liệu đang quản lý không xóa những bản sao dữ liệu hoặc khóa đã ở ngoài phạm vi kiểm soát. Yêu cầu cần nêu đúng mục tiêu: bảo vệ thao tác và dữ liệu tiếp theo, giảm phụ thuộc vào khóa cũ hoặc phục hồi ranh giới cho những dữ liệu còn được quản lý.
+Similarly, re-encrypting managed data does not delete data or key copies residing outside controlled boundaries. Requirements must state accurate goals: protecting subsequent operations and data, reducing reliance on the old key, or restoring boundaries for data still under management.
 
-### 3.4. Chứng chỉ mới không nhất thiết là khóa mới
+### 3.4. A new certificate is not necessarily a new key
 
-Gia hạn một chứng chỉ có thể vẫn dùng cùng cặp khóa. Nếu mục tiêu là thay key material, phải xác nhận cặp khóa thực sự được thay, không chỉ thời hạn chứng chỉ hoặc tên alias.
+Renewing a certificate may still reuse the same key pair. If the goal is replacing key material, confirm the key pair itself was replaced, not merely the certificate validity period or alias name.
 
-Nếu rotation đi cùng đổi thuật toán hoặc profile, cần kế hoạch tương thích riêng. Thay key material và thay cách diễn giải ciphertext là hai thay đổi khác nhau.
+If rotation accompanies an algorithm or profile change, a separate compatibility plan is needed. Replacing key material and changing how ciphertext is interpreted are two distinct changes.
 
-## 4. Mô hình trạng thái và thao tác được phép
+## 4. State model and permitted operations
 
-### 4.1. Trạng thái minh họa cho khóa mã hóa
+### 4.1. Illustrative states for an encryption key
 
-| Trạng thái logic | Mã hóa dữ liệu mới | Giải mã dữ liệu hiện hữu | Ý nghĩa |
+| Logical state | Encrypt new data | Decrypt existing data | Meaning |
 | --- | --- | --- | --- |
-| PREPARED | Chưa dùng cho dữ liệu sản phẩm | Chỉ kiểm chứng trong phạm vi chuẩn bị được phép | Khóa mới đã tạo nhưng chưa kích hoạt |
-| ACTIVE_FOR_NEW | Được phép trong phạm vi quyền | Được phép trong phạm vi quyền | Phiên bản được chọn cho thao tác mới |
-| DECRYPT_ONLY | Không | Được phép theo policy dữ liệu cũ | Đã kết thúc thời gian dùng cho bảo vệ mới |
-| DISABLED | Không | Không trong luồng online này | Tạm ngừng hoặc chặn sử dụng |
-| DESTROYED | Không | Không thể dựa vào material đã bị hủy | Bước kết thúc cần bằng chứng đủ trước đó |
+| PREPARED | Not used for production data | Verified only within permitted preparation scope | New key generated but not yet activated |
+| ACTIVE_FOR_NEW | Permitted within authorization scope | Permitted within authorization scope | Version selected for new operations |
+| DECRYPT_ONLY | No | Permitted per old-data policy | Creation window for new protection has ended |
+| DISABLED | No | Not in this online flow | Temporarily suspended or usage blocked |
+| DESTROYED | No | Cannot rely on destroyed material | Final step requiring prior sufficient evidence |
 
-Đây là mô hình policy ứng dụng, không phải tên trạng thái chuẩn chung của mọi KMS. Một sản phẩm có thể cần kết hợp trạng thái key, quyền API và logic dịch vụ để đạt cùng điều kiện.
+This is an application policy model, not universal standard state names across all KMS providers. A product may require combining key state, API permissions, and service logic to achieve the same conditions.
 
-Thông tin “compromised” nên được coi là một điều kiện rủi ro có thể làm thay đổi policy, không phải một trạng thái bình thường tự chuyển trở lại active chỉ vì job rotation đã chạy xong.
+"Compromised" should be treated as a risk condition capable of altering policy, not a normal state that automatically reverts to active simply because a rotation job completed.
 
-### 4.2. Chuỗi chuyển đổi thông thường
-
-```text
-Chuẩn bị v2 và kiểm chứng khả năng dùng
-    → phân phối quyền/cấu hình cần thiết
-    → chuyển thao tác mới sang v2
-    → dừng v1 cho thao tác mới theo mốc hiệu lực
-    → xử lý dữ liệu còn phụ thuộc v1 theo kế hoạch
-    → kiểm chứng điều kiện ngừng sử dụng v1
-    → disable hoặc destruction theo policy đã phê duyệt
-```
-
-Một thao tác đọc dữ liệu lịch sử có thể tiếp tục dùng `v1` trong khi dữ liệu mới dùng `v2`. Luồng đọc cần chọn đúng phiên bản theo thông tin đã được kiểm soát của dữ liệu, không thử giải mã bằng mọi khóa mà dịch vụ nhìn thấy.
-
-### 4.3. Mốc hiệu lực phải đủ cụ thể
-
-Giả sử hệ thống cho phép tối đa 120 giây truyền thay đổi cấu hình kể từ lúc kích hoạt `v2`. Đây là giá trị minh họa, không phải chuẩn chung.
-
-Policy có thể yêu cầu: mọi thao tác mã hóa mới bắt đầu sau mốc kết thúc đó phải dùng `v2`. Cần định nghĩa riêng request đã bắt đầu, job đang chạy hoặc bản ghi chưa commit được xử lý thế nào.
-
-Nếu mục tiêu mạnh hơn là “không có ciphertext `v1` nào được commit sau mốc”, chỉ kiểm tra khóa lúc bắt đầu request chưa đủ. Cần cơ chế thực thi tại thời điểm phù hợp hoặc drain các thao tác cũ theo thiết kế.
-
-## 5. DEK, KEK, rewrap và dữ liệu hiện hữu
-
-### 5.1. Hai tầng khóa của envelope encryption
+### 4.2. Typical transition sequence
 
 ```text
-Nội dung ── được mã hóa bằng DEK ──> ciphertext
-
-DEK ── được bọc bằng KEK phiên bản v1 ──> wrapped DEK v1
+Prepare v2 and verify usability
+    → distribute necessary permissions/configurations
+    → switch new operations to v2
+    → stop v1 for new operations at effective cutoff
+    → process data still depending on v1 per plan
+    → verify v1 end-of-use conditions
+    → disable or destroy per approved policy
 ```
 
-Khi xoay KEK sang `v2`, có thể cần bọc lại DEK để thu được wrapped DEK mới. Nội dung vẫn dùng cùng DEK nếu chỉ thực hiện rewrap.
+Historical data reads may continue using `v1` while new data uses `v2`. Read paths must select the right version from controlled data attributes rather than trying decryption across every key visible to the service.
 
-Lịch rotation của KEK không tự thay cho giới hạn sử dụng của DEK. Nếu DEK cần thay vì đã dùng quá giới hạn hoặc có nguy cơ bị lộ, cần kế hoạch cho chính DEK và dữ liệu nó bảo vệ.
+### 4.3. Effective cutoffs must be concrete
 
-### 5.2. Không giả định KMS tự mã hóa lại mọi dữ liệu
+Suppose a system allows up to 120 seconds for configuration propagation from `v2` activation. That number is illustrative, not a universal standard.
 
-AWS KMS nêu rõ rotation KMS key không xoay những data key đã được tạo và không tự mã hóa lại dữ liệu được bảo vệ. Thay đổi key material ở tầng KMS không tự xử lý một DEK đã bị lộ. [AWS KMS: Rotation và dữ liệu](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html)
+Policy may require: every new encryption operation starting after that cutoff must use `v2`. Separately define how already-started requests, running jobs, or uncommitted records are handled.
 
-Với Google Cloud, tài liệu CMEK cũng phân biệt hành vi của từng dịch vụ tích hợp: có dịch vụ cập nhật việc bọc DEK cho dữ liệu hiện hữu, có dịch vụ chỉ dùng phiên bản mới cho dữ liệu tiếp theo hoặc tiếp tục dùng phiên bản được cấu hình trước. Cần kiểm tra đúng dịch vụ, không suy từ việc bật lịch rotation ở KMS. [Google Cloud: CMEK key rotation](https://docs.cloud.google.com/kms/docs/cmek-rotation)
+If the stronger goal is "no `v1` ciphertext committed after the cutoff," checking the key solely at request start is insufficient. Enforcement at the appropriate commit point or draining old operations per design is needed.
 
-### 5.3. Routine rewrap và ứng phó lộ khóa không có cùng bảo đảm
+## 5. DEKs, KEKs, rewrap, and existing data
 
-Khi chỉ cần chuyển wrapping sang KEK mới mà DEK chưa bị nghi ngờ, rewrap có thể giảm khối lượng phải xử lý so với mã hóa lại toàn bộ nội dung.
-
-Nhưng nếu một bên đã có KEK cũ và các bản wrapped DEK cũ, họ có thể đã thu được DEK. Bọc lại cùng DEK bằng KEK mới không làm DEK đã lộ trở thành bí mật trở lại.
-
-Trong trường hợp đó, kế hoạch cần xét tạo DEK mới và bảo vệ lại dữ liệu được quản lý, đồng thời ghi nhận giới hạn đối với những bản sao lịch sử ngoài kiểm soát.
-
-### 5.4. Phiên bản phải được phân giải đúng khi đọc
-
-Một số nền tảng mã hóa mang thông tin để tự chọn key material thích hợp; một số luồng yêu cầu ứng dụng lưu và truyền tham chiếu phiên bản. Metadata ứng dụng phải phù hợp hợp đồng của nền tảng.
-
-Không dùng alias đang trỏ tới phiên bản mới như bằng chứng rằng mọi ciphertext cũ cũng được tạo bằng phiên bản mới. Nếu cần ghi phiên bản cụ thể, phải ghi giá trị phản ánh thao tác thực tế, không chỉ giá trị cấu hình mà ứng dụng dự kiến dùng.
-
-## 6. Yêu cầu bảo mật có thể nghiệm thu
-
-### 6.1. Yêu cầu nền tảng
+### 5.1. Two key tiers of envelope encryption
 
 ```text
-REQ-ROTATE-01 — Rotation theo loại khóa và phạm vi
+Content ── encrypted with DEK ──> ciphertext
 
-Mỗi loại khóa thuộc phạm vi phải có policy rotation xác định mục đích,
-điều kiện kích hoạt, mốc chuyển thao tác mới, cách xử lý dữ liệu lịch sử,
-chủ sở hữu và bằng chứng hoàn thành.
-
-Sau mốc hiệu lực được đặc tả, khóa cũ không được dùng cho thao tác tạo bảo vệ
-mới bị policy cấm. Khả năng đọc hoặc kiểm chứng dữ liệu cũ chỉ được giữ trong
-phạm vi và thời hạn cần thiết đã được phê duyệt.
-
-Rotation không được tự động dẫn tới mất dữ liệu, giảm profile bảo vệ hoặc
-hủy key material trước khi đạt điều kiện kết thúc sử dụng tương ứng.
+DEK ── wrapped with KEK version v1 ──> wrapped DEK v1
 ```
 
-### 6.2. Các yêu cầu bổ sung
+When rotating a KEK to `v2`, DEKs may need rewrapping to produce new wrapped DEKs. Content continues using the same DEK when only rewrap is performed.
 
-| Mã | Nội dung yêu cầu | Bằng chứng nghiệm thu |
+A KEK rotation schedule does not substitute for DEK usage limits. If a DEK needs replacement due to usage limits or exposure risk, a plan is required for the DEK itself and the data it protects.
+
+### 5.2. Do not assume KMS re-encrypts all data automatically
+
+AWS KMS states clearly that rotating a KMS key does not rotate already-created data keys and does not automatically re-encrypt protected data. Changing key material at the KMS tier does not fix an exposed DEK. [AWS KMS: Rotation and data](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html)
+
+For Google Cloud, CMEK documentation also distinguishes behavior across integrated services: some services update DEK wrapping for existing data, while others use the new version only for subsequent data or continue using a pre-configured version. Check the exact service instead of inferring from enabling a KMS rotation schedule. [Google Cloud: CMEK key rotation](https://docs.cloud.google.com/kms/docs/cmek-rotation)
+
+### 5.3. Routine rewrap and compromise response do not carry identical guarantees
+
+When merely shifting wrapping to a new KEK without suspecting DEK exposure, rewrapping can reduce processing volume compared to re-encrypting all content.
+
+However, if a party already obtained the old KEK and old wrapped DEKs, they may have recovered the DEKs. Rewrapping the identical DEK under a new KEK does not restore secrecy to an already-exposed DEK.
+
+In that case, the plan must consider generating fresh DEKs and re-protecting managed data, while documenting limitations regarding historical copies outside control.
+
+### 5.4. Versions must resolve accurately on read
+
+Some encryption platforms embed information to select matching key material automatically; some flows require applications to store and pass version references. Application metadata must align with the platform contract.
+
+Do not use an alias currently pointing to the new version as proof that all old ciphertexts were also created with the new version. When recording a specific version, store the value reflecting the actual operation, not merely the configuration value the application intended to use.
+
+## 6. Verifiable security requirements
+
+### 6.1. Baseline requirement
+
+```text
+REQ-ROTATE-01 — Rotation by key type and scope
+
+Each in-scope key type must have a rotation policy defining purpose,
+activation triggers, cutoff for transitioning new operations, historical data handling,
+owner, and completion evidence.
+
+After the specified effective cutoff, the old key must not be used for new protection
+creation prohibited by policy. Capability to read or verify old data is retained only
+within approved scope and duration.
+
+Rotation must not automatically cause data loss, downgrade protection profiles, or
+destroy key material before meeting corresponding end-of-use conditions.
+```
+
+### 6.2. Additional requirements
+
+| Code | Requirement statement | Acceptance evidence |
 | --- | --- | --- |
-| REQ-ROTATE-02 | Khóa mới phải đạt profile, nguồn sinh, quyền và khả năng phục hồi đã phê duyệt trước khi nhận dữ liệu sản phẩm | Metadata và kết quả kiểm chứng trong phạm vi chuẩn bị |
-| REQ-ROTATE-03 | Mốc chuyển phiên bản phải có hiệu lực trên mọi writer/region/cache thuộc phạm vi trong giới hạn đã chọn | Kết quả thao tác mới và phiên bản thực tế |
-| REQ-ROTATE-04 | Dữ liệu cũ phải đọc bằng tham chiếu đúng và quyền tương ứng; không dùng thử mọi khóa ngoài phạm vi | Các bản ghi nhiều phiên bản và trường hợp metadata sai |
-| REQ-ROTATE-05 | Re-encryption hoặc rewrap phải được đặc tả riêng nếu mục tiêu yêu cầu | Danh mục dữ liệu và kết quả migration |
-| REQ-ROTATE-06 | Job migration phải có checkpoint, retry an toàn và không ghi đè cập nhật mới của người dùng | Kịch bản dừng/chạy lại và cạnh tranh dữ liệu |
-| REQ-ROTATE-07 | Cache và key material đã nạp phải có chính sách hiệu lực, hết hạn hoặc vô hiệu hóa phù hợp | Cache cũ, job dài và trường hợp mất kết nối control plane |
-| REQ-ROTATE-08 | Ngừng dùng/hủy khóa phải dựa trên kiểm kê cả dữ liệu online, bản sao và backup còn cần thiết | Báo cáo phụ thuộc và thử phục hồi được phép |
-| REQ-ROTATE-09 | Rotation do nghi ngờ lộ khóa phải có luồng khẩn cấp và mục tiêu riêng | Kịch bản ứng phó và phạm vi dữ liệu bị ảnh hưởng |
-| REQ-ROTATE-10 | Lỗi khóa mới hoặc KMS không được tạo nhánh plaintext hoặc tự dùng lại khóa bị cấm | Luồng lỗi và quan sát tác động dữ liệu |
+| REQ-ROTATE-02 | New keys must meet approved profile, generation source, permissions, and recoverability before receiving production data | Metadata and verification results within preparation scope |
+| REQ-ROTATE-03 | Version cutover must take effect across all in-scope writers/regions/caches within chosen bounds | New operation outputs and actual versions used |
+| REQ-ROTATE-04 | Old data must be read using exact references and corresponding permissions; never brute-try out-of-scope keys | Multi-version records and malformed metadata cases |
+| REQ-ROTATE-05 | Re-encryption or rewrap must be specified separately if required by goals | Data catalog and migration results |
+| REQ-ROTATE-06 | Migration jobs must support checkpoints, safe retries, and never overwrite newer user updates | Stop/resume and data concurrency scenarios |
+| REQ-ROTATE-07 | Caches and loaded key material must have appropriate validity, expiration, or invalidation policies | Stale cache, long-running jobs, and control-plane disconnect cases |
+| REQ-ROTATE-08 | Key retirement/destruction must rest on inventorying online data, copies, and needed backups | Dependency reports and authorized recovery drills |
+| REQ-ROTATE-09 | Rotation due to suspected compromise must have a dedicated emergency workflow and goal | Response scenarios and impacted data scope |
+| REQ-ROTATE-10 | Failures of new keys or KMS must never create plaintext branches or silently reuse prohibited keys | Failure paths and observed data side effects |
 
-Không dùng tiêu chí “job trả thành công” thay cho những điều kiện trên. Phạm vi hoàn thành phải cho biết đã tạo khóa, chuyển writer, xử lý dữ liệu cũ hay đã đủ điều kiện hủy khóa.
+Do not substitute "job returned success" for the criteria above. Completion scope must distinguish creating the key, switching writers, processing old data, or qualifying for key destruction.
 
-## 7. Ví dụ Java: tách quyền dùng khóa theo thao tác
+## 7. Java example: separating key usage rights by operation
 
-Ví dụ dưới đây chỉ mô hình hóa policy cho mã hóa dữ liệu. Nó không sinh key material và không thay cách thực thi trạng thái của KMS:
+The example below models only a data encryption policy. It does not generate key material or replace KMS state enforcement:
 
 ```java
 public final class RotationPolicyExample {
@@ -232,68 +232,68 @@ public final class RotationPolicyExample {
 }
 ```
 
-Trạng thái đầu vào phải được phân giải từ control plane hoặc nguồn policy đáng tin cậy. Không bind `Mode` từ request hoặc từ một trường metadata do caller tự khai rồi dùng nó để cấp quyền dùng khóa.
+Input state must be resolved from the control plane or a trusted policy source. Never bind `Mode` from a request or caller-asserted metadata field to grant key usage.
 
-Một kết quả `true` cũng chưa cấp quyền cho mọi người. Lớp tích hợp vẫn cần kiểm tra caller, tenant, mục đích khóa, profile, giới hạn sử dụng và phiên bản có hiệu lực. Những điều kiện đó được lược khỏi ví dụ để làm rõ riêng việc ngừng ghi nhưng còn đọc.
+A `true` return value also does not grant permission to everyone. The integration layer still needs to verify caller, tenant, key purpose, profile, usage limits, and effective version. Those checks are omitted from the example to isolate stopping writes while preserving reads.
 
-### 7.1. Thực thi tại nơi có thể giữ hiệu lực
+### 7.1. Enforce where effectiveness can be maintained
 
-Nếu chỉ kiểm tra mode trong một process rồi giữ key material vô hạn, một lần cập nhật policy có thể không ngăn process đó tiếp tục mã hóa. Cần xác định nơi thực thi và cơ chế bảo đảm trạng thái không cũ quá giới hạn cho phép.
+If `mode` is checked only once in-process and key material is held indefinitely, a policy update might not stop that process from continuing to encrypt. Define enforcement points and mechanisms ensuring state does not go stale beyond allowed limits.
 
-Các lựa chọn có thể gồm dịch vụ mật mã tập trung, quyền thao tác tại KMS, lease có thời hạn hoặc cơ chế vô hiệu hóa cache theo thiết kế. Không mặc định một enum hoặc một bản ghi trạng thái đã tự tạo sự cưỡng chế trên mọi instance.
+Options may include a centralized cryptographic service, KMS operation permissions, bounded leases, or designed cache invalidation mechanisms. Do not assume an enum or status record automatically enforces constraints across every instance.
 
-### 7.2. Hành vi khi không đọc được trạng thái mới
+### 7.2. Behavior when fresh state cannot be read
 
-Nếu control plane không khả dụng, policy cần nói rõ lease còn hiệu lực có được dùng tiếp hay không và trong bao lâu. Nếu đã vượt thời hạn, không tự kéo dài quyền mã hóa bằng khóa cũ để giữ khả dụng.
+If the control plane is unavailable, policy must state clearly whether an active lease may continue and for how long. Once expired, never automatically extend old key encryption rights merely to preserve availability.
 
-Đối với dữ liệu lịch sử, quyền giải mã cũng cần trạng thái và phạm vi đúng. Không mở mọi phiên bản cũ chỉ vì phiên bản hiện hành đang lỗi.
+For historical data, decryption rights also require accurate state and scope. Do not open every old version merely because the current version is failing.
 
-## 8. Chuyển writer và xử lý dữ liệu hiện hữu
+## 8. Switching writers and handling existing data
 
-### 8.1. Chuẩn bị trước khi kích hoạt
+### 8.1. Preparation prior to activation
 
-Trước cutover, cần xác nhận khóa mới có thể được các thành phần cần thiết sử dụng, quyền đọc/ghi đúng phạm vi và thông tin phiên bản được lưu đúng. Các reader phải hiểu định dạng và profile mà writer mới sẽ tạo.
+Before cutover, confirm the new key is usable by all required components, read/write permissions match scope, and version metadata is stored properly. Readers must understand the format and profile the new writer will produce.
 
-Nếu có nhiều vùng, cần xác định khi nào mỗi vùng sẵn sàng và thành phần nào điều phối mốc chuyển. Không đánh dấu khóa mới active chỉ vì một instance thử thành công trong khi reader ở vùng khác chưa thể xử lý dữ liệu mới.
+Across multiple regions, specify when each region becomes ready and which component coordinates the switch. Do not mark a new key active merely because one test instance succeeded while readers in another region cannot yet process the new data.
 
-Khả năng phục hồi cũng cần được kiểm tra trong phạm vi phù hợp với loại khóa và nền tảng. Với khóa không xuất được khỏi HSM, không tự suy ra cần export key; phải dùng mô hình sao lưu, dự phòng hoặc khôi phục mà thiết kế cho phép.
+Recoverability must also be verified within scope suitable for the key type and platform. For non-exportable HSM keys, never assume keys must be exported; use the backup, standby, or recovery model permitted by design.
 
-### 8.2. Writer chọn phiên bản ở thời điểm phù hợp
+### 8.2. Writers select version at the appropriate time
 
-Một request có thể được nhận trước cutover nhưng chỉ bắt đầu mã hóa sau đó. Một job có thể chờ hàng giờ trong queue. Nếu lưu sẵn `v1` trong payload job rồi dùng vô điều kiện, hệ thống có thể tiếp tục tạo ciphertext cũ lâu sau mốc.
+A request may arrive before cutover yet start encrypting afterward. A job may sit in a queue for hours. Pre-embedding `v1` inside a job payload and using it unconditionally can keep generating old ciphertexts long past the cutoff.
 
-Luồng tạo bảo vệ mới nên phân giải phiên bản đang được phép ở thời điểm mà policy xác định, hoặc dùng một tham chiếu có lease được kiểm tra đúng. Thời điểm nhận HTTP request không luôn tương đương thời điểm sử dụng khóa.
+New protection flows should resolve the permitted version at the point defined by policy, or use a reference with a properly checked lease. HTTP request arrival time is not always equivalent to key usage time.
 
-Retry cũng cần tuân thủ trạng thái hiện tại. Không giữ một lựa chọn cũ trong cơ chế retry vô hạn nếu quyền dùng phiên bản đó đã kết thúc.
+Retries must also respect current state. Never keep an old key selection inside infinite retry logic after that version's usage window has ended.
 
-### 8.3. Đọc cũ và ghi mới trong thời gian chồng lấp
+### 8.3. Reading old and writing new during overlap
 
-Trong một lần rotation thông thường, dữ liệu `v1` có thể tiếp tục đọc còn dữ liệu mới được tạo bằng `v2`. Reader cần chọn đúng phiên bản từ envelope hoặc cơ chế được nền tảng hỗ trợ và kiểm tra quyền dùng khóa đó.
+During routine rotation, `v1` data remains readable while new data uses `v2`. Readers must choose the exact version from the envelope or platform-supported mechanism and check permissions for that key.
 
-Không giải mã bản ghi `v1` bằng alias hiện đang trỏ tới `v2` nếu API yêu cầu phiên bản cụ thể. Ngược lại, nếu nền tảng tự phân giải version từ ciphertext, cần dùng đúng hợp đồng đó thay vì tự đoán hoặc sửa metadata.
+Do not decrypt `v1` records using an alias currently pointing to `v2` if the API requires an explicit version. Conversely, if the platform resolves version automatically from ciphertext, follow that exact contract instead of guessing or altering metadata.
 
-### 8.4. Migration phải xử lý bản ghi theo cách có thể chạy lại
+### 8.4. Migration must process records resumably
 
-Một luồng re-encryption ứng dụng có thể gồm:
+An application re-encryption flow may include:
 
 ```text
-Đọc snapshot của bản ghi và revision
-    → xác định phạm vi/profile/phiên bản nguồn hợp lệ
-    → giải mã và xác thực bằng khóa nguồn được phép
-    → mã hóa bằng khóa đích được phép và nonce phù hợp
-    → ghi envelope mới cùng metadata trong một cập nhật có điều kiện
-    → checkpoint tiến độ hoặc phân loại lỗi để retry
+Read snapshot of record and revision
+    → determine valid source scope/profile/version
+    → decrypt and authenticate with authorized source key
+    → encrypt with authorized target key and proper nonce
+    → write new envelope and metadata in a conditional update
+    → checkpoint progress or classify errors for retry
 ```
 
-Nếu dịch vụ hỗ trợ thao tác chuyển đổi bên trong ranh giới mật mã, có thể dùng khả năng đó theo hợp đồng để giảm việc đưa plaintext ra ngoài. Nếu plaintext phải đi qua ứng dụng, cần giới hạn vòng đời và bảo vệ nó như dữ liệu nhạy cảm, không ghi vào tệp tạm hoặc log ngoài phạm vi được phê duyệt.
+If the service supports transforming protection inside the cryptographic boundary, use that capability per contract to minimize exposing plaintext externally. If plaintext must traverse the application, bound its lifetime and protect it as sensitive data—never writing it to temp files or unapproved logs.
 
-Google Cloud mô tả re-encryption là công việc riêng gồm đọc bằng phiên bản cũ, bảo vệ lại bằng phiên bản đích và chỉ sau đó xem xét ngừng phiên bản nguồn. Không coi một sự kiện rotation là bằng chứng bước dữ liệu đã hoàn tất. [Google Cloud: Re-encrypting data](https://docs.cloud.google.com/kms/docs/re-encrypt-data)
+Google Cloud describes re-encryption as a separate task comprising reading under the old version, re-protecting under the target version, and only then considering retiring the source version. Never treat a rotation event as proof that the data migration step completed. [Google Cloud: Re-encrypting data](https://docs.cloud.google.com/kms/docs/re-encrypt-data)
 
-### 8.5. Không ghi đè cập nhật của người dùng
+### 8.5. Never overwrite newer user updates
 
-Giả sử worker migration đọc revision 10; người dùng cập nhật nội dung thành revision 11; sau đó worker ghi lại ciphertext từ revision 10. Một cập nhật không điều kiện có thể làm mất thay đổi mới dù quá trình mật mã chạy đúng.
+Suppose a migration worker reads revision 10; the user updates content to revision 11; then the worker writes ciphertext derived from revision 10. An unconditional update can lose new changes even when cryptography ran cleanly.
 
-Có thể dùng một thao tác cập nhật như:
+A conditional update may look like:
 
 ```sql
 UPDATE encrypted_requirement
@@ -305,194 +305,194 @@ WHERE id = :resource_id
   AND revision = :source_revision;
 ```
 
-Nếu không có hàng được cập nhật, worker không được ghi cưỡng bức. Nó cần đọc lại hoặc phân loại theo hợp đồng cạnh tranh. `envelope` và metadata khóa phải được cập nhật nhất quán để reader không chọn sai phiên bản.
+If zero rows are updated, the worker must not force-write. It must re-read or classify per concurrency contract. `envelope` and key metadata must update consistently so readers never choose the wrong version.
 
-### 8.6. Idempotency, checkpoint và lỗi một phần
+### 8.6. Idempotency, checkpoints, and partial failures
 
-Một bản ghi đã đạt phiên bản đích cần được nhận diện để job có thể tiếp tục sau gián đoạn mà không làm lại vô hạn. Kiểm tra này không được thay cho việc xác thực dữ liệu và kiểm kê phần chưa xử lý.
+Records already on the target version must be identifiable so jobs can resume after interruption without infinite rework. This check must not substitute for validating data and inventorying unprocessed records.
 
-Checkpoint cần phản ánh những cập nhật đã commit, không chỉ những bản ghi đã đọc hoặc đã đưa vào queue. Nếu migration thất bại một phần, hệ thống phải còn đọc được trạng thái hỗn hợp theo policy và cung cấp danh sách lỗi để xử lý.
+Checkpoints must reflect committed updates, not merely records read or enqueued. On partial migration failure, the system must continue reading mixed states under policy and produce an error list for remediation.
 
-Nếu đang migration sang `v2` mà policy chuyển tiếp sang `v3`, cần xác định job được tiếp tục tới đích nào. Không bỏ qua việc `v2` đã hết quyền tạo bảo vệ mới chỉ vì nó là mục tiêu được ghi từ đầu job.
+If migrating toward `v2` while policy advances to `v3`, specify which target the job resumes toward. Never ignore that `v2` lost new-protection creation rights simply because it was the target recorded when the job started.
 
-## 9. Rotation khóa ký và phân phối public key
+## 9. Signing key rotation and public key distribution
 
-### 9.1. Bên kiểm chứng phải sẵn sàng trước khi bên ký chuyển
+### 9.1. Verifiers must be ready before signers switch
 
-Với khóa ký bất đối xứng, chuyển private key mà chưa phân phối public key tương ứng có thể làm token hoặc thông điệp mới bị từ chối trên các verifier chưa cập nhật.
+For asymmetric signing keys, switching private keys before distributing the corresponding public key can cause new tokens or messages to be rejected by un-updated verifiers.
 
-Một trình tự thông thường có thể là:
+A typical sequence may be:
 
 ```text
-Công bố public key mới qua kênh tin cậy
-    → chờ hoặc xác nhận verifier có thể nhận key mới theo hợp đồng cache
-    → bắt đầu ký mới bằng private key mới
-    → ngừng ký bằng private key cũ
-    → giữ khả năng kiểm chứng chữ ký cũ trong cửa sổ còn hợp lệ
-    → kết thúc chấp nhận khóa cũ theo policy
+Publish new public key via trusted channel
+    → wait or confirm verifiers can receive new key per cache policy
+    → begin new signing with new private key
+    → stop signing with old private key
+    → retain historical signature verification within validity window
+    → end acceptance of old key per policy
 ```
 
-Định danh như `kid` giúp chọn khóa trong tập đã được tin, bao gồm khi rollover. RFC 7517 mô tả mục đích này; `kid` không tự làm cho một khóa hoặc một URL khóa do bên gửi cung cấp trở thành đáng tin. [RFC 7517, mục 4.5](https://www.rfc-editor.org/rfc/rfc7517.html#section-4.5)
+Identifiers such as `kid` help select a key from an already-trusted set, including during rollover. RFC 7517 describes this purpose; `kid` does not make a sender-supplied key or key URL trustworthy. [RFC 7517, Section 4.5](https://www.rfc-editor.org/rfc/rfc7517.html#section-4.5)
 
-### 9.2. Cửa sổ giữ khóa cũ cần được tính
+### 9.2. Old key retention windows must be calculated
 
-Đối với token ngắn hạn, cần xét thời hạn token, độ lệch đồng hồ được phép, thời điểm token cuối dùng khóa cũ và thời gian cache/phân phối của verifier. Không chỉ đặt một khoảng chồng lấp tùy ý rồi giả định mọi token hợp lệ đều còn kiểm chứng được.
+For short-lived tokens, factor in token lifetime, allowed clock skew, timestamp of the last token signed by the old key, and verifier cache/distribution latency. Do not pick an arbitrary overlap window and assume all valid tokens remain verifiable.
 
-Đối với tài liệu ký có giá trị lâu dài, có thể cần lưu public key và chứng cứ liên quan lâu hơn rất nhiều so với thời gian được phép ký mới. Việc chấp nhận chữ ký lịch sử còn phụ thuộc policy xác thực, thời điểm và trạng thái tin cậy tương ứng.
+For signed documents with long-term value, public keys and supporting evidence may need retention far longer than the active signing window. Accepting historical signatures also depends on validation policy, timestamps, and corresponding trust status.
 
-### 9.3. Sự cố khóa ký không giống rotation theo lịch
+### 9.3. Signing key incidents differ from scheduled rotation
 
-Nếu private key bị lộ, việc tiếp tục chấp nhận mọi chữ ký cũ trong một cửa sổ dài có thể cho phép bên có khóa tạo thêm dữ liệu giả. Cần policy ứng phó cho loại token hoặc tài liệu liên quan.
+If a private key is compromised, continuing to accept all old signatures across a long overlap window can let holders of the key forge additional data. An incident response policy for the relevant token or document type is required.
 
-Rotation tạo khả năng ký bằng khóa mới; revocation và cách verifier cập nhật trust là công việc riêng cần được đo hiệu lực. Việc issuer đã đổi khóa không chứng minh mọi verifier đã ngừng tin khóa cũ.
+Rotation creates the capability to sign with a new key; revocation and updating verifier trust are separate tasks whose effectiveness must be measured. That the issuer rotated keys does not prove all verifiers stopped trusting the old key.
 
-## 10. Cache, backup, rollback và kết thúc vòng đời
+## 10. Caching, backups, rollback, and end of lifecycle
 
-### 10.1. Cache ảnh hưởng cả cutover lẫn thu hồi
+### 10.1. Caches affect both cutover and revocation
 
-Ứng dụng có thể cache active key reference, public key, DEK đã unwrap hoặc lease quyền sử dụng. Mỗi loại cache có tác động khác nhau và phải có quy tắc riêng.
+Applications may cache active key references, public keys, unwrapped DEKs, or usage leases. Each cache type has distinct impacts and needs its own rules.
 
-Vô hiệu hóa quyền tại KMS không tự xóa một plaintext DEK đã được một process nạp trước đó. Nếu yêu cầu là dừng sử dụng trong một khoảng thời gian cụ thể, kiến trúc phải có khả năng cưỡng chế tương ứng và kiểm chứng nó.
+Disabling permissions in KMS does not erase a plaintext DEK already loaded by a process. If requirements demand halting use within a defined timeframe, the architecture must support corresponding enforcement and verification.
 
-Không đặt TTL chỉ theo hiệu năng rồi tuyên bố thu hồi có hiệu lực nhanh hơn TTL mà không có cơ chế khác. Cũng cần xét process bị cô lập mạng hoặc không nhận được thông báo thay đổi.
+Do not set TTLs solely for performance and then claim revocation takes effect faster than TTL without another mechanism. Also consider processes experiencing network partitions or missed change notifications.
 
-### 10.2. Backup có thể giữ phụ thuộc vào khóa cũ
+### 10.2. Backups can hold dependencies on old keys
 
-Không còn bản ghi online dùng `v1` chưa đủ để hủy `v1` nếu backup còn phải phục hồi và vẫn cần khóa đó. Snapshot, object version, replica, dữ liệu lưu trữ lạnh và job đang chờ đều có thể thuộc phạm vi phụ thuộc.
+Zero online records using `v1` is insufficient to destroy `v1` if backups still require restoration and need that key. Snapshots, object versions, replicas, cold archives, and queued jobs may all lie within the dependency scope.
 
-Cần xác định chiến lược cho backup: giữ khóa theo thời gian phục hồi, tạo lại bản bảo vệ phù hợp hoặc chấm dứt nhu cầu giữ những bản sao theo policy. Không được thay quyền lưu dữ liệu bằng một quyết định xóa khóa không có căn cứ.
+Specify a backup strategy: retain keys per recovery window, re-create appropriate protection, or end retention of those copies per policy. Never substitute an ungrounded key deletion decision for data retention governance.
 
-Thử khôi phục phải thực sự chứng minh có thể đọc dữ liệu theo mục tiêu phục hồi. Việc file backup tải về được chưa chứng minh phần dữ liệu mã hóa trong đó giải mã được.
+Recovery drills must genuinely prove data can be read within recovery objectives. Successfully downloading a backup file does not prove its encrypted contents decrypt.
 
-### 10.3. Rollback không được làm mất đường đọc mới
+### 10.3. Rollback must not break new read paths
 
-Sau cutover, có thể đã xuất hiện ciphertext `v2`. Đưa writer hoặc phần mềm về phiên bản trước không được làm reader chỉ còn hiểu `v1` rồi mất khả năng đọc dữ liệu mới.
+After cutover, `v2` ciphertexts may already exist. Rolling back writers or software versions must not leave readers understanding only `v1` and losing access to new data.
 
-Trong rotation thông thường, một rollback được phê duyệt cần giữ tính tương thích của reader và trạng thái dữ liệu đã commit. Nếu `v1` bị nghi ngờ lộ hoặc đã hết quyền dùng, rollback không được tự kích hoạt lại việc mã hóa bằng `v1`.
+During routine rotation, an approved rollback must preserve reader compatibility and committed data state. If `v1` is suspected compromised or expired, rollback must never re-enable `v1` encryption.
 
-### 10.4. Điều kiện disable và destruction
+### 10.4. Conditions for disabling and destruction
 
-Trước khi ngừng khóa cũ, cần có bằng chứng cho từng lớp phụ thuộc và quyền còn cần thiết. Có thể có giai đoạn disable có kiểm soát trước destruction nếu policy cho phép, nhưng việc thử disable không thay cho kiểm kê và kế hoạch phục hồi.
+Before retiring an old key, collect evidence for every dependency layer and remaining needed right. A controlled disable phase before destruction may be used if policy permits, yet trial disabling does not replace inventory and recovery planning.
 
-Google Cloud cảnh báo hủy phiên bản còn được sử dụng có thể gây mất dữ liệu vĩnh viễn. Bước destruction phải gắn với bằng chứng đã đủ điều kiện và cơ chế phê duyệt theo hệ thống, không nằm trong nhánh cleanup tự động của một job vừa hoàn thành. [Google Cloud: Key rotation](https://docs.cloud.google.com/kms/docs/key-rotation)
+Google Cloud warns that destroying a version still in use can cause permanent data loss. Destruction steps must tie to verified eligibility evidence and system approval workflows—never inside an automatic cleanup branch of a freshly finished job. [Google Cloud: Key rotation](https://docs.cloud.google.com/kms/docs/key-rotation)
 
-Không tự thử xóa khóa sản phẩm để nghiệm thu bài học hoặc một kế hoạch chưa được phê duyệt. Các kịch bản vòng đời có thể kiểm chứng bằng tài nguyên thử nghiệm được cấp riêng cho mục đích đó.
+Never test deleting production keys to satisfy lesson exercises or unapproved plans. Lifecycle scenarios can be verified using dedicated test resources provisioned for that purpose.
 
-## 11. Ma trận nghiệm thu
+## 11. Acceptance matrix
 
-### 11.1. Tách từng gate hoàn thành
+### 11.1. Separate completion gates
 
-| Gate | Điều phải chứng minh | Điều chưa tự chứng minh |
+| Gate | What must be proven | What is not automatically proven |
 | --- | --- | --- |
-| Tạo khóa mới | Có material/phiên bản mới đạt profile và quyền | Writer đã dùng nó |
-| Kích hoạt | Thao tác mới chọn đúng phiên bản theo mốc | Dữ liệu cũ đã chuyển |
-| Tương thích đọc | Reader xử lý đúng dữ liệu các phiên bản còn được phép | Khóa cũ không còn phụ thuộc |
-| Migration | Những bản ghi trong phạm vi đã chuyển và được kiểm chứng | Backup ngoài phạm vi cũng đã chuyển |
-| Ngừng dùng | Các thao tác bị cấm không còn dùng khóa cũ | Có thể hủy mà không xét các nhu cầu còn lại |
-| Kết thúc/hủy | Điều kiện phụ thuộc, thời hạn và phê duyệt đã đạt | Bản sao đã bị lộ bên ngoài đã mất hiệu lực tính toán |
+| New key creation | New material/version meets profile and permissions | Writers are using it |
+| Activation | New operations select the right version per cutoff | Old data has migrated |
+| Read compatibility | Readers handle data across all still-permitted versions | Old key has no remaining dependencies |
+| Migration | In-scope records transitioned and verified | Out-of-scope backups also transitioned |
+| Retirement | Prohibited operations no longer use old key | Can be destroyed without checking remaining needs |
+| Termination/destruction | Dependency, waiting-period, and approval conditions met | Externally exposed copies lost computational usability |
 
-### 11.2. Các tình huống trọng tâm
+### 11.2. Core scenarios
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Bản ghi cũ trước cutover | Đọc được trong phạm vi policy và quyền |
-| Thao tác mới sau mốc hiệu lực | Dùng phiên bản được phép thực tế, không chỉ metadata dự kiến |
-| Writer còn cache cấu hình cũ | Không vượt giới hạn truyền thay đổi hoặc lease |
-| Job được xếp hàng trước cutover | Chọn khóa theo thời điểm sử dụng mà hợp đồng quy định |
-| Reader chưa được cấp quyền khóa mới | Phát hiện ở giai đoạn chuẩn bị hoặc xử lý lỗi an toàn; không fallback plaintext |
-| Migration bị dừng rồi chạy lại | Không mất dữ liệu hoặc tạo cập nhật vô hạn |
-| Người dùng sửa cùng bản ghi khi migration | Không ghi đè nội dung mới bằng snapshot cũ |
-| Rewrap KEK | Bản bọc dùng KEK đích; không báo nhầm DEK hoặc dữ liệu đã thay |
-| Verifier cache public key cũ | Đáp ứng kế hoạch phân phối và chồng lấp đã đặc tả |
-| Khóa bị đánh dấu nghi ngờ lộ | Theo policy sự cố, không tiếp tục như rotation định kỳ |
-| Backup còn dùng khóa cũ | Không hủy khóa trước khi giải quyết phụ thuộc cần giữ |
-| Rollback sau khi có dữ liệu mới | Reader vẫn đọc đúng và không khôi phục quyền khóa bị cấm |
+| Old record before cutover | Readable within policy and permission scope |
+| New operation after effective cutoff | Uses actual permitted version, not merely planned metadata |
+| Writer holding stale config cache | Does not exceed propagation or lease limits |
+| Job queued before cutover | Chooses key at usage time per contract |
+| Reader lacks permission for new key | Caught during preparation or handled safely; no plaintext fallback |
+| Migration interrupted and resumed | No data loss or infinite updates |
+| User edits same record during migration | Does not overwrite new content with stale snapshot |
+| KEK rewrap | Wrapper uses target KEK; does not misreport DEK or data changed |
+| Verifier caching old public key | Meets specified distribution and overlap plan |
+| Key flagged suspected compromise | Follows incident policy rather than routine scheduled rotation |
+| Backups still need old key | Key not destroyed before resolving retained dependencies |
+| Rollback after new data exists | Readers still read cleanly and do not reinstate prohibited key rights |
 
-### 11.3. Kịch bản cutover cho mã hóa
-
-```text
-Given:
-  v1 đang phục vụ dữ liệu cũ và v2 đã sẵn sàng.
-  Mốc kết thúc thời gian chuyển đổi và cách xử lý in-flight đã được xác định.
-
-When:
-  Hệ thống kích hoạt v2 và phát sinh ghi mới từ mọi đường writer thuộc phạm vi.
-
-Then:
-  Những thao tác bị yêu cầu dùng v2 thực sự tạo dữ liệu theo v2.
-  v1 không còn được dùng cho thao tác mới sau mốc tương ứng.
-  Dữ liệu cũ vẫn đọc được nếu policy tiếp tục cho phép.
-  Không có lỗi nào dẫn tới lưu plaintext hoặc tự dùng một khóa bị cấm.
-```
-
-### 11.4. Kịch bản kiểm chứng trước khi kết thúc khóa cũ
+### 11.3. Cutover scenario for encryption
 
 ```text
 Given:
-  Migration online được báo cáo hoàn tất.
-  Có danh mục backup, snapshot, replica và công việc còn chờ.
+  v1 serves old data and v2 is ready.
+  Transition end cutoff and in-flight handling rules are defined.
 
 When:
-  Đánh giá điều kiện ngừng sử dụng v1.
+  System activates v2 and new writes arrive from all in-scope writer paths.
 
 Then:
-  Mỗi lớp phụ thuộc có kết quả và bằng chứng cụ thể.
-  Phần chưa xử lý không bị bỏ qua chỉ vì số bản ghi online bằng không.
-  Khả năng phục hồi đã được kiểm chứng theo nhu cầu giữ dữ liệu.
-  Destruction chỉ được đưa vào bước riêng khi đủ điều kiện của policy.
+  Operations required to use v2 actually produce v2-protected data.
+  v1 is no longer used for new operations past the corresponding cutoff.
+  Old data remains readable if policy continues permitting it.
+  No failure results in storing plaintext or silently using a prohibited key.
 ```
 
-## 12. Quan sát vận hành và trách nhiệm
-
-### 12.1. Đo việc sử dụng, không chỉ đo lịch
-
-Các chỉ số có thể gồm lần rotation gần nhất, phiên bản đang được chọn cho thao tác mới, số lần dùng phiên bản cũ theo loại thao tác, độ trễ truyền thay đổi và tiến độ migration.
-
-Cần phân biệt một policy có lịch bật với một lần rotation thực sự đã chạy. Cũng cần phân biệt sự kiện tạo material với bằng chứng writer đã chuyển thành công.
-
-Log có thể ghi key ID/version theo policy, operation, chủ thể sử dụng, thời điểm và kết quả. Không ghi key material, plaintext DEK hoặc nội dung dữ liệu chỉ để theo dõi rotation.
-
-### 12.2. Phân quyền theo nhiệm vụ
-
-Người lập policy, người vận hành dịch vụ, principal chạy migration và người phê duyệt destruction không nhất thiết cần cùng một tập quyền. Quyền quản trị vòng đời không nên tự đồng nghĩa được đọc dữ liệu nghiệp vụ.
-
-Principal migration có thể cần quyền giải mã nguồn và mã hóa đích trong một phạm vi, thời gian cụ thể. Không cấp quyền vô hạn trên mọi khóa để tiện chạy job rồi quên thu hồi.
-
-### 12.3. Hồ sơ hoàn thành có phạm vi
-
-Một báo cáo nên ghi rõ rotation nào, khóa/phạm vi nào, policy nào, mốc nào đã đạt, phần dữ liệu nào đã migration và phần phụ thuộc nào còn được giữ. Lỗi hoặc ngoại lệ phải có chủ sở hữu và kế hoạch xử lý.
-
-Không dùng từ “hoàn tất rotation” để tạo ấn tượng khóa cũ đã được hủy nếu kết quả thực tế mới chỉ là writer đã dùng khóa mới. Cách ghi phạm vi chính xác giúp đội vận hành không thực hiện bước tiếp theo dựa trên một giả định sai.
-
-## 13. Hồ sơ yêu cầu mẫu
+### 11.4. Pre-retirement verification scenario for old keys
 
 ```text
-Phạm vi:
-  Khóa mã hóa nội dung yêu cầu bảo mật trong một miền dữ liệu đã xác định.
+Given:
+  Online migration reports completion.
+  An inventory of backups, snapshots, replicas, and pending jobs exists.
 
-Mục tiêu:
-  Chuyển thao tác tạo bảo vệ mới sang phiên bản mới theo policy.
-  Giữ khả năng xử lý dữ liệu lịch sử còn được phép.
+When:
+  Evaluating v1 retirement conditions.
 
-Kích hoạt:
-  Theo cryptoperiod/giới hạn sử dụng được phê duyệt hoặc điều kiện sự cố.
+Then:
+  Each dependency layer has concrete results and evidence.
+  Unprocessed items are not ignored merely because online record count is zero.
+  Recoverability is verified per data retention requirements.
+  Destruction enters a separate step only when policy conditions are satisfied.
+```
+
+## 12. Operational observability and accountability
+
+### 12.1. Measure usage, not just schedule
+
+Metrics may include last rotation time, version selected for new operations, usage counts of old versions by operation type, change propagation latency, and migration progress.
+
+Distinguish a policy with an enabled schedule from a rotation that actually executed. Also distinguish material creation events from evidence that writers switched successfully.
+
+Logs may record policy-allowed key ID/version, operation, principal, timestamp, and outcome. Never log key material, plaintext DEKs, or data content solely to track rotation.
+
+### 12.2. Duty-based authorization
+
+Policy authors, service operators, migration principals, and destruction approvers do not necessarily need the same permission set. Lifecycle management rights should not automatically equate to reading business data.
+
+A migration principal may require source decrypt and target encrypt rights within a bounded scope and timeframe. Never grant unbounded permissions on all keys for job convenience and forget to revoke them.
+
+### 12.3. Scoped completion records
+
+A report should state which rotation, which keys/scope, which policy, which milestones were achieved, which data migrated, and which dependencies remain retained. Errors or exceptions must have owners and remediation plans.
+
+Do not use "rotation complete" to imply the old key was destroyed when the actual state is merely that writers started using the new key. Accurate scoping prevents operations from taking subsequent actions based on false assumptions.
+
+## 13. Sample requirements profile
+
+```text
+Scope:
+  Keys encrypting security requirement content within a defined data domain.
+
+Goal:
+  Transition new protection creation to the new version per policy.
+  Retain ability to process still-permitted historical data.
+
+Trigger:
+  Per approved cryptoperiod/usage limits or incident conditions.
 
 Cutover:
-  Khóa mới đạt profile và reader sẵn sàng trước khi nhận dữ liệu sản phẩm.
-  Mốc hiệu lực, cache và in-flight có hợp đồng cụ thể.
+  New key meets profile and readers are ready before receiving production data.
+  Effective cutoff, caches, and in-flight requests have concrete contracts.
 
-Dữ liệu cũ:
-  Re-encryption/rewrap được quyết định theo loại khóa và mục tiêu.
-  Migration có checkpoint, retry và cập nhật chống ghi đè.
-  Metadata phản ánh phiên bản thực tế, không chỉ alias hiện tại.
+Old data:
+  Re-encryption/rewrap decided by key type and goal.
+  Migration has checkpoints, retries, and overwrite protection.
+  Metadata reflects actual version used, not merely current alias.
 
-Kết thúc:
-  Kiểm kê online, backup và các phụ thuộc còn cần thiết.
-  Ngừng dùng và destruction là các gate riêng với bằng chứng tương ứng.
+Termination:
+  Inventory online data, backups, and remaining needed dependencies.
+  Retirement and destruction are separate gates with corresponding evidence.
 
-Sự cố và lỗi:
-  Có luồng khẩn cấp khi nghi ngờ lộ khóa.
-  Không có fallback plaintext hoặc tự khôi phục quyền dùng khóa bị cấm.
+Incidents and failures:
+  Emergency workflow exists for suspected key compromise.
+  No plaintext fallback or auto-restoration of prohibited key permissions.
 ```
 
-Key rotation đáp ứng mục tiêu khi vật liệu khóa mới được sử dụng đúng phạm vi và đúng mốc, dữ liệu cần giữ vẫn xử lý được, còn việc dùng khóa cũ được giới hạn và kết thúc có căn cứ. Yêu cầu bảo mật phải nối được policy, thao tác thực tế, dữ liệu phụ thuộc và bằng chứng từng gate, thay vì chỉ xác nhận một lịch tự động đã được bật.
+Key rotation meets its goal when new key material is used within proper scope and cutoffs, retained data remains processable, and old key usage is bounded and ended on sound evidence. Security requirements must connect policy, actual operations, dependent data, and per-gate evidence rather than merely confirming an auto-rotation toggle is enabled.

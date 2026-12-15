@@ -1,62 +1,62 @@
-# Server fixture: dựng máy chủ kiểm thử hợp đồng xác thực HMAC
+# Server fixture: building a test server for HMAC authentication contract testing
 
-## 1. Server fixture là gì và vì sao cần thiết?
+## 1. What is a server fixture and why is it needed?
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, HTTP request được xác thực bằng HMAC dựa trên **shared secret** và **canonical request** theo hợp đồng ký. Tùy API, hợp đồng có thể ràng buộc method, URI, header được chọn và/hoặc digest của body. Server còn phải kiểm tra timestamp/nonce chống replay, vòng đời key khi rotation, cách gateway/proxy chuyển tiếp request và **phân quyền** sau khi xác thực.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, HTTP requests are authenticated with HMAC based on a **shared secret** and a **canonical request** defined by a signing contract. Depending on the API, the contract may bind the method, URI, selected headers, and/or body digest. The server must also verify timestamps/nonces against replay, key lifecycle during rotation, how gateways/proxies forward requests, and **authorization** after authentication.
 
-Ở chương **Contract testing**, bài **Server fixture** tập trung vào một môi trường máy chủ có **dữ liệu, thời gian và phụ thuộc kiểm soát được** để chứng minh client và server cùng hiểu hợp đồng HMAC. Fixture này không chỉ là bộ mock trả sẵn 200/401: nó phải đi qua **verifier và security chain thật**, trong khi những thành phần biến động được thay bằng dữ liệu kiểm thử đáng tin cậy.
+In the **Contract testing** chapter, the **Server fixture** lesson focuses on a server environment with **controlled data, time, and dependencies** to prove that client and server share the same understanding of the HMAC contract. This fixture is not merely a mock returning hardcoded 200/401 responses: it must execute through the **real verifier and security chain**, while volatile components are replaced by reliable test data.
 
-Ví dụ một ứng dụng thanh toán có endpoint `POST /public/v1/payments?mode=preview&account=A123`. Nếu test chỉ gọi trực tiếp `HmacSigner.sign(...)` và so sánh với `HmacSigner.sign(...)`, một bug bỏ query khỏi canonical vẫn có thể khiến test xanh. Server fixture tốt sẽ tạo request độc lập, gửi qua HTTP/security adapter, xác minh principal và đảm bảo không có tác động nghiệp vụ ở trường hợp bị từ chối.
+For example, consider a payment application with endpoint `POST /public/v1/payments?mode=preview&account=A123`. If tests only call `HmacSigner.sign(...)` directly and compare against `HmacSigner.sign(...)`, a bug that drops the query from canonicalization can still leave tests green. A solid server fixture generates requests independently, sends them through the HTTP/security adapter, verifies the principal, and ensures no business side effects occur when requests are rejected.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Thiết kế server fixture tái lập được: key store, clock, nonce store, route mapping, HTTP stack và authorization.
-2. Tạo **golden vector** có digest và signature cố định để phát hiện sai khác byte/canonicalization giữa SDK và server.
-3. Kiểm thử trạng thái **401/403/413/503** theo hợp đồng, không làm lộ secret hoặc key metadata.
-4. Bao phủ replay đồng thời, key rotation, proxy rewriting, raw query/body và fail-closed.
-5. Biết khi nào fake in-memory là đủ và khi nào cần Redis, gateway, database thật trong integration test.
+1. Design a reproducible server fixture: key store, clock, nonce store, route mapping, HTTP stack, and authorization.
+2. Create **golden vectors** with fixed digests and signatures to catch byte/canonicalization discrepancies between SDK and server.
+3. Test **401/403/413/503** status responses per contract without leaking secrets or key metadata.
+4. Cover concurrent replay, key rotation, proxy rewriting, raw query/body handling, and fail-closed behavior.
+5. Know when in-memory fakes suffice and when real Redis, gateway, and databases are needed in integration tests.
 
-> **Phân biệt:** *fixture* là dữ liệu và hạ tầng kiểm soát được dùng để chạy test; *contract* là hành vi HTTP/crypto phải giữ ổn định. Một fixture dễ chạy nhưng bỏ qua HMAC filter không kiểm chứng được contract xác thực.
+> **Distinction:** a *fixture* is the controlled data and infrastructure used to run tests; a *contract* is the HTTP/cryptographic behavior that must remain stable. A fixture that is easy to run yet bypasses the HMAC filter fails to verify the authentication contract.
 
-## 2. Ranh giới của một server fixture đáng tin
+## 2. Boundaries of a trustworthy server fixture
 
 ~~~mermaid
 flowchart LR
-    C[Test client + golden vectors] -->|HTTP request thực| G[Gateway test nếu cần]
-    G --> S[Ứng dụng Spring thực]
+    C[Test client + golden vectors] -->|Real HTTP request| G[Test gateway if needed]
+    G --> S[Real Spring application]
     S --> F[HMAC authentication filter]
     F --> K[Fixture key repository]
     F --> T[Fixture Clock]
     F --> N[Fixture nonce store]
-    F --> A[Authorization policy thật]
+    F --> A[Real authorization policy]
     A --> B[Business handler + spy side effects]
     S --> R[HTTP response + audit events]
 ~~~
 
-Các thành phần **nên để thật** trong test hợp đồng server:
+Components that **should remain real** in server contract tests:
 
-- HTTP method/path/query/header/body parser của ứng dụng, hoặc HTTP adapter tương đương trong phạm vi test.
-- Canonicalizer, HMAC-SHA256 verifier, header validation và so sánh chữ ký.
-- Spring Security filter chain, cách tạo `Authentication`, entry point 401 và access-denied handler 403.
-- Chính sách quyền dùng cho test (scope, tenant, route ownership), với dữ liệu key do fixture cung cấp.
-- Cơ chế trả lỗi và bảo đảm filter dừng trước business handler khi chưa xác thực.
+- The application's HTTP method/path/query/header/body parser, or an equivalent HTTP adapter within the test scope.
+- Canonicalizer, HMAC-SHA256 verifier, header validation, and signature comparison.
+- Spring Security filter chain, `Authentication` creation, 401 entry point, and 403 access-denied handler.
+- Authorization policies under test (scopes, tenants, route ownership), using key data supplied by the fixture.
+- Error-handling mechanisms ensuring filters halt before the business handler when unauthenticated.
 
-Các thành phần **có thể thay bằng test fixture** khi cần tính quyết định:
+Components that **may be replaced by test fixtures** when determinism is required:
 
-| Phụ thuộc | Fixture phù hợp | Giới hạn cần nhớ |
+| Dependency | Suitable fixture | Limitations to remember |
 |---|---|---|
-| `Clock` | `Clock.fixed(...)` hoặc clock điều khiển được | Mọi code xác minh phải dùng cùng clock được inject |
-| Key repository | Map in-memory gồm key ID, secret giả, validity/tenant/authority | Không chứng minh latency, invalidation hay nhất quán của secret store thật |
-| Nonce store | Fake atomic, reset được giữa các test | Chưa chứng minh TTL/atomicity đa replica trên Redis thật |
-| Gateway | Test proxy có cấu hình rewrite/forwarded metadata | Mock route không thay thế thử nghiệm proxy thực |
-| Business service | Spy/fake có đếm side effect | Không chứng minh transaction thực khi có database/message broker |
-| Audit/metrics | In-memory sink | Không chứng minh log exporter/tracing cấu hình production |
+| `Clock` | `Clock.fixed(...)` or controllable clock | All verification code must use the same injected clock |
+| Key repository | In-memory map containing key ID, synthetic secret, validity/tenant/authorities | Does not prove latency, invalidation, or consistency of the real secret store |
+| Nonce store | Atomic fake, resettable between tests | Does not prove TTL/multi-replica atomicity on real Redis |
+| Gateway | Test proxy configured with rewrite/forwarded metadata | Mocked routes do not replace real proxy testing |
+| Business service | Spy/fake counting side effects | Does not prove real transactions when a database/message broker is involved |
+| Audit/metrics | In-memory sink | Does not prove production log exporter/tracing configuration |
 
-**Nguyên tắc:** thay *nguồn dữ liệu và phụ thuộc*, không thay *quyết định bảo mật cần kiểm tra*. Nếu mục tiêu test là xác minh nonce Redis `SET NX PX` hoặc key invalidation nhiều replica, phải dùng backend thật hoặc thành phần tương đương hỗ trợ semantics đó.
+**Principle:** replace *data sources and dependencies*, not the *security decisions under test*. If the test goal is to verify Redis `SET NX PX` nonces or multi-replica key invalidation, you must use the real backend or an equivalent component supporting those semantics.
 
-## 3. Đóng băng hợp đồng HMAC trước khi viết code fixture
+## 3. Freezing the HMAC contract before writing fixture code
 
-Không có một định dạng canonical HMAC HTTP mặc định cho mọi hệ thống. Ví dụ xuyên suốt bài giả định phiên bản `HMAC-V1` với các trường:
+There is no single default canonical HMAC HTTP format across all systems. Examples throughout this lesson assume an `HMAC-V1` version with the following fields:
 
 ~~~text
 HMAC-V1
@@ -69,7 +69,7 @@ HMAC-V1
 <LOWERCASE_HEX_SHA256_OF_EXACT_BODY_BYTES>
 ~~~
 
-Các dòng ghép bằng dấu xuống dòng **LF (0x0A)**, không thêm LF ở cuối. Canonical string mã hóa UTF-8 trước khi tính HMAC:
+Lines are joined with **LF (0x0A)**, with no trailing LF. The canonical string is UTF-8 encoded before computing HMAC:
 
 ~~~text
 digest    = lowercaseHex(SHA256(bodyBytes))
@@ -80,31 +80,31 @@ canonical = UTF8(joinWithLF(
 signature = Base64(HMAC-SHA256(secretBytes, canonical))
 ~~~
 
-Trong contract này:
+In this contract:
 
-- `method` là phương thức thực mà request gọi; phải thống nhất casing.
-- `publicRawPath`/`publicRawQuery` là biểu diễn public URL **trước rewrite**, lấy từ nguồn tin cậy khi request đi qua gateway.
-- Query **không có dấu `?`** trong canonical; query vắng mặt được biểu diễn thành chuỗi rỗng theo ví dụ.
-- `bodyBytes` là byte body được client ký, **không phải JSON đã parse và serialize lại**.
-- `keyId`, `timestamp`, `nonce` là một giá trị duy nhất mỗi header, có format và độ dài giới hạn; không cho newline/control characters tạo nhập nhằng giữa các dòng.
-- Key có trạng thái active/overlap/revoked và các mốc hiệu lực do **server** quyết định.
+- `method` is the actual HTTP method invoked; casing must be consistent.
+- `publicRawPath`/`publicRawQuery` represent the public URL **before rewrite**, obtained from a trusted source when requests traverse a gateway.
+- Query has **no `?` prefix** in canonical form; an absent query is represented as an empty string in this example.
+- `bodyBytes` are the body bytes signed by the client, **not parsed and re-serialized JSON**.
+- `keyId`, `timestamp`, and `nonce` are single-valued per header with bounded format and length; disallow newlines/control characters to avoid ambiguity across lines.
+- Key states (active/overlap/revoked) and validity periods are determined by the **server**.
 
-Nếu hệ thống của bạn ký thêm `Content-Type`, `Host`, body digest header hoặc dùng canonical query đã sort, phải **thay cả fixture lẫn expected vector** theo đúng hợp đồng thực tế. Không dùng bài này như một lời khẳng định rằng mọi hệ thống nên ký raw query.
+If your system additionally signs `Content-Type`, `Host`, body digest headers, or uses sorted canonical queries, you must **update both fixtures and expected vectors** to match your actual contract. Do not treat this lesson as an assertion that every system should sign raw queries.
 
-## 4. Một bộ dữ liệu server fixture cụ thể
+## 4. A concrete server fixture dataset
 
-Giả định test đóng băng thời gian tại `2026-11-28T10:00:00Z`, cửa sổ timestamp ±300 giây, hai biên được chấp nhận. Một key test đang active và một key bị thu hồi:
+Assume the test freezes time at `2026-11-28T10:00:00Z`, with a ±300-second timestamp window, inclusive at both boundaries. One test key is active and one is revoked:
 
-| Key ID | Secret trong fixture | Trạng thái tại thời gian test | Principal/authority |
+| Key ID | Secret in fixture | State at test time | Principal/authorities |
 |---|---|---|---|
 | `partner-a-v2` | `test-hmac-secret-for-contract-v1` | Active | `partner-a`, `payments:write` |
-| `partner-a-v1` | Secret test khác | Revoked | Không cấp quyền vì không qua xác thực |
-| `partner-b-readonly` | Secret test khác | Active | `partner-b`, `payments:read` |
-| `missing-key` | Không có | Not found | Không có principal |
+| `partner-a-v1` | Another test secret | Revoked | No authorities granted because authentication fails |
+| `partner-b-readonly` | Another test secret | Active | `partner-b`, `payments:read` |
+| `missing-key` | None | Not found | No principal |
 
-Các secret trên **chỉ dùng trong kiểm thử**, không phải secret nên dùng trong production. Nếu dùng source control chứa fixture, bắt buộc secret giả, không trộn bất cứ secret thật nào của đối tác. Không dùng key ID chưa được xác thực để tự quyết định tenant/authority trước MAC.
+The secrets above are **for testing only**, never to be used in production. When storing fixtures in source control, secrets must be synthetic—never mix in any real partner secrets. Never use an unauthenticated key ID to infer tenant/authorities prior to MAC verification.
 
-**Các giá trị golden vector:**
+**Golden vector values:**
 
 ~~~yaml
 contract_version: HMAC-V1
@@ -121,9 +121,9 @@ canonical_utf8_length_bytes: 167
 expected_signature_base64: "+Vpc0JjB64J/k+pWdRi7qZgI+P42SqYfMUF4Yn+amJM="
 ~~~
 
-Các giá trị digest và MAC được tính từ fixture cố định; **không biến chúng thành một file ngoài phạm vi được giao** trong quy trình này. Dùng chúng làm expected value của test chứ không cho code server tự tính expected rồi tự so sánh với kết quả của chính nó.
+The digest and MAC values are computed from fixed fixtures; **do not turn them into an out-of-scope external file** in this workflow. Use them as expected values in tests rather than letting server code compute expected values and compare against itself.
 
-### 4.1. Canonical string của golden vector
+### 4.1. Canonical string of the golden vector
 
 ~~~text
 HMAC-V1
@@ -136,11 +136,11 @@ nonce-001
 ed6cd11906e5c888e772cfd89895fcf7d069d3cd6f47711466b021ad263f76b1
 ~~~
 
-**Lưu ý:** code fence trình bày có newline sau dòng cuối trên trang Markdown; byte canonical thực dùng để tính expected MAC **không chứa newline kết thúc**. Khi ký trong test, đừng copy toàn bộ fence rồi vô tình đưa CRLF hoặc LF cuối vào message.
+**Note:** the Markdown code fence display includes a newline after the last line on the page; the actual canonical bytes used to compute the expected MAC **contain no trailing newline**. When signing in tests, do not copy the entire fenced block and accidentally introduce CRLF or a trailing LF into the message.
 
-## 5. Fixture cho Clock, key và nonce
+## 5. Fixtures for Clock, keys, and nonces
 
-### 5.1. Clock: cố định thời gian ở nguồn server
+### 5.1. Clock: freezing time at the server source
 
 Java 17:
 
@@ -154,9 +154,9 @@ Clock contractClock = Clock.fixed(
         ZoneOffset.UTC);
 ~~~
 
-**Phải inject `contractClock` vào chính timestamp verifier**, không chỉ vào đối tượng tạo request ở test. Nếu HMAC filter tiếp tục gọi `Instant.now()` hoặc `System.currentTimeMillis()` trực tiếp, test cố định thời gian sẽ trở nên flaky hoặc luôn trả 401 sau khi golden timestamp hết cửa sổ.
+**You must inject `contractClock` into the timestamp verifier itself**, not only into the test request builder. If the HMAC filter continues calling `Instant.now()` or `System.currentTimeMillis()` directly, fixed-time tests become flaky or always return 401 once the golden timestamp leaves the window.
 
-Mỗi phép thử tại biên cần một clock có thể điều khiển, không dựa vào `Thread.sleep`:
+Each boundary test needs a controllable clock without relying on `Thread.sleep`:
 
 ~~~text
 now = 10:00:00Z; W = 300 seconds
@@ -166,11 +166,11 @@ now = 10:00:00Z; W = 300 seconds
 10:05:01Z -> future
 ~~~
 
-Không tự đổi timezone, đoán format hoặc cắt phần giây lẻ để làm test xanh. Format timestamp nằm trong canonical request nên parser và signer phải thống nhất.
+Do not silently convert timezones, guess formats, or truncate fractional seconds to make a test pass. Timestamp formatting is part of the canonical request, so parser and signer must agree.
 
-### 5.2. Key repository: dữ liệu cố định nhưng trạng thái thay được
+### 5.2. Key repository: fixed data with mutable state
 
-Một fake key repository có thể chứa các record bất biến:
+A fake key repository can hold immutable records:
 
 ~~~java
 import java.time.Instant;
@@ -186,7 +186,7 @@ public record ContractKey(
         Instant notBefore,
         Instant notAfter,
         boolean revoked) {
-    // Fixture test: ở code thực cần tránh làm lộ mutable secret byte[].
+    // Test fixture: in real code avoid exposing mutable secret byte[].
 }
 
 public final class FakeContractKeyStore {
@@ -205,7 +205,7 @@ public final class FakeContractKeyStore {
         if (unavailable) {
             throw new IllegalStateException("KEY_STORE_UNAVAILABLE");
         }
-        return keys.get(keyId); // null = lookup thành công nhưng không tồn tại
+        return keys.get(keyId); // null = lookup succeeded but key does not exist
     }
 
     public void clear() {
@@ -215,13 +215,13 @@ public final class FakeContractKeyStore {
 }
 ~~~
 
-Trong adapter thực, `null`/not-found dẫn đến credential rejection (thường 401), còn `KEY_STORE_UNAVAILABLE` dẫn đến nhánh 503 **fail closed**; không chuyển exception thành “unknown key” rồi cache âm. Key bị revoked hoặc hết hạn phải bị từ chối **dù secret có thể tính ra MAC đúng**.
+In the real adapter, `null`/not-found leads to credential rejection (typically 401), whereas `KEY_STORE_UNAVAILABLE` leads to a **fail-closed** 503 branch; never translate the exception into "unknown key" and negatively cache it. Revoked or expired keys must be rejected **even if the secret yields a mathematically valid MAC**.
 
-Nếu dùng một key repository reactive, fixture nên giữ đúng ba trạng thái: `Mono.just(key)` = found, `Mono.empty()` = not found, `Mono.error(...)` = unavailable. Không viết stub trả `null` trong publisher. Để test rotation, thay record theo phiên bản, nhưng phải reset state giữa các test.
+When using a reactive key repository, the fixture should preserve three distinct states: `Mono.just(key)` = found, `Mono.empty()` = not found, and `Mono.error(...)` = unavailable. Never write stubs returning `null` inside a publisher. To test rotation, update records per version and reset state between tests.
 
-### 5.3. Nonce store: fake atomic chỉ cho test một process
+### 5.3. Nonce store: atomic fake for single-process tests only
 
-Test bình thường có thể dùng `ConcurrentHashMap.newKeySet()` để chặn replay trong một JVM:
+Regular tests can use `ConcurrentHashMap.newKeySet()` to prevent replay within a single JVM:
 
 ~~~java
 import java.util.Set;
@@ -235,7 +235,7 @@ public final class FakeNonceStore {
         if (unavailable) {
             throw new IllegalStateException("NONCE_STORE_UNAVAILABLE");
         }
-        // put-if-absent semantics nhờ Set.add thread-safe.
+        // put-if-absent semantics via thread-safe Set.add.
         return used.add(verifiedScope + ":" + nonce);
     }
 
@@ -250,13 +250,13 @@ public final class FakeNonceStore {
 }
 ~~~
 
-Fake này có thể chứng minh **một process** không chấp nhận nonce trùng khi request chạy đồng thời; nó **không có TTL** và **không chứng minh tính nguyên tử giữa các replica**. Test với Redis thật cần thao tác tương đương `SET key value NX PX ttlMs` và kiểm tra TTL theo timestamp window. Ví dụ với window `now ± W`, nonce đã claim có thể cần lưu gần `2W` tính từ lúc request sớm nhất được nhận; TTL chỉ bằng `W` có thể chưa đủ.
+This fake proves that **one process** rejects duplicate nonces during concurrent requests; it **has no TTL** and **does not prove atomicity across replicas**. Tests against real Redis need operations equivalent to `SET key value NX PX ttlMs` and must verify TTL against the timestamp window. For instance, with window `now ± W`, a claimed nonce may need retention for nearly `2W` from the earliest accepted request; a TTL equal to only `W` can be insufficient.
 
-**Điểm bắt buộc:** nonce chỉ được claim **sau khi chữ ký HMAC đã hợp lệ**. Request giả có `X-Nonce` của client khác không được phép chiếm nonce trước khi authentication thành công. Nếu nonce store bị lỗi, server trả lỗi hạ tầng theo hợp đồng, không bỏ qua anti-replay.
+**Mandatory rule:** a nonce is claimed **only after the HMAC signature is valid**. Forged requests carrying another client's `X-Nonce` must not be allowed to burn nonces before authentication succeeds. If the nonce store errors, the server returns an infrastructure error per contract rather than skipping anti-replay.
 
-### 5.4. Business spy: kiểm tra không có side effect
+### 5.4. Business spy: verifying no side effects
 
-Một bộ đếm chỉ là ví dụ tối thiểu:
+A simple counter is a minimal example:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -278,11 +278,11 @@ public final class PaymentSpy {
 }
 ~~~
 
-Trong integration test, spy phải được gọi **đúng chỗ handler sẽ thực hiện nghiệp vụ**, không chỉ là object có tồn tại trong context. Với nghiệp vụ có database, message broker hoặc downstream API, assert luôn rằng không ghi record, không publish event và không gửi lệnh thanh toán khi authn/authz thất bại.
+In integration tests, the spy must be invoked **at the exact point where the handler performs business logic**, not merely exist as an unused context bean. For workflows involving a database, message broker, or downstream API, also assert that no records are written, no events are published, and no payment commands are dispatched when authn/authz fails.
 
-## 6. Java golden-vector test độc lập với HTTP server
+## 6. Java golden-vector test independent of the HTTP server
 
-Golden vector cần được kiểm thử ở **cả producer và server-side verifier**. Ví dụ Java sau tạo canonical/HMAC theo hợp đồng minh họa, so với expected literal đã cố định trong fixture. Nó giúp phát hiện một số regression về LF, raw query, body encoding và Base64:
+Golden vectors should be tested on **both producer and server-side verifier**. The Java example below builds canonical/HMAC per the illustrative contract and compares against fixed literal expectations in the fixture. It helps detect regressions in LF handling, raw queries, body encoding, and Base64:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -330,29 +330,29 @@ class HmacV1GoldenVectorTest {
 }
 ~~~
 
-Đây là một **test vector tính toán**; chưa kiểm tra request có đi qua HMAC filter của ứng dụng hay không. Để tránh một lỗi giống nhau nằm trong cả test signer và verifier, nên lưu vector đã tính từ một implementation độc lập và chạy cả kiểm thử conformance ở phía server. Hợp đồng giữa Java client, SDK ngôn ngữ khác và server phải thống nhất từ **byte canonical** đến kết quả MAC.
+This is a **computational vector test**; it does not yet verify whether requests pass through the application's HMAC filter. To prevent the same bug from hiding in both test signer and verifier, store vectors computed by an independent implementation and also run server-side conformance checks. The contract across Java clients, other-language SDKs, and the server must agree from **canonical bytes** through MAC output.
 
-### 6.1. Vector âm cần tạo thế nào?
+### 6.1. How should negative vectors be constructed?
 
-Mỗi test âm phải giữ các yếu tố khác hợp lệ:
+Each negative test must keep all other conditions valid:
 
 ~~~text
-Golden request R được ký bằng secret/key active và nonce mới.
+Golden request R is signed with active secret/key and fresh nonce.
 
-T1: đổi query, giữ signature R            -> 401
-T2: đổi method, giữ signature R           -> 401
-T3: đổi path, giữ signature R             -> 401
-T4: đổi một byte body, giữ signature R    -> 401
-T5: đổi signed header, giữ signature R    -> 401
-T6: signature Base64 lỗi                  -> 401 theo API
-T7: signature đúng nhưng nonce đã claim  -> 401 replay
+T1: change query, keep signature R            -> 401
+T2: change method, keep signature R           -> 401
+T3: change path, keep signature R             -> 401
+T4: change one body byte, keep signature R    -> 401
+T5: change signed header, keep signature R    -> 401
+T6: malformed Base64 signature                -> 401 per API
+T7: valid signature but nonce already claimed -> 401 replay
 ~~~
 
-Với **T1–T5**, tạo signature cho request gốc với **nonce chưa từng dùng**, rồi mutate **duy nhất một trường** khi gửi. Không chạy request gốc thành công với cùng nonce ngay trước test âm: khi đó test âm có thể thất bại vì replay thay vì phát hiện signed-field mismatch.
+For **T1–T5**, generate the signature for the original request using an **unused nonce**, then mutate **exactly one field** when sending. Do not run a successful original request with the same nonce right before the negative test: otherwise the negative test can fail due to replay instead of catching a signed-field mismatch.
 
-## 7. Tiêm fixture vào Spring Security mà không bypass verifier
+## 7. Injecting fixtures into Spring Security without bypassing the verifier
 
-Một cấu hình Spring test có thể inject `Clock` và các adapter test (mã sau là **khung tích hợp**, cần dùng interface/bean thực của dự án):
+A Spring test configuration can inject `Clock` and test adapters (the code below is an **integration skeleton**; use your project's actual interfaces/beans):
 
 ~~~java
 import java.time.Clock;
@@ -389,11 +389,11 @@ public class HmacServerFixtureConfiguration {
 }
 ~~~
 
-**Quan trọng:** chỉ định nghĩa `FakeContractKeyStore` và `FakeNonceStore` chưa làm HMAC filter tự động sử dụng chúng. Trong ứng dụng thực phải có adapter/`@Primary` bean triển khai **chính interface repository và nonce store mà production verifier đang gọi**, hoặc cấu hình profile test ánh xạ tới các fake. Khi test khởi tạo, nên assert verifier nhận bean fixture, không nhận store production.
+**Important:** merely defining `FakeContractKeyStore` and `FakeNonceStore` does not automatically wire them into the HMAC filter. In a real application, you must provide adapter/`@Primary` beans implementing the **exact repository and nonce store interfaces invoked by the production verifier**, or configure a test profile mapping to those fakes. On test startup, assert that the verifier received the fixture beans, not production stores.
 
-Fixture không được tạo `Authentication` sẵn trong test cho request HMAC; các annotation kiểu `@WithMockUser` sẽ bypass mục tiêu nếu đang kiểm thử chứng thực bằng secret. Chúng có thể hữu ích cho test authorization **riêng**, nhưng không phải test server contract HMAC.
+Fixtures must never pre-populate `Authentication` in tests for HMAC requests; annotations like `@WithMockUser` defeat the purpose when testing secret-based authentication. They may be useful for **separate** authorization tests, not HMAC server contract tests.
 
-### 7.1. Chu trình chuẩn bị/teardown một test
+### 7.1. Setup/teardown lifecycle of a test
 
 ~~~text
 Before each test:
@@ -415,28 +415,28 @@ After each test:
   do not carry secret/nonce state into next test
 ~~~
 
-Nếu suite chạy song song trong **một Spring context chia sẻ fake store**, reset giữa các test có thể tạo race condition. Dùng context riêng, namespace riêng hoặc disable parallelism cho nhóm test phụ thuộc state. Khi cần kiểm thử replay nhiều request cùng lúc, **chỉ chia sẻ state trong chính phép thử đó**.
+If suites run in parallel within **one Spring context sharing fake stores**, resetting between tests can introduce race conditions. Use separate contexts, isolated namespaces, or disable parallelism for stateful test groups. When testing concurrent replay with multiple simultaneous requests, **share state only within that specific test**.
 
-## 8. HTTP contract test: quan sát server như client thật
+## 8. HTTP contract tests: observing the server like a real client
 
-Một test chỉ gọi `HmacVerifier.verify(...)` kiểm tra crypto logic, nhưng chưa quan sát được HTTP semantics. Đối với server fixture, nên dùng một trong các cấp độ:
+A test that only calls `HmacVerifier.verify(...)` checks crypto logic, but does not observe HTTP semantics. For a server fixture, use one of these levels:
 
-| Cấp độ | Cách thử | Điều chứng minh |
+| Level | Test approach | What it proves |
 |---|---|---|
-| Pure crypto/vector | JUnit + canonical bytes/secret giả | Thuật toán, encoding, expected MAC |
-| Security-slice integration | `MockMvc`/`WebTestClient` với filter chain được bật | Header parser, authentication, response 401/403, handler boundary |
-| Real HTTP server | `@SpringBootTest(RANDOM_PORT)` + HTTP client | Container/server adapter, body stream, headers và wiring |
-| Proxy end-to-end | HTTP client → Nginx/Envoy/gateway → service | Route rewrite, forwarded metadata, normalization và multi-hop |
-| Distributed backing stores | ≥2 service replicas + Redis/key store | Atomic nonce claim, revoke propagation, failover |
+| Pure crypto/vector | JUnit + canonical bytes/synthetic secret | Algorithm, encoding, expected MAC |
+| Security-slice integration | `MockMvc`/`WebTestClient` with filter chain enabled | Header parser, authentication, 401/403 responses, handler boundary |
+| Real HTTP server | `@SpringBootTest(RANDOM_PORT)` + HTTP client | Container/server adapter, body stream, headers, and wiring |
+| Proxy end-to-end | HTTP client → Nginx/Envoy/gateway → service | Route rewrite, forwarded metadata, normalization, and multi-hop behavior |
+| Distributed backing stores | ≥2 service replicas + Redis/key store | Atomic nonce claim, revocation propagation, failover |
 
-Không nhất thiết chạy tất cả ở mỗi commit, nhưng **phải có ít nhất một test sử dụng filter thực**. Hãy ghi rõ mức độ bao phủ; một test MockMvc không thể khẳng định đã kiểm tra behavior HTTP/2 hoặc proxy production.
+You do not need to run every level on every commit, but **at least one test must exercise the real filter**. Document coverage explicitly; a `MockMvc` test cannot claim to verify HTTP/2 or production proxy behavior.
 
-### 8.1. Mẫu HTTP test với Java 17
+### 8.1. HTTP test pattern in Java 17
 
-Đây là **khung test tích hợp**. Giả định server đã khởi động trên `localhost:port` với fixture key, clock, nonce ở mục trước; `sign(...)` là hàm client signer độc lập tuân thủ `HMAC-V1`. Các helper `startServerWithFixture`, `sign` và `businessSpy` đại diện cho adapter do dự án cung cấp:
+This is an **integration test skeleton**. Assume the server is running on `localhost:port` with the fixture key, clock, and nonce from the previous section; `sign(...)` is an independent client signer conforming to `HMAC-V1`. Helpers `startServerWithFixture`, `sign`, and `businessSpy` represent project-provided adapters:
 
 ~~~java
-// Pseudocode JUnit 5 ở mức HTTP: dùng server thật được inject fixture.
+// HTTP-level JUnit 5 pseudocode: using a real server injected with fixtures.
 byte[] body = "{\"amount\":125000,\"currency\":\"VND\"}"
         .getBytes(StandardCharsets.UTF_8);
 
@@ -462,16 +462,16 @@ HttpRequest request = HttpRequest.newBuilder(
 HttpResponse<String> response =
         HttpClient.newHttpClient()
             .send(request, HttpResponse.BodyHandlers.ofString());
-assertEquals(201, response.statusCode()); // Theo API fixture ví dụ.
+assertEquals(201, response.statusCode()); // Per example API fixture.
 assertEquals(1, businessSpy.createCallCount());
 ~~~
 
-Đây là trích đoạn có biến/helper được fixture cung cấp, **không phải file JUnit standalone**. Nếu endpoint trả 200 thay vì 201 theo hợp đồng thực, test phải assert đúng mã đã công bố, không hardcode 201 cho mọi API.
+This is an excerpt referencing fixture-provided variables/helpers, **not a standalone JUnit file**. If an endpoint returns 200 rather than 201 under its actual contract, assert the published status code rather than hardcoding 201 across all APIs.
 
-### 8.2. Query tampering: giữ signature cũ
+### 8.2. Query tampering: preserving the old signature
 
 ~~~java
-// Trong một test độc lập, nonce chưa được dùng trước đó.
+// In an independent test, nonce has not been used previously.
 String nonce = "nonce-query-tamper-1";
 String originalQuery = "mode=preview&account=A123";
 String changedQuery  = "mode=execute&account=B999";
@@ -480,115 +480,115 @@ String signature = clientSigner.signBase64(
         "POST", "/public/v1/payments", originalQuery,
         "partner-a-v2", "2026-11-28T10:00:00Z", nonce, body);
 
-// HTTP request thực dùng changedQuery, nhưng GIỮ NGUYÊN chữ ký originalQuery.
+// Actual HTTP request sends changedQuery, while KEEPING originalQuery signature.
 HttpResponse<String> response = sendSignedHttp(
         changedQuery, signature, nonce, body);
 
 assertEquals(401, response.statusCode());
 assertEquals(0, businessSpy.createCallCount());
-// Nếu policy claim nonce sau MAC: nonce store không có entry này.
+// If policy claims nonce after MAC: nonce store has no entry for this nonce.
 ~~~
 
-Test âm chỉ có giá trị khi timestamp, key, secret, body và path đều đúng, nonce mới và endpoint đúng filter. Một 401 do timestamp hết hạn hoặc key bị revoke sẽ che khuất regression bỏ query khỏi canonical.
+Negative tests are only meaningful when timestamp, key, secret, body, and path are all valid, the nonce is fresh, and the endpoint hits the filter. A 401 caused by an expired timestamp or revoked key hides regressions where the query was dropped from canonicalization.
 
-### 8.3. Từ chối 401 khác 403
+### 8.3. Distinguishing 401 and 403 rejections
 
-Hai phép thử phải tồn tại riêng:
+Two separate test cases must exist:
 
-**Authentication failure:** ký sai body/query, key không tồn tại, nonce replay hoặc timestamp ngoài cửa sổ → 401 theo API fixture, không có `Authentication` hợp lệ, không side effect.
+**Authentication failure:** invalid body/query signature, non-existent key, nonce replay, or out-of-window timestamp → 401 per API fixture, no valid `Authentication`, no side effects.
 
-**Authorization failure:** một key `partner-b-readonly` có MAC hoàn toàn hợp lệ nhưng không có `payments:write`. Server xác thực được `partner-b` nhưng từ chối thao tác POST → **403 Forbidden**, không side effect. Không cho key sở hữu secret tự động truy cập mọi tenant/resource.
+**Authorization failure:** key `partner-b-readonly` produces a completely valid MAC but lacks `payments:write`. The server authenticates `partner-b` yet denies the POST action → **403 Forbidden**, no side effects. Never allow possessing a secret key to grant automatic access across every tenant/resource.
 
-HTTP 401 nên kèm `WWW-Authenticate` theo contract. Nếu API dùng scheme riêng `HMAC`, ví dụ `WWW-Authenticate: HMAC realm="signed-api"` là quy ước dự án, không phải một header chuẩn tự có của mọi Spring Security setup. Không trả expected HMAC, secret hoặc key existence trong body lỗi.
+HTTP 401 should include `WWW-Authenticate` per contract. If the API defines a custom `HMAC` scheme, e.g., `WWW-Authenticate: HMAC realm="signed-api"`, that is a project convention, not a built-in standard header in every Spring Security setup. Never return expected HMAC, secret, or key existence in error bodies.
 
-## 9. Bảng contract tests bắt buộc
+## 9. Mandatory contract test table
 
-| Fixture / biến thể | Response/behavior mong đợi | Thành phần được kiểm tra |
+| Fixture / variant | Expected response/behavior | Component under test |
 |---|---|---|
-| Golden request, key active, nonce mới | 2xx/201 theo endpoint, đúng một handler call | Full authentication + authorization |
-| Thiếu signature hoặc key ID | 401, handler không chạy | Header bắt buộc |
-| Signature sai Base64, quá dài hoặc trùng nhiều header | 401/400 theo contract, không side effect | Parsing, uniqueness và bounds |
-| Sai secret, giữ method/path/query/body | 401, không lộ key existence | MAC verify |
-| Body đổi một byte nhưng giữ MAC cũ | 401, không side effect | Raw body digest |
-| Query đổi giá trị nhưng giữ MAC cũ | 401, không side effect | Query binding |
-| Query reorder, percent-encoding, key lặp | Theo raw/canonical query contract | Canonicalization và HTTP parameter pollution |
-| Path/method bị thay sau ký | 401 hoặc route-level rejection theo contract | Route binding |
-| Timestamp ngoài ±W | 401, không side effect | Freshness |
-| Timestamp đúng ngay biên | Không bị từ chối chỉ vì clock | Inclusive/exclusive boundary |
-| Nonce gửi lại sau request đã được chấp nhận | 401 replay | Anti-replay |
-| Key đã revoked/hết hạn | 401 dù MAC toán học đúng | Key lifecycle |
-| Key mới active và key cũ overlap | Theo hiệu lực key tại thời điểm test | Rotation |
-| Key store timeout/unavailable | 503, không side effect | Fail-closed, lỗi hạ tầng |
-| Nonce store unavailable | 503, không side effect | Fail-closed anti-replay |
-| MAC hợp lệ nhưng chỉ có `payments:read` | 403, không side effect | Authorization |
-| Body vượt hạn mức | 413, không buffer vô hạn | Bounded body capture |
-| Body là JSON sai schema nhưng MAC hợp lệ | 400/422 theo API, không vào business action | Validation sau authn |
-| Header original-target nội bộ do client tự khai | Không điều khiển verifier | Proxy trust boundary |
-| Gateway rewrite path, giữ signed public target | Baseline hợp lệ; tamper phải bị từ chối | Contract qua proxy |
+| Golden request, active key, fresh nonce | 2xx/201 per endpoint, exactly one handler call | Full authentication + authorization |
+| Missing signature or key ID | 401, handler does not run | Mandatory headers |
+| Invalid Base64 signature, oversized, or duplicate headers | 401/400 per contract, no side effects | Parsing, uniqueness, and bounds |
+| Wrong secret, preserving method/path/query/body | 401, no key existence leak | MAC verification |
+| Body modified by one byte with old MAC | 401, no side effects | Raw body digest |
+| Query value modified with old MAC | 401, no side effects | Query binding |
+| Query reorder, percent-encoding, duplicate keys | Per raw/canonical query contract | Canonicalization and HTTP parameter pollution |
+| Path/method altered after signing | 401 or route-level rejection per contract | Route binding |
+| Timestamp outside ±W | 401, no side effects | Freshness |
+| Timestamp exactly on boundary | Not rejected merely due to clock | Inclusive/exclusive boundary |
+| Nonce resent after accepted request | 401 replay | Anti-replay |
+| Revoked/expired key | 401 even when MAC is mathematically valid | Key lifecycle |
+| New key active and old key in overlap | Per key validity at test time | Rotation |
+| Key store timeout/unavailable | 503, no side effects | Fail-closed, infrastructure error |
+| Nonce store unavailable | 503, no side effects | Fail-closed anti-replay |
+| Valid MAC with `payments:read` only | 403, no side effects | Authorization |
+| Body exceeds limit | 413, no unbounded buffering | Bounded body capture |
+| Schema-invalid JSON body with valid MAC | 400/422 per API, does not reach business action | Validation after authn |
+| Client-supplied internal original-target header | Does not drive verifier | Proxy trust boundary |
+| Gateway rewrites path while preserving signed public target | Valid baseline passes; tampered fails | Contract across proxy |
 
-Mỗi row nên có ít nhất một assertion trên response và một assertion về trạng thái **business side effect**. Đối với các ca 401/503, có thể quan sát audit reason nội bộ nhưng không biến lý do chi tiết thành response oracle cho client.
+Each row should include at least one response assertion and one **business side-effect** assertion. For 401/503 cases, internal audit reasons may be inspected in tests, but detailed reasons must not become a public response oracle for clients.
 
-## 10. Replay và concurrency: từ fake đến Redis thật
+## 10. Replay and concurrency: from fake to real Redis
 
-### 10.1. Test replay tuần tự
+### 10.1. Sequential replay test
 
 ~~~text
 Given:
-    HMAC hợp lệ với nonce N, timestamp T, key K
+    Valid HMAC with nonce N, timestamp T, key K
 When:
-    request thứ nhất dùng (K, N, T) -> được chấp nhận
-    request thứ hai gửi lại chính request đó -> bị từ chối
+    first request using (K, N, T) -> accepted
+    second request resending the identical request -> rejected
 Then:
-    số side effect cuối cùng đúng bằng một
+    final side-effect count equals exactly one
 ~~~
 
-Một fake atomic `Set.add(...)` đủ để kiểm tra luồng verifier gọi nonce store **đúng thứ tự** trong cùng process.
+An atomic fake `Set.add(...)` suffices to verify that the verifier invokes the nonce store **in the correct order** within one process.
 
-### 10.2. Test hai replica
+### 10.2. Two-replica test
 
-Ở môi trường tích hợp với Redis/Testcontainers hoặc store production-equivalent:
+In an integration environment with Redis/Testcontainers or a production-equivalent store:
 
 ~~~text
 Service A ─┐
-           ├─ đồng thời claim same verified-scope + nonce
+           ├─ concurrently claim same verified-scope + nonce
 Service B ─┘
                     |
                     v
               Redis SET NX PX
                     |
                     v
-          chính xác một claim thành công
+          exactly one claim succeeds
 ~~~
 
-Test dùng barrier để phát đồng thời các request **có cùng signed fields**. Yêu cầu **tối đa một** request được xử lý nghiệp vụ, request còn lại bị chặn bởi replay; không dùng `GET` rồi `SET` tách rời. Nếu phát cả hai request mà không có request nào thành công vì lỗi khác, test cần báo lỗi fixture, không coi đó là “replay protection PASS”.
+The test uses a barrier to dispatch concurrent requests **sharing identical signed fields**. Require **at most one** request to execute business logic while the other is blocked as a replay; never use separate `GET` then `SET`. If both requests fail for an unrelated error so neither succeeds, the test must report a fixture error rather than counting "replay protection PASS".
 
-TTL phải bao phủ toàn bộ thời gian chữ ký vẫn được chấp nhận theo timestamp policy. Thử TTL expiry cùng fake clock/real Redis bằng công cụ test kiểm soát thời gian phù hợp; đừng viết unit test chờ nhiều phút bằng `Thread.sleep`. Fake không có TTL chỉ chứng minh logic một-process, **không chứng minh expiry/cluster**.
+TTL must cover the entire period during which a signature remains acceptable under timestamp policy. Test TTL expiration with a fake clock/real Redis using appropriate time-control test tools; do not write unit tests that sleep for minutes with `Thread.sleep`. A fake without TTL proves single-process logic only, **not expiry or cluster behavior**.
 
-## 11. Key rotation, revoke và lỗi hạ tầng
+## 11. Key rotation, revocation, and infrastructure failures
 
-Server fixture cần điều khiển được **key state** để kiểm tra những thời điểm khác nhau:
+The server fixture must control **key state** to test across points in time:
 
 ~~~text
 T0: K1 = active; K2 = not yet active
-T1: K1 và K2 cùng active trong overlap
+T1: K1 and K2 both active during overlap
 T2: K1 = revoked; K2 = active
 T3: key store unavailable
 ~~~
 
-Test:
+Tests:
 
-1. Ký bằng `K1` tại T0 và nhận hợp lệ nếu endpoint cho phép.
-2. Tại T1, cả hai key ID còn hiệu lực theo chính sách đều có thể xác thực (mỗi request có nonce riêng).
-3. Tại T2, chữ ký MAC với secret `K1` vẫn **đúng về mặt toán học**, nhưng phải bị từ chối theo policy revoke trên mọi replica.
-4. Khi store không truy cập được, trả 503/fail-closed. Không lấy bản stale ngoài policy hoặc coi timeout là key không tồn tại.
+1. Sign with `K1` at T0 and verify acceptance when endpoint allows.
+2. At T1, both valid key IDs per policy can authenticate (each request using a distinct nonce).
+3. At T2, a MAC with secret `K1` is still **mathematically valid**, yet must be rejected per revocation policy across all replicas.
+4. When the store is unreachable, return 503/fail closed. Never fall back to out-of-policy stale entries or treat timeouts as non-existent keys.
 
-Nếu test dùng **cache key**, thay dữ liệu trong fake repository chưa chắc làm cache refresh: đó chính là điều cần kiểm thử. Kết hợp thử revoke qua cache warm/cold, invalidation message bị mất và giới hạn độ trễ revoke. TTL cache không tự bảo đảm revoke tức thì.
+If the system uses **key caching**, updating data in the fake repository may not refresh the cache: that is precisely what must be tested. Test revocation across warm/cold caches, dropped invalidation messages, and revocation propagation latency bounds. A cache TTL alone does not guarantee immediate revocation.
 
-Khi test unknown key, revoked key và bad MAC, response nên tương đồng theo chính sách để giảm khả năng enumeration; debug/audit nội bộ không được in secret, expected MAC hay canonical string chứa dữ liệu nhạy cảm.
+When testing unknown keys, revoked keys, and bad MACs, public responses should be uniform per policy to limit enumeration; internal debug/audit logs must never print secrets, expected MACs, or canonical strings containing sensitive data.
 
 ## 12. Gateway/proxy server fixture
 
-Một service có thể chạy đúng khi gọi trực tiếp, nhưng fail sau khi ingress rewrite:
+A service may pass direct calls yet fail behind an ingress rewrite:
 
 ~~~text
 Client signed target: POST /public/v1/payments?mode=preview&account=A123
@@ -596,70 +596,70 @@ Gateway internal:     POST /payments?mode=preview&account=A123
 Server handler:       POST /payments
 ~~~
 
-Nếu hợp đồng ký **public target**, fixture gateway cần:
+If the contract signs the **public target**, the gateway fixture must:
 
-- Mô phỏng đúng hoặc sử dụng cấu hình thật của route rewrite, forwarded headers và TLS termination.
-- Xóa/ghi đè **header nội bộ do client gửi** và bảo vệ hop gateway→service (network policy, mTLS/workload identity hoặc cơ chế tương đương).
-- Chuyển thông tin public signed target theo một nguồn có xác thực; server kiểm tra mapping public route ↔ actual handler.
-- Kiểm tra body không bị WAF/proxy parse rồi serialize lại nếu hợp đồng ký raw body bytes.
+- Faithfully simulate or use real route rewrites, forwarded headers, and TLS termination configs.
+- Strip/overwrite **client-supplied internal headers** and secure the gateway-to-service hop (network policy, mTLS/workload identity, or equivalent).
+- Convey the signed public target metadata from an authenticated source; the server verifies the mapping between public route and actual handler.
+- Verify the body is not parsed and re-serialized by a WAF/proxy if the contract signs raw body bytes.
 
-Các test quan trọng:
+Key tests:
 
-| Test | Điều quan sát |
+| Test | What to observe |
 |---|---|
-| Public path được rewrite đúng | Golden signature vẫn được chấp nhận |
-| Gateway tự thay đổi query đã ký | Chữ ký cũ bị từ chối, không side effect |
-| Client gửi `X-Internal-Public-Target` giả | Metadata giả không thể qua verifier |
-| Percent-encoding, duplicate query | Server và handler cùng một quy tắc canonicalization |
-| Gọi tắt backend từ mạng thiếu tin cậy | Bị chặn bởi mạng/mTLS hoặc bị từ chối an toàn |
-| Nhiều service replica sau load balancer | Nonce claim và key revoke nhất quán |
+| Public path rewritten properly | Golden signature remains accepted |
+| Gateway alters signed query | Old signature rejected, no side effects |
+| Client sends forged `X-Internal-Public-Target` | Forged metadata cannot fool verifier |
+| Percent-encoding, duplicate query | Server and handler share the same canonicalization rules |
+| Direct backend call from untrusted network | Blocked by network/mTLS or safely rejected |
+| Multiple service replicas behind load balancer | Consistent nonce claims and key revocation |
 
-**Không dùng header original URI bất kỳ để “sửa” 401**. Nếu gateway cần biến đổi trường được ký, thiết kế hợp đồng canonical/ủy quyền phải xử lý biến đổi đó rõ ràng. Fixture phải phát hiện chữ ký cho thao tác A không được sử dụng trên thao tác B.
+**Never use an arbitrary original-URI header to "fix" 401s.** If the gateway must transform a signed field, the canonical/delegation contract must handle that transformation explicitly. Fixtures must detect when a signature for operation A is reused on operation B.
 
-## 13. Debug fixture mà không tạo false positive
+## 13. Debugging fixtures without creating false positives
 
-Một kết quả test 401 **chưa đủ** để kết luận verifier đã phát hiện đúng mutation:
+A 401 result alone **is insufficient** to conclude the verifier detected the intended mutation:
 
-- **Timestamp hardcoded từ lâu:** verifier đang dùng clock thật, test luôn trả 401 trước MAC.
-- **Nonce cũ:** test âm bị replay rejection, không kiểm tra changed query/body.
-- **Sai secret:** mọi case âm đều 401, kể cả khi verifier bỏ path khỏi canonical.
-- **Security filter không chạy:** test có thể thấy 2xx từ controller hoặc 403 từ một filter khác.
-- **Test signer dùng chung buggy canonicalizer:** cả hai bên cùng bỏ signed query; golden vector độc lập mới phát hiện.
-- **Proxy normalize raw query:** test client gửi byte khác fixture dự kiến; phải quan sát actual request target.
-- **Thử quyền bằng mock principal:** bỏ qua HMAC nhưng vẫn gọi đó là “contract authentication test”.
-- **Fake store được inject sai:** test dùng key/nonce production hoặc bean khác, fixture reset không có tác dụng.
-- **Một request có nhiều side effect:** chỉ assert HTTP status mà bỏ qua DB/event count.
+- **Old hardcoded timestamp:** verifier uses the real clock, so tests always return 401 before MAC checking.
+- **Reused nonce:** negative test fails from replay rejection instead of checking changed query/body.
+- **Wrong secret:** every negative test returns 401, even if the verifier dropped the path from canonicalization.
+- **Security filter not running:** tests see 2xx from the controller or 403 from another filter.
+- **Test signer shares a buggy canonicalizer:** both sides omit the signed query; only an independent golden vector catches it.
+- **Proxy normalizes raw query:** test client sends different bytes than expected by fixture; inspect the actual request target received.
+- **Testing permissions with a mock principal:** bypasses HMAC yet gets called a "contract authentication test".
+- **Fake store wired incorrectly:** test hits production keys/nonces or a different bean, making fixture resets ineffective.
+- **Single request with multiple side effects:** asserting HTTP status only while ignoring DB/event counts.
 
-Checklist chẩn đoán:
+Diagnostic checklist:
 
-1. In ra **test vector ID, route ID, loại outcome và trace ID an toàn**; không log secret/full signature/body nhạy cảm.
-2. Xác minh bean `Clock`, key repository, nonce store mà verifier thực sự sử dụng.
-3. Kiểm tra expected canonical bytes với fixed vector (độ dài/hash trong môi trường test).
-4. Khẳng định request đi qua HMAC security chain và authn kết thúc **trước** handler.
-5. Đảm bảo mutation âm thay **một signed field**, giữ các tiền đề còn lại hợp lệ.
-6. Khi test qua proxy, so sánh public signed target và actual internal route được ánh xạ bởi hop đáng tin cậy.
-7. Kiểm tra state sau request: nonce claimed hay chưa, side effect count, audit reason.
+1. Print **test vector ID, route ID, outcome category, and safe trace ID**; never log secrets/full signatures/sensitive bodies.
+2. Verify which `Clock`, key repository, and nonce store beans the verifier actually uses.
+3. Inspect expected canonical bytes against fixed vectors (lengths/hashes in test environments).
+4. Confirm the request traversed the HMAC security chain and authn completed **before** the handler.
+5. Ensure negative mutations alter **one signed field** while keeping all remaining preconditions valid.
+6. When testing through a proxy, compare the signed public target against the actual internal route mapped by a trusted hop.
+7. Inspect post-request state: whether the nonce was claimed, side-effect count, and audit reason.
 
-## 14. Tiêu chí hoàn thành server fixture
+## 14. Server fixture completion criteria
 
-- [ ] Có hợp đồng canonical version rõ ràng: method, public URI/query, signed headers, body bytes, encoding, timestamp/nonce.
-- [ ] Có golden vector cố định được tính độc lập, gồm body SHA-256, canonical byte length và expected HMAC.
-- [ ] Fixture điều khiển server clock; cả server verifier và test client dùng thời gian phù hợp.
-- [ ] Key store seed được key active, read-only, revoked, overlap và unknown; không dùng secret thật.
-- [ ] Nonce fake có atomic semantics một process; test Redis/cluster riêng xác minh TTL và concurrent replay.
-- [ ] Có test HTTP đi qua **filter và verifier thật**, không dựa vào `@WithMockUser` để giả HMAC.
-- [ ] Có test dương và mutation âm cho method/path/query/header/body; không ký lại field đã mutate.
-- [ ] Header sai/thiếu/trùng và body quá lớn bị từ chối theo contract, không side effect.
-- [ ] 401 cho credential invalid, 403 cho quyền không đủ, 503 cho store unavailable; HTTP error không lộ bí mật.
-- [ ] Có test key rotation/revoke qua nhiều replica và cache stale nếu hệ thống có cache.
-- [ ] Có test proxy rewrite, metadata giả mạo, duplicate query, raw body và route mapping.
-- [ ] Mỗi request bị từ chối có assertion không tạo DB record/event/downstream side effect.
-- [ ] Fixture reset độc lập; parallel test không can thiệp nonce/key/clock của nhau.
-- [ ] Test report có phân loại rõ **unit/slice/HTTP/proxy/distributed** và giới hạn của từng mức.
-- [ ] Log, metric và trace của test không lưu secret, signature đầy đủ hay dữ liệu nhạy cảm.
+- [ ] Clear versioned canonical contract: method, public URI/query, signed headers, body bytes, encoding, timestamp/nonce.
+- [ ] Fixed, independently computed golden vectors including body SHA-256, canonical byte length, and expected HMAC.
+- [ ] Fixture controls the server clock; both server verifier and test client use aligned time.
+- [ ] Key store seeds active, read-only, revoked, overlap, and unknown keys; no real secrets used.
+- [ ] Fake nonce store provides single-process atomic semantics; separate Redis/cluster tests verify TTL and concurrent replay.
+- [ ] HTTP tests pass through the **real filter and verifier**, without relying on `@WithMockUser` to fake HMAC.
+- [ ] Positive and negative mutation tests cover method/path/query/header/body; mutated fields are never re-signed.
+- [ ] Missing/malformed/duplicate headers and oversized bodies are rejected per contract with no side effects.
+- [ ] 401 for invalid credentials, 403 for insufficient permissions, 503 for store unavailability; HTTP errors leak no secrets.
+- [ ] Key rotation/revocation tested across multiple replicas and stale caches if caching exists.
+- [ ] Proxy rewrites, forged metadata, duplicate queries, raw bodies, and route mappings are tested.
+- [ ] Every rejected request asserts zero DB records, events, or downstream side effects created.
+- [ ] Fixtures reset independently; parallel tests do not interfere with each other's nonces/keys/clocks.
+- [ ] Test reports clearly classify **unit/slice/HTTP/proxy/distributed** layers and each layer's limitations.
+- [ ] Test logs, metrics, and traces store no secrets, full signatures, or sensitive data.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Server fixture** là nền tảng để biến hợp đồng HMAC thành các phép thử tái lập được. Thay vì chỉ mock kết quả xác thực, hãy giữ **canonicalizer, verifier và Spring Security chain thật**, rồi kiểm soát clock, key/secret giả, nonce state và tác động nghiệp vụ. Golden vector buộc client và server đồng ý trên **chính xác byte được ký**, còn test HTTP buộc sự đồng ý đó tồn tại qua header parser, filter, gateway và authorization.
+A **server fixture** is the foundation for turning an HMAC contract into reproducible tests. Rather than merely mocking authentication outcomes, keep the **real canonicalizer, verifier, and Spring Security chain**, while controlling the clock, synthetic keys/secrets, nonce state, and business side effects. Golden vectors force client and server to agree on the **exact signed bytes**, while HTTP tests ensure that agreement holds across header parsers, filters, gateways, and authorization.
 
-Một server fixture đạt yêu cầu không chỉ nhận request hợp lệ mà còn **từ chối đúng nguyên nhân** ở các trường hợp signed data bị thay, nonce replay, key bị revoke, thiếu quyền hay store không khả dụng. Quan trọng hơn, **không có request chưa xác thực hoặc chưa được phân quyền nào tạo ra side effect**. Đó là hợp đồng cần bảo vệ khi nâng cấp Java/Spring Security, sửa gateway, rotate key hoặc thay đổi cơ chế chống replay.
+An effective server fixture not only accepts valid requests, it **rejects for the right reason** when signed data is altered, nonces are replayed, keys are revoked, permissions are lacking, or stores are unavailable. Crucially, **no unauthenticated or unauthorized request ever produces side effects**. That is the contract to defend when upgrading Java/Spring Security, changing gateways, rotating keys, or modifying anti-replay mechanisms.

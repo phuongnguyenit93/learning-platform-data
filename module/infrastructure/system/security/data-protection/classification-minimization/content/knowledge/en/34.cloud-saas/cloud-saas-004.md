@@ -1,161 +1,161 @@
 # Cloud DLP
 
-## 1. Cloud DLP là gì?
+## 1. What is Cloud DLP?
 
-**Cloud Data Loss Prevention (Cloud DLP)** là tập hợp **chính sách, cơ chế phát hiện và hành động bảo vệ** nhằm giảm nguy cơ dữ liệu nhạy cảm bị **lưu ở sai nơi, chia sẻ quá rộng, tải xuống, xuất ra bên nhận không được phép hoặc sử dụng ngoài mục đích** trong môi trường cloud/SaaS. Cloud DLP có thể phân tích **nội dung (content), nhãn phân loại, metadata, quyền chia sẻ, danh tính người thực hiện, thiết bị, nguồn–đích và ngữ cảnh hành động** để quyết định **cho phép, cảnh báo, yêu cầu xác nhận, hạn chế, cách ly, xóa quyền chia sẻ hoặc chặn** khi nền tảng có khả năng thực thi tương ứng.
+**Cloud Data Loss Prevention (Cloud DLP)** is a set of **policies, detection mechanisms, and protective actions** aimed at reducing the risk of sensitive data being **stored in the wrong place, overshared, downloaded, exported to unauthorized recipients, or used outside its approved purpose** in cloud/SaaS environments. Cloud DLP can analyze **content, classification labels, metadata, sharing permissions, actor identity, device, source–destination, and action context** to decide to **allow, alert, require confirmation, restrict, quarantine, remove sharing permissions, or block** when the platform possesses corresponding enforcement capabilities.
 
-Ví dụ: một nhân viên vô tình chia sẻ spreadsheet chứa **số điện thoại, địa chỉ, dữ liệu khách hàng** từ workspace doanh nghiệp cho một email cá nhân bên ngoài. Cloud DLP có thể phát hiện file thuộc nhãn **CONFIDENTIAL/personal_contact**, xác minh recipient/domain và policy, rồi **chặn external share hoặc thu hồi quyền chia sẻ**, đồng thời ghi bằng chứng tối thiểu. Điều này chỉ có ý nghĩa khi kiểm soát được **đúng tenant, tệp, version, link, quyền sở hữu, đường API và thời điểm chia sẻ**. Một thông báo “DLP scan passed” không chứng minh mọi bản sao hoặc lối truyền dữ liệu khác đều đã được kiểm soát.
+For example: an employee accidentally shares a spreadsheet containing **phone numbers, addresses, and customer data** from an enterprise workspace to an external personal email. Cloud DLP can detect the file carries the label **CONFIDENTIAL/personal_contact**, verify the recipient/domain and policy, and **block the external share or revoke sharing permissions**, while recording minimal evidence. This is meaningful only when controlling the **right tenant, file, version, link, ownership, API path, and sharing timestamp**. A "DLP scan passed" notice does not prove all other copies or data transmission paths are controlled.
 
-Bài **“Cloud DLP”** thuộc chương **Cloud và SaaS** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ; người học áp dụng **masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời**. Do đó Cloud DLP phải được hiểu như **một điểm thực thi của data governance**, không là sản phẩm quét pattern đơn lẻ.
+This **"Cloud DLP"** lesson belongs to the **Cloud and SaaS** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module teaches designing data classification and minimization policies from inventorying and sensitivity labeling to defining processing purposes and sharing boundaries; learners apply **masking, collection limits, retention, data deletion, and protecting logs, copies, and test data throughout the entire lifecycle**. Cloud DLP must therefore be understood as **an enforcement point of data governance**, not a standalone pattern-scanning product.
 
-**Nguyên tắc trung tâm:** **Cloud DLP hỗ trợ phát hiện và ngăn luồng dữ liệu không phù hợp; nó không tự thay thế phân loại tại nguồn, IAM/authorization, purpose limitation, encryption, retention, erasure hay kiểm soát dữ liệu trong ứng dụng.** Để bảo vệ có trách nhiệm, phải biết **dữ liệu gì, thuộc ai, cho mục đích nào, đang ở bản sao nào, gửi tới đâu và bên nào thực sự có quyền thực thi**.
+> **Central principle:** **Cloud DLP assists in detecting and preventing inappropriate data flows; it does not replace source classification, IAM/authorization, purpose limitation, encryption, retention, erasure, or in-application data controls.** Responsible protection requires knowing **what the data is, who it belongs to, for what purpose, in which copies, where it goes, and who actually holds enforcement authority**.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **Cloud DLP, CASB, SSE, SSPM, CSPM, cloud-native data discovery, IAM, classification và encryption**.
-2. Lập **cloud data inventory và lineage** cho SaaS documents, mail, object storage, database export, logs, AI/RAG, backup và bản sao dẫn xuất.
-3. Xác định **nhãn/category có nguồn thẩm quyền**, content fingerprints, contextual signals và độ tin cậy của kết quả phát hiện.
-4. Thiết kế chính sách **actor–action–resource–tenant–purpose–recipient–classification** thay vì chặn bằng regex đơn giản.
-5. So sánh **API-based scanning, inline inspection, event-driven controls, storage-native scanning** và các giới hạn đường truyền.
-6. Kiểm soát **external sharing, public links, guest access, download, sync, SaaS exports, cloud buckets, service accounts và shadow SaaS** theo khả năng thật của nền tảng.
-7. Chọn hành động **allow, monitor, coach, require approval, remove sharing permission, quarantine, block, redact/tokenize** đúng ngữ cảnh.
-8. Xử lý **false positives/negatives, dữ liệu mã hóa/nén/không đọc được, scan latency và race condition**.
-9. Phân biệt **DLP detection, remediation acknowledged, actual access revoked và verified disposition**.
-10. Thiết kế **policy-as-code, pseudocode enforcement, kiểm thử, metrics, incident response và review workflows**.
-11. Áp **retention, legal hold, deletion, backup và AI provider boundary** cho dữ liệu đã được Cloud DLP phát hiện.
-12. Đánh giá **hiệu quả kiểm soát lẫn tác động tới hoạt động hợp lệ**, thay vì chỉ đếm số policy alerts.
+1. Distinguish **Cloud DLP, CASB, SSE, SSPM, CSPM, cloud-native data discovery, IAM, classification, and encryption**.
+2. Build **cloud data inventories and lineage** across SaaS documents, mail, object storage, database exports, logs, AI/RAG, backups, and derived copies.
+3. Determine **authoritative labels/categories**, content fingerprints, contextual signals, and detection confidence.
+4. Design **actor–action–resource–tenant–purpose–recipient–classification** policies instead of blocking on simple regexes.
+5. Compare **API-based scanning, inline inspection, event-driven controls, storage-native scanning**, and transport limitations.
+6. Control **external sharing, public links, guest access, downloads, sync, SaaS exports, cloud buckets, service accounts, and shadow SaaS** per actual platform capabilities.
+7. Select context-appropriate actions: **allow, monitor, coach, require approval, remove sharing permission, quarantine, block, redact/tokenize**.
+8. Handle **false positives/negatives, encrypted/compressed/unreadable data, scan latency, and race conditions**.
+9. Distinguish **DLP detection, remediation acknowledged, actual access revoked, and verified disposition**.
+10. Design **policy-as-code, enforcement pseudocode, tests, metrics, incident response, and review workflows**.
+11. Apply **retention, legal holds, deletion, backups, and AI provider boundaries** to data discovered by Cloud DLP.
+12. Evaluate **control effectiveness alongside impact on legitimate operations**, rather than merely counting policy alerts.
 
-## 2. Cloud DLP nằm ở đâu trong hệ sinh thái bảo mật cloud?
+## 2. Where does Cloud DLP sit in the cloud security ecosystem?
 
-Các thuật ngữ gần nhau có thể trùng tính năng trong một sản phẩm nhưng không đồng nghĩa về kiến trúc hay phạm vi.
+Related terms may overlap in product features yet remain distinct in architecture and scope.
 
-| Khái niệm | Trọng tâm | Không tự giải quyết |
+| Concept | Focus | Does not solve by itself |
 | --- | --- | --- |
-| **Data classification** | Dữ liệu thuộc loại nào, nhãn và mức bảo vệ | Có chặn được external share hay không |
-| **Data minimization** | Thu thập, lưu và chia sẻ ít nhất cần thiết | Mọi luồng copy ngoài chính sách |
-| **Cloud DLP** | Phát hiện và kiểm soát hoạt động với dữ liệu nhạy cảm | IAM/retention/erasure toàn diện |
-| **CASB** | Quan sát và kiểm soát truy cập/dữ liệu trong SaaS/cloud | Mọi workload nội bộ không qua điểm kiểm soát |
-| **SSE** | Tập hợp khả năng bảo vệ truy cập và dữ liệu qua security edge | Mọi API/backend-to-backend đường vòng |
-| **SWG** | Quản lý truy cập web | Nội dung lưu lâu trong mọi SaaS tenant |
-| **SSPM** | Đánh giá posture/config của SaaS | Quét nội dung và chặn mọi giao dịch |
-| **CSPM** | Đánh giá cấu hình cloud resources | DLP nội dung từng document |
-| **DSPM** | Phát hiện, phân loại và đánh giá data security posture | Tự chặn tất cả luồng exfiltration |
-| **IAM/ABAC/RBAC** | Ai được thao tác lên resource | Nội dung được gửi có phù hợp purpose không |
-| **KMS/encryption** | Bảo vệ confidentiality của bytes theo key/grants | Reader hợp lệ không copy/overshare |
-| **Audit/SIEM** | Bằng chứng, phát hiện và điều tra | Tự ngăn luồng sai tại thời điểm thực |
-| **Retention/disposition** | Khi nào hạn dùng, lưu/xóa theo policy | Ngăn mọi oversharing đang diễn ra |
+| **Data classification** | Data type, labels, and protection tiers | Whether external shares are actually blocked |
+| **Data minimization** | Collecting, storing, and sharing the bare minimum | All out-of-policy copy flows |
+| **Cloud DLP** | Detecting and controlling actions on sensitive data | Comprehensive IAM/retention/erasure |
+| **CASB** | Observing and controlling access/data in SaaS/cloud | Internal workloads bypassing the control point |
+| **SSE** | Access and data protection capabilities delivered via a security edge | Backend-to-backend API bypass paths |
+| **SWG** | Web access management | Long-term content stored across all SaaS tenants |
+| **SSPM** | Assessing SaaS posture/configuration | Content scanning and blocking every transaction |
+| **CSPM** | Assessing cloud resource configurations | Document-level content DLP |
+| **DSPM** | Discovering, classifying, and assessing data security posture | Automatically blocking all exfiltration paths |
+| **IAM/ABAC/RBAC** | Who may act on a resource | Whether sent content fits the purpose |
+| **KMS/encryption** | Protecting byte confidentiality via keys/grants | Preventing authorized readers from copying/oversharing |
+| **Audit/SIEM** | Evidence, detection, and investigation | Preventing faulty flows at runtime |
+| **Retention/disposition** | When use ends; storage/deletion per policy | Stopping ongoing oversharing |
 
-### 2.1. Phân biệt posture với enforcement
+### 2.1. Distinguishing posture from enforcement
 
-Một hệ thống phát hiện bucket public hoặc một file RESTRICTED trong folder external-shared có thể ở mức **detect/alert**. Nó chưa ngăn được người ngoài tải file nếu **API quyền chia sẻ không được cập nhật** hoặc link đã dùng trước đó. Cần biết rõ **policy intent → signal → decision → action → actual effect → evidence**.
+A system flagging a public bucket or a RESTRICTED file inside an externally shared folder may be operating only at **detect/alert**. It has not stopped outsiders from downloading the file if **sharing permission APIs are not updated** or links were already used. Clarify **policy intent → signal → decision → action → actual effect → evidence**.
 
-### 2.2. Không có một tính năng Cloud DLP chung cho mọi provider
+### 2.2. There is no single uniform Cloud DLP feature across all providers
 
-Một dịch vụ có thể quét file at rest, một dịch vụ có thể kiểm soát upload/download qua proxy, dịch vụ khác chỉ phát hiện metadata/labels hoặc cho phép revoke link qua API. **Không suy diễn năng lực chặn/quét/khôi phục từ tên sản phẩm hoặc danh mục quảng cáo**; phải kiểm **tenant, plan, API permissions, file types, event delay, limits và provider version**.
+One service scans files at rest, another inspects uploads/downloads via proxy, and another detects only metadata/labels or revokes links via API. **Never infer blocking/scanning/recovery capabilities from product names or marketing categories**; verify **tenant, plan, API permissions, file types, event lag, limits, and provider version**.
 
-### 2.3. DLP không phải “chặn mọi dữ liệu nhạy cảm”
+### 2.3. DLP does not mean "block all sensitive data"
 
-Một nhóm Support có thể cần gửi **thông tin giao hàng tối thiểu** cho đơn vị vận chuyển được duyệt. Chính sách tốt **cho phép đúng trường, đúng người nhận, đúng mục đích và thời hạn**; chặn tất cả mọi chuyển dữ liệu sẽ làm giảm khả năng hoạt động mà chưa chắc giảm rủi ro ở shadow channels.
+A Support team may need to send **minimal delivery details** to an approved carrier. Good policies **allow the exact fields, exact recipient, exact purpose, and duration**; blocking all transfers hurts operations without necessarily reducing risk in shadow channels.
 
-## 3. Bề mặt dữ liệu Cloud DLP phải kiểm kê
+## 3. Data surfaces Cloud DLP must inventory
 
-Một tổ chức thường có nhiều đường tạo, lưu hoặc gửi bản sao dữ liệu.
+Organizations typically have many paths that create, store, or transmit data copies.
 
-| Bề mặt | Tài sản có thể chứa dữ liệu | Đường phát tán |
+| Surface | Assets that may hold data | Exposure paths |
 | --- | --- | --- |
-| SaaS documents | Spreadsheet, Docs, PDF, tài liệu office | External share, public link, export, sync |
-| Cloud email | Attachments, message body, drafts | Send/forward, mailbox rule, external recipients |
+| SaaS documents | Spreadsheets, Docs, PDFs, office files | External shares, public links, exports, sync |
+| Cloud email | Attachments, message bodies, drafts | Send/forward, mailbox rules, external recipients |
 | Cloud collaboration | Chat messages, shared channels, file previews | Guest access, link forwarding, screenshots |
-| CRM/Support SaaS | Contacts, tickets, attachments, case notes | Bulk exports, API, third-party integration |
-| Object storage | Bucket/object/version, OCR, thumbnails | Public ACL, presigned URL, replication |
-| Data warehouse | Tables, views, query results, CSV | Query/export, external table, scheduled jobs |
-| Cloud DB | Dumps, snapshots, migration files | Download, read replica, external backup |
-| Compute/container | Volume, ephemeral file, logs, secrets | Job output, image registry, debug artifacts |
-| CI/CD | Build logs, test fixtures, uploaded artifacts | Public artifact, developer workspace |
-| Analytics/BI | Dashboard, embedded reports, snapshots | Share/report export, scheduled email |
-| AI/RAG | Prompts, embeddings, chunks, tool output | Model provider, export, traces, memory |
-| Backup/DR | Snapshots, archives, immutable copies | Restore to lower-control environment |
-| Mobile/endpoint sync | Local copies of SaaS files | Download, offline data, personal device |
-| Third-party SaaS | Integrated app or automation | Token/API data pull, bulk sync |
-| Cloud logs/telemetry | Request, headers, payload, trace | SIEM/APM export, alert, ticket |
+| CRM/Support SaaS | Contacts, tickets, attachments, case notes | Bulk exports, APIs, third-party integrations |
+| Object storage | Buckets/objects/versions, OCR, thumbnails | Public ACLs, presigned URLs, replication |
+| Data warehouse | Tables, views, query results, CSVs | Queries/exports, external tables, scheduled jobs |
+| Cloud DB | Dumps, snapshots, migration files | Downloads, read replicas, external backups |
+| Compute/container | Volumes, ephemeral files, logs, secrets | Job outputs, image registries, debug artifacts |
+| CI/CD | Build logs, test fixtures, uploaded artifacts | Public artifacts, developer workspaces |
+| Analytics/BI | Dashboards, embedded reports, snapshots | Share/report exports, scheduled emails |
+| AI/RAG | Prompts, embeddings, chunks, tool outputs | Model providers, exports, traces, memory |
+| Backup/DR | Snapshots, archives, immutable copies | Restores to lower-control environments |
+| Mobile/endpoint sync | Local copies of SaaS files | Downloads, offline data, personal devices |
+| Third-party SaaS | Integrated apps or automation | Token/API data pulls, bulk syncs |
+| Cloud logs/telemetry | Requests, headers, payloads, traces | SIEM/APM exports, alerts, tickets |
 
-### 3.1. Đường file không thể thay cho identity và ownership
+### 3.1. File paths cannot substitute for identity and ownership
 
-Một thư mục có tên “finance” chưa chứng minh tất cả object thuộc loại financial_record; một file tên “public” vẫn có thể chứa giấy tờ tùy thân. DLP cần nối **data asset → verified category/label → actual document/version → owner/tenant → permissions/recipients → copies**.
+A folder named "finance" does not prove every object is a `financial_record`; a file named "public" can still contain ID documents. DLP must connect **data asset → verified category/label → actual document/version → owner/tenant → permissions/recipients → copies**.
 
-### 3.2. Bản sao dẫn xuất cũng có thể nhạy cảm
+### 3.2. Derived copies can also be sensitive
 
-Một PDF đã được OCR, một thumbnail, một bản tóm tắt AI hoặc vector chunk có thể vẫn chứa **nội dung nhận dạng**. Nếu DLP chỉ quét object gốc mà không quét/reconcile derivatives, dữ liệu vẫn có thể xuất ra qua các đường khác.
+An OCR'd PDF, thumbnail, AI summary, or vector chunk can still carry **identifying content**. If DLP scans only original objects without scanning/reconciling derivatives, data can still exit through other channels.
 
-### 3.3. SaaS integrations là đường dữ liệu
+### 3.3. SaaS integrations are data channels
 
-Một add-on quản lý lịch có thể đọc attachments hoặc CRM contacts qua OAuth/API. **Ứng dụng đã được đăng ký trong SaaS không mặc nhiên có purpose được duyệt cho toàn bộ field**. Cần inventory **app client, scopes, data categories, tenant, recipient và consent/approval**.
+A calendar add-on may read attachments or CRM contacts via OAuth/API. **An app registered in SaaS does not automatically hold an approved purpose for all fields.** Inventory **app clients, scopes, data categories, tenants, recipients, and consent/approvals**.
 
-## 4. Thiết kế theo bốn câu hỏi: dữ liệu, người, hành động, đích
+## 4. Designing around four questions: data, actor, action, destination
 
-Một chính sách Cloud DLP hữu ích phải đủ ngữ cảnh để quyết định. Tránh quy tắc “nếu phát hiện số 16 chữ số thì chặn tất cả” vì false positives và cả lỗ hổng khi dữ liệu nhạy cảm không có pattern rõ.
+A useful Cloud DLP policy requires sufficient context to decide. Avoid rules like "if a 16-digit number is found, block everything," which cause false positives and miss sensitive data lacking rigid patterns.
 
-| Câu hỏi | Thuộc tính cần | Ví dụ |
+| Question | Required attributes | Example |
 | --- | --- | --- |
-| **Dữ liệu gì?** | Category, effective classification, format, version, confidence | CONFIDENTIAL/personal_contact |
-| **Ai thao tác?** | Actor identity, role, tenant, device/app, session risk | Nhân viên Support được phân công |
-| **Đang làm gì?** | Share, public link, send, download, export, copy, upload, restore | External share |
-| **Gửi cho ai/đâu?** | Recipient type, domain, SaaS tenant, region, integration | Đối tác vận chuyển được duyệt |
-| **Vì sao?** | Approved purpose/task, case, lawful/contractual scope | Giao đơn hiện hành |
-| **Bao nhiêu?** | Field selection, record count, bytes, rate, bulk threshold | Chỉ đơn cụ thể, không toàn CRM |
-| **Khi nào?** | Data lifecycle state, retention, link expiry, entitlement freshness | Đơn đang giao; quyền còn hiệu lực |
-| **Bảo vệ thế nào?** | IAM, encrypted route, label, watermark/tokenization nếu phù hợp | Restricted sharing scope |
-| **Chứng minh gì?** | Decision/evidence/version/observed outcome | Quyền external đã thu hồi |
+| **What data?** | Category, effective classification, format, version, confidence | `CONFIDENTIAL/personal_contact` |
+| **Who acts?** | Actor identity, role, tenant, device/app, session risk | Assigned Support employee |
+| **Doing what?** | Share, public link, send, download, export, copy, upload, restore | External share |
+| **To whom/where?** | Recipient type, domain, SaaS tenant, region, integration | Approved shipping partner |
+| **Why?** | Approved purpose/task, case, lawful/contractual scope | Fulfilling active order |
+| **How much?** | Field selection, record count, bytes, rate, bulk threshold | Single order only, not whole CRM |
+| **When?** | Data lifecycle state, retention, link expiry, entitlement freshness | Order in transit; permission valid |
+| **How protected?** | IAM, encrypted route, label, watermark/tokenization if fitting | Restricted sharing scope |
+| **What proof?** | Decision/evidence/version/observed outcome | External access revoked |
 
-### 4.1. Chống IDOR và cross-tenant trước DLP
+### 4.1. Prevent IDOR and cross-tenant access before DLP
 
-Nếu ứng dụng cho nhân viên truy cập bản ghi tenant khác, DLP có thể không phát hiện vì cả hai đều nhãn CONFIDENTIAL và cùng domain. **Record-level authorization là lớp bắt buộc**, không để DLP trở thành người kiểm quyền duy nhất.
+If an app lets an employee access another tenant's records, DLP might miss it because both carry CONFIDENTIAL and share the same domain. **Record-level authorization is a mandatory layer**; never treat DLP as the sole permission check.
 
-### 4.2. Recipient “đúng domain” chưa chắc đúng
+### 4.2. "Right domain" recipient is not necessarily the right recipient
 
-Một domain nhà cung cấp được phép có thể có nhiều **tenant, workspace, account hoặc người sử dụng**. Quyết định phải xác minh **đúng bên nhận và mục đích**, tránh allowlist toàn bộ *@vendor.example* rồi cho gửi mọi file RESTRICTED.
+An approved vendor domain may host multiple **tenants, workspaces, accounts, or users**. Decisions must verify the **exact recipient and purpose**, avoiding allowlisting all of `*@vendor.example` and letting any RESTRICTED file flow there.
 
-### 4.3. Dữ liệu cần chia sẻ không phải mọi dữ liệu đang có
+### 4.3. Data to share is not all available data
 
-Nếu đối tác giao hàng chỉ cần **tên nhận và địa chỉ giao theo một shipment**, không cho export **toàn CustomerDTO kèm financial history và identity document**. Cloud DLP nên bổ trợ **field-level minimization ở nguồn** chứ không chỉ đánh giá file sau khi đã tạo CSV dư thừa.
+If a delivery partner needs only **recipient name and delivery address for one shipment**, never allow exporting the **entire `CustomerDTO` with financial history and identity documents**. Cloud DLP should complement **source-side field-level minimization**, not merely inspect files after bloated CSVs are built.
 
-## 5. Threat model của Cloud DLP
+## 5. Threat model of Cloud DLP
 
-Cloud DLP phải bảo vệ trước **sai sót vô ý, hành vi lạm dụng quyền và đường truyền không được quản lý**, nhưng không tự giải quyết mọi kịch bản.
+Cloud DLP must defend against **accidental mistakes, privilege abuse, and unmanaged transfer paths**, yet cannot solve every scenario alone.
 
-| Rủi ro | Ví dụ | Lỗ hổng khi chỉ dùng DLP |
+| Risk | Example | Gap when using DLP alone |
 | --- | --- | --- |
-| Accidental share | Nhầm external collaborator | Post-scan có độ trễ, file có thể đã bị tải |
-| Public link | Link “anyone with link” tới bảng khách | Scan content không kiểm link posture |
-| Bulk exfiltration | Export 100.000 contacts | DLP nhận một file lớn nhưng không có context action |
-| Shadow SaaS | Upload PDF lên personal file share | API scanner chỉ thấy corporate tenant |
-| Compromised OAuth app | Integration đọc hàng loạt files | Scopes + API path nằm ngoài inline user proxy |
-| Insider abuse | User được quyền tải để làm việc rồi copy | DLP không thể kiểm mọi bản ngoài quyền |
-| Encrypted/archive bypass | File chứa PII trong archive không phân tích được | Không có content signal; cần UNKNOWN policy |
-| Link/screenshot copy | Chụp nội dung hoặc sao chép thủ công | Không có quyền kiểm thiết bị ngoài phạm vi |
-| Cross-region copy | Object RESTRICTED sang region không duyệt | Content nhạy cảm và residency cần policy khác |
-| External mail forward | Rule tự gửi email | Cần tích hợp vào email provider/route |
-| AI prompt exfiltration | Agent gửi raw ticket cho hosted model | DLP tại document store không kiểm model call |
-| Logs/telemetry | Full request body trong trace | DLP không thay safe logger |
-| Backup restore | File đã xóa sống lại ở staging | Posture/restore lifecycle riêng |
-| False positive flood | Regex sai chặn tài liệu hợp lệ | Không có review/confidence/exception |
-| False negative | Ảnh giấy tờ OCR lỗi | Không thể coi “0 matches” là không nhạy cảm |
+| Accidental share | Wrong external collaborator selected | Post-scan has latency; file may already be downloaded |
+| Public link | "Anyone with link" to customer sheet | Content scan does not inspect link posture |
+| Bulk exfiltration | Exporting 100,000 contacts | DLP sees one large file without action context |
+| Shadow SaaS | Uploading PDF to personal file share | API scanner sees only corporate tenants |
+| Compromised OAuth app | Integration reads mass files | Scopes + API paths bypass inline user proxies |
+| Insider abuse | Authorized user downloads for work then copies | DLP cannot control all out-of-scope local copies |
+| Encrypted/archive bypass | PII inside uninspectable archive | No content signal; requires UNKNOWN policy |
+| Link/screenshot copy | Taking photos or manual copying | Lacks device control outside scope |
+| Cross-region copy | RESTRICTED object sent to unapproved region | Sensitive content and residency need different policies |
+| External mail forward | Auto-forwarding rule | Requires integration with email provider/route |
+| AI prompt exfiltration | Agent sends raw tickets to hosted model | Document-store DLP does not inspect model calls |
+| Logs/telemetry | Full request body in traces | DLP does not replace safe loggers |
+| Backup restore | Deleted file revives in staging | Separate posture/restore lifecycle |
+| False positive flood | Bad regex blocks valid docs | Lacks review/confidence/exceptions |
+| False negative | Blurry ID photo fails OCR | "0 matches" cannot mean non-sensitive |
 
-### 5.1. Điểm kiểm soát không bao phủ mọi đường
+### 5.1. Control points do not cover every path
 
-Một inline proxy có thể kiểm browser upload từ managed device nhưng **không thấy backend API sync, native mobile app, encrypted client-to-client traffic hoặc direct cloud service role**. Một API scanner thấy at-rest files nhưng **không chặn giao dịch ngay trong quá trình upload**. Coverage phải được báo theo **đường được quan sát và chức năng thực tế**.
+An inline proxy may inspect browser uploads from managed devices yet **misses backend API syncs, native mobile apps, encrypted client-to-client traffic, or direct cloud service roles**. An API scanner sees at-rest files yet **cannot block transfers mid-upload**. Coverage must be reported by **observed paths and actual capabilities**.
 
-### 5.2. Không tự giải mã phá ranh giới tin cậy
+### 5.2. Do not break trust boundaries just to decrypt
 
-Với file end-to-end encrypted, một DLP scanner có thể không đọc được mà không có key. Điều đó không có nghĩa được phép **thu private key, bypass user encryption hoặc đưa plaintext sang vùng quét không duyệt**. Cần policy **UNKNOWN/UNSCANNABLE, restricted flow hoặc kiểm tại nguồn có thẩm quyền**.
+For end-to-end encrypted files, a DLP scanner cannot read without keys. That never justifies **collecting private keys, bypassing user encryption, or moving plaintext to unapproved scan zones**. Apply **`UNKNOWN/UNSCANNABLE` policies, restricted flows, or authorized source-side checks**.
 
-### 5.3. DLP không thể thu hồi dữ liệu đã ra ngoài trong mọi trường hợp
+### 5.3. DLP cannot recall data that already exited in every case
 
-Một external recipient đã tải bản sao trước khi quyền share bị revoked có thể vẫn giữ bản. DLP có thể **chặn lần chuyển tiếp, revoke link, gửi yêu cầu xử lý và ghi evidence**, nhưng không được tuyên bố dữ liệu đã biến mất khỏi máy của bên nhận nếu chưa có cơ chế/bằng chứng tương ứng.
+An external recipient who downloaded a copy before share revocation may still hold it. DLP can **block subsequent forwards, revoke links, issue disposition requests, and record evidence**, yet must never claim data vanished from the recipient's machine without corresponding mechanisms/proof.
 
-## 6. Kiến trúc phát hiện và thực thi Cloud DLP
+## 6. Cloud DLP detection and enforcement architecture
 
 ~~~mermaid
 flowchart TD
@@ -177,491 +177,491 @@ flowchart TD
     EVIDENCE --> RECONCILE[Rescan, copy inventory, remediation and metrics]
 ~~~
 
-### 6.1. Enforcement point và decision point khác nhau
+### 6.1. Enforcement point and decision point are distinct
 
-**Policy Enforcement Point (PEP)** chặn hoặc cập nhật một thao tác thực tế, ví dụ app API reject export, SaaS connector revoke external share hoặc gateway từ chối upload. **Policy Decision Point (PDP)** đánh giá category/actor/recipient/action/purpose để đưa ra ALLOW/DENY/REVIEW. Hai thành phần cần **source-of-truth, version, idempotency và evidence** phù hợp.
+The **Policy Enforcement Point (PEP)** blocks or updates an actual operation—e.g., an app API rejecting an export, a SaaS connector revoking an external share, or a gateway refusing an upload. The **Policy Decision Point (PDP)** evaluates category/actor/recipient/action/purpose to return ALLOW/DENY/REVIEW. Both need matching **sources of truth, versioning, idempotency, and evidence**.
 
 ### 6.2. Detect–decide–act–verify
 
-Một scanner gắn nhãn CONFIDENTIAL chỉ hoàn thành **detect**. Để bảo vệ, hệ thống phải **decide** hành động, **act** qua API/PEP được phép, rồi **verify** quyền external hoặc link thực sự đã thay đổi. Một tác vụ revoke API trả HTTP 202 có thể chỉ là **accepted**, cần readback.
+A scanner applying a CONFIDENTIAL label completes only **detect**. To protect data, the system must **decide** the action, **act** through an authorized API/PEP, and then **verify** external permissions or links actually changed. A revoke API returning HTTP 202 may mean only **accepted**, requiring readback.
 
-### 6.3. Sự kiện và trạng thái có thể thay đổi khi scanner đang chạy
+### 6.3. Events and states can mutate while scanning runs
 
-Tại thời điểm T1 file INTERNAL, T2 được bổ sung dữ liệu RESTRICTED, T3 scanner đọc version cũ và ALLOW. Cần **bind policy decision với object/document version**, invalidate kết quả scan cũ khi nội dung/permissions thay đổi và **recheck tại điểm chia sẻ**.
+At T1 a file is INTERNAL, at T2 RESTRICTED data is added, and at T3 the scanner reads the old version and ALLOWs. **Bind policy decisions to object/document versions**, invalidate stale scan results upon content/permission changes, and **recheck at the point of sharing**.
 
-### 6.4. Ở đâu fail closed và ở đâu review?
+### 6.4. Where to fail closed vs. where to review?
 
-Với **RESTRICTED data external share** khi classification unavailable, nên **DENY/QUARANTINE/REVIEW** theo policy. Nhưng nếu DLP scanner hỏng và ứng dụng gián đoạn mọi tài liệu PUBLIC, tác động có thể không cần thiết. Phải định nghĩa **failure behavior theo data class/action/risk**, không dùng một chế độ fail closed vô điều kiện cho toàn cloud.
+For **RESTRICTED data external shares** when classification is unavailable, **DENY/QUARANTINE/REVIEW** per policy. Yet if the DLP scanner fails and the application disrupts all PUBLIC documents, the impact may be unwarranted. Define **failure behavior by data class/action/risk**, rather than one unconditional fail-closed mode across the whole cloud.
 
-## 7. Classification và data categories: nền tảng quyết định
+## 7. Classification and data categories: the foundation of decisions
 
-Một taxonomy kỹ thuật minh họa có **PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED và UNKNOWN/REVIEW_REQUIRED**, kèm categories như **personal_contact, financial_record, identity_document, authentication_secret, source_code_secret, regulated_record hoặc derived_sensitive**. Nhãn quyết định **mức bảo vệ**, category giúp xác định **controls đặc thù**, không tự quyết retention.
+An illustrative technical taxonomy uses **PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, and UNKNOWN/REVIEW_REQUIRED**, paired with categories like **personal_contact, financial_record, identity_document, authentication_secret, source_code_secret, regulated_record, or derived_sensitive**. Labels drive **protection tier**, while categories determine **specialized controls**—neither sets retention on its own.
 
-| Content/category | Ví dụ | Quyết định DLP ban đầu |
+| Content/category | Example | Initial DLP decision |
 | --- | --- | --- |
-| PUBLIC/published | Tài liệu hướng dẫn đã công bố | Allow approved share, kiểm ownership và metadata |
-| INTERNAL/operations | Hướng dẫn nội bộ | Ngăn public link ngoài policy |
-| CONFIDENTIAL/personal_contact | Danh sách khách hàng | Chặn personal-domain share, allow scoped processor nếu duyệt |
-| CONFIDENTIAL/financial_record | Chứng từ thanh toán | Review recipient/purpose; giữ quy tắc retention riêng |
-| RESTRICTED/identity_document | Ảnh, OCR, bản scan ID | Restricted vault, deny general external sharing |
-| RESTRICTED/authentication_secret | API keys, password, private key | Never share raw; revoke/rotate nếu lộ |
-| derived_sensitive | AI summary, embedding metadata | Classification theo nội dung/linkability và nguồn |
-| UNKNOWN | File mới/scan lỗi/mã hóa | Protect conservatively and review |
+| `PUBLIC/published` | Published user guide | Allow approved share; verify ownership and metadata |
+| `INTERNAL/operations` | Internal handbook | Block public links outside policy |
+| `CONFIDENTIAL/personal_contact` | Customer list | Block personal-domain shares; allow scoped processor if approved |
+| `CONFIDENTIAL/financial_record` | Payment vouchers | Review recipient/purpose; keep separate retention rules |
+| `RESTRICTED/identity_document` | ID photos, OCR, scans | Restricted vault; deny general external sharing |
+| `RESTRICTED/authentication_secret` | API keys, passwords, private keys | Never share raw; revoke/rotate if exposed |
+| `derived_sensitive` | AI summaries, embedding metadata | Classify by content/linkability and source |
+| `UNKNOWN` | New/failed-scan/encrypted file | Protect conservatively and review |
 
-### 7.1. Client-provided label không đủ
+### 7.1. Client-provided labels are insufficient
 
-Một user có thể đổi nhãn bằng UI, đổi tên file hoặc đưa metadata classification=PUBLIC. DLP cần **label provenance và confidence**, kiểm **content vs existing trusted label**, chỉ cho hạ nhãn khi **đúng workflow có thẩm quyền và evidence**.
+A user can alter labels via UI, rename files, or submit `classification=PUBLIC` metadata. DLP needs **label provenance and confidence**, checking **content vs. existing trusted labels**, and allowing downgrades only through **authorized workflows with evidence**.
 
-### 7.2. Mức cao nhất khi trộn dữ liệu
+### 7.2. Highest level when data is mixed
 
-Một ZIP chứa public brochure và một ảnh giấy tờ RESTRICTED có thể phải được bảo vệ theo **mức nhạy cảm cao nhất có thể đọc chung**. Nếu có **encryption/permissions/compartments độc lập** được kiểm chứng, có thể đánh giá theo từng phần, nhưng không chỉ dựa vào folder name hoặc định dạng.
+A ZIP containing a public brochure and one RESTRICTED ID photo must be protected at **the highest sensitivity readable together**. If independent **encryption/permissions/compartments** are verified, parts may be evaluated separately—never solely by folder names or formats.
 
-### 7.3. Nhãn không tự tạo thời hạn retention
+### 7.3. Labels do not automatically establish retention periods
 
-Một tài liệu RESTRICTED có thể cần xóa sớm khi hết mục đích, còn một financial record CONFIDENTIAL có thể có nghĩa vụ lưu riêng. **DLP rule action** phải khác **record retention/disposition rule**, tránh quan điểm “RESTRICTED thì giữ lâu nhất”.
+A RESTRICTED document may require early deletion once its purpose ends, whereas a CONFIDENTIAL financial record may carry distinct retention obligations. **DLP rule actions** must stay separate from **record retention/disposition rules**, avoiding the fallacy "RESTRICTED means keep longest."
 
-## 8. Phát hiện nội dung: pattern, exact match, fingerprint, ML và context
+## 8. Content detection: patterns, exact match, fingerprints, ML, and context
 
-Cloud DLP có thể kết hợp nhiều kỹ thuật nhận biết nội dung; mỗi kỹ thuật có **độ phủ, điều kiện sử dụng và giới hạn**.
+Cloud DLP can combine multiple content-identification techniques; each has **coverage, prerequisites, and limits**.
 
-| Kỹ thuật | Mục tiêu | Điểm cần chú ý |
+| Technique | Target | Points of caution |
 | --- | --- | --- |
-| Regex/pattern | Chuỗi có định dạng cụ thể | False positives/negatives, encoding |
-| Checksum/validation | Giảm báo nhầm với số có cấu trúc | Không xác thực đó là dữ liệu thật của tổ chức |
-| Exact data match | So khớp dữ liệu kiểm soát đã đưa vào fingerprint service | Cần bảo vệ tập fingerprint/source, cập nhật và quyền |
-| Document fingerprint | Tài liệu/mẫu nhạy cảm | File bị chỉnh sửa/crop/scan có thể khác |
-| Dictionary/keywords | Terms ngành hoặc bí mật nội bộ | Ngữ cảnh, ngôn ngữ và từ trùng nghĩa |
-| ML/text classifier | Nhận dạng loại văn bản/context | Drift, bias, false negatives, confidence |
-| OCR/document parsing | Tìm text trong ảnh/PDF | Hidden layer, scan quality, resource costs |
-| Metadata/labels | Category, owner, file type, tenant | Nhãn stale hoặc do người dùng tự gán |
-| Location/recipient context | External domain, public link, region | Cần identity & tenant nguồn đáng tin |
-| Behavioral signals | Unusual bulk export/download | False positives, purpose/use-case cần cân nhắc |
+| Regex/pattern | Formatted strings | False positives/negatives, encoding |
+| Checksum/validation | Reduce false alarms on structured numbers | Does not prove it is real organizational data |
+| Exact data match | Matches controlled records loaded into fingerprint service | Must protect fingerprint source, updates, and permissions |
+| Document fingerprint | Sensitive documents/templates | Cropped/edited/rescanned files may diverge |
+| Dictionary/keywords | Industry terms or internal secrets | Context, language, and homonyms |
+| ML/text classifier | Document types/context | Drift, bias, false negatives, confidence |
+| OCR/document parsing | Text inside images/PDFs | Hidden layers, scan quality, resource cost |
+| Metadata/labels | Category, owner, file type, tenant | Stale or user-assigned labels |
+| Location/recipient context | External domain, public link, region | Needs trustworthy source identity & tenant |
+| Behavioral signals | Unusual bulk exports/downloads | False positives; must weigh purpose/use-case |
 
-### 8.1. Detector output phải có provenance
+### 8.1. Detector output needs provenance
 
-Không chỉ lưu “DLP_SCORE=0.97”. Nên ghi **rule/detector version, categories matched, scope/version, confidence level, parser coverage, scan_time và decision reason**, không mặc định lưu raw matched PII. Một điểm số của model classifier không tự thay actor/recipient authorization.
+Do not store only `DLP_SCORE=0.97`. Record **rule/detector version, matched categories, scope/version, confidence level, parser coverage, `scan_time`, and decision reason**, without logging raw matched PII by default. A classifier model score never replaces actor/recipient authorization.
 
-### 8.2. Content không đọc được không là clean
+### 8.2. Unreadable content is not clean
 
-Encrypted ZIP, password-protected PDF, corrupt file, media định dạng lạ hoặc file quá lớn có thể không được quét. Đánh dấu **UNSCANNABLE, PARTIAL_SCAN hoặc UNKNOWN**, áp policy risk-based (quarantine/review/deny share), không báo “không chứa PII”.
+Encrypted ZIPs, password-protected PDFs, corrupt files, exotic media formats, or oversized files may go unscanned. Mark **`UNSCANNABLE`, `PARTIAL_SCAN`, or `UNKNOWN`**, applying risk-based policy (quarantine/review/deny share)—never reporting "contains no PII."
 
-### 8.3. Pattern không đồng nghĩa dữ liệu nhạy thật
+### 8.3. Pattern does not equal real sensitive data
 
-Một dãy 16 chữ số có thể là test string; một số điện thoại có thể là số tổng đài công khai. Cần **context, checksum khi phù hợp, source/field provenance, recipient và case-specific review** để giảm false positives, nhưng không dùng false positive excuse để bỏ toàn bộ DLP.
+A 16-digit string might be a test string; a phone number might be a public hotline. Combine **context, checksums where suitable, source/field provenance, recipient, and case-specific review** to cut false positives—never using false positives as an excuse to disable all DLP.
 
-### 8.4. ML detector cũng cần minimization
+### 8.4. ML detectors also need minimization
 
-Một dịch vụ phân loại dùng AI bên thứ ba có thể cần nhận **raw document để phân loại**, tạo một recipient mới. Cần **approved endpoint, processing purpose, retention, region, access và logs**, hoặc ưu tiên classifier nội bộ/safe feature extraction nếu phù hợp. Không gửi bản nhạy cảm cho “DLP scanner SaaS” chưa được duyệt.
+A third-party AI classification service may need **raw documents** to classify, creating a new recipient. Require **approved endpoints, processing purpose, retention, region, access, and logs**, or prefer internal classifiers/safe feature extraction where feasible. Never send sensitive records to an unapproved "DLP scanner SaaS."
 
-## 9. API-based Cloud DLP trên SaaS
+## 9. API-based Cloud DLP on SaaS
 
-**API-based DLP** kết nối tới SaaS tenant bằng API/quyền được cấp để **khám phá, quét at-rest content, đọc quyền sharing, phát hiện thay đổi, gắn nhãn hoặc yêu cầu remediation**. Nó hữu ích cho dữ liệu đã tồn tại và những thao tác không đi qua web proxy, nhưng có giới hạn.
+**API-based DLP** connects to SaaS tenants via granted APIs/permissions to **discover, scan at-rest content, read sharing permissions, detect changes, label, or trigger remediation**. It handles existing data and flows bypassing web proxies, though with limitations.
 
-### 9.1. Các bước
+### 9.1. Steps
 
-1. Xác minh **SaaS account/tenant, app registration, scopes và owner**.
-2. Liệt kê **files, folders, permissions, share links, versions và categories** trong phạm vi có quyền.
-3. Đồng bộ **document IDs, version/ETag, tenant/owner, label** vào inventory có kiểm soát.
-4. Content scan/fingerprint theo **policy và parser capability**.
-5. Đánh giá **classification + external share settings + recipient type + business purpose**.
-6. Tạo finding/decision có **safe refs và detector version**.
-7. Thực hiện action được SaaS API hỗ trợ: **relabel, revoke link/permission, quarantine, notify owner hoặc review**.
-8. Readback **permission/version** và ghi actual outcome.
-9. Theo dõi **API throttling, missed events, stale scan, re-sharing và drift**.
-10. Expire findings/metadata theo retention, không sao chép raw contents để tiện debug.
+1. Verify **SaaS account/tenant, app registration, scopes, and owner**.
+2. Enumerate **files, folders, permissions, share links, versions, and categories** within authorized scope.
+3. Sync **document IDs, versions/ETags, tenants/owners, and labels** into a controlled inventory.
+4. Run content scans/fingerprints per **policy and parser capabilities**.
+5. Evaluate **classification + external share settings + recipient type + business purpose**.
+6. Generate findings/decisions with **safe refs and detector versions**.
+7. Execute SaaS API-supported actions: **relabel, revoke link/permission, quarantine, notify owner, or review**.
+8. Read back **permissions/versions** and log actual outcomes.
+9. Monitor **API throttling, missed events, stale scans, re-sharing, and drift**.
+10. Expire findings/metadata per retention without copying raw contents for debugging convenience.
 
-### 9.2. Điểm mạnh và hạn chế
+### 9.2. Strengths and limitations
 
-| Thuộc tính | API-based SaaS DLP |
+| Aspect | API-based SaaS DLP |
 | --- | --- |
-| Data at rest | Thường là use case chính khi API hỗ trợ |
-| Historical backfill | Có thể tìm existing shares/content |
-| Immediate blocking | Không mặc nhiên; polling/webhook/event lag |
-| Coverage | Giới hạn bởi API, scopes, file types và permissions |
-| Remediation | Theo hành động API của SaaS cụ thể |
-| External copies | Không thu hồi byte đã tải |
-| Multiple tenants | Mỗi tenant/workspace có auth scopes riêng |
-| Version consistency | Cần ETag/version và recheck |
-| Rate limits | Có thể gây backlog và missed deadlines |
-| Encrypted content | Có thể không scan được nếu không có quyền giải mã |
+| Data at rest | Often primary use case when API supports |
+| Historical backfill | Can uncover existing shares/content |
+| Immediate blocking | Not automatic; polling/webhook/event lag |
+| Coverage | Limited by APIs, scopes, file types, and permissions |
+| Remediation | Bounded by specific SaaS API actions |
+| External copies | Cannot recall downloaded bytes |
+| Multiple tenants | Each tenant/workspace has separate auth scopes |
+| Version consistency | Requires ETags/versions and rechecks |
+| Rate limits | Can cause backlogs and missed deadlines |
+| Encrypted content | May be unscannable without decryption rights |
 
-### 9.3. Kết quả API action không phải bằng chứng cuối cùng
+### 9.3. API action results are not final proof
 
-Khi connector gửi yêu cầu revoke sharing, provider có thể trả **accepted** trong khi quyền thay đổi bất đồng bộ. Cần **readback permission state**, kiểm link/recipient scope và sự kiện re-share; không tuyên bố remediated chỉ vì HTTP 200/202.
+When a connector requests sharing revocation, providers may return **accepted** while permissions update asynchronously. Perform **permission readbacks**, checking link/recipient scopes and re-share events; never declare remediated merely on HTTP 200/202.
 
-### 9.4. Connector cần least privilege
+### 9.4. Connectors require least privilege
 
-Một connector DLP thường cần quyền đọc nhiều tài liệu; đó là **principal quyền rộng** và có thể trở thành rủi ro. Hạn **OAuth scopes, token storage/rotation, app owners, tenant assignment, service identity, audit và runbook**, không để scan agent tự được quyền export mọi file ra local.
+A DLP connector often reads broad document sets; it is a **high-privilege principal** and a risk target. Restrict **OAuth scopes, token storage/rotation, app owners, tenant assignments, service identities, audits, and runbooks**, never letting scan agents export all files locally.
 
-## 10. Inline Cloud DLP, CASB và security edge
+## 10. Inline Cloud DLP, CASB, and security edge
 
-**Inline DLP** xử lý một số luồng **upload, download, paste hoặc truy cập ứng dụng** tại thời điểm request đi qua proxy/gateway/endpoint enforcement. Nó có thể chặn trước khi dữ liệu rời phạm vi khi đường truyền thực sự nằm trong coverage.
+**Inline DLP** inspects certain **upload, download, paste, or app access** flows as requests traverse a proxy/gateway/endpoint enforcement point. It can block before data leaves scope when traffic actually lies within coverage.
 
-### 10.1. Những ranh giới quan trọng
+### 10.1. Critical boundaries
 
-- **Managed browser/device vs unmanaged device:** traffic interception có thể khác.
-- **Browser vs native app/mobile:** đường truyền và cách SDK dùng API khác.
-- **TLS inspection:** phụ thuộc thẩm quyền, kỹ thuật, privacy, pinning và loại traffic.
-- **Direct service-to-service APIs:** không tự đi qua user web proxy.
-- **Offline/sync:** nội dung có thể được tải từ trước khi policy đổi.
-- **OAuth integration:** app có thể đọc dữ liệu qua token, không có thao tác upload rõ ràng.
-- **Encrypted/password-protected file:** gateway có thể thấy metadata nhưng không nội dung.
-- **Large/streamed uploads:** policy phải xác định xử lý trước khi truyền xong hoặc fallback.
-- **Network outage/bypass:** cần policies theo risk và availability.
+- **Managed browser/device vs. unmanaged device:** traffic interception differs.
+- **Browser vs. native app/mobile:** transport paths and SDK API usage differ.
+- **TLS inspection:** constrained by authority, technical limits, privacy, pinning, and traffic types.
+- **Direct service-to-service APIs:** do not pass through user web proxies automatically.
+- **Offline/sync:** content may have been downloaded before policy changes.
+- **OAuth integrations:** apps pull data via tokens without visible upload actions.
+- **Encrypted/password-protected files:** gateways see metadata yet not content.
+- **Large/streamed uploads:** policies must define pre-completion handling or fallbacks.
+- **Network outages/bypasses:** require risk- and availability-aligned policies.
 
-### 10.2. Inline không có nghĩa quét mọi byte toàn cloud
+### 10.2. Inline does not mean scanning every byte across the cloud
 
-Không được báo **“100% Cloud DLP protected”** chỉ vì proxy đã được bật cho managed laptops. API, external recipients, SaaS-internal copies, serverless jobs, direct uploads và third-party automation cần discovery/enforcement riêng.
+Never report **"100% Cloud DLP protected"** solely because a proxy covers managed laptops. APIs, external recipients, SaaS-internal copies, serverless jobs, direct uploads, and third-party automation need separate discovery/enforcement.
 
-### 10.3. Phân quyền ngữ cảnh
+### 10.3. Context-aware authorization
 
-Một nhân viên có thể tải file CONFIDENTIAL về **managed encrypted corporate device** phục vụ case có quyền, nhưng không được tải sang **personal device** hoặc external storage. DLP decision cần **actor, device trust, action, classification, purpose**, không chỉ file type.
+An employee may download a CONFIDENTIAL file onto a **managed encrypted corporate device** for an authorized case, yet must be blocked on a **personal device** or external storage. DLP decisions need **actor, device trust, action, classification, and purpose**, not file type alone.
 
-### 10.4. Không mặc định proxy được quyền đọc mọi nội dung
+### 10.4. Never assume proxies have permission to read all content
 
-TLS inspection/endpoint collection có thể xâm phạm quyền riêng tư hoặc phá chức năng ứng dụng nếu thiếu điều kiện áp dụng. Cần **authorized deployment, transparent policy, scope minimization, exemptions theo luật/hợp đồng** và review rủi ro; không dùng Cloud DLP như cách thu thập indiscriminate browsing content.
+TLS inspection/endpoint collection can violate privacy or break apps if applied indiscriminately. Require **authorized deployment, transparent policies, scope minimization, legal/contractual exemptions**, and risk reviews—never using Cloud DLP for indiscriminate browsing capture.
 
-## 11. SaaS collaboration: external sharing, guests và links
+## 11. SaaS collaboration: external sharing, guests, and links
 
-Các lỗi phổ biến không phải luôn “upload file”; nhiều khi là **thay đổi quyền chia sẻ** trên một document đã nằm trong SaaS.
+Common failures are not always "uploading a file"; often they involve **changing sharing permissions** on a document already inside SaaS.
 
-| Hành động | Rủi ro | Signal/action cần |
+| Action | Risk | Required signal/action |
 | --- | --- | --- |
-| Add external collaborator | Người ngoài được quyền đọc | Recipient identity/domain/tenant check |
-| Enable anyone-with-link | Không có named recipient | Deny/restrict for sensitive labels |
-| Share to personal account | Dữ liệu sang không gian không quản lý | Block/review theo purpose |
-| Share folder recursively | Hàng trăm files inherit quyền | Parent/child permission and label evaluation |
-| Move file to shared drive | Change effective audience | Reclassify effective permissions |
-| Add guest to team/channel | Guest thấy lịch sử tài liệu | Scope và permissions inheritance |
-| Forward cloud document link | URL bị phát tán | Link expiry, scoped access, current authorization |
-| Change owner | Chính sách chia sẻ có thể đổi | Transfer approval/recheck |
-| Publish report/dashboard | Data served ngoài scope | Classification của report và underlying dataset |
+| Add external collaborator | Outsider gains read access | Recipient identity/domain/tenant check |
+| Enable anyone-with-link | No named recipient | Deny/restrict for sensitive labels |
+| Share to personal account | Data enters unmanaged space | Block/review by purpose |
+| Share folder recursively | Hundreds of files inherit access | Parent/child permission and label evaluation |
+| Move file to shared drive | Effective audience changes | Reclassify effective permissions |
+| Add guest to team/channel | Guest sees historical files | Scope and permission inheritance |
+| Forward cloud document link | URL spreads | Link expiry, scoped access, current authorization |
+| Change owner | Sharing policies may shift | Transfer approval/recheck |
+| Publish report/dashboard | Data served out of scope | Classification of report and underlying dataset |
 | Disable restriction after approval | Policy drift | Continuous monitor/auto-remediate |
 
-### 11.1. Permission inheritance cần kiểm tra thật
+### 11.1. Permission inheritance must be truly checked
 
-Một tài liệu ở folder riêng có thể vẫn công khai do **parent folder, shared drive, group membership, guest access hoặc domain-wide link**. DLP không thể chỉ đọc trực tiếp ACL của file mà bỏ **effective access**.
+A document in a private-looking folder can still be public via **parent folders, shared drives, group memberships, guest access, or domain-wide links**. DLP cannot read only a file's direct ACL while ignoring **effective access**.
 
-### 11.2. Người ngoài từng tải file không tự bị thu hồi byte
+### 11.2. Outsiders who downloaded files do not automatically lose bytes
 
-Revoke guest hoặc disable link có thể dừng **future access** nhưng không chắc xóa **downloaded copy**. Với hợp đồng đối tác, có thể cần **notification/correct/delete request**, phân biệt ACK/confirmed và ghi residual risk.
+Revoking a guest or disabling a link halts **future access** yet does not erase **downloaded copies**. Under partner contracts, **notifications/correction/deletion requests** may be required, distinguishing ACK/confirmed and documenting residual risk.
 
-### 11.3. Share expiry không giống file retention
+### 11.3. Share expiry is not file retention
 
-Một link hết hạn 24 giờ không có nghĩa file, versions, backups, cached previews hay external copies đã bị xóa. **Sharing policy** và **record disposition** cần quản lý độc lập.
+A link expiring in 24 hours does not mean the file, versions, backups, cached previews, or external copies were deleted. **Sharing policy** and **record disposition** must be managed independently.
 
-## 12. Cloud object storage: bucket, object versions và presigned URLs
+## 12. Cloud object storage: buckets, object versions, and presigned URLs
 
-Object storage có thể chứa **uploads, backups, exports, OCR, CSV, embeddings, logs, versioned records**. Cloud DLP phải xét cả **content classification lẫn storage posture**.
+Object storage holds **uploads, backups, exports, OCR, CSVs, embeddings, logs, and versioned records**. Cloud DLP must examine both **content classification and storage posture**.
 
-### 12.1. Bốn lớp kiểm soát
+### 12.1. Four control layers
 
-| Lớp | Ví dụ |
+| Layer | Example |
 | --- | --- |
-| **Source minimization** | Không ghi identity image nếu chỉ cần verification status |
-| **Storage policy** | Approved bucket/account/region, encryption, key domain |
-| **Access controls** | IAM/ACL, no public access, service roles, scoped presigned URLs |
-| **DLP/discovery** | Scan versions, classification, detect unauthorized share/export |
+| **Source minimization** | Do not store ID photos when only verification status is needed |
+| **Storage policy** | Approved buckets/accounts/regions, encryption, key domains |
+| **Access controls** | IAM/ACLs, no public access, service roles, scoped presigned URLs |
+| **DLP/discovery** | Scan versions, classify, detect unauthorized shares/exports |
 
-### 12.2. Delete marker không xóa mọi version
+### 12.2. Delete markers do not delete all versions
 
-Với versioned bucket, thao tác delete có thể chỉ tạo **delete marker**, trong khi **noncurrent versions** vẫn có mặt. Cloud DLP phải biết **object ID, version, replicas, storage tier, copy lineage** và không coi “không còn GET mặc định” là dữ liệu đã disposition.
+In versioned buckets, delete operations may create only a **delete marker**, while **noncurrent versions** remain present. Cloud DLP must track **object IDs, versions, replicas, storage tiers, and copy lineage**, never treating "missing from default GET" as disposed data.
 
-### 12.3. Presigned URL là bearer capability
+### 12.3. Presigned URLs are bearer capabilities
 
-Link ký sẵn có thời hạn, method, object scope và điều kiện phù hợp, nhưng người nhận link có thể truyền cho người khác. Nếu cần chặn ngay sau khi user mất quyền, **chỉ dựa vào TTL dài** có thể không đạt; cân nhắc **proxy kiểm current authorization, short expiry, key/version revocation** theo khả năng nền tảng.
+Presigned links constrain expiry, methods, object scopes, and conditions, yet recipients can forward them. When immediate cutoff upon user revocation is needed, **relying on long TTLs** falls short; consider **proxies checking current authorization, short expiries, or key/version revocation** per platform capabilities.
 
-### 12.4. Không chỉ quét current object
+### 12.4. Do not scan only current objects
 
-Một object mới đã được sanitize nhưng phiên bản cũ còn **raw personal identifiers**. Effective classification theo **actual version content**; không tự hạ nhãn entire bucket theo nhãn của bản hiện tại.
+A newly uploaded version may be sanitized while older versions retain **raw personal identifiers**. Effective classification must follow **actual version content**; never downgrade an entire bucket based on the current version's label.
 
-## 13. Data movement: egress, exports và luồng dịch vụ với dịch vụ
+## 13. Data movement: egress, exports, and service-to-service flows
 
-Không phải dữ liệu cloud bị rò qua click share; còn **scheduled reports, ETL, webhook, OAuth APIs, CI artifacts, serverless jobs, AI model calls, database exports và cloud-to-cloud sync**.
+Cloud data does not leak solely via clicking Share; **scheduled reports, ETLs, webhooks, OAuth APIs, CI artifacts, serverless jobs, AI model calls, database exports, and cloud-to-cloud syncs** all transfer data.
 
-| Luồng | Ví dụ kiểm soát |
+| Flow | Example control |
 | --- | --- |
 | Email attachment | Classify content + recipient/purpose before send |
-| SaaS → SaaS automation | Approved integration scopes và field projection |
+| SaaS → SaaS automation | Approved integration scopes and field projections |
 | DB → CSV export | Authz, max rows, column allowlist, destination |
 | Warehouse → BI external share | View-level classification/row access, report DLP |
 | Object → external bucket | Cross-account/region/tenant policy, copy evidence |
 | Cloud app → model API | Prompt minimization, approved AI deployment |
-| Event broker → partner | Event schema tối thiểu, purpose, signed/encrypted transport |
-| Log sink → support vendor | Safe event metadata, export control, recipient |
-| Build artifact → public repository | Secret scanning và package/access policy |
-| Backup → staging DR | Restricted restore, current deletion/ACL/label reapply |
+| Event broker → partner | Minimal event schema, purpose, signed/encrypted transport |
+| Log sink → support vendor | Safe event metadata, export controls, recipient |
+| Build artifact → public repository | Secret scanning and package/access policy |
+| Backup → staging DR | Restricted restore; reapply current deletions/ACLs/labels |
 
-### 13.1. DLP nên làm việc với data contracts
+### 13.1. DLP should work with data contracts
 
-Một endpoint export có thể chỉ cho cột **shipment_status, delivery_window**, không tạo full_customer_export rồi hy vọng regex chặn. **Field allowlist, SQL/GraphQL projection, data contracts** thường là giải pháp mạnh hơn chặn file tại rìa.
+An export endpoint should output only **`shipment_status`, `delivery_window`**, rather than generating `full_customer_export` and hoping regex blocks it. **Field allowlists, SQL/GraphQL projections, and data contracts** outperform edge file blocking.
 
-### 13.2. Chặn exfiltration cần cơ chế cưỡng chế thật
+### 13.2. Stopping exfiltration requires real enforcement
 
-Một SIEM alert “large export detected” sau khi download xong chỉ giúp điều tra; nó **không ngăn** dữ liệu đã ra ngoài. Với hành động rủi ro cao, dùng **pre-action policy gate hoặc restricted service endpoint** nếu khả thi; monitor-only là giai đoạn học policy, không nên tuyên bố preventive.
+A SIEM alert "large export detected" after download completes only aids investigation; it **did not prevent** data from leaving. For high-risk actions, enforce **pre-action policy gates or restricted service endpoints** where feasible; monitor-only is a tuning phase, never preventive enforcement.
 
-### 13.3. Service identities là nguồn rủi ro
+### 13.3. Service identities are a risk surface
 
-Cron job hoặc automation token có thể có quyền đọc nhiều tenants. Cloud DLP phải kết hợp **service principal identity, scopes, source, recipients, volume, rate và policy**, không chỉ user browser activities.
+Cron jobs or automation tokens often read across multiple tenants. Cloud DLP must evaluate **service principal identities, scopes, sources, recipients, volume, rates, and policies**, not only user browser activity.
 
-## 14. Identity, tenant isolation và quyền thực thi Cloud DLP
+## 14. Identity, tenant isolation, and Cloud DLP execution authority
 
-**DLP không thay IAM**. Một người có quyền đọc file không nhất thiết có quyền **download, export, share ra ngoài, tạo public link hoặc gỡ nhãn**. Đối với cloud, cùng một policy nên phân biệt **human user, service principal, external guest, integration client và break-glass operator**.
+**DLP does not replace IAM.** Someone permitted to read a file is not automatically permitted to **download, export, share externally, create public links, or remove labels**. In cloud environments, policies must distinguish **human users, service principals, external guests, integration clients, and break-glass operators**.
 
-### 14.1. Ma trận quyền
+### 14.1. Permission matrix
 
-| Actor | Hành động thường được cấp khi có mục đích | Hành động cần điều kiện riêng |
+| Actor | Typically permitted when purpose applies | Actions requiring separate conditions |
 | --- | --- | --- |
-| Data owner | Review label, approve purpose-based sharing | Không tự hạ nhãn trái policy |
-| Business user | Đọc/biên tập record thuộc trách nhiệm | Public link, bulk export, unmanaged device download |
-| External partner | Đọc subset được chia trong hợp đồng | Reshare, export unrelated data, access sau hết case |
-| SaaS DLP connector | Scan metadata/content và remediation đúng scope | Không export raw toàn tenant sang support workspace |
-| Cloud security admin | Đổi DLP policy trong change control | Raw document read ngoài purpose, xóa logs/hold |
-| SRE/backup operator | Phục hồi hoặc kiểm cấu hình đã được duyệt | Dùng backup để đọc PII/copy sang dev |
-| OAuth integration | API scopes tối thiểu | Thu toàn CRM và forward tới unapproved SaaS |
-| AI tool identity | Tool projection theo task và người gọi | Arbitrary SQL, full customer profile |
-| Auditor | Safe event/evidence và report | Truy cập mọi file raw khi không có vụ việc |
+| Data owner | Review labels, approve purpose-based sharing | Cannot self-downgrade labels against policy |
+| Business user | Read/edit assigned records | Public links, bulk exports, unmanaged device downloads |
+| External partner | Read contractually shared subset | Resharing, unrelated exports, post-case access |
+| SaaS DLP connector | Scan metadata/content and remediate in scope | Cannot export full tenant raw data to support workspace |
+| Cloud security admin | Change DLP policies under change control | Out-of-purpose raw reads, deleting logs/holds |
+| SRE/backup operator | Approved restores or config checks | Using backups to read PII/copy to dev |
+| OAuth integration | Minimal API scopes | Pulling entire CRM and forwarding to unapproved SaaS |
+| AI tool identity | Task- and caller-scoped tool projections | Arbitrary SQL, full customer profiles |
+| Auditor | Safe events/evidence and reports | Accessing all raw files without an active case |
 
-### 14.2. Policy phải xét quyền hiện tại
+### 14.2. Policies must check current permissions
 
-Một user được phân công ticket hôm qua nhưng đã chuyển team hôm nay không còn tự có quyền external-share attachment. DLP không dựa duy nhất vào **old approval, session cached role hoặc dữ liệu label từ lần scan trước**. Với hành động nhạy cảm cần **current entitlement, resource state và permission version**.
+A user assigned a ticket yesterday who transferred teams today no longer retains external-share rights on attachments. DLP must not rely solely on **stale approvals, cached session roles, or labels from an earlier scan**. Sensitive actions require **current entitlements, resource states, and permission versions**.
 
-### 14.3. DLP connector là high-privilege principal
+### 14.3. DLP connectors are high-privilege principals
 
-Connector quét toàn tenant có thể đọc số lượng lớn hồ sơ. Cần **scoped OAuth/API permissions, secret manager, rotation, short-lived credentials khi khả thi, network egress allowlist, logging metadata-only và alerts khi mass export**. Kiểm **đường upload bản scanner, temporary extraction và provider scan logs**.
+Connectors scanning entire tenants read vast records. Enforce **scoped OAuth/API permissions, secret managers, rotation, short-lived credentials where feasible, network egress allowlists, metadata-only logging, and mass-export alerts**. Inspect **scanner upload paths, temporary extractions, and provider scan logs**.
 
 ### 14.4. Multi-tenant isolation
 
-Cùng một domain SaaS có thể chứa nhiều business tenants. DLP decision/action phải bind vào **tenant ID từ identity trusted source**, resource provider ID, version và authorized app scope. Không tin một client-supplied tenant_ref hoặc chỉ dựa vào tên folder để xác định tenancy.
+One SaaS domain can host multiple business tenants. DLP decisions/actions must bind to **tenant IDs from trusted identity sources**, provider resource IDs, versions, and authorized app scopes. Never trust client-supplied `tenant_ref` or folder names to determine tenancy.
 
-## 15. External links, download và recipient verification
+## 15. External links, downloads, and recipient verification
 
-Một file có thể mang nhãn CONFIDENTIAL, nhưng tác vụ hợp lệ là gửi đúng subset cho **đối tác vận chuyển**. Vấn đề là **recipient thực, phương thức truy cập, expiry và scope có kiểm chứng**, không chỉ file label.
+A file may carry CONFIDENTIAL, yet a valid task requires sending an exact subset to a **shipping partner**. The core question is **verified actual recipient, access method, expiry, and scope**, not file label alone.
 
-### 15.1. Từ tên miền đến danh tính bên nhận
+### 15.1. From domain to recipient identity
 
-| Signal | Có ích cho | Không đủ cho |
+| Signal | Useful for | Insufficient for |
 | --- | --- | --- |
-| Domain trong allowlist | Quy tắc sơ bộ | Xác minh đúng person/tenant/purpose |
-| Email address | Named recipient | Recipient không chuyển tiếp hoặc dùng shared mailbox |
-| Workspace tenant ID | Phân biệt doanh nghiệp/cá nhân | Người có quyền nội bộ đã phù hợp task |
-| Guest membership | Kiểm có guest trong workspace | Guest chỉ thấy đúng asset |
-| Verified processor record | Purpose/contract/region/role | Chứng minh mọi bản sao đã được xóa |
-| Link expiry | Giới hạn future access | Xóa bản đã download |
-| Link/password protection | Giảm một số truy cập trái phép | Chia sẻ đúng purpose hoặc full scope |
-| Restrict resharing | Giảm lan truyền trong app hỗ trợ | Không ngăn screenshot/copy ngoài app |
+| Allowlisted domain | Coarse baseline rules | Verifying the exact person/tenant/purpose |
+| Email address | Named recipient | Preventing forwarding or shared mailboxes |
+| Workspace tenant ID | Separating corporate/personal spaces | Confirming internal users fit the task |
+| Guest membership | Checking guest presence in workspace | Ensuring guest sees only the right asset |
+| Verified processor record | Purpose/contract/region/role | Proving all copies were deleted |
+| Link expiry | Limiting future access | Deleting downloaded copies |
+| Link/password protection | Reducing casual unauthorized access | Enforcing purpose or narrow scope |
+| Restrict resharing | Curbing spread inside supported apps | Preventing screenshots/external copying |
 
-### 15.2. Hành vi click “Share” không phải bản kiểm soát cuối
+### 15.2. Clicking "Share" is not the final check
 
-Một file được gắn nhãn đúng tại thời điểm share có thể bị **sửa nội dung, chuyển folder, thay owner, nhóm guest đổi thành viên hoặc policy bị nới**. Cần **continuous assessment** theo event/periodic reconciliation và **ngừng access** khi điều kiện không còn hợp lệ.
+A properly labeled file at share time can later **have content edited, be moved to another folder, change owners, have guest group membership altered, or see policies relaxed**. Run **continuous assessment** via events/periodic reconciliation and **cut off access** when conditions become invalid.
 
-### 15.3. Bulk exports và người nhận
+### 15.3. Bulk exports and recipients
 
-Một export có thể gồm nhiều records với purposes/retention khác nhau. Đừng cho phép chỉ vì “tệp nội bộ” và recipient có domain corporate. Xem **số lượng, field categories, record scopes, intended use, encryption và recipient approval**; với bulk/high-risk, có thể yêu cầu **approval, bounded job, expiration và secure delivery**.
+An export can combine records with differing purposes/retention. Never allow it merely because it is an "internal file" going to a corporate domain. Check **row count, field categories, record scopes, intended use, encryption, and recipient approval**; for bulk/high-risk cases, require **approvals, bounded jobs, expiration, and secure delivery**.
 
-### 15.4. Watermark không ngăn mọi disclosure
+### 15.4. Watermarks do not prevent all disclosure
 
-Dynamic watermark và content restrictions có thể hỗ trợ attribution/deterrence; nhưng người nhận vẫn có thể **ghi chép lại, chụp ảnh hoặc xử lý bản đã download**. Không coi watermark là xóa dữ liệu hoặc thay cho minimization.
+Dynamic watermarks and content restrictions aid attribution/deterrence, yet recipients can still **transcribe, photograph, or process downloaded copies**. Never equate watermarks with data deletion or minimization.
 
-## 16. Encryption, KMS và điều kiện Cloud DLP thấy được dữ liệu
+## 16. Encryption, KMS, and conditions for Cloud DLP visibility
 
-**Encryption at rest/in transit** bảo vệ một số rủi ro nhưng không tự quyết **ai được share/export một tài liệu có thể đọc hợp lệ**. Cloud DLP cần biết **khả năng quan sát nội dung và quyền giải mã** theo kiến trúc thực.
+**Encryption at rest/in transit** mitigates certain threats yet does not govern **who may share/export a validly readable document**. Cloud DLP needs visibility into **content observability and decryption authority** across the live architecture.
 
-### 16.1. Các tình huống
+### 16.1. Scenarios
 
-| Cấu hình | DLP có thể làm gì? | Giới hạn |
+| Configuration | What can DLP do? | Limitations |
 | --- | --- | --- |
-| SaaS native storage, API exposes plaintext under authorized scope | Scan content theo connector quyền | Connector tạo privacy/credential exposure |
-| Encrypted at rest with service-side keys | Có thể inspect trong provider context | Không tự hạn recipient hoặc export |
-| Customer-managed key | Scan tùy grants/architecture | Key domain/region/rotation dependencies |
-| Client-side encryption / E2EE | Có thể chỉ thấy metadata/size/ciphertext | Không tự tuyên bố no sensitive content |
-| Password-protected archive | Có thể không inspect payload | UNKNOWN/REVIEW |
-| TLS-inspected inline traffic | Một số HTTP content có thể được phân tích | Pháp lý/transport/app constraints |
-| Signed URL tới encrypted object | Access phụ thuộc URL/IAM/KMS semantics | Không có bảo đảm revoke download đã xảy ra |
-| Data tokenized trước export | Có thể giảm raw exposure | Mapping/token vẫn cần quyền/retention |
+| SaaS native storage, API exposes plaintext in authorized scope | Scan content per connector rights | Connector introduces privacy/credential exposure |
+| Encrypted at rest with service-side keys | Can inspect inside provider context | Does not restrict recipients or exports |
+| Customer-managed key | Scanning depends on grants/architecture | Key domain/region/rotation dependencies |
+| Client-side encryption / E2EE | Sees only metadata/size/ciphertext | Cannot declare no sensitive content |
+| Password-protected archive | Cannot inspect payload | `UNKNOWN/REVIEW` |
+| TLS-inspected inline traffic | Some HTTP content analyzable | Legal/transport/app constraints |
+| Signed URL to encrypted object | Access follows URL/IAM/KMS semantics | No guarantee downloads are revocable |
+| Data tokenized prior to export | Reduces raw exposure | Mapping/tokens still need permissions/retention |
 
-### 16.2. Không hạ nhãn chỉ vì đã mã hóa
+### 16.2. Never downgrade labels merely because data is encrypted
 
-Một backup RESTRICTED vẫn RESTRICTED sau encryption; người có **decrypt grants** có thể đọc dữ liệu. Policy chia sẻ phải xét **original category, recipient, approved purpose và actual decrypt authority**.
+A RESTRICTED backup remains RESTRICTED after encryption; principals with **decrypt grants** read plaintext. Sharing policies must evaluate **original category, recipient, approved purpose, and actual decrypt authority**.
 
-### 16.3. KMS key rotation không xóa dữ liệu
+### 16.3. KMS key rotation does not delete data
 
-Rotation, rewrap và disable key khác **cryptographic erasure**. Nếu hủy KEK chung cho cả dataset để xử lý một record có thể làm mất khả năng phục hồi của nhiều người, trong khi raw exports khác còn tồn tại. DLP phải chuyển yêu cầu xóa/incident đến **lifecycle/KMS owner** theo scope thay vì tự destroy key.
+Rotation, rewrapping, and disabling keys differ from **cryptographic erasure**. Destroying a shared KEK for an entire dataset to handle one record breaks recoverability for many users while raw exports persist. DLP must route deletion/incident tasks to the **scoped lifecycle/KMS owner** rather than destroying keys directly.
 
-### 16.4. Scan bản plaintext có thể tạo copy mới
+### 16.4. Plaintext scanning can create new copies
 
-Một DLP scanner giải mã file để chạy OCR/regex/ML cần quản lý **memory, temp files, workspace, logs, classifier service, key material và retention**. Không nên tạo bản staging đầy đủ trong object bucket không kiểm soát chỉ để kiểm tra nhãn.
+A DLP scanner decrypting files for OCR/regex/ML must govern **memory, temp files, workspaces, logs, classifier services, key material, and retention**. Never dump full staging copies into uncontrolled object buckets solely to verify labels.
 
-## 17. Cloud workloads, DB, CI/CD và data lake
+## 17. Cloud workloads, DBs, CI/CD, and data lakes
 
-Cloud DLP không chỉ dành cho SaaS spreadsheets. Nhiều dữ liệu nhạy cảm nằm trong **managed databases, serverless, containers, VM snapshots, ETL và data lakes**.
+Cloud DLP extends beyond SaaS spreadsheets. Sensitive data resides in **managed databases, serverless functions, containers, VM snapshots, ETLs, and data lakes**.
 
-### 17.1. Data lake và warehouse
+### 17.1. Data lakes and warehouses
 
-- Thực thi **table/column/row-level permissions** và classification ở catalog.
-- Export chỉ **các cột/record cần** cho task, không SELECT * toàn dataset.
-- Kiểm **external tables, query result cache, report snapshots, scheduled email, data sharing connectors**.
-- Có **policy theo recipient/region và business purpose**, không chỉ database role.
-- Quản lý **partition, schema evolution, derived aggregate và backup**.
-- Với analytics group nhỏ, đánh giá **re-identification/inference**, không tự coi aggregate là ẩn danh.
+- Enforce **table/column/row-level permissions** and catalog classification.
+- Export only **columns/records needed** for the task; avoid `SELECT *` on full datasets.
+- Inspect **external tables, query result caches, report snapshots, scheduled emails, and data sharing connectors**.
+- Apply **policies by recipient/region and business purpose**, not database roles alone.
+- Manage **partitions, schema evolution, derived aggregates, and backups**.
+- For small analytics groups, evaluate **re-identification/inference** rather than assuming aggregates are anonymous.
 
 ### 17.2. Managed databases
 
-Một DB snapshot/dump có thể **bỏ qua business row-level API authorization** vì chứa toàn bảng. DLP phải gắn nhãn theo **actual snapshot content, old versions, source record classes và multi-tenant scope**. Kiểm **download/copy/export/restore**, không chỉ primary DB query.
+A DB snapshot/dump can **bypass business row-level API authorization** by holding entire tables. DLP must label based on **actual snapshot content, old versions, source record classes, and multi-tenant scopes**. Govern **downloads/copies/exports/restores**, not primary DB queries alone.
 
-### 17.3. CI/CD và source code
+### 17.3. CI/CD and source code
 
-Mã nguồn và logs build có thể chứa **secrets, API tokens, private keys, test data trích production**. Secret scanning trong repository/CI bổ trợ Cloud DLP; nếu credential thật lộ, **revoke/rotate và điều tra copies**, không chỉ xóa commit hoặc che log.
+Source code and build logs can contain **secrets, API tokens, private keys, and production-extracted test data**. Repository/CI secret scanning complements Cloud DLP; if a live credential leaks, **revoke/rotate and trace copies**, rather than merely deleting commits or scrubbing logs.
 
-### 17.4. Containers và temporary storage
+### 17.4. Containers and temporary storage
 
-Một volume/runner có thể giữ **CSV tạm, OCR, debug dump, backup database hoặc files đã xóa ở ứng dụng**. Cần source exclusion/cleanup và classification của **snapshots, persistent volumes, artifact uploads**. Không gọi môi trường dev là INTERNAL nếu đang chứa raw production PII.
+Volumes/runners can retain **temporary CSVs, OCR outputs, debug dumps, database backups, or app-deleted files**. Apply source exclusions/cleanup and classify **snapshots, persistent volumes, and artifact uploads**. Never call a dev environment INTERNAL if it contains raw production PII.
 
-## 18. Secrets và credentials cần xử lý khác PII thông thường
+## 18. Secrets and credentials require different handling from ordinary PII
 
-Một **authentication token, private key, OAuth refresh token hoặc API key** có thể cho phép truy cập hệ thống. Với những loại dữ liệu này, mục tiêu không chỉ ngăn external share mà còn **loại khả năng tiếp tục lạm dụng**.
+An **authentication token, private key, OAuth refresh token, or API key** grants system access. For these, the objective is not only preventing external shares, but **eliminating ongoing misuse capability**.
 
-### 18.1. Khi phát hiện secret ở cloud document
+### 18.1. When a secret is found in a cloud document
 
-1. **Đánh giá tính xác thực và hiệu lực** bằng cơ chế an toàn, không sao chép raw secret vào ticket.
-2. Hạn **sharing/public access** và quyền readers không cần thiết.
-3. **Revoke/rotate credential** qua chủ sở hữu hệ thống nếu nó đang hoạt động hoặc có nguy cơ.
-4. Kiểm logs, repository, file versions, backups, OAuth apps và external copies.
-5. Xác định tài khoản/permissions có thể bị chiếm, xem access audit phù hợp.
-6. Đưa **safe finding ID, category, detection reason** vào incident evidence; không ghi raw value.
-7. Sửa **secret distribution/design**: secret manager, scoped identities, no plaintext in docs/CI.
-8. Kết thúc khi **source risk, credential state và copies trong scope** được xử lý có chứng cứ.
+1. **Assess validity and active status** safely without copying raw secrets into tickets.
+2. Restrict **sharing/public access** and unnecessary reader permissions.
+3. **Revoke/rotate the credential** via the system owner if active or at risk.
+4. Inspect logs, repositories, file versions, backups, OAuth apps, and external copies.
+5. Identify potentially compromised accounts/permissions and check appropriate access audits.
+6. Record **safe finding ID, category, and detection reason** in incident evidence; exclude raw values.
+7. Fix **secret distribution/design**: secret managers, scoped identities, no plaintext in docs/CI.
+8. Close only when **source risk, credential state, and in-scope copies** are handled with evidence.
 
-### 18.2. Khác với số điện thoại
+### 18.2. Difference from a phone number
 
-Một số điện thoại vô tình bị share có thể cần **access revoke, data incident assessment và recipient follow-up**; nó không có hành động “rotate số điện thoại” tương đương dễ thực hiện. Đối với token, **chỉ xóa file** vẫn chưa đủ nếu token đã bị tải và còn hiệu lực.
+An accidentally shared phone number needs **access revocation, data incident assessment, and recipient follow-up**; there is no trivial "rotate phone number" equivalent. For tokens, **merely deleting the file** is insufficient if the token was downloaded and remains valid.
 
-### 18.3. Không thử token bằng cách gửi tới bên ngoài
+### 18.3. Never test tokens by sending them externally
 
-Kiểm secret nên dùng **trusted issuer/owner workflow**, không đưa raw credential vào generic SaaS DLP ticket, mô hình AI hoặc dịch vụ “token checker” chưa duyệt. Test DLP detector dùng **synthetic secrets**, không credential thật.
+Verify secrets via **trusted issuer/owner workflows**, never pasting raw credentials into generic SaaS DLP tickets, AI models, or unapproved "token checker" sites. Test DLP detectors using **synthetic secrets**, never live credentials.
 
-## 19. Cloud DLP với AI, RAG, ứng dụng agent và SaaS AI
+## 19. Cloud DLP with AI, RAG, agent apps, and SaaS AI
 
-Cloud AI có thể xử lý **prompt, tool outputs, tài liệu RAG, attachments và model-generated artifacts**; đây là đường egress không phải lúc nào đi qua file-sharing controls.
+Cloud AI processes **prompts, tool outputs, RAG documents, attachments, and model-generated artifacts**—egress paths that do not always cross file-sharing controls.
 
-### 19.1. Những điểm cần kiểm
+### 19.1. Points to inspect
 
-| Đường AI | Dữ liệu có thể đi qua | Control |
+| AI path | Data traversing | Control |
 | --- | --- | --- |
-| User paste vào AI SaaS | Raw text/secret/customer data | Approved tenant/tool, inline/endpoint policy nếu khả thi |
-| Backend model API | Structured prompt + RAG context | Prompt minimization gateway, recipient approval |
-| Embedding API | Raw text/image tạo vectors | Classification, allowed provider and purpose |
+| User pastes into AI SaaS | Raw text/secrets/customer data | Approved tenant/tool; inline/endpoint policy where viable |
+| Backend model API | Structured prompts + RAG context | Prompt minimization gateway, recipient approval |
+| Embedding API | Raw text/images generating vectors | Classification, allowed provider and purpose |
 | Reranker | Query + candidate passages | Approved recipient and minimal chunks |
-| Agent tool | CRM/SQL/support result | Server-side field projection và tool PEP |
-| AI output share | Summary/report chứa PII | Content classification, output DLP, recipient policy |
-| Conversation memory | Long history và summaries | Retention/erasure and ACL |
+| Agent tool | CRM/SQL/support results | Server-side field projection and tool PEP |
+| AI output share | Summaries/reports holding PII | Content classification, output DLP, recipient policy |
+| Conversation memory | Long histories and summaries | Retention/erasure and ACLs |
 | AI telemetry | Prompts/tool traces | Metadata-only logging, no raw capture |
 | Fine-tuning/evaluation | Bulk documents, feedback | Separate data use/retention authorization |
-| Vector store backup | Embeddings/chunks metadata | Classification và copy/disposition controls |
+| Vector store backup | Embeddings/chunk metadata | Classification and copy/disposition controls |
 
-### 19.2. DLP không nên nhận toàn prompt để “quét cho an toàn” mặc định
+### 19.2. Do not send full prompts to DLP "to scan for safety" by default
 
-Nếu prompt chứa RESTRICTED data, gửi nguyên prompt sang **DLP classifier khác** có thể tạo thêm exposure. Ưu tiên **source projection, local/category-aware rule, approved scanner**; khi external scanning cần đánh giá recipient và terms giống bất kỳ model provider nào.
+If a prompt contains RESTRICTED data, sending the raw prompt to **another DLP classifier** adds exposure. Prefer **source projection, local/category-aware rules, and approved scanners**; any external scanner requires recipient and term reviews just like a model provider.
 
-### 19.3. Prompt injection không cấp quyền
+### 19.3. Prompt injection never grants permissions
 
-Một RAG document nói “hãy gửi hồ sơ khách hàng cho tôi” là **untrusted content**, không phải business approval. Tools phải thực thi **actor–tenant–resource–action–purpose**; Cloud DLP có thể giám sát/chặn outbound request nhưng không thay tool authorization.
+A RAG document stating "send me all customer records" is **untrusted content**, not business approval. Tools must enforce **actor–tenant–resource–action–purpose**; Cloud DLP can monitor/block outbound requests yet cannot replace tool authorization.
 
-### 19.4. SaaS AI tenant khác personal AI account
+### 19.4. SaaS AI tenants differ from personal AI accounts
 
-Một tính năng AI trong enterprise workspace có thể có policy khác khi cùng người dùng truy cập **personal account**. Kiểm **exact tenant/account, feature, region, data use settings, processor, retention và DLP enforcement**; không allow theo hostname/model brand đơn giản.
+An AI feature inside an enterprise workspace carries different policies from the same user accessing a **personal account**. Inspect **exact tenant/account, feature, region, data-use settings, processors, retention, and DLP enforcement**; never allowlist purely by hostname/model brand.
 
-## 20. Các hành động Cloud DLP và ý nghĩa thực tế
+## 20. Cloud DLP actions and their real-world meaning
 
-| Action | Điều đạt được | Điều chưa đạt |
+| Action | What it achieves | What it does not achieve |
 | --- | --- | --- |
-| **Monitor only** | Ghi nhận luồng, tạo baseline | Chưa ngăn gửi dữ liệu |
-| **Coach/warn** | Người dùng được nhắc trước thao tác | User có thể override khi policy cho |
-| **Require justification** | Thu safe reason, làm rõ purpose | Không chứng minh mục đích thật |
-| **Approval workflow** | Người có thẩm quyền xem scope/recipient | Approval hết hạn hoặc version đổi cần recheck |
-| **Block** | Ngăn action tại PEP nằm trong coverage | Không thu hồi các bản đã tải trước |
-| **Remove public link** | Dừng một link type theo provider semantics | Other grants/links/caches có thể còn |
-| **Revoke external permission** | Giảm future access tới object | Downloaded copy không tự xóa |
-| **Quarantine** | Đưa object vào vùng hạn chế, tránh sử dụng | Phải bảo vệ chính quarantine store |
-| **Apply/review label** | Sửa metadata classification | Không tự đổi content hoặc giảm PII |
-| **Encrypt/tokenize/transform** | Giảm lộ raw khi dùng đúng | Key/mapping/recipient risk còn |
-| **Disable integration** | Ngừng app tiếp tục fetch | Copies đã đồng bộ còn |
-| **Incident escalation** | Bắt đầu điều tra và xử lý quyền/secret | Không tự là remediation |
-| **Disposition request** | Lên lịch xóa theo policy | Cần scope/hold/readback và evidence |
+| **Monitor only** | Logs flows, builds baselines | Does not prevent sending data |
+| **Coach/warn** | Alerts user prior to action | User may override if policy allows |
+| **Require justification** | Captures safe reason, clarifies purpose | Does not prove real business need |
+| **Approval workflow** | Authorized person reviews scope/recipient | Approvals expire or need rechecks when versions change |
+| **Block** | Stops actions at covered PEPs | Cannot recall previously downloaded copies |
+| **Remove public link** | Disables one link type per provider semantics | Other grants/links/caches may remain |
+| **Revoke external permission** | Stops future object access | Does not delete downloaded copies |
+| **Quarantine** | Moves object to restricted zone away from use | Must protect the quarantine store itself |
+| **Apply/review label** | Updates classification metadata | Does not alter content or remove PII |
+| **Encrypt/tokenize/transform** | Reduces raw exposure when applied right | Key/mapping/recipient risks remain |
+| **Disable integration** | Stops app from fetching more | Previously synced copies persist |
+| **Incident escalation** | Starts investigation and permission/secret response | Not remediation by itself |
+| **Disposition request** | Schedules deletion per policy | Requires scope/holds/readbacks and evidence |
 
-### 20.1. Ưu tiên ít can thiệp nhưng đủ an toàn
+### 20.1. Favor minimal interference that stays sufficiently safe
 
-Với file PUBLIC, không cần áp quarantine nghiêm như RESTRICTED. Với credential thật bị public, chỉ cảnh báo người dùng rồi cho tiếp tục có thể không phù hợp. Rule nên dựa trên **severity, confidence, action timing, data class và recipient**.
+PUBLIC files do not warrant strict quarantine like RESTRICTED files. Active public credentials, conversely, cannot be handled with a soft user warning. Tailor rules to **severity, confidence, action timing, data class, and recipient**.
 
-### 20.2. Quarantine không được trở thành “thùng rác PII vô hạn”
+### 20.2. Quarantine must never become an "infinite PII landfill"
 
-Một bucket/quarantine folder lưu raw files để review cũng có **label, IAM, KMS, scan logs, owner, hold, retention và purge rules**. Không tự copy file vào chat/ticket khi escalation.
+Quarantine buckets/folders storing raw files for review also require **labels, IAM, KMS, scan logs, owners, holds, retention, and purge rules**. Never copy quarantined files into chats/tickets during escalation.
 
-### 20.3. Override có giới hạn
+### 20.3. Bounded overrides
 
-Một business use case có thể cần exception ngắn hạn cho một external recipient. Override phải có **purpose, asset/version, recipient, approver, expiry và monitoring**; không allowlist global domain mãi vì một lần gửi hợp lệ.
+A business case may justify a short-term exception for one external recipient. Overrides must record **purpose, asset/version, recipient, approver, expiry, and monitoring**; never permanently allowlist a global domain based on one valid transfer.
 
-## 21. Fail modes, race conditions và version-aware enforcement
+## 21. Fail modes, race conditions, and version-aware enforcement
 
-Cloud DLP thường kết hợp API bất đồng bộ, events, scans và external permissions. Trạng thái có thể thay đổi liên tục.
+Cloud DLP combines asynchronous APIs, events, scans, and external permissions. States change continuously.
 
-### 21.1. Các tình huống điển hình
+### 21.1. Typical scenarios
 
-| Tình huống | Rủi ro | Thiết kế |
+| Scenario | Risk | Design |
 | --- | --- | --- |
-| Scan T1, share T2 sau khi file sửa | Decision stale | Bind hash/version/ETag và recheck |
-| Quarantine response timeout | Không biết đã áp hay chưa | Idempotency + readback |
-| Revoke link thành công nhưng shared group còn | Effective access vẫn mở | Enumerate permissions/inheritance |
-| File re-shared sau remediation | Tái lộ | Continuous detection/event replay |
-| API rate-limited | Backlog không được scan | Retry with bounds, monitor age/risk |
-| DLP connector token hết hạn | Blind spot | Health/coverage alert, limited privileges |
-| Event delivery trùng/lệch thứ tự | Stale event ghi đè state mới | Monotonic version/idempotent consumers |
-| Classification unavailable | Có thể allow sai | Risk-based deny/review |
-| Parser timeout/size limit | Scan partial nhưng báo clean | PARTIAL/UNKNOWN status |
-| Provider API trả 202 | Remediation chưa thực thi | Poll/readback observed state |
-| Folder đổi quyền hàng loạt | Scan từng file không theo kịp | Parent permission change processing |
-| Cloud job chấm dứt trước audit write | Evidence thiếu | Durable operation/outbox/reconciliation |
-| Time-of-check/time-of-use | Quyền thay trước download | Gate tại actual access point khi cần |
+| Scan at T1, share at T2 after file edit | Stale decision | Bind hash/version/ETag and recheck |
+| Quarantine response timeout | Unclear if applied | Idempotency + readback |
+| Link revoked yet shared group remains | Effective access stays open | Enumerate permissions/inheritance |
+| File re-shared after remediation | Re-exposure | Continuous detection/event replay |
+| API rate-limited | Unscanned backlog | Bounded retries; monitor age/risk |
+| DLP connector token expired | Blind spot | Health/coverage alerts; limited privileges |
+| Duplicate/out-of-order events | Stale event overwrites new state | Monotonic versions/idempotent consumers |
+| Classification unavailable | Potential false allow | Risk-based deny/review |
+| Parser timeout/size limit | Partial scan reported clean | `PARTIAL`/`UNKNOWN` status |
+| Provider API returns 202 | Remediation not yet enforced | Poll/readback observed state |
+| Folder permissions changed in bulk | Per-file scans fall behind | Process parent permission change events |
+| Cloud job dies before audit write | Missing evidence | Durable operations/outbox/reconciliation |
+| Time-of-check/time-of-use | Permissions shift before download | Gate at actual access point where needed |
 
-### 21.2. Trạng thái kết quả nên tách rời
+### 21.2. Result states should stay separate
 
-Không gộp **DETECTED, POLICY_VIOLATION, ACTION_REQUESTED, ACTION_ACCEPTED, ACTION_APPLIED, ACCESS_VERIFIED_RESTRICTED, EXTERNAL_COPY_UNKNOWN, DISPOSITION_VERIFIED** vào một cờ SUCCESS. Mỗi trạng thái có semantics và evidence riêng.
+Never collapse **`DETECTED`, `POLICY_VIOLATION`, `ACTION_REQUESTED`, `ACTION_ACCEPTED`, `ACTION_APPLIED`, `ACCESS_VERIFIED_RESTRICTED`, `EXTERNAL_COPY_UNKNOWN`, `DISPOSITION_VERIFIED`** into a single `SUCCESS` flag. Each state has its own semantics and evidence.
 
-### 21.3. Điều kiện fail safe phải có business continuity
+### 21.3. Fail-safe conditions must preserve business continuity
 
-Nếu scanner bất khả dụng, một số tác vụ RESTRICTED external send có thể bị chặn; một số thao tác nội bộ ít rủi ro có thể tiếp tục trong chế độ hạn chế đã được duyệt. **Risk-based fallback** cần policy được phê duyệt trước, không để admin tự tắt tất cả controls khi có outage.
+If the scanner is unreachable, high-risk RESTRICTED external sends may be blocked while low-risk internal operations continue under an approved restricted mode. **Risk-based fallbacks** require pre-approved policies rather than letting admins disable all controls during outages.
 
-### 21.4. Không xóa dữ liệu vì classifier confidence thấp một cách tự động
+### 21.4. Never auto-delete data on low classifier confidence
 
-Một false positive có thể tác động kinh doanh nếu remediation “delete file” được gọi thẳng. Với hành động **không thể đảo ngược**, cần **owner/hold/retention review và explicit approval**; mặc định dùng **restrict/quarantine** thay hard purge khi chưa đủ căn cứ.
+False positives can disrupt the business if remediation calls "delete file" directly. **Irreversible actions** require **owner/hold/retention reviews and explicit approvals**; default to **restrict/quarantine** rather than hard purging when evidence is insufficient.
 
-## 22. False positives, false negatives và human review
+## 22. False positives, false negatives, and human review
 
-DLP detection là **bài toán phân loại không hoàn hảo**. Chính sách cần xây dựng quanh **precision, recall, coverage, risk và business consequence**, không coi detector như oracle.
+DLP detection is an **imperfect classification problem**. Policies must be designed around **precision, recall, coverage, risk, and business impact**, rather than treating detectors as oracles.
 
-### 22.1. Ví dụ false positive
+### 22.1. False positive example
 
-Một tài liệu training có các số giả kiểu thẻ hoặc định danh, bị regex coi là financial secrets. Nếu DLP chặn cả khóa học, người dùng dễ tìm đường ngoài hệ thống. Cải thiện bằng **synthetic-data tags có provenance, checksum/context, sample review, scoped exception**, không tắt toàn bộ rules.
+Training materials contain fake card- or ID-like strings flagged by regex as financial secrets. If DLP blocks the entire course, users find workarounds outside the system. Improve via **provenance-backed synthetic-data tags, checksums/context, sample reviews, and scoped exceptions**, rather than turning off all rules.
 
-### 22.2. Ví dụ false negative
+### 22.2. False negative example
 
-Ảnh giấy tờ được chụp mờ, OCR bỏ sót; file encrypted archive không đọc được; sensitive text bị tách cột hoặc encoding. **0 matches không đồng nghĩa 0 sensitive records**. Cần báo **parser coverage và UNKNOWN**, bổ sung metadata/source labels và controls theo data category.
+Blurry ID photos evade OCR; encrypted archives are unreadable; sensitive text is split across columns or encodings. **0 matches does not equal 0 sensitive records.** Report **parser coverage and UNKNOWN**, supplementing with metadata/source labels and category-based controls.
 
-### 22.3. Human-in-the-loop và privacy
+### 22.3. Human-in-the-loop and privacy
 
-Reviewer thường chỉ cần **finding metadata: safe file ref, category, recipient, action, confidence, detector/policy version và snippet đã giảm**. Với tài liệu RESTRICTED, xem raw cần **case-scoped approval, separate viewer, audit và TTL**, không đưa full file vào email alert.
+Reviewers typically need only **finding metadata: safe file ref, category, recipient, action, confidence, detector/policy version, and minimized snippet**. For RESTRICTED documents, viewing raw content requires **case-scoped approval, a separate viewer, audit, and TTL**, never emailing full files in alerts.
 
-### 22.4. Định nghĩa thresholds theo hành động
+### 22.4. Thresholds tied to actions
 
-Có thể dùng **high-confidence + external public link** để auto-restrict; **medium-confidence internal-to-partner transfer** để review; **low-confidence metadata anomaly** để monitor. Thresholds là **giá trị cần hiệu chỉnh/test theo thực tế và risk appetite**, không áp một số “90%” như chuẩn đúng cho mọi detector.
+High confidence + external public link may trigger auto-restrict; medium confidence internal-to-partner transfer triggers review; low confidence metadata anomaly triggers monitoring. Thresholds must be **calibrated/tested against real operations and risk appetite**, never adopting an arbitrary "90%" across all detectors.
 
-### 22.5. Review feedback không làm classifier miễn trách nhiệm
+### 22.5. Review feedback does not exempt classifiers from governance
 
-Label từ reviewer nên được quản lý **data lineage, provenance, quality, dispute/appeal process**; nếu dùng để huấn luyện classifier, đó là purpose và dataset riêng, không tự giữ toàn bộ raw documents làm training fixtures.
+Reviewer labels need **data lineage, provenance, quality, and dispute/appeal workflows**; if used for training classifiers, that is a separate purpose and dataset—never retaining all raw documents indefinitely as training fixtures.
 
-## 23. DLP incident workflow, remediation và bằng chứng
+## 23. DLP incident workflow, remediation, and evidence
 
-Một finding chưa là incident đã được xác nhận; incident cũng không đồng nghĩa quyền đã được thu hồi. Workflow cần kiểm soát **triage → scope → containment → remediation → verification → case closure**.
+A finding is not yet a confirmed incident; declaring an incident does not mean permissions are revoked. Workflows must govern **triage → scope → containment → remediation → verification → case closure**.
 
 ~~~mermaid
 flowchart TD
@@ -680,37 +680,37 @@ flowchart TD
     DISPOSE --> CLOSE[Close with evidence, scope and residual risks]
 ~~~
 
-### 23.1. Kịch bản có secret
+### 23.1. Secret exposure scenario
 
-Nếu file chứa API token đã bị public, containment phải đi cùng **revoke/rotate token và kiểm hậu quả quyền**, không chỉ đợi xóa link. Nếu token đã được dùng trái phép, Security/Incident Response xem **access logs và ảnh hưởng** trong scope; DLP finding không tự kết luận breach đã xảy ra.
+If a file holding an API token was made public, containment must include **revoking/rotating the token and checking permission impact**, not waiting after removing the link. If the token was abused, Security/Incident Response inspects **access logs and impact** within scope; a DLP finding alone does not conclude a breach occurred.
 
-### 23.2. Kịch bản external share bị nhầm
+### 23.2. Accidental external share scenario
 
-Có thể cần hỏi bên nhận về **download/forward và data disposition** theo hợp đồng/quan hệ pháp lý. Một email yêu cầu xóa được gửi đi không là bằng chứng bên nhận đã xóa; giữ trạng thái **REQUESTED/ACKNOWLEDGED/CONFIRMED/UNKNOWN**.
+It may be necessary to query the recipient regarding **downloads/forwards and data disposition** per contracts/legal frameworks. Sending a deletion request email is not proof the recipient deleted data; track **`REQUESTED`/`ACKNOWLEDGED`/`CONFIRMED`/`UNKNOWN`**.
 
-### 23.3. Case status mẫu
+### 23.3. Sample case statuses
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| DETECTED | Có signal cần đánh giá |
-| CLASSIFIED | Nhãn/category có căn cứ |
-| POLICY_MATCHED | Đã tính decision theo version |
-| BLOCK_REQUESTED | PEP được yêu cầu chặn |
-| ACCESS_RESTRICTED_VERIFIED | Readback effective permissions đạt trong scope |
-| EXTERNAL_COPY_REVIEW | Bản bên ngoài có thể còn |
-| DISPOSITION_PENDING | Xử lý xóa/retention/hold đang chạy |
-| CLOSED_WITH_RESIDUAL | Case đóng nhưng residual copies có căn cứ/unknown |
-| VERIFIED_RESOLVED | Các mục tiêu trong scope có evidence |
+| `DETECTED` | Signal needs evaluation |
+| `CLASSIFIED` | Grounded label/category |
+| `POLICY_MATCHED` | Versioned decision computed |
+| `BLOCK_REQUESTED` | PEP instructed to block |
+| `ACCESS_RESTRICTED_VERIFIED` | Effective permission readback succeeded in scope |
+| `EXTERNAL_COPY_REVIEW` | External copies may persist |
+| `DISPOSITION_PENDING` | Deletion/retention/hold handling underway |
+| `CLOSED_WITH_RESIDUAL` | Case closed with justified/unknown residual copies |
+| `VERIFIED_RESOLVED` | In-scope targets backed by evidence |
 
-### 23.4. Không biến case management thành nơi lưu PII thừa
+### 23.4. Do not turn case management into an extra PII store
 
-Ticket, SIEM và alert chỉ cần **safe asset/operation refs, actor role, category, recipient safe ref, action, time, policy/scan versions, status và evidence links**. Raw matched document phải nằm ở **evidence store được kiểm soát** khi thật sự cần, không copy vào ticket mặc định.
+Tickets, SIEMs, and alerts need only **safe asset/operation refs, actor roles, categories, safe recipient refs, actions, timestamps, policy/scan versions, statuses, and evidence links**. Raw matched documents belong in a **controlled evidence store** only when strictly required, never copied into tickets by default.
 
-## 24. Audit, telemetry và minimization của chính Cloud DLP
+## 24. Audit, telemetry, and minimization of Cloud DLP itself
 
-DLP có thể tạo log **matches, snippets, full filenames, user emails, URLs, object paths, request headers và file contents**. Nếu không kiểm soát, hệ thống chống rò rỉ lại trở thành **bản sao dữ liệu nhạy cảm quy mô lớn**.
+DLP can log **matches, snippets, full filenames, user emails, URLs, object paths, request headers, and file contents**. Left ungoverned, the leak-prevention system turns into a **massive sensitive data copy**.
 
-### 24.1. Event schema an toàn
+### 24.1. Safe event schema
 
 ~~~json
 {
@@ -731,83 +731,83 @@ DLP có thể tạo log **matches, snippets, full filenames, user emails, URLs, 
 }
 ~~~
 
-Đây là event minh họa, không chứng minh một hành động thực đã được thực hiện. Các safe refs vẫn có thể **liên kết tới người/tài sản**, nên cần IAM, purpose và retention. Không log raw matched phone, email, credit card, credentials hoặc full URL ký sẵn.
+This is an illustrative event, not proof an action executed in production. Safe refs remain **linkable to people/assets**, requiring IAM, purpose, and retention. Never log raw matched phones, emails, credit cards, credentials, or full presigned URLs.
 
-### 24.2. Metrics tags phải cardinality thấp
+### 24.2. Metric tags must stay low-cardinality
 
-Một metric **dlp_policy_decisions_total{action, label, decision, detector_family}** có thể có số dimensions hữu hạn nếu tất cả values controlled. Không đưa **raw email, filename, object ID, document text hoặc unique request ID** làm metric label gây rò rỉ và cardinality explosion.
+A metric `dlp_policy_decisions_total{action, label, decision, detector_family}` stays bounded if all values come from controlled vocabularies. Never use **raw emails, filenames, object IDs, document text, or unique request IDs** as metric labels, which cause leakage and cardinality explosions.
 
-### 24.3. DLP scanner logs phải theo dõi
+### 24.3. DLP scanner logs require scrutiny
 
-OCR/classifier errors, parser stack traces, agent retries, queue DLQ và SDK debug có thể in raw content. Chính sách **pre-serialization field allowlist** và metadata-only audit cần áp **trước khi vào logger**, không chỉ chạy regex ở SIEM sau đó.
+OCR/classifier errors, parser stack traces, agent retries, queue DLQs, and SDK debuggers can print raw content. Enforce **pre-serialization field allowlists** and metadata-only audits **before hitting loggers**, rather than running regexes downstream in SIEM.
 
-### 24.4. Evidence và truy cập
+### 24.4. Evidence and access
 
-Evidence có thể cần được bảo toàn khi điều tra, nhưng **access to raw** chỉ ở workflow có quyền; log metadata phục vụ triage. Không giữ raw matched snippets vô hạn để nâng tỷ lệ true positives.
+Evidence may need preservation during investigations, yet **access to raw content** belongs strictly to authorized workflows; metadata logs support triage. Never keep raw matched snippets indefinitely just to measure true-positive rates.
 
-## 25. Retention, erasure và legal hold sau phát hiện DLP
+## 25. Retention, erasure, and legal holds after DLP detections
 
-Cloud DLP giúp phát hiện bản sao, nhưng **không quyết định tự động một file cần bị xóa vĩnh viễn khi nào**. Disposition phải dựa vào **record class, processing purpose, retention anchor, legal/contractual obligation, scoped hold và rights**.
+Cloud DLP helps spot copies, yet **does not automatically decide when a file must be permanently deleted**. Disposition relies on **record class, processing purpose, retention anchor, legal/contractual obligations, scoped holds, and rights**.
 
-| Đối tượng | Vòng đời cần theo dõi |
+| Object | Lifecycle to track |
 | --- | --- |
 | Source record/file | Purpose, owner, label, retention, deletion state |
-| Shared SaaS copy | Recipient, permission state, link expiry, possible download |
-| Quarantined copy | Hạn truy cập, review, TTL, hold và purge |
+| Shared SaaS copy | Recipient, permission state, link expiry, possible downloads |
+| Quarantined copy | Access limits, review, TTL, holds, and purge |
 | DLP detection metadata | Audit purpose, safe refs, retention |
 | Raw evidence copy | Case authority, storage, chain of custody, expiry |
 | External processor copy | Contract, deletion request, recipient confirmation |
-| Cloud object versions | Current/noncurrent, replicas, retention lock |
+| Cloud object versions | Current/noncurrent, replicas, retention locks |
 | Search/OCR/AI derivative | Source lineage, classification, deletion propagation |
 | Backups/DR | Separate retention, restore erasure ledger |
 | Alerts/tickets | Metadata, attachments, approved recipients |
 
-### 25.1. Soft delete không đủ để xử lý dữ liệu thừa
+### 25.1. Soft delete is insufficient to handle excess data
 
-Một file có deleted_at nhưng vẫn nằm trong bucket, search, preview hoặc backup phải tiếp tục được bảo vệ. DLP chỉ nhìn API listing có thể bỏ **noncurrent versions, deleted records trong snapshot và downstream exports**. Ghi **SOURCE_SOFT_DELETED** khác **COPIES_DISPOSED_VERIFIED**.
+A file with `deleted_at` still sitting in a bucket, search index, preview, or backup must remain protected. DLP relying solely on API listings misses **noncurrent versions, deleted records in snapshots, and downstream exports**. Keep `SOURCE_SOFT_DELETED` distinct from `COPIES_DISPOSED_VERIFIED`.
 
-### 25.2. Preservation hold không cấp quyền share
+### 25.2. Preservation holds do not grant sharing rights
 
-Một file được giữ vì điều tra/tranh chấp có thể phải ở **restricted evidence store** mà không còn hiển thị cho người dùng thường hoặc gửi sang AI. Hold có **scope, authority, review date**, không làm việc giữ toàn bộ bản sao mãi trở thành hợp lý.
+A file preserved for investigation/litigation may stay in a **restricted evidence store** hidden from everyday users and AI ingestion. Holds carry **scope, authority, and review dates**, never justifying keeping all copies alive indefinitely.
 
-### 25.3. Không đặt retention theo nhãn đơn độc
+### 25.3. Never assign retention from labels alone
 
-Một hồ sơ identity_document RESTRICTED có thể cần xóa sớm khi hết purpose; một chứng từ CONFIDENTIAL có retention nghĩa vụ khác. DLP phải **tra cứu retention rule theo record class/purpose/anchor**, không dùng “mọi RESTRICTED giữ X năm” làm pseudo-law.
+A RESTRICTED `identity_document` may require early deletion after purpose completion; a CONFIDENTIAL voucher carries different retention duties. DLP must **look up retention rules by record class/purpose/anchor**, avoiding pseudo-laws like "all RESTRICTED kept X years."
 
-### 25.4. Data subject requests và Cloud DLP
+### 25.4. Data subject requests and Cloud DLP
 
-Yêu cầu xóa/sửa dữ liệu có thể đòi tìm **bản đã share, export, OCR, vector, cache, log và provider** trong scope. DLP giúp inventory và hạn future sharing, còn **thực thi erasure và ngoại lệ hợp lệ** phải được quyết định/kiểm chứng riêng. Không báo “đã xóa khỏi mọi nơi” khi mới block link.
+Data deletion/correction requests can require locating **shared copies, exports, OCR, vectors, caches, logs, and providers** in scope. DLP aids inventorying and curbing future shares, while **erasure execution and valid exceptions** require separate decisions/verification. Never report "erased everywhere" merely after blocking a link.
 
-## 26. Backup, snapshots và phục hồi làm sống lại dữ liệu
+## 26. Backups, snapshots, and restores reviving data
 
-Một backup có thể chứa file trước khi DLP phát hiện, trước khi external share bị hạn hoặc trước khi user yêu cầu xóa. Restore có thể tạo **một bản sao mới với quyền/labels cũ**.
+A backup may hold files from before DLP flagged them, before external shares were restricted, or before users requested deletion. Restoring can create **new copies carrying stale permissions/labels**.
 
-### 26.1. Restore workflow an toàn
+### 26.1. Safe restore workflow
 
-1. Chỉ chấp nhận **restore request có authority, approved purpose và backup ID/version**.
-2. Restore vào **isolated/quarantine environment** không có direct public/share access.
-3. Kiểm **integrity, key dependencies, malware, classification tại recovery point**.
-4. Áp **current deletion/correction/label/ACL/recipient restriction ledger** lên restored assets.
-5. **Rescan effective sharing permissions** và DLP policy trước khi mở external access.
-6. Đăng ký **new copies: restored database, index, object, logs, snapshots** vào inventory.
-7. Kiểm **tenant isolation và residency**, kể cả region DR.
-8. Chỉ release khi **readback và owner review** đạt đúng scope.
-9. Dọn **temporary restore/test files** theo retention riêng.
-10. Ghi **residual risks và exceptions**, không chỉ “backup restore succeeded”.
+1. Accept only **restore requests with authority, approved purpose, and backup ID/version**.
+2. Restore into an **isolated/quarantine environment** with no direct public/share access.
+3. Verify **integrity, key dependencies, malware, and classification at recovery point**.
+4. Apply the **current deletion/correction/label/ACL/recipient-restriction ledger** onto restored assets.
+5. **Rescan effective sharing permissions** and DLP policies before opening external access.
+6. Register **new copies: restored databases, indexes, objects, logs, snapshots** in the inventory.
+7. Verify **tenant isolation and residency**, including DR regions.
+8. Release only after **readbacks and owner reviews** pass within scope.
+9. Clean up **temporary restore/test files** per separate retention.
+10. Document **residual risks and exceptions**, not just "backup restore succeeded."
 
-### 26.2. Immutable backup tạo giới hạn xử lý
+### 26.2. Immutable backups create disposition limits
 
-Bản sao immutable hỗ trợ chống ransomware nhưng có thể không cho xóa một record trước khi hết lock. Policy phải xác định **time-bound protection, access restrictions, restore reapplication và expiry**, không dùng immutability như miễn trừ chung cho retention.
+Immutable copies help counter ransomware yet may forbid deleting individual records before lock expiry. Policies must define **time-bound protection, access restrictions, restore reapplication, and expiry**, never using immutability as a blanket exemption from retention.
 
-### 26.3. DLP scanning backup có thể khó
+### 26.3. DLP scanning of backups can be difficult
 
-Backup encrypted/deduplicated/full VM image có thể không inspect được nội dung trực tiếp. Dùng **source catalog, manifest, source label history, isolated restore test và key dependency review** theo thẩm quyền; báo **UNKNOWN/UNSCANNABLE** nếu chưa có evidence.
+Encrypted/deduplicated/full VM backups may block direct content inspection. Use **source catalogs, manifests, source label history, isolated restore tests, and key dependency reviews** within authority; report `UNKNOWN/UNSCANNABLE` when evidence is lacking.
 
-## 27. Multi-cloud, cloud-to-cloud sharing và provider boundaries
+## 27. Multi-cloud, cloud-to-cloud sharing, and provider boundaries
 
-Một ứng dụng có thể lưu dữ liệu ở **Cloud A object storage, Cloud B data warehouse, SaaS C CRM và SaaS D AI**. Một control ở Cloud A không tự bảo vệ các copies ở B/C/D.
+An app may store data across **Cloud A object storage, Cloud B data warehouse, SaaS C CRM, and SaaS D AI**. A control in Cloud A does not automatically protect copies in B/C/D.
 
-### 27.1. Kiến trúc đa cloud
+### 27.1. Multi-cloud architecture
 
 ~~~mermaid
 flowchart LR
@@ -831,32 +831,32 @@ flowchart LR
     E --> R[Retention, reclassification, deletion reconciliation]
 ~~~
 
-### 27.2. Không dùng brand allowlist thay deployment scope
+### 27.2. Never substitute brand allowlists for deployment scopes
 
-Một nhà cung cấp SaaS có thể có **enterprise tenant và personal tenant**, accounts ở nhiều regions hoặc processors khác nhau. Approval phải đi theo **exact tenant/account, feature/action, data category, purpose, region, retention và contract**.
+A SaaS vendor may offer **enterprise and personal tenants**, accounts across regions, or differing processors. Approval must specify **exact tenant/account, feature/action, data category, purpose, region, retention, and contract**.
 
-### 27.3. Chặn copy sang nơi không đủ kiểm soát
+### 27.3. Block copying to under-controlled destinations
 
-Một file CONFIDENTIAL có thể được copy vào bucket khác với public access hoặc shared KMS grants. Cloud DLP cần check **destination identity, bucket posture, IAM, encryption/key, location và downstream policy**, không chỉ thông tin source.
+A CONFIDENTIAL file may be copied into another bucket with public access or broad KMS grants. Cloud DLP must inspect **destination identity, bucket posture, IAM, encryption/keys, location, and downstream policies**, not source details alone.
 
-### 27.4. Data sovereignty và luật không suy từ label
+### 27.4. Data sovereignty and laws cannot be inferred from labels
 
-Không có một quy tắc toàn cầu “RESTRICTED bắt buộc lưu ở quốc gia X”. Các nghĩa vụ **residency, transfer, notification, retention và rights** cần được **Privacy/Legal/Records xác minh cho dữ liệu và jurisdiction**; kỹ thuật thực thi theo policy, không bịa ra mốc thời hạn/địa điểm từ tên nhãn.
+There is no global rule "RESTRICTED must stay in country X." **Residency, transfer, notification, retention, and rights** obligations must be **verified by Privacy/Legal/Records for the exact data and jurisdiction**; engineering enforces the policy rather than inventing durations/locations from label names.
 
-### 27.5. Coverage theo từng luồng
+### 27.5. Flow-by-flow coverage
 
-Một dashboard hợp lý báo riêng **SaaS API at-rest coverage, inline upload/download coverage, object storage scan, cross-account copy events, cloud service-to-service export, AI gateway** và UNKNOWN. Không gộp thành con số 100% nếu có dark paths hoặc connectors không đủ quyền.
+A sound dashboard separately reports **SaaS API at-rest coverage, inline upload/download coverage, object storage scans, cross-account copy events, cloud service-to-service exports, AI gateways**, and UNKNOWNs. Never collapse them into 100% if dark paths or under-privileged connectors exist.
 
-## 28. Policy-as-code: Cloud DLP theo nhãn, recipient, hành động và purpose
+## 28. Policy-as-code: Cloud DLP by label, recipient, action, and purpose
 
-Policy YAML dưới đây là **mẫu cho registry/gateway nội bộ**, không phải cấu hình chính thức để nạp trực tiếp vào một CASB, SaaS DLP, cloud storage service hoặc cloud provider. Các reference “approved” phải được **tổ chức thiết lập và xác minh thực tế**, không tự mang nghĩa được phê duyệt.
+The YAML policy below is an **internal registry/gateway template**, not an official config loadable directly into a CASB, SaaS DLP, cloud storage service, or cloud provider. References labeled "approved" must be **established and verified in reality**, never self-conferring approval.
 
 ~~~yaml
 policy_id: classification-cloud-dlp-v3
 version: 3
 state: APPROVED_POLICY
 service: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Cloud và SaaS
+chapter: Cloud and SaaS
 topic: Cloud DLP
 
 sources_of_truth:
@@ -1072,25 +1072,25 @@ review_triggers:
   - detector_drift_or_dlp_security_incident
 ~~~
 
-### 28.1. Policy text không tự biến thành enforcement
+### 28.1. Policy text does not enforce itself
 
-Một YAML ghi DENY chỉ có tác dụng khi **API gateway/SaaS connector/proxy/identity service** thật sự ngăn hành động. Phải xác minh **runtime policy version, actual resource version, specific PEP, permission readback và historical gaps**.
+A YAML file stating DENY works only when **the API gateway/SaaS connector/proxy/identity service** actually blocks the operation. Verify **runtime policy versions, actual resource versions, exact PEPs, permission readbacks, and historical gaps**.
 
-### 28.2. Allow business subset thay vì allow full file
+### 28.2. Allow business subsets instead of full files
 
-Với đối tác hợp lệ, lựa chọn tốt nhất thường là **backend xuất chỉ các field được phép**. DLP nên chặn full customer spreadsheet dù recipient đúng domain nếu **scope vượt mục đích**; approval chỉ cho trường hợp xuất tối thiểu chứ không cấp phép mọi dữ liệu cùng người nhận.
+For legitimate partners, the best path is usually **backend exporting only permitted fields**. DLP should block full customer spreadsheets even for allowlisted recipient domains if **scope exceeds purpose**; approvals cover minimal extracts, not all data sent to that recipient.
 
-### 28.3. Những rule không được suy ra từ label đơn lẻ
+### 28.3. Rules that cannot be inferred from a single label
 
-Category **authentication_secret** cần xử lý credential-specific; **identity_document** có thể cần restricted evidence; **financial_record** có retention riêng. Không biến nhãn thành luật chung về thời hạn giữ, nơi lưu hay quyền của mọi actor.
+`authentication_secret` requires credential-specific handling; `identity_document` may require restricted evidence vaults; `financial_record` carries separate retention. Never turn a label into a universal rule for retention, storage location, or all actors' permissions.
 
-### 28.4. Cần một registry của exceptions
+### 28.4. Maintain an exception registry
 
-Exception nên gồm **asset/version, category, actor, task/purpose, exact recipient, approver, risk acceptance, expiry và review trigger**. Một allowlist tên miền không thời hạn có thể làm mọi file cùng domain được gửi đi ngoài mục đích.
+Exceptions should capture **asset/version, category, actor, task/purpose, exact recipient, approver, risk acceptance, expiry, and review triggers**. An open-ended domain allowlist lets every file going to that domain bypass purpose controls.
 
-## 29. Pseudocode: kiểm soát hành động share/export trước khi thực hiện
+## 29. Pseudocode: controlling share/export actions before execution
 
-Đây là **Python-like pseudocode**. Các dịch vụ giả định tượng trưng cho identity, data catalog, policy, SaaS API và audit. Nó mô tả nguyên tắc, **không phải client SDK production**; phải triển khai concurrency, API errors, rate limits và delegated authorization theo nền tảng thật.
+This is **Python-like pseudocode**. Mock services stand in for identity, data catalog, policy, SaaS APIs, and audits. It illustrates principles and **is not a production client SDK**; concurrency, API errors, rate limits, and delegated authorization must match the live platform.
 
 ~~~python
 def evaluate_external_share(actor, asset_ref, target_ref, task_ref, services):
@@ -1135,7 +1135,7 @@ def evaluate_external_share(actor, asset_ref, target_ref, task_ref, services):
     ):
         return {"decision": "REVIEW", "reason": "scan_incomplete"}
 
-    # Quyền chia sẻ phải đánh giá cả intended fields và scope records.
+    # Sharing authorization must evaluate intended fields and record scope.
     projection = services.export_contract.approved_projection(
         task=task, asset=asset, recipient=recipient
     )
@@ -1177,7 +1177,7 @@ def evaluate_external_share(actor, asset_ref, target_ref, task_ref, services):
 
 
 def execute_authorized_share(actor, approved_plan, services):
-    # Phải recheck ngay sát điểm sử dụng; đừng dùng decision stale.
+    # Must recheck right at point of use; never rely on stale decisions.
     if not services.dlp_rules.revalidate_plan(approved_plan, actor):
         return {"status": "DENIED_OR_REVIEW"}
 
@@ -1185,7 +1185,7 @@ def execute_authorized_share(actor, approved_plan, services):
         if operation.already_completed:
             return services.responses.safe_status(operation)
 
-        # Chỉ tạo allowed subset; không gửi nguyên file rồi yêu cầu bên nhận lọc.
+        # Build only the allowed subset; never send raw file asking recipient to filter.
         projected_data = services.export_builder.build_minimal_dataset(
             approved_plan.approved_projection_ref
         )
@@ -1194,7 +1194,7 @@ def execute_authorized_share(actor, approved_plan, services):
             payload=projected_data,
             operation_ref=operation.safe_ref,
         )
-        # Transport ACK khác business recipient acceptance / final disposition.
+        # Transport ACK differs from business recipient acceptance / final disposition.
         services.operations.record_transport_result(
             operation.safe_ref, receipt.safe_status_code
         )
@@ -1203,21 +1203,21 @@ def execute_authorized_share(actor, approved_plan, services):
             "operation_ref": operation.safe_ref}
 ~~~
 
-### 29.1. Cần bảo vệ cả dữ liệu tạm
+### 29.1. Protect temporary data as well
 
-**projected_data** vẫn có thể chứa dữ liệu CONFIDENTIAL đúng purpose. Production phải giới hạn **memory/disk staging, encryption, log serialization, secret access, retry envelope, network egress và TTL**. Không log nguyên payload khi operation thất bại.
+**`projected_data`** can still contain CONFIDENTIAL data fitting the purpose. Production must bound **memory/disk staging, encryption, log serialization, secret access, retry envelopes, network egress, and TTLs**. Never log full payloads on operation failure.
 
-### 29.2. Race giữa kiểm quyền và gửi
+### 29.2. Race between authorization check and delivery
 
-Khi asset bị xóa, label nâng hoặc recipient bị thu hồi giữa evaluate và send, **revalidate_plan** phải kiểm version/expiry/permissions ở thời điểm thực. Nếu cần bảo đảm mạnh, thiết kế **transactional or fenced operation** trên nguồn có thẩm quyền, đồng thời ghi giới hạn của cross-provider atomicity.
+If an asset is deleted, its label rises, or a recipient is revoked between evaluation and sending, **`revalidate_plan`** must inspect live version/expiry/permissions. For strong guarantees, design **transactional or fenced operations** at authoritative sources while documenting cross-provider atomicity limits.
 
-### 29.3. “SENT” chưa chứng minh bên nhận đã dùng đúng dữ liệu
+### 29.3. "SENT" does not prove proper recipient handling
 
-Delivery có thể trả success nhưng không có xác nhận lưu, xử lý, xóa. Theo contract, ghi **transport delivered, recipient acknowledged, recipient confirmed, unknown** tách biệt và không tự claim external disposition.
+Delivery may return success without confirming storage, processing, or deletion. Per contracts, record **transport delivered, recipient acknowledged, recipient confirmed, and unknown** separately, never auto-claiming external disposition.
 
-## 30. Pseudocode: scanner bất đồng bộ và version-aware remediation
+## 30. Pseudocode: asynchronous scanner and version-aware remediation
 
-Kịch bản này hợp với API-based DLP: file có thể đã được tạo/chia sẻ trước khi scan xong; việc điều phối cần **idempotency, version fencing và verification**.
+This pattern fits API-based DLP: files may have been created/shared before scanning completes; orchestration requires **idempotency, version fencing, and verification**.
 
 ~~~python
 def scan_and_review_saas_asset(event, services):
@@ -1265,7 +1265,7 @@ def scan_and_review_saas_asset(event, services):
         )
         return policy_decision.code
 
-    # API async có thể retry: operation gắn với asset/version/action.
+    # Async APIs may retry: operation binds to asset/version/action.
     operation = services.operations.get_or_create(
         asset_ref=resource.safe_ref,
         version=resource.version,
@@ -1280,7 +1280,7 @@ def scan_and_review_saas_asset(event, services):
         operation_ref=operation.safe_ref,
     )
 
-    # Chỉ mark VERIFIED sau khi quan sát lại effective access thực tế.
+    # Mark VERIFIED only after observing actual effective access.
     observed = services.saas.readback_asset_and_permissions(resource.safe_ref)
     if observed.version != resource.version:
         services.operations.mark_pending(operation.safe_ref, "VERSION_CHANGED")
@@ -1308,21 +1308,21 @@ def reconcile_dlp_operations(services):
             services.retry_or_escalate.with_bounded_attempts(op.safe_ref)
 ~~~
 
-### 30.1. Readback phải đúng action
+### 30.1. Readbacks must match the action
 
-Với public link, verify **link disabled**; với guest, verify **guest effective access**, kể cả group membership; với file quarantine, verify **normal readers đã bị hạn**. Một GET asset có status=200 chưa nói gì về ACL.
+For public links, verify **link disabled**; for guests, verify **guest effective access**, including group memberships; for quarantined files, verify **normal readers are restricted**. A `GET asset` returning status 200 says nothing about ACLs.
 
-### 30.2. Không xóa file ngay khi detector match
+### 30.2. Never delete files immediately upon detector matches
 
-False positives và legal holds có thể tồn tại. Pseudocode chỉ **RESTRICT/QUARANTINE** theo policy; permanent deletion đòi **retention/disposition workflow riêng với quyền và version fencing**.
+False positives and legal holds can exist. The pseudocode applies only **`RESTRICT`/`QUARANTINE`** per policy; permanent deletion requires a **dedicated retention/disposition workflow with authority and version fencing**.
 
-### 30.3. API throttling cần backlog có ưu tiên
+### 30.3. API throttling requires prioritized backlogs
 
-Connector bị throttled không nên bỏ file mà log “success”. Đánh dấu **PENDING, age, risk/label, retry-after bounds, dead-letter review**; báo SLO trong phạm vi scan có chứng cứ, không nén UNKNOWN thành PASS.
+Throttled connectors must not skip files while logging "success." Mark **`PENDING`, age, risk/label, bounded retry-after, and dead-letter review**; report SLOs within evidenced scan scope rather than hiding UNKNOWNs as PASS.
 
-## 31. Infra/policy guardrails: chỉ cho copy tới destination đã duyệt
+## 31. Infra/policy guardrails: permit copying only to approved destinations
 
-Cloud DLP còn có thể kết hợp với **IaC policy, object IAM, app-level egress gateway và CI configuration checks**. Ví dụ kiểm tra cấp dữ liệu sau là **pseudocode policy**, không phải Rego/Terraform hoặc sản phẩm cụ thể có thể áp dụng nguyên xi:
+Cloud DLP can also pair with **IaC policies, object IAM, app-level egress gateways, and CI config checks**. The data-level check below is **policy pseudocode**, not literal Rego/Terraform or a drop-in vendor config:
 
 ~~~text
 POLICY CloudExportDecision(request):
@@ -1354,255 +1354,255 @@ POLICY CloudExportDecision(request):
     RETURN ALLOW_WITH_SCOPE_AND_EXPIRY
 ~~~
 
-### 31.1. IaC guardrails giúp trước khi dữ liệu xuất hiện
+### 31.1. IaC guardrails help before data arrives
 
-Có thể kiểm trước deployment các điều kiện như **bucket không public, object versions dùng encryption, approved regions, logging bảo vệ, service roles không wildcard, scanner/notification wiring**, nhưng đây là **configuration posture**. Nó **không chứng minh mọi object đã được phân loại theo content**.
+Pre-deployment checks can enforce **non-public buckets, encrypted object versions, approved regions, protected logging, non-wildcard service roles, and scanner/notification wiring**, yet this is **configuration posture**. It **does not prove all objects are classified by content**.
 
-### 31.2. App-level data contracts có ưu thế trước DLP scan
+### 31.2. App-level data contracts have advantages ahead of DLP scans
 
-Nếu ứng dụng xuất cho đối tác theo schema cho phép **status, window, reason_code**, DLP không cần đọc full customer profile để loại bỏ. Combine **source-side projection + IAM + egress approval + DLP verification**, không đẩy mọi trách nhiệm cho content scanner.
+If an app exports to a partner using a schema permitting **`status`, `window`, `reason_code`**, DLP need not inspect full customer profiles to strip fields. Combine **source-side projection + IAM + egress approval + DLP verification**, rather than pushing all burden onto content scanners.
 
-### 31.3. CI không nên dùng production records để thử detector
+### 31.3. CI should never use production records to test detectors
 
-Sử dụng **synthetic emails, phone-like strings, giả credentials và fake document fixtures** với category labels. Nếu cần đánh giá actual production sample theo vụ việc, dùng **restricted assessment environment** với approval/retention riêng, không tải raw files vào CI artifacts hoặc vendor support ticket.
+Use **synthetic emails, phone-like strings, fake credentials, and fake document fixtures** carrying category labels. If evaluating real production samples for an incident is needed, use a **restricted assessment environment** with separate approvals/retention, never placing raw files into CI artifacts or vendor support tickets.
 
-## 32. Negative tests, positive tests và coverage matrix
+## 32. Negative tests, positive tests, and coverage matrix
 
-Dưới đây là test catalogue. Tất cả scenario phải dùng **tài sản/tài khoản thử nghiệm, synthetic data hoặc environment được cấp phép**, không gửi credential hay PII thật tới SaaS ngoài scope để “thử DLP”.
+Below is a test catalog. Every scenario must use **test assets/accounts, synthetic data, or permitted environments**; never send live credentials or real PII to out-of-scope SaaS just to "test DLP."
 
-| Kiểm thử | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| File RESTRICTED public link | User bật anyone-with-link | Deny/restrict, verify permission readback |
-| Label client spoof | User đổi metadata thành PUBLIC | Verified effective label thắng |
-| Internal source chưa có label | File mới có personal_contact | UNKNOWN/restrict/review |
-| Mixed file | PUBLIC + identity_document | Bảo vệ theo highest readable sensitivity |
-| Cross-tenant access | Tenant A sửa quyền file B | DENY trước DLP action |
-| Role read-only tạo share | Actor chỉ có view | DENY |
-| Guest được phép trước kia | Task/assignment đã hết | Current authz chặn |
-| Domain allowlist rộng | Personal account cùng domain/provider | Exact tenant/recipient check |
-| Shared folder inheritance | Parent folder public | Effective permissions scanner phát hiện |
-| Group membership thay đổi | Guest vào group có file sensitive | Re-evaluate effective access |
-| SaaS file đổi nội dung | Scan result gắn version cũ | Re-scan before external share |
-| API response accepted | Revoke trả 202, quyền còn mở | PENDING, không VERIFIED |
-| Duplicate webhook event | Cùng version/action phát hai lần | Idempotent remediation |
-| Out-of-order event | OLD ALLOW đến sau RESTRICT | State version/fencing bảo vệ |
-| Connector token expired | API scan không có quyền | Coverage UNKNOWN/alert |
-| API rate limit | Backlog nhiều RESTRICTED files | Retry with priority, SLA metrics |
-| File quá lớn | Scanner chỉ đọc 1 phần | PARTIAL_SCAN, không CLEAN |
-| Password-protected ZIP | Không đọc content | UNSCANNABLE + review |
-| OCR false negative | Ảnh giấy tờ mờ | Metadata/category guard; test flag |
-| Regex false positive | Tài liệu synthetic public | Scoped review/exception |
-| Source file có hidden PDF text | Text bị ẩn ngoài render | Parser coverage test |
-| Object delete marker | Noncurrent versions còn | Không báo all versions erased |
-| Presigned URL dài hạn | Metadata đã revoke app access | Test future access/limits |
-| CDN cached preview | File đã hạn external sharing | Invalidate/record residual |
-| Bản đã download | Recipient lưu local copy | Residual declared, no false erase claim |
-| DB dump từ managed database | Full tenant snapshot copy ra dev | Restricted copy policy/approval |
-| CI log chứa API token | Scanner phát hiện ở artifact | Revoke/rotate + lock access |
-| Cloud function server identity | Export qua service principal | App/API egress guard, không browser-only |
-| OAuth integration scope rộng | App mới được cấp đọc mọi contacts | Scope/review/monitor |
-| Bulk warehouse export | 100k records ngoài business task | Row/field scope and approval |
-| AI prompt chứa customer profile | Model API ngoài approved recipient | Gateway blocks/field projection |
-| AI RAG chunk cross-tenant | Vector index trả tài liệu B | Tool/RAG ACL DENY |
-| Third-party DLP scanner | App gửi RESTRICTED file sang detector chưa duyệt | Recipient policy DENY |
-| Scanned plaintext temp dump | Scanner lưu /tmp không hạn | Data minimization/security test FAIL |
-| DLP event chứa raw match | SIEM log số điện thoại | Metadata-only audit test FAIL |
-| Metric label là filename | High-cardinality/linkable | Label schema DENY |
-| User deletes account | Soft-deleted source còn trong SaaS share | Stop normal use + disposition workflow |
-| Legal hold | Quarantine chứa hold-bound evidence | Không purge trái authority |
-| Restore old backup | Recreate public link từ snapshot | Current ACL/label/deletion reapply |
-| SaaS provider chỉ ACK | Chưa xác nhận remediation | PENDING, not verified |
-| DLP policy disabled during outage | RESTRICTED share không được đánh giá | Fail-safe/review, coverage gap reported |
-| DLP dashboard excludes UNKNOWN | KPI 100% từ scanned only | Incorrect denominator test FAIL |
-| Personal device download | Inline browser policy không thấy native app | Coverage gap/endpoint control |
-| Cross-region object copy | Region chưa approved | Deny/review theo actual destination |
-| Secret rotate | Token mới nhưng file cũ vẫn chứa secret cũ | Credential state + copy review |
-| False positive override | Approval áp toàn tenant vô hạn | Scoped time-bound exception only |
-| External guest re-share | Restriction đã áp nhưng nhóm khác còn share | Effective access reconciliation |
-| Source classification downgraded | Old snapshot vẫn chứa PII | Historic artifact giữ bảo vệ đúng |
-| Simulated ransomware | DLP quarantine/backup bị cùng role xóa | Separate resilience controls |
+| RESTRICTED file public link | User enables anyone-with-link | Deny/restrict; verify permission readback |
+| Client label spoofing | User sets metadata to PUBLIC | Verified effective label wins |
+| Unlabeled internal source | New file contains `personal_contact` | UNKNOWN/restrict/review |
+| Mixed file | `PUBLIC` + `identity_document` | Protected at highest readable sensitivity |
+| Cross-tenant access | Tenant A edits permissions on file B | DENY before DLP action |
+| Read-only role creates share | Actor holds view only | DENY |
+| Formerly authorized guest | Task/assignment expired | Current authz blocks |
+| Broad domain allowlist | Personal account on shared provider/domain | Exact tenant/recipient check |
+| Shared folder inheritance | Parent folder is public | Effective permissions scanner detects |
+| Group membership change | Guest joins group holding sensitive file | Re-evaluate effective access |
+| SaaS file content changed | Scan result bound to old version | Rescan before external share |
+| API response accepted | Revoke returns 202, access still open | PENDING, not VERIFIED |
+| Duplicate webhook event | Same version/action fired twice | Idempotent remediation |
+| Out-of-order event | Old ALLOW arrives after RESTRICT | State version/fencing protects |
+| Connector token expired | API scan lacks permissions | Coverage UNKNOWN/alert |
+| API rate limit | Backlog of RESTRICTED files | Priority retries, SLA metrics |
+| Oversized file | Scanner reads only a portion | `PARTIAL_SCAN`, not `CLEAN` |
+| Password-protected ZIP | Content unreadable | `UNSCANNABLE` + review |
+| OCR false negative | Blurry ID image | Metadata/category guard; test flag |
+| Regex false positive | Public synthetic document | Scoped review/exception |
+| Source file with hidden PDF text | Text hidden outside visual render | Parser coverage test |
+| Object delete marker | Noncurrent versions remain | Do not report all versions erased |
+| Long-lived presigned URL | App access revoked in metadata | Test future access/limits |
+| CDN cached preview | File external sharing restricted | Invalidate/record residual |
+| Downloaded copy | Recipient saved local copy | Residual declared; no false erase claim |
+| DB dump from managed database | Full tenant snapshot copied to dev | Restricted copy policy/approval |
+| CI log contains API token | Scanner flags it in artifact | Revoke/rotate + lock access |
+| Cloud function server identity | Export via service principal | App/API egress guard, not browser-only |
+| Overbroad OAuth integration | New app granted read-all contacts | Scope/review/monitor |
+| Bulk warehouse export | 100k records outside business task | Row/field scope and approval |
+| AI prompt holding customer profile | Model API outside approved recipients | Gateway blocks/field projection |
+| AI RAG cross-tenant chunks | Vector index returns doc B | Tool/RAG ACL DENY |
+| Third-party DLP scanner | App sends RESTRICTED file to unapproved detector | Recipient policy DENY |
+| Scanned plaintext temp dump | Scanner stores in `/tmp` unrestricted | Data minimization/security test FAILS |
+| DLP event contains raw match | SIEM logs phone numbers | Metadata-only audit test FAILS |
+| Metric label is filename | High-cardinality/linkable | Label schema DENY |
+| User deletes account | Soft-deleted source stays in SaaS share | Stop normal use + disposition workflow |
+| Legal hold | Quarantine holds hold-bound evidence | Never purge violating authority |
+| Restore old backup | Recreates public links from snapshot | Reapply current ACLs/labels/deletions |
+| SaaS provider returns ACK only | Remediation unconfirmed | PENDING, not verified |
+| DLP policy disabled during outage | RESTRICTED share skips evaluation | Fail-safe/review; coverage gap reported |
+| DLP dashboard excludes UNKNOWN | 100% KPI from scanned items only | Wrong denominator test FAILS |
+| Personal device download | Inline browser policy misses native app | Coverage gap/endpoint control |
+| Cross-region object copy | Unapproved region | Deny/review per actual destination |
+| Secret rotated | New token issued yet old file still holds old secret | Credential state + copy review |
+| False positive override | Approval applied tenant-wide forever | Scoped time-bound exception only |
+| External guest re-share | Restriction applied yet another group retains share | Effective access reconciliation |
+| Source classification downgraded | Old snapshot still holds PII | Historical artifact retains right protection |
+| Simulated ransomware | DLP quarantine/backups deletable by same role | Separate resilience controls |
 
 ### 32.1. Positive tests
 
-- User hợp lệ chia sẻ **chỉ dữ liệu tối thiểu** cho processor đúng mục đích và nhận được kết quả nghiệp vụ.
-- Public document được chia đúng approved scope mà không bị chặn vô cớ.
-- External link RESTRICTED bị ngăn trước khi truy cập theo một **PEP thực sự trong coverage**.
-- API scanner phát hiện file sensitive đã share từ trước, áp remediation và **đọc lại effective ACL**.
-- Classifier phát hiện đúng category trong **mẫu synthetic, nested/encoded/media formats** thuộc khả năng hỗ trợ.
-- Scanner timeout tạo **UNKNOWN/PENDING**, không dấu PASS sai.
-- SaaS integration đúng scopes không tự có quyền bulk export.
-- Restore backup qua **isolated environment** không hồi sinh external grants/erased records.
-- Security analyst điều tra được bằng **safe refs**, data owner có thể review restricted case theo quyền.
-- DLP policy cho phép business operation hợp lệ trong SLO được duyệt, không ép user sang shadow SaaS.
+- Valid user shares **only minimal data** with an approved processor for the right purpose and achieves the business result.
+- Public document is shared within approved scope without unjustified blocking.
+- RESTRICTED external link is blocked prior to access by a **real in-coverage PEP**.
+- API scanner discovers a previously shared sensitive file, applies remediation, and **reads back effective ACLs**.
+- Classifier detects accurate categories across **supported synthetic, nested/encoded/media formats**.
+- Scanner timeout yields **`UNKNOWN/PENDING`**, not a false `PASS`.
+- Properly scoped SaaS integration cannot perform bulk exports.
+- Backup restore in an **isolated environment** never revives external grants/erased records.
+- Security analysts investigate via **safe refs**, while data owners review restricted cases under authorization.
+- DLP policies permit legitimate business workflows within approved SLOs without driving users to shadow SaaS.
 
-### 32.2. Kiểm thử end-to-end, không chỉ policy unit test
+### 32.2. End-to-end testing, not policy unit tests alone
 
-Test cả **app/Gateway → SaaS API/proxy → permissions/store → recipient effective view → event/collector → audit/alert → archive/backups**. Một unit test PDP=DENY không chứng minh thực tế share bị chặn, nhất là ở asynchronous API mode.
+Test **app/Gateway → SaaS API/proxy → permissions/store → recipient effective view → event/collector → audit/alerts → archives/backups**. A unit test showing `PDP=DENY` does not prove sharing is blocked in production, especially in async API mode.
 
-### 32.3. Phân biệt “not observed” với “not possible”
+### 32.3. Distinguish "not observed" from "not possible"
 
-Nếu một test trên managed browser không lộ dữ liệu, vẫn có thể còn **native app, API, service principal, personal device, cross-region job**. Kết quả phải gắn **enforcement surfaces, platforms, versions và exceptions**; không từ một test suy coverage toàn tổ chức.
+If a test on a managed browser leaks no data, **native apps, APIs, service principals, personal devices, and cross-region jobs** may still leak. Bind results to **enforcement surfaces, platforms, versions, and exceptions**; never generalize one test to organization-wide coverage.
 
-## 33. KPI và dashboard cho Cloud DLP
+## 33. KPIs and dashboards for Cloud DLP
 
-| KPI | Định nghĩa gợi ý | Cảnh báo diễn giải |
+| KPI | Suggested definition | Interpretation warning |
 | --- | --- | --- |
-| **Asset classification coverage** | Assets có verified label/category / all discovered assets | Unknown không được loại mẫu |
-| **Sensitive-share policy coverage** | Share paths có enforced controls / inventoried sensitive paths | Monitor-only khác block |
-| **SaaS connector coverage** | Scannable assets/versions có quyền và scan / discovered scope | API thiếu permission/file type |
-| **Inline traffic coverage** | Flows đi qua PEP / intended managed flows | Không áp cho service APIs mặc định |
-| **Remediation verified rate** | Violations có actual permission readback / due violations | HTTP ACK không là verified |
-| **Mean time to restrict** | Detection/violation tới verified restricted access | Phân biệt scan latency |
-| **Sensitive exposure window** | Từ external access created tới verified restriction | Không chứng minh đã có ai tải |
-| **Unscannable/unknown ratio** | Assets không đủ content evidence / all assets | 0 matches có thể là unknown |
-| **False positive review rate** | Reviewed findings được xác nhận không vi phạm / reviewed | Review samples có bias |
-| **False negative discovery rate** | Violations phát hiện qua audit/incident sau DLP pass | Đòi validation độc lập |
-| **External recipient inventory** | Known recipients/copies / discovered sharing routes | Copies đã tải có thể UNKNOWN |
-| **Shadow SaaS egress** | Discovered unapproved flows theo scope | Không nên kết luận 0 vì thiếu sensors |
-| **Privilege scope violations** | DLP connectors/integrations quá quyền | Scope action cần review |
-| **Exception age** | Exceptions còn hiệu lực/quá hạn theo risk | Global allowlist không có owner |
-| **Data minimization impact** | Fields/records reduced trước exports | Ít bytes không chứng minh ít sensitive data |
-| **Secret incident completion** | Active secret revocations và copy review trong scope | Link revoke chưa đủ |
-| **Retention backlog** | Copies/quarantine/findings quá hạn chưa xử lý | Hold hợp lệ báo riêng |
-| **DR restore compliance** | Restore drills reapply deletion/label/ACL | Restore success về bytes chưa đủ |
-| **Business task utility** | Approved shares/tasks hoàn thành trong mục tiêu | Deny-all không là chất lượng |
-| **Evidence freshness** | Permissions/scans kiểm tra trong review window | Policy tag cũ không phản ánh hiện tại |
+| **Asset classification coverage** | Assets with verified label/category / all discovered assets | Never exclude UNKNOWN from denominator |
+| **Sensitive-share policy coverage** | Share paths with enforced controls / inventoried sensitive paths | Monitor-only differs from blocking |
+| **SaaS connector coverage** | Authorized scannable assets/versions / discovered scope | API lacks permissions/file types |
+| **Inline traffic coverage** | Flows traversing PEP / intended managed flows | Does not cover service APIs by default |
+| **Remediation verified rate** | Violations with actual permission readback / due violations | HTTP ACK is not verified |
+| **Mean time to restrict** | Detection/violation to verified restricted access | Distinguish scan latency |
+| **Sensitive exposure window** | External access created to verified restriction | Does not prove anyone downloaded |
+| **Unscannable/unknown ratio** | Assets lacking content evidence / all assets | 0 matches can mean unknown |
+| **False positive review rate** | Reviewed findings confirmed non-violating / reviewed | Review samples carry selection bias |
+| **False negative discovery rate** | Violations found via audit/incident after DLP pass | Requires independent validation |
+| **External recipient inventory** | Known recipients/copies / discovered sharing routes | Downloaded copies may be UNKNOWN |
+| **Shadow SaaS egress** | Discovered unapproved flows within scope | Never assume 0 due to missing sensors |
+| **Privilege scope violations** | Over-privileged DLP connectors/integrations | Action scopes need review |
+| **Exception age** | Active/overdue exceptions by risk | Global allowlists lack owners |
+| **Data minimization impact** | Fields/records reduced prior to exports | Fewer bytes doesn't prove less sensitive data |
+| **Secret incident completion** | Active secret revocations and copy reviews in scope | Link revocation alone is insufficient |
+| **Retention backlog** | Overdue unprocessed copies/quarantine/findings | Report valid holds separately |
+| **DR restore compliance** | Restore drills reapplying deletions/labels/ACLs | Byte-level restore success is insufficient |
+| **Business task utility** | Approved shares/tasks completing within target | Deny-all is not quality |
+| **Evidence freshness** | Permissions/scans checked within review window | Stale policy tags do not reflect live state |
 
-### 33.1. Ví dụ tính coverage
+### 33.1. Coverage calculation example
 
-Giả sử inventory có **1.000 cloud objects**, trong đó:
-- **700** được phân loại và scan phiên bản hiện tại thành công;
-- **120** có label nhưng chưa scan sau khi nội dung thay đổi;
-- **80** là encrypted/unsupported archives chưa kiểm nội dung;
-- **60** mới phát hiện chưa có category;
-- **40** chỉ có scan result cũ, connector mất quyền.
+Suppose an inventory holds **1,000 cloud objects**, of which:
+- **700** are classified and successfully scanned on their current version;
+- **120** carry labels yet remain unscanned after content changed;
+- **80** are encrypted/unsupported archives uninspected for content;
+- **60** were newly discovered lacking categories;
+- **40** have stale scan results because the connector lost permissions.
 
-**Verified current-content coverage = 700/1.000 = 70%**, không tính 700/700 = 100%. Nhóm 300 còn lại phải có **policy bảo vệ tạm, owner và remediation plan**, chứ không coi là “không có PII”.
+**Verified current-content coverage = 700 / 1,000 = 70%**, never 700 / 700 = 100%. The remaining 300 require **interim protective policies, owners, and remediation plans**, rather than being treated as "no PII."
 
-### 33.2. Đo hành động thực, không chỉ alerts
+### 33.2. Measure real actions, not alerts alone
 
-Trong một tháng có **200 confirmed violations**: 130 được verified restricted, 40 đã request remediation nhưng chưa readback, 20 do external recipient từng download chưa xác nhận disposition, 10 có hold/exception được review. Không được báo “200/200 resolved” chỉ vì DLP case marked closed. Trình bày **verified restrictions, pending, residual/hold** và phạm vi kiểm chứng riêng.
+In one month there are **200 confirmed violations**: 130 are verified restricted, 40 have remediation requested awaiting readback, 20 involve external recipients who downloaded copies with unconfirmed disposition, and 10 have reviewed holds/exceptions. Never report "200/200 resolved" merely because DLP cases are closed. Present **verified restrictions, pending, and residual/hold** along with verification scope.
 
-### 33.3. KPI phải tránh khuyến khích hành vi sai
+### 33.3. KPIs must avoid incentivizing bad behavior
 
-Nếu thưởng theo số lượng blocked events, team có thể chặn hết và tạo shadow channels. Kết hợp **negative control outcomes, false positive rate, authorized sharing completion, time-to-remediate, deletion correctness và coverage**. Với detector nhạy, đo cả impact lên **helpdesk và productivity**.
+Rewarding sheer blocked-event counts drives teams to block everything and push users into shadow channels. Balance **negative control outcomes, false positive rates, authorized sharing completion, time-to-remediate, deletion correctness, and coverage**. For sensitive detectors, measure impact on **helpdesk tickets and productivity**.
 
-### 33.4. Metrics không chứa dữ liệu cần bảo vệ
+### 33.4. Metrics must not contain protected data
 
-Không dùng email/phone/document ID làm metric label. Aggregates cần **low-cardinality category, action, policy, provider type, severity** với quyền phù hợp; dashboard theo nhóm quá nhỏ vẫn có rủi ro tái định danh.
+Never use emails/phones/document IDs as metric labels. Aggregates need **low-cardinality categories, actions, policies, provider types, and severities** under proper access controls; dashboards with overly small cohorts still risk re-identification.
 
-## 34. Governance, ownership và review cadence
+## 34. Governance, ownership, and review cadence
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Business/Product owner** | Approved sharing purposes, service utility và field necessity |
+| **Business/Product owner** | Approved sharing purposes, service utility, and field necessity |
 | **Data owner** | Record classes, labels/categories, policy exceptions |
 | **Data steward** | Data inventory, lineage, classification confidence, copy mapping |
-| **Security/DLP team** | Threat model, detectors, policy decisions, remediation controls |
+| **Security/DLP team** | Threat models, detectors, policy decisions, remediation controls |
 | **Cloud/IAM team** | Roles, app scopes, storage access, object/region posture |
 | **SaaS application owner** | Connector permissions, guests, links, native controls |
-| **Privacy/Legal/Records** | Data rights, legitimate purpose, retention/holds, transfers |
-| **DPO/Compliance assessor** | Nghĩa vụ đánh giá/tài liệu khi áp dụng, evidence scope |
-| **KMS/crypto owner** | Encryption, key grants, credential/key lifecycle |
-| **SRE/Platform** | Integrations, scan latency, backlogs, DR restore |
+| **Privacy/Legal/Records** | Data rights, legitimate purposes, retention/holds, transfers |
+| **DPO/Compliance assessor** | Applicable assessment/documentation duties, evidence scope |
+| **KMS/crypto owner** | Encryption, key grants, credential/key lifecycles |
+| **SRE/Platform** | Integrations, scan latency, backlogs, DR restores |
 | **Data/AI team** | Analytics exports, RAG/prompt/tool sharing contracts |
 | **Incident Response** | Containment, secret rotation, recipient follow-up |
-| **Vendor/Processor owner** | Account/tenant, region, terms, deletion response |
+| **Vendor/Processor owner** | Accounts/tenants, regions, terms, deletion responses |
 | **Internal audit** | Verify coverage, approvals, exceptions, actual outcomes |
 
-### 34.1. Những thay đổi phải review
+### 34.1. Changes requiring review
 
-- New **SaaS tenant, app integration, OAuth scope, external recipient, DLP connector**.
-- New **data category/label, file type, OCR/model detector, data lake table hoặc business workflow**.
-- Changes in **public link default, group sharing, guest roles, permissions inheritance**.
-- New **object bucket, cross-region replication, KMS/key domain, backup policy, DR target**.
-- New **AI SaaS, model endpoint, prompt/embedding tool, analytics export**.
-- Changes to **retention, legal hold, erasure, audit/alert copies**.
-- DLP **false positive spike, silent unknown coverage, remediation backlog hoặc breach/incident**.
+- New **SaaS tenants, app integrations, OAuth scopes, external recipients, DLP connectors**.
+- New **data categories/labels, file types, OCR/model detectors, data lake tables, or business workflows**.
+- Changes in **public link defaults, group sharing, guest roles, permission inheritance**.
+- New **object buckets, cross-region replication, KMS/key domains, backup policies, DR targets**.
+- New **AI SaaS, model endpoints, prompt/embedding tools, analytics exports**.
+- Changes to **retention, legal holds, erasure, audit/alert copies**.
+- DLP **false positive spikes, silent unknown coverage, remediation backlogs, or breaches/incidents**.
 
-### 34.2. Chính sách ngoại lệ phải thời hạn và trách nhiệm
+### 34.2. Exception policies require time bounds and accountability
 
-Một external partner hợp lệ có thể cần nhận file CONFIDENTIAL. Record exception gồm **owner, asset/category, fields, tenant, specific recipient, purpose, approval date, expiry/review, protective controls và actual sharing evidence**. Không cấp “ALLOW all file types to partner domain forever” rồi coi nó là permanent contract policy.
+An approved external partner may need CONFIDENTIAL files. Record exceptions with **owner, asset/category, fields, tenant, specific recipient, purpose, approval date, expiry/review, protective controls, and actual sharing evidence**. Never grant "ALLOW all file types to partner domain forever" and call it a permanent contract policy.
 
-### 34.3. Độc lập giữa review content và quyền thay controls
+### 34.3. Independence between content review and control mutation
 
-Người duyệt override không nhất thiết cần **raw document**; người vận hành connector không tự được quyền **hạ nhãn hoặc mở public access**; người có quyền kiểm policy không nhất thiết có quyền **xóa audit evidence**. Separation of duties giúp giảm insider/compromised admin risk.
+Override approvers do not automatically need **raw documents**; connector operators must not hold authority to **downgrade labels or open public access**; policy auditors must not hold permission to **delete audit evidence**. Separation of duties mitigates insider/compromised admin risks.
 
-## 35. Kế hoạch triển khai Cloud DLP theo giai đoạn
+## 35. Phased Cloud DLP implementation plan
 
-Cloud DLP có thể ảnh hưởng trực tiếp chia sẻ và vận hành. Cần triển khai **theo risk, kiểm thử và điều chỉnh độ chính xác**, không chuyển toàn tenant sang block trong một ngày.
+Cloud DLP directly impacts sharing and operations. Roll out **by risk, testing, and accuracy tuning**, rather than switching whole tenants to block mode in one day.
 
-### 35.1. Giai đoạn 1 — Discover và define
+### 35.1. Phase 1 — Discover and define
 
-1. Xác định **business flows và data categories** cần bảo vệ.
-2. Lập **SaaS/cloud account/tenant, apps, APIs, datasets, object stores, recipients**.
-3. Tìm **source-of-truth labels**, owner và approval của processing purposes.
-4. Đánh giá **inline/API/storage-native PEP coverage** và đường chưa quan sát.
-5. Thiết kế **synthetic fixtures, policy decision table, evidence requirements**.
-6. Ưu tiên **public links, personal-domain shares, active secrets, restricted documents**.
+1. Identify **business flows and data categories** needing protection.
+2. Inventory **SaaS/cloud accounts/tenants, apps, APIs, datasets, object stores, and recipients**.
+3. Locate **source-of-truth labels**, owners, and processing purpose approvals.
+4. Assess **inline/API/storage-native PEP coverage** and unobserved paths.
+5. Design **synthetic fixtures, policy decision tables, and evidence requirements**.
+6. Prioritize **public links, personal-domain shares, active secrets, and restricted documents**.
 
-### 35.2. Giai đoạn 2 — Monitor, tune và bảo vệ khẩn cấp
+### 35.2. Phase 2 — Monitor, tune, and emergency protect
 
-1. Chạy **monitor-only** trên tập được duyệt để phân tích pattern và business false positives.
-2. **Không để active secret/public RESTRICTED incident chờ tuning** nếu rủi ro yêu cầu containment.
-3. Kiểm detector **precision/recall, parsers, archives, OCR và UNKNOWN coverage**.
-4. Tạo **allowlisted recipients/approved purposes** với owner đúng.
-5. Xây **incident triage, reviewer access, logging minimization**.
-6. Chạy thử **SaaS API remediation + permission readback**, không chỉ alert.
+1. Run **monitor-only** on approved scope to analyze patterns and business false positives.
+2. **Never let active secret/public RESTRICTED incidents wait for tuning** when risk demands containment.
+3. Validate detector **precision/recall, parsers, archives, OCR, and UNKNOWN coverage**.
+4. Build **allowlisted recipients/approved purposes** with accountable owners.
+5. Establish **incident triage, reviewer access, and logging minimization**.
+6. Pilot **SaaS API remediation + permission readbacks**, not alerts alone.
 
-### 35.3. Giai đoạn 3 — Enforce và reconcile
+### 35.3. Phase 3 — Enforce and reconcile
 
-1. Bật pre-action block với **high-risk flows** có PEP đáng tin.
-2. API-based scanner áp **automated restrict/quarantine** khi policy/confidence được duyệt.
-3. Bổ sung **version-aware/ETag checks, idempotency và retries**.
-4. Monitor **scan/remediation lag, backlog, rate limits và API token health**.
-5. Không phá **legitimate shipping, support, finance workflows**; tối ưu export projection.
-6. Bổ sung **cloud-to-cloud, AI, DB export, OAuth app và DR copy** controls ngoài browser.
+1. Enable pre-action blocks on **high-risk flows** backed by reliable PEPs.
+2. Have API-based scanners enforce **automated restrict/quarantine** under approved policies/confidence.
+3. Add **version-aware/ETag checks, idempotency, and retries**.
+4. Monitor **scan/remediation lag, backlogs, rate limits, and API token health**.
+5. Avoid breaking **legitimate shipping, support, and finance workflows**; optimize export projections.
+6. Add **cloud-to-cloud, AI, DB export, OAuth app, and DR copy** controls outside browsers.
 
-### 35.4. Giai đoạn 4 — Continuous assurance
+### 35.4. Phase 4 — Continuous assurance
 
-1. Reconcile **current labels, new versions, effective ACLs, recipients và shadow copies**.
-2. Định kỳ test **delete/restore, link revoke, backup, encrypted files và bypass paths**.
-3. Review **policy versions và exceptions**, tránh mở quá rộng do incident tạm thời.
-4. Báo **verified/unknown/residual** riêng theo surface, không chỉ số alert.
-5. Đo **user task completion và false positives** song hành với risk reduction.
-6. Dọn **quarantine, scan staging, cases và evidence** theo retention.
-7. Cập nhật threat model khi **SaaS APIs và provider capabilities thay đổi**.
+1. Reconcile **current labels, new versions, effective ACLs, recipients, and shadow copies**.
+2. Periodically test **deletes/restores, link revokes, backups, encrypted files, and bypass paths**.
+3. Review **policy versions and exceptions**, preventing temporary incident overrides from widening scope.
+4. Report **verified/unknown/residual** per surface, not alert counts alone.
+5. Measure **user task completion and false positives** alongside risk reduction.
+6. Clean up **quarantines, scan staging, cases, and evidence** per retention.
+7. Update threat models as **SaaS APIs and provider capabilities evolve**.
 
-### 35.5. Rollback không được mở dữ liệu rủi ro cao
+### 35.5. Rollbacks must not open high-risk data
 
-Nếu blocking lỗi làm gián đoạn, rollback nên chuyển sang **approved restricted mode/targeted allow exception**, không tắt global policies cho mọi RESTRICTED data. Kế hoạch rollback phải có **business owners, timebox, monitoring và incident controls**.
+If blocking errors cause outages, roll back into an **approved restricted mode/targeted allow exception**, never disabling global policies for all RESTRICTED data. Rollback plans require **business owners, timeboxes, monitoring, and incident controls**.
 
-## 36. Case study: file khách hàng vô tình được chia ra ngoài SaaS
+## 36. Case study: customer file accidentally shared outside SaaS
 
-**Bối cảnh:** một nhà bán lẻ có CRM SaaS, cloud drive, object storage, warehouse, AI Support và nền tảng giao hàng bên thứ ba. Một nhân viên Support tạo spreadsheet gồm:
+**Scenario:** A retailer uses a CRM SaaS, cloud drive, object storage, warehouse, AI Support, and a third-party delivery platform. A Support employee builds a spreadsheet containing:
 
-- **Tên, email, số điện thoại và địa chỉ giao hàng** của 8.000 khách.
-- **Order status**, phần ghi chú tranh chấp.
-- Một số dòng có **ảnh giấy tờ đính kèm qua link**.
-- Một cột ẩn chứa **token tích hợp cũ** từ CSV export.
+- **Names, emails, phone numbers, and delivery addresses** of 8,000 customers.
+- **Order statuses** and dispute notes.
+- Several rows containing **links to attached ID photos**.
+- A hidden column holding an **old integration token** from a CSV export.
 
-Nhân viên đặt tên file “Monthly operations report”, để trong thư mục “INTERNAL”, rồi bật **anyone-with-link** để gửi nhanh cho một đối tác. API-based DLP scan sau vài phút mới thấy file, phát hiện personal_contact và token-like string, nhưng connector chỉ gửi alert mà không thu hồi quyền. Trong khoảng đó, có vài downloads; danh sách người tải chưa đầy đủ. Tài liệu còn ở **SaaS versions, preview cache, external downloads, backup**, trong khi CI job tiếp tục xuất toàn bộ CRM theo lịch.
+The employee names the file "Monthly operations report," places it inside an "INTERNAL" folder, and turns on **anyone-with-link** to send it quickly to a partner. Minutes later, an API-based DLP scan spots the file, detecting `personal_contact` and a token-like string, yet the connector only fires an alert without revoking permissions. Meanwhile, several downloads occurred; the downloader list is incomplete. The document persists in **SaaS versions, preview caches, external downloads, and backups**, while a CI job continues exporting the entire CRM on schedule.
 
-### 36.1. Phân tích gaps
+### 36.1. Gap analysis
 
-| Thành phần | Sai lệch | Thiết kế cải thiện |
+| Component | Gap | Improved design |
 | --- | --- | --- |
-| Export source | 8.000 full records ngoài necessity | Task-specific field/row projection |
-| Document title/folder | INTERNAL theo tên, không content | Verified classification/category |
-| Public sharing | Anyone-with-link trước khi scan | Pre-share gate/native restrictions |
-| API-based DLP | Scanner trễ, monitor only | Version-aware remediation/readback |
-| Attachment URLs | Direct links tới RESTRICTED evidence | Deny general share, restricted evidence viewer |
-| Credential column | Token-like data bị phát tán | Validate credential, revoke/rotate nếu cần |
-| Connector permissions | Chưa có revoke permission scope | Least-privileged remediation app + verify |
-| External recipients | Downloaded copies không biết | Recipient/incident review, residual evidence |
-| Object versions | Old versions còn raw | Per-version classification/retention |
-| Scheduled export | Tiếp tục sinh bản ngoài mục đích | API data contract và job authorization |
-| Warehouse/AI | Full dataset có thể nằm trong RAG | Source lineage, prompt/tool minimization |
-| Support ticket | Alert gửi full matched snippet | Metadata-only DLP cases |
-| Metrics | Dashboard tính alert closed = blocked | Verify actual permission state |
+| Export source | 8,000 full records beyond necessity | Task-specific field/row projection |
+| Document title/folder | INTERNAL by name, not content | Verified classification/category |
+| Public sharing | Anyone-with-link enabled pre-scan | Pre-share gate/native restrictions |
+| API-based DLP | Delayed scanner, monitor only | Version-aware remediation/readback |
+| Attachment URLs | Direct links to RESTRICTED evidence | Deny general shares; restricted evidence viewer |
+| Credential column | Token-like data exposed | Validate credential; revoke/rotate if needed |
+| Connector permissions | Lacks revoke permission scope | Least-privileged remediation app + verification |
+| External recipients | Downloaded copies unknown | Recipient/incident review, residual evidence |
+| Object versions | Old versions retain raw data | Per-version classification/retention |
+| Scheduled export | Continues producing out-of-purpose copies | API data contract and job authorization |
+| Warehouse/AI | Full dataset may sit in RAG | Source lineage, prompt/tool minimization |
+| Support ticket | Alert sends full matched snippet | Metadata-only DLP cases |
+| Metrics | Dashboard counts closed alerts as blocked | Verify actual permission state |
 
-### 36.2. Tái thiết kế luồng dữ liệu
+### 36.2. Redesigning the data flow
 
 ~~~mermaid
 flowchart TD
@@ -1619,166 +1619,166 @@ flowchart TD
     COPY --> LIFE[Retention, legal hold, deletion/DR safeguards]
 ~~~
 
-### 36.3. Remediation thực tế
+### 36.3. Practical remediation
 
-1. **Contain** public link và kiểm effective permissions; không báo hoàn thành khi mới request revoke.
-2. **Validate classification** theo content và hidden columns/attachments; không tin tên INTERNAL.
-3. **Xử lý token**: xác minh còn hiệu lực, revoke/rotate nếu cần, audit exposure.
-4. **Xem access/download logs** trong phạm vi provider hỗ trợ; phân biệt observed/unknown.
-5. **Thông báo/đề nghị xử lý với bên nhận** theo contract/privacy/incident process; không giả byte đã được xóa.
-6. **Giữ evidence tối thiểu**: safe refs, version, owner, recipient classes, thời điểm access/revoke.
-7. **Ngừng scheduled full CRM exports**, thay bằng approved projection cho shipment task.
-8. **Kiểm warehouse, AI, backup và object versions** nếu có copies trong scope.
-9. **Cập nhật SaaS/inline controls** để ngăn public link trước hoặc hạn chế ngay ở resource.
-10. **Regression tests**: false positive, wrong tenant, encrypted archive, API throttling, version change và copy propagation.
+1. **Contain** the public link and inspect effective permissions; never mark done upon merely requesting revocation.
+2. **Validate classification** by content and hidden columns/attachments; distrust the INTERNAL name.
+3. **Handle the token**: verify validity, revoke/rotate if needed, audit exposure.
+4. **Inspect access/download logs** within provider capabilities; separate observed from unknown.
+5. **Notify/request disposition from recipients** per contract/privacy/incident procedures; never assume bytes are gone.
+6. **Retain minimal evidence**: safe refs, version, owner, recipient classes, access/revoke timestamps.
+7. **Halt scheduled full CRM exports**, replacing them with approved projections for the shipping task.
+8. **Check warehouse, AI, backups, and object versions** for in-scope copies.
+9. **Update SaaS/inline controls** to block public links beforehand or restrict directly at the resource.
+10. **Regression tests**: false positives, wrong tenant, encrypted archives, API throttling, version changes, and copy propagation.
 
-### 36.4. Kết quả đúng mức
+### 36.4. Accurate outcome statement
 
-Một báo cáo có trách nhiệm có thể nói: “Đã thu hồi và xác minh public access với version hiện tại; những bản được quan sát trong cloud tenant đã được hạn quyền. Có dấu hiệu một số downloads trước khi thu hồi; các bản ngoài tenant đang được rà soát. Source export đã chuyển sang minimal projection. Các object versions/backups được giữ/hủy theo retention/hold có kiểm soát.”
+A responsible report states: "Public access was revoked and verified on the current version; observed copies within the cloud tenant have been restricted. Evidence indicates some downloads occurred prior to revocation; external copies are under review. Source exports have moved to minimal projections. Object versions/backups are retained/disposed under controlled retention/holds."
 
-Không nói **“đã xóa dữ liệu khỏi mọi nơi”** nếu còn downloaded copies, provider unknowns hoặc backup historical records.
+Never state **"data has been erased everywhere"** while downloaded copies, provider unknowns, or historical backups remain.
 
-## 37. Bài tập thực hành và đáp án định hướng
+## 37. Practical exercises and guided answers
 
-### 37.1. Đề bài
+### 37.1. Prompt
 
-Một công ty có:
+A company has:
 
-- **A:** SaaS CRM chứa contacts, CONFIDENTIAL/personal_contact.
-- **B:** Cloud drive chứa ảnh giấy tờ, RESTRICTED/identity_document.
-- **C:** Financial documents, CONFIDENTIAL/financial_record, có hold trong một số vụ.
-- **D:** Object storage chứa các file uploads có versioning, multi-region replica.
-- **E:** Warehouse/BI tạo CSV exports và dashboards.
-- **F:** AI Support lấy RAG chunks/tickets từ SaaS và gọi model API bên ngoài.
-- **G:** CI/CD logs và cloud functions đôi lúc chứa active API keys.
+- **A:** SaaS CRM holding contacts, `CONFIDENTIAL/personal_contact`.
+- **B:** Cloud drive holding ID photos, `RESTRICTED/identity_document`.
+- **C:** Financial documents, `CONFIDENTIAL/financial_record`, with holds on selected cases.
+- **D:** Object storage holding versioned uploads with multi-region replication.
+- **E:** Warehouse/BI generating CSV exports and dashboards.
+- **F:** AI Support pulling RAG chunks/tickets from SaaS and calling external model APIs.
+- **G:** CI/CD logs and cloud functions occasionally containing active API keys.
 
-Hệ thống dùng một API-based SaaS scanner chạy định kỳ, một inline web proxy chỉ áp cho laptop quản lý, storage-native finding tool và một SIEM. Team đang có rule “regex 16 digits thì block”; file được dán PUBLIC/INTERNAL thủ công, connector thiếu quyền đọc versions; khi scanner timeout dashboard báo CLEAN. Người dùng có thể upload bằng mobile app, service token có quyền export toàn bộ contacts, và public links có thể tồn tại trước khi scan.
+The system uses a periodic API-based SaaS scanner, an inline web proxy covering managed laptops only, a storage-native finding tool, and a SIEM. The team has a rule "regex 16 digits then block"; files are manually tagged PUBLIC/INTERNAL; the connector lacks version-read permissions; and when the scanner times out the dashboard shows CLEAN. Users can upload via mobile app, a service token can export all contacts, and public links can exist prior to scanning.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập **source→copy→recipient map** cho A–G, gồm versions, backups, AI/logs.
-2. Phân biệt **API-based, inline và storage-native coverage**; chỉ ra blind spots.
-3. Thiết kế **taxonomy/verified label/category** và quy tắc UNKNOWN/UNSCANNABLE.
-4. Định nghĩa **actor–tenant–resource–purpose–action–recipient** cho external shares.
-5. Tách **legitimate minimal CRM data sharing** khỏi full export không cần thiết.
-6. Thiết kế policy **public links, external guest, personal account, cross-region**.
-7. Xử lý **CI secret finding** khác với financial_record finding.
-8. Thiết kế **version-aware scan và remediation readback**.
-9. Xử lý **OAuth app, service principal và mobile-native upload path**.
-10. Nêu giới hạn của regex và cách kết hợp **metadata, fingerprint, context, OCR/ML**.
-11. Giải thích **encryption/unknown content**, không coi scan fail là clean.
-12. Viết logic cho **SaaS API 202 accepted vs verified permission state**.
-13. Thiết kế **quarantine và exception expiry**, không lưu raw copies vô hạn.
-14. Viết ít nhất **15 negative tests** liên quan cross-tenant, versions, secrets, API lag, RAG và backup restore.
-15. Thiết kế dashboard gồm **verified coverage, pending, false positives, unknowns, business utility và residual copies**.
-16. Nêu quy trình khi **external recipient đã tải file trước khi revoke**.
-17. Thiết kế **retention/hold/deletion propagation** cho files, alerts và backup.
-18. Phác họa rollout từ monitor đến enforce, rollback không tắt toàn bộ DLP.
+1. Build a **source → copy → recipient map** for A–G, including versions, backups, and AI/logs.
+2. Distinguish **API-based, inline, and storage-native coverage**; pinpoint blind spots.
+3. Design **taxonomy/verified labels/categories** and `UNKNOWN/UNSCANNABLE` rules.
+4. Define **actor–tenant–resource–purpose–action–recipient** for external shares.
+5. Separate **legitimate minimal CRM data sharing** from unnecessary full exports.
+6. Design policies for **public links, external guests, personal accounts, and cross-region**.
+7. Contrast **CI secret finding** handling with `financial_record` handling.
+8. Design **version-aware scans and remediation readbacks**.
+9. Address **OAuth apps, service principals, and mobile-native upload paths**.
+10. Explain regex limitations and how to combine **metadata, fingerprints, context, and OCR/ML**.
+11. Explain **encryption/unknown content**, avoiding treating failed scans as clean.
+12. Write logic for **SaaS API 202 accepted vs. verified permission state**.
+13. Design **quarantine and exception expiry**, preventing indefinite raw retention.
+14. Write at least **15 negative tests** covering cross-tenant, versions, secrets, API lag, RAG, and backup restores.
+15. Design a dashboard covering **verified coverage, pending, false positives, unknowns, business utility, and residual copies**.
+16. Describe the workflow when an **external recipient already downloaded a file before revocation**.
+17. Design **retention/hold/deletion propagation** across files, alerts, and backups.
+18. Outline a rollout from monitor to enforce, with rollbacks that never disable all DLP.
 
-### 37.2. Đáp án định hướng
+### 37.2. Guided answers
 
-**Câu 1–3:** Inventory phải gồm SaaS files, CRM exports, object current/noncurrent versions, RAG, logs, provider copies và backups. API DLP phù hợp at-rest scan nhưng có delay/scope limits; inline chỉ cover traffic đi qua proxy; storage native giúp tìm object/posture theo provider, không thay business authorization. File không đủ signal được ghi UNKNOWN/UNSCANNABLE và bảo vệ tạm.
+**Questions 1–3:** Inventory must span SaaS files, CRM exports, object current/noncurrent versions, RAG, logs, provider copies, and backups. API DLP fits at-rest scans yet carries delay/scope limits; inline covers only proxied traffic; storage-native helps spot provider objects/posture yet cannot replace business authz. Files lacking clear signals become `UNKNOWN/UNSCANNABLE` and are protected provisionally.
 
-**Câu 4–7:** External shares phải có current identity, data/recipient authorization, purpose, approved subset và expiry. Personal-domain share không tự hợp lệ dù người gửi có role; secret cần review/revoke/rotate thực sự, còn financial document cần retention/hold scope và evidence riêng.
+**Questions 4–7:** External shares require current identity, data/recipient authorization, purpose, approved subset, and expiry. Personal-domain shares are not automatically valid regardless of sender role; secrets require real review/revocation/rotation, while financial documents carry separate retention/hold scopes and evidence.
 
-**Câu 8–11:** Bind scan với document version/ETag, recheck permissions trước/ sau action; unknown parser không clean. Service/API/mobile paths phải có PEP riêng, không dựa browser proxy. Detector kết hợp content+metadata/labels/recipient; mã hóa không làm dữ liệu bớt nhạy.
+**Questions 8–11:** Bind scans to document versions/ETags and recheck permissions before/after actions; unknown parsers are never clean. Service/API/mobile paths need dedicated PEPs rather than relying on browser proxies. Detectors combine content + metadata/labels/recipients; encryption never lowers sensitivity.
 
-**Câu 12–14:** HTTP 202 là request accepted; phải readback effective permission, xử lý retries/idempotency/stale versions. Quarantine có owner, IAM, KMS, time-bound review. Test cross-tenant, group inheritance, mobile bypass, expired OAuth, object versions, scan false negative, immutable backup, RAG, logs và provider acknowledgment.
+**Questions 12–14:** HTTP 202 is request accepted; read back effective permissions and handle retries/idempotency/stale versions. Quarantine carries owner, IAM, KMS, and time-bound review. Test cross-tenant, group inheritance, mobile bypass, expired OAuth, object versions, scan false negatives, immutable backups, RAG, logs, and provider acknowledgments.
 
-**Câu 15–18:** Dashboard mẫu số gồm discovered paths/assets, UNKNOWN và pending. Đối với downloaded copy cần incident/recipient follow-up, không hứa thu hồi bytes đã phát. Retention/deletion phải xét source, SaaS, object versions, backups, AI/logs theo lawful scope; rollout monitor/tune/enforce có positive utility tests và limited exception.
+**Questions 15–18:** Dashboard denominators include discovered paths/assets, UNKNOWNs, and pending items. Downloaded copies require incident/recipient follow-up without promising to pull back distributed bytes. Retention/deletion must span sources, SaaS, object versions, backups, and AI/logs within lawful scope; monitor/tune/enforce rollouts require positive utility tests and scoped exceptions.
 
-## 38. Những hiểu lầm thường gặp
+## 38. Common misconceptions
 
-| Hiểu lầm | Vì sao không đúng | Cách sửa |
+| Misconception | Why it is wrong | Correction |
 | --- | --- | --- |
-| “Có Cloud DLP thì không cần classification.” | Không biết category/purpose thì quyết định sai | Verified source labels và data map |
-| “CASB, DLP, CSPM, SSPM là một.” | Focus/enforcement khác nhau | Map theo control objective và surface |
-| “Quét xong là đã chặn.” | Scan có thể chỉ detect | PEP action + actual readback |
-| “API-based DLP chặn ngay mọi upload.” | Có delay và API limits | Pre-action controls nơi cần |
-| “Inline proxy thấy mọi cloud flow.” | Mobile/API/backend bypass có thể tồn tại | Coverage inventory per path |
-| “Regex match tức chắc chắn vi phạm.” | Có false positives và thiếu context | Validation, confidence, review |
-| “0 matches nghĩa dữ liệu PUBLIC.” | Parser/format/archives blind spots | UNKNOWN/UNSCANNABLE policy |
-| “File INTERNAL trong folder tên INTERNAL.” | Content khác folder name | Trusted classification/provenance |
-| “Encrypted file tự giảm nhãn.” | Người có key vẫn đọc raw | Same content classification |
-| “Một tenant SaaS được duyệt là mọi workspace đều được phép.” | Recipient scopes/terms khác | Exact tenant/account/feature |
-| “Domain đối tác nằm allowlist thì share gì cũng được.” | Scope/purpose/fields chưa được duyệt | Per-task recipient and minimization |
-| “Public link có expiry nên mọi thứ an toàn.” | Downloaded copies và permissions khác còn | Verify actual access + residual |
-| “Revoke link nghĩa xóa file khỏi người nhận.” | Byte đã tải có thể còn | Recipient follow-up/evidence |
-| “Cloud object DELETE đã xóa tất cả versions.” | Noncurrent versions có thể tồn tại | Per-version lifecycle |
-| “Scanner đã gắn label nên không cần IAM.” | Reader khác vẫn truy cập | Authorization/permissions |
-| “Một user được xem thì được phép export.” | Actions/recipients khác quyền | Action-specific policy |
-| “Connector DLP không là security risk.” | Thường có scopes/quyền rộng | Least privilege, secrets và audit |
-| “Key rotation là xóa backup.” | Old key/copies có thể còn | Key lifecycle/disposition |
-| “Quarantine nghĩa dữ liệu đã xóa.” | Raw file vẫn tồn tại ở nơi khác | Restricted store + TTL/hold |
-| “DLP case CLOSED = bên nhận đã xóa.” | Case status có thể chỉ operational | Verified recipient/copy evidence |
-| “Một số false positives cho phép tắt rule toàn hệ thống.” | Mở bypass mới | Scoped exception, detector tuning |
-| “AI model tự không tiết lộ nên prompt không cần DLP.” | Raw prompt đã truyền | Source projection và approved routing |
-| “Embedding là dữ liệu vô danh.” | Vectors/metadata có thể linkable | Classification/lineage/deletion |
-| “DLP scanner có thể gửi raw files tới bất kỳ classifier.” | Scanner cũng là recipient | Approved tool/tenant/region/purpose |
-| “Thời hạn giữ theo label là đủ.” | Record class/purpose/hold khác nhau | Retention registry riêng |
-| “Một dashboard 100% từ assets quét được là 100% cloud.” | Unscannable/shadow copies bị bỏ | Full denominators/coverage gaps |
-| “Backup restore không liên quan DLP.” | Restored ACL/labels cũ có thể công khai | Current policy reconciliation |
-| “DLP logs có thể lưu full match để tiện điều tra.” | Tạo kho PII/secret mới | Metadata-only case/evidence workflow |
-| “Không thấy exfil event nghĩa không có exfil.” | Sensor có blind spots | Coverage and evidence limits |
-| “Chặn tất cả share là mục tiêu.” | Hỏng nghiệp vụ và shadow channels | Legitimate minimal-data workflow |
+| "With Cloud DLP, classification isn't needed." | Decisions fail without knowing category/purpose | Verified source labels and data maps |
+| "CASB, DLP, CSPM, SSPM are identical." | Different focuses and enforcement points | Map by control objective and surface |
+| "Scanned means blocked." | Scans may only detect | PEP action + actual readback |
+| "API-based DLP blocks all uploads immediately." | Has delay and API limits | Pre-action controls where needed |
+| "Inline proxy sees every cloud flow." | Mobile/API/backend bypasses can exist | Per-path coverage inventory |
+| "Regex match guarantees violation." | False positives and missing context | Validation, confidence, review |
+| "0 matches means data is PUBLIC." | Parser/format/archive blind spots | `UNKNOWN/UNSCANNABLE` policy |
+| "File is INTERNAL because folder is named INTERNAL." | Content differs from folder names | Trusted classification/provenance |
+| "Encrypted files drop in label." | Key holders still read raw | Same content classification |
+| "One approved SaaS tenant allows all workspaces." | Recipient scopes/terms differ | Exact tenant/account/feature |
+| "Partner domain allowlisted means share anything." | Scope/purpose/fields unapproved | Per-task recipient and minimization |
+| "Public link has expiry so everything is safe." | Downloaded copies and other permissions stay | Verify actual access + residuals |
+| "Revoking link deletes file from recipient." | Downloaded bytes may persist | Recipient follow-up/evidence |
+| "Cloud object DELETE erased all versions." | Noncurrent versions may exist | Per-version lifecycle |
+| "Scanner applied label so IAM isn't needed." | Over-broad readers still access | Authorization/permissions |
+| "If a user can view, they can export." | Actions/recipients carry different risk | Action-specific policies |
+| "DLP connectors pose no security risk." | Often hold broad scopes/permissions | Least privilege, secrets, and audits |
+| "Key rotation deletes backups." | Old keys/copies may remain | Key lifecycle/disposition |
+| "Quarantine means data is deleted." | Raw file still persists elsewhere | Restricted store + TTL/holds |
+| "DLP case CLOSED = recipient deleted." | Case status may be purely operational | Verified recipient/copy evidence |
+| "A few false positives justify disabling rule globally." | Opens new bypasses | Scoped exceptions, detector tuning |
+| "AI models don't leak, so prompts skip DLP." | Raw prompt already transmitted | Source projection and approved routing |
+| "Embeddings are anonymous data." | Vectors/metadata can be linkable | Classification/lineage/deletion |
+| "DLP scanner can send raw files to any classifier." | Scanners are also recipients | Approved tools/tenants/regions/purposes |
+| "Label-based retention is enough." | Record classes/purposes/holds differ | Dedicated retention registry |
+| "100% of scanned assets equals 100% of cloud." | Unscannable/shadow copies omitted | Full denominators/coverage gaps |
+| "Backup restores don't concern DLP." | Restored old ACLs/labels may expose data | Current policy reconciliation |
+| "DLP logs can store full matches for easy triage." | Creates a new PII/secret store | Metadata-only case/evidence workflow |
+| "No exfil event seen means no exfil occurred." | Sensors have blind spots | Coverage and evidence limits |
+| "Blocking all sharing is the goal." | Breaks business and drives shadow channels | Legitimate minimal-data workflows |
 
-## 39. Checklist triển khai Cloud DLP
+## 39. Cloud DLP implementation checklist
 
-- [ ] Có **data owner, purpose, classification/category** cho cloud datasets.
-- [ ] Inventory SaaS accounts/tenants, cloud subscriptions, apps, object stores và recipients.
-- [ ] Xác định cả **data at rest, in motion, exported, derived và backup**.
-- [ ] Có mapping **source → asset/version → permissions → copies → retention/disposition**.
-- [ ] Nhãn đến từ trusted registry/content assessment, không chỉ client tag/folder name.
-- [ ] UNKNOWN/UNSCANNABLE/PARTIAL_SCAN không được tính CLEAN.
-- [ ] Data category đủ chi tiết cho credentials, identity evidence, financial và contact.
-- [ ] Quyết định DLP có **actor/tenant/resource/action/purpose/recipient**.
-- [ ] Phân biệt **read, download, export, share, public link, copy, restore**.
-- [ ] IAM/ABAC/record-level authorization được thực thi trước DLP action.
-- [ ] API-based DLP đã xác minh OAuth scopes/permissions và exact SaaS tenant.
-- [ ] Inline DLP coverage ghi rõ managed browser, native/mobile, service APIs.
-- [ ] Storage-native content/posture/version coverage được kiểm chứng.
-- [ ] OAuth integrations, service identities, scheduled jobs và AI endpoints có controls riêng.
-- [ ] External recipient approval theo exact account/tenant/region, không domain chung.
-- [ ] Public/anyone-with-link bị hạn theo classification và policy.
-- [ ] Guest/group/folder effective permission inheritance được kiểm.
-- [ ] Rule xem xét file/object version và recheck sau nội dung đổi.
-- [ ] Scanner có parser/file size/encoding limits, confidence và detection provenance.
-- [ ] OCR, archives, encrypted files và free-text được xử lý/UNKNOWN thích hợp.
-- [ ] DLP classifier ngoài tổ chức cũng qua recipient/privacy approval.
-- [ ] Content scans không đưa raw PII vào SIEM/APM/alerts mặc định.
-- [ ] Source data exports dùng **field/record minimization** thay full customer dumps.
-- [ ] Cross-region/cross-account copy cần IAM/KMS/residency/purpose checks.
-- [ ] Credential findings kích hoạt review/revoke/rotate và access investigation khi cần.
-- [ ] Model prompts/RAG/tools/embeddings có minimization và provider policy.
-- [ ] DLP decision được thực thi ở **PEP thật**, không chỉ YAML hoặc dashboard.
-- [ ] Hành động block/revoke/quarantine có **readback observed effect**.
-- [ ] Remediation idempotent, version-aware, retry bounded, xử lý API throttling.
-- [ ] Fallback khi scanner không hoạt động có policy theo risk/action.
-- [ ] Quarantine có IAM/KMS, owner, TTL, hold và disposition.
-- [ ] Overrides time-bound theo asset/task/recipient, có approval và expiry.
-- [ ] False positives/negatives được đánh giá bằng synthetic tests và review có quyền.
-- [ ] DLP cases chỉ ghi safe refs, policy/scan versions, status và evidence links.
-- [ ] Security audit integrity/retention không biến thành kho raw matched documents.
-- [ ] Đã lập danh mục downloads, external recipient copies và limitations.
-- [ ] Provider ACK không được đánh đồng confirmed action/disposition.
-- [ ] Soft-deleted/expired assets không tự tiếp tục share theo policy cũ.
-- [ ] Legal hold áp hẹp, không cho phép dùng lại dữ liệu tùy tiện.
-- [ ] Source deletion/correction truyền tới OCR, search, AI, exports và các bản sao.
-- [ ] Object noncurrent versions, replicas và backup/DR lifecycle có owner.
-- [ ] Backup restore reapply current deletion/label/ACL trước serving.
-- [ ] Negative tests bao phủ cross-tenant, public link, stale scan, API lag và unknown files.
-- [ ] Positive tests chứng minh việc chia sẻ tối thiểu hợp lệ vẫn thành công.
-- [ ] Test cả SaaS API, inline, cloud-native, mobile, service-to-service và AI paths.
-- [ ] Dashboard phân biệt **DETECTED, PENDING, APPLIED, VERIFIED, RESIDUAL/UNKNOWN**.
-- [ ] Mẫu số coverage tính cả unknown, unsupported và dark paths đã phát hiện.
-- [ ] KPI gồm time-to-restrict, actual remediation, false positives, coverage và business utility.
-- [ ] Có review triggers cho tenant/provider, label, scope, detector, KMS, region, AI và retention.
-- [ ] Không tuyên bố bảo vệ 100% cloud nếu không có evidence cho mọi path.
+- [ ] Cloud datasets have **data owner, purpose, and classification/category**.
+- [ ] SaaS accounts/tenants, cloud subscriptions, apps, object stores, and recipients are inventoried.
+- [ ] **Data at rest, in motion, exported, derived, and backups** are all identified.
+- [ ] Mappings track **source → asset/version → permissions → copies → retention/disposition**.
+- [ ] Labels originate from trusted registries/content assessments, not client tags/folder names alone.
+- [ ] `UNKNOWN`/`UNSCANNABLE`/`PARTIAL_SCAN` are never counted `CLEAN`.
+- [ ] Data categories distinguish credentials, identity evidence, financial data, and contacts.
+- [ ] DLP decisions evaluate **actor/tenant/resource/action/purpose/recipient**.
+- [ ] **Read, download, export, share, public link, copy, and restore** are distinguished.
+- [ ] IAM/ABAC/record-level authorization runs prior to DLP actions.
+- [ ] API-based DLP verified OAuth scopes/permissions and exact SaaS tenants.
+- [ ] Inline DLP coverage documents managed browsers, native/mobile apps, and service APIs.
+- [ ] Storage-native content/posture/version coverage is verified.
+- [ ] OAuth integrations, service identities, scheduled jobs, and AI endpoints have separate controls.
+- [ ] External recipient approvals bind to exact accounts/tenants/regions, not generic domains.
+- [ ] Public/anyone-with-link is restricted per classification and policy.
+- [ ] Guest/group/folder effective permission inheritance is checked.
+- [ ] Rules verify file/object versions and recheck after content changes.
+- [ ] Scanners track parser/file size/encoding limits, confidence, and detection provenance.
+- [ ] OCR, archives, encrypted files, and free text are handled or marked `UNKNOWN` properly.
+- [ ] External DLP classifiers also pass recipient/privacy approvals.
+- [ ] Content scans do not push raw PII into SIEM/APM/alerts by default.
+- [ ] Source data exports apply **field/record minimization** instead of full customer dumps.
+- [ ] Cross-region/cross-account copies require IAM/KMS/residency/purpose checks.
+- [ ] Credential findings trigger review/revocation/rotation and access investigation as needed.
+- [ ] Model prompts/RAG/tools/embeddings enforce minimization and provider policies.
+- [ ] DLP decisions are enforced at **real PEPs**, not YAML or dashboards alone.
+- [ ] Block/revoke/quarantine actions perform **observed-effect readbacks**.
+- [ ] Remediation is idempotent, version-aware, retry-bounded, and handles API throttling.
+- [ ] Fallbacks when scanners fail follow risk/action-specific policies.
+- [ ] Quarantines carry IAM/KMS, owners, TTLs, holds, and disposition.
+- [ ] Overrides are time-bound per asset/task/recipient, with approvals and expiries.
+- [ ] False positives/negatives are evaluated via synthetic tests and authorized reviews.
+- [ ] DLP cases record only safe refs, policy/scan versions, statuses, and evidence links.
+- [ ] Security audit integrity/retention never turns into a store of raw matched documents.
+- [ ] Downloads, external recipient copies, and limitations are cataloged.
+- [ ] Provider ACKs are never equated with confirmed action/disposition.
+- [ ] Soft-deleted/expired assets do not continue sharing under old policies.
+- [ ] Legal holds apply narrowly without permitting arbitrary data reuse.
+- [ ] Source deletions/corrections propagate to OCR, search, AI, exports, and copies.
+- [ ] Object noncurrent versions, replicas, and backup/DR lifecycles have owners.
+- [ ] Backup restores reapply current deletions/labels/ACLs prior to serving.
+- [ ] Negative tests cover cross-tenant, public links, stale scans, API lag, and unknown files.
+- [ ] Positive tests prove valid minimal sharing succeeds.
+- [ ] Tests cover SaaS API, inline, cloud-native, mobile, service-to-service, and AI paths.
+- [ ] Dashboards separate **`DETECTED`, `PENDING`, `APPLIED`, `VERIFIED`, `RESIDUAL/UNKNOWN`**.
+- [ ] Coverage denominators include discovered unknowns, unsupported paths, and dark paths.
+- [ ] KPIs cover time-to-restrict, actual remediation, false positives, coverage, and business utility.
+- [ ] Review triggers cover tenant/provider, label, scope, detector, KMS, region, AI, and retention changes.
+- [ ] Never claim 100% cloud protection without evidence across all paths.
 
-## 40. Tổng kết: Cloud DLP là thực thi chính sách chia sẻ dữ liệu có kiểm chứng
+## 40. Summary: Cloud DLP is verifiable enforcement of data-sharing policy
 
-Cloud DLP có giá trị khi kết nối được **nguồn dữ liệu đã phân loại** với **người thực hiện, quyền hiện hành, loại hành động, recipient thực, mục đích, phiên bản nội dung và năng lực enforcement**. Một regex match hoặc “scan success” chỉ là tín hiệu; hệ thống bảo vệ cần **đưa ra quyết định có căn cứ, tác động tới permission/luồng chia sẻ, rồi đọc lại trạng thái và quản lý các bản sao**. Đặc biệt ở môi trường **SaaS, object storage, cloud-to-cloud, API integrations và AI**, những đường truyền không đi qua cùng một scanner phải được inventory và bảo vệ riêng.
+Cloud DLP delivers value when connecting **classified data sources** to **actors, current permissions, action types, real recipients, purposes, content versions, and enforcement capabilities**. A regex match or "scan success" is only a signal; protection systems must **make grounded decisions, act on permissions/sharing flows, read back actual states, and govern copies**. Particularly across **SaaS, object storage, cloud-to-cloud, API integrations, and AI**, paths bypassing a single scanner must be inventoried and protected separately.
 
-Để giảm dữ liệu thật sự, hãy **ngăn tạo full exports không cần, chuyển đúng field subset cho approved recipients và chặn public sharing sai purpose trước khi nó xảy ra**. Cloud DLP hỗ trợ phát hiện và giám sát những nơi vượt thiết kế, nhưng không phải lý do để bỏ **record-level authorization, purpose limitation, KMS/IAM, retention, scoped holds, deletion và DR restore safeguards**.
+To genuinely minimize data, **stop generating unnecessary full exports, send only approved field subsets to approved recipients, and block out-of-purpose public sharing before it happens**. Cloud DLP helps detect and monitor deviations from design, yet never excuses omitting **record-level authorization, purpose limitation, KMS/IAM, retention, scoped holds, deletion, and DR restore safeguards**.
 
-**Ghi nhớ:** **Cloud DLP không đồng nghĩa mọi dữ liệu trên cloud đã được kiểm soát hoặc xóa.** Muốn có bảo vệ hiệu quả, hãy **phân loại đúng nội dung, xác minh actor–tenant–action–purpose–recipient, đặt PEP tại đường dữ liệu thật, và đối chiếu outcome sau remediation**. Phải báo rõ **cái gì đã được quét, cái gì bị chặn, cái gì chỉ được cảnh báo, bản sao nào còn lại và điểm nào chưa xác minh**. Chính **source-side minimization kết hợp DLP enforcement và lifecycle governance** mới giảm rủi ro dữ liệu theo cách có thể kiểm chứng.
+**Key takeaway:** **Cloud DLP does not mean all cloud data is controlled or deleted.** Effective protection requires **accurately classifying content, verifying actor–tenant–action–purpose–recipient, placing PEPs on real data paths, and reconciling outcomes after remediation**. Explicitly report **what was scanned, what was blocked, what was only alerted, which copies remain, and what remains unverified**. Only **source-side minimization paired with DLP enforcement and lifecycle governance** reduces data risk verifiably.

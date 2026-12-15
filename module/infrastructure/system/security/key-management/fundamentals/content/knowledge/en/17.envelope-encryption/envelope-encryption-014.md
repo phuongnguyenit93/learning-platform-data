@@ -1,77 +1,77 @@
-# Envelope encryption trong object storage: Bảo vệ object bằng DEK, KEK và metadata có thể truy vết
+# Envelope Encryption in Object Storage: Protecting Objects with Traceable DEKs, KEKs, and Metadata
 
-> **Chương:** Envelope encryption  
-> **Bài học:** Envelope encryption trong object storage  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Envelope encryption  
+> **Lesson:** Envelope encryption in object storage  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — understand the cryptographic key lifecycle from generation, provisioning, storage, usage, rotation, to revocation and destruction; connect symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key protection systems.
 
-## 1. Bài toán: Object đã bật encryption nhưng ai thực sự giữ khóa?
+## 1. The Problem: Encryption Is On for Objects, But Who Truly Holds the Keys?
 
-Một nền tảng thương mại điện tử lưu hàng triệu file hóa đơn, chứng từ và ảnh lên object storage:
+An e-commerce platform stores millions of invoices, receipts, and images in object storage:
 
 ```text
 object://prod-invoices/tenant-42/2026/11/invoice-7821.pdf
 object://prod-invoices/tenant-19/2026/11/invoice-9054.pdf
 ```
 
-Nhóm vận hành bật tùy chọn **encryption at rest** của bucket. Nhưng khi đánh giá bảo mật, hàng loạt câu hỏi xuất hiện:
+Operations turns on the bucket's **encryption at rest** option. Yet during security review, a series of questions emerges:
 
-- Dữ liệu được mã hóa **ở ứng dụng trước khi upload** hay **ở dịch vụ object storage sau khi nhận plaintext**?
-- Khóa mã hóa từng object (Data Encryption Key, **DEK**) sinh ở đâu và tồn tại ở dạng rõ tại những nơi nào?
-- DEK được bảo vệ bằng **Key Encryption Key (KEK)** nào? KEK nằm trong KMS/HSM hay ứng dụng?
-- Metadata nào cho biết **key ID, key version, thuật toán, nonce và wrapped DEK**?
-- Quyền tải object (`GetObject`) có tách khỏi quyền dùng KEK (`Decrypt`) không?
-- Nếu object được copy sang bucket/region khác, version mới có dùng key cũ hay key mới?
-- Khi KMS key bị disable/delete, hàng triệu object còn giải mã được không?
-- Một object ciphertext bị attacker đổi sang object của tenant khác có được phát hiện không?
-- Có thể thay KEK bằng **rewrap** mà không phải đọc/ghi lại toàn bộ object lớn không?
-- File trong backup, archive và object versions cũ có còn phụ thuộc KEK đã định hủy không?
+- Is data encrypted **at the application before upload** or **by the object storage service after receiving plaintext**?
+- Where is each object's encryption key (Data Encryption Key, **DEK**) generated, and where does it exist in plaintext?
+- Which **Key Encryption Key (KEK)** protects the DEK? Does the KEK reside inside KMS/HSM or the application?
+- Which metadata records **key ID, key version, algorithm, nonce, and wrapped DEK**?
+- Is object download permission (`GetObject`) separated from KEK usage permission (`Decrypt`)?
+- If an object is copied to another bucket/region, does the new version use the old key or a new key?
+- When a KMS key is disabled/deleted, can millions of objects still be decrypted?
+- Will ciphertext swapped by an attacker into another tenant's object slot be detected?
+- Can the KEK be changed via **rewrap** without re-reading and rewriting huge objects?
+- Do files in backups, archives, and older object versions still depend on a KEK slated for destruction?
 
-Câu trả lời nằm ở việc hiểu **envelope encryption** trong một hệ lưu trữ object có phiên bản, metadata, API và IAM riêng.
+The answers lie in understanding **envelope encryption** inside an object store with its own versioning, metadata, APIs, and IAM.
 
-**Envelope encryption** là kiến trúc dùng **DEK** để mã hóa dữ liệu, sau đó dùng **KEK** để bảo vệ DEK. Với object storage, thông thường có ít nhất hai lớp:
+**Envelope encryption** uses a **DEK** to encrypt data and a **KEK** to protect the DEK. In object storage, there are typically at least two layers:
 
 ```text
 Object plaintext --(DEK)--> Object ciphertext
 DEK plaintext    --(KEK)--> Wrapped DEK
 ```
 
-Object storage có thể thực hiện toàn bộ luồng này **ở phía dịch vụ**, hoặc ứng dụng có thể mã hóa payload **trước khi upload**. Hai mô hình có khác biệt quan trọng về điểm plaintext xuất hiện, quyền truy cập, metadata, rotation và audit.
+Object storage may run this entire flow **server-side**, or the application can encrypt payloads **prior to upload**. The two models differ critically on where plaintext appears, access permissions, metadata, rotation, and auditing.
 
-> **Nguyên tắc:** Một object được gắn nhãn “encrypted” không tự chứng minh rằng người có quyền đọc object không thể xem plaintext. Phải kiểm tra **ai được phép giải mã**, **khóa được sử dụng ở đâu** và **bằng chứng nào xác nhận data flow thực tế**.
+> **Principle:** An object marked "encrypted" does not by itself prove readers of the object cannot see plaintext. Verify **who is allowed to decrypt**, **where keys are used**, and **what evidence confirms the actual data flow**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả kiến trúc **DEK–KEK** trong object storage và ý nghĩa của *wrapped DEK*.
-2. Phân biệt **server-side encryption (SSE)**, **SSE với KMS**, **customer-supplied keys** và **client-side envelope encryption**.
-3. Thiết kế luồng upload/download theo **authenticated principal, tenant, object identity, key ID/version và AAD**.
-4. Hiểu AES-GCM, nonce, authentication tag, canonical metadata, envelope format version và các rủi ro thay thế/replay object.
-5. Xử lý **multipart/chunked uploads**, versioning, copy, replication, lifecycle, archive và restore.
-6. Phân biệt **alias rotation**, **KEK rewrap**, **DEK rotation** và **re-encryption**.
-7. Đọc ví dụ **Java 17 AES-GCM** mô phỏng client-side envelope encryption, biết giới hạn so với KMS thật.
-8. Thiết kế quyền `GetObject` và quyền KMS `Decrypt` theo **least privilege**, chống cross-tenant/confused deputy.
-9. Xây dựng inventory, logging, kiểm thử, runbook và disaster recovery cho object ciphertext và key hierarchy.
+1. Describe the **DEK–KEK** architecture in object storage and the role of *wrapped DEKs*.
+2. Distinguish **server-side encryption (SSE)**, **SSE with KMS**, **customer-supplied keys**, and **client-side envelope encryption**.
+3. Design upload/download flows using **authenticated principals, tenant, object identity, key ID/version, and AAD**.
+4. Understand AES-GCM, nonces, authentication tags, canonical metadata, envelope format versions, and object substitution/replay risks.
+5. Handle **multipart/chunked uploads**, versioning, copying, replication, lifecycles, archives, and restores.
+6. Distinguish **alias rotation**, **KEK rewrap**, **DEK rotation**, and **re-encryption**.
+7. Read a **Java 17 AES-GCM** example simulating client-side envelope encryption and recognize its limits compared to real KMS.
+8. Design `GetObject` and KMS `Decrypt` permissions with **least privilege**, defending against cross-tenant/confused-deputy attacks.
+9. Build inventories, logging, tests, runbooks, and disaster recovery for encrypted objects and key hierarchies.
 
 ---
 
-## 2. Kiến thức nền: Object storage khác filesystem và database như thế nào?
+## 2. Background: How Object Storage Differs from Filesystems and Databases
 
-Object storage thường cung cấp:
+Object storage typically provides:
 
-- **Bucket/container/namespace** chứa các object.
-- **Object key** là định danh logic/path-like, ví dụ `tenant-42/invoice-7821.pdf`.
-- **Object body** là tập byte của dữ liệu.
-- **Object metadata/tags** và một số trường do dịch vụ quản lý.
-- **Object version ID** nếu bật versioning theo cơ chế provider.
-- **PUT/GET/HEAD/COPY/DELETE**, multipart upload hoặc các API tương đương.
-- **IAM/bucket policy**, lifecycle/retention/replication, logging và inventory theo dịch vụ.
+- **Buckets/containers/namespaces** holding objects.
+- **Object keys** acting as logical path-like identifiers, e.g., `tenant-42/invoice-7821.pdf`.
+- **Object bodies** containing raw payload bytes.
+- **Object metadata/tags** plus service-managed attributes.
+- **Object version IDs** when provider versioning is enabled.
+- **PUT/GET/HEAD/COPY/DELETE**, multipart uploads, or equivalent APIs.
+- **IAM/bucket policies**, lifecycle/retention/replication rules, logging, and inventories per service.
 
-Dấu `/` trong object key thường chỉ là cách tổ chức **namespace**, không nhất thiết là thư mục POSIX với owner/mode bits.
+Forward slashes `/` in an object key usually organize a **namespace** rather than true POSIX directories with owner/mode bits.
 
-### 2.1. Object identity không chỉ là “tên file”
+### 2.1. Object Identity Is More Than a "Filename"
 
-Ví dụ:
+Example:
 
 ```text
 bucket         = invoices-prod
@@ -80,31 +80,31 @@ objectVersion  = version-id-8a7b
 tenantId       = tenant-42
 ```
 
-Trong hệ có versioning, **hai phiên bản cùng object key** có thể chứa hai bản mã khác nhau, mỗi bản phụ thuộc DEK/KEK riêng. Khi thiết kế metadata/AAD cần quyết định có ràng buộc **version ID do storage cấp** hay dùng **immutable application object ID** trước khi upload.
+When versioning is enabled, **two versions of the same object key** can store two completely different ciphertexts, each tied to separate DEKs/KEKs. When designing metadata/AAD, decide whether to bind **storage-assigned version IDs** or use **immutable application object IDs** generated prior to upload.
 
-Một khó khăn: object version ID do dịch vụ sinh **sau khi PUT** thường không thể biết trước để đưa vào AAD tại bước mã hóa. Giải pháp là dùng một ID bất biến do **ứng dụng/registry cấp trước** và ghi mapping `applicationObjectId ↔ storageVersionId` sau khi upload; không tự hứa có thể bind version ID chưa tồn tại.
+One challenge: storage-assigned object version IDs created **after PUT** cannot be known beforehand during encryption AAD computation. The solution is generating an immutable ID **in the application/registry beforehand** and saving an `applicationObjectId ↔ storageVersionId` mapping after upload; never promise to bind a version ID that does not exist yet.
 
-### 2.2. Thư mục/prefix không phải security boundary
+### 2.2. Prefixes Are Not Security Boundaries
 
 ```text
 tenant-42/
 tenant-19/
 ```
 
-Đây là cách đặt tên. Nếu backend có quyền `GetObject` toàn bucket và lấy object key trực tiếp từ request, attacker có thể thử dùng key của tenant khác.
+This is a naming convention. If a backend holds bucket-wide `GetObject` rights and reads object keys straight from requests, an attacker can probe another tenant's keys.
 
-Cần:
+You must:
 
-1. Xác thực principal.
-2. Xác định tenant và quyền đọc tài liệu từ **nguồn tin cậy**.
-3. Resolve object ID thành bucket/key/version có kiểm soát.
-4. Kiểm tra storage IAM và quyền KMS/KEK nếu có.
-5. Đảm bảo encryption context/AAD phù hợp tenant/object.
-6. Audit cả hành động đọc object và giải mã.
+1. Authenticate the principal.
+2. Determine tenant and document read permission from a **trusted source**.
+3. Resolve the object ID to bucket/key/version in a controlled way.
+4. Check storage IAM and KMS/KEK permissions if applicable.
+5. Ensure encryption context/AAD aligns with tenant/object.
+6. Audit both object reads and decryption.
 
-### 2.3. Object metadata không mặc nhiên được xác thực mật mã
+### 2.3. Object Metadata Is Not Automatically Cryptographically Authenticated
 
-Một số metadata nằm ngoài ciphertext. Kẻ có quyền thay object/metadata có thể đổi:
+Some metadata sits outside the ciphertext. Someone with permission to alter objects/metadata can modify:
 
 ```text
 keyRef
@@ -115,46 +115,46 @@ tenantId
 objectId
 ```
 
-nếu định dạng của ứng dụng không có cơ chế bảo vệ thích hợp.
+unless the application format includes appropriate protection.
 
-**AEAD authentication tag chỉ xác thực ciphertext và AAD đã thực sự được đưa vào thuật toán**, chứ không tự xác thực mọi thuộc tính trong bảng metadata hoặc các tag của object store.
+**An AEAD authentication tag authenticates only the ciphertext and the exact AAD fed into the algorithm**, not arbitrary attributes in metadata headers or object-store tags.
 
 ---
 
-## 3. Envelope encryption: Hai loại khóa và hai thao tác
+## 3. Envelope Encryption: Two Key Types and Two Operations
 
 ### 3.1. Data Encryption Key (DEK)
 
-DEK là khóa dùng mã hóa payload:
+The DEK encrypts payload bytes:
 
 ```text
 DEK --(AES-GCM)--> encrypted object bytes
 ```
 
-Một thiết kế thường dùng **DEK ngẫu nhiên mới cho mỗi object hoặc phiên bản object**. Điều này giúp:
+A common pattern generates a **fresh random DEK per object or object version**. That helps:
 
-- Giới hạn lượng dữ liệu chịu tác động nếu một DEK bị lộ.
-- Tránh phải phối hợp nonce giữa rất nhiều object dưới cùng DEK.
-- Cho phép xoay vòng/bảo vệ từng object riêng.
-- Phân quyền và truy vết theo domain dữ liệu.
+- Cap how much data is exposed if one DEK leaks.
+- Avoid coordinating nonces across huge numbers of objects sharing one DEK.
+- Enable per-object rotation/protection.
+- Isolate permissions and tracing by data domain.
 
-Nhưng **không bắt buộc mọi hệ đều dùng một DEK cho mỗi object**. Một DEK có thể bảo vệ một nhóm/chunk theo protocol, với giới hạn sử dụng và nonce strategy phù hợp. Quyết định phải rõ trong security design.
+Yet **not every system must use one DEK per object**. One DEK can cover a group or chunked stream under a protocol with strict usage caps and nonce management. Document that choice explicitly in the security design.
 
 ### 3.2. Key Encryption Key (KEK)
 
-KEK dùng để bọc hoặc mã hóa DEK:
+The KEK wraps or encrypts DEKs:
 
 ```text
 KEK --(KMS Wrap/Encrypt)--> Wrapped DEK
 ```
 
-Trong nhiều kiến trúc, KEK được quản lý ở **KMS/HSM**, không được export dưới dạng plaintext và được dùng qua API với IAM.
+In many architectures, KEKs live inside **KMS/HSM**, never export in plaintext, and are invoked through IAM-governed APIs.
 
-Một KEK có thể bảo vệ **nhiều DEK**, vì vậy blast radius lớn hơn một DEK đơn lẻ. Quyền `Decrypt/Unwrap` của KEK cần được quản lý nghiêm ngặt.
+One KEK may protect **many DEKs**, giving it a much larger blast radius than any single DEK. Manage `Decrypt/Unwrap` privileges on KEKs strictly.
 
-### 3.3. Bản ghi object envelope
+### 3.3. Object Envelope Record
 
-Mẫu định dạng khái niệm:
+Conceptual format:
 
 ```json
 {
@@ -177,56 +177,56 @@ Mẫu định dạng khái niệm:
 }
 ```
 
-Đây là **ví dụ ứng dụng client-side envelope**, không phải định dạng được tất cả object storage providers trả về. Dấu `<...>` là placeholder minh họa, không phải dữ liệu thật.
+This is a **client-side application envelope example**, not a format returned uniformly by all object storage providers. Values inside `<...>` are illustrative placeholders, not real secrets.
 
-**Không đưa `rawDek`, `rawKek`, private key hay passphrase vào metadata**. Không coi `wrappingKeyId` hay `nonce` là bí mật, nhưng phải bảo vệ **tính toàn vẹn** và ranh giới tenant của chúng.
+**Never place `rawDek`, `rawKek`, private keys, or passphrases in metadata.** Neither `wrappingKeyId` nor `nonce` is secret, yet you must guard their **integrity** and tenant boundaries.
 
-### 3.4. KEK có thể là khóa đối xứng hoặc bất đối xứng
+### 3.4. KEKs Can Be Symmetric or Asymmetric
 
-Một hệ có thể bọc DEK bằng:
+Systems can wrap DEKs with:
 
-- AES Key Wrap/KWP hoặc cơ chế AEAD đã được thiết kế đúng.
-- API KMS sử dụng managed symmetric key.
-- Mã hóa bất đối xứng đến recipient public key theo hybrid encryption/key transport protocol được phê duyệt.
-- Cơ chế HSM key wrapping đặc thù.
+- AES Key Wrap/KWP or properly designed AEAD schemes.
+- KMS APIs operating on managed symmetric keys.
+- Asymmetric encryption under a recipient public key via an approved hybrid encryption / key-transport protocol.
+- Specialized HSM key-wrapping mechanisms.
 
-**Không lấy RSA private key để mã hóa object hàng gigabyte trực tiếp.** Asymmetric cryptography thường bảo vệ/thiết lập keying material ngắn, còn symmetric DEK xử lý payload lớn hiệu quả hơn.
+**Never use an RSA private key to encrypt multi-gigabyte objects directly.** Asymmetric cryptography protects/establishes short keying material, while symmetric DEKs handle bulk payloads efficiently.
 
-### 3.5. Vì sao gọi là “phong bì”?
+### 3.5. Why Is It Called an "Envelope"?
 
-DEK là chìa khóa mở “nội dung thư”; wrapped DEK là phong bì chứa chìa khóa đã được bảo vệ. Dữ liệu có thể được sao chép cùng phong bì mà không lộ DEK, nếu wrapping, quyền và metadata đúng.
+The DEK is the key opening the "letter inside"; the wrapped DEK is the sealed envelope protecting that key. Data can move or be copied with its envelope without exposing the DEK—provided wrapping, permissions, and metadata are sound.
 
-Tuy vậy, **wrapped DEK đi cùng ciphertext không làm dữ liệu an toàn nếu KEK bị lộ** hoặc người dùng không được phép có thể gọi KMS `Decrypt` thông qua một service có quyền quá rộng.
+However, **carrying a wrapped DEK next to ciphertext does not keep data safe if the KEK leaks** or unauthorized users can trigger KMS `Decrypt` through an over-privileged service.
 
 ---
 
-## 4. Ba kiến trúc mã hóa object thường gặp
+## 4. Three Common Object Encryption Architectures
 
-### 4.1. Server-side encryption bằng khóa do storage quản lý
+### 4.1. Server-Side Encryption Using Storage-Managed Keys
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
     participant App as Application
     participant Store as Object storage service
-    App->>Store: PUT object plaintext qua TLS
-    Note over Store: Tạo/được cấp DEK, mã hóa at rest
+    App->>Store: PUT plaintext object over TLS
+    Note over Store: Create/provision DEK, encrypt at rest
     Store-->>App: Object reference/version
-    App->>Store: GET object đã được cấp quyền
-    Note over Store: Service giải mã theo chính sách
-    Store-->>App: Object plaintext qua TLS
+    App->>Store: Authorized GET object
+    Note over Store: Service decrypts per policy
+    Store-->>App: Plaintext object over TLS
 ```
 
-Trong mô hình này, ứng dụng truyền plaintext tới dịch vụ object storage. Storage đảm nhận mã hóa khi lưu và giải mã khi phục vụ `GET` theo cấu hình.
+Here, the app sends plaintext to the object storage service. Storage encrypts on write and decrypts when serving `GET` according to configuration.
 
-**Ưu điểm:** ít thay đổi ứng dụng; quản lý key/metadata thường được tự động hóa bởi provider.
+**Pros:** minimal app changes; key/metadata lifecycle typically automated by the provider.
 
-**Giới hạn:** boundary tin cậy bao gồm object storage service và các principal có quyền thực hiện `GET`. Nếu mục tiêu là **dịch vụ lưu trữ không bao giờ thấy plaintext**, SSE thông thường không đáp ứng.
+**Limits:** the trust boundary includes the object storage service and principals holding `GET` rights. If your goal is **ensuring the storage service never sees plaintext**, standard SSE does not meet it.
 
-### 4.2. Server-side encryption sử dụng KMS-managed key
+### 4.2. Server-Side Encryption Using KMS-Managed Keys
 
-Một biến thể SSE cho phép dùng **customer-managed key** trong KMS:
+An SSE variant enabling **customer-managed keys** in KMS:
 
 ```mermaid
 sequenceDiagram
@@ -235,24 +235,24 @@ sequenceDiagram
     participant KMS as KMS
     App->>Store: PUT plaintext + encryption configuration
     Store->>KMS: Authorized data-key operation
-    KMS-->>Store: Key material / wrapped material theo API
-    Note over Store: Encrypt at rest, giữ metadata nội bộ
+    KMS-->>Store: Key material / wrapped material per API
+    Note over Store: Encrypt at rest, track metadata internally
     Store-->>App: Object reference/version
     App->>Store: GET object
-    Store->>KMS: Authorized decrypt/unwrap khi cần
-    KMS-->>Store: Data-key material theo cơ chế
+    Store->>KMS: Authorized decrypt/unwrap as needed
+    KMS-->>Store: Data-key material per mechanism
     Store-->>App: Plaintext object
 ```
 
-Mô hình trên là **trừu tượng**; cách storage service cache keys, cấp DEKs, gọi KMS và ghi internal envelope thay đổi theo nhà cung cấp.
+This diagram is **abstract**; how storage caches keys, issues DEKs, calls KMS, and records internal envelopes varies by provider.
 
-**Điểm mạnh:** có thể kiểm soát KMS key policy, key lifecycle, audit KMS và tách trách nhiệm.
+**Strengths:** lets you enforce KMS key policies, lifecycle rules, KMS audits, and separation of duties.
 
-**Điểm cần kiểm chứng:** principal nào cần quyền KMS, khi nào KMS được gọi, caching có thay đổi số lượng event ra sao, KMS key nào dùng cho object/version, và **object read có dẫn tới plaintext** khi storage service được phép decrypt.
+**What to verify:** which principals need KMS rights, when KMS is invoked, how caching alters audit event counts, which KMS key maps to which object/version, and remember **reading an object yields plaintext** whenever storage is authorized to decrypt.
 
-### 4.3. Client-side envelope encryption
+### 4.3. Client-Side Envelope Encryption
 
-Ứng dụng tự mã hóa object **trước khi upload**:
+The application encrypts objects **before upload**:
 
 ```mermaid
 sequenceDiagram
@@ -260,221 +260,219 @@ sequenceDiagram
     participant KMS as KMS/HSM
     participant Store as Object storage
     App->>KMS: GenerateDataKey / Encrypt DEK under KEK
-    KMS-->>App: Plaintext DEK + Wrapped DEK hoặc tương đương
+    KMS-->>App: Plaintext DEK + Wrapped DEK or equivalent
     Note over App: AES-GCM encrypt object before PUT
     App->>Store: PUT ciphertext + envelope metadata
     Store-->>App: Object reference/version
     App->>Store: GET ciphertext + envelope metadata
     App->>KMS: Authorized unwrap/decrypt wrapped DEK
-    KMS-->>App: Plaintext DEK khi API trả như vậy
+    KMS-->>App: Plaintext DEK when API returns it
     Note over App: AES-GCM decrypt + tag check
 ```
 
-**Ưu điểm:**
+**Advantages:**
 
-- Object store có thể chỉ nhận **ciphertext**, không cần thấy plaintext.
-- Ứng dụng có thể bind tenant/object bằng AAD và quản lý encryption format.
-- Khả năng triển khai trên nhiều provider nếu metadata/protocol được chuẩn hóa cẩn thận.
-- Cần cả quyền tải ciphertext và quyền giải bọc DEK để có plaintext.
+- Object store receives only **ciphertext** and never sees plaintext.
+- App can bind tenant/object via AAD and control encryption formats.
+- Portable across providers if metadata/protocols are carefully standardized.
+- Accessing plaintext requires both downloading ciphertext and permission to unwrap the DEK.
 
-**Đổi lại:**
+**Trade-offs:**
 
-- Ứng dụng giữ plaintext DEK trong memory theo API và phải tự xử lý nonce/AAD/tag.
-- Multipart, range-read, metadata migration, versioning và stream processing phức tạp hơn.
-- Application availability phụ thuộc cả KMS, metadata và format tương thích.
-- Sai code/nonce có thể phá bảo mật, dù KEK đặt trong HSM.
+- App holds plaintext DEKs in memory per API and must handle nonces/AAD/tags cleanly.
+- Multipart uploads, range reads, metadata migrations, versioning, and streaming grow more complex.
+- App availability depends simultaneously on KMS, metadata stores, and format compatibility.
+- Bugs in code/nonces can break security even while the KEK sits inside an HSM.
 
-### 4.4. Không coi hai mô hình là tương đương
+### 4.4. Never Treat the Two Models as Equivalent
 
-| Câu hỏi | Server-side encryption | Client-side envelope |
+| Question | Server-Side Encryption | Client-Side Envelope |
 |---|---|---|
-| Storage nhận plaintext object? | **Có** trong mô hình SSE thông thường. | **Không**, nếu mã hóa đúng trước PUT. |
-| Ai quản lý payload encryption algorithm? | Provider/dịch vụ theo cấu hình. | Ứng dụng/protocol. |
-| Ai tạo/giữ DEK plaintext lúc mã hóa? | Dịch vụ theo mô hình provider. | Ứng dụng hoặc crypto provider của app. |
-| Wrapped DEK nằm đâu? | Thường trong metadata nội bộ/format provider. | Trong envelope sidecar/header/metadata do ứng dụng quản lý. |
-| App có tự xử lý nonce/AAD? | Thường không đối với SSE at rest. | **Có**, phải thiết kế chặt chẽ. |
-| Quyền GET object tự cho plaintext? | Thường có khi quyền SSE/KMS đủ theo policy. | Không nếu thiếu wrapped-DEK decryption, nhưng backend vẫn có thể tự decrypt nếu được quyền. |
-| Dùng across providers dễ dàng? | Có thể cần provider-specific migration. | Có thể portable nếu format và key wrapping được thiết kế đúng. |
-| Audit KMS đầy đủ từng object GET? | Phụ thuộc key caching và dịch vụ. | Phụ thuộc app calls/caching; không tự đủ. |
+| Storage receives plaintext object? | **Yes** in standard SSE models. | **No**, if properly encrypted before PUT. |
+| Who manages payload encryption algorithm? | Provider/service per configuration. | Application/protocol. |
+| Who generates/holds plaintext DEK during encryption? | Service per provider model. | Application or its crypto provider. |
+| Where does wrapped DEK sit? | Usually inside provider-internal metadata/format. | Inside app-managed envelope sidecar/header/metadata. |
+| Must app manage nonces/AAD directly? | Usually not for SSE at rest. | **Yes**, rigorously by design. |
+| Does `GET` object grant plaintext directly? | Usually yes when SSE/KMS policies permit. | No without wrapped-DEK decryption, though a privileged backend can still decrypt if permitted. |
+| Portable across providers? | May require provider-specific migration. | Portable if formats and key wrapping are designed properly. |
+| Full KMS audit on every object GET? | Depends on key caching and service behavior. | Depends on app calls/caching; not guaranteed alone. |
 
 ---
 
-## 5. Thuật ngữ SSE-S3, SSE-KMS, SSE-C và client-side encryption
+## 5. Terminology: SSE-S3, SSE-KMS, SSE-C, and Client-Side Encryption
 
-Một số nhà cung cấp, đặc biệt hệ sinh thái Amazon S3, có các thuật ngữ:
+Several providers, especially in the Amazon S3 ecosystem, use these terms:
 
-| Thuật ngữ | Diễn giải ở mức khái niệm | Điều phải hiểu |
+| Term | Conceptual Interpretation | What You Must Know |
 |---|---|---|
-| **SSE-S3** | Server-side encryption do object storage quản lý khóa. | Server nhận plaintext qua kênh truyền và giải mã khi được phép. |
-| **SSE-KMS** | Server-side encryption sử dụng KMS key mà policy có thể kiểm soát. | Quyền object storage và quyền KMS cần được thiết kế cùng nhau. |
-| **DSSE-KMS** | Dual-layer server-side encryption dùng KMS theo khả năng dịch vụ cụ thể. | Không suy ra client-side confidentiality hay hai lớp key có cùng cơ chế. |
-| **SSE-C** | Client cung cấp key cho dịch vụ storage mã hóa/giải mã server-side theo API. | Client chịu trách nhiệm quản lý/đưa key mỗi lần cần; không giống client-side encrypt-before-upload. |
-| **Client-side encryption** | Client mã hóa payload trước PUT. | Quản lý envelope, metadata, key lifecycle và decryption code thuộc ứng dụng. |
+| **SSE-S3** | Server-side encryption with storage-managed keys. | Server receives plaintext over TLS and decrypts when permitted. |
+| **SSE-KMS** | Server-side encryption using policy-governed KMS keys. | Object storage permissions and KMS permissions must be designed together. |
+| **DSSE-KMS** | Dual-layer server-side encryption using KMS per service behavior. | Do not assume client-side confidentiality or identical mechanisms across both layers. |
+| **SSE-C** | Client sends keys to storage for server-side encrypt/decrypt per API. | Client manages/supplies the key per call; differs from client-side encrypt-before-upload. |
+| **Client-side encryption** | Client encrypts payload before PUT. | App owns envelope, metadata, key lifecycle, and decryption logic. |
 
-**Tên gọi và hành vi cụ thể phụ thuộc nhà cung cấp, loại bucket/API/region và phiên bản dịch vụ.** Không copy API headers hay giả định “mọi object store hỗ trợ SSE-KMS giống nhau” khi chưa xác minh.
+**Exact names and semantics depend on provider, bucket/API type, region, and service version.** Never copy API headers or assume "all object stores implement SSE-KMS identically" without verifying.
 
-### 5.1. SSE-C không phải client-side encryption
+### 5.1. SSE-C Is Not Client-Side Encryption
 
-Trong SSE-C kiểu phổ biến, client **gửi khóa qua kết nối an toàn cho object store** để service mã hóa/giải mã. Dịch vụ vẫn xử lý plaintext object và key trong ranh giới server theo API.
+In typical SSE-C, clients **transmit keys over TLS to the object store** so the service encrypts/decrypts server-side. The service still touches plaintext objects and raw keys inside its server boundary per API.
 
-Trong client-side encryption, app gửi **ciphertext**, không cần cho object store biết plaintext DEK.
+In client-side encryption, apps send **ciphertext**, without ever giving the object store plaintext DEKs.
 
-### 5.2. SSE-KMS không tự làm dữ liệu “zero knowledge”
+### 5.2. SSE-KMS Does Not Automatically Make Data "Zero Knowledge"
 
-Nếu một principal được phép gọi `GetObject` và những KMS permissions cần thiết đều cho phép, object storage có thể trả **plaintext**. Việc dùng customer-managed KEK không tự biến mô hình thành end-to-end encryption.
+If a principal can call `GetObject` and required KMS permissions evaluate to allow, object storage returns **plaintext**. Using customer-managed KEKs does not turn SSE into end-to-end encryption.
 
-### 5.3. Có thể dùng cả hai lớp SSE và client-side
+### 5.3. Can SSE and Client-Side Be Layered Together?
 
-Ví dụ:
+For example:
 
 ```text
 Client encrypts plaintext -> ciphertext
 Object store SSE encrypts ciphertext again at rest
 ```
 
-Có thể đáp ứng các yêu cầu vận hành/compliance khác nhau, nhưng:
+This can satisfy distinct operational/compliance rules, yet:
 
-- Không nên “nhân đôi” tùy tiện mà không xét chi phí và ích lợi.
-- SSE không thay thế integrity của client-side envelope.
-- Client-side encryption không bỏ nhu cầu storage IAM, retention, audit và lifecycle.
-- Phải quản lý **hai bộ policy/keys và hai loại failure mode**.
+- Never "double-encrypt" reflexively without weighing cost versus benefit.
+- SSE does not replace client-side envelope integrity.
+- Client-side encryption does not eliminate the need for storage IAM, retention, audits, and lifecycles.
+- You must govern **two key/policy sets and two failure modes**.
 
 ---
 
-## 6. Thiết kế client-side envelope cho một object
+## 6. Designing Client-Side Envelopes for an Object
 
-### 6.1. Luồng upload từng bước
+### 6.1. Step-by-Step Upload Flow
 
 ```text
-1. Principal đã xác thực yêu cầu lưu object cho tenant T.
-2. App kiểm tra quyền ghi tài nguyên, tạo applicationObjectId/version mới.
-3. App chọn KEK từ registry theo tenant, environment, purpose.
-4. App yêu cầu KMS sinh DEK hoặc sinh DEK an toàn theo policy.
-5. App mã hóa payload bằng AES-GCM dưới DEK, nonce duy nhất.
-6. App bọc DEK dưới KEK qua API được cấp quyền.
-7. App tạo envelope metadata: format, keyRef, wrappedDEK,
+1. Authenticated principal requests storing an object for tenant T.
+2. App checks write authorization and creates applicationObjectId/version.
+3. App resolves KEK from registry by tenant, environment, and purpose.
+4. App requests KMS to generate a DEK or safely generates one per policy.
+5. App encrypts payload with AES-GCM under DEK and a unique nonce.
+6. App wraps DEK under KEK via an authorized API.
+7. App constructs envelope metadata: format, keyRef, wrappedDEK,
    nonce, algorithm, authenticated context, object ID/version.
-8. App PUT ciphertext + envelope metadata tới object storage.
-9. App ghi mapping bucket/key/version/tenant/keyRefs vào registry.
-10. App xác minh write/readback/commit và audit; xử lý retry.
-11. App dọn plaintext key khỏi các buffers trong phạm vi có thể.
+8. App PUTs ciphertext + envelope metadata to object storage.
+9. App records bucket/key/version/tenant/keyRefs mapping in registry.
+10. App verifies write/readback/commit and logs audit; handles retries.
+11. App clears plaintext keys from buffers as far as possible.
 ```
 
-Trong nhiều KMS có API `GenerateDataKey`, bước sinh và bọc DEK được provider xử lý cùng nhau; KMS có thể trả **plaintext DEK và wrapped DEK**. Mô hình khác có thể sinh DEK ở app rồi gọi `Encrypt`/`Wrap` của KMS.
+In many KMS services exposing `GenerateDataKey`, DEK generation and wrapping happen atomically at the provider, returning **plaintext DEK and wrapped DEK**. Other setups generate DEKs locally and call KMS `Encrypt`/`Wrap`.
 
-### 6.2. Luồng download từng bước
+### 6.2. Step-by-Step Download Flow
 
 ```text
-1. Xác thực principal và kiểm tra quyền đọc object O của tenant T.
-2. Resolve O -> bucket/key/immutable storage version qua registry tin cậy.
+1. Authenticate principal and check read permission on tenant T's object O.
+2. Resolve O -> bucket/key/immutable storage version via trusted registry.
 3. GET ciphertext + authenticated envelope metadata.
-4. Kiểm tra formatVersion, allowed algorithm, expected tenant/object ID.
-5. Resolve KEK/keyVersion từ trusted policy/registry.
-6. KMS unwrap wrapped DEK với context được xác thực.
-7. Dùng DEK để AES-GCM decrypt và xác minh tag/AAD.
-8. Chỉ sau thành công mới cấp plaintext cho caller được phép.
-9. Audit objectId, keyRef/version, principal và kết quả.
-10. Giới hạn key lifetime/caching, dọn buffers best effort.
+4. Validate formatVersion, allowed algorithm, expected tenant/object ID.
+5. Resolve KEK/keyVersion from trusted policy/registry.
+6. Call KMS to unwrap wrapped DEK with authenticated context.
+7. Decrypt with DEK via AES-GCM and verify tag/AAD.
+8. Release plaintext only after checks succeed for the authorized caller.
+9. Audit objectId, keyRef/version, principal, and outcome.
+10. Bound key lifetime/caching and best-effort clear buffers.
 ```
 
-**Thứ tự quan trọng:** phải xác thực quyền người dùng trước khi để service quyền cao truy xuất và unwrap key của bất kỳ object nào do caller đưa vào.
+**Order matters:** verify user authorization before letting a privileged backend fetch and unwrap keys for any caller-supplied object reference.
 
-### 6.3. Vì sao kiểm tra trước `Decrypt`?
+### 6.3. Why Check Permissions Before `Decrypt`?
 
-Một backend có quyền KMS rộng có thể vô tình trở thành **confused deputy**:
+A backend holding broad KMS rights can accidentally act as a **confused deputy**:
 
 ```text
-Client tenant-A gửi objectKey của tenant-B
-Backend có quyền đọc cả hai tenant và gọi KMS Decrypt
-Backend trả plaintext B cho A
+Client tenant-A submits objectKey belonging to tenant-B
+Backend can read both tenants and calls KMS Decrypt
+Backend returns tenant-B plaintext to tenant-A
 ```
 
-Ngay cả khi data ciphertext được mã hóa tốt, lỗi application authorization có thể làm lộ dữ liệu. AAD thêm lớp kiểm tra binding, nhưng **AAD không tự biết caller có quyền đọc**.
+Even with strong ciphertext encryption, faulty app authorization leaks data. AAD adds binding verification, yet **AAD cannot tell whether the caller is authorized to read**.
 
-### 6.4. Streaming và file lớn
+### 6.4. Streaming and Large Files
 
-Không nhất thiết tải toàn bộ gigabyte plaintext vào heap rồi mã hóa. Có thể stream hoặc chunk theo protocol, nhưng cần đảm bảo:
+There is no need to load gigabytes of plaintext into heap memory at once. You can stream or chunk per protocol, provided you maintain:
 
-- Tính toàn vẹn của **toàn bộ object**, không chỉ từng chunk riêng.
-- Nonce/IV uniqueness theo DEK và chunk.
-- Chunk index, total count/length, object ID trong authenticated context.
-- Không trả partial plaintext chưa được xác minh theo threat model.
-- Tồn tại manifest/commit marker bảo đảm object hoàn chỉnh.
-- Retry/cancel/resume không tái sử dụng nonce cho **nội dung khác** dưới cùng DEK.
+- Integrity over **the whole object**, not merely per chunk.
+- Unique nonces/IVs per DEK and chunk.
+- Chunk index, total count/length, and object ID inside authenticated context.
+- No premature release of unverified partial plaintext per your threat model.
+- A manifest/commit marker ensuring whole-object completeness.
+- Retries/cancellations/resumes never reusing nonces for **different content** under the same DEK.
 
-Những ràng buộc này sẽ được phân tích kỹ ở phần multipart.
+These constraints are explored closely in the multipart section.
 
 ---
 
-## 7. AES-GCM, nonce và authentication tag trong object storage
+## 7. AES-GCM, Nonces, and Authentication Tags in Object Storage
 
-### 7.1. Tại sao dùng AEAD?
+### 7.1. Why Use AEAD?
 
-AES-GCM là ví dụ **Authenticated Encryption with Associated Data (AEAD)**:
+AES-GCM is an example of **Authenticated Encryption with Associated Data (AEAD)**:
 
 ```text
 (ciphertext, tag) = AEAD_Encrypt(DEK, nonce, plaintext, AAD)
 plaintext         = AEAD_Decrypt(DEK, nonce, ciphertext, AAD, tag)
 ```
 
-Giải mã thất bại khi ciphertext/tag/AAD bị thay đổi không hợp lệ. Điều này quan trọng vì object store và metadata có thể bị sửa bởi lỗi hoặc attacker có quyền ghi.
+Decryption fails whenever ciphertext, tag, or AAD was improperly altered. That matters because object stores and metadata can be corrupted by bugs or modified by attackers with write rights.
 
-**Không dùng AES-ECB** để mã hóa object. Nếu cần CBC/CTR với MAC phải thiết kế đúng encrypt-then-MAC và key separation; AEAD thường là lựa chọn đơn giản hơn khi môi trường hỗ trợ.
+**Never use AES-ECB** to encrypt objects. If CBC/CTR + MAC is ever required, apply strict encrypt-then-MAC with key separation; AEAD is usually simpler and safer where supported.
 
-### 7.2. AES-GCM nonce
+### 7.2. AES-GCM Nonces
 
-Một mô hình phổ biến dùng **nonce 96 bit (12 byte)** với authentication tag 128 bit.
+A common profile uses a **96-bit (12-byte) nonce** with a 128-bit authentication tag.
 
-- Với **DEK mới cho mỗi object**, một nonce mới có thể được tạo an toàn cho object đó.
-- Nếu dùng **cùng DEK nhiều lần**, tuyệt đối không lặp nonce dưới cùng DEK.
-- Nếu triển khai phân tán/chunking, cần quản lý tính duy nhất trên toàn bộ các lần encrypt dưới cùng DEK.
-- Random nonce có xác suất collision không bằng 0; high-volume usage cần giới hạn và strategy phù hợp.
-- Nonce không phải bí mật nhưng phải lưu chính xác.
+- With a **fresh DEK per object**, one fresh nonce can be safely generated for that object.
+- When using **the same DEK repeatedly**, never repeat a nonce under that DEK.
+- In distributed/chunked uploads, manage uniqueness across every encryption operation sharing that DEK.
+- Random nonces carry non-zero collision probability; high-volume usage needs caps and appropriate strategies.
+- Nonces are not secrets, yet must be persisted intact.
 
-**Lặp nonce GCM dưới cùng key có thể gây hậu quả mật mã nghiêm trọng**. “Mã hóa at rest” không sửa được lỗi này.
+**Repeating GCM nonces under the same key can have severe cryptographic consequences.** "Encryption at rest" will not compensate for it.
 
-### 7.3. Authentication tag là kiểm tra bắt buộc
+### 7.3. Authentication Tag Verification Is Mandatory
 
-Sau khi GET ciphertext, phải xác minh tag. Một số API JCA ném `AEADBadTagException` khi xác thực thất bại.
+After `GET`ting ciphertext, verify the tag. JCA APIs typically throw `AEADBadTagException` on verification failure.
 
-**Không được bỏ qua lỗi tag và trả plaintext dở dang**, không “tiếp tục giải mã” với một nonce/key khác cho tới khi có kết quả trông có vẻ hợp lý.
+**Never swallow tag errors to return partial plaintext**, and never "keep trying" different nonces/keys until output looks plausible.
 
-### 7.4. AEAD không tự chống rollback
+### 7.4. AEAD Does Not Stop Rollbacks on Its Own
 
-Nếu attacker thay ciphertext bằng **bản cũ hợp lệ cùng object identity/AAD và key**, tag vẫn có thể hợp lệ. Đây là **replay/rollback**.
+If an attacker replaces current ciphertext with a **valid older version carrying matching object identity/AAD and key**, the tag still validates. This is **replay/rollback**.
 
-Muốn chống rollback, cần thêm:
+To block rollbacks, add:
 
-- Immutable application object version/generation.
-- Registry có monotonic revision/expected version được bảo vệ.
-- Conditional write hoặc object versioning và policy chọn version đáng tin.
-- Signed/authenticated manifest, state checkpoint hoặc transaction log khi mô hình rủi ro yêu cầu.
-- Audit/log chống sửa và khả năng điều tra.
+- Immutable application object versions/generations.
+- A registry keeping protected monotonic revisions / expected versions.
+- Conditional writes or object versioning paired with trusted version selection policies.
+- Signed/authenticated manifests, state checkpoints, or transaction logs when threat risk warrants.
+- Tamper-resistant audits/logs and forensic visibility.
 
-**AEAD bảo vệ tính toàn vẹn bản mã**, không tự chứng minh đây là *phiên bản mới nhất hợp lệ*.
+**AEAD protects ciphertext integrity**, not proof that an object is *the latest valid version*.
 
 ---
 
-## 8. AAD: Ràng buộc ciphertext với tenant và object
+## 8. AAD: Binding Ciphertext to Tenant and Object
 
-### 8.1. AAD là gì?
+### 8.1. What Is AAD?
 
-**Associated Authenticated Data (AAD)** là metadata được đưa vào phép xác thực của AEAD, nhưng bản thân AAD không được mã hóa.
+**Associated Authenticated Data (AAD)** is metadata passed into AEAD authentication without itself being encrypted.
 
-Với object:
+For objects, fields worth binding may include:
 
 ```text
 tenantId
 applicationObjectId
-contentType/protocolVersion nếu cần
+contentType/protocolVersion if needed
 encryptionFormatVersion
 purpose
 immutable KEK reference
 ```
 
-có thể là các trường cần ràng buộc.
-
-Ví dụ:
+Example:
 
 ```text
 AAD = canonicalEncode(
@@ -486,21 +484,21 @@ AAD = canonicalEncode(
 )
 ```
 
-Nếu attacker copy cùng ciphertext từ tenant A sang tenant B và ứng dụng dùng **AAD B**, AES-GCM decrypt sẽ thất bại nếu mã hóa ban đầu đã bind A.
+If an attacker copies ciphertext from tenant A into tenant B and the app supplies **tenant B's AAD**, AES-GCM decryption fails whenever encryption bound tenant A.
 
-### 8.2. AAD phải canonical
+### 8.2. AAD Must Be Canonical
 
-Sai:
+Wrong:
 
 ```text
 tenantId + "|" + objectKey
 ```
 
-nếu input tự do có thể chứa `|`, xuống dòng hoặc các dạng Unicode normalization khác nhau.
+if free-form inputs might contain `|`, newlines, or varying Unicode normalization forms.
 
-Tốt hơn là **length-prefixed binary encoding** hoặc một format canonical đã chuẩn hóa và version hóa.
+Better is **length-prefixed binary encoding** or a standardized, versioned canonical format.
 
-Ví dụ minh họa:
+Illustration:
 
 ```text
 AAD(v1):
@@ -511,27 +509,27 @@ AAD(v1):
   length(kekId) | kekId
 ```
 
-Cả encrypt và decrypt phải dùng **cùng byte sequence**. Không tự chuyển chữ hoa/thường, format JSON hay sắp xếp field khác nhau khi đọc.
+Both encryption and decryption must feed **the exact same byte sequence**. Never normalize casing, reformat JSON, or reorder fields inconsistently on read.
 
-### 8.3. Lấy AAD từ nguồn nào?
+### 8.3. Where Should Expected AAD Come From?
 
-Không nên đọc `tenantId` trực tiếp từ object metadata rồi coi đó là bằng chứng tenant của người dùng.
+Never read `tenantId` blindly from object metadata and treat it as proof of the caller's tenant.
 
-Trong luồng download:
+In the download flow:
 
-1. `tenantId` được xác định từ phiên đã xác thực.
-2. `applicationObjectId` được lấy từ authorization/registry.
-3. `kekId` được chọn/đối chiếu qua trusted mapping.
-4. Object envelope metadata được kiểm tra nhất quán với expected values.
-5. AEAD Decrypt xác minh tag với expected AAD.
+1. `tenantId` is resolved from the authenticated session.
+2. `applicationObjectId` comes from authorization/registry.
+3. `kekId` is picked/verified via trusted mappings.
+4. Object envelope metadata is checked for consistency with expected values.
+5. AEAD Decrypt verifies the tag using expected AAD.
 
-Nếu attacker thay metadata để khớp key mà họ điều khiển, **ứng dụng vẫn phải từ chối ở lớp authorization/registry**, thay vì tự tin metadata do attacker cung cấp.
+Even if an attacker alters metadata to point to a key they control, **the application must reject it at the authorization/registry tier** instead of trusting attacker-supplied metadata.
 
-### 8.4. Encryption context của KMS
+### 8.4. KMS Encryption Context
 
-Một số KMS hỗ trợ **encryption context** hoặc **additional authenticated data** khi wrap DEK.
+Some KMS providers support **encryption context** or **additional authenticated data** when wrapping DEKs.
 
-Ví dụ context:
+Example context:
 
 ```json
 {
@@ -541,58 +539,58 @@ Ví dụ context:
 }
 ```
 
-Tính chất/format và giới hạn của context tùy KMS. Nhiều dịch vụ xem encryption context là **thông tin không bí mật**, có thể hiển thị trong audit logs.
+Capabilities, format, and limits depend on the KMS. Many services treat encryption context as **non-secret info** visible in audit logs.
 
-**Không đặt email khách hàng, passphrase, raw DEK hoặc PII không cần thiết vào context**. Context giúp bind thao tác nhưng không tự phân quyền nếu IAM/Key policy không thực thi đúng.
+**Never put customer emails, passphrases, raw DEKs, or unnecessary PII in context.** Context binds operations, yet does not enforce authorization unless IAM/Key policies actually check it.
 
-### 8.5. AAD cho wrapped DEK và object ciphertext nên tách domain
+### 8.5. Separate AAD Domains for Wrapped DEK and Object Ciphertext
 
-Một thiết kế có thể dùng:
+A design can define:
 
 ```text
 contentAAD = canonical("object-content-v1", tenant, objectId, alg, kekRef)
 wrapAAD    = canonical("dek-wrap-v1",      tenant, objectId, alg, kekRef)
 ```
 
-Tách `domain` giúp tránh nhầm mục đích xác thực. KMS API có thể tự định nghĩa encryption context, nên khi tích hợp cần tuân thủ semantics của provider.
+Separating `domain` avoids purpose confusion. Because KMS APIs define their own encryption context mechanics, follow provider semantics on integration.
 
 ---
 
-## 9. Envelope metadata nằm ở đâu?
+## 9. Where Should Envelope Metadata Live?
 
-### 9.1. Ba cách tổ chức
+### 9.1. Three Storage Patterns
 
-| Cách | Ví dụ | Ưu điểm | Rủi ro |
+| Pattern | Example | Pros | Risks |
 |---|---|---|---|
-| **Object metadata** | `x-meta-envelope-*` hoặc API tương đương. | Dễ đi cùng object. | Giới hạn size/header, copy semantics, metadata update behavior, integrity. |
-| **Header trong body** | Magic bytes + envelope header + ciphertext. | Tự chứa, portable qua một số storage. | Cần parser an toàn, versioned format, streaming/range phức tạp. |
-| **Sidecar/manifest** | `object.enc` + `object.manifest`. | Linh hoạt cho chunked objects và nhiều recipients. | Hai object có thể lệch phiên bản, race/partial commit, cần integrity và transactions. |
+| **Object metadata** | `x-meta-envelope-*` or equivalent APIs. | Travels easily with object. | Header/size caps, copy quirks, metadata-edit semantics, integrity gaps. |
+| **In-body header** | Magic bytes + envelope header + ciphertext. | Self-contained, portable across stores. | Needs safe parsers, versioned formats, harder streaming/range reads. |
+| **Sidecar / manifest** | `object.enc` + `object.manifest`. | Flexible for chunked objects and multi-recipients. | Two objects can drift versions, race/partial commits, needs integrity & transactions. |
 
-Có thể dùng database registry làm **nguồn sự thật** liên kết storage ID và key references. Không nên có một bên nói `kek-v2` còn bên khác nói `kek-v3` mà không có kiểm soát inconsistency.
+A database registry can serve as the **source of truth** linking storage IDs and key references. Never let one place claim `kek-v2` while another claims `kek-v3` without inconsistency detection.
 
-### 9.2. Trường metadata khuyến nghị cho client-side format
+### 9.2. Recommended Metadata Fields for Client-Side Formats
 
-| Trường | Ý nghĩa | Bảo vệ |
+| Field | Meaning | Protection |
 |---|---|---|
-| `formatVersion` | Version serialization/protocol. | Parser allowlist, authenticate/bind. |
-| `applicationObjectId` | Identity bất biến của dữ liệu/phiên bản logic. | Registry và AAD. |
-| `tenantId` | Tenant đã xác thực. | Server-side authorization và AAD. |
-| `algorithm` | AES-256-GCM hoặc algorithm được policy duyệt. | Allowlist, authenticated metadata. |
-| `nonce` | 96-bit nonce cho AES-GCM. | Lưu nguyên vẹn; không lặp dưới DEK. |
-| `tag`/tag location | Authentication tag. | Xác minh trước khi cung cấp plaintext. |
-| `wrappedDek` | Key material đã được bọc. | AEAD/wrapping integrity và IAM. |
-| `wrappingKeyId` | Immutable KEK key ID/version. | Đối chiếu registry, không chỉ alias. |
-| `wrapAlgorithm` | Mechanism được KMS hỗ trợ. | Policy allowlist, version. |
+| `formatVersion` | Serialization/protocol version. | Parser allowlist, authenticate/bind. |
+| `applicationObjectId` | Immutable logical data/version identity. | Registry and AAD. |
+| `tenantId` | Verified tenant. | Server-side authorization and AAD. |
+| `algorithm` | AES-256-GCM or policy-approved algorithm. | Allowlist, authenticated metadata. |
+| `nonce` | 96-bit nonce for AES-GCM. | Store intact; never repeat under DEK. |
+| `tag` / tag location | Authentication tag. | Verify before exposing plaintext. |
+| `wrappedDek` | Wrapped key material. | AEAD/wrapping integrity and IAM. |
+| `wrappingKeyId` | Immutable KEK key ID/version. | Verify against registry, not alias alone. |
+| `wrapAlgorithm` | KMS-supported wrapping mechanism. | Policy allowlist, version. |
 | `contextVersion` | AAD/encryption-context schema. | Canonical versioned decoding. |
-| `storageVersionId` | Định danh phiên bản thực tế của object. | Registry, anti-rollback. |
-| `plaintextLength` | Chiều dài trước mã hóa khi cần. | Authenticate nếu sử dụng cho security checks. |
-| `chunkManifestRef` | Manifest của các phần khi chia chunk. | Authenticate và chống mix/reorder. |
+| `storageVersionId` | Actual storage object version ID. | Registry, anti-rollback. |
+| `plaintextLength` | Pre-encryption size where needed. | Authenticate if used in security checks. |
+| `chunkManifestRef` | Manifest of parts when chunked. | Authenticate and block mixing/reordering. |
 
-Không cần mọi trường trong mọi định dạng. **Quan trọng là đủ thông tin để giải mã chính xác và kiểm tra quyền/integrity, không phụ thuộc alias hiện tại**.
+Not every field is required in every format. **What matters is having complete data for accurate decryption and authorization/integrity checks without relying on current aliases.**
 
-### 9.3. Không đặt raw secret trong object metadata
+### 9.3. Never Store Raw Secrets in Object Metadata
 
-Sai:
+Wrong:
 
 ```json
 {
@@ -602,9 +600,9 @@ Sai:
 }
 ```
 
-Một người có quyền đọc object metadata có thể lấy secret và vô hiệu hóa mục đích mã hóa.
+Anyone permitted to read object metadata grabs the secret and nullifies encryption.
 
-Đúng về nguyên tắc:
+Right in principle:
 
 ```json
 {
@@ -615,63 +613,63 @@ Một người có quyền đọc object metadata có thể lấy secret và vô
 }
 ```
 
-Wrapped DEK vẫn cần **KMS IAM, provider integrity, key dependency và metadata binding**, không phải cứ có base64 ciphertext là đủ.
+Wrapped DEKs still require **KMS IAM, provider integrity, key dependency tracking, and metadata binding**—Base64 ciphertext alone is not enough.
 
-### 9.4. Metadata size limits và object tags
+### 9.4. Metadata Size Limits and Object Tags
 
-Mỗi provider có giới hạn khác nhau về user metadata, HTTP headers, object tags và cập nhật chúng. Những envelope phức tạp có thể cần lưu trong **body header** hoặc manifest thay vì user metadata.
+Providers enforce differing limits on user metadata, HTTP headers, object tags, and mutations. Complex envelopes may fit better in **body headers** or manifests rather than user metadata headers.
 
-Không sử dụng object tags do caller có quyền sửa như nguồn duy nhất của `tenantId` hoặc `authorization=true`.
+Never rely on caller-editable object tags as the sole authority for `tenantId` or `authorization=true`.
 
 ---
 
-## 10. IAM: Object permission và KMS permission là hai vòng kiểm soát
+## 10. IAM: Object Permissions and KMS Permissions Form Two Control Gates
 
-### 10.1. Các quyền tối thiểu thường cần
+### 10.1. Minimum Permissions Typically Required
 
-Một service upload sử dụng SSE-KMS hoặc client-side envelope có thể cần:
+An upload service using SSE-KMS or client-side envelopes may need:
 
-- Quyền ghi đúng bucket/key namespace.
-- Quyền sử dụng KEK phục vụ tạo/wrap DEK.
-- Quyền đọc/ghi key metadata registry phù hợp.
-- Quyền KMS `Decrypt`/`ReEncrypt` nếu có workflow tương ứng.
-- Quyền audit/log cần thiết, không phải quyền xóa log.
+- Write permission to the authorized bucket/key namespace.
+- Permission to use the KEK to generate/wrap DEKs.
+- Read/write access on the key metadata registry.
+- KMS `Decrypt`/`ReEncrypt` permissions if applicable workflows run there.
+- Log-append rights, never log-deletion rights.
 
-Một service download có thể cần:
+A download service may need:
 
-- Quyền `GetObject`/read ciphertext.
-- Quyền KMS `Decrypt/Unwrap` **đúng key** nếu dùng KMS-managed KEK.
-- Quyền nghiệp vụ đọc object cho đúng tenant.
-- Quyền đọc metadata/manifest có kiểm soát.
+- `GetObject` / read ciphertext rights.
+- KMS `Decrypt/Unwrap` on **the exact key** if using KMS-managed KEKs.
+- Business permission to read that tenant's object.
+- Controlled read access to metadata/manifests.
 
-### 10.2. Ma trận quyền minh họa
+### 10.2. Illustrative Permission Matrix
 
-| Vai trò | Object store | KMS/HSM | Hạn chế quan trọng |
+| Role | Object Store | KMS/HSM | Crucial Constraints |
 |---|---|---|---|
-| **Object writer** | PUT đúng prefix/tenant được phép. | Tạo/wrap DEK theo KEK scope. | Không decrypt mọi tenant, không delete key. |
-| **Object reader** | GET đúng objects đã được xác thực. | Decrypt wrapped DEK theo quyền. | Không được tự chọn arbitrary KEK/object. |
-| **Key custodian** | Thường chỉ cần metadata/inventory. | Create/rotate/disable qua approval. | Không mặc nhiên xem plaintext object. |
-| **Auditor** | Read-only metadata/logs. | DescribeKey/log read. | Không Sign/Decrypt/Destroy. |
-| **Replication service** | Copy/replicate đúng nguồn–đích. | Grants nếu quy trình cần unwrap/reencrypt. | Giới hạn region/account/key scope. |
-| **Recovery operator** | Khôi phục theo phạm vi/retention. | Tạm quyền phục hồi có audit/quorum. | Không có quyền vĩnh viễn quá rộng. |
+| **Object writer** | PUT within authorized tenant/prefix. | Generate/wrap DEKs within KEK scope. | No cross-tenant decrypt, no key deletion. |
+| **Object reader** | GET authenticated authorized objects. | Decrypt wrapped DEKs per permissions. | Cannot arbitrarily choose KEKs/objects. |
+| **Key custodian** | Usually metadata/inventory only. | Create/rotate/disable upon approval. | No default plaintext object access. |
+| **Auditor** | Read-only metadata/logs. | DescribeKey / log read. | No Sign/Decrypt/Destroy. |
+| **Replication service** | Copy/replicate authorized source–target. | Grants if workflow unwraps/re-encrypts. | Constrain region/account/key scope. |
+| **Recovery operator** | Restore per scope/retention. | Time-bound audited/quorum recovery grants. | No standing overly broad permissions. |
 
-### 10.3. Object reader có thể decrypt được khi nào?
+### 10.3. When Can an Object Reader Decrypt?
 
-Với **SSE-KMS**, quyền đọc object kết hợp với KMS grants theo cơ chế dịch vụ có thể dẫn tới plaintext. Vì vậy **không được quảng bá** rằng SSE-KMS cho phép admin bucket đọc ciphertext nhưng “chắc chắn” không thể đọc plaintext trong mọi cấu hình; phải kiểm tra policies và caller identity.
+Under **SSE-KMS**, object read access plus KMS grants under service rules can yield plaintext. Therefore **never advertise** that SSE-KMS guarantees bucket admins can read ciphertext yet are "certain" never to read plaintext across all configs; always audit policies and caller identities.
 
-Với **client-side envelope**, một người chỉ tải ciphertext nhưng không có KEK có thể không giải mã được. Nhưng backend có cả quyền GET lẫn KMS Decrypt **có khả năng giải mã**; authorization ở app là rất quan trọng.
+Under **client-side envelopes**, someone fetching only ciphertext without KEK access cannot decrypt. Yet a backend holding both GET and KMS Decrypt **can decrypt**—making application-level authorization essential.
 
-### 10.4. Không dựa vào prefix do client cung cấp
+### 10.4. Never Rely on Client-Supplied Prefixes
 
-Một API yếu:
+A weak API:
 
 ```text
 GET /files?objectKey=tenant-b/private.pdf
 ```
 
-backend dùng quyền storage rộng rồi trả plaintext. Tên prefix có vẻ rõ tenant nhưng **không thay thế** kiểm tra subject–resource–action.
+where the backend uses broad storage privileges and returns plaintext. Prefixes look tenant-scoped yet **never replace** subject–resource–action authorization checks.
 
-Tốt hơn:
+Better:
 
 ```text
 Authenticated principal -> authorized applicationObjectId
@@ -679,25 +677,25 @@ Registry -> trusted bucket/key/version + approved KEK
 Storage/IAM + KMS + AEAD -> plaintext only after checks
 ```
 
-### 10.5. Presigned URL và quyền giải mã
+### 10.5. Presigned URLs and Decryption Rights
 
-Một **presigned URL** thường trao quyền thực hiện một thao tác object-store nhất định trong thời hạn/điều kiện áp dụng. Với SSE, người dùng URL có thể nhận **plaintext từ object store** nếu hành vi SSE/KMS và người ký URL cho phép thao tác đó.
+A **presigned URL** typically delegates an object-store action within expiry/conditions. Under SSE, URL holders may receive **plaintext straight from storage** if SSE/KMS behavior and the signer's permissions allow it.
 
-Vì thế:
+Hence:
 
-- Không coi một URL có chữ ký là “chỉ phát ciphertext” khi object dùng SSE.
-- Giới hạn thời hạn, method, object/version và ràng buộc security theo provider.
-- Không phát presigned URL trước khi kiểm tra quyền nghiệp vụ.
-- Với client-side ciphertext, presigned GET có thể phát ciphertext; việc unwrap DEK vẫn cần được kiểm soát.
-- Không đưa raw data key vào query string/URL.
+- Never assume signed URLs deliver "ciphertext only" on SSE buckets.
+- Constrain expiry, HTTP method, object/version, and provider security conditions.
+- Check business authorization before issuing presigned URLs.
+- With client-side ciphertexts, presigned GET serves ciphertext; DEK unwrapping still demands separate controls.
+- Never place raw data keys inside query strings/URLs.
 
 ---
 
-## 11. Object versioning: Một key path có nhiều envelope khác nhau
+## 11. Object Versioning: One Key Path Holds Multiple Different Envelopes
 
-### 11.1. Versioning thay đổi key dependency graph
+### 11.1. Versioning Alters the Key Dependency Graph
 
-Ví dụ:
+Example:
 
 ```text
 invoice-7821.pdf
@@ -706,105 +704,105 @@ invoice-7821.pdf
   version v3 -> DEK-C -> KEK-2026
 ```
 
-Một object key duy nhất có **nhiều bản lưu trữ**, mỗi bản có thể phụ thuộc DEK/KEK khác nhau.
+A single object key retains **multiple stored versions**, each potentially referencing different DEKs/KEKs.
 
-**Tuyệt đối không kết luận “toàn bộ object đã được mã hóa dưới KEK mới” chỉ vì `HEAD` trên current version cho thấy key mới.**
+**Never conclude "the entire object is now encrypted under the new KEK" merely because `HEAD` on the current version shows the new key.**
 
-### 11.2. Xóa current version không nhất thiết xóa phiên bản cũ
+### 11.2. Deleting Current Version Does Not Necessarily Delete Older Versions
 
-Tùy provider, thao tác delete có thể tạo delete marker hoặc xóa riêng một version. Phiên bản cũ/ciphertext cũ có thể vẫn tồn tại.
+Depending on the provider, delete operations may insert a delete marker or remove only a specific version, leaving historical versions/ciphertexts intact.
 
-Điều đó tác động đến:
+That affects:
 
-- Cryptoperiod và key destruction.
-- Quyền read historical versions.
-- Incident response và bảo vệ dữ liệu đã lộ.
-- Retention/legal hold.
-- Kiểm kê wrapped DEKs.
-- Audit và data residency.
+- Cryptoperiods and key destruction.
+- Permissions reading historical versions.
+- Incident response and exposure containment.
+- Retention / legal holds.
+- Wrapped DEK inventories.
+- Audits and data residency.
 
-### 11.3. Ràng buộc AAD với application generation
+### 11.3. Binding AAD to Application Generation
 
-Khi object store cấp version ID sau PUT, ứng dụng có thể:
+When storage assigns version IDs after PUT, apps can:
 
 ```text
-appObjectGenerationId = UUID an toàn/opaque ID được cấp trước
+appObjectGenerationId = pre-allocated secure UUID / opaque ID
 encrypt AAD includes appObjectGenerationId
 PUT ciphertext
 store returned storageVersionId
 registry maps both IDs
 ```
 
-Không nên đưa `storageVersionId` chưa biết vào AAD rồi “sửa lại metadata” sau khi mã hóa mà không re-authenticate.
+Avoid including an unknown `storageVersionId` in AAD and attempting to "patch metadata" post-encryption without re-authenticating.
 
-### 11.4. Rollback và “current” pointer
+### 11.4. Rollback and the "Current" Pointer
 
-Có thể một old version có AEAD tag hợp lệ nhưng không còn được phép phục vụ. Hệ thống cần kiểm tra registry current generation hoặc policy version expected, không chỉ `Decrypt` thành công.
+An old version can carry a valid AEAD tag while no longer authorized for active serving. Systems must verify the registry's current generation or expected policy version rather than relying solely on successful `Decrypt`.
 
-Một cách là **conditional/versioned registry transaction** và event log có integrity; cách cụ thể phụ thuộc mục tiêu chống rollback.
+One technique is **conditional/versioned registry transactions** paired with integrity-protected event logs, tailored to anti-rollback goals.
 
 ---
 
-## 12. Copy, move, rename và storage-side operations
+## 12. Copy, Move, Rename, and Storage-Side Operations
 
-### 12.1. Copy không luôn giữ nguyên encryption semantics
+### 12.1. Copies Do Not Always Preserve Encryption Semantics
 
-Một thao tác COPY giữa object/bucket có thể:
+A `COPY` operation between objects/buckets can:
 
-- Tạo object/version mới.
-- Tự áp dụng SSE policy của destination.
-- Dùng KMS key khác.
-- Sao chép hoặc thay thế user metadata.
-- Yêu cầu quyền decrypt key nguồn và encrypt key đích.
-- Không tương thích với client-side AAD ràng buộc object ID mới.
+- Produce a new object/version.
+- Automatically apply destination SSE policies.
+- Switch to a different KMS key.
+- Clone or overwrite user metadata.
+- Require decrypt access on source key and encrypt access on destination key.
+- Conflict with client-side AAD bound to the new object ID.
 
-**Không suy ra copy một ciphertext sang path mới thì plaintext luôn decrypt được.** Phải xem envelope/AAD và key references.
+**Never assume copying ciphertext to a new path stays decryptable.** Check envelopes/AAD and key references.
 
-### 12.2. Client-side AAD có thể cố ý cấm copy ciphertext sang object ID khác
+### 12.2. Client-Side AAD Can Intentionally Block Copying Ciphertext to Another Object ID
 
-Giả sử ciphertext được mã hóa với:
+Suppose ciphertext was encrypted with:
 
 ```text
 AAD = tenant-42 + invoice-7821-v1
 ```
 
-Nếu copy blob sang `tenant-19/invoice-9001` rồi dùng AAD mới, tag sẽ fail. Đây có thể là **điều mong muốn** để ngăn ciphertext substitution.
+Copying that blob to `tenant-19/invoice-9001` and applying the new AAD fails tag checks. That is **desirable** for defeating ciphertext substitution.
 
-Khi muốn thực hiện nghiệp vụ “duplicate file”, phải quyết định:
+When implementing an intentional "duplicate file" business action, decide:
 
-- Bản copy giữ nguyên **logical object identity** hay là object mới?
-- Có được phép sử dụng lại cùng DEK không?
-- Có cần decrypt và re-encrypt với DEK mới/AAD mới?
-- Có cần rewrap DEK dưới KEK của tenant đích?
-- Có cần thay legal/retention metadata?
+- Does the duplicate keep the **same logical object identity** or become a new object?
+- Is reusing the same DEK permitted?
+- Must it decrypt and re-encrypt with a fresh DEK and fresh AAD?
+- Must the DEK be rewrapped under the target tenant's KEK?
+- Must legal/retention metadata update?
 
-**Copy ciphertext byte-for-byte không tự chuyển quyền sở hữu dữ liệu.**
+**Byte-for-byte ciphertext copying never legitimately transfers data ownership.**
 
-### 12.3. Rename object thường là copy + delete
+### 12.3. Object Rename Is Usually Copy + Delete
 
-Với nhiều object stores, không có rename nguyên tử như POSIX filesystem. Một workflow rename có thể phải copy rồi delete.
+Most object stores lack POSIX-style atomic renames. A rename workflow typically copies then deletes.
 
-Cần đảm bảo:
+Ensure:
 
-- Trạng thái trung gian/partial failure được xử lý.
-- Không mất key references/version metadata.
-- AAD có phụ thuộc storage path không?
-- Object cũ/versions/backups còn tồn tại hay đã xóa?
-- Audit và authorization không cho vượt tenant boundary.
+- Intermediate/partial-failure states are handled cleanly.
+- Key references and version metadata are not dropped.
+- Check whether AAD depends on storage paths.
+- Account for old objects/versions/backups remaining or deleted.
+- Audits and authorization enforce tenant boundaries.
 
-### 12.4. SSE copy và re-encrypt khác client-side rewrap
+### 12.4. SSE Copy and Re-encryption Differ from Client-Side Rewrap
 
-Nếu object store thực hiện server-side copy với SSE-KMS, có thể destination ciphertext được mã hóa lại bằng key được chỉ định theo provider semantics.
+If storage executes a server-side copy under SSE-KMS, the destination ciphertext may be re-encrypted under the target key per provider rules.
 
-Nhưng nếu body đã là **client-side ciphertext**, việc storage SSE tự mã hóa lại lớp ngoài **không thay đổi DEK/wrapped DEK trong client-side envelope**. Muốn đổi KEK ứng dụng phải rewrap đúng lớp.
+However, if the payload body already holds **client-side ciphertext**, storage SSE re-encrypting the outer layer **does not alter the DEK or wrapped DEK inside the client-side envelope**. Rotating application KEKs requires rewrapping at the application layer.
 
 ---
 
-## 13. Multipart upload, chunked objects và range requests
+## 13. Multipart Uploads, Chunked Objects, and Range Requests
 
-### 13.1. Multipart upload làm phát sinh bài toán nonce và integrity
+### 13.1. Multipart Uploads Raise Nonce and Integrity Challenges
 
-Với file lớn, một ứng dụng có thể chia thành nhiều phần:
+For large files, apps upload parts sequentially or in parallel:
 
 ```text
 Object 12 GiB
@@ -814,11 +812,11 @@ Object 12 GiB
   ...
 ```
 
-Nếu client-side encrypt từng chunk độc lập bằng cùng DEK, cần **nonce duy nhất cho từng chunk**. Dùng nonce ngẫu nhiên không có quản lý cũng có collision risk khi số chunk tăng; dùng counter phải giữ unique state/identifier khi retry và upload phân tán.
+When client-side encrypting chunks independently under one DEK, each chunk requires a **unique nonce**. Unmanaged random nonces carry growing collision risk at scale; counter schemes must maintain uniqueness across retries and distributed uploaders.
 
-### 13.2. Cấu trúc AEAD per chunk
+### 13.2. Per-Chunk AEAD Structure
 
-Ví dụ thiết kế khái niệm:
+Conceptual design:
 
 ```text
 One DEK per logical object generation.
@@ -837,13 +835,13 @@ For chunk i:
   ciphertext_i, tag_i = AES-GCM(DEK, nonce_i, chunk_i, aad_i)
 ```
 
-**Không tự ghép nonce bằng công thức tùy tiện trong production.** Nếu dùng counter-based nonce, cần thiết kế vùng bit/counter size, giới hạn chunk, uniqueness across retry/restart và không tái sử dụng cùng `(DEK, nonce)` cho plaintext khác.
+**Never assemble nonces via ad-hoc formulas in production.** With counter-based nonces, specify bit fields, counter width, chunk limits, uniqueness across retries/restarts, and ensure `(DEK, nonce)` never encrypts two different plaintexts.
 
-Một cách giảm rủi ro là **DEK mới cho mỗi upload attempt/generation**, công bố object chỉ sau khi toàn bộ chunk và manifest được xác minh.
+One risk-reducing option is **a fresh DEK per upload attempt/generation**, publishing the object only once every chunk and the manifest verify cleanly.
 
-### 13.3. Authenticated manifest
+### 13.3. Authenticated Manifests
 
-Một manifest cho chunked ciphertext có thể chứa:
+A chunked-ciphertext manifest may record:
 
 ```json
 {
@@ -860,46 +858,46 @@ Một manifest cho chunked ciphertext có thể chứa:
 }
 ```
 
-**Manifest phải được xác thực**, ví dụ bằng AEAD-bound fields hoặc MAC/chữ ký của một protocol được thiết kế; nếu chỉ lưu JSON không được bảo vệ, attacker có thể bỏ, lặp hoặc đổi thứ tự chunk.
+**The manifest must be authenticated**, e.g., via AEAD-bound fields or MAC/signature in a structured protocol; an unprotected JSON file lets attackers drop, duplicate, or reorder chunks.
 
-Không tự giả định AEAD tag từng chunk xác thực **số lượng và thứ tự toàn bộ object**.
+Never assume individual chunk AEAD tags verify **whole-object chunk count and order**.
 
-### 13.4. Chú ý `ETag`, checksum và hash
+### 13.4. Mind `ETag`, Checksums, and Hashes
 
-Một object-store `ETag` không mặc nhiên là **cryptographic authentication tag của AES-GCM**, và trong multipart/loại encryption khác có thể không bằng MD5 của plaintext.
+An object-store `ETag` is not automatically an **AES-GCM cryptographic authentication tag**, and on multipart uploads or encrypted objects often differs from plaintext MD5.
 
-Phân biệt:
+Distinguish:
 
-- **Checksum**: giúp phát hiện hỏng dữ liệu khi truyền/lưu, tùy thuật toán và trust model.
-- **AEAD tag/MAC/signature**: xác thực mật mã theo key và context.
-- **ETag**: metadata/version/concurrency theo semantics provider, không thay AEAD integrity.
-- **Content hash**: có thể giúp dedup/integrity khi đã được xác thực bằng trust anchor riêng.
+- **Checksum:** detects transit/storage bit errors depending on algorithm and trust model.
+- **AEAD tag/MAC/signature:** cryptographically authenticates data under key and context.
+- **ETag:** provider metadata/version/concurrency token, never a substitute for AEAD integrity.
+- **Content hash:** useful for dedup/integrity only once anchored under independent authentication.
 
-### 13.5. Range GET
+### 13.5. Range GETs
 
-Nếu ứng dụng muốn tải byte range từ object được mã hóa:
+When fetching byte ranges from an encrypted object:
 
-- Với AEAD toàn object, thường cần xử lý/kiểm tag của toàn ciphertext để xác thực đầy đủ.
-- Với chunked AEAD, có thể giải mã/verify những chunk được tải, **nhưng vẫn cần manifest đáng tin** để xác thực vị trí, length và toàn bộ object context.
-- Không trả partial plaintext trước khi bảo đảm mức integrity phù hợp threat model.
-- SSE thường xử lý range semantics theo provider; không áp giả định client-side chunking lên SSE.
+- Whole-object AEAD generally needs processing/checking the tag across the full ciphertext for complete verification.
+- Chunked AEAD lets you decrypt/verify downloaded chunks, **yet still requires a trusted manifest** validating offsets, lengths, and whole-object context.
+- Never stream unverified partial plaintext beyond your threat model.
+- SSE handles range semantics provider-side; do not project client-side chunking assumptions onto SSE.
 
 ---
 
-## 14. Java 17: Demo client-side envelope với AES-GCM
+## 14. Java 17: Client-Side Envelope Demo with AES-GCM
 
-Ví dụ này tập trung vào các thuộc tính quan trọng:
+This example demonstrates critical properties:
 
-- **DEK 256 bit được sinh ngẫu nhiên** cho một object.
-- **AES-GCM** mã hóa payload bằng DEK và nonce riêng.
-- **KEK demo** dùng AES-GCM để bọc DEK với **nonce khác**, và AAD domain khác.
-- `tenantId`, `objectId`, `algorithm` và `keyRef` được đưa vào **canonical length-prefixed AAD**.
-- Luồng decrypt nhận tenant/object/keyRef **từ nguồn đã xác thực/được ủy quyền**.
-- `keyRef` là reference cố định cho khóa demo; không có alias động.
-- Khi ciphertext bị sửa, AEAD tag verification sẽ thất bại.
-- Không in raw DEK/KEK hoặc bản mã nhạy cảm vào log.
+- A **randomly generated 256-bit DEK** per object.
+- **AES-GCM** encrypting payload using the DEK and its own nonce.
+- A **demo KEK** using AES-GCM to wrap the DEK with a **different nonce** and distinct AAD domain.
+- `tenantId`, `objectId`, `algorithm`, and `keyRef` bound into **canonical length-prefixed AAD**.
+- Decryption receiving tenant/object/keyRef **from an authenticated/authorized source**.
+- `keyRef` fixed for the demo key; no dynamic aliases.
+- Tampering with ciphertext fails AEAD tag verification.
+- Never prints raw DEKs/KEKs or sensitive ciphertexts into logs.
 
-**Đây là demo trong bộ nhớ, KHÔNG phải KMS thật.** KEK được sinh và giữ trong JVM để tiện minh họa. Production nên dùng API KMS/HSM được phê duyệt để wrap/unwrap DEK, có IAM, audit, versioning, quotas và key lifecycle.
+**This is an in-memory demo, NOT a real KMS.** The KEK is generated and held inside JVM memory for clarity. Production must call approved KMS/HSM APIs for wrap/unwrap with IAM, auditing, versioning, quotas, and key lifecycle controls.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -925,8 +923,8 @@ public final class ObjectEnvelopeDemo {
 
     private ObjectEnvelopeDemo() {}
 
-    // Chỉ là cấu trúc demo. Mảng byte trong record là mutable.
-    // Production cần defensive copies, serializer an toàn và metadata auth.
+    // Demo structure only. Byte arrays in records are mutable.
+    // Production needs defensive copies, safe serialization, and metadata auth.
     record Envelope(
             int formatVersion,
             String tenantId,
@@ -937,8 +935,8 @@ public final class ObjectEnvelopeDemo {
             byte[] contentNonce,
             byte[] ciphertextAndTag) {}
 
-    // Canonical AAD: mỗi trường là độ dài 4 byte + UTF-8 bytes.
-    // Không ghép chuỗi với dấu phân tách có thể xuất hiện trong input.
+    // Canonical AAD: 4-byte length + UTF-8 bytes per field.
+    // Never concatenate strings using delimiters that can appear in inputs.
     static byte[] aad(String... fields) {
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -982,7 +980,7 @@ public final class ObjectEnvelopeDemo {
         cipher.init(Cipher.DECRYPT_MODE,
                 key, new GCMParameterSpec(GCM_TAG_BITS, nonce));
         cipher.updateAAD(authenticatedData);
-        return cipher.doFinal(ciphertextAndTag); // xác minh tag
+        return cipher.doFinal(ciphertextAndTag); // verifies tag
     }
 
     static Envelope encryptObject(
@@ -1031,8 +1029,8 @@ public final class ObjectEnvelopeDemo {
             SecretKey demoKek)
             throws GeneralSecurityException {
 
-        // Những expected values phải tới từ authz/registry,
-        // KHÔNG lấy nguyên vẹn từ input client.
+        // Expected values must come from authz/registry,
+        // NOT blindly from untrusted client inputs.
         if (envelope.formatVersion() != 1
                 || !envelope.tenantId().equals(authenticatedTenantId)
                 || !envelope.applicationObjectId()
@@ -1072,7 +1070,7 @@ public final class ObjectEnvelopeDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // DEMO: KEK sinh ở JVM, không phải non-exportable KMS key.
+        // DEMO: KEK generated in JVM, not a non-exportable KMS key.
         byte[] rawKek = new byte[KEY_BYTES];
         RNG.nextBytes(rawKek);
         try {
@@ -1122,7 +1120,7 @@ public final class ObjectEnvelopeDemo {
 }
 ```
 
-### 14.1. Kết quả dự kiến
+### 14.1. Expected Output
 
 ```text
 Round-trip valid: true
@@ -1130,47 +1128,47 @@ Cross-tenant denied: true
 Tampering detected: true
 ```
 
-Đây là kết quả **dự kiến theo logic Java 17**, không phải tuyên bố đã biên dịch/chạy trên mọi JDK/provider.
+This is **expected output based on Java 17 logic**, not a claim of compilation/execution on every JDK/provider.
 
-### 14.2. Phần nào tương ứng với KMS trong production?
+### 14.2. Which Parts Map to KMS in Production?
 
-Trong demo:
+In the demo:
 
 ```text
 encryptGcm(demoKek, wrapNonce, rawDek, wrapAad)
 decryptGcm(demoKek, wrapNonce, wrappedDek, wrapAad)
 ```
 
-đang mô phỏng **KEK wrapping/unwrapping**. Với KMS thật, thay bằng API/SDK **Encrypt/Decrypt, Wrap/Unwrap hoặc GenerateDataKey** theo provider.
+simulate **KEK wrapping/unwrapping**. With a real KMS, swap in provider SDK calls for **Encrypt/Decrypt, Wrap/Unwrap, or GenerateDataKey**.
 
-Khi đó:
+When doing so:
 
-- `demoKek` **không nên nằm trong JVM** nếu policy yêu cầu non-exportable.
-- `immutableKekRef` phải được resolve từ registry đáng tin, không từ client.
-- KMS key policy/IAM phải thực thi quyền, tenant context và operation scope.
-- Metadata/algorithms nhận từ KMS phải được kiểm tra, không chỉ tin user input.
-- Key origin, key version, audit và quotas phải được quản lý.
-- Một API `GenerateDataKey` có thể trả cả plaintext DEK và wrapped DEK, thay cho hai bước local-demo riêng.
+- `demoKek` **must not reside in JVM memory** if policy demands non-exportability.
+- `immutableKekRef` must resolve via a trusted registry, never from client input.
+- KMS key policy/IAM must enforce permissions, tenant context, and operation scope.
+- Metadata/algorithms returned by KMS must be verified rather than blindly trusting user input.
+- Key provenance, key versions, audits, and quotas must be managed.
+- A `GenerateDataKey` API can return both plaintext DEK and wrapped DEK in one call instead of two local demo steps.
 
-### 14.3. Giới hạn của ví dụ
+### 14.3. Limitations of the Example
 
-- Demo giữ **raw KEK và raw DEK trong JVM**; không đáp ứng yêu cầu KMS/HSM non-exportable.
-- AES-GCM wrapping với KEK dùng lặp cần **nonce uniqueness và key usage limits**; KMS thật có cơ chế provider-specific, không mặc định dùng đoạn code này làm wrapping format production.
-- `new SecretKeySpec(...)` có thể sao chép key bytes vào object; `Arrays.fill(...)` chỉ zeroize mảng đang nắm, không đảm bảo mọi bản sao trong JVM/GC/provider biến mất.
-- `Envelope` dùng `byte[]` có thể bị sửa bởi caller; sản phẩm thực tế cần **defensive copying**, serialization có kiểm soát và input bounds.
-- Chưa kiểm tra object version/anti-rollback, duplicate writes, multipart, KMS outages, retention và IAM thật.
-- Chưa thiết kế secure streaming, size limits, denial-of-service handling hoặc decrypt output release policy.
-- `AAD` đã canonical bằng length prefix, nhưng chưa có schema evolution toàn diện, max-length, normalization và kiểm tra overflow.
-- Không mã hóa/chứng thực toàn bộ một JSON manifest; formatVersion/metadata cần được binding theo protocol.
-- Đây là bài dạy **cách tư duy**, không phải thư viện mã hóa object sẵn sàng triển khai.
+- Demo holds **raw KEK and raw DEK in JVM memory**; fails non-exportable KMS/HSM requirements.
+- Repeated AES-GCM wrapping under one KEK demands **nonce uniqueness and key usage caps**; real KMS providers handle wrapping natively—never adopt this snippet verbatim as a production wrapping format.
+- `new SecretKeySpec(...)` can copy key bytes internally; `Arrays.fill(...)` zeroes only the local array and does not guarantee erasing copies across JVM/GC/providers.
+- `Envelope` exposes mutable `byte[]`; real systems need **defensive copying**, safe serialization, and input size caps.
+- Lacks object version/anti-rollback checks, duplicate-write guards, multipart support, KMS outage handling, retention, and real IAM.
+- Lacks secure streaming, size bounds, DoS limits, or plaintext release guards.
+- `AAD` uses length-prefix canonicalization yet lacks full schema evolution, max-length caps, normalization, and overflow checks.
+- Does not encrypt/authenticate a full JSON manifest; `formatVersion`/metadata must be protocol-bound.
+- This teaches **how to think**, not a ready-to-ship object encryption library.
 
-### 14.4. Vì sao in được kết quả mà không in raw key?
+### 14.4. How to Print Outcomes Without Printing Raw Keys
 
-Key material không nên bị log chỉ để debug. Khi kiểm thử có thể log:
+Never log key material for debugging. During testing, you may safely log:
 
 ```text
 objectId
-tenantId (nếu policy cho phép)
+tenantId (if permitted by policy)
 algorithm/formatVersion
 key ID/version
 round-trip true/false
@@ -1178,79 +1176,79 @@ authorization result
 audit correlation ID
 ```
 
-Không log plaintext object, DEK, KEK, passphrase hoặc wrapped data key nếu không cần; wrapped blob cũng có thể là metadata nhạy cảm theo threat model và nên bảo vệ quyền truy cập.
+Never log object plaintext, DEKs, KEKs, passphrases, or wrapped data keys unnecessarily; wrapped blobs can also be sensitive metadata under your threat model and deserve access control.
 
 ---
 
-## 15. Multipart phía client: Cạm bẫy của retry và resume
+## 15. Client-Side Multipart: Pitfalls of Retry and Resume
 
-### 15.1. Cùng DEK và nonce không được mã hóa hai plaintext khác nhau
+### 15.1. Same DEK and Nonce Must Never Encrypt Two Different Plaintexts
 
-Giả sử uploader chuẩn bị chunk index 5 với nonce thứ 5, nhưng sau timeout một node khác retry chunk 5 với **nội dung đã thay đổi** và tái sử dụng `(DEK, nonce)` cũ. Với AES-GCM, đây là lỗi nghiêm trọng.
+Suppose an uploader prepares chunk index 5 with nonce 5, then after a timeout another node retries chunk 5 with **altered content** while reusing the old `(DEK, nonce)`. In AES-GCM, that is a critical failure.
 
-Cần có chiến lược:
+Required strategies:
 
-- Tạo **object generation ID mới + DEK mới** cho một upload attempt thay đổi nội dung.
-- Nếu retry một ciphertext chunk đã mã hóa, **phát lại đúng ciphertext bytes đã tạo**, không gọi encrypt lại với plaintext có thể khác.
-- Hoặc dùng protocol nonce uniqueness bảo đảm trên nhiều worker/restarts.
-- Đóng manifest sau khi tất cả chunk hoàn thành; không cho hiển thị object dở dang.
-- Xác thực sequence/chunk count/total length khi download.
+- Create a **new object generation ID + fresh DEK** for any upload attempt whose content changes.
+- When retrying an already-encrypted ciphertext chunk, **retransmit the exact same ciphertext bytes** rather than re-encrypting potentially altered plaintext.
+- Alternatively, enforce globally unique nonces across workers and restarts.
+- Seal the manifest only after all chunks finish; never expose incomplete objects.
+- Verify sequence, chunk count, and total length on download.
 
-### 15.2. Multipart server-side encryption
+### 15.2. Server-Side Encrypted Multipart Uploads
 
-Nếu object store hỗ trợ SSE cho multipart uploads, dịch vụ thường quản lý encryption per object theo protocol của họ. Nhưng ứng dụng vẫn cần:
+When storage handles SSE across multipart uploads, the service manages encryption per object under its protocol. Yet the application still needs:
 
-- Policy khởi tạo multipart với encryption settings được phép.
-- Quyền KMS cần thiết cho upload parts/complete/copy theo API provider.
-- Kiểm tra encryption metadata sau khi complete.
-- Dọn incomplete multipart uploads để tránh lưu trữ rác và dữ liệu ngoài inventory.
-- Không suy ra từng chunk có một DEK riêng trừ khi provider mô tả rõ.
+- Policies enforcing required encryption settings when initiating multipart uploads.
+- KMS rights covering upload parts/complete/copy per provider API.
+- Checking encryption metadata upon completion.
+- Cleaning up incomplete multipart uploads to avoid orphaned storage and untracked inventory.
+- Never assuming every chunk uses its own DEK unless explicitly documented by the provider.
 
-### 15.3. Incomplete uploads và orphaned envelopes
+### 15.3. Incomplete Uploads and Orphaned Envelopes
 
-Nếu app tạo wrapped DEK rồi multipart upload thất bại:
+If an app creates a wrapped DEK and the multipart upload then fails:
 
 ```text
 KMS GenerateDataKey: success
 Object multipart: incomplete
-Registry: có envelope nhưng object chưa hoàn thành
+Registry: has envelope yet object is incomplete
 ```
 
-Cần trạng thái:
+Track explicit states:
 
 ```text
 CREATED -> UPLOADING -> OBJECT_STORED -> VERIFIED -> ACTIVE
                     \-> FAILED / CLEANUP_PENDING
 ```
 
-Không publish `ACTIVE` trước khi object và envelope sẵn sàng. Dọn orphaned uploads/envelopes theo policy và giữ audit cần thiết.
+Never transition to `ACTIVE` before both object and envelope pass checks. Clean up orphaned uploads/envelopes per policy while preserving required audits.
 
-### 15.4. Không dùng hash plaintext làm object key mà không cân nhắc privacy
+### 15.4. Never Hash Plaintext as an Object Key Without Privacy Review
 
-Content-addressed storage/dedup có thể lộ thông tin qua equality, đặc biệt nếu tên/hash có thể đoán từ file thông dụng. Mã hóa client-side bằng DEK ngẫu nhiên làm dedup phức tạp; **convergent encryption** có những rủi ro liên quan đoán nội dung và cross-tenant leakage.
+Content-addressed storage/deduplication can leak equality, particularly when filenames or hashes of common files can be guessed. Client-side randomized DEKs hinder dedup; **convergent encryption** brings content-guessing and cross-tenant leakage risks.
 
-Không triển khai deterministic encryption chỉ để tiết kiệm storage khi chưa có threat model và protocol được thẩm định.
+Never deploy deterministic encryption purely to save storage without a vetted threat model and protocol.
 
 ---
 
-## 16. Rotation: Thay KEK khác thay DEK và khác rename alias
+## 16. Rotation: Swapping KEK Differs from Swapping DEK and Renaming Aliases
 
-### 16.1. Bốn thao tác độc lập
+### 16.1. Four Distinct Operations
 
-| Thao tác | Thay đổi gì? | Body ciphertext có thể giữ nguyên? | Khi nào? |
+| Operation | What Changes? | Can Body Ciphertext Stay Unchanged? | When Used? |
 |---|---|---|---|
-| **Alias cutover** | Tên logic trỏ tới KEK/key version mới. | Có. | Chọn key mới cho thao tác sau. |
-| **KEK rewrap** | Wrapped DEK cũ được mở/bọc lại dưới KEK mới. | **Có**, nếu DEK chưa thay. | KEK rotation, policy migration. |
-| **DEK rotation** | Sinh DEK mới. | **Không**, nếu dữ liệu cần chuyển sang DEK mới. | DEK lộ/yếu hoặc cryptoperiod/usage limit. |
-| **Data re-encryption** | Giải mã và mã hóa lại payload. | Không. | DEK rotation, algorithm/AAD migration hoặc yêu cầu khác. |
+| **Alias cutover** | Logical name shifts to point to new KEK/key version. | Yes. | Directing subsequent calls to a new key. |
+| **KEK rewrap** | Old wrapped DEK is opened and re-wrapped under new KEK. | **Yes**, while DEK stays unchanged. | KEK rotation, policy migration. |
+| **DEK rotation** | Fresh DEK generated. | **No**, if data must move to the new DEK. | Leaked/weak DEK or cryptoperiod/usage limit reached. |
+| **Data re-encryption** | Decrypt and re-encrypt payload. | No. | DEK rotation, algorithm/AAD migration, or policy mandate. |
 
-**Đổi alias KMS không tự chứng minh tất cả DEK đã được rewrapped.**
+**Updating a KMS alias does not prove existing DEKs were rewrapped.**
 
-### 16.2. Rewrap trong client-side envelope
+### 16.2. Rewrapping Client-Side Envelopes
 
 ```mermaid
 flowchart LR
-    Stored["Object ciphertext under DEK-A"] --> Keep["Giữ nguyên body ciphertext"]
+    Stored["Object ciphertext under DEK-A"] --> Keep["Keep body ciphertext unchanged"]
     Old["Wrapped DEK-A under KEK-v3"] --> Unwrap["Authorized KMS unwrap"]
     Unwrap --> Rewrap["KMS wrap DEK-A under KEK-v4"]
     Rewrap --> New["New wrapped DEK-A + immutable KEK-v4 ref"]
@@ -1258,22 +1256,22 @@ flowchart LR
     New --> Commit
 ```
 
-Một quy trình rewrap cần:
+A rewrap workflow must:
 
-1. Xác minh quyền, identity, object generation và metadata hiện tại.
-2. Unwrap old DEK theo key context cũ.
-3. Wrap **cùng DEK** bằng KEK mới với context mới được phê duyệt.
-4. Bảo đảm body ciphertext vẫn có thể verify/decrypt với DEK đó.
-5. Cập nhật wrapping metadata bằng conditional/versioned write.
-6. Giữ provenance và audit cả old/new key IDs.
-7. Kiểm tra backup/versions/sidecars chưa migrate.
-8. Chỉ retire old KEK khi tất cả dependencies phù hợp đã xử lý.
+1. Verify permissions, identity, object generation, and current metadata.
+2. Unwrap the old DEK under the old key context.
+3. Wrap **the same DEK** with the new KEK under the approved new context.
+4. Confirm body ciphertext still verifies/decrypts under that DEK.
+5. Update wrapping metadata via conditional/versioned writes.
+6. Preserve provenance and audit both old and new key IDs.
+7. Check unmigrated backups/versions/sidecars.
+8. Retire the old KEK only once all relevant dependencies clear.
 
-### 16.3. AAD có bind KEK ID thì sao?
+### 16.3. What If AAD Binds the KEK ID?
 
-Trong demo, **content AAD chứa immutable KEK ref**. Khi rewrap từ KEK-v3 sang KEK-v4, nếu thay field `kekRef` trong content AAD, **tag của body ciphertext sẽ không còn hợp lệ**.
+In the demo, **content AAD contained the immutable KEK ref**. When rewrapping KEK-v3 to KEK-v4, changing `kekRef` inside content AAD causes **body ciphertext tag checks to fail**.
 
-Đây là một **trade-off thiết kế quan trọng**: muốn rewrap mà không re-encrypt payload thì content AAD nên ràng buộc các **identity ổn định không thay đổi khi KEK rotate**, ví dụ:
+This is an important **design trade-off**: to rewrap without re-encrypting payloads, content AAD should bind **stable identities that stay fixed across KEK rotations**, e.g.:
 
 ```text
 contentAAD = canonical(
@@ -1285,7 +1283,7 @@ contentAAD = canonical(
 )
 ```
 
-Trong khi:
+While:
 
 ```text
 wrapContext = canonical(
@@ -1297,123 +1295,123 @@ wrapContext = canonical(
 )
 ```
 
-**Phải thiết kế ngay từ đầu sự phân tách giữa content binding và KEK binding**. Nếu content AAD đã đưa KEK ref vào như demo, muốn đổi KEK ref trên manifest **có thể cần tính lại tag dưới DEK hoặc re-encrypt** theo protocol; không được âm thầm đổi metadata.
+**Design separation between content binding and KEK binding up front.** If historical content AAD included the KEK ref as in the demo, switching KEK refs on manifests **may require recomputing tags under the DEK or re-encrypting** per protocol; never silently rewrite metadata.
 
-> Đoạn Java ở mục 14 ưu tiên minh họa **tamper binding** bằng cách đưa `kekRef` vào cả hai AAD. Nó **không phải thiết kế tối ưu cho KEK rewrap độc lập với body**. Khi triển khai rewrap ở quy mô object storage, nên dùng immutable content identity độc lập KEK alias/version ở content AAD.
+> The Java snippet in Section 14 prioritized illustrating **tamper binding** by placing `kekRef` in both AADs. It is **not the optimal layout for body-independent KEK rewrap**. For large-scale object storage rewrap, keep content AAD's immutable content identity independent of KEK aliases/versions.
 
-### 16.4. Rewrap metadata phải có tính nguyên tử ở mức ứng dụng
+### 16.4. Metadata Rewrap Updates Must Be Application-Atomic
 
-Nếu ciphertext body và envelope metadata ở **hai object khác nhau**, không mặc nhiên có transaction nguyên tử giữa chúng.
+When ciphertext bodies and envelope metadata live in **two separate objects**, storage gives no automatic multi-object atomic transaction.
 
-Có thể dùng:
+Techniques include:
 
-- Immutable envelope generations và manifest pointer trong registry.
-- Conditional writes theo ETag/version.
-- Commit marker sau khi body/metadata đều sẵn sàng.
-- Canary verify trên một nhóm object.
-- Rollback plan có lịch sử key references.
-- Garbage collection chỉ sau khi không còn reader/backup cần generation cũ.
+- Immutable envelope generations plus manifest pointers in a registry.
+- ETag/version conditional writes.
+- Commit markers written only once body and metadata are ready.
+- Canary verification across a sample cohort.
+- Rollback plans retaining historical key references.
+- Garbage collection running only after zero readers/backups require old generations.
 
-### 16.5. Compromise: Rewrap có đủ không?
+### 16.5. Compromise: Is Rewrap Enough?
 
-**Nếu KEK lộ:**
+**If the KEK leaked:**
 
-- Attacker có KEK và bản wrapped DEK có thể unwrap DEK.
-- Rewrap DEK mới không thu hồi được plaintext DEK mà attacker có thể đã lấy.
-- Cần đánh giá ciphertext/wrapped copies, key exposure window và tạo DEK mới/re-encrypt khi rủi ro yêu cầu.
+- An attacker holding the KEK and wrapped DEKs can unwrap those DEKs.
+- Rewrapping to a new KEK cannot take back plaintext DEKs the attacker already obtained.
+- Evaluate exposed ciphertexts/wrapped copies, exposure window, and issue new DEKs / re-encrypt where risk demands.
 
-**Nếu raw DEK lộ:**
+**If the raw DEK leaked:**
 
-- Rewrap **không sửa được**.
-- Sinh DEK mới từ nguồn CSPRNG/KMS tin cậy và re-encrypt dữ liệu.
-- Đánh giá backups, snapshots và attacker-held ciphertext.
+- Rewrap **fixes nothing**.
+- Generate a fresh DEK from a trusted CSPRNG/KMS and re-encrypt data.
+- Assess backups, snapshots, and attacker-held ciphertexts.
 
-**Nếu chỉ policy/alias cần thay và DEK chưa lộ:** rewrap là phương án tiết kiệm chi phí.
+**If only policy/alias needs changing and DEKs remain safe:** rewrap is cost-effective.
 
 ---
 
-## 17. SSE-KMS key rotation và giới hạn cần kiểm chứng
+## 17. SSE-KMS Key Rotation and Limits to Verify
 
-### 17.1. Key rotation managed bởi provider
+### 17.1. Provider-Managed Key Rotation
 
-Một dịch vụ KMS có thể tự xoay vòng vật liệu bên dưới **logical KMS key** mà vẫn hỗ trợ decrypt ciphertext lịch sử theo dịch vụ.
+A KMS can automatically rotate backing material underneath a **logical KMS key** while seamlessly decrypting historical ciphertexts.
 
-Nhưng:
+However:
 
-- Cơ chế này có thể **khác** với tạo customer-managed key resource mới.
-- Không nhất thiết rewrite mọi object ciphertext.
-- KMS có thể lưu key versions nội bộ và sử dụng format metadata riêng.
-- Khóa imported/BYOK có thể có lifecycle/rotation khác.
-- Quyền KMS `Decrypt` và tình trạng disabled/deleted key vẫn quan trọng.
+- This differs from **creating a brand-new customer-managed key resource**.
+- It does not necessarily rewrite object ciphertexts.
+- KMS manages internal key versions and proprietary metadata formats.
+- Imported/BYOK keys often carry distinct lifecycle/rotation behavior.
+- KMS `Decrypt` permissions and disabled/deleted key states remain binding.
 
-**Cần đọc cơ chế và giới hạn của đúng provider/key type**. Không áp một định nghĩa “rotation” cho mọi SSE-KMS.
+**Study the mechanics and limits of your specific provider and key type.** Never project one single "rotation" definition across every SSE-KMS option.
 
-### 17.2. Đổi bucket default encryption chưa chắc sửa object cũ
+### 17.2. Changing Default Bucket Encryption Does Not Rewrite Legacy Objects
 
-Khi thay bucket default encryption setting:
+Updating a bucket's default encryption config:
 
 ```text
 new writes -> new default key/config
-existing objects -> có thể vẫn giữ encryption metadata cũ
+existing objects -> typically keep old encryption metadata
 ```
 
-Tùy provider, muốn re-encrypt object cũ cần copy/rewrite/batch operation hoặc quy trình migration riêng. Nếu object versioning bật, phải xem mọi phiên bản cần xử lý, không chỉ current.
+Depending on provider, migrating old objects requires copies/rewrites/batch operations or dedicated migration jobs. With object versioning enabled, inspect all versions rather than just current.
 
-### 17.3. Server-side encryption migration
+### 17.3. Server-Side Encryption Migration
 
-Một kế hoạch SSE migration có thể yêu cầu:
+An SSE migration plan typically requires:
 
-- Inventory object/key mapping.
-- Đọc encryption state/KEK refs.
-- Quyền copy/re-encrypt phía source và destination.
-- Chạy batch trên các current/noncurrent versions theo scope.
-- Kiểm tra checksums/versioning/retention.
-- Theo dõi failures và retry idempotency.
-- Xác minh KMS audit và cost/quota.
-- Giữ old KMS key tới khi tất cả dependencies được giải quyết.
+- Object/key mapping inventory.
+- Reading current encryption state and KEK refs.
+- Source and destination copy/re-encrypt rights.
+- Batch processing across current/noncurrent versions per scope.
+- Validating checksums, versioning, and retention.
+- Failure tracking and idempotent retries.
+- Checking KMS audits and cost/quotas.
+- Retaining old KMS keys until every dependency is resolved.
 
-### 17.4. Key deletion khác key disable
+### 17.4. Key Deletion Differs from Key Disabling
 
-Disable KMS key có thể làm một nhóm object tạm không đọc được; key deletion khi hoàn thành có thể làm ciphertext **không thể giải mã vĩnh viễn**, tùy provider và bản sao có tồn tại.
+Disabling a KMS key makes dependent objects temporarily unreadable; completing key deletion can render ciphertexts **permanently undecryptable**, depending on provider behavior and existing backups.
 
-Không tự schedule deletion chỉ vì “đã bật rotation”. Trước khi hủy phải có **dependency inventory, backup/DR test và approval**.
+Never schedule deletion just because "rotation is enabled". Require **dependency inventory, backup/DR tests, and approvals** first.
 
 ---
 
-## 18. Replication, multi-region và cross-account
+## 18. Replication, Multi-Region, and Cross-Account
 
-### 18.1. Replication có thể đổi key phụ thuộc
+### 18.1. Replication Can Shift Key Dependencies
 
-Khi object được replicate từ region A sang B:
+When objects replicate from region A to B:
 
 ```text
 Object A ciphertext/metadata -> destination object B
-Source KEK -> có thể khác Destination KEK
+Source KEK -> may differ from Destination KEK
 ```
 
-Với SSE-KMS, replication có thể cần quyền sử dụng source và destination KMS keys theo provider. Với client-side envelope, object body ciphertext có thể được copy byte-for-byte nhưng **KEK/KMS endpoint của region B** có thể không sẵn để unwrap.
+Under SSE-KMS, replication typically needs grants on both source and destination KMS keys per provider rules. Under client-side envelopes, object ciphertexts may copy byte-for-byte, yet **region B's KEK/KMS endpoint** might be unreachable to unwrap.
 
-Phải quyết định:
+Decide explicitly:
 
-- Đích giữ same wrapped DEK/key reference hay rewrap sang KEK của B?
-- Dữ liệu có được phép vượt region/data residency boundary?
-- App ở region B có quyền gọi source KMS không?
-- Nếu source outage, B có độc lập giải mã được không?
-- Có version metadata và audit đầy đủ cho bản replica không?
+- Should destination keep the same wrapped DEK/key ref or rewrap to B's KEK?
+- May data cross regional/data-residency borders?
+- Do apps in region B hold permission to call source KMS?
+- If the source region goes down, can B decrypt independently?
+- Are version metadata and audits complete for replicas?
 
-### 18.2. Không suy ra replica tự động decrypt được
+### 18.2. Never Assume Replicas Decrypt Automatically
 
-Một copy chứa ciphertext và wrapped DEK **không đủ** nếu thiếu KEK, IAM, encryption context, trusted registry và metadata đúng.
+A replica carrying ciphertext and wrapped DEK **cannot decrypt** without matching KEK, IAM, encryption context, trusted registry, and metadata.
 
-DR test cần chạy trong **môi trường cô lập khỏi source** khi phù hợp để chứng minh key dependencies đã được khôi phục.
+Run DR drills in **isolation from the source region** where applicable to prove key dependencies recover cleanly.
 
-### 18.3. Không sao chép raw KEK để làm DR nếu policy cấm
+### 18.3. Never Export Raw KEKs for DR If Policy Forbids It
 
-Giải pháp “export raw KEK và copy sang region B” có thể phá non-exportability policy. Thay vào đó, dùng replication/backup/reimport/wrapping mechanisms được KMS/HSM hỗ trợ và được phê duyệt.
+"Exporting the raw KEK and copying it to region B" breaks non-exportability policies. Instead, use replication, backup, reimport, or wrapping workflows supported and approved by KMS/HSM.
 
-### 18.4. Cross-account access
+### 18.4. Cross-Account Access
 
-Một account có quyền đọc object chưa chắc có quyền dùng KMS key ở account khác. Cần thiết kế đồng thời:
+An account permitted to read objects does not automatically hold rights to use a KMS key in another account. Coordinate:
 
 ```text
 object store resource policy
@@ -1424,111 +1422,111 @@ network/region constraints
 audit owner
 ```
 
-Một wildcard grant rộng để “cho replication chạy” có thể mở đường giải mã vượt phạm vi. Cần negative tests cho account/tenant không được phép.
+Adding a broad wildcard grant just to "get replication working" invites out-of-scope decryption. Run negative tests using unauthorized accounts/tenants.
 
 ---
 
-## 19. Lifecycle, retention, Object Lock và key deletion
+## 19. Lifecycle, Retention, Object Lock, and Key Deletion
 
-### 19.1. Data retention và cryptoperiod là hai yêu cầu riêng
+### 19.1. Data Retention and Cryptoperiod Are Separate Requirements
 
-Một object có thể phải lưu 7 năm, trong khi KEK hoặc DEK có cryptoperiod sử dụng để tạo dữ liệu mới ngắn hơn.
+An object may need 7-year retention while a KEK or DEK has a far shorter new-write cryptoperiod.
 
-Có thể:
+You can:
 
-- Ngừng **Encrypt mới** dưới key cũ.
-- Giữ **Decrypt lịch sử** theo quyền trong retention.
-- Rewrap DEK để giảm phụ thuộc KEK cũ.
-- Re-encrypt nếu DEK/algorithm không còn phù hợp.
-- Chỉ hủy key khi không còn bản dữ liệu/chứng cứ cần đến.
+- Stop **new encryption** under the old key.
+- Retain **historical decryption** rights across retention.
+- Rewrap DEKs to retire dependency on old KEKs.
+- Re-encrypt if DEKs/algorithms no longer meet standards.
+- Destroy keys only once zero data/evidence still needs them.
 
-### 19.2. Object Lock/immutability không làm key bất tử
+### 19.2. Object Lock / Immutability Does Not Make Keys Immortal
 
-Một object được retention lock có thể không bị sửa/xóa theo policy, nhưng nếu KEK bị hủy, object ciphertext vẫn tồn tại mà **không còn giải mã được**.
+A retention-locked object cannot be altered or deleted by policy, yet if its KEK is destroyed, the object ciphertext sits intact yet **permanently unreadable**.
 
-Vì vậy retention/legal hold đòi **duy trì key availability và metadata** trong phạm vi cần thiết. Tên gọi “immutable object” không bảo đảm “decryptable forever”.
+Therefore retention/legal holds demand **preserving key availability and metadata** for the required duration. "Immutable object" does not guarantee "forever decryptable".
 
-### 19.3. Delete marker, archive và offline restore
+### 19.3. Delete Markers, Archives, and Offline Restores
 
-Các object storage tiers/archive có thể cần restore asynchronous theo provider. Khi dữ liệu được khôi phục:
+Cold storage tiers/archives often require asynchronous restores per provider. Once retrieved:
 
-- Envelope/key references phải còn tồn tại.
-- KMS key phải active/usable theo policy.
-- Ứng dụng cần biết đúng object version/generation.
-- Chống rollback và metadata tampering vẫn áp dụng.
-- Không lộ raw DEK trong batch export/restore logs.
+- Envelopes and key references must still exist.
+- KMS keys must stay active/usable per policy.
+- Applications must identify exact object versions/generations.
+- Anti-rollback and metadata-tamper checks still apply.
+- Batch exports/restore logs must never leak raw DEKs.
 
-### 19.4. Crypto-shredding phải hiểu phụ thuộc
+### 19.4. Crypto-Shredding Demands Understanding Dependencies
 
-**Cryptographic erasure** có thể được thực hiện bằng hủy khóa cần thiết để giải mã, nếu mọi bản sao khóa và data paths thỏa điều kiện.
+**Cryptographic erasure** works by destroying keys needed for decryption when all key copies and data paths meet conditions.
 
-Nhưng:
+However:
 
-- Một KEK có thể bảo vệ nhiều DEK/object; hủy KEK có blast radius rất lớn.
-- DEK có thể được bọc dưới nhiều KEK/recipient khác nhau.
-- Backup hoặc cache có thể còn raw/wrapped keys.
-- Nếu object vẫn có plaintext copy ở hệ khác, hủy khóa không xóa copy đó.
+- One KEK may cover many DEKs/objects; destroying a KEK creates huge blast radius.
+- A DEK may be wrapped under multiple KEKs/recipients.
+- Backups or caches may preserve raw/wrapped keys.
+- If plaintext copies exist elsewhere, key destruction leaves those copies intact.
 
-**Không dùng key destruction làm phương án delete object khi chưa phân tích key hierarchy và retention/legal holds**.
+**Never use key destruction as an "object delete" shortcut without analyzing key hierarchies and retention/legal holds.**
 
 ---
 
-## 20. Backup và disaster recovery cho encrypted objects
+## 20. Backups and Disaster Recovery for Encrypted Objects
 
-### 20.1. “Backup ciphertext” chưa đủ
+### 20.1. "Backing Up Ciphertext" Is Not Enough
 
-Một bản backup cần:
+A sound backup requires:
 
 ```text
-Object ciphertext / versions
-Envelope metadata / manifest
-Wrapped DEK / wrapping algorithm
+Object ciphertexts / versions
+Envelope metadata / manifests
+Wrapped DEKs / wrapping algorithms
 KEK identifiers and key versions
-KMS/HSM access/availability or approved recovery path
+KMS/HSM availability or approved recovery paths
 Tenant/object trusted registry
 IAM policies and approvals
-Protocol/schema version
+Protocol/schema versions
 Audit and retention constraints
 ```
 
-Mất bất kỳ thành phần thiết yếu nào có thể làm object không giải mã được, dù ciphertext còn nguyên.
+Losing any critical component can make objects unrecoverable even while ciphertexts remain intact.
 
-### 20.2. Thử nghiệm restore
+### 20.2. Restore Drills
 
-Một drill nên:
+A drill should:
 
-1. Chọn mẫu object từ nhiều tenant/key versions/tiers.
-2. Khôi phục ciphertext, metadata và object version refs.
-3. Xác thực principal/tenant và quyền KMS phù hợp.
-4. Unwrap DEK theo đúng KEK version.
-5. AEAD decrypt và kiểm tag/AAD.
-6. Kiểm tra plaintext checksum/semantic consistency theo quy trình test.
-7. Xác nhận audit và kết quả negative case cross-tenant.
-8. Không làm active alias/permissions rollback về trạng thái cũ thiếu an toàn.
+1. Sample objects spanning tenants, key versions, and storage tiers.
+2. Restore ciphertexts, metadata, and object version references.
+3. Verify appropriate principal/tenant and KMS rights.
+4. Unwrap DEKs under matching KEK versions.
+5. AEAD-decrypt and verify tags/AAD.
+6. Confirm plaintext checksums/semantic consistency per test procedures.
+7. Verify audits and cross-tenant negative cases.
+8. Ensure drills never roll active aliases/permissions back to unsafe states.
 
-### 20.3. Recovery không được bỏ qua authorization
+### 20.3. Recovery Must Never Bypass Authorization
 
-Khi SRE gặp lỗi decrypt, không dùng một tài khoản `admin` có quyền KMS `Decrypt *` rồi trả plaintext hàng loạt ra chỗ khác để “sửa nhanh”.
+When SREs hit decrypt errors, never hand an `admin` account holding `KMS Decrypt *` batch dumps to "fix it fast".
 
-Runbook nên yêu cầu:
+Runbooks should enforce:
 
-- Quyền khẩn cấp có thời hạn và phê duyệt.
-- Scope object/version/tenant cụ thể.
-- Audit và cơ chế hậu kiểm.
-- Data minimization, hạn chế plaintext export.
-- Thu hồi quyền khi hoàn tất.
+- Time-bound, approved emergency access.
+- Narrowly scoped object/version/tenant targets.
+- Audit trails and post-incident reviews.
+- Data minimization restricting plaintext exports.
+- Immediate revocation upon completion.
 
-### 20.4. Replication và RPO/RTO
+### 20.4. Replication and RPO/RTO
 
-RPO/RTO chỉ có ý nghĩa nếu **key hierarchy** khôi phục cùng dữ liệu. Có thể replica đã cập nhật ciphertext nhưng chưa có permission/key material dùng để decrypt.
+RPO/RTO holds meaning only when the **key hierarchy** recovers alongside data. Replicas may sync ciphertexts yet still lack permissions or key material to decrypt.
 
-Đo RTO với **end-to-end decrypt success** thay vì chỉ đếm số object được copy.
+Measure RTO up to **end-to-end decryption success**, not merely object copy counts.
 
 ---
 
-## 21. Audit và phát hiện lạm dụng trong object encryption
+## 21. Auditing and Abuse Detection in Object Encryption
 
-### 21.1. Hai nguồn log quan trọng
+### 21.1. Two Key Log Sources
 
 **Object-store audit:**
 
@@ -1536,59 +1534,59 @@ RPO/RTO chỉ có ý nghĩa nếu **key hierarchy** khôi phục cùng dữ li�
 PUT/GET/COPY/DELETE
 object key/version reference
 principal/account/region
-encryption setting metadata
-result, time, correlation ID
+encryption configuration metadata
+result, timestamp, correlation ID
 ```
 
 **KMS/HSM audit:**
 
 ```text
 GenerateDataKey/Encrypt/Decrypt/ReEncrypt/Rotate/Disable
-key ID/version, principal, encryption context (khi được ghi)
-result, time, correlation ID
+key ID/version, principal, encryption context (where recorded)
+result, timestamp, correlation ID
 ```
 
-Cần kết hợp với **application authorization audit** để biết *ai được phép đọc object theo nghiệp vụ*.
+Pair both with **application authorization audits** showing *who held business permission to read each object*.
 
-### 21.2. KMS logging không nhất thiết một sự kiện mỗi object GET
+### 21.2. KMS Logs Do Not Necessarily Match Every Object GET 1:1
 
-Provider có thể cache DEKs, dùng bucket-level intermediate keys hoặc tối ưu backend theo cách làm giảm số API KMS calls. Với client-side application cache cũng tương tự.
+Providers may cache DEKs, use bucket-level intermediate keys, or optimize backend calls to cut KMS API volume. Client-side caches behave similarly.
 
-Vì vậy **không lấy số KMS Decrypt calls làm số lần object đã được đọc hoặc giải mã** khi chưa hiểu caching semantics.
+Never equate **KMS `Decrypt` call counts with how many times an object was read or decrypted** without understanding caching semantics.
 
-Cần object access logs và application-level audit riêng, nhất là khi cần phát hiện mass download.
+Maintain dedicated object-access logs and app-level audits, especially to detect mass downloads.
 
-### 21.3. Không log dữ liệu nhạy cảm
+### 21.3. Never Log Sensitive Data
 
-Tránh log:
+Avoid logging:
 
 ```text
 plaintext DEK/KEK
 raw object contents
 customer PII
-private key/password
-entire wrapped key blob khi không cần
+private keys/passwords
+full wrapped key blobs when unnecessary
 ```
 
-Encryption context có thể xuất hiện trong logs; chỉ dùng opaque tenant/object IDs và hạn chế metadata nhạy cảm.
+Because encryption contexts can surface in logs, populate them with opaque tenant/object IDs and restrict sensitive metadata.
 
-### 21.4. Các cảnh báo nên có
+### 21.4. Recommended Alerts
 
-- KMS `Decrypt` spike hoặc use ngoài approved workload.
-- Bucket policy/key policy thay ngoài change window.
-- Upload object không đúng encryption policy.
-- Copy/replication sang bucket/region/account không được phê duyệt.
-- Object metadata drift hoặc wrapped DEK reference không hợp lệ.
-- KEK sắp bị disable/delete khi còn dependencies.
-- Object versions dùng retired algorithms/keys ngoài policy.
+- Spikes in KMS `Decrypt` or calls from unapproved workloads.
+- Bucket policy / key policy edits outside change windows.
+- Object uploads failing encryption policies.
+- Copies/replications targeting unapproved buckets, regions, or accounts.
+- Object metadata drift or invalid wrapped DEK references.
+- KEKs nearing disable/delete while dependencies persist.
+- Object versions referencing retired algorithms/keys against policy.
 - Unauthorized cross-tenant decrypt attempts.
-- Mất audit pipeline hoặc restore thất bại.
+- Broken audit pipelines or failed restore tests.
 
 ---
 
-## 22. Key inventory cho envelope encryption trong object storage
+## 22. Key Inventory for Envelope Encryption in Object Storage
 
-### 22.1. Quan hệ một KEK – nhiều DEK – nhiều object versions
+### 22.1. One KEK – Many DEKs – Many Object Versions
 
 ```mermaid
 flowchart TB
@@ -1600,31 +1598,31 @@ flowchart TB
     DC --> OC["Tenant-B Object-Y version 1"]
 ```
 
-Sơ đồ chỉ minh họa cấu trúc phụ thuộc; thực tế nên phân tách tenant keys khi policy yêu cầu, không mặc định một KEK chung cho tenant A và B.
+This diagram illustrates dependency graphs only; in practice isolate tenant keys whenever policy requires rather than assuming tenant A and B share one KEK.
 
-### 22.2. Schema quản trị khuyến nghị
+### 22.2. Recommended Governance Schema
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `applicationObjectId`, `generationId` | Identity bất biến của nội dung được bảo vệ. |
-| `bucket`, `objectKey`, `storageVersionId` | Locator thực tế; quyền truy cập riêng. |
-| `tenantId`, `owner` | Trust boundary và trách nhiệm. |
+| `applicationObjectId`, `generationId` | Immutable identity of protected content. |
+| `bucket`, `objectKey`, `storageVersionId` | Physical locator; access controlled separately. |
+| `tenantId`, `owner` | Trust boundary and accountability. |
 | `encryptionModel` | SERVER_SIDE_KMS / CLIENT_SIDE_ENVELOPE / OTHER. |
-| `encryptionAlgorithm`, `formatVersion` | Protocol bảo vệ payload. |
-| `dekId`, `wrappedDekRef` | DEK identity/địa chỉ wrapper; không chứa raw key. |
-| `kekId`, `kekVersion`, `providerRef` | Dependency và nguồn KEK. |
-| `encryptionContextSchema` | Phiên bản AAD/context canonical. |
-| `nonceStrategy`, `chunkManifestRef` | Cấu trúc AEAD/chunking. |
+| `encryptionAlgorithm`, `formatVersion` | Payload protection protocol. |
+| `dekId`, `wrappedDekRef` | DEK identity/wrapper locator; holds no raw keys. |
+| `kekId`, `kekVersion`, `providerRef` | Dependency and KEK origin. |
+| `encryptionContextSchema` | Canonical AAD/context version. |
+| `nonceStrategy`, `chunkManifestRef` | AEAD/chunking structure. |
 | `lifecycleState`, `storageTier` | ACTIVE/ARCHIVED/RETIRED/DELETED... |
-| `createdAt`, `rotateBy`, `retentionUntil` | Key/data lifecycle. |
-| `replicationStatus`, `restoreTestAt` | DR/availability. |
+| `createdAt`, `rotateBy`, `retentionUntil` | Key/data lifecycle dates. |
+| `replicationStatus`, `restoreTestAt` | DR/availability posture. |
 | `policyVersion`, `lastVerifiedAt` | Compliance evidence. |
 
-### 22.3. Không có inventory đầy đủ sẽ khó hủy KEK an toàn
+### 22.3. Without Complete Inventory, Safe KEK Deletion Is Hard
 
-Nếu một KEK bảo vệ 80 triệu wrapped DEKs, làm sao biết đã migrate hết trước khi delete?
+If one KEK guards 80 million wrapped DEKs, how can you prove all migrated before deleting it?
 
-Cần xây:
+Build:
 
 ```text
 KEK version -> wrapped DEK references
@@ -1632,24 +1630,24 @@ DEK reference -> object versions/chunks
 object version -> tenant/region/retention status
 ```
 
-Có thể cập nhật bằng events + periodic reconciliation. Không chỉ dựa vào object mới nhất hoặc số `HEAD` sample.
+Keep it updated via events plus periodic reconciliation rather than sampling `HEAD` on latest versions alone.
 
-### 22.4. “UNKNOWN” là trạng thái hợp lệ
+### 22.4. "UNKNOWN" Is a Valid State
 
-Nếu một batch object archive chưa thể đọc metadata để xác minh:
+If an archived object batch cannot currently be scanned to check metadata:
 
 ```text
 inventoryStatus = UNKNOWN
 reason = archive-not-available-for-scanning
 ```
 
-Không được coi tất cả là migrated/pass. Phải có plan khôi phục/đánh giá lại khi muốn disable/delete KEK.
+Never report everything as migrated/passed. Plan recovery/re-evaluation before disabling/deleting the KEK.
 
 ---
 
-## 23. Chính sách cấp đối tượng: Ví dụ policy-as-code
+## 23. Object-Level Policies: Policy-as-Code Example
 
-Đây là policy catalog **minh họa**, không phải YAML có hiệu lực trong S3/GCS/Azure hoặc policy engine cụ thể.
+This is an **illustrative** policy catalog, not active YAML syntax for S3/GCS/Azure or a specific policy engine.
 
 ```yaml
 policyId: object-envelope-baseline
@@ -1703,19 +1701,19 @@ controls:
     evidence: dependency-scan-and-approval
 ```
 
-### 23.1. Policy tồn tại không đồng nghĩa control hoạt động
+### 23.1. A Written Policy Does Not Guarantee Control Enforcement
 
-Một bucket policy nói “SSE required” chưa chứng minh:
+A bucket policy reading "SSE required" does not prove:
 
-- Tất cả legacy objects được mã hóa theo key mới.
-- Mọi replica/backup có encryption phù hợp.
-- Object writer không có đường bypass qua bucket khác.
-- Tất cả KMS grants đều đúng scope.
-- Client-side envelope có AAD/nonce/tag an toàn.
+- Every legacy object uses the new key.
+- Replicas/backups match encryption policies.
+- Writers have no bypass into another bucket.
+- All KMS grants are tightly scoped.
+- Client-side envelopes enforce safe AAD/nonces/tags.
 
-Cần admission/negative tests, runtime audit và reconciliation thực tế.
+Back policies with admission/negative tests, runtime audits, and real reconciliation.
 
-### 23.2. Enforcement theo nhiều tầng
+### 23.2. Multi-Layer Enforcement
 
 ```text
 CI/IaC gate -> bucket encryption defaults and IAM
@@ -1727,116 +1725,116 @@ Inventory -> dependency and drift checks
 Monitoring -> abuse and lifecycle alerts
 ```
 
-Đặt đúng điểm thực thi sẽ giảm lỗ hổng “tài liệu đúng nhưng code không tuân thủ”.
+Placing controls at every boundary eliminates "compliant on paper, vulnerable in code".
 
 ---
 
-## 24. Failure modes: Lỗi hay gặp ở object encryption
+## 24. Failure Modes: Common Mistakes in Object Encryption
 
-| Lỗi | Tác động | Cách kiểm soát |
+| Error | Impact | Control |
 |---|---|---|
-| SSE bật ở bucket mới, object cũ chưa migrate | Không đồng nhất encryption policy. | Scan phiên bản/object inventory. |
-| Object key/prefix dùng làm quyền duy nhất | Cross-tenant leak. | Authenticated principal + registry. |
-| Dùng alias hiện tại cho ciphertext cũ | Không tìm được key version thực. | Immutable key ID/version. |
-| KMS key bị disable/delete quá sớm | Nhiều object không decrypt được. | Dependency gate và DR test. |
-| Raw DEK lưu cạnh ciphertext | Mất bảo mật envelope. | Chỉ lưu wrapped DEK. |
-| AEAD nonce bị lặp dưới cùng DEK | Phá confidentiality/integrity. | Nonce strategy, limits, per-object DEK. |
-| Không bind tenant/object vào AAD | Ciphertext có thể bị thay thế/đưa sai context. | Canonical AAD và trusted identifiers. |
-| Metadata bị sửa nhưng chưa authenticated | Chọn sai KEK/algorithm/tenant. | Policy allowlist, binding, manifest integrity. |
-| Chỉ kiểm tag per chunk, không có manifest | Thêm/bỏ/đổi thứ tự chunk. | Authenticated manifest/sequence/length. |
-| Retry multipart với `(DEK,nonce)` và plaintext khác | GCM nonce reuse. | Immutable attempt/generation hoặc DEK mới. |
-| Dùng ETag thay AEAD tag | Không có bảo đảm xác thực mật mã đúng. | AEAD verification. |
-| Presigned GET của SSE bị hiểu là ciphertext-only | URL holder có thể nhận plaintext. | Phân tích provider semantics và authorization. |
-| COPY sang tenant B giữ AAD của A | Decrypt fail hoặc ownership semantics sai. | Business copy workflow/re-encrypt. |
-| Replication thiếu KEK destination | DR object tồn tại nhưng không đọc được. | Key replication/wrapping được duyệt. |
-| App giữ DEK plaintext cache quá lâu | Blast radius khi process compromise. | TTL/limits, memory hygiene, IAM. |
-| KMS Decrypt grant quá rộng | Confused deputy/mass decrypt. | Scoped IAM, tenant authz, audit. |
-| Không log object access vì đã có KMS audit | Bỏ sót GET do caching. | Object/application audit riêng. |
-| Wrapped DEK ở sidecar bị mất | Ciphertext không giải mã được. | Versioned manifest/backup. |
-| Hủy KEK khi object bị Object Lock | Retained object không còn đọc được. | Retention-aware key lifecycle. |
-| Rewrap cùng DEK đã bị lộ | Không sửa compromise. | DEK rotation + re-encrypt. |
-| Chỉ mã hóa at rest, bỏ TLS | Plaintext lộ khi truyền. | TLS và identity/authz. |
-| Object encrypted nhưng malware đọc plaintext qua API hợp lệ | Encryption không chặn authorized misuse. | Least privilege, anomaly detection, workload hardening. |
+| Enabling SSE on bucket while legacy objects stay unmigrated | Inconsistent encryption posture. | Scan versions/object inventory. |
+| Using object key/prefix as sole authorization | Cross-tenant data leak. | Authenticated principal + registry. |
+| Storing current alias for old ciphertexts | Cannot locate exact historical key version. | Immutable key ID/version. |
+| Disabling/deleting KMS key prematurely | Large object sets become undecryptable. | Dependency gates and DR drills. |
+| Storing raw DEK next to ciphertext | Defeats envelope protection. | Store wrapped DEKs only. |
+| Repeating AEAD nonces under the same DEK | Breaks confidentiality/integrity. | Nonce strategies, caps, per-object DEKs. |
+| Omitting tenant/object from AAD | Ciphertext substitution / wrong-context usage. | Canonical AAD and trusted IDs. |
+| Modifying unauthenticated metadata | Wrong KEK/algorithm/tenant selected. | Policy allowlists, binding, manifest integrity. |
+| Checking per-chunk tags without a manifest | Adding/dropping/reordering chunks succeeds. | Authenticated manifest/sequence/length. |
+| Retrying multipart part with same `(DEK,nonce)` and different plaintext | GCM nonce reuse. | Immutable attempt/generation or fresh DEK. |
+| Substituting ETag for AEAD tag | Lacks true cryptographic authentication. | AEAD verification. |
+| Assuming SSE presigned GET serves ciphertext only | URL holder can obtain plaintext. | Check provider semantics and authorization. |
+| Copying to tenant B while retaining A's AAD | Decrypt fails or broken ownership. | Business copy workflow / re-encryption. |
+| Replicating without destination KEK | DR object exists yet cannot be read. | Approved key replication/wrapping. |
+| Caching plaintext DEKs too long in app | Large blast radius on process compromise. | TTL/caps, memory hygiene, IAM. |
+| Granting overly broad KMS Decrypt | Confused deputy / mass decrypt. | Scoped IAM, tenant authz, auditing. |
+| Skipping object access logs because KMS audits exist | Misses cached GET traffic. | Separate object/application audits. |
+| Losing sidecar wrapped DEK | Ciphertext permanently undecryptable. | Versioned manifests/backups. |
+| Destroying KEK on Object Lock objects | Retained objects become unreadable. | Retention-aware key lifecycle. |
+| Rewrapping an already-leaked DEK | Fails to contain compromise. | DEK rotation + re-encryption. |
+| Encrypting at rest while omitting TLS | Plaintext leaks in transit. | TLS plus identity/authz. |
+| Encrypting objects while malware reads plaintext via valid APIs | Encryption cannot block authorized misuse. | Least privilege, anomaly detection, workload hardening. |
 
 ---
 
-## 25. Kiểm thử chức năng, bảo mật và vận hành
+## 25. Functional, Security, and Operational Testing
 
-### 25.1. Functional tests
+### 25.1. Functional Tests
 
-- Upload/download round trip trả đúng plaintext.
-- Object encryption format/version được decode đúng.
-- Wrapped DEK được unwrap bằng đúng KEK key/version.
-- AEAD tag được verify, sai tag fail.
-- Objects có size lớn/chunking được reassemble đúng.
-- Object current và historical versions được đọc theo policy.
-- Copy/migration/replication có key references chính xác.
-- Delete/restore không làm mất metadata cần thiết.
+- Upload/download round-trip restores exact plaintext.
+- Envelope encryption format/version decodes accurately.
+- Wrapped DEK unwraps with the matching KEK key/version.
+- AEAD tag verifies; corrupted tag fails.
+- Large/chunked objects reassemble cleanly.
+- Current and historical object versions read per policy.
+- Copy/migration/replication retain exact key references.
+- Deletes/restores preserve required metadata.
 
-### 25.2. Negative security tests
+### 25.2. Negative Security Tests
 
-| Test ID | Tình huống | Expected |
+| Test ID | Scenario | Expected |
 |---|---|---|
-| `T-OBJ-01` | Tenant A yêu cầu GET object của B. | DENY trước decrypt. |
-| `T-KMS-01` | Workload không quyền gọi unwrap KEK. | KMS DENY + audit. |
-| `T-AEAD-01` | Sửa một byte ciphertext. | AEAD tag fail. |
-| `T-AEAD-02` | Đổi tenant/object identity trong envelope. | Context mismatch/tag fail. |
-| `T-META-01` | Đổi `wrappingKeyId` sang key khác. | Registry/policy deny hoặc wrap auth fail. |
-| `T-VERSION-01` | Replay old valid ciphertext cùng logical object. | Anti-rollback logic reject nếu version không còn hợp lệ. |
-| `T-NONCE-01` | Chunk retry với reused nonce và different content. | Implementation không tạo nonce collision. |
-| `T-MULTI-01` | Bỏ/đảo thứ tự chunk. | Manifest verification fail. |
-| `T-COPY-01` | Copy ciphertext sang tenant khác mà không chuyển policy. | Deny/decrypt fail. |
-| `T-IAM-01` | Cấp wildcard KMS Decrypt trái policy. | CI/admission/drift alert. |
-| `T-ROT-01` | Delete old KEK còn dependencies. | Workflow block. |
-| `T-DR-01` | Restore ở region không có source KMS. | Có recovery path và decrypt/verify test pass. |
-| `T-PUT-01` | Upload thiếu encryption config bắt buộc. | Storage policy reject hoặc app policy fail. |
-| `T-LOG-01` | Crash/error khi Decrypt. | Không lộ raw DEK/plaintext trong logs. |
+| `T-OBJ-01` | Tenant A requests GET on tenant B's object. | DENY before decryption. |
+| `T-KMS-01` | Unauthorized workload calls KMS unwrap on KEK. | KMS DENY + audit. |
+| `T-AEAD-01` | Flip one byte in ciphertext. | AEAD tag fails. |
+| `T-AEAD-02` | Alter tenant/object identity in envelope. | Context mismatch / tag fails. |
+| `T-META-01` | Point `wrappingKeyId` to another key. | Registry/policy deny or wrap auth fails. |
+| `T-VERSION-01` | Replay valid old ciphertext under same logical object. | Anti-rollback rejects stale version. |
+| `T-NONCE-01` | Retry chunk with reused nonce and different content. | Implementation prevents nonce collision. |
+| `T-MULTI-01` | Drop/reorder chunks. | Manifest verification fails. |
+| `T-COPY-01` | Copy ciphertext to another tenant without migrating policy. | Deny / decrypt fails. |
+| `T-IAM-01` | Grant policy-violating wildcard KMS Decrypt. | CI/admission/drift alert fires. |
+| `T-ROT-01` | Attempt deleting old KEK with live dependencies. | Workflow blocks deletion. |
+| `T-DR-01` | Restore in a region lacking source KMS. | Recovery path + decrypt/verify pass. |
+| `T-PUT-01` | Upload omitting mandatory encryption config. | Storage or app policy rejects. |
+| `T-LOG-01` | Crash/error during Decrypt. | Zero raw DEKs/plaintext in logs. |
 
-### 25.3. Thử nghiệm không làm lộ dữ liệu thật
+### 25.3. Test Without Exposing Real Data
 
-Không dùng object chứa thông tin khách hàng thật cho test giải mã, lỗi hoặc log khi không có quyền và yêu cầu phù hợp. Dùng fixture dữ liệu giả, test keys và bucket được kiểm soát.
+Never feed real customer objects into decrypt, error, or logging tests without authorization and strict controls. Use synthetic fixtures, test keys, and isolated test buckets.
 
-Với negative test xóa KEK, **không thực hiện phá hủy production keys** để chứng minh workflow. Test gate bằng simulation hoặc key không có dependencies, theo runbook an toàn.
+For negative KEK-deletion tests, **never destroy production keys** to prove a workflow gate. Test gates via simulation or dependency-free test keys under a safe runbook.
 
-### 25.4. Kiểm thử resilience
+### 25.4. Resilience Testing
 
-Mô phỏng:
+Simulate:
 
-- KMS timeout/throttling.
-- Object upload success nhưng registry commit fail.
-- Registry trả key mapping cũ sau rotation.
-- Multipart upload chưa complete.
-- Corrupt wrapped DEK/metadata.
-- Decryption qua backup/snapshot.
-- Region failover, revoked KMS permissions.
-- App deploy phiên bản mới chưa hỗ trợ envelope format cũ.
+- KMS timeouts/throttling.
+- Object upload succeeds yet registry commit fails.
+- Registry returns stale key mapping post-rotation.
+- Incomplete multipart upload.
+- Corrupted wrapped DEK/metadata.
+- Decryption from backups/snapshots.
+- Region failover and revoked KMS permissions.
+- Newer app deploy lacking support for legacy envelope formats.
 
-Mục tiêu là **fail safely**, không fallback sang plaintext upload hay KEK hardcoded trong code khi KMS không khả dụng.
+Aim to **fail safely**, never falling back to plaintext uploads or hard-coded emergency KEKs when KMS is down.
 
 ---
 
-## 26. Case study: Kho chứng từ nhiều tenant trên object storage
+## 26. Case Study: Multi-Tenant Document Vault on Object Storage
 
-### 26.1. Bối cảnh
+### 26.1. Background
 
-Một SaaS quản lý chứng từ cho nhiều doanh nghiệp:
+A SaaS managing business documents for enterprises:
 
-- Hệ `Invoice API` Java 17 và `Document Worker`.
-- Mỗi tenant có object namespace/authorization riêng.
-- KMS quản lý KEK, HSM hoặc nhà cung cấp bảo vệ key material.
-- Object storage bật versioning và retention.
-- Một số khách hàng cần client-side encryption để storage không thấy plaintext.
-- Có batch export, multipart upload, replication và DR.
+- Runs Java 17 `Invoice API` and `Document Worker`.
+- Separate object namespace and authorization per tenant.
+- KMS/HSM protecting KEKs.
+- Object storage with versioning and retention enabled.
+- Some customers demand client-side encryption so storage never sees plaintext.
+- Involves batch exports, multipart uploads, replication, and DR.
 
-### 26.2. Quyết định kiến trúc
+### 26.2. Architectural Decisions
 
-**Nhóm dữ liệu thông thường:** SSE-KMS với customer-managed KMS key, storage policy và IAM.
+**Standard-tier data:** SSE-KMS using customer-managed KMS keys, bucket policies, and IAM.
 
-**Nhóm dữ liệu nhạy cảm cao:** client-side AES-GCM envelope per object generation, KEK trong KMS; có thể vẫn bật SSE ở storage theo compliance nếu được chấp nhận.
+**High-sensitivity data:** client-side AES-GCM envelopes per object generation with KEKs in KMS; storage-level SSE may stay enabled for compliance if permitted.
 
-**Không suy ra phương án client-side tự cho end-to-end bảo mật** nếu Invoice API vẫn có quyền KMS Decrypt và nhận plaintext. Hệ phải mô tả ai được quyền nhìn dữ liệu, kể cả backend operators.
+**Never claim client-side encryption automatically gives end-to-end security** if `Invoice API` still holds KMS Decrypt and handles plaintext. Document who can view plaintext, including backend operators.
 
-### 26.3. Đường upload nhạy cảm cao
+### 26.3. High-Sensitivity Upload Path
 
 ```mermaid
 flowchart TD
@@ -1849,9 +1847,9 @@ flowchart TD
     Verify --> Audit["Audit + key inventory link"]
 ```
 
-KMS key selection không do client tự gửi raw ARN/key URI; service resolve từ tenant policy.
+KMS keys are resolved from tenant policy rather than raw client-supplied ARNs/key URIs.
 
-### 26.4. Đường download
+### 26.4. Download Path
 
 ```mermaid
 flowchart TD
@@ -1864,219 +1862,219 @@ flowchart TD
     AEAD --> Deliver["Return plaintext to authorized caller"]
 ```
 
-Nếu object metadata khai `tenantId=tenant-19` trong khi principal được cấp tenant-42, hệ thống từ chối trước khi thử các key khác.
+If envelope metadata claims `tenantId=tenant-19` while the principal belongs to `tenant-42`, deny immediately without guessing keys.
 
-### 26.5. Rotation plan
+### 26.5. Rotation Plan
 
-1. Tạo KEK-v4 bằng nguồn được phê duyệt.
-2. Xác minh IAM/metadata và quyền workload.
-3. Chuyển active generation mới sang KEK-v4.
-4. Rewrap DEKs cũ theo dependency inventory nếu policy yêu cầu.
-5. Đảm bảo **content AAD không buộc đổi theo KEK ref** nếu muốn rewrap không re-encrypt.
-6. Xử lý mọi object versions, archived objects và replicas.
-7. Canary decrypt/verify trước khi commit batch.
-8. Khôi phục thử các bản backup.
-9. Chỉ retire KEK-v3 sau khi không còn dependencies bắt buộc.
+1. Provision KEK-v4 from an approved source.
+2. Validate IAM/metadata and workload rights.
+3. Point new object generations to KEK-v4.
+4. Rewrap legacy DEKs per dependency inventory if policy demands.
+5. Keep **content AAD independent of KEK refs** if rewrap without re-encryption is required.
+6. Cover all object versions, archived objects, and replicas.
+7. Canary decrypt/verify before batch scaling.
+8. Test restoring backups.
+9. Retire KEK-v3 only once mandatory dependencies clear.
 
-### 26.6. Sự cố minh họa
+### 26.6. Illustrative Incident
 
-Một operator đổi bucket policy khiến một service account đọc được object của tenant khác. Với SSE-KMS, nếu service cũng có quyền KMS phù hợp, dữ liệu có thể lộ ở dạng plaintext.
+An operator misconfigures a bucket policy so another service account reads objects belonging to another tenant. Under SSE-KMS, if that account also has matching KMS rights, data leaks in plaintext.
 
-Với client-side envelope, object GET chỉ cung cấp ciphertext **nếu service đó không có quyền unwrap**; nhưng nếu backend KMS grant rộng hoặc application authz lỗi, ciphertext vẫn có thể bị giải mã.
+Under client-side envelopes, object GET yields only ciphertext **as long as that service lacks unwrap access**; yet if KMS grants are broad or app authz is flawed, ciphertexts can still be decrypted.
 
-**Bài học:** object policy, KMS policy và app authorization là **các lớp cần cùng đúng**.
+**Lesson:** object policies, KMS policies, and application authorization are **layers that must all work together**.
 
-### 26.7. Ma trận trách nhiệm
+### 26.7. Responsibility Matrix
 
-| Vai trò | Nhiệm vụ chính |
+| Role | Core Responsibilities |
 |---|---|
-| **Application owner** | Tenant authorization, AAD/schema, encrypt/decrypt code, object generation. |
-| **Platform/storage owner** | Bucket policy, SSE baseline, versioning, replication, lifecycle. |
-| **Key custodian** | KEK creation, policy, rotation, deletion gate và HSM/KMS provenance. |
-| **Security operations** | KMS/object anomaly detection, incident response, audit. |
-| **Data governance** | Retention/legal hold và quyền xử lý dữ liệu. |
-| **SRE/DR** | Restore encrypted object + envelope + key hierarchy trong RTO/RPO. |
+| **Application owner** | Tenant authorization, AAD/schemas, encrypt/decrypt code, object generation IDs. |
+| **Platform/storage owner** | Bucket policies, SSE baselines, versioning, replication, lifecycle. |
+| **Key custodian** | KEK creation, policies, rotation, deletion gates, HSM/KMS provenance. |
+| **Security operations** | KMS/object anomaly detection, incident response, auditing. |
+| **Data governance** | Retention/legal holds and data handling rules. |
+| **SRE/DR** | Restoring encrypted objects + envelopes + key hierarchy within RTO/RPO. |
 
 ---
 
-## 27. Checklist production: Envelope encryption trong object storage
+## 27. Production Checklist: Envelope Encryption in Object Storage
 
-### Kiến trúc và threat model
+### Architecture and Threat Model
 
-- [ ] Phân biệt SSE và client-side encryption, nêu rõ ai nhìn thấy plaintext.
-- [ ] Xác định tenant, object generation, data class và principal được phép.
-- [ ] DEK/KEK có purpose, key ID/version và blast radius phù hợp.
-- [ ] KEK đặt trong KMS/HSM hoặc cơ chế được phê duyệt.
-- [ ] Không coi KMS managed key là bằng chứng zero-knowledge.
-- [ ] Không dùng một alias động thay immutable key reference của dữ liệu cũ.
+- [ ] Distinguish SSE vs. client-side encryption, documenting who sees plaintext.
+- [ ] Identify tenants, object generations, data classifications, and permitted principals.
+- [ ] Ensure DEKs/KEKs have scoped purposes, key IDs/versions, and bounded blast radius.
+- [ ] Store KEKs inside KMS/HSM or an approved boundary.
+- [ ] Never equate KMS-managed keys with zero-knowledge guarantees.
+- [ ] Never use dynamic aliases instead of immutable key references on legacy data.
 
-### Mã hóa và metadata
+### Encryption and Metadata
 
-- [ ] Dùng AEAD/algorithm được policy duyệt; tránh ECB.
-- [ ] Có nonce uniqueness, key usage limits và tag verification.
-- [ ] AAD được canonical, versioned và bind tenant/object từ trusted context.
-- [ ] Metadata/manifest chứa wrapped DEK, algorithm, version, key refs đúng.
-- [ ] Không có raw DEK/KEK trong object metadata, log, CI hoặc backups.
-- [ ] Có chiến lược serialization/version và tránh algorithm downgrade.
-- [ ] Có anti-rollback nếu đối tượng cần bảo đảm “bản mới nhất”.
-- [ ] Với chunked encryption có authenticated manifest, thứ tự và length.
-- [ ] Đã thiết kế content AAD ổn định khi muốn KEK rewrap độc lập với payload.
+- [ ] Use policy-approved AEAD algorithms; avoid ECB.
+- [ ] Enforce nonce uniqueness, key usage limits, and tag verification.
+- [ ] Use canonical, versioned AAD binding tenant/object from trusted contexts.
+- [ ] Store wrapped DEK, algorithm, version, and exact key refs in metadata/manifests.
+- [ ] Keep zero raw DEKs/KEKs out of object metadata, logs, CI, or backups.
+- [ ] Implement serialization/version policies resisting algorithm downgrades.
+- [ ] Add anti-rollback checks when "latest version" guarantees matter.
+- [ ] Authenticate manifests, ordering, and lengths for chunked encryption.
+- [ ] Design stable content AAD if KEK rewrap must stay independent of payload ciphertext.
 
-### IAM và vận hành
+### IAM and Operations
 
-- [ ] Object store read/write policy và KMS grants đều least privilege.
-- [ ] Application authorization kiểm tra tenant/object/version trước decrypt.
-- [ ] Không cho client tự chọn arbitrary KEK/KMS key resource.
-- [ ] Presigned URL không bị hiểu sai về khả năng trả plaintext.
-- [ ] Có audit object access, KMS usage, app authz và correlation.
-- [ ] Có cảnh báo policy drift, mass decrypt và abnormal copy/replication.
-- [ ] Không tự fallback sang plaintext upload khi KMS lỗi.
-- [ ] Có thử nghiệm thực tế KMS caching/audit semantics của provider.
+- [ ] Enforce least privilege on both object-store policies and KMS grants.
+- [ ] Check tenant/object/version authorization in apps before decrypting.
+- [ ] Block clients from picking arbitrary KEKs/KMS key resources.
+- [ ] Never misinterpret SSE presigned URLs as ciphertext-only delivery.
+- [ ] Audit object access, KMS operations, app authorization, and correlation IDs.
+- [ ] Alert on policy drift, mass decryption, and abnormal copies/replication.
+- [ ] Never fall back to plaintext uploads during KMS failures.
+- [ ] Verify actual provider KMS caching and audit logging behavior.
 
-### Vòng đời và tính sẵn sàng
+### Lifecycle and Availability
 
-- [ ] Inventory liên kết KEK version → wrapped DEK → object versions.
-- [ ] Rotation phân biệt alias, rewrap, DEK rotation, re-encrypt.
-- [ ] Copy/rename/replication có quy trình metadata/context tương thích.
-- [ ] Bucket default encryption changes không bị hiểu nhầm là migration object cũ.
-- [ ] Có kiểm thử multipart timeout, retries, incomplete upload và cleanup.
-- [ ] Có versioning/lifecycle/retention-aware deletion gate cho KEK.
-- [ ] Backup chứa ciphertext, envelope, key refs và recovery path.
-- [ ] DR drill chứng minh có thể decrypt/verify object lịch sử.
-- [ ] Không hủy KEK khi còn object/backup dependency chưa xử lý.
+- [ ] Maintain inventory linking KEK versions → wrapped DEKs → object versions.
+- [ ] Distinguish alias rotation, KEK rewrap, DEK rotation, and re-encryption.
+- [ ] Ensure copy/rename/replication preserve compatible metadata/contexts.
+- [ ] Never mistake bucket default encryption changes for migrating existing objects.
+- [ ] Test multipart timeouts, retries, incomplete uploads, and cleanup.
+- [ ] Enforce versioning/lifecycle/retention-aware deletion gates on KEKs.
+- [ ] Ensure backups contain ciphertexts, envelopes, key refs, and recovery paths.
+- [ ] Prove decrypt/verify across historical objects during DR drills.
+- [ ] Block KEK destruction while unaddressed object/backup dependencies remain.
 
-### Kiểm thử và quản trị
+### Testing and Governance
 
-- [ ] Có negative tests: cross-tenant, wrong AAD, tamper, old version rollback, wrong KEK.
-- [ ] Có key owner, policyVersion, cryptoperiod và audit evidence.
-- [ ] Có exception time-bound cho legacy algorithms/keys nếu cần.
-- [ ] Có metrics unknown/orphaned wrapped DEKs và rewrap progress.
-- [ ] Không tuyên bố “100% encrypted” khi chưa scan đúng scope và versions.
-- [ ] Có runbook lộ DEK/KEK, KMS outage, metadata loss và key deletion.
-
----
-
-## 28. Câu hỏi tự kiểm tra
-
-**Câu 1.** Vì sao SSE-KMS không đồng nghĩa object store không thấy plaintext?
-
-**Gợi ý:** Server-side encryption thường nhận plaintext qua TLS rồi mã hóa khi lưu; `GET` hợp lệ có thể trả plaintext.
-
-**Câu 2.** Tại sao client-side envelope có thể tách quyền GET object khỏi quyền đọc plaintext?
-
-**Gợi ý:** object store chứa ciphertext; cần thêm KEK unwrap và application authorization để lấy DEK.
-
-**Câu 3.** Wrapped DEK có nên lưu cùng ciphertext không?
-
-**Gợi ý:** có thể theo envelope design, nhưng không lưu raw DEK; wrapping integrity, key reference và IAM vẫn quan trọng.
-
-**Câu 4.** Vì sao object key `tenant-b/...` không đủ để chặn tenant A đọc dữ liệu?
-
-**Gợi ý:** prefix chỉ là tên. Backend phải xác thực principal và kiểm tra quyền đối với resource thực.
-
-**Câu 5.** Nếu sao chép ciphertext của tenant A sang tenant B, AEAD có thể giúp gì?
-
-**Gợi ý:** AAD bind tenant/object có thể khiến decrypt với expected B context thất bại; app authz vẫn bắt buộc.
-
-**Câu 6.** Vì sao AES-GCM nonce reuse nguy hiểm trong multipart upload?
-
-**Gợi ý:** cùng `(DEK, nonce)` mã hóa nhiều plaintext khác nhau có thể làm mất confidentiality/integrity.
-
-**Câu 7.** `ETag` của object storage có luôn là AES-GCM authentication tag không?
-
-**Gợi ý:** không. ETag phụ thuộc provider/operation và không thay thế AEAD.
-
-**Câu 8.** Một key alias chuyển từ KEK-v3 sang KEK-v4. Object cũ có tự rewrap không?
-
-**Gợi ý:** không mặc định. Cần inventory và migration tùy SSE/client-side semantics.
-
-**Câu 9.** Tại sao content AAD chứa KEK ID lại làm rewrap khó?
-
-**Gợi ý:** thay KEK ref cũng thay AAD của ciphertext; tag cũ sẽ không xác thực với AAD mới. Cần thiết kế content binding độc lập với KEK nếu muốn rewrap không re-encrypt.
-
-**Câu 10.** Vì sao thay KEK không sửa được DEK đã lộ?
-
-**Gợi ý:** attacker vẫn có raw DEK cũ; cần tạo DEK mới/re-encrypt theo phạm vi.
-
-**Câu 11.** Một object version cũ có AEAD tag hợp lệ. Nó có chắc là version mới nhất không?
-
-**Gợi ý:** không. Cần registry/monotonic version hoặc anti-rollback logic.
-
-**Câu 12.** Khi một bucket bật versioning, muốn hủy KEK phải kiểm tra những gì?
-
-**Gợi ý:** mọi object versions, replicas, archives, wrapped DEKs và backup dependencies.
-
-**Câu 13.** Tại sao presigned GET URL trong SSE-KMS có thể trả plaintext?
-
-**Gợi ý:** API storage phục vụ object đã được giải mã theo quyền người ký/định nghĩa provider; signed URL không mặc định là ciphertext-only.
-
-**Câu 14.** Nếu có client-side encryption và SSE cùng lúc, KMS audit của lớp SSE có đủ theo dõi app decrypt không?
-
-**Gợi ý:** không. Hai lớp key/operations khác nhau và có thể có caching; cần application audit.
-
-**Câu 15.** Vì sao copy object ciphertext sang region DR không bảo đảm đọc được?
-
-**Gợi ý:** cần đúng KEK/key versions, IAM, context và manifest; region B có thể không dùng được source KMS.
-
-**Câu 16.** Khi manifest chunk bị thay thứ tự, tag mỗi chunk có tự phát hiện không?
-
-**Gợi ý:** chỉ khi index/order/length có trong authenticated context hoặc manifest được xác thực, không phải mặc định.
-
-**Câu 17.** Nên bind trực tiếp storage version ID vào AAD trước PUT không?
-
-**Gợi ý:** thường chưa biết ID do provider cấp sau upload; có thể dùng application generation ID cấp trước và registry mapping.
-
-**Câu 18.** Tại sao hủy KEK để “xóa object” nguy hiểm?
-
-**Gợi ý:** một KEK có thể bảo vệ nhiều DEK/object khác, kể cả dữ liệu đang retention/legal hold.
-
-**Câu 19.** API KMS GenerateDataKey có thể trả plaintext DEK cho Java. Điều đó ảnh hưởng ranh giới nào?
-
-**Gợi ý:** plaintext DEK xuất hiện trong app memory dù KEK ở HSM/KMS; cần memory/identity/logging controls.
-
-**Câu 20.** Nếu encryption policy scanner không quét được một lớp archive, có thể báo toàn bộ object PASS không?
-
-**Gợi ý:** không. Phần chưa được xác minh nên có trạng thái UNKNOWN và kế hoạch đối soát.
+- [ ] Run negative tests: cross-tenant, wrong AAD, tampering, version rollback, wrong KEK.
+- [ ] Document key owners, `policyVersion`, cryptoperiods, and audit evidence.
+- [ ] Enforce time-bound exceptions where legacy algorithms/keys remain.
+- [ ] Track unknown/orphaned wrapped DEKs and rewrap progress metrics.
+- [ ] Never report "100% encrypted" without scanning full scope and versions.
+- [ ] Prepare runbooks for DEK/KEK leaks, KMS outages, metadata loss, and accidental key deletion.
 
 ---
 
-## 29. Tổng kết
+## 28. Self-Check Questions
 
-**Envelope encryption trong object storage** là cách tách **khóa mã hóa payload (DEK)** khỏi **khóa bảo vệ DEK (KEK)** để lưu và quản lý dữ liệu lớn với quyền truy cập và lifecycle rõ ràng.
+**Question 1.** Why doesn't SSE-KMS mean the object store never sees plaintext?
 
-Mô hình có thể thực hiện:
+**Hint:** Server-side encryption typically receives plaintext over TLS and encrypts on write; authorized `GET` requests can return plaintext.
 
-- **Server-side:** object storage nhận plaintext, mã hóa khi lưu, giải mã khi GET theo provider/IAM.
-- **Server-side với KMS:** kết nối quyền object store với KEK/operations được KMS bảo vệ.
-- **Client-side:** ứng dụng mã hóa trước khi upload, tự quản lý envelope/nonce/AAD và yêu cầu KMS unwrap khi download.
+**Question 2.** Why can client-side envelopes separate object `GET` access from plaintext read access?
 
-Các kết luận quan trọng:
+**Hint:** Object storage holds ciphertext; reading plaintext additionally requires KEK unwrapping and application authorization to obtain the DEK.
 
-1. **SSE-KMS không tự là end-to-end/zero-knowledge encryption.**
-2. **Object access + KMS permission + application authorization** là các ranh giới phải kiểm soát đồng thời.
-3. **DEK theo object/version và immutable KEK reference** giúp truy vết, hạn chế blast radius và hỗ trợ rotation.
-4. **AEAD, nonce, AAD và authenticated manifest** quyết định tính toàn vẹn, đặc biệt với multi-tenant và multipart.
-5. **Một AEAD tag hợp lệ không chứng minh object là phiên bản mới nhất**; cần anti-rollback state khi yêu cầu.
-6. **Copy, versioning, replication và archive** tạo thêm key dependencies và rủi ro metadata drift.
-7. **Alias rotation, KEK rewrap, DEK rotation và data re-encryption** là bốn hoạt động khác nhau.
-8. **KMS/HSM key deletion có thể khiến toàn bộ object phụ thuộc không đọc được**; luôn có dependency gate và DR test.
-9. **Wrapped DEK không sửa được DEK đã lộ**; incident response phải đánh giá raw key compromise và data copies.
-10. **Audit và inventory cần nhìn cả object operations, KMS operations và vòng đời bản mã thực tế**, không dựa vào một nhãn “encrypted”.
+**Question 3.** Should wrapped DEKs be stored alongside ciphertext?
 
-Một thiết kế đúng bảo vệ **không chỉ byte của object**, mà còn bảo vệ **mối quan hệ giữa tenant, phiên bản dữ liệu, DEK, KEK, quyền truy cập, metadata và khả năng phục hồi** trong toàn bộ vòng đời khóa mật mã.
+**Hint:** Yes under envelope design, while never storing raw DEKs; wrapping integrity, key references, and IAM remain critical.
 
-### Tài liệu nền
+**Question 4.** Why isn't object key `tenant-b/...` enough to prevent tenant A from reading data?
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key hierarchy, cryptoperiod, lifecycle và quyền sử dụng.
-- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — kiến trúc quản lý khóa và trách nhiệm bảo vệ.
-- **NIST SP 800-38D**, *Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC* — AES-GCM, nonce và AEAD.
-- **NIST SP 800-38F**, *Recommendation for Block Cipher Modes of Operation: Methods for Key Wrapping* — cơ chế AES Key Wrap/KWP.
-- **RFC 3394** và **RFC 5649** — AES Key Wrap và AES Key Wrap with Padding.
-- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — yêu cầu bảo mật module dùng giữ và thao tác khóa.
-- **AWS S3 documentation**, *Server-Side Encryption / SSE-S3 / SSE-KMS / SSE-C / DSSE-KMS* — các mô hình SSE theo API dịch vụ.
-- **Google Cloud Storage documentation**, *Encryption options and customer-managed keys* — ví dụ SSE/CMEK theo nền tảng khác.
-- **Azure Blob Storage documentation**, *Encryption at rest and customer-managed keys* — lưu trữ blob và key management.
-- **Java SE 17 JCA/JCE documentation**, `Cipher`, `GCMParameterSpec`, `SecretKeySpec`, `SecureRandom` — API nền tảng và giới hạn provider.
-- **OWASP Key Management Cheat Sheet** — DEK/KEK, key usage, access policy, rotation và audit.
-- **OWASP Cryptographic Storage Cheat Sheet** — authenticated encryption, key separation và storage threats.
-- **OWASP Secrets Management Cheat Sheet** — IAM, secret lifecycle và bảo vệ key material.
+**Hint:** Prefixes are just names. Backends must authenticate principals and verify permissions on the actual resource.
+
+**Question 5.** If tenant A's ciphertext is copied to tenant B, how can AEAD help?
+
+**Hint:** AAD binding tenant/object causes decryption under tenant B's expected context to fail; app authorization remains mandatory.
+
+**Question 6.** Why is AES-GCM nonce reuse dangerous in multipart uploads?
+
+**Hint:** Encrypting two distinct plaintexts under the same `(DEK, nonce)` breaks confidentiality and integrity.
+
+**Question 7.** Is object storage `ETag` always an AES-GCM authentication tag?
+
+**Hint:** No. ETags depend on provider/operation and never replace AEAD verification.
+
+**Question 8.** A key alias switches from KEK-v3 to KEK-v4. Are existing objects automatically rewrapped?
+
+**Hint:** Not by default. You need inventories and migrations aligned with SSE vs. client-side semantics.
+
+**Question 9.** Why does putting KEK ID in content AAD make rewrap harder?
+
+**Hint:** Updating KEK ref changes ciphertext AAD, causing existing tags to fail verification against the new AAD. Keep content binding independent of KEKs if rewrapping without re-encryption.
+
+**Question 10.** Why doesn't rotating a KEK fix a leaked DEK?
+
+**Hint:** Attackers holding the old raw DEK can still decrypt ciphertexts; generate new DEKs and re-encrypt affected scopes.
+
+**Question 11.** An old object version has a valid AEAD tag. Is it guaranteed to be the latest version?
+
+**Hint:** No. You need trusted registries, monotonic versions, or anti-rollback logic.
+
+**Question 12.** On a versioned bucket, what must be checked before destroying a KEK?
+
+**Hint:** Every object version, replica, archive, wrapped DEK, and backup dependency.
+
+**Question 13.** Why can a presigned GET URL under SSE-KMS return plaintext?
+
+**Hint:** Storage serves decrypted objects per the signer's authority and provider rules; signed URLs are not ciphertext-only by default.
+
+**Question 14.** If client-side encryption and SSE are layered together, is SSE KMS auditing sufficient to track app decryption?
+
+**Hint:** No. Both layers use different keys/operations and caching; dedicated application auditing is needed.
+
+**Question 15.** Why doesn't copying object ciphertext to a DR region guarantee readability?
+
+**Hint:** You also need matching KEKs/key versions, IAM, context, and manifests; region B might lack access to source KMS.
+
+**Question 16.** If a chunk manifest is reordered, do per-chunk tags catch it automatically?
+
+**Hint:** Only if index/order/length sit in authenticated context or the manifest itself is authenticated—never automatically.
+
+**Question 17.** Should storage-assigned version IDs be put directly into AAD before PUT?
+
+**Hint:** Provider-assigned IDs usually aren't known before upload; instead allocate an application generation ID beforehand and map both in a registry.
+
+**Question 18.** Why is destroying a KEK to "delete an object" risky?
+
+**Hint:** One KEK can protect many other DEKs/objects, including retained or legal-hold data.
+
+**Question 19.** KMS `GenerateDataKey` returns plaintext DEKs to Java. What trust boundary does that affect?
+
+**Hint:** Plaintext DEKs enter application memory even while KEKs stay inside HSM/KMS, demanding memory, identity, and logging controls.
+
+**Question 20.** If an encryption policy scanner cannot inspect an archive tier, can it mark all objects PASS?
+
+**Hint:** No. Unverified tiers must be flagged `UNKNOWN` with a reconciliation plan.
+
+---
+
+## 29. Summary
+
+**Envelope encryption in object storage** separates **payload encryption keys (DEKs)** from **DEK-protecting keys (KEKs)** so large data can be stored and managed with clear access boundaries and lifecycles.
+
+Implementation options include:
+
+- **Server-side:** object store receives plaintext, encrypts on write, decrypts on GET per provider/IAM.
+- **Server-side with KMS:** links object store permissions to KMS-protected KEKs and operations.
+- **Client-side:** apps encrypt prior to upload, own envelopes/nonces/AAD, and unwrap via KMS on download.
+
+Key takeaways:
+
+1. **SSE-KMS is not automatically end-to-end or zero-knowledge encryption.**
+2. **Object access + KMS permissions + application authorization** must all be enforced simultaneously.
+3. **Per-object/version DEKs and immutable KEK references** aid traceability, constrain blast radius, and enable rotation.
+4. **AEAD, nonces, AAD, and authenticated manifests** govern integrity, especially for multi-tenant and multipart workloads.
+5. **A valid AEAD tag does not prove an object is the latest version**; enforce anti-rollback state where required.
+6. **Copy, versioning, replication, and archiving** introduce extra key dependencies and metadata drift risks.
+7. **Alias rotation, KEK rewrap, DEK rotation, and data re-encryption** are four distinct operations.
+8. **Deleting KMS/HSM keys can make all dependent objects permanently unreadable**; enforce dependency gates and DR drills.
+9. **Wrapped DEKs cannot fix leaked DEKs**; incident response must address raw key exposure and copied data.
+10. **Audits and inventories must cover object actions, KMS actions, and actual ciphertext lifecycles** rather than trusting an "encrypted" badge.
+
+A sound design protects **not merely object bytes**, but **the full relationship among tenant, data version, DEK, KEK, access permissions, metadata, and recoverability** throughout the cryptographic key lifecycle.
+
+### References
+
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — key hierarchy, cryptoperiods, lifecycle, and usage permissions.
+- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — key management architecture and protection duties.
+- **NIST SP 800-38D**, *Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC* — AES-GCM, nonces, and AEAD.
+- **NIST SP 800-38F**, *Recommendation for Block Cipher Modes of Operation: Methods for Key Wrapping* — AES Key Wrap/KWP mechanisms.
+- **RFC 3394** and **RFC 5649** — AES Key Wrap and AES Key Wrap with Padding.
+- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — security rules for cryptographic modules storing and operating on keys.
+- **AWS S3 documentation**, *Server-Side Encryption / SSE-S3 / SSE-KMS / SSE-C / DSSE-KMS* — SSE service API models.
+- **Google Cloud Storage documentation**, *Encryption options and customer-managed keys* — SSE/CMEK examples across another platform.
+- **Azure Blob Storage documentation**, *Encryption at rest and customer-managed keys* — blob storage and key management.
+- **Java SE 17 JCA/JCE documentation**, `Cipher`, `GCMParameterSpec`, `SecretKeySpec`, `SecureRandom` — platform APIs and provider limits.
+- **OWASP Key Management Cheat Sheet** — DEK/KEK, key usage, access policies, rotation, and auditing.
+- **OWASP Cryptographic Storage Cheat Sheet** — authenticated encryption, key separation, and storage threats.
+- **OWASP Secrets Management Cheat Sheet** — IAM, secret lifecycles, and protecting key material.

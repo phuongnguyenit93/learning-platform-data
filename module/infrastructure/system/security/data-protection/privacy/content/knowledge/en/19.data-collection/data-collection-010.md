@@ -1,187 +1,187 @@
-# Kiểm thử dữ liệu được thu thập thực tế
+# Testing Actual Data Collected
 
-## 1. Vì sao phải kiểm tra dữ liệu thực sự được thu, thay vì chỉ đọc tài liệu?
+## 1. Why Test What Is Actually Collected Instead of Just Reading Docs?
 
-Một nền tảng học trực tuyến có thể công bố rằng biểu mẫu đăng ký chỉ cần email và tên hiển thị. Trong code, nhóm sản phẩm cũng chỉ khai báo hai trường này. Tuy nhiên, một thư viện phân tích được tích hợp sẵn có thể âm thầm gửi **địa chỉ IP, user agent, URL đầy đủ, mã thiết bị, nội dung truy vấn, dấu thời gian và sự kiện hành vi** đến bên thứ ba ngay khi người dùng mở trang. Backend có thể ghi toàn bộ request body vào log; một hàng đợi offline có thể tiếp tục phát sự kiện sau khi người học tắt lựa chọn phân tích.
+An online learning platform may publish that its signup form requires only email and display name. In code, the product team also declares only those two fields. Yet an embedded analytics library may silently send **IP address, user agent, full URL, device ID, search queries, timestamps, and behavioral events** to a third party as soon as the user opens the page. The backend may log entire request bodies; an offline queue may keep flushing events after the learner turns analytics off.
 
-Sự khác biệt giữa **“chúng tôi dự định thu gì”** và **“hệ thống thực tế thu gì”** là lý do phải kiểm thử thu thập dữ liệu trên những đường đi và trạng thái thật của ứng dụng.
+The gap between **"what we intend to collect"** and **"what the system actually collects"** is why data collection must be tested across live paths and real application states.
 
-**Kiểm thử dữ liệu được thu thập thực tế (actual data collection testing)** là hoạt động quan sát, đo, đối chiếu và xác nhận **những dữ liệu cá nhân thực sự được tạo, truy cập, thu nhận, truyền, lưu đệm hoặc chuyển cho bên nhận** khi sản phẩm chạy, so với mục đích, điều kiện pháp lý, thiết kế và data contract đã được phê duyệt.
+**Actual data collection testing** is observing, measuring, reconciling, and verifying **which personal data is actually generated, accessed, captured, transmitted, buffered, or transferred to recipients** when the product runs, against approved purposes, legal conditions, designs, and data contracts.
 
-Bài này thuộc chương **Thu thập dữ liệu** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**. Nó nối các nguyên tắc của học phần vào hoạt động kỹ thuật có thể kiểm chứng: **xác định mục đích trước khi thu, giảm dữ liệu tại nguồn, minh bạch về luồng thực, Privacy by Design, giới hạn chia sẻ, retention/xóa, quyền của chủ thể và đánh giá tác động quyền riêng tư**.
+This lesson belongs to the **Data Collection** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. It connects module principles into verifiable engineering work: **purpose specification before collection, source minimization, transparency of actual flows, Privacy by Design, sharing limits, retention/deletion, subject rights, and privacy impact assessments**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học, người đọc có thể:
+After studying, readers can:
 
-1. Giải thích vì sao kiểm tra schema hoặc privacy notice **không đủ** để biết dữ liệu đang được thu thực tế.
-2. Phân biệt **dữ liệu nhập chủ động, dữ liệu quan sát tự động, metadata, dữ liệu dẫn xuất và dữ liệu gửi tới nhà cung cấp**.
-3. Thiết kế phạm vi kiểm thử bao phủ **web, mobile, backend, SDK, API, cookies, log, trace, queue, batch job và server-to-server**.
-4. Tạo **expected collection contract** theo mục đích, trường dữ liệu, thời điểm, tần suất, độ chính xác, nguồn và bên nhận.
-5. Dùng dữ liệu **tổng hợp/giả lập** để quan sát request/response, storage và kết quả thu mà không làm lộ dữ liệu thật.
-6. Kiểm tra các trạng thái lựa chọn, bao gồm **chưa có lựa chọn, từ chối, chấp nhận, rút lại, offline, đăng xuất và phiên mới**.
-7. Viết test cases có tiêu chí **PASS/FAIL**, bằng chứng, độ bao phủ và giới hạn kết luận.
-8. Tổ chức **CI/CD, kiểm tra runtime và quy trình xử lý sai lệch** khi dữ liệu được thu ngoài thiết kế.
-9. Phối hợp product, privacy, security, engineering, QA và vendor owner để giữ kiểm thử có hiệu lực khi hệ thống thay đổi.
+1. Explain why checking schemas or privacy notices **is insufficient** to know what data is actually collected.
+2. Distinguish **actively entered data, automatically observed data, metadata, derived data, and vendor-bound data**.
+3. Design test scopes covering **web, mobile, backend, SDKs, APIs, cookies, logs, traces, queues, batch jobs, and server-to-server**.
+4. Create an **expected collection contract** specifying purpose, fields, timing, frequency, precision, source, and recipients.
+5. Use **synthetic/mock** data to observe requests/responses, storage, and collection outcomes without exposing real data.
+6. Test choice states, including **no choice yet, declined, accepted, withdrawn, offline, logged out, and fresh sessions**.
+7. Write test cases with **PASS/FAIL** criteria, evidence, coverage, and conclusion limits.
+8. Organize **CI/CD gates, runtime checks, and drift-remediation workflows** when out-of-design collection occurs.
+9. Coordinate product, privacy, security, engineering, QA, and vendor owners to keep tests valid as systems evolve.
 
-> **Phạm vi pháp lý:** GDPR, đặc biệt các nguyên tắc Điều 5, quy định minh bạch, căn cứ xử lý, đồng ý khi áp dụng và data protection by design/default theo Điều 25, được dùng làm ví dụ để hiểu cách kiểm thử. Pháp luật Việt Nam và từng quốc gia có quy tắc, khái niệm, điều kiện, quyền và thời hạn riêng. Một phép thử thu thập đạt yêu cầu kỹ thuật **không tự chứng minh xử lý đã hợp pháp**; cần kết luận theo hoạt động và luật đang áp dụng.
+> **Legal Scope:** GDPR—especially Article 5 principles, transparency rules, processing bases, consent where applicable, and data protection by design/default under Article 25—serves as an illustrative example for testing. Vietnamese law and each jurisdiction have distinct rules, concepts, conditions, rights, and deadlines. A technically passing collection test **does not prove processing is lawful**; conclude against actual operations and applicable law.
 
-## 2. Phân biệt “được phép thu”, “có ý định thu” và “đã thu”
+## 2. Distinguish "Permitted to Collect," "Intended to Collect," and "Actually Collected"
 
-Một đợt kiểm thử có ích cần giữ ba tập thông tin riêng biệt:
+Useful testing keeps three information sets distinct:
 
-| Tập thông tin | Nguồn hình thành | Ý nghĩa |
+| Set | Origin | Meaning |
 | --- | --- | --- |
-| **Allowed / Approved** | Quyết định mục đích, căn cứ/điều kiện, data contract, chính sách và đánh giá rủi ro | Phạm vi được phép theo kết luận đang có |
-| **Expected / Designed** | Thiết kế UX, schema, sự kiện, SDK settings, data flow | Hành vi mà đội sản phẩm cho rằng hệ thống sẽ thực hiện |
-| **Observed / Actual** | Request thực, payload, cookies, storage, log, queue, dữ liệu tại vendor, kiểm thử runtime | Những gì đã thực sự xảy ra trong phạm vi quan sát |
+| **Allowed / Approved** | Purpose decisions, basis/conditions, data contracts, policies, risk reviews | Permitted scope under current conclusions |
+| **Expected / Designed** | UX designs, schemas, events, SDK settings, data flows | Behavior the product team believes the system implements |
+| **Observed / Actual** | Real requests, payloads, cookies, storage, logs, queues, vendor records, runtime tests | What actually occurred within observed scope |
 
-Có thể xảy ra bốn kết quả:
+Four outcomes can occur:
 
-1. **Approved = Expected = Observed:** có bằng chứng phù hợp trong phạm vi đã kiểm tra.
-2. **Observed chứa trường không có trong Expected:** có thể do auto-collect, log, SDK hoặc lỗi tích hợp.
-3. **Expected đã vượt Approved:** thiết kế gốc thu quá mức dù triển khai đúng code.
-4. **Observed không chứa dữ liệu Expected:** có thể là cải tiến giảm thu, nhưng cũng có thể là lỗi chức năng hoặc observer chưa nhìn được luồng đó.
+1. **Approved = Expected = Observed:** valid evidence within tested scope.
+2. **Observed contains fields absent from Expected:** possibly caused by auto-collect, logging, SDKs, or integration bugs.
+3. **Expected already exceeds Approved:** original design over-collects even though code matches design.
+4. **Observed omits Expected data:** might be a collection-reduction improvement, or a functional bug / observer blind spot.
 
-**Đừng coi “khớp tài liệu” là luôn an toàn.** Nếu tài liệu cho phép một trường không cần thiết, kiểm thử khớp tài liệu chỉ chứng minh hệ thống đã thu đúng **cái đã thiết kế sai**.
+**Never treat "matches docs" as automatically safe.** If docs allow an unneeded field, doc-matching tests merely prove the system accurately collected **what was wrongly designed**.
 
-### 2.1. Câu hỏi trung tâm
+### 2.1. Central Questions
 
-Với mỗi hoạt động thu dữ liệu, hãy hỏi:
+For every collection activity, ask:
 
-- **Vì sao** dữ liệu này được cần tới?
-- **Ai** là chủ thể dữ liệu, có người thứ ba liên quan không?
-- **Trường gì** được tạo hoặc tiếp nhận?
-- **Độ chi tiết** tới đâu, bao gồm vị trí và thời gian?
-- **Khi nào** phát sinh, có tự động chạy không?
-- **Bao nhiêu lần** trong một nhiệm vụ hoặc phiên?
-- **Dữ liệu được liên kết** với ID cá nhân/thiết bị/tenant nào?
-- **Ai nhận**, có phải bên thứ ba hoặc subprocessor không?
-- **Dữ liệu đi đâu tiếp**, được log, xếp hàng, lưu hay tạo suy diễn?
-- **Khi người dùng không chọn/rút lựa chọn**, luồng có dừng đúng điều kiện không?
-- **Khi mục đích hết**, dữ liệu và bản sao được xử lý ra sao?
+- **Why** is this data needed?
+- **Who** is the data subject; are third parties involved?
+- **Which fields** are generated or received?
+- **How granular**, including location and timestamps?
+- **When** does it trigger; does it run automatically?
+- **How often** per task or session?
+- **Which IDs** link the data (person/device/tenant)?
+- **Who receives it**, including third parties or subprocessors?
+- **Where does it go next**—logged, queued, stored, or inferred?
+- **When users decline/withdraw**, do flows stop under required conditions?
+- **When purpose ends**, how are data and copies disposed of?
 
-## 3. Phạm vi “thu thập” rộng hơn trường form
+## 3. "Collection" Scope Is Wider Than Form Fields
 
-Một chương trình chỉ kiểm tra dữ liệu người dùng gõ vào biểu mẫu sẽ bỏ qua nhiều nguồn.
+A test suite checking only form inputs misses many sources.
 
-| Nguồn | Ví dụ dữ liệu | Điểm dễ bỏ sót |
+| Source | Example Data | Easily Missed Points |
 | --- | --- | --- |
-| Form/web UI | Email, tên, câu trả lời, file upload | Trường ẩn, autosave, draft, ghi dữ liệu trước khi gửi |
-| Browser telemetry | URL, referrer, user agent, IP ở bên nhận, click | Tự gửi khi page load |
-| Cookie/local storage | Session ID, visitor ID, preferences | Được tạo trước khi người dùng hoàn tất lựa chọn |
-| Mobile SDK | Advertising/app ID, device info, crash events | Chạy khi app khởi tạo hoặc ở background |
-| API/backend | Headers, body, path, query, IP, authentication context | Middleware và reverse proxy log tự động |
-| Event collector/queue | Topic, payload, retry metadata | Bản ghi tồn tại ngay cả khi downstream drop |
-| Observability | Traces, errors, metrics, replay | Captured body, form text, URL có token |
-| Third-party widget | Chat, video, bản đồ, CDN, captcha | Yêu cầu mạng trực tiếp từ thiết bị tới nhà cung cấp |
-| Data warehouse | Raw events, joins, derived identifiers | Bản sao và dữ liệu suy diễn |
-| AI/ML | Prompts, embeddings, feature logs, output | Huấn luyện, đánh giá, profiling ngoài mục đích |
-| Support/CRM | Ticket, email, log trao đổi | Nhân viên tự nhập dữ liệu của người khác |
-| Export/backup | Bản lưu, snapshot, debug dump | Dữ liệu chỉ tồn tại trong nơi tạm/không hiển thị |
+| Form/web UI | Email, name, answers, file uploads | Hidden fields, autosave, drafts, pre-submit writes |
+| Browser telemetry | URL, referrer, user agent, receiver-observed IP, clicks | Auto-sent on page load |
+| Cookies/local storage | Session ID, visitor ID, preferences | Created before user finishes choosing |
+| Mobile SDKs | Advertising/app ID, device info, crash events | Runs at app init or in background |
+| API/backend | Headers, body, path, query, IP, auth context | Middleware and reverse proxy auto-logging |
+| Event collector/queue | Topic, payload, retry metadata | Records persist even when downstream drops |
+| Observability | Traces, errors, metrics, replay | Captured bodies, form text, token-bearing URLs |
+| Third-party widgets | Chat, video, maps, CDNs, captchas | Direct network calls from device to provider |
+| Data warehouse | Raw events, joins, derived IDs | Copies and inferred data |
+| AI/ML | Prompts, embeddings, feature logs, outputs | Out-of-purpose training, evaluation, profiling |
+| Support/CRM | Tickets, emails, interaction logs | Agents manually entering others' data |
+| Exports/backups | Archives, snapshots, debug dumps | Data persisting in temporary/invisible stores |
 
-**Điểm quan trọng:** Một request được gửi nhưng bị chặn trước khi vào database chính vẫn có thể đã **được tiếp nhận hoặc truyền** tại một thành phần khác. Cần mô tả chính xác vị trí dữ liệu đã đi qua và kết luận tương ứng.
+**Key point:** A request sent yet blocked before the primary database may still have been **received or transmitted** at another component. State precisely where data traveled and conclude accordingly.
 
-## 4. Định nghĩa quan sát: thu tại nguồn, truyền, nhận và lưu là các sự kiện khác nhau
+## 4. Defining Observation: Capture at Source, Transit, Receipt, and Storage Differ
 
 ~~~mermaid
 flowchart LR
-    A[Người dùng/thiết bị] --> B[App tạo event]
+    A[User/Device] --> B[App Creates Event]
     B --> C[Buffer/SDK]
-    C --> D[Network request]
+    C --> D[Network Request]
     D --> E[Gateway/Collector]
-    E --> F[Queue hoặc DB]
+    E --> F[Queue or DB]
     F --> G[Warehouse/AI]
-    E --> H[Vendor/processor]
-    F --> I[Log/backup/export]
+    E --> H[Vendor/Processor]
+    F --> I[Logs/Backups/Exports]
 ~~~
 
-Một bài kiểm thử cần nêu **vị trí quan sát**. Ví dụ:
+A test must name the **observation point**. Example:
 
-- Kiểm tra UI: form không có trường ngày sinh.
-- Kiểm tra client: trình duyệt không tạo event có ngày sinh.
-- Kiểm tra network: không thấy trường ngày sinh trên những request quan sát được.
-- Kiểm tra backend: collector không tiếp nhận/lưu ngày sinh.
-- Kiểm tra vendor: API hoặc giao diện đối tác không nhận ngày sinh trong phạm vi có thể kiểm chứng.
+- UI check: form has no date-of-birth field.
+- Client check: browser emits no events carrying birth date.
+- Network check: birth date absent on observed requests.
+- Backend check: collector receives/stores no birth date.
+- Vendor check: partner API or workspace receives no birth date within verifiable scope.
 
-Không được suy ra toàn bộ chuỗi chỉ từ một điểm. **Không thấy field trong Network tab không chứng minh server không gửi field đó sang vendor** qua tích hợp server-to-server.
+Never infer the whole chain from a single point. **Not seeing a field in the Network tab does not prove the server didn't send it to a vendor** via server-to-server integration.
 
-### 4.1. Ba câu phát biểu mức chứng minh
+### 4.1. Three Levels of Evidentiary Claims
 
-**Yếu:** “Không thấy dữ liệu cá nhân được thu.”
+**Weak:** "No personal data observed."
 
-**Tốt hơn:** “Trong các luồng web đã thử với tài khoản giả lập, không quan sát thấy trường email trong payload gửi tới những đích được liệt kê.”
+**Better:** "Across tested web flows using synthetic accounts, email was not observed in payloads sent to listed destinations."
 
-**Mạnh hơn khi có đủ bằng chứng:** “Bộ test client, backend collector, job queue và đích nhà cung cấp được kiểm chứng đều không phát hiện email trong event X cho trạng thái Y, theo bản build Z và data contract phiên bản N.”
+**Stronger with sufficient evidence:** "Client, backend collector, job queue, and verified vendor destination tests detected no email in event X under state Y, for build Z and data contract version N."
 
-Phát biểu thứ ba vẫn **giới hạn theo những đường và trạng thái đã test**; không nên tuyên bố chắc chắn không có bất kỳ bản sao nào ở hệ thống chưa quan sát.
+Even the third claim remains **bounded to tested paths and states**; never assert zero copies exist in unobserved systems.
 
-## 5. Nguyên tắc thiết kế một cuộc kiểm thử quyền riêng tư
+## 5. Principles for Designing a Privacy Test Campaign
 
-Một chiến dịch kiểm thử thu thập thực tế nên có những nguyên tắc:
+An actual-collection test campaign should follow:
 
-1. **Purpose-first:** xác định mục đích và dữ liệu cần trước khi đo.
-2. **Evidence-driven:** dựa vào hành vi thực, không chỉ vào tài liệu vendor.
-3. **Source-first:** ưu tiên kiểm soát tại nơi dữ liệu phát sinh.
-4. **Multi-layer:** quan sát cả client, network, server và downstream.
-5. **Negative testing:** thử trạng thái từ chối, rút, lỗi và thiếu quyền.
-6. **Representative:** kiểm tra các nền tảng, trạng thái và hành vi có ý nghĩa.
-7. **Safe fixtures:** dùng tài khoản/dữ liệu giả lập; không thu thập thêm dữ liệu thật chỉ để kiểm thử.
-8. **Reproducible:** ghi bản build, environment, test scenario, thời điểm và kết quả.
-9. **Risk-based:** tăng chiều sâu với dữ liệu nhạy cảm, trẻ em và bên nhận mới.
-10. **Continuous:** kiểm thử lại khi SDK, feature, purpose hoặc vendor đổi.
+1. **Purpose-first:** define purpose and needed data before measuring.
+2. **Evidence-driven:** rely on real runtime behavior, not vendor brochures.
+3. **Source-first:** prefer verifying controls where data originates.
+4. **Multi-layer:** observe client, network, server, and downstream.
+5. **Negative testing:** test declines, withdrawals, errors, and unauthorized cases.
+6. **Representative:** test meaningful platforms, states, and behaviors.
+7. **Safe fixtures:** use synthetic accounts/data; never harvest extra real data just to test.
+8. **Reproducible:** log build, environment, scenario, timestamp, and outcome.
+9. **Risk-based:** deepen testing for sensitive data, children, and new recipients.
+10. **Continuous:** re-test whenever SDKs, features, purposes, or vendors change.
 
-### 5.1. Không dùng kiểm thử như giấy phép thu dữ liệu thừa
+### 5.1. Never Use Testing as an Excuse to Over-Collect
 
-Việc hệ thống cần gửi payload tới collector để nhóm QA nhìn thấy không có nghĩa được đưa thông tin người học thật vào môi trường test. Hãy tạo **dữ liệu giả lập** phản ánh hình thức/đặc tính nguy cơ, bảo vệ log và tệp bằng chứng.
+Needing payloads sent to a collector so QA can inspect them does not justify putting real learner info in test environments. Build **synthetic data** mimicking risk shapes, and secure logs and evidence files.
 
-## 6. Lập Data Collection Test Plan trước khi mở ứng dụng
+## 6. Build a Data Collection Test Plan Before Opening the App
 
-Tài liệu kiểm thử tối thiểu nên nêu:
+Minimum test documentation should list:
 
-| Mục | Nội dung |
+| Item | Content |
 | --- | --- |
-| Feature và Purpose ID | Tính năng/mục đích được kiểm |
-| Legal/condition reference | Căn cứ và điều kiện đã được nhóm có thẩm quyền đánh giá |
-| Data contract version | Những field được phép |
-| Subject persona | Người học mới, trẻ em nếu hợp lệ theo môi trường giả lập, admin, phụ huynh |
+| Feature & Purpose ID | Feature/purpose under test |
+| Legal/condition reference | Basis and conditions evaluated by authorized team |
+| Data contract version | Permitted fields |
+| Subject persona | New learner, child if valid in synthetic setup, admin, parent |
 | Platform | Web, iOS, Android, app version, browser |
-| Entry points | Đăng ký, mở bài, tải tài liệu, xem video, hỗ trợ |
-| State matrix | Chưa chọn, từ chối, chấp thuận, rút lại, offline, phiên cũ |
+| Entry points | Signup, lesson open, upload, video view, support |
+| State matrix | Unchosen, declined, granted, withdrawn, offline, stale session |
 | Trigger | Page load, click, crash, background, retry |
-| Expected events | Tên sự kiện, trường, tần suất, điểm đến |
-| Forbidden data | Field hoặc lớp thông tin không được xuất hiện |
+| Expected events | Event names, fields, frequency, destinations |
+| Forbidden data | Disallowed fields or info classes |
 | Observation points | Browser, proxy, gateway, queue, warehouse, vendor |
-| Evidence | Payload được giảm nhạy cảm, test logs, kết quả đối chiếu |
-| PASS/FAIL | Điều kiện cụ thể và quy trình phân loại sai lệch |
-| Owner/reviewer | Ai thực hiện và ai quyết định xử lý |
-| Retest trigger | Release, SDK update, vendor change, notice/consent change |
+| Evidence | Sanitized payloads, test logs, reconciliation results |
+| PASS/FAIL | Concrete criteria and discrepancy triage workflow |
+| Owner/reviewer | Who executes and who decides remediation |
+| Retest triggers | Releases, SDK updates, vendor changes, notice/consent edits |
 
-### 6.1. Xây ma trận trước khi chạy
+### 6.1. Build the Matrix Before Running
 
 ~~~text
 Test Plan ID: COLLECT-LEARNING-001
-Feature: lưu tiến độ bài
+Feature: save lesson progress
 Purpose: resume_learning
-Persona: người học đã xác thực
-Trigger: tiến độ đạt checkpoint hợp lệ
-Expected fields: lesson_id, checkpoint, updated_at cần thiết
-Expected recipient: progress service được duyệt
+Persona: authenticated learner
+Trigger: progress reaches valid checkpoint
+Expected fields: lesson_id, checkpoint, needed updated_at
+Expected recipient: approved progress service
 Forbidden fields: email, health_note, exact_gps, raw_text, auth_token
-Expected frequency: theo checkpoint đã thiết kế
+Expected frequency: per designed checkpoint
 Observed at: mobile/browser -> gateway -> progress DB -> logs
 States: online, offline, session switch, logout, retry
-PASS: đúng mục đích/trường/phạm vi và không lộ vào log/vendor
+PASS: matches purpose/fields/scope with no leaks to logs/vendors
 ~~~
 
-Đây là ví dụ mang tính đào tạo. **updated_at**, checkpoint frequency và những điều kiện khác cần được đánh giá theo chức năng thật chứ không tự xem là phù hợp với mọi sản phẩm.
+This is a training example. **updated_at**, checkpoint intervals, and other parameters require feature-specific evaluation rather than universal assumptions.
 
-## 7. Data Collection Contract: đặc tả điều được phép quan sát
+## 7. Data Collection Contract: Specifying What May Be Observed
 
-Một **collection contract** nên cụ thể hơn tên bảng hoặc tên event. Nó phải cho biết dữ liệu được **thu khi nào, qua đâu, với độ chính xác nào, từ ai, đến đâu và trong điều kiện gì**.
+A **collection contract** must be more specific than a table or event name. It specifies **when, how, at what precision, from whom, to where, and under what conditions** data is collected.
 
 ~~~yaml
-# Ví dụ học tập, không phải cấu hình sản xuất sẵn dùng.
+# Educational example, not production-ready config.
 collection_contract_id: lesson_progress_v1
 owner: learning_product
 purpose_id: resume_last_checkpoint
@@ -238,187 +238,187 @@ review_triggers:
   - purpose_change
 ~~~
 
-Các giá trị **approved_by_owner** và **validated_against_resume_quality** là công việc chưa hoàn tất, không được bỏ nguyên trong production rồi tuyên bố tuân thủ.
+Values like **approved_by_owner** and **validated_against_resume_quality** denote pending work—never ship them verbatim to production and claim compliance.
 
-### 7.1. Cần phân biệt input contract với output và destination contract
+### 7.1. Distinguish Input, Output, and Destination Contracts
 
-Một endpoint có thể chỉ nhận hai field nhưng middleware tự thêm **IP, user agent, session reference** vào sự kiện gửi tới warehouse. Vì vậy cần kiểm tra cả:
+An endpoint may accept only two fields while middleware injects **IP, user agent, session reference** into warehouse events. Inspect:
 
-- Input: request từ thiết bị.
-- Enrichment: trường server/SDK thêm.
-- Output: bản ghi hoặc message sau xử lý.
-- Destination: những bên nhận thực sự.
-- Retention: bản sao sau khi được thu.
+- Input: request from device.
+- Enrichment: server/SDK-added fields.
+- Output: stored records or post-processing messages.
+- Destination: actual receiving parties.
+- Retention: copies retained after collection.
 
-## 8. Phân loại dữ liệu quan sát được
+## 8. Classifying Observed Data
 
-Trong test report, không chỉ lưu danh sách key. Cần phân loại:
+Test reports must do more than list key names. Classify:
 
-| Nhóm | Ví dụ | Điều cần cân nhắc |
+| Category | Examples | Considerations |
 | --- | --- | --- |
-| Định danh trực tiếp | Email, tên, số điện thoại | Có cần cho mục đích này không? |
-| Định danh gián tiếp | User ID, cookie ID, device ID | Có thể liên kết người dùng qua phiên hoặc nhiều dịch vụ |
-| Dữ liệu hành vi | Bài đã mở, thời gian xem, click | Có cần chi tiết/tần suất như vậy? |
-| Dữ liệu thiết bị/mạng | IP, user agent, OS, thông tin kết nối | Có được bên nhận lưu/đối chiếu? |
-| Vị trí | GPS, khu vực, vị trí suy ra từ IP | Độ chính xác và thời lượng thu |
-| Dữ liệu nhạy cảm | Hồ sơ sức khỏe, hỗ trợ tiếp cận, nội dung riêng tư | Điều kiện đặc biệt, hậu quả khi lộ |
-| Nội dung tự do | Chat, bài nộp, note, query | Có thể chứa dữ liệu không dự đoán được |
-| Dữ liệu dẫn xuất | Điểm rủi ro, segment, embedding | Có tạo hồ sơ về cá nhân không? |
-| Bí mật bảo mật | Token, password, OTP, API key | Không ghi/tiết lộ trong test evidence |
-| Metadata kỹ thuật | Timestamp, route, referrer, lỗi | Vẫn có thể là dữ liệu cá nhân khi liên kết |
+| Direct identifiers | Email, name, phone number | Needed for this purpose? |
+| Indirect identifiers | User ID, cookie ID, device ID | Can link users across sessions or services |
+| Behavioral data | Opened lessons, watch time, clicks | Needed at this granularity/frequency? |
+| Device/network data | IP, user agent, OS, connection info | Stored/matched by recipients? |
+| Location | GPS, region, IP-inferred location | Precision and collection duration |
+| Sensitive data | Health records, accessibility support, private text | Special conditions, breach impact |
+| Free-text content | Chat, submissions, notes, queries | Can contain unpredictable data |
+| Derived data | Risk scores, segments, embeddings | Creates personal profiles? |
+| Security secrets | Tokens, passwords, OTPs, API keys | Never record/expose in test evidence |
+| Technical metadata | Timestamps, routes, referrers, errors | Can still be personal data when linked |
 
-### 8.1. Hash không đương nhiên làm dữ liệu vô danh
+### 8.1. Hashing Does Not Automatically Anonymize
 
-Hash email hoặc thay user ID bằng mã có thể vẫn cho phép liên kết, đối chiếu hoặc tái nhận dạng. Khi quan sát, cần ghi **cách hình thành, khả năng liên kết và mục đích**, không bỏ qua chỉ vì field tên “hashed_id”.
+Hashing emails or swapping user IDs for codes can still permit matching, linking, or re-identification. When observed, document **generation method, linkability, and purpose** rather than skipping fields named `hashed_id`.
 
-### 8.2. Không suy ra nhạy cảm từ tên field duy nhất
+### 8.2. Do Not Infer Sensitivity Solely from Field Names
 
-Một key **health_status** có thể chứa dữ liệu giả lập vô hại trong QA, nhưng ngoài thực tế phải đánh giá dữ liệu thật của hoạt động. Ngược lại, key **notes** hoặc **event_property** có thể chứa bệnh án hoặc thông tin trẻ em dù tên trung tính. Kiểm tra **nội dung mẫu an toàn, schema và nguồn phát sinh**.
+A `health_status` key might hold harmless mock values in QA while holding sensitive real info in production. Conversely, `notes` or `event_property` can carry medical records or children's info despite neutral names. Inspect **safe sample payloads, schemas, and origins**.
 
-## 9. Chuẩn bị môi trường kiểm thử để không gây rò rỉ mới
+## 9. Preparing Test Environments Without Causing New Leaks
 
-Kiểm thử quyền riêng tư bản thân nó cũng là **hoạt động xử lý dữ liệu**. Việc tạo HAR hoặc capture payload có thể lưu cookie, token và thông tin cá nhân nếu không chuẩn bị.
+Privacy testing is itself **a data processing activity**. Capturing HAR files or payloads can record cookies, tokens, and personal info if unprepared.
 
-### 9.1. Nguyên tắc thực hành an toàn
+### 9.1. Safe Practice Principles
 
-- Tạo **tài khoản thử** trên hệ thống được phép, với thông tin giả như learner-a@example.invalid.
-- Chỉ kiểm tra ứng dụng, tenant và endpoint thuộc phạm vi được ủy quyền.
-- Đánh dấu rõ tài khoản và tổ chức giả lập.
-- Không dùng mật khẩu, token hay giấy tờ của người thật trong screenshot/HAR.
-- Tách môi trường thử với môi trường sản xuất khi khả thi.
-- Kiểm tra đích gửi **thật** của SDK thử nghiệm để tránh đưa dữ liệu giả có cấu trúc nhạy cảm vào tài khoản vendor sản xuất không mong muốn.
-- Giới hạn quyền truy cập capture, thời hạn lưu và chia sẻ báo cáo.
-- Dùng mô phỏng/adapter giả khi cần tránh truyền request ra nhà cung cấp thật.
-- Có kế hoạch xóa tài khoản thử, bản export và evidence không còn cần.
-- Không chạy thử gây mất dữ liệu hoặc gián đoạn cho người dùng thật.
+- Create **test accounts** on authorized systems using synthetic details like `learner-a@example.invalid`.
+- Test only authorized apps, tenants, and endpoints in scope.
+- Clearly tag mock accounts and organizations.
+- Never include real people's passwords, tokens, or ID docs in screenshots/HARs.
+- Isolate test environments from production where feasible.
+- Verify **real destinations** of test SDKs to avoid pushing sensitive-shaped mock data into production vendor workspaces.
+- Restrict capture access, retention duration, and report sharing.
+- Use mocks/adapters when needed to prevent sending test requests to live third-party providers.
+- Plan cleanup of test accounts, exports, and unneeded evidence.
+- Never run tests causing data loss or disruption to real users.
 
-### 9.2. Về kiểm thử trên production
+### 9.2. Production Verification
 
-Trong một số hệ thống, chỉ production mới bộc lộ cấu hình CDN, vùng xử lý, SDK hay vendor thực. Nếu cần xác minh production, ưu tiên **kiểm tra cấu hình, metadata, thử nghiệm được phê duyệt với tài khoản thử và dữ liệu ít rủi ro**, không tự thu thập payload của người dùng thật hoặc tấn công các endpoint ngoài phạm vi.
+In some architectures, only production exposes real CDN configs, processing regions, SDKs, or vendors. Where production checks are needed, favor **config audits, metadata checks, and approved low-risk tests with test accounts**—never harvesting real user payloads or probing unauthorized endpoints.
 
-### 9.3. Không đẩy HAR thô lên công cụ không được phép
+### 9.3. Never Upload Raw HARs to Unauthorized Tools
 
-Tệp HAR có thể chứa **cookie, bearer token, URL cá nhân, request body, response body và header**. Phải giảm nhạy cảm trước khi chia sẻ, kiểm tra kỹ file thành phẩm và giữ bản gốc bảo mật nếu cần bằng chứng theo chính sách.
+HAR files can hold **cookies, bearer tokens, personal URLs, request/response bodies, and headers**. Sanitize before sharing, inspect output files carefully, and keep encrypted originals under policy if needed as evidence.
 
-## 10. Web: quan sát request bằng Browser Developer Tools
+## 10. Web: Observing Requests via Browser Developer Tools
 
-Một quy trình thủ công hữu ích với ứng dụng web:
+Useful manual workflow for web apps:
 
-1. Mở phiên trình duyệt thử sạch, dùng đúng môi trường/tài khoản thử.
-2. Mở Developer Tools, tab **Network**, chọn chế độ ghi log request.
-3. Bật **Preserve log** nếu cần kiểm tra redirect và tải trang đầu.
-4. Kiểm tra các bộ lọc Fetch/XHR, Doc, Script, Img, Beacon/WebSocket và request khác nếu công cụ hỗ trợ.
-5. Tải lại trang từ đầu, ghi **request khởi tạo trước khi tương tác**.
-6. Thực hiện từng hành động có ý nghĩa: mở bài, bắt đầu video, kết thúc, mở form, gửi form.
-7. Với mỗi request, xem **URL/hostname đích, method, query, headers, payload, cookies, timing, initiator**.
-8. Tách first-party, CDN và third-party theo **vai trò thực** chứ không chỉ domain.
-9. Thay trạng thái consent/choice, đăng nhập/đăng xuất, kiểm tra request có đổi đúng không.
-10. Xuất bằng chứng đã giảm nhạy cảm, ghi bản build và các điều kiện tái lập.
+1. Open a clean test browser profile targeting the authorized environment/test account.
+2. Open Developer Tools, **Network** tab, enable request logging.
+3. Enable **Preserve log** to catch redirects and initial page loads.
+4. Check filters for Fetch/XHR, Doc, Script, Img, Beacon/WebSocket, and other types supported.
+5. Reload from scratch; record **initialization requests before any interaction**.
+6. Perform each meaningful action: open lesson, start video, finish, open form, submit form.
+7. For each request, inspect **target URL/hostname, method, query, headers, payload, cookies, timing, initiator**.
+8. Separate first-party, CDN, and third-party by **actual role**, not domain alone.
+9. Toggle consent/choice states, log in/out, and verify requests update properly.
+10. Export sanitized evidence, recording build ID and reproduction steps.
 
-**Ghi nhớ:** DevTools chỉ thấy luồng từ trình duyệt và một phần storage phía client. Nó **không thấy trực tiếp server-to-server calls, log ở reverse proxy hoặc bản sao trong data warehouse**.
+**Remember:** DevTools sees browser traffic and some client storage. It **cannot directly see server-to-server calls, reverse proxy logs, or data warehouse copies**.
 
-### 10.1. Network không chỉ là Fetch/XHR
+### 10.1. Network Traffic Is Not Just Fetch/XHR
 
-Một SDK có thể gửi qua:
+SDKs can transmit via:
 
-- Image/pixel request.
-- Navigation URL có query.
-- WebSocket.
-- Beacon hoặc request khi trang đóng.
-- Third-party iframe.
-- Service worker.
-- Tệp script hoặc tài nguyên gắn thông số nhận dạng.
-- Form submit hoặc redirect.
+- Image/pixel requests.
+- Navigation URLs with query params.
+- WebSockets.
+- Beacons or unload requests on tab close.
+- Third-party iframes.
+- Service workers.
+- Scripts or assets carrying identifying params.
+- Form submissions or redirects.
 
-Nếu chỉ lọc XHR, tester có thể bỏ sót hoạt động gửi bằng beacon hoặc pixel.
+Filtering only XHR misses beacons and pixels.
 
-### 10.2. Kiểm tra trang trước khi nhấn nút
+### 10.2. Test the Page Before Clicking Anything
 
-Một bài kiểm thử quan trọng là **người dùng vừa mở trang, chưa tương tác**. Cookies và telemetry có thể được khởi tạo ở thời điểm này. Không bắt đầu capture sau khi đăng nhập hoặc sau khi đã bấm “Tôi đồng ý”, vì đã bỏ lỡ quá trình cần xác minh.
+A vital test is **user just opened the page, zero interaction**. Cookies and telemetry often initialize here. Never start capturing after logging in or clicking "I agree," or you miss the exact flow needing verification.
 
-### 10.3. Referrer và URL query
+### 10.3. Referrers and URL Queries
 
-Ngay cả khi request body không chứa email, URL hoặc **Referer header** đôi khi có thông tin cá nhân/đường dẫn nhạy cảm. Cần xem cấu hình link, referrer policy, chuyển hướng và request ra third party. Không ghi URL kèm token vào báo cáo không được bảo vệ.
+Even when bodies lack emails, URLs or **Referer headers** sometimes expose private paths/details. Inspect link structures, referrer policies, redirects, and third-party calls. Never put token-bearing URLs into unprotected reports.
 
-## 11. Web: kiểm tra cookies và các kho trên thiết bị
+## 11. Web: Inspecting Cookies and On-Device Storage
 
-Ngoài Network, kiểm tra **Application/Storage**:
+Beyond Network, check **Application/Storage**:
 
-- Cookies: tên, domain, thuộc tính, thời hạn và mục đích.
-- Local Storage và Session Storage.
-- IndexedDB hoặc client-side database.
+- Cookies: name, domain, attributes, expiry, purpose.
+- Local Storage and Session Storage.
+- IndexedDB or client-side databases.
 - Cache Storage.
-- Service worker registration và queue liên quan.
-- Những giá trị được tạo trước/sau lựa chọn.
-- Các dấu định danh có thể được tái tạo khi xóa cookie hoặc đăng xuất.
+- Service worker registrations and related queues.
+- Values created pre- vs. post-choice.
+- Identifiers regenerated after clearing cookies or logging out.
 
-### 11.1. Test cookie ở trạng thái chưa lựa chọn
+### 11.1. Cookie Testing in Unchosen State
 
-Chạy với phiên mới:
+Run in a fresh session:
 
-1. Xóa trạng thái thử trước đó trong đúng môi trường được phép.
-2. Mở trang, không chấp thuận tracking tùy chọn.
-3. Ghi những cookie/storage được tạo.
-4. Phân loại **thiết yếu**, tùy chọn, bảo mật, phân tích, tiếp thị theo mục đích đã được đánh giá.
-5. Kiểm tra các cookie thuộc mục đích tùy chọn có bị tạo sai điều kiện không.
+1. Clear prior test state within authorized environment.
+2. Open page without granting optional tracking.
+3. Record created cookies/storage.
+4. Classify **essential**, optional, security, analytics, marketing per assessed purposes.
+5. Verify optional-purpose cookies aren't set under unmet conditions.
 
-**Không suy luận rằng mọi cookie đều cần đồng ý** hay mọi cookie là không được phép nếu trước consent. Điều kiện phụ thuộc luật, mục đích và vai trò; kiểm thử xác nhận hệ thống tuân theo **kết luận đã được đánh giá**.
+**Never infer that every cookie requires consent** or every pre-consent cookie is illegal. Conditions depend on law, purpose, and role; tests verify alignment with **assessed conclusions**.
 
-### 11.2. Xóa cookie chưa đủ để chứng minh dừng thu
+### 11.2. Clearing Cookies Does Not Prove Collection Stopped
 
-Có thể hệ thống vẫn gửi **device ID, server ID hoặc event từ queue**. Cần kiểm tra luồng truyền và xử lý sau thao tác từ chối/rút, không chỉ trạng thái một cookie.
+Systems may keep sending **device IDs, server IDs, or queued events**. Verify transmission and processing after decline/withdrawal, not solely one cookie's presence.
 
-## 12. Mobile: kiểm tra SDK và hệ thống thu chạy nền
+## 12. Mobile: Inspecting SDKs and Background Capture
 
-Trên iOS/Android, dữ liệu có thể phát sinh từ app code, SDK analytics, SDK crash, push notifications, các dịch vụ quảng cáo, OS APIs và background jobs.
+On iOS/Android, data originates from app code, analytics SDKs, crash SDKs, push notifications, ad services, OS APIs, and background jobs.
 
-### 12.1. Ma trận mobile nên bao gồm
+### 12.1. Mobile Matrix Should Cover
 
-| Trạng thái | Hành động | Điều cần quan sát |
+| State | Action | What to Observe |
 | --- | --- | --- |
-| First install | Mở app lần đầu | SDK nào khởi tạo, ID nào được tạo |
-| Not authenticated | Xem màn hình công khai | Có gửi visitor/device identifier không |
-| Before optional choice | Chưa đưa ra lựa chọn | Event nào được phát sinh hoặc gửi |
-| Denied | Từ chối tracking tùy chọn | Có dừng đúng mục đích không |
-| Granted | Cho phép theo điều kiện | Chỉ event/field đã duyệt |
-| Withdrawn | Tắt lựa chọn | Dừng hoạt động tương lai phù hợp |
-| Background | Chuyển app sang nền | Tiếp tục sensor/tracking hay queue nào |
-| Force close/relaunch | Đóng rồi mở lại | Trạng thái lựa chọn và queue |
-| Offline → online | Mất mạng và kết nối lại | Replay có hợp lệ, đúng ID và scope không |
-| Logout/account switch | Chuyển tài khoản | Không gửi event A dưới danh tính B |
-| Update version | Nâng bản SDK/app | Có auto-collect trường mới không |
-| Crash | Mô phỏng lỗi bằng dữ liệu thử | Crash report có chứa form/secret không |
+| First install | Launch app first time | Which SDKs init, which IDs created |
+| Unauthenticated | View public screens | Any visitor/device IDs transmitted |
+| Before optional choice | No choice made yet | Which events generated or sent |
+| Denied | Decline optional tracking | Scoped collection halts accurately |
+| Granted | Allow under conditions | Only approved events/fields |
+| Withdrawn | Turn choice off | Future scoped processing stops |
+| Background | Send app to background | Any ongoing sensors/tracking or queues |
+| Force close/relaunch | Kill and reopen | Choice state and queue persistence |
+| Offline → online | Drop and restore network | Valid replay, right ID and scope |
+| Logout/account switch | Switch accounts | Account A's events never sent under B's identity |
+| Version update | Upgrade SDK/app | Any new auto-collected fields |
+| Crash | Trigger synthetic error | Crash report omits form data/secrets |
 
-### 12.2. Công cụ và quyền kiểm thử
+### 12.2. Tools and Testing Authority
 
-Có thể quan sát traffic bằng công cụ network được phê duyệt, test builds có logging tối thiểu, API giả và dashboard nhà cung cấp. **Chỉ cấu hình quan sát traffic trên thiết bị/môi trường kiểm thử thuộc quyền quản lý**, không can thiệp thiết bị người khác hoặc cố vượt cơ chế bảo vệ ứng dụng bên ngoài.
+Observe traffic using approved network proxies, test builds with minimal logging, mock APIs, and vendor test dashboards. **Configure traffic inspection only on test devices/environments under your control**; never tamper with others' devices or bypass external app protections.
 
-### 12.3. Certificate pinning và traffic mã hóa
+### 12.3. Certificate Pinning and Encrypted Traffic
 
-Một số app không cho xem payload thông qua proxy thông thường. Không vì thế kết luận “không có dữ liệu”. Trong môi trường được phép, nhóm có thể dùng **test build có instrumentation, mock destination, SDK debug mode hoặc kiểm tra server/vendor ingress**. Tránh tự ý vô hiệu hóa cơ chế bảo mật ở production.
+Some apps block standard proxy inspection. Never conclude "no data is sent" from that. In authorized environments, use **instrumented test builds, mock destinations, SDK debug modes, or server/vendor ingress checks**. Avoid casually disabling security controls in production.
 
-### 12.4. SDK documentation là đầu vào, không phải kết quả
+### 12.4. SDK Documentation Is an Input, Not a Result
 
-Nhà cung cấp có thể mô tả rằng SDK “không thu PII tùy chỉnh”, nhưng một trường email có thể bị developer vô tình thêm thành **custom property**. Ngược lại, SDK có thể tự bổ sung IP hoặc metadata ngoài những tham số mà app gửi. Phải kiểm tra cả **cấu hình và payload thực**.
+Vendors may state an SDK "collects no custom PII," while a developer accidentally passes email as a **custom property**. Conversely, SDKs may append IPs or metadata beyond app arguments. Check both **configuration and actual payloads**.
 
-## 13. Backend ingress: dữ liệu được nhận ở gateway và middleware
+## 13. Backend Ingress: Data Captured at Gateways and Middleware
 
-Đừng dừng quan sát tại trình duyệt. Backend có thể tự ghi/biến đổi dữ liệu.
+Do not stop observing at the browser. Backends log and transform data.
 
-Các nơi cần xem:
+Places to inspect:
 
-- API gateway và reverse proxy.
+- API gateways and reverse proxies.
 - Authentication middleware.
 - Request/response interceptors.
 - Form/file upload handlers.
-- Event collector.
-- WAF/security logging trong giới hạn chính sách.
-- Application logs và error handlers.
-- Dead-letter queue và retry storage.
-- Data transformation/enrichment jobs.
-- Exports và debug endpoints.
+- Event collectors.
+- WAF/security logs within policy limits.
+- Application logs and error handlers.
+- Dead-letter queues and retry stores.
+- Transformation/enrichment jobs.
+- Exports and debug endpoints.
 
-### 13.1. Ví dụ request tưởng tối thiểu
+### 13.1. Seemingly Minimal Request Example
 
 ~~~json
 {
@@ -427,81 +427,81 @@ Các nơi cần xem:
 }
 ~~~
 
-Request body chỉ có hai trường, nhưng server vẫn có thể xử lý:
+The body holds just two fields, yet the server processes:
 
-- IP, user agent và request timestamp.
-- ID người dùng từ session.
-- Tên tenant và role từ authentication context.
+- IP, user agent, request timestamp.
+- Session user ID.
+- Tenant and role from auth context.
 - Correlation ID.
-- Headers của client hoặc proxy.
+- Client or proxy headers.
 
-Những metadata này **có thể cần cho xác thực, bảo mật hoặc vận hành**, nhưng cần được phân loại, có mục đích và thời hạn; không mặc định vô hại.
+This metadata **may be needed for auth, security, or operations**, yet must be classified, purpose-bound, and retention-limited—never assumed harmless.
 
-### 13.2. Một phép thử server-side tối thiểu
+### 13.2. Minimal Server-Side Test
 
-Tạo hai request giống nhau, một request có field thêm **health_note** giả lập và một request đúng schema. Xác nhận:
+Send two identical requests: one carrying a synthetic extra field **health_note**, one matching the schema. Verify:
 
-1. Backend từ chối/loại field không được duyệt theo thiết kế.
-2. Không log giá trị field bị cấm.
-3. Không forward field tới queue, warehouse hoặc vendor.
-4. Có sự kiện chẩn đoán **không chứa nội dung nhạy cảm** để tìm lỗi cấu hình.
-5. Request hợp lệ vẫn hoàn thành chức năng.
+1. Backend rejects/drops the unapproved field per design.
+2. Prohibited field value never enters logs.
+3. Field never forwards to queues, warehouse, or vendors.
+4. Diagnostics emit **without sensitive content** to catch config bugs.
+5. Valid requests still complete normally.
 
-### 13.3. Từ chối sớm hơn thường tốt hơn
+### 13.3. Earlier Rejection Is Usually Better
 
-Nếu gateway chấp nhận mọi payload và backend drop sau khi đã log thô, trường bị cấm **đã đi qua môi trường tiếp nhận**. Ưu tiên giới hạn ngay ở client và lớp ingress thích hợp, với nhiều lớp phòng ngừa bổ sung.
+If the gateway accepts any payload and the backend drops fields after raw logging, the prohibited field **already traversed the intake environment**. Prefer bounding at client and appropriate ingress layers, backed by defense in depth.
 
-## 14. Third-party direct-to-vendor và server-to-server
+## 14. Third-Party Direct-to-Vendor vs. Server-to-Server
 
-Có hai luồng khác nhau:
+Two distinct paths exist:
 
 ~~~mermaid
 flowchart TD
-    A[Web/mobile] --> B[First-party API]
-    B --> C[Vendor API - server-to-server]
-    A --> D[Vendor SDK/API - direct-to-vendor]
-    B --> E[First-party DB/logs]
-    C --> F[Vendor storage/subprocessor]
+    A[Web/Mobile] --> B[First-Party API]
+    B --> C[Vendor API - Server-to-Server]
+    A --> D[Vendor SDK/API - Direct-to-Vendor]
+    B --> E[First-Party DB/Logs]
+    C --> F[Vendor Storage/Subprocessor]
     D --> F
 ~~~
 
-Một kiểm thử phía browser thấy request đến **api.mycompany.example** nhưng không thấy request từ server tới vendor. Ngược lại, server logs có thể không thấy luồng SDK gửi thẳng sang đối tác.
+Browser tests show requests to **api.mycompany.example** yet miss server-to-vendor calls. Conversely, server logs miss SDK calls going straight to partners.
 
-### 14.1. Cần bằng chứng cho cả hai
+### 14.1. Gather Evidence for Both
 
-- **Client-side:** network/SDK và đích đến.
-- **Server-side:** egress logs với metadata vừa đủ, connector configuration, test từ backend.
-- **Vendor:** workspace test, bản ghi nhận, cấu hình auto-enrichment, retention và hỗ trợ xóa.
-- **Contract:** trường, mục đích và bên nhận được phê duyệt.
+- **Client-side:** network/SDK calls and destinations.
+- **Server-side:** egress logs with minimal metadata, connector configs, backend tests.
+- **Vendor:** test workspace, ingested records, auto-enrichment configs, retention, deletion support.
+- **Contract:** approved fields, purposes, and recipients.
 
-### 14.2. Kiểm tra thông tin tự bổ sung
+### 14.2. Check Auto-Enriched Data
 
-Ngay cả khi gửi một request tối thiểu, bên nhận có thể quan sát IP, thời gian, client metadata và tự gắn visitor ID. Nhóm privacy cần xem **những loại dữ liệu bên nhận thực tế có thể xử lý**, không chỉ custom JSON của ứng dụng.
+Even on minimal requests, recipients observe IPs, timestamps, client metadata, and attach visitor IDs. Privacy teams must check **all data types recipients actually process**, not just your app's custom JSON.
 
-### 14.3. Không suy rằng first-party domain đồng nghĩa first-party processing
+### 14.3. First-Party Domain Does Not Mean First-Party Processing
 
-Một subdomain do công ty sở hữu có thể proxy tới vendor; một dịch vụ vận hành dưới domain của tổ chức có thể do processor xử lý. Phân loại vai trò dựa trên **mục đích, kiểm soát và quan hệ thực**, không chỉ tên miền.
+A company-owned subdomain might proxy straight to a vendor; a service under your domain may be operated by a processor. Classify roles by **purpose, control, and real relationship**, not domain names.
 
-## 15. Kiểm thử dữ liệu trong logs, metrics và traces
+## 15. Testing Data in Logs, Metrics, and Traces
 
-Log và observability thường tạo bản sao dữ liệu không có trong schema nghiệp vụ.
+Logs and observability frequently replicate data outside business schemas.
 
-### 15.1. Mẫu cần phát hiện
+### 15.1. Patterns to Catch
 
-| Nơi | Tình huống | Test phù hợp |
+| Place | Scenario | Suitable Test |
 | --- | --- | --- |
-| Access log | Ghi URL chứa token/email | Dùng URL giả có marker; kiểm tra log đã giảm nhạy cảm |
-| App log | Ghi toàn bộ request body | Gửi field giả bị cấm và tìm theo marker có kiểm soát |
-| Error tracker | Ghi stack kèm input tự do | Tạo lỗi thử với nội dung giả |
-| APM trace | Gắn user ID/email vào span attributes | Quan sát trace từ tài khoản thử |
-| Metrics | Đưa email vào label | Kiểm tra label cardinality và contract |
-| Session replay | Ghi văn bản trong form nhạy cảm | Kiểm tra masking/thu trước consent theo điều kiện |
-| Debug dump | Lưu bản sao payload | Kiểm tra điều kiện tạo, quyền và TTL |
-| Security log | Ghi quá nhiều metadata | Đối chiếu mục đích và retention, không tắt log thiết yếu |
+| Access log | Logs URLs containing tokens/emails | Use mock URL with marker; check logs sanitized |
+| App log | Logs full request body | Send synthetic prohibited field and search controlled marker |
+| Error tracker | Logs stack with free text | Trigger synthetic error with mock input |
+| APM trace | Puts user ID/email in span attributes | Inspect traces from test account |
+| Metrics | Uses email as label | Check label cardinality and contract |
+| Session replay | Captures sensitive form input | Test masking/pre-consent capture per conditions |
+| Debug dump | Saves payload copies | Verify creation conditions, permissions, and TTL |
+| Security log | Logs excess metadata | Reconcile purpose and retention without blinding essential logs |
 
-### 15.2. Marker giả lập
+### 15.2. Synthetic Markers
 
-Dùng giá trị như:
+Use values like:
 
 ~~~text
 email: qa-person-041@example.invalid
@@ -510,306 +510,306 @@ token_example: FAKE_TOKEN_DO_NOT_USE
 note: SYNTHETIC_HEALTH_FIELD_041
 ~~~
 
-Sau đó tìm trong **nguồn kiểm thử đã được phép**, tránh in nguyên nội dung capture lên màn hình công cộng hoặc dán vào ticket mở rộng. Marker giúp xác định đường đi nhưng không được dùng như một chuỗi bí mật thật.
+Search across **authorized test sinks**, avoiding printing raw captures on public screens or broad tickets. Markers trace data paths yet must never serve as real secrets.
 
-### 15.3. Tập trung vào nguyên nhân thu
+### 15.3. Fix the Root Cause of Capture
 
-Nếu marker xuất hiện trong error tracker, đừng chỉ xóa thủ công một event. Cần sửa **log instrumentation**, cập nhật allowlist và kiểm thử lại toàn bộ đường. Việc xóa bản sao đã có là bước khắc phục riêng theo điều kiện áp dụng.
+If a marker shows up in an error tracker, do not merely delete that one event manually. Fix **log instrumentation**, update allowlists, and re-test the entire path. Purging existing copies is a separate remediation step under applicable conditions.
 
-## 16. Consent, choice và các trạng thái cần thử
+## 16. Consent, Choice, and States to Test
 
-Một trong những kiểm thử quan trọng là hệ thống có thực sự tôn trọng trạng thái lựa chọn cho **từng mục đích** hay không.
+A critical test is whether systems truly respect choice states for **each individual purpose**.
 
-### 16.1. Ma trận trạng thái
+### 16.1. State Matrix
 
-| Trạng thái | Tình huống | Kỳ vọng cần kiểm chứng theo điều kiện đã duyệt |
+| State | Scenario | Expected Verification Under Approved Conditions |
 | --- | --- | --- |
-| **Unknown/not chosen** | Người dùng chưa có lựa chọn | Không khởi tạo/thu mục đích tùy chọn nếu điều kiện chưa đủ |
-| **Denied** | Người dùng từ chối | Không gửi sự kiện cho mục đích bị từ chối |
-| **Granted** | Người dùng cho phép hợp lệ | Chỉ thu những trường và tần suất đã duyệt |
-| **Partial** | Chỉ cho phép analytics, không marketing | Không gộp hai mục đích |
-| **Withdrawn** | Người dùng rút đồng ý | Dừng xử lý tương lai phụ thuộc consent đã rút theo luật |
-| **Re-granted** | Lựa chọn thay đổi trở lại | Không tự phát lại mọi sự kiện cũ nếu không đủ điều kiện |
-| **Expired/invalid state** | Phiên bản/purpose không còn hiệu lực | Có quy tắc xử lý rõ và không fail-open |
-| **Device/account switch** | A sang B | Không áp trạng thái/ID A sai cho B |
-| **Offline** | Trạng thái thay đổi khi mất mạng | Đồng bộ và xử lý queue không gửi dữ liệu trái phạm vi |
-| **Browser refresh/reinstall** | Phiên mới hoặc app mới | Không tự bật tracking ngoài điều kiện |
+| **Unknown/not chosen** | User made no choice yet | Do not init/collect optional purpose if conditions unmet |
+| **Denied** | User declined | Emit no events for declined purpose |
+| **Granted** | Valid user allowance | Collect only approved fields and frequencies |
+| **Partial** | Allows analytics, not marketing | Never conflate two purposes |
+| **Withdrawn** | User withdrew consent | Halt future processing relying on withdrawn consent per law |
+| **Re-granted** | Choice re-enabled validly | Do not blindly replay all old events if conditions unmet |
+| **Expired/invalid state** | Version/purpose expired | Explicit handling rules and no fail-open |
+| **Device/account switch** | A to B | Never misapply A's state/ID to B |
+| **Offline** | State changed without network | Sync and handle queues without out-of-scope sends |
+| **Browser refresh/reinstall** | New session or fresh install | Never auto-enable tracking outside conditions |
 
-### 16.2. Lưu ý về căn cứ
+### 16.2. Notes on Processing Bases
 
-Không phải mọi hoạt động dựa trên **đồng ý**. Một số hoạt động có mục đích/căn cứ khác, như vận hành chức năng cốt lõi hoặc an toàn bảo mật, cần giới hạn riêng. Test phải kiểm tra **đúng purpose gate**, không tự cho rằng từ chối marketing phải tắt cả đăng nhập hoặc log an toàn.
+Not every activity relies on **consent**. Core operations or security may rest on distinct bases/purposes with their own boundaries. Tests must check **the right purpose gate**—never assume declining marketing must disable login or security logs.
 
-### 16.3. Đo thực tế ở cả nguồn và đích
+### 16.3. Measure Reality at Both Source and Destination
 
-Một UI có công tắc OFF không đủ. Kiểm tra:
+An OFF switch in UI is insufficient. Verify:
 
-- SDK không tạo sự kiện thuộc mục đích bị tắt khi không cần.
-- Request không đến collector hoặc bị chặn đúng điểm.
-- Event cũ không được replay trái điều kiện.
-- Vendor không nhận sự kiện ngoài phạm vi.
-- Runtime logs không có bản ghi thừa.
-- Người dùng vẫn dùng được chức năng không phụ thuộc mục đích tùy chọn.
+- SDK generates no disallowed events needlessly.
+- Requests never reach collectors or block at the right boundary.
+- Stale events are not replayed against rules.
+- Vendors receive no out-of-scope events.
+- Runtime logs record no excess entries.
+- Core features remain usable without optional purposes.
 
-## 17. State machine cho thu thập có điều kiện
+## 17. State Machine for Conditional Collection
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Unknown
-    Unknown --> Denied: Từ chối
-    Unknown --> Granted: Đồng ý hợp lệ
-    Denied --> Granted: Thay đổi lựa chọn hợp lệ
-    Granted --> Withdrawn: Rút
-    Withdrawn --> Granted: Chọn lại hợp lệ
-    Granted --> Restricted: Điều kiện/policy thay đổi
-    Restricted --> Granted: Được phép trở lại
-    Denied --> Denied: Mở lại ứng dụng
-    Withdrawn --> Withdrawn: Mở lại ứng dụng
+    Unknown --> Denied: Decline
+    Unknown --> Granted: Valid consent
+    Denied --> Granted: Valid choice change
+    Granted --> Withdrawn: Withdraw
+    Withdrawn --> Granted: Valid re-selection
+    Granted --> Restricted: Conditions/policy change
+    Restricted --> Granted: Re-permitted
+    Denied --> Denied: App reopened
+    Withdrawn --> Withdrawn: App reopened
 ~~~
 
-Một state machine là **mô hình thử**; quy định pháp lý có thể yêu cầu thông tin, cách ghi bằng chứng và cách thực hiện khác nhau.
+A state machine is a **test model**; statutory rules may dictate specific notices, evidence recording, and execution details.
 
-### 17.1. Các điểm chuyển trạng thái nguy hiểm
+### 17.1. Dangerous State Transitions
 
-- SDK đã init trước khi trạng thái được tải.
-- Chọn “Từ chối” nhưng request đang ở hàng đợi vẫn gửi.
-- Người dùng thay thiết bị làm trạng thái mất đồng bộ.
-- App khởi chạy lại và default thành “Granted”.
-- Một phiên bản purpose mới được map nhầm sang consent cũ.
-- Người dùng A logout, sự kiện A bị phát dưới ID B.
+- SDK initialized before state finished loading.
+- User chose "Decline" yet queued requests still flushed.
+- User switched devices causing state desync.
+- App relaunched and defaulted to "Granted."
+- New purpose version mis-mapped to stale consent.
+- User A logged out, yet A's event emitted under B's ID.
 
-### 17.2. Kiểm thử chuyển trạng thái, không chỉ từng màn hình
+### 17.2. Test State Transitions, Not Isolated Screens
 
-Cùng một màn hình “analytics OFF” có thể xuất hiện khi người dùng **chưa chọn** và khi họ **đã rút**. Các event từ phiên trước, retry và cache có thể khác. Cần kiểm tra **lịch sử chuyển trạng thái**.
+The same "analytics OFF" UI can represent **never chosen** or **withdrawn**. Prior-session events, retries, and caches behave differently. Test **transition histories**.
 
-## 18. Offline queue, retry và background jobs
+## 18. Offline Queues, Retries, and Background Jobs
 
-Dữ liệu có thể được **thu trong lúc offline**, lưu cục bộ rồi gửi khi có mạng. Nếu không kiểm thử, công tắc privacy có thể chỉ ngừng tạo event mới nhưng không xử lý những event cũ.
+Data can be **captured offline**, saved locally, and sent on reconnect. Untested, privacy toggles might stop new events while still flushing old queued ones.
 
-### 18.1. Kịch bản thử
+### 18.1. Test Scenario
 
-1. Cài app bản test, đặt lựa chọn hợp lệ cho mục đích tùy chọn.
-2. Chuyển thiết bị sang offline.
-3. Tạo một số thao tác bằng dữ liệu giả lập.
-4. Thay/rút lựa chọn theo cách app hỗ trợ offline.
-5. Đăng xuất hoặc chuyển tài khoản thử nếu liên quan.
-6. Kết nối lại mạng.
-7. Quan sát event nào được gửi, gắn với ID nào và căn cứ/phiên bản trạng thái nào.
-8. Kiểm tra dead-letter và retry ở backend, không chỉ ở client.
-9. Xác nhận event ngoài phạm vi bị xử lý theo quy tắc đã được duyệt.
-10. Ghi rõ chính sách áp dụng cho **event đã thu trước khi rút** và **xử lý tương lai**.
+1. Install test build; set valid choice for optional purpose.
+2. Switch device offline.
+3. Generate actions using synthetic data.
+4. Change/withdraw choice as supported offline.
+5. Log out or switch test accounts if relevant.
+6. Reconnect network.
+7. Observe which events send, under which IDs, and with which state revision/basis.
+8. Check backend dead-letter and retry queues, not just client.
+9. Verify out-of-scope events follow approved rules.
+10. Document policies for **events captured pre-withdrawal** vs. **future processing**.
 
-### 18.2. Không có một quy tắc “mọi event cũ đều xóa” áp dụng cho mọi trường hợp
+### 18.2. No Universal "Delete All Old Events" Rule Fits All Cases
 
-Xử lý dữ liệu đã thu trước khi rút đồng ý, nghĩa vụ retention hoặc các căn cứ khác cần đánh giá theo luật. Nhưng hệ thống không được tùy tiện tiếp tục **hoạt động phụ thuộc vào consent đã rút** hoặc tự mở rộng mục đích.
+Handling pre-withdrawal data, retention obligations, or other bases depends on applicable law. Yet systems must never arbitrarily continue **activities relying on withdrawn consent** or expand purposes.
 
-### 18.3. Test khi job trễ
+### 18.3. Test Delayed Jobs
 
-Một job server-to-server có thể hoàn thành sau khi user delete/account close. Cần kiểm tra **phê duyệt, phiên bản trạng thái, subject, tenant, mục đích và thời điểm thực thi** theo chính sách trước khi gửi tiếp.
+A server-to-server job might execute after account deletion/closure. Verify **approvals, state versions, subject, tenant, purpose, and execution time** per policy before forwarding.
 
-## 19. Kiểm thử tần suất và thời lượng thu
+## 19. Testing Collection Frequency and Duration
 
-Một dataset có thể chỉ chứa ba trường nhưng vẫn quá mức nếu được thu **mỗi giây, liên tục nhiều tháng**.
+A dataset with just three fields can still be excessive if collected **every second continuously for months**.
 
-### 19.1. Phân biệt các đại lượng
+### 19.1. Quantities to Distinguish
 
-- **Collection frequency:** hệ thống tạo event bao nhiêu lần.
-- **Transmission frequency:** có bao nhiêu lần request mạng; có thể một lần gửi cả lô.
-- **Sampling rate:** bao nhiêu event được giữ hoặc gửi sau lấy mẫu.
-- **Collection window:** giai đoạn chức năng thật sự cần dữ liệu.
-- **Precision:** số chữ số thập phân, độ chính xác GPS hoặc timestamp.
-- **Retention:** dữ liệu sau khi tạo còn tồn tại bao lâu.
-- **Identifier scope:** theo một request, phiên, tài khoản hay nhiều ứng dụng.
+- **Collection frequency:** how often the system generates events.
+- **Transmission frequency:** how many network calls occur; one call may batch events.
+- **Sampling rate:** fraction of events kept or sent.
+- **Collection window:** timeframe when the feature genuinely needs data.
+- **Precision:** decimal places, GPS accuracy, or timestamp resolution.
+- **Retention:** how long generated data persists.
+- **Identifier scope:** per request, session, account, or cross-app.
 
-### 19.2. Ví dụ bài học video
+### 19.2. Video Lesson Example
 
-Mục đích: cho người học tiếp tục bài sau khi mất kết nối.
+Purpose: let learners resume lessons after disconnection.
 
-Các phương án:
+Options:
 
-1. Thu checkpoint mỗi giây.
-2. Thu khi pause/seek/kết thúc và một khoảng định kỳ đã kiểm thử.
-3. Chỉ thu khi kết thúc bài.
-4. Tính tiến độ cục bộ và đồng bộ theo điều kiện.
+1. Collect checkpoints every second.
+2. Collect on pause/seek/finish plus a tested periodic interval.
+3. Collect only on lesson finish.
+4. Track progress locally and sync conditionally.
 
-Kiểm thử phải so sánh **khả năng khôi phục tiến độ, số event, dung lượng, độ chính xác và hậu quả riêng tư**, không chọn phương án ít event nhất bằng mọi giá nếu làm mất chức năng thiết yếu.
+Tests must compare **resume reliability, event volume, byte size, accuracy, and privacy impacts**—never blindly picking the lowest event count if it breaks essential functionality.
 
-### 19.3. Cách ghi kết quả
+### 19.3. Recording Results
 
 ~~~text
-Scenario: Video playback 10 phút, một lần pause và một lần kết thúc
-Expected: 3-5 meaningful checkpoint events (ví dụ giả lập theo thiết kế)
+Scenario: 10-minute video playback, one pause and one finish
+Expected: 3-5 meaningful checkpoint events (hypothetical design target)
 Observed: 604 progress events
-Variance: ngoài ngân sách thu được duyệt
-Investigation: interval handler chạy mỗi giây dù feature không yêu cầu
-Action: dừng cơ chế thừa, thay bằng trigger có nghĩa, test crash/recovery
+Variance: exceeds approved collection budget
+Investigation: interval handler runs every second despite feature not needing it
+Action: stop excess timer, replace with meaningful triggers, test crash/recovery
 ~~~
 
-Các con số chỉ là **ví dụ**, không phải hạn mức mặc định cho mọi hệ thống.
+Numbers are **examples**, not universal default budgets.
 
-### 19.4. Test sensor theo vòng đời
+### 19.4. Test Sensors Across Lifecycles
 
-Với microphone/camera/GPS, quan sát **điều kiện bắt đầu, điều kiện dừng, quyền OS, trạng thái background, thời điểm app đóng và bản ghi cục bộ**. Việc sensor ngừng gửi request không chứng minh sensor ngừng thu tại thiết bị.
+For microphone/camera/GPS, observe **start triggers, stop triggers, OS permissions, background state, app termination, and local storage**. Halting network transmissions does not prove the sensor stopped capturing on-device.
 
-## 20. Độ chính xác của dữ liệu cũng phải được kiểm thử
+## 20. Data Precision Must Also Be Tested
 
-Ví dụ mục đích chỉ cần thành phố để tìm trung tâm học, nhưng request gửi GPS chính xác sáu chữ số thập phân. Dù mục đích đúng, **precision vượt cần thiết**.
+Suppose the purpose only needs city to locate learning centers, yet requests send 6-decimal GPS coordinates. Even with a valid purpose, **precision exceeds need**.
 
-| Mục đích | Thông tin có thể đủ | Dữ liệu cần xem xét có quá chi tiết? |
+| Purpose | Potentially Sufficient Info | Inspect for Excess Granularity |
 | --- | --- | --- |
-| Tìm trung tâm theo khu vực | Tên quận/thành phố do người dùng chọn | GPS liên tục, lịch sử di chuyển |
-| Xác định hoàn thành ngày nào | Ngày hoàn thành | Timestamp đến mili giây nếu không cần |
-| Biết người dùng đủ điều kiện tuổi | Trạng thái ngưỡng tuổi phù hợp | Ngày sinh đầy đủ lưu vô thời hạn |
-| Đo độ trễ API | Histogram theo route | Mọi ID cá nhân và URL có query |
-| Gợi ý nội dung học | Chủ đề tự chọn, bài đã hoàn thành | Toàn bộ lịch sử web ngoài ứng dụng |
+| Find nearby center | User-selected district/city | Continuous GPS, travel history |
+| Know completion day | Completion date | Millisecond timestamps if unneeded |
+| Confirm age eligibility | Age-threshold status | Full DOB stored indefinitely |
+| Measure API latency | Per-route histogram | Personal IDs and query-bearing URLs |
+| Recommend content | Self-selected topics, completed lessons | Full external web browsing history |
 
-Không tự coi “ít chính xác” luôn an toàn. Dữ liệu khu vực của một nhóm rất nhỏ vẫn có thể suy ra danh tính khi kết hợp thông tin khác.
+Never assume "coarse" is always safe. Coarse regional data in a tiny cohort can still identify individuals when combined with other info.
 
-## 21. Phát hiện tự thu thập khi người dùng chưa hành động
+## 21. Detecting Auto-Collection Before Any User Action
 
-Các thao tác dễ tạo dữ liệu tự động:
+Actions likely to auto-generate data:
 
 - First page load.
 - App initialization.
 - Consent manager loading.
 - Chat widget injection.
 - Analytics auto pageview.
-- Session replay initialization.
+- Session replay init.
 - Crash/error reporting startup.
-- A/B testing assignment.
-- Push notification token registration.
-- Third-party media embed.
+- A/B test assignment.
+- Push token registration.
+- Third-party media embeds.
 - Preload/prefetch resources.
 
-### 21.1. Thiết kế “zero-action test”
+### 21.1. "Zero-Action Test" Design
 
-**Kịch bản:** Mở ứng dụng và đứng yên trong một khoảng quan sát phù hợp; không đăng nhập, không bấm nút, không đưa ra lựa chọn tùy chọn.
+**Scenario:** Open the app and wait quietly for an appropriate observation window; do not log in, click buttons, or make optional choices.
 
-**Quan sát:** Những request, cookies, visitor IDs, payloads, bên nhận và sensor được khởi tạo.
+**Observe:** Which requests, cookies, visitor IDs, payloads, recipients, and sensors fire.
 
-**Kết luận:** Phân loại theo mục đích và điều kiện. Hỏi liệu thông tin có **cần cho việc hiển thị/hoạt động cơ bản** hay đã tạo luồng tùy chọn ngoài ý định.
+**Conclude:** Classify by purpose and conditions. Ask whether info is **needed for basic display/operation** or triggered an unintended optional flow.
 
-### 21.2. Không giả định mọi request tải tài nguyên là analytics
+### 21.2. Do Not Assume Every Resource Request Is Analytics
 
-Tải CSS, font hoặc video có thể phục vụ tính năng nhưng vẫn cho bên nhận thấy IP/metadata. Cần xem **điểm đến, vai trò nhà cung cấp, nội dung request và mục đích**. Không được tự đánh dấu tất cả request third-party là vi phạm; cũng không bỏ qua chúng chỉ vì “tải tài nguyên”.
+Loading CSS, fonts, or video serves features yet still exposes IP/metadata to providers. Check **destinations, vendor roles, request contents, and purposes**. Never flag all third-party calls as violations—nor ignore them merely as "asset loads."
 
-## 22. Forms, autosave và dữ liệu chưa được gửi chính thức
+## 22. Forms, Autosave, and Unsubmitted Data
 
-Một người dùng có thể nhập thông tin nhạy cảm vào form rồi đóng mà không bấm Submit. Những cơ chế như **autosave, session replay, input telemetry hoặc error reporting** có thể đã thu phần văn bản.
+A user may type sensitive info into a form and close it without clicking Submit. Mechanisms like **autosave, session replay, input telemetry, or error reporting** may already have captured that text.
 
-### 22.1. Kịch bản thử
+### 22.1. Test Scenario
 
-1. Mở form với tài khoản test.
-2. Nhập marker giả lập có hình thức dữ liệu nhạy cảm.
-3. Không bấm Submit.
-4. Chuyển tab, kích hoạt validation error, refresh hoặc đóng trang.
-5. Kiểm tra network, local storage, session replay, error report và draft server.
-6. So sánh với mục đích đã được thông báo, dữ liệu cần thiết và quy tắc giữ bản nháp.
-7. Kiểm tra dừng thu/xóa draft theo chính sách.
+1. Open form with test account.
+2. Type a synthetic sensitive-shaped marker.
+3. Do not click Submit.
+4. Switch tabs, trigger validation error, refresh, or close page.
+5. Inspect network, local storage, session replay, error reports, and server drafts.
+6. Compare against disclosed purposes, needed data, and draft retention rules.
+7. Verify draft collection stops / purges per policy.
 
-### 22.2. Rich text, file upload và metadata
+### 22.2. Rich Text, File Uploads, and Metadata
 
-Tệp tải lên có thể chứa metadata tác giả, GPS trong ảnh hoặc tài liệu có thông tin người thứ ba. Test nên xem **phạm vi file được nhận, bước xử lý, bản xem trước, thumbnail, virus scan, logs và storage**, không chỉ tên tệp.
+Uploaded files can hold author metadata, GPS in images, or third-party info. Tests should inspect **received file scope, processing steps, previews, thumbnails, virus scans, logs, and storage**—not just filenames.
 
-### 22.3. Không làm thử với dữ liệu sức khỏe của người thật
+### 22.3. Never Test with Real Health Data
 
-Dùng tệp và văn bản tổng hợp. Nếu cần mô phỏng ảnh có EXIF, tạo mẫu giả trong môi trường kiểm soát và xóa sau khi kiểm thử.
+Use synthetic files and text. If testing EXIF photos, generate synthetic samples in controlled environments and delete afterward.
 
-## 23. Kiểm tra dữ liệu trong cookies, URL và HTTP headers
+## 23. Checking Data in Cookies, URLs, and HTTP Headers
 
-Dữ liệu cá nhân không nhất thiết nằm trong JSON body.
+Personal data does not live solely in JSON bodies.
 
-### 23.1. Những nơi cần tìm
+### 23.1. Places to Inspect
 
-- Query string như email, student_id hoặc token.
-- Path chứa ID người dùng.
-- Cookies và Set-Cookie.
-- Referer header.
-- Authorization header và session context.
-- Custom headers chứa user ID.
-- IP và các thông tin kết nối tại server/vendor.
-- WebSocket handshake và message.
-- Redirect Location.
-- Error URLs và diagnostic links.
+- Query strings like email, `student_id`, or tokens.
+- URL paths holding user IDs.
+- Cookies and Set-Cookie.
+- Referer headers.
+- Authorization headers and session context.
+- Custom headers holding user IDs.
+- IP and connection metadata at servers/vendors.
+- WebSocket handshakes and messages.
+- Redirect Location headers.
+- Error URLs and diagnostic links.
 
-### 23.2. Bảo vệ bí mật trong evidence
+### 23.2. Protect Secrets in Evidence
 
-Một tệp HAR chứa cookie phiên thật có thể cho phép người khác sử dụng phiên nếu còn hiệu lực. Không đưa vào tài liệu đào tạo, chat mở hoặc kho ticket rộng. Có thể lưu **tên header/field và cờ phát hiện**, không cần lưu giá trị bí mật.
+A HAR file holding live session cookies lets others hijack sessions if still valid. Keep out of training docs, open chat, or broad ticket queues. Store **header/field names and detection flags** rather than live secret values.
 
-### 23.3. Phân loại server metadata
+### 23.3. Classifying Server Metadata
 
-Địa chỉ IP có thể cần cho kết nối mạng hoặc an toàn dịch vụ nhưng vẫn cần đánh giá **việc ghi lại, thời hạn lưu, bên nhận và khả năng liên kết**. Không suy luận “không thu IP” từ việc app không có một biến code gọi là ip_address.
+IP addresses may be needed for networking or service security, yet require assessing **logging, retention, recipients, and linkability**. Never infer "we don't collect IP" just because app code lacks an `ip_address` variable.
 
-## 24. Thu thập qua AI, chatbot và hệ thống gợi ý
+## 24. Collection via AI, Chatbots, and Recommendation Systems
 
-Một người học hỏi chatbot: “Tôi không hiểu bài này”. Những dữ liệu có thể bị gửi:
+A learner asks a chatbot: "I don't understand this lesson." Data transmitted may include:
 
-- Câu hỏi hiện tại.
-- Toàn bộ lịch sử cuộc trò chuyện.
-- Tên, email và ID tài khoản.
-- Bài học, kết quả điểm số.
-- Context retrieval từ tài liệu riêng.
+- Current question.
+- Entire chat history.
+- Name, email, and account ID.
+- Lesson and grade records.
+- Retrieval context from private docs.
 - System metadata, device info, request IDs.
-- Các kết quả model/embedding và log.
+- Model outputs/embeddings and logs.
 
-### 24.1. Chia các mục đích để kiểm thử
+### 24.1. Separate Purposes for Testing
 
-| Hoạt động | Dữ liệu cần quan sát | Câu hỏi |
+| Activity | Data to Observe | Question |
 | --- | --- | --- |
-| Trả lời câu hỏi hiện tại | Prompt và context tối thiểu | Có gửi toàn bộ profile không cần thiết? |
-| Lưu lịch sử để người học xem lại | Conversation records | Có giới hạn và lựa chọn đúng không? |
-| Giám sát an toàn | Log/flag theo policy | Có thu nội dung thừa không? |
-| Cải thiện mô hình chung | Training/evaluation data | Có mục đích/điều kiện khác không? |
-| Gợi ý bài học | Features/embeddings | Có suy luận hoặc giữ nhãn nhạy cảm không? |
-| Chia sẻ cho model provider | Request payload, bên nhận, retention | Provider có mục đích thứ cấp không? |
+| Answer current question | Prompt and minimal context | Sending unneeded full profile? |
+| Save history for learner review | Conversation records | Proper limits and choices? |
+| Safety monitoring | Logs/flags per policy | Capturing excess content? |
+| General model improvement | Training/evaluation data | Distinct purpose/conditions present? |
+| Recommend lessons | Features/embeddings | Generating or retaining sensitive labels? |
+| Share with model provider | Request payload, recipient, retention | Any secondary vendor purposes? |
 
-### 24.2. Không chỉ test input
+### 24.2. Test Beyond Inputs
 
-Model có thể tạo **điểm suy diễn, nhãn tâm lý, đánh giá năng lực**, lưu vào profile hoặc gửi cho giảng viên. Kiểm thử thu thập cần ghi **dữ liệu phát sinh mới** nếu hệ thống lưu/xử lý như dữ liệu cá nhân.
+Models can produce **inferred scores, psychological labels, capability ratings**, stored on profiles or shown to instructors. Collection tests must record **newly generated data** if stored/processed as personal data.
 
-### 24.3. Kiểm thử RAG và multi-tenant
+### 24.3. Test RAG and Multi-Tenant Isolation
 
-Một lỗi retrieval có thể đưa tài liệu của người học khác vào prompt dù người hỏi chưa yêu cầu. Test phải xác minh **subject/tenant authorization trước retrieval**, giảm context và không log prompt thô ngoài mục đích.
+A retrieval bug can pull another learner's document into a prompt unasked. Tests must verify **subject/tenant authorization prior to retrieval**, context minimization, and keeping raw prompts out of out-of-purpose logs.
 
-## 25. Trẻ em, dữ liệu nhạy cảm và người dễ bị tổn thương
+## 25. Children, Sensitive Data, and Vulnerable Individuals
 
-Kiểm thử tăng cường nên xem các trường hợp:
+Heightened testing should cover:
 
-- Tài khoản trẻ em và các điều kiện/đại diện theo luật.
-- Người học sử dụng công nghệ hỗ trợ tiếp cận.
-- Form hỗ trợ có thông tin sức khỏe.
-- Bài nhóm chứa thông tin người khác.
-- Nội dung giáo dục có thể tiết lộ đặc điểm riêng tư.
-- Vị trí chính xác hoặc microphone/camera.
-- Hành vi bị suy diễn thành nhãn tiêu cực.
+- Children's accounts and statutory conditions/representatives.
+- Learners using assistive accessibility tech.
+- Support forms containing health details.
+- Group assignments containing others' info.
+- Educational content revealing private attributes.
+- Precise location or microphone/camera.
+- Behavior inferred into adverse labels.
 
-### 25.1. Dữ liệu nhạy cảm có thể xuất hiện gián tiếp
+### 25.1. Sensitive Data Can Leak Indirectly
 
-Một event tên **lesson_opened** có thể chứa tên bài “Hỗ trợ sức khỏe cá nhân”, từ đó tiết lộ nội dung quan tâm. Một URL có tham số tìm kiếm có thể bộc lộ chủ đề người học không định chia sẻ.
+A `lesson_opened` event holding lesson title "Personal Mental Health Support" reveals private interests. A URL search query reveals topics the learner meant to keep private.
 
-### 25.2. Test người đại diện và ranh giới truy cập
+### 25.2. Test Representatives and Access Boundaries
 
-Phụ huynh hoặc giáo viên có thể có quyền xem một số dữ liệu theo bối cảnh, không mặc nhiên được nhận mọi event về trẻ. Quan sát **ai nhận được thông tin, theo loại tài khoản nào**, không chỉ dữ liệu được thu tại app.
+Parents or teachers may hold scoped viewing rights in context, not automatic entitlement to every event about a child. Observe **who receives info, under which account type**, not only what the app collects.
 
-### 25.3. Tối thiểu hóa cả dữ liệu kiểm thử fairness
+### 25.3. Minimize Even Fairness-Testing Data
 
-Nếu kiểm tra tác động khác biệt theo nhóm, không tự tạo một kho mới chứa thuộc tính nhạy cảm của mọi người chỉ để đo. Cần chọn **phương pháp, điều kiện pháp lý, quyền và bảo vệ** phù hợp.
+When testing disparate impacts across groups, never build a new store holding everyone's sensitive attributes just to measure. Select proportionate **methods, legal conditions, permissions, and protections**.
 
-## 26. Kiểm thử định danh, session và nhiều tenant
+## 26. Testing Identity, Sessions, and Multi-Tenancy
 
-Một event có thể chứa các field hợp lệ nhưng bị gắn **sai tài khoản hoặc tenant**, khiến tổ chức thu một hồ sơ hành vi sai chủ thể hoặc tiết lộ sang nơi khác.
+An event may carry valid fields yet attach to **the wrong account or tenant**, building a misattributed profile or leaking across boundaries.
 
-### 26.1. Những tình huống cần kiểm tra
+### 26.1. Scenarios to Test
 
-1. A đăng nhập, mở bài, logout; B đăng nhập trên cùng thiết bị.
-2. Event của A được tạo offline rồi B đăng nhập trước khi kết nối lại.
-3. Người dùng đổi email, ID và liên kết dữ liệu có còn đúng?
-4. Hai người có tên giống nhau.
-5. Admin trường X và admin trường Y.
-6. Người đại diện của trẻ với quyền giới hạn.
-7. Tài khoản bị hủy hoặc consent state thay đổi.
-8. Dữ liệu từ processor trả về theo identifier không ổn định.
+1. A logs in, opens lesson, logs out; B logs in on same device.
+2. A generates offline events, then B logs in before reconnecting.
+3. User changes email/ID—do data links stay accurate?
+4. Two users share identical names.
+5. School X admin vs. School Y admin.
+6. Child's representative with restricted permissions.
+7. Account closed or consent state changed.
+8. Processor returns data keyed by unstable identifiers.
 
-### 26.2. Bất biến minh họa
+### 26.2. Illustrative Invariants
 
 ~~~text
 For every collected_event:
@@ -821,95 +821,95 @@ For every collected_event:
     event.collection_state == allowed_under_current_rules
 ~~~
 
-**Lưu ý:** Không phải mọi metric tổng hợp đều cần mang subject ID; bất biến định danh chỉ áp dụng khi mục đích cần liên kết. Không được tạo ID người dùng mới chỉ để test một sự kiện có thể giữ ở mức tổng hợp.
+**Note:** Not every aggregate metric needs a subject ID; identity invariants apply only when purpose requires linking. Never invent a user ID just to test an event that should remain aggregated.
 
-### 26.3. Backend phải kiểm tra lại
+### 26.3. Backend Must Re-Verify
 
-Frontend gửi user_id có thể bị sửa. Khi một API cần liên kết dữ liệu với tài khoản, backend nên lấy định danh từ **ngữ cảnh đã xác thực**, kiểm tra quyền và tenant; không tin mỗi chuỗi ID được gửi từ client.
+Client-sent `user_id`s can be tampered with. When APIs link data to accounts, backends must pull identity from **authenticated context**, checking permissions and tenant—never trusting client-supplied ID strings alone.
 
-## 27. Kiểm thử bên nhận, quốc gia xử lý và các bản sao
+## 27. Testing Recipients, Processing Countries, and Copies
 
-Một contract nói “chỉ gửi tới analytics provider A” nhưng SDK có thể gọi thêm **subprocessor, crash service hoặc endpoint vùng khác**.
+A contract may say "sent only to analytics provider A," while the SDK calls **subprocessors, crash tools, or regional endpoints**.
 
-### 27.1. Bản đồ đích thực tế
+### 27.1. Actual Destination Map
 
-Ghi:
+Document:
 
-| Thuộc tính | Ví dụ cần điền |
+| Attribute | Example Entry |
 | --- | --- |
-| Domain/endpoint | Điểm nhận quan sát được |
-| Entity/role | First-party, processor, controller khác, subprocessor |
-| Purpose | Chức năng nào được phục vụ |
-| Fields/metadata | Payload và metadata đáng chú ý |
+| Domain/endpoint | Observed target |
+| Entity/role | First-party, processor, other controller, subprocessor |
+| Purpose | Feature served |
+| Fields/metadata | Payload and notable metadata |
 | Trigger | Page load, submit, error, background |
-| Consent/condition | Trạng thái được phép |
-| Region/transfer | Địa điểm lưu/truy cập và điều kiện liên quan |
-| Retention | Chính sách và khả năng xác minh |
+| Consent/condition | Permitted state |
+| Region/transfer | Storage/access location and transfer conditions |
+| Retention | Policy and verification capability |
 | Evidence | Network request, server egress, vendor confirmation |
 
-### 27.2. Không suy ra nơi lưu từ URL duy nhất
+### 27.2. Never Infer Storage Location from URL Alone
 
-Một domain có thể đi qua CDN hoặc định tuyến tới khu vực khác. Kiểm thử network giúp biết **đích kỹ thuật**, nhưng việc xác định nơi lưu, remote access và chuyển quốc tế còn cần kiến trúc/hợp đồng và bằng chứng vendor.
+A domain may front CDNs routing across regions. Network tests reveal **technical destinations**, yet proving storage sites, remote access, and international transfers also requires architecture/contracts and vendor evidence.
 
-### 27.3. Cẩn thận khi kiểm tra bên nhận bằng tài khoản chung
+### 27.3. Beware Shared Test Accounts When Checking Recipients
 
-Một vendor workspace test có thể dùng cấu hình khác production. Khi mô tả kết quả, ghi rõ **workspace, account, môi trường, SDK version và phạm vi**; không áp kết quả staging cho toàn bộ production khi chưa đối chiếu.
+A vendor test workspace may run different settings than production. When reporting results, note **workspace, account, environment, SDK version, and scope**; never extrapolate staging results to production without reconciliation.
 
-## 28. Chuỗi test theo sự kiện từ trang đầu tới kết thúc tài khoản
+## 28. Event-by-Event Test Chain from First Visit to Account Closure
 
-Một bộ test end-to-end nên đi qua các điểm chính:
+An end-to-end suite should walk key stages:
 
 ~~~mermaid
 flowchart TD
-    A[First visit, chưa lựa chọn] --> B[Đăng ký/đăng nhập]
-    B --> C[Học và lưu checkpoint]
-    C --> D[Chọn hoặc từ chối analytics]
+    A[First visit, no choice] --> B[Signup/login]
+    B --> C[Study and save checkpoints]
+    C --> D[Accept or decline analytics]
     D --> E[Offline, background, replay]
-    E --> F[Rút hoặc đổi lựa chọn]
-    F --> G[Chat/support hoặc upload nếu dùng]
-    G --> H[Đăng xuất/chuyển tài khoản]
-    H --> I[Yêu cầu truy cập/xóa theo điều kiện]
-    I --> J[Kiểm tra bản sao và vendor]
+    E --> F[Withdraw or change choice]
+    F --> G[Chat/support or upload if used]
+    G --> H[Logout/account switch]
+    H --> I[Access/deletion request per conditions]
+    I --> J[Verify copies and vendors]
 ~~~
 
-Không phải mọi feature cần chạy tất cả bước trong mỗi release. Có thể chọn **kịch bản theo rủi ro** và dùng các regression suites chuyên biệt, nhưng phải tránh khoảng trống như không ai kiểm tra sau khi rút consent hoặc sau khi app update.
+Not every feature needs every step per release. Pick **risk-based scenarios** and dedicated regression suites, avoiding blind spots like never re-testing post-withdrawal or post-app update.
 
-## 29. Ma trận kiểm thử thực tế mẫu
+## 29. Sample Practical Test Matrix
 
-| ID | Trạng thái / thao tác | Điểm quan sát | Kết quả mong đợi |
+| ID | State / Action | Observation Point | Expected Result |
 | --- | --- | --- | --- |
-| COL-01 | First page, chưa lựa chọn | Browser Network + storage | Không auto-track tùy chọn ngoài điều kiện |
-| COL-02 | Đăng ký chỉ email/nickname | API/gateway/log | Không thu ngày sinh/GPS ngoài yêu cầu |
-| COL-03 | Nhập form rồi bỏ dở | Network/local draft/replay | Không thu nội dung tự do ngoài phạm vi |
-| COL-04 | Lưu checkpoint | Client/backend/event | Đúng schema, tần suất và subject |
-| COL-05 | Từ chối optional analytics | SDK/network/vendor | Không event tùy chọn bị cấm |
-| COL-06 | Cho phép một mục đích | Collector | Không kích hoạt các mục đích khác |
-| COL-07 | Rút consent khi online | Client/server/queue | Ngừng hoạt động phụ thuộc vào consent theo luật |
-| COL-08 | Offline rồi reconnect sau rút | Local queue/server/vendor | Không replay ngoài điều kiện |
-| COL-09 | Logout A, login B | Queue/identity mapping | Không trộn định danh |
-| COL-10 | App chạy nền | Sensor/network | Không thu vượt thời lượng cần |
-| COL-11 | Mở trang có third-party widget | Browser/third-party | Không tự truyền thông tin không được duyệt |
-| COL-12 | Error/crash giả lập | APM/error tracker | Không lưu raw form/secret |
-| COL-13 | Gửi request thêm health_note | API/log/queue | Không thu/lưu/forward trường bị cấm |
-| COL-14 | Hai tenant X/Y | Collector/DB | Không gắn event sang tenant khác |
-| COL-15 | Mở file PDF upload giả | Upload/storage/metadata | Chỉ nhận/lưu thông tin theo thiết kế |
-| COL-16 | Chatbot với dữ liệu thử | AI request/log/vendor | Context tối thiểu, đúng subject và purpose |
-| COL-17 | Cập nhật SDK | Client egress/vendor | Không tự thêm field/đích ngoài contract |
-| COL-18 | Job retry và dead-letter | Queue/log/warehouse | Không nhân bản hoặc phát lại sai trạng thái |
-| COL-19 | Xóa tài khoản thử | DB/warehouse/vendor | Dữ liệu được xử lý theo kết luận quyền/retention |
-| COL-20 | Restore môi trường thử | DB/queue/rights state | Không tái kích hoạt tracking hoặc bản ghi phải dừng |
-| COL-21 | URL chứa marker riêng tư | Referrer/access log | Không phát tán query nhạy cảm ngoài phạm vi |
-| COL-22 | Metric latency | Metrics store | Không thêm email/user ID khi không cần |
-| COL-23 | Download dữ liệu cá nhân | Package/log | Không thu thêm dữ liệu thừa, đúng recipient |
-| COL-24 | Feature flag tắt analytics | All routes | Không đường thu nào tiếp tục ngoài điều kiện |
+| COL-01 | First page, no choice | Browser Network + storage | No optional auto-tracking outside conditions |
+| COL-02 | Signup with email/nickname only | API/gateway/logs | No unrequested DOB/GPS collected |
+| COL-03 | Type form then abandon | Network/local draft/replay | No out-of-scope free-text capture |
+| COL-04 | Save checkpoint | Client/backend/events | Right schema, frequency, and subject |
+| COL-05 | Decline optional analytics | SDK/network/vendor | No disallowed optional events |
+| COL-06 | Enable one purpose | Collector | Does not trigger unrelated purposes |
+| COL-07 | Withdraw consent online | Client/server/queue | Halts consent-dependent processing per law |
+| COL-08 | Offline then reconnect post-withdraw | Local queue/server/vendor | No out-of-condition replay |
+| COL-09 | Logout A, login B | Queue/identity mapping | No mixed identities |
+| COL-10 | App backgrounded | Sensors/network | No collection past needed duration |
+| COL-11 | Open page with third-party widget | Browser/third-party | No unapproved auto-transmissions |
+| COL-12 | Synthetic error/crash | APM/error tracker | No raw form/secrets stored |
+| COL-13 | Send request adding `health_note` | API/logs/queues | Prohibited field not captured/saved/forwarded |
+| COL-14 | Two tenants X/Y | Collector/DB | No cross-tenant event attribution |
+| COL-15 | Upload synthetic PDF | Upload/storage/metadata | Only designed info received/stored |
+| COL-16 | Chatbot with mock data | AI request/logs/vendor | Minimal context, right subject and purpose |
+| COL-17 | Upgrade SDK | Client egress/vendor | No out-of-contract fields/destinations added |
+| COL-18 | Retries and dead-letter | Queue/logs/warehouse | No duplication or stale-state replay |
+| COL-19 | Delete test account | DB/warehouse/vendor | Data handled per rights/retention conclusions |
+| COL-20 | Restore test environment | DB/queue/rights state | Does not re-enable halted tracking or records |
+| COL-21 | URL with private marker | Referrer/access logs | Sensitive queries not leaked out of scope |
+| COL-22 | Latency metrics | Metrics store | No email/user ID added needlessly |
+| COL-23 | Download personal data | Package/logs | No extra collection, exact recipient |
+| COL-24 | Feature flag disables analytics | All routes | Zero out-of-condition capture paths remain |
 
-Ma trận chỉ là **mẫu ban đầu**. Các giá trị PASS cần gắn với **hợp đồng dữ liệu và quy định thực tế**; không tự đặt mọi event là sai hoặc mọi log là không được phép.
+This matrix is an **initial template**. Tie PASS criteria to **real data contracts and rules**—never blanket-label all events bad or all logs disallowed.
 
-## 30. Viết test cases bằng Given–When–Then
+## 30. Writing Test Cases with Given–When–Then
 
-Một test tốt phải chỉ rõ môi trường, dữ liệu giả, hành vi, điểm đo và tiêu chí.
+Good tests specify environment, synthetic data, action, measurement points, and criteria.
 
-### 30.1. Ví dụ kiểm thử thu thập ngoài mục đích
+### 30.1. Out-of-Purpose Collection Test Example
 
 ~~~gherkin
 Feature: Optional analytics must follow the approved collection state
@@ -923,7 +923,7 @@ Scenario: A new learner has not given the required optional choice
   And core learning functions still work
 ~~~
 
-### 30.2. Ví dụ dữ liệu bị cấm trong payload
+### 30.2. Prohibited Payload Field Test Example
 
 ~~~gherkin
 Scenario: Unapproved health-related field is not accepted
@@ -934,7 +934,7 @@ Scenario: Unapproved health-related field is not accepted
   And the approved progress fields can still be processed
 ~~~
 
-### 30.3. Ví dụ rút lựa chọn trong lúc offline
+### 30.3. Offline Choice Withdrawal Example
 
 ~~~gherkin
 Scenario: Optional events do not bypass withdrawal through offline replay
@@ -947,16 +947,16 @@ Scenario: Optional events do not bypass withdrawal through offline replay
   And the evidence identifies queued, discarded and delivered event counts
 ~~~
 
-Dùng BDD không thay thế việc xác định **luật và điều kiện nào chi phối từng mục đích**, cũng không thay việc kiểm tra bản build thật.
+Using BDD does not replace identifying **which laws and conditions govern each purpose**, nor inspecting live builds.
 
-## 31. Tự động hóa quan sát request trên web
+## 31. Automating Web Request Observation
 
-Có thể dùng công cụ test trình duyệt được tổ chức phê duyệt để thu **metadata và danh sách trường** khi chạy thao tác giả lập.
+Organization-approved browser test tools can capture **metadata and field names** during scripted mock journeys.
 
-### 31.1. Pseudocode minh họa
+### 31.1. Illustrative Pseudocode
 
 ~~~javascript
-// Pseudocode minh họa, không phải test script chạy ngay.
+// Illustrative pseudocode, not a ready-to-run test script.
 const observed = [];
 
 page.on("request", (req) => {
@@ -969,28 +969,28 @@ page.on("request", (req) => {
   });
 });
 
-// Chạy với tài khoản và marker tổng hợp.
+// Run with synthetic account and markers.
 await openFreshPageWithNoOptionalChoice();
 await performApprovedLearningActions();
 
-// So sánh tên trường và đích đến, không log raw body.
+// Compare field names and destinations; never log raw bodies.
 const unexpected = compareAgainstApprovedContract(observed, contract);
 assert(unexpected.length === 0);
 ~~~
 
-**Cảnh báo:** Hàm **safelyExtractFieldNames** phải được triển khai cẩn thận để tránh vô tình ghi lại giá trị, token hoặc file. Mẫu chỉ minh họa logic; một test framework có thể không truy cập được mọi request hoặc dữ liệu nội bộ của SDK.
+**Warning:** `safelyExtractFieldNames` must be coded carefully to avoid inadvertently recording values, tokens, or files. The pattern illustrates logic only; test frameworks may miss certain requests or internal SDK payloads.
 
-### 31.2. Rủi ro của việc dùng route interception
+### 31.2. Risks of Route Interception
 
-Nếu test can thiệp network để chặn request tới vendor, nó có thể che việc SDK thực tế sẽ thu dữ liệu và gửi nếu không có interception. Cần phân biệt **test mô phỏng hành vi** với **test quan sát đích thực trong môi trường được phép**.
+Intercepting and blocking vendor requests in tests can mask what the real SDK would collect and transmit unblocked. Distinguish **behavior-mocking tests** from **true destination-observation tests in authorized environments**.
 
-### 31.3. Chỉ đếm request không đủ
+### 31.3. Counting Requests Alone Is Insufficient
 
-Một request có thể mang **100 event**, còn 10 request có thể mỗi request chỉ mang một event. Khi đánh giá tần suất và lượng dữ liệu, cần phân biệt **số network calls, số event, field count và kích thước payload**.
+One request can batch **100 events**, while 10 requests may hold one each. When evaluating frequency and volume, distinguish **network calls, event counts, field counts, and payload sizes**.
 
-## 32. Tự động hóa đối chiếu theo field–purpose–destination
+## 32. Automating Field–Purpose–Destination Reconciliation
 
-Một bảng kết quả có thể chuẩn hóa thành:
+A normalized test result record:
 
 ~~~json
 {
@@ -1014,9 +1014,9 @@ Một bảng kết quả có thể chuẩn hóa thành:
 }
 ~~~
 
-Đây là **bản ghi kết quả giả lập**. Trong triển khai thật cần phân biệt event nghiệp vụ với metadata network, quyền và điều kiện xử lý từng trường.
+This is a **synthetic result record**. Real deployments must distinguish business events from network metadata, permissions, and per-field processing conditions.
 
-### 32.1. Luật đối chiếu
+### 32.1. Reconciliation Rules
 
 ~~~text
 For each observed collection record:
@@ -1035,125 +1035,125 @@ If any assertion fails:
     assign_owner_and_risk_tier()
 ~~~
 
-**Không biến dữ liệu suy luận từ request thành kết luận pháp lý tự động**. Một rule PASS chỉ cho biết các tiêu chí đã được mã hóa phù hợp với bằng chứng quan sát; review chuyên môn vẫn cần khi hợp đồng hoặc mục đích có vấn đề.
+**Never turn request-inferred checks into automated legal conclusions.** A PASS rule proves only that encoded checks matched observed evidence; specialist review remains vital when contracts or purposes are flawed.
 
-## 33. Negative tests: những gì phải bị chặn
+## 33. Negative Tests: What Must Be Blocked
 
-Đội kỹ thuật thường kiểm tra luồng “đăng ký thành công”, “video phát được”, “analytics hiện dashboard”. Để kiểm thử privacy cần thử **những đầu vào và điều kiện bị cấm**.
+Engineers commonly test "signup works," "video plays," "analytics dashboard updates." Privacy testing must exercise **prohibited inputs and conditions**.
 
-### 33.1. Các nhóm negative test
+### 33.1. Negative Test Categories
 
-1. Gửi field chưa duyệt.
-2. Gửi ID người học khác.
-3. Gửi tenant không có quyền.
-4. Gửi event thuộc purpose tùy chọn khi chưa đủ điều kiện.
-5. Gửi event sau khi rút lựa chọn.
-6. Replay job cũ với policy mới.
-7. Khởi tạo SDK trước consent initialization.
-8. Thu GPS khi người dùng không chọn tính năng.
-9. Log token ở error path.
-10. Bật session replay ở form nhạy cảm.
-11. Thêm vendor domain không trong allowlist.
-12. Cập nhật SDK tự đổi default behavior.
-13. Gửi thông tin người khác trong upload hoặc bài nhóm.
-14. Giữ bản ghi trong queue khi chính sách yêu cầu dọn.
-15. Chuyển tài khoản mà queue vẫn giữ subject cũ.
-16. API tự bổ sung enrichment field không thuộc contract.
+1. Submit unapproved fields.
+2. Submit another learner's ID.
+3. Submit unauthorized tenant.
+4. Emit optional-purpose event before conditions met.
+5. Emit event after choice withdrawal.
+6. Replay old job against updated policy.
+7. Initialize SDK before consent initialization.
+8. Capture GPS when user hasn't picked location feature.
+9. Log token on error paths.
+10. Enable session replay on sensitive forms.
+11. Call vendor domain outside allowlist.
+12. SDK upgrade silently alters default behavior.
+13. Submit others' info in uploads or group work.
+14. Retain queue records past policy purge limits.
+15. Switch accounts while queue keeps old subject.
+16. API appends enrichment fields outside contract.
 
-### 33.2. Phân loại lỗi cho đúng
+### 33.2. Classify Failures Accurately
 
-Một request được chặn ở collector nhưng **đã gửi raw email tới vendor proxy trước đó** không nên được đánh dấu PASS chỉ vì database không lưu. Ghi **vị trí ngăn thành công và nơi đã tiếp nhận**.
+A request blocked at the collector after **already sending raw email to a vendor proxy** must not pass just because the database stayed clean. Record **where blocking succeeded and where data was already received**.
 
-## 34. Thiết lập CI/CD gates cho data collection
+## 34. Establishing CI/CD Gates for Data Collection
 
 ~~~mermaid
 flowchart TD
-    A[Thay code/SDK/schema/feature] --> B[Phát hiện thay đổi dữ liệu]
-    B --> C[Data Need/Purpose review khi cần]
+    A[Code/SDK/schema/feature change] --> B[Detect data changes]
+    B --> C[Data Need/Purpose review when needed]
     C --> D[Contract version]
     D --> E[Unit + integration + network tests]
-    E --> F{PASS toàn bộ điều kiện bắt buộc?}
-    F -->|Không| G[Chặn release, mở gap và owner]
-    F -->|Có| H[Phê duyệt theo rủi ro]
-    H --> I[Deploy đúng artifact/policy version]
+    E --> F{All mandatory conditions PASS?}
+    F -->|No| G[Block release, open gap and owner]
+    F -->|Yes| H[Approve by risk]
+    H --> I[Deploy exact artifact/policy version]
     I --> J[Runtime collection monitoring]
-    J --> K[Reassess khi drift hoặc incident]
+    J --> K[Reassess on drift or incident]
 ~~~
 
-### 34.1. Các thay đổi nên tự kích hoạt review
+### 34.1. Changes That Should Auto-Trigger Review
 
-- Thêm hoặc đổi trường trong event.
-- Cài/cập nhật SDK.
-- Thêm analytics destination hoặc subprocessor.
-- Thay consent manager hoặc default lựa chọn.
-- Thêm field tự do, upload hoặc session replay.
-- Thay frequency sensor, log payload, trace attributes.
-- Thêm feature AI hoặc nguồn dữ liệu huấn luyện.
-- Thay phạm vi tenant, ID linking hoặc profiling.
-- Thay thời hạn lưu/queue/cache.
-- Mở rộng phạm vi người dùng tới trẻ em hoặc nhóm nhạy cảm.
+- Adding or changing event fields.
+- Installing/updating SDKs.
+- Adding analytics destinations or subprocessors.
+- Changing consent managers or choice defaults.
+- Adding free-text fields, uploads, or session replay.
+- Changing sensor frequency, log payloads, trace attributes.
+- Adding AI features or training data sources.
+- Changing tenant scope, ID linking, or profiling.
+- Changing storage/queue/cache retention.
+- Expanding user base to children or sensitive groups.
 
-### 34.2. Không chỉ lint tên field
+### 34.2. Do Not Lint Field Names Alone
 
-Tên field **custom_property** có thể chứa email hoặc sức khỏe. CI nên có contract, data classification và thử payload có cấu trúc; review bằng con người vẫn cần với content tự do và suy diễn.
+A field named `custom_property` can hold email or health info. CI should enforce contracts, data classifications, and structured payload tests; human review remains essential for free text and inferences.
 
-### 34.3. Release phải gắn với bằng chứng
+### 34.3. Tie Releases to Evidence
 
-Test pass ở bản staging **v3.4** không xác nhận production **v3.5** có SDK khác. Bằng chứng phải ghi **build hash/version, policy version, config, test dataset và thời điểm**; có điều kiện tái thử với cấu hình production.
+Tests passing on staging **v3.4** do not validate production **v3.5** with a different SDK. Evidence must state **build hash/version, policy version, config, test dataset, and timestamp**, with re-test conditions against production configs.
 
-## 35. Runtime monitoring: phát hiện thu thập ngoài contract
+## 35. Runtime Monitoring: Catching Out-of-Contract Collection
 
-Một hệ thống có thể vượt test release nhưng phát sinh dữ liệu ngoài phạm vi khi:
+Systems passing release tests can still collect out-of-scope data when:
 
-- SDK cập nhật cấu hình từ xa.
-- Vendor bật một trường mặc định mới.
-- Feature flag thay ở production.
-- Một team thêm event không qua schema registry.
-- Server middleware đổi cách log.
-- Job retry hoặc dead-letter replay.
-- Một campaign marketing sử dụng ID từ hệ thống khác.
-- Model AI dùng thêm dữ liệu hội thoại.
-- Cơ chế A/B test tạo phân nhóm nhận dạng mới.
+- SDK updates configuration remotely.
+- Vendor turns on a new default field.
+- Feature flags toggle in production.
+- A team adds an event bypassing the schema registry.
+- Server middleware changes logging behavior.
+- Jobs retry or dead-letter queues replay.
+- A marketing campaign pulls IDs from another system.
+- An AI model ingests extra chat history.
+- A/B testing creates new identifying cohorts.
 
-### 35.1. Monitor bằng metadata khi có thể
+### 35.1. Monitor via Metadata Where Possible
 
-| Chỉ số | Điều phản ánh |
+| Metric | What It Reflects |
 | --- | --- |
-| Tỷ lệ event có trường ngoài contract | Data creep |
-| Số destination chưa duyệt | Nguy cơ chia sẻ ngoài phạm vi |
-| Số lần purpose gate từ chối | Enforcement và cấu hình |
-| Tần suất event mỗi nhiệm vụ | Thu quá nhiều |
-| Tỷ lệ event có định danh cá nhân | Mức liên kết |
-| Thời gian sensor/background hoạt động | Thu ngoài cửa sổ mục đích |
-| Tỷ lệ log chứa key bị cấm | Rủi ro log thừa |
-| Số bản ghi queue quá hạn | Bản sao thừa |
-| Tỷ lệ case xóa có adapter thất bại | Khó quản trị dữ liệu đã thu |
-| Số SDK/config drift incidents | Hành vi thực lệch thiết kế |
+| % of events with out-of-contract fields | Data creep |
+| Count of unapproved destinations | Out-of-scope sharing risk |
+| Count of purpose-gate denials | Enforcement and configuration health |
+| Event frequency per task | Over-collection |
+| % of events carrying personal IDs | Linkage level |
+| Active sensor/background duration | Collection outside purpose window |
+| % of logs matching forbidden keys | Excess-logging risk |
+| Count of expired queued records | Excess copies |
+| % of deletion cases with adapter failures | Difficulty governing collected data |
+| Count of SDK/config drift incidents | Reality diverging from design |
 
-### 35.2. Không tạo hệ thống giám sát mới quá mức
+### 35.2. Avoid Creating an Excessive New Surveillance System
 
-Để phát hiện **tên trường bị cấm**, thường không cần lưu toàn bộ giá trị của mọi request. Dùng schema validation, thống kê theo control ID, sampling an toàn khi phù hợp và truy cập sự kiện chi tiết có phê duyệt khi thực sự cần.
+Detecting **forbidden field names** rarely requires storing full request values. Use schema validation, per-control counts, safe sampling where appropriate, and authorized event inspection only when truly needed.
 
-### 35.3. Phải thấy cả false negatives
+### 35.3. Account for False Negatives
 
-Nếu một monitor chỉ đứng ở first-party API, nó không phát hiện SDK direct-to-vendor. Cần ghi rõ **coverage map** của hệ thống monitor và bổ sung test ở những đường không quan sát liên tục.
+A monitor sitting solely at your first-party API misses direct-to-vendor SDK calls. Document your monitor's **coverage map** and supplement with tests along continuously unobserved paths.
 
-## 36. Bằng chứng kiểm thử: đủ tin cậy nhưng không giữ PII thừa
+## 36. Test Evidence: Reliable Without Retaining Excess PII
 
-Một **evidence package** nên có:
+An **evidence package** should include:
 
-- Test plan ID, mục đích và control reference.
-- Contract/notice/config version tương ứng.
-- Build, OS/browser, feature flags và môi trường.
-- Persona/tài khoản **giả lập** đã dùng.
-- Kịch bản, trạng thái lựa chọn, ngày và điều kiện.
-- Điểm quan sát (client, network, server, vendor…).
-- Danh sách trường/destination, số lượng và kết quả theo ngưỡng.
-- PASS/FAIL, sai lệch và giới hạn kết luận.
-- Bản chụp đã giảm nhạy cảm hoặc hash/tham chiếu an toàn khi cần.
-- Người thực hiện, reviewer, owner khắc phục và ngày test lại.
+- Test plan ID, purpose, and control reference.
+- Matching contract/notice/config versions.
+- Build, OS/browser, feature flags, and environment.
+- **Synthetic** personas/accounts used.
+- Scenarios, choice states, dates, and conditions.
+- Observation points (client, network, server, vendor...).
+- Field/destination lists, counts, and threshold results.
+- PASS/FAIL, discrepancies, and conclusion limits.
+- Sanitized captures or safe hashes/references where needed.
+- Executor, reviewer, remediation owner, and retest date.
 
-### 36.1. Mẫu báo cáo ngắn
+### 36.1. Short Report Template
 
 ~~~yaml
 test_run: privacy-collection-regression-example
@@ -1184,455 +1184,455 @@ limitations:
   - production_vendor_config_not_yet_verified
 ~~~
 
-Các giá trị trong ví dụ **không phải sự kiện thật**. Khi xử lý sản xuất, phải đảm bảo token và thông tin cá nhân không bị ghi trực tiếp vào tệp báo cáo.
+Values are **not real events**. In real work, ensure tokens and personal details never enter report files directly.
 
-### 36.2. Không lưu HAR thô vô thời hạn
+### 36.2. Do Not Keep Raw HARs Forever
 
-Cần retention theo mục đích, quyền hạn, nơi lưu riêng và cơ chế xóa. Nếu có nghĩa vụ giữ bằng chứng sự cố, xử lý trong phạm vi đó, không tự lưu dữ liệu nhạy cảm không giới hạn.
+Apply purpose-bound retention, tight permissions, isolated storage, and deletion workflows. If incident preservation duties apply, manage strictly within that scope—never hoard sensitive captures indefinitely.
 
-## 37. Phân biệt lỗi thật với kết quả quan sát chưa đủ
+## 37. Distinguishing Real Bugs from Incomplete Observations
 
-Không phải cứ thấy một request tới domain bên thứ ba là vi phạm. Không phải cứ không thấy request là an toàn.
+Seeing a third-party request is not automatically a violation. Seeing zero requests is not automatically safe.
 
-### 37.1. Một số false positives
+### 37.1. Common False Positives
 
-- Request phục vụ tải font hoặc CDN hợp lệ, không phải analytics.
-- Một event cốt lõi vẫn chạy sau khi người dùng từ chối marketing; có thể có căn cứ và mục đích độc lập.
-- Test tự tạo request giả mà production không thực hiện.
-- Payload chứa marker giả, nhưng test framework đã thêm marker chứ không phải app.
-- Một domain là first-party proxy có hợp đồng/role phù hợp, không tự là “đích xấu”.
+- Legitimate font or CDN asset requests, not analytics.
+- Core events still running after user declines marketing—valid if backed by independent basis and purpose.
+- Test harness injected fake requests production never emits.
+- Payload contains mock marker injected by the test runner rather than the app.
+- A domain is a contracted first-party proxy with proper role, not an unauthorized target.
 
-### 37.2. Một số false negatives
+### 37.2. Common False Negatives
 
-- Observer mở Network sau khi SDK đã gửi sự kiện khởi tạo.
-- Filter chỉ Fetch/XHR bỏ qua Beacon/WebSocket/pixel.
-- Request bị batch và gửi sau khi tester dừng capture.
-- Job server-to-server không xuất hiện ở browser.
-- SDK gửi khi app chạy background hoặc sau khi reconnect.
-- Test workspace vendor khác config production.
-- Tệp raw bị log trước khi bộ lọc ở collector xóa field.
-- Dữ liệu nằm ở queue hoặc crash dump, không ở DB chính.
+- Observer opened Network after SDK already fired init events.
+- Filter set to Fetch/XHR missed Beacons/WebSockets/pixels.
+- Requests batched and flushed after tester stopped capturing.
+- Server-to-server jobs invisible in the browser.
+- SDK fired in the background or after reconnect.
+- Vendor test workspace differs from production config.
+- Raw payloads logged before collector filters stripped fields.
+- Data resides in queues or crash dumps, absent from primary DB.
 
-### 37.3. Cách viết kết luận thận trọng
+### 37.3. Writing Cautious Conclusions
 
-“PASS trong 18 kịch bản web/mobile đã test theo contract v2; hai luồng server-to-server và retention ở subprocessor cần xác minh riêng” tốt hơn “Không có rủi ro thu thập dữ liệu”.
+"PASS across 18 tested web/mobile scenarios under contract v2; two server-to-server flows and subprocessor retention require separate checks" beats "Zero data collection risk."
 
-## 38. Khi kiểm thử phát hiện thu ngoài phạm vi: xử lý thế nào?
+## 38. When Testing Finds Out-of-Scope Collection: How to Respond?
 
-Một phát hiện không nên kết thúc bằng việc ghi một dòng vào spreadsheet. Cần đánh giá **tác động với cá nhân** và ngăn tái diễn.
+Findings must not end as spreadsheet rows. Assess **individual impact** and prevent recurrence.
 
-### 38.1. Quy trình khắc phục
+### 38.1. Remediation Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện field/event/destination ngoài contract] --> B[Giảm thiểu: chặn luồng khi phù hợp]
-    B --> C[Giữ evidence tối thiểu an toàn]
-    C --> D[Xác định dữ liệu, đối tượng, thời gian, bên nhận]
-    D --> E[Privacy/security/legal đánh giá mục đích và tác động]
-    E --> F[Khắc phục tại nguồn, queue, log, vendor]
-    F --> G[Đánh giá dữ liệu đã thu và nghĩa vụ liên quan]
-    G --> H[Kiểm thử regression nhiều tầng]
-    H --> I[Đóng gap kèm bằng chứng và update policy/notice nếu cần]
+    A[Detect out-of-contract field/event/destination] --> B[Contain: block flow where appropriate]
+    B --> C[Preserve minimal safe evidence]
+    C --> D[Identify data, subjects, timeframe, recipients]
+    D --> E[Privacy/security/legal assess purpose & impact]
+    E --> F[Fix at source, queue, logs, vendors]
+    F --> G[Evaluate collected data & related duties]
+    G --> H[Multi-layer regression tests]
+    H --> I[Close gap with evidence & update policy/notice if needed]
 ~~~
 
-### 38.2. Chặn sớm nhưng không phá chứng cứ
+### 38.2. Contain Early Without Destroying Evidence
 
-Khi phát hiện SDK gửi dữ liệu nhạy cảm ngoài phạm vi, có thể cần **tắt hoặc hạn chế luồng ngay** theo quy trình ứng phó. Đồng thời giữ các bằng chứng cần thiết một cách an toàn cho điều tra. Không xóa indiscriminately dữ liệu thuộc nghĩa vụ giữ/hồ sơ sự cố mà chưa đánh giá.
+When an SDK leaks sensitive out-of-scope data, **disable or throttle the flow immediately** per incident playbooks, while preserving necessary evidence securely for investigation. Never indiscriminately wipe records under retention/incident duties without assessment.
 
-### 38.3. Kiểm tra dữ liệu đã đến bên nhận
+### 38.3. Check Data Already Sent to Recipients
 
-Rollback code ngăn **thu mới**, không lấy lại bản sao đã gửi. Cần xem vendor/processor, dữ liệu trong log, queue, backup và các bên liên quan; có thể phải yêu cầu hạn chế/xóa theo điều kiện pháp lý và hợp đồng.
+Code rollbacks stop **new capture**, not already-sent copies. Inspect vendors/processors, logs, queues, backups, and related parties; request restriction/deletion per legal and contractual conditions.
 
-### 38.4. Nghĩa vụ thông báo
+### 38.4. Notification Obligations
 
-Một hoạt động thu/chia sẻ ngoài phạm vi có thể dẫn tới nhiều nghĩa vụ pháp lý khác nhau, và nếu là sự cố vi phạm dữ liệu cá nhân thì phải đánh giá nghĩa vụ thông báo theo luật áp dụng. Không tự kết luận **mỗi failed collection test đều là personal data breach**, cũng không bỏ qua rủi ro chỉ vì không có tấn công mạng.
+Out-of-scope collection/sharing can trigger varied statutory duties; if it constitutes a personal data breach, evaluate notification duties under applicable law. Never assume **every failed collection test is a personal data breach**, nor dismiss risk solely because no cyberattack occurred.
 
-## 39. Quyền của chủ thể dữ liệu và vòng đời dữ liệu đã thu
+## 39. Data Subject Rights and Collected Data Lifecycles
 
-Kiểm thử thu thực tế hỗ trợ:
+Actual-collection testing supports:
 
-- Minh bạch: thông báo đúng loại dữ liệu và bên nhận.
-- Quyền truy cập: tìm dữ liệu ở những nguồn thực đã tiếp nhận.
-- Quyền chỉnh sửa: nhận biết dữ liệu dẫn xuất hoặc hồ sơ gắn sai.
-- Quyền xóa/hạn chế: biết nơi thực thi và ngoại lệ phù hợp.
-- Rút đồng ý/phản đối: kiểm tra **dừng những luồng tương ứng**.
-- Data portability trong điều kiện áp dụng: xác định dữ liệu thực liên quan.
-- Data security: ngăn log, export và cache chứa dữ liệu thừa.
+- Transparency: accurate disclosures of data types and recipients.
+- Access: locating data across actual receiving sources.
+- Rectification: catching derived data or mis-attributed records.
+- Erasure/restriction: knowing exact execution points and valid exceptions.
+- Withdrawal/objection: verifying **corresponding flows stop**.
+- Data portability where applicable: identifying actual relevant data.
+- Data security: keeping excess data out of logs, exports, and caches.
 
-### 39.1. Thu ít hơn giảm gánh nặng thực hiện quyền
+### 39.1. Collecting Less Reduces Rights Burden
 
-Nếu không thu full clickstream hoặc không gửi dữ liệu cho nhiều vendor, hệ thống có ít nơi phải điều phối truy cập/xóa hơn. Tuy nhiên, **không thu quá ít định danh cần thiết** tới mức không thể tìm đúng hồ sơ hoặc bảo vệ quyền; thiết kế phải cân bằng với mục đích và nghĩa vụ thực tế.
+Skipping full clickstreams or multi-vendor broadcasts leaves fewer systems to coordinate for access/erasure. Yet **do not under-collect needed identifiers** to the point records become unfindable or rights unenforceable; balance with purpose and real obligations.
 
-### 39.2. Retention không thay thế quyết định có nên thu
+### 39.2. Retention Does Not Justify Unneeded Collection
 
-Một event được xóa sau một ngày vẫn có thể là **thu thừa** nếu không có mục đích/căn cứ/điều kiện phù hợp. Ngược lại, event cần cho chức năng có thể cần lịch lưu riêng. Test phải đánh giá **thu tại nguồn** và **vòng đời sau thu** như hai lớp liên quan.
+An event deleted after one day can still be **excess collection** if lacking purpose/basis/conditions. Conversely, needed functional events may warrant dedicated retention. Tests evaluate both **source capture** and **post-collection lifecycle** as linked layers.
 
-### 39.3. Truy vết dữ liệu suy diễn
+### 39.3. Trace Inferred Data
 
-Một mô hình có thể tạo điểm/nhãn từ event đã thu. Những dữ liệu đầu ra có thể cần được đưa vào inventory và quy trình quyền theo luật; kiểm thử không dừng ở raw events.
+Models compute scores/labels from collected events. Outputs may belong in inventories and rights workflows under law; testing does not end at raw events.
 
-## 40. Tổ chức trách nhiệm và SoD trong kiểm thử dữ liệu
+## 40. Responsibility and Separation of Duties (SoD) in Data Testing
 
-| Vai trò | Trách nhiệm gợi ý |
+| Role | Suggested Responsibility |
 | --- | --- |
-| **Product owner** | Nêu mục đích, output và mức dữ liệu cần |
-| **Data owner** | Duyệt trường, nguồn, bên nhận và lịch lưu trong thẩm quyền |
-| **Privacy/legal/DPO phù hợp** | Đánh giá nghĩa vụ, điều kiện, transparency và rủi ro |
-| **Frontend/mobile engineer** | Kiểm soát SDK, UI, sensor, client buffer |
-| **Backend/data engineer** | Schema ingress, enrichment, queue, warehouse và job |
-| **Security/IAM** | Quyền, tenant, audit và kỹ thuật bảo vệ |
-| **QA/test engineer** | Thiết kế test, thu evidence an toàn, regression |
-| **Vendor/processor owner** | Kiểm tra cấu hình, hợp đồng và dữ liệu bên nhận |
-| **Compliance/audit** | Kiểm tra độc lập hiệu lực control theo phân công |
-| **Incident owner** | Điều phối khắc phục khi có sai lệch đáng kể |
+| **Product owner** | Specify purpose, outputs, and needed data levels |
+| **Data owner** | Approve fields, sources, recipients, and retention within authority |
+| **Privacy/legal/DPO as fit** | Assess obligations, conditions, transparency, and risks |
+| **Frontend/mobile engineer** | Control SDKs, UI, sensors, client buffers |
+| **Backend/data engineer** | Ingress schemas, enrichment, queues, warehouses, jobs |
+| **Security/IAM** | Permissions, tenancy, audits, protective engineering |
+| **QA/test engineer** | Design tests, gather safe evidence, regressions |
+| **Vendor/processor owner** | Verify configs, contracts, and recipient data |
+| **Compliance/audit** | Independent control-effectiveness verification per charter |
+| **Incident owner** | Coordinate remediation for significant drift |
 
-### 40.1. Không để developer tự tuyên bố “PASS toàn bộ privacy” khi chỉ test module mình
+### 40.1. Developers Cannot Sign Off "All Privacy Passed" From One Module Test
 
-Một kỹ sư có thể cung cấp bằng chứng API không thu field bị cấm, nhưng **SDK, warehouse, vendor hoặc notice** cần nhóm tương ứng kiểm chứng. Với luồng có rủi ro cao, cần review độc lập theo chính sách.
+An engineer can prove an API rejects prohibited fields, yet **SDKs, warehouses, vendors, or notices** require their respective owners to verify. High-risk flows warrant independent review per policy.
 
-### 40.2. Không buộc mọi test nhỏ phải qua nhiều tầng thủ công
+### 40.2. Do Not Bottleneck Minor Tests Behind Heavy Manual Gates
 
-Một regression test về schema có thể tự động chạy mỗi PR. Vai trò con người tập trung vào **đánh giá nhu cầu/mục đích, thay đổi rủi ro, ngoại lệ và quyết định phát hành**.
+Schema regression tests can automate on every PR. Human reviewers focus on **need/purpose assessments, risk changes, exceptions, and release decisions**.
 
-## 41. PIA/DPIA: khi nào kết quả kiểm thử cần được đưa vào đánh giá rủi ro?
+## 41. PIA/DPIA: When Do Test Results Feed Risk Assessments?
 
-Dữ liệu thực tế thu khác thiết kế có thể làm đổi giả định của **Privacy Impact Assessment (PIA)** hoặc, khi điều kiện luật yêu cầu, **Data Protection Impact Assessment (DPIA)**.
+Actual collection differing from design can invalidate assumptions in a **Privacy Impact Assessment (PIA)** or statutory **Data Protection Impact Assessment (DPIA)**.
 
-### 41.1. Các dấu hiệu cần tăng mức đánh giá
+### 41.1. Escalation Signals
 
-- Thu/chia sẻ dữ liệu nhạy cảm chưa được xem xét.
-- Liên quan trẻ em hoặc người dễ bị tổn thương.
-- Theo dõi hành vi liên tục, diện rộng hoặc nhiều thiết bị.
-- Thu vị trí chính xác ngoài mục đích.
-- Có liên kết dữ liệu xuyên nguồn hoặc tạo nhãn suy diễn.
-- Vendor nhận dữ liệu ngoài phạm vi đã duyệt.
-- Dữ liệu được giữ ở queue/log dài hơn đáng kể.
-- Hệ thống dùng dữ liệu cho AI/decision có ảnh hưởng đáng kể.
-- Hoạt động đã xảy ra ở quy mô lớn.
-- Không có khả năng tìm/xóa dữ liệu khỏi một số bản sao.
+- Unreviewed sensitive data collected/shared.
+- Children or vulnerable groups involved.
+- Continuous, broad, or cross-device behavioral tracking.
+- Out-of-purpose precise location capture.
+- Cross-source data stitching or inferred labeling.
+- Vendors receiving data beyond approved scope.
+- Data sitting in queues/logs significantly longer than planned.
+- Data feeding AI/decisions with significant impact.
+- Activity already occurred at large scale.
+- Inability to locate/delete data across certain copies.
 
-### 41.2. Viết kịch bản tổn hại
+### 41.2. Writing Harm Scenarios
 
-**Không đủ:** “SDK thu sai trường email.”
+**Insufficient:** "SDK collected wrong email field."
 
-**Tốt hơn:** “SDK phân tích đã gửi email và nội dung bài học nhạy cảm cho nhà cung cấp ngoài mục đích được đánh giá. Bên nhận có thể liên kết hoạt động học với tài khoản cá nhân, tạo rủi ro tiết lộ sở thích/hoàn cảnh riêng tư và sử dụng thứ cấp.”
+**Better:** "Analytics SDK sent emails and sensitive lesson titles to a vendor outside assessed purposes. The recipient can link study activity to personal accounts, risking exposure of private interests/circumstances and secondary reuse."
 
-Rủi ro cần đánh giá theo **người bị ảnh hưởng, loại dữ liệu, bên nhận, khả năng truy cập/dùng lại, thời gian, khả năng thu hồi và hậu quả**.
+Assess risks by **affected individuals, data categories, recipients, access/reuse potential, duration, revocability, and consequences**.
 
-### 41.3. Test pass không loại bỏ nhu cầu DPIA
+### 41.3. Passing Tests Does Not Eliminate DPIA Need
 
-Một hệ thống thu đúng theo thiết kế nhưng thiết kế vốn chứa **theo dõi quy mô lớn hoặc suy diễn đặc điểm nhạy cảm** vẫn có thể cần đánh giá tác động. Kiểm thử kỹ thuật hỗ trợ DPIA, không thay đánh giá tính cần thiết và tương xứng.
+A system collecting exactly per design can still require an impact assessment if the design itself involves **large-scale tracking or sensitive inference**. Technical testing informs DPIAs—it never replaces necessity and proportionality reviews.
 
-## 42. Case study: nền tảng LearnCloud phát hiện thu nhiều hơn công bố
+## 42. Case Study: LearnCloud Discovers Over-Collection Beyond Disclosures
 
-### 42.1. Bối cảnh giả định
+### 42.1. Hypothetical Context
 
-Nền tảng **LearnCloud** có web và mobile, phục vụ ba trường học. Các chức năng chính: đăng nhập, lưu tiến độ video, hỗ trợ học tập, gửi bản tin tùy chọn, đề xuất bài và thống kê hiệu quả.
+**LearnCloud** runs web and mobile apps for three schools. Core features: login, video progress, study support, optional newsletters, lesson suggestions, and effectiveness metrics.
 
-Thông báo hiện mô tả:
+Current notices state:
 
-- Tài khoản: email và tên hiển thị.
-- Tiến độ: bài và checkpoint.
-- Analytics tùy chọn: sự kiện hoàn thành bài ở mức cần thiết.
-- Hỗ trợ: nội dung do người học chủ động gửi.
-- Không yêu cầu GPS để học bài.
-- Không chia sẻ dữ liệu hỗ trợ riêng cho marketing.
+- Account: email and display name.
+- Progress: lessons and checkpoints.
+- Optional analytics: lesson completions at minimal detail.
+- Support: learner-submitted content.
+- No GPS required to study.
+- Private support data never shared for marketing.
 
-Đội QA kiểm thử trên ba trạng thái: chưa chọn analytics, chấp thuận và rút lại.
+QA tests three states: analytics unchosen, granted, and withdrawn.
 
-### 42.2. Những phát hiện giả định
+### 42.2. Hypothetical Findings
 
-| ID | Phát hiện | Vì sao đáng chú ý |
+| ID | Finding | Why Notable |
 | --- | --- | --- |
-| F-01 | SDK gửi pageview khi mới mở trang, trước lựa chọn | Có thể ngoài trạng thái cho phép của mục đích tùy chọn |
-| F-02 | Event lesson_completed kèm email và full URL | Thu vượt contract, URL có thể nhạy cảm |
-| F-03 | Mobile ghi GPS chính xác khi chỉ mở trang khóa học | Không có mục đích cần vị trí ở hành vi này |
-| F-04 | Chọn “rút” nhưng 12 event offline vẫn được gửi | Retry không kiểm tra lại trạng thái |
-| F-05 | A logout, B login; event cuối của A gắn user ID B | Sai hồ sơ, rủi ro phân biệt và lộ thông tin |
-| F-06 | Backend log toàn bộ request body support form | Bản sao nội dung riêng tư ngoài điểm lưu chính |
-| F-07 | Crash SDK tự upload một số trường nhập form | Đường thu tự động dễ bị bỏ sót |
-| F-08 | Kho warehouse còn raw events không có lịch retention | Tăng vòng đời dữ liệu và gánh nặng quyền |
-| F-09 | Vendor nhận visitor ID liên kết nhiều phiên | Có nguy cơ profiling vượt kỳ vọng |
-| F-10 | API DSAR chỉ xuất dữ liệu account/progress, không liệt kê analytics | Inventory chưa đủ, khó thực hiện quyền |
+| F-01 | SDK fires pageviews on initial load before choice | Potentially outside permitted state for optional purpose |
+| F-02 | `lesson_completed` includes email and full URL | Exceeds contract; URLs can be sensitive |
+| F-03 | Mobile records exact GPS just opening course page | Location unneeded for this action |
+| F-04 | Selected "withdraw" yet 12 offline events flushed | Retry failed to re-check state |
+| F-05 | A logged out, B logged in; A's final event carried B's user ID | Wrong profile, discrimination and leak risks |
+| F-06 | Backend logs full support form request body | Copies private text outside primary store |
+| F-07 | Crash SDK auto-uploads some form fields | Easily missed automatic capture path |
+| F-08 | Warehouse keeps raw events with no retention schedule | Inflates data lifecycle and rights burden |
+| F-09 | Vendor receives visitor ID linking across sessions | Profiling risk beyond expectations |
+| F-10 | DSAR API exports account/progress, omits analytics | Incomplete inventory hinders rights execution |
 
-### 42.3. Chuỗi điều tra
+### 42.3. Investigation Chain
 
 ~~~mermaid
 flowchart TD
-    A[Contract và notice] --> B[Test web/mobile với tài khoản giả]
+    A[Contracts & notices] --> B[Test web/mobile with synthetic accounts]
     B --> C[Capture network + local storage]
-    C --> D[Backend collector/queue/log verification]
-    D --> E[Vendor test workspace và warehouse]
-    E --> F[So sánh mục đích/trường/trạng thái/recipient]
-    F --> G[Risk triage và owner]
-    G --> H[Fix tại nguồn + xử lý dữ liệu đã thu]
-    H --> I[Retest E2E + monitoring]
+    C --> D[Verify backend collector/queues/logs]
+    D --> E[Check vendor test workspace & warehouse]
+    E --> F[Compare purpose/fields/states/recipients]
+    F --> G[Risk triage & owners]
+    G --> H[Fix at source + remediate collected data]
+    H --> I[E2E retest + monitoring]
 ~~~
 
-### 42.4. Hướng khắc phục
+### 42.4. Remediation Plan
 
-**F-01:** Thay trình tự SDK init; chỉ cho hoạt động cần điều kiện khi trạng thái đủ. Test trang mới, refresh, app launch.
+**F-01:** Fix SDK init ordering; enable conditional features only when states qualify. Test fresh loads, refreshes, app launches.
 
-**F-02:** Bỏ email và URL đầy đủ khỏi contract, kiểm tra event producer/collector, log và vendor.
+**F-02:** Drop email and full URLs from contract; inspect event producers/collectors, logs, and vendors.
 
-**F-03:** Ngắt sensor ngoài tính năng tìm trung tâm; cho người học nhập khu vực hoặc chỉ dùng vị trí theo yêu cầu phù hợp.
+**F-03:** Disable sensors outside center-finder; allow manual region input or request location only per valid rules.
 
-**F-04:** Định nghĩa rõ xử lý event trước/sau withdrawal theo luật; kiểm tra trạng thái tại queue/replay và không gửi event ngoài điều kiện.
+**F-04:** Define pre/post-withdrawal event rules per law; verify states in queues/replays and stop out-of-condition sends.
 
-**F-05:** Khóa subject và session binding; xử lý event cũ, kiểm thử account switch và tenant.
+**F-05:** Enforce strict subject and session binding; purge/isolate stale events, test account switches and tenants.
 
-**F-06:** Thay log contract; không ghi raw support form, thiết lập quyền và retention phù hợp, đánh giá bản ghi đã có.
+**F-06:** Fix log contracts; drop raw support bodies, add permissions and retention, assess existing records.
 
-**F-07:** Cấu hình crash reporting để loại nội dung form, test các đường lỗi và trạng thái.
+**F-07:** Configure crash reporting to exclude form inputs; test error paths and states.
 
-**F-08:** Lập retention register, TTL/purge cho warehouse, queue, export và backup tương ứng.
+**F-08:** Build retention register; enforce TTL/purges across warehouse, queues, exports, and backups.
 
-**F-09:** Đánh giá mục đích, khả năng liên kết, vai trò nhà cung cấp, giới hạn ID và thông báo.
+**F-09:** Evaluate purpose, linkability, vendor role, ID limits, and transparency.
 
-**F-10:** Cập nhật inventory và DSAR adapters theo nguồn thực; kiểm tra quyền, ngoại lệ và khả năng phản hồi an toàn.
+**F-10:** Update inventory and DSAR adapters against real sources; test permissions, exceptions, and safe responses.
 
-### 42.5. Phát hành lại có điều kiện gì?
+### 42.5. Re-Release Conditions
 
-- Các field/luồng bị cấm không còn xuất hiện trong test đa tầng theo contract đã duyệt.
-- Không có đường SDK ngoài điều kiện trong các trạng thái quan trọng.
-- Offline replay và account switch đạt kiểm thử.
-- Backend, warehouse và vendor được xem trong phạm vi kiểm chứng.
-- Bản sao đã thu ngoài phạm vi được đánh giá xử lý.
-- Các quyết định pháp lý/minh bạch/PIA/DPIA khi liên quan được cập nhật.
-- Có owner, evidence, monitoring và trigger đánh giá lại.
+- Prohibited fields/flows vanish across multi-layer tests per approved contract.
+- Zero out-of-condition SDK paths across key states.
+- Offline replay and account switching pass tests.
+- Backend, warehouse, and vendors verified within scope.
+- Out-of-scope collected copies remediated/assessed.
+- Related legal/transparency/PIA/DPIA decisions updated.
+- Owners, evidence, monitoring, and re-review triggers active.
 
-Không chỉ đổi dòng privacy notice rồi gọi mọi phát hiện là “đã xử lý”.
+Never just tweak a line in the privacy notice and mark findings "resolved."
 
-## 43. Case phụ: trình duyệt không thấy request, nhưng server vẫn thu
+## 43. Sub-Case: Browser Shows No Requests, Yet Server Still Collects
 
-Một nhóm kiểm thử kết luận tính năng gợi ý không gửi dữ liệu cho bên thứ ba vì **Network tab chỉ thấy request tới API nội bộ**. Tuy nhiên backend gọi một vendor AI với toàn bộ lịch sử chat để tạo gợi ý.
+A QA team concludes recommendations send nothing externally because **the Network tab shows only internal API calls**. Yet the backend forwards full chat history to an AI vendor to generate suggestions.
 
-### 43.1. Điều gì đã bị bỏ sót?
+### 43.1. What Was Missed?
 
 - Server-to-server egress.
-- Dữ liệu enrichment từ backend/warehouse.
-- Bên nhận và mục đích nhà cung cấp.
+- Backend/warehouse data enrichment.
+- Vendor recipients and purposes.
 - Log/prompt retention.
-- Dữ liệu suy diễn được tạo và lưu lại.
+- Generated and stored inferred data.
 
-### 43.2. Cách sửa test plan
+### 43.2. Fixing the Test Plan
 
-Bổ sung **backend connector tests, egress metadata, payload inspection với dữ liệu giả, vendor test workspace, model/prompt logs và data-flow verification**. Không tự tuyên bố “không gửi ra ngoài” chỉ từ một lớp quan sát.
+Add **backend connector tests, egress metadata, synthetic payload inspection, vendor test workspaces, model/prompt logs, and data-flow verification**. Never claim "nothing goes external" from a single observation layer.
 
-## 44. Case phụ: không thấy PII vì đã đổi thành hash
+## 44. Sub-Case: "No PII" Because Email Was Hashed
 
-Một SDK gửi event với trường **hashed_email** và **device_id**, được dùng để nối hoạt động qua nhiều ứng dụng.
+An SDK sends events with `hashed_email` and `device_id`, joining activity across apps.
 
-### 44.1. Sai lầm dễ gặp
+### 44.1. Common Mistake
 
-Một báo cáo viết “không có email dạng rõ, nên event đã vô danh”. Điều này bỏ qua khả năng **đối chiếu hash, liên kết qua ID thiết bị và dữ liệu bên nhận có sẵn**.
+A report reads "no plaintext email, so event is anonymous." This ignores **hash matching, device ID linking, and auxiliary data held by the recipient**.
 
-### 44.2. Bài kiểm tra đúng hơn
+### 44.2. Better Questions
 
-- Có cần liên kết theo người cho mục đích này không?
-- Hash có cố định, có thể so khớp giữa nhiều tập không?
-- Bên nhận có thông tin bổ trợ nào?
-- Có cách tổng hợp hoặc ID ngắn hạn theo mục đích không?
-- Có điều kiện/căn cứ và giới hạn người nhận không?
-- Dữ liệu được giữ và dùng lại bao lâu?
+- Does this purpose need person-level linking?
+- Is the hash deterministic, matchable across datasets?
+- What auxiliary data does the recipient hold?
+- Can aggregates or short-lived scoped IDs replace it?
+- Are valid conditions/bases and recipient limits present?
+- How long is data retained and reused?
 
-Kết quả có thể là **dữ liệu cá nhân được giả danh**, không phải dữ liệu đã ẩn danh hiệu quả. Kiểm thử phải phân loại theo thực chất.
+The output may be **pseudonymized personal data**, not effectively anonymized data. Tests must classify by substance.
 
-## 45. Checklist kiểm thử dữ liệu được thu thập thực tế
+## 45. Actual Data Collection Testing Checklist
 
-### A. Chuẩn bị phạm vi
+### A. Scope Preparation
 
-- [ ] Mục đích và data contract đã được đánh giá/phê duyệt.
-- [ ] Có danh sách trường được phép và trường cần cấm.
-- [ ] Có mô tả precision, tần suất, thời lượng và đối tượng.
-- [ ] Có map web, mobile, API, SDK, log, queue, warehouse và vendor.
-- [ ] Có trạng thái consent/choice và các điều kiện pháp lý liên quan.
-- [ ] Có tài khoản, dữ liệu và endpoint thử an toàn.
-- [ ] Có owner và quyền quan sát hệ thống được phê duyệt.
+- [ ] Purposes and data contracts assessed/approved.
+- [ ] Lists of allowed and prohibited fields exist.
+- [ ] Precision, frequency, duration, and subjects specified.
+- [ ] Mapped web, mobile, APIs, SDKs, logs, queues, warehouses, and vendors.
+- [ ] Consent/choice states and legal conditions documented.
+- [ ] Safe synthetic accounts, data, and test endpoints prepared.
+- [ ] Owners and approved system observation permissions assigned.
 
-### B. Thu thập thực tế
+### B. Actual Collection
 
-- [ ] Đã kiểm tra first load trước mọi thao tác.
-- [ ] Đã kiểm tra form trước Submit, autosave và error path.
-- [ ] Đã xem request query, headers, body, cookies và referrer.
-- [ ] Đã kiểm tra pixel/beacon/WebSocket/iframe và SDK direct-to-vendor.
-- [ ] Đã kiểm tra local storage, IndexedDB, service worker/queue.
-- [ ] Đã kiểm tra mobile background/offline/relaunch.
-- [ ] Đã kiểm tra backend ingress và server-to-server egress.
-- [ ] Đã kiểm tra enrichment, log, metric, trace và crash reports.
-- [ ] Đã xem data warehouse, export, backup và processor ở phạm vi cần.
-- [ ] Đã kiểm tra dữ liệu dẫn xuất, AI prompt/output nếu tính năng có.
+- [ ] Tested first load prior to any user interaction.
+- [ ] Tested forms pre-Submit, autosave, and error paths.
+- [ ] Inspected query params, headers, bodies, cookies, and referrers.
+- [ ] Inspected pixels/beacons/WebSockets/iframes and direct-to-vendor SDKs.
+- [ ] Inspected local storage, IndexedDB, service workers/queues.
+- [ ] Inspected mobile background/offline/relaunch behaviors.
+- [ ] Inspected backend ingress and server-to-server egress.
+- [ ] Inspected enrichment, logs, metrics, traces, and crash reports.
+- [ ] Checked data warehouses, exports, backups, and processors within scope.
+- [ ] Inspected derived data and AI prompts/outputs if present.
 
-### C. State và negative testing
+### C. State and Negative Testing
 
-- [ ] Unknown/denied/granted/partial/withdrawn/re-granted được thử khi phù hợp.
-- [ ] Đã thử chuyển trạng thái giữa online/offline.
-- [ ] Đã thử logout/login người khác và multi-tenant.
-- [ ] Đã thử trường ngoài schema.
-- [ ] Đã thử phiên lỗi, app crash và job retry.
-- [ ] Đã thử thiết bị/SDK update, feature flag và ngữ cảnh mới.
-- [ ] Đã so sánh số event/tần suất với nhu cầu chức năng.
-- [ ] Đã kiểm tra dữ liệu nhạy cảm và người thứ ba theo rủi ro.
+- [ ] Tested unknown/denied/granted/partial/withdrawn/re-granted where applicable.
+- [ ] Tested online/offline transitions.
+- [ ] Tested logout/account switches and multi-tenancy.
+- [ ] Tested out-of-schema fields.
+- [ ] Tested error sessions, app crashes, and job retries.
+- [ ] Tested device/SDK updates, feature flags, and new contexts.
+- [ ] Compared event counts/frequencies against functional need.
+- [ ] Tested sensitive data and third-party data per risk.
 
-### D. Đối chiếu và bằng chứng
+### D. Reconciliation and Evidence
 
-- [ ] PASS/FAIL gắn với contract version và môi trường.
-- [ ] Bằng chứng thể hiện điểm quan sát và giới hạn.
-- [ ] Không đưa token, session cookie hoặc raw PII vào evidence.
-- [ ] Sai lệch có owner, mức tác động và kế hoạch khắc phục.
-- [ ] Đã kiểm tra dữ liệu đã gửi sang vendor và bản sao khi có sự cố.
-- [ ] Đã retest cả client–server–vendor với luồng liên quan.
-- [ ] Đã cập nhật data inventory và notice khi cần theo luật.
-- [ ] Có CI regression, runtime monitoring và trigger thay đổi.
-- [ ] Có retention cho evidence và dữ liệu thử.
-- [ ] Đã sàng lọc PIA/DPIA hoặc quy trình incident khi rủi ro tăng.
+- [ ] PASS/FAIL tied to contract versions and environments.
+- [ ] Evidence states observation points and limitations.
+- [ ] No tokens, session cookies, or raw PII inside evidence files.
+- [ ] Discrepancies have owners, impact tiers, and remediation plans.
+- [ ] Checked data already sent to vendors and copies upon incidents.
+- [ ] Retested client–server–vendor across affected flows.
+- [ ] Updated data inventories and notices when required by law.
+- [ ] CI regressions, runtime monitoring, and change triggers established.
+- [ ] Retention enforced on test evidence and synthetic data.
+- [ ] Screened for PIA/DPIA or incident procedures when risk escalates.
 
-## 46. Những hiểu lầm cần tránh
+## 46. Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Form không có trường đó nên hệ thống không thu.” | SDK, headers, telemetry, log và backend có thể tự tạo/nhận dữ liệu. |
-| “Không thấy trong Network là không gửi.” | Server-to-server, background, queue và đường khác có thể ngoài quan sát. |
-| “Cập nhật privacy notice là đủ.” | Hành vi thực phải có mục đích, điều kiện và kiểm soát phù hợp. |
-| “Bên thứ ba chỉ nhận những field tôi tự truyền.” | IP, user agent và SDK auto-enrichment cũng cần xem. |
-| “Không có email dạng rõ là đã vô danh.” | Hash/ID thiết bị vẫn có thể liên kết và tái nhận dạng. |
-| “Một request bằng một event.” | Request có thể batch nhiều event. |
-| “Mạng offline nghĩa là không thu.” | App có thể ghi cục bộ rồi replay. |
-| “Tắt SDK ở UI nghĩa là không còn dữ liệu.” | Queue, background hoặc session replay có thể tiếp tục. |
-| “Collector drop là chưa từng thu.” | Dữ liệu có thể đã đi qua client, gateway hoặc proxy và bị log. |
-| “Test staging pass thì production chắc chắn pass.” | Feature flag, SDK, vendor và infra configs có thể khác. |
-| “Dữ liệu giả thì khỏi bảo vệ evidence.” | Capture vẫn có thể chứa token/metadata thật của môi trường. |
-| “Dùng DLP regex đã bảo đảm không có PII.” | DLP không nhận mọi dạng suy diễn, free text và định danh gián tiếp. |
-| “Thu ít field là đủ tối thiểu.” | Cần xét tần suất, precision, thời lượng, linkage và bên nhận. |
-| “Cookie bị xóa là đã rút đồng ý.” | Phải xem hành vi xử lý, SDK và queue trong từng purpose. |
-| “Mọi cookie trước consent là vi phạm.” | Phụ thuộc mục đích, điều kiện và luật áp dụng. |
-| “Mọi request tới bên ngoài là vi phạm.” | Cần phân loại mục đích, bên nhận, dữ liệu và điều kiện. |
-| “Data warehouse không thuộc kiểm thử thu.” | Nó có thể nhận, kết hợp và giữ dữ liệu từ các luồng thu. |
-| “Chỉ cần test happy path.” | Nhiều lỗi xảy ra ở retry, logout, exception và trạng thái rút. |
-| “Test pass là DPIA không cần.” | Tính cần thiết, tác động và nghĩa vụ DPIA phải đánh giá riêng. |
-| “Rollback đã xử lý dữ liệu gửi nhầm.” | Bản sao và vendor có thể vẫn giữ dữ liệu đã được chuyển. |
-| “Không thấy lỗi khi người dùng A dùng app là đủ.” | Có thể phát sinh trộn ID/tenant khi chuyển tài khoản hoặc offline. |
-| “Xóa sau một ngày biện minh được mọi thu thập.” | Tính cần thiết và điều kiện xử lý phải có ngay khi thu. |
+| "Form lacks that field so system doesn't collect it." | SDKs, headers, telemetry, logs, and backends can generate/receive it. |
+| "Not in Network tab means not sent." | Server-to-server, background, queues, and other paths evade browser views. |
+| "Updating the privacy notice is enough." | Actual behavior needs valid purposes, conditions, and controls. |
+| "Third parties get only fields I explicitly pass." | IPs, user agents, and SDK auto-enrichment matter too. |
+| "No plaintext email means anonymous." | Hashes/device IDs can still link and re-identify. |
+| "One request equals one event." | Requests can batch multiple events. |
+| "Offline means no collection." | Apps can log locally and replay later. |
+| "Toggling SDK off in UI stops all data." | Queues, background jobs, or session replay may persist. |
+| "Collector dropped it so never collected." | Data may have passed through clients, gateways, or proxies and got logged. |
+| "Staging tests pass so production passes." | Feature flags, SDKs, vendors, and infra configs can differ. |
+| "Synthetic data means evidence needs no protection." | Captures can still hold live environment tokens/metadata. |
+| "DLP regex guarantees zero PII." | DLP misses inferences, free text, and indirect IDs. |
+| "Fewer fields equals full minimization." | Frequency, precision, duration, linkage, and recipients matter too. |
+| "Deleted cookies mean consent withdrawn." | Verify actual processing, SDKs, and queues per purpose. |
+| "Every cookie pre-consent is unlawful." | Depends on purpose, conditions, and applicable law. |
+| "Every external request is a violation." | Classify purpose, recipient, data, and conditions. |
+| "Data warehouses aren't part of collection testing." | They receive, combine, and retain data from collection flows. |
+| "Happy-path tests suffice." | Many failures happen in retries, logouts, exceptions, and withdrawals. |
+| "Tests pass so no DPIA needed." | Necessity, impact, and DPIA mandates require independent evaluation. |
+| "Rollback fixes mis-sent data." | Copies and vendors may still hold already-transferred data. |
+| "Testing User A alone is enough." | Account switches or offline queues can mix IDs/tenants. |
+| "Deleting after one day justifies any collection." | Necessity and processing conditions must hold right at collection. |
 
-## 47. Câu hỏi tự kiểm tra
+## 47. Self-Check Questions
 
-**Câu 1.** Một trang không có biểu mẫu nhập ngày sinh nhưng analytics SDK gửi ngày sinh từ một data layer. Có phải dữ liệu vẫn được thu không?
+**Q1.** A page has no birth-date form field, yet an analytics SDK reads birth date from a data layer. Is data still collected?
 
-**Gợi ý:** Có thể có. Cần xem payload, data layer, nơi SDK nhận giá trị và bên nhận; form không phải điểm thu duy nhất.
+**Hint:** Potentially yes. Inspect payloads, data layers, where the SDK reads values, and recipients; forms are not the sole collection point.
 
-**Câu 2.** Vì sao cần chụp network từ trước khi trang hoàn tất tải?
+**Q2.** Why capture network traffic before a page finishes loading?
 
-**Gợi ý:** Nhiều SDK tạo visitor ID, pageview hoặc cookie ở giai đoạn khởi tạo.
+**Hint:** Many SDKs create visitor IDs, pageviews, or cookies during initialization.
 
-**Câu 3.** Có thể kết luận không có luồng dữ liệu server-to-server nếu trình duyệt không thấy request sang vendor không?
+**Q3.** Can you conclude zero server-to-server flows exist if the browser shows no vendor requests?
 
-**Gợi ý:** Không. Cần kiểm tra backend egress, connector, queue và vendor ingress.
+**Hint:** No. Check backend egress, connectors, queues, and vendor ingress.
 
-**Câu 4.** Khi người dùng từ chối analytics, vì sao hệ thống vẫn có thể gửi log bảo mật?
+**Q4.** When a user declines analytics, why might the system still send security logs?
 
-**Gợi ý:** Log bảo mật có thể thuộc mục đích/căn cứ và giới hạn riêng; test theo từng purpose, không gộp tất cả thành tracking tùy chọn.
+**Hint:** Security logs can belong to separate purposes/bases and boundaries; test per purpose rather than lumping everything into optional tracking.
 
-**Câu 5.** Nếu thu GPS mỗi giây rồi upload mỗi mười phút, tần suất thu có phải là mười phút một lần không?
+**Q5.** If GPS captures every second and uploads every ten minutes, is collection frequency once per ten minutes?
 
-**Gợi ý:** Không. Transmission frequency khác collection frequency.
+**Hint:** No. Transmission frequency differs from collection frequency.
 
-**Câu 6.** Một field hashed_email có luôn là dữ liệu vô danh không?
+**Q6.** Is a `hashed_email` field always anonymous data?
 
-**Gợi ý:** Không. Cần xem khả năng đối chiếu/liên kết và dữ liệu bổ trợ.
+**Hint:** No. Evaluate matchability/linkability and auxiliary data.
 
-**Câu 7.** Một request có field nhạy cảm bị API gateway loại bỏ nhưng gateway log lưu request đầy đủ. Test có thể PASS không?
+**Q7.** A gateway strips a sensitive field from a request yet logs the raw full request. Can the test PASS?
 
-**Gợi ý:** Không nên PASS toàn bộ; một bản sao thừa vẫn đã được thu và log.
+**Hint:** Should not fully PASS; an excess copy was collected and logged.
 
-**Câu 8.** Tại sao phải kiểm tra trạng thái rút đồng ý khi đang offline?
+**Q8.** Why test consent withdrawal while offline?
 
-**Gợi ý:** Event có thể được lưu rồi replay khi kết nối lại, vượt điều kiện xử lý tương lai.
+**Hint:** Queued events can replay on reconnect, violating future processing conditions.
 
-**Câu 9.** Tại sao chỉ kiểm tra tên event không đủ?
+**Q9.** Why is checking event names alone insufficient?
 
-**Gợi ý:** Properties, headers, query, metadata, tần suất, người nhận và dữ liệu dẫn xuất cũng quan trọng.
+**Hint:** Properties, headers, queries, metadata, frequency, recipients, and derived data matter too.
 
-**Câu 10.** Một event thu đúng field và đúng thời điểm nhưng gắn nhầm tenant. Có phải dữ liệu được thu đúng không?
+**Q10.** An event collects exact fields at the right time yet assigns the wrong tenant. Was data collected properly?
 
-**Gợi ý:** Không. Subject/tenant binding là một phần ranh giới xử lý; có thể tạo hồ sơ và chia sẻ sai.
+**Hint:** No. Subject/tenant binding is part of processing boundaries; risks false profiles and leaks.
 
-**Câu 11.** DLP scan trả về không tìm thấy email. Có thể tuyên bố “không có dữ liệu cá nhân” không?
+**Q11.** DLP scans find zero emails. Can you declare "zero personal data"?
 
-**Gợi ý:** Không. ID gián tiếp, thiết bị, hành vi và suy diễn có thể là dữ liệu cá nhân; scan có giới hạn.
+**Hint:** No. Indirect IDs, devices, behaviors, and inferences can be personal data; scans have blind spots.
 
-**Câu 12.** Vì sao evidence phải ghi build và contract version?
+**Q12.** Why must evidence record build and contract versions?
 
-**Gợi ý:** Test pass trên một cấu hình không chứng minh release hoặc SDK version khác có cùng hành vi.
+**Hint:** Passing on one config does not prove other releases or SDK versions behave identically.
 
-**Câu 13.** Một bản test có payload marker giả nhưng file HAR lại chứa cookie session thật. Có thể gửi file HAR vào nhóm chat rộng không?
+**Q13.** A test capture used fake markers, yet the HAR contains real session cookies. Can it go to a broad team chat?
 
-**Gợi ý:** Không. Cần bảo vệ, giảm nhạy cảm và kiểm tra bằng chứng trước chia sẻ.
+**Hint:** No. Protect, sanitize, and review evidence prior to sharing.
 
-**Câu 14.** Khi phát hiện vendor đã nhận dữ liệu ngoài contract, chỉ rollback ứng dụng có đủ không?
+**Q14.** When a vendor is found receiving out-of-contract data, is rolling back the app enough?
 
-**Gợi ý:** Không. Phải kiểm tra dữ liệu đã gửi, bản sao, nghĩa vụ bên nhận và điều kiện khắc phục/thông báo.
+**Hint:** No. Inspect already-sent data, copies, recipient duties, and remediation/notification rules.
 
-**Câu 15.** Mục đích lưu checkpoint cần một số timestamp chính xác. Có thể xóa mọi timestamp để đạt minimization không?
+**Q15.** Saving checkpoints needs accurate timestamps. Should we delete all timestamps for minimization?
 
-**Gợi ý:** Không nên giảm mù quáng. Cần lượng dữ liệu tối thiểu đáp ứng đồng bộ/khôi phục hợp lệ, với độ chính xác và retention được biện minh.
+**Hint:** Never minimize blindly. Keep minimal data needed for valid sync/recovery, with justified precision and retention.
 
-## 48. Bài tập thực hành: kiểm tra luồng thu của nền tảng EduTrace
+## 48. Practical Exercise: Auditing EduTrace's Collection Flows
 
-**Bối cảnh giả định:** **EduTrace** là nền tảng học tập có web, iOS và Android. Một người học có thể tạo tài khoản, xem video, làm bài, chat hỗ trợ, xin chứng chỉ và dùng gợi ý AI. Tính năng thống kê tùy chọn tích hợp SDK của đối tác. Hệ thống dùng API gateway, queue, warehouse, error tracking, email provider và backup.
+**Hypothetical Context:** **EduTrace** is a learning platform on web, iOS, and Android. Learners create accounts, watch videos, take quizzes, chat with support, request certificates, and use AI suggestions. Optional statistics integrate a partner SDK. Systems include an API gateway, queues, warehouse, error tracking, email provider, and backups.
 
-Nhóm sản phẩm công bố trong tài liệu kỹ thuật:
+Technical docs state:
 
-- Tài khoản chỉ thu email và nickname.
-- Tiến độ chỉ lưu bài, checkpoint và thời gian cần thiết.
-- Analytics tùy chọn không phát event khi chưa đủ điều kiện.
-- Không dùng GPS cho chức năng học cơ bản.
-- Chat hỗ trợ không tự đẩy nội dung tới marketing.
-- Nhà cung cấp AI chỉ nhận đoạn context cần thiết.
-- Không log password, token và toàn bộ văn bản riêng tư.
-- Dữ liệu có retention và quyền truy cập/xóa theo luật.
+- Accounts collect only email and nickname.
+- Progress stores only lessons, checkpoints, and needed timestamps.
+- Optional analytics emit zero events when conditions are unmet.
+- No GPS used for basic learning.
+- Support chats do not auto-feed marketing.
+- AI vendor receives only minimal needed context.
+- Passwords, tokens, and full private text are never logged.
+- Data obeys statutory retention and access/erasure rights.
 
-Qua kiểm tra sơ bộ, các nhóm nghi ngờ:
+Preliminary checks raise suspicions:
 
-- Web tạo visitor ID từ lần tải trang đầu.
-- Mobile tự gửi session events qua SDK sau khi app đóng.
-- Queue replay event đã tạo trước khi rút lựa chọn.
-- Một API nhận full user object rồi bỏ field ở service.
-- Gateway log query có email.
-- Vendor AI nhận toàn bộ lịch sử chat.
-- Event progress được ghi mỗi giây thay vì theo checkpoint.
-- Một báo cáo analytics kết hợp ID thiết bị với vị trí khu vực.
-- Người học A logout nhưng offline event còn chờ khi B đăng nhập.
-- Warehouse không có quyền và lịch retention đầy đủ.
+- Web sets a visitor ID on first page load.
+- Mobile SDK sends session events after app closes.
+- Queues replay events created prior to choice withdrawal.
+- An API accepts full user objects and strips fields in the service.
+- Gateway logs queries containing emails.
+- AI vendor receives entire chat histories.
+- Progress events emit every second instead of at checkpoints.
+- An analytics report joins device IDs with regional locations.
+- Learner A logs out while offline events flush when B logs in.
+- Warehouse lacks full access controls and retention schedules.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Dựng inventory:** Liệt kê nguồn, field, chủ thể, mục đích, bên nhận, log, queue, storage và bản sao.
-2. **Viết approved contract:** Chọn hai luồng, ví dụ lưu tiến độ và analytics tùy chọn; mô tả trường, trigger, precision, frequency, destination và state.
-3. **Vẽ data flow:** Thể hiện cả direct-to-vendor và server-to-server.
-4. **Lập test matrix:** Tối thiểu 15 kịch bản gồm first load, form chưa submit, denied/granted/withdrawn, offline, app background, crash và logout/login.
-5. **Tạo dữ liệu thử:** Tài khoản, tenant và marker giả lập, không có dữ liệu người thật.
-6. **Chọn điểm quan sát:** Browser Network, storage, mobile test instrumentation, gateway, queue, warehouse, vendor test workspace.
-7. **Kiểm tra headers và URL:** Phát hiện query/referrer/token bị gửi hoặc log ngoài phạm vi.
-8. **Kiểm tra tần suất:** Đo sự kiện progress trong một phiên giả lập, so với mức đã được sản phẩm đánh giá.
-9. **Kiểm tra identity:** Chứng minh event A không bị ghi dưới tài khoản B và không vượt tenant.
-10. **Kiểm tra consent:** Mô tả kết quả mong đợi trong từng trạng thái và cách queue xử lý.
-11. **Kiểm tra AI:** So sánh context cần thiết và prompt thực, bao gồm metadata/log/vendor.
-12. **Viết negative tests:** Gửi field bị cấm, đổi ID, đổi destination, thiếu trạng thái hoặc event trễ.
-13. **Đối chiếu approved–expected–observed:** Lập bảng sai lệch có ID, impact và owner.
-14. **Đánh giá rủi ro:** Mô tả tối thiểu năm tổn hại đối với người học, không chỉ số byte.
-15. **Đề xuất khắc phục:** Chặn tại nguồn, sửa SDK, queue gate, log contract, vendor payload, retention.
-16. **Thiết kế CI/CD:** Những thay đổi nào kích hoạt contract check và privacy review.
-17. **Thiết kế monitoring:** Tối thiểu tám chỉ số gắn control ID, không tạo tracking mới quá mức.
-18. **Bằng chứng:** Soạn report PASS/FAIL có build, environment, state, điểm quan sát và giới hạn.
-19. **Quản trị:** Phân vai product, privacy/legal, engineering, QA, security và vendor owner.
-20. **Go/no-go:** Nêu trường hợp không phát hành dù những test chức năng đều PASS.
+1. **Build an inventory:** List sources, fields, subjects, purposes, recipients, logs, queues, storage, and copies.
+2. **Write approved contracts:** Pick two flows (e.g., saving progress and optional analytics); specify fields, triggers, precision, frequency, destinations, and states.
+3. **Draw data flows:** Show both direct-to-vendor and server-to-server paths.
+4. **Create a test matrix:** At least 15 scenarios covering first load, unsubmitted forms, denied/granted/withdrawn, offline, app background, crash, and logout/login.
+5. **Prepare test fixtures:** Synthetic accounts, tenants, and markers—zero real user data.
+6. **Pick observation points:** Browser Network, storage, mobile test instrumentation, gateway, queues, warehouse, vendor test workspace.
+7. **Audit headers and URLs:** Catch out-of-scope queries/referrers/tokens sent or logged.
+8. **Measure frequency:** Count progress events in a mock session vs. product-vetted targets.
+9. **Test identity:** Prove A's events never log under B's account or cross tenants.
+10. **Test consent:** Describe expected behavior per state and queue handling.
+11. **Test AI:** Compare minimal needed context against actual prompts, including metadata/logs/vendor.
+12. **Write negative tests:** Prohibited fields, swapped IDs, swapped destinations, missing states, or late events.
+13. **Reconcile approved–expected–observed:** Build a gap table with IDs, impacts, and owners.
+14. **Assess risks:** Describe at least five learner harms—not just byte counts.
+15. **Propose fixes:** Block at source, fix SDKs, queue gates, log contracts, vendor payloads, retention.
+16. **Design CI/CD:** Which changes trigger contract checks and privacy reviews.
+17. **Design monitoring:** At least eight metrics tied to control IDs without creating excess tracking.
+18. **Evidence:** Draft a PASS/FAIL report stating build, environment, state, observation points, and limits.
+19. **Governance:** Assign duties across product, privacy/legal, engineering, QA, security, and vendor owner.
+20. **Go/no-go:** Identify scenarios blocking release even when all functional tests PASS.
 
-### Tiêu chí đạt
+### Success Criteria
 
-Bài làm phải chứng minh **dữ liệu nào thực tế được thu, từ nguồn nào, khi nào, được gửi tới đâu và trong điều kiện nào**, với bằng chứng kiểm thử an toàn. Kết luận **không được dựa duy nhất vào UI, privacy notice, cấu hình SDK hoặc Network tab**. Những sai lệch phải dẫn tới hành động ở đúng nơi phát sinh, xử lý những bản sao đã có và test lại. Phương án tốt ưu tiên **không thu dữ liệu không cần thiết ngay từ đầu** thay vì chỉ lọc hoặc xóa sau.
+Submissions must prove **what data is actually collected, from which source, when, sent where, and under what conditions**, backed by safe test evidence. Conclusions **must never rest solely on UI, privacy notices, SDK configs, or the Network tab**. Discrepancies must drive root-cause fixes, remediation of existing copies, and retesting. Sound designs prioritize **not collecting unnecessary data upfront** rather than filtering or deleting afterward.
 
-## 49. Ghi nhớ
+## 49. Key Takeaways
 
-**Kiểm thử dữ liệu được thu thập thực tế** là bước biến Privacy by Design và chính sách quyền riêng tư thành bằng chứng quan sát được. Cần so sánh **điều được phép, điều được thiết kế và điều đã xảy ra**, từ form và SDK tới network, backend, log, queue, warehouse, AI và nhà cung cấp. Phải kiểm tra cả **nội dung, định danh, độ chính xác, tần suất, thời lượng, trạng thái lựa chọn, bên nhận và các bản sao**.
+**Testing actual data collected** turns Privacy by Design and privacy policies into observable evidence. Compare **what is permitted, what is designed, and what happened**, from forms and SDKs to networks, backends, logs, queues, warehouses, AI, and vendors. Inspect **content, identifiers, precision, frequency, duration, choice states, recipients, and copies**.
 
-Một bài kiểm thử đạt yêu cầu luôn chỉ rõ **phạm vi quan sát, PASS/FAIL, giới hạn kết luận, bản build, contract, bằng chứng an toàn và người chịu trách nhiệm**. Khi phát hiện dữ liệu thừa, cần ngăn tại nguồn, đánh giá tổn hại và dữ liệu đã gửi, khắc phục đúng các đường và kiểm thử lại. **Điều quan trọng không phải hệ thống nói rằng mình chỉ thu dữ liệu cần thiết, mà là tổ chức chứng minh được hệ thống thực sự làm như vậy trong các tình huống đã được kiểm chứng.**
+Every credible test clearly states **observation scope, PASS/FAIL, conclusion limits, build, contract, safe evidence, and accountable owner**. When excess data appears, block at source, assess harm and transferred copies, fix every path, and retest. **What matters is not claiming the system collects only needed data, but proving it actually behaves that way across verified scenarios.**

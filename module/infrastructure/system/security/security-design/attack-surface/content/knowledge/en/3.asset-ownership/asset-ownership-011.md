@@ -1,483 +1,483 @@
-# Asset owner
+# Asset Owner
 
-Mỗi tài sản trong hệ thống cần có một người hoặc một vai trò chịu trách nhiệm rõ ràng. Người đó được gọi là **Asset Owner** (chủ sở hữu tài sản). Asset Owner chịu trách nhiệm bảo đảm tài sản được nhận diện, phân loại, bảo vệ, rà soát và xử lý trong suốt vòng đời. Vai trò này đặc biệt quan trọng khi quản lý bề mặt tấn công, vì một phát hiện bảo mật chỉ có thể được đánh giá và khắc phục hiệu quả khi biết ai có thẩm quyền quyết định đối với tài sản liên quan.
+Every asset in a system needs a clearly accountable person or role. That role is called the **Asset Owner**. The Asset Owner is responsible for ensuring the asset is identified, classified, protected, reviewed, and handled throughout its lifecycle. This role is especially critical in attack surface management because a security finding can be assessed and remediated effectively only when it is clear who holds decision-making authority over the asset involved.
 
-Tài sản có thể là ứng dụng, API, máy chủ, tài khoản cloud, cơ sở dữ liệu, kho lưu trữ, domain, thiết bị mạng, repository, pipeline triển khai, tập dữ liệu hoặc dịch vụ của nhà cung cấp. Một hệ thống thường có nhiều nhóm cùng tham gia vận hành. Nhóm phát triển duy trì mã nguồn, nhóm nền tảng quản lý hạ tầng, nhóm dữ liệu quản lý dữ liệu và nhóm bảo mật tư vấn kiểm soát. Tuy nhiên, nếu không xác định một đầu mối chịu trách nhiệm cuối cùng, các quyết định như chấp nhận rủi ro, đóng điểm truy cập, thu hồi quyền hoặc xử lý tài sản không còn sử dụng dễ bị trì hoãn.
+An asset can be an application, API, server, cloud account, database, storage repository, domain, network device, repository, deployment pipeline, dataset, or vendor service. Multiple teams often participate in operating a system. Development teams maintain source code, platform teams manage infrastructure, data teams manage data, and security teams advise on controls. However, without designating one ultimately accountable point of contact, decisions such as accepting risk, closing an access point, revoking permissions, or retiring unused assets are easily delayed.
 
-Bài học này giải thích vai trò Asset Owner, cách phân biệt với các vai trò liên quan, cách gắn quyền sở hữu vào danh mục tài sản và cách duy trì trách nhiệm khi tài sản thay đổi. Trọng tâm là giúp tổ chức biết ai chịu trách nhiệm cho từng phần của bề mặt tấn công và cách chuyển phát hiện thành hành động có người phụ trách.
+This lesson explains the Asset Owner role, how to distinguish it from related roles, how to embed ownership into the asset inventory, and how to sustain accountability as assets change. The focus is helping organizations know who is responsible for each part of the attack surface and how to turn findings into assigned, actionable work.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Asset Owner và trách nhiệm của vai trò này trong quản lý an toàn thông tin.
-- Phân biệt Asset Owner với Data Owner, System Owner, Service Owner, Technical Owner, Custodian và người vận hành.
-- Xác định và ghi nhận chủ sở hữu cho ứng dụng, API, cloud, danh tính, mạng, dữ liệu và tài sản chuỗi cung ứng.
-- Mô tả quyền quyết định, trách nhiệm được ủy quyền và cách phối hợp với nhóm bảo mật.
-- Gắn phát hiện bề mặt tấn công với người chịu trách nhiệm và thời hạn xử lý.
-- Quản lý việc chuyển giao quyền sở hữu, tài sản dùng chung và tài sản không có chủ sở hữu rõ ràng.
+- Explain the Asset Owner role and its responsibilities in information security management.
+- Distinguish Asset Owner from Data Owner, System Owner, Service Owner, Technical Owner, Custodian, and operator.
+- Identify and record owners for applications, APIs, cloud, identity, network, data, and supply chain assets.
+- Describe decision authority, delegated responsibilities, and coordination with the security team.
+- Bind attack surface findings to accountable owners and remediation deadlines.
+- Manage ownership transfers, shared assets, and assets lacking clear owners.
 
-## 1. Asset Owner là ai?
+## 1. Who is the Asset Owner?
 
-**Asset Owner** là cá nhân hoặc vai trò được tổ chức chỉ định để chịu trách nhiệm đối với một tài sản trong một phạm vi xác định. Asset Owner phải hiểu mục đích nghiệp vụ của tài sản, giá trị và mức độ quan trọng của nó, các loại dữ liệu liên quan, những bên phụ thuộc và các yêu cầu bảo vệ cần áp dụng.
+An **Asset Owner** is an individual or role designated by the organization to hold accountability for an asset within a defined scope. The Asset Owner must understand the asset's business purpose, its value and criticality, related data types, dependent parties, and required protection measures.
 
-Asset Owner thường có trách nhiệm:
+The Asset Owner is typically responsible for:
 
-- Bảo đảm tài sản có định danh, mô tả, môi trường và trạng thái vòng đời rõ ràng.
-- Xác định mức độ quan trọng, phân loại dữ liệu và tác động nếu tài sản bị lộ, sửa đổi hoặc gián đoạn.
-- Xác định yêu cầu bảo mật và quyền truy cập phù hợp với mục đích sử dụng.
-- Chỉ định nhóm kỹ thuật hoặc người vận hành thực hiện các biện pháp kiểm soát.
-- Rà soát quyền truy cập, cấu hình phơi bày và các phụ thuộc của tài sản.
-- Đánh giá phát hiện bảo mật, quyết định kế hoạch khắc phục hoặc đề xuất chấp nhận rủi ro theo thẩm quyền.
-- Bảo đảm tài sản được cập nhật trong danh mục khi tạo mới, thay đổi, chuyển giao hoặc ngừng sử dụng.
-- Phối hợp khi có sự cố, kiểm toán hoặc yêu cầu điều tra liên quan tới tài sản.
+- Ensuring the asset has a clear identifier, description, environment, and lifecycle status.
+- Determining criticality, data classification, and impact if the asset is exposed, altered, or disrupted.
+- Defining security requirements and access permissions suited to intended use.
+- Assigning technical teams or operators to implement security controls.
+- Reviewing access permissions, exposure configuration, and asset dependencies.
+- Evaluating security findings, deciding remediation plans, or proposing risk acceptance within authority.
+- Ensuring the asset is updated in the catalog when created, modified, transferred, or retired.
+- Coordinating during incidents, audits, or investigations involving the asset.
 
-Asset Owner chịu trách nhiệm về kết quả quản lý tài sản; điều đó không có nghĩa họ phải tự thực hiện mọi thao tác kỹ thuật. Họ có thể giao nhiệm vụ vận hành cho nhóm chuyên môn, nhưng cần bảo đảm nhiệm vụ có người nhận, thời hạn, bằng chứng hoàn thành và cơ chế báo cáo.
+The Asset Owner is accountable for asset management outcomes; that does not mean they must perform every technical task personally. They can delegate operational tasks to specialist teams, yet must ensure tasks have assignees, deadlines, completion evidence, and reporting mechanisms.
 
-Ví dụ, chủ sở hữu của một API khách hàng có thể là trưởng nhóm sản phẩm chịu trách nhiệm nghiệp vụ và rủi ro của API. Nhóm nền tảng quản lý API gateway, nhóm phát triển sửa mã nguồn, nhóm IAM quản lý vai trò và nhóm SOC theo dõi cảnh báo. Asset Owner phối hợp các nhóm này, quyết định mức ưu tiên nghiệp vụ và bảo đảm các vấn đề được xử lý đến cùng.
+For example, the owner of a customer API might be the product lead accountable for business operations and risk of that API. The platform team manages the API gateway, the development team fixes source code, the IAM team manages roles, and the SOC monitors alerts. The Asset Owner coordinates these teams, sets business priority, and ensures issues are resolved end-to-end.
 
-## 2. Vì sao quyền sở hữu tài sản quan trọng với attack surface?
+## 2. Why asset ownership matters for the attack surface
 
-Bề mặt tấn công thay đổi theo từng lần phát hành, cấu hình cloud, tích hợp, cấp quyền và di chuyển dữ liệu. Khi một endpoint mới xuất hiện, một bucket được mở quyền truy cập hoặc một service account được cấp quyền rộng, tổ chức cần biết ai có thể xác nhận mục đích của thay đổi và ai chịu trách nhiệm xử lý rủi ro.
+The attack surface shifts with every release, cloud configuration, integration, permission grant, and data migration. When a new endpoint appears, a bucket opens access, or a service account receives broad permissions, the organization needs to know who can confirm the change's purpose and who is responsible for addressing risks.
 
-Nếu không có Asset Owner, các vấn đề thường gặp gồm:
+Without an Asset Owner, common problems include:
 
-- Phát hiện bảo mật không có người nhận xử lý.
-- Endpoint hoặc tài khoản cũ tiếp tục tồn tại vì không ai xác nhận có thể tắt.
-- Quyền truy cập được cấp rộng nhưng không có người rà soát tính cần thiết.
-- Tài sản được chuyển sang nhóm khác mà danh mục vẫn ghi chủ sở hữu cũ.
-- Nhóm vận hành biết cấu hình nhưng không có thẩm quyền chấp nhận rủi ro nghiệp vụ.
-- Nhóm bảo mật phải tìm nhiều đầu mối để xác định ai có thể quyết định.
+- Security findings having no assignee to handle them.
+- Legacy endpoints or accounts persisting because no one confirms they can be turned off.
+- Broad access permissions remaining unreviewed for necessity.
+- Assets transferring to another team while the catalog still lists the old owner.
+- Operations teams knowing configurations yet lacking authority to accept business risk.
+- Security teams chasing multiple contacts to find who can make a decision.
 
-Quyền sở hữu tạo ra một điểm chịu trách nhiệm có thể truy vết. Khi một phát hiện liên quan đến API, bucket hoặc pipeline, nhóm bảo mật có thể chuyển phát hiện tới Asset Owner để xác nhận mức ảnh hưởng, phối hợp nhóm thực thi và theo dõi việc khắc phục.
+Ownership creates a traceable point of accountability. When a finding involves an API, bucket, or pipeline, the security team can route it to the Asset Owner to confirm impact, engage execution teams, and track remediation.
 
-Điều này cũng giúp phân biệt ba câu hỏi khác nhau:
+This also clarifies three distinct questions:
 
-1. **Ai chịu trách nhiệm?** Asset Owner.
-2. **Ai thực hiện công việc kỹ thuật?** Nhóm vận hành, phát triển hoặc quản trị được giao.
-3. **Ai giám sát và tư vấn kiểm soát?** Nhóm bảo mật, quản trị rủi ro, kiểm toán hoặc các chức năng chuyên môn.
+1. **Who is accountable?** The Asset Owner.
+2. **Who performs the technical work?** The assigned operations, development, or administration team.
+3. **Who oversees and advises on controls?** Security, risk management, audit, or specialized functions.
 
-Một người có thể kiêm nhiều vai trò trong tổ chức nhỏ, nhưng trách nhiệm và quyền hạn của từng vai trò vẫn cần được ghi rõ.
+One person may hold multiple roles in a small organization, yet the responsibilities and authority of each role still need to be clearly documented.
 
-## 3. Phân biệt các vai trò liên quan
+## 3. Distinguishing related roles
 
-Tên vai trò có thể khác nhau giữa các tổ chức. Điều quan trọng là mô tả trách nhiệm thực tế, quyền quyết định và phạm vi tài sản mà vai trò đó quản lý.
+Role titles may vary across organizations. What matters is describing actual responsibilities, decision authority, and the asset scope managed by each role.
 
-| Vai trò | Trách nhiệm chính | Ví dụ |
+| Role | Primary responsibility | Example |
 |---|---|---|
-| Asset Owner | Chịu trách nhiệm tổng thể đối với tài sản và quyết định về mục đích, mức quan trọng, rủi ro trong thẩm quyền | Trưởng nhóm sở hữu dịch vụ thanh toán |
-| Data Owner | Quyết định mục đích sử dụng, phân loại, quyền khai thác và yêu cầu bảo vệ dữ liệu | Chủ sở hữu dữ liệu khách hàng |
-| Business Owner | Chịu trách nhiệm về mục tiêu và kết quả nghiệp vụ sử dụng tài sản | Chủ sản phẩm quản lý quy trình đơn hàng |
-| System Owner | Chịu trách nhiệm đối với một hệ thống hoặc hệ thống thông tin theo mô hình quản trị của tổ chức | Chủ sở hữu hệ thống ERP |
-| Service Owner | Chịu trách nhiệm về chất lượng, tính sẵn sàng và vòng đời của dịch vụ | Người phụ trách dịch vụ API gateway |
-| Technical Owner | Chịu trách nhiệm về thiết kế và quyết định kỹ thuật của thành phần | Kiến trúc sư hoặc trưởng nhóm kỹ thuật |
-| Custodian | Thực hiện bảo quản, vận hành và áp dụng biện pháp kiểm soát theo chỉ đạo | Nhóm quản trị database |
-| Operator / Administrator | Thực hiện tác vụ vận hành hằng ngày | Quản trị viên cloud hoặc hệ điều hành |
-| Security Owner / Security Partner | Tư vấn yêu cầu bảo mật, theo dõi rủi ro và hỗ trợ đánh giá kiểm soát | Chuyên gia bảo mật sản phẩm |
+| Asset Owner | Overall accountability for the asset and decisions on purpose, criticality, and risk within authority | Lead owning the payment service |
+| Data Owner | Decides data usage purpose, classification, exploitation rights, and protection requirements | Customer data owner |
+| Business Owner | Accountable for business goals and outcomes using the asset | Product owner managing the order flow |
+| System Owner | Accountable for a system or information system per the organization's governance model | ERP system owner |
+| Service Owner | Accountable for service quality, availability, and lifecycle | API gateway service owner |
+| Technical Owner | Accountable for technical design and component-level technical decisions | Architect or technical team lead |
+| Custodian | Performs custody, operations, and implements controls as directed | Database administration team |
+| Operator / Administrator | Performs day-to-day operational tasks | Cloud or OS administrator |
+| Security Owner / Security Partner | Advises on security requirements, tracks risk, and supports control assessments | Product security engineer |
 
-Trong một số tổ chức, Asset Owner và System Owner là cùng một vai trò. Ở tổ chức khác, Asset Owner có thể chịu trách nhiệm nghiệp vụ còn System Owner chịu trách nhiệm hệ thống. Vì vậy, không nên dựa vào chức danh để suy đoán quyền hạn; cần xem ma trận trách nhiệm và quy định nội bộ.
+In some organizations, Asset Owner and System Owner are the same role. In others, the Asset Owner holds business accountability while the System Owner handles system accountability. Therefore, do not guess authority from job titles; check responsibility matrices and internal policies.
 
-### 3.1. Asset Owner và Data Owner
+### 3.1. Asset Owner and Data Owner
 
-Một ứng dụng có thể xử lý nhiều loại dữ liệu thuộc các chủ sở hữu dữ liệu khác nhau. Asset Owner quản lý tài sản ứng dụng, còn Data Owner quyết định cách dữ liệu được phân loại, sử dụng, chia sẻ và bảo vệ theo yêu cầu nghiệp vụ hoặc pháp lý.
+An application can process multiple data types belonging to different data owners. The Asset Owner manages the application asset, whereas the Data Owner decides how data is classified, used, shared, and protected per business or legal requirements.
 
-Ví dụ, ứng dụng phân tích có thể do nhóm dữ liệu nền tảng vận hành. Dữ liệu giao dịch do đơn vị nghiệp vụ sở hữu. Asset Owner của ứng dụng cần phối hợp Data Owner để xác định trường nào được đưa vào báo cáo, ai được truy cập và thời gian lưu trữ phù hợp.
+For example, an analytics application may be operated by the data platform team, while transaction data is owned by a business unit. The application's Asset Owner must coordinate with the Data Owner to decide which fields enter reports, who can access them, and appropriate retention durations.
 
-### 3.2. Asset Owner và Custodian
+### 3.2. Asset Owner and Custodian
 
-Custodian thường thực hiện các biện pháp kỹ thuật như sao lưu, vá lỗi, mã hóa, cấu hình mạng, quản lý tài khoản hoặc giám sát. Asset Owner xác định yêu cầu và chịu trách nhiệm bảo đảm công việc được thực hiện.
+Custodians typically execute technical measures such as backups, patching, encryption, network configuration, account management, or monitoring. The Asset Owner defines requirements and remains accountable for ensuring the work is carried out.
 
-Ví dụ, nhóm cloud vận hành bucket theo policy được phê duyệt. Asset Owner xác nhận bucket cần tồn tại, loại dữ liệu được lưu và nhóm nào cần truy cập. Custodian áp dụng policy, kiểm tra cấu hình và báo cáo sai lệch.
+For example, the cloud team operates buckets according to approved policies. The Asset Owner confirms the bucket must exist, what data types are stored, and which groups need access. The Custodian applies policies, inspects configurations, and reports drift.
 
-### 3.3. Asset Owner và người phê duyệt rủi ro
+### 3.3. Asset Owner and risk approver
 
-Asset Owner có thể đánh giá và đề xuất phương án xử lý, nhưng không phải lúc nào cũng có quyền chấp nhận mọi mức rủi ro. Rủi ro vượt ngưỡng, ảnh hưởng nhiều đơn vị hoặc liên quan tới nghĩa vụ pháp lý có thể cần cấp quản lý, hội đồng rủi ro hoặc người được ủy quyền phê duyệt.
+The Asset Owner can evaluate and propose remediation options, yet does not always hold authority to accept every risk level. Risks exceeding thresholds, spanning multiple units, or involving legal obligations may require executive management, a risk committee, or an authorized delegate to approve.
 
-Danh mục tài sản cần ghi nhận cả người chịu trách nhiệm và cấp có thẩm quyền chấp nhận rủi ro nếu hai vai trò khác nhau.
+The asset catalog should record both the accountable owner and the authority empowered to accept risk if those two roles differ.
 
-## 4. Xác định Asset Owner cho từng loại tài sản
+## 4. Identifying the Asset Owner by asset type
 
-Quyền sở hữu cần gắn với tài sản cụ thể, không chỉ tên phòng ban chung. Một đơn vị có thể sở hữu nhiều dịch vụ, mỗi dịch vụ có mục đích và rủi ro khác nhau.
+Ownership must tie to concrete assets, not merely a generic department name. One unit may own multiple services, each with different purposes and risks.
 
-### 4.1. Ứng dụng và API
+### 4.1. Applications and APIs
 
-Đối với ứng dụng, ghi rõ người chịu trách nhiệm về mục đích nghiệp vụ, chức năng, dữ liệu và vòng đời. Đối với API, cần xác định chủ sở hữu của API hoặc nhóm endpoint, phiên bản, môi trường và các nhóm sử dụng.
+For applications, record who is accountable for business purpose, functionality, data, and lifecycle. For APIs, identify the owner of the API or endpoint group, versions, environments, and consuming teams.
 
-Asset Owner cần biết:
+The Asset Owner needs to know:
 
-- API phục vụ chức năng nào và đối tượng sử dụng là ai.
-- Endpoint nào được công khai, endpoint nào chỉ dùng nội bộ.
-- Dữ liệu nào được đọc, ghi, xuất hoặc truyền qua API.
-- Những hệ thống nào gọi API và API phụ thuộc vào dịch vụ nào.
-- Ai quyết định thêm, sửa, tắt hoặc thay đổi quyền của endpoint.
-- Ai tiếp nhận phát hiện về xác thực, phân quyền, giới hạn tốc độ hoặc rò rỉ dữ liệu.
+- Which function the API serves and who the target consumers are.
+- Which endpoints are public and which are internal-only.
+- Which data is read, written, exported, or transmitted via the API.
+- Which systems call the API and which services the API depends on.
+- Who decides adding, modifying, disabling, or changing endpoint permissions.
+- Who intakes findings on authentication, authorization, rate limiting, or data leakage.
 
-Nếu nhiều nhóm cùng phát triển một API, cần chỉ định một đầu mối chịu trách nhiệm tổng thể và ghi rõ người phụ trách từng thành phần.
+If multiple teams co-develop an API, designate one overall accountable point of contact and record component-level owners.
 
-### 4.2. Hạ tầng cloud và mạng
+### 4.2. Cloud and network infrastructure
 
-Tài sản cloud có thể gồm account, subscription, project, VPC/VNet, subnet, máy ảo, container cluster, load balancer, firewall, bucket, database và secret manager.
+Cloud assets can include accounts, subscriptions, projects, VPCs/VNets, subnets, VMs, container clusters, load balancers, firewalls, buckets, databases, and secrets managers.
 
-Không nên gán tất cả tài nguyên cho một tài khoản quản trị hoặc nhóm cloud chung rồi xem đó là quyền sở hữu đầy đủ. Cần phân biệt:
+Do not assign every resource to one admin account or generic cloud team and treat that as complete ownership. Distinguish:
 
-- Chủ sở hữu account hoặc nền tảng.
-- Chủ sở hữu workload chạy trong account.
-- Chủ sở hữu dữ liệu được lưu trong tài nguyên.
-- Nhóm vận hành cấu hình và giám sát.
-- Người có quyền phê duyệt thay đổi hoặc chấp nhận rủi ro.
+- Account or platform owner.
+- Owner of workloads running inside the account.
+- Owner of data stored inside resources.
+- Team operating configuration and monitoring.
+- Party authorized to approve changes or accept risk.
 
-Ví dụ, nhóm nền tảng có thể quản lý một cluster Kubernetes dùng chung. Mỗi workload trong cluster vẫn cần chủ sở hữu ứng dụng, danh tính workload và đầu mối chịu trách nhiệm về dữ liệu mà workload truy cập.
+For example, the platform team may manage a shared Kubernetes cluster. Each workload inside the cluster still needs an application owner, workload identity, and accountable contact for data accessed by the workload.
 
-### 4.3. Danh tính và quyền truy cập
+### 4.3. Identities and access permissions
 
-Danh tính là tài sản có thể tạo đường truy cập tới nhiều hệ thống. Các loại cần quản lý gồm tài khoản người dùng đặc quyền, service account, workload identity, role cloud, nhóm IAM, API key, certificate và tài khoản khẩn cấp.
+Identities are assets capable of opening access paths to many systems. Types requiring management include privileged user accounts, service accounts, workload identities, cloud roles, IAM groups, API keys, certificates, and emergency accounts.
 
-Với từng danh tính, cần xác định:
+For each identity, determine:
 
-- Ai là người hoặc nhóm bảo trợ danh tính?
-- Danh tính phục vụ ứng dụng hoặc quy trình nào?
-- Tài nguyên nào được phép truy cập?
-- Ai phê duyệt việc cấp, mở rộng hoặc thu hồi quyền?
-- Ai rà soát hoạt động và thời hạn của credential?
-- Điều gì xảy ra khi chủ sở hữu hoặc ứng dụng không còn tồn tại?
+- Which person or team sponsors the identity?
+- Which application or workflow does the identity serve?
+- Which resources is it permitted to access?
+- Who approves granting, expanding, or revoking permissions?
+- Who reviews credential activity and expiration?
+- What happens when the owner or application ceases to exist?
 
-Một service account không có người bảo trợ rõ ràng có thể tiếp tục tồn tại và giữ quyền đọc dữ liệu sau khi workload ban đầu đã bị gỡ bỏ. Asset Owner của ứng dụng cần phối hợp nhóm IAM để xác minh và thu hồi danh tính không còn cần thiết.
+A service account without a clear sponsor can persist and keep data read privileges long after its original workload was removed. The application's Asset Owner must coordinate with the IAM team to verify and revoke unneeded identities.
 
-### 4.4. Dữ liệu và kho lưu trữ
+### 4.4. Data and storage repositories
 
-Đối với database, object storage, data lake, data warehouse, backup và bản sao dữ liệu, cần phân biệt Asset Owner của nền tảng lưu trữ với Data Owner của nội dung.
+For databases, object storage, data lakes, data warehouses, backups, and data copies, distinguish the Asset Owner of the storage platform from the Data Owner of the content.
 
-Asset Owner của database có thể chịu trách nhiệm tính sẵn sàng, cấu hình và quản trị nền tảng. Data Owner quyết định mục đích sử dụng, phân loại, quyền truy cập và thời hạn lưu dữ liệu. Hai vai trò cần phối hợp khi đánh giá rủi ro truy cập, xuất dữ liệu, sao lưu hoặc chia sẻ.
+The database Asset Owner may be responsible for availability, configuration, and platform administration. The Data Owner decides usage purpose, classification, access permissions, and retention duration. Both roles must coordinate when evaluating risks around access, exports, backups, or sharing.
 
-### 4.5. Chuỗi cung ứng phần mềm
+### 4.5. Software supply chain
 
-Repository, package registry, build runner, pipeline CI/CD, artifact, container image và dependency đều có thể tạo đường tác động tới môi trường chạy.
+Repositories, package registries, build runners, CI/CD pipelines, artifacts, container images, and dependencies can all create paths affecting runtime environments.
 
-Cần chỉ định chủ sở hữu cho repository và pipeline, người phê duyệt thay đổi nhạy cảm, nhóm quản lý credential và chủ sở hữu workload nhận artifact. Nếu một pipeline có thể triển khai mã lên production, Asset Owner của dịch vụ cần hiểu ai có quyền sửa pipeline và cách xác minh nguồn phát hành.
+Assign owners for repositories and pipelines, approvers for sensitive changes, teams managing credentials, and owners of workloads consuming artifacts. If a pipeline can deploy code to production, the service's Asset Owner must understand who can edit the pipeline and how release provenance is verified.
 
-### 4.6. Nhà cung cấp và dịch vụ bên thứ ba
+### 4.6. Vendors and third-party services
 
-Tài sản thuê ngoài vẫn cần một đầu mối nội bộ chịu trách nhiệm cho quan hệ dịch vụ, cấu hình sử dụng và rủi ro phụ thuộc. Đầu mối này có thể là Vendor Owner, Service Owner hoặc Asset Owner theo mô hình tổ chức.
+Outsourced assets still need an internal contact accountable for the service relationship, usage configuration, and dependency risk. This contact may be a Vendor Owner, Service Owner, or Asset Owner depending on the organization's model.
 
-Cần ghi rõ phần nào do tổ chức quản lý, phần nào do nhà cung cấp vận hành, dữ liệu nào được chia sẻ, quyền truy cập hỗ trợ ra sao và ai theo dõi các thay đổi hợp đồng hoặc dịch vụ.
+Specify which parts the organization manages, which parts the vendor operates, what data is shared, how support access works, and who tracks contract or service changes.
 
-## 5. Ghi nhận quyền sở hữu trong danh mục tài sản
+## 5. Recording ownership in the asset catalog
 
-Một Asset Inventory hữu ích phải cho biết không chỉ tài sản là gì mà còn ai chịu trách nhiệm và cách liên hệ. Tối thiểu, mỗi bản ghi nên có các trường sau:
+A useful Asset Inventory must tell not only what an asset is, but also who is accountable and how to reach them. At minimum, each record should include these fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Asset ID | Định danh ổn định, không phụ thuộc tên hiển thị |
-| Asset name | Tên dễ nhận biết của tài sản |
-| Asset type | Ứng dụng, API, cloud resource, identity, dataset, repository... |
-| Business purpose | Mục đích nghiệp vụ và quy trình được hỗ trợ |
-| Environment | Production, staging, development hoặc sandbox |
-| Location / account | Domain, vùng cloud, account, project, subnet hoặc vị trí |
-| Asset Owner | Cá nhân hoặc vai trò chịu trách nhiệm tổng thể |
-| Owner team | Nhóm của Asset Owner |
-| Technical Owner | Người hoặc nhóm phụ trách thiết kế kỹ thuật |
-| Custodian / Operator | Nhóm vận hành và bảo trì |
-| Data Owner | Người chịu trách nhiệm đối với dữ liệu liên quan |
-| Data classification | Mức phân loại dữ liệu cao nhất hoặc các loại dữ liệu chính |
-| Criticality | Mức quan trọng đối với nghiệp vụ |
-| Exposure | Internet, partner, internal, restricted hoặc isolated |
-| Dependencies | Tài sản và dịch vụ phụ thuộc |
-| Access paths | Endpoint, role, network path hoặc giao diện quản trị |
+| Asset ID | Stable identifier independent of display names |
+| Asset name | Recognizable asset name |
+| Asset type | Application, API, cloud resource, identity, dataset, repository, etc. |
+| Business purpose | Business purpose and supported workflow |
+| Environment | Production, staging, development, or sandbox |
+| Location / account | Domain, cloud region, account, project, subnet, or location |
+| Asset Owner | Individual or role holding overall accountability |
+| Owner team | Team of the Asset Owner |
+| Technical Owner | Person or team responsible for technical design |
+| Custodian / Operator | Operations and maintenance team |
+| Data Owner | Party accountable for related data |
+| Data classification | Highest classification level or primary data categories |
+| Criticality | Business criticality level |
+| Exposure | Internet, partner, internal, restricted, or isolated |
+| Dependencies | Dependent assets and services |
+| Access paths | Endpoints, roles, network paths, or management interfaces |
 | Lifecycle status | Planned, active, deprecated, retired |
-| Review date | Ngày rà soát quyền sở hữu và thông tin |
-| Evidence | Nguồn xác minh, ticket hoặc hồ sơ phê duyệt |
+| Review date | Ownership and metadata review date |
+| Evidence | Verification source, ticket, or approval record |
 
-Thông tin liên hệ nên là nhóm hoặc vai trò ổn định nếu nhân sự thường xuyên thay đổi. Nếu ghi tên cá nhân, cần có cơ chế cập nhật khi người đó chuyển nhóm hoặc rời tổ chức.
+Contact information should use a stable team or role if personnel change frequently. If an individual's name is recorded, maintain a mechanism to update it when that person transfers teams or leaves the organization.
 
-### 5.1. Ví dụ bản ghi tài sản
+### 5.1. Example asset record
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative value |
 |---|---|
 | Asset ID | APP-CUSTOMER-API-01 |
-| Tên | Customer Profile API |
-| Loại | API service |
-| Mục đích | Cung cấp hồ sơ khách hàng cho ứng dụng |
-| Môi trường | Production và staging, quản lý thành hai bản ghi môi trường |
+| Name | Customer Profile API |
+| Type | API service |
+| Purpose | Serves customer profiles to applications |
+| Environment | Production and staging, managed as two environment records |
 | Asset Owner | Customer Platform Product Owner |
 | Technical Owner | API Engineering Lead |
 | Custodian | Platform Operations |
 | Data Owner | Customer Data Owner |
-| Dữ liệu | Hồ sơ tài khoản và thông tin liên hệ |
+| Data | Account profiles and contact info |
 | Criticality | High |
 | Exposure | Public HTTPS API |
 | Dependencies | Identity Provider, customer database, API gateway |
 | Access paths | Profile read/update endpoints, admin interface |
 | Lifecycle | Active |
-| Review date | Ngày rà soát gần nhất theo quy trình nội bộ |
+| Review date | Latest review date per internal workflow |
 | Evidence | Service catalog, repository ownership, cloud inventory |
 
-Đây là ví dụ cấu trúc. Trong hệ thống thực tế, cần dùng định danh, chủ sở hữu và mức phân loại đã được xác minh. Nếu production và staging có cấu hình, dữ liệu hoặc chủ sở hữu khác nhau, nên ghi thành các tài sản hoặc thành phần riêng để tránh gộp rủi ro.
+This is a structural example. In live systems, use verified identifiers, owners, and classification levels. If production and staging have different configurations, data, or owners, record them as separate assets or components to avoid conflating risk.
 
-### 5.2. Quy tắc chất lượng của trường Owner
+### 5.2. Quality rules for the Owner field
 
-Một trường Owner có giá trị khi đáp ứng các điều kiện:
+An Owner field is valid when it meets these criteria:
 
-- Chỉ tới một cá nhân hoặc vai trò có thể xác định.
-- Có nhóm hoặc kênh liên hệ hoạt động.
-- Người được chỉ định hiểu trách nhiệm và chấp nhận vai trò.
-- Có quyền phối hợp hoặc yêu cầu nhóm có thẩm quyền thực hiện công việc.
-- Có người thay thế hoặc quy trình chuyển giao khi vắng mặt.
-- Có ngày xác minh gần nhất và nguồn bằng chứng.
+- Points to an identifiable individual or role.
+- Has an active team or contact channel.
+- The designee understands the responsibilities and accepts the role.
+- Holds authority to coordinate or request work from execution teams.
+- Has a backup or handover workflow during absences.
+- Includes a latest verification date and evidence source.
 
-Các giá trị như “IT”, “DevOps”, “Security” hoặc “Team A” có thể là nhãn nhóm, nhưng không đủ nếu không có vai trò chịu trách nhiệm cụ thể và kênh liên hệ. Tránh dùng tên cá nhân trong trường hợp không có quy trình duy trì thông tin sau thay đổi nhân sự.
+Values such as "IT", "DevOps", "Security", or "Team A" may serve as team labels, yet are insufficient without a specific accountable role and contact channel. Avoid relying on individual names unless a process keeps records updated after personnel changes.
 
-## 6. Quyền hạn và trách nhiệm của Asset Owner
+## 6. Authority and responsibilities of the Asset Owner
 
-Asset Owner cần có đủ thẩm quyền để đưa ra hoặc điều phối các quyết định cần thiết. Nếu chịu trách nhiệm nhưng không có quyền tiếp cận thông tin, không thể yêu cầu khắc phục hoặc không có cơ chế chuyển vấn đề lên cấp quyết định, mô hình sở hữu sẽ không hiệu quả.
+The Asset Owner needs sufficient authority to make or coordinate necessary decisions. If someone is held accountable without access to information, ability to require remediation, or an escalation mechanism, the ownership model will fail.
 
-Các quyền thường cần được xác định:
+Authorities that typically need definition:
 
-- Xác nhận mục đích, phạm vi và mức độ quan trọng của tài sản.
-- Yêu cầu cập nhật danh mục và sơ đồ phụ thuộc.
-- Phê duyệt hoặc đề xuất quyền truy cập theo chính sách.
-- Yêu cầu đánh giá bảo mật trước thay đổi quan trọng.
-- Phân công nhóm thực hiện biện pháp khắc phục.
-- Quyết định ưu tiên theo tác động nghiệp vụ trong phạm vi thẩm quyền.
-- Đề xuất chấp nhận rủi ro và trình cấp có thẩm quyền phê duyệt.
-- Yêu cầu tạm dừng hoặc hạn chế chức năng khi rủi ro nghiêm trọng.
-- Xác nhận tài sản có thể ngừng sử dụng và hoàn tất thủ tục thu hồi.
+- Confirming the asset's purpose, scope, and criticality.
+- Requiring updates to the catalog and dependency diagrams.
+- Approving or proposing access permissions per policy.
+- Requiring security reviews prior to major changes.
+- Assigning teams to implement remediation measures.
+- Deciding priority based on business impact within authority.
+- Proposing risk acceptance and submitting to authorized approvers.
+- Requesting suspension or restriction of functionality during severe risk.
+- Confirming an asset can be retired and completing revocation procedures.
 
-Trách nhiệm cụ thể thường gồm:
+Specific responsibilities typically include:
 
-**Tính chính xác của danh mục.** Bảo đảm tài sản có định danh, mục đích, môi trường, phụ thuộc và trạng thái vòng đời rõ ràng.
+**Catalog accuracy.** Ensuring the asset has a clear identifier, purpose, environment, dependencies, and lifecycle status.
 
-**Phân loại và mức quan trọng.** Phối hợp Data Owner để xác định loại dữ liệu, sau đó đánh giá tác động nghiệp vụ nếu tài sản bị lộ, sửa đổi hoặc gián đoạn.
+**Classification and criticality.** Coordinating with the Data Owner to identify data types, then assessing business impact if the asset is exposed, modified, or disrupted.
 
-**Kiểm soát truy cập.** Xác định nhóm người dùng, vai trò, service account và tích hợp cần thiết; yêu cầu rà soát quyền định kỳ và khi có thay đổi.
+**Access control.** Defining needed user groups, roles, service accounts, and integrations; requiring access reviews periodically and upon changes.
 
-**Cấu hình và phơi bày.** Theo dõi endpoint công khai, cổng quản trị, bucket, network policy và các điểm truy cập có thể làm tăng bề mặt tấn công.
+**Configuration and exposure.** Tracking public endpoints, management ports, buckets, network policies, and access points that can expand the attack surface.
 
-**Khắc phục phát hiện.** Nhận phát hiện, xác nhận ảnh hưởng, chỉ định người thực hiện, thống nhất thời hạn và kiểm tra bằng chứng đóng.
+**Finding remediation.** Receiving findings, confirming impact, assigning implementers, agreeing on deadlines, and verifying closure evidence.
 
-**Quản lý thay đổi.** Đánh giá tác động bảo mật khi thêm endpoint, tích hợp, danh tính, dữ liệu hoặc thay đổi kiến trúc.
+**Change management.** Evaluating security impact when adding endpoints, integrations, identities, data, or architectural changes.
 
-**Vòng đời.** Bảo đảm tạo mới, chuyển giao, ngừng hoạt động và xóa tài sản đều có người chịu trách nhiệm.
+**Lifecycle.** Ensuring creation, handover, operation, retirement, and deletion all have accountable oversight.
 
-## 7. Phân công trách nhiệm và phối hợp
+## 7. Assigning responsibilities and coordination
 
-Một ma trận RACI giúp làm rõ ai thực hiện, ai chịu trách nhiệm cuối cùng, ai cần được tham vấn và ai cần được thông báo. RACI là cách tổ chức trách nhiệm; tổ chức cần điều chỉnh theo cơ cấu và quy định nội bộ.
+A RACI matrix clarifies who executes, who holds ultimate accountability, who is consulted, and who is informed. RACI is a way to organize accountability; organizations must tailor it to their structure and internal policies.
 
-- **R – Responsible:** trực tiếp thực hiện công việc.
-- **A – Accountable:** chịu trách nhiệm cuối cùng và bảo đảm kết quả.
-- **C – Consulted:** được tham vấn trước quyết định hoặc hành động.
-- **I – Informed:** được thông báo về kết quả.
+- **R – Responsible:** directly executes the work.
+- **A – Accountable:** holds ultimate accountability and ensures the outcome.
+- **C – Consulted:** consulted before a decision or action.
+- **I – Informed:** notified of the outcome.
 
-| Hoạt động | Asset Owner | Technical Owner / Custodian | Security | Data Owner |
+| Activity | Asset Owner | Technical Owner / Custodian | Security | Data Owner |
 |---|---|---|---|---|
-| Xác nhận mục đích và mức quan trọng | A | C | C | C |
-| Cập nhật định danh và phụ thuộc | A | R | C | I |
-| Phân loại dữ liệu | C | C | C | A/R |
-| Đề xuất yêu cầu bảo mật | A | C | R/C | C |
-| Áp dụng cấu hình kỹ thuật | A | R | C | I |
-| Rà soát quyền truy cập | A | R | C | C |
-| Đánh giá phát hiện bảo mật | A | R | R/C | C |
-| Thực hiện khắc phục | A | R | C | C |
-| Đề xuất chấp nhận rủi ro | A hoặc C theo thẩm quyền | C | C | C |
-| Ngừng và loại bỏ tài sản | A | R | C | C |
+| Confirm purpose and criticality | A | C | C | C |
+| Update identifier and dependencies | A | R | C | I |
+| Classify data | C | C | C | A/R |
+| Propose security requirements | A | C | R/C | C |
+| Apply technical configuration | A | R | C | I |
+| Review access permissions | A | R | C | C |
+| Evaluate security findings | A | R | R/C | C |
+| Implement remediation | A | R | C | C |
+| Propose risk acceptance | A or C per authority | C | C | C |
+| Retire and remove asset | A | R | C | C |
 
-Trong mỗi hoạt động nên có một vai trò A rõ ràng. Nếu có nhiều đơn vị cùng sở hữu một hệ thống, cần xác định một đầu mối chịu trách nhiệm chung và các đầu mối phụ trách thành phần. Tránh để một phát hiện có nhiều nhóm cùng được gán trách nhiệm nhưng không có ai chịu trách nhiệm cuối cùng.
+Each activity should have one clear A role. If multiple units co-own a system, designate one overall accountable point of contact and component-level leads. Avoid assigning multiple teams to a finding with no one ultimately accountable.
 
-## 8. Gắn Asset Owner với phát hiện bề mặt tấn công
+## 8. Binding the Asset Owner to attack surface findings
 
-Khi phát hiện một điểm truy cập hoặc cấu hình rủi ro, nhóm bảo mật cần chuyển thông tin tới đúng chủ sở hữu. Một bản ghi phát hiện nên liên kết tới Asset ID và bao gồm:
+When a risky access point or configuration is discovered, the security team must route it to the right owner. A finding record should link to the Asset ID and include:
 
-- Tài sản, môi trường và điểm truy cập liên quan.
-- Mô tả điều kiện phát hiện và bằng chứng có thể xác minh.
-- Dữ liệu, danh tính hoặc chức năng có thể bị ảnh hưởng.
-- Phạm vi tác động và mức độ phơi bày.
-- Biện pháp giảm thiểu được đề xuất.
-- Asset Owner và nhóm thực hiện khắc phục.
-- Mức ưu tiên, thời hạn và trạng thái xử lý.
-- Bằng chứng xác nhận sau khi khắc phục.
+- Affected asset, environment, and access point.
+- Description of the detected condition and verifiable evidence.
+- Data, identities, or functions potentially affected.
+- Blast radius and exposure level.
+- Recommended mitigation measures.
+- Asset Owner and remediating team.
+- Priority level, deadline, and remediation status.
+- Verification evidence after remediation.
 
-Asset Owner cần xem xét phát hiện trong bối cảnh nghiệp vụ. Ví dụ, một endpoint export có thể được thiết kế cho nhóm vận hành, nhưng nếu endpoint không kiểm tra vai trò phù hợp thì cần hạn chế truy cập. Asset Owner xác nhận chức năng còn cần thiết, người dùng hợp lệ và tác động khi thay đổi; nhóm kỹ thuật triển khai kiểm soát; nhóm bảo mật xác minh kết quả.
+The Asset Owner must review the finding in business context. For example, an export endpoint may be intended for operations staff, yet if it lacks proper role checks, access must be restricted. The Asset Owner confirms whether the function is still needed, who legitimate users are, and change impact; the technical team implements the control; security verifies the outcome.
 
-Không nên đóng phát hiện chỉ vì có ticket hoặc có người được gán. Cần có bằng chứng rằng biện pháp đã được áp dụng và rủi ro được giảm xuống mức chấp nhận được. Nếu không thể khắc phục đúng hạn, Asset Owner cần ghi nhận lý do, biện pháp bù trừ, thời hạn xem xét lại và trình cấp có thẩm quyền nếu cần chấp nhận rủi ro.
+Do not close a finding simply because a ticket exists or someone was assigned. Evidence is required proving the control was applied and risk was reduced to an acceptable level. If remediation cannot meet the deadline, the Asset Owner must record the reason, compensating controls, a re-review deadline, and escalate for risk acceptance if needed.
 
-### 8.1. Ví dụ quy trình xử lý phát hiện
+### 8.1. Example finding handling workflow
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện điểm truy cập hoặc cấu hình rủi ro"] --> B["Liên kết phát hiện với Asset ID"]
-    B --> C["Xác định Asset Owner và nhóm thực hiện"]
-    C --> D["Owner xác nhận mục đích và tác động"]
-    D --> E["Chọn biện pháp và thời hạn"]
-    E --> F["Nhóm kỹ thuật thực hiện khắc phục"]
-    F --> G["Security hoặc người được giao xác minh"]
-    G --> H{"Biện pháp đạt yêu cầu?"}
-    H -->|Có| I["Ghi bằng chứng và đóng phát hiện"]
-    H -->|Chưa| J["Mở lại hoặc điều chỉnh kế hoạch"]
+    A["Risky access point or config detected"] --> B["Link finding to Asset ID"]
+    B --> C["Identify Asset Owner and execution team"]
+    C --> D["Owner confirms purpose and impact"]
+    D --> E["Select mitigation and deadline"]
+    E --> F["Technical team implements remediation"]
+    F --> G["Security or designee verifies"]
+    G --> H{"Control meets requirements?"}
+    H -->|Yes| I["Record evidence and close finding"]
+    H -->|No| J["Reopen or adjust plan"]
     J --> E
 ~~~
 
-## 9. Quản lý quyền truy cập theo trách nhiệm sở hữu
+## 9. Managing access permissions by ownership accountability
 
-Asset Owner cần bảo đảm quyền truy cập phản ánh nhu cầu công việc và được rà soát theo lịch. Đây là điểm quan trọng vì danh tính, vai trò và credential có thể tạo ra đường truy cập tới nhiều tài sản.
+The Asset Owner must ensure access permissions reflect job needs and are reviewed on schedule. This is crucial because identities, roles, and credentials can open paths to multiple assets.
 
-Một chu kỳ rà soát quyền thường gồm:
+An access review cycle typically includes:
 
-1. Xuất danh sách người dùng, nhóm, vai trò, service account và quyền đặc biệt.
-2. Đối chiếu mỗi quyền với mục đích nghiệp vụ và người bảo trợ.
-3. Xác định quyền không còn cần, quyền quá rộng, tài khoản không hoạt động và credential không rõ chủ sở hữu.
-4. Yêu cầu thu hẹp hoặc thu hồi quyền theo quy trình phê duyệt.
-5. Xác minh thay đổi đã được áp dụng.
-6. Lưu kết quả, ngoại lệ và thời hạn rà soát tiếp theo.
+1. Exporting lists of users, groups, roles, service accounts, and special privileges.
+2. Reconciling each permission against business purpose and sponsor.
+3. Identifying unneeded permissions, overly broad rights, inactive accounts, and unowned credentials.
+4. Requesting narrowing or revocation of permissions via approval workflows.
+5. Verifying changes have been applied.
+6. Saving results, exceptions, and next review dates.
 
-Asset Owner cần phối hợp Data Owner khi quyền đó cho phép đọc hoặc xuất dữ liệu nhạy cảm. Với quyền quản trị cloud, quyền giả lập role, quyền truy cập production hoặc quyền sửa pipeline, cần áp dụng cơ chế phê duyệt và giám sát tương ứng với mức độ ảnh hưởng.
+The Asset Owner must coordinate with the Data Owner whenever permissions allow reading or exporting sensitive data. For cloud admin rights, role assumption rights, production access, or pipeline edit rights, apply approvals and monitoring commensurate with impact.
 
-Không nên để Asset Owner tự phê duyệt mọi quyền của chính tài khoản cá nhân mình nếu chính sách yêu cầu kiểm soát độc lập. Các quyền đặc quyền hoặc ngoại lệ quan trọng có thể cần người quản lý khác, nhóm IAM hoặc quy trình phân tách nhiệm vụ phê duyệt.
+Do not let the Asset Owner self-approve all permissions for their own personal account where policy requires independent oversight. Privileged access or major exceptions may require another manager, the IAM team, or a separation-of-duties approval workflow.
 
-## 10. Tài sản dùng chung và quyền sở hữu nhiều lớp
+## 10. Shared assets and layered ownership
 
-Một số tài sản phục vụ nhiều sản phẩm hoặc đơn vị, ví dụ API gateway, Kubernetes cluster, nền tảng đăng nhập, hệ thống log, mạng dùng chung hoặc data warehouse. Việc chỉ định một Asset Owner chung là cần thiết nhưng chưa đủ để quản lý mọi rủi ro ở cấp workload và dữ liệu.
+Some assets serve multiple products or units, such as an API gateway, Kubernetes cluster, login platform, logging system, shared network, or data warehouse. Designating one general Asset Owner is necessary yet insufficient to manage every risk at workload and data layers.
 
-Nên chia quyền sở hữu theo lớp:
+Divide ownership by layer:
 
-- **Nền tảng dùng chung:** chịu trách nhiệm về tính sẵn sàng, cấu hình nền tảng, ranh giới mạng và các chức năng dùng chung.
-- **Ứng dụng hoặc workload:** chịu trách nhiệm về mã nguồn, cấu hình ứng dụng, endpoint và quyền mà workload yêu cầu.
-- **Dữ liệu:** chịu trách nhiệm về phân loại, mục đích sử dụng, chia sẻ và thời hạn lưu.
-- **Danh tính:** chịu trách nhiệm về việc bảo trợ, cấp quyền và thu hồi danh tính.
-- **Tích hợp bên ngoài:** chịu trách nhiệm về cấu hình kết nối, dữ liệu chia sẻ và quan hệ với nhà cung cấp.
+- **Shared platform:** accountable for availability, platform configuration, network boundaries, and shared capabilities.
+- **Application or workload:** accountable for source code, application configuration, endpoints, and permissions requested by the workload.
+- **Data:** accountable for classification, usage purpose, sharing, and retention periods.
+- **Identity:** accountable for sponsoring, provisioning, and revoking identities.
+- **External integrations:** accountable for connection configuration, shared data, and vendor relationships.
 
-Ví dụ, nhóm nền tảng sở hữu cluster Kubernetes. Nhóm sản phẩm sở hữu workload chạy trên cluster. Data Owner chịu trách nhiệm đối với tập dữ liệu workload sử dụng. Nhóm IAM quản lý workload identity. Khi phát hiện một pod có quyền đọc nhiều namespace, các nhóm cần phối hợp: Asset Owner của workload xác nhận nhu cầu; nhóm nền tảng kiểm tra policy; nhóm IAM điều chỉnh danh tính; Data Owner xác nhận phạm vi dữ liệu.
+For example, the platform team owns the Kubernetes cluster. Product teams own workloads running on the cluster. The Data Owner is accountable for datasets used by workloads. The IAM team manages workload identities. When a pod is found with read permissions across multiple namespaces, the teams must coordinate: the workload's Asset Owner confirms the need; the platform team checks policies; IAM adjusts the identity; the Data Owner confirms data scope.
 
-## 11. Tài sản không có chủ sở hữu và chuyển giao trách nhiệm
+## 11. Unowned assets and ownership transfers
 
-Tài sản không có chủ sở hữu rõ ràng thường xuất hiện khi nhân sự rời tổ chức, dự án kết thúc, ứng dụng được chuyển nhóm hoặc tài nguyên được tạo tự động. Các tài sản này có thể vẫn công khai, giữ dữ liệu hoặc có credential còn hiệu lực.
+Assets without clear ownership often arise when personnel leave, projects end, applications switch teams, or resources are auto-created. These assets may remain public, retain data, or hold active credentials.
 
-### 11.1. Phát hiện tài sản không có chủ sở hữu
+### 11.1. Detecting unowned assets
 
-Các dấu hiệu thường gặp:
+Common indicators include:
 
-- Trường Owner trống hoặc chỉ ghi tên phòng ban không còn tồn tại.
-- Người liên hệ không còn làm việc với tổ chức.
-- Repository không có nhóm duy trì.
-- Service account không có ứng dụng bảo trợ.
-- Domain hoặc bucket không rõ mục đích.
-- Tài nguyên cloud còn chạy sau khi dự án kết thúc.
-- Không có nhóm chịu trách nhiệm nhận cảnh báo hoặc xử lý lỗ hổng.
+- Blank Owner field or listing a department that no longer exists.
+- Listed contact no longer works with the organization.
+- Repository with no maintaining team.
+- Service account with no sponsoring application.
+- Domain or bucket with unclear purpose.
+- Cloud resources still running after a project ended.
+- No team designated to receive alerts or remediate vulnerabilities.
 
-Khi phát hiện, ghi nhận trạng thái unassigned hoặc orphaned, mức phơi bày, dữ liệu, quyền và phụ thuộc. Chuyển vấn đề tới đơn vị quản lý tài sản hoặc người quản lý cấp trên để chỉ định chủ sở hữu tạm thời và quyết định giữ, chuyển giao hoặc ngừng tài sản.
+When discovered, record unassigned or orphaned status, exposure level, data, permissions, and dependencies. Escalate to the asset governance unit or upper management to assign an interim owner and decide whether to keep, transfer, or retire the asset.
 
-Trong thời gian chưa xác định được chủ sở hữu, nhóm vận hành có thể áp dụng biện pháp bảo vệ theo quy trình ứng phó và quản trị đã được phê duyệt. Không tự ý xóa tài sản hoặc thay đổi chức năng nghiệp vụ chỉ vì chưa có người nhận trách nhiệm.
+While ownership remains undetermined, operations teams may apply protective controls under approved response and governance procedures. Do not arbitrarily delete assets or alter business functionality simply because no one has claimed responsibility.
 
-### 11.2. Chuyển giao Asset Owner
+### 11.2. Asset Owner handover
 
-Khi chuyển giao, cần có người bàn giao và người tiếp nhận xác nhận tối thiểu:
+During handover, both the outgoing and incoming parties must confirm at minimum:
 
-- Mục đích, phạm vi và trạng thái tài sản.
-- Danh mục thành phần, endpoint và phụ thuộc.
-- Loại dữ liệu và yêu cầu bảo vệ.
-- Danh sách danh tính, quyền và credential liên quan.
-- Phát hiện bảo mật đang mở và ngoại lệ rủi ro.
-- Lịch bảo trì, backup, giám sát và rà soát quyền.
-- Nhà cung cấp, hợp đồng và đầu mối vận hành.
-- Vị trí tài liệu, cấu hình và bằng chứng.
+- Asset purpose, scope, and status.
+- Inventory of components, endpoints, and dependencies.
+- Data types and protection requirements.
+- List of related identities, permissions, and credentials.
+- Open security findings and risk exceptions.
+- Maintenance, backup, monitoring, and access review schedules.
+- Vendors, contracts, and operational contacts.
+- Locations of documentation, configurations, and evidence.
 
-Sau khi tiếp nhận, cập nhật danh mục, hệ thống ticket, service catalog và kênh cảnh báo. Việc thay đổi trường Owner trong một bảng nhưng không cập nhật nơi khác có thể khiến phát hiện vẫn được gửi tới nhóm cũ.
+After acceptance, update the catalog, ticketing system, service catalog, and alert channels. Updating the Owner field in one table without updating other systems can leave findings routed to the old team.
 
-## 12. Asset Owner trong vòng đời tài sản
+## 12. Asset Owner across the asset lifecycle
 
-Quyền sở hữu phải được xác định từ lúc đề xuất tài sản đến khi tài sản được loại bỏ. Mỗi giai đoạn có các trách nhiệm khác nhau.
+Ownership must be defined from asset proposal through asset removal. Each stage carries different duties.
 
-| Giai đoạn | Trách nhiệm của Asset Owner | Bằng chứng có thể lưu |
+| Stage | Asset Owner responsibility | Evidence that can be stored |
 |---|---|---|
-| Đề xuất | Nêu mục đích, nhu cầu, dữ liệu và người chịu trách nhiệm | Yêu cầu tạo tài sản, phê duyệt nghiệp vụ |
-| Thiết kế | Xác định mức quan trọng, yêu cầu bảo mật và phụ thuộc | Kiến trúc, phân loại dữ liệu, đánh giá rủi ro |
-| Tạo mới | Bảo đảm định danh và Owner được ghi trong inventory | Asset ID, service catalog, IaC metadata |
-| Vận hành | Theo dõi truy cập, cấu hình, lỗ hổng và thay đổi | Review log, ticket, kết quả kiểm tra |
-| Thay đổi | Đánh giá tác động tới dữ liệu, endpoint, danh tính và ranh giới tin cậy | Change record, phê duyệt, sơ đồ cập nhật |
-| Chuyển giao | Xác nhận người tiếp nhận và chuyển toàn bộ trách nhiệm | Biên bản bàn giao, cập nhật Owner |
-| Ngừng sử dụng | Xác nhận dữ liệu, quyền, tích hợp và tài nguyên được xử lý | Decommission record, xác nhận thu hồi |
+| Proposal | State purpose, need, data, and accountable party | Asset creation request, business approval |
+| Design | Define criticality, security requirements, and dependencies | Architecture, data classification, risk assessment |
+| Creation | Ensure identifier and Owner are recorded in inventory | Asset ID, service catalog, IaC metadata |
+| Operations | Track access, config, vulnerabilities, and changes | Review logs, tickets, check results |
+| Change | Assess impact on data, endpoints, identities, and trust boundaries | Change record, approvals, updated diagrams |
+| Handover | Confirm incoming party and transfer full accountability | Handover record, Owner update |
+| Decommissioning | Confirm data, permissions, integrations, and resources are handled | Decommission record, revocation confirmation |
 
-Một tài sản chỉ nên được đánh dấu retired khi các bước cần thiết đã hoàn tất. Việc tắt giao diện người dùng chưa chắc đã loại bỏ endpoint, DNS, bucket, backup, service account hoặc quyền truy cập còn tồn tại.
+An asset should be marked `retired` only after required steps finish. Turning off a user interface does not guarantee that endpoints, DNS, buckets, backups, service accounts, or remaining permissions have been eliminated.
 
-## 13. Ví dụ thực tế: quyền sở hữu một dịch vụ báo cáo
+## 13. Practical example: ownership of a reporting service
 
-Một tổ chức có dịch vụ báo cáo doanh thu gồm frontend, API, worker, hàng đợi, database, bucket chứa file xuất và pipeline triển khai. Dịch vụ đọc dữ liệu giao dịch, tạo file CSV và cho người dùng tải xuống.
+An organization runs a revenue reporting service comprising a frontend, API, worker, queue, database, export bucket, and deployment pipeline. The service reads transaction data, builds CSV files, and lets users download them.
 
-Quyền sở hữu có thể được phân công như sau:
+Ownership can be assigned as follows:
 
-| Thành phần | Vai trò sở hữu | Trách nhiệm |
+| Component | Ownership role | Responsibility |
 |---|---|---|
-| Dịch vụ báo cáo | Asset Owner: chủ sản phẩm báo cáo | Mục đích, mức quan trọng, rủi ro và ưu tiên |
-| API và worker | Technical Owner: nhóm phát triển báo cáo | Xác thực, phân quyền, xử lý dữ liệu và sửa lỗi |
-| Cluster và hàng đợi | Platform Owner | Cấu hình nền tảng, mạng, giám sát và vận hành |
-| Bucket báo cáo | Storage Custodian; Asset Owner của dịch vụ phối hợp | Policy lưu trữ, mã hóa, vòng đời và quyền đọc |
-| Dữ liệu giao dịch | Data Owner: đơn vị nghiệp vụ dữ liệu | Phân loại, mục đích sử dụng, trường được xuất |
-| Pipeline | CI/CD Owner | Bảo vệ pipeline, credential và quyền phát hành |
-| Giám sát | Security Operations | Theo dõi truy cập bất thường và cảnh báo |
+| Reporting service | Asset Owner: reporting product owner | Purpose, criticality, risk, and priority |
+| API and worker | Technical Owner: reporting dev team | Authentication, authorization, data processing, and bug fixes |
+| Cluster and queue | Platform Owner | Platform config, networking, monitoring, and operations |
+| Reporting bucket | Storage Custodian; coordinated with service Asset Owner | Storage policy, encryption, lifecycle, and read permissions |
+| Transaction data | Data Owner: data business unit | Classification, intended use, exportable fields |
+| Pipeline | CI/CD Owner | Protecting pipeline, credentials, and release rights |
+| Monitoring | Security Operations | Tracking anomalous access and alerts |
 
-Giả sử nhóm bảo mật phát hiện URL tải báo cáo có thời hạn quá dài và người dùng có thể chia sẻ URL cho người khác. Asset Owner của dịch vụ cần xác nhận yêu cầu nghiệp vụ về chia sẻ, thời hạn và người nhận hợp lệ. Data Owner xác nhận mức nhạy cảm của dữ liệu trong báo cáo. Nhóm phát triển thay đổi cơ chế cấp URL; nhóm lưu trữ xác minh bucket vẫn riêng tư; nhóm bảo mật kiểm tra lại hành vi.
+Suppose the security team finds report download URLs expire too slowly and users can share URLs with others. The service's Asset Owner must confirm business requirements for sharing, expiration, and valid recipients. The Data Owner confirms the sensitivity of data inside reports. The dev team modifies the URL issuance mechanism; the storage team verifies the bucket stays private; security re-tests the behavior.
 
-Nếu không có Asset Owner, mỗi nhóm có thể chỉ xử lý phần kỹ thuật của mình mà không ai quyết định thời hạn URL phù hợp hoặc chịu trách nhiệm xác nhận rủi ro tổng thể của chức năng báo cáo.
+Without an Asset Owner, each team might handle only its own technical piece while nobody decides an appropriate URL lifetime or takes accountability for the reporting feature's overall risk.
 
-## 14. Chỉ số đánh giá chất lượng quản lý quyền sở hữu
+## 14. Metrics for evaluating ownership management quality
 
-Tổ chức có thể theo dõi các chỉ số sau để đánh giá mức độ đầy đủ và hiệu quả của mô hình Asset Owner:
+Organizations can track these metrics to assess completeness and effectiveness of the Asset Owner model:
 
-- **Tỷ lệ tài sản có Owner hợp lệ:** số tài sản có chủ sở hữu được xác nhận chia cho tổng số tài sản cần quản lý.
-- **Tỷ lệ Owner được xác minh gần đây:** số bản ghi được rà soát trong chu kỳ quy định.
-- **Tỷ lệ tài sản quan trọng có đủ vai trò:** có Asset Owner, Technical Owner, Custodian và Data Owner khi phù hợp.
-- **Tỷ lệ phát hiện có Owner nhận xử lý:** số phát hiện được gán đúng chủ sở hữu và có thời hạn.
-- **Thời gian xác nhận quyền sở hữu:** thời gian từ lúc phát hiện tài sản chưa rõ Owner tới khi chỉ định được đầu mối.
-- **Tỷ lệ bàn giao hoàn tất:** số lần thay đổi Owner có hồ sơ và cập nhật inventory đầy đủ.
-- **Tỷ lệ tài khoản dịch vụ có người bảo trợ:** số service account có ứng dụng và Owner hợp lệ.
-- **Tỷ lệ tài sản retired được đối soát:** số tài sản ngừng sử dụng đã xử lý dữ liệu, quyền và phụ thuộc.
+- **Valid owner coverage:** assets with a confirmed owner divided by total managed assets.
+- **Recently verified owner rate:** records reviewed within the defined cycle.
+- **Critical assets with complete roles:** having Asset Owner, Technical Owner, Custodian, and Data Owner as appropriate.
+- **Findings accepted by owner:** findings assigned to the right owner with a deadline.
+- **Ownership assignment time:** time from discovering an unowned asset to designating an accountable contact.
+- **Handover completion rate:** owner changes with complete documentation and catalog updates.
+- **Service account sponsorship rate:** service accounts with valid sponsoring applications and owners.
+- **Retired asset reconciliation rate:** retired assets with verified handling of data, permissions, and dependencies.
 
-Không nên chỉ tối đa hóa tỷ lệ có Owner bằng cách điền một tên bất kỳ. Một Owner hợp lệ cần hiểu trách nhiệm, có kênh liên hệ và có khả năng điều phối quyết định. Cần lấy mẫu xác minh để bảo đảm dữ liệu trong inventory phản ánh thực tế.
+Do not maximize owner coverage merely by filling in arbitrary names. A valid owner must understand accountability, have a contact channel, and possess coordination authority. Sample records periodically to verify the catalog reflects reality.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-**Gán Owner là một nhóm chung chung.** Nhãn phòng ban không cho biết ai chịu trách nhiệm cuối cùng. Cần chỉ định vai trò hoặc cá nhân có thể nhận yêu cầu và ra quyết định.
+**Assigning a generic team as Owner.** A department label does not show who holds ultimate accountability. Designate a role or individual able to receive requests and make decisions.
 
-**Nhầm người vận hành với Asset Owner.** Người quản trị có thể biết cấu hình nhưng không chịu trách nhiệm về mục đích nghiệp vụ hoặc chấp nhận rủi ro. Ghi riêng vai trò sở hữu và vận hành.
+**Confusing the operator with the Asset Owner.** An administrator may know configurations yet not be accountable for business purpose or risk acceptance. Record ownership and operations roles separately.
 
-**Không chỉ định Data Owner.** Ứng dụng có thể chứa nhiều loại dữ liệu. Nếu không có Data Owner, việc quyết định quyền xuất, chia sẻ hoặc thời hạn lưu có thể thiếu căn cứ.
+**Omitting the Data Owner.** An application can hold multiple data types. Without a Data Owner, decisions on export, sharing, or retention lack proper basis.
 
-**Một Owner cho mọi tài sản trong hệ thống dùng chung.** Nền tảng và workload có rủi ro khác nhau. Cần quyền sở hữu theo lớp và một đầu mối tổng thể cho từng phạm vi.
+**One Owner for everything in a shared system.** Platforms and workloads carry different risks. Use layered ownership plus one overall contact per scope.
 
-**Không cập nhật khi nhân sự thay đổi.** Owner cũ có thể rời nhóm trong khi cảnh báo vẫn gửi về họ. Duy trì nhóm liên hệ, người thay thế và quy trình chuyển giao.
+**Failing to update upon staff changes.** Old owners may leave while alerts keep going to them. Maintain team contacts, backups, and handover workflows.
 
-**Đóng phát hiện khi đã giao ticket.** Gán người xử lý không chứng minh rủi ro đã được giảm. Cần xác minh biện pháp và lưu bằng chứng.
+**Closing findings once a ticket is assigned.** Assigning an implementer does not prove risk was reduced. Verify controls and retain evidence.
 
-**Để tài sản mồ côi tiếp tục hoạt động.** Domain, bucket, repository hoặc service account cũ có thể vẫn mở đường truy cập. Cần phát hiện, chỉ định Owner tạm thời và quyết định xử lý theo quy trình.
+**Letting orphaned assets keep running.** Old domains, buckets, repositories, or service accounts may still leave access paths open. Discover, assign an interim owner, and decide handling per workflow.
 
-**Không phân biệt quyền sở hữu với quyền phê duyệt.** Asset Owner có thể đề xuất phương án nhưng quyết định chấp nhận rủi ro nghiêm trọng có thể thuộc cấp khác. Ghi rõ thẩm quyền và đường chuyển cấp.
+**Confusing ownership with approval authority.** The Asset Owner may propose options, yet severe risk acceptance may belong to another level. Document authorities and escalation paths clearly.
 
-## 16. Quy trình thiết lập và duy trì Asset Owner
+## 16. Process for establishing and maintaining Asset Owners
 
-Một quy trình có thể áp dụng trong tổ chức gồm các bước:
+An organizational workflow can follow these steps:
 
-1. Thu thập danh mục tài sản từ service catalog, cloud inventory, repository, DNS, IAM, hệ thống mạng và các nhóm vận hành.
-2. Chuẩn hóa Asset ID và phân loại tài sản theo ứng dụng, dữ liệu, hạ tầng, danh tính, mạng và chuỗi cung ứng.
-3. Xác định mục đích nghiệp vụ, môi trường, mức quan trọng, dữ liệu và phụ thuộc của từng tài sản.
-4. Chỉ định Asset Owner có thẩm quyền và các vai trò phối hợp như Data Owner, Technical Owner, Custodian.
-5. Xác nhận người được chỉ định hiểu và chấp nhận trách nhiệm; ghi nhóm liên hệ và người thay thế.
-6. Lưu quyền sở hữu vào nguồn inventory chính thức và liên kết với ticket, cảnh báo, quy trình thay đổi.
-7. Gắn phát hiện bảo mật với Asset ID và Asset Owner; xác định người thực hiện, thời hạn và cách xác minh.
-8. Rà soát quyền sở hữu theo chu kỳ và khi có thay đổi nhân sự, tổ chức, kiến trúc hoặc nhà cung cấp.
-9. Xử lý tài sản không có Owner, chuyển giao trách nhiệm hoặc loại bỏ tài sản hết nhu cầu.
-10. Theo dõi chỉ số và lấy mẫu xác minh để cải thiện chất lượng dữ liệu sở hữu.
+1. Collect asset lists from service catalogs, cloud inventories, repositories, DNS, IAM, networks, and operations teams.
+2. Normalize Asset IDs and classify assets across applications, data, infrastructure, identities, networks, and supply chain.
+3. Determine business purpose, environment, criticality, data, and dependencies for each asset.
+4. Designate an authorized Asset Owner and coordinating roles such as Data Owner, Technical Owner, and Custodian.
+5. Confirm designees understand and accept accountability; record contact teams and backups.
+6. Store ownership in the authoritative inventory and link to ticketing, alerting, and change workflows.
+7. Bind security findings to Asset IDs and Asset Owners; set assignees, deadlines, and verification methods.
+8. Review ownership periodically and upon personnel, organizational, architectural, or vendor changes.
+9. Handle unowned assets, transfer accountability, or remove assets no longer needed.
+10. Track metrics and sample-verify to improve ownership data quality.
 
-Có thể dùng checklist sau trong một lần rà soát:
+Use the following checklist during a review:
 
-- [ ] Tài sản có Asset ID và mô tả mục đích rõ ràng.
-- [ ] Asset Owner đã được xác nhận và có kênh liên hệ.
-- [ ] Technical Owner và Custodian được ghi nhận khi cần.
-- [ ] Data Owner và phân loại dữ liệu đã xác định.
-- [ ] Môi trường, mức quan trọng và mức phơi bày được cập nhật.
-- [ ] Endpoint, danh tính và phụ thuộc chính được liên kết.
-- [ ] Các phát hiện mở có người nhận và thời hạn xử lý.
-- [ ] Quyền truy cập và ngoại lệ rủi ro được rà soát.
-- [ ] Lịch sử thay đổi và chuyển giao có thể truy vết.
-- [ ] Tài sản không còn sử dụng có kế hoạch thu hồi và loại bỏ.
+- [ ] The asset has a clear Asset ID and purpose description.
+- [ ] The Asset Owner is confirmed with a contact channel.
+- [ ] Technical Owner and Custodian are recorded where needed.
+- [ ] Data Owner and data classification are defined.
+- [ ] Environment, criticality, and exposure are updated.
+- [ ] Key endpoints, identities, and dependencies are linked.
+- [ ] Open findings have assignees and remediation deadlines.
+- [ ] Access permissions and risk exceptions are reviewed.
+- [ ] Change and handover history is traceable.
+- [ ] Unused assets have a revocation and retirement plan.
 
-## Kết luận
+## Conclusion
 
-Asset Owner tạo ra đầu mối chịu trách nhiệm rõ ràng cho từng tài sản trong bề mặt tấn công. Vai trò này kết nối mục đích nghiệp vụ, quyền truy cập, yêu cầu bảo mật, vận hành và xử lý rủi ro. Để mô hình hoạt động, tổ chức cần ghi nhận Owner theo định danh tài sản cụ thể, phân biệt với Data Owner và Custodian, trao quyền điều phối phù hợp, liên kết phát hiện với người chịu trách nhiệm và duy trì chuyển giao trong suốt vòng đời. Khi quyền sở hữu được xác minh và cập nhật thường xuyên, các nhóm có thể xử lý điểm phơi bày đúng người, ưu tiên rủi ro có căn cứ và tránh để tài sản quan trọng hoặc tài sản mồ côi nằm ngoài kiểm soát.
+The Asset Owner establishes a clear point of accountability for every asset in the attack surface. This role connects business purpose, access permissions, security requirements, operations, and risk handling. For the model to work, organizations must record owners against specific asset identifiers, distinguish them from Data Owners and Custodians, grant appropriate coordination authority, link findings to accountable individuals, and sustain handovers throughout the lifecycle. When ownership is verified and kept current, teams can resolve exposures through the right people, prioritize risks on solid grounds, and prevent critical or orphaned assets from slipping out of control.

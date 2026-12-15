@@ -1,566 +1,566 @@
-# Tài sản định danh
+# Identity Assets
 
-## 1. Vì sao cần phân loại tài sản định danh?
+## 1. Why Classify Identity Assets?
 
-Một tài khoản bị chiếm quyền có thể mở đường tới nhiều tài sản khác: dữ liệu khách hàng, chức năng quản trị, kho bí mật hoặc quyền phát hành phần mềm. Nếu chỉ kiểm kê cơ sở dữ liệu và máy chủ, nhóm có thể bỏ sót những thành phần quyết định ai được sử dụng chúng.
+A compromised account can open the path to many other assets: customer data, administrative functions, secret stores, or software release privileges. If a team inventories only databases and servers, it can miss the components that decide who is allowed to use them.
 
-**Tài sản định danh** trong bài này là các thực thể và bản ghi dùng để biểu diễn chủ thể, thiết lập danh tính và duy trì quan hệ danh tính trong hệ thống. Khi phân tích bảo mật, cần kiểm kê thêm thông tin xác thực, phiên, dữ liệu quyền và cấu hình tin cậy liên quan vì chúng quyết định cách danh tính được chứng minh và sử dụng.
+**Identity assets** in this lesson are entities and records used to represent principals, establish identity, and maintain identity relationships within a system. During security analysis, related credentials, sessions, permission data, and trust configurations must also be inventoried because they determine how identity is proven and used.
 
-Ví dụ:
+Examples:
 
-- Tài khoản người dùng và tài khoản dịch vụ.
-- Mã chủ thể, quan hệ giữa tài khoản với tổ chức và liên kết tài khoản.
-- Mật khẩu, khóa xác thực, khóa API hoặc bộ kiểm chứng tương ứng.
-- Phiên đăng nhập, token truy cập, token làm mới và mã khôi phục.
-- Vai trò, quan hệ thành viên và chính sách ánh xạ danh tính sang quyền.
-- Cấu hình chấp nhận nhà cung cấp danh tính và khóa kiểm chứng.
+- User accounts and service accounts.
+- Subject identifiers, account-to-organization memberships, and account links.
+- Passwords, authentication keys, API keys, or corresponding verifiers.
+- Login sessions, access tokens, refresh tokens, and recovery codes.
+- Roles, membership relationships, and policies mapping identity to permissions.
+- Accepted identity provider configurations and verification keys.
 
-Các nhóm trên có tính chất khác nhau. Một mã tài khoản không tự là bí mật; một token mà ai sở hữu cũng có thể dùng để truy cập lại cần được bảo vệ như thông tin trao quyền. Một khóa công khai có thể không cần giữ kín nhưng vẫn cần được bảo vệ khỏi thay thế trái phép.
+These groups have different properties. An account ID is not inherently secret; a bearer token that anyone holding it can use to access resources must be protected as privilege-granting information. A public key may not need to be kept secret, yet still needs protection against unauthorized replacement.
 
-Mục đích phân loại là chuyển khác biệt đó thành yêu cầu cụ thể về xác thực, phân quyền, bảo vệ dữ liệu, logging và phục hồi.
+The purpose of classification is to translate those differences into concrete requirements for authentication, authorization, data protection, logging, and recovery.
 
-Sau bài học này, người học có thể nhận diện tài sản định danh, phân tích tác động khi chúng bị lộ hoặc thay đổi, lập hồ sơ vòng đời và liên kết chúng với yêu cầu bảo mật có thể kiểm chứng.
+After this lesson, learners can identify identity assets, analyze the impact of their disclosure or modification, document their lifecycles, and link them to verifiable security requirements.
 
-## 2. Phân biệt các khái niệm nền tảng
+## 2. Distinguishing Foundational Concepts
 
-### 2.1. Chủ thể, danh tính và mã định danh
+### 2.1. Subject, Identity, and Identifier
 
-**Chủ thể — subject** là người, dịch vụ hoặc thực thể có thể yêu cầu thực hiện hành động.
+A **subject** is a person, service, or entity capable of requesting actions.
 
-**Danh tính — identity** là sự biểu diễn chủ thể trong một bối cảnh. Cùng một người có thể có tài khoản làm việc, tài khoản quản trị và tài khoản tại một tổ chức khách hàng.
+An **identity** is the representation of a subject within a context. The same person may have a work account, an administrative account, and an account in a customer organization.
 
-**Mã định danh — identifier** là giá trị dùng để tham chiếu danh tính trong phạm vi nhất định, như mã người dùng hoặc mã tài khoản dịch vụ.
+An **identifier** is a value used to reference an identity within a defined scope, such as a user ID or service account ID.
 
-Cần ghi rõ phạm vi duy nhất. Một mã người dùng chỉ duy nhất trong một nhà cung cấp danh tính không nên được dùng như giá trị duy nhất toàn hệ thống nếu không gắn với nguồn phát hành.
+The uniqueness scope must be explicitly stated. A user ID unique only within one identity provider should not be used as a globally unique system value without binding it to its issuing source.
 
-Ví dụ, hai nguồn có thể cùng phát hành mã chủ thể `user-42`. Hệ thống cần phân biệt bằng cặp nguồn danh tính và mã chủ thể, hoặc một ánh xạ nội bộ được quản lý tương đương.
+For example, two sources may both issue subject ID `user-42`. The system must distinguish them by the pair of identity source and subject ID, or an equivalently managed internal mapping.
 
-Tên hiển thị và địa chỉ email có thể thay đổi hoặc được cấp lại. Việc chọn chúng làm khóa liên kết lâu dài cần đánh giá rủi ro, thay vì mặc nhiên coi đó là danh tính bất biến.
+Display names and email addresses can change or be reassigned. Choosing them as long-lived linking keys requires risk evaluation rather than assuming they are immutable identities.
 
-### 2.2. Thông tin xác thực và phiên
+### 2.2. Credentials and Sessions
 
-**Thông tin xác thực** hỗ trợ chứng minh danh tính hoặc quyền sử dụng một cơ chế. Ví dụ gồm bí mật đăng nhập, khóa riêng, khóa API và bằng chứng được phát hành bởi nguồn tin cậy.
+**Credentials** support proving an identity or the right to use a mechanism. Examples include login secrets, private keys, API keys, and assertions issued by trusted sources.
 
-**Phiên** duy trì ngữ cảnh sau khi đăng nhập. Cookie phiên hoặc token có thể cho phép thực hiện hành động mà không nhập lại mật khẩu trong mỗi yêu cầu.
+**Sessions** maintain context after sign-in. A session cookie or token can allow actions without re-entering a password on every request.
 
-Tùy cơ chế, hệ thống lưu bí mật, bộ kiểm chứng hoặc tham chiếu tới nơi bảo vệ bí mật. Không nên coi mọi bản ghi là cùng một loại dữ liệu hoặc áp dụng cùng cách lưu trữ.
+Depending on the mechanism, the system stores a secret, a verifier, or a reference to where the secret is protected. Do not treat all records as the same data type or apply the same storage approach.
 
-Với mật khẩu, yêu cầu thường cần hướng tới bộ kiểm chứng một chiều phù hợp thay vì lưu dạng có thể đọc lại. Khóa dùng để ký hoặc xác thực dịch vụ lại cần cơ chế quản lý khóa theo chức năng thực tế của nó.
+For passwords, requirements generally aim for an appropriate one-way verifier rather than readable storage. Keys used for signing or service authentication require key management mechanisms suited to their actual function.
 
-### 2.3. Danh tính và quyền truy cập
+### 2.3. Identity and Access Permissions
 
-Danh tính trả lời “chủ thể nào đang hành động?”. Phân quyền trả lời “chủ thể đó được làm gì với tài nguyên nào trong điều kiện nào?”.
+Identity answers "which subject is acting?". Authorization answers "what can that subject do to which resource under what conditions?".
 
-Quan hệ thành viên, vai trò và chính sách quyền là tài sản kiểm soát liên quan đến định danh. Chúng không phải bằng chứng đăng nhập, nhưng việc thay đổi chúng có thể tạo quyền truy cập mới mà không cần đánh cắp mật khẩu.
+Membership relationships, roles, and permission policies are control assets tied to identity. They are not login proofs, yet modifying them can create new access without stealing a password.
 
-Ví dụ, sửa quan hệ thành viên từ tổ chức A sang B có thể làm lộ dữ liệu B. Bảo vệ mật khẩu mà bỏ qua quyền sửa quan hệ này sẽ để lại rủi ro lớn.
+For example, changing a membership from organization A to B can disclose B's data. Protecting passwords while neglecting permission to modify memberships leaves a major risk.
 
-### 2.4. Xác minh kênh liên lạc và xác minh chủ thể
+### 2.4. Channel Verification and Subject Verification
 
-Xác nhận một người kiểm soát địa chỉ email chứng minh khả năng sử dụng kênh đó trong điều kiện của quy trình. Nó không tự chứng minh mọi thông tin mà người đó khai báo, cũng không tự cấp quyền vào một tổ chức.
+Confirming that a person controls an email address proves the ability to use that channel under the workflow's conditions. It does not prove every claim that person makes, nor does it grant access to an organization.
 
-Liên kết tài khoản, khôi phục truy cập và cấp quyền đặc biệt cần mức xác minh phù hợp với tác động. Cùng địa chỉ email không nên tự động trở thành căn cứ duy nhất để hợp nhất hai tài khoản có quyền nhạy cảm.
+Account linking, access recovery, and privileged role assignment require verification levels commensurate with their impact. Sharing an email address should not automatically become the sole basis for merging two accounts with sensitive privileges.
 
-## 3. Các nhóm tài sản cần kiểm kê
+## 3. Asset Groups to Inventory
 
-| Nhóm | Ví dụ | Câu hỏi cần làm rõ |
+| Group | Examples | Questions to Clarify |
 |---|---|---|
-| Danh tính con người | Người dùng, quản trị tổ chức, nhân viên hỗ trợ | Chủ thể thuộc ai, dùng trong bối cảnh nào và ai quản lý vòng đời? |
-| Danh tính máy | Tài khoản dịch vụ, tác vụ nền, pipeline, tác vụ định kỳ | Dịch vụ nào sử dụng, có chủ sở hữu không và quyền ảnh hưởng tới đâu? |
-| Mã và liên kết danh tính | Mã chủ thể, nguồn phát hành, ánh xạ tài khoản, quan hệ tổ chức | Tính duy nhất, ổn định và tính toàn vẹn của liên kết được bảo đảm thế nào? |
-| Thông tin xác thực | Khóa API, khóa riêng, mật khẩu, bộ kiểm chứng | Ai có thể dùng, nơi lưu, hạn dùng và cách thu hồi? |
-| Phiên và token | Cookie phiên, token truy cập, token làm mới | Có thể dùng lại không, đại diện cho ai và quyền còn hiệu lực đến đâu? |
-| Dữ liệu quyền | Vai trò, quan hệ thành viên, phạm vi hành động | Ai được cấp, sửa, duyệt và thu hồi? |
-| Cấu hình tin cậy | Nguồn danh tính được chấp nhận, khóa kiểm chứng, quy tắc ánh xạ | Ai được thay đổi và làm sao phát hiện cấu hình sai? |
-| Tài sản khôi phục | Mã khôi phục, kênh liên lạc, quy trình hỗ trợ | Có thể dùng để thay thế đường đăng nhập chính tới mức nào? |
-| Bằng chứng định danh | Sự kiện đăng nhập, thay đổi quyền, thu hồi và khôi phục | Cần giữ gì để truy vết mà không sao chép bí mật? |
+| Human identities | Users, organization admins, support staff | Who does the subject belong to, in what context is it used, and who manages its lifecycle? |
+| Machine identities | Service accounts, background jobs, pipelines, scheduled tasks | Which service uses it, does it have an owner, and how far do its permissions reach? |
+| Identity IDs and links | Subject ID, issuer, account mappings, organization memberships | How are uniqueness, stability, and link integrity ensured? |
+| Credentials | API keys, private keys, passwords, verifiers | Who can use them, where are they stored, what is their lifetime, and how are they revoked? |
+| Sessions and tokens | Session cookies, access tokens, refresh tokens | Are they replayable, whom do they represent, and how long do permissions remain effective? |
+| Permission data | Roles, memberships, action scopes | Who can grant, modify, approve, and revoke them? |
+| Trust configuration | Accepted identity sources, verification keys, mapping rules | Who can change them and how is misconfiguration detected? |
+| Recovery assets | Recovery codes, contact channels, support procedures | To what extent can they substitute for primary login paths? |
+| Identity evidence | Sign-in events, permission changes, revocations, and recoveries | What must be kept for traceability without copying secrets? |
 
-Phân loại nên bao gồm cả tài sản trực tiếp và quan hệ phụ thuộc. Một tài khoản dịch vụ có thể không chứa dữ liệu nghiệp vụ nhưng có quyền đọc toàn bộ dữ liệu đó.
+Classification should cover both direct assets and dependency relationships. A service account may hold no business data itself yet have permission to read all of that data.
 
-Đối với danh tính máy, “do hệ thống sử dụng” chưa phải thông tin chủ sở hữu. Cần xác định nhóm chịu trách nhiệm, mục đích, phạm vi quyền và cách xử lý khi dịch vụ ngừng hoạt động.
+For machine identities, "used by the system" is not owner information. Identify the responsible team, purpose, permission scope, and handling when the service is decommissioned.
 
-## 4. Đánh giá tác động theo bí mật, toàn vẹn và sẵn sàng
+## 4. Assessing Impact Across Confidentiality, Integrity, and Availability
 
-### 4.1. Ba câu hỏi cho mỗi tài sản
+### 4.1. Three Questions for Each Asset
 
-- **Bí mật:** điều gì xảy ra nếu người không được phép biết hoặc sở hữu giá trị này?
-- **Toàn vẹn:** điều gì xảy ra nếu giá trị, liên kết hoặc chính sách bị thay đổi?
-- **Sẵn sàng:** điều gì xảy ra nếu tài sản không dùng được khi cần?
+- **Confidentiality:** what happens if an unauthorized person learns or possesses this value?
+- **Integrity:** what happens if the value, link, or policy is altered?
+- **Availability:** what happens if the asset cannot be used when needed?
 
-Mức tác động phải gắn với hành vi và dữ liệu mà tài sản có thể ảnh hưởng. Không nên gán cùng mức cho mọi tài khoản chỉ vì chúng có cùng dạng lưu trữ.
+Impact levels must be tied to the actions and data the asset can affect. Do not assign the same level to all accounts merely because they share a storage format.
 
-### 4.2. Ma trận phân loại minh họa
+### 4.2. Illustrative Classification Matrix
 
-| Tài sản | Bí mật | Toàn vẹn | Sẵn sàng | Lý do điển hình |
+| Asset | Confidentiality | Integrity | Availability | Typical Rationale |
 |---|---|---|---|---|
-| Mã chủ thể và nguồn phát hành | Theo bối cảnh | Cao | Theo chức năng | Sửa ánh xạ có thể gắn phiên vào sai người; khả năng liên kết còn tạo tác động riêng tư |
-| Quan hệ thành viên và quyền quản trị | Theo bối cảnh | Rất cao | Cao | Thay đổi trực tiếp phạm vi truy cập |
-| Token truy cập dùng theo quyền sở hữu | Cao | Cao | Theo chức năng | Người sở hữu có thể dùng quyền trong phạm vi token |
-| Bộ kiểm chứng mật khẩu | Cao | Cao | Cao | Bị lộ có thể hỗ trợ tấn công; bị sửa có thể ảnh hưởng xác thực |
-| Khóa riêng ký bằng chứng danh tính | Rất cao | Rất cao | Cao | Có thể cho phép tạo bằng chứng được hệ thống chấp nhận |
-| Khóa công khai dùng kiểm chứng | Thường thấp | Rất cao | Cao | Không cần giữ kín trong nhiều cơ chế nhưng không được thay bằng khóa tùy ý |
-| Danh tính pipeline phát hành | Cao đối với bí mật liên quan | Rất cao | Cao | Có thể thay mã và cấu hình, ảnh hưởng nhiều tài sản khác |
-| Kênh và mã khôi phục tài khoản | Cao tùy loại | Rất cao | Theo mục tiêu khôi phục | Có thể mở đường thay đổi thông tin xác thực |
-| Sự kiện thay đổi quyền | Theo nội dung | Cao | Cao cho điều tra | Cần truy vết đúng người, đối tượng và kết quả |
+| Subject ID and issuer | Context-dependent | High | Function-dependent | Altering mappings can attach a session to the wrong person; linkability also creates privacy impact |
+| Memberships and admin permissions | Context-dependent | Very high | High | Directly alters access scope |
+| Bearer access token | High | High | Function-dependent | Anyone holding it can exercise permissions within token scope |
+| Password verifier | High | High | High | Disclosure aids offline guessing attacks; modification affects authentication |
+| Private key signing identity assertions | Very high | Very high | High | Allows forging assertions accepted by the system |
+| Public key used for verification | Usually low | Very high | High | Does not require secrecy in many schemes, but must not be replaced with an arbitrary key |
+| Release pipeline identity | High for related secrets | Very high | High | Can alter code and configuration, affecting many other assets |
+| Account recovery channels and codes | High depending on type | Very high | Per recovery target | Can open a path to alter credentials |
+| Permission-change events | Content-dependent | High | High for investigation | Must accurately trace actor, target, and outcome |
 
-Đây là ví dụ về cách lập luận, không phải bảng mức bắt buộc cho mọi tổ chức. Các mức cần được định nghĩa theo tác động nghiệp vụ và chính sách thực tế.
+This is an example of reasoning, not a mandatory level table for every organization. Levels must be defined according to business impact and actual policies.
 
-### 4.3. Tác động có thể lớn hơn giá trị dữ liệu lưu trong tài sản
+### 4.3. Impact Can Exceed the Data Stored in the Asset
 
-Một token chỉ là chuỗi ngắn nhưng có thể cho quyền xuất dữ liệu của nhiều tổ chức. Một tệp cấu hình nguồn danh tính có thể không chứa bí mật nhưng việc sửa nó có thể làm hệ thống chấp nhận bằng chứng giả.
+A token is just a short string yet may grant permission to export data across multiple organizations. An identity-provider configuration file may contain no secrets, yet modifying it can cause the system to accept forged assertions.
 
-Vì vậy, phân loại cần xem cả **quyền có thể sử dụng**, **phạm vi ảnh hưởng** và **quan hệ tin cậy**, thay vì dựa riêng vào kích thước hoặc tên loại dữ liệu.
+Therefore, classification must examine **exercisable privileges**, **blast radius**, and **trust relationships**, rather than relying solely on data size or type name.
 
-Tính sẵn sàng cũng có đánh đổi. Khi không xác minh được danh tính hoặc quyền, hệ thống phải áp dụng hành vi đã đặc tả cho từng chức năng; không tự mở quyền để duy trì truy cập.
+Availability also involves trade-offs. When identity or permissions cannot be verified, the system must apply the specified behavior for each function; never default to opening access to maintain availability.
 
-## 5. Quy trình lập hồ sơ tài sản định danh
+## 5. Process for Documenting Identity Assets
 
-### Bước 1: Xác định các điểm tạo và sử dụng danh tính
+### Step 1: Identify Identity Creation and Usage Points
 
-Đi theo các luồng:
+Follow the flows:
 
-- Đăng ký, mời tham gia tổ chức và đăng nhập.
-- Tích hợp nguồn danh tính bên ngoài.
-- Cấp tài khoản dịch vụ và quyền pipeline.
-- Cấp, thay đổi và thu hồi vai trò.
-- Tạo, làm mới, kết thúc và thu hồi phiên.
-- Liên kết tài khoản, thay kênh khôi phục và khôi phục truy cập.
-- Ngừng tài khoản, dịch vụ hoặc tích hợp.
+- Sign-up, organization invitations, and sign-in.
+- External identity source integration.
+- Service account and pipeline permission provisioning.
+- Role assignment, modification, and revocation.
+- Session creation, refresh, termination, and revocation.
+- Account linking, recovery channel changes, and access recovery.
+- Decommissioning accounts, services, or integrations.
 
-Ở mỗi điểm, ghi thành phần phát hành, thành phần tiếp nhận và nơi ra quyết định quyền.
+At each point, record the issuing component, receiving component, and permission decision point.
 
-### Bước 2: Ghi nguồn và phạm vi duy nhất
+### Step 2: Record Source and Uniqueness Scope
 
-Mỗi danh tính cần có nguồn hoặc miền quản lý rõ ràng. Hồ sơ phải cho biết mã có duy nhất trong một tổ chức, một nguồn danh tính hay toàn hệ thống.
+Each identity needs a clear source or management domain. The record must state whether the ID is unique within an organization, an identity source, or the entire system.
 
-Nếu có ánh xạ giữa danh tính ngoài và tài khoản nội bộ, cần chỉ ra ai tạo ánh xạ, điều kiện xác minh, cách thay đổi và cách tránh gắn vào tài khoản khác khi mã được cấp lại.
+If mappings exist between external identities and internal accounts, specify who creates the mapping, verification conditions, how it changes, and how to avoid attaching to another account when IDs are reassigned.
 
-### Bước 3: Phân biệt chủ thể, chủ sở hữu và người quản trị kỹ thuật
+### Step 3: Distinguish Subject, Owner, and Technical Administrator
 
-Ví dụ:
+For example:
 
-- Chủ thể của tài khoản máy là dịch vụ xuất báo cáo.
-- Chủ sở hữu nghiệp vụ là nhóm chịu trách nhiệm chức năng xuất.
-- Người quản trị kỹ thuật là nhóm vận hành cơ chế cấp và thu hồi thông tin xác thực.
+- The subject of a machine account is the report export service.
+- The business owner is the team responsible for the export feature.
+- The technical administrator is the team operating credential issuance and revocation mechanisms.
 
-Một người có thể kiêm nhiều vai trò, nhưng hồ sơ cần thể hiện trách nhiệm. Khi cá nhân phụ trách nghỉ việc, danh tính máy vẫn phải có chủ sở hữu đang hoạt động.
+One person can hold multiple roles, but the record must reflect accountability. When an individual leaves, machine identities must still have an active owner.
 
-### Bước 4: Xác định quyền và phạm vi ảnh hưởng
+### Step 4: Determine Permissions and Blast Radius
 
-Ghi tài nguyên, tổ chức, môi trường và hành động được phép. Đặc biệt chú ý quyền:
+Record permitted resources, organizations, environments, and actions. Pay special attention to permissions to:
 
-- Cấp hoặc thay đổi quyền cho người khác.
-- Tạo thông tin xác thực hoặc token mới.
-- Xuất dữ liệu hàng loạt.
-- Thay mã, cấu hình hoặc bí mật.
-- Đọc bản sao lưu, phục hồi hoặc sửa lịch sử kiểm toán.
+- Grant or modify permissions for others.
+- Create new credentials or tokens.
+- Export data in bulk.
+- Modify code, configurations, or secrets.
+- Read backups, restore, or alter audit history.
 
-Danh tính có quyền tạo danh tính khác có thể mang tác động lớn hơn quyền sử dụng trực tiếp đang thấy.
+An identity authorized to create other identities may carry greater impact than its directly visible usage permissions.
 
-### Bước 5: Xác định bản sao và nơi lưu
+### Step 5: Identify Copies and Storage Locations
 
-Thông tin định danh có thể tồn tại ở ứng dụng, nguồn danh tính, bộ nhớ đệm, công cụ hỗ trợ, log, thiết bị người dùng và bản sao lưu.
+Identity information can exist in applications, identity providers, caches, support tools, logs, user devices, and backups.
 
-Hồ sơ cần ghi nơi tồn tại và cách đồng bộ, hết hạn hoặc thu hồi. Không đưa giá trị bí mật thực vào tài liệu kiểm kê. Chỉ lưu tham chiếu, loại, chủ sở hữu và thông tin quản lý cần thiết.
+The record must note where they exist and how they are synchronized, expired, or revoked. Do not place actual secret values in inventory documents. Store only references, types, owners, and necessary management information.
 
-### Bước 6: Phân loại và liên kết với rủi ro
+### Step 6: Classify and Link to Risks
 
-Với từng tài sản, nêu tác động khi bị lộ, sửa, mất khả dụng hoặc sử dụng sau khi không còn quyền. Từ đó gắn yêu cầu, thành phần thực thi và bằng chứng.
+For each asset, state the impact of disclosure, modification, loss of availability, or use after privilege removal. From there, attach requirements, enforcement components, and evidence.
 
-### Bước 7: Đặt điều kiện xem xét lại
+### Step 7: Set Review Conditions
 
-Rà soát khi thay đổi vai trò, nguồn danh tính, dịch vụ sử dụng, môi trường, chủ sở hữu hoặc phạm vi tổ chức. Thời điểm rà soát định kỳ có thể bổ sung cho các sự kiện này, theo mức rủi ro.
+Review when roles, identity sources, consuming services, environments, owners, or organizational scopes change. Periodic reviews can supplement these event-driven reviews according to risk level.
 
-## 6. Mẫu hồ sơ và ví dụ danh tính máy
+## 6. Profile Template and Machine Identity Example
 
-Một hồ sơ có thể chứa:
+A profile can contain:
 
 ```text
-Mã tài sản:
-Loại tài sản:
-Chủ thể và mục đích:
-Nguồn danh tính hoặc miền quản lý:
-Mã chủ thể và phạm vi duy nhất:
-Tổ chức, môi trường và tài nguyên liên quan:
-Chủ sở hữu nghiệp vụ:
-Người quản trị kỹ thuật:
-Quyền và khả năng tạo thêm quyền:
-Loại thông tin xác thực; tham chiếu nơi quản lý:
-Phiên, token và quan hệ phụ thuộc:
-Mức tác động bí mật, toàn vẹn, sẵn sàng:
-Tạo, kích hoạt, thay đổi, thu hồi và kết thúc:
-Giám sát, phục hồi và bản sao:
-Rủi ro, yêu cầu và bằng chứng:
-Ngày xác nhận và điều kiện xem xét lại:
+Asset ID:
+Asset type:
+Subject and purpose:
+Identity source or management domain:
+Subject ID and uniqueness scope:
+Related organizations, environments, and resources:
+Business owner:
+Technical administrator:
+Permissions and ability to create further permissions:
+Credential type; management reference:
+Sessions, tokens, and dependencies:
+Confidentiality, integrity, availability impact levels:
+Creation, activation, modification, revocation, and termination:
+Monitoring, recovery, and copies:
+Risks, requirements, and evidence:
+Confirmation date and review triggers:
 ```
 
-Ví dụ minh họa, không chứa bí mật:
+Illustrative example, containing no secrets:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Mã tài sản | ID-SVC-EXPORT-01 |
-| Loại | Danh tính tác vụ xuất báo cáo |
-| Chủ thể | Tác vụ nền tạo tệp theo yêu cầu đã được phép |
-| Miền quản lý | Môi trường ứng dụng sản xuất |
-| Chủ sở hữu | Nhóm dịch vụ báo cáo |
-| Quyền kỹ thuật | Đọc tập dữ liệu được cấp, ghi kho tệp kết quả và gửi sự kiện |
-| Giới hạn nghiệp vụ | Mỗi công việc chỉ xử lý phạm vi tổ chức và dữ liệu đã được cho phép |
-| Thông tin xác thực | Tham chiếu tới cơ chế cấp và quản lý được phê duyệt; không ghi giá trị khóa |
-| Tác động | Lộ bí mật hoặc sửa quyền có thể ảnh hưởng dữ liệu nhiều tổ chức |
-| Thu hồi | Dừng cấp thông tin xác thực mới, xử lý hiệu lực thông tin đã cấp và vô hiệu quyền theo chính sách |
-| Bằng chứng | Quyền thực tế, kiểm thử phạm vi công việc, logging và diễn tập thu hồi |
+| Asset ID | ID-SVC-EXPORT-01 |
+| Type | Report export job identity |
+| Subject | Background job generating files for authorized requests |
+| Management domain | Production application environment |
+| Owner | Reporting service team |
+| Technical permissions | Read assigned datasets, write output file store, and emit events |
+| Business constraints | Each job processes only authorized organization and data scope |
+| Credentials | Reference to approved issuance and management mechanism; no key values recorded |
+| Impact | Secret disclosure or permission alteration can affect multi-organization data |
+| Revocation | Stop issuing new credentials, handle validity of issued credentials, and disable permissions per policy |
+| Evidence | Effective permissions, job-scope tests, logging, and revocation drill |
 
-Quyền kỹ thuật rộng của tác vụ không tự cho phép mọi công việc sử dụng toàn bộ dữ liệu. Cần phân biệt danh tính thực thi với chủ thể khởi tạo và ngữ cảnh quyền của từng công việc.
+Broad technical permissions of a job do not automatically allow every job execution to access all data. Distinguish the executing identity from the initiating subject and each job's authorization context.
 
-## 7. Ví dụ hệ sinh thái danh tính trong một dịch vụ nhiều tổ chức
+## 7. Example Identity Ecosystem in a Multi-Organization Service
 
-### 7.1. Các tài sản và quan hệ chính
+### 7.1. Key Assets and Relationships
 
-Xét một dịch vụ báo cáo cho tổ chức A và B:
+Consider a reporting service serving organizations A and B:
 
-- Người dùng đăng nhập qua nguồn danh tính được chấp nhận.
-- Ứng dụng ánh xạ mã chủ thể từ nguồn đó sang tài khoản nội bộ.
-- Một tài khoản có thể có quan hệ thành viên với nhiều tổ chức.
-- Quyền đọc và xuất báo cáo được quyết định theo tổ chức và tài nguyên.
-- Tác vụ nền sử dụng danh tính máy riêng.
-- Nhân viên hỗ trợ và pipeline có các danh tính đặc quyền riêng.
-- Sự kiện danh tính được ghi vào hệ thống kiểm toán.
+- Users sign in via an accepted identity provider.
+- The application maps the subject ID from that source to an internal account.
+- One account can hold memberships in multiple organizations.
+- Report read and export permissions are decided by organization and resource.
+- Background jobs use dedicated machine identities.
+- Support staff and pipelines have separate privileged identities.
+- Identity events are recorded in the audit system.
 
 ```mermaid
 flowchart LR
-    U["Người dùng"]
-    I["Nguồn danh tính"]
-    A["API tiếp nhận bằng chứng"]
-    M["Ánh xạ nguồn và mã chủ thể"]
-    P["Quan hệ tổ chức và chính sách quyền"]
-    R["Tài nguyên báo cáo"]
-    W["Danh tính tác vụ nền"]
-    S["Danh tính hỗ trợ"]
-    C["Danh tính pipeline"]
-    L["Sự kiện kiểm toán"]
-    K["Cấu hình tin cậy và khóa kiểm chứng"]
+    U["User"]
+    I["Identity source"]
+    A["Assertion-receiving API"]
+    M["Source and subject ID mapping"]
+    P["Organization memberships and permission policies"]
+    R["Report resources"]
+    W["Background job identity"]
+    S["Support identity"]
+    C["Pipeline identity"]
+    L["Audit events"]
+    K["Trust config and verification keys"]
 
     U --> I
-    I -->|"Bằng chứng danh tính"| A
-    K -->|"Nguồn và khóa được chấp nhận"| A
+    I -->|"Identity assertion"| A
+    K -->|"Accepted sources and keys"| A
     A --> M
     M --> P
-    P -->|"Quyết định theo tổ chức và tài nguyên"| R
-    W -->|"Quyền kỹ thuật và phạm vi công việc"| R
-    S -->|"Thao tác hỗ trợ có kiểm soát"| A
-    C -->|"Thay đổi mã hoặc cấu hình"| A
+    P -->|"Decisions by organization and resource"| R
+    W -->|"Technical permissions and job scope"| R
+    S -->|"Controlled support actions"| A
+    C -->|"Code or config changes"| A
     A --> L
     P --> L
     W --> L
 ```
 
-Sơ đồ cho thấy rủi ro có thể xuất hiện ở nhiều nơi ngoài mật khẩu: ánh xạ danh tính, quan hệ tổ chức, khóa kiểm chứng, danh tính máy và đường thay đổi cấu hình.
+The diagram shows that risks can arise in many places beyond passwords: identity mapping, organization memberships, verification keys, machine identities, and configuration change paths.
 
-### 7.2. Cần phân biệt các vòng đời
+### 7.2. Lifecycles Must Be Distinguished
 
-Người dùng rời tổ chức A nhưng còn làm việc với B có thể cần mất quyền tại A mà vẫn giữ tài khoản và quyền hợp lệ tại B.
+A user leaving organization A while continuing work with B may need to lose permissions at A while retaining a valid account and permissions at B.
 
-Ngược lại, nếu chủ thể bị xác định là đã bị chiếm quyền, phạm vi xử lý có thể bao gồm phiên, thông tin xác thực và quyền ở nhiều tổ chức theo chính sách ứng phó.
+Conversely, if a subject is determined to be compromised, handling scope may cover sessions, credentials, and permissions across multiple organizations per response policy.
 
-Do đó, cần phân biệt:
+Accordingly, distinguish:
 
-- Vòng đời tài khoản.
-- Vòng đời quan hệ thành viên.
-- Vòng đời quyền.
-- Vòng đời thông tin xác thực.
-- Vòng đời phiên hoặc token.
+- Account lifecycle.
+- Membership lifecycle.
+- Permission lifecycle.
+- Credential lifecycle.
+- Session or token lifecycle.
 
-Vô hiệu một quan hệ không tự chứng minh rằng mọi token hoặc bộ nhớ đệm liên quan đã cập nhật.
+Disabling a membership does not automatically prove that all related tokens or caches have updated.
 
-## 8. Rủi ro thường gặp đối với tài sản định danh
+## 8. Common Risks to Identity Assets
 
-| Tình huống | Tài sản bị ảnh hưởng | Hậu quả |
+| Scenario | Affected Asset | Consequence |
 |---|---|---|
-| Hợp nhất tài khoản chỉ vì cùng email | Ánh xạ và liên kết danh tính | Gắn quyền của tài khoản này sang chủ thể khác |
-| Dùng mã chủ thể mà bỏ qua nguồn phát hành | Mã và miền quản lý | Nhầm người dùng giữa các nguồn |
-| Sửa quan hệ thành viên hoặc vai trò | Dữ liệu quyền | Truy cập vượt tổ chức hoặc tăng đặc quyền |
-| Token xuất hiện trong log | Phiên và thông tin trao quyền | Người đọc log có thể sử dụng quyền ngoài dự kiến |
-| Tài khoản dịch vụ không có chủ sở hữu | Danh tính máy | Quyền tồn tại lâu sau khi chức năng ngừng sử dụng |
-| Một bí mật được dùng chung cho nhiều dịch vụ | Thông tin xác thực và khả năng quy trách nhiệm | Khó giới hạn tác động, thu hồi và xác định nguồn hành động |
-| Khôi phục tài khoản yếu hơn đăng nhập chính | Tài sản khôi phục | Bỏ qua mức xác minh của tài khoản nhạy cảm |
-| Khóa kiểm chứng bị thay thế trái phép | Cấu hình tin cậy | Hệ thống chấp nhận bằng chứng không đúng nguồn |
-| Tài khoản bị khóa nhưng token còn hiệu lực | Quan hệ giữa tài khoản và phiên | Truy cập tiếp diễn ngoài chính sách |
-| Phục hồi bản sao chứa quyền hoặc bí mật cũ | Dữ liệu định danh và bản sao lưu | Làm sống lại quyền đã thu hồi hoặc thông tin đã bị lộ |
+| Merging accounts solely by matching email | Identity mapping and links | Attaches one account's permissions to another subject |
+| Using subject ID while ignoring issuer | Identifiers and management domains | Confuses users across sources |
+| Altering memberships or roles | Permission data | Cross-organization access or privilege escalation |
+| Tokens appearing in logs | Sessions and privilege-granting info | Log readers can exercise unintended permissions |
+| Ownerless service accounts | Machine identities | Permissions persist long after the function is retired |
+| One secret shared across multiple services | Credentials and accountability | Hard to bound blast radius, revoke, or attribute actions |
+| Account recovery weaker than primary sign-in | Recovery assets | Bypasses verification strength of sensitive accounts |
+| Verification keys replaced without authorization | Trust configuration | System accepts assertions from improper sources |
+| Account locked while tokens remain valid | Account-session relationship | Access continues outside policy |
+| Restoring backups containing old permissions or secrets | Identity data and backups | Revives revoked permissions or compromised secrets |
 
-Mô hình đe dọa cần xem xét cả người dùng ngoài, người có tài khoản hợp lệ, nhân viên nội bộ và danh tính máy bị lạm dụng. Ưu tiên xử lý phụ thuộc phạm vi quyền, dữ liệu và khả năng lan rộng.
+Threat modeling must consider external users, valid account holders, internal staff, and abused machine identities. Remediation priority depends on permission scope, data, and propagation potential.
 
-## 9. Từ phân loại đến yêu cầu bảo mật cụ thể
+## 9. From Classification to Concrete Security Requirements
 
-### 9.1. Kiểm kê và trách nhiệm trước khi kích hoạt
+### 9.1. Inventory and Accountability Before Activation
 
-**ID-INV-01:** Mọi danh tính có quyền quản trị, phát hành hoặc xuất dữ liệu trong phạm vi hệ thống phải có mục đích, chủ sở hữu, môi trường và phạm vi quyền được xác nhận trước khi kích hoạt.
+**ID-INV-01:** Every identity with administrative, release, or data-export permissions within the system scope must have its purpose, owner, environment, and permission scope confirmed prior to activation.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Không kích hoạt danh tính thuộc nhóm trên khi thiếu chủ sở hữu hoặc phạm vi quyền.
-- Danh tính máy có nhóm chịu trách nhiệm đang hoạt động.
-- Danh sách được đối chiếu với các nguồn quản lý quyền và tài khoản đã xác định.
-- Chênh lệch có người xử lý và trạng thái theo dõi.
+- Do not activate identities in the above groups without an owner or permission scope.
+- Machine identities have an active responsible team.
+- The list is reconciled against designated permission and account management sources.
+- Discrepancies have an assigned handler and tracking status.
 
-**Bằng chứng:** hồ sơ kiểm kê, kết quả đối chiếu và quyết định cấp quyền.
+**Evidence:** inventory records, reconciliation results, and provisioning decisions.
 
-**Chủ sở hữu:** nhóm quản lý danh tính phối hợp với chủ sở hữu dịch vụ.
+**Owner:** identity management team in coordination with service owners.
 
-### 9.2. Ánh xạ danh tính đúng nguồn
+### 9.2. Source-Accurate Identity Mapping
 
-**ID-MAP-01:** Ứng dụng chỉ tạo ngữ cảnh người dùng sau khi xác minh bằng chứng theo cơ chế tích hợp đã chọn và ánh xạ nguồn cùng mã chủ thể tới tài khoản nội bộ phù hợp.
+**ID-MAP-01:** The application creates user context only after verifying assertions under the selected integration mechanism and mapping both source and subject ID to the appropriate internal account.
 
-Tên hiển thị hoặc email không được dùng làm căn cứ duy nhất để tự động hợp nhất tài khoản có quyền nhạy cảm.
+Display name or email must not be used as the sole basis for automatically merging accounts with sensitive privileges.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Cùng mã chủ thể từ hai nguồn khác nhau không bị coi là cùng tài khoản nếu chưa có liên kết hợp lệ.
-- Đổi email không làm chuyển quyền sang chủ thể khác.
-- Nguồn không được chấp nhận hoặc bằng chứng không xác minh được không tạo phiên hợp lệ.
-- Liên kết tài khoản cần qua quy trình xác minh và kiểm toán đã đặc tả.
+- Identical subject IDs from two different sources are not treated as the same account without a valid link.
+- Changing an email address does not transfer permissions to another subject.
+- Unaccepted sources or unverifiable assertions do not create a valid session.
+- Account linking goes through specified verification and audit procedures.
 
-**Bằng chứng:** kiểm thử ánh xạ, đổi thuộc tính, nguồn trùng mã và quy trình liên kết.
+**Evidence:** tests for mapping, attribute changes, colliding IDs across sources, and linking workflow.
 
-**Chủ sở hữu:** nhóm tích hợp danh tính và ứng dụng.
+**Owner:** identity integration and application teams.
 
-### 9.3. Bảo vệ thông tin xác thực và token
+### 9.3. Protecting Credentials and Tokens
 
-**ID-CRED-01:** Thông tin xác thực phải được quản lý theo loại và mục đích. Không đưa bí mật thực vào hồ sơ kiểm kê, mã nguồn, thông báo lỗi hoặc log. Quyền đọc, sử dụng và thay đổi bí mật phải được giới hạn và có khả năng kiểm toán theo chính sách.
+**ID-CRED-01:** Credentials must be managed by type and purpose. Do not place real secrets in inventory records, source code, error messages, or logs. Permissions to read, use, and rotate secrets must be restricted and auditable per policy.
 
-Đối với mật khẩu, lưu bộ kiểm chứng phù hợp thay vì mật khẩu dạng có thể đọc lại. Đối với khóa cần dùng để ký hoặc xác thực, chỉ thành phần được cấp quyền mới được sử dụng qua cơ chế quản lý đã chọn.
+For passwords, store appropriate verifiers instead of readable passwords. For keys used for signing or authentication, only authorized components may use them through the chosen management mechanism.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Thử các luồng thành công và lỗi bằng bí mật thử; bí mật không xuất hiện trong kênh bị cấm.
-- Danh tính không được cấp quyền không đọc hoặc sử dụng được thông tin xác thực.
-- Hồ sơ chỉ chứa tham chiếu và dữ liệu quản lý cần thiết.
-- Có thể thay đổi hoặc thu hồi thông tin xác thực theo quy trình mà không phải tìm kiếm bí mật rải rác trong mã.
+- Exercise success and error flows with test secrets; secrets do not appear in prohibited channels.
+- Unauthorized identities cannot read or use credentials.
+- Records contain only references and needed management metadata.
+- Credentials can be rotated or revoked through procedure without hunting for scattered secrets in code.
 
-**Bằng chứng:** kiểm tra cấu hình quyền, dữ liệu mẫu của kênh và diễn tập vòng đời thông tin xác thực.
+**Evidence:** permission configuration checks, sample channel outputs, and credential lifecycle drill.
 
-**Chủ sở hữu:** nhóm phát triển, vận hành và quản lý bí mật.
+**Owner:** development, operations, and secrets management teams.
 
-### 9.4. Thu hồi quyền theo thời gian có thể đo
+### 9.4. Measurable-Time Permission Revocation
 
-**ID-REV-01:** Thay đổi quan hệ thành viên và quyền phải có giới hạn hiệu lực rõ ràng đối với phiên, token, bộ nhớ đệm và tác vụ nền liên quan.
+**ID-REV-01:** Changes to memberships and permissions must have clear effective-time limits on related sessions, tokens, caches, and background jobs.
 
-Ví dụ, hệ thống chọn giới hạn tối đa 60 giây để yêu cầu mới không còn sử dụng quyền đã thu hồi trong tổ chức. Đây là giá trị minh họa, cần được nghiệp vụ và nhóm bảo mật xác nhận khi áp dụng.
+For example, the system chooses a maximum limit of 60 seconds before new requests can no longer use revoked permissions in an organization. This is an illustrative value and must be confirmed by business and security teams upon adoption.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Thu hồi quyền tại A làm yêu cầu mới sử dụng quyền đó bị từ chối trong giới hạn đã chọn.
-- Quyền độc lập còn hợp lệ tại B được xử lý đúng chính sách.
-- Tác vụ chờ, đường xuất và tải dữ liệu tuân theo các mốc kiểm tra đã quy định.
-- Thử lại với token cũ không vượt qua chính sách hiệu lực.
-- Các giới hạn đối với luồng đang chạy được nêu riêng nếu có.
+- Revoking permissions at A causes new requests using those permissions to be rejected within the chosen limit.
+- Independent valid permissions at B are handled according to policy.
+- Queued jobs, exports, and data downloads obey defined check points.
+- Retries with old tokens do not bypass validity policy.
+- Limits for in-flight flows are explicitly documented if applicable.
 
-**Bằng chứng:** dòng thời gian thu hồi, kiểm thử các đường truy cập và cấu hình hiệu lực quyền.
+**Evidence:** revocation timeline, access-path tests, and permission-validity configuration.
 
-**Chủ sở hữu:** nhóm chính sách quyền và các dịch vụ thực thi.
+**Owner:** permission policy team and enforcing services.
 
-Một token ngắn hạn không tự bảo đảm mọi giới hạn thu hồi. Thiết kế phải xét thời hạn còn lại, cơ chế kiểm tra lại và cách vô hiệu các bản sao quyền.
+A short-lived token does not automatically guarantee all revocation bounds. Design must account for remaining lifetime, re-check mechanisms, and invalidating cached permission copies.
 
-### 9.5. Khôi phục truy cập không tạo đường bỏ qua
+### 9.5. Access Recovery Without Creating a Bypass
 
-**ID-RECOVERY-01:** Quy trình khôi phục truy cập phải có mức xác minh, thẩm quyền và kiểm toán phù hợp với quyền của tài khoản. Thay kênh khôi phục hoặc thông tin xác thực không được thực hiện chỉ dựa trên dữ liệu có thể thu thập dễ dàng về chủ thể.
+**ID-RECOVERY-01:** Access recovery procedures must have verification strength, authority, and auditing commensurate with the account's privileges. Changing recovery channels or credentials must not rely solely on easily gathered information about the subject.
 
-Với tài khoản đặc quyền, một hệ thống có thể chọn quy trình khôi phục được kiểm soát bởi hai người phê duyệt độc lập, sau đó thu hồi hoặc đánh giá lại phiên và thông tin xác thực liên quan. Đây là lựa chọn thiết kế của ví dụ, không phải quy tắc chung cho mọi tài khoản.
+For privileged accounts, a system may choose a recovery workflow controlled by two independent approvers, followed by revoking or re-evaluating related sessions and credentials. This is an example design choice, not a universal rule for all accounts.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Không thể dùng riêng tên, email hoặc thông tin hồ sơ công khai để hoàn tất khôi phục đặc quyền.
-- Người hỗ trợ không tự có khả năng thay toàn bộ thông tin khôi phục ngoài thẩm quyền.
-- Mã hoặc liên kết khôi phục tuân theo thời hạn, phạm vi và chính sách sử dụng đã đặc tả.
-- Quy trình kết thúc bằng trạng thái phiên và thông tin xác thực phù hợp; có sự kiện kiểm toán.
+- Name, email, or public profile information alone cannot complete privileged recovery.
+- Support staff cannot unilaterally alter all recovery information beyond their authority.
+- Recovery codes or links obey specified lifetimes, scopes, and usage policies.
+- The workflow ends with appropriate session and credential states and emits audit events.
 
-**Bằng chứng:** kiểm thử quy trình hợp lệ, giả mạo và vượt thẩm quyền; hồ sơ phê duyệt và sự kiện.
+**Evidence:** tests for valid, forged, and over-privileged recovery flows; approval records and events.
 
-**Chủ sở hữu:** nhóm quản lý danh tính, hỗ trợ và chủ sở hữu quyền đặc biệt.
+**Owner:** identity management, support, and privileged-access owners.
 
-### 9.6. Logging đủ truy vết và hạn chế dữ liệu
+### 9.6. Sufficient Traceability Logging with Data Minimization
 
-**ID-LOG-01:** Các sự kiện cấp tài khoản, liên kết danh tính, cấp hoặc thu hồi quyền, thay thông tin xác thực và khôi phục phải được ghi theo chính sách. Sự kiện xác định được chủ thể thực hiện, đối tượng, tổ chức, hành động, thời gian và kết quả trong phạm vi được phép.
+**ID-LOG-01:** Account provisioning, identity linking, permission grants or revocations, credential changes, and recoveries must be logged per policy. Events identify the acting subject, target, organization, action, timestamp, and outcome within permitted scope.
 
-Không ghi mật khẩu, token, mã khôi phục hoặc khóa riêng. Mã định danh trong log vẫn cần được đánh giá về khả năng liên kết tới con người.
+Do not log passwords, tokens, recovery codes, or private keys. Identifiers in logs still require assessment for linkability to individuals.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Truy vết được một thay đổi quyền từ yêu cầu tới kết quả.
-- Người không có quyền không đọc hoặc sửa lịch sử kiểm toán.
-- Không xuất hiện dữ liệu bị cấm trong luồng lỗi hoặc chẩn đoán.
-- Thời hạn giữ và quyền tra cứu được cấu hình theo mục đích đã phê duyệt.
+- A permission change can be traced from request to outcome.
+- Unauthorized users cannot read or modify audit history.
+- Prohibited data does not appear in error or diagnostic streams.
+- Retention periods and lookup permissions are configured per approved purpose.
 
-**Bằng chứng:** sự kiện mẫu, kiểm thử quyền và kiểm tra các kênh ghi nhận.
+**Evidence:** sample events, permission tests, and inspection of logging channels.
 
-**Chủ sở hữu:** nhóm ứng dụng và nhóm vận hành kiểm toán.
+**Owner:** application team and audit operations team.
 
-### 9.7. Phục hồi dữ liệu định danh có đối chiếu
+### 9.7. Reconciled Recovery of Identity Data
 
-**ID-RESTORE-01:** Khôi phục dữ liệu danh tính, quyền hoặc cấu hình tin cậy phải có bước kiểm tra trước khi phục vụ, bảo đảm không tự tái kích hoạt quyền đã thu hồi hoặc bí mật không còn được chấp nhận.
+**ID-RESTORE-01:** Restoring identity, permission, or trust-configuration data must include a pre-service verification step ensuring revoked permissions or unaccepted secrets are not automatically reactivated.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-- Bản sao chứa tài khoản đã vô hiệu hoặc quyền cũ được xử lý theo chính sách hiện hành.
-- Cấu hình nguồn danh tính và khóa được đối chiếu với trạng thái có căn cứ tin cậy.
-- Quyền của môi trường phục hồi được giới hạn.
-- Các phụ thuộc cần để đăng nhập và quản trị an toàn được kiểm chứng.
-- Có báo cáo sai lệch, đối soát và quyết định mở lại dịch vụ.
+- Copies containing disabled accounts or stale permissions are handled per current policy.
+- Identity source configurations and keys are reconciled against a trustworthy baseline.
+- Recovery environment permissions are restricted.
+- Dependencies needed for secure sign-in and administration are verified.
+- Discrepancy reports, reconciliations, and service-reopening decisions exist.
 
-**Bằng chứng:** diễn tập phục hồi, kiểm thử quyền, kiểm tra thông tin xác thực và kết quả đối chiếu.
+**Evidence:** recovery drills, permission tests, credential checks, and reconciliation results.
 
-**Chủ sở hữu:** nhóm vận hành cùng nhóm quản lý danh tính.
+**Owner:** operations team together with identity management team.
 
-## 10. Quản lý vòng đời của tài sản định danh
+## 10. Lifecycle Management of Identity Assets
 
-### 10.1. Tạo và kích hoạt
+### 10.1. Creation and Activation
 
-Đối với con người, cần xác định nguồn yêu cầu, cách xác minh, người cho phép tham gia tổ chức và quyền ban đầu.
+For humans, identify the request source, verification method, organization admission approver, and initial permissions.
 
-Đối với máy, cần mục đích, môi trường, chủ sở hữu, thời gian sử dụng dự kiến và cơ chế cấp thông tin xác thực. Một tài khoản được tạo cho thử nghiệm không nên tự có quyền sản xuất.
+For machines, identify purpose, environment, owner, expected usage period, and credential issuance mechanism. An account created for testing must not automatically carry production permissions.
 
-### 10.2. Sử dụng và thay đổi
+### 10.2. Use and Modification
 
-Thay đổi vai trò, nhiệm vụ hoặc tổ chức có thể làm quyền cũ không còn phù hợp. Cần đánh giá cả quyền trực tiếp, quyền qua nhóm và quyền có thể tạo thêm thông tin truy cập.
+Changes in roles, duties, or organizations can render old permissions inappropriate. Evaluate direct permissions, group-inherited permissions, and permissions capable of creating further access credentials.
 
-Đối với hành động nhạy cảm, yêu cầu có thể cần xác minh bổ sung hoặc phiên phù hợp. Điều kiện cụ thể phải gắn với mô hình đe dọa, tránh chỉ dùng nhãn “tài khoản đã đăng nhập”.
+For sensitive actions, requests may require step-up verification or an appropriate session. Specific conditions must tie to the threat model rather than relying only on an "authenticated account" label.
 
-### 10.3. Thay đổi thông tin xác thực
+### 10.3. Credential Rotation
 
-Hồ sơ cần nêu thời hạn, sự kiện yêu cầu thay đổi, cách phân phối, kiểm chứng và thu hồi thông tin cũ.
+Records must state lifetimes, rotation triggers, distribution methods, verification, and revocation of old credentials.
 
-Một số cơ chế có thể cần khoảng chuyển tiếp để thay khóa mà không gián đoạn. Nếu nghi ngờ khóa cũ đã bị lộ, việc giữ nó tiếp tục có hiệu lực là một quyết định rủi ro cần được xử lý riêng, không tự động áp dụng cùng quy trình thay định kỳ.
+Some mechanisms may require a transition overlap to rotate keys without disruption. If an old key is suspected of compromise, keeping it valid is a risk decision requiring separate handling rather than automatically following routine rotation schedules.
 
-### 10.4. Tạm ngừng, thu hồi và kết thúc
+### 10.4. Suspension, Revocation, and Termination
 
-Các trạng thái này cần có ý nghĩa rõ:
+These states require clear semantics:
 
-- Tạm ngừng tài khoản có ngăn đăng nhập mới không?
-- Phiên hiện tại có tiếp tục sử dụng được không?
-- Thông tin xác thực máy đã cấp còn hiệu lực đến đâu?
-- Quyền qua nhóm hoặc tích hợp khác có được gỡ không?
-- Dữ liệu lịch sử nào cần giữ để truy vết?
-- Mã định danh có được tái sử dụng không?
+- Does account suspension block new sign-ins?
+- Can existing sessions continue to be used?
+- To what extent do issued machine credentials remain valid?
+- Are permissions via groups or other integrations removed?
+- Which historical data must be kept for traceability?
+- Can identifiers be reused?
 
-Tái sử dụng một mã cho chủ thể khác có thể làm nhầm lịch sử, quyền hoặc liên kết cũ. Nếu hệ thống cần cơ chế cấp lại, phải thiết kế cách tách các thế hệ danh tính và dữ liệu phụ thuộc.
+Reusing an identifier for another subject can confuse history, permissions, or old links. If the system requires re-issuance, design how to separate identity generations and dependent data.
 
-Xóa tài khoản khỏi một ứng dụng không tự xóa danh tính ở nguồn ngoài. Ngược lại, vô hiệu ở nguồn ngoài không bảo đảm mọi ứng dụng lập tức ngừng chấp nhận bằng chứng đã được cấp trước đó.
+Deleting an account from an application does not automatically delete the identity in an external provider. Conversely, disabling at an external source does not guarantee every application immediately stops accepting previously issued assertions.
 
-## 11. Các bản sao, dữ liệu riêng tư và phạm vi lưu giữ
+## 11. Copies, Privacy Data, and Retention Scope
 
-### 11.1. Không chỉ có bảng người dùng
+### 11.1. More Than Just the Users Table
 
-Tài sản và dữ liệu liên quan có thể xuất hiện trong:
+Identity assets and related data can appear in:
 
-- Bộ nhớ đệm quyền hoặc phiên.
-- Công việc nền đang chờ.
-- Log ứng dụng, kiểm toán và thông tin chẩn đoán.
-- Công cụ hỗ trợ, tệp xuất và báo cáo quản trị.
-- Bản sao lưu và môi trường phục hồi.
+- Permission or session caches.
+- Queued background jobs.
+- Application logs, audit logs, and diagnostic data.
+- Support tools, exports, and admin reports.
+- Backups and recovery environments.
 
-Cần theo dõi dữ liệu nào được sao chép, mục đích, người được tiếp cận và thời hạn giữ.
+Track which data is copied, its purpose, who can access it, and its retention period.
 
-### 11.2. Mã thay thế vẫn có thể liên kết tới người
+### 11.2. Surrogate Identifiers Can Still Link to People
 
-Thay email bằng một mã nội bộ có thể giảm lượng thông tin trực tiếp trong một kênh. Tuy nhiên, nếu mã đó liên kết được với tài khoản hoặc được dùng ổn định qua nhiều nguồn, dữ liệu vẫn có thể tạo tác động riêng tư.
+Replacing email with an internal ID can reduce direct personal data in a channel. However, if that ID can be linked to an account or is used stably across sources, the data can still create privacy impact.
 
-Phân loại phải xem khả năng liên kết và ngữ cảnh tổng hợp. Không nên tự coi mọi mã thay thế là dữ liệu hoàn toàn vô danh.
+Classification must consider linkability and aggregation context. Do not assume every surrogate ID is completely anonymous data.
 
-### 11.3. Hồ sơ kiểm kê cũng cần được bảo vệ
+### 11.3. Inventory Records Also Need Protection
 
-Danh sách tài khoản đặc quyền, phạm vi quyền, nguồn tin cậy và vị trí quản lý bí mật có thể giúp kẻ tấn công hiểu cấu trúc hệ thống.
+Lists of privileged accounts, permission scopes, trust sources, and secret management locations can help an attacker understand system structure.
 
-Hồ sơ kiểm kê cần phân quyền đọc, sửa và xuất. Thông tin đủ để quản lý tài sản không đồng nghĩa với việc phải tập trung bí mật có thể sử dụng trực tiếp vào cùng tài liệu.
+Inventory records need read, edit, and export access controls. Having enough information to manage assets does not mean concentrating directly usable secrets into the same document.
 
-## 12. Ma trận kiểm chứng và bằng chứng cần giữ
+## 12. Verification Matrix and Evidence to Retain
 
-| Kịch bản | Điều cần quan sát |
+| Scenario | What to Observe |
 |---|---|
-| Hai nguồn phát hành cùng một mã chủ thể | Không tự gắn vào cùng tài khoản |
-| Đổi email của người dùng | Không chuyển quyền sang chủ thể khác hoặc tạo liên kết ngoài quy trình |
-| Gửi thuộc tính vai trò hoặc tổ chức tự khai | Không tự mở rộng quyền |
-| Người dùng rời A nhưng còn thuộc B | Quyền A và B được xử lý đúng phạm vi |
-| Dùng token cũ sau thu hồi | Hiệu lực tuân theo giới hạn đã đặc tả |
-| Chạy công việc bằng danh tính máy nhiều quyền | Dữ liệu xử lý vẫn nằm trong ngữ cảnh được phép |
-| Ngừng dịch vụ sử dụng tài khoản máy | Quyền, khả năng cấp thông tin xác thực và tài sản liên quan được xử lý |
-| Thực hiện khôi phục tài khoản đặc quyền | Đúng thẩm quyền, mức xác minh và kiểm toán |
-| Gây lỗi đăng nhập hoặc khôi phục bằng dữ liệu thử | Không lộ bí mật trong log và thông báo |
-| Thay cấu hình nguồn hoặc khóa kiểm chứng trái phép | Thay đổi bị ngăn hoặc phát hiện theo yêu cầu |
-| Phục hồi bản sao chứa quyền cũ | Không tự tái kích hoạt quyền ngoài chính sách |
+| Two sources issue the same subject ID | Not automatically attached to the same account |
+| User changes email address | Does not transfer permissions to another subject or create out-of-process links |
+| Submitting self-asserted role or organization attributes | Does not escalate permissions |
+| User leaves A but remains in B | Permissions in A and B handled within proper scope |
+| Using old token after revocation | Validity obeys specified bounds |
+| Running job with broad machine identity | Processed data stays within permitted context |
+| Retiring a service using a machine account | Permissions, credential issuance, and related assets handled |
+| Performing privileged account recovery | Proper authority, verification strength, and auditing |
+| Triggering sign-in or recovery errors with test data | No secrets disclosed in logs and messages |
+| Unauthorized change to source config or verification keys | Change prevented or detected per requirements |
+| Restoring a backup containing old permissions | Does not reactivate out-of-policy permissions |
 
-Cần có trường hợp hợp lệ để xác nhận hệ thống vẫn đáp ứng nhu cầu. Các kịch bản phải gắn với phiên bản mã, cấu hình, chính sách quyền và môi trường đã kiểm tra.
+Positive cases are needed to confirm the system still meets business needs. Scenarios must be tied to the tested code version, configuration, permission policy, and environment.
 
-Kiểm thử API không thay thế việc đối chiếu quyền thực tế của tài khoản dịch vụ. Kiểm tra cấu hình cũng không tự chứng minh ánh xạ danh tính trong ứng dụng đã đúng. Bằng chứng nên kết hợp theo bản chất yêu cầu.
+API testing does not replace reconciling actual permissions of service accounts. Configuration inspection also does not prove application identity mapping is correct. Evidence should be combined according to the nature of the requirement.
 
-## 13. Ưu tiên và duy trì phân loại trong vòng đời phát triển
+## 13. Prioritizing and Maintaining Classification Across the Lifecycle
 
-### 13.1. Ưu tiên theo phạm vi ảnh hưởng
+### 13.1. Prioritizing by Blast Radius
 
-Có thể ưu tiên xem xét:
+Review priority can focus on:
 
-1. Danh tính có khả năng thay đổi nguồn tin cậy, cấp quyền hoặc phát hành.
-2. Thông tin xác thực cho phép truy cập nhiều tổ chức hoặc nhiều môi trường.
-3. Đường khôi phục có thể thay thế kiểm soát đăng nhập đặc quyền.
-4. Danh tính máy không rõ chủ sở hữu hoặc không còn mục đích.
-5. Phiên và bộ nhớ đệm không đáp ứng chính sách thu hồi.
-6. Bản sao và log chứa dữ liệu định danh hoặc bí mật ngoài dự kiến.
+1. Identities capable of altering trust sources, granting permissions, or releasing software.
+2. Credentials enabling access across multiple organizations or environments.
+3. Recovery paths capable of substituting for privileged sign-in controls.
+4. Machine identities without clear owners or remaining purpose.
+5. Sessions and caches failing to meet revocation policies.
+6. Copies and logs containing unexpected identity data or secrets.
 
-Mức ưu tiên cần dựa trên tác động và khả năng xảy ra trong hệ thống cụ thể. Gán mọi tài sản mức cao nhất có thể làm mất thông tin cần để phân bổ công việc.
+Priority must reflect impact and likelihood in the specific system. Marking every asset at the highest level obscures the information needed to allocate work.
 
-### 13.2. Liên kết với yêu cầu và kiến trúc
+### 13.2. Linking to Requirements and Architecture
 
-Mỗi tài sản quan trọng nên truy được theo chuỗi:
+Each critical asset should trace along the chain:
 
 ```text
-Tài sản định danh
-  -> chủ thể, quyền và phạm vi ảnh hưởng
-  -> rủi ro
-  -> yêu cầu bảo mật
-  -> thành phần thực thi
-  -> tiêu chí kiểm chứng
-  -> bằng chứng và người chịu trách nhiệm
+Identity asset
+  -> subject, permissions, and blast radius
+  -> risk
+  -> security requirement
+  -> enforcing component
+  -> verification criteria
+  -> evidence and accountable owner
 ```
 
-Ví dụ, tài sản “quan hệ thành viên” liên quan rủi ro truy cập chéo tổ chức, yêu cầu ID-REV-01, cơ chế thực thi tại API và tác vụ, cùng kiểm thử thu hồi có dòng thời gian.
+For example, the "membership relationship" asset links to cross-organization access risk, requirement ID-REV-01, enforcement at APIs and workers, and timeline-based revocation testing.
 
-### 13.3. Các thay đổi cần xem xét lại
+### 13.3. Changes Requiring Re-Evaluation
 
-- Thêm nguồn danh tính hoặc cơ chế liên kết tài khoản.
-- Mở ứng dụng cho tổ chức mới hoặc thêm vai trò.
-- Chuyển từ tài khoản người dùng sang danh tính máy cho tích hợp.
-- Thêm pipeline, công cụ hỗ trợ hoặc đường khôi phục.
-- Thay thời hạn phiên, cơ chế thu hồi hoặc bộ nhớ đệm.
-- Di chuyển dữ liệu, log, bí mật hoặc môi trường phục hồi.
-- Ngừng một dịch vụ hoặc thay chủ sở hữu.
+- Adding an identity source or account-linking mechanism.
+- Opening the application to new organizations or adding roles.
+- Switching integrations from user accounts to machine identities.
+- Adding pipelines, support tools, or recovery paths.
+- Changing session lifetimes, revocation mechanisms, or caches.
+- Migrating data, logs, secrets, or recovery environments.
+- Retiring a service or changing owners.
 
-Khi thay đổi, cập nhật cả hồ sơ, yêu cầu và bằng chứng bị ảnh hưởng. Phân loại là thông tin quản lý đang sống cùng hệ thống.
+When changes occur, update affected profiles, requirements, and evidence. Classification is living management information alongside the system.
 
-## 14. Những sai lệch thường gặp
+## 14. Common Mistakes
 
-| Sai lệch | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Chỉ kiểm kê tài khoản con người | Bỏ sót danh tính máy và pipeline nhiều quyền | Đi theo mọi chủ thể có thể truy cập hoặc thay đổi hệ thống |
-| Coi mọi mã định danh là bí mật | Không phân biệt tác động và cách bảo vệ | Đánh giá riêng bí mật, toàn vẹn, sẵn sàng và khả năng liên kết |
-| Coi dữ liệu công khai không cần bảo vệ | Khóa kiểm chứng hoặc cấu hình bị thay thế | Bảo vệ tính toàn vẹn theo vai trò tin cậy |
-| Dùng email làm căn cứ liên kết duy nhất | Nhầm chủ thể khi đổi hoặc cấp lại email | Quản lý mã ổn định, nguồn và quy trình liên kết |
-| Chỉ bảo vệ mật khẩu | Bỏ qua token, quyền, khôi phục và cấu hình | Kiểm kê toàn bộ quan hệ định danh và phụ thuộc |
-| Không có chủ sở hữu cho tài khoản dịch vụ | Quyền tồn tại sau khi nhu cầu kết thúc | Gắn mục đích, nhóm chịu trách nhiệm và điều kiện thu hồi |
-| Cho rằng khóa tài khoản thu hồi mọi truy cập | Token và quyền lưu đệm còn hiệu lực | Đặc tả hiệu lực từng loại tài sản và kiểm chứng theo thời gian |
-| Sao chép bí mật vào tài liệu kiểm kê | Tạo thêm kho truy cập nhạy cảm | Chỉ lưu tham chiếu và thông tin quản lý cần thiết |
-| Khôi phục quyền từ bản sao cũ mà không đối chiếu | Làm sống lại truy cập đã bị thu hồi | Kiểm tra chính sách hiện hành trước khi phục vụ |
+| Inventorying only human accounts | Misses machine identities and privileged pipelines | Follow every subject able to access or modify the system |
+| Treating every identifier as secret | Fails to distinguish impact and protection methods | Assess confidentiality, integrity, availability, and linkability separately |
+| Treating public data as needing no protection | Verification keys or configurations get replaced | Protect integrity according to trust role |
+| Using email as the sole linking basis | Confuses subjects when emails change or get reassigned | Manage stable IDs, sources, and linking workflows |
+| Protecting only passwords | Ignores tokens, permissions, recovery, and configuration | Inventory all identity relationships and dependencies |
+| Leaving service accounts ownerless | Permissions persist after need ends | Bind purpose, responsible team, and revocation conditions |
+| Assuming locking an account revokes all access | Tokens and cached permissions stay valid | Specify validity per asset type and verify over time |
+| Copying secrets into inventory documents | Creates another sensitive access store | Record only references and necessary management info |
+| Restoring permissions from old backups without reconciliation | Revives revoked access | Verify against current policy before serving traffic |
 
-## 15. Bài tập áp dụng
+## 15. Applied Exercise
 
-Một nền tảng học tập có học viên, giảng viên, quản trị tổ chức, tác vụ chấm bài và pipeline phát hành. Người dùng đăng nhập từ hai nguồn danh tính, còn bộ phận hỗ trợ có quy trình khôi phục tài khoản.
+A learning platform has learners, instructors, organization admins, a grading job, and a release pipeline. Users sign in from two identity providers, and the support team operates an account recovery workflow.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Lập danh sách ít nhất tám tài sản định danh hoặc tài sản kiểm soát liên quan.
-2. Phân biệt chủ thể, mã định danh, thông tin xác thực, phiên và quyền trong từng trường hợp.
-3. Chọn một tài sản công khai nhưng cần toàn vẹn cao và một bí mật có phạm vi ảnh hưởng lớn.
-4. Viết hồ sơ cho danh tính tác vụ chấm bài, gồm chủ sở hữu, quyền, môi trường và vòng đời.
-5. Mô tả rủi ro khi hai nguồn có cùng mã chủ thể hoặc khi người dùng đổi email.
-6. Viết yêu cầu về ánh xạ, bảo vệ thông tin xác thực, thu hồi, logging và phục hồi.
-7. Chọn tiêu chí chấp nhận có thể quan sát, gồm trường hợp người dùng rời một tổ chức nhưng còn quyền ở tổ chức khác.
-8. Nêu bản sao hoặc công cụ hỗ trợ có thể giữ dữ liệu định danh và cách quản lý chúng.
+1. List at least eight identity or related control assets.
+2. Distinguish subject, identifier, credential, session, and permissions in each case.
+3. Select one public asset needing high integrity and one secret with large blast radius.
+4. Write a profile for the grading job identity, including owner, permissions, environment, and lifecycle.
+5. Describe the risks when two providers share a subject ID or when a user changes email.
+6. Write requirements for mapping, credential protection, revocation, logging, and recovery.
+7. Choose observable acceptance criteria, including when a user leaves one organization while retaining permissions in another.
+8. Identify copies or support tools that might hold identity data and how to manage them.
 
-Hồ sơ cần giúp người đọc trả lời được tài sản đại diện cho ai, có thể tạo ra quyền gì, ai chịu trách nhiệm, khi nào hết hiệu lực và bằng chứng nào xác nhận các giới hạn đó đang được thực thi.
+The profiles should help readers answer whom an asset represents, what permissions it can create, who is accountable, when it expires, and what evidence confirms those limits are enforced.

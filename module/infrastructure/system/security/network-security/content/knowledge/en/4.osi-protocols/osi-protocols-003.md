@@ -1,59 +1,59 @@
-# Tầng transport (Transport Layer) trong mô hình OSI
+# The Transport Layer in the OSI Model
 
-Trong chương **OSI và giao thức**, tầng transport (tầng vận chuyển, **Layer 4**) giải quyết một câu hỏi rất thực tế: khi một máy tính chạy nhiều ứng dụng cùng lúc, làm sao dữ liệu đi qua mạng được chuyển đến **đúng tiến trình**, và ứng dụng có thể kỳ vọng điều gì về cách dữ liệu được chuyển giao? Hiểu tầng này là nền tảng để phân tích lưu lượng TCP/UDP, thiết kế quy tắc firewall, nhận diện dấu hiệu tấn công và xử lý sự cố kết nối trong hệ thống mạng an toàn.
+In the **OSI and Protocols** chapter, the transport layer (**Layer 4**) solves a very practical question: when a computer runs multiple applications simultaneously, how is incoming network data delivered to the **right process**, and what can applications expect regarding how data is transferred? Understanding this layer is fundamental for analyzing TCP/UDP traffic, designing firewall rules, spotting attack indicators, and troubleshooting connectivity in secure networks.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vị trí của tầng transport và phân biệt chức năng của nó với tầng network và application.
-- Đọc địa chỉ IP, cổng, giao thức và bộ thông tin định danh một luồng kết nối.
-- Mô tả cách TCP thiết lập kết nối, truyền dữ liệu đáng tin cậy, kiểm soát luồng và tắc nghẽn; so sánh với UDP.
-- Nhận biết QUIC/HTTP/3 sử dụng UDP như thế nào và vì sao TCP/UDP tự thân không bảo mật nội dung.
-- Dùng thông tin tầng transport để lập quy tắc bảo vệ, đọc packet capture và khoanh vùng lỗi kết nối.
+- Explain the position of the transport layer and distinguish its functions from the network and application layers.
+- Read IP addresses, ports, protocols, and the tuple identifying a connection flow.
+- Describe how TCP establishes connections, delivers data reliably, and manages flow and congestion control; compare this with UDP.
+- Recognize how QUIC/HTTP/3 uses UDP and why TCP/UDP do not natively secure content.
+- Use transport-layer information to build security rules, read packet captures, and isolate connection failures.
 
-## 1. Tầng transport nằm ở đâu trong mô hình mạng?
+## 1. Where Does the Transport Layer Sit in the Network Model?
 
-Mô hình OSI có bảy tầng. Tầng transport nằm **trên tầng network (tầng 3)** và **dưới tầng session (tầng 5)**. Trong cách triển khai thực tế theo TCP/IP, ứng dụng thường dùng trực tiếp API socket của TCP hoặc UDP; việc ánh xạ các giao thức hiện đại vào bảy tầng OSI chỉ mang tính mô hình hóa.
+The OSI model has seven layers. The transport layer sits **above the network layer (Layer 3)** and **below the session layer (Layer 5)**. In practical TCP/IP implementations, applications typically use TCP or UDP socket APIs directly; mapping modern protocols onto seven OSI layers serves as a conceptual model.
 
-| Tầng / thành phần | Trách nhiệm chính | Ví dụ |
+| Layer / Component | Primary Responsibility | Examples |
 | --- | --- | --- |
-| Application (và các chức năng tầng trên) | Quy định ý nghĩa thông điệp, nghiệp vụ và giao thức ứng dụng | HTTP, DNS, SSH |
-| **Transport – Layer 4** | Chuyển dữ liệu giữa các tiến trình, phân biệt cổng; tùy giao thức có thể bảo đảm thứ tự, truyền lại và kiểm soát tốc độ | **TCP, UDP** |
-| Network – Layer 3 | Địa chỉ IP và chuyển tiếp gói tin giữa các mạng | IPv4, IPv6, ICMP |
-| Data link – Layer 2 | Truyền frame trên liên kết cục bộ | Ethernet, Wi-Fi |
+| Application (and upper-layer functions) | Defines message semantics, business logic, and application protocols | HTTP, DNS, SSH |
+| **Transport – Layer 4** | Transfers data between processes, distinguishes ports; depending on protocol, may guarantee ordering, retransmission, and rate control | **TCP, UDP** |
+| Network – Layer 3 | IP addressing and forwarding packets between networks | IPv4, IPv6, ICMP |
+| Data link – Layer 2 | Transmits frames over a local link | Ethernet, Wi-Fi |
 
-Quá trình **đóng gói (encapsulation)** có thể hình dung như sau:
+The **encapsulation** process can be visualized as follows:
 
 ```text
-Ứng dụng tạo dữ liệu (ví dụ: yêu cầu HTTP)
+Application creates data (e.g., an HTTP request)
            ↓
-Transport thêm thông tin TCP/UDP (cổng nguồn, cổng đích, ...)
+Transport adds TCP/UDP info (source port, destination port, ...)
            ↓
-Network thêm header IP (địa chỉ nguồn, địa chỉ đích, ...)
+Network adds IP header (source IP, destination IP, ...)
            ↓
-Data link đóng thành frame để truyền qua liên kết
+Data link wraps into a frame for transmission across the link
 
-Ví dụ khái niệm: [Ethernet header][IP header][TCP header][Dữ liệu ứng dụng]
+Conceptual example: [Ethernet header][IP header][TCP header][Application data]
 ```
 
-Ở phía nhận, các tầng tháo thông tin đóng gói theo chiều ngược lại. IP giúp gói tin đến **máy đích**; cổng transport giúp hệ điều hành phân phối dữ liệu đến **socket/ứng dụng** phù hợp. Vì vậy, hai tiến trình trên cùng máy có thể đồng thời truy cập mạng bằng những kết nối độc lập.
+At the receiving end, layers strip encapsulation headers in reverse order. IP delivers packets to the **destination host**; transport ports enable the OS to dispatch data to the matching **socket/application**. Thus, two processes on the same host can use the network concurrently over independent connections.
 
-> **Ranh giới quan trọng:** Tầng transport không quyết định nội dung một yêu cầu HTTP có hợp lệ hay không và TCP/UDP không tự mã hóa dữ liệu. Việc xác thực, phân quyền và bảo vệ nội dung phải được thực hiện bằng giao thức hoặc cơ chế bảo mật thích hợp ở các tầng trên.
+> **Important boundary:** The transport layer does not validate whether an HTTP request's content is valid, and TCP/UDP do not automatically encrypt data. Authentication, authorization, and content protection must be handled by appropriate upper-layer protocols or security mechanisms.
 
-## 2. Những chức năng cốt lõi của tầng transport
+## 2. Core Functions of the Transport Layer
 
-### 2.1. Ghép kênh và phân kênh bằng port
+### 2.1. Multiplexing and Demultiplexing with Ports
 
-**Port (cổng)** là số nguyên 16 bit từ `0` đến `65535`, dùng để phân biệt điểm giao tiếp của tiến trình. Chẳng hạn, một máy chủ có thể cung cấp HTTPS trên TCP/443 và DNS trên UDP/53 mà không nhầm lẫn hai dịch vụ.
+A **port** is a 16-bit integer from `0` to `65535` used to distinguish process communication endpoints. For instance, one server can expose HTTPS on TCP/443 and DNS on UDP/53 without mixing up the two services.
 
-| Nhóm cổng theo IANA | Phạm vi | Cách sử dụng thường gặp |
+| IANA Port Group | Range | Common Usage |
 | --- | --- | --- |
-| System / Well-known | `0–1023` | Các dịch vụ phổ biến như DNS `53`, HTTP `80`, HTTPS `443` |
-| User / Registered | `1024–49151` | Dịch vụ, ứng dụng được đăng ký hoặc cấu hình |
-| Dynamic / Private | `49152–65535` | Một phạm vi thường dùng cho cổng tạm thời; **phạm vi cổng tạm thời thực tế do hệ điều hành cấu hình** |
+| System / Well-known | `0–1023` | Standard services such as DNS `53`, HTTP `80`, HTTPS `443` |
+| User / Registered | `1024–49151` | Registered or configured services and applications |
+| Dynamic / Private | `49152–65535` | Range commonly used for ephemeral ports; **actual ephemeral ranges are OS-configured** |
 
-Cổng `0` mang ý nghĩa đặc biệt và thông thường không được dùng làm cổng dịch vụ đích. **TCP và UDP có không gian cổng riêng**: `TCP/443` và `UDP/443` là hai endpoint giao thức khác nhau.
+Port `0` has special meaning and is normally not used as a destination service port. **TCP and UDP have separate port spaces**: `TCP/443` and `UDP/443` are two distinct protocol endpoints.
 
-Một kết nối TCP thường được nhận diện bằng **5-tuple**:
+A TCP connection is typically identified by a **5-tuple**:
 
 ```text
 (source IP, source port, destination IP, destination port, transport protocol)
@@ -61,24 +61,24 @@ Một kết nối TCP thường được nhận diện bằng **5-tuple**:
 (192.0.2.10, 51520, 198.51.100.20, 443, TCP)
 ```
 
-Các địa chỉ trong ví dụ thuộc dải dành cho tài liệu. Máy khách sử dụng cổng nguồn tạm thời `51520` để kết nối tới dịch vụ TCP/443. Một máy chủ có thể có hàng nghìn kết nối TCP đến cùng cổng `443` vì mỗi kết nối có tổ hợp địa chỉ/cổng khác nhau. Firewall stateful, NAT, bộ cân bằng tải và hệ thống giám sát thường sử dụng thông tin tương tự 5-tuple để theo dõi luồng; **NAT có thể thay đổi địa chỉ hoặc cổng** khi gói tin đi qua thiết bị.
+The addresses in this example belong to documentation ranges. The client uses ephemeral source port `51520` to connect to service TCP/443. A server can maintain thousands of concurrent TCP connections to port `443` because each has a distinct address/port combination. Stateful firewalls, NATs, load balancers, and monitoring tools commonly use 5-tuple-like metadata to track flows; **NAT can rewrite addresses or ports** as packets traverse the device.
 
-### 2.2. Phân chia dữ liệu, kiểm tra lỗi và quản lý truyền tải
+### 2.2. Segmentation, Error Checking, and Transfer Management
 
-- **Phân chia và tái hợp:** TCP biểu diễn dữ liệu ứng dụng như một dòng byte và phân thành các TCP segment để vận chuyển. UDP mang từng thông điệp dưới dạng datagram và giữ ranh giới thông điệp khi ứng dụng nhận.
-- **Checksum:** TCP và UDP có cơ chế phát hiện lỗi truyền tải. Checksum giúp phát hiện dữ liệu hỏng, nhưng không thay thế xác thực và bảo vệ tính toàn vẹn bằng mật mã.
-- **Độ tin cậy và thứ tự:** TCP cung cấp truyền dữ liệu theo thứ tự, truyền lại phần bị mất khi có thể. UDP không cung cấp sẵn các bảo đảm này.
-- **Điều khiển luồng và tắc nghẽn:** TCP điều chỉnh lượng dữ liệu đang truyền theo khả năng nhận của đầu bên kia và tình trạng mạng. UDP không tự triển khai các chức năng tương đương; ứng dụng hoặc giao thức bên trên phải tự xử lý nếu cần.
+- **Segmentation and reassembly:** TCP treats application data as a byte stream and splits it into TCP segments for transport. UDP carries individual messages as datagrams and preserves message boundaries upon delivery.
+- **Checksum:** Both TCP and UDP include transmission error-detection checksums. Checksums detect corrupted bits, but do not replace cryptographic authentication and integrity protection.
+- **Reliability and ordering:** TCP provides in-order delivery and retransmits lost segments when possible. UDP does not natively provide these guarantees.
+- **Flow and congestion control:** TCP paces transmitted data based on receiver capacity and network conditions. UDP lacks built-in equivalents; applications or upper protocols must implement them if needed.
 
-## 3. TCP: giao thức hướng kết nối
+## 3. TCP: Connection-Oriented Protocol
 
-**TCP (Transmission Control Protocol)** thích hợp cho các ứng dụng cần **dòng byte truyền đúng thứ tự** và có cơ chế khôi phục mất mát, như SSH, nhiều kết nối HTTPS, tải file hoặc giao tiếp với cơ sở dữ liệu.
+**TCP (Transmission Control Protocol)** suits applications needing an **ordered byte stream** with loss recovery, such as SSH, many HTTPS connections, file transfers, or database communication.
 
-TCP cung cấp một kết nối logic **hai chiều (full-duplex)**. TCP không bảo đảm mọi lần gửi đều thành công bất kể sự cố: khi mạng đứt kéo dài, timeout hoặc một phía reset kết nối, ứng dụng vẫn nhận được lỗi. TCP cũng không bảo đảm độ trễ cố định hay bảo tồn ranh giới các lời gọi `send()`.
+TCP provides a logical **full-duplex** connection. TCP does not guarantee every send succeeds regardless of failures: under prolonged network outages, timeouts, or peer resets, the application still receives errors. Nor does TCP guarantee fixed latency or preserve boundaries across `send()` calls.
 
-### 3.1. Bắt tay ba bước (three-way handshake)
+### 3.1. Three-Way Handshake
 
-Trước khi trao đổi dữ liệu thông thường, hai phía thống nhất các số thứ tự ban đầu và thiết lập trạng thái kết nối:
+Before normal data exchange, both peers agree on initial sequence numbers and establish connection state:
 
 ```text
 Client 192.0.2.10:51520                    Server 198.51.100.20:443
@@ -87,66 +87,66 @@ Client 192.0.2.10:51520                    Server 198.51.100.20:443
          | <--- SYN+ACK, seq=y, ack=x+1 ----------- |
          | ---- ACK, ack=y+1 ---------------------> |
          |                                           |
-         |       Kết nối TCP được thiết lập          |
-         | <---------- dữ liệu hai chiều ----------> |
+         |        TCP connection established         |
+         | <---------- bidirectional data ---------> |
 ```
 
-1. **SYN:** máy khách đề nghị mở kết nối, công bố số thứ tự ban đầu.
-2. **SYN+ACK:** máy chủ xác nhận SYN và gửi SYN của mình.
-3. **ACK:** máy khách xác nhận SYN từ máy chủ; hai phía có thể trao đổi dữ liệu.
+1. **SYN:** the client requests to open a connection, announcing its initial sequence number.
+2. **SYN+ACK:** the server acknowledges the client's SYN and sends its own SYN.
+3. **ACK:** the client acknowledges the server's SYN; both sides can now exchange data.
 
-Trong thực tế, TCP còn thỏa thuận các tùy chọn như **MSS**, window scaling và SACK nếu được hỗ trợ. Khi kết nối kết thúc bình thường, mỗi hướng truyền có thể đóng bằng **FIN/ACK**; **RST** biểu thị việc reset, từ chối hoặc hủy kết nối trong một số tình huống. Trạng thái **TIME_WAIT** giúp tránh nhầm lẫn segment trễ từ kết nối cũ; nó không đồng nghĩa một dịch vụ vẫn đang hoạt động.
+In practice, TCP also negotiates options like **MSS**, window scaling, and SACK when supported. On normal termination, each direction can close via **FIN/ACK**; **RST** indicates resetting, refusing, or aborting a connection in certain scenarios. The **TIME_WAIT** state prevents delayed segments from an old connection from confusing a new one; it does not mean a service is still active.
 
-### 3.2. Sequence number, ACK và truyền lại
+### 3.2. Sequence Numbers, ACK, and Retransmission
 
-TCP đánh số **byte** trong luồng. Một ACK cộng dồn cho biết **byte tiếp theo đang được mong đợi**. Ví dụ, nếu bên nhận đã nhận liên tục 500 byte bắt đầu từ `seq=1000`, nó có thể trả `ack=1500`. Nếu một đoạn bị mất, TCP có thể phát hiện qua timeout hoặc tín hiệu ACK và truyền lại. Tùy chọn **SACK (Selective Acknowledgment)** giúp phía gửi biết thêm các vùng dữ liệu đã đến khi có khoảng trống.
+TCP numbers **bytes** in the stream. A cumulative ACK reports the **next expected byte**. For example, if the receiver has contiguously received 500 bytes starting at `seq=1000`, it can reply `ack=1500`. If a segment is lost, TCP detects it via timeout or ACK signals and retransmits. The **SACK (Selective Acknowledgment)** option lets the sender know which non-contiguous blocks arrived across a gap.
 
-TCP bảo tồn thứ tự byte cho ứng dụng, nhưng điều đó có thể gây **head-of-line blocking**: byte đến sau phải chờ byte trước còn thiếu. Các lần gọi `send()` và `recv()` không có quan hệ 1–1; ứng dụng cần tự quy định ranh giới bản tin, ví dụ bằng độ dài hoặc ký tự phân cách.
+TCP preserves byte order for the application, which can cause **head-of-line blocking**: later bytes wait behind missing earlier bytes. Calls to `send()` and `recv()` have no 1-to-1 correspondence; applications must frame messages themselves, e.g., using length prefixes or delimiters.
 
-### 3.3. Flow control khác congestion control
+### 3.3. Flow Control vs. Congestion Control
 
-Hai cơ chế thường bị nhầm lẫn:
+Two frequently confused mechanisms:
 
-| Cơ chế | Câu hỏi cần giải quyết | Thông tin tiêu biểu |
+| Mechanism | Question Solved | Typical Signal |
 | --- | --- | --- |
-| **Flow control – kiểm soát luồng** | Bên nhận còn đủ bộ đệm để tiếp nhận bao nhiêu dữ liệu? | `rwnd` (receive window), do phía nhận quảng bá |
-| **Congestion control – kiểm soát tắc nghẽn** | Mạng có thể chịu thêm bao nhiêu dữ liệu mà không làm tắc nghẽn nghiêm trọng? | `cwnd` (congestion window), do thuật toán phía gửi điều chỉnh |
+| **Flow control** | How much buffer space does the receiver still have available? | `rwnd` (receive window), advertised by the receiver |
+| **Congestion control** | How much more traffic can the network carry without severe congestion? | `cwnd` (congestion window), adjusted by sender algorithms |
 
-Lượng dữ liệu TCP có thể đang chờ xác nhận bị giới hạn bởi cả hai cửa sổ (và các ràng buộc khác). Mất gói, độ trễ tăng, bộ đệm đầy hoặc cửa sổ nhận nhỏ đều có thể làm tốc độ ứng dụng chậm lại, nhưng cần phân tích đúng nguyên nhân trước khi điều chỉnh cấu hình.
+Unacknowledged data in flight is bounded by both windows (along with other constraints). Packet loss, rising latency, full buffers, or a small receive window can all throttle application throughput, so identify the actual cause before tuning parameters.
 
-**MSS (Maximum Segment Size)** là kích thước tối đa của phần dữ liệu TCP trong một segment mà đầu cuối thông báo, còn **MTU** là giới hạn kích thước packet trên một liên kết/đường truyền. Ví dụ, với Ethernet MTU `1500`, IPv4 header `20` byte và TCP header `20` byte (không có tùy chọn), MSS thường là `1460` byte. Kích thước thực tế phụ thuộc đường đi, IPv4/IPv6, các header bổ sung và tùy chọn giao thức; lỗi Path MTU có thể khiến kết nối bắt tay thành công nhưng truyền dữ liệu lớn gặp trục trặc.
+**MSS (Maximum Segment Size)** is the maximum TCP payload size in a segment announced by an endpoint, while **MTU** is the packet size limit on a link/path. For instance, with an Ethernet MTU of `1500`, a `20`-byte IPv4 header, and a `20`-byte TCP header (no options), MSS is typically `1460` bytes. Actual sizes depend on the path, IPv4/IPv6, extra headers, and protocol options; Path MTU issues can let handshakes succeed while large data transfers stall.
 
-## 4. UDP: giao thức không hướng kết nối
+## 4. UDP: Connectionless Protocol
 
-**UDP (User Datagram Protocol)** gửi và nhận **datagram** mà không cần bắt tay ba bước như TCP. Header UDP cơ bản chỉ dài **8 byte**, gồm cổng nguồn, cổng đích, độ dài và checksum. UDP giữ ranh giới datagram nhưng tự nó **không bảo đảm** datagram được giao, chỉ được giao một lần, đến theo đúng thứ tự hoặc đến đúng thời điểm.
+**UDP (User Datagram Protocol)** sends and receives **datagrams** without a TCP-style three-way handshake. The base UDP header is only **8 bytes** (source port, destination port, length, and checksum). UDP preserves datagram boundaries, but itself **does not guarantee** delivery, single delivery, ordering, or timing.
 
-UDP phù hợp khi ứng dụng có nhu cầu độ trễ thấp, trao đổi thông điệp ngắn hoặc tự xây cơ chế truyền tải bên trên. Ví dụ:
+UDP fits applications needing low latency, short message exchanges, or custom transport logic layered on top. Examples:
 
-- **DNS truyền thống** thường dùng UDP/53 cho truy vấn thông thường; TCP/53 cũng được sử dụng trong các trường hợp như phản hồi bị cắt ngắn, chuyển vùng hoặc triển khai khác.
-- **Thời gian thực** như thoại, trò chơi trực tuyến có thể ưu tiên cập nhật mới hơn việc truyền lại mọi dữ liệu cũ; các giao thức ứng dụng phải xử lý jitter, mất gói và điều chỉnh tốc độ.
-- **QUIC** hoạt động bên trên UDP, cung cấp các tính năng nâng cao như kết nối bảo mật, luồng truyền và khôi phục mất mát. Vì vậy **ứng dụng sử dụng UDP không có nghĩa ứng dụng đó thiếu cơ chế tin cậy**.
+- **Traditional DNS** typically uses UDP/53 for standard queries; TCP/53 is also used for truncated responses, zone transfers, or other deployments.
+- **Real-time traffic** such as voice or online gaming may prefer fresh updates over retransmitting stale data; application protocols must handle jitter, loss, and rate adaptation.
+- **QUIC** runs over UDP, providing advanced features such as secure connections, multiplexed streams, and loss recovery. Thus, **an application using UDP does not mean it lacks reliability mechanisms**.
 
-### TCP và UDP: bảng đối chiếu
+### TCP vs. UDP Comparison
 
-| Tiêu chí | TCP | UDP |
+| Criterion | TCP | UDP |
 | --- | --- | --- |
-| Kiểu giao tiếp | Hướng kết nối | Gửi datagram, không có kết nối TCP-style |
-| Đơn vị dữ liệu ứng dụng nhìn thấy | Luồng byte, không giữ ranh giới bản tin | Datagram, giữ ranh giới bản tin |
-| Thiết lập | Bắt tay TCP trước khi truyền dữ liệu thông thường | Không cần bắt tay ở tầng UDP |
-| Thứ tự và truyền lại | Có cơ chế sắp thứ tự, ACK, truyền lại | Không cung cấp sẵn |
-| Flow/congestion control | Có trong TCP | Không tích hợp trong UDP |
-| Header tối thiểu | 20 byte | 8 byte |
-| Bảo mật nội dung | Không mã hóa | Không mã hóa |
-| Ví dụ | SSH, HTTP/1.1 và HTTP/2 trên TCP | DNS thường, một số dịch vụ thời gian thực, QUIC |
+| Communication style | Connection-oriented | Datagram-based, no TCP-style connection |
+| Application data unit | Byte stream, no message boundaries | Datagram, preserves message boundaries |
+| Setup | TCP handshake before normal data | No handshake at the UDP layer |
+| Ordering & retransmission | Sequencing, ACKs, retransmission | Not natively provided |
+| Flow/congestion control | Built into TCP | Not built into UDP |
+| Minimum header | 20 bytes | 8 bytes |
+| Content security | Unencrypted | Unencrypted |
+| Examples | SSH, HTTP/1.1 and HTTP/2 over TCP | Standard DNS, some real-time services, QUIC |
 
-**Không thể kết luận UDP luôn nhanh hơn TCP:** thời gian hoàn thành của ứng dụng còn phụ thuộc loại lưu lượng, RTT, mất gói, số lần bắt tay, thuật toán của giao thức bên trên, chất lượng đường truyền và cấu hình hạ tầng.
+**You cannot conclude UDP is always faster than TCP:** application completion time also depends on traffic type, RTT, packet loss, handshake count, upper-layer algorithms, link quality, and infrastructure configuration.
 
-## 5. QUIC, TLS và HTTP/3: hiểu đúng ranh giới tầng
+## 5. QUIC, TLS, and HTTP/3: Getting Layer Boundaries Right
 
-Trong mạng hiện đại, tên giao thức không luôn khớp hoàn toàn với một tầng OSI. Hai cách trao đổi HTTPS phổ biến là:
+In modern networking, protocol names do not always map cleanly to a single OSI layer. Two common HTTPS stacks are:
 
 ```text
-HTTP/1.1 hoặc HTTP/2
+HTTP/1.1 or HTTP/2
         ↓
        TLS
         ↓
@@ -156,74 +156,74 @@ HTTP/1.1 hoặc HTTP/2
 
 HTTP/3
    ↓
- QUIC (tích hợp TLS 1.3, hỗ trợ nhiều stream)
+ QUIC (integrates TLS 1.3, supports multiple streams)
    ↓
  UDP / 443
    ↓
    IP
 ```
 
-QUIC được triển khai trên UDP nhưng bổ sung xác thực/mã hóa với TLS 1.3, quản lý kết nối, kiểm soát tắc nghẽn và truyền lại dữ liệu cho các stream đáng tin cậy. Các stream độc lập giúp tránh một dạng chặn đầu hàng giữa các stream mà TCP gây ra cho HTTP/2 khi mất gói. QUIC còn dùng **connection ID** để hỗ trợ duy trì kết nối trong một số tình huống thay đổi địa chỉ mạng; cách nhận diện luồng vì thế không chỉ dựa vào 5-tuple.
+QUIC runs atop UDP while adding TLS 1.3 authentication/encryption, connection management, congestion control, and retransmission for reliable streams. Independent streams avoid cross-stream head-of-line blocking that TCP causes for HTTP/2 on packet loss. QUIC also uses a **connection ID** to help preserve connections across certain network address changes; flow identification therefore does not rely solely on the 5-tuple.
 
-**TLS** bảo vệ dữ liệu ứng dụng khỏi bị đọc hoặc sửa trái phép trên đường truyền khi được cấu hình và xác thực đúng. TLS trên TCP, **DTLS** trên UDP và bảo vệ tích hợp trong QUIC giải quyết các yêu cầu khác với checksum TCP/UDP. Không nên gán TLS cứng vào một tầng OSI duy nhất khi mô tả hệ thống thực tế.
+**TLS** protects application data from eavesdropping or tampering in transit when properly configured and verified. TLS over TCP, **DTLS** over UDP, and QUIC's integrated protection address requirements distinct from TCP/UDP checksums. Do not force TLS into a single OSI layer when describing real-world systems.
 
-## 6. Tầng transport trong kiến trúc an ninh mạng
+## 6. Transport Layer in Network Security Architecture
 
-Tầng 4 là điểm quan trọng để **firewall, IDS/IPS, thiết bị NAT, load balancer và hệ thống quan sát lưu lượng** áp dụng chính sách. Tuy vậy, địa chỉ và cổng chỉ thể hiện một phần ý nghĩa của lưu lượng; chính sách ứng dụng còn cần kiểm soát danh tính, giao thức và nội dung phù hợp.
+Layer 4 is a primary enforcement point for **firewalls, IDS/IPS, NAT devices, load balancers, and traffic monitoring**. Still, addresses and ports express only part of traffic intent; application policies must also govern identity, protocol compliance, and content.
 
-### 6.1. Stateful firewall và theo dõi kết nối
+### 6.1. Stateful Firewalls and Connection Tracking
 
-Một **stateless firewall** đánh giá gói tin dựa trên các trường của từng gói, như IP nguồn/đích, protocol, cổng và TCP flags. Một **stateful firewall** bổ sung bảng trạng thái hoặc cơ chế *connection tracking* để biết gói tin có thuộc luồng được cho phép trước đó hay không.
+A **stateless firewall** evaluates packets solely on per-packet fields such as source/destination IP, protocol, ports, and TCP flags. A **stateful firewall** maintains a state table or *connection tracking* to recognize whether a packet belongs to a previously permitted flow.
 
-Ví dụ chính sách cho máy chủ web đặt trong mạng được bảo vệ:
+Example policy for a web server inside a protected network:
 
-| Hướng | Quy tắc khái niệm | Mục đích |
+| Direction | Conceptual Rule | Purpose |
 | --- | --- | --- |
-| Client → web server | Cho phép TCP đến cổng `443` từ các vùng được cấp quyền | Cung cấp HTTPS trên TCP |
-| Client → web server | Chỉ cho phép UDP đến `443` nếu chủ động triển khai HTTP/3 | Hỗ trợ QUIC khi cần |
-| Web server → client | Cho phép lưu lượng phản hồi thuộc kết nối/luồng đã được cho phép | Tránh mở rộng quyền không cần thiết |
-| Mạng quản trị → server | Chỉ cho phép SSH TCP/22 từ địa chỉ hoặc mạng quản trị được xác định | Hạn chế bề mặt truy cập quản trị |
+| Client → web server | Allow TCP to port `443` from authorized zones | Serve HTTPS over TCP |
+| Client → web server | Allow UDP to `443` only if actively deploying HTTP/3 | Support QUIC when intended |
+| Web server → client | Allow return traffic belonging to permitted connections/flows | Avoid overly broad outbound rules |
+| Admin network → server | Allow SSH TCP/22 only from designated admin IPs/networks | Minimize administrative attack surface |
 
-Với TCP, hệ thống có thể dựa vào quá trình bắt tay và các trạng thái kết nối. Với UDP, firewall không nhìn thấy SYN/FIN như TCP; nó thường **duy trì trạng thái tạm dựa trên lưu lượng và timeout**, vì thế phải chọn timeout và chính sách phản hồi phù hợp. Một kết nối được firewall cho phép vẫn có thể thất bại ở DNS, định tuyến, TLS, xác thực ứng dụng hoặc chính dịch vụ đích.
+With TCP, devices can track handshake and connection states. With UDP, firewalls do not see SYN/FIN flags; they typically **maintain temporary state based on traffic and timeouts**, requiring careful timeout and response policy choices. Even when allowed by a firewall, a connection may still fail at DNS, routing, TLS, application auth, or the target service itself.
 
-### 6.2. Mối đe dọa thường gặp và biện pháp phòng vệ
+### 6.2. Common Threats and Defenses
 
-| Hiện tượng / rủi ro | Liên quan đến tầng transport | Hướng phòng vệ |
+| Phenomenon / Risk | Transport-Layer Relevance | Defensive Direction |
 | --- | --- | --- |
-| **TCP SYN flood** | Nhiều yêu cầu mở kết nối gây áp lực lên bảng kết nối, hàng đợi và tài nguyên máy chủ | Giới hạn tốc độ theo bối cảnh, SYN cookies khi phù hợp, cân bằng tải/chống DDoS, giám sát backlog |
-| **UDP flood / reflection-amplification** | Lưu lượng UDP lớn hoặc phản hồi từ dịch vụ bị lợi dụng làm nghẽn đường truyền; có thể liên quan IP nguồn giả mạo | Chặn IP spoofing ở rìa mạng, hạn chế dịch vụ phản hồi công khai, lọc/giới hạn lưu lượng và bảo vệ DDoS upstream |
-| **Quét cổng và lộ dịch vụ** | Dịch vụ mở cổng không cần thiết làm tăng bề mặt tấn công | Kiểm kê cổng lắng nghe, nguyên tắc tối thiểu quyền, phân đoạn mạng, ghi log và cảnh báo |
-| **Cạn trạng thái firewall/NAT** | Quá nhiều luồng hoặc timeout không phù hợp làm đầy bảng theo dõi | Theo dõi mức sử dụng bảng, điều chỉnh giới hạn/timeout có kiểm chứng, phân tải và lọc tại biên |
-| **Truyền dữ liệu không mã hóa** | Header TCP/UDP không cung cấp bí mật hay xác thực ứng dụng | Dùng TLS/DTLS/QUIC bảo mật, xác minh chứng chỉ, cấu hình mã hóa và phân quyền đúng |
+| **TCP SYN flood** | High volume of connection requests strains connection tables, queues, and server resources | Context-aware rate limiting, SYN cookies where suitable, load balancing/DDoS mitigation, backlog monitoring |
+| **UDP flood / reflection-amplification** | High UDP traffic or abused responder replies saturate links; often involves spoofed source IPs | Block IP spoofing at the edge, restrict public responder services, filter/rate-limit traffic, upstream DDoS protection |
+| **Port scanning & exposed services** | Unnecessary open ports enlarge the attack surface | Listening port inventory, least privilege, network segmentation, logging and alerting |
+| **Firewall/NAT state exhaustion** | Excessive flows or poorly tuned timeouts fill tracking tables | Monitor table utilization, tune limits/timeouts carefully, distribute load, filter at the perimeter |
+| **Unencrypted data transfer** | TCP/UDP headers provide neither confidentiality nor app authentication | Use TLS/DTLS/QUIC, validate certificates, enforce proper cipher and access controls |
 
-Các biện pháp tầng 4 nên phối hợp với bảo vệ DNS, segmentation, IDS/IPS và chính sách tầng ứng dụng. Ví dụ, chỉ cho phép TCP/443 không chứng minh mọi dữ liệu đi qua cổng đó đều là HTTPS hợp lệ; ngược lại, một kết nối HTTPS được mã hóa vẫn có thể mang yêu cầu ứng dụng độc hại.
+Layer 4 controls should be paired with DNS protection, segmentation, IDS/IPS, and application-layer policies. For instance, permitting TCP/443 does not guarantee all traffic on that port is legitimate HTTPS; conversely, encrypted HTTPS connections can still carry malicious application requests.
 
-## 7. Phân tích lưu lượng và khắc phục sự cố
+## 7. Traffic Analysis and Troubleshooting
 
-Khi ứng dụng báo *không kết nối được*, cần tách sự cố theo tầng để tránh đưa ra kết luận chỉ từ một tín hiệu. **Ping thành công** chủ yếu xác nhận một dạng trao đổi ICMP/IP; nó không chứng minh TCP/443 hoặc UDP/443 đi được, cũng không chứng minh ứng dụng hoạt động.
+When an application reports *unable to connect*, isolate the fault by layer instead of jumping to conclusions from one signal. A **successful ping** mainly confirms an ICMP/IP exchange; it does not prove TCP/443 or UDP/443 is reachable, nor that the application works.
 
-### 7.1. Quan sát socket tại máy chủ
+### 7.1. Inspecting Sockets on a Host
 
-Ví dụ trên **Linux**, trong môi trường bạn có quyền quản trị/kiểm tra:
+Examples on **Linux**, in an environment you are authorized to inspect/administer:
 
 ```bash
-# Xem socket TCP đang lắng nghe cùng cổng và địa chỉ bind.
+# View listening TCP sockets with ports and bind addresses.
 ss -lnt
 
-# Xem socket UDP và các cổng đang sử dụng.
+# View UDP sockets and ports in use.
 ss -lun
 
-# Xem kết nối TCP và trạng thái (ESTAB, SYN-SENT, TIME-WAIT, ...).
+# View TCP connections and states (ESTAB, SYN-SENT, TIME-WAIT, ...).
 ss -tan
 
-# Ghi tối đa 30 gói liên quan TCP/UDP cổng 443 để phân tích.
-# Chỉ chạy trên máy/mạng được phép giám sát; quyền capture có thể cần sudo.
+# Capture up to 30 packets matching TCP/UDP port 443 for analysis.
+# Run only on authorized hosts/networks; capture permissions may require sudo.
 sudo tcpdump -ni any -c 30 '(tcp port 443 or udp port 443)'
 ```
 
-Đối với Windows, PowerShell có thể quan sát các TCP endpoint bằng `Get-NetTCPConnection` và các UDP endpoint bằng `Get-NetUDPEndpoint`. Cần nhớ rằng `0.0.0.0:443` (hoặc địa chỉ IPv6 wildcard) thường có nghĩa tiến trình đang lắng nghe trên nhiều interface, còn `127.0.0.1:443` chỉ lắng nghe loopback IPv4.
+On Windows, PowerShell can inspect TCP endpoints with `Get-NetTCPConnection` and UDP endpoints with `Get-NetUDPEndpoint`. Remember that `0.0.0.0:443` (or the IPv6 wildcard address) usually means the process listens across interfaces, whereas `127.0.0.1:443` listens only on IPv4 loopback.
 
-Trong **Wireshark**, một số *display filter* hữu ích:
+In **Wireshark**, useful *display filters* include:
 
 ```text
 tcp.flags.syn == 1 && tcp.flags.ack == 0
@@ -233,43 +233,43 @@ udp.port == 443
 udp.port == 53
 ```
 
-Lọc theo `tcp.port`/`udp.port` chỉ phản ánh cổng; muốn biết giao thức ứng dụng nào thực sự được dùng cần kiểm tra thêm nội dung hoặc metadata mà bạn có quyền xem. Dữ liệu ứng dụng đã mã hóa có thể không đọc được bằng packet capture thông thường.
+Filtering by `tcp.port`/`udp.port` reflects only the port number; identifying the actual application protocol requires inspecting payload or authorized metadata. Encrypted application data is typically unreadable in standard packet captures.
 
-### 7.2. Đọc dấu hiệu trên đường truyền
+### 7.2. Reading Wire Signals
 
-| Quan sát | Ý nghĩa có thể có | Bước xác minh tiếp theo |
+| Observation | Possible Meaning | Next Verification Step |
 | --- | --- | --- |
-| Client gửi SYN lặp lại nhưng **không thấy SYN+ACK** | Chưa hoàn tất bắt tay TCP; có thể mất gói, sai đường đi, lọc firewall, máy chủ không phản hồi | Capture ở cả hai đầu nếu được phép; kiểm tra tuyến, ACL, firewall, dịch vụ |
-| Có **RST** khi thử kết nối | Một phía hoặc thiết bị trung gian từ chối/reset phiên | Kiểm tra nguồn phát RST, dịch vụ có lắng nghe và chính sách kết nối |
-| Bắt tay TCP hoàn tất nhưng ứng dụng vẫn lỗi | Vấn đề có thể nằm ở TLS, giao thức ứng dụng, chứng chỉ hoặc backend | Kiểm tra TLS handshake, log server, phản hồi ứng dụng |
-| Nhiều retransmission, RTT tăng, throughput thấp | Mất gói/tắc nghẽn, đường truyền không ổn định hoặc sự cố khác | Kiểm tra cả hai chiều, thông số RTT, receive window, đường đi |
-| Gói UDP ra nhưng không có phản hồi | UDP không có xác nhận kết nối; đích có thể im lặng, bị lọc hoặc không hỗ trợ dịch vụ | Đối chiếu capture phía nhận, timeout firewall/NAT và cấu hình server |
+| Client retransmits SYN with **no SYN+ACK** | TCP handshake incomplete; possible packet loss, wrong route, firewall drop, unresponsive server | Capture at both ends if permitted; check routes, ACLs, firewalls, service status |
+| **RST** seen on connection attempt | Peer or middlebox rejected/reset the session | Identify RST source, verify listening service and connection policy |
+| TCP handshake finishes, application still fails | Issue may lie in TLS, app protocol, certificates, or backend | Check TLS handshake, server logs, application responses |
+| Many retransmissions, rising RTT, low throughput | Packet loss/congestion, unstable link, or other issues | Inspect both directions, RTT metrics, receive window, network path |
+| Outbound UDP packet with no reply | UDP has no connection ACK; target may be silent, filtered, or service disabled | Cross-check receiver capture, firewall/NAT timeouts, server config |
 
-Một capture tại một điểm chỉ cho biết **điều quan sát được ở điểm đó**. Ví dụ, không thấy SYN+ACK ở máy khách chưa đủ để khẳng định firewall là nguyên nhân: máy chủ có thể không nhận SYN, phản hồi có thể mất trên đường quay về, hoặc capture bỏ sót gói.
+A capture at a single point only shows **what is visible at that point**. For example, seeing no SYN+ACK at the client does not prove a firewall dropped it: the server might never have received the SYN, the reply might have dropped on the return path, or the capture missed packets.
 
-### 7.3. Tình huống thực hành: ping được nhưng không mở HTTPS
+### 7.3. Practical Scenario: Ping Works, HTTPS Fails
 
-Giả sử máy khách `192.0.2.10` truy cập dịch vụ `https://example.com` và kết quả phân tích cho thấy địa chỉ đích là `198.51.100.20`. Ping có phản hồi nhưng trình duyệt báo timeout.
+Suppose client `192.0.2.10` accesses `https://example.com` and analysis shows destination `198.51.100.20`. Ping replies succeed, yet the browser times out.
 
-1. **Xác nhận đích:** kiểm tra phân giải DNS có trả về đúng địa chỉ được mong đợi, kể cả IPv4 và IPv6 nếu có.
-2. **Quan sát TCP/443:** nếu SYN được gửi nhưng không có SYN+ACK, kiểm tra cổng lắng nghe, route, ACL, stateful firewall và capture ở phía máy chủ.
-3. **Nếu TCP đã ESTABLISHED:** xem tiếp TLS handshake và log dịch vụ; lỗi chứng chỉ hoặc lỗi HTTP không nên quy về TCP.
-4. **Nếu trình duyệt thử HTTP/3:** theo dõi thêm UDP/443. Khi QUIC không khả dụng, khả năng chuyển sang HTTP/2 hoặc HTTP/1.1 trên TCP phụ thuộc client, server và cấu hình thực tế.
-5. **Đối chiếu chính sách bảo mật:** xem quy tắc có cho phép đúng IP, cổng, protocol và chiều phản hồi không; chỉ mở lưu lượng thực sự phục vụ kiến trúc.
+1. **Verify destination:** confirm DNS resolution returns the expected IPv4/IPv6 addresses.
+2. **Observe TCP/443:** if SYNs are sent without SYN+ACK, inspect listening ports, routes, ACLs, stateful firewalls, and server-side captures.
+3. **If TCP reaches ESTABLISHED:** inspect the TLS handshake and service logs; do not blame TCP for certificate or HTTP errors.
+4. **If the browser tries HTTP/3:** also watch UDP/443. When QUIC is unavailable, fallback to HTTP/2 or HTTP/1.1 over TCP depends on client, server, and actual configuration.
+5. **Review security policies:** verify rules permit the exact IP, port, protocol, and return traffic; open only traffic needed by the architecture.
 
-Tình huống này thể hiện ích lợi của việc phân biệt **khả năng đi đến IP**, **khả năng thiết lập transport**, **khả năng thiết lập mã hóa** và **khả năng xử lý yêu cầu ứng dụng**.
+This scenario shows the value of separating **IP reachability**, **transport establishment**, **encryption setup**, and **application request handling**.
 
-## 8. Những nhầm lẫn cần tránh
+## 8. Mistakes to Avoid
 
-1. **“TCP bảo mật hơn UDP vì có ACK.”** ACK và checksum không chứng minh danh tính và không bảo vệ dữ liệu khỏi bị nghe lén; cần cơ chế mật mã phù hợp.
-2. **“TCP nhận từng message đúng như ứng dụng gửi.”** TCP là luồng byte. Ứng dụng phải thiết kế cách đóng khung thông điệp.
-3. **“UDP luôn không đáng tin cậy ở mọi tầng.”** UDP không tự bảo đảm giao hàng, nhưng giao thức bên trên như QUIC có thể triển khai độ tin cậy.
-4. **“Mở cổng 443 là hỗ trợ mọi HTTPS.”** HTTPS trên TCP/443 và HTTP/3 trên QUIC/UDP/443 là hai đường truyền khác nhau; chính sách firewall phải thể hiện đúng nhu cầu.
-5. **“Có phản hồi ping nghĩa là cổng dịch vụ mở.”** ICMP, TCP và UDP được xử lý bằng các chính sách và trạng thái khác nhau.
-6. **“Không thấy phản hồi UDP chắc chắn là cổng đã đóng.”** Không có bắt tay và ACK ở UDP; cần thêm log, capture hai phía hoặc thông tin ứng dụng để phân biệt các nguyên nhân.
+1. **"TCP is more secure than UDP because it has ACKs."** ACKs and checksums do not prove identity or protect data from eavesdropping; cryptographic controls are needed.
+2. **"TCP delivers each message exactly as the app sent it."** TCP is a byte stream. Applications must frame their own messages.
+3. **"UDP is always unreliable at every layer."** UDP lacks built-in delivery guarantees, but upper protocols like QUIC can implement reliability.
+4. **"Opening port 443 enables all HTTPS."** HTTPS over TCP/443 and HTTP/3 over QUIC/UDP/443 are distinct paths; firewall policies must reflect actual needs.
+5. **"A ping reply means service ports are open."** ICMP, TCP, and UDP are governed by separate policies and states.
+6. **"No UDP response definitely means the port is closed."** UDP has no handshake or ACK; logs, two-sided captures, or app behavior are needed to distinguish causes.
 
-## 9. Ghi nhớ và vận dụng
+## 9. Takeaways and Application
 
-Tầng transport nối nhu cầu của ứng dụng với khả năng chuyển tiếp IP. **Port** đưa dữ liệu đến đúng tiến trình; **TCP** bổ sung dòng byte có thứ tự, xác nhận, truyền lại và điều tiết tốc độ; **UDP** cung cấp datagram với cơ chế tối giản để giao thức bên trên lựa chọn cách xử lý. **QUIC** là ví dụ quan trọng cho việc xây dựng transport hiện đại trên UDP và tích hợp bảo mật.
+The transport layer bridges application requirements and IP forwarding. **Ports** route data to the right process; **TCP** adds an ordered byte stream, acknowledgments, retransmission, and pacing; **UDP** provides minimal datagrams so upper protocols can choose their own handling. **QUIC** is a major example of modern transport built over UDP with integrated security.
 
-Trong công việc bảo mật mạng, hãy đọc mỗi luồng theo **IP nguồn/đích, cổng nguồn/đích, protocol, trạng thái và thời điểm**; sau đó đối chiếu với sơ đồ mạng, quy tắc firewall, log và hành vi ứng dụng. Phân tích theo từng tầng giúp xác định đúng điểm lỗi và thiết lập phòng vệ phù hợp mà không mở quyền truy cập quá rộng.
+In network security work, read every flow by **source/destination IP, source/destination port, protocol, state, and timestamp**; then correlate with topology diagrams, firewall rules, logs, and application behavior. Layer-by-layer analysis pinpoints failures accurately and enforces appropriate defenses without over-permissive access.

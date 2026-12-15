@@ -1,186 +1,186 @@
 # Recovery time objective
 
-## 1. RTO là yêu cầu phục hồi nào?
+## 1. What recovery requirement is RTO?
 
-**Recovery time objective (RTO)** là mục tiêu thời gian để khôi phục một hệ thống hoặc chức năng sau gián đoạn về mức hoạt động đã được thỏa thuận. Một RTO có thể kiểm chứng phải gắn với chức năng cụ thể, kịch bản sự cố, mốc bắt đầu, điều kiện hoàn tất và các giả định về tài nguyên, nhân sự, phụ thuộc.
+**Recovery time objective (RTO)** is the target duration to restore a system or capability after a disruption back to an agreed operating level. A verifiable RTO must bind to a specific capability, incident scenario, start marker, completion criteria, and assumptions about resources, staffing, and dependencies.
 
-NIST mô tả RTO trong bối cảnh khoảng thời gian thành phần hệ thống có thể ở giai đoạn phục hồi trước khi ảnh hưởng bất lợi đến nhiệm vụ hoặc quy trình nghiệp vụ. Khi đưa vào đặc tả, tổ chức cần công bố rõ cách đo phù hợp với phạm vi của mình. [Nguồn: NIST Glossary — Recovery Time Objective](https://csrc.nist.gov/glossary/term/recovery_time_objective).
+NIST describes RTO as the period of time a system component can remain in recovery before adversely impacting missions or business processes. When specifying, organizations must publish measurement methods matching their scope. [Source: NIST Glossary — Recovery Time Objective](https://csrc.nist.gov/glossary/term/recovery_time_objective).
 
-Trong bài này, **RTO của dịch vụ được quy ước đo từ lúc chức năng bị gián đoạn theo tiêu chí đã định nghĩa đến lúc chức năng đạt điều kiện phục hồi và hoàn tất cửa sổ xác nhận ổn định**. Thời gian phát hiện, ra quyết định, phê duyệt và kiểm tra an toàn đều nằm trong khoảng đó. Đây là quy ước đặc tả của ví dụ, không phải cách ngầm hiểu cho mọi tài liệu sử dụng thuật ngữ RTO.
+In this lesson, **service RTO is defined by convention from when the capability becomes disrupted per defined criteria until it meets recovery criteria and finishes a stability verification window**. Detection, decision-making, approval, and safety-check durations all sit inside that interval. This is an example specification convention, not an implicit assumption for every document using the term RTO.
 
-Ví dụ “RTO = 60 phút” chưa cho biết:
+For instance, "RTO = 60 minutes" fails to tell us:
 
-- Cần khôi phục đăng nhập, đọc dữ liệu, ghi dữ liệu hay toàn bộ hệ thống?
-- Sự cố là hỏng một tiến trình, mất một vùng triển khai hay dữ liệu bị phá hoại?
-- Đồng hồ bắt đầu lúc dịch vụ hỏng, lúc có cảnh báo hay lúc đội trực nhận việc?
-- Máy chủ khởi động xong đã đủ chưa, hay còn phải xác minh dữ liệu và quyền?
-- Mức tải tối thiểu và thời gian quan sát ổn định là bao nhiêu?
+- Must login, data reads, data writes, or the entire system recover?
+- Is the incident a single process crash, deployment-region loss, or data destruction?
+- Does the clock start when the service breaks, when alerts fire, or when on-call picks up the ticket?
+- Is booting servers sufficient, or must data and permissions also be verified?
+- What minimum load level and stability observation duration apply?
 
-Trong chương **Availability và resilience**, RTO là cầu nối giữa tác động nghiệp vụ, rủi ro an toàn thông tin, kiến trúc phục hồi và tiêu chí nghiệm thu.
+In the **Availability and resilience** chapter, RTO bridges business impact, information security risks, recovery architecture, and acceptance criteria.
 
-Sau bài học, người học có thể chọn và đặc tả RTO có căn cứ; phân biệt RTO với các chỉ tiêu liên quan; phân bổ ngân sách thời gian cho chuỗi phục hồi; và thiết kế bằng chứng chứng minh chức năng đã trở lại một cách an toàn.
+After this lesson, learners can select and specify grounded RTOs; distinguish RTO from related metrics; allocate time budgets across the recovery chain; and design evidence proving capabilities returned safely.
 
-## 2. Từ tác động nghiệp vụ đến mục tiêu phục hồi
+## 2. From business impact to recovery targets
 
-### 2.1. Bắt đầu bằng chức năng, không bắt đầu bằng công nghệ
+### 2.1. Start with capabilities, not technology
 
-Giả sử một nền tảng quản lý hồ sơ đa tenant có các chức năng:
+Suppose a multi-tenant profile management platform provides:
 
-- Đăng nhập và kiểm tra quyền truy cập hồ sơ.
-- Tạo, cập nhật và đọc hồ sơ đang xử lý.
-- Tìm kiếm lịch sử trên chỉ mục có thể tái tạo.
-- Xuất báo cáo tổng hợp và chạy tác vụ nền.
+- Login and profile-access authorization checks.
+- Creating, updating, and reading active profiles.
+- Historical search over rebuildable indexes.
+- Aggregate report exports and background jobs.
 
-Tenant là ranh giới tổ chức; người dùng của tenant này không được đọc hoặc sửa dữ liệu của tenant khác.
+A tenant is an organizational boundary; users of one tenant must never read or edit another tenant's data.
 
-Nếu mọi chức năng đều được ghi “RTO 15 phút” chỉ vì nền tảng có cơ chế failover, yêu cầu có thể vừa thiếu căn cứ vừa không khả thi. Phân tích tác động nghiệp vụ, thường gọi là **business impact analysis (BIA)**, cần chỉ ra hậu quả khi từng chức năng gián đoạn theo thời gian.
+Writing "RTO 15 minutes" for every feature merely because the platform supports failover can be both unfounded and infeasible. A **business impact analysis (BIA)** must show consequences over time when each capability is disrupted.
 
-| Nội dung phân tích | Câu hỏi cần trả lời |
-| --- | --- |
-| Tác động | Dừng chức năng gây chậm công việc, mất dữ liệu hay ảnh hưởng an toàn thông tin nào? |
-| Thời gian | Hậu quả thay đổi ra sao sau 15 phút, một giờ hoặc một ngày? |
-| Phương án thay thế | Có thể làm thủ công hoặc phục vụ ở mức giảm chức năng trong bao lâu? |
-| Phụ thuộc | Chức năng cần định danh, khóa mã hóa, mạng, dữ liệu và nhà cung cấp nào? |
-| Năng lực tối thiểu | Cần phục vụ loại thao tác, nhóm người dùng và mức tải nào để nghiệp vụ tiếp tục? |
-| Giới hạn chịu đựng | Đến thời điểm nào tác động trở nên không chấp nhận được? |
-| Người quyết định | Ai có thẩm quyền chấp nhận tác động và phê duyệt mục tiêu? |
+| Analysis item | Questions to answer |
+|---|---|
+| Impact | Does stopping this feature cause work delays, data loss, or information security impacts? |
+| Time | How do consequences change after 15 minutes, one hour, or one day? |
+| Workarounds | Can operations run manually or in degraded mode, and for how long? |
+| Dependencies | Which identity, encryption keys, networks, data, and providers does it require? |
+| Minimum capacity | Which operations, user groups, and load levels keep the business running? |
+| Tolerance limit | At what point does impact become unacceptable? |
+| Decision maker | Who holds authority to accept impacts and approve targets? |
 
-### 2.2. Chọn theo mức quan trọng
+### 2.2. Choosing by criticality
 
-Bảng minh họa cho cùng một kịch bản mất vùng triển khai chính:
+Illustrative table for the same primary deployment-region loss scenario:
 
-| Nhóm chức năng | Mức hoạt động cần phục hồi | RTO ví dụ |
-| --- | --- | --- |
-| Luồng hồ sơ chính | Đăng nhập, phân quyền, đọc và ghi hồ sơ hợp lệ | 60 phút |
-| Tìm kiếm lịch sử | Chỉ mục phục vụ truy vấn lịch sử theo phạm vi quyền | Bốn giờ |
-| Báo cáo tổng hợp | Nhận và xử lý báo cáo theo ngân sách tác vụ nền | 24 giờ |
+| Function group | Required restored operating level | Example RTO |
+|---|---|---|
+| Core profile flow | Login, authorization, valid profile reads and writes | 60 minutes |
+| Historical search | Index serving historical queries within permission scope | Four hours |
+| Aggregate reports | Accepting and processing reports per background task budget | 24 hours |
 
-Các giá trị phải được nghiệp vụ và nhóm kỹ thuật xác nhận. Phân nhóm không cho phép bỏ kiểm tra phân quyền ở chức năng phục hồi sau, cũng không làm mất nghĩa vụ đối với dữ liệu đã được hệ thống tiếp nhận.
+Values require confirmation by business and technical teams. Tiering never permits skipping authorization checks on later-recovered features, nor erasing obligations for data already accepted by the system.
 
-Nếu giới hạn chịu đựng gián đoạn của luồng hồ sơ chính là bốn giờ, chọn RTO một giờ tạo khoảng dư cho bất định và công việc còn lại. Không nên dùng hết giới hạn chịu đựng chỉ cho việc dựng máy chủ rồi mới bắt đầu kiểm tra nghiệp vụ.
+If core profile flow outage tolerance is four hours, setting a one-hour RTO creates headroom for uncertainty and remaining work. Never spend the entire tolerance budget just provisioning servers before starting business checks.
 
-**Mọi con số trong bài là ví dụ học cách đặc tả, không phải ngưỡng mặc định hoặc cam kết cho một hệ thống thực tế.**
+**All numbers in this lesson are examples for learning specification, not default thresholds or commitments for a real system.**
 
-## 3. Phân biệt RTO với các chỉ tiêu liên quan
+## 3. Distinguishing RTO from related metrics
 
-| Khái niệm | Câu hỏi được trả lời | Điểm cần phân biệt |
-| --- | --- | --- |
-| RTO | Cần khôi phục chức năng trong bao lâu? | Mục tiêu thời gian theo phạm vi và kịch bản |
-| Thời gian phục hồi thực đo | Lần phục hồi này thực tế mất bao lâu? | Kết quả đo để đối chiếu với RTO |
-| RPO | Có thể chấp nhận mất dữ liệu lùi về xa đến đâu? | Mục tiêu điểm phục hồi dữ liệu, không phải thời gian chạy restore |
-| MTD hoặc MTPD | Gián đoạn có thể kéo dài đến đâu trước khi tác động không còn chấp nhận được? | Ranh giới chịu đựng nghiệp vụ; cần dùng đúng định nghĩa tổ chức chọn |
-| WRT | Còn cần bao lâu để nghiệp vụ thực sự tiếp tục sau bước khôi phục kỹ thuật? | Có thể gồm đối soát hoặc xử lý tồn đọng, tùy quy ước |
-| MTTR | Trung bình mất bao lâu để sửa hoặc phục hồi theo định nghĩa đang dùng? | Giá trị trung bình không chứng minh mỗi sự cố đều đạt RTO |
-| SLO hoặc SLA về availability | Mức sẵn sàng trong một kỳ được đặt mục tiêu hoặc cam kết thế nào? | Không thay thế giới hạn cho một lần gián đoạn cụ thể |
+| Concept | Question answered | Key distinction |
+|---|---|---|
+| RTO | How long do we have to restore the capability? | Time target per scope and scenario |
+| Actual measured recovery time | How long did this specific recovery take? | Measured outcome compared against RTO |
+| RPO | How far back can data loss reach? | Data recovery-point target, not restore run duration |
+| MTD or MTPD | How long can disruption last before impact becomes unacceptable? | Business tolerance boundary; follow exact org definition |
+| WRT | How much more time is needed to resume business after technical restore? | May include reconciliation or backlog processing per convention |
+| MTTR | How long on average does fixing or recovering take per active definition? | Averages never prove every incident meets RTO |
+| Availability SLO or SLA | What service level is targeted or committed over a period? | Does not replace limits on a single concrete outage |
 
-### 3.1. RTO và RPO là hai chiều độc lập
+### 3.1. RTO and RPO are two independent dimensions
 
-Giả sử chức năng bị gián đoạn lúc 10:00. Hệ thống trở lại đủ điều kiện phục vụ lúc 10:55 và dữ liệu được khôi phục tới điểm nhất quán 09:57.
+Suppose a capability goes down at 10:00. The system returns to serving readiness at 10:55 and data restores to a consistent point at 09:57.
 
-Theo quy ước của ví dụ:
+Under our example convention:
 
 ```text
-Thời gian phục hồi thực đo = 10:55 - 10:00 = 55 phút
-Khoảng lùi điểm dữ liệu    = 10:00 - 09:57 = 3 phút
+Actual measured recovery time = 10:55 - 10:00 = 55 minutes
+Data point rollback window    = 10:00 - 09:57 = 3 minutes
 ```
 
-Nếu mục tiêu là RTO 60 phút và RPO năm phút, hai số này có thể đáp ứng yêu cầu, nhưng còn cần chứng minh điểm 09:57 thực sự nhất quán và các điều kiện phục hồi khác đã đạt.
+With targets of 60-minute RTO and five-minute RPO, both figures may pass requirements, yet proof is still needed that 09:57 is genuinely consistent and other recovery criteria passed.
 
-Phép trừ thời gian trên chỉ phù hợp khi đã xác định được mốc mất dữ liệu và một điểm phục hồi nhất quán tương ứng. Với lỗi dữ liệu lan dần hoặc tấn công kéo dài, cần đánh giá riêng phần dữ liệu thiếu, sai và cần đối soát; không chỉ nhìn timestamp của một tệp backup.
+Time subtraction above works only once a data-loss cutoff and a matching consistent recovery point are established. For creeping data corruption or prolonged attacks, evaluate missing, wrong, and reconcilable data separately rather than glancing at one backup file's timestamp.
 
-Một bản sao lưu hoàn tất gần sự cố chưa chắc đạt RPO nếu chứa dữ liệu hỏng hoặc không thể giải mã. Ngược lại, có bản sao dữ liệu rất mới vẫn chưa bảo đảm đạt RTO nếu quá trình khôi phục quá lâu.
+A backup completed near the incident fails RPO if corrupt or undecryptable. Conversely, very recent backups still miss RTO if restoration takes too long.
 
-### 3.2. Không cộng trùng hoặc bỏ sót thời gian nghiệp vụ
+### 3.2. Avoid double-counting or omitting business time
 
-Một số tổ chức tách RTO khôi phục kỹ thuật khỏi WRT tái lập hoạt động nghiệp vụ. Khi dùng cách đó, phải bảo đảm tổng các phần cần thiết vẫn nằm trong giới hạn chịu đựng.
+Some organizations separate technical recovery RTO from business-resumption WRT. When doing so, ensure the sum of required steps fits inside tolerance limits.
 
-Trong bài này, RTO dịch vụ đã bao gồm kiểm tra nghiệp vụ và cửa sổ ổn định theo tiêu chí kết thúc. Không cộng lại đúng các bước đó dưới tên WRT. Công việc đối soát hoặc xử lý tồn đọng còn lại phải có mục tiêu riêng nếu chưa nằm trong điều kiện phục hồi tối thiểu.
+In this lesson, service RTO already includes business checks and the stability window per stop criteria. Do not re-add those exact steps under WRT. Remaining reconciliation or backlog clearing needs separate targets if outside minimum recovery conditions.
 
-Availability theo tháng cũng không đủ để suy ra RTO. Một kỳ có ít sự cố vẫn có thể chứa một lần gián đoạn vượt xa mục tiêu phục hồi.
+Monthly availability also cannot imply RTO. A period with few incidents can still contain one outage far exceeding recovery-time goals.
 
-## 4. Định nghĩa đồng hồ đo
+## 4. Defining measurement clocks
 
-### 4.1. Mốc bắt đầu
+### 4.1. Start marker
 
-Mốc bắt đầu `t0` cần gắn với việc chức năng không đáp ứng tiêu chí đã công bố. Ví dụ trong diễn tập, đó là thời điểm bộ điều khiển gây mất vùng triển khai và đầu dò giao dịch xác nhận gián đoạn.
+The start marker `t0` should tie to the capability failing published criteria. In drills, that is when the controller induces region loss and transaction probes confirm disruption.
 
-Trong sự cố thực tế, thời điểm ảnh hưởng có thể được xác định sau bằng log, metric và phản ánh người dùng. Đặc tả cần quy định cách tổng hợp bằng chứng và xử lý bất định.
+In real incidents, impact onset may be reconstructed afterward from logs, metrics, and user reports. Specifications must define evidence aggregation and uncertainty handling.
 
-Không mặc định lấy lúc mở ticket hoặc lúc người trực bắt đầu restore làm `t0`; cách đó loại bỏ phần thời gian người dùng đã chịu gián đoạn. Thời điểm cảnh báo, xác nhận sự cố và kích hoạt phục hồi vẫn cần ghi riêng để tìm nguyên nhân chậm.
+Never default `t0` to ticket opening or when operators start restore commands; that strips out time users already suffered downtime. Alerting, incident confirmation, and recovery activation timestamps should still be logged separately to pinpoint delays.
 
-Nếu chỉ xác định được một khoảng thời điểm bắt đầu, báo cáo khoảng sai số hoặc dùng mốc bảo thủ đã quy định. Không chọn mốc thuận lợi nhất chỉ để kết luận đạt.
+If only an onset window can be narrowed down, report the uncertainty range or use a defined conservative bound. Never pick the most favorable timestamp solely to report pass.
 
-### 4.2. Mốc kết thúc
+### 4.2. End marker
 
-Mốc `t_end` chỉ được ghi khi đạt mọi điều kiện trong phạm vi phục hồi:
+`t_end` is recorded only when all recovery-scope conditions pass:
 
-- Luồng nghiệp vụ bắt buộc hoạt động qua đường truy cập thực tế của người dùng.
-- Xác thực, phân quyền và ranh giới tenant đúng.
-- Điểm dữ liệu được chấp nhận, quan hệ dữ liệu nhất quán và phần mất dữ liệu được xác định.
-- Khóa mã hóa, chứng thư và secret cần thiết sử dụng được, có nguồn tin cậy.
-- Audit và các kiểm soát bắt buộc đã hoạt động.
-- Năng lực tối thiểu và độ trễ nằm trong hồ sơ tải đã thỏa thuận.
-- Hoàn tất cửa sổ quan sát ổn định và quyết định mở dịch vụ theo thẩm quyền.
+- Mandatory business flows operate across real user access paths.
+- Authentication, authorization, and tenant isolation are accurate.
+- Data point is accepted, data relationships are consistent, and data loss is quantified.
+- Required encryption keys, certificates, and secrets work from trusted sources.
+- Auditing and mandatory controls operate properly.
+- Minimum capacity and latency stay inside agreed load profiles.
+- Stability observation window and authorized service-opening decision complete.
 
-`HTTP 200` từ health check hoặc trạng thái “database available” chưa đủ chứng minh các điều kiện trên.
+`HTTP 200` from health checks or "database available" does not prove those conditions.
 
-Trong ví dụ, cửa sổ ổn định là năm phút và được tính vào RTO. Nếu cửa sổ có vi phạm tiêu chí, phải bắt đầu lại cửa sổ theo quy tắc nghiệm thu; không cộng những đoạn đạt rời rạc thành năm phút liên tục.
+In the example, the stability window is five minutes and counts inside RTO. If criteria fail mid-window, restart the window per acceptance rules; never piece together disjoint passing segments into five continuous minutes.
 
-### 4.3. Công thức và timeline
+### 4.3. Formula and timeline
 
 ```text
 T_recovery = t_end - t0
-Đạt yêu cầu thời gian khi T_recovery <= RTO_target
+Meets time requirement when T_recovery <= RTO_target
 ```
 
-Các dấu thời gian dùng UTC và nguồn thời gian đồng bộ. Trong cùng một tiến trình đo, nên dùng đồng hồ đo khoảng thời gian phù hợp; khi ghép dữ liệu nhiều hệ thống, cần lưu sai lệch thời gian đã biết.
+Timestamps use UTC and synchronized clocks. Within a single measuring process, use suitable monotonic interval clocks; when merging across systems, record known clock skew.
 
-Ví dụ timeline:
+Example timeline:
 
-| Mốc | Thời gian | Ý nghĩa |
-| --- | --- | --- |
-| t0 | 10:00 | Chức năng bị gián đoạn |
-| Phát hiện | 10:02 | Cảnh báo và đầu dò ghi nhận |
-| Kích hoạt phục hồi | 10:07 | Phân loại, quyết định và cấp quyền cần thiết |
-| Nền tảng dự phòng sẵn sàng | 10:17 | Mạng, định danh, khóa và tài nguyên phục vụ phục hồi |
-| Dữ liệu sẵn sàng | 10:37 | Khôi phục và đồng bộ theo điểm dữ liệu được chọn |
-| Kiểm tra trước mở dịch vụ đạt | 10:45 | Kiểm tra dữ liệu, quyền và cấu hình |
-| Đường truy cập được chuyển | 10:50 | Người dùng đi được tới hệ thống dự phòng |
-| t_end | 10:55 | Hoàn tất cửa sổ ổn định năm phút |
+| Milestone | Timestamp | Meaning |
+|---|---|---|
+| t0 | 10:00 | Capability disrupted |
+| Detection | 10:02 | Alerts and probes record failure |
+| Recovery activation | 10:07 | Triage, decision, and required privilege grants |
+| Standby platform ready | 10:17 | Networking, identity, keys, and recovery resources |
+| Data ready | 10:37 | Restored and synced to chosen data point |
+| Pre-opening checks pass | 10:45 | Data, permissions, and config checks |
+| Access path switched | 10:50 | Users reach standby system |
+| t_end | 10:55 | Five-minute stability window completes |
 
-Thời gian thực đo là 55 phút, còn năm phút dự phòng so với mục tiêu 60 phút. Bắt đầu đo từ 10:07 sẽ che khuất bảy phút đã tiêu tốn trước khi chạy phục hồi.
+Measured duration is 55 minutes, leaving five minutes headroom under the 60-minute target. Starting clocks at 10:07 hides seven minutes spent before running restore steps.
 
-## 5. Phạm vi kịch bản và các giả định
+## 5. Scenario scopes and assumptions
 
-Một RTO chung cho mọi kiểu sự cố dễ tạo cảm giác bảo đảm quá mức. Phải liệt kê các kịch bản nằm trong phạm vi và yêu cầu bảo mật tương ứng.
+One blanket RTO across all failure types creates false confidence. List in-scope scenarios and matching security requirements.
 
-| Kịch bản | Điểm khác biệt khi phục hồi |
-| --- | --- |
-| Hỏng tiến trình hoặc một node | Có thể thay node nếu dữ liệu và mặt phẳng điều khiển còn tin cậy |
-| Mất một vùng triển khai | Cần tài nguyên, dữ liệu, định tuyến và năng lực tại vùng khác |
-| Xóa nhầm hoặc làm hỏng dữ liệu | Replica có thể đã nhận cùng lỗi; cần chọn điểm khôi phục đúng |
-| Cấu hình triển khai sai | Cần cấu hình và artifact tốt đã biết, không chỉ rollback dữ liệu |
-| Mã độc hoặc tài khoản quản trị bị chiếm | Cần xác lập lại độ tin cậy, cô lập và kiểm tra quyền truy cập phục hồi |
-| Mất định danh hoặc khóa mã hóa | Dữ liệu còn nguyên vẫn có thể không truy cập được |
-| Mất quyền truy cập nhà cung cấp | Quy trình phục hồi phụ thuộc kênh quản trị, danh tính và hỗ trợ bên ngoài |
+| Scenario | Recovery differences |
+|---|---|
+| Process or single node failure | Can replace node if data and control plane remain trustworthy |
+| Deployment region loss | Needs resources, data, routing, and capacity in another region |
+| Accidental deletion or data corruption | Replicas may have absorbed identical faults; need accurate restore-point selection |
+| Bad configuration deployment | Needs known-good configs and artifacts, not merely data rollback |
+| Malware or compromised admin account | Must re-establish trust, isolate, and audit recovery access |
+| Loss of identity or encryption keys | Intact data can remain inaccessible |
+| Loss of provider access | Recovery depends on external admin channels, identities, and vendor support |
 
-RTO 60 phút cho mất vùng không tự chứng minh mục tiêu tương tự cho sự cố tài khoản quản trị bị chiếm. Nếu kịch bản sau chưa được thiết kế hoặc kiểm thử, phải báo là chưa có bằng chứng đạt; không suy rộng từ một lần failover hạ tầng.
+A 60-minute RTO for region loss does not prove similar speed for compromised admin accounts. If the latter lacks design or drills, report zero evidence rather than extrapolating from infrastructure failover.
 
-Các giả định phải cụ thể, ví dụ:
+Assumptions must be explicit, e.g.:
 
-- Vùng dự phòng và bản sao dữ liệu nằm ngoài phạm vi sự cố mất vùng chính.
-- Có nhân sự trực và người có quyền kích hoạt trong mọi khung giờ cam kết.
-- Định danh phục hồi, tài liệu và khóa cần thiết truy cập được qua đường độc lập đã kiểm chứng.
-- Khối lượng dữ liệu, phiên bản ứng dụng và mức tải không vượt hồ sơ kiểm thử.
-- Những dịch vụ ngoài bắt buộc có phương án phục hồi hoặc cam kết phù hợp.
+- Standby region and backups sit outside primary region loss scope.
+- On-call staff and activation approvers are reachable across all committed hours.
+- Recovery identities, runbooks, and needed keys are reachable via verified independent paths.
+- Data volume, app versions, and load levels stay within test profiles.
+- Mandatory external services hold matching recovery plans or commitments.
 
-Giả định không phải nơi giấu phụ thuộc khó. Nếu chức năng bắt buộc cần một nhà cung cấp nhưng nhà cung cấp không đáp ứng thời gian yêu cầu, đó là khoảng trống phải xử lý hoặc chấp nhận rủi ro theo thẩm quyền.
+Assumptions are not hiding places for tough dependencies. If a mandatory feature needs a vendor unable to meet target times, that is a gap to resolve or formally risk-accept.
 
-## 6. Phân bổ ngân sách thời gian và thiết kế kiến trúc
+## 6. Allocating time budgets and architectural design
 
-### 6.1. Tính cả chuỗi phục hồi
+### 6.1. Accounting for the full recovery chain
 
-Với chuỗi tuần tự, có thể lập ngân sách:
+For sequential chains, budget as:
 
 ```text
 T_recovery =
@@ -193,256 +193,256 @@ T_recovery =
   + T_stabilize
 ```
 
-Trong timeline trên, các phần lần lượt là 2, 5, 10, 20, 8, 5 và 5 phút, tổng 55 phút.
+In the timeline above, segments are 2, 5, 10, 20, 8, 5, and 5 minutes, totaling 55 minutes.
 
-Nếu các bước chạy song song, phải xét đường găng của đồ thị phụ thuộc. Không cộng tất cả thời gian một cách máy móc; cũng không lấy bước dài nhất nếu các bước đó không thể thực sự bắt đầu cùng lúc.
+Where steps run in parallel, analyze the dependency graph's critical path. Neither sum every duration mechanically nor pick just the longest step if steps cannot genuinely start together.
 
 ```mermaid
 flowchart TD
-    A[Gián đoạn và phát hiện] --> B[Quyết định và kích hoạt phục hồi]
-    B --> C[Chuẩn bị mạng, tài nguyên, đường quản trị]
-    B --> D[Xác minh nguồn phục hồi và quyền truy cập]
-    C --> E[Khôi phục dữ liệu và dịch vụ phụ thuộc]
+    A[Disruption and detection] --> B[Decision and recovery activation]
+    B --> C[Prepare network, resources, admin path]
+    B --> D[Verify recovery source and access rights]
+    C --> E[Restore data and dependent services]
     D --> E
-    E --> F[Kiểm tra dữ liệu, quyền, cấu hình và audit]
-    F --> G[Chuyển đường truy cập và kiểm thử giao dịch]
-    G --> H[Quan sát ổn định ở mức tải tối thiểu]
-    H --> I[Xác nhận đạt điều kiện phục hồi]
+    E --> F[Verify data, permissions, config, and audits]
+    F --> G[Switch access paths and run transaction tests]
+    G --> H[Observe stability at minimum load]
+    H --> I[Confirm recovery conditions met]
 ```
 
-Ngân sách thành phần phải để lại chỗ cho kiểm tra an toàn, thao tác con người và bất định. Nếu chỉ thời gian restore lý tưởng đã bằng RTO dịch vụ, thiết kế chưa có cơ sở cho cam kết.
+Component budgets must leave room for safety checks, human steps, and uncertainty. If ideal restore time alone equals service RTO, the design lacks basis for commitment.
 
-### 6.2. Dung lượng dữ liệu giới hạn tốc độ phục hồi
+### 6.2. Data volume bounds recovery speed
 
-Một ước tính thấp nhất cho bước sao chép dữ liệu:
+A lower-bound estimate for data copying:
 
 ```text
 T_copy >= D / B_effective
 
-D           = lượng dữ liệu thực tế phải đọc và ghi
-B_effective = thông lượng hiệu dụng của cả đường phục hồi
+D           = actual data volume to read and write
+B_effective = effective throughput across the entire recovery path
 ```
 
-Với 2 TiB dữ liệu và 200 MiB/giây thông lượng hiệu dụng, riêng sao chép đã mất khoảng 175 phút, chưa tính giải mã, replay log, dựng chỉ mục và kiểm tra. Thiết kế này không thể đáp ứng RTO 60 phút bằng cách chỉ thay một con số trong tài liệu.
+With 2 TiB of data and 200 MiB/sec effective throughput, copying alone takes roughly 175 minutes—before decryption, log replay, index builds, and verification. This design cannot meet a 60-minute RTO by changing a number in a document.
 
-Thông lượng hiệu dụng bị giới hạn bởi nguồn backup, mạng, đích lưu trữ, CPU giải nén hoặc giải mã và khả năng áp dụng log. Tốc độ danh nghĩa của một đường mạng chưa đủ làm bằng chứng.
+Effective throughput is bounded by backup source, network, target storage, decompression/decryption CPU, and log-apply speeds. Nominal network link speeds alone prove nothing.
 
-Các phương án có thể gồm bản sao sẵn dùng, khôi phục gia tăng, dựng sẵn tài nguyên, giảm tập dữ liệu cần phục hồi ban đầu hoặc phân cấp chức năng. Mỗi lựa chọn có chi phí và rủi ro riêng cần đo.
+Options include pre-staged copies, incremental restores, warm standby resources, shrinking initial must-restore datasets, or feature tiering. Each carries costs and risks requiring measurement.
 
-### 6.3. Phụ thuộc chung và thứ tự phục hồi
+### 6.3. Shared dependencies and recovery ordering
 
-Cơ sở dữ liệu khôi phục trong 20 phút chưa giúp dịch vụ đạt RTO nếu còn phải chờ định danh, KMS, DNS hoặc kho cấu hình. Cần xác định phụ thuộc nào bắt buộc trước khi mở chức năng và phụ thuộc nào có thể tạm hoãn theo chế độ giảm chức năng.
+A DB restored in 20 minutes misses RTO if stuck waiting for identity, KMS, DNS, or config stores. Identify which dependencies are mandatory before opening capabilities and which may defer under degraded modes.
 
-Tài liệu phục hồi không được chỉ nằm trong chính hệ thống đang cần phục hồi. Tài khoản khẩn cấp, kênh liên lạc, công cụ điều phối và quyền truy cập backup phải có đường sử dụng đã được kiểm chứng khi hệ thống chính mất.
+Recovery docs must not live solely inside the system being recovered. Emergency accounts, comms channels, orchestration tools, and backup access need verified usability when primary systems fail.
 
-Năng lực dự phòng cần đủ cho mức dịch vụ đã cam kết. Một cụm nhỏ chỉ chạy được health check không chứng minh có thể tiếp nhận tải người dùng.
+Standby capacity must handle committed service levels. A tiny cluster passing only health checks does not prove capacity to serve user load.
 
-## 7. Phục hồi nhanh phải đi cùng phục hồi an toàn
+## 7. Fast recovery must pair with safe recovery
 
-### 7.1. Nguồn phục hồi đáng tin cậy
+### 7.1. Trustworthy recovery sources
 
-Trong sự cố an toàn thông tin, bản sao mới nhất chưa chắc là bản sao nên dùng. Cần xác định nguồn, quyền sửa xóa, tính toàn vẹn và khả năng bản sao đã chứa thay đổi độc hại.
+In security incidents, the newest copy is not always the one to use. Verify origin, edit/delete permissions, integrity, and whether copies already hold malicious changes.
 
-NIST CSF 2.0 nêu việc xác minh tính toàn vẹn của backup trước khi dùng và xác minh tài sản đã phục hồi, cùng tiêu chí xác nhận kết thúc phục hồi. Đây là cơ sở để đưa các kiểm tra đó vào điều kiện hoàn tất. [Nguồn: NIST CSF 2.0, RC.RP-03, RC.RP-05 và RC.RP-06](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf).
+NIST CSF 2.0 notes verifying backup integrity pre-use, verifying restored assets, and defining recovery-completion confirmation criteria—providing grounds to bake those checks into completion gates. [Source: NIST CSF 2.0, RC.RP-03, RC.RP-05, and RC.RP-06](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf).
 
-Checksum khớp chứng minh dữ liệu khớp với giá trị đối chiếu; nó không tự chứng minh nội dung không có mã độc hoặc chưa bị sửa trước lúc tạo backup. Cần phân biệt toàn vẹn bản sao với độ tin cậy của trạng thái được sao lưu.
+Matching checksums prove bytes match a reference; they do not prove contents lack malware or pre-backup tampering. Separate copy integrity from trustworthiness of backed-up states.
 
-Nếu không thể xác nhận nguồn phục hồi đáp ứng chính sách, phải tiếp tục cách ly hoặc sử dụng phương án khác và ghi nhận nguy cơ không đạt RTO. Không bỏ kiểm tra chỉ để đạt mục tiêu thời gian.
+If sources fail policy verification, keep isolating or pivot to alternatives while logging RTO breach risk. Never skip checks solely to beat the clock.
 
-### 7.2. Không khôi phục lại quyền đã bị thu hồi
+### 7.2. Never restore revoked permissions
 
-Restore cơ sở dữ liệu định danh cũ có thể làm sống lại tài khoản, API key hoặc quyền đã bị thu hồi sau thời điểm backup. Vì vậy, kế hoạch phải nêu cách áp dụng lại trạng thái thu hồi, xoay khóa hoặc yêu cầu xác thực lại phù hợp.
+Restoring old identity databases can resurrect accounts, API keys, or permissions revoked post-backup. Plans must specify reapplying revocations, rotating keys, or forcing re-authentication as appropriate.
 
-Các kiểm tra tối thiểu cần bao gồm:
+Minimum checks must cover:
 
-- Quyền truy cập giữa tenant và các vai trò nhạy cảm.
-- Tài khoản bị vô hiệu hóa, token bị thu hồi và các thay đổi quyền gần sự cố.
-- Secret, khóa và chứng thư có nguy cơ bị lộ.
-- Quyền của công cụ phục hồi và tài khoản khẩn cấp.
-- Audit cho các thay đổi quyền hoặc thao tác dữ liệu trong quá trình phục hồi.
+- Cross-tenant access rights and sensitive roles.
+- Disabled accounts, revoked tokens, and recent permission edits.
+- Potentially exposed secrets, keys, and certificates.
+- Permissions of recovery tools and break-glass accounts.
+- Audits for permission edits or data actions during recovery.
 
-Không dùng cache quyền cũ hoặc bỏ xác thực vì dịch vụ định danh chưa phục hồi. Nếu không đủ điều kiện kiểm tra quyền, chức năng liên quan phải ở trạng thái không cho phép thao tác đó.
+Never rely on stale permission caches or drop authentication because the identity service is still recovering. Until permissions can verify properly, related actions must remain disallowed.
 
-### 7.3. Nhất quán dữ liệu và tác động nghiệp vụ
+### 7.3. Data consistency and business side effects
 
-Dữ liệu của một chức năng có thể nằm ở nhiều nơi: cơ sở dữ liệu, object storage, queue, cache và chỉ mục. Restore từng nơi riêng biệt tới những mốc khác nhau có thể tạo hồ sơ tham chiếu tệp không tồn tại hoặc job được chạy lại dù đã hoàn thành.
+A feature's data may span databases, object storage, queues, caches, and indexes. Restoring each independently to different timestamps can leave profiles pointing to missing files or re-running already-finished jobs.
 
-Cần có điểm phục hồi nhất quán hoặc quy trình đối soát để:
+Consistent recovery points or reconciliation workflows are needed to:
 
-- Xác minh liên kết metadata và phiên bản tệp.
-- Phân biệt công việc đã commit với công việc cần chạy lại.
-- Ngăn lặp tác động khi replay thông điệp.
-- Loại bỏ cache hoặc chỉ mục không còn phù hợp với dữ liệu nguồn.
-- Ghi nhận phần dữ liệu thiếu để nghiệp vụ xử lý theo chính sách RPO.
+- Verify metadata links and file versions.
+- Separate committed work from work needing re-execution.
+- Prevent duplicate effects when replaying messages.
+- Purge caches or indexes mismatched against source data.
+- Record missing data for business handling under RPO policies.
 
-Phục hồi đọc được dữ liệu nhưng cho phép ghi sai trạng thái chưa đáp ứng mục tiêu khôi phục luồng đọc và ghi.
+Restoring readable data while allowing inconsistent writes fails read/write flow recovery targets.
 
-### 7.4. Kiểm soát failover và failback
+### 7.4. Controlling failover and failback
 
-Chuyển sang hệ thống dự phòng phải tránh hai bên đồng thời ghi không được điều phối. Cần xác định nguồn ghi có thẩm quyền, cơ chế fencing hoặc quy tắc giải quyết xung đột phù hợp.
+Switching to standby must prevent uncoordinated dual writes. Define authoritative write sources, fencing mechanics, or conflict resolution rules.
 
-Failback là chuyển hoạt động trở lại môi trường mong muốn sau khi đã phục hồi. Việc này có thể thực hiện sau mốc đạt RTO nếu điều kiện phục hồi đã được đáp ứng ở hệ thống dự phòng. Tuy nhiên, failback vẫn cần kế hoạch, quyền phê duyệt, đối soát và tiêu chí rollback riêng.
+Failback moves operations back to the desired environment post-recovery. It can happen after the RTO milestone if standby already satisfies recovery conditions. Yet failback still needs dedicated plans, approvals, reconciliation, and rollback criteria.
 
-Nếu failback gây gián đoạn mới, phải ghi nhận tác động đó theo chính sách đo lường. Không xem phần gián đoạn bổ sung là miễn tính vì “sự cố chính đã xong”.
+If failback causes new disruption, record that impact per measurement rules. Never exempt extra outages by claiming "the main incident already ended."
 
-## 8. Mẫu yêu cầu RTO có thể nghiệm thu
+## 8. Acceptance-ready RTO requirement template
 
-| Trường | Nội dung cần ghi |
-| --- | --- |
-| Mã yêu cầu | Định danh để truy vết rủi ro, thiết kế và kiểm thử |
-| Chức năng | Luồng nghiệp vụ và phạm vi người dùng hoặc tenant |
-| Kịch bản | Loại sự cố nằm trong phạm vi |
-| Mục tiêu thời gian | Giá trị, đơn vị và quy tắc làm tròn nếu có |
-| Mốc đo | Điều kiện t0, điều kiện t_end, cửa sổ ổn định |
-| Mức phục vụ tối thiểu | Thao tác, tải, tỷ lệ thành công, độ trễ và giới hạn backlog |
-| Dữ liệu | RPO liên quan, điểm nhất quán và quy tắc đối soát |
-| Điều kiện bảo mật | Quyền, khóa, nguồn phục hồi, audit và kiểm tra bắt buộc |
-| Giả định | Nhân sự, dữ liệu, năng lực, phụ thuộc và quyền quản trị |
-| Bằng chứng | Timeline, giao dịch đầu dò, log, số đo và kết quả kiểm tra |
-| Chủ sở hữu | Người quyết định tác động nghiệp vụ, nhóm thực hiện và người xác nhận mở dịch vụ |
+| Field | Content to document |
+|---|---|
+| Requirement ID | Identifier tracing risks, design, and tests |
+| Capability | Business flow and user or tenant scope |
+| Scenario | Incident types within scope |
+| Time target | Value, unit, and rounding rules if any |
+| Measurement markers | `t0` conditions, `t_end` conditions, stability window |
+| Minimum serving level | Operations, load, success rate, latency, backlog bounds |
+| Data | Related RPO, consistency point, reconciliation rules |
+| Security conditions | Permissions, keys, recovery sources, audits, mandatory checks |
+| Assumptions | Staffing, data, capacity, dependencies, admin rights |
+| Evidence | Timelines, probe transactions, logs, metrics, check outcomes |
+| Owner | Business-impact decision maker, execution team, service-opening approver |
 
-Khung phát biểu:
+Statement frame:
 
-> Với [chức năng] trong [kịch bản và điều kiện], hệ thống phải phục hồi đến [mức phục vụ cùng điều kiện an toàn] trong [RTO], đo từ [t0] đến [t_end]. Việc đạt yêu cầu được xác minh bằng [phép thử, hồ sơ tải và bằng chứng]. RPO và các ngoại lệ liên quan được quy định riêng.
+> For [capability] under [scenario and conditions], the system must recover to [serving level and safety conditions] within [RTO], measured from [t0] to [t_end]. Compliance is verified via [tests, load profiles, and evidence]. Related RPO and exclusions are specified separately.
 
-Không nên chỉ ghi “đảm bảo RTO theo SLA” nếu SLA không chứa đủ phạm vi đo và tiêu chí phục hồi.
+Avoid writing only "meet RTO per SLA" if the SLA omits measurement scopes and recovery criteria.
 
-## 9. Bộ yêu cầu mẫu cho nền tảng hồ sơ
+## 9. Sample requirement set for the profile platform
 
-### RTO-001 — Mục tiêu và phạm vi
+### RTO-001 — Target and scope
 
-Đối với kịch bản mất hoàn toàn vùng triển khai chính, luồng đăng nhập, đọc, tạo và cập nhật hồ sơ phải được phục hồi trong tối đa 60 phút.
+For complete loss of the primary deployment region, login, reading, creating, and updating profiles must recover within at most 60 minutes.
 
-Phạm vi gồm mọi tenant nằm trong hồ sơ năng lực phục hồi đã phê duyệt, dữ liệu hồ sơ cần thiết và đường truy cập từ phía người dùng. Tìm kiếm lịch sử và báo cáo tổng hợp có mục tiêu riêng, không phải điều kiện để dừng đồng hồ của luồng chính.
+Scope includes all tenants inside approved recovery-capacity profiles, necessary profile data, and user-facing access paths. Historical search and aggregate reports carry separate targets and do not hold back stopping the core-flow clock.
 
-Giả định vùng dự phòng, đường quản trị và các tài sản phục hồi không cùng bị xâm phạm. Kịch bản dữ liệu bị phá hoại hoặc danh tính quản trị bị chiếm phải có yêu cầu và diễn tập riêng; không được suy luận đã đạt từ phép thử mất vùng.
+Assumes standby region, admin paths, and recovery assets were not simultaneously compromised. Data-sabotage or compromised-admin-identity scenarios need dedicated requirements and drills; never infer compliance from region-loss tests.
 
-### RTO-002 — Đo toàn bộ thời gian gián đoạn
+### RTO-002 — Measuring full outage duration
 
-Trong diễn tập, t0 là thời điểm bộ điều khiển gây mất vùng và đầu dò xác nhận luồng chính mất khả năng phục vụ. Ghi riêng độ trễ giữa tiêm lỗi và đầu dò để không bỏ sót ảnh hưởng.
+In drills, `t0` is when the controller triggers region loss and probes confirm core flows lost serviceability. Log lag between fault injection and probe detection separately to avoid missing impact.
 
-Trong sự cố thực tế, t0 được đối soát từ bằng chứng ảnh hưởng sớm nhất đã xác minh theo quy trình sự cố. Việc chờ cấp quyền, phê duyệt hoặc hỗ trợ nhà cung cấp không làm dừng đồng hồ.
+In real incidents, reconcile `t0` from earliest verified impact evidence per incident procedures. Waiting for privileges, approvals, or vendor support never pauses the clock.
 
-t_end chỉ được ghi sau khi hoàn tất cửa sổ ổn định năm phút và các điều kiện của RTO-003 đến RTO-005. Mọi mốc và nguồn bằng chứng phải được lưu trong hồ sơ phục hồi.
+`t_end` records only after completing the five-minute stability window and RTO-003 through RTO-005 conditions. Store all timestamps and evidence sources in recovery records.
 
-### RTO-003 — Mức dịch vụ tối thiểu
+### RTO-003 — Minimum service level
 
-Trong cửa sổ ổn định, hệ thống dự phòng phải phục vụ 100 yêu cầu nghiệp vụ hợp lệ mỗi giây theo tỷ lệ 80% đọc và 20% tạo hoặc cập nhật đã định nghĩa trong hồ sơ tải.
+During the stability window, the standby system must serve 100 valid business requests per second at an 80% read and 20% create/update mix defined in the load profile.
 
-Ít nhất 99% yêu cầu hợp lệ đã gửi trong cửa sổ phải hoàn thành thành công; p95 độ trễ của tập yêu cầu thành công không vượt một giây. Yêu cầu bị từ chối do thiếu năng lực vẫn tính là không thành công. Độ trễ và nguyên nhân của yêu cầu thất bại được ghi riêng.
+At least 99% of valid requests sent in the window must complete accurately; p95 latency of succeeded requests must not exceed one second. Capacity rejections count as failures. Log latency and causes of failed requests separately.
 
-Hồ sơ phải xác định số tenant, kích thước hồ sơ, phân bố truy cập, khối lượng dữ liệu, đường mạng và phụ thuộc. Không thay dữ liệu hoặc bỏ thao tác ghi để làm phép thử dễ hơn mà vẫn kết luận cùng phạm vi.
+Profiles must lock tenant counts, profile sizes, access distributions, data volumes, network paths, and dependencies. Never swap datasets or drop writes to ease testing while claiming identical scope.
 
-### RTO-004 — Dữ liệu và quyền
+### RTO-004 — Data and permissions
 
-RPO của luồng chính là tối đa năm phút theo mốc mất dữ liệu được xác định trong hồ sơ kịch bản. Điểm phục hồi phải nhất quán giữa metadata hồ sơ và nội dung tệp liên quan; các giao dịch thiếu hoặc chưa rõ kết quả phải được đối soát theo quy trình.
+Core-flow RPO is at most five minutes per data-loss markers defined in scenario profiles. Recovery points must align consistently between profile metadata and related file content; missing or undetermined transactions require workflow reconciliation.
 
-Trước khi mở phục vụ, bộ kiểm tra bắt buộc phải xác minh người dùng hợp lệ truy cập được đúng dữ liệu; người dùng sai tenant hoặc bị thu hồi quyền không được truy cập. Không bỏ qua lỗi định danh hoặc dùng quyền rộng hơn trong chế độ phục hồi.
+Before opening service, mandatory test suites must verify valid users access exact data; wrong-tenant or revoked users gain zero access. Never bypass identity checks or use broader privileges in recovery mode.
 
-Phần dữ liệu mất trong giới hạn RPO vẫn phải được ghi nhận và xử lý theo chính sách nghiệp vụ. “Đạt RPO” không có nghĩa có thể giấu việc mất dữ liệu đã được chấp nhận trong hợp đồng.
+Data lost within RPO bounds still requires recording and handling per business policies. "Met RPO" never means hiding contractually accepted data loss.
 
-### RTO-005 — Cổng kiểm tra an toàn
+### RTO-005 — Safety verification gate
 
-Trước t_end phải có bằng chứng:
+Prior to `t_end`, gather evidence that:
 
-- Nguồn phục hồi được chọn và kiểm tra theo chính sách.
-- Artifact và cấu hình triển khai có nguồn được chấp nhận.
-- Khóa và secret sử dụng được, không tiếp tục dùng giá trị được xác định có nguy cơ bị lộ.
-- Quyền truy cập và trạng thái thu hồi đã được xử lý.
-- Audit bắt buộc ghi nhận được các thao tác cần kiểm toán.
-- Nguồn ghi có thẩm quyền được xác định, tránh hai môi trường ghi không được điều phối.
+- Recovery sources were selected and verified per policy.
+- Deployment artifacts and configs came from approved sources.
+- Keys and secrets work without reusing potentially exposed values.
+- Access permissions and revocations were reconciled.
+- Mandatory audits record auditable operations.
+- Authoritative write sources are locked, preventing uncoordinated dual writes.
 
-Nếu một kiểm tra bắt buộc không đạt, trạng thái là chưa phục hồi an toàn, dù thời gian đang gần 60 phút. Ghi nhận nguy cơ hoặc thực tế vượt mục tiêu và thực hiện phương án xử lý sự cố theo thẩm quyền.
+If any mandatory check fails, state remains unrecovered safely—even as time nears 60 minutes. Record target risk or breach and execute authorized incident handling.
 
-### RTO-006 — Sẵn sàng vận hành
+### RTO-006 — Operational readiness
 
-Runbook phải nêu thứ tự bước, điều kiện đầu vào, tiêu chí thành công, người thực hiện, cách cấp quyền, điểm dừng và phương án xử lý khi một bước thất bại.
+Runbooks must detail step order, entry conditions, success criteria, executors, privilege granting, abort triggers, and step-failure handling.
 
-Tài liệu, kênh liên lạc và quyền khẩn cấp cần thiết phải truy cập được khi vùng chính không hoạt động. Quyền khẩn cấp phải giới hạn phạm vi, thời hạn và ghi audit; không dựa vào tài khoản quản trị dùng chung không thể truy vết.
+Required docs, comms channels, and emergency privileges must remain reachable while the primary region is down. Break-glass privileges require tight scope, expiration, and audits; never rely on untraceable shared admin accounts.
 
-Ngân sách thời gian gồm cả thao tác con người. Nếu chỉ có thể đạt mục tiêu khi một cá nhân cụ thể có mặt, đó là phụ thuộc cần giải quyết, không phải bằng chứng sẵn sàng trong mọi ca trực.
+Time budgets include human steps. If targets succeed only when one specific individual is present, that is a dependency to fix, not proof of all-shift readiness.
 
-### RTO-007 — Diễn tập và quản lý thay đổi
+### RTO-007 — Drills and change management
 
-Mỗi quý thực hiện ít nhất một diễn tập đầy đủ cho kịch bản trong phạm vi cam kết, và đánh giá lại khi thay đổi ảnh hưởng đáng kể tới dữ liệu, kiến trúc, quyền, phụ thuộc hoặc cách phục hồi.
+Run at least one full quarterly drill covering committed scenarios, and re-evaluate upon major changes to data, architecture, permissions, dependencies, or recovery mechanics.
 
-Đơn vị chịu trách nhiệm phải lưu mọi kết quả không đạt và hành động khắc phục. Sau thay đổi khắc phục, chạy lại kịch bản liên quan trước khi tuyên bố đã có bằng chứng đáp ứng.
+Accountable teams retain all failures and remediations. After fixes, re-run affected scenarios before claiming valid compliance evidence.
 
-Kiểm thử riêng rằng lệnh restore chạy được hoặc chỉ thảo luận trên bàn không thay thế được phép thử đầu cuối có đo thời gian, tải và điều kiện an toàn.
+Verifying restore commands individually or running tabletop discussions never substitutes for end-to-end tests measuring time, load, and safety conditions.
 
-## 10. Kiểm thử RTO và bằng chứng cần giữ
+## 10. Testing RTO and evidence to retain
 
-### 10.1. Các lớp kiểm chứng
+### 10.1. Verification tiers
 
-| Lớp | Mục đích | Giới hạn |
-| --- | --- | --- |
-| Rà soát runbook | Tìm bước thiếu, quyền thiếu và phụ thuộc vòng | Chưa chứng minh thời gian thực tế |
-| Tabletop | Kiểm tra vai trò, quyết định và luồng phối hợp | Không đo được tốc độ restore dữ liệu |
-| Restore thành phần | Đo dữ liệu, khóa, cấu hình và thao tác kỹ thuật | Chưa chứng minh chức năng đầu cuối |
-| Diễn tập failover hoặc khôi phục đầy đủ | Đo chuỗi phục hồi với đường truy cập và tải đại diện | Cần công bố môi trường và sai khác so với thực tế |
-| Sự cố thực tế | Thu bằng chứng hoạt động trong điều kiện thật | Không dùng việc chưa có sự cố để suy ra đạt RTO |
+| Tier | Purpose | Limitations |
+|---|---|---|
+| Runbook review | Find missing steps, missing privileges, circular dependencies | Does not prove real timings |
+| Tabletop | Exercise roles, decisions, and coordination flows | Does not measure data restore speeds |
+| Component restore | Measure data, keys, configs, and technical steps | Does not prove end-to-end capability |
+| Full failover or recovery drill | Measure recovery chain with real access paths and representative load | Must state environment and production differences |
+| Real incident | Gather live operational evidence | Never infer passing RTO from having had no incidents |
 
-Môi trường diễn tập phải cô lập được tác động và dữ liệu nhạy cảm. Các hành động thực hiện trong một hệ thống sản xuất cần quy trình điều phối phù hợp; trong bài học, bảng dưới đây chỉ mô tả yêu cầu kiểm thử.
+Drill environments must isolate external effects and sensitive data. Actions inside production require proper coordination; in this lesson, the table below describes test requirements only.
 
-### 10.2. Ma trận nghiệm thu
+### 10.2. Acceptance matrix
 
-| Mã | Yêu cầu liên quan | Kịch bản | Kết quả cần chứng minh |
-| --- | --- | --- | --- |
-| T-01 | RTO-001, RTO-002 | Mất vùng chính, không cho dùng tài nguyên đã giả định bị mất | Timeline đầy đủ; khôi phục đúng phạm vi trong 60 phút |
-| T-02 | RTO-002 | Cảnh báo chậm hoặc kích hoạt ngoài giờ | Đồng hồ vẫn tính từ ảnh hưởng; thao tác con người được đo |
-| T-03 | RTO-003 | Tải đọc và ghi trong suốt cửa sổ ổn định | Đạt thông lượng, tỷ lệ thành công, độ trễ; không dừng đo ở health check |
-| T-04 | RTO-004 | Điểm backup và log ở các thời điểm khác nhau | Chọn điểm nhất quán; xác định RPO và phần cần đối soát |
-| T-05 | RTO-004, RTO-005 | Tài khoản bị thu hồi sau thời điểm backup | Không làm sống lại quyền đã thu hồi |
-| T-06 | RTO-005 | Bản sao không giải mã được hoặc không đạt kiểm tra toàn vẹn | Không dùng nguồn không đạt; báo ảnh hưởng tới mục tiêu thời gian |
-| T-07 | RTO-006 | Dịch vụ tài liệu hoặc định danh chính không truy cập được | Runbook và quyền phục hồi có đường truy cập thực tế |
-| T-08 | RTO-005 | Vùng cũ quay lại khi vùng dự phòng đang ghi | Không có hai nguồn ghi không được điều phối |
-| T-09 | RTO-003, RTO-007 | Dữ liệu ở quy mô lớn nhất trong hồ sơ cam kết | Năng lực và thời gian được đo ở quy mô đã công bố |
-| T-10 | RTO-006, RTO-007 | Chuyển ca trực hoặc một bước phục hồi thất bại | Nhóm khác tiếp tục được; không phụ thuộc thao tác không ghi trong runbook |
-| T-11 | Mục tiêu failback riêng | Đồng bộ và chuyển trở lại | Không mất hoặc nhân đôi tác động; ghi nhận gián đoạn bổ sung |
+| ID | Related requirements | Scenario | Outcome to prove |
+|---|---|---|---|
+| T-01 | RTO-001, RTO-002 | Lose primary region; block use of assumed-lost resources | Full timeline; scoped recovery within 60 minutes |
+| T-02 | RTO-002 | Delayed alerts or off-hours activation | Clock still runs from impact; human steps measured |
+| T-03 | RTO-003 | Read and write load throughout stability window | Throughput, success rate, latency pass; never stop at health checks |
+| T-04 | RTO-004 | Backups and logs at differing timestamps | Pick consistent point; quantify RPO and reconciliation items |
+| T-05 | RTO-004, RTO-005 | Accounts revoked post-backup | Revoked permissions stay inactive |
+| T-06 | RTO-005 | Undecryptable copy or failed integrity check | Bad sources rejected; time-target impact reported |
+| T-07 | RTO-006 | Docs or primary identity service unreachable | Runbooks and recovery privileges have working access paths |
+| T-08 | RTO-005 | Old region returns while standby is writing | Zero uncoordinated dual-write sources |
+| T-09 | RTO-003, RTO-007 | Data at peak committed profile scale | Capacity and duration measured at published scale |
+| T-10 | RTO-006, RTO-007 | Shift handoff or failed recovery step | Next team continues smoothly; no undocumented tribal steps |
+| T-11 | Separate failback target | Sync and switch back | Zero lost or duplicate side effects; extra disruption logged |
 
-Không được kết luận đạt một kịch bản nếu đã bỏ qua chính thành phần được giả định mất. Ví dụ, dùng khóa chỉ truy cập được qua vùng chính trong một bài “mất toàn vùng” làm sai giả định phép thử.
+Never mark a scenario passed if using components assumed lost. For example, using keys reachable only through the primary region during a "full region loss" test invalidates test assumptions.
 
-### 10.3. Hồ sơ bằng chứng
+### 10.3. Evidence package
 
-Một lần nghiệm thu cần giữ:
+Each acceptance run retains:
 
-- Mã kịch bản, phiên bản yêu cầu và runbook.
-- Cấu hình, quy mô dữ liệu, phiên bản ứng dụng và phụ thuộc.
-- Thời điểm gây lỗi, phát hiện, quyết định, từng bước phục hồi và t_end.
-- Bằng chứng chọn điểm dữ liệu, RPO, đối soát và kiểm tra toàn vẹn.
-- Kết quả kiểm tra quyền, audit, khóa và nguồn ghi có thẩm quyền.
-- Giao dịch đầu dò, tải, tỷ lệ thành công, độ trễ và cửa sổ ổn định.
-- Sai lệch so với kế hoạch, bước thủ công phát sinh và người xác nhận kết quả.
+- Scenario ID, requirement version, and runbook version.
+- Configs, data scale, app versions, and dependencies.
+- Fault injection, detection, decision, per-step, and `t_end` timestamps.
+- Evidence of data-point selection, RPO, reconciliation, and integrity checks.
+- Verification results for permissions, auditing, keys, and authoritative writers.
+- Probe transactions, load, success rates, latencies, and stability window.
+- Plan deviations, manual workarounds, and sign-off authorities.
 
-Dữ liệu chứng minh cần được bảo vệ theo chính sách log và kiểm toán; không lưu secret hoặc toàn bộ hồ sơ nhạy cảm chỉ để làm bằng chứng.
+Protect evidence data per log and audit policies; never store secrets or full sensitive profiles solely as evidence.
 
-Nếu lần đo vượt RTO, báo rõ phần nào tiêu tốn thời gian, tác động còn lại và kế hoạch khắc phục. Giá trị trung bình của nhiều lần diễn tập không được dùng để che một kịch bản bắt buộc vẫn không đạt.
+If measurements exceed RTO, detail where time went, residual impact, and remediation plans. Averaging multiple drills must never hide a mandatory scenario still failing.
 
-## 11. Những cách đặc tả dễ gây hiểu nhầm
+## 11. Phrasings that easily cause misunderstandings
 
-| Cách ghi | Vấn đề | Cách làm rõ |
-| --- | --- | --- |
-| “RTO toàn hệ thống một giờ” | Không biết chức năng, mức tải hoặc kịch bản | Chia phạm vi và điều kiện phục hồi |
-| “Đo từ khi bắt đầu restore” | Bỏ thời gian phát hiện và quyết định theo quy ước đầu cuối | Nêu t0 và ghi các mốc trung gian |
-| “Health check xanh là xong” | Chưa chứng minh người dùng thực hiện được nghiệp vụ | Kiểm thử giao dịch, dữ liệu, quyền và năng lực |
-| “Backup mỗi năm phút nên RTO năm phút” | Nhầm điểm dữ liệu với thời gian phục hồi | Đặc tả RPO và đo restore riêng |
-| “Có replica nên mọi sự cố đều phục hồi nhanh” | Replica có thể sao chép cả lỗi hoặc bị ảnh hưởng cùng miền | Nêu failure domain và kịch bản dữ liệu hỏng |
-| “RTO không tính thời gian chờ phê duyệt” | Có thể loại phần đáng kể của gián đoạn | Công bố cách đo; đưa phê duyệt vào ngân sách đầu cuối |
-| “Tắt MFA hoặc audit để kịp RTO” | Khôi phục chức năng bằng cách tăng rủi ro không được chấp nhận | Có đường quản trị khẩn cấp an toàn và kiểm chứng trước |
-| “Restore thử trên dữ liệu nhỏ đã đạt” | Không đại diện thời gian tại quy mô cam kết | Đo dữ liệu, throughput và phụ thuộc thực tế |
-| “MTTR thấp nên mọi RTO đều đạt” | Trung bình che sự cố kéo dài | Đối chiếu từng kịch bản với tiêu chí riêng |
-| “Failover xong không cần failback plan” | Có thể gây gián đoạn hoặc mất nhất quán khi chuyển lại | Mục tiêu, quyền và bằng chứng riêng cho failback |
+| Phrasing | Problem | How to clarify |
+|---|---|---|
+| "System-wide one-hour RTO" | Missing capabilities, load levels, and scenarios | Partition scopes and recovery conditions |
+| "Measure from restore start" | Drops detection and decision times per end-to-end convention | Define `t0` and log intermediate milestones |
+| "Green health check means done" | Fails to prove users can run business actions | Test transactions, data, permissions, and capacity |
+| "Backups every 5 minutes mean 5-minute RTO" | Confuses data points with recovery duration | Specify RPO and measure restore separately |
+| "Replicas make every outage recover fast" | Replicas can copy faults or share failure domains | State failure domains and corruption scenarios |
+| "RTO excludes approval waits" | Can omit substantial outage spans | Publish clock rules; budget approvals end-to-end |
+| "Disable MFA or audits to hit RTO" | Restores features by accepting unapproved risks | Establish pre-verified secure emergency admin paths |
+| "Tiny dataset restore passed" | Does not represent timings at committed scale | Measure real data, throughput, and dependencies |
+| "Low MTTR means all RTOs pass" | Averages mask prolonged outages | Compare each scenario against dedicated criteria |
+| "Failover needs no failback plan" | Can cause new outages or inconsistency returning | Separate targets, approvals, and evidence for failback |
 
-## 12. Duy trì RTO trong vòng đời phát triển
+## 12. Maintaining RTO across the development lifecycle
 
-Ở bước phân tích, liên kết chức năng với tác động nghiệp vụ, kịch bản đe dọa và giới hạn chịu đựng. Chủ sở hữu nghiệp vụ quyết định mức tác động chấp nhận; nhóm kỹ thuật cung cấp chi phí và khả năng đáp ứng.
+In analysis, link capabilities to business impacts, threat scenarios, and tolerance limits. Business owners decide acceptable impacts; technical teams supply costs and feasibility.
 
-Ở bước thiết kế, lập đồ thị phụ thuộc và ngân sách thời gian. Xác định nguồn dữ liệu, quyền phục hồi, miền sự cố, năng lực dự phòng và các kiểm tra an toàn cần hoàn thành trước khi mở dịch vụ.
+In design, build dependency graphs and time budgets. Identify data sources, recovery rights, failure domains, standby capacity, and safety checks required before opening service.
 
-Ở bước triển khai, tạo cấu hình và quy trình phục hồi có phiên bản. Hạn chế các bước chỉ tồn tại trong trí nhớ cá nhân. Kiểm tra quyền truy cập thực tế của tài khoản phục hồi thay vì chỉ liệt kê tên quyền trên tài liệu.
+In implementation, version recovery configs and procedures. Minimize steps living solely in personal memory. Test actual access rights of recovery accounts rather than listing role names in docs.
 
-Ở bước kiểm thử, gắn mã yêu cầu với bài diễn tập đầu cuối. Theo dõi dữ liệu tăng, thời gian restore, replay, kiểm tra và thao tác con người để biết giả định ban đầu còn đúng hay không.
+In testing, bind requirement IDs to end-to-end drills. Track data growth, restore durations, log replays, checks, and human steps to verify initial assumptions still hold.
 
-Ở bước vận hành, dùng kết quả diễn tập và sự cố để điều chỉnh kiến trúc hoặc mục tiêu qua đúng thẩm quyền. Nếu hệ thống không còn đủ khả năng đáp ứng mục tiêu đã phê duyệt, phải ghi nhận khoảng trống; không âm thầm sửa mốc đo để báo đạt.
+In operations, feed drill and incident outcomes back into adjusting architecture or targets under proper authority. If the system can no longer meet approved targets, record the gap; never silently alter clocks to report passing.
 
-Một yêu cầu RTO có thể nghiệm thu cần nối được **tác động nghiệp vụ → kịch bản → mức phục vụ cần khôi phục → đồng hồ đo → dữ liệu và điều kiện an toàn → năng lực kiến trúc → bằng chứng diễn tập**. Khi các mắt xích này rõ ràng, RTO trở thành yêu cầu bảo mật có thể thực hiện và kiểm chứng.
+An acceptance-ready RTO requirement connects **business impact → scenario → required restored service level → measurement clocks → data and safety conditions → architectural capacity → drill evidence**. With clear links, RTO becomes an actionable, verifiable security requirement.

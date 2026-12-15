@@ -1,111 +1,111 @@
-# Phân biệt policy decision point với nơi thực thi quyết định
+# Distinguishing Policy Decision Point from Policy Enforcement Point
 
-Keycloak có thể đánh giá một yêu cầu phân quyền và kết luận chủ thể có được phép thực hiện hành động trên tài nguyên hay không. Để kết luận đó bảo vệ được dữ liệu, một thành phần nằm trên đường xử lý thật phải kiểm tra kết quả và chặn hành động không được phép.
+Keycloak can evaluate an authorization request and conclude whether a subject is allowed to perform an action on a resource. For that conclusion to protect data, a component on the actual processing path must inspect the result and block unauthorized actions.
 
-Hai trách nhiệm này thuộc về **Policy Decision Point — PDP**, nơi ra quyết định, và **Policy Enforcement Point — PEP**, nơi thực thi quyết định. Hiểu đúng ranh giới giúp tránh tình trạng policy trong Keycloak hoàn toàn hợp lý nhưng API vẫn cho truy cập vì không có bước kiểm tra tương ứng.
+These two responsibilities belong to the **Policy Decision Point — PDP**, where decisions are made, and the **Policy Enforcement Point — PEP**, where decisions are enforced. Understanding this boundary helps avoid a situation where policies in Keycloak are completely sound, yet the API still allows access because the corresponding check is missing.
 
-Bài học dùng ví dụ dịch vụ `invoice-api`: người dùng muốn đọc hoặc duyệt một hóa đơn. Kiến trúc áp dụng cho ứng dụng và dịch vụ thuộc nhiều nền tảng, không phụ thuộc ngôn ngữ lập trình hay framework.
+This lesson uses the `invoice-api` service as an example: a user wants to read or approve an invoice. The architecture applies to applications and services across platforms, independent of programming language or framework.
 
-## 1. Quyết định và thực thi là hai hành động khác nhau
+## 1. Decision and Enforcement Are Two Different Actions
 
-Giả sử hệ thống có quy tắc: chỉ người thuộc bộ phận kế toán và đáp ứng điều kiện tenant mới được duyệt hóa đơn.
+Suppose the system has a rule: only someone in the accounting department who meets the tenant condition may approve an invoice.
 
-- PDP nhận yêu cầu phân quyền, đánh giá những policy có liên quan rồi đưa ra kết quả cho tài nguyên và hành động được hỏi.
-- PEP nhận request nghiệp vụ, xác định chính xác tài nguyên và hành động, lấy hoặc kiểm tra quyết định phù hợp, sau đó cho phép hay chặn việc thực hiện.
+- The PDP receives an authorization request, evaluates the relevant policies, and produces a result for the queried resource and action.
+- The PEP receives the business request, identifies the exact resource and action, fetches or inspects the applicable decision, and then permits or blocks execution.
 
-PDP không tự biết mọi HTTP request đi vào `invoice-api`. Nếu API không đưa yêu cầu tới PDP hoặc không kiểm tra quyền được cấp trong token, policy trung tâm không có cơ hội tác động đến request đó.
+The PDP does not automatically know about every HTTP request entering `invoice-api`. If the API does not send a request to the PDP or check permissions granted in a token, centralized policies have no opportunity to affect that request.
 
-| Khía cạnh | PDP | PEP |
+| Aspect | PDP | PEP |
 |---|---|---|
-| Câu hỏi chính | Với dữ liệu đầu vào này, có cấp quyền không? | Request hiện tại có đủ điều kiện để đi tiếp không? |
-| Đầu vào điển hình | Danh tính, tài nguyên, scope, thuộc tính và policy | Request thật, token, route, đối tượng nghiệp vụ và quyết định |
-| Đầu ra hoặc hành động | Quyết định hoặc tập quyền được cấp | Chặn request hoặc cho phép phần xử lý được bảo vệ chạy |
-| Vị trí thường gặp trong bài | Keycloak Authorization Services | Middleware API, gateway được thiết kế phù hợp hoặc lớp kiểm tra tại dịch vụ |
-| Sai sót nguy hiểm | Đánh giá sai policy hoặc thiếu dữ liệu đáng tin | Không gọi kiểm tra, hỏi sai quyền, bỏ qua kết quả hoặc kiểm tra sau khi đã sửa dữ liệu |
+| Primary question | Given these inputs, should permission be granted? | Does the current request meet the conditions to proceed? |
+| Typical inputs | Identity, resource, scope, attributes, and policies | Live request, token, route, business object, and decision |
+| Output or action | Decision or set of granted permissions | Block the request or allow protected processing to run |
+| Typical location in this lesson | Keycloak Authorization Services | API middleware, properly designed gateway, or service-level check layer |
+| Dangerous mistake | Mis-evaluating policies or lacking trusted data | Failing to call the check, querying the wrong permission, ignoring the result, or checking after modifying data |
 
-Tên gọi mô tả vai trò, không bắt buộc mỗi vai trò phải là một máy chủ riêng. Cùng một ứng dụng có thể chứa nhiều điểm thực thi. Trong phạm vi phân quyền tài nguyên của bài này, Keycloak đảm nhiệm vai trò PDP, còn ứng dụng phục vụ tài nguyên cần có PEP. [Kiến trúc Authorization Services](https://www.keycloak.org/docs/26.2.5/authorization_services/index.html#_overview_architecture) mô tả sự phân chia này.
+These names describe roles; each role does not have to be a separate server. A single application can contain multiple enforcement points. Within the resource authorization scope of this lesson, Keycloak serves as the PDP, while the application serving the resources needs a PEP. [Authorization Services Architecture](https://www.keycloak.org/docs/26.2.5/authorization_services/index.html#_overview_architecture) describes this separation.
 
-## 2. Đặt PDP và PEP trong bức tranh đầy đủ
+## 2. Placing PDP and PEP in the Full Picture
 
-Hai vai trò khác giúp hiểu dữ liệu quyết định đến từ đâu và ai quản lý quy tắc:
+Two other roles help clarify where decision data comes from and who manages the rules:
 
-| Vai trò | Trách nhiệm | Ví dụ |
+| Role | Responsibility | Example |
 |---|---|---|
-| PAP — Policy Administration Point | Quản lý mô hình tài nguyên, scope, permission và policy | Người quản trị cấu hình Authorization Services qua giao diện hoặc API phù hợp |
-| PDP — Policy Decision Point | Đánh giá yêu cầu theo policy và dữ liệu hiện có | Keycloak tính quyền `approve` trên tài nguyên hóa đơn |
-| PIP — Policy Information Point | Cung cấp thông tin cho quá trình đánh giá | Danh tính, role, group hoặc thuộc tính đã được đưa vào ngữ cảnh đáng tin |
-| PEP — Policy Enforcement Point | Áp dụng kết quả tại nơi request có thể gây tác động | `invoice-api` chặn lời gọi duyệt hóa đơn khi không có quyền |
+| PAP — Policy Administration Point | Manage the resource, scope, permission, and policy model | Administrator configures Authorization Services via UI or appropriate API |
+| PDP — Policy Decision Point | Evaluate requests against policies and available data | Keycloak computes the `approve` permission on an invoice resource |
+| PIP — Policy Information Point | Provide information for the evaluation process | Identity, roles, groups, or attributes placed into a trusted context |
+| PEP — Policy Enforcement Point | Apply the result where the request can take effect | `invoice-api` blocks an invoice approval call when unauthorized |
 
-Các vai trò PAP, PDP, PIP và PEP được trình bày trong [tài liệu kiến trúc của Keycloak](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/auth-services-architecture.adoc).
+The PAP, PDP, PIP, and PEP roles are presented in [Keycloak's architecture documentation](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/auth-services-architecture.adoc).
 
-Không nên suy ra rằng Keycloak tự động đọc được mọi trạng thái trong cơ sở dữ liệu nghiệp vụ. Nếu điều kiện phân quyền cần tenant của hóa đơn hoặc trạng thái chứng từ, phải có thiết kế đưa thông tin đó vào quá trình đánh giá hoặc kiểm tra tại API. Dữ liệu do caller tự khai không trở thành dữ liệu đáng tin chỉ vì được gửi đến PDP.
+You should not infer that Keycloak automatically reads every state in the business database. If an authorization condition needs the invoice's tenant or document status, there must be a design to supply that information into evaluation or check it in the API. Self-declared caller data does not become trustworthy just because it is sent to the PDP.
 
-Ví dụ, header `X-Tenant: tenant-a` có thể là lựa chọn tenant mà người dùng muốn truy cập; nó chưa chứng minh người đó thuộc tenant này. API cần đối chiếu danh tính đã xác thực với tenant và đối tượng thực tế.
+For instance, an `X-Tenant: tenant-a` header might represent the tenant the user wants to access; it does not prove the user belongs to that tenant. The API needs to cross-check the authenticated identity against the actual tenant and object.
 
-## 3. Tách xác thực, quyết định phân quyền và thao tác nghiệp vụ
+## 3. Separating Authentication, Authorization Decisions, and Business Operations
 
-Một token hợp lệ trả lời được một phần câu hỏi về danh tính và ngữ cảnh mà bên phát hành đã xác nhận. Nó không mặc nhiên cho phép mọi thao tác tại API.
+A valid token answers part of the question about identity and context confirmed by the issuer. It does not inherently permit every operation at the API.
 
-Chuỗi xử lý nên có các bước rõ ràng:
+The processing chain should have clear steps:
 
-1. API xác minh token theo hợp đồng bảo mật: cơ chế chữ ký hoặc kiểm tra phù hợp, issuer, audience dự kiến và thời hạn.
-2. API nhận diện chủ thể cùng ngữ cảnh cần thiết từ dữ liệu đã được kiểm chứng.
-3. PEP ánh xạ request thành tài nguyên và scope cụ thể.
-4. PEP lấy hoặc kiểm tra quyết định phù hợp với cặp tài nguyên và scope đó.
-5. Chỉ khi được phép, phần xử lý nghiệp vụ mới có thể thực hiện tác động được bảo vệ.
+1. The API verifies the token per the security contract: signature mechanism or appropriate validation, issuer, expected audience, and lifetime.
+2. The API identifies the subject and necessary context from verified data.
+3. The PEP maps the request to a specific resource and scope.
+4. The PEP obtains or verifies the decision matching that resource and scope pair.
+5. Only when permitted may the business logic execute the protected effect.
 
-Không thay bước 4 bằng điều kiện “token có chữ ký đúng”. Cũng không dùng một role bất kỳ trong token để kết luận mọi resource đều được phép nếu mô hình phân quyền thực tế yêu cầu điều kiện theo từng tài nguyên.
+Do not replace step 4 with the condition "the token has a valid signature". Nor should you use an arbitrary role in the token to conclude every resource is permitted if the actual authorization model requires per-resource conditions.
 
-Một endpoint có thể yêu cầu cả phân quyền và bất biến nghiệp vụ. Chẳng hạn người dùng có quyền `approve`, nhưng hóa đơn đã bị hủy hoặc số tiền thay đổi trong lúc xử lý. API vẫn phải bảo vệ tính đúng đắn của giao dịch bằng dữ liệu hiện hành và cơ chế nhất quán phù hợp.
+An endpoint may require both authorization and business invariants. For example, a user has the `approve` permission, but the invoice was already cancelled or the amount changed during processing. The API must still protect transaction correctness using current data and appropriate consistency mechanisms.
 
-## 4. Mô hình tài nguyên phải khớp với điều PEP bảo vệ
+## 4. The Resource Model Must Match What the PEP Protects
 
-Giả sử trong Keycloak, `invoice-api` được cấu hình làm resource server. Hệ thống có một resource đại diện cho hóa đơn `1042`, với các scope `view` và `approve`.
+Suppose in Keycloak, `invoice-api` is configured as a resource server. The system has a resource representing invoice `1042`, with scopes `view` and `approve`.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Resource server | `invoice-api` | Không gian cấu hình Authorization Services cho API |
-| Resource | Resource của hóa đơn `1042` | Đối tượng được hỏi quyền |
-| Scope | `view`, `approve` | Hành động được bảo vệ |
-| Policy | Điều kiện về bộ phận, tenant hoặc thuộc tính đã thiết kế | Quy tắc đánh giá |
-| Permission | Liên kết resource hoặc scope với policy | Xác định policy nào áp dụng cho yêu cầu quyền |
-| PEP mapping | `POST /invoices/1042/approve` → resource tương ứng, scope `approve` | Nối request thật với mô hình phân quyền |
+| Resource server | `invoice-api` | Authorization Services configuration space for the API |
+| Resource | Resource for invoice `1042` | Object queried for permission |
+| Scope | `view`, `approve` | Protected action |
+| Policy | Condition on department, tenant, or designed attributes | Evaluation rule |
+| Permission | Links resource or scope to policies | Specifies which policies apply to a permission request |
+| PEP mapping | `POST /invoices/1042/approve` → corresponding resource, scope `approve` | Connects real requests to the authorization model |
 
-Các thành phần resource, scope, policy và permission thuộc mô hình Authorization Services; cách biểu diễn chi tiết cần phù hợp quy mô ứng dụng. Có thể dùng resource cho từng đối tượng hoặc mô hình theo loại tài nguyên, nhưng phải hiểu mức chi tiết mà mỗi mô hình thực sự bảo vệ.
+Resources, scopes, policies, and permissions belong to the Authorization Services model; the level of detail should fit the application's scale. You can use per-object resources or a resource-type model, but you must understand the granularity each model actually protects.
 
-Nếu Keycloak chỉ biết một resource chung “hóa đơn”, quyết định về resource đó không tự chứng minh người dùng được đọc hóa đơn của mọi tenant. Kiểm tra cấp đối tượng cần được biểu diễn trong policy và dữ liệu đánh giá hoặc được bổ sung tại API một cách nhất quán.
+If Keycloak only knows a generic "invoice" resource, a decision on that resource does not by itself prove the user can read invoices of every tenant. Object-level checks must be expressed in policies and evaluation data, or consistently supplemented in the API.
 
-Mapping tại PEP phải do phía máy chủ quản lý. Với endpoint duyệt hóa đơn, không nhận nguyên một scope từ request body rồi kiểm tra scope đó. Caller có thể gửi `view` để né kiểm tra `approve` nếu API cho phép chọn quyền cần kiểm tra.
+Mapping in the PEP must be server-managed. For an invoice approval endpoint, do not take a raw scope from the request body and check that scope. A caller could send `view` to bypass the `approve` check if the API lets the caller pick which permission to verify.
 
-Tương tự, không hỏi quyền trên hóa đơn `1042` rồi dùng ID `2048` từ một trường khác để cập nhật. Đối tượng được kiểm tra và đối tượng được tác động phải là cùng một đối tượng theo quy ước định danh của hệ thống.
+Similarly, do not query permission on invoice `1042` and then use ID `2048` from another field to update. The checked object and the modified object must be the exact same object per the system's identifier convention.
 
-## 5. Cách thứ nhất: PEP hỏi PDP trong lúc xử lý request
+## 5. Approach One: PEP Queries PDP During Request Handling
 
-Ở cách này, API xác thực request rồi hỏi Keycloak về quyền cho thao tác đang chuẩn bị thực hiện.
+In this approach, the API authenticates the request and asks Keycloak for permission on the operation about to be executed.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant P as invoice-api / PEP
     participant K as Keycloak / PDP
-    participant D as Dữ liệu hóa đơn
+    participant D as Invoice Data
     C->>P: POST /invoices/1042/approve + token
-    P->>P: Xác minh token, xác định resource và scope approve
-    P->>K: Yêu cầu quyết định cho resource và scope này
-    K->>K: Đánh giá policy và permission
-    alt Được cấp quyền
-        K-->>P: Kết quả cho phép
-        P->>D: Duyệt hóa đơn sau kiểm tra nghiệp vụ
-        P-->>C: Kết quả
-    else Không được cấp quyền
-        K-->>P: Từ chối
-        P-->>C: Từ chối, không duyệt hóa đơn
+    P->>P: Verify token, identify resource and scope approve
+    P->>K: Request decision for this resource and scope
+    K->>K: Evaluate policies and permissions
+    alt Permitted
+        K-->>P: Permit result
+        P->>D: Approve invoice after business checks
+        P-->>C: Result
+    else Not permitted
+        K-->>P: Deny
+        P-->>C: Deny, do not approve invoice
     end
 ```
 
-### 5.1. Ví dụ yêu cầu quyết định của Keycloak
+### 5.1. Example Decision Request to Keycloak
 
-Keycloak 26.2.5 hỗ trợ yêu cầu quyền tại token endpoint bằng UMA grant. Ví dụ sau hỏi một cặp resource và scope, với `response_mode=decision` để lấy kết quả quyết định. `KC_RESOURCE_ID` là ID của resource đã được phía máy chủ xác định; `SUBJECT_ACCESS_TOKEN` là token đại diện cho chủ thể cần được đánh giá.
+Keycloak 26.2.5 supports requesting permissions at the token endpoint using the UMA grant. The following example queries a resource and scope pair, with `response_mode=decision` to obtain a decision result. `KC_RESOURCE_ID` is the resource ID determined server-side; `SUBJECT_ACCESS_TOKEN` is the token representing the subject to be evaluated.
 
 ```bash
 curl --silent --show-error --fail-with-body \
@@ -117,7 +117,7 @@ curl --silent --show-error --fail-with-body \
   --data-urlencode 'response_mode=decision'
 ```
 
-Kết quả cho phép có dạng:
+A permit result looks like:
 
 ```json
 {
@@ -125,36 +125,36 @@ Kết quả cho phép có dạng:
 }
 ```
 
-`audience` chọn resource server có mô hình quyền cần đánh giá; `permission` chỉ ra tài nguyên và scope cần hỏi. Đây là giao thức cụ thể của Authorization Services, không phải API JSON tùy ý gồm các trường subject, action, resource. Cú pháp và chế độ phản hồi được mô tả trong [Obtaining permissions của Keycloak 26.2.5](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-authorization-obtaining-permission.adoc).
+`audience` selects the resource server whose permission model is to be evaluated; `permission` indicates the resource and scope being queried. This is a specific Authorization Services protocol, not an arbitrary JSON API with subject, action, and resource fields. Syntax and response modes are described in [Obtaining permissions in Keycloak 26.2.5](https://github.com/keycloak/keycloak/blob/26.2.5/docs/documentation/authorization_services/topics/service-authorization-obtaining-permission.adoc).
 
-Không thay token chủ thể bằng token `client_credentials` của chính API nếu mục tiêu là đánh giá quyền của người gọi. Việc đó có thể khiến PDP đánh giá danh tính máy của API thay vì người dùng. Với các mô hình ủy quyền phức tạp, cần một cơ chế truyền danh tính được thiết kế rõ ràng.
+Do not replace the subject token with the API's own `client_credentials` token if the goal is to evaluate the caller's permissions. Doing so can cause the PDP to evaluate the API's machine identity instead of the user. For complex delegation models, an explicitly designed identity-passing mechanism is needed.
 
-Nếu hỏi nhiều quyền một lần, không suy ra rằng một kết quả tổng thể cho phép nghĩa là mọi resource và scope đều được cấp. Cần hiểu ngữ nghĩa phản hồi và kiểm tra đủ tập quyền mà thao tác nghiệp vụ yêu cầu. Ví dụ trong bài cố ý chỉ hỏi một cặp resource và scope để ranh giới quyết định rõ ràng.
+If querying multiple permissions at once, do not infer that an overall permit means every resource and scope was granted. You must understand the response semantics and verify the full set of permissions required by the business operation. The example in this lesson intentionally queries a single resource and scope pair so the decision boundary is clear.
 
-### 5.2. PEP phải xử lý cả lỗi kỹ thuật
+### 5.2. PEP Must Also Handle Technical Errors
 
-PEP chỉ cho thao tác chạy khi nhận được một kết quả cho phép hợp lệ, khớp với yêu cầu đã gửi và đáp ứng hợp đồng tích hợp. Các trường hợp timeout, TLS lỗi, HTTP lỗi hoặc JSON sai cấu trúc không phải kết quả cho phép.
+The PEP should only let the operation run when it receives a valid permit result that matches the request sent and satisfies the integration contract. Timeouts, TLS errors, HTTP errors, or malformed JSON are not permit results.
 
-Cần phân biệt hai tình huống:
+Two situations must be distinguished:
 
-- PDP đã đánh giá và từ chối: trả kết quả từ chối truy cập theo hợp đồng API, thường là `403` cho chủ thể đã xác thực nhưng không đủ quyền.
-- PEP không xác định được quyền vì phụ thuộc gặp lỗi: giữ thao tác không được thực hiện và báo lỗi dịch vụ phù hợp, có thể là `503`, để vận hành nhận diện đúng nguyên nhân.
+- The PDP evaluated and denied: return an access-denied response per the API contract, typically `403` for an authenticated subject lacking sufficient permission.
+- The PEP could not determine permission because a dependency failed: keep the operation unexecuted and return an appropriate service error, potentially `503`, so operations can identify the true cause.
 
-Cả hai đều không cho thực hiện tác động được bảo vệ, nhưng ý nghĩa vận hành khác nhau. Không biến sự cố Keycloak thành lý do tự động cho phép truy cập.
+Neither allows the protected effect to occur, but their operational meanings differ. Never turn a Keycloak outage into a reason to automatically grant access.
 
-## 6. Cách thứ hai: PDP cấp quyền trong token, PEP kiểm tra khi nhận request
+## 6. Approach Two: PDP Grants Permissions in a Token, PEP Checks on Request Receipt
 
-Keycloak Authorization Services có thể cấp access token chứa quyền được cấp, gọi là **Requesting Party Token — RPT**. PEP sử dụng các quyền này để kiểm soát tài nguyên. Khả năng cấp và thực thi quyền trong RPT được mô tả trong [tổng quan Authorization Services](https://www.keycloak.org/docs/26.2.5/authorization_services/#_overview_architecture).
+Keycloak Authorization Services can issue an access token containing granted permissions, called a **Requesting Party Token — RPT**. The PEP uses these permissions to control access to resources. Issuing and enforcing permissions in an RPT is described in the [Authorization Services overview](https://www.keycloak.org/docs/26.2.5/authorization_services/#_overview_architecture).
 
-Luồng khái quát:
+General flow:
 
-1. Chủ thể hoặc thành phần tích hợp theo luồng đã thiết kế yêu cầu quyền từ Keycloak.
-2. PDP đánh giá policy và cấp RPT chứa các quyền được chấp thuận.
-3. Client gửi RPT đến API.
-4. PEP xác minh token rồi kiểm tra đúng resource và scope của request hiện tại.
-5. PEP cho phép hoặc chặn thao tác.
+1. The subject or integration component, following the designed flow, requests permissions from Keycloak.
+2. The PDP evaluates policies and issues an RPT containing approved permissions.
+3. The client sends the RPT to the API.
+4. The PEP validates the token and checks the exact resource and scope of the current request.
+5. The PEP permits or blocks the operation.
 
-Một phần payload minh họa có thể như sau:
+An illustrative payload excerpt might look like:
 
 ```json
 {
@@ -169,46 +169,46 @@ Một phần payload minh họa có thể như sau:
 }
 ```
 
-Đây chỉ là phần minh họa quyền; token thật còn cần những claim và điều kiện kiểm tra theo cấu hình. Không chấp nhận một JSON rời do caller tự tạo như bằng chứng phân quyền.
+This is only an illustration of permissions; a real token still requires other claims and validation checks per configuration. Never accept a standalone JSON object forged by the caller as authorization evidence.
 
-Với payload này, PEP có thể nhận diện quyền `view` trên resource tương ứng. Nó không được suy ra có quyền `approve`, cũng không được cho phép xem hóa đơn khác chỉ vì mảng `permissions` không rỗng.
+With this payload, the PEP can recognize the `view` permission on the corresponding resource. It must not infer `approve` permission, nor permit viewing another invoice simply because the `permissions` array is non-empty.
 
-Ở cách này, PDP vẫn là nơi đã đưa ra quyết định để cấp quyền. PEP đang áp dụng kết quả được mang trong token; nó không nhất thiết hỏi lại PDP cho mọi request. Điều này giúp giảm số lần gọi mạng, nhưng quyết định có thể phản ánh trạng thái policy và thuộc tính tại thời điểm đánh giá trước đó.
+In this approach, the PDP is still where the decision was made to grant permissions. The PEP is applying the result carried in the token; it does not necessarily re-query the PDP on every request. This reduces network calls, but the decision may reflect policy and attribute state from the earlier evaluation time.
 
-| Tiêu chí | Hỏi PDP trực tuyến | Kiểm tra quyền trong RPT |
+| Criterion | Query PDP online | Check permissions in RPT |
 |---|---|---|
-| Thời điểm lấy quyết định | Trong luồng request hoặc theo cache quyết định | Khi quyền được cấp vào token, rồi được kiểm tra lúc sử dụng |
-| Phụ thuộc mạng trên đường gọi | Thường cần gọi Keycloak khi không có cache phù hợp | Có thể xác minh cục bộ theo kiến trúc token |
-| Tác động của thay đổi policy | Được xét ở lần đánh giá tiếp theo; dữ liệu đầu vào vẫn có thể cũ | Token cũ có thể còn mang quyền đã cấp |
-| Trách nhiệm PEP | Gửi đúng câu hỏi, nhận và thực thi đúng kết quả | Xác minh token, kiểm tra đủ quyền đúng tài nguyên và hành động |
+| Decision timing | During the request flow or from decision cache | When permissions are issued into the token, then checked at use time |
+| Network dependency on call path | Usually requires calling Keycloak unless suitably cached | Can be verified locally per token architecture |
+| Impact of policy changes | Evaluated on the next check; input data may still be stale | Old tokens may still carry previously granted permissions |
+| PEP responsibility | Send the right question, receive and enforce the right result | Validate token, verify exact permissions for resource and action |
 
-Không chọn cách tích hợp chỉ vì số lượng HTTP request ít hơn. Cần cân bằng yêu cầu về độ trễ, mức sẵn sàng, tốc độ thay đổi quyền và thời gian chấp nhận quyền cũ tiếp tục có hiệu lực.
+Do not choose an integration approach solely because it makes fewer HTTP requests. You need to balance latency requirements, availability, rate of permission changes, and how long stale permissions can remain valid.
 
-## 7. Đặt PEP ở đâu để không bị đi vòng?
+## 7. Where to Place the PEP So It Cannot Be Bypassed?
 
-### 7.1. PEP trong API
+### 7.1. PEP in the API
 
-PEP trong API thường gần dữ liệu nghiệp vụ: nó biết object thực tế, tenant, thao tác và trạng thái đối tượng. Điều này thuận lợi cho kiểm tra quyền theo từng hóa đơn và cho việc bảo đảm không có tác động trước khi kiểm tra.
+A PEP inside the API is usually close to business data: it knows the actual object, tenant, operation, and object state. This is advantageous for per-invoice permission checks and for ensuring no side effects occur before checking.
 
-Cần bao phủ mọi đường vào tương đương: REST endpoint, GraphQL resolver, consumer xử lý message, tác vụ nền hoặc đường gọi nội bộ. Bảo vệ một route HTTP không tự bảo vệ một consumer có thể sửa cùng dữ liệu.
+All equivalent entry points must be covered: REST endpoints, GraphQL resolvers, message consumers, background jobs, or internal call paths. Protecting an HTTP route does not automatically protect a consumer that can modify the same data.
 
-### 7.2. PEP tại gateway
+### 7.2. PEP at the Gateway
 
-Gateway có thể là PEP nếu nó có đủ thông tin để hỏi hoặc kiểm tra đúng quyền, và mọi request liên quan bắt buộc đi qua nó.
+A gateway can act as a PEP if it has enough information to query or check the right permissions, and every relevant request is forced to pass through it.
 
-Với kiểm tra mức thô, gateway thường biết method, path và danh tính. Với kiểm tra cấp đối tượng, nó có thể không biết hóa đơn thuộc tenant nào hoặc trạng thái hiện hành ra sao. Khi đó API vẫn cần điểm thực thi phù hợp cho những điều kiện còn thiếu.
+For coarse-grained checks, a gateway typically knows the method, path, and identity. For object-level checks, it may not know which tenant an invoice belongs to or what its current status is. In that case, the API still needs an appropriate enforcement point for the missing conditions.
 
-Nếu API có thể được gọi trực tiếp qua địa chỉ nội bộ mà không có kiểm tra tương đương, caller có thể vượt qua PEP ở gateway. Thiết kế phải bảo đảm ranh giới mạng và danh tính giữa gateway với API, hoặc kiểm tra tại chính API theo mô hình đã chọn.
+If the API can be called directly via an internal address without equivalent checks, callers can bypass the gateway's PEP. The design must enforce network and identity boundaries between the gateway and the API, or perform checks in the API itself per the chosen model.
 
-### 7.3. Giao diện không phải ranh giới bảo vệ dữ liệu
+### 7.3. The UI Is Not a Data Protection Boundary
 
-Frontend có thể dùng kết quả quyền để ẩn nút duyệt hóa đơn, giúp trải nghiệm nhất quán hơn. Tuy nhiên người dùng có thể tự gửi HTTP request mà không dùng giao diện. API hoặc thành phần đáng tin trên đường xử lý vẫn phải thực thi quyền.
+The frontend can use permission results to hide the approve button for a more consistent user experience. However, users can send HTTP requests directly without using the UI. The API or a trusted component on the processing path must still enforce permissions.
 
-Nếu frontend gọi PDP và nhận `true`, rồi gửi một trường `allowed=true` cho API, trường đó không phải bằng chứng đáng tin. API phải tự thực thi theo quyết định hoặc token được xác minh theo giao thức đã thiết kế.
+If the frontend calls the PDP and gets `true`, then sends a field `allowed=true` to the API, that field is not trustworthy evidence. The API must enforce according to a decision or token verified through the designed protocol.
 
-## 8. Mã giả cho một PEP có ranh giới rõ ràng
+## 8. Pseudocode for a PEP with Clear Boundaries
 
-Mã dưới đây mô tả thứ tự trách nhiệm, không phải SDK hoặc API thực thi của Keycloak:
+The code below illustrates the order of responsibilities, not a Keycloak SDK or execution API:
 
 ```text
 handleApproveInvoice(request):
@@ -239,64 +239,64 @@ handleApproveInvoice(request):
     recordBusinessOutcome()
 ```
 
-Điểm quan trọng là `requiredScope` được quyết định từ chức năng máy chủ và `target` được giải từ đối tượng thật. Hàm `evaluatePermission` phải được hiện thực theo cách tích hợp đã chọn: gọi PDP trực tuyến hoặc kiểm tra quyền trong token đã xác minh.
+The critical point is that `requiredScope` is decided by server functionality and `target` is resolved from the real object. The `evaluatePermission` function must be implemented according to the chosen integration approach: calling the PDP online or checking permissions in a verified token.
 
-Việc tải metadata phải được giới hạn để phục vụ kiểm tra, không vô tình trả dữ liệu nhạy cảm cho caller trước khi phân quyền. Nếu cần tránh tiết lộ đối tượng có tồn tại hay không, thiết kế mã phản hồi và thời điểm phản hồi thống nhất theo yêu cầu hệ thống.
+Loading metadata must be restricted to supporting the check, without accidentally leaking sensitive data to the caller before authorization. If it is necessary to avoid disclosing whether an object exists, design response codes and response timing consistently per system requirements.
 
-Sau khi PDP cho phép, dữ liệu vẫn có thể thay đổi trước lúc cập nhật. Ví dụ hóa đơn đổi tenant, đổi người sở hữu hoặc bị hủy. Cần kiểm soát tính nhất quán tại dịch vụ dữ liệu: dùng transaction, phiên bản đối tượng hoặc điều kiện cập nhật phù hợp. Một lời gọi quyết định từ xa không tự tạo giao dịch nguyên tử với cơ sở dữ liệu nghiệp vụ.
+After the PDP permits, data can still change before the update runs. For example, the invoice changes tenant, changes owner, or is cancelled. Consistency must be controlled at the data service: using transactions, object versions, or conditional updates. A remote decision call does not automatically form an atomic transaction with the business database.
 
-## 9. Cache và thay đổi quyền: quyết định có thời hạn sử dụng
+## 9. Caching and Permission Changes: Decisions Have a Shelf Life
 
-Cache có thể xuất hiện ở nhiều vị trí: token đang được client giữ, cache quyết định tại PEP, cache metadata tài nguyên hoặc thuộc tính danh tính dùng khi đánh giá. Cần biết chính xác lớp nào đang được sử dụng.
+Caching can appear in multiple places: tokens held by the client, decision caches at the PEP, resource metadata caches, or identity attributes used during evaluation. You must know precisely which layer is in use.
 
-Không cache kết quả chỉ theo user ID. Một người có thể được `view` hóa đơn `1042` nhưng không được `approve` hóa đơn đó, cũng không được xem hóa đơn của tenant khác.
+Never cache results by user ID alone. Someone may be allowed to `view` invoice `1042` but not `approve` it, nor view invoices of another tenant.
 
-Khóa cache quyết định phải bao gồm các yếu tố thực sự ảnh hưởng đến policy, chẳng hạn issuer, subject, resource server, resource, scope và ngữ cảnh liên quan. Khi không biểu diễn được ngữ cảnh động an toàn trong cache key hoặc không kiểm soát được độ cũ, nên giảm phạm vi cache hoặc hỏi lại theo yêu cầu.
+A decision cache key must include all factors that actually affect the policy, such as issuer, subject, resource server, resource, scope, and relevant context. When dynamic context cannot be safely represented in a cache key or staleness cannot be controlled, reduce cache scope or re-query on demand.
 
-Thay đổi policy không đồng nghĩa mọi kết quả đã cấp đều lập tức biến mất. Với RPT còn hạn hoặc cache còn hiệu lực, PEP có thể tiếp tục thấy quyền cũ theo thiết kế. Token chứa role hoặc thuộc tính cũng có thể phản ánh giá trị ở thời điểm phát hành, ngay cả khi PEP đang hỏi PDP trực tuyến.
+Changing a policy does not mean every already-issued result disappears immediately. With an unexpired RPT or active cache, the PEP may continue seeing old permissions by design. Tokens carrying roles or attributes can also reflect values from issuance time, even if the PEP queries the PDP online.
 
-Đối với thao tác nhạy cảm như duyệt khoản chi lớn, cần đặt yêu cầu rõ về độ mới của quyền và dữ liệu. TTL ngắn, đánh giá lại hoặc cơ chế vô hiệu hóa phù hợp là lựa chọn kiến trúc cần kiểm chứng, không phải hệ quả tự động của việc dùng Keycloak.
+For sensitive operations such as approving large disbursements, set clear requirements on permission and data freshness. Short TTLs, re-evaluation, or appropriate invalidation mechanisms are architectural choices that must be verified, not automatic consequences of using Keycloak.
 
-## 10. Những hiểu nhầm thường gây hở kiểm soát
+## 10. Misconceptions That Frequently Cause Control Gaps
 
-| Hiểu nhầm | Hệ quả | Cách sửa ranh giới |
+| Misconception | Consequence | Boundary fix |
 |---|---|---|
-| Đã tạo policy trong Keycloak thì endpoint được bảo vệ | API vẫn chạy mà không hỏi hoặc kiểm tra quyền | Chỉ rõ PEP và nơi nó chặn request trước tác động |
-| Token hợp lệ đồng nghĩa được duyệt hóa đơn | Bỏ qua phân quyền theo resource và scope | Tách xác thực khỏi quyết định cho thao tác |
-| Có bất kỳ permission nào là đủ | Quyền xem được dùng để duyệt hoặc quyền tài nguyên khác bị tái sử dụng | Khớp chính xác tài nguyên và các scope bắt buộc |
-| PDP timeout thì cho đi để tránh gián đoạn | Phụ thuộc gặp sự cố trở thành đường bỏ qua quyền | Chỉ thực hiện khi có kết quả cho phép hợp lệ |
-| API gọi PDP bằng danh tính máy của mình để kiểm tra quyền người dùng | Đánh giá nhầm chủ thể | Giữ đúng danh tính mà yêu cầu nghiệp vụ đại diện |
-| Gateway đã kiểm tra nên đường nội bộ có thể bỏ kiểm tra | Caller đi vòng qua gateway | Bảo đảm mọi đường vào được bao phủ |
-| Ẩn nút trên giao diện là đã thực thi quyền | Người dùng tự gửi request vẫn có thể thực hiện | Thực thi tại thành phần máy chủ đáng tin |
-| Mô phỏng Evaluate cho phép thì toàn bộ tích hợp đã đúng | Policy đúng nhưng mapping hoặc PEP sai vẫn không bị phát hiện | Kiểm tra bằng request thật qua đường nghiệp vụ |
+| Creating policies in Keycloak means the endpoint is protected | API still runs without querying or checking permissions | Specify the PEP and where it blocks requests before side effects |
+| A valid token means invoice approval is permitted | Resource- and scope-based authorization is bypassed | Separate authentication from operation-level decisions |
+| Having any permission is enough | View permission is used to approve, or another resource's permission is reused | Match the exact resource and required scopes |
+| If PDP times out, let requests pass to avoid disruption | Dependency outage becomes an authorization bypass | Execute only when a valid permit result is obtained |
+| API calls PDP with its own machine identity to check user permissions | Wrong subject evaluated | Preserve the identity that the business request represents |
+| Gateway already checked, so internal paths can skip checks | Callers bypass the gateway | Ensure every entry path is covered |
+| Hiding UI buttons enforces permissions | Users sending raw requests can still execute actions | Enforce at a trustworthy server component |
+| Evaluate simulator permits, so the entire integration is right | Correct policy but wrong mapping or PEP goes undetected | Test with real requests through business paths |
 
-Ngoài ra, cần phân biệt chế độ đánh giá policy của resource server trong Keycloak với sự có mặt của PEP tại API. Một chế độ trung tâm có thể cho phép khi thiếu policy hoặc bỏ đánh giá theo cấu hình; dù cấu hình trung tâm chặt chẽ, nó vẫn không tự buộc một API chưa tích hợp phải gọi PDP. Tài liệu [resource server settings](https://www.keycloak.org/docs/26.2.5/authorization_services/index.html#_resource_server_settings) mô tả các chế độ của Keycloak.
+In addition, distinguish Keycloak's resource server policy enforcement mode from the presence of a PEP in the API. A centralized mode may allow when policies are missing or bypass evaluation depending on configuration; even with a strict centralized setting, it cannot force an unintegrated API to call the PDP. The [resource server settings documentation](https://www.keycloak.org/docs/26.2.5/authorization_services/index.html#_resource_server_settings) describes Keycloak's modes.
 
-## 11. Quan sát được cả quyết định và việc thực thi
+## 11. Observing Both Decisions and Enforcement
 
-Để giải thích một trường hợp truy cập, nên ghi nhận dữ liệu ở nơi thực thi:
+To explain an access event, data should be recorded at the enforcement point:
 
-- Request ID hoặc trace ID, dịch vụ và môi trường.
-- Issuer và định danh chủ thể đã được xác minh.
-- Resource và scope mà PEP thực sự kiểm tra.
-- Cách lấy quyết định: trực tuyến, quyền trong token hay cache.
-- Kết quả phân quyền, lỗi phụ thuộc và kết quả nghiệp vụ tách biệt.
-- Thời gian đánh giá hoặc tuổi cache khi có và phù hợp nhu cầu vận hành.
+- Request ID or trace ID, service, and environment.
+- Verified issuer and subject identifier.
+- Exact resource and scope checked by the PEP.
+- How the decision was obtained: online, token permissions, or cache.
+- Separate authorization outcome, dependency errors, and business outcome.
+- Evaluation timestamp or cache age when available and operationally relevant.
 
-Không ghi access token, credential hoặc toàn bộ dữ liệu nghiệp vụ chỉ để chứng minh đã kiểm tra quyền. Nếu ghi phiên bản policy hoặc mã quyết định, chỉ ghi giá trị thực sự do tích hợp cung cấp hoặc hệ thống triển khai quản lý; không giả định Keycloak luôn trả một trường như vậy cho mọi chế độ phản hồi.
+Do not log access tokens, credentials, or full business payloads just to prove a permission check occurred. If logging a policy version or decision ID, only log values actually provided by the integration or managed by the deployment; do not assume Keycloak always returns such fields in every response mode.
 
-Một kết quả cho phép tại PDP chứng minh điều đã được đánh giá trong ngữ cảnh đó. Một bản ghi tại PEP chứng minh request thật đã được kiểm tra và được cho qua hoặc bị chặn. Kết quả nghiệp vụ tiếp theo mới cho biết việc duyệt hóa đơn có hoàn tất hay không.
+A permit result at the PDP proves what was evaluated in that context. A log record at the PEP proves the real request was checked and allowed or blocked. Subsequent business records show whether the invoice approval actually completed.
 
-## 12. Tiêu chí đánh giá một thiết kế PDP/PEP
+## 12. Criteria for Evaluating a PDP/PEP Design
 
-Khi xem sơ đồ kiến trúc hoặc tài liệu tích hợp, cần xác định được:
+When reviewing an architecture diagram or integration document, verify:
 
-1. Thành phần nào đánh giá policy và thành phần nào chặn thao tác thực tế.
-2. Danh tính nào được đánh giá, đến từ nguồn nào và đã được xác minh ra sao.
-3. Request được ánh xạ thành resource và scope bằng quy tắc máy chủ nào.
-4. Quyền nào phải có đầy đủ, thay vì chỉ kiểm tra có một kết quả dương tính bất kỳ.
-5. Điều gì xảy ra khi thiếu mapping, thiếu policy, token sai, PDP từ chối hoặc phụ thuộc mất kết nối.
-6. Mọi đường truy cập dữ liệu có đi qua một điểm thực thi phù hợp hay không.
-7. Token và cache có thể giữ quyết định cũ trong bao lâu, và hệ thống chấp nhận giới hạn đó đến mức nào.
+1. Which component evaluates policies and which component blocks actual operations.
+2. Which identity is evaluated, where it comes from, and how it was verified.
+3. By what server-side rules the request is mapped to a resource and scope.
+4. Which permissions must all be present, rather than just checking for any positive result.
+5. What happens when mapping is missing, policies are missing, the token is invalid, the PDP denies, or dependencies lose connectivity.
+6. Whether every data access path passes through an appropriate enforcement point.
+7. How long tokens and caches can hold stale decisions, and to what extent the system tolerates that limit.
 
-Thiết kế đạt yêu cầu khi quyết định trung tâm được gắn với đúng request, đúng chủ thể, đúng đối tượng và đúng hành động trước khi có tác động. Tách PDP khỏi PEP giúp quản lý policy tập trung; bảo vệ thực tế vẫn phụ thuộc vào việc điểm thực thi áp dụng đầy đủ và nhất quán quyết định đó.
+A design meets requirements when centralized decisions are bound to the right request, right subject, right object, and right action before any effect takes place. Separating the PDP from the PEP enables centralized policy management; actual protection still depends on the enforcement point applying that decision completely and consistently.

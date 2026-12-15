@@ -1,87 +1,87 @@
-# Thiết kế RBAC cho admin
+# Designing RBAC for Admins
 
-Một trang quản trị thường tập trung những thao tác có ảnh hưởng lớn: tạo tài khoản, mở khóa người dùng, cấp quyền, xuất dữ liệu và thay đổi cấu hình. Nếu mọi người vận hành đều nhận một role `ADMIN`, chỉ một tài khoản bị chiếm đoạt cũng có thể mở đường đến toàn bộ hệ thống.
+An administration portal typically concentrates high-impact operations: creating accounts, unlocking users, granting permissions, exporting data, and modifying configurations. If every operator receives an `ADMIN` role, a single compromised account can open a path to the entire system.
 
-Bài thực hành này xây dựng một thiết kế Role-Based Access Control (RBAC) cho cổng quản trị của một dịch vụ SaaS. Mục tiêu là biến công việc thực tế thành các quyền có thể giải thích, kiểm tra và thu hồi, đồng thời ngăn quản trị viên tự nâng quyền hoặc truy cập nhầm tổ chức. Bản thiết kế bao gồm vòng đời cấp quyền, các điểm kiểm soát ở backend và bằng chứng phục vụ kiểm toán; đây không chỉ là danh sách role trên giao diện.
+This practice lab builds a Role-Based Access Control (RBAC) design for the admin portal of a SaaS service. The goal is to translate real tasks into explainable, testable, and revocable permissions while preventing administrators from self-escalating or accessing the wrong organization. The design encompasses the permission-granting lifecycle, backend control points, and audit evidence; it is not merely a list of roles on the UI.
 
-## 1. Bối cảnh và đầu ra của bài thực hành
+## 1. Context and Practice Lab Deliverables
 
-Giả sử dịch vụ có nhiều tổ chức khách hàng, gọi là tenant. Mỗi tenant có người dùng cuối và một nhóm quản trị riêng. Nhân viên hỗ trợ của nhà cung cấp đôi khi cần hỗ trợ một tenant được chỉ định. Nhân sự an ninh và kiểm toán có trách nhiệm độc lập với nhóm vận hành thường ngày.
+Assume the service has multiple customer organizations, called tenants. Each tenant has end users and its own administration team. The provider's support staff sometimes need to assist a designated tenant. Security and audit personnel hold responsibilities independent from day-to-day operations teams.
 
-Các yêu cầu nghiệp vụ ban đầu là:
+Initial business requirements are:
 
-- Hỗ trợ được tra cứu tài khoản và kết thúc phiên khi xử lý sự cố, nhưng không được cấp role quản trị hoặc xuất dữ liệu hàng loạt.
-- Người quản lý tài khoản được tạo, khóa và mở khóa người dùng trong tenant của mình. Họ không được đổi role quản trị của chính mình.
-- Người quản lý quyền được đề nghị cấp hoặc thu hồi role theo danh mục được phép. Họ không được tự phê duyệt đề nghị của mình.
-- Kiểm toán viên được đọc lịch sử thay đổi quyền, nhưng không được sửa tài khoản hoặc xóa log.
-- Quyền nhạy cảm có thời hạn, có người phê duyệt độc lập và phải thu hồi được khi không còn cần thiết.
-- Quyền quản trị nền tảng không phát sinh chỉ vì một người có quyền quản trị trong tenant.
+- Support staff may look up accounts and terminate sessions during incident handling, but may not grant admin roles or bulk-export data.
+- User managers may create, lock, and unlock users within their own tenant. They may not change their own admin roles.
+- Access managers may request granting or revoking roles from an approved catalog. They may not self-approve their own requests.
+- Auditors may read permission-change history, but may not modify accounts or delete logs.
+- Sensitive permissions have expiration, an independent approver, and must be revocable when no longer needed.
+- Platform administration privileges do not arise merely because someone holds administrative privileges within a tenant.
 
-Sau bài này, người học cần tạo được năm đầu ra: danh mục permission, ma trận role–permission, mô hình assignment có scope, luồng quyết định truy cập và bộ kiểm thử gồm cả trường hợp bị từ chối. Những đầu ra này phải mô tả cùng một chính sách, tránh tình trạng tài liệu nói một kiểu còn API thực thi một kiểu khác.
+After this lesson, learners must produce five deliverables: a permission catalog, a role–permission matrix, a scoped assignment model, an access decision flow, and a test suite including denied cases. These deliverables must describe the exact same policy, avoiding situations where documentation says one thing while the API enforces another.
 
-## 2. Tách xác thực khỏi phân quyền
+## 2. Separating Authentication from Authorization
 
-Xác thực trả lời người gửi yêu cầu là ai và phiên đăng nhập có hợp lệ hay không. Phân quyền trả lời người đó có được thực hiện hành động cụ thể trên tài nguyên cụ thể, tại thời điểm hiện tại hay không.
+Authentication answers who sent the request and whether the login session is valid. Authorization answers whether that person is permitted to perform a specific action on a specific resource at the current moment.
 
-Đăng nhập thành công, hoàn tất MFA hoặc có token hợp lệ chưa đủ để được cấp quyền quản trị. MFA tăng mức tin cậy vào phiên xác thực; nó không tự tạo ra permission. Ngược lại, một assignment còn hiệu lực cũng không có giá trị nếu tài khoản đã bị khóa hoặc phiên đã bị thu hồi.
+Successful login, completing MFA, or possessing a valid token is not sufficient to be granted administrative permissions. MFA raises confidence in the authentication session; it does not create permissions by itself. Conversely, an active assignment has no validity if the account has been locked or the session has been revoked.
 
-Trong thiết kế này, một quyết định cho phép cần đồng thời thỏa mãn các nhóm điều kiện:
+In this design, an allow decision must simultaneously satisfy these condition groups:
 
 ```text
-ALLOW = phiên hợp lệ
-        AND tài khoản được hoạt động
-        AND assignment còn hiệu lực
-        AND role chứa permission cần thiết
-        AND scope bao phủ tài nguyên
-        AND điều kiện bổ sung của thao tác được thỏa mãn
+ALLOW = valid session
+        AND active account
+        AND valid assignment
+        AND role contains required permission
+        AND scope covers resource
+        AND additional operation conditions satisfied
 ```
 
-Các điều kiện bổ sung có thể là xác thực lại gần đây, phê duyệt độc lập hoặc không được thao tác lên chính mình. Phần ánh xạ người dùng → role → permission là RBAC; kiểm tra tenant, thời gian và quan hệ giữa người thực hiện với người bị tác động là các ràng buộc đi kèm. Nêu rõ sự kết hợp này giúp tránh kỳ vọng rằng tên role có thể mô tả toàn bộ chính sách.
+Additional conditions may include recent re-authentication, independent approval, or not acting upon oneself. The mapping user → role → permission is RBAC; checking tenant, time, and the relationship between actor and target are accompanying constraints. Explicitly stating this combination avoids expecting that a role name alone can describe the entire policy.
 
-Mặc định phải từ chối. Nếu một API chưa khai báo permission, không tìm được tài nguyên hoặc không đánh giá được chính sách thì không được mặc nhiên cho phép thao tác quản trị.
+Deny by default. If an API lacks a declared permission, cannot locate the resource, or cannot evaluate the policy, the administrative operation must not be implicitly permitted.
 
-## 3. Xây permission từ hành động nghiệp vụ
+## 3. Building Permissions from Business Actions
 
-Permission nên biểu diễn một khả năng cụ thể, ổn định và kiểm chứng được. Không nên dùng `admin.access` cho mọi thao tác hoặc gắn chính sách vào tên nút trên giao diện.
+Permissions should represent specific, stable, and verifiable capabilities. Do not use `admin.access` for everything or tie policies to UI button names.
 
-Một danh mục ban đầu có thể gồm:
+An initial catalog may include:
 
-| Permission | Ý nghĩa | Giới hạn cần ghi rõ |
+| Permission | Meaning | Limits to Specify Clearly |
 |---|---|---|
-| `user.read` | Xem hồ sơ tài khoản phục vụ vận hành | Chỉ các trường được phép; dữ liệu nhạy cảm được che |
-| `user.create` | Tạo người dùng cuối | Không kèm quyền cấp role quản trị |
-| `user.update_profile` | Sửa trường hồ sơ được cho phép | Không sửa trạng thái đặc quyền hay trường bảo mật nội bộ |
-| `user.suspend` | Khóa người dùng cuối | Chỉ trong tenant; xử lý admin theo quy trình riêng |
-| `user.reactivate` | Mở lại người dùng cuối | Không tự khôi phục assignment quản trị đã thu hồi |
-| `session.revoke` | Kết thúc phiên của người dùng đích | Có ràng buộc đối tượng và scope |
-| `access.request` | Tạo đề nghị thay đổi role quản trị | Bị giới hạn bởi danh mục role được đề nghị |
-| `access.approve` | Phê duyệt đề nghị hợp lệ | Không phê duyệt đề nghị do mình tạo hoặc có lợi cho mình |
-| `access.revoke` | Thu hồi assignment trong phạm vi được giao | Không được dùng để chiếm quyền kiểm soát quản trị |
-| `audit.read` | Đọc lịch sử quản trị | Không bao gồm sửa hoặc xóa bản ghi |
-| `report.export` | Xuất một tập dữ liệu đã định nghĩa | Quyền đọc không tự bao hàm quyền xuất |
+| `user.read` | View account profile for operations | Allowed fields only; sensitive data masked |
+| `user.create` | Create end users | Does not carry permission to grant admin roles |
+| `user.update_profile` | Edit allowed profile fields | Cannot edit privilege status or internal security fields |
+| `user.suspend` | Lock end users | Within tenant only; admin handling via separate process |
+| `user.reactivate` | Reopen end users | Does not automatically restore revoked admin assignments |
+| `session.revoke` | Terminate target user's sessions | Subject and scope constraints apply |
+| `access.request` | Create admin role change request | Restricted by requestable role catalog |
+| `access.approve` | Approve valid requests | Cannot approve requests created by oneself or benefiting oneself |
+| `access.revoke` | Revoke assignments within delegated scope | Must not be used to seize administrative control |
+| `audit.read` | Read administrative history | Excludes modifying or deleting records |
+| `report.export` | Export a defined dataset | Read permission does not imply export permission |
 
-Không nên tạo permission cho từng tài khoản, chẳng hạn `user.123.read`. Permission mô tả loại hành động; ID tài nguyên và tenant là đầu vào của kiểm tra scope.
+Do not create per-account permissions, such as `user.123.read`. Permissions describe the type of action; resource ID and tenant are inputs to scope checking.
 
-Các endpoint cập nhật tổng quát cần được phân tích kỹ. Nếu `PATCH /users/{id}` nhận cả `displayName`, `status` và `adminRole`, việc kiểm tra duy nhất `user.update_profile` có thể biến chỉnh hồ sơ thành đường nâng quyền. Có thể tách endpoint theo hành động hoặc áp dụng danh sách trường được phép và kiểm tra quyền riêng cho từng nhóm trường. Backend phải từ chối trường không được cấp quyền, kể cả khi giao diện không hiển thị trường đó.
+Generic update endpoints must be analyzed carefully. If `PATCH /users/{id}` accepts `displayName`, `status`, and `adminRole`, checking only `user.update_profile` can turn profile editing into a privilege escalation path. Endpoints can be split by action, or an allowlist of fields and per-field-group permission checks can be applied. The backend must reject unauthorized fields even if the UI does not display them.
 
-## 4. Định nghĩa role theo trách nhiệm
+## 4. Defining Roles by Responsibility
 
-Role là tập permission phục vụ một trách nhiệm công việc. Trước khi tạo role mới, cần trả lời: ai cần nó, để làm công việc gì, trên phạm vi nào và khi nào phải thu hồi?
+A role is a set of permissions serving a job responsibility. Before creating a new role, answer: who needs it, for what work, over what scope, and when must it be revoked?
 
-Đối với bài thực hành, chọn các role sau:
+For this practice lab, select the following roles:
 
-| Role | Trách nhiệm | Cách sử dụng |
+| Role | Responsibility | Usage |
 |---|---|---|
-| `SUPPORT_AGENT` | Tra cứu và hỗ trợ phiên đăng nhập | Assignment theo tenant được hỗ trợ |
-| `USER_OPERATOR` | Quản lý vòng đời người dùng cuối | Assignment trong một tenant |
-| `ACCESS_MANAGER` | Đề nghị cấp quyền và thu hồi theo chính sách | Không được tự phê duyệt |
-| `ACCESS_APPROVER` | Phê duyệt thay đổi quyền | Độc lập với người yêu cầu và người nhận quyền |
-| `AUDITOR` | Đọc bằng chứng kiểm toán | Không thay đổi cấu hình hoặc người dùng |
-| `REPORT_EXPORTER` | Xuất báo cáo đã được phê duyệt | Cấp tạm thời khi có nhu cầu cụ thể |
+| `SUPPORT_AGENT` | Look up and assist login sessions | Assigned per supported tenant |
+| `USER_OPERATOR` | Manage end-user lifecycle | Assigned within one tenant |
+| `ACCESS_MANAGER` | Request permission grants and revocations per policy | May not self-approve |
+| `ACCESS_APPROVER` | Approve permission changes | Independent from requester and recipient |
+| `AUDITOR` | Read audit evidence | Cannot alter configuration or users |
+| `REPORT_EXPORTER` | Export approved reports | Granted temporarily for specific needs |
 
-Tránh đặt tên `SUPER_ADMIN` rồi dùng nó như lối đi tắt thường ngày. Quyền khẩn cấp được xử lý ở một quy trình riêng có phạm vi và thời hạn cụ thể, thay vì đưa vào role mặc định cho trưởng nhóm.
+Avoid naming a role `SUPER_ADMIN` and using it as an everyday shortcut. Emergency privileges are handled in a separate workflow with explicit scope and expiration, rather than placed in a default role for team leads.
 
-Ma trận quyền cho phiên bản đầu tiên:
+Permission matrix for the first version:
 
 | Permission | Support | User operator | Access manager | Approver | Auditor | Exporter |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
@@ -97,15 +97,15 @@ Ma trận quyền cho phiên bản đầu tiên:
 | `audit.read` | — | — | ✓ | ✓ | ✓ | — |
 | `report.export` | — | — | — | — | — | ✓ |
 
-Dấu ✓ chỉ xác nhận role có permission. Nó chưa xác nhận người giữ role được tác động đến mọi đối tượng. Ví dụ, `USER_OPERATOR` có `user.suspend` nhưng chính sách của bài này chỉ cho khóa người dùng cuối, không cho khóa quản trị viên đang kiểm soát tenant.
+A ✓ mark only confirms the role holds the permission. It does not confirm the role holder may act on every target. For example, `USER_OPERATOR` holds `user.suspend`, yet this lesson's policy only permits locking end users, not locking administrators who control the tenant.
 
-`ACCESS_APPROVER` cần đọc nội dung đề nghị được giao để ra quyết định. Khả năng này thuộc quy trình phê duyệt, với dữ liệu hiển thị tối thiểu; không đồng nghĩa được tra cứu tự do mọi hồ sơ người dùng. Tương tự, `REPORT_EXPORTER` chỉ xuất đúng loại báo cáo được cấp, không mặc nhiên được đọc mọi dữ liệu qua API khác.
+`ACCESS_APPROVER` needs to read assigned request details to decide. This capability belongs to the approval workflow with minimal displayed data; it does not mean freely browsing all user profiles. Similarly, `REPORT_EXPORTER` only exports the exact granted report type, not implicitly reading all data via other APIs.
 
-Trong phiên bản đầu, danh mục role và permission do nhóm quản trị chính sách trung tâm duy trì, không cho tenant tự sửa định nghĩa role. Nếu sau này hỗ trợ role tùy chỉnh, phải thiết kế quyền sửa role, giới hạn permission được đưa vào role và phân tích tác động lên tất cả assignment hiện có. Chỉ kiểm tra quyền lúc gán role là chưa đủ nếu định nghĩa role có thể bị sửa sau đó.
+In the first version, the role and permission catalog is maintained by a central policy governance team; tenants cannot modify role definitions themselves. If supporting custom roles later, design role-editing permissions, restrict which permissions may enter a role, and analyze impacts on all existing assignments. Checking permissions only at role assignment time is insufficient if role definitions can be edited afterward.
 
-## 5. Gắn role với scope và thời hạn
+## 5. Binding Roles with Scope and Expiration
 
-Một assignment cần nhiều hơn cặp `userId`–`roleId`. Mô hình tối thiểu nên biểu diễn:
+An assignment needs more than a `userId`–`roleId` pair. A minimal model should represent:
 
 ```text
 RoleAssignment
@@ -122,7 +122,7 @@ RoleAssignment
   policyVersion
 ```
 
-Ví dụ một nhân viên hỗ trợ được làm việc trong tenant A:
+Example of a support agent working in tenant A:
 
 ```json
 {
@@ -140,26 +140,26 @@ Ví dụ một nhân viên hỗ trợ được làm việc trong tenant A:
 }
 ```
 
-Các giá trị thời gian trong ví dụ chỉ minh họa dữ liệu. Khi triển khai, hệ thống cần thống nhất cách lưu và so sánh thời gian, thường là thời điểm UTC do server kiểm soát. Assignment có hiệu lực khi `validFrom <= now < expiresAt` và chưa bị thu hồi; không chờ một tác vụ dọn dẹp chạy mới coi assignment hết hạn.
+Timestamps in the example only illustrate data. In implementation, the system must standardize how timestamps are stored and compared, usually UTC controlled by the server. An assignment is valid when `validFrom <= now < expiresAt` and not yet revoked; do not wait for a cleanup job to run before treating an assignment as expired.
 
-Người dùng thuộc tenant A và tenant B có thể nhận role khác nhau ở mỗi nơi. Không được gộp tất cả role thành một tập toàn cục rồi bỏ mất scope. Cũng không được suy rằng `TENANT_ADMIN` bao hàm quản trị nền tảng.
+A user belonging to tenant A and tenant B may receive different roles in each place. Never merge all roles into a global set and lose scope. Nor infer that `TENANT_ADMIN` implies platform administration.
 
-Nếu cần phạm vi nền tảng, phải có loại scope, permission và quy trình cấp riêng. Không diễn giải `scopeId = null` thành “mọi tenant”; dữ liệu thiếu phải bị từ chối. Với assignment theo tenant, hệ thống phải xác nhận tenant còn hoạt động và người nhận còn đủ điều kiện giữ assignment đó.
+If platform scope is needed, it must have its own scope type, permissions, and granting workflow. Do not interpret `scopeId = null` as "all tenants"; missing data must be denied. For tenant-scoped assignments, the system must confirm the tenant is still active and the recipient remains eligible to hold that assignment.
 
-## 6. Kiểm tra scope từ tài nguyên thực tế
+## 6. Checking Scope from the Actual Resource
 
-Yêu cầu có đường dẫn chứa `tenant-a` không chứng minh tài nguyên bên trong thuộc tenant A. Kẻ tấn công có thể thay `userId` bằng ID của một người thuộc tenant B hoặc gửi `tenantId` giả trong body.
+A request whose URL path contains `tenant-a` does not prove the inner resource belongs to tenant A. An attacker can replace `userId` with an ID of someone in tenant B or send a forged `tenantId` in the body.
 
-Một chuỗi xử lý phù hợp là:
+An appropriate processing sequence is:
 
-1. Xác thực phiên và xác định `subjectId` từ ngữ cảnh đáng tin cậy.
-2. Tải hoặc truy vấn tài nguyên với điều kiện tenant tương ứng từ kho dữ liệu.
-3. Xác định permission cần thiết từ hành động của API.
-4. Tìm assignment còn hiệu lực của chủ thể trong đúng scope.
-5. Kiểm tra các ràng buộc đối tượng, phê duyệt và phiên xác thực.
-6. Thực hiện thay đổi và ghi bằng chứng quyết định.
+1. Authenticate the session and determine `subjectId` from trusted context.
+2. Load or query the resource with the corresponding tenant condition from the data store.
+3. Determine the required permission from the API action.
+4. Find valid assignments of the subject in the exact scope.
+5. Verify target, approval, and authentication session constraints.
+6. Execute the change and record decision evidence.
 
-Ví dụ truy vấn có điều kiện tenant:
+Example tenant-constrained query:
 
 ```sql
 SELECT id, tenant_id, account_type, status
@@ -168,39 +168,39 @@ WHERE id = :target_user_id
   AND tenant_id = :authorized_tenant_id;
 ```
 
-`:authorized_tenant_id` phải được xác định sau khi kiểm tra ngữ cảnh tenant và assignment. Một giá trị lấy trực tiếp từ body mà chưa xác minh không trở nên đáng tin cậy chỉ vì đã được đưa vào truy vấn có tham số.
+`:authorized_tenant_id` must be determined after verifying tenant context and assignments. A value taken directly from the body without verification does not become trustworthy merely by being placed in a parameterized query.
 
-Kiểm tra tương tự phải áp dụng cho danh sách, tìm kiếm, đếm bản ghi, file xuất, tác vụ nền và các tài nguyên con. Bảo vệ endpoint sửa một người dùng nhưng để endpoint danh sách trả toàn bộ tenant vẫn là lỗi phân quyền.
+Similar checks must apply to lists, searches, record counts, export files, background jobs, and child resources. Protecting a single-user edit endpoint while letting a list endpoint return the whole tenant remains an authorization flaw.
 
-## 7. Phân tách nhiệm vụ và ngăn tự nâng quyền
+## 7. Separation of Duties and Preventing Self-Escalation
 
-RBAC thường cộng hợp permission từ nhiều role. Điều đó thuận tiện nhưng có thể vô hiệu hóa ý định phân tách nhiệm vụ. Nếu cùng một người vừa tạo yêu cầu vừa phê duyệt, hai tên role khác nhau không tạo ra kiểm soát độc lập.
+RBAC typically aggregates permissions from multiple roles. That is convenient but can nullify separation-of-duties intent. If the same person both creates and approves a request, two different role names provide no independent control.
 
-Trong bài thực hành, áp dụng hai lớp ràng buộc:
+In the practice lab, apply two layers of constraints:
 
-- Phân tách tĩnh: không gán đồng thời `ACCESS_MANAGER` và `ACCESS_APPROVER` cho cùng một chủ thể trong cùng tenant.
-- Phân tách động: người phê duyệt của một yêu cầu phải khác người tạo yêu cầu và khác người nhận quyền, kể cả khi họ đang có một assignment hợp lệ khác.
+- Static separation: do not simultaneously assign `ACCESS_MANAGER` and `ACCESS_APPROVER` to the same subject within the same tenant.
+- Dynamic separation: the approver of a request must differ from the requester and differ from the recipient, even if they hold another valid assignment.
 
-Ràng buộc động vẫn cần thiết vì role có thể đổi sau khi yêu cầu được tạo. Không chỉ so sánh role tại thời điểm tạo yêu cầu; phải kiểm tra danh tính và quyền hiện tại khi phê duyệt cũng như khi thực thi.
+Dynamic constraints remain necessary because roles can change after a request is created. Do not compare roles only when creating the request; check current identity and permissions both at approval and at execution.
 
-`access.request` không cho phép đề nghị bất kỳ role nào. Cần thêm chính sách ủy quyền rõ ràng:
+`access.request` does not permit requesting arbitrary roles. Clear delegation policy must be added:
 
 ```text
-ACCESS_MANAGER tại tenant T:
-  được đề nghị SUPPORT_AGENT và USER_OPERATOR tại T
-  được đề nghị REPORT_EXPORTER tại T với thời hạn giới hạn
-  không được cấp role quản trị nền tảng
-  không được cấp ACCESS_MANAGER hoặc ACCESS_APPROVER theo luồng thông thường
-  không được thay đổi assignment của chính mình
+ACCESS_MANAGER at tenant T:
+  may request SUPPORT_AGENT and USER_OPERATOR at T
+  may request REPORT_EXPORTER at T with bounded duration
+  may not grant platform admin roles
+  may not grant ACCESS_MANAGER or ACCESS_APPROVER via normal flow
+  may not alter own assignments
 ```
 
-Các role điều khiển quyền truy cập phải có quy trình quản trị riêng, do chủ sở hữu chính sách và người phê duyệt đủ thẩm quyền xử lý. Nếu một access manager có thể cấp access manager cho tài khoản thứ hai do mình kiểm soát, quy tắc “không tự cấp cho mình” đơn thuần vẫn chưa ngăn được nâng quyền.
+Roles that control access permissions must have their own governance workflow, handled by policy owners and authorized approvers. If an access manager can grant access manager to a second account they control, a simple "cannot grant to self" rule still fails to stop privilege escalation.
 
-Thu hồi quyền cũng là hành động nhạy cảm. Không để một access manager thông thường thu hồi toàn bộ approver hoặc quản trị viên cuối cùng rồi độc chiếm tenant. Có thể cho phép thu hồi các role được ủy quyền thấp hơn, còn thay đổi role kiểm soát truy cập phải qua quy trình độc lập. Với quản trị viên cuối cùng, cần kiểm tra ràng buộc trong cùng giao dịch để hai yêu cầu song song không cùng vượt qua kiểm tra rồi làm tenant mất người quản trị.
+Revoking permissions is also a sensitive action. Do not let a regular access manager revoke all approvers or the last administrator and monopolize a tenant. Revoking lower delegated roles may be permitted, whereas changing access-control roles must go through an independent process. For the last administrator, check the constraint inside the same transaction so two parallel requests cannot both pass checks and leave the tenant without administrators.
 
-## 8. Thiết kế vòng đời cấp quyền
+## 8. Designing the Permission-Granting Lifecycle
 
-Luồng cấp quyền nhạy cảm nên có trạng thái rõ ràng:
+Sensitive permission-granting flows should have clear states:
 
 ```text
 REQUESTED → APPROVED → APPLIED
@@ -209,33 +209,33 @@ REQUESTED → APPROVED → APPLIED
      └→ CANCELED └→ CANCELED
 ```
 
-Assignment sau khi được tạo có vòng đời riêng: có thể đang hoạt động, đã hết hạn hoặc đã thu hồi. Hết hạn của yêu cầu phê duyệt và hết hạn của assignment là hai mốc khác nhau.
+Once created, an assignment has its own lifecycle: active, expired, or revoked. Approval request expiration and assignment expiration are two distinct timestamps.
 
-Một yêu cầu cần lưu người nhận, role, scope, thời hạn, lý do và phiên bản nội dung. Phê duyệt phải gắn với đúng phiên bản đó. Nếu người yêu cầu đổi role từ `SUPPORT_AGENT` sang `REPORT_EXPORTER` sau khi đã được duyệt, phê duyệt cũ không còn hợp lệ.
+A request must store recipient, role, scope, duration, rationale, and content version. Approval must bind to that exact version. If the requester switches the role from `SUPPORT_AGENT` to `REPORT_EXPORTER` after approval, the old approval is no longer valid.
 
-Khi chuyển sang `APPLIED`, dịch vụ cấp quyền phải kiểm tra lại:
+When transitioning to `APPLIED`, the provisioning service must re-verify:
 
-1. Yêu cầu còn hợp lệ, chưa bị hủy và chưa được áp dụng trước đó.
-2. Người yêu cầu và người phê duyệt vẫn có thẩm quyền cần thiết.
-3. Người nhận vẫn hoạt động và đủ điều kiện trong tenant.
-4. Role, scope và thời hạn nằm trong giới hạn ủy quyền hiện hành.
-5. Không vi phạm phân tách nhiệm vụ hoặc điều kiện tự tác động.
-6. Phiên bản yêu cầu khớp với phiên bản đã phê duyệt.
+1. Request is still valid, uncancelled, and not previously applied.
+2. Requester and approver still hold necessary authority.
+3. Recipient is still active and eligible within the tenant.
+4. Role, scope, and duration fall within current delegation limits.
+5. No violation of separation of duties or self-acting conditions.
+6. Request version matches the approved version.
 
-Việc tạo assignment và chuyển trạng thái yêu cầu cần được bảo vệ bằng giao dịch hoặc cơ chế tương đương. Khóa duy nhất theo `requestId` giúp retry không cấp trùng. Khi kiểm tra xung đột role, cần xử lý đồng thời để hai yêu cầu cấp hai role xung đột không cùng được áp dụng dựa trên trạng thái cũ.
+Creating the assignment and transitioning request state must be protected by a transaction or equivalent mechanism. A unique key on `requestId` prevents retries from granting duplicates. When checking role conflicts, handle concurrency so two requests granting two conflicting roles cannot both apply against stale state.
 
-Dịch vụ thực thi tự động dùng danh tính workload riêng với quyền giới hạn. Việc chạy nền không cho phép bỏ qua chính sách; workload chỉ hiện thực quyết định đã được kiểm tra và phải giữ liên kết đến chủ thể, đề nghị và phê duyệt ban đầu.
+Automated execution services use separate workload identities with restricted permissions. Running in the background does not permit bypassing policy; the workload only realizes an already verified decision and must retain links to the original subject, request, and approval.
 
-## 9. Đặt kiểm soát ở backend
+## 9. Placing Controls in the Backend
 
-Ẩn nút hoặc menu giúp giao diện dễ sử dụng, nhưng không tạo ra ranh giới bảo mật. Người dùng có thể gọi API trực tiếp, sửa request hoặc dùng ứng dụng khách khác.
+Hiding buttons or menus improves usability, but creates no security boundary. Users can call APIs directly, modify requests, or use other clients.
 
-Nên phân biệt hai vai trò kỹ thuật:
+Two technical roles should be distinguished:
 
-- Điểm thực thi chính sách nhận yêu cầu, gọi kiểm tra quyền và chặn thao tác nếu không được phép.
-- Thành phần quyết định chính sách đánh giá phiên, assignment, role, scope và các ràng buộc liên quan.
+- Policy enforcement point receives requests, invokes permission checks, and blocks operations if unauthorized.
+- Policy decision component evaluates sessions, assignments, roles, scopes, and relevant constraints.
 
-Ví dụ sau là mã giả Java để diễn tả luồng, không phải một triển khai framework hoàn chỉnh:
+The following example is Java pseudocode to illustrate flow, not a complete framework implementation:
 
 ```java
 void suspendEndUser(AuthContext auth, TenantId tenantId, UserId userId) {
@@ -263,45 +263,45 @@ void suspendEndUser(AuthContext auth, TenantId tenantId, UserId userId) {
 }
 ```
 
-Các kiểm tra bị từ chối cần tạo sự kiện bảo mật ở luồng phù hợp. Trong ví dụ, outbox cho thay đổi thành công được ghi cùng giao dịch; khi giao dịch rollback do từ chối, không thể trông chờ bản ghi trong cùng giao dịch đó vẫn tồn tại. Cần kênh ghi sự kiện từ chối riêng và chính sách xử lý lỗi ghi log rõ ràng.
+Denied checks need to emit security events on an appropriate path. In the example, the outbox for successful changes is written inside the transaction; when the transaction rolls back on denial, one cannot expect a record inside that same transaction to survive. A separate denial-event channel and a clear logging-failure policy are needed.
 
-Một annotation kiểm tra permission ở controller có thể giúp giảm lặp, nhưng chưa đủ nếu service còn được gọi từ lịch chạy, message consumer hoặc API nội bộ. Đặt kiểm soát ở ranh giới nghiệp vụ nơi biết tài nguyên thật, đồng thời dùng kiểm tra ở biên API khi cần. Không truyền `isAdmin=true` từ client xuống service như một kết quả phân quyền đã đáng tin cậy.
+A controller permission-check annotation helps reduce duplication, yet is insufficient if the service is also invoked from scheduled jobs, message consumers, or internal APIs. Place controls at the business boundary where real resources are known, while also using API-edge checks as needed. Never pass `isAdmin=true` from the client down to the service as a trusted authorization result.
 
-## 10. Quản lý thay đổi quyền và cache
+## 10. Managing Permission Changes and Caching
 
-Nạp role vào token rồi tin token cho đến lúc hết hạn tạo ra khoảng trễ thu hồi. Một quản trị viên đã bị thu hồi assignment có thể vẫn dùng token cũ nếu API không kiểm tra trạng thái quyền hiện tại.
+Embedding roles inside a token and trusting the token until expiration introduces revocation latency. An administrator whose assignment was revoked could continue using an old token if the API does not check current permission state.
 
-Thiết kế cần xác định rõ yêu cầu độ trễ thu hồi cho từng loại thao tác. Ví dụ, thay đổi assignment có thể tăng `authorizationVersion` của chủ thể; API đối chiếu phiên bản token hoặc cache với phiên bản được quản lý ở server. Khi không khớp, hệ thống tải lại quyền hoặc yêu cầu thiết lập lại phiên theo chính sách.
+The design must specify revocation latency requirements per operation class. For example, changing assignments can increment the subject's `authorizationVersion`; APIs compare the token or cache version against the server-managed version. On mismatch, the system reloads permissions or requires re-establishing the session per policy.
 
-Đối với thao tác quản trị nhạy cảm, có thể yêu cầu kiểm tra quyền từ nguồn hiện hành ngay trước lúc thực thi. Nếu dùng cache, khóa cache cần bao gồm chủ thể, tenant, phiên bản chính sách và các dữ liệu ảnh hưởng đến quyết định; thời gian sống không được vượt quá thời điểm hết hạn assignment sớm nhất liên quan.
+For sensitive administrative operations, checking permissions directly from the current source right before execution can be required. If caching, cache keys must include subject, tenant, policy version, and decision-affecting data; TTL must not exceed the earliest relevant assignment expiration.
 
-Thông báo vô hiệu hóa cache giúp giảm độ trễ nhưng bản thân thông báo có thể thất lạc. Cần có cơ chế phiên bản, giới hạn thời gian sống hoặc cách đối chiếu nguồn có thẩm quyền để đạt cam kết thu hồi đã công bố. Không hứa “thu hồi tức thì” nếu kiến trúc chỉ xóa cache theo một sự kiện không được xác nhận.
+Cache invalidation notifications reduce latency, but notifications themselves can be lost. Versioning, bounded TTLs, or authoritative-source reconciliation are needed to meet published revocation commitments. Do not promise "instant revocation" if the architecture only evicts cache via an unacknowledged event.
 
-Tác vụ xuất báo cáo kéo dài cần kiểm tra quyền khi tạo job, khi bắt đầu xử lý và khi tải kết quả. Nếu quyền bị thu hồi giữa chừng, hệ thống cần có chính sách dừng hoặc chặn bàn giao kết quả; không coi lần kiểm tra lúc đưa vào hàng đợi là đủ cho mọi bước sau đó.
+Long-running report export tasks must check permissions at job creation, processing start, and result download. If permission is revoked mid-flight, the system needs a policy to halt or block result delivery; do not treat the check at queue submission as sufficient for all subsequent steps.
 
-## 11. Xử lý nhiều role và kế thừa
+## 11. Handling Multiple Roles and Inheritance
 
-Với mô hình cho phép cộng hợp, người dùng có `SUPPORT_AGENT` và `AUDITOR` nhận tổng các permission của hai role trong đúng scope. Các ràng buộc phân tách nhiệm vụ và phạm vi vẫn phải được kiểm tra sau khi xác định quyền ứng viên.
+In an additive allow model, a user holding `SUPPORT_AGENT` and `AUDITOR` receives the union of both roles' permissions within the matching scope. Separation-of-duties and scope constraints must still be verified after determining candidate permissions.
 
-Không nên đưa “deny” vào role một cách tùy tiện. Nếu một role cho phép và role khác từ chối cùng hành động, hệ thống cần định nghĩa thứ tự ưu tiên rõ ràng. Với phiên bản đầu của bài thực hành, chọn mô hình đơn giản: role chỉ cấp permission; các ràng buộc bắt buộc có thể từ chối bất kể role nào đã cấp permission. Không có permission phù hợp cũng là từ chối.
+Do not introduce "deny" rules into roles arbitrarily. If one role allows and another role denies the same action, the system must define an explicit precedence order. For the first version of the practice lab, choose a simple model: roles only grant permissions; mandatory guardrails can deny regardless of which role granted the permission. Lacking a matching permission also results in deny.
 
-Role kế thừa có thể giảm trùng lặp nhưng làm việc giải thích quyền khó hơn. Nếu sử dụng, đồ thị kế thừa phải không có chu trình, không trộn tenant với nền tảng và phải hiển thị permission hiệu lực. Bài thực hành này chọn role phẳng để dễ kiểm tra; không cần thêm kế thừa chỉ vì tên role có vẻ có thứ bậc.
+Role inheritance reduces duplication, yet makes explaining permissions harder. If used, the inheritance graph must be acyclic, must not mix tenant and platform scopes, and must display effective permissions. This practice lab chooses flat roles for easier verification; do not add inheritance merely because role names appear hierarchical.
 
-Mỗi lần thay đổi role cần xác định tập assignment bị ảnh hưởng. Thêm `report.export` vào một role hiện có là cấp thêm quyền cho mọi người đang giữ role đó, không chỉ là chỉnh một bản ghi cấu hình. Vì vậy thay đổi định nghĩa role cần được xem xét, phê duyệt và kiểm toán như thay đổi quyền thực tế.
+Every role modification must identify the set of affected assignments. Adding `report.export` to an existing role grants extra permission to everyone currently holding that role, not merely editing one config record. Therefore, modifying role definitions must be reviewed, approved, and audited like real permission changes.
 
-## 12. Quyền khẩn cấp
+## 12. Emergency Access
 
-Có thể xuất hiện tình huống không còn người phê duyệt thông thường hoặc cần khôi phục quyền truy cập trong sự cố. Quy trình khẩn cấp phải được thiết kế trước, với chủ thể định danh được, xác thực mạnh, thời hạn ngắn, phạm vi rõ và cảnh báo ngay khi kích hoạt.
+Situations may arise where normal approvers are unavailable or access must be restored during an incident. Emergency access processes must be designed upfront, with an identifiable subject, strong authentication, short duration, clear scope, and immediate alerts upon activation.
 
-Không dùng tài khoản chung mà nhiều người biết mật khẩu nếu có thể tránh. Bằng chứng cần chỉ ra ai kích hoạt, lý do gì, được phép làm những hành động nào và khi nào quyền tự hết hạn. Việc hậu kiểm phải có người chịu trách nhiệm và không được chính người sử dụng quyền tự xác nhận hoàn thành.
+Avoid shared accounts whose password is known by multiple people whenever possible. Evidence must show who activated it, for what reason, which actions were permitted, and when privileges automatically expired. Post-incident review must have an accountable owner and must not be self-certified as complete by the user who exercised the privilege.
 
-Quyền khẩn cấp cũng không nên mặc định vô hiệu hóa mọi kiểm soát tenant, log và bảo vệ dữ liệu. Nếu một điều kiện thông thường được miễn trong tình huống khẩn cấp, ngoại lệ đó phải được mô tả chính xác và vẫn để lại dấu vết. Không triển khai một biến `bypassAuthorization` có thể xuất hiện từ request của client.
+Emergency access should also not disable all tenant controls, logging, and data protections by default. If a normal condition is waived during an emergency, that exception must be precisely described and still leave an audit trail. Never implement a `bypassAuthorization` flag passable from a client request.
 
-## 13. Ghi log để giải thích được quyết định
+## 13. Logging to Explain Decisions
 
-Một bản ghi “admin sửa user” là quá ít. Đối với thay đổi đặc quyền hoặc thao tác nhạy cảm, bằng chứng nên đủ để trả lời ai, làm gì, lên tài nguyên nào, trong tenant nào, dựa trên quyền nào và kết quả ra sao.
+A log entry reading "admin edited user" is far too sparse. For privileged changes or sensitive operations, evidence should suffice to answer who, did what, to which resource, in which tenant, based on which permission, and with what outcome.
 
-Ví dụ sự kiện phân quyền thành công:
+Example successful authorization event:
 
 ```json
 {
@@ -319,51 +319,51 @@ Ví dụ sự kiện phân quyền thành công:
 }
 ```
 
-Với quyết định từ chối, nên dùng mã lý do như `SCOPE_MISMATCH`, `ASSIGNMENT_EXPIRED`, `SELF_APPROVAL_FORBIDDEN` hoặc `MISSING_PERMISSION`. Phản hồi công khai có thể giữ thông tin tối thiểu để tránh lộ sự tồn tại của tài nguyên; log nội bộ lưu chi tiết theo quyền truy cập phù hợp.
+For deny decisions, use reason codes such as `SCOPE_MISMATCH`, `ASSIGNMENT_EXPIRED`, `SELF_APPROVAL_FORBIDDEN`, or `MISSING_PERMISSION`. Public responses can keep details minimal to avoid revealing resource existence; internal logs store details under appropriate access control.
 
-Không ghi mật khẩu, secret, token hoặc toàn bộ hồ sơ nhạy cảm vào log. Người có `audit.read` chỉ được xem phạm vi được giao và không được sửa bằng chứng. Các thay đổi role và assignment nên có dữ liệu trước–sau hoặc chênh lệch có kiểm soát, liên kết đến đề nghị và phê duyệt. Việc ghi nhận thành công phải nhất quán với thay đổi dữ liệu; outbox là một cách tổ chức luồng gửi sự kiện, không tự bảo đảm kho log cuối cùng chống sửa đổi.
+Do not log passwords, secrets, tokens, or entire sensitive profiles. Holders of `audit.read` may only view assigned scopes and must not modify evidence. Role and assignment changes should include before–after data or controlled diffs, linked to requests and approvals. Successful recording must stay consistent with data changes; an outbox is one way to organize event dispatch, not a standalone guarantee that the final log store is tamper-resistant.
 
-## 14. Bộ kiểm thử theo chính sách
+## 14. Policy-Driven Test Suite
 
-Đừng chỉ kiểm tra rằng admin có thể thao tác. Phần quan trọng là chứng minh người không phù hợp bị từ chối và dữ liệu không bị thay đổi.
+Do not only test that an admin can perform operations. The critical part is proving unauthorized actors are denied and data remains untouched.
 
-| Ca kiểm thử | Thiết lập và hành động | Kết quả cần quan sát |
+| Test Case | Setup and Action | Outcome to Observe |
 |---|---|---|
-| Đúng quyền, đúng tenant | Support có assignment còn hạn tại A thu hồi phiên người dùng cuối A | Cho phép; phiên đích bị thu hồi; có sự kiện tương ứng |
-| Vượt tenant | Cùng support gửi ID người dùng B trong request của A | Từ chối hoặc phản hồi không tìm thấy theo chính sách; không có tác động ở B |
-| Thiếu permission | Support gọi API cấp role | Từ chối; không tạo assignment |
-| Giả mạo tenant | Client sửa `tenantId` trong body | Không thay đổi scope đã xác minh; không tác động tenant khác |
-| Tự phê duyệt | Người tạo yêu cầu cũng gửi lệnh approve | Từ chối dù phiên xác thực hợp lệ |
-| Phê duyệt cho mình | Approver là người nhận assignment | Từ chối theo phân tách động |
-| Role xung đột | Hai yêu cầu đồng thời cấp manager và approver cho cùng người ở A | Không để cả hai assignment xung đột cùng có hiệu lực |
-| Hết hạn | Thao tác đúng tại `expiresAt` | Từ chối; không phụ thuộc lịch dọn dữ liệu |
-| Thu hồi và token cũ | Thu hồi assignment rồi dùng lại token hoặc cache cũ | Chặn trong giới hạn độ trễ thu hồi đã cam kết |
-| Sửa yêu cầu đã duyệt | Đổi role hoặc scope trước lúc áp dụng | Phê duyệt cũ không được sử dụng |
-| Retry áp dụng | Gửi lặp lệnh áp dụng cùng `requestId` | Không tạo assignment trùng |
-| Chèn trường nhạy cảm | User operator gửi thêm `adminRole` vào cập nhật hồ sơ | Từ chối trường ngoài quyền; không nâng đặc quyền |
-| Khóa quản trị viên | User operator gửi tài khoản admin vào API khóa người dùng cuối | Từ chối theo loại tài khoản |
-| Tác vụ nền | Exporter hết quyền sau khi tạo job nhưng trước lúc tải file | Kết quả không được bàn giao trái chính sách |
-| Quản trị cuối cùng | Hai yêu cầu đồng thời loại bỏ hai người quản trị cuối | Giữ được điều kiện tối thiểu của tenant |
-| Nguồn quyền lỗi | Không xác minh được trạng thái assignment cho thao tác nhạy cảm | Từ chối an toàn; không dùng fallback toàn quyền |
+| Right permission, right tenant | Support with valid assignment at A revokes end user A's session | Allowed; target session revoked; matching event emitted |
+| Cross-tenant | Same support sends tenant B user ID in A's request | Denied or not-found per policy; no impact in B |
+| Missing permission | Support calls role-granting API | Denied; no assignment created |
+| Tenant spoofing | Client modifies `tenantId` in body | Verified scope unchanged; other tenant unaffected |
+| Self-approval | Request creator also sends approve command | Denied even with valid auth session |
+| Approve for self | Approver is the assignment recipient | Denied per dynamic separation |
+| Conflicting roles | Two concurrent requests grant manager and approver to same person in A | Never let both conflicting assignments take effect |
+| Expiration | Operate exactly at `expiresAt` | Denied; does not depend on cleanup schedule |
+| Revocation and old token | Revoke assignment then reuse old token or cache | Blocked within committed revocation latency bound |
+| Edit approved request | Change role or scope before applying | Old approval is not used |
+| Retry apply | Resend apply command with same `requestId` | No duplicate assignment created |
+| Inject sensitive field | User operator adds `adminRole` in profile update | Unauthorized field rejected; no privilege escalation |
+| Lock administrator | User operator submits admin account to end-user suspend API | Denied by account type |
+| Background task | Exporter loses permission after creating job but before downloading file | Result is not delivered against policy |
+| Last admin | Two concurrent requests remove the last two admins | Tenant minimum invariant preserved |
+| Permission source failure | Cannot verify assignment state for sensitive operation | Fail closed; never fall back to full privileges |
 
-Với API danh sách, thêm kiểm thử dữ liệu từ nhiều tenant và xác nhận không rò qua kết quả tìm kiếm, tổng số bản ghi hoặc phân trang. Với mỗi endpoint thay đổi trạng thái, kiểm tra cả cơ sở dữ liệu, tác vụ phát sinh và bằng chứng kiểm toán; một mã HTTP từ chối không đủ nếu tác vụ nền đã được đưa vào hàng đợi trước đó.
+For list APIs, add tests with multi-tenant data and confirm no leaks via search results, total record counts, or pagination. For every state-changing endpoint, check the database, spawned tasks, and audit evidence; a denial HTTP status is insufficient if a background task was already enqueued beforehand.
 
-Một kiểm thử có giá trị cần nêu rõ principal, tập assignment, thời gian, tài nguyên đích và phiên bản chính sách. Nhờ đó khi thất bại, nhóm phát triển có thể xác định lỗi nằm ở ma trận quyền, kiểm tra scope hay vòng đời quyền.
+A valuable test must explicitly specify principal, assignment set, timestamp, target resource, and policy version. Thus when it fails, developers can pinpoint whether the bug lies in the permission matrix, scope check, or permission lifecycle.
 
-## 15. Trình tự triển khai capstone
+## 15. Capstone Implementation Sequence
 
-Bắt đầu bằng một lát cắt nhỏ: `SUPPORT_AGENT` với `user.read` và `session.revoke` trên một tenant. Tạo tài khoản thử thuộc hai tenant, chứng minh thao tác đúng scope thành công và thao tác chéo tenant bị chặn. Chỉ sau đó mở rộng sang quản lý người dùng, cấp quyền có phê duyệt và xuất dữ liệu.
+Start with a thin slice: `SUPPORT_AGENT` with `user.read` and `session.revoke` on one tenant. Create test accounts belonging to two tenants, prove same-scope operations succeed and cross-tenant operations are blocked. Only then expand to user management, approval-gated grants, and data export.
 
-Trình tự thực hiện đề xuất:
+Suggested execution order:
 
-1. Viết danh mục hành động và xác định dữ liệu, tác dụng phụ của từng hành động.
-2. Chốt ma trận role–permission và ràng buộc đối tượng; chỉ rõ phần nào là quyền thường ngày, phần nào cần cấp tạm thời.
-3. Mô hình hóa assignment có tenant, thời hạn, trạng thái thu hồi và nguồn cấp quyền.
-4. Triển khai kiểm tra ở backend với tài nguyên thực, bao gồm các đường gọi nội bộ.
-5. Thêm quy trình đề nghị–phê duyệt–áp dụng với kiểm soát đồng thời và retry.
-6. Triển khai thu hồi, cache, log và kiểm soát tác vụ nền theo các cam kết đã chọn.
-7. Chạy bộ kiểm thử quyền được phép, quyền bị từ chối, thời hạn và truy cập chéo tenant.
+1. Write the action catalog and identify data and side effects of each action.
+2. Finalize the role–permission matrix and object constraints; clarify which are everyday permissions and which need temporary grants.
+3. Model assignments with tenant, expiration, revocation state, and grant source.
+4. Implement backend checks against real resources, including internal call paths.
+5. Add the request–approve–apply workflow with concurrency and retry controls.
+6. Implement revocation, caching, logging, and background-task controls per chosen commitments.
+7. Run the test suite for allowed permissions, denied permissions, expiration, and cross-tenant access.
 
-Để nghiệm thu, người học phải giải thích được vì sao một principal cụ thể có hoặc không có quyền thực hiện một hành động. Lời giải cần truy ngược từ hành động qua permission, assignment, scope và ràng buộc; câu trả lời “vì người đó là admin” chưa đủ.
+To pass acceptance, learners must explain why a specific principal does or does not have permission to perform an action. The explanation must trace back from action through permission, assignment, scope, and constraints; answering "because that person is an admin" is insufficient.
 
-Thiết kế đạt mục tiêu khi role phản ánh trách nhiệm, quyền quản trị có phạm vi và thời hạn phù hợp, mọi đường thực thi đều kiểm tra cùng chính sách, và các thay đổi quyền có thể thu hồi cũng như truy vết. RBAC khi đó trở thành cơ chế quản lý vòng đời quyền có thể vận hành được, thay vì chỉ là một cột role trong bảng người dùng.
+The design meets its goal when roles reflect responsibilities, admin privileges have appropriate scope and expiration, all execution paths check the same policy, and permission changes are revocable and traceable. RBAC then becomes an operational permission lifecycle management mechanism, rather than just a role column in a users table.

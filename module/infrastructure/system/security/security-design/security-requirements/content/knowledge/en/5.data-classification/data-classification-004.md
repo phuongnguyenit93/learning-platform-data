@@ -1,321 +1,321 @@
-# Dữ liệu cá nhân
+# Personal Data
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Phân loại dữ liệu**, dữ liệu cá nhân cần được nhận diện theo khả năng gắn thông tin với một con người trong bối cảnh sử dụng thực tế. Tên trường hay vị trí lưu không đủ để quyết định mức bảo vệ: một mã học viên không thể hiện tên vẫn có thể dẫn đến hồ sơ đầy đủ khi được nối với dữ liệu khác.
+In the **Data Classification** chapter, personal data must be identified by the ability to link information to an individual in the actual context of use. Field names or storage locations are not enough to determine protection levels: a learner ID that displays no name can still lead to a complete profile when joined with other data.
 
-Mục tiêu của bài học là chuyển việc nhận diện và phân loại dữ liệu cá nhân thành **yêu cầu bảo mật cụ thể, đo được và có thể kiểm chứng**. Người học sẽ thực hành xác định dữ liệu cần bảo vệ, mô tả rủi ro, chọn ranh giới kiến trúc và đặt tiêu chí chấp nhận cho xác thực, phân quyền, xử lý dữ liệu, logging và phục hồi.
+The goal of this lesson is to translate personal data identification and classification into **specific, measurable, and verifiable security requirements**. Learners will practice identifying data requiring protection, describing risks, selecting architectural boundaries, and setting acceptance criteria for authentication, authorization, data processing, logging, and recovery.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt định danh trực tiếp, định danh gián tiếp, dữ liệu suy ra và dữ liệu đã biến đổi.
-- Lập hồ sơ dữ liệu theo mục đích, chủ thể, luồng xử lý, nơi lưu và thời hạn tồn tại.
-- Đánh giá bí mật, toàn vẹn, sẵn sàng cùng hậu quả đối với cá nhân.
-- Viết yêu cầu kiểm soát truy cập, xuất dữ liệu, lưu giữ, xóa và phục hồi có cách kiểm chứng.
-- Truy vết từ trường dữ liệu đến kịch bản đe dọa, yêu cầu và bằng chứng kiểm thử.
+- Distinguish direct identifiers, indirect identifiers, inferred data, and transformed data.
+- Build a data record by purpose, data subjects, processing flows, storage locations, and retention periods.
+- Evaluate confidentiality, integrity, availability, and consequences for individuals.
+- Write verifiable requirements for access control, data export, retention, deletion, and recovery.
+- Trace from data fields to threat scenarios, requirements, and test evidence.
 
-Phân loại trong bài phục vụ thiết kế bảo mật. Các nhãn mức độ và thời gian minh họa là quy ước của hệ thống giả định, không phải định nghĩa pháp lý hay ngưỡng áp dụng chung.
+Classification in this lesson serves security design. Illustrative tier labels and durations are conventions of a hypothetical system, not legal definitions or universal thresholds.
 
-## 2. Nhận diện dữ liệu cá nhân theo ngữ cảnh
+## 2. Identifying personal data in context
 
-### 2.1. Khái niệm làm việc
+### 2.1. Working concept
 
-Trong phạm vi bài học, **dữ liệu cá nhân** là thông tin gắn với hoặc có thể được dùng để nhận diện một cá nhân, trực tiếp hay khi kết hợp với thông tin khác trong bối cảnh xử lý. Việc đánh giá cần xét ai có thể tiếp cận dữ liệu, họ có thêm nguồn thông tin nào và có thể thực hiện phép liên kết nào.
+Within the scope of this lesson, **personal data** is information attached to or usable to identify an individual, directly or when combined with other information in the processing context. Evaluation must consider who can access the data, what other information sources they have, and what join operations they can perform.
 
-Ví dụ, chuỗi `learner_8f2c` có vẻ chỉ là một mã kỹ thuật. Tuy nhiên, nếu bộ phận hỗ trợ có thể tra mã này để lấy tên và email, lịch sử hoạt động gắn với mã vẫn cần được quản lý như dữ liệu liên quan tới cá nhân.
+For example, the string `learner_8f2c` appears to be merely a technical code. However, if support staff can look up this code to obtain a name and email, the activity history attached to the code must still be managed as data relating to an individual.
 
-Không nên chỉ hỏi “trường này có chứa tên không?”. Những câu hỏi hữu ích hơn là:
+Do not ask only "does this field contain a name?". More useful questions are:
 
-- Có thể biết, phân biệt hoặc theo dõi hoạt động của cùng một người từ dữ liệu này không?
-- Có thể nối dữ liệu với tài khoản, thiết bị, vị trí hoặc một nguồn thông tin khác không?
-- Ai có bảng ánh xạ, quyền truy vấn hoặc kiến thức bổ sung để thực hiện việc nối?
-- Dữ liệu có tiết lộ điều gì về hành vi, năng lực, hoàn cảnh hay quan hệ của người đó không?
-- Khả năng nhận diện và hậu quả thay đổi thế nào nếu tập dữ liệu bị xuất hàng loạt?
+- Can the same person be recognized, distinguished, or tracked across activities from this data?
+- Can the data be joined with accounts, devices, locations, or another information source?
+- Who holds the mapping table, query rights, or auxiliary knowledge to perform that join?
+- Does the data reveal anything about that person's behavior, capabilities, circumstances, or relationships?
+- How do identifiability and consequences change if the dataset is exported in bulk?
 
-### 2.2. Các dạng thường gặp
+### 2.2. Common forms
 
-| Dạng dữ liệu | Ví dụ trong nền tảng học trực tuyến | Vì sao cần xem xét |
+| Data form | Examples in an online learning platform | Why it must be considered |
 |---|---|---|
-| Định danh trực tiếp | Họ tên, email, số điện thoại | Có thể liên hệ hoặc đối chiếu với một người tương đối trực tiếp |
-| Mã định danh nội bộ | Mã tài khoản, mã học viên, mã hồ sơ hỗ trợ | Cho phép nối các bản ghi và thường có đường dẫn tới danh tính |
-| Dấu vết thiết bị và truy cập | Địa chỉ IP, dấu thời gian đăng nhập, mã thiết bị | Có thể hỗ trợ nhận diện hoặc liên kết hoạt động tùy dữ liệu bổ sung |
-| Dữ liệu hoạt động | Khóa học đã đăng ký, lịch sử làm bài, tiến độ học | Mô tả hành vi và kết quả của người gắn với tài khoản |
-| Dữ liệu suy ra | Nhận định về năng lực, dự đoán khả năng bỏ học | Là thông tin mới được suy từ dữ liệu khác và có thể ảnh hưởng cách đối xử với người học |
-| Nội dung tự do | Tin nhắn hỗ trợ, bài tự giới thiệu, tệp đính kèm | Có thể chứa thông tin ngoài dự kiến, kể cả về những người khác |
-| Dữ liệu xác thực gắn với tài khoản | Thông tin kiểm chứng mật khẩu, token khôi phục, bí mật xác thực | Vừa liên quan tới cá nhân vừa có khả năng mở quyền truy cập; cần lớp bảo vệ riêng |
+| Direct identifiers | Full name, email, phone number | Can contact or match an individual relatively directly |
+| Internal identifiers | Account ID, learner ID, support ticket ID | Allows joining records and typically has a path to identity |
+| Device and access traces | IP address, login timestamp, device ID | Can support identification or activity linking depending on auxiliary data |
+| Activity data | Enrolled courses, assignment history, learning progress | Describes behavior and outcomes of the person tied to the account |
+| Inferred data | Competency assessments, dropout risk predictions | New information inferred from other data that can affect how learners are treated |
+| Free-form content | Support messages, self-introductions, attachments | May contain unexpected information, including about other people |
+| Account-linked authentication data | Password verification data, recovery tokens, auth secrets | Both relates to an individual and can open access privileges; requires a separate protection layer |
 
-Dữ liệu cá nhân không chỉ nằm trong bảng `users`. Nó có thể xuất hiện trong URL, log, bản sao lưu, chỉ mục tìm kiếm, tệp xuất, thông báo email, công cụ phân tích và bộ dữ liệu dùng để thử nghiệm.
+Personal data does not reside solely in the `users` table. It can appear in URLs, logs, backups, search indexes, exports, email notifications, analytics tools, and datasets used for testing.
 
-### 2.3. Đánh giá khả năng liên kết
+### 2.3. Evaluating linkability
 
-Một bản ghi chỉ có thời điểm học và mã lớp có thể khó nhận diện nếu đứng riêng. Khi nối với lịch học công khai hoặc danh sách lớp ít người, khả năng nhận diện có thể tăng lên. Vì vậy, mức bảo vệ của một tập dữ liệu không thể suy ra chỉ từ từng cột độc lập.
+A record containing only study timestamps and a class code may be difficult to identify in isolation. When joined with a public class schedule or a small class roster, identifiability can increase. Therefore, a dataset's protection level cannot be inferred from each column independently.
 
 ```text
-[Mã học viên + tiến độ] ----+
-                          +--> [Hồ sơ học tập gắn với người cụ thể]
-[Mã học viên + email] -----+
+[Learner ID + progress] ----+
+                          +--> [Learning profile tied to a specific person]
+[Learner ID + email] -----+
 ```
 
-Quyền đọc từng tập dữ liệu và quyền nối các tập dữ liệu đều cần được xem xét. Tách bảng nhưng cho cùng một tài khoản truy vấn tự do toàn bộ các bảng chưa tạo ra ranh giới bảo vệ có ý nghĩa.
+Both read permission on each dataset and permission to join datasets must be examined. Splitting tables while letting the same account freely query all tables does not create a meaningful protection boundary.
 
-## 3. Phân biệt tính cá nhân, mức nhạy cảm và mức quan trọng
+## 3. Distinguishing personalness, sensitivity, and criticality
 
-### 3.1. Dữ liệu cá nhân không có cùng một mức bảo vệ
+### 3.1. Personal data does not share a single protection level
 
-Tính cá nhân trả lời câu hỏi dữ liệu có liên quan tới một người có thể nhận diện hay không. Mức nhạy cảm và mức quan trọng trả lời câu hỏi hậu quả khi dữ liệu bị lộ, bị sửa hoặc không còn sử dụng được nghiêm trọng đến đâu.
+Personalness answers whether data relates to an identifiable person. Sensitivity and criticality answer how severe the consequences are if the data is exposed, altered, or becomes unusable.
 
-Tên người giảng dạy được phê duyệt hiển thị công khai vẫn là thông tin liên quan tới cá nhân. Việc công khai đúng mục đích không có nghĩa mọi thông tin khác của giảng viên cũng được công khai, hoặc không cần bảo vệ tính toàn vẹn của hồ sơ đó.
+An instructor's name approved for public display is still information relating to an individual. Purposeful publication does not mean all other information about the instructor is also public, or that the profile's integrity does not need protection.
 
-Ngược lại, thông tin đăng nhập hay token khôi phục có thể tạo ra rủi ro chiếm tài khoản ngay cả khi bản thân chuỗi bí mật không thể hiện tên người dùng. Nhãn “dữ liệu cá nhân” không thay thế nhãn “bí mật xác thực”. Một dữ liệu có thể cần nhiều thuộc tính kiểm soát cùng lúc.
+Conversely, login credentials or recovery tokens can create account takeover risk even when the secret string itself shows no username. The "personal data" label does not replace the "authentication secret" label. A piece of data may require multiple control attributes simultaneously.
 
-### 3.2. Đánh giá theo hậu quả
+### 3.2. Assessing by consequences
 
-| Thuộc tính | Câu hỏi đánh giá | Ví dụ hậu quả |
+| Property | Evaluation questions | Example consequences |
 |---|---|---|
-| Bí mật | Ai được biết dữ liệu? Việc lộ từng bản ghi hoặc cả tập gây ảnh hưởng gì? | Lộ email, lịch học, nội dung trao đổi riêng hoặc kết quả học tập |
-| Toàn vẹn | Ai được sửa? Sai lệch có thể thay đổi quyết định nào? | Điểm bị chỉnh sai, email nhận thông báo bị đổi, chứng nhận cấp nhầm |
-| Sẵn sàng | Khi nào người dùng hoặc nghiệp vụ cần dữ liệu? Mất dữ liệu có thể phục hồi không? | Không truy cập được tiến độ, không xác minh được kết quả trước hạn đăng ký |
-| Phạm vi tác động | Một lỗi ảnh hưởng bao nhiêu người và kéo dài bao lâu? | Tệp xuất chứa dữ liệu của cả tổ chức bị chia sẻ sai |
-| Khả năng kết hợp | Những nguồn nào giúp nhận diện hoặc suy ra thêm thông tin? | Nối tiến độ, lịch truy cập và hồ sơ tổ chức để suy ra hành vi cá nhân |
+| Confidentiality | Who is allowed to know the data? What impact arises from exposing one record or the whole set? | Exposure of emails, schedules, private communications, or academic results |
+| Integrity | Who is allowed to edit? Which decisions can inaccuracies alter? | Scores tampered with, notification emails altered, certificates wrongly issued |
+| Availability | When do users or business processes need the data? Can lost data be recovered? | Unable to access progress, unable to verify results before registration deadlines |
+| Blast radius | How many people does a single flaw affect, and for how long? | Export file containing an entire organization's data is wrongly shared |
+| Combinability | Which sources help identify or infer additional information? | Joining progress, access history, and organizational profiles to infer personal behavior |
 
-Với dữ liệu suy ra, còn cần quan tâm nguồn gốc, thời điểm tính và khả năng sai. Một nhãn dự đoán “nguy cơ bỏ học” không phải sự thật chắc chắn về người học; quyền truy cập và việc dùng nhãn để ra quyết định phải được xác định riêng.
+For inferred data, also examine provenance, calculation time, and error potential. A predicted "dropout risk" label is not a guaranteed fact about the learner; access rights and using the label for decision-making must be determined separately.
 
-### 3.3. Một quy ước phân loại minh họa
+### 3.3. An illustrative classification convention
 
-Giả sử nhóm thiết kế dùng bốn mức sau cho **mức kiểm soát truy cập và tiết lộ**, đồng thời ghi riêng yêu cầu toàn vẹn và sẵn sàng:
+Suppose the design team uses four levels for **access and disclosure control**, while recording integrity and availability requirements separately:
 
-| Mức minh họa | Ý nghĩa sử dụng | Ví dụ | Kiểm soát cần dẫn xuất |
+| Illustrative level | Usage meaning | Examples | Controls to derive |
 |---|---|---|---|
-| Công khai đã duyệt | Được phép hiển thị cho mọi người theo phạm vi đã xác định | Tên hiển thị và phần giới thiệu giảng viên đã duyệt | Kiểm soát xuất bản, chỉnh sửa và trường được phép công khai |
-| Hạn chế theo nhiệm vụ | Chỉ người có quan hệ công việc phù hợp được đọc | Tên và mã học viên trong danh sách lớp của giảng viên phụ trách | Giới hạn theo lớp, tổ chức, chức năng và danh tính |
-| Hạn chế cao | Việc tiết lộ có hậu quả lớn hoặc tập hợp nhiều thông tin về cá nhân | Hồ sơ liên hệ, điểm chi tiết, nội dung hỗ trợ riêng, tệp xuất nhiều người | Quyền chi tiết, kiểm soát xuất, lưu giữ và truy vết truy cập |
-| Bí mật xác thực | Dữ liệu có thể dùng để mở hoặc khôi phục quyền truy cập | Token khôi phục, bí mật xác thực | Không đưa vào phản hồi thông thường; bảo vệ chuyên biệt và có khả năng vô hiệu hóa |
+| Approved public | Permitted for display to everyone within defined scope | Approved instructor display name and bio | Publication control, editing control, and permitted public fields |
+| Role-restricted | Readable only by personnel with appropriate business relationships | Learner names and IDs on the roster of the assigned instructor's class | Restrictions by class, organization, function, and identity |
+| Highly restricted | Disclosure has major consequences or aggregates extensive personal info | Contact profiles, detailed grades, private support content, multi-person exports | Fine-grained permissions, export control, retention, and access auditing |
+| Authentication secret | Data usable to open or recover access | Recovery tokens, authentication secrets | Excluded from normal responses; specialized protection and revocation capability |
 
-Đây là một quy ước minh họa, không phải hệ thống nhãn bắt buộc. Trong hồ sơ thực tế, mức cuối có thể được thể hiện bằng một thuộc tính bổ sung thay vì một bậc trong thang phân loại. Điều quan trọng là nhãn phải dẫn tới kiểm soát cụ thể và có người chịu trách nhiệm phê duyệt.
+This is an illustrative convention, not a mandatory labeling scheme. In real records, the last level may be expressed as an additional attribute rather than a rung on a single scale. What matters is that the label leads to concrete controls and has an accountable approver.
 
-## 4. Lập hồ sơ dữ liệu và theo dõi các bản sao
+## 4. Documenting data records and tracking copies
 
-### 4.1. Mẫu hồ sơ tối thiểu
+### 4.1. Minimal record template
 
-| Trường hồ sơ | Nội dung cần làm rõ |
+| Record field | What must be clarified |
 |---|---|
-| Mã và tên dữ liệu | Định danh ổn định của tập dữ liệu hoặc nhóm trường |
-| Chủ thể được mô tả | Người học, giảng viên, người liên hệ hoặc người được nhắc tới trong nội dung |
-| Mục đích | Chức năng cụ thể cần dữ liệu và các mục đích khác phải xin phê duyệt nội bộ riêng |
-| Nguồn | Người dùng nhập, dịch vụ bên ngoài cung cấp, hệ thống quan sát hay mô hình suy ra |
-| Khả năng nhận diện | Trường nhận diện trực tiếp, mã liên kết, nguồn thông tin bổ sung và người có thể nối |
-| Mức phân loại | Mức kiểm soát truy cập, yêu cầu toàn vẹn, sẵn sàng và lý do |
-| Luồng và nơi tồn tại | Cơ sở dữ liệu, cache, log, chỉ mục, hàng đợi, tệp xuất, nhà cung cấp và bản sao lưu |
-| Truy cập | Danh tính, vai trò, quan hệ với chủ thể, thao tác và điều kiện cho phép |
-| Vòng đời | Thời điểm thu thập, điều kiện hết mục đích, thời hạn lưu, xóa và xử lý khi phục hồi |
-| Trách nhiệm và bằng chứng | Người quyết định mục đích, nhóm vận hành, yêu cầu bảo mật và bằng chứng kiểm chứng |
+| Data ID and name | Stable identifier for the dataset or field group |
+| Described subjects | Learners, instructors, contacts, or people mentioned in content |
+| Purpose | Specific function needing the data; other purposes must request separate internal approval |
+| Source | User input, external service, system observation, or inference model |
+| Identifiability | Direct identifying fields, link keys, auxiliary sources, and who can join |
+| Classification level | Access control level, integrity and availability requirements, and rationale |
+| Flows and locations | Databases, caches, logs, indexes, queues, exports, vendors, and backups |
+| Access | Identities, roles, relationship to subject, operations, and permit conditions |
+| Lifecycle | Collection time, end-of-purpose conditions, retention period, deletion, and recovery handling |
+| Accountability and evidence | Purpose decision-maker, operations team, security requirements, and verification evidence |
 
-Không ghi dữ liệu cá nhân thật hoặc bí mật thật vào ví dụ hồ sơ. Có thể dùng tên trường, dữ liệu giả và mã tham chiếu tới hệ thống quản lý phù hợp.
+Do not put real personal data or real secrets into example records. Use field names, synthetic data, and reference IDs pointing to appropriate management systems.
 
-### 4.2. Hồ sơ ví dụ
+### 4.2. Example record
 
-Giả sử một nền tảng học trực tuyến phục vụ nhiều tổ chức. Mỗi người học thuộc một tổ chức; giảng viên chỉ được xem thông tin cần thiết của lớp được phân công. Bộ phận hỗ trợ chỉ được truy cập hồ sơ theo yêu cầu hỗ trợ có phạm vi xác định.
+Suppose an online learning platform serves multiple organizations. Each learner belongs to one organization; instructors may view only necessary info for assigned classes. Support staff may access profiles only under support requests with defined scope.
 
-| Mã | Nhóm dữ liệu | Mục đích | Phân loại và lý do |
+| ID | Data group | Purpose | Classification and rationale |
 |---|---|---|---|
-| PD-01 | Mã tài khoản, tên, email liên hệ | Đăng nhập, hiển thị hồ sơ, gửi thông báo | Email và hồ sơ liên hệ bị hạn chế cao; tên hiển thị chỉ công khai nếu đã được duyệt cho mục đích đó |
-| PD-02 | Đăng ký khóa học, tiến độ, điểm từng bài | Hiển thị kết quả và quản lý việc học | Hạn chế theo quan hệ lớp; điểm chi tiết cần giới hạn chặt việc đọc và sửa |
-| PD-03 | Sự kiện truy cập, thời gian, IP | Phát hiện và điều tra sự cố | Dữ liệu liên quan cá nhân; chỉ nhóm có nhiệm vụ điều tra được tra cứu phần cần thiết |
-| PD-04 | Nội dung và tệp đính kèm hỗ trợ | Giải quyết vấn đề do người dùng báo | Hạn chế cao vì nội dung tự do có thể chứa thông tin không dự kiến |
-| PD-05 | Tệp xuất hồ sơ cá nhân | Cho người dùng xem và tải dữ liệu thuộc phạm vi của mình | Hạn chế cao vì tập hợp thông tin, dễ bị sao chép và chuyển tiếp |
-| SEC-01 | Token khôi phục và thông tin kiểm chứng mật khẩu | Xác thực hoặc khôi phục truy cập | Bí mật xác thực, không được đưa vào tệp xuất hồ sơ thông thường |
+| PD-01 | Account ID, name, contact email | Login, profile display, sending notifications | Email and contact profile are highly restricted; display name is public only if approved for that purpose |
+| PD-02 | Course enrollments, progress, per-assignment scores | Displaying results and managing learning | Restricted by class relationship; detailed scores require strict read and edit limits |
+| PD-03 | Access events, timestamps, IP | Incident detection and investigation | Personal-related data; only teams with investigation duties may query needed parts |
+| PD-04 | Support content and attachments | Resolving user-reported issues | Highly restricted because free-form content may hold unexpected info |
+| PD-05 | Personal profile export file | Letting users view and download data within their own scope | Highly restricted because it bundles information and is easily copied/forwarded |
+| SEC-01 | Recovery tokens and password verification data | Authenticating or recovering access | Authentication secret; must not be placed into normal profile exports |
 
-Giới hạn nghiệp vụ này là đầu vào của yêu cầu bảo mật. Nếu sau đó cần báo cáo cho quản lý tổ chức, phải xác định thêm vai trò, trường dữ liệu và phạm vi được đọc; không tự mở toàn bộ dữ liệu cho mọi người mang vai trò quản lý.
+These business boundaries are inputs to security requirements. If reports for organization managers are needed later, roles, data fields, and readable scope must be specified additionally; never automatically open all data to everyone holding a manager role.
 
-### 4.3. Luồng dữ liệu và kế thừa kiểm soát
+### 4.3. Data flows and control inheritance
 
 ```text
-[Người học] -> [API hồ sơ] -> [Cơ sở dữ liệu]
-                    |               |
-                    |               +--> [Cache / chỉ mục tìm kiếm]
-                    |               +--> [Tác vụ tạo tệp xuất]
-                    |               +--> [Bản sao lưu]
-                    +--> [Log sự kiện]
+[Learner] -> [Profile API] -> [Database]
+                  |               |
+                  |               +--> [Cache / search index]
+                  |               +--> [Export generation job]
+                  |               +--> [Backups]
+                  +--> [Event logs]
 
-[Thông báo] -> [Dữ liệu tối thiểu] -> [Dịch vụ gửi email bên ngoài]
+[Notifications] -> [Minimal data] -> [External email service]
 ```
 
-Bản sao, trường suy ra và tập dữ liệu sau khi ghép phải được đánh giá lại. Nếu tệp xuất giữ nguyên email và kết quả học, không thể hạ mức bảo vệ chỉ vì nó là “tệp tạm”. Nếu bỏ email nhưng vẫn giữ mã học viên có thể tra ngược, thông tin vẫn còn khả năng liên kết.
+Copies, inferred fields, and joined datasets must be re-evaluated. If an export file retains email and academic results, its protection level cannot be lowered simply because it is a "temporary file." If email is removed while retaining a learner ID that can be reverse-looked up, the information remains linkable.
 
-Ngược lại, không cần giữ nguyên mọi kiểm soát của dữ liệu nguồn một cách máy móc khi đã có phép biến đổi làm giảm rủi ro thực sự. Việc thay đổi mức phân loại phải dựa trên phân tích kết quả, điều kiện truy cập và bằng chứng phù hợp.
+Conversely, it is not necessary to mechanically keep every source-data control when a transformation genuinely reduces risk. Changing classification levels must be based on output analysis, access conditions, and appropriate evidence.
 
-## 5. Che dữ liệu, thay mã và ẩn danh
+## 5. Masking, tokenization, and anonymization
 
-Các kỹ thuật biến đổi giải quyết những vấn đề khác nhau. Cần mô tả chính xác điều kiện chúng bảo vệ được và phần rủi ro vẫn còn.
+Transformation techniques solve different problems. Describe accurately the conditions under which they protect and the residual risks that remain.
 
-| Kỹ thuật | Ví dụ | Giới hạn cần ghi trong yêu cầu |
+| Technique | Example | Limitation to state in requirements |
 |---|---|---|
-| Che trên giao diện | Hiển thị `n***@example.invalid` | Nếu API vẫn trả email đầy đủ, người có quyền gọi API vẫn nhận được dữ liệu gốc |
-| Mã hóa | Lưu trường liên hệ dưới dạng mã hóa | Bên có quyền giải mã vẫn có thể đọc; không làm dữ liệu tự trở thành vô danh |
-| Thay định danh bằng mã | Thay email bằng mã học viên và giữ bảng ánh xạ riêng | Cần bảo vệ bảng ánh xạ, quyền nối và các dấu vết có thể liên kết khác |
-| Tổng hợp | Chỉ báo cáo số người hoàn thành theo nhóm | Nhóm quá nhỏ hoặc truy vấn chồng lấn có thể làm lộ thông tin cá nhân |
-| Dữ liệu giả | Tạo hồ sơ và kết quả học không dựa trên bản ghi thật | Cần bảo đảm quy trình sinh hoặc làm mẫu không vô tình sao chép dữ liệu thật |
-| Ẩn danh theo đánh giá ngữ cảnh | Biến đổi để không còn khả năng nhận diện theo giả định đã đánh giá | Cần xem xét nhiều trường, nguồn phụ trợ, cách công bố và khả năng suy ra; không chỉ xóa tên |
+| UI masking | Displaying `n***@example.invalid` | If the API still returns the full email, callers with API access still receive the raw data |
+| Encryption | Storing contact fields in encrypted form | Parties with decryption rights can still read; does not make data anonymous |
+| Identifier tokenization | Replacing email with learner ID and keeping a separate mapping table | Must protect the mapping table, join permissions, and other linkable traces |
+| Aggregation | Reporting only completion counts per group | Small groups or overlapping queries can expose personal info |
+| Synthetic data | Generating profiles and learning results not based on real records | Must ensure generation or sampling does not accidentally copy real data |
+| Context-evaluated anonymization | Transforming so identifiability is prevented under evaluated assumptions | Must consider multiple fields, auxiliary sources, publication mode, and inference; dropping names is not enough |
 
-**Thay mã định danh không đồng nghĩa với ẩn danh.** Nếu hệ thống còn giữ bảng ánh xạ hoặc vẫn có thể nối các dấu vết để nhận diện, dữ liệu cần tiếp tục được quản lý theo khả năng liên kết đó.
+**Tokenizing identifiers does not equal anonymization.** If the system still holds a mapping table or traces can still be joined to identify someone, the data must continue to be managed according to that linkability.
 
-Băm email cũng không tự động loại bỏ khả năng nhận diện. Email có thể được đoán và đối chiếu; một giá trị băm ổn định còn có thể giúp nối nhiều tập dữ liệu. Muốn dùng kỹ thuật biến đổi để giảm mức kiểm soát, phải nêu mô hình đối thủ, thông tin phụ trợ và phép kiểm chứng thay vì chỉ nêu tên thuật toán.
+Hashing emails also does not automatically eliminate identifiability. Emails can be guessed and matched; a stable hash can even help join multiple datasets. To use transformation techniques to reduce control levels, state the adversary model, auxiliary information, and verification checks rather than merely naming an algorithm.
 
-Ví dụ, quy tắc “không hiển thị nhóm dưới 10 người” có thể là một biện pháp giảm rủi ro cho báo cáo cụ thể. Nó không tự chứng minh báo cáo đã ẩn danh: người xem có thể so sánh nhiều bộ lọc hoặc nhiều thời điểm để suy ra dữ liệu của một người. Cần đánh giá cả tập truy vấn được phép, không chỉ từng ô kết quả.
+For example, a rule "do not display groups under 10 people" can be a risk-reduction measure for a specific report. It does not by itself prove the report is anonymized: viewers can compare multiple filters or timestamps to deduce one person's data. Evaluate the entire permitted query set, not just individual result cells.
 
-## 6. Chuyển phân loại thành yêu cầu bảo mật
+## 6. Translating classification into security requirements
 
-### 6.1. Cấu trúc yêu cầu có thể kiểm chứng
+### 6.1. Verifiable requirement structure
 
-Mỗi yêu cầu nên có mã, dữ liệu được bảo vệ, điều kiện áp dụng, hành vi bắt buộc, trách nhiệm thực hiện và cách chấp nhận. Khi dùng chỉ số, cần xác định điểm bắt đầu đo và kết quả quan sát được.
+Each requirement should state an ID, protected data, applicable conditions, mandatory behavior, implementation ownership, and acceptance method. When using metrics, specify the measurement start point and observable outcome.
 
 ```text
-Dữ liệu -> Mục tiêu bảo vệ -> Đe dọa -> Rủi ro
-        -> Yêu cầu -> Cơ chế kiến trúc -> Kiểm thử / bằng chứng
+Data -> Protection objective -> Threat -> Risk
+     -> Requirement -> Architectural mechanism -> Test / evidence
 ```
 
-Ví dụ: PD-02 chứa điểm từng bài; mục tiêu là chỉ người có nhiệm vụ phù hợp được đọc và sửa; đe dọa là người học đổi mã hồ sơ trong URL; rủi ro là lộ điểm của người khác; yêu cầu là kiểm tra quan hệ chủ thể trên mỗi yêu cầu; bằng chứng là kiểm thử truy cập chéo tài khoản, chéo tổ chức và qua các đường truy vấn khác nhau.
+Example: PD-02 contains per-assignment scores; the objective is that only personnel with appropriate duties may read and edit; the threat is a learner changing the profile ID in the URL; the risk is exposing others' scores; the requirement is verifying subject relationship on every request; evidence is testing cross-account, cross-organization, and multi-endpoint access.
 
-Những câu như “bảo mật dữ liệu người dùng”, “chỉ người có quyền được xem” hoặc “xóa khi không cần” chưa nêu đủ điều kiện kiểm thử. Các yêu cầu dưới đây cụ thể hóa cho hệ thống giả định; mọi con số đều cần được xác nhận khi áp dụng.
+Statements like "secure user data," "only authorized users can view," or "delete when not needed" do not specify enough test conditions. The requirements below concretize this for the hypothetical system; all numbers must be confirmed upon application.
 
-### 6.2. Xác thực và hành động cần xác nhận lại
+### 6.2. Authentication and actions requiring re-verification
 
-**REQ-PII-AUTH-01:** Mọi API đọc hoặc thay đổi hồ sơ riêng phải xác định người gọi qua cơ chế xác thực được ứng dụng chấp nhận trước khi thực hiện truy cập. Yêu cầu thiếu thông tin xác thực, phiên hết hiệu lực hoặc thông tin xác thực không hợp lệ không được trả trường hồ sơ riêng.
+**REQ-PII-AUTH-01:** Every API reading or modifying private profiles must identify the caller via an application-accepted authentication mechanism before performing access. Requests missing credentials, with expired sessions, or with invalid credentials must not return private profile fields.
 
-**REQ-PII-AUTH-02:** Trước khi tạo tệp xuất hồ sơ hoặc đổi email liên hệ, người dùng phải có một lần xác nhận lại danh tính thành công trong 5 phút gần nhất, gắn với đúng tài khoản và phiên thực hiện. Kiểm thử phải chứng minh rằng phiên hợp lệ nhưng chưa xác nhận lại, hoặc có kết quả xác nhận quá hạn, không thực hiện được hành động.
+**REQ-PII-AUTH-02:** Before creating a profile export file or changing a contact email, the user must have a successful identity re-verification within the past 5 minutes, bound to the exact account and session. Tests must prove that a valid session without re-verification, or with an expired re-verification, cannot perform the action.
 
-Xác thực thành công chỉ cho biết người gọi được hệ thống nhận diện theo cơ chế đã chọn. Nó không chứng minh người đó được đọc mọi hồ sơ; bước phân quyền vẫn phải diễn ra với đối tượng cụ thể.
+Successful authentication indicates only that the caller is recognized under the chosen mechanism. It does not prove the caller may read every profile; authorization must still run against the specific object.
 
-### 6.3. Phân quyền theo đối tượng, trường và quan hệ
+### 6.3. Authorization by object, field, and relationship
 
-**REQ-PII-AUTHZ-01:** Người học chỉ được đọc hồ sơ cá nhân, tiến độ và điểm thuộc chính tài khoản của mình. Phía máy chủ phải lấy danh tính từ ngữ cảnh xác thực đáng tin cậy và kiểm tra quyền trên đối tượng được yêu cầu; không dùng mã người dùng do trình duyệt gửi như bằng chứng sở hữu.
+**REQ-PII-AUTHZ-01:** Learners may read only personal profiles, progress, and scores belonging to their own account. The server must obtain identity from trusted authentication context and check permissions on the requested object; never use a browser-sent user ID as proof of ownership.
 
-**REQ-PII-AUTHZ-02:** Giảng viên chỉ được đọc danh sách và kết quả học cần thiết của lớp đang được phân công trong đúng tổ chức. Phản hồi không chứa trường liên hệ riêng, nội dung hỗ trợ hoặc bí mật xác thực ngoài phạm vi chức năng đã phê duyệt.
+**REQ-PII-AUTHZ-02:** Instructors may read only class rosters and learning results needed for their currently assigned classes within the correct organization. Responses must not contain private contact fields, support content, or authentication secrets outside the approved function scope.
 
-**REQ-PII-AUTHZ-03:** Quyền hỗ trợ được gắn với mã yêu cầu hỗ trợ, tập hồ sơ được phép đọc và thời hạn tối đa 2 giờ. Kiểm tra quyền phải áp dụng khi truy cập, kể cả qua API tải tệp và tác vụ xử lý nền, không chỉ ở màn hình mở yêu cầu hỗ trợ.
+**REQ-PII-AUTHZ-03:** Support access is bound to a support ticket ID, the permitted profile set, and a maximum duration of 2 hours. Authorization checks must apply upon access, including via file download APIs and background jobs, not solely on the ticket-opening screen.
 
-Các tiêu chí chấp nhận cần bao gồm: đổi mã hồ sơ sang người khác; đổi mã tổ chức; truy vấn danh sách, tìm kiếm và xuất dữ liệu; yêu cầu thêm trường; sử dụng liên kết tệp sau khi hết quyền; gọi đồng thời với việc thu hồi quyền. Hệ thống không được tiết lộ trường bị cấm qua thông báo lỗi hoặc phản hồi từng phần.
+Acceptance criteria must cover: swapping profile IDs to another person; swapping organization IDs; list queries, search, and exports; requesting additional fields; using file links after permission expiration; and calls concurrent with permission revocation. The system must not reveal forbidden fields via error messages or partial responses.
 
-Cache cũng phải có phạm vi dữ liệu và quyền rõ ràng. Ví dụ, cache phản hồi hồ sơ dùng chung khóa giữa hai tổ chức có thể làm lộ dữ liệu dù truy vấn cơ sở dữ liệu đã kiểm tra quyền đúng.
+Caches must also have clear data and permission scopes. For example, a profile response cache sharing keys across two organizations can leak data even when database queries check permissions properly.
 
-### 6.4. Tối thiểu hóa và kiểm soát mục đích
+### 6.4. Minimization and purpose control
 
-**REQ-PII-DATA-01:** API tạo tài khoản chỉ chấp nhận tập trường đã phê duyệt cho đăng ký. Mọi trường được lưu phải có mục đích, nhóm sử dụng và điều kiện lưu giữ trong hồ sơ dữ liệu. Trường không thuộc hợp đồng đầu vào phải bị từ chối hoặc bị loại bỏ theo hành vi đã đặc tả; kiểm thử phải xác nhận chúng không được lưu vào cơ sở dữ liệu, log hoặc sự kiện xử lý nền.
+**REQ-PII-DATA-01:** The account creation API shall accept only the field set approved for registration. Every stored field must have a purpose, user group, and retention condition in the data record. Fields outside the input contract must be rejected or stripped per specified behavior; tests must verify they are not saved into databases, logs, or background events.
 
-**REQ-PII-DATA-02:** Dịch vụ gửi email chỉ nhận địa chỉ người nhận, mã mẫu và tham số tối thiểu cho thông báo tương ứng. Không chuyển toàn bộ hồ sơ, điểm chi tiết hoặc nội dung hỗ trợ chỉ để thuận tiện lập trình. Dữ liệu dùng trong kiểm thử hợp đồng là dữ liệu giả.
+**REQ-PII-DATA-02:** The email sending service receives only the recipient address, template ID, and minimal parameters for the corresponding notification. Do not pass the entire profile, detailed scores, or support content merely for coding convenience. Data used in contract testing must be synthetic.
 
-**REQ-PII-DATA-03:** Dữ liệu vận hành không được tự động chuyển sang môi trường phát triển hoặc thử nghiệm. Nếu một luồng xử lý thật cần dữ liệu nguồn đặc biệt, phạm vi, phép biến đổi, người được truy cập và thời hạn phải được phê duyệt trước; kiểm thử thông thường sử dụng dữ liệu giả.
+**REQ-PII-DATA-03:** Operational data must not automatically move to development or test environments. If a real processing flow requires special source data, scope, transformation, authorized viewers, and duration must be approved beforehand; routine testing uses synthetic data.
 
-Giảm số trường chưa đủ nếu một trường văn bản tự do nhận mọi nội dung. Với nội dung hỗ trợ, cần thiết kế hướng dẫn nhập, giới hạn truy cập, xử lý tệp đính kèm và cách tránh đưa nội dung đó vào log hay công cụ quan sát ngoài phạm vi.
+Reducing field counts is insufficient if a free-text field accepts arbitrary content. For support content, design input guidance, access restrictions, attachment handling, and safeguards to keep that content out of logs or out-of-scope observability tools.
 
-### 6.5. Bảo vệ khi truyền và lưu trữ
+### 6.5. Protection in transit and at rest
 
-**REQ-PII-CRYPT-01:** Luồng truyền hồ sơ riêng qua các kết nối mạng được xác định trong sơ đồ dữ liệu phải sử dụng cơ chế mã hóa và xác thực đầu cuối kết nối theo cấu hình được phê duyệt. Kết nối tới dịch vụ có chứng chỉ không được tin cậy hoặc sai tên phải thất bại; không có cơ chế tự chuyển sang truyền không mã hóa.
+**REQ-PII-CRYPT-01:** Flows carrying private profiles across network connections identified in the data diagram must use encryption and endpoint authentication per approved configuration. Connections to services with untrusted certificates or hostname mismatches must fail; there must be no automatic fallback to unencrypted transport.
 
-**REQ-PII-CRYPT-02:** Cơ sở dữ liệu, bản sao lưu và kho tệp xuất phải có mã hóa khi lưu theo cơ chế được phê duyệt. Quyền quản trị kho và quyền sử dụng khóa phải được xác định; kiểm thử bằng danh tính không được cấp quyền phải cho thấy không thể đọc hoặc giải mã dữ liệu qua đường truy cập đó.
+**REQ-PII-CRYPT-02:** Databases, backups, and export file stores must be encrypted at rest per approved mechanisms. Store administration permissions and key usage permissions must be defined; tests using unprivileged identities must show data cannot be read or decrypted via that access path.
 
-Phải mô tả dữ liệu ở đâu được giải mã để xử lý, ai có quyền đọc và nơi nào có thể xuất hiện bản rõ như bộ nhớ, tệp tạm hoặc log lỗi. Việc đĩa được mã hóa không ngăn ứng dụng trả dữ liệu sai người và không thay thế yêu cầu phân quyền.
+Specifications must describe where data is decrypted for processing, who has read access, and where plaintext may appear such as memory, temporary files, or error logs. Disk encryption does not stop an application from returning data to the wrong person and does not replace authorization requirements.
 
-Thông tin kiểm chứng mật khẩu cần cơ chế băm mật khẩu chuyên dụng theo chính sách xác thực; token khôi phục cần vòng đời và khả năng vô hiệu hóa riêng. Không đưa các dữ liệu này vào quy trình xuất hồ sơ chỉ vì chúng cùng nằm trong bảng tài khoản.
+Password verification data requires dedicated password-hashing mechanisms per authentication policy; recovery tokens require separate lifecycles and invalidation capability. Do not include these items in profile export workflows merely because they reside in the same account table.
 
-### 6.6. Bảo vệ tính toàn vẹn
+### 6.6. Protecting integrity
 
-**REQ-PII-INT-01:** Người học không được tự cập nhật điểm hoặc vai trò qua API chỉnh hồ sơ. Danh sách trường được sửa phải được xác định ở phía máy chủ; gửi thêm trường `score`, `role` hoặc `organizationId` không được làm thay đổi các giá trị được bảo vệ.
+**REQ-PII-INT-01:** Learners must not be able to update their own scores or roles via the profile-editing API. The editable field list must be determined on the server side; sending extra `score`, `role`, or `organizationId` fields must not alter protected values.
 
-**REQ-PII-INT-02:** Thay đổi email phải qua quy trình xác nhận địa chỉ mới trước khi địa chỉ đó được dùng cho chức năng khôi phục truy cập. Mã xác nhận phải gắn với tài khoản, địa chỉ đích, mục đích, thời hạn và chỉ được sử dụng thành công một lần.
+**REQ-PII-INT-02:** Changing an email must pass verification of the new address before that address can be used for access recovery. Verification codes must bind to account, target address, purpose, and expiration, and succeed only once.
 
-**REQ-PII-INT-03:** Thay đổi điểm do người có quyền thực hiện phải ghi được chủ thể, đối tượng, thời điểm, lý do và kết quả. Bằng chứng trước và sau thay đổi chỉ được lưu trong nơi có quyền truy cập phù hợp với độ nhạy cảm của điểm, thay vì đưa toàn bộ chi tiết vào log ứng dụng chung.
+**REQ-PII-INT-03:** Score changes by authorized personnel must record actor, target, timestamp, reason, and result. Before-and-after change evidence must be stored only in a location with access rights matching score sensitivity, rather than dumping full details into general application logs.
 
-Kiểm thử cần thử cập nhật trường ngoài phạm vi, sử dụng mã xác nhận của tài khoản khác, dùng lại mã đã tiêu thụ và gửi hai yêu cầu xác nhận đồng thời. Thành công của một ca cập nhật hợp lệ chưa chứng minh các đường cập nhật trái phép đã bị chặn.
+Testing must attempt out-of-scope field updates, using another account's verification code, reusing consumed codes, and sending two concurrent verification requests. Passing a single valid update does not prove unauthorized update paths are blocked.
 
-### 6.7. Logging phục vụ điều tra mà không tạo bản sao dư thừa
+### 6.7. Investigation logging without redundant copies
 
-**REQ-PII-LOG-01:** Sự kiện đọc hồ sơ theo quyền hỗ trợ, tạo tệp xuất, đổi quyền, đổi email và xử lý xóa phải có mã chủ thể thực hiện, mã đối tượng nội bộ, loại thao tác, thời điểm, kết quả và mã tương quan. Không ghi nội dung hồ sơ, mật khẩu, token, email đầy đủ hoặc nội dung tệp xuất trong log sự kiện chung.
+**REQ-PII-LOG-01:** Events for reading profiles under support permissions, generating exports, changing permissions, changing emails, and processing deletions must record actor ID, internal object ID, operation type, timestamp, result, and correlation ID. Do not record profile contents, passwords, tokens, full emails, or export file contents in general event logs.
 
-**REQ-PII-LOG-02:** Log kiểm tra được giữ 90 ngày theo mục đích điều tra đã xác định trong ví dụ, chỉ nhóm có nhiệm vụ phù hợp được tra cứu. Các truy vấn và việc xuất log cũng phải chịu kiểm soát truy cập. Mã nội bộ trong log vẫn được phân loại theo khả năng liên kết với cá nhân.
+**REQ-PII-LOG-02:** Audit logs are retained for 90 days for the investigation purpose defined in the example, queryable only by teams with appropriate duties. Log queries and exports must also be access-controlled. Internal IDs in logs remain classified according to their linkability to individuals.
 
-Kiểm chứng bằng dữ liệu giả có các giá trị đánh dấu dễ nhận biết: thực hiện luồng thành công, luồng lỗi và luồng bị từ chối, rồi kiểm tra log tại những nơi đã khai báo trong sơ đồ. Không ghi giá trị nhạy cảm thật vào một hệ thống tìm kiếm khác chỉ để kiểm tra việc rò rỉ.
+Verify using synthetic data with easily recognizable marker values: run success, error, and denied flows, then check logs across all locations declared in the diagram. Never write real sensitive values into another search system just to test for leakage.
 
-### 6.8. Xuất dữ liệu và kiểm soát bản sao
+### 6.8. Data exports and copy control
 
-**REQ-PII-EXPORT-01:** Tệp xuất cá nhân chỉ chứa dữ liệu thuộc tài khoản đã xác thực và danh sách trường được phép xuất. Không chứa bí mật xác thực, nội dung của người khác hoặc trường nội bộ chưa được duyệt. Tác vụ nền phải giữ ràng buộc giữa người yêu cầu, tổ chức, phạm vi dữ liệu và kết quả xuất.
+**REQ-PII-EXPORT-01:** Personal export files may contain only data belonging to the authenticated account and the permitted export field list. They must not contain authentication secrets, others' content, or unapproved internal fields. Background jobs must preserve bindings between requester, organization, data scope, and export output.
 
-**REQ-PII-EXPORT-02:** Tệp chỉ được tải qua điểm truy cập có xác thực và kiểm tra quyền ở mỗi lần tải. Thời hạn tải tối đa là 15 phút kể từ khi tác vụ chuyển sang trạng thái sẵn sàng. Sau thời hạn hoặc khi yêu cầu xuất bị hủy, điểm tải phải từ chối truy cập; tệp được xóa khỏi kho hoạt động trong tối đa 24 giờ kể từ khi hết hạn hoặc bị hủy.
+**REQ-PII-EXPORT-02:** Files may be downloaded only through an authenticated access point checking permissions on every download. Maximum download lifetime is 15 minutes from when the job transitions to ready state. After expiration or when the export request is canceled, the download endpoint must deny access; the file must be deleted from active storage within at most 24 hours of expiration or cancellation.
 
-Thiết kế ví dụ không dựa riêng vào một URL dài khó đoán để phân quyền. Kho chứa tệp không công khai; điểm tải kiểm tra tài khoản, quyền hiện tại, trạng thái và thời hạn. Nếu sử dụng liên kết ký sẵn có thể tải trực tiếp, cần đặc tả lại khả năng thu hồi và kiểm chứng tương ứng, thay vì giả định việc hủy tác vụ tự làm liên kết mất hiệu lực.
+The example design does not rely solely on a long unguessable URL for authorization. The file store is non-public; the download endpoint verifies account, current permissions, status, and expiration. If using pre-signed links enabling direct download, revocation capability and corresponding verification must be re-specified rather than assuming job cancellation automatically invalidates the link.
 
-Kiểm thử gồm tải bằng tài khoản khác, đổi mã tác vụ, truy cập kho trực tiếp, tải trước khi sẵn sàng, tải sau hạn và tải sau khi quyền bị thu hồi. Cần kiểm tra cả dữ liệu trong tệp, không chỉ mã trạng thái HTTP.
+Testing covers downloading with another account, swapping job IDs, accessing the store directly, downloading before ready, downloading after expiration, and downloading after permission revocation. Verify file contents as well, not just HTTP status codes.
 
-### 6.9. Lưu giữ, xóa và phục hồi
+### 6.9. Retention, deletion, and recovery
 
-Thời hạn lưu phải có mốc bắt đầu rõ ràng, chẳng hạn từ khi kết thúc mục đích xử lý hoặc từ khi yêu cầu xóa đã được xác nhận hợp lệ. Dữ liệu còn cần giữ cho một mục đích đã được phê duyệt phải có phạm vi và thời hạn riêng; không dùng một ngoại lệ không xác định để giữ toàn bộ hồ sơ mãi mãi.
+Retention periods must have a clear starting milestone, such as end of processing purpose or validation of a deletion request. Data still needed for an approved purpose must have its own scope and duration; never use an undefined exception to keep all profiles forever.
 
-**REQ-PII-LIFE-01:** Với nhóm dữ liệu đã được phê duyệt xóa, hệ thống phải ngăn truy cập qua các luồng nghiệp vụ thông thường ngay khi yêu cầu xóa hợp lệ được tiếp nhận, và xóa khỏi kho hoạt động trong 24 giờ. Phạm vi kho hoạt động gồm cơ sở dữ liệu, cache, chỉ mục và tệp xuất thuộc phạm vi xóa. Mỗi nơi phải có xác nhận hoàn tất hoặc trạng thái lỗi có thể theo dõi.
+**REQ-PII-LIFE-01:** For data approved for deletion, the system must block access through routine business flows immediately upon receiving a valid deletion request, and delete from active stores within 24 hours. Active store scope includes databases, caches, indexes, and export files within the deletion scope. Each location must have completion confirmation or trackable error status.
 
-**REQ-PII-LIFE-02:** Bản sao lưu chứa dữ liệu trong phạm vi xóa hết hạn trong tối đa 35 ngày. Hệ thống giữ sổ điều khiển xóa được bảo vệ phù hợp, chỉ có thông tin tối thiểu để áp dụng lại việc xóa. Trước khi bản phục hồi được mở cho người dùng, phải áp dụng những yêu cầu xóa và hạn chế truy cập phát sinh sau thời điểm bản sao lưu đó.
+**REQ-PII-LIFE-02:** Backups containing data in deletion scope expire within at most 35 days. The system maintains an appropriately protected deletion control ledger containing only minimal information to reapply deletion. Before a restored copy is opened to users, deletion requests and access restrictions arising after that backup's timestamp must be applied.
 
-**REQ-PII-REC-01:** Với dữ liệu học tập còn trong thời hạn lưu, mục tiêu phục hồi minh họa là RPO không quá 24 giờ và RTO không quá 4 giờ. RPO là mức mất dữ liệu tối đa chấp nhận được tính theo thời gian; RTO là thời gian mục tiêu khôi phục hoạt động sau gián đoạn. Việc đo RTO phải bao gồm kiểm tra quyền và xử lý các yêu cầu xóa liên quan trước khi mở lại dịch vụ.
+**REQ-PII-REC-01:** For learning data still within retention, illustrative recovery targets are RPO at most 24 hours and RTO at most 4 hours. RPO is the maximum acceptable data loss measured in time; RTO is the target time to restore operations after an outage. Measuring RTO must include permission checks and processing relevant deletion requests before reopening the service.
 
-Sổ điều khiển xóa cũng có thể chứa dữ liệu liên quan tới cá nhân, nên cần quyền truy cập và thời hạn tồn tại riêng. Nó phải sẵn sàng khi phục hồi, với phạm vi bảo vệ phù hợp để không bị thay thế bằng trạng thái cũ trong cùng lần khôi phục. Nếu không thể thực hiện cơ chế này, yêu cầu phục hồi cần được thiết kế lại hoặc ghi nhận khoảng thiếu để có quyết định xử lý.
+The deletion control ledger may also contain personal-related data, so it needs its own access permissions and lifetime. It must be available during recovery and appropriately protected from being overwritten by older state during the same restore. If this mechanism cannot be built, recovery requirements must be redesigned or the gap recorded for risk decision.
 
-Kiểm chứng vòng đời bằng cách tạo dữ liệu giả ở các kho đã khai báo, xác nhận xóa, đo thời gian, thử truy vấn qua mọi luồng còn được phép và diễn tập phục hồi từ một bản sao trước thời điểm xóa. Dữ liệu đã xóa không được xuất hiện trở lại qua dịch vụ vừa khôi phục. Một cờ `deleted=true` tự nó chưa chứng minh đã xóa khỏi mọi bản sao thuộc phạm vi.
+Verify lifecycle by seeding synthetic data across declared stores, confirming deletion, measuring times, querying across all still-allowed flows, and drilling recovery from a backup prior to deletion. Deleted data must not reappear through the newly restored service. A `deleted=true` flag alone does not prove deletion across all in-scope copies.
 
-## 7. Ma trận truy vết từ rủi ro đến kiểm chứng
+## 7. Traceability matrix from risk to verification
 
-| Dữ liệu và kịch bản rủi ro | Yêu cầu liên quan | Cơ chế kiến trúc | Bằng chứng chấp nhận |
+| Data and risk scenario | Related requirements | Architectural mechanism | Acceptance evidence |
 |---|---|---|---|
-| PD-01, PD-02: Đổi mã hồ sơ để đọc thông tin người khác | REQ-PII-AUTH-01, REQ-PII-AUTHZ-01, REQ-PII-AUTHZ-02 | Kiểm tra quan hệ với đối tượng ở máy chủ; giới hạn trường; cache có phạm vi | Kiểm thử chéo tài khoản, lớp, tổ chức; kiểm tra trường và phản hồi cache |
-| PD-02: Sửa điểm hoặc vai trò bằng cách thêm trường vào payload | REQ-PII-INT-01, REQ-PII-INT-03 | Hợp đồng cập nhật cho phép; kiểm tra quyền riêng cho thao tác sửa điểm | Thử gửi trường bị cấm; kiểm tra dữ liệu trước và sau; đối chiếu dấu vết |
-| PD-03, PD-04: Rò rỉ qua log và công cụ điều tra | REQ-PII-LOG-01, REQ-PII-LOG-02 | Danh sách trường log; kho log hạn chế; tách dữ liệu nghiệp vụ | Thử luồng lỗi bằng dữ liệu giả; kiểm tra log; thử tra cứu trái quyền |
-| PD-05: Tệp xuất bị tải sai người hoặc sau khi hết quyền | REQ-PII-AUTH-02, REQ-PII-EXPORT-01, REQ-PII-EXPORT-02 | Tác vụ gắn danh tính; kho riêng; điểm tải kiểm tra quyền và hạn dùng | Kiểm tra nội dung tệp; thử tải sai tài khoản, sau hạn, sau hủy và qua kho trực tiếp |
-| PD-01, PD-02: Dữ liệu bị đưa sang mục đích không được phê duyệt | REQ-PII-DATA-01, REQ-PII-DATA-02, REQ-PII-DATA-03 | Hợp đồng dữ liệu, bộ ánh xạ tối thiểu, tách môi trường | Kiểm thử payload và sự kiện; hồ sơ mục đích; xác nhận dữ liệu thử là dữ liệu giả |
-| Dữ liệu đã được xác nhận xóa xuất hiện sau phục hồi | REQ-PII-LIFE-01, REQ-PII-LIFE-02, REQ-PII-REC-01 | Theo dõi các kho; sổ điều khiển xóa; chặn mở dịch vụ đến khi xử lý xong | Diễn tập xóa và khôi phục; đối chiếu trạng thái từng kho; đo thời gian |
+| PD-01, PD-02: Swapping profile ID to read others' info | REQ-PII-AUTH-01, REQ-PII-AUTHZ-01, REQ-PII-AUTHZ-02 | Server-side object relationship checks; field limits; scoped caching | Cross-account, cross-class, cross-org tests; field and cache response checks |
+| PD-02: Altering scores or roles by adding payload fields | REQ-PII-INT-01, REQ-PII-INT-03 | Allowlisted update contracts; separate permission checks for score edits | Submitting prohibited fields; before/after data checks; trail reconciliation |
+| PD-03, PD-04: Leakage via logs and investigation tools | REQ-PII-LOG-01, REQ-PII-LOG-02 | Log field allowlists; restricted log store; separation from business data | Error-flow tests with synthetic data; log inspection; unauthorized query tests |
+| PD-05: Export downloaded by wrong person or after permission expiry | REQ-PII-AUTH-02, REQ-PII-EXPORT-01, REQ-PII-EXPORT-02 | Identity-bound jobs; private store; download endpoint checking rights and expiry | File content checks; wrong-account, expired, canceled, and direct-store tests |
+| PD-01, PD-02: Data routed to unapproved purposes | REQ-PII-DATA-01, REQ-PII-DATA-02, REQ-PII-DATA-03 | Data contracts, minimal mappers, environment isolation | Payload and event tests; purpose records; confirmation test data is synthetic |
+| Confirmed-deleted data reappears after recovery | REQ-PII-LIFE-01, REQ-PII-LIFE-02, REQ-PII-REC-01 | Store tracking; deletion control ledger; gating service reopening until processed | Deletion and recovery drills; per-store state reconciliation; time measurement |
 
-Mỗi yêu cầu cần một nhóm triển khai và một người chịu trách nhiệm xác nhận. Ví dụ, nhóm API thực hiện kiểm tra quyền, nhóm dữ liệu quản lý vòng đời các kho, nhóm nền tảng quản lý kho tệp và phục hồi, còn chủ sở hữu nghiệp vụ xác định mục đích và phạm vi sử dụng. Trách nhiệm phải được thống nhất; tên nhóm trong bảng không tự tạo ra cam kết.
+Each requirement needs an implementing team and an accountable acceptance owner. For example, the API team implements permission checks, the data team manages store lifecycles, the platform team manages file stores and recovery, and business owners define purposes and usage scope. Responsibilities must be agreed upon; team names in a table do not create commitments by themselves.
 
-Nếu không có khả năng đáp ứng một yêu cầu, hồ sơ cần ghi rõ dữ liệu chịu ảnh hưởng, rủi ro còn lại, biện pháp thay thế, người có thẩm quyền quyết định và thời điểm xem lại. Không hạ mức phân loại để làm cho một thiết kế thiếu kiểm soát trở thành có vẻ phù hợp.
+If a requirement cannot be met, the record must state affected data, residual risk, compensating controls, authorized decision-maker, and review date. Never downgrade classification to make an under-controlled design appear compliant.
 
-## 8. Duy trì yêu cầu trong vòng đời phát triển
+## 8. Maintaining requirements across the development lifecycle
 
-Phân loại phải được xem lại khi thay đổi cách nhận diện, mục đích, quyền hoặc nơi tồn tại dữ liệu. Những thay đổi sau có thể làm bằng chứng cũ không còn đủ:
+Classification must be reviewed whenever identifiability, purpose, permissions, or data locations change. The following changes can invalidate older evidence:
 
-- Thêm trường văn bản tự do, tệp đính kèm hoặc dữ liệu suy ra.
-- Ghép hai tập dữ liệu trước đây được xem xét riêng.
-- Mở một vai trò mới, chức năng tìm kiếm, báo cáo hoặc xuất hàng loạt.
-- Gửi dữ liệu sang nhà cung cấp, công cụ quan sát hoặc mô hình phân tích mới.
-- Đổi cách cache, định dạng log, nơi sao lưu hoặc quy trình phục hồi.
-- Công bố dữ liệu ra bên ngoài hoặc cho một tập người xem rộng hơn.
+- Adding free-text fields, attachments, or inferred data.
+- Joining two datasets previously evaluated separately.
+- Opening a new role, search feature, report, or bulk export.
+- Sending data to a new vendor, observability tool, or analytics model.
+- Changing caching, log formats, backup locations, or recovery procedures.
+- Publishing data externally or to a broader viewer set.
 
-Trong bước thiết kế, cập nhật hồ sơ và mô hình đe dọa. Trong bước triển khai, gắn yêu cầu với điểm thực thi cụ thể. Trước phát hành, thu thập bằng chứng ở các đường truy cập và cấu hình có liên quan. Khi vận hành, theo dõi thay đổi quyền, công việc xóa thất bại và khả năng phục hồi theo phạm vi đã xác định.
+During design, update records and threat models. During implementation, tie requirements to concrete enforcement points. Before release, gather evidence across relevant access paths and configurations. In operations, monitor permission changes, failed deletion jobs, and recovery capability within defined scope.
 
-Không cần chạy lại mọi kiểm thử chỉ vì có thay đổi nhỏ. Cần chọn các kiểm thử bị ảnh hưởng dựa trên truy vết dữ liệu và yêu cầu; mở rộng phạm vi khi thay đổi chạm tới ranh giới quyền, khả năng liên kết hoặc một nơi lưu mới.
+You do not need to rerun every test for a minor change. Select affected tests based on data and requirement traceability; expand scope when a change touches permission boundaries, linkability, or a new storage location.
 
-## 9. Những sai sót thường gặp
+## 9. Common errors
 
-| Sai sót | Vì sao không đủ | Cách điều chỉnh |
+| Error | Why it is insufficient | Adjustment |
 |---|---|---|
-| Chỉ đánh dấu tên, email và điện thoại | Bỏ sót mã nội bộ, dấu vết và dữ liệu suy ra có thể gắn với người | Đánh giá khả năng nhận diện, liên kết và hậu quả theo ngữ cảnh |
-| Dùng một nhãn cho toàn bộ bảng hoặc toàn bộ cơ sở dữ liệu | Các trường, tập con và cách sử dụng có thể cần quyền khác nhau | Đặc tả tới nhóm trường và luồng cần kiểm soát; có thể dùng mức bảo vệ chung cao hơn nếu có lý do |
-| Che giao diện nhưng trả dữ liệu đầy đủ trong API | Dữ liệu vẫn đến thiết bị người dùng | Lọc trường và kiểm tra quyền ở máy chủ |
-| Đã đăng nhập nên được xem dữ liệu | Thiếu kiểm tra quyền theo đối tượng và tổ chức | Kiểm tra quan hệ với dữ liệu ở mọi đường truy cập |
-| Băm email hoặc xóa tên rồi coi là vô danh | Vẫn có thể đoán, nối hoặc suy ra danh tính | Đánh giá thông tin phụ trợ, phép nối và cách công bố |
-| Mã hóa kho nhưng cho tài khoản ứng dụng quyền quá rộng | Dữ liệu vẫn có thể bị đọc qua ứng dụng hoặc danh tính có quyền | Giới hạn quyền, trường, mục đích và khả năng xuất |
-| Ghi toàn bộ payload để dễ gỡ lỗi | Log trở thành một kho hồ sơ có phạm vi truy cập rộng | Chỉ ghi trường cần điều tra, dùng mã tương quan và quản lý kho log |
-| Xóa bản ghi chính nhưng bỏ qua cache, tệp xuất và backup | Dữ liệu vẫn tồn tại hoặc quay lại sau khôi phục | Lập bản đồ các bản sao, đặt thời hạn riêng và thử phục hồi sau xóa |
-| Chỉ kiểm thử một hồ sơ hợp lệ | Không phát hiện truy cập chéo người, tổ chức hoặc đường xuất | Kiểm thử cả từ chối quyền, biên thời gian, xử lý nền và các bản sao |
+| Marking only names, emails, and phones | Misses internal IDs, traces, and inferred data linkable to a person | Evaluate identifiability, linkability, and consequences in context |
+| Using one label for an entire table or database | Fields, subsets, and uses may require different permissions | Specify down to field groups and controlled flows; a higher overall level may be used if justified |
+| Masking UI while returning full data in API | Data still reaches user devices | Filter fields and check permissions on the server |
+| Logged in means allowed to view data | Lacks object- and organization-level authorization checks | Verify relationship to data at every access path |
+| Hashing emails or dropping names and assuming anonymity | Can still be guessed, joined, or have identity inferred | Evaluate auxiliary info, joins, and publication mode |
+| Encrypting stores while giving application accounts broad rights | Data can still be read via the app or privileged identities | Restrict permissions, fields, purpose, and export capability |
+| Logging full payloads for easier debugging | Logs become a broadly accessible profile store | Log only investigation-needed fields, use correlation IDs, and manage log stores |
+| Deleting primary record while ignoring caches, exports, and backups | Data persists or returns after recovery | Map copies, set separate deadlines, and test post-deletion recovery |
+| Testing only one valid profile | Fails to catch cross-user, cross-org, or export leaks | Test denials, time boundaries, background jobs, and copies |
 
-## 10. Bài tập vận dụng
+## 10. Application exercise
 
-Một nhóm muốn xây dựng báo cáo tiến độ học cho quản lý tổ chức. Dữ liệu gồm mã học viên, email, nhóm làm việc, khóa học, điểm và thời điểm truy cập gần nhất. Màn hình ban đầu chỉ hiển thị tỷ lệ hoàn thành theo nhóm, nhưng dự kiến có thêm tải bảng tính và lọc theo thời gian. Một số nhóm chỉ có một hoặc hai người.
+A team wants to build a learning progress report for organization managers. Data includes learner ID, email, work group, course, score, and last access time. Initially the screen shows only completion rates by group, but spreadsheet downloads and time filtering are planned. Some groups have only one or two people.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Xác định dữ liệu cá nhân trực tiếp, gián tiếp, dữ liệu hoạt động và dữ liệu suy ra. Nêu những nguồn có thể giúp liên kết với một người cụ thể.
-2. Lập hồ sơ cho dữ liệu nguồn, kết quả tổng hợp, tệp xuất và log. Ghi mục đích, người được xem, thời hạn và nơi tồn tại của từng nhóm.
-3. Đánh giá hậu quả về bí mật, toàn vẹn và sẵn sàng. Giải thích vì sao báo cáo tổng hợp không tự động loại bỏ rủi ro đối với cá nhân.
-4. Viết yêu cầu cho quản lý chỉ xem đúng tổ chức, giới hạn các trường được xuất và kiểm tra quyền ở cả tác vụ nền lẫn lần tải tệp.
-5. Đề xuất biện pháp hạn chế suy ra thông tin từ nhóm nhỏ và truy vấn chồng lấn. Nêu giới hạn của biện pháp, không chỉ chọn một ngưỡng số lượng.
-6. Đặt tiêu chí lưu giữ, xóa và phục hồi, bao gồm xử lý tệp đã xuất trong kho hệ thống và dữ liệu còn trong bản sao lưu.
-7. Tạo ma trận nối mỗi rủi ro với yêu cầu và một phép kiểm chứng quan sát được.
+1. Identify direct personal data, indirect personal data, activity data, and inferred data. List sources that could help link to a specific person.
+2. Create records for source data, aggregated results, export files, and logs. Record purpose, permitted viewers, duration, and storage locations for each group.
+3. Evaluate confidentiality, integrity, and availability consequences. Explain why an aggregate report does not automatically eliminate risk to individuals.
+4. Write requirements for managers viewing only their organization, limiting exported fields, and checking permissions in both background jobs and file downloads.
+5. Propose measures limiting inference from small groups and overlapping queries. State limitations of the measures rather than merely choosing a count threshold.
+6. Set retention, deletion, and recovery criteria, including handling exported files in system storage and data remaining in backups.
+7. Build a matrix linking each risk to a requirement and an observable verification check.
 
-Một phương án có cơ sở phải chỉ ra đường dữ liệu từ nguồn tới từng kết quả, giải thích ai có thể nhận diện người học và chứng minh quyền được kiểm tra tại các điểm thực thi. Việc một màn hình hiển thị ít thông tin hơn không đủ để kết luận rằng API, tệp xuất, log và bản phục hồi cũng đã có mức bảo vệ tương ứng.
+A well-founded solution must show the data path from source to each output, explain who can identify learners, and prove permissions are checked at enforcement points. A screen displaying less information is insufficient to conclude that APIs, export files, logs, and recovery copies have commensurate protection.

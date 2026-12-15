@@ -1,16 +1,16 @@
-# Logging failure: nhận diện và xử lý khi hệ thống ghi log không đáng tin cậy
+# Logging failure: identifying and handling unreliable logging systems
 
-**Logging failure** là tình trạng hệ thống không tạo, không chuyển, không lưu hoặc không bảo vệ được log theo yêu cầu. Lỗi có thể khiến sự kiện bảo mật không được ghi nhận, log bị mất hoặc sai thứ tự, dữ liệu bị cắt, collector ngừng nhận, quyền ghi bị từ chối, ổ đĩa đầy, pipeline bị quá tải hoặc log bị sửa/xóa mà không phát hiện.
+**Logging failure** is a condition where a system fails to generate, transmit, store, or protect logs as required. Errors can prevent security events from being recorded, cause logs to be lost or misordered, truncate data, stall collectors, deny write permissions, fill disks, overload pipelines, or allow logs to be altered/deleted undetected.
 
-Logging failure làm giảm khả năng phát hiện, điều tra và chứng minh một hành động đã xảy ra. Khi một tài khoản bị chiếm, nếu hệ thống không ghi actor, resource, action, decision và thời điểm, đội ứng phó có thể không xác định được phạm vi truy cập. Nếu audit log bị xóa hoặc pipeline im lặng khi lỗi, attacker có thể duy trì hoạt động mà không để lại bằng chứng đủ dùng.
+Logging failures degrade the ability to detect, investigate, and prove an action occurred. When an account is compromised, if the system fails to log actor, resource, action, decision, and timestamp, responders may not determine the scope of access. If audit logs are deleted or a pipeline fails silently, attackers can remain active without leaving usable evidence.
 
-Logging cũng có thể tạo attack surface mới. Log có thể chứa token, thông tin cá nhân, dữ liệu nghiệp vụ, đường dẫn nội bộ hoặc stack trace; hệ thống log có thể bị lợi dụng để injection, làm cạn dung lượng, chiếm quyền truy cập hoặc gây gián đoạn. Vì vậy, logging phải được thiết kế như một control có yêu cầu về availability, integrity, confidentiality, retention, monitoring và failure handling.
+Logging can also introduce new attack surfaces. Logs may contain tokens, personal data, business data, internal paths, or stack traces; logging systems can be exploited for injection, storage exhaustion, unauthorized access, or service disruption. Therefore, logging must be designed as a control with requirements for availability, integrity, confidentiality, retention, monitoring, and failure handling.
 
-Mục tiêu không phải ghi mọi thứ. Mục tiêu là bảo đảm sự kiện quan trọng được ghi đúng, chuyển đến nơi lưu trữ có kiểm soát, có thể truy xuất khi cần, và hệ thống phát hiện được khi pipeline không còn đáng tin cậy.
+The goal is not to log everything. The goal is to ensure critical events are recorded accurately, delivered to controlled storage, retrievable when needed, and that the system detects when the pipeline becomes unreliable.
 
-## Logging nằm ở đâu trong kiến trúc?
+## Where does logging sit in architecture?
 
-Log thường được tạo tại browser, API gateway, application service, worker, database, cloud control plane, identity provider, network device và third-party integration. Log sau đó được agent hoặc collector chuyển đến pipeline xử lý, chuẩn hóa, lọc, lưu trữ và đưa vào SIEM/alerting.
+Logs are commonly generated at browsers, API gateways, application services, workers, databases, cloud control planes, identity providers, network devices, and third-party integrations. Agents or collectors then forward logs to processing pipelines for normalization, filtering, storage, and ingestion into SIEM/alerting.
 
 ~~~mermaid
 flowchart LR
@@ -29,125 +29,125 @@ flowchart LR
     HEALTH --> ALERT
 ~~~
 
-Sơ đồ mô tả đường đi khái quát. Một số nền tảng gửi audit event trực tiếp đến dịch vụ lưu trữ; một số ghi vào local spool trước khi forward. Cần xác định điểm nào có thể làm mất log, điểm nào có quyền sửa/xóa và nơi phát hiện pipeline failure.
+This diagram shows a general path. Some platforms send audit events directly to storage services; others write to a local spool before forwarding. Identify where logs can be dropped, who has permissions to edit/delete, and where pipeline failures are detected.
 
-## Các loại log cần phân biệt
+## Types of logs to distinguish
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| Application log | Theo dõi hoạt động và lỗi ứng dụng | Request failed, validation error |
-| Security event | Phát hiện hành vi hoặc trạng thái bảo mật | Login failure, policy deny, privilege change |
-| Audit log | Ghi nhận hành động có ý nghĩa kiểm toán | Ai đọc/xóa/export resource nào |
-| Infrastructure log | Theo dõi hạ tầng và control plane | IAM update, firewall change, instance event |
-| Network telemetry | Ghi nhận kết nối và luồng mạng | DNS, proxy, firewall, flow log |
-| Database audit | Theo dõi truy cập và thay đổi dữ liệu | Principal, statement, transaction |
-| Diagnostic/trace | Hỗ trợ debug và truy vết phân tán | Trace/span, stack trace, profiling |
+| Application log | Track application operations and errors | Request failed, validation error |
+| Security event | Detect security-relevant behaviors or states | Login failure, policy deny, privilege change |
+| Audit log | Record actions with audit significance | Who read/deleted/exported which resource |
+| Infrastructure log | Track infrastructure and control planes | IAM update, firewall change, instance event |
+| Network telemetry | Record connections and network flows | DNS, proxy, firewall, flow log |
+| Database audit | Track data access and modification | Principal, statement, transaction |
+| Diagnostic/trace | Support debugging and distributed tracing | Trace/span, stack trace, profiling |
 
-Các loại này có thể dùng chung pipeline nhưng không nên có cùng policy về retention, access, detail và failure behavior. Audit log quan trọng có thể cần durability và integrity mạnh hơn debug log. Trace có thể được sampling; audit event bắt buộc không nên bị sampling tùy tiện.
+These types may share pipelines, yet should not share identical policies for retention, access, detail, and failure behavior. Critical audit logs may need stronger durability and integrity than debug logs. Traces may be sampled; mandatory audit events must not be arbitrarily sampled.
 
-## Logging failure xảy ra như thế nào?
+## How do logging failures happen?
 
-### Không tạo được log
+### Failure to generate logs
 
-- Logger không được khởi tạo hoặc cấu hình sai.
-- Exception bị nuốt và không tạo event.
-- Code path nhạy cảm không gọi audit emitter.
-- Logging level hoặc filter loại bỏ sự kiện quan trọng.
-- Structured field không được serialize.
-- Async task kết thúc trước khi event được flush.
+- Logger uninitialized or misconfigured.
+- Exceptions swallowed without generating events.
+- Sensitive code paths omit audit emitter calls.
+- Logging levels or filters drop critical events.
+- Structured fields fail serialization.
+- Async tasks exit before events flush.
 
-### Không chuyển được log
+### Failure to transmit logs
 
-- Agent/collector dừng hoặc mất heartbeat.
-- Network, DNS, proxy hoặc TLS lỗi.
-- Credential của collector hết hạn hoặc bị thu hồi.
-- Queue, buffer hoặc broker đầy.
-- Pipeline bị rate limit hoặc backpressure.
-- Schema không tương thích khiến event bị drop.
+- Agents/collectors crash or lose heartbeats.
+- Network, DNS, proxy, or TLS errors.
+- Collector credentials expire or are revoked.
+- Queues, buffers, or brokers fill up.
+- Pipelines hit rate limits or backpressure.
+- Schema mismatches cause events to be dropped.
 
-### Không lưu được log
+### Failure to store logs
 
-- Disk/object store hết dung lượng hoặc quota.
-- Retention/lifecycle policy xóa sớm.
-- IAM hoặc ACL từ chối quyền ghi.
-- Partition/index bị lỗi.
-- KMS/key service không khả dụng.
-- Storage replication hoặc immutable retention không hoạt động.
+- Disks/object stores exhaust space or quotas.
+- Retention/lifecycle policies delete logs prematurely.
+- IAM or ACLs deny write permissions.
+- Partitions/indexes fail.
+- KMS/key services are unavailable.
+- Storage replication or immutable retention fails to function.
 
-### Log sai, thiếu hoặc không thể tin cậy
+### Inaccurate, incomplete, or untrustworthy logs
 
-- Clock skew làm sai timeline.
-- Event bị trùng, đảo thứ tự hoặc thiếu correlation ID.
-- Sampling/drop không được khai báo.
-- Log injection làm sai cấu trúc hoặc giả mạo event.
-- Attacker hoặc operator sửa/xóa log.
-- Redaction quá mức làm mất actor/resource/action cần thiết.
-- Parser thay đổi schema nhưng không version hóa.
-- Log ghi dữ liệu nhạy cảm không cần thiết.
+- Clock skew distorts timelines.
+- Events are duplicated, reordered, or lack correlation IDs.
+- Undeclared sampling or dropping.
+- Log injection breaks structure or forges events.
+- Attackers or operators modify/delete logs.
+- Over-redaction strips needed actor/resource/action fields.
+- Parsers alter schemas without versioning.
+- Logs record unnecessary sensitive data.
 
-## Vì sao logging failure là vấn đề bảo mật?
+## Why is logging failure a security issue?
 
-### Mất khả năng phát hiện
+### Loss of detection capability
 
-Nếu login failure, privilege change, export, access deny hoặc egress event không được ghi, detection rule không có dữ liệu để cảnh báo. Hệ thống có thể vẫn hoạt động nhưng khả năng quan sát bị suy giảm.
+If login failures, privilege changes, exports, access denials, or egress events are not logged, detection rules lack data to alert on. Systems may continue running while visibility degrades.
 
-### Mất khả năng điều tra
+### Loss of investigation capability
 
-Thiếu actor, resource, timestamp, correlation hoặc result khiến đội ứng phó không thể dựng lại chuỗi sự kiện. Không biết log bị thiếu trong thời gian nào cũng làm giảm độ tin cậy của kết luận.
+Missing actors, resources, timestamps, correlations, or results prevent responders from reconstructing event timelines. Not knowing when logs were missing also undermines confidence in conclusions.
 
-### Che giấu hành vi trái phép
+### Concealing unauthorized activity
 
-Attacker có thể tìm cách làm đầy log, tắt agent, sửa cấu hình logging, xóa event hoặc tạo lượng lớn event vô nghĩa để sự kiện quan trọng bị chìm.
+Attackers may deliberately flood logs, stop agents, alter logging configurations, delete events, or generate high volumes of noise to bury critical events.
 
-### Tạo thêm rò rỉ dữ liệu
+### Secondary data leakage
 
-Log chứa access token, session cookie, password, private key, request body hoặc thông tin cá nhân có thể trở thành nguồn rò rỉ thứ cấp. Log store thường được nhiều nhóm truy cập hơn database nghiệp vụ.
+Logs containing access tokens, session cookies, passwords, private keys, request bodies, or personal information can become secondary leak sources. Log stores are often accessible to more teams than operational databases.
 
-### Làm suy giảm availability
+### Availability degradation
 
-Nếu ứng dụng chặn mọi request khi collector mất kết nối, một lỗi logging có thể gây outage. Nếu ứng dụng bỏ qua mọi lỗi, audit quan trọng có thể biến mất. Failure policy phải phân biệt loại event và mức rủi ro.
+If an application blocks every request when a collector disconnects, a logging error can cause an outage. If an application ignores all errors, critical audits can vanish. Failure policies must differentiate event types and risk levels.
 
-## Event nào cần được ghi đáng tin cậy?
+## Which events must be logged reliably?
 
-Xác định event theo mục tiêu điều tra và yêu cầu nghiệp vụ:
+Determine events based on investigation goals and business requirements:
 
-- Authentication success/failure, MFA và session lifecycle.
-- Authorization allow/deny cho action nhạy cảm.
-- Privilege, role, group và trust policy change.
-- Create/read/update/delete/export dữ liệu quan trọng.
-- Secret/key access, rotation, revoke và policy change.
-- Admin action, break-glass và approval.
-- Network egress hoặc destination nhạy cảm.
-- CI/CD workflow, artifact publish và deployment.
-- Logging configuration, collector health và retention change.
-- Backup, restore, deletion và data sharing.
+- Authentication success/failure, MFA, and session lifecycle.
+- Authorization allow/deny for sensitive actions.
+- Privilege, role, group, and trust policy changes.
+- Create/read/update/delete/export of critical data.
+- Secret/key access, rotation, revocation, and policy changes.
+- Admin actions, break-glass access, and approvals.
+- Network egress or sensitive destinations.
+- CI/CD workflows, artifact publishing, and deployments.
+- Logging configuration, collector health, and retention changes.
+- Backups, restores, deletions, and data sharing.
 
-Không phải mọi request đọc một trang công khai đều cần audit bền vững. Cần xác định event quan trọng theo data class, action, threat model, regulation và khả năng điều tra.
+Not every read request for a public page requires durable auditing. Define critical events based on data classification, actions, threat models, regulations, and investigation needs.
 
-## Thiết kế security event đủ dùng
+## Designing sufficient security events
 
-Một event cần cho biết ai làm gì, trên tài nguyên nào, khi nào, trong ngữ cảnh nào và kết quả ra sao.
+An event must convey who did what, on which resource, when, in what context, and with what outcome.
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Event ID | Định danh duy nhất, hỗ trợ deduplication |
-| Event type | Loại sự kiện và schema version |
-| Event time | Thời điểm nguồn phát ghi nhận |
-| Ingestion time | Thời điểm pipeline nhận event |
-| Actor | User/service principal đã xác minh |
-| Action | Operation được thực hiện |
-| Resource | Resource reference và tenant scope |
-| Decision/result | Allow, deny, success, failure hoặc partial |
-| Reason code | Mã lý do an toàn cho điều tra |
-| Source | Service, host, workload và environment |
-| Request/correlation ID | Liên kết request và downstream activity |
-| Policy version | Policy/role version tại thời điểm quyết định |
-| Change reference | Ticket, approval hoặc deployment reference |
-| Integrity metadata | Sequence, signature hoặc storage reference khi cần |
+| Event ID | Unique identifier supporting deduplication |
+| Event type | Event category and schema version |
+| Event time | Time recorded by the emitting source |
+| Ingestion time | Time the pipeline received the event |
+| Actor | Verified user/service principal |
+| Action | Operation performed |
+| Resource | Resource reference and tenant scope |
+| Decision/result | Allow, deny, success, failure, or partial |
+| Reason code | Safe reason code for investigation |
+| Source | Service, host, workload, and environment |
+| Request/correlation ID | Link requests and downstream activity |
+| Policy version | Policy/role version at decision time |
+| Change reference | Ticket, approval, or deployment reference |
+| Integrity metadata | Sequence, signature, or storage reference when needed |
 
-Không ghi secret, password, access token, session cookie, private key hoặc toàn bộ payload chỉ để có thêm context. Dùng reference, pseudonymization hoặc field đã redacted. Event schema cần version hóa để consumer nhận biết thay đổi.
+Never log secrets, passwords, access tokens, session cookies, private keys, or full payloads just for extra context. Use references, pseudonymization, or redacted fields. Event schemas must be versioned so consumers detect changes.
 
-### Event mẫu
+### Sample event
 
 ~~~json
 {
@@ -170,385 +170,385 @@ Không ghi secret, password, access token, session cookie, private key hoặc to
 }
 ~~~
 
-Đây là metadata minh họa. Reference cần được bảo vệ để không thể suy ra danh tính hoặc tenant ngoài quyền. Event time và ingestion time được lưu riêng để hỗ trợ phân tích độ trễ và clock skew.
+This is illustrative metadata. References must be protected so identities or tenants cannot be inferred outside authorized scope. Event time and ingestion time are stored separately to analyze latency and clock skew.
 
-## Integrity và authenticity của log
+## Log integrity and authenticity
 
-Log có thể bị sửa bởi attacker đã chiếm host hoặc bởi operator có quyền quản trị quá rộng. Cần bảo vệ cả nguồn phát, pipeline và nơi lưu trữ.
+Logs can be altered by attackers compromising a host or by operators with overly broad administrative privileges. Protect emitters, pipelines, and storage.
 
-Biện pháp:
+Measures:
 
-- Tách quyền tạo log, quản trị pipeline, đọc log và xóa/retention.
-- Dùng append-only hoặc immutable storage cho audit quan trọng.
-- Gửi log ra khỏi workload để attacker không dễ xóa bản sao tập trung.
-- Bảo vệ collector identity và transport bằng TLS/mTLS phù hợp.
-- Ghi audit cho thao tác thay đổi logging config và retention.
-- Dùng sequence number, checksum, signature hoặc signed manifest khi cần phát hiện sửa đổi.
-- Bảo vệ key ký log trong KMS/HSM hoặc dịch vụ riêng.
-- Giới hạn ai có thể tắt agent, đổi destination hoặc giảm retention.
-- Kiểm thử restore và khả năng truy xuất log đã lưu.
+- Separate permissions for log generation, pipeline administration, log reading, and deletion/retention.
+- Use append-only or immutable storage for critical audits.
+- Forward logs off workloads so attackers cannot easily erase centralized copies.
+- Protect collector identities and transport using appropriate TLS/mTLS.
+- Audit changes to logging configurations and retention.
+- Use sequence numbers, checksums, signatures, or signed manifests when tamper detection is required.
+- Protect log-signing keys in KMS/HSM or a dedicated service.
+- Restrict who can stop agents, change destinations, or shorten retention.
+- Test restoring and querying stored logs.
 
-Checksum đơn lẻ không xác minh nguồn phát nếu attacker có thể thay cả log và checksum. Cần trust anchor, signature hoặc immutable store phù hợp.
+A standalone checksum does not verify the emitter if an attacker can modify both logs and checksums. Trust anchors, signatures, or immutable storage are needed.
 
-## Failure policy: fail-open hay fail-closed?
+## Failure policy: fail-open or fail-closed?
 
-Khi log pipeline lỗi, ứng dụng cần quyết định có tiếp tục thao tác hay không. Không có một lựa chọn đúng cho mọi event.
+When the log pipeline fails, applications must decide whether to proceed with operations. No single choice fits every event.
 
-### Fail-open có kiểm soát
+### Controlled fail-open
 
-Ứng dụng tiếp tục xử lý nghiệp vụ khi log không chuyển được ngay, đồng thời lưu event trong buffer/spool bền vững và phát cảnh báo. Phù hợp với telemetry vận hành hoặc event có thể gửi bù trong thời gian giới hạn.
+The application continues processing business operations when logs cannot be shipped immediately, while buffering events in durable buffers/spools and raising alerts. Suitable for operational telemetry or events that can be backfilled within a bounded window.
 
-Điều kiện:
+Conditions:
 
-- Có buffer/spool giới hạn và được bảo vệ.
-- Có retry/backoff và theo dõi drop count.
-- Có cảnh báo collector/pipeline failure.
-- Có quota và backpressure để tránh làm cạn tài nguyên.
-- Có quy trình reconcile event sau khi pipeline phục hồi.
+- Bounded, protected buffers/spools exist.
+- Retry/backoff and drop-count tracking exist.
+- Collector/pipeline failure alerts exist.
+- Quotas and backpressure prevent resource exhaustion.
+- Processes exist to reconcile events once pipelines recover.
 
-### Fail-closed có chọn lọc
+### Selective fail-closed
 
-Một số hành động nhạy cảm có thể phải dừng nếu không thể tạo audit record bắt buộc. Ví dụ, cấp quyền admin, thay đổi trust policy hoặc export dữ liệu có thể yêu cầu audit/approval bền vững trước khi commit.
+Some sensitive actions must stop if mandatory audit records cannot be generated. For example, granting admin rights, modifying trust policies, or exporting sensitive data may require durable audit/approval records before committing.
 
-Điều kiện:
+Conditions:
 
-- Quy định rõ event/action nào bắt buộc phải audit.
-- Không chặn toàn bộ ứng dụng vì một lỗi log không liên quan.
-- Có break-glass process được kiểm soát và ghi nhận riêng.
-- Có thông báo, owner và quy trình phục hồi.
-- Tránh deadlock khi audit sink phụ thuộc chính dịch vụ đang bị lỗi.
+- Explicitly define which events/actions require mandatory auditing.
+- Do not halt the entire application over unrelated logging errors.
+- Maintain controlled, separately recorded break-glass procedures.
+- Have notifications, owners, and recovery workflows.
+- Avoid deadlocks where audit sinks depend on the failing service itself.
 
-### Ma trận quyết định gợi ý
+### Suggested decision matrix
 
-| Loại event/action | Khi log sink lỗi | Cách xử lý |
+| Event/action type | When log sink fails | Handling approach |
 |---|---|---|
-| Debug/diagnostic | Thường fail-open | Drop có kiểm soát hoặc buffer ngắn hạn |
-| Operational metrics | Fail-open có cảnh báo | Buffer, aggregate và theo dõi loss |
-| Login/security telemetry | Không âm thầm bỏ qua | Buffer bền vững, cảnh báo và giới hạn |
-| Privilege/trust policy change | Có thể fail-closed | Yêu cầu audit bền vững hoặc approval |
-| Bulk export dữ liệu nhạy cảm | Có thể fail-closed | Không commit trước khi audit bắt buộc được ghi |
-| Routine business event | Theo yêu cầu nghiệp vụ | Outbox/retry để không mất event |
+| Debug/diagnostic | Usually fail-open | Controlled drop or short-term buffer |
+| Operational metrics | Fail-open with alert | Buffer, aggregate, and track loss |
+| Login/security telemetry | Do not silently ignore | Durable buffer, alert, and limits |
+| Privilege/trust policy change | May fail-closed | Require durable audit or approval |
+| Sensitive bulk data export | May fail-closed | Do not commit before mandatory audit is written |
+| Routine business events | Per business requirements | Outbox/retry to prevent event loss |
 
-Fail-closed không có nghĩa chờ vô hạn. Cần timeout, circuit breaker, bounded retry và quy trình phục hồi. Fail-open cũng không có nghĩa bỏ qua hoàn toàn; phải ghi nhận gap và tạo alert.
+Fail-closed does not mean waiting indefinitely. Timeouts, circuit breakers, bounded retries, and recovery workflows are required. Fail-open also does not mean ignoring failures; gaps must be recorded and alerts generated.
 
-## Buffer, queue và retry an toàn
+## Buffers, queues, and safe retries
 
-Nếu collector tạm thời không khả dụng, ứng dụng có thể dùng local spool hoặc transactional outbox để giữ event.
+If collectors are temporarily unavailable, applications can use local spools or transactional outboxes to retain events.
 
-### Local spool
+### Local spools
 
-- Dùng dung lượng giới hạn và quota riêng.
-- Mã hóa dữ liệu lưu tạm.
-- Phân quyền file và thư mục chặt.
-- Ghi sequence/event ID để phát hiện gap.
-- Retry theo exponential backoff có jitter.
-- Xóa bản tạm sau khi xác nhận gửi thành công theo policy.
-- Alert khi spool gần đầy hoặc event quá hạn.
+- Use bounded capacity and dedicated quotas.
+- Encrypt temporarily stored data.
+- Enforce tight file and directory permissions.
+- Record sequence/event IDs to detect gaps.
+- Retry with exponential backoff and jitter.
+- Delete temporary copies after delivery confirmation per policy.
+- Alert when spools near capacity or events age out.
 
 ### Transactional outbox
 
-Với business event gắn với thay đổi database, ghi event vào outbox cùng transaction nghiệp vụ. Worker đọc outbox và chuyển event đến log/event pipeline. Cách này giảm tình trạng database commit nhưng audit event bị mất do process crash.
+For business events tied to database changes, write events to an outbox within the same business transaction. Workers read the outbox and forward events to log/event pipelines. This prevents scenarios where a database commits yet audit events are lost due to process crashes.
 
-Outbox cần:
+Outboxes require:
 
-- Idempotency và deduplication.
-- Retry có giới hạn và dead-letter handling.
-- Monitoring backlog và age.
-- Quyền truy cập tách biệt.
-- Retention và cleanup sau khi xác nhận.
-- Reconciliation khi event bị lỗi schema hoặc destination.
+- Idempotency and deduplication.
+- Bounded retries and dead-letter handling.
+- Monitoring of backlog and age.
+- Segregated access permissions.
+- Retention and cleanup after confirmation.
+- Reconciliation when events fail schemas or destinations.
 
-Không dùng một queue chung không giới hạn cho mọi loại log. Security audit quan trọng có thể cần storage, priority và retention riêng.
+Do not use a single unbounded queue for all log types. Critical security audits may require dedicated storage, priority, and retention.
 
-## Backpressure, log flood và denial of service
+## Backpressure, log floods, and denial of service
 
-Attacker có thể gửi request tạo nhiều log, khiến collector, disk, queue hoặc SIEM quá tải. Logging failure có thể bị gây ra có chủ ý.
+Attackers may send requests generating excessive logs, overloading collectors, disks, queues, or SIEMs. Logging failures can be induced intentionally.
 
-Kiểm soát:
+Controls:
 
-- Rate limit theo actor, tenant, endpoint và event type.
-- Giới hạn request/body size và log field length.
-- Aggregate hoặc sample event có tần suất cao nhưng không sample audit bắt buộc.
-- Deduplicate event lặp.
-- Bảo vệ parser khỏi payload quá lớn hoặc cấu trúc lồng sâu.
-- Dùng quota và priority cho security/audit event.
-- Giới hạn queue backlog và dead-letter volume.
-- Theo dõi log bytes, event rate, drop rate và ingestion latency.
-- Alert khi log volume tăng/giảm bất thường.
+- Rate limit by actor, tenant, endpoint, and event type.
+- Cap request/body sizes and log field lengths.
+- Aggregate or sample high-frequency events, but never sample mandatory audits.
+- Deduplicate repetitive events.
+- Protect parsers against oversized payloads or deeply nested structures.
+- Apply quotas and priority to security/audit events.
+- Bound queue backlogs and dead-letter volumes.
+- Monitor log bytes, event rates, drop rates, and ingestion latency.
+- Alert when log volumes spike or drop abnormally.
 
-Không để một tenant hoặc endpoint làm cạn quota log của toàn hệ thống. Cần isolation hoặc fair-use policy giữa workload.
+Do not let one tenant or endpoint exhaust the entire system's logging quota. Workload isolation or fair-use policies are required.
 
-## Log injection và dữ liệu không tin cậy
+## Log injection and untrusted data
 
-Nếu ứng dụng ghi trực tiếp chuỗi do user kiểm soát, attacker có thể tạo dòng log giả, phá cấu trúc JSON, chèn newline hoặc làm sai parser.
+If applications log attacker-controlled strings directly, attackers can forge fake log lines, corrupt JSON structures, inject newlines, or confuse parsers.
 
-Biện pháp:
+Measures:
 
-- Dùng structured logging và serializer chuẩn.
-- Encode/sanitize ký tự điều khiển theo format.
-- Giới hạn độ dài và số lượng field.
-- Không nối chuỗi raw vào log line.
-- Phân biệt user input với field do hệ thống tạo.
-- Không tin timestamp, actor hoặc severity do client gửi.
-- Validate schema tại collector.
-- Giữ nguyên raw evidence trong storage an toàn nếu cần điều tra, đồng thời tạo view đã chuẩn hóa.
+- Use structured logging and standard serializers.
+- Encode/sanitize control characters per format.
+- Limit field lengths and field counts.
+- Never concatenate raw strings into log lines.
+- Separate user input from system-generated fields.
+- Never trust client-supplied timestamps, actors, or severities.
+- Validate schemas at collectors.
+- Keep raw evidence in secure storage if needed for investigation while producing normalized views.
 
-Không ghi toàn bộ payload để dễ debug. Nếu cần một mẫu, dùng dữ liệu tổng hợp hoặc bản redacted có approval và retention giới hạn.
+Do not log full payloads for debugging convenience. If samples are needed, use synthetic data or approved redacted versions with limited retention.
 
-## Confidentiality và access control cho log
+## Confidentiality and access control for logs
 
-Log có thể chứa dữ liệu nhạy cảm hơn dự kiến. Cần áp dụng:
+Logs often hold more sensitive data than anticipated. Apply:
 
-- Redaction token, cookie, password, secret và key.
-- Pseudonymization actor/customer reference khi phù hợp.
-- Field-level access control theo nhóm người dùng.
-- Tách audit security khỏi debug log.
-- Encryption in transit và at rest.
-- Retention theo loại log và yêu cầu pháp lý.
-- Legal hold có owner và audit.
-- Kiểm soát export/download và external sharing.
-- Quy trình xóa bản sao và backup theo policy.
+- Redaction of tokens, cookies, passwords, secrets, and keys.
+- Pseudonymization of actor/customer references where appropriate.
+- Field-level access control by user group.
+- Separating security audits from debug logs.
+- Encryption in transit and at rest.
+- Retention per log type and legal requirements.
+- Legal holds with owners and auditing.
+- Controls over exports/downloads and external sharing.
+- Deletion processes for copies and backups per policy.
 
-Không cho mọi developer đọc toàn bộ audit production chỉ vì họ có quyền xem application log. Quyền truy cập log cần theo purpose và data classification.
+Do not allow all developers to read full production audits just because they have access to application logs. Log access must match purpose and data classification.
 
-## Timestamp, ordering và correlation
+## Timestamps, ordering, and correlation
 
-Điều tra cần biết sự kiện xảy ra lúc nào và liên quan với request/job nào.
+Investigations require knowing when events occurred and which requests/jobs they relate to.
 
-Nguyên tắc:
+Principles:
 
-- Dùng UTC hoặc timezone rõ ràng.
-- Đồng bộ clock bằng nguồn thời gian được quản lý.
-- Lưu event time và ingestion time riêng.
-- Ghi trace/request/correlation/job/transaction ID.
-- Ghi attempt/retry number và sequence khi cần.
-- Không kết luận thứ tự nhân quả chỉ dựa trên ingestion time.
-- Đo clock skew và collector lag.
-- Giữ schema version để parser hiểu đúng event.
+- Use UTC or explicit timezones.
+- Synchronize clocks via managed time sources.
+- Store event time and ingestion time separately.
+- Record trace/request/correlation/job/transaction IDs.
+- Record attempt/retry numbers and sequences when needed.
+- Never infer causality solely from ingestion time.
+- Measure clock skew and collector lag.
+- Preserve schema versions so parsers interpret events accurately.
 
-Một event đến muộn không nhất thiết xảy ra muộn. Queue buffering, retry và collector outage có thể làm ingestion time cách xa event time.
+An event arriving late did not necessarily occur late. Queue buffering, retries, and collector outages can separate ingestion time from event time.
 
-## Giám sát sức khỏe logging pipeline
+## Monitoring logging pipeline health
 
-Logging pipeline cần telemetry độc lập để phát hiện khi chính nó ngừng hoạt động.
+Logging pipelines need independent telemetry to detect when they stop working.
 
-Các tín hiệu:
+Signals:
 
-- Collector heartbeat và agent version.
-- Event produced count so với event received count.
-- Queue backlog, oldest event age và retry count.
-- Dropped/invalid event count.
-- Ingestion latency và storage write error.
+- Collector heartbeats and agent versions.
+- Events produced count versus events received count.
+- Queue backlog, oldest event age, and retry counts.
+- Dropped/invalid event counts.
+- Ingestion latency and storage write errors.
 - Disk/spool utilization.
-- KMS/key access failure.
-- Schema rejection và parser error.
-- Log source coverage theo service/environment.
-- Audit gap và sequence discontinuity.
+- KMS/key access failures.
+- Schema rejections and parser errors.
+- Log source coverage across services/environments.
+- Audit gaps and sequence discontinuities.
 
-Nếu chỉ dựa vào log của chính pipeline để báo pipeline failure, khi pipeline chết có thể không còn nơi ghi alert. Dùng health signal hoặc monitoring path độc lập.
+If you rely solely on the pipeline's own logs to report pipeline failures, a dead pipeline cannot emit alerts. Use an independent health signal or monitoring path.
 
-## Phát hiện logging failure và hành vi can thiệp
+## Detecting logging failures and tampering
 
-Alert nên bao gồm:
+Alerts should cover:
 
-- Security event source đột ngột im lặng.
-- Collector heartbeat mất.
-- Audit event count giảm mạnh so với baseline.
-- Logging level/config bị thay đổi.
-- Agent bị dừng hoặc uninstall.
-- Log retention bị rút ngắn.
-- Audit storage permission hoặc KMS policy bị thay.
-- Queue backlog tăng và không được xử lý.
-- Spool gần đầy hoặc drop count tăng.
-- Có khoảng trống sequence hoặc event ID.
-- Một principal vừa thay đổi logging vừa thực hiện action nhạy cảm.
+- Security event sources suddenly going silent.
+- Lost collector heartbeats.
+- Audit event counts dropping sharply below baseline.
+- Logging levels/configurations being modified.
+- Agents stopped or uninstalled.
+- Log retention shortened.
+- Audit storage permissions or KMS policies modified.
+- Queue backlogs growing unprocessed.
+- Spools nearing full or drop counts rising.
+- Gaps in sequences or event IDs.
+- A principal changing logging settings right before performing sensitive actions.
 
-Một nguồn im lặng có thể do workload không hoạt động. Cần so sánh với request count, deployment, service health và expected event rate trước khi kết luận có can thiệp.
+A silent source might simply reflect an idle workload. Compare against request counts, deployments, service health, and expected event rates before concluding tampering.
 
-## Ví dụ: audit log bị mất khi cấp quyền admin
+## Example: audit logs lost when granting admin roles
 
-Một ứng dụng quản trị cho phép cấp role admin. Khi audit collector mất kết nối, code hiện tại vẫn cập nhật role nhưng log event không được ghi và lỗi bị bỏ qua.
+An administrative application allows granting admin roles. When the audit collector disconnects, existing code still updates the role while log events fail to write and errors are ignored.
 
-Rủi ro:
+Risks:
 
-- Không biết ai đã cấp role và cho ai.
-- Không có policy version hoặc approval reference.
-- Không xác định được thời gian quyền admin bắt đầu có hiệu lực.
-- Attacker có thể lợi dụng outage để thực hiện privilege escalation khó truy vết.
+- Unknown who granted the role and to whom.
+- Missing policy version or approval reference.
+- Cannot determine when admin privileges took effect.
+- Attackers could exploit outages to perform hard-to-trace privilege escalation.
 
-Thiết kế khắc phục:
+Remediation design:
 
-1. Xác định role grant là security-critical action và yêu cầu audit durable.
-2. Kiểm tra approval và separation of duties trước khi commit.
-3. Ghi business change và audit event qua transaction/outbox hoặc cơ chế bền vững tương đương.
-4. Nếu không thể bảo đảm audit bắt buộc, từ chối action theo fail-closed policy.
-5. Có break-glass path riêng với approver, expiry và audit sink độc lập.
-6. Alert khi collector/outbox backlog hoặc audit storage lỗi.
-7. Sau khi phục hồi, reconcile các event pending và xác minh role state.
+1. Classify role grants as security-critical actions requiring durable auditing.
+2. Check approvals and separation of duties before committing.
+3. Record business changes and audit events via transactions/outboxes or equivalent durable mechanisms.
+4. If mandatory auditing cannot be guaranteed, deny the action per fail-closed policy.
+5. Maintain a separate break-glass path with approvers, expiration, and an independent audit sink.
+6. Alert when collector/outbox backlogs grow or audit storage errors occur.
+7. After recovery, reconcile pending events and verify role states.
 
-### Event cần có
+### Required event fields
 
-- Actor và target principal.
-- Role/permission được cấp.
+- Actor and target principal.
+- Granted role/permissions.
 - Scope/tenant/resource.
-- Approval và purpose reference.
-- Policy version và decision.
-- Request/change ID và thời điểm.
-- Result và expiry của grant.
+- Approval and purpose reference.
+- Policy version and decision.
+- Request/change ID and timestamp.
+- Outcome and grant expiration.
 
-Không ghi credential hoặc token. Nếu cần điều tra, dùng identity reference và audit store có access control.
+Do not log credentials or tokens. For investigation, use identity references and access-controlled audit stores.
 
-## Ví dụ: log flood làm mất security event
+## Example: log flood dropping security events
 
-Một endpoint public ghi toàn bộ query string và user input. Attacker gửi request có payload lớn với tần suất cao. Log volume tăng, queue backlog lớn và collector bắt đầu drop event. Trong cùng thời gian, một alert về privilege change không được chuyển đến SIEM.
+A public endpoint logs full query strings and user input. An attacker sends high-frequency requests with large payloads. Log volume surges, queue backlogs grow, and collectors begin dropping events. Meanwhile, an alert about a privilege change fails to reach the SIEM.
 
-Khắc phục:
+Remediation:
 
-- Không log raw query/body.
-- Giới hạn field length và request size.
-- Rate limit theo actor/IP/tenant và endpoint.
-- Ưu tiên security audit event trong pipeline.
-- Tách queue hoặc quota cho audit quan trọng.
-- Theo dõi produced/received/drop count.
-- Alert khi event rate hoặc backlog lệch baseline.
-- Kiểm tra audit gap sau khi pipeline phục hồi.
+- Stop logging raw queries/bodies.
+- Limit field lengths and request sizes.
+- Rate limit by actor/IP/tenant and endpoint.
+- Prioritize security audit events in the pipeline.
+- Separate queues or quotas for critical audits.
+- Monitor produced/received/drop counts.
+- Alert when event rates or backlogs deviate from baseline.
+- Inspect audit gaps after pipeline recovery.
 
-## Thiết kế Logging failure inventory
+## Designing a logging failure inventory
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Log source ID | Service, host, database hoặc control plane |
-| Event class | Application, security, audit, infrastructure hoặc trace |
-| Required events | Event bắt buộc và mức độ ưu tiên |
-| Producer | Logger, audit emitter hoặc platform source |
-| Collector/pipeline | Agent, queue, parser và destination |
-| Delivery model | Synchronous, async, spool hoặc outbox |
-| Failure policy | Fail-open, fail-closed hoặc conditional |
-| Buffer/retry | Quota, TTL, backoff và dead-letter |
-| Integrity | Append-only, signature, sequence và access control |
-| Privacy | Redaction, pseudonymization và classification |
-| Retention | Hot, archive, legal hold và deletion |
-| Health signals | Heartbeat, lag, drop, queue và storage metrics |
-| Alert/owner | Detection rule và team chịu trách nhiệm |
-| Recovery | Reconcile, replay, restore và evidence |
-| Review | Last test, next review và change trigger |
+| Log source ID | Service, host, database, or control plane |
+| Event class | Application, security, audit, infrastructure, or trace |
+| Required events | Mandatory events and priority levels |
+| Producer | Logger, audit emitter, or platform source |
+| Collector/pipeline | Agent, queue, parser, and destination |
+| Delivery model | Synchronous, async, spool, or outbox |
+| Failure policy | Fail-open, fail-closed, or conditional |
+| Buffer/retry | Quota, TTL, backoff, and dead-letter |
+| Integrity | Append-only, signature, sequence, and access control |
+| Privacy | Redaction, pseudonymization, and classification |
+| Retention | Hot, archive, legal hold, and deletion |
+| Health signals | Heartbeat, lag, drop, queue, and storage metrics |
+| Alert/owner | Detection rules and responsible team |
+| Recovery | Reconcile, replay, restore, and evidence |
+| Review | Last test, next review, and change triggers |
 
-Không ghi secret hoặc payload production vào inventory. Dùng reference đến schema, collector config và evidence store.
+Do not store secrets or production payloads in the inventory. Reference schemas, collector configs, and evidence stores.
 
-## Quy trình khám phá và đánh giá Logging failure
+## Process for discovering and assessing logging failure
 
-### 1. Xác định event và nguồn log quan trọng
+### 1. Identify critical events and log sources
 
-Liệt kê security event, audit action, application log, infrastructure log và telemetry. Gắn data class, owner, retention và yêu cầu điều tra.
+List security events, audited actions, application logs, infrastructure logs, and telemetry. Assign data classification, owners, retention, and investigation requirements.
 
-### 2. Truy vết đường đi của log
+### 2. Trace the log path
 
-Theo dõi producer, local logger, agent, queue, parser, storage, SIEM và alert. Xác định mọi điểm có thể drop, buffer, sửa hoặc xóa.
+Follow producers, local loggers, agents, queues, parsers, storage, SIEM, and alerts. Identify every point where events can be dropped, buffered, altered, or deleted.
 
-### 3. Đánh giá failure mode
+### 3. Assess failure modes
 
-Kiểm tra logger init, permission, disk/quota, network, TLS, credential, queue, schema, parser, storage, KMS và retention.
+Inspect logger initialization, permissions, disk/quotas, networks, TLS, credentials, queues, schemas, parsers, storage, KMS, and retention.
 
-### 4. Đánh giá integrity, privacy và access
+### 4. Assess integrity, privacy, and access
 
-Kiểm tra append-only/immutable, source identity, signing, redaction, role truy cập, export và deletion. Tìm log injection và secret leakage.
+Check append-only/immutability, source identity, signing, redaction, access roles, exports, and deletion. Look for log injection and secret leakage.
 
-### 5. Xác định fail-open/fail-closed
+### 5. Define fail-open/fail-closed
 
-Phân loại event/action theo mức bắt buộc. Xác định buffer, timeout, retry, backpressure, circuit breaker và break-glass.
+Classify events/actions by mandatory requirement. Define buffers, timeouts, retries, backpressure, circuit breakers, and break-glass paths.
 
-### 6. Kiểm tra health monitoring
+### 6. Verify health monitoring
 
-Đối chiếu event produced/received, heartbeat, lag, drop count, queue backlog, storage error và source silence. Dùng monitoring path độc lập.
+Compare produced vs. received events, heartbeats, lag, drop counts, queue backlogs, storage errors, and source silence. Use independent monitoring paths.
 
-### 7. Kiểm thử có phạm vi
+### 7. Scoped testing
 
-Trong sandbox, mô phỏng collector down, disk full, queue full, credential expired, schema invalid, clock skew, log flood và access denied. Kiểm tra action nhạy cảm có tuân theo failure policy.
+In a sandbox, simulate collector down, disk full, queue full, expired credentials, invalid schemas, clock skew, log floods, and access denied. Verify sensitive actions adhere to failure policies.
 
-### 8. Ghi nhận và duy trì
+### 8. Document and maintain
 
-Lưu source, event class, failure mode, policy, owner, evidence, gap và remediation. Review khi thêm event, collector, storage, service hoặc retention rule.
+Record sources, event classes, failure modes, policies, owners, evidence, gaps, and remediation. Review whenever events, collectors, storage, services, or retention rules change.
 
-## Kiểm thử và xác minh sau khắc phục
+## Post-remediation testing and verification
 
-Kiểm thử cần chứng minh logging không im lặng khi lỗi:
+Testing must prove logging does not fail silently:
 
-- Security-critical event được tạo với schema hợp lệ.
-- Event có actor, action, resource, result và timestamp.
-- Collector mất kết nối tạo health alert.
-- Event quan trọng được buffer hoặc action bị từ chối theo policy.
-- Retry không tạo duplicate side effect hoặc mất audit.
-- Queue full/backpressure không làm cạn toàn bộ ứng dụng.
-- Disk full và storage permission failure được phát hiện.
-- Invalid schema được cách ly và cảnh báo.
-- Log injection không thể tạo event giả hoặc phá parser.
-- Token/secret và payload nhạy cảm được redacted.
-- Unauthorized log read/export/delete bị audit.
-- Retention, immutable storage và restore hoạt động.
-- Event time và ingestion time được phân biệt.
-- Sequence gap/drop count được theo dõi.
-- Recovery reconcile đầy đủ event pending.
-- Break-glass có approval, expiry và audit riêng.
+- Security-critical events are emitted with valid schemas.
+- Events include actor, action, resource, result, and timestamp.
+- Collector disconnects trigger health alerts.
+- Critical events are buffered or actions denied per policy.
+- Retries do not cause duplicate side effects or lose audits.
+- Queue full/backpressure does not exhaust the entire application.
+- Disk full and storage permission failures are detected.
+- Invalid schemas are quarantined and alerted on.
+- Log injection cannot forge fake events or break parsers.
+- Tokens/secrets and sensitive payloads are redacted.
+- Unauthorized log reads/exports/deletions are audited.
+- Retention, immutable storage, and restores function properly.
+- Event time and ingestion time are distinguished.
+- Sequence gaps/drop counts are tracked.
+- Recovery fully reconciles pending events.
+- Break-glass paths have approvals, expirations, and separate audits.
 
-Dùng dữ liệu tổng hợp và môi trường sandbox. Không gây log flood, tắt collector hoặc làm đầy storage production để kiểm thử. Khi test fail-open/fail-closed, xác minh cả availability, audit integrity và alert.
+Use synthetic data and sandbox environments. Never induce log floods, stop collectors, or fill production storage during tests. When testing fail-open/fail-closed, verify availability, audit integrity, and alerts together.
 
-## Duy trì logging theo vòng đời
+## Maintaining logging across the lifecycle
 
-Review lại khi:
+Re-review when:
 
-- Thêm service, event source, collector hoặc destination.
-- Thay schema, parser, sampling hoặc log level.
-- Thay IAM, KMS, storage, retention hoặc legal hold.
-- Thay queue, buffer, retry hoặc delivery model.
-- Thay authentication, authorization hoặc audit policy.
-- Thay network/proxy hoặc TLS configuration.
-- Có log gap, incident, tampering hoặc secret leakage.
-- Thay yêu cầu điều tra hoặc compliance.
-- Thực hiện migration, restore hoặc disaster recovery.
+- Adding services, event sources, collectors, or destinations.
+- Changing schemas, parsers, sampling, or log levels.
+- Modifying IAM, KMS, storage, retention, or legal holds.
+- Changing queues, buffers, retries, or delivery models.
+- Changing authentication, authorization, or audit policies.
+- Modifying network/proxy or TLS configurations.
+- Experiencing log gaps, incidents, tampering, or secret leakage.
+- Investigation or compliance requirements change.
+- Performing migrations, restores, or disaster recovery.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ security-critical source có heartbeat.
+- Percentage of security-critical sources with heartbeats.
 - Event produced-to-ingested ratio.
-- Drop rate và schema rejection rate.
-- Ingestion latency và oldest backlog age.
-- Số audit gap hoặc sequence discontinuity.
-- Số secret/PII redaction finding.
-- Tỷ lệ log source có owner và retention policy.
-- Thời gian phát hiện collector failure.
-- Thời gian reconcile event sau outage.
-- Tỷ lệ kiểm thử failure mode pass.
+- Drop rate and schema rejection rate.
+- Ingestion latency and oldest backlog age.
+- Number of audit gaps or sequence discontinuities.
+- Number of secret/PII redaction findings.
+- Percentage of log sources with owners and retention policies.
+- Time to detect collector failures.
+- Time to reconcile events after outages.
+- Failure-mode test pass rate.
 
-Không tối ưu bằng cách giảm log level hoặc xóa event bắt buộc để giảm chi phí. Tối ưu bằng event schema tốt, redaction, filtering có policy, quota và retention phù hợp.
+Do not optimize costs by lowering log levels or deleting mandatory events. Optimize via solid event schemas, redaction, policy-based filtering, quotas, and appropriate retention.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **Logging là best-effort nên lỗi có thể bỏ qua.** Một số audit/security event là control bắt buộc và cần failure policy.
-- **Fail-open luôn an toàn hơn để giữ availability.** Có hành động nhạy cảm cần audit bền vững trước khi commit.
-- **Fail-closed cho mọi log là an toàn.** Có thể biến collector outage thành outage toàn hệ thống.
-- **Có file log local nghĩa là đã lưu an toàn.** Attacker chiếm host có thể sửa/xóa; cần forward và bảo vệ tập trung.
-- **Không có alert nghĩa là không có sự kiện.** Collector có thể im lặng hoặc sampling/drop.
-- **Hash log là đủ chống sửa.** Digest cần trust anchor hoặc immutable reference.
-- **Log càng chi tiết càng tốt.** Payload logging có thể làm lộ secret và dữ liệu cá nhân.
-- **Debug log và audit log giống nhau.** Chúng có yêu cầu khác về retention, access và durability.
-- **HTTP request thành công nghĩa là audit đã được ghi.** Cần xác minh delivery và storage acknowledgement.
-- **Sampling áp dụng cho mọi event.** Audit quan trọng không nên bị sampling tùy tiện.
-- **Một queue không giới hạn giải quyết mọi lỗi.** Queue có thể đầy và tạo thêm failure.
-- **Collector health có thể chỉ ghi vào chính collector.** Cần monitoring path độc lập.
+- **"Logging is best-effort so errors can be ignored."** Certain audit/security events are mandatory controls requiring failure policies.
+- **"Fail-open is always safer to preserve availability."** Some sensitive actions require durable auditing prior to committing.
+- **"Fail-closed for every log is safe."** This can turn a collector outage into a full-system outage.
+- **"Local log files mean logs are safely stored."** Attackers compromising a host can edit/delete them; central forwarding and protection are required.
+- **"No alerts means no events happened."** Collectors may be silent, sampling, or dropping events.
+- **"Hashing logs is enough to prevent tampering."** Digests require trust anchors or immutable references.
+- **"More detailed logs are always better."** Payload logging can leak secrets and personal data.
+- **"Debug logs and audit logs are the same."** They carry distinct retention, access, and durability requirements.
+- **"A successful HTTP request means the audit was written."** Delivery and storage acknowledgments must be verified.
+- **"Sampling applies to all events."** Critical audits must not be arbitrarily sampled.
+- **"One unbounded queue solves all errors."** Queues can still fill up and cause cascading failures.
+- **"Collector health can be logged to the collector itself."** An independent monitoring path is needed.
 
-## Tự kiểm tra
+## Self-check
 
-1. Logging failure gồm những loại lỗi nào?
-2. Phân biệt application log, security event và audit log.
-3. Vì sao logging failure ảnh hưởng detection và incident response?
-4. Khi nào nên fail-open và khi nào nên fail-closed?
-5. Buffer, retry, outbox và dead-letter giúp xử lý failure ra sao?
-6. Làm thế nào ngăn log injection và secret leakage?
-7. Những tín hiệu nào giúp phát hiện collector im lặng hoặc drop event?
-8. Vì sao cần tách event time và ingestion time?
-9. Làm thế nào bảo vệ integrity và access control của log?
-10. Những failure mode nào cần được kiểm thử định kỳ?
+1. What failure categories comprise logging failure?
+2. Distinguish application logs, security events, and audit logs.
+3. Why does logging failure impact detection and incident response?
+4. When should a system fail-open versus fail-closed?
+5. How do buffers, retries, outboxes, and dead-letter handling address failures?
+6. How can log injection and secret leakage be prevented?
+7. Which signals help detect silent collectors or dropped events?
+8. Why separate event time and ingestion time?
+9. How are log integrity and access control protected?
+10. Which failure modes should be tested periodically?
 
-## Kết luận
+## Conclusion
 
-Logging failure có thể làm mất bằng chứng, che giấu hành vi trái phép hoặc tạo thêm rủi ro rò rỉ và denial of service. Hệ thống cần xác định event quan trọng, thiết kế schema đủ dùng, bảo vệ integrity/confidentiality, giám sát health độc lập và định nghĩa fail-open/fail-closed theo loại hành động. Buffer, retry, outbox, backpressure, redaction và immutable storage giúp duy trì độ tin cậy khi pipeline gặp sự cố. Kiểm thử collector outage, queue full, schema error, log flood và access failure giúp bảo đảm lỗi logging được phát hiện và xử lý có kiểm soát.
+Logging failure can erase evidence, conceal unauthorized activity, or introduce additional leakage and denial-of-service risks. Systems must define critical events, design sufficient schemas, protect integrity/confidentiality, monitor health independently, and define fail-open/fail-closed policies by action type. Buffers, retries, outboxes, backpressure, redaction, and immutable storage sustain reliability during pipeline disruptions. Testing collector outages, full queues, schema errors, log floods, and access failures ensures logging errors are detected and handled in a controlled manner.

@@ -1,486 +1,486 @@
-# Recovery: đặc tả và kiểm chứng yêu cầu phục hồi an toàn sau incident
+# Recovery: specifying and verifying safe recovery requirements after an incident
 
-## 1. Recovery cần khôi phục điều gì?
+## 1. What must recovery restore?
 
-Sau một incident, việc ứng dụng trả lại HTTP 200 chưa đủ để kết luận phục hồi thành công. Hệ thống có thể vẫn dùng khóa đã lộ, khôi phục quyền quản trị cũ, phục vụ dữ liệu bị sửa hoặc hoạt động mà không có audit.
+After an incident, an application returning HTTP 200 is not enough to conclude recovery succeeded. The system might still use exposed keys, restore old administrative privileges, serve tampered data, or operate without audits.
 
-Recovery là quá trình đưa các dịch vụ và hoạt động bị ảnh hưởng trở về trạng thái được chấp nhận, với dữ liệu, cơ chế bảo vệ và khả năng vận hành đã được kiểm chứng. Trong bài này, trọng tâm là phục hồi sau sự cố an toàn thông tin, không chỉ khởi động lại thành phần bị lỗi.
+Recovery is the process of returning affected services and operations to an acceptable state, with verified data, protective mechanisms, and operational capability. In this lesson, the focus is recovery after an information security incident, not merely restarting failed components.
 
-Trong chương Vận hành và incident của module Security Requirements, nhiệm vụ là chuyển mục tiêu phục hồi thành yêu cầu cụ thể: phục hồi dịch vụ nào, tới mốc dữ liệu nào, với quyền và cấu hình nào, trong thời hạn nào và dựa trên bằng chứng gì.
+In the Operations and Incident chapter of the Security Requirements module, the task is translating recovery objectives into concrete requirements: which services to recover, to which data point, with which permissions and configurations, within what deadline, and based on what evidence.
 
-NIST SP 800-61 Rev. 3 đặt hoạt động ứng phó và phục hồi trong bối cảnh quản trị rủi ro an ninh mạng. Cách tiếp cận này giúp liên kết chuẩn bị, xử lý incident và cải thiện khả năng phục hồi thay vì coi recovery là một thao tác kỹ thuật riêng lẻ. [Nguồn: NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final).
+NIST SP 800-61 Rev. 3 places response and recovery activities in the context of cybersecurity risk management. This approach links preparation, incident handling, and resilience improvement rather than treating recovery as an isolated technical operation. [Source: NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final).
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt phục hồi dữ liệu với phục hồi dịch vụ an toàn.
-- Đặc tả RTO, RPO, thứ tự phụ thuộc và tiêu chí sẵn sàng.
-- Liên kết recovery với xác thực, phân quyền, dữ liệu, logging và quản lý khóa.
-- Thiết kế điều kiện chuyển bước, tái kết nối và phản ứng khi kiểm chứng không đạt.
-- Xác định bằng chứng, kịch bản diễn tập và yêu cầu cần cải thiện sau incident.
+- Distinguish data restoration from safe service recovery.
+- Specify RTO, RPO, dependency order, and readiness criteria.
+- Link recovery with authentication, authorization, data, logging, and key management.
+- Design phase-transition conditions, reconnection, and responses when verification fails.
+- Define evidence, drill scenarios, and post-incident improvement requirements.
 
-Các mã yêu cầu, ngưỡng, thời gian và tình huống trong bài là ví dụ cho hệ thống giả định. Chúng phải được điều chỉnh theo đánh giá tác động nghiệp vụ, rủi ro và nghĩa vụ áp dụng; không phải giá trị mặc định của một tiêu chuẩn.
+Requirement IDs, thresholds, durations, and scenarios in this lesson are examples for a hypothetical system. They must be adjusted per business impact analysis, risks, and applicable obligations; they are not default values from a standard.
 
-## 2. Phân biệt các hoạt động liên quan
+## 2. Distinguishing related activities
 
-| Hoạt động | Mục đích | Điều chưa được chứng minh chỉ bằng hoạt động đó |
+| Activity | Purpose | What that activity alone does not prove |
 | --- | --- | --- |
-| Backup | Tạo bản sao có thể dùng cho các mục đích đã định | Bản sao còn truy cập được, sạch và khôi phục được nghiệp vụ |
-| Restore | Đưa dữ liệu hoặc trạng thái về từ một nguồn khôi phục | Dịch vụ an toàn, quyền đúng hoặc dữ liệu không bị sửa từ trước |
-| Failover | Chuyển hoạt động sang thành phần hoặc môi trường khác | Môi trường đích không có cùng lỗ hổng hoặc dữ liệu lỗi |
-| Containment | Hạn chế phạm vi và khả năng gây hại của incident | Nguyên nhân đã được xử lý hoặc hệ thống đã đủ điều kiện hoạt động lại |
-| Eradication | Xử lý nguyên nhân, hiện diện hoặc cơ chế duy trì của mối đe dọa trong phạm vi xác định | Mọi chức năng nghiệp vụ đã sẵn sàng |
-| Recovery | Khôi phục dịch vụ và khả năng bảo vệ theo điều kiện chấp nhận | Không còn bất kỳ điều chưa biết nào hoặc mọi rủi ro đã bằng không |
-| Business continuity | Duy trì hoạt động quan trọng, có thể bằng phương án thay thế | Toàn bộ hệ thống gốc đã được phục hồi |
+| Backup | Create copies usable for defined purposes | Copy is still accessible, clean, and able to restore business operations |
+| Restore | Bring data or state back from a recovery source | Service is safe, permissions are right, or data was not previously altered |
+| Failover | Shift operations to another component or environment | Target environment lacks the same vulnerability or bad data |
+| Containment | Limit incident scope and harm capability | Root cause handled or system meets conditions to operate again |
+| Eradication | Address threat root cause, presence, or persistence in defined scope | All business functions are ready |
+| Recovery | Restore services and protection capability under accepted conditions | Zero unknowns remain or all risk is zero |
+| Business continuity | Maintain critical operations, possibly via alternate methods | Entire original system has been recovered |
 
-Các hoạt động có thể chồng lấn. Nhóm recovery có thể chuẩn bị môi trường trong khi nhóm incident tiếp tục điều tra. Tuy nhiên, việc đưa một thành phần trở lại phục vụ cần thỏa điều kiện đã thống nhất cho thành phần và phạm vi đó.
+Activities can overlap. The recovery team can prepare environments while the incident team continues investigating. However, returning a component to service must satisfy agreed conditions for that component and scope.
 
-Không mặc định “bản mới nhất” là “bản phù hợp nhất”. Một bản sao gần hiện tại có thể đã chứa dữ liệu bị sửa hoặc cấu hình xâm nhập, trong khi một bản cũ hơn tạo khoảng mất dữ liệu vượt mục tiêu.
+Do not assume "newest copy" means "best copy." A recent backup may already contain tampered data or compromised configurations, whereas an older copy creates a data-loss interval exceeding targets.
 
-## 3. Bắt đầu từ dịch vụ nghiệp vụ và bản đồ phụ thuộc
+## 3. Starting from business services and dependency maps
 
-Đơn vị ưu tiên phục hồi nên gắn với chức năng nghiệp vụ và tác động, không chỉ tên máy chủ.
+Recovery priority units should tie to business functions and impact, not merely hostnames.
 
-Ví dụ chức năng xuất hóa đơn có thể phụ thuộc vào:
+For example, an invoicing export function may depend on:
 
-- Danh tính quản trị, xác thực người dùng và cơ chế thu hồi.
-- DNS, thời gian hệ thống, mạng và chính sách kết nối.
-- Khóa, bí mật ứng dụng và quyền truy cập nguồn backup.
-- Database, lưu trữ file, queue và worker.
-- Artifact, cấu hình và chính sách triển khai.
-- Audit, giám sát và kênh điều phối incident.
-- Hệ thống ngoài nhận thông báo hoặc giao dịch.
+- Admin identities, user authentication, and revocation mechanisms.
+- DNS, system time, networking, and connectivity policies.
+- Keys, application secrets, and backup source access permissions.
+- Databases, file storage, queues, and workers.
+- Artifacts, configurations, and deployment policies.
+- Audits, monitoring, and incident coordination channels.
+- External systems receiving notifications or transactions.
 
-Khôi phục database trước nhưng không có khóa giải mã hoặc quyền đăng nhập phù hợp có thể khiến bản sao chưa dùng được. Khôi phục worker trước khi đối soát queue có thể phát lại thao tác đã hoàn tất.
+Restoring a database first without decryption keys or proper login credentials can render the backup unusable. Restoring workers before reconciling queues can replay already-completed operations.
 
-### Phân cấp và thứ tự
+### Tiers and ordering
 
-Có thể xác định:
+An order can be defined:
 
-1. Năng lực cần để thực hiện recovery: quyền quản trị, tài liệu, kênh liên lạc và nguồn artifact.
-2. Nền tảng tin cậy và phụ thuộc bảo mật.
-3. Dữ liệu và dịch vụ nghiệp vụ theo mức ưu tiên.
-4. Các chức năng ít quan trọng hơn và công việc tồn đọng.
+1. Capabilities needed to execute recovery: admin rights, documentation, communication channels, and artifact sources.
+2. Trust foundations and security dependencies.
+3. Data and business services by priority.
+4. Lower-criticality functions and backlogged work.
 
-Đây là cách lập kế hoạch minh họa, không phải thứ tự cố định cho mọi hệ thống. Bản đồ phụ thuộc phải chỉ ra các vòng phụ thuộc và phương án khởi tạo khi hạ tầng chính không sẵn sàng.
+This is an illustrative planning approach, not a fixed order for every system. Dependency maps must identify circular dependencies and bootstrap methods when primary infrastructure is unavailable.
 
-NIST SP 800-184 nhấn mạnh lập kế hoạch, ưu tiên tài nguyên, xây playbook, kiểm thử và cải thiện recovery. Có thể dùng các chủ đề đó để cấu trúc yêu cầu phục hồi trong vòng đời phát triển. [Nguồn: NIST SP 800-184](https://csrc.nist.gov/pubs/sp/800/184/final).
+NIST SP 800-184 emphasizes planning, prioritizing resources, building playbooks, testing, and improving recovery. Those themes can structure recovery requirements across the development lifecycle. [Source: NIST SP 800-184](https://csrc.nist.gov/pubs/sp/800/184/final).
 
-## 4. RTO, RPO và điều kiện sẵn sàng
+## 4. RTO, RPO, and readiness conditions
 
-### 4.1. RTO là mục tiêu, không phải tên một tác vụ
+### 4.1. RTO is a target, not a task name
 
-Recovery Time Objective là mục tiêu thời gian phục hồi. Để kiểm chứng, cần định nghĩa mốc bắt đầu và điều kiện kết thúc cho đúng dịch vụ.
+Recovery Time Objective is the recovery time target. To verify it, define start milestone and completion conditions for the exact service.
 
-Trong ví dụ:
+In the example:
 
-- t0 là thời điểm dịch vụ bị gián đoạn bởi sự cố giả lập đã xác định.
-- t_ready là lúc chức năng đạt toàn bộ điều kiện sẵn sàng đã thống nhất.
-- Thời gian phục hồi quan sát được là t_ready - t0.
-- RTO của chức năng xuất hóa đơn được giả định là tối đa 2 giờ.
+- t0 is the time the service is disrupted by the defined simulated incident.
+- t_ready is when the function meets all agreed readiness conditions.
+- Observed recovery time is t_ready - t0.
+- RTO of the invoice export function is assumed to be at most 2 hours.
 
-Nếu t0 của hợp đồng là thời điểm gián đoạn, không được chỉ đo từ lúc kỹ sư bắt đầu restore. Thời gian phát hiện, điều phối và chuẩn bị có thể ảnh hưởng kết quả.
+If the contract's t0 is disruption time, do not measure only from when an engineer starts restoring. Detection, coordination, and preparation time can affect the result.
 
-### 4.2. RPO gắn với dữ liệu thực sự khôi phục được
+### 4.2. RPO ties to actually recoverable data
 
-Recovery Point Objective xác định mục tiêu về điểm dữ liệu cần khôi phục. Với cách đo theo thời gian trong ví dụ:
+Recovery Point Objective defines the target data point to recover. Under time-based measurement in the example:
 
-- t_data là mốc dữ liệu nhất quán cuối cùng khôi phục được trước t0.
-- Khoảng dữ liệu mất tính theo thời gian là t0 - t_data.
-- RPO được giả định là tối đa 15 phút.
+- t_data is the latest consistent data milestone recoverable before t0.
+- Data loss interval in time is t0 - t_data.
+- RPO is assumed to be at most 15 minutes.
 
-Thời gian tạo file backup không tự là t_data. Một snapshot mới có thể còn thiếu giao dịch nhất quán hoặc phụ thuộc cần thiết.
+Backup file creation timestamp is not automatically t_data. A recent snapshot might still lack consistent transactions or required dependencies.
 
-### 4.3. “Sẵn sàng” phải bao gồm bảo mật
+### 4.3. "Readiness" must include security
 
-t_ready không nên chỉ là lúc process chạy hoặc health check trả 200. Cần các điều kiện cụ thể về chức năng, dữ liệu, xác thực, quyền, khóa, audit và giới hạn vận hành.
+t_ready should not be merely when processes run or health checks return 200. Concrete conditions are needed for functionality, data, authentication, permissions, keys, audits, and operational limits.
 
-Nếu tổ chức cho phép phục hồi một phần, định nghĩa mức dịch vụ đó và mục tiêu riêng. Việc mở chế độ chỉ đọc không tự chứng minh RTO của chức năng xuất hoặc ghi dữ liệu đã đạt.
+If the organization permits partial recovery, define that service level and separate targets. Opening read-only mode does not prove RTO of export or write functions has been met.
 
-## 5. Chuyển mục tiêu thành yêu cầu phục hồi
+## 5. Translating objectives into recovery requirements
 
-Một yêu cầu recovery nên có phạm vi, kịch bản, tiền điều kiện, kết quả, thời hạn, người sở hữu và bằng chứng. Không chỉ ghi tên công cụ backup hoặc một câu “có kế hoạch DR”.
+A recovery requirement should include scope, scenario, preconditions, outcomes, deadlines, owner, and evidence. Do not merely list a backup tool name or write "have a DR plan."
 
-Bộ yêu cầu minh họa cho dịch vụ hóa đơn:
+Illustrative requirement set for the invoicing service:
 
-| Mã | Yêu cầu | Bằng chứng hoặc tiêu chí chấp nhận |
+| Code | Requirement | Evidence or acceptance criteria |
 | --- | --- | --- |
-| REC-01 | Phục hồi chức năng xuất hóa đơn trong 2 giờ theo mốc đã định | Timeline và kiểm tra nghiệp vụ hoàn tất trên môi trường phục hồi |
-| REC-02 | Khôi phục mốc dữ liệu nhất quán đáp ứng RPO 15 phút | Mốc giao dịch, đối soát dữ liệu và phép tính khoảng mất |
-| REC-03 | Quyền truy cập quản trị và người dùng sau phục hồi tuân thủ policy hiện hành | Ca hợp lệ, ca bị cấm, trạng thái tài khoản và cấu hình hiệu lực |
-| REC-04 | Không đưa lại bí mật hoặc thông tin truy cập đã xác định bị lộ vào sử dụng | Kế hoạch thay thế, kết quả thu hồi và kiểm tra phụ thuộc |
-| REC-05 | Dữ liệu và nguồn phục hồi được đánh giá phù hợp với incident | Nguồn gốc, kiểm tra toàn vẹn, đánh giá nhiễm bẩn và giới hạn kết luận |
-| REC-06 | Audit và giám sát bắt buộc hoạt động trước khi phục vụ phạm vi nhạy cảm | Sự kiện thử đầu cuối, truy vấn và phản ứng khi thiếu bằng chứng |
-| REC-07 | Queue, worker và tích hợp ngoài không gây tác dụng phụ trùng hoặc sai phạm vi | Đối soát trạng thái, khóa nghiệp vụ và ca phát lại có kiểm soát |
-| REC-08 | Đưa dịch vụ trở lại theo điều kiện được duyệt và có phương án xử lý khi kiểm tra không đạt | Quyết định chuyển bước, giới hạn lưu lượng, trigger hạn chế hoặc dừng |
+| REC-01 | Restore invoice export function within 2 hours per defined milestone | Timeline and completed business checks in recovery environment |
+| REC-02 | Restore consistent data milestone meeting 15-minute RPO | Transaction milestone, data reconciliation, and loss interval calculation |
+| REC-03 | Post-recovery admin and user access rights comply with current policy | Valid cases, forbidden cases, account states, and effective configurations |
+| REC-04 | Do not reintroduce secrets or credentials identified as exposed | Rotation plan, revocation results, and dependency checks |
+| REC-05 | Data and recovery sources are assessed suitable for the incident | Provenance, integrity checks, contamination assessment, and conclusion limits |
+| REC-06 | Mandatory audits and monitoring operate before serving sensitive scope | End-to-end test events, queries, and response when evidence is missing |
+| REC-07 | Queues, workers, and external integrations do not cause duplicate side effects or wrong scope | State reconciliation, business keys, and controlled replay cases |
+| REC-08 | Return service under approved conditions with handling plan when checks fail | Gate decision, traffic limits, restriction or halt triggers |
 
-Mỗi hàng cần được cụ thể hóa theo kiến trúc. Nếu một tiêu chí chưa có cách kiểm chứng, đó là khoảng trống của đặc tả hoặc khả năng quan sát cần xử lý trước incident.
+Each row must be made concrete per architecture. If a criterion lacks a verification method, that is a specification or observability gap to address prior to an incident.
 
-### Năm nhóm yêu cầu bảo mật trong recovery
+### Five security requirement groups in recovery
 
-**Xác thực:** khôi phục cơ chế nhận diện đúng chủ thể, phương thức quản trị và khả năng thu hồi; không mở đường đăng nhập tạm thời vô thời hạn.
+**Authentication:** restore mechanisms recognizing proper principals, administrative methods, and revocation capabilities; do not open indefinite temporary login paths.
 
-**Phân quyền:** đối chiếu quyền hiệu lực với nguồn có thẩm quyền. Snapshot cũ có thể đưa lại tài khoản đã bị khóa hoặc quyền đã bị thu hồi.
+**Authorization:** reconcile effective permissions against authoritative sources. Old snapshots can bring back locked accounts or revoked permissions.
 
-**Dữ liệu:** kiểm tra nguồn, tính nhất quán, mã hóa và phạm vi sử dụng. Bản sao dùng để phục hồi cũng cần được bảo vệ khi truyền và lưu.
+**Data:** check sources, consistency, encryption, and usage scope. Copies used for recovery also need protection in transit and at rest.
 
-**Logging:** giữ khả năng ghi nhận ai thay đổi gì trong quá trình recovery và quan sát dịch vụ sau khi mở lại.
+**Logging:** maintain capability to record who changed what during recovery and observe the service after reopening.
 
-**Phục hồi:** chứng minh chức năng nghiệp vụ, thời gian và mốc dữ liệu đạt mục tiêu, cùng các giới hạn còn tồn tại.
+**Recovery:** prove business functions, timings, and data milestones meet targets, along with remaining limitations.
 
-Các nhóm có quan hệ phụ thuộc. Một ứng dụng đã có dữ liệu nhưng chưa có danh tính tin cậy hoặc audit bắt buộc có thể chưa đạt điều kiện phục vụ.
+The groups are interdependent. An application with data yet lacking trusted identities or mandatory audits may still fail service readiness conditions.
 
-## 6. Chuẩn bị năng lực recovery trước incident
+## 6. Preparing recovery capabilities before an incident
 
-### 6.1. Nguồn dữ liệu và môi trường phục hồi
+### 6.1. Data sources and recovery environments
 
-Cần đặc tả loại bản sao, phiên bản, vị trí, quyền, cơ chế bảo vệ và cách xác định bản sao có thể dùng. Một nguồn cùng chịu quyền quản trị đã bị xâm nhập có thể không còn cung cấp mức độc lập mong muốn.
+Specify copy types, versions, locations, permissions, protection mechanisms, and how usable copies are identified. A source sharing compromised administrative privileges may no longer provide desired independence.
 
-Các câu hỏi thiết kế gồm:
+Design questions include:
 
-- Quyền bị chiếm ở môi trường chính có thể sửa hoặc xóa bản sao không?
-- Khóa cần để đọc bản sao có sẵn khi hệ thống quản lý chính bị gián đoạn không?
-- Có lịch sử đủ để chọn điểm trước thời gian nghi bị xâm nhập không?
-- Có thể dựng môi trường phục hồi mà không phụ thuộc hoàn toàn vào hạ tầng bị ảnh hưởng không?
-- Tài liệu, artifact và cấu hình tin cậy có thể truy cập bằng con đường phù hợp không?
+- Can compromised privileges in the primary environment modify or delete backups?
+- Are keys needed to read backups available when primary management systems are disrupted?
+- Is there enough history to pick a point prior to suspected intrusion time?
+- Can a recovery environment be built without depending entirely on affected infrastructure?
+- Are documentation, artifacts, and trusted configs accessible via an appropriate path?
 
-Cơ chế lưu bất biến hoặc offline có thể hỗ trợ bảo vệ nguồn phục hồi, nhưng vẫn cần kiểm tra điều kiện quyền, khóa, thời hạn và khả năng sử dụng. Tên tính năng của sản phẩm chưa là bằng chứng đủ.
+Immutable or offline storage can help protect recovery sources, yet permissions, keys, retention, and usability still require checking. A product feature name alone is not sufficient evidence.
 
-### 6.2. Danh tính, bí mật và quyền khẩn cấp
+### 6.2. Identities, secrets, and emergency access
 
-Lập trước cách truy cập quản trị khi IdP hoặc hệ thống thông thường không sẵn sàng: người được phép, điều kiện kích hoạt, xác thực, phạm vi, audit và thời điểm kết thúc.
+Establish upfront how administrative access works when the normal IdP or systems are unavailable: authorized personnel, activation conditions, authentication, scope, audit, and termination timing.
 
-Kế hoạch thay thế bí mật phải xét thứ tự phụ thuộc. Nếu thay hoặc hủy khóa duy nhất đọc được backup trước khi có phương án chuyển đổi, recovery có thể bị chặn. Canadian Centre for Cyber Security lưu ý tránh thay những thông tin truy cập cần để khôi phục theo cách làm mất khả năng phục hồi, đồng thời hướng dẫn phục hồi trong môi trường sạch được cách ly. [Nguồn: Ransomware playbook ITSM.00.099](https://www.cyber.gc.ca/en/guidance/ransomware-playbook-itsm00099).
+Secret rotation plans must account for dependency order. Rotating or destroying the sole key able to read backups before having a transition plan can block recovery. The Canadian Centre for Cyber Security notes avoiding changing credentials needed for restoration in ways that lose recoverability, and guides recovering in an isolated clean environment. [Source: Ransomware playbook ITSM.00.099](https://www.cyber.gc.ca/en/guidance/ransomware-playbook-itsm00099).
 
-Giữ quyền cần thiết để giải mã một bản sao lịch sử không đồng nghĩa tiếp tục dùng bí mật đã lộ cho dịch vụ đang chạy. Phải phân tách mục đích, quyền và kế hoạch thay thế rõ ràng.
+Retaining keys needed to decrypt historical backups does not mean continuing to use exposed secrets for running services. Clearly separate purposes, permissions, and rotation plans.
 
-### 6.3. Quy trình có thể thực hiện
+### 6.3. Executable procedures
 
-Playbook cần đủ cụ thể để người trực biết tiền điều kiện, đầu vào, đầu ra, chủ sở hữu, thời gian dự kiến và điểm phải dừng. Cần có cách liên lạc và xác thực người điều phối khi một kênh thông thường không còn đáng tin.
+Playbooks must be concrete enough that on-call engineers know preconditions, inputs, outputs, owners, expected durations, and stop points. Methods to contact and authenticate coordinators are needed when normal channels are no longer trusted.
 
-Một checklist không có người phụ trách hoặc không biết lấy khóa ở đâu khó có giá trị trong incident. Năng lực thực hiện cần được kiểm chứng bằng diễn tập phù hợp.
+A checklist without an owner or without knowing where to obtain keys has little value during an incident. Execution capability must be verified through appropriate drills.
 
-## 7. Quy trình phục hồi có điều kiện chuyển bước
+## 7. Gated recovery workflow
 
-Một luồng minh họa:
+An illustrative flow:
 
 ~~~mermaid
 flowchart TD
-    A["Kích hoạt recovery theo phạm vi incident"] --> B["Chọn nguồn và điểm dữ liệu"]
-    B --> C["Dựng môi trường, khôi phục kiểm soát nền tảng"]
-    C --> D["Phục hồi dữ liệu và chức năng"]
-    D --> E{"Đạt điều kiện dữ liệu, bảo mật và nghiệp vụ?"}
-    E -->|"Chưa đạt"| F["Giữ giới hạn, xử lý nguyên nhân và kiểm chứng lại"]
+    A["Activate recovery per incident scope"] --> B["Select source and data point"]
+    B --> C["Build environment, restore foundation controls"]
+    C --> D["Restore data and functions"]
+    D --> E{"Meet data, security, and business criteria?"}
+    E -->|"Not met"| F["Keep limits, address cause, and re-verify"]
     F --> C
-    E -->|"Đạt"| G["Mở lại theo phạm vi được quyết định"]
-    G --> H["Giám sát tăng cường và đối soát"]
-    H --> I{"Ổn định theo điều kiện kết thúc?"}
-    I -->|"Chưa"| F
-    I -->|"Đạt"| J["Kết thúc giai đoạn recovery, theo dõi cải tiến"]
+    E -->|"Met"| G["Reopen per decided scope"]
+    G --> H["Heightened monitoring and reconciliation"]
+    H --> I{"Stable per exit criteria?"}
+    I -->|"No"| F
+    I -->|"Yes"| J["Close recovery phase, track improvements"]
 ~~~
 
-Luồng này không thay quy trình điều tra hoặc containment. Nếu kiểm tra phát hiện dấu hiệu mối đe dọa còn hoạt động, cần phối hợp lại với điều phối incident thay vì chỉ chạy restore thêm lần nữa.
+This flow does not replace investigation or containment workflows. If checks uncover signs the threat remains active, coordinate back with incident coordination rather than simply running restore again.
 
-### Điều kiện 1: đủ căn cứ chọn nguồn
+### Gate 1: sufficient basis to select source
 
-Xác định nguồn, mốc dữ liệu, cách kiểm tra, phạm vi ảnh hưởng và những điều chưa biết. Không chỉ chọn bản có timestamp gần nhất.
+Identify source, data milestone, verification method, impact scope, and unknowns. Do not pick solely by newest timestamp.
 
-### Điều kiện 2: môi trường và kiểm soát nền tảng sẵn sàng
+### Gate 2: environment and foundation controls ready
 
-Xác nhận môi trường phục hồi có ranh giới kết nối phù hợp, artifact và cấu hình được kiểm soát, danh tính quản trị đúng và cơ chế quan sát hoạt động.
+Confirm the recovery environment has suitable connectivity boundaries, controlled artifacts and configurations, accurate admin identities, and active observability mechanisms.
 
-### Điều kiện 3: dữ liệu và nghiệp vụ đạt
+### Gate 3: data and business checks pass
 
-Kiểm tra tính nhất quán, khóa tham chiếu hoặc bất biến nghiệp vụ cần thiết, mốc dữ liệu, trạng thái tác vụ và các giao dịch liên quan. Kiểm tra cả hành vi hợp lệ và hành vi phải bị từ chối.
+Check consistency, referential keys or required business invariants, data milestone, task states, and relevant transactions. Test both allowed behaviors and behaviors that must be denied.
 
-### Điều kiện 4: cho phép chuyển lưu lượng
+### Gate 4: traffic transition authorized
 
-Người có thẩm quyền quyết định dựa trên bằng chứng, phạm vi, rủi ro còn lại và tiêu chí chuyển bước. Có thể mở một phần nếu đã có điều kiện riêng cho mức dịch vụ đó.
+Authorized decision makers decide based on evidence, scope, residual risk, and transition criteria. Partial reopening is possible if separate criteria exist for that service level.
 
-Trước khi cho ghi dữ liệu, cần xác định nguồn có thẩm quyền và xử lý việc các node cũ có thể quay lại. Hai phía cùng nhận ghi có thể tạo dữ liệu không nhất quán.
+Before allowing data writes, identify the authoritative source and handle old nodes possibly returning. Two sides accepting writes simultaneously can produce inconsistent data.
 
-### Điều kiện 5: quan sát và kết thúc
+### Gate 5: monitoring and closure
 
-Theo dõi các tín hiệu nghiệp vụ và bảo mật trong khoảng đã quy định. Nếu xuất hiện dấu hiệu tái xâm nhập, sai dữ liệu, lỗi quyền hoặc thiếu audit bắt buộc, thực hiện phản ứng đã chuẩn bị.
+Monitor business and security signals for the defined duration. If signs of re-intrusion, data errors, permission bugs, or missing mandatory audits appear, execute prepared responses.
 
-Đưa dịch vụ trở lại không đồng nghĩa xóa ngay môi trường điều tra hoặc dữ liệu incident. Việc giữ, chuyển giao và xử lý bằng chứng cần theo quy trình riêng có liên quan.
+Returning the service does not mean immediately deleting investigation environments or incident data. Retention, handoff, and handling of evidence must follow related processes.
 
-## 8. Đánh giá nguồn khôi phục và dữ liệu đáng tin cậy
+## 8. Assessing recovery sources and trusted data
 
-### 8.1. Toàn vẹn file không đồng nghĩa dữ liệu sạch
+### 8.1. File integrity does not equal clean data
 
-Checksum hoặc chữ ký phù hợp có thể hỗ trợ xác nhận hiện vật không đổi so với nguồn tham chiếu được tin cậy. Nó không tự chứng minh bản sao không chứa thay đổi trái phép đã tồn tại trước lúc backup.
+Appropriate checksums or signatures can help verify an artifact is unchanged relative to a trusted reference source. They do not prove the copy lacks unauthorized changes existing before the backup was taken.
 
-Cần kết hợp các căn cứ phù hợp:
+Combine appropriate grounds:
 
-- Nguồn gốc và quyền tạo, sửa hoặc xóa bản sao.
-- Mốc dữ liệu và khoảng thời gian có thể bị ảnh hưởng.
-- Dấu hiệu kỹ thuật đã biết trong phạm vi điều tra.
-- So sánh cấu hình, artifact và dữ liệu với baseline đáng tin cậy.
-- Bất biến nghiệp vụ và nguồn đối soát độc lập khi có.
-- Kết quả thử phục hồi trong môi trường được kiểm soát.
+- Provenance and permissions to create, modify, or delete backups.
+- Data milestone and potentially affected time interval.
+- Known technical indicators within investigation scope.
+- Comparing configurations, artifacts, and data against trusted baselines.
+- Business invariants and independent reconciliation sources when available.
+- Test restoration results in controlled environments.
 
-Một phép quét không phát hiện mã độc chỉ hỗ trợ kết luận trong khả năng và phạm vi của phép quét. Không ghi “chắc chắn sạch” nếu chưa có căn cứ cho mức khẳng định đó.
+A malware scan finding nothing supports conclusions only within that scan's capability and scope. Do not write "definitely clean" without grounds for that level of certainty.
 
-### 8.2. Điểm phục hồi gần nhất có thể không dùng được
+### 8.2. Nearest recovery point may be unusable
 
-Nếu bản mới nhất đã chứa dữ liệu bị sửa, chọn bản cũ hơn có thể cần thiết nhưng làm tăng khoảng mất dữ liệu. Khi khoảng đó vượt RPO, ghi nhận không đạt mục tiêu và đưa ra quyết định theo thẩm quyền.
+If the newest copy already contains tampered data, choosing an older copy may be necessary yet increases data loss. When that interval exceeds RPO, record non-compliance and escalate decisions per authority.
 
-Có thể xem xét tái lập giao dịch từ nguồn đáng tin cậy, nhưng phải đánh giá từng loại dữ liệu. Phát lại toàn bộ nhật ký thay đổi có thể đưa lại chính thao tác trái phép. Không tự coi replay là cách chứng minh mọi giao dịch đều đúng.
+Transaction reconstruction from trusted sources may be considered, yet must evaluate each data type. Replaying the entire change log could reintroduce the very unauthorized operations. Do not assume replay proves every transaction is valid.
 
-### 8.3. Các thành phần không có cùng điểm thời gian
+### 8.3. Components do not share the same point in time
 
-Database, object storage, queue, chỉ mục tìm kiếm và hệ thống ngoài có thể không ở cùng mốc. Cần xác định nguồn có thẩm quyền cho từng trạng thái và cách xử lý chênh lệch.
+Databases, object storage, queues, search indexes, and external systems may sit at different milestones. Identify the authoritative source for each state and how to handle discrepancies.
 
-Ví dụ database ghi một hóa đơn đã phát hành nhưng queue từ bản cũ vẫn có tác vụ gửi. Nếu worker chạy lại ngay, khách hàng có thể nhận lặp hoặc một tích hợp bị gọi thêm lần nữa.
+For instance, a database records an invoice issued while a queue from an old backup still holds the send task. If workers run immediately, customers may receive duplicates or an integration may be called again.
 
-Yêu cầu cần quy định khóa nghiệp vụ, tính lặp an toàn ở phạm vi hỗ trợ và đối soát trước khi phát lại. Với trường hợp không xác định được giao dịch ngoài đã hoàn tất hay chưa, cần quy trình xử lý cụ thể thay vì tự gửi lại vô điều kiện.
+Requirements must specify business keys, idempotency within supported scope, and reconciliation before replay. When uncertain whether an external transaction completed, follow a specific handling procedure rather than unconditionally resending.
 
-## 9. Tình huống: phục hồi dịch vụ hóa đơn sau xâm nhập
+## 9. Scenario: recovering the invoicing service after intrusion
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Giả sử thông tin truy cập của một worker bị lộ. Có bằng chứng dữ liệu bị sửa trong một khoảng thời gian và dịch vụ xuất hóa đơn phải dừng để xử lý.
+Suppose a worker's credentials were exposed. Evidence shows data was tampered with during an interval and the invoice export service had to stop for handling.
 
-Mục tiêu đã phê duyệt là RTO 2 giờ và RPO 15 phút, cùng các tiêu chí REC-03 đến REC-08. Dịch vụ chỉ đạt trạng thái sẵn sàng khi chức năng, dữ liệu, xác thực, quyền và audit thỏa điều kiện đã định.
+Approved targets are 2-hour RTO and 15-minute RPO, alongside criteria REC-03 through REC-08. The service reaches readiness only when functions, data, authentication, permissions, and audits meet defined criteria.
 
-Nhóm incident và nhóm recovery xác định một bản sao có mốc dữ liệu nhất quán 08:50 phù hợp để dùng theo căn cứ đã thu thập. Bản mới hơn lúc 08:58 chưa đủ căn cứ tin cậy do nằm trong khoảng bị ảnh hưởng.
+Incident and recovery teams determine a backup with a consistent data milestone at 08:50 is suitable based on collected evidence. A newer copy at 08:58 lacks sufficient trust basis because it falls within the affected window.
 
-### 9.2. Timeline minh họa
+### 9.2. Illustrative timeline
 
-| Thời điểm | Sự kiện | Ý nghĩa đối với yêu cầu |
+| Timestamp | Event | Meaning for requirements |
 | --- | --- | --- |
-| 08:50 | Mốc dữ liệu nhất quán của nguồn phục hồi được chọn | Dùng làm t_data, không lấy giờ sửa file |
-| 09:00 | Chức năng xuất hóa đơn bị gián đoạn | t0 của hợp đồng đo |
-| 09:15 | Recovery được kích hoạt, phạm vi và nguồn được ghi nhận | Có người điều phối và căn cứ chuyển bước |
-| 09:30 | Môi trường phục hồi, quyền quản trị và phụ thuộc nền tảng sẵn sàng | Chưa đồng nghĩa nghiệp vụ đã phục hồi |
-| 09:50 | Restore dữ liệu hoàn tất, health check trả 200 | Chỉ xác nhận một bước kỹ thuật |
-| 10:10 | Kiểm thử phát hiện quyền cũ xuất hiện trong snapshot | Chưa được mở lại dịch vụ theo tiêu chí quyền |
-| 10:30 | Áp dụng trạng thái quyền hiện hành, xử lý queue và cấu hình liên quan | Cần kiểm chứng lại phần thay đổi |
-| 10:45 | Kiểm tra dữ liệu, quyền, chức năng, audit và điều kiện mở lại đạt | t_ready được xác nhận theo phạm vi |
-| Sau 10:45 | Mở lại có kiểm soát và giám sát tăng cường | Theo dõi điều kiện ổn định và trigger phản ứng |
+| 08:50 | Consistent data milestone of chosen recovery source | Used as t_data, not file modification time |
+| 09:00 | Invoice export function disrupted | Measurement contract t0 |
+| 09:15 | Recovery activated, scope and source recorded | Coordinator and gating basis present |
+| 09:30 | Recovery environment, admin rights, and platform dependencies ready | Not synonymous with business recovered |
+| 09:50 | Data restore complete, health check returns 200 | Confirms only one technical step |
+| 10:10 | Testing detects old permissions appearing in snapshot | Service not yet allowed to reopen per permission criteria |
+| 10:30 | Current permission state applied, related queues and configs handled | Changes require re-verification |
+| 10:45 | Data, permissions, functions, audits, and reopening checks pass | t_ready confirmed per scope |
+| After 10:45 | Controlled reopening and heightened monitoring | Watch stability conditions and response triggers |
 
-Tính kết quả theo hợp đồng:
+Calculate results per contract:
 
 ~~~text
-Thời gian phục hồi quan sát được:
-  10:45 - 09:00 = 1 giờ 45 phút
-  <= mục tiêu RTO 2 giờ
+Observed recovery time:
+  10:45 - 09:00 = 1 hour 45 minutes
+  <= 2-hour RTO target
 
-Khoảng dữ liệu mất theo thời gian:
-  09:00 - 08:50 = 10 phút
-  <= mục tiêu RPO 15 phút
+Data loss interval in time:
+  09:00 - 08:50 = 10 minutes
+  <= 15-minute RPO target
 ~~~
 
-Không dùng 09:50 làm t_ready khi tiêu chí quyền đến 10:45 mới đạt. Đồng thời, kết quả số học chỉ có giá trị khi căn cứ cho mốc dữ liệu và điều kiện sẵn sàng đã được kiểm chứng.
+Do not use 09:50 as t_ready when permission criteria were only met at 10:45. Furthermore, arithmetic results hold validity only when bases for data milestones and readiness criteria are verified.
 
-### 9.3. Các việc bảo mật cần được xác nhận
+### 9.3. Security items requiring confirmation
 
-**Thông tin truy cập:** bí mật worker bị lộ không còn được dùng để truy cập; bí mật thay thế đã được cấp đúng phạm vi và các phụ thuộc đã được cập nhật.
+**Access credentials:** exposed worker secrets can no longer access systems; replacement secrets are issued in exact scope and dependencies updated.
 
-**Quyền và phiên:** tài khoản, quyền hoặc phiên đã bị thu hồi không được sống lại do khôi phục snapshot cũ. Nguồn quyền hiện hành và cách áp dụng lại phải được ghi nhận.
+**Permissions and sessions:** revoked accounts, permissions, or sessions do not resurrect from restoring an old snapshot. Current permission sources and re-application methods must be recorded.
 
-**Dữ liệu:** các quan hệ và giá trị nghiệp vụ được kiểm tra bằng nguồn đối soát phù hợp; không chỉ so số lượng bản ghi.
+**Data:** business relationships and values are verified via appropriate reconciliation sources; do not check only record counts.
 
-**Worker:** tác vụ tồn đọng được phân loại, không tự phát lại toàn bộ. Những thao tác đã hoàn tất hoặc chưa rõ kết quả được xử lý theo quy trình.
+**Workers:** backlogged tasks are classified rather than automatically replaying everything. Completed or uncertain operations are handled per process.
 
-**Audit:** thao tác recovery và hành vi sau mở lại được đối chiếu bằng mã liên quan, chủ thể và thời gian. Không ghi bí mật mới vào hồ sơ.
+**Audits:** recovery operations and post-reopening behavior are reconciled via correlation IDs, principals, and timestamps. Do not write new secrets into records.
 
-**Đường xâm nhập:** các biện pháp xử lý và giới hạn liên quan được nhóm có trách nhiệm xác nhận trong phạm vi quyết định. Nếu lỗ hổng hoặc khả năng truy cập liên quan chưa được kiểm soát đủ, restore dữ liệu không giải quyết được nguy cơ tái xâm nhập.
+**Entry path:** remediation and restrictions are confirmed by responsible teams within decided scope. If the vulnerability or related access capability is insufficiently controlled, restoring data does not resolve re-intrusion risk.
 
-### 9.4. Nếu chỉ có bản tin cậy từ 08:35
+### 9.4. What if only a trusted copy from 08:35 exists?
 
-Khoảng dữ liệu mất sẽ là 25 phút, vượt RPO 15 phút. Không sửa mốc t0 hoặc chọn timestamp khác của file để báo đạt.
+The data loss interval would be 25 minutes, exceeding the 15-minute RPO. Do not edit t0 or pick a different file timestamp to report compliance.
 
-Cần đánh giá khả năng tái lập dữ liệu từ nguồn đáng tin cậy, tác động nghiệp vụ và phương án duy trì hoạt động. Nếu chuyển sang mức dịch vụ giới hạn theo quyết định riêng, báo rõ mức đó; không dùng nó để kết luận toàn bộ hợp đồng phục hồi ban đầu đã đạt.
+Assess ability to reconstruct data from trusted sources, business impact, and continuity options. If transitioning to a limited service level under a separate decision, report that level clearly; do not use it to conclude the entire original recovery contract passed.
 
-Nếu điều kiện sẵn sàng của hợp đồng bao gồm mục tiêu dữ liệu chưa đạt, phải ghi nhận chưa đủ điều kiện hoàn tất recovery theo hợp đồng đó.
+If the contract's readiness criteria include unmet data targets, record insufficient conditions to complete recovery under that contract.
 
-## 10. Đưa dịch vụ trở lại mà không mở lại incident
+## 10. Returning the service without reopening the incident
 
-### Chuyển lưu lượng từng phần
+### Shifting traffic partially
 
-Có thể mở theo nhóm chức năng, nhóm người dùng hoặc phần lưu lượng đã định. Mỗi bước cần tín hiệu thành công, thời gian quan sát và điều kiện dừng.
+Reopening can proceed by functional group, user group, or defined traffic share. Each step needs success signals, observation window, and stop conditions.
 
-Ví dụ một bước mở lại chức năng đọc không cho phép tự mở worker ghi dữ liệu. Phạm vi quyết định phải theo được các thành phần và tác dụng phụ.
+For instance, one step reopening read functionality must not automatically start data-writing workers. Decision scope must track components and side effects.
 
-### Giám sát tăng cường
+### Heightened monitoring
 
-Các tín hiệu nên gắn với incident và yêu cầu:
+Signals should tie to the incident and requirements:
 
-- Hoạt động đăng nhập, sử dụng quyền hoặc bí mật bất thường.
-- Thay đổi cấu hình và dữ liệu ngoài phạm vi dự kiến.
-- Sai lệch giữa trạng thái hóa đơn, file xuất và queue.
-- Tác vụ hoặc tích hợp bị lặp.
-- Thiếu sự kiện audit, độ trễ thu thập hoặc nguồn mất dữ liệu.
-- Lỗi nghiệp vụ, mức sẵn sàng và thời gian xử lý.
+- Anomalous logins, permission usage, or secret usage.
+- Out-of-scope configuration and data changes.
+- Discrepancies among invoice states, export files, and queues.
+- Duplicate tasks or integrations.
+- Missing audit events, ingestion latency, or source data loss.
+- Business errors, availability, and processing duration.
 
-Không có cảnh báo chưa chứng minh không còn vấn đề nếu nguồn quan sát chưa được xác nhận hoạt động.
+Absence of alerts does not prove no issues remain if observation sources are not yet confirmed operating.
 
-### Dừng hoặc quay lại trạng thái trước
+### Stopping or rolling back
 
-Khi phát hiện sai lệch, phản ứng có thể là hạn chế một chức năng, cách ly thành phần, giữ lưu lượng ở mức hiện tại hoặc quay lại điều phối incident. Cần xác định trước người quyết định và tác động dữ liệu.
+When discrepancies appear, responses can be restricting a function, isolating a component, holding traffic at current levels, or returning to incident coordination. Pre-define decision makers and data impact.
 
-Rollback không được hiểu đơn giản là đưa snapshot cũ vào chạy lại. Sau khi môi trường mới đã nhận ghi, quay về nguồn cũ có thể mất giao dịch hoặc tái đưa trạng thái bị xâm nhập vào sử dụng. Phương án cần xử lý cả dữ liệu và quyền ở hai phía.
+Rollback must not be understood simply as running an old snapshot again. Once the new environment accepts writes, reverting to an old source can lose transactions or reintroduce compromised state. Plans must handle data and permissions on both sides.
 
-### Kết thúc recovery có điều kiện rõ ràng
+### Closing recovery with clear criteria
 
-Điều kiện kết thúc nên gồm trạng thái dịch vụ, phạm vi dữ liệu, kiểm soát bảo mật, kết quả quan sát, rủi ro còn lại, người tiếp nhận vận hành và việc cần theo dõi.
+Closure criteria should cover service state, data scope, security controls, monitoring outcomes, residual risks, operational handoff owners, and items to watch.
 
-Phục hồi không lấy lại được tính bí mật của dữ liệu đã bị sao chép ra ngoài. Nếu incident có khả năng lộ dữ liệu, hoạt động điều tra, quản lý tác động và nghĩa vụ liên quan tiếp tục theo phạm vi thích hợp dù dịch vụ đã hoạt động lại.
+Recovery does not regain confidentiality of externally copied data. If the incident potentially exposed data, investigation, impact management, and related obligations continue per appropriate scope even after the service operates again.
 
-## 11. Kiểm thử khả năng recovery trước khi cần dùng
+## 11. Testing recovery capabilities before they are needed
 
-Một kế hoạch chưa từng được thực hiện có thể bỏ sót thời gian lấy quyền, thiếu khóa, tài liệu không truy cập được hoặc phụ thuộc ngoài phạm vi.
+An untested plan can miss time needed to acquire access, missing keys, inaccessible docs, or out-of-scope dependencies.
 
-Có thể kết hợp các mức kiểm chứng:
+Verification levels can be combined:
 
-| Mức | Điều giúp kiểm tra | Giới hạn |
+| Level | What it checks | Limits |
 | --- | --- | --- |
-| Tabletop | Quyết định, vai trò, thứ tự và tình huống khó | Chưa chứng minh restore, thời gian hoặc dữ liệu thực tế |
-| Thử phục hồi dữ liệu | Khả năng đọc bản sao và tính nhất quán trong phạm vi | Có thể chưa đủ phụ thuộc nghiệp vụ |
-| Diễn tập tích hợp | Danh tính, khóa, dữ liệu, mạng, ứng dụng và audit | Cần ghi khác biệt với môi trường mục tiêu |
-| Chuyển dịch vụ có kiểm soát | Khả năng chuyển lưu lượng và vận hành theo điều kiện | Không đại diện tự động cho mọi loại incident |
-| Kiểm tra tình huống lỗi | Phản ứng khi nguồn, khóa, quyền hoặc phụ thuộc không đạt | Chỉ bao phủ các tình huống được thiết kế |
+| Tabletop | Decisions, roles, order, and difficult scenarios | Does not prove actual restore, timing, or data |
+| Data restore test | Backup readability and consistency in scope | May lack business dependencies |
+| Integrated drill | Identities, keys, data, networking, apps, and audits | Must record differences from target environment |
+| Controlled service failover | Ability to shift traffic and operate under conditions | Does not automatically represent every incident type |
+| Failure scenario test | Response when source, key, permission, or dependency fails | Covers only designed scenarios |
 
-Tần suất và phạm vi cần theo mức quan trọng, thay đổi kiến trúc và kinh nghiệm sự cố. Sau thay đổi có ảnh hưởng như đổi kho backup, IdP, quản lý khóa hoặc queue, cần đánh giá phần phải kiểm chứng lại.
+Frequency and scope should follow criticality, architectural changes, and incident experience. After impactful changes like changing backup stores, IdP, key management, or queues, assess what must be re-verified.
 
-### Kịch bản cần cân nhắc
+### Scenarios to consider
 
-- Bản sao mới nhất không thể sử dụng hoặc không đủ căn cứ tin cậy.
-- Hệ thống quản lý khóa chính không sẵn sàng.
-- IdP hoặc kênh quản trị thông thường bị ảnh hưởng.
-- Quyền bị thu hồi xuất hiện lại sau restore.
-- Queue và database có mốc dữ liệu khác nhau.
-- Audit không nhận được sự kiện trong môi trường phục hồi.
-- Node cũ quay lại sau khi đã chuyển quyền ghi.
-- Tài liệu hoặc nguồn artifact phụ thuộc vào chính môi trường đang gián đoạn.
+- Latest backup is unusable or lacks sufficient trust basis.
+- Primary key management system is unavailable.
+- Normal IdP or admin channels are affected.
+- Revoked permissions reappear after restore.
+- Queues and databases sit at different data milestones.
+- Audits fail to receive events in the recovery environment.
+- Old nodes return after write authority shifted.
+- Docs or artifact sources depend on the disrupted environment itself.
 
-Mỗi tình huống cần có kết quả mong đợi và điểm dừng, không chỉ mục tiêu “thử xem có chạy được không”.
+Each scenario needs expected outcomes and stop points, not merely the goal "test if it runs."
 
-### Tiêu chí kiểm thử phải bao gồm hành vi bị cấm
+### Test criteria must include forbidden behaviors
 
-Ví dụ:
+Examples:
 
-- Người dùng đúng quyền thực hiện được nghiệp vụ trên dữ liệu đã phục hồi.
-- Người sai tổ chức không đọc được dữ liệu tổ chức khác.
-- Thông tin truy cập đã bị thu hồi không hoạt động lại.
-- Worker không phát sinh tác dụng phụ trùng trong các trường hợp đã quy định.
-- Chế độ khẩn cấp không mở rộng quyền ngoài phạm vi và hết hiệu lực đúng điều kiện.
-- Khi thiếu điều kiện bảo mật bắt buộc, bước chuyển lưu lượng bị chặn hoặc bị giới hạn theo policy.
+- Properly authorized users execute business operations on restored data.
+- Users from the wrong organization cannot read another organization's data.
+- Revoked credentials do not work again.
+- Workers do not cause duplicate side effects in defined cases.
+- Emergency mode does not expand permissions out of scope and expires per criteria.
+- When mandatory security conditions are missing, traffic transition is blocked or restricted per policy.
 
-Chỉ chạy ca nghiệp vụ hợp lệ chưa chứng minh cơ chế bảo vệ sau phục hồi vẫn đúng.
+Running only valid business cases does not prove post-recovery protections remain accurate.
 
-### Tính đại diện của phép đo
+### Representativeness of measurements
 
-Nếu thử trên dữ liệu nhỏ, mạng nhanh hơn hoặc bỏ qua nhiều phụ thuộc, ghi rõ giới hạn trước khi dùng kết quả để hỗ trợ RTO/RPO.
+If testing on small data, faster networks, or skipping many dependencies, record limitations clearly before using results to support RTO/RPO.
 
-Không tự nhân thời gian restore một file với số file rồi coi đó là thời gian phục hồi dịch vụ. Các bước truy cập, giải mã, kiểm tra dữ liệu, đối soát và chuyển lưu lượng có thể là phần chi phối.
+Do not multiply one file's restore time by file count and call that service recovery time. Access steps, decryption, data checks, reconciliation, and traffic shifting can dominate.
 
-## 12. Bằng chứng cho yêu cầu recovery
+## 12. Evidence for recovery requirements
 
-Một hồ sơ phục hồi hoặc diễn tập nên giữ:
+A recovery or drill record should retain:
 
-1. Mã incident hoặc lần diễn tập, phạm vi và kịch bản.
-2. Phiên bản yêu cầu, tiêu chí và playbook được sử dụng.
-3. Danh mục dịch vụ, phụ thuộc và thứ tự thực hiện.
-4. Nguồn khôi phục, mốc dữ liệu và căn cứ lựa chọn.
-5. Artifact, cấu hình, policy và trạng thái quyền liên quan.
-6. Timeline gồm t0, các bước quan trọng, t_data và t_ready.
-7. Kết quả kiểm tra dữ liệu, nghiệp vụ, xác thực, quyền và audit.
-8. Sai lệch, rủi ro còn lại, quyết định mở lại và giới hạn.
-9. Kết quả quan sát sau mở lại và điều kiện kết thúc.
-10. Việc cần khắc phục, người phụ trách và ca kiểm chứng lại.
+1. Incident or drill ID, scope, and scenario.
+2. Versions of requirements, criteria, and playbooks used.
+3. Catalog of services, dependencies, and execution order.
+4. Recovery source, data milestone, and selection basis.
+5. Related artifacts, configurations, policies, and permission states.
+6. Timeline including t0, key steps, t_data, and t_ready.
+7. Results of data, business, authentication, permission, and audit checks.
+8. Deviations, residual risks, reopening decision, and limitations.
+9. Post-reopening monitoring results and closure conditions.
+10. Remediation items, owners, and re-verification cases.
 
-Ví dụ bản tóm tắt nội bộ:
+Example internal summary:
 
 ~~~text
 Recovery record: REC-RUN-042
-Scope: dịch vụ xuất hóa đơn và các đường truy cập được liệt kê
-Scenario: dữ liệu bị sửa và thông tin truy cập worker bị lộ
-Requirements: REC-01 ... REC-08, phiên bản đã thống nhất
+Scope: invoice export service and listed access paths
+Scenario: data tampered and worker credentials exposed
+Requirements: REC-01 ... REC-08, agreed version
 
 Service interruption: 09:00
 Recovered consistent data point: 08:50
 Restore job completed: 09:50
 Security and business readiness confirmed: 10:45
 
-Observed recovery time: 1 giờ 45 phút
-Observed data-loss interval: 10 phút
-RTO target: 2 giờ
-RPO target: 15 phút
+Observed recovery time: 1 hour 45 minutes
+Observed data-loss interval: 10 minutes
+RTO target: 2 hours
+RPO target: 15 minutes
 
-Evidence: tham chiếu timeline, kiểm thử, cấu hình và audit
-Limitations: phạm vi chưa được đánh giá hoặc giả định còn lại
-Decision: người có thẩm quyền, thời điểm, phạm vi mở lại
-Follow-up: việc cần xử lý và điều kiện đóng
+Evidence: references to timeline, tests, configs, and audits
+Limitations: unassessed scopes or remaining assumptions
+Decision: authorized party, timestamp, reopening scope
+Follow-up: items to handle and closure criteria
 ~~~
 
-Đây là mẫu thông tin, không phải báo cáo rằng tình huống này đã được thực hiện trên hệ thống thật.
+This is an information template, not a report that this scenario was executed on a real system.
 
-Giữ bằng chứng phù hợp về nguồn dữ liệu và cách xác định mốc; một bảng thời gian do người viết tự điền không tự chứng minh các sự kiện đã xảy ra đúng như vậy.
+Keep proper evidence of data sources and how milestones were determined; a manually filled timeline does not by itself prove events occurred that way.
 
-Thông tin bí mật, token và khóa phục hồi không được đưa nguyên vẹn vào báo cáo chia sẻ. Dùng tham chiếu an toàn tới nguồn có quyền phù hợp. Cũng cần bảo vệ log và dữ liệu incident khi sao chép sang môi trường phục hồi.
+Secrets, tokens, and recovery keys must not appear intact in shared reports. Use safe references to appropriately permissioned sources. Also protect logs and incident data when copied to recovery environments.
 
-## 13. Trách nhiệm và truyền thông trong recovery
+## 13. Responsibilities and communication in recovery
 
-| Vai trò | Trách nhiệm minh họa |
+| Role | Illustrative responsibility |
 | --- | --- |
-| Điều phối incident | Giữ phạm vi, mức ưu tiên, quyết định chuyển giai đoạn và phối hợp các nhóm |
-| Chủ dịch vụ / nghiệp vụ | Xác định tác động, chức năng tối thiểu và tiêu chí sẵn sàng |
-| Nhóm hạ tầng / recovery | Dựng môi trường, thực hiện các bước và ghi nhận timeline |
-| Nhóm danh tính và bảo mật | Xác nhận quyền, bí mật, kiểm soát và điều kiện liên quan tới mối đe dọa |
-| Chủ dữ liệu | Đánh giá tính nhất quán, mốc dữ liệu và đối soát nghiệp vụ |
-| Nhóm quan sát / vận hành | Xác nhận audit, giám sát và khả năng xử lý khi có sai lệch |
-| Người quyết định có thẩm quyền | Chấp nhận phạm vi mở lại và rủi ro còn lại trong hạn mức được giao |
-| Người phụ trách truyền thông và nghĩa vụ liên quan | Thống nhất nội dung, đối tượng, thời điểm và căn cứ thông báo |
+| Incident coordinator | Hold scope, priority, phase-transition decisions, and team coordination |
+| Service / business owner | Define impact, minimum functions, and readiness criteria |
+| Infrastructure / recovery team | Build environments, execute steps, and record timeline |
+| Identity and security team | Confirm permissions, secrets, controls, and threat-related conditions |
+| Data owner | Assess consistency, data milestones, and business reconciliation |
+| Observability / operations team | Confirm audits, monitoring, and handling capability for discrepancies |
+| Authorized decision maker | Accept reopening scope and residual risk within delegated limits |
+| Communications and obligations lead | Align content, audience, timing, and notification basis |
 
-Tên và cách phân công tùy tổ chức. Điều quan trọng là không để người thực hiện restore tự suy ra họ đã có mọi thẩm quyền mở lại nghiệp vụ hoặc chấp nhận mất dữ liệu.
+Names and assignments vary by organization. Crucially, do not let the person executing restore infer they hold full authority to reopen business operations or accept data loss.
 
-Thông tin trạng thái cần phân biệt “restore xong”, “kiểm chứng xong”, “đang phục vụ giới hạn” và “recovery hoàn tất”. Một thông báo “đã khôi phục” quá sớm có thể khiến nhóm khác gửi lại lưu lượng hoặc chạy tác vụ chưa được phép.
+Status updates must distinguish "restore finished," "verification finished," "serving limited scope," and "recovery complete." An overly early "restored" notice can cause other teams to resend traffic or run unauthorized tasks.
 
-Nếu có nghĩa vụ thông báo theo hợp đồng hoặc quy định, người phụ trách cần xác định điều áp dụng. Không dùng một thời hạn chung chưa được xác nhận để thay thế việc xem xét phạm vi incident.
+If contractual or regulatory notification obligations apply, responsible roles must determine what applies. Do not use an unconfirmed generic deadline in place of reviewing incident scope.
 
-## 14. Sau recovery: biến bài học thành yêu cầu
+## 14. Post-recovery: turning lessons into requirements
 
-Mục tiêu cải thiện là sửa các khoảng trống có bằng chứng, không chỉ cập nhật câu chữ của tài liệu.
+Improvement goals aim to fix evidence-backed gaps, not merely edit document wording.
 
-Ví dụ:
+Examples:
 
-| Điều quan sát được | Yêu cầu hoặc thay đổi cần xem xét |
+| Observation | Requirement or change to consider |
 | --- | --- |
-| Mất nhiều thời gian lấy quyền đọc backup | Đặc tả và diễn tập đường truy cập khẩn cấp, người sở hữu và kiểm soát |
-| Khóa phụ thuộc vào hạ tầng đã bị ảnh hưởng | Bổ sung khả năng truy cập hoặc phục hồi khóa với ràng buộc bảo mật |
-| Quyền cũ sống lại | Bổ sung đối soát trạng thái quyền và kiểm thử sau restore |
-| Queue phát lại thao tác đã hoàn tất | Bổ sung đối soát, khóa nghiệp vụ và ca phát lại có kiểm soát |
-| Audit chỉ hoạt động ở môi trường chính | Đưa khả năng quan sát vào điều kiện sẵn sàng phục hồi |
-| Bản sao tin cậy quá cũ so với RPO | Xem lại chiến lược dữ liệu, thời hạn lưu và cơ chế phát hiện ảnh hưởng |
-| Không biết ai được mở lại chức năng | Làm rõ thẩm quyền, tiêu chí chuyển bước và giới hạn quyết định |
+| Long delay obtaining backup read rights | Specify and drill emergency access paths, owners, and controls |
+| Keys depended on affected infrastructure | Add key access or recovery capability with security constraints |
+| Old permissions resurrected | Add permission-state reconciliation and post-restore testing |
+| Queue replayed completed operations | Add reconciliation, business keys, and controlled replay cases |
+| Audits worked only in primary environment | Include observability in recovery readiness criteria |
+| Trusted copy too old for RPO | Review data strategy, retention, and impact-detection mechanisms |
+| Unclear who may reopen functions | Clarify authorities, phase-transition criteria, and decision bounds |
 
-Mỗi việc cần có người phụ trách, ưu tiên theo rủi ro, mốc thực hiện và cách kiểm chứng. Thay đổi yêu cầu phải có phiên bản và liên kết tới bài học incident tương ứng.
+Each item needs an owner, risk-based priority, implementation milestone, and verification method. Requirement changes must be versioned and linked to corresponding incident lessons.
 
-Không sửa mục tiêu RTO/RPO chỉ để báo cáo lần diễn tập trước thành công. Nếu mục tiêu cần điều chỉnh vì tác động hoặc khả năng thực tế, đó là quyết định mới có căn cứ và thẩm quyền.
+Do not alter RTO/RPO targets merely to report the previous drill passed. If targets must change due to impact or real capability, that is a new decision with grounds and authority.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design errors
 
-| Lỗi | Hệ quả | Cách điều chỉnh |
+| Error | Consequence | Adjustment |
 | --- | --- | --- |
-| Coi backup thành công là recovery đạt | Không biết dữ liệu và nghiệp vụ có dùng được không | Thử phục hồi và kiểm tra tiêu chí đầy đủ |
-| Chỉ đo thời gian restore | Bỏ sót chuẩn bị, kiểm chứng và chuyển lưu lượng | Đo theo mốc hợp đồng của dịch vụ |
-| Chọn bản sao mới nhất mà không đánh giá | Có thể đưa lại trạng thái bị xâm nhập | Xác định nguồn, mốc và căn cứ tin cậy |
-| Chỉ kiểm tra checksum | Không phát hiện dữ liệu sai đã tồn tại trước backup | Kết hợp kiểm tra nguồn, nội dung và nghiệp vụ |
-| Đổi hoặc hủy khóa không xét phụ thuộc | Mất khả năng giải mã bản sao cần dùng | Lập thứ tự chuyển đổi và kiểm chứng quyền truy cập |
-| Khôi phục snapshot danh tính cũ | Quyền hoặc phiên đã thu hồi có thể sống lại | Đối soát với trạng thái có thẩm quyền hiện hành |
-| Mở worker ngay sau database | Phát lại thao tác hoặc gửi dữ liệu sai | Đối soát queue và nguồn trạng thái trước khi chạy |
-| Mở lại khi audit chưa hoạt động | Thiếu khả năng nhận ra tái xâm nhập hoặc sai lệch | Kiểm tra quan sát đầu cuối trước phạm vi nhạy cảm |
-| Rollback chỉ bằng đổi địa chỉ dịch vụ | Có thể mất dữ liệu mới hoặc tạo hai nguồn ghi | Chuẩn bị điều kiện dữ liệu và quyền ở hai phía |
-| Báo recovery hoàn tất quá sớm | Các nhóm dùng dịch vụ ngoài phạm vi được phép | Thông báo đúng mức trạng thái và điều kiện |
+| Treating backup success as recovery pass | Unknown whether data and business work | Test restoration and check full criteria |
+| Measuring only restore time | Omits preparation, verification, and traffic shifting | Measure per service contract milestones |
+| Picking newest copy without assessment | May reintroduce compromised state | Identify source, milestone, and trust basis |
+| Checking checksums only | Misses bad data existing prior to backup | Combine source, content, and business checks |
+| Rotating or destroying keys without dependency check | Loses ability to decrypt needed backups | Order transitions and verify access rights |
+| Restoring old identity snapshots | Revoked permissions or sessions may resurrect | Reconcile against current authoritative state |
+| Starting workers immediately after database | Replays operations or sends bad data | Reconcile queues and state sources before running |
+| Reopening before audits work | Lacks ability to notice re-intrusion or discrepancies | Verify end-to-end observability before sensitive scope |
+| Rolling back solely by changing service address | May lose new data or create dual write sources | Prepare data and permission conditions on both sides |
+| Announcing recovery complete too early | Teams use service outside permitted scope | Communicate accurate status levels and conditions |
 
-## 16. Thực hành đặc tả recovery
+## 16. Recovery specification practice
 
-Với một dịch vụ hóa đơn giả định, xây bộ yêu cầu gồm phạm vi nghiệp vụ, RTO/RPO, nguồn dữ liệu, phụ thuộc, quyền khẩn cấp, bí mật, audit và điều kiện mở lại.
+For a hypothetical invoicing service, build a requirement set covering business scope, RTO/RPO, data sources, dependencies, emergency access, secrets, audits, and reopening criteria.
 
-Thiết kế một diễn tập trong đó bản sao mới nhất không đủ tin cậy và snapshot cũ có quyền đã bị thu hồi. Xác định mốc đo, nguồn đối soát, ca cho phép và từ chối, thứ tự khôi phục, cách xử lý queue và bằng chứng cần lưu.
+Design a drill where the newest backup lacks sufficient trust and an old snapshot contains revoked permissions. Define measurement milestones, reconciliation sources, allowed and denied cases, recovery order, queue handling, and evidence to retain.
 
-Sau đó bổ sung tình huống kho khóa hoặc IdP chính không sẵn sàng. Kế hoạch cần chỉ ra cách duy trì kiểm soát, phần không thể phục hồi theo mục tiêu và quyết định cần đưa ra, thay vì tự bỏ qua các điều kiện bảo mật.
+Then add a scenario where the primary keystore or IdP is unavailable. The plan must show how to maintain controls, which parts cannot recover to target, and decisions needed, rather than bypassing security conditions.
 
-Một lần recovery cần để lại căn cứ về dịch vụ đã trở lại ở mức nào, dữ liệu được khôi phục tới đâu, kiểm soát nào đã được xác nhận và rủi ro nào còn được theo dõi. Những căn cứ đó phải quay lại yêu cầu, kiến trúc, playbook và kiểm thử cho các lần vận hành tiếp theo.
+A recovery event must leave evidence of the level to which the service returned, how far data was restored, which controls were verified, and which risks remain monitored. That evidence must feed back into requirements, architecture, playbooks, and tests for subsequent operations.

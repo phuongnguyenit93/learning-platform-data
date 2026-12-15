@@ -1,612 +1,612 @@
-# Ưu tiên sửa lỗi: sắp xếp remediation theo rủi ro, bằng chứng và khả năng thực thi
+# Remediation Prioritization: Sequencing Remediation by Risk, Evidence, and Feasibility
 
-**Ưu tiên sửa lỗi (remediation prioritization)** là quá trình xác định **lỗ hổng, cấu hình sai, khoảng trống kiểm soát và phát hiện kiểm toán nào phải được xử lý trước, bằng biện pháp gì, trong thời hạn nào và ai có quyền chấp nhận rủi ro còn lại**. Mục tiêu không phải đóng nhiều ticket nhất, đạt điểm scanner đẹp nhất hoặc luôn sửa mục có CVSS cao nhất, mà là **giảm phơi nhiễm và hậu quả bảo mật đáng kể nhất trong những ràng buộc vận hành có thật**.
+**Remediation prioritization** is the process of determining **which vulnerabilities, misconfigurations, control gaps, and audit findings must be addressed first, by what measures, within what timeframe, and who holds authority to accept residual risk**. The goal is not closing the most tickets, achieving the nicest scanner score, or always fixing the highest CVSS first, but **reducing the most significant security exposure and consequences within real operational constraints**.
 
-Trong chương **Remediation** thuộc module **SECURITY_SECURITY_ASSURANCE**, ưu tiên sửa lỗi là một phần của security assurance liên tục: tổ chức phải có bằng chứng rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, security requirements và controls đến kiểm thử, audit, xử lý findings và xác minh hiệu lực sau khắc phục. Vì vậy, quyết định ưu tiên phải có **phạm vi, tiêu chí, dữ liệu nguồn, lý do, người chịu trách nhiệm, biện pháp tạm thời, mốc đánh giá lại và kết quả retest**.
+In the **Remediation** chapter of the **SECURITY_SECURITY_ASSURANCE** module, prioritization is part of continuous security assurance: the organization must maintain evidence that systems meet security objectives—from risk analysis, security requirements, and controls to testing, auditing, finding treatment, and post-fix effectiveness verification. Therefore, prioritization decisions must include **scope, criteria, source data, rationale, accountable owner, interim measures, reassessment milestones, and retest results**.
 
-Một lỗ hổng kỹ thuật nghiêm trọng nhưng nằm ở ứng dụng thử nghiệm bị cô lập có thể được xử lý sau một cấu hình danh tính “medium” đang cho phép quyền quản trị production vượt phạm vi. Ngược lại, không được lấy lý do “độ khó sửa cao” để trì hoãn vô thời hạn một điểm yếu đang bị khai thác. **Ưu tiên là quyết định quản trị rủi ro có thể kiểm chứng, không phải bài toán cộng điểm đơn thuần.**
+A technically severe vulnerability in an isolated test application may be handled after a "medium" identity misconfiguration that grants excessive production administrative privileges. Conversely, "high fix difficulty" must never justify indefinitely delaying an actively exploited weakness. **Prioritization is a verifiable risk-governance decision, not a simple score-summing exercise.**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **vulnerability severity, exploitation likelihood, business impact, remediation priority, urgency, SLA và risk acceptance**.
-2. Xác định population của findings và hợp nhất dữ liệu từ scanner, cloud posture, audit, incident, threat modeling, pentest và bug bounty mà không làm mất dấu vết.
-3. Ưu tiên theo **tình trạng khai thác, phạm vi phơi nhiễm, quyền truy cập, mức độ quan trọng của tài sản, đường tấn công, tác động CIA và hiệu lực kiểm soát bù trừ**.
-4. Sử dụng CVSS, thông tin khai thác thực tế, danh mục lỗ hổng đã được ghi nhận khai thác, EPSS và phương pháp ra quyết định như SSVC **đúng phạm vi và giới hạn**.
-5. Thiết kế cơ chế **critical override/gating**, bộ tiêu chí phân tầng P0–P3 và deadline nội bộ có khả năng giải thích, không lấy điểm trung bình che lấp rủi ro trọng yếu.
-6. So sánh patch, upgrade, cấu hình giảm phơi nhiễm, cô lập, vô hiệu tính năng, rotate credential, rollback, thay kiến trúc và các biện pháp tạm thời.
-7. Lập remediation backlog theo dependency, chi phí, rủi ro khi thay đổi, năng lực thực hiện và lợi ích giảm rủi ro; không để ràng buộc nguồn lực trở thành lý do mặc định trì hoãn.
-8. Ghi nhận quyết định ưu tiên, triage, exception, residual risk và phê duyệt có thời hạn.
-9. Xác minh **đã khắc phục** bằng retest đúng asset/control/scenario, kiểm tra hiệu lực và ngăn tái diễn.
-10. Đo hiệu quả ưu tiên bằng KPI có mẫu số, severity, tuổi tồn đọng, verified closure và recurrence.
+1. Distinguish **vulnerability severity, exploitation likelihood, business impact, remediation priority, urgency, SLA, and risk acceptance**.
+2. Define the finding population and consolidate data from scanners, cloud posture, audits, incidents, threat modeling, pentests, and bug bounties without losing traceability.
+3. Prioritize by **exploitation status, exposure scope, privilege level, asset criticality, attack paths, CIA impact, and compensating control effectiveness**.
+4. Apply CVSS, real-world exploitation data, known exploited vulnerability catalogs, EPSS, and decision methods like SSVC **within their proper scope and limits**.
+5. Design **critical override/gating** mechanisms, P0–P3 tiering criteria, and defensible internal deadlines without letting averages mask critical risks.
+6. Compare patching, upgrading, exposure-reducing configurations, isolation, feature disabling, credential rotation, rollback, architectural changes, and interim measures.
+7. Build a remediation backlog accounting for dependencies, cost, change risk, execution capacity, and risk-reduction benefit—without letting resource constraints become a default excuse for delay.
+8. Record prioritization decisions, triage, exceptions, residual risk, and time-bound approvals.
+9. Verify **remediated state** via retesting the right asset/control/scenario, checking effectiveness, and preventing recurrence.
+10. Measure prioritization effectiveness using KPIs with proper denominators, severity breakdown, backlog age, verified closure, and recurrence.
 
-## 2. Hiểu đúng “sửa lỗi” trong security assurance
+## 2. Understanding "Fixing" in Security Assurance
 
-### 2.1. Những đối tượng có thể cần remediation
+### 2.1. Subjects That May Require Remediation
 
-| Nhóm | Ví dụ | Rủi ro nếu không xử lý |
+| Category | Example | Risk if Unaddressed |
 |---|---|---|
-| **Software vulnerability** | Thành phần có lỗ hổng đã công bố, thư viện lỗi, API thiếu kiểm tra quyền | Có thể bị khai thác, chiếm quyền hoặc rò dữ liệu |
-| **Misconfiguration** | Bucket công khai ngoài ý muốn, IAM quá quyền, firewall mở rộng | Vượt ranh giới tin cậy hoặc làm mất khả năng bảo vệ |
-| **Control gap** | MFA không bao phủ tài khoản local, nguồn log chưa onboarding, backup không được thử restore | Security objective không được đảm bảo hoặc không chứng minh được |
-| **Compliance/audit finding** | Thiếu access review đúng kỳ, retention không đạt requirement áp dụng | Không đáp ứng nghĩa vụ, tạo rủi ro và khoảng trống bằng chứng |
-| **Security architecture weakness** | Dùng chung khóa quản trị cho production và DR, thiếu phân đoạn mạng | Lỗi chung có thể lan rộng, blast radius lớn |
-| **Detection blind spot** | Parser làm mất field, rule bị tắt, suppression quá rộng | Tăng thời gian attacker hoạt động mà không bị nhận biết |
-| **Identity/secret exposure** | Token production bị lộ, quyền tạm thời không thu hồi | Truy cập trái phép đang hoặc có thể diễn ra |
-| **Third-party weakness** | Vendor support access không có kiểm soát bắt buộc, subprocessor chưa đánh giá | Rủi ro phụ thuộc, xử lý dữ liệu và trách nhiệm chia sẻ |
-| **Resilience gap** | Restore bị lỗi KMS, RPO không đạt, failback chưa kiểm | Không phục hồi dịch vụ/dữ liệu theo BIA |
-| **Process or evidence gap** | Ticket được đánh Done nhưng chưa có retest, không lưu chứng cứ review | Không xác minh được hiệu lực hoặc vi phạm thực tế |
+| **Software vulnerability** | Component with published flaw, buggy library, API missing authz checks | Potential exploitation, privilege escalation, or data leak |
+| **Misconfiguration** | Unintended public bucket, over-privileged IAM, overly broad firewall | Trust boundary bypass or loss of protection |
+| **Control gap** | MFA omits local accounts, log source not onboarded, backup never restore-tested | Security objective unmet or unprovable |
+| **Compliance/audit finding** | Missed periodic access review, retention below applicable requirement | Unmet obligations, creating risk and evidence gaps |
+| **Security architecture weakness** | Shared admin keys between production and DR, missing network segmentation | Common flaws can spread; large blast radius |
+| **Detection blind spot** | Parser drops fields, rule disabled, overly broad suppression | Longer attacker dwell time undetected |
+| **Identity/secret exposure** | Production token leaked, temporary privilege unrevoked | Unauthorized access ongoing or possible |
+| **Third-party weakness** | Vendor support access lacks mandatory controls, unassessed subprocessor | Dependency, data-handling, and shared-responsibility risks |
+| **Resilience gap** | Restore fails KMS check, RPO missed, failback untested | Failure to recover services/data per BIA |
+| **Process or evidence gap** | Ticket marked Done without retest, missing review evidence | Effectiveness unverified or actual violation |
 
-“Lỗi” ở đây được hiểu theo nghĩa rộng của **security remediation**, không chỉ là lỗi lập trình. Việc sửa một CVE thường chỉ là **correction** cho một đối tượng; chương trình remediation còn cần xem **root cause**, các đối tượng tương tự và cơ chế ngăn tái xuất hiện.
+"Defects" here are understood in the broad sense of **security remediation**, not solely coding bugs. Fixing a CVE is often just a **correction** for one target; a remediation program must also examine **root causes**, similar targets, and recurrence prevention.
 
-### 2.2. Các hành động không đồng nghĩa
+### 2.2. Actions That Are Not Synonymous
 
-- **Triage:** xác nhận finding có thật không, phạm vi và rủi ro, tránh hành động trên dữ liệu sai.
-- **Containment:** hạn chế ảnh hưởng tức thời, ví dụ khóa token đang bị lộ, cô lập workload hoặc giảm quyền.
-- **Mitigation:** giảm xác suất/tác động mà chưa loại bỏ hẳn nguyên nhân, ví dụ chặn một đường exploit được xác định.
-- **Correction:** sửa sai lệch tại asset/tình huống cụ thể.
-- **Remediation:** xử lý điều kiện không đạt và các nguyên nhân liên quan để đạt security objective.
-- **Corrective action:** ngăn cùng nguyên nhân làm sai lệch xuất hiện lại, ví dụ sửa mẫu provisioning hoặc pipeline.
-- **Compensating control:** kiểm soát thay thế được đánh giá đủ hiệu lực cho mục tiêu/ngoại lệ đã được phép.
-- **Retest/verification:** kiểm tra lại control assertion trên đúng scope bằng bằng chứng mới.
-- **Risk acceptance:** quyết định có thẩm quyền chấp nhận rủi ro chưa xử lý với điều kiện, không phải kết quả PASS.
-- **Closure:** kết thúc finding theo thủ tục đã định, có thể là **verified closure**, accepted risk có quản lý hoặc reason khác được ghi rõ.
+- **Triage:** confirm whether a finding is real, its scope, and risk—avoiding action on bad data.
+- **Containment:** limit immediate impact, such as revoking a leaked token, isolating workloads, or reducing privileges.
+- **Mitigation:** reduce likelihood/impact without fully removing the root cause, such as blocking a specific exploit path.
+- **Correction:** fix the deviation on a specific asset/instance.
+- **Remediation:** address the non-compliant condition and related causes to meet the security objective.
+- **Corrective action:** prevent the same cause from recreating the deviation, such as fixing provisioning templates or pipelines.
+- **Compensating control:** alternative control evaluated as effective enough for an approved objective/exception.
+- **Retest/verification:** re-check the control assertion across exact scope using fresh evidence.
+- **Risk acceptance:** authorized decision to accept untreated risk under conditions—not a PASS result.
+- **Closure:** concluding a finding per defined procedure—whether **verified closure**, managed accepted risk, or another recorded rationale.
 
-Một ticket **“đã triển khai patch”** không tự chứng minh đường exploit bị loại, package được tải lại, phiên bản runtime thay đổi hoặc hiệu lực security control đã đạt.
+A ticket stating **"patch deployed"** does not by itself prove the exploit path is gone, the package was reloaded, the runtime version changed, or security control effectiveness was achieved.
 
-### 2.3. Severity không phải priority
+### 2.3. Severity Is Not Priority
 
-**Severity** thường phản ánh mức nghiêm trọng của điểm yếu theo một phương pháp xác định (ví dụ CVSS cho đặc tính lỗ hổng). **Priority** phản ánh **hành động cần làm trước trong bối cảnh tài sản, threat, exposure, hậu quả, deadline và kiểm soát hiện hữu**.
+**Severity** typically reflects the intrinsic seriousness of a weakness under a specific methodology (such as CVSS for vulnerability characteristics). **Priority** reflects **what must be acted on first within the context of assets, threats, exposure, consequences, deadlines, and existing controls**.
 
-| Khía cạnh | Severity | Remediation priority |
+| Dimension | Severity | Remediation Priority |
 |---|---|---|
-| Đối tượng | Đặc tính điểm yếu hoặc finding | Rủi ro và tính cấp bách đối với tổ chức |
-| Phụ thuộc context? | Có thể một phần, tùy phương pháp | Bắt buộc xét service, exposure và dữ liệu thực tế |
-| Dữ liệu | Vector kỹ thuật, impact, điều kiện khai thác | Severity + threat intelligence + asset + controls + nghĩa vụ |
-| Thay đổi theo thời gian? | Có thể đổi khi có phân tích mới | Cần đổi khi khai thác/threat/exposure/criticality thay đổi |
-| Kết quả | Nhóm severity/score | Thứ tự công việc, owner, deadline, escalation, quyết định |
-| Cạm bẫy | Điểm cao không có nghĩa mọi triển khai có cùng risk | Điểm ưu tiên không được dùng như bằng chứng an toàn tuyệt đối |
+| Subject | Weakness or finding characteristics | Risk and urgency to the organization |
+| Context-dependent? | Partially, depending on method | Must evaluate real service, exposure, and data |
+| Inputs | Technical vector, impact, exploitation prerequisites | Severity + threat intelligence + assets + controls + obligations |
+| Changes over time? | May update with new analysis | Must update when exploitation/threat/exposure/criticality shifts |
+| Output | Severity tier/score | Work order, owner, deadline, escalation, decision |
+| Pitfall | High score does not mean every deployment carries equal risk | Priority score must never serve as proof of absolute safety |
 
-Ví dụ một CVSS cao ở thành phần không được deploy trong production không có cùng exposure với một cấu hình truy cập dữ liệu khách hàng đang công khai. Việc “không được deploy” phải được xác minh từ inventory, SBOM và artifact thực, không chỉ dựa lời kể.
+For example, a high CVSS in a component not deployed to production does not share the same exposure as a public misconfiguration exposing customer data. "Not deployed" must be verified via inventories, SBOMs, and live artifacts—not hearsay.
 
-## 3. Chuỗi quyết định ưu tiên từ phát hiện đến retest
+## 3. Prioritization Decision Chain from Detection to Retest
 
 ~~~mermaid
 flowchart TD
-    FIND["Finding từ scanner / audit / incident"] --> NORM["Chuẩn hóa và đối soát asset"]
-    NORM --> VALID{"Finding hợp lệ và thuộc scope?"}
-    VALID -- "Không rõ" --> INVEST["Xác minh nguồn, phiên bản, mẫu số"]
+    FIND["Finding from scanner / audit / incident"] --> NORM["Normalize and reconcile assets"]
+    NORM --> VALID{"Valid finding and in scope?"}
+    VALID -- "Unclear" --> INVEST["Verify source, version, denominator"]
     INVEST --> VALID
-    VALID -- "Không áp dụng đã chứng minh" --> REASON["Ghi N/A hoặc false positive có bằng chứng"]
-    VALID -- "Có" --> THREAT["Đánh giá threat, exposure, impact, controls"]
-    THREAT --> GATE{"Đang khai thác hoặc critical gate?"}
-    GATE -- "Có" --> URGENT["Khống chế tức thời + escalation"]
-    GATE -- "Không" --> TIER["Gán priority / deadline theo policy"]
-    URGENT --> PLAN["Owner + phương án khắc phục + hạn"]
+    VALID -- "Proven N/A" --> REASON["Record N/A or false positive with evidence"]
+    VALID -- "Yes" --> THREAT["Assess threat, exposure, impact, controls"]
+    THREAT --> GATE{"Active exploitation or critical gate?"}
+    GATE -- "Yes" --> URGENT["Immediate containment + escalation"]
+    GATE -- "No" --> TIER["Assign priority / deadline per policy"]
+    URGENT --> PLAN["Owner + remediation approach + deadline"]
     TIER --> PLAN
-    PLAN --> EXEC["Triển khai có kiểm soát"]
-    EXEC --> VERIFY{"Retest đúng assertion đạt?"}
-    VERIFY -- "Chưa" --> PLAN
-    VERIFY -- "Có" --> CLOSE["Verified closure + evidence"]
+    PLAN --> EXEC["Controlled deployment"]
+    EXEC --> VERIFY{"Retest of exact assertion passes?"}
+    VERIFY -- "No" --> PLAN
+    VERIFY -- "Yes" --> CLOSE["Verified closure + evidence"]
     CLOSE --> PREVENT["RCA, regression, monitoring"]
 ~~~
 
-Các bước vận hành cần trả lời bốn loại câu hỏi:
+Operational steps need to answer four categories of questions:
 
-1. **Có thật và ở đâu?** Xác định CVE/advisory, asset, phiên bản, environment, control và đúng configuration path.
-2. **Rủi ro nào, đang diễn ra hay chỉ tiềm tàng?** Phân tích evidence về khai thác, exposure, privilege, data và hậu quả.
-3. **Xử lý bằng cách nào và khi nào?** Cân nhắc điều kiện khẩn cấp, SLA, remediation option, dependency và rủi ro khi triển khai.
-4. **Làm sao biết đã đạt?** Retest control, data-flow/path, test âm/dương, evidence và theo dõi tái diễn.
+1. **Is it real and where?** Identify CVE/advisory, asset, version, environment, control, and exact configuration path.
+2. **What is the risk—ongoing or potential?** Analyze evidence of exploitation, exposure, privilege, data, and consequences.
+3. **How and when to address?** Weigh emergency conditions, SLAs, remediation options, dependencies, and deployment risks.
+4. **How do we know it passed?** Retest controls, data-flow/paths, positive/negative tests, evidence, and recurrence monitoring.
 
-Không nên chỉ tập trung câu hỏi thứ ba vì một danh sách ticket đã được sắp xếp mà **scope, risk và verification** chưa rõ sẽ tạo cảm giác quản lý tốt giả.
+Do not focus solely on the third question—a sorted ticket list with unclear **scope, risk, and verification** creates a false sense of control.
 
-## 4. Xác định population trước khi xếp hạng
+## 4. Defining the Population Before Ranking
 
-### 4.1. Nguồn findings và điểm mù
+### 4.1. Finding Sources and Blind Spots
 
-Một remediation backlog có thể thu từ:
+A remediation backlog can draw from:
 
-- Vulnerability scanner, dependency scanning, container image scanning, software composition analysis.
-- Cloud security posture management, identity security posture và configuration assessment.
-- SAST/DAST, penetration testing, secure code review, bug bounty trong phạm vi được phép.
-- Asset discovery, external attack surface management và inventory.
-- Incident response, threat hunting, detection engineering và post-incident review.
-- Audit, compliance assessment, security assurance, risk review và third-party assessment.
-- Backup/DR exercise, resilience test, vendor notification và internal reports.
+- Vulnerability scanners, dependency scanning, container image scanning, software composition analysis.
+- Cloud security posture management, identity security posture, and configuration assessments.
+- SAST/DAST, penetration testing, secure code reviews, authorized bug bounty programs.
+- Asset discovery, external attack surface management, and inventories.
+- Incident response, threat hunting, detection engineering, and post-incident reviews.
+- Audits, compliance assessments, security assurance, risk reviews, and third-party assessments.
+- Backup/DR exercises, resilience tests, vendor advisories, and internal reports.
 
-**Một danh sách từ scanner không phải toàn bộ remediation population.** Những tài sản chưa được quét, API không hiện trong inventory hoặc service account nằm ngoài IdP có thể tạo rủi ro lớn nhưng không có ticket.
+**A scanner list is not the entire remediation population.** Unscanned assets, APIs absent from inventories, or service accounts outside the IdP can pose huge risks without generating any ticket.
 
-### 4.2. Liên kết các nguồn bằng định danh ổn định
+### 4.2. Linking Sources with Stable Identifiers
 
-Với mỗi finding cần đối soát:
+For each finding, reconcile:
 
 - Asset/workload identity (cloud account, instance, image digest, package, service, tenant).
-- Business service và owner.
-- Environment, vùng, network exposure, mức dữ liệu.
-- Control/requirement và risk scenario liên quan.
-- Fingerprint điểm yếu, thời điểm phát hiện/last seen.
-- Nguồn quan sát, confidence và evidence.
-- Tình trạng asset: active, retired, ephemeral, staging, production.
-- Duplicate/correlation với finding đã có.
+- Business service and owner.
+- Environment, region, network exposure, data classification.
+- Related controls/requirements and risk scenarios.
+- Weakness fingerprint, first-seen/last-seen timestamps.
+- Observation source, confidence, and evidence.
+- Asset lifecycle state: active, retired, ephemeral, staging, production.
+- Duplicates/correlation with existing findings.
 
-Một lỗ hổng có thể xuất hiện trong mười container cùng dùng một base image. Hợp nhất mười record thành một **root-fix campaign** có thể hiệu quả, nhưng phải giữ **mười asset affected và tình trạng triển khai** để không đóng sai phạm vi.
+A vulnerability may appear across ten containers sharing one base image. Grouping ten records into a **root-fix campaign** can be efficient, but preserve **all ten affected assets and deployment states** so scope is not closed prematurely.
 
-### 4.3. Những trạng thái cần giữ riêng
+### 4.3. States That Must Stay Separate
 
-| Trạng thái | Cách hiểu |
+| State | Interpretation |
 |---|---|
-| **CONFIRMED** | Có bằng chứng điểm yếu hiện diện ở scope xác định |
-| **POTENTIAL / NEEDS_VALIDATION** | Scanner/báo cáo nghi ngờ, cần xác minh cách deploy hoặc path thực |
-| **NOT_APPLICABLE** | Đã chứng minh không áp dụng cho asset/phiên bản/scope |
-| **FALSE_POSITIVE** | Phép phát hiện cho kết quả sai và có bằng chứng kiểm tra |
-| **MITIGATED** | Rủi ro đã được giảm bằng biện pháp phù hợp nhưng nguyên nhân có thể còn |
-| **FIX_IMPLEMENTED** | Đã triển khai thay đổi, chưa có retest đạt |
-| **READY_FOR_RETEST** | Đã cung cấp đủ thông tin và môi trường để kiểm chứng lại |
-| **CLOSED_VERIFIED** | Retest/đánh giá theo tiêu chí đóng đã đạt và được phê duyệt |
-| **RISK_ACCEPTED** | Quyết định chấp nhận rủi ro còn lại có scope, thẩm quyền và hạn |
-| **DECOMMISSIONED_VERIFIED** | Asset thực sự được loại khỏi phạm vi với bằng chứng thu hồi quyền/traffic/dữ liệu |
+| **CONFIRMED** | Evidence confirms the weakness exists in defined scope |
+| **POTENTIAL / NEEDS_VALIDATION** | Scanner/report suspects flaw; deployment or real path needs verification |
+| **NOT_APPLICABLE** | Proven inapplicable to asset/version/scope |
+| **FALSE_POSITIVE** | Detection produced an error supported by verification evidence |
+| **MITIGATED** | Risk reduced by suitable measures, though cause may remain |
+| **FIX_IMPLEMENTED** | Change deployed, passing retest not yet recorded |
+| **READY_FOR_RETEST** | Sufficient information and environment provided for re-verification |
+| **CLOSED_VERIFIED** | Retest/assessment against closure criteria passed and approved |
+| **RISK_ACCEPTED** | Residual risk decision with scope, authority, and expiry |
+| **DECOMMISSIONED_VERIFIED** | Asset genuinely removed from scope with proof of revoked access/traffic/data |
 
-**Không gộp “không còn thấy trong scanner” với “đã khắc phục”.** Nhiều scanner chỉ quét tài sản được nối vào công cụ; tài sản bị mất telemetry dễ biến một lỗ hổng thành điểm mù.
+**Never conflate "disappeared from scanner" with "remediated."** Many scanners only scan connected assets; losing telemetry easily turns a vulnerability into a blind spot.
 
-## 5. Các yếu tố quyết định mức ưu tiên
+## 5. Factors Determining Priority Level
 
-### 5.1. Tình trạng bị khai thác và khả năng khai thác
+### 5.1. Exploitation Status and Exploitability
 
-| Tín hiệu | Ý nghĩa đối với triage | Giới hạn |
+| Signal | Triage Implication | Limitation |
 |---|---|---|
-| **Đã có bằng chứng bị khai thác trên hệ thống của mình** | Kích hoạt incident handling/containment và ưu tiên khẩn cấp theo tác động | Cần chứng minh tín hiệu, tránh tự đồng nhất alert với incident |
-| **Known exploited vulnerability** | Có bằng chứng đáng tin lỗ hổng đã bị khai thác ngoài thực tế | Không suy ra asset của mình đã bị tấn công |
-| **Exploit đang phổ biến hoặc có exploit công khai đáng tin** | Có thể làm giảm chi phí/điều kiện cho attacker | PoC công khai không tự chứng minh khả năng trên cấu hình hiện tại |
-| **Threat actor nhắm tới sản phẩm/đường truy cập liên quan** | Tăng relevance của scenario | Intelligence có thể chưa cập nhật hoặc sai ngữ cảnh |
-| **Likelihood estimate / EPSS** | Hỗ trợ xếp mức khả năng exploit trong tập/dữ liệu được mô hình hóa | Là xác suất ước lượng có điều kiện, không thay hậu quả hay exposure nội bộ |
-| **Attack complexity / prerequisites** | Giải thích điều kiện cần để khai thác | Scanner thường không biết hết authentication, network và compensations |
-| **Exposure được xác minh** | Biết liệu attacker có thể tiếp cận attack surface | Cần effective network paths, không chỉ nhãn Internet-facing |
+| **Evidence of exploitation on our own systems** | Trigger incident handling/containment and urgent priority by impact | Must verify signal; avoid automatically equating every alert with an incident |
+| **Known exploited vulnerability** | Credible evidence exists of real-world exploitation | Does not imply our asset was already compromised |
+| **Widespread exploit or credible public exploit** | Can lower attacker cost/prerequisites | Public PoC does not automatically prove exploitability on current config |
+| **Threat actors targeting related product/access path** | Increases scenario relevance | Intelligence may be outdated or miscontextualized |
+| **Likelihood estimate / EPSS** | Supports ranking exploit likelihood across modeled data | Conditional probability estimate; does not replace impact or internal exposure |
+| **Attack complexity / prerequisites** | Explains required exploitation conditions | Scanners often miss authentication, network, and compensating layers |
+| **Verified exposure** | Shows whether attackers can reach the attack surface | Requires effective network paths, not just an internet-facing label |
 
-Nếu có dấu hiệu **đang bị khai thác**, hoạt động có thể chuyển từ remediation planning thông thường sang **incident response**; khi đó việc bảo toàn evidence, containment và phối hợp service owner là ưu tiên. Không trì hoãn để chờ tính risk score hoàn chỉnh.
+If signs of **active exploitation** appear, shift from normal remediation planning to **incident response**; evidence preservation, containment, and service owner coordination take precedence. Do not delay to wait for a complete risk score.
 
-### 5.2. CVSS giúp gì và không giúp gì?
+### 5.2. What CVSS Helps With—and What It Does Not
 
-**CVSS (Common Vulnerability Scoring System)** mô tả đặc tính/impact của lỗ hổng qua hệ thống metric có phiên bản; là một đầu vào hữu ích để chuẩn hóa severity. Khi sử dụng phải ghi:
+**CVSS (Common Vulnerability Scoring System)** describes vulnerability characteristics/impact via versioned metrics; it is a useful input for standardizing severity. When using it, record:
 
-- Phiên bản CVSS và nguồn cung cấp score/vector.
-- Base metrics đã biết; nếu có environmental/threat metrics phù hợp thì ghi riêng.
-- Sản phẩm, phiên bản, cấu hình, attack prerequisites và ảnh hưởng thật của asset.
-- Những trường hợp scanner nhận sai package/version hoặc backport security patch.
+- CVSS version and source providing the score/vector.
+- Known base metrics; record applicable environmental/threat metrics separately if used.
+- Product, version, configuration, attack prerequisites, and real asset impact.
+- Cases where scanners misidentify package/version or backported security patches.
 
-**CVSS base cao không đồng nghĩa priority luôn cao hơn.** Nó không tự biết ứng dụng đang chạy ở production hay sandbox, data class, IAM boundary hay tính độc lập của backup. CVSS cũng không xác nhận asset đang có exploitable path.
+**High base CVSS does not automatically mean higher priority.** It does not know whether an app runs in production or a sandbox, data classification, IAM boundaries, or backup independence. Nor does CVSS confirm an asset has an exploitable path.
 
-### 5.3. KEV, EPSS và SSVC
+### 5.3. KEV, EPSS, and SSVC
 
-- **CISA Known Exploited Vulnerabilities (KEV):** danh mục lỗ hổng có bằng chứng đã bị khai thác trong thực tế theo tiêu chí của đơn vị quản lý danh mục. Có thể là tín hiệu ưu tiên rất mạnh khi **đúng sản phẩm/phiên bản và asset bị ảnh hưởng**. Việc có tên trong KEV không chứng minh tài sản của mình bị khai thác; việc chưa có trong KEV không chứng minh không bị khai thác. Một số nghĩa vụ của một số đối tượng có thể gắn với danh mục này, phải xác minh phạm vi áp dụng.
-- **Exploit Prediction Scoring System (EPSS):** cung cấp ước lượng xác suất khai thác của CVE theo mô hình và kỳ dự báo, có thể hỗ trợ sắp xếp workload remediation. Đây là thông tin về **threat likelihood ở mức CVE**, không phải chỉ số business impact hoặc xác suất lộ dữ liệu của tổ chức. Cần ghi snapshot/date vì điểm biến đổi theo thời gian.
-- **Stakeholder-Specific Vulnerability Categorization (SSVC):** cây quyết định ưu tiên dựa trên các yếu tố như exploitation status, technical impact, automatability, mission/well-being impact tùy mô hình và stakeholder. Quy tắc, outcome và phương pháp áp dụng phải được tổ chức lựa chọn/document; không tự gọi một công thức tự chế là “chuẩn SSVC”.
+- **CISA Known Exploited Vulnerabilities (KEV):** catalog of vulnerabilities with evidence of real-world exploitation per catalog criteria. A very strong prioritization signal when **matching the actual product/version and affected asset**. Inclusion in KEV does not prove our asset was compromised; absence from KEV does not prove non-exploitation. Certain obligations for some entities may tie to this catalog—verify applicability.
+- **Exploit Prediction Scoring System (EPSS):** provides estimated CVE exploitation probability per model and forecast window, assisting remediation workload ordering. It reflects **CVE-level threat likelihood**, not business impact or organizational breach probability. Record snapshot/date because scores shift over time.
+- **Stakeholder-Specific Vulnerability Categorization (SSVC):** prioritization decision tree using factors like exploitation status, technical impact, automatability, and mission/well-being impact per model and stakeholder. Rules, outcomes, and application must be selected/documented by the organization; do not label a homemade formula "standard SSVC."
 
-Các nguồn có thể bổ trợ nhau nhưng **không nên cộng CVSS, EPSS và KEV thành một điểm giả chính xác** mà không định nghĩa sự khác biệt và kiểm tra tính hợp lý. Nếu sử dụng threat intelligence, ghi **nguồn, thời điểm, confidence và điều kiện thay đổi quyết định**.
+These sources complement each other, yet **never sum CVSS, EPSS, and KEV into a pseudo-precise score** without defining their differences and sanity-checking results. When using threat intelligence, log **source, timestamp, confidence, and conditions that alter the decision**.
 
-### 5.4. Business impact và asset criticality
+### 5.4. Business Impact and Asset Criticality
 
-Câu hỏi cần đặt:
+Questions to ask:
 
-- Asset phục vụ nghiệp vụ nào, BIA xếp quan trọng ra sao?
-- Có xử lý dữ liệu nhạy cảm, bí mật doanh nghiệp, giao dịch hoặc danh tính?
-- Nếu chiếm quyền, attacker có thể di chuyển sang môi trường khác không?
-- Lỗi có ảnh hưởng confidentiality, integrity, availability và khả năng khôi phục không?
-- Blast radius nằm ở một pod, một account hay toàn organization?
-- Có điểm lỗi chung như IdP, KMS, DNS, CI/CD, backup catalog?
-- Có đối tượng bị ảnh hưởng ngoài công ty: khách hàng, vendor, đối tác?
-- Tác động đã xảy ra hay chỉ là kịch bản tiềm tàng?
+- Which business process does the asset serve, and how does the BIA rank it?
+- Does it handle sensitive data, trade secrets, transactions, or identities?
+- If compromised, can an attacker pivot into other environments?
+- Does the flaw impact confidentiality, integrity, availability, and recoverability?
+- Is the blast radius one pod, one account, or the entire organization?
+- Is there a shared point of failure such as IdP, KMS, DNS, CI/CD, or backup catalog?
+- Are external parties affected: customers, vendors, partners?
+- Has impact already occurred or is it a potential scenario?
 
-Một cấu hình IAM “medium” trên control plane có thể có **enterprise-wide impact**, trong khi một lỗ hổng local trên máy thử nghiệm cô lập có thể thấp hơn trong bối cảnh hiện tại.
+A "medium" IAM misconfiguration on the control plane can carry **enterprise-wide impact**, whereas a local flaw on an isolated test machine may be lower in the current context.
 
-### 5.5. Exposure và ranh giới tin cậy
+### 5.5. Exposure and Trust Boundaries
 
-Một số chiều cần xác minh:
+Dimensions to verify:
 
 - Public Internet → reverse proxy → API.
-- Chỉ nội bộ nhưng có lateral movement path từ asset yếu.
-- Authentication/authorization prerequisites thực sự.
-- Quyền attacker cần có và quyền đạt được sau khai thác.
-- Network policy, segmentation, WAF, access gateway, PAM có kiểm thử hay chỉ cấu hình trên giấy.
-- Workload chạy code vulnerable thực sự hay dependency chỉ tồn tại trong build/test.
-- Có dữ liệu thật hoặc secret tại runtime không?
-- Có thể tấn công qua chain gồm nhiều điểm yếu dù từng điểm có severity thấp?
+- Internal-only yet reachable via lateral movement from a weaker asset.
+- Actual authentication/authorization prerequisites.
+- Privileges an attacker needs and privileges gained post-exploitation.
+- Are network policies, segmentation, WAF, access gateways, and PAM tested, or merely on paper?
+- Does the workload run vulnerable code, or does the dependency exist only at build/test time?
+- Are real data or secrets present at runtime?
+- Can an attack chain combine multiple low-severity weaknesses?
 
-**Không có cổng public** không đồng nghĩa không có rủi ro nếu attacker có thể đi qua VPN, compromised vendor account hoặc service-to-service token.
+**No public port** does not mean no risk if an attacker can traverse VPNs, compromised vendor accounts, or service-to-service tokens.
 
-### 5.6. Control bù trừ và mức tin cậy
+### 5.6. Compensating Controls and Confidence Levels
 
-Một control bù trừ chỉ nên giảm priority/risk nếu:
+A compensating control should only reduce priority/risk if:
 
-1. Đúng threat scenario và attack path.
-2. Được triển khai trên **mọi tài sản trong scope**.
-3. Có bằng chứng **effective state**, không chỉ tài liệu thiết kế.
-4. Có test phù hợp và giám sát drift.
-5. Có owner, expiry hoặc review trigger.
-6. Không làm hỏng security requirement khác hoặc tạo lỗ hổng mới.
+1. It matches the exact threat scenario and attack path.
+2. It is deployed across **all in-scope assets**.
+3. **Effective state** evidence exists, not just design docs.
+4. Appropriate testing and drift monitoring exist.
+5. It has an owner, expiry, or review trigger.
+6. It does not break other security requirements or create new flaws.
 
-Ví dụ WAF rule có thể giảm phơi nhiễm với một kiểu request, nhưng không tự vá lỗi thư viện, không bảo vệ đường nội bộ bỏ qua WAF và có thể bị bypass. Nếu chưa kiểm chứng, ghi **proposed mitigation** chứ không trừ điểm rủi ro như đã có control đạt.
+For example, a WAF rule may block a specific request pattern, yet fail to patch the underlying library, fail to protect internal paths bypassing the WAF, and remain bypassable. If unverified, mark it **proposed mitigation** rather than subtracting risk points as if a passing control exists.
 
-### 5.7. Những yếu tố không nên được dùng để hợp lý hóa trì hoãn
+### 5.7. Factors That Must Not Rationalize Delay
 
-- Không có người sửa hôm nay.
-- Ticket nằm ngoài sprint đang chạy.
-- Chủ dự án không muốn downtime.
-- Scanner đã báo lỗi nhiều tháng nhưng “chưa xảy ra gì”.
-- CVE không được liệt kê trong một nguồn intelligence riêng.
-- Kết quả scanner mất khỏi dashboard sau khi xóa sensor.
-- Lỗi nằm ở code cũ, khó nâng cấp.
-- Nhà cung cấp không có ngày phát hành patch.
+- Nobody is available to fix it today.
+- Ticket falls outside the current sprint.
+- Project owner dislikes downtime.
+- Scanner flagged it for months and "nothing happened yet."
+- CVE is absent from a single intelligence feed.
+- Scanner results disappeared from the dashboard after removing the sensor.
+- Bug sits in legacy code that is hard to upgrade.
+- Vendor has no patch release date.
 
-Những yếu tố đó là **ràng buộc thực thi** cần quản lý bằng escalation, resource, mitigation và risk decision; không được âm thầm biến thành bằng chứng mức rủi ro thấp.
+Those are **execution constraints** requiring escalation, resourcing, mitigation, and risk decisions—never quietly converted into evidence of low risk.
 
-## 6. Thiết kế policy ưu tiên theo critical gates
+## 6. Designing Prioritization Policy with Critical Gates
 
-### 6.1. Vì sao không nên chỉ cộng điểm?
+### 6.1. Why Pure Point Summing Fails
 
-Một mô hình trọng số trung bình có thể cho tình huống **đang bị khai thác một đường truy cập admin** điểm thấp nếu các yếu tố khác không được cộng đúng. Do đó, trước khi tính priority thông thường, cần các điều kiện **override/gate**.
+An averaging weighted model might score an **actively exploited admin access bypass** low if other inputs do not add up properly. Therefore, before normal priority scoring, apply **override/gate** conditions.
 
-Ví dụ các trigger có thể yêu cầu xử lý khẩn cấp theo policy:
+Example triggers requiring urgent handling per policy:
 
-- Có sự cố được xác nhận liên quan trực tiếp điểm yếu.
-- Credential/token có quyền production nhạy cảm bị lộ hoặc nghi bị chiếm với tín hiệu có căn cứ.
-- Một security boundary trọng yếu đang bị mở/không có kiểm soát trên production.
-- Lỗ hổng đang bị khai thác và có exploitable path trên dịch vụ quan trọng.
-- Tài sản chịu một nghĩa vụ bắt buộc có deadline không thể được miễn trừ bằng đánh giá nội bộ.
-- Có thay đổi làm mất logging/detection ở nơi đang có nguy cơ cao.
-- Một số tài sản hoặc recovery copies quan trọng có nguy cơ bị xóa/phá hoại đồng thời.
+- Confirmed incident directly linked to the weakness.
+- Sensitive production-privileged credential/token leaked or credibly suspected compromised.
+- A critical security boundary left open/uncontrolled in production.
+- Actively exploited vulnerability with an exploitable path on a critical service.
+- Asset subject to a mandatory obligation with a deadline that internal assessment cannot waive.
+- Change causing loss of logging/detection in a high-risk area.
+- Multiple critical assets or recovery copies facing simultaneous deletion/destruction risk.
 
-Danh sách này cần được tổ chức phê duyệt và **phân biệt “critical risk” với “đã có incident”**. Không tự gọi tất cả tín hiệu nghi ngờ là P0 trước khi xác minh tối thiểu điều kiện.
+This list must be organizationally approved and **distinguish "critical risk" from "active incident."** Do not call every suspicious signal P0 before minimally verifying conditions.
 
-### 6.2. Mức ưu tiên P0–P3 chỉ là ví dụ
+### 6.2. P0–P3 Tiers Are Illustrative Only
 
-| Priority | Đặc điểm quyết định | Hành động điển hình |
+| Priority | Defining Characteristics | Typical Action |
 |---|---|---|
-| **P0 — Emergency** | Có tác động/sự cố đang xảy ra hoặc threat có khả năng ảnh hưởng nghiêm trọng tức thời, cần phối hợp khẩn | Incident/DR commander, containment, preserve evidence, theo dõi liên tục |
-| **P1 — Urgent** | Rủi ro cao và gần, exploit/reachability đáng tin, critical asset hoặc control bắt buộc không đạt | Ưu tiên release/hotfix, mitigation tạm thời, escalation và retest |
-| **P2 — Planned high/medium** | Rủi ro đáng kể nhưng chưa có trigger khẩn, có thể sửa theo kế hoạch được bảo đảm | Gán sprint/campaign, owner, hạn, test và giám sát |
-| **P3 — Scheduled/low** | Rủi ro thấp trong bối cảnh đã xác minh và có thể quản lý theo backlog | Lên lịch nâng cấp/cải tiến, kiểm lại khi context đổi |
+| **P0 — Emergency** | Ongoing impact/incident or threat with immediate severe impact potential requiring urgent coordination | Incident/DR commander, containment, preserve evidence, continuous tracking |
+| **P1 — Urgent** | High imminent risk, credible exploit/reachability, critical asset, or mandatory control failing | Prioritize release/hotfix, interim mitigation, escalation, and retest |
+| **P2 — Planned high/medium** | Significant risk without urgent triggers; fixable within assured schedule | Assign sprint/campaign, owner, deadline, tests, and monitoring |
+| **P3 — Scheduled/low** | Low risk in verified context manageable via backlog | Schedule upgrade/improvement, recheck when context changes |
 
-**Không có nghĩa mọi tổ chức phải dùng P0–P3**, và không có thời hạn cố định đúng cho mọi môi trường. Phương pháp nội bộ cần mô tả tiêu chí, trách nhiệm phê duyệt và liên kết với risk appetite, hợp đồng, quy định và SLAs thực tế.
+**Not every organization must use P0–P3**, and no fixed timeline fits every environment. Internal methodology must specify criteria, approval accountability, and alignment with risk appetite, contracts, regulations, and real SLAs.
 
-### 6.3. Ma trận quyết định định tính
+### 6.3. Qualitative Decision Matrix
 
-| Threat/exposure | Tác động nghiệp vụ | Control bù trừ đã kiểm | Gợi ý triage |
+| Threat/Exposure | Business Impact | Verified Compensating Control | Triage Guidance |
 |---|---|---|---|
-| Đang khai thác trên asset tổ chức | Cao | Không đủ hoặc chưa rõ | Emergency/incident pathway, không chờ scoring |
-| Known exploited + asset public reachable | Cao | Không đủ | Ưu tiên khẩn, xác minh exposure và containment |
-| Có exploit khả thi + privileged boundary | Cao | Một phần | Ưu tiên cao, thử control bù trừ và sửa theo hạn |
-| Có điểm yếu nhưng production path bị cách ly xác minh | Trung bình/cao | Đạt trong scope | Vẫn có kế hoạch fix, review khi network đổi |
-| Chỉ library dev/test không được deploy | Thấp trong scope hiện tại | Bằng chứng inventory rõ | Có thể kế hoạch thường, giữ trigger khi đưa vào production |
-| Không đủ thông tin về asset hoặc exposure | Chưa rõ | Không rõ | **Needs validation** với hạn điều tra, không mặc định thấp |
+| Actively exploited on org asset | High | Insufficient or unclear | Emergency/incident pathway; do not wait for scoring |
+| Known exploited + publicly reachable asset | High | Insufficient | Urgent priority, verify exposure and containment |
+| Feasible exploit + privileged boundary | High | Partial | High priority, test compensating control and fix on schedule |
+| Weakness exists but production path verified isolated | Medium/High | Passes within scope | Still schedule fix; review if network changes |
+| Dev/test library only, not deployed | Low in current scope | Clear inventory evidence | Normal schedule; retain trigger if promoted to production |
+| Insufficient asset or exposure info | Unclear | Unclear | **Needs validation** with investigation deadline; do not default low |
 
-Đây là **minh họa tư duy ưu tiên**. Mỗi quyết định thực tế vẫn cần risk rationale và yêu cầu áp dụng.
+This is an **illustration of prioritization thinking**. Every real decision still requires risk rationale and applicable requirements.
 
-### 6.4. Không lấy phép cộng điểm che priority override
+### 6.4. Do Not Let Score Addition Override Critical Gates
 
-Nếu dùng một score như tham chiếu, cần quy định:
+If using a reference score, enforce:
 
-1. Trước hết kiểm các **hard triggers** P0/P1.
-2. Sau đó chấm exposure, exploitability, impact, urgency và control confidence cho các case còn lại.
-3. Ghi rõ score chỉ là **decision support**, không phải xác suất tổn thất.
-4. Nếu thiếu dữ liệu quan trọng, trạng thái là **INCOMPLETE_CONTEXT** và có người điều tra.
-5. Kết quả gán priority phải có **human-review/approval rule** theo severity và risk.
-6. Khi có evidence mới, priority được cập nhật nhưng lịch sử quyết định không bị xóa.
+1. Check P0/P1 **hard triggers** first.
+2. Score exposure, exploitability, impact, urgency, and control confidence for remaining cases.
+3. Explicitly note the score is **decision support**, not loss probability.
+4. If key data is missing, mark status **INCOMPLETE_CONTEXT** and assign investigation.
+5. Priority assignments require **human-review/approval rules** per severity and risk.
+6. When new evidence arrives, update priority while preserving decision history.
 
-### 6.5. Ví dụ tính điểm nội bộ có giới hạn
+### 6.5. Bounded Internal Scoring Example
 
-Giả định tổ chức chấm từng yếu tố từ 1 đến 5:
+Assume an organization scores each factor from 1 to 5:
 
 - **T:** threat/exploitation relevance.
 - **E:** attack exposure/reachability.
 - **B:** business/security impact.
-- **C:** mức **thiếu** hiệu lực của kiểm soát phòng vệ (5 là rất thiếu).
-- **U:** urgency do điều kiện thời gian đã được phê duyệt.
+- **C:** **lack** of preventive control effectiveness (5 = severely lacking).
+- **U:** urgency from approved time constraints.
 
-Một thang hỗ trợ triage có thể là:
+A triage support scale might be:
 
 \[
 S = 0.25T + 0.20E + 0.30B + 0.15C + 0.10U
 \]
 
-Chọn ví dụ một điểm yếu được xác minh có T=4, E=5, B=5, C=4, U=4 thì:
+For a verified weakness with T=4, E=5, B=5, C=4, U=4:
 
 \[
 S = 1.0 + 1.0 + 1.5 + 0.6 + 0.4 = 4.5
 \]
 
-**Đây không phải công thức chuẩn của CVSS/EPSS/SSVC**, cũng không phải xác suất bị xâm phạm. Trọng số chỉ có giá trị khi tổ chức đã giải thích, thử với case thật và không dùng vượt phạm vi. **Critical gates được áp trước, không bị score thấp hơn override.** Không cho phép “thiếu dữ liệu” tự trở thành T=1 hoặc E=1.
+**This is not a CVSS/EPSS/SSVC standard formula**, nor is it breach probability. Weights only hold value when justified by the organization, tested on real cases, and kept within scope. **Critical gates run first and are not overridden by lower scores.** Never let "missing data" default to T=1 or E=1.
 
-## 7. Ưu tiên dựa trên attack path và chuỗi khai thác
+## 7. Prioritizing Based on Attack Paths and Exploit Chains
 
-Một security weakness thường không tồn tại riêng lẻ. Một lỗ hổng yêu cầu quyền nội bộ thấp có thể trở nên rất quan trọng khi kết hợp:
+A security weakness rarely stands alone. A vulnerability requiring low internal access becomes critical when combined with:
 
-- Vendor VPN bị lộ tài khoản.
-- Lateral movement tới workload có credential.
-- Role over-privileged có quyền đọc secrets.
-- KMS hoặc database chịu quyền chung.
-- Logging bị tắt nên attacker khó bị phát hiện.
+- Compromised vendor VPN account.
+- Lateral movement to a workload holding credentials.
+- Over-privileged role able to read secrets.
+- Shared KMS or database permissions.
+- Disabled logging leaving attackers undetected.
 
-### 7.1. Sơ đồ tình huống
+### 7.1. Scenario Diagram
 
 ~~~mermaid
 flowchart LR
-    EXT["Initial access: credential vendor"] --> VPN["Vendor VPN access"]
-    VPN --> APP["Ứng dụng internal vulnerable"]
-    APP --> TOKEN["Service token quá quyền"]
-    TOKEN --> DB["Database chứa dữ liệu khách hàng"]
+    EXT["Initial access: vendor credential"] --> VPN["Vendor VPN access"]
+    VPN --> APP["Vulnerable internal application"]
+    APP --> TOKEN["Over-privileged service token"]
+    TOKEN --> DB["Database holding customer data"]
     APP --> LOG["Detection blind spot"]
-    LOG -. "Làm khó phát hiện" .-> TOKEN
+    LOG -. "Hinders detection" .-> TOKEN
 ~~~
 
-Sơ đồ là một **threat scenario minh họa**, không mô tả cách tấn công từng bước. Nếu scanner chỉ thấy lỗi ứng dụng internal mức medium mà không xem token quá quyền và dữ liệu sau ranh giới, risk priority có thể thấp hơn thực tế.
+This diagram is an **illustrative threat scenario**, not a step-by-step attack guide. If a scanner sees only a medium internal app bug without considering the over-privileged token and data behind the boundary, risk priority will be understated.
 
-### 7.2. Chọn “điểm cắt” rủi ro
+### 7.2. Choosing Risk "Choke Points"
 
-Các biện pháp có thể cắt chuỗi theo nhiều vị trí:
+Measures can sever the chain at multiple places:
 
-- Thu hồi/quản lý lại quyền vendor, enforce MFA/PAM.
-- Cô lập network path không cần thiết.
-- Patch hoặc thay code ở internal API.
-- Giảm scope service token và xoay credential nếu cần.
-- Bật logging/detection để giảm thời gian không được nhận biết.
-- Giới hạn database access và mã hóa/monitoring phù hợp.
+- Revoke/govern vendor permissions, enforce MFA/PAM.
+- Isolate unnecessary network paths.
+- Patch or fix code in the internal API.
+- Narrow service token scopes and rotate credentials if needed.
+- Enable logging/detection to reduce dwell time.
+- Restrict database access and apply appropriate encryption/monitoring.
 
-Với nguồn lực có hạn, ưu tiên biện pháp **giảm nhiều attack paths, bảo vệ ranh giới quan trọng và có thể kiểm chứng**; nhưng phải tránh bỏ qua fix gốc khi chỉ có mitigation tạm thời.
+With limited resources, prioritize measures that **cut multiple attack paths, protect critical boundaries, and are verifiable**—without omitting the root fix when only interim mitigation is applied.
 
-### 7.3. Chứng minh attack path
+### 7.3. Proving the Attack Path
 
-Không nên suy ra một đường tấn công chỉ vì trên sơ đồ các hệ thống có mũi tên nối. Cần xem:
+Do not infer an attack path simply because boxes have connecting arrows on a diagram. Inspect:
 
-- Effective network policy, route, ingress, egress và authentication.
-- Actual role permissions và điều kiện token.
-- Vulnerable code path thật sự có thể gọi với dữ liệu attacker kiểm soát không.
-- Các kiểm soát chặn/phát hiện và test phạm vi hợp lệ.
-- Những giả định chưa được chứng minh.
+- Effective network policies, routes, ingress, egress, and authentication.
+- Actual role permissions and token conditions.
+- Whether the vulnerable code path can actually be invoked with attacker-controlled input.
+- Blocking/detective controls and valid scope tests.
+- Unproven assumptions.
 
-Đường chưa xác định thì ghi **hypothesis**, điều tra theo rủi ro. Một finding có impact lớn dù attack path chưa được chứng minh có thể cần **containment tạm** nhưng không được báo như đã bị khai thác.
+Mark unconfirmed paths as **hypotheses** and investigate by risk. A high-impact finding whose attack path is unproven may still require **interim containment**, though never reported as confirmed exploited.
 
-## 8. SLA, deadline và tính khẩn cấp
+## 8. SLAs, Deadlines, and Urgency
 
-### 8.1. SLA remediation là gì?
+### 8.1. What Is a Remediation SLA?
 
-**Remediation SLA** trong bài là thời hạn tổ chức/hợp đồng yêu cầu xử lý một loại finding theo điều kiện, risk tier hoặc severity. Nó có thể quy định **bắt đầu tính từ phát hiện, xác nhận, thông báo hoặc công bố** và kết thúc ở **implement fix, verified closure hoặc trạng thái được chấp nhận**; phải định nghĩa cụ thể.
+A **remediation SLA** here is the timeframe required by organizational policy/contract to resolve a finding class based on condition, risk tier, or severity. It may specify **starting from detection, confirmation, notification, or publication** and ending at **fix implementation, verified closure, or an accepted state**; this must be explicitly defined.
 
-Một số chương trình có **regulatory deadlines** khác với SLA nội bộ. Không được tự dùng deadline nội bộ để thay hạn có hiệu lực bên ngoài.
+Some programs carry **regulatory deadlines** separate from internal SLAs. Never substitute internal deadlines for externally binding due dates.
 
-### 8.2. Mốc thời gian
+### 8.2. Time Milestones
 
-| Mốc | Cần ghi rõ |
+| Milestone | Must Record Clearly |
 |---|---|
-| **Discovered_at** | Tool/nhân sự đầu tiên ghi nhận finding |
-| **Confirmed_at** | Thời điểm đã xác minh condition |
-| **Exposure_start** | Mốc điểm yếu bắt đầu tồn tại, nếu có bằng chứng; có thể không biết |
-| **Triage_decision_at** | Mốc gán priority và risk owner |
-| **Mitigated_at** | Biện pháp giảm nguy cơ được kiểm chứng có hiệu lực |
-| **Fix_deployed_at** | Đã triển khai correction lên đúng scope |
-| **Retest_passed_at** | Bằng chứng control assertion đã đạt |
-| **Closed_verified_at** | Closure được phê duyệt theo governance |
-| **Exception_expires_at** | Khi quyết định tạm không còn hiệu lực |
-| **Next_review_at** | Mốc xem lại threat/priority hoặc evidence freshness |
+| **Discovered_at** | Tool/staff first recorded the finding |
+| **Confirmed_at** | Condition was verified |
+| **Exposure_start** | When weakness began existing, if evidenced; may be unknown |
+| **Triage_decision_at** | Priority and risk owner assigned |
+| **Mitigated_at** | Risk-reduction measure verified effective |
+| **Fix_deployed_at** | Correction deployed to exact scope |
+| **Retest_passed_at** | Evidence that control assertion passed |
+| **Closed_verified_at** | Closure approved per governance |
+| **Exception_expires_at** | When temporary decision loses validity |
+| **Next_review_at** | Scheduled re-check of threat/priority or evidence freshness |
 
-Không nên “khởi động lại SLA” chỉ vì chuyển ticket sang đội khác hoặc scanner đổi identifier.
+Never "restart the SLA clock" merely because a ticket moved to another team or the scanner changed identifiers.
 
-### 8.3. Bảng deadline giả định để minh họa
+### 8.3. Illustrative Deadline Table
 
-| Priority giả định | Triage/response | Fix hoặc mitigation theo policy | Verification |
+| Hypothetical Priority | Triage/Response | Fix or Mitigation per Policy | Verification |
 |---|---|---|---|
-| **P0** | Hành động ngay theo incident playbook | Containment ưu tiên tức thời, fix theo tình trạng | Xác nhận containment và kiểm liên tục |
-| **P1** | Escalation nhanh và gán owner rõ | Hạn ngắn do risk owner/pháp lý/phụ thuộc quy định | Retest theo thời điểm deploy, không để chờ vô thời hạn |
-| **P2** | Lập kế hoạch theo kỳ đã phê duyệt | Deadline dựa trên risk tier và dependency | Retest trong cửa sổ kiểm soát |
-| **P3** | Review định kỳ | Theo backlog có owner, review triggers | Xác minh sau thay đổi và trước closure |
+| **P0** | Immediate action per incident playbook | Immediate priority containment, fix per situation | Confirm containment and monitor continuously |
+| **P1** | Rapid escalation and clear owner assignment | Short deadline set by risk owner/legal/regulatory constraints | Retest upon deployment; never leave pending indefinitely |
+| **P2** | Plan within approved cycle | Deadline based on risk tier and dependencies | Retest within control window |
+| **P3** | Periodic review | Owned backlog with review triggers | Verify post-change and prior to closure |
 
-Không gán số ngày tùy tiện thành **“chuẩn bắt buộc”**. Nếu sử dụng ví dụ định lượng trong lớp học, phải ghi **chính sách giả định** và không suy ra nghĩa vụ của mọi tổ chức.
+Never turn arbitrary day counts into **"mandatory standards."** When using quantitative examples in training, label them **hypothetical policy** and do not extrapolate them as obligations for every organization.
 
-### 8.4. Khi không có patch hoặc việc sửa nguy hiểm
+### 8.4. When No Patch Exists or Fixing Is Dangerous
 
-Nhà cung cấp có thể chưa có bản vá, thay đổi có thể làm ngừng dịch vụ hoặc migration cần nhiều bước. Lựa chọn:
+Vendors may lack patches, changes may cause downtime, or migrations may take multiple phases. Options:
 
-1. Xác minh điểm yếu và exposure để không sửa sai mục tiêu.
-2. Cô lập/giảm attack surface bằng cấu hình, network hoặc disable feature nếu phù hợp.
-3. Tăng monitoring và cảnh báo ở ranh giới liên quan.
-4. Cân nhắc rollback, temporary service degradation hoặc emergency change khi an toàn.
-5. Làm việc với vendor về workaround và timeline có thể xác minh.
-6. Định nghĩa action plan chính với owner, dependency, acceptance criteria, date.
-7. Giữ risk acceptance có điều kiện nếu được policy cho phép.
-8. Tái đánh giá khi threat, asset hoặc dữ liệu thay đổi.
+1. Verify the weakness and exposure to avoid fixing the wrong target.
+2. Isolate/reduce attack surface via configuration, networking, or disabling features if appropriate.
+3. Increase monitoring and alerting at relevant boundaries.
+4. Consider rollback, temporary service degradation, or safe emergency change.
+5. Engage vendor on verifiable workarounds and timelines.
+6. Define the main action plan with owner, dependencies, acceptance criteria, and dates.
+7. Maintain conditional risk acceptance if permitted by policy.
+8. Reassess whenever threat, asset, or data changes.
 
-**Không được chỉ “gia hạn ticket” mà không có phân tích residual risk**; chi phí vận hành và khả năng gián đoạn là biến số quyết định cách sửa, không làm biến mất tác động bảo mật.
+**Never merely "extend the ticket" without residual risk analysis**; operational cost and disruption risk shape how you fix, not erase security impact.
 
-## 9. Chọn biện pháp sửa lỗi phù hợp
+## 9. Selecting Appropriate Remediation Measures
 
-### 9.1. Các phương án remediation
+### 9.1. Remediation Options
 
-| Phương án | Điều kiện áp dụng | Cần kiểm chứng |
+| Option | Applicability | Must Verify |
 |---|---|---|
-| **Patch/upgrade** | Bản sửa được hỗ trợ, có đường triển khai hợp lệ | Phiên bản thực tế, path không còn lỗi, regression |
-| **Configuration hardening** | Quyền, network, logging hoặc setting sai | Effective state, deny/allow test, drift monitor |
-| **Disable vulnerable feature** | Tính năng không thiết yếu hoặc có phương án thay | Không còn đường gọi, tác động nghiệp vụ được chấp nhận |
-| **Segmentation/temporary isolation** | Có thể giảm reachability mà vẫn vận hành | Network paths, alternate entry points, exceptions |
-| **Credential revoke/rotate** | Key/token lộ, tài khoản có nguy cơ bị chiếm | Old token denied, new token least privilege, no residual sessions |
-| **WAF/filter/rate limit** | Có dấu hiệu có thể chặn một kiểu traffic đã xác minh | Controlled positive/negative tests, false blocks, bypass paths |
-| **Rebuild from trusted artifact** | Runtime/image có thể bị xâm phạm hoặc package lỗi | Provenance, digest, identity/config, data integrity |
-| **Architectural change** | Root cause là trust boundary, key sharing hoặc dependency | Threat model, integration tests và migration controls |
-| **Vendor workaround** | Chưa có bản vá, vendor cung cấp giảm thiểu | Tài liệu applicability, effective config và risk review |
-| **Decommission** | Asset không còn cần thiết | Không còn route, credential, dữ liệu, DNS, billing hay dependency liên quan |
-| **Compensating control** | Primary control chưa thể triển khai ngay | Đúng objective, scope, test, monitoring và expiry |
+| **Patch/upgrade** | Supported fix exists with valid rollout path | Runtime version, path no longer vulnerable, regression |
+| **Configuration hardening** | Wrong permissions, network, logging, or settings | Effective state, allow/deny tests, drift monitoring |
+| **Disable vulnerable feature** | Non-essential feature or alternative exists | No remaining call path, business impact accepted |
+| **Segmentation/temporary isolation** | Can narrow reachability while operating | Network paths, alternate entry points, exceptions |
+| **Credential revoke/rotate** | Exposed key/token, compromised account risk | Old token denied, new token least privilege, no residual sessions |
+| **WAF/filter/rate limit** | Verifiable traffic pattern can be blocked | Controlled positive/negative tests, false blocks, bypass paths |
+| **Rebuild from trusted artifact** | Runtime/image possibly compromised or flawed package | Provenance, digest, identity/config, data integrity |
+| **Architectural change** | Root cause is trust boundary, key sharing, or dependency | Threat model, integration tests, and migration controls |
+| **Vendor workaround** | No patch yet; vendor supplies mitigation | Documented applicability, effective config, and risk review |
+| **Decommission** | Asset no longer needed | No remaining routes, credentials, data, DNS, billing, or dependencies |
+| **Compensating control** | Primary control cannot deploy immediately | Matches objective, scope, tests, monitoring, and expiry |
 
-### 9.2. Đừng chọn mitigation chỉ vì nhanh
+### 9.2. Do Not Choose Mitigation Just Because It Is Fast
 
-Một rule WAF có thể chặn một dạng request; nếu admin API có đường nội bộ không qua WAF, control này chưa đạt objective. Một cách hạn chế IP có thể bị sai khi có NAT/VPN/vendor access. Đội assurance cần yêu cầu **đường kiểm tra âm** để thấy bypass bị chặn và **đường kiểm tra dương** để bảo đảm nghiệp vụ được phép vẫn hoạt động.
+A WAF rule may block one request form; if an internal admin API path bypasses the WAF, the control fails its objective. IP restrictions can break or fail under NAT/VPN/vendor access. Assurance teams must demand **negative test paths** proving bypasses are blocked and **positive test paths** confirming legitimate business still works.
 
-### 9.3. Rủi ro thay đổi và khả năng rollback
+### 9.3. Change Risk and Rollback Capability
 
-Remediation có thể gây downtime, lỗi dữ liệu hoặc suy giảm dịch vụ. Cần lập kế hoạch an toàn:
+Remediation can cause downtime, data corruption, or service degradation. Plan safety via:
 
-- Phạm vi thay đổi và dependency.
-- Backup/snapshot hợp lệ, phương án restore khi phù hợp.
-- Test ở staging/canary theo khả năng đại diện.
-- Change approval và lịch liên quan nghiệp vụ.
-- Cách triển khai từng bước, giới hạn blast radius.
+- Change scope and dependencies.
+- Valid backups/snapshots and restore procedures where relevant.
+- Representative staging/canary testing.
+- Change approval and business schedule alignment.
+- Phased rollout limiting blast radius.
 - Functional regression, security regression, logging/monitoring.
-- Rollback criteria, người quyết định go/no-go.
-- Retest chứng minh **cả fix lẫn controls liên quan**.
+- Rollback criteria and go/no-go decision maker.
+- Retesting proving **both the fix and related controls**.
 
-**Ưu tiên không đồng nghĩa triển khai bất chấp.** Trong rủi ro khẩn cấp, có thể cần containment an toàn trước fix để tránh gây gián đoạn không được kiểm soát.
+**High priority does not mean reckless deployment.** Under urgent risk, safe containment may precede the fix to avoid uncontrolled disruption.
 
-## 10. Sắp xếp remediation backlog khi nguồn lực có hạn
+## 10. Sequencing the Remediation Backlog Under Limited Resources
 
-### 10.1. Priority khác thứ tự triển khai chi tiết
+### 10.1. Priority Differs from Detailed Execution Sequence
 
-**Priority** nói về tính quan trọng/khẩn cấp của rủi ro, còn **execution sequencing** quyết định công việc nào được làm trước trong một đợt triển khai cụ thể. Hai thứ có thể khác nhau vì:
+**Priority** states risk importance/urgency, while **execution sequencing** decides which work goes first in a deployment wave. They can differ because:
 
-- Có biện pháp containment phải thực hiện ngay trong khi patch cần change window.
-- Một root cause fix có thể giải quyết hàng trăm findings cùng lúc.
-- Một patch phụ thuộc upgrade runtime/database hoặc kiểm thử ứng dụng.
-- Có công việc cần triển khai theo thứ tự: backup → schema migration → app upgrade → retest.
-- Cùng một service owner phải phối hợp nhiều đội để tránh sửa một phần tạo rủi ro mới.
-- Một thay đổi có thể xung đột với release khác hoặc ràng buộc availability.
-- Một số findings đã có temporary mitigation hữu hiệu trong khi khác hoàn toàn không có.
+- Containment must run immediately while patching awaits a change window.
+- One root-cause fix may resolve hundreds of findings simultaneously.
+- A patch depends on runtime/database upgrades or application testing.
+- Tasks require strict ordering: backup → schema migration → app upgrade → retest.
+- One service owner must coordinate multiple teams so partial fixes do not create new risk.
+- Changes may conflict with other releases or availability constraints.
+- Some findings already have verified interim mitigations while others have none.
 
-**Việc P1 khó sửa không khiến nó trở thành P3.** Có thể xử lý P1 bằng containment trước, mở chương trình nâng cấp dài hạn và báo residual risk cho đúng cấp phê duyệt.
+**A hard-to-fix P1 does not become a P3.** Handle P1 with containment first, launch a longer-term upgrade program, and report residual risk to the right approval level.
 
-### 10.2. Lợi ích giảm rủi ro và công sức
+### 10.2. Risk-Reduction Benefit vs. Effort
 
-Một ma trận tham khảo:
+Reference matrix:
 
-| Lợi ích giảm rủi ro | Độ khó thực thi | Hướng xử lý |
+| Risk-Reduction Benefit | Execution Difficulty | Approach |
 |---|---|---|
-| Lớn, nhanh, dễ kiểm chứng | Thấp | Đưa vào early wins nếu không chặn việc khẩn |
-| Lớn, nhiều dependency | Cao | Lập remediation program có milestone và owner quản trị |
-| Vừa, giải quyết nhiều findings cùng root cause | Trung bình | Gom thành platform fix/campaign, giữ tracking từng affected asset |
-| Thấp, ảnh hưởng ít tài sản ít quan trọng | Thấp | Có thể xử lý theo batch khi an toàn |
-| Chưa biết vì evidence thiếu | Chưa rõ | Điều tra có hạn, không đưa vào “low risk” mặc định |
+| High, fast, easily verifiable | Low | Place in early wins unless blocking urgent work |
+| High, many dependencies | High | Establish remediation program with milestones and governance owner |
+| Moderate, fixes many findings sharing root cause | Medium | Bundle as platform fix/campaign while tracking each affected asset |
+| Low, affects few low-criticality assets | Low | Batch safely when convenient |
+| Unknown due to missing evidence | Unclear | Time-boxed investigation; do not default to "low risk" |
 
-Khi sử dụng effort/benefit để sắp xếp, cần giữ **hard priority gates và các hạn bắt buộc**. Tối ưu effort thuần túy dễ khuyến khích đóng nhiều lỗi nhỏ trong khi vài lỗi nguy hiểm vẫn mở.
+When sorting by effort/benefit, keep **hard priority gates and mandatory deadlines**. Pure effort optimization encourages closing lots of minor flaws while a few dangerous ones stay open.
 
-### 10.3. Một fix giải quyết nhiều findings
+### 10.3. One Fix Resolving Multiple Findings
 
-Ví dụ mười ứng dụng dùng chung image chứa một thư viện có điểm yếu:
+Example: ten applications share a base image containing a vulnerable library:
 
-1. Xác định các image digest/deployments thực sự sử dụng phiên bản bị ảnh hưởng.
-2. Sửa base image hoặc dependency lockfile tại nguồn.
-3. Build và kiểm artifact provenance.
-4. Cập nhật lần lượt các dịch vụ với canary/rollout.
-5. Kiểm tra các digest ở production đã thay đổi.
-6. Chạy scan lại trên artifact và effective runtime.
-7. Ghi tình trạng **từng affected deployment**; không đóng tất cả khi image mới chỉ được build.
-8. Thêm CI dependency policy để ngăn tái xuất hiện.
+1. Identify the exact image digests/deployments actually using the affected version.
+2. Fix the base image or dependency lockfile at the source.
+3. Build and verify artifact provenance.
+4. Roll out updates across services via canary/phased deployment.
+5. Verify production digests have updated.
+6. Re-scan artifacts and effective runtime.
+7. Record status per **each affected deployment**; do not close all just because the new image built.
+8. Add CI dependency policies to prevent reintroduction.
 
-**Root-fix campaign** giúp tiết kiệm nhân lực, nhưng metrics phải phân biệt **một action chung** và **mười đơn vị cần verified closure**.
+A **root-fix campaign** saves engineering effort, yet metrics must distinguish **one shared action** from **ten units needing verified closure**.
 
-### 10.4. Dependency graph cho remediation
+### 10.4. Dependency Graph for Remediation
 
 ~~~mermaid
 flowchart TD
-    P1["Finding: vulnerable runtime"] --> A["Kiểm tra ứng dụng và tương thích"]
-    P1 --> M["Containment: giảm phơi nhiễm"]
-    A --> B["Build image từ base mới"]
+    P1["Finding: vulnerable runtime"] --> A["Check applications and compatibility"]
+    P1 --> M["Containment: reduce exposure"]
+    A --> B["Build image from new base"]
     B --> C["Deploy canary"]
-    C --> D["Đo chức năng, latency, security"]
-    D --> E{"Đủ điều kiện go?"}
-    E -- "Không" --> F["Rollback / sửa / rerun test"]
+    C --> D["Measure function, latency, security"]
+    D --> E{"Go criteria met?"}
+    E -- "No" --> F["Rollback / fix / rerun tests"]
     F --> C
-    E -- "Có" --> G["Rollout toàn scope"]
+    E -- "Yes" --> G["Roll out full scope"]
     G --> H["Scan runtime + verify CVE/path"]
-    H --> I["Verified closure từng deployment"]
+    H --> I["Verified closure per deployment"]
     M --> H
 ~~~
 
-Một ticket có thể được thực hiện thành nhiều subtask, nhưng risk finding vẫn tồn tại đến khi scope được kiểm chứng đạt hoặc có quyết định thay thế hợp lệ.
+One ticket may split into subtasks, yet the risk finding remains open until scope is verified compliant or an authorized alternative decision exists.
 
-### 10.5. Bảo vệ nguồn lực xử lý P0/P1
+### 10.5. Protecting Capacity for P0/P1 Handling
 
-Trong môi trường có nhiều đội, nên có:
+Multi-team environments should have:
 
-- **Emergency/on-call capacity** cho sự cố và security controls trọng yếu.
-- Quyền đưa critical fix vào change calendar/hotfix path.
-- Kênh escalation khi P1 vượt capacity của một service owner.
-- Năng lực hỗ trợ cross-team với vendor, legal, privacy hoặc infrastructure.
-- Quy tắc hoãn công việc ít quan trọng khi risk vượt ngưỡng.
-- Dashboard blocker và hiệu lực mitigation, không chỉ số ticket assigned.
-- Quyết định về việc tạm giảm chức năng hoặc tắt dịch vụ rủi ro cao.
+- **Emergency/on-call capacity** for incidents and critical security controls.
+- Authority to slot critical fixes into the change calendar/hotfix path.
+- Escalation channels when P1 load exceeds a service owner's capacity.
+- Cross-team support across vendor, legal, privacy, or infrastructure teams.
+- Rules for deferring lower-priority work when risk crosses thresholds.
+- Dashboards showing blockers and mitigation effectiveness, not just assigned tickets.
+- Authority to temporarily degrade features or shut down high-risk services.
 
-Nếu nhiều P1 tồn tại quá lâu, đây có thể là vấn đề **quản trị năng lực và kiến trúc**, không chỉ lỗi “chủ ticket chưa chăm”.
+If many P1s remain open too long, it may indicate a **capacity and architecture governance issue**, not just an "inattentive ticket owner."
 
-## 11. Quy trình triage có thể tái lập và audit được
+## 11. Repeatable, Auditable Triage Process
 
-### 11.1. Bước 1 — Kiểm tra finding đúng sự thật
+### 11.1. Step 1 — Verify the Finding Is True
 
-Một scanner báo CVE chưa đủ. Cần xác định:
+A scanner flagging a CVE is not enough. Determine:
 
-- CVE/advisory có áp dụng đúng package/version/build không?
-- Vendor có backport patch khiến version string vẫn giống bản trước không?
-- Package được build nhưng không được load hoặc không đi vào deployment?
-- Lỗ hổng phụ thuộc một feature/configuration có thực sự được bật?
-- Asset vẫn active hay đã được retired với bằng chứng?
-- Scanner source có stale results, false mapping, missing metadata không?
-- Nếu là audit finding, criterion có hiệu lực và scope đúng không?
+- Does the CVE/advisory match the exact package/version/build?
+- Did the vendor backport a patch while keeping the old version string?
+- Is the package built but never loaded or omitted from deployment?
+- Does the vulnerability depend on a feature/configuration that is actually enabled?
+- Is the asset still active or retired with evidence?
+- Does the scanner suffer stale results, false mapping, or missing metadata?
+- If an audit finding, are the criterion and scope accurate?
 
-**False positive phải có evidence**, không đơn thuần “developer nói không khai thác được”.
+**False positives require evidence**, not merely "developer says it's unexploitable."
 
-### 11.2. Bước 2 — Đánh giá threat và điều kiện khẩn
+### 11.2. Step 2 — Assess Threats and Urgent Conditions
 
-Nguồn:
+Sources:
 
-- Evidence incident/hunting của tổ chức.
-- Advisories của vendor và security researchers có căn cứ.
-- Threat intelligence đã được đánh giá độ tin cậy.
-- Tín hiệu known exploitation hoặc exploit availability.
-- Tình trạng network/external exposure và attack path thực tế.
+- Internal incident/hunting evidence.
+- Credible vendor and security researcher advisories.
+- Threat intelligence evaluated for reliability.
+- Known exploitation or exploit availability signals.
+- Real network/external exposure and attack paths.
 
-Một dấu hiệu exploitation đã xác nhận trên production có thể yêu cầu **điều phối incident response trước khi tiếp tục backlog scoring**.
+Confirmed exploitation signs in production may require **coordinating incident response before continuing backlog scoring**.
 
-### 11.3. Bước 3 — Đánh giá impact và controls
+### 11.3. Step 3 — Assess Impact and Controls
 
-Tối thiểu xem:
+Review at minimum:
 
-- Service và BIA criticality.
-- Dữ liệu, privilege, quyền di chuyển sang môi trường khác.
-- CIA impact và blast radius.
-- Failure domains chung và dependency trọng yếu.
-- Biện pháp chặn, detection và khả năng phục hồi có bằng chứng.
-- Hậu quả nghiệp vụ khi xử lý/không xử lý.
+- Service and BIA criticality.
+- Data, privileges, cross-environment pivot potential.
+- CIA impact and blast radius.
+- Shared failure domains and critical dependencies.
+- Evidenced preventive, detective, and recovery measures.
+- Business consequences of fixing vs. not fixing.
 
-Với lỗi thiếu logging, impact liên quan **visibility và forensic readiness** có thể rất lớn dù không trực tiếp cấp quyền attacker.
+For missing logging, impact on **visibility and forensic readiness** can be severe even without directly granting attacker privileges.
 
-### 11.4. Bước 4 — Xác định priority, deadlines và next action
+### 11.4. Step 4 — Determine Priority, Deadlines, and Next Actions
 
-Output triage nên có:
+Triage output should include:
 
-- Priority P0/P1/P2/P3 hoặc taxonomy nội bộ.
-- Severity và confidence riêng.
-- Lý do/critical trigger, evidence references.
-- Remediation owner, risk owner và responder nếu khẩn.
+- P0/P1/P2/P3 priority or internal taxonomy.
+- Separate severity and confidence.
+- Rationale/critical triggers, evidence references.
+- Remediation owner, risk owner, and responder if urgent.
 - Immediate mitigation/containment.
-- Long-term corrective action và dependency.
-- Deadline/next review theo chính sách.
+- Long-term corrective action and dependencies.
+- Deadline/next review per policy.
 - Retest acceptance criteria.
-- Những dữ liệu chưa xác định và ai phải bổ sung.
+- Unknowns and who must collect missing data.
 
-### 11.5. Bước 5 — Review theo thay đổi
+### 11.5. Step 5 — Review Upon Change
 
-Ưu tiên phải được đánh giá lại khi:
+Priorities must be re-evaluated when:
 
-- Có dấu hiệu lỗ hổng đang bị khai thác.
-- Một asset được đưa ra Internet hoặc cấp quyền cao.
-- Thông báo vendor thay đổi điều kiện ảnh hưởng.
-- Một control bù trừ bị tắt hoặc không còn hiệu lực.
-- Hệ thống đổi business criticality, dữ liệu hoặc số người dùng.
-- Phát hiện phạm vi rộng hơn/nhỏ hơn từ kết quả điều tra.
-- Một exception quá hạn.
-- Bản vá khả dụng hoặc có phương án giảm thiểu mới.
-- Sự cố hoặc kiểm thử cho thấy attack path khả thi.
+- Signs of active exploitation emerge.
+- An asset becomes internet-facing or gains high privileges.
+- Vendor advisories revise affected conditions.
+- A compensating control is disabled or loses effectiveness.
+- System business criticality, data, or user count changes.
+- Investigation reveals broader or narrower scope.
+- An exception expires.
+- A patch becomes available or new mitigation emerges.
+- An incident or test reveals a feasible attack path.
 
-Không giữ priority “low” của năm trước khi asset đã chuyển từ sandbox sang production.
+Never keep last year's "low" priority after an asset moves from sandbox to production.
 
-## 12. Mẫu hồ sơ remediation priority có bằng chứng
+## 12. Sample Evidence-Backed Remediation Priority Record
 
-### 12.1. Record ví dụ YAML
+### 12.1. Example YAML Record
 
 ~~~yaml
 finding_id: "REM-F-2026-041"
@@ -673,60 +673,60 @@ history:
     decision_owner_role: "security-assurance-lead"
 ~~~
 
-Đây là **bản ghi giả định** để học cấu trúc quyết định, không phải finding thật. **MEDIUM technical severity + P1 priority** được dùng để cho thấy tầm quan trọng của context. Các giá trị deadline và quyền phê duyệt phải được thay bằng chính sách thực tế khi triển khai.
+This is a **hypothetical record** for learning decision structure, not a real finding. **MEDIUM technical severity + P1 priority** illustrates the importance of context. Deadlines and approval authorities must be replaced with actual organizational policies in deployment.
 
-### 12.2. Tại sao cần tách nhiều trường?
+### 12.2. Why Separate So Many Fields?
 
-- **Severity:** tình trạng kỹ thuật hoặc mức nghiêm trọng theo phương pháp.
-- **Risk priority:** thứ tự xử lý và tính khẩn trong ngữ cảnh.
-- **Finding status:** việc đang được kiểm chứng, sửa hoặc đóng.
-- **Remediation method:** cách giải quyết condition/root cause.
-- **Residual risk:** rủi ro sau mitigation, không xóa bằng nhãn P2.
-- **Evidence confidence:** mức chắc chắn về observation.
-- **Risk decision:** cơ quan nào đã phê duyệt trì hoãn/ngoại lệ.
-- **Retest verdict:** assertion đã đạt hay chưa.
+- **Severity:** technical state or methodological seriousness.
+- **Risk priority:** treatment order and urgency in context.
+- **Finding status:** whether it is being verified, fixed, or closed.
+- **Remediation method:** how the condition/root cause is addressed.
+- **Residual risk:** risk after mitigation, not erased by a P2 label.
+- **Evidence confidence:** certainty about the observation.
+- **Risk decision:** which authority approved delay/exception.
+- **Retest verdict:** whether the assertion has passed.
 
-Nếu gộp thành một trường **“risk=high”**, auditor sẽ khó hiểu vì sao công việc được ưu tiên và khi nào có thể đóng.
+Collapsing everything into a single **"risk=high"** field makes it hard for auditors to see why work was prioritized and when closure is valid.
 
-### 12.3. Lịch sử quyết định và tránh ghi đè
+### 12.3. Decision History and Avoiding Overwrites
 
-Khi priority giảm từ P1 xuống P2 sau khi cô lập network có kiểm chứng, nên lưu:
+When priority drops from P1 to P2 after verified network isolation, preserve:
 
-1. Priority cũ, lý do và thời điểm.
-2. Control bù trừ mới, evidence test và scope.
+1. Old priority, rationale, and timestamp.
+2. New compensating control, test evidence, and scope.
 3. Residual risk assessment.
-4. Người có thẩm quyền thay priority.
-5. Deadline và review trigger mới.
-6. Finding vẫn mở nếu root cause chưa sửa.
-7. Test monitor cho isolation để alert khi exposure thay đổi.
+4. Authorized person who changed priority.
+5. New deadline and review triggers.
+6. Finding stays open if root cause is unfixed.
+7. Monitoring tests for isolation to alert if exposure changes.
 
-Không sửa lại báo cáo lịch sử rằng finding “từ đầu đã P2”.
+Never rewrite history to claim the finding was "P2 from the start."
 
-## 13. Decision matrix và pseudocode ưu tiên
+## 13. Prioritization Decision Matrix and Pseudocode
 
-### 13.1. Decision tree có guardrails
+### 13.1. Decision Tree with Guardrails
 
 ~~~mermaid
 flowchart TD
-    F["Finding hợp lệ và thuộc scope?"] --> A{"Đã xác minh?"}
-    A -- "Chưa" --> V["Điều tra có hạn / containment nếu nguy cơ lớn"]
-    A -- "Rồi" --> X{"Có bằng chứng khai thác đang hoạt động?"}
-    X -- "Có" --> IR["Incident triage + P0/P1 theo tác động"]
-    X -- "Không" --> C{"Critical control boundary đang không đạt?"}
-    C -- "Có" --> URG["P1 hoặc escalation theo policy"]
-    C -- "Không" --> D{"Known exploitation + reachable + impact cao?"}
-    D -- "Có" --> URG
-    D -- "Không" --> R["Đánh giá risk context / controls / deadline"]
-    R --> T["P1/P2/P3 theo rule được phê duyệt"]
+    F["Valid finding in scope?"] --> A{"Verified?"}
+    A -- "No" --> V["Time-boxed investigation / containment if high risk"]
+    A -- "Yes" --> X{"Evidence of active exploitation?"}
+    X -- "Yes" --> IR["Incident triage + P0/P1 per impact"]
+    X -- "No" --> C{"Critical control boundary failing?"}
+    C -- "Yes" --> URG["P1 or escalation per policy"]
+    C -- "No" --> D{"Known exploitation + reachable + high impact?"}
+    D -- "Yes" --> URG
+    D -- "No" --> R["Assess risk context / controls / deadline"]
+    R --> T["P1/P2/P3 per approved rules"]
     IR --> OWN["Owner + containment + verification"]
     URG --> OWN
     T --> OWN
     V --> OWN
 ~~~
 
-Đường quyết định phải **chỉ rõ dữ liệu bắt buộc**. Ví dụ unknown reachability ở một privileged system không được tự hiểu là “không reachable”.
+The decision path must **explicitly require mandatory data**. For example, unknown reachability on a privileged system must never be treated as "unreachable."
 
-### 13.2. Pseudocode dùng để review logic
+### 13.2. Pseudocode for Logic Review
 
 ~~~text
 function decide_priority(finding, context):
@@ -760,101 +760,101 @@ function decide_priority(finding, context):
     )
 ~~~
 
-Pseudocode trên không quyết định tự động việc **tắt production**, cũng không thay thế thẩm quyền xử lý incident. Tổ chức phải kiểm thử decision logic bằng các trường hợp đối nghịch và đánh giá ngưỡng.
+This pseudocode does not automatically **shut down production** or replace incident response authority. Organizations must test decision logic against adversarial edge cases and evaluate thresholds.
 
-### 13.3. Một số test case cho decision logic
+### 13.3. Test Cases for Decision Logic
 
-| Case | Dữ liệu đã có | Kết quả hợp lý |
+| Case | Available Data | Reasonable Output |
 |---|---|---|
 | A | Confirmed exploitation + production asset | Emergency/incident pathway |
-| B | Verified unprotected privileged access on critical service | Urgent P1/escalation theo policy |
-| C | KEV match nhưng asset không có product/version bị ảnh hưởng | Xác minh N/A với evidence, không tự gán P1 |
-| D | EPSS cao nhưng asset chỉ có môi trường cô lập, đường khai thác không có | Không mặc định P1; theo risk context đã xác minh |
-| E | Severity high, asset không có inventory/owner | Validation và escalation asset ownership |
-| F | Severity medium, public API chứa dữ liệu nhạy cảm, authz bị bypass | Có thể P1 theo impact/exposure |
-| G | WAF mitigation đã triển khai nhưng chưa thử bypass | Chưa giảm risk priority chỉ vì có rule |
-| H | Fix deployed nhưng scan mới chưa chạy | FIX_IMPLEMENTED/READY_FOR_RETEST, chưa CLOSED_VERIFIED |
+| B | Verified unprotected privileged access on critical service | Urgent P1/escalation per policy |
+| C | KEV match but asset lacks affected product/version | Verify N/A with evidence; do not auto-assign P1 |
+| D | High EPSS, asset in isolated environment with no exploit path | Do not default to P1; follow verified risk context |
+| E | High severity, asset lacks inventory/owner | Validation and asset ownership escalation |
+| F | Medium severity, public API holding sensitive data, authz bypassed | Potentially P1 by impact/exposure |
+| G | WAF mitigation deployed but untested for bypass | Do not lower risk priority merely for rule presence |
+| H | Fix deployed, fresh scan not yet run | FIX_IMPLEMENTED/READY_FOR_RETEST, not CLOSED_VERIFIED |
 
-**Sức mạnh của rule engine là tính nhất quán và truy vết**, không phải khả năng thay judgment trong mọi tình huống.
+**The strength of a rule engine lies in consistency and traceability**, not replacing human judgment in every situation.
 
-## 14. Ưu tiên các loại finding khác nhau trên cùng backlog
+## 14. Prioritizing Different Finding Types on the Same Backlog
 
-### 14.1. Không so sánh CVSS với mọi control gap như cùng thang
+### 14.1. Do Not Compare CVSS to Every Control Gap on One Scale
 
-Một chương trình remediation có thể đồng thời xử lý:
+A remediation program may simultaneously handle:
 
-1. CVE trên API.
-2. MFA bypass ở cloud admin.
-3. Log source thiếu của một account trọng yếu.
+1. CVE on an API.
+2. MFA bypass for cloud admins.
+3. Missing log source for a critical account.
 4. Backup restore failure.
-5. Audit finding về access review quá hạn.
-6. Risk của nhà cung cấp có access production.
-7. Cấu hình secret exposed trong repo.
-8. Container image outdated nhưng không triển khai.
+5. Audit finding on overdue access reviews.
+6. Vendor risk with production access.
+7. Exposed secret in a repo.
+8. Outdated container image not deployed.
 
-Các mục có thể không có CVSS. Cần một **risk-based priority framework chung**, trong đó CVSS là một input riêng cho các vulnerability phù hợp.
+Several items have no CVSS. A **shared risk-based priority framework** is needed, where CVSS is one input for applicable software vulnerabilities.
 
-### 14.2. Ví dụ so sánh quyết định
+### 14.2. Comparative Decision Examples
 
-| Finding giả định | Severity đầu vào | Context | Priority tham khảo |
+| Hypothetical Finding | Input Severity | Context | Reference Priority |
 |---|---|---|---|
-| Token admin production bị lộ, còn hiệu lực | Không có CVSS | Cred có thể được dùng ngay, blast radius lớn | P0/P1 + IR triage |
-| API authorization gap cho dữ liệu khách hàng public | Technical finding mức cao | Path reachable, data sensitivity cao | P1 |
-| Library CVSS rất cao trên binary không được deploy | CVSS cao | Không có deployed path được chứng minh | P3/N/A có evidence hoặc fix khi đưa vào scope |
-| Log IAM không tới SIEM ở account quản trị trung tâm | Control gap | Blind spot cho thay đổi đặc quyền, critical service | P1/P2 tùy scope và threat |
-| Restore test thất bại cho service có RTO nghiêm ngặt | Resilience finding | Business interruption impact cao | P1/P2 tùy BIA và khả năng thay thế |
-| Quarterly access review trễ ở test environment ít nhạy cảm | Audit finding | Phạm vi nhỏ, không có dữ liệu thật, policy áp dụng | P2/P3 theo nghĩa vụ và risk |
-| Legacy service P1 có containment hữu hiệu, fix cần migration | Original P1 | Control bù trừ verified, có milestone/expiry | Residual priority review; không tự đóng |
+| Production admin token leaked, still active | No CVSS | Credential usable immediately, large blast radius | P0/P1 + IR triage |
+| Public API authorization gap exposing customer data | High technical finding | Reachable path, high data sensitivity | P1 |
+| Very high CVSS library on undeployed binary | High CVSS | No deployed path proven | P3/N/A with evidence, or fix when brought into scope |
+| IAM logs not reaching SIEM on central admin account | Control gap | Blind spot for privileged changes, critical service | P1/P2 depending on scope and threat |
+| Restore test fails for service with strict RTO | Resilience finding | High business interruption impact | P1/P2 depending on BIA and fallback |
+| Quarterly access review late in low-sensitivity test env | Audit finding | Small scope, no real data, applicable policy | P2/P3 per obligations and risk |
+| Legacy P1 service with verified containment, fix needs migration | Original P1 | Verified compensating control, milestone/expiry exist | Residual priority review; do not auto-close |
 
-Tất cả priority trong bảng chỉ nhằm minh họa **quy trình ra quyết định**, không phải hướng dẫn gán mức tự động.
+All priorities in the table are solely to illustrate **decision-making**, not automatic assignment rules.
 
-### 14.3. Một finding có nhiều dimensions
+### 14.3. Multi-Dimensional Findings
 
-Ví dụ lỗi thiếu logging không phải “lỗ hổng khai thác trực tiếp” nhưng có thể:
+For instance, missing logging is not a "directly exploitable bug," yet it can:
 
-- Làm tổ chức không nhận biết credential bị lộ.
-- Cản trở điều tra khi incident xảy ra.
-- Không đáp ứng nghĩa vụ lưu audit event.
-- Cho attacker thời gian duy trì persistence lâu hơn.
-- Làm evidence của các controls khác không đáng tin.
+- Prevent the organization from detecting compromised credentials.
+- Impede incident investigations.
+- Fail audit event retention obligations.
+- Give attackers longer persistence windows.
+- Render evidence for other controls untrustworthy.
 
-Nó phải được đánh giá theo **security objective và risk scenario**, không bị hạ xuống thấp vì không có CVSS.
+It must be evaluated against **security objectives and risk scenarios**, never downgraded simply for lacking a CVSS score.
 
-## 15. Phân biệt xác nhận điểm yếu với bằng chứng rủi ro
+## 15. Distinguishing Weakness Confirmation from Risk Evidence
 
-### 15.1. Chứng cứ kỹ thuật và kết luận
+### 15.1. Technical Evidence and Conclusions
 
-| Claim | Bằng chứng có thể hỗ trợ | Không được suy ra |
+| Claim | Supporting Evidence | Must Not Infer |
 |---|---|---|
-| Thành phần có version bị ảnh hưởng | Package inventory, digest, runtime check, advisory | Exploitable path đã được attacker dùng |
-| API public reachable | Route, policy, controlled access test | Có lỗ hổng dữ liệu trong mọi endpoint |
-| WAF rule được bật | Configuration export | WAF chặn mọi bypass path |
-| MFA được enforce trên SSO | Effective SSO policy và auth test | Local/break-glass không tồn tại |
-| Scanner không còn finding | Scan với asset/runtime scope tương đương | Vulnerability đã chắc chắn sửa nếu asset mất khỏi scan |
-| Credentials đã được rotate | Key lifecycle, revoke log, deny test | Attacker không giữ session/token khác |
-| Backup job thành công | Job log, backup object | Restore được, giải mã được, RTO/RPO đạt |
-| Patch đã merge | VCS commit, CI result | Production đã triển khai bản fix |
-| Không có alert | Query result ở SIEM | Không có tấn công, rule/telemetry đều đầy đủ |
+| Component has affected version | Package inventory, digest, runtime check, advisory | Exploitable path was used by an attacker |
+| API is publicly reachable | Route, policy, controlled access test | Every endpoint leaks data |
+| WAF rule is enabled | Configuration export | WAF blocks all bypass paths |
+| MFA enforced on SSO | Effective SSO policy and auth test | Local/break-glass accounts do not exist |
+| Scanner shows no finding | Scan covering equivalent asset/runtime scope | Vulnerability is fixed if asset dropped from scan |
+| Credentials rotated | Key lifecycle, revoke log, deny test | Attacker retains no other sessions/tokens |
+| Backup job succeeded | Job log, backup object | Restorable, decryptable, meets RTO/RPO |
+| Patch merged | VCS commit, CI result | Production deployed the fix |
+| No alerts | SIEM query result | No attack occurred and rules/telemetry are complete |
 
-Từ góc nhìn assurance, những khoảng “chưa được chứng minh” có thể ảnh hưởng priority, nhưng phải ghi thành **uncertainty** hoặc **evidence gap**, không biến thành một kết luận chắc chắn ngược lại.
+From an assurance perspective, "unproven" gaps can affect priority, yet must be logged as **uncertainty** or **evidence gaps** rather than inverted into certain conclusions.
 
-### 15.2. Tình huống uncertainty có impact cao
+### 15.2. High-Impact Uncertainty
 
-Nếu asset chủ chốt không có network inventory và không biết có public exposure không, tổ chức có thể:
+If a key asset lacks network inventory and public exposure is unknown, the organization can:
 
-- Hạn điều tra ngắn, phối hợp cloud/network owners.
-- Giảm quyền hoặc hạn chế ingress tạm trong phạm vi an toàn.
-- Tăng monitoring và quan sát external reachability được cấp phép.
-- Ghi priority **provisional** khi cần bảo vệ trước.
-- Review lại ngay sau khi có evidence.
+- Set a short investigation deadline, coordinating with cloud/network owners.
+- Narrow permissions or restrict ingress temporarily within safe bounds.
+- Increase monitoring and authorized external reachability checks.
+- Assign a **provisional** priority when upfront protection is needed.
+- Re-review promptly once evidence arrives.
 
-**Không cho unknown một điểm rủi ro thấp mặc định.** Nhưng cũng không ghi “đang public exploitable” khi chưa có bằng chứng.
+**Never give unknown a default low risk score.** Neither should you claim "publicly exploitable now" without evidence.
 
-## 16. Quản lý rủi ro khi trì hoãn hoặc chấp nhận ngoại lệ
+## 16. Managing Risk When Deferring or Accepting Exceptions
 
-### 16.1. Ngoại lệ phải được giới hạn và có người chịu trách nhiệm
+### 16.1. Exceptions Must Be Bounded and Owned
 
-Một exception record tối thiểu:
+Minimum exception record:
 
 ~~~yaml
 exception_id: "REM-EX-2026-014"
@@ -893,90 +893,90 @@ reassessment_triggers:
 finding_status: "OPEN"
 ~~~
 
-Bản ghi minh họa cố ý có **approval PENDING** và **valid_until null** để cho thấy nó **chưa phải ngoại lệ có hiệu lực**. Một hệ thống thật không nên chuyển finding sang RISK_ACCEPTED khi chưa có approval và expiry theo policy.
+This illustrative record deliberately has **approval PENDING** and **valid_until null** to show it is **not yet an active exception**. A real system must not move the finding to RISK_ACCEPTED without approval and expiry per policy.
 
-### 16.2. Risk acceptance không thay đổi nghĩa vụ áp dụng
+### 16.2. Risk Acceptance Does Not Alter Applicable Obligations
 
-Một risk owner có thể chấp thuận vận hành tạm với biện pháp bù trừ nếu chính sách cho phép. Nhưng:
+A risk owner may approve temporary operation with compensating controls if policy allows. However:
 
-- Không được ghi control PASS khi assertion chưa đạt.
-- Không được coi phê duyệt nội bộ là miễn nghĩa vụ pháp lý/hợp đồng.
-- Không được để ngoại lệ bao phủ nhiều asset hơn phạm vi đã đánh giá.
-- Không được kéo dài expiry vô thời hạn mà không có review evidence.
-- Không được âm thầm giảm priority mà không giữ audit trail.
+- Never mark a control PASS when the assertion fails.
+- Never treat internal approval as waiving legal/contractual obligations.
+- Never let an exception cover more assets than assessed.
+- Never extend expiry indefinitely without review evidence.
+- Never silently lower priority without keeping an audit trail.
 
-Cần tham vấn bộ phận có thẩm quyền nếu rủi ro liên quan quyền riêng tư, hợp đồng, lĩnh vực được quản lý hoặc nghĩa vụ thông báo.
+Consult authorized functions if risk involves privacy, contracts, regulated domains, or notification duties.
 
-### 16.3. Điều kiện tái đánh giá ngoại lệ
+### 16.3. Conditions to Reassess Exceptions
 
-Ngoại lệ phải được review sớm nếu:
+An exception must undergo early review if:
 
-- Lỗ hổng bị khai thác trong thực tế hoặc có alert phù hợp.
-- Asset chuyển môi trường, mở network access hoặc nhận thêm dữ liệu.
-- Compensating control không còn đạt kiểm thử.
-- Có patch khả thi hoặc alternative architecture mới.
-- Deadline, legal/contract requirement hoặc risk appetite đổi.
-- Incident ảnh hưởng service hoặc dependency.
-- Người phê duyệt/owner không còn đảm nhận trách nhiệm.
+- The vulnerability is exploited in the wild or relevant alerts fire.
+- The asset changes environments, opens network access, or ingests more data.
+- Compensating controls fail testing.
+- A viable patch or alternative architecture emerges.
+- Deadlines, legal/contract requirements, or risk appetite change.
+- An incident hits the service or its dependencies.
+- The approver/owner ceases to hold responsibility.
 
-Một ngoại lệ hết hạn mà chưa được sửa/đánh giá lại là **một trạng thái quản trị rủi ro phải escalation**, không tự động nối hạn.
+An expired exception that remains unfixed/unreviewed is **a risk-governance state requiring escalation**, not automatic renewal.
 
-## 17. Retest và bằng chứng đóng finding
+## 17. Retesting and Finding Closure Evidence
 
-### 17.1. Định nghĩa “đã sửa” phải gắn với assertion
+### 17.1. Defining "Fixed" Must Tie to Assertions
 
-Với một finding về missing MFA:
+For a missing MFA finding:
 
-- **Evidence fix:** policy change, IAM deploy, account inventory.
-- **Test đúng:** effective enforcement trên mọi privileged interactive paths trong scope.
-- **Negative test:** đường bypass không được phép bị từ chối.
-- **Positive test:** admin hợp lệ vẫn đăng nhập đúng flow.
-- **Population check:** không bỏ sót local/break-glass account.
-- **Result:** PASS/FAIL/INCONCLUSIVE có scope, timestamp và evidence ID.
+- **Fix evidence:** policy change, IAM deployment, account inventory.
+- **Proper test:** effective enforcement across all in-scope privileged interactive paths.
+- **Negative test:** disallowed bypass paths are denied.
+- **Positive test:** legitimate admins still sign in via proper flow.
+- **Population check:** no local/break-glass accounts omitted.
+- **Result:** PASS/FAIL/INCONCLUSIVE with scope, timestamp, and evidence IDs.
 
-Với vulnerability code:
+For a code vulnerability:
 
-- Phiên bản/commit/image digest mang fix được deploy lên đúng environment.
-- Lệnh/build output hoặc scanner cho thấy package thật thay đổi.
-- Reproduction test theo đường lỗi được phê duyệt không còn xảy ra.
-- Các security/functional regression liên quan đạt.
-- Không còn deployment cũ đang phục vụ traffic hoặc đã có acceptance rõ.
+- Fix-bearing version/commit/image digest is deployed to the right environment.
+- Commands/build outputs or scanner confirm the actual package changed.
+- Authorized reproduction tests along the flaw path no longer trigger.
+- Related security/functional regressions pass.
+- No old deployments still serve traffic, or explicit acceptance exists.
 
-**Retest không nên chỉ lặp lại cùng một scanner nếu scanner không kiểm được ngữ nghĩa lỗi.** Có thể cần kiểm code path, config effective hoặc test end-to-end.
+**Retesting should not merely repeat the same scanner if the scanner cannot verify bug semantics.** You may need code-path, effective config, or end-to-end testing.
 
-### 17.2. Correction và phòng tái diễn
+### 17.2. Correction vs. Preventing Recurrence
 
-Một finding có thể PASS ở asset hiện tại nhưng root cause vẫn mở:
+A finding may PASS on current assets while the root cause stays open:
 
-- Sửa một IAM policy nhưng provisioning workflow còn tạo sai principal.
-- Patch một container nhưng base image mới tiếp tục chứa dependency cũ.
-- Bật log cho một account nhưng cloud account mới không có onboarding gate.
-- Sửa một câu SQL injection nhưng library/template cùng pattern còn lỗi.
-- Restore test thành công một database nhưng DR plan chưa bao phủ KMS và broker.
+- Fixing one IAM policy while the provisioning workflow still mints bad principals.
+- Patching one container while the base image still ships the old dependency.
+- Enabling logs on one account while new cloud accounts lack an onboarding gate.
+- Fixing one SQL injection while a shared library/template retains the pattern.
+- Successfully restore-testing one database while the DR plan omits KMS and brokers.
 
-Nên phân biệt:
+Distinguish:
 
-1. **Condition corrected:** asset/scope hiện tại đáp ứng.
-2. **Root cause addressed:** quy trình/kiến trúc tạo lỗi đã được sửa.
-3. **Regression prevention verified:** thử trường hợp mới và kiểm drift hoạt động.
-4. **Audit finding closure:** thực hiện theo acceptance criteria đã thỏa thuận và scope được phê duyệt.
+1. **Condition corrected:** current asset/scope complies.
+2. **Root cause addressed:** error-generating process/architecture fixed.
+3. **Regression prevention verified:** new cases tested and drift checks active.
+4. **Audit finding closure:** performed per agreed acceptance criteria and approved scope.
 
-Không bắt buộc mọi finding phải đợi các chương trình cải tiến dài hạn để đóng nếu tiêu chí được phê duyệt khác; nhưng những preventive actions chưa hoàn tất phải có owner và tracking riêng, không biến mất.
+Findings do not always have to wait on multi-quarter improvement programs to close if approved criteria state otherwise; yet incomplete preventive actions must keep separate owners and tracking, never vanishing.
 
-### 17.3. Các trạng thái sau retest
+### 17.3. Post-Retest States
 
-| Tình trạng | Cách báo cáo |
+| Situation | How to Report |
 |---|---|
-| Fix triển khai, chưa test | **FIX_IMPLEMENTED / AWAITING_VALIDATION** |
-| Scan không chạy do source mất | **INCONCLUSIVE / TELEMETRY_GAP** |
-| Test confirm lỗi vẫn còn | **RETEST_FAIL**, finding tiếp tục mở |
-| Một phần scope đạt, phần khác chưa | **PARTIAL**, giữ danh sách affected/unknown |
-| Fix và control assertion đạt trong scope | **CLOSED_VERIFIED** sau approval |
-| Asset đã retired với evidence đầy đủ | **DECOMMISSIONED_VERIFIED** theo criterion |
-| Có risk acceptance hợp lệ còn hạn | **RISK_ACCEPTED**, theo dõi expiry |
-| Tái xuất hiện sau đóng | **REOPENED** hoặc finding liên quan với lịch sử |
+| Fix deployed, untested | **FIX_IMPLEMENTED / AWAITING_VALIDATION** |
+| Scan failed due to missing source | **INCONCLUSIVE / TELEMETRY_GAP** |
+| Test confirms flaw persists | **RETEST_FAIL**, finding stays open |
+| Part of scope passes, part fails | **PARTIAL**, retain affected/unknown list |
+| Fix and control assertion pass in scope | **CLOSED_VERIFIED** post-approval |
+| Asset retired with full evidence | **DECOMMISSIONED_VERIFIED** per criterion |
+| Valid unexpired risk acceptance exists | **RISK_ACCEPTED**, track expiry |
+| Reappears after closure | **REOPENED** or linked finding preserving history |
 
-### 17.4. Evidence manifest
+### 17.4. Evidence Manifest
 
 ~~~yaml
 retest_id: "REM-RT-2026-019"
@@ -1007,26 +1007,26 @@ assessor_role: "independent-security-assurance"
 closure_approved_by_role: "authorized-audit-reviewer"
 ~~~
 
-Giá trị mẫu chỉ minh họa cấu trúc. Trong thực tế, **lưu nguồn inventory, test scripts/results, audit trail và phạm vi đủ để tái kiểm**, không chỉ điền các con số rồi ký.
+Sample values illustrate structure only. In reality, **preserve inventory sources, test scripts/results, audit trails, and scope sufficient for re-verification**, rather than merely filling in numbers and signing off.
 
-### 17.5. Cần tránh closure giả
+### 17.5. Avoid Fake Closures
 
-- Đóng do elapsed time, không do fix.
-- Đóng sau khi nhấn “Accept risk” nhưng không có phê duyệt.
-- Đóng vì asset bị tắt scanner mà không retired.
-- Đóng sau khi tag image được cập nhật nhưng các pod cũ vẫn chạy.
-- Đóng vì backup job chạy lại nhưng restore test chưa có.
-- Đóng vì SIEM nhận được một event trong khi required sources còn thiếu.
-- Đóng vì external exposure giảm tạm thời nhưng control bù trừ chưa được kiểm.
-- Đóng sau khi rule test PASS trong sandbox, trong khi production vẫn dùng rule khác.
+- Closing due to elapsed time rather than a fix.
+- Closing after clicking "Accept risk" without approval.
+- Closing because the scanner was turned off rather than retiring the asset.
+- Closing after updating an image tag while old pods keep running.
+- Closing because the backup job ran without a restore test.
+- Closing because SIEM received one event while required sources remain missing.
+- Closing because external exposure was temporarily reduced without verifying compensating controls.
+- Closing after a rule test PASSED in sandbox while production uses another rule.
 
-**Verified closure phải là kết luận có bằng chứng trong scope**, không phải nhãn trạng thái hành chính.
+**Verified closure must be an evidence-backed conclusion within scope**, not an administrative label.
 
-## 18. Continuous remediation: biến lỗi thành control tốt hơn
+## 18. Continuous Remediation: Turning Flaws into Better Controls
 
-### 18.1. Remediation không nên đợi audit kế tiếp
+### 18.1. Remediation Should Not Wait for the Next Audit
 
-Một vòng vận hành:
+An operational loop:
 
 ~~~mermaid
 flowchart LR
@@ -1035,254 +1035,254 @@ flowchart LR
     PRI --> MIT["Containment / fix plan"]
     MIT --> CHANGE["Deploy + change evidence"]
     CHANGE --> RET["Retest / control assertion"]
-    RET --> DEC{"Đạt?"}
-    DEC -- "Không" --> PRI
-    DEC -- "Có" --> CLOSE["Verified closure"]
+    RET --> DEC{"Passed?"}
+    DEC -- "No" --> PRI
+    DEC -- "Yes" --> CLOSE["Verified closure"]
     CLOSE --> ROOT["Root-cause preventive controls"]
     ROOT --> MON["Continuous test / drift monitoring"]
     MON --> INV
 ~~~
 
-### 18.2. Đưa bài học vào hệ thống delivery
+### 18.2. Feeding Lessons Back into Delivery Systems
 
-| Finding điển hình | Preventive control phù hợp |
+| Typical Finding | Appropriate Preventive Control |
 |---|---|
-| Cloud account mới thiếu audit log | IaC provisioning gate + synthetic event test |
-| Service token quá quyền | Token scope policy, approval và effective permission test |
-| Library lỗi tái xuất hiện | Dependency pin/update, SBOM và CI security test |
-| Scanner bỏ sót tài sản mới | Asset inventory reconciliation và missing-source alert |
-| Network ingress mở sai | Policy-as-code + runtime drift detector |
-| Backup chưa restore được | Restore automation và periodic exercise |
-| Detection rule tắt ngoài quy trình | Detection-as-code review, synthetic regression |
-| Exception quá hạn | Exception register, expiry notification và risk escalation |
-| Vendor hỗ trợ còn quyền sau hợp đồng | Offboarding automation + access verification |
+| New cloud account lacks audit logs | IaC provisioning gate + synthetic event test |
+| Over-privileged service token | Token scope policy, approval, and effective permission test |
+| Vulnerable library recurs | Dependency pin/update, SBOM, and CI security tests |
+| Scanner misses new assets | Asset inventory reconciliation and missing-source alerts |
+| Misconfigured open network ingress | Policy-as-code + runtime drift detector |
+| Unrestorable backups | Restore automation and periodic exercises |
+| Detection rule disabled out of band | Detection-as-code review, synthetic regression |
+| Overdue exceptions | Exception register, expiry notifications, and risk escalation |
+| Vendor support retains post-contract access | Offboarding automation + access verification |
 
-### 18.3. Reassessment triggers
+### 18.3. Reassessment Triggers
 
-- Vendor advisory/CVE exploitation evidence đổi.
-- Asset chuyển criticality, data classification hoặc network exposure.
-- New cloud account, cluster, dependency hoặc third-party integration.
-- Incident cho thấy threat scenario chưa được đánh giá.
-- CVSS/environment/EPSS/SSVC decision input được cập nhật có ý nghĩa.
-- Patch/workaround mới có hoặc mitigation bị vô hiệu.
-- Control version, security requirement hay SLA đổi.
-- Exception hết hạn, root cause tái diễn hoặc test regression fail.
+- Vendor advisory/CVE exploitation evidence changes.
+- Asset criticality, data classification, or network exposure changes.
+- New cloud account, cluster, dependency, or third-party integration added.
+- Incident reveals an unassessed threat scenario.
+- CVSS/environmental/EPSS/SSVC decision inputs update meaningfully.
+- New patch/workaround arrives or mitigation fails.
+- Control version, security requirement, or SLA changes.
+- Exception expires, root cause recurs, or regression tests fail.
 
-Tái đánh giá không chỉ để **tăng priority**; có thể hạ priority khi evidence xác minh tình huống ít rủi ro hơn, nhưng phải giữ lịch sử, thẩm quyền và lý do.
+Reassessment is not only to **raise priority**; priority may drop when evidence verifies lower risk, provided history, authority, and rationale are preserved.
 
-## 19. Case study 1: CVSS rất cao ở thư viện không deploy so với lỗi phân quyền production
+## 19. Case Study 1: Very High CVSS on an Undeployed Library vs. Production Authorization Flaw
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Đội bảo mật của một doanh nghiệp thương mại điện tử nhận hai findings trong cùng buổi:
+An e-commerce security team receives two findings in the same session:
 
-**Finding A:** dependency trong một repository thử nghiệm có advisory CVSS base **9.8**. Scanner ghi nhận phiên bản vulnerable trong lockfile. Repo chỉ được dùng cho một proof-of-concept đã dừng từ nhiều tháng trước; chưa có bằng chứng package được deploy vào hệ thống production.
+**Finding A:** a dependency in an experimental repository has an advisory with base CVSS **9.8**. The scanner flagged the vulnerable version in the lockfile. The repo was used only for a proof-of-concept halted months ago; there is no evidence the package is deployed in production.
 
-**Finding B:** một endpoint API quản lý đơn hàng ở production có lỗi kiểm tra quyền được đánh technical severity **Medium** trong hệ thống nội bộ. Kiểm thử được cấp phép cho thấy role hỗ trợ có thể xem dữ liệu đơn hàng vượt phạm vi khách hàng được gán. Endpoint nằm sau authentication nhưng accessible từ luồng hỗ trợ nghiệp vụ; dữ liệu có tính nhạy cảm.
+**Finding B:** a production order-management API endpoint has an authorization check flaw rated **Medium** technical severity internally. Authorized testing showed a support role can view order data beyond assigned customers. The endpoint sits behind authentication but is reachable via support workflows; data is sensitive.
 
-Mỗi finding đều cần xử lý, nhưng **độ khẩn không thể xác định chỉ từ 9.8 so với Medium**.
+Both findings need attention, yet **urgency cannot be determined merely by comparing 9.8 against Medium**.
 
-### 19.2. Triage từng finding
+### 19.2. Triaging Each Finding
 
-| Yếu tố | Finding A — CVSS 9.8 trong repo thử | Finding B — authorization ở API production |
+| Factor | Finding A — CVSS 9.8 in test repo | Finding B — authz in production API |
 |---|---|---|
-| Technical severity | Critical theo nguồn advisory | Medium theo đánh giá nội bộ ban đầu |
-| Asset criticality | Chưa có deployment production được chứng minh | API production xử lý dữ liệu khách hàng |
-| Reachability | Chưa xác định runtime có đường khai thác | Test cho thấy truy cập vượt quyền với role cụ thể |
-| Potential impact | Phụ thuộc việc package có được load/deploy hay không | Truy cập thông tin ngoài phạm vi được phép |
-| Active exploitation | Không có bằng chứng | Không có bằng chứng |
-| Control confidence | Inventory/repo chưa chứng minh toàn deployment | Controlled authz test đã xác nhận condition |
-| Hành động | Xác minh SBOM/image digest/deployment, sửa dependency nếu cần | Giảm quyền/giới hạn endpoint, sửa authorization, retest |
-| Priority tham khảo | **Needs validation**, có thể thấp nếu chứng minh không deploy | **P1** theo data impact/exposure |
+| Technical severity | Critical per advisory source | Medium per initial internal rating |
+| Asset criticality | No production deployment proven | Production API handling customer data |
+| Reachability | No runtime exploit path established | Testing shows out-of-scope access via specific role |
+| Potential impact | Depends on whether package is loaded/deployed | Unauthorized access to out-of-scope data |
+| Active exploitation | No evidence | No evidence |
+| Control confidence | Inventory/repo not yet verified across deployments | Controlled authz test confirmed condition |
+| Action | Verify SBOM/image digests/deployments, fix dependency if needed | Restrict privileges/endpoint, fix authz, retest |
+| Reference priority | **Needs validation**, potentially low if proven undeployed | **P1** by data impact/exposure |
 
-Finding A có thể được **NOT_APPLICABLE cho production** nếu chứng minh rõ thư viện không hiện diện/không chạy trong mọi deployment thuộc scope; nhưng vẫn có thể là dependency hygiene task của repo dev. Không được mặc định N/A chỉ do nhãn “demo”.
+Finding A may be **NOT_APPLICABLE to production** if proven absent/unloaded across all in-scope deployments, though it remains a dev repo dependency hygiene task. Never assume N/A solely from a "demo" label.
 
-Finding B không có CVSS cao nhưng có **confirmed authorization gap** trong production. Nó đáng ưu tiên do rủi ro dữ liệu thực tế, dù yêu cầu authentication làm phức tạp hơn cách khai thác.
+Finding B lacks a high CVSS yet represents a **confirmed authorization gap** in production. It merits priority due to real data risk, even though requiring authentication complicates exploitation.
 
-### 19.3. Quy trình xử lý Finding B
+### 19.3. Handling Finding B
 
-1. Giữ evidence kiểm thử đã được phép, không thu/chia sẻ dữ liệu khách hàng quá mức cần thiết.
-2. Kiểm tra phạm vi endpoint và role; xác định những biến thể API khác có logic tương tự.
-3. Áp biện pháp tạm như hạn chế role hoặc disable route rủi ro theo phê duyệt nghiệp vụ.
-4. Sửa quyền ở lớp server-side authorization, không chỉ ẩn nút giao diện.
-5. Xác định object-level permission theo tenant/owner/resource.
-6. Chạy negative test với role được phép và không được phép; kiểm regression với các API liên quan.
-7. Triển khai có canary/rollback khi cần.
-8. Retest production theo phương pháp an toàn hoặc bằng chứng runtime tương đương đã được phê duyệt.
-9. Mở rộng phòng ngừa bằng security unit tests cho boundary này.
+1. Preserve authorized test evidence without over-collecting or sharing customer data.
+2. Check endpoint and role scope; identify other API variants using similar logic.
+3. Apply interim measures like role restriction or disabling risky routes per business approval.
+4. Fix permissions at the server-side authorization layer, not merely hiding UI buttons.
+5. Enforce object-level permissions by tenant/owner/resource.
+6. Run negative tests with authorized and unauthorized roles; regression test related APIs.
+7. Deploy with canary/rollback as needed.
+8. Retest production safely or via approved equivalent runtime evidence.
+9. Expand prevention via security unit tests for this boundary.
 
-**Đóng finding** chỉ khi control assertion về phân quyền được kiểm chứng trong phạm vi, không khi UI không còn hiện nút xem dữ liệu.
+**Close the finding** only when the authorization control assertion is verified in scope, not when the UI hides the view-data button.
 
-### 19.4. Kết luận assurance
+### 19.4. Assurance Conclusion
 
-Một báo cáo hợp lý:
+A reasonable report states:
 
-> Finding B được ưu tiên khẩn hơn Finding A vì điều kiện truy cập vượt quyền tại production đã được xác nhận và liên quan dữ liệu khách hàng; Finding A cần xác minh deployment/reachability trước khi kết luận mức rủi ro cho production. CVSS cao là đầu vào quan trọng nhưng không tự thay thế bằng chứng về phạm vi và tác động.
+> Finding B is prioritized more urgently than Finding A because out-of-scope production access was confirmed and involves customer data; Finding A requires deployment/reachability verification before concluding production risk. High CVSS is an important input, yet does not replace scope and impact evidence.
 
-Không tuyên bố đã xảy ra data breach chỉ từ một test xác minh lỗi phân quyền. Hoạt động truy cập trái phép thực tế cần chứng cứ và incident handling riêng.
+Do not declare a data breach occurred solely from an authorization verification test. Actual unauthorized access requires separate evidence and incident handling.
 
-## 20. Case study 2: vulnerability đã bị khai thác ngoài thực tế và bản vá có rủi ro gián đoạn
+## 20. Case Study 2: Vulnerability Exploited in the Wild with Disruptive Patch Risk
 
-### 20.1. Tình huống
+### 20.1. Situation
 
-Một dịch vụ internet-facing dùng một phiên bản sản phẩm có lỗ hổng trùng một advisory đáng tin, được ghi nhận có hoạt động khai thác ngoài thực tế. Vendor cung cấp bản vá nhưng đội kỹ thuật lo ngại upgrade làm hỏng tích hợp production. Service có business criticality cao; không có bằng chứng rằng tài sản nội bộ đã bị tấn công.
+An internet-facing service uses a product version matching a credible advisory recorded with active exploitation in the wild. The vendor provides a patch, but engineers worry upgrading will break production integrations. The service has high business criticality; there is no evidence internal assets were compromised.
 
-### 20.2. Các quyết định cần phân biệt
+### 20.2. Decisions to Separate
 
-| Quyết định | Câu hỏi | Chủ thể |
+| Decision | Question | Owner |
 |---|---|---|
-| **Incident triage** | Có dấu hiệu đã bị khai thác trong môi trường mình không? | IR/SOC |
-| **Exposure validation** | Endpoint và config nào thật sự reachable/vulnerable? | App/platform/security |
-| **Immediate mitigation** | Có thể hạn chế đường nguy hiểm ngay mà vẫn giữ dịch vụ thiết yếu? | Service owner + platform |
-| **Priority** | Tín hiệu known exploitation, exposure và impact có kích hoạt P1? | Security/risk triage |
-| **Patch deployment** | Cần test integration, canary và rollback nào? | Engineering/change owner |
-| **Residual risk acceptance** | Nếu chưa vá kịp, ai có quyền phê duyệt thời hạn và control thay thế? | Risk owner |
-| **Closure** | Bản vá có ở runtime và exploit path đã được kiểm chứng loại bỏ? | Assurance/test owner |
+| **Incident triage** | Are there signs of compromise in our environment? | IR/SOC |
+| **Exposure validation** | Which endpoints and configs are truly reachable/vulnerable? | App/platform/security |
+| **Immediate mitigation** | Can dangerous paths be restricted immediately while preserving essential service? | Service owner + platform |
+| **Priority** | Do known exploitation, exposure, and impact trigger P1? | Security/risk triage |
+| **Patch deployment** | Which integration, canary, and rollback tests are required? | Engineering/change owner |
+| **Residual risk acceptance** | If patching slips, who holds authority to approve timeline and alternatives? | Risk owner |
+| **Closure** | Is the patch live at runtime and the exploit path verified gone? | Assurance/test owner |
 
-### 20.3. Timeline vận hành minh họa
+### 20.3. Illustrative Operational Timeline
 
-Các timestamp dưới đây là **ví dụ giả định**, không phải SLA chuẩn:
+Timestamps below are **hypothetical examples**, not standard SLAs:
 
-| Mốc | Hành động | Evidence |
+| Time | Action | Evidence |
 |---|---|---|
-| 08:00 | Threat intel/advisory được ingest | Advisory reference + timestamp |
-| 08:20 | Inventory xác nhận hai instance production bị ảnh hưởng | Asset/image/config evidence |
-| 08:40 | Kiểm tra exposure và các rule/network controls | Effective route/ACL + test |
-| 09:00 | Priority P1, owner và executive escalation theo policy | Decision log |
-| 09:30 | Hạn chế một đường truy cập không thiết yếu, test deny | Mitigation evidence |
-| 11:00 | Build patch, kiểm integration và canary | Build provenance + change |
-| 13:00 | Rollout sau go/no-go, đo sức khỏe nghiệp vụ | Deployment/health evidence |
-| 13:30 | Security retest, inventory xác nhận không còn instance cũ | Retest + coverage |
-| 14:00 | Review root cause, cập nhật dependency patch process | Preventive actions |
+| 08:00 | Threat intel/advisory ingested | Advisory reference + timestamp |
+| 08:20 | Inventory confirms two affected production instances | Asset/image/config evidence |
+| 08:40 | Inspect exposure and network rules/controls | Effective route/ACL + test |
+| 09:00 | P1 priority, owner, and executive escalation per policy | Decision log |
+| 09:30 | Restrict a non-essential access path, test deny | Mitigation evidence |
+| 11:00 | Build patch, test integration and canary | Build provenance + change |
+| 13:00 | Roll out post go/no-go, measure business health | Deployment/health evidence |
+| 13:30 | Security retest, inventory confirms zero old instances | Retest + coverage |
+| 14:00 | Review root cause, update dependency patch process | Preventive actions |
 
-### 20.4. Khi patch chưa thể triển khai
+### 20.4. When the Patch Cannot Deploy Yet
 
-Nếu integration regression FAIL ở canary:
+If integration regression FAILS in canary:
 
-- Dừng rollout theo điều kiện change control.
-- Xác minh mitigation tạm có đúng scope và không bị bypass.
-- Kiểm tra tăng cường log/detection và evidence phục vụ IR.
-- Báo risk owner về phơi nhiễm còn lại, timebox và lộ trình fix.
-- Phân tích rollback, upgrade sequencing hoặc cách tắt tính năng vulnerable.
-- Không ghi **“vulnerable resolved”** chỉ vì một route đang bị chặn.
-- Không giữ một biện pháp workaround mãi mãi mà không retest khi threat/path đổi.
+- Halt rollout per change control criteria.
+- Verify interim mitigation covers exact scope without bypasses.
+- Check enhanced logging/detection and IR evidence readiness.
+- Notify the risk owner of remaining exposure, timebox, and fix roadmap.
+- Analyze rollback, upgrade sequencing, or disabling the vulnerable feature.
+- Do not record **"vulnerability resolved"** merely because one route is blocked.
+- Do not keep a workaround forever without retesting when threats/paths change.
 
-**Bài học:** priority cao có thể yêu cầu **khống chế nguy cơ ngay** trước khi nâng cấp, nhưng không biện minh cho triển khai patch vội vàng làm mất khả năng phục hồi hoặc phá dữ liệu.
+**Lesson:** high priority may demand **immediate risk containment** before upgrading, yet never justifies rushing a patch that destroys recoverability or corrupts data.
 
-## 21. Case study 3: điểm mù logging và backup khi phải chọn việc nào trước
+## 21. Case Study 3: Logging Blind Spot vs. Backup Failure Under Resource Constraints
 
-### 21.1. Bối cảnh
+### 21.1. Situation
 
-Một nền tảng thanh toán có hai findings cùng kỳ:
+A payment platform has two findings in the same period:
 
-- **F-LOG:** cloud account production mới không gửi thay đổi IAM vào kho audit tập trung; các collector cũ vẫn healthy. Control requirement yêu cầu security audit event và mất nguồn phải được nhận biết.
-- **F-DR:** backup database chạy hàng ngày, nhưng test restore vào recovery account thất bại vì quyền KMS không đúng. BIA yêu cầu RTO/RPO nghiêm ngặt; chưa có sự cố mất site.
+- **F-LOG:** a new production cloud account does not send IAM changes to the central audit store; older collectors are healthy. Control requirements demand security audit events and source-loss detection.
+- **F-DR:** database backups run daily, yet restore tests to the recovery account fail due to wrong KMS permissions. BIA mandates strict RTO/RPO; no site outage has occurred.
 
-Đội platform chỉ có một nhóm nhân sự hỗ trợ thay đổi ngay trong ngày. Câu hỏi không phải “lỗi logging hay DR có severity lớn hơn theo scanner”, mà là **rủi ro nào cần containment trước và công việc nào có thể song song**.
+The platform team has only one staffing group for immediate same-day changes. The question is not "does logging or DR have higher scanner severity," but **which risk needs containment first and what work can run in parallel**.
 
-### 21.2. Threat và impact
+### 21.2. Threat and Impact
 
-| Yếu tố | F-LOG | F-DR |
+| Factor | F-LOG | F-DR |
 |---|---|---|
-| Rủi ro trực tiếp | Mất visibility đối với hành vi quản trị của account | Không khôi phục được dịch vụ khi cần DR |
-| Asset criticality | Account có quyền quan trọng | Database thuộc service critical |
-| Phép kiểm đã có | Controlled IAM event không tới SIEM | Restore exercise thất bại tại KMS decrypt |
-| Khai thác đang xảy ra? | Chưa được xác nhận | Không áp dụng theo nghĩa khai thác lỗ hổng |
-| Mitigation tạm | Bảo vệ log nguồn, monitoring độc lập và hạn chế quyền change | Duy trì site dự phòng, phương án export/key recovery nếu khả thi |
-| Hạn phụ thuộc | Theo security logging requirement | Theo BIA/RTO-RPO và business continuity |
-| Owner/đội | Cloud logging + SOC | DB/KMS/Resilience + service owner |
+| Direct risk | Loss of visibility into account admin actions | Inability to recover service during DR |
+| Asset criticality | Account holds critical privileges | Database belongs to critical service |
+| Existing checks | Controlled IAM events do not reach SIEM | Restore exercise failed at KMS decrypt |
+| Active exploitation? | Unconfirmed | Not applicable in vulnerability-exploitation sense |
+| Interim mitigation | Protect source logs, independent monitoring, restrict change rights | Maintain standby site, alternate export/key recovery if viable |
+| Deadline dependency | Per security logging requirement | Per BIA/RTO-RPO and business continuity |
+| Owner/team | Cloud logging + SOC | DB/KMS/Resilience + service owner |
 
-Cả hai có thể là P1 hoặc P2 cao tùy rủi ro đã chứng minh, khả năng thay thế và nghĩa vụ. Một **thang điểm số học đơn** khó phản ánh việc mất khả năng phát hiện và mất khả năng phục hồi.
+Both may be P1 or high P2 depending on proven risk, fallback options, and obligations. A **single arithmetic score** struggles to compare losing detection capability against losing recovery capability.
 
-### 21.3. Phương án điều hành
+### 21.3. Execution Approach
 
-1. Security/risk owner xác định **critical gates, business exposure và khả năng xảy ra trong cửa sổ này**.
-2. **Containment nhanh cho F-LOG** nếu có thể: bật logging hoặc giới hạn thay đổi quyền khi chưa có central audit.
-3. **Đảm bảo F-DR không bị trì hoãn vô hạn**: phân công KMS/DB owners, kiểm quyền restore và lên test có thời hạn.
-4. Nếu cùng đội chuyên môn, cấp người/cửa sổ theo mức risk và ràng buộc, đồng thời phối hợp đội khác cho phần độc lập.
-5. Không gộp findings thành một “infrastructure security ticket” làm mất hai acceptance criteria.
-6. Retest F-LOG bằng event source → pipeline → alert; retest F-DR bằng decrypt/restore/data integrity/RTO-RPO trong scope.
-7. Nếu một rủi ro chưa xử lý, báo rõ residual risk, owner và giải pháp tạm phù hợp.
+1. Security/risk owner identifies **critical gates, business exposure, and likelihood within this window**.
+2. **Quick containment for F-LOG** if possible: enable logging or restrict privilege changes until central audit works.
+3. **Ensure F-DR is not indefinitely delayed:** assign KMS/DB owners, verify restore rights, and schedule time-boxed testing.
+4. If sharing specialists, allocate staff/windows by risk and constraints while coordinating independent parts with other teams.
+5. Do not merge findings into one "infrastructure security ticket" erasing two distinct acceptance criteria.
+6. Retest F-LOG via source event → pipeline → alert; retest F-DR via decrypt/restore/data integrity/RTO-RPO in scope.
+7. If one risk stays unresolved, report explicit residual risk, owner, and interim solutions.
 
-### 21.4. Điểm cần chứng minh
+### 21.4. What Must Be Proven
 
-**F-LOG:** log được thu và phát hiện mất nguồn; không chỉ “agent healthy”.
+**F-LOG:** logs are ingested and source loss is detected—not just "agent healthy."
 
-**F-DR:** restore thực sự thành công trong failure scenario/BIA đã xác định; không chỉ “backup success”.
+**F-DR:** restore actually succeeds in the defined failure scenario/BIA—not just "backup success."
 
-**Bài học:** các finding có severity kỹ thuật không tương đồng vẫn phải được ưu tiên trên **cùng hệ thống mục tiêu bảo mật, rủi ro và nghĩa vụ**. Nên báo riêng các critical gates thay vì một điểm backlog tổng.
+**Lesson:** findings with incomparable technical severities must still be prioritized within the **same system of security objectives, risks, and obligations**. Report critical gates separately rather than a single backlog score.
 
-## 22. Governance: ai quyết định, ai sửa và ai xác minh?
+## 22. Governance: Who Decides, Who Fixes, and Who Verifies?
 
-### 22.1. RACI minh họa
+### 22.1. Illustrative RACI
 
-R = Responsible (thực hiện); A = Accountable (chịu trách nhiệm cuối với hoạt động); C = Consulted (tham vấn); I = Informed (được thông báo).
+R = Responsible (executes); A = Accountable (ultimately answers for activity); C = Consulted; I = Informed.
 
-| Hoạt động | Security/IR | Service owner | Engineering | Risk owner | Assurance |
+| Activity | Security/IR | Service owner | Engineering | Risk owner | Assurance |
 |---|---|---|---|---|---|
-| Xác minh security finding | **A/R** theo nguồn | C | C | I | C |
-| Xác định asset/business impact | C | **A/R** | R | C | C |
-| Phê duyệt priority/risk triage | R | C | C | **A** theo governance | C |
-| Hành động containment khẩn | **A/R** theo incident plan | C | R | I | I |
-| Xây remediation solution | C | **A** cho service impact | **R** | C | C |
-| Deploy/rollback | C | A theo change control | **R** | I | C |
-| Retest và xác minh hiệu lực | C | I | C | I | **A/R** theo quy định |
-| Chấp nhận rủi ro còn lại | C | C | C | **A/R** | C |
-| Report trend và overdue | C | C | C | I | **A/R** |
+| Verify security finding | **A/R** per source | C | C | I | C |
+| Determine asset/business impact | C | **A/R** | R | C | C |
+| Approve priority/risk triage | R | C | C | **A** per governance | C |
+| Urgent containment actions | **A/R** per incident plan | C | R | I | I |
+| Build remediation solution | C | **A** for service impact | **R** | C | C |
+| Deploy/rollback | C | A per change control | **R** | I | C |
+| Retest and verify effectiveness | C | I | C | I | **A/R** per policy |
+| Accept residual risk | C | C | C | **A/R** | C |
+| Report trends and overdue items | C | C | C | I | **A/R** |
 
-Đây là ví dụ tổ chức vai trò. Thẩm quyền thực sự phải theo policy, không mặc định cùng một người có quyền ưu tiên, phê duyệt ngoại lệ và tự xác minh closure đối với mọi finding.
+This illustrates role organization. Real authority must follow policy; do not assume the same person can prioritize, approve exceptions, and self-verify closure on every finding.
 
-### 22.2. Cuộc họp triage hiệu quả
+### 22.2. Effective Triage Meetings
 
-Với backlog lớn, thay vì đi từng ticket theo tuổi, agenda có thể là:
+For large backlogs, instead of walking tickets strictly by age, use an agenda like:
 
-1. **Active exploitation/incident signals:** việc cần xử lý tức thời.
-2. **Critical gates và nghĩa vụ có hạn:** những việc không thể chờ.
-3. **New exposure:** tài sản/dịch vụ mới public, privilege mới, control drift.
-4. **Overdue P1/P2:** chặn vì thiếu owner, dependency, release window nào?
-5. **Compensating controls:** có bằng chứng hoạt động và expiry không?
-6. **Root-cause campaigns:** nhiều findings có thể xử lý bằng một thay đổi chung.
-7. **Retest bottlenecks:** đã sửa nhưng chưa xác minh, ai cần hỗ trợ?
-8. **Risk decisions:** yêu cầu phê duyệt hoặc tạm dừng dịch vụ.
-9. **Monitoring:** threat/asset changes khiến priority cần điều chỉnh.
+1. **Active exploitation/incident signals:** items needing immediate response.
+2. **Critical gates and time-bound obligations:** items that cannot wait.
+3. **New exposure:** newly public assets/services, new privileges, control drift.
+4. **Overdue P1/P2:** blocked by missing owner, dependency, or release window?
+5. **Compensating controls:** do operational evidence and expiry exist?
+6. **Root-cause campaigns:** multiple findings fixable via one shared change.
+7. **Retest bottlenecks:** fixed but unverified—who needs support?
+8. **Risk decisions:** approval requests or service pause decisions.
+9. **Monitoring:** threat/asset changes requiring priority updates.
 10. **Outcomes:** decision ID, owner, due date, next review, evidence.
 
-Một cuộc triage không tạo ra **quyết định có người chịu trách nhiệm** sẽ dễ thành buổi đọc dashboard lặp lại.
+A triage meeting that produces no **owned decisions** easily turns into a repetitive dashboard read-through.
 
-### 22.3. Khi có bất đồng ưu tiên
+### 22.3. Resolving Prioritization Disagreements
 
-Service owner có thể lo outage; security owner lo exploit. Nên yêu cầu:
+The service owner may fear outages; the security owner fears exploits. Require:
 
-- Mỗi bên nêu **dữ kiện và tác động**, không chỉ ý kiến.
-- Xem evidence về exposure, threat, test và business cost.
-- Phân biệt rủi ro trì hoãn với rủi ro triển khai.
-- Đề xuất mitigation/canary/degraded mode nếu có.
-- Escalate theo policy khi không thống nhất.
-- Ghi quyết định, điều kiện kiểm lại và người có thẩm quyền.
+- Each side presents **facts and impacts**, not just opinions.
+- Inspect evidence of exposure, threats, tests, and business costs.
+- Distinguish the risk of delay from the risk of deployment.
+- Propose mitigations/canary/degraded modes if available.
+- Escalate per policy if deadlocked.
+- Record the decision, re-check conditions, and authorized decider.
 
-**Không giải quyết bất đồng bằng cách tự hạ priority trên ticket**, vì như vậy làm mất tính trung thực của audit trail.
+**Never resolve disagreements by quietly lowering ticket priority**, as that corrupts audit-trail integrity.
 
-## 23. KPI đo hiệu quả ưu tiên và remediation
+## 23. KPIs Measuring Prioritization and Remediation Effectiveness
 
-### 23.1. KPI phải phản ánh verified risk reduction
+### 23.1. KPIs Must Reflect Verified Risk Reduction
 
-| KPI | Định nghĩa có ích | Giới hạn |
+| KPI | Useful Definition | Limitations |
 |---|---|---|
-| **High-risk exposure backlog** | Finding P0/P1 chưa verified closed, phân theo age/criticality | Finding count bị ảnh hưởng bởi coverage của tool |
-| **Overdue high-priority findings** | Finding đã tới deadline mà chưa đạt điều kiện đóng hoặc xử lý risk hợp lệ | Deadline có thể bị chỉnh để làm đẹp metric |
-| **Time to triage** | Từ nhận finding đến quyết định ưu tiên có bằng chứng | Không chứng minh remediation đã xảy ra |
-| **Time to mitigate** | Từ mốc start đã định đến mitigation verified | Mitigation có thể chưa loại root cause |
-| **Time to fix** | Đến lúc correction được triển khai đúng scope | Không tự chứng minh đã retest |
-| **Time to verified closure** | Từ confirmed đến lúc test PASS và approval | Phải xử lý các finding còn mở đúng cách |
-| **Retest pass rate** | Retest PASS / retests có kết quả hợp lệ | Không phản ánh những finding chưa được đưa đi test |
-| **Remediation coverage** | Required affected units đã verified PASS / toàn population bị ảnh hưởng | Phải giữ những asset chưa test trong mẫu số |
-| **Recurring findings** | Finding đã closed nhưng xuất hiện lại cùng root cause/scope | Cần taxonomy nhất quán |
-| **Temporary mitigation expiry** | Mitigations/exception tới hạn chưa review | Một số mitigation hết hiệu lực khi network đổi |
-| **Evidence gap aging** | Tuổi finding chưa đủ evidence và owner | Không gộp unknown vào low |
-| **Risk acceptance overdue** | Ngoại lệ quá hạn hoặc chưa có approver hợp lệ | Acceptance không có nghĩa compliance PASS |
-| **Critical asset protection** | Critical units đạt mandatory control assertion / required critical units | Không dùng tổng tỷ lệ che một critical FAIL |
+| **High-risk exposure backlog** | P0/P1 findings not verified closed, grouped by age/criticality | Finding counts are affected by tool coverage |
+| **Overdue high-priority findings** | Findings past deadline lacking closure criteria or valid risk treatment | Deadlines can be edited to game metrics |
+| **Time to triage** | From finding receipt to evidence-backed priority decision | Does not prove remediation occurred |
+| **Time to mitigate** | From defined start milestone to verified mitigation | Mitigation may leave root cause intact |
+| **Time to fix** | Until correction is deployed to exact scope | Does not prove retesting occurred |
+| **Time to verified closure** | From confirmed to passing test and approval | Must account properly for still-open findings |
+| **Retest pass rate** | Passing retests / retests with valid outcomes | Does not reflect findings never sent for testing |
+| **Remediation coverage** | Required affected units verified PASS / full affected population | Must keep untested assets in denominator |
+| **Recurring findings** | Closed findings reappearing with same root cause/scope | Requires consistent taxonomy |
+| **Temporary mitigation expiry** | Mitigations/exceptions hitting expiry unreviewed | Some mitigations break when networks change |
+| **Evidence gap aging** | Age of findings lacking evidence and owners | Never lump unknowns into low |
+| **Risk acceptance overdue** | Expired exceptions or lacking valid approver | Acceptance does not mean compliance PASS |
+| **Critical asset protection** | Critical units passing mandatory control assertions / required critical units | Never mask a critical FAIL with an overall average |
 
-### 23.2. Công thức verified remediation coverage
+### 23.2. Verified Remediation Coverage Formula
 
 \[
 \text{Verified Remediation Coverage}
@@ -1292,246 +1292,244 @@ Service owner có thể lo outage; security owner lo exploit. Nên yêu cầu:
 \times 100\%
 \]
 
-Giả sử một vulnerable base image nằm trong 20 deployment:
+Suppose a vulnerable base image sits in 20 deployments:
 
-- 12 deployment có image fix và retest PASS.
-- 3 deployment đã roll out nhưng chưa retest.
-- 4 deployment chưa cập nhật.
-- 1 deployment đang mất telemetry.
+- 12 deployments have the image fix and passing retest.
+- 3 deployments rolled out but are not yet retested.
+- 4 deployments are not yet updated.
+- 1 deployment lost telemetry.
 
 **Verified coverage = 12/20 = 60%.**
 
-Không báo 15/20 = 75% đã sửa nếu ba deployment chỉ mới triển khai mà chưa chứng minh condition. Cũng không loại asset mất telemetry khỏi mẫu số mà không có quyết định scope hợp lệ.
+Do not report 15/20 = 75% fixed when three deployments have only rolled out without verifying the condition. Nor should you exclude the telemetry-lost asset from the denominator without a valid scope decision.
 
-### 23.3. SLA theo cohort và thời kỳ
+### 23.3. Cohort and Period SLAs
 
-Ví dụ tổ chức có 30 findings P1 **đến hạn trong tháng**:
+Suppose an organization has 30 P1 findings **due within the month**:
 
-- 19 được verified closed đúng deadline.
-- 4 triển khai fix đúng hạn nhưng retest sau hạn.
-- 5 overdue chưa sửa xong.
-- 2 có risk exception hợp lệ được duyệt nhưng criterion/SLAs không cho tính như verified closure.
+- 19 verified closed on time.
+- 4 implemented fix on time but retested after deadline.
+- 5 overdue and unfinished.
+- 2 have approved valid risk exceptions, yet criteria/SLAs do not count them as verified closure.
 
-Nếu SLA đo **verified closure**:
+If the SLA measures **verified closure**:
 
 \[
 \text{On-time Verified Closure Rate}=\frac{19}{30}\times 100\%\approx63.3\%
 \]
 
-Có thể báo thêm **risk decisions within policy**, nhưng không cộng hai accepted-risk vào numerator trừ khi định nghĩa cụ thể cho một KPI **khác** và điều khoản cho phép. Việc thay đổi deadline phải có lịch sử để đánh giá thời gian thực.
+You may additionally report **risk decisions within policy**, but do not add the two accepted-risk items into the numerator unless explicitly defined for a **different** KPI and permitted by terms. Deadline changes must retain history to evaluate real elapsed time.
 
-### 23.4. KPI “số finding đóng” có thể bị thao túng
+### 23.4. "Closed Finding Count" KPIs Can Be Gamed
 
-Hệ thống đo tốt cần phát hiện:
+Good measurement detects:
 
-- Severity/priority bị hạ không có evidence hoặc approver.
-- Deadline bị gia hạn nhiều lần.
-- Finding bị xóa, merge hoặc mất khỏi scanner.
-- Asset bị retired trong tool nhưng còn chạy production.
-- Ticket chuyển sang Done khi chưa có retest.
-- Risk acceptance hết hạn vẫn được tính là xử lý.
-- High-priority finding bị chia nhỏ thành nhiều low-priority ticket để làm giảm backlog.
-- Số lượng phát hiện giảm vì mất asset/sensor coverage.
+- Severity/priority lowered without evidence or approver.
+- Deadlines extended repeatedly.
+- Findings deleted, merged, or dropped from scanners.
+- Assets marked retired in tools while still running in production.
+- Tickets moved to Done before retesting.
+- Expired risk acceptances still counted as handled.
+- High-priority findings split into multiple low-priority tickets to shrink backlog metrics.
+- Detection counts dropping due to lost asset/sensor coverage.
 
-Nên theo dõi **coverage của hệ thống phát hiện, thời gian phơi nhiễm rủi ro và verified closure** cùng nhau.
+Track **detection system coverage, risk exposure duration, and verified closure** together.
 
-### 23.5. Tập dữ liệu chưa đóng và độ lệch thống kê
+### 23.5. Open Items and Statistical Skew
 
-Nếu một finding vẫn mở ở cuối kỳ, không được tính “thời gian đến khi đóng = 0” hoặc loại khỏi mọi báo cáo mà không nhắc. Nó là **open/censored item** đối với phân tích thời gian đóng. Có thể báo tuổi hiện tại, số overdue và phân phối theo severity; khi phân tích thời gian xử lý cần xử lý cohort và censoring phù hợp.
+If a finding stays open at period end, never assign "time to close = 0" or omit it silently from all reports. It is an **open/censored item** for time-to-close analysis. Report current age, overdue count, and severity distribution; handle cohort and censoring properly in turnaround analysis.
 
-Một vài P0/P1 hiếm có thể chi phối mean. Nên xem **median, tail, count và các case nguy hiểm nhất** thay vì chỉ trung bình chung.
+A few rare P0/P1 items can dominate the mean. Inspect **median, tail, counts, and worst cases** rather than overall averages alone.
 
-## 24. Sai lầm phổ biến khi ưu tiên sửa lỗi
+## 24. Common Remediation Prioritization Mistakes
 
-| Sai lầm | Vì sao gây rủi ro | Cách làm phù hợp |
+| Mistake | Why It Creates Risk | Proper Practice |
 |---|---|---|
-| “CVSS cao nhất phải sửa trước mọi trường hợp.” | Bỏ qua production exposure và blast radius | CVSS là input; dùng risk context, threat và control gates |
-| “Không có CVSS nghĩa là priority thấp.” | IAM, logging, DR, privacy gap có thể rất nghiêm trọng | Xếp theo control objective và impact |
-| “EPSS thấp nghĩa không cần sửa.” | Là ước lượng, có thể đổi và không biết asset impact | Kết hợp với exposure, criticality và obligations |
-| “KEV không ghi tên thì không bị khai thác.” | Danh mục không thể bao phủ mọi activity | Không suy ra sự an toàn từ sự vắng mặt |
-| “Một WAF rule đủ để giảm priority.” | Có thể thiếu scope hoặc bị bypass | Chứng minh control effectiveness, xem expiry |
-| “Unknown exposure = internal = low.” | Thiếu evidence không chứng minh không reachable | Validation có hạn và containment theo rủi ro |
-| “Fix khó thì chuyển P1 thành P3.” | Effort không làm giảm security impact | Giữ priority, lên mitigation và escalation |
-| “Báo cáo scanner chỉ có findings đang thấy.” | Asset không onboard bị bỏ khỏi mẫu số | Đối soát inventory độc lập |
-| “Đã đổi version trên repo nghĩa production đã vá.” | Image/runtime cũ có thể vẫn chạy | Kiểm actual deployed version/path |
-| “Đã rotate secret nghĩa mọi token cũ vô hiệu.” | Sessions hoặc alternate credentials có thể còn hiệu lực | Revoke/deny test toàn scope |
-| “Ticket Done tức finding closed.” | Không có retest assertion | Theo dõi implemented và verified riêng |
-| “Sửa một affected asset là sửa toàn bộ.” | Root fix chưa rollout đủ deployments | Giữ population và status từng unit |
-| “Đã chấp nhận risk nên control PASS.” | Risk decision khác control effectiveness | Giữ condition, scope, approver và expiry |
-| “Sau incident mới cần nâng priority.” | Có thể phòng ngừa trước exploitation | Dùng credible threats và critical gates |
-| “Chỉ ưu tiên rủi ro dễ khai thác qua Internet.” | Internal privilege, lateral movement và backup compromise có thể quan trọng | Threat modeling và attack path |
-| “Bằng chứng nhiều là chắc.” | Evidence có thể stale hoặc sai scope | Kiểm provenance, completeness, validity |
-| “Tỷ lệ backlog giảm là giảm rủi ro.” | Có thể do xóa asset hoặc đổi scanner | Đo verified risk reduction và coverage |
-| “Risk score cho ra thứ tự đúng tuyệt đối.” | Trọng số/chấm điểm ước lượng có sai số | Guardrails và review có thẩm quyền |
-| “Có thể tự gia hạn ngoại lệ khi quá hạn.” | Mất quản trị residual risk | Reassessment và approval theo policy |
-| “Hết deadline nghĩa tự đóng ticket.” | Không chứng minh control sửa | Escalate và báo overdue minh bạch |
+| "Highest CVSS must always go first." | Ignores production exposure and blast radius | CVSS is an input; apply risk context, threats, and control gates |
+| "No CVSS means low priority." | IAM, logging, DR, privacy gaps can be critical | Rank by control objective and impact |
+| "Low EPSS means no fix needed." | It is an estimate, can shift, and ignores asset impact | Combine with exposure, criticality, and obligations |
+| "Not in KEV means not exploited." | Catalog cannot cover every activity | Do not infer safety from absence |
+| "One WAF rule suffices to drop priority." | May lack scope or be bypassable | Prove control effectiveness, track expiry |
+| "Unknown exposure = internal = low." | Missing evidence does not prove unreachability | Time-boxed validation and risk-based containment |
+| "Hard fix turns P1 into P3." | Effort does not reduce security impact | Keep priority; establish mitigation and escalation |
+| "Scanner report contains all findings." | Un-onboarded assets drop out of denominator | Reconcile independent inventories |
+| "Repo version bumped means production patched." | Old image/runtime may still execute | Verify actual deployed version/path |
+| "Secret rotated means all old tokens dead." | Sessions or alternate credentials may remain active | Full-scope revoke/deny tests |
+| "Ticket Done means finding closed." | Lacks retest assertion | Track implemented and verified separately |
+| "Fixing one affected asset fixes all." | Root fix not rolled out across deployments | Keep population and per-unit status |
+| "Risk accepted means control PASS." | Risk decision differs from control effectiveness | Maintain conditions, scope, approver, and expiry |
+| "Only raise priority after an incident." | Can prevent before exploitation | Use credible threats and critical gates |
+| "Only prioritize internet-exploitable flaws." | Internal privilege, lateral movement, and backup compromise matter | Threat modeling and attack paths |
+| "Lots of evidence means certainty." | Evidence can be stale or mis-scoped | Check provenance, completeness, validity |
+| "Shrinking backlog means reduced risk." | May result from deleting assets or changing scanners | Measure verified risk reduction and coverage |
+| "Risk scores give absolute true ordering." | Estimated weights/scoring carry error | Guardrails and authorized review |
+| "Exceptions can auto-renew on expiry." | Loses governance of residual risk | Reassessment and approval per policy |
+| "Deadline reached means auto-close ticket." | Does not prove control was fixed | Escalate and report overdue transparently |
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** Một thư viện có CVSS rất cao trong repository nhưng không có trong các deployment thuộc scope đã kiểm. Có phải P0 không?
+**Question 1.** A library has a very high CVSS in a repository, yet does not exist in checked in-scope deployments. Is it P0?
 
-**Gợi ý:** Không thể kết luận P0 chỉ từ CVSS. Cần xác minh artifact/deployment/reachability và nghĩa vụ; nếu không thuộc runtime scope, priority có thể thấp hơn hoặc N/A có evidence, nhưng vẫn cần quản lý rủi ro đưa dependency vào production sau này.
+**Suggested answer:** P0 cannot be concluded from CVSS alone. Verify artifacts/deployments/reachability and obligations; if outside runtime scope, priority may be lower or N/A with evidence, while still managing the risk of promoting the dependency to production later.
 
-**Câu 2.** Một lỗi authorization Medium theo scanner cho phép tài khoản hỗ trợ đọc dữ liệu khách hàng ngoài scope. Nên ưu tiên ra sao?
+**Question 2.** A scanner-Medium authorization bug allows support accounts to read out-of-scope customer data. How should it be prioritized?
 
-**Gợi ý:** Đánh risk theo dữ liệu, xác nhận đường truy cập, quyền attacker, blast radius và control bù trừ. Có thể là P1 và cần containment dù severity gốc Medium.
+**Suggested answer:** Assess risk by data, verify access paths, attacker privileges, blast radius, and compensating controls. It may be P1 needing containment despite Medium original severity.
 
-**Câu 3.** Một CVE nằm trong KEV. Điều đó có chứng minh server của tổ chức đã bị khai thác không?
+**Question 3.** A CVE is listed in KEV. Does that prove an organization's server was compromised?
 
-**Gợi ý:** Không. KEV là bằng chứng về khai thác trong thực tế đối với CVE theo tiêu chí danh mục, không phải forensic evidence về server cụ thể. Cần xác định affected product/version, exposure và điều tra incident nếu có tín hiệu.
+**Suggested answer:** No. KEV evidences real-world exploitation for the CVE per catalog criteria, not forensic evidence on a specific server. Identify affected products/versions, exposure, and investigate incidents if signals exist.
 
-**Câu 4.** EPSS cao nhưng application đang chạy trên một môi trường test không kết nối production. Có thể dùng EPSS để kết luận priority P1 không?
+**Question 4.** EPSS is high, but the app runs in a test environment disconnected from production. Can EPSS alone dictate P1?
 
-**Gợi ý:** EPSS hỗ trợ ước lượng likelihood chung, không biết impact và exposure nội bộ. Cần xem cách triển khai, dữ liệu, quyền, nghĩa vụ và khả năng đổi scope.
+**Suggested answer:** EPSS estimates general likelihood, unaware of internal impact and exposure. Check deployment details, data, privileges, obligations, and potential scope promotion.
 
-**Câu 5.** Vì sao hiệu lực WAF phải được thử trước khi dùng làm căn cứ giảm priority?
+**Question 5.** Why must WAF effectiveness be tested before citing it to lower priority?
 
-**Gợi ý:** WAF có thể không bao phủ đường nội bộ hoặc attack variants; cần negative/positive test, kiểm bypass, monitoring và scope.
+**Suggested answer:** A WAF may miss internal paths or attack variants; negative/positive tests, bypass checks, monitoring, and scope verification are needed.
 
-**Câu 6.** Patch đã merge vào main branch nhưng Kubernetes vẫn chạy image digest cũ. Finding đã khắc phục chưa?
+**Question 6.** A patch merged into main, yet Kubernetes still runs the old image digest. Is the finding remediated?
 
-**Gợi ý:** Chưa đối với runtime đang chạy. Cần deploy image fix và xác minh mọi deployment thuộc scope đã thay, retest condition và regression.
+**Suggested answer:** Not for live runtime. Deploy the fixed image, verify all in-scope deployments updated, and retest the condition and regressions.
 
-**Câu 7.** Có 20 affected deployments, 12 verified fixed, 3 deployed chưa retest, 4 chưa sửa và 1 mất telemetry. Verified coverage là bao nhiêu?
+**Question 7.** Out of 20 affected deployments, 12 are verified fixed, 3 deployed untested, 4 unfixed, and 1 lost telemetry. What is verified coverage?
 
-**Gợi ý:** 12/20 = 60%; ba đã deploy chưa được tính PASS và một unknown vẫn nằm trong mẫu số.
+**Suggested answer:** 12/20 = 60%; the three deployed but untested do not count as PASS, and the one unknown stays in the denominator.
 
-**Câu 8.** Một finding critical chưa có patch. Nhóm kỹ thuật có thể tự chuyển thành low priority vì khó sửa không?
+**Question 8.** A critical finding has no patch. Can engineering downgrade it to low priority because it is hard to fix?
 
-**Gợi ý:** Không. Cần mitigation, giới hạn exposure, vendor escalation, risk owner và plan; khó sửa là dependency/effort, không phải bằng chứng rủi ro giảm.
+**Suggested answer:** No. Apply mitigation, limit exposure, escalate to vendor, assign risk owner and plan; fix difficulty is a dependency/effort constraint, not proof risk dropped.
 
-**Câu 9.** Một token sản xuất bị lộ và có bằng chứng vẫn còn hiệu lực. Nên đợi risk scoring đầy đủ hay containment trước?
+**Question 9.** A production token is leaked with evidence it remains active. Wait for full risk scoring or contain first?
 
-**Gợi ý:** Triển khai incident/security triage khẩn và containment theo playbook, bảo toàn evidence, kiểm revoke/rotate và đánh giá residual access; không chờ chấm điểm.
+**Suggested answer:** Trigger urgent incident/security triage and containment per playbook, preserve evidence, verify revocation/rotation, and assess residual access; do not wait for scoring.
 
-**Câu 10.** Một cloud account mới thiếu audit logging nhưng không có CVE. Có thể coi không cần sửa vì không phải software bug không?
+**Question 10.** A new cloud account lacks audit logging without any CVE. Can it be ignored because it isn't a software bug?
 
-**Gợi ý:** Không. Đây là control gap có thể làm mất detection và forensic evidence. Ưu tiên theo criticality, exposure, requirement và khả năng kiểm tra.
+**Suggested answer:** No. It is a control gap causing loss of detection and forensic evidence. Prioritize by criticality, exposure, requirements, and verifiability.
 
-**Câu 11.** Một P1 đã có compensating control được kiểm chứng, risk owner chấp thuận tạm. Có thể đóng finding PASSED không?
+**Question 11.** A P1 has a verified compensating control accepted temporarily by the risk owner. Can the finding close as PASSED?
 
-**Gợi ý:** Chỉ khi acceptance criteria thực sự được chứng minh; mitigation/risk acceptance không mặc định loại root cause. Giữ trạng thái phù hợp, scope, expiry và review trigger.
+**Suggested answer:** Only if acceptance criteria are genuinely proven; mitigation/risk acceptance does not by default remove root cause. Keep appropriate status, scope, expiry, and review triggers.
 
-**Câu 12.** Vì sao không nên tính remediation SLA từ lúc chuyển ticket sang đội hiện tại?
+**Question 12.** Why shouldn't remediation SLA start from when a ticket transfers to the current team?
 
-**Gợi ý:** Thời gian rủi ro đã tồn tại không biến mất khi chuyển chủ sở hữu. SLA phải theo mốc đã định và giữ lịch sử, trừ khi chính sách hợp lệ quy định khác với lý do rõ.
+**Suggested answer:** Exposure duration does not vanish when ownership shifts. SLAs must follow defined milestones and preserve history unless valid policy explicitly defines otherwise with clear rationale.
 
-**Câu 13.** Scanner mới phát hiện nhiều lỗ hổng hơn tháng trước. Điều đó có chứng minh security posture xấu đi không?
+**Question 13.** A new scanner finds more vulnerabilities than last month. Does that prove security posture worsened?
 
-**Gợi ý:** Chưa. Có thể do tăng coverage hoặc quy tắc phát hiện đổi. Cần so sánh population, version, exposure và verified remediation.
+**Suggested answer:** Not necessarily. It could reflect expanded coverage or updated detection rules. Compare populations, versions, exposures, and verified remediations.
 
-**Câu 14.** Một finding được retest PASS hôm nay nhưng provisioning template có thể tạo ra lỗi tương tự ngày mai. Nên làm gì?
+**Question 14.** A finding passes retesting today, yet the provisioning template could recreate the same bug tomorrow. What should be done?
 
-**Gợi ý:** Ghi tình trạng correction, xử lý RCA, bổ sung preventive control, regression và owner; theo tiêu chí closure đã duyệt, không bỏ preventive action chưa hoàn thành.
+**Suggested answer:** Record correction status, address RCA, add preventive controls, regressions, and ownership; per approved closure criteria, do not drop incomplete preventive actions.
 
-## 26. Bài thực hành: lập danh sách ưu tiên từ backlog hỗn hợp
+## 26. Practical Exercise: Prioritizing a Mixed Backlog
 
-Giả sử bạn là security assurance engineer cho nền tảng có dịch vụ thanh toán, quản lý đơn hàng, logging tập trung, backup/DR và các hệ thống phát triển. Tổ chức có các findings sau, **hoàn toàn giả định**:
+Suppose you are a security assurance engineer for a platform with payment services, order management, centralized logging, backup/DR, and development systems. The organization has these **entirely hypothetical** findings:
 
-| ID | Finding | Thông tin ban đầu | Dữ liệu chưa có |
+| ID | Finding | Initial Information | Missing Data |
 |---|---|---|---|
-| **F01** | Token quản trị production bị lộ | Token còn hiệu lực, quyền thay cấu hình critical | Đã được dùng trái phép hay chưa |
-| **F02** | API authorization gap | Controlled test xác nhận role hỗ trợ đọc dữ liệu tenant khác | Các API tương tự có bị ảnh hưởng? |
-| **F03** | CVE trong public gateway | Sản phẩm/phiên bản matching known exploited advisory, endpoint public | Mitigation hiện hành có chặn được path không |
-| **F04** | Package CVSS cao trong repo demo | Chưa thấy trong production inventory | Artifact demo có chạy ở hệ thống khác không |
-| **F05** | Cloud account mới thiếu audit log | Event IAM ở nguồn không tới SIEM | Lịch sử thiếu log dài bao lâu |
-| **F06** | DR restore KMS failure | BIA critical, restore test thất bại | Có recovery point thay thế giải mã được không |
-| **F07** | Quarterly access review quá hạn | Một nhóm test có data không nhạy cảm | Có nghĩa vụ áp dụng riêng không |
-| **F08** | Base image vulnerable | 12 workloads production cùng base image | Có dependency path usable và patch compatibility không |
-| **F09** | Vendor support quyền quá rộng | Tài khoản vendor có quyền đọc nhiều resource | Quyền còn hiệu lực và có monitoring bù trừ không |
-| **F10** | Detection suppression quá rộng | Rule quan trọng bị suppress, chưa có test âm | Có threat scenario nào đang bị che không |
+| **F01** | Production admin token leaked | Token still active, critical config permissions | Whether it was abused yet |
+| **F02** | API authorization gap | Controlled test confirms support role reads other tenants' data | Are similar APIs affected? |
+| **F03** | CVE in public gateway | Product/version matches known exploited advisory, public endpoint | Does current mitigation block the path? |
+| **F04** | High-CVSS package in demo repo | Not seen in production inventory | Does the demo artifact run on any other system? |
+| **F05** | New cloud account lacks audit logs | Source IAM events do not reach SIEM | How long has the log gap existed? |
+| **F06** | DR restore KMS failure | Critical BIA, restore test failed | Is there an alternate decryptable recovery point? |
+| **F07** | Overdue quarterly access review | Test group with non-sensitive data | Are there specific applicable obligations? |
+| **F08** | Vulnerable base image | 12 production workloads share base image | Is dependency path usable and patch compatible? |
+| **F09** | Overly broad vendor support access | Vendor account can read many resources | Are rights still active and is compensating monitoring in place? |
+| **F10** | Overly broad detection suppression | Critical rule suppressed, no negative test | Are any threat scenarios being masked? |
 
-### 26.1. Bài cần hoàn thành
+### 26.1. Tasks to Complete
 
-1. Gắn **owner và business service** cho từng finding, ghi nguồn và confidence.
-2. Phân biệt **confirmed**, **needs validation**, **potential incident** và **not applicable nếu có căn cứ**.
-3. Xác định trigger khẩn cần xử lý **trước scoring**, nêu lý do.
-4. Đề xuất priority P0/P1/P2/P3 **theo chính sách giả định** và ghi những điểm phải xác minh trước khi kết luận.
-5. Với mỗi finding, viết **một immediate mitigation** có thể thử hoặc lý do không có.
-6. Đề xuất một fix gốc và một cách kiểm tra **scope toàn population**.
-7. Thiết kế dependency sequence để xử lý F03 và F08 mà không tạo downtime không kiểm soát.
-8. Thiết kế retest cho F02, F05, F06 và F10 bằng test dương/âm hoặc end-to-end.
-9. Đề xuất risk acceptance record cho một tình huống chưa có patch, nhưng không tự coi là được phê duyệt.
-10. Tính verified remediation coverage khi 5/10 findings có fix được triển khai nhưng chỉ 3/10 có retest PASS, giả sử mỗi finding là một unit bằng nhau.
-11. Viết một bản thông báo ngắn cho risk owner: top risks, residual exposures, người xử lý và quyết định cần phê duyệt.
-12. Đưa ra trigger tái đánh giá nếu một hệ thống sandbox chuyển sang production hoặc có exploitation evidence mới.
+1. Assign **owner and business service** for each finding, noting source and confidence.
+2. Distinguish **confirmed**, **needs validation**, **potential incident**, and **not applicable with rationale**.
+3. Identify urgent triggers requiring action **before scoring**, explaining why.
+4. Propose P0/P1/P2/P3 priorities **under a hypothetical policy**, listing items requiring verification before concluding.
+5. For each finding, write **one testable immediate mitigation** or explain why none applies.
+6. Propose one root fix and a way to verify **full-population scope**.
+7. Design a dependency sequence to handle F03 and F08 without uncontrolled downtime.
+8. Design retests for F02, F05, F06, and F10 using positive/negative or end-to-end tests.
+9. Draft a risk acceptance record for an unpatched scenario without treating it as already approved.
+10. Compute verified remediation coverage when 5/10 findings have deployed fixes yet only 3/10 passed retest, assuming each finding is an equal unit.
+11. Write a brief executive update for the risk owner: top risks, residual exposures, assignees, and decisions needing approval.
+12. Define reassessment triggers if a sandbox system promotes to production or new exploitation evidence emerges.
 
-### 26.2. Một cách phân nhóm hợp lý để thảo luận
+### 26.2. A Reasonable Grouping for Discussion
 
-| Nhóm | Finding | Gợi ý logic ưu tiên |
+| Group | Finding | Suggested Prioritization Logic |
 |---|---|---|
-| **Khẩn theo evidence/impact** | F01 | Token active với quyền critical cần containment/IR triage; có thể là P0/P1 tùy tín hiệu |
-| **Có khả năng P1 sau triage** | F02, F03 | Confirmed authz gap hoặc known exploited + reachable gateway cần action nhanh |
-| **Rủi ro cao tùy business/threat scenario** | F05, F06, F09, F10 | Control gap ở logging/DR/vendor/detection, cần xác minh hiệu lực và impact |
-| **Campaign remediation** | F08 | Nhiều workloads cùng root image; ưu tiên theo exposure/impact và fix chung |
-| **Validation trước kết luận** | F04 | Có CVSS cao nhưng chưa biết deployment |
-| **Theo nghĩa vụ và risk tier** | F07 | Access review quá hạn vẫn cần xử lý, priority tùy scope/requirement |
+| **Urgent by evidence/impact** | F01 | Active token with critical rights needs containment/IR triage; potentially P0/P1 depending on signals |
+| **Likely P1 after triage** | F02, F03 | Confirmed authz gap or known exploited + reachable gateway needs rapid action |
+| **High risk depending on business/threat scenario** | F05, F06, F09, F10 | Control gaps in logging/DR/vendor/detection needing effectiveness and impact verification |
+| **Remediation campaign** | F08 | Multiple workloads sharing base image; prioritize by exposure/impact and shared fix |
+| **Validation before conclusion** | F04 | High CVSS but deployment unknown |
+| **By obligation and risk tier** | F07 | Overdue access review still needs treatment; priority per scope/requirements |
 
-Đây **không phải bảng xếp hạng duy nhất đúng**: khi có evidence mới, một finding F05/F06/F09/F10 có thể chuyển ngay sang P1 hoặc khẩn hơn. Tính chính xác nằm ở **lý do, bằng chứng, giới hạn, owner và phản ứng**, không nằm ở việc cố áp một thứ tự cứng cho mọi giả định thiếu dữ liệu.
+This is **not the only correct ranking**: as new evidence arrives, F05/F06/F09/F10 could immediately escalate to P1 or higher. Rigor lies in **rationale, evidence, limits, ownership, and responsiveness**, rather than forcing a rigid order onto incomplete assumptions.
 
-### 26.3. Kết quả tính KPI bài tập
+### 26.3. Exercise KPI Calculation Result
 
-Nếu chỉ **3/10 finding units** đã có retest PASS:
+If only **3/10 finding units** have passing retests:
 
 \[
 \text{Verified Remediation Coverage} = \frac{3}{10}\times100\%=30\%
 \]
 
-**5/10** đã triển khai fix là **implementation progress = 50%**, không phải verified remediation. Mỗi finding có thể khác trọng số rủi ro và số affected assets; thực tế nên bổ sung bảng theo risk tier và asset units, không xem 30% như mức giảm rủi ro chung tuyệt đối.
+**5/10** with deployed fixes is **implementation progress = 50%**, not verified remediation. Findings may vary in risk weight and affected asset counts; in practice add breakdowns by risk tier and asset units, never reading 30% as absolute overall risk reduction.
 
-### 26.4. Tiêu chí chấm bài
+### 26.4. Grading Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Meets Expectations When |
 |---|---|
-| **Context** | Có service, asset, environment, data, owner, exposure |
-| **Threat** | Dùng khai thác và intelligence đúng phạm vi, không tự suy diễn incident |
-| **Decision** | Priority, critical override, reason và approver rõ |
-| **Unknown** | Dữ liệu chưa có được ghi và có hạn điều tra |
-| **Action** | Có mitigation, root fix, dependency và rollout plan |
-| **Verification** | Retest đúng assertion và đầy đủ population |
-| **Governance** | Risk acceptance/exception có thẩm quyền, scope và expiry |
-| **Measurement** | Không tính implemented/accepted vào verified PASS |
-| **Continuous** | Có regression, monitoring và trigger reassessment |
-| **Integrity** | Evidence và quyết định ưu tiên truy vết được, không sửa lịch sử |
+| **Context** | Includes service, asset, environment, data, owner, exposure |
+| **Threat** | Uses exploitation and intel within scope without inventing incidents |
+| **Decision** | Priority, critical override, rationale, and approver are clear |
+| **Unknowns** | Missing data is logged with an investigation deadline |
+| **Action** | Includes mitigation, root fix, dependencies, and rollout plan |
+| **Verification** | Retests exact assertions across full population |
+| **Governance** | Risk acceptance/exceptions have authority, scope, and expiry |
+| **Measurement** | Does not count implemented/accepted into verified PASS |
+| **Continuous** | Includes regression, monitoring, and reassessment triggers |
+| **Integrity** | Evidence and priority decisions are traceable without altering history |
 
-## 27. Checklist triển khai ưu tiên sửa lỗi
+## 27. Checklist for Implementing Remediation Prioritization
 
-- [ ] Định nghĩa chính xác đối tượng remediation: vulnerability, misconfig, control gap, incident finding, vendor và resilience.
-- [ ] Thu findings từ nhiều nguồn, không coi scanner backlog là toàn bộ population.
-- [ ] Đối soát asset/service inventory độc lập, nhận diện missing/unknown assets.
-- [ ] Chuẩn hóa asset identity, finding fingerprint, duplicate và affected deployments.
-- [ ] Xác minh version, configuration, environment và exploitable path trước khi quyết định.
-- [ ] Phân biệt severity kỹ thuật, exploitation likelihood, business impact và priority.
-- [ ] Có nguồn threat intelligence, thời điểm, confidence và hướng dẫn dùng KEV/EPSS/SSVC phù hợp.
-- [ ] Không lấy thiếu thông tin về exposure làm bằng chứng rủi ro thấp.
-- [ ] Có critical gates cho incident, credential leak, boundary failure và nghĩa vụ trọng yếu.
-- [ ] Có risk rating policy, priority levels, decision owner và review cadence.
-- [ ] Các priority khẩn được escalated và phối hợp containment theo IR plan.
-- [ ] Priority gắn security objective, affected service, data class và blast radius.
-- [ ] Kiểm tra hiệu lực controls bù trừ trước khi dùng để hạ residual risk.
-- [ ] Không dùng effort hoặc lịch sprint làm lý do tự hạ priority.
-- [ ] SLA/deadline có mốc bắt đầu, mốc kết thúc, timezone và lịch sử chỉnh sửa.
-- [ ] Những deadline bắt buộc theo luật/hợp đồng được review bởi bên có thẩm quyền.
-- [ ] Remediation plan có owner, patch/mitigation, dependency, cost, rollback và acceptance criteria.
-- [ ] Phân biệt immediate containment, correction, corrective action và preventive action.
-- [ ] Fix ảnh hưởng nhiều assets được triển khai và tracked trên từng affected unit.
-- [ ] Release/production change có functional và security regression phù hợp.
-- [ ] Kiểm patch/upgrade trên **effective runtime** không chỉ repository hoặc build artifact.
-- [ ] Retest có scope, timestamp, phương pháp, positive/negative cases và evidence IDs.
-- [ ] Fix implemented, retest PASS, risk accepted và verified closed là các trạng thái khác nhau.
-- [ ] Risk acceptance có approver, rationale, compensating control, expiry và review triggers.
-- [ ] Không chỉnh sửa lặng lẽ priority, due date, severity, trạng thái hoặc evidence lịch sử.
-- [ ] KPI có mẫu số required affected units, age, overdue và verified closure.
-- [ ] Có kiểm tra scanner/source coverage và finding disappearance bất thường.
-- [ ] Cùng root cause được xử lý ở provisioning/IaC/CI/CD/runtime monitoring khi thích hợp.
-- [ ] Finding tái xuất hiện được reopened hoặc liên kết với root-cause record trước đó.
-- [ ] Sau incident, vendor advisory, architecture/data change và exception expiry phải tái triage.
-- [ ] Báo cáo lãnh đạo nêu top risks, unknowns, mitigation, owner và decisions required.
+- [ ] Accurately define remediation subjects: vulnerabilities, misconfigs, control gaps, incident findings, vendor, and resilience.
+- [ ] Ingest findings from multiple sources; never treat scanner backlog as the full population.
+- [ ] Reconcile independent asset/service inventories; spot missing/unknown assets.
+- [ ] Normalize asset identity, finding fingerprint, duplicates, and affected deployments.
+- [ ] Verify version, configuration, environment, and exploitable paths before deciding.
+- [ ] Distinguish technical severity, exploitation likelihood, business impact, and priority.
+- [ ] Record threat intelligence sources, timestamps, confidence, and proper KEV/EPSS/SSVC usage guidance.
+- [ ] Never use missing exposure info as evidence of low risk.
+- [ ] Establish critical gates for incidents, credential leaks, boundary failures, and critical obligations.
+- [ ] Maintain risk rating policy, priority levels, decision owners, and review cadences.
+- [ ] Escalate urgent priorities and coordinate containment per IR plan.
+- [ ] Tie priority to security objectives, affected services, data classes, and blast radius.
+- [ ] Verify compensating control effectiveness before lowering residual risk.
+- [ ] Never use effort or sprint schedules to unilaterally lower priority.
+- [ ] Define SLAs/deadlines with start/end milestones, timezone, and revision history.
+- [ ] Have mandatory legal/contractual deadlines reviewed by authorized parties.
+- [ ] Include owner, patch/mitigation, dependencies, cost, rollback, and acceptance criteria in remediation plans.
+- [ ] Distinguish immediate containment, correction, corrective action, and preventive action.
+- [ ] Deploy and track multi-asset fixes per affected unit.
+- [ ] Include appropriate functional and security regressions in release/production changes.
+- [ ] Verify patches/upgrades on **effective runtime**, not merely repository or build artifacts.
+- [ ] Include scope, timestamp, method, positive/negative cases, and evidence IDs in retests.
+- [ ] Keep fix implemented, retest PASS, risk accepted, and verified closed as separate states.
+- [ ] Ensure risk acceptance includes approver, rationale, compensating control, expiry, and review triggers.
+- [ ] Never silently alter historical priority, due date, severity, status, or evidence.
+- [ ] Calculate KPIs using required affected units, age, overdue, and verified closure denominators.
+- [ ] Monitor scanner/source coverage and abnormal finding disappearances.
+- [ ] Address shared root causes in provisioning/IaC/CI/CD/runtime monitoring where suitable.
+- [ ] Reopen recurring findings or link them to prior root-cause records.
+- [ ] Re-triage after incidents, vendor advisories, architecture/data changes, and exception expiries.
+- [ ] Ensure leadership reports state top risks, unknowns, mitigation, owners, and decisions required.
 
-## Kết luận
+## Conclusion
 
-**Ưu tiên sửa lỗi trong security assurance là đưa nguồn lực vào các sai lệch làm tăng rủi ro đáng kể nhất, theo cách có căn cứ và kiểm chứng được.** Chỉ số kỹ thuật như CVSS có giá trị nhưng không thay thế threat relevance, asset criticality, exploitable path, business impact, nghĩa vụ áp dụng và hiệu lực của controls hiện hữu. Những trường hợp khẩn cấp cần containment và escalation theo chính sách; những trường hợp chưa đủ evidence cần điều tra có hạn, không tự xếp thấp.
+**Remediation prioritization in security assurance directs resources toward deviations that increase risk most significantly, in a justified and verifiable manner.** Technical metrics like CVSS are valuable, yet cannot replace threat relevance, asset criticality, exploitable paths, business impact, applicable obligations, and existing control effectiveness. Urgent cases require containment and escalation per policy; cases lacking evidence require time-boxed investigation rather than automatic low rankings.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, quyết định ưu tiên phải tạo được chuỗi truy vết **finding → evidence → risk context → priority → owner/deadline → mitigation và remediation → retest → verified closure → preventive control**. Khi tổ chức giữ riêng severity, priority, trạng thái sửa, kết quả kiểm chứng và residual risk, remediation trở thành một chương trình giảm rủi ro liên tục thay vì cuộc đua đóng ticket và làm đẹp dashboard.
-
-
+In **SECURITY_SECURITY_ASSURANCE**, prioritization decisions must create a traceability chain: **finding → evidence → risk context → priority → owner/deadline → mitigation and remediation → retest → verified closure → preventive control**. When an organization separates severity, priority, fix status, verification verdict, and residual risk, remediation becomes a continuous risk-reduction program rather than a race to close tickets and polish dashboards.

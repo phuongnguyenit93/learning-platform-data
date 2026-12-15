@@ -1,40 +1,40 @@
-# Validation failure và response an toàn
+# Validation Failures and Secure Responses
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, Resource Server phải xác minh access token trước khi cho phép truy cập API. Không chỉ việc **chấp nhận token hợp lệ** quan trọng: **cách từ chối token không hợp lệ và cách trả lỗi ra ngoài** cũng là một phần của mô hình bảo mật. Một response thiếu kiểm soát có thể tiết lộ khóa, claims, sự tồn tại của dữ liệu nhạy cảm hoặc khiến client xử lý lỗi sai.
+In the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, the Resource Server must verify access tokens before permitting API access. Not only is **accepting valid tokens** important: **how invalid tokens are rejected and how errors are returned externally** are also part of the security model. Uncontrolled error responses can expose keys, claims, existence of sensitive data, or cause clients to mishandle errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi **authentication/token validation**, lỗi **authorization** và lỗi **hạ tầng xác minh**, thay vì dùng chung một response cho mọi tình huống.
-- Chọn mã HTTP và `WWW-Authenticate` hợp lý cho OAuth 2.0 Bearer token theo RFC 6750, nhất là `401`, `403` và `insufficient_scope`.
-- Thiết kế response đủ thông tin để client xử lý nhưng không lộ raw token, signature, khóa, claims cá nhân hay quy tắc nội bộ nhạy cảm.
-- Xử lý an toàn các trường hợp JWT sai chữ ký, issuer, audience, hạn dùng, token type; opaque token bị thu hồi hoặc introspection không khả dụng.
-- Áp dụng nguyên tắc **fail closed**, chống token substitution, tránh *account/resource enumeration* và giảm khả năng bị khai thác qua log/telemetry.
-- Xây dựng kịch bản kiểm thử, giám sát và phương án xử lý lỗi có tính đến JWT, opaque token, refresh token và OAuth 2.0/OIDC.
+- Distinguish **authentication/token validation** errors, **authorization** errors, and **verification infrastructure** errors rather than returning one generic response for every case.
+- Choose appropriate HTTP status codes and `WWW-Authenticate` headers for OAuth 2.0 Bearer tokens per RFC 6750, especially `401`, `403`, and `insufficient_scope`.
+- Design responses informative enough for clients to handle cleanly without leaking raw tokens, signatures, keys, personal claims, or sensitive internal rules.
+- Safely handle JWTs with invalid signatures, issuers, audiences, expirations, or token types; revoked opaque tokens; and unavailable introspection.
+- Apply the **fail closed** principle, prevent token substitution, avoid *account/resource enumeration*, and reduce exploitation risks via logs/telemetry.
+- Build test scenarios, monitoring, and error handling covering JWTs, opaque tokens, refresh tokens, and OAuth 2.0/OIDC.
 
-## 1. Vì sao validation failure là một phần của bảo mật?
+## 1. Why are validation failures part of security?
 
-**Token validation failure** là tình huống bên nhận không thể xác lập đủ bằng chứng để chấp nhận một token theo **hợp đồng giao thức và chính sách**. Ví dụ: token không tồn tại, không xác minh được chữ ký, sai issuer hoặc audience, hết hạn, đã bị thu hồi, hay bị gửi sai mục đích.
+A **token validation failure** occurs when the receiving party cannot establish sufficient proof to accept a token under the **protocol and policy contract**. Examples: missing token, unverifiable signature, wrong issuer or audience, expired, revoked, or sent for the wrong purpose.
 
-Tuy nhiên, một request có thể bị từ chối **sau khi token được xác minh thành công**. Token đúng issuer và audience, đủ hiệu lực, nhưng user không có quyền xóa hóa đơn của tenant khác. Đó thường là **authorization failure**, không phải lỗi chứng minh token.
+However, a request can also be denied **after token validation succeeds**. A token has the right issuer and audience and is unexpired, yet the user has no permission to delete an invoice belonging to another tenant. That is typically an **authorization failure**, not a token-verification error.
 
-Một lớp khác là **verification infrastructure failure**: Resource Server không thể gọi endpoint introspection vì timeout, hoặc không truy cập được nguồn khóa bắt buộc. Khi ấy hệ thống **chưa chứng minh token sai**, nhưng **cũng chưa chứng minh được token hợp lệ**. Quyết định bảo mật vẫn là từ chối xử lý tài nguyên được bảo vệ; cách trả lỗi có thể khác với `invalid_token`.
+Another category is **verification infrastructure failure**: the Resource Server cannot call the introspection endpoint due to a timeout, or cannot fetch the required key set. In that state, the system **has not proven the token invalid**, yet **has also not proven the token valid**. The security decision remains refusing to serve protected resources; the error response may differ from `invalid_token`.
 
-| Loại | Ví dụ | Quyết định tại API | Response thường phù hợp |
+| Category | Example | API decision | Typical suitable response |
 | --- | --- | --- | --- |
-| **Thiếu thông tin xác thực** | Client không gửi bearer token cho endpoint bắt buộc xác thực. | Không cấp quyền. | `401 Unauthorized`, kèm Bearer challenge; thường không cần khai báo mã lỗi chi tiết. |
-| **Token không hợp lệ** | Chữ ký sai, hết hạn, sai issuer/audience, bị thu hồi. | Không cấp quyền. | `401 Unauthorized` với `invalid_token` khi phù hợp. |
-| **Yêu cầu xác thực sai cấu trúc** | Mang nhiều phương pháp truyền bearer token trong cùng request hoặc cú pháp bất thường. | Từ chối trước khi xử lý nghiệp vụ. | `400 Bad Request`/`invalid_request` theo RFC 6750 và hợp đồng API; không phản chiếu raw input. |
-| **Thiếu scope/permission** | Token hợp lệ nhưng không có `orders:write` cho thao tác cập nhật. | Không cấp quyền thao tác. | `403 Forbidden`, có thể dùng `insufficient_scope`. |
-| **Không có quyền trên đối tượng** | User có `orders:read` nhưng đơn hàng thuộc tenant khác. | Không trả dữ liệu trái phép. | `403` hoặc `404` tùy chính sách che giấu sự tồn tại của đối tượng. |
-| **Không xác minh được do hệ thống** | AS introspection timeout; bộ khóa tin cậy chưa thể tải. | **Fail closed**: không coi token hợp lệ. | Có thể `503 Service Unavailable`, response trung tính; không nói token bị thu hồi khi chưa biết. |
+| **Missing authentication info** | Client sends no bearer token to an endpoint requiring auth. | Deny access. | `401 Unauthorized`, with Bearer challenge; normally omit detailed error code. |
+| **Invalid token** | Bad signature, expired, wrong issuer/audience, revoked. | Deny access. | `401 Unauthorized` with `invalid_token` when appropriate. |
+| **Malformed auth request** | Presents multiple bearer transmission methods in one request or invalid syntax. | Reject before business processing. | `400 Bad Request`/`invalid_request` per RFC 6750 and API contract; never reflect raw input. |
+| **Insufficient scope/permission** | Valid token lacks `orders:write` for update action. | Deny operation. | `403 Forbidden`, optionally `insufficient_scope`. |
+| **Unauthorized for object** | User has `orders:read` but order belongs to another tenant. | Return no unauthorized data. | `403` or `404` depending on object-existence hiding policy. |
+| **Unverifiable due to system failure** | AS introspection times out; trusted keys fail to load. | **Fail closed**: never treat token as valid. | Optionally `503 Service Unavailable`, neutral body; never claim token is revoked when unknown. |
 
-**Quy tắc:** mã HTTP không phải bản đồ một-một cho mọi tình huống OAuth. Chọn mã dựa trên lớp lỗi, phương thức bearer hay DPoP, quy định của giao thức và hợp đồng API; đừng công bố chi tiết nội bộ chỉ để “dễ debug”.
+**Rule:** HTTP status codes are not a one-to-one map for every OAuth scenario. Choose codes based on failure class, Bearer vs. DPoP scheme, protocol rules, and API contract; never expose internal details just to make debugging "easier."
 
-## 2. Phân biệt ba câu hỏi trong một request
+## 2. Distinguishing three questions in a single request
 
-Giả sử client gọi:
+Suppose a client sends:
 
 ```http
 GET /orders/order-101 HTTP/1.1
@@ -42,70 +42,70 @@ Host: orders.example.com
 Authorization: Bearer <access-token>
 ```
 
-Orders API cần trả lời theo từng lớp:
+The Orders API must answer layer by layer:
 
-1. **Đã xác thực được credential chưa?** Token có đúng cấu trúc, do issuer được tin cậy phát hành, chữ ký/trạng thái hợp lệ, còn hạn, đúng access-token profile?
-2. **Token có đúng API và hành động không?** `aud` có dành cho `api://orders` và `scope` có chứa `orders:read` theo hợp đồng?
-3. **Chủ thể có quyền trên đơn cụ thể không?** `order-101` thuộc tenant nào, có owner/ACL/trạng thái nào, user hoặc service principal có quyền được phép không?
+1. **Is the credential authenticated?** Is the token well-formed, issued by a trusted issuer, valid signature/status, unexpired, and matching the access-token profile?
+2. **Is the token for the right API and action?** Does `aud` target `api://orders` and does `scope` include `orders:read` per contract?
+3. **Does the subject have permission on the specific order?** Which tenant owns `order-101`, what are its owner/ACL/state, and is the user or service principal authorized?
 
 ```mermaid
 flowchart TD
-    A["Request tới Resource Server"] --> B{"Bearer credential<br/>hiện diện và đúng cấu trúc?"}
-    B -- Không --> R1["401 hoặc 400<br/>theo lỗi và giao thức"]
-    B -- Có --> C{"Xác minh token:<br/>issuer, chữ ký/trạng thái,<br/>expiry, token kind"}
-    C -- Không hợp lệ --> R2["401 invalid_token"]
-    C -- Không thể xác minh do hạ tầng --> R3["Fail closed<br/>503 hoặc lỗi vận hành phù hợp"]
-    C -- Hợp lệ --> D{"audience đúng<br/>Resource Server?"}
-    D -- Không --> R2
-    D -- Có --> E{"scope/quyền thao tác<br/>được cấp?"}
-    E -- Không --> R4["403 insufficient_scope"]
-    E -- Có --> F{"Object, tenant, policy<br/>cho phép thao tác?"}
-    F -- Không --> R5["403 hoặc 404<br/>không lộ dữ liệu"]
-    F -- Có --> G["Thực thi request<br/>và trả dữ liệu được phép"]
+    A["Request arrives at Resource Server"] --> B{"Bearer credential<br/>present and well-formed?"}
+    B -- No --> R1["401 or 400<br/>per error and protocol"]
+    B -- Yes --> C{"Verify token:<br/>issuer, signature/status,<br/>expiry, token kind"}
+    C -- Invalid --> R2["401 invalid_token"]
+    C -- Unverifiable due to infra --> R3["Fail closed<br/>503 or suitable operational error"]
+    C -- Valid --> D{"Audience matches<br/>Resource Server?"}
+    D -- No --> R2
+    D -- Yes --> E{"Required scope/action<br/>permission granted?"}
+    E -- No --> R4["403 insufficient_scope"]
+    E -- Yes --> F{"Object, tenant, policy<br/>permit operation?"}
+    F -- No --> R5["403 or 404<br/>without leaking data"]
+    F -- Yes --> G["Execute request<br/>and return permitted data"]
 ```
 
-Trong sơ đồ, “token hợp lệ” không chỉ nghĩa là chữ ký khớp. **API chỉ xác lập principal đã xác thực sau khi hoàn thành tất cả kiểm tra token cần thiết**; không đặt principal có đặc quyền vào security context dựa trên payload mới decode.
+In this diagram, "valid token" does not mean only that the signature matches. **The API establishes an authenticated principal only after completing all required token checks**; never place a privileged principal into the security context from a freshly decoded payload.
 
-## 3. Những lỗi JWT validation cần nhận diện
+## 3. JWT validation failures to recognize
 
-JWT access token dạng JWS thường có `header.payload.signature`. Resource Server có thể đọc Base64url mà không cần private key, nhưng chỉ được tin claims sau khi thư viện kiểm chứng bằng **khóa và thuật toán gắn với issuer đã cấu hình**.
+JWS-formatted JWT access tokens usually have `header.payload.signature`. The Resource Server can Base64url-decode them without a private key, yet may trust claims only after a library verifies them using **keys and algorithms bound to a configured issuer**.
 
-| Lỗi | Ý nghĩa đối với token | Phản hồi công khai khuyến nghị |
+| Failure | Meaning for token | Recommended public response |
 | --- | --- | --- |
-| Thiếu đoạn JWS, encoding sai, JSON vượt giới hạn hoặc không đúng token profile. | Không thể diễn giải token đúng hợp đồng. | `401 invalid_token` hoặc `400 invalid_request` nếu lỗi là **cấu trúc cách cung cấp credential**; thống nhất cách phân loại. |
-| `alg` không nằm trong allowlist, `alg=none` khi bắt buộc ký, sai kiểu khóa. | Không có bằng chứng xác minh chữ ký được chấp nhận. | `401 invalid_token`. |
-| Signature/MAC không khớp. | Nội dung token không có tính toàn vẹn/nguồn ký đáng tin. | `401 invalid_token`. |
-| `kid` không có trong bộ khóa tin cậy sau quá trình làm mới an toàn. | Không tìm thấy khóa được ủy quyền để xác minh. | `401 invalid_token` nếu thực sự không có khóa phù hợp; phân biệt với lỗi mạng tạm thời. |
-| `iss` khác issuer tin cậy. | Token từ nguồn ngoài ranh giới tin cậy. | `401 invalid_token`, không tiết lộ danh sách issuer được tin. |
-| `aud` không chứa audience của API. | Token hợp lệ cho bên nhận khác, có nguy cơ token substitution. | `401 invalid_token`/từ chối xác thực, không để token đi tới phân quyền nghiệp vụ. |
-| `exp` đã hết hạn hoặc `nbf` ở tương lai ngoài leeway cho phép. | Token không hợp lệ tại thời điểm request. | `401 invalid_token`. |
-| ID Token hoặc refresh token được trình thay OAuth access token. | Sai loại credential/mục đích sử dụng. | `401 invalid_token`, từ chối token confusion. |
-| Token bị thu hồi hoặc session/client bị vô hiệu theo chính sách kiểm tra trạng thái. | Không còn hiệu lực dù chữ ký có thể vẫn đúng. | `401 invalid_token` nếu đã xác minh được trạng thái không hợp lệ. |
-| Token hợp lệ nhưng thiếu scope cần cho endpoint. | **Không phải lỗi chữ ký hay issuer.** | `403 insufficient_scope`. |
-| Token hợp lệ, scope đủ nhưng không có quyền trên bản ghi. | **Authorization failure** ở cấp đối tượng. | `403` hoặc `404` theo chính sách. |
+| Missing JWS segment, bad encoding, oversized JSON, or wrong token profile. | Token cannot be interpreted per contract. | `401 invalid_token`, or `400 invalid_request` if the error is **how credentials were supplied**; classify consistently. |
+| `alg` not in allowlist, `alg=none` when signature required, wrong key type. | No acceptable signature verification proof. | `401 invalid_token`. |
+| Signature/MAC mismatch. | Token lacks integrity or trusted signing origin. | `401 invalid_token`. |
+| `kid` absent from trusted key set after safe refresh. | No authorized key found to verify. | `401 invalid_token` when genuinely no matching key exists; distinguish from transient network failures. |
+| `iss` differs from trusted issuer. | Token from outside trust boundary. | `401 invalid_token`; do not expose trusted issuer list. |
+| `aud` does not contain API's audience. | Token valid for another recipient; token substitution risk. | `401 invalid_token`/authentication rejection; never reach business authorization. |
+| `exp` expired or `nbf` in future beyond allowed leeway. | Token invalid at request time. | `401 invalid_token`. |
+| ID Token or refresh token presented instead of OAuth access token. | Wrong credential type/usage purpose. | `401 invalid_token`, reject token confusion. |
+| Token revoked or session/client disabled per status check policy. | No longer valid even if signature still verifies. | `401 invalid_token` once invalid status is verified. |
+| Valid token lacking endpoint's required scope. | **Not a signature or issuer error.** | `403 insufficient_scope`. |
+| Valid token, sufficient scope, lacking record permissions. | Object-level **authorization failure**. | `403` or `404` per policy. |
 
-**Lưu ý về `kid`:** Nếu AS đang xoay khóa và thư viện chưa có key mới, có thể thử làm mới JWKS **chỉ từ nguồn đã cấu hình tin cậy**, giới hạn tần suất, timeout và cache. Đừng tìm khóa theo URL trong JWT header hoặc chuyển sang `alg` khác cho “qua lỗi”. Khi endpoint JWKS tạm thời không khả dụng và không thể xác minh token, chọn trạng thái fail-closed; **không nên gán nhãn “signature giả” khi thực tế chưa thể kiểm chứng**.
+**Note on `kid`:** If the AS is rotating keys and the library lacks the new key yet, perform a JWKS refresh **only from the preconfigured trusted source**, enforcing rate limits, timeouts, and caching. Never fetch keys from a URL in the JWT header or switch to another `alg` to "get past the error." When the JWKS endpoint is temporarily unavailable and tokens cannot be verified, fail closed; **do not label it a "forged signature" when verification could not actually run**.
 
-### Kiểm tra claims không chỉ có `exp`
+### Claims validation goes beyond `exp`
 
-Các kiểm tra quan trọng ở JWT access token:
+Key checks on JWT access tokens:
 
-- `iss`: issuer khớp chính xác với nguồn tin cậy; `kid`/khóa không được nhầm giữa các issuer.
-- `aud`: token được cấp cho **chính** Resource Server; so theo phần tử đầy đủ, không dùng substring.
-- `exp`, `nbf` và các claim thời gian theo profile: dùng đồng hồ UTC đáng tin và leeway nhỏ, có chính sách.
-- `typ` hoặc quy tắc nhận diện loại token: phân biệt JWT access token với OIDC ID Token, client assertion hay loại JWT khác; theo RFC 9068, `typ` của JWT access token có quy tắc riêng.
-- `scope`/quyền: tên và cách biểu diễn được AS/RS thống nhất; kiểm tra endpoint sau khi token được xác minh.
-- `cnf`/bằng chứng sở hữu khóa nếu dùng sender-constrained token: xác minh ràng buộc đúng profile và request.
+- `iss`: issuer matches trusted source exactly; `kid`/keys must not cross between issuers.
+- `aud`: token was issued for **this** Resource Server; match full elements, never substrings.
+- `exp`, `nbf`, and profile time claims: use a reliable UTC clock and small policy-governed leeway.
+- `typ` or token-type identification rules: separate JWT access tokens from OIDC ID Tokens, client assertions, or other JWTs; under RFC 9068, JWT access token `typ` follows specific rules.
+- `scope`/permissions: names and format agreed upon by AS/RS; check at endpoint after verifying token.
+- `cnf`/proof of key possession for sender-constrained tokens: verify binding per profile and request.
 
-Một token **còn hạn và chữ ký đúng** không bảo đảm quyền/phiên hiện tại chưa bị thu hồi. Nếu nghiệp vụ yêu cầu thu hồi quyền nhanh hơn TTL, cần cơ chế trạng thái hay kiểm tra phân quyền động thích hợp.
+An **unexpired token with a valid signature** does not guarantee current permissions/sessions have not been revoked. If business rules require revoking permissions faster than TTL, use appropriate state checks or dynamic authorization lookups.
 
-## 4. RFC 6750: phản hồi Bearer authentication đúng chuẩn
+## 4. RFC 6750: standards-compliant Bearer authentication responses
 
-Đối với OAuth 2.0 bearer access token, **RFC 6750** định nghĩa cách gửi Bearer challenge trong header HTTP `WWW-Authenticate`.
+For OAuth 2.0 bearer access tokens, **RFC 6750** specifies how to send Bearer challenges in the HTTP `WWW-Authenticate` header.
 
-### 4.1. Không có token: `401 Unauthorized`
+### 4.1. Missing token: `401 Unauthorized`
 
-Khi client truy cập endpoint được bảo vệ mà không cung cấp token:
+When a client accesses a protected endpoint without supplying a token:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -114,11 +114,11 @@ Cache-Control: no-store
 Content-Length: 0
 ```
 
-`realm` là định danh vùng bảo vệ theo hợp đồng của API, **không phải** issuer hoặc URL bắt buộc để lấy token. Đối với request đơn thuần không có thông tin xác thực, RFC 6750 khuyến nghị **không đưa thêm error code** như `invalid_token`: server chưa nhận token nào để kết luận nó không hợp lệ.
+`realm` identifies the protected zone per API contract, **not** an issuer or required URL to obtain tokens. For requests simply lacking credentials, RFC 6750 recommends **omitting error codes** like `invalid_token`: the server received no token to judge invalid.
 
-### 4.2. Token không hợp lệ: `401` với `invalid_token`
+### 4.2. Invalid token: `401` with `invalid_token`
 
-Ví dụ token đã hết hạn, sai chữ ký hoặc audience:
+For example, expired token, bad signature, or wrong audience:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -127,13 +127,13 @@ Cache-Control: no-store
 Content-Length: 0
 ```
 
-Giữ cùng một thông điệp công khai cho phần lớn lỗi validation nhạy cảm là một cách giảm rò rỉ. **Không cần tiết lộ** `kid` nào bị từ chối, issuer nào được phép, thời điểm thu hồi, toàn bộ token claims hoặc chi tiết về thuật toán chữ ký.
+Using the same public message for most sensitive validation failures reduces leakage. **Avoid disclosing** which `kid` was rejected, which issuers are allowed, exact revocation timestamps, full token claims, or signing algorithm specifics.
 
-RFC 6750 cho phép `error_description`/`error_uri` ở mức phù hợp. Tuy nhiên, mô tả chi tiết như “token của user-42 đã bị thu hồi tại…” hoặc “expected aud=…” có thể làm lộ chính sách/tài khoản. Thường nên bỏ mô tả chi tiết hoặc dùng thông báo trung tính với URI tài liệu tĩnh đã được kiểm soát.
+RFC 6750 permits `error_description`/`error_uri` appropriately. However, detailed descriptions like "token for user-42 was revoked at..." or "expected aud=..." can leak policy/account state. Usually omit detailed descriptions or use neutral messages with controlled static documentation URIs.
 
-### 4.3. Thiếu scope: `403 Forbidden` với `insufficient_scope`
+### 4.3. Insufficient scope: `403 Forbidden` with `insufficient_scope`
 
-Token đã xác minh đúng, nhưng endpoint yêu cầu `orders:write` mà token chỉ có `orders:read`:
+The token verified cleanly, yet the endpoint needs `orders:write` while the token only has `orders:read`:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -142,19 +142,19 @@ Cache-Control: no-store
 Content-Length: 0
 ```
 
-Theo RFC 6750, `insufficient_scope` thường đi kèm HTTP `403`. Server **có thể** đưa thêm tham số `scope` mô tả scope cần thiết:
+Per RFC 6750, `insufficient_scope` typically accompanies HTTP `403`. The server **may** add a `scope` parameter indicating required scopes:
 
 ```http
 WWW-Authenticate: Bearer realm="orders", error="insufficient_scope", scope="orders:write"
 ```
 
-Chỉ công bố `scope` khi việc đó **không tiết lộ quyền đặc biệt hoặc cấu trúc phân quyền nhạy cảm**. Ví dụ, không cần mô tả nội bộ rằng một endpoint ẩn dùng `users:roles:root` nếu mục tiêu là tránh tiết lộ sự tồn tại/chính sách của endpoint.
+Expose `scope` only when doing so **does not leak privileged rights or sensitive authorization structure**. For example, avoid advertising internally that a hidden endpoint requires `users:roles:root` if hiding endpoint existence/policy is desired.
 
-**Không dùng `invalid_token` để mô tả thiếu scope** nếu token đã được xác minh hợp lệ. Phân biệt giúp client biết mình cần xin **quyền bổ sung theo đúng luồng ủy quyền**, thay vì tự lặp vô hạn yêu cầu với cùng token.
+**Never use `invalid_token` to report insufficient scope** once the token verified valid. Distinguishing them tells the client it needs **additional authorization through a proper grant flow**, rather than retrying endlessly with the same token.
 
-### 4.4. `invalid_request`: request trình bearer token sai
+### 4.4. `invalid_request`: malformed bearer credential presentation
 
-RFC 6750 có lỗi `invalid_request` cho một số tình huống request bearer không đúng cách, ví dụ dùng nhiều phương pháp mang access token cùng lúc, tham số lặp hoặc request không đúng định dạng.
+RFC 6750 defines `invalid_request` for malformed bearer requests, such as supplying multiple access-token transmission methods simultaneously, duplicate parameters, or malformed request syntax.
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -163,22 +163,22 @@ Cache-Control: no-store
 Content-Length: 0
 ```
 
-**Chú ý phân định:** token JWS có cấu trúc sai khi đã được trình dưới `Authorization: Bearer` thường được xử lý như `invalid_token`; còn lỗi **cách trình credential/request** có thể là `invalid_request`. Thư viện/framework khác nhau có thể chọn mã chi tiết khác nhau ở biên; điều quan trọng là tuân thủ profile, không mở quyền truy cập và không phản chiếu dữ liệu đầu vào nhạy cảm.
+**Distinction to keep in mind:** a malformed JWS string presented in `Authorization: Bearer` is normally handled as `invalid_token`; errors in **how the credential/request was presented** can be `invalid_request`. Different libraries/frameworks choose slightly different boundary mappings; what matters is conforming to the profile, never granting access, and never echoing sensitive input.
 
-### Bảng nhanh cho Bearer API
+### Quick reference table for Bearer APIs
 
-| Trạng thái | Header/loại lỗi thường gặp | Ý nghĩa client có thể hiểu |
+| Status | Typical header/error type | What the client can understand |
 | --- | --- | --- |
-| `401` chưa có credential | `WWW-Authenticate: Bearer realm="..."` | Cần cung cấp credential phù hợp. |
-| `401` token bị từ chối | `error="invalid_token"` | Token không được chấp nhận; không nên thử lại vô hạn cùng token. |
-| `400` bearer request sai | `error="invalid_request"` | Cần sửa cách gửi request/credential. |
-| `403` scope thiếu | `error="insufficient_scope"` | Cần ủy quyền cấp scope phù hợp, không tự nâng quyền. |
-| `403` hoặc `404` object policy từ chối | Response trung tính theo policy, có thể không công bố scope. | Chủ thể không được phép với đối tượng hoặc endpoint cụ thể. |
-| `503` không thể xác minh do hạ tầng | Lỗi dịch vụ tổng quát, có thể kèm `Retry-After` phù hợp. | Hệ thống tạm thời không xử lý được, **không** kết luận token đã bị thu hồi. |
+| `401` no credential | `WWW-Authenticate: Bearer realm="..."` | Must supply an appropriate credential. |
+| `401` token rejected | `error="invalid_token"` | Token was rejected; do not retry infinitely with the same token. |
+| `400` malformed bearer request | `error="invalid_request"` | Fix how the request/credential is sent. |
+| `403` missing scope | `error="insufficient_scope"` | Request authorization with needed scope; do not self-escalate. |
+| `403` or `404` object policy denial | Neutral response per policy; may omit scope disclosure. | Subject is not permitted for the specific object or endpoint. |
+| `503` infra cannot verify | Generic service error, optionally with `Retry-After`. | System temporarily unable to process; **do not** conclude token is revoked. |
 
-## 5. Response body an toàn: đủ hữu ích, không lộ bí mật
+## 5. Safe response bodies: helpful enough, no leaked secrets
 
-API có thể trả JSON lỗi thay vì body rỗng. Với API dùng Problem Details (RFC 9457), một ví dụ **không chứa thông tin token**:
+An API may return JSON errors rather than an empty body. For APIs using Problem Details (RFC 9457), an example **containing no token information**:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -195,33 +195,33 @@ Cache-Control: no-store
 }
 ```
 
-Trường `request_id` là **extension minh họa**, không phải thuộc tính bắt buộc của RFC 9457. Nó giúp client báo lỗi cho đội vận hành mà không cần chia sẻ token. Hệ thống có thể trả JSON dạng khác theo API contract, miễn không tự mâu thuẫn với HTTP status và `WWW-Authenticate`.
+The `request_id` field is an **illustrative extension**, not a mandatory RFC 9457 member. It lets clients report errors to operations without sharing tokens. Systems may return another JSON shape per API contract, provided it does not contradict the HTTP status and `WWW-Authenticate` header.
 
-**Nên công bố** mã lỗi cấp cao ổn định, request/correlation ID được tạo bởi server, chỉ dẫn tài liệu công khai và thời điểm retry khi phù hợp.
+**Safe to expose:** stable high-level error codes, server-generated request/correlation IDs, public documentation pointers, and retry guidance when appropriate.
 
-**Không nên công bố** raw `Authorization` header, JWT đầy đủ, refresh token, client secret, private key, thông tin certificate nhạy cảm, payload JWT được decode, stack trace, SQL/LDAP query, danh sách issuer/key đáng tin, hoặc nguyên nhân nội bộ chính xác giúp kẻ tấn công dò từng bước.
+**Never expose:** raw `Authorization` headers, full JWTs, refresh tokens, client secrets, private keys, sensitive certificate details, decoded JWT payloads, stack traces, SQL/LDAP queries, trusted issuer/key lists, or precise internal causes allowing attackers to probe step by step.
 
-### Mô hình tách hai kênh thông tin
+### Two-channel information separation model
 
-| Kênh | Mục tiêu | Dữ liệu có thể lưu/trả |
+| Channel | Goal | Data safe to store/return |
 | --- | --- | --- |
-| **Public API response** | Client biết request bị từ chối và cách khắc phục ở mức phù hợp. | HTTP status, Bearer error chuẩn, message tổng quát, request ID. |
-| **Internal security telemetry** | Đội vận hành phân loại và điều tra sự cố. | Failure category, endpoint group, issuer alias, key version nếu hợp lệ cho audit, correlation ID, trạng thái introspection và policy ID. |
+| **Public API response** | Tell client request was rejected and high-level remediation. | HTTP status, standard Bearer error, generic message, request ID. |
+| **Internal security telemetry** | Enable ops teams to classify and investigate incidents. | Failure category, endpoint group, issuer alias, key version if safe for audit, correlation ID, introspection status, policy ID. |
 
-Ngay cả telemetry nội bộ cũng phải **tối thiểu hóa và phân quyền**. Không sao chép mọi claims hoặc raw token chỉ vì log chỉ “dùng trong công ty”.
+Even internal telemetry must be **minimized and access-controlled**. Never dump full claims or raw tokens just because logs are "internal to the company."
 
-## 6. Token không hợp lệ khác quyền trên đối tượng không đủ
+## 6. Invalid tokens differ from insufficient object permissions
 
-Xét một token có `aud=api://orders` và `scope=orders:read`, đã được xác minh toàn bộ:
+Consider a fully verified token with `aud=api://orders` and `scope=orders:read`:
 
 ```text
-GET /orders/order-101 -> user được phân quyền xem
-GET /orders/order-202 -> cùng scope nhưng resource thuộc tenant khác
+GET /orders/order-101 -> user authorized to view
+GET /orders/order-202 -> same scope, but resource belongs to another tenant
 ```
 
-API phải kiểm tra quyền ở cấp đối tượng (BOLA/IDOR prevention), nhưng không nhất thiết cho người gọi biết `order-202` **có tồn tại hay không**.
+The API must enforce object-level permissions (BOLA/IDOR defense), yet need not tell callers whether `order-202` **exists**.
 
-Một lựa chọn:
+One option:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -236,34 +236,34 @@ Cache-Control: no-store
 }
 ```
 
-Ở đây `404` là **chính sách che giấu sự tồn tại của resource** khi user không có quyền xem; không phải quy tắc bắt buộc cho mọi hệ thống. Nếu API chọn `403`, body vẫn nên tránh tiết lộ owner, email, tenant hoặc trạng thái nhạy cảm của đối tượng.
+Here `404` reflects a **policy hiding resource existence** when the user lacks read access; it is not mandatory for all systems. If an API uses `403`, the body should still avoid revealing the object's owner, email, tenant, or sensitive state.
 
-Để tránh *resource enumeration*, cần nhất quán giữa các endpoint và trạng thái:
+To prevent *resource enumeration*, maintain consistency across endpoints and states:
 
-- Không phân biệt quá rõ “ID tồn tại nhưng không thuộc tenant bạn” với “ID không tồn tại” nếu người gọi không có quyền biết.
-- Không để search/list endpoint rò dữ liệu mà detail endpoint đã bảo vệ.
-- Cân nhắc sự khác biệt quá lớn về body, status và thời gian xử lý nếu threat model có nguy cơ dò thông tin.
-- Không để thông báo lỗi chứa object title, user email, số tài khoản hoặc mã phiếu của tenant khác.
+- Avoid sharply distinguishing "ID exists in another tenant" from "ID does not exist" when the caller has no right to know.
+- Do not let search/list endpoints leak data protected by detail endpoints.
+- Watch for large differences in response bodies, status codes, and timing if your threat model includes probing attacks.
+- Never put object titles, user emails, account numbers, or another tenant's record codes into error messages.
 
-**Đừng biến 404 thành cách che dấu token không hợp lệ.** Với endpoint bảo vệ Bearer, token sai issuer/chữ ký/audience vẫn là lỗi authentication; API nên xử lý kiểm chứng token trước khi trả thông tin về đối tượng.
+**Do not use 404 to hide invalid tokens.** On Bearer-protected endpoints, wrong issuer/signature/audience remains an authentication error; the API should complete token verification before returning object-related responses.
 
-## 7. Opaque token, introspection và lỗi hạ tầng
+## 7. Opaque tokens, introspection, and infrastructure failures
 
-Với **opaque access token**, Resource Server không thể tự giải nghĩa claims trong chuỗi token. Nó thường gọi endpoint introspection đáng tin cậy (RFC 7662) hoặc dùng một cơ chế kiểm tra trạng thái được thỏa thuận với AS.
+For **opaque access tokens**, the Resource Server cannot interpret claims from the token string itself. It typically calls a trusted introspection endpoint (RFC 7662) or uses another AS-agreed status-checking mechanism.
 
-### 7.1. Introspection thành công nhưng token `active=false`
+### 7.1. Introspection succeeds, but token is `active=false`
 
-Ví dụ phản hồi đã được nhận từ AS tin cậy:
+Example response from a trusted AS:
 
 ```json
 {"active": false}
 ```
 
-Theo hợp đồng introspection, Resource Server coi token không hoạt động và từ chối truy cập, thường trả `401 invalid_token` cho client. **Không cố suy ra** token chưa từng tồn tại, hết hạn hay đã bị thu hồi từ riêng `active=false`; chi tiết này có thể không được AS tiết lộ.
+Per the introspection contract, the Resource Server treats the token as inactive and denies access, typically returning `401 invalid_token` to the client. **Do not guess** whether the token never existed, expired, or was revoked from `active=false` alone; that detail may intentionally be withheld by the AS.
 
-### 7.2. `active=true` nhưng thiếu audience hoặc scope
+### 7.2. `active=true`, but missing audience or scope
 
-Một phản hồi:
+A response:
 
 ```json
 {
@@ -273,77 +273,77 @@ Một phản hồi:
 }
 ```
 
-Nếu Orders API nhận token này, **phải từ chối vì sai audience**. Trạng thái active không chứng minh token được cấp cho mọi API. Nếu AS không cung cấp đủ thông tin để RS đánh giá audience/resource theo hợp đồng, RS không được mặc định cho qua; cần cấu hình/hợp đồng xác minh phù hợp.
+If Orders API receives this token, it **must reject for wrong audience**. Active status does not prove the token was issued for every API. If the AS fails to provide sufficient data for the RS to verify audience/resource per contract, the RS must not allow access by default; fix the configuration/verification contract instead.
 
-### 7.3. Introspection timeout hoặc AS trả lỗi máy chủ
+### 7.3. Introspection timeout or AS server error
 
 ```text
 Orders API -> Introspection endpoint: request
 Introspection endpoint -> Orders API: timeout / 503
 ```
 
-Trường hợp này **khác** `active=false`. API chưa thể xác minh token:
+This differs from `active=false`. The API could not verify the token:
 
-1. Không cho phép truy cập theo kiểu *fail open* chỉ vì AS đang gặp sự cố.
-2. Có thể trả **503 Service Unavailable** với body tổng quát và `Retry-After` nếu có cơ sở, thay vì khẳng định token bị thu hồi.
-3. Áp dụng timeout, circuit breaker, retry có kiểm soát và bảo vệ endpoint khỏi retry storm.
-4. Nếu có cache introspection, chỉ dùng theo **chính sách bảo mật rõ ràng**, có TTL phù hợp với yêu cầu thu hồi và đảm bảo audience/scope/subject được kiểm chứng; không gia hạn vô thời hạn.
-5. Phân biệt metric `AUTH_BACKEND_UNAVAILABLE` với `TOKEN_INACTIVE` để không đưa ra quyết định hoặc báo cáo sự cố sai.
+1. Never *fail open* by allowing access just because the AS is experiencing an outage.
+2. Return **503 Service Unavailable** with a generic body and `Retry-After` if warranted, rather than claiming the token was revoked.
+3. Enforce timeouts, circuit breakers, bounded retries, and retry-storm protections.
+4. If introspection caching exists, use it only under an **explicit security policy**, with TTL aligned to revocation needs and verified audience/scope/subject; never extend indefinitely.
+5. Distinguish `AUTH_BACKEND_UNAVAILABLE` metrics from `TOKEN_INACTIVE` so incident triage and decisions stay accurate.
 
-**Fail closed** nghĩa là không thực hiện thao tác được bảo vệ khi bằng chứng chưa đủ. Nó **không có nghĩa** mọi lỗi hệ thống đều phải trả cùng `401 invalid_token`. Trả một lỗi vận hành trung tính giúp client và operator phân biệt sự cố có thể retry với credential đã bị từ chối.
+**Fail closed** means refusing protected operations without sufficient proof. It **does not mean** every system outage must return `401 invalid_token`. Returning a neutral operational error lets clients and operators tell retryable outages apart from rejected credentials.
 
-### 7.4. Không tin endpoint dựa vào token chưa xác minh
+### 7.4. Never trust endpoints derived from an unverified token
 
-Đừng giải mã chuỗi opaque hoặc lấy `iss` từ payload chưa xác minh rồi gửi token đến URL do attacker chỉ định. Resource Server phải sử dụng **AS và endpoint introspection đã cấu hình tin cậy**; nếu hỗ trợ nhiều issuer thì chọn theo ranh giới/allowlist đáng tin và kiểm tra đúng nguồn. Gửi token đến nhiều AS để “thử xem nơi nào active” có thể làm lộ credential.
+Never decode an opaque string or extract `iss` from an unverified payload and send the token to an attacker-specified URL. The Resource Server must use **preconfigured trusted AS and introspection endpoints**; when supporting multiple issuers, choose from a trusted boundary/allowlist and verify the source properly. Spraying a token across multiple ASs to "see which one says active" can leak credentials.
 
-## 8. JWT, OIDC và các loại credential không được hoán đổi
+## 8. JWTs, OIDC, and non-interchangeable credential types
 
-Một token được ký hợp lệ có thể vẫn không phù hợp với API:
+A validly signed token can still be unsuitable for the API:
 
-| Credential được gửi đến Orders API | Vì sao có thể bị từ chối? | Hướng xử lý |
+| Credential sent to Orders API | Why it must be rejected? | Handling |
 | --- | --- | --- |
-| JWT access token đúng issuer nhưng `aud=api://billing`. | Token được cấp cho Resource Server khác. | `401 invalid_token` / sai audience. |
-| OIDC ID Token do cùng OP ký, `aud=sales-portal`. | ID Token dành cho OIDC client, không phải OAuth access token của Orders API. | `401 invalid_token` / sai token kind và audience. |
-| Refresh token còn hiệu lực với AS. | Refresh token dùng tại token endpoint, không phải bearer access token gọi API. | Từ chối tại Resource Server; client sử dụng đúng token endpoint. |
-| Client assertion `private_key_jwt` hợp lệ. | Dùng để AS xác thực client, không phải quyền truy cập Resource Server. | Từ chối tại Resource Server. |
-| JWT access token đúng issuer/audience nhưng scope không đủ. | Credential hợp lệ nhưng thiếu quyền hành động. | `403 insufficient_scope`. |
-| Token của tenant A muốn truy cập dữ liệu tenant B. | Không có quyền trên resource cụ thể. | `403` hoặc `404` tùy chính sách. |
+| JWT access token, right issuer, `aud=api://billing`. | Token was issued for another Resource Server. | `401 invalid_token` / wrong audience. |
+| OIDC ID Token signed by same OP, `aud=sales-portal`. | ID Token is for an OIDC client, not an Orders API OAuth access token. | `401 invalid_token` / wrong token kind and audience. |
+| Refresh token valid with AS. | Refresh tokens belong at the token endpoint, not as API bearer tokens. | Reject at Resource Server; client must use token endpoint. |
+| Valid `private_key_jwt` client assertion. | Used by AS to authenticate client, not Resource Server access. | Reject at Resource Server. |
+| JWT access token, right issuer/audience, insufficient scope. | Valid credential lacking action permission. | `403 insufficient_scope`. |
+| Tenant A token accessing Tenant B data. | Unauthorized for specific resource. | `403` or `404` per policy. |
 
-Đối với JWT access token profile **RFC 9068**, kiểm tra token type (`typ`, chẳng hạn `at+jwt` theo profile) và các claims cần thiết giúp giảm *cross-JWT confusion*. Nhưng chỉ nhìn `typ` từ header chưa verify là không đủ: phải dùng đúng khóa, issuer, audience và profile được định nghĩa.
+For the **RFC 9068** JWT access token profile, checking token type (`typ`, e.g., `at+jwt` per profile) and mandatory claims reduces *cross-JWT confusion*. Yet inspecting `typ` on an unverified header alone is insufficient: right keys, issuer, audience, and profile rules must all be enforced.
 
-## 9. Sender-constrained token: lỗi DPoP/mTLS cũng cần response an toàn
+## 9. Sender-constrained tokens: DPoP/mTLS errors also require safe responses
 
-Một access token **Bearer** có thể bị kẻ khác dùng lại khi bị sao chép. **mTLS certificate-bound access token** (RFC 8705) và **DPoP** (RFC 9449) giúp giới hạn việc sử dụng token vào bên chứng minh được quyền sở hữu khóa liên kết.
+A **Bearer** access token can be replayed if copied. **mTLS certificate-bound access tokens** (RFC 8705) and **DPoP** (RFC 9449) restrict token usage to parties proving possession of the bound key.
 
-Khi triển khai:
+When deploying:
 
-- Với **mTLS**, Resource Server cần kiểm tra chứng chỉ/khóa từ kết nối được xác thực, ràng buộc với token theo profile. Không tin header certificate do client tự đặt nếu gateway chưa bảo đảm nguồn và integrity của nó.
-- Với **DPoP**, Resource Server cần kiểm chứng DPoP proof theo request (method, URI, chữ ký, `jti`/thời gian và ràng buộc với access token theo profile). Các lỗi `invalid_dpop_proof` hoặc cơ chế yêu cầu nonce như `use_dpop_nonce` có quy tắc response riêng trong RFC 9449 khi áp dụng.
-- Dù token bị ràng buộc khóa, API vẫn phải kiểm tra **issuer, audience, scope và quyền trên resource**.
-- Nếu proof không hợp lệ, **không tự hạ cấp** sang chấp nhận Bearer token chỉ vì cùng chữ ký/issuer; đó là lỗi bỏ qua cơ chế bảo vệ.
+- For **mTLS**, the Resource Server checks the certificate/key from the authenticated connection bound to the token per profile. Never trust client-set certificate headers unless a gateway guarantees source and integrity.
+- For **DPoP**, the Resource Server verifies the per-request DPoP proof (method, URI, signature, `jti`/time, and access-token binding per profile). Errors like `invalid_dpop_proof` or nonce challenges such as `use_dpop_nonce` follow dedicated RFC 9449 response rules when applicable.
+- Even when key-bound, the API must still check **issuer, audience, scope, and resource permissions**.
+- If a proof is invalid, **never downgrade** to accepting the token as plain Bearer merely because signature/issuer verify; that bypasses the security control.
 
-Response công khai không nên trả toàn bộ proof, public key thô không cần thiết, thumbprint, certificate chain, nonce nội bộ ngoài quy tắc giao thức, hay giải thích quá chi tiết khiến attacker dò cấu hình. Khi dùng DPoP, hãy để bộ xử lý theo **RFC 9449** tạo challenge/nonce đúng thay vì ép tất cả lỗi vào `Bearer invalid_token`.
+Public responses should not expose full proofs, unneeded raw public keys, thumbprints, certificate chains, internal nonces outside protocol rules, or overly verbose hints enabling attacker probing. For DPoP, let an **RFC 9449**-compliant handler emit challenges/nonces rather than forcing all failures into `Bearer invalid_token`.
 
-## 10. Client nên làm gì trước từng loại lỗi?
+## 10. How should clients react to each error type?
 
-Phản hồi an toàn cũng giúp client tránh các hành vi rủi ro:
+Safe responses also help clients avoid risky behaviors:
 
-| Lỗi API | Hành vi client phù hợp | Không nên làm |
+| API error | Appropriate client behavior | What not to do |
 | --- | --- | --- |
-| `401` do không có token. | Khởi tạo flow lấy access token phù hợp, nếu người dùng/client được phép. | Tự đặt một chuỗi token giả để thử. |
-| `401 invalid_token` do token hết hạn/bị từ chối. | Có thể xin access token mới bằng flow/refresh hợp lệ **khi chính sách cho phép**, giới hạn retry. | Lặp vô hạn cùng token hoặc gửi token cho API khác để thử. |
-| `403 insufficient_scope`. | Yêu cầu cấp quyền bổ sung theo luồng ủy quyền/consent hợp lệ hoặc hiển thị thiếu quyền. | Tự sửa JWT payload, thêm scope ở phía client. |
-| `403/404` object policy. | Hiển thị không đủ quyền/không tìm thấy theo hợp đồng sản phẩm. | Dò ID liền kề hoặc lặp bằng client quyền cao để xem hộ. |
-| `400 invalid_request`. | Sửa format, header hoặc cách truyền credential. | Thử các cách mã hóa/truyền token đồng thời. |
-| `503` xác minh upstream không khả dụng. | Retry có giới hạn, backoff/jitter, tôn trọng `Retry-After` nếu có. | Tự coi request là thành công hoặc chuyển sang endpoint không kiểm tra token. |
+| `401` missing token. | Initiate appropriate flow to obtain access token, if permitted. | Fabricate a dummy token to probe. |
+| `401 invalid_token` due to expiry/rejection. | Request a new access token via valid flow/refresh **when policy allows**, with bounded retries. | Loop infinitely with same token or send token to another API to try. |
+| `403 insufficient_scope`. | Request additional authorization via valid consent/auth flow or display permission notice. | Edit JWT payload or add scopes client-side. |
+| `403/404` object policy. | Display unauthorized/not found per product contract. | Enumerate adjacent IDs or retry via higher-privilege client to read on user's behalf. |
+| `400 invalid_request`. | Fix format, headers, or credential transmission. | Combine multiple token encoding/passing methods at once. |
+| `503` upstream verifier unavailable. | Bounded retries with backoff/jitter, honoring `Retry-After` if present. | Treat request as succeeded or switch to an unauthenticated endpoint. |
 
-**Cẩn trọng refresh loop:** Nếu access token bị từ chối do **audience sai, token type sai hoặc issuer lạ**, lặp refresh token để nhận lại cùng loại token không giải quyết được vấn đề. Client nên xin token **đúng resource/scope** theo hợp đồng, hoặc dừng và báo lỗi có thể điều tra bằng request ID.
+**Beware refresh loops:** if an access token is rejected due to **wrong audience, wrong token type, or unknown issuer**, looping refresh token calls to get another token of the same kind solves nothing. The client must request a token with the **right resource/scope** per contract, or stop and report an error traceable via request ID.
 
-## 11. Thiết kế error mapper phía Resource Server
+## 11. Designing an error mapper on the Resource Server
 
-Mẫu thiết kế hữu ích là giữ các **failure code nội bộ** riêng khỏi **public error code**. Không cho một exception message bất kỳ đi thẳng ra response.
+A useful pattern keeps **internal failure codes** separate from **public error codes**. Never pass arbitrary exception messages straight into HTTP responses.
 
-### 11.1. Pseudocode Java
+### 11.1. Java pseudocode
 
 ```java
 ApiError mapSecurityFailure(SecurityFailure failure, String requestId) {
@@ -391,33 +391,33 @@ ApiError mapSecurityFailure(SecurityFailure failure, String requestId) {
 }
 ```
 
-Đây là **pseudocode**, không phải một thư viện hay bộ status bắt buộc cho mọi API. Việc ánh xạ `MALFORMED_BEARER_REQUEST` khác với JWT content sai cấu trúc phải theo RFC 6750 và hợp đồng parser. Với DPoP, mTLS hay giao thức khác, mapper cần mở rộng cho đúng profile, **không tái sử dụng mù quáng header Bearer**.
+This is **pseudocode**, not a mandated library or status mapping for every API. Separating `MALFORMED_BEARER_REQUEST` from invalid JWT contents must follow RFC 6750 and parser contracts. For DPoP, mTLS, or other protocols, extend the mapper for the specific profile rather than **blindly reusing Bearer headers**.
 
-### 11.2. Vị trí xử lý trong Java/Spring Security
+### 11.2. Where handling lives in Java/Spring Security
 
-Trong ứng dụng Spring Security Resource Server, có thể tách:
+In a Spring Security Resource Server application, you can separate:
 
-- **Authentication entry point**: xử lý credential thiếu/sai và gửi Bearer challenge, thường có thể dựa trên `BearerTokenAuthenticationEntryPoint`.
-- **Access denied handler**: xử lý thiếu quyền ở lớp authorization, thường có thể dựa trên `BearerTokenAccessDeniedHandler` khi dùng Bearer.
-- **JWT decoder / opaque introspector**: xác minh token với issuer, audience/claims cần thiết hoặc introspection endpoint; không bỏ validation để tránh lỗi.
-- **Method/endpoint authorization**: kiểm tra scope như `SCOPE_orders:read` theo converter đã cấu hình, sau đó kiểm tra quyền trên resource cụ thể.
-- **Global exception handler**: xử lý lỗi nghiệp vụ/dịch vụ nhưng không lộ stack trace hay nuốt mất `WWW-Authenticate` do security layer thiết lập.
+- **Authentication entry point**: handles missing/invalid credentials and sends Bearer challenges, commonly based on `BearerTokenAuthenticationEntryPoint`.
+- **Access denied handler**: handles insufficient authorization privileges, commonly based on `BearerTokenAccessDeniedHandler` for Bearer.
+- **JWT decoder / opaque introspector**: verifies tokens against issuer, required audience/claims, or introspection endpoint; never bypass validation to suppress errors.
+- **Method/endpoint authorization**: verifies scopes like `SCOPE_orders:read` per configured converter, followed by resource-level authorization.
+- **Global exception handler**: handles business/service errors without exposing stack traces or swallowing `WWW-Authenticate` set by the security layer.
 
-Ví dụ method-level check minh họa:
+Illustrative method-level check:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_orders:write')")
 public OrderView updateOrder(String orderId, UpdateCommand command) {
-    // Kiểm tra quyền tenant/owner/trạng thái trong service bên dưới.
+    // Check tenant/owner/state permissions inside service below.
     return orderService.updateOnlyIfAuthorized(orderId, command);
 }
 ```
 
-Annotation ở trên **không thay thế** xác minh issuer/audience và object-level authorization. Tên authority phụ thuộc converter và cấu hình. Không tự giả định cấu hình `issuer-uri` của framework đã tự kiểm tra audience mong muốn nếu chưa xác minh validator được bật và đúng phiên bản.
+The annotation above **does not replace** issuer/audience validation or object-level authorization. Authority names depend on converter and configuration. Never assume framework `issuer-uri` config automatically checks your expected audience without verifying active validators for your exact version.
 
-### 11.3. Logging có cấu trúc nhưng không lưu token
+### 11.3. Structured logging without storing tokens
 
-Một sự kiện nội bộ minh họa:
+Illustrative internal event:
 
 ```json
 {
@@ -433,28 +433,28 @@ Một sự kiện nội bộ minh họa:
 }
 ```
 
-Ví dụ không chứa raw token, `Authorization` header, client secret, JWT payload hoặc email người dùng. `token_reference` chỉ được ghi **nếu có cơ chế tạo tham chiếu an toàn, quyền truy cập phù hợp và nhu cầu đối chiếu hợp lệ**; không tự lấy token làm khóa log. Khi không thể xác định issuer đáng tin, không ghi `iss` chưa xác minh như danh tính nguồn phát hành đã được chứng minh.
+The example contains no raw tokens, `Authorization` headers, client secrets, JWT payloads, or user emails. Record `token_reference` **only if there is a safe reference-generation mechanism, proper access control, and legitimate correlation need**; never use the token itself as a log key. When a trusted issuer cannot be established, never log an unverified `iss` as a proven issuing identity.
 
-Để tránh lộ qua các lớp khác, phải cấu hình redaction tại **application, gateway, proxy, APM/tracing, error monitoring, HTTP client và audit pipeline**. Đặc biệt, đừng log toàn bộ exception chứa bearer token hoặc toàn bộ body của token endpoint.
+To avoid leaks across layers, configure redaction across **applications, gateways, proxies, APM/tracing, error monitoring, HTTP clients, and audit pipelines**. Specifically, never log full exceptions containing bearer tokens or entire token-endpoint bodies.
 
-## 12. Chống DoS và sai lệch tín hiệu từ lỗi validation
+## 12. DoS resistance and preventing signal distortion from validation errors
 
-Kẻ tấn công có thể gửi hàng nghìn JWT lỗi `kid` hoặc opaque token ngẫu nhiên để buộc API tra JWKS/introspection liên tục. Cơ chế xử lý lỗi cần bảo vệ cả **tính bí mật** lẫn **tính sẵn sàng**:
+Attackers can flood an API with thousands of JWTs carrying bogus `kid` values or random opaque tokens to force repeated JWKS/introspection lookups. Error handling must safeguard both **confidentiality** and **availability**:
 
-1. **Giới hạn kích thước token và header**, parse JSON/JOSE an toàn; từ chối đầu vào bất thường trước khi thực hiện tác vụ tốn kém.
-2. **Cache JWKS đáng tin cậy** theo policy, làm mới có giới hạn; không download URL bất kỳ từ header hoặc issuer chưa xác minh.
-3. **Timeout và circuit breaker** khi gọi AS/introspection; không cho token không xác minh đi qua khi upstream lỗi.
-4. **Giới hạn retry** tại API/client và backoff khi lỗi tạm thời; tránh retry storm khiến AS càng quá tải.
-5. **Rate limit theo nguồn đáng tin/risk signal**, chú ý tránh lấy `sub`, `client_id` hoặc `iss` chưa xác minh làm danh tính chống lạm dụng.
-6. **Phân loại metric**: số `401`/`403`/`503`, `invalid_token`, scope thiếu, lỗi AS/JWKS, latency introspection; không đưa raw token hoặc PII thành label.
-7. **Kiểm tra lỗi cache**: không cache toàn cục một quyết định “token hợp lệ” cho mọi API/audience; cache phải gắn với audience, issuer, scope/policy và TTL thích hợp.
-8. **Giám sát thay đổi bất thường**: đột biến sai issuer/audience có thể báo hiệu token substitution, cấu hình sai hoặc hoạt động dò token.
+1. **Enforce token and header size limits**, safely parse JSON/JOSE; reject malformed input before expensive operations.
+2. **Cache trusted JWKS** per policy with bounded refreshes; never download arbitrary URLs from headers or unverified issuers.
+3. **Timeouts and circuit breakers** on AS/introspection calls; never let unverified tokens pass when upstream fails.
+4. **Rate-limit retries** at API/clients with backoff on transient failures; avoid retry storms worsening AS load.
+5. **Rate-limit using trustworthy sources/risk signals**, avoiding treating unverified `sub`, `client_id`, or `iss` as anti-abuse identities.
+6. **Categorize metrics**: `401`/`403`/`503` counts, `invalid_token`, insufficient scope, AS/JWKS failures, introspection latency; never use raw tokens or PII as metric labels.
+7. **Audit cache errors**: never globally cache a "valid token" decision across APIs/audiences; scope cache keys to audience, issuer, scope/policy, and proper TTL.
+8. **Monitor anomalous spikes**: surges in wrong issuer/audience can signal token substitution, misconfiguration, or token probing.
 
-Trả thông điệp công khai trung tính không ngăn hoàn toàn *side channel*. Nếu token hợp lệ nhưng quyền đối tượng khác nhau tạo ra body/timing quá khác biệt, cần đánh giá nguy cơ rò rỉ qua sự khác biệt đó theo threat model của API.
+Returning neutral public messages does not eliminate all *side channels*. If valid tokens with differing object permissions yield markedly different response bodies or timings, assess information-leak risks against your API's threat model.
 
-## 13. Bảng kiểm thử validation failure và response
+## 13. Validation failure and response test table
 
-Giả sử Orders API cấu hình:
+Suppose Orders API is configured with:
 
 ```text
 Trusted issuer  = https://identity.example.com
@@ -464,80 +464,80 @@ GET /orders/{id} requires scope orders:read
 PATCH /orders/{id} requires scope orders:write
 ```
 
-| Đầu vào hoặc lỗi | Kết quả mong đợi | Không được tiết lộ |
+| Input or error | Expected outcome | Must never disclose |
 | --- | --- | --- |
-| Không gửi bearer token đến endpoint bắt buộc xác thực. | `401`, Bearer challenge; thường không thêm `invalid_token`. | Danh sách user/client được biết đến. |
-| Bearer token hết hạn. | `401 invalid_token`. | Raw token và timestamp riêng của phiên/người dùng. |
-| JWT bị sửa payload hoặc signature không khớp. | `401 invalid_token`. | Nội dung JWT, khóa hoặc chi tiết kiểm tra signature. |
-| JWT tự khai `alg=none` nhưng API yêu cầu RS256. | `401 invalid_token`. | Thông tin cấu hình khóa/thuật toán nội bộ vượt mức cần thiết. |
-| Token có `iss` từ issuer lạ. | `401 invalid_token`. | Danh sách issuer được chấp nhận. |
-| Token có `aud=api://billing`. | `401 invalid_token`; không gọi business code. | Mapping quyền và policy nội bộ của Billing. |
-| ID Token OIDC được gửi thay access token. | `401 invalid_token`. | Thông tin OIDC user session. |
-| Opaque introspection trả `active=false`. | `401 invalid_token`. | Token “không tồn tại”, “hết hạn” hay “bị revoke” nếu AS không cung cấp. |
-| Introspection timeout, không có trạng thái cache hợp lệ được policy cho phép. | **Fail closed**, response có thể `503` trung tính. | AS hostname nội bộ, stack trace, credential của introspection. |
-| Token hợp lệ, thiếu `orders:write` khi PATCH. | `403 insufficient_scope`. | Các role quản trị nhạy cảm nếu không được phép công bố. |
-| Token hợp lệ, scope đọc đủ, order thuộc tenant khác. | `403` hoặc `404` theo chính sách. | Sự tồn tại, owner hoặc dữ liệu order không được truy cập. |
-| Request mang bearer token theo nhiều phương pháp cùng lúc. | `400 invalid_request` theo RFC 6750. | Token đã truyền trong query/header/body. |
-| Proof DPoP không hợp lệ khi API yêu cầu DPoP. | Từ chối theo RFC 9449; không hạ cấp sang Bearer. | Proof hoặc chi tiết khóa nhạy cảm. |
-| API bị gọi nhiều lần với `kid` không xác định. | Từ chối an toàn, rate-limit JWKS refresh, giám sát. | URL khóa, token payload và cấu hình issuer ngoài hợp đồng. |
-| JWT còn hạn nhưng token đã được đánh dấu revoke theo chính sách RS. | `401 invalid_token` sau khi kiểm tra trạng thái có thẩm quyền. | Lý do nhạy cảm dẫn đến revoke. |
+| No bearer token sent to authenticated endpoint. | `401`, Bearer challenge; normally omit `invalid_token`. | Known user/client lists. |
+| Expired bearer token. | `401 invalid_token`. | Raw token and user/session timestamps. |
+| Tampered JWT payload or signature mismatch. | `401 invalid_token`. | JWT contents, keys, or signature check internals. |
+| JWT claiming `alg=none` while API requires RS256. | `401 invalid_token`. | Internal key/algorithm config beyond protocol needs. |
+| Token with unknown `iss`. | `401 invalid_token`. | List of accepted issuers. |
+| Token with `aud=api://billing`. | `401 invalid_token`; business code not invoked. | Billing internal permission mappings and policies. |
+| OIDC ID Token sent in place of access token. | `401 invalid_token`. | OIDC user session info. |
+| Opaque introspection returns `active=false`. | `401 invalid_token`. | Whether token "never existed," "expired," or "was revoked" if AS omits it. |
+| Introspection timeout, no policy-permitted valid cache state. | **Fail closed**, neutral `503` if appropriate. | Internal AS hostname, stack traces, introspection credentials. |
+| Valid token lacking `orders:write` on PATCH. | `403 insufficient_scope`. | Sensitive admin roles unless allowed to disclose. |
+| Valid token, sufficient read scope, order in another tenant. | `403` or `404` per policy. | Existence, owner, or data of unauthorized order. |
+| Request presents bearer token via multiple methods at once. | `400 invalid_request` per RFC 6750. | Token values sent in query/header/body. |
+| Invalid DPoP proof when API requires DPoP. | Reject per RFC 9449; never downgrade to Bearer. | Proofs or sensitive key details. |
+| API bombarded with unknown `kid` values. | Safe rejection, rate-limited JWKS refresh, monitoring. | Out-of-contract key URLs, token payloads, and issuer config. |
+| Unexpired JWT marked revoked per RS policy. | `401 invalid_token` after authoritative status check. | Sensitive reasons behind revocation. |
 
-### Bài tập suy luận
+### Reasoning exercises
 
-**Câu 1.** Vì sao API nên trả `401` khi token sai chữ ký nhưng `403` khi token hợp lệ và thiếu scope?
+**Question 1.** Why should an API return `401` when a token has an invalid signature, yet `403` when a token is valid and lacks scope?
 
-**Câu 2.** Client không gửi token. Có nên đưa `error="invalid_token"` trong Bearer challenge không? Vì sao?
+**Question 2.** The client sends no token. Should `error="invalid_token"` be included in the Bearer challenge? Why or why not?
 
-**Câu 3.** JWT đã được xác minh chữ ký nhưng `aud=api://billing` trong khi request vào Orders. Đây là lỗi validation hay object policy?
+**Question 3.** A JWT has a verified signature, but `aud=api://billing` on a request to Orders. Is this a validation error or an object policy error?
 
-**Câu 4.** Introspection trả timeout. Có nên coi token inactive rồi trả `401 invalid_token` và cho hệ thống nội bộ đi qua nếu “đã từng dùng được” không?
+**Question 4.** Introspection times out. Should the token be treated as inactive with `401 invalid_token`, or should internal systems be allowed through if it "worked earlier"?
 
-**Câu 5.** Một endpoint `GET /orders/{id}` trả `403` khi ID tồn tại ngoài tenant và `404` khi ID không tồn tại. Rủi ro gì?
+**Question 5.** An endpoint `GET /orders/{id}` returns `403` when an ID exists in another tenant and `404` when the ID does not exist. What is the risk?
 
-**Câu 6.** Vì sao không nên trả `expectedKid`, `allowedIssuers` hoặc nội dung JWT decode trong response khi verify lỗi?
+**Question 6.** Why should `expectedKid`, `allowedIssuers`, or decoded JWT contents not be returned in error responses on verification failure?
 
-**Câu 7.** Với token bị đánh cắp, tại sao `jti` có trong JWT không tự chặn một bearer token được dùng lại?
+**Question 7.** For stolen tokens, why does `jti` inside a JWT not automatically stop a bearer token from being reused?
 
-**Câu 8.** Với token quản trị, tại sao một `403 insufficient_scope` không đồng nghĩa client chỉ cần thêm `admin` vào token request là sẽ được cấp?
+**Question 8.** For admin tokens, why does `403 insufficient_scope` not mean the client can simply add `admin` to its token request and receive it?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-1. `401` biểu thị credential không được chấp nhận; `403` biểu thị credential hợp lệ nhưng thao tác không được phép, theo mô hình RFC 6750.
-2. Thường không. Chưa có token để kết luận token sai; Bearer challenge đơn giản là đủ.
-3. Lỗi validation/audience; token không được dùng ở Orders ngay cả khi do đúng AS ký.
-4. Không được fail open; có thể dùng `503` trung tính và retry có kiểm soát, chỉ dùng cache khi policy cho phép và còn hiệu lực.
-5. Nó có thể làm lộ **sự tồn tại của đối tượng** cho người không được quyền biết.
-6. Những thông tin này giúp attacker dò cấu hình/ranh giới tin cậy và có thể chứa dữ liệu nhạy cảm; log nội bộ cũng cần kiểm soát.
-7. `jti` là định danh token; nếu không có trạng thái/chính sách chống replay hoặc token binding, API vẫn có thể chấp nhận các request bearer hợp lệ lặp lại.
-8. AS chỉ cấp scope mà client/user được cho phép theo grant, consent, policy và resource; Resource Server còn kiểm tra quyền trên đối tượng.
+1. `401` indicates an unaccepted credential; `403` indicates a valid credential lacking permission for the operation, per RFC 6750.
+2. Usually no. No token was provided to declare invalid; a plain Bearer challenge suffices.
+3. Validation/audience failure; the token must not be accepted at Orders even if signed by the right AS.
+4. Never fail open; a neutral `503` and bounded retries may be used, relying on cache only when policy allows and entries are still valid.
+5. It can disclose **object existence** to unauthorized callers.
+6. Such details help attackers map trust boundaries/configs and may expose sensitive data; internal logs also need controls.
+7. `jti` is a token identifier; without anti-replay state/policy or token binding, the API can still accept repeated valid bearer requests.
+8. The AS grants only scopes permitted for that client/user by grant, consent, policy, and resource; the Resource Server still checks object permissions.
 
-## 14. Checklist triển khai
+## 14. Implementation checklist
 
-- [ ] Xác định ranh giới giữa lỗi **credential**, **scope/quyền**, **object policy** và **hạ tầng xác minh**.
-- [ ] Từ chối JWT sai chữ ký/issuer/audience/type/expiry bằng pipeline kiểm chứng đáng tin, không chỉ decode payload.
-- [ ] Với opaque token, phân biệt `active=false` với introspection không khả dụng; **fail closed** khi chưa xác minh được.
-- [ ] Dùng `401` và Bearer challenge cho missing/invalid credential; `403 insufficient_scope` khi thiếu scope theo RFC 6750.
-- [ ] Dùng `400 invalid_request` cho cách trình Bearer request không đúng giao thức khi áp dụng, không nhầm với mọi JWT sai nội dung.
-- [ ] Không công bố raw token, header `Authorization`, claims, secret, key, stack trace hay thông tin tenant/object trái phép trong lỗi.
-- [ ] Cân nhắc `403` hoặc `404` nhất quán để không tiết lộ sự tồn tại của resource.
-- [ ] Cấp request/correlation ID do server tạo; tách public error khỏi internal failure category.
-- [ ] Bảo đảm JSON error/body, `WWW-Authenticate` và HTTP status khớp nhau; giới hạn cache response nhạy cảm.
-- [ ] Xử lý DPoP/mTLS theo profile; không bỏ proof-of-possession để fallback Bearer.
-- [ ] Bảo vệ JWKS/introspection bằng cấu hình nguồn tin cậy, timeout, cache TTL, rate limit và retry có kiểm soát.
-- [ ] Cấu hình security entry point, access-denied handler, audience validator và method/object-level authorization trong framework đúng phiên bản.
-- [ ] Redact token ở mọi tầng log/tracing; giám sát lỗi nhưng không dùng raw token/PII làm metric label.
-- [ ] Kiểm thử missing token, malformed header, signature sai, issuer/audience lạ, token khác loại, expired, revoked, missing scope, sai tenant, introspection timeout và PoP proof lỗi.
+- [ ] Clearly separate **credential**, **scope/permission**, **object policy**, and **verification infrastructure** errors.
+- [ ] Reject JWTs with bad signatures/issuers/audiences/types/expirations via a trusted verification pipeline, never decode-only payloads.
+- [ ] For opaque tokens, distinguish `active=false` from unavailable introspection; **fail closed** when verification cannot complete.
+- [ ] Return `401` and Bearer challenges for missing/invalid credentials; `403 insufficient_scope` for missing scope per RFC 6750.
+- [ ] Return `400 invalid_request` for malformed Bearer request presentation where applicable, without conflating every malformed JWT body.
+- [ ] Never expose raw tokens, `Authorization` headers, claims, secrets, keys, stack traces, or unauthorized tenant/object details in errors.
+- [ ] Consider consistent `403` or `404` responses to avoid revealing resource existence.
+- [ ] Issue server-generated request/correlation IDs; separate public errors from internal failure categories.
+- [ ] Ensure JSON error bodies, `WWW-Authenticate`, and HTTP status codes align; restrict caching on sensitive responses.
+- [ ] Enforce DPoP/mTLS per profile; never drop proof-of-possession to fall back to Bearer.
+- [ ] Protect JWKS/introspection with trusted-source configs, timeouts, cache TTLs, rate limits, and bounded retries.
+- [ ] Configure security entry points, access-denied handlers, audience validators, and method/object-level authorization matching your framework version.
+- [ ] Redact tokens across all logging/tracing layers; monitor errors without putting raw tokens/PII in metric labels.
+- [ ] Test missing tokens, malformed headers, invalid signatures, unknown issuers/audiences, wrong token types, expired/revoked tokens, missing scopes, wrong tenants, introspection timeouts, and invalid PoP proofs.
 
-## Tài liệu nền tảng
+## Foundational references
 
-- **RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage:** `WWW-Authenticate`, `invalid_request`, `invalid_token` và `insufficient_scope`.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoint, scope, client authentication và lỗi OAuth.
-- **RFC 7519 — JSON Web Token (JWT):** các claim `iss`, `aud`, `exp`, `nbf`, `jti`.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** phản hồi `active` và metadata từ AS.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** kiểm chứng JWT access token tại Resource Server.
-- **RFC 8725 — JSON Web Token Best Current Practices:** chống algorithm confusion, cross-JWT confusion và lỗi trust.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** xác minh token ràng buộc chứng chỉ.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proof, token binding và response khi proof/nonce sai.
-- **RFC 9457 — Problem Details for HTTP APIs:** định dạng JSON phản hồi lỗi nhất quán, có thể mở rộng với request ID.
+- **RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage:** `WWW-Authenticate`, `invalid_request`, `invalid_token`, and `insufficient_scope`.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** token endpoint, scopes, client authentication, and OAuth errors.
+- **RFC 7519 — JSON Web Token (JWT):** `iss`, `aud`, `exp`, `nbf`, `jti` claims.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active` responses and metadata from the AS.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** verifying JWT access tokens at the Resource Server.
+- **RFC 8725 — JSON Web Token Best Current Practices:** preventing algorithm confusion, cross-JWT confusion, and trust flaws.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** verifying certificate-bound tokens.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** proofs, token binding, and responses for invalid proofs/nonces.
+- **RFC 9457 — Problem Details for HTTP APIs:** consistent JSON error response format, extensible with request IDs.
 
-**Ghi nhớ:** **Validation failure phải dẫn đến từ chối truy cập**, nhưng response cần **đúng ngữ nghĩa và an toàn**: `401` cho credential thiếu/không hợp lệ, `403` cho token hợp lệ nhưng thiếu scope/quyền, `404` khi cần che giấu đối tượng, và lỗi dịch vụ trung tính khi không thể xác minh vì hạ tầng. Không tiết lộ credential hoặc chi tiết policy nhạy cảm; thay vào đó dùng **Bearer challenge chuẩn, thông điệp công khai tối thiểu, audit nội bộ an toàn và correlation ID** để vừa bảo vệ API vừa hỗ trợ vận hành.
+**Remember:** **Validation failures must lead to denying access**, yet responses must be **semantically accurate and safe**: `401` for missing/invalid credentials, `403` for valid tokens lacking scope/permissions, `404` when hiding object existence, and neutral service errors when verification fails due to infrastructure. Never leak credentials or sensitive policy details; instead use **standard Bearer challenges, minimal public messages, secure internal auditing, and correlation IDs** to protect the API while aiding operations.

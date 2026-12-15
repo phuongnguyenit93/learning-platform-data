@@ -1,253 +1,253 @@
-# Incident classification: phân loại sự cố bảo mật dựa trên rủi ro và bằng chứng
+# Incident Classification: Risk- and Evidence-Based Security Incident Classification
 
-## 1. Incident classification là gì và vì sao quan trọng?
+## 1. What Is Incident Classification and Why Is It Important?
 
-Trong **incident response**, *incident classification* là quá trình xác định một tình huống an ninh có thuộc loại sự cố cần xử lý hay không, thuộc nhóm hành vi/rủi ro nào, ảnh hưởng đến tài sản và mục tiêu bảo mật ra sao, có mức độ nghiêm trọng và ưu tiên xử lý thế nào. Kết quả phân loại định hướng **ai chịu trách nhiệm, ai phải được thông báo, playbook nào được kích hoạt, cách thu thập bằng chứng và khi nào phải nâng cấp phản ứng**.
+In **incident response**, *incident classification* is the process of determining whether a security situation constitutes an incident requiring response, which behavioral/risk category it belongs to, how it affects assets and security objectives, and what its severity and handling priority are. Classification outcomes drive **who is responsible, who must be notified, which playbook is activated, how evidence is collected, and when response must be escalated**.
 
-Ví dụ, ba cảnh báo “đăng nhập thất bại” có thể dẫn đến ba kết quả khác nhau:
+For example, three "failed login" alerts can lead to three different outcomes:
 
-- Người dùng nhập sai mật khẩu vài lần, không có chỉ báo bổ sung: **security event** hoặc alert được đóng với kết luận có căn cứ.
-- Hàng nghìn yêu cầu xác thực nhắm vào nhiều tài khoản: **hoạt động đáng ngờ**, cần điều tra credential attack; tính chất và tác động còn đang xác minh.
-- Đăng nhập bất thường thành công, tiếp theo là cấp quyền quản trị trái phép và đọc dữ liệu nhạy cảm: có cơ sở **tuyên bố security incident**, phân loại nhóm compromise/privilege abuse và đánh giá tác động.
+- A user enters the wrong password a few times with no additional indicators: **security event** or alert closed with justified rationale.
+- Thousands of authentication requests targeting multiple accounts: **suspicious activity**, requiring credential-attack investigation; nature and impact are still under verification.
+- Unusual login succeeds, followed by unauthorized administrative privilege assignment and sensitive data reads: sufficient basis to **declare a security incident**, classify under compromise/privilege abuse, and assess impact.
 
-Trong chương **Incident response** của module **SECURITY_SECURITY_ASSURANCE**, kỹ năng phân loại là một mắt xích của *security assurance*: nối rủi ro, yêu cầu bảo mật và security controls với triage, quyết định phản ứng, bằng chứng điều tra, audit và khắc phục. Một quy trình bảo đảm tốt phải chứng minh được **vì sao tình huống được phân loại như vậy tại thời điểm quyết định**, chứ không chỉ lưu một nhãn “Critical” trong ticket.
+In the **Incident response** chapter of the **SECURITY_SECURITY_ASSURANCE** module, classification skill is a link in *security assurance*: connecting risks, security requirements, and security controls to triage, response decisions, investigative evidence, audits, and remediation. A sound assurance process must prove **why a situation was classified a certain way at the time of decision**, rather than merely storing a "Critical" label in a ticket.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt event, alert, suspicious activity, security incident, major incident và data breach theo bằng chứng hiện có.
-2. Phân loại **nhóm sự cố (category)**, **mức ảnh hưởng (impact)**, **mức nghiêm trọng (severity)**, **độ khẩn (urgency)**, **ưu tiên (priority)** và **độ tin cậy (confidence)** mà không đánh đồng các thuộc tính.
-3. Đề xuất tiêu chí tuyên bố incident và ma trận mức nghiêm trọng theo rủi ro, tài sản, tác động và phạm vi.
-4. Tổ chức triage, escalation và tái phân loại khi bằng chứng thay đổi, đặc biệt khi chưa chắc đã có xâm nhập.
-5. Thiết lập hồ sơ quyết định, kiểm thử tình huống và chỉ số để đánh giá hiệu quả chương trình incident response.
+1. Distinguish between an event, alert, suspicious activity, security incident, major incident, and data breach based on available evidence.
+2. Classify **category**, **impact**, **severity**, **urgency**, **priority**, and **confidence** without conflating these attributes.
+3. Propose incident declaration criteria and a severity matrix based on risk, assets, impact, and scope.
+4. Organize triage, escalation, and reclassification as evidence evolves, especially when compromise is not yet certain.
+5. Establish decision records, scenario testing, and metrics to evaluate incident response program effectiveness.
 
-## 2. Ngôn ngữ thống nhất: event, alert, incident và breach
+## 2. Shared Vocabulary: Event, Alert, Incident, and Breach
 
-| Thuật ngữ | Ý nghĩa thực hành | Điều chưa thể tự suy ra |
-| --- | --- | --- |
-| **Security event** | Hoạt động/trạng thái có liên quan tới an ninh được ghi nhận | Chưa chắc là hành vi xấu hoặc vi phạm |
-| **Detection alert** | Tín hiệu thỏa điều kiện quy tắc cần xem xét | Chưa chứng minh có sự cố thật |
-| **Suspicious activity** | Chuỗi hành vi có dấu hiệu đáng ngờ nhưng cần kiểm tra thêm | Chưa khẳng định tác nhân hay tác động |
-| **Security incident** | Sự việc đã được xác định hoặc có căn cứ đủ mạnh theo tiêu chí tổ chức để kích hoạt quy trình ứng phó bảo mật | Không nhất thiết đã biết đầy đủ nguyên nhân/phạm vi |
-| **Major/critical incident** | Incident được đánh giá có tác động nghiêm trọng hoặc cần cơ chế điều phối đặc biệt | Không đồng nghĩa mọi dữ liệu bị lộ |
-| **Data breach** | Sự cố liên quan vi phạm bảo mật dữ liệu (ví dụ truy cập/tiết lộ trái phép), theo định nghĩa và phạm vi pháp lý/chính sách áp dụng | Không tự động xác định nghĩa vụ thông báo hay thời hạn cụ thể |
-| **Near miss / attempted compromise** | Tấn công hoặc lỗi có khả năng gây hại nhưng đã bị chặn/chưa chứng minh được tác động | Không đồng nghĩa không có rủi ro hoặc không cần điều tra |
+| Term | Practical Meaning | What Cannot Be Automatically Inferred |
+|---|---|---|
+| **Security event** | A recorded security-relevant activity or state | Not necessarily malicious or a violation |
+| **Detection alert** | A signal matching rule conditions requiring review | Does not prove a real incident |
+| **Suspicious activity** | A sequence of behaviors showing suspicious signs requiring further inspection | Does not confirm actor or impact |
+| **Security incident** | An event confirmed or sufficiently substantiated per organizational criteria to activate security response | Does not necessarily mean full cause/scope is known |
+| **Major/critical incident** | An incident assessed as having severe impact or requiring special coordination mechanisms | Does not equate to all data being exposed |
+| **Data breach** | An incident involving a data security violation (e.g., unauthorized access/disclosure) under applicable legal/policy definitions and scope | Does not automatically determine specific notification obligations or deadlines |
+| **Near miss / attempted compromise** | An attack or defect capable of causing harm that was blocked or has no proven impact | Does not mean zero risk or no investigation needed |
 
-**Tuyên bố incident không đòi hỏi biết hết mọi sự thật.** Với nguy cơ cao, tổ chức có thể kích hoạt điều tra và biện pháp containment dựa trên bằng chứng đủ đáng tin; sau đó tiếp tục xác nhận mức độ thiệt hại. Ngược lại, nhãn `alert` không nên mặc nhiên nâng thành `incident` khi thiếu dữ liệu.
+**Declaring an incident does not require knowing every fact.** For high risks, an organization can activate investigation and containment measures based on sufficiently credible evidence, then continue confirming damage levels. Conversely, an `alert` label should not be escalated to `incident` by default when data is lacking.
 
-Một hành động bị chặn thành công có thể vẫn được tổ chức coi là incident nếu đáp ứng tiêu chí, ví dụ chiến dịch tấn công diện rộng gây gián đoạn, hay hành vi lạm dụng cần báo cáo. Định nghĩa và ngưỡng phải nằm trong **chính sách ứng phó được phê duyệt**, có quy tắc xử lý vùng chưa chắc chắn.
+A successfully blocked action may still be treated by the organization as an incident if it meets criteria—such as a widespread attack campaign causing disruption, or abuse requiring reporting. Definitions and thresholds must reside in an **approved response policy** with rules for handling uncertainty.
 
-### 2.1. Hai câu hỏi tách biệt
+### 2.1. Two Separate Questions
 
-Khi mở một case, luôn trả lời hai câu hỏi:
+When opening a case, always answer two questions:
 
-1. **Case này có phải incident theo chính sách?** Căn cứ vào vi phạm/đe dọa đối với control, chỉ báo tấn công, ảnh hưởng thực tế hoặc có khả năng xảy ra.
-2. **Nếu là incident, nó thuộc loại nào và khẩn cấp tới mức nào?** Căn cứ vào tác động, phạm vi, tốc độ diễn biến, tài sản quan trọng, khả năng lan rộng và các nghĩa vụ liên quan.
+1. **Is this case an incident under policy?** Based on control violations/threats, attack indicators, actual or potential impact.
+2. **If it is an incident, what type is it and how urgent is it?** Based on impact, scope, speed of progression, critical assets, spread potential, and related obligations.
 
-Việc chưa thể kết luận câu (1) không có nghĩa phải bỏ qua case. Có thể giữ trạng thái `under_investigation`, chỉ định owner, thời điểm xem lại và hành động bảo toàn bằng chứng.
+Not being able to conclude question (1) does not mean ignoring the case. It can be kept in `under_investigation` status with an assigned owner, review deadline, and evidence preservation actions.
 
-## 3. Năm chiều phân loại cốt lõi
+## 3. Core Classification Dimensions
 
-Những thuộc tính này phục vụ các quyết định khác nhau. Một hệ thống quản lý incident nên lưu **riêng từng trường**, kể cả khi giao diện rút gọn thành một nhãn ưu tiên.
+These attributes serve different decisions. An incident management system should store **each field separately**, even if the UI summarizes them into a single priority badge.
 
-| Thuộc tính | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Category** | Hành vi/loại sự cố là gì? | `identity.compromise`, `malware`, `data.exposure` |
-| **Impact** | Hậu quả hoặc nguy cơ tác động đến mục tiêu/tài sản nào, quy mô ra sao? | Dữ liệu khách hàng của nhiều tenant có thể bị truy cập |
-| **Severity** | Mức nghiêm trọng tổng thể theo tiêu chí rủi ro của tổ chức? | `SEV-1` theo ma trận nội bộ |
-| **Urgency** | Phải ra quyết định nhanh đến mức nào để hạn chế hậu quả? | Token còn hoạt động, truy cập trái phép đang tiếp diễn |
-| **Priority** | Đội phản ứng xử lý case trước các công việc khác thế nào? | `P1` cần huy động trực chiến |
-| **Confidence** | Bằng chứng có mạnh và đầy đủ tới đâu? | `high` khi có audit event độc lập, `low` khi chỉ có một IOC yếu |
+| Attribute | Question | Example |
+|---|---|---|
+| **Category** | What is the behavior/incident type? | `identity.compromise`, `malware`, `data.exposure` |
+| **Impact** | Which objectives/assets are harmed or at risk, and at what scale? | Customer data across multiple tenants may have been accessed |
+| **Severity** | What is the overall seriousness per organizational risk criteria? | `SEV-1` per internal matrix |
+| **Urgency** | How quickly must decisions be made to limit consequences? | Token remains active, unauthorized access ongoing |
+| **Priority** | How should responders sequence this case ahead of other work? | `P1` requiring on-call mobilization |
+| **Confidence** | How strong and complete is the evidence? | `high` with independent audit events, `low` with only a single weak IOC |
 
-Có thể thêm các trường **incident status**, **scope**, **data classification**, **regulatory/legal flags**, **business criticality**, **owner**, **environment**, **detection source**, **first observed** và **time of declaration**.
+Additional fields may include **incident status**, **scope**, **data classification**, **regulatory/legal flags**, **business criticality**, **owner**, **environment**, **detection source**, **first observed**, and **time of declaration**.
 
-**Severity và confidence độc lập.** Một khả năng mất dữ liệu mật mã trọng yếu có thể cần xử lý khẩn dù nguồn tin mới một phần; báo cáo phải ghi rõ “impact tiềm tàng nghiêm trọng, confidence thấp/chưa rõ”. Ngược lại, một sự kiện nhỏ có confidence cao chưa chắc được đánh SEV-1.
+**Severity and confidence are independent.** Potential loss of critical cryptographic material may require urgent handling even with partial intelligence; reports must state "severe potential impact, low/unclear confidence." Conversely, a minor event with high confidence need not be rated SEV-1.
 
-**Severity và priority cũng không hoàn toàn giống nhau.** Severity thể hiện mức ảnh hưởng/rủi ro; priority điều phối nguồn lực theo độ khẩn và bối cảnh. Hai tổ chức có thể cùng đánh giá severity nhưng ưu tiên khác nhau do phạm vi khắc phục, hoạt động đang diễn ra và khả năng tăng tác động.
+**Severity and priority are also not identical.** Severity expresses impact/risk; priority coordinates resources based on urgency and context. Two organizations might assess the same severity yet prioritize differently due to remediation scope, ongoing operations, and escalation potential.
 
-## 4. Taxonomy: phân loại sự cố theo nhóm hành vi
+## 4. Taxonomy: Classifying Incidents by Behavioral Group
 
-Một taxonomy giúp dùng cùng ngôn ngữ trong SIEM, ticket, dashboard, báo cáo rủi ro và audit. Nó phải có định nghĩa rõ, được quản lý phiên bản và cho phép một incident **có nhiều category liên quan** nhưng có một category chính nếu hệ thống cần.
+A taxonomy establishes a shared language across SIEM, tickets, dashboards, risk reports, and audits. It must have clear definitions, be version-controlled, and allow an incident to have **multiple related categories** while retaining a primary category if required by the system.
 
-| Nhóm tham khảo | Dấu hiệu/case tiêu biểu | Bằng chứng cần tìm |
-| --- | --- | --- |
-| **Identity / account compromise** | Đăng nhập bất thường, token bị lộ, session hijack | Authentication audit, session/token history, MFA, thiết bị liên quan |
-| **Privilege misuse / escalation** | Tự cấp quyền, thay đổi IAM policy trái phép | Actor/target, role binding trước/sau, approval/change records |
-| **Malware / ransomware** | Thực thi mã độc, mã hóa tệp, persistence | Endpoint telemetry, process tree, file changes, indicator và timeline |
-| **Data access / exposure / exfiltration** | Export trái phép, bucket công khai, dữ liệu chảy ra ngoài | Data audit, access path, object scope, outbound transfer, classification |
-| **Application / API exploitation** | Khai thác lỗ hổng, phá bypass quyền, injection | Gateway/WAF, application logs, traces, bằng chứng thay đổi dữ liệu |
-| **Network intrusion / lateral movement** | Truy cập trái phép, di chuyển giữa máy, remote execution | Flow, host authentication, privileged process, EDR, network segment |
-| **Denial of service / availability attack** | Tấn công gây quá tải, dịch vụ quan trọng bị gián đoạn | Traffic, error rate, service health, mitigation status |
-| **Cloud / infrastructure misconfiguration abuse** | Security group bị mở, audit bị tắt, service account bị lạm dụng | Control-plane audit, cấu hình trước/sau, access history |
-| **Insider / third-party misuse** | Nhà cung cấp hoặc nhân sự lạm dụng quyền | Access log, hợp đồng/phạm vi quyền, phê duyệt, lịch công việc |
-| **Supply-chain / deployment compromise** | Artifact bị sửa, pipeline bị xâm nhập, image không tin cậy | Build provenance, signing/checksum, CI/CD audit, deployment diff |
-| **Social engineering / phishing** | Email lừa đảo, đánh cắp tài khoản, BEC nghi vấn | Nội dung đã xử lý an toàn, email headers, IdP, giao dịch liên quan |
-| **Policy/control violation** | Tắt logging trái phép, bỏ kiểm soát cần thiết | Cấu hình, IAM, change ticket, exception register |
+| Reference Category | Typical Signs / Cases | Evidence to Seek |
+|---|---|---|
+| **Identity / account compromise** | Unusual logins, exposed tokens, session hijack | Authentication audit, session/token history, MFA, associated devices |
+| **Privilege misuse / escalation** | Self-granted permissions, unauthorized IAM policy changes | Actor/target, before/after role bindings, approval/change records |
+| **Malware / ransomware** | Malicious code execution, file encryption, persistence | Endpoint telemetry, process tree, file changes, indicators and timeline |
+| **Data access / exposure / exfiltration** | Unauthorized exports, public buckets, data flowing externally | Data audit, access path, object scope, outbound transfer, classification |
+| **Application / API exploitation** | Vulnerability exploitation, authorization bypass, injection | Gateway/WAF, application logs, traces, evidence of data alteration |
+| **Network intrusion / lateral movement** | Unauthorized access, host-to-host pivoting, remote execution | Flows, host authentication, privileged processes, EDR, network segmentation |
+| **Denial of service / availability attack** | Overload attacks, critical service disruption | Traffic, error rates, service health, mitigation status |
+| **Cloud / infrastructure misconfiguration abuse** | Exposed security groups, disabled auditing, abused service accounts | Control-plane audit, before/after configuration, access history |
+| **Insider / third-party misuse** | Vendor or employee abusing privileges | Access logs, contracts/permission scope, approvals, work schedules |
+| **Supply-chain / deployment compromise** | Modified artifacts, compromised pipelines, untrusted images | Build provenance, signing/checksums, CI/CD audit, deployment diffs |
+| **Social engineering / phishing** | Phishing emails, credential theft, suspected BEC | Safely handled content, email headers, IdP, related transactions |
+| **Policy/control violation** | Unauthorized logging disablement, bypassing required controls | Configuration, IAM, change tickets, exception register |
 
-Ví dụ một chiến dịch phishing → account takeover → privilege escalation → data export có **category chính** là `identity.compromise` hoặc `data.exfiltration` tùy chính sách và mục tiêu quản lý; các nhãn phụ ghi chuỗi hành vi đầy đủ. Không tạo bốn incident độc lập chỉ vì có bốn detection rule, trừ khi bằng chứng cho thấy các vụ riêng biệt.
+For example, a campaign of phishing → account takeover → privilege escalation → data export has a **primary category** of `identity.compromise` or `data.exfiltration` depending on policy and management goals; secondary tags capture the full chain of behavior. Do not create four separate incidents solely because four detection rules fired, unless evidence indicates separate events.
 
-### Nguyên tắc đặt category
+### Category Assignment Principles
 
-- Gắn nhãn dựa trên **hành vi có bằng chứng**, không chỉ dựa trên giả thuyết mạnh tay nhất.
-- Dùng `suspected`/`confirmed` hoặc confidence đi kèm các category chưa xác nhận.
-- Tách **loại hành vi** và **hậu quả**: “ransomware” mô tả phương thức, “mất tính sẵn sàng” mô tả tác động.
-- Có taxonomy version và quy trình thay đổi; không trộn số liệu cũ/mới mà thiếu mapping.
-- Cho phép `unknown` hoặc `other_pending_review` trong triage, kèm hạn chốt xem lại; tránh ép dữ liệu vào category sai.
+- Label based on **evidenced behavior**, not merely the most aggressive hypothesis.
+- Use `suspected`/`confirmed` or confidence indicators alongside unconfirmed categories.
+- Separate **behavior type** from **consequence**: "ransomware" describes the method, while "loss of availability" describes the impact.
+- Maintain taxonomy versions and a change process; do not mix old/new metrics without mapping.
+- Allow `unknown` or `other_pending_review` during triage with a review deadline; avoid forcing data into the wrong category.
 
-## 5. Đánh giá impact bằng tài sản và mục tiêu bảo mật
+## 5. Assessing Impact via Assets and Security Objectives
 
-Đầu tiên xác định **tài sản quan trọng và security objectives** bị ảnh hưởng; sau đó phân biệt tác động *đã xác nhận* với *có khả năng xảy ra*.
+First identify the affected **critical assets and security objectives**; then distinguish *confirmed* from *potential* impact.
 
-### 5.1. Những chiều ảnh hưởng
+### 5.1. Impact Dimensions
 
-| Chiều | Câu hỏi | Bằng chứng |
-| --- | --- | --- |
-| **Confidentiality** | Ai có thể xem/tiết lộ dữ liệu nào trái phép? | Data access audit, nhóm dữ liệu, lượng truy cập/export |
-| **Integrity** | Dữ liệu, chính sách hoặc artifact có bị sửa? | Diff, checksum, version history, change audit |
-| **Availability** | Dịch vụ có gián đoạn? Bao nhiêu người dùng/tenant? | SLI/SLO, error rate, outage timeline, khôi phục |
-| **Identity & control plane** | Quyền và chuỗi tin cậy có bị chiếm? | IAM, key rotation, admin session, quyền trước/sau |
-| **Business/operational** | Giao dịch, doanh thu, dịch vụ trọng yếu, an toàn vận hành có bị ảnh hưởng? | Business owner xác minh, dịch vụ bị dừng, quy trình bị hỏng |
-| **Privacy / contractual / legal** | Dữ liệu cá nhân, hợp đồng hoặc luật nào có thể kích hoạt nghĩa vụ? | Data inventory, data categories, phạm vi, tư vấn pháp lý/chính sách |
-| **Propagation / systemic risk** | Có thể lan sang tenant, vùng triển khai, backup hoặc nhà cung cấp khác? | Dependency graph, lateral movement, shared control, trusted integration |
+| Dimension | Question | Evidence |
+|---|---|---|
+| **Confidentiality** | Who could view/disclose what data without authorization? | Data access audit, data classes, access/export volume |
+| **Integrity** | Were data, policies, or artifacts modified? | Diffs, checksums, version history, change audit |
+| **Availability** | Is the service disrupted? How many users/tenants? | SLI/SLO, error rates, outage timeline, recovery |
+| **Identity & control plane** | Were privileges and trust chains compromised? | IAM, key rotation, admin sessions, before/after permissions |
+| **Business/operational** | Are transactions, revenue, critical services, or operational safety affected? | Business owner verification, halted services, broken workflows |
+| **Privacy / contractual / legal** | Could personal data, contracts, or laws trigger obligations? | Data inventory, data categories, scope, legal/policy consultation |
+| **Propagation / systemic risk** | Could it spread to other tenants, deployment regions, backups, or vendors? | Dependency graphs, lateral movement, shared controls, trusted integrations |
 
-Impact có thể ghi ở hai mức: `observed_impact` và `potential_impact`, kèm mức chắc chắn. Ví dụ: **“Chưa có bằng chứng truy cập dữ liệu; khóa quản trị bị lộ và còn hiệu lực, nên tiềm năng tác động rất cao”**. Cách ghi này giúp tránh vừa xem nhẹ tình huống vừa khẳng định sai rằng dữ liệu đã bị đánh cắp.
+Impact can be recorded at two levels: `observed_impact` and `potential_impact`, with certainty levels. Example: **"No evidence of data access yet; admin key exposed and still active, so potential impact is very high."** This phrasing avoids both underplaying the situation and falsely asserting data theft.
 
-### 5.2. Blast radius và thời gian
+### 5.2. Blast Radius and Time
 
-Các câu hỏi nên trả lời trong triage:
+Questions to answer during triage:
 
-- Bao nhiêu tài khoản, thiết bị, khách hàng, tenant, môi trường hoặc khu vực có dấu hiệu bị ảnh hưởng?
-- Một tài khoản bị chiếm chỉ có quyền đọc thông thường hay có quyền quản trị trên toàn bộ hệ thống?
-- Hành vi đang diễn ra, đã bị chặn, hay trạng thái chưa biết?
-- Có tài sản dùng chung như secret store, backup, IdP, CI/CD hoặc control plane có thể mở rộng phạm vi không?
-- Bằng chứng có đủ thời gian quan sát hay nguồn log bị thiếu/tắt? Nếu thiếu, mức độ bất định phải được ghi lại.
+- How many accounts, devices, customers, tenants, environments, or regions show signs of impact?
+- Does a compromised account only hold standard read permissions or full system administration rights?
+- Is the activity ongoing, blocked, or unknown?
+- Could shared assets such as secret stores, backups, IdP, CI/CD, or the control plane expand the scope?
+- Does evidence cover sufficient observation time, or are log sources missing/disabled? If missing, uncertainty must be documented.
 
-Trong hệ đa tenant, **một tài khoản có khả năng tác động nhiều tenant** có thể nghiêm trọng hơn nhiều tài khoản chỉ có quyền trong sandbox. Không dùng số event hoặc số cảnh báo làm đại diện trực tiếp cho blast radius.
+In multi-tenant systems, **a single account capable of affecting multiple tenants** may be more severe than multiple accounts restricted to sandboxes. Do not use event counts or alert counts as a direct proxy for blast radius.
 
-## 6. Thiết kế ma trận severity và priority
+## 6. Designing a Severity and Priority Matrix
 
-**Không có một bảng SEV-1…SEV-4 áp dụng bắt buộc cho mọi tổ chức.** Bảng dưới là *ví dụ chính sách nội bộ* cho hệ thống dịch vụ có khách hàng; đội security, vận hành, kinh doanh và phụ trách tuân thủ phải phê duyệt tiêu chí phù hợp trước khi sử dụng.
+**There is no single mandatory SEV-1…SEV-4 table for every organization.** The table below is an *internal policy example* for a customer-facing service system; security, operations, business, and compliance owners must approve appropriate criteria before use.
 
-| Severity minh họa | Tiêu chí định tính | Ví dụ |
-| --- | --- | --- |
-| **SEV-1 — Critical** | Ảnh hưởng nghiêm trọng tới tài sản trọng yếu, nhiều tenant, sự cố đang lan rộng hoặc có nguy cơ mất kiểm soát đáng kể | Control-plane admin bị chiếm và truy cập trái phép còn diễn ra |
-| **SEV-2 — High** | Ảnh hưởng đáng kể tới dữ liệu/dịch vụ quan trọng, phạm vi được xác định nhưng cần phản ứng phối hợp nhanh | Một tenant production bị xâm phạm và có truy cập dữ liệu nhạy cảm |
-| **SEV-3 — Medium** | Tác động hạn chế, đã có biện pháp ngăn chặn hoặc chưa thấy hậu quả lớn, vẫn cần điều tra/khắc phục | Một tài khoản quyền thấp bị chiếm nhưng đã vô hiệu hóa nhanh, phạm vi còn giới hạn |
-| **SEV-4 — Low** | Tình huống giới hạn, ít tác động, xử lý theo luồng tiêu chuẩn | Thử khai thác bị chặn, không có dấu hiệu xâm nhập và không gây gián đoạn |
+| Illustrative Severity | Qualitative Criteria | Example |
+|---|---|---|
+| **SEV-1 — Critical** | Severe impact on critical assets, multiple tenants, actively spreading incident, or significant risk of losing control | Control-plane admin compromised with ongoing unauthorized access |
+| **SEV-2 — High** | Significant impact on critical data/services, bounded scope, requiring rapid coordinated response | One production tenant compromised with sensitive data access |
+| **SEV-3 — Medium** | Limited impact, mitigations in place or no major consequences seen, still requires investigation/remediation | A low-privilege account compromised but quickly disabled, limited scope |
+| **SEV-4 — Low** | Bounded situation, minimal impact, handled via standard workflow | Blocked exploitation attempt, no sign of intrusion and no disruption |
 
-Chỉ đánh **mức cuối cùng** sau khi cân nhắc rủi ro đã xác nhận hoặc hợp lý từ dữ liệu hiện có. Nếu một kịch bản chưa có hậu quả quan sát được nhưng rủi ro lan rộng cao, mức nghiêm trọng có thể vẫn cao; cần nêu rõ căn cứ `potential_impact`.
+Assign a **final level** only after weighing confirmed or reasonably inferred risk from available data. If a scenario has no observed consequences yet but carries high propagation risk, severity may still be high; state the `potential_impact` basis clearly.
 
-### 6.1. Ma trận impact × urgency minh họa
+### 6.1. Illustrative Impact × Urgency Matrix
 
-Một tổ chức có thể dùng bảng này làm điểm xuất phát để quyết định **priority vận hành**:
+An organization can use this table as a starting point to determine **operational priority**:
 
-| Impact \ Urgency | Ngay lập tức (đang tiếp diễn/leo thang) | Sớm (có nguy cơ tái diễn hoặc cần containment) | Theo lịch (đã ổn định/được kiểm soát) |
-| --- | --- | --- | --- |
-| **Cao** | P1 | P1/P2 theo quy tắc được duyệt | P2 |
-| **Trung bình** | P2 | P2/P3 | P3 |
-| **Thấp** | P3 | P3/P4 | P4 |
+| Impact \ Urgency | Immediate (ongoing / escalating) | Soon (risk of recurrence or containment needed) | Scheduled (stabilized / controlled) |
+|---|---|---|---|
+| **High** | P1 | P1/P2 per approved rules | P2 |
+| **Medium** | P2 | P2/P3 | P3 |
+| **Low** | P3 | P3/P4 | P4 |
 
-Ô `P1/P2` hoặc `P2/P3` yêu cầu tiêu chí bổ sung (ví dụ tài khoản đặc quyền, khối lượng dữ liệu, nhà cung cấp quan trọng, nghĩa vụ thông báo). Không để analyst tự đoán ở mỗi ca mà thiếu hướng dẫn. **Priority là đầu vào cho điều phối**; thời hạn triage, response và thông báo phải được tổ chức ban hành riêng, không tự suy từ bảng ví dụ.
+Cells like `P1/P2` or `P2/P3` require supplemental criteria (e.g., privileged accounts, data volume, critical vendors, notification obligations). Do not leave analysts guessing case-by-case without guidance. **Priority is an input to coordination**; triage, response, and notification deadlines must be issued separately by the organization, not extrapolated from an example table.
 
-### 6.2. Các yếu tố tự động nâng cấp
+### 6.2. Automatic Escalation Triggers
 
-Chính sách có thể đặt một số **escalation triggers**, ví dụ:
+Policies may establish **escalation triggers**, for example:
 
-1. Tài khoản đặc quyền nền tảng bị chiếm và chưa thu hồi được.
-2. Có dấu hiệu truy cập hoặc truyền dữ liệu nhạy cảm trái phép.
-3. Mã độc đang lan hoặc ransomware ảnh hưởng khả năng phục hồi.
-4. Hoạt động có thể ảnh hưởng nhiều tenant hoặc hạ tầng dùng chung.
-5. Tắt, giả mạo hoặc mất nguồn audit cốt lõi trong khi xảy ra hành vi nghi vấn.
-6. Nguy cơ an toàn con người, dịch vụ thiết yếu, đối tác trọng yếu hay nghĩa vụ hợp đồng/pháp lý cần xử lý khẩn.
+1. Platform privileged account compromised and not yet revoked.
+2. Signs of unauthorized access to or transfer of sensitive data.
+3. Actively spreading malware or ransomware affecting recoverability.
+4. Activity capable of affecting multiple tenants or shared infrastructure.
+5. Disabling, tampering with, or loss of core audit sources during suspicious activity.
+6. Risks to human safety, essential services, key partners, or urgent contractual/legal obligations.
 
-Các trigger phải được đặt trong chính sách, có owner và lưu căn cứ. **Một tín hiệu confidence thấp nhưng hậu quả tiềm tàng rất lớn** nên được đưa tới người có thẩm quyền đánh giá, thay vì tự động hạ severity vì thiếu bằng chứng.
+Triggers must be codified in policy with owners and recorded rationales. **A low-confidence signal with massive potential consequences** should be escalated to authorized decision-makers rather than automatically downgraded due to lack of evidence.
 
-## 7. Quy trình triage và tuyên bố incident
+## 7. Triage and Incident Declaration Workflow
 
-Một luồng cơ bản có thể triển khai trong SOC hoặc nhóm SRE/SecOps:
+A foundational workflow deployable in a SOC or SRE/SecOps team:
 
 ```mermaid
 flowchart TD
-    A["Alert, báo cáo người dùng, threat intel hoặc audit finding"] --> B["Tạo case và bảo toàn dữ liệu gốc"]
-    B --> C["Kiểm tra nguồn, tín hiệu và scope sơ bộ"]
-    C --> D{"Có tiêu chí incident hoặc nguy cơ cần phản ứng?"}
-    D -- "Chưa rõ" --> E["Under investigation: owner + hạn review + bảo vệ bằng chứng"]
-    D -- "Không, có căn cứ" --> F["Benign / informational; đóng với lý do"]
-    D -- "Có" --> G["Tuyên bố incident + thời điểm + người quyết định"]
+    A["Alert, user report, threat intel, or audit finding"] --> B["Create case and preserve raw data"]
+    B --> C["Verify source, signal, and preliminary scope"]
+    C --> D{"Meets incident criteria or risk requiring response?"}
+    D -- "Unclear" --> E["Under investigation: owner + review deadline + protect evidence"]
+    D -- "No, substantiated" --> F["Benign / informational; close with rationale"]
+    D -- "Yes" --> G["Declare incident + timestamp + decision-maker"]
     E --> C
     G --> H["Category, impact, severity, urgency, priority, confidence"]
-    H --> I["Escalation + điều phối + playbook"]
-    I --> J["Xác minh phạm vi, containment, khôi phục"]
-    J --> K{"Bằng chứng hoặc tác động thay đổi?"}
-    K -- "Có" --> H
-    K -- "Không" --> L["Theo dõi tới kết luận và post-incident review"]
+    H --> I["Escalation + coordination + playbook"]
+    I --> J["Verify scope, containment, recovery"]
+    J --> K{"Did evidence or impact change?"}
+    K -- "Yes" --> H
+    K -- "No" --> L["Track to closure and post-incident review"]
 ```
 
-### 7.1. Bước 1 — Nhận và kiểm tra nguồn
+### 7.1. Step 1 — Intake and Source Verification
 
-Nhận case từ SIEM/EDR, hệ thống cảnh báo, nhân viên, khách hàng, nhà cung cấp, bug report, threat intelligence hoặc kiểm toán. Ghi `case_id`, thời gian nhận, nguồn, liên hệ, tài sản/scope sơ bộ và bản gốc thông tin theo chính sách bảo mật.
+Receive cases from SIEM/EDR, alerting systems, employees, customers, vendors, bug reports, threat intelligence, or audits. Record `case_id`, intake timestamp, source, contact, preliminary assets/scope, and raw information per security policy.
 
-Kiểm tra liệu tín hiệu có phải dữ liệu giả, duplicate hoặc lỗi pipeline không. Đồng thời rà soát sự kiện có thể **đang bị khai thác**, không chỉ đánh giá rule có đúng cú pháp hay không.
+Verify whether the signal is synthetic data, a duplicate, or a pipeline error. Also examine whether the event could be **under active exploitation**, not just whether the rule syntax is valid.
 
-### 7.2. Bước 2 — Thu thập chứng cứ tối thiểu
+### 7.2. Step 2 — Minimum Evidence Collection
 
-Đối chiếu các nguồn có độ tin cậy khác nhau:
+Cross-reference sources of varying trustworthiness:
 
-- Authentication/authorization audit và lịch thay đổi quyền.
-- Application, endpoint, network và cloud control-plane logs.
-- Resource state, phiên bản cấu hình, thay đổi dữ liệu và ảnh hưởng dịch vụ.
-- Approval/change ticket, thông tin chủ sở hữu tài sản, business impact.
-- Độ tươi của telemetry, điểm mất dữ liệu và sai lệch giờ.
+- Authentication/authorization audits and permission change history.
+- Application, endpoint, network, and cloud control-plane logs.
+- Resource state, configuration versions, data changes, and service impact.
+- Approval/change tickets, asset ownership records, business impact.
+- Telemetry freshness, data loss points, and clock skew.
 
-Sự kiện do client tự khai (ví dụ header `X-User-Id` hoặc địa chỉ IP trong payload tùy ý) không được xem là danh tính đã được xác minh. Điều tra có thể tiến hành với bằng chứng chưa hoàn chỉnh nhưng phải nêu rõ chất lượng nguồn.
+Client-asserted events (e.g., an `X-User-Id` header or an arbitrary IP address in a payload) must not be treated as verified identity. Investigation may proceed with incomplete evidence, but source quality must be explicitly noted.
 
-### 7.3. Bước 3 — Quyết định tuyên bố
+### 7.3. Step 3 — Declaration Decision
 
-Định nghĩa **declaration criteria** cho từng nhóm rủi ro, ví dụ:
+Define **declaration criteria** for each risk group, for example:
 
-> Tuyên bố incident khi có bằng chứng truy cập trái phép vào tài khoản production, thay đổi quyền có hiệu lực không được ủy quyền, thực thi mã độc trên tài sản trọng yếu, hoặc khi tổng hợp tín hiệu đủ mạnh cho thấy khả năng compromise nghiêm trọng cần containment ngay.
+> Declare an incident when there is evidence of unauthorized access to a production account, an unapproved effective privilege change, malicious code execution on a critical asset, or when combined signals strongly indicate a serious compromise requiring immediate containment.
 
-Không dùng một IOC yếu hoặc số lượng alert đơn lẻ như tiêu chí duy nhất. Nhưng cũng không nên chờ hoàn tất forensic nếu việc chậm containment có thể làm tăng tác động đáng kể.
+Do not use a weak IOC or raw alert count as the sole criterion. At the same time, do not wait for full forensics if delaying containment could significantly increase impact.
 
-Ghi rõ **ai có quyền declare**, ai có quyền nâng severity, ai xác nhận đóng, và cơ chế trực chiến khi người có thẩm quyền vắng mặt. Quy trình này phải có trong incident response policy và được diễn tập.
+Specify **who has declaration authority**, who can raise severity, who confirms closure, and on-call backup mechanisms when authorized personnel are unavailable. This workflow must be documented in the incident response policy and exercised.
 
-### 7.4. Bước 4 — Classify và điều phối
+### 7.4. Step 4 — Classify and Coordinate
 
-Ghi category, `observed_impact`, `potential_impact`, severity, urgency, priority, confidence và phạm vi. Liên hệ playbook tương ứng; chỉ định incident commander/coordinator và các chủ sở hữu kỹ thuật. Nếu có khả năng liên quan dữ liệu cá nhân hoặc nghĩa vụ thông báo, đưa nhóm phụ trách pháp lý/privacy vào đánh giá sớm theo chính sách; đừng để một field `data_breach=true` tự tạo kết luận pháp lý.
+Record category, `observed_impact`, `potential_impact`, severity, urgency, priority, confidence, and scope. Link the corresponding playbook; assign an incident commander/coordinator and technical owners. If personal data or notification obligations may be involved, bring legal/privacy in early per policy; do not let a `data_breach=true` field automatically create a legal conclusion.
 
-### 7.5. Bước 5 — Reclassify có kiểm soát
+### 7.5. Step 5 — Controlled Reclassification
 
-Tái đánh giá khi có sự kiện quan trọng: phát hiện tài khoản quản trị thứ hai bị chiếm, chứng minh có export dữ liệu, khôi phục quyền kiểm soát khóa, hoặc thu hẹp phạm vi nhờ bằng chứng mới. Ghi **lịch sử thay đổi** thay vì thay thế lặng lẽ mức severity cũ; điều này bảo vệ khả năng audit và đo thời gian xử lý.
+Reassess upon significant events: discovering a second compromised admin account, proving data export, regaining key control, or narrowing scope via new evidence. Record **change history** instead of silently overwriting the prior severity; this preserves auditability and response-time measurement.
 
-## 8. Bất định và confidence trong incident classification
+## 8. Uncertainty and Confidence in Incident Classification
 
-Ở thời điểm đầu, nhiều thông tin chỉ là giả thuyết. Cần tách rõ:
+Initially, much information is hypothetical. Clearly separate:
 
-- **Observed fact:** hành động/event có nguồn xác minh; ví dụ một API key đã được dùng từ workload chưa được phê duyệt.
-- **Analyst inference:** suy luận dựa trên fact; ví dụ key có khả năng bị đánh cắp.
-- **Unknown:** chưa đủ telemetry để kiểm chứng ai đã thực hiện hoặc dữ liệu nào đã bị truy cập.
-- **Competing hypotheses:** thao tác hợp lệ nhưng chưa được ghi ticket; compromise; lỗi đồng bộ quyền.
+- **Observed fact:** an action/event from a verified source; e.g., an API key was used from an unapproved workload.
+- **Analyst inference:** deduction based on facts; e.g., the key was likely stolen.
+- **Unknown:** insufficient telemetry to verify who acted or what data was accessed.
+- **Competing hypotheses:** legitimate un-ticketed action; compromise; permission sync bug.
 
-Có thể dùng các mức `low`, `medium`, `high` cho confidence nếu có định nghĩa nhất quán:
+Confidence levels `low`, `medium`, `high` can be used if consistently defined:
 
-| Mức confidence tham khảo | Căn cứ |
-| --- | --- |
-| **Low** | Chỉ có một tín hiệu yếu, nguồn thiếu ngữ cảnh hoặc chưa xác minh |
-| **Medium** | Có nhiều dấu hiệu phù hợp, nhưng một số giải thích hợp lệ hoặc nguồn chưa đủ |
-| **High** | Có dữ liệu nguồn đáng tin, đối chiếu độc lập và dấu hiệu hành vi rõ |
+| Reference Confidence Level | Basis |
+|---|---|
+| **Low** | Single weak signal, source lacking context or unverified |
+| **Medium** | Multiple consistent indicators, though legitimate explanations remain or sources are incomplete |
+| **High** | Trusted source data, independent corroboration, and clear behavioral indicators |
 
-**Độ tin cậy cao không đồng nghĩa chắc chắn tuyệt đối.** Với các sự kiện không chứng minh được liệu dữ liệu đã bị export, nên ghi `exfiltration=unconfirmed` cùng bằng chứng đã xem; không biến “không có log export” thành “đã chứng minh không có export”, đặc biệt khi retention hoặc logging coverage không đủ.
+**High confidence does not mean absolute certainty.** For events that do not prove whether data was exported, record `exfiltration=unconfirmed` alongside reviewed evidence; do not turn "no export logs" into "proven no export," especially when retention or logging coverage is insufficient.
 
-Một ghi nhận ngắn nhưng chuẩn có thể là:
+A concise yet rigorous record might read:
 
-> 14:20 UTC, có xác nhận role `platform-admin` được cấp cho tài khoản không nằm trong quy trình phê duyệt; audit control plane cho thấy thay đổi có hiệu lực. Chưa xác định quyền này đã được sử dụng để truy cập dữ liệu. Category `privilege_escalation`; observed impact: IAM integrity; potential impact: multi-tenant; confidence về role grant: high; confidence về data access: unknown. Đề xuất SEV-1 theo chính sách vì quyền còn hiệu lực.
+> 14:20 UTC, confirmed role `platform-admin` was granted to an account outside the approval workflow; control-plane audit shows the change took effect. Not yet determined whether this privilege was used to access data. Category `privilege_escalation`; observed impact: IAM integrity; potential impact: multi-tenant; confidence on role grant: high; confidence on data access: unknown. Recommend SEV-1 per policy because the privilege remains active.
 
-Cách diễn đạt này cho phép phản ứng sớm và cập nhật khi có bằng chứng mới.
+This phrasing enables early response and updates as new evidence emerges.
 
-## 9. Ví dụ hồ sơ phân loại có cấu trúc
+## 9. Structured Classification Record Example
 
-Mẫu YAML sau là **mô hình minh họa** phục vụ trao đổi nội bộ, không phải định dạng bắt buộc của một công cụ incident management:
+The following YAML example is an **illustrative model** for internal communication, not a mandatory format of any specific incident management tool:
 
 ```yaml
 case_id: IR-2026-018
@@ -292,96 +292,96 @@ history:
     reason: "Privileged grant without approval, active production access"
 ```
 
-Trong hệ thống thật, `evidence` nên trỏ tới bản ghi/đối tượng trong kho được phân quyền, không đính kèm bí mật, token, dữ liệu cá nhân thô vào ticket phát tán rộng. `review_due` và các SLA cần được thay bằng giá trị cụ thể từ chính sách đã phê duyệt, không để mã giả chạy vào quy trình tự động.
+In real systems, `evidence` should point to records/objects in an access-controlled repository rather than attaching secrets, tokens, or raw personal data to broadly distributed tickets. `review_due` and SLAs must be replaced with concrete values from approved policy, never letting pseudocode run into automated workflows.
 
-### Những trường không nên bỏ sót
+### Fields That Must Not Be Omitted
 
-| Trường | Tại sao cần |
-| --- | --- |
-| Thời điểm **đầu tiên xảy ra**, phát hiện, nhận alert, tuyên bố, containment | Đo độ trễ và tái dựng timeline; không thay thế mốc nọ bằng mốc kia |
-| Actor/target/asset/tenant, kèm tình trạng xác minh | Tránh điều tra nhầm chủ thể và đánh giá sai phạm vi |
-| Rule ID, rule version, data source, query/snapshot ID | Cho phép tái hiện phát hiện và kiểm tra false positive |
-| Observed và potential impact | Tách thiệt hại thực tế với rủi ro tiềm tàng |
-| Category, confidence, severity, priority, rationale | Giải thích quyết định ứng phó tại thời điểm đó |
-| Người phê duyệt và lịch sử thay đổi | Kiểm toán trách nhiệm và quyết định escalation |
-| Kênh liên lạc, stakeholder, playbook, owner | Vận hành phản ứng phối hợp có hiệu quả |
-| Data/retention/legal flags | Chuyển đến đúng nhóm đánh giá nghĩa vụ khi cần |
+| Field | Why Needed |
+|---|---|
+| **First-seen**, detected, alert received, declared, containment timestamps | Measure latency and reconstruct timeline; never substitute one milestone for another |
+| Actor/target/asset/tenant, with verification status | Avoid investigating the wrong subject and misjudging scope |
+| Rule ID, rule version, data source, query/snapshot ID | Enable detection reproduction and false-positive checks |
+| Observed and potential impact | Separate actual damage from potential risk |
+| Category, confidence, severity, priority, rationale | Explain the response decision at that point in time |
+| Approvers and change history | Audit accountability and escalation decisions |
+| Communication channels, stakeholders, playbook, owner | Operate coordinated response effectively |
+| Data/retention/legal flags | Route to appropriate teams to assess obligations when needed |
 
-## 10. Ba tình huống phân loại thực tế
+## 10. Three Practical Classification Scenarios
 
-### Tình huống A — Password spraying bị chặn
+### Scenario A — Blocked Password Spraying
 
-**Dữ liệu ban đầu:** IdP ghi nhận hàng trăm lần xác thực thất bại nhắm nhiều tài khoản từ một nhóm địa chỉ mạng. Chưa thấy phiên đăng nhập thành công; MFA/lockout hoạt động bình thường.
+**Initial data:** IdP records hundreds of failed authentications targeting multiple accounts from a group of network addresses. No successful logins observed; MFA/lockout functioned normally.
 
-**Đánh giá:**
+**Assessment:**
 
 - Category: `identity.credential_attack` (suspected/observed attempts).
-- Observed impact: tăng tải xác thực, chưa thấy account compromise.
-- Potential impact: compromise nếu có credential hợp lệ hoặc nguồn thiếu.
-- Confidence: cao về *có hoạt động thử đăng nhập*, thấp hơn về attribution và mục tiêu attacker.
-- Classification decision: có thể là suspicious campaign hoặc security incident mức thấp/trung bình tùy ngưỡng chính sách, tác động và chiến dịch đang tiếp diễn.
+- Observed impact: increased authentication load, no account compromise observed.
+- Potential impact: compromise if valid credentials exist or sources are incomplete.
+- Confidence: high regarding *login attempts occurred*, lower on attribution and attacker objective.
+- Classification decision: may be a suspicious campaign or low/medium security incident depending on policy thresholds, impact, and whether the campaign is ongoing.
 
-**Điểm assurance:** kiểm tra nguồn IdP đầy đủ, false-negative do phân tán IP, mức bảo vệ MFA và dấu hiệu đăng nhập thành công sau chiến dịch. Không khẳng định “an toàn tuyệt đối” chỉ từ một khoảng thời gian không thấy success.
+**Assurance point:** verify completeness of IdP sources, false negatives due to distributed IPs, MFA protection strength, and post-campaign successful logins. Do not claim "completely safe" solely from a window with no observed successes.
 
-### Tình huống B — Kho dữ liệu cloud vô tình đặt public
+### Scenario B — Cloud Data Store Accidentally Set Public
 
-**Dữ liệu ban đầu:** IaC drift báo bucket có quyền public read trong 12 phút rồi được sửa. Chưa có cloud access log tương ứng cho 12 phút đó.
+**Initial data:** IaC drift reports a bucket had public-read permissions for 12 minutes before being fixed. No corresponding cloud access logs exist for those 12 minutes.
 
-**Đánh giá:**
+**Assessment:**
 
-- Category: `data.exposure` hoặc `cloud.misconfiguration`; chưa khẳng định `data.exfiltration`.
-- Observed impact: kiểm soát truy cập sai cấu hình có hiệu lực; đối tượng dữ liệu có khả năng bị đọc công khai.
-- Potential impact: mức độ nghiêm trọng phụ thuộc loại dữ liệu, đường truy cập thực tế, phạm vi người có thể đọc và thời gian lộ.
-- Confidence: cao về trạng thái cấu hình; chưa biết liệu bên ngoài đã truy cập hay chưa.
-- Priority: nâng cao nếu chứa dữ liệu nhạy cảm, đang công khai hoặc thiếu log để xác minh.
-- Escalation: nhóm privacy/legal đánh giá nghĩa vụ theo dữ liệu và quy định áp dụng nếu có khả năng phát sinh vi phạm.
+- Category: `data.exposure` or `cloud.misconfiguration`; do not assert `data.exfiltration`.
+- Observed impact: misconfigured access control took effect; data objects were potentially publicly readable.
+- Potential impact: seriousness depends on data type, actual access path, breadth of potential readers, and exposure duration.
+- Confidence: high regarding configuration state; unknown whether external parties accessed it.
+- Priority: elevated if containing sensitive data, currently public, or lacking logs to verify.
+- Escalation: privacy/legal evaluates obligations per applicable data and regulations if a breach may have occurred.
 
-**Điểm assurance:** lưu change diff, thời gian công khai, data inventory, thử kiểm tra quyền từ góc nhìn bên ngoài trong môi trường phù hợp, đánh giá logging gap và xem xét remediation. **“Không có access log” khi logging không được bật không chứng minh không có truy cập**.
+**Assurance point:** preserve the change diff, exposure window, data inventory, test external access permissions in an appropriate environment, assess logging gaps, and plan remediation. **"No access logs" when logging was disabled does not prove no access occurred.**
 
-### Tình huống C — Token quản trị bị lộ trong CI/CD
+### Scenario C — Admin Token Exposed in CI/CD
 
-**Dữ liệu ban đầu:** secret-scanning tìm thấy token còn hiệu lực trong artifact build mà một nhóm rộng có thể tải. Nhật ký còn ghi vài lần sử dụng token từ runner hợp lệ; chưa thấy truy cập từ thiết bị lạ.
+**Initial data:** secret scanning finds an active token in a build artifact downloadable by a broad group. Logs also show several uses of the token from legitimate runners; no access from unfamiliar devices observed.
 
-**Đánh giá:**
+**Assessment:**
 
-- Category: `credentials.exposure`; nếu thấy dấu hiệu sử dụng trái phép, thêm `identity.compromise`/`supply_chain`.
-- Observed impact: token có phạm vi truy cập rộng bị đặt ở vị trí không đúng.
-- Potential impact: attacker có thể sử dụng quyền quản trị trên production.
-- Confidence: cao về exposure; chưa biết token có bị sao chép/sử dụng trái phép.
-- Urgency: cao nếu token đang còn hiệu lực, tác động lớn dù chưa thấy sử dụng ác ý.
-- Response: thu hồi/rotate token theo playbook, xác định các hệ thống phụ thuộc, rà soát access logs, điều tra thời gian và phạm vi lộ.
+- Category: `credentials.exposure`; if unauthorized use is seen, add `identity.compromise`/`supply_chain`.
+- Observed impact: broadly scoped token placed in an improper location.
+- Potential impact: an attacker could use administrative privileges in production.
+- Confidence: high regarding exposure; unknown whether token was copied/abused.
+- Urgency: high if the token remains active, with high impact even before malicious use is observed.
+- Response: revoke/rotate token per playbook, identify dependent systems, review access logs, investigate exposure window and scope.
 
-**Điểm assurance:** không đợi chứng minh exfiltration mới xử lý token đang có thể bị lợi dụng. Đồng thời không viết báo cáo rằng “attacker đã truy cập production” nếu chưa có bằng chứng.
+**Assurance point:** do not wait for proof of exfiltration before handling an exploitable token. At the same time, do not report "the attacker accessed production" without evidence.
 
-## 11. Escalation, vai trò và trao đổi thông tin
+## 11. Escalation, Roles, and Communication
 
-Một incident classification có giá trị khi gắn ngay với tuyến phản ứng. Với tình huống nghiêm trọng hoặc liên quan nhiều đội, nên có phân công rõ:
+An incident classification is valuable when immediately tied to a response path. For severe situations or those involving multiple teams, clear assignments are required:
 
-| Vai trò | Trách nhiệm chính |
-| --- | --- |
-| **Triage analyst/on-call** | Tiếp nhận, kiểm tra nguồn, phân loại sơ bộ, lưu quyết định và raise escalation |
-| **Incident commander/lead** | Quyết định nhịp điều phối, mức nghiêm trọng theo thẩm quyền, huy động đội và cập nhật trạng thái |
-| **Technical responders** | Xác minh dấu hiệu, containment, thu thập forensic, phục hồi có kiểm soát |
-| **Service/business owner** | Xác định tài sản, phạm vi khách hàng, mức thiệt hại nghiệp vụ và ưu tiên khôi phục |
-| **Privacy/legal/compliance** | Đánh giá dữ liệu bị tác động, nghĩa vụ hợp đồng/pháp luật và nội dung/thời điểm thông báo |
-| **Communications/stakeholder lead** | Thống nhất thông tin nội bộ, khách hàng và đối tác qua người được ủy quyền |
-| **Security assurance/risk owner** | Kiểm chứng căn cứ phân loại, hiệu lực control, bằng chứng khắc phục và bài học cải tiến |
+| Role | Primary Responsibilities |
+|---|---|
+| **Triage analyst/on-call** | Intake, source verification, preliminary classification, record decisions, raise escalation |
+| **Incident commander/lead** | Determine coordination cadence, severity within authority, mobilize teams, provide status updates |
+| **Technical responders** | Verify indicators, contain, collect forensic evidence, execute controlled recovery |
+| **Service/business owner** | Identify assets, customer scope, business damage level, recovery priorities |
+| **Privacy/legal/compliance** | Assess affected data, contractual/legal obligations, notification content/timing |
+| **Communications/stakeholder lead** | Align internal, customer, and partner messaging via authorized spokespersons |
+| **Security assurance/risk owner** | Verify classification basis, control effectiveness, remediation evidence, improvement lessons |
 
-Tên chức danh có thể khác nhau giữa các tổ chức; điều cốt lõi là **thẩm quyền không mơ hồ**. Cần có người thay thế khi on-call vắng mặt và kênh escalation hoạt động khi hệ thống chat/email chính bị ảnh hưởng.
+Job titles may vary across organizations; the core requirement is **unambiguous authority**. Backups must exist when on-call personnel are absent, along with functional escalation channels if primary chat/email systems are affected.
 
-### 11.1. Các mốc trao đổi cần phân biệt
+### 11.1. Communication Milestones to Distinguish
 
-- **Initial notification:** sự việc nào đang được điều tra, nguồn nào đáng tin và ai xử lý.
-- **Incident declaration:** tiêu chí nào đã đạt, thời điểm, category và severity/priority hiện tại.
-- **Material change:** thêm tài sản bị tác động, bằng chứng data access, bước containment hoặc thay đổi mức severity.
-- **Situation update:** điều đã xác minh, điều chưa biết, hành động tiếp theo, thời điểm cập nhật.
-- **Resolution/post-incident:** tiêu chí containment/khôi phục đạt được, rủi ro tồn dư và việc cần khắc phục.
+- **Initial notification:** what is being investigated, which source is trusted, and who is handling it.
+- **Incident declaration:** which criteria were met, timestamp, category, and current severity/priority.
+- **Material change:** additional affected assets, evidence of data access, containment steps, or severity change.
+- **Situation update:** verified facts, unknowns, next actions, next update time.
+- **Resolution/post-incident:** containment/recovery criteria met, residual risks, required remediations.
 
-Với nghi vấn dữ liệu cá nhân bị ảnh hưởng, **không tự gán thời hạn báo cáo hoặc yêu cầu thông báo chung cho mọi quốc gia**. Nghĩa vụ phụ thuộc vào nơi áp dụng, dữ liệu, loại tổ chức, thời điểm biết sự cố và hợp đồng; bộ phận pháp lý/privacy phải xác định và lưu quyết định có căn cứ.
+When personal data impact is suspected, **do not assign generic reporting deadlines or notification requirements across all jurisdictions**. Obligations depend on applicable location, data, organization type, time of awareness, and contracts; legal/privacy must determine and document substantiated decisions.
 
-## 12. Tái phân loại theo bằng chứng mới
+## 12. Reclassification Based on New Evidence
 
-Sự cố có thể mở rộng hoặc thu hẹp trong quá trình điều tra. Điều chỉnh severity là bình thường nhưng phải có lịch sử và lý do.
+Incidents can expand or narrow during investigation. Adjusting severity is normal, provided history and rationale are preserved.
 
 ```mermaid
 sequenceDiagram
@@ -389,142 +389,142 @@ sequenceDiagram
     participant IC as Incident lead
     participant ENG as Engineering / IR
     participant REG as Privacy / Legal
-    SOC->>IC: Alert và phân loại sơ bộ
-    IC->>ENG: Xác minh scope, nguồn và tác động
-    ENG-->>IC: Bằng chứng: quyền quản trị đang hoạt động
-    IC->>SOC: Tuyên bố incident; SEV-1 theo policy
-    ENG-->>IC: Bằng chứng mới: quyền đã thu hồi, chưa thấy data access
-    IC->>REG: Xin đánh giá phạm vi dữ liệu và nghĩa vụ
-    REG-->>IC: Kết luận phạm vi đã kiểm chứng và điểm chưa biết
-    IC->>SOC: Reclassify nếu tiêu chí policy được đáp ứng
-    SOC->>SOC: Giữ nguyên lịch sử mốc/nguồn/lý do
+    SOC->>IC: Alert and preliminary classification
+    IC->>ENG: Verify scope, source, and impact
+    ENG-->>IC: Evidence: admin privileges are active
+    IC->>SOC: Declare incident; SEV-1 per policy
+    ENG-->>IC: New evidence: privileges revoked, no data access seen
+    IC->>REG: Request assessment of data scope and obligations
+    REG-->>IC: Conclude verified scope and unknowns
+    IC->>SOC: Reclassify if policy criteria are met
+    SOC->>SOC: Preserve original history of milestones/sources/rationale
 ```
 
-Một số nguyên tắc:
+Key principles:
 
-1. **Lưu giá trị trước/sau:** category, severity, priority, scope, confidence.
-2. **Ghi evidence mới:** bản ghi, hash, link kho bằng chứng, quyết định người có quyền.
-3. **Tái thông báo có kiểm soát:** người đã nhận escalation cần được cập nhật thay đổi quan trọng.
-4. **Không sửa timeline cũ:** giữ `first_seen`, `declared_at`, `reclassified_at`, `contained_at` theo sự thật tại thời điểm.
-5. **Không vội downgrade:** chỉ hạ mức khi tiêu chí thực sự thay đổi và người có thẩm quyền xác nhận; thiếu log không phải bằng chứng để hạ mức.
-6. **Cho phép tái mở case:** khi xuất hiện chỉ báo mới hoặc kết luận cũ bị phản bác.
+1. **Preserve before/after values:** category, severity, priority, scope, confidence.
+2. **Record new evidence:** records, hashes, evidence repository links, authorized decision-maker.
+3. **Controlled re-notification:** stakeholders who received prior escalation must be updated on material changes.
+4. **Do not alter old timelines:** keep `first_seen`, `declared_at`, `reclassified_at`, `contained_at` true to the facts at the time.
+5. **Do not downgrade prematurely:** only lower severity when criteria genuinely change and an authorized person confirms; missing logs are not grounds for downgrading.
+6. **Allow case reopening:** when new indicators emerge or prior conclusions are refuted.
 
-Để tránh đo sai hiệu quả, tổ chức cần quyết định báo cáo theo **initial severity**, **peak severity**, **final severity** hoặc nhiều trường, thay vì chỉ giữ mức cuối và làm biến mất việc từng có SEV-1.
+To avoid mismeasuring effectiveness, organizations must decide whether to report by **initial severity**, **peak severity**, **final severity**, or multiple fields, rather than keeping only the final level and erasing the fact that a SEV-1 occurred.
 
-## 13. Bảo toàn bằng chứng và chain of custody
+## 13. Evidence Preservation and Chain of Custody
 
-Phân loại incident liên quan trực tiếp đến quyết định điều tra và bằng chứng. Nếu hệ thống dự kiến chứng minh security assurance, mọi kết luận trọng yếu phải truy ngược được về **nguồn, thời điểm, người thu thập và phương pháp**.
+Incident classification ties directly to investigative decisions and evidence. If a system is expected to demonstrate security assurance, every major conclusion must trace back to **source, timestamp, collector, and method**.
 
-### 13.1. Chất lượng bằng chứng
+### 13.1. Evidence Quality
 
-- **Tính xác thực:** event do hệ thống nào phát, có bị giả mạo hoặc sửa được không?
-- **Tính toàn vẹn:** bản gốc có được bảo vệ; phép copy/export được kiểm tra checksum/hash khi phù hợp?
-- **Tính đầy đủ:** có thiếu thời gian, endpoint, tenant, region hoặc log source nào không?
-- **Tính liên kết:** event_id, request_id, actor, asset và correlation có nối đúng timeline?
-- **Tính thời gian:** đồng bộ giờ, timestamp nguồn/ingest và mọi clock skew đã được ghi nhận?
-- **Tính hạn chế truy cập:** ai được xem PII, secret, dữ liệu khách hàng hoặc forensic image?
+- **Authenticity:** which system emitted the event, and could it be spoofed or altered?
+- **Integrity:** are originals protected; are copies/exports checksummed/hashed where appropriate?
+- **Completeness:** are any time windows, endpoints, tenants, regions, or log sources missing?
+- **Correlation:** do `event_id`, `request_id`, actor, asset, and correlation connect accurately on the timeline?
+- **Timing:** are clocks synchronized, source/ingest timestamps captured, and any clock skew documented?
+- **Access restriction:** who is permitted to view PII, secrets, customer data, or forensic images?
 
-**Chain of custody** đặc biệt quan trọng với điều tra nhạy cảm: ghi người tạo/nhận/chuyển bằng chứng, thời điểm, mục đích, vị trí lưu trữ, hash kiểm tra phù hợp và quyền truy cập. Không coi hash đơn lẻ là bằng chứng xác thực nguồn; nếu nguồn đã bị chiếm, hash của bản ghi giả vẫn nhất quán.
+**Chain of custody** is especially important for sensitive investigations: record who created/received/transferred evidence, timestamp, purpose, storage location, appropriate integrity hashes, and access permissions. Do not treat a hash alone as proof of source authenticity; if the source was compromised, the hash of a forged record will still match.
 
-### 13.2. Ghi nhận quyết định có thể audit
+### 13.2. Auditable Decision Recording
 
-Ví dụ bảng quyết định:
+Example decision table:
 
-| Thời điểm UTC | Dữ kiện | Tác động tới phân loại | Người quyết định |
-| --- | --- | --- | --- |
-| 09:10 | EDR cảnh báo lệnh bất thường trên một host | Open `under_investigation`, confidence medium | SOC on-call |
-| 09:18 | Process tree và IAM audit cho thấy token admin bị dùng trái phép | Declare `identity.compromise`, nâng P1 | Incident lead |
-| 09:32 | Phát hiện cùng token truy cập 3 tenant | Tăng phạm vi, giữ SEV-1 | Incident lead |
-| 10:05 | Thu hồi token, xác nhận không còn session hoạt động qua nguồn hiện có | Tác động đang tiếp diễn giảm; chưa kết luận dữ liệu | IR lead |
-| 11:20 | Data audit xác minh có truy cập dữ liệu khách hàng | Thêm category `data.access`, privacy/legal review | Incident lead + privacy |
+| UTC Time | Fact | Impact on Classification | Decision-Maker |
+|---|---|---|---|
+| 09:10 | EDR alerts on unusual commands on a host | Open `under_investigation`, confidence medium | SOC on-call |
+| 09:18 | Process tree and IAM audit show unauthorized admin token use | Declare `identity.compromise`, raise to P1 | Incident lead |
+| 09:32 | Same token found accessing 3 tenants | Expand scope, retain SEV-1 | Incident lead |
+| 10:05 | Token revoked, no remaining active sessions confirmed via available sources | Ongoing impact reduced; data inconclusive | IR lead |
+| 11:20 | Data audit verifies customer data access | Add category `data.access`, privacy/legal review | Incident lead + privacy |
 
-Các mốc này chỉ là ví dụ hư cấu. Thực tế, phải gắn mỗi dòng với event ID và nguồn bằng chứng, đồng thời ghi rõ *điều chưa thể kết luận*.
+These milestones are fictional examples. In practice, link each row to an event ID and evidence source, and clearly record *what cannot yet be concluded*.
 
-## 14. Kiểm thử và chứng minh incident classification đang hoạt động
+## 14. Testing and Demonstrating That Incident Classification Works
 
-Một chính sách có đầy đủ nhãn SEV nhưng không được diễn tập, không có người trực hoặc không ghi lại quyết định thì chưa đủ chứng minh năng lực incident response.
+A policy packed with SEV labels that is never exercised, lacks on-call coverage, or fails to record decisions is insufficient to prove incident response capability.
 
-### 14.1. Ma trận yêu cầu assurance
+### 14.1. Assurance Requirements Matrix
 
-| ID | Yêu cầu có thể kiểm chứng | Bằng chứng cần lưu | Phép thử |
-| --- | --- | --- | --- |
-| **IC-01** | Incident được phân biệt với alert theo tiêu chí đã phê duyệt | Incident declaration policy, triage record | Tạo alert benign và alert có compromise; xác minh quyết định khác nhau |
-| **IC-02** | Category theo taxonomy có định nghĩa và phiên bản | Taxonomy, ticket/case sample | Phân loại mẫu phishing → account takeover → data access |
-| **IC-03** | Severity/priority phản ánh impact và urgency | Matrix, severity rationale, impact assessment | So sánh ca một host sandbox với case control-plane production |
-| **IC-04** | Trường hợp thiếu dữ liệu vẫn có owner và review | `unknown`/`inconclusive`, timeline, review due | Giả lập mất IdP log; vẫn escalation khi rủi ro lớn |
-| **IC-05** | Có đường gọi và người quyết định hợp lệ | On-call roster, escalation log | Tabletop diễn tập P1 ngoài giờ |
-| **IC-06** | Thay đổi phân loại được ghi lại và truyền đạt | Audit history, stakeholder updates | Bổ sung chứng cứ nhiều tenant bị tác động và kiểm tra reclassify |
-| **IC-07** | Bằng chứng gắn với incident được bảo vệ | Evidence inventory, access audit, chain-of-custody | Thử truy xuất bằng tài khoản không có quyền và đối chiếu hash mẫu |
-| **IC-08** | Nghĩa vụ privacy/legal được đánh giá khi có dấu hiệu liên quan | Assessment memo, quyết định của người có thẩm quyền | Giả lập bucket dữ liệu nhạy cảm bị public |
-| **IC-09** | Kết luận đóng case có tiêu chí và bằng chứng | Closeout report, corrective actions, owner | Thử đóng case khi vẫn còn token active, kiểm tra cơ chế chặn/duyệt |
+| ID | Testable Requirement | Evidence to Retain | Test |
+|---|---|---|---|
+| **IC-01** | Incidents are distinguished from alerts per approved criteria | Incident declaration policy, triage records | Generate benign alert and compromise alert; verify different decisions |
+| **IC-02** | Categories follow a defined, versioned taxonomy | Taxonomy, sample tickets/cases | Classify phishing → account takeover → data access sample |
+| **IC-03** | Severity/priority reflect impact and urgency | Matrix, severity rationale, impact assessment | Compare single sandbox host case vs production control-plane case |
+| **IC-04** | Incomplete-data cases retain an owner and review | `unknown`/`inconclusive`, timeline, review due | Simulate missing IdP logs; still escalate when risk is high |
+| **IC-05** | Valid escalation paths and decision-makers exist | On-call roster, escalation log | After-hours P1 tabletop exercise |
+| **IC-06** | Classification changes are logged and communicated | Audit history, stakeholder updates | Inject multi-tenant impact evidence and check reclassification |
+| **IC-07** | Incident evidence is protected | Evidence inventory, access audit, chain of custody | Attempt access with unauthorized account and verify sample hashes |
+| **IC-08** | Privacy/legal obligations are assessed when relevant signs appear | Assessment memo, authorized decision | Simulate public bucket containing sensitive data |
+| **IC-09** | Case closure conclusions have criteria and evidence | Closeout report, corrective actions, owner | Attempt closing case while token remains active, check block/approval controls |
 
-### 14.2. Các phép thử nên có
+### 14.2. Recommended Tests
 
-**Tabletop exercise:** mô phỏng một tình huống chưa đủ thông tin. Đội SOC, kỹ thuật, legal, business owner cùng thực hành quyền quyết định, severity, ưu tiên, kênh liên lạc và rủi ro còn chưa rõ.
+**Tabletop exercise:** simulate an incomplete-information scenario. SOC, engineering, legal, and business owners practice decision authority, severity, priority, communication channels, and unresolved risks.
 
-**Detection-to-incident drill:** tạo tín hiệu kiểm thử an toàn trong môi trường phù hợp, đo thời gian `event_time → alert_time → triage → declaration → escalation`. Kiểm tra category và bằng chứng được chuyển xuyên suốt mà không biến mất.
+**Detection-to-incident drill:** generate safe test signals in an appropriate environment, measuring `event_time → alert_time → triage → declaration → escalation`. Verify categories and evidence carry through without getting lost.
 
-**Scenario replay:** cung cấp case record đã ẩn danh/gắn nhãn cho analyst khác. Hai người độc lập nên đi đến phân loại tương đối nhất quán theo rubric; nếu khác nhau, rà soát định nghĩa/ngưỡng hoặc tiêu chí escalation.
+**Scenario replay:** give anonymized/labeled case records to different analysts. Two independent analysts should arrive at reasonably consistent classifications per the rubric; if they diverge, review definitions/thresholds or escalation criteria.
 
-**Missing-data test:** cố ý mô phỏng nguồn log hoặc approval record không có. Xác minh trạng thái `unknown`, người chịu trách nhiệm và việc cảnh báo về suy giảm khả năng quan sát; không tự động đánh benign.
+**Missing-data test:** intentionally simulate unavailable log sources or approval records. Verify `unknown` status, assigned owner, and visibility-degradation alerting; do not auto-classify as benign.
 
-**Reclassification exercise:** sau khi declare, đưa thêm bằng chứng tác động nhiều tenant và dữ liệu nhạy cảm. Kiểm tra lịch sử thay đổi, thông báo và việc owner phát hành quyết định mới.
+**Reclassification exercise:** after declaration, inject new evidence of multi-tenant and sensitive data impact. Verify change history, notifications, and new decisions issued by owners.
 
-### 14.3. Đo lường chất lượng
+### 14.3. Quality Measurement
 
-| Chỉ số | Mục đích | Giới hạn cần nêu |
-| --- | --- | --- |
-| Time to triage/declaration | Phản ánh tốc độ ra quyết định | Phải rõ các mốc bắt đầu và loại case |
-| Tỷ lệ case thiếu owner/category/rationale | Đo chất lượng hồ sơ | Không phản ánh chính xác quyết định đúng hay sai |
-| Tỷ lệ reclassification có lý do và evidence | Khả năng audit | Nhiều reclassification không nhất thiết xấu |
-| Độ nhất quán giữa analyst trong bài mô phỏng | Phản ánh chất lượng rubric | Phụ thuộc tập kịch bản và mức độ huấn luyện |
-| Tỷ lệ severity bị sửa sau post-incident review | Tìm vấn đề phân loại | Cần tách do thông tin mới với do phân loại ban đầu sai |
-| Thời gian escalation theo chính sách | Xác minh vận hành on-call | Phụ thuộc mức ưu tiên và điều kiện tổ chức |
-| Tỷ lệ case có data/legal assessment khi cần | Đảm bảo chuyển tuyến đúng | Chỉ số cần dựa trên điều kiện kích hoạt đúng |
-| Tỷ lệ alert được đóng với lý do đủ chứng cứ | Chất lượng triage | Không tự suy ra recall đối với incident chưa phát hiện |
+| Metric | Purpose | Limitations to State |
+|---|---|---|
+| Time to triage/declaration | Reflects decision speed | Must clarify start milestones and case types |
+| Rate of cases missing owner/category/rationale | Measures record quality | Does not indicate whether decisions were right or wrong |
+| Rate of reclassification with rationale and evidence | Auditability | High reclassification is not necessarily bad |
+| Inter-analyst consistency in simulations | Reflects rubric quality | Depends on scenario difficulty and training level |
+| Rate of severity revised after post-incident review | Identifies classification issues | Must separate new information from initial misclassification |
+| Escalation time per policy | Verifies on-call execution | Depends on priority level and organizational conditions |
+| Rate of cases with data/legal assessment when needed | Ensures proper routing | Metric depends on accurate trigger conditions |
+| Rate of alerts closed with evidence-backed rationale | Triage quality | Cannot infer recall for undetected incidents |
 
-Các mốc thời gian mong muốn nên được chính tổ chức đặt theo rủi ro, khả năng trực chiến và cam kết dịch vụ. Không công bố một SLA tùy tiện là “chuẩn bắt buộc”. Có thể đo theo severity và loại tài sản để tránh lấy thời gian trung bình che khuất case quan trọng.
+Target timeframes should be set by the organization itself based on risk, on-call capacity, and service commitments. Do not publish an arbitrary SLA as a "mandatory standard." Measuring by severity and asset type avoids letting averages obscure critical cases.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hậu quả | Điều chỉnh |
-| --- | --- | --- |
-| Alert nào cũng được gọi incident | Nhiễu báo cáo, quá tải escalation | Tiêu chí declare và trạng thái điều tra tách biệt |
-| Đợi bằng chứng 100% mới phản ứng | Mất thời gian containment | Quy tắc xử lý high-impact uncertainty |
-| Severity = số alert | Đánh giá sai blast radius và CIA impact | Dựa vào tài sản, tác động, khả năng lan, thời gian |
-| Nhầm confidence với severity | Hạ mức vô lý khi log thiếu | Ghi riêng confidence theo từng giả thuyết |
-| Ghi một category duy nhất cho chiến dịch nhiều bước | Mất chuỗi tấn công và nguyên nhân | Primary + related category |
-| Ghi dữ liệu lộ = data exfil đã xảy ra | Báo cáo sai về hậu quả | Tách exposure, access, confirmed exfil |
-| Dựa trên một nguồn audit có thể bị tắt | Kết luận không đủ bằng chứng | Đối chiếu độc lập, ghi logging gap |
-| Chỉ lưu severity cuối cùng | Không tái dựng quyết định và độ trễ | Audit history initial/peak/final severity |
-| Không có owner và người declare rõ | Chậm escalation, phân quyền mơ hồ | RACI/on-call và tuyến thay thế |
-| Hạ severity sau containment nhưng chưa xem rủi ro tồn dư | Bỏ sót phạm vi đã xảy ra | Phân biệt risk đang tiếp diễn với impact đã xác nhận |
-| Tự kết luận nghĩa vụ thông báo theo một label | Sai pháp lý/hợp đồng | Chuyển privacy/legal để đánh giá theo phạm vi |
-| Đóng case khi corrective action chưa được theo dõi | Control yếu lặp lại | Post-incident review, owner, deadline và verification |
+| Mistake | Consequence | Correction |
+|---|---|---|
+| Calling every alert an incident | Reporting noise, escalation overload | Separate declaration criteria and investigation states |
+| Waiting for 100% proof before reacting | Lost containment time | Rules for handling high-impact uncertainty |
+| Severity = alert count | Misjudges blast radius and CIA impact | Base on assets, impact, spread potential, time |
+| Confusing confidence with severity | Unjustified downgrades when logs are missing | Record confidence separately per hypothesis |
+| Recording one category for multi-step campaigns | Loses attack chain and cause | Primary + related categories |
+| Recording data exposure = data exfiltration occurred | Misreports consequences | Separate exposure, access, and confirmed exfil |
+| Relying on one potentially disabled audit source | Insufficiently evidenced conclusions | Independent corroboration, record logging gaps |
+| Storing only final severity | Cannot reconstruct decisions and latency | Audit history of initial/peak/final severity |
+| Lacking clear owner and declarer | Delayed escalation, ambiguous authority | RACI/on-call and backup paths |
+| Lowering severity after containment without checking residual risk | Misses impact that already occurred | Distinguish ongoing risk from confirmed impact |
+| Concluding notification obligations from a label alone | Legal/contractual errors | Route to privacy/legal to assess per scope |
+| Closing cases without tracking corrective actions | Weak controls recur | Post-incident review, owner, deadline, and verification |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Một nền tảng SaaS có nhiều tenant nhận ba nguồn thông tin trong vòng 20 phút:
+A multi-tenant SaaS platform receives three pieces of information within 20 minutes:
 
-1. SIEM báo có một lần đăng nhập thành công vào tài khoản service admin từ một workload chưa nhận diện.
-2. IAM control-plane audit ghi thay đổi role cho tài khoản mới, không tìm thấy approval tương ứng.
-3. Dashboard data access chưa ghi nhận export, nhưng nguồn audit có gián đoạn trong khoảng thời gian đáng ngờ.
+1. SIEM reports a successful login to a service admin account from an unrecognized workload.
+2. IAM control-plane audit records a role change for a new account with no corresponding approval found.
+3. The data access dashboard shows no exports, yet the audit source experienced a gap during the suspicious window.
 
-Đội vận hành xác minh role mới đã có hiệu lực trên hạ tầng production dùng chung; token admin vẫn hoạt động. Một kỹ sư cho rằng đây là test hợp lệ nhưng chưa cung cấp change ticket.
+Operations verifies the new role has taken effect on shared production infrastructure; the admin token remains active. An engineer claims this is a legitimate test but has not provided a change ticket.
 
-**Yêu cầu thực hiện:**
+**Tasks:**
 
-1. Xác định từng fact, inference, unknown và giả thuyết cạnh tranh. Không gán nhãn độc hại chỉ dựa trên tuyên bố thiếu bằng chứng, cũng không xem phát biểu “test hợp lệ” là xác nhận.
-2. Nêu quyết định có tuyên bố incident hay không theo **tiêu chí đề xuất**; ghi rõ giả định chính sách nếu cần.
-3. Gán primary/related category, observed/potential impact, severity, urgency, priority và confidence độc lập. Giải thích vì sao.
-4. Vẽ decision timeline với `first_seen`, `detected_at`, `declared_at`, ít nhất một mốc reclassification có thể xảy ra và ai có quyền quyết định.
-5. Liệt kê bằng chứng phải lưu: IAM event ID, authentication audit, role diff, change approval, logging health, quyền của token, data access và business owner xác minh.
-6. Đề xuất playbook và escalation tới đội IAM, cloud, IR lead, business owner và privacy/legal khi có dấu hiệu liên quan dữ liệu.
-7. Viết tối thiểu hai test để chứng minh quy trình phân loại hoạt động: một ca benign có change ticket hợp lệ và một ca quyền quản trị bị cấp trái phép; thêm một test mất log.
-8. Viết **assurance claim** một câu với phạm vi và giới hạn bằng chứng, chẳng hạn: “Tại thời điểm X, quy trình đã phân loại và escalation thay đổi IAM bất thường theo rubric Y; chưa xác nhận phạm vi truy cập dữ liệu do thiếu log khoảng Z.”
+1. Identify each fact, inference, unknown, and competing hypothesis. Do not label as malicious based on unsubstantiated claims, nor treat the "legitimate test" statement as confirmation.
+2. State the decision on whether to declare an incident based on **proposed criteria**; document policy assumptions if needed.
+3. Assign primary/related categories, observed/potential impact, severity, urgency, priority, and independent confidence. Explain why.
+4. Sketch a decision timeline with `first_seen`, `detected_at`, `declared_at`, at least one plausible reclassification milestone, and who holds decision authority.
+5. List evidence to preserve: IAM event IDs, authentication audit, role diff, change approval, logging health, token privileges, data access, and business owner verification.
+6. Propose a playbook and escalation to IAM, cloud, IR lead, business owner, and privacy/legal if data-related signs appear.
+7. Write at least two tests to prove the classification process works: one benign case with a valid change ticket and one unauthorized admin privilege grant; add one missing-log test.
+8. Write a one-sentence **assurance claim** with scope and evidence limitations, such as: "At time X, the process classified and escalated an anomalous IAM change per rubric Y; data access scope remains unconfirmed due to missing logs during window Z."
 
-**Tiêu chí đánh giá:** câu trả lời mô tả **vì sao quyết định được đưa ra**, dữ liệu nào hỗ trợ, điều gì chưa biết, phản ứng nào được kích hoạt và thông tin nào có thể làm thay đổi phân loại. Nhãn SEV/P1 đơn độc không phải một bản phân loại đầy đủ.
+**Evaluation criteria:** the answer explains **why the decision was made**, what data supports it, what is unknown, what response was triggered, and what information could alter the classification. A standalone SEV/P1 label is not a complete classification.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-Incident classification là một **quyết định bảo mật có trách nhiệm**, được tạo từ bằng chứng và đánh giá rủi ro tại từng thời điểm. Muốn có incident response đáng tin cậy, cần phân biệt alert với incident; quản lý category, impact, severity, urgency, priority và confidence riêng; gắn với người có thẩm quyền và playbook; lưu lịch sử reclassification; đồng thời kiểm chứng quy trình bằng diễn tập và evidence audit. Đây là cách kết nối sự cố thực tế với các security controls, risk management và chương trình **security assurance liên tục** trong phát triển và vận hành.
+Incident classification is an **accountable security decision**, built from evidence and risk assessment at each point in time. Reliable incident response requires distinguishing alerts from incidents; managing category, impact, severity, urgency, priority, and confidence separately; tying them to authorized owners and playbooks; preserving reclassification history; and verifying the process through exercises and evidence audits. This is how real incidents connect back to security controls, risk management, and **continuous security assurance** across development and operations.

@@ -1,307 +1,307 @@
-# Khóa privileged account bị chiếm
+# Lock a Compromised Privileged Account
 
-## 1. Mục tiêu và tình huống xuất phát
+## 1. Objectives and Initial Scenario
 
-Một tài khoản đặc quyền bị chiếm không chỉ là một mật khẩu bị lộ. Người tấn công có thể đang giữ phiên quản trị, token API, khóa SSH hoặc quyền truy cập vào kho bí mật. Khóa tài khoản là biện pháp ngăn việc sử dụng tiếp một danh tính có rủi ro; để cô lập sự cố, đội ứng phó còn phải xử lý những quyền và phiên đã được cấp trước đó.
+A compromised privileged account is more than just a leaked password. An attacker may hold an administrative session, API token, SSH key, or access to a secret vault. Locking an account is a measure to prevent further use of an at-risk identity; to contain the incident, the response team must also address permissions and sessions granted previously.
 
-Bài học này tập trung vào hành động khóa tài khoản trong quy trình ứng phó sự cố PAM, từ khi nhận tín hiệu đáng tin cậy đến khi quyết định giữ khóa, thay thế hoặc mở lại có kiểm soát. Sau bài học, người học có thể:
+This lesson focuses on the account-locking action in the PAM incident response process, from receiving a credible signal to deciding whether to keep the account locked, replace it, or reopen it under controlled conditions. After this lesson, learners can:
 
-- Xác định chính xác danh tính cần khóa và phân biệt tài khoản người dùng với tài khoản dịch vụ.
-- Chọn biện pháp cô lập phù hợp với mức độ nguy hiểm và ảnh hưởng vận hành.
-- Phân biệt khóa đăng nhập, thu hồi phiên, vô hiệu hóa credential và thu hồi quyền JIT.
-- Tổ chức thực hiện bằng một đường quản trị sạch, có người chịu trách nhiệm và bằng chứng.
-- Kiểm tra hiệu lực ở hệ thống đích thay vì chỉ dựa vào thông báo thành công từ PAM.
-- Xác định điều kiện khôi phục quyền đặc biệt sau khi đã kiểm soát nguyên nhân bị chiếm.
+- Accurately identify the identity to lock and distinguish human user accounts from service accounts.
+- Select containment measures appropriate to the severity of the threat and operational impact.
+- Distinguish login locking, session revocation, credential invalidation, and JIT entitlement revocation.
+- Coordinate execution through a clean administrative path with clear ownership and evidence.
+- Verify effectiveness on target systems rather than relying solely on a success message from PAM.
+- Define conditions for restoring privileged access after the root cause of compromise is under control.
 
-Xét tình huống: SOC phát hiện tài khoản quản trị `ops-an` truy cập máy chủ cơ sở dữ liệu sản xuất từ một thiết bị chưa từng thấy, sau đó xuất hiện thao tác cấp thêm quyền. Tài khoản này được quản lý qua PAM, nhưng cơ sở dữ liệu vẫn có đường đăng nhập trực tiếp. Nếu đội trực chỉ khóa quyền checkout trong vault, phiên đang mở và đường đăng nhập trực tiếp có thể vẫn hoạt động.
+Consider this scenario: SOC detects that the administrative account `ops-an` accessed a production database server from a previously unseen device, followed by actions granting additional permissions. This account is managed through PAM, but the database still has a direct login path. If the on-call team only blocks checkout permissions in the vault, the open session and direct login path may remain active.
 
-Câu hỏi cần trả lời không phải chỉ là “đã bấm Disable chưa”, mà là: **danh tính này còn thực hiện được hành động đặc quyền nào, qua đường nào, và bằng chứng nào xác nhận đã chặn được?**
+The question to answer is not just "did we click Disable?", but rather: **what privileged actions can this identity still perform, through which paths, and what evidence confirms they have been blocked?**
 
-## 2. Phân biệt các hành động thường bị gọi chung là “khóa”
+## 2. Distinguishing Actions Commonly Grouped Together as "Locking"
 
-### 2.1. Khóa đăng nhập khác với chấm dứt quyền đang tồn tại
+### 2.1. Locking Login Differs from Terminating Existing Privileges
 
-| Hành động | Mục đích chính | Điều chưa thể mặc định đã giải quyết |
+| Action | Primary Purpose | What Cannot Be Assumed Resolved |
 | --- | --- | --- |
-| Vô hiệu hóa tài khoản tại nguồn danh tính | Ngăn xác thực mới theo cơ chế của hệ thống đó | Phiên cũ, token còn hiệu lực, danh tính khác đã được tạo |
-| Chặn cấp quyền hoặc checkout tại PAM | Ngăn lấy bí mật hay nhận quyền quản trị mới qua PAM | Credential đã lấy trước đó và truy cập trực tiếp vào đích |
-| Thu hồi grant JIT/JEA | Gỡ quyền tạm thời hoặc quyền thực thi đã cấp | Phiên đã có đặc quyền, credential tồn tại ngoài grant |
-| Chấm dứt phiên quản trị | Dừng kết nối hoặc ngữ cảnh thực thi được xác định | Tác vụ chạy nền, kết nối khác, lần đăng nhập mới |
-| Vô hiệu hóa credential | Ngăn tiếp tục sử dụng một khóa, mật khẩu hoặc chứng thư cụ thể | Các credential khác của cùng tài khoản, phiên được tạo trước đó |
-| Xoay vòng bí mật | Thay bí mật cũ bằng giá trị mới | Khả năng kẻ tấn công đọc lại bí mật mới từ máy bị chiếm |
-| Cô lập thiết bị hoặc workload | Hạn chế nguồn tấn công và đường di chuyển | Danh tính đang bị dùng từ một thiết bị khác |
-| Thu hồi quyền tại tài nguyên đích | Ngăn hành động quản trị tại tài nguyên | Các tài nguyên khác và quyền được cấp theo đường khác |
+| Disable account at identity source | Prevent new authentication under that system's mechanism | Existing sessions, still-valid tokens, other identities already created |
+| Block entitlement or checkout in PAM | Prevent retrieving secrets or obtaining new administrative access via PAM | Previously retrieved credentials and direct access to targets |
+| Revoke JIT/JEA grant | Remove temporary permissions or granted execution rights | Sessions that already hold privileges, credentials existing outside the grant |
+| Terminate administrative session | Stop an identified connection or execution context | Background tasks, other connections, new login attempts |
+| Invalidate credential | Prevent continued use of a specific key, password, or certificate | Other credentials of the same account, previously created sessions |
+| Rotate secret | Replace old secret with a new value | Ability of an attacker to re-read the new secret from a compromised host |
+| Isolate device or workload | Restrict attack source and lateral movement paths | Identity being used from a different device |
+| Revoke permissions on target resource | Prevent administrative actions on the resource | Other resources and permissions granted via other paths |
 
-Các hành động này bổ sung cho nhau. Một kế hoạch cô lập thường cần nhiều hành động, nhưng không nên áp dụng cùng một thao tác hàng loạt cho mọi loại danh tính.
+These actions complement one another. A containment plan typically requires multiple actions, but the same bulk operation should not be applied indiscriminately to every identity type.
 
-### 2.2. Trạng thái khóa do ứng phó khác với account lockout
+### 2.2. Incident-Response Lock State Differs from Account Lockout
 
-Account lockout thường là trạng thái tự động khi có quá nhiều lần xác thực thất bại. Trạng thái đó có thể tự hết hạn hoặc được mở khóa theo quy trình hỗ trợ thông thường. Trong sự cố bị chiếm tài khoản, đội ứng phó cần một trạng thái vô hiệu hóa có chủ đích, gắn với mã sự cố và chỉ được mở theo quyết định của người có thẩm quyền.
+Account lockout is typically an automatic state triggered by too many failed authentication attempts. That state may expire automatically or be unlocked via standard helpdesk procedures. In an account compromise incident, the response team needs an intentional disabled state tied to an incident ID that is only lifted by decision of an authorized person.
 
-Không tạo lockout bằng cách cố tình nhập sai mật khẩu. Cách này khó kiểm soát, có thể kích hoạt cơ chế tự mở khóa và làm lẫn dấu vết điều tra. Cũng không xem việc xóa tài khoản ngay lập tức là phương án mặc định: xóa có thể làm mất quan hệ nhận diện, gây đứt phụ thuộc và làm khó việc truy nguyên quyền.
+Do not induce lockout by intentionally entering wrong passwords. This approach is hard to control, may trigger automatic unlock mechanisms, and muddies forensic traces. Likewise, do not treat immediate account deletion as the default option: deletion can destroy identity attribution, break dependencies, and complicate privilege tracing.
 
-### 2.3. Tài khoản bị chiếm không đồng nghĩa mọi hành động đều bất hợp pháp
+### 2.3. A Compromised Account Does Not Mean Every Action Is Illegitimate
 
-Một tài khoản có thể đồng thời được người quản trị thật và kẻ tấn công sử dụng. Vì vậy:
+An account may be used simultaneously by the legitimate administrator and an attacker. Therefore:
 
-- Gắn kết luận với từng phiên, thiết bị, credential và thời điểm.
-- Giữ bản ghi chủ sở hữu hợp pháp, người sử dụng được cấp phép và lịch cấp quyền.
-- Không dùng tên hiển thị làm định danh duy nhất; ưu tiên ID ổn định của tài khoản và nguồn danh tính.
-- Không đồng nhất danh tính đăng nhập với danh tính hiệu lực: một phiên có thể đã chuyển sang vai trò hoặc tài khoản khác.
+- Tie conclusions to each specific session, device, credential, and timestamp.
+- Preserve records of the legitimate owner, authorized users, and access grant schedules.
+- Do not use display names as the sole identifier; prioritize stable account IDs and identity sources.
+- Do not equate the login identity with the effective identity: a session may have switched to another role or account.
 
-Mục tiêu trước mắt là ngăn gây hại tiếp diễn. Kết luận ai thực hiện hành động nào cần dựa vào bằng chứng sau khi đã ổn định tình hình.
+The immediate goal is to stop ongoing harm. Determining who performed which action should be based on evidence once the situation is stabilized.
 
-## 3. Xác định phạm vi trước khi khóa
+## 3. Scoping Before Locking
 
-### 3.1. Lập bản đồ danh tính tối thiểu
+### 3.1. Build a Minimum Identity Map
 
-Trong vài phút đầu, người trực cần tập hợp đủ thông tin để tránh khóa nhầm hoặc khóa thiếu:
+In the first few minutes, the responder needs to gather enough information to avoid locking the wrong target or leaving gaps:
 
-| Nhóm thông tin | Nội dung cần biết |
+| Information Category | Details Needed |
 | --- | --- |
-| Danh tính | ID ổn định, nguồn quản lý, tên tài khoản, tài khoản cục bộ hay tập trung |
-| Loại tài khoản | Cá nhân, dùng chung, dịch vụ, workload, khẩn cấp hoặc quản trị PAM |
-| Quyền | Nhóm quản trị, vai trò cloud, grant JIT, quyền sudo, quyền cơ sở dữ liệu |
-| Credential | Mật khẩu, SSH key, API key, chứng thư, token, phương thức MFA |
-| Truy cập hiện có | Phiên PAM, phiên trực tiếp, phiên federation, tác vụ chạy nền |
-| Phụ thuộc | Dịch vụ sử dụng, chủ sở hữu, hệ thống quan trọng, đường khôi phục |
-| Dấu hiệu bị chiếm | Cảnh báo, thời gian, nguồn truy cập, thao tác nguy hiểm, độ tin cậy |
-| Khả năng thay thế | Tài khoản sạch, kênh quản trị ngoài băng, quyền khẩn cấp đã kiểm tra |
+| Identity | Stable ID, authoritative source, account name, local vs. centralized account |
+| Account type | Individual, shared, service, workload, emergency, or PAM admin |
+| Privileges | Admin groups, cloud roles, JIT grants, sudo rights, database privileges |
+| Credentials | Passwords, SSH keys, API keys, certificates, tokens, MFA methods |
+| Existing access | PAM sessions, direct sessions, federation sessions, background tasks |
+| Dependencies | Consuming services, owner, critical systems, recovery paths |
+| Indicators of compromise | Alerts, timestamps, access sources, high-risk actions, confidence level |
+| Replacement options | Clean accounts, out-of-band admin channels, tested emergency access |
 
-Đây là tập thông tin phục vụ quyết định, không phải điều kiện buộc phải hoàn thiện mọi trường mới được hành động. Nếu đang xảy ra phá hoại dữ liệu, đội ứng phó cần chặn hành động gây hại ngay theo thẩm quyền khẩn cấp, đồng thời ghi nhận những thông tin chưa biết.
+This information set supports decision-making; it is not a prerequisite to complete every field before acting. If data destruction is actively occurring, the response team must stop the harmful action immediately under emergency authority while recording unknown details.
 
-### 3.2. Nhìn theo chuỗi quyền thay vì một username
+### 3.2. Look Along the Privilege Chain Instead of a Single Username
 
-Một chuỗi điển hình có thể là:
+A typical chain may look like:
 
 ```text
-Danh tính quản trị tại IdP
-  -> yêu cầu JIT
-  -> nhận quyền trên PAM
-  -> checkout tài khoản đích
-  -> mở phiên vào máy chủ
-  -> chuyển sang root hoặc vai trò quản trị cơ sở dữ liệu
+Admin identity at IdP
+  -> request JIT
+  -> receive entitlement on PAM
+  -> check out target account
+  -> open session to server
+  -> switch to root or database admin role
 ```
 
-Khóa danh tính ở đầu chuỗi không tự động chứng minh các quyền ở cuối chuỗi đã mất. Ngược lại, khóa tài khoản đích mà để danh tính IdP bị chiếm hoạt động có thể cho phép người tấn công xin quyền vào tài nguyên khác.
+Locking the identity at the start of the chain does not automatically prove that privileges at the end of the chain have been lost. Conversely, locking the target account while leaving the compromised IdP identity active may allow the attacker to request access to other resources.
 
-Nếu tài khoản bị chiếm đã tạo thêm API key, tài khoản quản trị mới hoặc cơ chế truy cập khác, đó là phạm vi phải điều tra và cô lập tiếp. Không kết thúc sự cố ở một username chỉ vì username đó đã bị vô hiệu hóa.
+If the compromised account has created additional API keys, new administrative accounts, or other access mechanisms, those are part of the scope to investigate and contain further. Do not end the incident at one username simply because that username has been disabled.
 
-### 3.3. Xác minh tín hiệu và xác định mức khẩn cấp
+### 3.3. Verify Signals and Determine Urgency
 
-Một lần đăng nhập ngoài giờ chưa đủ để khẳng định tài khoản bị chiếm. Có thể đối chiếu lịch trực, thay đổi đã phê duyệt, nguồn thiết bị, yếu tố xác thực và hành vi sau đăng nhập. Tuy nhiên, các tín hiệu như tạo quản trị viên trái phép, vô hiệu hóa ghi log hoặc truy cập bí mật vượt nhiệm vụ cần được xử lý theo mức nguy hiểm tương ứng.
+An out-of-hours login alone is insufficient to confirm an account compromise. It can be cross-checked against on-call schedules, approved changes, device sources, authentication factors, and post-login behavior. However, signals such as unauthorized admin creation, disabling logging, or accessing secrets outside job duties must be handled according to their corresponding severity.
 
-Liên hệ chủ tài khoản qua kênh tin cậy độc lập nếu cần xác minh. Tránh gửi yêu cầu xác nhận chỉ qua hộp thư hoặc phiên chat có thể đã nằm trong phạm vi bị chiếm. Không yêu cầu người dùng gửi mật khẩu, token hay mã MFA để “xác minh”.
+Contact the account owner through an independent trusted channel if verification is needed. Avoid sending confirmation requests solely through a mailbox or chat session that may already be within the compromised scope. Never ask users to send passwords, tokens, or MFA codes to "verify."
 
-## 4. Chọn cách cô lập theo rủi ro thực tế
+## 4. Choosing Containment Based on Real Risk
 
-### 4.1. Cân bằng tác hại an ninh và tác hại vận hành
+### 4.1. Balancing Security Harm and Operational Harm
 
-| Tình huống | Ưu tiên cô lập | Điểm phải kiểm soát |
+| Situation | Containment Priority | Critical Checkpoints |
 | --- | --- | --- |
-| Tài khoản quản trị cá nhân có phiên trái phép đang hoạt động | Chặn quyền mới, kết thúc phiên nguy hiểm và vô hiệu hóa tài khoản theo kế hoạch | Người trực còn đường quản trị sạch để xử lý tiếp |
-| Tài khoản dịch vụ nghi bị lộ nhưng chưa thấy hoạt động gây hại | Hạn chế đường truy cập, chuẩn bị danh tính thay thế, vô hiệu hóa bí mật cũ theo trình tự | Phụ thuộc và khả năng triển khai credential mới |
-| Tài khoản dịch vụ đang bị dùng để phá hoại | Cô lập tức thời phạm vi gây hại, kể cả cần tạm dừng dịch vụ theo quyết định khẩn cấp | Người chỉ huy sự cố ghi nhận ảnh hưởng và phương án duy trì dịch vụ |
-| Tài khoản quản trị PAM hoặc IdP bị chiếm | Bảo vệ mặt phẳng điều khiển và dùng kênh quản trị độc lập đã kiểm chứng | Không dựa toàn bộ vào hệ thống có thể đã mất độ tin cậy |
-| Tài khoản break-glass bị lộ | Vô hiệu hóa credential bị lộ, kích hoạt đường khẩn cấp thay thế được kiểm soát | Tránh mất toàn bộ quyền quản trị dự phòng |
-| Tài khoản dùng chung bị chiếm | Chặn credential và phiên liên quan, xác định các người dùng và tác vụ phụ thuộc | Không coi việc người dùng hợp pháp vẫn truy cập được là bằng chứng an toàn |
+| Individual admin account with active unauthorized session | Block new access, terminate dangerous session, and disable account per plan | Responder still has a clean admin path for follow-up actions |
+| Service account suspected of exposure with no harmful activity observed | Restrict access paths, prepare replacement identity, invalidate old secret sequentially | Dependencies and ability to deploy the new credential |
+| Service account actively used for destruction | Immediately isolate the harmful scope, including pausing the service under emergency decision | Incident commander records impact and service continuity plan |
+| PAM or IdP admin account compromised | Protect the control plane and use a verified independent admin channel | Do not rely entirely on a system that may have lost trustworthiness |
+| Break-glass account exposed | Invalidate exposed credential, activate a controlled alternate emergency path | Avoid losing all backup administrative access |
+| Shared account compromised | Block related credentials and sessions, identify dependent users and tasks | Do not treat continued access by legitimate users as proof of safety |
 
-Không có thứ tự duy nhất đúng cho mọi tình huống. Nếu phiên đang xóa dữ liệu, chấm dứt phiên hoặc cô lập mạng có thể phải làm trước khi thu thập đủ hồ sơ. Nếu là một dịch vụ sống còn và chưa có hoạt động phá hoại, có thể cần chuẩn bị danh tính thay thế trước khi khóa hoàn toàn.
+There is no single correct sequence for every situation. If a session is actively deleting data, terminating the session or isolating the network may need to happen before gathering full records. If it involves a mission-critical service with no destructive activity observed, a replacement identity may need to be prepared before a full lock.
 
-Điều cần tránh là trì hoãn vô thời hạn vì “sợ ảnh hưởng production”. Mọi quyết định chờ phải có người chịu trách nhiệm, biện pháp giảm rủi ro trong lúc chờ, điều kiện buộc phải hành động và thời điểm xem lại.
+What must be avoided is indefinite delay out of "fear of impacting production." Every decision to wait must have an accountable owner, interim risk-mitigation controls, conditions that trigger immediate action, and a review timestamp.
 
-### 4.2. Kiểm tra đường khôi phục trước khi thao tác
+### 4.2. Verify the Recovery Path Before Acting
 
-Đội ứng phó cần xác nhận một danh tính quản trị sạch đủ quyền thực hiện các hành động cần thiết. Danh tính sạch phải được dùng từ thiết bị và kênh phù hợp, không chỉ là một tài khoản khác trên chính máy nghi bị chiếm.
+The response team must confirm a clean administrative identity with sufficient privileges to perform necessary actions. The clean identity must be used from an appropriate device and channel, not simply another account on the same suspected compromised machine.
 
-Với tài nguyên trọng yếu, xác định trước:
+For critical resources, determine in advance:
 
-- Người nào có quyền thực hiện và ai quyết định ảnh hưởng đến dịch vụ.
-- Có thể quản trị đích qua kênh nào khi tài khoản chính bị khóa.
-- Ai giữ quyền truy cập khẩn cấp và cách kiểm soát việc sử dụng.
-- Điều kiện quay lại phương án dự phòng nếu tác vụ cô lập không thực hiện được.
+- Who has authority to execute and who decides on service impact.
+- Which channel can administer the target once the primary account is locked.
+- Who holds emergency access and how its usage is controlled.
+- Conditions for falling back to an alternate plan if containment actions fail.
 
-Phương án dự phòng không đồng nghĩa mở lại tài khoản bị chiếm. Có thể cần chuyển dịch vụ sang instance khác, dùng danh tính thay thế hoặc tạm ngừng một chức năng để giữ an toàn cho phần còn lại.
+A fallback plan does not mean reopening the compromised account. It may require failing over the service to another instance, using a replacement identity, or temporarily pausing a function to keep the rest safe.
 
-## 5. Quy trình khóa tài khoản đặc quyền bị chiếm
+## 5. Procedure for Locking a Compromised Privileged Account
 
-### Bước 1 — Mở sự cố và chỉ định người điều phối
+### Step 1 — Open the Incident and Assign Coordinators
 
-Tạo mã sự cố, ghi thời điểm phát hiện cùng múi giờ, nguồn cảnh báo, phạm vi ban đầu và người chỉ huy. Chỉ định người thao tác danh tính, người thao tác hệ thống đích, người theo dõi dịch vụ và người giữ bằng chứng. Trong nhóm nhỏ, một người có thể kiêm vai trò nhưng vẫn phải ghi rõ ai quyết định và ai thực hiện.
+Create an incident ID, record the detection timestamp with time zone, alert source, initial scope, and incident commander. Assign the identity operator, target system operator, service monitor, and evidence custodian. In a small team, one person may wear multiple hats, but it must still be clearly recorded who decides and who executes.
 
-Gắn thay đổi khẩn cấp với mã sự cố để bộ phận hỗ trợ không tự mở khóa tài khoản theo một ticket mật khẩu thông thường. Quy trình hỗ trợ cần nhận biết trạng thái đang bị giữ vì sự cố an ninh.
+Tag emergency changes with the incident ID so the helpdesk does not automatically unlock the account under a routine password ticket. Support workflows must recognize when an account is held due to a security incident.
 
-### Bước 2 — Bảo toàn bằng chứng cần thiết, không trì hoãn chặn nguy hiểm
+### Step 2 — Preserve Necessary Evidence Without Delaying Harm Prevention
 
-Thu nhận những bằng chứng có thể mất khi khóa hoặc kết thúc phiên: ID phiên, thời gian tạo, người yêu cầu, vai trò hiệu lực, nguồn thiết bị và log lệnh liên quan nếu có. Ghi tình trạng bản ghi phiên PAM trước khi chấm dứt.
+Capture evidence that may be lost upon locking or terminating sessions: session ID, creation time, requester, effective role, source device, and related command logs if available. Record the status of PAM session recordings prior to termination.
 
-Lưu bằng chứng vào nơi hạn chế truy cập, giữ thông tin nguồn và thời điểm thu thập. Nếu xuất file, có thể tính mã băm để kiểm tra tính toàn vẹn về sau. Mã băm không tự chứng minh nguồn đáng tin cậy hay thay thế lịch sử ai thu nhận và ai truy cập.
+Store evidence in an access-restricted location, preserving source information and collection timestamp. If exporting files, compute hashes to verify integrity later. A hash does not by itself prove source trustworthiness or replace the chain of who collected and accessed it.
 
-Không sao chép bí mật thô vào ticket, bảng chat hoặc ảnh chụp màn hình. Định danh credential bằng ID hoặc dấu vân tay không nhạy cảm khi cơ chế đó phù hợp.
+Do not copy raw secrets into tickets, chat threads, or screenshots. Identify credentials by ID or non-sensitive fingerprint where appropriate.
 
-Khi có hành động phá hoại đang diễn ra, ưu tiên cô lập; ghi lại bằng chứng nào chưa thể thu nhận và lý do. Không giữ phiên nguy hiểm hoạt động chỉ để hoàn thiện hồ sơ.
+When destructive actions are underway, prioritize containment; record which evidence could not be captured and why. Never keep a dangerous session active just to complete documentation.
 
-### Bước 3 — Ngăn phát sinh quyền mới
+### Step 3 — Prevent New Privilege Issuance
 
-Tùy kiến trúc, thực hiện các biện pháp phù hợp:
+Depending on architecture, apply appropriate measures:
 
-- Vô hiệu hóa hoặc chặn đăng nhập cho danh tính gốc bị chiếm.
-- Tạm dừng quyền yêu cầu, phê duyệt và nhận grant JIT của danh tính đó.
-- Thu hồi grant chưa hết hạn tại nơi thực thi quyền.
-- Chặn checkout và quyền đọc bí mật liên quan trong PAM.
-- Hủy yêu cầu truy cập đang chờ mà kẻ tấn công có thể tận dụng.
-- Chặn đường truy cập trực tiếp nếu nó bỏ qua lớp PAM được dùng để cô lập.
+- Disable or block logins for the compromised source identity.
+- Suspend the identity's ability to request, approve, and receive JIT grants.
+- Revoke unexpired grants at the privilege enforcement point.
+- Block secret checkout and read permissions in PAM.
+- Cancel pending access requests that an attacker could exploit.
+- Block direct access paths if they bypass the PAM layer used for containment.
 
-Đặc biệt kiểm tra khả năng tự phê duyệt, thay đổi policy hoặc nhận quyền qua nhóm khác. Một lệnh chặn chỉ áp dụng cho giao diện người dùng có thể không bao phủ API, agent và federation.
+Specifically check for self-approval, policy modification, or receiving privileges through other groups. A block applied only to the user interface may not cover APIs, agents, and federation.
 
-Ghi nhận kết quả từng biện pháp riêng. “Đã chặn tại PAM” và “đã chặn tại hệ thống đích” là hai bằng chứng khác nhau.
+Record the outcome of each measure separately. "Blocked in PAM" and "blocked on target system" are two distinct pieces of evidence.
 
-### Bước 4 — Xử lý phiên và quyền đã cấp
+### Step 4 — Handle Active Sessions and Granted Privileges
 
-Liệt kê phiên trong PAM đồng thời đối chiếu nguồn độc lập ở đích, IdP, cloud hoặc cơ sở dữ liệu. Cần phân biệt:
+List sessions in PAM while cross-checking independent sources at the target, IdP, cloud, or database. Distinguish between:
 
-- Phiên được PAM proxy và có thể kết thúc qua PAM.
-- Phiên trực tiếp không đi qua proxy.
-- Phiên đã chuyển quyền sang danh tính khác.
-- Kết nối ứng dụng hoặc connection pool còn giữ ngữ cảnh xác thực.
-- Tác vụ chạy nền đã được tạo từ phiên cũ.
+- Sessions proxied by PAM that can be terminated through PAM.
+- Direct sessions bypassing the proxy.
+- Sessions that have switched privileges to another identity.
+- Application connections or connection pools still holding authentication context.
+- Background tasks spawned from earlier sessions.
 
-Kết thúc những phiên thuộc phạm vi cần cô lập và xác minh ở đích. Nếu PAM báo kết thúc nhưng trên máy đích vẫn còn phiên hoặc tác vụ có đặc quyền, cần xử lý phần tồn tại đó bằng cơ chế phù hợp của đích.
+Terminate sessions within the containment scope and verify at the target. If PAM reports termination but a privileged session or task still exists on the target machine, handle the remaining artifact using the target's appropriate mechanism.
 
-Không mặc định “thu hồi phiên” đồng nghĩa dừng mọi tiến trình. Cũng không xóa mọi tiến trình của một tài khoản dịch vụ mà chưa đánh giá dữ liệu đang xử lý, cơ chế failover và ảnh hưởng tính nhất quán.
+Do not assume "session revocation" equals killing every process. Nor should you kill every process of a service account without evaluating in-flight data, failover mechanisms, and consistency impact.
 
-### Bước 5 — Vô hiệu hóa credential và cơ chế duy trì truy cập
+### Step 5 — Invalidate Credentials and Persistence Mechanisms
 
-Kiểm kê credential đã biết của tài khoản, không chỉ bí mật được quản lý trong vault. Với mỗi loại, xác định hành động vô hiệu hóa thực tế:
+Inventory known credentials for the account, not just secrets managed in the vault. For each type, determine the actual invalidation action:
 
-| Loại | Hành động cần xem xét | Điều cần xác minh thêm |
+| Type | Action to Consider | Additional Verification Needed |
 | --- | --- | --- |
-| Mật khẩu | Reset hoặc xoay vòng tại nguồn có thẩm quyền | Bản sao tại đích, phụ thuộc, phiên cũ và quyền đọc lại từ vault |
-| SSH key | Gỡ quyền chấp nhận khóa bị lộ tại các đích liên quan | Khóa khác, chứng thư SSH, phiên đang mở và đường phân phối cấu hình |
-| API key | Vô hiệu hóa key bị lộ, kiểm kê key còn lại | Token tạm đã được phát hành từ key và các tài nguyên bị truy cập |
-| Refresh token | Thu hồi theo cơ chế của hệ thống phát hành | Access token đã phát hành và phiên ứng dụng riêng |
-| Chứng thư | Thu hồi hoặc chặn chấp nhận theo cơ chế của hệ thống | Thành phần xác minh có kiểm tra thu hồi hay không |
-| Phương thức MFA | Loại bỏ hoặc tạm vô hiệu phương thức không còn tin cậy | Người tấn công có thêm phương thức mới hoặc mã khôi phục hay không |
-| Bí mật ứng dụng | Cấp giá trị mới cho thành phần sạch và vô hiệu hóa giá trị cũ | Tất cả consumer đã chuyển và môi trường cũ không đọc được giá trị mới |
+| Password | Reset or rotate at authoritative source | Copies at target, dependencies, old sessions, and re-read access from vault |
+| SSH key | Remove acceptance of exposed key on relevant targets | Other keys, SSH certificates, open sessions, and config distribution paths |
+| API key | Disable/revoke exposed key, inventory remaining keys | Short-lived tokens issued from the key and accessed resources |
+| Refresh token | Revoke per issuing system mechanism | Issued access tokens and separate application sessions |
+| Certificate | Revoke or block acceptance per system mechanism | Whether verifying components check revocation |
+| MFA method | Remove or temporarily disable untrusted method | Whether the attacker added a new method or recovery codes |
+| Application secret | Issue new value to clean components and invalidate old value | All consumers have migrated and old environments cannot read the new value |
 
-Nếu chưa biết toàn bộ credential, ghi rõ phần chưa bao phủ và áp dụng lớp chặn tại tài nguyên hoặc mạng trong lúc kiểm kê tiếp. Không tuyên bố cô lập hoàn toàn bằng cách suy diễn danh sách credential trong vault là toàn bộ danh sách có thật.
+If not all credentials are known, explicitly record the uncovered portion and apply resource-level or network-level blocks while inventorying continues. Do not declare full containment by assuming the vault credential list represents all real-world credentials.
 
-### Bước 6 — Kiểm tra cơ chế tái cấp quyền và phạm vi lan rộng
+### Step 6 — Check Re-provisioning Mechanisms and Blast Radius
 
-Một tài khoản có thể được hệ thống quản lý danh tính đồng bộ lại, một automation có thể thêm lại nhóm, hoặc một tác vụ triển khai có thể phân phối lại khóa cũ. Vì vậy, cần tìm nguồn có thẩm quyền thay vì chỉ sửa bản sao cục bộ.
+An account can be re-synced by an identity management system, an automation job can re-add groups, or a deployment task can redistribute an old key. Therefore, locate the authoritative source rather than fixing only a local copy.
 
-Kiểm tra các thay đổi trong khoảng thời gian nghi bị chiếm:
+Inspect changes made during the suspected compromise window:
 
-- Tài khoản, nhóm hoặc vai trò quản trị được thêm mới.
-- Credential, phương thức MFA hoặc ứng dụng được đăng ký thêm.
-- Policy cấp quyền và luật phê duyệt bị sửa.
-- Tác vụ định kỳ, dịch vụ hoặc cơ chế tự động hóa được tạo.
-- Cấu hình ghi log, ghi phiên hoặc cảnh báo bị giảm.
-- Quyền truy cập kho bí mật và đường đồng bộ credential bị thay đổi.
+- Newly added administrative accounts, groups, or roles.
+- Newly registered credentials, MFA methods, or applications.
+- Modified access policies and approval rules.
+- Created scheduled tasks, services, or automation mechanisms.
+- Reduced logging, session recording, or alerting configurations.
+- Modified secret vault access permissions and credential sync paths.
 
-Những dấu hiệu này mở rộng phạm vi xử lý. Khóa tài khoản ban đầu không thay thế việc xóa bỏ đường truy cập trái phép sau khi đã thu nhận bằng chứng cần thiết.
+These indicators expand the response scope. Initial account locking does not replace removing unauthorized access paths after necessary evidence has been captured.
 
-### Bước 7 — Xác minh hiệu lực và theo dõi sau khóa
+### Step 7 — Verify Effectiveness and Monitor Post-Lock
 
-Dùng nguồn quan sát độc lập để trả lời từng câu hỏi:
+Use independent observation sources to answer each question:
 
-1. Trạng thái vô hiệu hóa đã xuất hiện tại nguồn danh tính và các điểm thực thi cần thiết chưa?
-2. Yêu cầu quyền mới của danh tính đó có bị từ chối theo chính sách sự cố không?
-3. Credential bị vô hiệu hóa còn dùng được qua đường truy cập nào đã biết không?
-4. Phiên cũ và quyền tại đích đã được thu hồi đến đâu?
-5. Có hành động đặc quyền nào tiếp tục xuất hiện sau thời điểm cô lập không?
-6. Dịch vụ hợp pháp còn hoạt động theo tiêu chí đã đặt ra không?
+1. Does the disabled state appear at the identity source and required enforcement points?
+2. Are new privilege requests from that identity denied per incident policy?
+3. Can the invalidated credential still be used via any known access path?
+4. To what extent have old sessions and target-side privileges been revoked?
+5. Do any privileged actions continue to appear after the containment timestamp?
+6. Do legitimate services continue operating according to established criteria?
 
-Kiểm thử phải có phạm vi rõ ràng, được cho phép và không phát tán bí mật. Có thể dựa vào log từ chối, trạng thái credential, kiểm thử có kiểm soát hoặc bằng chứng của điểm thực thi. Không cần cố đăng nhập liên tục bằng credential nghi bị lộ để chứng minh trạng thái khóa.
+Testing must be clearly scoped, authorized, and must not leak secrets. It can rely on denial logs, credential status, controlled tests, or enforcement-point evidence. There is no need to repeatedly attempt logins with a suspected compromised credential to prove lock status.
 
-Nếu hành vi tiếp diễn, điều tra phiên tồn tại, token chưa hết hiệu lực, danh tính thứ cấp, trễ đồng bộ hoặc nguồn phát hành vẫn bị chiếm. Tăng mức cô lập theo bằng chứng thay vì lặp lại thao tác Disable.
+If activity continues, investigate surviving sessions, unexpired tokens, secondary identities, sync delays, or a still-compromised issuing source. Escalate containment based on evidence rather than repeating the Disable action.
 
-## 6. Những điểm khác nhau giữa các nền tảng
+## 6. Platform-Specific Differences
 
-Phần này là hướng dẫn nhận diện phạm vi kiểm tra. Tác vụ cụ thể phải dùng runbook đã xác nhận cho nền tảng triển khai; không coi một tên nút hoặc một lệnh của hệ thống này là tương đương với hệ thống khác.
+This section guides inspection scoping. Specific operations must use validated runbooks for the deployed platform; do not treat a button name or command in one system as equivalent to another.
 
-### 6.1. Windows và nguồn danh tính tập trung
+### 6.1. Windows and Centralized Identity Sources
 
-Vô hiệu hóa tài khoản tại directory có thể ngăn các lần xác thực mới sau khi thay đổi có hiệu lực, nhưng không bảo đảm đóng ngay phiên đăng nhập tương tác, phiên từ xa hoặc kết nối đã xác thực. Ticket hoặc ngữ cảnh xác thực hiện có cần được đánh giá theo cơ chế và chính sách của môi trường.
+Disabling an account in a directory can prevent new authentications once the change takes effect, but it does not guarantee immediate closure of interactive logon sessions, remote sessions, or already authenticated connections. Existing tickets or authentication contexts must be evaluated according to the environment's mechanisms and policies.
 
-Đội ứng phó cần kiểm tra sự lan truyền của thay đổi, các máy đích có thể truy cập, kết nối quản trị còn tồn tại và tác vụ dùng tài khoản đó. Một tài khoản quản trị domain bị chiếm cũng đặt ra câu hỏi liệu các thành phần danh tính hoặc credential khác đã bị tác động hay chưa.
+The response team must check change propagation, reachable target hosts, surviving administrative connections, and tasks running under that account. A compromised domain admin account also raises the question of whether other identity components or credentials have been affected.
 
-Không khóa hàng loạt mọi tài khoản có tên giống nhau. Tài khoản cục bộ trên từng máy và tài khoản domain có thể là các danh tính khác nhau; cần xác định đúng nguồn và ID.
+Do not bulk-lock every account sharing the same name. Local accounts on individual machines and domain accounts can be distinct identities; identify the exact source and ID.
 
-### 6.2. Linux và SSH
+### 6.2. Linux and SSH
 
-Khóa mật khẩu hoặc đổi shell không đủ để mặc định mọi phương thức SSH đều bị chặn. Kết quả phụ thuộc cấu hình xác thực, cơ chế quản lý tài khoản và cách máy chủ thực thi chính sách. Khóa công khai, chứng thư, đăng nhập qua danh tính tập trung và phiên cũ cần được kiểm tra riêng.
+Locking a password or changing a login shell is not enough to assume all SSH authentication methods are blocked. The outcome depends on authentication configuration, account management mechanisms, and how the server enforces policy. Public keys, certificates, centralized identity logins, and existing sessions must be checked separately.
 
-Một kết nối SSH đã xác thực có thể còn cung cấp các kênh đang mở. Việc gỡ khóa khỏi nơi chấp nhận khóa không tự đóng kết nối cũ. Sau khi chặn khóa, kiểm tra phiên, quyền sudo, tài khoản root được truy cập thông qua phiên và tác vụ đã chạy nền.
+An authenticated SSH connection may still hold open channels. Removing a key from accepted locations does not automatically close existing connections. After blocking the key, inspect sessions, sudo privileges, root accounts accessed via the session, and background tasks launched from it.
 
-Nếu cấu hình khóa được một hệ thống khác phân phối, sửa đúng nguồn phân phối hoặc chặn việc tái cấp trong phạm vi sự cố. Sửa riêng một file tại đích có thể bị đồng bộ ghi lại sau đó.
+If key configuration is distributed by another system, fix the authoritative distribution source or block re-provisioning within the incident scope. Editing a single file on the target alone may be overwritten by synchronization later.
 
-### 6.3. Cloud, federation và token
+### 6.3. Cloud, Federation, and Tokens
 
-Danh tính quản trị cloud có thể nhận quyền qua federation, role hoặc token tạm thời. Vô hiệu hóa danh tính đầu vào không tự chứng minh token đã phát hành mất hiệu lực tại mọi dịch vụ.
+Cloud administrative identities may receive privileges via federation, roles, or temporary tokens. Disabling the upstream identity does not automatically prove issued tokens are invalidated across all services.
 
-Đặc biệt, hệ thống xác minh access token tự chứa theo cách cục bộ có thể tiếp tục chấp nhận token đến khi hết hạn, trừ khi có cơ chế khác để từ chối. Thu hồi refresh token thường nhằm ngăn phát hành token tiếp; cần kiểm tra riêng khả năng vô hiệu access token và phiên tài nguyên.
+In particular, systems that validate self-contained access tokens locally may continue accepting tokens until expiration unless another rejection mechanism exists. Revoking a refresh token typically prevents issuing further tokens; the ability to invalidate existing access tokens and resource sessions must be verified separately.
 
-Biện pháp bổ sung có thể nằm ở chính sách ủy quyền của tài nguyên, điều kiện truy cập, điểm trung gian hoặc mạng, tùy nền tảng. Không tự suy luận rằng một chính sách deny áp dụng cho mọi token và mọi dịch vụ; phải xác minh phạm vi thực thi.
+Additional controls may reside in resource authorization policies, access conditions, intermediaries, or the network, depending on the platform. Do not assume a deny policy applies to all tokens and all services; verify enforcement scope.
 
-### 6.4. Cơ sở dữ liệu và ứng dụng
+### 6.4. Databases and Applications
 
-Khóa tài khoản cơ sở dữ liệu có thể tác động khác nhau đến kết nối đã mở. Connection pool của ứng dụng có thể giữ kết nối trong thời gian dài. Đội ứng phó cần kiểm tra cơ chế kết thúc phiên, giao dịch đang chạy và cách ứng dụng nhận credential mới.
+Locking a database account can affect open connections differently. Application connection pools may hold connections for extended periods. The response team must check session termination mechanisms, running transactions, and how applications obtain new credentials.
 
-Với ứng dụng có phiên riêng, logout ở IdP không nhất thiết làm mất ngay phiên tại ứng dụng. Cần xác định nơi quản lý session, thời hạn và hành động thu hồi thực sự.
+For applications maintaining their own sessions, logging out at the IdP does not necessarily terminate application sessions immediately. Determine where sessions are managed, their lifetimes, and actual revocation actions.
 
-Nếu tài khoản dùng cho cả công việc quản trị tương tác và kết nối ứng dụng, sự cố cho thấy một phụ thuộc nguy hiểm. Trước mắt phải cô lập theo tình hình thực tế; sau đó tách danh tính và quyền để giảm ảnh hưởng của lần xử lý tiếp theo.
+If an account is used for both interactive administration and application connections, the incident exposes a dangerous dependency. Immediately contain based on reality; afterward, separate identities and permissions to reduce the impact of future responses.
 
-## 7. Xử lý riêng tài khoản dịch vụ
+## 7. Dedicated Handling for Service Accounts
 
-### 7.1. Vì sao khóa ngay có thể làm sự cố phức tạp hơn
+### 7.1. Why Immediate Locking Can Complicate an Incident
 
-Tài khoản dịch vụ có thể được nhiều consumer sử dụng: ứng dụng, tác vụ sao lưu, agent triển khai hoặc bộ giám sát. Khóa tài khoản ở nguồn có thể làm hỏng lần kết nối tiếp theo trong khi các kết nối cũ vẫn hoạt động, khiến ảnh hưởng xuất hiện rải rác và khó chẩn đoán.
+A service account may be used by multiple consumers: applications, backup jobs, deployment agents, or monitoring collectors. Locking the account at the source may break subsequent connections while old connections remain active, causing scattered, hard-to-diagnose failures.
 
-Không lấy việc dịch vụ “vẫn xanh” ngay sau thao tác làm bằng chứng mọi thứ ổn định. Cần quan sát cả thời điểm làm mới token, khởi động lại instance và tái kết nối.
+Do not take a service remaining "green" immediately after an action as proof that everything is stable. Observe through token refresh cycles, instance restarts, and reconnections.
 
-### 7.2. Trình tự thay thế có kiểm soát
+### 7.2. Controlled Replacement Sequence
 
-Trong tình huống cho phép chuyển đổi trước khi khóa hoàn toàn, có thể tổ chức như sau:
+In situations permitting migration before full locking, organize as follows:
 
-1. Xác định chủ sở hữu dịch vụ và danh sách consumer thực tế từ cấu hình cùng log sử dụng.
-2. Hạn chế quyền và đường mạng mà credential bị lộ có thể dùng trong thời gian chuyển đổi.
-3. Tạo danh tính thay thế với quyền tối thiểu, có thời hạn nếu thích hợp.
-4. Cấp bí mật mới cho consumer sạch qua kênh quản lý bí mật được kiểm soát.
-5. Chuyển consumer, kiểm tra các thao tác nghiệp vụ thiết yếu và lần tái xác thực.
-6. Vô hiệu hóa credential cũ, kết thúc các kết nối thuộc phạm vi cô lập.
-7. Xác minh không còn consumer hợp pháp và hoạt động trái phép dùng danh tính cũ.
-8. Giữ danh tính cũ ở trạng thái phục vụ điều tra theo chính sách lưu giữ, thay vì vội xóa.
+1. Identify the service owner and the actual consumer list from configs and usage logs.
+2. Restrict permissions and network paths usable by the exposed credential during transition.
+3. Create a replacement identity with least privilege and time bounds if appropriate.
+4. Provision the new secret to clean consumers via a controlled secret management channel.
+5. Migrate consumers, verifying critical business operations and re-authentication cycles.
+6. Invalidate the old credential and terminate connections within the containment scope.
+7. Verify no legitimate consumers or unauthorized activity remain on the old identity.
+8. Retain the old identity in a disabled state for investigation per retention policy rather than rushing to delete it.
 
-Nếu môi trường không hỗ trợ chồng lấn credential, phải lập kế hoạch chuyển đổi phù hợp hoặc chấp nhận gián đoạn có điều phối. Không tự giả định luôn có hai key đồng thời hoặc có thể xoay mật khẩu mà không cần khởi động lại dịch vụ.
+If the environment does not support overlapping credentials, plan an appropriate cutover or accept a coordinated outage. Do not assume two keys can always coexist or that a password can be rotated without restarting services.
 
-Nếu đang có hành động phá hoại hoặc nguy cơ rõ ràng vượt khả năng giảm thiểu, không dùng trình tự chuyển đổi dài để trì hoãn cô lập. Người chỉ huy quyết định phương án ngừng hoặc hạn chế dịch vụ trong phạm vi khẩn cấp.
+If destructive activity is underway or clear risk exceeds mitigation capability, do not use a lengthy transition sequence to delay containment. The incident commander decides on stopping or restricting the service under emergency authority.
 
-### 7.3. Không đưa bí mật mới vào nơi chưa tin cậy
+### 7.3. Do Not Deliver New Secrets to Untrusted Environments
 
-Giả sử workload đã bị kiểm soát. Đổi mật khẩu trong vault nhưng vẫn cho workload đó đọc bí mật mới có thể chỉ chuyển từ một credential bị lộ sang một credential mới cũng bị lộ.
+Suppose a workload has been compromised. Rotating the password in the vault while still allowing that workload to read the new secret may merely trade one exposed credential for a newly exposed credential.
 
-Kế hoạch phải kết hợp xử lý môi trường chạy: cô lập, khôi phục từ nguồn tin cậy hoặc thay workload, kiểm tra quyền đọc vault và hạn chế bootstrap credential. Cần xác định điểm nào đã đủ tin cậy để nhận credential mới trước khi cấp phát.
+The plan must combine handling the runtime environment: isolating, rebuilding from a trusted source or replacing the workload, reviewing vault read permissions, and restricting bootstrap credentials. Determine when an environment is sufficiently trusted before issuing new credentials.
 
-## 8. Tài khoản quản trị PAM, IdP và break-glass
+## 8. PAM Admin, IdP Admin, and Break-Glass Accounts
 
-### 8.1. Khi mặt phẳng điều khiển cũng nằm trong phạm vi bị chiếm
+### 8.1. When the Control Plane Is Also Within Compromised Scope
 
-Nếu tài khoản quản trị PAM bị chiếm, log và kết quả thao tác do PAM cung cấp có thể chưa đủ làm nguồn xác nhận duy nhất. Kẻ tấn công có thể có khả năng sửa policy, tạo người dùng, xuất bí mật hoặc thay đổi cấu hình ghi phiên tùy quyền đã nắm giữ.
+If a PAM admin account is compromised, logs and operation results reported by PAM may not be sufficient as the sole source of confirmation. An attacker may have been able to modify policies, create users, export secrets, or alter session recording configurations depending on privileges held.
 
-Đội ứng phó cần dùng kênh quản trị độc lập đã được chuẩn bị và đối chiếu với bằng chứng ở đích hoặc nơi thu log riêng. Có thể phải giảm kết nối của thành phần PAM bị ảnh hưởng, bảo toàn dữ liệu và ngăn nó tiếp tục phân phối credential cho đến khi khôi phục được độ tin cậy.
+The response team must use a pre-prepared independent admin channel and cross-check against evidence on targets or a separate log collector. It may be necessary to isolate network connectivity of affected PAM components, preserve data, and prevent further credential distribution until trust is restored.
 
-Phạm vi xoay vòng không thể xác định chỉ từ tên tài khoản quản trị PAM: cần đánh giá nó có thể đọc, phê duyệt hoặc lấy những bí mật nào trong cửa sổ sự cố.
+Rotation scope cannot be determined solely from the PAM admin account name: assess which secrets it could read, approve, or retrieve during the incident window.
 
-### 8.2. Tài khoản khẩn cấp bị chiếm
+### 8.2. Compromised Emergency Accounts
 
-Tài khoản break-glass phải được xử lý như một danh tính đặc quyền có rủi ro cao. Không miễn khóa chỉ vì nó phục vụ tình huống khẩn cấp. Đồng thời, trước khi vô hiệu hóa đường cuối cùng, cần xác nhận đường thay thế sạch hoặc phương án truy cập ngoài băng phù hợp.
+Break-glass accounts must be treated as high-risk privileged identities. Do not exempt them from locking simply because they serve emergency scenarios. At the same time, before disabling the last path, confirm a clean alternate path or appropriate out-of-band access option.
 
-Sau khi dùng một credential khẩn cấp trong xử lý sự cố, tổ chức phải đánh giá việc thay bí mật, thu hồi phiên, ghi nhận người sử dụng và trả trạng thái về chế độ bảo quản bình thường. Việc có mặt nhiều người không thay thế bằng chứng kỹ thuật về hành động đã thực hiện.
+After using an emergency credential during incident handling, the organization must evaluate secret replacement, session revocation, user attribution, and returning the account to normal custody. Having multiple witnesses present does not replace technical evidence of actions taken.
 
-## 9. Mẫu hồ sơ quyết định và bằng chứng
+## 9. Decision and Evidence Record Template
 
-Mẫu dưới đây chỉ minh họa dữ liệu nghiệp vụ; đây không phải cấu hình cho một sản phẩm PAM và không chứa lệnh thực thi. Các ID đều là dữ liệu giả.
+The template below illustrates operational data only; it is not a configuration for any PAM product and contains no executable commands. All IDs are synthetic data.
 
 ```yaml
 incident:
@@ -309,7 +309,7 @@ incident:
   state: CONTAINMENT_IN_PROGRESS
   detectedAt: "2026-11-27T09:10:00+07:00"
   commander: ir-lead-demo
-  trigger: "Phiên quản trị ngoài lịch và thay đổi quyền chưa được phê duyệt"
+  trigger: "Off-schedule administrative session and unapproved privilege change"
 identity:
   authority: corporate-directory-demo
   stableId: user-demo-7f31
@@ -325,8 +325,8 @@ scope:
 decision:
   approvedAction: DISABLE_AND_REVOKE
   approvedBy: ir-lead-demo
-  reason: "Nguy cơ thay đổi quyền trái phép đang tiếp diễn"
-  operationalImpact: "Tạm dừng thao tác quản trị của một người dùng"
+  reason: "Ongoing risk of unauthorized privilege changes"
+  operationalImpact: "Temporary pause of administrative operations for one user"
   cleanRecoveryPathRef: recovery-path-demo-03
 actions:
   - type: BLOCK_NEW_ACCESS
@@ -348,133 +348,133 @@ verification:
   containmentConclusion: PARTIAL
 next:
   owner: identity-responder-demo
-  action: "Xác minh token và quyền đã được cấp trước thời điểm khóa"
+  action: "Verify tokens and privileges granted prior to lock timestamp"
 ```
 
-Điểm đáng chú ý là `accountState: DISABLED` nhưng kết luận vẫn là `PARTIAL` do token chưa được kiểm chứng. Hồ sơ tốt thể hiện được khoảng trống; không biến “chưa biết” thành “đã an toàn”.
+Notably, `accountState: DISABLED` yet the conclusion remains `PARTIAL` because downstream tokens are unverified. A good record surfaces gaps; it does not turn "unknown" into "safe."
 
-Với mỗi thao tác, nên lưu người thực hiện, thời gian bắt đầu và xác nhận, đích tác động, kết quả trả về, bằng chứng độc lập, lỗi và ảnh hưởng quan sát được. Tham chiếu bằng chứng nên trỏ tới nơi được bảo vệ; không đặt credential thô trong hồ sơ.
+For each operation, record the actor, start and confirmation timestamps, affected target, returned result, independent evidence, errors, and observed impact. Evidence references should point to protected storage; never place raw credentials in the record.
 
-## 10. Ví dụ diễn tiến và cách kết luận
+## 10. Example Progression and Conclusions
 
-### 10.1. Ví dụ tài khoản cá nhân có đường truy cập trực tiếp
+### 10.1. Example: Individual Account with Direct Access Path
 
-| Thời điểm minh họa | Quan sát hoặc hành động | Kết luận đúng tại thời điểm đó |
+| Illustrative Time | Observation or Action | Accurate Conclusion at That Time |
 | --- | --- | --- |
-| 09:10 | Cảnh báo thay đổi quyền trái phép từ tài khoản quản trị | Có sự kiện cần xử lý, phạm vi còn đang xác minh |
-| 09:12 | Chỉ huy quyết định cô lập; xác nhận đường quản trị sạch | Có thẩm quyền và phương tiện thực hiện |
-| 09:13 | Chặn đăng nhập và cấp JIT mới | Đã giảm khả năng tạo truy cập mới qua các điểm vừa chặn |
-| 09:14 | PAM xác nhận đóng phiên proxy | Cần đối chiếu đích và tìm phiên trực tiếp |
-| 09:16 | Đích vẫn có một phiên trực tiếp cùng danh tính | Cô lập chưa hoàn tất |
-| 09:18 | Kết thúc phiên trực tiếp, thu hồi quyền tạm, vô hiệu hóa credential bị lộ | Các đường đã biết được xử lý, tiếp tục kiểm tra quyền thứ cấp |
-| 09:22 | Chưa thấy hành động tiếp diễn; phát hiện một key được tạo trong cửa sổ sự cố | Phải mở rộng xử lý key, chưa đóng sự cố |
-| 09:28 | Key bị vô hiệu hóa và kiểm tra hiệu lực đạt yêu cầu | Có thể ghi nhận cô lập phạm vi đã xác định, vẫn tiếp tục điều tra |
+| 09:10 | Alert for unauthorized privilege change from admin account | Event requiring response exists; scope still under verification |
+| 09:12 | Commander decides to contain; clean admin path confirmed | Authority and means to execute are established |
+| 09:13 | Login and new JIT grants blocked | Ability to establish new access via those blocked points is reduced |
+| 09:14 | PAM confirms closing proxy session | Need to verify at target and check for direct sessions |
+| 09:16 | Target still holds a direct session for the same identity | Containment is not yet complete |
+| 09:18 | Direct session terminated, temporary privileges revoked, exposed credential invalidated | Known paths handled; continue checking secondary privileges |
+| 09:22 | No ongoing actions observed; discovered an API key created during incident window | Must expand response to cover the key; do not close incident |
+| 09:28 | Key invalidated and effectiveness checks pass | Containment of identified scope can be recorded; investigation continues |
 
-Các mốc thời gian này phục vụ bài tập, không phải SLA áp dụng chung. Thời gian xử lý và mức độ thu nhận bằng chứng phải phù hợp nguy hiểm thực tế.
+These timestamps are for exercise purposes, not universal SLAs. Response speed and evidence capture depth must match actual threat severity.
 
-### 10.2. Ví dụ tài khoản dịch vụ trong ứng dụng thanh toán
+### 10.2. Example: Service Account in a Payment Application
 
-Một ứng dụng dùng tài khoản dịch vụ để gọi hệ thống đối soát. API key của tài khoản xuất hiện trong vị trí không được phép. Chưa có bằng chứng phá hoại, nhưng có truy cập từ nguồn lạ.
+An application uses a service account to call a reconciliation system. The account's API key appears in an unauthorized location. There is no evidence of destruction yet, but access from an unfamiliar source is observed.
 
-Nếu khóa toàn bộ tài khoản ngay, hoạt động đối soát có thể dừng. Nếu chỉ đổi key và giữ workload bị nghi nhiễm quyền đọc vault, key mới có thể bị lấy tiếp.
+Locking the entire account immediately could halt reconciliation. Merely rotating the key while letting the suspected compromised workload keep vault read permissions could allow the new key to be stolen again.
 
-Phương án có thể gồm: chặn nguồn không hợp lệ ở điểm thực thi phù hợp, chuẩn bị một consumer sạch, cấp danh tính mới chỉ có quyền cần thiết, chuyển lưu lượng được kiểm soát, vô hiệu hóa key cũ và theo dõi cả lỗi nghiệp vụ lẫn dấu hiệu tiếp tục sử dụng key bị lộ. Biện pháp giới hạn nguồn chỉ là một lớp giảm thiểu; không biến key đã lộ thành bí mật an toàn trở lại.
+A viable plan may include: blocking the unauthorized source at an appropriate enforcement point, preparing a clean consumer, issuing a new identity with only required permissions, shifting traffic under control, invalidating the old key, and monitoring both business errors and signs of continued use of the exposed key. Source restriction is only a mitigation layer; it does not make an exposed key safe again.
 
-Nếu sau đó xuất hiện hành vi xóa dữ liệu, tiêu chí quyết định thay đổi: đội ứng phó có thể cần chặn ngay quyền gây hại và chấp nhận gián đoạn theo thẩm quyền khẩn cấp.
+If data deletion behavior appears later, the decision criteria change: the response team may need to immediately block the harmful privilege and accept downtime under emergency authority.
 
-## 11. Điều kiện giữ khóa, khôi phục và đóng phần cô lập
+## 11. Conditions to Maintain Lock, Restore, and Close Containment
 
-### 11.1. Khi nào tiếp tục giữ khóa
+### 11.1. When to Keep the Lock in Place
 
-Giữ khóa nếu chưa xác định được môi trường sử dụng sạch, còn hoạt động trái phép, chưa kiểm soát được cơ chế cấp credential hoặc còn khoảng trống quan trọng trong thu hồi phiên. Nhu cầu công việc của chủ tài khoản không tự làm mất những điều kiện này.
+Keep the account locked if a clean operating environment has not been established, unauthorized activity persists, credential issuance mechanisms are not yet controlled, or significant gaps remain in session revocation. Business needs of the account owner do not automatically override these conditions.
 
-Nếu người dùng hợp pháp cần tiếp tục công việc, cân nhắc danh tính thay thế có phạm vi và thời hạn ngắn, được giám sát, thay vì mở lại toàn bộ quyền cũ.
+If the legitimate user must continue work, consider a temporary, narrowly scoped replacement identity under monitoring rather than restoring all prior privileges.
 
-### 11.2. Mở lại tài khoản là một quyết định phục hồi riêng
+### 11.2. Reopening an Account Is a Separate Recovery Decision
 
-Trước khi khôi phục, cần có bằng chứng phù hợp cho các điều kiện sau:
+Before restoring access, appropriate evidence must satisfy the following conditions:
 
-- Danh tính người sử dụng và quyền cần thiết đã được xác minh.
-- Nguyên nhân bị chiếm đã được xử lý ở mức đủ để tái sử dụng danh tính.
-- Credential cũ và phương thức xác thực không còn tin cậy đã được vô hiệu hóa.
-- Thiết bị hoặc workload nhận quyền mới đạt yêu cầu tin cậy.
-- Những quyền hoặc cơ chế truy cập trái phép đã được xử lý.
-- Quyền khôi phục đã được rà lại theo least privilege, ưu tiên JIT/JEA khi phù hợp.
-- Có người phê duyệt, thời điểm thực hiện và giám sát tăng cường sau khôi phục.
+- The user identity and required privileges have been verified.
+- The root cause of compromise has been addressed sufficiently to reuse the identity.
+- Old credentials and untrusted authentication methods have been invalidated.
+- The device or workload receiving new access meets trust requirements.
+- Unauthorized privileges or access mechanisms have been remediated.
+- Restored privileges have been reviewed for least privilege, preferring JIT/JEA where appropriate.
+- An approver, execution time, and heightened post-recovery monitoring are in place.
 
-Không khôi phục nguyên trạng chỉ vì đã đổi mật khẩu. Nếu chưa thể chứng minh danh tính cũ an toàn hoặc việc giữ lại không phù hợp, tổ chức có thể chọn thay thế danh tính theo quy trình riêng.
+Do not restore as-is simply because the password was changed. If the old identity cannot be proven safe or retaining it is inappropriate, the organization may choose to replace the identity through a separate workflow.
 
-### 11.3. Tiêu chí kết thúc phần cô lập
+### 11.3. Criteria for Closing the Containment Phase
 
-Phần cô lập có thể được ghi nhận đạt yêu cầu khi các đường truy cập trong phạm vi đã xác định bị chặn hoặc bị kiểm soát theo quyết định có thẩm quyền, bằng chứng hiệu lực đã được lưu và những rủi ro còn lại có người xử lý cùng thời điểm xem lại.
+Containment may be recorded as achieved when access paths within the identified scope are blocked or controlled by authorized decision, effectiveness evidence is preserved, and remaining risks have assigned owners and review timestamps.
 
-Điều đó không đồng nghĩa toàn bộ sự cố đã đóng. Điều tra nguồn gốc, đánh giá phạm vi dữ liệu, khôi phục hệ thống và cải tiến kiểm soát vẫn có thể tiếp tục.
+That does not mean the entire incident is closed. Root cause investigation, data impact assessment, system recovery, and control improvements may still continue.
 
-Nếu còn một access token chưa vô hiệu hóa được, phải mô tả thời hạn, tài nguyên có thể truy cập và biện pháp hạn chế trong lúc chờ. Không ghi “cô lập hoàn toàn” khi một đường có khả năng gây hại vẫn chưa được xử lý.
+If an access token remains that cannot be invalidated yet, document its expiration, accessible resources, and interim restrictions. Never record "fully contained" while a potentially harmful path remains unaddressed.
 
-## 12. Sai lầm thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao không đủ hoặc gây hại | Cách sửa |
+| Mistake | Why Insufficient or Harmful | Fix |
 | --- | --- | --- |
-| Chỉ khóa checkout trong vault | Bí mật đã lấy ra và truy cập trực tiếp có thể còn dùng được | Xử lý credential, phiên và điểm thực thi tại đích |
-| Chỉ đổi mật khẩu | Token, key và phiên cũ có thể không bị ảnh hưởng | Kiểm kê từng loại credential cùng quyền đã cấp |
-| Tin thông báo “session terminated” duy nhất từ PAM | Đích có thể còn kết nối hoặc tác vụ khác | Đối chiếu nguồn độc lập tại tài nguyên |
-| Khóa sai tài khoản vì trùng tên | Tài khoản cục bộ và tập trung có thể khác nhau | Dùng ID ổn định và nguồn có thẩm quyền |
-| Xóa tài khoản để xử lý nhanh | Mất quan hệ nhận diện và có thể làm đứt phụ thuộc | Ưu tiên vô hiệu hóa, bảo toàn định danh và bằng chứng |
-| Cấp bí mật mới cho workload chưa sạch | Kẻ tấn công có thể đọc lại bí mật mới | Xử lý môi trường và quyền truy cập vault trước cấp phát |
-| Mở khóa theo yêu cầu hỗ trợ thông thường | Có thể tái mở đường cho người tấn công | Gắn trạng thái giữ khóa với mã sự cố và thẩm quyền phục hồi |
-| Chờ thu đủ log trong khi phá hoại đang diễn ra | Tăng tác hại và phạm vi sự cố | Cô lập ưu tiên, ghi phần bằng chứng chưa thu được |
-| Tự mở lại khi credential mới gây lỗi dịch vụ | Đưa quyền bị chiếm hoạt động trở lại | Dùng phương án dự phòng sạch và quyết định của chỉ huy |
-| Ghi mật khẩu mới vào ticket | Tạo thêm điểm lộ bí mật và người có quyền truy cập | Chỉ ghi ID tham chiếu, dùng kênh phân phối bí mật phù hợp |
-| Xem không có log mới là bằng chứng chắc chắn | Pipeline log có thể trễ, mất hoặc bị sửa | Kiểm tra sức khỏe log và kết hợp trạng thái tại đích |
-| Bỏ qua nguồn đồng bộ quyền | Nhóm hoặc credential cũ có thể được cấp lại | Chặn hoặc sửa nguồn có thẩm quyền trong phạm vi sự cố |
+| Only blocking checkout in the vault | Already retrieved secrets and direct access may still work | Handle credentials, sessions, and enforcement points at targets |
+| Only changing the password | Old tokens, keys, and sessions may remain unaffected | Inventory each credential type alongside granted privileges |
+| Trusting a single "session terminated" message from PAM | Target may still have other connections or tasks | Cross-check independent sources at the resource |
+| Locking the wrong account due to name collision | Local and centralized accounts may differ | Use stable IDs and authoritative sources |
+| Deleting the account for a quick fix | Loses attribution relationships and can break dependencies | Prioritize disabling, preserving identity and evidence |
+| Delivering new secrets to an unclean workload | Attacker can immediately read the new secret | Remediate environment and vault access before issuance |
+| Unlocking via routine helpdesk requests | Can reopen the path for the attacker | Tie lock hold status to incident ID and recovery authority |
+| Waiting to collect full logs during active destruction | Increases harm and incident blast radius | Prioritize containment, log uncollected evidence gaps |
+| Re-enabling old account when new credential causes outage | Reactivates compromised access | Use clean fallback plan and commander decision |
+| Writing the new password into a ticket | Creates additional secret exposure and wider access | Record only reference IDs, use proper secret distribution channels |
+| Treating absence of new logs as definitive proof | Log pipeline may be delayed, dropped, or tampered with | Check log pipeline health combined with target state |
+| Ignoring privilege synchronization sources | Old groups or credentials may be re-provisioned | Block or fix authoritative source within incident scope |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Tình huống 1 — Đã disable nhưng thao tác vẫn tiếp diễn
+### Scenario 1 — Disabled Yet Operations Continue
 
-SOC xác nhận tài khoản quản trị bị vô hiệu hóa tại IdP. Mười phút sau, log cơ sở dữ liệu vẫn có truy vấn thay đổi quyền dưới cùng tài khoản đích.
+SOC confirms the admin account is disabled at the IdP. Ten minutes later, database logs still show privilege-altering queries under the same target account.
 
-Hãy xác định ít nhất bốn giả thuyết và bằng chứng cần kiểm tra.
+Identify at least four hypotheses and the evidence to check.
 
-**Gợi ý phân tích:** Có thể còn kết nối cơ sở dữ liệu đã xác thực; phiên trực tiếp không thuộc PAM; credential đích khác với danh tính IdP; hoặc một dịch vụ dùng chung tài khoản đang tiếp tục chạy. Cũng cần kiểm tra độ trễ và mốc thời gian của log để không nhầm thời điểm sự kiện với thời điểm thu nhận. Với từng giả thuyết, tìm ID phiên, thời điểm xác thực, nguồn kết nối và nguồn cấp quyền tương ứng.
+**Analysis hint:** An authenticated database connection may still exist; a direct session outside PAM may be active; the target credential may differ from the IdP identity; or a service sharing the account may still be running. Also check log latency and timestamps so ingestion time is not confused with event time. For each hypothesis, retrieve the corresponding session ID, authentication timestamp, connection source, and privilege-granting source.
 
-### Tình huống 2 — Tài khoản sao lưu bị lộ
+### Scenario 2 — Exposed Backup Account
 
-Tài khoản sao lưu có quyền rộng trên nhiều hệ thống. Chủ dịch vụ đề nghị chờ hết cuối tuần mới đổi mật khẩu vì sợ lỗi tác vụ.
+A backup account holds broad privileges across many systems. The service owner requests waiting until after the weekend to change the password out of fear of job failures.
 
-Hãy đề xuất cách quyết định mà vẫn kiểm soát nguy cơ.
+Propose how to make a decision while keeping risk under control.
 
-**Gợi ý phân tích:** Xác định hành vi đang xảy ra, phạm vi quyền, thời điểm backup tiếp theo và phương án thay thế. Nếu cho phép chuyển đổi có kiểm soát, phải có giới hạn truy cập trong lúc chờ, chủ sở hữu từng consumer, thời hạn rõ và điều kiện chuyển sang cô lập ngay. Không chấp nhận thời điểm chờ chỉ dựa trên sự thuận tiện. Tránh coi bản sao lưu là an toàn nếu cùng danh tính có thể sửa hoặc xóa chúng.
+**Analysis hint:** Identify ongoing behavior, privilege scope, next backup schedule, and fallback options. If a controlled transition is allowed, require interim access restrictions, owners per consumer, an explicit deadline, and triggers for immediate containment. Do not accept waiting solely for convenience. Avoid assuming backups are safe if the same identity can modify or delete them.
 
-### Tình huống 3 — Khóa key nhưng token còn hiệu lực
+### Scenario 3 — Key Locked Yet Tokens Remain Valid
 
-Một key quản trị cloud đã bị vô hiệu hóa. Đội ứng phó biết trước đó key được dùng để nhận quyền tạm.
+A cloud admin key has been disabled. The response team knows the key was previously used to obtain temporary privileges.
 
-Hãy giải thích vì sao chưa thể kết luận hoàn tất cô lập.
+Explain why full containment cannot yet be concluded.
 
-**Gợi ý phân tích:** Cần xác định token hoặc phiên tạm đã được phát hành, quyền thực tế, thời hạn và khả năng thu hồi tại dịch vụ đích. Nếu không thu hồi ngay được, phải kiểm soát quyền hoặc đường truy cập bằng cơ chế có hiệu lực với token đó và theo dõi đến khi hết rủi ro. Đồng thời kiểm tra các danh tính hoặc key mới được tạo trong cửa sổ sự cố.
+**Analysis hint:** Identify issued temporary tokens or sessions, effective permissions, lifetimes, and revocation capability at target services. If immediate revocation is not possible, restrict privileges or access paths using mechanisms effective against those tokens and monitor until risk expires. Also check for newly created identities or keys during the incident window.
 
-### Tình huống 4 — Yêu cầu mở lại gấp
+### Scenario 4 — Urgent Reopen Request
 
-Người quản trị hợp pháp xác nhận đã đổi mật khẩu và muốn mở lại đầy đủ quyền để xử lý production. Máy làm việc của họ vẫn đang bị điều tra.
+The legitimate administrator confirms they changed their password and wants full privileges reopened to troubleshoot production. Their workstation is still under investigation.
 
-Hãy đưa ra phương án phục hồi tạm thời.
+Propose an interim recovery approach.
 
-**Gợi ý phân tích:** Giữ trạng thái khóa của danh tính hoặc đường sử dụng chưa đáng tin cậy, bố trí thiết bị quản trị sạch và quyền thay thế tối thiểu có thời hạn. Ghi phê duyệt, theo dõi phiên và điều kiện thu hồi. Việc xác nhận của chủ tài khoản là một phần thông tin, chưa thay thế kiểm tra môi trường và credential.
+**Analysis hint:** Keep the untrusted identity or access path locked, arrange a clean administrative device and temporary least-privilege replacement access. Record approval, monitor sessions, and set revocation conditions. Account owner confirmation is one data point, not a substitute for checking the environment and credentials.
 
-## 14. Checklist vận hành ngắn
+## 14. Short Operational Checklist
 
-Trước khi ghi nhận hoàn tất hành động khóa, người điều phối cần trả lời được:
+Before recording completion of the locking action, the coordinator should be able to answer:
 
-- Đã xác định đúng ID tài khoản, nguồn danh tính và các vai trò hiệu lực chưa?
-- Đã có đường quản trị sạch cùng người quyết định ảnh hưởng vận hành chưa?
-- Đã chặn cấp quyền mới qua IdP, PAM, JIT và đường trực tiếp thuộc phạm vi chưa?
-- Đã xử lý phiên đang mở, credential và quyền đã cấp đến mức nào?
-- Đã kiểm tra phụ thuộc dịch vụ và ngăn cấp lại credential bị lộ chưa?
-- Đã xác minh bằng chứng tại điểm thực thi cùng nguồn quan sát độc lập chưa?
-- Đã ghi rõ khoảng trống, người chịu trách nhiệm và điều kiện mở rộng cô lập chưa?
-- Đã ngăn quy trình hỗ trợ thông thường tự mở lại tài khoản đang giữ vì sự cố chưa?
-- Đã tách quyết định mở lại tài khoản khỏi việc hoàn tất thao tác Disable chưa?
+- Have the exact account ID, identity source, and effective roles been identified?
+- Is a clean administrative path established along with an operational impact decision-maker?
+- Has new privilege issuance been blocked across IdP, PAM, JIT, and in-scope direct paths?
+- To what extent have open sessions, credentials, and granted privileges been handled?
+- Have service dependencies been checked and re-provisioning of exposed credentials prevented?
+- Has effectiveness been verified with evidence at enforcement points and independent observation sources?
+- Are gaps, accountable owners, and containment expansion conditions clearly documented?
+- Have routine helpdesk workflows been prevented from automatically unlocking an incident-held account?
+- Has the decision to reopen the account been separated from completing the Disable operation?
 
-Khóa tài khoản đặc quyền có hiệu quả khi nó làm mất khả năng tiếp tục gây hại trong phạm vi đã xác định, có bằng chứng kiểm chứng và có đường phục hồi được kiểm soát. Trạng thái khóa là điểm bắt đầu để kiểm tra quyền thực tế, không phải bằng chứng tự đủ về việc sự cố đã chấm dứt.
+Locking a privileged account is effective when it removes the ability to cause ongoing harm within the identified scope, has verifiable evidence, and provides a controlled recovery path. The locked state is the starting point for verifying actual privileges, not self-sufficient proof that the incident is over.

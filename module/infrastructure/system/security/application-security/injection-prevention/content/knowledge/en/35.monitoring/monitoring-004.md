@@ -1,23 +1,23 @@
-# LDAP filter anomaly: giám sát bất thường truy vấn LDAP để phát hiện injection và lạm dụng directory
+# LDAP filter anomaly: monitoring LDAP query anomalies to detect injection and directory abuse
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **LDAP search filter** là gì, phân biệt cú pháp filter với giá trị thuộc tính, **Distinguished Name (DN)**, search base, scope và controls.
-2. Nhận diện các dấu hiệu bất thường như **filter malformed, operator khác baseline, wildcard bất thường, substring search đột biến, OR quá rộng, độ sâu/độ dài lớn, result count tăng và query latency bất thường**.
-3. Phân biệt **LDAP filter injection** với **truy vấn LDAP hợp lệ nhưng quá rộng/đắt** và với **lỗi cấu hình quyền thư mục**.
-4. Thiết kế telemetry có phân loại nguồn, operation, query shape, result code, page size, duration, entry count và request correlation nhưng **không làm lộ bind password/PII/raw filters**.
-5. Sử dụng **RFC 4515 value escaping** và safe filter builder, không áp dụng nhầm DN escaping hay dựa vào blacklist meta-character.
-6. Phân tích vì sao **dấu `*`, `(|...)` hoặc `(!...)`** có thể hợp lệ trong filter do ứng dụng sở hữu nhưng bất thường nếu chúng xuất hiện ở vị trí **giá trị người dùng**.
-7. Phối hợp **phát hiện**, **ngăn chặn ở source**, **least-privilege directory ACL**, **search base/scope allowlist**, size/time budgets và request-rate controls.
-8. Xây dựng dashboard/SIEM detections có **baseline theo endpoint/service identity** và xử lý false positives thay vì kết luận mọi lỗi LDAP đều là tấn công.
-9. Kiểm thử xuyên suốt từ HTTP input tới LDAP library, directory server, response và audit, bao gồm biến thể escaped/unescaped, Unicode, paging, lỗi xác thực và nested filters.
-10. Triển khai runbook điều tra sự cố bảo toàn quyền riêng tư, tránh tự gửi raw filters, credentials hay PII vào ticket và hệ thống observability.
+1. Explain what an **LDAP search filter** is, distinguishing filter syntax from attribute assertion values, **Distinguished Name (DN)**, search base, scope, and controls.
+2. Identify anomaly indicators such as **malformed filters, out-of-baseline operators, unusual wildcards, sudden substring searches, overly broad OR branches, excessive depth/length, rising result counts, and abnormal query latency**.
+3. Distinguish **LDAP filter injection** from **legitimate overly broad/expensive LDAP queries** and **directory permission misconfigurations**.
+4. Design telemetry capturing source, operation, query shape, result code, page size, duration, entry count, and request correlation **without exposing bind passwords, PII, or raw filters**.
+5. Apply **RFC 4515 value escaping** and safe filter builders without misapplying DN escaping or relying on metacharacter blacklists.
+6. Analyze why **`*`, `(|...)`, or `(!...)`** may be legitimate in app-owned filters yet anomalous when appearing in **user-value positions**.
+7. Combine **detection**, **source-level prevention**, **least-privilege directory ACLs**, **search base/scope allowlists**, size/time budgets, and request-rate controls.
+8. Build dashboard/SIEM detections with **baselines per endpoint/service identity** and handle false positives rather than treating every LDAP error as an attack.
+9. Test end-to-end from HTTP input to LDAP library, directory server, response, and audit—including escaped/unescaped variants, Unicode, paging, auth failures, and nested filters.
+10. Execute privacy-preserving incident investigation runbooks, avoiding sending raw filters, credentials, or PII into tickets and observability platforms.
 
-## 1. LDAP filter anomaly là gì?
+## 1. What is an LDAP filter anomaly?
 
-**LDAP (Lightweight Directory Access Protocol)** thường dùng để tìm user, group, device, entitlement và các đối tượng thư mục. Một **LDAP search filter** là biểu thức logic mô tả điều kiện chọn entry. Ví dụ:
+**LDAP (Lightweight Directory Access Protocol)** is commonly used to look up users, groups, devices, entitlements, and directory objects. An **LDAP search filter** is a logical expression describing entry selection criteria. Examples:
 
 ```text
 (uid=alice)
@@ -26,68 +26,68 @@ Sau bài học này, người học có thể:
 (&(objectClass=person)(!(accountStatus=disabled)))
 ```
 
-**LDAP filter anomaly** là hiện tượng **hình dạng, dữ liệu, tần suất, kết quả hoặc chi phí** của những filter/search operations lệch khỏi điều được phép hoặc **baseline vận hành** của một client/service.
+An **LDAP filter anomaly** occurs when the **shape, data, frequency, results, or cost** of filter/search operations deviate from allowed policies or a client/service's **operational baseline**.
 
-Ví dụ một endpoint `GET /users?username=...` thường chỉ phát ra filter dạng:
+For example, an endpoint `GET /users?username=...` normally emits only filters shaped like:
 
 ```text
 (&(objectClass=person)(uid=<escaped-username>))
 ```
 
-Nếu telemetry cho thấy endpoint đó đột ngột phát ra **OR filter nhiều nhánh, substring query dẫn đầu bằng wildcard, search trả hàng nghìn entries, hoặc parse errors tăng**, cần điều tra. Nhưng đó **chưa phải bằng chứng đủ** rằng có injection: code rollout, directory schema change, data migration và legitimate admin search cũng có thể tạo hình dạng khác.
+If telemetry shows that endpoint suddenly emitting **multi-branch OR filters, leading-wildcard substring queries, searches returning thousands of entries, or rising parse errors**, investigation is warranted. Yet that is **not yet proof** of injection: code rollouts, directory schema changes, data migrations, and legitimate admin searches can also alter shapes.
 
-**Mục tiêu của monitoring:** phát hiện sớm các đường dữ liệu đi từ input không tin cậy tới LDAP search semantics, đánh giá tác động, phản ứng phù hợp, và cung cấp tín hiệu để sửa root cause.
+**Goal of monitoring:** detect early when untrusted input influences LDAP search semantics, assess impact, respond proportionally, and supply signals to fix root causes.
 
-Monitoring không thay cho **đúng API xây filter, schema validation, directory ACL và authorization**.
+Monitoring does not replace **proper filter-building APIs, schema validation, directory ACLs, and authorization**.
 
-## 2. Bối cảnh của module Injection Prevention
+## 2. Context within the Injection Prevention module
 
-Injection xảy ra khi **dữ liệu không tin cậy** được diễn giải thành **cú pháp/lệnh** thay vì chỉ là giá trị dữ liệu. Với LDAP search:
+Injection happens when **untrusted data** is interpreted as **syntax/commands** instead of plain data values. For LDAP searches:
 
 ```text
-Input từ HTTP / message / DB / job
+Input from HTTP / message / DB / job
   -> application constructs LDAP filter
   -> LDAP server parses filter syntax
   -> directory returns matching entries
 ```
 
-Nếu code **nối chuỗi trực tiếp** input vào filter, một phần input có thể thay đổi **operator và cấu trúc logic** của truy vấn.
+If code **concatenates strings directly** into filters, part of the input can alter the **operators and logical structure** of the query.
 
-Nhưng “anomaly” là khái niệm **rộng hơn injection**. Một filter hợp cú pháp, được sinh từ code trusted và parameterized/escaped đúng, vẫn có thể:
+However, “anomaly” is **broader than injection**. A syntactically valid filter built by trusted code with proper escaping can still:
 
-- Quét subtree quá lớn.
-- Trả quá nhiều group members.
-- Dùng substring match khiến index kém hiệu quả.
-- Tạo fan-out từ nhiều OR clauses.
-- Yêu cầu nhiều attributes không cần thiết.
-- Gây tìm kiếm lâu hoặc đánh vào endpoint nhiều lần.
-- Đọc dữ liệu ngoài quyền do directory ACL hoặc application authorization sai.
+- Scan an excessively large subtree.
+- Return too many group members.
+- Use substring matches that defeat indexing.
+- Cause fan-out across numerous OR clauses.
+- Request unnecessary sensitive attributes.
+- Cause slow searches or high request repetition on endpoints.
+- Read unauthorized data due to flawed directory ACLs or application authorization.
 
-Vì thế **monitoring vừa hỗ trợ security detection, vừa hỗ trợ availability và data governance**; muốn phân loại chính xác phải biết **source, expected query shape, role, search base/scope và business action**.
+Therefore, **monitoring supports both security detection and availability/data governance**; accurate classification requires knowing **source, expected query shape, role, search base/scope, and business action**.
 
-## 3. LDAP search filter không phải DN hay toàn bộ search request
+## 3. An LDAP search filter is not a DN or the entire search request
 
-Một LDAP search request thường gồm nhiều thành phần:
+An LDAP search request consists of multiple components:
 
-| Thành phần | Ví dụ | Ý nghĩa bảo mật |
-| --- | --- | --- |
-| **Search base DN** | `ou=people,dc=example,dc=test` | Cây đối tượng có thể tìm kiếm |
-| **Search scope** | `BASE`, `ONELEVEL`, `SUBTREE` | Phạm vi độ sâu của tìm kiếm |
-| **Filter** | `(&(objectClass=person)(uid=alice))` | Điều kiện chọn entries |
-| **Requested attributes** | `uid`, `cn`, `mail` | Trường được trả về, có thể nhạy cảm |
-| **Size limit** | `50` | Số entries tối đa theo request/server behavior |
-| **Time limit** | `3s` | Giới hạn thời gian server search |
-| **Controls** | Paged Results, server-side sort... | Có thể thay cách và chi phí truy vấn |
-| **Bind identity** | Service account cụ thể | Directory ACL xác định quyền |
-| **Referrals / dereferencing** | Theo cấu hình | Có thể mở rộng truy cập/routing |
+| Component | Example | Security significance |
+|---|---|---|
+| **Search base DN** | `ou=people,dc=example,dc=test` | Branch of directory tree searchable |
+| **Search scope** | `BASE`, `ONELEVEL`, `SUBTREE` | Depth scope of the search |
+| **Filter** | `(&(objectClass=person)(uid=alice))` | Entry matching conditions |
+| **Requested attributes** | `uid`, `cn`, `mail` | Returned fields, potentially sensitive |
+| **Size limit** | `50` | Maximum entries per request/server behavior |
+| **Time limit** | `3s` | Server-side search time cap |
+| **Controls** | Paged Results, server-side sort... | Can change query execution and cost |
+| **Bind identity** | Specific service account | Directory ACLs govern permissions |
+| **Referrals / dereferencing** | Per configuration | Can expand access/routing |
 
-**Một filter có dấu hiệu bất thường chưa đủ để hiểu toàn bộ tác động.** Ví dụ filter `(objectClass=*)` dưới search base một entry với scope BASE thường khác hẳn cùng filter ở root directory với scope SUBTREE.
+**An anomalous filter alone is not enough to gauge full impact.** For instance, `(objectClass=*)` under a single-entry base with `BASE` scope differs vastly from the same filter at the directory root with `SUBTREE` scope.
 
-Tương tự, filter có vẻ cụ thể nhưng caller yêu cầu attribute bí mật qua service identity quá đặc quyền có thể là data exposure. Monitoring nên quan sát **search operation tổng thể**, không chỉ raw filter text.
+Similarly, a narrow-looking filter requesting secret attributes via an overprivileged service identity can expose data. Monitoring should observe the **overall search operation**, not just raw filter text.
 
-## 4. Cú pháp filter LDAP cơ bản
+## 4. Basic LDAP filter syntax
 
-Cú pháp biểu diễn chuỗi LDAP filter thường liên quan **RFC 4515**. Một vài dạng chính:
+LDAP filter string representation is governed primarily by **RFC 4515**. Key forms:
 
 ```text
 (attribute=value)                  # equality
@@ -101,52 +101,52 @@ Cú pháp biểu diễn chuỗi LDAP filter thường liên quan **RFC 4515**. M
 (attribute~=value)                 # approx match (server/schema-dependent)
 ```
 
-Có thêm **extensible match** và matching rules được directory implementation hỗ trợ. Không phải mọi attribute cho phép mọi matching operator, và semantics tùy schema, matching rules, server và indices.
+There are also **extensible matches** and matching rules supported by specific directory implementations. Not every attribute permits every matching operator, and semantics depend on schema, matching rules, server, and indices.
 
-**Quan trọng cho detection:**
+**Important for detection:**
 
-- `&`, `|`, `!` là **operator nodes** ở vị trí cú pháp xác định.
-- `*` có thể biểu thị **presence/substrings**, nhưng cũng có thể là một **ký tự literal** nếu được escape đúng trong assertion value.
-- Các ký tự `(`, `)` là filter grouping syntax, nhưng cũng có thể là dữ liệu trong giá trị sau escaping.
-- Số lượng operator nodes, depth, substring count và broad-match patterns là tín hiệu **query shape** hữu ích.
-- Một filter do admin console thiết kế có OR/NOT nhiều nhánh là bình thường; một lookup `uid` đơn giản phát ra chúng có thể bất thường.
+- `&`, `|`, `!` are **operator nodes** at defined syntactic positions.
+- `*` can signify **presence/substrings**, yet it can also be a **literal character** when properly escaped in an assertion value.
+- `(`, `)` are filter grouping syntax, yet can also be literal data inside values after escaping.
+- Operator node counts, depth, substring counts, and broad-match patterns are useful **query shape** signals.
+- An admin-console filter with multiple OR/NOT branches may be normal; a simple `uid` lookup emitting them is anomalous.
 
-**Không tạo detector kiểu “tất cả filter có dấu ngoặc là tấn công”**: mọi filter hợp lệ ở string representation đều có cấu trúc ngoặc.
+**Never build a detector saying “all filters with parentheses are attacks”**: every valid string-encoded filter uses parentheses.
 
-## 5. RFC 4515 escaping: operator syntax khác assertion value
+## 5. RFC 4515 escaping: operator syntax vs assertion values
 
-Các ký tự đặc biệt ở **assertion value** có thể cần được escape:
+Special characters inside **assertion values** may require escaping:
 
-| Ký tự giá trị | Escape trong LDAP filter string |
-| --- | --- |
+| Value character | Escape in LDAP filter string |
+|---|---|
 | `*` | `\2a` |
 | `(` | `\28` |
 | `)` | `\29` |
 | `\` | `\5c` |
 | NUL (U+0000) | `\00` |
 
-Ở đây `\2a` là ba ký tự văn bản backslash + `2a` trong **filter string**, biểu diễn octet `*` như **literal value**, không làm wildcard operator.
+Here `\2a` is the three literal text characters backslash + `2a` in the **filter string**, representing the `*` octet as a **literal value** rather than a wildcard operator.
 
-Ví dụ muốn tìm `uid` có giá trị literal `an*test`:
+For example, searching for a `uid` with literal value `an*test`:
 
 ```text
 (uid=an\2atest)
 ```
 
-Dấu `*` trong giá trị đã được encode theo quy tắc filter nên **không** là substring wildcard.
+The `*` in the value is encoded per filter rules and therefore is **not** a substring wildcard.
 
-**Nhưng:**
+**However:**
 
-1. Escaping là bảo vệ **giá trị bên trong filter**, không phải cách đưa arbitrary attribute name/operator/filter fragment từ client vào cú pháp.
-2. DN/RDN escaping **khác** filter value escaping; không thay thế cho nhau.
-3. Cần dùng đúng thư viện cho schema/filter của runtime thay vì tự đặt chuỗi `replace` đơn lẻ.
-4. Không double-escape: giá trị đã bị escape có thể bị thay ngữ nghĩa nếu encode thêm.
-5. LDAP filter escaping không thay directory ACL, result size/time budgets hoặc object-level authorization.
-6. Việc một filter chứa escaped octets không tự là anomaly: usernames, CN hoặc mail attributes có thể có ký tự đặc biệt hợp lệ.
+1. Escaping protects **values inside a filter**, not passing arbitrary attribute names, operators, or filter fragments from clients into syntax.
+2. DN/RDN escaping **differs** from filter value escaping; never swap one for the other.
+3. Use a proper library matching your runtime schema/filter rules rather than ad-hoc `replace` chains.
+4. Never double-escape: an already escaped value changes semantics if encoded again.
+5. LDAP filter escaping does not replace directory ACLs, result size/time budgets, or object-level authorization.
+6. The presence of escaped octets in a filter is not inherently an anomaly: usernames, CNs, or mail attributes may legitimately contain special characters.
 
-## 6. Ví dụ giá trị chứa ký tự đặc biệt không phải tấn công
+## 6. Examples of values with special characters that are not attacks
 
-Những giá trị hiển thị/họ tên có thể hoàn toàn hợp lệ:
+Display names/usernames can legitimately contain:
 
 ```text
 Display name:  An (Team R&D)
@@ -154,7 +154,7 @@ Username:      r&d*ops
 Department:    Platform\Infrastructure
 ```
 
-Nếu ứng dụng tìm theo `uid` hoặc `cn`, một encoder đúng sẽ giữ nguyên **giá trị logic** nhưng thay phần biểu diễn cần thiết trong filter.
+If the app searches by `uid` or `cn`, a proper encoder preserves the **logical value** while escaping the representation required by the filter.
 
 ```text
 Input logical value:     r&d*ops
@@ -162,46 +162,46 @@ LDAP assertion value:    r&d\2aops
 Full filter:             (uid=r&d\2aops)
 ```
 
-Một detector chỉ tìm raw pattern `\2a` có thể báo nhầm mọi user có dấu sao hợp lệ. Ngược lại, nếu raw value không được escape và sinh wildcard trong filter, filter shape có thể đổi **về mặt cấu trúc**.
+A detector hunting naively for `\2a` will falsely flag every user with a valid asterisk. Conversely, if a raw value is left unescaped and creates a wildcard in the filter, the filter shape changes **structurally**.
 
-Để giảm false positives, so sánh:
+To cut false positives, compare:
 
-- **Query template được server sở hữu** theo endpoint/operation.
-- **AST/filter structure** cuối cùng (nếu có parser an toàn ở application/adapter).
-- **Provenance của từng segment**: operator từ code hay từ input.
-- **Result count, duration, scan scope** so với baseline.
-- **Validation/escaping outcome** từ filter builder.
+- **Server-owned query templates** per endpoint/operation.
+- Final **AST/filter structure** (if a safe parser runs in the app/adapter).
+- **Segment provenance**: did operators come from code or input?
+- **Result counts, duration, and scan scope** against baselines.
+- **Validation/escaping outcomes** from the filter builder.
 
-Không giữ raw username/password trong telemetry chỉ để tìm vài ký tự đáng ngờ.
+Do not retain raw usernames/passwords in telemetry just to inspect suspicious characters.
 
-## 7. LDAP filter injection: source và sink
+## 7. LDAP filter injection: source and sink
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```python
-# KHÔNG AN TOÀN: username từ request bị nối vào filter syntax.
+# UNSAFE: username from request concatenated directly into filter syntax.
 def unsafe_filter(username: str) -> str:
     return "(&(objectClass=person)(uid=" + username + "))"
 ```
 
-Nếu `username` chứa cú pháp dành cho filter parser, ứng dụng có thể tạo filter khác với lookup `uid` mong muốn, hoặc tạo filter lỗi. Một số payload làm search broad, một số chỉ gây syntax error.
+If `username` holds syntax meaningful to the filter parser, the application can construct a filter different from the intended `uid` lookup, or produce an invalid filter. Some payloads broaden searches; others simply cause syntax errors.
 
-**Không cần cung cấp payload khai thác đầy đủ** để nhận ra vấn đề. Hãy quan sát chỗ quyết định:
+**You do not need full exploit payloads** to spot the flaw. Look at the decision point:
 
 ```text
 Constant prefix with uid=
   + untrusted assertion value
   + constant suffix
-= filter text (có thể bị parser hiểu sai nếu value chưa escaped)
+= filter text (prone to parser misinterpretation if value is unescaped)
 ```
 
-Phòng vệ chủ động là **escape assertion value** bằng API phù hợp; nếu client được chọn cấu trúc truy vấn, chọn từ **enum/typed filter builder** được kiểm soát.
+Proactive defense is **escaping assertion values** via appropriate APIs; if clients may select query structures, constrain choices via a **typed enum/filter builder**.
 
-Monitoring giúp phát hiện những endpoint chưa áp đúng phòng vệ, nhưng **không nên dùng SIEM alert như cơ chế chống injection duy nhất**.
+Monitoring helps uncover endpoints missing proper defenses, yet **SIEM alerts must never serve as the sole injection defense**.
 
-## 8. Python ldap3: tạo filter giá trị an toàn
+## 8. Python ldap3: building value-safe filters
 
-Với thư viện `ldap3`, có helper `escape_filter_chars` để encode giá trị cho filter. Ví dụ:
+The `ldap3` library provides `escape_filter_chars` to encode filter values. Example:
 
 ```python
 from ldap3.utils.conv import escape_filter_chars
@@ -209,29 +209,29 @@ from ldap3.utils.conv import escape_filter_chars
 
 def user_lookup_filter(username: str) -> str:
     if not isinstance(username, str):
-        raise TypeError("username phải là string")
+        raise TypeError("username must be a string")
     if len(username) < 1 or len(username) > 128:
-        raise ValueError("username ngoài phạm vi cho phép")
+        raise ValueError("username out of allowed bounds")
 
     safe_value = escape_filter_chars(username)
     return f"(&(objectClass=person)(uid={safe_value}))"
 ```
 
-Lưu ý:
+Notes:
 
-- Các operator `&`, equality assertion và attribute `uid` là **source tĩnh do server sở hữu**.
-- Chỉ **assertion value** được escaped. Nó không trở thành operator mới.
-- `username` là input chưa tin cậy, nhưng việc input chứa dấu sao/dấu ngoặc không tự là lý do cấm nếu business cho phép.
-- Độ dài 128 chỉ là **contract ví dụ**; policy thực tế phụ thuộc schema directory.
-- Không truyền một **filter fragment** có sẵn từ HTTP vào `escape_filter_chars` rồi cho client quyết định cả filter AST.
-- `escape_filter_chars` không phải API escape DN. Nếu xây DN/RDN, cần helper theo **DN grammar** riêng.
-- Thư viện/runtime có thể thay đổi version; pin dependency và có integration tests đối chiếu behavior trên directory test được cấp phép.
+- The `&` operator, equality assertion, and `uid` attribute are **static server-owned source**.
+- Only the **assertion value** is escaped. It cannot introduce new operators.
+- `username` is untrusted input, yet having asterisks/parentheses is no reason to reject it if business rules permit.
+- Length 128 is an **example contract**; real limits depend on directory schema.
+- Never pass a client-supplied **filter fragment** into `escape_filter_chars` or let clients dictate the filter AST.
+- `escape_filter_chars` is not a DN-escaping API. When constructing DNs/RDNs, use helpers following **DN grammar**.
+- Libraries/runtimes change across versions; pin dependencies and run integration tests against an authorized test directory.
 
-**Không dùng user/password của bind identity làm search filter input**, và đừng log credentials khi xảy ra exception.
+**Never use bind identity usernames/passwords as search filter input**, and never log credentials on exceptions.
 
-## 9. Cấu trúc filter cho phép phát hiện gì?
+## 9. What does filter structure allow us to detect?
 
-Một representation dạng AST minh họa:
+An illustrative AST representation:
 
 ```text
 AND
@@ -239,65 +239,65 @@ AND
 └─ equality(uid, "<user-value>")
 ```
 
-Những chỉ số cấu trúc có thể trích ra mà **không giữ assertion values**:
+Structural metrics extractable **without storing assertion values**:
 
 - `operatorTypes`: AND, OR, NOT, equality, presence, substring, range, extensible.
-- `maxDepth`: độ sâu nested boolean operators.
-- `nodeCount`: số filter nodes tổng.
-- `orBranchCount`: số nhánh OR.
-- `attributeNames` đã được allowlist/nhóm theo schema, tránh raw attribute names từ client nếu nhạy cảm.
-- `presenceCount`: số kiểm tra hiện diện `(attr=*)`.
-- `substringCount` và `leadingWildcardCount`.
-- `filterByteLength` và `estimatedCostClass` theo policy.
-- `shapeId`: identifier chuẩn hóa cho approved template.
+- `maxDepth`: nesting depth of boolean operators.
+- `nodeCount`: total filter nodes.
+- `orBranchCount`: number of OR branches.
+- `attributeNames` allowlisted/grouped by schema, avoiding raw client-supplied names if sensitive.
+- `presenceCount`: number of presence checks `(attr=*)`.
+- `substringCount` and `leadingWildcardCount`.
+- `filterByteLength` and policy-defined `estimatedCostClass`.
+- `shapeId`: normalized identifier for an approved template.
 - `builderValidationOutcome`: accepted/rejected/unsupported.
-- `escapeApplied` hoặc builder mode, do server ghi lại chứ không suy từ text.
+- `escapeApplied` or builder mode, recorded by the server rather than guessed from text.
 
-Nếu parse filter thành AST, phải bảo đảm **parser độc lập chịu resource limits**. Đừng dùng một AST analyzer mới không có bounds để phân tích những filter dài hàng megabyte rồi gây DoS ở chính hệ thống giám sát.
+If parsing filters into ASTs, ensure the **standalone parser enforces resource limits**. Never build an unbounded AST analyzer parsing megabyte-long filters and creating a DoS in the monitoring pipeline itself.
 
-**Không chuẩn hóa bằng cách xóa mọi nội dung trong ngoặc**: làm như vậy có thể xóa các operator thực sự và làm detector mất sự khác biệt quan trọng.
+**Do not normalize by stripping everything inside parentheses**: doing so erases real operators and blinds detectors to critical structural shifts.
 
-## 10. Nhận biết các lớp anomaly thay vì một quy tắc đơn
+## 10. Identifying anomaly classes instead of a single rule
 
-Có thể chia bất thường thành bốn nhóm:
+Anomalies can be grouped into four categories:
 
-| Nhóm | Tín hiệu | Câu hỏi cần trả lời |
-| --- | --- | --- |
-| **Cú pháp** | Filter malformed, escape sai, parse error | Input có lọt vào filter grammar? |
-| **Cấu trúc** | Unexpected OR/NOT, wildcards, depth, node count | Filter có lệch approved query template? |
-| **Hành vi** | Result count, latency, resource use, paging bất thường | Query có scan/fan-out rộng hoặc abuse không? |
-| **Ngữ cảnh** | Search base/scope/attributes/role ngoài policy | Caller có dùng directory capability ngoài quyền không? |
+| Class | Signals | Question to answer |
+|---|---|---|
+| **Syntax** | Malformed filter, improper escape, parse error | Did input leak into filter grammar? |
+| **Structural** | Unexpected OR/NOT, wildcards, depth, node count | Did filter deviate from approved query template? |
+| **Behavioral** | Abnormal result count, latency, resource use, paging | Is the query scanning/fanning out broadly or abusive? |
+| **Contextual** | Search base/scope/attributes/role outside policy | Is the caller exercising directory capabilities beyond authority? |
 
-**Không coi bốn nhóm này tương đương nhau.** Một malformed filter thường chỉ khiến LDAP server trả protocol error, chưa chứng minh data leak. Một filter hợp cú pháp nhưng thiếu tenant/OU restriction có thể gây disclosure nghiêm trọng dù detector syntax không thấy gì.
+**Do not treat these four classes as equivalent.** A malformed filter usually just triggers a directory protocol error without proving a data leak. A syntactically valid filter missing tenant/OU restrictions can cause severe disclosure even when syntax detectors stay silent.
 
-Trước khi gửi cảnh báo nghiêm trọng, đối chiếu thêm:
+Before firing high-severity alerts, cross-check:
 
-- Endpoints/service identity.
+- Endpoint/service identity.
 - Schema/tenant context.
-- Loại operation (login lookup vs admin search vs sync).
-- Địa chỉ caller (nếu có trusted ingress information).
-- Deployment/version/feature flag vừa thay.
-- Directory server result code, matched entry count và latency.
-- Các thành phần bảo vệ thực sự có chặn trước LDAP hay không.
+- Operation type (login lookup vs admin search vs sync).
+- Caller network address (if trusted ingress metadata exists).
+- Recent deployments, version changes, or feature flag updates.
+- Directory server result codes, matched entry counts, and latency.
+- Whether protective controls actually blocked the request before LDAP.
 
-## 11. Tín hiệu thứ nhất: filter malformed và parse errors
+## 11. First signal: malformed filters and parse errors
 
-Một endpoint lookup đơn giản thường tạo filter hợp lệ. Nếu số lỗi cú pháp LDAP tăng sau requests chứa dữ liệu lạ, đó có thể là tín hiệu của **unsafe string concatenation**.
+A simple lookup endpoint normally emits valid filters. If LDAP syntax errors spike right after requests carrying unusual values, that can indicate **unsafe string concatenation**.
 
-Ví dụ telemetry ở mức category:
+Example category-level telemetry:
 
 ```json
 {
   "event": "ldap.search.failed",
   "operationId": "users.lookupByUid",
-  "filterShapeId": "person_by_uid_v1",
+  "filterShapeId": "person_uid_v1",
   "outcome": "invalid_filter",
   "directoryResultCategory": "filter_syntax_error",
   "requestId": "req-731"
 }
 ```
 
-Đừng log:
+Avoid logging:
 
 ```json
 {
@@ -307,21 +307,21 @@ Ví dụ telemetry ở mức category:
 }
 ```
 
-**Không phải mọi LDAP result code đều được gọi là “syntax error”.** Một số errors xảy ra vì schema, unsupported matching rule, ACL, unavailable server, referral behavior hoặc resource limits. Cần map mã theo DB/directory driver và version thật, không tự đoán.
+**Not every LDAP result code is a “syntax error”.** Errors can stem from schema mismatches, unsupported matching rules, ACLs, unavailable servers, referrals, or resource limits. Map codes according to the actual DB/directory driver and version rather than guessing.
 
 False positives:
 
-- Deployment có bug trong filter builder.
-- Cấu hình nhóm/OU bị thay.
-- Unicode/encoding incompatibility.
-- Client được phép tìm theo cú pháp nâng cao nhưng validator cũ không hỗ trợ.
-- Directory server nâng phiên bản hoặc thay schema.
+- Deployment introducing a bug in the filter builder.
+- Group/OU configuration changes.
+- Unicode/encoding incompatibilities.
+- Clients allowed advanced search syntax unsupported by an older validator.
+- Directory server version upgrades or schema modifications.
 
-**Không tạo alert từ một lỗi đơn lẻ với ngữ cảnh tối thiểu** trừ khi operation và risk level yêu cầu.
+**Do not alert on a single error with minimal context** unless the operation's risk profile explicitly demands it.
 
-## 12. Tín hiệu thứ hai: operators không thuộc approved shape
+## 12. Second signal: operators outside approved shapes
 
-Giả sử một API chỉ có query template:
+Suppose an API only uses the query template:
 
 ```text
 (&(objectClass=person)(uid=<value>))
@@ -332,92 +332,92 @@ Expected shape:
 ```json
 {
   "operationId": "users.lookupByUid",
-  "shapeId": "person_by_uid_v1",
+  "shapeId": "person_uid_v1",
   "operators": ["AND", "EQUALITY", "EQUALITY"],
   "maxDepth": 2,
   "wildcardCount": 0
 }
 ```
 
-Nếu filter thực tế phát ra `OR` hoặc `NOT` nodes, điều đó có thể cho thấy:
+If the emitted filter actually contains `OR` or `NOT` nodes, it may mean:
 
-- Ứng dụng đã cho input ảnh hưởng tới cú pháp.
-- Một code path không được ghi nhận đang dùng dynamic filter.
-- Một rollout đổi query template.
-- Một SDK/library/parser bug.
-- Một admin query bị gắn sai operation ID.
+- The application allowed input to alter syntax.
+- An undocumented code path is building dynamic filters.
+- A rollout modified the query template.
+- An SDK/library/parser bug occurred.
+- An admin query was mislabeled with the wrong operation ID.
 
-**Detector tốt hơn** là so **approved AST shape** theo operation ID. Nó không chỉ dựa trên chữ `|` hoặc `!` xuất hiện ở raw HTTP value.
+**A better detector** compares against the **approved AST shape** per operation ID rather than checking raw HTTP values for `|` or `!`.
 
-Nếu ứng dụng dùng **query builder** tạo filter trực tiếp từ typed AST, builder có thể emit `shapeId` và metrics cấu trúc mà không cần parse raw filter lần nữa. Telemetry có provenance đáng tin hơn khi emit tại lớp có quyền xây query.
+If the application uses a **query builder** assembling filters directly from a typed AST, the builder can emit `shapeId` and structural metrics without re-parsing raw filter strings. Telemetry emitted at the authoritative query-building layer has stronger provenance.
 
-## 13. Tín hiệu thứ ba: wildcard, presence và substring search
+## 13. Third signal: wildcards, presence, and substring searches
 
-Dấu sao `*` trong filter có thể là:
+An asterisk `*` in a filter can be:
 
 - Presence filter: `(mail=*)`.
-- Substring filter: `(cn=Ann*)` hoặc `(cn=*Ann*)`.
-- Literal asterisk trong assertion value khi escaped: `(uid=an\2atest)`.
+- Substring filter: `(cn=Ann*)` or `(cn=*Ann*)`.
+- Escaped literal asterisk in an assertion value: `(uid=an\2atest)`.
 
-Chính **cấu trúc parse** quyết định nó mang nghĩa gì. Một search hợp lệ trên admin directory có thể dùng substring; một exact uid lookup thì không.
+**Parsed structure** determines its meaning. An admin directory search may legitimately use substrings; an exact `uid` lookup must not.
 
-Những bất thường cần xem:
+Anomalies to watch for:
 
-1. Exact-match operation bỗng có presence/substring match.
-2. Leading wildcard xuất hiện nhiều trong endpoint trước đây chỉ prefix search.
-3. Số wildcard/substrings trên mỗi request tăng bất thường.
-4. Query broad trả nhiều entries nhưng client chỉ cần một user.
-5. Result size nhỏ nhưng latency/scan cost cao.
-6. Request batch với rất nhiều substring searches nhằm làm quá tải directory.
-7. Attribute có index kém bị dùng trong wildcard search.
+1. An exact-match operation suddenly emitting presence/substring matches.
+2. Leading wildcards appearing frequently on endpoints previously doing prefix searches only.
+3. Wildcards/substrings per request climbing abnormally.
+4. Broad queries returning many entries where clients only need a single user.
+5. Small result sets paired with high latency/scan costs.
+6. Batched requests firing numerous substring searches to overload the directory.
+7. Poorly indexed attributes used in wildcard searches.
 
-**Không suy luận rằng mọi wildcard đều là injection.** Search UI tìm theo tên có thể cố ý dùng substring; tốt hơn là cấp nó một **operation ID riêng, budget và baseline**.
+**Do not conclude every wildcard is injection.** A name-search UI may intentionally use substrings; assign it a **separate operation ID, budget, and baseline**.
 
-## 14. Tín hiệu thứ tư: OR branching, filter depth và node count
+## 14. Fourth signal: OR branching, filter depth, and node counts
 
-Một filter OR lớn có thể hợp lệ cho truy vấn batch:
+A large OR filter can be valid for batch lookups:
 
 ```text
 (|(uid=user-a)(uid=user-b)(uid=user-c))
 ```
 
-Nhưng nếu ứng dụng thường lookup một user mỗi request, việc phát ra nhiều OR branches có thể là dấu hiệu **input điều khiển cấu trúc** hoặc **query amplification**.
+However, if an app normally looks up one user per request, emitting many OR branches may signal **input-controlled structure** or **query amplification**.
 
-Các chỉ số:
+Metrics:
 
-- `orBranches`: số điều kiện OR sau normalization.
-- `maxDepth`: độ lồng của AND/OR/NOT.
-- `nodeCount`: tổng operator/assertion nodes.
-- `filterBytes`: độ dài filter UTF-8.
-- `distinctAttributes`: số loại attribute được tham chiếu.
-- `filterTemplateId`: template approved.
+- `orBranches`: OR clause count after normalization.
+- `maxDepth`: nesting depth of AND/OR/NOT.
+- `nodeCount`: total operator/assertion nodes.
+- `filterBytes`: UTF-8 length of the filter.
+- `distinctAttributes`: count of distinct attributes referenced.
+- `filterTemplateId`: approved template ID.
 
-**Giới hạn độ sâu không đủ**: một OR rộng một tầng với hàng nghìn nhánh vẫn có thể gây parse/search cost lớn. Giới hạn tổng nodes và filter bytes hỗ trợ depth budget.
+**Depth limits alone are insufficient**: a single-level wide OR with thousands of branches still imposes heavy parse/search cost. Pair depth caps with total node and byte budgets.
 
-Đối với batch lookup hợp pháp, dùng explicit **max IDs per batch** và pagination/quota. Không cho client gửi arbitrary LDAP filter tree chỉ vì UI cần tìm nhiều người.
+For legitimate batch lookups, enforce explicit **max IDs per batch**, pagination, and quotas. Never let clients submit arbitrary LDAP filter trees simply because a UI needs multi-user lookup.
 
-## 15. Tín hiệu thứ năm: result count, scanned entries và latency
+## 15. Fifth signal: result counts, scanned entries, and latency
 
-Một query đáng nghi không nhất thiết gây lỗi syntax. Một filter injection có thể vẫn hợp lệ nhưng trả **quá nhiều entries**; một query hợp pháp nhưng thiếu index cũng có thể chậm.
+Suspicious queries do not always throw syntax errors. An injected filter can remain syntactically valid while returning **excessive entries**; conversely, a legitimate unindexed query can also run slowly.
 
-Telemetry vận hành nên đo (khi platform cho phép):
+Operational telemetry should measure (where supported by the platform):
 
 - `returnedEntryCount`.
-- `durationMs` từ client và server.
+- Client-side and server-side `durationMs`.
 - `resultCodeCategory`.
-- `timeLimitExceeded` hoặc `sizeLimitExceeded`.
-- `pageCount`/`requestedPageSize` nếu có Paged Results.
-- `estimatedEntriesExamined`, `searchCandidates`, `indexHit` nếu directory server cung cấp metrics đáng tin.
-- `backendQueueTimeMs` hoặc connection-pool saturation.
-- Per-operation/tenant/requestor rate và concurrency.
+- `timeLimitExceeded` or `sizeLimitExceeded`.
+- `pageCount`/`requestedPageSize` if Paged Results are used.
+- `estimatedEntriesExamined`, `searchCandidates`, `indexHit` if the directory server exposes reliable diagnostics.
+- `backendQueueTimeMs` or connection-pool saturation.
+- Per-operation/tenant/requestor rate and concurrency.
 
-**Không phải mọi LDAP server đều cung cấp scanned entries, index usage hoặc identical diagnostic format**. Nếu không có, không giả định hoặc phát minh chỉ số; dùng những metrics được instrument thật.
+**Not every LDAP server exposes scanned entries, index usage, or identical diagnostic formats.** If unavailable, do not assume or fabricate metrics; rely only on genuinely instrumented measurements.
 
-Một response trả **0 entries** nhưng mất nhiều giây cũng có thể là dấu hiệu expensive search. Ngược lại, một indexed search trả 1.000 entries có thể là use case được phép của batch admin operation.
+A query returning **0 entries** yet taking several seconds can still indicate an expensive scan. Conversely, an indexed search returning 1,000 entries may be an authorized batch admin use case.
 
-## 16. Search base, scope, attributes và controls là một phần của anomaly
+## 16. Search base, scope, attributes, and controls are part of the anomaly
 
-Filter không tồn tại độc lập:
+Filters never exist in isolation:
 
 ```text
 Case A:
@@ -435,64 +435,64 @@ Case B:
   sizeLimit: large
 ```
 
-Cùng filter nhưng phạm vi truy vấn và rủi ro dữ liệu có thể khác:
+The same filter carries vastly different search scope and data risk:
 
-- `base DN` có thể mở rộng từ một OU sang toàn directory.
-- `SUBTREE` có thể đi sâu hơn `BASE` hoặc `ONELEVEL`.
-- Requested attributes `*` biểu diễn tập user attributes theo protocol, nhưng **không nên coi là luôn trả mọi thuộc tính**; operational attributes và ACL còn có quy tắc riêng.
-- Server-side sort/VLV/paging controls có thể làm nhiều việc hơn.
-- Referral chasing có thể chuyển truy vấn tới directory khác theo client/server policy.
-- Dereference aliases có thể thay tập đối tượng được duyệt.
+- `base DN` can expand from one OU to the entire directory.
+- `SUBTREE` reaches deeper than `BASE` or `ONELEVEL`.
+- Requesting attribute `*` asks for user attributes per protocol, though **it does not mean every attribute is always returned**; operational attributes and ACLs still apply.
+- Server-side sort/VLV/paging controls can multiply backend work.
+- Referral chasing can redirect searches to other directories depending on client/server policy.
+- Alias dereferencing can change the traversed object set.
 
-**Cần allowlist search bases/scopes/attributes theo operation**, không chỉ escaped filter value. Dynamic base DN từ input cần DN-specific handling và authorization; search filter escaping không bảo vệ search base.
+**Allowlist search bases/scopes/attributes per operation**, rather than only escaping filter values. Dynamic base DNs from input require DN-specific handling and authorization; search filter escaping does not protect search bases.
 
-## 17. LDAP bind failures và search filter anomalies không phải một sự kiện
+## 17. LDAP bind failures and search filter anomalies are not the same event
 
-LDAP authentication thường có bước **bind** hoặc xác minh credentials, còn LDAP search filter được dùng để tìm identity/group:
+LDAP authentication typically includes a **bind** or credential check, whereas LDAP search filters locate identities/groups:
 
 ```text
 Application login request
   -> service-account search for user DN
-  -> user bind / credential verification theo kiến trúc
+  -> user bind / credential verification per architecture
   -> group/member lookup
   -> application authorization decision
 ```
 
-**Phân biệt telemetry:**
+**Distinguish telemetry:**
 
-| Operation | Dữ liệu đáng xem | Không nên kết luận |
-| --- | --- | --- |
-| **Search** | Filter shape, base, scope, result category, latency | Result count lớn chắc chắn là password attack |
-| **Bind** | Bind result category, rate, service/user identity category | Mọi bind failure là LDAP filter injection |
-| **Modify/Add/Delete** | Change type, target scope, authorized actor, outcome | Escaped filter bảo vệ mọi directory write |
-| **Compare** | Attribute/value contract, result category | Có thể coi như filter search thông thường |
-| **Group expansion** | Graph depth/fan-out, resolved memberships | Chỉ filter depth đủ đo chi phí |
+| Operation | Data worth watching | What not to conclude |
+|---|---|---|
+| **Search** | Filter shape, base, scope, result category, latency | High result count definitely means password attack |
+| **Bind** | Bind result category, rate, service/user identity category | Every bind failure is LDAP filter injection |
+| **Modify/Add/Delete** | Change type, target scope, authorized actor, outcome | Escaped filters protect directory writes |
+| **Compare** | Attribute/value contract, result category | Equivalent to general filter searches |
+| **Group expansion** | Graph depth/fan-out, resolved memberships | Filter depth alone measures cost |
 
-Không log bind passwords, password hashes, challenge tokens hoặc raw credentials. Đặc biệt, nếu triển khai dùng `userPassword` hoặc attributes liên quan xác thực, không ghi chúng vào filter/telemetry.
+Never log bind passwords, password hashes, challenge tokens, or raw credentials. In particular, if implementations reference `userPassword` or auth attributes, keep them out of filters/telemetry.
 
-Có thể **kết hợp** signals: một endpoint vừa có filter structural anomaly vừa có bind-error spike trong cùng cửa sổ có thể đáng ưu tiên hơn mỗi tín hiệu đơn. Nhưng phải tránh gán nguyên nhân “injection” nếu chưa chứng minh dataflow.
+Signals can be **combined**: an endpoint showing both filter structural anomalies and bind-error spikes in the same window deserves higher priority than either signal alone. Still, avoid attributing “injection” without dataflow proof.
 
-## 18. Những bề mặt dữ liệu dẫn tới LDAP filter
+## 18. Data surfaces feeding LDAP filters
 
-Nguồn không tin cậy không chỉ là form tìm kiếm:
+Untrusted inputs extend beyond search forms:
 
-- Username/email trong login, forgot-password và directory lookup.
-- User/group filters từ dashboard quản trị.
-- Query parameters của SCIM/REST/GraphQL gateway được dịch thành LDAP.
-- Saved searches trong database.
-- Group-membership rules do tenant admin định nghĩa.
-- Event từ message queue, scheduled sync và automation jobs.
+- Usernames/emails in login, forgot-password, and directory lookups.
+- User/group filters from admin dashboards.
+- SCIM/REST/GraphQL gateway query parameters translated into LDAP.
+- Saved searches persisted in databases.
+- Group-membership rules defined by tenant admins.
+- Message queue events, scheduled syncs, and automation jobs.
 - CRM/HR/IdP integration fields.
-- Imported CSV, LDIF metadata hoặc provisioning payloads.
-- Những lookup phụ khi kiểm tra authorization.
-- Filter templates trong plugin hoặc runtime configuration.
-- LLM/agent output được sử dụng để tạo search conditions.
+- Imported CSV or LDIF metadata and provisioning payloads.
+- Secondary lookups during authorization checks.
+- Filter templates in plugins or runtime configs.
+- LLM/agent outputs used to construct search conditions.
 
-**Second-order anomaly** có thể xuất hiện khi input được lưu trước, tới ngày sau worker mới xây filter từ giá trị đó. Truy vấn đã không còn gắn trực tiếp với request gốc; vì vậy telemetry nên lưu **operation ID, job ID, provenance category và request correlation** thay vì cố ghi raw filter.
+**Second-order anomalies** arise when input is stored first and a worker builds a filter from it days later. The query is detached from the original HTTP request; therefore telemetry should preserve **operation ID, job ID, provenance category, and request correlation** instead of logging raw filters.
 
-Một saved search được tạo bởi admin cũng cần giới hạn. “Admin” có quyền tìm kiếm trong phạm vi nào không đồng nghĩa được phép chạy arbitrary filter trên toàn directory hoặc đọc mọi attribute.
+Admin-created saved searches also require bounds. Being an “admin” scoped to certain searches does not grant authority to run arbitrary filters across the entire directory or read every attribute.
 
-## 19. Sơ đồ giám sát: từ request tới phát hiện
+## 19. Monitoring architecture: from request to detection
 
 ```mermaid
 flowchart TD
@@ -500,43 +500,43 @@ flowchart TD
     B --> C["Typed input schema / canonicalization"]
     C --> D["Approved LDAP filter builder"]
     D --> E["Query-shape & request policy check"]
-    E --> F{"Hợp policy?"}
-    F -- "Không" --> G["Reject + safe structured security event"]
-    F -- "Có" --> H["Directory search with limits"]
+    E --> F{"Policy compliant?"}
+    F -- "No" --> G["Reject + safe structured security event"]
+    F -- "Yes" --> H["Directory search with limits"]
     H --> I["Result code, count, duration, paging telemetry"]
     G --> J["Normalized telemetry pipeline"]
     I --> J
     J --> K["Baseline by operation/service/tenant tier"]
     K --> L{"Anomaly / threat correlation?"}
-    L -- "Có" --> M["Alert + triage + evidence review"]
-    L -- "Không" --> N["Metrics & trend analysis"]
+    L -- "Yes" --> M["Alert + triage + evidence review"]
+    L -- "No" --> N["Metrics & trend analysis"]
 ```
 
-**Nguyên tắc kiến trúc:** monitoring không được nhận hoặc giữ bí mật mà bản thân nó không cần. Nên phát ra **metadata đã chuẩn hóa** tại lớp LDAP adapter, sau khi input đã được kiểm soát, và tách pipeline phân tích khỏi luồng request chính để tránh giám sát làm tăng latency hoặc trở thành điểm nghẽn.
+**Architectural principle:** monitoring must never receive or retain secrets it does not need. Emit **normalized metadata** at the LDAP adapter layer after input validation, and decouple the analytics pipeline from the main request path so monitoring neither adds latency nor creates a bottleneck.
 
-Có thể dùng **server access/audit logs** của directory kết hợp với client-side instrumentation để đối chiếu. Nhưng không giả định directory server sẽ ghi `requestId` từ HTTP tự động; cần thiết kế correlation ở ứng dụng hoặc dựa trên timestamp/connection identity có giới hạn.
+Directory **server access/audit logs** can be cross-referenced with client-side instrumentation. Do not assume the directory server automatically logs HTTP `requestId` values; design correlation at the application or use bounded timestamp/connection metadata.
 
-## 20. Nguồn telemetry: application, LDAP client, server và network
+## 20. Telemetry sources: application, LDAP client, server, and network
 
-Một kiến trúc thực tế có nhiều tầng quan sát:
+A practical architecture observes at multiple layers:
 
-| Tầng | Có thể biết | Hạn chế |
-| --- | --- | --- |
-| API controller | Route/operation, authenticated principal, input validation result | Không tự biết filter cuối cùng hoặc directory result |
-| LDAP adapter/filter builder | Approved shape, escaped value path, base/scope/attribute allowlist | Không biết scan cost thật nếu server không báo |
-| LDAP client wrapper | Search latency, result category, entries returned, retries, paging | Chỉ biết response mà client nhận |
-| Directory server | Binds, search operations, result codes, backend latency/index diagnostics nếu bật | Format/log levels/fields phụ thuộc server và cấu hình |
-| Reverse proxy/gateway | Requests to app, rate/concurrency | Không thấy LDAP filter qua TLS hoặc ở process khác |
-| Network observability | Connections, volume, timing | LDAPS/StartTLS che payload; không dùng packet capture làm giám sát thường trực |
-| SIEM/APM | Correlation, anomaly windows, trend dashboards | Dữ liệu có thể thiếu provenance hoặc bị redact |
+| Layer | What it sees | Limitations |
+|---|---|---|
+| API controller | Route/operation, authenticated principal, validation outcome | Does not inherently know final filter or directory outcome |
+| LDAP adapter/filter builder | Approved shape, escaped value path, base/scope/attr allowlist | Does not know true scan cost unless server reports it |
+| LDAP client wrapper | Search latency, result category, entries returned, retries, paging | Sees only what the client receives |
+| Directory server | Binds, searches, result codes, backend latency/index diagnostics if enabled | Format/log levels/fields depend on server and config |
+| Reverse proxy/gateway | Requests to app, rate/concurrency | Cannot see LDAP filters inside TLS or separate processes |
+| Network observability | Connections, volume, timing | LDAPS/StartTLS hides payloads; never use packet capture for routine monitoring |
+| SIEM/APM | Correlation, anomaly windows, trend dashboards | Data may lack provenance or be redacted |
 
-**Nếu LDAP qua TLS**, một thiết bị mạng ngoài endpoint thường không đọc được filter payload. Không khuyến khích phá TLS/thu packet chứa credentials chỉ để lấy visibility. Ưu tiên **instrumentation tại LDAP adapter/server được quản lý** với chính sách dữ liệu tối thiểu.
+**When LDAP runs over TLS**, off-endpoint network appliances cannot read filter payloads. Never break TLS or capture credential-bearing packets just for visibility. Prefer **instrumentation at the managed LDAP adapter/server** under data-minimization policies.
 
-Bảo đảm đồng bộ thời gian, schema version và request IDs giữa app, job runner và log collector để việc liên kết dữ liệu không trở thành phỏng đoán.
+Maintain clock synchronization, schema versions, and request IDs across apps, job runners, and log collectors so correlation does not devolve into guesswork.
 
-## 21. Thiết kế event schema an toàn
+## 21. Safe event schema design
 
-Một sự kiện search **được server tạo**:
+A **server-generated** search event:
 
 ```json
 {
@@ -563,22 +563,22 @@ Một sự kiện search **được server tạo**:
 }
 ```
 
-**Ý nghĩa:**
+**Significance:**
 
-- `operationId`, `filterShapeId`, `searchBaseId` và `attributeSetId` là **IDs từ registry server**, không phải arbitrary text do client gửi.
-- `requestId` là correlation identifier đã được sanitize/server-generated.
-- `filterBytes`/counts đo **structure hoặc length**, không chứa assertion values.
-- `resultCategory` từ thư viện/server result mapping, không chứa raw diagnostic message.
-- `clientService` là caller đã xác thực trong kiến trúc.
-- `policyOutcome` là quyết định của enforcement, không phải ý định client.
+- `operationId`, `filterShapeId`, `searchBaseId`, and `attributeSetId` are **IDs from a server registry**, never arbitrary client-supplied text.
+- `requestId` is a sanitized/server-generated correlation identifier.
+- `filterBytes`/counts measure **structure or length** without holding assertion values.
+- `resultCategory` comes from library/server result mappings without raw diagnostic strings.
+- `clientService` is the verified caller in the architecture.
+- `policyOutcome` reflects the enforcement decision, not client intent.
 
-Nếu cần gắn principal/tenant, hãy cân nhắc **pseudonymous identifiers**, phân quyền xem telemetry và retention. Không đưa email, tên đầy đủ hoặc DN người dùng vào metric labels với cardinality cao.
+If principal/tenant attachment is needed, use **pseudonymous identifiers** with access controls and retention limits. Never put emails, full names, or user DNs into high-cardinality metric labels.
 
-**Một event JSON được encode đúng không tự cho phép mọi người đọc nó**; bảo mật của log store cần RBAC, tenant segmentation và data classification.
+**Properly JSON-encoded events do not automatically authorize broad readership**; the log store requires RBAC, tenant segmentation, and data classification.
 
-## 22. Những field không nên đưa vào log mặc định
+## 22. Fields to exclude from default logs
 
-Tránh:
+Avoid:
 
 ```json
 {
@@ -595,24 +595,24 @@ Tránh:
 }
 ```
 
-Ngay cả khi filter không chứa password, nó có thể chứa **email, username, phone number, employee ID, group name hoặc business secrets**.
+Even without passwords, filters can expose **emails, usernames, phone numbers, employee IDs, group names, or business secrets**.
 
-Nếu cần debug chuyên sâu:
+When deep debugging is required:
 
-1. Dùng environment có dữ liệu tổng hợp khi tái hiện.
-2. Thu metadata cấu trúc trước.
-3. Chỉ bật log chi tiết khi có approval/retention/access restriction.
-4. Loại hoặc mask secret fields trước khi dữ liệu ra khỏi trusted process.
-5. Không truyền raw filter vào APM trace attributes theo mặc định.
-6. Có hạn mức log bytes/rate.
-7. Không gắn raw DN/filter hoặc IP làm metric label vô hạn.
-8. Kiểm toán ai đã đọc hoặc export diagnostic data.
+1. Reproduce in an environment with synthetic data.
+2. Collect structural metadata first.
+3. Enable detailed logs only with approval, strict retention, and access limits.
+4. Strip or mask secret fields before data leaves the trusted process.
+5. Keep raw filters out of APM trace attributes by default.
+6. Enforce log byte/rate budgets.
+7. Never attach raw DNs/filters or IPs as unbounded metric labels.
+8. Audit who reads or exports diagnostic data.
 
-**Hash raw filter đơn giản không chắc bảo mật**: với các giá trị low-entropy (email/usernames phổ biến), một hash không có secret có thể bị dictionary attack. Nếu cần correlation, dùng stable operation shape ID; nếu cần pseudonymous subject hash, dùng keyed hashing có key management và TTL/rotation phù hợp.
+**Plain hashing of raw filters is not reliably private**: for low-entropy values (common emails/usernames), unsalted hashes fall to dictionary attacks. For correlation, prefer stable operation shape IDs; if pseudonymous subject hashes are necessary, use keyed hashing with key management and defined TTL/rotation.
 
-## 23. Filter shape normalization: không mất thông tin an ninh
+## 23. Filter shape normalization without losing security signals
 
-Mục tiêu normalization là tách **cấu trúc query** khỏi **giá trị riêng tư**. Ví dụ:
+Normalization separates **query structure** from **private values**. Example:
 
 ```text
 Input filters:
@@ -626,9 +626,9 @@ Shape ID:
   person_uid_v1
 ```
 
-**Không cần lưu raw LDAP assertion value** để biết cả hai queries theo cùng approved template.
+**You do not need raw LDAP assertion values** to know both queries followed the approved template.
 
-Nhưng một canonicalizer kém có thể tạo blind spot:
+However, a naive canonicalizer creates blind spots:
 
 ```text
 Potentially different:
@@ -640,62 +640,62 @@ Dangerous normalization:
   (uid=<ANYTHING>)
 ```
 
-Nếu normalization chỉ thay mọi nội dung sau `=` thành placeholder, nó có thể **che mất khác biệt equality/presence/substring**. Cần parse hoặc có builder metadata đủ hiểu operator types.
+Replacing everything after `=` with one placeholder **hides the difference between equality, presence, and substring**. Use a parser or builder metadata that understands operator types.
 
-Cũng cần chú ý **escaping stage**: `\2a` trong assertion value biểu thị dấu sao literal, không nên bị gộp với `*` wildcard operator. Một normalizer chỉ dùng regex text có thể nhầm hai trường hợp.
+Mind the **escaping stage** too: `\2a` in an assertion value is a literal asterisk and must not be collapsed with a `*` wildcard operator. Text-regex normalizers easily confuse the two.
 
-**Mục tiêu bảo mật không phải fingerprint mọi raw string** mà là so với **query family có quyền được thực thi**.
+**The security goal is not fingerprinting every raw string**, but verifying adherence to **authorized query families**.
 
-## 24. Chọn baseline theo từng use case
+## 24. Choosing baselines by use case
 
-Các operation khác nhau cần baseline khác nhau:
+Different operations require different baselines:
 
-| Operation | Filter shape thông thường | Search/limit policy |
-| --- | --- | --- |
-| `identity.lookupByUid` | AND với equality `objectClass`, `uid` | Một entry, attribute tối thiểu |
-| `identity.lookupByMail` | Equality `mail`, objectClass | Kết quả ít, xử lý duplicates rõ |
-| `groups.lookupMembership` | Equality `member` hoặc matching rule được duyệt | Bounded result, scoped groups |
-| `directory.adminSearch` | AND/OR/substrings từ typed DSL | Depth/node/limit budgets riêng |
+| Operation | Typical filter shape | Search/limit policy |
+|---|---|---|
+| `identity.lookupByUid` | AND with equality `objectClass`, `uid` | Single entry, minimal attributes |
+| `identity.lookupByMail` | Equality `mail`, objectClass | Few results, clear duplicate handling |
+| `groups.lookupMembership` | Equality `member` or approved matching rule | Bounded results, scoped groups |
+| `directory.adminSearch` | AND/OR/substrings from typed DSL | Dedicated depth/node/limit budgets |
 | `sync.enumerateUsers` | Broad filter, paging | Dedicated service role, batch window |
-| `login.findUser` | Exact lookup | Thời gian nhanh, chống enumeration |
-| `reports.groupStats` | Query tùy thiết kế | Quota/report scheduling riêng |
+| `login.findUser` | Exact lookup | Fast timeout, anti-enumeration |
+| `reports.groupStats` | Custom designed query | Dedicated quota/report scheduling |
 
-**Không dùng một “max OR branches” cố định cho mọi operation** mà không hiểu nghiệp vụ. Một admin search batch 20 IDs có thể hợp lệ; cùng 20 IDs trong password-reset lookup đơn sẽ bất thường.
+**Never enforce a single “max OR branches” across every operation** without understanding the workflow. A 20-ID admin batch lookup may be normal; 20 OR branches in a single password-reset lookup is anomalous.
 
-Dù baseline khác, mọi operation vẫn cần **hard safety caps** về filter bytes, time, result count, paging, concurrency và directory ACL.
+Even with tailored baselines, every operation needs **hard safety caps** on filter bytes, time, result counts, paging, concurrency, and directory ACLs.
 
-## 25. Hard policy và anomaly scoring không cùng vai trò
+## 25. Hard policies and anomaly scoring play different roles
 
-Cần phân biệt:
+Distinguish:
 
 **Hard policy (enforcement):**
 
-- Không cho caller gửi raw LDAP filter.
-- Attribute/operator/search base/scope được chọn từ allowlist.
-- Filter length/depth/nodes trong giới hạn đã kiểm thử.
-- Page size/result count/timeouts và request rate không vượt capacity.
-- Service role chỉ có directory ACL đúng nhu cầu.
-- Không được tìm/đọc object hoặc attribute ngoài authorization.
+- Never allow callers to submit raw LDAP filters.
+- Select attributes, operators, search bases, and scopes from allowlists.
+- Keep filter length/depth/nodes within tested bounds.
+- Cap page size, result count, timeouts, and request rates within capacity.
+- Restrict service roles via least-privilege directory ACLs.
+- Prevent searching/reading unauthorized objects or attributes.
 
 **Anomaly scoring (monitoring):**
 
-- OR branch count tăng so với baseline.
-- Search latency tăng bất thường theo `operationId`.
-- Tần suất malformed filters tăng.
-- Query result count rộng hơn bình thường.
-- Rate/burst theo user/tenant/service tăng.
-- Có correlation với auth failures hoặc deployment changes.
+- OR branch count rising above baseline.
+- Search latency climbing unexpectedly for an `operationId`.
+- Rising malformed filter frequency.
+- Broader query result counts than normal.
+- Rate/burst increases by user/tenant/service.
+- Correlation with auth failures or deployment changes.
 
-Một operation vượt **hard policy** nên bị từ chối trực tiếp bằng logic deterministic, không “cho chạy rồi đợi SIEM alert”. Anomaly scoring giúp đánh giá tình huống không vượt policy rõ ràng nhưng vẫn đáng điều tra.
+Operations violating **hard policies** must be rejected deterministically at once, not “allowed to run while waiting for a SIEM alert”. Anomaly scoring highlights cases that stay within hard bounds yet still merit investigation.
 
-**Không để failure của monitoring pipeline biến thành một đường fail-open của LDAP builder.** Nếu exporter log/SIEM down, filter validation/authorization và hard limits vẫn phải hoạt động.
+**Never let a monitoring pipeline outage fail-open the LDAP builder.** If log exporters or SIEMs go down, filter validation, authorization, and hard limits must keep enforcing.
 
-## 26. Thresholds: số minh họa, không phải chuẩn ngành
+## 26. Thresholds: illustrative numbers, not industry standards
 
-Một hệ thống có thể thử nghiệm các ngưỡng ban đầu như:
+A system might test initial thresholds such as:
 
 ```yaml
-# Ví dụ policy minh họa, KHÔNG là cấu hình chuẩn của LDAP.
+# Illustrative policy example, NOT a standard LDAP configuration.
 operation: identity.lookupByUid
 allowed_shape_ids:
   - person_uid_v1
@@ -717,15 +717,15 @@ monitoring:
   unexpected_shapes_per_5m_critical: 3
 ```
 
-Các con số **chỉ minh họa**; phải hiệu chỉnh theo thực tế, directory schema, traffic và SLO. `max_results: 2` trong ví dụ cho phép phát hiện duplicate identity data, không có nghĩa mọi lookup cần query hai entries.
+These numbers are **illustrative only**; calibrate them to real directory schemas, traffic, and SLOs. `max_results: 2` in the example enables detecting duplicate identity records rather than implying every lookup wants two entries.
 
-Đối với sync jobs hoặc admin search, thresholds khác. Per-tenant limits có thể dựa vào capacity và entitlement, nhưng **không cho client tự khai tier/budget**.
+Sync jobs or admin searches use different thresholds. Per-tenant limits can reflect capacity and entitlements, but **never let clients self-declare their tier/budget**.
 
-**Filter byte limit không đủ**: một filter ngắn vẫn có thể trả cả directory nếu scope rộng, và một filter dài có thể là batch query hợp pháp được xử lý hiệu quả.
+**A filter byte limit alone is insufficient**: a short filter can still dump an entire directory if scope is wide, while a long filter may be an efficient, legitimate batch query.
 
-## 27. Python ldap3: search có giới hạn và result projection
+## 27. Python ldap3: bounded search and result projection
 
-Ví dụ một wrapper minh họa thực hiện lookup `uid` bằng filter escaped, base DN cố định và attributes hẹp:
+Illustrative wrapper performing a `uid` lookup with an escaped filter, fixed base DN, and narrow attributes:
 
 ```python
 from ldap3 import SUBTREE
@@ -738,17 +738,17 @@ class DirectoryLookupError(Exception):
 
 def lookup_user(conn, username: str):
     if not isinstance(username, str):
-        raise ValueError("username sai kiểu")
+        raise ValueError("username wrong type")
     if not 1 <= len(username) <= 128:
-        raise ValueError("username ngoài giới hạn")
+        raise ValueError("username out of bounds")
 
     escaped = escape_filter_chars(username)
     search_filter = (
         "(&(objectClass=person)(uid=" + escaped + "))"
     )
 
-    # Chỉ ví dụ: conn là LDAP connection đã được tạo bởi
-    # trusted connection factory, TLS/bind đúng policy.
+    # Example only: conn is an LDAP connection created by a
+    # trusted connection factory with policy-compliant TLS/bind.
     try:
         ok = conn.search(
             search_base="ou=people,dc=example,dc=test",
@@ -759,16 +759,16 @@ def lookup_user(conn, username: str):
             time_limit=3,
         )
     except Exception:
-        # Không forward raw LDAP exception, filter hoặc credentials.
+        # Never forward raw LDAP exceptions, filters, or credentials.
         raise DirectoryLookupError("DIRECTORY_UNAVAILABLE") from None
 
     if not ok:
-        # Phân loại từ safe result code ở adapter trong ứng dụng thật.
+        # Classify from safe result codes in the adapter in a real app.
         raise DirectoryLookupError("DIRECTORY_SEARCH_FAILED")
 
     entries = conn.entries
     if len(entries) > 1:
-        # Duplicate identity cần policy rõ, không chọn đại entry đầu.
+        # Duplicate identity needs explicit policy; never pick first blindly.
         raise DirectoryLookupError("IDENTITY_AMBIGUOUS")
     if not entries:
         return None
@@ -780,22 +780,22 @@ def lookup_user(conn, username: str):
     }
 ```
 
-**Giới hạn và assumptions:**
+**Limitations and assumptions:**
 
-1. `conn` cần một connection riêng/phù hợp với concurrency pattern của thư viện; tránh share mutable state giữa requests.
-2. Server identity/TLS được xác minh; LDAP bind credentials không được log.
-3. `uid` và `cn` phải có trong schema/entry và có type hợp lệ; production cần **DTO validation** và kiểm tra những attributes có thể missing/multivalued.
-4. `ok`/`conn.result` semantics phụ thuộc LDAP server/client; không dùng một boolean như chứng cứ authz.
-5. `time_limit` là server-side LDAP search limit theo giao thức/implementation; **còn cần client/network deadline**.
-6. `size_limit` và `time_limit` giảm tác động nhưng không thay ACL; server có thể trả result code liên quan limit và partial results.
-7. Không đưa `search_filter`, `conn.result` thô hoặc `conn.entries` vào HTTP error/log.
-8. Không tự coi username hợp lệ là bằng chứng caller có quyền đọc những entry khác.
-9. Với authentication, identity lookup và password verification phải được triển khai bằng cơ chế thích hợp, không so password bằng arbitrary search filter.
-10. Không dùng `except Exception` để bỏ qua những lỗi lập trình trong production mà không có telemetry/error classification giới hạn; ví dụ chỉ muốn nhấn mạnh **không công khai exception thô**.
+1. `conn` must follow the library's concurrency pattern; avoid sharing mutable state across requests.
+2. Server identity/TLS must be verified; LDAP bind credentials must never be logged.
+3. `uid` and `cn` must exist in the schema/entry with valid types; production needs **DTO validation** and checks for missing/multivalued attributes.
+4. `ok`/`conn.result` semantics depend on the LDAP server/client; never treat a boolean as proof of authorization.
+5. `time_limit` is a server-side LDAP search limit per protocol/implementation; **client/network deadlines are still required**.
+6. `size_limit` and `time_limit` cap impact but do not replace ACLs; servers can return limit-related result codes and partial results.
+7. Never expose `search_filter`, raw `conn.result`, or `conn.entries` in HTTP errors or logs.
+8. Never treat a valid username as proof the caller is authorized to read other entries.
+9. For authentication, identity lookup and password verification must use proper mechanisms, never comparing passwords via arbitrary search filters.
+10. Do not use `except Exception` to swallow programming bugs in production without bounded telemetry/error classification; the example only emphasizes **not exposing raw exceptions**.
 
-## 28. Giám sát policy ở lớp tạo filter, không chờ server phát hiện
+## 28. Enforcing policy at filter construction rather than waiting for server detection
 
-Một cách tiếp cận mạnh hơn regex-based detection là **typed filter builder**:
+A stronger approach than regex-based detection is a **typed filter builder**:
 
 ```typescript
 type LookupOperation =
@@ -844,20 +844,20 @@ function buildDirectoryQuery(input: LookupOperation): {
 }
 ```
 
-`escapeLdapFilterValue` là **adapter phải triển khai bằng thư viện LDAP filter-escaping đã được kiểm chứng**, không phải built-in TypeScript. Thực tế còn cần validate type/length và reject unsupported operation variants trước switch.
+`escapeLdapFilterValue` is an **adapter that must be implemented using a verified LDAP filter-escaping library**, not a TypeScript built-in. In practice, also validate types/lengths and reject unsupported operation variants before the switch.
 
-Lợi ích:
+Benefits:
 
-- Operator/attribute/base DN không đến từ client.
-- `meta` xuất phát từ **builder**, không chứa raw assertion value.
-- Detector có thể so `filterShapeId` với allowlist per endpoint.
-- Một unsafe code path sử dụng raw filter sẽ không phát đúng builder metadata, giúp phát hiện **bypass trong code review/instrumentation**.
+- Operators/attributes/base DNs do not come from clients.
+- `meta` originates from the **builder** without raw assertion values.
+- Detectors can compare `filterShapeId` against per-endpoint allowlists.
+- An unsafe code path using a raw filter fails to emit builder metadata, exposing **bypasses in code review/instrumentation**.
 
-Tuy nhiên, đừng cho gọi trực tiếp một API LDAP khác **không đi qua builder** rồi coi telemetry đầy đủ. Cần inventory mọi directory client, background job và third-party SDK.
+However, do not allow direct calls to another LDAP API **bypassing the builder** and assume telemetry is complete. Inventory all directory clients, background jobs, and third-party SDKs.
 
-## 29. Telemetry wrapper: tách result metrics khỏi assertion values
+## 29. Telemetry wrapper: separating result metrics from assertion values
 
-Pseudocode ở application layer:
+Application-layer pseudocode:
 
 ```text
 function monitoredSearch(requestContext, query):
@@ -888,40 +888,40 @@ function monitoredSearch(requestContext, query):
         raise PublicDirectoryError("DIRECTORY_UNAVAILABLE")
 ```
 
-**Đây là pseudocode**, không phải API thư viện cụ thể. Tương tác thật cần kiểm tra semantics của search limits, partial results, paged responses, cancellation, connection pooling và client errors.
+**This is pseudocode**, not a specific library API. Real implementations must verify semantics for search limits, partial results, paged responses, cancellation, connection pooling, and client errors.
 
-Một **monitoring wrapper** phải đảm bảo:
+A **monitoring wrapper** must ensure:
 
-- Không attach raw `exception` làm span event rồi dùng allowlist ở bước sau.
-- Không làm `str(exception)`/`repr(query)` vì có thể lộ filter/credentials.
-- Không truy vấn thêm directory chỉ để “xác minh” một alert mà thiếu quyền/cost budget.
-- Không ghi metrics labels từ raw username hoặc toàn bộ DN.
-- Không tự động nâng quyền service account khi search thất bại.
-- Không khiến log failure trở thành lý do retry LDAP search không giới hạn.
+- Never attach raw `exception` as a span event intending to filter later.
+- Never log `str(exception)`/`repr(query)` as they can expose filters/credentials.
+- Never issue extra directory queries just to “verify” an alert without authorization/cost budgets.
+- Never put raw usernames or full DNs into metric labels.
+- Never auto-elevate service account permissions when searches fail.
+- Never let log failures trigger unbounded LDAP search retries.
 
-## 30. Bảo mật kết nối: TLS và bind identity vẫn quyết định hậu quả
+## 30. Connection security: TLS and bind identity still govern impact
 
-LDAP search filter anomaly detection không chữa sự cố ở lớp kết nối:
+LDAP search filter anomaly detection does not fix connection-layer weaknesses:
 
-- **LDAPS hoặc StartTLS** được cấu hình và xác thực certificate/server identity đúng theo môi trường.
-- Không gửi bind secrets qua kênh chưa được bảo vệ khi threat model yêu cầu confidentiality.
-- LDAP client không được chấp nhận certificate không đáng tin chỉ để “cho chạy”.
-- Service bind account có **least-privilege read permissions**, không được đọc toàn bộ directory hoặc secrets nếu API chỉ lookup uid.
-- Tránh dùng shared domain admin credentials cho API searches.
-- Credentials rotation/revocation và secret storage phù hợp.
-- Referrals và outbound directory endpoints cần được kiểm soát.
-- Network egress giới hạn directory servers được phép.
-- Connection pooling/isolation không làm lẫn tenant/session credentials.
+- **LDAPS or StartTLS** configured with strict certificate/server-identity validation per environment.
+- Never transmit bind secrets over unprotected channels when confidentiality is required by the threat model.
+- LDAP clients must never accept untrusted certificates “just to make it work”.
+- Service bind accounts must hold **least-privilege read permissions**, unable to read the whole directory or secrets if the API only looks up `uid`.
+- Avoid shared domain admin credentials for API searches.
+- Enforce credential rotation/revocation and secure secret storage.
+- Control referrals and outbound directory endpoints.
+- Restrict network egress to approved directory servers.
+- Keep connection pooling/isolation from mixing tenant/session credentials.
 
-Ngay cả khi filter được escape hoàn hảo và detector không báo lỗi, một bind identity có quyền quá rộng hoặc kết nối bị nghe lén vẫn có thể làm lộ directory data.
+Even with perfectly escaped filters and silent detectors, an overprivileged bind identity or eavesdropped connection can still leak directory data.
 
-**Monitoring là visibility; directory ACL/TLS và application authorization là prevention.**
+**Monitoring provides visibility; directory ACLs/TLS and application authorization provide prevention.**
 
-## 31. Response minimization: search result hợp lệ chưa chắc được công bố
+## 31. Response minimization: valid search results must not always be disclosed
 
-Một LDAP server có thể trả về attributes mà bind account được phép đọc, nhưng API caller chỉ được phép thấy một phần.
+An LDAP server may return attributes the bind account can read, while the API caller is authorized to see only a subset.
 
-Ví dụ:
+For example:
 
 ```text
 Directory entry:
@@ -937,61 +937,61 @@ API "search users" contract:
   displayName
 ```
 
-Một adapter nên:
+An adapter should:
 
-1. Request **đúng attributes cần thiết**, không lấy `*` theo thói quen.
-2. Convert entries thành DTO có fields server-owned.
-3. Kiểm tra quyền tenant/group/field theo API policy.
-4. Không trả raw DN, `memberOf`, email hoặc employee ID nếu không được phép.
-5. Không dùng `conn.entries` thô trong JSON response.
-6. Không làm lộ raw filter trong public errors.
-7. Có pagination/resource limits phù hợp.
+1. Request **only the required attributes**, never `*` out of habit.
+2. Map entries into DTOs with server-owned fields.
+3. Enforce tenant/group/field permissions per API policy.
+4. Never return raw DNs, `memberOf`, email, or employee IDs unless permitted.
+5. Never serialize raw `conn.entries` into JSON responses.
+6. Never leak raw filters in public errors.
+7. Apply pagination/resource limits.
 
-**Một query không bất thường vẫn có thể gây BOLA/excessive data exposure** nếu ứng dụng thiếu authorization. Ngược lại, một filter anomaly bị chặn không đồng nghĩa mọi directory attribute đã được bảo vệ.
+**A completely normal query shape can still cause BOLA/excessive data exposure** if authorization is missing. Conversely, blocking a filter anomaly does not prove all directory attributes are properly protected.
 
-## 32. False positives: không dùng “ký tự đáng sợ” làm định nghĩa tấn công
+## 32. False positives: do not define attacks by “scary characters”
 
-Các tình huống dễ báo nhầm:
+Common false-positive scenarios:
 
-- Một username hợp lệ chứa dấu `*` literal và filter đã escape thành `\2a`.
-- Một nhóm quản trị chạy search nhiều OR clauses theo use case đã duyệt.
-- Một sync job theo lịch đọc nhiều pages.
-- Schema thay đổi, thêm membership matching rule.
-- Directory data tăng khiến duration/result count thay đổi tự nhiên.
-- Unindexed attribute gây latency cao sau một deployment.
-- Một ứng dụng mới đổi search scope/base DN có chủ đích.
-- Một user hỗ trợ dùng wildcard search vì chỉ biết một phần display name.
-- Một network outage làm nhiều LDAP operations cùng timeout.
-- Một LDAP client upgrade thay filter serialization nhưng **không đổi logic semantics**.
-- Một lỗi Unicode/encoding hợp pháp tạo invalid-filter category do bug.
+- A legitimate username contains literal `*`, properly escaped to `\2a`.
+- An admin group runs an approved multi-branch OR search.
+- A scheduled sync job reads many pages.
+- Schema updates add a membership matching rule.
+- Directory growth naturally raises duration/result counts.
+- An unindexed attribute causes high latency post-deploy.
+- An app intentionally updates search scope/base DN.
+- Support staff run wildcard searches knowing only part of a display name.
+- A network outage causes many LDAP operations to time out together.
+- An LDAP client upgrade alters filter serialization **without changing logical semantics**.
+- A legitimate Unicode/encoding bug triggers invalid-filter categories.
 
-Để giảm báo nhầm:
+To curb false positives:
 
-1. Baseline theo `operationId`/service/caller class.
-2. Phân biệt login, admin search, sync/batch workflows.
-3. Có change-calendar/schema version labels.
-4. Đánh giá result/latency và resource usage cùng query shape.
-5. Dùng hard policy cho những điều không bao giờ được phép.
-6. Gắn owner và runbook cho mỗi alert rule.
-7. Thu feedback từ security và directory operations.
-8. Hiệu chỉnh thresholds dựa trên dữ liệu thật, không hardcode khắp nơi.
-9. Không auto-block user chỉ vì họ có tên chứa dấu ngoặc.
-10. Không giảm directory ACL để “giảm false positives”.
+1. Baseline by `operationId`/service/caller class.
+2. Separate login, admin search, and sync/batch workflows.
+3. Track change-calendar/schema version labels.
+4. Evaluate results/latency and resource usage alongside query shape.
+5. Use hard policies for things never allowed.
+6. Assign owners and runbooks to each alert rule.
+7. Gather feedback from security and directory operations.
+8. Calibrate thresholds from real data rather than hardcoding everywhere.
+9. Never auto-block users simply because their names contain parentheses.
+10. Never weaken directory ACLs to “reduce false positives”.
 
-**Một detector tốt phải giải thích nó thấy điều gì khác thường**, không chỉ ném ra nhãn “LDAP injection” từ một regex.
+**A good detector explains what deviated**, rather than slapping an “LDAP injection” label from a regex.
 
-## 33. SIEM rule: kết hợp nhiều tín hiệu có căn cứ
+## 33. SIEM rules: combining well-founded signals
 
-Một alert mạnh thường kết hợp các trường hợp:
+Strong alerts typically combine:
 
-- Một **simple lookup operation** phát ra filter shape khác allowlist.
-- Cùng lúc có nhiều `invalid_filter` hoặc `protocol_error`.
-- Search base/scope không thuộc registry của operation.
-- Result count lớn hoặc query latency vượt baseline.
-- Request frequency tăng từ cùng source/principal/tenant.
-- Directory ACL từ chối attributes không thuộc contract.
+- A **simple lookup operation** emitting a filter shape outside its allowlist.
+- Concurrent spikes in `invalid_filter` or `protocol_error`.
+- Search base/scope outside the operation's registry.
+- Result counts or query latency exceeding baselines.
+- Rising request rate from the same source/principal/tenant.
+- Directory ACL denials on out-of-contract attributes.
 
-Ví dụ logic **pseudocode**, không phải syntax chuẩn của một SIEM vendor:
+Illustrative **pseudocode** logic, not syntax for a specific SIEM vendor:
 
 ```text
 RULE unexpected_ldap_lookup_shape:
@@ -1019,13 +1019,13 @@ ACTION:
   DO NOT attach raw filter, usernames, bind secret
 ```
 
-**Không nên auto-block directory server toàn cục** chỉ vì vài alerts: điều đó có thể gây denial of service cho authentication và business applications. Phản ứng trước hết nên gắn vào **affected endpoint/source** và có kế hoạch thay đổi đã được duyệt.
+**Never auto-block the entire directory server globally** on a few alerts: that causes denial of service for authentication and business apps. Initial mitigation should target the **affected endpoint/source** via approved change processes.
 
-Đối với những policy violations mà builder biết chắc, **reject trước LDAP** và ghi một event an toàn; đừng chờ threshold mới cưỡng chế.
+For policy violations known deterministically at the builder, **reject before LDAP** and log a safe event; do not wait for thresholds to enforce.
 
-## 34. Alert trên result count và latency: tránh bẫy quan hệ nhân quả
+## 34. Alerting on result counts and latency: avoiding causality traps
 
-Một vài quy tắc giám sát có thể là:
+Example monitoring rules:
 
 ```text
 For identity.lookupByUid:
@@ -1043,96 +1043,96 @@ For sync.enumerateUsers:
   detect execution outside approved schedule or job identity
 ```
 
-Giới hạn của chúng:
+Their limitations:
 
-- `returnedEntryCount > 1` có thể là duplicate data do directory schema, không chắc injection.
-- `p95 latency` tăng có thể do network, GC, index, server queue hoặc directory maintenance.
-- Cùng một user gửi nhiều requests có thể là retry của frontend.
-- `sizeLimitExceeded` có thể báo rằng server **đã ngăn trả quá nhiều kết quả**, không có nghĩa attacker đã nhận mọi entry.
-- Paged search có thể trả từng page nhỏ nhưng tổng cộng nhiều dữ liệu, cần quan sát `pageCount` hoặc work tổng.
-- Một client bỏ cuộc trước khi nhận response không nhất thiết dừng backend LDAP search.
+- `returnedEntryCount > 1` may be duplicate data in the directory schema rather than injection.
+- `p95 latency` spikes can come from network, GC, indexing, server queues, or directory maintenance.
+- Repeated requests from one user may be frontend retries.
+- `sizeLimitExceeded` can indicate the server **stopped excessive results**, not that the attacker received every entry.
+- Paged searches return small individual pages yet accumulate large total work; monitor `pageCount` or total work.
+- A client disconnecting early does not necessarily cancel the backend LDAP search.
 
-**Không dùng một ngưỡng latency toàn cục** cho mọi directory operation. So theo endpoint/shape/service/capacity tier để tránh nhiều cảnh báo không có ích.
+**Never use one global latency threshold** for all directory operations. Compare by endpoint/shape/service/capacity tier to avoid noisy alerts.
 
-## 35. Alert severity dựa trên khả năng tác động
+## 35. Alert severity based on potential impact
 
-Có thể phân cấp xử lý:
+A possible triage hierarchy:
 
-| Mức | Điều kiện điển hình | Hướng xử lý |
-| --- | --- | --- |
-| **Thông tin** | Một request bị schema reject, không gửi LDAP | Đếm trend và hỗ trợ developer debug |
-| **Warning** | Invalid-filter burst nhỏ hoặc latency tăng ở một operation | Kiểm tra rollout/traffic/source |
-| **High** | Unexpected operator/shape lặp lại từ public endpoint | Triage dataflow, áp rate-limit/source block theo policy |
-| **Critical** | Correlated unusual shape + broad results + possible cross-tenant read | Kích hoạt incident process, kiểm tra exposure/credentials và cô lập đường nguy hiểm |
+| Level | Typical conditions | Handling direction |
+|---|---|---|
+| **Informational** | Single schema-rejected request, not sent to LDAP | Track trends and aid developer debugging |
+| **Warning** | Minor invalid-filter burst or latency uptick on one op | Check rollout/traffic/source |
+| **High** | Repeated unexpected operators/shapes from public endpoint | Triage dataflow, apply scoped rate-limits/source blocks per policy |
+| **Critical** | Correlated unusual shape + broad results + plausible cross-tenant read | Trigger incident process, check exposure/credentials, isolate risky path |
 
-Đây chỉ là **khung ví dụ**. Một single confirmed injection leading to unauthorized data có thể cần xử lý khẩn cấp ngay cả khi chỉ một event; ngược lại, nhiều syntactic errors không nhất thiết mang ý đồ tấn công.
+This is an **example framework**. A single confirmed injection yielding unauthorized data warrants urgent response even as one event; conversely, many syntactic errors do not prove malicious intent.
 
-Tín hiệu **đáng tin** phụ thuộc việc instrumentation có bị bypass hay giả mạo không. Không nâng severity lên “confirmed compromise” chỉ vì một raw string trông đáng ngờ.
+Signal **trustworthiness** depends on whether instrumentation can be bypassed or spoofed. Never elevate severity to “confirmed compromise” simply because a raw string looked suspicious.
 
-## 36. Correlation với authentication mà không làm user enumeration nặng hơn
+## 36. Correlating with authentication without worsening user enumeration
 
-LDAP thường được gọi ở login. Một số truy vấn filter nhằm tìm DN để bind sau đó, nên có nguy cơ **username enumeration** nếu app trả lỗi khác nhau hoặc timings khác biệt.
+LDAP is frequently invoked during login. Filter queries locate a DN for subsequent binding, creating **username enumeration** risks if error messages or timings diverge.
 
-Monitoring có thể tương quan:
+Monitoring can correlate:
 
 - Login lookup invalid-filter anomalies.
-- Bind failures tăng đột biến.
-- Account lockout events theo directory policy.
-- Tần suất password-reset lookups.
-- Login attempts bị rate-limit.
-- Một client liên tục truy vấn nhiều identity selectors.
+- Bind failure spikes.
+- Account lockout events per directory policy.
+- Password-reset lookup frequency.
+- Rate-limited login attempts.
+- One client probing numerous identity selectors sequentially.
 
-Nhưng phải bảo vệ:
+Yet safeguards are vital:
 
-1. **Không ghi password hoặc raw username** trong security events.
-2. Không hiện “không tìm thấy uid” và “sai mật khẩu” khác nhau nếu API policy yêu cầu chống enumeration.
-3. Không chạy lookup bổ sung cho mỗi login fail chỉ để xác minh một alert.
-4. Không tự khóa hàng loạt accounts bởi một actor có thể tạo malicious traffic gây lockout.
-5. Có rate limits và anti-abuse policy phù hợp tại ingress.
-6. Phân tách signals **credential stuffing** với **LDAP filter injection**; chúng có thể cùng tồn tại, không phải một lỗ hổng.
+1. **Never log passwords or raw usernames** in security events.
+2. Never distinguish “uid not found” vs “wrong password” externally if API policy mandates anti-enumeration.
+3. Never issue extra lookups on every failed login just to verify an alert.
+4. Never auto-lock accounts en masse, as attackers can craft traffic to cause lockouts.
+5. Enforce ingress rate limits and anti-abuse policies.
+6. Separate **credential stuffing** signals from **LDAP filter injection**; they can coexist without being the same flaw.
 
-Cần tuân thủ chính sách privacy đối với login/security telemetry vì dữ liệu hành vi xác thực có thể nhạy cảm dù chỉ là counts.
+Comply with privacy policies on login/security telemetry, as auth behavior counts themselves can be sensitive.
 
-## 37. LDAP matching rules và truy vấn membership phức tạp
+## 37. LDAP matching rules and complex membership queries
 
-Một số directory engines hỗ trợ matching rules nâng cao. Ví dụ trong môi trường Active Directory có **matching rule for recursive/in-chain membership** theo OID đặc thù, nhưng không nên coi là tính năng LDAP chuẩn ở mọi server.
+Some directory engines support advanced matching rules. For instance, Active Directory environments provide a **matching rule for recursive/in-chain membership** under a specific OID, though this must not be assumed standard across every LDAP server.
 
-Rủi ro cần giám sát:
+Risks to monitor:
 
-- Truy vấn mở rộng group membership nhiều cấp.
-- Group nesting tạo fan-out lớn hoặc cycles/graph complexity.
-- Thay đổi matching rule hoặc nested search logic theo deployment.
-- Query latency và số entries tăng mà filter string không dài.
-- Chạy recursive membership lookup nhiều lần cho một authentication request.
-- Bỏ qua caching/quota và repeatedly query the same expensive groups.
+- Multi-level group membership expansion queries.
+- Group nesting causing large fan-out or cycles/graph complexity.
+- Matching rule or nested search logic changing with deployments.
+- Query latency and returned entries spiking despite short filter strings.
+- Running recursive membership lookups repeatedly per auth request.
+- Bypassing caching/quotas and repeatedly querying the same expensive groups.
 
-**Không cần chặn mọi extensible match**. Nếu business cần recursive group resolution, hãy cấp một **approved operation ID**, allowlisted matching-rule OID, base DN/attributes, size/time budgets, dedup và versioned tests.
+**There is no need to block all extensible matches.** When business logic requires recursive group resolution, assign an **approved operation ID**, allowlisted matching-rule OID, base DN/attributes, size/time budgets, deduplication, and versioned tests.
 
-Nếu matching rule được client chọn bằng raw text, đó là **query structure control** cần allowlist, không phải một assertion value mà `escape_filter_chars` có thể bảo vệ.
+If clients can choose matching rules as raw text, that is **query structure control** requiring an allowlist, not an assertion value `escape_filter_chars` can protect.
 
-## 38. Rate limiting và bảo vệ availability
+## 38. Rate limiting and availability protection
 
-Một detector thường đến sau request, trong khi một directory search đắt có thể đã chạy. Do đó nên có resource guards:
+Detectors often fire after a request completes, by which time an expensive directory search may already have run. Enforce resource guards:
 
-- Per-principal/per-tenant/per-operation request rate.
+- Per-principal/per-tenant/per-operation request rates.
 - Concurrent LDAP searches per service worker.
-- Search time limit ở directory server và client/network deadline.
-- Max page size và total pages/result budget.
-- Max number of OR branches, filter nodes và input string bytes.
-- Base DN, scope, attributes, controls allowlists.
-- Retry budget và exponential backoff cho directory outage.
-- Circuit breaker có phân biệt server errors với validation rejections.
-- Queuing/backpressure, tránh mở vô hạn connections.
-- Limits trên scheduled sync jobs và report generation.
-- Per-bind-account access policy và ACL.
+- Directory server search time limits and independent client/network deadlines.
+- Max page size and total page/result budgets.
+- Max OR branches, filter nodes, and input string bytes.
+- Allowlists for base DN, scope, attributes, and controls.
+- Retry budgets and exponential backoff during directory outages.
+- Circuit breakers distinguishing server errors from validation rejections.
+- Queuing/backpressure to avoid unbounded connection opening.
+- Limits on scheduled sync jobs and report generation.
+- Per-bind-account access policies and ACLs.
 
-**Không giả định LDAP server-side time limit** tự ngắt mọi thao tác mạng/worker chờ response, và không mặc định `sizeLimit` ngăn mọi expensive scan. Client deadline, cancellation và directories' own quotas vẫn cần kiểm thử.
+**Never assume an LDAP server-side time limit** terminates all network/worker waiting cleanly, or that `sizeLimit` blocks all expensive scans. Client deadlines, cancellation, and directory quotas still require testing.
 
-Monitoring cần phát hiện **cost anomalies** nhưng hệ thống phải chặn **resource exhaustion** ngay ở admission/execution boundaries.
+Monitoring catches **cost anomalies**, while the system must stop **resource exhaustion** at admission/execution boundaries.
 
-## 39. Client identity, network và directory permissions
+## 39. Client identity, network, and directory permissions
 
-Để đánh giá anomaly, cần biết request do ai thực hiện:
+Evaluating anomalies requires knowing who issued the request:
 
 ```text
 Public API user
@@ -1142,24 +1142,24 @@ Public API user
   -> directory search
 ```
 
-LDAP server thường chỉ biết **service bind account**, không biết trực tiếp end-user identity của HTTP request nếu không có thiết kế delegation. Một bind account dùng chung cho mọi tenant khiến server-side audit chỉ thấy một actor.
+LDAP servers normally see only the **service bind account**, not the HTTP end-user identity unless delegation is designed in. A single shared bind account across tenants makes server-side audits show one actor.
 
-Cách cải thiện:
+Improvements:
 
-- Application telemetry ghi **trusted principal category/tenant scope**, nhưng không raw personal IDs ở metrics.
-- Directory access logs cho biết bind identity, connection và search operation.
-- Correlation bằng request ID/operation ID và connection/session metadata khi an toàn.
-- Service identity chỉ có quyền đọc những OU/attributes cần thiết.
-- Không dùng admin bind để “tránh permission issues”.
-- Nếu nhiều tenants cùng directory, đánh giá ACL/scope theo từng tenant.
-- Không cho client điều khiển `bind DN`, base DN hoặc domain controller tùy ý.
-- Giữ egress đến approved directory endpoints.
+- App telemetry records **trusted principal category/tenant scope**, without raw personal IDs in metrics.
+- Directory access logs capture bind identity, connection, and search operations.
+- Correlate safely via request ID/operation ID and connection/session metadata.
+- Service identities hold read access only to needed OUs/attributes.
+- Never use admin binds “to avoid permission issues”.
+- Where multiple tenants share a directory, review ACLs/scoping per tenant.
+- Never let clients control `bind DN`, base DN, or arbitrary domain controllers.
+- Restrict egress to approved directory endpoints.
 
-**Một query shape hoàn toàn bình thường vẫn có thể rò dữ liệu nếu service bind account có quyền quá rộng và application authorization sai.** Monitoring không thay directory permissions.
+**A completely normal query shape can still leak data if the service bind account is overprivileged and app authorization is broken.** Monitoring does not replace directory permissions.
 
-## 40. Code test: giá trị có ký tự đặc biệt phải giữ nghĩa equality
+## 40. Code test: values with special characters must retain equality semantics
 
-Ví dụ `pytest` cho helper trong mục 8:
+Example `pytest` for the helper in section 8:
 
 ```python
 import pytest
@@ -1205,13 +1205,13 @@ def test_reject_invalid_username_type_and_length():
         user_lookup_filter("a" * 129)
 ```
 
-**Lưu ý:** Các assertions nhìn vào string form chỉ là kiểm tra sơ bộ; chúng không chứng minh filter được directory server interpret đúng mọi Unicode octet/matching-rule behavior. Integration test nên dùng **directory test có schema/ACL giống deployment**, chỉ với test accounts.
+**Note:** String-form assertions are only preliminary checks; they do not prove the directory server interprets every Unicode octet/matching-rule behavior identically. Integration tests must run against a **test directory matching deployment schema/ACLs**, using test accounts only.
 
-Các test trên cũng không chứng minh backend authorization đúng. Một escaped lookup tới OU ngoài scope vẫn có thể vi phạm quyền nếu app cho phép.
+These tests also do not prove backend authorization. An escaped lookup targeting an out-of-scope OU still violates access rules if the app allows it.
 
-## 41. Code test: telemetry không chứa giá trị nhạy cảm
+## 41. Code test: telemetry contains no sensitive values
 
-Pseudocode test đối với một monitored LDAP adapter:
+Test pseudocode for a monitored LDAP adapter:
 
 ```typescript
 import { describe, it, expect, vi } from "vitest";
@@ -1265,76 +1265,76 @@ describe("LDAP search telemetry", () => {
 });
 ```
 
-`buildMonitoredDirectoryAdapter` và `fakeLdapClient` là **test abstractions cần triển khai**, không phải APIs có sẵn của một LDAP library.
+`buildMonitoredDirectoryAdapter` and `fakeLdapClient` are **test abstractions to implement**, not built-in APIs of an LDAP library.
 
-Test nên kiểm tra thêm HTTP response, log sink và APM spans thực tế. Một event sạch không đảm bảo global error middleware không ghi `error.stack` hoặc `conn.result` thô ở nơi khác.
+Tests should also check real HTTP responses, log sinks, and APM spans. Clean wrapper events do not guarantee global error middleware won't log raw `error.stack` or `conn.result` elsewhere.
 
-## 42. Ma trận kiểm thử LDAP filter anomaly
+## 42. LDAP filter anomaly testing matrix
 
-| Trường hợp | Input/điều kiện | Kỳ vọng |
-| --- | --- | --- |
-| Exact lookup hợp lệ | `uid=alice` | Approved shape, 0/1 entry |
-| Literal asterisk | Username chứa `*` | Escape `\2a`, không chuyển substring |
-| Literal parentheses | Username chứa `(`/`)` | Escape `\28`/`\29` |
-| Literal backslash | Username chứa `\` | Escape `\5c` |
-| NUL assertion value | Text chứa NUL theo contract | Escape hoặc reject theo schema rõ |
-| Unicode name | UTF-8 hợp lệ | Không phá filter parsing |
-| Empty username | Input rỗng | Reject trước LDAP |
-| Oversized username | Length vượt schema | Reject trước LDAP |
-| Wrong input type | Object/array thay string | Reject |
-| Expected AND shape | `person_by_uid_v1` | Accepted, event đúng shape |
-| Unexpected OR | Exact lookup phát sinh OR | Hard policy reject/alert |
-| Unexpected NOT | Lookup phát sinh NOT | Reject/alert theo baseline |
-| Presence operator | Exact lookup chuyển presence | Reject hoặc high anomaly |
-| Substring wildcard | Admin search approved | Không báo nhầm nếu trong budget |
-| Leading wildcard | Search đắt ngoài policy | Cost policy/review |
-| OR branching | Số nhánh vượt limit | Reject trước server |
-| Deep nesting | Filter depth vượt cap | Reject |
-| Wide shallow filter | Nhiều nodes nhưng depth thấp | Node-count budget hoạt động |
-| Huge filter | UTF-8 bytes vượt cap | Reject trước parser nặng |
-| Extensible match | OID nằm ngoài allowlist | Reject |
-| Recursive membership | Approved matching rule nhưng fan-out cao | Limits và behavior metrics |
-| Base DN sai | Client tìm ngoài allowed OU | Reject |
-| Search scope rộng | BASE chuyển SUBTREE trái policy | Reject/alert |
-| Attributes nhạy cảm | Request thêm `userPassword`/private field | Attribute allowlist/ACL chặn |
-| LDAP bind failure | Wrong password | Không tự gán LDAP injection |
-| Invalid filter result | Syntax errors tăng | Safe event/correlation |
-| Permission denied | Directory ACL từ chối | Không retry bằng admin bind |
-| Network timeout | Directory chậm | Deadline, backoff, safe error |
-| Size limit | Server limit reached | Không leak partial result ngoài policy |
-| Paged search | Nhiều pages | Per-operation total work cap |
-| Legitimate sync job | Broad search trong schedule | Baseline riêng, quota |
-| Admin batch lookup | Approved OR filter | Không false positive |
-| Data drift | Directory lớn lên | Calibrate result/latency baseline |
-| Index regression | Query chậm sau schema upgrade | Performance alert không suy diễn injection |
-| Server upgrade | Result code/log format đổi | Mapping và regression tests |
-| Client library upgrade | Escape representation đổi | Semantic test, không chỉ raw text |
-| HTTP request correlation | Request ID từ trusted ingress | Có metadata liên kết không lộ PII |
-| Raw filter logging | Assertion value là email | Không ghi raw filter vào log/APM |
-| Metrics cardinality | Nhiều usernames | Không tạo labels theo user/filter |
-| Cross-tenant object | User A lookup data B | Authorization/ACL chặn |
-| Second-order saved filter | Stored input đưa vào worker | Validation và builder vẫn áp |
-| Invalid filter monitor down | Telemetry exporter unavailable | Enforcement vẫn hoạt động |
-| Search cancellation | Client disconnect | Work được hủy theo platform policy |
-| Alert flood | Nhiều rejected requests | Alert grouping/backpressure |
-| False-positive literal | Username có `\2a` escaped | Không alert injection chỉ vì escape |
-| Incident evidence | Logs chứa safe metadata | Không làm lộ bind secrets/PII |
-| Job status | Tenant A xem sync job B | Object-level authorization |
+| Case | Input/condition | Expectation |
+|---|---|---|
+| Valid exact lookup | `uid=alice` | Approved shape, 0/1 entry |
+| Literal asterisk | Username with `*` | Escaped `\2a`, no substring shift |
+| Literal parentheses | Username with `(`/`)` | Escaped `\28`/`\29` |
+| Literal backslash | Username with `\` | Escaped `\5c` |
+| NUL assertion value | Text containing NUL per contract | Escaped or rejected per explicit schema |
+| Unicode name | Valid UTF-8 | Does not break filter parsing |
+| Empty username | Empty input | Rejected before LDAP |
+| Oversized username | Length exceeds schema | Rejected before LDAP |
+| Wrong input type | Object/array instead of string | Rejected |
+| Expected AND shape | `person_by_uid_v1` | Accepted, accurate shape event |
+| Unexpected OR | Exact lookup emits OR | Hard policy reject/alert |
+| Unexpected NOT | Lookup emits NOT | Reject/alert per baseline |
+| Presence operator | Exact lookup turns into presence | Reject or high anomaly |
+| Substring wildcard | Approved admin search | No false alert within budget |
+| Leading wildcard | Expensive out-of-policy search | Cost policy/review |
+| OR branching | Branch count exceeds limit | Rejected before server |
+| Deep nesting | Filter depth exceeds cap | Rejected |
+| Wide shallow filter | Many nodes, shallow depth | Node-count budget triggers |
+| Huge filter | UTF-8 bytes exceed cap | Rejected before heavy parsing |
+| Extensible match | OID outside allowlist | Rejected |
+| Recursive membership | Approved matching rule, high fan-out | Limits and behavior metrics |
+| Wrong Base DN | Client searches outside allowed OU | Rejected |
+| Broad search scope | BASE changed to SUBTREE against policy | Rejected/alerted |
+| Sensitive attributes | Request adds `userPassword`/private field | Blocked by attribute allowlist/ACL |
+| LDAP bind failure | Wrong password | Not labeled LDAP injection |
+| Invalid filter result | Syntax errors spike | Safe event/correlation |
+| Permission denied | Directory ACL rejects | Never retries with admin bind |
+| Network timeout | Directory slow | Deadline, backoff, safe error |
+| Size limit | Server limit reached | Never leaks out-of-policy partial results |
+| Paged search | Multiple pages | Per-operation total work cap |
+| Legitimate sync job | Broad search in schedule | Dedicated baseline, quota |
+| Admin batch lookup | Approved OR filter | No false positive |
+| Data drift | Directory grows | Calibrate result/latency baselines |
+| Index regression | Query slows after schema upgrade | Performance alert without assuming injection |
+| Server upgrade | Result codes/log formats change | Mapping and regression tests |
+| Client library upgrade | Escape representation changes | Semantic test, not raw string only |
+| HTTP request correlation | Request ID from trusted ingress | Linked metadata without PII leakage |
+| Raw filter logging | Assertion value is an email | Never logs raw filter to logs/APM |
+| Metrics cardinality | Many usernames | No labels per user/filter |
+| Cross-tenant object | User A looks up tenant B data | Blocked by authorization/ACL |
+| Second-order saved filter | Stored input reaches worker | Validation and builder still enforce |
+| Invalid filter monitor down | Telemetry exporter unavailable | Enforcement continues working |
+| Search cancellation | Client disconnects | Work cancelled per platform policy |
+| Alert flood | Many rejected requests | Alert grouping/backpressure |
+| False-positive literal | Username has escaped `\2a` | No injection alert purely for escaping |
+| Incident evidence | Logs contain safe metadata | Never exposes bind secrets/PII |
+| Job status | Tenant A views sync job B | Object-level authorization |
 
-**Một unit test chỉ xác nhận escaping đúng chưa chứng minh anomaly detector hoạt động**, và một alert được phát ra chưa chứng minh query đã bị ngăn. Cần test cả **enforcement decision, LDAP invocation count, server responses, telemetry và incident workflow**.
+**Unit tests verifying escaping alone do not prove the anomaly detector works**, and firing an alert does not prove the query was blocked. Test **enforcement decisions, LDAP invocation counts, server responses, telemetry, and incident workflows**.
 
-## 43. Integration test với directory được cấp phép
+## 43. Integration testing with an authorized directory
 
-Một integration suite có thể tạo dữ liệu giả:
+An integration suite can seed fake data:
 
 ```text
 Base OU people:
-  uid=alice        -> thuộc test-tenant-A
-  uid=bob          -> thuộc test-tenant-B
-  uid=an*ops       -> literal asterisk trong uid (nếu schema cho phép)
+  uid=alice        -> belongs to test-tenant-A
+  uid=bob          -> belongs to test-tenant-B
+  uid=an*ops       -> literal asterisk in uid (if schema allows)
 
 Test client:
-  service account chỉ được đọc uid/cn dưới OU được cấp
+  service account allowed only to read uid/cn under granted OU
 
 Test application operations:
   identity.lookupByUid
@@ -1342,40 +1342,40 @@ Test application operations:
   sync.enumerateUsers
 ```
 
-Bộ test nên xác minh:
+The suite should verify:
 
-1. Giá trị literal `*`/`(`/`)` vẫn được tìm bằng equality, không wildcard.
-2. Lọc user A không trả user B nếu application/ACL scope yêu cầu.
-3. Unknown filter fragments không được đưa tới directory.
-4. Search base/scope/attributes không được đổi bằng raw HTTP input.
-5. Result count/latency/timeouts xuất hiện trong telemetry như categories/metrics đã duyệt.
-6. Logs và traces không chứa username/email, raw filter hoặc bind password.
-7. Invalid syntax/unsupported matching rules được phân loại an toàn.
-8. Scheduled sync có baseline khác lookup thường.
-9. Paged search có total-work budget.
-10. Runtime bind role không có quyền mà admin role sở hữu.
-11. Directory side effects không xảy ra trước authorization.
-12. Network/TLS failures không bị fallback sang insecure LDAP.
-13. Monitoring failure không làm bỏ qua filter validation.
-14. Repeated anomalies tạo alert với bounded fields, không tạo alert storm.
+1. Literal `*`/`(`/`)` match via equality, not wildcard.
+2. Filtering user A never returns user B when app/ACL scoping requires isolation.
+3. Unknown filter fragments never reach the directory.
+4. Search base/scope/attributes cannot be altered by raw HTTP inputs.
+5. Result count/latency/timeouts appear in telemetry under approved categories/metrics.
+6. Logs and traces contain no usernames/emails, raw filters, or bind passwords.
+7. Invalid syntax/unsupported matching rules are classified safely.
+8. Scheduled syncs have baselines distinct from normal lookups.
+9. Paged searches enforce total-work budgets.
+10. Runtime bind role lacks privileges held by admin roles.
+11. Directory side effects never happen before authorization.
+12. Network/TLS failures never fall back to insecure LDAP.
+13. Monitoring outages never bypass filter validation.
+14. Repeated anomalies generate bounded alerts without alert storms.
 
-**Không dùng production directory chứa dữ liệu người dùng thật cho các test có mục đích đẩy filter đến giới hạn tải.** Dùng môi trường isolated/staging, fake entries và size/time caps.
+**Never use a production directory containing real user data for tests pushing filters to load limits.** Use isolated/staging environments, fake entries, and size/time caps.
 
-## 44. Case study: identity lookup trong SaaS nhiều tenant
+## 44. Case study: identity lookup in a multi-tenant SaaS
 
-Một nền tảng SaaS cung cấp endpoint tra cứu thành viên để chia sẻ tài liệu:
+A SaaS platform offers a member-lookup endpoint for document sharing:
 
 ```http
 GET /api/members/search?username=alice
 Authorization: Bearer [valid-token]
 ```
 
-Backend dùng LDAP để lấy `uid`, `cn` và group membership. Tenant A và B được phân vùng theo OU hoặc ACL policy, nhưng ứng dụng dùng một service bind account để lookup.
+The backend queries LDAP for `uid`, `cn`, and group membership. Tenants A and B are partitioned by OU or ACL policy, yet the app uses one shared service bind account for lookups.
 
-### 44.1. Thiết kế ban đầu
+### 44.1. Initial design
 
 ```python
-# KHÔNG AN TOÀN: minh họa điểm lỗi.
+# UNSAFE: illustrates flaw points.
 def search_members(conn, user_input):
     ldap_filter = (
         "(&(objectClass=person)(uid=" + user_input + "))"
@@ -1390,33 +1390,33 @@ def search_members(conn, user_input):
     return conn.entries
 ```
 
-Sai ở nhiều lớp:
+Flawed across multiple layers:
 
-- `user_input` đi thẳng vào **filter syntax**.
-- Search base mở rộng toàn directory.
-- Không có size/time limits trong call.
-- Requested attributes rộng hơn nhu cầu.
-- Không có tenant/object authorization.
-- Raw `conn.entries` có thể lộ fields không cần.
-- No safe telemetry; lỗi có thể đưa `search_filter` vào log.
-- Một service bind account quyền cao có thể làm tăng tác động.
-- Không có baseline theo operation nên detector khó phân biệt admin search và lookup.
+- `user_input` enters **filter syntax** directly.
+- Search base spans the entire directory.
+- No size/time limits on the call.
+- Requested attributes broader than needed.
+- No tenant/object authorization.
+- Raw `conn.entries` can expose unneeded fields.
+- No safe telemetry; errors could log `search_filter`.
+- An overprivileged service bind account widens impact.
+- No per-operation baseline, making it hard to tell admin searches from lookups.
 
-### 44.2. Điều đã được quan sát
+### 44.2. What was observed
 
-Sau một thay đổi frontend, directory server thấy `invalid-filter` events tăng. Cùng lúc một số request trả nhiều entries hơn bình thường và search latency tăng.
+After a frontend update, the directory server sees rising `invalid-filter` events. Concurrently, some requests return more entries than usual and search latency rises.
 
-**Phân tích không nên nhảy ngay đến kết luận “đã bị khai thác”.** Nhóm cần xem:
+**Analysis must not jump immediately to “we were exploited”.** The team must inspect:
 
-1. Requests có thật sự đến từ public search endpoint không?
-2. Có filter shape khác `person_uid_v1` không?
-3. App có đang nối raw input vào filter không?
-4. Entries đã được trả về API clients hay chỉ bị chặn bởi directory limits?
-5. Directory ACL có cho bind account đọc OU/attributes của tenant khác không?
-6. Một rollout hoặc data migration có làm traffic thay đổi không?
-7. HTTP logs có giữ raw usernames/filters không, có cần khắc phục privacy không?
+1. Did requests actually originate from the public search endpoint?
+2. Were any filter shapes other than `person_uid_v1` emitted?
+3. Is the app concatenating raw input into filters?
+4. Were entries returned to API clients or stopped by directory limits?
+5. Do directory ACLs allow the bind account to read other tenants' OUs/attributes?
+6. Did a rollout or data migration change traffic?
+7. Did HTTP logs capture raw usernames/filters requiring privacy remediation?
 
-### 44.3. Thiết kế mới
+### 44.3. Redesigned architecture
 
 ```text
 Authenticated user + authorized tenant
@@ -1432,30 +1432,30 @@ Authenticated user + authorized tenant
   -> safe response + safe telemetry
 ```
 
-Ví dụ query sau builder:
+Builder output query:
 
 ```text
 (&(objectClass=person)(uid=<escaped-value>))
 ```
 
-Hệ thống không log `<escaped-value>`, mà log `filterShapeId=person_uid_v1` cùng result category và duration.
+The system never logs `<escaped-value>`, logging `filterShapeId=person_uid_v1` with result category and duration instead.
 
-Với một tenant-specific OU, **không nối raw tenant slug thành DN**; dùng tenant-to-OU registry do server sở hữu, DN escaping khi cần và strict authorization. Một OU boundary không tự đảm bảo ACL nếu service bind vẫn được đọc các nhánh khác.
+For tenant-specific OUs, **never concatenate raw tenant slugs into a DN**; use a server-owned tenant-to-OU registry, DN escaping where required, and strict authorization. An OU boundary does not guarantee ACL isolation if the service bind account can read sibling branches.
 
-### 44.4. Dashboard và alert
+### 44.4. Dashboards and alerts
 
-Dashboard theo `operationId`:
+Dashboard by `operationId`:
 
-- Rate search/success/invalid-filter/timeout.
+- Search/success/invalid-filter/timeout rates.
 - Filter shape counts.
-- p50/p95/p99 latency và result count distribution.
+- p50/p95/p99 latency and result count distributions.
 - Rejected query policy outcomes.
 - Search base/scope deviations.
 - Paging/work budget utilization.
-- Client/tenant tiers theo pseudonymous identifiers.
+- Client/tenant tiers using pseudonymous identifiers.
 - Directory server saturation.
 
-Một alert quan trọng:
+A key alert:
 
 ```text
 identity.lookupByUid
@@ -1464,133 +1464,133 @@ AND repeated failures within 5 minutes
 => warning/high according to correlation
 
 If unauthorized result access is confirmed
-=> incident response, không cần chờ thêm 5 phút
+=> incident response, do not wait another 5 minutes
 ```
 
-Không tự động gửi raw LDAP filters hoặc returned entries vào ticket của on-call.
+Never automatically send raw LDAP filters or returned entries into on-call tickets.
 
 ### 44.5. Acceptance tests
 
-- Literal `*`, `(`, `)`, `\` được escape, không thay filter operator.
-- Username không đúng schema bị reject trước LDAP.
-- Filter shape của lookup không xuất hiện `OR`/`NOT` tự phát.
-- Tenant A không thấy thành viên B qua lookup hoặc autocomplete.
-- Bind identity không có quyền đọc attributes ngoài mục tiêu.
-- Search base/scope/attributes không thể bị client mở rộng.
-- LDAP search có server/client time limit và bounded result.
-- Anomaly events không chứa raw usernames/filter/credentials.
-- Benign admin/sync searches không báo nhầm khi trong policy.
-- Exception middleware không trả raw directory diagnostic.
-- Directory outage không làm code bypass validation hoặc dùng unencrypted fallback.
-- Regression tests chạy sau nâng phiên bản LDAP client/server và ứng dụng.
+- Literal `*`, `(`, `)`, `\` are escaped without changing filter operators.
+- Out-of-schema usernames are rejected before LDAP.
+- Lookup filter shapes never spontaneously contain `OR`/`NOT`.
+- Tenant A never sees tenant B members via lookup or autocomplete.
+- Bind identity lacks permission to read out-of-scope attributes.
+- Search base/scope/attributes cannot be widened by clients.
+- LDAP searches enforce server/client time limits and bounded results.
+- Anomaly events contain no raw usernames/filters/credentials.
+- Benign admin/sync searches do not false-alert within policy.
+- Exception middleware returns no raw directory diagnostics.
+- Directory outages never bypass validation or fall back to unencrypted LDAP.
+- Regression tests run after LDAP client/server and app upgrades.
 
-## 45. Runbook điều tra LDAP filter anomaly
+## 45. LDAP filter anomaly investigation runbook
 
-Khi nhận cảnh báo:
+When receiving an alert:
 
-**Bước 1 — Xác minh sự kiện.** Kiểm tra time window, directory/service, operation ID, source component, kết quả và có policy block hay không.
+**Step 1 — Verify the event.** Check time window, directory/service, operation ID, source component, outcome, and whether a policy block occurred.
 
-**Bước 2 — Phân biệt source.** Event đến từ login lookup, account sync, privileged admin search hay code path không được ghi nhận?
+**Step 2 — Identify the source.** Did the event come from a login lookup, account sync, privileged admin search, or undocumented code path?
 
-**Bước 3 — Kiểm tra thay đổi hợp lệ.** Có deployment/schema/index/feature flag migration nào trùng thời điểm?
+**Step 3 — Check legitimate changes.** Did a deployment, schema, index, or feature-flag migration align with the timeframe?
 
-**Bước 4 — Xem shape.** Có operator/attribute/base DN/scope/matching-rule vượt approved template không? Không cần raw assertion value để phân loại ban đầu.
+**Step 4 — Inspect shape.** Did operators, attributes, base DN, scope, or matching rules exceed the approved template? Initial classification does not require raw assertion values.
 
-**Bước 5 — Xem behavior.** Result count, duration, pages, timeout, sizeLimitExceeded, bind failures hoặc access-denied spikes có phù hợp anomaly không?
+**Step 5 — Inspect behavior.** Do result counts, duration, pages, timeouts, `sizeLimitExceeded`, bind failures, or access-denied spikes match the anomaly?
 
-**Bước 6 — Đánh giá exposure.** Search results có rời backend qua HTTP/GraphQL/cache/export không? User/tenant/action nào thực sự có quyền?
+**Step 6 — Assess exposure.** Did search results leave the backend via HTTP/GraphQL/cache/export? Which user/tenant/action actually held authorization?
 
-**Bước 7 — Xác minh root cause.** Query builder có nối raw input? Có một alternate LDAP wrapper/SDK bypassing builder? Filter escaping và DN escaping có đúng context?
+**Step 7 — Confirm root cause.** Does a query builder concatenate raw input? Is an alternate LDAP wrapper/SDK bypassing the builder? Are filter escaping and DN escaping applied in their proper contexts?
 
-**Bước 8 — Giảm thiểu.** Chặn đường query không được phép, rate-limit đúng source, giảm bind account ACL, áp hard query limits và rollback tính năng lỗi nếu cần.
+**Step 8 — Mitigate.** Block unauthorized query paths, rate-limit the proper source, tighten bind account ACLs, enforce hard query limits, and roll back flawed features if needed.
 
-**Bước 9 — Xác định ảnh hưởng.** Sử dụng directory audit và response/access records có quyền để đánh giá data exposure; **không khẳng định chắc chắn bị lộ dữ liệu chỉ từ invalid-filter count**.
+**Step 9 — Determine impact.** Use authorized directory audits and response/access records to evaluate data exposure; **never assert confirmed data leakage solely from invalid-filter counts**.
 
-**Bước 10 — Khắc phục.** Dùng escaped assertion values, fixed query AST, trusted base/scope/attrs, object authorization, size/time quotas.
+**Step 10 — Remediate.** Enforce escaped assertion values, fixed query ASTs, trusted base/scope/attrs, object authorization, and size/time quotas.
 
-**Bước 11 — Kiểm thử.** Chạy positive/negative tests trên directory cô lập, xác minh không có log/trace PII.
+**Step 11 — Test.** Run positive/negative tests against an isolated directory and confirm zero log/trace PII.
 
-**Bước 12 — Ghi nhận.** Giữ evidence tối thiểu với request IDs, operation shape, outcome, timeline, owner và remediation; hạn chế retention/access theo policy.
+**Step 12 — Document.** Keep minimal evidence with request IDs, operation shape, outcome, timeline, owner, and remediation; apply policy-compliant retention and access limits.
 
-Nếu xác nhận có dữ liệu nhạy cảm/credentials bị lộ, phối hợp incident response, key rotation/revocation và data governance theo quy trình của tổ chức.
+If exposure of sensitive data or credentials is confirmed, coordinate incident response, key rotation/revocation, and data governance per organizational procedures.
 
-## 46. Những ngộ nhận thường gặp
+## 46. Common misconceptions
 
-| Ngộ nhận | Sự thật |
-| --- | --- |
-| “Filter có dấu `*` là chắc chắn injection” | Wildcard/presence có thể hợp lệ, literal asterisk có thể được escaped |
-| “Filter có OR là tấn công” | Batch/admin filters thường dùng OR có chủ đích |
-| “Filter sai cú pháp nghĩa directory đã lộ dữ liệu” | Có thể bị reject trước khi trả results; cần kiểm tra exposure |
-| “Không có invalid filter errors nghĩa không có injection” | Injection có thể tạo filter hợp lệ nhưng scope rộng |
-| “Chỉ dùng regex trên raw filter là đủ” | Cần hiểu operator semantics, escaping và context |
-| “Escape LDAP filter value bảo vệ cả base DN” | DN/RDN có grammar escaping riêng |
-| “Escaping làm user có quyền đọc mọi entry” | Directory ACL và application authz độc lập |
-| “Bind failure là filter injection” | Bind liên quan authentication, có thể là sai mật khẩu hoặc outages |
-| “Query trả 0 entry thì không tốn tài nguyên” | Unindexed scans vẫn có thể đắt |
-| “Size limit chặn mọi expensive search” | Giới hạn kết quả không đồng nhất scan cost |
-| “Timeout HTTP sẽ dừng directory search” | Backend/server có thể tiếp tục nếu cancellation không propagate |
-| “Tất cả LDAP servers có cùng telemetry” | Diagnostics/result mappings phụ thuộc server/version |
-| “TLS làm monitoring không thể thực hiện” | Instrument tại client adapter hoặc directory server |
-| “Phải log raw filter mới phát hiện được injection” | Query-shape metadata và behavior metrics thường đủ |
-| “Hash raw username luôn ẩn danh” | Low-entropy hashes dễ bị đoán nếu không có secret/policy |
-| “Admin có quyền viết arbitrary LDAP filter” | Admin capability vẫn cần OU/ACL/query budgets |
-| “Connection bind account là admin sẽ ít lỗi hơn” | Overprivilege làm tăng blast radius |
-| “Một anomaly alert chứng minh actor độc hại” | False positives do rollout, schema và traffic hợp lệ |
-| “Monitoring exporter hỏng thì cho qua mọi validation” | Hard security policy phải độc lập telemetry |
-| “Một parser AST tự viết không cần giới hạn” | Filter parser/analysis cũng có thể bị DoS |
-| “Sửa query builder là xong monitoring” | Vẫn cần theo dõi load, ACL, search scope và regressions |
-| “Đã escape là không cần limit query” | Valid broad searches vẫn có thể gây exhaustion |
-| “Không log password là đủ privacy” | Filter có thể chứa email, uid, DN và group memberships |
-| “Mọi directory search cùng một baseline” | Login, admin, sync có shape và cost khác nhau |
+| Misconception | Reality |
+|---|---|
+| “Any filter with `*` is definitely injection” | Wildcards/presence may be valid; literal asterisks may be escaped |
+| “Any filter with OR is an attack” | Batch/admin filters intentionally use OR |
+| “Malformed filter means directory leaked data” | It may be rejected before returning results; verify exposure |
+| “No invalid-filter errors means no injection” | Injection can yield syntactically valid yet overly broad filters |
+| “Regex on raw filters is enough” | Operator semantics, escaping, and context matter |
+| “Escaping LDAP filter values protects base DN too” | DN/RDN have a separate escaping grammar |
+| “Escaping stops users from reading arbitrary entries” | Directory ACLs and app authz are independent |
+| “Bind failures are filter injection” | Binds relate to authentication, e.g., wrong passwords or outages |
+| “Queries returning 0 entries consume no resources” | Unindexed scans can still be expensive |
+| “Size limit stops all expensive searches” | Result caps do not equal scan-cost caps |
+| “HTTP timeouts stop directory searches” | Backends/servers may keep running if cancellation isn't propagated |
+| “All LDAP servers emit identical telemetry” | Diagnostics/result mappings depend on server/version |
+| “TLS makes monitoring impossible” | Instrument at the client adapter or directory server |
+| “You must log raw filters to detect injection” | Query-shape metadata and behavior metrics usually suffice |
+| “Hashing raw usernames always anonymizes” | Low-entropy hashes are guessable without secrets/policies |
+| “Admins can write arbitrary LDAP filters” | Admin capabilities still need OU/ACL/query budgets |
+| “Using an admin bind account cuts down errors” | Overprivilege widens blast radius |
+| “An anomaly alert proves malicious actors” | False positives come from rollouts, schemas, and normal traffic |
+| “If the monitoring exporter fails, skip validation” | Hard security policies must be independent of telemetry |
+| “A custom AST parser needs no bounds” | Filter parsers/analyzers themselves can be DoS targets |
+| “Fixing the query builder ends monitoring” | Load, ACLs, search scopes, and regressions still need watching |
+| “Once escaped, query limits aren't needed” | Valid broad searches can still cause exhaustion |
+| “Omitting passwords is enough for privacy” | Filters can leak emails, uids, DNs, and group memberships |
+| “All directory searches share one baseline” | Login, admin, and sync have distinct shapes and costs |
 
-## 47. Checklist code review cho LDAP filter anomaly monitoring
+## 47. Code review checklist for LDAP filter anomaly monitoring
 
-1. Có inventory đầy đủ các code paths gọi LDAP search, bind, compare, modify và sync không?
-2. Mỗi search operation có `operationId` ổn định và owner không?
-3. User input có chỉ đi vào **assertion value đã escape theo RFC 4515** không?
-4. Attribute names/operators/matching rules có đến từ trusted allowlist không?
-5. Có tránh raw LDAP filter string từ HTTP/queue/config không?
-6. Dynamic base DN có được validate/authorize và escape theo **DN grammar** riêng không?
-7. Search base/scope/attribute list/controls có contract per operation không?
-8. Có result size/time limits và client deadline độc lập không?
-9. Có filter bytes/depth/nodes/OR branches budgets ở app nếu cần không?
-10. Có per-tenant/service rate và concurrency controls không?
-11. Bind account có least-privilege directory ACL không?
-12. Connection dùng TLS/identity validation đúng configuration không?
-13. Có không log bind credentials/password fields/private entries không?
-14. Directory ACL và object/tenant/field authorization có được kiểm thử không?
-15. Telemetry có ghi `filterShapeId`, operation, safe result category, latency và returned count không?
-16. Shape ID có được builder server tạo, không do client tự khai không?
-17. Có phân biệt `\2a` literal với wildcard `*` trong analysis không?
-18. Có nhìn search base/scope/paging/result count ngoài filter text không?
-19. Có không lưu raw filter, username, email, DN và returned entries trong log mặc định không?
-20. Metrics labels có cardinality bounded và không chứa PII không?
-21. Có correlation request → LDAP client → server audit mà không lộ thông tin không?
-22. Baseline có tách login lookup, admin search, group membership và sync jobs không?
-23. Hard enforcement có hoạt động cả khi monitoring/SIEM unavailable không?
-24. Rule alerts có giải thích evidence và mức tin cậy, không tự gán “confirmed injection” không?
-25. Có đánh giá false positives từ Unicode, schema/index upgrades và legitimate wildcard searches không?
-26. Có rate limit/alert grouping để tránh alert storm không?
-27. Có test malformed filter và filter hợp cú pháp nhưng query broad không?
-28. Có test complete backend data exposure, không chỉ parse errors không?
-29. Có test exceptions không lộ raw filter/credentials qua HTTP, logs/APM không?
-30. Có phân biệt LDAP bind failures với injection search anomalies không?
-31. Có kiểm soát expensive matching-rule/group membership queries không?
-32. Có xét connection pooling, retries, paging, referrals và child background jobs không?
-33. Có test saved-search/queue data như **second-order inputs** không?
-34. Có kiểm tra data results được DTO-minimize trước khi trả API không?
-35. Có on-call runbook cho triage, exposure assessment và rollback không?
-36. Có thể phản ứng bằng hardening đúng endpoint/source thay vì khóa toàn directory không?
-37. Có kiểm tra privacy, log ACL, retention và pseudonymization policy không?
-38. Có test directory vendor/client upgrades với schema và query-shape regression không?
-39. Có thống kê thực tế precision/false-positive rate cho detector sau rollout không?
-40. Có người chịu trách nhiệm chung cho filter builder, directory ACL và SIEM detection không?
+1. Is there a complete inventory of code paths calling LDAP search, bind, compare, modify, and sync?
+2. Does every search operation have a stable `operationId` and owner?
+3. Does user input enter only **RFC 4515-escaped assertion values**?
+4. Do attribute names/operators/matching rules come from trusted allowlists?
+5. Are raw LDAP filter strings from HTTP/queues/configs disallowed?
+6. Are dynamic base DNs validated/authorized and escaped using **DN grammar** separately?
+7. Do search base, scope, attribute list, and controls have per-operation contracts?
+8. Are result size/time limits and independent client deadlines enforced?
+9. Are filter byte/depth/node/OR-branch budgets enforced in the app where needed?
+10. Are per-tenant/service rate and concurrency controls in place?
+11. Does the bind account follow least-privilege directory ACLs?
+12. Do connections enforce TLS and server-identity validation properly?
+13. Are bind credentials, password fields, and private entries excluded from logs?
+14. Are directory ACLs and object/tenant/field authorization tested?
+15. Does telemetry record `filterShapeId`, operation, safe result category, latency, and returned count?
+16. Is `shapeId` generated by the server builder rather than self-declared by clients?
+17. Does analysis distinguish literal `\2a` from wildcard `*`?
+18. Does monitoring examine search base, scope, paging, and result counts beyond filter text?
+19. Are raw filters, usernames, emails, DNs, and returned entries omitted from default logs?
+20. Are metric labels cardinality-bounded and PII-free?
+21. Is request → LDAP client → server audit correlation achieved without leaking data?
+22. Do baselines separate login lookups, admin searches, group memberships, and sync jobs?
+23. Does hard enforcement keep working when monitoring/SIEM is unavailable?
+24. Do alert rules explain evidence and confidence without auto-claiming “confirmed injection”?
+25. Are false positives from Unicode, schema/index upgrades, and legitimate wildcard searches evaluated?
+26. Are rate limits/alert grouping configured to prevent alert storms?
+27. Are both malformed filters and syntactically valid broad queries tested?
+28. Is end-to-end backend data exposure tested rather than parse errors alone?
+29. Are exceptions tested not to leak raw filters/credentials via HTTP, logs, or APM?
+30. Are LDAP bind failures separated from injection search anomalies?
+31. Are expensive matching-rule/group-membership queries bounded?
+32. Are connection pooling, retries, paging, referrals, and background jobs accounted for?
+33. Are saved searches and queue data tested as **second-order inputs**?
+34. Are data results DTO-minimized before returning from APIs?
+35. Is there an on-call runbook for triage, exposure assessment, and rollback?
+36. Can mitigation harden the specific endpoint/source instead of locking down the whole directory?
+37. Are privacy, log ACLs, retention, and pseudonymization policies audited?
+38. Are directory vendor/client upgrades tested for schema and query-shape regressions?
+39. Are real precision and false-positive rates tracked after rollout?
+40. Is there shared accountability across filter builders, directory ACLs, and SIEM detection?
 
-## 48. Ghi nhớ
+## 48. Remember
 
-**LDAP filter anomaly monitoring** là giám sát **cấu trúc, phạm vi, tần suất và chi phí** của directory searches để phát hiện những truy vấn lệch contract, dấu hiệu LDAP injection và việc lạm dụng tài nguyên. Không nên chỉ tìm một chuỗi `*`, `(|` hoặc dấu ngoặc trong raw input: những ký hiệu đó có thể là **cú pháp hợp lệ** hoặc **literal được escape**, tùy filter parser và use case.
+**LDAP filter anomaly monitoring** tracks the **structure, scope, frequency, and cost** of directory searches to spot contract deviations, signs of LDAP injection, and resource abuse. Never search raw inputs solely for `*`, `(|`, or parentheses: those symbols can be **valid syntax** or **escaped literals** depending on the filter parser and use case.
 
-Phòng vệ cần hai đường song song:
+Defense requires two parallel tracks:
 
 ```text
 PREVENTION:
@@ -1611,11 +1611,6 @@ MONITORING:
     -> remediation and regression tests
 ```
 
-**Một malformed filter không tự chứng minh có data leak; một filter hợp lệ không tự chứng minh an toàn.** Cần đối chiếu dữ liệu đã trả, quyền thực tế của LDAP bind account và application caller, search scope, attributes và logs. Tương tự, **anomaly detection không thay input escaping hoặc query authorization**; hard security policy phải chặn từ source.
+**A malformed filter does not automatically prove a data leak; a valid filter does not automatically prove safety.** Cross-check returned data, actual privileges of both the LDAP bind account and app caller, search scope, attributes, and logs. Likewise, **anomaly detection does not replace input escaping or query authorization**; hard security policies must block at the source.
 
-Bài học quan trọng nhất: **giám sát query shape không thu thập assertion values bí mật**, kết hợp quan sát hành vi với allowlisted query contracts, và dùng cảnh báo để nhanh chóng tìm ra chỗ **dữ liệu chưa tin cậy bị diễn giải thành LDAP filter syntax hoặc bị phép tìm kiếm quá rộng vượt quyền**.
-
-
-
-
-
+Key takeaway: **monitor query shapes without collecting secret assertion values**, pair behavioral observation with allowlisted query contracts, and use alerts to quickly pinpoint where **untrusted data is interpreted as LDAP filter syntax or permitted overly broad searches beyond authority**.

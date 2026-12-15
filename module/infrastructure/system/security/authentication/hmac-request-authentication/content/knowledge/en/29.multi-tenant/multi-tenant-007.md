@@ -1,29 +1,29 @@
-# Tenant revocation
+# Tenant Revocation
 
-**Tenant revocation** là quá trình **chấm dứt quyền sử dụng một tenant hoặc quyền truy cập vào tenant đó** theo chính sách của hệ thống, chẳng hạn khi một tenant bị khóa do sự cố bảo mật, hợp đồng chấm dứt hoặc tổ chức thu hồi ủy quyền. Trong kiến trúc xác thực HTTP request bằng HMAC, đây là một bài toán đặc biệt quan trọng vì **HMAC hợp lệ chỉ xác nhận năng lực sở hữu shared secret**; nó không chứng minh tenant còn hoạt động hay principal được phép thao tác trên tài nguyên của tenant.
+**Tenant revocation** is the process of **terminating the right to use a tenant or access that tenant** under system policy—for instance, when a tenant is locked due to a security incident, contract termination, or organizational revocation of delegation. In an HMAC HTTP request authentication architecture, this is especially critical because **a valid HMAC only confirms possession of the shared secret**; it does not prove the tenant is still active or that the principal is permitted to operate on the tenant's resources.
 
-Bài học thuộc chương **Multi-tenant**, mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Mô-đun hướng dẫn thiết kế xác thực HTTP request bằng **HMAC shared secret** và **canonical request** gồm method, URI, signed headers hoặc body theo hợp đồng; thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**.
+This lesson belongs to the **Multi-tenant** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module teaches designing HTTP request authentication using **HMAC shared secrets** and a **canonical request** covering method, URI, signed headers, or body per contract; practicing signature verification, timestamp/nonce anti-replay, key rotation management, proxy/gateway testing, and distinguishing **authentication** from **authorization**.
 
-> **Nguyên tắc cốt lõi:** Verifier phải xác thực request theo **exact credential ID**, dựng lại canonical bytes và so tag; nhưng **trước khi cho phép hành động trên tenant**, hệ thống phải đánh giá **trạng thái tenant và quyền principal → tenant** từ nguồn đáng tin. Nếu tenant đã bị revoke, **MAC đúng, key còn ACTIVE, nonce mới và timestamp fresh đều không được tạo thành quyền truy cập**. Khi có nhiều nodes/gateways, phải xác định rõ thời điểm và mức nhất quán mà lệnh revoke được bảo đảm.
+> **Core principle:** The verifier must authenticate the request by **exact credential ID**, rebuild canonical bytes, and compare the tag; however, **before permitting any action on the tenant**, the system must evaluate **tenant status and principal → tenant permissions** from a trusted source. If the tenant is revoked, **a valid MAC, an `ACTIVE` key, a new nonce, and a fresh timestamp must never grant access**. Across multiple nodes/gateways, clearly define the exact point in time and consistency level at which revocation is guaranteed.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tenant revocation**, **key revocation**, **client revocation**, **grant revocation**, **tenant suspension** và **xóa tenant**.
-2. Giải thích vì sao xác minh HMAC đúng vẫn có thể phải **từ chối tenant đã bị thu hồi**.
-3. Thiết kế dữ liệu registry cho credential, principal, tenant status và principal–tenant grants.
-4. Ràng buộc **target tenant/resource** vào canonical request để tránh tráo tenant sau khi ký.
-5. Xác định chính sách khi principal sở hữu nhiều tenants hoặc có quyền delegation/cross-tenant.
-6. Xây dựng luồng admission với HMAC, timestamp, nonce, tenant status, authorization và business execution.
-7. Phân tích revocation propagation trên gateway, verifier cache, replicas, regions và HTTP keep-alive.
-8. Xử lý **requests đang chạy, queues, retries, asynchronous workers, webhooks và transactions** sau revoke.
-9. Viết Java 17 mô hình policy/revocation gate, fake stores và JUnit 5 negative/boundary tests.
-10. Đánh giá logs/metrics, runbook, failure injection và test matrix cho multi-tenant isolation.
+1. Distinguish **tenant revocation**, **key revocation**, **client revocation**, **grant revocation**, **tenant suspension**, and **tenant deletion**.
+2. Explain why a valid HMAC verification can still require **denying a revoked tenant**.
+3. Design registry data structures for credentials, principals, tenant status, and principal–tenant grants.
+4. Bind the **target tenant/resource** into the canonical request to prevent tenant swapping after signing.
+5. Define policies when a principal owns multiple tenants or holds cross-tenant delegation.
+6. Build an admission pipeline combining HMAC, timestamp, nonce, tenant status, authorization, and business execution.
+7. Analyze revocation propagation across gateways, verifier caches, replicas, regions, and HTTP keep-alive connections.
+8. Handle **in-flight requests, queues, retries, asynchronous workers, webhooks, and transactions** after revocation.
+9. Write a Java 17 policy/revocation gate model, fake stores, and JUnit 5 negative/boundary tests.
+10. Evaluate logs/metrics, runbooks, fault injection, and test matrices for multi-tenant isolation.
 
-## 2. Tenant, client, credential và grant là bốn lớp khác nhau
+## 2. Tenant, Client, Credential, and Grant Are Four Distinct Layers
 
-Một API có nhiều tenant có thể phục vụ:
+A multi-tenant API may serve:
 
 ~~~text
 Tenant A ── Client A-app ── Key A3 ── HMAC secret KA3
@@ -36,32 +36,32 @@ Service partner P ── Key P7 ── principal partner-P
                └─ grant: read Tenant B
 ~~~
 
-Trong đó:
+Where:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Tenant** | `tenant-A` | Phạm vi tổ chức/dữ liệu/quan hệ sử dụng dịch vụ |
-| **Client** | `app-A` | Phần mềm/workload gửi request |
-| **Key ID** | `client-a-k3` | Selector chưa đáng tin trong signed request |
-| **Shared secret** | Key bytes của A3 | Đầu vào của HMAC |
-| **Principal** | `client-a-service` | Identity từ credential record sau HMAC |
-| **Grant** | P được `orders:read` trên A | Quyền do trusted policy cấp |
-| **Tenant status** | ACTIVE/SUSPENDED/REVOKED | Trạng thái của tenant, độc lập với key |
-| **Key status** | ACTIVE/RETIRING/REVOKED | Vòng đời riêng của credential |
-| **Target tenant** | `tenant-A` trong route | Tenant mà request muốn truy cập |
-| **Operation ID** | `order-create-O42` | Dùng cho business idempotency |
+| **Tenant** | `tenant-A` | Organizational/data/service-relationship boundary |
+| **Client** | `app-A` | Software/workload sending requests |
+| **Key ID** | `client-a-k3` | Untrusted selector in a signed request |
+| **Shared secret** | Key bytes of A3 | Input to HMAC |
+| **Principal** | `client-a-service` | Identity from credential record after HMAC |
+| **Grant** | P holds `orders:read` on A | Permission issued by trusted policy |
+| **Tenant status** | `ACTIVE`/`SUSPENDED`/`REVOKED` | Lifecycle state of the tenant, independent of keys |
+| **Key status** | `ACTIVE`/`RETIRING`/`REVOKED` | Credential's own lifecycle |
+| **Target tenant** | `tenant-A` in route | Tenant the request intends to access |
+| **Operation ID** | `order-create-O42` | Used for business idempotency |
 
-### 2.1. Thu hồi một key không đồng nghĩa thu hồi tenant
+### 2.1. Revoking One Key Does Not Mean Revoking the Tenant
 
-Khi `client-a-k3` bị compromise, có thể phải revoke **riêng k3** và cấp k4 cho A. Nếu tenant A vẫn ACTIVE, các credentials khác của A có thể tiếp tục theo policy.
+When `client-a-k3` is compromised, you may revoke **only `k3`** and issue `k4` to A. If tenant A remains `ACTIVE`, A's other credentials can continue operating per policy.
 
-Ngược lại, nếu **tenant A bị revoke**, mọi key hoặc principal còn có quyền chỉ nhờ quan hệ với A **không được sử dụng để thao tác trên A**, dù một số keys vẫn ACTIVE để phục vụ tenant B hoặc route quản trị được cho phép.
+Conversely, if **tenant A is revoked**, any key or principal whose authority rests solely on its relationship with A **must not be allowed to operate on A**, even if some keys remain `ACTIVE` to serve tenant B or approved administrative routes.
 
-### 2.2. Thu hồi grant không đồng nghĩa thu hồi tenant
+### 2.2. Revoking a Grant Does Not Mean Revoking the Tenant
 
-Partner P có thể được cấp quyền đọc A và B. Khi tenant A **thu hồi quyền của P**, grant `P→A` bị revoke nhưng tenant A vẫn ACTIVE; P vẫn có thể truy cập B nếu còn grant hợp lệ.
+Partner P may hold read grants on both A and B. When tenant A **revokes P's access**, grant `P→A` is revoked while tenant A stays `ACTIVE`; P can still access B if its grant on B remains valid.
 
-Ví dụ:
+Example:
 
 ~~~text
 Tenant A: ACTIVE
@@ -74,38 +74,38 @@ Request P on A -> DENY
 Request P on B -> MAY ALLOW, if action/resource policy matches
 ~~~
 
-Dễ mắc lỗi khi dùng một boolean `principalDisabled` toàn cục để xử lý việc thu hồi riêng A: nó có thể làm P mất quyền ở B, trái mục tiêu cô lập.
+A common bug is using a global `principalDisabled` boolean to handle revoking A alone: it inadvertently strips P's access to B, violating isolation.
 
-### 2.3. Thu hồi tenant không nhất thiết là xóa dữ liệu
+### 2.3. Revoking a Tenant Is Not Necessarily Deleting Data
 
-`REVOKED` hoặc `SUSPENDED` thường là **trạng thái kiểm soát truy cập**. Nó không tự định nghĩa xóa dữ liệu, retention, export, backup purge hay nghĩa vụ pháp lý. Data lifecycle/offboarding là một workflow khác, có thể có mốc và approvals riêng. Một tenant bị revoke vẫn có thể cần lưu audit, cung cấp export có kiểm soát hoặc tiếp nhận yêu cầu pháp lý qua một **administrative capability tách biệt**.
+`REVOKED` or `SUSPENDED` is typically an **access-control state**. It does not automatically define data deletion, retention, exports, backup purges, or legal obligations. Data lifecycle/offboarding is a separate workflow with its own milestones and approvals. A revoked tenant may still need to retain audits, allow controlled exports, or handle legal requests via a **separate administrative capability**.
 
-## 3. Threat model: request hợp lệ nhưng tenant không còn được phép
+## 3. Threat Model: Valid Request Yet Tenant No Longer Permitted
 
-Giả sử HMAC credential `client-a-k3` vẫn ACTIVE và client có secret KA3. Admin đã chuyển tenant A sang REVOKED lúc `T_revoke`.
+Suppose HMAC credential `client-a-k3` is still `ACTIVE` and the client holds secret `KA3`. An admin transitioned tenant A to `REVOKED` at `T_revoke`.
 
-Attacker hoặc client cũ vẫn có thể:
+An attacker or former client can still:
 
-- Tạo timestamp hiện tại, nonce chưa dùng và full HMAC tag hợp lệ.
-- Gọi endpoint trực tiếp hoặc qua gateway phụ.
-- Dùng key khác cùng tenant, nếu policy chỉ revoke k3.
-- Gửi requests ký trước revoke nhưng được **nhận sau** revoke.
-- Gửi hàng loạt requests đang chạy trước thời điểm revoke.
-- Đặt target tenant trong path/query/header/body khác nhau để khai thác parser mismatch.
-- Dùng một principal có quyền trên tenant B để truy cập route tenant A.
-- Gửi message vào queue/workflow trước revoke để worker xử lý sau revoke.
+- Generate a current timestamp, an unused nonce, and a valid full HMAC tag.
+- Call the endpoint directly or via a secondary gateway.
+- Use another key of the same tenant if policy only revoked `k3`.
+- Send requests signed before revocation that **arrive after** revocation.
+- Keep sending bursts of requests that were in flight before revocation.
+- Place conflicting target tenants across path/query/header/body to exploit parser mismatches.
+- Use a principal authorized on tenant B to hit a tenant A route.
+- Enqueue messages before revocation so workers process them after revocation.
 
-Mục tiêu bảo vệ:
+Protection goals:
 
-1. **Không nhận thêm business operations trái chính sách sau thời điểm revocation có hiệu lực**.
-2. Không dùng `X-Tenant-Id`, `X-Role` hoặc key ID prefix do client khai làm nguồn quyền.
-3. HMAC verification và tenant policy phải dùng **cùng target resource semantics** được ứng dụng thực thi.
-4. Quyền vào B phải không bị thay đổi một cách không chủ đích khi chỉ revoke A.
-5. Trạng thái REVOKED phải được cưỡng chế trên mọi verifier/gateway/worker liên quan theo **consistency guarantee** công bố.
-6. Không “hồi sinh” tenant từ stale cache, failover snapshot hoặc rollback status ngoài quy trình phê duyệt.
-7. Duy trì điều tra/audit/operation status mà không để endpoint public của revoked tenant tiếp tục thao tác tự do.
+1. **Accept no further unauthorized business operations after revocation takes effect.**
+2. Never use client-supplied `X-Tenant-Id`, `X-Role`, or key ID prefixes as permission sources.
+3. HMAC verification and tenant policy must use **the exact same target resource semantics** executed by the application.
+4. Access to B must remain unaltered when only A is revoked.
+5. `REVOKED` state must be enforced across all relevant verifiers/gateways/workers within the published **consistency guarantee**.
+6. Never "resurrect" a tenant from stale caches, failover snapshots, or status rollbacks outside an approved workflow.
+7. Preserve investigation, audit, and operation-status tracking without letting public endpoints for a revoked tenant continue operating freely.
 
-### 3.1. HMAC hợp lệ không chứng minh tenant còn ACTIVE
+### 3.1. Valid HMAC Does Not Prove the Tenant Is Still `ACTIVE`
 
 ~~~text
 keyId       = client-a-k3 (ACTIVE)
@@ -121,28 +121,28 @@ Tenant policy: DENY
 Business handler: MUST NOT perform protected action
 ~~~
 
-Một hệ thống bỏ qua `tenantState` vì MAC đã đúng đã nhầm **authentication** với **authorization/admission policy**.
+A system that skips `tenantState` because the MAC passed has confused **authentication** with **authorization/admission policy**.
 
-### 3.2. Replay defense không giải quyết tenant revocation
+### 3.2. Replay Defense Does Not Solve Tenant Revocation
 
-Timestamp/nonce giúp phát hiện một signed request được gửi lại trái phép. Nhưng một client có secret hợp lệ vẫn có thể ký request **mới** với nonce mới sau lúc tenant bị khóa. Revocation không thể dựa vào “nonce đã dùng hay chưa”.
+Timestamps/nonces catch unauthorized re-submissions of an existing signed request. Yet a client holding a valid secret can sign a **new** request with a fresh nonce after the tenant is locked. Revocation cannot depend on "whether the nonce has been used."
 
-### 3.3. Signed timestamp trước revoke không phải quyền tiếp tục
+### 3.3. A Signed Timestamp Predating Revocation Is Not Permission to Continue
 
-Sai:
+Wrong:
 
 ~~~text
 if request.signedTimestamp < tenant.revokedAt:
     acceptEvenAfterTenantRevoke()
 ~~~
 
-Client có secret có thể tự khai timestamp quá khứ (còn trong freshness window), sau đó ký MAC hợp lệ. `signedTimestamp` do client tạo là một **claim có integrity** theo secret; nó **không** phải một trusted receipt time chứng minh server đã nhận request trước revoke.
+A client holding the secret can backdate a timestamp within the freshness window and compute a valid MAC. Client-generated `signedTimestamp` is a **secret-integrity-protected claim**; it is **not** a trusted server receipt time proving the server received the request before revocation.
 
-Với policy nghiêm, quyết định tenant authorization nên dựa vào **server-authoritative state tại admission/commit boundary**, không chỉ so timestamp do client tự ký với `revokedAt`.
+Under strict policy, tenant authorization decisions must rely on **server-authoritative state at the admission/commit boundary**, not merely comparing a client-signed timestamp against `revokedAt`.
 
-## 4. Phạm vi và trạng thái revocation phải được định nghĩa rõ
+## 4. Revocation Scopes and States Must Be Explicitly Defined
 
-Một mô hình trạng thái tenant minh họa:
+Illustrative tenant state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -156,24 +156,24 @@ stateDiagram-v2
     DECOMMISSIONED --> [*]
 ~~~
 
-Đây không phải một state machine chuẩn bắt buộc. Trong nhiều hệ thống, **SUSPENDED** là trạng thái có thể khôi phục sau xác minh; **REVOKED** thể hiện quyết định chấm dứt/quyền truy cập lâu dài. Nếu tổ chức cần hỗ trợ re-onboard tenant sau revoke, nên tạo revision/identity lifecycle mới với approvals rõ, không âm thầm sửa cached REVOKED thành ACTIVE.
+This is not a mandatory universal state machine. In many systems, **`SUSPENDED`** is recoverable after verification, while **`REVOKED`** represents permanent/long-term access termination. If an organization must support re-onboarding a tenant after revocation, create a new revision/identity lifecycle with explicit approvals rather than silently flipping a cached `REVOKED` back to `ACTIVE`.
 
-### 4.1. Các loại thu hồi khác nhau
+### 4.1. Different Types of Revocation
 
-| Sự kiện | Đối tượng bị thu hồi | Điều gì phải bị chặn? |
+| Event | Revoked Target | What Must Be Blocked? |
 | --- | --- | --- |
-| Compromised key | Một credential/key ID | Requests xác thực bằng key đó |
-| Client suspension | Một client principal | Requests từ client trên các scope bị khóa |
-| Tenant suspension | Một tenant | Các operations nằm trong policy suspend |
-| **Tenant revocation** | Một tenant | Mọi operations vào tenant bị revoke, bất kể credential hợp lệ |
-| Grant revocation | Principal P → Tenant A | P không còn thao tác trên A |
-| Scope revocation | `orders:write` của principal | Thao tác write, còn read nếu policy cho |
-| Service/audience revoke | Credential không còn dùng ở `payments-api` | Requests tới service không đúng audience |
-| Data deletion | Dữ liệu tenant | Theo retention/offboarding, không tự suy từ access revoke |
+| Compromised key | One credential/key ID | Requests authenticated with that key |
+| Client suspension | One client principal | Requests from that client on locked scopes |
+| Tenant suspension | One tenant | Operations covered by suspension policy |
+| **Tenant revocation** | One tenant | All operations targeting the revoked tenant, regardless of valid credentials |
+| Grant revocation | Principal P → Tenant A | P can no longer act on A |
+| Scope revocation | `orders:write` of a principal | Write operations; reads remain if policy permits |
+| Service/audience revoke | Credential disallowed on `payments-api` | Requests targeting wrong audience |
+| Data deletion | Tenant data | Per retention/offboarding, not inferred from access revocation |
 
-### 4.2. Global tenant revoke và principal–tenant grant revoke
+### 4.2. Global Tenant Revocation vs Principal–Tenant Grant Revocation
 
-Một policy cần tách:
+A policy must separate:
 
 ~~~text
 tenantStatus(tenant-A) = REVOKED
@@ -186,17 +186,17 @@ credentialStatus(client-A-k3) = REVOKED
    -> deny k3 authentication, irrespective of target tenant
 ~~~
 
-Dùng đúng **policy dimension** thay vì một flag tổng quát `active` không rõ chủ thể.
+Use the exact **policy dimension** rather than a vague `active` flag with unclear subject.
 
-### 4.3. Hành vi của các endpoint ngoại lệ
+### 4.3. Behavior of Exception Endpoints
 
-Một tenant REVOKED có thể vẫn cần một số **ngoại lệ hạn chế**, ví dụ health check hệ thống, đọc hóa đơn cuối cùng qua portal quản trị riêng, điều tra có ủy quyền hoặc xuất dữ liệu theo hợp đồng. Không nên cho bypass bằng cách “tenant revoked nhưng nếu header `X-Admin: true` thì allow”.
+A `REVOKED` tenant may still require **narrow exceptions**, such as system health checks, reading a final invoice via a dedicated admin portal, authorized investigations, or contractual data exports. Never allow bypasses like "tenant is revoked, yet if `X-Admin: true` then allow."
 
-Nếu có ngoại lệ, hãy thiết kế **separate privileged principal, explicit action allowlist, additional approval/audit**, trusted administrative route và khả năng cưỡng chế độc lập. Bài này mặc định **deny tất cả normal tenant business operations** đối với REVOKED.
+If exceptions exist, design **separate privileged principals, explicit action allowlists, additional approvals/audits**, trusted administrative routes, and independent enforcement. This lesson defaults to **denying all normal tenant business operations** for `REVOKED`.
 
-## 5. Trusted identity và tenant binding trong HTTP request
+## 5. Trusted Identity and Tenant Binding in HTTP Requests
 
-Một signed request:
+A signed request:
 
 ~~~http
 POST /v1/tenants/tenant-A/orders?dryRun=false HTTP/1.1
@@ -210,35 +210,35 @@ X-Signature: <43-char-base64url-hmac-sha256-tag>
 {"orderId":"O42","amount":250000}
 ~~~
 
-Verifier cần xác định:
+The verifier must determine:
 
-- **Credential key ID** nào đang được yêu cầu dùng?
-- **Principal** đáng tin là ai sau khi tag khớp?
-- **Target tenant** nào mà router/handler thực sự sẽ thao tác?
-- Key có đúng audience/algorithm/validity không?
-- Principal có **grant/action/scope** trên tenant này không?
-- Tenant status có đang ACTIVE và revision đáng tin không?
-- Nonce đã được admit một lần dưới đúng namespace hay chưa?
-- Nếu request dài/chạy async, state có cần được kiểm tại commit không?
+- Which **credential key ID** is being requested?
+- Who is the trusted **principal** after the tag matches?
+- Which **target tenant** will the router/handler actually act on?
+- Does the key match audience, algorithm, and validity?
+- Does the principal hold a **grant/action/scope** on this tenant?
+- Is the tenant status `ACTIVE` with a trusted revision?
+- Has the nonce been admitted once under the right namespace?
+- If the request is long-running/async, must state be rechecked at commit time?
 
-### 5.1. Chỉ ký header tenant không đủ cấp quyền tenant
+### 5.1. Signing a Tenant Header Alone Does Not Grant Tenant Access
 
 ~~~http
 X-Tenant-Id: tenant-A
 X-Role: owner
 ~~~
 
-Ngay cả khi client HMAC ký các header này, nó chỉ chứng minh **caller đã khai** tenant A/role owner. Quá trình xác minh HMAC không biến client claim thành server permission. Server phải đối chiếu trusted registry/grant store và resource thực tế.
+Even if the client HMAC-signs these headers, it only proves **the caller asserted** tenant A / role owner. HMAC verification does not promote a client claim into server permission. The server must check the trusted registry/grant store and actual resource.
 
-### 5.2. Canonical path phải chứa tenant được nhắm đến
+### 5.2. The Canonical Path Must Include the Target Tenant
 
-Nếu route có `/v1/tenants/{tenantId}/orders`, target tenant ID nằm trong path và path phải được HMAC ký **đúng biểu diễn thực thi**. Tránh một tầng xác minh path tenant A nhưng router xử lý tenant B vì decoding/rewrites khác nhau.
+If the route is `/v1/tenants/{tenantId}/orders`, the target tenant ID is in the path and the path must be HMAC-signed in **the exact executed representation**. Avoid one layer verifying tenant A in the path while a router processes tenant B due to differing decoding or rewrites.
 
-Nếu target tenant nằm trong body, ký raw body digest và handler phải dùng body đã được xác minh; không nhận untrusted `X-Target-Tenant` override path theo cách âm thầm.
+If the target tenant sits in the body, sign the raw body digest and ensure the handler uses the verified body; never let an untrusted `X-Target-Tenant` silently override the path.
 
-### 5.3. Tenant ID trong request có thể khác tenant mặc định của principal
+### 5.3. Request Tenant ID May Differ from the Principal's Default Tenant
 
-Một principal P có thể phục vụ tenant A và B qua grants. Vì thế không nên áp nguyên tắc đơn giản “tenant trong path luôn phải bằng tenant gắn với key”; cần kiểm chính sách:
+A principal P may serve tenants A and B via grants. Therefore, avoid a naive rule like "path tenant must always equal the key's home tenant"; evaluate policy:
 
 ~~~text
 principal P
@@ -251,11 +251,11 @@ else:
     DENY
 ~~~
 
-Trong ví dụ một client một tenant, có thể triển khai kiểm equality nhưng phải nói rõ đây là **policy đơn giản hóa**, không phải mô hình duy nhất của multi-tenant.
+In a single-client-single-tenant example, equality checks may be used, provided it is clearly documented as a **simplified policy**, not the only multi-tenant model.
 
-## 6. Hợp đồng canonical HMAC-HTTP-V1 cho Tenant revocation
+## 6. Canonical Contract `HMAC-HTTP-V1` for Tenant Revocation
 
-Để thực hành, chọn một protocol minh họa cố định (**không phải RFC authentication chung**):
+For practice, pick a fixed illustrative protocol (**not a general HTTP authentication RFC**):
 
 ~~~text
 HMAC-HTTP-V1
@@ -271,21 +271,21 @@ nonce:0123456789abcdef0123456789abcdef
 body-sha256:<lowercase-hex-of-actual-raw-body-digest>
 ~~~
 
-Các dòng nối bằng LF, encode UTF-8, không thêm LF cuối. Trong contract này:
+Lines joined by LF, UTF-8 encoded, no trailing LF. Under this contract:
 
-1. `method`, path, canonical query, host và content-type là các components được ký.
-2. `key-id`, `timestamp`, `nonce` được ràng buộc vào signed bytes.
-3. `audience:orders-api` là marker phù hợp với route/registry policy; không cho caller đổi tùy ý.
-4. `body-sha256` do server tính lại từ raw body bytes thực nhận.
-5. Signature là full HMAC-SHA256 32 bytes, encode Base64URL no padding 43 ký tự.
-6. `X-Signature` là **tag đầu ra**, không đưa nguyên tag vào input HMAC tạo chính nó.
-7. Tenant ID là một phần của **signed path**; verifier và router phải thống nhất chính xác target tenant.
-8. Server không đưa `tenantStatus` vào canonical input do client gửi để làm authority; trạng thái tenant được tra **riêng** tại thời điểm policy decision.
-9. Path/query percent encoding, duplicate keys, proxy rewrites và signed header whitespace phải có rules versioned, không “thử normalize nhiều kiểu đến khi MAC hợp lệ”.
+1. `method`, path, canonical query, host, and content-type are signed components.
+2. `key-id`, `timestamp`, and `nonce` are bound into signed bytes.
+3. `audience:orders-api` is a marker matching route/registry policy; callers cannot alter it freely.
+4. `body-sha256` is recomputed by the server from the actual received raw body bytes.
+5. Signature is the full 32-byte HMAC-SHA256 encoded as 43 unpadded Base64URL characters.
+6. `X-Signature` is the **output tag**; never place the tag into the HMAC input that produces it.
+7. Tenant ID is part of the **signed path**; verifier and router must agree on the exact target tenant.
+8. The server never accepts client-sent `tenantStatus` in canonical input as authority; tenant status is queried **separately** at policy decision time.
+9. Path/query percent-encoding, duplicate keys, proxy rewrites, and signed header whitespace must have versioned rules—never "try multiple normalizations until the MAC matches."
 
-### 6.1. Tenant revocation là state động, không phải signed claim
+### 6.1. Tenant Revocation Is Dynamic State, Not a Signed Claim
 
-Điều này rất quan trọng:
+This is critical:
 
 ~~~text
 Client signs at T0:
@@ -300,15 +300,15 @@ Server tenant status at T2:
     REVOKED -> DENY.
 ~~~
 
-Không thể dùng một field `tenant-status:active` được ký từ T0 để ghi đè trạng thái hiện tại. Chữ ký bảo vệ bytes đã khai; **quyết định cho phép cần sử dụng trusted state mới**.
+A field `tenant-status:active` signed at `T0` can never override current state. Signatures protect claimed bytes; **authorization decisions must use fresh trusted state**.
 
-### 6.2. Không ký một tenant khác với tenant được routing
+### 6.2. Never Sign One Tenant While Routing to Another
 
-Nếu header `X-Tenant-Id` khai tenant A trong khi path là tenant B, hãy quy định rõ nguồn tenant chuẩn và reject mismatch. Đừng chọn tenant từ header để verify nhưng chọn tenant từ path khi authorize hoặc xử lý business. **Sign what you execute**, rồi enforce policy trên chính resource/tenant đó.
+If `X-Tenant-Id` claims tenant A while the path targets tenant B, define a single authoritative tenant source and reject mismatches. Never read the header tenant during verification while routing/executing business logic on the path tenant. **Sign what you execute**, then enforce policy on that exact resource/tenant.
 
-## 7. Tenant policy gate trong pipeline HMAC
+## 7. The Tenant Policy Gate in the HMAC Pipeline
 
-Với mỗi HTTP request, phải kiểm tra **ba tầng độc lập**: credential/key policy (key còn hợp lệ), tenant policy (tenant còn được hoạt động), authorization grants (principal có quyền trên resource/tenant không).
+Every HTTP request must pass **three independent layers**: credential/key policy (key valid), tenant policy (tenant active), and authorization grants (principal permitted on resource/tenant).
 
 ~~~mermaid
 flowchart TD
@@ -330,38 +330,38 @@ flowchart TD
     M --> N[Commit durable operation]
 ~~~
 
-Một số hệ thống kiểm nonce trước tenant/grant, số khác kiểm tenant trước nonce để không tiêu thụ nonce của request đã bị denied. Bài này chọn **HMAC → freshness → tenant/grant → nonce → business**. Bất kể thứ tự, phải bảo đảm:
+Some systems check nonces before tenant/grants, while others check tenant before nonces to avoid consuming nonces on denied requests. This lesson uses **HMAC → freshness → tenant/grant → nonce → business**. Regardless of order, ensure:
 
-- MAC sai không được ghi nonce (chống replay-state poisoning).
-- Tenant đã REVOKED không được thực thi protected business action dù tag đúng.
-- Không tạo trusted principal dựa trên key ID trước khi MAC hợp lệ.
-- Không tin client-signed tenant-status là policy hiện thời.
-- Không dùng nonce `NEW` như bằng chứng tenant có quyền.
-- Nếu nguồn tenant/grant state không tin cậy, **fail closed** cho các operations nhạy cảm.
+- Invalid MACs never write to the nonce store (prevents replay-state poisoning).
+- `REVOKED` tenants never execute protected business actions even with a valid tag.
+- No trusted principal is minted from a key ID before HMAC succeeds.
+- Client-signed `tenant-status` is never trusted as current policy.
+- A `NEW` nonce never serves as proof of tenant permission.
+- If tenant/grant state sources are unreachable, **fail closed** for sensitive operations.
 
-### 7.1. Phân loại kết quả đúng lớp
+### 7.1. Classifying Outcomes at the Right Layer
 
-| Tình huống | Lớp bị từ chối |
+| Scenario | Rejection Layer |
 | --- | --- |
-| Key ID không tồn tại hoặc revoked | Authentication/credential policy |
-| Tag không khớp | Authentication |
-| Timestamp stale hoặc nonce replay | Freshness/replay admission |
-| HMAC đúng nhưng tenant REVOKED | Tenant policy / authorization |
-| Tenant ACTIVE nhưng P→A grant bị revoke | Authorization |
-| Tenant ACTIVE, grant đủ nhưng object thuộc tenant khác | Resource authorization |
-| Tenant status store timeout, không xác minh được | Fail-closed policy uncertainty |
+| Missing or revoked Key ID | Authentication / credential policy |
+| Tag mismatch | Authentication |
+| Stale timestamp or nonce replay | Freshness / replay admission |
+| Valid HMAC, yet tenant `REVOKED` | Tenant policy / authorization |
+| Tenant `ACTIVE`, yet `P→A` grant revoked | Authorization |
+| Tenant `ACTIVE`, grant sufficient, yet object owned by another tenant | Resource authorization |
+| Tenant status store timeout; cannot verify | Fail-closed policy uncertainty |
 
-Ngoài API có thể trả lỗi chung nhằm tránh tiết lộ sự tồn tại của tenant hoặc credential; nội bộ phải có reason codes đủ phân biệt. HTTP status `401`/`403` hay một mã khác là lựa chọn contract, **không** thay yêu cầu deny đúng.
+External APIs can return generic errors to avoid leaking tenant or credential existence; internal logs must distinguish reason codes. Whether HTTP status is `401`, `403`, or another code is a contract choice, **not** a substitute for denying properly.
 
-### 7.2. Không biến signed timestamp thành “giấy phép trước revoke”
+### 7.2. Never Turn Signed Timestamps into "Pre-Revocation Passes"
 
-Nếu request có timestamp được ký tại T0 và tenant bị revoke T1, việc request đến server ở T2 > T1 **không** mặc nhiên được cho qua. Caller có secret có thể tự đặt timestamp T0 trong khoảng freshness. Chỉ một trusted **server-side receipt/admission record** hoặc protocol riêng có thể chứng minh request đã được nhận trước revoke.
+If a request carries a timestamp signed at `T0` and the tenant is revoked at `T1`, arriving at the server at `T2 > T1` **does not** entitle it to pass. A caller with the secret can set `T0` anywhere inside the freshness window. Only a trusted **server-side receipt/admission record** or dedicated protocol can prove the server admitted a request before revocation.
 
-## 8. Thời điểm hiệu lực: admission và commit
+## 8. Effective Point: Admission vs Commit
 
-Một câu hỏi quan trọng: “Admin revoke tenant thì request đang chạy có được commit không?” Phải công bố mức bảo đảm.
+A vital question: "When an admin revokes a tenant, can an in-flight request still commit?" Publish the exact guarantee.
 
-### 8.1. Admission-time guarantee
+### 8.1. Admission-Time Guarantee
 
 ~~~text
 T0 R passes ACTIVE check and is admitted
@@ -369,11 +369,11 @@ T1 Admin revokes tenant A
 T2 R finishes its work
 ~~~
 
-Nếu contract chỉ chặn **new admissions sau effective revoke**, R có thể hoàn tất. Không được gọi đó là “không side effect nào xảy ra sau revoke”.
+If the contract only blocks **new admissions after effective revoke**, R may complete. Never describe this as "no side effects can occur after revocation."
 
-### 8.2. Commit-time guarantee (mạnh hơn)
+### 8.2. Commit-Time Guarantee (Stronger)
 
-Nếu yêu cầu là **không commit nghiệp vụ sau revoke effective point**, business layer phải kiểm status tại commit trong một consistency boundary phù hợp:
+If policy requires **zero business commits after the effective revocation point**, the business layer must check status at commit within a suitable consistency boundary:
 
 ~~~text
 Business DB transaction:
@@ -388,9 +388,9 @@ Admin revoke transaction:
   commit
 ~~~
 
-Một DB hỗ trợ transactions/locks đúng semantics có thể sắp thứ tự revoke và write. Nếu side effects ở DB khác hoặc external payment processor, chỉ kiểm tenant row trong một DB **không tạo atomicity đa hệ thống**. Khi đó cần fencing/outbox/idempotent workflow/compensation và mô tả limitation rõ.
+A database supporting proper transactional locks can serialize revocations against writes. When side effects span separate DBs or external payment processors, checking a tenant row in one DB **does not give cross-system atomicity**. That requires fencing, outboxes, idempotent workflows, and compensation, with limitations clearly documented.
 
-### 8.3. Policy epoch giúp ngăn quyền đã cũ
+### 8.3. Policy Epochs Fence Stale Permissions
 
 ~~~text
 Tenant A: ACTIVE epoch=17
@@ -403,19 +403,19 @@ Worker wants to commit R:
   current epoch=18; expected epoch=17 -> ABORT
 ~~~
 
-Epoch phải lấy từ trusted server policy, không từ header caller khai. Nếu kiểm epoch rồi commit ở hai bước không nguyên tử vẫn có **time-of-check/time-of-use race**. Epoch chỉ có giá trị fencing khi storage/handler thực thi nó đúng boundary.
+Epochs must come from trusted server policy, never a caller-supplied `X-Tenant-Epoch` header. Checking the epoch and committing in two non-atomic steps still leaves a **time-of-check/time-of-use race**. An epoch acts as a true fence only when the storage/handler enforces it at the commit boundary.
 
-### 8.4. Không thể thu hồi side effects trong quá khứ
+### 8.4. Past Side Effects Cannot Be "Un-Authenticated"
 
-Revoke không đảo ngược transactions đã commit. Muốn hủy order hoặc hoàn tiền, cần compensation nghiệp vụ theo policy. Trong incident response, phải xác định rõ: requests accepted trước revoke, operations in-flight, commits sau revoke, pending queues, external calls và notifications.
+Revocation does not reverse already committed transactions. Cancelling orders or issuing refunds requires business compensation per policy. Incident response must classify: requests accepted before revocation, in-flight operations, post-revocation commits, pending queues, external calls, and notifications.
 
-### 8.5. Biên policy và đồng hồ
+### 8.5. Policy Boundaries and Clocks
 
-`revokedAt` nên do trusted server/control plane xác định, lưu bằng thời gian UTC đáng tin để audit. Nhưng **timestamp không thay transaction ordering**: nếu hai nodes có clock lệch, dùng client/server timestamp string để “phân xử ai trước” có thể không đủ. Hãy dựa vào durable state transition/epoch/commit ordering của authority theo guarantee đã chọn.
+`revokedAt` should be set by a trusted server/control plane using reliable UTC time for auditing. Yet **timestamps do not replace transaction ordering**: when two nodes have clock skew, relying on timestamp strings to "decide who came first" is insufficient. Rely on durable state transitions, epochs, and authority commit ordering per the chosen guarantee.
 
-## 9. Consistency và cache invalidation trên cluster
+## 9. Cluster Consistency and Cache Invalidation
 
-Tenant status có thể được cache trong gateway, verifier, authorization service, các workers và replicas:
+Tenant status may be cached across gateways, verifiers, authorization services, workers, and replicas:
 
 ~~~mermaid
 flowchart LR
@@ -428,9 +428,9 @@ flowchart LR
     V2 --> B2[Business node 2]
 ~~~
 
-Nếu G1 nhìn `REVOKED` nhưng V2 vẫn dùng `ACTIVE` từ cache cũ, request qua đường phụ có thể bị chấp nhận. **Một bản ghi REVOKED trong database không chứng minh toàn hệ thống đã ngừng cho tenant truy cập.**
+If G1 sees `REVOKED` while V2 still reads stale `ACTIVE` from cache, requests over secondary paths may succeed. **A `REVOKED` row in the database does not prove the entire system has stopped granting tenant access.**
 
-### 9.1. Race: stale ACTIVE đè REVOKED
+### 9.1. Race: Stale `ACTIVE` Overwrites `REVOKED`
 
 ~~~text
 T0 Loader A fetches ACTIVE tenant-A revision 17
@@ -440,33 +440,33 @@ T3 Loader A completes late and overwrites cache with ACTIVE revision 17
 T4 A new request passes stale ACTIVE check
 ~~~
 
-Cần revision/epoch monotonic, event/version fencing, cache invalidation và audit change. Không cho revision 17 overwrite 18. Nhưng version fencing cục bộ **không tự giải quyết node bị partition chưa từng thấy revision mới**.
+Use monotonic revisions/epochs, event/version fencing, cache invalidation, and change audits. Never let revision 17 overwrite 18. Even so, local version fencing **does not protect a partitioned node that never received the new revision**.
 
-### 9.2. Các mô hình và giới hạn
+### 9.2. Models and Limitations
 
-| Giải pháp | Điểm mạnh | Giới hạn |
+| Solution | Strengths | Limitations |
 | --- | --- | --- |
-| Local cache TTL | Latency thấp | Revocation lag; stale ACCEPT có thể xảy ra |
-| Push invalidation với version | Truyền state nhanh | Lost event/network partition cần fallback |
-| On-request authoritative lookup | Status gần hiện tại, audit rõ | Tăng latency và phụ thuộc availability |
-| Emergency denylist | Chặn một tenant tức thời trên các node nhận lệnh | Phải bảo đảm truyền tới mọi admission path |
-| Strong consistency tenant authority | Decision ordering rõ | Tradeoff latency/availability |
-| Transactional commit-time check | Bảo vệ ghi trong cùng commit boundary | Không tự bảo vệ external distributed side effects |
-| Eventual multi-region replicas | Locality/throughput | Không mặc nhiên bảo đảm global immediate revoke |
+| Local cache TTL | Low latency | Revocation lag; stale `ACCEPT` possible |
+| Versioned push invalidation | Fast state propagation | Lost events/network partitions need fallbacks |
+| On-request authoritative lookup | Near-current state, clear audits | Higher latency and availability coupling |
+| Emergency denylist | Blocks a tenant immediately on receiving nodes | Must reach every admission path |
+| Strong-consistency tenant authority | Clear decision ordering | Latency/availability trade-off |
+| Transactional commit-time check | Protects writes inside the same commit boundary | Does not automatically protect external distributed side effects |
+| Eventually consistent multi-region replicas | Locality/throughput | Does not guarantee global immediate revocation |
 
-### 9.3. Fail-closed khi trạng thái không chắc chắn
+### 9.3. Fail Closed Under Uncertain State
 
-Một policy nghiêm không cho phép node bị partition nhận requests vô hạn nhờ stale `ACTIVE`. Cần xác định cache lease/maximum staleness, effective revoke deadline, quyền sở hữu vùng, fallback khi policy authority unavailable, và cơ chế tạm chặn tenant/route nếu không xác minh được current state.
+A strict policy cannot let a partitioned node accept requests indefinitely on stale `ACTIVE` state. Define cache leases / max staleness, effective revoke deadlines, regional ownership, fallbacks when the policy authority is unreachable, and mechanisms to block a tenant/route when current state cannot be verified.
 
-Nếu chọn mô hình eventual consistency, phải ghi rõ **khoảng cửa sổ rủi ro**, không công bố “revoke toàn hệ thống tức thời” khi chưa được bảo đảm. Với API thanh toán hoặc quản trị, có thể cần strong authority hoặc commit-time recheck.
+If using eventual consistency, document the **window of risk** rather than claiming "instant global revocation" when unguaranteed. Payment or admin APIs may need strong authority or commit-time rechecks.
 
-### 9.4. Tenant state và replay state khác nhau
+### 9.4. Tenant State and Replay State Are Distinct
 
-Replay store atomically claim nonce; nó **không biết** tenant có còn ACTIVE hay không. Tenant policy store biết A REVOKED nhưng không biết nonce N đã được dùng. Cả hai phải hoạt động đúng và được test độc lập.
+The replay store atomically claims nonces; it **does not know** whether the tenant is still `ACTIVE`. The tenant policy store knows A is `REVOKED`, not whether nonce `N` was already used. Both must work accurately and be tested independently.
 
-## 10. Delegated principals, grants và tenant hierarchy
+## 10. Delegated Principals, Grants, and Tenant Hierarchy
 
-Một principal có thể sở hữu một key nhưng có nhiều grants theo tenant. Quyết định cho phép có dạng:
+A principal can hold one key alongside multiple per-tenant grants. An authorization decision takes the form:
 
 \[
 \operatorname{allow}=
@@ -477,11 +477,11 @@ Một principal có thể sở hữu một key nhưng có nhiều grants theo te
 \land\operatorname{resourceAuthorized}
 \]
 
-Trong đó HMAC, freshness và replay vẫn có các gates riêng.
+Meanwhile HMAC, freshness, and replay remain separate gates.
 
-### 10.1. Global tenant revocation
+### 10.1. Global Tenant Revocation
 
-Nếu tenant A REVOKED:
+If tenant A is `REVOKED`:
 
 ~~~text
 Client A-app with key A3 -> DENY normal operations on A
@@ -490,9 +490,9 @@ Tenant B unrelated -> still ACTIVE
 Partner P with grant P->B -> MAY continue B
 ~~~
 
-Grant vào A không override tenant global REVOKED.
+A grant into A does not override a global tenant `REVOKED` state.
 
-### 10.2. Revoke riêng principal–tenant grant
+### 10.2. Revoking Only a Principal–Tenant Grant
 
 ~~~text
 Tenant A = ACTIVE
@@ -506,11 +506,11 @@ P requests B -> MAY ALLOW if resource/action matches
 Client A's own request -> MAY ALLOW if all policies pass
 ~~~
 
-Nếu application dùng boolean `principalHasAnyGrant` rồi cho P truy cập A vì P vẫn có grant B, nó đã làm sai **tenant isolation**.
+If an application checks `principalHasAnyGrant` and lets P access A simply because P still holds a grant on B, it has broken **tenant isolation**.
 
-### 10.3. Parent/child tenant inheritance
+### 10.3. Parent/Child Tenant Inheritance
 
-Một hệ thống có organization → workspace → project:
+In an organization → workspace → project hierarchy:
 
 ~~~text
 Org A: REVOKED
@@ -518,15 +518,15 @@ Org A: REVOKED
       Project A1P: ACTIVE
 ~~~
 
-Nếu policy quy định **inherited deny**, project A1P vẫn phải bị chặn dù trạng thái leaf là ACTIVE. Phải test tenant moves, inherited grants, stale ancestor cache, tenant hierarchy version và partial delegation.
+If policy mandates **inherited deny**, project `A1P` must still be blocked even though its leaf state is `ACTIVE`. Test tenant moves, inherited grants, stale ancestor caches, tenant hierarchy versions, and partial delegations.
 
-### 10.4. Shared resources
+### 10.4. Shared Resources
 
-Nếu một document/order được chia sẻ giữa A và B, việc revoke A không nhất thiết xóa quyền hợp pháp của B, nhưng mọi quyền phát sinh từ A phải được xem xét. Ownership và cross-tenant sharing là domain policy, không suy từ key ID prefix hay client-supplied header.
+If a document/order is shared between A and B, revoking A does not necessarily strip B's legitimate access, yet any rights derived from A must be reviewed. Ownership and cross-tenant sharing are domain policies—never inferred from key ID prefixes or client-supplied headers.
 
-## 11. Queued jobs, async workers và long-lived connections
+## 11. Queued Jobs, Async Workers, and Long-Lived Connections
 
-**HTTP 202 Accepted không có nghĩa business operation đã commit.** Tenant có thể bị revoke giữa lúc request đi vào queue và worker thực thi:
+**HTTP `202 Accepted` does not mean the business operation has committed.** A tenant can be revoked between queue insertion and worker execution:
 
 ~~~mermaid
 sequenceDiagram
@@ -549,9 +549,9 @@ sequenceDiagram
     W--xDB: Do not create unauthorized side effect
 ~~~
 
-### 11.1. Trusted context trong queue
+### 11.1. Trusted Context in Queues
 
-Một job có thể lưu:
+A job can store:
 
 ~~~text
 operationId
@@ -563,68 +563,68 @@ correlationId
 validatedPayloadReference
 ~~~
 
-Thông tin này phải có integrity và provenance được bảo vệ giữa API/queue/worker. Không dùng chỉ một `X-Tenant-Id` hoặc `X-Role` do caller khai để worker tái cấp quyền, và không coi HMAC tag của request lúc enqueue là **quyền vĩnh viễn**.
+This metadata needs protected integrity and provenance between API, queue, and worker. Never let a worker re-authorize from a caller-asserted `X-Tenant-Id` or `X-Role`, and never treat the enqueue-time HTTP HMAC tag as **permanent permission**.
 
-### 11.2. Revalidate trước side effect
+### 11.2. Revalidate Before Side Effects
 
-Worker cần đánh giá tenant ACTIVE không, grant/action còn hiệu lực không, epoch có đổi không, status/credential phụ thuộc có bị revoke không và có cần transaction commit check không.
+The worker should verify whether the tenant is `ACTIVE`, the grant/action remains valid, the epoch changed, dependent credentials/statuses were revoked, and whether a transactional commit check is required.
 
-Không phải mọi job bị revoke đều phải xóa: một số compensation/administrative workflows vẫn cần chạy. Nhưng đây phải là **ngoại lệ có policy/approval/audit rõ ràng**.
+Not every job of a revoked tenant must be discarded: some compensation or administrative workflows must still run. Yet those must be **explicit exceptions with clear policy, approval, and auditing**.
 
-### 11.3. Retries, streams và issued tokens
+### 11.3. Retries, Streams, and Issued Tokens
 
-Một job thất bại rồi retry sau vài phút có thể gặp tenant REVOKED. Tương tự WebSocket, HTTP/2 streaming, SSE, long-polling, session đã xác thực trước revoke có thể còn mở. Phải định nghĩa close/reauthorize/invalidate subscriptions theo policy.
+A failed job retrying minutes later may find the tenant `REVOKED`. Likewise, WebSockets, HTTP/2 streams, SSE, long-polling, or sessions authenticated prior to revocation may still be open. Define policies to close, reauthorize, or invalidate subscriptions.
 
-Nếu HMAC request trước revoke phát sinh bearer token/session, **thu hồi tenant không tự động vô hiệu hóa những thứ đó** nếu downstream chỉ kiểm token signature mà không đánh giá tenant status. Cần tenant-aware validation/session revocation hoặc policy epoch checks tại từng protected action.
+If a pre-revocation HMAC request issued a bearer token or session, **revoking the tenant does not automatically invalidate them** if downstream services only check token signatures without checking tenant status. Tenant-aware validation, session revocation, or policy-epoch checks at each protected action are needed.
 
-## 12. Nonce, tenant scope và business idempotency
+## 12. Nonces, Tenant Scope, and Business Idempotency
 
-Một replay key theo **credential scope**:
+A replay key under **credential scope**:
 
 ~~~text
 hmac-replay:v1:orders-api:client-a-k3:0123456789abcdef0123456789abcdef
 ~~~
 
-Nó gồm version, trusted audience, exact signed key ID và signed nonce; không dựa vào `X-Tenant-Id` do client tự khai làm namespace.
+It contains version, trusted audience, exact signed key ID, and signed nonce; it does not use caller-asserted `X-Tenant-Id` as a namespace.
 
-### 12.1. Tenant revoked không được “cứu” bởi nonce NEW
+### 12.1. A Revoked Tenant Cannot Be "Rescued" by a `NEW` Nonce
 
-Attacker có secret A3 có thể tạo timestamp fresh, nonce N2 mới; nonce store trả `NEW` nhưng tenant A REVOKED nên request **vẫn bị từ chối**. Ngược lại, tenant ACTIVE không làm một nonce replay trở nên hợp lệ.
+An attacker holding `A3`'s secret can generate a fresh timestamp and a new nonce `N2`; the nonce store returns `NEW`, yet tenant A is `REVOKED`, so the request **is still denied**. Conversely, an `ACTIVE` tenant never makes a replayed nonce valid.
 
-### 12.2. Same nonce across tenants
+### 12.2. Same Nonce Across Tenants
 
-Theo contract nonce unique **theo key ID**, cùng text nonce N của key A3 và key B1 có thể được claim độc lập lần đầu. Nếu một principal dùng một credential cho cả A và B, nonce được bảo vệ theo **credential**, không cho lặp N ở tenant B chỉ vì đổi tenant path. Muốn nonce per-tenant phải thiết kế một contract khác và bảo vệ signed target tenant.
+Under a contract where nonces are unique **per key ID**, the same nonce text `N` for `A3` and `B1` can each be claimed once initially. If one principal uses one credential for both A and B, the nonce is guarded by **credential**, preventing `N` from being reused on tenant B simply by changing the tenant path. Per-tenant nonces would require a different contract and explicit protection of the signed target tenant.
 
-### 12.3. TTL phù hợp với freshness
+### 12.3. Aligning TTL with Freshness
 
-Với max past age `A`, future skew `F` và safety margin `M`, một bound bảo thủ khi TTL tính từ lúc claim:
+With max past age `A`, future skew `F`, and safety margin `M`, a conservative bound when TTL starts at claim time:
 
 \[
 TTL_{\mathrm{nonce}} \ge A+F+M
 \]
 
-Ví dụ A=300s, F=30s, M=30s → TTL tối thiểu 360s. Không rút TTL quá ngắn để giảm bộ nhớ khi tenant tạm khóa; điều đó có thể mở replay gap nếu trạng thái tenant thay đổi.
+For example, `A=300s`, `F=30s`, `M=30s` → minimum TTL `360s`. Never shorten TTL to save memory while a tenant is temporarily locked; that can open a replay gap if the tenant's state changes back.
 
-### 12.4. Business idempotency có scope tenant đáng tin
+### 12.4. Business Idempotency Scoped by Trusted Tenant
 
-Hai signed requests có nonce N1/N2 và cùng `orderId=O42` có thể qua replay. Business layer nên dùng durable idempotency key theo tenant/principal/operation, ví dụ:
+Two signed requests with nonces `N1`/`N2` and the same `orderId=O42` can pass replay checks. The business layer should use a durable idempotency key scoped by tenant/principal/operation, e.g.:
 
 ~~~text
 idempotencyKey = trustedTenantId + ":" + principalId + ":" + operationId
 ~~~
 
-Không để key của tenant A va với B hoặc dùng arbitrary caller-supplied tenant header làm trusted scope. Idempotency không cho phép vượt tenant revocation; một operation chưa commit vẫn phải tuân policy hiệu lực tại commit theo hợp đồng đã chọn.
+Never let tenant A's keys collide with B, and never use an arbitrary caller-supplied tenant header as a trusted scope. Idempotency never overrides tenant revocation; an uncommitted operation must still obey the active policy at commit time per the chosen contract.
 
-## 13. Java 17: tenant status, grants và policy authority
+## 13. Java 17: Tenant Status, Grants, and Policy Authority
 
-Để kiểm thử độc lập HMAC và tenant revocation, ta mô hình hóa **đúng hai nguồn trusted state riêng**:
+To test HMAC and tenant revocation independently, model **two separate sources of trusted state**:
 
-- Credential registry xác định key ID → secret, principal, audience, key lifecycle.
-- Tenant authority xác định tenant status/epoch và principal→tenant grants.
+- Credential registry resolving key ID → secret, principal, audience, key lifecycle.
+- Tenant authority resolving tenant status/epoch and `principal→tenant` grants.
 
-Các mẫu Java 17 sau dùng test data và đơn giản hóa storage. Mỗi public enum/record/class/interface nên được đặt trong file Java tương ứng khi tích hợp vào project; ví dụ không phải thư viện production đã qua QA chuyên môn.
+The following Java 17 snippets use test data and simplified storage. Place each public enum/record/class/interface in its own Java file when integrating into a project; these examples are not a production library that has undergone specialized QA.
 
-### 13.1. Tenant status, snapshot và revision
+### 13.1. Tenant Status, Snapshot, and Revision
 
 ~~~java
 public enum TenantStatusV1 {
@@ -658,9 +658,9 @@ public record TenantSnapshotV1(
 }
 ~~~
 
-`epoch` là revision do **trusted tenant authority** tăng lên khi policy thay đổi. Không chấp nhận request header `X-Tenant-Epoch` như nguồn quyết định epoch hiện tại. Một trạng thái REVOKED thường cần được bảo vệ như **terminal/monotonic deny** theo policy, không âm thầm nhận snapshot ACTIVE cũ có revision thấp hơn.
+`epoch` is a revision incremented by the **trusted tenant authority** on policy changes. Never accept a request header `X-Tenant-Epoch` to determine the current epoch. `REVOKED` typically needs protection as a **terminal/monotonic deny** per policy, never silently accepting a lower-revision stale `ACTIVE` snapshot.
 
-### 13.2. Grant theo exact principal + tenant
+### 13.2. Exact Principal + Tenant Grant
 
 ~~~java
 import java.util.Objects;
@@ -686,22 +686,22 @@ public record TenantGrantV1(
 }
 ~~~
 
-Một grant P→A đã REVOKED không có nghĩa P→B cũng bị thu hồi. `actions` là trusted server-side permissions, không lấy từ `X-Scopes` do client tự khai.
+A revoked `P→A` grant does not imply `P→B` is revoked. `actions` are trusted server-side permissions, never derived from client-asserted `X-Scopes`.
 
-### 13.3. Authority interface và lỗi kết quả không chắc chắn
+### 13.3. Authority Interface and Uncertain Outcomes
 
 ~~~java
 import java.util.Optional;
 
 public interface TenantAuthorityV1 {
     /**
-     * Empty chỉ khi một authoritative lookup xác nhận tenant absent.
-     * Timeout/partition phải throw, không đổi thành empty/ACTIVE.
+     * Empty only when an authoritative lookup confirms tenant absent.
+     * Timeout/partition must throw, never convert to empty/ACTIVE.
      */
     Optional<TenantSnapshotV1> findTenantExact(String tenantId);
 
     /**
-     * Exact principal + tenant grant, không lấy wildcard/any-grant.
+     * Exact principal + tenant grant; never wildcard/any-grant.
      */
     Optional<TenantGrantV1> findGrantExact(
             String principalId, String tenantId);
@@ -717,9 +717,9 @@ public final class TenantAuthorityUnavailableV1
 }
 ~~~
 
-Trong production, trạng thái global tenant và grant có thể nằm ở hai stores. Khi load chúng riêng rẽ, cần chính sách consistency/snapshot/epoch để không tạo một quyết định ALLOW từ tổ hợp data cũ mới không hợp lệ. Test helper trong một JVM **không chứng minh** distributed authorization consistent.
+In production, global tenant state and grants may reside in separate stores. Loading them independently requires a consistency/snapshot/epoch policy so an invalid mix of old and new data never yields `ALLOW`. Single-JVM test helpers **do not prove** distributed authorization consistency.
 
-### 13.4. Trusted principal sau HMAC
+### 13.4. Trusted Principal After HMAC
 
 ~~~java
 public record VerifiedHmacPrincipalV1(
@@ -728,11 +728,11 @@ public record VerifiedHmacPrincipalV1(
         String credentialAudience) {}
 ~~~
 
-Đây là một value type cho **trusted internal context**, chỉ được tạo bởi HMAC verifier sau khi tag/full credentials và freshness hợp lệ. Không map trực tiếp từ JSON, HTTP headers, RPC không được xác thực hoặc queue message do client kiểm soát vào record này rồi dùng để vượt qua verifier.
+This is a value type for **trusted internal context**, created solely by the HMAC verifier after tag/credentials and freshness pass. Never map JSON, HTTP headers, unauthenticated RPCs, or client-controlled queue messages directly into this record to bypass the verifier.
 
-Production có thể làm constructor package-private, dùng sealed/opaque security context, bảo vệ internal RPC hoặc cấp trusted assertion có integrity để ngăn caller tự dựng identity.
+Production can make the constructor package-private, use sealed/opaque security contexts, protect internal RPCs, or issue integrity-protected internal assertions so callers cannot forge identities.
 
-### 13.5. Kết quả policy không là HMAC result
+### 13.5. Policy Outcome Is Not an HMAC Result
 
 ~~~java
 public enum TenantPolicyOutcomeV1 {
@@ -764,13 +764,13 @@ public record TenantPolicyDecisionV1(
 }
 ~~~
 
-Trường `allowedEpoch` của kết quả ALLOW là **trusted epoch** cần mang tới business commit fence khi contract đòi hỏi. Một response deny không được cho business lấy epoch/tenant context để tiếp tục thực thi.
+The `allowedEpoch` field on `ALLOW` is the **trusted epoch** to carry to a business commit fence when required by contract. A deny response must never expose an epoch or tenant context for business execution.
 
-## 14. Java 17: tenant gate chỉ đánh giá trusted identity
+## 14. Java 17: Tenant Gate Evaluates Only Trusted Identity
 
-### 14.1. Parser exact target tenant từ signed route
+### 14.1. Parsing Exact Target Tenant from Signed Route
 
-Hợp đồng V1 minh họa chỉ nhận path:
+The illustrative V1 contract accepts only paths of the form:
 
 ~~~text
 /v1/tenants/<tenantId>/orders
@@ -802,9 +802,9 @@ public final class TenantRouteV1 {
 }
 ~~~
 
-Đây là **demo contract chặt**, không hỗ trợ mọi URI/percent-encoding hợp lệ. Production cần một canonicalization spec đầy đủ và thống nhất với router/gateway. Không áp luật V1 lên endpoints khác rồi coi đó là HTTP chuẩn chung.
+This is a **tight demo contract** and does not support arbitrary valid URIs/percent-encodings. Production requires a full canonicalization spec aligned with the router/gateway. Never apply V1 rules blindly to other endpoints as if they were universal HTTP standards.
 
-### 14.2. TenantPolicyGateV1
+### 14.2. `TenantPolicyGateV1`
 
 ~~~java
 import java.util.Objects;
@@ -819,9 +819,9 @@ public final class TenantPolicyGateV1 {
 
     /**
      * PRECONDITION:
-     * - principal được tạo bởi trusted HMAC verification layer.
-     * - rawPath là signed route mà handler thực sự xử lý.
-     * - action đến từ server-side route mapping, không do caller tự cấp.
+     * - principal was created by a trusted HMAC verification layer.
+     * - rawPath is the signed route actually processed by the handler.
+     * - action comes from server-side route mapping, never caller-supplied.
      */
     public TenantPolicyDecisionV1 evaluate(
             VerifiedHmacPrincipalV1 principal,
@@ -910,17 +910,17 @@ public final class TenantPolicyGateV1 {
 }
 ~~~
 
-### 14.3. Tính chất của tenant gate
+### 14.3. Properties of the Tenant Gate
 
-- Global tenant REVOKED **thắng** mọi grant đã cấp vào tenant đó.
-- P→A không còn ACTIVE thì P không thể vào A dù P→B vẫn có quyền.
-- Key credential không được dùng để suy trạng thái tenant; tenant authority là nguồn riêng.
-- `targetTenant` được parse từ **signed route thực sự**.
-- Authority trả record không khớp exact ID bị coi là lỗi đáng tin, không âm thầm accept.
-- Authority timeout không mặc định tenant ACTIVE.
-- Kết quả ALLOW chứa policy epoch, **chưa chứng minh side effect sẽ an toàn nếu sau đó policy đổi**.
+- Global tenant `REVOKED` **overrides** every grant issued into that tenant.
+- When `P→A` is no longer `ACTIVE`, P cannot access A even if `P→B` remains permitted.
+- Key credentials are never used to infer tenant state; the tenant authority is a separate source.
+- `targetTenant` is parsed from the **actual signed route**.
+- An authority returning a record that fails exact ID matching is treated as a trust error, never silently accepted.
+- Authority timeouts never default the tenant to `ACTIVE`.
+- An `ALLOW` outcome carries a policy epoch, yet **does not by itself prove side effects remain safe if policy changes afterward**.
 
-### 14.4. Một ví dụ dùng đúng thứ tự
+### 14.4. Example Using the Right Order
 
 ~~~java
 // 1) Upstream: strict HTTP parsing, key lookup, MAC verification,
@@ -942,24 +942,24 @@ if (!decision.allowed()) {
 //    optional commit-time tenant epoch fencing.
 ~~~
 
-Mẫu trên mô tả trusted internal code path; **không** chấp nhận client gửi serialized `VerifiedHmacPrincipalV1` để đi thẳng tới `tenantGate`.
+This snippet illustrates a trusted internal code path; **never** let clients send a serialized `VerifiedHmacPrincipalV1` straight to `tenantGate`.
 
-### 14.5. Điều gì còn thiếu trong ví dụ?
+### 14.5. What Is Still Missing in This Example?
 
-- Chưa thực hiện HMAC primitive, strict Base64URL tag decode và canonicalizer ở chính class `TenantPolicyGateV1`; đó là **precondition của verifier trước gate**.
-- Chưa làm timestamp freshness hoặc replay claim; phải có middleware riêng.
-- Chưa kiểm cụ thể object owner, hierarchy, security groups và delegated scopes ngoài `requiredAction`.
-- Chưa có cross-store atomic snapshot cho tenant/grant và business writes.
-- Chưa có mTLS/trusted context transport từ gateway.
-- Chưa có authorization exception dành riêng cho privileged offboarding endpoints.
+- `TenantPolicyGateV1` itself does not run the HMAC primitive, strict Base64URL tag decoding, or canonicalization; those are **verifier preconditions before the gate**.
+- Timestamp freshness and replay claims are omitted here and require separate middleware.
+- Object ownership, hierarchies, security groups, and delegated scopes beyond `requiredAction` are not evaluated.
+- Cross-store atomic snapshots across tenant/grant stores and business writes are absent.
+- mTLS / trusted context transport from the gateway is omitted.
+- Authorization exceptions for privileged offboarding endpoints are omitted.
 
-Ví dụ cố tình tách các trách nhiệm để không nhầm **policy decision** thành HMAC authentication.
+The example intentionally separates responsibilities so **policy decisions** are never mistaken for HMAC authentication.
 
-## 15. Java 17: HMAC verifier phải binding tenant route
+## 15. Java 17: HMAC Verifier Must Bind the Tenant Route
 
-Để tenant gate có ý nghĩa, HMAC phải ký đúng route mà tenant gate sử dụng.
+For the tenant gate to be meaningful, HMAC must sign the exact route used by the tenant gate.
 
-### 15.1. Canonical bytes minh họa
+### 15.1. Illustrative Canonical Bytes
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -1021,9 +1021,9 @@ public final class TenantHmacCanonicalV1 {
 }
 ~~~
 
-Cùng V1 contract dùng cho signer/verifier. `rawPath` là signed route được tenant gate và business handler hiểu giống nhau. Không dùng raw body digest do caller cung cấp thay digest server tự tính.
+Both signer and verifier use the same V1 contract. `rawPath` is the signed route understood identically by the tenant gate and business handler. Never accept a caller-supplied raw body digest instead of computing the digest server-side.
 
-### 15.2. Full HMAC-SHA256 tag comparison
+### 15.2. Full HMAC-SHA256 Tag Comparison
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -1057,9 +1057,9 @@ public final class HmacSha256V1 {
 }
 ~~~
 
-Server phải lookup **một exact key record**, validate lifecycle/audience/algorithm, strict decode full Base64URL tag 32 bytes, xây canonical bytes từ request đã được parse đúng boundary rồi so expected/presented. Không thử toàn bộ secrets khi mismatch, không cho client chọn `algorithm=none`, không tạo principal trước MAC.
+The server must look up **one exact key record**, validate lifecycle/audience/algorithm, strictly decode the full 32-byte Base64URL tag, construct canonical bytes from a request parsed at the proper boundary, and compare expected vs presented tags. Never try all secrets on mismatch, never let clients choose `algorithm=none`, and never create a principal before MAC verification.
 
-### 15.3. Một end-to-end chain không được đảo
+### 15.3. An End-to-End Chain That Must Not Be Reordered
 
 ~~~text
 Client signed request
@@ -1075,13 +1075,13 @@ Client signed request
   -> commit-time tenant epoch check when required
 ~~~
 
-Nếu backend lỡ dùng route khác sau HMAC (ví dụ gateway strip prefix không được contract ký), tenant gate có thể kiểm A trong khi handler thao tác B. Đó là **routing/canonicalization mismatch**, phải reject/test qua gateway thay vì “tự sửa” path cho MAC khớp.
+If the backend accidentally executes a different route after HMAC (e.g., the gateway stripped a prefix not covered by the contract), the tenant gate may check A while the handler operates on B. That is a **routing/canonicalization mismatch**, which must be rejected and tested through the gateway rather than "fixing" the path to make the MAC match.
 
-## 16. JUnit 5: test tenant revoke, cross-tenant grants và fail-closed
+## 16. JUnit 5: Testing Tenant Revocation, Cross-Tenant Grants, and Fail-Closed
 
-Các ví dụ dùng **Java 17 + JUnit Jupiter**, cùng các kiểu ở mục 13–15. Mỗi public class/enum/record nên đặt trong file Java riêng nếu chạy thực tế. Chúng là tài liệu thực hành, **không phải bằng chứng STEP 4 đã chạy build/tests**.
+These examples use **Java 17 + JUnit Jupiter** with the types from Sections 13–15. Place each public class/enum/record in its own Java file if running them directly. They are practice materials, **not proof that STEP 4 ran builds or tests**.
 
-### 16.1. Fake trusted tenant authority
+### 16.1. Fake Trusted Tenant Authority
 
 ~~~java
 import java.util.Map;
@@ -1139,9 +1139,9 @@ public final class FakeTenantAuthorityV1
 }
 ~~~
 
-Fake `ConcurrentHashMap` này **không** mô phỏng replication, transaction isolation, hierarchy hay distributed cache. Nó chỉ giúp kiểm các nhánh quyết định policy trên dữ liệu đã được cấp phép.
+This fake `ConcurrentHashMap` **does not** simulate replication, transaction isolation, hierarchies, or distributed caching. It serves solely to exercise policy decision branches over provisioned data.
 
-### 16.2. Bộ tests chính
+### 16.2. Main Test Suite
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1315,9 +1315,9 @@ public final class TenantPolicyGateV1Test {
 }
 ~~~
 
-### 16.3. MAC hợp lệ nhưng tenant REVOKED
+### 16.3. Valid MAC Yet Tenant `REVOKED`
 
-Một test cần chứng minh hai lớp **đưa ra kết quả khác nhau mà vẫn đúng**:
+A test must prove two layers **produce different yet both correct outcomes**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1385,21 +1385,21 @@ public final class HmacVsTenantRevocationV1Test {
 }
 ~~~
 
-Điểm của test là **MAC hợp lệ không làm tenant ACTIVE**. Đây không phải full e2e test vì dùng fixture và tạo trusted principal nội bộ; production test phải gửi request qua thật gateway/verifier và chứng minh handler không chạy.
+The point of the test is that **a valid MAC does not make a tenant `ACTIVE`**. This is not a full E2E test because it uses fixtures and constructs the trusted principal internally; production tests must send requests through the real gateway/verifier and verify the handler never runs.
 
-### 16.4. Vì sao test cả P→A và P→B?
+### 16.4. Why Test Both `P→A` and `P→B`?
 
-Nếu chỉ test một tenant A bị revoke, code có thể vô tình đặt `principal.disabled=true` rồi chặn luôn B. Test `revokingTenantADoesNotRevokeTenantB` và `revokingGrantPToADoesNotRevokePToB` bảo vệ yêu cầu **thu hồi có phạm vi chính xác**.
+If you only test revoking tenant A, code could accidentally set `principal.disabled=true` and block B as well. `revokingTenantADoesNotRevokeTenantB` and `revokingGrantPToADoesNotRevokePToB` enforce **accurately scoped revocation**.
 
-### 16.5. Strict policy và public response
+### 16.5. Strict Policy and Public Responses
 
-Các enum outcome giúp test/metrics phân biệt nguyên nhân. Không nhất thiết trả `TENANT_REVOKED` trực tiếp ra Internet cho unauthenticated caller, vì có thể tiết lộ sự tồn tại/trạng thái tenant. API nên phân biệt trusted caller/admin và policy redaction.
+The outcome enums help tests and metrics distinguish causes. Do not necessarily return `TENANT_REVOKED` directly to unauthenticated Internet callers, as that can disclose tenant existence/status. APIs should distinguish trusted callers/admins from public policy redaction.
 
-## 17. Commit-time fencing và test race
+## 17. Commit-Time Fencing and Race Testing
 
-### 17.1. Kiểm epoch trước khi commit là cần nhưng có thể chưa đủ
+### 17.1. Checking Epoch Before Commit Is Necessary Yet May Be Insufficient
 
-Ví dụ helper kiểm có còn khớp epoch:
+Example helper checking if the epoch still matches:
 
 ~~~java
 public final class TenantEpochCheckV1 {
@@ -1426,9 +1426,9 @@ public final class TenantEpochCheckV1 {
 }
 ~~~
 
-**Cảnh báo:** Helper kiểm epoch là một **điều kiện cần nhưng không tự đủ** để hứa “không commit sau revoke”, vì sau `stillAllowed` có thể xảy ra revoke trước transaction commit. Cần check + business write trong **cùng transaction/locking boundary** hoặc distributed fencing scheme tương đương.
+**Warning:** an epoch check helper is **necessary but not sufficient** to promise "zero commits after revocation," because a revocation can still occur after `stillAllowed` returns and before the transaction commits. Both the check and the business write must sit inside **the same transaction/locking boundary** or an equivalent distributed fencing scheme.
 
-### 17.2. Test phân biệt admission và commit policy
+### 17.2. Testing Admission vs Commit Policy
 
 ~~~text
 1. Store tenant A ACTIVE epoch=17.
@@ -1441,9 +1441,9 @@ public final class TenantEpochCheckV1 {
 8. No new business write under strict commit-time guarantee.
 ~~~
 
-Dùng barriers/latches thay vì `Thread.sleep` để điều phối race. Unit test trên fake authority chỉ chứng minh branch; integration test phải kiểm rollback thật và transactional guarantees. Nếu revoke và business writes ở hai stores khác nhau, test cả failure giữa hai commits, retries và external side effects.
+Use barriers/latches rather than `Thread.sleep` to coordinate the race. Unit tests on a fake authority prove only branching; integration tests must test real rollbacks and transactional guarantees. When revocation and business writes live in two different stores, also test failures between commits, retries, and external side effects.
 
-### 17.3. Một SQL pattern mang tính minh họa
+### 17.3. An Illustrative SQL Pattern
 
 ~~~sql
 -- Business transaction, on a DB supporting row locks
@@ -1464,7 +1464,7 @@ VALUES (:tenantId, :orderId, :payload);
 COMMIT;
 ~~~
 
-Lệnh revoke phải cùng tranh lock:
+The revoke command must contend for the same lock:
 
 ~~~sql
 BEGIN;
@@ -1481,15 +1481,15 @@ WHERE tenant_id = :tenantId;
 COMMIT;
 ~~~
 
-Đây là **một pattern nếu tenant policy và business writes nằm chung transactional datastore**; cú pháp, isolation level và deadlock handling phụ thuộc DB. Trong môi trường microservices, không thể chỉ copy SQL trên để có cross-service atomicity.
+This is **one pattern when tenant policy and business writes share a transactional datastore**; syntax, isolation levels, and deadlock handling depend on the DB. In microservices, you cannot simply copy the SQL above to obtain cross-service atomicity.
 
-### 17.4. In-flight action có thể không hỗ trợ cancellation
+### 17.4. In-Flight Actions May Not Support Cancellation
 
-Nếu một payment đã gửi tới external processor trước revoke, internal tenant epoch check sau đó không thu hồi được external side effect. Thiết kế cần đặt điểm check trước external call, dùng idempotency/operation tracking và có compensation/refund theo business rules; ghi rõ rủi ro còn lại.
+If a payment was already sent to an external processor before revocation, an internal tenant epoch check afterward cannot undo that external side effect. Place checks before external calls, use idempotency/operation tracking, apply compensation/refunds per business rules, and document residual risk.
 
-## 18. Gateway, proxy và cross-tenant routing
+## 18. Gateways, Proxies, and Cross-Tenant Routing
 
-Một hệ thống multi-tenant thường có:
+A multi-tenant system typically involves:
 
 ~~~mermaid
 sequenceDiagram
@@ -1512,409 +1512,407 @@ sequenceDiagram
     A->>DB: Commit with tenant fence when required
 ~~~
 
-### 18.1. Header injection và tenant ambiguity
+### 18.1. Header Injection and Tenant Ambiguity
 
-Một client có thể gửi:
+A client may send:
 
 ~~~http
 X-Tenant-Id: tenant-A
 x-tenant-id: tenant-B
 ~~~
 
-HTTP field names **case-insensitive**. Nếu gateway first-wins và handler last-wins, hai tầng có thể đồng ý về HMAC trên A nhưng ứng dụng xử lý B. Reject duplicate signed/identity headers ở ingress, kể cả duplicate values giống nhau, trước khi proxy merge/drop evidence.
+HTTP field names are **case-insensitive**. If the gateway uses first-wins and the handler uses last-wins, the two layers can agree on HMAC for A while the application processes B. Reject duplicate signed/identity headers at ingress—even identical duplicate values—before a proxy merges or drops evidence.
 
-Nếu chỉ có path tenant, có thể **cấm hoàn toàn `X-Tenant-Id`** thay vì cho hai nguồn lựa chọn tenant. Nếu protocol yêu cầu cả hai, phải ký và kiểm **equality exact** giữa signed path tenant và header claim.
+If only a path tenant is used, **forbid `X-Tenant-Id` completely** rather than offering two sources of tenant selection. If the protocol requires both, sign both and verify **exact equality** between the signed path tenant and header claim.
 
-### 18.2. `X-Forwarded-*` và original URI
+### 18.2. `X-Forwarded-*` and Original URI
 
-Các field như `X-Original-URI`, `X-Forwarded-Host` hoặc `X-Authenticated-Tenant` do caller tự khai **không phải trusted metadata**. Gateway phải strip/overwrite theo trusted proxy contract, và backend chỉ tin context được truyền qua mTLS/integrity-protected assertion hoặc cơ chế tương đương.
+Fields such as `X-Original-URI`, `X-Forwarded-Host`, or `X-Authenticated-Tenant` asserted by the caller **are not trusted metadata**. The gateway must strip/overwrite them per a trusted proxy contract, and the backend must only trust context carried over mTLS / integrity-protected assertions or equivalent mechanisms.
 
-Không dùng `X-Original-URI` từ Internet để “sửa” canonical path khi verifier thấy HMAC mismatch; hãy xác định signing boundary cố định và test proxy path rewrite.
+Never use an Internet-supplied `X-Original-URI` to "repair" the canonical path when the verifier sees an HMAC mismatch; establish a fixed signing boundary and test proxy path rewrites.
 
-### 18.3. HTTP/1.1 ↔ HTTP/2 conversion
+### 18.3. HTTP/1.1 ↔ HTTP/2 Conversion
 
-Kiểm tra:
+Check:
 
 - HTTP field name case normalization.
 - Duplicate `Authorization`, `X-Key-Id`, `X-Tenant-Id`.
-- HTTP/2 pseudo-headers `:authority` và `:path`.
-- Encoded slashes/dot segments và percent-encoded query.
-- Path-prefix stripping hoặc service-mesh rewrite.
-- Content-Length/Transfer-Encoding/framing ambiguity.
-- Body bytes khác do proxy decompress/re-serialize.
-- Host/authority mismatch với audience và server routing.
+- HTTP/2 pseudo-headers `:authority` and `:path`.
+- Encoded slashes/dot segments and percent-encoded queries.
+- Path-prefix stripping or service-mesh rewrites.
+- `Content-Length`/`Transfer-Encoding`/framing ambiguity.
+- Altered body bytes from proxy decompression/re-serialization.
+- Host/authority mismatches against audience and server routing.
 
-**Tenant gate phải kiểm cùng resource semantics mà business handler thực thi**. Nếu gateway và backend có thể hiểu khác nhau, từ chối thay vì thử nhiều cách normalize.
+**The tenant gate must inspect the exact resource semantics executed by the business handler.** If the gateway and backend could disagree, reject instead of trying multiple normalizations.
 
-### 18.4. Bypass gateway hoặc secondary ingress
+### 18.4. Gateway Bypass or Secondary Ingress
 
-Nếu public gateway đã deny tenant A nhưng một backend endpoint nội bộ hoặc disaster recovery hostname vẫn accept A, revoke chưa hoàn thành. Test các path: public ingress, alternate hostname, internal ingress, service mesh, blue-green deployment và background workers.
+If the public gateway already denies tenant A while an internal backend endpoint or disaster-recovery hostname still accepts A, revocation is incomplete. Test all paths: public ingress, alternate hostnames, internal ingress, service mesh, blue-green deployments, and background workers.
 
-### 18.5. Connection và cache
+### 18.5. Connections and Caches
 
-Một HTTP keep-alive/HTTP/2 connection tồn tại trước revoke **không cấp quyền vĩnh viễn**. Mỗi request mới cần policy phù hợp; stream dài có thể phải reauthorize/close sau một event revoke. Gateway-authenticated context cũ không được giữ mãi trong thread-local/mutable global cache rồi áp nhầm tenant khác.
+An HTTP keep-alive or HTTP/2 connection opened before revocation **does not grant permanent access**. Each new request needs current policy evaluation; long-lived streams may need reauthorization or closure after a revocation event. Previously gateway-authenticated contexts must never linger in thread-locals or mutable global caches and get applied to another tenant.
 
-### 18.6. Tenant context leakage giữa threads
+### 18.6. Tenant Context Leakage Across Threads
 
-Một anti-pattern Java:
+A Java anti-pattern:
 
 ~~~java
-// SAI: mutable global state shared by concurrent requests.
+// WRONG: mutable global state shared by concurrent requests.
 static String currentTenant = "tenant-A";
 ~~~
 
-Khi requests từ A/B xử lý đồng thời, B có thể đọc context của A. Tenant context phải là **request-scoped**, immutable khi được truyền tới handler, và được dọn đúng khi dùng thread-local/reactive context. Context chỉ được tạo sau authentication + tenant policy, không từ raw header.
+When requests from A and B run concurrently, B can read A's context. Tenant context must be **request-scoped**, immutable when passed to handlers, and properly cleaned up when using thread-local or reactive contexts. Context must only be created after authentication + tenant policy, never from raw headers.
 
-## 19. Runbook vận hành Tenant revocation
+## 19. Tenant Revocation Operations Runbook
 
-Một runbook rõ cần phân vai:
+A clear runbook separates roles:
 
-- **Requesting authority:** bên có quyền đề nghị revoke.
-- **Approver/incident commander:** người quyết định phạm vi và mức khẩn cấp.
-- **Control-plane operator:** thực thi tenant policy transition.
-- **Application/data owner:** quyết định xử lý in-flight jobs, data retention và compensation.
-- **Security/audit:** lưu evidence, monitoring và kiểm tra bypass.
+- **Requesting authority:** party authorized to request revocation.
+- **Approver/incident commander:** decides scope and urgency.
+- **Control-plane operator:** executes the tenant policy transition.
+- **Application/data owner:** decides handling of in-flight jobs, data retention, and compensation.
+- **Security/audit:** preserves evidence, monitors, and checks for bypasses.
 
-### 19.1. Phase 1 — Scope và quyết định
+### 19.1. Phase 1 — Scope and Decision
 
-1. Xác nhận tenant ID exact trong trusted tenant registry.
-2. Phân biệt revoke toàn tenant, suspend tạm, revoke một grant, hay revoke credential cụ thể.
-3. Xác định parent/child tenants, shared resources và delegated principals.
-4. Liệt kê normal business routes, API gateways, services, queues, workers, sessions và external integrations.
-5. Chọn **admission-time** hoặc **commit-time** guarantee theo mức độ rủi ro.
-6. Xác nhận exception endpoints có approval riêng; không dùng “admin header” tự khai.
-7. Ghi correlation/incident ID, actor, reason code, expected scope và thời điểm.
+1. Confirm the exact tenant ID in the trusted tenant registry.
+2. Distinguish full tenant revocation, temporary suspension, revoking one grant, or revoking a specific credential.
+3. Identify parent/child tenants, shared resources, and delegated principals.
+4. Inventory normal business routes, API gateways, services, queues, workers, sessions, and external integrations.
+5. Select **admission-time** or **commit-time** guarantees based on risk level.
+6. Confirm any exception endpoints have separate approval; never rely on self-asserted "admin headers."
+7. Record correlation/incident ID, actor, reason code, expected scope, and timestamp.
 
-### 19.2. Phase 2 — Control-plane revoke
+### 19.2. Phase 2 — Control-Plane Revocation
 
-1. Ghi transition từ ACTIVE/SUSPENDED sang REVOKED với epoch/revision mới.
-2. Lưu trusted state change audit, không chỉ thay một cache flag.
-3. Phát invalidation/revocation event với revision để chống stale overwrite.
-4. Nếu yêu cầu immediate containment, chặn gateway/backend/commit paths theo authority đáng tin.
-5. Tùy chính sách, revoke tenant-scoped tokens/sessions, disable background jobs và grants có liên quan; không revoke credentials của tenant B chỉ vì chung một principal.
-6. Không tự hạ status từ REVOKED về ACTIVE khi có lỗi rollout; cần approval/re-onboarding workflow.
+1. Record the transition from `ACTIVE`/`SUSPENDED` to `REVOKED` with a new epoch/revision.
+2. Persist a trusted state-change audit rather than merely flipping a cache flag.
+3. Emit invalidation/revocation events carrying the revision to block stale overwrites.
+4. If immediate containment is required, block gateway/backend/commit paths via trusted authority.
+5. Per policy, revoke tenant-scoped tokens/sessions and disable relevant background jobs and grants; never revoke tenant B's credentials solely because of a shared principal.
+6. Never revert `REVOKED` back to `ACTIVE` on a rollout error; require a formal approval/re-onboarding workflow.
 
-### 19.3. Phase 3 — Kiểm tra hiệu lực
+### 19.3. Phase 3 — Verification of Enforcement
 
-1. Ký request test cho tenant A bằng một **credential hợp lệ**; xác nhận HMAC có thể đúng nhưng tenant policy DENY.
-2. Kiểm qua gateway, backend, secondary ingress, nodes, regions, HTTP versions được hỗ trợ.
-3. Gửi request cho tenant B bằng principal có grant B và xác nhận B **không bị ảnh hưởng**.
-4. Revoke riêng grant P→A; kiểm P→B còn hợp lệ.
-5. Xem queue/worker pending, streams và in-flight operations theo guarantee.
-6. Quan sát cache epoch, replica lag, authority outages và old-policy admissions.
-7. Kiểm logs/metrics để xác định **effectiveRejectTime** theo topology.
+1. Sign a test request for tenant A using a **valid credential**; confirm HMAC passes while tenant policy returns `DENY`.
+2. Verify across gateways, backends, secondary ingress, nodes, regions, and supported HTTP versions.
+3. Send a request for tenant B using a principal holding a B grant and confirm B **is unaffected**.
+4. Revoke only grant `P→A`; verify `P→B` remains valid.
+5. Inspect pending queues/workers, streams, and in-flight operations against the guarantee.
+6. Observe cache epochs, replica lag, authority outages, and old-policy admissions.
+7. Inspect logs/metrics to establish **`effectiveRejectTime`** across the topology.
 
-### 19.4. Phase 4 — Business, dữ liệu và audit
+### 19.4. Phase 4 — Business, Data, and Auditing
 
-1. Liệt kê operations accepted trước mốc revoke nhưng completed sau.
-2. Đối chiếu durable transaction records, outbox, queue retries, idempotency store và external side effects.
-3. Áp dụng data retention/offboarding riêng, không tùy tiện delete database chỉ vì tenant bị khóa.
-4. Thực hiện compensation/notification theo policy nếu có tác động ngoài ý muốn.
-5. Hoàn thiện audit: actor, approval, old/new state, epoch, propagation deadline, exceptions và uncertainty.
-6. Bổ sung regression tests cho nguyên nhân đã phát hiện.
+1. List operations admitted before the revocation mark yet completed afterward.
+2. Reconcile durable transaction records, outboxes, queue retries, idempotency stores, and external side effects.
+3. Apply separate data retention/offboarding rules rather than arbitrarily deleting databases upon lock.
+4. Execute compensation/notifications per policy for unintended effects.
+5. Finalize the audit: actor, approval, old/new state, epoch, propagation deadline, exceptions, and uncertainties.
+6. Add regression tests for the discovered root cause.
 
-### 19.5. Tình huống cần canary/drill
+### 19.5. Recommended Canary/Drill Scenarios
 
-Trước khi chạy lệnh revoke production, có thể luyện tập với tenant test và keys test để xác nhận pipeline. Không thực hiện tác động tài chính hoặc xóa dữ liệu thật trong thử nghiệm nếu không có phạm vi được phê duyệt.
+Before executing production revocations, practice with test tenants and test keys to validate the pipeline. Never trigger real financial effects or delete real data during drills unless explicitly scoped and approved.
 
-Một drill có ích là **pause một worker trước commit**, thực hiện revoke, rồi resume để xác nhận commit fence; một drill khác là cố tình ngắt kết nối một verifier khỏi tenant authority và kiểm fail-closed.
+One useful drill is **pausing a worker before commit**, triggering revocation, and resuming to confirm the commit fence; another is intentionally disconnecting a verifier from the tenant authority to confirm fail-closed behavior.
 
-## 20. Ma trận kiểm thử Tenant revocation
+## 20. Tenant Revocation Test Matrix
 
-### 20.1. Credential, HMAC và tenant binding
+### 20.1. Credentials, HMAC, and Tenant Binding
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| HMAC hợp lệ, A ACTIVE | Principal có grant A | Có thể qua tenant gate |
-| HMAC hợp lệ, A REVOKED | Same key, nonce mới | Deny A |
-| HMAC hợp lệ, A SUSPENDED | Same key | Deny normal operations |
-| HMAC hợp lệ, A PROVISIONING | Chưa activate | Deny |
-| HMAC hợp lệ, A DECOMMISSIONED | Data offboarding | Deny normal operations |
-| HMAC sai, A ACTIVE | Tag bị sửa | Reject trước policy principal |
-| Key REVOKED, A ACTIVE | MAC có thể tính đúng dưới old secret | Reject credential |
-| Key A3 ACTIVE, tenant A REVOKED | Các status độc lập | Deny tenant |
-| Timestamp trước `revokedAt`, request tới sau | Signed timestamp fresh | Deny tenant |
-| Nonce NEW, tenant REVOKED | Replay gate có thể NEW | Không business |
-| Nonce REPLAY, tenant ACTIVE | MAC đúng nhưng nonce đã dùng | Reject replay |
-| Key ID sai grammar | Unicode/CRLF/leading space | Reject trước lookup |
-| Duplicate Authorization/Key-ID | Casing khác nhau | Reject HTTP ambiguity |
-| Signed path A bị đổi sang B | Giữ tag cũ | MAC mismatch |
-| Path tenant A, signed header tenant B | Hai nguồn trái nhau | Reject mismatch |
-| Body target tenant bị sửa | Body digest signed | MAC mismatch hoặc request reject |
-| Wrong audience | Orders key gọi payments | Reject |
-| Client tự khai `X-Role: admin` | Không có trusted grant | Deny |
+| Valid HMAC, A `ACTIVE` | Principal holds grant for A | Passes tenant gate |
+| Valid HMAC, A `REVOKED` | Same key, fresh nonce | Deny A |
+| Valid HMAC, A `SUSPENDED` | Same key | Deny normal operations |
+| Valid HMAC, A `PROVISIONING` | Not yet activated | Deny |
+| Valid HMAC, A `DECOMMISSIONED` | Data offboarding | Deny normal operations |
+| Invalid HMAC, A `ACTIVE` | Tampered tag | Reject before policy principal |
+| Key `REVOKED`, A `ACTIVE` | MAC computes cleanly with old secret | Reject credential |
+| Key A3 `ACTIVE`, tenant A `REVOKED` | Independent statuses | Deny tenant |
+| Timestamp predates `revokedAt`, request arrives later | Signed timestamp fresh | Deny tenant |
+| Nonce `NEW`, tenant `REVOKED` | Replay gate may see `NEW` | Zero business effect |
+| Nonce `REPLAY`, tenant `ACTIVE` | Valid MAC, yet nonce already used | Reject replay |
+| Malformed Key ID grammar | Unicode/CRLF/leading space | Reject before lookup |
+| Duplicate `Authorization`/Key-ID | Differing header name casing | Reject HTTP ambiguity |
+| Signed path A altered to B | Old tag kept | MAC mismatch |
+| Path tenant A, signed header tenant B | Two conflicting sources | Reject mismatch |
+| Body target tenant altered | Body digest signed | MAC mismatch or request rejected |
+| Wrong audience | Orders key calling payments | Reject |
+| Client asserts `X-Role: admin` | No trusted grant | Deny |
 
-### 20.2. Grant, tenant scope và hierarchy
+### 20.2. Grants, Tenant Scope, and Hierarchy
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| P có grant A và B, A revoked | P truy cập A | Deny A |
-| P có grant A và B, A revoked | P truy cập B | May allow B |
-| P→A revoked, tenant A ACTIVE | P truy cập A | Deny P |
-| P→A revoked, tenant A ACTIVE | Client A truy cập A | May allow |
-| P chỉ có `orders:read` | Thử `orders:create` | Deny action |
-| P có create trên tenant A | Object thuộc B | Deny object |
-| A ancestor REVOKED, child ACTIVE | Inherited deny policy | Deny child |
-| Tenant B unrelated | A global revoke | B không bị tác động |
-| Trusted administrative operation | A revoked | Chỉ allow qua riêng privilege policy |
-| Tenant A unknown | Caller đoán ID | Deny, tránh tenant enumeration |
+| P holds A and B grants; A revoked | P accesses A | Deny A |
+| P holds A and B grants; A revoked | P accesses B | May allow B |
+| `P→A` revoked, tenant A `ACTIVE` | P accesses A | Deny P |
+| `P→A` revoked, tenant A `ACTIVE` | Client A accesses A | May allow |
+| P holds only `orders:read` | Attempts `orders:create` | Deny action |
+| P holds create on tenant A | Object owned by B | Deny object |
+| Ancestor A `REVOKED`, child `ACTIVE` | Inherited deny policy | Deny child |
+| Unrelated tenant B | Global revoke on A | B unaffected |
+| Trusted administrative operation | A `REVOKED` | Allowed only via separate privileged policy |
+| Unknown tenant A | Caller guesses ID | Deny; avoid tenant enumeration |
 
-### 20.3. Distributed consistency và race
+### 20.3. Distributed Consistency and Races
 
-| Test | Failure mode | Kỳ vọng |
+| Test | Failure Mode | Expectation |
 | --- | --- | --- |
-| Cache A ACTIVE v17, revoke v18 | Refresh cũ đến sau | Không overwrite v18 |
-| Gateway G1 nhận revoke, G2 chưa | Propagation lag | Đúng guarantee; cảnh báo nếu vượt |
-| Region B partitioned | Authority không xác minh được | Strict fail-closed |
-| Tenant authority timeout | Không rõ current state | Deny |
-| Grant store timeout | Không rõ quyền | Deny |
-| Registry timeout | Credential không xác minh được | Reject |
-| Nonce store timeout | Admission không chắc | Reject |
-| HTTP keep-alive request sau revoke | Same connection | Deny |
-| WebSocket stream sau revoke | Subscription đang mở | Close/reauthorize theo policy |
-| Request admitted trước revoke | Commit sau revoke | Theo admission/commit guarantee |
-| Commit-time strict policy | Epoch đổi 17→18 trước commit | Abort business write |
-| DB và payment processor khác transaction | External side effect in-flight | Không tuyên bố atomicity nếu không có |
-| Queue job sau revoke | Enqueued trước revoke | Worker rechecks policy |
-| Outbox retry sau revoke | Delayed publish | Theo explicit business policy |
-| Replica failover với snapshot cũ | REVOKED state biến mất | Test fencing/durable authority |
-| Backend direct access | Gateway đã deny | Không bypass policy |
+| Cache A `ACTIVE` v17, revoke v18 | Stale refresh arrives later | Must not overwrite v18 |
+| Gateway G1 sees revoke, G2 does not yet | Propagation lag | Meets guarantee; alerts if exceeded |
+| Region B partitioned | Authority unverifiable | Strict fail-closed |
+| Tenant authority timeout | Current state unknown | Deny |
+| Grant store timeout | Permissions unknown | Deny |
+| Registry timeout | Credential unverifiable | Reject |
+| Nonce store timeout | Admission uncertain | Reject |
+| HTTP keep-alive request after revoke | Same connection | Deny |
+| WebSocket stream after revoke | Open subscription | Close/reauthorize per policy |
+| Request admitted before revoke | Commits after revoke | Matches admission/commit guarantee |
+| Strict commit-time policy | Epoch changes `17→18` before commit | Abort business write |
+| DB and payment processor in separate transactions | External side effect in-flight | Never claim atomicity if absent |
+| Queued job after revoke | Enqueued before revoke | Worker rechecks policy |
+| Outbox retry after revoke | Delayed publish | Follows explicit business policy |
+| Replica failover with old snapshot | `REVOKED` state disappears | Test fencing / durable authority |
+| Direct backend access | Gateway already denies | No policy bypass |
 
-### 20.4. Operational và audit
+### 20.4. Operational and Auditing
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 | --- | --- | --- |
-| Global revoke A | P/B vẫn có quyền hợp lệ | Không revoke nhầm B |
-| Revoke một grant | Exact principal–tenant | Không sửa global tenant state |
-| Unknown tenant flood | Nhiều raw IDs | Bounded metrics/cardinality |
-| Logs | HMAC secrets/expected tags | Không ghi raw values |
-| Admin revoke audit | Change status và epoch | Có actor/time/reason/approval |
-| Cancellation | Jobs đang chạy | Có outcome và business reconciliation |
-| Rollback deployment | Old cache/policy version | Không hồi sinh REVOKED |
-| Emergency override | Admin privileged route | Separate approval, audit và least privilege |
-| Incident tabletop | Multi-node stale ACTIVE | Xác minh hiệu lực từ mọi admission paths |
+| Global revoke A | P/B still hold valid rights | Never mistakenly revoke B |
+| Revoke single grant | Exact principal–tenant | Never alter global tenant state |
+| Unknown tenant flood | Many raw IDs | Bounded metrics/cardinality |
+| Logs | HMAC secrets / expected tags | Never log raw values |
+| Admin revoke audit | Status and epoch change | Captures actor/time/reason/approval |
+| Cancellation | In-flight jobs | Recorded outcome and business reconciliation |
+| Deployment rollback | Old cache/policy version | Never resurrects `REVOKED` |
+| Emergency override | Admin privileged route | Separate approval, auditing, and least privilege |
+| Incident tabletop | Multi-node stale `ACTIVE` | Verify enforcement across all admission paths |
 
-## 21. Sai lầm triển khai thường gặp
+## 21. Common Implementation Mistakes
 
-### 21.1. “HMAC hợp lệ thì tenant chắc chắn còn quyền”
+### 21.1. "If the HMAC Is Valid, the Tenant Must Still Be Permitted"
 
-Không. HMAC chỉ bảo vệ signed bytes và chứng minh bên ký sử dụng shared secret tương ứng. Tenant status/grants là **trusted state động** phía server; một key còn ACTIVE không kéo tenant REVOKED trở lại ACTIVE.
+No. HMAC only protects signed bytes and proves the signer used the corresponding shared secret. Tenant status and grants are **dynamic server-side trusted state**; an `ACTIVE` key cannot pull a `REVOKED` tenant back to `ACTIVE`.
 
-### 21.2. “Chỉ revoke key A3 là đã revoke tenant A”
+### 21.2. "Revoking Key A3 Revokes Tenant A"
 
-Tenant A có thể có nhiều keys A3/A4 và partner P có grant vào A. Nếu mục tiêu là global tenant revoke, chặn đúng **tenant scope** trên tất cả principals, credentials và admission paths. Key revoke là một thao tác khác.
+Tenant A may have multiple keys (`A3`/`A4`), and partner P may hold a grant to A. If the goal is global tenant revocation, block **the tenant scope** across all principals, credentials, and admission paths. Key revocation is a distinct operation.
 
-### 21.3. “Revoke tenant A thì tắt mọi principal từng có grant A”
+### 21.3. "Revoking Tenant A Disables Every Principal That Ever Held a Grant to A"
 
-Một principal P có thể vẫn có grant vào B. Thu hồi A phải không làm P mất quyền trên B ngoài scope được phê duyệt.
+A principal P may still hold valid grants to B. Revoking A must not strip P's permissions on B outside approved scope.
 
-### 21.4. “Đã ghi REVOKED trong database là đủ”
+### 21.4. "Writing `REVOKED` in the Database Is Enough"
 
-Gateway, verifier, worker, replica và tenant cache có thể vẫn thấy ACTIVE. Phải kiểm propagation, failover, stale snapshot và guarantee thực tế.
+Gateways, verifiers, workers, replicas, and tenant caches may still see `ACTIVE`. Test propagation, failover, stale snapshots, and the actual consistency guarantee.
 
-### 21.5. “Client ký timestamp trước revokedAt thì vẫn được xử lý”
+### 21.5. "A Client-Signed Timestamp Before `revokedAt` Should Still Be Processed"
 
-Client có secret có thể ký lùi thời gian trong freshness window. Signed timestamp không phải trusted server admission receipt.
+A client holding the secret can backdate timestamps inside the freshness window. A signed timestamp is not a trusted server admission receipt.
 
-### 21.6. “Chỉ kiểm status trước handler là chắc chắn không commit sau revoke”
+### 21.6. "Checking Status Before the Handler Guarantees Zero Post-Revoke Commits"
 
-Có race giữa status check và side effect. Commit-time guarantee cần transactional lock/fencing/consistency ở write boundary, không chỉ một boolean check sớm.
+A race exists between status checks and side effects. Commit-time guarantees require transactional locks/fencing/consistency at the write boundary, not just an early boolean check.
 
-### 21.7. “Epoch đã được truyền trong queue nên worker khỏi kiểm lại”
+### 21.7. "The Epoch Was Passed in the Queue, So the Worker Can Skip Rechecking"
 
-Epoch được cấp tại admission chỉ cho biết **state từng được quan sát**. Worker phải kiểm current status/epoch theo chính sách, đặc biệt khi job có độ trễ.
+The admission-time epoch shows only **previously observed state**. Workers must recheck current status/epoch per policy, especially when jobs incur queuing delay.
 
-### 21.8. “Cache revision lớn hơn tự giải quyết network partition”
+### 21.8. "Higher Cache Revisions Automatically Solve Network Partitions"
 
-Revision fencing chống stale overwrite khi node đã thấy bản mới, nhưng node bị partition có thể chưa từng biết revoke. Cần lease/authority/fail-closed và SLA được công bố.
+Revision fencing blocks stale overwrites once a node has seen the newer revision, yet a partitioned node may never have learned about the revocation. Leases, authority checks, fail-closed rules, and published SLAs are required.
 
-### 21.9. “Tenant ID trong X-Role/X-Tenant-Id là nguồn quyền vì được ký”
+### 21.9. "Tenant ID in `X-Role`/`X-Tenant-Id` Grants Authority Because It Was Signed"
 
-HMAC chứng minh caller đã khai dữ liệu đó, không chứng minh server cấp quyền. Tenant target phải khớp resource route đã ký; grants lấy từ trusted policy.
+HMAC proves the caller asserted that value, not that the server granted access. The target tenant must match the signed resource route, and grants must come from trusted policy.
 
-### 21.10. “Chỉ kiểm tenant leaf khi có hierarchy”
+### 21.10. "Only Check the Leaf Tenant in a Hierarchy"
 
-Nếu parent REVOKED và policy inherited deny, child ACTIVE vẫn không đủ. Kiểm status của các ancestors liên quan trong một authority/epoch đáng tin.
+If the parent is `REVOKED` under an inherited-deny policy, an `ACTIVE` child is still insufficient. Check relevant ancestor statuses within a trusted authority/epoch.
 
-### 21.11. “Revoke tenant nghĩa là phải xóa ngay dữ liệu”
+### 21.11. "Revoking a Tenant Means Immediately Deleting Its Data"
 
-Access revocation và data retention/deletion/offboarding khác nhau. Xóa dữ liệu cần chính sách riêng và approvals; có thể vẫn phải giữ audit hoặc cho export có kiểm soát.
+Access revocation and data retention/deletion/offboarding are separate. Data deletion needs its own policies and approvals; audits or controlled exports may still be required.
 
-### 21.12. “Nonce NEW chứng minh request được phép”
+### 21.12. "A `NEW` Nonce Proves the Request Is Allowed"
 
-Nonce chỉ cho biết request chưa bị claim trước đó trong namespace đã định nghĩa. Tenant REVOKED vẫn phải deny.
+A nonce shows only that the request has not been claimed previously in the defined namespace. A `REVOKED` tenant must still be denied.
 
-### 21.13. “Key còn ACTIVE nên lệnh background đã enqueue luôn hợp lệ”
+### 21.13. "Because the Key Is Still `ACTIVE`, Enqueued Background Jobs Remain Valid"
 
-Policy có thể đổi trước worker chạy. Revalidation theo tenant/grant và commit policy là bắt buộc khi contract yêu cầu.
+Policy can change before the worker runs. Revalidating tenant/grant and commit policies is mandatory when required by contract.
 
-### 21.14. “Gateway đã reject tenant A thì backend không cần policy”
+### 21.14. "Because the Gateway Rejects Tenant A, the Backend Needs No Policy"
 
-Có thể có secondary ingress, direct backend route, stale gateway hoặc trusted context giả mạo. Backend phải bảo vệ boundary và yêu cầu tenant-aware authorization tương ứng.
+Secondary ingress, direct backend routes, stale gateways, or forged trusted contexts can exist. The backend must protect its boundary and enforce corresponding tenant-aware authorization.
 
-### 21.15. “Có thể tắt toàn bộ authorization cho admin bằng X-Admin:true”
+### 21.15. "Admins Can Bypass All Authorization via `X-Admin: true`"
 
-Một header do caller tự khai không đủ quyền. Administrative exceptions phải dùng trusted principal, separate permission, audit và approval.
+A caller-supplied header carries zero authority. Administrative exceptions require trusted principals, separate permissions, auditing, and approvals.
 
-### 21.16. “Giữ toàn bộ request trong logs để tiện điều tra”
+### 21.16. "Keep the Entire Request in Logs for Easier Investigation"
 
-Có thể lộ HMAC tags, secrets, raw bodies và dữ liệu tenant. Log theo policy, redact sensitive fields và dùng correlation IDs.
+That can expose HMAC tags, secrets, raw bodies, and tenant data. Log per policy, redact sensitive fields, and rely on correlation IDs.
 
-### 21.17. “Khi tenant store lỗi, dùng cached ACTIVE mãi để tránh downtime”
+### 21.17. "When the Tenant Store Fails, Keep Serving Cached `ACTIVE` Forever to Avoid Downtime"
 
-Đó là fail-open nếu không thể khẳng định tenant còn hoạt động. Một API rủi ro cao cần fail closed hoặc một bounded staleness contract thực sự có thể chấp nhận.
+That fails open when tenant activity cannot be confirmed. High-risk APIs need fail-closed behavior or an explicitly accepted bounded-staleness contract.
 
-### 21.18. “Idempotency giải quyết tenant revocation”
+### 21.18. "Idempotency Solves Tenant Revocation"
 
-Idempotency ngăn tác động trùng theo operation ID, nhưng không ngăn một request mới khác operation ID hoặc một công việc đã enqueue thực hiện sau revoke trái policy.
+Idempotency stops duplicate operations for one operation ID, not brand-new unauthorized operations or enqueued jobs running post-revocation in violation of policy.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài tập 1 — Global tenant revoke khác key revoke
+### Exercise 1 — Global Tenant Revocation vs Key Revocation
 
-Tạo tenant A có client keys k2/k3 và partner P có grant P→A. Khi revoke riêng k2, xác định requests nào vẫn có thể hợp lệ. Sau đó revoke toàn tenant A và chứng minh mọi normal business requests vào A đều bị từ chối dù keys k3/P7 vẫn có MAC đúng.
+Create tenant A with client keys `k2`/`k3` and partner P holding grant `P→A`. When revoking only `k2`, identify which requests remain valid. Next, revoke tenant A globally and verify all normal business requests to A are denied even though `k3`/`P7` still produce valid MACs.
 
-### Bài tập 2 — Revoke grant P→A nhưng giữ P→B
+### Exercise 2 — Revoke Grant `P→A` While Preserving `P→B`
 
-Dùng `TenantPolicyGateV1` và fake authority. Principal P có grants A/B. Revoke chỉ P→A, assert P→A bị DENY còn P→B vẫn có thể ALLOW nếu B ACTIVE; client A có grant riêng trên A không bị ảnh hưởng.
+Using `TenantPolicyGateV1` and the fake authority, give principal P grants to A and B. Revoke only `P→A`; assert `P→A` returns `DENY` while `P→B` can still `ALLOW` when B is `ACTIVE`, and client A's own grant on A is unaffected.
 
-### Bài tập 3 — HMAC đúng nhưng tenant REVOKED
+### Exercise 3 — Valid HMAC Yet Tenant `REVOKED`
 
-Tạo raw body, canonical bytes và HMAC full 32 bytes bằng một test secret. Chứng minh `HmacSha256V1.sameTag` là true, nhưng gate trả `TENANT_REVOKED`. Giải thích đây không phải lỗi HMAC.
+Build raw body, canonical bytes, and full 32-byte HMAC with a test secret. Verify `HmacSha256V1.sameTag` returns true while the gate returns `TENANT_REVOKED`. Explain why this is not an HMAC failure.
 
-### Bài tập 4 — Backdate timestamp để lách revoke
+### Exercise 4 — Backdating Timestamps to Bypass Revocation
 
-Tạo `serverNow=T` và `tenant.revokedAt=T-10s`. Client có secret ký một request với `signedTimestamp=T-20s` vẫn nằm trong freshness window. Test phải từ chối tenant dù timestamp trước revokedAt.
+Set `serverNow=T` and `tenant.revokedAt=T-10s`. Have a client holding the secret sign a request with `signedTimestamp=T-20s` (still inside the freshness window). Verify the test denies the tenant despite the pre-revocation timestamp.
 
-### Bài tập 5 — Commit-time fence
+### Exercise 5 — Commit-Time Fence
 
-Cho R vượt tenant gate ở epoch 17; dùng barrier giữ worker trước DB write, rồi revoke A epoch 18. Resume worker; business transaction phải abort theo strict commit-time contract. Giải thích tại sao gọi `TenantEpochCheckV1.stillAllowed` rồi ghi DB ở transaction khác **chưa đủ**.
+Let R pass the tenant gate at epoch 17; hold the worker before DB write using a barrier, then revoke A to epoch 18. Resume the worker; under a strict commit-time contract the business transaction must abort. Explain why calling `TenantEpochCheckV1.stillAllowed` and writing the DB in a separate transaction is **insufficient**.
 
-### Bài tập 6 — Stale cache race
+### Exercise 6 — Stale Cache Race
 
-Loader A lấy snapshot ACTIVE revision 17 và pause. Admin revoke thành revision 18, loader B ghi snapshot mới. Loader A resume; cache không được overwrite revision 18 bằng 17. Test cả một node bị partition không nhận được revision mới và nêu fail-closed policy.
-
-### Bài tập 7 — Parent tenant bị revoke
-
-Org A có workspace A1/project A1P. Cho leaf ACTIVE nhưng parent REVOKED; theo inherited-deny policy, mọi protected operations trên child phải deny. Test di chuyển A1 sang org khác qua một workflow được ủy quyền.
-
-### Bài tập 8 — Queue sau revoke
-
-Enqueue job khi tenant A ACTIVE epoch 17, sau đó revoke thành 18 trước khi worker nhận job. Worker đọc current state và hủy/defer theo policy. Test không có side effect, status/correlation ID được audit đầy đủ.
-
-### Bài tập 9 — Gateway path/tenant mismatch
-
-Gửi signed request path tenant A nhưng thêm `X-Tenant-Id: tenant-B`; test edge reject theo contract. Lặp với duplicate tenant header khác case, HTTP/2 downgrade và encoded slash. Xác minh handler và verifier không nhận hai targets khác nhau.
-
-### Bài tập 10 — Nonce và idempotency
-
-Cho A REVOKED nhưng nonce mới N1; kết quả vẫn deny. Cho B ACTIVE gửi N1 ở namespace của key B; nó có thể qua replay nếu HMAC/grant đúng. Tạo hai requests cùng orderId nhưng nonce khác; business idempotency phải tránh duplicate.
-
-### Bài tập 11 — Multi-region emergency revoke
-
-Region A nhận REVOKED ngay, B bị network partition và còn ACTIVE cache. Xác định security guarantee mong muốn, test requests tới B và chọn fail-closed/strong authority/tenant kill-switch tương ứng. Không tuyên bố immediate global revoke nếu architecture không hỗ trợ.
-
-### Bài tập 12 — Audit và business reconciliation
-
-Một tenant A bị revoke trong khi 40 jobs đang chạy, 12 committed trước revoke, 8 timeout, 20 pending. Thiết kế cách phân loại theo durable operations/commit timestamps và epoch, không suy từ HTTP responses rằng tất cả requests chưa rõ trạng thái đều đã hoặc chưa thành công.
-
-## 23. Checklist triển khai Tenant revocation
-
-### 23.1. Credential và signed request
-
-- [ ] HMAC key ID được parse strict, lookup exact và không thử default/other-client secrets.
-- [ ] Key status/audience/algorithm/validity được kiểm trước khi tạo trusted principal.
-- [ ] Canonical request ký đúng method, URI/tenant path, signed headers và body digest theo contract.
-- [ ] Key ID, timestamp, nonce và audience được ràng buộc vào signed bytes.
-- [ ] Full HMAC tag được decode/so an toàn; không so prefix hoặc chấp nhận truncated tags.
-- [ ] HTTP edge reject duplicate/ambiguous authentication/tenant headers và framing lỗi.
-- [ ] Gateway/router/backend dùng cùng tenant target semantics và signing boundary.
-- [ ] Client-supplied role/tenant/admin headers không tự trở thành trusted authority.
-
-### 23.2. Tenant policy và phân quyền
-
-- [ ] Phân biệt global tenant revoke, principal grant revoke, client revoke và credential revoke.
-- [ ] Tenant status có owner, enum/transition/epoch và audit rõ.
-- [ ] Chỉ tenant ACTIVE được thực thi normal business operations theo contract.
-- [ ] Global REVOKED deny mọi normal grants tới tenant đó.
-- [ ] Grant kiểm exact principal + target tenant + action + resource, không dùng `anyGrant`.
-- [ ] Revoke A không tự động phá quyền của P trên B ngoài scope được phê duyệt.
-- [ ] Hierarchical parent REVOKED được enforce nếu policy inherited deny.
-- [ ] Administrative exceptions có trusted principal, explicit allowlist/approval và audit.
-- [ ] Tenant state và grant state không được lấy từ signed client claims.
-- [ ] Tenant status store/authorization store unavailable không bị fail open.
-
-### 23.3. Revocation propagation và operations đang chạy
-
-- [ ] Định nghĩa admission-time hay commit-time revocation guarantee.
-- [ ] Có effective revoke point, actor, reason, trusted timestamp và epoch.
-- [ ] Cache invalidation/version fencing ngăn stale ACTIVE overwrite newer REVOKED.
-- [ ] Có propagation deadline/SLA và metrics trên gateways, verifier nodes, regions.
-- [ ] Node bị partition không nhận stale ACTIVE vô hạn khi policy yêu cầu nghiêm.
-- [ ] Có direct-backend bypass protections, secondary ingress tests và HTTP versions tests.
-- [ ] Có chính sách cho in-flight requests, background jobs, retries, streams và sessions.
-- [ ] Commit-time fencing được enforce trong transactional/consistency boundary khi yêu cầu.
-- [ ] External side effects có idempotency/operation tracking và compensation policy.
-- [ ] Không coi revoke là xóa dữ liệu; offboarding/retention có workflow riêng.
-
-### 23.4. Replay, monitoring và tests
-
-- [ ] Timestamp/nonce được ký, freshness window và replay TTL nhất quán.
-- [ ] Nonce claim atomic trên shared authority và namespace không nhập nhằng.
-- [ ] MAC sai không poison nonce store; nonce NEW không override tenant REVOKED.
-- [ ] Replay store unknown/outage không cho side effect qua fail open.
-- [ ] Business idempotency có scope trusted tenant + principal + operation ID.
-- [ ] Có test HMAC đúng nhưng tenant revoked, grant revoke A/B, ancestor deny và async worker.
-- [ ] Có test races admission-vs-revoke-vs-commit, failover và stale-cache epochs.
-- [ ] Có test registry/tenant authority unavailable và gateway tenant mismatch.
-- [ ] Metrics tách key failure, tenant revoke, grant denial, stale-cache, replay và commit abort.
-- [ ] Logs/traces redact shared secret, raw signature/signed sensitive request; hạn chế key/tenant enumeration.
-- [ ] Incident runbook xác nhận revoke hiệu lực trên **mọi admission path**, không chỉ DB.
-
-## 24. Câu hỏi tự kiểm tra
-
-1. **Tenant revocation là gì?** Thu hồi khả năng sử dụng/truy cập một tenant theo trusted policy, không đơn thuần thay HMAC secret.
-2. **Vì sao HMAC tag đúng mà request vẫn bị deny?** Tenant có thể REVOKED hoặc principal thiếu grant/resource permission.
-3. **Key revocation khác tenant revocation thế nào?** Key revoke chặn credential; tenant revoke chặn normal operations vào tenant qua mọi credentials/principals.
-4. **Revoke P→A có phải revoke P→B không?** Không, nếu chỉ grant A bị thu hồi.
-5. **Tenant A bị revoke nhưng key A3 còn ACTIVE thì sao?** Key có thể cryptographically valid, nhưng tenant gate phải deny A.
-6. **Signed timestamp trước revokedAt có chứng minh request đến trước revoke không?** Không; client có secret có thể tự khai timestamp.
-7. **Nonce NEW có cho phép tenant revoked không?** Không, nonce và tenant authorization là hai gates độc lập.
-8. **Vì sao phải ký target tenant path?** Để signer/verifier/handler không thực thi resource của tenant khác với request đã ký.
-9. **Client-supplied X-Tenant-Id đã được ký có trở thành quyền không?** Không; signed claim không thay trusted policy.
-10. **Global revoke A có override grant P→A ACTIVE không?** Có, trong normal business policy.
-11. **Tenant ACTIVE và P→A grant REVOKED thì sao?** Deny P trên A.
-12. **Admission-time revoke có chặn mọi commit sau revoke không?** Không nhất thiết, in-flight requests có thể hoàn tất.
-13. **Commit-time guarantee cần gì?** Kiểm status/epoch trong transactional/fencing boundary tương ứng với side effects.
-14. **Epoch so sánh bằng một đọc rồi ghi sau có đủ không?** Không, có TOCTOU race.
-15. **Một cache version lớn hơn có giải quyết network partition không?** Không, node chưa thấy revision mới vẫn có thể stale.
-16. **Tenant policy store outage thì API nhạy cảm có thể dùng cache ACTIVE vô hạn không?** Không nếu strict revocation policy yêu cầu fail closed.
-17. **Vì sao worker queue phải revalidate tenant?** Policy có thể thay đổi sau khi job được enqueue.
-18. **Một WebSocket được authenticated trước revoke có thể dùng mãi không?** Không mặc định; cần policy reauthorization/close.
-19. **Parent REVOKED mà child ACTIVE có được phép không?** Không khi policy quy định inherited deny.
-20. **Thu hồi tenant có đồng nghĩa xóa dữ liệu tenant không?** Không; data retention/offboarding là workflow riêng.
-21. **Tại sao idempotency không thay tenant revoke?** Nó chỉ ngăn duplicate operations theo key, không chặn new unauthorized operations.
-22. **HMAC valid có đủ quyền sửa object của tenant khác không?** Không, object-level authorization cần kiểm riêng.
-23. **Revoke ghi ở DB nhưng một gateway cũ vẫn accept có hoàn thành chưa?** Chưa theo strict global guarantee.
-24. **Đo hiệu lực revoke bằng gì?** Trusted epoch/status, propagation metrics và e2e tests trên mọi admission paths.
-25. **Có cần test tenant B sau khi revoke A không?** Có, để chứng minh không revoke nhầm scope.
-
-## 25. Tài liệu tham khảo
-
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.** Nền tảng MAC đối xứng; giới hạn của HMAC đối với authorization và tenant status.
-- **RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors.** Known-answer tests cho HMAC primitive.
-- **RFC 9110 — HTTP Semantics.** Request methods, HTTP fields, authentication và status semantics.
-- **RFC 9112 / RFC 9113 — HTTP/1.1 / HTTP/2.** Header parsing, framing và proxy/gateway conversion.
-- **RFC 3986 — URI Generic Syntax.** Path/query và percent-encoding ảnh hưởng target tenant binding.
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management.** Key lifecycle, scopes và revocation.
-- **NIST SP 800-61 — Incident handling guidance.** Phân tích, cô lập và khôi phục sự cố truy cập.
-- **OWASP API Security guidance.** Broken Object Level Authorization, authentication và multi-tenant resource access.
-- **OWASP Authorization Cheat Sheet.** Least privilege, deny-by-default và revalidation quyền truy cập.
-- **OWASP Secrets Management Cheat Sheet.** Credential isolation, secret storage, key rotation và audit.
-- **Java SE 17 — `javax.crypto.Mac`, `MessageDigest.isEqual`, `Instant`, `Clock`, `Pattern`.** APIs được dùng trong ví dụ.
-- **JUnit Jupiter User Guide.** Boundary, negative, mutation và integration tests cho policy.
-- **Cơ chế transactional locking, isolation và row versioning của DB triển khai thực tế.** Phải đối chiếu tài liệu DB cụ thể khi áp dụng commit-time fencing.
-
-**Kết luận:** **Tenant revocation là một quyết định policy động ở cấp tenant**, không phải kết quả của phép toán HMAC. Một credential hợp lệ có thể ký request mới đúng tag, timestamp và nonce nhưng **vẫn phải bị từ chối nếu tenant đã REVOKED hoặc grant/action/resource không còn hợp lệ**. Hệ thống cần binding target tenant vào canonical request, exact key lookup, tenant/grant authority đáng tin, distributed cache consistency, fail-closed và chính sách rõ cho in-flight/queued operations. Đặc biệt, hãy phân biệt **chặn admissions mới** với **ngăn commit sau revoke**; các bảo đảm mạnh cần được thực thi đúng transaction/fencing boundary và kiểm thử qua gateway, nodes, regions cùng business side effects.
-
-
+Loader A fetches `ACTIVE` revision 17 and pauses. An admin revokes to revision 18, and loader B writes the new snapshot. Loader A resumes; the cache must not overwrite revision 18 with 17. Also test a partitioned node that never receives the new revision and state the fail-closed policy.
+
+### Exercise 7 — Revoked Parent Tenant
+
+Org A owns workspace A1 and project A1P. Set the leaf `ACTIVE` while parent is `REVOKED`; under inherited-deny policy, all protected operations on the child must deny. Test moving A1 to another org via an authorized workflow.
+
+### Exercise 8 — Queues After Revocation
+
+Enqueue a job while tenant A is `ACTIVE` at epoch 17, then revoke to epoch 18 before the worker receives the job. The worker reads current state and cancels/defers per policy. Assert zero side effects and complete status/correlation ID auditing.
+
+### Exercise 9 — Gateway Path/Tenant Mismatch
+
+Send a signed request for path tenant A with `X-Tenant-Id: tenant-B`; verify edge rejects per contract. Repeat with case-variant duplicate tenant headers, HTTP/2 downgrades, and encoded slashes. Verify the handler and verifier never receive two different targets.
+
+### Exercise 10 — Nonce and Idempotency
+
+Set A `REVOKED` with fresh nonce `N1`; outcome must still deny. Set B `ACTIVE` and send `N1` under key B's namespace; it may pass replay if HMAC/grants pass. Send two requests with the same `orderId` and distinct nonces; business idempotency must prevent duplicates.
+
+### Exercise 11 — Multi-Region Emergency Revocation
+
+Region A receives `REVOKED` immediately, while B is network-partitioned with a cached `ACTIVE`. Define the desired security guarantee, test requests hitting B, and choose fail-closed / strong authority / tenant kill-switch accordingly. Never claim immediate global revocation if the architecture does not support it.
+
+### Exercise 12 — Auditing and Business Reconciliation
+
+Tenant A is revoked while 40 jobs are in flight: 12 committed prior to revocation, 8 timed out, and 20 remain pending. Design classification using durable operations, commit timestamps, and epochs rather than inferring success or failure from incomplete HTTP responses.
+
+## 23. Tenant Revocation Deployment Checklist
+
+### 23.1. Credentials and Signed Requests
+
+- [ ] HMAC key IDs are strictly parsed, looked up exactly, and never try default or other-client secrets.
+- [ ] Key status, audience, algorithm, and validity are verified before constructing a trusted principal.
+- [ ] Canonical request signs exact method, URI/tenant path, signed headers, and body digest per contract.
+- [ ] Key ID, timestamp, nonce, and audience are bound into signed bytes.
+- [ ] Full HMAC tags are safely decoded and compared; never compare prefixes or accept truncated tags.
+- [ ] HTTP edge rejects duplicate/ambiguous auth/tenant headers and malformed framing.
+- [ ] Gateway, router, and backend share identical target-tenant semantics and signing boundaries.
+- [ ] Client-supplied role/tenant/admin headers never become trusted authority.
+
+### 23.2. Tenant Policy and Authorization
+
+- [ ] Separate global tenant revocation, principal grant revocation, client revocation, and credential revocation.
+- [ ] Tenant status has an explicit owner, enum/transitions/epoch, and audit trail.
+- [ ] Only `ACTIVE` tenants execute normal business operations per contract.
+- [ ] Global `REVOKED` denies all normal grants into that tenant.
+- [ ] Grants check exact `principal + target tenant + action + resource`; never use `anyGrant`.
+- [ ] Revoking A does not automatically break P's rights on B outside approved scope.
+- [ ] Hierarchical parent `REVOKED` is enforced when inherited-deny policy applies.
+- [ ] Administrative exceptions use trusted principals, explicit allowlists/approvals, and audits.
+- [ ] Tenant state and grant state are never taken from signed client claims.
+- [ ] Unavailable tenant-status or authorization stores never fail open.
+
+### 23.3. Revocation Propagation and In-Flight Operations
+
+- [ ] Define whether the revocation guarantee is admission-time or commit-time.
+- [ ] Record effective revocation point, actor, reason, trusted timestamp, and epoch.
+- [ ] Cache invalidation / version fencing prevents stale `ACTIVE` from overwriting newer `REVOKED`.
+- [ ] Define propagation deadlines/SLAs and metrics across gateways, verifier nodes, and regions.
+- [ ] Partitioned nodes cannot accept stale `ACTIVE` indefinitely when strict policy applies.
+- [ ] Direct-backend bypass protections, secondary ingress tests, and HTTP-version tests are in place.
+- [ ] Explicit policies exist for in-flight requests, background jobs, retries, streams, and sessions.
+- [ ] Commit-time fencing is enforced within the transactional/consistency boundary where required.
+- [ ] External side effects have idempotency/operation tracking and compensation policies.
+- [ ] Revocation is never treated as data deletion; offboarding/retention have a separate workflow.
+
+### 23.4. Replay, Monitoring, and Tests
+
+- [ ] Timestamp/nonce are signed, with consistent freshness windows and replay TTLs.
+- [ ] Nonce claims are atomic on a shared authority with an unambiguous namespace.
+- [ ] Bad MACs never poison the nonce store; a `NEW` nonce never overrides `REVOKED`.
+- [ ] Replay store uncertainties/outages never allow side effects by failing open.
+- [ ] Business idempotency scopes by trusted tenant + principal + operation ID.
+- [ ] Tests cover valid HMAC + revoked tenant, `A/B` grant revocation, ancestor deny, and async workers.
+- [ ] Tests cover admission-vs-revoke-vs-commit races, failovers, and stale-cache epochs.
+- [ ] Tests cover registry/tenant-authority outages and gateway tenant mismatches.
+- [ ] Metrics separate key failures, tenant revocations, grant denials, stale caches, replays, and commit aborts.
+- [ ] Logs/traces redact shared secrets, raw signatures, and sensitive signed requests; limit key/tenant enumeration.
+- [ ] Incident runbooks verify revocation takes effect across **all admission paths**, not just the DB.
+
+## 24. Self-Check Questions
+
+1. **What is tenant revocation?** Revoking the ability to use or access a tenant under trusted policy, not merely rotating an HMAC secret.
+2. **Why can a request with a valid HMAC tag still be denied?** The tenant may be `REVOKED`, or the principal may lack grant/resource permissions.
+3. **How does key revocation differ from tenant revocation?** Key revocation blocks a credential; tenant revocation blocks normal operations on the tenant across all credentials and principals.
+4. **Does revoking `P→A` revoke `P→B`?** No, if only the A grant was revoked.
+5. **What if tenant A is revoked while key `A3` is still `ACTIVE`?** The key may be cryptographically valid, yet the tenant gate must deny A.
+6. **Does a signed timestamp predating `revokedAt` prove the request arrived before revocation?** No; a client with the secret can backdate timestamps.
+7. **Does a `NEW` nonce allow a revoked tenant?** No; nonce checks and tenant authorization are independent gates.
+8. **Why sign the target tenant path?** So signer, verifier, and handler never act on a different tenant's resource than what was signed.
+9. **Does a signed client-supplied `X-Tenant-Id` become authorization?** No; a signed claim does not replace trusted policy.
+10. **Does global revocation of A override an `ACTIVE` `P→A` grant?** Yes, under normal business policy.
+11. **What if the tenant is `ACTIVE` and grant `P→A` is `REVOKED`?** Deny P on A.
+12. **Does admission-time revocation stop all post-revocation commits?** Not necessarily; in-flight requests may still finish.
+13. **What does a commit-time guarantee require?** Checking status/epoch within a transactional/fencing boundary covering the side effects.
+14. **Is comparing the epoch by reading first and writing later enough?** No; that leaves a TOCTOU race.
+15. **Does a higher cache version solve network partitions?** No; a node that has not seen the new revision can remain stale.
+16. **During a tenant store outage, can a sensitive API keep using a cached `ACTIVE` state forever?** Not when strict revocation policy requires failing closed.
+17. **Why must queue workers revalidate the tenant?** Policy can change after the job is enqueued.
+18. **Can a WebSocket authenticated before revocation stay open indefinitely?** Not by default; policy should reauthorize or close it.
+19. **If a parent is `REVOKED` and a child is `ACTIVE`, is access allowed?** No, when policy mandates inherited deny.
+20. **Does revoking a tenant mean deleting tenant data?** No; data retention/offboarding is a separate workflow.
+21. **Why does idempotency not replace tenant revocation?** It only stops duplicate operations per key, not new unauthorized operations.
+22. **Is a valid HMAC enough permission to modify another tenant's object?** No; object-level authorization must be checked separately.
+23. **If revocation is written in the DB while an old gateway still accepts requests, is revocation complete?** Not under a strict global guarantee.
+24. **How do you measure revocation enforcement?** Trusted epochs/statuses, propagation metrics, and E2E tests across all admission paths.
+25. **Must you test tenant B after revoking A?** Yes, to verify you did not revoke out of scope.
+
+## 25. References
+
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.** Symmetric MAC foundations; limitations of HMAC regarding authorization and tenant status.
+- **RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors.** Known-answer tests for the HMAC primitive.
+- **RFC 9110 — HTTP Semantics.** Request methods, HTTP fields, authentication, and status semantics.
+- **RFC 9112 / RFC 9113 — HTTP/1.1 / HTTP/2.** Header parsing, framing, and proxy/gateway conversions.
+- **RFC 3986 — URI Generic Syntax.** Paths, queries, and percent-encoding affecting target tenant binding.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management.** Key lifecycles, scopes, and revocation.
+- **NIST SP 800-61 — Incident handling guidance.** Analysis, containment, and recovery for access incidents.
+- **OWASP API Security guidance.** Broken Object Level Authorization, authentication, and multi-tenant resource access.
+- **OWASP Authorization Cheat Sheet.** Least privilege, deny-by-default, and revalidation of access rights.
+- **OWASP Secrets Management Cheat Sheet.** Credential isolation, secret storage, key rotation, and auditing.
+- **Java SE 17 — `javax.crypto.Mac`, `MessageDigest.isEqual`, `Instant`, `Clock`, `Pattern`.** APIs used in the examples.
+- **JUnit Jupiter User Guide.** Boundary, negative, mutation, and integration tests for policy.
+- **Transactional locking, isolation, and row versioning mechanisms of the deployed DB.** Must be verified against specific DB documentation when implementing commit-time fencing.
+
+**Conclusion:** **Tenant revocation is a dynamic policy decision at the tenant level**, not an outcome of the HMAC calculation. A valid credential can sign a new request with a matching tag, timestamp, and nonce, yet **must still be denied if the tenant is `REVOKED` or the grant/action/resource is no longer permitted**. The system requires binding the target tenant into the canonical request, exact key lookups, trusted tenant/grant authorities, distributed cache consistency, fail-closed handling, and explicit rules for in-flight and queued operations. In particular, distinguish **blocking new admissions** from **preventing post-revocation commits**; stronger guarantees must be enforced at the proper transaction/fencing boundary and verified across gateways, nodes, regions, and business side effects.

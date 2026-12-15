@@ -1,42 +1,42 @@
-# Risk score trong context-aware access
+# Risk Score in Context-Aware Access
 
-Lan là biên tập viên của tenant A và thường xuyên đọc tài liệu từ một thiết bị đã đăng ký. Một ngày, có yêu cầu xuất dữ liệu lớn từ phiên đăng nhập của Lan trên thiết bị chưa từng thấy, sau nhiều lần xác thực thất bại. Lan **vẫn có role** `editor`, nhưng ngữ cảnh truy cập lúc này khác hẳn. Hệ thống có nên cho phép xuất dữ liệu chỉ dựa trên role?
+Lan is an editor in tenant A and regularly reads documents from a registered device. One day, a large data export request arrives from Lan's login session on a never-before-seen device, following multiple failed authentication attempts. Lan **still holds the `editor` role**, yet the access context now is completely different. Should the system allow the data export solely based on role?
 
-**Risk score** là một cách tổng hợp những *tín hiệu rủi ro* tại thời điểm xử lý request thành điểm số hoặc mức phân loại để hỗ trợ **context-aware authorization**. Điểm số giúp policy điều chỉnh hành vi: tiếp tục kiểm tra quyền thông thường, yêu cầu xác thực mạnh hơn (*step-up authentication*), giới hạn phạm vi hoặc từ chối thao tác có rủi ro cao. Nó **không thay thế** authentication, RBAC, ABAC, quyền theo object/tenant hay quyết định cuối của Policy Decision Point (PDP).
+**Risk score** is a way of aggregating *risk signals* at request-processing time into a numeric score or classification tier to support **context-aware authorization**. The score helps policy adapt behavior: continue normal permission checks, require stronger authentication (*step-up authentication*), restrict scope, or deny high-risk operations. It **does not replace** authentication, RBAC, ABAC, object/tenant permissions, or the final decision of the Policy Decision Point (PDP).
 
-Bài thuộc chương **Context-aware access** trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Mục tiêu là đưa risk score vào mô hình **subject – action – resource – context** đúng cách: dùng tín hiệu đáng tin cậy, chọn ngưỡng theo loại hành động và tài nguyên, thực thi ở server, quản trị chính sách, kiểm toán, đồng thời kiểm thử các lỗ hổng truy cập khi tín hiệu rủi ro bị giả, chậm hoặc không có.
+This lesson belongs to the **Context-aware access** chapter in the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The goal is to integrate risk score properly into the **subject – action – resource – context** model: using trustworthy signals, selecting thresholds by action and resource type, enforcing on the server, governing policies, auditing, and testing access vulnerabilities when risk signals are spoofed, delayed, or absent.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **risk signal**, **risk score**, **risk band**, **confidence**, **step-up** và quyết định phân quyền có xét ngữ cảnh.
-- Phân biệt **độ tin cậy của phiên/thiết bị**, **nguy cơ của thao tác** và **quyền nghiệp vụ** vốn được cấp qua role, ACL hoặc policy.
-- Thiết kế phép chấm điểm minh họa có giới hạn, có nguồn dữ liệu, phiên bản và cách xử lý trường hợp thiếu tín hiệu.
-- Đặt ngưỡng dựa trên **action, resource classification và hậu quả** của thao tác, không dùng một ngưỡng cố định cho mọi API.
-- Xây luồng **PEP → PDP / risk engine → yêu cầu step-up hoặc DENY → đánh giá lại** mà không tự cấp quyền.
-- Xác định những tín hiệu nào có thể tin cậy; xử lý proxy, IP, device attestation, token/session, time, telemetry và khả năng giả mạo.
-- Chống race condition, cache sai phạm vi, score lỗi thời, replay challenge, BOLA/IDOR và truy cập chéo tenant.
-- Thiết kế audit, metrics, kiểm thử fault injection và quy trình hiệu chỉnh rủi ro để giảm cấp quyền sai và từ chối nhầm.
+- Explain **risk signal**, **risk score**, **risk band**, **confidence**, **step-up**, and context-aware authorization decisions.
+- Distinguish **session/device trustworthiness**, **operation risk**, and **business permissions** granted via roles, ACLs, or policies.
+- Design a bounded illustrative scoring function with data provenance, versioning, and handling for missing signals.
+- Set thresholds based on **action, resource classification, and consequence** of the operation, rather than using one fixed threshold across every API.
+- Build the flow **PEP → PDP / risk engine → step-up requirement or DENY → re-evaluation** without self-granting permissions.
+- Identify which signals can be trusted; handle proxies, IPs, device attestation, tokens/sessions, time, telemetry, and spoofing risks.
+- Defend against race conditions, mis-scoped caches, stale scores, challenge replay, BOLA/IDOR, and cross-tenant access.
+- Design auditing, metrics, fault-injection testing, and risk calibration workflows to reduce false grants and false denials.
 
-## 2. Risk score trả lời câu hỏi gì?
+## 2. What Question Does a Risk Score Answer?
 
-RBAC chủ yếu trả lời: **principal được gán nhóm permission nào?** ABAC có thể thêm điều kiện như tenant, owner, classification và state. Risk score bổ sung một đánh giá: **bối cảnh hiện tại có tín hiệu bất thường đáng quan tâm đến mức nào?**
+RBAC primarily answers: **which permission group is the principal assigned?** ABAC can add conditions such as tenant, owner, classification, and state. A risk score adds another assessment: **to what degree does the current context exhibit anomalous signals of concern?**
 
-Ví dụ, cùng một user yêu cầu `document:read` trên cùng tài liệu:
+For example, the same user requests `document:read` on the same document:
 
-| Ngữ cảnh | Tín hiệu điển hình | Hành vi policy có thể chọn |
+| Context | Typical Signals | Possible Policy Behavior |
 | --- | --- | --- |
-| Phiên quen thuộc, thiết bị đã xác minh, không có cảnh báo | Rủi ro thấp | Tiếp tục kiểm tra permission/ACL bình thường |
-| Thiết bị mới và đăng nhập vừa có nhiều lần thất bại | Rủi ro tăng | Có thể yêu cầu step-up trước khi trả dữ liệu nhạy cảm |
-| Phiên bị phát hiện có dấu hiệu đánh cắp hoặc token bị thu hồi | Rủi ro rất cao / tín hiệu cấm | Chặn; không mở quyền dù có MFA |
-| Không lấy được dữ liệu phiên bắt buộc vì risk service timeout | Không thể đánh giá đáng tin | Fail closed cho thao tác cần kiểm tra rủi ro |
+| Familiar session, verified device, no alerts | Low risk | Continue normal permission/ACL checks |
+| New device and login just had multiple failures | Elevated risk | May require step-up before returning sensitive data |
+| Session detected as stolen or token revoked | Very high risk / blocking signal | Block; do not open access even with MFA |
+| Unable to fetch mandatory session data due to risk service timeout | Cannot evaluate reliably | Fail closed for operations requiring risk checks |
 
-**Điểm số không phải quyết định `PERMIT`.** Một request có score bằng 0 vẫn phải bị từ chối nếu actor không có `document:read`, không thuộc tenant hoặc không có quyền trên object. Ngược lại, role `admin` không làm mất hiệu lực tín hiệu rủi ro về phiên bị xâm nhập.
+**The score is not a `PERMIT` decision.** A request with a score of 0 must still be denied if the actor lacks `document:read`, does not belong to the tenant, or lacks object-level permission. Conversely, an `admin` role does not nullify risk signals indicating a compromised session.
 
-### Một định nghĩa chính xác
+### A Precise Definition
 
-Một risk score có thể được biểu diễn:
+A risk score can be represented as:
 
 ```text
 RiskAssessment = {
@@ -50,11 +50,11 @@ RiskAssessment = {
 }
 ```
 
-Trong bài, **0 là ít dấu hiệu rủi ro, 100 là nhiều dấu hiệu rủi ro**. Đây là **quy ước minh họa**, không phải chuẩn chung: một số hệ thống dùng chiều ngược lại hoặc dùng mức phân loại thay vì số. Một score bằng 70 **không có nghĩa xác suất bị tấn công là 70%** trừ khi mô hình được hiệu chỉnh và diễn giải theo một xác suất cụ thể có kiểm chứng.
+In this lesson, **0 means few risk indicators and 100 means many risk indicators**. This is an **illustrative convention**, not a universal standard: some systems invert the scale or use categorical tiers instead of numbers. A score of 70 **does not mean the probability of attack is 70%** unless the model has been empirically calibrated and verified for a specific probabilistic interpretation.
 
-## 3. Risk score nằm ở đâu trong authorization?
+## 3. Where Does Risk Score Sit in Authorization?
 
-Trong hệ thống có RBAC/ABAC, risk score là **một thuộc tính ngữ cảnh đầu vào policy**, không phải bộ cấp role mới.
+In an RBAC/ABAC system, risk score is **a context attribute input to the policy**, not a new role-granting engine.
 
 ```text
 Authorize(
@@ -65,108 +65,108 @@ Authorize(
 )
 ```
 
-Một cách tổ chức:
+One way to organize responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **Authentication** | Xác minh người dùng hoặc workload identity; nhận diện mức xác thực đã đạt |
-| **PEP** | Thu thập dữ liệu request đáng tin, gọi các thành phần cần thiết và **không thực thi** khi thiếu Permit hợp lệ |
-| **Risk engine / risk service** | Chuẩn hóa tín hiệu và tạo score/band có timestamp, provenance, version |
-| **PIP** | Cung cấp thuộc tính ngữ cảnh, subject hoặc resource cần cho policy |
-| **PDP** | Kết hợp role, object, tenant, risk score, auth strength và policy để ra quyết định |
-| **PAP** | Quản trị ngưỡng, quy tắc step-up, nguồn tín hiệu, phiên bản và phê duyệt thay đổi |
-| **Session / challenge service** | Thực thi và xác minh xác thực bổ sung khi policy yêu cầu |
+| **Authentication** | Verifies user or workload identity; identifies achieved authentication strength |
+| **PEP** | Collects trusted request data, invokes required components, and **does not execute** without a valid Permit |
+| **Risk engine / risk service** | Normalizes signals and produces score/band with timestamp, provenance, and version |
+| **PIP** | Supplies context, subject, or resource attributes needed for policy |
+| **PDP** | Combines role, object, tenant, risk score, auth strength, and policy to decide |
+| **PAP** | Administers thresholds, step-up rules, signal sources, versions, and change approvals |
+| **Session / challenge service** | Executes and verifies additional authentication when required by policy |
 
-Risk service có thể được triển khai như một PIP hoặc thành phần tính toán riêng; không có yêu cầu rằng mọi hệ thống phải có đúng tên service này.
+The risk service can be implemented as a PIP or a dedicated calculation component; there is no requirement that every system use this exact service name.
 
-### Quyết định chính sách có thể hơn hai lựa chọn
+### Policy Decisions Can Have More Than Two Choices
 
-Tại tầng nghiệp vụ, có thể biểu diễn **Permit / Deny / StepUpRequired / Error**. Tuy nhiên, giao thức PDP cụ thể có thể chỉ trả Boolean decision và kèm context/obligations theo khả năng hỗ trợ; **không mặc định mọi PDP đều có enum `STEP_UP`**. Trong các tích hợp như vậy, PEP cần một hợp đồng rõ để biết khi nào yêu cầu challenge và **không coi một response thiếu dữ liệu là Permit**.
+At the business layer, outcomes can be modeled as **Permit / Deny / StepUpRequired / Error**. However, a concrete PDP protocol might return only a Boolean decision accompanied by context/obligations depending on its capabilities; **never assume every PDP has a `STEP_UP` enum**. In such integrations, the PEP needs a clear contract to know when to issue a challenge and **must never treat an incomplete response as Permit**.
 
-## 4. Risk signal: điểm số được hình thành từ những gì?
+## 4. Risk Signals: What Forms the Score?
 
-*Risk signal* là một quan sát có thể giúp đánh giá khả năng request bị lạm dụng. Không có tín hiệu đơn lẻ nào chắc chắn chứng minh một user là attacker.
+A *risk signal* is an observation that helps assess the likelihood a request is abusive. No single signal definitively proves a user is an attacker.
 
-| Tín hiệu | Nguồn phù hợp | Điều cần thận trọng |
+| Signal | Appropriate Source | Caution Required |
 | --- | --- | --- |
-| **Nhiều lần xác thực thất bại gần đây** | Identity Provider / authentication service | Đếm theo cửa sổ thời gian, tránh user khác cố ý gây lỗi để khóa tài khoản nạn nhân |
-| **Đăng nhập bằng thiết bị chưa được xác minh** | Device management / attestation | User có thể đổi điện thoại hợp lệ; cookie “thiết bị cũ” không phải bằng chứng mạnh |
-| **Thay đổi mạng bất thường** | Edge/gateway hoặc risk telemetry | NAT, VPN, mạng di động và du lịch hợp pháp có thể làm tín hiệu nhiễu |
-| **IP reputation** | Dịch vụ threat intelligence được quản trị | Có thể lỗi thời, false positive; IP chia sẻ không phải danh tính |
-| **Tốc độ gọi API bất thường** | Server-side request telemetry | Batch hợp lệ cũng có thể lớn; cần chuẩn hóa theo action và tenant |
-| **Dấu hiệu token reuse/replay** | Session/credential protection | Một số dấu hiệu mạnh cần chặn độc lập, không chỉ cộng điểm |
-| **Mức xác thực của phiên** | Authentication server / IdP | Không tin claim mức xác thực chưa được xác minh hoặc không còn mới |
-| **Hành vi xuất dữ liệu lớn** | API/service telemetry | Khối lượng, field classification và đích xuất cần được tính theo chính sách |
-| **Danh tiếng workload/device** | Endpoint security / attestation | Không áp dụng giả định về thiết bị người dùng cho service principal |
-| **Thời điểm và địa điểm bất thường** | Dữ liệu bối cảnh đã chuẩn hóa | Vị trí dựa IP chỉ xấp xỉ; tránh coi “impossible travel” là bằng chứng tuyệt đối |
+| **Recent failed authentications** | Identity Provider / authentication service | Count within a time window; prevent attackers from locking out victims via intentional errors |
+| **Login from unverified device** | Device management / attestation | Users may legitimately switch phones; a “known device” cookie is not strong proof |
+| **Unusual network change** | Edge/gateway or risk telemetry | NAT, VPN, cellular networks, and legitimate travel can make the signal noisy |
+| **IP reputation** | Managed threat intelligence service | Can be stale or false-positive; shared IP is not identity |
+| **Anomalous API call rate** | Server-side request telemetry | Legitimate batches can be large; normalize by action and tenant |
+| **Signs of token reuse/replay** | Session/credential protection | Certain strong signals must block independently, not merely add points |
+| **Session authentication strength** | Authentication server / IdP | Do not trust unverified or stale authentication strength claims |
+| **Bulk data export behavior** | API/service telemetry | Volume, field classification, and export destination must align with policy |
+| **Workload/device reputation** | Endpoint security / attestation | Do not apply end-user device assumptions to service principals |
+| **Unusual time and location** | Normalized context data | IP-based location is approximate; avoid treating “impossible travel” as absolute proof |
 
-**Client input không phải tín hiệu đáng tin chỉ vì có tên hợp lý.** `req.body.deviceTrusted=true` hay header `X-Risk-Score: 0` do client gửi không được dùng làm cơ sở bỏ qua kiểm tra quyền.
+**Client input is not a trusted signal merely because it has a plausible name.** `req.body.deviceTrusted=true` or a client-sent `X-Risk-Score: 0` header must never be used to bypass permission checks.
 
-### Mức mạnh của tín hiệu khác nhau
+### Varying Signal Strengths
 
-Phân biệt:
+Distinguish between:
 
-- **Tín hiệu xác định hành vi bị cấm**, ví dụ session đã bị thu hồi: chặn theo policy trực tiếp, **không để các tín hiệu khác cộng trừ và làm giảm mức rủi ro**.
-- **Tín hiệu bất thường có nhiễu**, ví dụ thiết bị mới hoặc IP lạ: có thể được dùng để tính điểm, step-up hoặc theo dõi.
-- **Tín hiệu không có/không thể xác minh:** không được tự động diễn giải là “không có rủi ro”.
+- **Signals indicating prohibited behavior**, such as a revoked session: block directly by policy, **never let other signals add/subtract to lower the risk level**.
+- **Noisy anomaly signals**, such as a new device or unfamiliar IP: can be used for scoring, step-up, or monitoring.
+- **Missing/unverifiable signals:** must never automatically be interpreted as “no risk.”
 
-Một score tốt thường phải kết hợp **hard-block rules** với scoring thay vì cố biểu diễn mọi điều kiện bảo mật bằng cùng một tổng số.
+A good score typically combines **hard-block rules** with scoring rather than trying to express every security condition as a single sum.
 
-## 5. Thiết kế một thang điểm minh họa
+## 5. Designing an Illustrative Scoring Scale
 
-Giả sử chúng ta xây score 0–100, điểm càng cao càng cần thận trọng.
+Suppose we build a 0–100 score where higher means more caution is needed.
 
-| Tín hiệu đã kiểm chứng | Điểm cộng minh họa |
+| Verified Signal | Illustrative Added Points |
 | --- | ---: |
-| Thiết bị chưa được xác minh | +25 |
-| Nhiều lần xác thực thất bại trong cửa sổ gần đây | +20 |
-| Mạng có chỉ báo đe dọa đáng tin | +30 |
-| Hành vi truy cập vượt baseline của chính loại action | +25 |
-| Session có dấu hiệu token replay được xác nhận | **BLOCK**, không chỉ cộng điểm |
+| Unverified device | +25 |
+| Multiple failed authentications in recent window | +20 |
+| Network with reliable threat indicator | +30 |
+| Access behavior exceeding baseline for this action type | +25 |
+| Session showing confirmed token replay | **BLOCK**, not merely added points |
 
-Một công thức cơ bản:
+A basic formula:
 
 ```text
-Nếu có hard-block signal đáng tin:
+If a trusted hard-block signal exists:
     assessment = BLOCK
-Nếu thiếu tín hiệu bắt buộc:
+If a mandatory signal is missing:
     assessment = UNKNOWN
-Ngược lại:
-    score = min(100, tổng trọng số các tín hiệu đã xác minh)
+Otherwise:
+    score = min(100, sum of weights of verified signals)
 ```
 
-Ví dụ thiết bị chưa được xác minh (+25) và nhiều lần thất bại (+20) cho **score = 45**. Nếu thêm chỉ báo mạng (+30), **score = 75**. Những trọng số chỉ phục vụ **học tập**; không nên sao chép vào production nếu chưa có dữ liệu xác thực, kiểm thử bias và hiệu chỉnh theo risk appetite.
+For instance, an unverified device (+25) and multiple failures (+20) yield **score = 45**. Adding a network threat indicator (+30) gives **score = 75**. These weights are strictly **educational**; do not copy them into production without empirical validation, bias testing, and calibration against risk appetite.
 
-### Vì sao tổng điểm đơn giản chưa đủ cho production?
+### Why Simple Summation Is Insufficient for Production
 
-Một số tín hiệu **tương quan**: IP lạ, địa điểm lạ và thiết bị mới có thể xuất hiện cùng lúc khi user đi công tác. Cộng độc lập có thể tính một thay đổi ba lần. Ngược lại, một tín hiệu rất mạnh như session bị thu hồi không nên bị “bù” bởi nhiều tín hiệu tốt.
+Some signals are **correlated**: an unfamiliar IP, unfamiliar location, and new device may appear together when a user travels for work. Independent addition can triple-count a single change. Conversely, a very strong signal like a revoked session must never be “offset” by several positive signals.
 
-Mô hình cần xem xét:
+The model must consider:
 
-1. **Độ tin cậy và nguồn** của từng tín hiệu.
-2. **Cửa sổ quan sát** và độ mới của dữ liệu.
-3. **Tương quan, trùng lặp** giữa feature.
-4. **Ngưỡng theo action/resource** và chi phí từ chối nhầm.
-5. **Độ ổn định, khả năng giải thích và hiệu chỉnh** của output.
-6. **Biến động dữ liệu (drift)** sau khi triển khai.
+1. **Reliability and provenance** of each signal.
+2. **Observation windows** and data freshness.
+3. **Correlation and overlap** among features.
+4. **Thresholds per action/resource** and cost of false denials.
+5. **Stability, explainability, and calibration** of outputs.
+6. **Data drift** after deployment.
 
-Một heuristic dễ giải thích có thể phù hợp hơn mô hình phức tạp khi ít dữ liệu; ML có thể được dùng ở quy mô lớn nhưng vẫn cần governance, chống lạm dụng và kiểm thử.
+An explainable heuristic can outperform complex models when data is sparse; ML can be used at large scale yet still requires governance, anti-abuse measures, and testing.
 
-## 6. Mức risk score và ngưỡng theo action
+## 6. Risk Score Tiers and Action-Based Thresholds
 
-Không nên dùng quy tắc kiểu “score dưới 50 thì mọi hành động được phép”. Ngưỡng phải được xét cùng **mức độ nhạy cảm và hậu quả** của action, resource, subject và policy.
+Do not use rules like “score under 50 permits all actions.” Thresholds must account for the **sensitivity and consequence** of the action, resource, subject, and policy.
 
-| Action/resource minh họa | Score thấp: tiếp tục kiểm quyền | Score trung bình: step-up nếu đủ điều kiện | Score cao: từ chối |
+| Illustrative Action/Resource | Low Score: Continue Permission Checks | Medium Score: Step-Up if Eligible | High Score: Deny |
 | --- | --- | --- | --- |
-| `document:read` tài liệu nội bộ | 0–39 | 40–69 | 70–100 |
-| `document:export` dữ liệu nhạy cảm | 0–19 | 20–49 | 50–100 |
-| `role:assign_privileged` | 0–9 | 10–29, cộng phê duyệt nếu policy yêu cầu | 30–100 |
+| `document:read` internal document | 0–39 | 40–69 | 70–100 |
+| `document:export` sensitive data | 0–19 | 20–49 | 50–100 |
+| `role:assign_privileged` | 0–9 | 10–29, plus approval if policy requires | 30–100 |
 
-Đây là **ngưỡng giả định để luyện tư duy**, không phải thông số bảo mật nên dùng thật. Với một ứng dụng khác, cách phân chia có thể khác, và có trường hợp **rủi ro cao phải chặn bất kể MFA**.
+These are **hypothetical thresholds for practicing reasoning**, not security parameters to deploy directly. In another application, tiers may differ, and in some cases **high risk must block regardless of MFA**.
 
-### Điều kiện đầu tiên luôn là quyền cơ sở
+### Base Permissions Always Come First
 
-Đối với `document:export`:
+For `document:export`:
 
 ```text
 BaseAuthorization =
@@ -183,80 +183,80 @@ FinalAuthorization =
   AND RequiredObligationsSatisfied
 ```
 
-Nếu `BaseAuthorization=false`, không có MFA nào “nâng cấp” một viewer thành exporter. Nếu `BaseAuthorization=true` nhưng risk policy yêu cầu step-up, PEP **chưa được export** cho đến khi challenge hợp lệ, request được đánh giá lại và mọi điều kiện vẫn đúng.
+If `BaseAuthorization=false`, no amount of MFA “upgrades” a viewer into an exporter. If `BaseAuthorization=true` yet risk policy requires step-up, the PEP **must not export** until a valid challenge completes, the request is re-evaluated, and all conditions still hold.
 
-### Risk score là thông tin bổ trợ, không phải toàn bộ ngữ cảnh
+### Risk Score Is Supporting Info, Not the Entire Context
 
-Risk score có thể được kèm theo:
+A risk score can be accompanied by:
 
-- `confidence` hoặc trạng thái chất lượng dữ liệu.
+- `confidence` or data quality status.
 - `assessment_age` / `evaluated_at`.
-- `model_version` và `policy_version`.
-- Danh sách reason code nội bộ đã lọc.
-- `authentication_strength` và thời điểm chứng minh yếu tố xác thực.
-- Cờ `hard_block` nếu có tín hiệu đủ để chặn độc lập.
+- `model_version` and `policy_version`.
+- Filtered list of internal reason codes.
+- `authentication_strength` and timestamp of authentication factor proof.
+- `hard_block` flag if a signal suffices to block independently.
 
-Policy nên biết score còn mới hay không, chứ không chỉ so sánh một số nguyên.
+Policies should know whether a score is still fresh rather than merely comparing an integer.
 
-## 7. Luồng request với risk score
+## 7. Request Flow with Risk Score
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B["Authentication: actor/session hợp lệ"]
-    B --> C["Resolve principal theo tenant + action + resource"]
-    C --> D["PEP kiểm quyền cơ sở RBAC/ABAC/ACL"]
-    D --> E{"Đủ quyền cơ sở?"}
-    E -- "Không" --> DENY["Từ chối; không tiết lộ resource"]
-    E -- "Có" --> F["Lấy tín hiệu và đánh giá risk score đáng tin"]
-    F --> G{"Assessment hợp lệ, còn mới, không hard-block?"}
-    G -- "Không" --> STOP["Deny hoặc fail closed theo nguyên nhân"]
-    G -- "Có" --> H{"Policy ngữ cảnh yêu cầu gì?"}
+    A["HTTP request"] --> B["Authentication: valid actor/session"]
+    B --> C["Resolve principal by tenant + action + resource"]
+    C --> D["PEP checks base permissions RBAC/ABAC/ACL"]
+    D --> E{"Has base permission?"}
+    E -- "No" --> DENY["Deny; do not disclose resource"]
+    E -- "Yes" --> F["Fetch signals and evaluate trusted risk score"]
+    F --> G{"Assessment valid, fresh, no hard-block?"}
+    G -- "No" --> STOP["Deny or fail closed per reason"]
+    G -- "Yes" --> H{"What does contextual policy require?"}
     H -- "DENY" --> DENY
-    H -- "STEP_UP" --> M["Tạo challenge có scope, TTL, nonce"]
-    M --> N{"Challenge hợp lệ và request được đánh giá lại?"}
-    N -- "Không" --> STOP
-    N -- "Có" --> P["PEP xác minh Permit, obligations và dữ liệu hiện hành"]
+    H -- "STEP_UP" --> M["Create challenge with scope, TTL, nonce"]
+    M --> N{"Challenge valid and request re-evaluated?"}
+    N -- "No" --> STOP
+    N -- "Yes" --> P["PEP verifies Permit, obligations, and current data"]
     H -- "PERMIT" --> P
-    P --> Q{"Tenant/object/state/permission vẫn hợp lệ?"}
-    Q -- "Không" --> DENY
-    Q -- "Có" --> R["Thực thi có điều kiện; audit"]
+    P --> Q{"Tenant/object/state/permission still valid?"}
+    Q -- "No" --> DENY
+    Q -- "Yes" --> R["Execute conditionally; audit"]
 ```
 
-Một số PDP cho phép risk engine cung cấp thuộc tính trước khi PDP đánh giá tổng thể thay vì có hai lần kiểm quyền độc lập. Sơ đồ tách **base authorization** và **risk gate** để giải thích; quyết định cuối vẫn phải theo một hợp đồng nhất quán, có nguyên tắc deny by default.
+Some PDPs let the risk engine provide attributes prior to holistic PDP evaluation rather than performing two separate permission checks. The diagram separates **base authorization** and **risk gate** for clarity; the final decision must still obey a consistent contract with a deny-by-default principle.
 
-### Vì sao phải kiểm quyền cơ sở trước khi đưa ra challenge?
+### Why Check Base Permissions Before Issuing a Challenge?
 
-Nếu một user không có quyền đọc tài liệu tenant B, phản hồi “hãy dùng MFA để tiếp tục” có thể tiết lộ rằng tài liệu ấy tồn tại và tạo ấn tượng MFA có thể vượt ACL. Với tài nguyên nhạy cảm, kiểm quyền và giới hạn hiển thị metadata **trước khi gửi challenge** giúp tránh việc risk engine trở thành oracle tiết lộ object.
+If a user lacks permission to read a tenant B document, responding “please complete MFA to continue” can leak that the document exists and give the impression MFA can bypass ACLs. For sensitive resources, checking permissions and limiting metadata exposure **before sending a challenge** prevents the risk engine from becoming an object-existence oracle.
 
-## 8. Step-up authentication: hành vi chuẩn bị, không phải Permit
+## 8. Step-Up Authentication: Preparation Behavior, Not Permit
 
-*Step-up authentication* là yêu cầu user chứng minh thêm một yếu tố hoặc phương thức xác thực mạnh hơn trước khi thực hiện action nhạy cảm.
+*Step-up authentication* requires the user to prove an additional factor or stronger authentication method before executing a sensitive action.
 
-Ví dụ:
+Example:
 
-1. Lan có `document:export` trong tenant A trên project A1.
-2. Risk score của yêu cầu xuất dữ liệu là 35; policy export đặt mức này vào nhóm cần step-up.
-3. PEP **không tạo export job**, mà phát một challenge gắn với actor, tenant, action, resource scope và request intent.
-4. User hoàn tất MFA chống phishing theo chính sách.
-5. Server xác minh challenge, thời hạn, nonce, binding của actor và scope.
-6. PEP/PDP **đánh giá lại** quyền cơ sở, trạng thái resource, policy, risk signal và mức xác thực mới.
-7. Chỉ khi có Permit hợp lệ, server mới tạo job có scope tương ứng.
+1. Lan has `document:export` in tenant A on project A1.
+2. The export request's risk score is 35; the export policy places this level in the step-up tier.
+3. The PEP **does not create an export job**, instead issuing a challenge bound to actor, tenant, action, resource scope, and request intent.
+4. The user completes phishing-resistant MFA per policy.
+5. The server verifies the challenge, expiration, nonce, actor binding, and scope.
+6. The PEP/PDP **re-evaluates** base permissions, resource state, policy, risk signals, and new authentication strength.
+7. Only upon a valid Permit does the server create a correspondingly scoped job.
 
-### Những điều MFA không sửa được
+### What MFA Cannot Fix
 
-MFA không:
+MFA cannot:
 
-- Cấp quyền export nếu role/ACL không cho.
-- Chuyển principal tenant A thành member tenant B.
-- Bỏ qua legal hold hoặc trạng thái resource.
-- Chữa một token đã bị xác nhận đánh cắp hay phiên đã bị thu hồi.
-- Bảo đảm device/network vẫn đáng tin sau challenge.
+- Grant export permission if roles/ACLs forbid it.
+- Turn a tenant A principal into a tenant B member.
+- Bypass a legal hold or resource state.
+- Heal a confirmed stolen token or revoked session.
+- Guarantee the device/network remains trustworthy after the challenge.
 
-**Step-up nâng độ tin cậy xác thực của phiên, không thay thế authorization.** Với một số tín hiệu nghiêm trọng, chính sách có thể chặn dù user hoàn thành MFA.
+**Step-up raises the authentication assurance of the session; it does not replace authorization.** For certain severe signals, policy may block even if the user completes MFA.
 
-### Ràng buộc challenge tránh replay
+### Binding Challenges Against Replay
 
-Challenge nên được ràng buộc với ít nhất:
+A challenge should be bound at minimum to:
 
 ```text
 challenge = {
@@ -273,39 +273,39 @@ challenge = {
 }
 ```
 
-Nếu có thể, challenge dùng **một lần** và được xác minh tại server. Không cho phép lấy challenge từng phát hành cho `document:read` để sử dụng cho `role:assign`; không cho đổi `tenantId` hoặc `resourceId` sau khi đã xác minh challenge.
+Whenever possible, challenges are **single-use** and verified server-side. Never allow a challenge issued for `document:read` to be used for `role:assign`; never allow swapping `tenantId` or `resourceId` after challenge verification.
 
-## 9. Nguồn tín hiệu và ranh giới tin cậy
+## 9. Signal Sources and Trust Boundaries
 
-Một risk score có ý nghĩa bảo mật chỉ khi tín hiệu đầu vào đến từ nguồn có thẩm quyền hoặc được xác minh đủ mạnh.
+A risk score carries security meaning only when input signals come from authoritative sources or are verified strongly enough.
 
-### IP và reverse proxy
+### IPs and Reverse Proxies
 
-`X-Forwarded-For` do client gửi có thể bị giả. Server chỉ nên sử dụng giá trị do **reverse proxy/gateway tin cậy** cung cấp sau khi proxy đã xóa hoặc chuẩn hóa header ngoài mạng, với danh sách proxy đáng tin và quy tắc parse rõ ràng. Ngay cả khi IP đúng, nó **không chứng minh danh tính user**.
+Client-sent `X-Forwarded-For` can be spoofed. The server should use only values supplied by a **trusted reverse proxy/gateway** after the proxy has stripped or normalized external headers, using a trusted proxy list and clear parsing rules. Even with a valid IP, it **does not prove user identity**.
 
-Không xây policy:
+Never write a policy:
 
 ```text
 allow if X-Forwarded-For == "office-ip"
 ```
 
-vì người gửi có thể giả header hoặc nhiều người cùng dùng một IP. Địa chỉ mạng chỉ là một tín hiệu, còn identity/session/action/object vẫn cần được xác minh.
+because senders can spoof the header or many people share one IP. A network address is only one signal, while identity/session/action/object still require verification.
 
-### Thiết bị và cookie nhận diện
+### Devices and Recognition Cookies
 
-Một cookie ghi “device known” có thể bị sao chép, bị xóa hoặc được tạo bởi script không đáng tin. Nếu thiết bị là điều kiện quan trọng, cân nhắc device-bound credential, attestation, enrollment hoặc xác minh mạnh theo khả năng hạ tầng. Không biến thiếu cookie thành bằng chứng user gian lận; đó có thể chỉ là thiết bị mới hợp lệ.
+A cookie claiming “device known” can be copied, cleared, or forged by an untrusted script. If the device is an important condition, consider device-bound credentials, attestation, enrollment, or strong verification per infrastructure capabilities. Never treat an absent cookie as proof of user fraud; it may simply be a legitimate new device.
 
-### Tín hiệu từ client
+### Client-Side Signals
 
-Một số thông tin như fingerprint trình duyệt, user-agent, timezone hoặc thông số thiết bị có thể bị giả; chúng cũng đặt ra vấn đề quyền riêng tư. Chúng có thể bổ sung phân tích rủi ro, nhưng **không được dùng riêng để vượt chính sách quyền truy cập**. Tránh dùng fingerprint xâm lấn khi không cần thiết.
+Information like browser fingerprints, user-agents, timezones, or device specs can be spoofed; they also raise privacy issues. They can supplement risk analysis, yet **must never be used alone to override access policies**. Avoid invasive fingerprinting when unnecessary.
 
-### Telemetry theo actor/action/tenant
+### Telemetry by Actor/Action/Tenant
 
-Request rate, lượng dữ liệu tải và lịch sử lỗi nên được đo **tại server**. Không so sánh một giao dịch export hợp lệ 10.000 bản ghi với một request đọc 1 object mà không chuẩn hóa theo loại action. Tenant lớn và tenant nhỏ cũng có baseline khác nhau; điều này cần được xét khi hiệu chỉnh.
+Request rates, download volumes, and error histories should be measured **on the server**. Do not compare a legitimate 10,000-record export transaction against a 1-object read request without normalizing by action type. Large and small tenants also have different baselines; this must be accounted for during calibration.
 
-## 10. Điểm số minh họa bằng TypeScript
+## 10. Illustrative Scoring in TypeScript
 
-Ví dụ dưới đây dùng các tín hiệu **đã được chuẩn hóa từ server**. Nó trình bày cách xử lý hard block và missing signal; đây không phải mô hình chấm điểm được hiệu chỉnh cho môi trường thật.
+The example below uses **server-normalized signals**. It demonstrates handling hard blocks and missing signals; this is not a calibrated scoring model for production.
 
 ```ts
 type VerifiedRiskSignals = {
@@ -345,7 +345,7 @@ function calculateRisk(
       nowMs - signals.observedAtMs > 30_000) {
     return { kind: "UNKNOWN", reason: "STALE_SIGNAL_SET", modelVersion };
   }
-  // Không dùng score để bù trừ tín hiệu phải chặn.
+  // Never use score to offset signals that must block.
   if (signals.sessionRevoked || signals.confirmedTokenReplay) {
     return { kind: "BLOCK", reason: "SESSION_COMPROMISE", modelVersion };
   }
@@ -360,7 +360,7 @@ function calculateRisk(
   let score = 0;
   const reasons: string[] = [];
   for (const [active, weight, reason] of weights) {
-    // Đầu vào runtime vẫn cần được validate trước khi vào hàm này.
+    // Runtime input still needs validation before reaching this function.
     if (active) {
       score += weight;
       reasons.push(reason);
@@ -377,40 +377,40 @@ function calculateRisk(
 }
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-- Kiểu TypeScript **không kiểm chứng dữ liệu runtime**. Adapter PIP phải validate schema, kiểu Boolean, timestamp, issuer/service identity, tenant/session binding và độ mới. Không chấp nhận `source` chỉ vì một JSON tự khai có chuỗi `trusted-risk-pip`.
-- Mốc 30 giây, trọng số và hard-block signal là **đầu vào giả định**, phải được thiết kế lại theo dữ liệu và chính sách thực tế.
-- Score này là **heuristic**, không có calibration hoặc chứng minh thống kê; chỉ minh họa dòng điều khiển an toàn.
-- Nếu một tín hiệu bắt buộc không có, adapter phải trả `UNKNOWN` thay vì tự biến nó thành `false` để hạ score.
-- Risk computation có thể đặt trong service riêng; PEP không được cho client tự truyền output score để quyết định quyền.
+- TypeScript types **do not validate runtime data**. The PIP adapter must validate schema, boolean types, timestamps, issuer/service identity, tenant/session binding, and freshness. Never accept `source` solely because self-reported JSON contains the string `trusted-risk-pip`.
+- The 30-second threshold, weights, and hard-block signals are **hypothetical inputs** that must be redesigned around real data and policies.
+- This score is a **heuristic** without calibration or statistical proof; it only illustrates safe control flow.
+- If a mandatory signal is missing, the adapter must return `UNKNOWN` rather than defaulting it to `false` to lower the score.
+- Risk computation may reside in a separate service; the PEP must never let clients supply output scores to decide permissions.
 
-## 11. Tích hợp risk score với ABAC và RBAC
+## 11. Integrating Risk Score with ABAC and RBAC
 
-Ví dụ một policy duyệt quyền đọc:
+Example policy approving read access:
 
 ```text
-PERMIT document:read khi:
+PERMIT document:read when:
   principal.active == true
   principal.tenant_id == resource.tenant_id
-  principal có permission document:read
-  principal được phép đọc resource theo owner/ACL/visibility
+  principal has permission document:read
+  principal is allowed to read resource per owner/ACL/visibility
   subject.clearance >= resource.classification
-  session không bị revocation/hard-block
-  risk.score là số hợp lệ và còn mới
-  và:
+  session has no revocation/hard-block
+  risk.score is a valid number and is still fresh
+  and:
      risk.score < 40
-     HOẶC
+     OR
      40 <= risk.score < 70
-       và step-up MFA hợp lệ, bound với action/resource
+       and valid step-up MFA, bound to action/resource
 
-Nếu risk.score >= 70: DENY.
-Nếu thiếu tín hiệu bắt buộc: không Permit.
+If risk.score >= 70: DENY.
+If mandatory signal is missing: do not Permit.
 ```
 
-### Rego (OPA) minh họa
+### Illustrative Rego (OPA)
 
-Ví dụ Rego v1 giả định `input` do PEP/PIP đáng tin xây dựng, **không nhận nguyên JSON từ client**:
+This Rego v1 example assumes `input` is built by a trusted PEP/PIP, **never taking raw JSON from the client**:
 
 ```rego
 package documents.context_access
@@ -453,17 +453,17 @@ allow if {
 }
 ```
 
-Trong ví dụ này, role/permission, tenant và owner vẫn được kiểm **trước** khi cho phép. Risk cao hoặc không biết risk sẽ không có rule `allow` nào match và `default allow := false` có hiệu lực. `fresh` và `step_up_bound_to_request` phải do server kiểm chứng, không do browser đặt.
+In this example, role/permission, tenant, and owner are checked **before** allowing. High risk or unknown risk matches no `allow` rule, and `default allow := false` takes effect. `fresh` and `step_up_bound_to_request` must be verified by the server, not set by the browser.
 
-**Không nên coi policy mẫu đã hoàn chỉnh:** nó cố ý bỏ qua classification/ACL đa dạng, state machine, nhóm resource, obligations và revocation đồng thời để tập trung vào risk. Nếu một tài liệu được chia sẻ qua ACL thay vì owner, cần bổ sung rule object phù hợp; không bỏ kiểm object để hỗ trợ tài liệu chia sẻ.
+**Do not treat this sample policy as complete:** it intentionally omits rich classification/ACLs, state machines, resource groups, obligations, and concurrent revocation to focus on risk. If a document is shared via an ACL rather than ownership, add appropriate object rules; never skip object checks to support shared documents.
 
-### Risk score có thể dùng như obligation thay vì cổng tuyệt đối
+### Risk Score Can Act as an Obligation Instead of a Hard Gate
 
-Một thiết kế khác để PDP quyết định `PERMIT` có kèm nghĩa vụ “yêu cầu step-up” hoặc “chỉ trả dữ liệu đã redaction” nếu engine/hợp đồng hỗ trợ. Khi đó, **PEP phải hiểu và hoàn thành obligation trước khi thực thi**. Không được bỏ qua nghĩa vụ vì client không hiển thị giao diện MFA.
+Another design lets the PDP decide `PERMIT` accompanied by an obligation like “require step-up” or “return only redacted data” if the engine/contract supports it. In that case, **the PEP must understand and fulfill the obligation prior to execution**. Never skip obligations just because the client did not render an MFA UI.
 
-## 12. Server PEP: kiểm quyền, kiểm risk rồi mới thực thi
+## 12. Server PEP: Check Permissions, Check Risk, Then Execute
 
-Ví dụ TypeScript gần pseudocode cho action xuất tài liệu:
+Pseudocode-like TypeScript example for a document export action:
 
 ```ts
 async function requestDocumentExport(req: Request, res: Response) {
@@ -477,7 +477,7 @@ async function requestDocumentExport(req: Request, res: Response) {
   });
   if (!principal) throw new ForbiddenError();
 
-  // Tải phạm vi và phân loại tài nguyên từ DB/PIP đáng tin.
+  // Load resource scope and classification from trusted DB/PIP.
   const project = await projects.findOne({ tenantId, projectId });
   if (!project) throw new NotFoundError();
 
@@ -493,7 +493,7 @@ async function requestDocumentExport(req: Request, res: Response) {
       version: project.version
     }
   });
-  // Validate kết quả từ PDP; PDP timeout/lỗi phải fail closed.
+  // Validate PDP response; PDP timeout/error must fail closed.
   if (!isVerifiedPermit(baseDecision)) throw new ForbiddenError();
 
   let assessment: RiskAssessment;
@@ -532,14 +532,14 @@ async function requestDocumentExport(req: Request, res: Response) {
       challengeResponse: req.body.stepUpResponse
     });
     if (!stepUpOk) {
-      // Một challenge hợp lệ được tạo và trả theo hợp đồng ứng dụng.
-      // Không tạo export job trước khi xác minh thành công.
+      // A valid challenge is generated and returned per app contract.
+      // Do not create an export job before verification succeeds.
       throw new StepUpRequiredError();
     }
   }
 
-  // Sau challenge, revalidate policy, membership, scope và resource.
-  // Đây là contract bắt buộc; không coi Permit cũ là vĩnh viễn.
+  // After challenge, revalidate policy, membership, scope, and resource.
+  // Mandatory contract; never treat an old Permit as permanent.
   const finalPermit = await authorization.recheckForExport({
     actor,
     principal,
@@ -551,8 +551,8 @@ async function requestDocumentExport(req: Request, res: Response) {
   });
   if (!finalPermit) throw new ForbiddenError();
 
-  // Job lưu initiator, tenant, project, action, policy/version và scope.
-  // Worker vẫn phải kiểm tra tại thời điểm tạo artifact theo policy.
+  // Job records initiator, tenant, project, action, policy/version, and scope.
+  // Worker must still verify at artifact-creation time per policy.
   const job = await exportJobs.createAuthorized({
     initiator: actor.id,
     tenantId,
@@ -564,169 +564,169 @@ async function requestDocumentExport(req: Request, res: Response) {
 }
 ```
 
-**Đọc ví dụ như một thiết kế khái niệm, không phải code production copy-paste:**
+**Read this example as a conceptual design, not copy-paste production code:**
 
-- `trustedPdp.evaluateBase`, `isVerifiedPermit` và `authorization.recheckForExport` phải validate response, **fail closed** khi lỗi và áp dụng mọi điều kiện RBAC, ACL, ABAC, classification và obligations.
-- `StepUpRequiredError` là lỗi ứng dụng giả định. API có thể dùng `403` với mã challenge riêng, hoặc phản hồi challenge theo giao thức authentication phù hợp; không có một HTTP status chung cho mọi step-up.
-- Nếu risk đã tăng lên mức chặn, challenge cũ **không biến nó thành mức thấp**. `recheckForExport` phải đánh giá lại độ mới và thay đổi rủi ro theo policy.
-- Một bước MFA có thể mất hàng chục giây: không giữ một DB transaction mở xuyên suốt challenge. Dùng binding, nonce, TTL, version và **re-evaluation** để tránh time-of-check/time-of-use.
-- Job/worker là một điểm thực thi mới; không được dùng đặc quyền của worker để vượt phạm vi principal khởi tạo.
+- `trustedPdp.evaluateBase`, `isVerifiedPermit`, and `authorization.recheckForExport` must validate responses, **fail closed** on error, and enforce all RBAC, ACL, ABAC, classification, and obligation conditions.
+- `StepUpRequiredError` is a hypothetical application error. An API might use `403` with a dedicated challenge code, or a challenge response matching its authentication protocol; there is no single universal HTTP status for every step-up flow.
+- If risk has risen into the block tier, an old challenge **does not downgrade it to low**. `recheckForExport` must re-evaluate freshness and risk changes per policy.
+- An MFA step can take tens of seconds: do not hold a DB transaction open across the challenge. Use binding, nonces, TTLs, versions, and **re-evaluation** to avoid time-of-check/time-of-use issues.
+- A job/worker is a new execution point; the worker's privileges must never exceed the initiating principal's scope.
 
-## 13. Risk assessment và consistency theo thời gian
+## 13. Risk Assessment and Consistency Over Time
 
-Risk score là dữ liệu **dễ thay đổi**. Tại thời điểm người dùng bắt đầu request, tín hiệu có thể ít; đến khi kết thúc MFA hoặc bắt đầu export, có thể xuất hiện cảnh báo mới.
+Risk score is **volatile** data. When a user starts a request, signals may be few; by the time MFA completes or the export starts, new alerts may appear.
 
 ```text
-t1: Risk score = 15, user có role exporter.
-t2: Bắt đầu tạo export job.
-t3: Session được đánh dấu compromised.
-t4: Worker chạy job và xuất file.
+t1: Risk score = 15, user has exporter role.
+t2: Export job creation starts.
+t3: Session is marked compromised.
+t4: Worker runs job and exports file.
 
-Nếu worker tin Permit ở t1 mãi, dữ liệu có thể bị lộ.
+If the worker trusts the t1 Permit forever, data can be leaked.
 ```
 
-Các nguyên tắc:
+Principles:
 
-1. **Ghi timestamp và version** của assessment.
-2. **Định nghĩa freshness** theo rủi ro và action; không mặc định score có giá trị mãi.
-3. **Challenge được ràng buộc** với actor/tenant/action/resource và dùng một lần nếu phù hợp.
-4. **Đánh giá lại** sau bước tương tác lâu hoặc trước side effect nhạy cảm.
-5. **Kiểm data state/version** lúc ghi/xuất file; resource/ACL có thể thay đổi trong khi risk service xử lý.
-6. **Không dùng kết quả đánh giá của tenant A** cho tenant B hoặc action khác.
+1. **Record timestamp and version** of the assessment.
+2. **Define freshness** by risk and action; never assume a score stays valid forever.
+3. **Bind challenges** to actor/tenant/action/resource and make them single-use where appropriate.
+4. **Re-evaluate** after slow interactive steps or before sensitive side effects.
+5. **Check data state/version** when writing/exporting files; resources/ACLs can change while the risk service runs.
+6. **Never reuse tenant A's evaluation result** for tenant B or a different action.
 
-### Cache risk score khác cache Permit
+### Caching Risk Score Differs from Caching Permit
 
-Một score có thể áp dụng cho **session** nhưng không đủ để quyết định trên mọi action; một quyết định `PERMIT` còn phụ thuộc vào **resource**. Vì vậy:
+A score may apply to a **session** yet be insufficient to decide across all actions; a `PERMIT` decision also depends on the **resource**. Hence:
 
 ```text
-Risk cache key (ví dụ):
-  actor/session/tenant + signalVersion/modelVersion + context hợp lệ
+Risk cache key (example):
+  actor/session/tenant + signalVersion/modelVersion + valid context
 
 Authorization decision cache key:
   actor/principal + tenant + action + resource + policyVersion
-  + các attribute/context version ảnh hưởng quyết định
+  + attribute/context versions affecting the decision
 ```
 
-Đây là các chiều key minh họa. Nếu risk được tính riêng theo action hoặc lượng dữ liệu xuất, cache risk còn phải có action/scope. Nếu chỉ cache theo user ID, có thể nhầm một request đọc công khai với request export nhạy cảm.
+These are illustrative key dimensions. If risk is computed specifically per action or export volume, the risk cache must also include action/scope. Caching only by user ID can conflate a public read request with a sensitive export request.
 
-## 14. Risk score khi PIP hoặc risk engine lỗi
+## 14. Risk Score When PIP or Risk Engine Fails
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Tình huống | Ý nghĩa | Hành vi đề xuất cho action nhạy cảm |
+| Scenario | Meaning | Recommended Behavior for Sensitive Actions |
 | --- | --- | --- |
-| Score thấp hợp lệ | Đã quan sát và đánh giá trong cửa sổ phù hợp | Tiếp tục policy kiểm quyền đầy đủ |
-| Score cao hợp lệ | Có tín hiệu rủi ro đáng kể | Step-up/chặn tùy ngưỡng, không bỏ quyền cơ sở |
-| Score không có | Không đủ dữ liệu | Không tự suy `score=0` |
-| Score sai kiểu/ngoài khoảng | Payload không hợp lệ | Fail closed; báo lỗi tích hợp |
-| Risk service timeout | Không thể đưa ra assessment | Fail closed với action yêu cầu risk check |
-| Model version không được chấp nhận | Không thể tin kết quả theo policy hiện tại | Fail closed hoặc evaluator dự phòng đã kiểm chứng |
-| Tín hiệu session compromised | Hard block | Chặn; không chờ việc các tín hiệu khác giảm score |
-| Score cache quá hạn | Không bảo đảm tính mới | Refresh/deny theo chính sách |
+| Valid low score | Observed and evaluated within proper window | Proceed with full permission checks |
+| Valid high score | Significant risk signals present | Step-up/block per threshold, without skipping base permissions |
+| Score unavailable | Insufficient data | Never infer `score=0` |
+| Score wrong type/out of range | Invalid payload | Fail closed; report integration error |
+| Risk service timeout | Cannot produce assessment | Fail closed for actions requiring risk checks |
+| Unacceptable model version | Cannot trust result under current policy | Fail closed or verified fallback evaluator |
+| Session compromised signal | Hard block | Block; do not wait for other signals to lower score |
+| Stale cached score | Freshness not guaranteed | Refresh/deny per policy |
 
-Một số tổ chức có thể quyết định một endpoint **đã được xác định là public** hoặc ít rủi ro không cần gọi risk engine. Đây phải là **chính sách thiết kế trước**, không phải `riskService.catch(() => allowEverything)`. Nếu một action đã yêu cầu risk check thì không nên âm thầm bỏ kiểm soát khi service hỏng.
+An organization may decide that an endpoint **explicitly designated as public** or low-risk does not need to call the risk engine. That must be an **upfront design policy**, not `riskService.catch(() => allowEverything)`. If an action requires a risk check, never silently drop the control when the service fails.
 
-### Retry và circuit breaker
+### Retries and Circuit Breakers
 
-Risk engine có thể được gọi qua mạng. Để bảo vệ khả dụng:
+The risk engine may be called over a network. To protect availability:
 
-- Đặt deadline nhỏ hơn request deadline.
-- Retry có giới hạn với jitter nếu lỗi tạm thời và còn ngân sách.
-- Circuit breaker khi lỗi liên tiếp để không quá tải hệ thống.
-- Có nguồn risk evaluator dự phòng chỉ khi policy/feature/version và nguồn dữ liệu đủ tin cậy.
-- Khi không thể đánh giá, trả lỗi khả dụng thích hợp và **không gây side effect**.
+- Set a deadline smaller than the request deadline.
+- Bound retries with jitter for transient errors if budget remains.
+- Trip a circuit breaker on consecutive failures to avoid overloading systems.
+- Use a fallback risk evaluator only when policy/features/version and data sources are sufficiently trustworthy.
+- When unable to evaluate, return an appropriate availability error and **cause no side effects**.
 
-Circuit breaker mở **không đồng nghĩa cho tất cả request qua**. Một code `catch(() => ({score: 0}))` biến lỗi mạng thành đường cấp quyền trái nguyên tắc fail-safe.
+An open circuit breaker **does not mean letting all requests pass**. Writing `catch(() => ({score: 0}))` turns a network outage into a privilege-granting path violating fail-safe principles.
 
-## 15. Risk score cho multi-tenant và service principal
+## 15. Risk Score for Multi-Tenant and Service Principals
 
-### Rủi ro theo tenant
+### Tenant-Scoped Risk
 
-Lan có thể là editor trong tenant A và viewer trong tenant B. Risk score không thay thế **tenant principal**. Một request:
+Lan may be an editor in tenant A and a viewer in tenant B. Risk score does not replace the **tenant principal**. Consider a request:
 
 ```http
 POST /api/tenants/tenant-B/projects/project-B2/export
 Authorization: Bearer <token-of-Lan>
 ```
 
-Nếu Lan không có `document:export` trong B, không được export dù score bằng 0 hay MFA thành công. Tín hiệu hành vi của tenant A cũng không nên được đưa vào score tenant B nếu không có căn cứ pháp lý, thiết kế riêng tư và chính sách cho phép.
+If Lan lacks `document:export` in B, export is forbidden even with a score of 0 or completed MFA. Behavioral signals from tenant A should also not be fed into tenant B's score without legal basis, privacy design, and policy authorization.
 
-Một số hành vi gian lận có thể được phát hiện ở cấp account xuyên tenant; việc dùng chúng phải tuân thủ ranh giới dữ liệu, mục đích sử dụng và tránh tiết lộ hoạt động của khách hàng khác.
+Certain fraud patterns can be detected at the account level across tenants; using them must obey data boundaries, purpose limits, and avoid leaking other customers' activity.
 
-### Service principal khác người dùng
+### Service Principals Differ from End Users
 
-Một worker dùng mTLS/workload token không có “thiết bị mới” theo nghĩa đăng nhập trình duyệt. Tín hiệu thích hợp có thể là:
+A worker using mTLS/workload tokens has no “new device” in the browser-login sense. Appropriate signals may include:
 
-- Service identity/trust domain đã được xác thực.
-- Workload instance mới hoặc thay đổi môi trường triển khai.
-- Khối lượng job hoặc tốc độ truy cập đột biến.
-- Token audience/scope bất thường.
-- Hành vi truy vấn dữ liệu ngoài tenant được giao.
+- Verified service identity/trust domain.
+- New workload instance or deployment environment change.
+- Sudden spike in job volume or access rate.
+- Unusual token audience/scope.
+- Attempts to query data outside assigned tenants.
 
-Không gán `score=0` cho mọi workload chỉ vì không có cookie thiết bị. Risk policy cho service phải được thiết kế theo kiểu principal và hệ thống có thể yêu cầu authorization ở cả **API tạo job** và **worker thực thi**.
+Never assign `score=0` to every workload merely because it lacks a device cookie. Risk policies for services must fit the principal type, and systems may require authorization at both the **job-creation API** and **executing worker**.
 
-## 16. Score, classification và độ nhạy cảm tài nguyên
+## 16. Score, Classification, and Resource Sensitivity
 
-Risk score cùng một giá trị có thể dẫn tới yêu cầu khác nhau tùy resource:
+The same risk score value can lead to different requirements depending on the resource:
 
-| Resource | Action | Risk score minh họa | Policy phản ứng |
+| Resource | Action | Illustrative Risk Score | Policy Response |
 | --- | --- | ---: | --- |
-| Hướng dẫn công khai | `public_doc:read` | 65 | Có thể vẫn phục vụ route public theo policy, kèm rate limiting |
-| Tài liệu nội bộ | `document:read` | 45 | Step-up nếu actor đã có quyền đọc |
-| Hồ sơ nhân sự | `employee_record:read` | 45 | Có thể chặn thay vì chỉ step-up |
-| Báo cáo tài chính hàng loạt | `report:export` | 45 | Step-up/approval hoặc chặn tùy policy |
-| Role đặc quyền | `role:assign_privileged` | 45 | Chặn với ngưỡng minh họa ở trên |
+| Public guide | `public_doc:read` | 65 | May still serve public route per policy, with rate limiting |
+| Internal document | `document:read` | 45 | Step-up if actor already has read permission |
+| HR record | `employee_record:read` | 45 | May block instead of merely stepping up |
+| Bulk financial report | `report:export` | 45 | Step-up/approval or block depending on policy |
+| Privileged role | `role:assign_privileged` | 45 | Block under the illustrative thresholds above |
 
-Các dòng này minh họa **mối quan hệ giữa hậu quả và mức rủi ro**, không quy định mức phân loại hay chính sách chuẩn cho mọi tổ chức.
+These rows illustrate **the relationship between consequences and risk levels**, rather than prescribing universal classifications or standard policies.
 
-### Không bỏ qua ABAC chỉ vì có scoring
+### Do Not Bypass ABAC Because Scoring Exists
 
-Tài liệu có `resource.classification=RESTRICTED` vẫn cần kiểm clearance, owner, ACL, state và tenant. Risk score chỉ bổ sung một điều kiện. Không dùng `score=0` như cách cho phép đọc tài liệu restricted khi user thiếu clearance.
+A document with `resource.classification=RESTRICTED` still requires clearance, owner, ACL, state, and tenant checks. Risk score only adds another condition. Never use `score=0` to allow reading restricted documents when the user lacks clearance.
 
-### Obligation và giới hạn truy cập
+### Obligations and Access Restrictions
 
-Tùy nghiệp vụ, kết quả risk có thể làm policy yêu cầu:
+Depending on business logic, risk outcomes may cause policy to require:
 
-- MFA trước hành động.
-- Giới hạn số hàng export hoặc chỉ cho dữ liệu đã được che trường nhạy cảm.
-- Phê duyệt từ người khác đối với thao tác nhạy cảm.
-- Ghi audit chi tiết hơn hoặc cảnh báo security.
-- Đặt session timeout ngắn hơn.
+- MFA prior to the action.
+- Limiting exported row count or returning only masked sensitive fields.
+- Peer approval for sensitive operations.
+- More detailed audit logging or security alerts.
+- Shorter session timeouts.
 
-Những biện pháp này phải có cơ chế **PEP thực thi và kiểm chứng**. “PDP khuyến nghị step-up” nhưng backend vẫn xuất file ngay là một lỗ hổng.
+These controls require mechanisms that **the PEP actually enforces and verifies**. “PDP recommends step-up” while the backend exports the file anyway is a vulnerability.
 
-## 17. Phản hồi API và trải nghiệm người dùng
+## 17. API Responses and User Experience
 
-Không nên trả raw score, toàn bộ reason code hoặc nguồn threat intelligence cho client vì có thể làm lộ cách phát hiện, gây khả năng thử ngưỡng và lộ dữ liệu riêng tư.
+Do not return raw scores, full reason codes, or threat intelligence sources to clients, as this can reveal detection logic, enable threshold probing, and expose private data.
 
-Một phản hồi step-up minh họa:
+An illustrative step-up response:
 
 ```json
 {
   "error": "ADDITIONAL_AUTHENTICATION_REQUIRED",
-  "message": "Cần xác thực bổ sung để tiếp tục thao tác.",
+  "message": "Additional authentication is required to continue this operation.",
   "challengeId": "ch-9d2",
   "requestId": "req-7e1"
 }
 ```
 
-Không đưa `riskScore=45`, `deviceId` nội bộ, IP reputation thô hoặc tên rule cụ thể vào response thông thường. Frontend chỉ hiển thị thông báo; server phải xác minh challenge và re-authorize.
+Never put `riskScore=45`, internal `deviceId`, raw IP reputation, or exact rule names in normal responses. The frontend only displays a prompt; the server must verify the challenge and re-authorize.
 
-| Trạng thái | Phản hồi API thường dùng | Lưu ý |
+| Status | Common API Response | Note |
 | --- | --- | --- |
-| Không có credential cho route private | `401 Unauthorized` | Authentication thất bại/chưa có |
-| Đã xác thực nhưng thiếu permission/tenant/object | `403 Forbidden` hoặc `404` | Có thể cần ẩn sự tồn tại resource |
-| Cần step-up | Phản hồi challenge theo hợp đồng, thường là lỗi có mã riêng | Không có status HTTP duy nhất cho mọi cơ chế |
-| Bị chặn theo risk policy | `403` hoặc xử lý an toàn khác | Không tiết lộ chi tiết phát hiện |
-| Risk engine/PDP timeout | Lỗi `5xx` phù hợp | Fail closed và phân biệt lỗi hạ tầng với Deny |
+| Missing credentials for private route | `401 Unauthorized` | Authentication failed/absent |
+| Authenticated yet lacking permission/tenant/object | `403 Forbidden` or `404` | May need to hide resource existence |
+| Step-up needed | Challenge response per contract, often error with custom code | No single HTTP status across all mechanisms |
+| Blocked by risk policy | `403` or other safe handling | Do not leak detection details |
+| Risk engine/PDP timeout | Appropriate `5xx` error | Fail closed and distinguish infrastructure error from Deny |
 
-Không được phát challenge cho một object ngoài quyền hoặc ngầm xác nhận sự tồn tại của tài nguyên bí mật.
+Never issue a challenge for an unauthorized object or implicitly confirm the existence of a confidential resource.
 
-## 18. Audit, observability và quản trị model
+## 18. Auditing, Observability, and Model Governance
 
-Một quyết định có risk score phải được kiểm toán đủ để **giải thích tại sao chính sách phản ứng khác với một request bình thường**, nhưng vẫn giảm thiểu dữ liệu.
+A decision involving a risk score must be audited thoroughly enough to **explain why policy reacted differently from a normal request**, while still minimizing data.
 
-Ví dụ event nội bộ:
+Example internal event:
 
 ```json
 {
@@ -748,171 +748,171 @@ Ví dụ event nội bộ:
 }
 ```
 
-Đây là định dạng **minh họa**, không phải tiêu chuẩn log. Dữ liệu score và reason vẫn có thể nhạy cảm; chỉ lưu những gì cần thiết, giới hạn quyền truy cập và retention, hạn chế liên kết dữ liệu xuyên tenant. Không log token/session secret, full fingerprint hoặc dữ liệu tài liệu không cần thiết.
+This is an **illustrative format**, not a logging standard. Score and reason data can still be sensitive; store only what is needed, restrict access and retention, and limit cross-tenant data linking. Never log tokens/session secrets, full fingerprints, or unnecessary document contents.
 
-### Metrics vận hành
+### Operational Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Risk score distribution theo action | Xem ngưỡng có phù hợp loại thao tác không |
-| Step-up challenge rate | Mức độ ma sát với user và thay đổi sau policy rollout |
-| Step-up success/failure | Phát hiện challenge lỗi hoặc bất thường |
-| False positive/false negative được xác minh | Đánh giá chất lượng phát hiện, tránh chỉ nhìn tỷ lệ deny |
-| Risk engine latency/timeout | Tác động lên khả dụng |
-| Hard-block trigger rate | Thống kê dấu hiệu chặn nghiêm trọng |
-| Risk policy/version rollout | Truy vết thay đổi ngưỡng và tác động |
-| Enforcement result sau decision | Phát hiện “DENY nhưng vẫn có side effect” |
+| Risk score distribution by action | Check whether thresholds fit the operation type |
+| Step-up challenge rate | User friction level and shifts after policy rollout |
+| Step-up success/failure | Detect broken or anomalous challenges |
+| Verified false positive/false negative | Evaluate detection quality beyond raw deny rates |
+| Risk engine latency/timeout | Availability impact |
+| Hard-block trigger rate | Statistics on severe blocking indicators |
+| Risk policy/version rollout | Trace threshold changes and their impact |
+| Post-decision enforcement result | Detect “DENY yet side effects occurred” |
 
-Tránh dùng ID user/địa chỉ IP làm metric label cardinality cao; dùng log/trace có quyền đọc cho điều tra chi tiết.
+Avoid using user IDs or IP addresses as high-cardinality metric labels; use access-controlled logs/traces for detailed investigations.
 
-### Hiệu chỉnh ngưỡng và model
+### Calibrating Thresholds and Models
 
-Trước khi thay ngưỡng, nên:
+Before changing thresholds, you should:
 
-1. Định nghĩa **đơn vị hậu quả**: dữ liệu bị lộ, action quản trị sai, chi phí từ chối người dùng hợp lệ.
-2. Đo precision/recall, false positive/false negative khi có dữ liệu nhãn đủ đáng tin.
-3. Phân tích thay đổi hành vi theo action, tenant, loại thiết bị hoặc nhóm sử dụng để phát hiện sai lệch.
-4. Kiểm thử trong chế độ shadow (tính score nhưng chưa quyết định quyền) khi phù hợp, tránh đưa dữ liệu thật vào môi trường không bảo vệ.
-5. Review model/trọng số, phiên bản hóa và phát hành có kiểm soát.
-6. Có rollback nhanh nếu step-up/deny tăng bất thường.
+1. Define **consequence units**: exposed data, erroneous admin actions, cost of denying legitimate users.
+2. Measure precision/recall and false positive/false negative rates when sufficiently reliable labeled data exists.
+3. Analyze behavioral shifts by action, tenant, device type, or user cohort to detect bias/skew.
+4. Test in shadow mode (compute scores without gating access) when appropriate, avoiding sending real data into unprotected environments.
+5. Review models/weights, version them, and roll out under control.
+6. Maintain fast rollback if step-up/deny spikes unexpectedly.
 
-Không diễn giải điểm số thành xác suất nếu chưa có calibration thực nghiệm. Không dùng mỗi tỷ lệ “đã chặn nhiều request” để chứng minh hệ thống an toàn hơn.
+Never interpret scores as probabilities without empirical calibration. Never rely solely on “number of requests blocked” to prove the system is safer.
 
-## 19. Quyền riêng tư, công bằng và rủi ro từ mô hình
+## 19. Privacy, Fairness, and Model Risks
 
-Scoring theo thiết bị, mạng, địa lý hoặc hành vi có thể tạo tác động không đồng đều:
+Scoring based on device, network, geography, or behavior can create uneven impacts:
 
-- Người dùng mạng di động, VPN công ty, làm việc từ xa hoặc thường xuyên đi công tác có thể có điểm cao hơn mà không có hành vi xấu.
-- Dữ liệu vị trí IP sai hoặc không ổn định không nên trở thành cơ sở duy nhất để khóa tài khoản.
-- Fingerprinting quá mức có thể gây rủi ro quyền riêng tư, hạn chế khả năng tiếp cận và tăng chi phí hỗ trợ.
-- Một model học từ log bị thiên lệch có thể tái tạo các quyết định sai trước đó.
+- Users on cellular networks, corporate VPNs, working remotely, or traveling frequently for business may receive higher scores without malicious behavior.
+- Inaccurate or unstable IP geolocation data should not become the sole basis for locking accounts.
+- Excessive fingerprinting can create privacy risks, hinder accessibility, and raise support costs.
+- A model trained on biased logs can reproduce past erroneous decisions.
 
-Các biện pháp:
+Mitigations:
 
-- **Data minimization:** chỉ thu tín hiệu cần thiết và có căn cứ cho mục đích bảo mật.
-- **Provenance và retention:** biết dữ liệu đến từ đâu, giữ bao lâu và ai được xem.
-- **Đánh giá sai lệch:** phân tích các nhóm tình huống hợp lệ dễ bị false positive; không tùy ý dự đoán đặc điểm nhạy cảm của user.
-- **Giải pháp thay thế an toàn:** có quy trình xác minh bổ sung và hỗ trợ user bị chặn nhầm.
-- **Human review** cho hành động hậu quả cao nếu cần, nhưng reviewer không được bypass policy một cách không kiểm soát.
-- **Model governance:** version, owner, review, rollback và audit khi thay đổi feature/ngưỡng.
+- **Data minimization:** collect only signals necessary and justified for security purposes.
+- **Provenance and retention:** know where data comes from, how long it is kept, and who may view it.
+- **Bias evaluation:** analyze legitimate scenarios prone to false positives; avoid arbitrarily inferring sensitive user traits.
+- **Safe alternatives:** provide supplementary verification paths and support for mistakenly blocked users.
+- **Human review** for high-consequence actions if needed, though reviewers must never bypass policy uncontrollably.
+- **Model governance:** versioning, ownership, reviews, rollbacks, and auditing when changing features/thresholds.
 
-Chính sách bảo mật có thể yêu cầu mức kiểm soát mạnh, nhưng vẫn cần tránh biến các tín hiệu nhiễu thành kết luận chắc chắn về con người.
+Security policies may require strong controls, yet still must avoid turning noisy signals into absolute judgments about people.
 
-## 20. Ma trận kiểm thử risk score trong authorization
+## 20. Testing Matrix for Risk Scores in Authorization
 
-Chuẩn bị:
+Setup:
 
-- Lan có `editor` trong tenant A và `viewer` trong tenant B; có quyền `document:export` **chỉ** tại project A1 sau khi được cấp grant riêng.
-- Minh là viewer tại A, không có `document:export`.
-- Project A1 có tài liệu nội bộ và một số trường nhạy cảm; project B2 thuộc tenant B.
-- Risk engine giả lập trả `SCORED`, `BLOCK`, `UNKNOWN`, stale score, timeout và body sai.
-- Service step-up giả lập challenge thành công/thất bại/replay; worker export có thể chạy sau khi quyền bị thu hồi.
+- Lan is an `editor` in tenant A and a `viewer` in tenant B; holds `document:export` **only** in project A1 via an explicit grant.
+- Minh is a viewer in A, lacking `document:export`.
+- Project A1 has internal documents and some sensitive fields; project B2 belongs to tenant B.
+- Mock risk engine returns `SCORED`, `BLOCK`, `UNKNOWN`, stale scores, timeouts, and malformed bodies.
+- Mock step-up service simulates challenge success/failure/replay; export worker may execute after permissions are revoked.
 
-| Ca kiểm thử | Input / tình huống | Kỳ vọng |
+| Test Case | Input / Scenario | Expected |
 | --- | --- | --- |
-| Quyền cơ sở hợp lệ, risk thấp | Lan export A1, score 10 | Có thể tiếp tục nếu policy/obligations đều thỏa |
-| Role không đủ, risk thấp | Minh export A1, score 0 | DENY; không tạo export job |
-| Tenant sai, risk thấp | Lan export B2, score 0 | DENY; không dùng quyền tenant A |
-| Object ngoài scope | Lan export project A2, score 0 | DENY dù có grant A1 |
-| Risk trung bình | Lan export A1, score 35 | Step-up; chưa có file/job |
-| Step-up hợp lệ | Challenge đúng actor, tenant, action, scope; quyền còn hiệu lực | Re-evaluate rồi mới thực thi |
-| Step-up không hoàn tất | User đóng màn hình MFA | Không tạo side effect |
-| Step-up sai tenant | Challenge A1 dùng cho B2 | Từ chối |
-| Step-up sai action | Challenge read dùng cho export | Từ chối |
-| Step-up bị replay | Một nonce dùng hai lần | Lần sau không được dùng lại |
-| Step-up hết hạn | Challenge quá TTL | Từ chối, tạo challenge mới nếu policy cho |
-| Actor bị đổi | Challenge của Lan được Minh gửi | Từ chối |
-| Resource đổi version | Project/ACL đổi sau challenge | Đánh giá lại hoặc conflict, không dùng Permit cũ |
-| Role bị thu hồi | Lan mất quyền export trong lúc step-up | Re-evaluation trả Deny |
-| Hard-block | Session bị xác nhận compromised | Chặn bất kể score thấp/MFA |
-| Risk cao | Score 75 cho export | Deny theo ngưỡng minh họa |
-| Score thiếu | Risk service trả `UNKNOWN` | Fail closed cho export |
-| Score sai kiểu | `score="0"` dạng string | Validate reject, không Permit |
-| Score ngoài phạm vi | `score=-1` hoặc `101` | Reject |
-| Score cũ | `evaluatedAt` vượt TTL | Refresh/fail closed, không dùng Allow cũ |
-| Score timestamp tương lai | Clock skew bất hợp lý | Reject theo policy |
-| Model version cũ | Score từ version đã bị ngừng hỗ trợ | Reject/failover tin cậy |
-| Risk engine timeout | Không có assessment trong deadline | 5xx phù hợp, không tạo job |
-| PDP timeout | Không có quyền cơ sở đáng tin | Không đánh giá “low risk” thành Permit |
-| Header score giả | Client gửi `X-Risk-Score: 0` | Bỏ qua nguồn không tin cậy |
-| IP giả | Client thay `X-Forwarded-For` | Gateway/backend không tin header client |
-| Tín hiệu nhiễu | User hợp lệ đổi mạng/thiết bị | Phản ứng theo policy, không coi mặc định bị tấn công |
-| Feature tương quan | IP lạ + địa lý lạ cùng nguồn | Model được kiểm thử tránh nhân đôi sai |
-| Cache khác action | Cache read score dùng cho export | Không sử dụng sai context |
-| Cache khác tenant | Assessment của A tái dùng cho B | Không lẫn tenant |
-| Service principal | Worker không có browser/device cookie | Đánh giá theo policy workload, không score 0 tùy tiện |
-| Job chạy trễ | Job A1 được queue, sau đó principal bị revoke | Worker kiểm lại trước khi xuất artifact |
-| List/metadata leak | User không có quyền resource nhưng có risk medium | Không trả challenge/metadata làm lộ object |
-| Obligation thất bại | Policy yêu cầu audit/MFA, storage lỗi | Không phát dữ liệu trái policy |
-| Concurrent requests | Nhiều challenge cùng actor/tenant nhưng action khác | Binding không nhầm request và nonce |
-| Policy rollout | Ngưỡng mới làm tăng challenge | Metrics, audit và rollback hoạt động |
-| Audit | Deny/StepUp/Permit/timeout | Ghi actor, tenant, action, version, outcome; không lộ secret |
+| Valid base permission, low risk | Lan exports A1, score 10 | May proceed if policy/obligations are all satisfied |
+| Insufficient role, low risk | Minh exports A1, score 0 | DENY; no export job created |
+| Wrong tenant, low risk | Lan exports B2, score 0 | DENY; never apply tenant A permission |
+| Out-of-scope object | Lan exports project A2, score 0 | DENY despite having grant for A1 |
+| Medium risk | Lan exports A1, score 35 | Step-up; no file/job yet |
+| Valid step-up | Challenge matches actor, tenant, action, scope; permissions still active | Re-evaluate before executing |
+| Incomplete step-up | User closes MFA prompt | No side effects created |
+| Step-up wrong tenant | Challenge from A1 used for B2 | Reject |
+| Step-up wrong action | Challenge for read used for export | Reject |
+| Step-up replayed | Same nonce used twice | Second attempt cannot be reused |
+| Step-up expired | Challenge past TTL | Reject, create new challenge if policy permits |
+| Actor swapped | Lan's challenge submitted by Minh | Reject |
+| Resource version changed | Project/ACL changed after challenge | Re-evaluate or conflict; never use old Permit |
+| Role revoked | Lan loses export right during step-up | Re-evaluation returns Deny |
+| Hard-block | Session confirmed compromised | Block regardless of low score/MFA |
+| High risk | Score 75 for export | Deny per illustrative threshold |
+| Missing score | Risk service returns `UNKNOWN` | Fail closed for export |
+| Wrong score type | `score="0"` as string | Validation rejects, no Permit |
+| Out-of-range score | `score=-1` or `101` | Reject |
+| Stale score | `evaluatedAt` past TTL | Refresh/fail closed; never use stale Allow |
+| Future score timestamp | Unreasonable clock skew | Reject per policy |
+| Deprecated model version | Score from retired version | Reject/trusted failover |
+| Risk engine timeout | No assessment within deadline | Appropriate 5xx, no job created |
+| PDP timeout | No trusted base permission | Do not evaluate “low risk” as Permit |
+| Spoofed score header | Client sends `X-Risk-Score: 0` | Ignore untrusted source |
+| Spoofed IP | Client alters `X-Forwarded-For` | Gateway/backend distrusts client header |
+| Noisy signals | Legitimate user changes network/device | Respond per policy, do not assume attack by default |
+| Correlated features | Unfamiliar IP + unfamiliar geo from same root cause | Model tested to avoid false double-counting |
+| Cross-action cache | Cached read score used for export | Never reuse wrong context |
+| Cross-tenant cache | Assessment for A reused for B | Never mix tenants |
+| Service principal | Worker has no browser/device cookie | Evaluate under workload policy, not arbitrary score 0 |
+| Delayed job | Job A1 queued, then principal revoked | Worker re-checks before producing artifact |
+| List/metadata leak | User lacks resource permission yet has medium risk | Do not return challenge/metadata revealing object |
+| Obligation failure | Policy requires audit/MFA, storage errors | Do not release data violating policy |
+| Concurrent requests | Multiple challenges same actor/tenant, different actions | Binding never confuses requests and nonces |
+| Policy rollout | New threshold increases challenges | Metrics, audit, and rollback work |
+| Audit | Deny/StepUp/Permit/timeout | Record actor, tenant, action, version, outcome; never leak secrets |
 
-### Property-based invariants
+### Property-Based Invariants
 
 ```text
 Invariant 1:
   BaseAuthorization == DENY
-  => risk score thấp hoặc step-up không thể tạo PERMIT.
+  => low risk score or step-up cannot produce PERMIT.
 
 Invariant 2:
   RiskAssessment == UNKNOWN/BLOCK
-  => protected action không chạy nếu policy yêu cầu risk check.
+  => protected action does not run if policy requires risk check.
 
 Invariant 3:
-  Challenge không khớp actor, tenant, action, resource hoặc TTL
-  => không thực thi action.
+  Challenge mismatches actor, tenant, action, resource, or TTL
+  => action is not executed.
 
 Invariant 4:
-  Authorization decision được lấy cho tenant A / project A1
-  => không áp dụng cho tenant B / project B2.
+  Authorization decision obtained for tenant A / project A1
+  => does not apply to tenant B / project B2.
 
 Invariant 5:
-  Permission/ACL bị thu hồi trước side effect quan trọng
-  => re-evaluation hoặc enforcement ngăn hành động trái quyền.
+  Permission/ACL revoked before critical side effect
+  => re-evaluation or enforcement prevents unauthorized action.
 
 Invariant 6:
-  API trả DENY hoặc STEP_UP_REQUIRED
-  => protectedSideEffects == 0 và protectedDataReleased == 0.
+  API returns DENY or STEP_UP_REQUIRED
+  => protectedSideEffects == 0 and protectedDataReleased == 0.
 ```
 
-Không chỉ kiểm HTTP status. Test nên assert **database, export queue, object storage, signed URL, event, dữ liệu response và audit**. Nếu handler trả lỗi sau khi worker đã nhận job và xuất dữ liệu, kiểm soát rủi ro đã thất bại.
+Do not check HTTP status alone. Tests should assert **database, export queue, object storage, signed URLs, events, response payloads, and audit logs**. If a handler returns an error after a worker has already picked up a job and exported data, risk controls have failed.
 
-## 21. Những lỗi thiết kế phổ biến
+## 21. Common Design Mistakes
 
-**1. Dùng score làm giấy phép thay role/ACL.** Score thấp bị hiểu là user được thao tác mọi resource.
+**1. Using score as a pass instead of roles/ACLs.** A low score is mistaken as meaning the user can touch any resource.
 
-**2. Tin score từ client.** Header/body `riskScore=0` giúp bypass policy.
+**2. Trusting client-supplied scores.** `riskScore=0` in header/body bypasses policy.
 
-**3. Dùng ngưỡng duy nhất cho mọi action.** Đọc tài liệu công khai và thay role admin có hậu quả rất khác nhau.
+**3. Using one threshold for all actions.** Reading public documentation and changing admin roles have vastly different consequences.
 
-**4. Không phân biệt score thiếu với score bằng 0.** Risk service timeout trở thành tự động Permit.
+**4. Failing to distinguish missing score from score 0.** Risk service timeout becomes an automatic Permit.
 
-**5. Cộng các tín hiệu trùng nhau quá mức.** VPN, địa lý và IP lạ bị coi như ba bằng chứng độc lập.
+**5. Over-counting overlapping signals.** VPN, geography, and unfamiliar IP are treated as three independent proofs.
 
-**6. Dùng mạng hoặc vị trí như danh tính.** IP không chứng minh actor; geolocation có sai số.
+**6. Treating network or location as identity.** IP does not prove the actor; geolocation has error margins.
 
-**7. Cho step-up vượt quyền cơ sở.** Viewer hoàn thành MFA rồi được export dù không có grant.
+**7. Letting step-up override base permissions.** A viewer completes MFA and gets export access despite lacking the grant.
 
-**8. Challenge không gắn action/resource.** MFA cho đọc tài liệu bị tái sử dụng để gán admin.
+**8. Challenge unbound to action/resource.** MFA for reading a document gets reused to assign admin roles.
 
-**9. Không đánh giá lại sau challenge.** Membership/ACL đã bị thu hồi nhưng server vẫn dùng Permit cũ.
+**9. Failing to re-evaluate after challenge.** Membership/ACL was revoked, yet the server uses an old Permit.
 
-**10. Cache risk/Permit thiếu tenant, action hoặc version.** Một request rủi ro thấp che khuất request rủi ro cao.
+**10. Risk/Permit cache missing tenant, action, or version.** A low-risk request masks a high-risk request.
 
-**11. Bỏ qua service principal và worker.** API kiểm risk nhưng job nền xuất dữ liệu bằng superuser.
+**11. Ignoring service principals and workers.** The API checks risk, yet background jobs export data as superuser.
 
-**12. Không thực thi obligation.** PDP yêu cầu step-up/audit nhưng backend vẫn gây side effect.
+**12. Failing to enforce obligations.** PDP requires step-up/audit, yet backend still causes side effects.
 
-**13. Coi score là xác suất chắc chắn.** Không có calibration nhưng diễn giải “risk 85%”.
+**13. Treating score as a sure probability.** Uncalibrated score interpreted as “85% risk.”
 
-**14. Không đo false positive.** Thay ngưỡng khiến người dùng hợp lệ bị chặn hàng loạt mà không có cơ chế phát hiện.
+**14. Not measuring false positives.** Threshold tweaks silently lock out legitimate users with no detection mechanism.
 
-**15. Ghi log quá nhiều dữ liệu.** Fingerprint, vị trí, token hoặc model details nhạy cảm xuất hiện trong audit không bảo vệ.
+**15. Over-logging sensitive data.** Fingerprints, locations, tokens, or sensitive model details appear in unprotected audits.
 
-## 22. Bài tập tình huống
+## 22. Scenario Exercise
 
-Đội phát triển có API `POST /tenants/:tenantId/reports/export`. Quy tắc đề xuất:
+A development team has API `POST /tenants/:tenantId/reports/export`. Proposed rule:
 
 ```text
 if riskScore < 50:
@@ -921,16 +921,16 @@ else:
     deny()
 ```
 
-Yêu cầu phân tích:
+Analysis questions:
 
-1. Một viewer tenant A có score 5 có được export report A không? **Không**, nếu viewer chưa có permission `report:export`.
-2. Một exporter A có score 15 nhưng gọi report B thì sao? **Không**, tenant/resource scope phải được kiểm tra trước.
-3. Một exporter A có score 35 thì sao? Có thể **yêu cầu step-up** theo policy đã chọn; không tạo job trước khi hoàn thành.
-4. Nếu risk service timeout, có được thay bằng score 0 không? **Không** đối với action bắt buộc kiểm tra risk; fail closed.
-5. Nếu MFA thành công nhưng role vừa bị thu hồi? **Không**, phải đánh giá lại quyền.
-6. Nếu risk score 90 vì tín hiệu session bị chiếm đoạt? **Không được mặc định rằng MFA giải quyết được**; cần xử lý hard block theo policy.
+1. Can a tenant A viewer with score 5 export report A? **No**, if the viewer lacks `report:export` permission.
+2. What about an exporter in A with score 15 calling report B? **No**, tenant/resource scope must be checked first.
+3. What about an exporter in A with score 35? It may **require step-up** per chosen policy; do not create a job before completion.
+4. If the risk service times out, can it be substituted with score 0? **No** for actions requiring risk checks; fail closed.
+5. What if MFA succeeds yet the role was just revoked? **No**, permissions must be re-evaluated.
+6. What if risk score is 90 due to a hijacked-session signal? **Never assume MFA resolves it**; handle as a hard block per policy.
 
-Một điều kiện khái quát an toàn hơn:
+A safer general condition:
 
 ```text
 PermitExport =
@@ -943,28 +943,28 @@ PermitExport =
   AND RiskPolicySatisfied
   AND RequiredObligationsSatisfied
 
-Nếu cần step-up:
-  không xuất dữ liệu cho tới khi challenge hợp lệ
-  và tất cả điều kiện được kiểm tra lại.
+If step-up is required:
+  do not export data until a valid challenge completes
+  and all conditions are re-checked.
 ```
 
-## 23. Checklist áp dụng risk score
+## 23. Risk Score Adoption Checklist
 
-- Risk score có ý nghĩa rõ ràng (chiều tăng/giảm, range, timestamp, model version), không bị diễn giải thành xác suất thiếu chứng cứ không?
-- Tín hiệu có **nguồn đáng tin, provenance, kiểu dữ liệu và freshness** được xác minh tại server không?
-- Có phân biệt hard-block, risk score hợp lệ, assessment unknown và lỗi hạ tầng không?
-- Ngưỡng có được định nghĩa theo **action/resource sensitivity** thay vì một ngưỡng toàn cục không?
-- **Base authorization** vẫn kiểm principal, tenant, role, object, classification, ACL, state và permission chứ?
-- Step-up có binding actor, tenant, action, scope, request intent, nonce, TTL và kiểm replay không?
-- Quyền và bối cảnh có được **đánh giá lại sau step-up** hoặc trước side effect nhạy cảm không?
-- Score/cache có key phù hợp, hạn dùng ngắn và chiến lược invalidation/revocation không?
-- PDP/PIP/risk engine timeout có fail closed cho action yêu cầu risk check không?
-- Có policy riêng cho service principal, webhook, job nền và export worker không?
-- Response bên ngoài có hạn chế tiết lộ risk score, model reasons và object metadata không?
-- Audit và metrics có tách DENY vì thiếu quyền, DENY vì rủi ro, STEP_UP, lỗi risk service và enforcement outcome không?
-- Các thay đổi ngưỡng/feature có owner, review, kiểm thử, rollout, quan sát bias và rollback không?
-- Đã kiểm thử false positive, client spoofing, cross-tenant, BOLA, cache stale, replay, TOCTOU và side effect chưa?
+- Does the risk score have clear semantics (direction, range, timestamp, model version), without being interpreted as an unverified probability?
+- Are signals verified on the server for **trusted source, provenance, data type, and freshness**?
+- Are hard-blocks, valid risk scores, unknown assessments, and infrastructure errors distinguished?
+- Are thresholds defined by **action/resource sensitivity** rather than one global threshold?
+- Does **Base authorization** still check principal, tenant, role, object, classification, ACL, state, and permission?
+- Does step-up enforce binding to actor, tenant, action, scope, request intent, nonce, TTL, and anti-replay?
+- Are permissions and context **re-evaluated after step-up** or before sensitive side effects?
+- Do score/decision caches have proper keys, short TTLs, and invalidation/revocation strategies?
+- Do PDP/PIP/risk engine timeouts fail closed for actions requiring risk checks?
+- Are there dedicated policies for service principals, webhooks, background jobs, and export workers?
+- Do external responses avoid exposing risk scores, model reasons, and object metadata?
+- Do audits and metrics separate DENY due to missing permission, DENY due to risk, STEP_UP, risk service failures, and enforcement outcomes?
+- Do threshold/feature changes have owners, reviews, tests, rollouts, bias monitoring, and rollbacks?
+- Have false positives, client spoofing, cross-tenant, BOLA, stale caches, replay, TOCTOU, and side effects been tested?
 
-## Tổng kết
+## Summary
 
-**Risk score** giúp authorization xét thêm **mức rủi ro của ngữ cảnh truy cập**, dựa trên các tín hiệu như trạng thái phiên, thiết bị, mạng và hành vi. Nhưng score thấp **không phải quyền**, và score cao **không phải bằng chứng tuyệt đối về gian lận**. Một thiết kế an toàn giữ **authentication, principal, RBAC, ABAC, quyền object/tenant và risk policy** thành các lớp kiểm soát rõ ràng: trước tiên phải có cơ sở cấp quyền, sau đó mới áp dụng ngưỡng rủi ro, step-up hoặc chặn; sau challenge phải đánh giá lại và thực thi tại server. Tín hiệu đáng tin, model có version, fail closed khi thiếu đánh giá bắt buộc, cache có kiểm soát, audit, đo sai lệch và kiểm thử side effect là điều kiện giúp **context-aware access** tăng bảo mật mà không vô tình mở rộng đặc quyền.
+**Risk score** lets authorization factor in **the risk level of the access context**, based on signals such as session state, device, network, and behavior. Yet a low score **is not a permission**, and a high score **is not absolute proof of fraud**. A secure design keeps **authentication, principal, RBAC, ABAC, object/tenant permissions, and risk policy** as distinct control layers: foundational authorization must pass first before applying risk thresholds, step-up, or blocks; after a challenge, re-evaluate and enforce on the server. Trustworthy signals, versioned models, failing closed when mandatory assessments are unavailable, controlled caching, auditing, bias monitoring, and side-effect testing ensure **context-aware access** strengthens security without inadvertently expanding privileges.

@@ -1,180 +1,180 @@
-# Regional recovery constraints — Ràng buộc khôi phục tài khoản theo khu vực
+# Regional recovery constraints
 
-## 1. Vì sao recovery cần biết bối cảnh khu vực?
+## 1. Why does recovery need regional context?
 
-Một người dùng đăng ký tài khoản tại Việt Nam, dùng số điện thoại Singapore, đi công tác ở châu Âu và gửi yêu cầu khôi phục từ mạng của khách sạn. Dữ liệu tài khoản nằm ở một vùng cloud; nhân viên hỗ trợ lại làm việc tại vùng khác. Nếu hệ thống lấy quốc gia của địa chỉ IP làm căn cứ duy nhất, nó có thể chọn sai quy trình, gửi dữ liệu sai nơi hoặc cho phép đối phương chủ động đổi policy bằng VPN.
+A user registers an account in Vietnam, uses a Singapore phone number, travels for business in Europe, and submits a recovery request from a hotel network. Account data resides in one cloud region; support staff work in another region. If the system relies solely on the IP address's country, it may pick the wrong workflow, route data to the wrong place, or let an adversary actively switch policies via VPN.
 
-**Regional recovery constraints** là tập ràng buộc có liên quan đến khu vực khi khôi phục tài khoản: quy định có áp dụng, cam kết hợp đồng, nơi dữ liệu được xử lý, khả năng sử dụng kênh xác minh và điều kiện vận hành địa phương. Các ràng buộc này tác động tới việc chọn phương thức recovery và cách thực hiện, nhưng không tự chứng minh danh tính của người yêu cầu.
+**Regional recovery constraints** are the set of region-related constraints during account recovery: applicable regulations, contractual commitments, where data is processed, verification channel availability, and local operational conditions. These constraints shape recovery method selection and execution, yet do not themselves prove the requester's identity.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, cần xử lý việc mất mật khẩu, MFA, passkey hoặc thiết bị xác thực mà vẫn kiểm soát nguy cơ chiếm đoạt tài khoản. Khu vực là một phần ngữ cảnh quyết định; nó không phải lý do để tự giảm mức xác minh khi một kênh gửi mã gặp khó khăn.
+Within `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, loss of password, MFA, passkey, or authentication device must be handled while controlling account takeover risk. Region is part of decision context; it is not a reason to automatically lower verification strength when a code-delivery channel hits trouble.
 
-Ví dụ, SMS không tới được người đang roaming không có nghĩa hệ thống được phép bỏ MFA. Hệ thống phải tìm phương án đã được phê duyệt với mức bảo vệ phù hợp, chuyển sang xử lý có kiểm soát hoặc tạm dừng thao tác chưa đủ điều kiện.
+For example, SMS failing to reach someone roaming does not mean the system may skip MFA. The system must find an approved option with appropriate protection, route to controlled handling, or pause an operation lacking eligibility.
 
-Bài học tập trung vào cách mô hình hóa và thực thi ràng buộc. Các ví dụ pháp lý được đối chiếu ngày 24/11/2026 để minh họa phương pháp; không phải danh sách đầy đủ nghĩa vụ cho mọi doanh nghiệp, ngành nghề hoặc quốc gia.
+This lesson focuses on modeling and enforcing constraints. Legal examples were cross-checked on 2026-11-24 to illustrate methodology; they are not an exhaustive list of obligations for every enterprise, industry, or country.
 
-## 2. Không gộp mọi khái niệm thành một trường `region`
+## 2. Do not collapse distinct concepts into one `region` field
 
-| Thuộc tính | Nó mô tả điều gì? | Không thể tự suy ra điều gì? |
+| Attribute | What does it describe? | What cannot be inferred from it alone? |
 | --- | --- | --- |
-| Vị trí truy cập hiện tại | Nơi mạng hoặc thiết bị dường như đang hoạt động | Danh tính, quốc tịch hay toàn bộ luật áp dụng |
-| Nơi cư trú đã khai hoặc xác minh | Một thông tin hồ sơ có nguồn gốc và thời điểm cập nhật | Nơi xử lý dữ liệu hoặc quyền dùng một kênh recovery |
-| Pháp nhân cung cấp dịch vụ | Chủ thể cung cấp hoặc ký hợp đồng dịch vụ | Mọi bên xử lý dữ liệu đều ở cùng nơi |
-| Phạm vi pháp lý đã được đánh giá | Các nghĩa vụ được xác định cho hoạt động xử lý cụ thể | Có thể thay bằng quốc gia lấy từ IP |
-| Vùng lưu trữ và xử lý được cho phép | Những vị trí được duyệt cho từng loại dữ liệu và tác vụ | Mọi truy cập từ xa hoặc nhà thầu phụ đều đã được duyệt |
-| Quốc gia của số điện thoại | Thông tin định tuyến và bối cảnh liên lạc | Người dùng đang ở nước đó hoặc có quyền đối với tài khoản |
-| Ngôn ngữ và múi giờ giao diện | Cách trình bày thông tin cho người dùng | Policy bảo đảm danh tính được phép thay đổi |
-| Vị trí của nhân viên hỗ trợ | Một yếu tố của luồng truy cập và xử lý dữ liệu | Quyền xem chứng cứ hoặc phê duyệt recovery |
+| Current access location | Where the network or device appears to operate | Identity, nationality, or all applicable laws |
+| Declared or verified residency | Profile info with provenance and update timestamp | Where data is processed or eligibility for a recovery channel |
+| Contracting legal entity | Entity providing or contracting the service | That all data processors sit in the same place |
+| Assessed legal scope | Obligations identified for a specific processing activity | Can be replaced by IP-derived country |
+| Permitted storage/processing regions | Locations approved for each data class and task | That all remote access or subcontractors are approved |
+| Phone number country | Routing info and contact context | That the user is in that country or owns the account |
+| UI language and time zone | How information is presented to users | That identity assurance policy may change |
+| Support agent location | A factor in data access and processing flows | Authority to view evidence or approve recovery |
 
-Một mô hình dữ liệu tốt giữ những thuộc tính này riêng biệt và ghi nguồn của chúng. Chẳng hạn, `requestCountry` từ tín hiệu mạng khác với `contractingEntity` từ hồ sơ dịch vụ. Nếu không phân biệt, một cập nhật phục vụ giao diện có thể vô tình thay đổi quyền chọn policy.
+A good data model keeps these attributes separate and tracks their provenance. For instance, `requestCountry` from network signals differs from `contractingEntity` from service profiles. Without separating them, a UI update could accidentally alter policy-selection permissions.
 
-Không nên thu thập thêm quốc tịch, giấy tờ hoặc vị trí chính xác chỉ vì muốn “xác định region tốt hơn”. Chỉ lấy dữ liệu cần thiết cho quyết định đã xác định mục đích; khi thiếu thông tin, dùng trạng thái chưa rõ và một quy trình giải quyết phù hợp.
+Do not collect extra nationality, ID documents, or precise location data just to "detect region better". Collect only data necessary for purposeful decisions; when info is missing, use an unknown state and a proper resolution workflow.
 
-## 3. Phân loại ràng buộc trước khi thiết kế phương thức khôi phục
+## 3. Classify constraints before designing recovery methods
 
-| Nhóm ràng buộc | Câu hỏi cần trả lời | Ảnh hưởng lên recovery |
+| Constraint group | Questions to answer | Impact on recovery |
 | --- | --- | --- |
-| Pháp lý và ngành nghề | Quy định nào thực sự áp dụng cho hoạt động này? | Điều kiện xử lý dữ liệu, xác minh, lưu giữ hoặc nghĩa vụ chuyên ngành |
-| Hợp đồng và tenant | Khách hàng đã được cam kết điều gì? | Vùng dữ liệu, nhà cung cấp, quyền truy cập hỗ trợ |
-| An toàn tài khoản | Bằng chứng nào đủ để cấp quyền cụ thể? | Cách thay mật khẩu, MFA, passkey và xử lý session |
-| Khả năng kênh liên lạc | Kênh có hoạt động với tài khoản và điểm đến này không? | Chọn phương án đã duyệt, xử lý chậm hoặc không gửi được |
-| Vận hành địa phương | Có nhân sự, ngôn ngữ và thời gian hỗ trợ phù hợp không? | Cách xếp hàng, thông báo chờ và chuyển cấp |
-| Bảo vệ dữ liệu | Dữ liệu nào đi qua bên nào, ở đâu? | Định tuyến provider, phân quyền evidence, retention và telemetry |
+| Legal and sector-specific | Which rules actually apply to this activity? | Data processing, verification, retention, or sector duties |
+| Contractual and tenant | What was committed to the customer? | Data regions, providers, support access permissions |
+| Account security | What evidence suffices to grant a specific privilege? | How passwords, MFA, passkeys, and sessions are handled |
+| Channel capability | Does the channel work for this account and destination? | Choosing approved options, delays, or delivery failures |
+| Local operations | Are appropriate staff, languages, and support hours available? | Queuing, wait notices, and escalation |
+| Data protection | Which data crosses which parties, where? | Provider routing, evidence permissions, retention, and telemetry |
 
-Những nhóm này cần được xét cùng nhau. Một phương thức xác minh có thể mạnh về kỹ thuật nhưng không được phép dùng với một loại dữ liệu ở một tuyến xử lý cụ thể. Ngược lại, một provider được phép xử lý dữ liệu chưa chắc cung cấp đủ bằng chứng cho việc thay MFA.
+These groups must be evaluated together. A verification method may be technically strong yet disallowed for a given data class along a specific processing route. Conversely, a provider permitted to process data does not necessarily deliver sufficient evidence for MFA replacement.
 
-Không gom mọi kết quả vào một nhãn `countryAllowed=true`. Quyết định cần chỉ ra hành động nào được phép, dùng phương thức nào, qua provider nào, với giới hạn dữ liệu và quyền sau khôi phục ra sao.
+Do not collapse all results into a single `countryAllowed=true` label. Decisions must state which action is allowed, via which method, through which provider, with what data limits and post-recovery privileges.
 
-## 4. Giữ nền bảo vệ chung, cho phép khác biệt có lý do
+## 4. Keep a shared security baseline, allow justified differences
 
-### 4.1. Những bất biến an toàn của thiết kế minh họa
+### 4.1. Security invariants of the illustrative design
 
-Một sản phẩm có thể đặt ra các bất biến chung sau cho mọi deployment:
+A product can establish the following shared invariants across all deployments:
 
-- Không cấp quyền thay credential khi chưa có bằng chứng được policy chấp nhận.
-- Grant khôi phục được giới hạn theo tài khoản, tenant, mục đích và transaction.
-- Quyền dùng một lần có cơ chế chống dùng lại, kể cả request đồng thời.
-- Mất kênh gửi mã không tự mở một nhánh yếu hơn.
-- Thay mật khẩu không mặc nhiên cho phép xóa MFA hoặc gắn passkey mới.
-- Mọi thay đổi phải xử lý authenticator cũ và session theo policy của luồng.
-- Quyết định có thể truy vết mà không ghi bí mật recovery vào log.
+- Do not grant credential-change privileges without policy-accepted evidence.
+- Recovery grants are bounded to account, tenant, purpose, and transaction.
+- Single-use permissions have anti-reuse enforcement, including concurrent requests.
+- Losing a code-delivery channel does not automatically open a weaker branch.
+- Changing password does not implicitly allow removing MFA or binding a new passkey.
+- All changes handle old authenticators and sessions per flow policy.
+- Decisions are traceable without logging recovery secrets.
 
-Đây là các quyết định thiết kế trong bài học, không phải lời khẳng định mọi luật đều có cùng nội dung. Khi áp dụng tiêu chuẩn kỹ thuật, tổ chức còn phải kiểm tra đúng yêu cầu và điều kiện của tiêu chuẩn đã chọn.
+These are design decisions in this lesson, not a claim that every law contains the same rules. When applying technical standards, organizations must also inspect exact requirements and conditions of the selected standard.
 
-### 4.2. Những khác biệt cần cấu hình rõ
+### 4.2. Differences requiring explicit configuration
 
-Khu vực có thể ảnh hưởng đến kênh được hỗ trợ, nhà cung cấp, loại chứng cứ phù hợp, mẫu thông báo, hàng đợi helpdesk hoặc tuyến lưu dữ liệu. Các khác biệt này phải có nguồn quyết định và kiểm thử; không giấu chúng trong những nhánh `if country == ...` rải rác trong code.
+Region can affect supported channels, providers, eligible evidence types, notification templates, helpdesk queues, or data storage routes. These differences must have a decision source and tests; do not hide them inside scattered `if country == ...` branches in code.
 
-Ví dụ: hai tenant cùng dùng một mức xác minh nội bộ, nhưng tenant thứ nhất cho phép dịch vụ xác minh A còn tenant thứ hai chỉ cho phép dịch vụ B. Nếu dịch vụ B lỗi, không được tự gửi chứng cứ sang A chỉ vì A đang hoạt động.
+For example: two tenants share the same internal verification level, yet tenant one permits verification service A while tenant two permits only service B. If service B fails, do not automatically send evidence to A merely because A is up.
 
-Một thay đổi giao diện như chuyển sang tiếng Việt không được tự đổi phương thức xác minh. Thay đổi route cloud để giảm độ trễ cũng không được tự thay cơ chế thu hồi session.
+A UI change such as switching to Vietnamese must not change verification methods. Switching cloud routes to cut latency also must not alter session revocation mechanisms.
 
-## 5. Một số ví dụ pháp lý cần đọc đúng phạm vi
+## 5. Legal examples that must be read with exact scope
 
-### 5.1. EU: phạm vi áp dụng và việc chuyển dữ liệu là hai câu hỏi
+### 5.1. EU: applicability scope and data transfers are two questions
 
-GDPR Điều 3 xác định phạm vi áp dụng theo những điều kiện cụ thể; quốc tịch hoặc IP không thay thế phép đánh giá này. Chương V, bắt đầu từ Điều 44, quy định việc chuyển dữ liệu tới nước thứ ba hoặc tổ chức quốc tế. Không diễn giải thành lệnh cấm chung mọi xử lý ngoài EU. Xem [GDPR trên EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
+GDPR Article 3 defines territorial scope under specific conditions; nationality or IP does not replace that assessment. Chapter V, starting at Article 44, governs transfers of data to third countries or international organizations. Do not interpret it as a blanket ban on all processing outside the EU. See [GDPR on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng).
 
-Trong recovery, hãy xác định pháp nhân xử lý, bên nhận chứng cứ, mục đích và tuyến dữ liệu trước khi chọn provider. Kết quả đánh giá phải gắn với hoạt động cụ thể; không chỉ gắn nhãn “tài khoản châu Âu”.
+In recovery, identify processing entities, evidence recipients, purposes, and data routes before choosing providers. Assessment results must attach to concrete activities, not merely a label like "European account".
 
-EDPB Guidelines 05/2021, phiên bản 2.0, dùng ba tiêu chí tích lũy để nhận diện một hoạt động chuyển dữ liệu. Ví dụ 11 phân tích truy cập từ xa của một processor ở nước thứ ba vào dữ liệu tại EU. Không được suy mọi nhân viên truy cập khi đi nước ngoài đều thuộc cùng tình huống đó; ví dụ 8 phân biệt nhân viên là bộ phận của cùng controller. Xem [EDPB — Guidelines 05/2021](https://www.edpb.europa.eu/system/files/documents/2023-02/edpb_guidelines_05-2021_interplay_between_the_application_of_art3-chapter_v_of_the_gdpr_v2_en_0.pdf).
+EDPB Guidelines 05/2021, version 2.0, uses three cumulative criteria to identify a data transfer. Example 11 analyzes remote access by a third-country processor to data in the EU. Do not infer every employee accessing data while abroad falls into the same scenario; Example 8 distinguishes employees forming part of the same controller. See [EDPB — Guidelines 05/2021](https://www.edpb.europa.eu/system/files/documents/2023-02/edpb_guidelines_05-2021_interplay_between_the_application_of_art3-chapter_v_of_the_gdpr_v2_en_0.pdf).
 
-### 5.2. Việt Nam: dùng đúng bối cảnh văn bản đang có hiệu lực
+### 5.2. Vietnam: use accurate context of currently effective instruments
 
-Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15 và Nghị định 356/2025/NĐ-CP cùng có hiệu lực từ 01/01/2026, theo thông tin trên Cổng Thông tin điện tử Chính phủ. Một thiết kế được lập trong năm 2026 cần đối chiếu hệ thống văn bản áp dụng tại thời điểm triển khai, thay vì giữ nguyên một checklist cũ chưa rà soát. Xem [Luật 91/2025/QH15](https://chinhphu.vn/?docid=214590&pageid=27160) và [Nghị định 356/2025/NĐ-CP](https://chinhphu.vn/?docid=216387&pageid=27160).
+The Personal Data Protection Law No. 91/2025/QH15 and Decree 356/2025/ND-CP both take effect on 2026-01-01, per the Government Portal. A design created in 2026 must cross-check the applicable legal instruments at deployment time rather than keeping an unreviewed legacy checklist. See [Law 91/2025/QH15](https://chinhphu.vn/?docid=214590&pageid=27160) and [Decree 356/2025/ND-CP](https://chinhphu.vn/?docid=216387&pageid=27160).
 
-Điều 3 của Luật đề cập phạm vi, mục đích và thời gian lưu trữ dữ liệu; Điều 20 quy định các trường hợp chuyển dữ liệu cá nhân xuyên biên giới cùng điều kiện liên quan. Không suy chỉ từ đó rằng mọi dữ liệu recovery phải ở một cloud region trong nước, hoặc rằng dùng cloud ngoài nước luôn được phép. Xem [toàn văn Luật trong Công báo](https://congbao.cdnchinhphu.vn/CongBaoCP/VanBan/2025/6/45578/57730-1-2025971-97291-2025-qh15.pdf).
+Article 3 of the Law addresses scope, purpose, and data retention duration; Article 20 governs cross-border personal data transfer cases and related conditions. Do not infer solely from this that all recovery data must sit in a domestic cloud region, or that using foreign clouds is always permitted. See [full Law text in the Official Gazette](https://congbao.cdnchinhphu.vn/CongBaoCP/VanBan/2025/6/45578/57730-1-2025971-97291-2025-qh15.pdf).
 
-Về triển khai, hồ sơ cần mô tả cả nơi nhận ảnh chứng cứ, nơi chạy dịch vụ phân tích, tuyến hỗ trợ và log. Việc đánh giá điều kiện, ngoại lệ hoặc nghĩa vụ hồ sơ phải dựa trên văn bản đầy đủ và bối cảnh thực tế.
+For implementation, documentation must describe where evidence photos go, where analysis services run, support routes, and logs. Assessing conditions, exceptions, or dossier obligations must rely on the complete texts and actual context.
 
-### 5.3. Singapore: xem riêng bảo vệ, lưu giữ và chuyển dữ liệu
+### 5.3. Singapore: examine protection, retention, and transfer separately
 
-Hướng dẫn của PDPC về các khái niệm chính trong PDPA phân biệt nghĩa vụ bảo vệ, giới hạn lưu giữ và giới hạn chuyển dữ liệu. Phần chuyển dữ liệu đề cập yêu cầu bảo vệ có mức tương đương khi chuyển ra ngoài Singapore theo điều kiện áp dụng. Không đồng nhất điều này với một yêu cầu chung lưu mọi dữ liệu trong Singapore. Xem [PDPC — Advisory Guidelines on Key Concepts in the PDPA](https://www.pdpc.gov.sg/-/media/Files/PDPC/PDF-Files/Advisory-Guidelines/AG-on-Key-Concepts/Advisory-Guidelines-on-Key-Concepts-in-the-PDPA-17-May-2022.pdf).
+PDPC advisory guidelines on key concepts in the PDPA distinguish protection obligations, retention limitation, and transfer limitation. The transfer section addresses requirements for comparable protection when transferring outside Singapore under applicable conditions. Do not equate this with a blanket requirement to store all data inside Singapore. See [PDPC — Advisory Guidelines on Key Concepts in the PDPA](https://www.pdpc.gov.sg/-/media/Files/PDPC/PDF-Files/Advisory-Guidelines/AG-on-Key-Concepts/Advisory-Guidelines-on-Key-Concepts-in-the-PDPA-17-May-2022.pdf).
 
-Trong thiết kế recovery, cùng một provider có thể tạo nhiều tuyến: gửi mã, hỗ trợ vận hành, log và sao lưu. Đánh giá cần theo tuyến thực tế và bên chịu trách nhiệm, không chỉ theo địa chỉ của trụ sở provider.
+In recovery designs, a single provider can create multiple routes: code delivery, operational support, logs, and backups. Assessment must follow actual routes and responsible parties, not merely the provider headquarters' address.
 
-### 5.4. Tiêu chuẩn kỹ thuật không thay thế đánh giá luật áp dụng
+### 5.4. Technical standards do not replace applicable-law assessment
 
-NIST SP 800-63B-4 là hướng dẫn về xác thực và quản lý authenticator; mục 4.2 xử lý account recovery. Một tổ chức có thể lựa chọn hoặc phải áp dụng nó trong bối cảnh cụ thể, nhưng không được gọi nó là luật bắt buộc cho mọi tài khoản trên toàn cầu. Xem [NIST SP 800-63B-4 — bản công bố chính thức](https://csrc.nist.gov/pubs/sp/800/63/B/4/final).
+NIST SP 800-63B-4 is guidance on authentication and authenticator management; Section 4.2 covers account recovery. An organization may adopt it or be required to apply it in specific contexts, but must not call it mandatory law for every account globally. See [NIST SP 800-63B-4 — official publication](https://csrc.nist.gov/pubs/sp/800/63/B/4/final).
 
-Ba ví dụ khu vực trên minh họa cách chuyển câu hỏi pháp lý thành đầu vào thiết kế. Chúng không bao phủ mọi yêu cầu chuyên ngành, luật khác có liên quan hoặc mọi lãnh thổ mà sản phẩm có thể phục vụ.
+The three regional examples above illustrate translating legal questions into design inputs. They do not cover every sector requirement, other relevant laws, or every jurisdiction a product may serve.
 
-## 6. Xác định policy từ dữ liệu đáng tin cậy
+## 6. Resolve policy from trustworthy data
 
-Một policy resolver không nên nhận `country=XX` từ request rồi chọn ngay quy trình recovery. Request có thể cung cấp tín hiệu, nhưng quyết định cần tham chiếu dữ liệu có thẩm quyền từ backend và hồ sơ áp dụng đã được quản lý.
+A policy resolver should not take `country=XX` from a request and immediately select a recovery workflow. Requests may supply signals, yet decisions must reference authoritative backend data and managed applicability records.
 
-Quy trình minh họa:
+Illustrative flow:
 
 ```text
-Nhận yêu cầu
-    → tìm account và tenant theo cơ chế không tiết lộ tài khoản
-    → lấy pháp nhân, policy và phạm vi xử lý từ nguồn backend
-    → thêm tín hiệu rủi ro của request, không dùng nó thay metadata
-    → xác định các ràng buộc cùng có hiệu lực
-    → tìm phương án đáp ứng đồng thời các ràng buộc
-    → đủ điều kiện: tạo recovery transaction có phạm vi
-    → chưa đủ: chọn trạng thái chờ, chuyển cấp hoặc từ chối phù hợp
+Receive request
+    → look up account and tenant without disclosing account existence
+    → fetch legal entity, policy, and processing scope from backend sources
+    → add request risk signals without letting them replace metadata
+    → identify simultaneously active constraints
+    → find plans satisfying all constraints simultaneously
+    → eligible: create scoped recovery transaction
+    → ineligible: choose controlled wait, escalation, or rejection
 ```
 
-Không công khai cho người gọi biết account thuộc tenant nào hoặc có policy đặc biệt nào chỉ qua khác biệt thông báo. Những thông tin cần cho quyết định backend không nhất thiết cần trả về ở API public.
+Do not disclose to callers which tenant an account belongs to or which special policies apply via differing messages. Data needed for backend decisions does not necessarily belong in public API responses.
 
-### 6.1. Thiếu hoặc mâu thuẫn dữ liệu
+### 6.1. Missing or conflicting data
 
-Ví dụ hồ sơ hợp đồng cho phép một tuyến xử lý, nhưng danh mục provider chưa có tuyến hợp lệ cho việc nhận chứng cứ ở thời điểm yêu cầu. Không tự chọn “global default” hoặc cho người dùng tự đổi quốc gia để bỏ qua xung đột.
+Suppose a contract record permits a processing route, yet the provider catalog currently has no valid route for receiving evidence at request time. Do not pick a "global default" or let users change their country to bypass the conflict.
 
-Một kết quả có kiểm soát có thể là `POLICY_REVIEW_REQUIRED`, trong đó backend ghi mã lý do nội bộ và giao diện cung cấp hướng dẫn hỗ trợ phù hợp. Trạng thái này không chứng minh có gian lận; nó thể hiện hệ thống chưa đủ căn cứ để thực hiện một thao tác nhạy cảm.
+A controlled result can be `POLICY_REVIEW_REQUIRED`, where the backend logs an internal reason code and the UI provides suitable support guidance. This status does not prove fraud; it indicates the system lacks sufficient basis to perform a sensitive operation.
 
-Nếu người dùng thực sự chuyển nơi cư trú hoặc thay quan hệ dịch vụ, cập nhật hồ sơ phải qua quy trình riêng với nguồn dữ liệu và kiểm tra thích hợp. Không cho thay hồ sơ áp dụng pháp lý như một bước phụ chưa xác minh trong chính luồng recovery.
+If a user genuinely relocates or changes service relationships, updating profile records must go through a dedicated workflow with proper data sources and checks. Do not allow changing legal applicability profiles as an unverified side step inside the recovery flow itself.
 
-## 7. Kết hợp ràng buộc: không chỉ xếp thứ tự các quốc gia
+## 7. Combining constraints: not just ranking countries
 
-Giả sử một transaction có ba ràng buộc nội bộ đã được xác nhận:
+Suppose a transaction has three confirmed internal constraints:
 
-1. Loại tài khoản chỉ được thay MFA bằng các phương án đã duyệt trong bộ phương thức H.
-2. Tenant chỉ cho phép nhóm provider P xử lý chứng cứ.
-3. Dữ liệu loại D chỉ được đi qua các tuyến T đã được phê duyệt.
+1. The account class may replace MFA only via approved options in method set H.
+2. The tenant allows only provider group P to handle evidence.
+3. Data class D may travel only over approved routes T.
 
-Phương án khả thi phải thỏa cả ba điều kiện, đồng thời đáp ứng khả năng kỹ thuật hiện tại. Một phương án trong H nhưng dùng provider ngoài P vẫn không phù hợp. Một provider trong P không được dùng nếu tuyến cụ thể không thuộc T.
+A feasible plan must satisfy all three conditions while meeting current technical capabilities. An option in H using a provider outside P remains ineligible. A provider in P cannot be used if the specific route is not in T.
 
-Có thể mô tả bài toán bằng tập các phương án:
+The problem can be framed as a set of plans:
 
 ```text
 FeasiblePlans = {
-  plan | đáp ứng yêu cầu xác minh
-         và đáp ứng policy tenant
-         và có tuyến dữ liệu được cho phép
-         và kênh có khả năng hoạt động
-         và thỏa điều kiện vận hành
+  plan | meets verification requirements
+         and meets tenant policy
+         and has permitted data routes
+         and channel is operational
+         and meets operational conditions
 }
 ```
 
-Mỗi phần tử là một **kế hoạch hoàn chỉnh**, không chỉ là tên một yếu tố. Nếu policy đòi tổ hợp hai bằng chứng, không lấy giao của các tập “tên yếu tố” rồi làm mất điều kiện kết hợp. Có email trong hai danh sách không có nghĩa một email riêng lẻ đã tạo ra kế hoạch hợp lệ.
+Each element is a **complete plan**, not merely a factor name. If policy requires a combination of two proofs, do not intersect sets of "factor names" and lose the combination requirement. Email appearing in two lists does not mean email alone forms a valid plan.
 
-“Chọn policy nghiêm nhất” cũng chưa phải thuật toán đủ rõ. Một policy cấm một loại thu thập, policy khác yêu cầu loại chứng cứ đó; hai điều kiện có thể không có phương án thỏa đồng thời. Khi đó phải giải quyết xung đột hoặc dừng thao tác, không tự ghép thành một policy mới chưa được đánh giá.
+"Pick the strictest policy" is also not a clear enough algorithm. One policy forbids a type of collection while another requires that exact evidence; the two conditions may have zero simultaneously valid plans. In that case, resolve the conflict or halt the operation rather than synthesizing an unassessed hybrid policy.
 
-## 8. Gắn policy với transaction và kiểm tra lại khi thực thi
+## 8. Bind policy to transactions and re-verify at execution
 
-Khi tạo transaction, lưu phiên bản policy, phạm vi account/tenant, loại recovery, phương án được chọn và các tham chiếu tuyến xử lý. Các dữ liệu này giúp giải thích quyết định và ngăn một request sau tự đổi khu vực để nhận quyền khác.
+When creating a transaction, save policy version, account/tenant scope, recovery type, selected plan, and processing route references. This data helps explain decisions and prevents a later request from switching regions to obtain different privileges.
 
-Tuy nhiên, lưu snapshot không có nghĩa bỏ qua mọi thay đổi đến khi transaction hết hạn. Nếu một provider bị đình chỉ, một tuyến bị thu hồi quyền sử dụng hoặc xuất hiện rủi ro mới, bước thực thi phải kiểm tra điều kiện hiện hành có liên quan.
+However, saving a snapshot does not mean ignoring changes until transaction expiration. If a provider is suspended, a route loses approval, or new risk emerges, execution must verify relevant current conditions.
 
-Một quy tắc thiết kế hợp lý là:
+A sound design rule is:
 
-> Dùng snapshot để giữ nguyên ngữ cảnh và ranh giới quyền đã cấp; dùng kiểm tra hiện hành để không tiếp tục một kế hoạch đã bị thu hồi hoặc không còn đủ điều kiện. Nếu cần phương án mới, tạo hoặc phê duyệt lại kế hoạch theo quy trình có kiểm soát.
+> Use snapshots to preserve context and boundaries of granted permissions; use current checks to avoid continuing a plan that was revoked or lost eligibility. If a new option is needed, create or re-approve a plan under a controlled process.
 
-Các tình huống quan trọng:
+Important scenarios:
 
-| Thay đổi giữa luồng | Hành vi cần định nghĩa trong policy |
+| Mid-flow change | Behavior to define in policy |
 | --- | --- |
-| Người dùng đổi ngôn ngữ | Đổi cách trình bày; không đổi quyền xác minh |
-| IP chuyển sang nước khác | Đánh giá rủi ro; không tự thay phạm vi pháp lý của account |
-| Provider bị thu hồi phê duyệt | Không gửi mới theo tuyến đó; xử lý transaction đang chờ theo kế hoạch sự cố |
-| Policy mới yêu cầu xác minh bổ sung | Xác định transaction nào cần đánh giá lại; không âm thầm bỏ điều kiện mới |
-| Người dùng xin dùng kênh khác | Chọn lại trong các phương án được phép và kiểm soát tính hợp lệ của proof cũ |
-| Hệ thống chuyển vùng xử lý | Giữ ràng buộc dữ liệu và trạng thái chống replay; kiểm tra tuyến dự phòng đã duyệt |
+| User switches language | Change presentation; do not change verification permissions |
+| IP shifts to another country | Evaluate risk; do not automatically alter account legal scope |
+| Provider approval revoked | Stop new dispatches on that route; handle pending transactions per incident plan |
+| New policy requires extra verification | Identify which transactions need re-evaluation; do not silently skip new rules |
+| User asks to use another channel | Re-select within permitted plans and control validity of old proof |
+| System fails over processing region | Preserve data constraints and anti-replay state; verify approved fallback routes |
 
-## 9. Hồ sơ cấu hình khu vực minh họa
+## 9. Illustrative regional configuration profile
 
-YAML sau là mô hình tài liệu thiết kế, không phải schema YAML bài học, không phải cấu hình đang được triển khai và không chứng nhận một tuyến đáp ứng luật. Các mã profile, method set và approval là mã nội bộ giả định.
+The YAML below is a design documentation model, not a lesson YAML schema, not a live deployed configuration, and not a certification that a route complies with law. Profile IDs, method sets, and approvals are synthetic internal identifiers.
 
 ```yaml
 profileId: customer-recovery-profile-example
@@ -222,148 +222,148 @@ assessment:
   endToEndTestsCompleted: false
 ```
 
-`state: draft` và các giá trị đánh giá `false` cố ý cho biết ví dụ chưa được phê duyệt hoặc kiểm thử. Không thay chúng thành `true` chỉ vì đã tạo được tệp cấu hình.
+`state: draft` and `false` assessment values intentionally show the example is not yet approved or tested. Do not flip them to `true` simply because a config file was created.
 
-Các tham chiếu trong cấu hình phải được giải quyết tới đối tượng có chủ sở hữu và phiên bản. Một chuỗi `approved-routes-example` không tự thực thi bất cứ giới hạn nào; backend, adapter, cơ sở hạ tầng và công cụ hỗ trợ phải cùng tôn trọng quyết định đó.
+References in the configuration must resolve to owned, versioned objects. A string like `approved-routes-example` enforces nothing on its own; backends, adapters, infrastructure, and support tools must all honor that decision.
 
-## 10. Vẽ tuyến dữ liệu cho toàn bộ recovery
+## 10. Mapping data routes for the entire recovery flow
 
-Nơi đặt database chính chỉ là một phần của bức tranh. Recovery thường đi qua API gateway, bộ giới hạn, dịch vụ đánh giá rủi ro, provider gửi tin, công cụ hỗ trợ, kho chứng cứ và hệ thống quan sát. Mỗi thành phần có thể xử lý một loại dữ liệu khác nhau ở một địa điểm khác nhau.
+Primary database placement is only part of the picture. Recovery typically traverses API gateways, rate limiters, risk evaluation services, messaging providers, support tools, evidence stores, and observability systems. Each component may process a different data type in a different location.
 
-| Tuyến | Dữ liệu cần kiểm kê | Câu hỏi ràng buộc khu vực |
+| Route | Data to inventory | Regional constraint questions |
 | --- | --- | --- |
-| Client → recovery backend | Định danh, tín hiệu request, proof được nhập | Backend nào nhận dữ liệu; edge có ghi request body không? |
-| Backend → email/SMS provider | Địa chỉ liên hệ, mã hoặc liên kết theo thiết kế | Provider và tuyến xử lý nào được duyệt; log của họ chứa gì? |
-| Client/backend → dịch vụ xác minh | Tài liệu, ảnh hoặc kết quả xác minh tùy phương án | Dữ liệu có được gửi vào đúng nơi và đúng mục đích không? |
-| Backend → hệ thống chống lạm dụng | Tín hiệu mạng, thiết bị, account hoặc transaction | Dữ liệu có được giảm thiểu; tuyến phân tích có trong phạm vi đánh giá không? |
-| Helpdesk → kho chứng cứ | Tài liệu, quyết định và lịch sử thao tác | Ai được xem, từ đâu, với quyền nào; có khả năng tải xuống không? |
-| Dịch vụ → log, trace, cảnh báo | Mã transaction, mã lý do, lỗi và metadata | Có vô tình xuất bí mật hoặc dữ liệu nhạy cảm sang hệ thống quan sát khác vùng không? |
-| Kho dữ liệu → backup hoặc DR | Bản sao và trạng thái khôi phục | Backup ở đâu; restore có đưa dữ liệu hoặc token cũ trở lại trạng thái sử dụng được không? |
+| Client → recovery backend | Identifiers, request signals, entered proofs | Which backend receives data; does edge log request bodies? |
+| Backend → email/SMS provider | Contact addresses, codes, or links per design | Which providers and routes are approved; what do their logs retain? |
+| Client/backend → verification service | Documents, photos, or verification outcomes per option | Is data sent to the right place and for the right purpose? |
+| Backend → anti-abuse system | Network, device, account, or transaction signals | Is data minimized; is the analytics route within assessed scope? |
+| Helpdesk → evidence store | Documents, decisions, and action history | Who can view, from where, with what permissions; is download allowed? |
+| Services → logs, traces, alerts | Transaction IDs, reason codes, errors, and metadata | Are secrets or sensitive data accidentally exported to cross-region observability? |
+| Data store → backup or DR | Copies and recovery state | Where do backups sit; can restores reactivate old data or tokens? |
 
-Mỗi tuyến nên có bản ghi gồm loại dữ liệu, bên gửi, bên nhận, nơi xử lý, nơi lưu, quyền truy cập, mục đích, chính sách lưu giữ, căn cứ phê duyệt và điều kiện failover. Nếu một trường chưa rõ, đánh dấu chưa rõ và giao owner xác minh; không coi nó là “không có chuyển dữ liệu”.
+Each route should have a record specifying data type, sender, receiver, processing location, storage location, access controls, purpose, retention policy, approval basis, and failover conditions. If a field is unknown, mark it unknown and assign an owner to verify; do not treat it as "no data transfer".
 
-### 10.1. Mã hóa không thay thế đánh giá tuyến
+### 10.1. Encryption does not replace route assessment
 
-Mã hóa truyền tải và lưu trữ là các biện pháp bảo vệ quan trọng trong thiết kế. Chúng không tự giải quyết mọi câu hỏi về bên nhận, quyền truy cập, mục đích hoặc việc chuyển dữ liệu. Cần biết ai có khóa và ai có thể xem dữ liệu sau giải mã.
+Encryption in transit and at rest are important safeguards in design. They do not themselves answer all questions about recipients, access controls, purposes, or data transfers. One must know who holds keys and who can view data after decryption.
 
-Tương tự, ký hiệu “data residency” trong hợp đồng cần được đọc đúng phạm vi. Một cam kết về nơi lưu có thể khác cam kết về mọi nơi xử lý, hỗ trợ từ xa hoặc sao lưu. Kiến trúc phải thực thi đúng điều đã cam kết, không tự mở rộng hoặc thu hẹp ý nghĩa của từ đó.
+Similarly, "data residency" terms in contracts must be read at exact scope. A commitment on storage location may differ from commitments on all processing locations, remote support, or backups. Architecture must enforce what was committed without arbitrarily expanding or narrowing the term's meaning.
 
-### 10.2. Log toàn cầu có thể phá vỡ ý định thiết kế
+### 10.2. Global logs can break design intent
 
-Giả sử ảnh chứng cứ được giữ trong một kho đã duyệt, nhưng lỗi HTTP từ adapter bị ghi kèm request body vào log tập trung. Vùng lưu kho chính vẫn đúng mà tuyến log đã phát sinh một bản sao ngoài dự kiến.
+Suppose evidence photos are kept in an approved store, yet adapter HTTP errors log full request bodies into centralized logging. The primary store region remains right while the log route created an unintended copy.
 
-Cách xử lý là thiết kế schema log theo trường cho phép, che hoặc loại dữ liệu nhạy cảm trước khi xuất và kiểm tra cả proxy, APM, dead-letter queue lẫn công cụ hỗ trợ. Không chỉ thêm một dòng “không log OTP” vào tài liệu rồi giả định mọi lớp đã tuân thủ.
+The fix is designing allowlist log schemas, redacting or stripping sensitive fields before emission, and checking proxies, APMs, dead-letter queues, and support tools. Do not just add a line "do not log OTPs" to docs and assume all layers comply.
 
-## 11. Kênh email, SMS và phương án thay thế
+## 11. Email, SMS channels, and alternatives
 
-### 11.1. Khả năng gửi được không đồng nghĩa đủ quyền xác minh
+### 11.1. Deliverability does not equal verification sufficiency
 
-Một SMS được provider chấp nhận không chứng minh người dùng đã nhận nó. Một delivery receipt cũng không tự chứng minh đúng chủ tài khoản đang kiểm soát thiết bị. Kết quả gửi là dữ liệu vận hành; quyền khôi phục phải đến từ bước kiểm tra proof và policy của phương án.
+An SMS accepted by a provider does not prove the user received it. A delivery receipt also does not prove the rightful account owner controls the device. Delivery outcomes are operational data; recovery authorization must come from checking proofs and method policy.
 
-Trong từng thị trường, cần kiểm tra khả năng hoạt động thực tế của tuyến gửi: điểm đến được hỗ trợ, các điều kiện sử dụng sender, thời gian xử lý, giới hạn gửi và cách phản hồi lỗi. Các quy tắc telecom cụ thể phải được xác minh với nguồn có thẩm quyền và hợp đồng provider, không lấy ví dụ của thị trường khác để áp dụng mặc định.
+In each market, verify practical delivery capabilities of the sending route: supported destinations, sender registration conditions, processing latency, sending limits, and error reporting. Specific telecom rules must be verified against authoritative sources and provider contracts, not copied by default from another market's example.
 
-Nếu cần thêm provider dự phòng, phê duyệt cả provider và tuyến trước khi sử dụng. “Cùng gửi SMS” không bảo đảm hai nhà cung cấp có cùng nơi xử lý, nhà thầu phụ, log hoặc điều kiện hợp đồng.
+If a fallback provider is needed, approve both the provider and route beforehand. "Both send SMS" does not guarantee two providers share processing locations, subcontractors, logs, or contract terms.
 
-### 11.2. Resend và chuyển kênh vẫn thuộc cùng mô hình chống lạm dụng
+### 11.2. Resend and channel switching belong to the same anti-abuse model
 
-Một người có thể thử gửi mã từ nhiều IP, thay endpoint hoặc chọn ngôn ngữ khác để né giới hạn. Các biến thể đó không nên tạo vô hạn transaction mới hoặc tách rời bộ đếm quan trọng của account và luồng.
+Someone may try requesting codes from multiple IPs, switching endpoints, or picking another language to evade limits. Those variants should not create unbounded new transactions or split key account and flow counters.
 
-Policy phải quy định rõ việc resend giữ hay thay proof, proof cũ còn hiệu lực không, số lần thử được tính thế nào và request nào có quyền chuyển kênh. Không giữ đồng thời nhiều mã hợp lệ ngoài ý định thiết kế chỉ để xử lý vấn đề chậm gửi.
+Policy must specify whether resends keep or replace proofs, whether old proofs stay valid, how attempt counts accumulate, and which requests may switch channels. Do not keep multiple concurrent valid codes unintended by design merely to work around slow delivery.
 
-Khi chuyển từ SMS sang một phương án khác, cần đánh giá lại kế hoạch hoàn chỉnh. Không thay SMS bằng email theo từng bước nếu tổ hợp bằng chứng sau thay đổi không còn đáp ứng yêu cầu của việc thay MFA.
+When switching from SMS to another option, re-evaluate the complete plan. Do not swap SMS for email piecemeal if the post-switch evidence combination no longer satisfies MFA replacement requirements.
 
-### 11.3. Độ trễ không được âm thầm kéo dài bí mật
+### 11.3. Latency must not silently extend secrets
 
-Nếu một mã tới muộn, hệ thống vẫn phải kiểm tra thời hạn tại backend. Giao diện không thể làm mã hợp lệ trở lại bằng cách đổi múi giờ, đặt lại đồng hồ đếm ngược hoặc cho thêm thời gian sau mỗi lần mở trang.
+If a code arrives late, the backend must still enforce expiration. The UI cannot make a code valid again by changing time zones, resetting countdown clocks, or adding time upon each page reload.
 
-Thời hạn, số lần thử và cách resend là quyết định policy cần kiểm thử. Không có một giá trị TTL duy nhất đúng cho mọi loại recovery, kênh hoặc phạm vi tiêu chuẩn. Vấn đề độ trễ nên được xử lý bằng thiết kế phương án và vận hành kênh, thay vì tự gia hạn mọi mã đang tồn tại.
+Lifetimes, retry counts, and resend rules are policy decisions requiring tests. There is no single TTL correct for every recovery type, channel, or standard scope. Latency issues should be addressed through plan design and channel operations rather than auto-extending all live codes.
 
-## 12. Chứng cứ danh tính và helpdesk theo khu vực
+## 12. Identity evidence and helpdesk across regions
 
-### 12.1. Loại giấy tờ khác nhau không có nghĩa hạ mục tiêu xác minh
+### 12.1. Different document types do not mean lowering verification objectives
 
-Người dùng có thể không sở hữu loại giấy tờ phổ biến tại nơi nhóm phát triển làm việc. Tên, địa chỉ hoặc định dạng tài liệu cũng có thể khác. Một thiết kế chỉ chấp nhận một mẫu nội địa có thể khóa nhầm người dùng hợp lệ.
+Users might not hold document types common where the engineering team works. Names, addresses, or document formats can also differ. A design accepting only one domestic template can lock out legitimate users.
 
-Giải pháp không phải chấp nhận mọi ảnh tài liệu. Cần xác định phương án chứng cứ được phép, khả năng thẩm định, mục tiêu xác minh và tuyến xử lý cho từng nhóm trường hợp. Nếu có phương án thay thế, nó phải được phê duyệt theo mục tiêu bảo vệ tương ứng.
+The solution is not accepting arbitrary document photos. Define permitted evidence options, verification capability, verification objectives, and processing routes for each case group. If an alternative exists, it must be approved under the corresponding protective objective.
 
-Không mặc định thu hộ chiếu hoặc dữ liệu sinh trắc học từ mọi người yêu cầu recovery. Mỗi loại thu thập tạo thêm yêu cầu về tính cần thiết, bảo vệ dữ liệu, khả năng xử lý và lưu giữ. Khi chưa đủ điều kiện dùng loại chứng cứ đó, không chuyển trách nhiệm sang người dùng bằng một checkbox chung.
+Do not collect passports or biometrics by default from everyone requesting recovery. Each collection adds necessity, data protection, processing capability, and retention requirements. When conditions for using a given evidence type are unmet, do not shift liability onto users via a generic checkbox.
 
-### 12.2. Phân quyền hỗ trợ phải xét hành động và phạm vi dữ liệu
+### 12.2. Support permissions must evaluate actions and data scope
 
-Một nhân viên biết ngôn ngữ của người dùng chưa chắc có quyền xem tài liệu của tenant đó hoặc phê duyệt thay MFA. Có thể tách các khả năng: phiên dịch thông báo, kiểm tra tài liệu, đánh giá ngoại lệ và cấp quyền thực hiện thay đổi.
+An agent speaking the user's language does not necessarily have permission to view that tenant's documents or approve MFA replacement. Capabilities can be split: translating notices, reviewing documents, evaluating exceptions, and authorizing execution of changes.
 
-Một ma trận quyền nội bộ có thể kiểm tra đồng thời vai trò, tenant, loại hành động, tuyến hỗ trợ được duyệt và mức nhạy cảm của dữ liệu. Chỉ kiểm tra `role=SUPPORT` là quá ít cho một công cụ có thể chuyển quyền kiểm soát tài khoản.
+An internal permission matrix can check role, tenant, action type, approved support route, and data sensitivity simultaneously. Checking only `role=SUPPORT` is far too coarse for a tool that can transfer account control.
 
-| Thao tác helpdesk | Điều cần giới hạn trong thiết kế |
+| Helpdesk operation | What must be restricted in design |
 | --- | --- |
-| Hướng dẫn người dùng | Chỉ hiển thị dữ liệu cần cho hỗ trợ; không đọc hoặc yêu cầu cung cấp OTP qua kênh tùy ý |
-| Xem chứng cứ | Quyền theo vụ việc và loại dữ liệu; tuyến truy cập được duyệt |
-| Phê duyệt ngoại lệ | Người có thẩm quyền; tiêu chí và lý do có thể kiểm tra |
-| Khởi tạo bước recovery | Grant có purpose và phạm vi; không biến thành quyền đăng nhập thay người dùng |
-| Xử lý ca khẩn cấp | Quy trình đã định nghĩa; giới hạn thời gian và hành động; hậu kiểm phù hợp |
+| Guiding users | Display only support-needed data; never read or ask for OTPs over arbitrary channels |
+| Viewing evidence | Scoped per case and data type; approved access route |
+| Approving exceptions | Authorized individuals; auditable criteria and reasons |
+| Initiating recovery steps | Scoped, purposeful grants; never turn into login-as-user permission |
+| Handling emergencies | Defined workflow; time and action bounds; appropriate post-review |
 
-Nhân viên không nên sao chép chứng cứ sang ứng dụng chat cá nhân để nhờ đồng nghiệp ở khu vực khác xem giúp. Nếu cần chuyển cấp, dùng công cụ và tuyến đã được phê duyệt, kèm mức dữ liệu tối thiểu cho vai trò nhận.
+Staff should not copy evidence into personal chat apps to ask a colleague in another region for help. If escalation is needed, use approved tools and routes with minimal data for the receiving role.
 
-### 12.3. Giờ làm việc không đổi mức xác minh
+### 12.3. Business hours do not change verification thresholds
 
-Nếu hàng đợi phù hợp chỉ hoạt động trong giờ địa phương, người dùng cần được thông báo rõ khoảng chờ và cách theo dõi. Không tự giảm yêu cầu vì ca trực đêm thiếu nhân viên hoặc vì sắp vi phạm một SLA nội bộ.
+If an eligible queue operates only during local hours, clearly inform users of wait windows and tracking steps. Do not lower requirements because a night shift is short-staffed or an internal SLA is about to breach.
 
-Có thể cải thiện tính sẵn sàng bằng phương án dự phòng đã duyệt, tăng năng lực nhân sự hoặc giúp người dùng thiết lập phương tiện phục hồi trước khi có sự cố. Trải nghiệm tốt không đòi hỏi mở một đường tắt thiếu kiểm soát.
+Availability can be improved via approved backup options, staffing capacity, or helping users set up recovery methods before incidents occur. Good user experience does not require opening an uncontrolled shortcut.
 
-## 13. Ngôn ngữ, múi giờ và khả năng tiếp cận
+## 13. Language, time zones, and accessibility
 
-### 13.1. Ngôn ngữ phục vụ hiểu đúng hành động
+### 13.1. Language serves accurate action comprehension
 
-Thông báo cần giúp người dùng phân biệt đang đặt lại mật khẩu, thay MFA, đăng ký passkey hay xử lý nghi bị chiếm đoạt. Bản dịch không được đổi ý nghĩa quyền sẽ cấp hoặc bỏ mất cảnh báo quan trọng.
+Notices must help users distinguish resetting a password, replacing MFA, enrolling a passkey, or handling suspected compromise. Translations must not alter the meaning of granted privileges or drop critical warnings.
 
-Các đường dẫn hỗ trợ phải phù hợp với sản phẩm và ngôn ngữ được công bố. Không tạo số điện thoại địa phương giả hoặc hứa hỗ trợ mọi múi giờ khi chưa có dịch vụ tương ứng. Khi một ngôn ngữ chưa được hỗ trợ, nêu lựa chọn thực tế trong quy trình đã duyệt.
+Support links must match published products and languages. Do not fabricate local phone numbers or promise 24/7 timezone coverage when no matching service exists. When a language is unsupported, present realistic options within the approved workflow.
 
-### 13.2. Thời gian dùng cho bảo vệ phải được đánh giá tại server
+### 13.2. Security-relevant timestamps must be evaluated on the server
 
-Một mô hình triển khai có thể lưu các mốc như `issuedAt`, `expiresAt`, `approvedAt` và `consumedAt` dưới dạng thời điểm thống nhất, sau đó đổi sang múi giờ người dùng để hiển thị. Trong Java, `Instant` phù hợp để biểu diễn thời điểm tuyệt đối; cách định dạng giao diện là trách nhiệm riêng.
+An implementation model can store milestones such as `issuedAt`, `expiresAt`, `approvedAt`, and `consumedAt` as unified instants, converting to user time zones for display. In Java, `Instant` suits representing absolute points in time; UI formatting is a separate concern.
 
-Ví dụ, thông báo có thể hiển thị cả ngày, giờ và múi giờ khi nói về lịch hẹn hỗ trợ. Nhưng quyết định grant hết hạn phải dựa trên thời gian backend đáng tin cậy và policy, không dựa trên chuỗi ngày giờ do client gửi.
+For instance, a notice can display date, time, and time zone for a support appointment. Yet grant expiration decisions must rely on trustworthy backend time and policy, never client-submitted date-time strings.
 
-Cần phân biệt thời hạn proof, thời gian chờ vận hành, cửa sổ đánh giá rủi ro và thời hạn lưu dữ liệu. Chúng có mục đích khác nhau. Gia hạn ticket hỗ trợ không tự gia hạn reset token; hết hạn token cũng không tự có nghĩa phải xóa ngay mọi dấu quyết định liên quan.
+Distinguish proof lifetimes, operational wait windows, risk evaluation windows, and data retention durations. They serve different purposes. Extending a support ticket does not auto-extend a reset token; token expiration also does not mean immediately deleting all related decision traces.
 
-### 13.3. Khả năng tiếp cận cần được thiết kế thành phương án
+### 13.3. Accessibility must be designed as an option
 
-Một người không dùng được cuộc gọi thoại hoặc không thực hiện được một bước giao diện vẫn cần có đường hỗ trợ phù hợp với mục tiêu xác minh. Không coi khó khăn tiếp cận là tín hiệu gian lận; cũng không tự bỏ bước bảo vệ để xử lý nhanh.
+Someone unable to use voice calls or complete a UI step still needs a support path meeting verification objectives. Do not treat accessibility barriers as fraud signals; neither drop safeguards to move faster.
 
-Đánh giá phương án thay thế từ trước và kiểm thử trải nghiệm ở các ngôn ngữ, kích thước màn hình, công cụ hỗ trợ và loại kênh có trong phạm vi sản phẩm. Nếu có nghĩa vụ pháp lý về khả năng tiếp cận tại một thị trường, ghi nguồn cụ thể trong hồ sơ áp dụng; không suy tất cả nơi có cùng yêu cầu.
+Assess alternatives upfront and test experiences across in-scope languages, screen sizes, assistive tools, and channel types. If accessibility legal duties exist in a market, record exact sources in the applicability dossier; do not assume every location shares the same requirements.
 
-## 14. Failover khu vực, trạng thái dùng một lần và session
+## 14. Regional failover, single-use state, and sessions
 
-### 14.1. Một kế hoạch DR cần bảo vệ cả dữ liệu lẫn quyền
+### 14.1. A DR plan must protect both data and privileges
 
-Khi vùng xử lý chính gặp sự cố, hệ thống có thể chuyển request sang vùng dự phòng. Trước đó phải biết vùng dự phòng được phép xử lý loại dữ liệu nào, có đủ policy và trạng thái nào, có tuyến provider nào được duyệt và cách duy trì các bất biến an toàn.
+When a primary processing region fails, the system may route requests to a standby region. Beforehand, one must know which data classes the standby region may process, which policies and states it holds, which provider routes are approved, and how security invariants remain intact.
 
-Một cờ `allowFailover=true` không đủ. Cần mô tả cả tuyến dữ liệu, quyền vận hành và giao thức trạng thái trong tình huống lỗi.
+A flag `allowFailover=true` is insufficient. Specify data routes, operational permissions, and state protocols under failure conditions.
 
-| Rủi ro khi chuyển vùng | Hậu quả có thể xảy ra | Điều cần kiểm tra |
+| Risk during region failover | Possible consequence | What to verify |
 | --- | --- | --- |
-| Bản sao trạng thái tiêu thụ bị chậm | Grant đã dùng được chấp nhận lại | Nơi có thẩm quyền quyết định và cách xử lý trạng thái chưa chắc chắn |
-| Bộ đếm thử mã bị tách theo vùng | Đối phương có thêm lượt thử bằng cách đổi vùng | Phạm vi bộ đếm và chiến lược nhất quán phù hợp |
-| Key hoặc policy khác phiên bản | Một vùng chấp nhận grant bị vùng khác từ chối | Phiên bản, quá trình luân chuyển và điều kiện từ chối an toàn |
-| Provider dự phòng chưa được duyệt | Dữ liệu được gửi sang tuyến không nằm trong phạm vi cho phép | Catalog tuyến và kiểm tra trước lúc gửi |
-| Restore backup cũ | Khôi phục credential hoặc grant đã bị thu hồi | Quy trình đối soát trạng thái thu hồi và xử lý dữ liệu phục hồi |
-| Session store cập nhật chậm | Token cũ tiếp tục được một service chấp nhận | Cơ chế thu hồi, cache và cửa sổ hiệu lực đã cam kết |
+| Consumption state replication lags | Already-used grant accepted again | Authoritative decision point and handling of uncertain states |
+| Code-attempt counters split by region | Adversary gets extra guesses by switching regions | Counter scope and suitable consistency strategy |
+| Key or policy version drift | One region accepts a grant another region rejects | Versioning, rotation process, and fail-safe rejection |
+| Standby provider unapproved | Data sent over an out-of-scope route | Route catalog and pre-send checks |
+| Old backup restored | Revoked credentials or grants resurrected | Revocation-state reconciliation and restored-data handling |
+| Session store updates lag | Old tokens continue accepted by a service | Revocation mechanisms, caches, and committed validity windows |
 
-Trong hệ thống phân tán, phải xác định rõ nơi có quyền tiêu thụ grant và cách đạt hành vi đúng khi có tranh chấp hoặc mất liên lạc. Không tuyên bố “đúng một lần toàn cầu” chỉ vì từng database có transaction cục bộ.
+In distributed systems, explicitly define where authority sits to consume a grant and how correctness is achieved under contention or partitions. Do not claim "globally once" merely because each database has local transactions.
 
-Nếu vùng dự phòng không thể biết chắc một grant đã bị tiêu thụ hay chưa, phương án an toàn cho thao tác nhạy cảm có thể là trì hoãn hoặc yêu cầu khởi động lại theo quy trình. Cần ghi quyết định đó trong thiết kế và thông báo cho người dùng phù hợp, không tự mở quyền vì muốn giữ tỉ lệ thành công.
+If a standby region cannot confirm whether a grant was consumed, the safe choice for sensitive actions may be delaying or requiring workflow restart. Record that decision in design and inform users appropriately rather than opening privileges just to preserve success rates.
 
-### 14.2. Khôi phục credential không kết thúc việc bảo vệ tài khoản
+### 14.2. Credential recovery does not end account protection
 
-Sau thay mật khẩu, MFA hoặc đăng ký passkey mới, phải xử lý quyền tiếp tục truy cập theo policy của luồng. Một ca mất thiết bị khác với một ca nghi đối phương đang có session; không dùng duy nhất vị trí địa lý để quyết định session nào đáng tin.
+After password change, MFA change, or new passkey registration, handle ongoing access per flow policy. A lost-device case differs from a case where an adversary may hold an active session; do not rely solely on geographic location to decide which sessions are trustworthy.
 
-Liệt kê session web, mobile, refresh token, access token và phiên liên kết với IdP nếu có. Xác định nơi thực thi thu hồi và độ trễ chấp nhận được. Kiểm thử token cũ ở các service và vùng xử lý liên quan; việc một vùng đã xóa bản ghi không chứng minh mọi vùng đều ngừng chấp nhận nó.
+List web sessions, mobile sessions, refresh tokens, access tokens, and IdP-linked sessions if applicable. Define enforcement points and acceptable latency. Test old tokens across relevant services and regions; one region deleting a record does not prove every region stopped accepting it.
 
-Khi người dùng đi du lịch, có thể xuất hiện session hợp lệ ở nhiều nơi. Thu hồi cần theo policy và bằng chứng rủi ro, không chỉ xóa mọi session có quốc gia khác hồ sơ cư trú rồi coi đó là đã loại bỏ đối phương.
+When users travel, valid sessions may exist across multiple locations. Revocation should follow policy and risk evidence, rather than wiping every session whose country differs from residency and calling the adversary eliminated.
 
-## 15. Thuật toán chọn kế hoạch: ví dụ ở mức thiết kế
+## 15. Plan selection algorithm: design-level example
 
-Đoạn dưới là pseudocode mô tả thứ tự quyết định, không phải mã production hay cách tự động xác định luật áp dụng. `applicabilityProfile` đến từ hồ sơ backend đã được quản lý; nó không được tạo trực tiếp từ `Accept-Language`, IP hoặc trường quốc gia tùy ý của client.
+Below is pseudocode describing decision order, not production code or automatic legal-applicability determination. `applicabilityProfile` comes from managed backend records; it is never built directly from `Accept-Language`, IP, or arbitrary client country fields.
 
 ```text
 function planRecovery(account, tenant, requestedAction, requestSignals):
@@ -396,138 +396,136 @@ function planRecovery(account, tenant, requestedAction, requestSignals):
     return createScopedRecoveryTransaction(selected, profile, baseline)
 ```
 
-Thứ tự ưu tiên giữa các phương án khả thi có thể xét chi phí, khả năng sử dụng hoặc trải nghiệm. Nó chỉ được chạy **sau** khi đã loại phương án không đáp ứng các điều kiện bắt buộc. Phương án rẻ hoặc gửi nhanh hơn không được nhận quyền vượt qua bộ lọc an toàn và tuyến dữ liệu.
+Preference ordering among feasible plans can consider cost, usability, or experience. It runs only **after** eliminating plans failing mandatory conditions. A cheaper or faster-delivering plan must never gain permission to bypass security and data-route filters.
 
-Trước thao tác thay credential, cần kiểm tra lại grant, proof, trạng thái transaction, thời hạn, quyền hành động và các điều kiện bị thu hồi. Việc “đã chọn kế hoạch” chưa phải “đã được khôi phục tài khoản”.
+Before changing credentials, re-verify grant, proof, transaction state, expiration, action permissions, and revocation conditions. Having "selected a plan" is not yet "account recovered".
 
-Khi tiêu thụ quyền dùng một lần, thao tác thay đổi phải tuân thủ giao thức nhất quán của hệ thống. Nếu cần gọi dịch vụ ngoài transaction cục bộ, thiết kế phải có xử lý idempotency, retry và trạng thái trung gian tương ứng; không dùng một dòng pseudocode để che phần này.
+When consuming single-use permissions, mutations must follow the system's consistency protocol. If calling external services outside local transactions, design idempotency, retries, and corresponding intermediate states; do not hide this behind one line of pseudocode.
 
-Mã lý do chi tiết có thể được ghi nội bộ cho vận hành. API public chỉ nên trả thông tin người dùng cần biết để tiếp tục, tránh tiết lộ account, tenant, bằng chứng đã có hoặc policy đặc biệt cho một định danh chưa được xác minh.
+Detailed reason codes can be logged internally for operations. Public APIs should return only info users need to proceed, avoiding disclosure of accounts, tenants, held evidence, or special policies for unverified identifiers.
 
-## 16. Ma trận kiểm thử cho ràng buộc khu vực
+## 16. Test matrix for regional constraints
 
-Những bài kiểm thử dưới đây là kế hoạch minh họa; bài học không khẳng định chúng đã được triển khai hoặc đã chạy trên module. Khi áp dụng, dùng tài khoản thử nghiệm, tuyến mô phỏng hoặc môi trường đã được cho phép.
+The tests below are an illustrative plan; the lesson does not claim they are implemented or executed on the module. When applying, use test accounts, simulated routes, or authorized environments.
 
-| Ca thử | Mục tiêu kiểm tra | Kết quả cần xác minh |
+| Test case | Verification objective | Required observable result |
 | --- | --- | --- |
-| Đổi IP hoặc dùng VPN giữa luồng | Không lấy vị trí mạng thay hồ sơ áp dụng | Ranh giới quyền không tự đổi; tín hiệu rủi ro được xử lý đúng policy |
-| Đổi ngôn ngữ hoặc múi giờ | Không dùng presentation để đổi security policy | Nội dung hiển thị đổi phù hợp; proof và grant giữ điều kiện hợp lệ |
-| Gửi trường quốc gia tùy ý trong request | Chống sửa ngữ cảnh từ client | Backend không tin trường đó để mở phương thức recovery khác |
-| Tài khoản thiếu applicability profile | Không chọn policy ngầm dễ hơn | Chuyển trạng thái kiểm soát, không cấp grant thay credential |
-| SMS bị chặn hoặc gửi chậm | Không tự hạ mức xác minh | Retry hoặc chọn lại trong tập phương án hợp lệ; không bỏ MFA |
-| Mã đến sau thời điểm hết hạn | Kiểm tra tại backend | Mã bị từ chối; UI không làm thay đổi thời hạn |
-| Resend từ nhiều vùng | Không chia nhỏ giới hạn ngoài ý định | Bộ đếm và số proof hợp lệ đúng policy; không phát sinh quyền cộng dồn |
-| Provider được duyệt nhưng tuyến chưa duyệt | Phân biệt tổ chức với tuyến xử lý | Chặn gửi dữ liệu qua tuyến thiếu điều kiện |
-| Thu hồi phê duyệt provider giữa luồng | Kiểm tra điều kiện hiện hành | Không tiếp tục gửi mới theo phê duyệt cũ; transaction được xử lý rõ ràng |
-| Helpdesk ở tuyến truy cập không được phép | Thực thi quyền dữ liệu ở backend | Không xem hoặc xuất chứng cứ chỉ nhờ có vai trò hỗ trợ |
-| Request đồng thời ở hai vùng | Chống replay sau failover | Không có thêm tác động thay credential hoặc thêm quyền từ cùng grant |
-| Restore backup cũ | Không hồi sinh quyền đã mất hiệu lực | Trạng thái thu hồi và hết hạn được đối soát trước phục vụ |
-| Token cũ gọi service ở vùng khác | Hiệu lực thu hồi session | Hành vi phù hợp cửa sổ thu hồi và phạm vi đã công bố |
-| Adapter trả lỗi có chứa payload | Ngăn rò qua telemetry | Log, trace và dead-letter queue không nhận dữ liệu bị cấm xuất |
+| IP change or VPN mid-flow | Do not swap applicability profile via network location | Permission boundaries stay unchanged; risk signals handled per policy |
+| Language or time-zone switch | Do not alter security policy via presentation | Display text switches properly; proof and grant validity rules hold |
+| Arbitrary country field sent in request | Prevent client context tampering | Backend ignores it for unlocking other recovery methods |
+| Account missing applicability profile | Prevent implicit fallback to easier policy | Routes to controlled state, does not issue credential-change grant |
+| SMS blocked or delayed | Prevent automatic verification downgrade | Retries or re-plans within valid set; does not skip MFA |
+| Code arrives after expiration | Backend enforcement | Code rejected; UI does not alter expiration |
+| Resend from multiple regions | Prevent unintended limit splitting | Counters and valid proof counts match policy; no extra cumulative privilege |
+| Approved provider but unapproved route | Distinguish entity from processing route | Blocks sending data over ineligible route |
+| Provider approval revoked mid-flow | Current-condition enforcement | Stops new dispatches under old approval; transaction handled cleanly |
+| Helpdesk on unauthorized access route | Backend data-permission enforcement | Cannot view or export evidence solely via support role |
+| Concurrent requests across two regions | Anti-replay under failover | No extra credential changes or extra permissions from same grant |
+| Old backup restored | Prevent resurrecting invalidated privileges | Revocation and expiration states reconciled before serving |
+| Old token calls service in another region | Session revocation effectiveness | Behavior matches published revocation window and scope |
+| Adapter error returns payload | Prevent telemetry leakage | Logs, traces, and dead-letter queues receive no prohibited data |
 
-### 16.1. Kiểm tra cả tác động và luồng dữ liệu
+### 16.1. Verify both effects and data flows
 
-Với một ca chuyển provider bị chặn, không chỉ kiểm tra mã HTTP từ API. Cần xác nhận provider không nhận payload, không có bản sao trong hàng đợi và không có tác vụ nền tiếp tục gửi sau đó.
+For a blocked provider switch, do not check only the API's HTTP status. Confirm the provider received no payload, no copy sits in queues, and no background task sends it later.
 
-Với một ca replay, kiểm tra số lần chuyển trạng thái có hiệu lực, credential được tạo hoặc thay đổi và quyền truy cập sau thao tác. Hai response giống nhau có thể là idempotency; một response lỗi vẫn có thể che side effect nếu thiết kế sai.
+For a replay case, verify effective state transition counts, created or altered credentials, and post-operation privileges. Two identical responses can be idempotency; an error response can still conceal a side effect in a flawed design.
 
-Với quyền helpdesk, thử cả đường UI, API trực tiếp, đường tải file và công cụ xuất dữ liệu nếu có trong phạm vi. Ẩn nút không tạo thành ranh giới phân quyền.
+For helpdesk permissions, test UI paths, direct APIs, file download endpoints, and export tools if in scope. Hiding buttons does not create an authorization boundary.
 
-### 16.2. Kiểm tra thay đổi policy và cấu hình triển khai
+### 16.2. Verify policy and deployment configuration changes
 
-Mỗi kết quả test cần chỉ ra release, phiên bản policy, tập route và cấu hình provider liên quan. Nếu sau test có thay một trong các thành phần quyết định, phải đánh giá tác động tới bằng chứng cũ.
+Each test result should state release, policy version, route set, and relevant provider configuration. If any decision component changes after testing, assess impact on prior evidence.
 
-Có thể tự động kiểm tra profile tham chiếu route không tồn tại, thiếu owner hoặc chứa cấu hình fallback chưa được phép. Những kiểm tra cấu trúc này không chứng minh việc xử lý dữ liệu hợp pháp hoặc phương án đủ mức bảo đảm; chúng hỗ trợ phát hiện lỗi trước khi chạy test hành vi và đánh giá chuyên môn.
+Automation can check profiles referencing nonexistent routes, missing owners, or unapproved fallback configs. These structural checks do not prove lawful data processing or sufficient assurance; they help catch bugs prior to behavioral tests and expert review.
 
-## 17. Tình huống tổng hợp: người dùng mất điện thoại khi đi công tác
+## 17. End-to-end scenario: user loses phone while traveling
 
-Một người dùng có account do pháp nhân A phục vụ, thuộc tenant T. Họ đang ở nước khác, mất điện thoại chứa phương tiện xác thực thường dùng và còn một mã phục hồi đã thiết lập trước. SMS tới số đã đăng ký không tới được do vấn đề kênh. Tenant chỉ cho phép một tập tuyến xử lý chứng cứ và một nhóm hỗ trợ cụ thể.
+A user has an account served by legal entity A under tenant T. They are in another country, lost the phone holding their usual authenticator, and still have a pre-established recovery code. SMS to their registered number fails due to channel issues. The tenant permits only a specific set of evidence routes and support teams.
 
-Đây là tình huống giả định để phân tích. Không gán nghĩa vụ của một quốc gia cụ thể cho pháp nhân A hoặc tenant T.
+This is a hypothetical scenario for analysis. Do not assign any specific country's obligations to entity A or tenant T.
 
-### 17.1. Những lựa chọn dễ gây lỗi
+### 17.1. Choices prone to error
 
-- Dùng IP mới để chuyển account sang policy ở nơi người dùng đang đi công tác.
-- Coi mã quốc gia số điện thoại là căn cứ đủ để chọn mọi quy tắc pháp lý.
-- Cho nhập lại email mới rồi gửi toàn bộ quyền recovery tới địa chỉ đó mà chưa có kiểm tra tương ứng.
-- Bỏ yêu cầu về MFA vì SMS không hoạt động.
-- Cho helpdesk bất kỳ xem chứng cứ qua chat ngoài hệ thống.
-- Chuyển payload sang provider toàn cầu chưa được duyệt để giảm thời gian chờ.
-- Hoàn tất thay credential nhưng để grant cũ hoặc quyền tiếp tục truy cập ngoài ý định policy.
+- Using the new IP to switch the account to a policy for the travel destination.
+- Treating phone country code as sufficient basis for selecting all legal rules.
+- Allowing entry of a new email and sending full recovery privileges there without matching checks.
+- Dropping MFA requirements because SMS fails.
+- Letting arbitrary helpdesk agents view evidence over external chat.
+- Routing payloads to an unapproved global provider to cut wait times.
+- Completing credential change while leaving old grants or access intact against policy.
 
-### 17.2. Cách xử lý có cấu trúc
+### 17.2. Structured handling
 
-1. Lấy account, tenant và hồ sơ áp dụng từ backend; xem vị trí request là tín hiệu rủi ro riêng.
-2. Xác định chính xác người dùng mất những phương tiện nào và còn phương án đã thiết lập nào, theo luồng được phép.
-3. Đối chiếu mã phục hồi cùng các điều kiện còn lại với những kế hoạch hoàn chỉnh được policy chấp nhận cho hành động cần thực hiện.
-4. Nếu có kế hoạch khả thi, kiểm tra tuyến dữ liệu và khả năng vận hành trước khi thực hiện; không suy có một mã là đã đủ cho mọi loại account.
-5. Nếu cần hỗ trợ, đưa vụ việc tới vai trò và tuyến truy cập phù hợp, chỉ cung cấp dữ liệu cần thiết.
-6. Nếu chưa có kế hoạch đáp ứng, giữ trạng thái chờ hoặc dừng thao tác nhạy cảm; giải thích lựa chọn hỗ trợ thực tế mà không tiết lộ thông tin nội bộ quá mức.
-7. Khi đủ điều kiện, cấp quyền giới hạn theo purpose, thay hoặc đăng ký phương tiện theo policy và xử lý phương tiện bị mất.
-8. Tiêu thụ quyền một lần, xử lý session và gửi thông báo theo kế hoạch; ghi quyết định đã che dữ liệu để hỗ trợ kiểm tra sau đó.
+1. Fetch account, tenant, and applicability profile from backend; treat request location as a separate risk signal.
+2. Identify exactly which methods the user lost and which pre-established options remain, per allowed flows.
+3. Evaluate the recovery code plus remaining conditions against complete plans accepted by policy for the requested action.
+4. If a feasible plan exists, verify data routes and operational readiness before executing; do not assume one code suffices for every account class.
+5. If help is needed, route the case to appropriate roles and access paths, supplying only necessary data.
+6. If no plan satisfies conditions, hold in pending state or stop sensitive actions; explain realistic support options without leaking excessive internal details.
+7. Once eligible, issue a purpose-scoped grant, replace or enroll methods per policy, and handle lost methods.
+8. Consume single-use privilege, handle sessions, and send notifications per plan; log redacted decisions to support later verification.
 
-Một trải nghiệm tốt giải thích rõ đang chờ gì, kênh hỗ trợ nào có sẵn và điều người dùng có thể làm tiếp. Nó không cần hứa “khôi phục ngay” khi hệ thống chưa có bằng chứng đủ để bảo vệ quyền sở hữu account.
+A good user experience clearly explains what is pending, which support channels are available, and what the user can do next. It need not promise "instant recovery" when the system lacks sufficient evidence to protect account ownership.
 
-## 18. Quản lý thay đổi pháp lý và thay đổi vận hành
+## 18. Managing legal and operational changes
 
-Ràng buộc khu vực không đứng yên. Một văn bản có thể có ngày ban hành, ngày có hiệu lực và điều khoản chuyển tiếp khác nhau. Một provider có thể đổi nhà thầu phụ, nơi hỗ trợ hoặc tuyến gửi mà tên dịch vụ thương mại vẫn giữ nguyên.
+Regional constraints are not static. An instrument may have different issuance dates, effective dates, and transitional clauses. A provider may change subcontractors, support locations, or delivery routes while keeping the same commercial service name.
 
-Hồ sơ nguồn cần ghi tên, phiên bản hoặc mã văn bản, ngày đối chiếu, tình trạng áp dụng, điều kiện liên quan, phần diễn giải nội bộ và người xác nhận. Đừng lấy ngày tìm thấy một bài giới thiệu làm ngày quy định bắt đầu có hiệu lực.
+Source records should state title, version or document ID, verification date, applicability status, relevant conditions, internal interpretation, and confirming owner. Do not take the publication date of a blog post as the effective date of a regulation.
 
-| Thay đổi | Phần cần đánh giá lại |
+| Change | What needs re-evaluation |
 | --- | --- |
-| Văn bản hoặc điều khoản áp dụng thay đổi | Applicability profile, dữ liệu thu thập, tuyến xử lý và quy trình liên quan |
-| Mở thị trường hoặc loại khách hàng mới | Pháp nhân phục vụ, hợp đồng, phương án chứng cứ, hỗ trợ và nhà cung cấp |
-| Đổi SMS/email provider | Tuyến payload, log, subprocessor, điều kiện gửi và kế hoạch dự phòng |
-| Thêm vùng cloud hoặc DR | Phạm vi dữ liệu, quyền truy cập, trạng thái token và cơ chế session |
-| Thuê thêm nhóm helpdesk | Quyền dữ liệu, tuyến truy cập, đào tạo, phê duyệt và chuyển cấp |
-| Thêm phương thức recovery | Mức bảo vệ, dữ liệu cần dùng, khả năng hoạt động theo thị trường và test âm |
-| Thay retention hoặc telemetry | Phạm vi bản sao, cơ chế xóa và dữ liệu có thể ra ngoài tuyến dự kiến |
+| Applicable law or clause changes | Applicability profiles, collected data, processing routes, and related workflows |
+| New market or customer segment opens | Serving legal entity, contracts, evidence options, support, and providers |
+| SMS/email provider changes | Payload routes, logs, subprocessors, delivery conditions, and fallback plans |
+| Cloud region or DR added | Data scope, access permissions, token state, and session mechanisms |
+| Additional helpdesk team hired | Data permissions, access routes, training, approvals, and escalations |
+| Recovery method added | Protection level, needed data, market availability, and negative tests |
+| Retention or telemetry changes | Copy scope, deletion mechanisms, and data potentially leaving planned routes |
 
-Các thay đổi cần đi qua đánh giá tác động và kiểm thử tương ứng. Cơ chế rollback cũng phải biết tuyến nào còn được phép dùng; không quay về một cấu hình đã bị thu hồi phê duyệt chỉ vì đó là bản chạy ổn định trước đây.
+Changes must pass impact assessment and corresponding testing. Rollback mechanisms must also know which routes remain permitted; never revert to a configuration whose approval was revoked merely because it ran stably before.
 
-Khi nguồn hoặc diễn giải còn chưa rõ, kỹ sư cần mô tả cụ thể dữ liệu, hành động và tuyến dự kiến để người có trách nhiệm có thể đánh giá. Một câu hỏi “có tuân thủ không?” thiếu sơ đồ và bối cảnh thường không đủ để có quyết định hữu ích.
+When sources or interpretations remain unclear, engineers should concretely describe data, actions, and intended routes so accountable owners can evaluate. A question asking "is this compliant?" without diagrams and context rarely yields an actionable decision.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**Câu 1:** Người dùng chuyển IP từ Việt Nam sang Đức. Backend có nên tự đổi applicability profile sang một profile dành cho Đức không?
+**Question 1:** A user's IP shifts from Vietnam to Germany. Should the backend automatically switch the applicability profile to a Germany-specific profile?
 
-Không chỉ dựa vào thay đổi đó. Vị trí request là tín hiệu cho đánh giá rủi ro hoặc trải nghiệm; hồ sơ áp dụng cần dựa trên những điều kiện và nguồn có thẩm quyền đã xác định. Nếu có thay đổi thực sự trong quan hệ dịch vụ hoặc dữ liệu hồ sơ, xử lý qua quy trình cập nhật phù hợp.
+Not based solely on that shift. Request location is a signal for risk or experience evaluation; applicability profiles must rest on confirmed conditions and authoritative sources. If a genuine change occurs in service relationship or profile data, process it through the appropriate update workflow.
 
-**Câu 2:** Chứng cứ được lưu ở một region đã duyệt, nhưng đội hỗ trợ và log ở nơi khác. Đã đủ để kết luận tuyến xử lý đúng ràng buộc chưa?
+**Question 2:** Evidence is stored in an approved region, yet support teams and logs sit elsewhere. Does that suffice to conclude processing routes meet constraints?
 
-Chưa. Phải kiểm kê cả truy cập, bên nhận, telemetry, hàng đợi và bản sao. Việc đánh giá pháp lý còn phụ thuộc chủ thể và điều kiện cụ thể; không chỉ phụ thuộc vị trí ổ đĩa chính.
+No. Access, recipients, telemetry, queues, and copies must all be inventoried. Legal assessment also depends on specific entities and conditions, not solely primary disk location.
 
-**Câu 3:** Có thể tự chuyển từ SMS sang email khi roaming làm SMS không tới không?
+**Question 3:** Can the system automatically switch from SMS to email when roaming prevents SMS delivery?
 
-Chỉ khi kế hoạch sau chuyển kênh đã được policy cho phép và vẫn đáp ứng đồng thời các điều kiện xác minh, tuyến dữ liệu và chống lạm dụng. Một sự cố gửi tin không tự tạo quyền hạ mức bảo vệ.
+Only if the post-switch plan is allowed by policy and simultaneously satisfies verification, data-route, and anti-abuse conditions. A delivery failure does not itself create authority to lower protection levels.
 
-**Câu 4:** Một transaction lưu snapshot policy trước khi provider bị thu hồi phê duyệt. Có được tiếp tục gửi chứng cứ theo snapshot không?
+**Question 4:** A transaction saved a policy snapshot before a provider's approval was revoked. May evidence continue sending per the snapshot?
 
-Không nên coi snapshot là giấy phép bỏ qua việc thu hồi. Bước xử lý phải kiểm tra điều kiện hiện hành có liên quan và chuyển sang phương án được duyệt hoặc xử lý có kiểm soát. Snapshot vẫn cần để giải thích quyết định trước đó.
+Do not treat snapshots as a license to ignore revocations. Processing must verify relevant current conditions and switch to an approved option or controlled handling. Snapshots remain needed to explain earlier decisions.
 
-**Câu 5:** Dùng chung một mức xác minh cho mọi nơi có loại bỏ nhu cầu cấu hình khu vực không?
+**Question 5:** Does using one global verification level eliminate the need for regional configuration?
 
-Không. Mức xác minh chung không giải quyết mọi khác biệt về tuyến dữ liệu, hợp đồng, provider, loại chứng cứ, ngôn ngữ, vận hành hoặc nghĩa vụ áp dụng. Những khác biệt cần được biểu diễn rõ mà vẫn giữ các bất biến an toàn.
+No. A uniform verification level does not resolve differences in data routes, contracts, providers, evidence types, languages, operations, or applicable obligations. Those differences must be explicitly represented while preserving security invariants.
 
-**Câu 6:** Tại sao không chỉ lấy giao các phương thức được phép?
+**Question 6:** Why not just intersect sets of allowed methods?
 
-Vì yêu cầu có thể áp dụng cho tổ hợp chứng cứ và toàn bộ kế hoạch, không chỉ cho tên từng phương thức. Giao hai tập có chứa email không chứng minh một email đơn lẻ đủ cho việc thay MFA. Cần đánh giá các kế hoạch hoàn chỉnh và xử lý trường hợp không có kế hoạch thỏa tất cả ràng buộc.
+Because requirements can apply to evidence combinations and complete plans, not merely individual method names. Email appearing in two sets does not prove email alone suffices for MFA replacement. Evaluate complete plans and handle cases where no plan satisfies all constraints.
 
-## 20. Kiểm tra thiết kế trước khi đưa vào vận hành
+## 20. Pre-production design check
 
-Một thiết kế recovery có xử lý khu vực cần trả lời được những câu hỏi sau:
+A region-aware recovery design should answer these questions:
 
-- Backend lấy phạm vi áp dụng từ đâu, và dữ liệu nào client không được tự sửa?
-- Vị trí truy cập, vùng dữ liệu, pháp nhân, tenant và ngôn ngữ đã được phân biệt chưa?
-- Mỗi phương án có đáp ứng yêu cầu xác minh cho đúng loại mất mật khẩu, MFA, passkey hoặc thiết bị không?
-- Mọi tuyến provider, helpdesk, log, backup và DR đã được kiểm kê và phê duyệt đúng phạm vi chưa?
-- Kênh chậm hoặc lỗi có dẫn tới hạ mức xác minh, kéo dài proof hoặc nhân số lượt thử không?
-- Thay đổi policy giữa luồng có được kiểm tra lại trước khi thay credential không?
-- Failover có giữ được ràng buộc dữ liệu, chống replay và hành vi thu hồi session không?
-- Người dùng có hướng dẫn phù hợp về ngôn ngữ, thời gian chờ và khả năng tiếp cận không?
-- Hồ sơ nguồn, quyết định triển khai và kết quả kiểm thử có phiên bản để rà soát khi thay đổi không?
+- Where does the backend obtain applicability scope, and which data cannot be altered by clients?
+- Are access location, data region, legal entity, tenant, and language clearly separated?
+- Does each plan meet verification requirements for password, MFA, passkey, or device loss?
+- Are all provider, helpdesk, log, backup, and DR routes inventoried and approved within scope?
+- Do slow or failed channels cause verification downgrades, proof extensions, or multiplied attempt counts?
+- Are mid-flow policy changes re-checked before modifying credentials?
+- Does failover preserve data constraints, anti-replay, and session revocation behavior?
+- Do users receive proper guidance on language, wait times, and accessibility?
+- Are source records, deployment decisions, and test results versioned for review upon change?
 
-Khu vực cần làm cho quyết định recovery chính xác hơn: đúng điều kiện áp dụng, đúng tuyến dữ liệu, đúng phương thức xác minh và đúng quyền sau khôi phục. Nó không nên trở thành một biến client có thể sửa để đi vòng qua bảo vệ tài khoản.
-
-
+Region should make recovery decisions more accurate: right applicability conditions, right data routes, right verification methods, and right post-recovery privileges. It should never become a client-editable variable used to bypass account protection.

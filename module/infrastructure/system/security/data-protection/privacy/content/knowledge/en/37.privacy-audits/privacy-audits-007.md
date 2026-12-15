@@ -1,155 +1,155 @@
-# Phát hiện và quản lý finding
+# Detecting and Managing Findings
 
-> **Chương:** Đánh giá và audit  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và thực hiện quyền chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Assessment and Audits  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy across the entire personal data lifecycle, from purpose specification, collection minimization, transparent notice, and exercising data subject rights to Privacy by Design, sharing governance, retention, data deletion, and privacy impact assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **finding** trong kiểm toán/đánh giá quyền riêng tư, phân biệt finding với quan sát, rủi ro, giả thuyết, lỗ hổng kỹ thuật, sự cố và đề xuất cải tiến.
-2. Phát hiện vấn đề dựa trên **tiêu chí đánh giá, tình trạng thực tế, bằng chứng và tác động** thay vì nhận xét cảm tính.
-3. Thiết kế kiểm tra cho các lĩnh vực quan trọng: mục đích xử lý, giảm thu thập, quyền chủ thể, chia sẻ, kiểm soát truy cập, thời hạn lưu, xóa dữ liệu, bên xử lý và DPIA/PIA.
-4. Viết finding **cụ thể, kiểm chứng được và có thể giao việc**, gồm điều kiện vi phạm, phạm vi, nguyên nhân gốc giả định, mức độ rủi ro và hành động mong đợi.
-5. Quản lý vòng đời **ghi nhận → xác minh → phân loại → giao owner → khắc phục → kiểm tra lại → đóng hoặc mở lại**, với mốc thời gian và dấu vết phê duyệt.
-6. Xác minh tính hiệu quả của biện pháp sửa lỗi và phòng ngừa tái diễn; không đóng finding chỉ vì đã phát hành một bản vá hoặc cập nhật chính sách.
-7. Bảo vệ dữ liệu cá nhân trong quá trình audit và báo cáo, tránh biến kho bằng chứng thành nguồn rò rỉ mới.
+1. Explain what a **finding** is in a privacy audit/assessment, distinguishing findings from observations, risks, hypotheses, technical vulnerabilities, incidents, and improvement recommendations.
+2. Identify issues based on **evaluation criteria, actual condition, evidence, and impact** rather than subjective impressions.
+3. Design checks for key domains: processing purpose, collection minimization, subject rights, sharing, access control, retention, deletion, processors, and DPIA/PIA.
+4. Write **specific, verifiable, actionable** findings detailing breach conditions, scope, suspected root cause, risk level, and expected actions.
+5. Manage the lifecycle **record → verify → triage → assign owner → remediate → retest → close or reopen**, with milestones and approval trails.
+6. Verify the effectiveness of fixes and recurrence prevention; never close a finding merely because a patch was shipped or a policy updated.
+7. Protect personal data throughout audits and reporting so evidence repositories do not become new leak sources.
 
-## 2. Finding là gì và vì sao phải quản lý?
+## 2. What is a finding and why must it be managed?
 
-Trong kiểm toán, một **finding** là vấn đề được phát hiện khi so sánh **thực tế có bằng chứng** với **tiêu chí yêu cầu hoặc kỳ vọng kiểm soát đã xác định**. Finding có thể là điểm **không phù hợp**, khoảng trống kiểm soát hoặc một tình trạng gây rủi ro cần được xử lý.
+In auditing, a **finding** is an issue discovered when comparing **evidenced reality** against **defined requirement criteria or control expectations**. A finding may represent a **nonconformity**, a control gap, or a risk-bearing condition needing action.
 
-Ví dụ:
+Example:
 
-- **Tiêu chí:** các bản ghi vị trí chi tiết phục vụ định tuyến giao hàng phải được xóa theo lịch giữ đã phê duyệt khi không còn cần thiết.
-- **Tình trạng thực tế:** tại thời điểm lấy mẫu, nhiều bản ghi vị trí của những chuyến đã kết thúc vẫn có thể truy vấn trong kho phân tích sau mốc thời hạn.
-- **Bằng chứng:** truy vấn trên môi trường đã được cấp quyền, cấu hình TTL, mẫu định danh giả hoặc kết quả đếm, hồ sơ quyết định retention.
-- **Hệ quả:** dữ liệu tồn lưu ngoài mục đích có thể tăng khả năng theo dõi hoặc lộ thông tin di chuyển.
-- **Finding:** kiểm soát xóa dữ liệu vị trí chưa được thực thi nhất quán tại kho phân tích; cần xác định phạm vi, nguyên nhân và khắc phục.
+- **Criterion:** detailed location records used for delivery routing must be deleted per approved retention schedules once no longer needed.
+- **Actual condition:** at sampling time, numerous location records from completed trips remained queryable in the analytics warehouse past the retention deadline.
+- **Evidence:** queries in an authorized environment, TTL configs, synthetic ID samples or aggregate counts, and retention decision records.
+- **Effect:** data persisting beyond purpose can heighten tracking risks or expose movement histories.
+- **Finding:** location deletion controls are not consistently enforced in the analytics store; scope, root cause, and remediation must be determined.
 
-**Lưu ý:** một quan sát chưa đủ bằng chứng hoặc chưa đối chiếu tiêu chí không nên tự động được gọi là “vi phạm pháp luật”. Auditor cần tách **sự kiện đã xác minh**, **nghi vấn cần điều tra** và **kết luận pháp lý** theo vai trò của mình.
+**Note:** an observation lacking sufficient evidence or criterion mapping must not automatically be labeled a "legal violation." Auditors must separate **verified facts**, **suspected leads**, and **legal conclusions** according to their role.
 
-### 2.1. Phân biệt những khái niệm gần nhau
+### 2.1. Distinguishing nearby concepts
 
-| Thuật ngữ | Ý nghĩa | Ví dụ trong quyền riêng tư |
+| Term | Meaning | Privacy example |
 |---|---|---|
-| **Observation (quan sát)** | Thông tin đáng chú ý, chưa nhất thiết là sai | Một SDK được nhúng vào trang mới |
-| **Audit evidence (bằng chứng)** | Thông tin có thể kiểm tra để hỗ trợ kết luận | Danh sách request mạng khi chưa lựa chọn analytics |
-| **Audit criterion (tiêu chí)** | Yêu cầu/chính sách/điều kiện dùng để đối chiếu | SDK tùy chọn không được kích hoạt trước khi đáp ứng điều kiện sử dụng |
-| **Finding** | Khoảng cách hoặc vấn đề được xác nhận từ đối chiếu | SDK đã gửi ID thiết bị trước bước kiểm tra lựa chọn được yêu cầu |
-| **Nonconformity (không phù hợp)** | Không đáp ứng yêu cầu cụ thể | Service thiếu cơ chế xóa theo chính sách bắt buộc |
-| **Risk (rủi ro)** | Khả năng và hậu quả đối với mục tiêu hoặc quyền của cá nhân | Dữ liệu thừa có thể làm tăng nguy cơ hồ sơ hóa hành vi |
-| **Incident (sự cố)** | Sự kiện thực tế ảnh hưởng hoặc đe dọa an toàn dữ liệu | Token bị dùng trái phép để tải hồ sơ khách hàng |
-| **Recommendation** | Hành động được đề nghị | Tách luồng analytics và bổ sung kiểm tra điều kiện trước khi gửi |
-| **Corrective action (hành động khắc phục)** | Sửa nguyên nhân của vấn đề để tránh tái diễn | Bổ sung gate trong SDK loader và test bảo vệ trong CI |
+| **Observation** | Notable info, not necessarily wrong | An SDK is embedded on a new page |
+| **Audit evidence** | Verifiable info supporting conclusions | Network request log captured before analytics choice |
+| **Audit criterion** | Requirement/policy/condition used for comparison | Optional SDKs must not fire before usage conditions are met |
+| **Finding** | Confirmed gap or issue from reconciliation | SDK transmitted device ID prior to required preference check |
+| **Nonconformity** | Failure to meet a specific requirement | Service lacks deletion mechanics required by mandatory policy |
+| **Risk** | Likelihood and impact on goals or individual rights | Excess data increases behavioral profiling exposure |
+| **Incident** | Actual event harming or threatening data security | Compromised token used to download customer profiles |
+| **Recommendation** | Proposed course of action | Isolate analytics flow and enforce pre-send condition checks |
+| **Corrective action** | Fixing the underlying cause to prevent recurrence | Add gate in SDK loader and protective tests in CI |
 
-Một finding có thể liên quan đến sự cố, nhưng **quy trình audit không thay thế ứng phó sự cố**. Nếu trong lúc kiểm tra thấy dữ liệu đang bị lộ hoặc bị truy cập trái phép, phải kích hoạt quy trình ứng phó phù hợp ngay; không chờ chu kỳ họp để lập báo cáo.
+A finding may relate to an incident, yet **audit workflows never replace incident response**. If active data exposure or unauthorized access is spotted mid-audit, trigger the appropriate response process immediately rather than waiting for report review cycles.
 
-### 2.2. Vì sao hệ thống quản lý finding quan trọng?
+### 2.2. Why a finding management system matters
 
-Nếu finding chỉ nằm trong email hoặc slide, tổ chức dễ gặp:
+When findings live only in emails or slide decks, organizations suffer:
 
-- Cùng lỗi xuất hiện ở nhiều service mà không có owner điều phối.
-- Mức độ rủi ro bị phân loại theo cảm tính.
-- Hành động khắc phục chỉ giải quyết triệu chứng, chưa xử lý nguyên nhân.
-- Finding bị đánh dấu “done” dù dữ liệu thừa vẫn ở cache, log hoặc đối tác.
-- Mốc xử lý trễ không được báo cho người ra quyết định.
-- Audit lặp lại không biết thay đổi nào đã thực sự hiệu quả.
-- Kho bằng chứng vô tình chứa ảnh màn hình, hồ sơ thật và file export nhạy cảm không được bảo vệ.
+- Identical bugs across multiple services without an accountable coordinator.
+- Subjective severity ratings.
+- Fixes addressing symptoms while leaving root causes intact.
+- Findings marked "done" while excess data lingers in caches, logs, or partners.
+- Missed deadlines invisible to decision-makers.
+- Repeat audits unable to tell which changes actually worked.
+- Evidence stores accidentally holding unprotected screenshots, real profiles, and sensitive exports.
 
-Quản lý finding là **vòng phản hồi của Privacy by Design**: từ bằng chứng kiểm tra đưa vào thay đổi thiết kế, vận hành và cơ chế theo dõi liên tục.
+Finding management is the **feedback loop of Privacy by Design**: feeding test evidence back into design changes, operations, and continuous monitoring.
 
-## 3. Bắt đầu từ phạm vi và tiêu chí đánh giá
+## 3. Starting from scope and evaluation criteria
 
-Trước khi tìm finding, người đánh giá phải biết **đối tượng, kỳ thời gian, hệ thống, người nhận dữ liệu và yêu cầu áp dụng**. Không thể tuyên bố “hệ thống không tuân thủ” nếu chỉ kiểm tra một endpoint và không làm rõ phạm vi.
+Before hunting for findings, assessors must know **the target, timeframe, systems, data recipients, and applicable requirements**. Never declare a "system non-compliant" after checking one endpoint without clarifying scope.
 
-### 3.1. Xác định phạm vi
+### 3.1. Defining scope
 
-Một kế hoạch audit quyền riêng tư thường mô tả:
+A privacy audit plan typically states:
 
-- **Mục tiêu:** kiểm tra hiệu quả xóa dữ liệu, thực thi quyền chủ thể, tối thiểu hóa thu thập, chia sẻ hoặc một nhóm kiểm soát khác.
-- **Đơn vị/hệ thống:** ứng dụng web, mobile, API, microservices, data warehouse, công cụ hỗ trợ, các đối tác.
-- **Loại dữ liệu:** tài khoản, định danh, hành vi, vị trí, sinh trắc, sức khỏe, thanh toán và dữ liệu suy luận.
-- **Thời gian xem xét:** khoảng kỳ xử lý, phiên bản sản phẩm, kỳ audit và mốc cấu hình.
-- **Vai trò:** bên quyết định mục đích, bên xử lý theo hợp đồng, service owner, quản trị dữ liệu và auditor.
-- **Giới hạn:** hệ thống không có quyền audit, log thiếu, nhà cung cấp không hỗ trợ trích xuất; phải nêu rõ để không suy ra đã bao phủ đầy đủ.
-- **Quy trình sử dụng chứng cứ:** cách yêu cầu, cấp quyền, giữ, chia sẻ và xóa mẫu dữ liệu audit.
+- **Objective:** checking deletion effectiveness, subject rights execution, collection minimization, sharing, or another control set.
+- **Units / systems:** web apps, mobile, APIs, microservices, data warehouses, support tools, partners.
+- **Data types:** accounts, identifiers, behaviors, location, biometrics, health, payments, inferred data.
+- **Review period:** processing window, product releases, audit cycle, and configuration baseline.
+- **Roles:** controllers, contracted processors, service owners, data stewards, and auditors.
+- **Limitations:** inaccessible systems, missing logs, unextractable vendor details; explicitly stated to prevent false assurance.
+- **Evidence handling rules:** how sample data is requested, authorized, stored, shared, and deleted.
 
-### 3.2. Nguồn tiêu chí
+### 3.2. Sources of criteria
 
-| Nguồn | Ví dụ tiêu chí | Cách xử lý khi đối chiếu |
+| Source | Example criterion | Handling during reconciliation |
 |---|---|---|
-| Pháp luật áp dụng | Điều kiện xử lý, thông báo, quyền, lưu giữ và nghĩa vụ theo vai trò | Kiểm tra phiên bản hiệu lực, phạm vi quốc gia, đối tượng và tư vấn của người có thẩm quyền |
-| Chính sách nội bộ đã phê duyệt | Log nhạy cảm phải theo TTL và quyền truy cập cụ thể | Xác định ngày hiệu lực, owner và ngoại lệ đã duyệt |
-| Hợp đồng với bên xử lý | Dữ liệu chỉ được dùng cho mục đích xác định, hỗ trợ xóa và trả kết quả | Kiểm tra nghĩa vụ, phạm vi và bằng chứng thực thi |
-| Thiết kế sản phẩm / DPIA / PIA | Dữ liệu analytics được giảm chi tiết, chỉ bật SDK khi đáp ứng điều kiện | So sánh thực tế với giả định, kiểm soát và rủi ro còn lại đã chấp thuận |
-| Hợp đồng API và data inventory | Mỗi service chỉ nhận trường phục vụ mục đích của nó | Đối chiếu schema, event, log và dữ liệu thực nhận |
-| Tiêu chuẩn hoặc khung quản trị đã chọn | Yêu cầu kiểm soát, trách nhiệm, quản lý rủi ro và cải tiến | Không mặc định mọi tiêu chuẩn là nghĩa vụ pháp lý; xét phạm vi được tổ chức áp dụng |
+| Applicable law | Processing conditions, notices, rights, retention, role duties | Check active versions, jurisdictions, subjects, and competent authority advice |
+| Approved internal policy | Sensitive logs must follow specific TTLs and access rules | Verify effective dates, owners, and approved exceptions |
+| Processor contracts | Data used solely for specified purposes, supporting deletion/export | Inspect obligations, scope, and enforcement evidence |
+| Product design / DPIA / PIA | Analytics minimized; SDK fires only when conditions are met | Compare reality against assumptions, controls, and accepted residual risks |
+| API contracts & data inventory | Each service receives only fields serving its purpose | Reconcile schemas, events, logs, and actual received data |
+| Adopted standards or frameworks | Controls, accountability, risk management, improvement | Never assume every standard is law; evaluate adopted organizational scope |
 
-**Không nên viện dẫn một điều luật không được xác minh** trong finding chỉ để tăng mức độ nghiêm trọng. Khi chưa rõ yêu cầu pháp lý, ghi rõ “cần Legal/Privacy xác nhận tiêu chí” và dựa trên tiêu chí nội bộ có hiệu lực nếu thích hợp.
+**Never cite an unverified statutory clause** in a finding just to inflate severity. Where legal obligations are unclear, state "Legal/Privacy confirmation of criterion needed" and ground the finding in active internal criteria where appropriate.
 
-### 3.3. Tiêu chí phải kiểm thử được
+### 3.3. Criteria must be testable
 
-“Ứng dụng cần bảo vệ quyền riêng tư tốt” quá mơ hồ để tạo finding có thể đóng. Tiêu chí cụ thể hơn:
+"The app must protect privacy well" is too vague to produce a closable finding. Better criteria:
 
-- “Endpoint `GET /orders/{id}` phải kiểm tra người gọi có quyền với đối tượng trước khi trả dữ liệu.”
-- “SDK analytics tùy chọn không gửi sự kiện khi lựa chọn hiện tại không cho phép xử lý.”
-- “Bản ghi không còn cần cho mục đích và hết thời hạn đã phê duyệt phải được xử lý ở cả nguồn và kho phân tích.”
-- “Yêu cầu đính chính được đồng bộ tới các read model liên quan hoặc có trạng thái chờ minh bạch.”
+- "Endpoint `GET /orders/{id}` must verify caller object authorization before returning data."
+- "Optional analytics SDK emits zero events when current choice disallows processing."
+- "Records no longer needed for purpose and past approved limits must be processed in both source and analytics stores."
+- "Rectification requests synchronize to relevant read models or maintain transparent pending states."
 
-Một tiêu chí tốt mô tả **hành vi/điều kiện mong đợi**, có chủ sở hữu, nguồn xác nhận và cách kiểm chứng.
+Good criteria describe **expected behavior/conditions**, with an owner, authoritative source, and verification method.
 
-## 4. Tìm finding từ những lớp bằng chứng nào?
+## 4. Which evidence layers yield findings?
 
-Không thể chỉ phỏng vấn đội sản phẩm rồi kết luận các kiểm soát đang chạy. Cần **nhiều loại bằng chứng**, nhất là khi hệ thống phân tán.
+Interviewing product teams alone cannot prove controls work. **Multiple evidence types** are required, especially in distributed systems.
 
-| Nguồn | Câu hỏi audit | Ví dụ bằng chứng ít xâm phạm |
+| Source | Audit question | Low-intrusion evidence examples |
 |---|---|---|
-| Data inventory / sơ đồ luồng | Dữ liệu nào đi đâu, theo mục đích nào? | Sơ đồ, schema và danh sách bên nhận không chứa hồ sơ thật |
-| API / application config | Có kiểm tra object/tenant/purpose không? | Contract, unit/integration test, quyết định policy |
-| Storage / DB / object store | Bản sao và TTL có đúng không? | Query đếm theo thời hạn, thống kê object, cấu hình retention |
-| Identity / IAM | Ai có quyền đọc và quyền cao có được rà soát? | Role matrix, lịch sử thay đổi quyền đã rút gọn |
-| Cookie / SDK / network | Dữ liệu có gửi ra trước điều kiện lựa chọn không? | Traces từ tài khoản thử, endpoint và field name |
-| Quyền chủ thể | Export/correction/deletion có thực hiện đầu cuối không? | Trạng thái yêu cầu giả, kết quả các service, kiểm thử riêng |
-| DPIA/PIA | Rủi ro và biện pháp cam kết đã được thực hiện chưa? | Bản đánh giá được duyệt và bằng chứng triển khai |
-| Logging / tracing | Có ghi PII/token không cần thiết không? | Schema log, cấu hình lọc, mẫu giả đã redaction |
-| Vendor / processor | Đối tác dùng và giữ dữ liệu ra sao? | Hợp đồng, xác nhận xử lý, kết quả kiểm tra theo phạm vi |
-| Backup / restore | Dữ liệu đã sửa/xóa có hồi sinh sau phục hồi không? | Biên bản diễn tập bằng fixture giả và kết quả đối soát |
+| Data inventory / flow diagrams | Where does data go, for what purpose? | Diagrams, schemas, recipient lists containing no real profiles |
+| API / application configs | Are object/tenant/purpose checks enforced? | Contracts, unit/integration tests, policy decisions |
+| Storage / DB / object store | Are copies and TTLs accurate? | Age-based count queries, object stats, retention configs |
+| Identity / IAM | Who has read access and are privileges reviewed? | Role matrices, redacted permission change logs |
+| Cookies / SDK / network | Is data sent outbound before choice conditions? | Synthetic-account traces, endpoints, field names |
+| Subject rights | Do export/rectification/deletion run end-to-end? | Synthetic request statuses, per-service outcomes, isolated tests |
+| DPIA / PIA | Were committed risks and controls implemented? | Approved assessments and deployment evidence |
+| Logging / tracing | Are unneeded PII/tokens logged? | Log schemas, filter configs, redacted synthetic samples |
+| Vendors / processors | How do partners use and retain data? | Contracts, processing confirmations, scoped test results |
+| Backups / restores | Does modified/deleted data resurrect on restore? | Drill records using synthetic fixtures and reconciliation outputs |
 
-**Evidence ≠ screenshot nhiều dữ liệu.** Một bản ảnh chụp lỗi đã che thông tin hoặc kết quả kiểm thử tổng hợp có thể đủ khi đối chiếu với audit trace trong kho hạn chế. Chỉ thu thập bản ghi thật nếu thật sự cần và có phê duyệt phù hợp.
+**Evidence ≠ data-heavy screenshots.** Redacted error captures or aggregate test summaries often suffice alongside restricted audit traces. Collect real records only when genuinely needed and properly approved.
 
-## 5. Phương pháp phát hiện finding có thể tái lập
+## 5. Reproducible methods for detecting findings
 
-### 5.1. Kết hợp phỏng vấn, rà soát thiết kế và thử nghiệm thực tế
+### 5.1. Combining inquiry, design review, and live testing
 
-Một cuộc audit hiệu quả thường dùng:
+Effective audits combine:
 
-1. **Inquiry:** phỏng vấn owner về quy trình, thời hạn, lựa chọn và ngoại lệ.
-2. **Inspection:** đọc tiêu chí đã phê duyệt, cấu hình, hợp đồng, schema, bản ghi quyết định.
-3. **Observation:** quan sát người vận hành thao tác hoặc cách UI thực hiện quyền.
-4. **Reperformance:** auditor thực hiện lại kiểm tra trong môi trường được phê duyệt.
-5. **Sampling:** chọn mẫu giao dịch/yêu cầu theo phương pháp có lý do và kiểm tra kết quả.
-6. **Cross-check:** đối chiếu cùng một sự kiện qua API, DB, log, cache và phản hồi đối tác.
+1. **Inquiry:** interviewing owners on workflows, timelines, choices, and exceptions.
+2. **Inspection:** reading approved criteria, configs, contracts, schemas, and decision logs.
+3. **Observation:** watching operators execute tasks or UI rights flows.
+4. **Reperformance:** auditors re-running checks in authorized environments.
+5. **Sampling:** selecting transaction/request samples using justified methods and verifying results.
+6. **Cross-checking:** tracing one event across APIs, DBs, logs, caches, and partner responses.
 
-Phỏng vấn chỉ cho biết “quy trình được mô tả thế nào”; cấu hình chỉ cho biết “hệ thống được thiết kế ra sao”; thử nghiệm và hậu điều kiện giúp biết **nó đã hoạt động thế nào** trong phạm vi xem xét.
+Interviews show "how processes are described"; configs show "how systems are designed"; testing and post-conditions prove **how they actually operated** within the review scope.
 
-### 5.2. Một kiểm thử xuyên nguồn
+### 5.2. A cross-source verification test
 
-Ví dụ chính sách nêu: mọi yêu cầu xóa được chấp thuận phải được xử lý tại nguồn, read model và kho phân tích theo phạm vi được quyết định.
+Suppose policy states: all approved deletion requests must execute across primary stores, read models, and analytics warehouses per scope decisions.
 
-Auditor có thể:
+Auditors can:
 
-- Chọn các **yêu cầu giả hoặc mẫu được phê duyệt** đã đánh dấu hoàn tất.
-- Đối chiếu `requestId` trong bộ điều phối, trạng thái từ từng service và thống kê kho phân tích.
-- Kiểm tra một consumer bị lỗi có thực hiện retry hay vẫn nằm trong DLQ.
-- Kiểm tra event cũ hoặc backup restore có thể tạo lại dữ liệu đã xử lý hay không.
-- So sánh thời điểm “completed” với thời điểm hậu điều kiện thực sự đạt được.
+- Select **synthetic requests or approved samples** marked complete.
+- Trace `requestId` through orchestrators, per-service statuses, and analytics warehouse counts.
+- Verify whether a failing consumer retries or remains stuck in a DLQ.
+- Check whether old events or backup restores resurrect processed data.
+- Compare the "completed" timestamp against when post-conditions were truly satisfied.
 
-Nếu service A hoàn thành nhưng data warehouse còn bản sao ngoài thời hạn, cần tìm nguyên nhân trước khi đưa ra finding. Không tự động kết luận mọi record có cùng mã ID đều phải xóa: có thể có nghĩa vụ lưu khác hoặc quá trình giảm định danh được quản trị; hãy xét **phạm vi yêu cầu, mục đích và căn cứ**.
+If Service A finished while the analytics warehouse still holds overdue copies, find the root cause before issuing a finding. Never assume every record bearing the same ID must vanish: separate retention duties or managed de-identification may apply; evaluate **request scope, purpose, and basis**.
 
-### 5.3. SQL minh họa phát hiện dữ liệu quá hạn
+### 5.3. Illustrative SQL for detecting overdue data
 
-Giả sử một bảng lưu event có `expires_at` theo chính sách đã tính sẵn và `retention_exception_id` cho ngoại lệ được duyệt. Trong môi trường có quyền kiểm tra, dùng truy vấn chỉ đếm:
+Suppose an event table includes `expires_at` computed per policy and `retention_exception_id` for approved holds. In an authorized environment, run a count-only query:
 
 ```sql
 SELECT
@@ -163,129 +163,129 @@ GROUP BY data_purpose
 ORDER BY overdue_records DESC;
 ```
 
-Điều kiện SQL này **chỉ là ví dụ dữ liệu và schema giả**. Để kết luận finding cần:
+This SQL condition **uses fictional data and schema**. Concluding a finding requires:
 
-- Xác minh `expires_at` được tính đúng theo mục đích, sự kiện kết thúc và chính sách có hiệu lực.
-- Xác minh đồng hồ, TTL, job dọn và độ trễ cho phép.
-- Đảm bảo `retention_exception_id` thật sự có chứng cứ, không phải cờ tự đặt.
-- Tránh đọc dữ liệu từng bản ghi nếu số liệu tổng hợp đã đủ chứng minh vấn đề.
-- Rà soát ảnh hưởng của các bản sao còn lại và xác định owner.
+- Verifying `expires_at` is computed accurately from purpose, end events, and active policies.
+- Checking clocks, TTLs, cleanup jobs, and permitted latency.
+- Confirming `retention_exception_id` carries genuine approval proof, not a self-assigned flag.
+- Avoiding reading individual records when aggregate counts suffice to prove the gap.
+- Assessing impact of remaining copies and identifying owners.
 
-Với dữ liệu nhạy cảm, người đánh giá không nên tạo thêm bản export toàn bộ bảng để chỉ đếm những dòng quá hạn.
+For sensitive data, assessors should never export entire tables merely to count overdue rows.
 
-### 5.4. Phát hiện từ kiểm thử quyền theo đối tượng
+### 5.4. Findings from object-level authorization tests
 
-Ví dụ một nhân viên hỗ trợ có quyền xem hồ sơ đúng ticket nhưng không có quyền mở hồ sơ ngoài nhiệm vụ. Test bằng **hai người dùng giả**:
+Suppose a support agent may view profiles tied to assigned tickets but not unrelated profiles. Test using **two synthetic users**:
 
 ```http
 GET /internal/support/profiles/profile_demo_B
 Authorization: Bearer <test-support-token-assigned-only-to-A>
 ```
 
-Kết quả mong đợi có thể là `403` hoặc `404` theo thiết kế. Nếu API trả `200` và trả hồ sơ B trong môi trường thử, đó là bằng chứng kỹ thuật của lỗi object authorization. Cần đánh giá **các điều kiện ủy quyền thực tế**, mức rủi ro và liệu đường lỗi cũng tồn tại ở môi trường vận hành.
+Expected responses might be `403` or `404` per design. If the API returns `200` and profile B in test, that is technical proof of an object-authorization defect. Evaluate **live authorization conditions**, risk level, and whether the flaw exists in production.
 
-Không chủ động dò dữ liệu người thật ngoài phạm vi cho phép. Các kiểm thử authorization hoặc export nhạy cảm phải dùng fixture và phê duyệt phù hợp.
+Never probe real user data outside authorized scope. Authorization or sensitive-export tests require synthetic fixtures and proper approval.
 
-## 6. Lấy mẫu: đủ đại diện nhưng không kết luận quá mức
+## 6. Sampling: representative without over-generalizing
 
-Audit hiếm khi có thể kiểm tra mọi bản ghi hoặc mọi sự kiện. **Lấy mẫu** phải đáp ứng mục tiêu, có phương pháp và nói rõ giới hạn.
+Audits can rarely inspect every record or event. **Sampling** must match goals, follow documented methods, and state limits clearly.
 
-### 6.1. Các cách chọn mẫu
+### 6.1. Sampling approaches
 
-| Cách chọn | Khi hữu ích | Giới hạn |
+| Method | When helpful | Limitations |
 |---|---|---|
-| **Ngẫu nhiên có kiểm soát** | Ước lượng lỗi phổ biến trong một tập đồng nhất | Có thể bỏ qua tình huống hiếm nhưng tác động lớn |
-| **Theo rủi ro** | Tập trung vào dữ liệu nhạy cảm, export lớn, quyền admin | Không đại diện thống kê cho toàn bộ tập |
-| **Theo phân tầng** | Chọn theo service, loại dữ liệu, đối tác, khu vực, thời gian | Cần inventory và quy mô mỗi tầng đáng tin |
-| **Theo ngoại lệ** | Các request lỗi, retry, giữ dữ liệu quá hạn, tài khoản rời tổ chức | Dễ có tỷ lệ lỗi cao hơn bình thường vì cố tình chọn trường hợp bất thường |
-| **Theo chu kỳ** | Quan sát trước/sau thay đổi hệ thống hoặc trong nhiều tháng | Có thể bỏ qua mùa vụ hoặc một thời kỳ vận hành đặc biệt |
-| **Kiểm tra toàn bộ bằng truy vấn tổng hợp** | Đếm record quá hạn, hàng thiếu owner, policy thiếu TTL | Chất lượng phụ thuộc schema và dữ liệu nguồn |
+| **Controlled random** | Estimating common defects in a homogeneous pool | Can miss rare high-impact scenarios |
+| **Risk-based** | Focusing on sensitive data, bulk exports, admin access | Not statistically representative of the entire pool |
+| **Stratified** | Sampling across services, data types, partners, regions, time | Needs reliable inventory and stratum sizes |
+| **Exception-based** | Failed requests, retries, overdue holds, departed accounts | Naturally yields higher error rates due to targeted anomalies |
+| **Time-slice / cyclical** | Observing pre/post system changes or across months | May miss seasonality or special operational periods |
+| **Full-population aggregate checks** | Counting overdue records, unowned rows, TTL-less policies | Accuracy depends on schemas and source data quality |
 
-Một audit lấy 20 record quá hạn do bộ lọc tìm lỗi không được báo “20/20 record của toàn tổ chức đều vi phạm”. Kết luận phù hợp là **“cả 20 mẫu được chọn theo điều kiện quá hạn đều có vấn đề X; phạm vi tổng thể cần kiểm tra thêm”**.
+An audit pulling 20 overdue records via an error filter must not report "20/20 company records are non-compliant." An accurate conclusion is **"all 20 records sampled under the overdue condition exhibited issue X; overall scope requires further inspection."**
 
-### 6.2. Những yếu tố phải ghi trong kế hoạch mẫu
+### 6.2. Elements required in a sampling plan
 
-- Tập tổng thể (*population*) và thời gian bao phủ.
-- Nguồn dữ liệu, tiêu chí đưa vào/loại ra.
-- Phương pháp chọn, kích thước mẫu và lý do.
-- Ngày giờ lấy mẫu, phiên bản schema/config tại thời điểm đó.
-- Ngoại lệ đã biết, mẫu thất bại do thiếu dữ liệu và các giới hạn.
-- Khả năng tái thực hiện bằng lệnh hoặc thủ tục có quyền phù hợp.
-- Phạm vi **được phép kết luận**: tập được đánh giá, không suy ra mọi hệ thống.
+- Population definition and timeframe covered.
+- Data sources, inclusion/exclusion criteria.
+- Selection method, sample size, and rationale.
+- Sampling timestamp and active schema/config versions.
+- Known exceptions, failed samples due to missing data, and limitations.
+- Reproducibility via authorized commands or procedures.
+- **Permitted scope of conclusion**: only the evaluated pool, not every system.
 
-**Đừng chọn mẫu từ danh sách đã được owner “chuẩn bị sẵn” mà không kiểm tra tính đầy đủ của tập nguồn.** Đây là nguồn thiên lệch phổ biến làm các finding thật bị bỏ sót.
+**Never sample solely from lists "pre-selected" by owners without checking source completeness.** That is a classic bias hiding real findings.
 
-## 7. Bảo vệ chứng cứ audit và chuỗi bàn giao
+## 7. Protecting audit evidence and chain of custody
 
-Audit quyền riêng tư không được trở thành **kho dữ liệu cá nhân thứ hai**.
+Privacy audits must never become **a second personal data warehouse**.
 
-### 7.1. Nguyên tắc evidence minimization
+### 7.1. Evidence minimization principles
 
-- Ưu tiên **metadata, thống kê, cấu hình và test fixture giả** thay vì bản sao hồ sơ thật.
-- Khi cần tham chiếu bản ghi, dùng ID kiểm soát/giả danh, có bảng ánh xạ ở kho giới hạn nếu cần.
-- Che thông tin nhạy cảm trong screenshot, log và báo cáo phân phối rộng.
-- Không đưa access token, refresh token, cookie phiên, private key, OTP hoặc chi tiết thẻ vào ticket.
-- Nếu phải trích dữ liệu thật, áp dụng cấp quyền, mã hóa, TTL, phê duyệt và nhật ký truy cập.
-- Cân nhắc việc băm email/ID có thể **vẫn liên kết hoặc đoán lại được**; không mặc nhiên coi hash là dữ liệu ẩn danh.
-- Chỉ sử dụng công cụ hoặc dịch vụ bên ngoài đã được phép cho loại dữ liệu đó; không tải file nhạy cảm lên dịch vụ không được duyệt để “phân tích nhanh”.
+- Prefer **metadata, statistics, configs, and synthetic test fixtures** over copies of real profiles.
+- When referencing records, use controlled/pseudonymous IDs with mapping tables in restricted vaults if needed.
+- Redact sensitive details in screenshots, logs, and widely circulated reports.
+- Never place access tokens, refresh tokens, session cookies, private keys, OTPs, or card details in tickets.
+- Where real extracts are unavoidable, enforce access controls, encryption, TTLs, approvals, and access logs.
+- Recognize that hashed emails/IDs can **still be linked or brute-forced**; never blindly treat hashes as anonymous.
+- Use only tools or external services approved for that data class; never upload sensitive files to unapproved tools for "quick analysis."
 
-### 7.2. Chain of custody và tái lập bằng chứng
+### 7.2. Chain of custody and evidence reproducibility
 
-Đối với finding có ảnh hưởng lớn, nên ghi:
+For high-impact findings, record:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `evidence_id` | Tham chiếu duy nhất, không chứa PII trong tên |
-| Nguồn và người thu thập | Phân biệt dữ liệu hệ thống, lời phỏng vấn và kết quả test |
-| Thời gian UTC và mốc cấu hình | Tái hiện điều kiện; tránh đánh giá bằng chính sách đã thay đổi |
-| Phương pháp | Lệnh truy vấn, bộ lọc hoặc test case, phiên bản công cụ |
-| Phạm vi | Hệ thống, phân tầng, số lượng mẫu, giới hạn |
-| Kết quả | Những điều đã thấy, không trộn giả thuyết |
-| Vị trí lưu | Kho được kiểm soát quyền, không phải đường link công khai |
-| Tính toàn vẹn | Giá trị kiểm tra hoặc ký số khi cần, tránh công khai hash của bí mật miền nhỏ |
-| Thời hạn / người truy cập | Quản trị bằng chứng, điều tra và vòng đời xóa |
+| `evidence_id` | Unique reference containing no PII in its name |
+| Source and collector | Distinguishes system extracts, interview notes, and test results |
+| UTC time and config baseline | Reproduces conditions; avoids judging against updated policies |
+| Method | Query commands, filters or test cases, tool versions |
+| Scope | Systems, strata, sample counts, limitations |
+| Results | Observed facts without mixing in hypotheses |
+| Storage location | Access-controlled vault, never public links |
+| Integrity | Checksums or digital signatures as needed; avoid exposing hashes of low-entropy secrets |
+| Retention / viewers | Evidence governance, investigation needs, and deletion lifecycle |
 
-Một “đường dẫn ảnh chụp trong chat nội bộ” không đủ làm nguồn chứng cứ dài hạn nếu ảnh có thể bị xóa, chỉnh sửa hoặc người không được phép xem.
+An "internal chat screenshot link" is insufficient long-term evidence if images can be deleted, edited, or viewed by unauthorized people.
 
-### 7.3. Không phá chứng cứ vì cố gắng sửa lỗi ngay
+### 7.3. Do not destroy evidence while rushing to fix
 
-Nếu phát hiện một bucket công khai chứa dữ liệu cá nhân, cần kích hoạt **ứng phó sự cố** và khống chế phù hợp, đồng thời bảo toàn những dấu vết tối thiểu cần thiết. Việc vội xóa tất cả log hoặc toàn bộ bản ghi có thể làm mất khả năng xác định phạm vi bị ảnh hưởng. Người quản lý finding phải phối hợp với đội ứng phó và đầu mối privacy thay vì tự thao tác ngoài thẩm quyền.
+If a public bucket holding personal data is discovered, trigger **incident response** and containment while preserving minimal forensic traces. Hasty deletion of all logs or records can destroy impact-scoping proof. Finding managers must coordinate with incident responders and privacy leads instead of acting outside authority.
 
-## 8. Cấu trúc của một finding có chất lượng
+## 8. Anatomy of a high-quality finding
 
-Một finding nên trả lời ít nhất **“Yêu cầu gì — Thực tế gì — Bằng chứng nào — Vì sao — Ảnh hưởng gì — Cần sửa ra sao — Ai chịu trách nhiệm?”**
+A finding must answer at least: **"What is required — What is reality — What is the evidence — Why — What is the impact — How to fix — Who is accountable?"**
 
-### 8.1. Các trường bắt buộc trong hồ sơ
+### 8.1. Mandatory record fields
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| ID và tiêu đề | Tìm kiếm được, không chung chung | `PRIV-AUD-2026-017 — Data warehouse chưa xóa sự kiện quá hạn` |
-| Tiêu chí (criteria) | Chính sách/contract/quy tắc có hiệu lực | Lịch lưu đã phê duyệt cho mục đích đo lường |
-| Tình trạng (condition) | Thực tế kiểm chứng được | Truy vấn đếm cho thấy bản ghi hết hạn còn tồn tại |
-| Bằng chứng (evidence) | Tham chiếu tới test, cấu hình, số liệu | `EVD-017-A` trong kho hạn chế |
-| Phạm vi (scope) | Service, dữ liệu, thời gian, người nhận | Kho analytics, bảng X, kỳ audit |
-| Rủi ro/tác động (effect) | Tác động có thể xảy ra cho cá nhân | Theo dõi kéo dài, tăng cơ hội bị lộ |
-| Nguyên nhân (cause) | Giả thuyết hoặc root cause đã xác minh | Job TTL không xử lý phân vùng mới |
-| Mức độ ưu tiên | Quy tắc phân loại và căn cứ | Cao do dữ liệu chi tiết, quy mô lớn, thời gian dài |
-| Hành động/owner | Biện pháp, người chịu trách nhiệm, hạn | Data Platform sửa job, Privacy kiểm tra retention |
-| Trạng thái và kiểm tra lại | Khi nào có thể đóng | Test hậu điều kiện và đối soát chạy lại |
-| Giới hạn hoặc ngoại lệ | Những gì chưa được kiểm hoặc được giữ có căn cứ | Backup và processor ngoài chưa xác nhận |
+| ID and title | Searchable, non-generic | `PRIV-AUD-2026-017 — Data warehouse retains expired events` |
+| Criterion | Active policy/contract/rule | Approved retention schedule for measurement purpose |
+| Condition | Verifiable reality | Count query shows expired records still present |
+| Evidence | References to tests, configs, metrics | `EVD-017-A` in restricted repository |
+| Scope | Service, data, period, recipients | Analytics warehouse, table X, audit period |
+| Risk / effect | Potential harm to individuals | Prolonged tracking, higher exposure window |
+| Cause | Hypothesis or verified root cause | TTL job omits new partitions |
+| Priority | Classification rule and basis | High due to granular data, large scale, long persistence |
+| Action / owner | Measures, accountable person, due date | Data Platform fixes job; Privacy reviews retention |
+| Status & retest | Closure conditions | Post-condition test and re-run reconciliation |
+| Limitations / exceptions | Unchecked items or justified holds | Backups and external processors unconfirmed |
 
-### 8.2. Viết mô tả finding không mơ hồ
+### 8.2. Writing unambiguous finding descriptions
 
-**Mô tả yếu:**
+**Weak description:**
 
-> “Team Data chưa bảo vệ riêng tư tốt. Cần xử lý sớm.”
+> "Data Team isn't protecting privacy well. Needs fixing soon."
 
-Không có tiêu chí, bằng chứng, phạm vi, tác động hay điều kiện đóng.
+No criteria, evidence, scope, impact, or closure gates.
 
-**Mô tả tốt hơn:**
+**Better description:**
 
-> “Trong cuộc kiểm tra ngày 30/11/2026, truy vấn chỉ đếm tại kho phân tích `events_region_demo` phát hiện 1.240 bản ghi thử thuộc mục đích `product_analytics` có `expires_at` trước thời điểm kiểm tra nhưng vẫn còn trong bảng chính; bộ lọc ngoại lệ không ghi nhận phê duyệt giữ. Chính sách retention của sản phẩm yêu cầu xử lý các bản ghi này khi hết thời hạn. Khả năng sử dụng dữ liệu quá hạn làm tăng thời gian lưu dấu hành vi. Nhóm Data Platform cần xác minh toàn bộ phân vùng liên quan, sửa job retention và chứng minh xóa/giảm định danh theo chính sách; nhóm Privacy kiểm tra các ngoại lệ và phạm vi bên nhận.”
+> "During an inspection on 2026-11-30, a count-only query in analytics store `events_region_demo` found 1,240 test records for `product_analytics` with `expires_at` prior to inspection time still present in the primary table; exception filters showed no approved retention hold. The product's retention policy mandates handling these records at expiration. Potential retention past expiry extends behavioral tracking windows. Data Platform must check all relevant partitions, fix the retention job, and prove deletion/de-identification per policy; Privacy must review exceptions and recipient scopes."
 
-Các số liệu/tên trong ví dụ đều **giả**, không phải phát hiện thực tế của một tổ chức. Cách viết tốt cũng cần **tránh tuyên bố dữ liệu đã bị truy cập trái phép** nếu chỉ chứng minh dữ liệu tồn lưu.
+Figures and names in this example are **synthetic**, not real organizational findings. Good writing also **avoids claiming unauthorized access occurred** when only persistence is proven.
 
-### 8.3. Mẫu YAML hồ sơ finding
+### 8.3. Finding record YAML template
 
 ```yaml
 finding_id: "PRIV-AUD-DEMO-017"
@@ -325,185 +325,185 @@ status: "open"
 closure_gate: "Independent retest and owner approval"
 ```
 
-Mẫu này minh họa cách quản lý cấu trúc, **không phải schema bắt buộc** của công cụ GRC, tiêu chuẩn hay pháp luật. Không lưu raw hồ sơ người dùng trong trường `evidence` hoặc `description`.
+This template illustrates structured management, **not a mandatory schema** of any GRC tool, standard, or law. Never store raw user profiles in `evidence` or `description` fields.
 
-## 9. Phân loại mức độ: dựa trên rủi ro đối với con người
+## 9. Severity rating: grounded in risk to people
 
-Mức độ của finding phải phản ánh **tác động tới quyền và lợi ích của người bị xử lý dữ liệu**, chứ không chỉ nguy cơ phạt hoặc tổn thất uy tín.
+Finding severity must reflect **impact on the rights and interests of data subjects**, not merely regulatory fines or reputational loss.
 
-### 9.1. Các chiều đánh giá
+### 9.1. Evaluation dimensions
 
-1. **Độ nhạy dữ liệu:** thông tin tài khoản phổ thông, lịch sử giao dịch, vị trí chi tiết, dữ liệu sức khỏe, sinh trắc hoặc dữ liệu nhạy cảm khác.
-2. **Quy mô và thời gian:** số cá nhân có thể ảnh hưởng, lượng chi tiết, thời hạn và tần suất.
-3. **Khả năng truy cập/sử dụng sai:** dữ liệu có thực sự mở cho người ngoài, nhân viên nhiều quyền hay chỉ là cấu hình chưa được khai thác?
-4. **Hậu quả tiềm tàng:** theo dõi, phân biệt đối xử, thiệt hại tài chính, ảnh hưởng an toàn cá nhân, mất cơ hội và khả năng thực hiện quyền.
-5. **Tính đảo ngược:** thông tin đã chia sẻ rộng hoặc quyết định đã gây hậu quả có thể khó khắc phục hơn dữ liệu nội bộ chưa phát tán.
-6. **Hiệu quả kiểm soát bù:** mã hóa, phân quyền, hạn chế truy cập, giám sát, phát hiện và xóa.
-7. **Rủi ro tái diễn:** lỗi chỉ ở một cấu hình hay là điểm yếu hệ thống xuất hiện ở mọi dịch vụ?
-8. **Nghĩa vụ bắt buộc:** yêu cầu pháp luật hoặc hợp đồng cần xử lý theo điều kiện riêng; không để điểm rủi ro nội bộ xóa nghĩa vụ.
+1. **Data sensitivity:** standard account info, transaction history, granular location, health, biometrics, or other sensitive data.
+2. **Scale and duration:** potentially affected individuals, detail richness, persistence, frequency.
+3. **Accessibility / misuse potential:** openly public, broadly readable internally, or gated behind multiple layers?
+4. **Potential harms:** surveillance, discrimination, financial loss, physical safety threats, lost opportunities, impeded rights exercise.
+5. **Reversibility:** broadly shared data or adverse decisions are harder to undo than contained internal data.
+6. **Compensating controls:** encryption, access scoping, restrictions, monitoring, detection, deletion.
+7. **Recurrence risk:** isolated misconfiguration or systemic weakness across every service?
+8. **Mandatory obligations:** statutory or contractual mandates requiring dedicated handling; never let internal risk scores erase obligations.
 
-### 9.2. Khung ưu tiên minh họa
+### 9.2. Illustrative prioritization framework
 
-| Mức | Tình huống có thể tương ứng | Hành động thường cần |
+| Level | Corresponding scenarios | Typical required action |
 |---|---|---|
-| **Critical / Khẩn cấp** | Đang tiết lộ dữ liệu nhạy cảm diện rộng hoặc có bằng chứng truy cập trái phép đang diễn ra | Kích hoạt ứng phó sự cố, khống chế và điều phối khẩn |
-| **High / Cao** | Lỗi phân quyền cho phép đọc dữ liệu người khác hoặc dữ liệu nhạy cảm bị lưu/chia sẻ rộng trái tiêu chí | Owner cấp cao, kế hoạch có hạn, kiểm chứng nhanh, có thể áp dụng biện pháp tạm |
-| **Medium / Trung bình** | Kiểm soát thiếu nhất quán trong phạm vi hạn chế, chưa có hậu quả trực tiếp được xác minh | Khắc phục có theo dõi và test chống tái diễn |
-| **Low / Thấp** | Thiếu tài liệu hoặc cải tiến giới hạn, tác động thấp và kiểm soát thực tế vẫn hiệu quả | Bổ sung chứng cứ/chính sách, xem trong chu kỳ cải tiến |
-| **Unrated / Chưa đủ cơ sở** | Thiếu dữ liệu về phạm vi, độ nhạy hoặc khả năng truy cập | Bổ sung bằng chứng và quyết định tạm phù hợp |
+| **Critical** | Active wide exposure of sensitive data or proof of ongoing unauthorized access | Trigger incident response, urgent containment and coordination |
+| **High** | Authorization flaw exposing others' data, or sensitive data retained/shared broadly against criteria | Senior owner, time-bound plan, fast verification, interim safeguards |
+| **Medium** | Inconsistent controls in limited scope without confirmed direct harm | Tracked remediation and recurrence-prevention tests |
+| **Low** | Missing documentation or minor improvements with low impact and working controls | Supplement proof/policies; address in improvement cycles |
+| **Unrated** | Missing facts on scope, sensitivity, or reachability | Gather evidence and issue interim decisions |
 
-**Đây không phải mức độ pháp lý cố định.** Một tổ chức có thể sử dụng thuật ngữ hoặc thang điểm khác; phải công bố rõ định nghĩa, quyền chấp thuận, cách xử lý khi thiếu thông tin và khi cần kích hoạt incident response.
+**This is not a fixed legal scale.** Organizations may adopt different terms or scales; clearly publish definitions, approval authorities, handling of missing info, and incident triggers.
 
-### 9.3. Rủi ro còn lại và mức nghiêm trọng ban đầu
+### 9.3. Residual risk vs. initial severity
 
-Một finding có thể được đánh giá **rủi ro ban đầu** trước khi áp dụng biện pháp và **rủi ro còn lại** sau khắc phục. Cần lưu chứng cứ cho mỗi đánh giá; tránh tự động hạ mức finding chỉ vì owner tuyên bố “đã có mã hóa”.
+A finding can hold an **initial risk** prior to safeguards and **residual risk** post-remediation. Store evidence for every rating; avoid auto-downgrading findings simply because an owner says "it's encrypted."
 
-Ví dụ, bucket dữ liệu cá nhân từng public nhưng đã đóng quyền:
+For example, a personal-data bucket was public but is now locked:
 
-- **Tình trạng hiện tại** có thể đã được khống chế.
-- **Độ nghiêm trọng của sự kiện đã xảy ra** vẫn cần xét theo khoảng thời gian công khai và bằng chứng truy cập.
-- **Rủi ro còn lại** phụ thuộc việc đánh giá log, quyền, cấu hình tương tự và khả năng tái diễn.
+- **Current state** may be contained.
+- **Severity of the historical event** still depends on public exposure duration and access logs.
+- **Residual risk** depends on checking logs, permissions, sibling configs, and recurrence likelihood.
 
-Không sửa lịch sử severity chỉ để biểu đồ trông đẹp; ghi nhận các mốc thay đổi kèm lý do.
+Never rewrite historical severity just to make charts look clean; log state transitions with rationale.
 
-## 10. Tìm nguyên nhân gốc: không dừng ở “nhân viên quên”
+## 10. Finding root causes: do not stop at "human error"
 
-Finding thường tồn tại vì **thiết kế, quy trình, kiểm soát và trách nhiệm** bị lệch nhau. Một bản vá triệu chứng không bảo đảm lỗi không tái diễn.
+Findings usually persist because **design, process, controls, and accountability** drifted out of alignment. Patching symptoms will not stop recurrence.
 
-### 10.1. Ví dụ phân tích 5 Whys
+### 10.1. 5 Whys analysis example
 
-**Finding:** kho dữ liệu giữ sự kiện hành vi quá thời hạn.
+**Finding:** data warehouse retains behavioral events past expiration.
 
-1. **Vì sao còn dữ liệu?** Job xóa không xử lý một nhóm phân vùng mới.
-2. **Vì sao không xử lý phân vùng mới?** Danh sách phân vùng được cấu hình thủ công.
-3. **Vì sao cấu hình không được cập nhật?** Quy trình tạo dataset không có bước đăng ký retention.
-4. **Vì sao quy trình thiếu bước?** Owner dữ liệu và owner pipeline chưa thống nhất trách nhiệm.
-5. **Vì sao không phát hiện sớm?** Không có kiểm soát tự động đếm bản ghi quá hạn và cảnh báo khi job bỏ sót.
+1. **Why did data remain?** Deletion job skipped a new group of partitions.
+2. **Why did it skip new partitions?** The partition list is manually configured.
+3. **Why wasn't the config updated?** Dataset creation lacks a retention-registration step.
+4. **Why does the process lack that step?** Data owners and pipeline owners never aligned on accountability.
+5. **Why wasn't it caught early?** No automated checks count overdue records or alert on skipped jobs.
 
-**Nguyên nhân hệ thống giả định:** pipeline onboarding thiếu policy-as-code, kiểm tra và phân công owner.
+**Suspected systemic cause:** pipeline onboarding lacks policy-as-code, checks, and owner assignment.
 
-**Hành động tương ứng:** sửa dữ liệu tồn lưu, tự động hóa retention cho phân vùng mới, yêu cầu metadata bắt buộc khi tạo dataset, bổ sung cảnh báo và kiểm thử.
+**Corresponding actions:** clean up backlogged data, automate retention for new partitions, require metadata at dataset creation, add alerts and tests.
 
-5 Whys không phải phép chứng minh. Cần đối chiếu code, lịch job, thay đổi cấu hình, ticket và giải thích vận hành; đôi khi có **nhiều nguyên nhân song song**, không phải một chuỗi duy nhất.
+5 Whys is not formal proof. Verify against code, job schedules, config diffs, tickets, and operational context; sometimes **multiple parallel causes** exist rather than a single chain.
 
-### 10.2. Phân biệt ba tầng xử lý
+### 10.2. Distinguishing three layers of treatment
 
-| Tầng | Ví dụ | Tác dụng |
+| Layer | Example | Effect |
 |---|---|---|
-| **Containment (khống chế)** | Tạm hạn chế người đọc kho dữ liệu quá hạn | Giảm nguy cơ tức thời; không giải quyết nguyên nhân |
-| **Correction (sửa tình trạng)** | Xóa/giảm định danh các bản ghi quá hạn đã xác nhận | Xử lý dữ liệu và hậu quả hiện hữu |
-| **Corrective/preventive action (khắc phục/phòng ngừa)** | Thay retention pipeline và thêm CI test/monitoring | Giảm khả năng lặp lại ở dữ liệu mới |
+| **Containment** | Temporarily restrict readers on overdue store | Reduces immediate risk; does not fix cause |
+| **Correction** | Delete/de-identify confirmed overdue records | Fixes existing data and present state |
+| **Corrective / preventive action** | Redesign retention pipeline and add CI tests/monitoring | Cuts recurrence risk on future data |
 
-Đừng đóng finding chỉ vì đã làm một trong ba tầng. Tùy mức rủi ro, cần đủ biện pháp để giảm rủi ro, sửa vấn đề và chứng minh kiểm soát hoạt động.
+Never close a finding after executing only one of the three layers. Depending on risk, apply sufficient measures to cut risk, fix the defect, and prove control operation.
 
-## 11. Kế hoạch CAPA: người phụ trách, mốc và bằng chứng
+## 11. CAPA plans: owners, milestones, and evidence
 
-**CAPA** (*Corrective and Preventive Action*) là cách quản lý hành động sửa lỗi và phòng ngừa tái diễn. Với finding quyền riêng tư, CAPA cần nối trực tiếp tới **nguyên nhân và hậu điều kiện có thể kiểm tra**.
+**CAPA** (*Corrective and Preventive Action*) structures fixes and recurrence prevention. For privacy findings, CAPA must link directly to **root causes and testable post-conditions**.
 
-### 11.1. Một hành động tốt có gì?
+### 11.1. Elements of a strong action
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Hành động cụ thể | Sẽ sửa cấu hình, API, quyền truy cập, bản sao hay quy trình nào? |
-| Chủ sở hữu | Ai chịu trách nhiệm cuối cùng, ai trực tiếp làm, ai xác minh độc lập? |
-| Kết quả mong đợi | Sau sửa, trạng thái nào phải đúng và đo thế nào? |
-| Phạm vi | Chỉ một service hay toàn bộ nhóm pipeline/data product? |
-| Mốc thời gian | Hạn thực hiện theo mức độ/rủi ro và chính sách, có mốc trung gian? |
-| Phụ thuộc | Vendor, đội IAM, data platform, legal/privacy, migration? |
-| Biện pháp tạm | Giới hạn truy cập hoặc tắt luồng rủi ro trong lúc khắc phục? |
-| Bằng chứng | Pull request/config, test, thống kê hậu điều kiện, xác nhận đối tác |
-| Thử chống tái diễn | Có test tích hợp, monitoring, runbook hay kiểm tra lại định kỳ không? |
-| Kế hoạch rollback | Nếu cập nhật gây hỏng nghiệp vụ, quay lại thế nào mà không mở lại rủi ro? |
+| Specific action | Which config, API, access control, copy, or process will change? |
+| Owners | Who is ultimately accountable, who executes, who verifies independently? |
+| Expected outcome | Post-fix, what state must hold and how is it measured? |
+| Scope | Single service or entire pipeline/data product family? |
+| Milestones | Deadlines aligned with risk/severity and policy, with intermediate checkpoints? |
+| Dependencies | Vendors, IAM team, data platform, legal/privacy, migrations? |
+| Interim measures | Restricting access or disabling risky flows while fixing? |
+| Evidence | Pull requests/configs, tests, post-condition stats, partner confirmations |
+| Recurrence checks | Integration tests, monitoring, runbooks, or periodic rechecks? |
+| Rollback plan | If the fix breaks business flows, how to revert without reopening risk? |
 
-**Ví dụ CAPA yếu:** “Sẽ nhắc đội kỹ thuật tuân thủ quyền riêng tư.”
+**Weak CAPA example:** "Remind engineering to follow privacy rules."
 
-**Ví dụ CAPA tốt:** “Trước mốc được phê duyệt, Data Platform đổi job retention từ danh sách phân vùng tĩnh sang truy vấn metadata được kiểm soát, chạy xử lý bản ghi quá hạn trong phạm vi X, bổ sung kiểm thử tạo phân vùng mới và cảnh báo số record quá hạn; Privacy kiểm tra kết quả lấy mẫu và xác nhận ngoại lệ hợp lệ.”
+**Strong CAPA example:** "Before the approved milestone, Data Platform migrates the retention job from a static partition list to governed metadata queries, processes overdue records in scope X, adds new-partition creation tests and overdue-count alerts; Privacy verifies sample outputs and confirms valid exceptions."
 
-### 11.2. Nên tránh mục tiêu mơ hồ
+### 11.2. Avoiding vague goals
 
-Các tiêu chí “đã đào tạo”, “đã cập nhật chính sách”, “đã triển khai” mới chứng minh **hành động đã xảy ra**, không nhất thiết chứng minh **kiểm soát có hiệu quả**. Đầu ra mong đợi cần bao gồm:
+Criteria like "staff trained," "policy updated," or "deployed" prove only that **an action happened**, not that **controls work**. Expected outcomes should state:
 
-- Dữ liệu quá hạn không còn truy vấn ngoài phạm vi hợp lệ.
-- API không còn trả hồ sơ chéo tenant.
-- Cookie/SDK tùy chọn không gửi sự kiện trước điều kiện được phép.
-- Yêu cầu xóa được xử lý ở các service bắt buộc, có trạng thái partial minh bạch.
-- Quy tắc phân quyền hoặc retention được kiểm tra định kỳ với báo cáo lỗi.
+- Overdue data is no longer queryable outside valid scope.
+- APIs no longer return cross-tenant profiles.
+- Optional cookies/SDKs emit zero events before permitted conditions.
+- Deletion requests execute across mandatory services with transparent partial states.
+- Authorization or retention rules undergo periodic checks with failure reporting.
 
-## 12. Vòng đời finding từ mở đến đóng
+## 12. Finding lifecycle from open to closure
 
 ```mermaid
 flowchart TD
-    A["Phát hiện quan sát"] --> B["Kiểm tra tiêu chí và bằng chứng"]
-    B --> C{"Đủ bằng chứng cho finding?"}
-    C -- "Chưa" --> D["Bổ sung chứng cứ hoặc ghi observation"]
+    A["Observation detected"] --> B["Check criteria and evidence"]
+    B --> C{"Enough evidence for a finding?"}
+    C -- "No" --> D["Gather more proof or log observation"]
     D --> B
-    C -- "Có" --> E["Đăng ký finding, scope, severity"]
-    E --> F{"Có rủi ro đang diễn ra / sự cố?"}
-    F -- "Có" --> G["Ứng phó/khống chế theo quy trình"]
-    F -- "Không" --> H["Giao owner và phân tích nguyên nhân"]
+    C -- "Yes" --> E["Register finding, scope, severity"]
+    E --> F{"Ongoing risk / incident?"}
+    F -- "Yes" --> G["Respond / contain per procedure"]
+    F -- "No" --> H["Assign owner and analyze root cause"]
     G --> H
-    H --> I["CAPA: biện pháp tạm, sửa và phòng ngừa"]
-    I --> J["Owner nộp bằng chứng khắc phục"]
-    J --> K["Auditor/đơn vị xác minh retest độc lập"]
-    K --> L{"Hậu điều kiện và phạm vi đạt?"}
-    L -- "Không" --> M["Mở lại / sửa CAPA / nâng cấp xử lý"]
+    H --> I["CAPA: containment, fix, and prevention"]
+    I --> J["Owner submits remediation evidence"]
+    J --> K["Auditor / verifier runs independent retest"]
+    K --> L{"Post-conditions and scope met?"}
+    L -- "No" --> M["Reopen / revise CAPA / escalate"]
     M --> I
-    L -- "Có" --> N["Phê duyệt đóng, lưu bằng chứng, theo dõi tái diễn"]
-    N --> O["Đóng finding; đưa vào kiểm soát liên tục"]
+    L -- "Yes" --> N["Approve closure, store proof, monitor recurrence"]
+    N --> O["Close finding; move into continuous control"]
 ```
 
-Đây là luồng minh họa. Một tổ chức có thể tách `open`, `validated`, `in_progress`, `ready_for_retest`, `verified`, `closed`, `reopened`, `risk_accepted`. **Cần định nghĩa từng trạng thái**, để báo cáo không nhầm “đã lập kế hoạch” thành “đã giảm rủi ro”.
+This flow is illustrative. Organizations may distinguish `open`, `validated`, `in_progress`, `ready_for_retest`, `verified`, `closed`, `reopened`, `risk_accepted`. **Define every status clearly** so reports never confuse "planned" with "risk reduced."
 
-### 12.1. Các cổng chuyển trạng thái
+### 12.1. Status transition gates
 
-| Chuyển trạng thái | Điều kiện tối thiểu |
+| Transition | Minimum gate |
 |---|---|
-| Quan sát → Finding | Có tiêu chí, tình trạng, bằng chứng và người xác minh |
-| Finding → Assigned | Mức ưu tiên tạm, scope và owner xác định |
-| Assigned → Remediation in progress | Có kế hoạch/hạn, biện pháp khống chế khi cần |
-| In progress → Ready for retest | Owner cung cấp bằng chứng và xác nhận phạm vi đã thực hiện |
-| Ready for retest → Verified | Bên kiểm tra xác nhận hậu điều kiện, không chỉ đọc mô tả PR |
-| Verified → Closed | Người có thẩm quyền chấp thuận, không còn vấn đề chưa xử lý trong phạm vi |
-| Retest failed → Reopened | Nêu phần không đạt, yêu cầu kế hoạch sửa và thời hạn mới |
-| Bất kỳ trạng thái → Escalated | Quá hạn, tăng mức tác động, thất bại lặp, sự cố hoặc không có owner |
+| Observation → Finding | Criterion, condition, evidence, and validator recorded |
+| Finding → Assigned | Interim priority, scope, and owner defined |
+| Assigned → Remediation in progress | Plan/deadline set, containment applied where needed |
+| In progress → Ready for retest | Owner supplies evidence and confirms full scope executed |
+| Ready for retest → Verified | Verifier confirms post-conditions, not merely reading PR notes |
+| Verified → Closed | Competent authority approves; zero unresolved scope items remain |
+| Retest failed → Reopened | Failed items noted; revised fix plan and deadline required |
+| Any status → Escalated | Overdue, rising impact, repeat failure, incident, or missing owner |
 
-**Mốc đóng phải có ý nghĩa:** một finding còn rủi ro lớn chưa được xử lý không nên bị “closed” bằng cách đổi tên thành observation.
+**Closure gates must be meaningful:** a high-risk unaddressed finding must never be "closed" by renaming it an observation.
 
-## 13. Kiểm tra lại và xác nhận đóng finding
+## 13. Retesting and confirming finding closure
 
-Audit kết thúc khi có thể trả lời: **“Biện pháp đã xử lý đúng tình trạng và nguyên nhân trong phạm vi được xác định chưa?”**
+An audit closes only when it can answer: **"Did the measures fix the condition and root cause within the defined scope?"**
 
-### 13.1. Kế hoạch retest nên bắt đầu từ khi viết finding
+### 13.1. Retest planning begins when writing the finding
 
-Với mỗi finding, cần xác định:
+For every finding, define:
 
-- **Hậu điều kiện** có thể quan sát, ví dụ số bản ghi quá hạn ngoài ngoại lệ bằng 0 trong kỳ kiểm tra.
-- **Nguồn kiểm chứng:** API, DB, policy engine, job, broker, cache, công cụ vendor.
-- **Tập kiểm tra:** không chỉ mẫu lỗi ban đầu mà cả các nhánh/sản phẩm tương tự và dữ liệu mới.
-- **Trạng thái trước/sau:** phiên bản cấu hình, ngày thay đổi, test run và mốc dữ liệu.
-- **Tính bền vững:** cơ chế nào ngăn tái diễn hoặc phát hiện khi lỗi trở lại.
-- **Người xác minh:** người khác với người triển khai biện pháp nếu quy trình/nguồn lực cho phép.
+- Observable **post-condition**, e.g., zero unexempted overdue records in the check period.
+- **Verification sources:** APIs, DBs, policy engines, jobs, brokers, caches, vendor tools.
+- **Test set:** not only the initial failing sample, but sibling branches/products and newly generated data.
+- **Before/after state:** config versions, change dates, test runs, and data baselines.
+- **Sustainability:** what prevents recurrence or alerts if the defect returns.
+- **Verifier:** someone distinct from the implementer where governance/resources allow.
 
-### 13.2. Ví dụ retest với quyền API
+### 13.2. Example retest for API authorization
 
-**Finding:** một API cho phép tài khoản tenant A đọc hồ sơ tenant B.
+**Finding:** an API allowed tenant A accounts to read tenant B profiles.
 
-Kiểm tra lại:
+Retest steps:
 
-1. Bảo đảm test vẫn dùng cùng lớp authorization có lỗi trước đây.
-2. Dùng tài khoản A và B giả có quyền khác nhau, bao gồm quyền support và ngoại lệ nếu có.
-3. Gửi request truy cập hồ sơ B bằng credential A; kết quả phải bị từ chối.
-4. Kiểm tra request hợp lệ A → hồ sơ A vẫn hoạt động.
-5. Kiểm tra các endpoint tương tự, phương thức export/batch và cache.
-6. Xác minh quyền ở service backend chứ không chỉ trên UI/gateway.
-7. Kiểm tra log không lộ nội dung B khi trả lỗi.
-8. Kiểm tra regression test có trong pipeline và owner bảo trì.
+1. Ensure tests hit the exact authorization layer that previously failed.
+2. Use synthetic accounts A and B with varied roles, including support roles and any exceptions.
+3. Send requests for profile B using credential A; confirm denial.
+4. Confirm valid A → profile A requests still succeed.
+5. Check sibling endpoints, export/batch endpoints, and caches.
+6. Verify enforcement in backend services, not solely UI/gateway.
+7. Confirm error logs do not leak B's contents.
+8. Verify regression tests sit in CI with a maintaining owner.
 
-Không nên kết luận đã khắc phục chỉ vì thêm một `if` tại controller nếu một endpoint khác vẫn dùng repository trả full profile.
+Never mark fixed merely because an `if` check was added to one controller while another endpoint still uses a repository returning full profiles.
 
-### 13.3. Ví dụ retest retention với SQL
+### 13.3. Example retention retest with SQL
 
-Trong môi trường thử hoặc kho audit có quyền, so sánh số liệu trước/sau:
+In a test environment or authorized audit store, compare pre/post metrics:
 
 ```sql
 SELECT
@@ -514,94 +514,94 @@ WHERE expires_at < CURRENT_TIMESTAMP
   AND retention_exception_id IS NULL;
 ```
 
-Nếu kết quả bằng 0, đây là **bằng chứng có ích nhưng chưa đủ cho mọi nơi**. Cần kiểm tra:
+Zero is **useful proof yet insufficient everywhere**. Check:
 
-- Phân vùng và nguồn nào thuộc phạm vi, dữ liệu có nằm ở archive/backup không?
-- Job có xử lý **dữ liệu mới phát sinh** và partition mới không?
-- Những bản copy downstream còn lưu dữ liệu không?
-- `expires_at` và exception được tính đúng không?
-- Có thể khôi phục dữ liệu đã xóa từ replay hoặc backup sai cách không?
+- Which partitions and sources are covered; does data sit in archives/backups?
+- Does the job process **newly generated data** and new partitions?
+- Do downstream copies still hold data?
+- Are `expires_at` and exceptions calculated accurately?
+- Can deleted data be resurrected via event replay or improper backup restores?
 
-**Không ép mọi dữ liệu bằng 0** nếu có ngoại lệ lưu giữ hợp lệ; báo cáo phải phân loại phần giữ theo căn cứ và giới hạn sử dụng.
+**Never force all counts to zero** if valid retention exceptions exist; reports must classify retained items by legal basis and usage limits.
 
-### 13.4. Khi nào đóng, khi nào mở lại?
+### 13.4. When to close vs. reopen?
 
-| Kết quả retest | Hướng xử lý |
+| Retest result | Handling |
 |---|---|
-| Hậu điều kiện PASS, phạm vi đầy đủ, biện pháp chống tái diễn đã xác minh | Đề xuất đóng với bằng chứng |
-| Bản vá chạy nhưng vẫn còn dữ liệu hoặc service ngoài phạm vi | Chưa đóng; bổ sung CAPA |
-| Hệ thống đã giảm rủi ro nhưng chưa giải quyết nguyên nhân | Có thể ghi tiến độ/biện pháp tạm, không đồng nghĩa đã khắc phục xong |
-| Không thể test vì thiếu quyền hoặc log | Ghi hạn chế và bổ sung cơ chế bằng chứng, không tự coi PASS |
-| Vấn đề tái xuất hiện sau đóng | Mở lại hoặc lập finding liên kết tùy chính sách; điều tra nguyên nhân quản trị |
-| Rủi ro được chấp thuận theo quy trình ngoại lệ | Ghi quyền chấp thuận, thời hạn và nghĩa vụ; không đổi tên thành “đã sửa” |
+| Post-conditions PASS, full scope, recurrence prevention verified | Propose closure with evidence |
+| Patch runs yet out-of-scope data or services remain | Keep open; expand CAPA |
+| Risk reduced without fixing root cause | Record progress/interim control; do not mark fully remediated |
+| Cannot test due to missing access or logs | Log limitations and build evidence path; never default to PASS |
+| Defect recurs post-closure | Reopen or link new finding per policy; investigate governance cause |
+| Risk accepted under exception workflow | Record approval authority, expiration, and obligations; never rename to "fixed" |
 
-## 14. Risk acceptance, ngoại lệ và điều không được “chấp thuận cho qua”
+## 14. Risk acceptance, exceptions, and what cannot be "waived"
 
-Một số finding không thể khắc phục ngay do phụ thuộc nhà cung cấp, vòng đời hạ tầng hoặc thay đổi nghiệp vụ. Tổ chức có thể có **quy trình chấp nhận rủi ro có thẩm quyền**, nhưng:
+Some findings cannot be fixed immediately due to vendor dependencies, infrastructure lifecycles, or business changes. An organization may operate an **authorized risk acceptance process**, but:
 
-- **Không thể dùng risk acceptance để xóa một nghĩa vụ pháp lý bắt buộc** hoặc hợp thức hóa hoạt động trái pháp luật.
-- Cần mô tả rủi ro còn lại đối với **cá nhân**, không chỉ chi phí doanh nghiệp.
-- Phải xác định ai có thẩm quyền, dựa trên chính sách nào, mức rủi ro nào có thể chấp thuận.
-- Có **thời hạn hết hiệu lực**, kiểm soát bù, owner và mốc rà soát.
-- Khi hoàn cảnh thay đổi hoặc có sự cố, cần đánh giá lại.
-- Báo cáo rõ “rủi ro được chấp thuận” khác với “finding đã được sửa”.
+- **Risk acceptance cannot erase a mandatory statutory duty** or legalize unlawful processing.
+- Must state residual risk to **individuals**, not solely business cost.
+- Must specify who holds authority, under which policy, and up to what risk level.
+- Must include an **expiration date**, compensating controls, owner, and review milestone.
+- Must be reassessed if circumstances change or incidents occur.
+- Reports must separate "accepted risk" from "fixed finding."
 
-Ví dụ: đối tác chưa hỗ trợ API xóa tự động. Một ngoại lệ có thể quy định **quy trình xóa thủ công có xác nhận**, thời hạn và giám sát cho tới khi tích hợp tự động; việc này **không thay thế** nghĩa vụ xóa/hạn chế xử lý phải thực hiện theo yêu cầu áp dụng.
+Example: a partner lacks automated deletion APIs. An exception may establish a **verified manual deletion procedure**, deadline, and monitoring until API integration finishes; this **does not waive** deletion/restriction duties required under applicable rules.
 
-### 14.1. Quá hạn và escalation
+### 14.1. Overdue items and escalation
 
-Finding nên được theo dõi theo **mức ưu tiên, tác động, hạn và tiến độ thực tế**. Một quy trình escalation có thể:
+Track findings by **priority, impact, deadline, and real progress**. An escalation flow may:
 
-1. Nhắc owner trước hạn theo chính sách.
-2. Khi quá hạn, yêu cầu nguyên nhân, phương án tạm và ngày sửa mới có căn cứ.
-3. Nếu kéo dài hoặc rủi ro tăng, đưa tới chủ nghiệp vụ và đầu mối security/privacy.
-4. Nếu có dấu hiệu lộ dữ liệu đang diễn ra, kích hoạt quy trình sự cố.
-5. Nếu liên quan nghĩa vụ pháp lý hoặc hợp đồng, tham vấn người có thẩm quyền để quyết định bước tiếp.
-6. Ghi mọi quyết định gia hạn hoặc chấp thuận rủi ro cùng bằng chứng.
+1. Remind owners ahead of deadlines per policy.
+2. When overdue, require root explanation, interim safeguards, and a justified new date.
+3. If prolonged or risk grows, escalate to business owners and security/privacy leads.
+4. If active data exposure signs appear, trigger incident response.
+5. Where legal or contractual mandates apply, consult competent authority on next steps.
+6. Log all deadline extensions or risk acceptances with evidence.
 
-**Không đặt SLA pháp lý phổ quát** từ ví dụ: mốc khắc phục nội bộ do tổ chức xác định dựa trên rủi ro, còn thời hạn theo luật/hợp đồng phụ thuộc từng nghĩa vụ và bối cảnh.
+**Do not treat illustrative examples as universal legal SLAs:** internal remediation timelines depend on organizational risk governance, while statutory/contractual deadlines depend on specific obligations and context.
 
-## 15. Quản lý finding trùng lặp và ảnh hưởng hệ thống
+## 15. Managing duplicate findings and systemic impact
 
-Một lỗi có thể xuất hiện ở nhiều nhóm:
+One defect can appear across multiple teams:
 
-- Cookie analytics kích hoạt sớm ở 5 ứng dụng dùng cùng SDK loader.
-- Log chứa token ở 3 microservice do chung middleware.
-- Data lake tồn lưu quá hạn ở 20 dataset do cùng template thiếu retention.
-- API export lộ dữ liệu khác tenant ở nhiều endpoint do một thư viện phân quyền sai.
+- Analytics cookies firing early in 5 apps sharing an SDK loader.
+- Logs holding tokens across 3 microservices using common middleware.
+- Data lake holding overdue records across 20 datasets from one TTL-less template.
+- Export APIs leaking cross-tenant data across endpoints due to a flawed auth library.
 
-Nếu mỗi trường hợp là một finding không liên kết, owner dễ sửa từng chỗ mà **không khắc phục nguyên nhân chung**. Nếu gộp tất cả làm một finding duy nhất, lại dễ che khuất phạm vi và người chịu trách nhiệm.
+If every instance is an unlinked finding, owners patch locally without **fixing the shared cause**. Merging all into one single finding, meanwhile, hides per-system scope and accountability.
 
-### 15.1. Cách quản lý parent/child findings
+### 15.1. Parent / child findings structure
 
-- **Parent/systemic finding:** nêu nguyên nhân chung, phạm vi đã xác minh và chương trình CAPA áp dụng toàn hệ thống.
-- **Child finding:** nêu tình trạng cụ thể tại service/sản phẩm, dữ liệu, owner và bằng chứng cần kiểm lại.
-- **Linked incident:** nếu sự cố thực tế được kích hoạt, liên kết hồ sơ nhưng không gộp tài liệu sự cố vào kho audit công khai.
-- **Regression record:** nếu vấn đề tái diễn sau đóng, liên kết finding cũ để thấy hiệu quả kiểm soát phòng ngừa.
+- **Parent / systemic finding:** states the shared cause, verified scope, and system-wide CAPA program.
+- **Child finding:** details specific conditions at a service/product, data, owner, and evidence needed to retest.
+- **Linked incident:** if a real incident triggers, link records without dumping incident forensics into general audit stores.
+- **Regression record:** if a closed issue recurs, link the prior finding to evaluate prevention efficacy.
 
-Khi gộp, cần giữ **mỗi hậu điều kiện phải được kiểm tra**. Đóng parent không có nghĩa mọi child đã xử lý xong nếu còn hệ thống chưa retest.
+When grouping, ensure **every post-condition is verified**. Closing a parent does not mean every child is done if systems remain untested.
 
-## 16. Theo dõi chỉ số để điều hành và cải tiến
+## 16. Tracking metrics for governance and improvement
 
-Chỉ số giúp thấy **hệ thống kiểm soát đang khỏe hay yếu**, không nên chỉ thưởng cho “số finding đóng nhiều”.
+Metrics reveal **whether controls are healthy or weak**; never reward purely "high closed finding counts."
 
-| Chỉ số | Cách hiểu | Rủi ro khi lạm dụng |
+| Metric | Interpretation | Abuse risk |
 |---|---|---|
-| Tổng finding theo trạng thái và mức ưu tiên | Danh mục vấn đề cần quản trị | Số lượng không phản ánh đầy đủ mức tác động |
-| Finding quá hạn theo rủi ro | Phát hiện backlog nghiêm trọng | Nếu sửa hạn liên tục, chỉ số mất ý nghĩa |
-| Thời gian phát hiện → triage | Khả năng phản ứng ban đầu | Càng nhanh không đồng nghĩa kết luận đúng |
-| Thời gian xác minh → khắc phục → đóng | Tốc độ và hiệu quả CAPA | Có thể tạo động cơ đóng sớm khi chưa retest |
-| Tỷ lệ retest thất bại | Chất lượng sửa lỗi và tiêu chí chấp nhận | Cần phân tích loại lỗi, tránh phạt người báo trung thực |
-| Tỷ lệ reopened | Mức độ bền vững của biện pháp | Phải phân biệt lỗi tái diễn và thay đổi phạm vi |
-| Finding lặp theo root cause | Điểm yếu hệ thống cần đầu tư | Không nên chỉ đếm service mà bỏ quy mô |
-| Tỷ lệ bằng chứng đủ / thiếu | Chất lượng audit và khả năng kiểm chứng | Có thể tăng giấy tờ nhưng không tăng an toàn |
-| Tỷ lệ data product có retention/owner | Mức bao phủ kiểm soát nền | Có owner trên giấy không đảm bảo job hoạt động |
-| Thời gian xử lý yêu cầu quyền bị lỗi | Trải nghiệm và rủi ro đối với chủ thể | Không tự thay các thời hạn pháp lý |
-| Số ngoại lệ hết hạn nhưng chưa rà soát | Nguy cơ rủi ro được chấp nhận vô thời hạn | Cần xét cả ngoại lệ có tác động thật |
+| Total findings by status and priority | Backlog requiring governance | Counts omit magnitude of impact |
+| Overdue findings by risk | Spots severe backlogs | Repeatedly shifting due dates invalidates the metric |
+| Time from detection → triage | Initial responsiveness | Speed does not guarantee accurate conclusions |
+| Time from verification → fix → closure | CAPA speed and efficiency | Incentivizes premature closure without retests |
+| Retest failure rate | Fix quality and acceptance rigor | Analyze defect patterns; avoid punishing honest reporting |
+| Reopened rate | Durability of fixes | Distinguish true regressions from scope expansions |
+| Repeat findings by root cause | Systemic gaps needing investment | Do not just count services and ignore scale |
+| Sufficient vs. missing evidence rate | Audit quality and verifiability | Can inflate paperwork without raising safety |
+| Data products with retention / owners | Baseline control coverage | On-paper owners do not guarantee working jobs |
+| Turnaround for failed rights requests | Subject experience and risk | Never overrides statutory deadlines |
+| Expired exceptions pending review | Risk of indefinite unreviewed acceptance | Examine exceptions carrying real impact |
 
-### 16.1. Truy vấn thống kê finding quá hạn
+### 16.1. Querying overdue finding statistics
 
-Ví dụ schema giả: bảng `privacy_findings` chứa mức ưu tiên, owner, hạn và trạng thái. Truy vấn **không cần lấy nội dung bằng chứng**:
+Example fictional schema: table `privacy_findings` holds priority, owner, due date, and status. Query **without pulling evidence contents**:
 
 ```sql
 SELECT
@@ -614,220 +614,220 @@ GROUP BY severity
 ORDER BY severity;
 ```
 
-Điều kiện phải phù hợp mô hình trạng thái thật. Ví dụ một finding ở trạng thái `risk_accepted` vẫn có thể cần theo dõi tới ngày hết hiệu lực; không nên loại khỏi báo cáo chỉ vì không còn giao việc ngay. Cũng cần phân biệt **ngày đến hạn gốc** và các **lần gia hạn** để không che giấu lịch sử trễ.
+Conditions must fit the live status model. For instance, a `risk_accepted` finding may still need tracking until expiration; do not drop it from reports merely because active engineering work paused. Separate **original due date** from **extensions** so overdue histories aren't masked.
 
-### 16.2. Mẫu dashboard nên thể hiện gì?
+### 16.2. What should a dashboard display?
 
-Một dashboard hữu ích có thể gồm:
+A useful dashboard may highlight:
 
-- Số finding **critical/high** đang mở, owner và hạn xử lý.
-- Nhóm nguyên nhân phổ biến (phân quyền, retention, vendor, dữ liệu thừa, quyền chủ thể).
-- Finding quá hạn và rủi ro còn lại cần escalations.
-- Những finding có CAPA đã làm nhưng **chưa retest**.
-- Finding mở lại và sự cố liên kết.
-- Điểm mù audit: hệ thống chưa có inventory, log hoặc quyền xác minh.
-- Các vấn đề được phát hiện sớm trong thiết kế, trước khi dữ liệu thật bị xử lý.
+- Open **critical/high** findings, owners, and deadlines.
+- Top root-cause categories (auth, retention, vendors, excess data, subject rights).
+- Overdue findings and residual risks needing escalation.
+- Findings with CAPA implemented yet **pending retest**.
+- Reopened findings and linked incidents.
+- Audit blind spots: systems lacking inventories, logs, or verification access.
+- Issues caught early in design before real data was processed.
 
-Không đưa tên chủ thể dữ liệu, URL export nhạy cảm hoặc toàn bộ log vào dashboard gửi rộng. Số liệu theo nhóm nhỏ cũng có thể suy ra người cụ thể; áp dụng giảm chi tiết và quyền truy cập phù hợp.
+Never place subject names, sensitive export URLs, or full logs on broad dashboards. Small-group statistics can still single out individuals; apply granularity reduction and proper access controls.
 
-## 17. Phân định vai trò và tính độc lập của kiểm tra
+## 17. Role allocation and verification independence
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibilities |
 |---|---|
-| Chủ sản phẩm / mục đích dữ liệu | Xác định mục đích, rủi ro nghiệp vụ, tài nguyên và quyết định thay đổi |
-| Owner kỹ thuật / chủ hệ thống | Xử lý lỗi trong API, DB, pipeline, IAM, cache, log hoặc SDK |
-| Data steward / chủ dữ liệu | Đối chiếu inventory, phân loại, retention, nguồn/bản sao và tính đúng |
-| Privacy/DPO hoặc đầu mối tương đương | Hướng dẫn quyền riêng tư, nghĩa vụ, tác động tới cá nhân, DPIA và ngoại lệ |
-| Security / incident response | Xác định nguy cơ kỹ thuật, khống chế, bảo toàn chứng cứ và điều tra khi cần |
-| Compliance / pháp lý | Kiểm tra quy định, hợp đồng, thông báo và điều kiện chấp thuận rủi ro |
-| Auditor / người đánh giá độc lập | Kiểm tra tiêu chí, bằng chứng, mức rủi ro, chất lượng CAPA và retest |
-| Ban quản lý có thẩm quyền | Cấp nguồn lực, xử lý mâu thuẫn ưu tiên, xem xét ngoại lệ và escalation |
-| Bên xử lý/nhà cung cấp | Cung cấp bằng chứng, khắc phục và xác nhận trong phạm vi hợp đồng |
+| Product / data-purpose owner | Defines purposes, business risks, resources, and change decisions |
+| Technical / system owner | Fixes defects in APIs, DBs, pipelines, IAM, caches, logs, or SDKs |
+| Data steward / data owner | Reconciles inventory, classification, retention, sources/copies, accuracy |
+| Privacy / DPO or equivalent | Guides privacy, obligations, human impact, DPIAs, and exceptions |
+| Security / incident response | Assesses technical threats, containment, evidence preservation, investigations |
+| Compliance / legal | Verifies regulations, contracts, notices, and risk acceptance conditions |
+| Auditor / independent assessor | Checks criteria, evidence, risk ratings, CAPA quality, and retests |
+| Authorized management | Allocates resources, resolves priority conflicts, reviews exceptions and escalations |
+| Processor / vendor | Provides evidence, remediation, and confirmations within contract scope |
 
-**Người sửa lỗi không nên là người duy nhất xác nhận lỗi đã biến mất** đối với finding có rủi ro đáng kể. Có thể tổ chức kiểm tra chéo giữa nhóm kỹ thuật với QA, privacy, security hoặc audit, tùy quy mô và mức độc lập được yêu cầu.
+**The person who coded a fix should not be the sole person confirming it vanished** for significant-risk findings. Organize cross-checks between engineering and QA, privacy, security, or audit based on size and independence needs.
 
-### 17.1. Tránh xung đột lợi ích
+### 17.1. Avoiding conflicts of interest
 
-Auditor cần giữ tính khách quan: tiêu chí áp dụng nhất quán, bằng chứng có thể tái lập, kết luận không bị quyết định bởi áp lực giảm số lượng finding. Nếu người đánh giá đã trực tiếp thiết kế/triển khai kiểm soát đang được audit, tổ chức nên xem xét bố trí người rà soát độc lập hoặc ghi rõ giới hạn.
+Auditors must remain objective: consistent criteria, reproducible evidence, and conclusions free from pressure to reduce finding counts. Where assessors directly designed or built the control under audit, arrange an independent reviewer or clearly document the limitation.
 
-**Không làm mờ trách nhiệm:** chủ sản phẩm có thể chịu trách nhiệm rủi ro còn lại, nhưng không vì vậy mà đội kỹ thuật không cần sửa lỗi hoặc auditor phải hạ finding theo mong muốn nghiệp vụ.
+**Never blur accountability:** product owners may own residual risk, yet that does not excuse engineering from fixing defects or force auditors to downgrade findings to suit business wishes.
 
-## 18. Tích hợp finding vào vòng đời phát triển và vận hành
+## 18. Integrating findings into development and operations lifecycles
 
-Quy trình audit chỉ hiệu quả lâu dài khi kết luận được chuyển vào **backlog sản phẩm, kiểm thử, vận hành và chính sách**.
+Audit workflows endure only when outputs feed back into **product backlogs, testing, operations, and policies**.
 
-### 18.1. Các điểm tích hợp
+### 18.1. Integration points
 
-1. **Design review:** xem xét mục đích, dữ liệu tối thiểu, bên nhận, retention, quyền chủ thể trước khi triển khai.
-2. **Pull request / code review:** thêm checklist bảo vệ dữ liệu cho API, event, SDK, log và cache.
-3. **CI/CD:** đưa regression test cho finding đã sửa, đặc biệt object authorization và deletion.
-4. **Data pipeline onboarding:** yêu cầu metadata purpose/owner/TTL và test phân vùng mới.
-5. **Vận hành:** giám sát dữ liệu quá hạn, phiên không thu hồi, export sai quyền và trạng thái yêu cầu quyền chưa xử lý.
-6. **Vendor review:** đưa finding vào rà soát nhà cung cấp và đánh giá hiệu quả biện pháp.
-7. **DPIA/PIA:** cập nhật rủi ro và biện pháp nếu finding làm thay đổi giả định, quy mô hoặc khả năng đáp ứng quyền.
-8. **Management review:** xem xu hướng và những lỗ hổng có tính hệ thống, không chỉ từng ticket.
+1. **Design review:** examine purpose, minimal data, recipients, retention, subject rights pre-build.
+2. **Pull requests / code review:** add privacy checklists for APIs, events, SDKs, logs, and caches.
+3. **CI/CD:** embed regression tests for closed findings, especially object authorization and deletion.
+4. **Data pipeline onboarding:** require purpose/owner/TTL metadata and new-partition tests.
+5. **Operations:** monitor overdue data, unrevoked sessions, improper exports, and stalled rights requests.
+6. **Vendor reviews:** feed findings into vendor assessments and control-effectiveness checks.
+7. **DPIA / PIA:** update risks and safeguards if findings shift assumptions, scale, or rights fulfillment.
+8. **Management review:** inspect trends and systemic gaps, not isolated tickets.
 
-### 18.2. Từ finding sang regression test
+### 18.2. Turning a finding into a regression test
 
-Ví dụ finding “lỗi cache khiến hồ sơ A hiện với B sau logout” có thể tạo test:
+Example finding "cache bug leaks profile A to B post-logout" yields a test:
 
 ```text
 Given:
-  A và B là hai tài khoản giả trên cùng ứng dụng
-  A đã tải thông tin hồ sơ và file nhạy cảm giả
+  A and B are two synthetic accounts in the same application
+  A has loaded synthetic profile details and a sensitive dummy file
 When:
-  A đăng xuất
-  B đăng nhập
-  Một request cũ của A được hoàn tất trễ
+  A logs out
+  B logs in
+  An earlier request from A completes late
 Then:
-  Không còn hồ sơ, ảnh, file hay ID SDK của A trong phiên B
-  Cache B không nhận response từ phiên A
-  Log không chứa thông tin nhạy cảm của A
+  None of A's profile, images, files, or SDK IDs appear in B's session
+  B's cache receives no response from A's session
+  Logs contain no sensitive details from A
 ```
 
-Những tình huống đã từng gây finding nên trở thành **bài kiểm tra có thể lặp lại**, không chỉ là ghi chú “cần cẩn thận hơn” cho đội phát triển.
+Scenarios that produced findings should become **repeatable tests**, never just memos telling developers to "be more careful."
 
-## 19. Tình huống thực hành: audit quản lý dữ liệu marketing
+## 19. Practical scenario: auditing marketing data management
 
-**Bối cảnh:** một công ty thương mại điện tử có hệ thống đặt hàng, analytics và gửi email marketing. Nhóm Privacy yêu cầu đánh giá việc giới hạn mục đích, thực hiện lựa chọn người dùng và xóa dữ liệu khi hết thời hạn.
+**Context:** an e-commerce firm runs ordering, analytics, and email marketing. Privacy requests an assessment of purpose limitation, user choice enforcement, and data deletion upon expiration.
 
-### 19.1. Khảo sát ban đầu
+### 19.1. Initial survey
 
-Đội audit thu thập:
+The audit team gathers:
 
-- Danh sách mục đích và các điều kiện sử dụng dữ liệu.
-- Sơ đồ luồng từ trang web, ứng dụng, event bus tới analytics và hệ thống gửi email.
-- Hợp đồng xử lý với nhà cung cấp và nơi lưu dữ liệu.
-- Cấu hình SDK và thử nghiệm với tài khoản giả chưa cho phép analytics tùy chọn.
-- Dữ liệu tổng hợp về TTL, số request rút lựa chọn và trạng thái xóa.
-- Cơ chế phân quyền và log các bản export.
+- Purpose catalog and data-usage conditions.
+- Data flow maps from web, apps, and event bus to analytics and email platforms.
+- Processor contracts and data storage regions.
+- SDK configs and tests using synthetic accounts without optional analytics consent.
+- Aggregate metrics on TTLs, opt-out counts, and deletion states.
+- Access controls and export logs.
 
-**Quan sát:** một SDK bên thứ ba gửi mã thiết bị và một số sự kiện thử ngay khi tải trang, trước thời điểm ứng dụng ghi nhận lựa chọn theo chính sách sản phẩm.
+**Observation:** a third-party SDK emits device IDs and test events immediately on page load, prior to the app recording user choices per product policy.
 
-### 19.2. Biến quan sát thành finding
+### 19.2. Turning the observation into a finding
 
-**Tiêu chí:** luồng đo lường tùy chọn chỉ được kích hoạt sau khi đáp ứng điều kiện xử lý đã được tổ chức xác định.
+**Criterion:** optional measurement flows activate only after meeting processing conditions defined by the organization.
 
-**Tình trạng:** trong 8/8 lần thử với cấu hình trình duyệt sạch và tài khoản giả, endpoint analytics nhận sự kiện trước thời điểm xác nhận lựa chọn.
+**Condition:** in 8/8 runs using clean browser profiles and synthetic accounts, the analytics endpoint received events prior to choice confirmation.
 
-**Bằng chứng:** network trace đã che thông tin, phiên bản build, cấu hình SDK và tài liệu policy; dữ liệu thử không chứa ID thực.
+**Evidence:** redacted network traces, build version, SDK config, and policy docs; test data held no real IDs.
 
-**Rủi ro:** có thể xử lý dữ liệu hành vi ngoài điều kiện áp dụng, khiến người dùng không kiểm soát được hoạt động thu thập theo thông báo. Cần Legal/Privacy xác nhận nghĩa vụ theo phạm vi địa lý và cách xử lý thật.
+**Risk:** behavioral data may be processed outside applicable conditions, depriving users of collection control per notices. Legal/Privacy must confirm statutory obligations by jurisdiction and real processing scope.
 
-**Phạm vi chưa xác định:** chưa biết SDK có cùng cấu hình trên ứng dụng di động hoặc những trang khác; cần mở rộng kiểm tra thay vì khẳng định toàn bộ hệ thống vi phạm.
+**Undetermined scope:** unclear whether the SDK shares the same config on mobile apps or other pages; expand checks before asserting whole-system non-compliance.
 
-**Ưu tiên:** cao tạm thời nếu có dữ liệu định danh/cá nhân được gửi ở quy mô đáng kể; người có thẩm quyền xác nhận sau khi đánh giá.
+**Priority:** tentatively high if personal/identifying data transmits at notable scale; competent authority confirms post-assessment.
 
-### 19.3. CAPA đề xuất
+### 19.3. Proposed CAPA
 
-- **Khống chế:** tạm dừng SDK tại các vị trí rủi ro hoặc đổi cấu hình không thu thập trước điều kiện được duyệt.
-- **Correction:** xác định các mã dữ liệu đã nhận, người nhận và cách xử lý bản ghi liên quan theo căn cứ/phạm vi thực tế.
-- **Khắc phục:** đặt policy gate trước SDK loader; tách purpose analytics và marketing; kiểm soát script và event pipeline.
-- **Phòng ngừa:** thêm test chạy trình duyệt sạch, lựa chọn từ chối/đồng ý/rút lại, kiểm tra request mạng và SDK trước khi phát hành.
-- **Owner:** Product chịu trách nhiệm luồng lựa chọn, Web Engineering chịu trách nhiệm gate, Vendor Management phối hợp nhà cung cấp, Privacy rà soát điều kiện.
-- **Điều kiện đóng:** test trên các nền tảng được liệt kê; không gửi sự kiện tùy chọn trong ngữ cảnh không được phép; đối soát dữ liệu đã thu và ghi kết quả.
+- **Containment:** pause the SDK on risky pages or reconfigure to halt pre-condition collection.
+- **Correction:** identify received data IDs, recipients, and handling of relevant records per actual basis/scope.
+- **Corrective action:** enforce a policy gate before the SDK loader; split analytics and marketing purposes; govern scripts and event pipelines.
+- **Preventive action:** add clean-browser tests covering decline/accept/withdraw states, inspecting network traffic and SDKs pre-release.
+- **Owners:** Product owns choice flow, Web Engineering owns the gate, Vendor Management coordinates with vendor, Privacy reviews conditions.
+- **Closure gates:** pass tests across listed platforms; zero optional events sent in disallowed states; reconcile collected data and log results.
 
 ### 19.4. Retest
 
-Người xác minh kiểm tra:
+Verifiers check:
 
-1. Trình duyệt/thiết bị sạch, chưa có lựa chọn và đã từ chối.
-2. Không có request analytics tùy chọn trước khi điều kiện được đáp ứng.
-3. Khi chọn cho phép đúng mục đích, chỉ SDK/sự kiện được duyệt hoạt động.
-4. Khi rút lựa chọn, các kênh thu thập liên quan dừng và xử lý bản sao/đối tác theo quy trình.
-5. Reload, chuyển tab, phiên khác và một số trình duyệt hỗ trợ không tái kích hoạt SDK sai.
-6. Monitoring và regression test được bàn giao; người sở hữu nhận trách nhiệm theo dõi.
+1. Clean browsers/devices in unchosen and declined states.
+2. Zero optional analytics requests before conditions pass.
+3. Upon consenting to a specific purpose, only approved SDKs/events run.
+4. Upon withdrawal, relevant collection channels halt and copies/partners are handled per workflow.
+5. Reloads, new tabs, separate sessions, and supported browsers never wrongly re-trigger the SDK.
+6. Monitoring and regression tests handed off with an accountable owner.
 
-**Nếu chỉ sửa giao diện banner nhưng network trace vẫn cho thấy event được gửi**, finding **không đủ điều kiện đóng**.
+**If only the banner UI changed while network traces still show events firing**, the finding **fails closure eligibility**.
 
-### 19.5. Một finding thứ hai phát sinh
+### 19.5. A second finding emerges
 
-Trong quá trình mở rộng, đội audit thấy nhà cung cấp phân tích giữ bản ghi chi tiết lâu hơn lịch lưu đã phê duyệt. Đây là **finding riêng hoặc finding liên kết**, vì tiêu chí, nguyên nhân, owner và điều kiện đóng có thể khác với lỗi kích hoạt SDK trước lựa chọn. Không nên gộp hai vấn đề thành “đã sửa banner là xong”.
+While expanding checks, auditors find the analytics vendor retains granular records past the approved retention schedule. This is a **separate or linked finding**, because its criterion, cause, owner, and closure criteria differ from the pre-consent SDK trigger bug. Never merge both into "fixed the banner, all done."
 
-## 20. Những sai lầm thường gặp
+## 20. Common pitfalls
 
-| Sai lầm | Cách làm tốt hơn |
+| Pitfall | Better practice |
 |---|---|
-| “Thấy lạ” là lập finding ngay | Xác minh tiêu chí, tình trạng và bằng chứng; có thể ghi observation nếu chưa rõ |
-| Chỉ ghi “không tuân thủ GDPR/luật” | Nêu phạm vi, yêu cầu có hiệu lực và kiểm tra với đầu mối có thẩm quyền |
-| Đánh giá mức độ theo số bản ghi duy nhất | Xem độ nhạy, hậu quả, khả năng truy cập, đối tượng và thời gian |
-| Chụp toàn bộ hồ sơ người thật làm bằng chứng | Dùng fixture giả, số liệu gộp, chứng cứ rút gọn và kho có quyền |
-| Chỉ phỏng vấn owner rồi cho PASS | Kết hợp inspection, sampling, reperformance và đối soát thực tế |
-| Chọn toàn mẫu lỗi rồi kết luận lỗi toàn hệ thống | Ghi phương pháp lấy mẫu và phạm vi được phép suy luận |
-| Giao finding cho “mọi người” | Có accountable owner, người triển khai, người xác minh và hạn |
-| Sửa dữ liệu tồn lưu nhưng không sửa pipeline | Khắc phục nguyên nhân, thêm test và theo dõi tái diễn |
-| Có PR merged là đánh dấu closed | Yêu cầu retest hậu điều kiện và chứng cứ của môi trường áp dụng |
-| Gọi risk accepted là remediated | Ghi riêng ngoại lệ, thẩm quyền, thời hạn, biện pháp bù và rủi ro còn lại |
-| Hạ mức độ vì đã khống chế một phần | Giữ lịch sử tác động, phân biệt rủi ro ban đầu và còn lại |
-| Cảnh báo sự cố nghiêm trọng nhưng chờ phiên họp audit | Kích hoạt incident response và khống chế theo quy trình |
-| Chỉ kiểm tra một service của luồng deletion | Đối soát nguồn, bản sao, index, log, backup và bên xử lý theo phạm vi |
-| Xem “không thấy bằng chứng” là “không có vấn đề” | Ghi thiếu telemetry/quyền audit, xử lý điểm mù như giới hạn quan trọng |
-| Chạy KPI số finding đóng và phạt người báo lỗi | Theo dõi chất lượng kiểm soát, tỷ lệ tái diễn và rủi ro thực tế |
-| Quên xóa chứng cứ audit | Có retention và quyền riêng cho kho bằng chứng, tránh tạo bản sao PII vĩnh viễn |
+| Logging a finding the instant something "looks odd" | Verify criteria, condition, and evidence; log as observation if unclear |
+| Writing only "violates GDPR/law" | Specify scope, active requirements, and verify with competent leads |
+| Rating severity solely by record count | Weigh sensitivity, harms, reachability, subjects, and persistence |
+| Capturing real user profiles as evidence | Use synthetic fixtures, aggregates, redacted proof, and restricted vaults |
+| Interviewing owners and granting PASS | Combine inspection, sampling, reperformance, and live reconciliation |
+| Sampling only failures and concluding total failure | Document sampling method and permitted inference bounds |
+| Assigning findings to "everyone" | Assign accountable owner, implementer, verifier, and deadlines |
+| Deleting backlogged data without fixing pipelines | Fix root cause, add tests, and monitor recurrence |
+| Marking closed on PR merge | Require post-condition retesting and target-environment proof |
+| Calling risk accepted "remediated" | Track exceptions separately with authority, deadlines, compensating controls, residual risk |
+| Downgrading severity after partial containment | Preserve historical impact; separate initial vs. residual risk |
+| Waiting for audit meetings during severe exposures | Trigger incident response and containment per workflow |
+| Checking only one service in deletion flows | Reconcile sources, copies, indexes, logs, backups, and processors in scope |
+| Treating "no evidence found" as "no issue" | Record missing telemetry/audit access; treat blind spots as material limits |
+| Driving KPIs on closed counts and punishing reporters | Track control quality, recurrence rates, and real risks |
+| Forgetting to purge audit evidence | Apply dedicated retention and access limits to evidence stores; avoid permanent PII copies |
 
-## 21. Checklist dành cho auditor và owner
+## 21. Checklist for auditors and owners
 
-- [ ] Mục tiêu, kỳ audit, hệ thống, dữ liệu, người nhận và giới hạn phạm vi đã rõ.
-- [ ] Tiêu chí đánh giá có nguồn, phiên bản và người xác nhận; không áp quy định pháp lý không kiểm chứng.
-- [ ] Có inventory và sơ đồ luồng dữ liệu bao gồm bản sao, SDK, nhà cung cấp, log và backup.
-- [ ] Bằng chứng được thu thập theo nguyên tắc tối thiểu; dữ liệu thật có bảo vệ, owner và TTL phù hợp.
-- [ ] Kế hoạch mẫu nêu phương pháp, population, thời gian và giới hạn kết luận.
-- [ ] Mọi finding có criteria, condition, evidence, scope, effect và cause/giả thuyết được tách rõ.
-- [ ] Mức độ ưu tiên xét tác động tới cá nhân, quy mô, tính nhạy cảm, khả năng truy cập và rủi ro tái diễn.
-- [ ] Finding đang diễn ra gây rủi ro cao được chuyển tới quy trình incident response hoặc khống chế khi cần.
-- [ ] Có owner chịu trách nhiệm và CAPA gồm containment, correction, corrective/preventive action phù hợp.
-- [ ] Có hạn, mốc kiểm tra, phụ thuộc, phương án tạm và cơ chế escalation khi quá hạn.
-- [ ] Điều kiện đóng được viết trước khi khắc phục, có hậu điều kiện đo và bằng chứng độc lập.
-- [ ] Retest xem các nhánh liên quan, bản sao downstream, sự kiện đến muộn và khả năng tái diễn.
-- [ ] Kết quả thử thất bại dẫn đến reopened/escalation, không cố đóng bằng lý do đã triển khai.
-- [ ] Ngoại lệ/risk acceptance có thẩm quyền, lý do, thời hạn và không thay nghĩa vụ bắt buộc.
-- [ ] Finding trùng hoặc hệ thống được liên kết parent/child nhưng không làm mất phạm vi kiểm tra riêng.
-- [ ] Bảng theo dõi không lộ thông tin cá nhân, có quyền truy cập và vòng đời chứng cứ.
-- [ ] Các kết luận liên quan DPIA/PIA, quyền chủ thể, mục đích, chia sẻ và retention được cập nhật khi cần.
-- [ ] Regression tests và giám sát liên tục đã được tích hợp để ngăn vấn đề tái xuất.
+- [ ] Objectives, audit period, systems, data, recipients, and scope limits defined.
+- [ ] Criteria carry sources, versions, and confirmations; no unverified legal citations.
+- [ ] Inventory and data flow diagrams include copies, SDKs, vendors, logs, and backups.
+- [ ] Evidence collected under minimization; real data protected with owners and TTLs.
+- [ ] Sampling plans state methods, population, timeframe, and conclusion bounds.
+- [ ] Every finding separates criteria, condition, evidence, scope, effect, and verified cause/hypothesis.
+- [ ] Priorities weigh harm to individuals, scale, sensitivity, accessibility, and recurrence risk.
+- [ ] High-risk ongoing findings routed to incident response or containment as needed.
+- [ ] Accountable owner assigned with CAPA covering containment, correction, and corrective/preventive actions.
+- [ ] Deadlines, checkpoints, dependencies, interim plans, and overdue escalations defined.
+- [ ] Closure gates written before remediation with measurable post-conditions and independent evidence.
+- [ ] Retests examine sibling branches, downstream copies, late-arriving events, and recurrence.
+- [ ] Failed retests trigger reopening/escalation, never forced closed on "deployed" claims.
+- [ ] Exceptions/risk acceptances hold authority, rationale, expiration, and never replace mandatory duties.
+- [ ] Duplicate or systemic findings linked parent/child without erasing per-system test scope.
+- [ ] Trackers hide personal data and enforce access controls and evidence lifecycles.
+- [ ] Conclusions linked back to DPIA/PIA, subject rights, purposes, sharing, and retention updates.
+- [ ] Regression tests and continuous monitoring embedded to block recurrence.
 
-## 22. Tự kiểm tra
+## 22. Self-check
 
-**Câu 1.** Auditor nhận thấy một database có 200 bảng và lập finding “không tuân thủ giảm thu thập” chỉ vì số bảng nhiều. Kết luận này đã đủ chưa?
+**Question 1.** An auditor sees a database with 200 tables and logs a finding "fails collection minimization" solely due to table count. Is that conclusion sufficient?
 
-**Gợi ý:** Chưa. Cần tiêu chí, loại dữ liệu, mục đích, phạm vi, thời hạn, người nhận và bằng chứng dữ liệu thừa so với nhu cầu. Số bảng không tự chứng minh thu thập quá mức.
+**Hint:** No. Need criteria, data categories, purposes, scope, retention, recipients, and proof of unneeded fields. Table count alone does not prove over-collection.
 
-**Câu 2.** Một finding ghi “cần cải thiện bảo mật” nhưng không có bằng chứng hoặc người chịu trách nhiệm. Điều gì phải bổ sung?
+**Question 2.** A finding states "improve security" with no evidence or owner. What must be added?
 
-**Gợi ý:** Tiêu chí, tình trạng thực tế, evidence có thể kiểm tra, scope, rủi ro với cá nhân, giả thuyết nguyên nhân, owner, CAPA, mốc và điều kiện đóng.
+**Hint:** Criteria, actual condition, verifiable evidence, scope, individual risk, root-cause hypothesis, owner, CAPA, milestones, and closure criteria.
 
-**Câu 3.** Lỗi API trả dữ liệu khác tenant đã được sửa bằng một PR, nhưng auditor chưa retest. Finding có nên đóng?
+**Question 3.** A cross-tenant API bug was patched in a PR, yet the auditor hasn't retested. Should the finding close?
 
-**Gợi ý:** Không nên. Phải xác minh endpoint/luồng thật, các trường hợp hợp lệ và sai quyền, cache, test regression và bằng chứng bản sửa đã được triển khai.
+**Hint:** No. Must verify live endpoints/flows, valid and invalid permissions, caches, regression tests, and deployed build proof.
 
-**Câu 4.** Một bucket chứa dữ liệu cá nhân đang công khai. Có nên chờ kết thúc audit mới thông báo để tránh ảnh hưởng lịch kiểm tra?
+**Question 4.** A personal-data bucket is publicly exposed. Should notification wait until the audit ends to avoid disrupting the schedule?
 
-**Gợi ý:** Không. Cần kích hoạt ứng phó/khống chế theo quy trình, bảo toàn bằng chứng an toàn và phối hợp privacy/legal khi có khả năng vi phạm dữ liệu cá nhân.
+**Hint:** No. Trigger response/containment per procedure, preserve evidence safely, and coordinate privacy/legal regarding potential personal data breaches.
 
-**Câu 5.** Auditor kiểm tra 15 mẫu được chọn vì đã quá hạn lưu và tất cả 15 đều sai. Có thể kết luận 100% dữ liệu của công ty quá hạn không?
+**Question 5.** An auditor inspects 15 records sampled specifically for being overdue, and all 15 fail. Can they conclude 100% of company data is overdue?
 
-**Gợi ý:** Không. Đây là mẫu theo điều kiện lỗi; cần định nghĩa population và phương pháp lấy mẫu trước khi suy rộng. Có thể nêu 15/15 mẫu có vấn đề và đề nghị kiểm tra tổng thể.
+**Hint:** No. That is condition-filtered sampling; define population and sampling design before extrapolating. Report 15/15 sampled cases failed and recommend broader checks.
 
-**Câu 6.** Owner xóa 10.000 bản ghi quá hạn và muốn đóng finding, nhưng hệ thống vẫn tạo phân vùng không áp dụng TTL. Có nên đóng không?
+**Question 6.** An owner deletes 10,000 overdue records and asks to close the finding, while systems still spin up new partitions without TTLs. Should it close?
 
-**Gợi ý:** Chưa. Tình trạng hiện tại đã được sửa một phần nhưng nguyên nhân chưa được khắc phục; cần sửa pipeline, thêm test và chứng minh xử lý dữ liệu mới.
+**Hint:** Not yet. Current state was partially fixed, yet root cause persists; fix the pipeline, add tests, and prove handling on new data.
 
-**Câu 7.** Đội nghiệp vụ nói “chấp nhận rủi ro” để không sửa một yêu cầu pháp lý bắt buộc. Kết luận audit thế nào?
+**Question 7.** Business says "accept risk" to skip fixing a mandatory legal requirement. What is the audit conclusion?
 
-**Gợi ý:** Risk acceptance nội bộ không xóa nghĩa vụ theo luật. Cần đầu mối pháp lý/privacy và người có thẩm quyền để xử lý, không đóng finding như đã remediated.
+**Hint:** Internal risk acceptance never erases statutory duties. Engage legal/privacy and competent authorities to handle it; never close as remediated.
 
-**Câu 8.** Một nhà cung cấp phản hồi “đã xóa” nhưng không có xác nhận phạm vi hoặc bằng chứng theo thỏa thuận. Finding có đủ điều kiện đóng?
+**Question 8.** A vendor replies "deleted" with no scope confirmation or agreed evidence. Does the finding qualify to close?
 
-**Gợi ý:** Cần xem hợp đồng và mức rủi ro; thông thường phải có xác nhận và kiểm tra phù hợp với phạm vi, không mặc định một email chung là bằng chứng đầy đủ.
+**Hint:** Check contracts and risk tier; usually requires scoped confirmation and checks—never treat a generic email as complete proof.
 
-**Câu 9.** Một finding đã đóng tái xuất hiện sau ba tháng. Nên làm gì?
+**Question 9.** A closed finding recurs three months later. What should happen?
 
-**Gợi ý:** Mở lại hoặc tạo finding liên kết theo quy trình, điều tra nguyên nhân hệ thống, xem lại hiệu quả CAPA, mở rộng phạm vi và nâng mức theo rủi ro thực tế.
+**Hint:** Reopen or open a linked finding per procedure, investigate systemic causes, review CAPA efficacy, expand scope, and escalate severity by actual risk.
 
-**Câu 10.** Vì sao audit log và kho bằng chứng phải được quản lý như dữ liệu có khả năng nhận dạng?
+**Question 10.** Why must audit logs and evidence vaults be governed like identifiable data?
 
-**Gợi ý:** Chúng có thể chứa actor, ID hồ sơ, thời gian và ngữ cảnh truy cập, liên kết được về cá nhân. Cần bảo vệ quyền truy cập, mục đích, lưu giữ, tính toàn vẹn và xóa có căn cứ.
+**Hint:** They often hold actors, profile IDs, timestamps, and access contexts linkable to individuals. Protect access, purpose, retention, integrity, and justified deletion.
 
-### Ghi nhớ cốt lõi
+### Key takeaways
 
-**Phát hiện và quản lý finding** là một chu trình kiểm chứng: **có tiêu chí rõ → quan sát thực tế → thu bằng chứng tối thiểu → xác định rủi ro → giao owner → xử lý nguyên nhân → retest độc lập → đóng hoặc mở lại theo kết quả**. Với quyền riêng tư, finding tốt không chỉ mô tả lỗi kỹ thuật mà cho biết **dữ liệu của ai, dùng để làm gì, ở đâu, trong bao lâu và rủi ro đối với cá nhân là gì**. Việc khắc phục chỉ có ý nghĩa khi **tình trạng đã sửa, nguyên nhân được xử lý và có cơ chế phát hiện tái diễn**, đồng thời bản thân quá trình audit không tạo thêm rủi ro cho dữ liệu cá nhân.
+**Finding detection and management** is a verification loop: **clear criteria → live observation → minimal evidence → risk assessment → accountable owner → root-cause remediation → independent retest → close or reopen by outcome**. For privacy, good findings go beyond technical defects to clarify **whose data, for what purpose, where, for how long, and what risk faces individuals**. Remediation matters only when **the state is fixed, causes are addressed, and recurrence detectors exist**, all while the audit itself creates zero new privacy risk.

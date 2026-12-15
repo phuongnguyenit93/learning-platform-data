@@ -1,47 +1,47 @@
 # Unauthenticated route
 
-Unauthenticated route là route HTTP/API có thể được gọi mà không cần chứng minh danh tính bằng session, access token, client certificate hoặc cơ chế xác thực tương đương. Một số route cần được công khai có chủ đích, chẳng hạn trang đăng nhập, tài liệu public, nội dung catalog, health check được giới hạn hoặc webhook có cơ chế xác minh chữ ký riêng. Rủi ro xuất hiện khi một route có thể truy cập ẩn danh ngoài ý muốn, hoặc khi route được thiết kế public nhưng trả dữ liệu hay thực hiện hành động vượt quá mục đích đã phê duyệt.
+An unauthenticated route is an HTTP/API route that can be called without proving identity via a session, access token, client certificate, or an equivalent authentication mechanism. Some routes need to be intentionally public, such as login pages, public documentation, catalog content, restricted health checks, or webhooks with their own signature verification mechanism. Risk arises when a route becomes anonymously accessible unintentionally, or when a route designed to be public returns data or performs actions beyond its approved purpose.
 
-Trong bề mặt tấn công của ứng dụng, route là điểm giao tiếp có thể được gọi từ browser, mobile app, service khác, webhook provider, bot hoặc Internet. Mỗi route cần được phân loại theo host, path, HTTP method, version, authentication requirement, authorization policy, dữ liệu trả về và tác động của hành động. Chỉ nhìn vào URL hoặc việc giao diện không hiển thị một liên kết không đủ để kết luận route được bảo vệ.
+In an application's attack surface, a route is an interface point that can be called from a browser, mobile app, another service, webhook provider, bot, or the Internet. Every route needs to be classified by host, path, HTTP method, version, authentication requirement, authorization policy, returned data, and action impact. Merely looking at a URL or the fact that the UI does not display a link is not sufficient to conclude that a route is protected.
 
-Một route không yêu cầu đăng nhập vẫn cần chính sách truy cập rõ ràng. Hệ thống phải xác định ai được gọi, gọi bằng cách nào, dữ liệu nào được công khai, request rate nào được chấp nhận và hành động nào bị cấm. Có thể xem caller chưa xác thực là một principal ẩn danh với quyền tối thiểu, thay vì xem họ là người dùng nội bộ hoặc mặc định đáng tin cậy.
+A route that does not require login still needs an explicit access policy. The system must define who is allowed to call it, how it can be called, what data is made public, what request rate is acceptable, and what actions are prohibited. An unauthenticated caller can be modeled as an anonymous principal with least privilege, rather than being treated as an internal user or trusted by default.
 
-Bài học này hướng dẫn cách nhận diện route public và route vô tình bị bỏ qua authentication; kiểm kê route ở gateway, reverse proxy và application; phân biệt authentication với authorization; thiết kế default-deny và allowlist route public; xử lý object-level access, tenant isolation, cache, CORS, CSRF và abuse; đồng thời kiểm thử bằng request không có credential trong phạm vi được phê duyệt.
+This lesson guides how to identify public routes and routes where authentication was accidentally bypassed; inventory routes at the gateway, reverse proxy, and application layers; distinguish authentication from authorization; design default-deny and a public route allowlist; handle object-level access, tenant isolation, caching, CORS, CSRF, and abuse; and test with requests lacking credentials within an approved scope.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích sự khác nhau giữa route public có chủ đích và route bị lộ do thiếu authentication.
-- Lập inventory route theo host, path, method, middleware, dữ liệu và owner.
-- Theo dõi request qua CDN, gateway, reverse proxy và application router.
-- Phân biệt authentication, authorization và kiểm tra quyền trên từng object.
-- Thiết kế allowlist public route cùng default-deny cho route còn lại.
-- Nhận diện rủi ro do middleware order, route precedence và path normalization.
-- Giới hạn dữ liệu và hành động mà anonymous caller có thể truy cập.
-- Bảo vệ health check, metrics, webhook, file endpoint và API documentation.
-- Áp dụng rate limit, input validation, cache policy, CORS và CSRF control đúng ngữ cảnh.
-- Kiểm thử route bằng request không có, sai, hết hạn hoặc không đủ quyền.
-- Theo dõi sự kiện truy cập ẩn danh và xử lý route exposure.
+- Explain the difference between an intentionally public route and a route exposed due to missing authentication.
+- Build a route inventory by host, path, method, middleware, data, and owner.
+- Trace requests across CDN, gateway, reverse proxy, and application router.
+- Distinguish authentication, authorization, and object-level permission checks.
+- Design a public route allowlist along with default-deny for remaining routes.
+- Identify risks caused by middleware order, route precedence, and path normalization.
+- Restrict the data and actions that an anonymous caller can access.
+- Protect health checks, metrics, webhooks, file endpoints, and API documentation.
+- Apply rate limiting, input validation, cache policy, CORS, and CSRF controls appropriately for the context.
+- Test routes using requests with missing, invalid, expired, or insufficient credentials.
+- Monitor anonymous access events and respond to route exposure.
 
-## 1. Route và bề mặt truy cập
+## 1. Routes and the access surface
 
-Route là quy tắc ánh xạ một request tới handler hoặc chức năng cụ thể. Route thường được xác định bởi host, path, method và đôi khi bởi header, content type, version hoặc protocol.
+A route is a rule that maps a request to a specific handler or function. A route is typically identified by host, path, method, and sometimes by header, content type, version, or protocol.
 
-Ví dụ:
+Examples:
 
-- GET /public/catalog: đọc danh mục công khai.
-- POST /auth/login: gửi thông tin đăng nhập.
-- GET /api/profile: đọc hồ sơ người dùng đã đăng nhập.
-- DELETE /api/accounts/{id}: xóa tài khoản theo quyền được cấp.
-- GET /internal/metrics: đọc metrics nội bộ.
-- POST /webhooks/payment: nhận sự kiện từ nhà cung cấp thanh toán.
+- GET /public/catalog: reads the public catalog.
+- POST /auth/login: submits login credentials.
+- GET /api/profile: reads the logged-in user's profile.
+- DELETE /api/accounts/{id}: deletes an account according to granted permissions.
+- GET /internal/metrics: reads internal metrics.
+- POST /webhooks/payment: receives events from a payment provider.
 
-Các ví dụ này chỉ minh họa loại route. Mỗi ứng dụng phải quyết định route nào public và route nào yêu cầu identity, scope hoặc policy riêng.
+These examples only illustrate route categories. Each application must decide which routes are public and which routes require a specific identity, scope, or policy.
 
-### 1.1. Request path qua các lớp
+### 1.1. Request path across layers
 
-Một request có thể đi qua nhiều thành phần trước khi đến handler:
+A request may pass through multiple components before reaching the handler:
 
 ~~~mermaid
 flowchart LR
@@ -59,114 +59,114 @@ flowchart LR
     L <-->|Events| H
 ~~~
 
-Một lớp có thể thực hiện authentication, lớp khác thực hiện authorization. Một gateway có thể chặn anonymous request nhưng backend vẫn cần bảo vệ nếu có đường truy cập trực tiếp. Ngược lại, gateway có thể cho request đi qua để phục vụ route public, trong khi application phải đảm bảo các route private vẫn được bảo vệ.
+One layer may perform authentication while another layer performs authorization. A gateway may block anonymous requests, yet the backend still needs protection if a direct access path exists. Conversely, a gateway may allow requests through to serve public routes while the application must ensure private routes remain protected.
 
-### 1.2. Public không có nghĩa là không có kiểm soát
+### 1.2. Public does not mean uncontrolled
 
-Route public có thể không cần đăng nhập nhưng vẫn cần:
+A public route may not require login, yet it still requires:
 
-- Giới hạn chức năng và dữ liệu.
-- Validate input và output.
-- Rate limit và chống resource exhaustion.
-- Kiểm soát cache và nội dung phản hồi.
-- Chữ ký hoặc shared-secret verification cho webhook.
-- Kiểm soát CORS nếu browser client cần cross-origin access.
-- Logging, monitoring và alert.
-- Quy tắc abuse handling và availability.
+- Functional and data limitations.
+- Input and output validation.
+- Rate limiting and protection against resource exhaustion.
+- Control over caching and response content.
+- Signature or shared-secret verification for webhooks.
+- CORS controls if browser clients need cross-origin access.
+- Logging, monitoring, and alerting.
+- Abuse handling and availability rules.
 
-Không nên suy luận rằng một route an toàn chỉ vì dữ liệu trả về được gọi là public. Thông tin cấu trúc hệ thống, metadata, object identifier, stack trace hoặc trạng thái nội bộ có thể bị lộ qua response tưởng như vô hại.
+Do not infer that a route is safe simply because the returned data is called public. System structural information, metadata, object identifiers, stack traces, or internal state can be leaked through seemingly harmless responses.
 
-## 2. Phân loại route theo yêu cầu xác thực
+## 2. Classifying routes by authentication requirements
 
-Mỗi route cần có trạng thái truy cập được phê duyệt. Một mô hình phân loại tham chiếu:
+Every route needs an approved access state. A reference classification model:
 
-| Loại route | Yêu cầu identity | Ví dụ | Kiểm soát chính |
+| Route type | Identity requirement | Examples | Primary controls |
 |---|---|---|---|
-| Public read | Không bắt buộc | Catalog, public article | Dữ liệu allowlist, rate limit, cache |
-| Public action | Không có user session; có thể cần proof riêng | Login, password reset request | Anti-abuse, validation, token/challenge |
-| Authenticated user | User identity | Profile, order history | Authentication và object-level authorization |
-| Privileged/admin | Role hoặc permission cao | Admin console, user management | MFA, strong authorization, audit |
+| Public read | Not required | Catalog, public article | Data allowlist, rate limit, cache |
+| Public action | No user session; may require separate proof | Login, password reset request | Anti-abuse, validation, token/challenge |
+| Authenticated user | User identity | Profile, order history | Authentication and object-level authorization |
+| Privileged/admin | Elevated role or permission | Admin console, user management | MFA, strong authorization, audit |
 | Service-to-service | Workload identity | Internal API | mTLS/OIDC, audience, scope |
 | Webhook | Provider identity/signature | Payment event | Signature, timestamp, replay protection |
-| Operational/internal | Network + identity control | Metrics, diagnostics | Private network và explicit authorization |
+| Operational/internal | Network + identity control | Metrics, diagnostics | Private network and explicit authorization |
 
-### 2.1. Route public có chủ đích
+### 2.1. Intentionally public routes
 
-Route public phải được khai báo trong inventory và có owner. Tài liệu thiết kế nên ghi:
+Public routes must be declared in the inventory and have an owner. Design documentation should record:
 
-- Mục đích nghiệp vụ.
-- Host/path/method được hỗ trợ.
-- Dữ liệu được phép trả về.
-- Request body và query parameter được chấp nhận.
-- Có tác dụng phụ hay không.
-- Rate limit và quota.
+- Business purpose.
+- Supported host/path/method.
+- Data permitted to be returned.
+- Accepted request body and query parameters.
+- Whether side effects exist.
+- Rate limits and quotas.
 - Cache policy.
-- Cơ chế chống abuse.
-- Owner, approver và ngày review.
-- Các route tương tự phải yêu cầu authentication.
+- Anti-abuse mechanisms.
+- Owner, approver, and review date.
+- Similar routes that must require authentication.
 
-### 2.2. Route vô tình bị public
+### 2.2. Unintentionally public routes
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Route mới được thêm nhưng không gắn authentication middleware.
-- Middleware chỉ áp dụng cho một prefix, còn route nằm ngoài prefix đó.
-- Router được mount trước middleware bảo vệ.
-- Một method khác như POST, PUT hoặc DELETE không có policy tương ứng.
-- Gateway rewrite path khiến request không đi qua policy mong muốn.
-- Route alias, legacy version hoặc debug endpoint bị bỏ sót.
-- Framework cho phép handler kế thừa cấu hình public từ parent router.
-- Một cấu hình exception rộng hơn dự kiến.
-- Backend có thể truy cập trực tiếp bỏ qua gateway.
-- Route được đổi path nhưng policy cũ không được cập nhật.
+- A new route is added without attaching authentication middleware.
+- Middleware applies only to a prefix, while the route lies outside that prefix.
+- A router is mounted before the protective middleware.
+- Another HTTP method such as POST, PUT, or DELETE lacks a corresponding policy.
+- Gateway path rewriting causes the request to bypass the intended policy.
+- Route aliases, legacy versions, or debug endpoints are overlooked.
+- The framework allows a handler to inherit a public configuration from a parent router.
+- An exception configuration is broader than intended.
+- The backend is directly reachable, bypassing the gateway.
+- A route path is changed without updating the legacy policy.
 
 ### 2.3. Anonymous principal
 
-Có thể mô hình hóa caller không có credential thành principal anonymous. Principal này nên có quyền rõ ràng và tối thiểu, ví dụ chỉ đọc một tập dữ liệu public hoặc gửi một request vào hàng đợi được giới hạn.
+Callers without credentials can be modeled as an anonymous principal. This principal should have explicit and minimal permissions, such as only reading a public dataset or submitting a request to a restricted queue.
 
-Không gán anonymous caller vào role user, member hoặc internal. Không để logic authorization diễn giải việc thiếu identity như một trường hợp được phép. Khi policy cần identity nhưng request không có identity hợp lệ, kết quả phải là từ chối.
+Do not assign anonymous callers to a user, member, or internal role. Do not let authorization logic interpret a missing identity as an allowed case. When a policy requires an identity and the request lacks a valid identity, the outcome must be deny.
 
-## 3. Authentication và authorization
+## 3. Authentication and authorization
 
-Authentication trả lời câu hỏi “caller là ai?”. Authorization trả lời “caller này được phép làm gì trên tài nguyên nào?”. Hai bước liên quan nhưng không thay thế nhau.
+Authentication answers the question "who is the caller?". Authorization answers "what is this caller allowed to do on which resource?". These two steps are related but do not replace each other.
 
 ### 3.1. Authentication
 
-Một route yêu cầu authentication có thể chấp nhận:
+A route requiring authentication may accept:
 
-- Session cookie được xác minh.
-- Access token hợp lệ với issuer, audience, expiry và signature đúng.
-- Client certificate hoặc workload identity.
-- Cơ chế identity được tổ chức phê duyệt.
+- A verified session cookie.
+- A valid access token with the correct issuer, audience, expiry, and signature.
+- A client certificate or workload identity.
+- An organization-approved identity mechanism.
 
-Kiểm tra token chỉ dựa trên việc header tồn tại là không đủ. Token sai chữ ký, hết hạn, sai audience, sai issuer hoặc bị revoke cần bị từ chối.
+Checking a token solely based on whether the header exists is insufficient. Tokens with invalid signatures, expired timestamps, wrong audience, wrong issuer, or revoked status must be rejected.
 
 ### 3.2. Authorization
 
-Sau khi xác thực, cần kiểm tra quyền theo hành động và tài nguyên:
+After authentication, permissions must be checked by action and resource:
 
-- Role hoặc permission.
+- Role or permission.
 - Tenant/organization membership.
-- Ownership hoặc delegated access.
-- Scope và resource relationship.
-- Trạng thái nghiệp vụ.
-- Policy theo môi trường hoặc mức nhạy cảm.
+- Ownership or delegated access.
+- Scope and resource relationship.
+- Business state.
+- Policy by environment or sensitivity level.
 
-Một người dùng đã đăng nhập không tự động có quyền đọc mọi object. Route GET /api/orders/{id} phải kiểm tra người gọi có quyền với đúng order được yêu cầu.
+A logged-in user does not automatically have permission to read every object. A route `GET /api/orders/{id}` must verify that the caller has permission for the exact requested order.
 
-### 3.3. Không dùng authentication làm thay authorization
+### 3.3. Do not substitute authentication for authorization
 
-Nếu route chỉ kiểm tra token hợp lệ rồi trả object theo ID trong URL, có thể xảy ra Broken Object Level Authorization (BOLA/IDOR). Tương tự, route admin có thể bị truy cập bởi user đã đăng nhập nhưng không có role admin.
+If a route only checks for a valid token and then returns an object by the ID in the URL, Broken Object Level Authorization (BOLA/IDOR) can occur. Similarly, an admin route could be accessed by a logged-in user who lacks the admin role.
 
-Mỗi handler cần kiểm tra quyền trên object cụ thể hoặc gọi một policy layer có ngữ cảnh đầy đủ. Không dựa vào việc ID khó đoán để thay thế authorization.
+Each handler needs to check permissions on the specific object or invoke a policy layer with full context. Do not rely on hard-to-guess IDs as a substitute for authorization.
 
-## 4. Route inventory và access matrix
+## 4. Route inventory and access matrix
 
-Inventory là cơ sở để rà soát route public, route yêu cầu identity và các ngoại lệ. Cần tổng hợp từ source code, API specification, gateway config và runtime observation.
+The inventory is the foundation for reviewing public routes, identity-requiring routes, and exceptions. It must be compiled from source code, API specifications, gateway configurations, and runtime observation.
 
-### 4.1. Trường inventory
+### 4.1. Inventory fields
 
-| Nhóm | Trường cần ghi |
+| Group | Fields to record |
 |---|---|
 | Identity | Route ID, service, owner, version |
 | Matching | Host, path pattern, HTTP method, protocol |
@@ -182,11 +182,11 @@ Inventory là cơ sở để rà soát route public, route yêu cầu identity v
 | Observability | Audit event, metrics, alert |
 | Lifecycle | Created, reviewed, deprecated, last tested |
 
-Không ghi access token, session cookie hoặc secret vào inventory. Chỉ ghi loại identity, secret reference và policy identifier.
+Do not record access tokens, session cookies, or secrets in the inventory. Record only the identity type, secret reference, and policy identifier.
 
 ### 4.2. Access matrix
 
-Ma trận tham chiếu:
+Reference matrix:
 
 | Route | Anonymous | Authenticated user | Admin | Service identity |
 |---|---:|---:|---:|---:|
@@ -198,33 +198,33 @@ Ma trận tham chiếu:
 | GET /internal/metrics | Deny | Deny | Restricted | Monitoring identity |
 | POST /webhooks/payment | Signature required | Not applicable | Not applicable | Provider proof |
 
-Allow, Deny và Limited cần được chuyển thành policy kiểm tra được trong code hoặc gateway. Đặc biệt, webhook không phải route anonymous theo nghĩa tin bất kỳ request nào; nó xác thực nguồn sự kiện bằng chữ ký hoặc cơ chế proof riêng.
+Allow, Deny, and Limited must be translated into testable policies in code or at the gateway. In particular, a webhook is not an anonymous route in the sense of trusting any request; it authenticates the event source using a signature or dedicated proof mechanism.
 
-### 4.3. Route inventory phải bao gồm method
+### 4.3. Route inventory must include methods
 
-Một path có thể có nhiều method với quyền khác nhau. Ví dụ GET /api/documents/{id} có thể yêu cầu user ownership, trong khi DELETE yêu cầu quyền cao hơn. Không ghi một dòng duy nhất cho path rồi xem mọi method có cùng policy.
+A single path can have multiple methods with different permissions. For example, `GET /api/documents/{id}` may require user ownership, whereas `DELETE` requires higher privileges. Do not record a single row for a path and assume all methods share the same policy.
 
-Rà soát cả HEAD, OPTIONS, PATCH, PUT, DELETE và method mở rộng nếu framework hỗ trợ. Xác minh framework xử lý method không được khai báo như thế nào.
+Review HEAD, OPTIONS, PATCH, PUT, DELETE, and extended methods if supported by the framework. Verify how the framework handles undeclared methods.
 
-## 5. Default-deny và public route allowlist
+## 5. Default-deny and public route allowlist
 
-Thiết kế an toàn bắt đầu từ việc mọi route cần authentication trừ các ngoại lệ public được khai báo tường minh. Cách triển khai cụ thể phụ thuộc framework, nhưng nguyên tắc là policy rõ, hẹp và dễ kiểm tra.
+Secure design starts from every route requiring authentication except for explicitly declared public exceptions. Specific implementation details depend on the framework, but the principle is a clear, narrow, and testable policy.
 
 ### 5.1. Default-deny
 
-- Route mới mặc định yêu cầu identity.
-- Nếu policy không tìm thấy, từ chối.
-- Không dùng wildcard public cho cả prefix nếu chỉ một số endpoint cần public.
-- Không cho route con tự kế thừa trạng thái public ngoài dự kiến.
-- Tách policy cho từng HTTP method.
-- Tách user, admin và service identity.
-- Yêu cầu review khi route được chuyển từ private sang public.
+- New routes require an identity by default.
+- If a policy is not found, deny.
+- Do not use a public wildcard for an entire prefix if only a few endpoints need to be public.
+- Do not let child routes unexpectedly inherit a public state.
+- Separate policies for each HTTP method.
+- Separate user, admin, and service identities.
+- Require review when a route is transitioned from private to public.
 
 ### 5.2. Public allowlist
 
-Một allowlist nên nêu rõ route ID, host, path, method và lý do public. Không chỉ đánh dấu một prefix như /api/* là public vì điều đó có thể vô tình mở các handler được thêm sau này.
+An allowlist should explicitly specify the route ID, host, path, method, and reason for being public. Do not simply mark a prefix like `/api/*` as public, because doing so can accidentally expose handlers added later.
 
-Ví dụ policy tham chiếu:
+Reference policy example:
 
 ~~~yaml
 routes:
@@ -252,11 +252,11 @@ routes:
     owner: identity-api
 ~~~
 
-Đây là metadata tham chiếu, không phải schema chung cho mọi gateway hoặc framework. Cần chuyển policy sang cấu hình thực tế và kiểm thử kết quả.
+This is reference metadata, not a universal schema for every gateway or framework. The policy must be translated into actual configuration and the results tested.
 
-### 5.3. Phân tách router
+### 5.3. Router separation
 
-Có thể tách router public và private để dễ đọc:
+Public and private routers can be separated for readability:
 
 ~~~text
 registerPublicRoute("GET", "/public/catalog", catalogHandler)
@@ -274,264 +274,264 @@ registerProtectedGroup("/admin", [
 ])
 ~~~
 
-Ví dụ chỉ mô tả ý tưởng. Cần xác minh framework thực thi middleware theo thứ tự nào và router có thể bị truy cập qua mount point khác hay không. Không đặt một route nhạy cảm trong public router rồi trông chờ handler tự nhớ kiểm tra.
+This example only illustrates the concept. You must verify the order in which the framework executes middleware and whether the router can be accessed through another mount point. Do not place a sensitive route inside a public router and rely on the handler remembering to check permissions.
 
-## 6. Middleware order và route matching
+## 6. Middleware order and route matching
 
-Middleware là các bước xử lý request trước hoặc sau handler. Lỗi thứ tự có thể làm authentication hoặc authorization không được chạy.
+Middleware consists of processing steps before or after the handler. Ordering errors can prevent authentication or authorization from running.
 
-### 6.1. Thứ tự xử lý tham chiếu
+### 6.1. Reference processing order
 
-Một pipeline thường cần:
+A pipeline typically needs to:
 
-1. Chuẩn hóa request theo quy tắc nhất quán.
-2. Xác minh host, protocol và trusted proxy metadata.
-3. Áp dụng request size và connection limits.
-4. Ghi correlation ID và security context không nhạy cảm.
-5. Match route và method.
-6. Xác thực identity nếu route yêu cầu.
-7. Kiểm tra authorization và tenant/object policy.
-8. Validate input và business invariant.
-9. Thực thi handler.
-10. Áp response header, cache policy và audit.
+1. Normalize the request according to consistent rules.
+2. Verify host, protocol, and trusted proxy metadata.
+3. Apply request size and connection limits.
+4. Record correlation ID and non-sensitive security context.
+5. Match route and method.
+6. Authenticate identity if required by the route.
+7. Check authorization and tenant/object policy.
+8. Validate input and business invariants.
+9. Execute the handler.
+10. Apply response headers, cache policy, and audit.
 
-Thứ tự cụ thể thay đổi theo framework. Điều quan trọng là không để handler nhạy cảm chạy trước authentication/authorization, và không tin header identity do client tự gửi.
+The exact order varies by framework. What matters is not letting sensitive handlers execute before authentication/authorization, and not trusting client-supplied identity headers.
 
 ### 6.2. Route shadowing
 
-Route cụ thể và route wildcard có thể cạnh tranh:
+Specific routes and wildcard routes can compete:
 
 - /api/users/me
 - /api/users/{id}
 - /api/{resource}/{id}
 - /{*path}
 
-Nếu route wildcard được đăng ký trước hoặc match rộng hơn dự kiến, request có thể đến handler có policy khác. Review route precedence và test path tương tự nhau.
+If a wildcard route is registered first or matches more broadly than expected, requests may reach a handler with a different policy. Review route precedence and test similar paths.
 
-### 6.3. Prefix và mount point
+### 6.3. Prefixes and mount points
 
-Nếu middleware chỉ bảo vệ /api/private/*, một alias như /private/api/*, /v1/* hoặc route được mount trực tiếp có thể bỏ qua policy. Duy trì một nơi định nghĩa route access và kiểm tra tất cả mount point.
+If middleware only protects `/api/private/*`, an alias such as `/private/api/*`, `/v1/*`, or a directly mounted route can bypass the policy. Maintain a single place defining route access and inspect all mount points.
 
-## 7. Path normalization và proxy mismatch
+## 7. Path normalization and proxy mismatch
 
-Gateway, reverse proxy và application framework có thể diễn giải path khác nhau. Sự không nhất quán có thể tạo đường đi vòng qua authentication.
+Gateways, reverse proxies, and application frameworks may interpret paths differently. Inconsistencies can create bypass paths around authentication.
 
-Các dạng cần kiểm tra:
+Forms to check:
 
-- Dấu slash kép hoặc slash cuối.
-- Percent-encoding và ký tự được encode nhiều lần.
-- Dấu chấm và segment ..
-- Backslash trong môi trường có cách xử lý khác nhau.
+- Double slashes or trailing slashes.
+- Percent-encoding and multi-encoded characters.
+- Dot segments and `..` segments.
+- Backslashes in environments with differing handling.
 - Case sensitivity.
 - Unicode normalization.
-- Path parameter hoặc matrix parameter.
-- Header override hoặc rewrite.
-- Duplicate header và conflicting host.
-- URL rewrite giữa gateway và backend.
+- Path parameters or matrix parameters.
+- Header overrides or rewrites.
+- Duplicate headers and conflicting hosts.
+- URL rewrites between gateway and backend.
 
-Không tự viết một quy tắc normalization khác nhau ở từng lớp. Chọn canonical form, áp dụng nhất quán và từ chối request mơ hồ. Test cả đường đi qua gateway và đường truy cập backend nếu backend có thể bị tiếp cận.
+Do not write different normalization rules at each layer. Choose a canonical form, apply it consistently, and reject ambiguous requests. Test both the path through the gateway and the direct backend access path if the backend is reachable.
 
 ### 7.1. Method override
 
-Một số framework hoặc proxy hỗ trợ method override qua header hoặc form field. Nếu gateway kiểm tra GET nhưng application chuyển request thành DELETE, policy có thể bị bypass. Tắt method override nếu không cần hoặc bảo đảm mọi lớp kiểm tra cùng method hiệu lực.
+Some frameworks or proxies support method override via a header or form field. If the gateway checks `GET` while the application converts the request into `DELETE`, policy can be bypassed. Disable method override if unnecessary, or ensure every layer checks the same effective method.
 
 ### 7.2. Header trust
 
-Không tin header như X-User, X-Role, X-Forwarded-For hoặc X-Original-URL từ client Internet. Chỉ chấp nhận header do proxy tin cậy ghi đè, xóa giá trị do client gửi và giới hạn nguồn có thể kết nối trực tiếp tới backend.
+Do not trust headers like `X-User`, `X-Role`, `X-Forwarded-For`, or `X-Original-URL` from Internet clients. Only accept headers overwritten by trusted proxies, strip client-sent values, and restrict sources permitted to connect directly to the backend.
 
-## 8. Các route thường cần public và rủi ro đi kèm
+## 8. Routes commonly requiring public access and associated risks
 
-### 8.1. Login và account recovery
+### 8.1. Login and account recovery
 
-Login và password reset thường phải cho phép request chưa xác thực, nhưng cần:
+Login and password reset typically must allow unauthenticated requests, but require:
 
-- Rate limit theo IP, account identifier và device/risk signal phù hợp.
-- Response không tiết lộ account có tồn tại hay không.
-- Challenge hoặc anti-automation khi cần.
-- Token reset ngẫu nhiên, một lần, có expiry.
-- Không log password, reset token hoặc OTP.
-- Giới hạn resend và verify attempts.
-- Không cho phép redirect tới URL tùy ý sau login.
-- Kiểm soát session fixation và cookie flags.
+- Rate limiting by IP, account identifier, and appropriate device/risk signals.
+- Responses that do not disclose whether an account exists.
+- Challenges or anti-automation controls where needed.
+- Random, single-use, expiring reset tokens.
+- No logging of passwords, reset tokens, or OTPs.
+- Limits on resend and verification attempts.
+- Disallowing redirects to arbitrary URLs after login.
+- Controls against session fixation and proper cookie flags.
 
-### 8.2. Public content và catalog
+### 8.2. Public content and catalog
 
-Chỉ trả field được phê duyệt. Tránh serialize toàn bộ database object rồi dựa vào client ẩn field. Không để endpoint public trả internal ID mapping, email, trạng thái moderation, supplier data hoặc metadata vận hành không cần thiết.
+Return only approved fields. Avoid serializing entire database objects and relying on the client to hide fields. Do not let public endpoints return internal ID mappings, emails, moderation states, supplier data, or unnecessary operational metadata.
 
-### 8.3. Health check
+### 8.3. Health checks
 
-Tách liveness và readiness. Liveness thường chỉ trả trạng thái process; readiness có thể phản ánh dependency cần thiết cho việc nhận traffic. Không công khai connection string, hostname nội bộ, version chi tiết, dependency topology hoặc secret trong health response.
+Separate liveness and readiness. Liveness usually returns only process status; readiness can reflect dependencies required to serve traffic. Do not expose connection strings, internal hostnames, detailed versions, dependency topology, or secrets in health responses.
 
-Endpoint kiểm tra sâu nên giới hạn mạng hoặc identity. Không để public health route trở thành công cụ dò service nội bộ.
+Deep check endpoints should be restricted by network or identity. Do not let a public health route become an internal service reconnaissance tool.
 
-### 8.4. Metrics và diagnostics
+### 8.4. Metrics and diagnostics
 
-Metrics, profiling, debug, trace dump và admin diagnostics thường không phải public route. Chúng có thể tiết lộ hostname, path, tenant ID, query pattern, feature flag, exception hoặc thông tin hệ thống. Đặt trong private network và yêu cầu monitoring identity hoặc quyền vận hành.
+Metrics, profiling, debug, trace dumps, and admin diagnostics are usually not public routes. They can disclose hostnames, paths, tenant IDs, query patterns, feature flags, exceptions, or system information. Place them on a private network and require a monitoring identity or operational permissions.
 
-### 8.5. Webhook
+### 8.5. Webhooks
 
-Webhook có thể nhận request không có user session nhưng phải xác minh provider:
+Webhooks can accept requests without a user session but must verify the provider:
 
-- Kiểm tra signature trên raw request body theo hướng dẫn provider.
-- Xác minh timestamp và giới hạn clock skew.
-- Dùng event ID hoặc idempotency để chống replay.
-- Giới hạn payload size và content type.
-- Xử lý event bất đồng bộ sau khi xác minh.
-- Không tin IP allowlist là biện pháp duy nhất nếu provider dùng dải IP thay đổi.
-- Không thực thi side effect trước khi signature verification hoàn tất.
+- Verify the signature over the raw request body according to provider instructions.
+- Verify timestamps and limit clock skew.
+- Use event IDs or idempotency to prevent replay.
+- Limit payload size and content type.
+- Process events asynchronously after verification.
+- Do not rely on an IP allowlist as the sole control if the provider uses changing IP ranges.
+- Do not execute side effects before signature verification completes.
 
-## 9. Object-level authorization và dữ liệu
+## 9. Object-level authorization and data
 
-Một route có authentication vẫn có thể lộ dữ liệu nếu quyền không được kiểm tra trên object. Với route public, cần tránh cho anonymous caller chọn object nội bộ bằng ID, slug hoặc query parameter.
+An authenticated route can still leak data if permissions are not checked on the object. For public routes, avoid allowing anonymous callers to select internal objects by ID, slug, or query parameter.
 
 ### 9.1. BOLA/IDOR
 
-Ví dụ rủi ro:
+Risk example:
 
-GET /api/invoices/10042 trả invoice theo ID mà không kiểm tra owner hoặc tenant. Attacker có thể thay ID để đọc invoice khác.
+`GET /api/invoices/10042` returns an invoice by ID without checking owner or tenant. An attacker can change the ID to read another invoice.
 
-Biện pháp:
+Mitigations:
 
-- Lấy tenant/user context từ identity đã xác minh.
-- Query object trong phạm vi caller được phép truy cập.
-- Kiểm tra quyền ở server, không dựa vào UI.
-- Dùng policy service nhất quán cho read/write/delete.
-- Tránh phân biệt response quá chi tiết khi object không tồn tại hoặc không thuộc quyền.
-- Audit access vào object nhạy cảm.
+- Derive tenant/user context from the verified identity.
+- Query objects within the scope the caller is permitted to access.
+- Enforce permissions on the server, not relying on the UI.
+- Use a consistent policy service for read/write/delete.
+- Avoid overly detailed response differentiation when an object does not exist or is unauthorized.
+- Audit access to sensitive objects.
 
-ID ngẫu nhiên làm giảm khả năng đoán nhưng không thay authorization.
+Random IDs reduce guessability but do not replace authorization.
 
 ### 9.2. Public object access
 
-Nếu cần chia sẻ public một object, dùng cơ chế share token riêng có entropy cao, scope cụ thể, expiry và khả năng revoke. Token cần được bảo vệ khỏi referer, log và analytics. Public link không nên mở toàn bộ collection hoặc các object liên quan.
+If an object needs to be shared publicly, use a dedicated share token with high entropy, specific scope, expiry, and revocation capability. The token must be protected from referrers, logs, and analytics. A public link should not expose the entire collection or related objects.
 
 ### 9.3. Tenant isolation
 
-Không lấy tenant ID từ request body rồi tin tưởng. Derive tenant context từ principal đã xác minh hoặc validate membership. Với public route, không để caller tự chọn tenant nội bộ trừ khi use case được thiết kế công khai và dữ liệu được giới hạn.
+Do not take a tenant ID from the request body and trust it. Derive tenant context from the verified principal or validate membership. For public routes, do not let callers choose an internal tenant unless the use case is intentionally public and data is restricted.
 
-## 10. Input validation và side effect
+## 10. Input validation and side effects
 
-Route public thường nhận input từ nguồn không tin cậy. Validation phải thực hiện ở server và gắn với business rules.
+Public routes frequently receive input from untrusted sources. Validation must be performed on the server and tied to business rules.
 
-Kiểm soát:
+Controls:
 
-- Schema validation cho path, query, header và body.
-- Giới hạn độ dài, số phần tử, kích thước file và nesting depth.
-- Parse kiểu dữ liệu rõ ràng, từ chối giá trị mơ hồ.
-- Parameterized query và safe serialization.
-- Kiểm tra URL/destination để tránh SSRF.
-- Giới hạn file type và nội dung thực tế.
-- Chống path traversal khi truy cập file.
-- Kiểm tra redirect target.
-- Timeout và giới hạn concurrency.
-- Idempotency cho thao tác có thể retry.
-- Không để anonymous request kích hoạt tác vụ tốn kém không giới hạn.
+- Schema validation for path, query, headers, and body.
+- Limits on length, element count, file size, and nesting depth.
+- Strict data type parsing, rejecting ambiguous values.
+- Parameterized queries and safe serialization.
+- URL/destination validation to prevent SSRF.
+- Restricting file types and actual content.
+- Path traversal protection when accessing files.
+- Validating redirect targets.
+- Timeouts and concurrency limits.
+- Idempotency for retryable operations.
+- Preventing anonymous requests from triggering unbounded expensive tasks.
 
-Không xem input validation là thay thế authentication. Một request hợp lệ về schema vẫn có thể không được phép thực hiện.
+Do not treat input validation as a replacement for authentication. A schema-valid request can still be unauthorized.
 
-## 11. Abuse control và resource limits
+## 11. Abuse control and resource limits
 
-Public route có thể bị gọi tự động với số lượng lớn. Rate limit cần dựa trên loại route và tài nguyên bị tiêu thụ.
+Public routes can be called automatically in high volume. Rate limits should be based on route type and consumed resources.
 
-### 11.1. Các lớp giới hạn
+### 11.1. Limiting layers
 
-- Request per IP/network prefix khi phù hợp.
-- Request per account hoặc identifier đã chuẩn hóa.
-- Token bucket hoặc leaky bucket theo endpoint.
-- Concurrent request limit.
-- Payload size và upload quota.
-- Pagination maximum và query complexity.
-- Timeout và downstream budget.
-- Queue depth và background job quota.
-- Login/reset attempt limit.
-- CAPTCHA/challenge theo risk signal khi phù hợp.
+- Requests per IP/network prefix where appropriate.
+- Requests per account or normalized identifier.
+- Token bucket or leaky bucket per endpoint.
+- Concurrent request limits.
+- Payload size and upload quotas.
+- Maximum pagination and query complexity.
+- Timeouts and downstream budgets.
+- Queue depth and background job quotas.
+- Login/reset attempt limits.
+- CAPTCHA/challenge based on risk signals where appropriate.
 
-Rate limit chỉ theo IP có thể gây ảnh hưởng user dùng chung NAT hoặc bị bypass qua nhiều IP. Kết hợp nhiều tín hiệu nhưng tránh thu thập fingerprint vượt nhu cầu và chính sách.
+Rate limiting solely by IP can impact users sharing NAT or be bypassed via multiple IPs. Combine multiple signals while avoiding collecting fingerprints beyond necessity and policy.
 
-### 11.2. GraphQL và query endpoint
+### 11.2. GraphQL and query endpoints
 
-Nếu public route nhận query có độ phức tạp tùy ý, giới hạn depth, breadth, resolver cost, alias count, batch size và timeout. Không để anonymous caller truy vấn toàn bộ graph hoặc kích hoạt N+1 query gây cạn tài nguyên.
+If a public route accepts arbitrary-complexity queries, limit depth, breadth, resolver cost, alias count, batch size, and timeout. Do not let anonymous callers query the entire graph or trigger N+1 queries causing resource exhaustion.
 
-### 11.3. File và media endpoint
+### 11.3. File and media endpoints
 
-Giới hạn file size, decompression ratio, image dimensions, page count và processing time. Đặt file parsing trong worker cô lập. Không trả file từ path do client tùy ý điều khiển.
+Limit file size, decompression ratio, image dimensions, page count, and processing time. Run file parsing inside isolated workers. Do not serve files from caller-controlled arbitrary paths.
 
-## 12. CORS, CSRF và cookie
+## 12. CORS, CSRF, and cookies
 
-CORS là chính sách browser quyết định JavaScript từ origin nào có thể đọc response cross-origin. CORS không phải authentication và không chặn mọi client như curl, script server-side hoặc attacker tự gửi HTTP request.
+CORS is a browser policy that determines which origin's JavaScript can read cross-origin responses. CORS is not authentication and does not block non-browser clients like curl, server-side scripts, or attackers sending direct HTTP requests.
 
 ### 12.1. CORS
 
-- Chỉ allowlist origin thực sự cần.
-- Tránh wildcard origin khi dùng credential.
-- Không phản chiếu origin tùy ý từ request.
-- Giới hạn methods và headers.
-- Kiểm tra preflight OPTIONS.
-- Không đưa sensitive data vào public response chỉ vì CORS đang chặn browser khác.
-- Đảm bảo gateway và application thống nhất CORS policy.
+- Allowlist only genuinely needed origins.
+- Avoid wildcard origins when using credentials.
+- Do not reflect arbitrary origins from requests.
+- Restrict methods and headers.
+- Inspect preflight OPTIONS handling.
+- Do not include sensitive data in public responses just because CORS blocks other browsers.
+- Ensure gateway and application enforce a consistent CORS policy.
 
 ### 12.2. CSRF
 
-CSRF thường liên quan tới browser tự gửi credential như cookie tới một site khác. Với route thay đổi trạng thái dùng cookie session, áp dụng CSRF token hoặc cơ chế phù hợp, SameSite cookie và kiểm tra Origin/Referer theo policy.
+CSRF typically involves browsers automatically sending credentials such as cookies to another site. For state-changing routes using cookie sessions, apply appropriate CSRF tokens or mechanisms, `SameSite` cookies, and `Origin`/`Referer` checks per policy.
 
-Route public không dùng cookie auth vẫn có thể bị abuse, nhưng CSRF không phải biện pháp thay thế rate limit hoặc authorization. Với bearer token chỉ được JavaScript chủ động gắn vào header, threat model khác cookie tự động gửi.
+Public routes not using cookie auth can still be abused, though CSRF is not a substitute for rate limiting or authorization. For bearer tokens explicitly attached to headers by JavaScript, the threat model differs from automatically sent cookies.
 
-### 12.3. Cookie
+### 12.3. Cookies
 
-Cookie session cần flags phù hợp như Secure, HttpOnly và SameSite theo luồng ứng dụng. Không đặt session cookie trên domain quá rộng nếu không cần. Route public không nên vô tình tạo hoặc thay đổi session state theo cách mở đường cho session fixation.
+Session cookies need appropriate flags such as `Secure`, `HttpOnly`, and `SameSite` matching the application flow. Do not set session cookies on overly broad domains unnecessarily. Public routes should not inadvertently create or mutate session state in ways that enable session fixation.
 
-## 13. Cache và response behavior
+## 13. Caching and response behavior
 
-Cache có thể lưu response public hoặc private. Một route được đánh dấu public sai có thể khiến dữ liệu cá nhân bị cache và trả cho caller khác.
+Caches can store public or private responses. A route mistakenly marked public can cause personal data to be cached and served to other callers.
 
-Cần xác định:
+Determine:
 
-- Response có phụ thuộc identity/cookie không?
-- Cache key có bao gồm query/header cần thiết không?
-- Có dùng shared CDN cache không?
-- TTL và stale behavior là gì?
-- Có Vary đúng không?
-- Có thể cache error hoặc redirect nhạy cảm không?
-- Có purge khi dữ liệu thay đổi không?
-- Response có chứa token hoặc personal data không?
+- Does the response depend on identity/cookies?
+- Does the cache key include necessary query parameters/headers?
+- Is a shared CDN cache used?
+- What are the TTL and stale behaviors?
+- Is `Vary` configured properly?
+- Can errors or sensitive redirects be cached?
+- Is cache purged when data changes?
+- Does the response contain tokens or personal data?
 
-Với dữ liệu user-specific, thường dùng Cache-Control private hoặc no-store tùy yêu cầu. Không dựa vào URL giống nhau để cache response có authorization khác nhau. Public cache chỉ nên áp dụng khi response thực sự giống nhau giữa anonymous callers theo policy.
+For user-specific data, `Cache-Control: private` or `no-store` is typically used depending on requirements. Do not rely on identical URLs to cache responses with different authorizations. Public caching should only apply when responses are genuinely identical across anonymous callers per policy.
 
-## 14. Route exposure qua gateway và backend
+## 14. Route exposure via gateway and backend
 
-API gateway, ingress hoặc reverse proxy thường thực hiện TLS termination, routing, rate limit, authentication hoặc rewrite. Cần biết lớp nào là policy enforcement point và lớp nào chỉ chuyển tiếp.
+An API gateway, ingress, or reverse proxy typically handles TLS termination, routing, rate limiting, authentication, or rewriting. Know which layer is the policy enforcement point and which layer merely forwards traffic.
 
 ### 14.1. Gateway policy
 
-- Route public được khai báo rõ theo host/path/method.
-- Route private yêu cầu identity trước khi forward.
-- Không có wildcard public ngoài mục đích.
-- Rewrite path không làm đổi access classification.
-- Kiểm tra direct backend access bị chặn hoặc backend tự bảo vệ.
-- Header identity do gateway thêm phải được ghi đè từ nguồn tin cậy.
-- Admin/config endpoint của gateway không public.
-- Policy change có review và audit.
+- Public routes are explicitly declared by host/path/method.
+- Private routes require identity before forwarding.
+- No unintended public wildcards.
+- Path rewrites do not alter access classification.
+- Verify direct backend access is blocked or the backend protects itself.
+- Gateway-added identity headers must overwrite values from untrusted sources.
+- Gateway admin/config endpoints are not public.
+- Policy changes are reviewed and audited.
 
 ### 14.2. Direct backend access
 
-Nếu service có thể truy cập qua internal load balancer, pod IP, service mesh hoặc alternate hostname, cần xác minh authentication ở backend. Không giả định traffic nội bộ luôn đáng tin.
+If a service is reachable via an internal load balancer, pod IP, service mesh, or alternate hostname, verify authentication at the backend. Do not assume internal traffic is always trustworthy.
 
-### 14.3. Version và legacy route
+### 14.3. Versions and legacy routes
 
-API version cũ có thể giữ policy yếu hơn. Khi thêm /v2, không được để /v1 vẫn public ngoài ý muốn. Inventory phải ghi cả alias, deprecated path và route tương thích ngược.
+Older API versions may retain weaker policies. When adding `/v2`, do not leave `/v1` unintentionally public. The inventory must record aliases, deprecated paths, and backward-compatibility routes.
 
-## 15. Ví dụ triển khai route public và private
+## 15. Example implementation of public and private routes
 
-Một service có public catalog và private order API. Cách tổ chức tham chiếu:
+A service has a public catalog and a private order API. Reference organization:
 
 ~~~javascript
-// Public route: response chỉ chứa field được duyệt.
+// Public route: response contains only approved fields.
 app.get("/public/catalog", publicRateLimit, validateCatalogQuery, catalogHandler);
 
-// Protected group: authentication chạy trước router riêng.
+// Protected group: authentication runs before the dedicated router.
 app.use("/api", authenticateRequest, requireUserPrincipal, apiRouter);
 
-// Object-level policy nằm trong handler/service layer.
+// Object-level policy lives in the handler/service layer.
 async function getOrder(req, res) {
   const order = await orderService.findVisibleToPrincipal(
     req.auth.principalId,
@@ -546,140 +546,140 @@ async function getOrder(req, res) {
 }
 ~~~
 
-Đoạn code là ví dụ cấu trúc, không phải drop-in implementation. Cần kiểm tra framework, route mount order, error handling, async behavior và cách authenticateRequest tạo principal. Handler phải fail closed nếu principal không tồn tại hoặc không hợp lệ.
+This snippet is a structural example, not a drop-in implementation. Check the framework, route mount order, error handling, async behavior, and how `authenticateRequest` constructs the principal. Handlers must fail closed if the principal is missing or invalid.
 
-### 15.1. Một số điều cần review
+### 15.1. Items to review
 
-- Public handler có trả object đầy đủ từ ORM không?
-- Private router có alias nào mount ngoài /api không?
-- Middleware có được đăng ký trước tất cả protected routes không?
-- Error handler có làm lộ stack trace hoặc token không?
-- Object query có giới hạn theo principal/tenant không?
-- Rate limit được áp dụng trước xử lý tốn kém không?
-- Backend có endpoint trực tiếp bỏ qua gateway không?
+- Does the public handler return full objects directly from the ORM?
+- Does the private router have aliases mounted outside `/api`?
+- Is middleware registered before all protected routes?
+- Does the error handler expose stack traces or tokens?
+- Are object queries scoped by principal/tenant?
+- Is rate limiting applied before expensive processing?
+- Does the backend expose direct endpoints bypassing the gateway?
 
-## 16. Logging, audit và monitoring
+## 16. Logging, auditing, and monitoring
 
-Log route access giúp phát hiện route mới bị public, brute force, enumeration và abuse. Logging cần tránh ghi credential hoặc payload nhạy cảm.
+Route access logs help detect newly exposed public routes, brute force, enumeration, and abuse. Logging must avoid recording credentials or sensitive payloads.
 
-Ghi nhận phù hợp:
+Appropriate fields to record:
 
-- Route ID, host, method và normalized path.
-- Access classification và policy decision.
+- Route ID, host, method, and normalized path.
+- Access classification and policy decision.
 - Anonymous/authenticated/service principal type.
-- Status code và latency.
+- Status code and latency.
 - Rate limit decision.
-- Request size và response size.
-- Source network metadata đã được policy cho phép.
-- Correlation ID và gateway/backend trace.
-- Authorization denial reason ở mức không tiết lộ dữ liệu.
-- Route/config change và actor thực hiện.
+- Request size and response size.
+- Source network metadata permitted by policy.
+- Correlation ID and gateway/backend trace.
+- Authorization denial reason at a non-disclosing level.
+- Route/config changes and the actor performing them.
 
-Không log Authorization header, cookie, password, reset token, webhook secret hoặc raw body nhạy cảm.
+Do not log Authorization headers, cookies, passwords, reset tokens, webhook secrets, or sensitive raw bodies.
 
-### 16.1. Tín hiệu cần cảnh báo
+### 16.1. Alerting signals
 
-| Tín hiệu | Ý nghĩa cần điều tra |
+| Signal | Meaning to investigate |
 |---|---|
-| Anonymous request tới route private | Có thể thiếu hoặc bypass authentication |
-| Route mới nhận traffic Internet | Route exposure hoặc rollout ngoài dự kiến |
-| Tăng 401/403 bất thường | Brute force, scan hoặc client misconfiguration |
-| Nhiều ID liên tiếp bị truy vấn | Enumeration hoặc BOLA probing |
-| Anonymous POST/DELETE thành công | Public write route cần xác minh |
-| Request qua path variant | Normalization hoặc route matching mismatch |
-| Direct backend request | Bypass gateway hoặc network segmentation gap |
-| Metrics/admin route có traffic public | Operational endpoint exposure |
-| Cache hit trả response có dữ liệu user | Cache isolation failure |
-| OPTIONS/CORS policy thay đổi | Browser access policy drift |
+| Anonymous requests to private routes | Possible missing or bypassed authentication |
+| New route receiving Internet traffic | Unexpected route exposure or rollout |
+| Abnormal spike in 401/403 | Brute force, scanning, or client misconfiguration |
+| Many sequential IDs queried | Enumeration or BOLA probing |
+| Successful anonymous POST/DELETE | Public write route requiring verification |
+| Requests via path variants | Normalization or route matching mismatch |
+| Direct backend requests | Gateway bypass or network segmentation gap |
+| Metrics/admin routes receiving public traffic | Operational endpoint exposure |
+| Cache hit returning user data | Cache isolation failure |
+| OPTIONS/CORS policy change | Browser access policy drift |
 
 ### 16.2. Metrics
 
-Theo dõi request count theo route ID, method, access class, status class và decision. Tránh dùng raw user ID, token hoặc path parameter có cardinality lớn làm metric label. Dùng log/trace có kiểm soát để điều tra chi tiết.
+Track request counts by route ID, method, access class, status class, and decision. Avoid using raw user IDs, tokens, or high-cardinality path parameters as metric labels. Use controlled logs/traces for detailed investigation.
 
-## 17. Kiểm thử route không xác thực
+## 17. Testing unauthenticated routes
 
-Kiểm thử cần bắt đầu từ route inventory và expected access matrix. Chỉ dùng môi trường, tài khoản, dữ liệu và endpoint nằm trong scope được phê duyệt.
+Testing should start from the route inventory and expected access matrix. Use only environments, accounts, data, and endpoints within the approved scope.
 
-### 17.1. Anonymous request
+### 17.1. Anonymous requests
 
-Với mỗi route được phân loại protected, gửi request không có cookie, Authorization header hoặc client certificate. Xác minh request bị từ chối trước khi handler thực hiện side effect.
+For each route classified as protected, send a request without cookies, Authorization headers, or client certificates. Verify the request is rejected before the handler performs any side effect.
 
-Với route public, xác minh response chỉ chứa dữ liệu được allowlist và hành vi không vượt purpose.
+For public routes, verify responses contain only allowlisted data and behavior does not exceed the intended purpose.
 
 ### 17.2. Credential state matrix
 
-Kiểm tra từng route protected với:
+Test each protected route with:
 
-- Không có credential.
-- Credential sai định dạng.
-- Token có chữ ký không hợp lệ.
-- Token hết hạn.
-- Token sai issuer hoặc audience.
-- Token bị revoke.
-- Session hết hạn.
-- Identity hợp lệ nhưng thiếu scope.
-- User hợp lệ nhưng không thuộc tenant/object.
-- Service identity sai audience hoặc certificate.
+- Missing credentials.
+- Malformed credentials.
+- Token with an invalid signature.
+- Expired token.
+- Token with wrong issuer or audience.
+- Revoked token.
+- Expired session.
+- Valid identity lacking scope.
+- Valid user not belonging to the tenant/object.
+- Service identity with wrong audience or certificate.
 
-Kết quả phải phù hợp policy. Không phải mọi trường hợp đều trả cùng status code, nhưng không được xử lý như principal có quyền.
+Results must match policy. Not all cases must return the same status code, but none may be treated as a privileged principal.
 
-### 17.3. Method và path matrix
+### 17.3. Method and path matrix
 
-- Thử GET/HEAD/OPTIONS/POST/PUT/PATCH/DELETE theo scope.
-- Kiểm tra trailing slash, duplicate slash và encoded path.
-- Kiểm tra alias và version cũ.
-- Kiểm tra case/Unicode normalization khi framework có hỗ trợ.
-- Kiểm tra method override nếu được bật.
-- Kiểm tra wildcard route và route precedence.
-- So sánh request đi qua gateway với đường truy cập backend được phép trong test.
+- Test GET/HEAD/OPTIONS/POST/PUT/PATCH/DELETE within scope.
+- Check trailing slashes, duplicate slashes, and encoded paths.
+- Check aliases and legacy versions.
+- Check case/Unicode normalization where supported by the framework.
+- Check method override if enabled.
+- Check wildcard routes and route precedence.
+- Compare requests passing through the gateway with permitted direct backend test paths.
 
-Không fuzz production hoặc gửi payload gây tải lớn nếu chưa được phê duyệt.
+Do not fuzz production or send high-load payloads without approval.
 
-### 17.4. Object và tenant tests
+### 17.4. Object and tenant tests
 
-Dùng hai user và hai tenant test. Xác minh user A không thể đọc, sửa hoặc xóa object của user/tenant B bằng cách đổi ID, slug hoặc query parameter. Kiểm tra cả GET và các method thay đổi trạng thái.
+Use two test users and two test tenants. Verify user A cannot read, modify, or delete user/tenant B's objects by altering IDs, slugs, or query parameters. Test both GET and state-changing methods.
 
 ### 17.5. Browser controls
 
-- Kiểm tra CORS origin allowlist.
-- Kiểm tra preflight OPTIONS.
-- Kiểm tra CSRF cho cookie-authenticated state change.
-- Kiểm tra SameSite/Secure/HttpOnly cookie.
-- Kiểm tra cache không chia sẻ response private.
-- Kiểm tra redirect và Location header.
+- Verify the CORS origin allowlist.
+- Verify preflight OPTIONS handling.
+- Verify CSRF protection for cookie-authenticated state changes.
+- Verify SameSite/Secure/HttpOnly cookies.
+- Verify caching does not share private responses.
+- Verify redirects and `Location` headers.
 
 ### 17.6. Public route abuse
 
-Dùng traffic test có giới hạn để xác minh rate limit, quota, timeout, body size, pagination và query complexity. Kiểm tra login/reset/webhook không tiết lộ account, chấp nhận replay hoặc tạo side effect lặp.
+Use bounded test traffic to verify rate limits, quotas, timeouts, body sizes, pagination, and query complexity. Verify login/reset/webhook endpoints do not disclose accounts, accept replays, or trigger duplicate side effects.
 
-### 17.7. Điều kiện dừng
+### 17.7. Stopping conditions
 
-Dừng kiểm thử nếu request tạo giao dịch, xóa/sửa dữ liệu thật, gửi thông báo thật, khóa tài khoản người dùng, làm cạn tài nguyên hoặc chạm endpoint ngoài scope. Dừng ngay khi phát hiện dữ liệu nhạy cảm của người dùng thật. Ghi route ID, method, test identity, thời điểm, request correlation ID và kết quả; không lưu credential hoặc payload nhạy cảm. Báo đầu mối theo Rules of Engagement.
+Stop testing if requests create transactions, delete/modify real data, send real notifications, lock user accounts, exhaust resources, or touch out-of-scope endpoints. Stop immediately if real user sensitive data is discovered. Record route ID, method, test identity, timestamp, request correlation ID, and result; do not store credentials or sensitive payloads. Report to the point of contact per the Rules of Engagement.
 
-## 18. Ứng phó khi phát hiện route bị public ngoài ý muốn
+## 18. Responding when an unintended public route is discovered
 
-Khi route nhạy cảm có thể truy cập ẩn danh, ưu tiên ngăn truy cập và xác định phạm vi dữ liệu/hành động đã bị lộ.
+When a sensitive route is anonymously accessible, prioritize blocking access and determining the scope of exposed data/actions.
 
-Quy trình tham chiếu:
+Reference workflow:
 
-1. Xác định host, path, method, route ID và các alias.
-2. Thêm deny rule hoặc yêu cầu authentication ở policy enforcement point phù hợp.
-3. Bảo vệ backend direct access và kiểm tra gateway rewrite.
-4. Giữ access log, gateway log, trace và deployment/config history.
-5. Xác định thời điểm route được public và traffic anonymous liên quan.
-6. Xác định dữ liệu được trả về và side effect đã thực hiện.
-7. Tìm object/tenant/user bị ảnh hưởng.
-8. Revoke credential hoặc session nếu có nguy cơ lộ.
-9. Purge shared cache nếu response nhạy cảm đã bị cache.
-10. Sửa middleware, route mapping và access matrix.
-11. Re-test anonymous và authenticated behavior.
-12. Cập nhật inventory, alert và review quy trình thay đổi route.
+1. Identify host, path, method, route ID, and aliases.
+2. Add a deny rule or authentication requirement at the appropriate policy enforcement point.
+3. Secure direct backend access and check gateway rewrites.
+4. Preserve access logs, gateway logs, traces, and deployment/config history.
+5. Determine when the route became public and related anonymous traffic.
+6. Identify returned data and executed side effects.
+7. Identify affected objects/tenants/users.
+8. Revoke credentials or sessions if there is a risk of exposure.
+9. Purge shared caches if sensitive responses were cached.
+10. Fix middleware, route mappings, and the access matrix.
+11. Re-test anonymous and authenticated behavior.
+12. Update inventory, alerts, and route change review processes.
 
-Không chỉ đổi URL hoặc ẩn liên kết trên UI. Attacker có thể gọi route trực tiếp. Không xóa log hoặc cache evidence trước khi đánh giá incident.
+Do not merely change the URL or hide links in the UI. Attackers can call routes directly. Do not delete logs or cache evidence before assessing the incident.
 
-## 19. Mẫu access control route inventory
+## 19. Sample access control route inventory
 
-YAML dưới đây minh họa hai route trong một service. Đây là metadata tham chiếu, cần điều chỉnh theo schema policy thực tế.
+The YAML below illustrates two routes in a service. This is reference metadata and must be adapted to the actual policy schema.
 
 ~~~yaml
 route_inventory:
@@ -716,58 +716,58 @@ route_inventory:
       review_required: true
 ~~~
 
-Các trường như default_access, response_fields, tenant_and_object_owner và shared_public_short_ttl là tên policy minh họa, không phải cấu hình thực thi phổ quát. Cần ánh xạ sang framework, gateway, authorization service và cache provider đang dùng.
+Fields such as `default_access`, `response_fields`, `tenant_and_object_owner`, and `shared_public_short_ttl` are illustrative policy names, not universal executable configurations. They must be mapped to the framework, gateway, authorization service, and cache provider in use.
 
-## 20. Sai lầm thường gặp
+## 20. Common mistakes
 
-**Cho rằng route không có link trên UI thì không ai truy cập được.** Route vẫn có thể được gọi trực tiếp. Inventory và kiểm thử phải bao gồm endpoint không được điều hướng tới.
+**Assuming a route without a UI link cannot be accessed.** Routes can still be called directly. Inventory and testing must cover unlinked endpoints.
 
-**Đánh dấu cả prefix là public.** Route nhạy cảm mới có thể được thêm vào cùng prefix. Dùng allowlist theo route và method.
+**Marking an entire prefix as public.** New sensitive routes can be added under the same prefix. Use a per-route and per-method allowlist.
 
-**Chỉ kiểm tra GET.** POST, PUT, PATCH, DELETE, HEAD hoặc OPTIONS có thể có policy khác. Kiểm thử method matrix.
+**Checking only GET.** POST, PUT, PATCH, DELETE, HEAD, or OPTIONS may have different policies. Test the method matrix.
 
-**Coi authenticated là authorized.** User đăng nhập vẫn có thể truy cập object hoặc chức năng không thuộc quyền. Kiểm tra object và tenant.
+**Treating authenticated as authorized.** Logged-in users may still access objects or functions outside their permissions. Check object and tenant permissions.
 
-**Dùng CORS như authentication.** CORS không ngăn client ngoài browser gọi API. Bảo vệ bằng authentication, authorization và abuse control.
+**Using CORS as authentication.** CORS does not prevent non-browser clients from calling APIs. Protect with authentication, authorization, and abuse controls.
 
-**Để backend tin header identity từ client.** Header có thể bị giả mạo. Chỉ tin proxy đã xác thực và ghi đè header từ client.
+**Letting the backend trust client-supplied identity headers.** Headers can be spoofed. Trust only verified proxies and overwrite client headers.
 
-**Không kiểm tra middleware order.** Route có thể chạy trước authentication. Review router registration và test anonymous request.
+**Not verifying middleware order.** Routes can execute before authentication. Review router registration and test anonymous requests.
 
-**Chỉ bảo vệ gateway.** Backend có thể bị gọi trực tiếp qua internal network hoặc alternate hostname. Enforce policy ở backend và giới hạn network path.
+**Protecting only the gateway.** The backend can be called directly via an internal network or alternate hostname. Enforce policy at the backend and restrict network paths.
 
-**Public health/metrics endpoint quá chi tiết.** Response có thể tiết lộ cấu trúc và trạng thái nội bộ. Tách liveness/readiness và giới hạn diagnostics.
+**Overly detailed public health/metrics endpoints.** Responses can reveal internal structure and state. Separate liveness/readiness and restrict diagnostics.
 
-**Cache response private như public.** CDN có thể trả dữ liệu user cho caller khác. Thiết kế cache key và cache directive theo identity.
+**Caching private responses as public.** CDNs can serve one user's data to another caller. Design cache keys and directives around identity.
 
-**Webhook không xác minh chữ ký.** Bất kỳ client nào cũng có thể giả event. Verify signature, timestamp và replay protection trước side effect.
+**Webhooks not verifying signatures.** Any client could forge events. Verify signatures, timestamps, and replay protection before side effects.
 
-**Chỉ pin ID khó đoán.** ID khó đoán không thay object authorization. Kiểm tra quyền trên từng object.
+**Relying solely on hard-to-guess IDs.** Hard-to-guess IDs do not replace object authorization. Check permissions on each object.
 
-**Không rà soát alias và legacy route.** Route cũ có thể còn public sau khi route mới được bảo vệ. Duy trì inventory theo host/path/method/version.
+**Not reviewing aliases and legacy routes.** Old routes may remain public after new routes are protected. Maintain an inventory by host/path/method/version.
 
-**Log toàn bộ request.** Token, cookie và dữ liệu cá nhân có thể bị ghi vào log. Ghi metadata cần thiết và redact payload.
+**Logging entire requests.** Tokens, cookies, and personal data can be written to logs. Log necessary metadata and redact payloads.
 
-## 21. Quy trình rà soát unauthenticated route
+## 21. Unauthenticated route review process
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can follow this sequence:
 
-1. Thu thập route từ application router, API specification, gateway, ingress và runtime observation.
-2. Chuẩn hóa inventory theo host, path, method, version và owner.
-3. Phân loại route public, authenticated, privileged, service-to-service, webhook và operational.
-4. Ghi mục đích public, dữ liệu, side effect, rate limit và cache policy.
-5. Kiểm tra default-deny, public allowlist, middleware order và route precedence.
-6. Đối chiếu path rewrite, normalization, method override và direct backend access.
-7. Kiểm tra authentication, authorization, object-level policy và tenant isolation.
-8. Rà soát CORS, CSRF, cookie, cache, webhook signature và input validation.
-9. Kiểm thử anonymous, invalid/expired credential, method/path variant và abuse control trong scope.
-10. Kiểm tra logs, alerts, metrics và response behavior.
-11. Khắc phục route exposure, purge cache nếu cần và đánh giá dữ liệu/side effect bị ảnh hưởng.
-12. Ghi evidence, owner, mức ưu tiên và thời hạn khắc phục.
-13. Cập nhật inventory khi route, method, gateway policy hoặc middleware thay đổi.
+1. Collect routes from application routers, API specifications, gateways, ingresses, and runtime observations.
+2. Normalize the inventory by host, path, method, version, and owner.
+3. Classify routes as public, authenticated, privileged, service-to-service, webhook, and operational.
+4. Record public purpose, data, side effects, rate limits, and cache policy.
+5. Verify default-deny, public allowlist, middleware order, and route precedence.
+6. Cross-check path rewrites, normalization, method overrides, and direct backend access.
+7. Verify authentication, authorization, object-level policy, and tenant isolation.
+8. Review CORS, CSRF, cookies, caching, webhook signatures, and input validation.
+9. Test anonymous requests, invalid/expired credentials, method/path variants, and abuse controls within scope.
+10. Inspect logs, alerts, metrics, and response behavior.
+11. Remediate route exposure, purge caches if needed, and assess affected data/side effects.
+12. Record evidence, owner, priority, and remediation deadline.
+13. Update the inventory whenever routes, methods, gateway policies, or middleware change.
 
-Mỗi route cần có classification, owner, authentication requirement, authorization rule, dữ liệu, side effect và bằng chứng test. Khi inventory được liên kết với gateway config, application route và runtime logs, tổ chức có thể phát hiện route bị mở ngoài dự kiến trước khi nó trở thành đường truy cập vào dữ liệu hoặc chức năng nhạy cảm.
+Every route needs a classification, owner, authentication requirement, authorization rule, data scope, side effects, and test evidence. When the inventory is linked to gateway configs, application routes, and runtime logs, an organization can detect unexpectedly opened routes before they become access paths to sensitive data or functions.
 
-## Kết luận
+## Conclusion
 
-Unauthenticated route có thể là một phần hợp lệ của ứng dụng, nhưng phải được công khai có chủ đích, giới hạn theo host/path/method và chỉ phục vụ dữ liệu hoặc hành động đã được phê duyệt. Rủi ro thường xuất hiện khi route thiếu middleware, policy áp dụng sai prefix, gateway và backend diễn giải request khác nhau, hoặc authentication bị nhầm với authorization. Phòng vệ cần inventory đầy đủ, default-deny, public allowlist hẹp, kiểm tra object/tenant, giới hạn abuse, bảo vệ cache và browser flow, đồng thời kiểm thử trực tiếp bằng request anonymous. Khi route classification được quản lý như một phần của access control surface, tổ chức có thể nhận diện và giảm các điểm vào không xác thực trước khi chúng bị lạm dụng.
+Unauthenticated routes can be a legitimate part of an application, but they must be intentionally public, constrained by host/path/method, and serve only approved data or actions. Risk typically emerges when routes lack middleware, policies apply to the wrong prefix, gateways and backends interpret requests differently, or authentication is confused with authorization. Defense requires a complete inventory, default-deny, a narrow public allowlist, object/tenant checks, abuse limits, cache and browser flow protections, and direct testing with anonymous requests. When route classification is managed as part of the access control surface, organizations can identify and reduce unauthenticated entry points before they are abused.

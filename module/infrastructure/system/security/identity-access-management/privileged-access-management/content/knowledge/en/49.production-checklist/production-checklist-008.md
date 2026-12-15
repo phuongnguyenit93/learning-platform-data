@@ -1,156 +1,156 @@
-# Đã ghi session và command
+# Session and Command Recording Enabled
 
-## 1. Mục tiêu của mục kiểm tra production
+## 1. Purpose of the Production Check
 
-Trong Privileged Access Management (PAM), một phiên truy cập được cấp đúng quyền vẫn có thể gây tác động lớn nếu người sử dụng thao tác nhầm, tài khoản bị chiếm hoặc quyền được dùng ngoài mục đích đã phê duyệt. Vì vậy, trước khi đưa hệ thống vào production, cần chứng minh rằng hoạt động đặc quyền nằm trong phạm vi triển khai đã được ghi nhận và có thể tra cứu lại.
+In Privileged Access Management (PAM), even an appropriately authorized access session can cause major impact if an operator makes a mistake, an account is compromised, or privileges are used outside the approved purpose. Therefore, before moving a system into production, you must prove that privileged activity within deployment scope is recorded and retrievable.
 
-Mục “Đã ghi session và command” không được hoàn tất chỉ vì quản trị viên đã bật một tùy chọn recording trên PAM. Kết quả cần đạt là một chuỗi bằng chứng liên tục: biết ai hoặc workload nào được cấp quyền, truy cập tài nguyên nào, qua đường nào, đã thực hiện hoạt động gì, dữ liệu được lưu ở đâu và có thể đọc lại đến mức chi tiết nào.
+The "Session and command recording enabled" item is not complete simply because an administrator turned on a recording toggle in PAM. The required outcome is a continuous chain of evidence: knowing which person or workload received permissions, which resource was accessed, through which path, what activities occurred, where data is stored, and at what level of detail it can be reviewed.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt ghi phiên, ghi command, audit của tài nguyên đích và log vận hành của recorder.
-- Lập phạm vi coverage cho tài khoản quản trị, tài khoản dịch vụ và đường truy cập thay thế.
-- Xây dựng tiêu chí kiểm thử từ lúc cấp quyền đến lúc truy xuất bằng chứng.
-- Nhận diện phiên thiếu dữ liệu, command thiếu ngữ cảnh hoặc bản ghi có nguy cơ lộ credential.
-- Ra quyết định đạt, chưa đạt hoặc chấp nhận ngoại lệ theo phạm vi và bằng chứng cụ thể.
+- Distinguish session recording, command recording, target resource audits, and recorder operational logs.
+- Define coverage scope for admin accounts, service accounts, and alternate access paths.
+- Build test criteria from permission issuance through evidence retrieval.
+- Spot sessions missing data, commands lacking context, or recordings at risk of exposing credentials.
+- Make pass, fail, or exception acceptance decisions based on specific scope and evidence.
 
-Đích đến là khả năng quy trách nhiệm, điều tra sự cố và phục vụ kiểm toán. Ghi nhận hoạt động hỗ trợ least privilege, JIT/JEA, vault và luân chuyển credential; nó không tự thay thế các kiểm soát này.
+The destination is accountability, incident investigation, and audit support. Activity recording supports least privilege, JIT/JEA, vaulting, and credential rotation; it does not replace those controls.
 
-## 2. Hiểu đúng “ghi session” và “ghi command”
+## 2. Understanding "Session Recording" and "Command Recording" Accurately
 
-### 2.1. Ghi session cho biết diễn biến của một kết nối
+### 2.1. Session Recording Captures How a Connection Unfolded
 
-Một session là đơn vị truy cập được hệ thống theo dõi theo định danh và vòng đời. Tùy giao thức và kiến trúc, dữ liệu của session có thể gồm metadata kết nối, luồng terminal, hình ảnh màn hình, thao tác giao diện, trao đổi giao thức hoặc liên kết đến các sự kiện của tài nguyên đích.
+A session is an access unit tracked by the system with an identity and lifecycle. Depending on protocol and architecture, session data may include connection metadata, terminal streams, screen video, UI interactions, protocol exchanges, or links to target resource events.
 
-Bản ghi phiên cần cho phép trả lời ít nhất:
+A session record should at minimum answer:
 
-- Danh tính đã xác thực và danh tính thực thi tại tài nguyên đích là gì?
-- Tài nguyên, môi trường và điểm vào thuộc phạm vi nào?
-- Phiên bắt đầu khi nào, có bị gián đoạn không và kết thúc theo cách nào?
-- Có yêu cầu, phê duyệt hoặc grant JIT nào liên quan?
-- Bản ghi đầy đủ, một phần, chưa hoàn tất hay đã mất khả năng truy xuất?
+- What were the authenticated identity and the execution identity on the target resource?
+- Which resource, environment, and entry point are in scope?
+- When did the session start, was it interrupted, and how did it end?
+- Which request, approval, or JIT grant is linked to it?
+- Is the recording complete, partial, unfinished, or no longer retrievable?
 
-Không phải mọi sản phẩm hoặc giao thức đều cung cấp cùng dạng recording. Video màn hình của một phiên giao diện đồ họa và transcript của một terminal là hai dạng bằng chứng khác nhau. Chúng cần tiêu chí nghiệm thu riêng.
+Not every product or protocol produces the same recording format. Screen video of a GUI session and a terminal transcript are two different evidence types. They require distinct acceptance criteria.
 
-### 2.2. Ghi command cho biết hoạt động tại một lớp quan sát xác định
+### 2.2. Command Recording Captures Activity at a Specific Observation Layer
 
-Command recording có thể ghi dòng nhập tại terminal, lời gọi thực thi, thao tác được chuẩn hóa hoặc sự kiện quản trị từ hệ thống đích. Ý nghĩa của từng bản ghi phụ thuộc vào điểm thu thập.
+Command recording may capture terminal input lines, execution invocations, normalized operations, or admin events from the target system. What each record means depends on where it was collected.
 
-Ví dụ, một dòng hiển thị trong terminal chưa chắc đã được shell thực thi. Một command được thực thi chưa chắc đã thành công. Một mã thoát thành công cũng chưa chứng minh toàn bộ kết quả nghiệp vụ đúng như người yêu cầu mong muốn.
+For example, a line visible in a terminal was not necessarily executed by the shell. A command executed did not necessarily succeed. A zero exit code also does not prove the overall business outcome matched what the requester intended.
 
-Cần phân biệt rõ:
+Distinguish clearly:
 
-| Dữ liệu | Có thể giúp xác định | Không đủ để tự kết luận |
+| Data | What It Helps Identify | What It Cannot Prove Alone |
 |---|---|---|
-| Dòng nhập hoặc transcript terminal | Nội dung nhìn thấy ở lớp terminal | Mọi tiến trình đã chạy, toàn bộ hành vi nền |
-| Sự kiện thực thi | Hoạt động mà lớp thu thập nhận diện là thực thi | Mọi thay đổi dữ liệu hoặc kết quả nghiệp vụ |
-| Mã thoát, trạng thái thao tác | Kết quả kỹ thuật theo cơ chế đang theo dõi | Thay đổi đã hợp lệ và được phê duyệt |
-| Video hoặc ảnh phiên | Diễn biến giao diện trong phạm vi ghi | Danh sách command có cấu trúc, thao tác qua kênh khác |
-| Audit của tài nguyên đích | Sự kiện mà tài nguyên thực sự phát sinh và lưu | Ai là người gốc nếu thiếu liên kết danh tính |
-| Log recorder | Sức khỏe và vòng đời thành phần ghi | Nội dung đầy đủ của hoạt động quản trị |
+| Terminal input lines or transcript | Content visible at the terminal layer | Every process spawned, all background behavior |
+| Execution events | Activity identified as execution by the collector layer | All data changes or business outcomes |
+| Exit codes, operation status | Technical outcome per monitored mechanism | That the change was valid and approved |
+| Session video or screenshots | UI progression within recorded scope | Structured command lists, activity via other channels |
+| Target resource audit | Events genuinely emitted and saved by the resource | Original human actor if identity correlation is missing |
+| Recorder logs | Health and lifecycle of the recording component | Full content of administrative activity |
 
-Khi một shell mở shell con, chạy script, thực hiện pipeline hoặc gửi công việc sang hệ thống khác, recorder tại một điểm không mặc nhiên quan sát được mọi hoạt động phía sau. Phải mô tả giới hạn này trong phạm vi coverage.
+When a shell spawns a subshell, runs a script, executes a pipeline, or dispatches work to another system, a recorder at one point does not implicitly observe all downstream activity. Such limits must be stated in the coverage scope.
 
-### 2.3. Session, command và audit cần bổ trợ nhau
+### 2.3. Sessions, Commands, and Audits Must Complement Each Other
 
-Ví dụ một kỹ sư mở phiên được PAM quản lý, dùng một tài khoản thực thi chung rồi cập nhật cấu hình dịch vụ. Có thể cần đối chiếu:
+Suppose an engineer opens a PAM-managed session, uses a shared execution account, and updates a service config. You may need to reconcile:
 
-1. Log xác thực của kỹ sư.
-2. Yêu cầu và quyết định cấp quyền.
-3. Session được tạo bằng tài khoản thực thi.
-4. Command hoặc thao tác được quan sát.
-5. Audit thay đổi cấu hình ở tài nguyên đích.
-6. Bằng chứng phiên và sự kiện đã được lưu trữ, truy xuất.
+1. The engineer's authentication log.
+2. The access request and authorization decision.
+3. The session opened under the execution account.
+4. Observed commands or actions.
+5. Configuration-change audit on the target resource.
+6. Stored and retrievable session and event evidence.
 
-Nếu chỉ có tên tài khoản chung trên máy đích, việc truy ngược người sử dụng có thể không đủ chắc chắn. Nếu chỉ có video phiên, việc tìm một thao tác giữa nhiều giờ recording có thể khó. Kết hợp metadata, recording và audit đích giúp giảm các khoảng trống này.
+With only the shared account name on the target machine, tracing back to the individual user may lack certainty. With only session video, finding one action across hours of recording can be hard. Combining metadata, recordings, and target audits closes these gaps.
 
-## 3. Chốt phạm vi ghi nhận trước khi đánh dấu đạt
+## 3. Lock Recording Scope Before Marking Passed
 
-### 3.1. Phạm vi phải dựa trên đường truy cập thực tế
+### 3.1. Scope Must Follow Real Access Paths
 
-Một checklist đúng cần đi cùng inventory các tài nguyên và đường truy cập đặc quyền. Không lấy danh sách “đã onboard vào PAM” làm bằng chứng rằng mọi đường truy cập đều đã được kiểm soát.
+A sound checklist must pair with an inventory of privileged resources and access paths. Never treat a list of "onboarded to PAM" assets as proof that all access paths are controlled.
 
-Một ma trận coverage có thể có dạng sau:
+A coverage matrix might look like:
 
-| Nhóm đường truy cập | Bằng chứng cần kiểm tra | Điểm dễ bị bỏ sót |
+| Access Path Group | Evidence to Inspect | Common Blind Spots |
 |---|---|---|
-| Terminal qua gateway hoặc proxy | Session ID, transcript, command nếu được hỗ trợ, audit đích | Kết nối thẳng hoặc shell con |
-| Giao diện đồ họa | Recording màn hình, người dùng, tài nguyên, mốc thời gian | Thao tác qua console phụ hoặc công cụ khác |
-| Quản trị cơ sở dữ liệu | Danh tính, kết nối và audit thao tác theo thiết kế | Công cụ dùng kết nối riêng ngoài đường quản lý |
-| Console, API hoặc công cụ cloud | Audit thao tác, principal, tài nguyên và grant | API không đi qua recorder phiên |
-| Tự động hóa, pipeline, tài khoản dịch vụ | Workload, run ID, credential reference, audit đích | Gán mọi hoạt động cho một người dùng không có căn cứ |
-| Truy cập nhà cung cấp | Danh tính ngoài tổ chức, phê duyệt, thời hạn, recording | Tài khoản dùng chung hoặc kết nối lâu dài |
-| Break-glass | Lần kích hoạt, người nhận quyền, hoạt động, hậu kiểm | Coi truy cập khẩn cấp là miễn ghi nhận |
+| Terminal via gateway or proxy | Session ID, transcript, commands if supported, target audit | Direct connections or subshells |
+| Graphical user interface | Screen recording, user, resource, timestamps | Actions via secondary consoles or other tools |
+| Database administration | Identity, connection, and operation audit per design | Tools opening separate connections outside managed path |
+| Cloud console, API, or CLI tools | Action audit, principal, resource, and grant | APIs bypassing session recorders |
+| Automation, pipelines, service accounts | Workload, run ID, credential reference, target audit | Attributing all activity to a human without basis |
+| Vendor access | External identity, approval, duration, recording | Shared accounts or persistent connections |
+| Break-glass | Activation instance, recipient, activity, post-audit | Treating emergency access as exempt from recording |
 
-Bảng này là điểm bắt đầu. Mỗi tổ chức cần điền đúng cơ chế đang dùng, khả năng thu thập thực tế và bằng chứng đã thử nghiệm. Với đường API, không nên tự tạo kỳ vọng có video như một phiên desktop; cần định nghĩa audit có cấu trúc phù hợp.
+This table is a starting point. Each organization must fill in the actual mechanisms used, real collection capabilities, and tested evidence. For API paths, do not artificially expect video like a desktop session; define appropriate structured audits instead.
 
-### 3.2. Mỗi dòng coverage cần có người chịu trách nhiệm
+### 3.2. Every Coverage Row Needs an Accountable Owner
 
-Tối thiểu, một mục coverage cần nêu:
+At minimum, a coverage entry should state:
 
-- Nhóm tài nguyên và mức độ nhạy cảm.
-- Đường truy cập được cho phép.
-- Lớp thu thập: gateway, agent, ứng dụng đích hoặc kết hợp.
-- Loại dữ liệu thu thập, giới hạn và dữ liệu không được thu thập.
-- Chủ sở hữu vận hành, chủ sở hữu tài nguyên và người nghiệm thu.
-- Các test case và evidence ID dùng để chứng minh kết quả.
+- Resource group and sensitivity level.
+- Permitted access paths.
+- Collection layer: gateway, agent, target app, or hybrid.
+- Collected data types, limits, and data excluded from collection.
+- Operational owner, resource owner, and acceptance reviewer.
+- Test cases and evidence IDs proving the outcome.
 
-Nếu có đường truy cập chưa ghi được nhưng vẫn được cho phép, phải ghi rõ ngoại lệ. Một ngoại lệ không biến thành coverage hoàn chỉnh chỉ vì có người đã chấp thuận rủi ro.
+If an unrecordable path remains permitted, document an explicit exception. An exception does not turn into complete coverage just because someone accepted the risk.
 
-### 3.3. Chọn mẫu có chủ đích
+### 3.3. Select Samples Deliberately
 
-Một phiên terminal thành công không đại diện cho tất cả giao thức, cấu hình và nhóm tài nguyên. Nên chọn mẫu theo các khác biệt có thể thay đổi hành vi recording:
+One successful terminal session does not represent all protocols, configurations, and resource groups. Sample across differences that can alter recording behavior:
 
-- Giao thức và phiên bản cấu hình triển khai.
-- Loại tài khoản: cá nhân, tài khoản dùng chung được kiểm soát, service account.
-- Quyền ban đầu và tình huống nâng quyền.
-- Luồng cấp quyền bình thường, JIT và break-glass.
-- Phiên ngắn, phiên dài, reconnect và phiên bị ngắt.
-- Đường truy cập từ nội bộ, nhà cung cấp hoặc automation.
+- Protocols and deployed configuration versions.
+- Account types: personal, controlled shared accounts, service accounts.
+- Initial permissions and privilege elevation scenarios.
+- Normal grant flows, JIT, and break-glass.
+- Short sessions, long sessions, reconnects, and dropped sessions.
+- Internal, vendor, and automation access paths.
 
-Kết quả kiểm thử chỉ có giá trị trong phạm vi đã nêu. Sau khi thay đổi kiến trúc truy cập, recorder hoặc chính sách lưu trữ, cần xác định phần nào phải kiểm thử lại.
+Test outcomes hold only within the stated scope. After altering access architecture, recorders, or retention policies, determine what must be retested.
 
-## 4. Thiết kế liên kết bằng chứng đủ để truy ngược
+## 4. Design Evidence Correlation Strong Enough to Trace Back
 
-### 4.1. Session ID là khóa liên kết, không phải toàn bộ bằng chứng
+### 4.1. Session ID Is a Link Key, Not the Whole Evidence
 
-Mỗi session cần một định danh ổn định trong phạm vi hệ thống. Nếu recorder, gateway và tài nguyên đích dùng các ID khác nhau, cần có bảng hoặc sự kiện mapping để liên kết chúng.
+Every session needs a stable identifier within system scope. If the recorder, gateway, and target resource use different IDs, maintain a mapping table or correlation events to link them.
 
-Không nên chỉ ghép dữ liệu theo “cùng tên tài khoản và gần cùng thời gian”. Hai người có thể sử dụng cùng một tài khoản thực thi ở hai phiên đồng thời. Cách ghép đó có thể tạo liên kết sai.
+Never correlate data solely by "same account name and close timestamp." Two people can use the same execution account in concurrent sessions. That heuristic can produce false attributions.
 
-Các nhóm trường thường hữu ích:
+Commonly useful field groups:
 
-| Nhóm | Ví dụ trường | Ý nghĩa |
+| Group | Example Fields | Meaning |
 |---|---|---|
-| Định danh phiên | session_id, parent_session_id | Liên kết sự kiện với phiên và phiên cha nếu có |
-| Danh tính gốc | actor_id, actor_type, identity_source | Người hoặc workload đã được xác thực |
-| Danh tính thực thi | effective_principal, target_account_ref | Tài khoản hoặc role được dùng trên đích |
-| Đích truy cập | target_id, environment, protocol | Phân biệt tài nguyên và môi trường |
-| Cấp quyền | request_id, approval_ref, grant_id | Truy lại quyền và phạm vi được phép |
-| Thời gian | event_time, received_at, time_source | Phân biệt lúc phát sinh và lúc tiếp nhận |
-| Hoạt động | event_type, action_ref, result | Mô tả hoạt động theo lớp quan sát |
-| Recording | recorder_id, evidence_ref, recording_state | Định vị dữ liệu và tình trạng ghi |
-| Toàn vẹn | sequence, segment_ref, integrity_manifest_ref | Hỗ trợ phát hiện thiếu hoặc thay đổi dữ liệu |
-| Quản trị lưu trữ | retention_class, access_policy_ref | Áp dụng chính sách phù hợp |
+| Session ID | `session_id`, `parent_session_id` | Links events to a session and parent session if any |
+| Original identity | `actor_id`, `actor_type`, `identity_source` | Authenticated human or workload |
+| Execution identity | `effective_principal`, `target_account_ref` | Account or role used on target |
+| Access target | `target_id`, `environment`, `protocol` | Distinguishes resource and environment |
+| Authorization | `request_id`, `approval_ref`, `grant_id` | Traces permissions and permitted scope |
+| Timing | `event_time`, `received_at`, `time_source` | Separates occurrence time from ingest time |
+| Activity | `event_type`, `action_ref`, `result` | Describes activity at the observation layer |
+| Recording | `recorder_id`, `evidence_ref`, `recording_state` | Locates data and recording status |
+| Integrity | `sequence`, `segment_ref`, `integrity_manifest_ref` | Helps detect missing or altered data |
+| Retention governance | `retention_class`, `access_policy_ref` | Applies appropriate policies |
 
-Đây là gợi ý thiết kế dữ liệu, không phải schema bắt buộc của mọi PAM. Tránh đưa giá trị credential vào trường metadata để “dễ điều tra”.
+These are data design suggestions, not a mandatory schema for every PAM. Avoid placing credential values into metadata fields for "easier investigation."
 
-### 4.2. Danh tính gốc và danh tính thực thi phải tách biệt
+### 4.2. Original Identity and Execution Identity Must Stay Separate
 
-Một kỹ sư có thể xác thực bằng tài khoản cá nhân rồi dùng tài khoản quản trị được vault cấp cho phiên. Khi đó:
+An engineer may authenticate with a personal account and then use a vault-issued admin account for the session. Then:
 
-- Actor là kỹ sư đã được xác thực.
-- Effective principal là tài khoản quản trị ở tài nguyên đích.
-- Request hoặc grant giải thích vì sao quyền này được cấp.
-- Session và target audit cho biết hoạt động đã diễn ra.
+- Actor is the authenticated engineer.
+- Effective principal is the admin account on the target resource.
+- Request or grant explains why this privilege was issued.
+- Session and target audit show what actions occurred.
 
-Với workload, actor có thể là một định danh dịch vụ hoặc một lần chạy pipeline. Nếu có liên kết đến người khởi tạo hay người phê duyệt thì lưu liên kết đó; không suy diễn rằng người khởi tạo đã trực tiếp thực hiện mọi command.
+For workloads, the actor can be a service identity or a pipeline run. If linked to a human initiator or approver, store that link; never infer the initiator personally typed every command.
 
-Đối với nâng quyền trong phiên, cần biết thời điểm và phạm vi thay đổi danh tính thực thi trong khả năng thu thập. Không dùng danh tính ban đầu để mô tả toàn bộ hoạt động sau khi nâng quyền nếu bằng chứng cho thấy đã đổi principal.
+For in-session privilege elevation, capture when and how the execution identity changed within collection capabilities. Never use the initial identity to describe all post-elevation activity if evidence shows the principal changed.
 
-### 4.3. Ví dụ sự kiện tổng hợp
+### 4.3. Composite Event Example
 
-Ví dụ dưới đây dùng dữ liệu giả, không chứa credential. Nó minh họa cách tách actor, principal, recording và nguồn quan sát.
+The example below uses synthetic data containing no credentials. It illustrates separating actor, principal, recording, and observation source.
 
 ```json
 {
@@ -181,413 +181,413 @@ Ví dụ dưới đây dùng dữ liệu giả, không chứa credential. Nó mi
 }
 ```
 
-Trường execution_confirmed mang giá trị false để nhấn mạnh giới hạn của ví dụ: sự kiện này ghi nhận đầu vào terminal. Nếu có bằng chứng thực thi hoặc audit đích, cần liên kết đến bằng chứng đó thay vì mặc nhiên coi dòng nhập là kết quả thực thi.
+The `execution_confirmed` field is `false` to underscore the example's boundary: this event captures terminal input. If execution evidence or target audit exists, link to that evidence rather than automatically treating input lines as execution outcomes.
 
-### 4.4. Thời gian và thứ tự sự kiện
+### 4.4. Event Timing and Ordering
 
-Thời gian giúp liên kết sự kiện, nhưng cần tính đến lệch đồng hồ, độ trễ gửi và xử lý bất đồng bộ. Nên giữ cả thời điểm phát sinh và thời điểm tiếp nhận khi kiến trúc cho phép.
+Timestamps correlate events, yet clock skew, forwarding lag, and asynchronous processing must be accounted for. Retain both occurrence time and ingest time when architecture supports it.
 
-Sequence number có thể hỗ trợ nhận biết thiếu sự kiện trong một luồng xác định. Nó không tự chứng minh rằng mọi hoạt động đều đã được quan sát từ đầu. Cần biết sequence được tạo ở đâu, có reset sau reconnect không và áp dụng cho phiên hay từng segment.
+Sequence numbers help detect missing events within a bounded stream. They do not prove all activity was observed from the start. Know where sequences are generated, whether they reset on reconnect, and whether they apply per session or per segment.
 
-Khi điều tra, không ép sắp xếp mọi sự kiện chỉ theo thời điểm đến SIEM. Một sự kiện đến muộn vẫn có thể mô tả hoạt động xảy ra sớm hơn. Nếu không xác định được thứ tự chắc chắn, phải thể hiện sự không chắc chắn trong báo cáo.
+During investigations, never force-sort all events solely by SIEM arrival time. A late-arriving event can describe an earlier action. If strict ordering cannot be determined, state that uncertainty in the report.
 
-## 5. Nghiệm thu toàn bộ vòng đời recording
+## 5. Accepting the Full Recording Lifecycle
 
-### 5.1. Bắt đầu ghi trước hoạt động đặc quyền đầu tiên
+### 5.1. Start Recording Before the First Privileged Action
 
-Cần kiểm tra thời điểm ghi so với thời điểm tài nguyên bắt đầu cho phép thao tác. Nếu người dùng đã có quyền thực hiện lệnh rồi recording mới sẵn sàng, phần đầu phiên có thể là khoảng trống.
+Check when recording begins relative to when the target allows operations. If a user can already execute commands before the recorder is ready, the start of the session has a blind gap.
 
-Một luồng mong đợi trong kiến trúc có recorder trung gian:
+An expected flow in an architecture with an intermediary recorder:
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu và cấp quyền] --> B[Tạo phiên và gắn danh tính]
-    B --> C[Kiểm tra cơ chế ghi sẵn sàng]
-    C --> D[Cho phép hoạt động trong phạm vi]
-    D --> E[Thu thập và chuyển dữ liệu]
-    E --> F[Chốt phiên và đối soát]
-    F --> G[Truy xuất bằng chứng]
+    A[Request and grant privilege] --> B[Create session and bind identity]
+    B --> C[Verify recording readiness]
+    C --> D[Permit in-scope activity]
+    D --> E[Collect and forward data]
+    E --> F[Finalize session and reconcile]
+    F --> G[Retrieve evidence]
 ```
 
-Sơ đồ mô tả quan hệ cần nghiệm thu, không quy định mọi sản phẩm phải triển khai cùng một thứ tự kỹ thuật. Với audit đích hoặc API, cần thiết kế cơ chế tương đương để không bỏ lọt hoạt động trong phạm vi đã cam kết.
+This diagram shows relationships to verify, not a rigid technical order every product must implement. For target audits or APIs, design equivalent safeguards so committed-scope activity is not dropped.
 
-### 5.2. Trong phiên: xác minh đúng nội dung và ngữ cảnh
+### 5.2. In-Session: Verify Content and Context Accuracy
 
-Các thao tác thử cần vô hại, có dấu hiệu nhận diện riêng và được thực hiện trên môi trường nghiệm thu được cho phép. Ví dụ dùng một chuỗi marker không nhạy cảm để tìm lại trong transcript.
+Test actions should be harmless, distinctly marked, and executed in an authorized acceptance environment. For example, use a non-sensitive marker string to locate later in transcripts.
 
-Cần đối chiếu đồng thời:
+Cross-check simultaneously:
 
-- Marker xuất hiện trong đúng session.
-- Tài nguyên và actor khớp với lần thử.
-- Loại dữ liệu đúng như thiết kế: terminal input, output, video hay audit.
-- Các trạng thái thao tác được mô tả đúng với lớp quan sát.
-- Nếu có nâng quyền hoặc mở kết nối tiếp, liên kết không bị mất.
-- Các sự kiện của hai phiên đồng thời không bị trộn lẫn.
+- The marker appears in the right session.
+- Resource and actor match the test run.
+- Data type matches design: terminal input, output, video, or audit.
+- Operation states match the observation layer.
+- If elevating privilege or chaining connections, correlation is preserved.
+- Events from two concurrent sessions never bleed together.
 
-Không dùng password thật, token thật hoặc dữ liệu khách hàng để tạo marker kiểm thử. Không thực hiện thao tác phá hủy chỉ để chứng minh recorder hoạt động.
+Never use real passwords, real tokens, or customer data as test markers. Never run destructive actions just to prove the recorder works.
 
-### 5.3. Kết thúc phiên: phân biệt đóng kết nối và chốt bằng chứng
+### 5.3. Session End: Distinguish Connection Close from Evidence Finalization
 
-Đóng cửa sổ kết nối không đồng nghĩa recording đã được lưu hoàn chỉnh. Dữ liệu có thể còn nằm trong buffer, đang truyền hoặc đang xử lý để phát lại.
+Closing a connection window does not mean the recording is fully saved. Data may still sit in buffers, in transit, or in post-processing for playback.
 
-Cần định nghĩa rõ các trạng thái vận hành, chẳng hạn:
+Define clear operational states, such as:
 
-- Active: phiên vẫn đang diễn ra.
-- Finalizing: phiên đã dừng nhưng bằng chứng chưa chốt.
-- Complete: hệ thống xác nhận các điều kiện hoàn tất theo thiết kế.
-- Partial: chỉ có một phần bằng chứng hoặc đã biết có khoảng trống.
-- Unavailable: bằng chứng hiện không thể truy xuất.
-- Unknown: chưa đủ thông tin để xác định tình trạng.
+- Active: session is ongoing.
+- Finalizing: session stopped, evidence not yet closed out.
+- Complete: system verified completion criteria per design.
+- Partial: only part of evidence exists or gaps are known.
+- Unavailable: evidence cannot currently be retrieved.
+- Unknown: insufficient information to determine status.
 
-Tên trạng thái cụ thể tùy hệ thống. Điểm quan trọng là không biến mọi phiên đã đóng thành complete một cách tự động.
+Exact state names vary by product. The core rule is never automatically flipping every closed session to `complete`.
 
-Khi phiên bị crash hoặc mất kết nối, có thể không có sự kiện kết thúc bình thường. Cơ chế đối soát cần phát hiện trường hợp này, đánh dấu trạng thái đúng và giữ lại bằng chứng đã có.
+When a session crashes or drops, a normal end event may never arrive. Reconciliation must spot these cases, set accurate status, and preserve captured evidence.
 
-### 5.4. Readback phải đi đến dữ liệu thật
+### 5.4. Readback Must Reach Real Data
 
-Nghiệm thu không dừng ở việc thấy một dòng session trong giao diện. Người có vai trò phù hợp phải tìm được phiên, mở recording hoặc tập sự kiện, kiểm tra phần đầu, phần cuối và các marker đã chọn.
+Acceptance does not stop at seeing a session row in the UI. An appropriately authorized reviewer must locate the session, open the recording or event stream, and inspect the start, end, and chosen markers.
 
-Nếu recording gồm nhiều segment, cần kiểm tra việc chuyển đoạn và tính liên tục trong khả năng xác minh. Nếu có command index, cần thử tìm command và mở đúng ngữ cảnh phiên.
+If recordings span multiple segments, test segment transitions and continuity within verification capabilities. If a command index exists, test searching for a command and opening the right session context.
 
-Một bằng chứng chỉ có metadata nhưng file recording bị mất, khóa giải mã không còn dùng được hoặc quyền truy cập sai vẫn chưa đáp ứng yêu cầu truy xuất.
+Evidence having metadata while the recording file is missing, decryption keys are unusable, or access permissions fail does not meet retrieval requirements.
 
-## 6. Kiểm soát pipeline ghi nhận và tình huống lỗi
+## 6. Controlling the Recording Pipeline and Failure Scenarios
 
-### 6.1. Theo dõi từ nguồn đến nơi lưu cuối
+### 6.1. Monitor End-to-End from Source to Final Storage
 
-Một pipeline có thể gồm recorder, buffer cục bộ, dịch vụ tiếp nhận, kho recording, hệ thống lập chỉ mục và SIEM. Mỗi thành phần có thể có trạng thái khác nhau.
+A pipeline may span recorders, local buffers, ingestion services, recording stores, indexing systems, and SIEM. Each component can hold a different state.
 
-Ví dụ:
+Examples:
 
-- Recorder đã nhận dữ liệu nhưng chưa chuyển đi.
-- Dịch vụ tiếp nhận đã xác nhận nhưng kho dài hạn chưa hoàn tất.
-- File recording còn nguyên nhưng chỉ mục tra cứu chưa cập nhật.
-- SIEM đã nhận sự kiện bắt đầu phiên nhưng không có dữ liệu nội dung.
-- Nội dung ghi được nhưng không thể giải mã hoặc phát lại sau khi đổi cấu hình.
+- Recorder captured data yet failed to forward it.
+- Ingestion service acknowledged receipt yet long-term storage did not commit.
+- Recording file is intact yet search index has not updated.
+- SIEM received session-start events with no content payload.
+- Content recorded yet fails decryption or playback after a config change.
 
-Do đó, phải xác định mỗi ACK hoặc trạng thái “success” chứng minh điều gì. “Đã gửi log” không mặc nhiên có nghĩa “đã lưu bền vững và đọc được”.
+Therefore, clarify what each ACK or "success" status proves. "Log sent" does not automatically mean "durably stored and readable."
 
-### 6.2. Tín hiệu sức khỏe cần gắn với phạm vi phiên
+### 6.2. Health Signals Must Map to Session Scope
 
-Các chỉ số và cảnh báo hữu ích có thể gồm:
+Useful metrics and alerts include:
 
-| Tín hiệu | Điều cần phát hiện | Hành động vận hành |
+| Signal | What to Detect | Operational Action |
 |---|---|---|
-| Heartbeat recorder | Thành phần ngừng hoạt động | Xác định phạm vi phiên bị ảnh hưởng |
-| Buffer hoặc backlog tăng | Dữ liệu chưa đến đích đúng hạn | Kiểm tra dung lượng, mạng và khả năng tiếp nhận |
-| Lỗi ghi kho | Không lưu được recording | Áp dụng chính sách lỗi đã phê duyệt |
-| Lỗi hoàn tất phiên | Recording treo ở trạng thái chốt | Đối soát và xử lý bằng chứng một phần |
-| Mất sequence hoặc segment | Dấu hiệu thiếu dữ liệu | Đánh dấu phiên và điều tra nguyên nhân |
-| Lỗi truy xuất hoặc giải mã | Dữ liệu tồn tại nhưng không đọc được | Kiểm tra quyền, khóa và phụ thuộc lưu trữ |
-| Thiếu log ở một nhóm đích | Coverage suy giảm cục bộ | So sánh số phiên thực tế và số phiên có bằng chứng |
+| Recorder heartbeat | Component stopped running | Identify affected session scope |
+| Growing buffer or backlog | Data not reaching destination on time | Check disk capacity, network, and ingestion capacity |
+| Storage write error | Recording cannot be saved | Apply approved failure policy |
+| Session finalization error | Recording stuck in finalizing state | Reconcile and handle partial evidence |
+| Missing sequence or segment | Sign of data loss | Flag session and investigate root cause |
+| Retrieval or decryption error | Data exists yet unreadable | Check permissions, keys, and storage dependencies |
+| Missing logs on a target group | Localized coverage drop | Compare live sessions against evidenced sessions |
 
-Một dashboard “recorder healthy” không đủ nếu chỉ phản ánh tiến trình còn chạy. Cần kiểm tra rằng dữ liệu của các đường truy cập trong phạm vi vẫn đi hết pipeline.
+A "recorder healthy" dashboard is insufficient if it only checks whether a process is alive. Verify that data from in-scope access paths actually completes the pipeline.
 
-### 6.3. Quyết định khi không thể ghi phải có từ trước
+### 6.3. Failure Behavior When Unable to Record Must Be Pre-Decided
 
-Không có một lựa chọn duy nhất phù hợp cho mọi tài nguyên. Với một số đường truy cập rủi ro cao, tổ chức có thể yêu cầu không mở phiên mới nếu không bảo đảm recording. Với hoạt động tối quan trọng, có thể có quy trình khẩn cấp được giới hạn và hậu kiểm.
+No single option fits all resources. For high-risk access paths, organizations may forbid opening new sessions if recording cannot be guaranteed. For mission-critical operations, a bounded, post-audited emergency workflow may exist.
 
-Chính sách cần trả lời:
+Policy must answer:
 
-- Không ghi được ở thời điểm mở phiên thì từ chối, chờ hay chuyển sang luồng khẩn cấp?
-- Phiên đang chạy bị lỗi recorder thì tiếp tục, hạn chế hay ngắt theo điều kiện nào?
-- Ai có quyền quyết định ngoại lệ và trong bao lâu?
-- Cần lưu bằng chứng thay thế nào?
-- Ai nhận cảnh báo và phải phản hồi trong thời hạn nào?
-- Làm sao xác nhận recording đã phục hồi?
+- If recording fails at session start, deny, wait, or route to emergency flow?
+- If the recorder fails mid-session, continue, restrict, or terminate under which conditions?
+- Who holds authority to grant exceptions, and for how long?
+- What substitute evidence must be retained?
+- Who receives alerts, and within what SLA must they respond?
+- How is recording recovery verified?
 
-Việc ngắt đột ngột một phiên đang thực hiện thao tác quan trọng cũng có thể gây ảnh hưởng vận hành. Vì vậy, hành vi lỗi cần được thiết kế, thử nghiệm và thống nhất với chủ sở hữu tài nguyên; không để đội trực ca tự đoán vào lúc xảy ra sự cố.
+Abruptly killing a session mid-critical-change can itself disrupt operations. Failure behavior must therefore be designed, tested, and agreed upon with resource owners rather than guessed by on-call engineers during outages.
 
-### 6.4. Kiểm thử gián đoạn có kiểm soát
+### 6.4. Controlled Interruption Testing
 
-Trong môi trường thử nghiệm được cấp phép, có thể mô phỏng đích tiếp nhận tạm thời không sẵn sàng hoặc quá trình chuyển tiếp bị gián đoạn. Không làm đầy ổ đĩa production hoặc làm mất khóa thật để thử recorder.
+In an authorized test environment, simulate a temporarily unavailable receiver or interrupted forwarding. Never fill production disks or destroy real keys just to test recorders.
 
-Khi hệ thống phục hồi, cần kiểm tra:
+Upon system recovery, verify:
 
-1. Dữ liệu được giữ lại theo giới hạn buffer đã công bố.
-2. Cảnh báo đã phát sinh và được chuyển đúng nơi.
-3. Backlog được xử lý theo cơ chế đã thiết kế.
-4. Sự kiện trùng hoặc đến muộn được nhận diện phù hợp.
-5. Bản ghi thiếu được đánh dấu rõ, không bị báo hoàn chỉnh.
-6. Phiên mới tuân theo chính sách lỗi và chính sách phục hồi.
+1. Data was buffered within published buffer limits.
+2. Alerts fired and routed to the right destination.
+3. Backlogs drained per designed mechanisms.
+4. Duplicate or late events were handled properly.
+5. Incomplete recordings were clearly flagged rather than marked complete.
+6. New sessions followed failure and recovery policies.
 
-Nếu phải dựa vào giả định chưa kiểm chứng về buffer hoặc khả năng phát lại sau lỗi, checklist chưa đủ bằng chứng để đạt.
+If relying on untested assumptions about buffering or post-failure playback, the checklist lacks sufficient evidence to pass.
 
-## 7. Bảo vệ recording như dữ liệu nhạy cảm
+## 7. Protecting Recordings as Sensitive Data
 
-### 7.1. Recording có thể chứa nhiều dữ liệu hơn dự kiến
+### 7.1. Recordings Can Capture More Sensitive Data Than Expected
 
-Màn hình, terminal output và tham số command có thể chứa token, chuỗi kết nối, thông tin cá nhân hoặc cấu hình nhạy cảm. Việc đưa credential vào vault không bảo đảm credential sẽ không xuất hiện trong output của một công cụ.
+Screens, terminal outputs, and command arguments can capture tokens, connection strings, personal data, or sensitive configs. Placing credentials in a vault does not prevent them from appearing in tool output.
 
-Cần giảm rò rỉ ngay tại nguồn: tránh truyền secret trong command line nếu có cách an toàn phù hợp, hạn chế hiển thị secret và dùng credential injection theo thiết kế đã được phê duyệt. Tuy nhiên, injection cũng không tự ngăn ứng dụng đích in secret ra màn hình.
+Reduce exposure at the source: avoid passing secrets on command lines where safe alternatives exist, limit secret display, and use approved credential injection. However, injection alone does not stop target applications from printing secrets onscreen.
 
-Che dữ liệu hoặc masking phải được thử nghiệm theo kênh thực tế. Một vùng được che trên video không bảo đảm dữ liệu đã được che trong transcript, command index, bản export hoặc log phụ trợ.
+Data masking must be tested across real channels. Masking an area in video does not guarantee the string is masked in transcripts, command indexes, exports, or auxiliary logs.
 
-Dùng dữ liệu giả có hình dạng tương tự secret để kiểm tra cơ chế che. Nếu phát hiện credential thật bị ghi lại, cần xử lý như một tình huống lộ credential theo quy trình của tổ chức, bao gồm đánh giá và luân chuyển hoặc thu hồi phù hợp.
+Use synthetic secret-shaped dummy data to test masking. If a real credential is ever captured, treat it as a credential exposure per organizational incident process, including assessment and appropriate rotation or revocation.
 
-### 7.2. Tách quyền sử dụng PAM và quyền xem bằng chứng
+### 7.2. Separate PAM Usage Rights from Evidence Viewing Rights
 
-Người được mở phiên quản trị không mặc nhiên có quyền xem toàn bộ recording của người khác. Tương tự, người vận hành PAM không nên tự có quyền sửa hoặc xóa mọi bằng chứng chỉ vì họ quản lý hạ tầng.
+Someone authorized to open admin sessions does not automatically get to watch everyone else's recordings. Similarly, PAM operators should not inherently be able to alter or delete all evidence just because they manage the infrastructure.
 
-Mô hình phân quyền cần xem xét riêng:
+Evaluate access permissions separately for:
 
-- Tìm metadata phiên.
-- Phát lại recording.
-- Xem command hoặc dữ liệu đã được che.
-- Export bằng chứng.
-- Thay đổi thời hạn lưu.
-- Xóa dữ liệu hoặc thay đổi chính sách recording.
-- Quản lý khóa mã hóa và quyền giải mã.
+- Searching session metadata.
+- Playing back recordings.
+- Viewing commands or masked data.
+- Exporting evidence.
+- Changing retention periods.
+- Deleting data or altering recording policies.
+- Managing encryption keys and decryption rights.
 
-Việc xem, export và thay đổi chính sách cần có audit riêng. Nếu audit của recorder chỉ nằm ở nơi mà chính quản trị viên recorder có thể sửa tùy ý, khả năng kiểm tra độc lập sẽ bị hạn chế.
+Viewing, exporting, and changing policies require separate auditing. If recorder audits sit solely where recorder admins can freely edit them, independent auditability suffers.
 
-### 7.3. Tính toàn vẹn và giới hạn của hash
+### 7.3. Integrity and the Limits of Hashes
 
-Hash của recording hoặc manifest giúp phát hiện dữ liệu bị thay đổi khi có một giá trị đối chiếu đáng tin cậy. Nếu một người có thể sửa cả file lẫn hash tham chiếu mà không để lại dấu vết, việc tính hash đơn thuần chưa đủ.
+Recording or manifest hashes detect tampering only when a trusted reference value exists. If someone can alter both the file and the reference hash without leaving traces, hashing alone is insufficient.
 
-Có thể kết hợp kiểm soát phân quyền, lưu trữ hạn chế sửa đổi, manifest được bảo vệ, cơ chế ký nếu phù hợp và audit độc lập. Cần kiểm thử theo cơ chế thực sự đang triển khai.
+Combine access controls, append-restricted storage, protected manifests, signing mechanisms where appropriate, and independent audits. Test against the actual deployed controls.
 
-Tính toàn vẹn sau khi thu thập khác với tính đầy đủ tại thời điểm thu thập. Một file được bảo vệ hoàn hảo vẫn có thể thiếu đoạn đầu vì recorder khởi động muộn.
+Post-collection integrity differs from completeness at collection time. A perfectly integrity-protected file can still miss the opening seconds if the recorder started late.
 
-### 7.4. Thời hạn lưu, khóa và khả năng đọc lại
+### 7.4. Retention, Keys, and Long-Term Readability
 
-Thời hạn lưu cần được xác định theo phân loại dữ liệu, nhu cầu điều tra, chính sách tổ chức và yêu cầu áp dụng. Không tự chọn một con số chung cho mọi recording.
+Retention periods must follow data classification, investigation needs, organizational policy, and applicable requirements. Do not pick one arbitrary number for all recordings.
 
-Nghiệm thu cần bảo đảm:
+Acceptance must ensure:
 
-- Recording, chỉ mục và metadata có chính sách nhất quán với nhu cầu truy xuất.
-- Khóa giải mã và phụ thuộc kỹ thuật được quản lý phù hợp trong thời gian cần đọc dữ liệu.
-- Backup và restore của bằng chứng đã được thử theo phạm vi thiết kế.
-- Việc xóa hết hạn và việc tạm giữ phục vụ điều tra được kiểm soát theo quy trình.
-- Bản export có người nhận, mục đích, thời hạn và nơi lưu rõ ràng.
+- Recordings, indexes, and metadata have consistent policies matching retrieval needs.
+- Decryption keys and technical dependencies remain managed throughout the readable retention window.
+- Evidence backup and restore have been tested within designed scope.
+- Expiration-based deletion and legal/investigation holds follow controlled workflows.
+- Exports track recipient, purpose, expiration, and storage location.
 
-Nếu metadata còn nhưng recording đã hết hạn hoặc khóa không còn dùng được, hệ thống phải thể hiện đúng tình trạng thay vì tạo ấn tượng rằng vẫn có đầy đủ bằng chứng.
+If metadata survives while the recording expired or keys became unusable, the system must display that state accurately rather than giving the illusion of complete evidence.
 
-## 8. Bộ kiểm thử nghiệm thu từ đầu đến cuối
+## 8. End-to-End Acceptance Test Suite
 
-### 8.1. Chuẩn bị ca thử
+### 8.1. Preparing Test Cases
 
-Mỗi ca thử cần có ID, người thực hiện, môi trường, tài nguyên, đường truy cập, quyền được cấp, marker giả, kết quả mong đợi và nơi lưu evidence reference.
+Each test case needs an ID, executor, environment, resource, access path, granted rights, dummy marker, expected result, and evidence reference location.
 
-Không cần chạy cùng một bài thử ở mọi tài nguyên nếu đã có chiến lược chọn mẫu hợp lý. Tuy nhiên, các khác biệt quan trọng về giao thức, cấu hình hoặc khả năng recording phải được bao phủ.
+You do not need to run identical tests on every single resource if a sound sampling strategy exists. However, major differences in protocols, configurations, or recording mechanics must be covered.
 
-### 8.2. Ma trận kiểm thử gợi ý
+### 8.2. Suggested Test Matrix
 
-| ID | Tình huống | Kết quả cần quan sát |
+| ID | Scenario | Observable Outcome |
 |---|---|---|
-| REC-01 | Mở và đóng phiên bình thường | Có danh tính, target, thời gian, nội dung và trạng thái hoàn tất |
-| REC-02 | Thực hiện thao tác vô hại có marker | Tìm được marker trong đúng lớp dữ liệu và đúng phiên |
-| REC-03 | Hai phiên đồng thời dùng cùng tài khoản thực thi | Không nhầm actor, session hoặc recording |
-| REC-04 | Nâng quyền trong phạm vi cho phép | Theo dõi được thay đổi principal hoặc nêu rõ giới hạn coverage |
-| REC-05 | Mất kết nối và kết nối lại | Không gắn nhầm phiên; biết đoạn nào tiếp nối hoặc bị thiếu |
-| REC-06 | Phiên bị dừng bất thường | Có trạng thái phù hợp và bằng chứng còn lại được bảo toàn |
-| REC-07 | Pipeline ghi nhận gián đoạn trong lab | Cảnh báo, buffer và hành vi lỗi đúng thiết kế |
-| REC-08 | Truy cập qua đường không được phép | Bị kiểm soát theo chính sách, hoặc có phát hiện và ngoại lệ đã ghi rõ |
-| REC-09 | Vai trò không có quyền xem hoặc export | Không đọc được dữ liệu; audit phản ánh lần truy cập theo thiết kế |
-| REC-10 | Vai trò điều tra được cấp quyền phù hợp | Tra cứu và đọc được bằng chứng cần thiết |
-| REC-11 | Dữ liệu giả cần masking | Kết quả che đúng trên các bề mặt đã cam kết |
-| REC-12 | Truy xuất dữ liệu cũ hoặc dữ liệu đã restore | Nội dung và liên kết còn đọc được trong phạm vi chính sách |
-| REC-13 | Luồng automation hoặc API trong phạm vi | Liên kết được workload, run, grant và audit thao tác |
-| REC-14 | Luồng break-glass đã được phép thử | Có ghi nhận kích hoạt, hoạt động và hậu kiểm theo thiết kế |
+| REC-01 | Open and close a normal session | Accurate identity, target, timestamps, content, and complete status |
+| REC-02 | Run harmless action with marker | Marker located in the right data layer and right session |
+| REC-03 | Two concurrent sessions using one shared execution account | No mix-up of actors, sessions, or recordings |
+| REC-04 | Permitted in-session privilege elevation | Principal change tracked or coverage limit explicitly stated |
+| REC-05 | Disconnect and reconnect | Sessions not mis-merged; clear continuity or gap tracking |
+| REC-06 | Session aborted abnormally | Appropriate status set and captured evidence preserved |
+| REC-07 | Recording pipeline interrupted in lab | Alerts, buffering, and failure behavior match design |
+| REC-08 | Access via unauthorized path | Controlled per policy, or detected and tied to documented exception |
+| REC-09 | Role lacking view or export rights | Cannot read data; audit captures access attempt per design |
+| REC-10 | Investigator role with proper rights | Searches and reads required evidence |
+| REC-11 | Dummy data requiring masking | Masking works across all committed surfaces |
+| REC-12 | Retrieve old or restored data | Content and links remain readable within policy window |
+| REC-13 | In-scope automation or API flow | Links workload, run, grant, and action audit |
+| REC-14 | Authorized break-glass test flow | Captures activation, activity, and post-audit per design |
 
-Một test có thể có kết quả “không áp dụng” nếu đường truy cập đó thực sự ngoài phạm vi và có lý do được xác nhận. Không dùng “không áp dụng” để bỏ qua một đường vẫn đang tồn tại và được sử dụng.
+A test may result in "not applicable" if that access path is genuinely out of scope with confirmed rationale. Never use "not applicable" to skip an existing, active path.
 
-### 8.3. Tập bằng chứng tối thiểu cho một ca thử
+### 8.3. Minimum Evidence Set for a Test Case
 
-Bộ bằng chứng nên có:
+The evidence set should contain:
 
-- Mô tả ca thử và phạm vi cấu hình đã thử.
-- Yêu cầu hoặc phê duyệt liên quan nếu luồng yêu cầu.
-- Session ID và các ID liên kết.
-- Evidence reference hoặc vị trí dữ liệu được bảo vệ.
-- Kết quả đọc lại marker, phần đầu và phần cuối.
-- Kết quả đối chiếu audit đích trong phạm vi cần thiết.
-- Trạng thái recording, lỗi và giới hạn đã quan sát.
-- Người kiểm tra, thời điểm kiểm tra và kết luận.
+- Test case description and tested configuration scope.
+- Related request or approval if flow requires it.
+- Session ID and linked IDs.
+- Evidence reference or protected storage location.
+- Readback results for markers, session start, and session end.
+- Target audit reconciliation results within required scope.
+- Recording state, errors, and observed limits.
+- Tester, test timestamp, and conclusion.
 
-Ảnh chụp màn hình có thể hỗ trợ báo cáo, nhưng không thay thế file recording hoặc sự kiện gốc khi mục tiêu là chứng minh khả năng truy xuất. Không chép secret vào báo cáo nghiệm thu.
+Screenshots can support reports, yet cannot replace raw recording files or events when proving retrieval capability. Never paste secrets into acceptance reports.
 
-### 8.4. Đối soát số lượng phiên
+### 8.4. Session Count Reconciliation
 
-Một kiểm tra hữu ích là so sánh các tập dữ liệu trong cùng phạm vi thời gian và định nghĩa:
+A useful check compares datasets over the exact same time window and definitions:
 
-- Phiên đặc quyền đã được tạo hoặc được phép thực hiện hoạt động.
-- Phiên được recorder nhận diện.
-- Phiên có bằng chứng đã chốt.
-- Phiên có bằng chứng đọc lại được.
+- Privileged sessions created or permitted to perform actions.
+- Sessions recognized by the recorder.
+- Sessions with finalized evidence.
+- Sessions with readable/playable evidence.
 
-Có thể dùng một chỉ số theo phạm vi:
+A scoped metric can be used:
 
 ```text
-Tỷ lệ phiên đạt bằng chứng =
-  số phiên đáp ứng tiêu chí bằng chứng đã định nghĩa
-  / số phiên đặc quyền thuộc phạm vi cần ghi nhận
+Evidenced session rate =
+  sessions meeting defined evidence criteria
+  / in-scope privileged sessions requiring recording
 ```
 
-Mẫu số phải bao gồm các phiên thực tế cần ghi, kể cả phiên lỗi nếu chúng đã có khả năng thực hiện hoạt động đặc quyền. Cần loại bản ghi trùng và giải thích các phiên chưa chốt trước khi diễn giải tỷ lệ.
+The denominator must include real sessions requiring recording, including failed sessions if they were able to run privileged actions. Deduplicate records and account for unfinalized sessions before interpreting rates.
 
-Một tỷ lệ cao không tự bù cho việc thiếu recording của một tài nguyên đặc biệt quan trọng. Quyết định nghiệm thu cần xem cả mức độ ảnh hưởng của từng khoảng trống.
+A high rate does not offset missing recordings on a particularly critical asset. Acceptance decisions must weigh the blast radius of each gap.
 
-## 9. Ví dụ: command tìm được nhưng phiên vẫn chưa đạt
+## 9. Example: Command Found Yet Session Still Fails
 
-Một đội triển khai PAM cho nhóm máy chủ thử nghiệm. Tiêu chí đã thống nhất là thu thập terminal recording từ trước hoạt động đặc quyền đầu tiên đến khi kết thúc, gắn đúng actor và truy xuất được sau khi chốt phiên.
+A team deploys PAM for a test server group. Agreed criteria require capturing terminal recordings from before the first privileged action through completion, bound to the right actor and retrievable post-finalization.
 
-Lần thử có timeline:
+The test run shows this timeline:
 
-| Mốc | Sự kiện quan sát |
+| Time | Observed Event |
 |---|---|
-| 08:00:00 | Yêu cầu được phê duyệt và tạo grant |
-| 08:00:05 | Phiên cho phép kỹ sư thao tác trên đích |
-| 08:00:09 | Recorder bắt đầu lưu nội dung |
-| 08:00:15 | Marker được nhập trong terminal |
-| 08:02:00 | Phiên đóng |
-| 08:02:20 | Recording chuyển sang complete |
-| 08:05:00 | Người kiểm tra tìm được marker và mở recording |
+| 08:00:00 | Request approved and grant created |
+| 08:00:05 | Session permits engineer to act on target |
+| 08:00:09 | Recorder starts capturing content |
+| 08:00:15 | Marker entered in terminal |
+| 08:02:00 | Session closes |
+| 08:02:20 | Recording transitions to complete |
+| 08:05:00 | Reviewer locates marker and opens recording |
 
-Nếu chỉ kiểm tra marker và trạng thái complete, có thể nhầm rằng đã đạt. Tuy nhiên, timeline cho thấy khoảng từ 08:00:05 đến 08:00:09 không có recording nội dung trong khi phiên đã cho phép thao tác.
+Checking only the marker and `complete` status could mislead someone into passing it. However, the timeline shows the interval from 08:00:05 to 08:00:09 lacked content recording while the session already permitted actions.
 
-Kết luận đúng là chưa đạt tiêu chí đã cam kết. Trạng thái complete ở đây chỉ phản ánh recording mà thành phần đã tạo, không xóa được khoảng trống trước khi nó bắt đầu.
+The accurate conclusion is failing committed criteria. Here, `complete` reflects only the recording the component created, without erasing the gap before it started.
 
-Hướng xử lý:
+Remediation steps:
 
-1. Xác minh thời gian và nguồn quan sát để loại khả năng hiểu sai timeline.
-2. Kiểm tra cơ chế cho phép thao tác so với cơ chế khởi tạo recorder.
-3. Xác định các phiên và cấu hình khác có thể cùng bị ảnh hưởng.
-4. Điều chỉnh cấu hình hoặc thiết kế theo quyền hạn đã được phê duyệt.
-5. Chạy lại ca thử với bằng chứng mới.
-6. Giữ kết quả cũ và liên kết đến lần khắc phục để bảo toàn lịch sử nghiệm thu.
+1. Verify timestamps and observation sources to rule out timeline misinterpretation.
+2. Inspect session-enablement mechanics vs. recorder-initialization timing.
+3. Identify other sessions and configurations potentially sharing this flaw.
+4. Adjust configuration or design under approved change authority.
+5. Rerun the test case with fresh evidence.
+6. Retain old results linked to the remediation to preserve acceptance history.
 
-Nếu audit đích có dữ liệu trong khoảng trống, dữ liệu đó có thể hỗ trợ điều tra. Nó chỉ đáp ứng thay thế cho yêu cầu recording nếu tiêu chí nghiệm thu được xem xét và chấp thuận lại một cách minh bạch.
+If target audits hold data covering that gap, they may aid investigations. They satisfy the recording requirement as a substitute only if acceptance criteria are transparently reviewed and re-approved.
 
-## 10. Checklist quyết định trước production
+## 10. Pre-Production Decision Checklist
 
-### 10.1. Checklist có bằng chứng
+### 10.1. Evidence-Backed Checklist
 
-| Mục kiểm tra | Bằng chứng để đánh dấu đạt |
+| Check Item | Evidence Required to Mark Passed |
 |---|---|
-| Đã xác định coverage | Inventory đường truy cập, tài nguyên, lớp thu thập và giới hạn |
-| Đã liên kết danh tính | Phân biệt actor, principal, session và grant qua test thực tế |
-| Đã ghi đúng loại dữ liệu | Recording và command hoặc audit đúng với cam kết từng kênh |
-| Đã bao phủ vòng đời | Kiểm tra đầu phiên, hoạt động, kết thúc và tình huống bất thường |
-| Đã kiểm tra nội dung | Marker và ngữ cảnh đúng, không lẫn giữa các phiên |
-| Đã truy xuất từ kho lưu | Vai trò hợp lệ tìm và đọc được bằng chứng sau khi chốt |
-| Đã phát hiện lỗi ghi | Có cảnh báo và ca thử gián đoạn chứng minh hành vi |
-| Đã kiểm soát đường thay thế | Đường truy cập ngoài luồng được chặn hoặc quản lý theo ngoại lệ |
-| Đã bảo vệ dữ liệu | Phân quyền xem, export, sửa chính sách và quản lý khóa phù hợp |
-| Đã kiểm tra dữ liệu nhạy cảm | Có kết quả thử masking và giảm lộ dữ liệu bằng mẫu giả |
-| Đã xác định retention | Chính sách lưu, xóa, tạm giữ và khả năng đọc lại được kiểm tra |
-| Đã có người vận hành | Runbook, người nhận cảnh báo và trách nhiệm phản hồi rõ ràng |
-| Đã ghi nhận ngoại lệ | Có phạm vi, chủ sở hữu rủi ro, thời hạn và biện pháp bù |
-| Đã có quyết định nghiệm thu | Người có thẩm quyền chấp thuận đúng phạm vi và bằng chứng |
+| Coverage defined | Inventory of access paths, resources, collection layers, and limits |
+| Identities correlated | Actor, principal, session, and grant distinguished via live tests |
+| Right data types captured | Recordings and commands or audits match per-channel commitments |
+| Lifecycle covered | Start, active phase, end, and abnormal terminations tested |
+| Content verified | Markers and context accurate, no cross-session bleed |
+| Retrieved from storage | Valid roles locate and read evidence post-finalization |
+| Recording failures detected | Alerts and interruption tests prove designed behavior |
+| Alternate paths controlled | Out-of-band paths blocked or managed under exceptions |
+| Data protected | Appropriate permissions for view, export, policy edits, and key management |
+| Sensitive data tested | Masking and secret-exposure reduction tested with dummy data |
+| Retention verified | Retention, deletion, hold, and readability policies tested |
+| Operations ready | Runbooks, alert recipients, and response ownership clear |
+| Exceptions logged | Scope, risk owner, expiration, and compensating controls recorded |
+| Acceptance decision | Authorized lead signed off on exact scope and evidence |
 
-Dấu tick chỉ là kết quả tổng hợp. Mỗi mục cần tham chiếu đến bằng chứng có thể truy xuất, không chỉ một câu “đã cấu hình”.
+Checkmarks are merely summary outputs. Each item must reference traceable evidence rather than just saying "configured."
 
-### 10.2. Phân biệt ba loại kết luận
+### 10.2. Distinguishing Three Conclusion Types
 
-**Đạt:** Các tiêu chí trong phạm vi đã được kiểm chứng, recording và dữ liệu cần thiết truy xuất được, không còn khoảng trống trái với tiêu chí nghiệm thu.
+**Pass:** In-scope criteria are verified, recordings and required data are retrievable, and no gaps violate acceptance criteria.
 
-**Chưa đạt:** Có thiếu hụt hoặc chưa có đủ bằng chứng. Ví dụ recorder chưa bao phủ đầu phiên, không truy cập được recording, nhầm actor hoặc không phát hiện mất dữ liệu.
+**Fail:** Deficiencies or insufficient evidence exist—for example, recorder misses session starts, recordings are unreadable, actors mix up, or data loss goes undetected.
 
-**Chấp nhận ngoại lệ có giới hạn:** Một thiếu hụt được xác định rõ và được người có thẩm quyền chấp nhận trong phạm vi, thời hạn và biện pháp bù cụ thể. Báo cáo vẫn phải ghi thiếu hụt đó; không chuyển toàn bộ coverage thành đạt.
+**Bounded exception accepted:** A clearly defined deficiency is accepted by authorized leadership with specific scope, expiration, and compensating controls. Reports must still note that gap rather than turning total coverage into pass.
 
-Không dùng tình trạng “SIEM đã có log” để thay thế kết luận về recording. Tương tự, có recording không đồng nghĩa các cảnh báo phát hiện hành vi bất thường đã được cấu hình hoặc kiểm thử.
+Never use "SIEM has logs" to substitute for recording conclusions. Likewise, having recordings does not mean anomaly-detection alerts are configured or tested.
 
-### 10.3. Mẫu biên bản ngắn
+### 10.3. Concise Record Template
 
 ```text
-Mục: Đã ghi session và command
-Phạm vi: <tài nguyên / đường truy cập / cấu hình>
-Tiêu chí: <loại dữ liệu / vòng đời / khả năng truy xuất>
-Thời gian kiểm thử: <bắt đầu - kết thúc, múi giờ>
-Test cases: <danh sách ID>
-Evidence references: <tham chiếu, không chứa credential>
-Coverage gaps: <mô tả hoặc không có>
-Known limitations: <giới hạn quan sát của từng kênh>
-Failure behavior: <chính sách và ca thử tương ứng>
-Exceptions: <ID / chủ sở hữu / hạn hiệu lực hoặc không có>
-Kết luận: <đạt / chưa đạt / ngoại lệ có giới hạn>
-Người nghiệm thu: <vai trò và định danh>
-Điều kiện kiểm thử lại: <thay đổi cấu hình / lỗi / mốc rà soát>
+Item: Session and command recording enabled
+Scope: <resources / access paths / configurations>
+Criteria: <data types / lifecycle / retrievability>
+Test window: <start - end, timezone>
+Test cases: <ID list>
+Evidence references: <references, containing no credentials>
+Coverage gaps: <description or none>
+Known limitations: <observation limits per channel>
+Failure behavior: <policy and corresponding test cases>
+Exceptions: <ID / owner / expiration or none>
+Conclusion: <pass / fail / bounded exception>
+Reviewer: <role and identity>
+Retest triggers: <config changes / failures / review milestones>
 ```
 
-Biên bản cần đủ để một người khác tìm lại bằng chứng và hiểu kết luận mà không phải hỏi người đã trực tiếp triển khai.
+Records must be thorough enough for another person to locate evidence and understand the conclusion without asking the original implementer.
 
-## 11. Runbook khi phát hiện phiên thiếu hoặc không đọc được recording
+## 11. Runbook When a Session Lacks or Cannot Play Back Recording
 
-### 11.1. Khoanh vùng theo session và thời gian
+### 11.1. Scope by Session and Timeframe
 
-Bắt đầu bằng các ID đã biết: session, request, actor, target và khoảng thời gian. Phân biệt lỗi tra cứu, lỗi quyền, lỗi giải mã, lỗi lưu trữ và dữ liệu thực sự không được thu thập.
+Start with known IDs: session, request, actor, target, and time window. Distinguish search failures, permission errors, decryption failures, storage errors, and data genuinely never collected.
 
-Không mở rộng quyền xem recording cho nhiều người chỉ để “tìm cho nhanh”. Giao quyền điều tra theo phạm vi cần thiết và giữ audit của hoạt động truy cập bằng chứng.
+Do not broaden recording-view access to many people just to "find it faster." Grant investigation access strictly per need and audit evidence access itself.
 
-### 11.2. Bảo toàn phần dữ liệu còn lại
+### 11.2. Preserve Remaining Data
 
-Giữ các segment, metadata và log vận hành đang có theo quy trình. Tránh thay đổi hoặc xóa dữ liệu gốc trước khi xác định nguyên nhân. Nếu cần export phục vụ điều tra, ghi nguồn, thời điểm, người thực hiện, nơi nhận và giá trị kiểm tra toàn vẹn theo cơ chế của tổ chức.
+Retain existing segments, metadata, and operational logs per procedure. Avoid modifying or deleting raw data before determining root cause. If exporting for investigation, record source, time, executor, destination, and integrity checks per organizational mechanics.
 
-Không tự bù đoạn thiếu bằng việc ghép một phiên khác hoặc suy đoán command từ trao đổi của người vận hành. Những thông tin đó có thể là lời khai hoặc dữ liệu bổ sung, nhưng cần được phân loại đúng nguồn.
+Never patch gaps by splicing in another session or guessing commands from operator chat logs. Those inputs may serve as testimony or supplemental context, yet must remain classified by their true source.
 
-### 11.3. Đánh giá phạm vi ảnh hưởng và xử lý truy cập
+### 11.3. Assess Blast Radius and Handle Access
 
-Kiểm tra xem lỗi thuộc một session, một recorder, một đường truy cập hay toàn bộ pipeline. Đối soát các phiên khác trong cùng thời gian và áp dụng chính sách lỗi đã được phê duyệt.
+Check whether the failure hits one session, one recorder, one access path, or the whole pipeline. Reconcile concurrent sessions in the same timeframe and apply approved failure policies.
 
-Nếu khoảng trống liên quan đến hoạt động đặc quyền đáng ngờ, chuyển sang quy trình ứng phó sự cố. Việc điều tra recording và việc hạn chế quyền hoặc luân chuyển credential cần được phối hợp theo tình huống, không coi khôi phục recorder là đã xử lý hết rủi ro.
+If the gap involves suspicious privileged activity, escalate to incident response. Investigating missing recordings and restricting rights or rotating credentials must coordinate per situation rather than assuming restoring the recorder resolves all risk.
 
-### 11.4. Phục hồi và kiểm thử lại
+### 11.4. Recover and Retest
 
-Sau khi khôi phục thành phần hoặc cấu hình, chạy ca thử từ đầu đến cuối cho phần bị ảnh hưởng. Xác nhận cả dữ liệu mới và khả năng đọc dữ liệu cũ trong phạm vi cần thiết.
+After restoring components or configs, run end-to-end tests for affected scope. Confirm both new data capture and readability of historical data within required bounds.
 
-Cập nhật trạng thái các session đã biết thiếu dữ liệu. Một pipeline hiện hoạt động bình thường không làm cho các recording đã mất trong quá khứ trở nên đầy đủ.
+Update statuses for sessions known to lack data. A now-healthy pipeline does not make past lost recordings complete.
 
-## 12. Các lỗi triển khai thường gặp
+## 12. Common Implementation Mistakes
 
-| Sai lầm | Vì sao chưa đủ | Cách cải thiện |
+| Mistake | Why It Falls Short | How to Improve |
 |---|---|---|
-| Chỉ chụp tùy chọn recording đã bật | Chưa chứng minh luồng dữ liệu thực tế | Chạy ca thử và đọc lại từ kho lưu |
-| Coi shell history là audit đầy đủ | Phụ thuộc cơ chế shell và không chứng minh toàn bộ hoạt động | Dùng lớp thu thập phù hợp và nêu giới hạn |
-| Có video thì bỏ audit đích | Video không bao phủ mọi thao tác hoặc kênh | Đối chiếu các nguồn theo mục tiêu điều tra |
-| Ghi command nhưng thiếu actor | Khó quy trách nhiệm khi dùng principal chung | Liên kết actor, grant, session và principal |
-| Dùng tỷ lệ recording chung che mất nhóm rủi ro cao | Chỉ số tổng không phản ánh mức độ ảnh hưởng | Đánh giá theo tài nguyên và đường truy cập |
-| Cho rằng encrypted là không thể bị xóa | Mã hóa không tự bảo vệ khỏi mọi thay đổi hoặc mất dữ liệu | Kiểm soát quyền, lưu trữ, khóa và audit |
-| Test masking chỉ trên giao diện xem | Dữ liệu có thể còn ở index hoặc export | Kiểm thử các bề mặt trong phạm vi cam kết |
-| Coi recorder hoạt động là SIEM đã đầy đủ | Hai pipeline có thể có độ trễ và lỗi khác nhau | Nghiệm thu recording và chuyển tiếp sự kiện riêng |
-| Đánh dấu complete cho phiên bị gián đoạn | Che mất mức độ đầy đủ thực tế | Dùng trạng thái partial hoặc unknown phù hợp |
-| Không kiểm thử sau thay đổi | Cấu hình mới có thể làm mất coverage | Xác định điều kiện kiểm thử lại và chủ sở hữu |
+| Capturing screenshot of "recording enabled" toggle | Unproven real data pipeline | Run test cases and read back from archive |
+| Treating shell history as complete audit | Depends on shell behavior, misses full activity | Use proper collection layers and state limits |
+| Skipping target audits because video exists | Video misses some actions or channels | Reconcile sources per investigation goals |
+| Logging commands without actor | Hard to attribute under shared principals | Link actor, grant, session, and principal |
+| Masking high-risk gaps with aggregate recording rates | Overall rate hides blast radius | Evaluate per resource and access path |
+| Assuming encryption prevents deletion | Encryption alone does not block tampering or loss | Control permissions, storage, keys, and audits |
+| Testing masking only in the UI player | Secrets may persist in indexes or exports | Test all surfaces in committed scope |
+| Assuming healthy recorder means SIEM is complete | Pipelines have distinct lags and errors | Accept recording and event forwarding separately |
+| Marking interrupted sessions `complete` | Masks true completeness | Use accurate `partial` or `unknown` statuses |
+| Skipping retests after changes | New configs can break coverage | Define retest triggers and owners |
 
-## 13. Bài tập áp dụng
+## 13. Practice Exercises
 
-### Tình huống 1: Tài khoản chung có hai người sử dụng
+### Scenario 1: Two Users Sharing One Target Account
 
-Hai kỹ sư mở hai phiên cùng lúc, cùng dùng một tài khoản quản trị đích. Recording có đủ, nhưng báo cáo command chỉ chứa tên tài khoản đích và thời gian đến SIEM.
+Two engineers open concurrent sessions using the same target admin account. Recordings exist, yet command reports to SIEM contain only the target account name and timestamp.
 
-Hãy xác định dữ liệu cần bổ sung để liên kết chính xác actor và command. Đáp án cần đề cập session ID hoặc mapping đáng tin cậy, grant liên quan, nguồn thời gian và giới hạn của việc ghép theo thời gian gần nhau.
+Identify the data needed to accurately correlate actor and command. Answers should cover session IDs or reliable mappings, linked grants, time sources, and limits of proximity-based timestamp matching.
 
-### Tình huống 2: Recorder khỏe nhưng recording không phát lại
+### Scenario 2: Healthy Recorder Yet Unplayable Recording
 
-Dashboard báo recorder online. Phiên đã complete, nhưng người điều tra có quyền hợp lệ vẫn không mở được recording cũ.
+Dashboard shows recorder online. Session status is `complete`, yet an authorized investigator cannot open an older recording.
 
-Hãy lập thứ tự kiểm tra để phân biệt lỗi chỉ mục, lưu trữ, quyền truy cập, khóa giải mã và tính tương thích của cơ chế đọc. Kết luận nghiệm thu phải dựa trên khả năng truy xuất thực tế, không chỉ trạng thái tiến trình.
+Order checks to distinguish index failures, storage issues, access permissions, decryption keys, and playback mechanism compatibility. Acceptance conclusions must rest on actual retrievability, not process status alone.
 
-### Tình huống 3: Luồng break-glass ngoài gateway
+### Scenario 3: Break-Glass Flow Bypassing Gateway
 
-Khi gateway không sẵn sàng, đội vận hành sử dụng một đường khẩn cấp đã phê duyệt. Đường này không tạo video nhưng tài nguyên đích có audit riêng.
+While the gateway is unavailable, operations uses an approved emergency path. This path generates no video, though the target resource keeps its own audit.
 
-Hãy mô tả phạm vi ngoại lệ, bằng chứng cần thu, người chấp nhận rủi ro, thời hạn và bước hậu kiểm. Không tự gọi luồng này là recording đầy đủ nếu nó chỉ đáp ứng một phần mục tiêu.
+Describe exception scope, required evidence, risk acceptor, expiration, and post-use audit steps. Never label this flow "full recording" if it meets only part of the objective.
 
-### Tình huống 4: Token giả xuất hiện trong command index
+### Scenario 4: Dummy Token Appears in Command Index
 
-Trong bài thử masking, video đã che chuỗi token giả nhưng command index và bản export vẫn hiển thị nguyên chuỗi.
+In a masking test, video blurred out a dummy token string, yet the command index and exports still show the raw string.
 
-Hãy chỉ ra vì sao test chưa đạt cam kết masking, những bề mặt cần kiểm thử lại và cách điều chỉnh luồng sử dụng credential để giảm việc đưa secret vào dữ liệu ghi nhận.
+Explain why the test failed masking commitments, which surfaces require retesting, and how to adjust credential-handling flows to reduce secrets entering recorded streams.
 
-## 14. Ghi nhớ khi ký nghiệm thu
+## 14. Takeaways Before Sign-Off
 
-“Đã ghi session và command” là lời khẳng định có phạm vi và có bằng chứng: hoạt động đặc quyền cần theo dõi đã được thu thập ở lớp phù hợp, liên kết được danh tính, bảo vệ được dữ liệu và truy xuất lại được khi cần.
+"Session and command recording enabled" is a scoped, evidence-backed assertion: privileged activity needing oversight is captured at the right layer, correlated to identities, protected, and retrievable when needed.
 
-Trước khi ký, hãy tự trả lời bốn câu hỏi:
+Before signing, answer four questions:
 
-1. Những đường truy cập và loại hoạt động nào thực sự được bao phủ?
-2. Có thể đi từ người hoặc workload đến quyền được cấp, phiên và hoạt động tương ứng không?
-3. Nếu recording thiếu, lỗi hoặc không đọc được, hệ thống có thể hiện đúng và có người xử lý không?
-4. Một người kiểm tra độc lập có thể đọc lại bằng chứng để xác nhận kết luận không?
+1. Which access paths and activity types are genuinely covered?
+2. Can you trace from a human or workload to the grant, session, and resulting actions?
+3. If recordings go missing, fail, or become unreadable, does the system surface it accurately with an owner to act?
+4. Can an independent reviewer inspect the evidence and confirm the conclusion?
 
-Nếu còn câu trả lời chỉ dựa vào giả định, mục checklist cần tiếp tục được làm rõ trước khi chốt phạm vi production.
+If any answer still rests on assumptions, clarify the checklist item before locking production scope.

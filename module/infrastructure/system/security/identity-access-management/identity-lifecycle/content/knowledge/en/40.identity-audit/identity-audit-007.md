@@ -1,111 +1,111 @@
-# Provisioning evidence trong Identity audit: bằng chứng cấp phát danh tính và quyền
+# Provisioning Evidence in Identity Audits: Proof of Identity and Access Provisioning
 
-**Provisioning evidence** (*bằng chứng cấp phát tài khoản và quyền*) là tập hồ sơ có thể kiểm toán chứng minh rằng việc tạo, cập nhật, kích hoạt tài khoản và cấp entitlement trong hệ thống đích **xuất phát từ một nhu cầu hợp lệ, được phê duyệt theo chính sách, thực thi đúng đối tượng và được xác minh sau thực thi**. Bằng chứng không chỉ trả lời “connector đã chạy thành công chưa?” mà còn trả lời **ai yêu cầu, cho ai, quyền nào, vì sao, ai duyệt, chính sách nào áp dụng, hệ thống đích thực sự có gì và có truy cập đúng phạm vi hay không**.
+**Provisioning evidence** is the auditable dossier proving that creating, updating, or activating an account and granting entitlements in a target system **originated from a valid need, was approved per policy, executed for the exact subject, and verified post-execution**. Evidence does not merely answer "did the connector run successfully?" but also answers **who requested it, for whom, which permissions, why, who approved, which policy applied, what the target system actually contains, and whether access works within exact scope**.
 
-Ví dụ, nhân viên An gia nhập bộ phận Kế toán. HRIS phát sự kiện **Joiner**; IAM xác nhận danh tính, chọn role `invoice-reader`, phê duyệt quyền nhạy cảm nếu cần và gọi SCIM/connector tạo account ở ERP. Một response HTTP thành công chỉ cho thấy bước kỹ thuật đã được chấp nhận. Muốn chứng minh provisioning đúng, kiểm toán cần **readback account, effective role, tenant, trạng thái, thời điểm và kết quả thử quyền tại ERP**. Nếu ERP tự động gán `invoice-admin` ngoài yêu cầu, provisioning chưa đạt mục tiêu least privilege dù connector trả success.
+For example, employee An joins Accounting. HRIS emits a **Joiner** event; IAM verifies identity, selects role `invoice-reader`, obtains sensitive access approval if needed, and invokes SCIM/connector to create an ERP account. An HTTP success response only shows the technical step was accepted. To prove accurate provisioning, the audit requires **account readback, effective roles, tenant, status, timestamps, and permission test results in ERP**. If ERP automatically assigns `invoice-admin` beyond the request, provisioning fails least privilege even though the connector returned success.
 
-Trong module **Identity and Access Management (IAM)** theo **Joiner–Mover–Leaver (JML)**, Provisioning evidence thuộc **Identity audit** và liên quan đến **identity proofing, IdP, SSO, SCIM, RBAC/ABAC, approval workflow, service/machine identity, access review, authorization logs và account reconciliation**. Nó là bằng chứng cho **quá trình cấp phát và kết quả đạt được**, không phải giấy phép giữ quyền mãi mãi: quyền phải tiếp tục được đánh giá và thu hồi khi quan hệ hoặc nhiệm vụ thay đổi.
+Within the **Identity and Access Management (IAM)** module under **Joiner–Mover–Leaver (JML)**, Provisioning evidence belongs to **Identity audit** and connects **identity proofing, IdP, SSO, SCIM, RBAC/ABAC, approval workflows, service/machine identities, access reviews, authorization logs, and account reconciliation**. It serves as evidence of the **provisioning process and achieved outcome**, not a license to keep access forever: permissions must continue being evaluated and revoked when relationships or duties change.
 
-## 1. Provisioning evidence chứng minh những điều gì?
+## 1. What Does Provisioning Evidence Prove?
 
-Một bộ evidence đáng tin phải có thể kiểm tra các mục tiêu:
+A trustworthy evidence set must allow testing these objectives:
 
-1. **Legitimacy:** có identity/workload hợp lệ và lý do kinh doanh rõ ràng.
-2. **Authorization:** có người hoặc policy đủ thẩm quyền cho phép tạo/cấp quyền.
-3. **Least privilege:** quyền dự kiến phù hợp nhiệm vụ, scope, thời gian và tài nguyên.
-4. **Correct target:** account được tạo/cập nhật đúng ứng dụng, tenant, môi trường và chủ thể.
-5. **Correct execution:** connector/API thực hiện đúng thao tác, không thêm quyền ngoài yêu cầu.
-6. **Effective result:** readback tại đích và khi cần, test authorization chứng minh trạng thái thực tế.
-7. **Traceability:** liên kết sự kiện nguồn, yêu cầu, approval, operation, target và kết quả.
-8. **Timeliness:** việc cấp phát hoàn thành trong mốc thời gian phù hợp và không cấp quá sớm.
-9. **Integrity:** bằng chứng có thể truy nguyên, bảo vệ khỏi sửa đổi trái phép.
-10. **Lifecycle consistency:** quyền tiếp tục phù hợp khi Joiner trở thành Mover hoặc Leaver.
+1. **Legitimacy:** valid identity/workload and clear business justification exist.
+2. **Authorization:** an authorized person or policy permitted creation/granting.
+3. **Least privilege:** intended access fits duties, scope, timeframe, and resources.
+4. **Correct target:** account was created/updated in the right app, tenant, environment, and subject.
+5. **Correct execution:** connector/API executed the exact operation without adding unrequested access.
+6. **Effective result:** target readback and, where needed, authorization tests prove actual state.
+7. **Traceability:** links source event, request, approval, operation, target, and outcome.
+8. **Timeliness:** provisioning completed within appropriate timeframes and not prematurely.
+9. **Integrity:** evidence is traceable and protected against unauthorized modification.
+10. **Lifecycle consistency:** access remains appropriate as a Joiner becomes a Mover or Leaver.
 
-**Provisioning requested**, **provisioning approved**, **provisioning attempted**, **provisioning succeeded at connector** và **effective access verified** là các mốc khác nhau; không nên gộp thành một trạng thái “DONE”.
+**Provisioning requested**, **provisioning approved**, **provisioning attempted**, **provisioning succeeded at connector**, and **effective access verified** are distinct milestones; do not collapse them into one "DONE" status.
 
-## 2. Phân biệt những loại bằng chứng liên quan
+## 2. Distinguishing Related Evidence Types
 
-| Loại | Chứng minh điều gì? | Ví dụ |
+| Type | What Does It Prove? | Example |
 | --- | --- | --- |
-| **Identity source evidence** | Chủ thể/quan hệ có căn cứ | HRIS employee ID, hợp đồng partner |
-| **Proofing/enrollment evidence** | Quy trình xác minh/đăng ký được thực hiện | Kết quả proofing, không lưu tài liệu nhạy cảm dư thừa |
-| **Request evidence** | Ai đề nghị tạo account hoặc cấp role | Access request ID |
-| **Approval evidence** | Người có thẩm quyền đã duyệt phạm vi | Approver, thời điểm, quyết định |
-| **Policy evidence** | Quy tắc RBAC/ABAC/SoD đã áp dụng | Policy ID/version, kiểm tra xung đột |
-| **Provisioning execution evidence** | IAM/connector gửi và nhận kết quả gì | Operation ID, response đã che |
-| **Target state evidence** | Ứng dụng có account/quyền thực tế nào | Account readback, group/role list |
-| **Authorization evidence** | API cho phép/từ chối hành động cụ thể | Permit/Deny của test identity |
-| **Reconciliation evidence** | Quyền thực tế khác quyền mong muốn ra sao | Missing/excess entitlement report |
-| **Deprovisioning evidence** | Quyền đã được thu hồi khi không còn cần | Disable/revoke + negative test |
+| **Identity source evidence** | Subject/relationship has valid basis | HRIS employee ID, partner contract |
+| **Proofing/enrollment evidence** | Verification/registration process ran | Proofing result, without storing excess sensitive docs |
+| **Request evidence** | Who asked to create account or grant role | Access request ID |
+| **Approval evidence** | Authorized person approved the scope | Approver, timestamp, decision |
+| **Policy evidence** | Applied RBAC/ABAC/SoD rules | Policy ID/version, conflict check |
+| **Provisioning execution evidence** | What IAM/connector sent and received | Operation ID, sanitized response |
+| **Target state evidence** | What actual account/access the app holds | Account readback, group/role list |
+| **Authorization evidence** | API allows/denies specific actions | Permit/Deny for test identity |
+| **Reconciliation evidence** | How actual rights differ from desired rights | Missing/excess entitlement report |
+| **Deprovisioning evidence** | Access was revoked when no longer needed | Disable/revoke + negative test |
 
-Provisioning evidence tập trung vào **tạo và cấp đúng**, nhưng phải có khả năng liên kết với **deprovisioning evidence** để kiểm toán toàn bộ vòng đời.
+Provisioning evidence focuses on **creating and granting accurately**, yet must link cleanly to **deprovisioning evidence** to audit the full lifecycle.
 
-## 3. Chuỗi bằng chứng end-to-end
+## 3. End-to-End Evidence Chain
 
 ```mermaid
 flowchart TD
-    S[HRIS / Contract / Workload registry] --> I[Identity correlation và eligibility]
-    I --> Q[Request và entitlement catalog]
+    S[HRIS / Contract / Workload registry] --> I[Identity correlation and eligibility]
+    I --> Q[Request and entitlement catalog]
     Q --> P[RBAC / ABAC / SoD / Approval]
-    P --> D{Được phép cấp?}
-    D -->|Không| N[Decision Deny + audit]
-    D -->|Có| C[IAM provisioning plan]
+    P --> D{Permitted to grant?}
+    D -->|No| N[Decision Deny + audit]
+    D -->|Yes| C[IAM provisioning plan]
     C --> X[SCIM / Cloud API / App connector]
     X --> R[Target response]
     R --> B[Target readback / effective permissions]
-    B --> V{Khớp desired state?}
-    V -->|Không| M[Exception, remediation, retry]
-    V -->|Có| T[Authorization checks và verified evidence]
+    B --> V{Matches desired state?}
+    V -->|No| M[Exception, remediation, retry]
+    V -->|Yes| T[Authorization checks and verified evidence]
     M --> B
     T --> A[Audit store: provenance, timestamps, integrity]
     N --> A
 ```
 
-Mỗi liên kết cần được nhận diện bằng **stable IDs và correlation metadata**. Nếu hệ thống chỉ ghi `userCreated=true` mà không có identity ID, request, thời gian hoặc target account ID, việc tái dựng quyết định rất khó.
+Every link must be identified via **stable IDs and correlation metadata**. If a system logs only `userCreated=true` without identity ID, request, timestamp, or target account ID, reconstructing decisions is extremely difficult.
 
-## 4. Những nguồn dữ liệu dùng làm evidence
+## 4. Data Sources Used as Evidence
 
-| Nguồn | Bằng chứng phù hợp | Giới hạn |
+| Source | Appropriate Evidence | Limitations |
 | --- | --- | --- |
-| **HRIS/contract source** | Ngày bắt đầu, loại quan hệ, team, trạng thái | Không biết mọi entitlement ở đích |
-| **Identity proofing** | Kết quả xác minh và mức bảo đảm | Không tự quyết định cấp role |
-| **IAM/IGA** | Identity mapping, access request, policy decision | Desired state có thể lệch observed state |
-| **Approval engine** | Decision, người duyệt, delegation, lý do | Approval không tự thực thi quyền |
-| **IdP/Directory** | Account, group, trạng thái đăng nhập | Không thấy mọi local SaaS role |
-| **SCIM connector** | Request/response Create/Update/Patch | Không đồng bộ tất cả token hoặc quyền cục bộ |
-| **Application/cloud IAM** | Principal, role, direct grant, status tại đích | Có thể chưa có nguồn lý do nghiệp vụ |
-| **RBAC/ABAC policy store** | Policy/role definition và version | Không chứng minh PEP đã thực thi |
-| **Authorization/API logs** | Permit/Deny cho thao tác được kiểm thử | Không tự thay thế inventory |
-| **CMDB/workload registry** | Mục đích service identity và owner | Có thể lỗi thời |
-| **SIEM/audit store** | Correlation, alert, retention | Chất lượng phụ thuộc nguồn gửi sự kiện |
+| **HRIS/contract source** | Start date, relationship type, team, status | Unaware of all target entitlements |
+| **Identity proofing** | Verification outcome and assurance level | Does not itself decide role grants |
+| **IAM/IGA** | Identity mapping, access requests, policy decisions | Desired state can drift from observed state |
+| **Approval engine** | Decision, approver, delegation, rationale | Approval does not itself execute access |
+| **IdP/Directory** | Accounts, groups, login status | Misses many local SaaS roles |
+| **SCIM connector** | Create/Update/Patch requests/responses | Does not sync all tokens or local rights |
+| **Application/cloud IAM** | Principals, roles, direct grants, target status | May lack business-reason provenance |
+| **RBAC/ABAC policy store** | Policy/role definitions and versions | Does not prove PEP enforced them |
+| **Authorization/API logs** | Permit/Deny for tested operations | Does not replace inventory |
+| **CMDB/workload registry** | Service identity purpose and owner | May become stale |
+| **SIEM/audit store** | Correlation, alerts, retention | Quality depends on event producers |
 
-**IdP và target application là hai nguồn khác nhau**. Nếu ứng dụng hỗ trợ tài khoản cục bộ, gán role trực tiếp hoặc session riêng, không thể suy ra tất cả quyền từ IdP hoặc log SCIM.
+**IdP and target applications are two distinct sources.** If an app supports local accounts, direct role assignments, or separate sessions, not all permissions can be inferred from IdP or SCIM logs.
 
-## 5. Một schema tối thiểu của Provisioning evidence
+## 5. Minimum Schema for Provisioning Evidence
 
-| Field | Vai trò | Giá trị minh họa |
+| Field | Role | Illustrative Value |
 | --- | --- | --- |
-| `evidenceId` | Khóa hồ sơ bằng chứng | `ev-prov-2048` |
-| `subjectIdentityId` | Danh tính chuẩn hóa | `human-0071` |
+| `evidenceId` | Evidence record key | `ev-prov-2048` |
+| `subjectIdentityId` | Canonical identity | `human-0071` |
 | `subjectType` | Human, partner, service, workload | `human` |
-| `targetAccountId` | Account ở ứng dụng đích | `erp-user-889` |
-| `targetSystemId` | Hệ thống/tenant/environment | `erp-prod-a` |
-| `lifecycleEventId` | Event Joiner/Mover liên quan | `jml-2026-901` |
-| `requestId` | Yêu cầu truy cập | `req-6632` |
-| `approvalId` | Quyết định chấp thuận | `approval-203` |
-| `entitlementId` | Role/permission mong muốn | `invoice-reader` |
-| `policyVersion` | Chính sách tại thời điểm duyệt | `rbac-19` |
-| `operationId` | Lệnh connector/API | `op-scim-331` |
-| `executionStatus` | Trạng thái lệnh kỹ thuật | `SUCCESS` |
-| `readbackStatus` | Trạng thái quan sát ở đích | `MATCHED` |
-| `authorizationOutcome` | Kết quả test quyền nếu có | `READ_PERMIT_WRITE_DENY` |
-| `requestedAt/approvedAt/appliedAt/verifiedAt` | Các mốc thời gian | UTC timestamp |
+| `targetAccountId` | Account in target app | `erp-user-889` |
+| `targetSystemId` | System/tenant/environment | `erp-prod-a` |
+| `lifecycleEventId` | Related Joiner/Mover event | `jml-2026-901` |
+| `requestId` | Access request | `req-6632` |
+| `approvalId` | Approval decision | `approval-203` |
+| `entitlementId` | Desired role/permission | `invoice-reader` |
+| `policyVersion` | Policy at approval time | `rbac-19` |
+| `operationId` | Connector/API command | `op-scim-331` |
+| `executionStatus` | Technical command status | `SUCCESS` |
+| `readbackStatus` | Observed target status | `MATCHED` |
+| `authorizationOutcome` | Permission test result if run | `READ_PERMIT_WRITE_DENY` |
+| `requestedAt/approvedAt/appliedAt/verifiedAt` | Timestamps | UTC timestamp |
 | `evidenceSource` | API/export/run ID | `erp-readback-run-12` |
-| `correlationId` | Nối các sự kiện | `trace-prov-02` |
+| `correlationId` | Links events | `trace-prov-02` |
 
-Đây là **mô hình minh họa**, không phải schema SCIM hoặc mẫu chứng nhận của một tiêu chuẩn cụ thể. Một lần provisioning có thể bao gồm **nhiều entitlement và nhiều ứng dụng**; mô hình dữ liệu nên lưu quan hệ one-to-many và kết quả từng đích, không ép toàn bộ vào một trạng thái chung.
+This is an **illustrative model**, not a SCIM schema or certification template for a specific standard. One provisioning action can involve **multiple entitlements and multiple applications**; the data model should store one-to-many relations and per-target results rather than forcing everything into one generic status.
 
-## 6. Ví dụ bản ghi bằng chứng đã chuẩn hóa
+## 6. Example of a Normalized Evidence Record
 
 ```json
 {
@@ -143,48 +143,48 @@ Mỗi liên kết cần được nhận diện bằng **stable IDs và correlati
 }
 ```
 
-Tất cả ID trong ví dụ đều **giả định**. Trong hồ sơ thật cần provenance, timestamp và evidence reference phù hợp. Không đính kèm access token, refresh token, password, cookie, private key hay API secret vào record.
+All IDs in the example are **fictional**. Real records require provenance, timestamps, and proper evidence references. Do not attach access tokens, refresh tokens, passwords, cookies, private keys, or API secrets to records.
 
-## 7. Chứng minh yêu cầu có căn cứ hợp lệ
+## 7. Proving Requests Have Valid Basis
 
-Với **human identity**, căn cứ cấp quyền có thể từ HRIS, manager hoặc workflow được phép. Với **partner**, cần hợp đồng và sponsor; với **workload**, cần purpose, owner và môi trường.
+For **human identities**, granting basis may come from HRIS, managers, or authorized workflows. For **partners**, require contracts and sponsors; for **workloads**, require purpose, owner, and environment.
 
-Reviewer nên xác nhận:
+Reviewers should confirm:
 
-1. Identity/workload ID tồn tại và không bị nhầm với account khác.
-2. Quan hệ công tác hoặc hợp đồng có hiệu lực tại thời điểm cấp.
-3. Resource/tenant nằm trong phạm vi được phép.
-4. Yêu cầu có business purpose và entitlement cụ thể.
-5. Không dùng tên người dùng/email có thể tái sử dụng làm khóa duy nhất.
-6. Người gửi yêu cầu và người hưởng quyền được phân biệt.
-7. Yêu cầu có thời hạn nếu quyền chỉ tạm dùng.
-8. Có owner chịu trách nhiệm và người xử lý ngoại lệ.
+1. Identity/workload ID exists and is not confused with another account.
+2. Employment or contract relationship is active at grant time.
+3. Resource/tenant lies within permitted scope.
+4. Request states a specific business purpose and entitlement.
+5. Reusable usernames/emails are not used as unique keys.
+6. Requester and beneficiary are distinguished.
+7. Request has an expiration if access is temporary.
+8. An accountable owner and exception handler exist.
 
-**Một access request hợp lệ không đồng nghĩa mọi entitlement trong request đều hợp lệ**. Policy và approver phải đánh giá từng quyền hoặc tổ hợp quyền theo mô hình tổ chức.
+**A valid access request does not mean every entitlement inside it is valid.** Policies and approvers must evaluate each permission or permission combination per organizational rules.
 
-## 8. Approval evidence: ai được quyền quyết định?
+## 8. Approval Evidence: Who Has Authority to Decide?
 
-Approval evidence cần chứng minh **thẩm quyền của reviewer/approver tại thời điểm quyết định**, không chỉ một chuỗi `approved=true`.
+Approval evidence must prove **reviewer/approver authority at decision time**, not just an `approved=true` string.
 
-| Câu hỏi | Evidence |
+| Question | Evidence |
 | --- | --- |
-| Ai là requester? | Requester identity ID |
-| Ai là beneficiary? | Subject identity ID |
-| Ai là resource owner? | Owner mapping đúng phiên bản |
-| Ai đã duyệt? | Approver ID và decision timestamp |
-| Có self-approval không? | So sánh requester/beneficiary/approver |
-| Có delegated approval không? | Delegation grant, scope, expiry |
-| Có SoD conflict không? | Rule ID, conflict assessment |
-| Có entitlement quá hạn không? | End date, revocation plan |
-| Có exception không? | Risk owner, lý do, giới hạn, expiry |
+| Who is the requester? | Requester identity ID |
+| Who is the beneficiary? | Subject identity ID |
+| Who is the resource owner? | Properly versioned owner mapping |
+| Who approved? | Approver ID and decision timestamp |
+| Was there self-approval? | Compare requester/beneficiary/approver |
+| Was there delegated approval? | Delegation grant, scope, expiry |
+| Was there an SoD conflict? | Rule ID, conflict assessment |
+| Are entitlements expired? | End date, revocation plan |
+| Is there an exception? | Risk owner, rationale, bounds, expiry |
 
-**Quy tắc phân tách trách nhiệm (SoD)** có thể cấm tự phê duyệt quyền admin hoặc kết hợp role xung đột. Việc phê duyệt từ người không đủ thẩm quyền **không được coi là evidence hợp lệ** chỉ vì workflow engine ghi trạng thái APPROVED.
+**Separation of Duties (SoD) rules** may prohibit self-approving admin access or holding conflicting role combinations. Approval from an actor lacking authority **cannot be treated as valid evidence** merely because the workflow engine recorded APPROVED.
 
-## 9. Quyền tự động theo birthright và policy-driven provisioning
+## 9. Automatic Birthright Access and Policy-Driven Provisioning
 
-Không phải mọi quyền cần một lần phê duyệt thủ công. Quyền birthright có thể được cấp theo chính sách dựa trên thuộc tính HRIS hoặc identity.
+Not every permission needs manual human approval. Birthright roles may be granted by policy based on HRIS or identity attributes.
 
-Ví dụ:
+Example:
 
 ```text
 ELIGIBLE for invoice-reader IF
@@ -195,68 +195,68 @@ ELIGIBLE for invoice-reader IF
     AND effective_time >= identity.start_date
 ```
 
-Đây là **giả mã**. Nếu approval được thực thi **theo policy** thay vì con người, evidence cần có **policy ID/version, nguồn thuộc tính, thời điểm đánh giá, kết quả và kiểm soát phê duyệt chính sách**. Không nên tạo “approver ảo” để giả một chữ ký duyệt thủ công không hề xảy ra.
+This is **pseudocode**. If approval is executed **by policy** rather than a person, evidence needs **policy ID/version, attribute sources, evaluation time, decision outcome, and policy approval controls**. Do not fabricate a "virtual approver" to mimic a manual sign-off that never happened.
 
-**RBAC** có thể ánh xạ role theo nhiệm vụ, còn **ABAC/PBAC** giới hạn theo tenant, project, environment và điều kiện ngữ cảnh. Bằng chứng phải thể hiện đúng **policy tại thời điểm cấp**, thay vì chỉ chụp role definition hiện nay.
+**RBAC** can map roles by duties, while **ABAC/PBAC** restricts by tenant, project, environment, and contextual conditions. Evidence must reflect the exact **policy at grant time**, rather than only capturing current role definitions.
 
-## 10. SCIM provisioning evidence: yêu cầu và response
+## 10. SCIM Provisioning Evidence: Requests and Responses
 
-**SCIM 2.0** (thường tham chiếu RFC 7643/7644) cung cấp mô hình User/Group và giao thức tạo, cập nhật, xóa đối tượng khi target hỗ trợ. Evidence từ SCIM nên bao gồm **operation ID, endpoint/target reference, phương thức, đối tượng, thời điểm, kết quả, đối chiếu ID**.
+**SCIM 2.0** (commonly referencing RFC 7643/7644) provides User/Group models and protocols to create, update, and delete objects where targets support it. SCIM evidence should include **operation ID, endpoint/target reference, method, subject, timestamp, result, and ID correlation**.
 
-| Hoạt động | Evidence kỹ thuật | Điều phải xác minh |
+| Operation | Technical Evidence | What Must Be Verified |
 | --- | --- | --- |
-| `POST /Users` | Request metadata, HTTP response, target `id` | Tạo đúng user và trạng thái |
-| `PATCH /Users/{id}` | Path/op/value đã giảm nhạy cảm, response | Thuộc tính đích thật sự đổi |
-| `PATCH /Groups/{id}` | Nhóm và membership thay đổi | Membership hiệu lực tại target |
-| `PUT` nếu hỗ trợ | Thay resource theo semantics target | Không vô ý xóa trường khác |
-| `DELETE` nếu được dùng | Target result | Không suy mọi session/token đã chết |
-| Retry/async provisioning | Job ID, retry, acknowledgment | Không tạo duplicate và không bỏ sót |
+| `POST /Users` | Request metadata, HTTP response, target `id` | Right user and status created |
+| `PATCH /Users/{id}` | Sanitized path/op/value, response | Target attributes actually changed |
+| `PATCH /Groups/{id}` | Group and membership changes | Membership effective at target |
+| `PUT` if supported | Replaces resource per target semantics | Did not accidentally wipe other fields |
+| `DELETE` if used | Target result | Do not infer all sessions/tokens died |
+| Retry/async provisioning | Job ID, retries, acknowledgements | No duplicates created and none missed |
 
-**Response 200/201/204 không phải luôn là bằng chứng authorization runtime đúng**. Có hệ thống áp dụng eventual consistency hoặc gán thêm default role cục bộ. Cần đọc lại User/Group/entitlement từ target.
+**A 200/201/204 response is not always proof of accurate runtime authorization.** Some systems apply eventual consistency or attach extra local default roles. Read back User/Group/entitlements from the target.
 
-**SCIM không phải giao thức chung quản lý mọi OAuth client, API key, certificate hoặc access token.** Service identities thường cần cloud/API-specific provisioning evidence.
+**SCIM is not a universal protocol for managing all OAuth clients, API keys, certificates, or access tokens.** Service identities typically require cloud/API-specific provisioning evidence.
 
-## 11. Target readback: bằng chứng về trạng thái thực tế
+## 11. Target Readback: Evidence of Actual State
 
-Bước **readback** giúp kiểm chứng điều xảy ra tại đích sau lệnh cấp quyền:
+**Readback** verifies what occurred at the target after a provisioning command:
 
-1. Tra account bằng **target immutable ID** đã nhận, không chỉ username.
-2. Xác nhận đúng issuer, tenant, environment và trạng thái.
-3. Kiểm tra group/role/ACL đã gán.
-4. Mở rộng nested group và inherited role nếu có.
-5. Đối chiếu các entitlement ngoài yêu cầu (default/direct grants).
-6. Kiểm tra thời điểm hiệu lực và TTL đối với quyền tạm.
-7. Xác định quyền đến từ policy ABAC hoặc resource-level grants.
-8. Ghi API/export, timestamp và độ trễ sync.
-9. Chỉ đánh dấu `VERIFIED` khi kết quả phù hợp tiêu chí được phê duyệt.
-10. Nếu sai, mở remediation có owner và thời hạn.
+1. Look up the account via received **target immutable ID**, not username alone.
+2. Confirm accurate issuer, tenant, environment, and status.
+3. Inspect assigned groups/roles/ACLs.
+4. Expand nested groups and inherited roles where applicable.
+5. Reconcile entitlements beyond the request (default/direct grants).
+6. Check effective time and TTL for temporary permissions.
+7. Identify permissions coming from ABAC policies or resource-level grants.
+8. Record API/export details, timestamps, and sync lag.
+9. Mark `VERIFIED` only when results meet approved criteria.
+10. If mismatched, open remediation with owner and deadline.
 
-**Readback account tồn tại khác readback permission đúng**. Một user có thể được tạo thành công nhưng thiếu role, hoặc có role thừa do cấu hình mặc định.
+**Account existence readback differs from accurate permission readback.** A user may be created successfully yet lack a role, or hold excess roles from default configurations.
 
-## 12. Effective access và negative authorization test
+## 12. Effective Access and Negative Authorization Tests
 
-Đối với tài nguyên nhạy cảm, danh sách role chưa đủ; nên thử hành động được phép và bị cấm **trên tài nguyên test**:
+For sensitive resources, a role list is insufficient; test allowed and prohibited actions **on test resources**:
 
-| Kiểm tra | Expected result |
+| Check | Expected Result |
 | --- | --- |
-| User có role reader đọc invoice thuộc tenant mình | PERMIT |
-| Cùng user sửa invoice | DENY |
-| User tenant A đọc invoice tenant B | DENY |
-| User có role approver nhưng chính mình tạo giao dịch | DENY nếu có SoD transaction rule |
-| Role chưa đến ngày hiệu lực | DENY |
-| Tài khoản chưa được xác minh | Không nhận quyền nhạy cảm ngoài policy |
-| Workload chỉ có `queue.publish` thử `queue.admin` | DENY |
-| Credential không đúng audience API | DENY |
+| User with reader role reads invoice in own tenant | PERMIT |
+| Same user edits invoice | DENY |
+| Tenant A user reads Tenant B invoice | DENY |
+| User with approver role created the transaction themselves | DENY if transactional SoD rule applies |
+| Role before effective date | DENY |
+| Unverified account | Receives no sensitive permissions outside policy |
+| Workload with only `queue.publish` attempts `queue.admin` | DENY |
+| Credential with wrong API audience | DENY |
 
-**Một quyết định Permit của PDP không chứng minh tác vụ nghiệp vụ hoàn thành**, cũng như việc UI hiển thị nút không chứng minh API sẽ cho phép. Evidence mạnh cần gắn **request, response, authorization decision và enforcement outcome** khi phù hợp.
+**A PDP Permit decision does not prove a business operation succeeded**, just as UI button visibility does not prove the API will allow it. Strong evidence binds **request, response, authorization decision, and enforcement outcome** as appropriate.
 
-## 13. Provisioning evidence trong Joiner
+## 13. Provisioning Evidence in Joiner
 
-Một kịch bản Joiner điển hình:
+A typical Joiner scenario:
 
 ```mermaid
 flowchart LR
-    H[HRIS: Joiner / start date] --> I[Proofing và identity mapping]
+    H[HRIS: Joiner / start date] --> I[Proofing and identity mapping]
     I --> R[Birthright + access requests]
     R --> A[Approval / SoD / policy]
     A --> C[IdP / SCIM / connector]
@@ -265,73 +265,73 @@ flowchart LR
     V --> E[Immutable evidence + audit]
 ```
 
-Kiểm toán cần xác nhận **account không được kích hoạt trước thời điểm hợp lệ**, identity proofing phù hợp, role đúng công việc và không có duplicate account. Nếu account được chuẩn bị sớm, cần phân biệt **pre-provisioned** với **usable access**. Một tài khoản đã được tạo không có nghĩa nó được phép đăng nhập và gọi API trước ngày bắt đầu.
+Audits must confirm **accounts are not activated prior to valid start time**, identity proofing is appropriate, roles match duties, and no duplicate accounts exist. If accounts are prepared early, distinguish **pre-provisioned** from **usable access**. Creating an account does not mean it may log in and call APIs before the start date.
 
-Ví dụ nhân viên A gia nhập ngày 1/12, hệ thống chuẩn bị account ngày 28/11. Evidence phải thể hiện điều kiện ngăn quyền có hiệu lực trước ngày được phép, nếu chính sách yêu cầu.
+For instance, employee A joins on Dec 1, and the system prepares the account on Nov 28. Evidence must show controls preventing access from taking effect prior to the permitted date, if policy requires it.
 
-## 14. Provisioning evidence trong Mover
+## 14. Provisioning Evidence in Mover
 
-Mover thường cần cả **provisioning quyền mới** lẫn **deprovisioning quyền cũ**. Nếu chỉ kiểm grant mới, có thể bỏ sót quyền tích tụ.
+Mover typically requires both **provisioning new access** and **deprovisioning old access**. Checking only new grants misses privilege accumulation.
 
-| Trước Mover | Sau Mover được duyệt | Evidence cần có |
+| Before Mover | Approved After Mover | Required Evidence |
 | --- | --- | --- |
-| Finance editor | Analytics reader | Role Analytics được cấp; role Finance bị gỡ |
-| Project A operator | Project B operator | Scope A không còn, B đúng role |
-| Production support | Security reviewer | Kiểm tra SoD với quyền còn tồn |
-| Tenant A support | Tenant B support | Quyền A bị revoke; B được cấp |
-| Ordinary account | Privileged admin | Approval độc lập, PAM/JIT và expiry |
+| Finance editor | Analytics reader | Analytics role granted; Finance role removed |
+| Project A operator | Project B operator | Scope A gone, B right role |
+| Production support | Security reviewer | SoD checked against remaining access |
+| Tenant A support | Tenant B support | A access revoked; B granted |
+| Ordinary account | Privileged admin | Independent approval, PAM/JIT, and expiry |
 
-Bộ bằng chứng cần liên kết **HR Mover event, desired entitlement revision, revoke operation cũ, grant operation mới, observed target state và test API**. Nếu role cũ còn trong token/session, cần đánh giá **time-to-deny**, không tuyên bố Mover hoàn tất chỉ vì SCIM group removal thành công.
+The evidence set must link **HR Mover event, desired entitlement revision, old revoke operations, new grant operations, observed target state, and API tests**. If old roles linger in tokens/sessions, evaluate **time-to-deny**, rather than declaring Mover complete solely because SCIM group removal succeeded.
 
-## 15. Provisioning evidence liên quan Leaver thế nào?
+## 15. How Provisioning Evidence Relates to Leaver
 
-Leaver chủ yếu tạo **deprovisioning evidence**, nhưng kiểm toán provisioning cần kiểm tra **không có lệnh cấp lại quyền sau khi quan hệ đã kết thúc**.
+Leaver primarily generates **deprovisioning evidence**, yet provisioning audits must verify **no commands re-grant access after the relationship ended**.
 
-Một số trường hợp:
-- Connector retry một grant trước đây sau Leaver.
-- IaC/GitOps tái tạo role của account đã retired.
-- Access approval cũ còn hiệu lực dù beneficiary đã nghỉ.
-- Người dùng được tái tuyển dụng (Rejoiner) nhưng thiếu phân biệt identity đời cũ và đời mới.
-- Account phụ/privileged của Leaver vẫn có local grant.
-- SCIM `active=false` được áp dụng nhưng token/session vẫn thực thi được.
+Several scenarios:
+- Connector retries an earlier grant post-Leaver.
+- IaC/GitOps re-creates roles for a retired account.
+- Old access approval remains valid even though beneficiary departed.
+- User is rehired (Rejoiner) without separating old and new identity generations.
+- Leaver's secondary/privileged account retains local grants.
+- SCIM `active=false` applied yet tokens/sessions still execute.
 
-**Leaver phải có precedence phù hợp so với grant cũ**. Evidence nên lưu policy/lifecycle version, timestamp và kết quả từ chối provisioning muộn. Không tạo một quy tắc tuyệt đối cho mọi rehire; cần đánh giá quan hệ mới bằng chính sách hiện hành và correlation đúng.
+**Leaver must take appropriate precedence over prior grants.** Evidence should record policy/lifecycle versions, timestamps, and outcomes blocking late provisioning. Avoid one rigid rule for every rehire; evaluate the new relationship under current policy and accurate correlation.
 
-## 16. Provisioning evidence cho service và machine identity
+## 16. Provisioning Evidence for Service and Machine Identities
 
-**Non-human identities** có thể không có HR employee ID, nhưng vẫn phải có accountable owner, workload và business purpose.
+**Non-human identities** may lack HR employee IDs, yet must have accountable owners, workloads, and business purposes.
 
-| Đối tượng | Bằng chứng cấp phát cần có |
+| Subject | Required Provisioning Evidence |
 | --- | --- |
 | Service account | Service/workload ID, owner, target system, grants |
 | OAuth client | Client ID, issuer, auth method, scopes, owner |
 | Managed identity | Resource association, principal, cloud role binding |
 | Workload federation | Issuer, subject, audience, trust policy version |
 | Kubernetes ServiceAccount | Cluster, namespace, RBAC binding, workload |
-| Database technical user | Owner, account, grants và consumer |
+| Database technical user | Owner, account, grants, and consumers |
 | API key | Key ID/fingerprint, scope, expiry, vault reference |
-| Partner integration | Contract/sponsor, tenant, expiry và resource grants |
+| Partner integration | Contract/sponsor, tenant, expiry, and resource grants |
 
-**Không lưu plaintext client secret, private key, API key hay token** trong audit package. Chỉ giữ metadata và tham chiếu bảo vệ. Sau cấp, cần đọc lại quyền ở issuer/resource, không chỉ trong CI/CD manifest.
+**Do not store plaintext client secrets, private keys, API keys, or tokens** in audit packages. Keep only metadata and protected references. Post-provisioning, read back permissions at issuer/resource, not just in CI/CD manifests.
 
-Nếu owner là nhân viên đã Mover/Leaver, phải chuyển ownership và gỡ quyền cá nhân vào vault/CI/CD; **không mặc định xóa workload còn hoạt động**.
+If an owner is a Mover/Leaver, transfer ownership and remove personal access to vault/CI/CD; **do not delete active workloads by default**.
 
-## 17. Privileged access, SoD và emergency access
+## 17. Privileged Access, SoD, and Emergency Access
 
-Quyền đặc biệt cần evidence mạnh hơn quyền thông thường:
+Elevated privileges require stronger evidence than standard permissions:
 
-1. **Business justification và scope** được xác nhận.
-2. **Resource/security owner approval** theo chính sách.
-3. **SoD analysis**: requester/beneficiary/approver hoặc role conflict.
-4. **PAM/JIT/JEA**: thời điểm kích hoạt, TTL, action/resource scope.
-5. **Session/command audit** nếu được kiểm soát.
-6. **End of privilege**: quyền tạm được thu hồi khi hết hạn.
-7. **Target readback và negative test** sau khi quyền kết thúc.
-8. **Exception** có risk owner, mục đích và thời hạn.
+1. Confirmed **business justification and scope**.
+2. **Resource/security owner approval** per policy.
+3. **SoD analysis**: requester/beneficiary/approver or role conflicts.
+4. **PAM/JIT/JEA**: activation time, TTL, action/resource scope.
+5. **Session/command audit** where controlled.
+6. **End of privilege**: temporary rights revoked at expiration.
+7. **Target readback and negative tests** after privilege ends.
+8. **Exceptions** with risk owner, rationale, and expiration.
 
-Với **break-glass**, có thể sử dụng quy trình khẩn cấp được phê duyệt, bao gồm biện pháp bù trừ và hậu kiểm; không được coi “emergency” là lý do bỏ toàn bộ bằng chứng. Evidence nên gắn incident ID, người kích hoạt, scope, thời điểm và cleanup.
+For **break-glass**, approved emergency processes may be used, including compensating controls and post-use review; "emergency" must never excuse omitting all evidence. Evidence should link incident ID, activator, scope, timestamps, and cleanup.
 
-## 18. Reconciliation: desired vs observed sau provisioning
+## 18. Reconciliation: Desired vs. Observed After Provisioning
 
 ```text
 desired = approved_accounts_and_entitlements(identity, lifecycle, policy)
@@ -341,25 +341,25 @@ missing = desired - observed
 excess = observed - desired
 ```
 
-Đây là **mô hình logic**, không phải thuật toán đủ cho ABAC hay quyền kế thừa. Cần so sánh theo **identity ID, account ID, tenant, resource, action và context**.
+This is a **logical model**, not a complete algorithm for ABAC or inherited permissions. Compare by **identity ID, account ID, tenant, resource, action, and context**.
 
-| Sai lệch | Ví dụ | Hành động |
+| Discrepancy | Example | Action |
 | --- | --- | --- |
-| **Missing account** | Joiner được duyệt nhưng ERP chưa tạo user | Retry có kiểm soát, readback |
-| **Missing entitlement** | Account có nhưng thiếu role | Kiểm tra mapping và grant |
-| **Excess role** | Default ERP admin được cấp ngoài yêu cầu | Revoke thừa, review policy |
-| **Wrong target** | Grant nhầm tenant | Chặn và sửa theo incident/change |
-| **Wrong beneficiary** | Identity correlation sai | Ưu tiên xử lý, kiểm tra audit |
-| **Stale approval** | Yêu cầu cũ cấp sau Mover | Re-evaluate trước grant |
-| **Duplicate account** | Retry POST tạo account thứ hai | Idempotency/correlation cleanup |
-| **Provisioning drift** | Role xuất hiện do local admin | Owner review và đối soát |
-| **Privilege resurrection** | IaC tái cấp role đã gỡ | Sửa source-of-truth, fence event |
+| **Missing account** | Joiner approved yet ERP user uncreated | Controlled retry, readback |
+| **Missing entitlement** | Account exists yet lacks role | Check mapping and grant |
+| **Excess role** | Default ERP admin assigned unrequested | Revoke excess, review policy |
+| **Wrong target** | Granted in wrong tenant | Block and fix per incident/change |
+| **Wrong beneficiary** | Wrong identity correlation | Prioritize fix, audit check |
+| **Stale approval** | Old request granted post-Mover | Re-evaluate before grant |
+| **Duplicate account** | Retry POST created second account | Idempotency/correlation cleanup |
+| **Provisioning drift** | Role appeared via local admin | Owner review and reconciliation |
+| **Privilege resurrection** | IaC re-granted removed role | Fix source-of-truth, fence events |
 
-**Connector result SUCCESS không thể thay cho reconciliation**. Điều kiện đóng hoàn tất phải xác định rõ từng sai lệch đã được kiểm chứng ở hệ thống đích.
+**Connector result SUCCESS cannot replace reconciliation.** Final closure criteria must verify every discrepancy was resolved at the target system.
 
-## 19. Eventual consistency, retry và ordering
+## 19. Eventual Consistency, Retries, and Ordering
 
-Provisioning thường bất đồng bộ: HRIS, IAM, queue, connector và ứng dụng đích không cập nhật trong cùng một transaction.
+Provisioning is typically asynchronous: HRIS, IAM, queues, connectors, and target apps do not update within one transaction.
 
 ```text
 T0: Request approved
@@ -370,120 +370,120 @@ T4: Role/group propagated
 T5: API effective access verified
 ```
 
-Bằng chứng cần chứa **các timestamp riêng**. Đừng dùng thời điểm T2 làm thời điểm “đã có quyền thực tế” nếu resource chỉ chấp nhận ở T5.
+Evidence needs **separate timestamps**. Do not use T2 as the time "actual access was obtained" if the resource only accepts it at T5.
 
-Kiểm soát kỹ thuật cần xét:
+Technical controls to consider:
 
-- **Idempotency:** retry không tạo thêm account hoặc double-grant.
-- **Generation/version:** grant cũ không ghi đè Mover/Leaver mới.
-- **Ordering:** event đến trễ/đảo thứ tự phải được xử lý đúng.
-- **Timeout/SLA:** thao tác Pending không bị ghi Success vô hạn.
-- **Partial success:** một nhóm quyền thành công nhưng nhóm khác thất bại.
-- **Dead-letter/exception queue:** có owner xử lý các lỗi không tự phục hồi.
-- **Eventually consistent readback:** retry với giới hạn và ghi độ trễ.
-- **Rollback/compensation:** quyền cấp nhầm được thu hồi có kiểm chứng.
+- **Idempotency:** retries neither create extra accounts nor double-grant.
+- **Generation/version:** old grants do not overwrite newer Movers/Leavers.
+- **Ordering:** late/out-of-order events are handled accurately.
+- **Timeout/SLA:** Pending operations are never marked Success indefinitely.
+- **Partial success:** one permission group succeeds while another fails.
+- **Dead-letter/exception queue:** has owners resolving unrecoverable errors.
+- **Eventually consistent readback:** bounded retries while recording sync lag.
+- **Rollback/compensation:** erroneously granted access is revoked with verification.
 
-Báo cáo kiểm toán cần phân biệt **operation failed**, **still pending**, **completed at target** và **verified effective**.
+Audit reports must distinguish **operation failed**, **still pending**, **completed at target**, and **verified effective**.
 
-## 20. Bảo vệ integrity và provenance của evidence
+## 20. Protecting Integrity and Provenance of Evidence
 
-Một evidence package nên lưu:
+An evidence package should store:
 
-- **Source identity và target system** (ID, tenant, environment).
-- **Extraction method**, API version, job/run ID, filter và phạm vi.
-- **Event time** và **ingestion time** nếu có log pipeline.
-- **Raw response đã được giảm nhạy cảm**, hoặc tham chiếu đến snapshot bảo vệ.
-- **Normalized record** và version của transformation/mapping.
-- **Policy ID/version** ở thời điểm approval/execution.
-- **Correlation IDs** nối request → connector → target → test.
-- **Reviewer/approver attestation** cùng thời điểm và scope.
-- **Digest/integrity reference** của artifact phù hợp.
-- **Access controls, retention và history** của evidence.
-- **Exception/remediation status** và kết quả readback.
+- **Source identity and target system** (ID, tenant, environment).
+- **Extraction method**, API version, job/run ID, filters, and scope.
+- **Event time** and **ingestion time** if a log pipeline is used.
+- **Sanitized raw responses**, or references to protected snapshots.
+- **Normalized records** and transformation/mapping versions.
+- **Policy ID/version** at approval/execution time.
+- **Correlation IDs** linking request → connector → target → test.
+- **Reviewer/approver attestations** with timestamps and scope.
+- **Digest/integrity references** of appropriate artifacts.
+- **Access controls, retention, and history** of evidence.
+- **Exception/remediation statuses** and readback results.
 
-**Hash chỉ chứng minh artifact không đổi kể từ khi được băm; không chứng minh nội dung đúng, đầy đủ hoặc được thu thập hợp lệ.** Cần provenance, completeness check và kiểm soát nguồn cùng với integrity.
+**A hash only proves the artifact has not changed since hashing; it does not prove contents are accurate, complete, or validly collected.** Provenance, completeness checks, and source controls are required alongside integrity.
 
-## 21. Không thu thập credential nhạy cảm vào evidence
+## 21. Do Not Collect Sensitive Credentials into Evidence
 
-Provisioning liên quan cấp password, secret, certificate hoặc token; vì vậy rất dễ vô tình lộ thông tin trong log.
+Provisioning involves issuing passwords, secrets, certificates, or tokens, making accidental log leaks easy.
 
-| Dữ liệu | Cách xử lý nên chọn |
+| Data | Recommended Handling |
 | --- | --- |
-| Password ban đầu, temporary password | **Không lưu plaintext**; chỉ lưu kết quả/cơ chế cấp |
-| MFA seed, OTP, recovery code | **Không đưa vào audit** |
-| Access/refresh/ID token | **Không lưu token thô** |
-| API key/client secret | Chỉ metadata/key ID hoặc secret reference |
-| Private key | Không lưu; bảo vệ trong vault/HSM hoặc cơ chế tương đương |
-| Certificate public metadata | Có thể lưu issuer, serial, fingerprint theo nhu cầu |
-| Request/response body SCIM | Redact thuộc tính nhạy cảm và secret nếu có |
-| Email/HR attributes | Giảm thiểu dữ liệu cá nhân, kiểm soát quyền truy cập |
-| Policy evaluation context | Chỉ giữ thông tin cần tái dựng quyết định |
+| Initial passwords, temporary passwords | **Never store plaintext**; record provisioning outcome/mechanism only |
+| MFA seeds, OTPs, recovery codes | **Exclude from audits** |
+| Access/refresh/ID tokens | **Never store raw tokens** |
+| API keys/client secrets | Store metadata/key ID or secret reference only |
+| Private keys | Never store; protect in vault/HSM or equivalent |
+| Public certificate metadata | Store issuer, serial, fingerprint as needed |
+| SCIM request/response bodies | Redact sensitive attributes and secrets if present |
+| Email/HR attributes | Minimize personal data, control access |
+| Policy evaluation context | Retain only data needed to reconstruct decisions |
 
-Log của connector không nên tự động in toàn bộ payload request. Một response thành công nhưng tiết lộ secret trong SIEM là **sự cố bảo mật do cơ chế audit gây ra**.
+Connector logs must never dump full request payloads automatically. A succeeding response that leaks a secret into SIEM is a **security incident caused by auditing itself**.
 
-## 22. Sample-based audit testing
+## 22. Sample-Based Audit Testing
 
-Khi audit một tập lớn các provisioning events:
+When auditing large volumes of provisioning events:
 
-1. Định nghĩa **population** theo application, tenant, kỳ thời gian và loại request.
-2. Chứng minh trích xuất đủ record, pagination và source coverage.
-3. Phân tầng **birthright, manual request, privileged, partner, service identity** theo rủi ro.
-4. Lựa chọn mẫu bằng phương pháp nhất quán và lưu dấu quy trình.
-5. Với mỗi mẫu, trace từ source eligibility → request → approval/policy → operation → target.
-6. Kiểm tra **thời điểm hợp lệ** và việc không có self-approval trái policy.
-7. Kiểm tra role đúng scope và không có extra permissions.
-8. Thu kết quả readback và negative authorization test cho các quyền nhạy cảm.
-9. Ghi exception, owner, deadline và status xử lý.
-10. Không suy diễn độ đầy đủ toàn hệ thống từ mẫu nếu population nguồn chưa được chứng minh đầy đủ.
+1. Define **population** by application, tenant, time period, and request type.
+2. Prove full record extraction, pagination, and source coverage.
+3. Stratify **birthright, manual request, privileged, partner, service identity** by risk.
+4. Select samples consistently and preserve selection trails.
+5. For each sample, trace from source eligibility → request → approval/policy → operation → target.
+6. Check **effective validity timing** and absence of prohibited self-approval.
+7. Check exact role scope and absence of extra permissions.
+8. Collect readbacks and negative authorization tests for sensitive permissions.
+9. Record exceptions, owners, deadlines, and resolution statuses.
+10. Do not extrapolate full-system completeness from samples if source population completeness is unproven.
 
-**Một mẫu chọn từ “successful connector operations” có thiên lệch**: nó bỏ qua các request thất bại, timeout, missing operation và cấp quyền ngoài luồng. Population phải phản ánh control objective, không chỉ những event tiện trích xuất.
+**A sample drawn from "successful connector operations" is biased**: it omits failed requests, timeouts, missing operations, and out-of-band grants. Population must reflect the control objective, not merely convenient events to extract.
 
-## 23. Những lỗi phổ biến trong Provisioning evidence
+## 23. Common Mistakes in Provisioning Evidence
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ giữ ticket Approved | Không biết quyền được cấp đúng chưa | Target readback |
-| Chỉ lưu connector HTTP 200 | Không chứng minh effective access | Runtime tests theo rủi ro |
-| Không liên kết identity/account IDs | Không biết cấp cho ai | Stable correlation IDs |
-| Chỉ ghi tên role hiện tại | Không tái dựng policy lịch sử | Policy version và snapshot |
-| Thiếu requester/beneficiary | Dễ bỏ sót self-approval | Tách actor và beneficiary |
-| Bỏ qua birthright | Không kiểm chứng quyền cấp tự động | Policy-driven evidence |
-| Chỉ lấy active accounts | Bỏ sót duplicate/disabled hoặc pending | Population definition |
-| Không kiểm role thừa | Role mặc định quá rộng vẫn tồn tại | Effective entitlement check |
-| Không ghi thời gian | Không đo provisioning SLA | Event timestamps |
-| Không kiểm event retry | Duplicate account và grant | Idempotency + ordering |
-| Dùng ID token làm API credential | Lỗi mô hình token | Kiểm đúng access token/audience |
-| Ghi client secret trong log | Lộ credential | Redact và reference |
-| Không xét Mover/Leaver | Quyền được cấp từ request quá hạn | Re-evaluate lifecycle |
-| Không kiểm direct local grant | Desired/observed drift | Reconciliation tại target |
-| Chỉ theo dõi quyết định reviewer | Không biết remediation đã xong | Verified closure |
+| Keeping only Approved tickets | Unknown if access was provisioned properly | Target readback |
+| Storing only connector HTTP 200 | Does not prove effective access | Risk-based runtime tests |
+| Unlinked identity/account IDs | Unknown who received access | Stable correlation IDs |
+| Recording only current role names | Cannot reconstruct historical policy | Policy versions and snapshots |
+| Missing requester/beneficiary | Easily misses self-approval | Separate actor and beneficiary |
+| Skipping birthright | Unverified auto-granted access | Policy-driven evidence |
+| Pulling only active accounts | Misses duplicates/disabled or pending | Population definition |
+| Not checking excess roles | Overly broad default roles remain | Effective entitlement checks |
+| Omitting timestamps | Cannot measure provisioning SLAs | Event timestamps |
+| Ignoring event retries | Duplicate accounts and grants | Idempotency + ordering |
+| Using ID tokens as API credentials | Broken token model | Verify exact access token/audience |
+| Logging client secrets | Credential exposure | Redact and reference |
+| Ignoring Mover/Leaver | Access granted from expired requests | Re-evaluate lifecycle |
+| Ignoring direct local grants | Desired/observed drift | Target reconciliation |
+| Tracking only reviewer decisions | Unknown if remediation completed | Verified closure |
 
-## 24. Test matrix cho provisioning controls
+## 24. Test Matrix for Provisioning Controls
 
-| Tình huống | Expected evidence và kết quả |
+| Scenario | Expected Evidence and Outcome |
 | --- | --- |
-| Joiner chưa đến ngày hiệu lực | Không usable access ngoài policy |
-| Joiner birthright hợp lệ | Policy decision + target role readback |
-| User xin role nhạy cảm | Approval đủ thẩm quyền và đúng scope |
-| Requester tự duyệt quyền admin của mình | Bị chặn bởi SoD/approval policy |
-| User tenant A xin role tenant B | Bị từ chối hoặc điều chỉnh đúng tenant |
-| SCIM POST thành công | Có target account ID và readback |
-| SCIM PATCH cập nhật role | Entitlement tại đích thay đổi |
-| Connector HTTP timeout | Không ghi Success khi chưa kiểm target |
-| Retry tạo duplicate account | Phát hiện và xử lý idempotently |
-| Mover request cũ hoàn tất trễ | Không tái cấp role không còn cần |
-| Leaver sau approval nhưng trước grant | Không cho cấp quyền trái lifecycle |
-| SaaS có default role admin ngoài yêu cầu | Excess entitlement detection |
-| Cloud role kế thừa | Kiểm effective permission, không chỉ direct grant |
-| Service principal thiếu owner | Investigate, không cấp privileged role mặc định |
-| Partner contract hết hạn | Không cấp OAuth client/role mới ngoài hợp đồng |
-| Privileged JIT cấp có TTL | Activation và expiry được chứng minh |
-| Quyền hết hạn nhưng token còn Permit | Negative test thất bại; remediation |
-| IaC cấp lại role đã gỡ | Phát hiện drift và sửa desired state |
-| Audit evidence bị sửa | Integrity verification thất bại |
-| Phân trang export thiếu | Population completeness không đạt |
+| Joiner before effective date | No usable access outside policy |
+| Valid Joiner birthright | Policy decision + target role readback |
+| User requests sensitive role | Authorized approval and exact scope |
+| Requester self-approves own admin role | Blocked by SoD/approval policy |
+| Tenant A user requests Tenant B role | Denied or scoped accurately to tenant |
+| SCIM POST succeeds | Has target account ID and readback |
+| SCIM PATCH updates role | Target entitlement updates |
+| Connector HTTP timeout | Never mark Success before target check |
+| Retry creates duplicate account | Detected and handled idempotently |
+| Old Mover request finishes late | Does not re-grant unneeded role |
+| Leaver post-approval yet pre-grant | Blocks granting against lifecycle |
+| SaaS has unrequested default admin role | Excess entitlement detected |
+| Inherited cloud role | Checks effective permissions, not just direct grants |
+| Ownerless service principal | Investigated, never granted default privileged roles |
+| Expired partner contract | No new OAuth clients/roles outside contract |
+| Privileged JIT granted with TTL | Activation and expiration proven |
+| Expired access yet token still Permits | Negative test fails; remediation |
+| IaC re-grants removed role | Drift detected and desired state fixed |
+| Audit evidence altered | Integrity verification fails |
+| Export pagination incomplete | Population completeness fails |
 
-## 25. Pseudocode kiểm chứng cấp quyền
+## 25. Pseudocode for Verifying Access Provisioning
 
 ```text
 test "approved role is provisioned without excess privilege":
@@ -511,71 +511,71 @@ test "approved role is provisioned without excess privilege":
     )
 ```
 
-Đây là **giả mã**, không phải API/syntax chạy ngay. Test thực tế phải có **test identity, resource riêng, cleanup, deadline và đánh giá bất đồng bộ**. Không dùng dữ liệu hóa đơn thật hay mật khẩu người dùng thật để tạo evidence.
+This is **pseudocode**, not immediately runnable API/syntax. Real tests require **test identities, isolated resources, cleanup, deadlines, and asynchronous evaluation**. Never use real invoice data or real user passwords to generate evidence.
 
-## 26. Metrics và theo dõi chất lượng
+## 26. Metrics and Quality Tracking
 
-| Chỉ số | Giá trị kiểm soát |
+| Metric | Control Value |
 | --- | --- |
-| **Provisioning request coverage** | Tỷ lệ request có trace đầy đủ |
-| **Valid approval rate** | Tỷ lệ quyền có approval/policy hợp lệ |
-| **Target readback coverage** | Tỷ lệ thao tác có bằng chứng ở đích |
-| **Verified provisioning rate** | Tỷ lệ quyền đúng sau readback/test |
-| **Provisioning latency** | Thời gian từ hiệu lực đến quyền sẵn sàng |
-| **Excess entitlement rate** | Số grant ngoài desired state |
-| **Wrong-beneficiary incidents** | Cấp quyền cho nhầm người/account |
-| **Duplicate-account rate** | Tạo tài khoản trùng qua retry |
-| **Privilege policy exception age** | Tuổi ngoại lệ chưa được giải quyết |
-| **Mover grant/revoke consistency** | Quyền mới/cũ đúng sau chuyển vai trò |
-| **Late grant after Leaver** | Cấp quyền sau chấm dứt quan hệ |
-| **Service identity owner coverage** | NHA có owner hợp lệ |
-| **Evidence integrity failure** | Hồ sơ không kiểm chứng được |
-| **Reconciliation remediation rate** | Sai lệch được xử lý và readback |
-| **Missing-source coverage** | Hệ thống/tác vụ thiếu dữ liệu kiểm toán |
+| **Provisioning request coverage** | Share of requests with full trace |
+| **Valid approval rate** | Share of grants with valid approvals/policies |
+| **Target readback coverage** | Share of operations with target evidence |
+| **Verified provisioning rate** | Share of permissions accurate post-readback/test |
+| **Provisioning latency** | Time from effective date until access is ready |
+| **Excess entitlement rate** | Count of grants outside desired state |
+| **Wrong-beneficiary incidents** | Access granted to wrong person/account |
+| **Duplicate-account rate** | Duplicate accounts created via retries |
+| **Privilege policy exception age** | Age of unresolved exceptions |
+| **Mover grant/revoke consistency** | Accuracy of new/old access post-role-change |
+| **Late grant after Leaver** | Access granted after relationship termination |
+| **Service identity owner coverage** | NHIs with valid owners |
+| **Evidence integrity failure** | Unverifiable dossiers |
+| **Reconciliation remediation rate** | Discrepancies resolved and read back |
+| **Missing-source coverage** | Systems/operations lacking audit data |
 
-**Tỷ lệ connector success cao không đồng nghĩa provisioning accuracy cao**. Để đo chất lượng, cần target readback, effective permissions, hợp lệ của approval và kết quả giải quyết sai lệch.
+**High connector success rates do not equal high provisioning accuracy.** Measuring quality requires target readbacks, effective permissions, approval validity, and discrepancy resolution results.
 
-## 27. Checklist chuẩn bị Provisioning evidence
+## 27. Checklist for Preparing Provisioning Evidence
 
-- [ ] Có scope, control objective và thời kỳ kiểm toán rõ ràng.
-- [ ] Có inventory ứng dụng, tenant và nguồn identity/workload.
-- [ ] Có stable subject ID, account ID, target system ID.
-- [ ] Có request, requester, beneficiary, purpose và entitlement cụ thể.
-- [ ] Có approval hợp lệ hoặc policy-driven grant với version.
-- [ ] Có kiểm tra SoD và điều kiện least privilege.
-- [ ] Có thời điểm hiệu lực JML và eligibility tại lúc grant.
-- [ ] Có operation ID, connector/API, response và timestamp.
-- [ ] Không ghi password, token, secret hoặc private key vào evidence.
-- [ ] Có target readback, role/group/ACL và account state.
-- [ ] Có kiểm tra default/direct/inherited entitlements ngoài yêu cầu.
-- [ ] Có runtime authorization test cho quyền nhạy cảm.
-- [ ] Có correlation từ source → decision → execution → target.
-- [ ] Có cơ chế xử lý Pending/Failed/Partial, retry và event ordering.
-- [ ] Có phân biệt operation success và verified effective result.
-- [ ] Có exception, owner, deadline, remediation và readback.
-- [ ] Có evidence package được bảo vệ integrity/retention.
-- [ ] Có population completeness và sampling method khi audit mẫu.
-- [ ] Có kiểm tra tránh late grants sau Mover/Leaver.
-- [ ] Có khả năng truy vết và xử lý cấp quyền ngoài luồng.
+- [ ] Clear scope, control objectives, and audit period.
+- [ ] Inventory of applications, tenants, and identity/workload sources.
+- [ ] Stable subject IDs, account IDs, and target system IDs.
+- [ ] Specific request, requester, beneficiary, purpose, and entitlement.
+- [ ] Valid approval or versioned policy-driven grant.
+- [ ] SoD checks and least-privilege conditions verified.
+- [ ] JML effective dates and eligibility checked at grant time.
+- [ ] Operation IDs, connectors/APIs, responses, and timestamps recorded.
+- [ ] No passwords, tokens, secrets, or private keys recorded in evidence.
+- [ ] Target readback, roles/groups/ACLs, and account state recorded.
+- [ ] Checks for default/direct/inherited entitlements beyond the request.
+- [ ] Runtime authorization tests for sensitive permissions.
+- [ ] Correlation from source → decision → execution → target.
+- [ ] Mechanisms handling Pending/Failed/Partial, retries, and event ordering.
+- [ ] Separation between operation success and verified effective results.
+- [ ] Exceptions, owners, deadlines, remediation, and readback tracked.
+- [ ] Evidence packages protected for integrity/retention.
+- [ ] Population completeness and sampling methodology documented for sample audits.
+- [ ] Checks preventing late grants post-Mover/Leaver.
+- [ ] Traceability and handling for out-of-band provisioning.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Tình huống A:** Manager phê duyệt `invoice-reader`, connector trả HTTP 201 nhưng ERP tự gán thêm `invoice-admin`. Có thể kết luận provisioning đạt chưa? **Chưa.** Cần target readback, phát hiện quyền thừa và remediation.
+**Scenario A:** Manager approves `invoice-reader`, connector returns HTTP 201, yet ERP auto-assigns `invoice-admin`. Can provisioning be concluded complete? **Not yet.** Requires target readback, excess privilege detection, and remediation.
 
-**Tình huống B:** Một birthright role được cấp tự động không có approval thủ công. Có phải luôn thiếu evidence? **Không.** Cần policy ID/version, nguồn thuộc tính, quyết định hợp lệ và readback.
+**Scenario B:** A birthright role is auto-provisioned without manual approval. Does it always lack evidence? **No.** Requires policy ID/version, attribute sources, valid decision, and readback.
 
-**Tình huống C:** Role đã được approve trước Mover nhưng grant đến đích sau Leaver. Có được tiếp tục cấp? **Không nếu beneficiary không còn eligible.** Cần đánh giá lại trạng thái lifecycle trước provisioning.
+**Scenario C:** Role was approved before Mover yet grant reaches target after Leaver. Can granting proceed? **Not if the beneficiary is no longer eligible.** Re-evaluate lifecycle state before provisioning.
 
-**Tình huống D:** SCIM group update thành công, nhưng SaaS giữ local admin role. Evidence nào còn thiếu? **Effective entitlement readback và authorization test** tại SaaS.
+**Scenario D:** SCIM group update succeeded, yet SaaS kept a local admin role. What evidence is missing? **Effective entitlement readback and authorization test** in SaaS.
 
-**Tình huống E:** Một service account do kỹ sư đã nghỉ tạo ra vẫn chạy production. Có thể xóa ngay không? **Không mặc nhiên.** Chuyển owner, thu hồi quyền cá nhân và đánh giá purpose/dependencies của workload.
+**Scenario E:** A service account created by a departed engineer still runs production. Should it be deleted immediately? **Not by default.** Transfer ownership, revoke personal access, and evaluate workload purpose/dependencies.
 
-**Tình huống F:** Bằng chứng có hash nhưng export bỏ sót một trang API. Có đủ để kiểm toán không? **Không.** Integrity không thay cho completeness.
+**Scenario F:** Evidence has a hash yet export missed an API page. Sufficient for auditing? **No.** Integrity does not substitute for completeness.
 
-**Tình huống G:** Reviewer chứng nhận quyền được cấp nhưng không có target account ID. Có thể truy vết đầy đủ không? **Chưa.** Cần liên kết với principal/account đích và kết quả xác minh.
+**Scenario G:** Reviewer certified provisioned access yet lacks target account ID. Fully traceable? **Not yet.** Link to target principal/account and verification results.
 
-**Tình huống H:** Quyền được cấp theo role hợp lệ nhưng token dùng thử có `aud` cho API khác. API nên làm gì? **Deny.** Token validation và authorization phải phù hợp resource server.
+**Scenario H:** Access granted per valid role yet test token carries `aud` for another API. What should the API do? **Deny.** Token validation and authorization must match the resource server.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Provisioning evidence** phải chứng minh **quyền được yêu cầu hợp lệ, phê duyệt theo chính sách, cấp đúng danh tính/tài nguyên, có hiệu lực đúng thời điểm và được kiểm chứng ở hệ thống đích**. Chuỗi **source → request → approval/policy → connector/API → target readback → authorization evidence → audit** cần được liên kết bằng stable IDs, policy versions và timestamps. Trong vòng đời **Joiner–Mover–Leaver**, phối hợp **IdP/SSO, SCIM, RBAC/ABAC, SoD, service/machine identities, access review và reconciliation** để phát hiện cấp sai, cấp thừa hoặc cấp lại quyền đã hết căn cứ. **Kết quả provisioning có thể được đánh dấu hoàn tất về mặt kiểm soát chỉ khi bằng chứng phù hợp mục tiêu đã được xác minh**, không chỉ khi một connector trả Success.
+**Provisioning evidence** must prove that **access was validly requested, policy-approved, provisioned to the exact identity/resource, effective at the exact time, and verified at the target system**. The chain **source → request → approval/policy → connector/API → target readback → authorization evidence → audit** must be linked by stable IDs, policy versions, and timestamps. Across the **Joiner–Mover–Leaver** lifecycle, coordinate **IdP/SSO, SCIM, RBAC/ABAC, SoD, service/machine identities, access reviews, and reconciliation** to detect mis-provisioned, over-provisioned, or re-provisioned obsolete access. **Provisioning outcomes can be marked control-complete only once objective-appropriate evidence is verified**, never merely when a connector returns Success.

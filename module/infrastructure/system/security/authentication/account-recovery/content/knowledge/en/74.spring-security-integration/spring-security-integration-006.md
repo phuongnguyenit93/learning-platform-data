@@ -1,91 +1,91 @@
-# Authentication event listeners trong luồng khôi phục tài khoản
+# Authentication Event Listeners in Account Recovery Flows
 
-## 1. Listener giúp quan sát điều gì trong account recovery?
+## 1. What Do Listeners Help Observe in Account Recovery?
 
-Một hệ thống khôi phục tài khoản cần biết không chỉ việc mật khẩu vừa được thay đổi, mà còn những hoạt động xác thực xảy ra trước và sau thay đổi đó. Ví dụ: nhiều lần đăng nhập thất bại dẫn đến yêu cầu recovery, một recovery code bị thử lặp lại, người dùng đăng nhập bằng passkey mới hoặc một phiên cũ cố quay lại sau khi tài khoản đã được bảo vệ.
+An account recovery system needs to know not only that a password just changed, but also the authentication activity occurring before and after that change. Examples include repeated failed logins leading to a recovery request, a recovery code being tried repeatedly, a user signing in with a new passkey, or an old session attempting to return after the account was secured.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, authentication event listeners là một điểm tích hợp để thu thập các tín hiệu này từ Spring Security. Chúng có thể hỗ trợ quan sát, audit, phát hiện lạm dụng và liên kết hoạt động đăng nhập với một giao dịch recovery. Tuy nhiên, listener phải hiểu đúng ý nghĩa của sự kiện: xác thực thành công, recovery hoàn tất và session mới được cấp là các mốc khác nhau.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, authentication event listeners provide an integration point to collect these signals from Spring Security. They can support observability, auditing, abuse detection, and correlating login activity with a recovery transaction. However, listeners must interpret event semantics accurately: authentication success, recovery completion, and new session issuance are distinct milestones.
 
-Nếu một listener nhận sự kiện xác thực thành công rồi tự đánh dấu recovery đã xong, nó có thể bỏ qua bước thay credential hoặc MFA. Nếu listener đồng bộ gửi email qua một dịch vụ đang chậm, một lần đăng nhập bình thường có thể bị kéo dài theo. Nếu listener ghi nguyên đối tượng authentication ra log, mật khẩu hoặc recovery proof có thể bị lộ.
+If a listener receives an authentication success event and automatically marks recovery complete, it can bypass credential replacement or MFA steps. If a listener synchronously sends email via a slow provider, normal logins can stall with it. If a listener logs the entire authentication object verbatim, passwords or recovery proofs can leak.
 
-Bài học này xây dựng cách sử dụng listener theo ba ranh giới:
+This lesson structures listener usage around three boundaries:
 
-- Sự kiện của cơ chế xác thực mô tả kết quả xác thực mà cơ chế đó vừa xử lý.
-- Sự kiện nghiệp vụ recovery mô tả một thay đổi cụ thể trong quy trình khôi phục tài khoản.
-- Một cơ chế lưu và giao sự kiện bền vững quyết định các tác động quan trọng có được thực hiện sau lỗi hoặc restart hay không.
+- Authentication mechanism events describe the authentication outcome that mechanism just processed.
+- Recovery domain events describe a concrete state change in the account recovery workflow.
+- A durable event storage and delivery mechanism determines whether critical side effects execute after failures or restarts.
 
-Các ví dụ dùng API Spring Security 6.5 và mô hình Servlet. Những kiểu dữ liệu có tiền tố hoặc ý nghĩa recovery, observation và outbox trong bài là thành phần do ứng dụng thiết kế, không phải tính năng recovery được Spring tự cung cấp.
+Examples use Spring Security 6.5 APIs and the Servlet model. Types carrying recovery, observation, and outbox prefixes or semantics in this lesson are application-designed components, not recovery features built into Spring.
 
-## 2. Phân biệt event, handler và kiểm tra quyền
+## 2. Distinguish Events, Handlers, and Authorization Checks
 
-### 2.1. Authentication event là tín hiệu kết quả
+### 2.1. Authentication Events Are Outcome Signals
 
-Spring Security cung cấp `AuthenticationEventPublisher` và triển khai `DefaultAuthenticationEventPublisher` để chuyển kết quả xác thực thành application event. Listener có thể nhận `AuthenticationSuccessEvent` hoặc các lớp con của `AbstractAuthenticationFailureEvent` bằng `@EventListener`. Cơ chế này độc lập với việc viết response Servlet. Xem [Authentication Events](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/events.html).
+Spring Security provides `AuthenticationEventPublisher` and the `DefaultAuthenticationEventPublisher` implementation to translate authentication outcomes into application events. Listeners can receive `AuthenticationSuccessEvent` or subclasses of `AbstractAuthenticationFailureEvent` via `@EventListener`. This mechanism is independent of writing Servlet responses. See [Authentication Events](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/events.html).
 
-Event không tự mang ý nghĩa “đã cấp quyền nghiệp vụ đầy đủ”. Nếu ứng dụng dùng một cơ chế xác thực cho bước trung gian, thành công của bước đó chỉ có ý nghĩa theo hợp đồng của cơ chế ấy. Một lần kiểm tra mật khẩu thành công chưa chứng minh người dùng đã hoàn thành MFA mà sản phẩm yêu cầu.
+Events do not inherently mean "full business privileges granted." If the application uses an authentication mechanism for an intermediate step, success of that step means only what that mechanism's contract states. A successful password check does not prove the user completed MFA required by the product.
 
-### 2.2. Success handler và failure handler phục vụ luồng HTTP
+### 2.2. Success Handlers and Failure Handlers Serve the HTTP Flow
 
-`AuthenticationSuccessHandler` và `AuthenticationFailureHandler` nằm trong cơ chế xử lý xác thực của web. Chúng có request và response để quyết định redirect, status hoặc body. Listener phù hợp khi muốn quan sát một kết quả mà không gắn logic quan sát trực tiếp vào cách trả HTTP.
+`AuthenticationSuccessHandler` and `AuthenticationFailureHandler` sit inside web authentication processing. They receive request and response to decide redirects, status codes, or bodies. Listeners are appropriate when observing an outcome without coupling observation logic directly to HTTP response writing.
 
-Trong luồng có filter xác thực dựa trên `AbstractAuthenticationProcessingFilter`, filter còn thực hiện các bước riêng như session strategy và phát sự kiện interactive success. Vì vậy, không lấy thứ tự listener của manager làm bằng chứng rằng mọi bước trong filter đã hoàn tất. Xem [API của AbstractAuthenticationProcessingFilter](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/web/authentication/AbstractAuthenticationProcessingFilter.html).
+In flows with authentication filters built on `AbstractAuthenticationProcessingFilter`, the filter also performs its own steps such as session strategy and publishing interactive success events. Therefore, do not treat manager listener ordering as proof that every step inside the filter has finished. See [AbstractAuthenticationProcessingFilter API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/web/authentication/AbstractAuthenticationProcessingFilter.html).
 
-### 2.3. Chính sách bắt buộc phải nằm trên đường quyết định
+### 2.3. Mandatory Policies Must Live on the Decision Path
 
-Các kiểm tra như token còn hạn, recovery code chưa dùng, account không bị đình chỉ, tenant đúng và MFA đủ mức bảo đảm phải được thực thi trước khi cấp quyền hoặc commit thay đổi tương ứng.
+Checks such as unexpired tokens, unused recovery codes, non-suspended accounts, matching tenants, and sufficient MFA assurance must run before granting privileges or committing corresponding changes.
 
-Một listener quan sát bất đồng bộ không phải nơi phù hợp để quyết định liệu request hiện tại có được phép tiếp tục. Nếu hệ thống chỉ tăng bộ đếm trong listener sau khi xác thực, nhiều request song song có thể đã vượt qua giới hạn trước khi listener xử lý.
+An asynchronous observation listener is not the place to decide whether the current request may proceed. If the system only increments counters inside a post-authentication listener, concurrent requests can bypass limits before the listener runs.
 
-| Điểm tích hợp | Trách nhiệm phù hợp | Không được suy diễn từ riêng điểm này |
+| Integration Point | Appropriate Responsibility | What Must Not Be Inferred From This Point Alone |
 |---|---|---|
-| Authentication provider hoặc service xác minh | Kiểm tra bằng chứng và trả kết quả đúng phạm vi | Credential nghiệp vụ đã được thay đổi |
-| Authentication event listener | Thu thập tín hiệu, chuẩn hóa quan sát, kích hoạt xử lý phù hợp | Session chắc chắn đã lưu hoặc recovery chắc chắn đã commit |
-| Success/failure handler | Kết quả HTTP của một cơ chế xác thực web | Tác động ngoài hệ thống đã giao thành công |
-| Recovery application service | Chuyển trạng thái recovery và bảo toàn bất biến | Email đã đến người nhận |
-| Transactional outbox và consumer | Lưu ý định giao việc, retry, chống xử lý trùng | Quyền truy cập cũ đã bị chặn nếu chưa có cơ chế thực thi |
+| Authentication provider or verification service | Validate proof and return scoped outcome | Business credentials were modified |
+| Authentication event listener | Collect signals, normalize observations, trigger appropriate handling | Session was definitely saved or recovery definitely committed |
+| Success/failure handler | HTTP outcome of a web authentication mechanism | External side effects were successfully delivered |
+| Recovery application service | Transition recovery state and preserve invariants | Email reached the recipient |
+| Transactional outbox and consumer | Persist delivery intent, retry, prevent duplicate processing | Old access is already blocked if no enforcement check exists |
 
-## 3. Event được phát từ đâu và vào thời điểm nào?
+## 3. Where Are Events Published and When?
 
-### 3.1. Đi qua AuthenticationManager đang thực sự được sử dụng
+### 3.1. Flow Through the AuthenticationManager Actually in Use
 
-`ProviderManager` ủy quyền cho các provider và phát event qua `AuthenticationEventPublisher` đã cấu hình. Nếu tự tạo manager, phải gắn publisher khi muốn nhận event; một manager tự tạo không mặc nhiên sử dụng mọi publisher bean có trong application context. Cấu trúc manager cha/con cũng có thể làm phát trùng khi cả hai cùng publish. Xem [API của ProviderManager](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/authentication/ProviderManager.html).
+`ProviderManager` delegates to providers and publishes events via its configured `AuthenticationEventPublisher`. When instantiating a manager manually, attach the publisher if you expect events; a manually constructed manager does not automatically pick up every publisher bean in the application context. Parent/child manager hierarchies can also cause duplicate publishing when both publish. See [ProviderManager API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/authentication/ProviderManager.html).
 
-Điều này giải thích một lỗi tích hợp phổ biến: bean listener và publisher đều có, nhưng login vẫn không tạo quan sát. Endpoint login có thể đang dùng manager khác với manager đã được cấu hình. Recovery service cũng có thể xác minh proof trực tiếp mà không gọi `AuthenticationManager`, nên không đi qua đường phát authentication event.
+This explains a common integration bug: both listener and publisher beans exist, yet login produces no observations. The login endpoint may be calling a different manager from the configured one. A recovery service might also verify proofs directly without invoking `AuthenticationManager`, bypassing authentication event publication altogether.
 
-### 3.2. Mốc thành công của manager đứng trước các mốc khác
+### 3.2. Manager Success Precedes Other Milestones
 
-Với một luồng web phù hợp, có thể hình dung thứ tự như sau. Sơ đồ chỉ mô tả một đường tích hợp thường gặp; cơ chế tùy biến phải kiểm tra thứ tự thực tế của nó.
+In a standard web flow, the sequence looks like the following. The diagram shows one common integration path; custom mechanisms must verify their actual ordering.
 
 ```mermaid
 sequenceDiagram
-    participant F as Cơ chế xác thực web
+    participant F as Web authentication mechanism
     participant M as AuthenticationManager
     participant P as AuthenticationProvider
-    participant E as Publisher và listener
-    participant S as Xử lý phiên và context
+    participant E as Publisher and listeners
+    participant S as Session and context handling
     F->>M: authenticate(authenticationRequest)
-    M->>P: Kiểm tra bằng chứng
-    P-->>M: Kết quả xác thực
+    M->>P: Verify proof
+    P-->>M: Authentication result
     M->>E: AuthenticationSuccessEvent
-    E-->>M: Kết thúc xử lý listener đồng bộ
-    M-->>F: Authentication đã xác thực
-    F->>S: Áp dụng chính sách phiên, thiết lập context
-    F-->>F: Xử lý kết quả HTTP theo cơ chế đã cấu hình
+    E-->>M: Synchronous listener execution finishes
+    M-->>F: Authenticated Authentication
+    F->>S: Apply session policy, establish context
+    F-->>F: Handle HTTP response per configured mechanism
 ```
 
-Vì event có thể được xử lý trước khi cơ chế gọi hoàn tất việc thiết lập phiên, listener không nên ghi một thông điệp như “session đã được cấp và lưu thành công” chỉ dựa trên `AuthenticationSuccessEvent`.
+Because events can be processed before the calling mechanism finishes establishing the session, listeners must not log messages like "session issued and saved successfully" solely from `AuthenticationSuccessEvent`.
 
-Một nhánh còn có thể bị từ chối sau khi kiểm tra credential thành công, chẳng hạn bởi chính sách số phiên hoặc điều kiện tiếp tục của ứng dụng. Hãy đặt tên quan sát sát với mốc có bằng chứng: `AUTHENTICATION_ACCEPTED` khác với `SESSION_ESTABLISHED`.
+A branch can also still be rejected after credential verification succeeds, such as by session-concurrency limits or application continuation conditions. Name observations strictly after what is proven: `AUTHENTICATION_ACCEPTED` differs from `SESSION_ESTABLISHED`.
 
-### 3.3. Interactive success là một loại event khác
+### 3.3. Interactive Success Is a Separate Event Type
 
-`InteractiveAuthenticationSuccessEvent` không kế thừa `AuthenticationSuccessEvent`. Hai lớp cùng thuộc họ authentication event nhưng biểu diễn các điểm phát khác nhau. Listener chỉ nhận `AuthenticationSuccessEvent` không tự nhận interactive event qua kế thừa. Xem [API của InteractiveAuthenticationSuccessEvent](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/authentication/event/InteractiveAuthenticationSuccessEvent.html).
+`InteractiveAuthenticationSuccessEvent` does not extend `AuthenticationSuccessEvent`. Both belong to the authentication event family, yet they represent different emission points. A listener for `AuthenticationSuccessEvent` does not automatically receive interactive events via inheritance. See [InteractiveAuthenticationSuccessEvent API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/authentication/event/InteractiveAuthenticationSuccessEvent.html).
 
-Nếu đăng ký listener cho cả hai rồi cộng cùng một bộ đếm “đăng nhập thành công”, một tương tác có thể bị tính hai lần. Nếu chỉ nhận interactive event, các cơ chế không phát loại đó có thể bị bỏ sót. Chọn một định nghĩa metric trước, rồi xác định điểm phát phù hợp cho từng cơ chế đăng nhập.
+Registering listeners for both and incrementing the same "successful login" counter can double-count one interaction. Listening only to interactive events can miss mechanisms that do not emit that type. Define the metric first, then identify the matching emission point for each login mechanism.
 
-## 4. Khai báo publisher và kiểm tra wiring
+## 4. Declaring the Publisher and Checking Wiring
 
-### 4.1. Publisher cơ sở
+### 4.1. Baseline Publisher
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -105,11 +105,11 @@ class AuthenticationObservationConfiguration {
 }
 ```
 
-Đoạn code mô tả thành phần cần có khi ứng dụng chưa có cấu hình tương đương. Trước khi thêm bean trong một ứng dụng dùng Spring Boot hoặc cấu hình bảo mật có sẵn, cần kiểm tra cấu hình hiệu lực để tránh tạo nhiều publisher hoặc vô tình thay thế thành phần đang dùng.
+This snippet describes the required component when the application does not already configure an equivalent. Before adding the bean in a Spring Boot or pre-configured security setup, inspect the effective configuration to avoid creating duplicate publishers or accidentally replacing an active component.
 
-### 4.2. Manager được tạo thủ công
+### 4.2. Manually Constructed Managers
 
-Nếu ứng dụng chủ động xây dựng một `ProviderManager`, wiring phải tường minh:
+If the application explicitly constructs a `ProviderManager`, wiring must be explicit:
 
 ```java
 import java.util.List;
@@ -128,23 +128,23 @@ ProviderManager createManager(
 }
 ```
 
-Danh sách provider trong ví dụ là danh sách đã được ứng dụng lựa chọn và sắp thứ tự, không phải yêu cầu tự động gom mọi provider bean. Manager này chỉ có tác dụng nếu cơ chế xác thực đang thực sự gọi nó. Việc tạo thêm một bean manager không bảo đảm một filter tùy biến hoặc endpoint login cũ sẽ chuyển sang dùng manager mới.
+The provider list in the example is explicitly selected and ordered by the application, not a request to gather every provider bean automatically. This manager takes effect only if the authentication mechanism actually calls it. Declaring another manager bean does not guarantee custom filters or legacy login endpoints switch to using it.
 
-Trong ứng dụng có nhiều chain hoặc nhiều phương thức đăng nhập, hãy kiểm kê riêng password, passkey, MFA, bearer token và recovery proof. Mỗi đường có thể dùng cơ chế và điểm phát sự kiện khác nhau. Không giả định một lần cấu hình đã bao phủ mọi đường chỉ vì cùng nằm trong một process.
+In applications with multiple chains or login methods, inventory password, passkey, MFA, bearer token, and recovery proof separately. Each path may use different mechanisms and event emission points. Never assume one configuration covers every path simply because they share one process.
 
-## 5. Ánh xạ failure event và các exception tùy biến
+## 5. Mapping Failure Events and Custom Exceptions
 
-### 5.1. Exception class ảnh hưởng event nhận được
+### 5.1. Exception Classes Affect Which Event Is Emitted
 
-Publisher mặc định có những ánh xạ như `BadCredentialsException` sang `AuthenticationFailureBadCredentialsEvent`, `LockedException` sang `AuthenticationFailureLockedEvent`, và `CredentialsExpiredException` sang `AuthenticationFailureCredentialsExpiredEvent`. Trong cấu hình mặc định, `UsernameNotFoundException` cũng được ánh xạ vào bad-credentials event.
+The default publisher maps exceptions such as `BadCredentialsException` to `AuthenticationFailureBadCredentialsEvent`, `LockedException` to `AuthenticationFailureLockedEvent`, and `CredentialsExpiredException` to `AuthenticationFailureCredentialsExpiredEvent`. In the default setup, `UsernameNotFoundException` also maps to the bad-credentials event.
 
-Điểm cần chú ý là ánh xạ theo lớp exception chính xác, không tự bao phủ mọi lớp con. Một exception mới do ứng dụng tạo có thể không phát failure event như bạn dự đoán. Có thể bổ sung ánh xạ hoặc chọn một event dự phòng cụ thể. Xem [API của DefaultAuthenticationEventPublisher](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/authentication/DefaultAuthenticationEventPublisher.html).
+Note that mapping matches exact exception classes and does not automatically cover subclasses. A new application-defined exception may not emit the failure event you expect. Add explicit mappings or set a concrete fallback event. See [DefaultAuthenticationEventPublisher API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/authentication/DefaultAuthenticationEventPublisher.html).
 
-Một hệ thống recovery có thể có exception riêng cho việc provider từ chối recovery proof. Việc ánh xạ chỉ có ý nghĩa nếu provider đó thực sự dùng proof như một đầu vào xác thực qua manager. Không cần đổi mọi lỗi nghiệp vụ của recovery service thành `AuthenticationException` chỉ để tận dụng listener.
+A recovery system might define a custom exception when a provider rejects a recovery proof. Mapping makes sense only if that provider actually treats the proof as an authentication input through the manager. Do not convert every domain error in the recovery service into an `AuthenticationException` solely to reuse authentication listeners.
 
-### 5.2. Định nghĩa event cụ thể
+### 5.2. Defining Concrete Events
 
-Mỗi public class dưới đây nằm trong file Java tương ứng khi triển khai trong ứng dụng. Thông điệp exception được giữ cố định, không chèn proof hoặc thông tin nhận diện do client gửi.
+Each public class below belongs in its own Java file when implemented in an application. Exception messages are kept static, never interpolating proofs or client-submitted identifiers.
 
 ```java
 import org.springframework.security.core.AuthenticationException;
@@ -174,7 +174,7 @@ public final class RecoveryProofRejectedEvent
 }
 ```
 
-Event dự phòng cũng phải là một lớp có thể được khởi tạo:
+The fallback event must also be an instantiable concrete class:
 
 ```java
 import org.springframework.security.authentication.event.AbstractAuthenticationFailureEvent;
@@ -192,11 +192,11 @@ public final class UnmappedAuthenticationFailureEvent
 }
 ```
 
-Không dùng chính `AbstractAuthenticationFailureEvent` làm lớp cần khởi tạo. Nó là lớp abstract. Event tùy biến cần constructor public nhận `(Authentication, AuthenticationException)` để publisher có thể tạo instance theo hợp đồng ánh xạ. Xem [API của AbstractAuthenticationFailureEvent](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/authentication/event/AbstractAuthenticationFailureEvent.html).
+Do not use `AbstractAuthenticationFailureEvent` itself as the target class to instantiate. It is abstract. Custom events require a public constructor accepting `(Authentication, AuthenticationException)` so the publisher can instantiate them per the mapping contract. See [AbstractAuthenticationFailureEvent API](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/authentication/event/AbstractAuthenticationFailureEvent.html).
 
-### 5.3. Cấu hình mapping và fallback
+### 5.3. Configuring Mappings and Fallback
 
-Đây là phiên bản thay thế cho bean publisher cơ sở ở mục 4, không phải một publisher thứ hai được thêm song song:
+This replaces the baseline publisher bean from section 4, rather than adding a second publisher alongside it:
 
 ```java
 @Bean
@@ -217,19 +217,19 @@ AuthenticationEventPublisher authenticationEventPublisher(
 }
 ```
 
-Fallback tạo khả năng quan sát đối với exception chưa được phân loại; nó không biến mọi lỗi chưa biết thành lỗi người dùng nhập sai. Một sự cố kết nối kho credential và một mã recovery sai có ý nghĩa vận hành khác nhau. Không cộng cả hai vào cùng bộ đếm khóa tài khoản nếu chưa có chính sách phân loại rõ ràng.
+The fallback provides visibility into unclassified exceptions; it does not turn every unknown error into a user input mistake. A credential-store connection outage and an invalid recovery code have different operational meanings. Never feed both into the same account-lockout counter without an explicit classification policy.
 
-## 6. Listener chỉ chuyển dữ liệu cần thiết sang một snapshot an toàn
+## 6. Listeners Should Forward Only Essential Data to a Safe Snapshot
 
-### 6.1. Không chuyển nguyên Authentication sang hệ thống khác
+### 6.1. Never Forward the Raw Authentication Object to Other Systems
 
-Authentication event mang một đối tượng `Authentication`. Với failure event, đây có thể là đầu vào chưa được xác thực, chứa principal do client khai báo và credentials chưa được xóa. Với success event, principal, details hoặc một triển khai authentication tùy biến vẫn có thể chứa dữ liệu không nên được serialize.
+An authentication event carries an `Authentication` object. For failure events, this may be unauthenticated input containing a client-claimed principal and uncleared credentials. For success events, the principal, details, or a custom authentication implementation may still contain data unsuitable for serialization.
 
-Do đó, không ghi `event`, `event.getAuthentication()` hoặc `event.getSource()` trực tiếp vào log và không đẩy nguyên chúng vào queue. Việc một lớp có khả năng serialize không có nghĩa toàn bộ dữ liệu bên trong phù hợp để lưu hoặc truyền.
+Therefore, never log `event`, `event.getAuthentication()`, or `event.getSource()` directly, and never push them verbatim onto queues. Just because a class implements serialization does not mean all data inside is safe to store or transmit.
 
-Một adapter nên đọc các trường đã cho phép, phân loại kết quả bằng mã cố định và tạo đối tượng mới không chứa secret. Đây cũng là thời điểm tách dữ liệu dùng cho quan sát khỏi dữ liệu dùng để trao quyền.
+An adapter should extract allowlisted fields, classify outcomes with fixed codes, and build a new object free of secrets. This is also the boundary separating observational data from privilege-granting data.
 
-### 6.2. Một schema quan sát tối thiểu
+### 6.2. A Minimal Observation Schema
 
 ```java
 import java.time.Instant;
@@ -261,13 +261,13 @@ record AuthenticationObservation(
 }
 ```
 
-`VerifiedSubject` chỉ được tạo từ principal mà provider tin cậy đã gắn định danh nội bộ. Trong failure path, ví dụ sẽ để subject trống thay vì coi username client nhập là tài khoản đã xác minh. Nếu cần phân tích theo định danh được thử, dùng trường riêng có nhãn “claimed” và áp dụng chính sách bảo vệ dữ liệu tương ứng.
+`VerifiedSubject` is constructed only from principals to which a trusted provider has attached internal identifiers. On the failure path, the example leaves subject null instead of treating a client-entered username as a verified account. If analysis by attempted identifier is needed, use a dedicated field labeled "claimed" with matching data-protection controls.
 
-`observationId` của snapshot giúp nhận diện một lần tạo quan sát. Nó chưa phải khóa chống trùng của một lần đăng nhập: nếu hai điểm phát tạo hai snapshot, mỗi snapshot vẫn có ID mới. Muốn liên kết theo attempt, phải gán và truyền một attempt ID tin cậy ở ranh giới xác thực phù hợp.
+The snapshot's `observationId` identifies one observation creation. It is not a deduplication key for a login attempt: if two emission points produce two snapshots, each gets a new ID. To correlate by attempt, assign and propagate a trusted attempt ID at the appropriate authentication boundary.
 
-### 6.3. Listener mẫu
+### 6.3. Sample Listener
 
-Các interface dưới đây là hợp đồng của ứng dụng. `ObservationBuffer.offer` là thao tác có giới hạn thời gian, không ghi network đồng bộ và trả `false` khi hết chỗ. Nó phục vụ tín hiệu quan sát có chính sách chấp nhận mất mẫu; các dữ kiện audit bắt buộc phải đi qua đường bền vững riêng.
+The interfaces below are application contracts. `ObservationBuffer.offer` is a time-bounded operation performing no synchronous network I/O and returning `false` when full. It serves loss-tolerant observation signals; mandatory audit records must travel through a separate durable path.
 
 ```java
 interface VerifiedAccountPrincipal {
@@ -365,64 +365,64 @@ final class AuthenticationObservationListener {
 }
 ```
 
-Ứng dụng cần cung cấp các bean của buffer, meter và `Clock`. Marker interface của principal chỉ hữu ích khi các provider phía server kiểm soát việc tạo principal; không deserialize principal từ request rồi coi nó là danh tính tin cậy vì nó triển khai đúng interface.
+The application must supply beans for the buffer, meter, and `Clock`. The principal marker interface is meaningful only when server-side providers control principal creation; never deserialize a principal from a request and treat it as a trusted identity merely because it implements that interface.
 
-Ví dụ cố ý không đọc username, exception message, credentials, details, token hay session ID. Nó cũng không đặt lại cờ recovery, không cấp role và không đánh dấu MFA đã hoàn thành. Loại `ACCEPTED` mô tả kết quả xác thực được quan sát; dữ liệu về phương thức và mức bảo đảm cần thêm một bộ phân loại tin cậy nếu sản phẩm có nhiều cơ chế.
+The example deliberately avoids reading username, exception message, credentials, details, tokens, or session ID. It also does not reset recovery flags, grant roles, or mark MFA completed. The `ACCEPTED` type describes the observed authentication result; method and assurance-level metadata require a trusted classifier if the product supports multiple mechanisms.
 
-## 7. Đừng lấy danh tính sự kiện từ SecurityContextHolder
+## 7. Do Not Pull Event Identity from SecurityContextHolder
 
-Một success event có thể được phát lúc manager vẫn chưa trả kết quả cho filter hoặc controller. Tại thời điểm listener chạy, holder có thể còn trống hoặc chứa authentication trước đó.
+A success event may be published while the manager has not yet returned to the filter or controller. When the listener executes, the holder may still be empty or hold a prior authentication.
 
-Vì vậy, đối với authentication đang được quan sát, dùng `event.getAuthentication()` rồi trích xuất theo whitelist. Không lấy `SecurityContextHolder.getContext().getAuthentication()` làm nguồn thay thế chỉ vì listener đang chạy trên request thread.
+Therefore, for the authentication being observed, use `event.getAuthentication()` and extract allowlisted fields. Never use `SecurityContextHolder.getContext().getAuthentication()` as a substitute simply because the listener runs on the request thread.
 
-Trong recovery, trình duyệt còn có thể đang đăng nhập tài khoản A trong khi proof nhắm tài khoản B. Listener đọc holder để suy ra đối tượng recovery sẽ dễ liên kết sai tài khoản. Đối tượng của giao dịch recovery phải được lấy từ kết quả xác minh và trạng thái nghiệp vụ của chính giao dịch đó.
+During recovery, the browser may also be logged into account A while the proof targets account B. A listener reading the holder to infer the recovery subject will easily associate the wrong account. The subject of a recovery transaction must come from that transaction's own verification outcome and business state.
 
-Tương tự, không gọi `setAuthentication` trong listener chỉ để làm cho các listener khác đọc được principal. Điều đó biến đường quan sát thành đường thay đổi quyền. Thành phần xác thực chính phải chịu trách nhiệm thiết lập, lưu và dọn context theo vòng đời của nó.
+Similarly, never call `setAuthentication` inside a listener just so other listeners can read the principal. That turns an observation path into a privilege-mutating path. The primary authentication component must remain responsible for setting, saving, and clearing the context across its lifecycle.
 
-## 8. Đồng bộ, bất đồng bộ và chính sách khi listener lỗi
+## 8. Synchronous, Asynchronous, and Listener Failure Policy
 
-### 8.1. Listener mặc định có thể nằm trên đường nóng của login
+### 8.1. Default Listeners Can Sit on the Login Hot Path
 
-`SimpleApplicationEventMulticaster` mặc định gọi listener trên thread phát sự kiện. Khi không có error handler tùy biến, exception từ listener có thể lan về publisher và làm dừng lần multicast hiện tại. Xem [API của SimpleApplicationEventMulticaster](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/context/event/SimpleApplicationEventMulticaster.html).
+`SimpleApplicationEventMulticaster` invokes listeners on the publishing thread by default. Without a custom error handler, an exception from a listener can propagate back to the publisher and halt the current multicast. See [SimpleApplicationEventMulticaster API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/context/event/SimpleApplicationEventMulticaster.html).
 
-Điều đó khiến các tác vụ như gọi email provider, truy vấn phân tích nhiều giây hoặc chờ SIEM nhận log trở thành phụ thuộc của login nếu đặt trực tiếp trong listener đồng bộ. Một tấn công gửi nhiều yêu cầu xác thực còn có thể làm cạn thread phục vụ bởi chính công việc quan sát.
+That turns tasks like calling an email provider, running multi-second analytics queries, or waiting on SIEM ingestion into login dependencies when placed directly inside synchronous listeners. An attack sending bursts of authentication requests can also exhaust worker threads through observation work itself.
 
-Cần định nghĩa chính sách lỗi theo trách nhiệm. Tín hiệu metric có thể chấp nhận mất mẫu và ghi nhận bộ đếm mất. Audit bắt buộc cần nguồn lưu bền vững và điều kiện lỗi được thiết kế trên đường nghiệp vụ. Không bao quanh mọi listener bằng `catch (Exception)` rồi bỏ qua, cũng không để một dịch vụ thông báo phụ vô tình quyết định khả năng đăng nhập của toàn hệ thống.
+Define failure policies by responsibility. Metric signals may tolerate sampling/drop with a loss counter. Mandatory audits require durable storage and explicit error handling on the business path. Neither wrap every listener in `catch (Exception)` to swallow errors silently, nor let an auxiliary notification service accidentally dictate system-wide login availability.
 
-### 8.2. Async không phải cơ chế giao việc bền vững
+### 8.2. Async Is Not a Durable Work-Delivery Mechanism
 
-`@Async` có thể cho listener chạy ở thread khác khi ứng dụng đã cấu hình hỗ trợ async. Context thread-local và transaction không tự đi theo chỉ nhờ thêm annotation; exception của listener async cũng không trở lại caller theo cùng cách như listener đồng bộ. Xem [Asynchronous Listeners trong Spring Framework](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events-annotation-async).
+`@Async` can run a listener on another thread when async support is configured. Thread-local contexts and transactions do not follow automatically just by adding the annotation; async listener exceptions also do not return to callers the same way synchronous listeners do. See [Asynchronous Listeners in Spring Framework](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html#context-functionality-events-annotation-async).
 
-Một thiết kế hợp lý là listener đồng bộ chỉ tạo snapshot nhỏ, sau đó giao snapshot đã lọc cho worker hoặc queue phù hợp. Không truyền event gốc sang thread khác vì nó còn giữ authentication mutable, details của request hoặc dữ liệu có thể bị xóa sau khi manager hoàn tất.
+A sound pattern is having a synchronous listener build a tiny snapshot and hand that filtered snapshot to a worker or queue. Never pass the raw event to another thread, as it still references mutable authentications, request details, or data that may be wiped after the manager finishes.
 
-Nếu dùng executor trong process, cần xác định dung lượng queue, giới hạn thread, chính sách khi đầy, timeout và cách shutdown. Một queue vô hạn có thể tích lũy hàng triệu failure event khi bị tấn công. Một chính sách chạy tác vụ ngay trên caller khi queue đầy lại có thể đưa độ trễ xử lý trở về request thread.
+When using an in-process executor, specify queue capacity, thread bounds, rejection policy, timeouts, and shutdown behavior. An unbounded queue can accumulate millions of failure events under attack. A caller-runs rejection policy pushes processing latency right back onto request threads.
 
-Tác vụ được chấp nhận vào executor vẫn có thể mất khi process chết. Các thông báo hoặc audit có yêu cầu không được mất cần lưu ý định xử lý vào một kho bền vững, thay vì dựa vào việc phương thức async đã được gọi.
+Tasks accepted into an executor can still be lost if the process crashes. Notifications or audits that must not be lost need their intent persisted in a durable store rather than relying on an async method having been invoked.
 
-### 8.3. Thứ tự listener không thay thế orchestration
+### 8.3. Listener Ordering Does Not Replace Orchestration
 
-`@Order` có thể hỗ trợ sắp thứ tự gọi các listener phù hợp trong một application context. Nó không tạo transaction phân tán, không bảo đảm một tác vụ async hoàn tất trước tác vụ khác và không điều phối thứ tự giữa nhiều node.
+`@Order` can help order synchronous listeners inside one application context. It does not create distributed transactions, does not guarantee one async task finishes before another, and does not coordinate ordering across nodes.
 
-Nếu thao tác B chỉ được thực hiện khi A thành công, hãy thể hiện quan hệ đó trong service hoặc state machine. Đừng đặt “tiêu thụ recovery code”, “đổi mật khẩu” và “thu hồi phiên” vào ba listener độc lập rồi dựa vào thứ tự annotation để coi chúng là một giao dịch recovery.
+If operation B must execute only when A succeeds, express that relationship in a service or state machine. Never place "consume recovery code," "change password," and "revoke sessions" into three independent listeners and rely on annotation order to treat them as one recovery transaction.
 
-## 9. Sự kiện nghiệp vụ recovery phải có hợp đồng riêng
+## 9. Recovery Domain Events Need Their Own Contract
 
-### 9.1. Đặt tên theo sự thật đã xác nhận
+### 9.1. Name Events After Confirmed Facts
 
-Authentication failure không nhất thiết là thất bại recovery. Authentication success không nhất thiết là recovery thành công. Một hệ thống nên có từ vựng sự kiện phù hợp với các chuyển trạng thái mà nó thực sự triển khai.
+An authentication failure is not necessarily a recovery failure. An authentication success is not necessarily recovery completion. A system should have an event vocabulary matching the state transitions it actually implements.
 
-| Sự kiện ứng dụng ví dụ | Ý nghĩa dự kiến | Điều kiện trước khi phát |
+| Example Application Event | Intended Semantics | Precondition Before Emitting |
 |---|---|---|
-| `RecoveryRequested` | Đã tiếp nhận một yêu cầu theo chính sách | Không khẳng định account tồn tại qua response công khai |
-| `RecoveryProofVerified` | Một bằng chứng đã được chấp nhận cho phạm vi cụ thể | Kiểm tra mục đích, hạn dùng và binding phù hợp |
-| `RecoveryCompleted` | Trạng thái hoàn tất đã được ghi theo transaction | Tiêu thụ proof và cập nhật credential theo bất biến |
-| `RecoveryEnrollmentRequired` | Cần hoàn tất đăng ký yếu tố mới | Chỉ cấp quyền tiếp tục hạn chế |
-| `AccountAccessRevocationRequested` | Đã ghi ý định thu hồi theo phạm vi | Có cơ chế thực thi và theo dõi kết quả |
-| `AccountAccessRevocationCompleted` | Các nguồn thuộc phạm vi đã xác nhận kết quả | Không chỉ dựa vào việc đã gửi request thu hồi |
+| `RecoveryRequested` | Request accepted per policy | Public response must not confirm account existence |
+| `RecoveryProofVerified` | Proof accepted for a specific scope | Purpose, expiration, and binding verified |
+| `RecoveryCompleted` | Completion state persisted transactionally | Proof consumed and credential updated per invariants |
+| `RecoveryEnrollmentRequired` | New factor registration required | Only restricted continuation privilege granted |
+| `AccountAccessRevocationRequested` | Scoped revocation intent persisted | Enforcement mechanism and outcome tracking exist |
+| `AccountAccessRevocationCompleted` | Scoped sources confirmed outcomes | Not inferred solely from sending a revocation request |
 
-Các tên trên là ví dụ thiết kế. Không cần tạo tất cả event nếu quy trình không có mốc tương ứng. Mỗi event cần mô tả rõ nó là ý định, kết quả xử lý hay một sự thật đã được commit.
+These names are design examples. Do not create every event if the workflow lacks the corresponding milestone. Each event must clarify whether it represents intent, processing outcome, or a committed fact.
 
-### 9.2. Payload không chứa bằng chứng có thể tái sử dụng
+### 9.2. Payloads Must Contain No Reusable Proofs
 
 ```java
 import java.time.Instant;
@@ -438,23 +438,23 @@ public record RecoveryCompleted(
 }
 ```
 
-Payload này không chứa password, recovery code, reset URL hoặc bearer token. Nó cũng không chứa `HttpServletRequest`, entity JPA đang managed hay toàn bộ principal. Consumer cần thêm dữ liệu phải truy cập nguồn phù hợp bằng danh tính service và chính sách của chính consumer.
+This payload contains no passwords, recovery codes, reset URLs, or bearer tokens. Nor does it carry `HttpServletRequest`, managed JPA entities, or full principals. Consumers needing extra data must query appropriate sources using the consumer's own service identity and policy.
 
-`securityVersion` hỗ trợ nhận biết event cũ so với trạng thái mới hơn của cùng tài khoản. Nó không tự thu hồi quyền; các thành phần kiểm tra session/token phải thực thi quy tắc tương ứng.
+`securityVersion` helps detect stale events relative to newer states of the same account. It does not revoke privileges automatically; session/token checking components must enforce the matching rule.
 
-## 10. Transactional event listeners và khoảng trống sau commit
+## 10. Transactional Event Listeners and the Post-Commit Gap
 
-### 10.1. AFTER_COMMIT có ý nghĩa khác với @EventListener thông thường
+### 10.1. AFTER_COMMIT Differs from Standard @EventListener
 
-`@TransactionalEventListener` có thể gắn việc xử lý với một phase transaction. Mặc định là `AFTER_COMMIT`; nếu không có transaction phù hợp, listener mặc định không được gọi, trừ khi bật `fallbackExecution`. Xem [Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
+`@TransactionalEventListener` can bind handling to a transaction phase. The default is `AFTER_COMMIT`; if no matching transaction is active, the listener is skipped unless `fallbackExecution` is enabled. See [Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html).
 
-Điều này phù hợp để chỉ kích hoạt một tác động phụ sau khi thay đổi recovery đã commit. Nhưng thêm `@TransactionalEventListener` vào listener của `AuthenticationSuccessEvent` không tự biến sự kiện xác thực thành sự kiện hoàn tất recovery. Nếu manager chạy ngoài transaction, listener còn có thể không được gọi như bạn tưởng.
+This fits triggering side effects only after recovery mutations commit. However, putting `@TransactionalEventListener` on an `AuthenticationSuccessEvent` listener does not turn an authentication event into a recovery completion event. If the manager runs outside a transaction, the listener might not even run when expected.
 
-Một transaction gắn với xác thực cũng không nhất thiết bao phủ thay đổi credential. Phải xác định transaction của sự kiện muốn quan sát, không chỉ kiểm tra có annotation `@Transactional` ở một chỗ nào đó.
+A transaction wrapping authentication also does not necessarily cover credential changes. Identify the exact transaction of the event being observed rather than merely checking that `@Transactional` exists somewhere.
 
-### 10.2. Ví dụ dịch vụ lưu outbox trong cùng transaction
+### 10.2. Example Service Persisting Outbox in the Same Transaction
 
-Đoạn sau là mã minh họa nghiệp vụ. Các repository, kiểu command và policy là thành phần ứng dụng; phương thức truy cập dữ liệu phải được triển khai để bảo đảm khóa hoặc cập nhật có điều kiện phù hợp. Service phải được gọi qua cơ chế transaction thực sự có hiệu lực.
+The snippet below illustrates domain logic. Repositories, command types, and policies are application components; data-access methods must implement appropriate locking or conditional updates. The service must be invoked through an effective transaction proxy.
 
 ```java
 @Transactional
@@ -477,19 +477,19 @@ public RecoveryResult complete(RecoveryCommand command) {
             version,
             clock.instant());
 
-    // Cùng database và cùng transaction với thay đổi phía trên.
+    // Same database and same transaction as the changes above.
     outbox.append(event);
 
-    // Chỉ hỗ trợ đánh thức dispatcher sau commit.
+    // Only helps wake up the dispatcher after commit.
     applicationEvents.publishEvent(event);
 
     return new RecoveryResult(grant.operationId(), "SIGN_IN_REQUIRED");
 }
 ```
 
-Ở đây, bản ghi outbox mới là ý định xử lý bền vững. Khi transaction rollback, thay đổi credential, việc tiêu thụ grant và bản ghi outbox đều phải rollback theo cùng phạm vi transaction đã thiết kế.
+Here, the outbox record is the durable processing intent. When the transaction rolls back, credential changes, grant consumption, and the outbox record must all roll back within the designed transaction scope.
 
-Listener sau commit có thể dùng để giảm thời gian chờ của dispatcher:
+A post-commit listener can reduce dispatcher wake-up delay:
 
 ```java
 import org.springframework.transaction.event.TransactionPhase;
@@ -501,89 +501,89 @@ public void onRecoveryCompleted(RecoveryCompleted event) {
 }
 ```
 
-`signalAvailable` trong thiết kế này chỉ là tín hiệu đánh thức có giới hạn thời gian và chính sách lỗi phù hợp. Dispatcher vẫn định kỳ đọc outbox, nên mất tín hiệu không làm mất công việc. Consumer đọc dữ liệu đã commit trong transaction riêng của nó.
+In this design, `signalAvailable` is solely a bounded wake-up signal with an appropriate failure policy. The dispatcher still polls the outbox periodically, so losing the signal does not lose work. Consumers read committed data inside their own separate transactions.
 
-Không vừa gửi email trực tiếp từ listener vừa để outbox gửi cùng email, trừ khi có thiết kế chống trùng tương ứng. Việc có hai đường phát tác động phụ thường tạo ra hai thông báo dù mỗi đường tự thấy mình chạy đúng một lần.
+Do not send an email directly from a listener while also letting the outbox send the same email, unless an explicit deduplication design prevents duplicates. Having two side-effect paths commonly produces duplicate notifications even though each path appears to run once.
 
-### 10.3. AFTER_COMMIT không bảo đảm delivery
+### 10.3. AFTER_COMMIT Does Not Guarantee Delivery
 
-Process có thể chết sau khi commit database nhưng trước khi listener gửi thông báo. Spring application event trong bộ nhớ không phải một broker bền vững. Một listener được gọi sau commit chỉ bảo đảm mối quan hệ với phase transaction theo hợp đồng, không bảo đảm xử lý xong sau restart.
+The process can crash after the database commits but before the listener sends a notification. In-memory Spring application events are not a durable broker. A listener invoked after commit guarantees only its relationship to the transaction phase per contract, not completion across restarts.
 
-Cũng không giả định ghi database trong callback sau commit sẽ được commit cùng transaction cũ. Tài nguyên có thể còn truy cập được nhưng transaction đã kết thúc; nếu cần ghi mới, dùng ranh giới transaction phù hợp, chẳng hạn qua service khác mở transaction mới. Xem cảnh báo trong [API của TransactionalEventListener](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/event/TransactionalEventListener.html).
+Also do not assume database writes inside an after-commit callback will commit with the original transaction. Resources may remain accessible while the original transaction has already ended; if new writes are needed, use an explicit transaction boundary, such as via another service opening a new transaction. See the warning in [TransactionalEventListener API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/event/TransactionalEventListener.html).
 
-Outbox giải quyết khoảng trống lưu ý định, nhưng vẫn cần dispatcher, retry, theo dõi lỗi và consumer chống xử lý trùng. Không mô tả việc thêm một bảng outbox như thể đã có cơ chế giao nhận hoàn chỉnh.
+An outbox closes the intent-persistence gap, but you still need a dispatcher, retries, failure monitoring, and idempotent consumers. Do not describe adding an outbox table as if complete delivery infrastructure already exists.
 
-## 11. Dùng sự kiện để hỗ trợ phát hiện lạm dụng
+## 11. Using Events to Support Abuse Detection
 
-### 11.1. Tách loại thất bại trước khi đếm
+### 11.1. Separate Failure Types Before Counting
 
-Một mã recovery sai, một tài khoản đang khóa, một provider không hỗ trợ loại authentication và một sự cố kho dữ liệu không nên tự động dẫn đến cùng một hành động.
+A wrong recovery code, a locked account, a provider that does not support an authentication type, and a data-store outage should not automatically trigger the same action.
 
-Ví dụ, nếu sự cố database được tính là sai mật khẩu, hệ thống có thể khóa hàng loạt tài khoản trong lúc hạ tầng đang lỗi. Nếu mọi login success đều xóa bộ đếm recovery, kẻ biết mật khẩu nhưng chưa có MFA có thể làm suy yếu giới hạn thử ở bước phục hồi yếu tố thứ hai.
+For example, if database failures count as bad passwords, the system could mass-lock accounts during an infrastructure outage. If every login success clears recovery counters, an attacker knowing a password without MFA could weaken retry limits on the second-factor recovery step.
 
-Định nghĩa bộ đếm theo mục đích: thử mật khẩu, thử proof, thử recovery code, xác minh MFA hoặc yêu cầu gửi challenge. Mỗi bộ đếm cần có phạm vi, cửa sổ thời gian và điều kiện reset riêng.
+Define counters by purpose: password attempts, proof attempts, recovery code attempts, MFA verification, or challenge-send requests. Each counter needs its own scope, time window, and reset conditions.
 
-### 11.2. Không dựa vào một IP hoặc một account để ra mọi quyết định
+### 11.2. Do Not Base Every Decision on One IP or One Account
 
-IP có thể dùng chung qua NAT hoặc proxy. Định danh account do client nhập có thể được dùng để tấn công khóa tài khoản của nạn nhân. Tenant lấy trực tiếp từ header không kiểm chứng cũng có thể làm sai miền thống kê.
+IP addresses can be shared via NAT or proxies. Client-supplied account identifiers can be used to attack and lock out victims. Tenants taken directly from unverified headers can also skew statistics across scopes.
 
-Một chính sách chống lạm dụng có thể kết hợp tín hiệu theo account đã phân giải an toàn, định danh được thử, thiết bị, mạng và giao dịch recovery. Khi ghi nhận các chiều này, nguồn và độ tin cậy phải rõ ràng. Thông tin forwarded từ proxy chỉ được tin trong cấu hình proxy tin cậy của hệ thống.
+An abuse-prevention policy may combine signals across safely resolved account, attempted identifier, device, network, and recovery transaction. When recording these dimensions, provenance and trust must be clear. Proxy-forwarded information is trusted only under the system's trusted-proxy configuration.
 
-### 11.3. Enforcement phải đứng trước thao tác cần bảo vệ
+### 11.3. Enforcement Must Precede the Protected Operation
 
-Listener có ích để bổ sung risk model hoặc dữ liệu điều tra. Tuy nhiên, giới hạn bắt buộc như “proof chỉ được thử tối đa N lần” cần được kiểm tra và cập nhật nguyên tử tại nơi xác minh proof.
+Listeners are helpful for enriching risk models or investigative data. However, mandatory limits such as "proof may be tried at most N times" must be checked and incremented atomically where the proof is verified.
 
-Với nhiều node, một biến đếm trong bộ nhớ listener của node A không kiểm soát được request đang chạy tại node B. Nếu dùng kho dùng chung, cần chọn thao tác và mô hình nhất quán phù hợp. Nếu chọn xử lý rủi ro bất đồng bộ, phải thừa nhận khoảng trễ và không gọi nó là hàng rào tức thời cho request hiện tại.
+With multiple nodes, an in-memory counter inside a listener on Node A does not constrain requests hitting Node B. When using a shared store, choose operations and consistency models appropriately. When handling risk asynchronously, acknowledge the propagation lag and never call it an immediate barrier for the current request.
 
-## 12. Bảo vệ dữ liệu trong log, metric và thông báo
+## 12. Protecting Data in Logs, Metrics, and Notifications
 
-### 12.1. Log theo whitelist
+### 12.1. Allowlist-Based Logging
 
-Nên ghi mã sự kiện, kết quả, thời điểm, nguồn xử lý và định danh tương quan cần thiết. Không ghi mật khẩu, OTP, recovery code, reset token, session cookie hoặc access token. Dữ liệu định danh cá nhân, địa chỉ mạng và thiết bị cần có chính sách thu thập, truy cập và thời hạn lưu phù hợp. Xem [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+Log event codes, outcomes, timestamps, processing sources, and necessary correlation identifiers. Never log passwords, OTPs, recovery codes, reset tokens, session cookies, or access tokens. Personal identifiers, network addresses, and device data require appropriate collection, access, and retention policies. See [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Exception message không phải trường dữ liệu an toàn mặc định: một exception tùy biến có thể đã ghép username hoặc token vào message. Dùng reason code đã phân loại thay vì serialize toàn bộ exception trong đường audit thông thường. Khi cần stack trace cho lỗi kỹ thuật, bảo đảm các lớp tạo exception cũng không chèn secret.
+Exception messages are not safe by default: a custom exception might interpolate a username or token into its message. Use classified reason codes rather than serializing full exceptions in normal audit paths. When stack traces are needed for technical errors, ensure classes throwing exceptions do not embed secrets either.
 
-Đầu vào có ký tự xuống dòng hoặc ký tự điều khiển có thể làm sai cấu trúc log nếu ghép chuỗi không kiểm soát. Structured logging giúp giữ ranh giới trường nhưng vẫn cần giới hạn độ dài và schema; nó không tự loại bỏ dữ liệu nhạy cảm.
+Input containing newlines or control characters can corrupt log structure under naive string concatenation. Structured logging helps preserve field boundaries, yet length limits and schemas are still required; structured logging alone does not strip sensitive data.
 
-### 12.2. Định danh được thử khác với account đã xác minh
+### 12.2. Attempted Identifiers Differ from Verified Accounts
 
-Một failure event có principal tên `victim@example.test` chỉ chứng minh có ai đó đã đưa chuỗi đó vào một yêu cầu, không chứng minh nạn nhân đã gửi yêu cầu. Đừng gửi email cảnh báo mỗi lần nhìn thấy chuỗi này mà không có giới hạn, vì kẻ tấn công có thể dùng tính năng cảnh báo để quấy rối người dùng.
+A failure event with principal `victim@example.test` only proves someone submitted that string in a request, not that the victim sent the request. Never send alert emails every time that string appears without throttling, because attackers can abuse alert emails to harass users.
 
-Nếu cần một khóa tương quan cho identifier được thử, có thể thiết kế pseudonym bằng HMAC với khóa quản lý riêng. Đây vẫn là dữ liệu cần kiểm soát: không coi hash không khóa của email là ẩn danh, và không dùng pseudonym làm bằng chứng danh tính.
+If a correlation key for attempted identifiers is needed, design a pseudonym using HMAC with separately managed keys. This remains controlled data: never treat an unkeyed hash of an email as anonymous, and never use pseudonyms as proof of identity.
 
-### 12.3. Metric có số lượng nhãn hữu hạn
+### 12.3. Metrics Should Have Bounded Label Cardinality
 
-Các nhãn như outcome, phương thức đã phân loại và reason code có tập giá trị hữu hạn phù hợp với metric tổng hợp. Account ID, email, raw URL hoặc operation ID sẽ tạo cardinality lớn và có thể làm lộ dữ liệu.
+Labels such as outcome, classified method, and reason code have finite value sets suitable for aggregated metrics. Account IDs, emails, raw URLs, or operation IDs create high cardinality and risk leaking data.
 
-Thông tin chi tiết để điều tra theo operation hoặc account nên đi qua kho audit có quyền truy cập phù hợp. Chỉ số mất event, queue đầy và độ trễ xử lý cũng cần được quan sát; dashboard không có failure event có thể là do publisher bị ngắt, không phải do hệ thống không bị thử tấn công.
+Detailed data for investigating by operation or account belongs in an audit store with appropriate access control. Also monitor event drops, full queues, and processing latency; a dashboard showing zero failure events may indicate a disconnected publisher rather than zero attack attempts.
 
-## 13. Correlation, chống trùng và thứ tự trong hệ thống nhiều node
+## 13. Correlation, Deduplication, and Ordering in Multi-Node Systems
 
-### 13.1. Phân biệt ba loại ID
+### 13.1. Distinguish Three Types of IDs
 
-Một mô hình thực tế thường cần `attemptId` cho một lần xác thực, `operationId` cho giao dịch recovery và `eventId` cho một sự kiện đã tạo. Chúng không nhất thiết là cùng một giá trị.
+Real systems typically need an `attemptId` for one authentication attempt, an `operationId` for a recovery transaction, and an `eventId` for one emitted event. They are not necessarily the same value.
 
-Một operation có thể chứa nhiều attempt. Một attempt có thể tạo nhiều sự kiện ở các mốc khác nhau. Một event có thể được giao lại nhiều lần. Nếu dùng một UUID mới ở mỗi lần retry consumer, downstream sẽ không nhận ra đó là giao lại của cùng sự kiện.
+One operation can contain multiple attempts. One attempt can emit multiple events at different milestones. One event can be redelivered multiple times. Generating a fresh UUID on every consumer retry prevents downstream systems from recognizing redelivery of the same event.
 
-ID tương quan được client gửi có thể hỗ trợ tracing sau khi được kiểm tra cú pháp và giới hạn, nhưng không nên là nguồn duy nhất của khóa nghiệp vụ hoặc quyền truy cập. Một attacker không được phép chọn operation ID của người khác để làm event của mình có vẻ thuộc giao dịch đó.
+Client-supplied correlation IDs may assist tracing after syntax and length validation, but must never be the sole basis for business locks or access rights. An attacker must not be allowed to pick another person's operation ID to make their own events appear tied to that transaction.
 
-### 13.2. Consumer cần chịu được giao lại
+### 13.2. Consumers Must Tolerate Redelivery
 
-Ví dụ, một event `RecoveryCompleted` có ID E1 được xử lý, nhưng consumer crash trước khi ghi nhận ack. Dispatcher gửi lại E1. Consumer nên có khóa idempotency phù hợp cho từng tác động phụ, chẳng hạn `(consumer, eventId, action)`.
+For example, a `RecoveryCompleted` event with ID E1 is processed, but the consumer crashes before recording its ack. The dispatcher redelivers E1. Consumers should maintain appropriate idempotency keys per side effect, such as `(consumer, eventId, action)`.
 
-Chỉ ghi “đã xử lý” sau tác động phụ vẫn có cửa sổ gửi lặp nếu tác động ngoài hệ thống không cùng transaction. Có thể cần idempotency key tại nhà cung cấp, delivery record hoặc một quy trình retry có trạng thái. Không tuyên bố exactly-once chỉ vì có unique constraint trong một bảng nội bộ.
+Recording "processed" only after an external side effect still leaves a duplicate-delivery window if the external effect is outside the transaction. Provider idempotency keys, delivery records, or stateful retry workflows may be needed. Never claim exactly-once semantics solely because an internal table has a unique constraint.
 
-### 13.3. Event cũ không được làm lùi trạng thái mới
+### 13.3. Stale Events Must Not Roll Back Newer State
 
-Giả sử recovery ở version 8 đã hoàn tất, sau đó tài khoản lại bị thu hồi và lên version 9. Một consumer xử lý trễ event của version 8 không được mở khóa hoặc khôi phục credential dựa trên dữ liệu cũ.
+Suppose recovery at version 8 completed, and later the account was revoked again to version 9. A consumer processing version 8's event late must never unlock the account or restore credentials based on stale data.
 
-Consumer cần hiểu nó đang làm tác động phụ độc lập hay cập nhật trạng thái an ninh. Nếu cập nhật trạng thái, phải kiểm tra phiên bản và chuyển trạng thái hợp lệ. Với thông báo, nội dung phải mô tả đúng thời điểm sự kiện và tránh dẫn người dùng tới một grant đã hết hạn như thể nó còn sử dụng được.
+Consumers must distinguish independent side effects from security state updates. When updating state, check the version and allow only valid state transitions. Notifications must describe event timing accurately and avoid pointing users to an expired grant as if it were still usable.
 
-## 14. Kiểm thử mapping và wiring một cách tách bạch
+## 14. Testing Mapping and Wiring in Isolation
 
-### 14.1. Unit test cho publisher
+### 14.1. Unit Testing the Publisher
 
-Một test nhỏ có thể chứng minh custom exception được ánh xạ đúng. Đây chỉ là test publisher, chưa chứng minh filter hoặc manager của ứng dụng đã dùng publisher đó.
+A small test can prove custom exceptions map properly. This tests only the publisher, not whether the application's filters or managers actually use that publisher.
 
 ```java
 import java.util.ArrayList;
@@ -623,61 +623,61 @@ class AuthenticationEventMappingTest {
 }
 ```
 
-Token username/password trong test chỉ là vật mang dữ liệu để kiểm tra publisher; nó không minh họa provider xác thực recovery proof. Test cho provider thật cần dùng loại authentication và hợp đồng của provider đó.
+The username/password token in the test is merely a data carrier to exercise the publisher; it does not illustrate a recovery proof authentication provider. Tests for the real provider must use that provider's authentication type and contract.
 
-Bổ sung test cho exception chưa có mapping để chứng minh fallback nhận được sự kiện, và test cho lớp exception khác có quan hệ kế thừa để tránh giả định ánh xạ bao phủ mọi lớp con. Test cũng nên xác nhận snapshot đầu ra không chứa chuỗi secret đã cố ý đưa vào authentication đầu vào.
+Add tests for unmapped exceptions to verify the fallback receives the event, and tests for related exception subclasses to avoid assuming mappings cover every subclass. Tests should also assert that output snapshots contain none of the secrets intentionally placed in the input authentication.
 
-### 14.2. Integration test cho đường xác thực thật
+### 14.2. Integration Testing the Real Authentication Path
 
-Một kiểm thử tích hợp nên thực hiện login hoặc bước xác thực qua cơ chế mà ứng dụng đang dùng, rồi quan sát listener. Nếu test chỉ gọi `applicationEventPublisher.publishEvent(new AuthenticationSuccessEvent(...))`, nó mới chứng minh Spring gọi listener cho một event được tạo thủ công.
+An integration test should run login or an authentication step through the application's actual mechanism and observe listeners. A test calling `applicationEventPublisher.publishEvent(new AuthenticationSuccessEvent(...))` only proves Spring invokes listeners for a manually created event.
 
-Tương tự, trực tiếp gọi `listener.onFailure(event)` không kiểm tra bean scanning, application context, publisher hay manager wiring. Các test nhỏ này có ích ở phạm vi của chúng nhưng không thay thế kiểm thử đường đi thật.
+Similarly, calling `listener.onFailure(event)` directly tests neither bean scanning, application context, publisher, nor manager wiring. Such small tests have value within their scope, but do not replace testing the real execution path.
 
-| Kịch bản | Bằng chứng cần kiểm tra |
+| Scenario | Evidence to Verify |
 |---|---|
-| Password login thành công | Có quan sát đúng mốc, không tự đánh dấu recovery hoàn tất |
-| Credential sai | Có failure event đã phân loại, không lộ credential trong snapshot |
-| Custom manager | Publisher được gắn vào manager mà request thực sự dùng |
-| Manager có parent | Số event khớp thiết kế, không nhân đôi quan sát nghiệp vụ |
-| Cơ chế xác thực trung gian | Không bị ghi nhận nhầm là hoàn tất mọi yếu tố |
-| Recovery service xác minh trực tiếp | Có event nghiệp vụ tương ứng, không kỳ vọng authentication event tự xuất hiện |
-| Recovery transaction rollback | Không có outbox record đã commit hoặc thông báo hoàn tất |
-| Recovery transaction commit | Có ý định xử lý bền vững và listener đúng phase nếu được dùng |
-| Event được phát ngoài transaction | Hành vi transactional listener khớp cấu hình fallback |
-| Buffer đầy hoặc executor bị từ chối | Chính sách lỗi và chỉ số mất tín hiệu hoạt động đúng |
-| Consumer nhận lại cùng event | Tác động phụ tuân thủ chiến lược chống trùng |
-| Restart sau commit | Outbox chưa xử lý vẫn được dispatcher tiếp tục |
-| Event cũ xử lý sau version mới | Không làm lùi trạng thái bảo mật |
+| Password login succeeded | Correct milestone observed; does not automatically mark recovery complete |
+| Invalid credentials | Classified failure event emitted; no credential leaked in snapshot |
+| Custom manager | Publisher is attached to the manager requests actually use |
+| Manager with parent | Event count matches design; observations are not duplicated |
+| Intermediate auth mechanism | Not mistakenly recorded as completing all factors |
+| Recovery service verifies directly | Corresponding domain event emitted; do not expect auth events automatically |
+| Recovery transaction rollback | No committed outbox record or completion notification |
+| Recovery transaction commit | Durable processing intent exists and right-phase listener runs if used |
+| Event published outside transaction | Transactional listener behavior matches fallback configuration |
+| Full buffer or rejected executor | Failure policy and loss metrics behave properly |
+| Consumer receives duplicate event | Side effects adhere to deduplication strategy |
+| Restart after commit | Unprocessed outbox records continue via dispatcher |
+| Stale event processed after newer version | Does not revert security state |
 
-Test transaction cần thực sự commit hoặc rollback tại ranh giới phù hợp. Một test được framework tự rollback cuối phương thức sẽ không tạo cùng điều kiện với production commit cho `AFTER_COMMIT`. Nếu dùng async, chờ theo điều kiện có timeout thay vì ngủ một khoảng cố định rồi suy ra listener đã chạy.
+Transaction tests must actually commit or roll back at the right boundaries. Framework tests that auto-roll back at the end of the test method do not create the same conditions as production commits for `AFTER_COMMIT`. With async execution, wait on an observable condition with a timeout rather than sleeping a fixed duration and assuming the listener ran.
 
-## 15. Ví dụ xuyên suốt: mất MFA và đăng nhập lại
+## 15. End-to-End Example: Lost MFA and Re-Authentication
 
-Một người dùng U mất điện thoại chứa ứng dụng MFA. Hệ thống cho phép dùng recovery code đã đăng ký trước đó để bắt đầu một quy trình khôi phục có hạn chế.
+User U loses the phone holding their MFA app. The system permits using a pre-registered recovery code to start a restricted recovery workflow.
 
-1. Người dùng gửi một recovery code sai. Nơi xác minh tăng bộ đếm thử theo chính sách nguyên tử. Nếu đi qua recovery authentication provider, manager phát failure event được ánh xạ; listener tạo snapshot không chứa code.
-2. Người dùng gửi code hợp lệ. Kết quả chỉ chứng minh quyền tiếp tục giao dịch recovery. Nếu có success event, hệ thống ghi nhận thành công của cơ chế đó, chưa ghi “đăng nhập đầy đủ”.
-3. Recovery service tiêu thụ bằng chứng theo quy trình, thay trạng thái credential và cập nhật version khi hoàn tất các điều kiện. Nó ghi `RecoveryCompleted` vào outbox trong cùng transaction với thay đổi cần bảo toàn.
-4. Sau commit, dispatcher được đánh thức hoặc tự đọc bản ghi còn chờ. Consumer gửi thông báo theo chính sách và theo dõi việc thu hồi các nguồn truy cập thuộc phạm vi.
-5. Trình duyệt được yêu cầu hoàn tất enrollment hoặc đăng nhập lại. Quyền tiếp tục recovery không được dùng để truy cập vùng nghiệp vụ yêu cầu MFA đầy đủ.
-6. Người dùng hoàn thành phương thức xác thực hiện tại. Authentication event của lần này được liên kết với một attempt mới; ứng dụng cấp phiên theo chính sách của cơ chế đăng nhập.
-7. Nếu một session hoặc token cũ cố truy cập, nguồn thực thi thu hồi từ chối theo thiết kế. Sự kiện quan sát hỗ trợ điều tra, còn quyết định từ chối nằm trên đường kiểm tra truy cập.
+1. The user submits an incorrect recovery code. The verifier increments attempt counters atomically. If routed through a recovery authentication provider, the manager emits the mapped failure event; the listener builds a snapshot without the code.
+2. The user submits a valid code. The outcome proves only the right to continue the recovery transaction. If a success event fires, the system records success of that mechanism, not "full login."
+3. The recovery service consumes the proof per workflow, updates credential state, and increments the version upon satisfying all conditions. It writes `RecoveryCompleted` to the outbox inside the same transaction as the changes requiring atomicity.
+4. After commit, the dispatcher is awakened or polls pending records. Consumers send policy-compliant notifications and track revocation across scoped access sources.
+5. The browser is required to complete enrollment or sign in again. Recovery continuation privileges cannot access business areas requiring full MFA.
+6. The user completes the current authentication method. Authentication events from this attempt tie to a new attempt; the application issues a session under login policy.
+7. If an old session or token tries to access resources, enforcement points reject it per design. Observation events support investigation, while rejection decisions live on the access-checking path.
 
-Chuỗi này cho phép trả lời những câu hỏi khác nhau bằng bằng chứng khác nhau: proof nào bị từ chối, giao dịch nào đã commit, tác động phụ nào còn chờ và phiên mới được tạo từ phương thức nào. Một event “success” chung không đủ để thay thế tất cả các mốc đó.
+This chain lets you answer distinct questions with distinct evidence: which proof was rejected, which transaction committed, which side effects remain pending, and how the new session was created. A single generic "success" event cannot substitute for all of those milestones.
 
-## 16. Các lỗi cần tránh khi triển khai listener
+## 16. Pitfalls to Avoid When Implementing Listeners
 
-- Đọc principal từ holder rồi gán cho mọi event, dù authentication của event chưa được đặt vào holder.
-- Xem principal trong failure event là account đã xác minh thay vì một định danh đang được thử.
-- Gửi email trực tiếp trong listener đồng bộ khiến latency của email provider trở thành latency của login.
-- Thêm `@Async` rồi cho rằng công việc được lưu bền vững hoặc transaction đã đi theo thread mới.
-- Đặt logic cấp role, tiêu thụ recovery code hoặc reset MFA trong listener quan sát.
-- Chỉ ánh xạ exception cha rồi giả định mọi exception con đều tạo cùng failure event.
-- Đếm cả manager success và interactive success như hai lần login độc lập.
-- Gắn `@TransactionalEventListener` vào event phát ngoài transaction rồi không nhận ra listener không được gọi.
-- Ghi raw authentication, details, exception message hoặc reset URL vào log và queue.
-- Dùng UUID mới ở mỗi lần giao lại rồi cho rằng consumer đã có khóa chống trùng.
-- Chỉ có một bộ đếm trong bộ nhớ của một node nhưng tuyên bố giới hạn thử có hiệu lực toàn hệ thống.
-- Dùng listener sau commit để ghi thay đổi mới mà không xác định transaction mới và chính sách lỗi.
+- Reading the principal from the holder and attributing it to every event, even when the event's authentication has not been placed into the holder.
+- Treating the principal in a failure event as a verified account instead of an attempted identifier.
+- Sending email directly inside synchronous listeners, turning email provider latency into login latency.
+- Adding `@Async` and assuming work is durably persisted or transactions carry across threads.
+- Placing role-granting, recovery code consumption, or MFA reset logic inside observation listeners.
+- Mapping only a parent exception and assuming all subclasses emit the same failure event.
+- Counting both manager success and interactive success as two independent logins.
+- Attaching `@TransactionalEventListener` to an event published outside a transaction and missing that the listener never runs.
+- Logging raw authentications, details, exception messages, or reset URLs to logs and queues.
+- Generating a fresh UUID on every redelivery and assuming consumers have deduplication keys.
+- Maintaining only an in-memory counter on one node while claiming attempt limits apply system-wide.
+- Using an after-commit listener to write new mutations without defining a new transaction and failure policy.
 
-Authentication event listeners có giá trị khi tên sự kiện, dữ liệu và thời điểm xử lý đều phản ánh đúng mốc đã được chứng minh. Trong account recovery, hãy giữ quyết định an ninh trên đường xác minh và commit, rồi dùng listener để quan sát hoặc kết nối các tác động theo một hợp đồng rõ ràng về dữ liệu, lỗi và giao nhận.
+Authentication event listeners are valuable when event names, payloads, and execution timing accurately reflect proven milestones. In account recovery, keep security decisions on the verification and commit path, and use listeners to observe or connect side effects under explicit contracts for data, errors, and delivery.

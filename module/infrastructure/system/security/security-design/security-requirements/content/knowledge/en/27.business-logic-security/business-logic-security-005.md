@@ -1,208 +1,208 @@
 # Replay protection
 
-## 1. Mục tiêu bảo vệ trước hành vi phát lại
+## 1. Goal of Defending Against Replay Behavior
 
-**Replay protection** là khả năng nhận biết và xử lý việc một yêu cầu, thông điệp hoặc bằng chứng ủy quyền đã được dùng trước đó bị gửi lại, nhằm ngăn tạo thêm tác động nghiệp vụ ngoài ý định đã được cho phép.
+**Replay protection** is the capability to detect and handle the resubmission of a previously used request, message, or authorization evidence, in order to prevent creating unintended business effects beyond what was permitted.
 
-Một yêu cầu có thể đã từng hoàn toàn hợp lệ: đúng người dùng, đúng chữ ký, đúng dữ liệu và đúng quyền tại thời điểm ban đầu. Nếu gửi lại yêu cầu đó vẫn tạo thêm quyền truy cập, gia hạn hiệu lực hoặc thực hiện lại một thao tác nhạy cảm, hệ thống có thể mắc lỗi business logic dù không có lỗi cú pháp hay mã hóa.
+A request may once have been completely valid: right user, valid signature, valid data, and valid permissions at the initial time. If resending that request still grants additional access, extends validity, or re-executes a sensitive operation, the system may suffer from a business logic flaw even without syntax or cryptographic errors.
 
-Trong chương **Business logic security**, yêu cầu cần bảo vệ không chỉ là “request không được trùng”. Điều cần đặc tả là:
+In the **Business logic security** chapter, the requirement to protect is not merely "requests must not duplicate." What must be specified is:
 
-> Một ý định nghiệp vụ đã được ủy quyền không được tạo thêm tác động khi cùng bằng chứng hoặc cùng thao tác được gửi lại ngoài quy tắc cho phép.
+> An authorized business intent must not produce additional effects when the same evidence or same operation is resubmitted outside permitted rules.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt replay, retry, idempotency và ràng buộc trạng thái nghiệp vụ.
-- Chọn phạm vi chống trùng, thời hạn và ngữ cảnh cần ràng buộc.
-- Viết yêu cầu kiểm tra và tiêu thụ bằng chứng theo cách nguyên tử.
-- Liên kết yêu cầu với kiến trúc, logging, kiểm thử đồng thời và phục hồi.
+- Distinguish replay, retry, idempotency, and business state constraints.
+- Choose deduplication scope, expiration, and context to bind.
+- Write requirements to verify and consume evidence atomically.
+- Link requirements to architecture, logging, concurrency testing, and recovery.
 
-**Các ngưỡng thời gian và số lượng trong bài là ví dụ đặc tả, không phải giá trị mặc định cho mọi hệ thống.**
+**Time thresholds and quantities in this lesson are specification examples, not default values for every system.**
 
-## 2. Tình huống xuyên suốt: phê duyệt cấp quyền
+## 2. Running Scenario: Access Grant Approval
 
-### 2.1. Luồng nghiệp vụ
+### 2.1. Business Flow
 
-Một nền tảng đa tenant cho phép người quản lý phê duyệt phiếu cấp quyền đọc một tập dữ liệu. Tenant là ranh giới tổ chức; dữ liệu và quyền của các tenant phải được cô lập.
+A multi-tenant platform allows managers to approve tickets granting read access to a dataset. A tenant is an organizational boundary; data and permissions across tenants must be isolated.
 
-Phiếu cần chứa người nhận quyền, tài nguyên, vai trò, thời hạn và phiên bản nội dung. Trước khi phê duyệt, người quản lý xem lại nội dung và nhận một challenge dùng một lần, do server cấp cho đúng thao tác đó.
+A ticket must contain the grantee, resource, role, duration, and content revision. Before approving, the manager reviews the content and receives a single-use challenge issued by the server for that exact operation.
 
-Ví dụ:
+Example:
 
 ```text
 Tenant:          tenant-12
-Phiếu:           req-81
-Vòng phê duyệt:  cycle-3
-Phiên bản:       7
-Người phê duyệt: manager-9
-Người nhận:      user-31
-Tài nguyên:      dataset-27
-Vai trò:         READER
-Thời hạn quyền:  24 giờ
+Ticket:          req-81
+Approval cycle:  cycle-3
+Version:         7
+Approver:        manager-9
+Grantee:         user-31
+Resource:        dataset-27
+Role:            READER
+Grant duration:  24 hours
 ```
 
-Vòng phê duyệt được server quản lý. Client không được tự đổi mã vòng để biến việc gửi lại thành một thao tác mới.
+The approval cycle is managed by the server. The client must not arbitrarily change the cycle ID to turn a resubmission into a new operation.
 
-### 2.2. Lỗi có thể xảy ra
+### 2.2. Potential Failures
 
-Sau lần phê duyệt đầu, một request cũ được gửi lại. Hệ thống có thể:
+After the initial approval, an old request is replayed. The system might:
 
-- Tạo thêm một bản cấp quyền.
-- Đặt lại thời điểm hết hạn thành “24 giờ kể từ bây giờ”, vô tình kéo dài quyền.
-- Gửi lại lệnh cấp quyền tới dịch vụ khác.
-- Chấp nhận lại challenge cho một tài nguyên hoặc phiên bản phiếu khác.
-- Tạo thêm tác động dù request dùng idempotency key mới.
+- Create an additional grant record.
+- Reset the expiration timestamp to "24 hours from now," unintentionally extending access.
+- Resend the grant command to another service.
+- Accept the same challenge for another resource or another ticket version.
+- Create additional effects even though the request uses a new idempotency key.
 
-Vì vậy, kiểm tra “đã có dòng quyền chưa” chưa chắc đủ. Một tác động lặp có thể là cập nhật thời gian, gửi lệnh hoặc chuyển trạng thái, không nhất thiết là thêm một dòng dữ liệu.
+Therefore, checking "whether a grant row already exists" is not necessarily sufficient. A repeated effect can be updating a timestamp, sending a command, or transitioning state, rather than necessarily inserting a new data row.
 
-### 2.3. Bất biến cần bảo vệ
+### 2.3. Invariants to Protect
 
-Trong ví dụ này:
+In this example:
 
-1. Mỗi vòng phê duyệt của một phiếu chỉ có tối đa một lần chuyển trạng thái phê duyệt có hiệu lực.
-2. Bằng chứng ủy quyền chỉ dùng cho đúng tenant, người phê duyệt, phiếu, vòng, phiên bản và nội dung đã xác nhận.
-3. Gửi lại không được gia hạn quyền hoặc tạo thêm tác động.
-4. Khi nội dung quan trọng thay đổi, bằng chứng cũ không còn cho phép phê duyệt phiên bản mới.
-5. Mỗi lần quyết định vẫn phải đáp ứng quyền hiện tại và quy tắc nghiệp vụ.
+1. Each approval cycle of a ticket has at most one effective approval state transition.
+2. Authorization evidence applies only to the exact confirmed tenant, approver, ticket, cycle, version, and content.
+3. Resubmission must not extend grant duration or create additional effects.
+4. When material content changes, old evidence no longer permits approving the new version.
+5. Every decision must still satisfy current permissions and business rules.
 
-OWASP nhấn mạnh việc thực thi ủy quyền ở server, kiểm soát chuyển trạng thái và giới hạn bằng chứng cho từng thao tác. Tài liệu cũng lưu ý tính duy nhất và thời hạn chưa đủ nếu bằng chứng vẫn được chấp nhận nhiều lần. [Nguồn: Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP emphasizes enforcing authorization server-side, controlling state transitions, and scoping evidence per operation. It also notes that uniqueness and expiration alone are insufficient if evidence can still be accepted multiple times. [Source: Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 3. Phân biệt replay với những khái niệm gần nhau
+## 3. Distinguishing Replay from Related Concepts
 
-| Khái niệm | Bản chất | Yêu cầu liên quan |
+| Concept | Nature | Related Requirement |
 | --- | --- | --- |
-| Replay có chủ đích | Gửi lại dữ liệu hoặc bằng chứng cũ để tạo tác động ngoài ý định | Phát hiện bằng chứng đã dùng, hết hạn hoặc sai ngữ cảnh |
-| Retry hợp lệ | Client gửi lại vì mất phản hồi hoặc lỗi tạm thời | Không tạo tác động trùng; có cách tra cứu kết quả |
-| Idempotency | Nhiều lần thực hiện cùng thao tác không làm tăng tác động so với một lần theo hợp đồng | Khóa ổn định, nội dung tương ứng, trạng thái và kết quả bền vững |
-| Xác thực | Chứng minh danh tính hoặc nguồn yêu cầu | Danh tính hợp lệ vẫn có thể gửi lại yêu cầu cũ |
-| Phân quyền | Kiểm tra chủ thể được thực hiện hành động trên tài nguyên hay không | Quyền phải đúng tại thời điểm quyết định |
-| Chống CSRF | Ngăn một số yêu cầu bị ép gửi qua ngữ cảnh trình duyệt | Không tự tạo cơ chế tiêu thụ bằng chứng một lần |
-| Kiểm tra trạng thái nghiệp vụ | Chỉ cho phép chuyển trạng thái phù hợp | Ngăn đổi khóa hoặc nonce để thực hiện lại cùng ý định |
-| Rate limit | Giới hạn tốc độ | Một lần phát lại vẫn có thể gây tác động nghiêm trọng |
+| Intentional replay | Resending old data or evidence to trigger unintended effects | Detect used, expired, or wrong-context evidence |
+| Valid retry | Client resends due to lost response or transient error | Create no duplicate effects; provide result lookup |
+| Idempotency | Multiple executions of the same operation do not multiply effects beyond one per contract | Stable key, matching content, durable state and outcome |
+| Authentication | Proving identity or request source | A valid identity can still resend an old request |
+| Authorization | Checking whether subject may perform action on resource | Permissions must hold at decision time |
+| CSRF protection | Preventing forged requests via browser context | Does not automatically create a single-use evidence consumption mechanism |
+| Business state check | Permitting only valid state transitions | Prevent swapping keys or nonces to re-execute the same intent |
+| Rate limit | Limiting request rate | A single replay can still cause severe impact |
 
-Server thường không thể biết chắc một request trùng là do kẻ tấn công hay client mất mạng. Thiết kế nên dựa trên kết quả có thể cho phép: trả lại trạng thái đã có, từ chối bằng chứng đã dùng hoặc yêu cầu xác nhận mới mà không tạo tác động thêm.
+The server often cannot know for certain whether a duplicate request comes from an attacker or a client with network loss. The design should rely on permissible outcomes: returning existing state, rejecting used evidence, or requiring fresh confirmation without creating extra effects.
 
-Idempotency không thay thế phân quyền. Một idempotency key cũng không phải mật khẩu cho phép người biết khóa đọc kết quả của người khác.
+Idempotency does not replace authorization. Nor is an idempotency key a password allowing anyone who knows the key to read someone else's result.
 
-## 4. Mô hình đe dọa và phạm vi chống phát lại
+## 4. Threat Model and Replay Protection Scope
 
-### 4.1. Những dữ liệu có thể bị gửi lại
+### 4.1. Data That Can Be Replayed
 
-Cần kiểm kê các bề mặt:
+Inventory the surfaces:
 
-- API thay đổi dữ liệu hoặc phê duyệt thao tác nhạy cảm.
-- Token xác nhận, liên kết dùng một lần và phản hồi challenge.
-- Webhook có chữ ký.
-- Message được broker giao lại.
-- Lệnh giữa các dịch vụ.
-- Tác vụ vận hành replay hoặc phục hồi dữ liệu.
-- Request được lưu tạm tại client, proxy hoặc hệ thống tích hợp.
+- APIs that mutate data or approve sensitive operations.
+- Confirmation tokens, single-use links, and challenge responses.
+- Signed webhooks.
+- Messages redelivered by a broker.
+- Inter-service commands.
+- Operational replay or data recovery tasks.
+- Requests cached temporarily at clients, proxies, or integration systems.
 
-Nguồn có thể là người dùng hợp lệ, lỗi retry, thiết bị bị chiếm, log bị lộ hoặc một producer bị lỗi. Bảo vệ kênh truyền vẫn cần thiết, nhưng không loại bỏ việc một bên ở đầu cuối gửi lại yêu cầu.
+Sources may be legitimate users, retry bugs, compromised devices, leaked logs, or a faulty producer. Transport protection remains necessary, but does not eliminate an endpoint resending a request.
 
-Nếu đối phương đã chiếm được khóa ký hoặc thông tin đăng nhập có quyền tạo thao tác mới, họ có thể tạo bằng chứng mới. Đây là rủi ro vượt quá việc chỉ nhận biết request cũ; cần thêm bảo vệ khóa, xác thực phù hợp, phân quyền và kiểm soát nghiệp vụ.
+If an adversary compromises a signing key or credentials authorized to create new operations, they can mint fresh evidence. That risk goes beyond detecting old requests; it requires key protection, proper authentication, authorization, and business controls.
 
-### 4.2. Các chiều của phạm vi
+### 4.2. Dimensions of Scope
 
-Một định danh chống trùng phải có phạm vi rõ ràng. Ví dụ khóa nghiệp vụ:
+A deduplication identifier must have a clear scope. Example business key:
 
 ```text
 (tenant_id, request_id, approval_cycle_id, operation_type)
 ```
 
-Khóa idempotency có thể có phạm vi:
+An idempotency key may be scoped as:
 
 ```text
 (tenant_id, authenticated_subject_id, operation_type, idempotency_key)
 ```
 
-Khóa sử dụng challenge cần gắn với challenge do server cấp và ngữ cảnh đã lưu. Không lấy tenant hoặc subject do client tự khai báo làm nguồn tin cậy.
+Challenge usage keys must bind to the server-issued challenge and stored context. Do not take client-declared tenant or subject as trustworthy.
 
-Các yêu cầu phải nói rõ:
+Requirements must specify:
 
-- Nhiều replica có dùng chung trạng thái không?
-- Hai vùng triển khai có thể cùng tiếp nhận không?
-- API cũ, API quản trị và worker có cùng ràng buộc không?
-- Thay API key hoặc xoay khóa ký có làm mất phạm vi chống trùng không?
-- Khôi phục từ backup có thể làm sống lại bằng chứng đã dùng không?
+- Do multiple replicas share the same state?
+- Can two deployment regions receive requests simultaneously?
+- Do legacy APIs, admin APIs, and workers enforce the same constraints?
+- Does rotating API keys or signing keys break the deduplication scope?
+- Can restoring from backup resurrect already-used evidence?
 
-Một bộ nhớ “nonce đã dùng” nằm trong RAM từng node không đủ để bảo vệ toàn hệ thống khi request chuyển node hoặc tiến trình khởi động lại.
+An in-RAM "used nonces" store per node is insufficient to protect the whole system when requests hit different nodes or processes restart.
 
-## 5. Các lớp kiểm soát phải phối hợp
+## 5. Control Layers Must Work Together
 
-### 5.1. Tính xác thực và toàn vẹn
+### 5.1. Authenticity and Integrity
 
-Chữ ký hoặc MAC có thể giúp xác minh nguồn và các thành phần được bảo vệ. Một request có chữ ký hợp lệ vẫn có thể được gửi lại nguyên vẹn.
+Signatures or MACs can help verify source and protected components. A validly signed request can still be replayed intact.
 
-RFC 9421 mô tả rủi ro signature replay và việc kết hợp phạm vi thành phần được ký, nonce cùng thông tin thời gian. Chữ ký chỉ có ích theo chính sách xác minh đầy đủ của ứng dụng. [Nguồn: RFC 9421, mục 7.2.2](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2).
+RFC 9421 describes signature replay risks and combining signed component coverage, nonces, and timing information. Signatures are only as useful as the application's full verification policy. [Source: RFC 9421, Section 7.2.2](https://www.rfc-editor.org/rfc/rfc9421.html#section-7.2.2).
 
-Đối với API có chữ ký, hồ sơ giao thức phải xác định những nội dung ảnh hưởng đến ý nghĩa:
+For signed APIs, the protocol profile must identify elements affecting meaning:
 
-- Phương thức và đích nhận, gồm đường dẫn hoặc tham số có ý nghĩa.
-- Loại thao tác và đối tượng nghiệp vụ.
-- Nội dung hoặc digest nội dung thực sự được đối chiếu với dữ liệu nhận.
-- Tenant, chủ thể hoặc quan hệ tới danh tính khóa đã được xác minh.
-- Nonce, thời điểm tạo, hạn dùng và thông tin phiên bản giao thức.
+- Method and target destination, including meaningful path or parameters.
+- Operation type and business object.
+- Payload or content digest actually verified against the received body.
+- Tenant, subject, or linkage to the verified key identity.
+- Nonce, creation time, expiration, and protocol version information.
 
-Không chỉ kiểm chữ ký của một trường digest rồi bỏ qua việc tính và so sánh digest với body. Không tin một header tenant không được bảo vệ chỉ vì trường khác trong request có chữ ký.
+Do not merely verify a signature over a digest field while skipping computing and comparing the digest against the body. Do not trust an unprotected tenant header merely because other fields in the request are signed.
 
-Quy tắc xử lý proxy, đường dẫn và biểu diễn nội dung phải thống nhất. Sử dụng giao thức và thư viện đã được xác định thay vì tự ghép một chuỗi ký mơ hồ.
+Proxy handling, path normalization, and content representation rules must be consistent. Use well-defined protocols and libraries rather than ad-hoc ambiguous string concatenation for signing.
 
-### 5.2. Độ mới theo thời gian
+### 5.2. Temporal Freshness
 
-Timestamp hoặc thời hạn giúp giới hạn khoảng request có thể được chấp nhận. Chúng không ngăn gửi lại nhiều lần bên trong khoảng đó.
+Timestamps or expirations help bound the window in which a request may be accepted. They do not prevent multiple replays within that window.
 
-Đặc tả cần ghi:
+The specification must document:
 
-- Nguồn thời gian có thẩm quyền.
-- Tuổi tối đa và độ lệch đồng hồ cho phép.
-- Quy tắc với timestamp tương lai.
-- Biên bao gồm hay không bao gồm thời điểm hết hạn.
-- Hành vi khi không tin cậy được đồng hồ.
+- Authoritative time source.
+- Maximum age and allowed clock skew.
+- Rules for future timestamps.
+- Inclusive or exclusive expiration boundary.
+- Behavior when clocks cannot be trusted.
 
-Trong luồng challenge của ví dụ, server cấp thời điểm phát hành và hết hạn; client không được tự kéo dài. Challenge hợp lệ khi thời gian server tại điểm quyết định còn nhỏ hơn thời điểm hết hạn. Đúng thời điểm hết hạn cũng bị từ chối.
+In the example challenge flow, the server sets issuance and expiration timestamps; the client must not extend them. A challenge is valid when server time at the decision point is strictly less than the expiration timestamp. At the exact expiration timestamp, it is rejected.
 
-### 5.3. Tính duy nhất và tiêu thụ một lần
+### 5.3. Uniqueness and Single Consumption
 
-**Nonce** là giá trị dùng để phân biệt một lần trao đổi hoặc bằng chứng. Nonce không tạo bảo vệ chỉ bằng việc xuất hiện trong request. Server phải kiểm tra nó thuộc ngữ cảnh nào, còn hợp lệ không và đã được dùng chưa.
+A **nonce** is a value used to distinguish a single exchange or evidence item. A nonce provides no protection merely by appearing in a request. The server must check which context it belongs to, whether it is still valid, and whether it has been used.
 
-Với challenge bí mật do server cấp, ví dụ chính sách yêu cầu ít nhất 128 bit ngẫu nhiên từ bộ sinh phù hợp cho mục đích mật mã. Không dùng timestamp hoặc số thứ tự dễ đoán như một secret. Tính ngẫu nhiên và cơ chế tiêu thụ là hai yêu cầu khác nhau.
+For server-issued secret challenges, policy might require at least 128 bits of randomness from a cryptographically suitable generator. Do not use predictable timestamps or sequence numbers as secrets. Randomness and single-use consumption are distinct requirements.
 
-Nếu chỉ thực hiện:
+If the code merely performs:
 
 ```text
-if nonce chưa tồn tại:
-    thực thi
-    lưu nonce
+if nonce does not exist:
+    execute
+    store nonce
 ```
 
-hai request đồng thời có thể cùng vượt kiểm tra. Cần ràng buộc duy nhất, cập nhật có điều kiện hoặc cơ chế phối hợp tương đương để chỉ một bên được giành quyền có hiệu lực.
+two concurrent requests can both pass the check. A unique constraint, conditional update, or equivalent coordination mechanism is required so only one party wins effective authority.
 
-### 5.4. Ngữ cảnh và trạng thái nghiệp vụ
+### 5.4. Context and Business State
 
-Challenge phải ràng buộc nội dung người dùng đã xác nhận. Với phiếu cấp quyền, gồm người nhận, tài nguyên, vai trò, thời hạn, phiên bản và vòng phê duyệt.
+A challenge must bind to the content the user confirmed. For an access grant ticket, this includes grantee, resource, role, duration, version, and approval cycle.
 
-Nếu người nhận đổi từ user-31 sang user-72 hoặc vai trò đổi từ READER sang ADMIN, challenge cũ không được tiếp tục hợp lệ.
+If the grantee changes from `user-31` to `user-72` or the role changes from `READER` to `ADMIN`, the old challenge must no longer be valid.
 
-Sau khi phiếu đã được phê duyệt, một nonce mới hoặc idempotency key mới cũng không được làm phiếu phê duyệt thêm lần nữa. Đây là lớp ràng buộc nghiệp vụ, độc lập với phát hiện request trùng.
+Once a ticket is approved, even a fresh nonce or fresh idempotency key must not approve the ticket again. This is a business constraint layer independent of duplicate request detection.
 
-### 5.5. Idempotency để hỗ trợ retry an toàn
+### 5.5. Idempotency to Support Safe Retries
 
-Client cần một khóa ổn định cho cùng ý định trong khoảng được phép retry. Server lưu fingerprint của nội dung nghiệp vụ và kết quả tương ứng.
+Clients need a stable key for the same intent within the permitted retry window. The server stores a fingerprint of the business content and the corresponding outcome.
 
-Fingerprint nên chứa các dữ liệu làm thay đổi tác động: phiếu, vòng, phiên bản, người nhận, tài nguyên, vai trò và thời hạn. Metadata có thể thay đổi khi retry, như chữ ký mới hoặc timestamp vận chuyển mới, không nên làm biến đổi fingerprint của cùng ý định.
+The fingerprint should include data that alters effects: ticket, cycle, version, grantee, resource, role, and duration. Metadata that can vary on retry, such as a fresh signature or fresh transport timestamp, should not alter the fingerprint of the same intent.
 
-Quy tắc chuẩn hóa fingerprint cần có phiên bản và không mơ hồ về kiểu dữ liệu. Từ chối JSON có khóa trùng hoặc biểu diễn không được hợp đồng chấp nhận, thay vì để hai parser hiểu khác nhau.
+Fingerprint canonicalization rules must be versioned and unambiguous regarding data types. Reject JSON with duplicate keys or representations not accepted by the contract, rather than letting two parsers interpret them differently.
 
-Cùng khóa và cùng fingerprint có thể trả trạng thái cũ nếu người gọi hiện tại được phép xem. Cùng khóa nhưng nội dung khác phải bị từ chối, không cập nhật âm thầm nội dung đã gắn với khóa.
+Same key and same fingerprint may return the prior state if the current caller is permitted to view it. Same key with different payload must be rejected, never silently updating the content bound to the key.
 
-## 6. Đặc tả vòng đời challenge và thao tác
+## 6. Specifying Challenge and Operation Lifecycle
 
-### 6.1. Cấp challenge
+### 6.1. Issuing a Challenge
 
-Trước khi cấp challenge, server phải xác thực và kiểm tra quyền yêu cầu phê duyệt. Dữ liệu cần xác nhận được lấy từ trạng thái server, không chỉ từ bản sao do client gửi.
+Before issuing a challenge, the server must authenticate and verify permission to request approval. Content to be confirmed is fetched from server state, not solely from a client-sent copy.
 
-Challenge cần gắn với:
+The challenge must bind to:
 
 ```text
 tenant + approver + request + cycle + expected_version
@@ -210,55 +210,55 @@ tenant + approver + request + cycle + expected_version
 + purpose + issued_at + expires_at
 ```
 
-Có thể lưu ngữ cảnh ở server hoặc bảo vệ bằng một cấu trúc đã xác định. Nếu cấu trúc tự chứa chỉ có chữ ký và hạn dùng, vẫn cần cơ chế tiêu thụ một lần khi yêu cầu nghiệp vụ đòi hỏi.
+Context can be stored server-side or protected by a defined structure. If a self-contained structure only has a signature and expiration, a single-use consumption mechanism is still needed when business rules require it.
 
-Việc cấp challenge không tự cấp quyền truy cập dữ liệu cho người nhận. Tác động chỉ xảy ra sau bước phê duyệt hợp lệ.
+Issuing a challenge does not itself grant data access to the grantee. Effects occur only after a valid approval step.
 
-### 6.2. Các trạng thái tối thiểu
+### 6.2. Minimum States
 
 ```mermaid
 stateDiagram-v2
     [*] --> ISSUED
-    ISSUED --> CONSUMED: Phê duyệt hợp lệ và commit
-    ISSUED --> EXPIRED: Hết hạn
-    ISSUED --> INVALIDATED: Nội dung hoặc quyền liên quan thay đổi
-    ISSUED --> INVALIDATED: Vượt chính sách thử sai
+    ISSUED --> CONSUMED: Valid approval and commit
+    ISSUED --> EXPIRED: Expired
+    ISSUED --> INVALIDATED: Related content or permissions changed
+    ISSUED --> INVALIDATED: Failed attempt limit exceeded
     CONSUMED --> [*]
     EXPIRED --> [*]
     INVALIDATED --> [*]
 ```
 
-Mô hình này giả định tiêu thụ và tác động trong cùng transaction. Nếu kiến trúc cần trạng thái đang xử lý, phải bổ sung trạng thái bền vững và quy tắc phục hồi. Không xóa cờ đang xử lý rồi cho chạy lại khi chưa biết tác động đã xảy ra hay chưa.
+This model assumes consumption and effect happen in the same transaction. If the architecture requires an in-progress state, durable state and recovery rules must be added. Do not clear an in-progress flag and allow re-execution when it is unknown whether the effect occurred.
 
-### 6.3. Khi request thất bại
+### 6.3. When a Request Fails
 
-Đặc tả phải phân biệt:
+The specification must distinguish:
 
-- Thất bại trước tác động, transaction đã rollback hoàn toàn.
-- Tác động đã commit nhưng phản hồi bị mất.
-- Kết quả chưa rõ vì lỗi giữa các hệ thống.
-- Dữ liệu hoặc quyền không còn hợp lệ.
-- Bằng chứng sai do thử đoán hoặc sửa nội dung.
+- Failure before effect, with the transaction completely rolled back.
+- Effect committed, but the response was lost.
+- Unclear outcome due to cross-system failure.
+- Data or permissions no longer valid.
+- Invalid evidence due to guessing or tampered content.
 
-Không coi mọi HTTP lỗi là “chưa thực hiện”. Client cần dùng khóa cũ hoặc endpoint tra cứu để phân biệt kết quả.
+Do not treat every HTTP error as "not executed." Clients need the old key or a lookup endpoint to distinguish outcomes.
 
-Trong ví dụ, rollback toàn bộ tác động cho phép retry với cùng ý định nếu challenge vẫn hợp lệ và chưa bị vô hiệu hóa. Tác động đã commit phải được nhận diện qua bản ghi kết quả, không được chạy lại.
+In the example, full rollback of effects allows retrying with the same intent if the challenge remains valid and uninvalidated. Committed effects must be recognized via the outcome record and not re-executed.
 
-Lượt thử sai bằng chứng cần được tính và giới hạn theo chính sách riêng. Không để request chưa xác thực tùy ý tiêu thụ challenge của người khác bằng cách chỉ biết định danh công khai.
+Failed evidence attempts must be counted and limited per separate policy. Do not let unauthenticated requests arbitrarily consume someone else's challenge merely by knowing a public identifier.
 
-## 7. Nguyên tử, đồng thời và tác động ngoài hệ thống
+## 7. Atomicity, Concurrency, and External Effects
 
-### 7.1. Đường xử lý trong một cơ sở dữ liệu
+### 7.1. Processing Path Within One Database
 
-Một thiết kế có thể dùng transaction để gắn các thay đổi:
+A design can use a transaction to bind changes:
 
-- Bản ghi idempotency.
-- Trạng thái challenge đã tiêu thụ.
-- Phiếu chuyển từ PENDING sang APPROVED.
-- Quyền được cấp với thời điểm bắt đầu và kết thúc cố định.
-- Kết quả nghiệp vụ và ý định phát thông báo nếu có.
+- Idempotency record.
+- Consumed challenge state.
+- Ticket transition from `PENDING` to `APPROVED`.
+- Granted access with fixed start and end timestamps.
+- Business outcome and notification intent if applicable.
 
-Logic khái niệm:
+Conceptual logic:
 
 ```text
 authenticate_current_caller()
@@ -286,218 +286,218 @@ commit_transaction()
 return_result()
 ```
 
-Đây là mô tả bất biến, không phải mã có thể chạy trực tiếp. Thiết kế phải xử lý tranh chấp, timeout và rollback thật sự theo công nghệ được chọn.
+This describes invariants, not directly runnable code. The design must handle contention, timeouts, and actual rollbacks per the chosen technology.
 
-Kiểm tra quyền hoặc phiên bản ở ngoài transaction có thể bị thay đổi trước lúc ghi. Cần ràng buộc việc quyết định với trạng thái được bảo vệ tại thời điểm thực thi, thay vì chỉ kiểm tra một lần ở đầu request.
+Permission or version checks outside the transaction can change before writing. Decisions must be bound to state protected at execution time, rather than checked only once at the start of the request.
 
-### 7.2. Ràng buộc độc lập với idempotency key
+### 7.2. Constraints Independent of Idempotency Key
 
-Ngoài khóa idempotency, cần ràng buộc duy nhất theo ý định nghiệp vụ, chẳng hạn:
+Beyond the idempotency key, a unique constraint by business intent is required, such as:
 
 ```text
 UNIQUE (tenant_id, request_id, approval_cycle_id, operation_type)
 ```
 
-Ràng buộc này ngăn tạo nhiều tác động cho một vòng phê duyệt khi người gửi thay idempotency key. Cập nhật trạng thái có điều kiện còn phải ngăn dùng phiên bản cũ hoặc chuyển trạng thái không được phép.
+This constraint prevents creating multiple effects for one approval cycle when the sender changes the idempotency key. Conditional state updates must also prevent using stale versions or disallowed transitions.
 
-Một quyền có thể chỉ có một dòng nhưng vẫn bị gia hạn nhiều lần. Vì vậy, các trường như thời điểm hết hạn phải lấy từ kết quả commit đầu tiên; retry không được tính lại từ thời gian hiện tại.
+A grant may have only one row yet still be extended multiple times. Therefore, fields such as expiration time must come from the initial commit result; retries must not recalculate from current time.
 
-### 7.3. Khi gọi một dịch vụ khác
+### 7.3. When Calling Another Service
 
-Nếu sau phê duyệt phải gọi hệ thống cấp quyền bên ngoài, không thể suy ra “chỉ một lần” từ transaction cục bộ.
+If approval must subsequently call an external authorization system, "at most once" cannot be inferred from a local transaction.
 
-Có thể lưu ý định gọi trong outbox cùng transaction, sau đó chuyển tiếp bằng operation ID ổn định. Bên nhận phải chống trùng tác động theo operation ID, hoặc có giao thức đối soát xử lý trạng thái chưa rõ.
+The call intent can be stored in an outbox within the same transaction, then forwarded using a stable operation ID. The receiver must deduplicate effects by operation ID, or have a reconciliation protocol for unclear states.
 
-Nếu nhà cung cấp không hỗ trợ idempotency và không thể tra cứu kết quả chắc chắn, yêu cầu phải nêu giới hạn và cách xử lý thủ công hoặc bù trừ. Không tự gửi lại vô hạn sau một timeout có thể đã tạo tác động.
+If the provider does not support idempotency and outcomes cannot be reliably queried, the requirements must document the limitation and manual handling or compensation workflows. Do not endlessly retry after a timeout that may already have created effects.
 
-### 7.4. Nhiều replica, nhiều vùng và sự cố kho trạng thái
+### 7.4. Multiple Replicas, Multiple Regions, and State Store Outages
 
-Trạng thái chống phát lại phải bảo vệ mọi điểm có thể tạo tác động. Nếu hai vùng đều chấp nhận một challenge mà chưa chia sẻ trạng thái tiêu thụ, hai tác động có thể xảy ra.
+Replay protection state must guard every point capable of producing effects. If two regions both accept a challenge without sharing consumption state, two effects can occur.
 
-Với thao tác nhạy cảm, lựa chọn có thể là kho nhất quán phù hợp, một vùng có thẩm quyền xử lý hoặc cơ chế phối hợp tương đương. Khi không xác minh được trạng thái, không thực thi mới theo giả định rằng challenge chưa dùng.
+For sensitive operations, options include an appropriately consistent store, a single authoritative processing region, or equivalent coordination. When state cannot be verified, do not execute anew under the assumption that the challenge is unused.
 
-Nếu phục hồi từ backup làm mất bản ghi tiêu thụ nhưng giữ lại tác động bên ngoài, challenge cũ có thể có vẻ chưa dùng. Quy trình phục hồi cần đối soát trạng thái nghiệp vụ và nguồn tác động, không chỉ nạp lại cache nonce.
+If restoring from backup loses consumption records while preserving external effects, old challenges may appear unused. Recovery procedures must reconcile business state and effect sources, not merely reload a nonce cache.
 
-## 8. Thời hạn lưu và tác động của việc dọn dữ liệu
+## 8. Retention Windows and Impact of Data Cleanup
 
-Có ba khoảng khác nhau:
+There are three distinct durations:
 
-| Khoảng | Mục đích |
+| Duration | Purpose |
 | --- | --- |
-| Thời hạn bằng chứng | Giới hạn thời gian được dùng để ủy quyền lần đầu |
-| Cửa sổ idempotency | Khoảng hỗ trợ gửi lại và trả kết quả cũ theo hợp đồng |
-| Thời hạn dấu vết nghiệp vụ | Giữ ràng buộc thao tác đã hoàn tất, audit và chống tái thực hiện |
+| Evidence lifetime | Limits the window in which evidence can be used for initial authorization |
+| Idempotency window | Window supporting retries and returning old outcomes per contract |
+| Business trail retention | Preserves completed operation constraints, audit, and prevents re-execution |
 
-Ví dụ challenge có hạn hai phút; khóa idempotency hỗ trợ retry 24 giờ. Điều đó không có nghĩa sau 24 giờ có thể phê duyệt lại vòng cũ.
+For example, a challenge expires in two minutes; the idempotency key supports retries for 24 hours. That does not mean after 24 hours the old cycle can be approved again.
 
-Khi dọn bản ghi idempotency, trạng thái phiếu và ràng buộc tác động vẫn phải ngăn thực hiện lại. Challenge hết hạn phải bị từ chối dù bản ghi chi tiết đã được dọn; không xem “không tìm thấy” là “chưa dùng và hợp lệ”.
+When purging idempotency records, ticket state and effect constraints must still prevent re-execution. Expired challenges must be rejected even if detailed records were purged; do not treat "not found" as "unused and valid."
 
-Với nonce trong request có chữ ký, thời hạn giữ phải bao phủ toàn bộ khoảng mà request đó còn có thể được chấp nhận, cộng sai lệch và cơ chế đồng bộ đã công bố. Xóa nonce sớm hơn trong khi chữ ký vẫn hợp lệ sẽ mở lại cơ hội replay.
+For nonces in signed requests, retention must cover the entire window in which the request remains acceptable, plus clock skew and declared synchronization mechanisms. Deleting nonces earlier while signatures remain valid reopens replay opportunities.
 
-Không tái sử dụng ID của phiếu hoặc vòng phê duyệt đã kết thúc. Nếu chính sách dữ liệu yêu cầu xóa nội dung nhạy cảm, có thể cần dấu vết tối thiểu hoặc thiết kế định danh không thể hồi sinh thao tác; phải phân tích riêng để không giữ dữ liệu vượt nhu cầu.
+Do not reuse IDs of closed tickets or approval cycles. If data policies require deleting sensitive content, a minimal trail or identifier design that cannot resurrect operations may be needed; analyze separately so data is not retained beyond necessity.
 
-## 9. Các trường hợp mở rộng thường gặp
+## 9. Common Extension Cases
 
-### 9.1. Webhook và giao lại thông điệp
+### 9.1. Webhooks and Message Redelivery
 
-Đối với webhook, cần phân biệt:
+For webhooks, distinguish:
 
-- Định danh sự kiện nghiệp vụ.
-- Định danh một lần giao.
-- Chữ ký, nonce và timestamp của lần giao.
+- Business event identifier.
+- Delivery attempt identifier.
+- Signature, nonce, and timestamp of the delivery attempt.
 
-Một sự kiện có thể được giao lại bằng chữ ký mới hoặc timestamp mới. Chống trùng chỉ theo chữ ký sẽ không ngăn xử lý lại cùng sự kiện.
+An event may be redelivered with a new signature or new timestamp. Deduplicating only by signature will not prevent reprocessing the same event.
 
-Định danh sự kiện phải được nguồn đã xác thực bảo vệ và có phạm vi issuer, subscription hoặc tenant phù hợp. Không để một bên chưa được xác thực gửi trước event ID giả rồi chiếm bản ghi chống trùng của sự kiện hợp lệ.
+Event identifiers must be protected by an authenticated source and scoped appropriately by issuer, subscription, or tenant. Do not let an unauthenticated party send a fake event ID beforehand to claim the deduplication record of a legitimate event.
 
-Consumer cần lưu việc nhận và tác động theo giao thức bền vững. Khi broker giao lại sau khi commit nhưng trước acknowledgement, phải trả về trạng thái đã xử lý mà không tạo thêm tác động.
+Consumers must persist receipt and effects via a durable protocol. When a broker redelivers after commit but before acknowledgment, return processed status without creating additional effects.
 
-### 9.2. Token dùng một lần và token truy cập
+### 9.2. Single-Use Tokens vs. Access Tokens
 
-Một token có thời hạn hoặc trường định danh duy nhất chưa tự trở thành token dùng một lần. Muốn dùng một lần phải có trạng thái hoặc giao thức xác nhận đã tiêu thụ phù hợp.
+A token with an expiration or unique identifier field does not automatically become a single-use token. Single use requires state or an appropriate consumption confirmation protocol.
 
-Token truy cập thông thường có thể được thiết kế cho nhiều request. Không áp dụng quy tắc tiêu thụ một lần cho mọi token rồi xem đó là cùng một yêu cầu. Cần xác định loại token, mục đích và tác động cần giới hạn.
+Standard access tokens may be designed for multiple requests. Do not apply single-use consumption rules to every token and treat them as the same requirement. Identify token type, purpose, and effects to restrict.
 
-Chống replay bằng chứng cũ cũng không bảo đảm người dùng hợp lệ thắng trong một cuộc đua với bên đã lấy được bằng chứng. Giới hạn một lần chỉ bảo đảm số lần có hiệu lực theo thiết kế; cần bảo vệ secret và ràng buộc ngữ cảnh để giảm nguy cơ dùng trái phép trước.
+Replay protection on old evidence also does not guarantee the legitimate user wins a race against someone who intercepted the evidence. Single-use limits only bound valid uses per design; protect secrets and bind context to reduce unauthorized initial use.
 
-### 9.3. Counter hoặc sequence number
+### 9.3. Counters or Sequence Numbers
 
-Số thứ tự có thể hỗ trợ phát hiện thông điệp cũ nhưng phải có quy tắc đồng thời, mất gói, sai thứ tự và khôi phục trạng thái.
+Sequence numbers can help detect stale messages, but require rules for concurrency, packet loss, out-of-order delivery, and state recovery.
 
-Chỉ chấp nhận số lớn hơn giá trị cuối có thể loại nhầm thông điệp đến trễ hợp lệ. Nếu dùng cửa sổ chống phát lại, cần định nghĩa kích thước cửa sổ, cách đánh dấu số đã nhận và điều kiện hết cửa sổ. Không áp dụng tùy tiện cơ chế của một giao thức sang quy trình nghiệp vụ có ngữ nghĩa khác.
+Accepting only numbers strictly greater than the last value may falsely drop valid delayed messages. If using a replay-protection window, define window size, how received numbers are marked, and window expiration conditions. Do not arbitrarily apply a protocol mechanism to a business workflow with different semantics.
 
-### 9.4. TLS early data
+### 9.4. TLS Early Data
 
-TLS bảo vệ đường truyền, nhưng HTTP được gửi trong early data có rủi ro replay riêng. RFC 8470 mô tả vấn đề và cơ chế xử lý early data trong HTTP. [Nguồn: RFC 8470 — Using Early Data in HTTP](https://www.rfc-editor.org/rfc/rfc8470.html).
+TLS protects transport, but HTTP sent in early data carries specific replay risks. RFC 8470 describes the issue and handling mechanisms for early data in HTTP. [Source: RFC 8470 — Using Early Data in HTTP](https://www.rfc-editor.org/rfc/rfc8470.html).
 
-Với endpoint phê duyệt trong ví dụ, chính sách là không thực thi thao tác thay đổi quyền từ early data. Cần bảo đảm thông tin về early data được xử lý đúng qua các proxy đáng tin cậy; client không được tự khai báo header để quyết định đường bảo mật.
+For the approval endpoint in this example, the policy is not to execute permission-changing operations from early data. Ensure early-data signaling is handled accurately through trusted proxies; clients must not self-declare headers to dictate security paths.
 
-Kiểm soát ở tầng truyền không thay thế các bất biến chống lặp tác động trong ứng dụng.
+Transport-layer controls do not replace application-level deduplication invariants.
 
-## 10. Bộ yêu cầu mẫu có thể nghiệm thu
+## 10. Sample Acceptable Requirements Set
 
-### RP-001 — Phạm vi và tác động
+### RP-001 — Scope and Effects
 
-Mọi đường phê duyệt, gồm API công khai, API nội bộ, worker và công cụ quản trị, phải bảo đảm một vòng phê duyệt chỉ tạo tối đa một tác động cấp quyền có hiệu lực.
+Every approval path, including public APIs, internal APIs, workers, and admin tools, must ensure one approval cycle produces at most one effective access grant effect.
 
-Tác động gồm tạo quyền, đặt thời điểm hết hạn và phát lệnh cấp quyền sang hệ thống khác. Gửi lại không được gia hạn hoặc nhân đôi bất kỳ phần nào đã nằm trong thao tác được phê duyệt.
+Effects include creating the grant, setting the expiration timestamp, and emitting grant commands to other systems. Resubmission must not extend or duplicate any part of the approved operation.
 
-### RP-002 — Challenge và ràng buộc nội dung
+### RP-002 — Challenge and Content Binding
 
-Challenge được cấp sau xác thực và kiểm tra quyền; có ít nhất 128 bit ngẫu nhiên theo chính sách ví dụ; thời hạn tối đa 120 giây từ lúc server cấp.
+Challenges are issued after authentication and authorization; contain at least 128 bits of randomness per example policy; and expire at most 120 seconds after server issuance.
 
-Challenge ràng buộc tenant, người phê duyệt, phiếu, vòng, phiên bản, người nhận, tài nguyên, vai trò, thời hạn và mục đích. Client không được sửa thời hạn hoặc đổi một trường có ý nghĩa mà vẫn dùng bằng chứng cũ.
+Challenges bind tenant, approver, ticket, cycle, version, grantee, resource, role, duration, and purpose. Clients must not modify expiration or alter any meaningful field while reusing old evidence.
 
-Khi nội dung quan trọng thay đổi, challenge cũ bị vô hiệu hóa. Challenge không tồn tại, đã tiêu thụ, hết hạn hoặc sai ngữ cảnh không được tạo tác động mới.
+When material content changes, old challenges are invalidated. Nonexistent, consumed, expired, or wrong-context challenges must not create new effects.
 
-### RP-003 — Điểm kiểm tra thời gian và quyền
+### RP-003 — Time and Permission Checkpoints
 
-Quyền hiện tại, trạng thái phiếu và hạn challenge được kiểm tra tại điểm quyết định nguyên tử gắn với chuyển trạng thái, không chỉ tại lúc HTTP request bắt đầu.
+Current permissions, ticket state, and challenge expiration are checked at the atomic decision point tied to the state transition, not only when the HTTP request starts.
 
-Challenge phải còn hạn ở điểm quyết định đó; thời điểm bằng đúng hạn bị từ chối. Không kéo dài thời hạn vì request đã xếp hàng hoặc đã vượt qua một bước kiểm tra trước.
+The challenge must remain unexpired at that decision point; exact expiration time is rejected. Do not extend expiration because a request was queued or passed an earlier check.
 
-Nếu chưa thể xác minh quyền, thời gian hoặc trạng thái tiêu thụ đáng tin cậy, không phê duyệt mới. Cần có phản hồi ổn định và metric lý do từ chối, thay vì tạm bỏ kiểm tra để duy trì thông lượng.
+If permissions, time, or consumption state cannot be reliably verified, do not approve anew. Provide stable responses and rejection-reason metrics rather than temporarily skipping checks to preserve throughput.
 
-### RP-004 — Retry và idempotency
+### RP-004 — Retries and Idempotency
 
-Endpoint hỗ trợ idempotency key tối đa 128 ký tự ASCII theo định dạng đã công bố và cửa sổ tra cứu kết quả 24 giờ.
+The endpoint supports idempotency keys up to 128 ASCII characters per published format and a 24-hour result lookup window.
 
-Cùng khóa trong cùng phạm vi và cùng fingerprint phải trả trạng thái tương ứng với thao tác cũ, không tạo tác động mới. Cùng khóa nhưng fingerprint khác phải trả lỗi xung đột theo hợp đồng.
+Same key within the same scope and same fingerprint must return status corresponding to the prior operation without creating new effects. Same key with different fingerprint must return a conflict error per contract.
 
-Nhánh trả kết quả cũ là nhánh tra cứu, vẫn yêu cầu xác thực hợp lệ và quyền hiện tại để xem kết quả. Challenge đã tiêu thụ hoặc hết hạn không được dùng để ủy quyền thêm; việc trả kết quả cũ không gia hạn challenge hay quyền đã cấp.
+The path returning old results is a lookup path, still requiring valid authentication and current read permissions to view the result. Consumed or expired challenges must not authorize further actions; returning old results does not extend the challenge or granted access.
 
-Nếu request đang xử lý chưa có kết quả cuối, trả trạng thái đang xử lý hoặc cho phép tra cứu theo hợp đồng; không tạo một lần thực thi song song khác.
+If an in-progress request has no final outcome yet, return processing status or allow lookup per contract; do not start a parallel execution.
 
-### RP-005 — Nguyên tử và đồng thời
+### RP-005 — Atomicity and Concurrency
 
-Kiểm tra chưa dùng, tiêu thụ challenge, chuyển trạng thái phiếu, tạo tác động cục bộ và lưu kết quả phải nằm trong cùng transaction hoặc giao thức có bất biến tương đương đã được chứng minh.
+Checking unused status, consuming the challenge, transitioning ticket state, creating local effects, and persisting the result must reside in the same transaction or a protocol with proven equivalent invariants.
 
-Với 100 request đồng thời qua ít nhất ba replica cho cùng một vòng phê duyệt, chỉ một lần chuyển trạng thái và một tác động được commit. Điều này phải giữ cả khi request dùng cùng khóa lẫn nhiều idempotency key khác nhau.
+With 100 concurrent requests across at least three replicas for the same approval cycle, only one state transition and one effect commit. This must hold whether requests share the same key or use different idempotency keys.
 
-Với lỗi sau commit trước phản hồi, gửi lại phải nhận diện kết quả trước đó. Với rollback hoàn toàn trước tác động, chính sách retry phải không tạo trạng thái tiêu thụ mồ côi không thể phục hồi.
+For failures after commit before response, resubmission must recognize the prior outcome. For full rollback prior to effects, retry policies must not leave unrecoverable orphaned consumed states.
 
-### RP-006 — Ranh giới hệ thống và lưu giữ
+### RP-006 — System Boundaries and Retention
 
-Bản ghi chống trùng có hiệu lực trên mọi replica và đường thực thi. Nếu hai vùng không thể phối hợp để giữ bất biến, chỉ vùng có thẩm quyền được tạo tác động hoặc thao tác phải bị từ chối theo chính sách sự cố.
+Deduplication records apply across all replicas and execution paths. If two regions cannot coordinate to preserve invariants, only the authoritative region may create effects, or the operation must be rejected per incident policy.
 
-Không dọn trạng thái bảo vệ khi bằng chứng còn có thể được chấp nhận. Sau khi hết cửa sổ idempotency, ràng buộc nghiệp vụ vẫn ngăn thực hiện lại vòng cũ.
+Do not purge protective state while evidence may still be accepted. After the idempotency window expires, business constraints must still prevent re-executing the old cycle.
 
-Sau restart, failover và restore, không được coi bằng chứng đã dùng là bằng chứng mới. Bài kiểm thử phải gồm đối soát tác động cục bộ và bên ngoài nếu có.
+After restart, failover, and restore, used evidence must not be treated as fresh. Tests must include reconciling local and external effects if applicable.
 
-### RP-007 — Lỗi, giới hạn và quan sát
+### RP-007 — Errors, Limits, and Observability
 
-API dùng mã lỗi ứng dụng ổn định cho bằng chứng hết hạn, sai ngữ cảnh, xung đột idempotency, trạng thái nghiệp vụ không phù hợp và kho kiểm tra không khả dụng. Ánh xạ HTTP phải được công bố; không tiết lộ trạng thái của tenant khác hoặc sự tồn tại của challenge ngoài phạm vi quyền.
+The API uses stable application error codes for expired evidence, wrong context, idempotency conflict, unsuitable business state, and unavailable state store. HTTP mappings must be published; do not disclose state of other tenants or existence of challenges outside authorized scope.
 
-Ví dụ chính sách giới hạn tối đa năm lần thử bằng chứng sai cho một challenge của chủ thể đã xác thực trước khi vô hiệu hóa; việc cấp challenge mới cũng phải có hạn mức. Không cho request vô danh tùy ý đốt hạn mức của challenge người khác.
+Example policy limits at most five invalid evidence attempts for an authenticated subject's challenge before invalidating; issuing new challenges must also be rate-limited. Do not let anonymous requests arbitrarily burn quota on others' challenges.
 
-Ghi sự kiện về từ chối replay, xung đột fingerprint, tranh chấp đồng thời và lỗi kho trạng thái. Không ghi raw token, secret, toàn bộ challenge hoặc chữ ký có thể bị lợi dụng lại. Sự kiện chẩn đoán có thể tổng hợp theo ngân sách, trong khi audit bắt buộc phải được lưu theo chính sách riêng.
+Log replay rejections, fingerprint conflicts, concurrency contention, and state store errors. Do not log raw tokens, secrets, full challenges, or signatures that could be reused. Diagnostic events may be aggregated within budget, while mandatory audit must be persisted per separate policy.
 
-## 11. Kiến trúc kiểm soát và bằng chứng kiểm thử
+## 11. Control Architecture and Test Evidence
 
-### 11.1. Các điểm kiểm soát
+### 11.1. Checkpoints
 
 ```mermaid
 flowchart TD
-    A[Client hoặc producer] --> B[Xác thực và kiểm tra toàn vẹn]
-    B --> C[Kiểm tra schema và giới hạn đầu vào]
-    C --> D[Quyền hiện tại và phạm vi tenant]
-    D --> E[Giao dịch: khóa, fingerprint, trạng thái nghiệp vụ]
-    E -->|Đã có kết quả hợp lệ| R[Trả kết quả cũ theo quyền tra cứu]
-    E -->|Bằng chứng hợp lệ và chưa dùng| F[Tiêu thụ và commit tác động]
-    E -->|Trùng, hết hạn, sai ngữ cảnh| X[Từ chối không tạo tác động]
-    F --> O[Outbox nếu có chuyển tiếp]
-    O --> P[Bên nhận chống trùng theo operation ID]
-    B -.-> L[Audit và metric có ngân sách]
+    A[Client or producer] --> B[Authentication and integrity verification]
+    B --> C[Schema and input limit validation]
+    C --> D[Current permissions and tenant scope]
+    D --> E[Transaction: lock, fingerprint, business state]
+    E -->|Valid prior result exists| R[Return prior result per lookup permissions]
+    E -->|Valid unused evidence| F[Consume and commit effects]
+    E -->|Duplicate, expired, wrong context| X[Reject without creating effects]
+    F --> O[Outbox if forwarding]
+    O --> P[Receiver deduplicates by operation ID]
+    B -.-> L[Budgeted audit and metrics]
     E -.-> L
     F -.-> L
 ```
 
-Thứ tự tối ưu hóa có thể thay đổi, nhưng không được làm mất bất biến. Ví dụ, có thể kiểm tra hình dạng đầu vào sớm để giảm chi phí; không được trả một kết quả nhạy cảm từ cache idempotency trước xác thực và phân quyền.
+Optimization order may vary, provided invariants are preserved. For example, input shape may be checked early to reduce cost; sensitive results must not be returned from an idempotency cache prior to authentication and authorization.
 
-### 11.2. Ma trận nghiệm thu
+### 11.2. Acceptance Matrix
 
-| Mã | Yêu cầu | Kịch bản | Kết quả cần chứng minh |
+| ID | Requirement | Scenario | Outcome to Prove |
 | --- | --- | --- | --- |
-| T-01 | RP-001, RP-004 | Gửi lại request đã thành công với cùng khóa | Không thêm tác động, không thay thời hạn quyền |
-| T-02 | RP-001, RP-005 | Cùng ý định nhưng nhiều nonce hoặc khóa mới | Bất biến vòng phê duyệt vẫn giữ |
-| T-03 | RP-002 | Đổi tenant, người nhận, tài nguyên, vai trò, thời hạn hoặc phiên bản | Bằng chứng cũ không áp dụng cho nội dung mới |
-| T-04 | RP-003 | Ngay trước, đúng và sau hạn; request chờ đến khi hết hạn | Quyết định tại đúng điểm kiểm tra cuối, không theo thời điểm nhận ban đầu |
-| T-05 | RP-004 | Cùng khóa nhưng fingerprint khác | Từ chối xung đột, không ghi đè thao tác cũ |
-| T-06 | RP-005 | 100 request đồng thời qua nhiều replica | Một tác động commit; các request còn lại không chạy tác động mới |
-| T-07 | RP-005 | Tiến trình chết trước commit, sau commit trước phản hồi | Rollback hoặc tra cứu kết quả đúng; không mất dấu tiêu thụ |
-| T-08 | RP-003, RP-004 | Thu hồi quyền sau khi cấp challenge; đọc kết quả bằng danh tính khác | Không phê duyệt hoặc lộ kết quả vượt quyền |
-| T-09 | RP-006 | Kho trạng thái lỗi, phân vùng mạng, failover | Không mở đường chấp nhận không kiểm soát |
-| T-10 | RP-006 | Dọn idempotency, restart và restore bản sao cũ | Không hồi sinh vòng hoặc challenge đã dùng |
-| T-11 | Phạm vi webhook | Giao lại cùng event ID bằng chữ ký hoặc lần giao mới | Không tạo thêm tác động nghiệp vụ |
-| T-12 | Toàn vẹn thông điệp | Chữ ký đúng nhưng body không khớp digest, sai đích nhận hoặc phương thức | Từ chối trước tác động |
-| T-13 | Early data | Request phê duyệt đi qua đường early data và proxy | Không thực thi thay đổi quyền từ đường bị cấm |
-| T-14 | RP-007 | Flood khóa mới hoặc thử challenge sai | Hạn mức có hiệu lực; log không làm cạn tài nguyên hoặc lộ bằng chứng |
+| T-01 | RP-001, RP-004 | Resend succeeded request with same key | No additional effects, grant expiration unchanged |
+| T-02 | RP-001, RP-005 | Same intent with multiple nonces or new keys | Approval cycle invariant still holds |
+| T-03 | RP-002 | Change tenant, grantee, resource, role, duration, or version | Old evidence does not apply to new content |
+| T-04 | RP-003 | Just before, at, and after expiry; queued request past expiry | Decided at final checkpoint, not initial receipt time |
+| T-05 | RP-004 | Same key with different fingerprint | Reject conflict, does not overwrite old operation |
+| T-06 | RP-005 | 100 concurrent requests across multiple replicas | One effect commits; remaining requests run no new effects |
+| T-07 | RP-005 | Process dies before commit, or after commit before response | Proper rollback or result lookup; consumption trail not lost |
+| T-08 | RP-003, RP-004 | Revoke permissions after issuing challenge; read result as another identity | No unauthorized approval or result disclosure |
+| T-09 | RP-006 | State store failure, network partition, failover | No uncontrolled acceptance path opened |
+| T-10 | RP-006 | Idempotency cleanup, restart, and restore from old backup | Does not resurrect used cycle or challenge |
+| T-11 | Webhook scope | Redeliver same event ID with fresh signature or delivery attempt | Creates no additional business effects |
+| T-12 | Message integrity | Valid signature, but body mismatches digest, wrong target, or method | Rejected before effects |
+| T-13 | Early data | Approval request sent over early data through proxy | Does not execute permission changes via prohibited path |
+| T-14 | RP-007 | Flood new keys or guess invalid challenges | Limits effective; logs do not exhaust resources or leak evidence |
 
-Đếm số HTTP thành công không đủ để chứng minh chống replay. Cần kiểm tra số lần chuyển trạng thái, số quyền tạo ra, thời hạn cuối, số lệnh outbox và tác động tại bên nhận.
+Counting HTTP success codes is insufficient to prove replay protection. Verify state transition counts, created grants, final expiration timestamps, outbox command counts, and effects at receivers.
 
-Hồ sơ kiểm thử cần giữ phiên bản chính sách, topology, danh tính thử, dữ liệu đầu vào đã ẩn phần nhạy cảm, thời điểm, lỗi được tiêm và trạng thái trước sau. Đối chiếu log với dữ liệu commit để phát hiện request bị báo lỗi nhưng đã tạo tác động.
+Test records must capture policy version, topology, test identities, redacted inputs, timestamps, injected faults, and before/after states. Cross-check logs against committed data to detect requests that returned errors yet created effects.
 
-## 12. Sai lầm thường gặp và duy trì yêu cầu
+## 12. Common Pitfalls and Maintaining Requirements
 
-| Sai lầm | Vì sao thiếu | Điều cần bổ sung |
+| Pitfall | Why It Is Insufficient | What to Add |
 | --- | --- | --- |
-| “Có HTTPS nên không replay được” | Đầu cuối, producer hoặc đường retry vẫn có thể gửi lại | Ràng buộc tác động trong ứng dụng |
-| “Chữ ký đúng là cho chạy” | Chữ ký cũ có thể vẫn đúng | Hạn dùng, ngữ cảnh, tiêu thụ một lần và trạng thái |
-| “Timestamp trong năm phút là đủ” | Có thể replay nhiều lần trong cửa sổ | Nonce hoặc cơ chế chống trùng phù hợp |
-| “Nonce ngẫu nhiên nên không cần lưu” | Tính ngẫu nhiên không chứng minh chưa dùng | Trạng thái tiêu thụ và kiểm tra nguyên tử |
-| “Idempotency key mới là thao tác mới” | Người gửi có thể đổi khóa để vượt ràng buộc | Khóa nghiệp vụ và chuyển trạng thái hợp lệ |
-| “GET kiểm tra rồi POST thực hiện” | Trạng thái có thể đổi giữa hai bước | Kiểm tra lại gắn với thời điểm tạo tác động |
-| “Cache hết TTL thì coi là mới” | Có thể hồi sinh bằng chứng hoặc ý định cũ | Hạn dùng và dấu vết nghiệp vụ độc lập |
-| “Webhook đổi chữ ký thì không trùng” | Cùng sự kiện có thể được ký lại | Định danh sự kiện ổn định và nguồn đáng tin |
-| “HTTP lỗi nghĩa là chưa thực hiện” | Commit có thể xảy ra trước lúc mất phản hồi | Tra cứu kết quả và xử lý trạng thái chưa rõ |
-| “Bật lại bỏ kiểm tra khi kho lỗi” | Sự cố hạ tầng trở thành đường vượt bảo mật | Chính sách từ chối hoặc điều phối an toàn đã định nghĩa |
+| "HTTPS prevents replay" | Endpoints, producers, or retry paths can still resend | Application-level effect binding |
+| "Valid signature means run it" | Old signatures may still be valid | Expiration, context, single consumption, and state |
+| "Five-minute timestamp is enough" | Can replay multiple times within window | Nonce or appropriate deduplication |
+| "Random nonce needs no storage" | Randomness does not prove unused status | Consumption state and atomic check |
+| "New idempotency key means new operation" | Sender can change key to bypass constraints | Business keys and valid state transitions |
+| "GET checks then POST executes" | State can change between the two steps | Re-check bound to effect creation time |
+| "Expired cache TTL means fresh" | Can resurrect old evidence or intents | Independent expiration and business trails |
+| "Webhook changed signature so not duplicate" | Same event can be re-signed | Stable event ID and trusted source |
+| "HTTP error means not executed" | Commit may occur before response loss | Result lookup and unclear state handling |
+| "Fallback to skipping checks on store outage" | Infrastructure outage becomes a security bypass | Defined rejection or safe coordination policy |
 
-Ở bước phân tích, liệt kê thao tác nhạy cảm và bất biến phải giữ khi request hoặc event xuất hiện nhiều lần. Xác định cả tác động phụ như gia hạn, thông báo và lệnh sang hệ thống khác.
+During analysis, list sensitive operations and invariants to preserve when requests or events appear repeatedly. Identify side effects such as extensions, notifications, and commands to other systems.
 
-Ở bước thiết kế, chốt phạm vi khóa, nội dung được ràng buộc, thời hạn, giao thức nguyên tử, quyền tra cứu và hành vi khi mất kho trạng thái. Không để API cũ hoặc công cụ vận hành trở thành đường bỏ qua cùng bất biến.
+During design, lock down key scopes, bound content, expirations, atomic protocols, lookup permissions, and state-store failure behavior. Do not let legacy APIs or operational tools bypass the same invariants.
 
-Ở bước triển khai, quản lý cấu hình và phiên bản chuẩn hóa, kiểm tra quyền ở server, ràng buộc duy nhất tại nơi commit và dữ liệu phục hồi có thể đối soát. Thay đổi khóa ký không được xóa lịch sử thao tác đã có hiệu lực.
+During implementation, manage configuration and canonicalization versions, server-side authorization, unique constraints at commit points, and reconcilable recovery data. Rotating signing keys must not erase history of effective operations.
 
-Ở bước kiểm thử và vận hành, theo dõi replay bị từ chối, xung đột và trạng thái đang xử lý lâu. Dùng kiểm thử đồng thời, lỗi giữa các bước và phục hồi để chứng minh kết quả; không chỉ thử gửi cùng request hai lần tuần tự.
+During testing and operations, monitor rejected replays, conflicts, and long-running processing states. Use concurrency tests, mid-step faults, and recovery drills to prove outcomes; do not merely send the same request twice sequentially.
 
-Một yêu cầu replay protection đầy đủ cần nối được **rủi ro → ý định nghiệp vụ → bằng chứng và ngữ cảnh → thời hạn → tiêu thụ nguyên tử → tác động chỉ theo chính sách → bằng chứng kiểm thử và phục hồi**. Liên kết này giúp hệ thống hỗ trợ retry hợp lệ mà vẫn ngăn bằng chứng cũ tạo thêm quyền hoặc tác động ngoài ý định.
+A complete replay protection requirement must connect **risk → business intent → evidence and context → expiration → atomic consumption → policy-compliant effects → test and recovery evidence**. This linkage helps the system support legitimate retries while preventing old evidence from granting extra permissions or unintended effects.

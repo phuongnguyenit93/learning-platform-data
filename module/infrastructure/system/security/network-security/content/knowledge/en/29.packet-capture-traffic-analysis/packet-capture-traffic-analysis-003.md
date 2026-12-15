@@ -1,47 +1,47 @@
-# TCP handshake trong bản ghi gói tin: Đọc SYN, SYN/ACK, ACK và tìm nguyên nhân lỗi kết nối
+# TCP Handshake in Packet Captures: Reading SYN, SYN/ACK, ACK and Pinpointing Connection Failures
 
-## 1. Vì sao cần đọc TCP handshake từ packet capture?
+## 1. Why Read the TCP Handshake from a Packet Capture?
 
-Một ứng dụng báo *connection timed out*, VPN đã kết nối nhưng không truy cập được database, load balancer liên tục thấy backend **unhealthy**, hoặc firewall ghi nhận nhiều TCP SYN mà không có phiên hoàn chỉnh. Những tình huống này đòi hỏi người điều tra hiểu **ba bước bắt tay TCP** (*three-way handshake*) trên **bản ghi gói tin**, thay vì chỉ suy từ việc một cổng đang `LISTEN` hoặc từ một dòng log `connection failed`.
+An application reports *connection timed out*, a VPN connects but cannot reach the database, a load balancer repeatedly marks a backend **unhealthy**, or a firewall logs numerous TCP SYNs without completed sessions. These situations require investigators to understand the **TCP three-way handshake** in **packet captures**, rather than merely inferring from a port in `LISTEN` state or a `connection failed` log line.
 
-Khi có capture ở đúng vị trí, ta có thể xác định **ai chủ động mở kết nối, địa chỉ/port thực tế, cờ TCP, số thứ tự và xác nhận, độ trễ quan sát, tùy chọn TCP, retransmission và các phản hồi RST/ICMP**. Khi thiếu một gói, ta phải đánh giá **điểm thu, filter, NAT, đường bất đối xứng và khả năng mất gói trong chính công cụ capture** trước khi kết luận mạng đã drop.
+With a capture placed at the right location, you can determine **who actively initiated the connection, actual addresses/ports, TCP flags, sequence and acknowledgment numbers, observed latency, TCP options, retransmissions, and RST/ICMP responses**. When a packet is missing, you must evaluate **the capture point, filters, NAT, asymmetric paths, and potential packet loss within the capture tool itself** before concluding the network dropped it.
 
-Chủ đề thuộc chương **Packet capture và phân tích lưu lượng**, module **SECURITY_NETWORK_SECURITY**: phân tích gói giúp kiểm chứng phân đoạn mạng, firewall, VPN, IDS/IPS, TLS, DNS, network threat modeling và kiến trúc mạng an toàn dựa trên chứng cứ. TCP handshake là bước tạo **trạng thái transport**, không tự xác thực người dùng hay mã hóa dữ liệu ứng dụng.
+This topic belongs to the **Packet Capture and Traffic Analysis** chapter of the **SECURITY_NETWORK_SECURITY** module: packet analysis enables evidence-based verification of network segmentation, firewalls, VPNs, IDS/IPS, TLS, DNS, network threat modeling, and secure network architecture. The TCP handshake establishes **transport state**; it does not by itself authenticate users or encrypt application data.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả đúng các trạng thái cơ bản của **TCP active open** và **passive open**, gồm SYN, SYN/ACK, ACK.
-2. Đọc các trường **source/destination IP/port, flags, sequence/acknowledgment numbers, window, TCP options** và phân biệt số tuyệt đối với số tương đối.
-3. Chứng minh cách **SYN và FIN tiêu tốn một sequence number**, trong khi ACK thuần không tiêu tốn sequence space.
-4. Dùng **Wireshark**, **tshark** và **tcpdump** để chọn đúng một TCP flow, phân biệt capture filter BPF với display filter.
-5. Ước lượng thời gian bắt tay từ capture và giới hạn của việc suy **RTT**.
-6. Giải thích **MSS, Window Scale, SACK Permitted, Timestamps, ECN** trong SYN và SYN/ACK.
-7. Phân biệt **SYN retransmission, TCP RST, silent drop, ICMP reject, backlog pressure và SYN cookies** qua những bằng chứng có thể và không thể quan sát.
-8. Nhận diện **NAT, proxy, load balancer, TLS termination, asymmetric routing, offloads** và capture vantage ảnh hưởng phân tích.
-9. Làm lab an toàn trong phạm vi kiểm soát, lập ma trận **positive/negative tests** và lưu chứng cứ có bảo vệ dữ liệu.
-10. Viết runbook điều tra sự cố TCP connect và an ninh mạng mà không khẳng định quá mức từ một pcap.
+1. Accurately describe the core states of **TCP active open** and **passive open**, including SYN, SYN/ACK, and ACK.
+2. Read **source/destination IP/port, flags, sequence/acknowledgment numbers, window, and TCP options**, distinguishing absolute from relative numbers.
+3. Prove how **SYN and FIN each consume one sequence number**, whereas pure ACK consumes zero sequence space.
+4. Use **Wireshark**, **tshark**, and **tcpdump** to isolate a specific TCP flow and distinguish BPF capture filters from display filters.
+5. Estimate handshake timing from a capture and recognize the limits of inferring **RTT**.
+6. Explain **MSS, Window Scale, SACK Permitted, Timestamps, and ECN** in SYN and SYN/ACK packets.
+7. Distinguish **SYN retransmission, TCP RST, silent drop, ICMP reject, backlog pressure, and SYN cookies** via observable and unobservable evidence.
+8. Identify how **NAT, proxies, load balancers, TLS termination, asymmetric routing, offloads**, and capture vantage affect analysis.
+9. Perform safe labs within controlled scope, build **positive/negative test** matrices, and store evidence with data protection.
+10. Write an incident runbook for TCP connect and cybersecurity investigations without overclaiming from a single pcap.
 
-> **Phạm vi và an toàn:** ví dụ dùng IP tài liệu `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` và hostname `*.example.test` theo RFC 5737. Chỉ capture trên host, interface và kết nối bạn có quyền quản lý/kiểm thử; không nghe lén traffic của người khác, không gửi SYN flood, quét port diện rộng hoặc vô hiệu hóa firewall/IDS để làm bài. Khi dùng ví dụ lệnh cần thay host/port bằng endpoint của lab được phê duyệt. File pcap có thể chứa cookies, token, địa chỉ nội bộ và dữ liệu nhạy cảm ngay cả khi mục tiêu chỉ là handshake.
+> **Scope and safety:** Examples use documentation IPs `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` and hostnames `*.example.test` per RFC 5737. Capture only on hosts, interfaces, and connections you are authorized to manage/test; do not eavesdrop on others' traffic, send SYN floods, run wide port scans, or disable firewalls/IDS for exercises. When adapting command examples, replace hosts/ports with approved lab endpoints. Pcap files may contain cookies, tokens, internal addresses, and sensitive data even when targeting only handshakes.
 
-## 2. TCP nằm ở đâu trong mô hình mạng?
+## 2. Where Does TCP Sit in the Network Model?
 
-TCP là giao thức transport **hướng kết nối**, cung cấp luồng byte có thứ tự và cơ chế xác nhận/retransmission/flow control. Trước khi phần lớn ứng dụng gửi dữ liệu qua một kết nối TCP thông thường, hai đầu thực hiện quá trình thiết lập trạng thái. TCP chạy trên IP; dưới IP có thể là Ethernet, Wi-Fi, VPN tunnel, overlay hoặc một phương tiện khác.
+TCP is a **connection-oriented** transport protocol providing an ordered byte stream with acknowledgment, retransmission, and flow control mechanisms. Before most applications exchange data over a standard TCP connection, both ends establish transport state. TCP runs over IP; beneath IP may be Ethernet, Wi-Fi, a VPN tunnel, an overlay, or another medium.
 
 ~~~mermaid
 flowchart LR
-    APP["Ứng dụng / HTTP hoặc SSH"] --> TCP["TCP transport"]
+    APP["Application / HTTP or SSH"] --> TCP["TCP transport"]
     TCP --> IP["IPv4 / IPv6"]
     IP --> LINK["Ethernet / Wi-Fi / overlay"]
-    CAP["Packet capture tại interface"] -. "Quan sát packet headers và payload nếu có" .-> LINK
-    FW["Firewall / NAT / proxy"] -. "Có thể lọc, chuyển địa chỉ, kết thúc hoặc tạo kết nối mới" .-> IP
+    CAP["Packet capture at interface"] -. "Observes packet headers and payload if available" .-> LINK
+    FW["Firewall / NAT / proxy"] -. "May filter, translate addresses, terminate, or open a new connection" .-> IP
 ~~~
 
-Một flow TCP thường được nhận diện bằng **giao thức, địa chỉ nguồn/đích và port nguồn/đích**:
+A TCP flow is typically identified by **protocol, source/destination addresses, and source/destination ports**:
 
 ~~~text
-TCP/IPv4 flow (hướng client -> server):
+TCP/IPv4 flow (client -> server direction):
   Source IP:      192.0.2.10
   Source port:    51514
   Destination IP: 198.51.100.20
@@ -52,23 +52,23 @@ Response direction:
   198.51.100.20:443 -> 192.0.2.10:51514
 ~~~
 
-Ở IPv6, nguyên tắc tương tự với hai IPv6 addresses. Một **5-tuple** giúp nhóm packets tại một điểm quan sát, nhưng **NAT/proxy có thể đổi tuple** giữa hai capture points. Ngoài ra, cùng một tuple có thể được sử dụng lại theo thời gian sau khi kết nối cũ kết thúc; cần xem timestamps, SYN sequence numbers và TCP lifecycle để phân biệt.
+With IPv6, the same principle applies using two IPv6 addresses. A **5-tuple** helps group packets at an observation point, but **NAT/proxies can alter the tuple** between capture points. Furthermore, the same tuple can be reused over time after a previous connection closes; examine timestamps, SYN sequence numbers, and the TCP lifecycle to tell them apart.
 
-### 2.1. TCP handshake không phải TLS handshake
+### 2.1. A TCP Handshake Is Not a TLS Handshake
 
-| TCP handshake | TLS handshake |
+| TCP Handshake | TLS Handshake |
 |---|---|
-| Tạo trạng thái transport và đồng bộ sequence spaces | Thỏa thuận cơ chế bảo vệ kênh và xác thực peer theo cấu hình |
-| Quan sát chính qua SYN, SYN/ACK, ACK | Quan sát bản tin TLS hoặc QUIC crypto sau/ngoài TCP tùy giao thức |
-| Không xác nhận danh tính user/application và không mã hóa | Có thể xác minh certificate/hostname, trao đổi khóa và bảo vệ dữ liệu |
-| Có thể hoàn tất ngay cả khi ứng dụng trả HTTP 403/500 | Có thể lỗi dù TCP connection đã thành công |
-| TCP SYN có thể mang TCP options | TLS ClientHello nằm trong byte stream sau khi TCP established trong TLS-over-TCP thông thường |
+| Creates transport state and synchronizes sequence spaces | Negotiates channel protection and authenticates peers per configuration |
+| Observed mainly via SYN, SYN/ACK, ACK | Observed via TLS records or QUIC crypto after/outside TCP depending on protocol |
+| Does not verify user/application identity and does not encrypt | Can verify certificate/hostname, exchange keys, and protect data |
+| Can complete even if the application returns HTTP 403/500 | Can fail even when the TCP connection succeeded |
+| TCP SYN can carry TCP options | TLS ClientHello resides inside the byte stream after TCP is established in standard TLS-over-TCP |
 
-**TCP connect thành công không chứng minh HTTPS, SSH login, VPN application access hoặc quyền dùng dịch vụ thành công.** Với HTTP/3, **QUIC chạy trên UDP**, không có TCP three-way handshake cho chính kết nối HTTP/3.
+**A successful TCP connect does not prove HTTPS, SSH login, VPN application access, or authorization to use the service succeeded.** With HTTP/3, **QUIC runs over UDP**, so there is no TCP three-way handshake for the HTTP/3 connection itself.
 
-## 3. Three-way handshake: SYN → SYN/ACK → ACK
+## 3. Three-Way Handshake: SYN → SYN/ACK → ACK
 
-Hãy giả sử client `192.0.2.10:51514` chủ động kết nối server `198.51.100.20:443`:
+Suppose client `192.0.2.10:51514` actively connects to server `198.51.100.20:443`:
 
 ~~~mermaid
 sequenceDiagram
@@ -77,27 +77,27 @@ sequenceDiagram
     C->>S: SYN, seq=x, ACK flag=0
     S-->>C: SYN,ACK, seq=y, ack=x+1
     C->>S: ACK, seq=x+1, ack=y+1
-    Note over C,S: Kết nối established ở hai phía theo trạng thái TCP
-    C->>S: Application data / TLS ClientHello có thể theo sau
+    Note over C,S: Connection established on both sides per TCP state
+    C->>S: Application data / TLS ClientHello may follow
 ~~~
 
-### 3.1. Gói 1 — Client gửi SYN
+### 3.1. Packet 1 — Client Sends SYN
 
-Client muốn khởi tạo kết nối nên đặt **SYN flag** và chọn một **Initial Sequence Number (ISN)**, ví dụ `x=1000`. SYN có thể mang tùy chọn về MSS, window scaling, SACK permitted và timestamps. SYN thường không mang application data trong TCP thông thường.
+The client wants to initiate a connection, so it sets the **SYN flag** and selects an **Initial Sequence Number (ISN)**, e.g., `x=1000`. The SYN may carry options for MSS, window scaling, SACK permitted, and timestamps. SYN typically carries no application data in standard TCP.
 
 ~~~text
 192.0.2.10:51514 -> 198.51.100.20:443
 Flags: [S]
-Seq: 1000  (absolute, ví dụ)
-Ack: không hợp lệ vì ACK flag chưa bật
+Seq: 1000  (absolute, example)
+Ack: invalid because ACK flag is not set
 TCP payload length: 0
 ~~~
 
-Máy client thường đi từ `CLOSED` sang `SYN-SENT`. Việc một SYN xuất hiện trong pcap ở client **chưa chứng minh server đã nhận nó**.
+The client machine usually transitions from `CLOSED` to `SYN-SENT`. Seeing a SYN in a client-side pcap **does not prove the server received it**.
 
-### 3.2. Gói 2 — Server đáp SYN/ACK
+### 3.2. Packet 2 — Server Replies SYN/ACK
 
-Nếu đường đến server và chính sách cho phép, TCP listener có thể trả:
+If the path to the server and policies permit, the TCP listener can reply:
 
 ~~~text
 198.51.100.20:443 -> 192.0.2.10:51514
@@ -107,9 +107,9 @@ Ack: 1001 (= client ISN + 1)
 TCP payload length: 0
 ~~~
 
-Server vừa **đồng bộ sequence space của mình** bằng SYN, vừa xác nhận SYN của client. Trong normal passive open, server đi qua trạng thái `SYN-RECEIVED` và chờ ACK hợp lệ; cụ thể implementation có thể sử dụng SYN cookies, offload hoặc state handling khác.
+The server both **synchronizes its own sequence space** with SYN and acknowledges the client's SYN. In a normal passive open, the server enters `SYN-RECEIVED` and awaits a valid ACK; specific implementations may use SYN cookies, offloads, or different state handling.
 
-### 3.3. Gói 3 — Client ACK lại SYN của server
+### 3.3. Packet 3 — Client ACKs the Server's SYN
 
 ~~~text
 192.0.2.10:51514 -> 198.51.100.20:443
@@ -119,11 +119,11 @@ Ack: 7001 (= server ISN + 1)
 TCP payload length: 0
 ~~~
 
-ACK cuối xác nhận ISN của server. Client có thể xem kết nối established khi nhận SYN/ACK hợp lệ và gửi ACK; server coi hoàn tất khi nhận ACK tương ứng theo TCP state machine, trừ những cơ chế đặc biệt. Vì vậy một capture ở **client** thấy ACK phát ra không chứng minh ACK đã tới server.
+The final ACK confirms the server's ISN. The client can consider the connection established upon receiving a valid SYN/ACK and sending ACK; the server considers it complete upon receiving the matching ACK per the TCP state machine, aside from special mechanisms. Hence, seeing ACK emitted in a **client** capture does not prove that ACK reached the server.
 
-### 3.4. SYN tiêu tốn một số thứ tự
+### 3.4. SYN Consumes One Sequence Number
 
-Trong TCP sequence space, **SYN và FIN mỗi cờ chiếm một sequence number**; application payload chiếm số tương đương **số byte dữ liệu**. Một ACK thuần không tiêu tốn sequence number. Công thức đơn giản cho segment thông thường:
+In TCP sequence space, **SYN and FIN each occupy one sequence number**; application payload occupies sequence numbers equal to the **number of data bytes**. A pure ACK consumes zero sequence numbers. Simple formula for a standard segment:
 
 \[
 \mathrm{next\ seq}=\mathrm{seq}
@@ -132,15 +132,15 @@ Trong TCP sequence space, **SYN và FIN mỗi cờ chiếm một sequence number
 +I_{\mathrm{FIN}}
 \]
 
-Trong đó mỗi biến chỉ báo SYN/FIN bằng 1 nếu flag có mặt, ngược lại bằng 0. TCP sequence numbers là **32-bit, có wraparound**; các phép tính đơn giản cần hiểu modulo \(2^{32}\) nếu phân tích các kết nối dài hoặc số gần giới hạn.
+Where each SYN/FIN indicator equals 1 if the flag is present and 0 otherwise. TCP sequence numbers are **32-bit and wrap around**; simple arithmetic must account for modulo \(2^{32}\) when analyzing long connections or values near the limit.
 
-### 3.5. Handshake bình thường chưa nói gì về dữ liệu ứng dụng
+### 3.5. A Normal Handshake Says Nothing About Application Data
 
-Sau ba bước, client có thể gửi TLS ClientHello, SSH version exchange hoặc HTTP request plaintext tùy dịch vụ. Một cổng TCP có listener sẵn có thể hoàn tất handshake nhưng **application process gặp lỗi ngay sau đó**, authentication thất bại, hoặc một proxy trả lỗi upstream. Phải theo dõi các packets **sau ACK cuối** và logs tương ứng khi điều tra service health.
+After the three steps, the client may send a TLS ClientHello, SSH version exchange, or plaintext HTTP request depending on the service. A listening TCP port may complete the handshake while the **application process immediately fails**, authentication fails, or a proxy returns an upstream error. Always inspect packets **after the final ACK** and corresponding logs when investigating service health.
 
-## 4. Đọc một bản ghi gói tin chuẩn
+## 4. Reading a Standard Packet Trace
 
-Dưới đây là một đoạn **mô phỏng kiểu output `tcpdump`** đã lược giản các TCP options để làm rõ flags và sequence/ack:
+Below is a **simulated `tcpdump`-style output** with TCP options omitted to highlight flags and sequence/ack numbers:
 
 ~~~text
 12:00:00.000000 IP 192.0.2.10.51514 > 198.51.100.20.443:
@@ -151,53 +151,53 @@ Dưới đây là một đoạn **mô phỏng kiểu output `tcpdump`** đã lư
   Flags [.], ack 7001, win 502, length 0
 ~~~
 
-**Lưu ý quan trọng:** dòng ACK cuối thực tế có trường `seq` hoặc bị formatter ẩn tùy verbosity và cách `tcpdump` hiển thị **relative sequence numbers**. Đoạn trên minh họa cú pháp, **không phải log được chạy thật**. Những số `win` chỉ có ý nghĩa đúng khi biết negotiation window scale và cách formatter chọn hiển thị; không thể so giá trị win 502 và win 64240 như cùng một đơn vị *effective window* mà thiếu ngữ cảnh.
+**Important note:** the final ACK line in real captures may include `seq` or have it omitted by the formatter depending on verbosity and whether `tcpdump` displays **relative sequence numbers**. The snippet above illustrates syntax, **not an actual executed log**. `win` numbers only have exact meaning when window scale negotiation and formatter settings are known; you cannot compare `win 502` and `win 64240` as the same *effective window* unit without context.
 
-### 4.1. Bảng diễn giải từng packet
+### 4.1. Packet-by-Packet Interpretation Table
 
-| # | Source → destination | TCP flags | Seq tuyệt đối | Ack tuyệt đối | Ý nghĩa |
+| # | Source → destination | TCP flags | Absolute Seq | Absolute Ack | Meaning |
 |---|---|---|---:|---:|---|
-| 1 | Client:51514 → Server:443 | SYN | 1000 | Không hợp lệ | Đề nghị mở kết nối |
-| 2 | Server:443 → Client:51514 | SYN, ACK | 7000 | 1001 | Xác nhận client SYN, công bố server ISN |
-| 3 | Client:51514 → Server:443 | ACK | 1001 | 7001 | Xác nhận server SYN |
+| 1 | Client:51514 → Server:443 | SYN | 1000 | Invalid | Requests connection open |
+| 2 | Server:443 → Client:51514 | SYN, ACK | 7000 | 1001 | Acknowledges client SYN, announces server ISN |
+| 3 | Client:51514 → Server:443 | ACK | 1001 | 7001 | Acknowledges server SYN |
 
-### 4.2. Cờ TCP thường gặp
+### 4.2. Common TCP Flags
 
-| Ký hiệu `tcpdump` | Flag | Ý nghĩa cơ bản |
+| `tcpdump` Symbol | Flag | Basic Meaning |
 |---|---|---|
-| `S` | SYN | Đồng bộ sequence numbers, đề nghị tạo kết nối |
-| `.` | ACK | Trường acknowledgment number có hiệu lực |
-| `F` | FIN | Bên gửi không còn dữ liệu gửi sau vị trí FIN |
-| `R` | RST | Reset/abort kết nối hoặc từ chối một segment theo trạng thái |
-| `P` | PSH | Gợi ý về push dữ liệu tới ứng dụng nhận |
-| `U` | URG | Urgent pointer có ý nghĩa khi được sử dụng |
-| `E` | ECE | Liên quan ECN khi được đàm phán/sử dụng |
-| `W` | CWR | Congestion Window Reduced, liên quan ECN |
+| `S` | SYN | Synchronizes sequence numbers, proposes connection |
+| `.` | ACK | Acknowledgment number field is valid |
+| `F` | FIN | Sender has no more data to send past the FIN position |
+| `R` | RST | Resets/aborts connection or rejects a segment per state |
+| `P` | PSH | Hints to push buffered data to the receiving application |
+| `U` | URG | Urgent pointer is significant when used |
+| `E` | ECE | ECN-related when negotiated/used |
+| `W` | CWR | Congestion Window Reduced, ECN-related |
 
-Một segment **có thể mang nhiều cờ cùng lúc**. Ví dụ `[S.]` là SYN+ACK; `[P.]` là PSH+ACK; `[R.]` là RST+ACK. Không suy TCP state chỉ từ **một** flag mà không xem sequence, ack, flow và hướng.
+A single segment **can carry multiple flags simultaneously**. For example, `[S.]` is SYN+ACK; `[P.]` is PSH+ACK; `[R.]` is RST+ACK. Never infer TCP state from **a single** flag without examining sequence, ack, flow, and direction.
 
-### 4.3. `length 0` thường gặp trong handshake
+### 4.3. `length 0` Is Common During Handshakes
 
-Trong TCP thông thường, SYN, SYN/ACK và ACK hoàn tất có thể có `TCP payload length = 0`; options nằm trong **TCP header** nên không làm tăng TCP data length. **TCP Fast Open** và một số trường hợp đặc biệt có thể đưa data vào SYN; không khẳng định mọi SYN bắt buộc không có payload. Ngoài ra, packet có thể bị truncated bởi capture `snaplen`, làm thông tin data/options hiển thị không đầy đủ.
+In standard TCP, SYN, SYN/ACK, and the completing ACK typically have `TCP payload length = 0`; options live in the **TCP header** and do not increase TCP data length. **TCP Fast Open** and certain special cases can place data inside SYN; do not assert that every SYN must have zero payload. Additionally, packets may be truncated by capture `snaplen`, leaving data/options incomplete.
 
-## 5. Sequence và acknowledgment numbers: tuyệt đối, tương đối và wraparound
+## 5. Sequence and Acknowledgment Numbers: Absolute, Relative, and Wraparound
 
-Số **Sequence Number** trong TCP header là số thứ tự của byte đầu tiên của dữ liệu segment (hoặc ISN khi SYN). **Acknowledgment Number** khi ACK flag được bật cho biết **next byte expected** từ đối tác, nghĩa là bên nhận xác nhận đã nhận liên tục mọi byte trước giá trị ack đó theo semantics TCP.
+The **Sequence Number** in the TCP header is the sequence number of the first byte of segment data (or ISN on SYN). When the ACK flag is set, the **Acknowledgment Number** indicates the **next byte expected** from the peer, meaning the receiver confirms contiguous receipt of all bytes prior to that ack value under TCP semantics.
 
-### 5.1. Absolute sequence number
+### 5.1. Absolute Sequence Numbers
 
-Trên dây, TCP header chứa số 32-bit. Ví dụ:
+On the wire, the TCP header holds 32-bit numbers. For example:
 
 ~~~text
 Client SYN absolute seq = 3,200,000,000
 Server SYN/ACK absolute ack = 3,200,000,001
 ~~~
 
-ISN được chọn để bảo vệ tính đúng của kết nối và hạn chế trùng sequence giữa incarnations; **không suy ISN theo thứ tự mỗi kết nối hoặc theo thời gian chỉ bằng ví dụ thủ công**.
+ISNs are chosen to protect connection correctness and reduce sequence collisions across incarnations; **do not infer ISNs sequentially per connection or purely by wall-clock time in manual examples**.
 
-### 5.2. Relative sequence number trong Wireshark
+### 5.2. Relative Sequence Numbers in Wireshark
 
-Wireshark thường bật tùy chọn **Relative sequence numbers**, cho phép hiển thị các giá trị tương đối với ISN của mỗi hướng để dễ đọc:
+Wireshark commonly enables **Relative sequence numbers**, displaying values relative to each direction's ISN for readability:
 
 ~~~text
 Frame 1  Client -> Server SYN      Seq=0       Len=0
@@ -207,49 +207,49 @@ Frame 4  Client -> Server data     Seq=1       Len=120
 Frame 5  Server -> Client ACK      Ack=121
 ~~~
 
-Ở dòng 5, `Ack=121` là **số tương đối phía client**, vì client đã dùng một sequence cho SYN và gửi 120 bytes dữ liệu từ relative `Seq=1` đến `120`; next expected byte là `121`. Wireshark có thể hiển thị sequence thực bên dưới thông tin raw nếu mở trường header, hoặc tắt relative sequence display trong preferences.
+On line 5, `Ack=121` is the **client-side relative number**, because the client used one sequence number for SYN and sent 120 data bytes from relative `Seq=1` through `120`; the next expected byte is `121`. Wireshark can show the raw sequence underneath in the header tree, or you can disable relative sequence display in preferences.
 
-**Không nhầm relative `Seq=0` với giá trị ISN=0 thật trên mạng**. Khi so pcap ở hai vị trí, có thể dùng raw absolute numbers, TCP stream mapping, timestamp và 5-tuples đã tính tới NAT.
+**Do not confuse relative `Seq=0` with an actual ISN=0 on the wire.** When comparing pcaps across two locations, use raw absolute numbers, TCP stream mapping, timestamps, and 5-tuples accounting for NAT.
 
-### 5.3. ACK là cumulative acknowledgment
+### 5.3. ACK Is Cumulative Acknowledgment
 
-TCP ACK thường mang tính **cộng dồn** (*cumulative*): `Ack=N` báo đã nhận liên tục các bytes trước N, chứ không chỉ xác nhận riêng packet gần nhất. Với SACK negotiation, TCP receiver còn có thể báo các **khối byte nhận được ngoài thứ tự** bên cạnh cumulative ACK, giúp sender tái truyền chính xác hơn.
+TCP ACK is normally **cumulative**: `Ack=N` confirms contiguous receipt of all bytes prior to N, not just the most recent individual packet. With SACK negotiated, the TCP receiver can also report **out-of-order byte blocks** alongside the cumulative ACK, helping the sender retransmit more accurately.
 
-### 5.4. ACK number chỉ có hiệu lực khi ACK flag bật
+### 5.4. ACK Number Is Only Valid When the ACK Flag Is Set
 
-Trong SYN đầu tiên, một trường acknowledgment number có thể vẫn tồn tại về mặt vị trí bit trong TCP header nhưng **không được sử dụng làm xác nhận** vì ACK flag không bật. Tránh diễn giải giá trị thô của ACK number trên một segment chưa đặt ACK flag như một phản hồi từ peer.
+In the initial SYN, an acknowledgment number field still occupies bits in the TCP header, yet **is not used as an acknowledgment** because the ACK flag is unset. Avoid interpreting the raw ACK number value on a segment without the ACK flag as a peer response.
 
-### 5.5. Data trên gói ACK cuối
+### 5.5. Data on the Final ACK Packet
 
-ACK hoàn tất handshake thường là gói rỗng, nhưng chuẩn TCP cho phép dữ liệu đi kèm khi trạng thái và implementation cho phép. Vì vậy bộ lọc tìm **chính xác `tcp.len == 0`** có thể bỏ sót một ACK cuối kèm dữ liệu trong trường hợp cụ thể; cần xem cờ/seq/ack và state, không phụ thuộc một mẫu ba dòng cứng.
+The handshake-completing ACK is usually empty, but TCP allows accompanying data when state and implementation permit. Therefore, filtering strictly for **`tcp.len == 0`** can miss a final ACK carrying data in specific cases; inspect flags/seq/ack and state rather than relying on a rigid three-empty-packet template.
 
-## 6. Trạng thái TCP trong và sau quá trình bắt tay
+## 6. TCP States During and After the Handshake
 
-TCP có **state machine** ở mỗi endpoint, còn file pcap chỉ là bằng chứng packets tại một điểm quan sát. Không phải packet capture luôn đủ để suy trạng thái thực trong kernel của cả hai máy.
+TCP maintains a **state machine** on each endpoint, while a pcap file is only packet evidence at one observation point. A packet capture is not always enough to deduce the exact kernel state on both hosts.
 
-| Trạng thái | Vị trí thường gặp | Ý nghĩa |
+| State | Typical Location | Meaning |
 |---|---|---|
-| `LISTEN` | Server trước kết nối | Chờ yêu cầu kết nối ở một local address/port theo cấu hình |
-| `SYN-SENT` | Client sau khi gửi SYN | Đang đợi SYN/ACK hoặc trường hợp simultaneous open |
-| `SYN-RECEIVED` | Server sau khi nhận SYN và gửi SYN/ACK | Đợi acknowledgment của SYN đã gửi; implementation có thể dùng SYN cookies |
-| `ESTABLISHED` | Hai đầu sau handshake hợp lệ | Luồng byte có thể được trao đổi theo TCP |
-| `FIN-WAIT-*`, `CLOSE-WAIT`, `LAST-ACK` | Giai đoạn đóng có trật tự | Thường liên quan FIN/ACK, **khác bắt tay mở kết nối** |
-| `TIME-WAIT` | Một endpoint sau đóng theo điều kiện TCP | Giúp xử lý segments cũ và những vấn đề đóng kết nối |
-| `CLOSED` | Không có kết nối ở trạng thái đang mở | Có thể nhận một SYN hợp lệ để bắt đầu phiên mới |
+| `LISTEN` | Server before connection | Waiting for connection requests on a configured local address/port |
+| `SYN-SENT` | Client after sending SYN | Waiting for SYN/ACK or simultaneous open |
+| `SYN-RECEIVED` | Server after receiving SYN and sending SYN/ACK | Waiting for acknowledgment of its SYN; implementations may use SYN cookies |
+| `ESTABLISHED` | Both ends after valid handshake | Byte stream can be exchanged per TCP |
+| `FIN-WAIT-*`, `CLOSE-WAIT`, `LAST-ACK` | Orderly close phase | Usually involves FIN/ACK, **distinct from connection open handshake** |
+| `TIME-WAIT` | An endpoint after closing per TCP conditions | Helps handle old segments and connection teardown edge cases |
+| `CLOSED` | No active connection state | May accept a valid SYN to start a new session |
 
-### 6.1. Khác nhau giữa active open và passive open
+### 6.1. Difference Between Active Open and Passive Open
 
-Trong mô hình thông thường, **client thực hiện active open** (gửi SYN) và server **passive open** (LISTEN). Tuy nhiên, một ứng dụng peer-to-peer hoặc một mô hình đặc biệt có thể xảy ra **simultaneous open**: cả hai bên chủ động gửi SYN, sau đó trao đổi SYN/ACK theo TCP state machine. **Không xem mẫu 3 gói là duy nhất** cho mọi sự kiện TCP hợp lệ.
+In the typical model, **the client performs an active open** (sends SYN) and the server performs a **passive open** (LISTEN). However, peer-to-peer applications or special scenarios can trigger a **simultaneous open**: both peers actively send SYN and then exchange SYN/ACK per the TCP state machine. **Do not treat the 3-packet pattern as the sole valid TCP connection sequence.**
 
-### 6.2. `accept()` và handshake ở server
+### 6.2. `accept()` and the Server-Side Handshake
 
-Một ứng dụng server thường gọi `listen()` rồi `accept()` để nhận connection được TCP stack hoàn tất. Packet SYN/ACK có thể được tạo bởi kernel trước khi chương trình ứng dụng nhận được socket đã established. Một server bị nghẽn application thread/accept queue có thể cho thấy TCP behavior khác nhau tùy implementation/backlog; **không kết luận ứng dụng đã xử lý request chỉ vì SYN/ACK đã gửi**.
+A server application typically calls `listen()` and then `accept()` to obtain connections completed by the TCP stack. SYN/ACK packets may be generated by the kernel before the application process pops the established socket. A server with stalled application threads or an overloaded accept queue can exhibit differing TCP behavior depending on implementation/backlog; **do not conclude the application processed the request just because SYN/ACK was sent**.
 
-### 6.3. Half-open không luôn là tấn công
+### 6.3. Half-Open Does Not Always Mean an Attack
 
-Trong ngữ cảnh SYN backlog, một connection ở `SYN-RECEIVED` **chưa nhận được ACK cuối** thường được mô tả là half-open. Nó có thể phát sinh từ mạng chập chờn, loss, peer mất kết nối, firewall state, hoặc traffic độc hại. Cần xem **tỷ lệ SYN/ACK/ACK theo baseline, backlog metrics, source identity/network và tác động dịch vụ** trước khi phân loại là SYN flood.
+In the context of a SYN backlog, a connection in `SYN-RECEIVED` **that has not yet received the final ACK** is often called half-open. It can arise from flaky networks, packet loss, a disconnected peer, firewall state, or malicious traffic. Examine **SYN/ACK/ACK ratios against baseline, backlog metrics, source identity/network, and service impact** before classifying it as a SYN flood.
 
-### 6.4. ACK cuối không tới server
+### 6.4. Final ACK Does Not Reach the Server
 
 ~~~mermaid
 sequenceDiagram
@@ -260,19 +260,19 @@ sequenceDiagram
     F->>S: SYN
     S-->>F: SYN/ACK
     F-->>C: SYN/ACK
-    C->>F: ACK cuối
-    Note over F,S: ACK có thể bị drop trên đường tiếp
-    S-->>F: SYN/ACK retransmission theo timeout nếu cần
-    F-->>C: SYN/ACK lại
+    C->>F: Final ACK
+    Note over F,S: ACK may be dropped further along the path
+    S-->>F: SYN/ACK retransmission on timeout if needed
+    F-->>C: SYN/ACK again
 ~~~
 
-Ở client, ta có thể thấy **đã phát ACK** nhưng server vẫn **retransmit SYN/ACK**. Đây là manh mối cho thấy server chưa hoàn tất tiến trình như mong đợi; tuy vậy cũng có thể do capture thiếu packet, duplicate, trạng thái offload hoặc retransmission đã gửi trước ACK được xử lý. Phải đối chiếu **cả hai phía và timestamps**.
+On the client, you may see **ACK transmitted** while the server keeps **retransmitting SYN/ACK**. This is a clue that the server has not completed its progression as expected; however, it could also stem from missing capture packets, duplicates, offload state, or a retransmission emitted before the ACK was processed. Correlate **both sides and timestamps**.
 
-## 7. TCP options trong SYN và SYN/ACK
+## 7. TCP Options in SYN and SYN/ACK
 
-SYN thường mang nhiều thông tin thương lượng. Người phân tích không nên dừng ở ba flags; **TCP options ảnh hưởng hiệu năng, flow control và cách diễn giải các packet tiếp theo**.
+SYN packets carry substantial negotiation metadata. Analysts should not stop at the three flags; **TCP options affect performance, flow control, and how subsequent packets are interpreted**.
 
-### 7.1. Ví dụ options
+### 7.1. Example Options
 
 ~~~text
 Client SYN:
@@ -288,21 +288,21 @@ Server SYN/ACK:
   Window Scale=8
 ~~~
 
-Các giá trị là **minh họa**, không phải kết quả thật từ host. Cú pháp và thứ tự options trên bản ghi phụ thuộc OS, TCP stack và formatter.
+These values are **illustrative**, not real host output. Syntax and option ordering in traces depend on OS, TCP stack, and formatter.
 
 ### 7.2. MSS — Maximum Segment Size
 
-**MSS option** trong SYN/SYN/ACK thông báo **kích thước tối đa của TCP data payload mỗi segment mà phía gửi option sẵn sàng nhận**, không phải MTU của link và không gồm TCP/IP headers.
+The **MSS option** in SYN/SYN/ACK announces the **maximum TCP data payload size per segment that the option sender is willing to receive**, not the link MTU and excluding TCP/IP headers.
 
-Với một đường IPv4 không có IP/TCP options, MTU 1500 thường tương ứng **MSS 1460** do IPv4 header 20 B + TCP header 20 B. Nhưng thực tế **IPv6, tunnels/VPN encapsulation, TCP options và path MTU** có thể làm số khác. Nếu tunnel thêm overhead nhưng MSS không được điều chỉnh hay PMTUD lỗi, một TCP handshake có thể thành công nhưng **payload lớn bị treo**.
+On an IPv4 path without IP/TCP options, a 1500-byte MTU commonly yields **MSS 1460** due to a 20 B IPv4 header + 20 B TCP header. In practice, **IPv6, VPN/tunnel encapsulation, TCP options, and path MTU** can change this figure. If a tunnel adds overhead without MSS clamping or PMTUD fails, a TCP handshake can succeed while **large payloads stall**.
 
-**MSS là thông tin từng chiều**: server gửi MSS trong SYN/ACK để nói kích cỡ nó có thể nhận, client gửi MSS trong SYN để nói kích cỡ client có thể nhận. Không suy hai đầu đang dùng cùng MSS chỉ vì một SYN.
+**MSS is unidirectional**: the server sends MSS in SYN/ACK to state the size it can receive, and the client sends MSS in SYN to state the size the client can receive. Do not assume both peers use the same MSS based on one SYN.
 
 ### 7.3. Window Scale
 
-TCP header có trường advertised **Window 16-bit**. **Window Scale option** được thương lượng trong SYN/SYN/ACK để cho phép receive window hiệu dụng lớn hơn 65.535 bytes trong các kết nối hỗ trợ. Scale factor bên nhận khai báo áp dụng cho **những window values mà chính bên đó quảng bá** sau giai đoạn handshake theo chuẩn; **không lấy raw window ở SYN và nhân scale tùy tiện**.
+The TCP header has a **16-bit advertised Window** field. The **Window Scale option** is negotiated in SYN/SYN/ACK to permit effective receive windows larger than 65,535 bytes on supporting connections. A peer's declared scale factor applies to **window values advertised by that peer** after the handshake per standard; **do not arbitrarily multiply the raw window in SYN by the scale factor**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Server SYN/ACK announces Window Scale=8
@@ -311,38 +311,38 @@ Effective advertised receive window (illustrative) = 512 * 2^8
                                                = 131072 bytes
 ~~~
 
-Để diễn giải đúng, cần xem cả hai hướng SYN negotiation, Wireshark `Calculated window size`, window scaling setting và việc capture có đủ giai đoạn bắt tay hay không. Nếu pcap bắt đầu giữa luồng, analyzer có thể không biết scale factor.
+Accurate interpretation requires inspecting SYN negotiation in both directions, Wireshark's `Calculated window size`, window scaling settings, and whether the capture includes the full handshake. If a pcap starts mid-flow, the analyzer may not know the scale factor.
 
-### 7.4. SACK Permitted và SACK blocks
+### 7.4. SACK Permitted and SACK Blocks
 
-**SACK Permitted** trong SYN cho biết một endpoint sẵn sàng hỗ trợ **Selective Acknowledgment**. Khi cả hai phía thương lượng phù hợp, những ACK về sau có thể chứa **SACK blocks**, chỉ rõ các đoạn byte nhận ngoài thứ tự. Không nhầm **SACK Permitted** trong handshake với **SACK blocks** xuất hiện trong giai đoạn truyền dữ liệu.
+**SACK Permitted** in SYN indicates an endpoint supports **Selective Acknowledgment**. When both peers negotiate it properly, subsequent ACKs can carry **SACK blocks**, specifying out-of-order byte ranges received. Do not confuse **SACK Permitted** in the handshake with **SACK blocks** appearing during data transfer.
 
-SACK giúp sender phục hồi sau mất gói hiệu quả hơn trong nhiều trường hợp, nhưng chỉ nhìn thấy SACK option không chứng minh **đã có loss**. Cần xem ACKs, sequence gaps, retransmissions và network path.
+SACK helps the sender recover from packet loss more efficiently in many cases, yet merely observing the SACK option does not prove **loss has occurred**. Inspect ACKs, sequence gaps, retransmissions, and the network path.
 
 ### 7.5. TCP Timestamps
 
-**Timestamp option** thường gồm `TSval` (giá trị timestamp của sender) và `TSecr` (echo của peer theo semantics TCP). Nó có thể hỗ trợ RTT measurement và bảo vệ trước old duplicate segments (PAWS) theo RFC 7323. Không dùng TSval như đồng hồ UTC hoặc giả định nó có đơn vị một mili giây: nhịp/tốc độ timestamp phụ thuộc implementation.
+The **Timestamp option** generally includes `TSval` (sender's timestamp value) and `TSecr` (peer echo per TCP semantics). It supports RTT measurement and Protection Against Wrapped Sequences (PAWS) per RFC 7323. Do not treat `TSval` as a UTC wall clock or assume 1-millisecond units: tick granularity depends on implementation.
 
-Một SYN có thể có `TSecr=0`, SYN/ACK echo `TSval` của client trong `TSecr`, nhưng phải xét lựa chọn TCP options thật và phiên. TCP timestamp khác **timestamp do pcap/OS ghi khi bắt gói**.
+A SYN may have `TSecr=0` and SYN/ACK echo the client's `TSval` in `TSecr`, but inspect the actual negotiated TCP options and session. TCP timestamps differ from **capture timestamps recorded by pcap/OS**.
 
-### 7.6. ECN và những tính năng khác
+### 7.6. ECN and Other Features
 
-Nếu dùng **Explicit Congestion Notification (ECN)**, các flags ECE/CWR và IP ECN bits liên quan thương lượng/đánh dấu congestion theo phiên bản TCP. **Không suy có congestion thực chỉ vì SYN chứa flags cho phép ECN**. Một số triển khai sử dụng TCP Fast Open option; nếu thấy application data trong SYN, cần xem capability, cookie và trạng thái tương ứng, không dùng quy tắc “mọi SYN dài 0” để bỏ gói.
+If **Explicit Congestion Notification (ECN)** is used, ECE/CWR flags and IP ECN bits negotiate/signal congestion per TCP rules. **Do not infer active congestion merely because SYN carries ECN-setup flags.** Some implementations use the TCP Fast Open option; if application data appears in SYN, inspect capabilities, cookies, and state rather than discarding packets via a "every SYN has length 0" assumption.
 
-### 7.7. Bảng tổng hợp TCP SYN options
+### 7.7. Summary Table of TCP SYN Options
 
-| Option | Xuất hiện thường ở | Nói lên | Không tự chứng minh |
+| Option | Typically Appears In | Indicates | Does Not Prove on Its Own |
 |---|---|---|---|
-| MSS | SYN, SYN/ACK | Giới hạn receive segment data | MTU thật của cả đường |
-| Window Scale | SYN, SYN/ACK | Khả năng mở rộng advertised receive window | Throughput thực, send congestion window |
-| SACK Permitted | SYN, SYN/ACK | Đồng ý hỗ trợ selective ACK | Đã có packet loss |
-| Timestamp | SYN, SYN/ACK và các segments sau nếu thương lượng | Timestamp echo/PAWS/RTT hỗ trợ | Unix time, latency chính xác không cần ngữ cảnh |
-| TCP Fast Open | SYN và các trường hợp hỗ trợ | Khả năng gửi dữ liệu sớm | Mọi ứng dụng/đường mạng hỗ trợ |
-| ECN signaling | TCP flags và IP bits | Khả năng sử dụng ECN theo thỏa thuận | Congestion đang xảy ra ngay lúc bắt tay |
+| MSS | SYN, SYN/ACK | Receive segment data limit | Actual end-to-end path MTU |
+| Window Scale | SYN, SYN/ACK | Capability to scale advertised receive window | Actual throughput or send congestion window |
+| SACK Permitted | SYN, SYN/ACK | Agreement to support selective ACKs | Packet loss has occurred |
+| Timestamp | SYN, SYN/ACK and later segments if negotiated | Echo/PAWS/RTT support | Unix time or exact latency without context |
+| TCP Fast Open | SYN and supporting cases | Capability to send early data | That every app/path supports it |
+| ECN signaling | TCP flags and IP bits | Agreement to use ECN | Active congestion during the handshake |
 
-## 8. Capture ở đâu? Chọn điểm quan sát trước khi chọn filter
+## 8. Where to Capture? Choose the Observation Point Before Choosing a Filter
 
-Capture ở client, firewall, SPAN port, host server hoặc proxy có thể cho **những bức tranh khác nhau của cùng một request**:
+Capturing at the client, firewall, SPAN port, server host, or proxy can yield **different pictures of the same request**:
 
 ~~~mermaid
 flowchart LR
@@ -350,34 +350,34 @@ flowchart LR
     R --> FW["Stateful firewall / NAT"]
     FW --> LB["Load balancer / proxy"]
     LB --> S["Backend server"]
-    PC["Capture C"] -. "Packet trước NAT" .-> C
-    PF["Capture F"] -. "Ngoài/trong firewall" .-> FW
-    PL["Capture L"] -. "Frontend hoặc upstream proxy" .-> LB
-    PS["Capture S"] -. "Packet mà server host nhận" .-> S
+    PC["Capture C"] -. "Pre-NAT packets" .-> C
+    PF["Capture F"] -. "Outside/inside firewall" .-> FW
+    PL["Capture L"] -. "Frontend or upstream proxy" .-> LB
+    PS["Capture S"] -. "Packets received by server host" .-> S
 ~~~
 
-### 8.1. Câu hỏi cần trả lời trước khi thu
+### 8.1. Questions to Answer Before Capturing
 
-1. **Ai là client thật và server thật theo giao thức tại điểm đang đo?** Proxy có thể trở thành client mới tới backend.
-2. Capture **interface nào**, trước hay sau NAT, trong namespace/Pod hay node host?
-3. Có thấy **cả hai hướng** của một flow không? Có asymmetric routing/ECMP?
-4. Có VPN/overlay/encapsulation khiến packet quan sát là **outer tunnel** thay vì inner TCP?
-5. Có **NIC offload, GRO/LRO/TSO/GSO, checksum offload** làm packet hiển thị khác on-wire?
-6. Clock của hai thiết bị có được đồng bộ đủ để so timestamps?
-7. Có **snaplen, capture drops, sampling, port mirror oversubscription**?
-8. Dữ liệu có chứa thông tin cá nhân hoặc bí mật cần che không?
+1. **Who are the actual protocol client and server at the measurement point?** A proxy can become a new client toward the backend.
+2. Which **interface** is captured, pre/post-NAT, inside a namespace/Pod or on the node host?
+3. Are **both directions** of a flow visible? Is there asymmetric routing/ECMP?
+4. Does VPN/overlay/encapsulation make observed packets **outer tunnels** instead of inner TCP?
+5. Do **NIC offloads, GRO/LRO/TSO/GSO, or checksum offloads** make packets look different from on-wire frames?
+6. Are clocks across two devices sufficiently synchronized to compare timestamps?
+7. Are there **snaplen truncation, capture drops, sampling, or mirror port oversubscription**?
+8. Does the data contain PII or secrets requiring protection?
 
-### 8.2. SPAN/mirror chưa chắc thu toàn bộ gói
+### 8.2. SPAN/Mirror Does Not Guarantee Every Packet
 
-Switch SPAN hoặc cloud traffic mirroring có thể bị giới hạn capacity, thiếu packet do oversubscription, sampling hoặc drop khi buffer đầy. Thiết bị có thể mirror **một hướng**, không giữ original link-layer headers hoặc tạo duplicate. Không suy “server không gửi SYN/ACK” chỉ vì capture mirror không thấy nó.
+Switch SPAN or cloud traffic mirroring can be capacity-constrained, dropping packets due to oversubscription, sampling, or buffer exhaustion. A device may mirror **one direction**, strip original link-layer headers, or create duplicates. Never infer "the server did not send SYN/ACK" merely because a mirror capture missed it.
 
-### 8.3. Asymmetric routing
+### 8.3. Asymmetric Routing
 
-Trong routing bất đối xứng, **SYN client→server** đi qua firewall A nhưng **SYN/ACK server→client** đi qua firewall B. Capture trên A có thể chỉ thấy một chiều. Một stateful firewall không có shared session state có thể chặn return traffic, nhưng cần xác nhận **effective routes, firewall rules/logs và flow directions**; chỉ một chiều pcap không đủ chứng minh.
+In asymmetric routing, **client→server SYN** traverses firewall A while **server→client SYN/ACK** traverses firewall B. Capturing on A may see only one direction. A stateful firewall without shared session state may drop return traffic, yet you must verify **effective routes, firewall rules/logs, and flow directions**; a one-way pcap alone is inconclusive.
 
-### 8.4. NAT và 5-tuple translation
+### 8.4. NAT and 5-Tuple Translation
 
-Ví dụ SNAT có thể biến:
+For example, SNAT can transform:
 
 ~~~text
 Before SNAT:
@@ -390,87 +390,87 @@ Return packet observed at server:
   198.51.100.20:443 -> 203.0.113.10:62001
 ~~~
 
-Để ghép hai pcaps ở hai bên NAT, dùng **NAT translation/session table logs với timestamp** và sequence/ack progression; không chỉ grep theo client IP gốc. Khi proxy **terminate và tạo TCP connection mới**, ISNs, ports, timings có thể hoàn toàn khác, nên không ghép hai legs như một handshake duy nhất.
+To match pcaps across both sides of NAT, use **NAT translation/session table logs with timestamps** and sequence/ack progression rather than grepping for the original client IP. When a proxy **terminates and opens a new TCP connection**, ISNs, ports, and timings can be completely different, so do not join the two legs as a single handshake.
 
-## 9. Chuẩn bị thu gói bằng tcpdump một cách an toàn
+## 9. Preparing Safe Packet Captures with tcpdump
 
-`tcpdump` dùng **capture filters** thường theo ngữ pháp Berkeley Packet Filter (BPF); filter quyết định gói nào được nhận/ghi ở quá trình capture, không phải Wireshark display filter.
+`tcpdump` uses **capture filters** typically written in Berkeley Packet Filter (BPF) syntax; this filter decides which packets are accepted/recorded at capture time, unlike Wireshark display filters.
 
-### 9.1. Xác nhận đúng interface và mục tiêu
+### 9.1. Confirm the Right Interface and Target
 
 ~~~bash
-# Chỉ đọc trên Linux host được cho phép.
+# Read-only on an authorized Linux host.
 ip -br address
 ip route get 198.51.100.20
 
-# Liệt kê interfaces để chọn đúng capture device;
-# thao tác xem interface có thể cần quyền tùy OS.
+# List interfaces to pick the right capture device;
+# viewing interfaces may require privileges depending on OS.
 tcpdump -D
 ~~~
 
-Lệnh `ip route get` có thể hiển thị route/source IP dự kiến trên host đó nhưng không tự chứng minh **firewall/return path**. Dùng endpoint thực thuộc lab khi làm phép thử; IP trong ví dụ là địa chỉ dành cho tài liệu.
+`ip route get` shows the expected route/source IP on that host, but does not prove **firewall or return path** behavior. Use real lab endpoints when testing; IPs in examples are documentation addresses.
 
-### 9.2. Filter giới hạn đúng một kết nối TCP thử nghiệm
+### 9.2. Filtering Tightly for a Single Test TCP Connection
 
 ~~~bash
-# Trên host có quyền capture; thay IP/port/interface theo lab.
-# -nn: không phân giải tên; -i: interface; -s 96: capture 96 bytes/gói;
-# -c 20: giới hạn số packets để lệnh tự kết thúc; -w: ghi pcap.
+# On an authorized host; substitute lab IP/port/interface.
+# -nn: disable name resolution; -i: interface; -s 96: capture 96 bytes/packet;
+# -c 20: cap packet count so command terminates; -w: write pcap.
 sudo tcpdump -i eth0 -nn -s 96 -c 20 \
   -w /tmp/tcp-handshake-lab.pcap \
   'tcp and host 198.51.100.20 and port 443'
 ~~~
 
-**Đây là lệnh THU gói**, không phải lệnh chỉ đọc thụ động tuyệt đối: nó tạo file và truy cập packet data. Chỉ chạy khi có quyền trên interface/traffic đó. `-s 96` giảm lượng payload ghi nhưng **không bảo đảm loại bỏ toàn bộ payload hoặc metadata nhạy cảm**; TCP headers với nhiều options có thể dài và một phần application data vẫn lọt vào. Nếu phân tích TLS hoặc đầy đủ options, có thể cần snaplen lớn hơn, đi kèm chính sách xử lý dữ liệu chặt hơn.
+**This is a capture command**, not a purely passive read-only command: it writes a file and accesses packet data. Run only when authorized on that interface/traffic. `-s 96` reduces recorded payload **but does not guarantee excluding all sensitive payload or metadata**; TCP headers with many options vary in length and partial application data may still be captured. Analyzing TLS or full options may require a larger snaplen paired with stricter data-handling controls.
 
-Không mặc định `/tmp` là nơi lưu forensics an toàn. Khi xử lý incident thật, chọn thư mục hạn chế truy cập và encryption/retention theo chính sách; đường `/tmp/...` chỉ là ví dụ cho lab trên máy cá nhân được kiểm soát.
+Do not assume `/tmp` is secure forensic storage. In real incidents, use restricted-access directories with policy-compliant encryption and retention; `/tmp/...` is solely a controlled personal lab example.
 
-### 9.3. Đọc pcap đã thu mà không tiếp tục nghe traffic
+### 9.3. Reading a Captured Pcap Without Live Listening
 
 ~~~bash
-# Chỉ đọc file pcap đã được cấp quyền.
+# Read-only on an authorized pcap file.
 tcpdump -nn -tttt -r /tmp/tcp-handshake-lab.pcap \
   'tcp and host 198.51.100.20 and port 443'
 ~~~
 
-`-r` đọc pcap; việc phân tích file có thể lộ addresses/ports và payload nếu bật verbose/hex dump, nên không gửi output tùy tiện vào chat/ticket. `-tttt` hiển thị thời gian theo format của tcpdump/host, cần ghi **timezone** khi so logs từ nhiều nguồn.
+`-r` reads a pcap; analyzing the file can still expose addresses/ports and payloads if verbose/hex dumps are enabled, so do not paste output carelessly into chats/tickets. `-tttt` prints timestamps in tcpdump/host format; record the **timezone** when comparing logs across sources.
 
-### 9.4. Chỉ xem SYN-related packets với BPF
+### 9.4. Viewing Only SYN-Related Packets with BPF
 
 ~~~bash
-# SYN bit đặt: gồm SYN và SYN/ACK.
+# SYN bit set: includes SYN and SYN/ACK.
 sudo tcpdump -i eth0 -nn -c 30 \
   'tcp and host 198.51.100.20 and (tcp[13] & 2 != 0)'
 
-# Chỉ SYN có SYN=1, ACK=0; không tính SYN/ACK.
+# Only SYN with SYN=1, ACK=0; excludes SYN/ACK.
 sudo tcpdump -i eth0 -nn -c 30 \
   'tcp and host 198.51.100.20 and (tcp[13] & 18 = 2)'
 ~~~
 
-Trong TCP header, byte flags ở offset 13: SYN bit `0x02`, ACK bit `0x10`; mask `0x12` (18 thập phân) dùng để phân biệt **SYN không có ACK**. Đây là syntax cho BPF capture filter, **không phải Wireshark display filter**. Với encapsulation, IPv6 extension headers, offloads hoặc đường mạng đặc biệt, cấu trúc offsets/filter optimization cần được kiểm chứng trên interface thật; nên ưu tiên biểu thức BPF phổ biến và kiểm tra bằng capture sample.
+In the TCP header, the flags byte is at offset 13: SYN bit `0x02`, ACK bit `0x10`; mask `0x12` (18 decimal) isolates **SYN without ACK**. This is BPF capture filter syntax, **not a Wireshark display filter**. With encapsulation, IPv6 extension headers, offloads, or special paths, offset assumptions/filter behavior must be verified on real interfaces; prefer standard BPF primitives and validate with a sample capture.
 
-### 9.5. Không chỉ capture SYN nếu mục tiêu là chứng minh handshake hoàn tất
+### 9.5. Do Not Capture Only SYN When Proving Handshake Completion
 
-Một filter chỉ giữ SYN/SYNACK sẽ **bỏ ACK cuối** (ACK thuần không có SYN bit), làm người phân tích tưởng thiếu gói thứ ba. Khi cần chứng minh ba bước, filter theo **host/port/5-tuple** để thu cả các gói response, hoặc capture rộng hơn trong phạm vi được cấp quyền rồi lọc display lúc phân tích.
+A filter keeping only SYN/SYNACK **discards the final ACK** (a pure ACK lacks the SYN bit), making the analyst think the third packet is missing. When proving all three steps, filter by **host/port/5-tuple** to capture response packets too, or capture slightly broader within authorization and narrow down via display filters during analysis.
 
-### 9.6. Chỉ số gói mất ở chính tcpdump
+### 9.6. Packet Drop Counters in tcpdump Itself
 
-Khi kết thúc `tcpdump`, tool thường báo số packet captured, received by filter và dropped by kernel (theo khả năng nền tảng). **Capture drops ≠ network packet drops**. Nếu capture process bị mất gói do thiếu buffer/CPU, pcap có thể thiếu ACK/SYNACK dù mạng vẫn truyền chúng. Một số nền tảng không báo đủ các bộ đếm nên giá trị 0 cũng phải hiểu theo implementation.
+When `tcpdump` exits, it typically reports packets captured, received by filter, and dropped by kernel (as supported by the platform). **Capture drops ≠ network packet drops.** If the capture process drops packets due to buffer/CPU pressure, the pcap may lack ACK/SYNACK even though the network delivered them. Some platforms do not report all counters accurately, so a `0` must also be interpreted per implementation.
 
-## 10. Wireshark: tìm một TCP stream và xem SYN/ACK trực quan
+## 10. Wireshark: Finding a TCP Stream and Inspecting SYN/ACK Visually
 
-**Wireshark** cho phép xem từng frame, phân rã headers, theo dõi một TCP stream và hiển thị **Expert Information**. Để phân tích pcap an toàn, mở **file được cấp phép**; tránh bật live capture trên interface không được phép.
+**Wireshark** lets you inspect individual frames, dissect headers, follow a TCP stream, and review **Expert Information**. For safe analysis, open **authorized files**; avoid running live captures on unauthorized interfaces.
 
-### 10.1. Các display filters hữu ích
+### 10.1. Useful Display Filters
 
 ~~~wireshark
-# Chỉ những frame được dissect như TCP.
+# Only frames dissected as TCP.
 tcp
 
-# SYN bit set (gồm cả SYN/ACK):
+# SYN bit set (includes SYN/ACK):
 tcp.flags.syn == 1
 
-# SYN đầu tiên (SYN=1 và ACK=0):
+# Initial SYN (SYN=1 and ACK=0):
 tcp.flags.syn == 1 && tcp.flags.ack == 0
 
 # SYN/ACK:
@@ -479,53 +479,53 @@ tcp.flags.syn == 1 && tcp.flags.ack == 1
 # RST:
 tcp.flags.reset == 1
 
-# Một TCP stream được Wireshark gán trong file:
+# A Wireshark-assigned TCP stream in the file:
 tcp.stream == 3
 
-# Một địa chỉ nguồn/đích IPv4:
+# Specific IPv4 source/destination address and port:
 ip.addr == 198.51.100.20 && tcp.port == 443
 ~~~
 
-Những filter trên là **Wireshark display filter syntax** và được trình bày để sử dụng **từng biểu thức một**, không phải một file script có thể nạp nguyên khối. `tcp.stream` là **index cục bộ của analyzer trong file/phiên**, không phải một identifier toàn mạng và có thể thay khi file bị lọc/trộn/sắp thứ tự khác.
+These are **Wireshark display filter syntax** expressions meant to be used **one expression at a time**, not pasted together as a script file. `tcp.stream` is a **local analyzer index within the file/session**, not a network-wide identifier, and can change if files are filtered, merged, or reordered.
 
-### 10.2. Các bước phân tích ba gói
+### 10.2. Steps to Analyze the Three Packets
 
-1. Mở pcap đã được phép thu và chọn packet có `tcp.flags.syn == 1 && tcp.flags.ack == 0`.
-2. Kiểm tra **Ethernet/IP source-destination, source/destination ports** và timestamp.
-3. Chuột phải **Follow → TCP Stream** hoặc dùng `tcp.stream == N` để thu đúng kết nối trong file.
-4. Trong **Transmission Control Protocol**, xem flags, raw/relative Seq, Ack, `TCP Len`, Window và options.
-5. Tìm SYN/ACK ngược chiều, đối chiếu Ack với `client ISN + 1`.
-6. Tìm ACK tiếp theo từ client, đối chiếu Ack với `server ISN + 1`.
-7. Xem dữ liệu ứng dụng bắt đầu khi nào, có RST/retransmission hay không; chú ý capture point và time.
-8. Nếu mất một gói, xem **Expert Info, TCP analysis flags và capture statistics** như gợi ý, không xem chúng là verdict tuyệt đối.
+1. Open an authorized pcap and select a packet matching `tcp.flags.syn == 1 && tcp.flags.ack == 0`.
+2. Check **Ethernet/IP source-destination, source/destination ports**, and timestamp.
+3. Right-click **Follow → TCP Stream** or filter `tcp.stream == N` to isolate that connection in the file.
+4. Under **Transmission Control Protocol**, inspect flags, raw/relative Seq, Ack, `TCP Len`, Window, and options.
+5. Locate the reverse SYN/ACK and check that Ack equals `client ISN + 1`.
+6. Locate the subsequent ACK from the client and check that Ack equals `server ISN + 1`.
+7. Check when application data begins and whether RST/retransmissions occur; note capture point and timing.
+8. If a packet is missing, inspect **Expert Info, TCP analysis flags, and capture statistics** as hints rather than absolute verdicts.
 
-### 10.3. Các trường hiển thị và tầng dữ liệu
+### 10.3. Display Fields and Protocol Layers
 
-| Wireshark field/khái niệm | Dùng để đọc | Giới hạn |
+| Wireshark Field / Concept | Used For | Limitations |
 |---|---|---|
-| `tcp.flags.syn` / `.ack` | Gói SYN và SYN/ACK | Flags chỉ biểu diễn một segment |
-| `tcp.seq` / `tcp.ack` | Seq/Ack theo thiết lập relative display | Có thể khác raw header values |
-| `tcp.seq_raw` / `tcp.ack_raw` | Raw 32-bit values khi field có trong phiên bản | Cần xác nhận field availability theo version |
-| `tcp.len` | TCP segment payload data length | Không bằng frame length; offload/capture snaplen ảnh hưởng |
-| `tcp.options.mss_val` | MSS option nếu có | Không phải MTU toàn path |
-| `tcp.options.wscale.shift` | Window scale option theo dissector | Không luôn có nếu bắt giữa phiên |
-| `tcp.analysis.retransmission` | Analyzer đánh dấu retransmission | Heuristic có thể sai khi capture thiếu gói |
-| `tcp.analysis.duplicate_ack` | Analyzer đánh dấu duplicate ACK | Không phải bằng chứng độc lập về lỗi đường truyền |
-| `frame.time_relative` | Thời gian tương đối từ đầu capture | Không phải RTT của flow |
-| `tcp.stream` | Nhóm packets vào một stream | Index chỉ có nghĩa trong file/analyzer |
+| `tcp.flags.syn` / `.ack` | SYN and SYN/ACK packets | Flags represent only a single segment |
+| `tcp.seq` / `tcp.ack` | Seq/Ack per relative display preference | May differ from raw header values |
+| `tcp.seq_raw` / `tcp.ack_raw` | Raw 32-bit values when field exists in version | Verify field availability per version |
+| `tcp.len` | TCP segment payload data length | Differs from frame length; affected by offload/snaplen |
+| `tcp.options.mss_val` | MSS option if present | Not full path MTU |
+| `tcp.options.wscale.shift` | Window scale option per dissector | Often missing if capture starts mid-session |
+| `tcp.analysis.retransmission` | Analyzer-flagged retransmission | Heuristic can misfire when capture misses packets |
+| `tcp.analysis.duplicate_ack` | Analyzer-flagged duplicate ACK | Not standalone proof of link fault |
+| `frame.time_relative` | Relative time from start of capture | Not the flow's RTT |
+| `tcp.stream` | Groups packets into a stream | Index meaningful only within file/analyzer |
 
-### 10.4. Follow TCP Stream có thể thấy plaintext
+### 10.4. Follow TCP Stream Can Expose Plaintext
 
-Tính năng **Follow TCP Stream** có thể tái dựng application bytes. Với SSH/TLS, payload thường mã hóa sau handshake bảo mật; nhưng **SNI, certificate metadata và endpoint addresses** vẫn có thể lộ tùy protocol, trong khi HTTP plaintext/legacy protocols có thể chứa **cookies, credentials, tokens**. Chỉ mở/chia sẻ khi cần thiết và áp dụng chính sách bảo vệ dữ liệu.
+**Follow TCP Stream** reconstructs application bytes. With SSH/TLS, payloads are normally encrypted after the security handshake; however, **SNI, certificate metadata, and endpoint addresses** may still be exposed depending on protocol, while plaintext HTTP/legacy protocols can expose **cookies, credentials, and tokens**. Open/share only when needed and enforce data protection policies.
 
-## 11. tshark: trích xuất handshake từ pcap bằng dòng lệnh
+## 11. tshark: Extracting Handshakes from Pcap via CLI
 
-`tshark` là công cụ dòng lệnh của hệ sinh thái Wireshark, dùng dissector/display filters phù hợp. Nó hữu ích khi cần **tổng hợp trường TCP theo bảng** mà không mở UI.
+`tshark` is the CLI tool in the Wireshark ecosystem using the same dissectors and display filters. It is useful for **tabulating TCP fields** without launching the GUI.
 
-### 11.1. Chỉ hiển thị TCP SYN/SYNACK trong pcap
+### 11.1. Display Only TCP SYN/SYNACK in a Pcap
 
 ~~~bash
-# Đọc file đã thu, không mở live capture.
+# Read existing file, no live capture.
 tshark -r /tmp/tcp-handshake-lab.pcap \
   -Y 'tcp.flags.syn == 1' \
   -T fields \
@@ -540,12 +540,12 @@ tshark -r /tmp/tcp-handshake-lab.pcap \
   -e tcp.ack
 ~~~
 
-`-r` đọc pcap, `-Y` lọc **để hiển thị**, `-T fields` xuất các trường được chọn. Nếu file chứa IPv6 packets, hãy dùng thêm **`ipv6.src`, `ipv6.dst`** hoặc xử lý cả hai kiểu địa chỉ. Nếu cần so raw values, chọn trường raw được hỗ trợ như `tcp.seq_raw` và `tcp.ack_raw` với phiên bản TShark tương ứng.
+`-r` reads the pcap, `-Y` applies a **display filter**, and `-T fields` outputs selected fields. If the file contains IPv6 packets, also include **`ipv6.src`, `ipv6.dst`** or handle both address families. To compare raw values, select supported raw fields such as `tcp.seq_raw` and `tcp.ack_raw` for your TShark version.
 
-### 11.2. Lọc đầy đủ một stream
+### 11.2. Filter a Complete Single Stream
 
 ~~~bash
-# Số stream 3 là ví dụ, phải lấy từ pcap đang phân tích.
+# Stream number 3 is an example; obtain from the analyzed pcap.
 tshark -r /tmp/tcp-handshake-lab.pcap \
   -Y 'tcp.stream == 3' \
   -T fields \
@@ -559,27 +559,27 @@ tshark -r /tmp/tcp-handshake-lab.pcap \
   -e tcp.len
 ~~~
 
-Tùy phiên bản dissector, `tcp.flags.str` có thể không có hoặc trả khác format. Khi field không tồn tại, xem danh sách fields của **phiên bản đang dùng** và thay bằng `tcp.flags` hoặc các boolean flags. Không phụ thuộc tên trường chưa xác minh để viết parser sản xuất.
+Depending on the dissector version, `tcp.flags.str` may not exist or may format differently. If a field is unavailable, inspect the field list of your **installed version** and replace it with `tcp.flags` or boolean flags. Never rely on unverified field names for production parsers.
 
-### 11.3. Phân biệt capture filter và display filter
+### 11.3. Comparing Capture Filters and Display Filters
 
-| Nhiệm vụ | tcpdump/libpcap BPF | Wireshark/tshark display |
+| Task | tcpdump/libpcap BPF | Wireshark/tshark Display |
 |---|---|---|
-| Chỉ TCP đến host | `tcp and host 198.51.100.20` | `tcp && ip.addr == 198.51.100.20` |
-| SYN đầu tiên | `tcp[13] & 18 = 2` trong biểu thức phù hợp | `tcp.flags.syn == 1 && tcp.flags.ack == 0` |
-| SYN/ACK | Bitmask với SYN+ACK | `tcp.flags.syn == 1 && tcp.flags.ack == 1` |
-| TCP stream index | Không có chỉ số stream cục bộ của dissector | `tcp.stream == N` |
-| TCP retransmission heuristic | Không thể quyết định chỉ từ BPF tĩnh | `tcp.analysis.retransmission` nếu analyzer đánh dấu |
+| Only TCP to host | `tcp and host 198.51.100.20` | `tcp && ip.addr == 198.51.100.20` |
+| Initial SYN | `tcp[13] & 18 = 2` in suitable expression | `tcp.flags.syn == 1 && tcp.flags.ack == 0` |
+| SYN/ACK | Bitmask with SYN+ACK | `tcp.flags.syn == 1 && tcp.flags.ack == 1` |
+| TCP stream index | No local dissector stream index | `tcp.stream == N` |
+| TCP retransmission heuristic | Cannot determine from static BPF alone | `tcp.analysis.retransmission` if flagged by analyzer |
 
-**BPF** chạy ở đường thu để giảm lượng packets được ghi. **Display filter** áp sau khi packets đã capture, có thể sử dụng **stateful/analyzer-derived fields** như stream index và retransmission heuristic. Khi đã capture chỉ SYN bằng BPF, không thể dùng display filter để “khôi phục” ACK cuối bị loại khỏi pcap.
+**BPF** runs in the capture path to reduce recorded packets. **Display filters** run after packets are captured and can leverage **stateful/analyzer-derived fields** like stream index and retransmission heuristics. If you captured only SYN with BPF, a display filter cannot "recover" the discarded final ACK.
 
-### 11.4. Xuất kết quả có kiểm soát
+### 11.4. Exporting Results Safely
 
-Khi cần đính kèm một bảng tóm tắt cho ticket, chỉ đưa **frame number, relative time, anonymized endpoints/ports, flags, seq/ack, TCP options cần thiết và kết luận có mức tin cậy**. Không xuất mọi payload, DNS user info hoặc session tokens. Nếu cần bảo toàn bản gốc, lưu checksum/file metadata theo quy trình forensic có thẩm quyền; **không sửa pcap gốc rồi coi đó vẫn là raw evidence**.
+When attaching a summary table to a ticket, include only **frame number, relative time, anonymized endpoints/ports, flags, seq/ack, necessary TCP options, and confidence-bounded conclusions**. Do not export full payloads, DNS user info, or session tokens. When preserving originals, record checksums/file metadata under authorized forensic procedures; **never edit an original pcap and claim it remains raw evidence**.
 
-## 12. Đo thời gian TCP handshake và giới hạn khi suy RTT
+## 12. Measuring TCP Handshake Timing and Limits of Inferring RTT
 
-Ba packets trong capture có timestamps:
+Three packets in a capture carry timestamps:
 
 ~~~text
 Frame 1: t1=12:00:00.000  Client -> Server  SYN
@@ -587,77 +587,77 @@ Frame 2: t2=12:00:00.025  Server -> Client  SYN/ACK
 Frame 3: t3=12:00:00.026  Client -> Server  ACK
 ~~~
 
-Nếu capture được thực hiện trên **client host**, một ước lượng quan sát là:
+If captured on the **client host**, an observed estimate is:
 
 \[
 \Delta t_{\mathrm{SYN\rightarrow SYNACK}}=t_2-t_1=25\ \mathrm{ms}.
 \]
 
-Nó thường gần một **handshake round trip** từ điểm client đến server rồi quay lại, cộng processing/queueing ở các hops và capture timestamp behavior. **Không mặc định đây là RTT thuần của đường truyền**: server có thể trì hoãn trả SYN/ACK, SYN/ACK có thể đến từ proxy/SYN proxy, và packet timestamping có độ lệch.
+This often approximates one **handshake round trip** from client to server and back, plus hop processing/queueing and capture timestamp behavior. **Do not assume this is pure link RTT**: the server may delay replying SYN/ACK, SYN/ACK may originate from a proxy/SYN proxy, and packet timestamping may exhibit jitter.
 
-### 12.1. Còn ACK cuối?
+### 12.1. What About the Final ACK?
 
-Ở client, \(t_3-t_2=1\) ms chủ yếu phản ánh xử lý lập tức của client/capture path, không phải đường mạng. Khoảng \(t_3-t_1=26\) ms cũng không chứng minh ACK cuối đã tới server. Muốn biết **thời gian server nhận ACK**, cần quan sát/telemetry phía server và đồng bộ đồng hồ hoặc dùng đo riêng tại server.
+At the client, \(t_3-t_2=1\) ms primarily reflects immediate client/capture-path processing, not the network path. Likewise, \(t_3-t_1=26\) ms does not prove the final ACK reached the server. Determining **when the server received ACK** requires server-side observation/telemetry with synchronized clocks or server-local measurement.
 
-### 12.2. Nếu capture ở server
+### 12.2. Capturing at the Server
 
-Một capture ở server có thể đo từ **khi nhận SYN** đến **khi nhận ACK cuối**, chứa thời gian server gửi SYN/ACK và round-trip của response qua client, thay vì cùng định nghĩa với \(t_2-t_1\) ở client. Tránh so hai giá trị từ hai vantage như cùng một metric latency mà chưa mô tả mốc.
+A server-side capture measures from **SYN receipt** to **final ACK receipt**, encompassing server SYN/ACK generation time and the response's round trip via the client—a different metric from client-side \(t_2-t_1\). Avoid comparing numbers from two vantages as identical latency metrics without stating the reference points.
 
-### 12.3. Phân tách DNS, TCP, TLS, application latency
+### 12.3. Separating DNS, TCP, TLS, and Application Latency
 
 ~~~text
 Client application timer
 | DNS | TCP SYN/SYNACK/ACK | TLS handshake | HTTP request/response |
 
 tcpdump:
-  thấy TCP flags và có thể TLS records/metadata
+  sees TCP flags and potentially TLS records/metadata
 
 curl timing:
-  thấy các elapsed milestones theo cách curl đo
+  reports elapsed milestones per curl's measurement model
 
 application trace:
-  thấy backend handler/dependency spans
+  shows backend handler/dependency spans
 ~~~
 
-**TCP handshake latency chỉ là một thành phần**, và chỉ diễn ra khi tạo kết nối mới. Với HTTP keep-alive/HTTP2 multiplexing, nhiều requests dùng một connection; với HTTP/3, QUIC không dùng TCP handshake. Nếu connection pooling đã có, so “request total time” với TCP SYN latency trên một connection cũ có thể sai đối tượng.
+**TCP handshake latency is only one component**, and occurs only when opening a new connection. With HTTP keep-alive/HTTP2 multiplexing, many requests share one connection; with HTTP/3, QUIC uses no TCP handshake. When connection pooling is active, comparing "total request time" against a TCP SYN latency on an older connection targets the wrong object.
 
-### 12.4. Retransmission làm thời gian tăng thế nào?
+### 12.4. How Retransmissions Inflate Timing
 
 ~~~text
 t0      SYN #1
-t0+RTO  SYN retransmission #2 (nếu timer/logic TCP phát lại)
-t0+...  SYN/ACK nhận được
-t0+...  ACK hoàn tất
+t0+RTO  SYN retransmission #2 (if TCP timer/logic retransmits)
+t0+...  SYN/ACK received
+t0+...  ACK completes
 ~~~
 
-Nếu packet đầu tiên bị mất, SYN được gửi lại theo cơ chế retransmission timeout và backoff của TCP stack. Các khoảng retry **không nhất thiết cố định hoặc giống mọi OS**. Nếu capture bắt đầu giữa quá trình, segment đầu tiên thấy được có thể đã là retransmission. Không suy nguyên nhân từ chênh thời gian mà thiếu capture completeness và endpoint telemetry.
+If the first packet is lost, SYN is retransmitted per the TCP stack's retransmission timeout and backoff logic. Retry intervals **are not necessarily fixed or identical across all OSes**. If capture starts mid-process, the first visible segment might already be a retransmission. Do not infer root cause from time gaps without capture completeness and endpoint telemetry.
 
-### 12.5. Đo độ trễ trên hai capture points
+### 12.5. Measuring Delay Across Two Capture Points
 
-Muốn chứng minh packet bị giữ lại ở firewall/IPS, thu **hai phía thiết bị** với:
+To prove a packet was held up at a firewall/IPS, capture on **both sides of the device** with:
 
-- Same TCP flow mapping (NAT translation nếu có).
-- Timestamping/clock sync có độ chính xác đủ cho phép đo yêu cầu.
-- Packet signatures: ports, sequence, options, IP ID khi phù hợp, payload hash theo quyền.
+- Matching TCP flow mappings (accounting for NAT translation).
+- Timestamping/clock sync precise enough for the target measurement.
+- Packet signatures: ports, sequence, options, IP ID where applicable, and authorized payload hashes.
 - Packet capture drop statistics.
-- Evidence của thiết bị: queue, policy, CPU, session state.
+- Device evidence: queues, policy, CPU, session state.
 
-Khi clocks không đồng bộ, so thời điểm tuyệt đối có thể tạo **latency âm** hoặc lớn giả. Chỉ có hai pcap chưa đồng bộ không thể tính một-way delay đáng tin.
+When clocks are unsynchronized, comparing absolute timestamps can yield **negative** or artificially large latencies. Two unsynchronized pcaps cannot reliably compute one-way delay.
 
-## 13. Các mẫu lỗi handshake quan sát được
+## 13. Observable Handshake Failure Patterns
 
-Không có một “bản đồ lỗi” hoàn hảo từ packet flags: một firewall có thể chủ động reject hoặc âm thầm drop; client có thể dừng retry; server có thể gửi RST; một proxy có thể trả SYN/ACK dù backend thất bại. Dưới đây là các **mẫu thường gặp**, không phải kết luận bắt buộc.
+There is no single flawless "error map" from packet flags: a firewall may actively reject or silently drop; a client may stop retrying; a server may send RST; a proxy may reply SYN/ACK even when the backend is down. Below are **common patterns**, not mandatory conclusions.
 
-### 13.1. Chỉ có SYN lặp, không thấy SYN/ACK
+### 13.1. Repeated SYN Only, No SYN/ACK Seen
 
 ~~~text
 Client -> Server  SYN seq=1000
-Client -> Server  SYN seq=1000   (sau một khoảng chờ)
-Client -> Server  SYN seq=1000   (sau khoảng chờ tiếp)
+Client -> Server  SYN seq=1000   (after a wait)
+Client -> Server  SYN seq=1000   (after another wait)
 ... client connect timeout
 ~~~
 
-**Giả thuyết:** SYN outbound bị drop, return SYN/ACK bị drop, server không nhận hoặc không trả, capture chỉ có một chiều, NAT state/route lỗi, host/network unreachable hoặc SYN backlog pressure. Một pcap ở client **không xác định được hop gây mất**. Cần capture ở phía server/thiết bị trung gian, firewall logs và route evidence.
+**Hypotheses:** outbound SYN dropped, return SYN/ACK dropped, server not receiving or not replying, one-way capture, broken NAT state/route, host/network unreachable, or SYN backlog pressure. A client-side pcap **cannot identify the dropping hop**. You need server/intermediary captures, firewall logs, and route evidence.
 
 ### 13.2. SYN → RST,ACK
 
@@ -666,18 +666,18 @@ Client -> Server  SYN seq=1000
 Server -> Client  RST,ACK ack=1001
 ~~~
 
-**Giả thuyết:** không có process listen trên port, TCP stack từ chối yêu cầu, policy/firewall active reject hoặc một middlebox giả lập RST. **Một RST có source IP của server không chứng minh chính application server đã tạo**; NAT, firewalls và proxies có thể phản hồi thay.
+**Hypotheses:** no process listening on port, TCP stack rejects request, firewall/policy active reject, or a middlebox spoofing/generating RST. **An RST carrying the server's source IP does not prove the application server generated it**; NATs, firewalls, and proxies can reply on its behalf.
 
-### 13.3. SYN → ICMP unreachable / administratively prohibited
+### 13.3. SYN → ICMP Unreachable / Administratively Prohibited
 
 ~~~text
 Client -> Server  TCP SYN
-Router/firewall -> Client  ICMP destination unreachable (type/code tùy IPv4/IPv6)
+Router/firewall -> Client  ICMP destination unreachable (type/code depends on IPv4/IPv6)
 ~~~
 
-Đây có thể là reject do route, firewall ACL hoặc network control. Cần đọc **ICMP type/code, IP header được quote và router source** theo protocol. **Không tự kết luận mọi ICMP unreachable đều do firewall policy**, và không xem thiếu ICMP là chứng minh bị DROP (ICMP có thể bị rate-limit/chặn).
+This may be a route reject, firewall ACL, or network control. Read the **ICMP type/code, quoted IP header, and router source** per protocol. **Do not automatically conclude all ICMP unreachables stem from firewall policy**, nor treat missing ICMP as proof of a DROP (ICMP may be rate-limited or blocked).
 
-### 13.4. SYN/ACK thấy ở server, không thấy ở client
+### 13.4. SYN/ACK Seen at Server, Not Seen at Client
 
 ~~~mermaid
 sequenceDiagram
@@ -687,116 +687,116 @@ sequenceDiagram
     C->>F: SYN
     F->>S: SYN
     S-->>F: SYN/ACK
-    Note over F,C: Return path/ACL/NAT/routing cần xác minh
+    Note over F,C: Return path/ACL/NAT/routing must be verified
     C->>C: Timeout / SYN retransmission
 ~~~
 
-Nếu capture tại server thấy đã **phát SYN/ACK**, còn client không thấy nó **tới host**, ưu tiên kiểm tra **return route, policy state, NAT, tunnel/MTU, packet capture completeness và middleboxes**. Chỉ kết luận thiết bị nào drop khi có log/packet evidence tại đúng hop.
+If a server-side capture shows **SYN/ACK emitted**, while the client does not see it **arrive**, prioritize checking **return routes, policy state, NAT, tunnel/MTU, packet capture completeness, and middleboxes**. Only attribute the drop to a specific device when logs/packet evidence exist at that hop.
 
-### 13.5. Client thấy SYN/ACK và ACK, server cứ gửi lại SYN/ACK
+### 13.5. Client Sees SYN/ACK and Sends ACK, Server Keeps Resending SYN/ACK
 
-Gợi ý **ACK cuối không tới hoặc không được chấp nhận ở server**, hoặc các captures không cùng flow/đường/clock. Đối chiếu client ACK với server ISN, NAT translated tuple, stateful firewall route và ACK capture ở server trước khi quy trách nhiệm.
+Suggests the **final ACK did not arrive or was not accepted at the server**, or that the captures do not represent the same flow/path/clock. Correlate client ACK against server ISN, NAT translated tuple, stateful firewall path, and server-side ACK capture before assigning blame.
 
-### 13.6. Handshake xong nhưng RST ngay sau đó
+### 13.6. Handshake Completes, Immediate RST Follows
 
 ~~~text
 SYN -> SYN/ACK -> ACK -> TLS ClientHello / application bytes -> RST
 ~~~
 
-Lỗi có thể nằm ở **ứng dụng, TLS policy, proxy reset, idle/session rule hoặc dịch vụ upstream**, không phải nhất thiết ở TCP 3-way handshake. Kiểm tra ai phát RST, thứ tự/ack, payload length, proxy logs, server application logs và vị trí TLS termination. Một RST sau app data cũng có thể do timeout/abort từ peer.
+The fault likely lies in **the application, TLS policy, proxy reset, idle/session rules, or upstream services**, not necessarily in the TCP 3-way handshake. Check who sent RST, seq/ack, payload length, proxy logs, server app logs, and TLS termination point. An RST after app data can also reflect a peer timeout/abort.
 
-### 13.7. SYN/ACK retransmission không đồng nghĩa SYN flood
+### 13.7. SYN/ACK Retransmissions Do Not Equal a SYN Flood
 
-Server có thể gửi lại SYN/ACK vì ACK bị mất trên đường, client không còn sống, bị drop bởi return path hoặc server quá tải. Phải xem **source distribution, rate per second, unique tuples, backlog, syn cookies counters và trải nghiệm client hợp lệ** mới đánh giá nghi ngờ SYN flood.
+A server may retransmit SYN/ACK because ACK was lost in transit, the client died, the return path dropped it, or the server is overloaded. Examine **source distribution, rate per second, unique tuples, backlog, SYN cookie counters, and legitimate client experience** before suspecting a SYN flood.
 
-### 13.8. Bảng so sánh biểu hiện
+### 13.8. Pattern Comparison Table
 
-| Pattern ở vantage đã nêu | Điểm cần xác minh | Không kết luận ngay |
+| Pattern at Stated Vantage | What to Verify | What Not to Conclude Immediately |
 |---|---|---|
-| Client thấy SYN lặp | Outbound/return path, server listener, capture scope | Firewall chắc chắn drop SYN |
-| Client thấy RST ngay | RST origin, port listener, reject policy | Server có lỗ hổng |
-| Server thấy SYN, không gửi SYN/ACK | Host policy, TCP stack, backlog, interface drops | Network chắc chắn chặn return |
-| Server gửi SYN/ACK, client không nhận | Reverse path, NAT, stateful firewall, SPAN completeness | Server ứng dụng lỗi |
-| Client gửi ACK, server vẫn SYN/ACK retry | ACK path, tuple, server state, capture gaps | Client đã established ở cả hai phía |
-| SYNs tăng, completed handshakes giảm | Load/backlog, source distribution, bot/attack evidence | Chắc chắn tấn công |
-| Three-way hoàn tất, TLS fail | Certificate/SNI/trust/handshake/inspection | TCP handshake lỗi |
-| TCP OK, HTTP 503 | Backend/ingress/upstream/application health | Kết nối IP bị chặn |
+| Client sees repeated SYN | Outbound/return path, server listener, capture scope | Firewall definitely drops SYN |
+| Client sees immediate RST | RST origin, port listener, reject policy | Server has a vulnerability |
+| Server sees SYN, sends no SYN/ACK | Host policy, TCP stack, backlog, interface drops | Network definitely blocks return |
+| Server sends SYN/ACK, client doesn't get it | Reverse path, NAT, stateful firewall, SPAN completeness | Server application is broken |
+| Client sends ACK, server keeps retrying SYN/ACK | ACK path, tuple, server state, capture gaps | Client is established on both sides |
+| SYNs spike, completed handshakes drop | Load/backlog, source distribution, bot/attack evidence | Definitely an attack |
+| Three-way succeeds, TLS fails | Certificate/SNI/trust/handshake/inspection | TCP handshake failed |
+| TCP OK, HTTP 503 | Backend/ingress/upstream/application health | IP connectivity blocked |
 
-## 14. Firewall, IDS/IPS, NetworkPolicy và TCP state
+## 14. Firewalls, IDS/IPS, NetworkPolicy, and TCP State
 
-Trong mô hình **stateful firewall**, quyết định với SYN mới có thể tạo state cho return packets, sau đó `SYN/ACK` và `ACK` phải phù hợp với flow/state theo chính sách và implementation. **Không phải mọi firewall đều theo dõi TCP state giống nhau**: có TCP sequence validation, SYN proxy, loose/asymmetric mode, conntrack, offload, timeout và reset action khác nhau.
+In a **stateful firewall**, allowing an initial SYN creates state for return packets, after which `SYN/ACK` and `ACK` must match flow/state per policy and implementation. **Not all firewalls track TCP state identically**: TCP sequence validation, SYN proxy, loose/asymmetric modes, conntrack, offloading, timeouts, and reset actions vary.
 
-### 14.1. NetworkPolicy ở Kubernetes
+### 14.1. NetworkPolicy in Kubernetes
 
-Một `NetworkPolicy` L3/L4 có thể cho Pod A kết nối tới Pod B theo selector/port và chặn nguồn khác, nếu **CNI thực sự hỗ trợ enforce**. Packet capture từ Pod A thấy SYN phát ra nhưng không có SYN/ACK chưa chứng minh CNI drop; cần **positive control cùng destination, CNI flow logs/metrics và kiểm tra cả egress lẫn ingress**.
+An L3/L4 `NetworkPolicy` can allow Pod A to reach Pod B by selector/port while blocking other sources, provided **the CNI actually enforces it**. A capture from Pod A showing outgoing SYN without SYN/ACK does not prove a CNI drop; use a **positive control to the same destination, CNI flow logs/metrics, and inspect both egress and ingress policies**.
 
-NetworkPolicy cũng **không cung cấp xác thực danh tính ứng dụng/người dùng**; nguồn đã được phép có thể cần mTLS/JWT và app authorization. Nếu security policy yêu cầu chặn traffic, packet drop có thể là **kết quả đúng**, không tự tính như sự cố availability cho các callers không được phép.
+NetworkPolicy also **does not authenticate application or user identity**; allowed sources may still require mTLS/JWT and app authorization. When security policy mandates blocking traffic, packet drops are the **intended outcome**, not an availability outage for unauthorized callers.
 
-### 14.2. TCP RST do firewall tạo
+### 14.2. Firewall-Generated TCP RST
 
-Một firewall có thể chủ động từ chối kết nối bằng TCP RST thay vì silent drop. Trong pcap, RST có thể trông như xuất phát từ server vì thiết bị tạo packet với các địa chỉ theo flow; cần xem **firewall action logs, packet TTL/hop-limit, timing, options, captures hai phía**, nhưng đừng xem TTL differences là bằng chứng quyết định duy nhất.
+A firewall may actively reject connections with a TCP RST instead of silent drop. In a pcap, the RST can look like it came from the server because the appliance spoofs the flow addresses; inspect **firewall action logs, packet TTL/hop-limit, timing, options, and dual-sided captures**, without treating TTL differences as sole conclusive proof.
 
-### 14.3. SYN proxy và SYN cookies
+### 14.3. SYN Proxy and SYN Cookies
 
-Một thiết bị **SYN proxy** có thể trả SYN/ACK cho client **trước khi backend server nhận một handshake tương ứng**. Vì vậy capture ở client thấy kết nối tới “server IP” có SYN/ACK **không chứng minh backend đã sẵn sàng**. SYN cookies ở TCP stack cũng có thể giảm nhu cầu giữ state cho các SYN chưa hoàn tất khi chịu tải theo implementation. Cần phân biệt **SYN proxy ở middlebox** với **SYN cookies ở endpoint**, và không suy hình thức triển khai từ duy nhất TCP flags.
+A **SYN proxy** appliance can return SYN/ACK to the client **before the backend server ever receives a handshake**. Thus, a client capture showing SYN/ACK from the "server IP" **does not prove the backend is ready**. SYN cookies in the TCP stack reduce per-connection state overhead when under SYN pressure per implementation. Distinguish **middlebox SYN proxies** from **endpoint SYN cookies**, and avoid inferring deployment details solely from TCP flags.
 
-### 14.4. TCP segmentation và IDS/IPS
+### 14.4. TCP Segmentation and IDS/IPS
 
-Inline IDS/IPS có thể kiểm tra stateful TCP reassembly, policy theo source/destination và signature. Một thiết bị cấu hình chặt có thể chặn segment có flags/sequence bất thường hoặc làm reset kết nối, trong khi passive IDS chỉ ghi alert. Khi điều tra:
+An inline IDS/IPS can perform stateful TCP reassembly, source/destination policy checks, and signature matching. Strictly configured devices may block or reset segments with anomalous flags/sequences, while passive IDS merely alerts. When investigating:
 
-- Xác định IDS **inline hay out-of-band**, action block/drop/reset thực tế.
-- Đối chiếu policy ID, source identity, pcap trước/sau thiết bị.
-- Xem normalization, retransmission và TCP options làm analyzer khó hiểu không.
-- Giữ **traffic hợp lệ** làm positive control và **traffic bị cấm** làm negative control.
-- Không tắt inspection hoặc cho phép mọi source để “sửa nhanh” một timeout.
+- Determine whether IDS is **inline or out-of-band**, and its actual block/drop/reset action.
+- Correlate policy ID, source identity, and pcaps before/after the device.
+- Check whether normalization, retransmissions, and TCP options confuse analyzers.
+- Maintain **legitimate traffic** as a positive control and **prohibited traffic** as a negative control.
+- Never disable inspection or allow any-any just to "quick-fix" a timeout.
 
-### 14.5. Nguy cơ false positives
+### 14.5. Risk of False Negatives in Monitoring
 
-Một firewall policy được thay có thể từ chối SYN hợp lệ trước khi tới backend. Backend metrics sẽ **không ghi lỗi HTTP** vì request chưa tới được ứng dụng. Monitoring phải gồm **synthetic TCP/TLS/HTTPS từ nguồn có quyền, firewall deny logs và network drops**, không chỉ server 5xx.
+A firewall policy change can reject valid SYNs before they reach the backend. Backend metrics will **record zero HTTP errors** because requests never reach the application. Monitoring must include **authorized synthetic TCP/TLS/HTTPS probes, firewall deny logs, and network drops**, not just server 5xxs.
 
-## 15. Offloads, checksum và các hiện tượng “gói ảo” trong capture
+## 15. Offloads, Checksums, and "Phantom Packet" Artifacts in Captures
 
-Khi capture ngay trên host, phần mềm có thể quan sát packet **trước hoặc sau những công việc mà NIC phần cứng thực hiện**. Vì thế pcap tại host không luôn phản ánh chính xác các Ethernet frames đã xuất hiện trên dây.
+When capturing directly on a host, software may observe packets **before or after hardware NIC operations**. Thus a host pcap does not always mirror the exact Ethernet frames transmitted on the wire.
 
-### 15.1. Checksum offload
+### 15.1. Checksum Offload
 
-Một TCP segment outgoing có thể được capture **trước khi NIC điền TCP checksum thực**. Wireshark có thể hiển thị `incorrect checksum` dù packet truyền ra mạng có checksum hợp lệ, vì NIC tính checksum ở bước sau.
+An outgoing TCP segment may be captured **before the NIC computes the real TCP checksum**. Wireshark may flag `incorrect checksum` even though the packet on the wire has a valid checksum computed afterward by hardware.
 
-**Không kết luận mạng bị hỏng checksum chỉ từ một capture trên source host có checksum offload.** Đối chiếu vị trí capture, NIC offload capabilities, capture ở phía nhận hoặc network tap/SPAN và receiver counters. Nếu có checksum error thật tại nhận, cần xác minh sự kiện bằng đúng interface/driver và packet evidence.
+**Never conclude the network is corrupting checksums solely from a source-host capture with checksum offload enabled.** Check capture location, NIC offload capabilities, receiver-side or TAP/SPAN captures, and receiver error counters. If genuine checksum errors occur at receipt, verify via appropriate interface/driver telemetry and packet evidence.
 
 ### 15.2. GRO/LRO/GSO/TSO
 
-| Cơ chế | Nguyên lý tóm tắt | Ảnh hưởng khi đọc pcap |
+| Mechanism | Brief Principle | Effect When Reading Pcap |
 |---|---|---|
-| **TSO** (TCP Segmentation Offload) | NIC chia một buffer lớn thành nhiều TCP segments để gửi | Source capture có thể thấy gói TCP “khổng lồ” chưa chia |
-| **GSO** (Generic Segmentation Offload) | Hỗ trợ segmentation trong network stack | Packet được capture có kích thước khác on-wire |
-| **GRO** (Generic Receive Offload) | Gộp các packets nhận để xử lý hiệu quả hơn | Host capture có thể thấy payload được gộp |
-| **LRO** (Large Receive Offload) | NIC/driver gộp một số TCP segments | Packet count/size có thể khác wire packets |
-| **Checksum offload** | NIC tính/kiểm tra checksum | Có thể báo checksum chưa tính hoặc được xác thực ở phần cứng |
+| **TSO** (TCP Segmentation Offload) | NIC splits a large buffer into multiple TCP segments on transmission | Source capture can show "giant" unsplit TCP packets |
+| **GSO** (Generic Segmentation Offload) | Software segmentation deferral in the network stack | Captured packet sizes differ from on-wire |
+| **GRO** (Generic Receive Offload) | Coalesces received packets for efficient processing | Host capture can show merged payloads |
+| **LRO** (Large Receive Offload) | NIC/driver merges multiple TCP segments | Packet counts/sizes differ from wire packets |
+| **Checksum offload** | NIC computes/verifies checksums | May show uncomputed checksums or hardware-verified packets |
 
-Các cơ chế này thường **không làm thay đổi logic ba cờ SYN/SYNACK/ACK** nhưng có thể làm lẫn lộn phân tích payload, segmentation, checksum và RTT/packet counts. Một số triển khai có offload khác, tùy NIC/OS/driver. Chỉ điều chỉnh/tắt offload trên **lab có quyền** và có rollback; không tắt offload production chỉ để packet trace “đẹp”.
+These mechanisms generally **do not alter the three SYN/SYNACK/ACK flags**, yet they can confuse payload, segmentation, checksum, and RTT/packet-count analysis. Implementations vary by NIC/OS/driver. Modify/disable offloads only in **authorized labs** with rollback; never disable production offloads just for a "clean" packet trace.
 
-### 15.3. VLAN tags và encapsulation
+### 15.3. VLAN Tags and Encapsulation
 
-VLAN tagging có thể được NIC strip/insert offload, nên capture ở host có thể không hiển thị tag như trên switch. Với **VXLAN, Geneve, GRE, WireGuard/IPsec hoặc cloud overlays**, người quan sát tại outer interface có thể thấy **outer IP/UDP headers** thay vì inner TCP handshake. Việc chọn filter `tcp and port 443` trên outer interface có thể không match nếu TCP được bọc trong tunnel.
+VLAN tagging can be stripped/inserted via NIC offload, so host captures may omit tags visible on switches. With **VXLAN, Geneve, GRE, WireGuard/IPsec, or cloud overlays**, observers on outer interfaces may see **outer IP/UDP headers** instead of the inner TCP handshake. Applying `tcp and port 443` on an outer interface can fail to match encapsulated TCP.
 
-Để phân tích inner handshake, capture ở **đúng virtual interface/namespace hoặc giải mã/decapsulate theo quyền và khả năng công cụ**, không tự suy từ việc filter không thấy TCP.
+To inspect the inner handshake, capture at the **right virtual interface/namespace or decrypt/decapsulate with authorization and capable tools**, rather than inferring absence from a non-matching filter.
 
-### 15.4. NIC and capture loss khác network loss
+### 15.4. NIC and Capture Loss vs. Network Loss
 
-Một capture bị thiếu các frames do kernel drop, BPF filter sai, snaplen quá ngắn hoặc port mirror quá tải. Để kết luận **packet loss thật**:
+Captures can drop frames due to kernel drops, wrong BPF filters, short snaplens, or overloaded mirror ports. To prove **real network packet loss**:
 
-1. Kiểm tra capture loss counters và collector health.
-2. Đối chiếu source/receiver packet capture cùng flow nếu có.
-3. Kiểm tra counters của thiết bị trung gian/host NIC.
-4. Đối chiếu TCP retransmission/ACK progression.
-5. Ghi rõ **vị trí mất lần đầu được chứng minh** và độ chắc chắn.
+1. Check capture loss counters and collector health.
+2. Compare source/receiver captures of the same flow if available.
+3. Check intermediary/host NIC counters.
+4. Inspect TCP retransmission/ACK progression.
+5. State the **first proven loss location** and confidence level.
 
-Một retransmission marker do Wireshark suy ra chỉ là **dấu hiệu phân tích dựa vào packets có trong file**; khi capture thiếu phần đầu của flow, heuristic có thể đánh dấu sai. Tránh dùng marker đơn lẻ như một phán quyết forensic.
+A Wireshark-inferred retransmission marker is merely an **analytical hint based on packets present in the file**; when a capture misses the start of a flow, heuristics can mislabel packets. Avoid using a single marker as a forensic verdict.
 
-## 16. NAT, load balancer, proxy, VPN và TLS termination
+## 16. NAT, Load Balancers, Proxies, VPNs, and TLS Termination
 
-Một yêu cầu HTTPS trong cloud/container network có thể tạo **nhiều kết nối TCP độc lập**:
+An HTTPS request in a cloud/container network can traverse **multiple independent TCP connections**:
 
 ~~~mermaid
 flowchart LR
@@ -806,24 +806,24 @@ flowchart LR
     API <-->|"TCP connection #4"| DB["Database"]
 ~~~
 
-Các kết nối có thể dùng TCP khác nhau về **source/destination ports, ISNs, RTT, TCP options, MSS, congestion state và TLS termination**. Khi reverse proxy kết thúc client TCP connection và mở upstream connection mới, **không so thẳng sequence numbers qua hai legs** như cùng một flow.
+Connections can differ in **source/destination ports, ISNs, RTT, TCP options, MSS, congestion state, and TLS termination**. When a reverse proxy terminates the client TCP connection and opens a new upstream connection, **never compare sequence numbers directly across both legs** as a single flow.
 
-### 16.1. L4 passthrough so với TCP termination
+### 16.1. L4 Passthrough vs. TCP Termination
 
-- **L4 load balancer giữ end-to-end TCP semantics** trong một số thiết kế sẽ forward packets/NAT tới backend; seq/ack progression có thể giữ tính liên tục qua translation.
-- **Full proxy** kết thúc TCP ở proxy và chủ động mở connection mới tới backend; hai handshakes khác nhau.
-- **SYN proxy** có thể trả SYN/ACK thay backend để kiểm tra client trước khi chuyển tiếp hoặc thiết lập kết nối về backend.
-- **Service mesh sidecar/waypoint** có thể tạo những connections bảo vệ bằng mTLS giữa proxies và local app hops, tùy topology.
+- **L4 load balancers preserving end-to-end TCP semantics** in certain designs forward/NAT packets to backends; seq/ack progression may remain continuous across translation.
+- **Full proxies** terminate TCP at the proxy and actively open a new connection to the backend; two separate handshakes occur.
+- **SYN proxies** may reply SYN/ACK on behalf of backends to validate clients before forwarding or opening backend connections.
+- **Service mesh sidecars/waypoints** may establish mTLS-protected connections between proxies alongside local app hops, depending on topology.
 
-Không suy loại LB/mesh chỉ từ tên dịch vụ hoặc annotation. Cần **data plane config** và captures hai bên để xác định đâu là TCP termination point.
+Do not infer LB/mesh mode solely from service names or annotations. Inspect **data plane config** and dual-sided captures to locate the TCP termination point.
 
-### 16.2. Client handshake success không chứng minh backend success
+### 16.2. Client Handshake Success Does Not Prove Backend Success
 
-Một client có thể bắt tay thành công với CDN hoặc gateway, rồi bị HTTP 502/503 vì backend unreachable. Nếu chỉ thu phía client, ta thấy một TCP 3-way handshake **đẹp hoàn toàn** nhưng request vẫn thất bại. Cần backend health, upstream connection metrics, proxy logs và nếu được phép **capture upstream leg**.
+A client can complete a handshake with a CDN or gateway and still receive HTTP 502/503 because the backend is unreachable. Capturing only on the client shows a **perfectly clean** TCP 3-way handshake even though the request fails. Inspect backend health, upstream connection metrics, proxy logs, and if authorized, **capture the upstream leg**.
 
-### 16.3. VPN và tunnel encapsulation
+### 16.3. VPN and Tunnel Encapsulation
 
-Với IPsec/WireGuard hoặc VPN tunnel:
+With IPsec/WireGuard or VPN tunnels:
 
 ~~~text
 Inner TCP:
@@ -833,77 +833,77 @@ Outer tunnel packet:
   VPN endpoint A -> VPN endpoint B, encrypted encapsulation
 ~~~
 
-Ở outer network capture, inner TCP SYN có thể **không nhìn thấy** vì được mã hóa/encapsulate. Kiểm tra handshake tại **client pre-tunnel, tunnel interface (nếu hệ thống hỗ trợ), hoặc server sau decapsulation** với quyền phù hợp. Với VPN đang lên nhưng dịch vụ không tới được, cần phân biệt **tunnel establishment** và **inner TCP connection**.
+In an outer network capture, the inner TCP SYN may be **invisible** due to encryption/encapsulation. Inspect handshakes at **client pre-tunnel, the tunnel interface (if supported), or server post-decapsulation** with proper authorization. When a VPN is up yet services remain unreachable, separate **tunnel establishment** from **inner TCP connection**.
 
-### 16.4. MTU và MSS khi có overlay
+### 16.4. MTU and MSS with Overlays
 
-Nếu tunnel overhead làm effective MTU nhỏ, **SYN/SYNACK/ACK nhỏ có thể thành công** trong khi TLS certificate chain hoặc HTTP response lớn bị mất/trễ vì PMTUD/fragmentation. Đây là lý do **không kết luận application path healthy chỉ từ ba gói TCP handshake**. Kiểm tra segment size, MSS clamping, ICMP Packet Too Big, IPv4/IPv6 behavior và TLS/data packets sau handshake.
+If tunnel overhead lowers effective MTU, **small SYN/SYNACK/ACK packets may succeed** while large TLS certificate chains or HTTP responses stall/drop due to PMTUD/fragmentation. This is why you **never declare an application path healthy based solely on three handshake packets**. Check segment sizes, MSS clamping, ICMP Packet Too Big, IPv4/IPv6 behavior, and post-handshake TLS/data packets.
 
-### 16.5. Capture khi có NAT hairpin và dual stack
+### 16.5. Capturing with NAT Hairpin and Dual Stack
 
-Trong NAT hairpin, client và server cùng nội bộ có thể đi qua NAT address rồi quay lại. Với IPv4/IPv6 dual stack, client có thể thử **nhiều connection attempts tới A/AAAA khác nhau** (Happy Eyeballs hoặc client-specific selection). Một attempt IPv6 fail và IPv4 succeed có thể làm người dùng vẫn truy cập được nhưng delay tăng; cần phân nhóm **cả hai attempts**, không chỉ flow đã thành công.
+In NAT hairpinning, internal clients and servers route out through a NAT address and back. With IPv4/IPv6 dual stack, clients may initiate **multiple connection attempts across A/AAAA addresses** (Happy Eyeballs or client-specific selection). A failed IPv6 attempt followed by a successful IPv4 attempt may let the user succeed with added delay; analyze **both attempts**, not only the winning flow.
 
-### 16.6. TLS không che TCP flags
+### 16.6. TLS Does Not Hide TCP Flags
 
-Với TLS-over-TCP thông thường, TCP/IP header và SYN flags vẫn có thể quan sát trên đường mạng, trong khi application payload sau khi TLS thiết lập được mã hóa. **TCP-level metadata** như IPs, ports, flags, sizes, timing có thể là thông tin nhạy cảm; không coi TLS encryption là cho phép chia sẻ pcap không kiểm soát.
+With standard TLS-over-TCP, TCP/IP headers and SYN flags remain observable on the wire, while application payloads after TLS setup are encrypted. **TCP-level metadata**—IPs, ports, flags, sizes, timing—can still be sensitive; do not assume TLS encryption permits sharing pcaps indiscriminately.
 
-## 17. SYN flood, backlog và phân tích bảo mật dựa trên handshake
+## 17. SYN Floods, Backlogs, and Handshake-Based Security Analysis
 
-SYN flood là một dạng **denial-of-service** nhằm làm tăng tải/state hoặc xử lý handshake ở server/middlebox, thường liên quan lượng lớn SYN và những kết nối không hoàn tất. Nhưng **nhiều SYN không tự chứng minh có tấn công**: có thể là legitimate flash crowd, kết nối ngắn, client failures, retries hoặc SYN proxy.
+A SYN flood is a **denial-of-service** pattern aiming to exhaust handshake state or processing capacity on a server/middlebox, typically involving high volumes of SYNs and incomplete connections. However, **many SYNs alone do not prove an attack**: causes can include legitimate flash crowds, short-lived connections, client failures, retries, or SYN proxies.
 
-### 17.1. Các số liệu nên quan sát
+### 17.1. Metrics to Observe
 
-| Metric/evidence | Cách dùng | Giới hạn |
+| Metric / Evidence | How to Use | Limitations |
 |---|---|---|
-| SYN packets/s | Xu hướng attempt mới ở điểm đo | Retransmission có thể đếm cùng attempt nhiều lần |
-| SYN/ACK responses/s | Server/PEP phản hồi attempt | Thiếu response trong một capture không chứng minh không phát |
-| Established/accepted connections/s | Khả năng hoàn tất kết nối | Phụ thuộc server kernel/app logs |
-| SYN-RECEIVED/backlog occupancy | Số trạng thái chờ ACK ở triển khai cụ thể | SYN cookies có thể làm cách đếm khác |
-| SYN retransmission rate | Path failures/overload signals | Không phân biệt loss với attack một mình |
-| Source IP/AS distribution | Patterns, concentration, spoofing clues | Source IP có thể NAT, spoof hoặc là proxy |
-| CPU/conntrack/memory/pps | Capacity pressure của host và firewall | Link bandwidth thấp vẫn có thể bão hòa pps |
-| Legitimate connection success/latency | Tác động với người dùng thật | Cần synthetic from trusted locations |
-| SYN cookies activation counters | Gợi ý host dùng bảo vệ khi backlog pressure | Phụ thuộc OS/config/counters và không tự xác nhận attack |
+| SYN packets/s | Trend of new attempts at measurement point | Retransmissions may count one attempt multiple times |
+| SYN/ACK responses/s | Server/PEP response rate | Missing responses in one capture do not prove non-emission |
+| Established/accepted connections/s | Connection completion capability | Depends on server kernel/app logs |
+| SYN-RECEIVED/backlog occupancy | Pending ACK count per implementation | SYN cookies alter state counting |
+| SYN retransmission rate | Path failure/overload signals | Does not distinguish loss from attack alone |
+| Source IP/AS distribution | Patterns, concentration, spoofing clues | Source IP may be NATed, spoofed, or proxied |
+| CPU/conntrack/memory/pps | Host and firewall capacity pressure | Low bandwidth can still saturate pps |
+| Legitimate connection success/latency | Real user impact | Requires synthetics from trusted locations |
+| SYN cookies activation counters | Hints host is mitigating backlog pressure | OS/config/counter-dependent; does not prove attack |
 
-### 17.2. SYN cookies là gì ở mức ý niệm?
+### 17.2. What Are SYN Cookies Conceptually?
 
-Một TCP stack có thể sử dụng **SYN cookies** như biện pháp giảm việc giữ per-connection state khi nhận SYN dưới áp lực phù hợp. Một số thông tin trạng thái được mã hóa trong giá trị SYN/ACK sequence number, và server kiểm tra ACK sau. Vì **không giữ trạng thái thông thường cho mỗi half-open request** trong giai đoạn đó, một số TCP options/capabilities có thể bị giới hạn hoặc phụ thuộc implementation.
+A TCP stack may use **SYN cookies** to avoid storing per-connection state upon receiving SYN under pressure. State bits are encoded into the SYN/ACK sequence number, and the server validates the subsequent ACK. Because **no standard per-half-open state is retained** during that phase, certain TCP options/capabilities may be constrained depending on implementation.
 
-**Không dùng ISN pattern trong một pcap để khẳng định chắc chắn host đang dùng SYN cookies**, vì selection ISN và encoding khác theo stack. Dùng **kernel metrics, cấu hình, server logs và context**. Tương tự, bật SYN cookies không thay thế ingress rate limits, upstream capacity, firewall rules hay việc xử lý traffic hợp lệ.
+**Never rely on ISN patterns in a pcap alone to assert a host uses SYN cookies**, as ISN selection and encoding vary by stack. Rely on **kernel metrics, configuration, server logs, and context**. Likewise, enabling SYN cookies does not replace ingress rate limits, upstream capacity, firewall rules, or clean handling of valid traffic.
 
-### 17.3. SYN flood khác SYN scanning
+### 17.3. SYN Flood vs. SYN Scanning
 
-| Dấu hiệu | SYN scan | SYN flood |
+| Indicator | SYN Scan | SYN Flood |
 |---|---|---|
-| Mục tiêu thông thường | Tìm dịch vụ/cổng đang mở | Làm suy giảm khả năng xử lý kết nối |
-| Phân phối destination ports | Có thể nhiều ports | Thường một/một số services nhạy cảm |
-| Rate/volume | Có thể thấp hoặc cao | Thường cao so baseline/capacity |
-| Kết nối có hoàn tất? | Có thể chủ động không hoàn tất | Có thể không hoàn tất hoặc dùng nhiều attempts |
-| Bằng chứng chính | Port coverage và pattern | Tác động backlog/pps/availability |
+| Typical goal | Discover open services/ports | Degrade connection-handling capacity |
+| Destination port distribution | Often many ports | Usually one or a few critical services |
+| Rate/volume | May be low or high | Typically high relative to baseline/capacity |
+| Do connections complete? | Often intentionally left incomplete | Often incomplete or flooded attempts |
+| Key evidence | Port coverage and pattern | Impact on backlog/pps/availability |
 
-**Không có ngưỡng hoặc pattern hoàn hảo** để tự phân loại. Một công cụ quản trị/monitoring cũng có thể tạo SYN attempts; phải xem authorized scans, change tickets và origin.
+**No threshold or pattern automatically classifies intent.** Admin/monitoring tools can also generate SYN attempts; cross-check authorized scans, change tickets, and origin.
 
-### 17.4. Điều tra mà không tái tạo tấn công
+### 17.4. Investigating Without Reproducing an Attack
 
-Không phát lưu lượng SYN flood để “kiểm thử chống DDoS” trên production. Trong môi trường được phép, có thể:
+Never generate SYN flood traffic to "test DDoS protection" in production. In authorized environments, you can:
 
-1. Phân tích **pcap đã được thu hợp lệ** hoặc mô phỏng trace nhỏ.
-2. Đếm SYN, SYN/ACK và ACK completion theo window.
-3. Đối chiếu legitimate client SLI và kernel/firewall state metrics.
-4. Kiểm tra **rate-limit/WAF/DoS protection events** và false positives.
-5. Theo dõi trước/sau thay đổi chính sách bằng **canary requests có lưu lượng thấp**.
+1. Analyze **legitimately captured pcaps** or small synthetic traces.
+2. Count SYN, SYN/ACK, and ACK completions per window.
+3. Correlate legitimate client SLIs with kernel/firewall state metrics.
+4. Review **rate-limit/WAF/DoS protection events** and false positives.
+5. Validate before/after policy changes using **low-rate canary requests**.
 
-Kết luận “SYN flood” cần **bằng chứng tải bất thường và tác động**, không chỉ một hình ảnh có nhiều `[S]`.
+Concluding "SYN flood" requires **evidence of abnormal load and impact**, not just a screenshot showing lots of `[S]`.
 
-### 17.5. An ninh và quyền riêng tư
+### 17.5. Security and Privacy
 
-Packet captures có thể là dữ liệu điều tra nhạy cảm vì chứa network topology, service identities, auth tokens hoặc nội dung chưa mã hóa. Việc bảo vệ dữ liệu là một phần của an ninh: thu đúng phạm vi/time window, phân quyền file, mã hóa khi lưu/chuyển, xóa theo retention, ghi chain of custody nếu liên quan forensic. **Không upload pcap nguyên gốc lên diễn đàn công khai để nhờ phân tích**.
+Packet captures can be sensitive investigative data containing network topology, service identities, auth tokens, or unencrypted content. Data protection is part of security: bound scope/time windows, restrict file permissions, encrypt in transit/at rest, enforce retention, and track chain of custody for forensics. **Never upload raw pcaps to public forums for help.**
 
-## 18. Case study 1: SYN/ACK bị mất trên đường về qua firewall
+## 18. Case Study 1: SYN/ACK Lost on the Return Path Through a Firewall
 
-### 18.1. Bối cảnh lab giả định
+### 18.1. Hypothetical Lab Context
 
-Một ứng dụng nội bộ kết nối database qua firewall stateful:
+An internal application connects to a database through a stateful firewall:
 
 ~~~text
 Client 192.0.2.10:51514
@@ -912,14 +912,14 @@ Client 192.0.2.10:51514
   -> Database 198.51.100.20:5432
 
 Symptom:
-  Client báo connection timeout.
-  Database process đang LISTEN.
-  Host health và route ở client trông bình thường.
+  Client reports connection timeout.
+  Database process is in LISTEN state.
+  Host health and client-side routing appear normal.
 ~~~
 
-Ngay sau một thay đổi route/ACL, capture **phía client** có SYN lặp; capture **phía database** nhận được SYN và **phát SYN/ACK**. Đường về có thể đi qua **firewall khác** do asymmetric routing, hoặc state ở firewall không khớp NAT mapping.
+Immediately after a route/ACL change, a **client-side** capture shows repeated SYNs; a **database-side** capture receives SYN and **emits SYN/ACK**. The return path may traverse a **different firewall** due to asymmetric routing, or firewall state may mismatch NAT mappings.
 
-### 18.2. Dữ liệu pcap minh họa
+### 18.2. Illustrative Pcap Data
 
 ~~~text
 CLIENT CAPTURE (example, relative timestamps)
@@ -934,9 +934,9 @@ SERVER CAPTURE (independent clock; illustrative)
 1.116 198.51.100.20:5432 -> 192.0.2.10:51514 SYN,ACK seq=6000 ack=9001
 ~~~
 
-**Không so 0.105 ở server với 0.000 ở client để suy one-way delay** vì clocks chưa được xác nhận đồng bộ. Dữ liệu chỉ đủ khẳng định từng vantage **đã thu những packet nào**; chưa chứng minh firewall F là nơi drop.
+**Do not subtract 0.000 at the client from 0.105 at the server to infer one-way delay** since clocks are not confirmed synchronized. The data only proves which packets each vantage **captured**; it does not yet prove Firewall F dropped them.
 
-### 18.3. Sơ đồ nghi vấn
+### 18.3. Suspected Sequence Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -946,34 +946,34 @@ sequenceDiagram
     C->>F: SYN
     F->>S: SYN
     S-->>F: SYN/ACK
-    Note over F,C: SYN/ACK không xuất hiện trong client capture
+    Note over F,C: SYN/ACK does not appear in client capture
     C->>F: SYN retransmission
-    Note over F,S: Cần xem reverse path và session state
+    Note over F,S: Inspect reverse path and session state
 ~~~
 
-### 18.4. Những câu hỏi phải điều tra
+### 18.4. Questions to Investigate
 
-| Câu hỏi | Nguồn bằng chứng | Vì sao quan trọng |
+| Question | Evidence Source | Why It Matters |
 |---|---|---|
-| Server thật sự đã phát SYN/ACK? | Server capture, TCP/kernel counters | Xác nhận không chỉ do listener application |
-| Return traffic đi qua firewall nào? | Routing tables, traceroute hợp lệ, cloud routes | Asymmetric path có thể bypass state |
-| Firewall có state cho SYN gốc? | Conntrack/session table, policy logs | Stateful return path cần state phù hợp |
-| Có SNAT/DNAT trên flow? | Translation table và trước/sau captures | Return tuple có thể khác |
-| Có block/deny log tương ứng? | Firewall rule ID, timestamp, flow | Xác định enforcement point cụ thể |
-| Client capture có thiếu packet? | Capture counters, NIC/offload context | Tránh kết luận sai từ pcap |
-| Có IPv6/alternate connection? | Client resolver/captures | Không ghép nhầm attempt khác |
+| Did the server actually emit SYN/ACK? | Server capture, TCP/kernel counters | Rules out listener application inaction |
+| Which firewall does return traffic traverse? | Routing tables, authorized traceroute, cloud routes | Asymmetric paths can bypass state |
+| Does the firewall hold state for the original SYN? | Conntrack/session table, policy logs | Stateful return paths require matching state |
+| Is SNAT/DNAT active on the flow? | Translation table and pre/post captures | Return tuple may differ |
+| Is there a matching block/deny log? | Firewall rule ID, timestamp, flow | Pinpoints the specific enforcement point |
+| Did the client capture drop packets? | Capture counters, NIC/offload context | Prevents false conclusions from pcap |
+| Is there IPv6/alternate connection traffic? | Client resolver/captures | Avoids conflating separate attempts |
 
-### 18.5. Cách xử lý đúng
+### 18.5. Proper Remediation Approach
 
-1. Xác nhận **client được phép** kết nối database và cổng đúng theo policy.
-2. Kiểm tra **return route** và session/NAT state để tìm bất đối xứng.
-3. Có thể thu một **capture ngắn tại hai phía firewall** trong lab, có scope/time/authorization.
-4. Sửa route/stateful firewall design theo change control; không mở mọi TCP source hoặc tắt inspection.
-5. Sau sửa, kiểm thử **SYN → SYN/ACK → ACK** từ client có quyền và **SQL authentication riêng** nếu cần.
-6. Giữ **negative test**: một client không được phép vẫn bị firewall/NetworkPolicy từ chối.
-7. Thu log/capture evidence sau sửa và giám sát TCP connect success, latency cùng firewall state.
+1. Confirm the **client is authorized** to reach the database on the specified port per policy.
+2. Check **return routes** and session/NAT state for asymmetry.
+3. Optionally collect a **short scoped capture on both sides of the firewall** in the lab with proper time/authorization.
+4. Fix routing/stateful firewall design under change control; never open all TCP sources or disable inspection.
+5. Afterward, test **SYN → SYN/ACK → ACK** from an authorized client and **separate SQL authentication** if needed.
+6. Retain a **negative test**: an unauthorized client must still be denied by the firewall/NetworkPolicy.
+7. Gather post-change log/capture evidence and monitor TCP connect success, latency, and firewall state.
 
-### 18.6. Kết quả mong muốn, chưa chạy
+### 18.6. Expected Outcome (Pending Execution)
 
 ~~~text
 Authorized client:
@@ -990,15 +990,15 @@ Unauthorized client:
 Status: PENDING controlled test
 ~~~
 
-**Bài học:** “server phát SYN/ACK nhưng client timeout” thu hẹp điểm cần điều tra sang **return path, middleboxes và capture completeness**, nhưng **không đủ để xác định thủ phạm duy nhất** nếu thiếu bằng chứng ở các hop.
+**Takeaway:** "server sends SYN/ACK while client times out" narrows the investigation to the **return path, middleboxes, and capture completeness**, yet **cannot single out one culprit** without hop-level evidence.
 
-## 19. Case study 2: TCP handshake hoàn tất với proxy nhưng backend vẫn lỗi
+## 19. Case Study 2: TCP Handshake Completes with Proxy, but Backend Fails
 
-### 19.1. Bối cảnh giả định
+### 19.1. Hypothetical Context
 
-Một người dùng gọi `https://api.example.test`; giao diện API đi qua CDN rồi cloud load balancer/ingress có cơ chế **TCP termination**. Sau một thay đổi Kubernetes Service target port, một số backend upstream không còn accept TCP connect.
+A user calls `https://api.example.test`; API traffic goes through a CDN and then a cloud load balancer/ingress performing **TCP termination**. After a Kubernetes Service target port change, some upstream backends stop accepting TCP connects.
 
-Client thấy:
+The client sees:
 
 ~~~text
 Client -> Public proxy: SYN
@@ -1010,9 +1010,9 @@ Client -> Proxy: HTTPS GET
 Proxy  -> Client: HTTP 503 (decrypted at client)
 ~~~
 
-Người điều tra chỉ mở pcap phía client và thấy ba bước TCP thành công. Họ kết luận **“mạng hoàn toàn ổn”** rồi chuyển lỗi cho business logic. Kết luận đó quá rộng: client chỉ chứng minh đã thiết lập TCP với **public proxy**.
+The investigator opens only the client-side pcap, sees all three TCP steps succeed, and concludes **"the network is completely fine,"** escalating to business logic. That conclusion is too broad: the client only proved TCP establishment with the **public proxy**.
 
-### 19.2. Upstream handshake riêng
+### 19.2. Separate Upstream Handshake
 
 ~~~mermaid
 sequenceDiagram
@@ -1023,96 +1023,96 @@ sequenceDiagram
     P-->>C: SYN/ACK
     C->>P: ACK
     Note over C,P: Frontend TCP connection established
-    P->>S: SYN tới backend targetPort
-    S-->>P: RST hoặc không phản hồi
+    P->>S: SYN to backend targetPort
+    S-->>P: RST or no response
     Note over P,S: Upstream TCP connection failed
-    P-->>C: HTTP 502/503 tùy proxy behavior
+    P-->>C: HTTP 502/503 depending on proxy behavior
 ~~~
 
-### 19.3. So sánh evidence
+### 19.3. Comparing Evidence
 
-| Nguồn | Quan sát | Ý nghĩa |
+| Source | Observation | Meaning |
 |---|---|---|
-| Client pcap | Frontend SYN/SYNACK/ACK thành công | Kết nối tới proxy được thiết lập |
-| Proxy access log | Client request tới đúng hostname/path | Request vào proxy |
-| Proxy upstream log | Connection refused/timeout tới Pod/Service | Lỗi leg proxy→backend |
-| Backend pcap | SYN tới sai port hoặc RST reply | Phát hiện listener/port mismatch |
-| Kubernetes Service/EndpointSlice | `port`, `targetPort`, endpoints readiness | Mapping service→backend |
-| Application log | Không nhận request tương ứng | Lỗi có thể xảy ra trước app handler |
+| Client pcap | Frontend SYN/SYNACK/ACK succeeds | Connection to proxy established |
+| Proxy access log | Client request for right hostname/path | Request entered proxy |
+| Proxy upstream log | Connection refused/timeout to Pod/Service | Failure on proxy→backend leg |
+| Backend pcap | SYN to wrong port or RST reply | Reveals listener/port mismatch |
+| Kubernetes Service/EndpointSlice | `port`, `targetPort`, endpoints readiness | Service→backend mapping |
+| Application log | No corresponding request received | Failure occurred before app handler |
 
-### 19.4. Hướng sửa có kiểm soát
+### 19.4. Controlled Remediation
 
-1. Xác định **proxy thực sự terminate TCP** và có upstream connection riêng.
-2. Đối chiếu **backend Service port, targetPort, Pod listener** và readiness.
-3. Kiểm tra **NetworkPolicy source egress/destination ingress** và cloud firewall.
-4. Chỉ sửa manifest/route được phép, có rollback và test từ proxy tới backend.
-5. Lặp test từ client: TCP/TLS hợp lệ, HTTP response theo contract; test direct backend bypass từ nguồn không được phép vẫn DENY.
+1. Verify whether the **proxy actually terminates TCP** and opens a separate upstream connection.
+2. Reconcile **backend Service port, targetPort, Pod listener**, and readiness.
+3. Check **NetworkPolicy source egress/destination ingress** and cloud firewalls.
+4. Edit only authorized manifests/routes with rollback and test from proxy to backend.
+5. Re-test from client: valid TCP/TLS, expected HTTP response; verify direct backend bypass from unauthorized sources remains DENY.
 
-### 19.5. Các tình huống tương tự
+### 19.5. Similar Scenarios
 
-Một SYN proxy có thể cho client hoàn thành bước đầu dù backend không khỏe; một WAF/ingress có thể **trả 403** trước khi gọi upstream; một TLS termination gateway có thể chấp nhận TCP rồi **từ chối certificate hoặc JWT**. Các trường hợp này đều chứng minh một điều: **TCP handshake thành công tại hop A không suy ra end-to-end service success**.
+A SYN proxy can complete the client's initial handshake even while the backend is unhealthy; a WAF/ingress can **return 403** before contacting upstream; a TLS-terminating gateway can accept TCP and then **reject a client certificate or JWT**. All prove one rule: **TCP handshake success at hop A does not imply end-to-end service success**.
 
-**Bài học:** với proxy/LB/service mesh, luôn phân biệt **front-end và back-end TCP legs**, điểm TLS termination và source/destination identity theo từng hop.
+**Takeaway:** with proxies/LBs/service meshes, always distinguish **front-end and back-end TCP legs**, TLS termination points, and per-hop source/destination identities.
 
-## 20. Lab an toàn: tạo và đọc handshake trên loopback
+## 20. Safe Lab: Generating and Reading a Handshake on Loopback
 
-### 20.1. Phạm vi
+### 20.1. Scope
 
-Lab này dùng **chính máy Linux lab do bạn kiểm soát** và địa chỉ loopback `127.0.0.1`, không gửi traffic sang bên ngoài. Mục tiêu chỉ là mở một TCP connection, thu ít packets và đọc **SYN/SYNACK/ACK**, rồi so với phản hồi khi không có listener trên một cổng thử.
+This lab uses **a Linux lab machine under your own control** and the `127.0.0.1` loopback address, sending zero external traffic. The objective is simply to open one TCP connection, capture a handful of packets, read **SYN/SYNACK/ACK**, and compare against the response when no listener exists on a test port.
 
-**Yêu cầu:** Linux với `tcpdump`, `nc` hoặc công cụ TCP listener tương đương; quyền `sudo`/capture được cấp trên máy lab; interface `lo`; không dùng máy của người khác hoặc production host. Cú pháp `nc` có thể khác giữa **OpenBSD netcat, GNU netcat và Ncat**, vì vậy kiểm tra `nc -h` của bản cài trước khi dùng. Các lệnh bên dưới là mẫu không bảo đảm mọi phân phối hỗ trợ nguyên xi.
+**Requirements:** Linux with `tcpdump`, `nc` or equivalent TCP listener tool; authorized `sudo`/capture permissions on the lab host; `lo` interface; never use others' machines or production hosts. `nc` syntax varies across **OpenBSD netcat, GNU netcat, and Ncat**, so check `nc -h` on your installed binary first. The commands below are templates not guaranteed to run verbatim across every distro.
 
-### 20.2. Kiểm tra port lab và bảo đảm không có listener xung đột
+### 20.2. Check Lab Port and Ensure No Conflicting Listener
 
 ~~~bash
-# Chỉ đọc host lab, xem TCP listeners.
+# Read-only on lab host, inspect TCP listeners.
 ss -lnt
 
-# Ví dụ cổng thử 18080; bảo đảm không có process khác đang dùng nó.
+# Example test port 18080; ensure no other process is using it.
 ss -lnt '( sport = :18080 )'
 ~~~
 
-Không dừng một dịch vụ đang chạy chỉ để chiếm port. Nếu `18080` đang được dùng, chọn một port lab khác được phê duyệt và điều chỉnh cả capture/test.
+Never stop an active service just to claim a port. If `18080` is busy, choose another approved lab port and adjust both capture and test commands.
 
-### 20.3. Mở TCP listener chỉ trên loopback
+### 20.3. Open a TCP Listener Only on Loopback
 
-Trong **terminal A** của Linux lab, một số bản OpenBSD netcat hỗ trợ:
+In **terminal A** of the Linux lab, some OpenBSD netcat versions support:
 
 ~~~bash
-# Lab only: giới hạn bind vào loopback.
+# Lab only: restrict bind to loopback.
 nc -l 127.0.0.1 18080
 ~~~
 
-Nếu bản `nc` yêu cầu `-p` hoặc không hỗ trợ bind syntax trên, sử dụng cú pháp theo chính bản đã cài hoặc một test server có sẵn của lab. Không thay bằng `0.0.0.0` cho tiện, vì có thể mở listener trên mọi interface. Terminal này có thể giữ kết nối tới khi client đóng; chỉ thử một phiên.
+If your `nc` requires `-p` or lacks that bind syntax, adapt to your installed version or use an existing lab test server. Never switch to `0.0.0.0` out of convenience, as that exposes the listener on all interfaces. This terminal may keep waiting until the client closes; test only one session.
 
-### 20.4. Capture handshake ở terminal B
+### 20.4. Capture the Handshake in Terminal B
 
 ~~~bash
-# Lab only: thu tối đa 12 packets tới chính loopback port.
-# File output chỉ dùng trên máy lab được kiểm soát.
+# Lab only: capture at most 12 packets on this loopback port.
+# Output file strictly for use on the controlled lab host.
 sudo tcpdump -i lo -nn -s 96 -c 12 \
   -w /tmp/loopback-handshake-lab.pcap \
   'tcp and host 127.0.0.1 and port 18080'
 ~~~
 
-`-c 12` sẽ kết thúc khi có đủ 12 packets **matching filter**; một kết nối đơn giản có thể ít hơn 12, khiến lệnh vẫn chờ. Trong trường hợp đó hãy **dừng bằng Ctrl+C** sau khi test đã gửi một kết nối và chờ một khoảng đủ để capture được ghi. Không tạo nhiều kết nối để “đủ count” ngoài mục tiêu học; ghi rõ packet count thực.
+`-c 12` exits once 12 **filter-matching** packets arrive; a simple exchange may generate fewer than 12, leaving the command waiting. In that case, **stop with Ctrl+C** after sending the single test connection and waiting briefly for buffers to flush. Do not generate extra connections just to hit the packet count; record the actual packet count.
 
-### 20.5. Tạo đúng một kết nối từ terminal C
+### 20.5. Initiate Exactly One Connection from Terminal C
 
 ~~~bash
-# Lab only: nc TCP client tới loopback listener.
+# Lab only: nc TCP client to loopback listener.
 printf 'lab-only\n' | nc -w 2 127.0.0.1 18080
 ~~~
 
-Tùy bản `nc`, `-w` quản lý timeout connect/IO với semantics khác nhau. Nếu client còn chờ EOF hoặc listener chưa đóng, kết thúc phiên bằng Ctrl+C theo môi trường lab. **Chỉ một kết nối** đủ cho mục tiêu quan sát; không sinh tải hoặc scan.
+Depending on the `nc` variant, `-w` governs connect/IO timeouts differently. If the client waits on EOF or the listener stays open, terminate cleanly with Ctrl+C per your lab environment. **One connection** is enough to observe; do not generate load or scans.
 
-### 20.6. Phân tích file được tạo
+### 20.6. Analyze the Resulting File
 
 ~~~bash
-# Đọc file, chú ý TCP flags và relative seq/ack.
+# Read file, inspecting TCP flags and relative seq/ack.
 tcpdump -nn -tttt -r /tmp/loopback-handshake-lab.pcap
 
-# Nếu có tshark, chỉ trích các trường quan trọng.
+# If tshark is available, extract key fields only.
 tshark -r /tmp/loopback-handshake-lab.pcap \
   -Y 'tcp.flags.syn == 1 || tcp.flags.ack == 1' \
   -T fields \
@@ -1121,35 +1121,35 @@ tshark -r /tmp/loopback-handshake-lab.pcap \
   -e tcp.flags -e tcp.seq -e tcp.ack -e tcp.len
 ~~~
 
-Phép filter `tcp.flags.ack == 1` cũng match **các ACK/data/FIN packets có ACK bật**, không chỉ ACK thứ ba. Lọc theo đúng **TCP stream** và xem timestamps để đánh dấu packet nào thực sự hoàn tất handshake.
+The filter `tcp.flags.ack == 1` also matches **ACK/data/FIN packets with ACK set**, not just the third ACK. Filter by the specific **TCP stream** and inspect timestamps to mark which packet actually completed the handshake.
 
-### 20.7. Ghi chú về loopback
+### 20.7. Loopback Notes
 
-- Cả client và server ở cùng máy nên **RTT cực thấp**, không đại diện Internet/VPN.
-- Loopback capture có thể dùng **cơ chế packet presentation/offloads khác network interface thật**.
-- Hướng interface và Ethernet framing có thể không giống NIC vật lý.
-- `tcpdump` không phải ứng dụng TCP listener; nó chỉ quan sát được packet do kernel networking stack xử lý.
-- Gói `PSH,ACK`, FIN hoặc RST sau ba gói sẽ tùy `nc` implementation và cách đóng socket.
+- Both client and server reside on the same host, yielding **extremely low RTT** unrepresentative of the Internet/VPN.
+- Loopback captures may exhibit **different packet presentation/offloads than physical network interfaces**.
+- Interface directions and Ethernet framing may differ from physical NICs.
+- `tcpdump` is not a TCP listener application; it only observes packets processed by the kernel networking stack.
+- Subsequent `PSH,ACK`, FIN, or RST packets after the three frames depend on the `nc` implementation and socket teardown.
 
-### 20.8. Test “connection refused” trên port không có listener
+### 20.8. Testing "Connection Refused" on a Closed Port
 
-Trong lab, sau khi chắc chắn **không có listener** trên port `18081`, có thể thu một trace ngắn ở `lo` rồi thử **một kết nối**:
+In the lab, after confirming **no listener** exists on port `18081`, capture briefly on `lo` and attempt **one connection**:
 
 ~~~bash
-# Trên máy lab, sau khi xác nhận port 18081 không có listener.
+# On lab host, after verifying port 18081 has no listener.
 ss -lnt '( sport = :18081 )'
 
-# Terminal capture: đặt filter đúng cổng và dừng bằng Ctrl+C khi đủ trace.
+# Capture terminal: filter exact port and stop with Ctrl+C once captured.
 sudo tcpdump -i lo -nn -s 96 \
   'tcp and host 127.0.0.1 and port 18081'
 
-# Một terminal riêng, một lần kết nối có thời gian chờ ngắn.
+# Separate terminal, one short-timeout connection attempt.
 nc -w 2 -z 127.0.0.1 18081
 ~~~
 
-Tùy OS/stack, client có thể thấy **SYN → RST,ACK** cho port đóng; nếu không thấy mẫu đó, kiểm tra local firewall, tooling và capture. `-z` của netcat kiểm tra kết nối không gửi payload nhưng tùy implementation; chỉ sử dụng trên **một port loopback được kiểm soát**, không mở rộng thành port scan.
+Depending on OS/stack, the client may see **SYN → RST,ACK** for a closed port; if that pattern is absent, check the local firewall, tooling, and capture. Netcat's `-z` probes connectivity without sending payload, though behavior varies by implementation; use strictly on **one controlled loopback port**, never expanding into a port scan.
 
-### 20.9. Mẫu báo cáo lab
+### 20.9. Lab Report Template
 
 ~~~yaml
 lab_id: TCP-LOOPBACK-HANDSHAKE-01
@@ -1175,60 +1175,60 @@ evidence_to_record:
 result: pending
 ~~~
 
-**Không điền giá trị “PASS” chỉ từ việc chạy command.** Đọc chính gói ở pcap và ghi kết quả quan sát. Khi lab thực sự không thể chạy do thiếu quyền capture/công cụ, trạng thái là **NOT RUN**, không phải thất bại của TCP.
+**Never mark "PASS" merely from running the command.** Inspect the actual packets in the pcap and record observed values. When a lab genuinely cannot run due to missing capture privileges or tools, mark **NOT RUN**, not a TCP failure.
 
-## 21. Ma trận 36 trường hợp kiểm thử handshake và chất lượng capture
+## 21. 36-Case Test Matrix for Handshake and Capture Quality
 
-Các test bên dưới là **phương án xác minh có phép**, chưa chạy. Mỗi trường hợp cần ghi **network vantage, 5-tuple, interface, capture/filter, expected packet sequence và mức chắc chắn**.
+The tests below represent an **authorized verification plan**, not executed runs. Each case must record **network vantage, 5-tuple, interface, capture/filter, expected packet sequence, and confidence level**.
 
-| Test ID | Mục tiêu | Phép thử / nguồn bằng chứng | PASS khi |
+| Test ID | Objective | Test / Evidence Source | PASS Criteria |
 |---|---|---|---|
-| **HS-01** | TCP active open bình thường | Loopback local connection | SYN→SYN/ACK→ACK đúng hướng |
-| **HS-02** | Seq/Ack của SYN hợp lệ | So raw ISN x với SYN/ACK ack | Ack=x+1 |
-| **HS-03** | Seq/Ack của SYN/ACK hợp lệ | So server ISN y với ACK cuối | Ack=y+1 |
-| **HS-04** | Relative sequence display | Wireshark/tshark relative vs raw | Không nhầm relative Seq=0 với actual ISN |
-| **HS-05** | ACK thuần không tiêu sequence space | Xem segment không payload/FIN/SYN | Next seq không tăng do ACK flag |
-| **HS-06** | SYN và FIN tiêu sequence | So flow data + flags | Next expected byte đúng |
-| **HS-07** | Same 5-tuple nhiều lần | Phân đoạn theo timestamps và SYN ISNs | Không ghép hai incarnations làm một |
-| **OPT-01** | MSS option | Đọc client/server SYN options | Phân biệt mỗi chiều, không nhầm MTU |
-| **OPT-02** | Window Scale negotiation | Kiểm tra cả SYN, SYN/ACK | Scale áp đúng window direction |
-| **OPT-03** | SACK Permitted | Kiểm tra SYN options | Không suy đã mất gói |
-| **OPT-04** | TCP Timestamps | TSval/TSecr trong capture có hỗ trợ | Không nhầm TSval với UTC |
-| **OPT-05** | Data trong SYN nếu có | Trace được cấp phép có TCP Fast Open | Không bỏ segment chỉ vì SYN+payload |
-| **TIME-01** | TCP handshake RTT estimate ở client | Timestamp SYN và SYN/ACK cùng vantage | Đơn vị và giới hạn ghi đúng |
-| **TIME-02** | Server ACK receipt | Capture phía server | Không lấy client send ACK làm server receive |
-| **TIME-03** | Clock skew giữa hai pcaps | Đối chiếu clocks và time sync | Không tạo one-way delay âm giả |
-| **TIME-04** | TCP vs TLS/app duration | Packet capture + client timers | Không coi SYN RTT là total request |
-| **FAIL-01** | Port đóng | Một loopback controlled connection | RST/response được diễn giải đúng |
-| **FAIL-02** | SYN retransmission | Phân tích pcap có sẵn từ lab bị loss | Không suy nguyên nhân duy nhất |
-| **FAIL-03** | Thiếu SYN/ACK ở client | Capture cả hai phía + route evidence | Chỉ nêu hop lỗi khi có chứng cứ |
-| **FAIL-04** | ACK cuối không tới server | Capture cả hai phía + server state | Không suy server established từ client pcap |
-| **FAIL-05** | ICMP reject | Phân tích trace lab có ICMP type/code | Phân biệt ICMP với TCP RST |
-| **FAIL-06** | Post-handshake RST | Theo dõi sau ACK cuối | Phân biệt handshake và TLS/app lỗi |
-| **PATH-01** | Firewall allow đúng | Approved client TCP test | Bắt tay thành công tại destination |
-| **PATH-02** | Firewall deny đúng | Unauthorized test từ lab có quyền | Deny bởi intended firewall/PEP |
-| **PATH-03** | NAT translation | Before/after NAT captures và mapping | Ghép tuple đúng, không dựa một IP |
-| **PATH-04** | Asymmetric return path | Routes, state logs, two-sided capture | Xác định đúng đường về |
-| **PATH-05** | TCP termination tại proxy | Frontend/upstream flows | Xem hai handshakes riêng |
-| **PATH-06** | VPN encapsulation | Outer vs inner capture point | Không lẫn tunnel packet với TCP inner |
-| **PATH-07** | Dual-stack attempts | IPv4 và IPv6 packets | Không chỉ phân tích successful flow |
-| **CAP-01** | BPF và display filter khác nhau | SYN-only filter vs full stream | Không nghĩ ACK bị mạng drop nếu do filter |
-| **CAP-02** | Capture loss vs network loss | `tcpdump`/SPAN drop metrics | Không đồng nhất hai loại drop |
-| **CAP-03** | Checksum offload | Host vs receiver capture | Không khẳng định corrupted wire packet khi chưa đối chứng |
-| **CAP-04** | GRO/TSO effect | Host stack vs interface observation | Hiểu khác biệt packet size/count |
-| **CAP-05** | Snaplen đầy đủ cho TCP options | So caplen và header fields | Không coi truncated option là packet lỗi |
-| **SEC-01** | SYN flood suspicion | Rate/backlog/legitimate SLI/host metrics | Không kết luận chỉ vì nhiều SYN |
-| **SEC-02** | SYN proxy/middlebox response | Device policy + upstream capture | Không nhầm proxy reply với backend |
+| **HS-01** | Normal TCP active open | Local loopback connection | SYN→SYN/ACK→ACK in proper direction |
+| **HS-02** | Valid SYN Seq/Ack | Compare raw ISN x with SYN/ACK ack | Ack=x+1 |
+| **HS-03** | Valid SYN/ACK Seq/Ack | Compare server ISN y with final ACK | Ack=y+1 |
+| **HS-04** | Relative sequence display | Wireshark/tshark relative vs. raw | Does not confuse relative Seq=0 with actual ISN |
+| **HS-05** | Pure ACK consumes no sequence space | Inspect segment without payload/FIN/SYN | Next seq does not increment for ACK flag |
+| **HS-06** | SYN and FIN consume sequence space | Compare flow data + flags | Next expected byte matches |
+| **HS-07** | Repeated 5-tuple across sessions | Segment by timestamps and SYN ISNs | Does not merge two incarnations into one |
+| **OPT-01** | MSS option | Read client/server SYN options | Distinguishes each direction, avoids confusing with MTU |
+| **OPT-02** | Window Scale negotiation | Inspect both SYN and SYN/ACK | Scale applied to correct window direction |
+| **OPT-03** | SACK Permitted | Inspect SYN options | Does not infer packet loss |
+| **OPT-04** | TCP Timestamps | TSval/TSecr in supporting capture | Does not confuse TSval with UTC |
+| **OPT-05** | Data in SYN if applicable | Authorized trace with TCP Fast Open | Does not drop segment solely for SYN+payload |
+| **TIME-01** | Client TCP handshake RTT estimate | SYN and SYN/ACK timestamps at same vantage | Units and limitations documented accurately |
+| **TIME-02** | Server ACK receipt | Server-side capture | Does not treat client ACK send as server receipt |
+| **TIME-03** | Clock skew across two pcaps | Compare clocks and time sync | Does not produce false negative one-way delay |
+| **TIME-04** | TCP vs. TLS/app duration | Packet capture + client timers | Does not equate SYN RTT to total request time |
+| **FAIL-01** | Closed port | Controlled single loopback connection | RST/response interpreted properly |
+| **FAIL-02** | SYN retransmission | Analyze existing lossy lab pcap | Avoids guessing a single root cause |
+| **FAIL-03** | Missing SYN/ACK at client | Dual-sided captures + route evidence | Names failing hop only with proof |
+| **FAIL-04** | Final ACK misses server | Dual-sided captures + server state | Does not infer server established from client pcap |
+| **FAIL-05** | ICMP reject | Analyze lab trace with ICMP type/code | Distinguishes ICMP from TCP RST |
+| **FAIL-06** | Post-handshake RST | Follow past final ACK | Separates handshake from TLS/app failure |
+| **PATH-01** | Firewall allow works | Approved client TCP test | Handshake completes at destination |
+| **PATH-02** | Firewall deny works | Authorized negative test from lab | Denied by intended firewall/PEP |
+| **PATH-03** | NAT translation | Pre/post-NAT captures and mappings | Tuple mapped accurately, not relying on one IP |
+| **PATH-04** | Asymmetric return path | Routes, state logs, two-sided capture | Return path identified properly |
+| **PATH-05** | TCP termination at proxy | Frontend/upstream flows | Recognizes two separate handshakes |
+| **PATH-06** | VPN encapsulation | Outer vs. inner capture points | Does not confuse tunnel packets with inner TCP |
+| **PATH-07** | Dual-stack attempts | IPv4 and IPv6 packets | Analyzes both attempts, not just successful flow |
+| **CAP-01** | BPF vs. display filter difference | SYN-only filter vs. full stream | Does not blame network drop when filter discarded ACK |
+| **CAP-02** | Capture loss vs. network loss | `tcpdump`/SPAN drop metrics | Does not conflate the two drop types |
+| **CAP-03** | Checksum offload | Host vs. receiver capture | Does not claim corrupted wire packets without cross-check |
+| **CAP-04** | GRO/TSO effect | Host stack vs. interface observation | Understands packet size/count differences |
+| **CAP-05** | Adequate snaplen for TCP options | Compare caplen and header fields | Does not treat truncated options as malformed packets |
+| **SEC-01** | Suspected SYN flood | Rate/backlog/legit SLI/host metrics | Does not conclude attack solely from many SYNs |
+| **SEC-02** | SYN proxy/middlebox response | Device policy + upstream capture | Does not mistake proxy reply for backend |
 
-### 21.1. Đánh giá PASS, FAIL, INCONCLUSIVE
+### 21.1. Evaluating PASS, FAIL, INCONCLUSIVE
 
-- **PASS:** positive flow chứng minh endpoint sống; negative flow bị **đúng policy** từ chối; Seq/Ack/flags đúng với capture và các artifacts đủ để kiểm tra.
-- **FAIL:** suy sai state/sequence, bỏ mất ACK vì filter nhưng kết luận network drop, diễn giải proxy frontend như backend, hoặc một unauthorized flow thực sự bypass policy.
-- **INCONCLUSIVE:** capture chỉ một chiều, thiếu SYN, clock skew không biết, capture drops, NAT mapping không rõ, backend down khi thử DENY hoặc không biết implementation TCP middlebox.
+- **PASS:** positive flow proves endpoint liveness; negative flow is denied by the **intended policy**; Seq/Ack/flags match the capture and artifacts suffice for verification.
+- **FAIL:** state/sequence misread, filter discarded ACK yet concluded network drop, proxy frontend interpreted as backend, or an unauthorized flow actually bypassed policy.
+- **INCONCLUSIVE:** one-way capture, missing SYN, unknown clock skew, capture drops, unclear NAT mapping, backend down during a DENY test, or unknown TCP middlebox implementation.
 
-Ví dụ: gói SYN xuất hiện hai lần ở client không chứng minh server đang down, firewall đang drop hay ai đó tấn công. Chỉ đánh dấu **mẫu đã thấy SYN retransmission**, còn **nguyên nhân** phải chờ chứng cứ đường về hoặc phía server.
+For example: SYN appearing twice on the client does not prove the server is down, a firewall is dropping, or an attack is underway. Only record **observed SYN retransmission pattern**, while **root cause** awaits return-path or server-side evidence.
 
-### 21.2. Mẫu test evidence
+### 21.2. Sample Test Evidence
 
 ~~~yaml
 test_id: PATH-03
@@ -1255,76 +1255,76 @@ evidence:
 result: pending-execution
 ~~~
 
-Địa chỉ/port trong mẫu là **ví dụ**, không phải NAT table thật. Mọi raw pcap bằng chứng phải được lưu và phân quyền theo chính sách tổ chức.
+Addresses/ports in the sample are **examples**, not a real NAT table. All raw evidence pcaps must be stored and permissioned per organizational policy.
 
-## 22. Troubleshooting handshake: từ biểu hiện đến kiểm chứng
+## 22. Troubleshooting Handshakes: From Symptom to Verification
 
-### 22.1. Bảng chẩn đoán
+### 22.1. Diagnostic Table
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng cần có |
+| Symptom | Possible Causes | Required Evidence |
 |---|---|---|
-| Chỉ thấy SYN trên client | Outbound/return drop, capture một chiều, server không phản hồi | Capture server, routes, firewall/ACL logs |
-| Thấy SYN lặp và timeout | SYN/SYNACK mất, state/backlog, network path | Inter-arrival times, retrans metrics, both sides |
-| SYN rồi RST,ACK | Port đóng, OS/proxy active reject, firewall TCP reset | Source of RST, listener config, rule ID |
-| SYN rồi ICMP unreachable | Router/ACL reject, route failure | ICMP type/code và quoted IP/TCP header |
-| Server thấy SYN nhưng không thấy SYNACK | Host firewall/kernel/listener/backlog, capture gap | Host TCP counters, local capture and logs |
-| Server gửi SYNACK nhưng client không thấy | Return route, NAT/session state, asymmetric path | Return captures, translation state, route evidence |
-| Client gửi ACK cuối nhưng server SYNACK lại | ACK mất, rejected ACK, state mismatch, capture gaps | Server capture, sequence, tuple, conntrack |
-| Handshake OK, HTTPS thất bại | TLS certificate/SNI/trust, gateway, upstream | Client TLS logs, proxy/backend evidence |
+| Only SYN seen on client | Outbound/return drop, one-way capture, server not replying | Server capture, routes, firewall/ACL logs |
+| Repeated SYN and timeout | SYN/SYNACK loss, state/backlog, network path | Inter-arrival times, retrans metrics, both sides |
+| SYN then RST,ACK | Closed port, OS/proxy active reject, firewall TCP reset | Origin of RST, listener config, rule ID |
+| SYN then ICMP unreachable | Router/ACL reject, route failure | ICMP type/code and quoted IP/TCP header |
+| Server sees SYN, no SYNACK | Host firewall/kernel/listener/backlog, capture gap | Host TCP counters, local capture and logs |
+| Server sends SYNACK, client doesn't see it | Return route, NAT/session state, asymmetric path | Return captures, translation state, route evidence |
+| Client sends final ACK, server resends SYNACK | Lost ACK, rejected ACK, state mismatch, capture gaps | Server capture, sequence, tuple, conntrack |
+| Handshake OK, HTTPS fails | TLS certificate/SNI/trust, gateway, upstream | Client TLS logs, proxy/backend evidence |
 | Handshake OK, HTTP 503 | Backend health, service port, upstream connection | LB/ingress logs, EndpointSlice, second TCP leg |
-| Handshake OK với VPN nhưng app treo khi data lớn | MTU/MSS/PMTUD, app/proxy size constraints | MSS options, path MTU, TLS/data packets |
-| TCP options “biến mất” | Capture bắt giữa flow, snaplen thấp, middlebox rewrite | SYN cả hai phía, caplen, capture point |
-| Seq=0 trên nhiều streams | Relative numbering, không phải cùng ISN | `tcp.seq_raw`, stream mapping |
-| `Ack` không bằng payload byte count | SYN/FIN sequence, multiple segments, relative numbering | ISN, SYN/FIN, TCP len, cumulative ACK |
-| TCP checksum “bad” trên source | TX checksum offload hoặc packet thật lỗi | Capture receiver/SPAN, NIC offload state |
-| Một TCP segment lớn hơn MTU | TSO/GSO/GRO hoặc capture offload | Physical capture, stack configuration |
-| Wireshark đánh dấu retransmission nhưng app ổn | Analyzer missing packets/out-of-order, capture duplicate | Capture drops, sequence progression, both sides |
-| tcpdump không thấy ACK thứ ba | SYN-only BPF filter, capture stop quá sớm | Capture filter, start/end timestamps |
-| Flow trên client khác tuple ở server | SNAT/DNAT, port mapping, proxy | NAT logs, pre/post captures |
-| Firewall không thấy return traffic | Asymmetric routing, wrong mirror/zone, overlay | Routes, interface ingress/egress, middlebox |
-| IDS có alert nhưng không thấy block | Passive/out-of-band mode, alert-only action | Sensor policy/action mode |
-| SYNs/s tăng mạnh | Legit traffic spike, retries, scan, DoS | Load, source distribution, backlog, user impact |
-| Backend không có SYN dù proxy trả SYN/ACK | SYN proxy hoặc TCP-terminating LB | Frontend/backend capture, proxy config |
-| IPv4 OK, IPv6 timeout | AAAA records, IPv6 ACL/routes, address selection | Separate IPv4/IPv6 flow captures |
-| DNS OK nhưng TCP SYN không phát | Proxy selection, client OS policy, local firewall/app | Client application/socket logs, interface capture |
-| Một pcap có RTT âm khi so server/client | Clock skew hoặc timestamp source khác | Time sync, local relative times, clock origin |
-| No packets vì capture ở eth0 | Flow thực đi qua `lo`, `tun0`, `veth`, CNI/overlay | Route, interface inventory, namespace |
-| TCP established nhưng user nhận 403 | Application authz hoặc WAF/mTLS layer sau TCP | HTTP and security decision logs |
-| Nhiều resets khi connection reuse | Keepalive/idle timeout, proxy close, app reset | Connection timeline, idle config, packet direction |
+| Handshake OK over VPN, app hangs on large data | MTU/MSS/PMTUD, app/proxy size constraints | MSS options, path MTU, TLS/data packets |
+| TCP options "disappeared" | Capture started mid-flow, low snaplen, middlebox rewrite | Both-side SYN, caplen, capture point |
+| Seq=0 across multiple streams | Relative numbering, not identical ISNs | `tcp.seq_raw`, stream mapping |
+| `Ack` doesn't equal payload byte count | SYN/FIN sequence, multiple segments, relative numbering | ISN, SYN/FIN, TCP len, cumulative ACK |
+| "Bad" TCP checksum at source | TX checksum offload or genuine packet corruption | Receiver/SPAN capture, NIC offload state |
+| TCP segment larger than MTU | TSO/GSO/GRO or capture offload | Physical capture, stack configuration |
+| Wireshark flags retransmissions yet app works | Missing packets/out-of-order, capture duplicates | Capture drops, sequence progression, both sides |
+| tcpdump misses the third ACK | SYN-only BPF filter, capture stopped too early | Capture filter, start/end timestamps |
+| Client flow tuple differs from server | SNAT/DNAT, port mapping, proxy | NAT logs, pre/post captures |
+| Firewall misses return traffic | Asymmetric routing, wrong mirror/zone, overlay | Routes, ingress/egress interfaces, middlebox |
+| IDS alerts without blocking | Passive/out-of-band mode, alert-only action | Sensor policy/action mode |
+| SYNs/s spikes sharply | Legit traffic spike, retries, scan, DoS | Load, source distribution, backlog, user impact |
+| Backend sees no SYN though proxy sent SYN/ACK | SYN proxy or TCP-terminating LB | Frontend/backend captures, proxy config |
+| IPv4 OK, IPv6 times out | AAAA records, IPv6 ACL/routes, address selection | Separate IPv4/IPv6 flow captures |
+| DNS OK, no TCP SYN emitted | Proxy selection, client OS policy, local firewall/app | Client application/socket logs, interface capture |
+| Negative RTT when comparing server/client pcaps | Clock skew or differing timestamp sources | Time sync, local relative times, clock origin |
+| Zero packets captured on eth0 | Flow actually traverses `lo`, `tun0`, `veth`, CNI/overlay | Routes, interface inventory, namespace |
+| TCP established yet user gets 403 | Application authz or WAF/mTLS layer after TCP | HTTP and security decision logs |
+| Many resets during connection reuse | Keepalive/idle timeout, proxy close, app reset | Connection timeline, idle config, packet direction |
 
-### 22.2. Chẩn đoán bằng các câu hỏi có thứ tự
+### 22.2. Ordered Diagnostic Questions
 
-1. **Đúng connection chưa?** Xác nhận hostname, resolved A/AAAA, source port, destination port, TCP stream và timestamp.
-2. **Client đã phát SYN chưa?** Nếu chưa, điều tra client application, local routing và network stack; không đổ lỗi ngay cho server.
-3. **Server có nhận SYN không?** Nếu không, tìm network path, ACL/NAT và capture visibility.
-4. **Server có phát SYN/ACK hoặc RST không?** Nếu không, xem listener, host firewall, backlog và kernel telemetry.
-5. **SYN/ACK có tới client không?** Nếu không, xem return path, NAT/state, reverse routes và mirror completeness.
-6. **Client đã ACK đúng chưa?** Kiểm seq/ack, flags và sự tương ứng của hai hướng.
-7. **ACK cuối có tới server không?** Đừng coi client-side capture là chứng cứ phía server.
-8. **Có handshake/proxy leg khác không?** Nếu có LB/CDN/ingress, mở rộng điều tra sang upstream flow.
-9. **Sau established xảy ra gì?** TLS, app protocol, RST, FIN, HTTP status, timeout, MTU và dependencies.
-10. **Các logs/policies có xác nhận không?** Gắn bằng chứng với firewall rule, route revision, Pod UID hoặc proxy config.
+1. **Right connection?** Confirm hostname, resolved A/AAAA, source port, destination port, TCP stream, and timestamp.
+2. **Did client emit SYN?** If not, check client application, local routing, and network stack; do not immediately blame the server.
+3. **Did server receive SYN?** If not, investigate network path, ACL/NAT, and capture visibility.
+4. **Did server emit SYN/ACK or RST?** If not, inspect listener, host firewall, backlog, and kernel telemetry.
+5. **Did SYN/ACK reach client?** If not, inspect return path, NAT/state, reverse routes, and mirror completeness.
+6. **Did client ACK properly?** Verify seq/ack, flags, and alignment between both directions.
+7. **Did final ACK reach server?** Never use a client-side capture as server-side evidence.
+8. **Is there another handshake/proxy leg?** If LB/CDN/ingress exists, extend the investigation to the upstream flow.
+9. **What happened after established?** TLS, app protocol, RST, FIN, HTTP status, timeouts, MTU, and dependencies.
+10. **Do logs/policies corroborate?** Tie evidence to firewall rules, route revisions, Pod UIDs, or proxy configs.
 
-### 22.3. Phân biệt ba kiểu kết luận
+### 22.3. Distinguishing Three Types of Statements
 
-**Quan sát:** “Client pcap có ba SYN cùng tuple và ISN, cách nhau theo thời gian, không có SYN/ACK trong file.”
+**Observed:** "Client pcap contains three SYNs with identical tuple and ISN, spaced over time, with no SYN/ACK in the file."
 
-**Giả thuyết:** “Return path có thể bị firewall/NAT chặn hoặc server không phản hồi.”
+**Hypothesis:** "The return path may be blocked by firewall/NAT or the server is not responding."
 
-**Kết luận đã chứng minh:** “Firewall F ghi drop session X do rule Y tại timestamp Z; capture trước firewall có SYN/ACK, capture sau không có; change rollback khôi phục cùng flow hợp lệ.” Chỉ đưa câu thứ ba nếu các chứng cứ thực đã có.
+**Proven Conclusion:** "Firewall F logged drop for session X by rule Y at timestamp Z; pre-firewall capture contains SYN/ACK while post-firewall capture lacks it; rolling back the change restored the same authorized flow." Only make the third statement once all supporting evidence exists.
 
-### 22.4. Rủi ro khi chỉ xem HTTP status
+### 22.4. Risk of Relying Only on HTTP Status
 
-Một TCP reset hoặc timeout **trước TLS** có thể không tạo HTTP status code. Ngược lại, TCP handshake đẹp không ngăn HTTP 401/403/404/500. Do đó user-facing availability phải có **client-side synthetic TCP/TLS/HTTP metrics**, chứ không chỉ đếm HTTP 5xx ở backend.
+A TCP reset or timeout **before TLS** produces no HTTP status code. Conversely, a clean TCP handshake does not prevent HTTP 401/403/404/500. Thus user-facing availability requires **authorized client-side synthetic TCP/TLS/HTTP metrics**, not solely backend HTTP 5xx counts.
 
-## 23. Runbook điều tra TCP handshake từ packet capture
+## 23. Runbook for Investigating TCP Handshakes from Packet Captures
 
-### Bước 1 — Xác định quyền, mục tiêu và phạm vi
+### Step 1 — Define Authorization, Objective, and Scope
 
-Trước khi capture:
+Before capturing:
 
 ~~~yaml
-# Policy-as-intent cho case/ticket; không phải chương trình thực thi.
+# Policy-as-intent for a case/ticket; not an executable program.
 case_id: TCP-HANDSHAKE-LAB-003
 purpose: investigate-authorized-tcp-connect-failure
 authorized_network: controlled-lab
@@ -1350,9 +1350,9 @@ expected_evidence:
 status: planned
 ~~~
 
-Đây là form mô tả **phạm vi thu được phép**. Không có quyền capture chỉ vì biết source/destination IP. Phải xác định trách nhiệm dữ liệu, tenant privacy và cách xử lý pcap nguyên gốc.
+This describes the **authorized capture scope**. Knowing source/destination IPs does not grant permission to capture. Define data ownership, tenant privacy, and raw pcap handling.
 
-### Bước 2 — Lập sơ đồ network path
+### Step 2 — Diagram the Network Path
 
 ~~~mermaid
 flowchart LR
@@ -1360,38 +1360,38 @@ flowchart LR
     R --> F["Firewall / NAT"]
     F --> P["LB / proxy / ingress"]
     P --> S["Backend"]
-    C -. "Capture source" .-> CAP1["Pcap A"]
-    F -. "Capture boundary" .-> CAP2["Pcap B"]
-    S -. "Capture receive" .-> CAP3["Pcap C"]
+    C -. "Source capture" .-> CAP1["Pcap A"]
+    F -. "Boundary capture" .-> CAP2["Pcap B"]
+    S -. "Receive capture" .-> CAP3["Pcap C"]
 ~~~
 
-Đánh dấu rõ **TCP termination point, NAT mappings, interface/tunnel names, IPv4/IPv6 và những hops không thể nhìn traffic plaintext**. Không nhất thiết thu ở mọi hop: chọn hai hoặc ba điểm giúp trả lời câu hỏi mà vẫn giảm exposure.
+Clearly mark **TCP termination points, NAT mappings, interface/tunnel names, IPv4/IPv6, and hops where plaintext is invisible**. Capturing at every hop is unnecessary: pick two or three points that answer the question while minimizing exposure.
 
-### Bước 3 — Thống nhất thời gian và cấu hình capture
+### Step 3 — Align Time and Capture Settings
 
-- Ghi UTC start/end, device hostname, interface, timezone và clock sync.
-- Chọn filter giới hạn source/destination/port; tránh capture cả subnet không cần thiết.
-- Chọn `snaplen` đủ đọc TCP headers/options, nhưng không lấy application payload nếu không cần.
-- Ghi tcpdump/Wireshark/tshark version để người khác tái lập cách parse.
-- Giới hạn duration/packet count, quyền file và retention.
-- Ghi capture drop counters sau thu.
+- Record UTC start/end, device hostname, interface, timezone, and clock sync.
+- Filter tightly on source/destination/port; avoid capturing entire subnets unnecessarily.
+- Set `snaplen` large enough for TCP headers/options without capturing unneeded application payloads.
+- Record tcpdump/Wireshark/tshark versions so others can reproduce parsing.
+- Bound duration/packet count, file permissions, and retention.
+- Record capture drop counters afterward.
 
-### Bước 4 — Tạo một phép thử có phép
+### Step 4 — Generate One Authorized Test
 
-Dùng **client được phép** tạo một kết nối test duy nhất tới endpoint đã duyệt. Nếu service là HTTP/TLS, giữ TLS verification và có thể dùng `curl` một request low-impact:
+Use an **authorized client** to initiate a single test connection to the approved endpoint. If the service is HTTP/TLS, keep TLS verification intact and optionally use a low-impact `curl` request:
 
 ~~~bash
-# MINH HỌA: chỉ dùng khi đã thay hostname bằng service lab có phép.
+# ILLUSTRATIVE: use only after replacing hostname with an authorized lab service.
 curl --verbose --head \
   --connect-timeout 3 --max-time 10 \
   https://api.lab.example.test/health
 ~~~
 
-Lệnh này có thể tạo **nhiều TCP connection attempts** tùy DNS/IPv4/IPv6/proxy/retry behavior; phải đối chiếu logs để chọn đúng flow. `HEAD` có thể không được mọi server hỗ trợ; nếu nhận `405 Method Not Allowed`, đó không đồng nghĩa TCP handshake thất bại. Nếu endpoint chỉ hỗ trợ GET, dùng một GET ít tác động trong phạm vi lab.
+This command may trigger **multiple TCP connection attempts** depending on DNS/IPv4/IPv6/proxy/retry behavior; correlate logs to pick the right flow. `HEAD` may not be supported by every server; receiving `405 Method Not Allowed` does not mean the TCP handshake failed. If the endpoint only accepts GET, use a low-impact GET within lab scope.
 
-### Bước 5 — Phân tích SYN, SYN/ACK và ACK
+### Step 5 — Analyze SYN, SYN/ACK, and ACK
 
-Ghi:
+Record:
 
 ~~~text
 Packet #1:
@@ -1411,25 +1411,25 @@ Outcome:
   TLS or application result? packet capture completeness?
 ~~~
 
-Nếu không thấy ba packet, ghi **đúng những packet có trong file** rồi kiểm tra filter/coverage. Đừng tự điền một SYN/ACK chỉ vì giả định service đang chạy.
+If three packets are missing, record **exactly which packets exist in the file** and verify filters/coverage. Never assume SYN/ACK existed just because the service ought to be running.
 
-### Bước 6 — Ghép logs và capture ở các ranh giới
+### Step 6 — Correlate Logs and Captures at Boundaries
 
-| Hệ thống | Thông tin có thể liên kết |
+| System | Correlatable Information |
 |---|---|
 | Client | Socket error, source port, connect timestamp, DNS result |
 | Host TCP stack | SYN-SENT/SYN-RECEIVED, retransmissions, listener/backlog |
 | Firewall/CNI | Rule/action, flow ID, session state, NAT translation |
-| Cloud LB/ingress | Frontend connect result và upstream connect result |
+| Cloud LB/ingress | Frontend connect result and upstream connect result |
 | VPN gateway | Tunnel and inner route/ACL status |
 | Backend | Listener, accept queue, application/TLS errors |
 | Metrics backend | TCP connect success/latency, 5xx, packet drops, pps |
 
-Ghép theo **timestamp, connection identifiers/5-tuple, source/destination after NAT và request IDs** khi có. Không đưa những packet từ nhiều client hoặc nhiều retry attempts vào một câu chuyện sai.
+Correlate via **timestamps, connection identifiers/5-tuple, post-NAT source/destination, and request IDs** when available. Never blend packets from different clients or retries into a single misleading story.
 
-### Bước 7 — Đưa ra kết luận có mức độ chắc chắn
+### Step 7 — State Conclusions with Confidence Levels
 
-Ví dụ:
+Example:
 
 ~~~text
 OBSERVED:
@@ -1447,26 +1447,26 @@ NEXT:
   Review return routes/NAT/ACL; scoped dual-side capture.
 ~~~
 
-Đây là báo cáo tốt hơn một câu “mạng lỗi”, vì nó chỉ ra **đúng bằng chứng, giới hạn và bước phân biệt giả thuyết**.
+This report is far better than "network broken" because it states **exact evidence, limitations, and the next discriminating step**.
 
-### Bước 8 — Sửa có kiểm soát và kiểm thử hồi quy
+### Step 8 — Controlled Remediation and Regression Testing
 
-Sau khi xác định nguyên nhân bằng bằng chứng và được phê duyệt, chỉ thay **đúng route/ACL/Service port/TLS configuration cần thiết**, có change diff, owner và rollback. Lặp:
+Once root cause is proven and approved, change **only the necessary route/ACL/Service port/TLS configuration** with a change diff, owner, and rollback. Repeat:
 
-- **Positive:** approved client hoàn tất TCP handshake, TLS/application request hợp lệ.
-- **Negative:** unapproved source vẫn bị chặn bởi đúng firewall/NetworkPolicy.
-- **Telemetry:** error rate, TCP SYN retransmissions, connect latency và capture drops trở lại bình thường theo baseline.
-- **Safety:** pcap được phân quyền/lưu giữ đúng, không lộ credentials.
+- **Positive:** approved client completes TCP handshake and valid TLS/application request.
+- **Negative:** unapproved source remains blocked by the right firewall/NetworkPolicy.
+- **Telemetry:** error rate, TCP SYN retransmissions, connect latency, and capture drops return to baseline.
+- **Safety:** pcap properly permissioned/retained, no credentials exposed.
 
-### Bước 9 — Hậu kiểm khi lỗi đã được xử lý
+### Step 9 — Post-Check After Resolution
 
-Kiểm tra cùng vấn đề có thể tái xuất ở **IPv6, DR region, proxy upstream leg, container network namespace và VPN split routes** không. Nếu xuất hiện sau policy deploy, thêm test vào regression pipeline có phép hoặc alert vận hành; không dùng một thay đổi firewall mở rộng toàn mạng như giải pháp vĩnh viễn.
+Verify whether the same issue could recur across **IPv6, DR regions, proxy upstream legs, container network namespaces, or VPN split routes**. If triggered by a policy deploy, add authorized regression checks or operational alerts; never leave a wide-open firewall change as a permanent workaround.
 
-## 24. Bài tập tự kiểm tra và thực hành phân tích
+## 24. Self-Check Exercises and Analysis Practice
 
-### Bài 1 — Nhận diện ba gói
+### Exercise 1 — Identify the Three Packets
 
-Trong trace có ba TCP segments:
+A trace shows three TCP segments:
 
 ~~~text
 A -> B: SYN
@@ -1474,247 +1474,238 @@ B -> A: SYN,ACK
 A -> B: ACK
 ~~~
 
-**Câu hỏi:** endpoint nào chủ động mở kết nối theo mô hình thông thường, và server thường ở trạng thái gì ngay sau khi phát SYN/ACK?
+**Question:** which endpoint actively opened the connection under the normal model, and what state is the server typically in right after emitting SYN/ACK?
 
-*Đáp án gợi ý:* A là active opener/client; B là passive opener/server và thường ở `SYN-RECEIVED` chờ ACK hợp lệ, với caveat khi implementation dùng SYN cookies hoặc các cơ chế đặc biệt.
+*Suggested answer:* A is the active opener/client; B is the passive opener/server and is typically in `SYN-RECEIVED` waiting for a valid ACK, with the caveat that implementations may use SYN cookies or special mechanisms.
 
-### Bài 2 — ACK của SYN
+### Exercise 2 — ACK of SYN
 
-Client gửi SYN với absolute `Seq=123456`. Server SYN/ACK phải ACK giá trị nào nếu nhận SYN bình thường?
+The client sends SYN with absolute `Seq=123456`. What `Ack` value must the server's SYN/ACK carry upon normal SYN receipt?
 
-*Đáp án:* `Ack=123457`, vì SYN tiêu một sequence number.
+*Answer:* `Ack=123457`, because SYN consumes one sequence number.
 
-### Bài 3 — ACK cuối
+### Exercise 3 — Final ACK
 
-Server SYN/ACK có `Seq=900000` và `Ack=123457`. Gói ACK tiếp theo từ client (không payload) cần `Ack` là bao nhiêu?
+The server's SYN/ACK has `Seq=900000` and `Ack=123457`. What `Ack` value does the client's next ACK packet (with no payload) require?
 
-*Đáp án:* `900001`. Client sequence dùng sau SYN là `123457` nếu không có data khác.
+*Answer:* `900001`. The client's sequence number after SYN is `123457` assuming no other data.
 
-### Bài 4 — Relative Seq=0
+### Exercise 4 — Relative Seq=0
 
-Wireshark hiển thị `Seq=0` cho SYN của cả hai bên. Hai ISN trên dây có nhất thiết là 0 không?
+Wireshark displays `Seq=0` for both sides' SYN packets. Are both ISNs on the wire necessarily 0?
 
-*Đáp án:* không; Wireshark có thể đang hiển thị **relative sequence numbers**. Xem raw sequence fields hoặc tắt preference.
+*Answer:* No; Wireshark is likely displaying **relative sequence numbers**. Inspect raw sequence fields or disable the preference.
 
-### Bài 5 — Data sau handshake
+### Exercise 5 — Data After Handshake
 
-Client gửi SYN `Seq=500`, ACK hoàn tất rồi 200 bytes application data từ `Seq=501`. Khi server đã nhận liên tục, `Ack` mong đợi sau data là gì?
+The client sends SYN `Seq=500`, completes the handshake, and then sends 200 bytes of application data starting at `Seq=501`. Once the server receives contiguously, what `Ack` is expected after the data?
 
-*Đáp án:* `701` (`500 + 1 SYN + 200 bytes`).
+*Answer:* `701` (`500 + 1 SYN + 200 bytes`).
 
-### Bài 6 — ACK thuần
+### Exercise 6 — Pure ACK
 
-Một ACK thuần có payload length 0, không SYN/FIN, `Seq=701`. ACK flag tự làm `Seq` tăng một không?
+A pure ACK has payload length 0, no SYN/FIN, and `Seq=701`. Does the ACK flag itself increment `Seq` by one?
 
-*Đáp án:* không; ACK thuần không tiêu sequence space.
+*Answer:* No; pure ACK consumes no sequence space.
 
-### Bài 7 — TCP flags
+### Exercise 7 — TCP Flags
 
-Ý nghĩa của `[S.]`, `[R.]`, `[P.]` trong một output `tcpdump` là gì?
+What do `[S.]`, `[R.]`, and `[P.]` mean in `tcpdump` output?
 
-*Đáp án gợi ý:* SYN+ACK; RST+ACK; PSH+ACK. Cần xem hướng và state để diễn giải hành vi.
+*Suggested answer:* SYN+ACK; RST+ACK; PSH+ACK. Inspect direction and state to interpret behavior.
 
-### Bài 8 — MSS và MTU
+### Exercise 8 — MSS and MTU
 
-Một client SYN khai MSS=1460. Có thể kết luận mọi link trên toàn đường đều MTU 1500 không?
+A client SYN announces MSS=1460. Can we conclude every link along the entire path has a 1500-byte MTU?
 
-*Đáp án:* không. MSS là giới hạn receive TCP payload của một endpoint, trong khi path MTU, tunnels/VPN/IP options và middleboxes có thể khác.
+*Answer:* No. MSS is an endpoint's receive TCP payload limit, whereas path MTU, tunnels/VPN/IP options, and middleboxes may differ.
 
-### Bài 9 — Window Scale
+### Exercise 9 — Window Scale
 
-Peer trong SYN khai Window Scale=7 và sau đó quảng bá raw window=1000 trong một ACK ở giai đoạn phù hợp. Effective advertised receive window là bao nhiêu?
+A peer announces Window Scale=7 in SYN and later advertises raw window=1000 in an appropriate ACK. What is the effective advertised receive window?
 
-*Đáp án gợi ý:* `1000 × 2^7 = 128000 bytes`, giả định scale negotiation hợp lệ và đó là window field của peer đã khai scale.
+*Suggested answer:* `1000 × 2^7 = 128000 bytes`, assuming valid scale negotiation and that the window belongs to the peer that announced that scale.
 
-### Bài 10 — SACK Permitted
+### Exercise 10 — SACK Permitted
 
-SYN có `SACK Permitted`. Điều đó đã chứng minh có packet loss chưa?
+SYN contains `SACK Permitted`. Does that prove packet loss occurred?
 
-*Đáp án:* chưa. Nó chỉ là thương lượng hỗ trợ SACK; cần ACK/SACK blocks và packet evidence về loss/reordering.
+*Answer:* No. It merely negotiates SACK support; ACK/SACK blocks and packet evidence are needed to show loss/reordering.
 
-### Bài 11 — Timestamps
+### Exercise 11 — Timestamps
 
-SYN có `TSval=12345678`. Đây có phải Unix timestamp có thể đổi trực tiếp thành ngày giờ không?
+SYN contains `TSval=12345678`. Is this a Unix timestamp convertible directly to wall-clock date/time?
 
-*Đáp án:* không; TCP timestamp có clock/tick semantics phụ thuộc implementation, khác capture timestamp.
+*Answer:* No; TCP timestamps have implementation-dependent clock/tick semantics and differ from capture timestamps.
 
-### Bài 12 — Đo RTT
+### Exercise 12 — Measuring RTT
 
-Capture trên client có SYN ở `t=0.000` và SYN/ACK ở `t=0.040`. Có thể nói RTT mạng chính xác bằng 40 ms không?
+A client capture shows SYN at `t=0.000` and SYN/ACK at `t=0.040`. Can we state the exact network RTT is 40 ms?
 
-*Gợi ý:* chỉ có thể nói **khoảng quan sát SYN→SYN/ACK là 40 ms** tại vantage đó; còn server processing, proxy, capture timestamp jitter và đường đi phải xét riêng.
+*Hint:* you can only state that the **observed SYN→SYN/ACK interval is 40 ms** at that vantage; server processing, proxies, capture timestamp jitter, and path effects must be evaluated separately.
 
-### Bài 13 — Client đã gửi ACK
+### Exercise 13 — Client Sent ACK
 
-Client capture thấy ACK cuối, nhưng server tiếp tục retransmit SYN/ACK. Có thể kết luận server chắc chắn established không?
+The client capture shows the final ACK, yet the server keeps retransmitting SYN/ACK. Can we conclude the server is definitely established?
 
-*Đáp án:* không. Có thể ACK chưa đến hoặc bị từ chối, hoặc capture/state không đầy đủ. Cần evidence tại server.
+*Answer:* No. The ACK may not have arrived or may have been rejected, or capture/state is incomplete. Server-side evidence is required.
 
-### Bài 14 — Filter chỉ SYN
+### Exercise 14 — SYN-Only Filter
 
-Một pcap thu bằng BPF `tcp[13] & 2 != 0` chỉ có SYN và SYN/ACK. Vì sao không thấy ACK thứ ba?
+A pcap captured with BPF `tcp[13] & 2 != 0` contains only SYN and SYN/ACK. Why is the third ACK missing?
 
-*Đáp án:* ACK cuối thường không có SYN bit nên bị **capture filter loại**, không phải chắc chắn mất trên mạng.
+*Answer:* Pure ACKs lack the SYN bit and were **excluded by the capture filter**, not necessarily lost on the network.
 
-### Bài 15 — SYN rồi RST
+### Exercise 15 — SYN Followed by RST
 
-Client thấy SYN→RST,ACK. Điều gì có thể xảy ra? Có nên kết luận server process đã phát RST?
+The client sees SYN→RST,ACK. What could have happened? Should we conclude the server process generated RST?
 
-*Gợi ý:* port không listen, OS reject hoặc firewall/proxy tạo RST. Phải dùng listener/firewall logs/captures hai phía để xác định origin.
+*Hint:* closed port, OS reject, or firewall/proxy generating RST. Use listeners, firewall logs, and dual-sided captures to determine the origin.
 
-### Bài 16 — SYN lặp
+### Exercise 16 — Repeated SYN
 
-Client gửi ba SYN cùng ISN nhưng không thấy SYN/ACK. Hãy nêu **bốn giả thuyết** không được xem là kết luận chắc chắn.
+The client sends three SYNs with the same ISN and sees no SYN/ACK. State **four hypotheses** that cannot be treated as proven conclusions.
 
-*Gợi ý:* outbound SYN drop, return SYN/ACK drop, server listener/backlog issue, capture một chiều/sampling, NAT state/route lỗi.
+*Hint:* outbound SYN drop, return SYN/ACK drop, server listener/backlog issue, one-way capture/sampling, or broken NAT state/routing.
 
-### Bài 17 — NAT
+### Exercise 17 — NAT
 
-Trước NAT, packet là `192.0.2.10:51514 → 198.51.100.20:443`. Sau NAT, nguồn là `203.0.113.10:62001`. Có thể tìm cùng flow trên server chỉ bằng `192.0.2.10` không?
+Pre-NAT, the packet is `192.0.2.10:51514 → 198.51.100.20:443`. Post-NAT, the source becomes `203.0.113.10:62001`. Can you locate the same flow on the server solely by `192.0.2.10`?
 
-*Đáp án:* không. Cần dịch source IP/port theo NAT mapping và timestamp; proxy termination còn tạo flow mới.
+*Answer:* No. You must translate the source IP/port using NAT mappings and timestamps; proxy termination even opens a new flow.
 
-### Bài 18 — Offload
+### Exercise 18 — Offload
 
-Source pcap báo TCP checksum incorrect và segment data lớn hơn MTU. Điều gì nên kiểm tra trước khi quy lỗi đường truyền?
+A source pcap reports incorrect TCP checksums and data segments larger than MTU. What should be checked before blaming the wire?
 
-*Gợi ý:* checksum offload, TSO/GSO/GRO, capture stage, receive-side/SPAN capture và NIC errors.
+*Hint:* checksum offload, TSO/GSO/GRO, capture stage, receive-side/SPAN captures, and NIC errors.
 
-### Bài 19 — SYN flood
+### Exercise 19 — SYN Flood
 
-Trong năm phút, SYN/s tăng 10 lần và tỷ lệ completed handshakes giảm. Có thể kết luận chắc chắn DDoS không?
+Over five minutes, SYNs/s jump 10× and completed handshakes drop. Can we conclusively declare a DDoS?
 
-*Đáp án:* không. Cần source distribution, backlog/CPU/pps/conntrack, legitimate traffic impact, retry rates, change history và security enforcement evidence.
+*Answer:* No. Inspect source distribution, backlog/CPU/pps/conntrack, legitimate traffic impact, retry rates, change history, and security enforcement evidence.
 
-### Bài 20 — VPN
+### Exercise 20 — VPN
 
-Trên outer VPN interface chỉ thấy encrypted UDP packets, không thấy SYN tới ứng dụng nội bộ. Có thể nói client không phát TCP SYN không?
+An outer VPN interface shows only encrypted UDP packets and no SYN to the internal app. Can we claim the client never sent a TCP SYN?
 
-*Gợi ý:* chưa. Inner TCP có thể nằm trong tunnel mã hóa. Capture pre-tunnel/decapsulated path tại điểm có quyền.
+*Hint:* no. Inner TCP may be inside the encrypted tunnel. Capture on the pre-tunnel/decapsulated path where authorized.
 
-### Bài 21 — TLS và TCP
+### Exercise 21 — TLS and TCP
 
-TCP SYN/SYNACK/ACK thành công, sau đó TLS handshake fail vì certificate hostname sai. Có nên đánh dấu TCP handshake lỗi không?
+TCP SYN/SYNACK/ACK succeeds, then the TLS handshake fails due to a certificate hostname mismatch. Should this be marked as a TCP handshake failure?
 
-*Đáp án:* không. Đây là lỗi ở **TLS identity validation** sau khi TCP thiết lập; user-visible HTTPS vẫn có thể fail.
+*Answer:* No. This is a **TLS identity validation** failure after TCP established; user-visible HTTPS still fails.
 
-### Bài 22 — Proxy và backend
+### Exercise 22 — Proxy and Backend
 
-Client TCP thành công với CDN nhưng CDN trả 503 vì upstream Pod không có listener. Cần thu thêm ở đâu?
+Client TCP succeeds with the CDN, yet the CDN returns 503 because the upstream Pod has no listener. Where else should you capture?
 
-*Gợi ý:* ở **upstream TCP leg** của CDN/ingress tới Service/Pod; đối chiếu targetPort, EndpointSlice, NetworkPolicy, proxy connect logs.
+*Hint:* on the **upstream TCP leg** from CDN/ingress to Service/Pod; reconcile targetPort, EndpointSlice, NetworkPolicy, and proxy connect logs.
 
-### Bài 23 — Positive và negative controls
+### Exercise 23 — Positive and Negative Controls
 
-Một Pod không có quyền bị timeout tới DB, nhưng DB service đang Down. Có thể đánh dấu NetworkPolicy deny PASS không?
+An unauthorized Pod times out reaching the DB, while the DB service is down. Can you mark NetworkPolicy deny as PASS?
 
-*Đáp án:* không. Cần một nguồn có quyền gọi thành công tới cùng destination và CNI/firewall logs chứng minh deny đúng rule.
+*Answer:* No. You need an authorized source succeeding to the same destination plus CNI/firewall logs proving the specific rule denied the unauthorized flow.
 
-### Bài 24 — Dữ liệu forensics
+### Exercise 24 — Forensics Data
 
-Vì sao không nên đăng pcap đầy đủ lên diễn đàn để nhờ xem handshake, kể cả traffic HTTPS?
+Why shouldn't you post a full pcap on a public forum to get help reading a handshake, even for HTTPS traffic?
 
-*Gợi ý:* pcap có IPs, hostnames, metadata, SNI/cert tùy protocol, timings, một phần plaintext trước TLS hoặc credentials từ các flow khác. Trích xuất/redact tối thiểu và bảo vệ bằng chứng gốc.
+*Hint:* pcaps contain IPs, hostnames, metadata, SNI/certs depending on protocol, timings, pre-TLS plaintext, or credentials from unrelated flows. Extract/redact minimally and protect original evidence.
 
-### Bài 25 — Phân tích tổng hợp
+### Exercise 25 — Synthesis Analysis
 
-Cho sơ đồ **client → VPN → firewall NAT → load balancer full proxy → API Pod**. Client thấy SYN lặp, server API không thấy SYN. Hãy vẽ **các TCP legs**, đề xuất **ba vị trí capture**, nêu **hai phép thử dương/âm** và một plan kiểm chứng NAT/return path.
+Given **client → VPN → firewall NAT → full-proxy load balancer → API Pod**: the client sees repeated SYNs, while the API server sees none. Sketch **the TCP legs**, propose **three capture points**, describe **two positive/negative tests**, and outline a NAT/return-path verification plan.
 
-*Gợi ý:* phân biệt client→LB frontend với LB→API upstream; capture tại client trước tunnel, firewall sau decapsulation/NAT hoặc LB frontend, và LB upstream/API; xem route, NAT mapping, proxy session/logs. Positive từ approved client tới đúng service; negative từ unauthorized client phải bị đúng PEP chặn. Không khẳng định API Pod lỗi khi client chưa thể bắt tay với frontend gateway.
+*Hint:* separate client→LB frontend from LB→API upstream; capture at client pre-tunnel, firewall post-decapsulation/NAT or LB frontend, and LB upstream/API; inspect routes, NAT mappings, and proxy sessions/logs. Positive test from an approved client to the target service; negative test from an unauthorized client must be blocked by the right PEP. Never blame the API Pod when the client cannot even handshake with the frontend gateway.
 
-## 25. Checklist thực hành và điều tra TCP handshake
+## 25. Practical TCP Handshake Investigation Checklist
 
-### 25.1. Quyền thu và mục tiêu
+### 25.1. Capture Authorization and Objective
 
-- [ ] Đã xác định **chủ sở hữu kết nối, mục tiêu điều tra, nguồn/đích và phạm vi pháp lý/quyền thu**.
-- [ ] Capture đúng **host, interface, namespace, network segment và cửa sổ thời gian**; không thu toàn bộ traffic ngoài nhu cầu.
-- [ ] Mọi địa chỉ/hostname/cổng trong lệnh mẫu đã thay bằng **lab endpoint được phê duyệt**.
-- [ ] Có phương pháp **chỉ lấy TCP headers** nếu đủ cho mục tiêu; xử lý snaplen, options và nguy cơ payload lọt vào.
-- [ ] File pcap được **lưu có kiểm soát, giới hạn quyền truy cập, encryption/retention và chain of custody** khi cần.
-- [ ] Không dùng SYN flood, port scan diện rộng hoặc vô hiệu hóa security controls chỉ để chứng minh mô hình.
+- [ ] Identified **connection owner, investigative goal, source/destination, and legal/capture authorization scope**.
+- [ ] Scoped capture to the exact **host, interface, namespace, network segment, and time window**; avoided capturing unrelated traffic.
+- [ ] Replaced all addresses/hostnames/ports in sample commands with **approved lab endpoints**.
+- [ ] Used **header-only capture** if sufficient; accounted for snaplen, options, and payload leakage risk.
+- [ ] Stored pcap files with **controlled access, restricted permissions, encryption/retention, and chain of custody** where needed.
+- [ ] Avoided SYN floods, wide port scans, or disabling security controls just to verify behavior.
 
-### 25.2. Kiểm tra đúng ba bước
+### 25.2. Verifying the Three Steps Properly
 
-- [ ] Nhận diện **active opener, passive opener, 5-tuple, capture interface và chiều kết nối**.
-- [ ] Có SYN client→server với ACK flag không bật theo normal active open.
-- [ ] Có SYN/ACK phản hồi, `Ack = client ISN + 1`.
-- [ ] Có ACK cuối chiều client→server, `Ack = server ISN + 1`.
-- [ ] Phân biệt **Seq/Ack tuyệt đối với Wireshark relative display**.
-- [ ] Nhớ **SYN/FIN chiếm một sequence number, TCP data chiếm đúng số bytes, ACK flag tự nó không chiếm**.
-- [ ] Chỉ kết luận server nhận ACK cuối khi có bằng chứng tại server/endpoint; không suy từ gói phát tại client.
-- [ ] Phân biệt handshake thông thường với TCP Fast Open, simultaneous open hoặc SYN proxy khi có bằng chứng.
+- [ ] Identified **active opener, passive opener, 5-tuple, capture interface, and connection direction**.
+- [ ] Confirmed client→server SYN with ACK flag unset in normal active open.
+- [ ] Confirmed response SYN/ACK with `Ack = client ISN + 1`.
+- [ ] Confirmed final client→server ACK with `Ack = server ISN + 1`.
+- [ ] Distinguished **absolute Seq/Ack from Wireshark relative display**.
+- [ ] Remembered **SYN/FIN consume one sequence number, TCP data consumes exact byte count, and ACK alone consumes none**.
+- [ ] Concluded the server received the final ACK only with server/endpoint evidence; never inferred solely from client transmission.
+- [ ] Distinguished standard handshakes from TCP Fast Open, simultaneous open, or SYN proxies when evidence applies.
 
-### 25.3. TCP options và thông số hiệu năng
+### 25.3. TCP Options and Performance Parameters
 
-- [ ] Đọc **MSS từng chiều**, phân biệt MSS với link/path MTU và encapsulation.
-- [ ] Đọc **Window Scale** đúng hướng, không áp shift bừa cho SYN raw window.
-- [ ] Phân biệt **SACK Permitted** trong handshake với SACK blocks sau khi truyền dữ liệu.
-- [ ] Hiểu **TSval/TSecr** là TCP timestamp fields, không phải UTC.
-- [ ] Không kết luận ECN congestion chỉ từ các flags thương lượng hỗ trợ.
-- [ ] Khi handshake OK nhưng data lớn lỗi, tiếp tục xem **MTU/PMTUD, TCP segment sizes, TLS payload và tunnel overhead**.
-- [ ] Đo SYN→SYN/ACK elapsed tại **đúng vantage**, không coi nó là server processing time hoặc một-way latency chính xác.
+- [ ] Read **MSS per direction**, distinguishing MSS from link/path MTU and encapsulation.
+- [ ] Applied **Window Scale** to the right direction without arbitrarily scaling the SYN raw window.
+- [ ] Distinguished **SACK Permitted** in handshake from SACK blocks during data transfer.
+- [ ] Treated **TSval/TSecr** as TCP timestamp fields, not UTC.
+- [ ] Did not infer active ECN congestion merely from negotiation flags.
+- [ ] When handshake succeeds yet large payloads fail, checked **MTU/PMTUD, TCP segment sizes, TLS payloads, and tunnel overhead**.
+- [ ] Measured SYN→SYN/ACK elapsed time at the **exact vantage**, avoiding mistaking it for server processing time or exact one-way latency.
 
-### 25.4. Capture quality và công cụ
+### 25.4. Capture Quality and Tooling
 
-- [ ] Biết **BPF capture filter** và **Wireshark display filter** có ngữ pháp/khả năng khác nhau.
-- [ ] Không dùng SYN-only capture filter để kết luận thiếu ACK cuối.
-- [ ] Kiểm tra **packet count, capture drops, snaplen và stop time**.
-- [ ] Kiểm tra **SPAn/mirror direction, oversubscription, sampling và return path**.
-- [ ] Nhận diện **checksum offload, GRO/LRO/GSO/TSO**, không coi mọi packet trông lạ là lỗi trên dây.
-- [ ] Phân tích **inner vs outer packets** khi có VPN/overlay/VXLAN/IPsec.
-- [ ] Có raw sequence values và TCP stream mapping trước khi so hai pcaps.
-- [ ] Đồng bộ **timestamps/timezone**, không tính one-way delay từ clocks không đủ tin cậy.
+- [ ] Recognized **BPF capture filters** and **Wireshark display filters** differ in syntax and capability.
+- [ ] Avoided using SYN-only capture filters and then concluding the final ACK was lost.
+- [ ] Checked **packet count, capture drops, snaplen, and stop time**.
+- [ ] Checked **SPAN/mirror direction, oversubscription, sampling, and return path**.
+- [ ] Accounted for **checksum offload, GRO/LRO/GSO/TSO**, avoiding treating every unusual packet as a wire fault.
+- [ ] Separated **inner vs. outer packets** with VPN/overlay/VXLAN/IPsec.
+- [ ] Obtained raw sequence values and TCP stream mappings before comparing two pcaps.
+- [ ] Synchronized **timestamps/timezones**; avoided computing one-way delay from unreliable clocks.
 
-### 25.5. Firewall, NAT, proxy và an ninh
+### 25.5. Firewalls, NAT, Proxies, and Security
 
-- [ ] Đã xem **route/firewall/CNI/NAT/session state** ở cả hai hướng.
-- [ ] Có NAT translation mapping khi source/destination IP hoặc port khác giữa captures.
-- [ ] Đã kiểm tra có **load balancer/TCP proxy/SYN proxy/service mesh** tạo kết nối riêng không.
-- [ ] Không nhầm SYN/ACK từ proxy với backend application readiness.
-- [ ] Phân biệt **RST active reject, ICMP reject, silent drop và TCP timeout** bằng packet/log evidence.
-- [ ] Có **positive control** từ nguồn có quyền, **negative control** từ nguồn bị cấm, cùng destination/port phù hợp.
-- [ ] Một deny đúng chính sách không tự được tính là outage của người dùng đủ điều kiện.
-- [ ] Nếu nghi SYN flood, đã xem **SYN/s, completed connections, backlog/SYN cookies, pps, conntrack, legitimate user impact và source patterns**.
-- [ ] Không gắn nhãn “tấn công” chỉ từ SYN lặp hoặc một bộ lọc Wireshark.
-- [ ] Đã phân biệt lỗi TCP với **TLS certificate/SNI/authentication, HTTP status và application permissions**.
+- [ ] Checked **routes/firewalls/CNI/NAT/session state** in both directions.
+- [ ] Obtained NAT translation mappings when source/destination IPs or ports differ across captures.
+- [ ] Checked whether **load balancers/TCP proxies/SYN proxies/service meshes** open separate connections.
+- [ ] Did not confuse a proxy SYN/ACK with backend application readiness.
+- [ ] Distinguished **RST active reject, ICMP reject, silent drop, and TCP timeout** via packet/log evidence.
+- [ ] Included a **positive control** from an authorized source and a **negative control** from a prohibited source to the matching destination/port.
+- [ ] Did not treat an intended policy deny as an outage for authorized users.
+- [ ] When suspecting a SYN flood, examined **SYNs/s, completed connections, backlog/SYN cookies, pps, conntrack, legitimate user impact, and source patterns**.
+- [ ] Avoided labeling traffic an "attack" solely from repeated SYNs or one Wireshark filter.
+- [ ] Separated TCP failures from **TLS certificate/SNI/authentication, HTTP statuses, and application permissions**.
 
-### 25.6. Báo cáo và khắc phục
+### 25.6. Reporting and Remediation
 
-- [ ] Báo cáo có **OBSERVED / LIKELY / NOT PROVEN / NEXT ACTION**, tránh kết luận vượt chứng cứ.
-- [ ] Chỉ ra **vị trí capture, interface, time window, direction, filter, drops, 5-tuple và TCP flags/Seq/Ack**.
-- [ ] Có **firewall rule ID, NAT state, service owner, config revision và log correlation** khi nêu nguyên nhân.
-- [ ] Chỉnh sửa route/ACL/proxy/service port phải có **phê duyệt, canary, rollback và post-change validation**.
-- [ ] Sau sửa đã kiểm tra cả **handshake của nguồn được phép** và **deny của nguồn không có quyền**.
-- [ ] Giữ pcap, logs và tài liệu điều tra theo **privacy/security retention**, không để raw payload/token bị lộ.
+- [ ] Structured reports into **OBSERVED / LIKELY / NOT PROVEN / NEXT ACTION**, avoiding claims beyond evidence.
+- [ ] Specified **capture location, interface, time window, direction, filter, drops, 5-tuple, and TCP flags/Seq/Ack**.
+- [ ] Cited **firewall rule ID, NAT state, service owner, config revision, and log correlation** when stating root cause.
+- [ ] Applied route/ACL/proxy/service port changes with **approval, canary, rollback, and post-change validation**.
+- [ ] Re-tested both **handshake for authorized sources** and **deny for unauthorized sources** after remediation.
+- [ ] Protected pcaps, logs, and investigative artifacts per **privacy/security retention**, keeping raw payloads/tokens secure.
 
-**Kết luận:** ba gói **SYN → SYN/ACK → ACK** là dấu vết thiết lập trạng thái TCP, nhưng cách đọc đúng đòi hỏi hiểu **sequence space, cờ TCP, tùy chọn thương lượng, điểm capture, đường NAT/firewall/proxy và chất lượng bản ghi**. Một pcap cho biết **những packets quan sát được ở điểm đó**, không tự chứng minh mọi packet đến được endpoint còn lại hoặc ứng dụng hoạt động. Kỹ thuật điều tra đáng tin là **thu hẹp giả thuyết theo từng hop, xác minh cả hai chiều và dùng positive/negative controls**, đồng thời tách lỗi kết nối TCP khỏi TLS, authorization và xử lý nghiệp vụ.
+**Conclusion:** The three packets **SYN → SYN/ACK → ACK** mark TCP state establishment, but reading them accurately requires understanding **sequence space, TCP flags, negotiated options, capture points, NAT/firewall/proxy paths, and capture fidelity**. A pcap tells you **which packets were observed at that point**, not whether every packet reached the peer or whether the application is healthy. Reliable investigation **narrows hypotheses hop by hop, verifies both directions, and applies positive/negative controls**, while cleanly separating TCP connection faults from TLS, authorization, and business logic.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9293 — Transmission Control Protocol (TCP)](https://www.rfc-editor.org/rfc/rfc9293): TCP header, sequence space, flags, handshake và state machine.
-- [RFC 7323 — TCP Extensions for High Performance](https://www.rfc-editor.org/rfc/rfc7323): Window Scale, TCP Timestamps và PAWS.
-- [RFC 2018 — TCP Selective Acknowledgment Options](https://www.rfc-editor.org/rfc/rfc2018): SACK Permitted và SACK blocks.
-- [RFC 5681 — TCP Congestion Control](https://www.rfc-editor.org/rfc/rfc5681): congestion window và loss-related behavior.
-- [RFC 3168 — ECN Addition to IP](https://www.rfc-editor.org/rfc/rfc3168): TCP/IP ECN signaling và congestion indication.
-- [RFC 7413 — TCP Fast Open](https://www.rfc-editor.org/rfc/rfc7413): data trong SYN và ảnh hưởng của TCP Fast Open.
-- [RFC 4987 — TCP SYN Flooding Attacks and Common Mitigations](https://www.rfc-editor.org/rfc/rfc4987): SYN flooding, SYN cookies và các chiến lược phòng vệ.
-- [RFC 5737 — IPv4 Address Blocks Reserved for Documentation](https://www.rfc-editor.org/rfc/rfc5737): các dải IP minh họa.
-- [Wireshark User's Guide — Display Filters](https://www.wireshark.org/docs/wsug_html_chunked/ChapterWork.html): cách đọc và chọn lọc packets trong Wireshark.
-- [Wireshark Display Filter Reference — TCP](https://www.wireshark.org/docs/dfref/t/tcp.html): các trường flags, sequence, acknowledgment, options và analysis.
-- [Wireshark User's Guide — Follow TCP Stream](https://www.wireshark.org/docs/wsug_html_chunked/ChAdvFollowStreamSection.html): phân tích đúng một TCP stream.
-- [Wireshark TShark Manual](https://www.wireshark.org/docs/man-pages/tshark.html): trích xuất packet fields từ pcap bằng dòng lệnh.
-- [tcpdump Manual](https://www.tcpdump.org/manpages/tcpdump.1.html): options capture/read pcap và output format.
-- [pcap-filter Manual](https://www.tcpdump.org/manpages/pcap-filter.7.html): cú pháp capture filter BPF.
-- [Linux Kernel — Networking Documentation](https://docs.kernel.org/networking/index.html): các chức năng network stack/offload theo triển khai.
-- [NIST SP 800-94 — Guide to Intrusion Detection and Prevention Systems](https://csrc.nist.gov/pubs/sp/800/94/final): IDS/IPS deployment, visibility và operational constraints.
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): quy trình điều tra và bảo toàn bằng chứng.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): log provenance và xử lý dữ liệu nhạy cảm.
-
-
-
-
-
-
-
-
-
+- [RFC 9293 — Transmission Control Protocol (TCP)](https://www.rfc-editor.org/rfc/rfc9293): TCP header, sequence space, flags, handshake, and state machine.
+- [RFC 7323 — TCP Extensions for High Performance](https://www.rfc-editor.org/rfc/rfc7323): Window Scale, TCP Timestamps, and PAWS.
+- [RFC 2018 — TCP Selective Acknowledgment Options](https://www.rfc-editor.org/rfc/rfc2018): SACK Permitted and SACK blocks.
+- [RFC 5681 — TCP Congestion Control](https://www.rfc-editor.org/rfc/rfc5681): congestion window and loss-related behavior.
+- [RFC 3168 — ECN Addition to IP](https://www.rfc-editor.org/rfc/rfc3168): TCP/IP ECN signaling and congestion indication.
+- [RFC 7413 — TCP Fast Open](https://www.rfc-editor.org/rfc/rfc7413): data in SYN and TCP Fast Open effects.
+- [RFC 4987 — TCP SYN Flooding Attacks and Common Mitigations](https://www.rfc-editor.org/rfc/rfc4987): SYN flooding, SYN cookies, and defensive strategies.
+- [RFC 5737 — IPv4 Address Blocks Reserved for Documentation](https://www.rfc-editor.org/rfc/rfc5737): documentation IP ranges.
+- [Wireshark User's Guide — Display Filters](https://www.wireshark.org/docs/wsug_html_chunked/ChapterWork.html): reading and filtering packets in Wireshark.
+- [Wireshark Display Filter Reference — TCP](https://www.wireshark.org/docs/dfref/t/tcp.html): flags, sequence, acknowledgment, options, and analysis fields.
+- [Wireshark User's Guide — Follow TCP Stream](https://www.wireshark.org/docs/wsug_html_chunked/ChAdvFollowStreamSection.html): analyzing a single TCP stream properly.
+- [Wireshark TShark Manual](https://www.wireshark.org/docs/man-pages/tshark.html): extracting packet fields from pcap via CLI.
+- [tcpdump Manual](https://www.tcpdump.org/manpages/tcpdump.1.html): pcap capture/read options and output format.
+- [pcap-filter Manual](https://www.tcpdump.org/manpages/pcap-filter.7.html): BPF capture filter syntax.
+- [Linux Kernel — Networking Documentation](https://docs.kernel.org/networking/index.html): network stack/offload features per implementation.
+- [NIST SP 800-94 — Guide to Intrusion Detection and Prevention Systems](https://csrc.nist.gov/pubs/sp/800/94/final): IDS/IPS deployment, visibility, and operational constraints.
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): investigation workflow and evidence preservation.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): log provenance and sensitive data handling.

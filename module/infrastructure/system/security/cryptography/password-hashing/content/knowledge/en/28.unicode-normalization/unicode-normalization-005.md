@@ -1,72 +1,72 @@
-# Truncation theo byte
+# Byte Truncation
 
-**Truncation theo byte** là việc chỉ giữ một số byte đầu của mật khẩu hoặc dữ liệu đầu vào rồi bỏ phần còn lại. Trong xử lý mật khẩu, đây không phải một thao tác vô hại: nếu hệ thống âm thầm chỉ dùng **tiền tố** của mật khẩu để xác minh, nhiều chuỗi mà người dùng coi là khác nhau có thể trở thành **cùng một bí mật đối với máy chủ**. Với **Unicode và UTF-8**, rủi ro khó nhìn thấy hơn vì một ký tự có thể chiếm nhiều byte, và ranh giới cắt có thể nằm **giữa** các byte của cùng một ký tự.
+**Byte truncation** is the practice of keeping only the leading bytes of a password or input data and discarding the rest. In password processing, this is not a harmless operation: if a system silently uses only a **prefix** of the password for verification, many strings that users consider different can become **the same secret to the server**. With **Unicode and UTF-8**, the risk is harder to spot because a single character can occupy multiple bytes, and the cut boundary can fall **in the middle** of one character's bytes.
 
-Bài **“Truncation theo byte”** thuộc chương **Unicode và chuẩn hóa** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Bài giải thích đơn vị byte, code point và grapheme; ví dụ giới hạn lịch sử **72 byte của nhiều triển khai bcrypt**; quan hệ giữa Unicode normalization với byte length; cách kiểm tra độ dài mà **không cắt ngắn**; cách tích hợp với **Argon2id, scrypt, bcrypt, PBKDF2**, salt, work factor và di trú bản ghi mật khẩu cũ.
+The lesson **"Byte Truncation"** belongs to the **Unicode and Normalization** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. It explains bytes, code points, and graphemes; the historical **72-byte limit of many bcrypt implementations**; the relationship between Unicode normalization and byte length; how to validate length **without truncating**; and how this integrates with **Argon2id, scrypt, bcrypt, PBKDF2**, salts, work factors, and legacy password record migration.
 
-> **Nguyên tắc:** Mật khẩu phải được xác minh theo **toàn bộ giá trị đã được chấp nhận** với quy tắc chuyển thành byte nhất quán. Nếu đầu vào vượt giới hạn kỹ thuật, hãy **từ chối rõ ràng**, không tự cắt `password[:N]` hoặc `password_bytes[:N]` rồi tiếp tục hash như thể đầy đủ.
+> **Principle:** Passwords must be verified over **the entire accepted value** under a consistent text-to-bytes conversion rule. If input exceeds a technical limit, **reject it explicitly** rather than slicing `password[:N]` or `password_bytes[:N]` and hashing as if it were complete.
 
-## 1. Truncation nghĩa là gì?
+## 1. What Does Truncation Mean?
 
-Giả sử một ứng dụng quyết định chỉ dùng 8 byte đầu vào:
+Suppose an application decides to use only the first 8 bytes of input:
 
 ```text
 Password A:  "abcdefgh-ORIGINAL"
 Password B:  "abcdefgh-ATTACKER"
                            │
-                cắt còn 8 byte đầu
+                 keep first 8 bytes
                            ▼
 Truncated A: "abcdefgh"
 Truncated B: "abcdefgh"
 ```
 
-Nếu cả đăng ký và đăng nhập đều băm **chỉ 8 byte đầu**, hai mật khẩu khác nhau ở hậu tố đều được kiểm tra như cùng một giá trị. Đây là **sự đồng nhất đầu vào do cắt ngắn**, không phải một cuộc tấn công phá tính chống va chạm của Argon2id hay bcrypt.
+If both registration and login hash **only the first 8 bytes**, two passwords differing in their suffix are verified as the same value. This is **input equivalence caused by truncation**, not an attack breaking the collision resistance of Argon2id or bcrypt.
 
-Khi mật khẩu gốc có 100 ký tự nhưng hệ thống chỉ dùng 72 byte, người dùng có thể tin phần còn lại tăng độ khó đoán; thực tế phần đó **không tham gia xác minh** trong những triển khai truncate âm thầm.
+When the original password has 100 characters yet the system only uses 72 bytes, users may believe the remainder adds unpredictability; in reality, that portion **does not participate in verification** in silently truncating implementations.
 
-### 1.1. Ba hành vi khác nhau khi vượt giới hạn
+### 1.1. Three Different Behaviors When Exceeding a Limit
 
-| Hành vi | Ví dụ | Đánh giá |
+| Behavior | Example | Assessment |
 | --- | --- | --- |
-| **Từ chối rõ** | “Mật khẩu vượt kích thước hỗ trợ” và không ghi hash | Có thể chấp nhận nếu giới hạn hợp lý, thống nhất và được công bố |
-| **Chấp nhận toàn bộ** | Mọi byte hợp lệ của mật khẩu được đưa vào KDF theo giao thức đã chọn | Mong muốn khi giới hạn tài nguyên cho phép |
-| **Âm thầm cắt** | Giữ `password_bytes[:72]` và bỏ phần còn lại | **Không an toàn** vì tạo các mật khẩu khác nhau nhưng tương đương khi verify |
+| **Explicit rejection** | "Password exceeds supported size" and no hash is written | Acceptable if the limit is reasonable, consistent, and published |
+| **Full acceptance** | Every valid byte of the password enters the KDF per the chosen protocol | Desirable when resource budgets allow |
+| **Silent truncation** | Keeps `password_bytes[:72]` and discards the rest | **Unsafe** because distinct passwords become equivalent during verification |
 
-Không phải mọi thư viện có giới hạn đầu vào đều truncate; một số **ném lỗi** nếu byte length vượt ngưỡng. Vì vậy phải xác định hợp đồng API và phiên bản thư viện thật đang dùng, không suy từ tên thuật toán.
+Not every library with an input limit truncates; some **raise an error** if byte length exceeds the threshold. Therefore, determine the exact API contract and version of the library actually in use rather than inferring from the algorithm name.
 
-## 2. “72 byte” không có nghĩa “72 ký tự”
+## 2. "72 Bytes" Does Not Mean "72 Characters"
 
-**Byte** là đơn vị độ dài của dãy byte đưa vào thư viện mật mã. **Unicode code point** là đơn vị giá trị ký tự. **Grapheme cluster** là nhóm code point người dùng thường cảm nhận là một ký tự hiển thị. Ba đơn vị này có thể rất khác nhau.
+**Byte** is the length unit of the byte sequence fed into the cryptographic library. **Unicode code point** is the character-value unit. **Grapheme cluster** is the group of code points a user typically perceives as one displayed character. These three units can differ drastically.
 
-| Dữ liệu minh họa | Code point | Byte UTF-8 | Ghi chú |
+| Illustrative Data | Code Points | UTF-8 Bytes | Notes |
 | --- | ---: | ---: | --- |
 | `A` | 1 | 1 | ASCII |
-| `é` dạng dựng sẵn (`U+00E9`) | 1 | 2 | Một ký tự hiển thị, hai byte |
-| `e\u0301` (e + dấu sắc tổ hợp) | 2 | 3 | Thường hiển thị tương tự é |
-| `🔐` | 1 | 4 | Emoji nằm ngoài BMP |
-| `🔐🔐🔐` | 3 | 12 | Ba biểu tượng nhưng 12 byte |
+| Precomposed `é` (`U+00E9`) | 1 | 2 | One displayed character, two bytes |
+| `e\u0301` (e + combining acute) | 2 | 3 | Usually renders like é |
+| `🔐` | 1 | 4 | Non-BMP emoji |
+| `🔐🔐🔐` | 3 | 12 | Three symbols yet 12 bytes |
 
-Với ví dụ 72 byte:
+With the 72-byte example:
 
 ```text
-72 chữ cái ASCII: 72 × 1 byte = 72 byte
-36 ký tự "é":    36 × 2 byte = 72 byte (nếu dạng dựng sẵn)
-18 emoji "🔐":   18 × 4 byte = 72 byte
+72 ASCII letters:   72 × 1 byte = 72 bytes
+36 "é" characters:  36 × 2 bytes = 72 bytes (precomposed)
+18 "🔐" emojis:     18 × 4 bytes = 72 bytes
 
-Thêm một emoji thứ 19:
-  19 × 4 byte = 76 byte, vượt 72 byte
+Adding a 19th emoji:
+  19 × 4 bytes = 76 bytes, exceeding 72 bytes
 ```
 
-Nếu frontend cho phép “tối đa 72 ký tự” nhưng thư viện phía backend chỉ xử lý 72 **byte**, mật khẩu nhiều dấu tiếng Việt hoặc emoji có thể vượt ngưỡng dù UI vẫn báo hợp lệ.
+If the frontend permits "up to 72 characters" while the backend library only processes 72 **bytes**, passwords with many Vietnamese diacritics or emojis can exceed the threshold even while the UI reports them as valid.
 
-### 2.1. Ví dụ Python: nhìn cùng lúc code point và byte
+### 2.1. Python Example: Inspecting Code Points and Bytes Together
 
 ```python
 import unicodedata
 
 examples = [
     "A",
-    "\u00e9",       # é dựng sẵn
+    "\u00e9",       # precomposed é
     "e\u0301",      # e + combining acute accent
     "🔐",
     "🔐" * 19,
@@ -86,9 +86,9 @@ assert len("🔐" * 19) == 19
 assert len(("🔐" * 19).encode("utf-8")) == 76
 ```
 
-`len(password)` trong Python thường đếm **code point**, không đếm byte UTF-8. Trong JavaScript, `String.length` lại đếm **UTF-16 code unit**, nên với một emoji đơn nó thường trả 2.
+`len(password)` in Python typically counts **code points**, not UTF-8 bytes. In JavaScript, `String.length` counts **UTF-16 code units**, so for a single emoji it typically returns 2.
 
-### 2.2. JavaScript/Node.js: đếm đúng đơn vị
+### 2.2. JavaScript/Node.js: Counting the Right Units
 
 ```javascript
 const example = "🔐".repeat(19);
@@ -101,35 +101,35 @@ console.assert(points === 19);
 console.assert(bytes === 76);
 ```
 
-Trong code thực, frontend có thể dùng bộ đếm ký tự để hướng dẫn người dùng, nhưng **server phải thực thi** chính sách độ dài và byte encoding theo cùng một giao thức đã được định nghĩa.
+In real code, the frontend may display character counters to guide users, but **the server must enforce** the length and byte-encoding policy under the exact defined protocol.
 
-## 3. Ranh giới cắt có thể nằm giữa một ký tự UTF-8
+## 3. A Cut Boundary Can Fall Mid-UTF-8 Character
 
-Đây là rủi ro đặc trưng của **truncation theo byte**, không chỉ của “mật khẩu dài”.
+This is a hazard specific to **byte truncation**, not just "long passwords."
 
-Ví dụ mật khẩu bắt đầu bằng **71 byte ASCII**, tiếp theo là chữ `é` (dạng dựng sẵn, 2 byte UTF-8), rồi một hậu tố:
+For example, suppose a password starts with **71 ASCII bytes**, followed by `é` (precomposed, 2 UTF-8 bytes), then a suffix:
 
 ```text
-71 ký tự "A"    -> 71 byte:  41 41 41 ... 41
-"é"             ->  2 byte:  C3 A9
-"-suffix"       -> nhiều byte ASCII
+71 "A" chars    -> 71 bytes: 41 41 41 ... 41
+"é"             ->  2 bytes: C3 A9
+"-suffix"       -> multiple ASCII bytes
 
-                       byte thứ 72
-                            │
-                            ▼
+                        byte 72
+                           │
+                           ▼
 ... 41 41 41  C3 | A9 2D 73 75 66 66 69 78 ...
-                  ^  cắt tại ranh giới 72 byte
+                  ^  cut at the 72-byte boundary
 ```
 
-Nếu chỉ giữ 72 byte đầu, phần byte cuối cùng là `C3`: nó là **byte mở đầu của một chuỗi UTF-8 chưa hoàn chỉnh**. Kết quả cắt không còn là chuỗi UTF-8 hợp lệ. Tùy API:
+If only the first 72 bytes are kept, the final byte is `C3`: it is the **leading byte of an incomplete UTF-8 sequence**. The truncated result is no longer a valid UTF-8 string. Depending on the API:
 
-- Một thư viện băm nhận **byte tùy ý** có thể vẫn xử lý tiền tố này như dữ liệu nhị phân.
-- Một thành phần cố **giải mã lại thành UTF-8** có thể ném lỗi, thay byte không hợp lệ bằng ký tự thay thế hoặc xử lý khác nhau theo cấu hình.
-- Một hệ thống đặt giới hạn theo **code point** thay vì byte sẽ có kết quả khác.
+- A hashing library accepting **arbitrary bytes** may still process this prefix as binary data.
+- A component attempting to **decode back to UTF-8** may raise an error, substitute a replacement character, or behave differently by configuration.
+- A system setting limits by **code points** instead of bytes will yield different outcomes.
 
-**Không có cơ chế chuẩn chung “cắt cho vừa ký tự” cho password hashing.** Cắt ở ranh giới ký tự vẫn là truncation và vẫn khiến hậu tố của mật khẩu không được kiểm tra. Cách xử lý đúng là **không cắt**; nếu cần giới hạn, từ chối toàn bộ giá trị vượt ngưỡng.
+**There is no universal standard mechanism to "truncate cleanly on character boundaries" for password hashing.** Cutting on a character boundary is still truncation and still leaves the password suffix unchecked. The right approach is **do not truncate**; if a cap is needed, reject the entire value exceeding the threshold.
 
-### 3.1. Minh họa an toàn bằng byte, không băm mật khẩu thật
+### 3.1. Safe Byte Demonstration Without Hashing Real Passwords
 
 ```python
 prefix = "A" * 71
@@ -138,27 +138,27 @@ full_bytes = (prefix + "é" + "-suffix").encode("utf-8")
 assert len(prefix.encode("ascii")) == 71
 assert full_bytes[71:73] == b"\xc3\xa9"
 
-# CHỈ minh họa hành vi sai; KHÔNG dùng phép cắt này để hash.
+# ONLY illustrates broken behavior; NEVER use this slice for hashing.
 wrongly_truncated = full_bytes[:72]
 assert wrongly_truncated[-1:] == b"\xc3"
 
 try:
     wrongly_truncated.decode("utf-8", errors="strict")
 except UnicodeDecodeError:
-    pass  # đúng: tiền tố đã bị cắt giữa ký tự UTF-8
+    pass  # correct: prefix was split mid-UTF-8 character
 else:
     raise AssertionError("Expected incomplete UTF-8 sequence")
 ```
 
-Trong hệ thống có thể dùng bcrypt, kể cả khi thư viện xử lý byte cắt như một chuỗi nhị phân hợp lệ, việc **bỏ phần hậu tố** vẫn làm mất ý nghĩa bảo mật của mật khẩu mà người dùng đã nhập.
+In systems that may use bcrypt, even if the library treats truncated bytes as a valid binary sequence, **dropping the suffix** still destroys the security meaning of the password the user entered.
 
-## 4. Bcrypt và giới hạn lịch sử 72 byte
+## 4. Bcrypt and the Historical 72-Byte Limit
 
-Nhiều triển khai bcrypt truyền thống có **giới hạn hiệu lực khoảng 72 byte** đối với mật khẩu đầu vào. Một số phiên bản/thư viện **bỏ qua phần sau 72 byte**; các triển khai khác có thể **từ chối** mật khẩu dài thay vì cắt ngắn. Một số phiên bản bcrypt cũ còn có quy tắc xử lý byte null hoặc byte encoding đặc thù: cần kiểm tra **chính phiên bản và thư viện đã tạo hash**.
+Many traditional bcrypt implementations have an **effective limit of roughly 72 bytes** for password input. Some versions/libraries **ignore everything after 72 bytes**; other implementations **reject** overly long passwords instead of truncating. Some older bcrypt versions also have specific null-byte or byte-encoding rules: verify the **exact version and library that created the hash**.
 
-### 4.1. Hai mật khẩu dài khác nhau có thể được chấp nhận như nhau
+### 4.1. Two Different Long Passwords Can Be Accepted Interchangeably
 
-Với triển khai bcrypt **cắt còn 72 byte đầu**:
+With a bcrypt implementation that **truncates to the first 72 bytes**:
 
 ```text
 P1 = "x" × 72 + "GREEN"
@@ -167,70 +167,70 @@ P2 = "x" × 72 + "RED"
 UTF-8(P1)[:72] = "x" × 72
 UTF-8(P2)[:72] = "x" × 72
 
-Nếu bcrypt chỉ nhận 72 byte đầu, cùng salt và cost:
-  bcrypt(P1) theo triển khai đó == bcrypt(P2) theo triển khai đó
+If bcrypt consumes only the first 72 bytes, given same salt and cost:
+  bcrypt(P1) under that implementation == bcrypt(P2) under that implementation
 ```
 
-Sự tương đương này đến từ **quy tắc bỏ byte đầu vào**, không có nghĩa hai chuỗi đã tạo được *cryptographic collision* trong toàn bộ thuật toán. Người dùng có thể thay phần cuối và tưởng mật khẩu đã thay đổi, trong khi đầu vào thực sự được bcrypt sử dụng vẫn giống cũ.
+This equivalence stems from **discarding input bytes**, not from two strings achieving a *cryptographic collision* in the full algorithm. A user might change the tail and believe the password changed, while the input actually processed by bcrypt remains identical.
 
-Với mật khẩu gồm ký tự nhiều byte, ranh giới 72 byte xảy ra sớm hơn nhiều so với 72 code point; ví dụ **18 emoji bốn byte** đã chiếm hết 72 byte. Phần emoji thứ 19 và mọi hậu tố có thể bị bỏ qua trong những triển khai truncate âm thầm.
+With passwords containing multi-byte characters, the 72-byte boundary arrives much earlier than 72 code points; for example, **18 four-byte emojis** already consume 72 bytes. The 19th emoji and any suffix may be ignored in silently truncating implementations.
 
-### 4.2. Không âm thầm cắt trong ứng dụng
+### 4.2. Never Silently Truncate in the Application
 
 ```python
-# SAI: tự tạo hành vi truncation.
+# WRONG: manually reproducing truncation behavior.
 legacy_style = password.encode("utf-8")[:72]
 
-# SAI: cắt theo ký tự rồi hy vọng phù hợp giới hạn byte.
+# WRONG: slicing by characters and hoping it fits the byte cap.
 also_wrong = password[:72]
 ```
 
-Không dùng hai phép cắt trên để tạo hash mật khẩu mới. Nếu tổ chức vẫn phải sử dụng bcrypt cho tài khoản mới:
+Never use either slice above to hash new passwords. If an organization must still use bcrypt for new accounts:
 
-1. Xác minh **hợp đồng byte length thật** của phiên bản thư viện đang triển khai.
-2. Kiểm tra độ dài theo byte **trước** khi gọi bcrypt; không biến mật khẩu dài thành tiền tố ngắn hơn một cách im lặng.
-3. Nếu giới hạn của thư viện ngắn hơn mức hỗ trợ mật khẩu dài mà chính sách đặt ra, cân nhắc chuyển sang **Argon2id** hoặc giải pháp đã được đánh giá phù hợp thay vì áp đặt trần gây hại.
-4. Cung cấp lỗi rõ ràng khi input không được hỗ trợ; kiểm thử ký tự Unicode nhiều byte.
-5. Không tự xây “bcrypt + băm sơ bộ” bằng cách ghép tùy ý hai thuật toán, vì có rủi ro về encoding, byte null, độ dài, định dạng và kiểm toán.
+1. Verify the **actual byte-length contract** of the deployed library version.
+2. Check length in bytes **before** calling bcrypt; never silently turn a long password into a shorter prefix.
+3. If the library's limit is shorter than the long-password support mandated by policy, consider migrating to **Argon2id** or an evaluated alternative rather than imposing a harmful cap.
+4. Provide a clear error when input is unsupported; test with multi-byte Unicode characters.
+5. Never build a DIY "bcrypt + preliminary hash" by arbitrarily chaining two algorithms, as that introduces risks around encoding, null bytes, length, format, and auditing.
 
-### 4.3. Có thể pre-hash trước bcrypt không?
+### 4.3. Can We Pre-Hash Before Bcrypt?
 
-Một số thiết kế được nghiên cứu dùng **pre-hashing có domain separation và encoding thích hợp** để xử lý mật khẩu dài trước khi đưa kết quả vào bcrypt, hoặc dùng **HMAC với khóa bí mật được quản lý** theo chính sách đặc biệt. Nhưng đây không phải thay đổi có thể tự tiện áp dụng:
+Some researched designs use **pre-hashing with proper domain separation and encoding** to handle long passwords before passing the result to bcrypt, or use **HMAC with a managed secret key** under a dedicated policy. However, this is not a change to improvise:
 
-- `bcrypt(SHA256(password))` có thể xử lý **digest thô chứa byte null** khác nhau giữa các triển khai, và không tương thích với bản ghi bcrypt cũ.
-- `bcrypt(base64(SHA256(password)))` là **một giao thức mới**, không phải bcrypt mật khẩu gốc; phải định nghĩa rõ encoding, salt, độ dài, phiên bản và việc verify/rehash.
-- Nếu dùng pepper/HMAC, phải quản lý khóa riêng khỏi database, thiết kế xoay vòng và xử lý mất khóa.
+- `bcrypt(SHA256(password))` can handle **raw digests containing null bytes** differently across implementations and is incompatible with legacy bcrypt records.
+- `bcrypt(base64(SHA256(password)))` is **a new protocol**, not plain password bcrypt; you must explicitly specify encoding, salt, length, version, and verify/rehash handling.
+- If using a pepper/HMAC, you must manage the key separately from the database, design rotation, and handle key loss.
 
-Đối với hệ thống mới, dùng một **password hashing API cấp cao** như Argon2id thường đơn giản và dễ kiểm toán hơn việc tự lắp thêm lớp để vượt giới hạn của bcrypt.
+For new systems, using a **modern password hashing API** like Argon2id is typically simpler and easier to audit than bolting on layers to work around bcrypt's limit.
 
-## 5. Unicode normalization thay đổi byte length và tính tương đương
+## 5. Unicode Normalization Changes Byte Length and Equivalence
 
-**Unicode normalization** là phép biến đổi chuỗi Unicode sang một dạng biểu diễn được quy ước. Ví dụ, cùng ký tự hiển thị “é” có thể được biểu diễn bằng một code point dựng sẵn hoặc hai code point gồm `e` và dấu sắc kết hợp.
+**Unicode normalization** transforms a Unicode string into a standardized representation. For example, the same displayed character "é" can be represented by one precomposed code point or two code points (`e` plus combining acute accent).
 
 ```text
-Không normalize:
-  "é"         U+00E9         UTF-8 C3 A9       (2 byte)
-  "e" + "́"    U+0065 U+0301  UTF-8 65 CC 81    (3 byte)
+Unnormalized:
+  "é"         U+00E9         UTF-8 C3 A9       (2 bytes)
+  "e" + "́"    U+0065 U+0301  UTF-8 65 CC 81    (3 bytes)
 
 NFC:
-  hai biểu diễn trên thường được chuẩn hóa thành U+00E9
+  both representations above typically normalize to U+00E9
 ```
 
-Khi áp dụng một dạng normalization, **byte length có thể đổi**. Điều đó ảnh hưởng việc kiểm tra độ dài và đôi khi thay đổi **vị trí ranh giới 72 byte** của một triển khai bcrypt cũ.
+When applying a normalization form, **byte length can change**. That affects length validation and sometimes shifts the **72-byte boundary position** of a legacy bcrypt implementation.
 
-### 5.1. Các dạng thường gặp
+### 5.1. Common Forms
 
-| Dạng | Ý nghĩa khái quát | Lưu ý khi dùng với mật khẩu |
+| Form | General Meaning | Notes for Password Use |
 | --- | --- | --- |
-| **NFC** | Chuẩn hóa canonical và ưu tiên dạng dựng sẵn khi phù hợp | Có thể khiến hai biểu diễn Unicode tương đương thành cùng một byte sequence |
-| **NFD** | Canonical decomposition | Có thể tăng số code point/byte cho một số ký tự |
-| **NFKC** | Compatibility decomposition rồi composition | Có thể gộp thêm các ký tự **khác về cách biểu diễn/ý nghĩa**, cần đánh giá thận trọng |
-| **NFKD** | Compatibility decomposition | Cũng có thể thay đổi nhiều biểu diễn ngoài tương đương canonical |
-| **Không normalize** | Giữ nguyên chuỗi/byte được cung cấp sau encoding theo chính sách | Cần nhất quán tuyệt đối giữa create và verify |
+| **NFC** | Canonical normalization favoring precomposed forms where available | Can make two equivalent Unicode forms produce the same byte sequence |
+| **NFD** | Canonical decomposition | Can increase code point/byte counts for some characters |
+| **NFKC** | Compatibility decomposition then composition | Can merge characters **differing in representation/meaning**; evaluate cautiously |
+| **NFKD** | Compatibility decomposition | Also alters many representations beyond canonical equivalence |
+| **No normalization** | Preserves exact string/bytes supplied after policy encoding | Requires strict consistency between create and verify |
 
-**Không có quy tắc “luôn dùng NFC” hoặc “luôn dùng NFKC” phù hợp mọi hệ thống mật khẩu.** Chọn chính sách Unicode dựa trên đặc tả xác thực và yêu cầu tương thích của sản phẩm, đặc biệt nếu đã có hash cũ. Nếu chính sách hiện hành yêu cầu chuẩn hóa, phải làm **trước khi kiểm tra byte length và trước KDF**, dùng đúng một quy tắc cho cả tạo và xác minh.
+**There is no rule "always use NFC" or "always use NFKC" for every password system.** Choose the Unicode policy based on authentication specifications and product compatibility requirements, especially when legacy hashes exist. If the active policy requires normalization, perform it **before byte-length checks and before the KDF**, using the exact same rule for creation and verification.
 
-### 5.2. Ví dụ Python về thay đổi số byte
+### 5.2. Python Example of Byte Count Changes
 
 ```python
 import unicodedata
@@ -238,7 +238,7 @@ import unicodedata
 a = "\u00e9"
 b = "e\u0301"
 
-assert a != b                  # hai chuỗi code point khác nhau
+assert a != b                  # two distinct code point sequences
 assert a.encode("utf-8") != b.encode("utf-8")
 assert len(a.encode("utf-8")) == 2
 assert len(b.encode("utf-8")) == 3
@@ -248,68 +248,68 @@ assert unicodedata.normalize("NFC", a) == (
 )
 ```
 
-Trên giao diện, hai chuỗi có thể trông giống nhau; nếu đăng ký dùng dạng thứ nhất nhưng đăng nhập biến đổi thành dạng thứ hai, phép verify sẽ thất bại khi hai bên đưa **các byte khác nhau** vào KDF.
+In the UI, the two strings look identical; if registration uses the first form while login transforms to the second, verification fails when the two paths feed **different bytes** into the KDF.
 
-### 5.3. Không được tự thay đổi nghĩa mật khẩu
+### 5.3. Never Alter Password Meaning Automatically
 
-Những thao tác sau không phải normalization vô hại:
+The following operations are not harmless normalization:
 
 ```python
-# Không áp dụng mù quáng cho mật khẩu người dùng:
+# Never apply blindly to user passwords:
 password = password.strip()
 password = password.lower()
 password = password.replace(" ", "")
 ```
 
-Khoảng trắng đầu/cuối, chữ hoa, chữ thường và dấu tiếng Việt có thể là một phần bí mật người dùng cố ý đặt. Nếu ứng dụng tự xóa chúng, hai mật khẩu khác nhau có thể bị **gộp thành một**. **Đừng áp dụng quy tắc chuẩn hóa username/email cho password** chỉ vì chúng dùng chung kiểu `str`.
+Leading/trailing spaces, uppercase, lowercase, and Vietnamese diacritics may be an intentional part of the user's secret. If an application strips them, two distinct passwords can be **collapsed into one**. **Do not apply username/email normalization rules to passwords** merely because they share the `str` type.
 
-## 6. Thứ tự xử lý an toàn khi tạo password hash
+## 6. Safe Processing Order When Creating Password Hashes
 
-Thứ tự phải được quy định thành một **giao thức đầu vào** ổn định, không phụ thuộc vào một đoạn code tạm thời:
+The order must be specified as a stable **input protocol**, not left to ad-hoc code:
 
 ```mermaid
 flowchart TD
-    A[Nhận mật khẩu từ request qua TLS] --> B[Giới hạn request/body và kiểu dữ liệu]
-    B --> C[Áp dụng Unicode policy đã xác định nếu có]
-    C --> D[Mã hóa UTF-8 theo hợp đồng]
-    D --> E{Kích thước byte hợp lệ?}
-    E -->|Không| F[Từ chối rõ ràng, không truncate]
-    E -->|Có| G[Kiểm tra policy mật khẩu mới và danh sách bị lộ]
-    G -->|Không đạt| F
-    G -->|Đạt| H[Password KDF với salt mới và cost phù hợp]
-    H --> I[Lưu encoded hash + metadata profile trong DB]
+    A[Receive password from request over TLS] --> B[Cap request/body size and validate data type]
+    B --> C[Apply defined Unicode policy if any]
+    C --> D[Encode UTF-8 per contract]
+    D --> E{Valid byte size?}
+    E -->|No| F[Reject explicitly, no truncation]
+    E -->|Yes| G[Check new-password policy and breached list]
+    G -->|Fail| F
+    G -->|Pass| H[Password KDF with fresh salt and proper cost]
+    H --> I[Store encoded hash + profile metadata in DB]
 ```
 
-Có thể tối ưu thực tế bằng cách từ chối request quá lớn trước khi normalization, nhưng quyết định **mật khẩu hợp lệ theo byte length** phải dựa trên chuỗi **thực sự đưa vào password KDF** sau những biến đổi đã công bố.
+In practice, you can optimize by rejecting oversized requests before normalization, but the decision on **whether a password meets the byte-length limit** must be evaluated on the string **actually passed into the password KDF** after published transformations.
 
-### 6.1. Chính sách hai mức: hỗ trợ mật khẩu dài và chống DoS
+### 6.1. Two-Tier Policy: Supporting Long Passwords and Preventing DoS
 
-Một thiết kế thường có:
+A typical design includes:
 
-- **Ngưỡng tối thiểu** theo quy tắc rõ ràng để giảm việc chọn mật khẩu ngắn/dễ đoán.
-- **Ngưỡng tối đa kỹ thuật theo byte** đủ lớn để hỗ trợ passphrase và password manager, nhưng bảo vệ parser/KDF khỏi input rất lớn.
-- **Bảo đảm không âm thầm cắt** trong bất kỳ tầng nào: gateway, serializer, ứng dụng, thư viện hashing và các wrapper.
+- **Minimum threshold** under clear rules to discourage short/easily guessed passwords.
+- **Technical maximum byte ceiling** large enough to support passphrases and password managers, yet protecting parsers/KDFs from huge inputs.
+- **Guarantee of no silent truncation** in any layer: gateway, serializer, application, hashing library, or wrappers.
 
-Một ví dụ giáo dục có thể hỗ trợ tới **4096 byte UTF-8** cho một đường xử lý Argon2id, nhưng đây **không phải thông số chuẩn cho mọi sản phẩm**. Giới hạn phải xét hạ tầng, thuật toán, thư viện, Unicode policy và yêu cầu tổ chức. Không lấy 72 byte của bcrypt làm giới hạn chung cho mọi thuật toán.
+An educational example might allow up to **4096 UTF-8 bytes** for an Argon2id path, though this is **not a universal standard for every product**. Limits must reflect infrastructure, algorithms, libraries, Unicode policy, and organizational requirements. Never copy bcrypt's 72-byte limit as a universal cap for all algorithms.
 
-### 6.2. Backend là nơi quyết định cuối cùng
+### 6.2. The Backend Is the Final Decision-Maker
 
-Frontend có thể hiển thị số ký tự hoặc thông điệp nhập quá dài, nhưng người dùng/đối thủ có thể bỏ qua JavaScript. Backend cần:
+The frontend may display character counts or overly-long warnings, yet users or adversaries can bypass JavaScript. The backend must:
 
-1. Chặn HTTP body vượt kích thước thiết kế.
-2. Áp dụng cùng chính sách Unicode ở mọi nơi tạo/verify.
-3. Kiểm tra **số byte UTF-8 sau policy**, không chỉ số ký tự UI.
-4. Không làm mất phần cuối password do `VARCHAR(n)`, field length hoặc hàm cắt ngắn.
-5. Tách lỗi mật khẩu không hợp lệ với lỗi KDF/DB, không tự fallback sang hash yếu.
+1. Reject HTTP bodies exceeding the designed size.
+2. Apply the same Unicode policy at every creation/verification point.
+3. Check **post-policy UTF-8 byte count**, not just UI character count.
+4. Never lose the tail of a password to `VARCHAR(n)`, field lengths, or slicing functions.
+5. Separate invalid-password errors from KDF/DB errors, never falling back to a weak hash.
 
-## 7. Ví dụ Python: chuyển thành byte có phiên bản, không cắt
+## 7. Python Example: Versioned Byte Conversion Without Truncation
 
-Để minh họa, ứng dụng quy định hai **input profile**:
+For illustration, an application defines two **input profiles**:
 
-- `utf8-raw-v1`: chuyển nguyên chuỗi người dùng nhập thành byte UTF-8, không normalization.
-- `utf8-nfc-v1`: chuẩn hóa NFC trước, rồi chuyển thành byte UTF-8.
+- `utf8-raw-v1`: converts the user-supplied string directly to UTF-8 bytes, no normalization.
+- `utf8-nfc-v1`: normalizes to NFC first, then converts to UTF-8 bytes.
 
-Hai profile này có thể tạo **byte khác nhau** đối với cùng chuỗi, nên thông tin profile cần được xác định/giữ lại theo chính sách và khi di trú. Không tự thử nhiều profile cho một account nếu chưa có lộ trình tương thích và đánh giá bảo mật.
+These two profiles can produce **different bytes** for the same string, so profile information must be tracked/retained per policy and during migration. Do not blindly try multiple profiles for an account without a compatibility roadmap and security review.
 
 ```python
 import unicodedata
@@ -336,14 +336,14 @@ def prepare_password_bytes(password: str, profile_name: str) -> bytes:
     if profile is None:
         raise ValueError("Unsupported password input profile")
 
-    # Chỉ normalize khi profile được chỉ định rõ.
+    # Normalize only when explicitly specified by the profile.
     normalized = (
         unicodedata.normalize(profile.unicode_form, password)
         if profile.unicode_form is not None
         else password
     )
 
-    # 'strict' không âm thầm thay ký tự không thể biểu diễn.
+    # 'strict' never silently replaces unrepresentable characters.
     try:
         raw = normalized.encode("utf-8", errors="strict")
     except UnicodeEncodeError as exc:
@@ -351,7 +351,7 @@ def prepare_password_bytes(password: str, profile_name: str) -> bytes:
 
     if len(raw) > profile.max_utf8_bytes:
         raise ValueError("Password byte length exceeds supported limit")
-    # Trả TOÀN BỘ byte, không dùng raw[:N].
+    # Return ALL bytes, never use raw[:N].
     return raw
 
 
@@ -366,22 +366,22 @@ assert prepare_password_bytes(
 ) != prepare_password_bytes(demo_decomposed, "utf8-raw-v1")
 ```
 
-**Giới hạn ví dụ:** `max_utf8_bytes=4096` chỉ là mức minh họa. Đối với verify mật khẩu lịch sử, cần xem **giới hạn và profile đã có khi bản ghi được tạo**; không tự áp policy mới theo cách khiến account cũ mất quyền đăng nhập. Ngoài ra còn phải kiểm tra mật khẩu mới có độ dài tối thiểu phù hợp, nằm trong danh sách lộ hay không, và có gây tải bất thường cho KDF không.
+**Example limitations:** `max_utf8_bytes=4096` is illustrative only. When verifying historical passwords, respect the **limits and profile in effect when the record was created**; do not impose a new policy that locks out older accounts. You must also check that new passwords meet minimum length, are not on a breached list, and do not impose abnormal KDF load.
 
-### 7.1. Không “sửa” input bằng `errors="ignore"`
+### 7.1. Never "Fix" Input with `errors="ignore"`
 
 ```python
-# SAI: bỏ byte/ký tự không hợp lệ theo đường tạo password.
+# WRONG: drops invalid bytes/characters on the password creation path.
 unsafe = password.encode("utf-8", errors="ignore")
 
-# Có thể thay đổi bí mật người dùng mà không được thông báo.
+# Can change the user's secret without notice.
 ```
 
-Tương tự, `errors="replace"` hoặc decoder tự chèn ký tự thay thế có thể làm hai đầu vào khác nhau thành một dãy byte. Đường xử lý password cần hợp đồng **strict và nhất quán** hoặc một profile biến đổi được định nghĩa rất rõ.
+Likewise, `errors="replace"` or a decoder inserting replacement characters can collapse two distinct inputs into one byte sequence. Password processing needs a **strict, consistent** contract or a very explicitly defined transformation profile.
 
-## 8. Thực hành Argon2id: hash toàn bộ byte được chấp nhận
+## 8. Argon2id Practice: Hash All Accepted Bytes
 
-Ví dụ sử dụng `argon2-cffi` (`python -m pip install argon2-cffi`). Tham số **chỉ minh họa**, không phải khuyến nghị copy nguyên lên production; cần benchmark RAM, CPU, độ trễ và số phép KDF đồng thời.
+Example using `argon2-cffi` (`python -m pip install argon2-cffi`). Parameters are **illustrative only**, not meant to be copied verbatim to production; benchmark RAM, CPU, latency, and concurrent KDFs.
 
 ```python
 from argon2 import PasswordHasher
@@ -395,7 +395,7 @@ from argon2.low_level import Type
 
 argon2_hasher = PasswordHasher(
     type=Type.ID,
-    memory_cost=65536,  # KiB: 64 MiB, chỉ minh họa
+    memory_cost=65536,  # KiB: 64 MiB, illustrative only
     time_cost=3,
     parallelism=1,
     salt_len=16,
@@ -406,8 +406,8 @@ argon2_hasher = PasswordHasher(
 def make_credential(password: str) -> dict[str, str]:
     profile_name = "utf8-nfc-v1"
     raw = prepare_password_bytes(password, profile_name)
-    # Các kiểm tra policy mới và mật khẩu bị lộ thực hiện trước đây.
-    encoded = argon2_hasher.hash(raw)  # sinh salt mới
+    # New-password policy and breached-password checks run beforehand.
+    encoded = argon2_hasher.hash(raw)  # generates fresh salt
     return {
         "scheme": "argon2id",
         "input_profile": profile_name,
@@ -419,7 +419,7 @@ def verify_credential(password: str, record: dict[str, str]) -> bool:
     if record.get("scheme") != "argon2id":
         raise ValueError("Unsupported password hashing scheme")
 
-    # Không đoán profile dựa vào ngôn ngữ/ký tự người dùng nhập.
+    # Never guess profile based on user's language or characters.
     raw = prepare_password_bytes(password, record["input_profile"])
     try:
         argon2_hasher.verify(record["encoded_hash"], raw)
@@ -427,171 +427,171 @@ def verify_credential(password: str, record: dict[str, str]) -> bool:
     except VerifyMismatchError:
         return False
     except (InvalidHashError, VerificationError):
-        # Đây là lỗi dữ liệu/verify, KHÔNG phải sai mật khẩu.
+        # This is a data/verify error, NOT a wrong password.
         raise
 ```
 
-Ở production, phải **xác thực cấu trúc record và giới hạn tài nguyên** trước khi gọi hàm verify. Không chấp nhận m/t/p cực lớn hoặc profile tùy ý từ request; record do server kiểm soát, có allowlist scheme/profile và quy tắc migration. Hàm `argon2_hasher.verify` có thể trả một giá trị thành công hoặc ném exception, tùy phiên bản API; cần pin thư viện và kiểm thử hành vi trên phiên bản thực tế.
+In production, **validate record structure and resource limits** before calling verify. Never accept huge `m/t/p` or arbitrary profiles from a request; records are server-controlled with a scheme/profile allowlist and migration rules. `argon2_hasher.verify` returns True or raises an exception depending on API version; pin the library and test behavior on the actual version used.
 
-**Chú ý quan trọng:** Một PHC string Argon2id lưu salt, cost, phiên bản và digest; nó **không tự lưu** rằng trước đó ứng dụng đã áp dụng NFC hay không. Nếu input normalization là một phần giao thức, phải lưu hoặc xác định **input profile** bằng metadata đáng tin cậy ngoài hash, không tự xem tiền tố `$argon2id$` là đủ để biết cách tạo byte đầu vào.
+**Important note:** An Argon2id PHC string stores salt, cost, version, and digest; it **does not itself record** whether the app applied NFC beforehand. If input normalization is part of the protocol, store or determine the **input profile** via trusted metadata outside the hash, rather than treating the `$argon2id$` prefix as sufficient to know how input bytes were produced.
 
-### 8.1. Vì sao hai mật khẩu nhìn giống nhau có thể verify khác?
+### 8.1. Why Can Two Identical-Looking Passwords Verify Differently?
 
-Nếu account được tạo theo `utf8-raw-v1`, thì `"\u00e9"` và `"e\u0301"` là hai dãy byte khác nhau. Nếu account được tạo theo `utf8-nfc-v1`, hai giá trị thường thành cùng byte NFC. Cả hai cách có thể hợp lệ nếu **được thiết kế có chủ đích và nhất quán**; lỗi là thay đổi quy tắc giữa chừng mà không quản lý phiên bản.
+If an account was created under `utf8-raw-v1`, then `"\u00e9"` and `"e\u0301"` are two distinct byte sequences. If created under `utf8-nfc-v1`, both typically become the same NFC bytes. Either choice can be valid if **intentionally designed and consistent**; the bug is changing rules midstream without versioning.
 
-### 8.2. Không chạy nhiều KDF để “thử mọi normalization”
+### 8.2. Do Not Run Multiple KDFs to "Try Every Normalization"
 
-Nếu mỗi lần đăng nhập đều thử raw, NFC, NFKC rồi thử bcrypt truncation để tìm một kết quả khớp, hệ thống có thể:
+If every login tries raw, NFC, NFKC, and bcrypt truncation to find a match, the system can:
 
-- Gia tăng chi phí RAM/CPU và bề mặt DoS.
-- Tạo nhiều biến thể mật khẩu được chấp nhận ngoài ý định ban đầu.
-- Làm logic account migration mơ hồ, khó kiểm toán và khó phân loại mismatch.
-- Vô tình cho phép định dạng legacy yếu tồn tại mãi.
+- Increase RAM/CPU costs and the DoS attack surface.
+- Create unintended accepted password variants.
+- Make account migration logic ambiguous, hard to audit, and hard to classify mismatches.
+- Perpetuate weak legacy formats indefinitely.
 
-Thay vào đó, chọn một **verifier theo metadata profile/scheme đã được xác nhận**. Những ngoại lệ tương thích chỉ nên dùng trong giai đoạn di trú được phê duyệt, có phạm vi tài khoản, giám sát và thời điểm loại bỏ.
+Instead, dispatch a single **verifier from verified profile/scheme metadata**. Compatibility exceptions should only exist during an approved migration window, with scoped accounts, monitoring, and a retirement date.
 
-## 9. Đổi mật khẩu: ranh giới giữa legacy và chính sách mới
+## 9. Changing Passwords: The Boundary Between Legacy and New Policy
 
-Khi một ứng dụng trước kia dùng bcrypt có truncation, bản ghi đã lưu có thể không chứng minh rằng **toàn bộ mật khẩu dài do người dùng từng nhập** đã tham gia vào hash. Nếu người dùng nhập:
+When an app previously used truncating bcrypt, a stored record may not prove that **the entire long password the user typed** participated in the hash. If the user enters:
 
 ```text
-Mật khẩu cũ nhập vào:  72 byte tiền tố + phần hậu tố dài
-Verifier bcrypt cũ:   chỉ kiểm tra 72 byte tiền tố
+Old password entered:   72-byte prefix + long suffix
+Old bcrypt verifier:    checked only the 72-byte prefix
 ```
 
-Khi phép verify khớp theo công thức legacy, hệ thống chỉ biết rằng **bí mật đã được bộ kiểm tra legacy thực sự kiểm tra** phù hợp với bản ghi. Không nên tuyên bố chắc chắn người dùng đã chứng minh biết toàn bộ hậu tố mà triển khai cũ bỏ qua.
+When verification matches under the legacy rule, the system only knows that **the secret actually inspected by the legacy verifier** matches the record. It should not claim the user has proven knowledge of the entire suffix ignored by the old implementation.
 
-### 9.1. Vì sao không thể tự sửa các hash cũ?
+### 9.1. Why Can't Old Hashes Be Fixed Automatically?
 
-Password hash là một chiều: bạn không thể đọc database và khôi phục toàn bộ mật khẩu để tạo hash Argon2id mới. Đặc biệt, nếu bcrypt từng cắt hậu tố thì những byte **không tham gia hash cũ** về nguyên tắc không thể suy ra từ bản ghi.
+Password hashes are one-way: you cannot read the database and recover full passwords to generate new Argon2id hashes. Especially if bcrypt truncated the suffix, bytes **omitted from the old hash** cannot in principle be derived from the record.
 
-Những hướng di trú phù hợp, tùy rủi ro:
+Appropriate migration paths, depending on risk:
 
-1. **Định danh rõ các format/bcrypt version lịch sử** và quy tắc byte encoding/normalization thực sự từng dùng.
-2. Trong giai đoạn chuyển tiếp, chỉ xác minh bằng verifier legacy được phê duyệt và kiểm soát; **không tự sửa đầu vào hoặc cắt ngắn tùy tiện** trong mọi endpoint.
-3. Nếu một lần xác minh đủ căn cứ, yêu cầu người dùng **chọn mật khẩu mới** theo chính sách không truncate; có thể cần MFA/step-up trước khi thay đổi credential.
-4. Tạo **Argon2id hoặc KDF hiện hành** từ toàn bộ mật khẩu mới đã được chuẩn hóa theo profile, với **salt mới**, cost hiện hành và metadata đầy đủ.
-5. Dùng transaction/compare-and-swap cập nhật hash và credential version; thu hồi session theo chính sách và loại bỏ nhánh legacy theo kế hoạch.
-6. Nếu không thể xác minh legacy an toàn hoặc không còn tin được định dạng, dùng **luồng đặt lại mật khẩu** với bằng chứng khôi phục độc lập.
+1. **Clearly identify historical formats/bcrypt versions** and the exact byte-encoding/normalization rules actually used.
+2. During transition, verify strictly with approved, controlled legacy verifiers; **never alter input or truncate arbitrarily** across endpoints.
+3. Once a verification provides sufficient assurance, require the user to **choose a new password** under a non-truncating policy; MFA/step-up may be required before changing credentials.
+4. Generate **Argon2id or current KDF** over the full profile-normalized new password, with a **fresh salt**, current cost, and full metadata.
+5. Use transactions/compare-and-swap to update the hash and credential version; revoke sessions per policy and retire the legacy branch as planned.
+6. If legacy verification cannot be trusted or the format is no longer reliable, use a **password reset flow** with independent recovery proof.
 
-Một bản ghi bcrypt đã bị truncate không thể “nâng cấp độ dài” bằng cách đổi `$2b$` thành `$argon2id$`, sửa cost trong chuỗi hay băm lại **hash cũ** rồi cho là tương đương với việc biết mật khẩu gốc.
+A truncated bcrypt record cannot be "length-upgraded" by swapping `$2b$` to `$argon2id$`, editing the cost in the string, or hashing the **old hash** and pretending it equals knowing the original password.
 
-### 9.2. Không áp policy tối thiểu mới trước verify legacy
+### 9.2. Do Not Apply New Minimum Policies Before Verifying Legacy Credentials
 
-Giả sử chính sách mới yêu cầu mật khẩu đủ dài và không bị lộ, nhưng một account cũ đang có mật khẩu ngắn vẫn hợp lệ theo bản ghi được tạo năm trước. Nếu đăng nhập **từ chối trước verify chỉ vì độ dài không đạt ngưỡng mới**, account có thể mất đường đăng nhập để được nâng cấp.
+Suppose new policy requires a long, non-breached password, yet an older account holds a short password that was valid when created years ago. If login **rejects before verifying simply because length misses the new threshold**, the account can lose its ability to log in and upgrade.
 
-Nên phân biệt:
+Distinguish:
 
-- **Đầu vào đăng nhập hiện tại:** kiểm soát giới hạn kích thước kỹ thuật và verify theo profile/scheme đã lưu.
-- **Mật khẩu mới khi đăng ký/đổi/reset:** áp dụng đầy đủ chính sách hiện hành, bao gồm độ dài, kiểm tra đã lộ và tránh truncation.
+- **Current login input:** enforce technical size limits and verify per the stored profile/scheme.
+- **New passwords on registration/change/reset:** apply full current policy, including length, breach screening, and anti-truncation.
 
-Nếu chính sách yêu cầu buộc đổi do mật khẩu cũ yếu hoặc có nghi ngờ lộ, hãy đặt thao tác nâng cấp vào **luồng xác thực/recovery rõ ràng**, không tự đánh dấu mật khẩu cũ “sai” chỉ vì ngắn.
+If policy requires forcing a change because an old password is weak or suspected compromised, place the upgrade in an **explicit authentication/recovery step**, rather than falsely calling the old password "incorrect" just because it is short.
 
-## 10. So sánh các thuật toán dưới góc nhìn byte truncation
+## 10. Comparing Algorithms Through the Lens of Byte Truncation
 
-| Thuật toán | Hành vi liên quan đến độ dài input | Lưu ý cần kiểm tra |
+| Algorithm | Behavior Related to Input Length | What to Verify |
 | --- | --- | --- |
-| **bcrypt** | Nhiều triển khai cũ xử lý tối đa khoảng 72 byte; một số phiên bản từ chối thay vì truncate | API/version, byte encoding, đặc tính bản ghi legacy |
-| **Argon2id** | Không có cùng quy tắc 72 byte lịch sử; xử lý byte input theo API | Giới hạn tài nguyên, profile Unicode, cost `m/t/p` và thư viện |
-| **scrypt** | Nhận mật khẩu dạng byte trong nhiều API; không áp quy tắc bcrypt 72 byte | Salt, `N/r/p`, `dklen`, memory/cost, encoding |
-| **PBKDF2-HMAC** | KDF theo byte/PRF; không áp quy tắc bcrypt 72 byte | Số vòng, PRF, salt, framework chuyển password thành byte ra sao |
-| **MD5/SHA-256 thuần** | Hàm băm nhanh, có thể nhận byte tùy ý | **Không phù hợp lưu mật khẩu**, dù không có ranh giới 72 byte |
+| **bcrypt** | Many older implementations process at most ~72 bytes; some reject rather than truncate | API/version, byte encoding, legacy record behavior |
+| **Argon2id** | Lacks the same historical 72-byte rule; handles byte inputs per API | Resource bounds, Unicode profile, `m/t/p` cost, and library |
+| **scrypt** | Accepts password bytes in many APIs; no 72-byte bcrypt rule | Salt, `N/r/p`, `dklen`, memory/cost, encoding |
+| **PBKDF2-HMAC** | Byte/PRF-based KDF; no 72-byte bcrypt rule | Iteration count, PRF, salt, how framework converts password to bytes |
+| **Plain MD5/SHA-256** | Fast hash, accepts arbitrary bytes | **Unsuitable for password storage**, despite lacking a 72-byte cutoff |
 
-Không nên thay bcrypt bằng `SHA256(password)` để “giải quyết giới hạn độ dài”: một hash tổng quát nhanh khiến đối thủ có database dễ dò đoán ngoại tuyến. Chọn Argon2id hoặc password KDF phù hợp, với salt và work factor được benchmark.
+Never replace bcrypt with `SHA256(password)` to "solve the length limit": a fast general-purpose hash lets an adversary with the database guess offline easily. Choose Argon2id or a suitable password KDF with a salt and benchmarked work factor.
 
-### 10.1. Salt và work factor có sửa được truncation không?
+### 10.1. Can Salts and Work Factors Fix Truncation?
 
-**Không.** Nếu ứng dụng bỏ phần hậu tố trước khi băm, hàm KDF chỉ nhìn thấy tiền tố:
+**No.** If the app drops the suffix before hashing, the KDF sees only the prefix:
 
 \[
 \operatorname{KDF}(\operatorname{truncate}_{72}(P),S,\text{cost}).
 \]
 
-Salt `S` giúp cô lập bản ghi và chống việc dùng lại bảng tính trước; work factor làm phép thử tốn tài nguyên hơn. Nhưng **hai mật khẩu khác nhau có cùng tiền tố bị cắt vẫn cung cấp cùng đầu vào** cho KDF với salt/cost đó.
+Salt `S` isolates records and defeats precomputed tables; the work factor makes each guess more expensive. Yet **two distinct passwords sharing the truncated prefix still supply the exact same input** to the KDF for that salt/cost.
 
-### 10.2. Hash encoding không phải password length
+### 10.2. Hash Encoding Is Not Password Length
 
-Một chuỗi bcrypt thường có 60 ký tự ở format thông dụng; một PHC Argon2id có thể dài hơn và chứa cả salt/cost. Đó là **độ dài encoded hash**, không phải độ dài mật khẩu gốc. Đừng dùng `VARCHAR(60)` cho mọi format rồi cắt bản ghi, và đừng suy luận độ dài mật khẩu từ số ký tự của hash đã lưu.
+A bcrypt string typically has 60 characters in common formats; an Argon2id PHC string can be longer and embeds salt/cost. That is the **encoded hash length**, not the original password length. Never use `VARCHAR(60)` for every format and truncate records, and never infer password length from the character count of a stored hash.
 
-## 11. Truncation, normalization và rủi ro tài khoản
+## 11. Truncation, Normalization, and Account Risk
 
-Ba biến đổi có thể tạo ra **lớp tương đương mật khẩu**:
+Three transformations can create **password equivalence classes**:
 
-1. **Truncation:** mọi mật khẩu có cùng tiền tố ở ranh giới cắt được xử lý như nhau.
-2. **Normalization:** hai biểu diễn Unicode có thể được quy định hợp nhất thành cùng một dãy byte.
-3. **Biến đổi không chủ đích:** trim/lowercase/loại dấu có thể hợp nhất các mật khẩu vốn phải khác nhau.
+1. **Truncation:** all passwords sharing a prefix up to the cut boundary are treated identically.
+2. **Normalization:** two Unicode representations may be defined to unify into the same byte sequence.
+3. **Unintended edits:** trimming/lowercasing/diacritic stripping can merge passwords intended to be distinct.
 
-Sự tương đương do **normalization được công bố và chọn đúng** không nhất thiết là lỗi; nó có thể tăng tương thích cho một số đầu vào Unicode. Nhưng tương đương do **truncation âm thầm** không phản ánh ý định của người dùng và giảm khả năng phân biệt bí mật.
+Equivalence from **published, properly chosen normalization** is not necessarily a bug; it can improve compatibility for Unicode inputs. By contrast, equivalence from **silent truncation** violates user intent and reduces secret distinguishability.
 
-### 11.1. Phản hồi public và log nội bộ
+### 11.1. Public Responses and Internal Logs
 
-Đối với thao tác tạo mật khẩu mới vượt giới hạn byte, server có thể trả thông điệp chung:
+For new-password creation exceeding the byte limit, the server can return a generic message:
 
-> “Mật khẩu vượt kích thước được hỗ trợ. Hãy chọn mật khẩu ngắn hơn mà vẫn độc nhất và khó đoán.”
+> "The password exceeds the supported size. Please choose a shorter password that remains unique and hard to guess."
 
-Không nên nói “Hệ thống sẽ tự dùng 72 byte đầu” rồi vẫn chấp nhận; điều đó hợp thức hóa một hành vi không an toàn. Với đăng nhập tài khoản cũ, thông điệp lỗi phải tránh lộ account có tồn tại hay đang dùng bcrypt; tầng vận hành vẫn cần phân loại `UNSUPPORTED_INPUT`, `LEGACY_FORMAT`, `PASSWORD_MISMATCH` và `KDF_ERROR`.
+Never say "The system will use only the first 72 bytes" and accept it anyway; that legitimizes unsafe behavior. For legacy account logins, error messages must avoid revealing whether the account exists or uses bcrypt; operationally, still distinguish `UNSUPPORTED_INPUT`, `LEGACY_FORMAT`, `PASSWORD_MISMATCH`, and `KDF_ERROR`.
 
-Không ghi password, encoded hash, fingerprint của password, pepper hoặc reset token vào log/tracing để debug byte length. Có thể ghi **mã lỗi, profile, scheme được cho phép và khoảng độ dài** nếu phù hợp với chính sách riêng tư, nhưng tránh gắn độ dài cụ thể với email/tài khoản trong hệ thống quan sát công khai.
+Never log passwords, encoded hashes, password fingerprints, peppers, or reset tokens in logs/traces to debug byte length. You may log **error codes, allowed profiles/schemes, and safe length buckets** if consistent with privacy policy, while avoiding tying exact lengths to emails/accounts in broadly visible observability tools.
 
-### 11.2. Khác biệt giữa kiểm tra độ dài và brute force control
+### 11.2. Difference Between Length Checks and Brute-Force Controls
 
-Giới hạn input trước KDF ngăn **request cực lớn** gây tốn RAM/CPU. Rate limiting/backoff lại ngăn nhiều request thử mật khẩu trực tuyến. Argon2id/scrypt/bcrypt/PBKDF2 khiến việc đoán ngoại tuyến sau khi lộ hash tốn tài nguyên hơn. Cần **cả ba lớp**; không dùng giới hạn ký tự làm thay thế cho rate limiting hoặc hàm password hashing.
+Pre-KDF input caps prevent **giant requests** from exhausting RAM/CPU. Rate limiting/backoff curbs high-volume online password guessing. Argon2id/scrypt/bcrypt/PBKDF2 make offline guessing after hash leaks expensive. **All three layers** are required; never treat character limits as a substitute for rate limiting or proper password hashing.
 
-## 12. Rủi ro DoS và thứ tự xử lý
+## 12. DoS Risks and Processing Order
 
-Kiểm tra Unicode và byte length cũng có chi phí:
+Unicode and byte-length checks also carry cost:
 
-- Decode request body có thể tạo bản sao trong RAM.
-- Normalization một chuỗi cực lớn có thể tiêu tốn CPU/bộ nhớ.
-- Encoding UTF-8 có thể cấp phát thêm bộ đệm.
-- Hash Argon2id/scrypt thường tiêu tốn RAM đáng kể trên từng phép.
+- Decoding a request body can allocate copies in RAM.
+- Normalizing a massive string can burn CPU/memory.
+- UTF-8 encoding can allocate additional buffers.
+- Argon2id/scrypt hashing typically consumes substantial RAM per call.
 
-Do đó:
+Therefore:
 
-1. **Giới hạn HTTP body** trước khi parse dữ liệu không tin cậy.
-2. **Giới hạn kiểu input/độ dài thô** trước normalization để chống đầu vào vô hạn.
-3. **Normalize theo profile đã định**, không chạy nhiều biến thể cho một request.
-4. **Đo byte length sau biến đổi** và từ chối toàn bộ nếu quá lớn.
-5. **Rate limit và admission control** trước KDF, giới hạn số phép hash đồng thời.
-6. Không fallback sang MD5/SHA-256 hoặc giảm cost tự động khi quá tải.
+1. **Cap the HTTP body** before parsing untrusted data.
+2. **Bound input type and raw length** before normalization to block unbounded input.
+3. **Normalize per the defined profile**, without running multiple variants per request.
+4. **Measure byte length post-transform** and reject entirely if oversized.
+5. **Apply rate limits and admission control** before the KDF, capping concurrent hash calls.
+6. Never fall back to MD5/SHA-256 or automatically lower cost under overload.
 
-### 12.1. Ngân sách RAM minh họa
+### 12.1. Illustrative RAM Budget
 
-Nếu Argon2id được cấu hình `memory_cost=65536 KiB` (khoảng 64 MiB) và có 16 phép hash cùng lúc, riêng phần RAM làm việc theo tham số gần:
+If Argon2id is configured with `memory_cost=65536 KiB` (around 64 MiB) and 16 hashes run concurrently, working RAM from parameters alone approaches:
 
 \[
 16\times64\ \text{MiB}=1024\ \text{MiB}=1\ \text{GiB}.
 \]
 
-Chưa kể runtime, request buffers và overhead. Đây chỉ là **ước lượng để học**, không phải cấu hình production bắt buộc. Dù một chuỗi mật khẩu chỉ dài vài chục byte, vẫn cần giới hạn hashing concurrency vì memory cost là tài nguyên đáng kể.
+Excluding runtime, request buffers, and overhead. This is an **educational estimate**, not a mandatory production setting. Even when passwords are only tens of bytes long, hashing concurrency must be bounded because memory cost is substantial.
 
-### 12.2. Đừng chặn người dùng hợp pháp do byte/code point khác nhau
+### 12.2. Do Not Block Legitimate Users Over Byte vs. Code Point Differences
 
-Một ứng dụng hiển thị “tối đa 72 ký tự” trong form nhưng backend từ chối sau 72 byte có thể làm người dùng tiếng Việt gặp lỗi khó hiểu. Hãy trình bày giới hạn **đúng đơn vị** hoặc chọn phương án UX phù hợp với password dài; ưu tiên tránh hạn chế quá ngắn, dùng thuật toán phù hợp và hỗ trợ password manager/paste/autofill.
+An app showing "maximum 72 characters" in a form while the backend rejects over 72 bytes confuses Vietnamese-speaking users. Display limits in **the true unit** or choose UX suitable for long passwords; avoid overly short limits, pick a fitting algorithm, and support password managers/paste/autofill.
 
-## 13. Kiểm thử byte boundary và tương thích end-to-end
+## 13. Testing Byte Boundaries and End-to-End Compatibility
 
-Không chỉ test chuỗi ASCII dài đúng 72 ký tự. Cần kiểm tra **nhiều cách biểu diễn Unicode** và xác minh toàn bộ luồng từ request tới database:
+Do not test only 72-character ASCII strings. Verify **diverse Unicode representations** and validate the full pipeline from request to database:
 
-| Dữ liệu/kịch bản | Điều cần xác nhận |
+| Data/Scenario | What to Confirm |
 | --- | --- |
-| 71, 72 và 73 byte ASCII | Không có truncation âm thầm; tại giới hạn có phản hồi đúng |
-| 18 emoji `🔐` (72 byte) | Đếm byte chính xác, không coi là 18 byte |
-| 19 emoji (76 byte) | Nếu giới hạn 72 byte, từ chối thay vì cắt |
-| 71 byte ASCII + `é` (2 byte) | Không cắt giữa hai byte UTF-8 |
-| `é` dựng sẵn vs `e\u0301` tổ hợp | Kết quả đúng với input profile raw/NFC được chọn |
-| Chuỗi có khoảng trắng đầu/cuối | Không tự trim bỏ một phần mật khẩu |
-| Emoji kết hợp và modifier | Không nhầm grapheme với code point/byte |
-| JavaScript `String.length` vs backend UTF-8 | UI và server công bố/thực thi nhất quán |
-| Bcrypt phiên bản cũ truncate | Nhận diện hành vi cụ thể; không tạo tài khoản mới với hành vi đó |
-| Bcrypt phiên bản mới từ chối input dài | Phân loại lỗi theo contract, không biến thành mismatch |
-| Hash Argon2id sau migration | Xác minh toàn bộ byte của mật khẩu mới; salt mới và metadata đúng |
-| Hash DB cắt ngắn vì cột quá nhỏ | Phát hiện lỗi lưu trữ, không tự “sửa” hash từ mật khẩu chưa xác minh |
-| Lỗi KDF/DB hoặc thay phiên bản thư viện | Fail closed, không đổi profile hay fallback thuật toán yếu |
-| Hai yêu cầu đổi mật khẩu song song | CAS/credential version ngăn ghi đè |
-| Request cực lớn | Chặn trước normalization và KDF; không log nội dung |
+| 71, 72, and 73 ASCII bytes | No silent truncation; exact behavior at boundary |
+| 18 `🔐` emojis (72 bytes) | Counted accurately in bytes, not treated as 18 bytes |
+| 19 emojis (76 bytes) | If 72-byte limit applies, rejected rather than truncated |
+| 71 ASCII bytes + `é` (2 bytes) | Not sliced between two UTF-8 bytes |
+| Precomposed `é` vs. combining `e\u0301` | Matches the chosen raw/NFC input profile |
+| Strings with leading/trailing spaces | Not silently trimmed |
+| Composite emojis and modifiers | Graphemes not confused with code points/bytes |
+| JavaScript `String.length` vs. backend UTF-8 | UI and server declare/enforce consistently |
+| Older truncating bcrypt version | Specific behavior identified; never create new accounts with it |
+| Newer bcrypt version rejecting long input | Classified per contract, not treated as mismatch |
+| Argon2id hash after migration | Verifies all bytes of new password; fresh salt and accurate metadata |
+| DB hash truncated by undersized column | Storage error detected; never "fix" hash from unverified password |
+| KDF/DB failure or library upgrade | Fail closed; never swap profile or fall back to weak algorithm |
+| Two concurrent password-change requests | CAS/credential version prevents overwrites |
+| Huge request | Blocked before normalization and KDF; contents not logged |
 
-### 13.1. Unit test minh họa cho ranh giới 72 byte
+### 13.1. Illustrative Unit Test for the 72-Byte Boundary
 
 ```python
 def test_unicode_byte_boundaries() -> None:
@@ -603,7 +603,7 @@ def test_unicode_byte_boundaries() -> None:
     assert len(("🔐" * 18).encode("utf-8")) == 72
     assert len(("🔐" * 19).encode("utf-8")) == 76
 
-    # Hành vi cắt chỉ để chứng minh vấn đề, KHÔNG dùng cho hashing.
+    # Truncation shown solely to prove the bug; NEVER use for hashing.
     a = ("x" * 72 + "-first").encode("utf-8")
     b = ("x" * 72 + "-second").encode("utf-8")
     assert a != b
@@ -623,79 +623,79 @@ def test_input_profile() -> None:
     )
 ```
 
-### 13.2. Integration test cần chứng minh gì?
+### 13.2. What Must Integration Tests Prove?
 
-Sử dụng **mật khẩu giả**, không thử trên account thật:
+Use **synthetic passwords**, never real accounts:
 
-1. Tạo mật khẩu dài có ký tự cuối khác nhau, sinh hash mới theo giao thức không truncate và kiểm tra **chỉ mật khẩu đã đăng ký** được verify.
-2. Lưu encoded hash đầy đủ trong DB, đọc lại không thay đổi byte/ký tự.
-3. Chạy verify bằng cùng profile Unicode đã dùng khi tạo.
-4. Kiểm tra đầu vào quá dài **bị từ chối**, không ghi account hoặc password update.
-5. Với bcrypt legacy, xác nhận đúng hành vi thực tế của thư viện/version được dùng trong lịch sử, rồi kiểm tra lộ trình migration/reset.
-6. Xác minh không xuất hiện password/raw bytes/encoded hash trong logs, traces, URL hoặc telemetry.
+1. Create a long password with varying trailing characters, generate a new hash under the non-truncating protocol, and verify **only the registered password** verifies.
+2. Store the full encoded hash in the DB and read it back without altering bytes/characters.
+3. Run verification using the exact Unicode profile used at creation.
+4. Confirm overly long inputs **are rejected**, writing no account or password update.
+5. For legacy bcrypt, verify actual historical library/version behavior, then test the migration/reset path.
+6. Verify no passwords, raw bytes, or encoded hashes appear in logs, traces, URLs, or telemetry.
 
-Đừng cố gây OOM thật trên production để kiểm thử giới hạn; dùng test double và môi trường benchmark được kiểm soát.
+Do not trigger real OOMs in production to test limits; use test doubles and controlled benchmark environments.
 
-## 14. Tình huống và cách phân tích
+## 14. Scenarios and Analysis
 
-### Tình huống A: 72 ký tự tiếng Việt
+### Scenario A: 72 Vietnamese Characters
 
-Frontend cho nhập tối đa 72 **ký tự**. Người dùng nhập 60 ký tự có dấu nhiều byte. Backend dùng một phiên bản bcrypt chỉ xử lý 72 **byte**.
+The frontend allows up to 72 **characters**. A user enters 60 accented multi-byte characters. The backend uses a bcrypt version that processes only 72 **bytes**.
 
-**Phân tích:** Giới hạn UI và giới hạn KDF đo khác đơn vị. Một phần hậu tố có thể bị bỏ qua mà người dùng không biết. Phải xác định byte length sau encoding, không tạo hash mới bằng truncation và cân nhắc thuật toán hỗ trợ password dài phù hợp hơn.
+**Analysis:** UI and KDF caps measure different units. Part of the suffix may be dropped unknowingly. Check post-encoding byte length, never create new hashes with truncation, and consider an algorithm better suited to long passwords.
 
-### Tình huống B: hai mật khẩu khác nhau ở cuối
+### Scenario B: Two Passwords Differing at the End
 
-Người dùng có passphrase gồm 90 byte. Họ đổi chữ ở 10 byte cuối để “đổi mật khẩu”; hệ thống bcrypt cũ chỉ xử lý 72 byte đầu.
+A user has a 90-byte passphrase. They alter letters in the last 10 bytes to "change their password"; an old bcrypt system processes only the first 72 bytes.
 
-**Phân tích:** Nếu tiền tố 72 byte không đổi, đầu vào mà bcrypt thực sự dùng **không đổi**. Người dùng tưởng mật khẩu đã đổi nhưng về mặt verifier cũ, hai giá trị tương đương. Cần thiết kế đổi mật khẩu mới theo profile không truncate và xử lý legacy có kiểm soát.
+**Analysis:** If the first 72 bytes stay identical, the input bcrypt actually uses **does not change**. The user thinks their password changed, yet to the old verifier both values are equivalent. Design new password changes under a non-truncating profile and handle legacy records carefully.
 
-### Tình huống C: cắt giữa byte UTF-8
+### Scenario C: Slicing Mid-UTF-8 Byte
 
-Ứng dụng lấy 72 byte đầu của chuỗi gồm 71 chữ `A` rồi ký tự `é`. Phần còn lại được bỏ.
+An application takes the first 72 bytes of a string containing 71 `A`s followed by `é`. The rest is dropped.
 
-**Phân tích:** Byte `C3` của `é` được giữ nhưng byte `A9` bị bỏ, tạo tiền tố UTF-8 không hợp lệ. Không “sửa” bằng cách giải mã lỗi rồi thay bằng ký tự khác; phải từ chối hoặc xử lý toàn bộ mật khẩu theo giao thức hợp lệ.
+**Analysis:** Byte `C3` of `é` is kept while byte `A9` is dropped, creating an invalid UTF-8 prefix. Never "repair" this by decoding with replacement characters; reject or process the full password under a valid protocol.
 
-### Tình huống D: thêm NFC làm các tài khoản cũ thất bại
+### Scenario D: Adding NFC Breaks Old Accounts
 
-Trước đây server hash raw UTF-8. Một bản cập nhật thêm `unicodedata.normalize("NFC", password)` trước verify cho mọi account mà không lưu profile.
+Previously the server hashed raw UTF-8. An update adds `unicodedata.normalize("NFC", password)` before verify for all accounts without storing profiles.
 
-**Phân tích:** Những mật khẩu có biểu diễn tổ hợp có thể tạo byte khác với trước. Phải giữ logic verify theo profile thực tế của bản ghi cũ hoặc dùng recovery/rehash có kiểm soát; không thay chính sách Unicode trên toàn hệ thống rồi coi mọi mismatch là người dùng nhớ sai.
+**Analysis:** Passwords in decomposed forms can produce different bytes than before. Preserve verification logic per the old record's actual profile or use controlled recovery/rehash; never switch Unicode policy globally and treat all mismatches as forgotten passwords.
 
-### Tình huống E: giới hạn byte quá thấp ở ứng dụng mới
+### Scenario E: Artificially Low Byte Limit in a New App
 
-Một hệ thống mới dùng Argon2id nhưng copy giới hạn bcrypt 72 byte vào validator. Người dùng không thể đặt passphrase dài, dù Argon2id không có giới hạn bcrypt truyền thống đó.
+A new system uses Argon2id yet copies bcrypt's 72-byte cap into its validator. Users cannot set long passphrases even though Argon2id lacks that traditional bcrypt limit.
 
-**Phân tích:** Giới hạn bcrypt không phải quy tắc chung cho mọi KDF. Chọn giới hạn kỹ thuật hợp lý theo khả năng xử lý thật của stack, hỗ trợ mật khẩu dài và bảo vệ tải bằng rate limit/concurrency.
+**Analysis:** Bcrypt's limit is not a universal KDF rule. Pick a technical limit suited to the stack's real capacity, support long passwords, and protect load with rate limits and concurrency caps.
 
-### Tình huống F: cắt trước khi kiểm tra mật khẩu đã lộ
+### Scenario F: Truncating Before Breached-Password Screening
 
-Ứng dụng kiểm tra breached-password list trên 72 byte đầu, nhưng hash bằng một đường xử lý khác đối với toàn bộ chuỗi. Một giá trị dài có hậu tố khác nhau có thể bị kiểm tra không nhất quán.
+An app checks the breached-password list on the first 72 bytes, while hashing the full string down another path. Long values with different suffixes get screened inconsistently.
 
-**Phân tích:** Screening, policy và KDF phải thống nhất **quy tắc xử lý input**. Không cắt byte để “tối ưu” kiểm tra mật khẩu đã lộ. Với mật khẩu mới, xử lý toàn bộ giá trị theo profile, kiểm tra policy và lưu hash tương ứng.
+**Analysis:** Screening, policy, and KDF must share **one input-processing rule**. Never truncate bytes to "optimize" breached-password checks. For new passwords, process the full value per profile, check policy, and store the matching hash.
 
-### Tình huống G: đổi mật khẩu và race
+### Scenario G: Password Change and Race Condition
 
-Hai request cùng xác minh hash bcrypt cũ rồi đồng thời chuẩn bị hash Argon2id mới từ hai mật khẩu khác nhau.
+Two requests concurrently verify an old bcrypt hash and prepare new Argon2id hashes from two different passwords.
 
-**Phân tích:** Ngoài việc tránh truncation, cần **compare-and-swap/credential version** khi ghi. Chỉ request còn phù hợp trạng thái credential đã xác minh mới được cập nhật; yêu cầu đến sau không được ghi đè bằng kết quả verify cũ.
+**Analysis:** Beyond avoiding truncation, use **compare-and-swap / credential versioning** on write. Only the request still matching the verified credential state may update; a late request must never overwrite using stale verification state.
 
-## 15. Checklist thiết kế không truncation
+## 15. Non-Truncating Design Checklist
 
-- [ ] Phân biệt **byte, Unicode code point, grapheme cluster và UTF-16 code unit**, đặc biệt với tiếng Việt có dấu và emoji.
-- [ ] Mô tả rõ **Unicode input profile** dùng khi tạo và verify; nếu normalization được áp dụng, thực hiện nhất quán và có quản lý phiên bản.
-- [ ] Kiểm tra byte length của **chính dãy byte đưa vào KDF**, sau các biến đổi đã được chính sách định nghĩa.
-- [ ] **Không cắt ngắn âm thầm** mật khẩu theo byte, ký tự, grapheme hoặc `VARCHAR(n)`.
-- [ ] Nếu vượt giới hạn kỹ thuật, từ chối toàn bộ giá trị với thông điệp phù hợp; không hash phần đầu.
-- [ ] Hỗ trợ mật khẩu/passphrase dài, không copy giới hạn bcrypt 72 byte sang mọi thuật toán.
-- [ ] Với bcrypt legacy, xác minh đúng phiên bản/encoding/truncation history; không tự giả định mọi thư viện giống nhau.
-- [ ] Không tự pre-hash/bọc bcrypt một cách ad hoc để vượt giới hạn byte.
-- [ ] Dùng Argon2id/scrypt/bcrypt/PBKDF2 theo chính sách với **salt riêng**, work factor đã benchmark và encoded hash đầy đủ.
-- [ ] Không xem salt hoặc KDF mạnh là cách khắc phục truncation ở tầng input.
-- [ ] Tách chính sách **tạo mật khẩu mới** khỏi việc verify **credential legacy**; có đường migration/reset an toàn.
-- [ ] Bảo vệ ranh giới HTTP/body, giới hạn Unicode processing, rate limiting và số phép KDF chạy đồng thời.
-- [ ] Phân biệt lỗi input, mismatch, hash invalid, KDF/DB error; **fail closed** khi không verify được.
-- [ ] Không log password, raw byte, hash, pepper, token hoặc thông tin bí mật trong request/debug/APM.
-- [ ] Kiểm thử 71/72/73 byte, ranh giới giữa byte UTF-8, composed/decomposed Unicode, emoji, legacy bcrypt, DB round-trip và concurrent password change.
+- [ ] Distinguish **bytes, Unicode code points, grapheme clusters, and UTF-16 code units**, especially for Vietnamese diacritics and emojis.
+- [ ] Explicitly specify the **Unicode input profile** for creation and verification; if normalization is used, apply consistently and version it.
+- [ ] Check the byte length of the **exact byte sequence fed into the KDF**, after policy-defined transformations.
+- [ ] **Never silently truncate** passwords by bytes, characters, graphemes, or `VARCHAR(n)`.
+- [ ] When exceeding technical limits, reject the entire value with an appropriate message; never hash a prefix.
+- [ ] Support long passwords/passphrases; do not copy bcrypt's 72-byte limit onto every algorithm.
+- [ ] For legacy bcrypt, verify actual version/encoding/truncation history; never assume all libraries match.
+- [ ] Never ad-hoc pre-hash/wrap bcrypt to bypass the byte cap.
+- [ ] Use Argon2id/scrypt/bcrypt/PBKDF2 per policy with **unique salts**, benchmarked work factors, and full encoded hashes.
+- [ ] Never treat salts or strong KDFs as a fix for input-layer truncation.
+- [ ] Separate **new-password creation** policy from **legacy credential** verification; maintain a safe migration/reset path.
+- [ ] Protect HTTP/body boundaries, cap Unicode processing, rate limit, and cap concurrent KDF calls.
+- [ ] Distinguish input errors, mismatches, invalid hashes, and KDF/DB errors; **fail closed** when verification fails.
+- [ ] Never log passwords, raw bytes, hashes, peppers, tokens, or secret info in requests/debug/APM.
+- [ ] Test 71/72/73 bytes, mid-UTF-8 boundaries, composed/decomposed Unicode, emojis, legacy bcrypt, DB round-trips, and concurrent password changes.
 
-**Kết luận:** **Truncation theo byte** là lỗi xử lý đầu vào có thể khiến **nhiều mật khẩu khác nhau trở nên tương đương** trước khi được băm. Với Unicode, một người dùng có thể nhập ít ký tự nhưng nhiều byte, hoặc rơi đúng vào vị trí cắt giữa một ký tự UTF-8. Hãy quy định rõ encoding/normalization, **không âm thầm bỏ byte hậu tố**, kiểm soát giới hạn kỹ thuật bằng cách từ chối đầu vào quá lớn và kiểm thử đầy đủ các ranh giới. Kết hợp với **Argon2id/scrypt/bcrypt/PBKDF2, salt riêng, work factor, rate limiting và di trú hash cũ** sẽ giúp hệ thống xác minh đúng **bí mật mà người dùng thực sự cung cấp** và giảm rủi ro dò đoán mật khẩu.
+**Conclusion:** **Byte truncation** is an input-processing flaw that can make **many distinct passwords equivalent** before hashing. With Unicode, a user can type few characters yet many bytes, or hit a cut right in the middle of a UTF-8 character. Define encoding/normalization clearly, **never silently drop suffix bytes**, enforce technical limits by rejecting oversized inputs, and test boundaries thoroughly. Combined with **Argon2id/scrypt/bcrypt/PBKDF2, unique salts, work factors, rate limiting, and legacy hash migration**, your system will verify **the exact secret the user actually supplied** while reducing guessing risks.

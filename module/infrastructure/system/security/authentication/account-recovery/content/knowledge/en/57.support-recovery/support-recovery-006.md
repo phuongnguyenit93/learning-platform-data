@@ -1,134 +1,134 @@
 # Support denial workflow
 
-## 1. Vì sao từ chối recovery cần một quy trình riêng?
+## 1. Why does denying recovery need a separate workflow?
 
-Trong hệ thống khôi phục tài khoản, bộ phận hỗ trợ có thể nhận yêu cầu từ người dùng mất mật khẩu, điện thoại chứa MFA, passkey hoặc thiết bị xác thực cuối cùng. Một số yêu cầu không đủ bằng chứng; một số có dấu hiệu giả mạo; số khác nằm ngoài phạm vi mà kênh hỗ trợ được phép xử lý. Khi đó, quyết định đúng có thể là **không cho phép khôi phục qua yêu cầu hiện tại**.
+In an account recovery system, support may receive requests from users who lost their password, MFA phone, passkey, or last authentication device. Some requests lack sufficient evidence; some show signs of spoofing; others fall outside the scope that the support channel is permitted to handle. In those cases, the right decision may be **not permitting recovery through the current request**.
 
-Tuy nhiên, chỉ bấm nút “Reject” là chưa đủ. Hệ thống còn phải bảo đảm quyết định không vô tình khóa tài khoản của nạn nhân, không tiết lộ tài khoản có tồn tại hay không, không để một token đã phát hành tiếp tục sử dụng và không biến kênh khiếu nại thành đường vòng bỏ qua xác minh.
+However, simply clicking a "Reject" button is not enough. The system must also ensure the decision does not accidentally lock a victim's account, does not disclose whether an account exists, does not leave an issued token usable, and does not turn the appeals channel into a bypass around verification.
 
-**Support denial workflow** là chuỗi bước tiếp nhận, phân loại, quyết định, kết thúc quyền của case, thông báo và cung cấp lối tiếp tục phù hợp khi một yêu cầu recovery không được chấp thuận.
+**Support denial workflow** is the sequence of steps for intake, classification, decisioning, terminating the case's authority, notifying, and providing appropriate continuation paths when a recovery request is not approved.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, workflow này phải giữ đồng thời hai mục tiêu:
+Within `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, this workflow must uphold two goals simultaneously:
 
-- Không trao quyền kiểm soát tài khoản cho người chưa chứng minh đủ thẩm quyền.
-- Giúp chủ tài khoản hợp lệ hiểu giới hạn của yêu cầu hiện tại và biết họ còn lựa chọn nào.
+- Do not hand account control to someone who has not proven sufficient authority.
+- Help legitimate account owners understand the limits of the current request and know what options remain.
 
-Một nguyên tắc quan trọng: **từ chối một yêu cầu khôi phục không đồng nghĩa với xác nhận người yêu cầu là kẻ tấn công**. Bằng chứng có thể không đủ vì người dùng thật đã mất nhiều yếu tố xác thực. Cách diễn đạt, dữ liệu kiểm toán và hành động bảo vệ tài khoản phải phản ánh đúng mức độ chắc chắn đó.
+An important principle: **denying a recovery request does not mean confirming the requester is an attacker**. Evidence may be insufficient because a real user lost multiple authentication factors. Phrasing, audit data, and account-protection actions must reflect that exact level of certainty.
 
-## 2. Xác định chính xác đối tượng bị từ chối
+## 2. Identifying the exact target being denied
 
-Hãy tách bốn đối tượng thường bị nhầm lẫn:
+Separate four frequently confused entities:
 
-| Đối tượng | Ý nghĩa | Tác động khi case bị từ chối |
+| Entity | Meaning | Impact when case is denied |
 |---|---|---|
-| Người liên hệ | Người đang trò chuyện với hỗ trợ | Chưa chắc đã là chủ tài khoản |
-| Recovery case | Hồ sơ xử lý một yêu cầu cụ thể | Có thể chuyển sang trạng thái kết thúc `DENIED` |
-| Recovery artifact | Token, link hoặc phiên thao tác giới hạn gắn với case | Không còn được phép dùng để hoàn tất recovery của case đã kết thúc |
-| Tài khoản gốc | Tài khoản mà người liên hệ muốn lấy lại quyền truy cập | Không tự động bị khóa, xóa hoặc đổi yếu tố xác thực |
+| Contact person | Person currently talking to support | Not guaranteed to be the account owner |
+| Recovery case | Record handling a specific request | Can transition to terminal state `DENIED` |
+| Recovery artifact | Token, link, or limited session bound to the case | No longer permitted for completing recovery of the terminated case |
+| Underlying account | Account the contact wants to regain access to | Not automatically locked, deleted, or stripped of authentication factors |
 
-Nếu một người lạ chỉ cần biết địa chỉ email là có thể tạo yêu cầu và khiến tài khoản tương ứng bị khóa khi bị từ chối, workflow đã trở thành công cụ gây từ chối dịch vụ cho nạn nhân.
+If a stranger only needs to know an email address to create a request and get the corresponding account locked when denied, the workflow has become a denial-of-service tool against victims.
 
-Tương tự, không được thu hồi toàn bộ phiên đăng nhập đang hoạt động chỉ vì một case không đạt xác minh. Việc thu hồi phiên trên toàn tài khoản thuộc quy trình ứng phó rủi ro riêng và cần tín hiệu, thẩm quyền cùng chính sách phù hợp. Một case bị từ chối có thể cung cấp dữ liệu cho quy trình đó, nhưng không tự cấp quyền thực hiện.
+Similarly, do not revoke all active login sessions just because a case failed verification. Account-wide session revocation belongs to a separate risk-response workflow and requires appropriate signals, authority, and policy. A denied case can feed data into that workflow, but does not by itself grant authority to execute it.
 
-## 3. Phân biệt từ chối với chờ xử lý
+## 3. Distinguishing denial from pending states
 
-Không phải mọi tình huống chưa thể cấp quyền khôi phục đều nên trở thành `DENIED`.
+Not every situation where recovery authority cannot yet be granted should become `DENIED`.
 
-| Kết quả | Khi sử dụng | Hướng tiếp theo |
+| Outcome | When used | Next direction |
 |---|---|---|
-| `NEEDS_INFORMATION` | Có bước xác minh bổ sung hợp lệ mà người dùng còn có thể thực hiện | Nêu rõ loại thông tin được phép bổ sung và thời hạn của case |
-| `PENDING_REVIEW` | Cần người có thẩm quyền hoặc nhóm chuyên trách đánh giá | Chuyển tuyến, giữ nguyên giới hạn quyền |
-| `RETRY_LATER` | Dịch vụ xác minh tạm thời không hoạt động | Cho phép thử lại theo chính sách, không gắn nhãn gian lận |
-| `DENIED` | Yêu cầu hiện tại không đạt điều kiện hoặc không được phép tiếp tục | Kết thúc case, vô hiệu hóa quyền recovery của case, thông báo phù hợp |
-| `EXPIRED` | Case hoặc bằng chứng đã hết hạn mà chưa được hoàn tất | Yêu cầu bắt đầu lại bằng quy trình hiện hành nếu được phép |
-| `CANCELLED` | Yêu cầu bị hủy theo điều kiện hợp lệ | Kết thúc case, không suy diễn thành quyết định từ chối |
+| `NEEDS_INFORMATION` | Valid supplemental verification steps remain that the user can perform | State clearly the permitted supplemental info and case deadline |
+| `PENDING_REVIEW` | Evaluation by authorized personnel or specialist team is needed | Route appropriately while preserving permission boundaries |
+| `RETRY_LATER` | Verification service is temporarily unavailable | Allow retry per policy without labeling as fraud |
+| `DENIED` | Current request fails conditions or is not permitted to continue | Terminate case, invalidate case recovery authority, notify appropriately |
+| `EXPIRED` | Case or evidence expired before completion | Require starting anew via current workflow if permitted |
+| `CANCELLED` | Request cancelled under valid conditions | Terminate case without inferring a denial decision |
 
-Các tên trên là mô hình minh họa. Hệ thống thực tế có thể dùng tập trạng thái khác, nhưng phải giữ được sự khác biệt về ngữ nghĩa.
+These names are an illustrative model. Real systems may use different status sets, but must preserve the semantic distinctions.
 
-Ví dụ: hệ thống kiểm tra bằng chứng bị lỗi kết nối. Đó là vấn đề vận hành, không phải bằng chứng rằng người dùng không đủ điều kiện. Chuyển ngay sang `DENIED` sẽ khiến người dùng chịu hậu quả từ lỗi hạ tầng và làm sai dữ liệu đánh giá chất lượng hỗ trợ.
+For example: the evidence-checking system hits a connection error. That is an operational issue, not proof the user is ineligible. Switching immediately to `DENIED` makes the user suffer from infrastructure failures and skews support quality metrics.
 
-Một trường hợp khác: chính sách chỉ chấp nhận loại bằng chứng mà người yêu cầu không còn giữ. Nếu không có tuyến xác minh thay thế được phê duyệt, hỗ trợ phải từ chối case hiện tại. Không được tự nghĩ ra câu hỏi dễ đoán như tên đồng nghiệp, lịch sử mua hàng công khai hoặc số điện thoại mới để thay thế điều kiện bắt buộc.
+Another case: policy accepts only an evidence type the requester no longer has. If no approved alternative verification path exists, support must deny the current case. Do not invent easily guessable questions like a coworker's name, public purchase history, or a new phone number to replace mandatory criteria.
 
-## 4. Phân loại lý do: nội bộ chi tiết, bên ngoài phù hợp
+## 4. Classifying reasons: detailed internally, appropriate externally
 
-Quyết định cần lý do đủ cụ thể để kiểm toán, nhưng không phải mọi lý do nội bộ đều được tiết lộ cho người liên hệ.
+Decisions need reasons specific enough for audit, yet not every internal reason should be disclosed to the contact.
 
-Ví dụ về mã lý do nội bộ:
+Examples of internal reason codes:
 
-| Mã minh họa | Ý nghĩa nội bộ | Cách phản hồi bên ngoài |
+| Illustrative code | Internal meaning | External response approach |
 |---|---|---|
-| `EVIDENCE_REQUIREMENTS_NOT_MET` | Bằng chứng đã được đánh giá nhưng chưa đáp ứng chính sách | Chưa thể xác minh quyền khôi phục qua yêu cầu này |
-| `REQUIRED_FACTOR_UNAVAILABLE` | Thiếu yếu tố bắt buộc và không có tuyến thay thế được phép | Hướng dẫn các phương thức đã được phê duyệt, nếu có |
-| `UNSUPPORTED_RECOVERY_ROUTE` | Kênh đang dùng không có thẩm quyền xử lý loại yêu cầu | Chỉ dẫn tới kênh chính thức phù hợp mà không hứa hẹn kết quả |
-| `CONFIRMED_POLICY_PROHIBITION` | Có điều kiện cấm xử lý đã được xác lập theo chính sách | Thông báo giới hạn xử lý theo mẫu được phép |
-| `CONFIRMED_ABUSE` | Có kết luận lạm dụng từ nguồn đánh giá được tin cậy | Phản hồi khái quát; chi tiết phát hiện chỉ dùng nội bộ |
+| `EVIDENCE_REQUIREMENTS_NOT_MET` | Evidence evaluated but failed policy requirements | Unable to verify recovery eligibility through this request |
+| `REQUIRED_FACTOR_UNAVAILABLE` | Mandatory factor missing and no permitted alternative path exists | Guide to approved methods, if available |
+| `UNSUPPORTED_RECOVERY_ROUTE` | Current channel lacks authority for this request type | Direct to the appropriate official channel without promising outcomes |
+| `CONFIRMED_POLICY_PROHIBITION` | Established policy condition prohibits handling | Communicate handling limits using approved templates |
+| `CONFIRMED_ABUSE` | Abuse concluded by a trusted evaluation source | General response; detection details remain internal only |
 
-“Thiếu bằng chứng” và “xác nhận lạm dụng” là hai kết luận khác nhau. Không gán mã gian lận chỉ để đóng ticket nhanh hơn.
+"Insufficient evidence" and "confirmed abuse" are two distinct conclusions. Do not assign fraud codes just to close tickets faster.
 
-Phản hồi không nên tiết lộ:
+Responses should not disclose:
 
-- Địa chỉ email, số điện thoại hoặc thiết bị đã đăng ký của tài khoản chưa được xác minh.
-- Tài khoản có passkey, MFA hay phiên đăng nhập nào đang hoạt động.
-- Ngưỡng rủi ro, trọng số tín hiệu hoặc kiểm tra chống gian lận đã thất bại.
-- Một phần bằng chứng nào là đúng để người thử có thể sửa phần còn lại.
-- Thông tin cá nhân của chủ tài khoản hoặc nhân viên đã đưa ra quyết định.
+- Registered email addresses, phone numbers, or devices of an unverified account.
+- Whether the account has active passkeys, MFA, or login sessions.
+- Risk thresholds, signal weights, or which anti-fraud check failed.
+- Which partial pieces of evidence were right so a tester can adjust the rest.
+- Personal info of the account owner or the staff member who made the decision.
 
-Mức chi tiết được hiển thị phụ thuộc mức xác thực của kênh. Một hộp thư mà người liên hệ vừa cung cấp không mặc nhiên là kênh liên hệ đã được tài khoản tin cậy.
+The level of detail displayed depends on the channel's authentication level. A mailbox just provided by the contact is not implicitly a channel trusted by the account.
 
-## 5. Luồng xử lý từ tiếp nhận đến kết thúc
+## 5. Processing flow from intake to termination
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận yêu cầu qua kênh chính thức] --> B[Đọc case và phiên bản chính sách]
-    B --> C[Kiểm tra trạng thái cùng bằng chứng hiện hành]
-    C --> D{Đã đủ cơ sở quyết định?}
-    D -->|Thiếu thông tin có thể bổ sung| E[NEEDS_INFORMATION]
-    D -->|Cần thẩm quyền khác| F[PENDING_REVIEW]
-    D -->|Lỗi tạm thời| G[RETRY_LATER]
-    D -->|Có| H{Đáp ứng điều kiện recovery?}
-    H -->|Có| I[Chuyển quy trình chấp thuận riêng]
-    H -->|Không| J[Ghi quyết định DENIED có kiểm soát đồng thời]
-    J --> K[Đóng quyền recovery của case]
-    K --> L[Phát sự kiện thông báo qua outbox]
-    L --> M[Thông báo phù hợp với kênh]
-    M --> N[Hướng dẫn khiếu nại hoặc tuyến thay thế được phép]
+    A[Receive request via official channel] --> B[Read case and policy version]
+    B --> C[Check state and current evidence]
+    C --> D{Sufficient basis for decision?}
+    D -->|Missing info that can be added| E[NEEDS_INFORMATION]
+    D -->|Needs other authority| F[PENDING_REVIEW]
+    D -->|Temporary error| G[RETRY_LATER]
+    D -->|Yes| H{Meets recovery conditions?}
+    H -->|Yes| I[Route to separate approval flow]
+    H -->|No| J[Record DENIED decision with concurrency control]
+    J --> K[Close case recovery authority]
+    K --> L[Emit notification event via outbox]
+    L --> M[Notify appropriate to channel]
+    M --> N[Guide appeal or permitted alternative path]
 ```
 
-### Bước 1 — Gắn liên hệ với đúng case
+### Step 1 — Bind contact to the exact case
 
-Hỗ trợ phải xác định đang xử lý case nào, thuộc hệ thống nào và đang ở trạng thái gì. Mã tham chiếu case chỉ dùng để định tuyến; biết mã đó không chứng minh quyền đối với tài khoản.
+Support must identify which case, which system, and what state is being handled. The case reference is for routing only; knowing it does not prove rights to the account.
 
-Không trộn bằng chứng từ hai case khác nhau chỉ vì người liên hệ nói rằng chúng cùng thuộc một người. Việc liên kết hồ sơ cần căn cứ và quyền truy cập được hệ thống cho phép.
+Do not mix evidence from two different cases just because the contact says both belong to the same person. Linking records requires grounds and system-permitted access controls.
 
-### Bước 2 — Kiểm tra dữ liệu dùng để quyết định
+### Step 2 — Check decision inputs
 
-Đọc kết quả đánh giá từ nguồn đáng tin cậy, gồm phiên bản chính sách, hiệu lực của bằng chứng và trạng thái rủi ro. Phân biệt dữ liệu do người liên hệ khai với kết luận của hệ thống xác minh.
+Read evaluation results from trusted sources, including policy version, evidence validity, and risk state. Separate contact-declared claims from verification system conclusions.
 
-Một tệp đính kèm mang tên “verification-passed.pdf” hoặc một trường `verified=true` trong biểu mẫu không phải kết quả xác minh đáng tin cậy. Nhân viên cũng không được bỏ qua cảnh báo chỉ vì người liên hệ kể câu chuyện khẩn cấp hoặc tự nhận là lãnh đạo.
+An attachment named "verification-passed.pdf" or a `verified=true` field in a form is not a trusted verification result. Agents must also not ignore warnings just because the contact tells an urgent story or claims to be an executive.
 
-### Bước 3 — Chọn đúng loại kết quả
+### Step 3 — Choose the exact outcome type
 
-Nếu còn bước thu thập thông tin hợp lệ, dùng trạng thái chờ thông tin. Nếu cần đánh giá chuyên trách, chuyển tuyến. Nếu không thể tiếp tục theo chính sách và dữ liệu đã đủ để kết luận, đề xuất từ chối.
+If valid information collection steps remain, use the awaiting-information state. If specialist evaluation is needed, route it. If continuation is impossible under policy and data is sufficient to conclude, propose denial.
 
-Trong các case nhạy cảm, chính sách có thể yêu cầu người thứ hai kiểm tra quyết định. Đây là cơ chế kiểm soát thẩm quyền; nó không cho phép hai người cùng đồng ý rồi bỏ qua yêu cầu chứng minh quyền sở hữu.
+In sensitive cases, policy may require a second person to check the decision. This is an authority control; it does not allow two people to agree and skip ownership proof requirements.
 
-### Bước 4 — Ghi quyết định và đóng khả năng hoàn tất recovery
+### Step 4 — Record decision and close recovery completion capability
 
-Quyết định cần được lưu bền vững, có phiên bản và chống xung đột. Sau khi `DENIED` có hiệu lực, mọi thao tác hoàn tất recovery phải kiểm tra lại trạng thái case hiện hành và bị từ chối.
+Decisions must be persisted durably, versioned, and conflict-protected. Once `DENIED` takes effect, any recovery completion operation must re-check current case state and be rejected.
 
-Chỉ xóa token ở một bảng hoặc chỉ gửi lệnh thu hồi qua hàng đợi là chưa đủ: token có thể đang nằm trong cache hoặc một request khác đã đọc dữ liệu cũ. Điểm thay đổi mật khẩu, bỏ MFA hoặc gắn passkey mới phải kiểm tra điều kiện case ngay trong ranh giới cập nhật bảo mật tương ứng.
+Deleting tokens in one table or sending a revocation command via a queue alone is insufficient: tokens may be cached, or another request may have read stale data. Password change, MFA removal, or new passkey binding points must check case conditions directly inside the corresponding security update boundary.
 
-### Bước 5 — Thông báo qua kênh phù hợp
+### Step 5 — Notify through appropriate channels
 
-Phản hồi cho người liên hệ bằng nội dung được phép công bố. Nếu cần cảnh báo chủ tài khoản, dùng kênh đã được tin cậy trước đó và áp dụng giới hạn tần suất; không lấy kênh mới do người liên hệ cung cấp làm nơi nhận chi tiết nhạy cảm.
+Reply to the contact with disclosable content. If alerting the account owner is required, use previously trusted channels and apply rate limits; do not use a new channel provided by the contact as the destination for sensitive details.
 
-### Bước 6 — Mở lối tiếp tục có kiểm soát
+### Step 6 — Open controlled continuation paths
 
-Giải thích các lựa chọn còn lại: thử phương thức tự phục vụ đã được đăng ký, bổ sung bằng chứng theo tuyến được phép hoặc gửi khiếu nại. Nếu không còn lựa chọn hợp lệ, nói rõ giới hạn thay vì hứa một lần liên hệ tiếp theo sẽ được cấp quyền.
+Explain remaining options: try registered self-service methods, supplement evidence via permitted paths, or submit an appeal. If no valid options remain, state the limits clearly instead of promising a future contact will grant access.
 
-## 6. Mô hình trạng thái và các bất biến bảo mật
+## 6. State model and security invariants
 
-Một mô hình tối thiểu có thể cho phép các chuyển trạng thái:
+A minimal model may permit these state transitions:
 
 ```text
 OPEN -> NEEDS_INFORMATION -> UNDER_REVIEW
@@ -139,23 +139,23 @@ UNDER_REVIEW -> APPROVED
 OPEN / NEEDS_INFORMATION / UNDER_REVIEW -> EXPIRED
 ```
 
-Trong mô hình này, `DENIED` là trạng thái kết thúc của một lần xét duyệt. Khiếu nại tạo hồ sơ xét lại có liên kết với quyết định trước, thay vì âm thầm đổi case cũ thành `APPROVED`. Thiết kế khác có thể dùng cùng case với lịch sử phiên bản, nhưng phải bảo toàn quyết định cũ và buộc một lần xét duyệt mới rõ ràng.
+In this model, `DENIED` is a terminal state for a review cycle. An appeal creates a re-review record linked to the prior decision rather than silently flipping the old case to `APPROVED`. Another design may reuse the same case with version history, but must preserve the old decision and require an explicit new review.
 
-Các bất biến cần giữ:
+Invariants to uphold:
 
-1. Một case có hiệu lực cuối cùng chỉ mang một quyết định kết thúc tại một phiên bản.
-2. Case `DENIED` không thể được dùng để đổi mật khẩu, gỡ MFA hoặc đăng ký yếu tố xác thực mới.
-3. Người liên hệ không thể tự cung cấp mã lý do nội bộ hoặc kết quả xác minh để điều khiển quyết định.
-4. Quyết định từ chối không thay đổi email, số điện thoại, passkey hay phiên của tài khoản gốc.
-5. Khiếu nại không biến token cũ thành hợp lệ trở lại.
-6. Việc gửi thông báo thất bại không làm đảo ngược quyết định đã lưu.
-7. Mỗi quyết định có dấu vết về người hoặc dịch vụ thực hiện, chính sách áp dụng và các tham chiếu bằng chứng cần thiết.
+1. An effective case carries at most one final decision per version.
+2. A `DENIED` case cannot be used to change passwords, remove MFA, or enroll new authentication factors.
+3. Contacts cannot supply internal reason codes or verification results to steer the decision.
+4. A denial decision does not modify email, phone number, passkeys, or sessions of the underlying account.
+5. An appeal does not make old tokens valid again.
+6. Notification delivery failure does not roll back a saved decision.
+7. Every decision carries an audit trail of the executing person or service, applicable policy, and required evidence references.
 
-Việc “cấm dùng token của case đã từ chối” phải được thực thi ở backend. Ẩn nút trên giao diện hoặc đóng cuộc trò chuyện không tạo ra ranh giới bảo mật.
+"Forbidding token reuse from a denied case" must be enforced on the backend. Hiding a UI button or closing a chat thread does not create a security boundary.
 
-## 7. Minh họa bộ phân loại kết quả bằng Java
+## 7. Java illustration of an outcome classifier
 
-Ví dụ sau minh họa sự khác nhau giữa thiếu thông tin, lỗi tạm thời, cần chuyển tuyến và từ chối. Đây là phần mô hình quyết định; nó chưa thực hiện phân quyền, giao dịch dữ liệu, kiểm tra phiên bản hoặc cập nhật yếu tố xác thực.
+The following example illustrates differences among missing info, temporary error, routing, and denial. This is the decision model portion; it does not yet implement authorization, data transactions, version checks, or authenticator updates.
 
 ```java
 public final class SupportDenialPolicy {
@@ -248,17 +248,17 @@ public final class SupportDenialPolicy {
 }
 ```
 
-`TrustedAssessment` phải được tạo từ pipeline đánh giá do backend kiểm soát, không nhận nguyên record này từ JSON của người dùng. Tên kiểu chỉ biểu đạt ý định; bản thân tên không làm dữ liệu trở nên đáng tin cậy.
+`TrustedAssessment` must be produced by a backend-controlled evaluation pipeline, not accepted verbatim as this record from user JSON. The type name only expresses intent; the name itself does not make data trustworthy.
 
-Thứ tự ưu tiên trong ví dụ là một lựa chọn chính sách: một lệnh cấm đã được xác lập hoặc kết luận lạm dụng đã được xác nhận có thể đủ để từ chối ngay; yêu cầu review chuyên trách được giữ lại để xử lý; lỗi tạm thời không bị diễn giải thành thiếu điều kiện. Hệ thống cần định nghĩa rõ thứ tự phù hợp với chính sách thực tế.
+Precedence in the example is a policy choice: an established prohibition or confirmed abuse conclusion may suffice to deny immediately; specialist review requirements are held for handling; temporary errors are not interpreted as unmet eligibility. The system must explicitly define the precedence matching real policy.
 
-`CONTINUE_APPROVAL_FLOW` cũng chưa có nghĩa là được phép đổi thông tin xác thực. Luồng chấp thuận còn phải kiểm tra thẩm quyền, độ mới của đánh giá và mọi điều kiện bắt buộc trước thao tác có tác động tới tài khoản.
+`CONTINUE_APPROVAL_FLOW` also does not yet mean changing credentials is permitted. The approval flow must still check authority, assessment freshness, and all mandatory conditions before any account-impacting operation.
 
-## 8. Chống xung đột giữa từ chối và hoàn tất recovery
+## 8. Preventing races between denial and recovery completion
 
-Giả sử nhân viên A mở case ở phiên bản 12. Cùng lúc đó, nhân viên B hoặc luồng tự động đang xử lý case. Nếu A ghi quyết định mà không kiểm tra phiên bản, quyết định có thể ghi đè trạng thái đã thay đổi.
+Suppose agent A opens a case at version 12. Simultaneously, agent B or an automated flow processes the case. If A writes a decision without checking version, the decision may overwrite a changed state.
 
-Một cách triển khai là dùng cập nhật có điều kiện:
+One implementation approach is conditional updates:
 
 ```sql
 UPDATE recovery_case
@@ -274,30 +274,30 @@ WHERE id = :case_id
   AND version = :expected_version;
 ```
 
-Nếu số hàng cập nhật là 0, hệ thống phải đọc lại trạng thái. Có thể case đã hoàn tất, đã bị từ chối bởi cùng thao tác hoặc đã chuyển sang trạng thái khác. Không tự động coi mọi trường hợp là thành công và không ghi đè bằng một câu lệnh bỏ điều kiện.
+If rows updated is 0, the system must re-read state. The case may have already completed, been denied by the same operation, or moved to another state. Do not automatically treat all cases as success and do not overwrite with an unconditional statement.
 
-Một giao dịch từ chối thông thường gồm:
+A typical denial transaction includes:
 
-1. Kiểm tra quyền của tác nhân và phạm vi case.
-2. Xác minh trạng thái, phiên bản cùng đánh giá đang được sử dụng.
-3. Ghi quyết định `DENIED` bằng cập nhật có điều kiện hoặc khóa phù hợp.
-4. Đánh dấu các artifact thuộc case không còn dùng được cho recovery.
-5. Ghi sự kiện audit tối thiểu và sự kiện thông báo vào outbox.
-6. Commit giao dịch rồi mới thực hiện gửi thông báo bên ngoài.
+1. Check actor permissions and case scope.
+2. Verify current state, version, and assessment being used.
+3. Record `DENIED` decision via conditional update or appropriate lock.
+4. Mark artifacts belonging to the case as no longer usable for recovery.
+5. Write minimal audit event and notification event to outbox.
+6. Commit transaction before executing external notification delivery.
 
-Nếu có token recovery dùng chung với một luồng khác, phải xác định rõ quyền sở hữu trước khi thu hồi; không dùng điều kiện rộng chỉ dựa trên email để thu hồi cả tài khoản.
+If recovery tokens are shared with another flow, ownership must be clearly identified before revocation; do not use broad email-only conditions to revoke the entire account.
 
-Luồng hoàn tất recovery cũng phải đồng bộ với cùng trạng thái có thẩm quyền. Ví dụ, cả hai luồng cùng khóa bản ghi case, và chỉ luồng thắng mới được chuyển trạng thái hoặc thay đổi yếu tố xác thực trong giao dịch phù hợp. Nếu quyết định từ chối đã commit trước, luồng hoàn tất phải thất bại. Nếu recovery đã hoàn tất trước, không thể giả vờ từ chối ngược để xóa sự kiện đã xảy ra; cần ghi nhận trạng thái hiện hành và xử lý hậu quả bằng quy trình riêng.
+The recovery completion flow must also synchronize on the same authoritative state. For example, both flows lock the case record, and only the winning flow can transition state or modify authentication factors within the proper transaction. If the denial decision commits first, the completion flow must fail. If recovery already completed first, one cannot pretend to retroactively deny to erase what occurred; record the current state and handle aftermath via a separate process.
 
-Khi dữ liệu nằm ở nhiều dịch vụ, cần thiết kế một cổng cấp quyền cuối cùng và cơ chế phối hợp rõ ràng. Không dựa vào giả định rằng sự kiện thu hồi bất đồng bộ luôn đến trước request đổi mật khẩu.
+When data spans multiple services, design a final authorization gate and clear coordination mechanism. Do not assume asynchronous revocation events always arrive before password-change requests.
 
-## 9. Idempotency và gửi thông báo đáng tin cậy
+## 9. Idempotency and reliable notification delivery
 
-Nhân viên có thể bấm lại nút vì giao diện chậm; request có thể được gửi lại sau timeout. Một thao tác từ chối lặp lại không nên sinh nhiều quyết định hay nhiều email.
+An agent may click the button again due to UI lag; a request may be retried after a timeout. A repeated denial action should not spawn multiple decisions or multiple emails.
 
-Có thể sử dụng khóa idempotency gắn với tác nhân, case và loại thao tác, cùng ràng buộc duy nhất tại nơi lưu. Payload của lần gửi lại phải khớp thao tác gốc. Cùng một khóa nhưng khác case hoặc khác nội dung quyết định phải bị phát hiện, không được coi như yêu cầu hợp lệ mới.
+An idempotency key bound to actor, case, and operation type can be used alongside a uniqueness constraint in storage. The retry payload must match the original operation. Using the same key with a different case or different decision content must be detected, not treated as a new valid request.
 
-Sau khi giao dịch thành công, outbox chứa sự kiện như:
+After a successful transaction, the outbox contains an event such as:
 
 ```json
 {
@@ -309,81 +309,81 @@ Sau khi giao dịch thành công, outbox chứa sự kiện như:
 }
 ```
 
-Ví dụ cố ý không mang token, giấy tờ hoặc lý do phát hiện gian lận. Dịch vụ thông báo lấy danh sách đích nhận theo chính sách và ngữ cảnh tin cậy, không từ một địa chỉ tùy ý trong sự kiện.
+The example intentionally omits tokens, documents, or fraud detection reasons. The notification service obtains recipient lists from policy and trusted context, not from an arbitrary address in the event.
 
-Hệ thống gửi thường phải chấp nhận giao nhận lặp, nên phía nhận cần chống trùng theo khóa như `(decisionId, recipientReference, templateKey)`. Khi gửi lỗi, giữ quyết định và thử lại theo giới hạn vận hành. Không mở case trở lại, không tạo token recovery mới chỉ để sửa lỗi gửi email.
+Delivery systems typically must tolerate at-least-once delivery, so consumers need deduplication keyed by something like `(decisionId, recipientReference, templateKey)`. On delivery failure, keep the decision and retry within operational bounds. Do not reopen the case or create a new recovery token just to fix an email delivery error.
 
-Một sự kiện được giao thành công không chứng minh email đã tới hộp thư hoặc người dùng đã đọc. Trạng thái quyết định, trạng thái gửi và trạng thái tương tác là các dữ liệu khác nhau.
+A successfully delivered event does not prove the email reached the inbox or the user read it. Decision status, delivery status, and engagement status are separate pieces of data.
 
-## 10. Thiết kế thông báo từ chối
+## 10. Designing denial notifications
 
-Một phản hồi tốt có thể gồm bốn phần:
+A good response can include four parts:
 
-1. Kết quả đối với yêu cầu hiện tại.
-2. Giới hạn giải thích có thể công bố.
-3. Những bước tiếp theo được phép.
-4. Cảnh báo không chia sẻ bí mật xác thực với hỗ trợ.
+1. Outcome for the current request.
+2. Disclosable explanation limits.
+3. Permitted next steps.
+4. Warning not to share authentication secrets with support.
 
-Ví dụ cho cuộc trao đổi chưa chứng minh được quyền sở hữu:
+Example for correspondence that has not proven ownership:
 
-> Chúng tôi chưa thể xác minh quyền khôi phục qua yêu cầu này nên không thể tiếp tục thay đổi thông tin đăng nhập. Bạn có thể sử dụng các phương thức khôi phục đã đăng ký còn truy cập được hoặc gửi yêu cầu xem xét qua kênh chính thức. Mã tham chiếu chỉ dùng để theo dõi yêu cầu. Bộ phận hỗ trợ không yêu cầu bạn gửi mật khẩu, mã OTP hoặc mã khôi phục qua cuộc trò chuyện.
+> We have not been able to verify recovery eligibility through this request, so we cannot proceed with changing sign-in credentials. You may use any remaining accessible registered recovery methods or submit a review request via official channels. The reference code is only for tracking the request. Support will not ask you to send passwords, OTP codes, or recovery codes in chat.
 
-Nếu case đủ điều kiện khiếu nại, bổ sung đường dẫn chính thức và thông tin về quy trình theo chính sách thực tế. Không tự hứa thời gian hoặc kết quả mà dịch vụ không cam kết.
+If the case is eligible for appeal, add the official link and process info per actual policy. Do not promise timelines or outcomes the service does not commit to.
 
-Tránh những câu như:
+Avoid statements like:
 
-- “Email này không có tài khoản trong hệ thống.”
-- “Bạn chỉ sai ngày sinh, còn số điện thoại đã đúng.”
-- “Địa chỉ IP của bạn vượt ngưỡng 7 lần nên bị chặn.”
-- “Hãy gửi OTP cho nhân viên cấp cao để được mở ngoại lệ.”
-- “Tài khoản đã bị khóa vĩnh viễn” khi thực tế chỉ có một case bị từ chối.
+- "There is no account with this email in our system."
+- "You only got the date of birth wrong; the phone number was right."
+- "Your IP address exceeded the limit of 7 attempts and was blocked."
+- "Send your OTP to a senior agent to get an exception."
+- "The account has been permanently locked" when in reality only one case was denied.
 
-Thông điệp khái quát không tự giải quyết toàn bộ account enumeration. Mã phản hồi, hành vi giao diện, thời gian xử lý, khả năng tra cứu mã case và thông báo tiếp theo cũng không được trở thành dấu hiệu tiết lộ trạng thái tài khoản. Điều đó cần được thiết kế nhất quán trên toàn kênh hỗ trợ.
+Generic messages alone do not solve all account enumeration. Response codes, UI behavior, processing times, case-code lookup capabilities, and follow-up notifications must also not leak account state. That must be designed consistently across all support channels.
 
-Với thông báo gửi tới kênh tin cậy của chủ tài khoản, có thể cung cấp hướng dẫn bảo vệ tài khoản phù hợp với ngữ cảnh. Tuy nhiên, cần chống việc kẻ xấu tạo hàng loạt case để gây bão email hoặc khiến người dùng làm theo một link nguy hiểm. Link trong thông báo từ chối không được tự mang quyền đổi mật khẩu hay bỏ MFA.
+For notifications sent to the account owner's trusted channel, context-appropriate account-protection guidance may be included. However, prevent bad actors from creating bulk cases to cause email storms or trick users into following dangerous links. Links in denial notifications must not carry authority to change passwords or bypass MFA.
 
-## 11. Khiếu nại và yêu cầu mới
+## 11. Appeals and new requests
 
-Khiếu nại là cơ hội xem xét quyết định hoặc tiếp nhận bằng chứng mới theo chính sách, không phải phần thưởng cho việc liên hệ nhiều lần.
+An appeal is an opportunity to review a decision or receive new evidence per policy, not a reward for repeated contact.
 
-Một hồ sơ khiếu nại nên ghi:
+An appeal record should capture:
 
-- Tham chiếu tới case và quyết định trước đó.
-- Lý do xin xem xét, ở mức dữ liệu được phép thu thập.
-- Bằng chứng mới hoặc sai sót quy trình được nêu ra.
-- Người có thẩm quyền xem xét và điều kiện độc lập nếu chính sách yêu cầu.
-- Phiên bản chính sách cùng kết quả xét lại.
+- Reference to the prior case and decision.
+- Reason for requesting review, at the permitted data collection level.
+- New evidence or stated procedural error.
+- Authorized reviewer and independence requirements if policy demands.
+- Policy version and re-review outcome.
 
-Người liên hệ không được truy cập toàn bộ hồ sơ chỉ vì biết `caseId` hoặc `decisionId`. Cổng khiếu nại phải có kiểm soát truy cập riêng, và mã tham chiếu không được dùng làm bearer credential cho dữ liệu nhạy cảm.
+Contacts must not access the full case simply by knowing `caseId` or `decisionId`. The appeals portal must have separate access controls, and reference IDs must not serve as bearer credentials for sensitive data.
 
-Nếu quyết định được thay đổi, cần cấp một quyền recovery mới, có phạm vi và hạn dùng riêng sau khi đáp ứng đầy đủ điều kiện hiện hành. Không kích hoạt lại token cũ của case đã từ chối, vì token có thể đã bị lộ hoặc đã hết độ mới cần thiết.
+If the decision is overturned, issue new recovery authority with its own scope and expiration after fully satisfying current conditions. Do not reactivate old tokens from a denied case, as tokens may have been exposed or lost required freshness.
 
-Nếu không có bằng chứng mới và quyết định vẫn đúng, nhân viên có thể giữ nguyên kết quả và chỉ dẫn rõ ràng. Việc thay đổi ca trực, người xử lý hoặc giọng điệu khẩn cấp của người liên hệ không làm giảm tiêu chuẩn xác minh.
+If no new evidence exists and the decision remains correct, staff can uphold the outcome and provide clear instructions. Changing shifts, handlers, or the contact's urgent tone does not lower verification standards.
 
-Tránh lối thoát giả như “hãy tạo tài khoản mới” nếu tài khoản cũ chứa dữ liệu, quyền sở hữu hoặc tài sản không thể tự chuyển. Chỉ đề xuất phương án thay thế khi nó được sản phẩm hỗ trợ và không hàm ý rằng dữ liệu hay quyền truy cập sẽ được chuyển tự động.
+Avoid fake escape hatches like "just create a new account" if the old account holds data, ownership, or assets that cannot transfer automatically. Only suggest alternatives supported by the product without implying data or access transfers automatically.
 
-## 12. Chống lạm dụng mà không gây hại cho chủ tài khoản
+## 12. Preventing abuse without harming account owners
 
-Support denial workflow có thể bị khai thác theo nhiều cách:
+The support denial workflow can be exploited in several ways:
 
-| Cách lạm dụng | Nguy cơ | Kiểm soát phù hợp |
+| Abuse method | Risk | Appropriate control |
 |---|---|---|
-| Tạo nhiều case nhắm vào một tài khoản | Khóa hoặc làm phiền nạn nhân | Giới hạn theo nhiều tín hiệu; không tự khóa tài khoản chỉ theo số case |
-| Thử lại với nhiều nhân viên | Tìm người chấp thuận dễ hơn | Lịch sử quyết định dùng chung và chính sách nhất quán |
-| Giả danh quản lý để yêu cầu ngoại lệ | Bỏ qua xác minh | Phân quyền trên hệ thống, không theo lời tự nhận |
-| Gửi giấy tờ nhạy cảm vào chat | Lộ dữ liệu và tăng gánh nặng lưu trữ | Chỉ thu thập qua kênh được phê duyệt, theo nhu cầu tối thiểu |
-| Khiếu nại liên tục | Chiếm tài nguyên hỗ trợ | Hạn mức và điều kiện xét lại minh bạch, có tuyến hỗ trợ phù hợp |
-| Lợi dụng thông báo từ chối | Bão email hoặc phishing | Chống trùng, giới hạn gửi và nội dung không mang quyền recovery |
+| Creating many cases targeting one account | Locking or harassing the victim | Rate limit across multiple signals; never auto-lock account by case count alone |
+| Retrying with multiple agents | Finding someone easier to convince | Shared decision history and consistent policy |
+| Impersonating a manager to demand exceptions | Bypassing verification | System-enforced authorization, not self-claims |
+| Sending sensitive documents into chat | Data exposure and storage burden | Collect only via approved channels, per minimal need |
+| Continuous appeals | Consuming support resources | Transparent quotas and re-review criteria with proper support path |
+| Abusing denial notifications | Email storms or phishing | Deduplication, send limits, and content carrying no recovery authority |
 
-Không chỉ giới hạn theo một IP: nhiều người dùng hợp lệ có thể dùng chung mạng, còn kẻ tấn công có thể đổi mạng. Cũng không chỉ giới hạn theo định danh tài khoản: điều đó cho phép người ngoài tiêu hết hạn mức của nạn nhân. Cần kết hợp tín hiệu với hành động hạn chế đúng phạm vi và duy trì tuyến hỗ trợ cho người dùng hợp lệ.
+Do not rate-limit by a single IP alone: many legitimate users share networks, while attackers switch networks. Nor limit solely by account identifier: that lets outsiders exhaust the victim's quota. Combine signals with rightly scoped throttling while keeping support paths open for legitimate users.
 
-Sự khác biệt về ngôn ngữ, khả năng tiếp cận hoặc cách diễn đạt không phải bằng chứng gian lận. Có thể cung cấp bản giải thích dễ hiểu hoặc hỗ trợ tiếp cận, trong khi vẫn giữ nguyên yêu cầu chứng minh quyền khôi phục.
+Differences in language, accessibility, or phrasing are not proof of fraud. Clearer explanations or accessibility assistance can be provided while maintaining recovery proof requirements.
 
-## 13. Audit, quyền truy cập và dữ liệu nhạy cảm
+## 13. Audit, access permissions, and sensitive data
 
-Một bản ghi quyết định nên đủ để trả lời: ai đã làm gì, đối với case nào, dựa trên kết luận nào, theo chính sách nào và ở phiên bản trạng thái nào.
+A decision record should suffice to answer: who did what, to which case, based on which conclusion, under which policy, and at which state version.
 
-Các trường thường hữu ích:
+Commonly useful fields:
 
 ```text
 decision_id
@@ -400,41 +400,41 @@ correlation_id
 notification_event_reference
 ```
 
-Tham chiếu bằng chứng không đồng nghĩa với sao chép giấy tờ vào audit log. Log không được chứa mật khẩu, OTP, recovery code, token đầy đủ hoặc ảnh giấy tờ. Ghi chú tự do cũng cần giới hạn và hướng dẫn vì nhân viên có thể vô tình dán dữ liệu nhạy cảm.
+Evidence references do not mean copying documents into audit logs. Logs must not contain passwords, OTPs, recovery codes, full tokens, or document photos. Free-form notes also need limits and guidance because staff may inadvertently paste sensitive data.
 
-Quyền đọc lý do nội bộ, quyền đọc bằng chứng và quyền quyết định là các quyền riêng. Nhân viên xử lý trao đổi không nhất thiết cần xem toàn bộ giấy tờ; người kiểm toán không nhất thiết có quyền phê duyệt recovery.
+Permission to read internal reasons, permission to read evidence, and permission to decide are separate permissions. Communication-handling agents do not necessarily need to see full identity documents; auditors do not necessarily have authority to approve recovery.
 
-Thời hạn lưu case, bằng chứng, sự kiện và log phải theo chính sách dữ liệu được áp dụng cho từng loại. Không chọn một số ngày chung chỉ vì tiện triển khai. Khi cần giữ lại vì điều tra, việc giữ phải có căn cứ và phạm vi, thay vì mặc định lưu mọi thứ vô thời hạn.
+Retention periods for cases, evidence, events, and logs must follow data policies applicable to each type. Do not pick one generic number of days merely for implementation convenience. When retention for investigation is needed, holds must be justified and scoped rather than keeping everything forever by default.
 
-## 14. Tình huống xuyên suốt
+## 14. End-to-end scenario
 
-Lan mất điện thoại chứa ứng dụng MFA và không còn truy cập thiết bị có passkey. Một người liên hệ hỗ trợ bằng email mới, tự nhận là Lan, đưa ảnh chụp hồ sơ công khai và yêu cầu gỡ MFA ngay vì có cuộc họp quan trọng.
+Lan lost her phone containing her MFA app and no longer has access to her passkey device. Someone contacts support from a new email claiming to be Lan, presents a screenshot of a public profile, and demands immediate MFA removal due to an important meeting.
 
-Nhân viên thực hiện các bước:
+Staff carry out the steps:
 
-1. Tạo case qua kênh chính thức và giải thích rằng việc mở case chưa cấp quyền truy cập tài khoản.
-2. Hướng dẫn các lựa chọn recovery đã được sản phẩm phê duyệt, tránh tiết lộ yếu tố mà tài khoản thực tế đang đăng ký.
-3. Xử lý bằng chứng theo pipeline được phép. Ảnh công khai và câu chuyện khẩn cấp không đủ đáp ứng điều kiện.
-4. Xác định không còn bước bổ sung hợp lệ trong case này, ghi lý do nội bộ `EVIDENCE_REQUIREMENTS_NOT_MET` và quyết định `DENIED`.
-5. Kết thúc mọi quyền recovery thuộc case. Email, MFA, passkey và các phiên hợp lệ của tài khoản không tự thay đổi.
-6. Gửi phản hồi khái quát cho người liên hệ; nếu chính sách yêu cầu cảnh báo tới kênh tin cậy của tài khoản, thực hiện riêng với chống trùng và giới hạn tần suất.
-7. Cung cấp tuyến khiếu nại phù hợp, không hứa rằng nhân viên khác sẽ bỏ qua điều kiện.
+1. Create a case via the official channel and explain that opening a case does not grant account access.
+2. Guide product-approved recovery options without revealing which factors the account actually has registered.
+3. Process evidence through the permitted pipeline. Public photos and an urgent story fail to meet requirements.
+4. Determine no valid supplemental steps remain in this case, record internal reason `EVIDENCE_REQUIREMENTS_NOT_MET` and decision `DENIED`.
+5. Terminate all recovery authority belonging to the case. The account's email, MFA, passkeys, and valid sessions remain unchanged.
+6. Send a general response to the contact; if policy requires alerting the account's trusted channel, execute separately with deduplication and rate limiting.
+7. Provide the proper appeals path without promising another agent will waive conditions.
 
-Sau đó, Lan thật tìm lại được một phương thức xác thực đã đăng ký. Cô có thể dùng phương thức đó qua luồng chính thức nếu vẫn còn hợp lệ. Case bị từ chối trước đó không tự cấm một chủ tài khoản xác thực thành công bằng bằng chứng hợp lệ khác.
+Later, the real Lan finds one of her registered authentication methods. She can use that method via the official flow if it remains valid. The previously denied case does not forbid an account owner from authenticating successfully with other valid evidence.
 
-Nếu Lan gửi khiếu nại có bằng chứng mới, hệ thống mở lần xét lại có liên kết với quyết định cũ. Mọi quyền recovery mới chỉ xuất hiện sau đánh giá mới; token cũ vẫn không dùng lại được.
+If Lan submits an appeal with new evidence, the system opens a re-review linked to the old decision. Any new recovery authority emerges only after a new evaluation; old tokens remain unusable.
 
-## 15. Những sai lầm thiết kế cần nhận diện
+## 15. Design mistakes to recognize
 
-- **Dùng từ chối để xử lý lỗi hạ tầng:** làm sai bản chất quyết định và cản trở người dùng hợp lệ.
-- **Gắn từ chối với khóa toàn tài khoản:** cho phép người ngoài gây hại chỉ bằng cách tạo yêu cầu thất bại.
-- **Đóng ticket nhưng giữ link recovery hoạt động:** giao diện đã kết thúc nhưng quyền backend vẫn tồn tại.
-- **Chỉ thu hồi token bất đồng bộ:** để lại khoảng thời gian có thể hoàn tất recovery bằng trạng thái cũ.
-- **Tiết lộ phần bằng chứng nào đúng:** biến hỗ trợ thành công cụ thử thông tin cá nhân.
-- **Cho nhân viên tự thêm câu hỏi xác minh:** tạo đường vòng yếu hơn chính sách đã được phê duyệt.
-- **Khôi phục token cũ khi chấp nhận khiếu nại:** phá giới hạn thời gian và phạm vi của lần xét duyệt mới.
-- **Lưu toàn bộ giấy tờ vào log:** mở rộng số người và hệ thống có thể tiếp cận dữ liệu nhạy cảm.
-- **Bỏ qua idempotency:** tạo quyết định lặp, email lặp và lịch sử khó giải thích.
-- **Coi phản hồi chung chung là đủ chống enumeration:** bỏ sót API tra cứu, mã trạng thái và các tín hiệu phụ.
+- **Using denial to handle infrastructure errors:** distorts the nature of the decision and blocks legitimate users.
+- **Tying denial to full account lockouts:** lets outsiders cause harm merely by creating failed requests.
+- **Closing the ticket while keeping recovery links active:** the UI ended, but backend authority still exists.
+- **Revoking tokens asynchronously only:** leaves a window where recovery can still complete with stale state.
+- **Disclosing which piece of evidence was right:** turns support into an oracle for testing personal data.
+- **Letting staff add ad-hoc verification questions:** creates a bypass weaker than approved policy.
+- **Restoring old tokens when accepting an appeal:** breaks time limits and scope of the new review.
+- **Storing full documents in logs:** expands the people and systems able to access sensitive data.
+- **Ignoring idempotency:** creates duplicate decisions, duplicate emails, and hard-to-explain histories.
+- **Treating generic messages as enough against enumeration:** overlooks lookup APIs, status codes, and side channels.
 
-Support denial workflow hoàn chỉnh kết thúc quyền recovery của đúng case, ghi lại quyết định có thể truy vết và cung cấp thông tin vừa đủ để người dùng đi tiếp theo các tuyến được phép. Độ an toàn của nó phụ thuộc vào ranh giới giữa case và tài khoản gốc, vào việc thực thi trạng thái tại backend và vào khả năng giữ nguyên tiêu chuẩn xác minh qua mọi lần liên hệ hỗ trợ.
+A complete support denial workflow terminates recovery authority for the exact case, records a traceable decision, and provides just enough information for users to proceed along permitted paths. Its safety depends on the boundary between the case and the underlying account, on backend state enforcement, and on maintaining consistent verification standards across every support contact.

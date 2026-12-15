@@ -1,381 +1,381 @@
-# Vault encryption at rest
+# Vault Encryption at Rest
 
-Encryption at rest là mã hóa dữ liệu khi dữ liệu được lưu trên phương tiện lưu trữ. Trong credential vault của hệ thống Privileged Access Management (PAM), dữ liệu cần bảo vệ có thể gồm password quản trị, API credential, SSH private key, phiên bản secret, bản sao lưu và một phần metadata nhạy cảm.
+Encryption at rest is the encryption of data while it is stored on storage media. In a Privileged Access Management (PAM) credential vault, data requiring protection may include administrative passwords, API credentials, SSH private keys, secret versions, backups, and certain sensitive metadata.
 
-Mục tiêu là giảm khả năng một người có được ổ đĩa, snapshot, bản sao cơ sở dữ liệu hoặc tệp backup có thể đọc ngay credential bên trong. Để đạt mục tiêu đó, cần quản lý cả thuật toán, cách dùng khóa, quyền gọi giải mã, dữ liệu phụ trợ và khả năng khôi phục.
+The goal is to reduce the likelihood that someone obtaining a disk, snapshot, database dump, or backup file can immediately read the credentials inside. Achieving that goal requires managing algorithms, key usage, decryption authorization, auxiliary data, and recoverability.
 
-Mã hóa dữ liệu lưu trữ không tự quyết định ai được lấy secret qua API của vault. Khi vault đang phục vụ, nó hoặc thành phần được ủy quyền vẫn có thể cần xử lý dữ liệu rõ để cấp phát credential. Vì vậy, bài học này đặt encryption at rest trong toàn bộ kiến trúc PAM: least privilege, phân tách nhiệm vụ, audit, vận hành và ứng phó sự cố.
+Encrypting stored data does not by itself decide who can retrieve secrets via the vault API. When the vault is running, it or an authorized component may still need to handle plaintext data to issue credentials. Therefore, this lesson places encryption at rest within the overall PAM architecture: least privilege, separation of duties, audit, operations, and incident response.
 
-## 1. Mục tiêu học tập và ba trạng thái dữ liệu
+## 1. Learning Objectives and Three Data States
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt mã hóa ổ đĩa, mã hóa cơ sở dữ liệu và mã hóa ở lớp ứng dụng vault.
-- Giải thích envelope encryption với khóa mã hóa dữ liệu và khóa bảo vệ khóa.
-- Xác định người hoặc thành phần nào có thể giải mã và bằng chứng nào cần kiểm tra.
-- Phân biệt đổi phiên bản khóa, bọc lại khóa dữ liệu và mã hóa lại secret.
-- Thiết kế sao lưu, khôi phục và xử lý sự cố mà không nhầm lẫn mã hóa với thu hồi credential.
+- Distinguish disk encryption, database encryption, and vault application-layer encryption.
+- Explain envelope encryption with data encryption keys and key encryption keys.
+- Identify which people or components can decrypt and which evidence must be checked.
+- Distinguish key version rotation, rewrapping data keys, and re-encrypting secrets.
+- Design backup, recovery, and incident handling without confusing encryption with credential revocation.
 
-| Trạng thái dữ liệu | Ví dụ trong PAM | Nhóm kiểm soát liên quan |
+| Data State | Example in PAM | Related Control Groups |
 | --- | --- | --- |
-| At rest | Secret trong kho lưu trữ, snapshot, backup | Mã hóa lưu trữ, quản lý khóa, kiểm soát bản sao |
-| In transit | Vault cấp credential tới gateway hoặc workload | Bảo vệ kênh truyền, xác thực các bên và xác minh đích |
-| In use | Secret được xử lý trong bộ nhớ để sử dụng hoặc cấp phát | Giới hạn tiến trình, bảo vệ runtime, tránh log hoặc dump chứa secret |
+| At rest | Secrets in storage, snapshots, backups | Storage encryption, key management, copy controls |
+| In transit | Vault issuing credentials to gateways or workloads | Transport protection, mutual authentication, target verification |
+| In use | Secrets processed in memory for usage or issuance | Process isolation, runtime protection, avoiding secrets in logs or dumps |
 
-Ba nhóm bổ sung cho nhau. Kết nối được bảo vệ không chứng minh backup đã mã hóa; ổ đĩa được mã hóa cũng không ngăn một tài khoản có quyền hợp lệ gọi API lấy secret.
+The three groups complement one another. A protected connection does not prove backups are encrypted; an encrypted disk does not stop an authorized account from calling the API to retrieve secrets.
 
-## 2. Xác định mối đe dọa và ranh giới bảo vệ
+## 2. Identifying Threats and Protection Boundaries
 
-Trước khi chọn cơ chế, cần xác định đối tượng tấn công có gì trong tay và có quyền làm gì.
+Before selecting mechanisms, identify what an attacker holds and what privileges they have.
 
-| Tình huống | Encryption at rest có thể giúp gì? | Điều còn phải kiểm soát |
+| Scenario | How Can Encryption at Rest Help? | What Still Must Be Controlled |
 | --- | --- | --- |
-| Mất ổ đĩa hoặc thiết bị lưu trữ | Giảm khả năng đọc dữ liệu nếu khóa không bị lấy cùng | Quy trình giữ khóa, trạng thái khóa của thiết bị và bản sao khác |
-| Lộ snapshot hoặc database dump | Mã hóa ở lớp phù hợp có thể giữ secret ở dạng ciphertext | Snapshot có chứa khóa hoặc quyền truy cập dịch vụ khóa hay không |
-| Quản trị viên cơ sở dữ liệu đọc bảng secret | Mã hóa ứng dụng có thể tách quyền đọc bảng khỏi quyền giải mã | Quyền trên ứng dụng vault, runtime và dịch vụ khóa |
-| Tài khoản workload được cấp quyền đọc secret quá rộng | Mã hóa lưu trữ không chặn yêu cầu giải mã hợp lệ theo policy sai | Policy cấp phát, danh tính workload và least privilege |
-| Tiến trình vault đang chạy bị chiếm quyền | Kẻ tấn công có thể lạm dụng đường giải mã hoặc dữ liệu trong bộ nhớ | Bảo vệ runtime, hạn chế quyền khóa, phát hiện và ứng phó |
-| Quản trị viên dịch vụ khóa cấp thêm quyền giải mã | Có thể làm suy yếu việc tách kho dữ liệu với khóa | Kiểm soát thay đổi policy, phân tách nhiệm vụ và audit |
-| Mất hoặc hủy khóa cần thiết | Ciphertext có thể trở nên không khôi phục được | Tính sẵn sàng, lưu giữ khóa và kiểm thử phục hồi |
+| Lost disk or storage device | Reduces ability to read data if keys are not taken alongside | Key-handling process, device lock state, and other copies |
+| Exposed snapshot or database dump | Encryption at an appropriate layer keeps secrets as ciphertext | Whether the snapshot contains keys or key-service access rights |
+| Database administrator reads the secrets table | Application encryption can separate table-read access from decryption rights | Privileges on vault application, runtime, and key service |
+| Workload account granted overly broad secret reads | Storage encryption does not block valid decryption requests under a bad policy | Issuance policies, workload identity, and least privilege |
+| Running vault process is compromised | Attackers can abuse decryption paths or in-memory data | Runtime protection, key-permission limits, detection, and response |
+| Key-service admin grants extra decryption rights | Can undermine separation between datastore and keys | Policy change controls, separation of duties, and audit |
+| Required key is lost or destroyed | Ciphertext can become unrecoverable | Availability, key retention, and recovery testing |
 
-Một bản sao ciphertext và wrapped DEK nằm cùng nhau không nhất thiết làm mất bảo vệ: wrapped DEK vẫn cần khóa bảo vệ thích hợp để mở. Ngược lại, mã hóa rất mạnh cũng không giúp nhiều nếu cùng thư mục backup chứa cả khóa giải mã sử dụng được và hướng dẫn truy cập không có kiểm soát.
+Having a copy of ciphertext and a wrapped DEK together does not necessarily break protection: the wrapped DEK still requires the appropriate wrapping key to unwrap. Conversely, very strong encryption helps little if the same backup directory also holds a usable decryption key and uncontrolled access instructions.
 
-Cần phân biệt quyền đọc dữ liệu lưu trữ với quyền sử dụng khóa. Việc hai thành phần nằm trên hai máy khác nhau chưa chứng minh chúng có ranh giới quyền độc lập.
+Distinguish permission to read stored data from permission to use keys. Two components running on two different machines do not prove they have independent authorization boundaries.
 
-## 3. Các lớp mã hóa có thể kết hợp
+## 3. Encryption Layers That Can Be Combined
 
-### 3.1. Mã hóa ổ đĩa hoặc volume
+### 3.1. Disk or Volume Encryption
 
-Lớp này bảo vệ nội dung thiết bị lưu trữ trong các điều kiện phù hợp, chẳng hạn khi thiết bị bị tháo ra mà không có khả năng mở khóa. Khi volume đã được mở và hệ điều hành phục vụ truy cập, tiến trình có quyền đọc vẫn có thể nhận dữ liệu rõ theo quyền của nó.
+This layer protects storage device contents under appropriate conditions, such as when a device is detached without unlocking capability. Once a volume is unlocked and the operating system serves access, processes with read rights can still receive plaintext data per their privileges.
 
-Snapshot, bản sao lưu hoặc dịch vụ lưu trữ sao chép có thể có cơ chế mã hóa và quyền khóa riêng. Không suy luận mọi bản sao đều được bảo vệ giống volume gốc nếu chưa kiểm tra đường tạo và lưu bản sao.
+Snapshots, backups, or storage replication services may have separate encryption mechanisms and key permissions. Do not infer every copy is protected like the original volume without checking how copies are created and stored.
 
-### 3.2. Mã hóa ở lớp cơ sở dữ liệu
+### 3.2. Database-Layer Encryption
 
-Một số hệ thống mã hóa tệp dữ liệu, log giao dịch hoặc backup ở lớp cơ sở dữ liệu. Cơ chế này có thể bảo vệ phương tiện lưu trữ nhưng không nhất thiết ngăn người có quyền truy vấn lấy dữ liệu rõ.
+Some systems encrypt data files, transaction logs, or backups at the database layer. This mechanism can protect storage media, yet does not necessarily prevent users with query privileges from retrieving plaintext data.
 
-Cần xác minh đúng phạm vi: tệp tạm, redo hoặc transaction log, bản sao replica, export và backup có thể đi qua các đường khác nhau. Nhãn “database encryption enabled” chưa đủ để kết luận mọi dạng xuất dữ liệu đều là ciphertext.
+Verify the exact scope: temporary files, redo or transaction logs, replicas, exports, and backups may follow different paths. A "database encryption enabled" label is insufficient to conclude every data export is ciphertext.
 
-### 3.3. Mã hóa ở lớp ứng dụng vault
+### 3.3. Vault Application-Layer Encryption
 
-Vault mã hóa payload trước khi ghi xuống kho lưu trữ. Nếu được thiết kế phù hợp, người chỉ có quyền đọc cơ sở dữ liệu sẽ thấy ciphertext thay vì giá trị credential.
+The vault encrypts payloads before writing them to storage. When properly designed, someone with read-only database access sees ciphertext instead of credential values.
 
-Lớp này cho phép thiết kế ranh giới chi tiết hơn giữa ứng dụng, kho dữ liệu và dịch vụ khóa. Tuy nhiên, nó cũng đặt trách nhiệm lên ứng dụng hoặc thư viện tin cậy về quản lý nonce, xác minh toàn vẹn, gắn ngữ cảnh và xử lý lỗi.
+This layer enables finer-grained boundaries between the application, datastore, and key service. However, it places responsibility on the application or trusted libraries for nonce management, integrity verification, context binding, and error handling.
 
-Không tự thiết kế thuật toán hoặc định dạng mật mã cho một vault chỉ dựa trên ví dụ học tập. Khi triển khai, sử dụng cơ chế đã được cung cấp và đánh giá phù hợp, đồng thời xác minh cấu hình và cách vận hành.
+Do not invent cryptographic algorithms or formats for a vault based solely on learning examples. In implementation, use provided, properly evaluated mechanisms, and verify configuration and operations.
 
-### 3.4. Các lớp không thay thế nhau
+### 3.4. Layers Do Not Replace One Another
 
-Một vault có thể kết hợp mã hóa volume, mã hóa cơ sở dữ liệu và mã hóa ứng dụng. Giá trị của việc kết hợp nằm ở các ranh giới được bảo vệ, không phải số lượng nhãn mã hóa.
+A vault may combine volume encryption, database encryption, and application encryption. The value of combining them lies in the boundaries protected, not the count of encryption labels.
 
-Ví dụ, mã hóa ứng dụng bảo vệ secret trong database dump, còn mã hóa volume bảo vệ thêm dữ liệu phụ trợ trên thiết bị. Nếu cả hai cùng phụ thuộc một tài khoản quản trị có thể đọc dữ liệu và mở mọi khóa, vẫn cần xem xét điểm tập trung quyền đó.
+For example, application encryption protects secrets in a database dump, while volume encryption adds protection for auxiliary data on the device. If both depend on one admin account that can read data and unlock every key, that concentration of privilege still requires scrutiny.
 
-## 4. Envelope encryption: tách dữ liệu khỏi khóa bảo vệ
+## 4. Envelope Encryption: Separating Data from Wrapping Keys
 
-Envelope encryption là mô hình dùng một khóa để mã hóa dữ liệu và một khóa khác để bảo vệ khóa dữ liệu. Tên gọi, số tầng và đơn vị cấp khóa khác nhau giữa sản phẩm.
+Envelope encryption is a model that uses one key to encrypt data and another key to protect that data key. Naming, tier counts, and key-issuance granularity vary by product.
 
-### 4.1. Các thành phần
+### 4.1. Components
 
-| Thành phần | Vai trò | Nội dung cần bảo vệ |
+| Component | Role | What Needs Protection |
 | --- | --- | --- |
-| Plaintext secret | Giá trị credential trước mã hóa hoặc sau giải mã | Password, token, private key |
-| Data Encryption Key — DEK | Khóa mã hóa payload | Giá trị khóa; có thể tồn tại ngắn trong bộ nhớ theo kiến trúc |
-| Ciphertext | Payload đã mã hóa | Bảo vệ khỏi sửa trái phép và giữ liên kết đúng đối tượng |
-| Key Encryption Key — KEK | Khóa bảo vệ hoặc bọc DEK | Quyền sử dụng, cấu hình, vòng đời và khả năng khôi phục |
-| Wrapped DEK | DEK đã được bảo vệ bằng cơ chế bọc khóa | Chỉ được mở qua đường được phép; vẫn cần giữ toàn vẹn và ngữ cảnh |
-| Key reference hoặc version | Tham chiếu khóa dùng cho thao tác | Không phải giá trị khóa, nhưng cần đúng và có thể nhạy cảm về metadata |
+| Plaintext secret | Credential value before encryption or after decryption | Passwords, tokens, private keys |
+| Data Encryption Key — DEK | Key encrypting the payload | Key value; may exist briefly in memory depending on architecture |
+| Ciphertext | Encrypted payload | Protected against tampering and bound to the right object |
+| Key Encryption Key — KEK | Key protecting or wrapping the DEK | Usage permissions, configuration, lifecycle, and recoverability |
+| Wrapped DEK | DEK protected by a key-wrapping mechanism | Only unwrapped through permitted paths; still requires integrity and context |
+| Key reference or version | Key reference used for operations | Not key material, but must be accurate and metadata may be sensitive |
 
-KEK có thể được quản lý bởi dịch vụ quản lý khóa (KMS), thiết bị bảo mật phần cứng (HSM) hoặc cơ chế tương ứng. KMS là dịch vụ quản lý và cung cấp thao tác khóa; HSM cung cấp một ranh giới phần cứng cho thao tác mật mã theo thiết kế của nó. Hai khái niệm có thể liên quan nhưng không đồng nhất.
+A KEK may be managed by a Key Management Service (KMS), Hardware Security Module (HSM), or equivalent mechanism. A KMS is a service managing and providing key operations; an HSM provides a hardware boundary for cryptographic operations per its design. The two concepts may relate but are not identical.
 
-Trong mô hình giữ KEK không xuất ra ngoài, thao tác bảo vệ hoặc mở DEK được thực hiện trong ranh giới dịch vụ khóa. Tuy vậy, DEK dạng rõ có thể được đưa cho vault để mã hóa hoặc giải mã payload nếu kiến trúc yêu cầu. Không kết luận rằng mọi dữ liệu rõ đều ở trong HSM chỉ vì hệ thống sử dụng HSM.
+In a model where the KEK is non-exportable, protecting or unwrapping a DEK executes inside the key service boundary. Even so, the plaintext DEK may be returned to the vault to encrypt or decrypt payloads if the architecture requires it. Do not conclude all plaintext stays inside the HSM simply because the system uses an HSM.
 
-### 4.2. Luồng ghi tham chiếu
+### 4.2. Reference Write Flow
 
 ```mermaid
 flowchart LR
-    SECRET[Secret cần lưu] --> VAULT[Vault được phép ghi]
-    VAULT --> ENC[Mã hóa payload bằng DEK]
+    SECRET[Secret to store] --> VAULT[Vault authorized to write]
+    VAULT --> ENC[Encrypt payload with DEK]
     DEK[DEK] --> ENC
-    DEK --> WRAP[Bảo vệ DEK bằng KEK]
-    KMS[KMS hoặc cơ chế khóa được kiểm soát] --> WRAP
-    ENC --> CT[Ciphertext và dữ liệu xác thực]
-    WRAP --> WDEK[Wrapped DEK và tham chiếu khóa]
-    CT --> STORE[Kho lưu trữ]
+    DEK --> WRAP[Protect DEK with KEK]
+    KMS[KMS or controlled key mechanism] --> WRAP
+    ENC --> CT[Ciphertext and authentication data]
+    WRAP --> WDEK[Wrapped DEK and key reference]
+    CT --> STORE[Storage]
     WDEK --> STORE
 ```
 
-Luồng logic gồm:
+Logical flow:
 
-1. Xác thực và cho phép chủ thể ghi secret vào đúng đối tượng.
-2. Có DEK phù hợp theo thiết kế cấp khóa; không mặc định mọi sản phẩm cấp một DEK mới cho từng bản ghi.
-3. Mã hóa payload bằng cơ chế cung cấp tính bí mật và kiểm tra toàn vẹn phù hợp.
-4. Bảo vệ DEK bằng KEK hoặc hệ thống khóa tương ứng.
-5. Lưu ciphertext, thông tin cần thiết để giải mã và tham chiếu khóa; không lưu DEK rõ cạnh ciphertext.
-6. Giới hạn thời gian và phạm vi xử lý secret hoặc khóa rõ trong bộ nhớ theo khả năng triển khai.
+1. Authenticate and authorize the subject to write the secret to the target object.
+2. Obtain an appropriate DEK per key-issuance design; do not assume every product mints a new DEK per record.
+3. Encrypt the payload using a mechanism providing appropriate confidentiality and integrity checking.
+4. Protect the DEK using the KEK or corresponding key system.
+5. Store ciphertext, data required for decryption, and key reference; never store plaintext DEK alongside ciphertext.
+6. Bound the lifetime and scope of plaintext secrets or keys in memory per implementation capabilities.
 
-Một số KMS có thể hỗ trợ tạo data key hoặc các thao tác khác giúp thay đổi cách thực hiện luồng trên. Cần đọc đúng tài liệu của sản phẩm khi triển khai, không coi sơ đồ là API bắt buộc.
+Some KMS platforms support generating data keys or other operations that alter how this flow executes. Read the product's actual documentation during implementation rather than treating the diagram as a mandatory API.
 
-### 4.3. Luồng đọc tham chiếu
+### 4.3. Reference Read Flow
 
-Trước khi đọc, vault xác thực người hoặc workload, đánh giá quyền trên đối tượng và ghi nhận sự kiện theo chính sách. Sau đó vault lấy ciphertext cùng thông tin khóa, yêu cầu mở DEK qua danh tính dịch vụ được phép, xác minh dữ liệu rồi mới cấp phát secret hoặc sử dụng nó thay cho người dùng.
+Before reading, the vault authenticates the user or workload, evaluates object permissions, and logs events per policy. The vault then fetches ciphertext and key metadata, requests DEK unwrapping via an authorized service identity, verifies the data, and only then issues the secret or uses it on the user's behalf.
 
-Quyền giải mã ở KMS và quyền lấy secret ở vault là hai lớp khác nhau. Một dịch vụ vault có thể dùng cùng một quyền khóa cho nhiều đối tượng nhưng vẫn phải kiểm tra policy ở từng yêu cầu. Ngược lại, giới hạn quyền ở vault không đủ nếu một chủ thể có thể lấy ciphertext và tự gọi KMS ngoài luồng.
+Decryption permissions in KMS and secret-retrieval permissions in the vault are two distinct layers. A vault service may use the same key permission across many objects while still enforcing policy checks per request. Conversely, restricting vault permissions is insufficient if a subject can grab ciphertext and call KMS directly out-of-band.
 
-## 5. Toàn vẹn mật mã và gắn đúng ngữ cảnh
+## 5. Cryptographic Integrity and Context Binding
 
-### 5.1. Dùng cơ chế có xác thực phù hợp
+### 5.1. Use Appropriate Authenticated Mechanisms
 
-Mã hóa chỉ cung cấp tính bí mật chưa đủ để phát hiện mọi thay đổi trái phép. Một thiết kế hiện đại thường dùng mã hóa có xác thực, chẳng hạn một cơ chế AEAD được thư viện và sản phẩm hỗ trợ.
+Encryption providing confidentiality alone cannot detect all unauthorized tampering. Modern designs typically employ authenticated encryption, such as a library- and product-supported AEAD scheme.
 
-AEAD có thể bảo vệ tính bí mật của payload và kiểm tra tính toàn vẹn, gồm cả dữ liệu liên quan được xác thực. Khi xác minh thất bại, hệ thống không được cấp phát một phần secret hoặc cố diễn giải dữ liệu như thể vẫn hợp lệ.
+AEAD can protect payload confidentiality and verify integrity, including authenticated associated data. When verification fails, the system must never release a partial secret or try to parse data as if it were still valid.
 
-Với cơ chế như AES-GCM, nonce không được tái sử dụng với cùng khóa. Cách tạo và quản lý nonce phải theo yêu cầu của thuật toán và thư viện; không lấy một ví dụ chuỗi cố định làm giá trị thực tế cho mọi bản ghi.
+With schemes like AES-GCM, a nonce must never be reused with the same key. Nonce generation and management must follow algorithm and library requirements; never use a fixed sample string as an actual value across records.
 
-Thiết kế phải xét cả cạnh tranh giữa nhiều writer, khởi động lại và khôi phục snapshot. Nếu bộ đếm nonce bị quay về trạng thái cũ trong khi khóa vẫn giữ nguyên, hệ thống có thể lặp lại nonce. Dùng số ngẫu nhiên cũng cần nguồn ngẫu nhiên phù hợp và cách sử dụng đúng, không phải một bảo đảm tự động cho mọi quy mô.
+Designs must account for concurrent writers, restarts, and snapshot restores. If a nonce counter reverts to an earlier state while the key stays the same, the system could repeat nonces. Using random numbers also requires a proper randomness source and correct usage, not an automatic guarantee at every scale.
 
-### 5.2. Additional authenticated data
+### 5.2. Additional Authenticated Data
 
-Dữ liệu liên quan được xác thực (AAD) có thể dùng để gắn ciphertext với tenant, object ID, phiên bản secret hoặc mục đích sử dụng theo thiết kế.
+Additional Authenticated Data (AAD) can bind ciphertext to a tenant, object ID, secret version, or intended purpose by design.
 
-Ví dụ, ciphertext thuộc credential của môi trường development không nên được chấp nhận như credential production chỉ vì một người có thể sao chép hàng dữ liệu. Việc kiểm tra cần dùng ngữ cảnh đáng tin cậy của yêu cầu và đối tượng; nếu chỉ tin cả payload lẫn metadata do cùng một nguồn không tin cậy cung cấp, ràng buộc có thể không đạt mục tiêu.
+For example, ciphertext belonging to a development credential should not be accepted as a production credential just because someone copied a database row. Verification must use trusted context of the request and object; trusting both payload and metadata supplied by the same untrusted source may fail to achieve the binding objective.
 
-AAD không phải secret và không được mã hóa chỉ vì nó được xác thực. Không đặt password hoặc token vào AAD. Một số dịch vụ khóa có cơ chế encryption context với đặc tính riêng; chỉ coi nó tương đương một ràng buộc cụ thể sau khi xác minh cách dịch vụ sử dụng.
+AAD is not a secret and is not encrypted merely by being authenticated. Never place passwords or tokens in AAD. Some key services offer encryption context features with specific characteristics; treat them as equivalent to a specific constraint only after verifying how the service uses them.
 
-### 5.3. Toàn vẹn không tự ngăn phát lại bản cũ
+### 5.3. Integrity Alone Does Not Prevent Replay of Old Versions
 
-Một ciphertext cũ hợp lệ vẫn có thể xác minh thành công nếu được đưa trở lại hệ thống. AEAD không tự chứng minh đó là phiên bản mới nhất hoặc còn được phép sử dụng.
+A valid old ciphertext can still pass verification if reintroduced into the system. AEAD does not by itself prove it is the latest version or remains permitted for use.
 
-Muốn chống quay lui trái phép, cần quản lý phiên bản, trạng thái và nguồn tham chiếu đáng tin cậy phù hợp. Nếu kẻ tấn công có thể khôi phục đồng thời dữ liệu và mọi bộ đếm phiên bản từ cùng một snapshot cũ, chỉ có trường version nằm trong snapshot đó chưa đủ để phát hiện.
+Preventing unauthorized rollback requires version management, state tracking, and an appropriate trusted reference source. If an attacker can restore both data and all version counters from the same old snapshot, a version field inside that snapshot alone is insufficient to detect it.
 
-Với PAM, khôi phục một credential cũ cũng không chứng minh credential đó còn khớp hệ thống đích. Trạng thái bí mật lưu trong vault và trạng thái tài khoản thực tế cần được đối soát.
+In PAM, restoring an old credential also does not prove that credential still matches the target system. Secret state stored in the vault and actual target account state must be reconciled.
 
-## 6. Kiểm kê toàn bộ dữ liệu lưu trữ
+## 6. Inventorying All Stored Data
 
-Không giới hạn phạm vi đánh giá ở cột chứa secret. Dữ liệu nhạy cảm có thể xuất hiện trong nhiều thành phần:
+Do not restrict assessment scope to the secret column. Sensitive data can appear across many components:
 
-| Vị trí | Nguy cơ cần xem xét |
+| Location | Risks to Consider |
 | --- | --- |
-| Kho secret chính | Payload, phiên bản cũ, bản ghi đã xóa mềm |
-| Database log và replica | Dữ liệu có được mã hóa trước khi đi vào log hoặc sao chép không? |
-| Snapshot và backup | Cơ chế mã hóa, tham chiếu khóa, quyền đọc và vùng phục hồi |
-| File tạm và vùng xuất | Secret có xuất hiện rõ trong staging, export hoặc công cụ hỗ trợ không? |
-| Log, trace và thông báo lỗi | Request hoặc response có chứa password, token hoặc key không? |
-| Crash dump, swap và ảnh bộ nhớ | Dữ liệu rõ hoặc DEK có thể bị lưu ra thiết bị hay không? |
-| Cache của gateway hoặc workload | Secret đã cấp phát có vòng đời và cách bảo vệ riêng |
-| Chỉ mục và metadata | Tên tài khoản, target, owner hoặc đường dẫn có tiết lộ cấu trúc hạ tầng không? |
+| Primary secret store | Payloads, old versions, soft-deleted records |
+| Database logs and replicas | Is data encrypted before entering logs or replication? |
+| Snapshots and backups | Encryption mechanism, key references, read permissions, and restore zones |
+| Temporary files and export areas | Do plaintext secrets appear in staging, exports, or support tools? |
+| Logs, traces, and error messages | Do requests or responses contain passwords, tokens, or keys? |
+| Crash dumps, swap, and memory images | Can plaintext data or DEKs be written to devices? |
+| Gateway or workload caches | Issued secrets have separate lifecycles and protection requirements |
+| Indexes and metadata | Do account names, targets, owners, or paths reveal infrastructure structure? |
 
-Một hệ thống có thể mã hóa payload nhưng giữ tên tài khoản, tên máy chủ hoặc tên secret ở dạng rõ để phục vụ tìm kiếm. Điều này không tự làm thiết kế sai, nhưng phạm vi bảo vệ phải được mô tả chính xác và metadata vẫn cần phân quyền.
+A system may encrypt payloads while keeping account names, hostnames, or secret names in plaintext to support search. This does not automatically make the design flawed, but protection scope must be stated accurately and metadata still requires authorization.
 
-Tìm kiếm trên trường được mã hóa có thể cần đánh đổi hoặc thiết kế bổ sung. Không chọn mã hóa có tính xác định chỉ để dễ tìm kiếm mà bỏ qua việc nó có thể làm lộ quan hệ bằng nhau hoặc mẫu dữ liệu. Với bài học này, điều cần đạt là nhận diện nhu cầu tìm kiếm và giới hạn, không tự xây cơ chế mật mã.
+Searching encrypted fields may involve trade-offs or additional design. Do not pick deterministic encryption solely for search convenience while ignoring that it can expose equality relationships or data patterns. For this lesson, the goal is recognizing search needs and limits, not building custom cryptography.
 
-Trong lúc vault hoạt động, tránh ghi plaintext hoặc khóa vào log, hỗ trợ kỹ thuật và dump không được bảo vệ. Một số biện pháp như hạn chế dump, kiểm soát swap và quản lý bộ nhớ có thể giảm rủi ro, nhưng không nên hứa hẹn có thể xóa sạch mọi bản sao bộ nhớ trong mọi môi trường chạy.
+While the vault runs, avoid writing plaintext or keys to logs, technical support bundles, and unprotected dumps. Measures such as disabling core dumps, controlling swap, and memory management reduce risk, though one should not promise complete erasure of every memory copy across all runtime environments.
 
-## 7. Quản lý quyền khóa và trạng thái mở khóa vault
+## 7. Managing Key Permissions and Vault Unlock State
 
-### 7.1. Tách nhiệm vụ theo khả năng thực tế
+### 7.1. Separating Duties by Practical Capability
 
-| Vai trò | Khả năng cần thiết | Quyền cần hạn chế hoặc kiểm soát bổ sung |
+| Role | Necessary Capability | Privileges Requiring Restriction or Extra Controls |
 | --- | --- | --- |
-| Vận hành lưu trữ | Duy trì kho dữ liệu, snapshot, backup | Không tự có quyền mở mọi DEK |
-| Dịch vụ vault | Dùng khóa theo phạm vi để phục vụ yêu cầu đã được cho phép | Không được quản trị tùy ý policy khóa hoặc xuất KEK |
-| Quản trị khóa | Duy trì vòng đời, trạng thái và cấu hình khóa | Kiểm soát quyền tự cấp giải mã, hủy khóa hoặc mở rộng đối tượng sử dụng |
-| Quản trị policy PAM | Quản lý ai được dùng secret | Kiểm soát khả năng tự cấp quyền đọc hoặc bỏ qua phê duyệt |
-| Kiểm toán hoặc điều tra | Đọc bằng chứng được phân quyền | Không tự sửa sự kiện hoặc thay đổi khóa đang được đánh giá |
+| Storage operations | Maintain datastore, snapshots, backups | Must not inherently hold permission to unwrap all DEKs |
+| Vault service | Use keys within scope to serve authorized requests | Must not arbitrarily administer key policies or export KEKs |
+| Key administration | Maintain key lifecycle, status, and configuration | Control self-granting decryption, key destruction, or expanding principals |
+| PAM policy administration | Manage who can use secrets | Control self-granting read access or bypassing approvals |
+| Audit or investigation | Read authorized evidence | Must not modify events or alter keys under review |
 
-Phân tách nhiệm vụ cần xét cả quyền hiệu lực. Một người có thể không có quyền `decrypt` ban đầu nhưng lại có quyền sửa policy để tự cấp quyền đó. Hệ thống nhận dạng, nhóm quản trị nền tảng và quy trình cấp quyền khẩn cấp cũng nằm trong ranh giới cần đánh giá.
+Separation of duties must evaluate effective privileges. Someone lacking `decrypt` initially might still have permission to edit a policy to grant themselves that right. Identity systems, platform admin groups, and emergency access workflows also lie within the evaluation boundary.
 
-Giới hạn danh tính dịch vụ của vault theo khóa, mục đích và phạm vi mà dịch vụ khóa thực sự hỗ trợ. Kiểm soát thay đổi cấu hình và thu thập audit cho các thao tác nhạy cảm như cấp thêm quyền, đổi key reference, vô hiệu hóa và yêu cầu hủy khóa.
+Constrain the vault service identity to the keys, purposes, and scopes the key service actually enforces. Enforce change control and collect audit logs for sensitive actions such as granting extra rights, changing key references, disabling keys, and requesting key destruction.
 
-### 7.2. Seal, unseal và auto-unseal
+### 7.2. Seal, Unseal, and Auto-Unseal
 
-Một số vault có trạng thái khóa bảo vệ chưa sẵn sàng, thường được mô tả bằng khái niệm sealed, và cơ chế mở khóa tương ứng. Tên gọi và mô hình khóa khác nhau giữa sản phẩm; không mặc định mọi vault có cùng kiến trúc.
+Some vaults have a locked state where they are not yet ready to operate, often described as sealed, along with a corresponding unlock mechanism. Terminology and key models vary by product; do not assume all vaults share the same architecture.
 
-Unseal hoặc auto-unseal là bước làm cho hệ thống có thể tiếp cận khóa cần thiết để vận hành. Nó không đồng nhất với việc cho một người dùng quyền đọc mọi secret. Danh tính gọi API và policy của vault vẫn cần được đánh giá riêng.
+Unsealing or auto-unsealing makes the system able to reach keys needed to operate. It is not identical to granting a user read permission for all secrets. API caller identities and vault policies still require separate evaluation.
 
-Nếu dùng dịch vụ khóa bên ngoài để tự mở khóa, cần xác định vault lấy danh tính nền tảng thế nào và điều gì xảy ra khi danh tính đó bị chiếm quyền. Không đặt một credential toàn quyền cạnh kho dữ liệu rồi coi auto-unseal là đã giải quyết việc bảo vệ khóa.
+When using an external key service for auto-unseal, determine how the vault obtains its platform identity and what happens if that identity is compromised. Do not store a broadly privileged credential right beside the datastore and treat auto-unseal as having solved key protection.
 
-Nếu dùng quy trình nhiều người hoặc cơ chế ngưỡng được sản phẩm hỗ trợ, quản lý riêng người giữ vật liệu phục hồi, nơi lưu, quyền sử dụng và kiểm thử khôi phục. Không tự chia chuỗi khóa thành các đoạn văn bản và gọi đó là một cơ chế ngưỡng mật mã.
+If using multi-party procedures or product-supported threshold schemes, separately manage share holders, storage locations, usage rights, and recovery testing. Do not manually split a key string into text fragments and call it a cryptographic threshold scheme.
 
-### 7.3. KMS hoặc HSM không sẵn sàng
+### 7.3. KMS or HSM Unavailability
 
-Vault có thể không đọc hoặc ghi được secret nếu không truy cập được khóa cần thiết. Hành vi cụ thể phụ thuộc việc cache DEK, trạng thái mở khóa và thiết kế sản phẩm.
+A vault may fail to read or write secrets if it cannot reach required keys. Exact behavior depends on DEK caching, unlock state, and product design.
 
-Không suy luận rằng ngắt quyền KMS sẽ lập tức làm mọi secret không thể đọc: một tiến trình có thể còn giữ DEK hoặc plaintext trong bộ nhớ. Ngược lại, hệ thống không cache khóa có thể mất khả năng phục vụ ngay khi dịch vụ khóa gián đoạn.
+Do not assume cutting KMS permissions immediately renders all secrets unreadable: a running process might retain DEKs or plaintext in memory. Conversely, systems without key caching may lose service immediately upon key-service disruption.
 
-Định nghĩa trước chế độ vận hành: từ chối thao tác không thể bảo đảm, cảnh báo, phạm vi cache được phép và quy trình khẩn cấp. Không tự chuyển sang ghi plaintext hoặc dùng một khóa mặc định khi dịch vụ khóa lỗi.
+Predefine operating modes: reject operations that cannot be guaranteed, alert, specify permitted cache scope, and establish emergency procedures. Never fall back to storing plaintext or using a default key when the key service fails.
 
-## 8. Phân biệt các loại luân chuyển
+## 8. Distinguishing Types of Rotation
 
-### 8.1. Bốn thay đổi khác nhau
+### 8.1. Four Distinct Changes
 
-| Thay đổi | Điều thay đổi | Điều chưa được bảo đảm tự động |
+| Change | What Changes | What Is Not Automatically Guaranteed |
 | --- | --- | --- |
-| Đổi credential của target | Password, token hoặc key dùng xác thực ở hệ thống đích | Ciphertext cũ hoặc khóa lưu trữ không tự biến mất |
-| Đổi phiên bản KEK | Khóa bảo vệ mới có thể được dùng cho thao tác mới | Wrapped DEK cũ chưa chắc đã được chuyển sang khóa mới |
-| Bọc lại DEK — rewrap | Cách bảo vệ DEK bằng KEK mới | Ciphertext payload có thể vẫn dùng cùng DEK |
-| Đổi DEK và mã hóa lại | Payload được mã hóa bằng khóa dữ liệu mới | Bản sao, backup hoặc ciphertext đã bị lấy trước đó chưa tự hết giá trị |
+| Target credential rotation | Passwords, tokens, or keys used to authenticate to target systems | Old ciphertexts or storage keys do not automatically vanish |
+| KEK version rotation | New wrapping key may be used for new operations | Existing wrapped DEKs may not have moved to the new key |
+| Rewrap DEK | Wrapping protecting a DEK with a new KEK | Payload ciphertext may still use the same DEK |
+| Rotate DEK and re-encrypt | Payloads are encrypted with a new data key | Previously captured copies, backups, or ciphertexts are not automatically invalidated |
 
-Bật tính năng tự luân chuyển khóa ở KMS không tự chứng minh toàn bộ ciphertext hiện có đã được mã hóa lại. Một số hệ thống giữ phiên bản khóa cũ để đọc dữ liệu cũ; một số có thao tác chuyển đổi riêng. Cần xác minh hành vi thực tế của sản phẩm.
+Enabling automatic key rotation in a KMS does not prove all existing ciphertexts have been re-encrypted. Some systems retain old key versions to read old data; others provide dedicated migration operations. Verify the product's actual behavior.
 
-### 8.2. Bọc lại DEK
+### 8.2. Rewrapping DEKs
 
-Trong envelope encryption, có thể bảo vệ cùng DEK dưới một KEK mới mà không giải mã lại toàn bộ payload. Tùy khả năng dịch vụ khóa, bước này có thể diễn ra trong ranh giới dịch vụ hoặc cần một đường xử lý khác được kiểm soát.
+In envelope encryption, the same DEK can be protected under a new KEK without decrypting and re-encrypting the entire payload. Depending on key-service capabilities, this step may execute inside the service boundary or require another controlled processing path.
 
-Sau rewrap, cần xác minh wrapped DEK mới mở được và vẫn gắn đúng ngữ cảnh. Theo dõi đối tượng đã chuyển, chưa chuyển và lỗi; tránh đổi key reference trước khi wrapped DEK tương ứng được lưu đúng.
+After rewrapping, verify the new wrapped DEK can be unwrapped and remains bound to the right context. Track objects migrated, pending, and failed; avoid updating the key reference before the corresponding wrapped DEK is persisted properly.
 
-Không hủy KEK cũ chỉ vì kho dữ liệu đang hoạt động đã chuyển xong. Backup bất biến hoặc snapshot cũ có thể vẫn chứa DEK được bọc dưới KEK đó.
+Do not destroy an old KEK merely because active datastore records finished migrating. Immutable backups or old snapshots may still hold DEKs wrapped under that KEK.
 
-### 8.3. Đổi DEK và mã hóa lại payload
+### 8.3. Rotating DEKs and Re-Encrypting Payloads
 
-Trường hợp cần thay DEK có thể bao gồm vòng đời khóa theo chính sách hoặc nghi ngờ khóa dữ liệu bị lộ. Quy trình phải tạo ciphertext mới hợp lệ, bảo toàn phiên bản và xử lý an toàn khi công việc bị ngắt.
+Situations requiring DEK replacement include policy-driven key lifecycles or suspected DEK compromise. The process must produce valid new ciphertexts, preserve versions, and handle interruptions safely.
 
-Thiết kế cần tránh hai writer cùng cập nhật đối tượng hoặc việc retry ghi đè phiên bản mới bằng dữ liệu cũ. Có thể cần kiểm soát phiên bản, cập nhật nguyên tử trong phạm vi hệ thống và trạng thái chuyển đổi rõ ràng.
+Designs must prevent two writers from updating an object concurrently or retries from overwriting a newer version with stale data. Version checks, atomic updates within system scope, and explicit migration states may be required.
 
-Thay khóa không làm kẻ tấn công quên dữ liệu đã giải mã. Nếu họ đã lấy ciphertext cùng DEK rõ, việc mã hóa lại dữ liệu hiện tại không bảo vệ được bản sao đã bị lấy. Cần đánh giá credential liên quan có phải luân chuyển ở target hay không.
+Changing keys does not make an attacker forget decrypted data. If they already obtained ciphertext alongside plaintext DEKs, re-encrypting current data does not protect copies already stolen. Evaluate whether related credentials must be rotated on targets.
 
-### 8.4. Trình tự thay đổi khóa tham chiếu
+### 8.4. Reference Key-Transition Sequence
 
-1. Kiểm kê dữ liệu hiện tại, phiên bản cũ, replica và backup phụ thuộc khóa cũ.
-2. Chuẩn bị khóa hoặc phiên bản mới cùng policy và đường khôi phục.
-3. Thử ghi, đọc và kiểm tra ngữ cảnh trong phạm vi được chấp thuận.
-4. Chuyển thao tác mới sang cấu hình mới theo thiết kế.
-5. Chuyển dữ liệu cũ bằng rewrap hoặc mã hóa lại nếu mục tiêu yêu cầu.
-6. Đối soát số lượng, lỗi và khả năng giải mã sau chuyển đổi.
-7. Kiểm tra khôi phục, bao gồm bản sao còn trong thời hạn lưu giữ.
-8. Chỉ ngừng dùng hoặc hủy khóa cũ theo điều kiện đã được xác nhận.
+1. Inventory current records, old versions, replicas, and backups dependent on the old key.
+2. Prepare the new key or version along with policies and recovery paths.
+3. Test writes, reads, and context checks within an approved scope.
+4. Direct new writes to the new configuration per design.
+5. Migrate old data via rewrap or re-encryption if objectives require it.
+6. Reconcile counts, errors, and decryption capability post-migration.
+7. Verify recovery, including copies still within retention windows.
+8. Only retire or destroy the old key after confirmed preconditions are met.
 
-Không coi việc một phiên bản secret đọc được sau chuyển đổi là bằng chứng mọi bản sao đã chuyển. Mức xác minh phải phù hợp phạm vi và rủi ro.
+Do not treat reading one secret version after migration as proof every copy migrated. Verification depth must match scope and risk.
 
-## 9. Sao lưu, khôi phục và hủy khóa
+## 9. Backup, Recovery, and Key Destruction
 
-### 9.1. Backup cần cả dữ liệu lẫn đường tiếp cận khóa
+### 9.1. Backups Require Both Data and Key Access Paths
 
-Một backup có thể nguyên vẹn về tệp nhưng không thể sử dụng nếu mất khóa, thiếu policy, sai tenant dịch vụ khóa hoặc không khôi phục được danh tính dịch vụ.
+A backup file may be intact yet unusable if keys are lost, policies are missing, the key-service tenant is wrong, or the service identity cannot be restored.
 
-Hồ sơ phục hồi nên xác định:
+Recovery profiles should specify:
 
-- Dữ liệu, cấu hình và metadata mật mã nào cần được phục hồi cùng nhau.
-- Key reference và phiên bản khóa nào phục vụ từng thế hệ backup.
-- Khóa được lưu giữ, sao chép hoặc cung cấp tính sẵn sàng theo khả năng hệ thống ra sao.
-- Ai được phục hồi danh tính, cấp quyền sử dụng khóa và xác nhận kết quả.
-- Môi trường phục hồi có được kết nối tới target thật hoặc cấp phát secret hay không.
-- Cách giữ audit trong toàn bộ quá trình phục hồi.
+- Which data, configurations, and cryptographic metadata must be restored together.
+- Which key references and key versions serve each backup generation.
+- How keys are retained, replicated, or kept available per system capabilities.
+- Who is authorized to restore identities, grant key usage rights, and verify outcomes.
+- Whether the recovery environment is allowed to connect to real targets or issue secrets.
+- How audit trails are preserved throughout recovery.
 
-Không nhất thiết phải xuất KEK ra tệp để có kế hoạch phục hồi. Với khóa không cho xuất, cần dựa vào khả năng sẵn sàng và khôi phục mà dịch vụ khóa hỗ trợ, đồng thời hiểu giới hạn khi mất tài khoản nền tảng hoặc vùng triển khai.
+Exporting a KEK to a file is not always necessary for a recovery plan. For non-exportable keys, rely on availability and recovery features supported by the key service while understanding limits when losing platform accounts or deployment regions.
 
-### 9.2. Khôi phục thử phải kiểm tra khả năng sử dụng
+### 9.2. Test Restores Must Verify Usability
 
-Trong môi trường cô lập phù hợp, kiểm tra giải mã được một tập dữ liệu đại diện bằng policy đúng; thử trường hợp thiếu quyền; đối chiếu metadata và audit. Phục hồi thành công phải bao gồm đường khóa chứ không chỉ việc database khởi động.
+In a suitably isolated environment, verify decrypting a representative dataset using proper policies; test missing-permission cases; reconcile metadata and audit logs. Successful recovery must include the key path, not merely starting the database.
 
-Không kết nối tự động một vault phục hồi từ snapshot cũ vào target production để đổi credential. Snapshot có thể chứa giá trị cũ trong khi password ở đích đã được luân chuyển sau thời điểm chụp.
+Never automatically connect a vault restored from an old snapshot to production targets to rotate credentials. The snapshot may hold old values while passwords on targets rotated after snapshot time.
 
-Trước khi mở cấp phát hoặc tự động quản lý credential từ bản phục hồi, cần đối soát trạng thái thực tế. Khôi phục dữ liệu lưu trữ và khôi phục tính nhất quán của credential là hai công việc liên quan nhưng khác nhau.
+Before reopening issuance or automated credential management from a restored instance, reconcile actual target state. Restoring stored data and restoring credential consistency are related but distinct tasks.
 
-### 9.3. Vô hiệu hóa và hủy khóa
+### 9.3. Disabling and Destroying Keys
 
-Vô hiệu hóa khóa có thể chặn một số thao tác nhưng không đồng nghĩa hủy khóa không thể đảo ngược. Hủy khóa có thể làm dữ liệu phụ thuộc không khôi phục được; tác động cần xét cả backup và hồ sơ đang phải giữ.
+Disabling a key can block certain operations, yet does not equal irreversible key destruction. Destroying a key can render dependent data unrecoverable; impact assessment must include backups and records still under retention.
 
-Cryptographic erasure chỉ có ý nghĩa trong phạm vi giả định phù hợp: các khóa cần thiết thực sự không còn dùng được và không còn bản sao plaintext, DEK hoặc khóa khác có thể mở dữ liệu. Không gọi việc xóa một key reference trong cơ sở dữ liệu là đã hủy dữ liệu mật mã.
+Cryptographic erasure is meaningful only under matching assumptions: required keys genuinely become unusable and no plaintext copies, DEKs, or other keys remain capable of unlocking the data. Do not call deleting a key reference in a database cryptographic destruction of data.
 
-Nếu một KEK bảo vệ dữ liệu của nhiều đối tượng, hủy KEK có thể ảnh hưởng tất cả chúng. Đơn vị cấp khóa và cấu trúc phụ thuộc quyết định độ hạt của việc hủy, không phải mong muốn xóa một secret riêng lẻ.
+If one KEK protects data across many objects, destroying that KEK can affect all of them. Key-issuance granularity and dependency structure determine destruction granularity, not the desire to delete a single secret.
 
-## 10. Bằng chứng và kiểm thử chấp nhận
+## 10. Evidence and Acceptance Testing
 
-Chỉ báo “encryption enabled” là điểm bắt đầu. Cần chứng minh phạm vi, đường sử dụng khóa và khả năng phục hồi theo thiết kế.
+An "encryption enabled" indicator is only a starting point. You must demonstrate scope, key usage paths, and recoverability per design.
 
-| Nội dung kiểm tra | Bằng chứng hoặc kết quả cần có |
+| Test Area | Required Evidence or Outcome |
 | --- | --- |
-| Phạm vi mã hóa | Sơ đồ dữ liệu chỉ rõ kho chính, log, replica, backup, file tạm và phần metadata còn rõ |
-| Tách quyền | Chủ thể chỉ đọc kho dữ liệu không tự giải mã được; quyền hiệu lực và khả năng sửa policy đã được xem xét |
-| Cơ chế mật mã | Tài liệu cấu hình và cách sản phẩm quản lý nonce, xác thực dữ liệu, khóa và phiên bản |
-| Đúng ngữ cảnh | Dữ liệu hoặc wrapped DEK đưa sang đối tượng sai bị từ chối nếu thiết kế cam kết ràng buộc này |
-| Toàn vẹn | Ciphertext bị thay đổi trong thử nghiệm được chấp thuận không được cấp phát như secret hợp lệ |
-| Lỗi dịch vụ khóa | Hành vi khi mất quyền hoặc mất kết nối phù hợp thiết kế, không hạ xuống plaintext |
-| Chuyển khóa | Đọc được dữ liệu sau chuyển đổi; trạng thái lỗi và dữ liệu chưa chuyển được theo dõi |
-| Backup | Khôi phục được cả dữ liệu và đường khóa trong môi trường phù hợp |
-| Dữ liệu phụ trợ | Không có secret hoặc khóa rõ trong log, export và công cụ hỗ trợ ngoài phạm vi được chấp nhận |
-| Audit | Có bằng chứng thay đổi policy, cấu hình khóa, lỗi giải mã và thao tác quản trị quan trọng |
+| Encryption scope | Data diagram showing primary store, logs, replicas, backups, temp files, and plaintext metadata |
+| Privilege separation | Subjects with datastore-read only cannot decrypt; effective rights and policy-edit rights reviewed |
+| Cryptographic mechanism | Configuration docs and how the product manages nonces, authenticated data, keys, and versions |
+| Context accuracy | Data or wrapped DEKs moved to the wrong object are rejected if design commits to that binding |
+| Integrity | Ciphertext modified during approved tests is not issued as a valid secret |
+| Key-service failure | Behavior on permission loss or disconnect matches design without falling back to plaintext |
+| Key transition | Data readable post-transition; failure states and unmigrated records tracked |
+| Backup | Both data and key paths restorable in an appropriate environment |
+| Auxiliary data | No plaintext secrets or keys in logs, exports, or support tools outside accepted scope |
+| Audit | Evidence exists for policy edits, key config changes, decryption errors, and key admin actions |
 
-Những kiểm thử sửa ciphertext, ngắt KMS hoặc phục hồi backup có thể gây tác động lớn. Thực hiện trong môi trường và phạm vi được phê duyệt; không tạo hỏng dữ liệu production để chứng minh một tính năng.
+Tests modifying ciphertext, cutting KMS, or restoring backups can be disruptive. Execute within approved environments and scopes; never corrupt production data to prove a feature.
 
-Kiểm thử đọc tệp không nên tạo thêm một bản dump plaintext không được quản lý. Ưu tiên phương pháp kiểm tra và công cụ phù hợp với sản phẩm, bảo vệ dữ liệu thử và ghi lại giới hạn của kết quả.
+File-read checks should not create another unmanaged plaintext dump. Favor product-appropriate test methods and tools, protect test data, and document result limitations.
 
-### Audit cần phân biệt các lớp
+### Audit Must Distinguish Layers
 
-Sự kiện KMS có thể cho biết danh tính dịch vụ đã thực hiện thao tác khóa. Nó chưa chắc xác định người cuối đang yêu cầu secret hoặc tác vụ cụ thể ở target.
+KMS events may show which service identity performed a key operation. They do not necessarily identify the end user requesting a secret or the specific task on a target.
 
-Audit của vault cần giữ liên kết người hoặc workload, object ID, phiên bản secret và mã yêu cầu phù hợp. Liên kết với KMS theo khả năng thực tế; cache hoặc xử lý theo lô có thể làm không tồn tại quan hệ một-một giữa lần đọc secret và lần gọi dịch vụ khóa.
+Vault audits must retain correlation to users or workloads, object IDs, secret versions, and appropriate request IDs. Correlate with KMS as practical; caching or batching may eliminate a one-to-one mapping between secret reads and key-service calls.
 
-Không ghi plaintext, DEK hoặc KEK vào audit. Ngay cả encryption context và tên tài nguyên cũng cần được xem xét vì có thể tiết lộ thông tin nhạy cảm.
+Do not log plaintext, DEKs, or KEKs in audit records. Even encryption contexts and resource names must be reviewed as they can reveal sensitive information.
 
-## 11. Ứng phó khi nghi có lộ dữ liệu hoặc khóa
+## 11. Responding to Suspected Data or Key Exposure
 
-Phân loại đối tượng bị lộ trước khi quyết định biện pháp:
+Classify the exposed asset before selecting actions:
 
-| Điều bị lộ hoặc bị chiếm quyền | Câu hỏi cần giải quyết |
+| Exposed or Compromised Asset | Questions to Resolve |
 | --- | --- |
-| Chỉ có bản sao dữ liệu đã mã hóa | Khóa và quyền giải mã có độc lập, cơ chế mã hóa có được dùng đúng, metadata nào đã lộ? |
-| Danh tính có thể gọi giải mã | Phạm vi khóa và ciphertext mà danh tính tiếp cận được là gì; có cache hoặc secret đã cấp phát không? |
-| DEK | Payload nào dùng DEK đó; có phiên bản, bản sao hoặc backup tương ứng bị lấy không? |
-| KEK hoặc quyền quản trị khóa | Có thể mở những DEK nào; có thay đổi policy hay khóa mới ngoài dự kiến không? |
-| Tiến trình vault | Những secret và khóa nào có thể đã có trong bộ nhớ hoặc được truy xuất qua ứng dụng? |
+| Encrypted data copy only | Are keys and decryption rights independent, was encryption used properly, what metadata leaked? |
+| Identity capable of calling decrypt | Which keys and ciphertexts could that identity reach; are there caches or issued secrets? |
+| DEK | Which payloads used that DEK; were corresponding versions, copies, or backups taken? |
+| KEK or key admin privileges | Which DEKs could be unwrapped; were unexpected policies or new keys added? |
+| Vault process | Which secrets and keys might have resided in memory or been retrieved through the application? |
 
-Giữ bằng chứng, hạn chế đường truy cập bị ảnh hưởng và phối hợp với owner các hệ thống đích. Việc thay khóa lưu trữ có thể cần đi cùng thu hồi hoặc luân chuyển credential ở target, xử lý token đã cấp và kiểm tra phiên đặc quyền.
+Preserve evidence, restrict affected access paths, and coordinate with target system owners. Rotating storage keys may need to accompany target credential revocation or rotation, handling issued tokens, and checking privileged sessions.
 
-Không hủy khóa ngay chỉ để làm cho dữ liệu không đọc được mà chưa đánh giá tác động phục hồi và yêu cầu giữ bằng chứng. Cũng không coi việc ngừng quyền KMS là đã thu hồi mọi secret được phát trước đó.
+Do not immediately destroy keys just to render data unreadable without assessing recovery impacts and evidence-retention needs. Also do not treat revoking KMS permissions as having revoked previously issued secrets.
 
-Kết luận về mức độ ảnh hưởng cần dựa trên phạm vi quyền và dữ liệu thực tế. Không mặc định có ciphertext bị lấy là mọi secret đã lộ; cũng không mặc định còn mã hóa là không cần điều tra.
+Conclusions about impact must rest on actual privilege and data scope. Do not assume stolen ciphertext means every secret was read, nor assume encryption means no investigation is needed.
 
-## 12. Tình huống: lộ snapshot của credential vault
+## 12. Scenario: Exposed Credential Vault Snapshot
 
-Một nhóm phát hiện snapshot cơ sở dữ liệu của vault đã được cấp quyền đọc nhầm. Vault dùng mã hóa ứng dụng với envelope encryption; snapshot chứa ciphertext, wrapped DEK và metadata. KEK được quản lý qua KMS, còn dịch vụ vault có danh tính được phép thực hiện thao tác khóa.
+A team discovers that a vault database snapshot was mistakenly granted read access. The vault uses application encryption with envelope encryption; the snapshot holds ciphertext, wrapped DEKs, and metadata. KEKs are managed via KMS, and the vault service holds an identity authorized to perform key operations.
 
-### Bước 1: Xác định phạm vi
+### Step 1: Determine Scope
 
-Nhóm xác định snapshot nào bị ảnh hưởng, thời điểm và quyền của đối tượng đã tiếp cận. Cần kiểm tra họ có quyền KMS, khả năng sửa policy hoặc truy cập danh tính dịch vụ vault hay không, thay vì chỉ nhìn quyền đọc snapshot.
+The team identifies affected snapshots, timestamps, and privileges of the accessing party. Check whether they held KMS privileges, policy-edit capabilities, or access to the vault service identity, rather than looking solely at snapshot read rights.
 
-Nếu metadata còn rõ, tên tài khoản và tài nguyên có thể đã bị lộ dù payload chưa giải mã được. Phạm vi sự cố phải phản ánh cả phần này.
+If metadata is plaintext, account names and resources may have leaked even if payloads remain undecrypted. Incident scope must reflect that portion too.
 
-### Bước 2: Kiểm tra đường giải mã
+### Step 2: Check Decryption Paths
 
-Nhóm đối chiếu policy khóa, thay đổi quyền và audit. Không có sự kiện KMS bất thường là một bằng chứng cần xem xét nhưng chưa đủ để khẳng định tuyệt đối không ai có plaintext: cần xét cache, bản sao khóa, log ứng dụng và các đường truy cập khác.
+The team cross-checks key policies, privilege changes, and audit logs. An absence of unusual KMS events is evidence to consider, yet insufficient to guarantee nobody obtained plaintext: inspect caches, key copies, application logs, and alternative access paths.
 
-### Bước 3: Chọn biện pháp theo kết quả
+### Step 3: Select Actions Based on Findings
 
-Nếu quyền và khóa độc lập vẫn được bảo vệ, nhóm xử lý quyền snapshot, metadata bị lộ và các điểm kiểm soát liên quan. Nếu phát hiện khả năng lạm dụng giải mã, nhóm mở rộng phạm vi điều tra và xử lý credential ở target theo đánh giá rủi ro.
+If independent keys and permissions remained protected, the team remediates snapshot permissions, exposed metadata, and related controls. If potential decryption abuse is discovered, the team widens investigation scope and handles target credentials per risk assessment.
 
-Đổi KEK rồi rewrap dữ liệu hiện tại không xóa snapshot đã bị lấy. Nếu snapshot đó vẫn mở được bằng khóa cũ còn tồn tại, cần đánh giá và quản lý phụ thuộc một cách rõ ràng.
+Rotating the KEK and rewrapping current data does not erase the stolen snapshot. If that snapshot remains decryptable with an existing old key, evaluate and manage that dependency explicitly.
 
-### Bước 4: Kiểm tra phục hồi trước thay đổi không thể đảo ngược
+### Step 4: Verify Recovery Before Irreversible Changes
 
-Trước khi hủy khóa cũ, nhóm đối chiếu các backup còn thời hạn và thử phục hồi theo kế hoạch. Với backup bất biến không thể bọc lại, việc giữ khả năng khôi phục có thể còn phụ thuộc khóa cũ; quyết định xử lý cần xét đầy đủ yêu cầu và có chủ thể chịu trách nhiệm.
+Before destroying old keys, the team reviews retained backups and tests recovery per plan. For immutable backups that cannot be rewrapped, retaining recoverability may still depend on the old key; disposition decisions must weigh all requirements and have an accountable owner.
 
-Tình huống cho thấy encryption at rest có giá trị khi ranh giới khóa được bảo vệ, đồng thời cần được kiểm chứng bằng quyền, luồng dữ liệu và bằng chứng vận hành.
+The scenario shows encryption at rest provides value when key boundaries are protected, while still requiring verification through permissions, data flows, and operational evidence.
 
-## 13. Các hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu chính xác hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| Bật mã hóa ổ đĩa là quản trị viên database không đọc được secret | Quyền đọc khi hệ thống hoạt động còn phụ thuộc lớp ứng dụng và cơ sở dữ liệu |
-| Dùng HSM thì plaintext không bao giờ ra ngoài HSM | Phạm vi xử lý phụ thuộc kiến trúc; vault hoặc consumer có thể vẫn nhận dữ liệu rõ |
-| Đổi phiên bản KEK là mọi dữ liệu cũ đã được mã hóa lại | Cần phân biệt phiên bản mới, rewrap và thay DEK |
-| Mã hóa có xác thực tự ngăn khôi phục bản ghi cũ | Bản cũ hợp lệ có thể vẫn xác minh được; cần quản lý phiên bản đáng tin cậy |
-| Xóa secret trong vault là mọi bản sao không thể giải mã | Backup, phiên bản cũ, cache và bản sao khóa có vòng đời riêng |
-| KMS ngừng hoạt động thì chắc chắn không ai đọc được secret | DEK hoặc plaintext có thể còn cache hoặc đã được cấp phát |
-| Backup giải nén được là phục hồi thành công | Cần có khóa, policy, danh tính và khả năng đối soát trạng thái target |
-| Thay khóa lưu trữ là đã đổi password quản trị | Credential tại target có vòng đời độc lập |
+| Enabling disk encryption prevents DBAs from reading secrets | Runtime read rights still depend on application and database layers |
+| Using an HSM means plaintext never leaves the HSM | Processing scope depends on architecture; vault or consumers may still receive plaintext |
+| Rotating KEK version re-encrypts all old data | Distinguish new versions, rewrap, and DEK replacement |
+| Authenticated encryption prevents restoring old records | Valid old records may still verify; trusted version management is needed |
+| Deleting a secret in the vault makes all copies undecryptable | Backups, old versions, caches, and key copies have separate lifecycles |
+| KMS outage guarantees nobody can read secrets | DEKs or plaintext may remain cached or already issued |
+| Extracting a backup proves recovery succeeds | Keys, policies, identities, and target-state reconciliation are needed |
+| Rotating storage keys changes admin passwords | Target credentials have an independent lifecycle |
 
-## 14. Bài thực hành thiết kế
+## 14. Design Practice Exercise
 
-Thiết kế một vault giả định lưu password quản trị và API credential, dùng kho dữ liệu tách biệt với dịch vụ khóa.
+Design a hypothetical vault storing admin passwords and API credentials, using a datastore separated from the key service.
 
-1. Vẽ dữ liệu rõ, ciphertext, DEK, wrapped DEK và KEK; chỉ ra nơi nào có thể xử lý plaintext.
-2. Lập ma trận quyền cho quản trị lưu trữ, dịch vụ vault, quản trị khóa và kiểm toán.
-3. Xác định lớp mã hóa nào bảo vệ snapshot, log, backup và metadata.
-4. Mô tả cách gắn ciphertext với tenant, object ID và phiên bản; chỉ ra giới hạn chống phát lại.
-5. Lập kế hoạch đổi KEK và giải thích dữ liệu nào cần rewrap hoặc mã hóa lại.
-6. Xác định vì sao một backup cũ còn cần khóa cũ và cách kiểm chứng phục hồi.
-7. Mô tả hành vi khi KMS gián đoạn hoặc danh tính dịch vụ bị thu hồi quyền.
-8. Phân biệt biện pháp khi chỉ lộ snapshot với khi DEK hoặc đường giải mã bị chiếm quyền.
+1. Diagram plaintext, ciphertext, DEK, wrapped DEK, and KEK; mark where plaintext may be processed.
+2. Build a permission matrix for storage admin, vault service, key admin, and audit.
+3. Specify which encryption layers protect snapshots, logs, backups, and metadata.
+4. Describe how ciphertext is bound to tenant, object ID, and version; note anti-replay limits.
+5. Plan a KEK rotation and explain which data needs rewrapping versus re-encryption.
+6. Explain why an older backup still needs an old key and how to verify recovery.
+7. Describe behavior when KMS is disrupted or the service identity loses permissions.
+8. Contrast responses when only a snapshot leaks versus when DEKs or decryption paths are compromised.
 
-Bản thiết kế đạt yêu cầu khi giải thích được ai có thể đọc credential, bằng con đường nào và trong điều kiện nào. Với credential vault trong PAM, mã hóa dữ liệu lưu trữ chỉ phát huy đầy đủ giá trị khi vòng đời khóa, quyền sử dụng và khả năng phục hồi được quản lý cùng nhau.
+A design meets requirements when it explains who can read credentials, via which path, and under which conditions. For a PAM credential vault, encryption at rest delivers full value only when key lifecycles, usage rights, and recoverability are managed together.

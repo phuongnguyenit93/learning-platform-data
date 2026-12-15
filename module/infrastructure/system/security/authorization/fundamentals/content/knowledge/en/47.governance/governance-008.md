@@ -1,51 +1,51 @@
-# Documentation obligation: Nghĩa vụ tài liệu hóa trong quản trị phân quyền
+# Documentation obligation: Documentation obligations in authorization governance
 
-## 1. Vì sao phân quyền cần tài liệu và bằng chứng?
+## 1. Why does authorization require documentation and evidence?
 
-Một hệ thống có thể thực thi RBAC, ABAC, ACL và tenant isolation đúng hôm nay nhưng vẫn khó quản trị nếu không ai trả lời được: **Ai được làm gì? Vì sao? Quy tắc nào đang có hiệu lực? Ai đã phê duyệt thay đổi? Có thể chứng minh và tái hiện quyết định không?**
+A system may enforce RBAC, ABAC, ACLs, and tenant isolation accurately today yet remain hard to govern if no one can answer: **Who is allowed to do what? Why? Which rules are active? Who approved the change? Can the decision be proven and reproduced?**
 
-Ví dụ, người dùng An được cấp quyền `report.export` trên dữ liệu nhạy cảm trong tenant Acme. Ba tháng sau xảy ra sự cố rò rỉ dữ liệu. Nếu thay đổi quyền không có lý do, người duyệt, phạm vi resource, thời hạn, kết quả kiểm thử và sự kiện thu hồi, nhóm điều tra rất khó biết quyền đã được cấp hợp lệ hay hệ thống bị cấu hình sai.
+For example, user An receives `report.export` on sensitive data in tenant Acme. Three months later, a data leak occurs. Without justification, approver identity, resource scope, duration, test results, and revocation events for that permission change, investigators struggle to determine whether the permission was validly granted or misconfigured.
 
-**Documentation obligation** trong quản trị authorization là **yêu cầu phải tạo, duy trì, phê duyệt và lưu giữ tài liệu hoặc bằng chứng cần thiết cho một chính sách, quyền được cấp, quyết định hoặc thay đổi phân quyền**. Mục tiêu là tăng khả năng giải trình, kiểm toán, phản ứng sự cố và phát hiện thay đổi trái quy trình.
+**Documentation obligation** in authorization governance is the **requirement to create, maintain, approve, and retain necessary documentation or evidence for an authorization policy, granted permission, decision, or change**. The goal is accountability, auditability, incident response, and detecting out-of-process changes.
 
 ~~~text
-Để publish policy mở quyền export dữ liệu nhạy cảm:
-  - biết policy owner và data owner
-  - biết subject, action, resource, context, tenant scope
-  - có lý do và change ID
-  - có impact/risk analysis và negative authorization tests
-  - có approval đúng thẩm quyền, độc lập khi cần
-  - approval gắn với digest của candidate
-  - có rollout và rollback plan
-Thiếu bằng chứng bắt buộc => chưa được publish
+To publish a policy opening sensitive data export:
+  - know the policy owner and data owner
+  - know subject, action, resource, context, and tenant scope
+  - have business justification and change ID
+  - have impact/risk analysis and negative authorization tests
+  - have authorized, independent approval when required
+  - bind approval to the candidate digest
+  - have rollout and rollback plans
+Missing mandatory evidence => blocked from publish
 ~~~
 
-Tài liệu hóa **không thay thế** runtime authorization. Một policy document ghi “chỉ HR được xem lương” không ngăn API trả lương cho người không có quyền. Ngược lại, code đang chặn đúng cũng không thay thế nhu cầu biết lý do và bằng chứng của thay đổi.
+Documentation **does not replace** runtime authorization. A policy document stating "only HR may view salaries" does not stop an API from returning salary data to unauthorized callers. Conversely, code currently blocking correctly does not replace knowing the rationale and evidence behind a change.
 
-Bài thuộc chương **Governance** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nó kết nối việc xác thực và quyết định cấp quyền theo **subject – action – resource – context** với RBAC, ABAC, ACL cấp đối tượng, phân tách tenant, PEP/PDP/PIP, kiểm toán và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Governance** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. It connects authentication and **subject – action – resource – context** authorization decisions with RBAC, ABAC, object-level ACLs, tenant isolation, PEP/PDP/PIP, auditing, and access vulnerability testing.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Phân biệt nghĩa vụ tài liệu hóa governance và nghĩa vụ thực thi trả về từ policy engine.
-2. Xác định hồ sơ tối thiểu cho policy, role, grant, ACL, exception và thay đổi nhạy cảm.
-3. Gắn đúng owner, scope, version, approval, evidence và decision audit với từng policy.
-4. Thiết kế gate không cho publish/cấp quyền khi tài liệu bắt buộc còn thiếu.
-5. Quản lý lịch sử, tính toàn vẹn, retention và quyền truy cập bằng chứng.
-6. Viết kiểm thử âm tính chứng minh thiếu tài liệu hoặc approval không gây side effect.
-7. Phát hiện drift giữa tài liệu, code và policy thực sự được thực thi.
+1. Distinguish governance documentation obligations from execution obligations returned by a policy engine.
+2. Identify minimal records required for policies, roles, grants, ACLs, exceptions, and sensitive changes.
+3. Bind owners, scope, versions, approvals, evidence, and decision audits to each policy.
+4. Design gates blocking publish/granting when mandatory documentation is missing.
+5. Manage history, integrity, retention, and access control over evidence.
+6. Write negative tests proving missing documentation or approvals produce no side effects.
+7. Detect drift between documentation, code, and actually enforced policies.
 
-## 2. Hai nghĩa khác nhau của obligation
+## 2. Two distinct meanings of "obligation"
 
-Thuật ngữ **obligation** trong hệ thống phân quyền có thể chỉ hai việc:
+In authorization systems, **obligation** can refer to two different things:
 
-| Nghĩa | Nội dung | Ví dụ |
+| Meaning | Content | Example |
 | --- | --- | --- |
-| **Documentation obligation** ở tầng governance | Hồ sơ/giải trình bắt buộc trong vòng đời policy | Không publish thay đổi role.admin nếu thiếu approval |
-| **Decision obligation** ở tầng thực thi | Hành động PEP/workflow phải thực hiện khi PDP đưa ra quyết định | ALLOW nhưng bắt buộc ghi audit hoặc che trường nhạy cảm |
+| **Documentation obligation** (governance layer) | Mandatory records/justification in the policy lifecycle | Block publishing `role.admin` changes without approval |
+| **Decision obligation** (enforcement layer) | Action PEP/workflow must execute alongside a PDP decision | ALLOW yet mandate audit logging or sensitive-field redaction |
 
-Hai tầng có thể liên kết, nhưng **không đồng nhất**. Không phải mọi policy engine đều hỗ trợ một loại output tên `obligations`; nhiều hệ thống kiểm tra bằng chứng trong workflow hoặc service logic riêng.
+The two layers can connect, yet **are not identical**. Not every policy engine supports an output field named `obligations`; many systems verify evidence in separate workflow or service logic.
 
-Một output PDP *minh họa*:
+An *illustrative* PDP output:
 
 ~~~json
 {
@@ -58,77 +58,77 @@ Một output PDP *minh họa*:
 }
 ~~~
 
-Nếu obligation là bắt buộc, PEP không được bỏ qua khi thực thi. Nếu cần bảo đảm một audit event bền vững, có thể ghi vào transactional outbox cùng transaction của thay đổi quyền; publisher giao tới audit sink sau commit và phải có retry/giám sát. **Có outbox bền vững không đồng nghĩa audit sink đã nhận event ngay lập tức**.
+When an obligation is mandatory, the PEP must not ignore it during enforcement. To guarantee durable audit events, write to a transactional outbox in the same transaction as the permission change; a publisher delivers to the audit sink post-commit with retries and monitoring. **Having a durable outbox does not mean the audit sink received the event immediately**.
 
-Nếu nghĩa vụ là che field trong response, phải che **trước khi trả dữ liệu**, không thể ghi một event async rồi coi đã hoàn thành.
+If an obligation requires redacting fields in a response, redact **before returning data**—never emit an async event and treat it as complete.
 
-## 3. Nguồn xác định nghĩa vụ tài liệu hóa
+## 3. Sources defining documentation obligations
 
-Không có một danh sách cố định bắt buộc cho mọi tổ chức. Nghĩa vụ có thể xuất phát từ:
+There is no single fixed checklist mandatory for every organization. Obligations may derive from:
 
-- Quy định quản trị và kiểm soát thay đổi nội bộ.
-- Chính sách phân loại dữ liệu và quyết định của data owner.
-- Hợp đồng, cam kết với khách hàng hoặc audit scope.
-- Yêu cầu pháp luật/ngành áp dụng cho sản phẩm và khu vực cụ thể.
-- Risk assessment đối với role admin, export, thay đổi ACL, truy cập khẩn cấp.
-- Chính contract kỹ thuật của hệ thống policy administration.
+- Internal governance and change-control regulations.
+- Data classification policies and data owner decisions.
+- Contracts, customer commitments, or audit scopes.
+- Laws/industry standards applicable to specific products and regions.
+- Risk assessments for admin roles, exports, ACL edits, and emergency access.
+- Technical contracts of the policy administration system itself.
 
-Vì vậy, cần một **documentation requirement matrix** được phê duyệt, không khẳng định mọi trường hoặc mọi thời hạn retention đều bắt buộc theo một chuẩn chung.
+Therefore, maintain an approved **documentation requirement matrix** rather than claiming every field or retention period is mandated by one universal standard.
 
-| Thay đổi | Hồ sơ thường cần | Cơ chế phê duyệt minh họa |
+| Change | Typical records needed | Illustrative approval mechanism |
 | --- | --- | --- |
-| Cập nhật mô tả không thay semantics | Revision, author, rationale | Chủ tài liệu |
-| Thêm permission đọc nội bộ | Policy scope, impact, positive/negative tests | Policy owner |
-| Mở quyền export nhạy cảm | Risk assessment, data owner, test, rollback | Data owner + security reviewer |
-| Gán admin trong tenant | Subject, tenant, role, lý do, thời hạn | Authority của tenant |
-| Mở quyền platform-wide | Phạm vi, tách nhiệm vụ, test security | Người có authority cấp platform |
-| Break-glass | Incident, scope, expiry, monitoring, review | Quy trình emergency được duyệt |
-| Thu hồi quyền | Actor, target, thời điểm, outcome, audit | Theo thẩm quyền và policy |
+| Description edit with unchanged semantics | Revision, author, rationale | Document owner |
+| Add internal read permission | Policy scope, impact, positive/negative tests | Policy owner |
+| Open sensitive export permission | Risk assessment, data owner, tests, rollback | Data owner + security reviewer |
+| Assign tenant admin | Subject, tenant, role, justification, duration | Tenant authority |
+| Open platform-wide permission | Scope, separation of duties, security tests | Platform-level authority |
+| Break-glass | Incident, scope, expiry, monitoring, review | Approved emergency process |
+| Revoke permission | Actor, target, timestamp, outcome, audit | Per authority and policy |
 
-Đây là ví dụ thiết kế, không thay thế quy định thực tế của tổ chức.
+These are design examples, not substitutes for actual organizational regulations.
 
-## 4. Bản đồ hồ sơ cần liên kết
+## 4. Map of linked records
 
-Một hệ thống phân quyền có thể cần các loại tài liệu sau:
+An authorization system may require the following record types:
 
-| Loại | Mục đích | Khóa tham chiếu |
+| Type | Purpose | Reference key |
 | --- | --- | --- |
-| Policy specification | Rule, target, effect, condition và phạm vi | `policy_id`, `policy_version` |
-| Permission catalog | Action và resource type được phép | `permission_id` |
-| Role catalog | Vai trò và mapping permission | `role_id`, `role_revision` |
-| Data classification | Độ nhạy cảm và data owner | `resource_type`, classification |
-| Grant/assignment record | Ai được cấp role/ACL, trong scope nào | `grant_id` |
-| Change request | Lý do, base version, diff, impact | `change_id` |
-| Approval evidence | Người duyệt, thẩm quyền, digest | `approval_id` |
-| Test evidence | Bộ test và build/policy được test | `test_run_id`, digest |
-| Deployment evidence | Version/digest active trên target | `bundle_id`, `target_id` |
-| Decision audit | Quyết định và outcome thực tế | `decision_id`, request ID |
-| Exception/break-glass | Thẩm quyền vượt lệ thường và expiry | `exception_id` |
-| Review/incident | Hậu kiểm và remediation | `review_id`, `incident_id` |
+| Policy specification | Rules, targets, effects, conditions, and scope | `policy_id`, `policy_version` |
+| Permission catalog | Permitted actions and resource types | `permission_id` |
+| Role catalog | Roles and permission mappings | `role_id`, `role_revision` |
+| Data classification | Sensitivity level and data owner | `resource_type`, `classification` |
+| Grant/assignment record | Who holds which role/ACL, in which scope | `grant_id` |
+| Change request | Rationale, base version, diff, impact | `change_id` |
+| Approval evidence | Approvers, authority, digest | `approval_id` |
+| Test evidence | Test suites and tested build/policy | `test_run_id`, `digest` |
+| Deployment evidence | Active version/digest on targets | `bundle_id`, `target_id` |
+| Decision audit | Decisions and real outcomes | `decision_id`, `request_id` |
+| Exception/break-glass | Exception authority and expiry | `exception_id` |
+| Review/incident | Post-review and remediation | `review_id`, `incident_id` |
 
-Hồ sơ có thể nằm ở Git, IAM, change management, CI, policy registry hoặc audit store. Điều quan trọng là **tham chiếu bền vững, version rõ và kiểm soát truy cập**. Một URL tới ticket có thể thay đổi; với bằng chứng quan trọng, cần snapshot/digest hoặc lưu trữ đáp ứng yêu cầu integrity.
+Records may reside in Git, IAM, change management, CI, policy registries, or audit stores. What matters is **durable references, clear versioning, and access control**. Ticket URLs can change; for critical evidence, preserve snapshots/digests or storage meeting integrity requirements.
 
-## 5. Mô tả policy theo subject – action – resource – context
+## 5. Describing policies via subject – action – resource – context
 
-Một policy specification tốt phải trả lời:
+A sound policy specification must answer:
 
-- **Subject:** user hoặc workload identity nào; role/group, trạng thái account, membership.
-- **Action:** tên permission có nghĩa cụ thể, ví dụ `document.read`, `document.export`, `role.assign`.
-- **Resource:** loại đối tượng, tenant, owner, ACL, classification và quan hệ parent–child.
-- **Context:** assurance, giờ truy cập, session, thiết bị, risk, purpose và thời hạn grant.
-- **Effect và kết hợp rule:** ALLOW, DENY, default deny, deny-overrides hay cơ chế khác.
-- **Dữ kiện:** đến từ PIP nào, freshness và hành vi khi missing/error.
-- **Enforcement:** API, service, repository, worker, export, download và thời điểm commit.
-- **Obligations:** audit, masking, approval, transaction confirmation hoặc step-up.
-- **Governance:** owner, approver, version, test, rollback, review date.
+- **Subject:** which user or workload identity; role/group, account status, membership.
+- **Action:** concrete meaningful permission name, e.g., `document.read`, `document.export`, `role.assign`.
+- **Resource:** object type, tenant, owner, ACL, classification, and parent–child relationships.
+- **Context:** assurance, access hours, session, device, risk, purpose, and grant duration.
+- **Effect and rule combination:** ALLOW, DENY, default deny, deny-overrides, or other mechanism.
+- **Facts:** which PIP provides them, freshness, and behavior on missing/error.
+- **Enforcement:** API, service, repository, worker, export, download, and commit timing.
+- **Obligations:** auditing, masking, approvals, transaction confirmation, or step-up.
+- **Governance:** owner, approvers, version, tests, rollback, review date.
 
-Nếu mô tả chỉ ghi “Admin có mọi quyền” nhưng không nói **admin của tenant hay platform**, tài liệu chưa đủ để review ranh giới quyền.
+If a spec merely says "Admin has all permissions" without stating **tenant admin or platform admin**, documentation is insufficient to review permission boundaries.
 
-Không dùng một câu mô tả user-facing thay thế contract kỹ thuật. Reviewer phải biết rule áp dụng cho **đúng subject, action, resource và context** nào.
+Never use a user-facing summary sentence in place of a technical contract. Reviewers must know **exactly which subject, action, resource, and context** each rule governs.
 
-## 6. Mẫu YAML hồ sơ governance
+## 6. Sample governance YAML record
 
-Đây là **DSL hồ sơ minh họa**, không phải schema policy engine chính thức:
+This is an **illustrative documentation DSL**, not a formal policy engine schema:
 
 ~~~yaml
 documentation_schema: 1
@@ -187,32 +187,32 @@ review:
   exceptions: []
 ~~~
 
-Các định danh, digest và mốc thời gian chỉ là ví dụ. YAML này **không phải bằng chứng runtime đã thực thi đúng**: cần liên kết tới policy bundle thật, test report thật và trạng thái activation của PEP/PDP.
+Identifiers, digests, and timestamps are examples only. This YAML is **not proof of accurate runtime enforcement**: link it to real policy bundles, real test reports, and PEP/PDP activation states.
 
-Tài liệu có thể mô tả *intent* và evidence; policy engine quyết định; PEP thực thi. Không được giả định ba phần tự đồng bộ chỉ vì dùng chung tên `policy_id`.
+Documentation describes *intent* and evidence; the policy engine decides; the PEP enforces. Never assume the three stay in sync simply by sharing a `policy_id` name.
 
-## 7. RBAC documentation: permission và role cần có nghĩa cụ thể
+## 7. RBAC documentation: Permissions and roles need concrete meanings
 
-Một catalog role nên có:
+A role catalog should capture:
 
-| Thuộc tính | Ví dụ | Tại sao cần |
+| Attribute | Example | Why it is needed |
 | --- | --- | --- |
-| Role ID | `TENANT_REPORT_EDITOR` | Tránh nhầm với global admin |
-| Scope | Tenant | Chặn quyền vượt tenant |
-| Permissions | `report.read`, `report.update_draft` | Xác định rõ từng action |
-| Eligibility | User ACTIVE có membership | Ngăn cấp cho subject không hợp lệ |
-| Restrictions | Không tự cấp role, không export sensitive | Giới hạn vai trò |
-| Grant authority | Tenant admin có `role.assign` phù hợp | Xác minh người cấp |
-| Owner/version | Data owner, role revision | Truy vết mapping thay đổi |
-| Review trigger | Khi quyền mở rộng hoặc role không còn dùng | Hỗ trợ tái chứng nhận |
+| Role ID | `TENANT_REPORT_EDITOR` | Avoid confusion with global admin |
+| Scope | Tenant | Prevent cross-tenant permissions |
+| Permissions | `report.read`, `report.update_draft` | Specify every action clearly |
+| Eligibility | ACTIVE user with membership | Block granting to invalid subjects |
+| Restrictions | No role self-grant, no sensitive export | Bound the role |
+| Grant authority | Tenant admin with proper `role.assign` | Verify the grantor |
+| Owner/version | Data owner, role revision | Trace mapping changes |
+| Review trigger | When rights expand or role goes unused | Support recertification |
 
-Role `ADMIN` trong tenant Acme không đồng nghĩa role `ADMIN` ở Beta hoặc admin toàn hệ thống. Cần ghi namespace/scope, quyền cấp thêm quyền, điều kiện thu hồi và inheritance.
+Role `ADMIN` in tenant Acme does not equal `ADMIN` in Beta or system-wide admin. Document namespaces/scopes, delegation permissions, revocation conditions, and inheritance.
 
-Thay đổi role-to-permission mapping có thể ảnh hưởng **mọi subject đang sở hữu role**, dù không tạo grant mới. Change documentation phải nêu blast radius và kiểm thử negative cases tương ứng.
+Changing a role-to-permission mapping can affect **every subject holding that role**, even without creating new grants. Change documentation must detail blast radius and corresponding negative tests.
 
-## 8. ABAC documentation: dữ kiện và ngữ nghĩa
+## 8. ABAC documentation: Facts and semantics
 
-ABAC cần mô tả các thuộc tính theo kiểu, nguồn tin cậy và freshness:
+ABAC must document attributes by type, trusted source, and freshness:
 
 ~~~text
 allowRead =
@@ -221,40 +221,40 @@ allowRead =
     AND context.session_assurance >= resource.required_assurance
 ~~~
 
-| Thuộc tính | Kiểu | Source of truth | Thiếu hoặc lỗi |
+| Attribute | Type | Source of truth | Missing or error |
 | --- | --- | --- | --- |
-| `subject.clearance_rank` | Integer/rank | IAM/profile service | ERROR; không tự cấp quyền |
-| `resource.classification_rank` | Integer/rank | Resource DB | ERROR; không mặc định public |
-| `resource.tenant_id` | Tenant ID | Resource repository | ERROR/404 theo contract |
-| `subject.membership_state` | Enum | Tenant membership service | DENY/ERROR theo nguyên nhân |
-| `context.session_assurance` | Enum/rank | AuthN/session service | Không đạt hoặc ERROR |
-| `context.now` | UTC timestamp | Server clock | Không tin client time |
+| `subject.clearance_rank` | Integer/rank | IAM/profile service | ERROR; never auto-grant |
+| `resource.classification_rank` | Integer/rank | Resource DB | ERROR; never default public |
+| `resource.tenant_id` | Tenant ID | Resource repository | ERROR/404 per contract |
+| `subject.membership_state` | Enum | Tenant membership service | DENY/ERROR per cause |
+| `context.session_assurance` | Enum/rank | AuthN/session service | Unmet or ERROR |
+| `context.now` | UTC timestamp | Server clock | Never trust client time |
 
-Một condition như “chỉ thiết bị đáng tin được export” phải nói **ai xác nhận thiết bị**, freshness bao lâu và khi dịch vụ không sẵn sàng phải xử lý ra sao. Để tránh sai kiểu, không so `HIGH` với `MEDIUM` theo thứ tự chữ cái; dùng rank đã định nghĩa.
+A condition like "only trusted devices may export" must state **who attests the device**, freshness bounds, and handling when that service is unavailable. To avoid type bugs, never compare `"HIGH"` vs. `"MEDIUM"` alphabetically; use defined numeric ranks.
 
-Các thuộc tính từ request body như `isOwner=true` hoặc `tenantId=beta` là ý định do client cung cấp, không tự trở thành fact đáng tin cho policy.
+Attributes from request bodies such as `isOwner=true` or `tenantId=beta` are client-supplied intent, never trusted facts for policy evaluation.
 
-## 9. Tài liệu ACL cấp đối tượng và tenant isolation
+## 9. Object-level ACL and tenant isolation documentation
 
-Ví dụ An thuộc tenant Acme, có role REPORT_VIEWER, được chia sẻ report-41 nhưng không được xem report-42 của Bình. Một policy chỉ ghi “REPORT_VIEWER đọc report” có thể bỏ qua ACL.
+For example, An belongs to tenant Acme, holds `REPORT_VIEWER`, and is shared on `report-41` yet barred from Bob's `report-42`. A doc stating only "`REPORT_VIEWER` reads reports" overlooks ACLs.
 
-Hồ sơ nên nêu:
+Documentation should specify:
 
-1. Owner có được cấp quyền tự động không và bị giới hạn bởi điều kiện nào?
-2. ACL có thể cấp những action nào; có phân biệt read, update, delete và export?
-3. Grant có scope, approver, expiry và revocation revision nào?
-4. Tenant membership có luôn là guard bắt buộc?
-5. Thừa kế quyền từ project/folder hoạt động thế nào?
-6. Resource chuyển owner/classification/tenant thì quyền được đánh giá lại thế nào?
-7. API search, list, attachment, export và background worker có dùng cùng rule không?
+1. Does the owner receive automatic rights, and what conditions bound them?
+2. Which actions can ACLs grant; do they distinguish read, update, delete, and export?
+3. What scope, approvers, expiration, and revocation revisions govern grants?
+4. Is tenant membership always a mandatory guard?
+5. How does permission inheritance work from projects/folders?
+6. When a resource changes owner/classification/tenant, how are permissions re-evaluated?
+7. Do search, list, attachment, export APIs and background workers apply the exact same rules?
 
-Ví dụ viết điều kiện sai:
+Example of writing a flawed condition:
 
 ~~~text
 allow = isOwner OR (hasRole("VIEWER") AND sameTenant)
 ~~~
 
-Nếu resource ở tenant khác nhưng isOwner đúng, nhánh OR có thể bỏ qua tenant. Một cách viết rõ ràng hơn:
+If the resource belongs to another tenant while `isOwner` evaluates true, the `OR` branch can bypass the tenant check. A clearer formulation:
 
 ~~~text
 allow =
@@ -267,23 +267,23 @@ allow =
     )
 ~~~
 
-Đây là policy minh họa, trong đó owner/ACL có thể độc lập cấp quyền đọc. Nếu role permission là điều kiện bắt buộc cho tất cả, phải đưa nó ra ngoài OR. Nghĩa vụ tài liệu hóa phải làm rõ **ý định kết hợp** chứ không chỉ liệt kê tên các thuộc tính.
+This is an illustrative policy where owner/ACL independently grant read access. If role permission is mandatory for everyone, pull it outside the `OR`. Documentation obligations must clarify **combining intent**, not merely list attribute names.
 
-## 10. Ghi rõ PEP, PDP, PIP và đường thực thi
+## 10. Documenting PEP, PDP, PIP, and execution paths
 
-Một rule được tài liệu hóa đúng nhưng có endpoint không gọi rule vẫn gây lỗ hổng. Vì vậy, hồ sơ enforcement cần chỉ rõ:
+A properly documented rule still leaves a vulnerability if an endpoint skips calling it. Therefore, enforcement documentation must pinpoint:
 
-- **PEP:** nơi thực thi quyết định, ví dụ API handler, service, worker, repository.
-- **PDP:** evaluator hoặc policy service, version nào và ngữ nghĩa ERROR.
-- **PIP:** membership, role, ACL, classification, resource state đến từ đâu.
-- **Propagation:** downstream service nhận delegated identity và tenant context ra sao.
-- **Cache:** key, TTL, version/revision, invalidation và mức nhất quán.
-- **Audit:** nơi ghi decision và business outcome, ai có quyền đọc.
-- **Fallback:** khi PDP/PIP lỗi, request có fail closed không?
+- **PEP:** where decisions execute, e.g., API handler, service, worker, repository.
+- **PDP:** evaluator or policy service, which version, and ERROR semantics.
+- **PIP:** where membership, roles, ACLs, classification, and resource state come from.
+- **Propagation:** how downstream services receive delegated identity and tenant context.
+- **Cache:** keys, TTL, version/revision, invalidation, and consistency bounds.
+- **Audit:** where decisions and business outcomes are logged, and who may read them.
+- **Fallback:** when PDP/PIP fail, do requests fail closed?
 
 ~~~mermaid
 flowchart TD
-  A[API hoặc worker] --> B[Authentication]
+  A[API or worker] --> B[Authentication]
   B --> C[Resolve subject tenant resource]
   C --> D[PIP membership role ACL attributes]
   D --> E[PDP evaluate policy version]
@@ -296,20 +296,20 @@ flowchart TD
   I --> J
 ~~~
 
-Điều quan trọng là **liệt kê mọi entry point**: REST, GraphQL, gRPC, export, search, download, message consumer, CLI admin và tác vụ nền. Ghi “authorization được kiểm tra” mà không nêu endpoint/PEP cụ thể thường chưa đủ làm bằng chứng.
+Crucially, **enumerate every entry point**: REST, GraphQL, gRPC, exports, search, downloads, message consumers, admin CLIs, and background tasks. Stating "authorization is checked" without naming specific endpoints/PEPs is usually insufficient evidence.
 
-## 11. Documentation gate cho thay đổi quyền
+## 11. Documentation gates for permission changes
 
-Các hành động có thể cần justification và bằng chứng trước khi thực hiện:
+Actions that may require justification and evidence prior to execution:
 
-- Cấp role admin hoặc role có quyền tự cấp thêm quyền.
-- Publish policy mở rộng ALLOW hoặc đổi cách kết hợp rule.
-- Chia sẻ object nhạy cảm ra ngoài nhóm hoặc tenant.
-- Export dữ liệu nhạy cảm ngoài workflow chuẩn.
-- Thay classification, owner hoặc khả năng truy cập tệp.
-- Tạo exception/cross-tenant support access.
+- Granting admin roles or roles capable of self-granting further privileges.
+- Publishing policies that broaden `ALLOW` or alter rule-combining semantics.
+- Sharing sensitive objects outside a group or tenant.
+- Exporting sensitive data outside standard workflows.
+- Changing file classification, owner, or accessibility.
+- Creating exceptions or cross-tenant support access.
 
-Một predicate minh họa:
+An illustrative predicate:
 
 ~~~text
 canPublish(subject, candidate, context) =
@@ -323,19 +323,19 @@ canPublish(subject, candidate, context) =
     AND requiredEvidenceComplete(candidate.change_id)
 ~~~
 
-`requiredEvidenceComplete` phải kiểm tra hồ sơ **đã xác minh**. Không tin flag `documented=true` hay URL approval do client tự khai.
+`requiredEvidenceComplete` must inspect **verified** records. Never trust a `documented=true` flag or client-supplied approval URL.
 
-Một workflow có thể là:
+A workflow might look like:
 
 ~~~text
 PROPOSED -> VALIDATED -> DOCUMENTED -> APPROVED -> PUBLISHED
 ~~~
 
-Nếu thiếu tài liệu bắt buộc, giữ trạng thái `PENDING_DOCUMENTATION`/`VALIDATION_FAILED` theo contract. Không publish trước rồi chỉ nhắc người tạo cập nhật sau khi chính sách quy định tài liệu là điều kiện tiên quyết.
+If mandatory docs are missing, hold in `PENDING_DOCUMENTATION`/`VALIDATION_FAILED` per contract. Never publish first and merely remind the author to update docs later when policy makes documentation a prerequisite.
 
-## 12. Obligations runtime và thứ tự thực thi
+## 12. Runtime obligations and execution order
 
-Một số engine hỗ trợ decision kèm obligation:
+Some engines attach obligations to decisions:
 
 ~~~text
 decision: ALLOW
@@ -345,52 +345,52 @@ obligations:
   - attach_approval_reference
 ~~~
 
-Cần phân biệt bốn loại:
+Distinguish four categories:
 
-| Loại | Thời điểm | Hành vi khi không thể thực hiện |
+| Category | Timing | Behavior if unachievable |
 | --- | --- | --- |
-| Precondition | Trước authorize/commit | Không cho action |
-| Synchronous mandatory obligation | Trước khi trả response hoặc commit | Dừng, trả lỗi hoặc rollback |
-| Durable post-commit obligation | Ghi outbox cùng transaction, xử lý sau | Commit chỉ khi đã ghi durable obligation |
-| Advice/optional telemetry | Theo khả năng | Không coi là nghĩa vụ bảo mật |
+| Precondition | Before authorize/commit | Block action |
+| Synchronous mandatory obligation | Before returning response or committing | Halt, return error, or roll back |
+| Durable post-commit obligation | Write outbox in transaction, process later | Commit only if durable obligation writes |
+| Advice/optional telemetry | Best-effort | Not treated as a security obligation |
 
-Ví dụ, việc che field bắt buộc phải được hoàn tất **trước khi trả object**. Một audit event có thể được bảo đảm bằng transactional outbox; nhưng khi hợp đồng yêu cầu audit sink đã nhận trước khi xử lý, outbox async không đáp ứng yêu cầu đó.
+For instance, mandatory field redaction must finish **before returning the object**. An audit event may be guaranteed via a transactional outbox; however, if the contract requires the audit sink to receive it prior to processing, an async outbox does not satisfy that requirement.
 
-Nếu PDP trả ALLOW cùng obligation bắt buộc mà PEP không hiểu, PEP không được coi đó là một ALLOW vô điều kiện. Tài liệu contract phải ghi rõ ai thực thi obligation và cách xác minh.
+If the PDP returns `ALLOW` with a mandatory obligation the PEP does not understand, the PEP must not treat it as an unconditional `ALLOW`. Contract documentation must state who enforces obligations and how that is verified.
 
-## 13. Change request: tài liệu trước và sau publish
+## 13. Change requests: Pre- and post-publish documentation
 
-**Trước thay đổi** nên có:
+**Pre-change** should include:
 
 - Policy ID, base version, scope, owner.
-- Động cơ nghiệp vụ, ticket và actor.
-- Semantic diff các rule, permission, grant, ACL.
-- Tập subject/action/resource bị ảnh hưởng, đặc biệt các chuyển DENY → ALLOW.
-- Risk assessment: cross-tenant, privilege escalation, IDOR, field leak, TOCTOU.
-- Bộ positive/negative tests và nguồn test result.
-- Review/approval, digest, rollout/rollback plan.
+- Business driver, ticket, and actor.
+- Semantic diff of rules, permissions, grants, ACLs.
+- Affected subject/action/resource sets, especially `DENY → ALLOW` transitions.
+- Risk assessment: cross-tenant, privilege escalation, IDOR, field leaks, TOCTOU.
+- Positive/negative test suite and test result source.
+- Reviews/approvals, digest, rollout/rollback plan.
 
-**Sau thay đổi** cần:
+**Post-change** needs:
 
-- Bundle ID/digest/version thực sự được publish.
-- Target/region/PEP/PDP đã activate, mốc thời gian.
-- Kết quả canary, smoke test và kiểm thử sau deploy.
-- Sự cố, drift, exception và remediation.
-- Owner tiếp nhận vận hành và thời điểm review tiếp theo.
+- Actually published bundle ID/digest/version.
+- Targets/regions/PEPs/PDPs activated and timestamps.
+- Canary, smoke-test, and post-deploy verification results.
+- Incidents, drift, exceptions, and remediation.
+- Receiving operational owner and next review date.
 
-**Approved không đồng nghĩa published; published không đồng nghĩa active.** Hồ sơ không được ghi “đã hoàn tất” khi các PDP bắt buộc còn chạy version cũ mà quy trình yêu cầu rollout đồng bộ.
+**Approved does not mean published; published does not mean active.** Never mark records "completed" while mandatory PDPs still run an old version if synchronous rollout is required.
 
-## 14. Approval phải gắn với đúng candidate digest
+## 14. Approvals must bind to the exact candidate digest
 
-Một lỗi thường gặp:
+A common flaw:
 
 ~~~text
-09:00 Reviewer phê duyệt candidate A.
-09:05 Author sửa candidate thành B, mở thêm role.assign.
-09:06 Pipeline publish B bằng approval dành cho A.
+09:00 Reviewer approves candidate A.
+09:05 Author edits candidate to B, adding role.assign.
+09:06 Pipeline publishes B using the approval meant for A.
 ~~~
 
-Nếu approval chỉ gắn policy ID hoặc tên file, người duyệt không thật sự phê duyệt nội dung triển khai. Do đó cần gắn **approval + candidate digest + base version + scope + change ID**.
+If approval binds only to a policy ID or filename, reviewers did not actually approve the deployed content. Bind **approval + candidate digest + base version + scope + change ID**.
 
 ~~~mermaid
 flowchart TD
@@ -404,25 +404,25 @@ flowchart TD
   H --> I[Audit and verify activation]
 ~~~
 
-Bất kỳ sửa đổi nào làm đổi candidate digest phải khiến approval cũ không được tái dùng, trừ khi có workflow duyệt lại rõ ràng. Test report cũng phải gắn với đúng source/policy version.
+Any edit changing the candidate digest must prevent reusing prior approvals unless an explicit re-approval workflow occurs. Test reports must also bind to the exact source/policy version.
 
-Hash giúp ràng buộc nội dung, nhưng không tự xác minh người duyệt, scope hay tính toàn vẹn kho lưu approval.
+Hashes bind content integrity, yet do not independently verify approvers, scopes, or approval-store integrity.
 
-## 15. Separation of duties và authority của reviewer
+## 15. Separation of duties and reviewer authority
 
-Hồ sơ approval phải được **ủy quyền và kiểm chứng**, không chỉ có tên một người trong ticket.
+Approval records must be **authorized and verified**, not merely a name typed in a ticket.
 
-Một số nguyên tắc:
+Core principles:
 
-- Người đề xuất không tự phê duyệt thay đổi nhạy cảm nếu workflow yêu cầu maker-checker.
-- Tenant admin Acme không có thẩm quyền duyệt policy Beta hoặc global.
-- Data owner nên có thẩm quyền trên loại dữ liệu mà thay đổi ảnh hưởng.
-- Approval có trạng thái ACTIVE, không revoked/expired tại mốc cần kiểm tra.
-- Reviewer nhìn thấy đúng diff, impact, test và digest.
-- Pipeline service account không tự có quyền publish mọi chính sách.
-- Quyền phê duyệt cũng cần audit và review theo scope.
+- Proposers do not self-approve sensitive changes when workflows require maker-checker.
+- Tenant Acme admin lacks authority to approve Beta or global policies.
+- Data owners should hold authority over the data category affected by the change.
+- Approvals are in `ACTIVE` status, neither revoked nor expired at check time.
+- Reviewers inspect accurate diffs, impacts, tests, and digests.
+- Pipeline service accounts cannot arbitrarily publish any policy.
+- Approval permissions themselves require scoped auditing and reviews.
 
-Ví dụ:
+Example:
 
 ~~~text
 canApproveChange(actor, change) =
@@ -433,11 +433,11 @@ canApproveChange(actor, change) =
     AND change.candidate_digest == change.reviewed_digest
 ~~~
 
-Đây là một **quyết định authorization** đối với chính workflow governance. Nếu thiếu evidence hoặc người duyệt không đúng scope, không được “bỏ qua cho nhanh”.
+This is an **authorization decision** over the governance workflow itself. If evidence is missing or the reviewer lacks scope, never "skip it for speed."
 
-## 16. Grant record và role assignment
+## 16. Grant records and role assignments
 
-Hồ sơ cấp quyền cần gắn đúng **subject, tenant, role/action, resource scope, thời gian và actor**.
+Privilege-grant records must bind exact **subject, tenant, role/action, resource scope, duration, and actor**.
 
 ~~~json
 {
@@ -456,24 +456,24 @@ Hồ sơ cấp quyền cần gắn đúng **subject, tenant, role/action, resour
 }
 ~~~
 
-Các ID ở đây là ví dụ giả. Không dùng ticket status như nguồn duy nhất xác định grant còn hiệu lực; runtime phải hỏi source of truth, kiểm tra membership, expiry, revocation và role/ACL revision.
+These IDs are illustrative placeholders. Never use ticket status as the sole source determining whether a grant remains active; runtime must query the source of truth, checking membership, expiry, revocation, and role/ACL revisions.
 
-Khi thu hồi grant, ghi actor, lý do, thời điểm commit, phạm vi và kết quả cập nhật các PEP/cache theo consistency contract. Không xóa toàn bộ lịch sử nếu audit cần chứng minh quyền đã từng tồn tại.
+When revoking a grant, record actor, rationale, commit time, scope, and PEP/cache propagation results per consistency contract. Never delete all history when audits must prove a privilege once existed.
 
-## 17. Emergency exception và break-glass
+## 17. Emergency exceptions and break-glass
 
-Tình huống khẩn cấp đôi khi cần bỏ qua một số bước phê duyệt thông thường, nhưng không có nghĩa bỏ quản trị.
+Emergencies sometimes require bypassing routine approval steps, yet never abandoning governance.
 
-Một hồ sơ break-glass cần:
+A break-glass record needs:
 
-1. Incident ID và lý do cần truy cập khẩn cấp.
-2. Người yêu cầu và authority chấp nhận rủi ro.
-3. Action/resource/tenant scope được cấp.
-4. Giới hạn thời gian, điều kiện tự hết hạn và cách revoke.
-5. Step-up/high assurance nếu policy yêu cầu.
-6. Audit mức cao trong toàn bộ thời gian sử dụng.
-7. Hậu kiểm độc lập, bằng chứng thu hồi, incident closure.
-8. Biện pháp phòng ngừa lần sau.
+1. Incident ID and emergency access justification.
+2. Requester and risk-accepting authority.
+3. Granted action/resource/tenant scope.
+4. Time bounds, auto-expiration, and revocation mechanism.
+5. Step-up/high assurance if policy mandates.
+6. Elevated auditing across the entire usage period.
+7. Independent post-action review, revocation evidence, incident closure.
+8. Preventive measures for next time.
 
 ~~~text
 Exception EX-42
@@ -486,11 +486,11 @@ Exception EX-42
   Review: after incident closure
 ~~~
 
-Đây là thiết kế ví dụ. Nếu quy trình cho phép review sau thay vì approve trước, phải ghi rõ loại action được phép, giới hạn và thời điểm hậu kiểm. Không cấp một wildcard permanent admin để thay thế exception có scope.
+This is an illustrative design. If workflows allow post-review instead of pre-approval, specify allowed action classes, limits, and post-review deadlines. Never issue a permanent wildcard admin instead of a scoped exception.
 
-## 18. Version của tài liệu, policy, role và dữ kiện quyền
+## 18. Versioning of documentation, policies, roles, and entitlement facts
 
-Một quyết định runtime có thể phụ thuộc nhiều version:
+A single runtime decision can depend on multiple versions:
 
 ~~~text
 effective authorization:
@@ -502,9 +502,9 @@ effective authorization:
   session revision 4
 ~~~
 
-Documentation obligation cần cho phép truy ra **phiên bản tài liệu giải thích đúng snapshot đó**. Nếu chỉ lưu “policy hiện tại” có thể mất khả năng tái hiện quyết định cũ khi v13 đã thay thế v12.
+Documentation obligations must allow tracing the **exact documentation version explaining that snapshot**. Storing only "current policy" loses the ability to reproduce past decisions once v13 replaces v12.
 
-Ví dụ rollout:
+Rollout example:
 
 ~~~text
 Approved: policy v12, digest D12
@@ -517,11 +517,11 @@ Runtime:
 Rollout: PARTIAL, not VERIFIED
 ~~~
 
-Không dùng một flag `deployed=true` che giấu trạng thái từng target. Cần lưu version/digest thực tế và mốc activation. Nếu nhiều namespace/region, áp dụng đúng scope và kiểm tra khi node cũ quay lại.
+Never let a `deployed=true` flag hide per-target states. Store actual versions/digests and activation timestamps. Across multiple namespaces/regions, enforce proper scope and check returning legacy nodes.
 
-## 19. Documentation as code và CI gate
+## 19. Documentation as code and CI gates
 
-Lưu policy và tài liệu quản trị cùng Git có thể giúp review, nhưng cần kiểm tra thực tế:
+Keeping policies and governance docs together in Git aids review, yet requires real verification:
 
 ~~~text
 Pull request:
@@ -536,25 +536,25 @@ Pull request:
   -> Observe activation and audit
 ~~~
 
-Các kiểm tra tự động có ích:
+Useful automated checks:
 
-- Policy thiếu owner hoặc tenant scope.
-- Permission được dùng trong role nhưng không có catalog entry.
-- Rule ALLOW trên tài nguyên tenant nhưng thiếu tenant guard.
-- Thay đổi mở quyền không có negative tests.
-- Approval hoặc test artifact không khớp candidate digest.
-- Link evidence không tồn tại hoặc reviewer không có quyền truy cập.
-- Exception hết hạn nhưng runtime grant còn ACTIVE.
-- Policy v12 active nhưng tài liệu đang mô tả v11.
-- Một worker hoặc endpoint export không có PEP theo hồ sơ.
+- Policy missing mandatory owner or tenant scope.
+- Permission used in a role lacking a catalog entry.
+- `ALLOW` rule on tenant resources lacking a tenant guard.
+- Privilege-expanding change missing negative tests.
+- Approval or test artifact mismatching the candidate digest.
+- Evidence link broken or reviewer lacking access rights.
+- Expired exception whose runtime grant stays `ACTIVE`.
+- Policy v12 active while documentation describes v11.
+- A worker or export endpoint lacking a PEP documented in the spec.
 
-Nếu runtime còn cho phép chỉnh policy trực tiếp trong dashboard ngoài GitOps, documentation as code **chưa tự ngăn drift**; cần hạn chế đường thay đổi ngoài quy trình hoặc giám sát reconciliation.
+If runtime allows editing policies directly in a dashboard outside GitOps, documentation-as-code **does not prevent drift by itself**; restrict out-of-band edit paths or enforce reconciliation monitoring.
 
-## 20. Audit event khác với change documentation
+## 20. Audit events vs. change documentation
 
-**Change documentation** trả lời “vì sao và ai duyệt”. **Runtime audit** trả lời “thực tế đã xảy ra gì, kết quả nào”.
+**Change documentation** answers "why and who approved." **Runtime audit** answers "what actually happened and what was the outcome."
 
-Ví dụ audit cấp role:
+Example role-grant audit event:
 
 ~~~json
 {
@@ -573,69 +573,69 @@ Ví dụ audit cấp role:
 }
 ~~~
 
-Một ticket đánh dấu Done không chứng minh transaction đã commit. Tương tự, PDP trả ALLOW không chứng minh business action thành công. Nên phân biệt `authorization.decision` và `business.operation_outcome`, liên kết bằng request/trace ID.
+A ticket marked Done does not prove the transaction committed. Similarly, PDP returning `ALLOW` does not prove the business action succeeded. Separate `authorization.decision` and `business.operation_outcome`, linked by request/trace IDs.
 
-Đối với DENY/ERROR, ghi reason code nội bộ an toàn và không giả thành ALLOW hoặc COMMITTED. Khi policy yêu cầu che giấu sự tồn tại của tài nguyên, response client có thể trả 404 chung, nhưng audit nội bộ được phân quyền có thể ghi nguyên nhân thật.
+For `DENY`/`ERROR`, record safe internal reason codes and never disguise them as `ALLOW` or `COMMITTED`. When policy requires hiding resource existence, client responses may return generic 404s while access-controlled internal audits record the true cause.
 
-## 21. Bảo vệ bằng chứng và quyền riêng tư
+## 21. Protecting evidence and privacy
 
-Hồ sơ authorization có thể chứa identity, role nhạy cảm, tenant scope, ACL, incident và đường dẫn tới dữ liệu. Cần kiểm soát:
+Authorization records can reveal identities, sensitive roles, tenant scopes, ACLs, incidents, and data paths. Enforce:
 
-- Phân quyền đọc/sửa tài liệu theo owner, auditor, reviewer và scope tenant.
-- Quyền thay approval và xóa evidence phải tách khỏi người đề xuất khi cần.
-- Pseudonymization hoặc redaction trước khi chia sẻ rộng.
-- Không log/lưu access token thô, refresh token, password, OTP, private key hoặc signed URL còn hiệu lực.
-- Kiểm soát lịch sử chỉnh sửa và integrity.
-- Retention/deletion theo loại bằng chứng và yêu cầu áp dụng.
-- Audit cả việc truy cập hồ sơ nhạy cảm.
-- Bảo vệ backup, export và index tìm kiếm tài liệu.
+- Read/edit permissions per owner, auditor, reviewer, and tenant scope.
+- Separate approval-editing and evidence-deletion privileges from proposers where required.
+- Pseudonymization or redaction before broad sharing.
+- Never log/store raw access tokens, refresh tokens, passwords, OTPs, private keys, or live signed URLs.
+- Edit history tracking and integrity controls.
+- Retention/deletion per evidence type and applicable requirements.
+- Auditing reads of sensitive records as well.
+- Protecting backups, exports, and search indexes of docs.
 
-**Không cố định mọi hồ sơ phải giữ cùng một số năm.** Thời hạn phụ thuộc chính sách nội bộ, hợp đồng và pháp luật áp dụng, mục đích và loại dữ liệu.
+**Never fix the same retention period for every record.** Retention depends on internal policies, contracts, applicable laws, purpose, and data class.
 
-Hash/digest giúp kiểm tra nội dung có đổi hay không nếu nguồn lưu digest đáng tin; nó không tự chứng minh approval hợp lệ hoặc chống xóa. Với bằng chứng giá trị cao có thể cần append-only/WORM và kiểm soát quyền chuyên biệt.
+Hashes/digests verify whether content changed if the digest store is trusted; they do not inherently prove approvals were valid or prevent deletion. High-value evidence may require append-only/WORM storage and dedicated access controls.
 
-## 22. Kiểm soát tài liệu lỗi thời và policy drift
+## 22. Controlling stale documentation and policy drift
 
-Một số dấu hiệu drift:
+Signs of drift:
 
-- Catalog ghi `document.read` nhưng API thực tế cho export.
-- Role permission mapping đổi nhưng tài liệu role chưa cập nhật.
-- Approval mô tả v11, runtime đang chạy v12.
-- Exception hết hạn trên ticket nhưng grant chưa bị revoke.
-- Worker hoặc internal API bỏ qua bước field filtering.
-- Docs ghi fail closed nhưng PDP timeout làm fail open.
-- Tài liệu tenant isolation mâu thuẫn với query repository.
+- Catalog lists `document.read` while the API actually allows export.
+- Role permission mappings changed without updating role docs.
+- Approvals describe v11 while runtime executes v12.
+- Exception expired on the ticket yet the grant remains unrevoked.
+- A worker or internal API skips field filtering.
+- Docs state fail closed while PDP timeouts fail open.
+- Tenant isolation documentation contradicts repository queries.
 
-Phương pháp phát hiện:
+Detection methods:
 
-1. Thu thập version/digest đang active từ PEP/PDP.
-2. So với source bundle và hồ sơ đã approved.
-3. So role/permission/ACL runtime với catalog/grant records.
-4. Chạy negative tests trên API, worker, search và export.
-5. Đối chiếu exception ACTIVE với expiry/approval.
-6. Mở finding có owner, priority, deadline và biện pháp khắc phục.
-7. Ghi evidence reconciliation và xác nhận closure.
+1. Collect active versions/digests from PEPs/PDPs.
+2. Compare against source bundles and approved records.
+3. Reconcile runtime roles/permissions/ACLs against catalog/grant records.
+4. Run negative tests across APIs, workers, search, and exports.
+5. Reconcile `ACTIVE` exceptions against expirations/approvals.
+6. Open findings with owners, priorities, deadlines, and fixes.
+7. Record reconciliation evidence and verify closure.
 
-Không coi việc nhắc “cập nhật tài liệu” là đủ khi drift đang mở quyền. Các sai lệch nghiêm trọng cần chặn publish, revoke hoặc hạn chế action theo risk contract.
+Never treat a reminder to "update the docs" as sufficient when drift opens unauthorized permissions. Severe mismatches must block publishes, revoke access, or restrict actions per risk contract.
 
-## 23. Mức độ bắt buộc và hành vi khi lỗi
+## 23. Strictness levels and error behavior
 
-Không nên biến lỗi chính tả nhỏ thành outage, cũng không nên biến approval thiếu thành một cảnh báo không bắt buộc.
+Do not turn minor typos into outages, nor turn missing approvals into optional warnings.
 
-| Mức | Ví dụ | Hành vi |
+| Level | Example | Behavior |
 | --- | --- | --- |
-| Blocking documentation precondition | Thiếu approval/digest/scope cho policy nhạy cảm | Không publish |
-| Blocking runtime obligation | Không thực thi redaction hoặc step-up | Không trả dữ liệu/commit |
-| Durable post-commit | Ghi audit outbox cùng transaction | Không commit nếu ghi outbox bắt buộc thất bại |
-| Review required | Runbook thiếu phần hậu kiểm | Đưa vào backlog theo SLA, không giả đã review |
-| Advisory | Bổ sung ví dụ/sơ đồ | Không làm sai quyết định quyền |
-| Emergency exception | Quy trình cho phép hậu kiểm | Chỉ action/scope/thời hạn được duyệt |
+| Blocking documentation precondition | Missing approval/digest/scope for sensitive policy | Block publish |
+| Blocking runtime obligation | Failed redaction or step-up | Block response/commit |
+| Durable post-commit | Write audit outbox in same transaction | Abort commit if mandatory outbox fails |
+| Review required | Runbook lacks post-review section | Backlog within SLA; do not fake reviewed |
+| Advisory | Add examples/diagrams | Does not alter permission decisions |
+| Emergency exception | Process permits post-review | Strictly approved action/scope/duration |
 
-Nếu dịch vụ tài liệu lỗi, **policy publish** cần bằng chứng bắt buộc phải fail closed. Nhưng một API đọc tài liệu công khai không nhất thiết phải bị dừng chỉ vì ticket service đang down: phân biệt dependency của governance workflow và runtime request.
+If the documentation service fails, **policy publishes** requiring mandatory evidence must fail closed. Yet an API reading public documents need not fail simply because a ticketing service is down: separate governance-workflow dependencies from runtime request paths.
 
-## 24. Pseudocode TypeScript: publish có documentation gate
+## 24. TypeScript pseudocode: Publish with a documentation gate
 
-Ví dụ này là pseudocode minh họa, không phụ thuộc thư viện:
+This example is illustrative pseudocode independent of any library:
 
 ~~~typescript
 type PublishResult =
@@ -708,49 +708,49 @@ async function publishPolicy(
 }
 ~~~
 
-**Điểm cần lưu ý:**
+**Important caveats:**
 
-- Evidence nằm ở service khác có thể thay đổi giữa lúc đọc và commit; cần immutable snapshot, version/digest binding, coordination hoặc cơ chế nhất quán phù hợp.
-- Approval phải được kiểm tra bởi workflow có thẩm quyền; không chỉ tin trường người dùng cung cấp.
-- Transaction thực tế phải bảo đảm không commit từng phần nếu có conflict.
-- `PUBLISHED` không có nghĩa mọi PEP/PDP đã `ACTIVATED`. Rollout cần acknowledgement.
-- Outbox bảo đảm event bền vững khi được ghi trong transaction, còn publisher phải có retry/idempotency/monitoring.
-- Mọi thao tác administration vẫn cần tenant guard và separation of duties.
-- Không chạy mã giả này trực tiếp nếu chưa thiết kế API, transaction và error semantics cụ thể.
+- Evidence living in another service may mutate between read and commit; use immutable snapshots, version/digest bindings, coordination, or appropriate consistency mechanisms.
+- Approvals must be checked by an authoritative workflow; never trust user-supplied flags.
+- Real transactions must prevent partial commits on conflicts.
+- `PUBLISHED` does not mean every PEP/PDP has `ACTIVATED`. Rollouts need acknowledgements.
+- Outboxes guarantee durability when written in-transaction, while publishers need retries/idempotency/monitoring.
+- Every administrative action still needs tenant guards and separation of duties.
+- Never run this pseudocode directly without concrete API, transaction, and error semantics.
 
-## 25. Ma trận kiểm thử documentation obligation
+## 25. Testing matrix for documentation obligations
 
-Để test, tạo hai tenant Acme/Beta; actor proposer, reviewer, data owner, auditor; policy v11/v12; approval valid/expired/revoked; bundle digest khác nhau và một PIP/PDP có thể timeout.
+For testing, set up two tenants Acme/Beta; actors proposer, reviewer, data owner, auditor; policy v11/v12; valid/expired/revoked approvals; differing bundle digests; and a PIP/PDP capable of timing out.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Candidate có scope, test, evidence và approval hợp lệ | Đi tiếp theo workflow |
-| Thiếu owner hoặc action/resource scope bắt buộc | Validation fail |
-| Policy mở quyền nhưng thiếu negative test | Gate chặn |
-| Link ticket tồn tại nhưng không có evidence đáng tin | Không chấp nhận |
-| Approval của policy A dùng cho policy B | Reject |
-| Approved digest khác candidate | Reject |
-| Base version đã đổi sau review | Conflict/review lại |
-| Proposer tự duyệt khi yêu cầu maker-checker | Reject |
-| Approver đúng role nhưng không có scope tenant | Reject |
+| Candidate has valid scope, tests, evidence, and approval | Proceeds along workflow |
+| Missing mandatory owner or action/resource scope | Validation fails |
+| Policy opens permissions without negative tests | Gate blocks |
+| Ticket link exists without trusted evidence | Not accepted |
+| Approval for policy A reused on policy B | Reject |
+| Approved digest differs from candidate | Reject |
+| Base version changed after review | Conflict / re-review |
+| Proposer self-approves when maker-checker required | Reject |
+| Approver has right role but lacks tenant scope | Reject |
 | Approval expired/revoked | Reject |
-| Role grant thiếu justification hoặc expiry bắt buộc | Không cấp grant |
-| Admin Acme cấp quyền trên Beta | DENY, không side effect |
-| Exception hết hạn vẫn còn ACTIVE | Phát hiện và revoke theo contract |
-| Break-glass thiếu incident reference | Chặn hoặc đi đúng emergency workflow |
-| Policy publish nhưng PDP chưa activate | Không báo VERIFIED |
-| Outbox write bắt buộc thất bại | Không báo commit thành công |
-| Audit sink offline nhưng outbox đã commit | Retry/alert; không nói đã được sink nhận |
-| Evidence service timeout | Không fail open cho publish |
-| Runtime GET không phụ thuộc docs service | Không bị chặn vô cớ |
-| Evidence bị sửa sau approval | Không tái sử dụng approval cũ |
-| Test artifact từ commit khác | Reject nếu không đúng candidate |
-| Tài liệu chứa token thô | Security scan phát hiện |
-| API export không có PEP theo tài liệu | Integration test phát hiện |
-| DENY nhưng thao tác đã commit | Test thất bại nghiêm trọng |
-| Rollback tạo version mới | Lịch sử vẫn tái hiện được |
+| Role grant lacks mandatory justification or expiry | Grant not issued |
+| Acme admin grants permissions in Beta | DENY, no side effects |
+| Expired exception still marked ACTIVE | Detected and revoked per contract |
+| Break-glass lacks incident reference | Blocked or routed to proper emergency flow |
+| Policy published but PDP not yet activated | Not reported `VERIFIED` |
+| Mandatory outbox write fails | Do not report commit success |
+| Audit sink offline while outbox committed | Retry/alert; do not claim sink received it |
+| Evidence service times out | Do not fail open on publish |
+| Runtime GET does not depend on docs service | Not blocked unnecessarily |
+| Evidence altered post-approval | Old approval not reused |
+| Test artifact from a different commit | Reject if mismatched to candidate |
+| Doc contains raw tokens | Security scan detects |
+| Export API lacks PEP listed in docs | Integration test detects |
+| DENY returned yet mutation committed | Critical test failure |
+| Rollback creates new version | History stays reproducible |
 
-Các bất biến:
+Invariants:
 
 ~~~text
 assert publish_implies_required_evidence_is_verified
@@ -765,15 +765,15 @@ assert revoked_or_stale_approval_cannot_publish
 assert documentation_does_not_replace_runtime_authorization
 ~~~
 
-Nên có controlled clock để test expiry, integration tests qua API thật, fault injection cho evidence/outbox, concurrency test khi candidate đổi giữa approve và publish, và test tenant isolation.
+Use a controlled clock for expiry tests, real-API integration tests, fault injection on evidence/outbox, concurrency tests when candidates change between approve and publish, and tenant isolation tests.
 
-## 26. Case study: tài liệu đầy đủ nhưng quyền vẫn stale
+## 26. Case study: Complete documentation yet stale runtime permissions
 
-An ở tenant Acme được cấp `report.export` trong 24 giờ theo change request đã duyệt. Sau khi admin thu hồi grant, token An vẫn còn hạn và một PDP node giữ cached ALLOW.
+An in tenant Acme receives `report.export` for 24 hours per an approved change request. After an admin revokes the grant, An's token remains unexpired and one PDP node holds a cached `ALLOW`.
 
-Nếu chỉ kiểm tra **documentation**, ticket có thể ghi “revoked” dù runtime vẫn export được. Nếu chỉ kiểm tra **runtime**, hệ thống có thể chặn đúng nhưng không biết ai đã phê duyệt, lý do và scope của grant.
+If you check only **documentation**, the ticket may say "revoked" while runtime still exports. If you check only **runtime**, the system might block properly yet nobody knows who approved the grant, why, or its scope.
 
-Cần hai tuyến:
+Two tracks are required:
 
 ~~~text
 Governance:
@@ -788,55 +788,55 @@ Runtime:
     -> secure download authorization
 ~~~
 
-Test tích hợp: sau thời điểm revoke commit, request mới không được tạo export trái phép theo consistency contract. Đồng thời audit phải thể hiện actor, grant revision, scope và kết quả thực tế. **Tài liệu tốt + enforcement đúng** mới giúp chứng minh kiểm soát hoạt động.
+Integration test: after revocation commits, new requests must not create unauthorized exports per consistency contract. Simultaneously, audits must show actor, grant revision, scope, and actual outcome. **Good documentation + accurate enforcement** together prove controls work.
 
-## 27. Đo chất lượng documentation obligation
+## 27. Measuring documentation obligation quality
 
-Các metrics hữu ích:
+Useful metrics:
 
-| Metric | Điều phản ánh | Giới hạn |
+| Metric | What it reflects | Limitation |
 | --- | --- | --- |
-| % policy có owner/scope | Mức đầy đủ | Có owner trên giấy chưa chắc đang hoạt động |
-| % thay đổi có test và approval đúng digest | Tuân thủ workflow | Link tồn tại chưa chứng minh đúng version |
-| Exception hết hạn vẫn ACTIVE | Rủi ro tồn quyền | Phải lấy từ grant runtime |
-| Docs–runtime drift count | Mức không nhất quán | Cần kiểm tra target đang active |
-| Revoke-to-enforcement latency | Hiệu lực thu hồi | Không thể suy từ ticket status |
-| Evidence retrieval failure | Khả năng audit | Phải xét phân quyền đọc đúng |
-| Negative test coverage | Mức kiểm thử quyền sai | Đếm số test chưa nói hết chất lượng |
+| % policies with owner/scope | Completeness | Owner on paper may be inactive |
+| % changes with tests and digest-bound approval | Workflow compliance | Link existing does not prove version match |
+| Expired exceptions still ACTIVE | Lingering-privilege risk | Must query runtime grants |
+| Docs–runtime drift count | Inconsistency level | Must inspect active targets |
+| Revoke-to-enforcement latency | Revocation effectiveness | Cannot infer from ticket status |
+| Evidence retrieval failures | Audit readiness | Must consider read-access permissions |
+| Negative test coverage | Testing of invalid paths | Test count alone does not measure quality |
 
-Không đưa raw user ID, token, resource ID hoặc dữ liệu tenant nhạy cảm thành metric labels. Không khẳng định “100% documented” chỉ vì các field không rỗng; phải kiểm tra đúng scope, version, approval và runtime.
+Never put raw user IDs, tokens, resource IDs, or sensitive tenant data into metric labels. Never claim "100% documented" merely because fields are non-empty; check scope, version, approval, and runtime alignment.
 
-## 28. Bài tập thực hành và checklist
+## 28. Hands-on exercise and checklist
 
-**Bài toán:** SaaS hai tenant Acme/Beta có các quyền `report.read`, `report.export`, `report.delete`, `role.assign`, `policy.publish`. Một change request đề xuất cho Viewer trong Acme export report nhạy cảm.
+**Problem:** A two-tenant SaaS (Acme/Beta) has permissions `report.read`, `report.export`, `report.delete`, `role.assign`, `policy.publish`. A change request proposes allowing `Viewer` in Acme to export sensitive reports.
 
-Hãy thực hiện:
+Tasks:
 
-1. Tạo policy specification cho subject/action/resource/context, tenant, owner, ACL, default deny và fail closed.
-2. Tạo permission/role catalog phân biệt read, export, delete và grant.
-3. Viết documentation requirement matrix cho thay đổi mở quyền export nhạy cảm.
-4. Quy định approver, data owner, security reviewer và phạm vi authority Acme/Beta.
-5. Tạo change record có base version, candidate digest, risk assessment và test evidence.
-6. Xây gate ngăn publish nếu thiếu evidence, approval sai digest/scope hoặc tự duyệt.
-7. Thiết kế immutable bundle + transactional outbox + activation evidence.
-8. Test revoke quyền khi JWT vẫn còn hạn; tránh cached ALLOW stale vượt SLA.
-9. Tạo audit event cho role grant/revoke, policy change và runtime decision.
-10. Thiết kế emergency exception có expiry, monitoring và hậu kiểm.
+1. Create a policy specification covering subject/action/resource/context, tenant, owner, ACL, default deny, and fail closed.
+2. Create a permission/role catalog distinguishing read, export, delete, and grant.
+3. Write a documentation requirement matrix for changes opening sensitive export access.
+4. Define approvers, data owner, security reviewer, and Acme/Beta authority scopes.
+5. Create a change record with base version, candidate digest, risk assessment, and test evidence.
+6. Build a gate blocking publishes missing evidence, mismatched digest/scope approvals, or self-approvals.
+7. Design immutable bundles + transactional outbox + activation evidence.
+8. Test revoking permissions while JWTs remain valid; prevent stale cached `ALLOW` beyond SLA.
+9. Create audit events for role grant/revoke, policy changes, and runtime decisions.
+10. Design emergency exceptions with expiry, monitoring, and post-action review.
 
-**Checklist trước khi vận hành:**
+**Pre-operations checklist:**
 
-- Có owner, scope, version, rationale và mô hình subject/action/resource/context rõ?
-- Có phân biệt RBAC, ABAC, ACL, tenant và đường cấp quyền không?
-- Thuộc tính ABAC có kiểu, source và missing-data behavior?
-- Có chỉ rõ PEP của API, worker, search, export và đường download?
-- Documentation gate có chặn change nhạy cảm thiếu approval/test/evidence?
-- Approval gắn với đúng candidate digest, base version và scope?
-- Reviewer có authority và separation of duties hợp lệ?
-- Exception có expiry và break-glass hậu kiểm?
-- Có ghi sự khác biệt approved/published/activated?
-- Audit có decision, operation outcome và correlation ID?
-- Tài liệu được phân quyền, bảo vệ integrity và retention phù hợp?
-- Có kiểm thử thiếu evidence, wrong tenant, revocation, concurrency và drift?
-- Có đối chiếu docs với runtime, không coi ticket Done là quyền đã được thu hồi?
+- Are owner, scope, version, rationale, and subject/action/resource/context clear?
+- Are RBAC, ABAC, ACL, tenant, and grant paths clearly distinguished?
+- Do ABAC attributes define types, sources, and missing-data behavior?
+- Are PEPs across APIs, workers, search, exports, and downloads explicitly listed?
+- Does the documentation gate block sensitive changes lacking approvals/tests/evidence?
+- Do approvals bind to exact candidate digests, base versions, and scopes?
+- Do reviewers hold valid authority and separation of duties?
+- Do exceptions have expiry and break-glass post-use reviews?
+- Is the distinction between approved/published/activated tracked?
+- Do audits capture decisions, operation outcomes, and correlation IDs?
+- Are documents access-controlled, integrity-protected, and retained appropriately?
+- Have missing-evidence, wrong-tenant, revocation, concurrency, and drift scenarios been tested?
+- Are docs reconciled against runtime rather than assuming a "Done" ticket equals revoked access?
 
-**Ghi nhớ:** **Documentation obligation là một kiểm soát quản trị có thể kiểm chứng, không phải việc điền biểu mẫu cho đủ.** Nghĩa vụ phải gắn với **subject – action – resource – context**, tenant, rule, owner, approval, version, test và audit evidence. Với thay đổi nhạy cảm, thiếu bằng chứng bắt buộc phải chặn workflow theo contract. Với runtime, obligation bắt buộc phải được thực thi hoặc bảo đảm một cách bền vững; tài liệu không thay thế phân quyền server-side. Hệ thống an toàn khi **policy được hiểu, được duyệt đúng nội dung, được thực thi đúng phiên bản và có bằng chứng để kiểm tra lại**.
+**Remember:** **Documentation obligation is a verifiable governance control, not form-filling bureaucracy.** Obligations must bind to **subject – action – resource – context**, tenants, rules, owners, approvals, versions, tests, and audit evidence. For sensitive changes, missing mandatory evidence must block workflows per contract. At runtime, mandatory obligations must be enforced or durably guaranteed; documentation never replaces server-side authorization. A system is secure when **policies are understood, approved for exact content, enforced at exact versions, and backed by verifiable evidence**.

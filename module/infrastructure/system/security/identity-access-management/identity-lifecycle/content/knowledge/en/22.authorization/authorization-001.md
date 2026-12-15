@@ -1,35 +1,35 @@
-# Authorization là gì trong quản lý vòng đời danh tính IAM?
+# What Is Authorization in IAM Identity Lifecycle Management?
 
-**Authorization** (*phân quyền/ủy quyền truy cập*) là quá trình xác định **một chủ thể có được phép thực hiện một hành động cụ thể trên một tài nguyên cụ thể trong ngữ cảnh hiện tại hay không**. Đây là bước bảo vệ tài nguyên sau khi hệ thống có đủ căn cứ về chủ thể và yêu cầu. Trong **Identity and Access Management (IAM)**, authorization phải gắn với vòng đời danh tính **Joiner–Mover–Leaver (JML)**: cấp quyền khi bắt đầu công việc, thay đổi quyền khi đổi vai trò và thu hồi quyền khi kết thúc quan hệ.
+**Authorization** (*access control / permission granting*) is the process of determining **whether a subject is permitted to perform a specific action on a specific resource within the current context**. It is the step that protects resources after the system has sufficient evidence about the subject and the request. In **Identity and Access Management (IAM)**, authorization must be tied to the **Joiner–Mover–Leaver (JML)** identity lifecycle: granting access when work begins, updating access when roles change, and revoking access when the relationship ends.
 
-Ví dụ, Lan đã đăng nhập thành công bằng SSO và MFA. Lan được đọc ticket thuộc nhóm hỗ trợ của mình nhưng **không được xuất dữ liệu khách hàng toàn công ty**. Hệ thống xác thực Lan là ai; còn chính sách authorization quyết định từng thao tác được phép. Việc đăng nhập thành công **không tự tạo quyền**.
+For example, Lan has successfully signed in using SSO and MFA. Lan is allowed to read tickets belonging to her support team, but **is not allowed to export company-wide customer data**. The system authenticates who Lan is, while authorization policies decide each permitted operation. A successful sign-in **does not automatically grant permissions**.
 
-## 1. Phân biệt Authentication, Authorization và Accounting
+## 1. Distinguishing Authentication, Authorization, and Accounting
 
-| Hoạt động | Câu hỏi | Ví dụ |
+| Activity | Question | Example |
 | --- | --- | --- |
-| **Identity proofing** | Người đăng ký có thật sự là chủ thể được khai báo không? | Xác minh nhân viên mới theo hồ sơ HR |
-| **Authentication (AuthN)** | Ai đang kiểm soát phương thức đăng nhập? | IdP kiểm tra passkey/MFA |
-| **Authorization (AuthZ)** | Chủ thể này được làm gì, trên tài nguyên nào, khi nào? | Cho phép đọc ticket thuộc dự án A |
-| **Accounting/Auditing** | Ai đã yêu cầu, quyết định và thực hiện điều gì? | Lưu quyết định deny và yêu cầu API |
-| **Provisioning** | Cấp tài khoản, nhóm, entitlement nào ở hệ thống đích? | SCIM tạo account và gán nhóm |
-| **Deprovisioning** | Thu hồi account/quyền khi không còn căn cứ? | Gỡ role tài chính sau Mover |
+| **Identity proofing** | Is the registrant truly the claimed subject? | Verifying a new employee against HR records |
+| **Authentication (AuthN)** | Who controls the sign-in method? | IdP verifying a passkey/MFA |
+| **Authorization (AuthZ)** | What is this subject allowed to do, on which resource, and when? | Allowing reading tickets in project A |
+| **Accounting/Auditing** | Who requested, decided, and performed what? | Logging deny decisions and API requests |
+| **Provisioning** | Which accounts, groups, and entitlements are granted in target systems? | SCIM creating an account and assigning groups |
+| **Deprovisioning** | Revoking accounts/permissions when there is no longer a valid basis? | Removing a finance role after a Mover event |
 
-**Authorization không đồng nghĩa OAuth** dù OAuth 2.0 thường được gọi là giao thức ủy quyền. OAuth giúp một client nhận quyền truy cập tài nguyên trong phạm vi được cấp; **resource server vẫn cần đánh giá scope, chủ thể, hành động, tài nguyên và chính sách cục bộ**. **OIDC ID token** dùng cho thông tin xác thực của client/RP, không phải giấy phép gọi mọi API.
+**Authorization is not synonymous with OAuth**, even though OAuth 2.0 is often called an authorization protocol. OAuth helps a client obtain delegated access to resources within a granted scope; **the resource server still needs to evaluate scopes, the subject, the action, the resource, and local policies**. An **OIDC ID token** is used for authentication information of the client/RP, not as a license to call every API.
 
-## 2. Các thành phần của một quyết định phân quyền
+## 2. Components of an Authorization Decision
 
-Một quyết định authorization tối thiểu cần mô tả:
+At minimum, an authorization decision needs to describe:
 
-- **Subject:** nhân viên, đối tác, workload, service account hoặc tác nhân khác.
+- **Subject:** employee, partner, workload, service account, or other actor.
 - **Action:** `read`, `create`, `update`, `approve`, `delete`, `export`...
-- **Resource:** ticket, hóa đơn, hồ sơ nhân viên, API, bảng dữ liệu hoặc đối tượng nghiệp vụ.
-- **Context:** tenant, dự án, thời điểm, trạng thái account, mức bảo đảm MFA, môi trường thiết bị, vị trí và rủi ro phù hợp.
-- **Policy:** quy tắc định nghĩa khi nào yêu cầu được phép hoặc bị từ chối.
-- **Decision:** `Permit`, `Deny` hoặc trạng thái khác theo hệ thống chính sách; ứng dụng phải xác định cách xử lý an toàn.
-- **Enforcement:** điểm thực thi có khả năng chặn request, không chỉ hiện/ẩn nút ở giao diện.
+- **Resource:** ticket, invoice, employee record, API, database table, or business object.
+- **Context:** tenant, project, timestamp, account status, MFA assurance level, device posture, location, and applicable risk.
+- **Policy:** rules defining when a request is permitted or denied.
+- **Decision:** `Permit`, `Deny`, or another state depending on the policy system; the application must define safe handling behavior.
+- **Enforcement:** an enforcement point capable of blocking the request, not merely showing/hiding buttons in the UI.
 
-Ví dụ biểu diễn một yêu cầu:
+Example representation of a request:
 
 ```json
 {
@@ -52,50 +52,50 @@ Ví dụ biểu diễn một yêu cầu:
 }
 ```
 
-Đây là dữ liệu minh họa, không phải chuẩn JSON bắt buộc. Ứng dụng không được mặc nhiên tin các trường `roles`, `identityId` hay `tenantId` do client tự gửi; chúng phải được lấy hoặc xác minh từ nguồn tin cậy.
+This is illustrative data, not a mandatory JSON standard. Applications must never blindly trust `roles`, `identityId`, or `tenantId` fields sent by the client; they must be retrieved or verified from trusted sources.
 
-## 3. Luồng xử lý authorization trong hệ thống
+## 3. Authorization Processing Flow in a System
 
 ```mermaid
 flowchart TD
-    A[Client gửi yêu cầu tài nguyên] --> B[PEP xác thực phiên hoặc access token]
-    B --> C{Credential hợp lệ và đúng audience?}
-    C -->|Không| D[Từ chối, ghi audit phù hợp]
-    C -->|Có| E[Thu thập subject, action, resource, context]
-    E --> F[PDP đánh giá policy và entitlement]
-    F --> G{Quyết định cho phép?}
-    G -->|Không hoặc không chắc chắn| D
-    G -->|Có| H[PEP thực thi ràng buộc và truy cập tài nguyên]
-    H --> I[Ghi kết quả audit]
+    A[Client sends resource request] --> B[PEP validates session or access token]
+    B --> C{Valid credential and matching audience?}
+    C -->|No| D[Deny and record appropriate audit log]
+    C -->|Yes| E[Collect subject, action, resource, context]
+    E --> F[PDP evaluates policy and entitlements]
+    F --> G{Decision is Permit?}
+    G -->|No or uncertain| D
+    G -->|Yes| H[PEP enforces constraints and accesses resource]
+    H --> I[Record audit result]
 ```
 
-Một kiến trúc thường dùng khái niệm:
+A common architecture uses the following concepts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **PEP — Policy Enforcement Point** | Chặn yêu cầu và thực thi quyết định, ví dụ API gateway/endpoint/backend |
-| **PDP — Policy Decision Point** | Đánh giá quy tắc, trả quyết định |
-| **PIP — Policy Information Point** | Cung cấp thuộc tính đáng tin như role, trạng thái JML, owner tài nguyên |
-| **PAP — Policy Administration Point** | Quản lý và xuất bản chính sách có phê duyệt |
+| **PEP — Policy Enforcement Point** | Intercepts requests and enforces decisions, such as an API gateway/endpoint/backend |
+| **PDP — Policy Decision Point** | Evaluates rules and returns a decision |
+| **PIP — Policy Information Point** | Provides trusted attributes such as roles, JML status, and resource owner |
+| **PAP — Policy Administration Point** | Manages and publishes approved policies |
 
-Không phải hệ thống nào cũng triển khai bốn thành phần thành bốn dịch vụ riêng. Ứng dụng nhỏ có thể chứa chúng trong cùng một backend, nhưng vẫn cần **tách trách nhiệm logic** để kiểm tra, kiểm toán và cập nhật chính sách.
+Not every system deploys these four components as four separate services. A small application may contain them within the same backend, yet still needs **logical separation of responsibilities** for testing, auditing, and updating policies.
 
-**Fail closed:** khi không thể xác minh quyền hoặc dịch vụ chính sách gặp lỗi, hành động nhạy cảm nên bị từ chối hoặc chuyển sang cơ chế dự phòng đã thiết kế, không tự cho phép toàn bộ. Đồng thời phải theo dõi lỗi để không làm gián đoạn người dùng hợp lệ kéo dài mà không có phương án vận hành.
+**Fail closed:** when permissions cannot be verified or the policy service encounters an error, sensitive actions should be denied or routed to a pre-designed fallback mechanism rather than automatically permitting everything. At the same time, errors must be monitored so legitimate users do not suffer prolonged disruption without an operational mitigation plan.
 
-## 4. Những mô hình authorization phổ biến
+## 4. Common Authorization Models
 
-| Mô hình | Căn cứ quyết định | Ưu điểm | Giới hạn |
+| Model | Decision Basis | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **RBAC** | Role được gán cho subject | Dễ quản trị quyền theo vị trí/công việc | Role explosion, quyền quá rộng |
-| **ABAC** | Thuộc tính subject, tài nguyên, hành động và môi trường | Biểu đạt phạm vi linh hoạt | Cần dữ liệu thuộc tính tin cậy, mới |
-| **ReBAC** | Quan hệ giữa các thực thể | Phù hợp chia sẻ theo owner, nhóm, dự án | Quan hệ sâu và chính sách có thể phức tạp |
-| **ACL** | Danh sách subject/group và quyền trên tài nguyên | Phù hợp file/tài nguyên cụ thể | Khó quản trị ở quy mô lớn |
-| **DAC** | Chủ sở hữu tài nguyên có thể cấp quyền theo mô hình | Linh hoạt cho cộng tác | Rủi ro chia sẻ vượt chính sách tổ chức |
-| **MAC** | Nhãn/phân loại và chính sách tập trung | Phù hợp môi trường kiểm soát chặt | Ít linh hoạt hơn cho nhu cầu tùy biến |
+| **RBAC** | Roles assigned to the subject | Easy to administer permissions by job/position | Role explosion, overly broad permissions |
+| **ABAC** | Attributes of subject, resource, action, and environment | Expresses flexible scopes | Requires trusted, fresh attribute data |
+| **ReBAC** | Relationships between entities | Suitable for sharing by owner, group, project | Deep relationships and policies can become complex |
+| **ACL** | List of subjects/groups and permissions on a resource | Suitable for specific files/resources | Difficult to administer at large scale |
+| **DAC** | Resource owners can grant permissions per the model | Flexible for collaboration | Risk of sharing beyond organizational policy |
+| **MAC** | Labels/classifications and centralized policy | Suitable for tightly controlled environments | Less flexible for custom needs |
 
-Trong IAM doanh nghiệp, **RBAC và ABAC thường được phối hợp**. RBAC có thể quyết định Lan là nhân viên hỗ trợ; ABAC giới hạn Lan chỉ xem ticket của cùng tenant và đội được giao. Một entitlement có thể được thể hiện ở IdP group, Active Directory security group hoặc role cục bộ của ứng dụng; **tên nhóm không phải bằng chứng quyền hiệu lực ở mọi hệ thống**.
+In enterprise IAM, **RBAC and ABAC are often combined**. RBAC may determine that Lan is a support staff member; ABAC restricts Lan to viewing only tickets in the same tenant and assigned team. An entitlement may be represented in an IdP group, an Active Directory security group, or a local application role; **a group name is not proof of effective permission in every system**.
 
-## 5. Ví dụ chính sách RBAC kết hợp ABAC
+## 5. Example of a Combined RBAC and ABAC Policy
 
 ```text
 PERMIT read_ticket IF
@@ -106,98 +106,98 @@ PERMIT read_ticket IF
 ELSE DENY
 ```
 
-Đây là **giả mã**, không phải cú pháp của SCIM, OIDC hay một policy engine cụ thể. Khi triển khai thực tế, việc so sánh phải chạy **phía server** với giá trị subject/resource có căn cứ; không tin tham số `tenant_id` do người dùng tùy sửa.
+This is **pseudocode**, not the syntax of SCIM, OIDC, or a specific policy engine. In real implementations, comparisons must run **server-side** with verified subject/resource values; never trust a `tenant_id` parameter freely modified by the user.
 
-Ví dụ, nếu Lan thay `ticketId=T-782` bằng `ticketId=T-783` trên URL, API vẫn phải kiểm tra Lan có quyền trên **T-783**. Kiểm tra `role=support-reader` trước rồi cho phép đọc mọi ID là lỗi **Broken Object Level Authorization (BOLA/IDOR)**.
+For example, if Lan changes `ticketId=T-782` to `ticketId=T-783` in the URL, the API must still verify whether Lan has permission on **T-783**. Checking `role=support-reader` first and then allowing any ID to be read is a **Broken Object Level Authorization (BOLA/IDOR)** flaw.
 
-**Nguyên tắc:** kiểm tra đúng hành động và đúng đối tượng ở **mỗi điểm truy cập**, không chỉ ở màn hình trước khi mở tính năng.
+**Principle:** check the right action and the right object at **every access point**, not only on the screen before opening a feature.
 
-## 6. Role, entitlement, permission và scope
+## 6. Role, Entitlement, Permission, and Scope
 
-Các thuật ngữ dễ bị dùng lẫn nhau:
+These terms are easily confused and used interchangeably:
 
-- **Permission:** khả năng thực hiện một hành động trên loại tài nguyên hoặc đối tượng, ví dụ `invoice.approve`.
-- **Role:** tập permission được quản trị như một đơn vị, ví dụ `finance-approver`.
-- **Entitlement:** quyền lợi/quyền được cấp ở một hệ thống cụ thể, có thể là group, role, ACL hoặc license.
-- **Scope (OAuth):** phạm vi được cấp cho một access token/client theo hợp đồng với authorization server và resource server.
-- **Claim:** dữ liệu được phát hành trong token/assertion, chỉ có giá trị trong phạm vi tin cậy và tính mới phù hợp.
-- **Policy:** quy tắc đánh giá, có thể còn phụ thuộc dữ liệu tài nguyên và ngữ cảnh.
+- **Permission:** capability to perform an action on a resource type or object, e.g., `invoice.approve`.
+- **Role:** a set of permissions managed as a unit, e.g., `finance-approver`.
+- **Entitlement:** rights/permissions granted in a specific system, which may be a group, role, ACL, or license.
+- **Scope (OAuth):** scope granted to an access token/client under the contract with the authorization server and resource server.
+- **Claim:** data issued in a token/assertion, valid only within the appropriate trust boundary and freshness window.
+- **Policy:** evaluation rule, which may also depend on resource data and context.
 
-**Scope không tự bảo đảm authorization đối tượng.** Access token có scope `orders:read` chỉ biểu đạt quyền đọc đơn hàng trong phạm vi giao thức cấp; API vẫn phải kiểm tra đơn hàng nào thuộc tenant hoặc chủ thể được phép.
+**Scope does not automatically guarantee object-level authorization.** An access token with scope `orders:read` only expresses permission to read orders within the protocol-granted scope; the API must still check which orders belong to the permitted tenant or subject.
 
-Tương tự, **ID token OIDC không nên được dùng làm bearer credential cho API**. Với API, phải kiểm tra đúng loại access token, issuer, audience, thời hạn và ràng buộc phù hợp.
+Similarly, **an OIDC ID token should not be used as a bearer credential for APIs**. For APIs, the server must validate the proper access token type, issuer, audience, expiration, and applicable constraints.
 
-## 7. Vòng đời Joiner: cấp quyền có căn cứ
+## 7. Joiner Lifecycle: Granting Access with a Valid Basis
 
-Khi nhân viên mới vào tổ chức, thông tin HRIS và quy trình **identity proofing** xác định danh tính, bộ phận, ngày hiệu lực và quan hệ lao động. IAM/IGA tính **desired entitlements** theo chính sách, sau đó provisioning tới AD, IdP hoặc ứng dụng đích.
+When a new employee joins an organization, HRIS information and the **identity proofing** process establish identity, department, effective date, and employment relationship. IAM/IGA computes **desired entitlements** per policy, then provisions them to AD, the IdP, or target applications.
 
-Quy trình minh họa:
+Illustrative flow:
 
-1. Xác minh sự kiện Joiner từ nguồn có thẩm quyền và identity ID ổn định.
-2. Xác định role cơ bản cho vị trí và điều kiện ABAC như tenant, chi nhánh, dự án.
-3. Gắn owner/data owner cho quyền nhạy cảm, thực hiện phê duyệt theo chính sách.
-4. Tạo account và cập nhật group/entitlement qua **SCIM**, connector hoặc API ứng dụng.
-5. Kích hoạt đúng thời điểm có hiệu lực; tài khoản được tạo sớm không nhất thiết được đăng nhập sớm.
-6. Đọc lại trạng thái ở ứng dụng đích, kiểm thử quyền được phép và hành động bị cấm.
-7. Ghi dấu vết phê duyệt, phiên bản chính sách, thời điểm cấp và kết quả.
+1. Verify the Joiner event from an authoritative source and a stable identity ID.
+2. Determine baseline roles for the position and ABAC conditions such as tenant, branch, and project.
+3. Assign owners/data owners for sensitive permissions and perform policy-based approvals.
+4. Create accounts and update groups/entitlements via **SCIM**, connectors, or application APIs.
+5. Activate at the exact effective time; an account created early must not necessarily be allowed to sign in early.
+6. Read back state in target applications and test both permitted permissions and prohibited actions.
+7. Record audit trails of approval, policy version, grant timestamp, and outcome.
 
-**Least privilege** nghĩa là chỉ cấp mức quyền cần thiết cho mục đích công việc, không mặc định quyền `admin` cho mọi Joiner để “tránh phát sinh yêu cầu hỗ trợ”.
+**Least privilege** means granting only the level of access necessary for job duties, rather than defaulting every Joiner to `admin` to "avoid generating support tickets."
 
-## 8. Vòng đời Mover: cộng quyền mới và gỡ quyền cũ
+## 8. Mover Lifecycle: Adding New Permissions and Removing Old Ones
 
-Khi nhân viên chuyển vị trí, IAM cần tính lại trạng thái quyền từ đầu theo role, điều kiện ABAC và các ngoại lệ còn hiệu lực. Chỉ cập nhật `department` hoặc cộng nhóm mới có thể khiến người dùng **tích lũy đặc quyền**.
+When an employee changes roles, IAM must recompute access state from scratch based on roles, ABAC conditions, and still-valid exceptions. Simply updating `department` or adding new groups can cause **privilege accumulation**.
 
-| Trước Mover | Sau Mover mong muốn | Sai lệch cần loại bỏ |
+| Before Mover | Desired After Mover | Drift to Eliminate |
 | --- | --- | --- |
-| `finance-reader` | `analytics-reader` | Nhóm Finance còn được gán |
-| `invoice-approver` | Không còn phê duyệt hóa đơn | Role cục bộ ERP còn tồn tại |
-| Phạm vi dự án A | Chỉ dự án B | ACL của dự án A chưa được gỡ |
-| MFA thông thường | Step-up cho quyền mới nhạy cảm | Ứng dụng không kiểm tra assurance |
+| `finance-reader` | `analytics-reader` | Finance group still assigned |
+| `invoice-approver` | No longer approves invoices | Local ERP role still persists |
+| Project A scope | Project B only | Project A ACL not removed |
+| Standard MFA | Step-up for sensitive new permissions | Application does not check assurance |
 
-Ví dụ Hà chuyển từ Finance sang Analytics. IdP bỏ nhóm Finance, nhưng ERP lưu role phê duyệt hóa đơn trực tiếp cho account của Hà. **SSO vẫn xác thực đúng Hà**; lỗi nằm ở authorization/provisioning đích. Cần deprovision entitlement tại ERP và kiểm chứng thao tác `approve_invoice` bị từ chối.
+For example, Ha transfers from Finance to Analytics. The IdP removes the Finance group, but the ERP stores the invoice-approval role directly on Ha's account. **SSO still authenticates Ha properly**; the flaw lies in target authorization/provisioning. The entitlement must be deprovisioned in the ERP, and the `approve_invoice` operation must be verified as denied.
 
-Trong giai đoạn bàn giao có thể tồn tại **ngoại lệ quyền tạm thời đã phê duyệt**. Ngoại lệ cần owner, lý do, phạm vi và hạn hiệu lực; không để quyền cũ tồn tại vô thời hạn.
+During handover periods, **approved temporary permission exceptions** may exist. Exceptions require an owner, justification, scope, and expiration date; old permissions must not remain indefinitely.
 
-## 9. Vòng đời Leaver: thu hồi quyền truy cập thực tế
+## 9. Leaver Lifecycle: Revoking Effective Access
 
-Khi quan hệ lao động hoặc hợp đồng kết thúc, authorization phải phản ánh trạng thái **không còn đủ điều kiện**. Tuy nhiên, việc disable tại IdP/AD không luôn thu hồi toàn bộ quyền ở ứng dụng.
+When employment or a contract ends, authorization must reflect the **no longer eligible** status. However, disabling the account in the IdP/AD does not always revoke all permissions in applications.
 
-| Lớp | Hành động sau Leaver | Cần xác minh |
+| Layer | Action After Leaver | Must Verify |
 | --- | --- | --- |
-| IdP/SSO | Ngăn đăng nhập mới, xử lý phiên IdP | Không phát thêm xác thực hợp lệ |
-| App account | Disable/deprovision qua SCIM/connector/API | Account không còn cho phép truy cập |
-| Group/role/ACL | Gỡ quyền trực tiếp và kế thừa không còn căn cứ | Entitlement thực tế phù hợp |
-| Session/cookie | Revoke hoặc buộc kiểm tra trạng thái theo chính sách | Phiên cũ không thực thi quyền trái phép |
-| Refresh/access token | Thu hồi khi hỗ trợ, kiểm soát TTL và enforcement | API không chấp nhận quyền đã mất hiệu lực |
-| API key/service credential | Thu hồi hoặc xoay bí mật có liên quan | Không còn đường truy cập độc lập |
+| IdP/SSO | Block new sign-ins, handle IdP sessions | No further valid authentications issued |
+| App account | Disable/deprovision via SCIM/connector/API | Account can no longer access the app |
+| Group/role/ACL | Remove direct and inherited permissions without basis | Effective entitlements match policy |
+| Session/cookie | Revoke or enforce status checks per policy | Old sessions cannot exercise unauthorized permissions |
+| Refresh/access token | Revoke where supported, control TTL and enforcement | APIs do not accept invalidated permissions |
+| API key/service credential | Revoke or rotate related secrets | No remaining independent access path |
 
-**Một JWT tự chứa có thể vẫn được API chấp nhận đến khi hết hạn** nếu API không có cơ chế kiểm tra revoke/trạng thái mới. Vì vậy, “Leaver hoàn tất” cần được đánh giá bằng **khả năng truy cập thực tế** và kết quả readback, không chỉ bằng trạng thái workflow.
+**A self-contained JWT may still be accepted by an API until it expires** if the API has no mechanism to check revocation or current status. Therefore, "Leaver complete" must be evaluated by **actual access capability** and readback results, not solely by workflow status.
 
-## 10. IdP, SSO, SCIM và authorization phối hợp thế nào?
+## 10. How IdP, SSO, SCIM, and Authorization Work Together
 
 ```mermaid
 flowchart LR
-    HR[HRIS / nguồn quan hệ] --> IGA[IAM / IGA: desired entitlements]
+    HR[HRIS / relationship source] --> IGA[IAM / IGA: desired entitlements]
     IGA --> SCIM[SCIM / connector]
-    SCIM --> APP[Account và role tại ứng dụng]
+    SCIM --> APP[Accounts and roles in application]
     IDP[IdP: AuthN / MFA / SSO] --> APP
-    APP --> PEP[PEP: kiểm tra request]
-    IGA --> PDP[PDP: policy RBAC/ABAC]
+    APP --> PEP[PEP: inspects request]
+    IGA --> PDP[PDP: RBAC/ABAC policy]
     PDP --> PEP
-    PEP --> DATA[Tài nguyên được bảo vệ]
+    PEP --> DATA[Protected resource]
     PEP --> AUDIT[Audit / reconciliation]
     AUDIT --> IGA
 ```
 
-Sơ đồ là mô hình khái niệm: trong thực tế, PDP có thể nằm ngay trong ứng dụng, IdP có thể đọc thuộc tính từ AD và ứng dụng có thể dùng nhiều nguồn entitlement.
+This diagram is a conceptual model: in practice, the PDP may reside inside the application, the IdP may read attributes from AD, and applications may use multiple entitlement sources.
 
-**OIDC/SAML xác thực không thay thế SCIM provisioning; SCIM provisioning không tự thực thi authorization; RBAC/ABAC không thay thế AuthN.** Ba lớp cần khớp nhau theo đúng trạng thái JML để tránh quyền dư.
+**OIDC/SAML authentication does not replace SCIM provisioning; SCIM provisioning does not enforce authorization on its own; RBAC/ABAC does not replace AuthN.** All three layers must align with the JML state to prevent residual permissions.
 
-## 11. Kiểm soát tenant, resource ownership và dữ liệu nhạy cảm
+## 11. Controlling Tenants, Resource Ownership, and Sensitive Data
 
-Authorization phải kiểm tra **ranh giới dữ liệu** chứ không chỉ chức năng. Một partner có role `order-reader` không được đọc mọi đơn hàng của các partner khác.
+Authorization must check **data boundaries**, not just functionality. A partner with the `order-reader` role must not read orders belonging to other partners.
 
-Ví dụ:
+Example:
 
 ```text
 PERMIT read_order IF
@@ -208,112 +208,112 @@ PERMIT read_order IF
 ELSE DENY
 ```
 
-Khi triển khai, tenant/resource ownership phải được lấy từ dữ liệu server, không phụ thuộc client đưa giá trị đúng. Với truy vấn danh sách, phải lọc dữ liệu ngay trong truy vấn hoặc tầng dữ liệu có thực thi chính sách; **không truy xuất mọi bản ghi rồi chỉ ẩn trên UI**.
+In implementation, tenant/resource ownership must be derived from server-side data rather than relying on the client sending the right value. For list queries, data must be filtered directly in the query or in a policy-enforcing data layer; **never fetch all records and merely hide them in the UI**.
 
-Ngoài quyền truy cập đối tượng, cần kiểm soát **field-level authorization**: người dùng có thể xem thông tin đơn hàng nhưng không được thấy số giấy tờ cá nhân hoặc trường nhạy cảm. Với tác vụ cập nhật, tránh **mass assignment** khiến client sửa những trường chỉ admin được phép thay đổi.
+Beyond object-level access, **field-level authorization** is needed: a user may view order details but must not see national ID numbers or sensitive fields. For update operations, prevent **mass assignment** that lets a client modify fields only admins are allowed to change.
 
-## 12. Tài khoản dịch vụ và workload identity
+## 12. Service Accounts and Workload Identity
 
-Authorization không chỉ dành cho người dùng. **Service account/workload identity** có thể gọi API theo lịch, xử lý hàng đợi hoặc trao đổi dữ liệu hệ thống.
+Authorization is not only for human users. A **service account / workload identity** may call APIs on a schedule, process queues, or exchange system data.
 
-Chính sách phải xác định:
+Policies must specify:
 
-- Workload nào được xác thực, từ môi trường nào và được quản trị bởi owner nào.
-- API/resource nào được gọi, với audience, scope và quyền tối thiểu ra sao.
-- Credential ngắn hạn, chứng thư hoặc workload identity federation được quản lý thế nào.
-- Có cần giới hạn tenant, namespace, dự án hoặc môi trường sản xuất không.
-- Cách xoay/thu hồi credential, thay owner và deprovision khi workload kết thúc.
+- Which workload is authenticated, from which environment, and managed by which owner.
+- Which APIs/resources may be called, with what audience, scope, and least privilege.
+- How short-lived credentials, certificates, or workload identity federation are managed.
+- Whether tenant, namespace, project, or production environment restrictions are required.
+- How credentials are rotated/revoked, owners changed, and identities deprovisioned when the workload retires.
 
-Không dùng access token cá nhân dài hạn của nhân viên để chạy job sản xuất. Khi người tạo job nghỉ việc, cần thu hồi **quyền quản trị của cá nhân**, chuyển owner workload và đánh giá credential; không tự xóa workload đang vận hành mà chưa biết phụ thuộc.
+Never use an employee's long-lived personal access token to run production jobs. When the person who created a job leaves the company, revoke that **individual's administrative permissions**, transfer workload ownership, and evaluate credentials; do not blindly delete a running workload without knowing its dependencies.
 
-## 13. SoD, JIT và quyền đặc quyền
+## 13. SoD, JIT, and Privileged Access
 
-**Segregation of Duties (SoD)** tránh một chủ thể có đồng thời các quyền xung đột, ví dụ vừa tạo vừa tự duyệt khoản thanh toán. **Just-in-Time (JIT) access** có thể cho phép cấp đặc quyền tạm thời theo yêu cầu đã được phê duyệt.
+**Segregation of Duties (SoD)** prevents a single subject from holding conflicting permissions simultaneously, such as both creating and self-approving a payment. **Just-in-Time (JIT) access** enables granting temporary privileges upon an approved request.
 
-| Kiểm soát | Áp dụng | Rủi ro giảm được |
+| Control | Application | Risk Reduced |
 | --- | --- | --- |
-| **Least privilege** | Bộ quyền tối thiểu theo nhiệm vụ | Quyền rộng không cần thiết |
-| **SoD** | Tách quyền tạo, duyệt, kiểm tra giao dịch | Gian lận hoặc tự phê duyệt |
-| **JIT privileged access** | Quyền admin có hạn, theo lý do và owner | Đặc quyền tồn tại lâu dài |
-| **Periodic access review** | Owner xác nhận entitlement còn cần thiết | Quyền lỗi thời sau Mover |
-| **Step-up authentication** | Yêu cầu assurance cao cho thao tác nhạy cảm | Rủi ro dùng phiên yếu để làm việc nhạy cảm |
-| **Deny by default** | Khi không có quyết định hợp lệ | Truy cập ngầm được phép |
+| **Least privilege** | Minimal permission set per duty | Unnecessarily broad access |
+| **SoD** | Separating creation, approval, and verification of transactions | Fraud or self-approval |
+| **JIT privileged access** | Time-bound admin rights with justification and owner | Standing long-lived privileges |
+| **Periodic access review** | Owners confirm entitlements are still needed | Stale permissions after Mover |
+| **Step-up authentication** | High assurance required for sensitive operations | Risk of weak sessions performing sensitive work |
+| **Deny by default** | When no valid decision exists | Implicitly permitted access |
 
-**Step-up MFA không tự cấp quyền**: người dùng vừa xác thực mạnh hơn vẫn phải có entitlement và policy permit cho tài nguyên cụ thể.
+**Step-up MFA does not grant permissions on its own**: a user who just completed stronger authentication must still possess the entitlement and a permit policy for the specific resource.
 
-## 14. Những lỗi authorization thường gặp
+## 14. Common Authorization Flaws
 
-| Lỗi | Ví dụ | Cách phòng tránh |
+| Flaw | Example | Prevention |
 | --- | --- | --- |
-| **BOLA/IDOR** | Đổi `documentId` trên URL để xem tài liệu người khác | Kiểm quyền theo từng object |
-| **Broken Function Level Authorization** | Người dùng thường gọi endpoint `/admin/export` | Kiểm quyền ở backend theo action |
-| **Cross-tenant access** | Token tenant A truy cập dữ liệu tenant B | Kiểm tenant ở dữ liệu và API |
-| **Stale entitlement** | Mover mất role nhưng phiên cũ giữ claim | Kiểm tra trạng thái quyền mới, TTL và revoke |
-| **Privilege escalation** | User tự gửi `role=admin` khi cập nhật hồ sơ | Không tin thuộc tính do client tự chỉnh |
-| **Group nesting blind spot** | Bỏ sót quyền kế thừa qua nhóm | Đối soát quyền hiệu lực và ACL |
-| **Fail-open** | PDP lỗi thì ứng dụng cho qua | Chính sách từ chối mặc định và fallback được phê duyệt |
-| **Overly broad OAuth scope** | Service token có scope rộng hơn nhu cầu | Scope và audience tối thiểu |
-| **Orphan account** | Không còn owner nhưng role vẫn active | Reconciliation và deprovision JML |
+| **BOLA/IDOR** | Changing `documentId` in the URL to view someone else's document | Per-object permission checks |
+| **Broken Function Level Authorization** | Regular user calls `/admin/export` endpoint | Backend action-level permission checks |
+| **Cross-tenant access** | Tenant A token accesses tenant B data | Enforce tenant checks in data layer and API |
+| **Stale entitlement** | Mover loses role, but old session retains claim | Check current permission state, TTL, and revocation |
+| **Privilege escalation** | User submits `role=admin` when updating profile | Never trust client-modifiable attributes |
+| **Group nesting blind spot** | Missing permissions inherited via nested groups | Reconcile effective permissions and ACLs |
+| **Fail-open** | PDP errors cause application to allow requests through | Default deny policy and approved fallback |
+| **Overly broad OAuth scope** | Service token has broader scope than needed | Minimal scope and audience |
+| **Orphan account** | No owner remains, yet role stays active | Reconciliation and JML deprovisioning |
 
-Kiểm tra giao diện không đủ: ẩn nút “Xóa” chỉ là trải nghiệm, **backend phải từ chối request xóa nếu chủ thể không đủ quyền**. Ngoài ra, policy cần được kiểm tra với dữ liệu thực tế; role đúng nhưng bộ lọc tài nguyên sai vẫn gây rò dữ liệu.
+UI checks are insufficient: hiding a "Delete" button is only a UX measure; **the backend must reject the delete request if the subject lacks permission**. Moreover, policies must be tested with realistic data; having the right role with a broken resource filter still leaks data.
 
-## 15. Thiết kế policy và kiểm thử có hệ thống
+## 15. Systematic Policy Design and Testing
 
-Một quy trình quản trị authorization nên gồm:
+An authorization governance process should include:
 
-1. **Định nghĩa tài nguyên và hành động:** lập danh mục API, loại đối tượng, field nhạy cảm.
-2. **Xác định nguồn chân lý:** HR/JML cho trạng thái quan hệ, IAM cho entitlement, chủ dữ liệu cho quyền dự án.
-3. **Viết chính sách có owner:** nêu điều kiện permit/deny, ngoại lệ, ngày hiệu lực và phiên bản.
-4. **Chọn điểm thực thi:** backend, API gateway, database policy hoặc service mesh phù hợp; tránh chỉ dựa trên UI.
-5. **Kiểm thử cả permit và deny:** đối tượng cùng/khác tenant, người đủ/thiếu quyền, resource chuyển owner.
-6. **Kiểm tra thay đổi vòng đời:** Joiner chưa đến ngày, Mover đổi role, Leaver còn phiên cũ.
-7. **Triển khai và quan sát:** theo dõi quyết định, lỗi PDP/PIP, thay đổi policy và sự cố truy cập.
-8. **Đối soát định kỳ:** so desired entitlement với observed entitlement tại ứng dụng đích.
+1. **Define resources and actions:** catalog APIs, object types, and sensitive fields.
+2. **Identify sources of truth:** HR/JML for relationship status, IAM for entitlements, data owners for project access.
+3. **Author policies with owners:** state permit/deny conditions, exceptions, effective dates, and versions.
+4. **Choose enforcement points:** backend, API gateway, database policy, or service mesh as appropriate; avoid relying solely on UI.
+5. **Test both permit and deny:** same/different tenant objects, authorized/unauthorized subjects, and resources transferred between owners.
+6. **Test lifecycle changes:** Joiner before start date, Mover changing roles, Leaver with lingering old sessions.
+7. **Deploy and observe:** monitor decisions, PDP/PIP errors, policy changes, and access incidents.
+8. **Reconcile periodically:** compare desired entitlements against observed entitlements in target applications.
 
-Ví dụ ma trận kiểm thử:
+Example test matrix:
 
-| Subject | Action | Resource | Kỳ vọng |
+| Subject | Action | Resource | Expected |
 | --- | --- | --- | --- |
-| Support active | Read | Ticket cùng team/tenant | Permit |
-| Support active | Read | Ticket tenant khác | Deny |
-| Support active | Export all | Toàn bộ dữ liệu khách hàng | Deny |
-| Finance đã Mover | Approve | Hóa đơn cũ | Deny |
-| Leaver còn cookie cũ | Read | Bất kỳ ticket công ty | Deny |
-| Service account read-only | Delete | Báo cáo sản xuất | Deny |
+| Active Support | Read | Ticket in same team/tenant | Permit |
+| Active Support | Read | Ticket in another tenant | Deny |
+| Active Support | Export all | All customer data | Deny |
+| Moved-out Finance | Approve | Old invoice | Deny |
+| Leaver with old cookie | Read | Any company ticket | Deny |
+| Read-only service account | Delete | Production report | Deny |
 
-Không mặc định các ca **Permit** đều thành công nếu thiếu điều kiện phụ khác; ma trận này minh họa một chính sách giả định để người học thấy cách kiểm thử theo **subject–action–resource–context**.
+Do not assume **Permit** cases always succeed if other secondary conditions are missing; this matrix illustrates a hypothetical policy to show how to test along **subject–action–resource–context**.
 
-## 16. Audit, reconciliation và đo chất lượng
+## 16. Audit, Reconciliation, and Quality Measurement
 
-Các log quan trọng gồm **subject/account ID**, loại hành động, tài nguyên (theo quy định dữ liệu), policy version, quyết định permit/deny, thời điểm, hệ thống/tenant, correlation ID và nguồn thay đổi quyền. Với dữ liệu nhạy cảm cần tránh log tràn nội dung hồ sơ. **Không ghi access token, refresh token, cookie hay private key** vào log thông thường.
+Important logs include **subject/account ID**, action type, resource (per data handling rules), policy version, permit/deny decision, timestamp, system/tenant, correlation ID, and source of permission change. For sensitive data, avoid logging full record contents. **Never log access tokens, refresh tokens, cookies, or private keys** in standard logs.
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- **Excess entitlement count:** quyền tại đích vượt quyền mong muốn.
-- **Mover residual access:** quyền vai trò cũ chưa được thu hồi.
-- **Leaver time to deny:** thời gian từ sự kiện chấm dứt đến khi truy cập thực tế bị từ chối.
-- **Policy coverage:** tỷ lệ API/resource có kiểm tra authorization ở backend.
-- **Cross-tenant negative tests:** kết quả thử truy cập giữa tenant.
-- **SoD violation count:** quyền xung đột chưa được khắc phục.
-- **Orphan/ownerless entitlement:** quyền thiếu identity hoặc owner đáng tin.
-- **Access review completion:** quyền được owner xác nhận hoặc thu hồi đúng hạn.
+- **Excess entitlement count:** target permissions exceeding desired permissions.
+- **Mover residual access:** old-role permissions not yet revoked.
+- **Leaver time to deny:** time from termination event until actual access is denied.
+- **Policy coverage:** percentage of APIs/resources with backend authorization checks.
+- **Cross-tenant negative tests:** results of cross-tenant access test attempts.
+- **SoD violation count:** unresolved conflicting permissions.
+- **Orphan/ownerless entitlement:** permissions lacking a trusted identity or owner.
+- **Access review completion:** entitlements confirmed or revoked on time by owners.
 
-**Tỷ lệ 99% account khớp** vẫn có thể che một quyền quản trị tồn dư rất nguy hiểm. Cần phân lớp theo rủi ro và khả năng ảnh hưởng dữ liệu.
+**A 99% account match rate** can still hide a very dangerous residual administrative permission. Results should be stratified by risk and data impact potential.
 
-## 17. Tình huống tự kiểm tra
+## 17. Self-Check Scenarios
 
-**Tình huống A:** Lan đăng nhập thành công qua IdP bằng passkey nhưng không có role `finance-approver`. Có được duyệt hóa đơn không? **Không.** Authentication không tạo permission.
+**Scenario A:** Lan successfully signs in via the IdP using a passkey, but does not have the `finance-approver` role. Can she approve invoices? **No.** Authentication does not create permissions.
 
-**Tình huống B:** API kiểm tra scope `orders:read` nhưng không kiểm tra tenant của từng đơn hàng. Có đủ an toàn không? **Không.** Cần authorization cấp đối tượng và tenant.
+**Scenario B:** An API checks the `orders:read` scope, but does not check the tenant of each order. Is this secure enough? **No.** Object-level and tenant-level authorization is required.
 
-**Tình huống C:** Hà đã Mover, IdP gỡ nhóm Finance nhưng ERP còn role quản trị gán trực tiếp. Quy trình đã hoàn tất chưa? **Chưa.** Phải deprovision quyền tại ERP và readback.
+**Scenario C:** Ha went through a Mover event; the IdP removed the Finance group, but the ERP still has a directly assigned admin role. Is the process complete? **No.** The entitlement in the ERP must be deprovisioned and read back.
 
-**Tình huống D:** Nhân viên Leaver không đăng nhập SSO mới được nhưng cookie CRM cũ vẫn xem ticket. Chỉ disable IdP đã đủ chưa? **Chưa.** Cần chặn phiên và quyền ở CRM.
+**Scenario D:** A Leaver employee cannot perform a new SSO login, but an old CRM cookie still allows viewing tickets. Is disabling the IdP alone sufficient? **No.** Sessions and permissions in the CRM must also be blocked.
 
-**Tình huống E:** PDP gặp lỗi, ứng dụng quyết định mặc định `Permit` để người dùng không bị gián đoạn. Có phù hợp không? **Không với hành động nhạy cảm.** Cần fail closed hoặc phương án dự phòng đã được kiểm soát.
+**Scenario E:** The PDP encounters an error, and the application defaults to `Permit` so users are not disrupted. Is this appropriate? **No for sensitive actions.** Fail-closed behavior or a controlled fallback plan is required.
 
-**Tình huống F:** Workload có quyền đọc báo cáo nhưng token được dùng để xóa dữ liệu. Có nên cho phép vì workload đã xác thực? **Không.** API phải kiểm tra đúng scope, action và resource.
+**Scenario F:** A workload has permission to read reports, yet its token is used to delete data. Should it be allowed because the workload is authenticated? **No.** The API must validate the exact scope, action, and resource.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Authorization** quyết định **ai được làm gì, trên tài nguyên nào và trong ngữ cảnh nào**. Nó khác authentication và phải được thực thi tại backend hoặc điểm bảo vệ tài nguyên, theo **least privilege**, **deny by default** và mô hình như **RBAC/ABAC**. Trong **IAM Joiner–Mover–Leaver**, **IdP/SSO** cung cấp chứng cứ xác thực, **SCIM/connector** đồng bộ account và entitlement, còn **authorization, đối soát và audit** xác minh quyền thực sự được cấp, cập nhật và thu hồi. Đó là cách hạn chế quyền truy cập tồn dư của con người, đối tác và service account.
+**Authorization** determines **who can do what, on which resource, and in which context**. It differs from authentication and must be enforced at the backend or resource-protection boundary following **least privilege**, **deny by default**, and models such as **RBAC/ABAC**. Within **IAM Joiner–Mover–Leaver**, **IdP/SSO** provides authentication evidence, **SCIM/connectors** synchronize accounts and entitlements, and **authorization, reconciliation, and audit** verify that permissions are truly granted, updated, and revoked. That is how residual access is contained across humans, partners, and service accounts.

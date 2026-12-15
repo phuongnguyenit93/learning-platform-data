@@ -1,47 +1,47 @@
-# Kiểm thử deprovisioning trong IAM
+# Deprovisioning Testing in IAM
 
-## 1. Deprovisioning là gì?
+## 1. What is Deprovisioning?
 
-**Deprovisioning** là quá trình thu hồi tài khoản, quyền, phiên truy cập và thông tin xác thực khi chúng không còn được phép sử dụng. Trong quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, deprovisioning xuất hiện rõ nhất lúc người dùng nghỉ việc (**Leaver**), nhưng cũng cần thực hiện khi người dùng đổi phòng ban hoặc giảm chức vụ (**Mover**), nhà thầu hết hợp đồng, quyền đặc biệt hết hạn hoặc ứng dụng không còn được phép dùng.
+**Deprovisioning** is the process of revoking accounts, permissions, access sessions, and credentials when they are no longer authorized for use. In **Joiner–Mover–Leaver (JML)** identity lifecycle management, deprovisioning appears most prominently when a user departs (**Leaver**), yet it must also execute when a user changes departments or is demoted (**Mover**), a contractor's agreement expires, temporary privileges expire, or an application is no longer permitted.
 
-Với hệ thống IAM tích hợp **HRIS, IdP, SSO, SCIM, RBAC/ABAC**, kiểm thử deprovisioning phải đánh giá từ sự kiện nguồn đến **khả năng truy cập thực tế tại ứng dụng**. Lệnh xóa nhóm thành công, trạng thái `active=false` hoặc tài khoản IdP bị khóa chỉ là những bằng chứng trung gian: một phiên đang hoạt động, token cũ, tài khoản ứng dụng cục bộ hoặc API key vẫn có thể tạo truy cập tồn dư.
+For IAM systems integrating **HRIS, IdP, SSO, SCIM, and RBAC/ABAC**, deprovisioning testing must evaluate everything from the source event through **effective access at the application**. A successful group-removal command, `active=false` status, or a locked IdP account are merely intermediate evidence: an active session, old token, local application account, or API key can still create residual access.
 
-Mục tiêu của bài kiểm thử:
+Test objectives:
 
-- Thu hồi đúng danh tính và entitlement sau khi điều kiện cấp quyền không còn hiệu lực.
-- Chặn cả **đăng nhập mới** và những **đường truy cập đang tồn tại** theo chính sách và SLA cụ thể.
-- Không thu hồi nhầm quyền hoặc xóa dữ liệu của người khác khi mapping ID sai.
-- Xử lý lỗi từng phần, yêu cầu lặp, sự kiện đến muộn và hệ thống đích không sẵn sàng.
-- Giữ được dữ liệu, quyền sở hữu và bằng chứng phục vụ bàn giao, kiểm toán.
-- Phát hiện và xử lý quyền tồn dư bằng reconciliation.
+- Revoke the right identities and entitlements once grant conditions cease to apply.
+- Block both **new sign-ins** and **existing access paths** according to specific policies and SLAs.
+- Avoid mistakenly revoking permissions or deleting data belonging to someone else due to mis-mapped IDs.
+- Handle partial failures, duplicate requests, late-arriving events, and unavailable target systems.
+- Preserve data, ownership, and evidence needed for handover and auditing.
+- Detect and remediate residual access via reconciliation.
 
-## 2. Phạm vi thu hồi: tài khoản, entitlement và credential
+## 2. Revocation Scope: Accounts, Entitlements, and Credentials
 
-Phân biệt ba hành động:
+Distinguish three actions:
 
-| Hành động | Ý nghĩa | Cách xác minh |
+| Action | Meaning | How to Verify |
 |---|---|---|
-| **Disable/suspend** | Ngăn tài khoản xác thực hoặc sử dụng theo chính sách, có thể khôi phục | Thử đăng nhập, kiểm tra trạng thái và access enforcement |
-| **Revoke entitlements** | Gỡ nhóm, vai trò, quyền trực tiếp, quyền theo thuộc tính | So sánh quyền kỳ vọng và quyền có hiệu lực, thử API |
-| **Delete/archive** | Xóa hoặc lưu trữ đối tượng theo chính sách dữ liệu | Kiểm tra retention, tài sản liên quan và dấu vết audit |
+| **Disable/suspend** | Prevent the account from authenticating or being used per policy, potentially reversible | Attempt sign-in, inspect status and access enforcement |
+| **Revoke entitlements** | Remove groups, roles, direct grants, attribute-based permissions | Compare expected vs. effective permissions, test APIs |
+| **Delete/archive** | Delete or archive objects per data policy | Verify retention, related assets, and audit trails |
 
-Đừng đồng nhất xóa tài khoản với thu hồi quyền. Nhiều tổ chức giữ tài khoản ở trạng thái vô hiệu để bảo toàn email, tài sản, lịch sử giao dịch và chứng cứ. Việc xóa dữ liệu chỉ được thực hiện nếu phù hợp chính sách lưu giữ.
+Do not equate deleting an account with revoking permissions. Many organizations keep accounts in a disabled state to preserve emails, assets, transaction histories, and evidence. Data deletion should occur only when consistent with retention policies.
 
-Các đường truy cập cần liệt kê cho mỗi danh tính:
+Access paths to enumerate for every identity:
 
-1. IdP/Directory, SSO và MFA.
-2. Tài khoản SaaS qua SCIM hoặc connector riêng.
-3. Nhóm trực tiếp, nhóm lồng nhau, role RBAC, điều kiện ABAC.
-4. Role cục bộ, ACL chia sẻ tài liệu, phân quyền dự án và quyền ứng dụng độc lập.
-5. Cookie phiên, access token, refresh token, personal access token (PAT).
-6. API key, SSH key, certificate, VPN, VDI và tài khoản local.
-7. Quyền quản lý secret, service account, máy chủ, repository, CI/CD và bot.
+1. IdP/Directory, SSO, and MFA.
+2. SaaS accounts via SCIM or custom connectors.
+3. Direct groups, nested groups, RBAC roles, ABAC conditions.
+4. Local roles, document sharing ACLs, project permissions, and standalone app permissions.
+5. Session cookies, access tokens, refresh tokens, personal access tokens (PATs).
+6. API keys, SSH keys, certificates, VPN, VDI, and local accounts.
+7. Secret management permissions, service accounts, servers, repositories, CI/CD, and bots.
 
-Không phải đường nào cũng hỗ trợ revoke tức thời. Test phải thể hiện rõ **giới hạn kỹ thuật và deadline được phê duyệt**, tránh tuyên bố đã thu hồi ngay chỉ vì gửi lệnh thành công.
+Not every path supports instant revocation. Tests must clearly reflect **technical limitations and approved deadlines**, avoiding claiming immediate revocation merely because a command was dispatched successfully.
 
-## 3. Nguồn sự kiện và thời điểm hiệu lực
+## 3. Event Sources and Effective Timestamps
 
-Một sự kiện thử có thể mang cấu trúc:
+A test event might use this structure:
 
 ~~~yaml
 eventId: offboard-person-505-v19
@@ -55,74 +55,74 @@ terminationMode: PLANNED
 approvedBy: test-hr-approver
 ~~~
 
-Đây là dữ liệu giả định, không phải schema bắt buộc. Với quyền giảm bớt khi Mover, sự kiện có thể chỉ yêu cầu thu hồi một tập entitlement mà vẫn giữ tài khoản active. Do đó test phải biết **scope thu hồi**.
+This is synthetic data, not a mandatory schema. For permission reductions during a Mover, an event might request revoking only a subset of entitlements while keeping the account active. Thus tests must know the **revocation scope**.
 
-Các đồng hồ quan trọng:
+Important clocks:
 
-- `effectiveAt`: thời điểm quyền không còn được phép.
-- `receivedAt`: lúc IAM nhận sự kiện.
-- `executionAt`: lúc lệnh thu hồi gửi đi.
-- `observedAt`: thời điểm quyền thực tế bị chặn.
-- `deadlineAt`: mốc yêu cầu theo SLA của loại quyền và mức rủi ro.
+- `effectiveAt`: when permissions cease to be allowed.
+- `receivedAt`: when IAM receives the event.
+- `executionAt`: when the revocation command is dispatched.
+- `observedAt`: when access is actually blocked.
+- `deadlineAt`: the required milestone per SLA for that permission type and risk level.
 
-Với Leaver khẩn cấp, chính sách có thể yêu cầu chặn truy cập ngay khi có xác nhận hợp lệ, trước khi hoàn thành việc bàn giao. Với nghỉ việc có kế hoạch, việc khóa sớm hơn ngày hiệu lực cũng có thể là lỗi nếu cản trở công việc hợp lệ.
+For emergency Leavers, policy may require blocking access immediately upon valid confirmation, prior to completing handover. For planned offboarding, locking prematurely before the effective date can also be a defect if it disrupts legitimate work.
 
-## 4. Luồng deprovisioning và các điểm chốt
+## 4. Deprovisioning Flow and Checkpoints
 
 ~~~mermaid
 flowchart TD
-    A[HRIS hoặc request được ủy quyền] --> B[Kiểm tra subject ID, event version, effectiveAt]
-    B --> C[Phân loại Leaver, Mover, expiry, emergency]
-    C --> D[Chặn đăng nhập / điều kiện truy cập]
-    D --> E[Revoke session và credential theo chính sách]
-    E --> F[Gỡ role, group, ACL, direct grants]
-    F --> G[SCIM / connector tới từng ứng dụng]
-    G --> H[Readback account và effective access]
-    H --> I{Tất cả đích đạt SLA?}
-    I -->|Có| J[Audit, handover, hoàn tất]
-    I -->|Không| K[Alert, retry, reconciliation]
+    A[HRIS or Authorized Request] --> B[Validate Subject ID, Event Version, effectiveAt]
+    B --> C[Classify Leaver, Mover, Expiry, Emergency]
+    C --> D[Block Sign-in / Conditional Access]
+    D --> E[Revoke Sessions and Credentials per Policy]
+    E --> F[Remove Roles, Groups, ACLs, Direct Grants]
+    F --> G[SCIM / Connectors to Each Application]
+    G --> H[Readback Account and Effective Access]
+    H --> I{All Targets Meet SLA?}
+    I -->|Yes| J[Audit, Handover, Complete]
+    I -->|No| K[Alert, Retry, Reconciliation]
     K --> H
 ~~~
 
-Một số bước có thể song song; ví dụ ứng dụng cần revoke session ngay trong khi SCIM deactivation còn chạy. Kiểm thử cần xác định điều kiện hoàn thành **theo từng target**, không đánh đồng một `HTTP 204` ở IdP với việc toàn hệ thống hoàn tất.
+Some steps may run in parallel; for example, applications may need to revoke sessions immediately while SCIM deactivation is still running. Testing must define completion criteria **per target**, never equating an `HTTP 204` at the IdP with system-wide completion.
 
-| Lớp | Dữ liệu kỳ vọng | Bằng chứng |
+| Layer | Expected Data | Evidence |
 |---|---|---|
-| HRIS/IAM | Sự kiện có căn cứ, đúng người và phiên bản | Event log và correlation ID |
-| IdP | Không cho đăng nhập khi mất điều kiện | Thử SSO/IdP sign-in |
-| Directory | Gỡ membership không hợp lệ | Query nhóm và quyền kế thừa |
-| SCIM | User inactive hoặc đúng trạng thái contract | GET User, Groups, kiểm tra quyền |
-| SaaS nội bộ | Không còn direct grants và role nội bộ | API access test và admin readback |
-| Session/token | Thu hồi/hết hiệu lực theo deadline | Replay phiên/token cũ với tài nguyên |
-| Credential | Key/secret cũ bị từ chối sau xử lý | Request thử hoặc xác minh rotation |
-| Audit | Có thông tin từng bước và sai lệch | Audit trail, reconciliation report |
+| HRIS/IAM | Grounded event, right person and version | Event log and correlation ID |
+| IdP | Disallows login when conditions fail | Attempt SSO/IdP sign-in |
+| Directory | Ineligible memberships removed | Query groups and inherited permissions |
+| SCIM | Inactive user or matching contract status | GET User, Groups, check permissions |
+| Internal SaaS | No direct grants or internal roles left | API access test and admin readback |
+| Sessions/tokens | Revoked/expired within deadline | Replay old session/token against resources |
+| Credentials | Old keys/secrets rejected post-processing | Test request or verify rotation |
+| Audit | Per-step details and discrepancies recorded | Audit trail, reconciliation report |
 
-## 5. Ma trận testcase deprovisioning
+## 5. Deprovisioning Test Case Matrix
 
-| ID | Trường hợp | Kết quả kỳ vọng | Ưu tiên |
+| ID | Case | Expected Outcome | Priority |
 |---|---|---|---|
-| D01 | Leaver theo lịch, đúng ngày | Thu hồi đúng thời điểm, không sớm và không quá hạn | Rất cao |
-| D02 | Leaver khẩn cấp | Chặn truy cập ưu tiên cao trong deadline khẩn cấp | Rất cao |
-| D03 | Mover giảm quyền | Chỉ gỡ quyền cũ, vẫn giữ quyền mới hợp lệ | Rất cao |
-| D04 | Quyền tạm thời hết hạn | Role đặc quyền tự hết hiệu lực | Rất cao |
-| D05 | Chặn IdP nhưng session SaaS vẫn sống | Phát hiện quyền truy cập tồn dư | Rất cao |
-| D06 | Refresh token và access token cũ | Không tiếp tục truy cập quá SLA | Rất cao |
-| D07 | Local account và PAT | Không còn đường truy cập ngoài SSO | Rất cao |
-| D08 | Group lồng nhau hoặc direct ACL | Không còn effective grants bị cấm | Rất cao |
-| D09 | SCIM timeout sau khi deactivate | Retry idempotent và readback đúng | Cao |
-| D10 | Một target không sẵn sàng | Báo partial failure, alert và remediation | Cao |
-| D11 | Gửi lặp cùng event | Không tái tạo quyền hoặc gây lỗi dữ liệu | Cao |
-| D12 | Joiner/Mover cũ đến sau Leaver | Không kích hoạt lại tài khoản | Rất cao |
-| D13 | Email đổi hoặc trùng tên | Không thu hồi nhầm người | Rất cao |
-| D14 | Service account có owner rời tổ chức | Chuyển owner và gỡ quyền người cũ | Cao |
-| D15 | Rehire sau chấm dứt | Chỉ cấp lại quyền theo phê duyệt hiện tại | Cao |
-| D16 | Reconciliation thấy tài khoản mồ côi | Có finding, owner, hạn xử lý và readback | Cao |
+| D01 | Scheduled Leaver on exact date | Revoked on time, neither early nor overdue | Very High |
+| D02 | Emergency Leaver | High-priority access blocked within emergency deadline | Very High |
+| D03 | Mover permission reduction | Only old permissions removed, valid new ones kept | Very High |
+| D04 | Temporary privileges expire | Privileged roles automatically expire | Very High |
+| D05 | IdP blocked but SaaS session alive | Residual access detected | Very High |
+| D06 | Old refresh and access tokens | Cannot continue access beyond SLA | Very High |
+| D07 | Local account and PAT | No non-SSO access paths remaining | Very High |
+| D08 | Nested group or direct ACL | No prohibited effective grants remaining | Very High |
+| D09 | SCIM timeout post-deactivation | Idempotent retry and accurate readback | High |
+| D10 | Single target unavailable | Partial failure reported, alert, and remediation | High |
+| D11 | Duplicate event delivery | Does not recreate permissions or corrupt data | High |
+| D12 | Stale Joiner/Mover arrives post-Leaver | Account not reactivated | Very High |
+| D13 | Email changed or duplicate name | No wrong person revoked | Very High |
+| D14 | Service account whose owner departs | Owner transferred and former user's access removed | High |
+| D15 | Rehire after termination | Only re-grants permissions per current approval | High |
+| D16 | Reconciliation finds orphan account | Finding, owner, due date, and readback exist | High |
 
-Mỗi ca phải lưu `caseId`, precondition, event ID, expected grants, expected deny, target list, policy/SLA, actual grants, kết quả API, thời điểm quan sát và chứng cứ. Test âm tính đặc biệt quan trọng: sau thu hồi, **hành động bị cấm thật sự phải bị từ chối**.
+Each case must capture `caseId`, precondition, event ID, expected grants, expected denies, target list, policy/SLA, actual grants, API results, observation timestamp, and evidence. Negative tests are especially critical: after revocation, **prohibited actions must genuinely be denied**.
 
-## 6. Kiểm thử deactivation qua SCIM
+## 6. Testing Deactivation via SCIM
 
-SCIM 2.0 thường dùng thuộc tính `active` để biểu diễn trạng thái tài khoản. Ví dụ minh họa thao tác PATCH:
+SCIM 2.0 typically uses the `active` attribute to represent account state. Illustrative PATCH operation example:
 
 ~~~http
 PATCH /scim/v2/Users/user-505
@@ -136,40 +136,40 @@ Content-Type: application/scim+json
 }
 ~~~
 
-Không phải mọi ứng dụng thực thi deactivation giống nhau: có nơi khóa đăng nhập nhưng giữ role; có nơi chỉ cập nhật một bản ghi provisioning mà không xóa session. Vì vậy **readback SCIM không thay được authorization test tại ứng dụng**.
+Not every application implements deactivation identically: some lock login while keeping roles; others update only a provisioning record without clearing sessions. Therefore, **SCIM readback cannot replace application authorization tests**.
 
-Nhóm kiểm thử cần có:
+Required test checks:
 
-- PATCH thành công rồi GET xác minh `active=false`.
-- Deactivation user đã inactive: idempotent, không gây phát sinh quyền.
-- `404 Not Found`: kiểm tra mapping externalId và quyền hiện có; chỉ coi là hoàn tất khi xác minh trạng thái thực tế.
-- `429 Too Many Requests` và `5xx`: retry với backoff và ngân sách retry có giới hạn.
-- Timeout khi server đã xử lý thành công: lookup trước khi retry, không tạo lại tài khoản.
-- Sai externalId hoặc email trùng: phải chặn thao tác nhầm người.
-- Group membership còn tồn tại: ứng dụng không còn cấp quyền hiệu lực hoặc cần gỡ nhóm theo chính sách.
-- Connector không hỗ trợ SCIM: kiểm thử API/ticket thao tác thay thế và đọc lại trạng thái đích.
+- Successful PATCH followed by GET verifying `active=false`.
+- Deactivating an already inactive user: idempotent, without spawning permissions.
+- `404 Not Found`: check `externalId` mapping and existing permissions; mark complete only after verifying actual state.
+- `429 Too Many Requests` and `5xx`: retry with backoff and bounded retry budget.
+- Timeout when the server already succeeded: look up before retrying, never recreate the account.
+- Wrong `externalId` or colliding email: must block acting on the wrong person.
+- Remaining group memberships: application either no longer grants effective permissions or strips groups per policy.
+- Connector lacks SCIM support: test alternative API/ticket operation and read back target state.
 
-Việc xóa hoàn toàn User bằng DELETE không phải lúc nào cũng là hành vi mặc định thích hợp; chính sách retention và phụ thuộc dữ liệu phải quyết định hành động cuối.
+Completely deleting a User via DELETE is not always the appropriate default behavior; retention policies and data dependencies must dictate the final action.
 
-## 7. Session, token và khả năng truy cập thực tế
+## 7. Sessions, Tokens, and Effective Access
 
-Khi IdP disable tài khoản, đăng nhập mới qua SSO thường bị chặn, nhưng session hiện hữu ở ứng dụng có thể tiếp tục được chấp nhận. Một JWT access token tự chứa vẫn có thể hợp lệ cho tới khi hết hạn nếu resource server chỉ kiểm chữ ký, thời hạn và audience.
+When the IdP disables an account, new SSO logins are typically blocked, yet existing application sessions may continue to be accepted. A self-contained JWT access token may remain valid until expiry if the resource server verifies only signature, expiration, and audience.
 
-Thiết kế phép thử riêng:
+Design dedicated tests:
 
-1. Mở một session và phát access/refresh token **trước** khi deprovision.
-2. Kích hoạt sự kiện và ghi thời điểm hiệu lực.
-3. Thử đăng nhập mới từ IdP/SSO; phải bị từ chối theo SLA.
-4. Dùng refresh token cũ xin token mới; kiểm chứng cơ chế revoke.
-5. Gọi API nhạy cảm bằng access token cũ, cookie session cũ, token mới nếu có.
-6. Poll tới deadline, ghi `lastAllowedAt` và `firstDeniedAt`.
-7. Thử thao tác ghi và đọc tài nguyên, không chỉ tải trang tĩnh đã cache.
+1. Open a session and issue access/refresh tokens **before** deprovisioning.
+2. Trigger the event and record the effective time.
+3. Attempt a new login from IdP/SSO; must be denied per SLA.
+4. Use the old refresh token to request a new token; verify the revocation mechanism.
+5. Call sensitive APIs with the old access token, old session cookie, and new tokens if any.
+6. Poll until the deadline, recording `lastAllowedAt` and `firstDeniedAt`.
+7. Attempt both write and read operations on resources, not just loading cached static pages.
 
-Nếu ứng dụng hỗ trợ revocation list, token introspection, back-channel logout hoặc giảm TTL, test cần xác minh hành vi đó. Nếu không hỗ trợ thu hồi tức thời, ghi rõ thời gian chấp nhận tối đa do kiến trúc và chính sách phê duyệt. Tránh xem một mã trạng thái cụ thể (`401` hoặc `403`) là tiêu chuẩn duy nhất; điều cốt lõi là request không thành công và tài nguyên không lộ.
+If the application supports revocation lists, token introspection, back-channel logout, or reduced TTLs, tests must verify that behavior. If instant revocation is unsupported, document the maximum acceptable window under approved architecture and policy. Avoid treating one specific status code (`401` or `403`) as the sole criterion; the core requirement is that the request fails and no resource leaks.
 
-## 8. Kiểm thử quyền RBAC, ABAC và đường cấp quyền gián tiếp
+## 8. Testing RBAC, ABAC, and Indirect Grant Paths
 
-Một quyền có thể đến từ nhiều nguồn đồng thời. Ví dụ người dùng bị gỡ group `finance-admin` tại IdP nhưng còn thuộc group lồng nhau `regional-operators` hoặc có role nội bộ `report-exporter` ở SaaS. Khi đó effective access có thể còn tồn tại.
+A permission may stem from multiple sources simultaneously. For instance, a user is removed from `finance-admin` at the IdP yet still belongs to nested group `regional-operators` or holds internal role `report-exporter` in SaaS. Effective access may then persist.
 
 ~~~text
 expectedGrants = policy.evaluate(subject, stateAfterChange)
@@ -179,23 +179,23 @@ unexpected = actualGrants - expectedGrants
 missing = expectedGrants - actualGrants
 ~~~
 
-Với Leaver, `expectedGrants` thông thường rỗng đối với truy cập tương tác; với Mover, chỉ những quyền không còn hợp lệ phải biến mất. Kiểm thử điều kiện ABAC theo `employmentStatus`, `department`, `region`, `contractEndAt` và cached claims. Khi source đã thay đổi nhưng token/PEP vẫn dùng thuộc tính cũ, phải đánh giá theo deadline và báo sai lệch nếu quyền tồn dư.
+For Leavers, `expectedGrants` is normally empty for interactive access; for Movers, only invalid permissions must disappear. Test ABAC conditions across `employmentStatus`, `department`, `region`, `contractEndAt`, and cached claims. When the source changes while tokens/PEPs still use stale attributes, evaluate against the deadline and flag discrepancies if residual access remains.
 
-Kiểm tra quyền cấp trực tiếp, nhóm lồng nhau, ACL chia sẻ file, delegate access, quyền owner của repository/tài nguyên và quyền thông qua tài khoản dùng chung. Không dựa duy nhất vào membership tại IdP.
+Inspect direct grants, nested groups, file sharing ACLs, delegated access, repository/resource owner rights, and permissions via shared accounts. Do not rely solely on IdP memberships.
 
-## 9. Idempotency, sự kiện đến muộn và lỗi từng phần
+## 9. Idempotency, Late Events, and Partial Failures
 
-Một đường sự kiện điển hình:
+A typical event sequence:
 
 ~~~text
 v18 MOVER: FINANCE -> SALES
 v19 LEAVER: TERMINATED
 
-Thứ tự xử lý: v19 trước, v18 đến sau.
-Kỳ vọng: tài khoản vẫn TERMINATED; v18 không cấp lại SALES.
+Processing order: v19 first, v18 arrives later.
+Expected: account remains TERMINATED; v18 must not re-grant SALES.
 ~~~
 
-Sử dụng event version/sequence đáng tin cậy và đối chiếu nguồn trạng thái chuẩn. Thử replay Leaver nhiều lần, consumer restart trong lúc đang revoke, queue bị nghẽn và transaction đích hoàn tất nhưng mất response. **Idempotency** phải áp dụng cho trạng thái cuối và side effects, không chỉ cho số lượng request.
+Use reliable event versions/sequences and reconcile against the authoritative state source. Test replaying Leaver multiple times, consumer restarts mid-revocation, queue congestion, and target transactions succeeding while responses are lost. **Idempotency** must apply to final state and side effects, not merely request counts.
 
 ~~~mermaid
 sequenceDiagram
@@ -216,19 +216,19 @@ sequenceDiagram
     A-->>I: DENY
 ~~~
 
-Nếu một ứng dụng thất bại trong khi ứng dụng khác thành công, hệ thống phải báo trạng thái **PARTIAL_FAILURE/PENDING** hoặc trạng thái tương đương. Kiểm tra cảnh báo SLA, retry có giới hạn, dead-letter queue, khả năng replay an toàn và remediation có owner. Đừng coi workflow hoàn tất khi lỗi cuối chưa được đối soát.
+If one application fails while another succeeds, the system must report **PARTIAL_FAILURE/PENDING** or an equivalent state. Verify SLA alerts, bounded retries, dead-letter queues, safe replayability, and owner-assigned remediation. Never consider a workflow complete until final failures are reconciled.
 
-## 10. Kiểm thử credentials độc lập và tài khoản dịch vụ
+## 10. Testing Standalone Credentials and Service Accounts
 
-Thu hồi tài khoản con người có thể để lại các credential được cấp riêng. Cần liệt kê PAT Git, API key SaaS, SSH key máy chủ, VPN certificate, credentials local, mật khẩu chia sẻ, secret CI/CD và token tích hợp. Tạo dữ liệu thử phù hợp và xác minh các credential cũ không còn làm được hành động bị cấm sau deadline.
+Revoking a human account may leave behind individually issued credentials. Enumerate Git PATs, SaaS API keys, server SSH keys, VPN certificates, local credentials, shared passwords, CI/CD secrets, and integration tokens. Create appropriate test data and verify old credentials can no longer perform prohibited actions after the deadline.
 
-**Service account** thường vẫn cần hoạt động khi owner nghỉ việc. Test cần xác minh thay owner hợp lệ, gỡ quyền quản lý của người cũ, rotation secret nếu chính sách yêu cầu và kiểm tra bot/job vẫn chạy đúng. Không tự động xóa bot chỉ vì owner là Leaver; hành động đó có thể phá vỡ dịch vụ.
+**Service accounts** typically need to keep operating when an owner departs. Tests must verify valid owner reassignment, removal of the former user's management rights, secret rotation if required by policy, and continued healthy operation of bots/jobs. Never automatically delete a bot just because its owner is a Leaver; doing so can break services.
 
-Trường hợp khó là một secret dùng chung đã từng được người nghỉ biết. Thu hồi quyền đọc vault không làm secret đã biết trở nên vô dụng; phải kiểm tra rotation và việc các hệ thống tiêu thụ đã chuyển sang credential mới.
+A subtle edge case is a shared secret previously known to the departing user. Revoking vault read access does not render an already-known secret useless; test rotation and confirm consuming systems have migrated to the new credential.
 
-## 11. Ví dụ kiểm thử tự động end-to-end
+## 11. End-to-End Automated Test Example
 
-Đây là mã giả Python; `eventually`, client và policy được cung cấp bởi test harness. Bài kiểm thử cần chạy trên danh tính giả và môi trường an toàn:
+This is Python pseudocode; `eventually`, clients, and policy are supplied by the test harness. Tests must run against synthetic identities and safe environments:
 
 ~~~python
 def test_deprovisioning_blocks_access(hris, iam, idp, crm, policy):
@@ -267,33 +267,33 @@ def test_deprovisioning_blocks_access(hris, iam, idp, crm, policy):
     assert idp.count_by_person_id(person_id) == 1
 ~~~
 
-Đây là ví dụ về cách tổ chức assertion, không phải mã chạy độc lập. Trong hệ thống thực, test phải đảm bảo sự kiện đã tới thời điểm hiệu lực; nếu test dùng đồng hồ giả thì phải đồng bộ đồng hồ giữa các thành phần. `request_with_session` và `request_with_token` cần gọi điểm thực thi thật, tránh mock cho kết quả DENY giả.
+This illustrates assertion structure, not standalone runnable code. In real systems, tests must ensure the event has reached its effective time; if using a simulated clock, synchronize clocks across components. `request_with_session` and `request_with_token` must call real enforcement points rather than mocks returning fake DENY outcomes.
 
-## 12. Audit, reconciliation và điều kiện hoàn tất
+## 12. Auditing, Reconciliation, and Completion Criteria
 
-Bằng chứng cho mỗi yêu cầu nên gồm:
+Evidence for each request should include:
 
-- **Intent:** nguồn sự kiện, person ID, thời điểm hiệu lực, phạm vi quyền cần thu hồi và phê duyệt.
-- **Execution:** correlation ID, từng connector, thao tác disable/revoke, mã phản hồi, retry và lỗi.
-- **Observed state:** tài khoản, direct/nested grants, trạng thái SSO, session, token và kết quả API.
-- **Timeliness:** thời gian từ `effectiveAt` đến lúc từng đích không còn quyền, so với SLA.
-- **Handover:** account/service ownership, tài sản, tài liệu, secret rotation và retention phù hợp.
+- **Intent:** event source, person ID, effective time, revocation scope, and approvals.
+- **Execution:** correlation ID, each connector, disable/revoke actions, response codes, retries, and errors.
+- **Observed state:** account, direct/nested grants, SSO state, sessions, tokens, and API results.
+- **Timeliness:** elapsed time from `effectiveAt` until each target loses access, compared against SLA.
+- **Handover:** account/service ownership, assets, documentation, secret rotation, and proper retention.
 
-Đối soát quyền tại đích phải phân biệt **inactive account vẫn còn dữ liệu để lưu trữ** với **active account chưa có người sở hữu**. Không tự động xóa dữ liệu công việc khi phát hiện tài khoản mồ côi. Mỗi sai lệch cần finding, mức độ ưu tiên, owner xử lý, deadline và readback sau remediation. Audit log tránh chứa password, private key hoặc access token.
+Target entitlement reconciliation must distinguish **inactive accounts retaining data for archival** from **active accounts lacking an owner**. Do not automatically delete work data upon discovering an orphan account. Every discrepancy needs a finding, priority, remediation owner, deadline, and post-remediation readback. Audit logs must avoid containing passwords, private keys, or access tokens.
 
-Một test deprovisioning được xem là **PASS** khi đúng đối tượng bị thu hồi đúng phạm vi và đúng thời điểm, không còn truy cập bị cấm sau SLA, trạng thái tại các ứng dụng nhất quán, lỗi từng phần được xử lý và có chứng cứ kiểm toán. Sự kiện `disable` thành công đơn lẻ chưa đủ điều kiện PASS.
+A deprovisioning test is **PASS** when the right subject is revoked across the right scope at the right time, no prohibited access survives past the SLA, state across applications is consistent, partial failures are handled, and audit evidence exists. A standalone successful `disable` event is insufficient for PASS.
 
-## 13. Bài thực hành
+## 13. Hands-on Exercise
 
-Giả lập nhân viên `test-person-505` hết hợp đồng lúc 18:00 ngày 18/12/2026. Người này có SSO, CRM qua SCIM, quyền Git bằng PAT, VPN và quyền đọc secret bot triển khai.
+Simulate employee `test-person-505` whose contract ends at 18:00 on 2026-12-18. This person holds SSO, CRM via SCIM, Git access via PAT, VPN, and read access to a deployment bot's secrets.
 
-1. Lưu session và token CRM trước Leaver, kiểm tra chúng còn hoạt động.
-2. Gửi sự kiện hợp lệ, xác minh chặn đăng nhập mới và `active=false` ở ứng dụng.
-3. Thử lại bằng session/token/PAT/VPN; đo thời gian đến khi request bị từ chối.
-4. Gây timeout sau khi SCIM đã cập nhật, rồi kiểm tra retry và readback.
-5. Giữ một direct role CRM để chứng minh reconciliation phát hiện quyền tồn dư.
-6. Phát lại Leaver và gửi Mover version cũ; xác nhận không có quyền hồi sinh.
-7. Bàn giao owner bot, rotate secret nếu được yêu cầu và kiểm tra quyền người cũ đã mất.
-8. Lập báo cáo `caseId, eventId, expected, actual, observedAt, deadlineAt, evidence, outcome, remediation`.
+1. Capture a CRM session and token before Leaver and verify they work.
+2. Dispatch a valid event, verifying new sign-ins are blocked and `active=false` at the application.
+3. Retry using the session/token/PAT/VPN; measure time until requests are denied.
+4. Inject a timeout after SCIM applies the update, then check retries and readbacks.
+5. Keep a direct CRM role to prove reconciliation detects residual access.
+6. Replay the Leaver event and send an older-version Mover; confirm no permissions are resurrected.
+7. Hand over bot ownership, rotate secrets if required, and verify the former user's access is gone.
+8. Compile a report with `caseId, eventId, expected, actual, observedAt, deadlineAt, evidence, outcome, remediation`.
 
-Trong deprovisioning, kết quả quan trọng nhất là **quyền truy cập thực tế đã bị chặn và bằng chứng xác nhận được lưu lại**. Đây là cách kiểm soát quyền truy cập tồn dư xuyên suốt vòng đời danh tính.
+In deprovisioning, the most critical outcome is that **effective access is actually blocked and verifiable evidence is retained**. This is how residual access is controlled throughout the identity lifecycle.

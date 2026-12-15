@@ -1,311 +1,311 @@
-# Threat modeling là gì?
+# What Is Threat Modeling?
 
-## 1. Khái niệm và mục đích
+## 1. Concept and Purpose
 
-**Threat modeling** (mô hình hóa mối đe dọa) là hoạt động **phân tích có cấu trúc một hệ thống hoặc quy trình** để hiểu điều cần bảo vệ, cách hệ thống vận hành, những tình huống có thể gây hại và biện pháp cần có để giảm rủi ro. Nhóm thực hiện thường mô tả kiến trúc, luồng dữ liệu, ranh giới tin cậy (*trust boundaries*), mục tiêu của đối tượng tấn công, các điểm yếu giả định và hậu quả kinh doanh.
+**Threat modeling** is the activity of **structuring the analysis of a system or process** to understand what needs to be protected, how the system operates, what adverse situations could cause harm, and what measures are needed to reduce risk. Teams typically describe the architecture, data flows, *trust boundaries*, attacker goals, assumed weaknesses, and business consequences.
 
-Ví dụ, trước khi xây dựng API tra cứu đơn hàng, nhóm đặt câu hỏi: **“Điều gì ngăn khách hàng A thay ID trong URL để đọc đơn hàng của khách hàng B?”** Câu hỏi này có thể dẫn đến yêu cầu kiểm tra phân quyền theo từng đơn hàng, thiết kế truy vấn giới hạn theo chủ sở hữu và kiểm thử truy cập chéo tài khoản.
+For example, before building an order lookup API, the team asks: **"What prevents customer A from changing the ID in the URL to read customer B's order?"** This question can lead to requirements for per-order authorization checks, owner-scoped query design, and cross-account access testing.
 
-Threat modeling có thể thực hiện **trước khi viết mã, trong lúc thay đổi kiến trúc và khi hệ thống đang vận hành**. Nhờ đó, nhóm phát hiện giả định thiết kế sai sớm và chọn đúng những kiểm tra cần bổ sung.
+Threat modeling can be performed **before writing code, during architectural changes, and while the system is operating**. As a result, teams catch flawed design assumptions early and choose the right checks to add.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, threat modeling là một nguồn đầu vào quan trọng cho **security assurance liên tục**: kết quả mô hình hóa phải có thể truy vết từ **rủi ro → yêu cầu → security control → kiểm thử/audit → bằng chứng → phát hiện và khắc phục**. Bản threat model không tự chứng minh hệ thống an toàn; nó cung cấp một cách lập luận có hệ thống để xác định **cần chứng minh điều gì**.
+In the **SECURITY_SECURITY_ASSURANCE** module, threat modeling is an important input to **continuous security assurance**: modeling results must be traceable from **risk → requirement → security control → testing/audit → evidence → finding and remediation**. A threat model does not by itself prove the system is secure; it provides a systematic way of reasoning to determine **what needs to be proven**.
 
-### 1.1. Bốn câu hỏi nền tảng
+### 1.1. Four Foundational Questions
 
-Một cách tiếp cận đơn giản và hữu ích là đặt bốn câu hỏi:
+A simple and useful approach is to ask four questions:
 
-1. **Chúng ta đang xây dựng hoặc vận hành điều gì?** Tài sản, kiến trúc, người dùng, luồng dữ liệu, hệ thống bên ngoài và ranh giới tin cậy ra sao?
-2. **Điều gì có thể xảy ra theo hướng bất lợi?** Ai/cái gì có thể tác động lên tài sản, qua đường nào, với điều kiện và hậu quả nào?
-3. **Chúng ta sẽ xử lý như thế nào?** Ngăn ngừa, phát hiện, hạn chế, phục hồi hoặc quyết định xử lý rủi ro còn lại ra sao?
-4. **Chúng ta đã làm đủ tốt chưa?** Security controls có tiêu chí đo rõ và bằng chứng kiểm chứng được hay không; threat model có được cập nhật theo thay đổi hay không?
+1. **What are we building or operating?** What are the assets, architecture, users, data flows, external systems, and trust boundaries?
+2. **What can go wrong?** Who or what can impact the assets, through which paths, under what conditions, and with what consequences?
+3. **What are we going to do about it?** How will we prevent, detect, contain, recover, or decide how to handle residual risk?
+4. **Did we do a good enough job?** Do security controls have clear measurement criteria and verifiable evidence; is the threat model updated when changes occur?
 
-Bốn câu hỏi tạo ra một vòng lặp, không phải một biểu mẫu điền xong rồi cất đi.
+The four questions form a continuous loop, not a form to fill out once and put away.
 
-### 1.2. Threat modeling tạo ra giá trị gì?
+### 1.2. What Value Does Threat Modeling Create?
 
-| Giá trị | Cơ chế | Kết quả có thể quan sát |
+| Value | Mechanism | Observable Outcome |
 | --- | --- | --- |
-| Nhìn thấy rủi ro từ lúc thiết kế | Phân tích luồng dữ liệu, trust boundary và các kịch bản lạm dụng | Yêu cầu bảo mật được bổ sung trước khi phát hành |
-| Tập trung vào rủi ro theo nghiệp vụ | Hỏi điều gì có thể gây hại với dữ liệu và quy trình quan trọng | Ưu tiên kiểm soát thay vì quét lỗi không có ngữ cảnh |
-| Tăng sự phối hợp giữa nhóm | Developer, kiến trúc, security, vận hành và chủ nghiệp vụ xem cùng một mô hình | Các giả định và trách nhiệm được ghi rõ |
-| Cải thiện chất lượng kiểm thử | Chuyển từng kịch bản thành *security claim* và ca kiểm thử | Test từ chối truy cập, thử thất bại thành phần phụ thuộc |
-| Hỗ trợ assurance, audit | Lưu lý do thiết kế control và liên kết đến bằng chứng | Có thể truy vết threat, requirement, control, test và kết quả |
-| Duy trì hiệu quả sau thay đổi | Đánh giá lại khi thêm endpoint, role, dữ liệu hoặc nhà cung cấp | Nhận ra các threat mới và kiểm tra lại control bị ảnh hưởng |
+| Seeing risks at design time | Analyzing data flows, trust boundaries, and abuse scenarios | Security requirements are added before release |
+| Focusing on business-relevant risks | Asking what can harm critical data and processes | Prioritizing controls instead of contextless vulnerability scanning |
+| Improving cross-team alignment | Developers, architects, security, operations, and business owners view the same model | Assumptions and responsibilities are clearly documented |
+| Improving test quality | Turning each scenario into a *security claim* and test cases | Access-denial tests, dependency failure testing |
+| Supporting assurance and audit | Recording control design rationale and linking to evidence | Traceability across threats, requirements, controls, tests, and results |
+| Maintaining effectiveness after changes | Re-evaluating when adding endpoints, roles, data, or providers | Identifying new threats and re-testing affected controls |
 
-Threat modeling **không bảo đảm tìm ra mọi kịch bản tấn công** và không thay thế triển khai control, kiểm thử thực tế, quản lý lỗ hổng hay ứng cứu sự cố.
+Threat modeling **does not guarantee finding every attack scenario** and does not replace control implementation, actual testing, vulnerability management, or incident response.
 
-## 2. Threat modeling khác những hoạt động liên quan như thế nào?
+## 2. How Does Threat Modeling Differ from Related Activities?
 
-Các hoạt động thường hỗ trợ lẫn nhau nhưng trả lời những câu hỏi khác nhau:
+These activities complement one another but answer different questions:
 
-| Hoạt động | Câu hỏi chính | Đầu ra điển hình |
+| Activity | Primary Question | Typical Output |
 | --- | --- | --- |
-| **Threat modeling** | Với hệ thống và tài sản này, những kịch bản bất lợi nào có thể xảy ra và cần control gì? | Sơ đồ kiến trúc, threat scenario, giả định, yêu cầu và biện pháp |
-| **Risk assessment** | Kịch bản đó đáng quan tâm đến mức nào, khả năng xảy ra và tác động ra sao? | Mức rủi ro, độ tin cậy, phương án xử lý, risk owner |
-| **Vulnerability assessment** | Những điểm yếu đã biết hoặc có thể phát hiện đang tồn tại ở đâu? | Danh sách phát hiện và bằng chứng kiểm tra |
-| **Penetration testing** | Trong phạm vi và điều kiện được phép, có thể khai thác những đường tấn công nào trên hệ thống thực? | Kịch bản thử, bằng chứng kết quả, mức ảnh hưởng và kiến nghị |
-| **Secure design/code review** | Thiết kế hoặc mã triển khai có đáp ứng tiêu chí an toàn không? | Nhận xét về thiết kế/mã, điểm thiếu, đề xuất sửa |
-| **Security assurance** | Những mục tiêu bảo mật đã đặt ra có được đáp ứng với bằng chứng đủ tin cậy không? | Security claims, bằng chứng, kết luận có phạm vi và phát hiện cần xử lý |
+| **Threat modeling** | For this system and these assets, what adverse scenarios can occur and what controls are needed? | Architecture diagrams, threat scenarios, assumptions, requirements, and mitigations |
+| **Risk assessment** | How concerning is that scenario, and what are its likelihood and impact? | Risk level, confidence, treatment option, risk owner |
+| **Vulnerability assessment** | Where do known or detectable weaknesses currently exist? | List of findings and inspection evidence |
+| **Penetration testing** | Within the authorized scope and conditions, which attack paths can be exploited on the real system? | Test scenarios, result evidence, impact level, and recommendations |
+| **Secure design/code review** | Does the design or implementation code meet security criteria? | Design/code observations, gaps, remediation suggestions |
+| **Security assurance** | Are the stated security objectives met with sufficiently reliable evidence? | Security claims, evidence, scoped conclusions, and findings to address |
 
-Ví dụ, một công cụ quét có thể không nhận diện quy tắc nghiệp vụ “A không được xem dữ liệu B”. Threat modeling giúp **nêu ra** kịch bản này; nhóm thiết kế **control phân quyền**; kiểm thử tích hợp hoặc pentest **kiểm chứng** hành vi; risk assessment và security assurance **đánh giá mức rủi ro và chất lượng bằng chứng**.
+For example, a scanning tool may not recognize the business rule "A must not view B's data." Threat modeling helps **surface** this scenario; the team designs the **authorization control**; integration testing or pentesting **verifies** the behavior; risk assessment and security assurance **evaluate the risk level and evidence quality**.
 
-Threat modeling có thể thực hiện mà không có công cụ chuyên dụng. Đầu ra quan trọng hơn loại phần mềm dùng để vẽ sơ đồ.
+Threat modeling can be performed without specialized tools. The outputs matter more than the software used to draw diagrams.
 
-## 3. Những thành phần cần được mô hình hóa
+## 3. Components That Need to Be Modeled
 
-Một threat model có ích phải mô tả **hệ thống cụ thể**, không chỉ danh sách các kiểu tấn công phổ biến.
+A useful threat model must describe the **specific system**, not just a list of common attack types.
 
-### 3.1. Tài sản và mục tiêu bảo mật
+### 3.1. Assets and Security Objectives
 
-**Asset** có thể là dữ liệu khách hàng, token, khóa ký, dữ liệu giao dịch, tính sẵn sàng của API, quyền quản trị hoặc tính toàn vẹn của pipeline triển khai.
+An **asset** can be customer data, tokens, signing keys, transaction data, API availability, administrative privileges, or deployment pipeline integrity.
 
-Đặt câu hỏi: dữ liệu này nhạy cảm tới đâu, ai được phép sử dụng, có thể bị sửa hoặc bị mất thế nào, tổn thất nào khiến doanh nghiệp lo ngại?
+Ask: how sensitive is this data, who is permitted to use it, how could it be modified or lost, and what losses concern the business?
 
-Gắn tài sản với mục tiêu bảo mật:
+Map assets to security objectives:
 
-- **Bí mật (Confidentiality):** ngăn truy cập và tiết lộ trái phép.
-- **Toàn vẹn (Integrity):** ngăn sửa/xóa/giả mạo trái phép.
-- **Sẵn sàng (Availability):** duy trì dịch vụ và khả năng phục hồi.
-- **Tính xác thực, truy vết và trách nhiệm giải trình:** biết ai thực hiện thao tác, có khả năng xác minh khi điều tra.
-- **Quyền riêng tư và nghĩa vụ áp dụng:** xử lý dữ liệu đúng quyền, mục đích và phạm vi.
+- **Confidentiality:** prevent unauthorized access and disclosure.
+- **Integrity:** prevent unauthorized modification, deletion, or forgery.
+- **Availability:** maintain service and recovery capability.
+- **Authenticity, traceability, and accountability:** know who performed an action and be able to verify it during investigations.
+- **Privacy and applicable obligations:** process data with proper authorization, purpose, and scope.
 
-### 3.2. Các thành phần trong sơ đồ luồng dữ liệu
+### 3.2. Components in a Data Flow Diagram
 
-Một cách biểu diễn thông dụng là **Data Flow Diagram (DFD)**:
+A common representation is a **Data Flow Diagram (DFD)**:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| **External entity** | Tác nhân hoặc hệ thống ngoài phạm vi xử lý đang xét | Trình duyệt khách hàng, hệ thống đối tác |
-| **Process** | Thành phần xử lý dữ liệu | API Spring Boot, dịch vụ tính phí |
-| **Data store** | Nơi lưu dữ liệu | Database đơn hàng, object storage |
-| **Data flow** | Dữ liệu và lệnh được truyền giữa các thành phần | Request HTTP, sự kiện trên message queue |
-| **Trust boundary** | Nơi thay đổi giả định tin cậy hoặc phạm vi kiểm soát | Internet → gateway; gateway → ứng dụng; ứng dụng → hệ thống đối tác |
+| **External entity** | An actor or system outside the processing scope under review | Customer browser, partner system |
+| **Process** | A component that processes data | Spring Boot API, billing service |
+| **Data store** | A place where data is stored | Orders database, object storage |
+| **Data flow** | Data and commands transmitted between components | HTTP request, event on a message queue |
+| **Trust boundary** | Where trust assumptions or scope of control change | Internet → gateway; gateway → application; application → partner system |
 
-**Trust boundary** không đồng nghĩa với “có firewall” hay “mạng nội bộ chắc chắn an toàn”. Đây là ranh giới mà nhóm cần làm rõ: danh tính và thông tin nào còn đáng tin, cần xác thực hoặc phân quyền lại ở đâu, ai kiểm soát thành phần phía bên kia và sự cố của nó có tác động gì.
+**Trust boundary** is not synonymous with "having a firewall" or "the internal network is definitely safe." It is a boundary where the team must clarify: which identities and information remain trustworthy, where re-authentication or re-authorization is required, who controls the component on the other side, and what impact its failure or compromise would have.
 
-Các luồng quan trọng nên nêu dữ liệu gì đi qua, giao thức nào được dùng, đầu gửi/nhận, vị trí lưu và mức tin cậy. Đừng giả định một request trở nên đáng tin chỉ vì đã qua API gateway.
+Critical flows should state what data traverses them, which protocol is used, the sender/receiver, storage locations, and trust level. Do not assume a request becomes trustworthy simply because it passed through an API gateway.
 
-### 3.3. Điểm vào, mối đe dọa và giả định
+### 3.3. Entry Points, Threats, and Assumptions
 
-Ngoài DFD, cần xác định:
+In addition to the DFD, identify:
 
-- **Entry points:** API công khai, form, webhook, upload, admin console, cron job, queue, CI/CD.
-- **Threat sources/actors:** người dùng bên ngoài, người nội bộ, nhà cung cấp, lỗi vô ý, hỏng hóc và sự kiện môi trường.
-- **Threat events:** giả mạo token, sửa tham số, gửi request quá tải, đọc dữ liệu vượt quyền, làm sai chuỗi cung ứng.
-- **Preconditions và vulnerabilities:** điều kiện để sự kiện có thể gây hại; những điểm yếu đã biết hoặc mới là giả thuyết.
-- **Control hiện hữu:** xác thực, phân quyền, mã hóa, phân đoạn mạng, kiểm tra đầu vào, rate limit, log, sao lưu và ứng cứu.
-- **Assumptions:** điều nhóm đang tin nhưng chưa có bằng chứng, chẳng hạn “mọi endpoint đều áp dụng chung middleware phân quyền”.
+- **Entry points:** public APIs, forms, webhooks, uploads, admin consoles, cron jobs, queues, CI/CD.
+- **Threat sources/actors:** external users, insiders, providers, inadvertent errors, failures, and environmental events.
+- **Threat events:** token spoofing, parameter tampering, sending overload requests, unauthorized data reading, supply chain compromise.
+- **Preconditions and vulnerabilities:** conditions required for an event to cause harm; known or hypothesized weaknesses.
+- **Existing controls:** authentication, authorization, encryption, network segmentation, input validation, rate limiting, logging, backup, and response.
+- **Assumptions:** things the team currently believes without evidence, such as "every endpoint applies the same authorization middleware."
 
-Một mô hình tốt **phân biệt rõ sự thật đã kiểm chứng với giả định**. Nếu chưa có dữ liệu chứng minh gateway bảo vệ một endpoint mới, ghi “cần xác minh”, không coi đó là một control hoạt động.
+A good model **clearly distinguishes verified facts from assumptions**. If there is no data proving the gateway protects a new endpoint, record "to be verified" rather than treating it as an active control.
 
-## 4. Quy trình threat modeling từng bước
+## 4. Step-by-Step Threat Modeling Process
 
-### Bước 1. Xác định mục tiêu, phạm vi và người tham gia
+### Step 1. Define Objectives, Scope, and Participants
 
-Trước khi vẽ sơ đồ, thống nhất:
+Before drawing diagrams, agree on:
 
-1. **Đối tượng đánh giá:** dịch vụ, tính năng, luồng nghiệp vụ hoặc thay đổi kiến trúc nào?
-2. **Giới hạn phạm vi:** môi trường, phiên bản, các tích hợp và dữ liệu liên quan.
-3. **Mục tiêu bảo mật:** bí mật, toàn vẹn, sẵn sàng và các nghĩa vụ cần đạt.
-4. **Thông tin đầu vào:** tài liệu kiến trúc, mô tả nghiệp vụ, hợp đồng API, cấu hình, lịch sử sự cố, kết quả test/audit nếu có.
-5. **Vai trò:** ai biết nghiệp vụ, ai hiểu kỹ thuật, ai hỗ trợ phân tích threat, ai quyết định rủi ro còn lại.
-6. **Tiêu chí hoàn tất:** đầu ra và bằng chứng tối thiểu để một vòng mô hình hóa được xem là đủ phục vụ quyết định.
+1. **Assessment target:** which service, feature, business flow, or architectural change?
+2. **Scope boundaries:** environments, versions, integrations, and relevant data.
+3. **Security objectives:** confidentiality, integrity, availability, and obligations to satisfy.
+4. **Inputs:** architecture documents, business descriptions, API contracts, configurations, incident history, test/audit results if available.
+5. **Roles:** who knows the business, who understands the technology, who facilitates threat analysis, and who decides on residual risk.
+6. **Completion criteria:** minimum outputs and evidence for a modeling iteration to be considered sufficient to support decisions.
 
-Ví dụ, yêu cầu “threat model toàn bộ doanh nghiệp trong một cuộc họp” thường quá rộng. Có thể bắt đầu với luồng **khách hàng đăng nhập → xem đơn hàng → thanh toán**, rồi mở rộng các thành phần phụ thuộc theo rủi ro.
+For example, asking to "threat model the entire enterprise in one meeting" is usually too broad. You can start with the flow **customer login → view order → payment**, then expand dependent components based on risk.
 
-### Bước 2. Vẽ mô hình hệ thống và xác nhận thực tế
+### Step 2. Draw the System Model and Confirm Reality
 
-Sơ đồ không cần đẹp nhưng phải thể hiện đúng đường dữ liệu và ranh giới tin cậy quan trọng. Nhóm kỹ thuật và vận hành nên xác nhận kiến trúc hiện tại, nhất là những phần khác môi trường thử nghiệm hoặc tài liệu ban đầu.
+The diagram does not need to be pretty, but it must accurately reflect critical data paths and trust boundaries. Engineering and operations should confirm the current architecture, especially parts that differ from test environments or initial documentation.
 
-Đầu ra tối thiểu gồm: các thành phần, những luồng nhạy cảm, điểm vào, dữ liệu lưu trữ, quyền/identity được truyền và boundary cần kiểm tra.
+Minimum outputs include: components, sensitive flows, entry points, stored data, propagated permissions/identities, and boundaries to check.
 
-Ví dụ, đừng chỉ vẽ “người dùng → API → database” khi một token thực tế còn đi qua gateway, nhà cung cấp danh tính và một service nội bộ được phép gọi API.
+For example, do not just draw "user → API → database" when a token actually passes through a gateway, an identity provider, and an internal service permitted to call the API.
 
-### Bước 3. Nhận diện threat theo từng thành phần và boundary
+### Step 3. Identify Threats by Component and Boundary
 
-Đặt câu hỏi có hệ thống, chẳng hạn bằng **STRIDE** (xem mục 5), các *abuse/misuse cases*, cây tấn công hoặc cách tiếp cận dựa trên tài sản. Cần xét:
+Ask systematic questions, such as with **STRIDE** (see Section 5), *abuse/misuse cases*, attack trees, or an asset-based approach. Consider:
 
-- Một người dùng có thể giả làm chủ thể khác không?
-- Có thể sửa dữ liệu, tham số, sự kiện hoặc artifact trái phép không?
-- Thao tác quan trọng có đủ log để điều tra không?
-- Dữ liệu có thể bị lộ khi truyền, lưu hoặc trả response không?
-- Có thể làm cạn CPU, database connections, queue hoặc dịch vụ phụ thuộc không?
-- Vai trò thấp có thể đạt quyền quản trị, đi vòng qua check quyền hoặc lợi dụng service-to-service trust không?
-- Những lỗi vô ý, hỏng hóc và sai cấu hình có thể ảnh hưởng mục tiêu nào?
+- Can a user impersonate another principal?
+- Can data, parameters, events, or artifacts be modified without authorization?
+- Do critical operations have sufficient logs for investigation?
+- Can data be exposed in transit, at rest, or in responses?
+- Can CPU, database connections, queues, or dependent services be exhausted?
+- Can a low-privilege role gain admin privileges, bypass permission checks, or abuse service-to-service trust?
+- Which objectives can inadvertent errors, failures, and misconfigurations affect?
 
-**Không dừng ở nhãn** như “spoofing”, “IDOR” hoặc “DoS”. Mỗi mục phải có một kịch bản với đầu vào, bước gây hại, tiền đề và hậu quả đủ rõ để kiểm thử hoặc đánh giá.
+**Do not stop at labels** such as "spoofing," "IDOR," or "DoS." Each item must have a scenario with clear inputs, harmful steps, preconditions, and consequences so it can be tested or evaluated.
 
-### Bước 4. Viết threat scenario cụ thể
+### Step 4. Write Concrete Threat Scenarios
 
-Một cấu trúc tham khảo:
+A reference structure:
 
-> **[Nguồn đe dọa]** có thể thực hiện **[hành động]** qua **[đường vào/luồng]** nếu **[điều kiện/điểm yếu]**, khiến **[tài sản]** chịu **[hậu quả]**. Control cần có là **[biện pháp]**; việc đáp ứng được kiểm tra bằng **[bằng chứng]**.
+> **[Threat source]** can perform **[action]** via **[entry point/flow]** if **[condition/weakness]**, causing **[asset]** to suffer **[consequence]**. The required control is **[measure]**; compliance is verified through **[evidence]**.
 
-Ví dụ: “Người dùng đã đăng nhập thay ID đơn hàng trên API. Nếu dịch vụ chỉ kiểm tra token hợp lệ mà không xác minh quyền trên bản ghi, người này có thể đọc thông tin khách hàng khác. Cần có kiểm tra phân quyền cấp đối tượng và test tích hợp bằng hai tài khoản tách biệt.”
+Example: "An authenticated user changes the order ID on the API. If the service only checks that the token is valid without verifying record-level authorization, this user can read other customers' information. Object-level authorization checks and integration tests using two separate accounts are required."
 
-Những điều **chưa biết** phải được ghi riêng: “Chưa xác minh API hiện kiểm tra theo owner hay không”, “Chưa biết endpoint export có dùng chung chính sách phân quyền”.
+**Unknowns** must be recorded separately: "Not yet verified whether the API currently checks ownership," "Unknown whether the export endpoint shares the same authorization policy."
 
-### Bước 5. Ưu tiên theo rủi ro và đề xuất xử lý
+### Step 5. Prioritize by Risk and Propose Treatments
 
-Không phải threat nào cũng có khả năng và hậu quả giống nhau. Đánh giá bối cảnh:
+Not all threats have the same likelihood and impact. Evaluate context:
 
-- **Khả năng xảy ra / likelihood:** đường tiếp cận có hiện hữu, kẻ tấn công cần quyền gì, tiền đề có được xác minh, control hiện có hoạt động không?
-- **Tác động / impact:** dữ liệu bị lộ/sửa/xóa, dịch vụ gián đoạn, ảnh hưởng khách hàng, nghĩa vụ và hoạt động kinh doanh.
-- **Mức độ tin cậy / confidence:** đánh giá dựa trên test thực tế, cấu hình đang chạy hay suy luận chưa xác minh?
-- **Rủi ro còn lại:** sau khi áp dụng những control **đã được kiểm chứng**, còn khả năng và hậu quả gì?
+- **Likelihood:** does the access path exist, what privileges does the attacker need, are preconditions verified, and are existing controls working?
+- **Impact:** data disclosed/modified/deleted, service disruption, customer impact, obligations, and business operations.
+- **Confidence level:** is the assessment based on actual tests, running configurations, or unverified inference?
+- **Residual risk:** after applying controls **that have been verified**, what likelihood and consequences remain?
 
-Có thể dùng thang định tính Thấp/Trung bình/Cao theo tiêu chí của tổ chức. **STRIDE là phương pháp tìm nhóm threat, không phải thang xếp severity**. Không suy mức “Cao” chỉ vì threat có tên đáng sợ hoặc mức “Thấp” vì chưa thấy log tấn công.
+Qualitative scales like Low/Medium/High can be used according to organizational criteria. **STRIDE is a method for finding threat categories, not a severity scale.** Do not infer "High" simply because a threat has a scary name, or "Low" because no attack logs have been seen.
 
-Phương án xử lý có thể là giảm thiểu, tránh, chia sẻ/chuyển giao một phần hoặc chấp nhận rủi ro theo quy trình. Quyền **chấp nhận residual risk** thuộc risk owner hoặc cấp có thẩm quyền; người vẽ threat model hoặc người triển khai control không tự động có quyền này.
+Treatment options may include mitigating, avoiding, sharing/transferring part of the risk, or accepting risk per process. The authority to **accept residual risk** belongs to the risk owner or an authorized decision-maker; the threat modeler or control implementer does not automatically have this authority.
 
-### Bước 6. Biến kịch bản thành yêu cầu, control và kiểm thử
+### Step 6. Turn Scenarios into Requirements, Controls, and Tests
 
-Đây là bước tạo giá trị lớn cho security assurance: với mỗi threat đáng quan tâm, xác định **security claim** có thể chứng minh.
+This is the step that delivers high value for security assurance: for each significant threat, define a provable **security claim**.
 
-| Threat scenario | Security requirement/claim | Control | Bằng chứng cần lấy |
+| Threat Scenario | Security Requirement/Claim | Control | Evidence to Collect |
 | --- | --- | --- | --- |
-| A đọc đơn hàng của B bằng cách thay ID | Mọi lần đọc đơn hàng phải kiểm tra quyền theo đối tượng | Authorization ở tầng nghiệp vụ/dữ liệu | Test âm A/B, review các endpoint và truy vấn |
-| Token bị giả mạo hoặc được dùng sai đối tượng | Chỉ token hợp lệ, đúng issuer/audience và phạm vi mới được chấp nhận | Kiểm tra token, issuer, audience, expiry và quyền | Test token không hợp lệ, cấu hình xác thực, security review |
-| Dữ liệu bị sửa trái phép trong sự kiện queue | Người gửi và thông điệp được xác thực, dữ liệu nghiệp vụ được kiểm tra | Service identity, authorization, integrity validation | Test publisher không có quyền, log xử lý và review |
-| Chức năng xuất dữ liệu làm cạn tài nguyên | Có giới hạn phù hợp và khả năng xử lý quá tải | Rate limit, quota, timeout, queue và giới hạn đồng thời | Load/abuse test, telemetry và cảnh báo |
-| Thao tác quản trị không truy vết được | Hành động trọng yếu có audit trail phù hợp | Event logging, phân quyền log, retention | Kiểm thử audit event và xác minh quyền truy cập log |
-| Backup không phục hồi được sau sự cố | Dữ liệu và dịch vụ đáp ứng mục tiêu khôi phục đã phê duyệt | Backup và diễn tập restore | Kết quả restore trên phạm vi phù hợp |
+| A reads B's order by changing ID | Every order read must check object-level authorization | Authorization at business/data layer | Negative A/B tests, review of endpoints and queries |
+| Token is forged or used for wrong target | Only valid tokens with matching issuer/audience and scope are accepted | Validation of token, issuer, audience, expiry, and permissions | Invalid-token tests, authentication configuration, security review |
+| Unauthorized data modification in queue events | Senders and messages are authenticated; business data is validated | Service identity, authorization, integrity validation | Unauthorized publisher tests, processing logs, and review |
+| Data export function exhausts resources | Appropriate limits and overload handling exist | Rate limits, quotas, timeouts, queues, and concurrency limits | Load/abuse tests, telemetry, and alerts |
+| Admin actions are untraceable | Critical actions have an appropriate audit trail | Event logging, log access control, retention | Audit event testing and log access permission verification |
+| Backup cannot be restored after an incident | Data and service meet approved recovery objectives | Backups and restore drills | Restore results within appropriate scope |
 
-Cần kiểm chứng cả **design effectiveness** (thiết kế có giải quyết rủi ro không) và **operating effectiveness** (trên hệ thống thực tế control có đang vận hành như thiết kế không). Sơ đồ và biên bản threat modeling là bằng chứng của **hoạt động phân tích thiết kế**, chưa phải bằng chứng rằng mọi control đã chạy đúng ở production.
+Verify both **design effectiveness** (whether the design addresses the risk) and **operating effectiveness** (whether the control is actually operating as designed in the real system). Threat modeling diagrams and meeting notes are evidence of **design analysis activity**, not evidence that all controls are running properly in production.
 
-### Bước 7. Ghi nhận, theo dõi và đánh giá lại
+### Step 7. Record, Track, and Re-evaluate
 
-Lưu mô hình và quyết định để lần thay đổi tiếp theo có thể biết:
+Record the model and decisions so the next change can determine:
 
-- Phiên bản hệ thống, thời điểm, phạm vi và người tham gia.
-- Threat scenario, ID, nguồn đe dọa, tài sản và hậu quả.
-- Các giả định, giới hạn, độ tin cậy và câu hỏi chưa trả lời.
-- Mức ưu tiên, risk owner, control owner và action owner.
-- Requirement, control, test, kết quả và nơi lưu bằng chứng.
-- Phát hiện, kế hoạch sửa, kết quả kiểm thử lại và quyết định liên quan.
-- Trigger tái đánh giá: thay đổi code/role, thêm API, nâng cấp phụ thuộc, thay môi trường, sự cố hoặc phát hiện audit.
+- System version, timestamp, scope, and participants.
+- Threat scenario, ID, threat source, asset, and consequence.
+- Assumptions, limitations, confidence, and unanswered questions.
+- Priority, risk owner, control owner, and action owner.
+- Requirements, controls, tests, results, and evidence storage location.
+- Findings, remediation plan, retest results, and related decisions.
+- Re-evaluation triggers: code/role changes, new APIs, dependency upgrades, environment changes, incidents, or audit findings.
 
-Threat modeling cần cập nhật theo **hệ thống thực**, không chỉ theo bản vẽ kiến trúc đầu tiên.
+Threat modeling must be kept updated against the **actual system**, not just the initial architecture drawing.
 
-## 5. STRIDE: công cụ gợi mở khi tìm threat
+## 5. STRIDE: A Prompting Tool for Finding Threats
 
-**STRIDE** giúp kiểm tra sáu nhóm tình huống an ninh thường gặp. Có thể dùng câu hỏi STRIDE cho thành phần, luồng dữ liệu hoặc ranh giới tin cậy phù hợp; không nhất thiết mọi mục đều áp dụng giống nhau lên mọi đối tượng.
+**STRIDE** helps check six common security scenario categories. STRIDE questions can be applied to relevant components, data flows, or trust boundaries; not every item applies identically to every object.
 
-| Nhóm | Câu hỏi dẫn dắt | Ví dụ | Điều nên kiểm chứng |
+| Category | Guiding Question | Example | What to Verify |
 | --- | --- | --- | --- |
-| **S — Spoofing** (giả mạo) | Có thể giả làm người dùng hay service khác không? | Dùng token giả hoặc service identity bị đánh cắp | Cơ chế xác thực, kiểm tra token và danh tính service |
-| **T — Tampering** (sửa đổi trái phép) | Có thể sửa thông điệp, dữ liệu hoặc cấu hình trái phép không? | Thay giá bán trong request rồi server tin trực tiếp | Xác minh dữ liệu nghiệp vụ, toàn vẹn và quyền sửa |
-| **R — Repudiation** (chối bỏ) | Người thực hiện thao tác quan trọng có thể phủ nhận vì không có bằng chứng không? | Hoàn tiền nhưng không có audit trail | Log đúng sự kiện, thời gian và kiểm soát truy cập log |
-| **I — Information disclosure** (lộ dữ liệu) | Dữ liệu nhạy cảm có bị tiết lộ ngoài quyền không? | Đọc đơn hàng của tài khoản khác | Phân quyền, dữ liệu trong response và log |
-| **D — Denial of service** (mất khả dụng) | Có thể làm cạn tài nguyên hoặc dịch vụ phụ thuộc không? | Tạo nhiều báo cáo nặng khiến DB quá tải | Quota, rate limit, backpressure, timeout, load test |
-| **E — Elevation of privilege** (leo thang quyền) | Có thể đạt quyền cao hơn quyền được cấp không? | Người dùng thường gọi API quản trị | Kiểm tra authorization theo chức năng, role và tài nguyên |
+| **S — Spoofing** | Can an actor impersonate another user or service? | Using a forged token or stolen service identity | Authentication mechanisms, token validation, and service identity |
+| **T — Tampering** | Can messages, data, or configuration be modified without authorization? | Changing price in request and server trusting it directly | Business data validation, integrity, and modification authorization |
+| **R — Repudiation** | Can someone performing a critical action deny it due to lack of evidence? | Issuing a refund without an audit trail | Accurate event logging, timestamps, and log access controls |
+| **I — Information disclosure** | Can sensitive data be exposed outside authorized boundaries? | Reading another account's order | Authorization, data in responses, and logs |
+| **D — Denial of service** | Can resources or dependent services be exhausted? | Generating heavy reports causing DB overload | Quotas, rate limits, backpressure, timeouts, load testing |
+| **E — Elevation of privilege** | Can an actor gain higher privileges than granted? | Regular user calling an admin API | Authorization checks by function, role, and resource |
 
-### 5.1. STRIDE không phải danh sách lỗi đầy đủ
+### 5.1. STRIDE Is Not an Exhaustive Bug List
 
-STRIDE giúp nhóm đặt câu hỏi, nhưng vẫn có những mối quan tâm cần cách tiếp cận bổ sung, như:
+STRIDE helps the team ask questions, but there are still concerns that require complementary approaches, such as:
 
-- **An toàn dữ liệu và quyền riêng tư:** thu thập quá mức, mục đích xử lý, lưu trữ lâu hơn cần thiết.
-- **Chuỗi cung ứng:** artifact bị thay đổi, dependency bị cài mã độc, quyền pipeline CI/CD.
-- **Nghiệp vụ:** lợi dụng hoàn tiền, điểm thưởng, thao tác trùng lặp, race condition.
-- **Con người và môi trường:** xóa nhầm, gửi nhầm dữ liệu, mất điện và thiên tai.
-- **Khả năng phục hồi:** thiếu phương án khôi phục hoặc phụ thuộc vào một dịch vụ duy nhất.
+- **Data protection and privacy:** over-collection, processing purpose, retaining longer than necessary.
+- **Supply chain:** modified artifacts, malicious dependencies, CI/CD pipeline permissions.
+- **Business logic:** abusing refunds, reward points, duplicate actions, race conditions.
+- **Human and environmental factors:** accidental deletion, misdirected data, power outages, natural disasters.
+- **Resilience:** lack of recovery plans or dependence on a single service.
 
-Sử dụng STRIDE như **bộ câu hỏi dẫn dắt**, rồi bổ sung theo loại tài sản, mô hình vận hành và nghĩa vụ của tổ chức.
+Use STRIDE as a **set of guiding questions**, then supplement based on asset types, operating model, and organizational obligations.
 
-## 6. Một số kỹ thuật threat modeling khác
+## 6. Other Threat Modeling Techniques
 
-Không có một kỹ thuật duy nhất tối ưu trong mọi bối cảnh.
+No single technique is optimal in every context.
 
-| Kỹ thuật | Cách tiếp cận | Phù hợp khi |
+| Technique | Approach | Best Suited When |
 | --- | --- | --- |
-| **STRIDE dựa trên DFD** | Từ thành phần, dữ liệu và ranh giới tin cậy, hỏi theo sáu nhóm threat | Ứng dụng, API, service và kiến trúc có nhiều luồng dữ liệu |
-| **Attack tree** (cây tấn công) | Bắt đầu từ mục tiêu bất lợi, phân rã thành các bước/điều kiện để đạt mục tiêu | Phân tích sâu một mục tiêu như chiếm tài khoản hoặc gian lận |
-| **Misuse/abuse cases** | Viết tình huống đối lập với use case bình thường của người dùng | Ứng dụng có quy tắc nghiệp vụ phức tạp |
-| **PASTA** | Tiếp cận theo quy trình có cấu trúc, lấy tác động kinh doanh và rủi ro làm trung tâm | Dự án cần liên kết chặt threat với đánh giá rủi ro |
-| **LINDDUN** | Hỗ trợ nhận diện mối đe dọa đến quyền riêng tư và liên kết dữ liệu | Sản phẩm xử lý dữ liệu cá nhân, luồng phân tích và chia sẻ dữ liệu |
+| **DFD-based STRIDE** | Starting from components, data, and trust boundaries, ask across six threat categories | Applications, APIs, services, and architectures with many data flows |
+| **Attack tree** | Starting from an adverse goal, decompose into steps/conditions to achieve it | Deep-diving into a goal like account takeover or fraud |
+| **Misuse/abuse cases** | Writing scenarios opposite to normal user use cases | Applications with complex business rules |
+| **PASTA** | Structured process-driven approach centered on business impact and risk | Projects needing tight linkage between threats and risk assessment |
+| **LINDDUN** | Supports identifying privacy threats and data linkability | Products processing personal data, analytics pipelines, and data sharing |
 
-Có thể kết hợp: dùng DFD/STRIDE để rà soát diện rộng, chọn một kịch bản có tác động cao rồi dựng attack tree, sau đó dùng risk assessment để quyết định thứ tự xử lý. Điều quan trọng là **phạm vi, giả định, kết luận và hành động** được ghi đủ rõ để tái kiểm tra.
+You can combine them: use DFD/STRIDE for broad coverage, pick a high-impact scenario to build an attack tree, then use risk assessment to prioritize treatment. What matters is that **scope, assumptions, conclusions, and actions** are recorded clearly enough for re-verification.
 
-## 7. Ví dụ xuyên suốt: threat modeling dịch vụ Orders API dùng Java/Spring Boot
+## 7. End-to-End Example: Threat Modeling an Orders API Service Using Java/Spring Boot
 
-Giả sử một nền tảng thương mại điện tử có:
+Suppose an e-commerce platform has:
 
-- Ứng dụng web cho khách hàng.
-- API gateway tiếp nhận HTTP request.
-- Orders API viết bằng Java/Spring Boot.
-- Identity Provider (IdP) phát token đăng nhập.
-- Cơ sở dữ liệu lưu đơn hàng.
-- Message queue phát sự kiện cập nhật trạng thái đơn cho worker thanh toán.
+- A web application for customers.
+- An API gateway receiving HTTP requests.
+- An Orders API written in Java/Spring Boot.
+- An Identity Provider (IdP) issuing login tokens.
+- A database storing orders.
+- A message queue publishing order status update events to a billing worker.
 
-### 7.1. Mô hình và ranh giới tin cậy
+### 7.1. Model and Trust Boundaries
 
 ~~~mermaid
 flowchart LR
-    subgraph Z1["Vùng người dùng / Internet - không tin cậy"]
-        U["Trình duyệt khách hàng"]
+    subgraph Z1["User / Internet Zone - Untrusted"]
+        U["Customer Browser"]
     end
-    subgraph Z2["Vùng tiếp nhận và xác thực request"]
+    subgraph Z2["Request Ingress and Authentication Zone"]
         G["API Gateway"]
         I["Identity Provider"]
     end
-    subgraph Z3["Vùng dịch vụ ứng dụng"]
+    subgraph Z3["Application Services Zone"]
         A["Orders API (Spring Boot)"]
         Q["Message Queue"]
         W["Billing Worker"]
     end
-    subgraph Z4["Vùng lưu dữ liệu"]
+    subgraph Z4["Data Storage Zone"]
         DB[("Orders Database")]
     end
 
     U -->|"HTTPS: token, orderId"| G
     G -->|"Forward request + security context"| A
-    G <-->|"Xác minh/tra cứu danh tính khi cần"| I
-    A -->|"Query theo quyền"| DB
+    G <-->|"Verify/look up identity as needed"| I
+    A -->|"Authorized query"| DB
     A -->|"Order event"| Q
     Q -->|"Consume event"| W
 ~~~
 
-Các vùng trong sơ đồ là **đơn vị để thảo luận trust boundary**, không khẳng định hạ tầng thật có đúng số lớp mạng hoặc mức bảo vệ đó. Người làm threat model cần xác minh các luồng thực tế: token được kiểm tra ở đâu, API có xác thực lại không, dịch vụ nội bộ dùng identity nào, queue phân quyền người gửi/người nhận ra sao, và database cấp quyền cho tài khoản nào.
+The zones in the diagram are **units for discussing trust boundaries**; they do not assert that the real infrastructure has that exact number of network layers or protection levels. The threat modeler must verify actual flows: where tokens are validated, whether the API re-authenticates, what identity internal services use, how the queue authorizes publishers/consumers, and which accounts have database privileges.
 
-### 7.2. Tài sản, điểm vào và giả định cần kiểm tra
+### 7.2. Assets, Entry Points, and Assumptions to Verify
 
-| Đối tượng | Mục tiêu bảo mật | Câu hỏi threat modeling |
+| Object | Security Objective | Threat Modeling Question |
 | --- | --- | --- |
-| Token và phiên đăng nhập | Chỉ danh tính hợp lệ được xác thực | Gateway/API có kiểm tra issuer, audience, expiry và chữ ký không? |
-| Thông tin đơn hàng | Chỉ chủ thể được ủy quyền mới đọc/sửa | Có check quyền theo từng orderId, kể cả với đường export và batch? |
-| Message queue | Chỉ service được phép mới gửi/nhận sự kiện | Có quyền theo topic/queue và chống giả mạo event không? |
-| Orders Database | Bảo vệ tính bí mật/toàn vẹn, giới hạn đặc quyền | Tài khoản dịch vụ có quyền tối thiểu, truy vấn có ràng buộc dữ liệu? |
-| Orders API và DB connection | Duy trì tính sẵn sàng | Request tốn tài nguyên có bị giới hạn không? |
-| Audit trail | Truy vết thao tác quan trọng | Có log đủ thông tin nhưng tránh lộ token và dữ liệu nhạy cảm không? |
+| Tokens and login sessions | Only valid identities are authenticated | Do the gateway/API validate issuer, audience, expiry, and signature? |
+| Order information | Only authorized principals read/modify | Is authorization checked per `orderId`, including export and batch paths? |
+| Message queue | Only permitted services publish/consume events | Are there topic/queue permissions and event spoofing protections? |
+| Orders Database | Protect confidentiality/integrity, limit privileges | Does the service account have least privilege, and are queries data-scoped? |
+| Orders API and DB connections | Maintain availability | Are resource-intensive requests rate-limited or bounded? |
+| Audit trail | Trace critical operations | Are sufficient details logged while avoiding exposure of tokens and sensitive data? |
 
-**Giả định thường nguy hiểm:** “Đã đăng nhập qua gateway nên API được phép truy cập mọi đơn hàng.” Xác thực chỉ xác nhận chủ thể, **không tự quyết định** quyền của họ trên một bản ghi cụ thể.
+**Common dangerous assumption:** "Already logged in through the gateway, so the API is allowed to access any order." Authentication only confirms who the principal is; it **does not automatically determine** their permissions on a specific record.
 
-### 7.3. Lập các threat scenario có thể kiểm chứng
+### 7.3. Formulating Verifiable Threat Scenarios
 
-| ID | Kịch bản và hậu quả | Control dự kiến | Cách kiểm chứng |
+| ID | Scenario and Consequence | Expected Control | Verification Method |
 | --- | --- | --- | --- |
-| TM-01 | A thay orderId và đọc thông tin của B → lộ dữ liệu | Authorization theo từng đơn hàng | Test A/B qua API; review nơi truy xuất dữ liệu |
-| TM-02 | Token không phù hợp audience/issuer vẫn được chấp nhận → giả mạo truy cập | Validate token đầy đủ, không tin header client tự khai | Test token sai issuer/audience, review security configuration |
-| TM-03 | Service không có quyền phát event giả → sai trạng thái thanh toán | Service identity, phân quyền publish, kiểm tra integrity và trạng thái nghiệp vụ | Test publisher trái quyền, kiểm tra log và state machine |
-| TM-04 | Yêu cầu tạo báo cáo liên tục gây cạn kết nối DB → gián đoạn đặt hàng | Timeout, rate limit, quota, giới hạn query/đồng thời | Load/abuse test và giám sát tài nguyên |
-| TM-05 | Thao tác hoàn tiền không được ghi nhận → khó điều tra | Audit logging có bảo vệ log và chính sách retention | Test tạo audit event, review quyền sửa/xóa log |
+| TM-01 | A changes `orderId` and reads B's information → data disclosure | Per-order authorization | A/B API testing; review of data access paths |
+| TM-02 | Token with mismatched audience/issuer is still accepted → spoofed access | Full token validation, not trusting client-asserted headers | Tests with wrong issuer/audience tokens, security configuration review |
+| TM-03 | Unauthorized service publishes forged event → corrupted payment state | Service identity, publish authorization, integrity and business state checks | Unauthorized publisher test, log and state machine inspection |
+| TM-04 | Repeated report generation requests exhaust DB connections → ordering outage | Timeouts, rate limits, quotas, query/concurrency limits | Load/abuse testing and resource monitoring |
+| TM-05 | Refund action is not recorded → difficult to investigate | Audit logging with log protection and retention policy | Audit event generation test, review of log edit/delete permissions |
 
-Các kịch bản trên là **giả thuyết để thiết kế kiểm tra**, chưa phải phát hiện hoặc sự cố đã xác nhận. Với mỗi mục cần bổ sung người sở hữu, mức rủi ro theo tiêu chí tổ chức và trạng thái bằng chứng.
+The scenarios above are **hypotheses for designing checks**, not confirmed findings or incidents. Each item must have an assigned owner, risk level per organizational criteria, and evidence status.
 
-### 7.4. Phân tích chi tiết TM-01: truy cập chéo đơn hàng
+### 7.4. Detailed Analysis of TM-01: Cross-Order Access
 
-Request minh họa:
+Illustrative request:
 
 ~~~http
 GET /api/orders/841
-Authorization: Bearer <token-cua-khach-hang-A>
+Authorization: Bearer <customer-A-token>
 ~~~
 
-Giả sử đơn 841 thuộc khách hàng B. Nếu Orders API chỉ xác minh token hợp lệ mà lấy đơn theo ID bất kỳ, khách hàng A có thể đọc đơn B. Đây là một threat scenario về **information disclosure**, thường liên quan đến lỗi **broken object-level authorization** nếu được xác nhận.
+Suppose order 841 belongs to customer B. If the Orders API only verifies that the token is valid and fetches the order by arbitrary ID, customer A can read B's order. This is an **information disclosure** threat scenario, commonly associated with **broken object-level authorization** if confirmed.
 
-**Security claim cần chứng minh:** “Chỉ chủ sở hữu hoặc chủ thể có quyền được ủy quyền theo chính sách mới được đọc đơn hàng.”
+**Security claim to prove:** "Only the owner or a principal authorized by policy may read an order."
 
-Ví dụ ở tầng service, truy vấn ràng buộc đơn hàng theo customer ID **lấy từ context xác thực đáng tin**, không lấy customer ID do client tự gửi:
+For example, at the service layer, scope the order query by customer ID **obtained from a trusted authentication context**, not from a client-supplied customer ID:
 
 ~~~java
 @Service
@@ -331,211 +331,211 @@ public class OrderReadService {
 }
 ~~~
 
-Đoạn mã chỉ minh họa **một phương án kiểm soát**; các kiểu OrderRepository, CurrentCustomer, OrderView cần được định nghĩa trong dự án. CurrentCustomer phải xác định khách hàng từ danh tính đã xác thực và được kiểm chứng. Ứng dụng cần có chính sách riêng cho các vai trò được ủy quyền; response 403 hoặc 404 phải nhất quán với chính sách API và yêu cầu hạn chế lộ thông tin.
+This snippet illustrates only **one control option**; the types `OrderRepository`, `CurrentCustomer`, and `OrderView` must be defined in the project. `CurrentCustomer` must resolve the customer from a verified and validated authenticated identity. The application needs separate policies for delegated roles; returning 403 or 404 must be consistent with API policy and information-exposure minimization requirements.
 
-**Ma trận kiểm thử tối thiểu:**
+**Minimum test matrix:**
 
-| Tình huống | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| A đọc đơn do A sở hữu | Trả đúng dữ liệu đơn A |
-| A đọc đơn B | Từ chối và không trả dữ liệu đơn B |
-| Request thiếu hoặc sai xác thực | Từ chối |
-| A được ủy quyền hợp lệ theo chính sách | Chỉ trả dữ liệu trong phạm vi được ủy quyền |
-| A đã bị thu hồi quyền | Không tiếp tục cấp quyền sai |
-| Endpoint export/list/batch cùng dùng dữ liệu | Mỗi đường truy cập kiểm tra quyền phù hợp |
-| orderId không tồn tại | Không tiết lộ thông tin nhạy cảm |
+| A reads an order owned by A | Returns A's order data accurately |
+| A reads B's order | Denied and does not return B's order data |
+| Request with missing or invalid authentication | Denied |
+| A is validly authorized by policy | Returns only data within the authorized scope |
+| A's access has been revoked | Does not continue granting unauthorized access |
+| Export/list/batch endpoints sharing the data | Each access path enforces appropriate authorization |
+| Non-existent `orderId` | Does not disclose sensitive information |
 
-Một ca test âm A/B đạt chỉ chứng minh **kịch bản đó trên phiên bản, cấu hình và môi trường đã kiểm tra**. Không được suy ra mọi endpoint hay mọi chính sách phân quyền đều đúng. Nhóm assurance cần đánh giá phạm vi và những giả định chưa xác minh.
+A passing negative A/B test only proves **that scenario on the tested version, configuration, and environment**. One must not extrapolate that all endpoints or all authorization policies are correct. The assurance team must evaluate scope and unverified assumptions.
 
-### 7.5. Ví dụ ghi kết quả threat modeling
+### 7.5. Example of Recording Threat Modeling Results
 
-Mẫu sau chỉ là **hồ sơ minh họa**, chưa có test run thật:
+The following template is only an **illustrative record**, without an actual test run:
 
 ~~~yaml
 model_id: "TM-ORDERS-DEMO-001"
 service: "orders-api"
 scope:
-  component: "Orders API va Orders Database"
-  flow: "Khach hang xem don hang qua HTTP"
-  environment: "Ban thiet ke truoc phat hanh"
+  component: "Orders API and Orders Database"
+  flow: "Customer views order via HTTP"
+  environment: "Pre-release design"
 threat:
   id: "TM-01"
   category: "Information disclosure"
-  scenario: "Khach A truy cap orderId cua khach B"
-  asset: "Du lieu don hang khach hang"
-  assumption: "Can xac minh authorization cap doi tuong"
-security_claim: "Chi chu the co quyen moi xem don hang"
+  scenario: "Customer A accesses customer B's orderId"
+  asset: "Customer order data"
+  assumption: "Need to verify object-level authorization"
+security_claim: "Only authorized principals can view orders"
 requirements:
   - "REQ-ORD-AUTHZ-01"
 controls:
   - "CTRL-ORD-AUTHZ-01"
 evidence_plan:
-  - "Review phan quyen theo luong doc don hang"
-  - "Integration test A doc don cua B"
-  - "Test tren build va cau hinh duoc trien khai"
-evidence_status: "CHUA_XAC_MINH"
-risk_owner: "Chu so huu san pham Orders"
-control_owner: "Nguoi phu trach Orders API"
-action_owner: "Nhom phat trien Orders"
-next_action: "Review thiet ke va chay integration test"
+  - "Review authorization on order read flow"
+  - "Integration test A reading B's order"
+  - "Test on deployed build and configuration"
+evidence_status: "UNVERIFIED"
+risk_owner: "Orders Product Owner"
+control_owner: "Orders API Owner"
+action_owner: "Orders Development Team"
+next_action: "Design review and run integration tests"
 ~~~
 
-Trong dự án thật, record cần thêm người đánh giá, thời gian, phiên bản, tham chiếu kiến trúc, liên kết đến kết quả test, đánh giá rủi ro và quyết định xử lý. Trạng thái **CHUA_XAC_MINH** thể hiện chính xác rằng thiết kế kiểm tra **chưa phải** bằng chứng kết quả.
+In a real project, the record must also include reviewers, timestamps, versions, architecture references, links to test results, risk assessment, and treatment decisions. The **UNVERIFIED** status accurately indicates that a verification plan is **not yet** outcome evidence.
 
-## 8. Threat modeling liên kết với security assurance như thế nào?
+## 8. How Does Threat Modeling Connect to Security Assurance?
 
-Threat modeling có thể tạo **đầu vào và bằng chứng về quyết định thiết kế**, nhưng một chương trình assurance liên tục cần tiến xa hơn.
+Threat modeling can produce **inputs and evidence of design decisions**, but a continuous assurance program must go further.
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu kinh doanh, tài sản và kiến trúc"] --> B["Threat modeling: giả định và kịch bản"]
-    B --> C["Đánh giá, ưu tiên rủi ro"]
-    C --> D["Yêu cầu bảo mật và security claims"]
-    D --> E["Thiết kế, triển khai security controls"]
-    E --> F["Kiểm thử, review, audit, bằng chứng vận hành"]
-    F --> G{"Bằng chứng đáp ứng claim?"}
-    G -- "Thiếu" --> H["Bổ sung kiểm tra, đánh giá giới hạn"]
+    A["Business objectives, assets, and architecture"] --> B["Threat modeling: assumptions and scenarios"]
+    B --> C["Risk assessment and prioritization"]
+    C --> D["Security requirements and security claims"]
+    D --> E["Design and implement security controls"]
+    E --> F["Testing, review, audit, operational evidence"]
+    F --> G{"Does evidence satisfy the claim?"}
+    G -- "Missing" --> H["Add checks, evaluate limitations"]
     H --> F
-    G -- "Không đạt" --> I["Ghi phát hiện, sửa và kiểm thử lại"]
+    G -- "Failed" --> I["Log finding, remediate, and retest"]
     I --> E
-    G -- "Đạt trong phạm vi" --> J["Kết luận assurance, đánh giá residual risk"]
-    J --> K["Theo dõi thay đổi, đánh giá lại threat model"]
+    G -- "Passed within scope" --> J["Assurance conclusion, evaluate residual risk"]
+    J --> K["Monitor changes, re-evaluate threat model"]
     K --> B
 ~~~
 
-### 8.1. Phân biệt bằng chứng của quy trình và bằng chứng của control
+### 8.1. Distinguishing Process Evidence from Control Evidence
 
-| Tài liệu/kết quả | Có thể hỗ trợ kết luận gì? | Không tự chứng minh điều gì? |
+| Artifact/Result | What Conclusion Can It Support? | What Does It Not Prove on Its Own? |
 | --- | --- | --- |
-| Sơ đồ DFD có người duyệt | Đã xem xét các thành phần, luồng và boundary được mô tả | Kiến trúc production hoàn toàn giống sơ đồ |
-| Threat register có ID và owner | Kịch bản đã được nhận diện và phân công | Tất cả threat đã bị chặn |
-| Biên bản review thiết kế | Các quyết định và giả định đã được thảo luận | Code đã thực thi đúng từng quyết định |
-| Pull request và cấu hình | Control đã được triển khai trong artifact/phạm vi cụ thể | Control hoạt động trên mọi môi trường |
-| Integration/security test | Kịch bản đã chạy có kết quả cụ thể | Các kịch bản chưa được kiểm tra đều an toàn |
-| Bằng chứng vận hành/log | Một số hành vi và trạng thái control trong khoảng quan sát | Không có cảnh báo đồng nghĩa không có cuộc tấn công |
-| Audit độc lập | Kết luận của bên đánh giá trong phạm vi, tiêu chí và thời điểm cụ thể | Toàn hệ thống an toàn vĩnh viễn |
+| Approved DFD | Documented components, flows, and boundaries were reviewed | Production architecture matches the diagram exactly |
+| Threat register with IDs and owners | Scenarios were identified and assigned | All threats have been blocked |
+| Design review minutes | Decisions and assumptions were discussed | Code implemented every decision accurately |
+| Pull requests and configurations | Control was implemented in a specific artifact/scope | Control operates across all environments |
+| Integration/security tests | Tested scenarios produced specific outcomes | Untested scenarios are secure |
+| Operational evidence/logs | Certain behaviors and control states during the observation window | Absence of alerts means absence of attacks |
+| Independent audit | Assessor's conclusion within specific scope, criteria, and point in time | Entire system is permanently secure |
 
-Nhóm phải gắn mỗi **security claim** với bằng chứng phù hợp, kiểm tra **tính liên quan, độ bao phủ, tính hiện hành và khả năng truy vết**. Bằng chứng cũ hoặc từ môi trường khác không mặc định hợp lệ cho phiên bản mới.
+Teams must link each **security claim** to appropriate evidence, checking **relevance, coverage, freshness, and traceability**. Stale evidence or evidence from another environment is not valid by default for a new release.
 
-### 8.2. Khi phát hiện control không đáp ứng threat
+### 8.2. When Controls Fail to Mitigate a Threat
 
-Quy trình xử lý nên gồm:
+The handling process should include:
 
-1. **Xác nhận** sai lệch trên môi trường, phiên bản và kịch bản cụ thể.
-2. **Đánh giá tác động, độ phơi nhiễm và risk**, phối hợp risk owner và security.
-3. **Giao action owner** khắc phục, chọn biện pháp giảm thiểu tạm thời khi cần.
-4. **Kiểm thử lại** cả kịch bản thất bại và những đường truy cập liên quan.
-5. **Cập nhật threat register, risk register và bằng chứng**, ghi rõ quyết định theo thẩm quyền.
-6. **Đưa test hồi quy** vào quy trình thay đổi/CI nếu phù hợp.
+1. **Confirm** the discrepancy on the specific environment, version, and scenario.
+2. **Assess impact, exposure, and risk**, coordinating with the risk owner and security.
+3. **Assign an action owner** to remediate, selecting temporary mitigations when necessary.
+4. **Retest** both the failed scenario and related access paths.
+5. **Update the threat register, risk register, and evidence**, clearly recording authorized decisions.
+6. **Add regression tests** to the change/CI process where appropriate.
 
-**Đóng ticket không đồng nghĩa đã khắc phục** nếu bản sửa chưa được xác minh. Risk owner hoặc cấp có quyền mới được phê duyệt chấp nhận rủi ro còn lại; threat modeler và control owner cung cấp thông tin phục vụ quyết định.
+**Closing a ticket does not mean it is remediated** if the fix has not been verified. Only the risk owner or an authorized authority may approve accepting residual risk; the threat modeler and control owner provide information to support the decision.
 
-## 9. Ai nên tham gia threat modeling?
+## 9. Who Should Participate in Threat Modeling?
 
-Threat modeling thường là một **buổi làm việc liên chức năng**, do nhóm hiểu hệ thống sở hữu nội dung và được chuyên gia an ninh hướng dẫn. Không nhất thiết tất cả bên liên quan dự mọi cuộc họp, nhưng cần đúng người cho các giả định quan trọng.
+Threat modeling is typically a **cross-functional workshop**, owned in content by the team that understands the system and guided by a security specialist. Not all stakeholders need to attend every meeting, but the right people are needed for key assumptions.
 
-| Vai trò | Đóng góp | Trách nhiệm sau buổi làm việc |
+| Role | Contribution | Post-Workshop Responsibility |
 | --- | --- | --- |
-| **Kiến trúc sư / tech lead** | Mô tả kiến trúc, boundary, sự phụ thuộc và quyết định thiết kế | Bảo đảm mô hình phản ánh cấu trúc kỹ thuật |
-| **Developer** | Giải thích luồng thực thi, kiểm tra quyền, xử lý lỗi và đầu vào | Triển khai control, viết test theo threat |
-| **Security architect / analyst** | Hướng dẫn phương pháp, đặt câu hỏi phản biện, nhận diện đường tấn công | Xem chất lượng threat scenario và tiêu chí kiểm tra |
-| **SRE / vận hành** | Cung cấp cấu hình chạy, log, giám sát, dependency và phục hồi | Kiểm tra control vận hành, theo dõi thay đổi |
-| **Product/data owner** | Giải thích nghiệp vụ, loại dữ liệu, hậu quả và hành vi lạm dụng | Định hướng yêu cầu và tác động kinh doanh |
-| **Risk owner** | Xác định mức chấp nhận, lựa chọn xử lý và quyết định trong thẩm quyền | Theo dõi residual risk và quyết định xử lý |
-| **Assurance reviewer/auditor** (khi cần) | Đặt câu hỏi về tính đủ, truy vết và độc lập của bằng chứng | Đánh giá trong phạm vi được giao, giữ tính độc lập |
+| **Architect / Tech Lead** | Describes architecture, boundaries, dependencies, and design decisions | Ensures the model reflects the technical structure |
+| **Developer** | Explains execution flows, permission checks, error handling, and inputs | Implements controls, writes threat-driven tests |
+| **Security Architect / Analyst** | Guides methodology, challenges assumptions, identifies attack paths | Reviews threat scenario quality and verification criteria |
+| **SRE / Operations** | Provides runtime config, logging, monitoring, dependencies, and recovery | Verifies operational controls, monitors changes |
+| **Product / Data Owner** | Explains business context, data types, consequences, and abuse behaviors | Guides requirements and business impact |
+| **Risk Owner** | Determines acceptance threshold, treatment options, and authorized decisions | Tracks residual risk and treatment decisions |
+| **Assurance Reviewer / Auditor** (when needed) | Questions adequacy, traceability, and independence of evidence | Assesses within assigned scope, maintains independence |
 
-**Người trực tiếp triển khai control** có thể tạo bằng chứng kiểm thử, nhưng với control rủi ro cao thường cần review chéo hoặc đánh giá độc lập phù hợp. RACI và thẩm quyền phê duyệt nên được ghi theo cơ cấu thực tế, không tự suy từ chức danh.
+**The person who directly implements a control** can generate test evidence, but high-risk controls typically require cross-review or appropriate independent assessment. RACI and approval authority should be recorded based on actual organizational structure, not inferred from job titles.
 
-## 10. Khi nào phải cập nhật threat model?
+## 10. When Must a Threat Model Be Updated?
 
-Một threat model chỉ phù hợp với **kiến trúc và giả định tại thời điểm được lập**. Những sự kiện nên kích hoạt xem xét lại gồm:
+A threat model is only valid for the **architecture and assumptions at the time it was created**. Events that should trigger a re-review include:
 
-- Thêm endpoint, chức năng nhập/xuất dữ liệu, quy trình nghiệp vụ hoặc vai trò mới.
-- Thay đổi hệ thống định danh, phân quyền, secret, khóa hoặc trust boundary.
-- Thêm nhà cung cấp, dịch vụ bên thứ ba, message queue hoặc kết nối mạng mới.
-- Thay đổi cơ sở dữ liệu, cơ chế lưu trữ, phạm vi dữ liệu cá nhân, cloud hoặc vùng triển khai.
-- Thay đổi quan trọng trong CI/CD, artifact, dependency hoặc đặc quyền vận hành.
-- Phát hiện bảo mật, sự cố, audit hoặc threat intelligence mới cho thấy giả định trước đây không còn đúng.
-- Kết quả kiểm thử lại chứng minh control không hoạt động như kỳ vọng.
-- Đến kỳ rà soát theo mức rủi ro đã thống nhất.
+- Adding endpoints, data import/export features, business workflows, or new roles.
+- Changing identity systems, authorization, secrets, keys, or trust boundaries.
+- Adding providers, third-party services, message queues, or new network connections.
+- Changing databases, storage mechanisms, personal data scope, cloud, or deployment regions.
+- Significant changes in CI/CD, artifacts, dependencies, or operational privileges.
+- Security findings, incidents, audits, or new threat intelligence showing previous assumptions no longer hold.
+- Retest results proving a control does not operate as expected.
+- Scheduled review dates based on agreed risk levels.
 
-Mô hình nên được **phiên bản hóa cùng hệ thống/kiến trúc**, có chủ sở hữu, ngày xem lại và liên kết đến các thay đổi quan trọng. Quy trình CI/CD có thể yêu cầu cập nhật mô hình hoặc bổ sung test khi thay đổi liên quan trust boundary và control trọng yếu.
+The model should be **versioned alongside the system/architecture**, with an owner, review date, and links to significant changes. CI/CD workflows can require model updates or additional tests when changes affect trust boundaries and critical controls.
 
-## 11. Một buổi threat modeling gọn nhưng đủ ích
+## 11. A Concise Yet Useful Threat Modeling Session
 
-Đối với một tính năng nhỏ như “đọc chi tiết đơn hàng”, có thể tổ chức buổi làm việc ngắn theo trình tự:
+For a small feature such as "read order details," a short workshop can follow this sequence:
 
-1. **Nêu mục tiêu:** chỉ khách hàng có quyền được đọc đơn của họ; dữ liệu và tính sẵn sàng cần được bảo vệ.
-2. **Vẽ luồng:** client → gateway → Orders API → Orders DB; thêm IdP và các luồng được gọi thực tế.
-3. **Chọn boundary:** nơi token được xác thực, nơi quyền theo đối tượng được quyết định và nơi dữ liệu được truy xuất.
-4. **Hỏi các tình huống xấu:** có thể giả mạo danh tính, thay ID, lộ dữ liệu trong log, gây quá tải hay làm sai trạng thái đơn?
-5. **Viết threat scenario:** theo mẫu nguồn → hành động → tiền đề → hậu quả.
-6. **Gắn mức ưu tiên và control:** có chủ sở hữu, security claim và đường xử lý rủi ro.
-7. **Xác định bằng chứng:** test âm A/B, review xử lý quyền, cấu hình gateway/API, logging phù hợp.
-8. **Giao việc:** người triển khai, hạn hoàn thành, người review và trigger xem lại.
+1. **State objectives:** only authorized customers may read their orders; data and availability must be protected.
+2. **Draw flows:** client → gateway → Orders API → Orders DB; add the IdP and actually invoked flows.
+3. **Select boundaries:** where tokens are validated, where object-level permissions are decided, and where data is retrieved.
+4. **Ask adverse questions:** can identity be spoofed, IDs tampered with, data leaked in logs, overload caused, or order state corrupted?
+5. **Write threat scenarios:** following the pattern source → action → precondition → consequence.
+6. **Assign priority and controls:** with an owner, security claim, and risk treatment path.
+7. **Define evidence:** negative A/B tests, authorization handling review, gateway/API configuration, appropriate logging.
+8. **Assign work:** implementer, due date, reviewer, and review triggers.
 
-Đầu ra có thể là một sơ đồ cập nhật, vài threat scenario có chất lượng, danh sách quyết định và các ca kiểm thử được đưa vào backlog. **Ít mục có thể kiểm chứng** thường hữu ích hơn một danh sách dài thiếu điều kiện và chủ sở hữu.
+The output can be an updated diagram, a few quality threat scenarios, a decision list, and test cases added to the backlog. **Fewer verifiable items** are usually more useful than a long list lacking conditions and owners.
 
-### 11.1. Checklist hoàn tất một vòng threat modeling
+### 11.1. Checklist for Completing a Threat Modeling Iteration
 
-- [ ] Phạm vi hệ thống, môi trường, phiên bản và mục tiêu bảo mật được mô tả.
-- [ ] Tài sản quan trọng, dữ liệu nhạy cảm và các vai trò truy cập được nhận diện.
-- [ ] Có sơ đồ luồng dữ liệu và trust boundaries chính đã được các bên xác nhận.
-- [ ] Điểm vào, phụ thuộc, nhà cung cấp và các luồng quản trị được xem xét.
-- [ ] Threat scenario nêu rõ nguồn, hành động, điều kiện, tài sản và hậu quả.
-- [ ] Kịch bản có ID, chủ sở hữu và liên kết đến risk/requirement khi phù hợp.
-- [ ] Các giả định chưa xác minh và giới hạn độ bao phủ được ghi rõ.
-- [ ] Mỗi threat ưu tiên có phương án xử lý và control hoặc lý do chưa xử lý.
-- [ ] Các security claims trọng yếu có kế hoạch test/review/giám sát.
-- [ ] Phát hiện có action owner, hạn, tiêu chí retest và đường chuyển cấp.
-- [ ] Quyết định chấp nhận residual risk (nếu có) do đúng người có thẩm quyền đưa ra.
-- [ ] Mô hình có người duy trì và trigger cập nhật theo thay đổi.
+- [ ] System scope, environment, version, and security objectives are described.
+- [ ] Critical assets, sensitive data, and access roles are identified.
+- [ ] Data flow diagram and primary trust boundaries are confirmed by stakeholders.
+- [ ] Entry points, dependencies, providers, and administrative flows are reviewed.
+- [ ] Threat scenarios clearly state source, action, condition, asset, and consequence.
+- [ ] Scenarios have IDs, owners, and links to risks/requirements where appropriate.
+- [ ] Unverified assumptions and coverage limitations are clearly documented.
+- [ ] Each prioritized threat has a treatment option and control, or a rationale for not addressing it.
+- [ ] Critical security claims have test/review/monitoring plans.
+- [ ] Findings have action owners, due dates, retest criteria, and escalation paths.
+- [ ] Residual risk acceptance decisions (if any) are made by the appropriate authority.
+- [ ] The model has a maintainer and change-driven update triggers.
 
-Checklist giúp nhóm thực hiện có cấu trúc; nó **không phải chứng chỉ** rằng hệ thống đã chống được mọi threat.
+The checklist helps keep the team structured; it **is not a certificate** that the system is immune to all threats.
 
-## 12. Những hiểu lầm thường gặp
+## 12. Common Misconceptions
 
-### 12.1. “Threat modeling là liệt kê tất cả cách hacker tấn công”
+### 12.1. "Threat modeling is listing every way a hacker could attack"
 
-Không thể bảo đảm mọi đường tấn công được dự đoán. Threat modeling cần **kịch bản liên quan đến tài sản và thiết kế thực tế**, được ưu tiên theo rủi ro và chuyển thành hành động kiểm chứng được.
+It is impossible to guarantee every attack path is predicted. Threat modeling needs **scenarios tied to real assets and design**, prioritized by risk and translated into verifiable actions.
 
-### 12.2. “Chỉ đội security mới làm được threat modeling”
+### 12.2. "Only the security team can do threat modeling"
 
-Nhóm security có chuyên môn về kỹ thuật tấn công, nhưng developer và vận hành biết các giả định kiến trúc, luồng xử lý và triển khai thực tế. Thiếu hiểu biết nghiệp vụ hoặc hệ thống, threat model dễ trở thành một danh sách chung chung.
+Security teams specialize in attack techniques, while developers and operations know architectural assumptions, processing flows, and real-world deployments. Without business or system understanding, a threat model easily becomes a generic list.
 
-### 12.3. “Hoàn tất sơ đồ là hoàn tất bảo mật”
+### 12.3. "Finishing the diagram means finishing security"
 
-Sơ đồ giúp đặt câu hỏi; control phải được triển khai, kiểm thử và giám sát. Threat modeling là **đầu vào của security assurance**, chưa thay thế bằng chứng operating effectiveness.
+Diagrams help ask questions; controls must be implemented, tested, and monitored. Threat modeling is an **input to security assurance**, not a substitute for operating effectiveness evidence.
 
-### 12.4. “Có WAF, HTTPS hoặc JWT thì đã giải quyết threat”
+### 12.4. "Having a WAF, HTTPS, or JWT already solves the threat"
 
-Một control chỉ giải quyết một tập điều kiện nhất định. JWT hợp lệ không tự chứng minh người dùng có quyền trên đơn hàng; HTTPS không thay thế kiểm tra dữ liệu nhập; WAF không sửa lỗi nghiệp vụ.
+A control only addresses a specific set of conditions. A valid JWT does not automatically prove the user has permission on an order; HTTPS does not replace input validation; a WAF does not fix business logic flaws.
 
-### 12.5. “Mức STRIDE quyết định độ nghiêm trọng”
+### 12.5. "STRIDE category determines severity"
 
-STRIDE phân nhóm câu hỏi để nhận diện threat, **không đánh giá likelihood và impact**. Mức rủi ro cần bối cảnh tài sản, điểm yếu, điều kiện khai thác, control và bằng chứng.
+STRIDE categorizes questions to identify threats; it **does not evaluate likelihood and impact**. Risk levels require context on assets, weaknesses, exploitation conditions, controls, and evidence.
 
-### 12.6. “Chạy threat modeling một lần lúc thiết kế là đủ”
+### 12.6. "Running threat modeling once at design time is enough"
 
-Các endpoint, quyền, phụ thuộc và threat thay đổi sau mỗi lần phát hành. Mô hình cũ có thể không còn tương ứng production; cần cập nhật theo các trigger có rủi ro.
+Endpoints, permissions, dependencies, and threats change with every release. Old models may no longer match production; updates are needed based on risk triggers.
 
-### 12.7. “Chưa có bằng chứng xấu nghĩa là control đã đạt”
+### 12.7. "No bad evidence means the control passed"
 
-Không thấy sự cố hoặc lỗi trong log chưa chứng minh việc phòng ngừa đầy đủ. Nếu không có test/đánh giá đúng kịch bản, phải ghi **chưa xác minh**, không mặc định residual risk thấp.
+Not seeing incidents or errors in logs does not prove adequate prevention. Without tests/assessments matching the scenario, record **unverified**, rather than assuming low residual risk.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Threat modeling trả lời những câu hỏi nào mà chỉ quét lỗ hổng thường không trả lời được?
-2. Trong sơ đồ của Orders API, ranh giới tin cậy nào cần được rà soát? Vì sao request qua gateway vẫn cần kiểm tra quyền tại tầng ứng dụng?
-3. Phân biệt **threat event**, **vulnerability**, **risk** và **incident** trong ví dụ truy cập đơn hàng của người khác.
-4. STRIDE giúp nhóm tìm gì? Có thể dựa vào chữ cái “I” để kết luận rủi ro “Cao” không?
-5. Hãy viết một threat scenario về message queue bị lạm dụng, gồm nguồn, điều kiện, hành động, hậu quả và control cần kiểm chứng.
-6. Vì sao test phân quyền A/B đạt trên một endpoint chưa đủ để chứng minh mọi đường truy cập dữ liệu đơn hàng an toàn?
-7. Một team đã có DFD và threat register, nhưng không có kết quả test. Họ có thể kết luận security assurance ở mức nào?
-8. Khi thêm một API export dữ liệu, phần nào của threat model và bằng chứng phải được cập nhật?
-9. Ai có quyền chấp nhận residual risk, và vai trò của control owner, developer và reviewer là gì?
-10. Một threat model chất lượng nên được đo bằng số threat ghi được hay bằng khả năng tạo yêu cầu, control, bằng chứng và quyết định đúng? Giải thích.
+1. What questions does threat modeling answer that vulnerability scanning alone typically cannot?
+2. In the Orders API diagram, which trust boundaries need to be reviewed? Why do requests passing through the gateway still require authorization checks at the application layer?
+3. Distinguish **threat event**, **vulnerability**, **risk**, and **incident** in the example of accessing another person's order.
+4. What does STRIDE help teams find? Can the letter "I" alone be used to conclude a "High" risk?
+5. Write a threat scenario about message queue abuse, including source, condition, action, consequence, and control to verify.
+6. Why is passing an A/B authorization test on one endpoint insufficient to prove all order data access paths are secure?
+7. A team has a DFD and threat register, but no test results. At what level can they state a security assurance conclusion?
+8. When adding a data export API, which parts of the threat model and evidence must be updated?
+9. Who has authority to accept residual risk, and what are the roles of the control owner, developer, and reviewer?
+10. Should a quality threat model be measured by the number of threats recorded or by its ability to produce requirements, controls, evidence, and sound decisions? Explain.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Threat modeling** là cách **nhìn hệ thống dưới góc độ những điều có thể đi sai**: hiểu kiến trúc và tài sản, nhận diện các kịch bản gây hại, đề xuất control và kiểm chứng theo mức rủi ro. Giá trị lớn nhất đến từ việc biến câu hỏi **“Điều gì có thể xảy ra?”** thành **“Yêu cầu nào phải đạt, control nào thực thi, bằng chứng nào chứng minh và ai chịu trách nhiệm?”**. Trong chương trình **security assurance liên tục**, threat model được cập nhật theo phát triển và vận hành, giúp phát hiện sớm các giả định sai và cung cấp đường truy vết từ thiết kế đến kiểm thử, audit, khắc phục và quyết định rủi ro.
+**Threat modeling** is a way of **viewing a system through the lens of what can go wrong**: understanding architecture and assets, identifying harmful scenarios, proposing controls, and verifying according to risk level. The greatest value comes from turning **"What can go wrong?"** into **"What requirement must be met, which control enforces it, what evidence proves it, and who is accountable?"**. In a **continuous security assurance** program, threat models are updated alongside development and operations, helping surface flawed assumptions early and providing traceability from design through testing, audit, remediation, and risk decisions.

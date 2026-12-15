@@ -1,61 +1,61 @@
-# JWKS và public key distribution
+# JWKS and public key distribution
 
-Một **Resource Server** nhận JWT access token do Authorization Server phát hành. JWT có chữ ký `RS256`, nhưng Resource Server không giữ private key của Authorization Server. Vậy làm thế nào API có thể kiểm chữ ký mà **không phải chia sẻ khóa ký bí mật** cho hàng chục dịch vụ?
+A **Resource Server** receives a JWT access token issued by an Authorization Server. The JWT carries an `RS256` signature, yet the Resource Server does not hold the Authorization Server's private key. So how can the API verify the signature **without sharing the secret signing key** across dozens of services?
 
-Câu trả lời là **public key distribution**: Authorization Server giữ **private signing key** trong ranh giới bảo mật của mình, còn công bố các **public verification keys** qua một nguồn đáng tin, thường là **JSON Web Key Set (JWKS)**. Resource Server lấy public key, xác định đúng khóa được phép dùng để kiểm chữ ký, rồi kiểm tiếp **issuer, audience, thời hạn, token type, scope và quyền trên tài nguyên**.
+The answer is **public key distribution**: the Authorization Server keeps the **private signing key** inside its security boundary and publishes **public verification keys** via a trusted source, typically a **JSON Web Key Set (JWKS)**. The Resource Server retrieves the public key, identifies the exact key permitted to verify the signature, and then validates **issuer, audience, expiration, token type, scope, and resource permissions**.
 
-Nhưng “có JWKS” không đồng nghĩa “JWT nào có chữ ký khớp một khóa công khai cũng được chấp nhận”. Nếu Resource Server tải khóa từ URL do token tự khai, dùng nhầm khóa của issuer khác hoặc tin mọi `kid`/thuật toán do attacker chọn, việc phân phối public key có thể biến thành **đường bỏ qua ranh giới tin cậy**.
+However, “having a JWKS” does not mean “any JWT whose signature matches some public key should be accepted”. If a Resource Server fetches keys from a URL declared by the token itself, picks the wrong issuer's key, or trusts any `kid`/algorithm chosen by an attacker, public key distribution can become a **trust-boundary bypass**.
 
-**Nguyên tắc cốt lõi:** **public key có thể được phân phối rộng rãi; quyền được tin public key phải đến từ cấu hình issuer/Authorization Server đáng tin, thuật toán được phép và chính sách key lifecycle.** JWKS là **cơ chế biểu diễn và phân phối khóa**, không phải bằng chứng độc lập rằng một khóa thuộc về issuer nào hoặc rằng token có đủ quyền.
+**Core principle:** **public keys can be distributed widely; trust in a public key must come from configured trusted issuer/Authorization Server settings, permitted algorithms, and key lifecycle policy.** JWKS is a **format and distribution mechanism for keys**, not standalone proof of which issuer owns a key or whether a token carries sufficient authorization.
 
-Bài thuộc chương **Key management** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung kết nối key management với mô hình tin cậy và vòng đời JWT, opaque token, access token, refresh token, OAuth 2.0/OIDC, phát hành và kiểm claims, scope/audience, lưu trữ, thu hồi và ngăn token bị đánh cắp/phát lại.
+This lesson belongs to the **Key management** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It connects key management to trust models and lifecycles of JWTs, opaque tokens, access tokens, refresh tokens, OAuth 2.0/OIDC, claim issuance and validation, scope/audience, storage, revocation, and preventing stolen-token replay.
 
-Sau bài học, bạn có thể đọc JWKS, cấu hình trust chain từ issuer đến public key, triển khai xác minh JWT đúng cách, thiết kế caching và key rotation, phân biệt thu hồi token với thu hồi niềm tin vào khóa, và kiểm thử nhiều issuer, `kid` lạ, sự cố mạng, sai thuật toán và lộ khóa ký.
+After this lesson, you will be able to read a JWKS, configure the trust chain from issuer to public key, implement proper JWT verification, design caching and key rotation, distinguish token revocation from revoking key trust, and test multi-issuer, unknown `kid`, network outage, wrong algorithm, and compromised signing key scenarios.
 
-## 1. Bài toán phân phối khóa công khai
+## 1. The public key distribution problem
 
-Với chữ ký số bất đối xứng, Authorization Server có một **cặp khóa**:
+With asymmetric digital signatures, the Authorization Server holds a **key pair**:
 
-- **Private signing key:** chỉ bên có quyền ký được sử dụng; phải bảo vệ trong KMS/HSM/secret management phù hợp.
-- **Public verification key:** Resource Server và các verifier được phép nhận để kiểm chữ ký; không cho phép tạo chữ ký mới thay mặt issuer.
+- **Private signing key:** used only by authorized signers; must be protected in an appropriate KMS/HSM/secret store.
+- **Public verification key:** received by Resource Servers and authorized verifiers to check signatures; does not enable minting new signatures on the issuer's behalf.
 
 ~~~mermaid
 flowchart LR
-    AS["Authorization Server\nprivate signing key"] -->|Ký JWS| JWT["JWT access token"]
-    AS -->|Công bố public keys| JWKS["Trusted JWKS endpoint"]
+    AS["Authorization Server\nprivate signing key"] -->|Sign JWS| JWT["JWT access token"]
+    AS -->|Publish public keys| JWKS["Trusted JWKS endpoint"]
     JWT -->|Bearer token| RS["Resource Server"]
-    JWKS -->|HTTPS + cache, đúng issuer| RS
+    JWKS -->|HTTPS + cache, right issuer| RS
     RS --> V{"Verify signature + claims"}
-    V -->|Đạt| A["Policy/scope/resource checks"]
-    V -->|Không đạt| D["Reject"]
+    V -->|Pass| A["Policy/scope/resource checks"]
+    V -->|Fail| D["Reject"]
 ~~~
 
-| Thành phần | Có được phân phối cho Resource Server? | Lý do |
+| Component | Distributed to Resource Servers? | Reason |
 |---|---|---|
-| **RSA/EC/OKP public key** dùng để verify JWS | **Có**, qua JWKS/config đáng tin | Dùng kiểm chữ ký, không ký token |
-| **Private signing key** | **Không** | Lộ khóa đồng nghĩa bên khác có thể ký token giả |
-| **Symmetric HMAC secret** cho HS256 | **Không được công bố** qua public JWKS | Bên biết secret có thể tạo MAC hợp lệ |
-| **JWT đã ký** | Có thể gửi cho client/RS theo flow | Là credential, không phải public key |
-| **Opaque access token** | Không phân phối như public key | RS thường cần introspection/nguồn trạng thái |
-| **Refresh token** | **Không** | Credential nhạy cảm dùng tại token endpoint |
+| **RSA/EC/OKP public key** for JWS verification | **Yes**, via trusted JWKS/config | Used to verify signatures, cannot sign tokens |
+| **Private signing key** | **No** | Exposing the key allows others to forge tokens |
+| **Symmetric HMAC secret** for HS256 | **Never publish** via public JWKS | Anyone knowing the secret can create valid MACs |
+| **Signed JWT** | Sent to client/RS per flow | It is a credential, not a public key |
+| **Opaque access token** | Not distributed as a public key | RS typically needs introspection/state source |
+| **Refresh token** | **No** | Sensitive credential used at the token endpoint |
 
-Public key có thể xuất hiện trong certificate hoặc JWKS mà không phải secret. Nhưng **chính việc chọn đúng public key để tin** mới là bước quan trọng. Một kẻ tấn công cũng có thể tự tạo cặp khóa và đăng public key của họ: Resource Server **không được tin khóa đó** chỉ vì tải qua HTTPS.
+Public keys can appear in certificates or JWKS without being secrets. Yet **choosing the right public key to trust** is the decisive step. An attacker can generate their own key pair and publish their public key too: the Resource Server **must not trust that key** merely because it loaded over HTTPS.
 
-## 2. JWK, JWKS, JWS và JWT khác nhau thế nào?
+## 2. How do JWK, JWKS, JWS, and JWT differ?
 
-| Khái niệm | Vai trò | Chuẩn liên quan |
+| Concept | Role | Relevant Standard |
 |---|---|---|
-| **JWK — JSON Web Key** | Định dạng JSON biểu diễn một khóa và metadata | RFC 7517 |
-| **JWKS — JSON Web Key Set** | Đối tượng JSON chứa mảng `keys` các JWK | RFC 7517 |
-| **JWS — JSON Web Signature** | Cơ chế ký/MAC và kiểm tính toàn vẹn nội dung | RFC 7515 |
-| **JWA — JSON Web Algorithms** | Định danh thuật toán và biểu diễn khóa | RFC 7518 |
-| **JWT — JSON Web Token** | Cấu trúc claims có thể được bảo vệ bằng JWS/JWE theo profile | RFC 7519 |
-| **JWE — JSON Web Encryption** | Cơ chế mã hóa nội dung | RFC 7516 |
-| **OIDC Discovery/AS metadata** | Cách xác định issuer, endpoint và `jwks_uri` theo cấu hình được tin | OIDC Discovery / RFC 8414 |
+| **JWK — JSON Web Key** | JSON format representing a key and its metadata | RFC 7517 |
+| **JWKS — JSON Web Key Set** | JSON object containing a `keys` array of JWKs | RFC 7517 |
+| **JWS — JSON Web Signature** | Mechanism for signing/MACing and verifying content integrity | RFC 7515 |
+| **JWA — JSON Web Algorithms** | Algorithm identifiers and key representations | RFC 7518 |
+| **JWT — JSON Web Token** | Claim structure protectable by JWS/JWE per profile | RFC 7519 |
+| **JWE — JSON Web Encryption** | Mechanism for encrypting content | RFC 7516 |
+| **OIDC Discovery/AS metadata** | How to resolve issuer, endpoints, and `jwks_uri` via trusted config | OIDC Discovery / RFC 8414 |
 
-**JWKS không phải danh sách JWT**, cũng không phải token introspection endpoint. Đó là **tập khóa**. Một JWT có thể chứa JOSE header với `kid` để gợi ý chọn khóa từ tập này.
+**A JWKS is not a list of JWTs**, nor is it a token introspection endpoint. It is a **set of keys**. A JWT can include a JOSE header with `kid` to hint at selecting a key from this set.
 
-### Ví dụ JWKS mang hai public keys
+### Example JWKS carrying two public keys
 
 ~~~json
 {
@@ -81,32 +81,32 @@ Public key có thể xuất hiện trong certificate hoặc JWKS mà không ph�
 }
 ~~~
 
-Các giá trị trong dấu ngoặc nhọn là **placeholder minh họa**, không tạo ra JWK hợp lệ để xác minh thật. Một JWKS thực tế chỉ chứa giá trị key material được mã hóa đúng định dạng, đúng chiều dài/tham số thuật toán.
+Values in angle brackets are **illustrative placeholders** and do not form valid JWKs for real verification. A real JWKS contains properly encoded key material matching algorithm lengths and parameters.
 
-### Vì sao có nhiều khóa?
+### Why are there multiple keys?
 
-AS có thể công bố **khóa cũ và khóa mới** trong giai đoạn rotation, hoặc hỗ trợ **nhiều thuật toán/loại khóa** cho những nhóm token khác nhau. Điều đó **không có nghĩa mọi public key trong JWKS được phép xác minh mọi JWT**. RS phải lọc theo **issuer, thuật toán/key type, mục đích, token profile và `kid`** trước khi chọn khóa.
+The AS may publish **old and new keys** during rotation, or support **multiple algorithms/key types** for distinct token groups. This **does not mean every public key in the JWKS may verify every JWT**. The RS must filter by **issuer, algorithm/key type, purpose, token profile, and `kid`** before choosing a key.
 
-## 3. Cấu trúc một JWK: từng trường có nghĩa gì?
+## 3. Structure of a JWK: what does each field mean?
 
-| Field | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 |---|---|---|
-| `kty` | Loại khóa: `RSA`, `EC`, `OKP`, `oct` | Public JWKS không được tiết lộ khóa đối xứng `oct` |
-| `kid` | Key ID để hỗ trợ chọn khóa | Identifier, **không phải chứng cứ khóa đáng tin** |
-| `use` | Mục đích: thường `sig` (ký) hoặc `enc` (mã hóa) | Không dùng khóa mã hóa để xác minh chữ ký ngoài contract |
-| `key_ops` | Các thao tác khóa được công bố, ví dụ `verify` | Nếu có, phải nhất quán với mục đích và policy |
-| `alg` | Thuật toán dự kiến dùng với khóa, ví dụ `RS256` | **Không được để field này tự thay policy alg allowlist** |
-| `n`, `e` | RSA modulus/exponent | Giá trị public, Base64URL theo JWK |
-| `crv`, `x`, `y` | Elliptic curve và tọa độ public key | Phải kiểm curve và key validity |
-| `x` với `kty=OKP` | Public key cho một số OKP curves | Chỉ dùng với thuật toán/provider hỗ trợ rõ |
-| `x5c` | Chuỗi certificate X.509 được biểu diễn trong JWK | **Không tự tạo trust** nếu chưa kiểm certificate/profile phù hợp |
-| `x5t`, `x5t#S256` | Thumbprint của certificate | Không thay kiểm định danh issuer/trust policy |
-| `d`, `p`, `q` ... | Tham số private key ở những loại JWK | **Tuyệt đối không công bố** trong public signing JWKS |
-| `k` với `kty=oct` | Secret đối xứng | **Tuyệt đối không công bố** tại public `jwks_uri` |
+| `kty` | Key type: `RSA`, `EC`, `OKP`, `oct` | Public JWKS must never expose symmetric `oct` keys |
+| `kid` | Key ID aiding key selection | Identifier, **not proof of a trusted key** |
+| `use` | Usage: typically `sig` (signing) or `enc` (encryption) | Do not use an encryption key to verify signatures outside contract |
+| `key_ops` | Advertised key operations, e.g., `verify` | If present, must stay consistent with purpose and policy |
+| `alg` | Intended algorithm for the key, e.g., `RS256` | **Never let this field override the policy alg allowlist** |
+| `n`, `e` | RSA modulus/exponent | Public values, Base64URL per JWK |
+| `crv`, `x`, `y` | Elliptic curve and public key coordinates | Must validate curve and key validity |
+| `x` with `kty=OKP` | Public key for certain OKP curves | Use only with explicitly supported algorithms/providers |
+| `x5c` | X.509 certificate chain represented inside the JWK | **Does not create trust by itself** without checking certificate/profile |
+| `x5t`, `x5t#S256` | Certificate thumbprints | Do not replace issuer identity/trust policy validation |
+| `d`, `p`, `q` ... | Private key parameters in certain JWK types | **Never publish** in a public signing JWKS |
+| `k` with `kty=oct` | Symmetric secret | **Never publish** at a public `jwks_uri` |
 
-**Không nên coi mọi field JWK là bắt buộc.** Một số field là metadata tùy chọn và có thể bị lược bỏ; verifier cần dựa vào contract, chuẩn khóa, thuật toán và issuer policy.
+**Do not treat every JWK field as mandatory.** Some fields are optional metadata and may be omitted; the verifier must rely on the contract, key standard, algorithm, and issuer policy.
 
-### Ví dụ khóa RSA dùng công khai
+### Example public RSA key
 
 ~~~json
 {
@@ -119,26 +119,26 @@ AS có thể công bố **khóa cũ và khóa mới** trong giai đoạn rotatio
 }
 ~~~
 
-**Không được thêm `d`** (RSA private exponent) hoặc các private factors vào response này. Nếu serializer xuất `RSAKey` chứa private fields vì dùng sai loại object/method, endpoint JWKS có thể làm lộ private signing key ngay lập tức.
+**Never add `d`** (RSA private exponent) or private factors to this response. If a serializer emits an `RSAKey` containing private fields due to using the wrong object/method, the JWKS endpoint will immediately leak the private signing key.
 
-## 4. Phân phối public key không phải phân phối private key
+## 4. Distributing public keys is not distributing private keys
 
-Lý tưởng, khóa ký do **KMS/HSM** quản lý và chỉ cho thành phần phát hành token quyền **sign**. Thành phần publish JWKS chỉ xuất **public components** hoặc certificate public. Resource Server nhận quyền **verify**, không nhận quyền ký.
+Ideally, signing keys are managed by **KMS/HSM**, granting **sign** permission solely to the token-issuing component. The JWKS publishing component exports only **public components** or public certificates. Resource Servers receive **verify** capability, never signing capability.
 
 ~~~text
 Key generation / custody:
-    Trusted KMS / HSM hoặc key manager có kiểm soát
+    Trusted KMS / HSM or controlled key manager
         |
         +-- Private key: sign operation (AS only)
         |
         +-- Public key: export/distribute as JWK
                     |
-                    +-- JWKS endpoint HTTPS
+                    +-- HTTPS JWKS endpoint
                     +-- Resource Server key cache
                     +-- Trusted verifier
 ~~~
 
-### Lỗi nghiêm trọng
+### Critical error
 
 ~~~json
 {
@@ -153,13 +153,13 @@ Key generation / custody:
 }
 ~~~
 
-Đây là **ví dụ điều cấm** với một **JWKS công khai**. JWK có thể biểu diễn khóa đối xứng trong môi trường bảo mật thích hợp, nhưng **không được xuất bí mật `k` lên endpoint công khai**. Ai biết khóa HMAC có thể tự tạo chữ ký MAC hợp lệ.
+This is a **forbidden example** for a **public JWKS**. A JWK can represent a symmetric key in an appropriate protected environment, yet **the secret `k` must never be exposed on a public endpoint**. Anyone knowing the HMAC key can forge valid MAC tags themselves.
 
-Với RSA/EC/OKP cũng cần kiểm **private fields** không bị serialize, không xuất private key thành PEM, không nhúng secret trong `x5c` hay JSON metadata khác. **Public JWKS phải là cấu trúc được whitelist cụ thể**, không đơn giản serialize toàn bộ object khóa trong memory.
+For RSA/EC/OKP as well, verify that **private fields** are never serialized, private keys are not exported as PEMs, and secrets are not embedded inside `x5c` or other JSON metadata. **Public JWKS output must use an explicit field allowlist**, rather than blindly serializing an in-memory key object.
 
-## 5. Chuỗi tin cậy: issuer → metadata → jwks_uri → key
+## 5. Trust chain: issuer → metadata → jwks_uri → key
 
-Khi Resource Server nhận JWT, nguồn xác thực **JWKS URL** không được đến từ tham số do client hoặc JWT chưa xác minh tự khai. Một mô hình tin cậy đúng:
+When a Resource Server receives a JWT, the authoritative **JWKS URL** must never come from a client-supplied parameter or an unverified JWT. A proper trust model:
 
 ~~~mermaid
 flowchart TD
@@ -173,9 +173,9 @@ flowchart TD
     P --> A["Resource Server authorization"]
 ~~~
 
-**Trust anchor** là cấu hình issuer/AS đã được triển khai, không phải bất kỳ `iss` mà attacker viết vào payload JWT.
+The **trust anchor** is the deployed issuer/AS configuration, not whatever `iss` an attacker writes into a JWT payload.
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~json
 {
@@ -187,39 +187,39 @@ Ví dụ metadata minh họa:
 }
 ~~~
 
-**Lưu ý:** `id_token_signing_alg_values_supported` thuộc bối cảnh OIDC provider metadata; không được tự suy mọi access token cũng dùng đúng thuật toán ấy. Với API, thuật toán/profile access token phải được cấu hình theo **hợp đồng AS–RS**, ví dụ RFC 9068 khi áp dụng.
+**Note:** `id_token_signing_alg_values_supported` belongs to OIDC provider metadata; do not automatically assume all access tokens use that exact algorithm. For APIs, access-token algorithms/profiles must follow the **AS–RS contract**, such as RFC 9068 where applicable.
 
-Resource Server:
+Resource Server rules:
 
-1. Chỉ chấp nhận **issuer đã được đăng ký**.
-2. Dùng đúng discovery/metadata profile và xác minh `issuer` trả về đúng expected issuer.
-3. Đọc `jwks_uri` đã được cho phép theo policy; TLS server authentication phải thành công.
-4. Không cho URL JWKS tự ý chuyển sang host/IP/port nhạy cảm qua redirect không được phê duyệt.
-5. Lấy và parse tập khóa có giới hạn kích thước, số lượng keys, loại key và cấu trúc.
-6. Chọn khóa được tin theo issuer và thuật toán.
-7. **Chỉ sau khi verify signature**, mới dựa trên claims của token để quyết định quyền.
+1. Accept only **registered issuers**.
+2. Follow the right discovery/metadata profile and confirm returned `issuer` matches the expected issuer.
+3. Read an approved `jwks_uri` per policy; TLS server authentication must succeed.
+4. Prevent the JWKS URL from redirecting to sensitive hosts/IPs/ports via unapproved redirects.
+5. Fetch and parse the key set with bounds on response size, key count, key types, and structure.
+6. Select trusted keys matching issuer and algorithm.
+7. **Only after verifying the signature**, rely on token claims for authorization decisions.
 
-**Một JWT có `iss` đúng trong payload chưa xác minh không chứng minh nguồn phát hành.** Nó chỉ trở thành claim đáng tin sau signature verification với key đã gắn đúng issuer, rồi kiểm issuer theo policy.
+**A JWT carrying the right `iss` inside an unverified payload proves nothing about origin.** It becomes a trusted claim only after signature verification against a key bound to the right issuer, followed by policy issuer checks.
 
-## 6. Hai loại cấu hình: discovery và JWKS URL cố định
+## 6. Two configuration modes: discovery vs. pinned JWKS URL
 
-**Phương án A — issuer discovery có kiểm soát:** RS được cấu hình một issuer cố định; client thư viện truy metadata, xác minh issuer và lấy `jwks_uri`. Phù hợp khi AS cung cấp OIDC/OAuth metadata đúng chuẩn và môi trường cho phép HTTPS discovery.
+**Option A — controlled issuer discovery:** the RS is configured with a fixed issuer; the client library fetches metadata, verifies `issuer`, and reads `jwks_uri`. Fits when the AS exposes compliant OIDC/OAuth metadata and the environment allows HTTPS discovery.
 
-**Phương án B — JWKS URL pinned trong config:** RS có issuer và `jwks_uri` được cấu hình theo deployment; không cần discovery runtime nếu hợp đồng đã xác định. Điều này có thể giảm phụ thuộc metadata discovery nhưng cần quy trình cập nhật endpoint và giám sát.
+**Option B — pinned JWKS URL in config:** the RS has both issuer and `jwks_uri` configured at deployment time; no runtime discovery needed when the contract is fixed. This reduces discovery dependencies, but requires an endpoint update and monitoring workflow.
 
-| Tiêu chí | Issuer discovery | Pinned JWKS URL |
+| Criterion | Issuer discovery | Pinned JWKS URL |
 |---|---|---|
-| Nguồn trust | Issuer cố định + metadata được xác minh | Issuer và URL do deployment kiểm soát |
-| Thay đổi URL JWKS | Có thể cập nhật qua metadata đáng tin theo policy | Cần cập nhật config/rollout |
-| Nguy cơ nổi bật | Không verify metadata issuer, follow arbitrary redirect | Pin sai môi trường/issuer hoặc URL stale |
-| Caching | Metadata và JWKS đều cần cache hợp lý | JWKS vẫn cần cache hợp lý |
-| Khi phù hợp | OP/AS chuẩn, discovery vận hành ổn | Hệ thống nội bộ cần quy tắc egress chặt |
+| Trust source | Fixed issuer + verified metadata | Deployment-controlled issuer and URL |
+| Changing JWKS URL | Updatable via trusted metadata per policy | Requires config update/rollout |
+| Notable risks | Failing to verify metadata issuer, following arbitrary redirects | Pinning wrong env/issuer or stale URL |
+| Caching | Both metadata and JWKS need proper caching | JWKS still needs proper caching |
+| Best fit | Standard OP/AS with stable discovery | Internal systems requiring tight egress rules |
 
-**Không có phương án nào cho phép tin URL từ `jku`, `x5u`, request header hoặc domain do client tự gửi.** Hai phương án khác nhau ở cách phân phối **cấu hình đã được phê duyệt**, không khác bản chất xác minh chữ ký.
+**Neither option allows trusting URLs from `jku`, `x5u`, request headers, or client-supplied domains.** The two options differ in how **approved configuration** is distributed, not in the nature of signature verification.
 
-## 7. `kid`: key identifier, không phải authority
+## 7. `kid`: key identifier, not authority
 
-JOSE header của một JWS có thể có:
+A JWS JOSE header may contain:
 
 ~~~json
 {
@@ -229,34 +229,34 @@ JOSE header của một JWS có thể có:
 }
 ~~~
 
-`kid` giúp verifier tìm **khóa ứng viên** trong JWKS đã được tin; nó **không nói ai sở hữu khóa** và không mang quyền “hãy lấy key bất kỳ”.
+`kid` helps the verifier find a **candidate key** inside a trusted JWKS; it **does not state who owns the key** and carries no authority to “fetch any key”.
 
-Các yêu cầu:
+Requirements:
 
-- Dùng `kid` để lookup trong **key set thuộc issuer đã trusted**.
-- `kid` cần được quản lý tránh trùng/nhầm trong cùng tập và thời điểm có hiệu lực.
-- Nếu nhiều khóa có cùng `kid`, không tùy tiện chọn một key ngẫu nhiên; xử lý theo policy an toàn hoặc từ chối do ambiguous key.
-- Chỉ kiểm một khóa có `kty`, thuật toán, `use`/`key_ops` và trạng thái được phép.
-- `kid` thiếu hoặc lạ không phải lý do để tải một URL bất kỳ từ token header.
-- `kid` là dữ liệu đầu vào chưa xác minh: cần giới hạn độ dài, charset/path handling, logging và tránh injection.
+- Use `kid` for lookup inside the **trusted issuer's key set**.
+- Manage `kid`s to prevent collisions/confusion within the same set and validity window.
+- If multiple keys share the same `kid`, never pick one randomly; handle safely per policy or reject due to ambiguous keys.
+- Only check keys with permitted `kty`, algorithm, `use`/`key_ops`, and status.
+- Missing or unknown `kid` is never a reason to fetch an arbitrary URL from the token header.
+- `kid` is untrusted input: bound length, charset/path handling, logging, and prevent injection.
 
-**Không dùng `kid` làm tên file rồi nối thẳng vào path** hay dùng làm SQL string:
+**Never concatenate `kid` directly into a file path** or SQL string:
 
 ~~~text
-Sai:
+Wrong:
   readFile("/keys/" + jwt.header.kid + ".pem")
   query("SELECT key FROM jwks WHERE kid='" + jwt.header.kid + "'")
 
-Đúng về nguyên tắc:
-  lookup một key ID đã giới hạn định dạng trong
-  in-memory trusted key registry hoặc parameterized query.
+Right in principle:
+  look up a format-bounded key ID in an
+  in-memory trusted key registry or parameterized query.
 ~~~
 
-Nếu attacker gửi `kid=../../secrets/private.pem` hoặc `kid` dài hàng megabyte, parser phải chặn ở boundary; **JWKS không được biến thành path traversal, injection hoặc memory amplification primitive**.
+If an attacker sends `kid=../../secrets/private.pem` or a multi-megabyte `kid`, the parser must block it at the boundary; **JWKS must never become a path traversal, injection, or memory amplification primitive**.
 
-## 8. `alg`, `kty` và key purpose: chống algorithm confusion
+## 8. `alg`, `kty`, and key purpose: preventing algorithm confusion
 
-Một JWT header có thể viết `alg=HS256`, `RS256`, `ES256`, `PS256` hoặc các giá trị khác. **Attacker kiểm header trước khi verify chữ ký**, nên verifier phải có **allowlist thuật toán và binding tới key/issuer/token profile**.
+A JWT header can state `alg=HS256`, `RS256`, `ES256`, `PS256`, or other values. **Attackers control the header before signature verification**, so the verifier must enforce an **algorithm allowlist bound to key/issuer/token profile**.
 
 ~~~text
 Trusted RS policy:
@@ -273,41 +273,41 @@ Decision:
   Reject before allowing an attacker-selected HMAC verification path.
 ~~~
 
-### Thuật toán `none`
+### The `none` algorithm
 
-Một token `alg=none` có thể là cấu trúc JOSE không được ký theo một số profile, nhưng **Resource Server yêu cầu signed access token không được chấp nhận nó**. Không bật `none` chỉ để “tương thích” với một JWT có payload hợp lệ.
+An `alg=none` token may be an unsigned JOSE structure under certain profiles, yet **a Resource Server requiring signed access tokens must reject it**. Never enable `none` just for “compatibility” with a JWT that has plausible claims.
 
-### Không dùng public RSA key làm HMAC secret
+### Never use an RSA public key as an HMAC secret
 
-Lỗi lịch sử **RS256/HS256 confusion** xảy ra khi verifier tin `alg` từ token để chuyển sang HMAC và dùng RSA public key (vốn công khai) làm shared secret. Attacker có thể biết public key và tạo MAC nếu hệ thống mắc lỗi nghiêm trọng này.
+The classic **RS256/HS256 confusion** flaw happens when a verifier trusts `alg` from the token to switch to HMAC and uses the (public) RSA public key as the shared secret. Knowing the public key, an attacker can compute valid MAC tags against this critical bug.
 
-**Biện pháp:** thư viện JOSE đáng tin, allowlist `alg` theo issuer/client/token purpose, kiểm `kty` và key usage, không fallback qua thuật toán khác khi verify thất bại.
+**Defenses:** reputable JOSE libraries, `alg` allowlists per issuer/client/token purpose, verifying `kty` and key usage, and never falling back across algorithms on verification failure.
 
-### `use` và `key_ops`
+### `use` and `key_ops`
 
-JWK cho signing thường có `use=sig`; nếu `key_ops` hiện diện có thể chỉ rõ `verify`. Không đưa encryption key vào signature verification chỉ vì `kid` khớp. Các field này **giúp diễn đạt mục đích nhưng không thay thế policy local**; thiếu `use` có thể được xử lý tùy contract, còn giá trị xung đột nên bị từ chối.
+Signing JWKs commonly carry `use=sig`; if `key_ops` is present, it may specify `verify`. Do not feed an encryption key into signature verification merely because `kid` matches. These fields **help express intent, but do not replace local policy**; missing `use` can be handled per contract, while conflicting values should be rejected.
 
-## 9. JWT access token: verify chữ ký chỉ là bước đầu
+## 9. JWT access tokens: verifying the signature is only step one
 
-Khi nhận một JWT access token qua `Authorization: Bearer`, RS thường cần:
+Upon receiving a JWT access token via `Authorization: Bearer`, an RS typically needs:
 
 ~~~mermaid
 flowchart TD
-    A["Bearer JWT"] --> B["Kiểm cấu trúc/kích thước/token profile"]
+    A["Bearer JWT"] --> B["Check structure/size/token profile"]
     B --> C["Trusted issuer config + JWKS cache"]
-    C --> D["Select key và algorithm được phép"]
+    C --> D["Select permitted key and algorithm"]
     D --> E{"JWS signature valid?"}
-    E -->|Không| X["Reject"]
-    E -->|Có| F{"iss/aud/exp/nbf/type hợp lệ?"}
-    F -->|Không| X
-    F -->|Có| G{"Scope và client/grant policy hợp lệ?"}
-    G -->|Không| X
-    G -->|Có| H{"Tenant/object-level access hợp lệ?"}
-    H -->|Không| X
-    H -->|Có| I["Allow request"]
+    E -->|No| X["Reject"]
+    E -->|Yes| F{"iss/aud/exp/nbf/type valid?"}
+    F -->|No| X
+    F -->|Yes| G{"Scope and client/grant policy valid?"}
+    G -->|No| X
+    G -->|Yes| H{"Tenant/object-level access valid?"}
+    H -->|No| X
+    H -->|Yes| I["Allow request"]
 ~~~
 
-Ví dụ payload **minh họa, chưa có chữ ký**:
+**Illustrative, unsigned** payload example:
 
 ~~~json
 {
@@ -322,22 +322,22 @@ Ví dụ payload **minh họa, chưa có chữ ký**:
 }
 ~~~
 
-| Kiểm tra | Nếu bỏ qua có thể xảy ra |
+| Check | What Happens If Skipped |
 |---|---|
-| **Signature** | Chấp nhận token giả không do AS ký |
-| **Issuer (`iss`)** | Chấp nhận token ký bởi AS khác |
-| **Audience (`aud`)** | Dùng token của Payments API tại Orders API |
-| **Expiration (`exp`) / `nbf`** | Dùng token hết hạn hoặc chưa đến thời điểm hiệu lực |
-| **Token type/purpose** | Chấp nhận ID token/refresh token thay access token |
-| **Scope** | Cho phép chức năng ngoài quyền đã cấp |
-| **Tenant/object authorization** | Đọc/sửa đối tượng thuộc user/tenant khác |
-| **Revocation/current policy** | Tiếp tục chấp nhận token sau khi grant hoặc user bị vô hiệu hóa nếu cần revoke sớm |
+| **Signature** | Accepts forged tokens not signed by the AS |
+| **Issuer (`iss`)** | Accepts tokens signed by a different AS |
+| **Audience (`aud`)** | Uses a Payments API token at Orders API |
+| **Expiration (`exp`) / `nbf`** | Accepts expired tokens or tokens not yet valid |
+| **Token type/purpose** | Accepts ID/refresh tokens as access tokens |
+| **Scope** | Permits actions beyond granted permissions |
+| **Tenant/object authorization** | Reads/modifies objects belonging to another user/tenant |
+| **Revocation/current policy** | Keeps accepting tokens after grant/user is disabled when early revocation is required |
 
-**Public key trong JWKS chỉ giải quyết bước signature verification.** JWKS không phải database quyền, không chứa thông tin token đã bị thu hồi và không thay bộ lọc authorization của Resource Server.
+**Public keys in JWKS solve only the signature verification step.** JWKS is not a permissions database, holds no token revocation status, and does not replace the Resource Server's authorization filter.
 
-## 10. Quy trình phát hành JWT và lấy JWKS lần đầu
+## 10. JWT issuance and initial JWKS retrieval flow
 
-Giả sử:
+Suppose:
 
 ~~~text
 Authorization Server issuer:
@@ -353,7 +353,7 @@ AS signing key:
   kid=sig-a, algorithm=RS256
 ~~~
 
-Luồng thông thường:
+Standard flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -361,21 +361,21 @@ sequenceDiagram
     participant AS as Authorization Server
     participant RS as Orders API
     participant J as AS JWKS Endpoint
-    C->>AS: OAuth authorization/token request hợp lệ
-    AS->>AS: Ký JWT bằng private key sig-a
-    AS-->>C: Access token có header kid=sig-a
+    C->>AS: Valid OAuth authorization/token request
+    AS->>AS: Sign JWT with private key sig-a
+    AS-->>C: Access token with header kid=sig-a
     C->>RS: Authorization: Bearer JWT
-    RS->>RS: Xác định issuer từ trusted configuration
-    RS->>J: GET JWKS qua HTTPS khi cache miss
+    RS->>RS: Identify issuer from trusted configuration
+    RS->>J: GET JWKS over HTTPS on cache miss
     J-->>RS: Public JWK sig-a
-    RS->>RS: Kiểm kid/kty/alg/use + verify JWS
-    RS->>RS: Kiểm iss/aud/exp/type/scope/policy
-    RS-->>C: API response nếu được phép
+    RS->>RS: Check kid/kty/alg/use + verify JWS
+    RS->>RS: Check iss/aud/exp/type/scope/policy
+    RS-->>C: API response if permitted
 ~~~
 
-**Không cần gọi JWKS endpoint mỗi request.** Public keys thường được cache vì xác minh JWT không phụ thuộc một network call ở từng request. Cũng không nên **tải public key từ mỗi JWT**: verifier sử dụng **tập khóa đã được tin và cache có kiểm soát**.
+**No need to call the JWKS endpoint on every request.** Public keys are typically cached because JWT verification does not require a per-request network call. Nor should you **download a public key from each JWT**: the verifier uses a **trusted, controlled-cache key set**.
 
-### HTTP JWKS response minh họa
+### Illustrative HTTP JWKS response
 
 ~~~http
 GET /.well-known/jwks.json HTTP/1.1
@@ -403,31 +403,31 @@ ETag: "jwks-revision-17"
 }
 ~~~
 
-Các header cache và URI trong ví dụ **chỉ là minh họa policy**. `max-age=300` nghĩa là HTTP representation có thể được cache **5 phút** theo chỉ thị; nó **không phải bảo đảm tối đa độ trễ xử lý khi private key bị compromise**. Hệ thống phải cân bằng hiệu năng, rotation, emergency invalidation và độ mới của trust state.
+Cache headers and URIs in this example **only illustrate policy**. `max-age=300` means the HTTP representation may be cached for **5 minutes** per directive; it **is not a guaranteed upper bound on response latency when a private key is compromised**. Systems must balance performance, rotation, emergency invalidation, and trust-state freshness.
 
-## 11. Caching JWKS khác caching trạng thái active của token
+## 11. Caching JWKS differs from caching token active status
 
-**JWKS cache** giữ **public verification keys**. **Introspection cache** có thể giữ kết quả **active=true** của một token cụ thể. Hai cache có ý nghĩa và rủi ro rất khác nhau.
+A **JWKS cache** stores **public verification keys**. An **introspection cache** may store **`active=true`** results for a specific token. The two caches have very different semantics and risks.
 
-| Thuộc tính | JWKS cache | Introspection cache |
+| Property | JWKS cache | Introspection cache |
 |---|---|---|
-| Dữ liệu | Public keys và metadata | Trạng thái/claims của token |
-| Đơn vị thường cache | Issuer/JWKS URL + key set revision | Token fingerprint + issuer/RS/caller context |
-| Khi token bị revoke | Khóa có thể vẫn hợp lệ | `active` có thể đổi thành false |
-| Khi key rotate bình thường | Có thể cần fetch key mới theo `kid` | Không tự cần fetch JWKS |
-| Khi signing key bị compromise | Phải xử lý **trust vào key** | Có thể phải chặn tokens dựa vào key/issuer theo policy |
-| TTL | Theo HTTP headers và key-lifecycle policy | Theo revocation freshness policy, không vượt token `exp` |
-| Có thể cache lâu? | Có thể, nếu đã xét rotation và emergency behavior | `active=true` cache quá lâu làm revoke chậm |
+| Data | Public keys and metadata | Token status/claims |
+| Typical cache unit | Issuer/JWKS URL + key set revision | Token fingerprint + issuer/RS/caller context |
+| When a token is revoked | Key may remain valid | `active` may change to false |
+| During normal key rotation | May need to fetch new key by `kid` | Does not inherently require fetching JWKS |
+| When a signing key is compromised | Must address **trust in the key** | May need to block tokens tied to that key/issuer per policy |
+| TTL | Per HTTP headers and key-lifecycle policy | Per revocation freshness policy, never exceeding token `exp` |
+| Safe to cache long? | Yes, if rotation and emergency behavior are accounted for | Caching `active=true` too long delays revocation |
 
-**Không dùng token `exp` làm TTL của JWKS.** Public key có thể phải phục vụ xác minh nhiều token có thời hạn khác nhau. Ngược lại, **không lấy max-age của JWKS làm TTL của một access token**.
+**Never use a token's `exp` as the JWKS TTL.** A public key may verify many tokens with differing lifetimes. Conversely, **never treat JWKS `max-age` as an access token's TTL**.
 
-### Cache key JWKS
+### JWKS cache key
 
-Thường là **trusted issuer identity và JWKS endpoint/config revision**. Không dùng `kid` duy nhất trên toàn hệ thống vì **hai issuer có thể chọn cùng `kid`** nhưng khóa khác. Nếu thư viện cache từng JWK theo `kid`, phải bảo đảm **namespace issuer** và chính sách loại token/thuật toán.
+Typically the **trusted issuer identity and JWKS endpoint/config revision**. Never use `kid` alone system-wide because **two issuers can pick the same `kid`** with different keys. If a library caches individual JWKs by `kid`, ensure **issuer namespacing** plus token-type and algorithm policies.
 
 ### HTTP conditional fetch
 
-Nếu JWKS endpoint hỗ trợ **ETag**:
+If the JWKS endpoint supports **ETag**:
 
 ~~~http
 GET /.well-known/jwks.json HTTP/1.1
@@ -441,11 +441,11 @@ ETag: "jwks-revision-17"
 Cache-Control: public, max-age=300
 ~~~
 
-Verifier có thể giữ representation đã xác minh/cached theo HTTP policy. **HTTP 304 không có nghĩa “key bị thu hồi rồi trở lại hợp lệ”**; nó chỉ báo representation chưa đổi theo cache validator. Hệ thống phải có cơ chế **explicit distrust** khi key compromise hoặc issuer policy yêu cầu ngừng sử dụng key.
+The verifier can retain its verified/cached representation per HTTP policy. **HTTP 304 does not mean “a revoked key became valid again”**; it merely indicates the representation has not changed per cache validator. Systems need an **explicit distrust** mechanism when key compromise or issuer policy demands retiring a key.
 
-## 12. Key rotation bình thường: publish trước, ký sau
+## 12. Normal key rotation: publish first, sign later
 
-Một rotation chuẩn phải tránh tình huống **AS bắt đầu ký bằng key B trước khi Resource Servers biết public key B**.
+A proper rotation must prevent the **AS from signing with key B before Resource Servers know public key B**.
 
 ~~~text
 Phase 0:
@@ -455,91 +455,91 @@ Phase 0:
 Phase 1 — Prepublish:
   JWKS = [A, B]
   Signing = A
-  Đợi tối đa thời gian cache/distribution cần thiết.
+  Wait at least the needed cache/distribution window.
 
 Phase 2 — Switch signing:
   JWKS = [A, B]
   Signing = B
-  A vẫn dùng để verify JWT cũ.
+  A remains usable to verify older JWTs.
 
 Phase 3 — Retire A:
-  Đợi token do A ký hết hạn + clock leeway + propagation.
+  Wait for A-signed tokens to expire + clock leeway + propagation.
   JWKS = [B]
   Signing = B
 ~~~
 
 ~~~mermaid
 gantt
-    title Rotation ký JWT từ key A sang key B (minh họa)
+    title JWT signing rotation from key A to key B (illustrative)
     dateFormat YYYY-MM-DD
     axisFormat %d/%m
-    Key A ký token         :a1, 2026-11-01, 15d
-    Key A còn công bố để verify :a2, 2026-11-01, 25d
-    Publish public key B   :b1, 2026-11-12, 14d
-    Key B bắt đầu ký       :b2, 2026-11-16, 10d
+    Key A signs tokens            :a1, 2026-11-01, 15d
+    Key A published for verify    :a2, 2026-11-01, 25d
+    Publish public key B          :b1, 2026-11-12, 14d
+    Key B starts signing          :b2, 2026-11-16, 10d
 ~~~
 
-Sơ đồ chỉ thể hiện một **timeline minh họa**, không có ý nghĩa đặt ngày/TTL tiêu chuẩn cho mọi hệ thống.
+This chart shows an **illustrative timeline**, not standard dates/TTLs for every system.
 
-### Các mốc cần tính
+### Milestones to calculate
 
-1. **Generate B:** tạo key bằng CSPRNG/KMS/HSM, gắn mục đích và thuật toán.
-2. **Publish B:** công bố **public JWK** với `kid` mới, giữ A.
-3. **Propagation:** đợi ít nhất theo **thực tế cache TTL/refresh lag/cold start** và rollout RS; kiểm các RS thật có thể lấy B.
-4. **Switch signer:** AS ký token mới bằng B. Tránh một cụm AS có nodes phát token bằng A/B ngoài chính sách mà JWKS không phản ánh.
-5. **Overlap verification:** giữ A trong JWKS đủ lâu để các token **được ký hợp lệ bằng A** còn trong thời gian cho phép có thể được kiểm.
-6. **Retire A:** khi các token cần thiết đã hết `exp` và không còn leeway/cached validators cần A, bỏ A theo policy; vô hiệu quyền ký A.
-7. **Observe:** theo dõi token failures do unknown `kid`, số JWT ký bằng A/B, lỗi fetch và độ trễ cache.
+1. **Generate B:** generate key via CSPRNG/KMS/HSM with purpose and algorithm bound.
+2. **Publish B:** publish **public JWK** with a new `kid`, retaining A.
+3. **Propagation:** wait at least **actual cache TTL/refresh lag/cold starts** and RS rollouts; verify real RSs can fetch B.
+4. **Switch signer:** AS signs new tokens with B. Avoid an AS cluster where nodes sign with A/B outside policy in ways JWKS does not reflect.
+5. **Overlap verification:** keep A in JWKS long enough for **validly A-signed tokens** still within their allowed window to verify.
+6. **Retire A:** once necessary tokens pass `exp` and no leeway/cached validators need A, remove A per policy; disable A signing rights.
+7. **Observe:** watch token failures from unknown `kid`, counts of JWTs signed by A/B, fetch errors, and cache lag.
 
-### Khoảng overlap cần bao lâu?
+### How long should the overlap be?
 
-Một phương pháp là dùng **max lifetime của mọi token có thể được ký bằng A**, cộng **clock skew allowance** và **distribution/cache delays** có liên quan. Không chỉ xét access token nếu cùng key ký **ID tokens, logout tokens hoặc JWT assertions** với vòng đời khác.
+One approach uses **max lifetime across all tokens that A could have signed**, plus **clock skew allowance** and relevant **distribution/cache delays**. Do not count only access tokens if the same key also signs **ID tokens, logout tokens, or JWT assertions** with different lifetimes.
 
-**Không bắt buộc dùng một signing key cho mọi loại token.** Key separation theo token purpose/issuer/risk có thể làm rotation và ứng cứu dễ kiểm soát hơn.
+**You are not required to use one signing key for every token type.** Key separation by token purpose/issuer/risk can make rotation and incident recovery much easier to control.
 
-## 13. Khóa bị xâm phạm: emergency rotation khác planned rotation
+## 13. Compromised key: emergency rotation differs from planned rotation
 
-Khi **private signing key A bị lộ**, attacker có thể tạo JWT có chữ ký hợp lệ của A. Khi đó nguyên tắc planned rotation **“giữ A đủ lâu để token cũ hết hạn”** có thể nguy hiểm.
+When **private signing key A leaks**, attackers can mint JWTs bearing valid signatures from A. The planned rotation rule **“keep A long enough for old tokens to expire”** becomes dangerous.
 
 ~~~text
 Planned rotation:
-  ưu tiên tương thích với token đã phát hợp lệ
-  giữ A để verify trong overlap đã kiểm soát.
+  prioritizes compatibility with validly issued tokens
+  retains A to verify during a controlled overlap.
 
 Compromise response:
-  ưu tiên khôi phục tính tin cậy
-  dừng ký A, loại A khỏi trusted verifier set
-  hoặc áp emergency deny policy ngay khi có thể.
+  prioritizes restoring trust integrity
+  stops signing A, removes A from trusted verifier sets
+  or applies emergency deny policy as fast as possible.
 ~~~
 
-Các bước phản ứng theo mức độ sự cố:
+Incident-severity response steps:
 
-1. **Xác minh và khoanh vùng:** key nào/issuer nào/token types nào bị ảnh hưởng, thời điểm nghi lộ, dấu hiệu giả mạo.
-2. **Ngừng sử dụng private key bị xâm phạm:** vô hiệu key signing ở KMS/HSM/AS; khóa quyền truy cập và audit.
-3. **Tạo và công bố public key thay thế** qua trusted JWKS/metadata.
-4. **Phân phối thông tin distrust** tới Resource Servers: cache purge, key denylist, config update hoặc phương án cô lập.
-5. **Đánh giá JWT đã phát:** chấp nhận việc các token cũ do A ký **có thể phải bị từ chối** và người dùng/client phải xác thực lại.
-6. **Thu hồi hoặc vô hiệu grant/refresh tokens liên quan** nếu threat model yêu cầu, nhưng tránh giả định revoke RT chữa được việc kẻ tấn công có private signing key.
-7. **Kiểm chứng end-to-end:** cả node có cache cũ, gateway, third-party RS và môi trường DR đều không còn tin A theo yêu cầu.
-8. **Giám sát và truyền thông:** reason codes, time-to-distrust, replay và incident handling, không đăng raw key/token.
+1. **Verify and scope:** which keys/issuers/token types are affected, suspected exposure time, signs of forgery.
+2. **Stop using compromised private key:** disable key signing in KMS/HSM/AS; lock down access and audit.
+3. **Generate and publish replacement public key** via trusted JWKS/metadata.
+4. **Propagate distrust signal** to Resource Servers: cache purge, key denylist, config update, or isolation.
+5. **Assess issued JWTs:** accept that old A-signed tokens **may have to be rejected** and users/clients forced to reauthenticate.
+6. **Revoke or invalidate related grants/refresh tokens** if the threat model requires, while avoiding assuming RT revocation stops an attacker holding the private signing key.
+7. **Verify end-to-end:** nodes with stale caches, gateways, third-party RSs, and DR environments no longer trust A as required.
+8. **Monitor and communicate:** reason codes, time-to-distrust, replay, and incident handling without posting raw keys/tokens.
 
-**Chỉ bỏ A khỏi JWKS endpoint không chắc đủ.** Resource Server có thể **cache JWKS cũ**, giữ public key A và tiếp tục verify token giả. Emergency response phải có **cơ chế đẩy distrust hoặc giới hạn tuổi cache**, cùng khả năng xử lý outage mà không fail open.
+**Merely removing A from the JWKS endpoint may not suffice.** Resource Servers may hold **cached stale JWKS**, retain public key A, and keep verifying forged tokens. Emergency response needs **distrust push mechanisms or bounded cache lifetimes**, plus outage handling that never fails open.
 
-### Thu hồi một token và thu hồi một signing key khác nhau
+### Revoking a token vs. revoking a signing key
 
-| Hành động | Tác động | Giới hạn |
+| Action | Impact | Limitations |
 |---|---|---|
-| Revoke một refresh token (RFC 7009) | Chặn dùng RT đó theo AS policy | Không tự khiến JWT giả ký bằng key đã lộ bị chặn |
-| Revoke access token theo `jti`/denylist | Chặn token cụ thể | Attacker có key có thể tạo `jti` mới |
-| Retire key A | Chấm dứt phát token mới bằng A | RS cache cũ có thể vẫn tin A |
-| Distrust public key A tại mọi verifier | Chặn các JWT mang chữ ký A | Có thể làm token hợp lệ cũ mất hiệu lực, cần xử lý availability |
-| Thay issuer trust/metadata toàn bộ | Đáp ứng compromise phạm vi rộng | Ảnh hưởng lớn tới mọi client/RS |
+| Revoke a refresh token (RFC 7009) | Blocks using that RT per AS policy | Does not block forged JWTs signed by leaked key |
+| Revoke access token by `jti`/denylist | Blocks a specific token | Attacker holding the key can invent new `jti`s |
+| Retire key A | Stops issuing new tokens with A | Stale RS caches may still trust A |
+| Distrust public key A at all verifiers | Blocks JWTs bearing A's signature | Can invalidate unexpired legitimate tokens; availability impact to manage |
+| Replace entire issuer trust/metadata | Handles wide-scope compromise | Major impact across all clients/RSs |
 
-**Không tuyên bố “đã thay private key trên AS” là xử lý xong compromise** trước khi xác minh các verifier đã loại bỏ key cũ khỏi trust set.
+**Do not declare “we swapped the private key on the AS” as closing a compromise** before verifying all verifiers removed the old key from their trust sets.
 
-## 14. Unknown `kid`: refetch có kiểm soát, không tạo DoS
+## 14. Unknown `kid`: controlled refetch without causing DoS
 
-Khi RS nhận JWT mang `kid=sig-new` mà cache chỉ có `sig-old`, có thể do AS vừa rotate. Một hành vi hợp lý là **refresh JWKS đã được tin một cách có kiểm soát** rồi thử lại một lần. Nhưng attacker có thể gửi vô hạn `kid` ngẫu nhiên:
+When an RS receives a JWT bearing `kid=sig-new` while its cache holds only `sig-old`, the AS may have just rotated. Reasonable behavior is a **controlled refresh of the trusted JWKS** followed by a single retry. However, an attacker can send endless random `kid`s:
 
 ~~~text
 kid=attacker-000001
@@ -548,91 +548,91 @@ kid=attacker-000003
 ...
 ~~~
 
-Nếu RS gọi JWKS endpoint **mỗi lần gặp unknown `kid`**, attacker có thể làm bùng phát HTTP requests, cạn connection pool và khiến AS metadata service quá tải.
+If the RS calls the JWKS endpoint **every time it sees an unknown `kid`**, an attacker can amplify HTTP requests, exhaust connection pools, and overload the AS metadata service.
 
-### Phòng vệ
+### Defenses
 
-- Giới hạn độ dài, định dạng và cấu trúc JOSE header.
-- Chỉ refresh từ **pinned trusted JWKS endpoint**, không đổi URL theo `kid`.
-- **Rate limit** JWKS refresh cho mỗi issuer (minimum interval/backoff).
-- **Single-flight**: gộp nhiều request refresh đồng thời, không gửi hàng trăm GET cùng lúc.
-- Có thể **negative-cache unknown key IDs** trong thời gian ngắn, nhưng phải xét planned rotation để tránh chặn key mới quá lâu.
-- Không coi unknown `kid` là tín hiệu cho phép fallback sang **một public key bất kỳ**.
-- Nếu đã refresh hợp lệ mà vẫn không tìm được key, **từ chối JWT**.
+- Bound JOSE header length, format, and structure.
+- Refresh only from the **pinned trusted JWKS endpoint**, never changing URL based on `kid`.
+- **Rate-limit** JWKS refreshes per issuer (minimum interval/backoff).
+- **Single-flight**: coalesce concurrent refresh requests rather than firing hundreds of simultaneous GETs.
+- Consider **short negative-caching of unknown key IDs**, carefully tuned against planned rotation so new keys are not blocked too long.
+- Never treat unknown `kid` as permission to fall back to **some arbitrary public key**.
+- If a valid refresh still finds no matching key, **reject the JWT**.
 
 ~~~mermaid
 flowchart TD
-    A["JWT header kid không có trong cached JWKS"] --> B{"Trusted JWKS refresh được phép theo rate limit?"}
-    B -->|Không| X["Reject / bounded retry policy"]
-    B -->|Có| C["Single-flight fetch JWKS từ URL đã pin"]
-    C --> D{"HTTPS / schema / key set hợp lệ?"}
-    D -->|Không| X
-    D -->|Có| E{"Key mới có kid/alg/kty hợp lệ?"}
-    E -->|Không| X
-    E -->|Có| F["Verify JWS signature + validate claims"]
-    F --> G{"Full token validation đạt?"}
-    G -->|Không| X
-    G -->|Có| H["Allow theo resource policy"]
+    A["JWT header kid missing from cached JWKS"] --> B{"Trusted JWKS refresh permitted by rate limit?"}
+    B -->|No| X["Reject / bounded retry policy"]
+    B -->|Yes| C["Single-flight fetch JWKS from pinned URL"]
+    C --> D{"HTTPS / schema / key set valid?"}
+    D -->|No| X
+    D -->|Yes| E{"New key has valid kid/alg/kty?"}
+    E -->|No| X
+    E -->|Yes| F["Verify JWS signature + validate claims"]
+    F --> G{"Full token validation passes?"}
+    G -->|No| X
+    G -->|Yes| H["Allow per resource policy"]
 ~~~
 
-**Unknown `kid` không chứng minh token giả**; nó có thể phản ánh rotation mới. Nhưng **không kiểm chứng được key thì phải từ chối**, thay vì vô hiệu hóa signature verification.
+**An unknown `kid` does not prove a token is forged**; it may reflect a fresh rotation. Yet **without verifying the key, you must reject**, never disable signature verification.
 
-## 15. JWKS endpoint unavailable: bảo đảm availability mà không fail open
+## 15. JWKS endpoint unavailable: ensuring availability without failing open
 
-Khi JWKS service lỗi, hai tình huống khác nhau:
+When the JWKS service errors, two cases differ:
 
-| Trạng thái RS | Tùy chọn có thể chấp nhận theo policy | Điều tuyệt đối tránh |
+| RS State | Acceptable Policy Options | What to Strictly Avoid |
 |---|---|---|
-| Có cached trusted key chưa vượt hard trust TTL, không bị distrust | Có thể tiếp tục verify JWT với khóa này trong phạm vi policy | Không kéo dài vô hạn sau compromise |
-| JWT cần key mới chưa có, JWKS fetch fail | Từ chối hoặc báo dependency failure phù hợp | Không skip chữ ký |
-| Cache key đã bị emergency distrust | Phải từ chối JWT dựa vào key đó | Không dùng stale key vì AS down |
-| JWKS response malformed/HTTP 5xx | Giữ last-known-good **trong giới hạn được duyệt**, ghi lỗi | Không thay bằng key từ token header |
-| Không có trusted key nào | Không thể verify signed token | Không cho qua theo payload decode |
+| Cached trusted key within hard trust TTL, not distrusted | May continue verifying JWTs with this key within policy | Never extend indefinitely after compromise |
+| JWT needs unseen new key, JWKS fetch fails | Reject or report appropriate dependency failure | Never skip signatures |
+| Cached key has been emergency-distrusted | Must reject JWTs relying on that key | Never use stale key just because AS is down |
+| JWKS response malformed/HTTP 5xx | Keep last-known-good **within approved bounds**, log error | Never substitute key from token header |
+| No trusted key exists | Cannot verify signed token | Never allow based on decoded payload |
 
-**Last-known-good JWKS cache** có thể cải thiện availability, nhưng phải có **hard upper bound, emergency invalidation và trust policy**. Không nhầm HTTP cache freshness với khả năng thu hồi niềm tin khi key bị lộ.
+A **last-known-good JWKS cache** improves availability, yet must enforce **hard upper bounds, emergency invalidation, and trust policies**. Do not confuse HTTP cache freshness with the ability to revoke trust upon key compromise.
 
-### Phân loại response API
+### Classifying API responses
 
-Một token có chữ ký sai nên bị **từ chối vì credential không hợp lệ**. Khi JWKS dependency chưa khả dụng để kiểm key mới, RS có thể báo **503** thay vì 401 tùy hợp đồng để mô tả sự cố hạ tầng; cả hai trường hợp đều **không thực hiện yêu cầu được bảo vệ**.
+A token with a bad signature should be **rejected as an invalid credential**. When the JWKS dependency is unavailable to verify a new key, the RS may return **503** instead of 401 per contract to indicate an infrastructure fault; in both cases, **the protected operation is not executed**.
 
-**Không trả “success” chỉ vì thư viện đã decode JWT payload**. Decode Base64URL không phải signature verification.
+**Never return “success” merely because a library decoded the JWT payload.** Base64URL decoding is not signature verification.
 
-## 16. Bảo vệ HTTP JWKS endpoint và cache
+## 16. Protecting the HTTP JWKS endpoint and cache
 
-Public JWKS endpoint thường không đòi người đọc xác thực, bởi dữ liệu **public key** được thiết kế để phân phối. Tuy nhiên, độ tin cậy và tính khả dụng của endpoint vẫn là tài sản an ninh.
+A public JWKS endpoint typically does not require reader authentication, because **public key** data is designed for distribution. Nonetheless, the endpoint's integrity and availability remain security assets.
 
-### Yêu cầu vận hành
+### Operational requirements
 
-1. **HTTPS/TLS** và danh tính server đúng, certificate chain hợp lệ.
-2. **Public-only serialization**: kiểm không chứa `d`, `k` hay private factors.
-3. **Key set có giới hạn**: kích thước response, số lượng keys, key strength, formats.
-4. **Caching phù hợp**: `Cache-Control`, `ETag`/revalidation và hard TTL theo rotation policy.
-5. **Availability**: phục vụ nhiều RS, cache/CDN nếu tương thích trust policy và khả năng purge khi khẩn cấp.
-6. **Integrity of publication**: pipeline publish keys có quyền hạn/audit, không để một CI job tùy ý đẩy khóa attacker vào JWKS.
-7. **Monitoring**: JWKS fetch error rate, ETag/cache hit, unknown `kid`, mismatch issuer, key count, key-age.
-8. **Response consistency**: các AS nodes/CDN PoPs phải xuất đủ keys cần thiết trong giai đoạn overlap.
-9. **Egress control** ở RS: chỉ được gọi host/port đã phê duyệt.
-10. **No silent fallback** sang HTTP, self-signed TLS không tin hoặc metadata endpoint của attacker.
+1. **HTTPS/TLS** with proper server identity and valid certificate chain.
+2. **Public-only serialization**: verify zero `d`, `k`, or private factors.
+3. **Bounded key set**: cap response size, key count, key strengths, and formats.
+4. **Proper caching**: `Cache-Control`, `ETag`/revalidation, and hard TTLs aligned with rotation policy.
+5. **Availability**: serve many RSs, cache/CDN if compatible with trust policy and emergency purge capability.
+6. **Integrity of publication**: key-publishing pipeline has strict permissions/audits so no arbitrary CI job can inject an attacker's key into JWKS.
+7. **Monitoring**: JWKS fetch error rate, ETag/cache hit, unknown `kid`, issuer mismatch, key count, key age.
+8. **Response consistency**: AS nodes/CDN PoPs must all serve the necessary keys during overlap.
+9. **Egress control** at RSs: allow calls only to approved hosts/ports.
+10. **No silent fallback** to HTTP, untrusted self-signed TLS, or attacker metadata endpoints.
 
-### HTTP headers không phải authorization policy
+### HTTP headers are not authorization policy
 
-JWKS có thể dùng `Cache-Control: public` vì chứa public keys. Điều này **không có nghĩa bất kỳ khóa nào trong response cũng được phép ký token**: verifier vẫn cần issuer, key purpose, thuật toán và trạng thái trust.
+JWKS can use `Cache-Control: public` because it serves public keys. That **does not mean every key in the response is allowed to sign tokens**: the verifier still needs issuer, key purpose, algorithm, and trust status.
 
-### Một failure mode với CDN
+### A CDN failure mode
 
-AS công bố B rồi chuyển signer sang B, nhưng một edge CDN vẫn phục vụ JWKS `[A]` vì cấu hình TTL sai. RS nhận JWT `kid=B` và từ chối, gây outage. Giải pháp: **prepublish, kiểm edge propagation, cache TTL hợp lý, ETag/purge**, cùng metric `unknown_kid`; không “fix” bằng cách tắt kiểm chữ ký.
+The AS publishes B and switches signing to B, yet an edge CDN keeps serving JWKS `[A]` due to misconfigured TTLs. RSs receive JWT `kid=B` and reject it, causing an outage. Fix: **pre-publish, verify edge propagation, sane cache TTLs, ETag/purge**, and `unknown_kid` metrics; never “fix” it by disabling signature checks.
 
-## 17. Header `jku`, `jwk`, `x5u` và `x5c`: không tự tạo nguồn tin cậy
+## 17. Headers `jku`, `jwk`, `x5u`, and `x5c`: never self-create trust sources
 
-JOSE header có thể chứa các tham số gợi ý về key:
+A JOSE header may include key-hint parameters:
 
-- **`jku`**: URL tới JWK Set.
-- **`jwk`**: JWK được đặt ngay trong JOSE header.
-- **`x5u`**: URL tới certificate chain.
-- **`x5c`**: Certificate chain đính kèm.
-- **`kid`**: ID hỗ trợ chọn khóa.
+- **`jku`**: URL to a JWK Set.
+- **`jwk`**: JWK embedded directly inside the JOSE header.
+- **`x5u`**: URL to a certificate chain.
+- **`x5c`**: Embedded certificate chain.
+- **`kid`**: ID aiding key selection.
 
-Một JWT chưa verify là dữ liệu **do caller có thể tự tạo**. Nếu RS làm:
+An unverified JWT is **caller-constructible data**. If an RS executes:
 
 ~~~text
 if (jwt.header.jku != null):
@@ -643,32 +643,32 @@ else:
 verifyWith(keySet)
 ~~~
 
-thì attacker có thể đưa **public key của chính họ** vào một endpoint HTTPS do họ kiểm soát rồi ký JWT giả bằng private key tương ứng. Phép xác minh chữ ký có thể cho kết quả **đúng về mặt mật mã**, nhưng **sai nguồn tin cậy**.
+then an attacker can host **their own public key** on an HTTPS endpoint they control and sign a forged JWT with their corresponding private key. Signature verification may evaluate **mathematically true**, yet **against the wrong trust source**.
 
-### Những nguy cơ cụ thể
+### Specific hazards
 
-| Input chưa tin | Nếu sử dụng mù quáng | Cách đúng |
+| Untrusted Input | If Used Blindly | Proper Approach |
 |---|---|---|
-| `jku=https://attacker.example/jwks` | Chấp nhận key của attacker | Bỏ qua nếu profile không cho; nếu profile cho thì **ràng buộc URL với trusted issuer/registration** |
-| `jku=http://169.254.169.254/...` | SSRF tới metadata service | Egress allowlist, chặn private/link-local, không fetch arbitrary URL |
-| `jwk={...attacker-public-key...}` | Tự xác thực token bằng key do chính token mang | Không dùng embedded JWK làm trust anchor |
-| `x5u` tùy ý | Tải certificate từ host attacker/SSRF | Trusted URL + certificate/path/purpose validation theo profile |
-| `x5c` tự đính kèm | Nhầm certificate có chữ ký là thuộc issuer | Kiểm trust anchors và binding đúng issuer/client |
-| `kid` giống một file path | Path traversal/local file inclusion | Lookup ID trong trusted registry, không nối filesystem path |
+| `jku=https://attacker.example/jwks` | Accepts attacker's key | Ignore if profile forbids; if profile allows, **bind URL to trusted issuer/registration** |
+| `jku=http://169.254.169.254/...` | SSRF to metadata service | Egress allowlist, block private/link-local, never fetch arbitrary URLs |
+| `jwk={...attacker-public-key...}` | Self-verifies token with key carried by token itself | Never use embedded JWK as trust anchor |
+| Arbitrary `x5u` | Fetches cert from attacker host/SSRF | Trusted URL + certificate/path/purpose validation per profile |
+| Self-attached `x5c` | Mistakes self-signed/signed cert as issuer's | Verify trust anchors and exact issuer/client binding |
+| Path-like `kid` | Path traversal/local file inclusion | Look up ID in trusted registry; never concatenate filesystem paths |
 
-**HTTPS của `jku` không làm khóa đó đáng tin.** HTTPS chỉ giúp xác thực server của domain được truy cập; nếu domain do attacker sở hữu, attacker hoàn toàn có thể có certificate TLS hợp lệ.
+**HTTPS on `jku` does not make the key trustworthy.** HTTPS only authenticates the server for the accessed domain; if the attacker owns the domain, the attacker can easily obtain a valid TLS certificate.
 
-### Khi nào có thể dùng header chứa key?
+### When can headers carry keys?
 
-Một số protocol thực sự dùng `jwk` hoặc certificate trong header cho **proof-of-possession** hoặc client assertion. Khi ấy **trust model của protocol** phải xác định **key được ràng buộc với ai** (chẳng hạn JWK thumbprint hoặc đăng ký client), không thể bê quy tắc “mọi header JWK đều là signing key của issuer” sang JWT access token.
+Certain protocols genuinely use `jwk` or certificates in headers for **proof-of-possession** or client assertions. In those cases, the **protocol's trust model** establishes **who the key is bound to** (such as a JWK thumbprint or client registration); you cannot port “any header JWK is the issuer's signing key” over to JWT access tokens.
 
-**Không cấm mọi `jwk` trong mọi chuẩn**, nhưng **không lấy nó làm public key của Authorization Server** trừ khi profile và trust binding cho phép rõ ràng.
+**Do not ban every `jwk` across all standards**, but **never treat it as the Authorization Server's public key** unless the profile and trust binding explicitly permit it.
 
-## 18. `x5c`, certificate chain và JWK thumbprint
+## 18. `x5c`, certificate chains, and JWK thumbprints
 
-Một public key có thể được biểu diễn trực tiếp qua `n/e`, `x/y` hoặc được liên hệ với chứng thư X.509 qua `x5c`. Chứng thư có thể mang thông tin thời hạn, chủ thể và chain, nhưng **không tự chứng minh issuer OAuth đã đăng ký sử dụng nó**.
+A public key can be represented directly via `n/e`, `x/y`, or linked to an X.509 certificate via `x5c`. Certificates carry validity dates, subjects, and chains, yet **do not themselves prove an OAuth issuer registered them for use**.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -682,24 +682,24 @@ Ví dụ:
 }
 ~~~
 
-**Các giá trị chứng thư/modulus là placeholders.** Nếu có cả JWK public parameters và certificate, implementer cần kiểm **chúng thực sự đại diện cùng public key** theo profile thư viện. Nếu chain validation được yêu cầu, phải kiểm chain và mục đích theo chính sách phù hợp; không chỉ kiểm certificate có parse được.
+**Certificate/modulus values are placeholders.** If both JWK public parameters and a certificate appear, implementers must verify **they actually represent the same public key** per library profile. If chain validation is required, validate the chain and purpose per policy, not merely that the certificate parses.
 
-### JWK thumbprint (RFC 7638) khác `kid`
+### JWK thumbprint (RFC 7638) differs from `kid`
 
-**JWK thumbprint** tính một digest trên tập field public được chuẩn hóa theo quy tắc chuẩn, ví dụ public RSA `kty`, `n`, `e`; không đơn giản hash JSON nguyên dạng tùy thứ tự field. Một key có thể có:
+A **JWK thumbprint** computes a digest over a canonicalized set of public fields per standard rules — e.g., RSA public `kty`, `n`, `e` — rather than hashing raw JSON in arbitrary field order. A key can have:
 
 ~~~text
-kid = sig-2026-11 (issuer đặt, có thể đổi)
-JWK thumbprint = SHA-256 trên canonical required public JWK members
+kid = sig-2026-11 (assigned by issuer, changeable)
+JWK thumbprint = SHA-256 over canonical required public JWK members
 ~~~
 
-Thumbprint giúp xác định **đúng key material** trong một số cơ chế, chẳng hạn binding proof-of-possession, nhưng **không chứng minh issuer đã cho phép key này dùng để ký access token**.
+Thumbprints help identify **exact key material** in certain mechanisms, such as proof-of-possession binding, yet **do not prove the issuer authorized the key to sign access tokens**.
 
-**DPoP** có thể dùng JWK trong proof header và liên hệ access token với JWK thumbprint; đó là **key của client/sender**, không phải key của Authorization Server dùng để ký JWT access token. Nhầm hai key sets này có thể tạo lỗi bảo mật nghiêm trọng.
+**DPoP** can place a JWK in the proof header and link an access token to a JWK thumbprint; that is the **client/sender's key**, not the Authorization Server's key for signing JWT access tokens. Mixing those two key sets can cause severe security flaws.
 
-## 19. Nhiều issuer, nhiều tenant: cô lập trust store
+## 19. Multiple issuers, multiple tenants: isolating trust stores
 
-Giả sử Orders API chấp nhận token từ hai AS đã được đăng ký:
+Suppose Orders API accepts tokens from two registered ASs:
 
 ~~~text
 Issuer A:
@@ -713,9 +713,9 @@ Issuer B:
   kid=key-1, public key B
 ~~~
 
-Hai issuer có cùng `kid=key-1` là điều có thể xảy ra. **Không được cache global theo `kid` rồi dùng public key của issuer A để verify token được claim là issuer B.**
+Two issuers sharing `kid=key-1` is entirely possible. **Never use a global cache keyed by `kid` and end up verifying Issuer B tokens with Issuer A's public key.**
 
-### Trust policy đúng theo issuer
+### Per-issuer trust policy
 
 ~~~text
 TrustedIssuerConfig:
@@ -729,11 +729,11 @@ TrustedIssuerConfig:
   securityIncidentControls
 ~~~
 
-Trong hệ thống multi-tenant, **tenant context** không đồng nghĩa issuer: một AS có thể phục vụ nhiều tenants, hoặc mỗi tenant có AS riêng. Cần cấu hình mapping tenant/issuer được phê duyệt, kiểm claims sau chữ ký và **object-level authorization**; không lấy tenant chưa verify để tự mở URL JWKS bất kỳ.
+In multi-tenant systems, **tenant context** does not equal issuer: one AS may serve multiple tenants, or each tenant may have its own AS. Configure approved tenant/issuer mappings, check claims after signature verification, and enforce **object-level authorization**; never use an unverified tenant to open an arbitrary JWKS URL.
 
-### Cẩn thận khi chọn issuer từ token chưa verify
+### Caution when selecting an issuer from an unverified token
 
-Một số thư viện có thể đọc `iss` chưa xác minh để **chọn ứng viên issuer**. Điều này chỉ an toàn khi RS tra trong **allowlist issuer cố định** và sau đó xác minh chữ ký/iss; không tạo client/config mới hoặc fetch metadata từ `iss` tùy ý.
+Some libraries read an unverified `iss` to **select a candidate issuer**. This is safe only when the RS looks up inside a **fixed issuer allowlist** and then verifies the signature/`iss`; never dynamically create clients/configs or fetch metadata from an arbitrary `iss`.
 
 ~~~text
 Untrusted iss claim:
@@ -750,35 +750,35 @@ Safe:
   -> validate exact issuer and audience
 ~~~
 
-Nếu cùng API route cho phép nhiều issuers, **audience và resource policy** vẫn phải đúng. JWT ký hợp lệ bởi AS-B không mặc nhiên được dùng ở resource chỉ chấp nhận AS-A.
+If the same API route permits multiple issuers, **audience and resource policies** must still apply. A JWT validly signed by AS-B is not automatically usable on a resource accepting only AS-A.
 
-## 20. JWKS của OpenID Provider và access token tại Resource Server
+## 20. OpenID Provider JWKS vs. access tokens at Resource Servers
 
-OIDC RP dùng public keys của OP để xác minh **ID token** theo OIDC validation rules. Một Resource Server dùng public keys của AS để xác minh **JWT access token** theo access-token profile/hợp đồng.
+An OIDC RP uses the OP's public keys to verify **ID tokens** per OIDC validation rules. A Resource Server uses the AS's public keys to verify **JWT access tokens** per the access-token profile/contract.
 
-| Token | Ai thường verify? | Kiểm quan trọng |
+| Token | Who typically verifies? | Critical Checks |
 |---|---|---|
-| **OIDC ID token** | Relying Party/client | `iss`, `aud` = client ID, signature, exp, nonce/azp khi áp dụng, OIDC profile |
+| **OIDC ID token** | Relying Party/client | `iss`, `aud` = client ID, signature, exp, nonce/azp where applicable, OIDC profile |
 | **JWT access token** | Resource Server | `iss`, `aud` = API/resource, exp/nbf, scope, token type, RS policy |
-| **Opaque access token** | Resource Server qua AS/introspection hoặc trusted state service | `active`, issuer/audience/scope/type và token policy |
-| **Refresh token** | Authorization Server tại token endpoint | Client/grant binding, rotation/reuse/revocation, thời hạn |
-| **Back-Channel Logout Token** | OIDC Relying Party | Chữ ký từ OP, type/events, `jti` anti-replay, sid/sub và profile |
+| **Opaque access token** | Resource Server via AS/introspection or trusted state service | `active`, issuer/audience/scope/type, and token policy |
+| **Refresh token** | Authorization Server at token endpoint | Client/grant binding, rotation/reuse/revocation, lifetime |
+| **Back-Channel Logout Token** | OIDC Relying Party | Signature from OP, type/events, `jti` anti-replay, sid/sub, and profile |
 
-**Cùng public key có thể ký nhiều token types**, nhưng verifier vẫn phải thực hiện **token type confusion defense**: chẳng hạn API không được nhận **ID token** như một access token chỉ vì ID token có chữ ký từ đúng issuer.
+**The same public key may sign multiple token types**, yet the verifier must still enforce **token type confusion defense**: for example, an API must never accept an **ID token** as an access token merely because the ID token bears a valid signature from the right issuer.
 
 ### RFC 9068: JWT access token profile
 
-Nếu AS/RS sử dụng **RFC 9068**, JWT access token có những quy tắc về JOSE header `typ`, claims và validation. Resource Server phải triển khai **đúng profile** và kiểm **audience/resource**. Đừng chỉ thấy JWKS `RS256` rồi coi tất cả JWT do OP ký đều là access tokens.
+If the AS/RS uses **RFC 9068**, JWT access tokens have rules for JOSE header `typ`, claims, and validation. Resource Servers must implement the **exact profile** and check **audience/resource**. Do not see an `RS256` JWKS and treat all OP-signed JWTs as access tokens.
 
 ### Sender-constrained tokens
 
-**mTLS-bound access token** hoặc **DPoP-bound access token** còn đòi chứng minh client/sender nắm khóa tương ứng. Việc RS xác minh **AS signature bằng JWKS** chỉ xác minh **issuer**; nó **không** thay chứng minh **holder-of-key**. Hệ thống phải kiểm `cnf` và proof/mTLS binding theo profile.
+**mTLS-bound access tokens** or **DPoP-bound access tokens** also require proving the client/sender holds the matching key. The RS verifying the **AS signature via JWKS** only authenticates the **issuer**; it **does not** replace **holder-of-key** proof. Systems must verify `cnf` and proof/mTLS binding per profile.
 
-## 21. Java/Spring Security: cấu hình JWKS URI và issuer tin cậy
+## 21. Java/Spring Security: configuring trusted JWKS URI and issuer
 
-Trong ứng dụng Spring Security, Resource Server JWT nên dùng **library và framework được duy trì**, không tự parse JWT rồi dùng `Signature.verify` trên một public key lấy từ header.
+In a Spring Security Resource Server application, JWTs should use **maintained libraries and frameworks**, never hand-parsing JWTs and calling `Signature.verify` on a header-supplied public key.
 
-Một ví dụ cấu hình **Java/Spring Security 6-style**, áp dụng khi AS phát **RS256 JWT access tokens** theo profile đã thống nhất:
+A **Java/Spring Security 6-style** configuration example, applicable when the AS issues **RS256 JWT access tokens** under an agreed profile:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -819,7 +819,7 @@ public class ResourceServerJwtConfig {
                                     "Unexpected audience",
                                     null));
 
-        // Ví dụ khi AS phát access token tuân thủ RFC 9068.
+        // Example when AS issues access tokens conforming to RFC 9068.
         OAuth2TokenValidator<Jwt> accessTokenType = jwt -> {
             Object typ = jwt.getHeaders().get("typ");
             boolean accepted = "at+jwt".equals(typ)
@@ -841,30 +841,30 @@ public class ResourceServerJwtConfig {
 }
 ~~~
 
-**Đây là minh họa cấu hình**, không khẳng định ứng dụng hoàn chỉnh: phiên bản Spring Security/Nimbus có thể khác về API, defaults và xử lý `typ`. Cần compile/test trong project thật, cài đặt `SecurityFilterChain`/resource-server bearer processing và authorization rules theo môi trường.
+**This is an illustrative configuration**, not a claim of a complete application: Spring Security/Nimbus versions may differ in APIs, defaults, and `typ` handling. Compile/test in a real project and configure `SecurityFilterChain`/resource-server bearer processing and environment authorization rules.
 
-### Những gì đoạn code thể hiện
+### What the code demonstrates
 
-- **Pinned JWKS URI**: URL do deployment tin và cấu hình; không lấy từ token.
-- **Allowed algorithm RS256**: không để client chọn HS256/`none`.
-- **Issuer validation**: expected `iss` được kiểm, không chỉ verify với một key bất kỳ.
-- **Audience validation**: token phải dành cho `orders-api`.
-- **Access-token type**: ví dụ yêu cầu `at+jwt`/profile phù hợp, giúp tránh ID-token confusion.
+- **Pinned JWKS URI**: deployment-trusted and configured URL; never taken from the token.
+- **Allowed algorithm RS256**: prevents clients from picking HS256/`none`.
+- **Issuer validation**: expected `iss` is verified, not just any key.
+- **Audience validation**: token must be intended for `orders-api`.
+- **Access-token type**: example requires `at+jwt`/matching profile, helping avoid ID-token confusion.
 
-### Những gì còn phải triển khai
+### What still remains to implement
 
-- `scope`/authorities mapping và **object-level authorization**.
-- Token revocation/current user/tenant policy nếu yêu cầu thu hồi sớm.
-- Cache TTL, trust refresh, `kid` unknown throttling, emergency distrust theo library/config.
-- Server-side HTTP TLS/egress policy và metadata/JWKS endpoint observability.
-- JWT profile khác nếu issuer không dùng RFC 9068; không ép `at+jwt` lên một hợp đồng không sử dụng profile ấy mà không xem xét.
-- Kiểm `cnf`/DPoP/mTLS sender proof nếu access token là sender-constrained.
+- `scope`/authorities mapping and **object-level authorization**.
+- Token revocation/current user/tenant policy if early revocation is needed.
+- Cache TTLs, trust refresh, unknown `kid` throttling, and emergency distrust per library/config.
+- Server-side HTTP TLS/egress policy and metadata/JWKS endpoint observability.
+- Other JWT profiles if the issuer does not use RFC 9068; never force `at+jwt` onto a contract that does not use that profile without review.
+- `cnf`/DPoP/mTLS sender proof checks if access tokens are sender-constrained.
 
-**Đừng xây decoder bằng URL trực tiếp từ claim `iss` hoặc `jku` mà không có allowlist.** Trường `jwksUri` phải đến từ trusted deployment context.
+**Never build a decoder directly from a URL in the `iss` claim or `jku` without an allowlist.** `jwksUri` must come from trusted deployment context.
 
-## 22. Khi cần xác minh JWT mà không dùng Spring
+## 22. When verifying JWTs without Spring
 
-Với JCA/JCE thuần, một verifier chữ ký số cần hiểu **JOSE signing input và signature encoding**:
+With raw JCA/JCE, a digital signature verifier must understand **JOSE signing input and signature encoding**:
 
 ~~~text
 JWS Compact Serialization:
@@ -876,18 +876,18 @@ JWS signing input:
   ASCII(BASE64URL(protectedHeader) + "." + BASE64URL(payload))
 ~~~
 
-Nếu dùng RSA `RS256`, thư viện phải ánh xạ đúng chữ ký **RSASSA-PKCS1-v1_5 với SHA-256** theo JWS. Với ECDSA, JWS signature encoding **khác encoding DER mà một số JCA APIs mong đợi**; không tự truyền bytes vào `Signature.verify` rồi bỏ qua conversion/profile.
+With RSA `RS256`, the library must map **RSASSA-PKCS1-v1_5 with SHA-256** per JWS. With ECDSA, JWS signature encoding **differs from the DER encoding some JCA APIs expect**; never feed bytes straight into `Signature.verify` ignoring conversion/profile.
 
-**Không khuyến nghị tự viết JOSE parser/verifier.** Dùng Nimbus JOSE + JWT hoặc thư viện được kiểm tra; JCA `Signature.verify` chỉ là primitive bên trong quy trình còn phải parse, bound header, select trusted key, check alg, validate claims và authorization.
+**Writing your own JOSE parser/verifier is discouraged.** Use Nimbus JOSE + JWT or a vetted library; JCA `Signature.verify` is only one primitive inside a flow that also parses, bounds headers, selects trusted keys, checks alg, validates claims, and enforces authorization.
 
-### Chống `kid` collision khi chọn khóa
+### Preventing `kid` collisions during key selection
 
-Trong một JWKS có nhiều key candidates:
+In a JWKS with multiple candidate keys:
 
 ~~~text
 Candidates = trustedKeys[expectedIssuer]
     .filter(kid == jwtHeader.kid)
-    .filter(kty/alg/use phù hợp với RS policy)
+    .filter(kty/alg/use compatible with RS policy)
 
 if candidates not unambiguous:
     reject
@@ -895,17 +895,17 @@ if candidates not unambiguous:
 verify signature using selected trusted key
 ~~~
 
-Đây là **pseudocode**. Một thư viện có thể thử nhiều keys hợp lệ trong cùng trust set, nhưng ứng dụng không được biến key ambiguity thành cơ chế **“thử key của mọi issuer cho đến khi thành công”**.
+This is **pseudocode**. A library may test multiple valid keys within the same trust set, yet the application must never turn key ambiguity into **“try keys from every issuer until one succeeds”**.
 
-### Không dựa vào thứ tự JWK trong `keys`
+### Do not rely on JWK ordering inside `keys`
 
-Mảng `keys` của JWKS không phải danh sách “khóa đầu tiên là key đang ký”. Trong giai đoạn rotation có nhiều khóa cùng được công bố và chỉ AS biết key nào đang dùng để ký token mới. Verifier phải chọn key theo các thuộc tính/metadata phù hợp và chữ ký; **không chọn `keys[0]` như một quy tắc bảo mật**.
+A JWKS `keys` array is not an ordered list where “the first key is the active signing key”. During rotation multiple keys are published simultaneously and only the AS knows which one signs new tokens. Verifiers must select keys by matching attributes/metadata and signature; **never pick `keys[0]` as a security rule**.
 
-Nếu `kid` trống, hãy theo chính sách của thư viện/profile và bảo đảm không tạo đường thử mọi issuer/alg tùy ý. Với môi trường có nhiều key đang hoạt động, **phát token có `kid` rõ ràng và không trùng** là thực hành tốt để giảm ambiguity.
+If `kid` is empty, follow library/profile policy and ensure it creates no path to try arbitrary issuers/algs. In environments with multiple active keys, **issuing tokens with clear, non-colliding `kid`s** is good practice to avoid ambiguity.
 
-## 23. Key management không kết thúc ở JWKS
+## 23. Key management does not end at JWKS
 
-Public key distribution chỉ là một phần của **signing key lifecycle**:
+Public key distribution is only one part of the **signing key lifecycle**:
 
 ~~~text
 Generate -> Store -> Authorize sign -> Publish public part
@@ -914,53 +914,53 @@ Generate -> Store -> Authorize sign -> Publish public part
                        +--> Emergency compromise response
 ~~~
 
-| Giai đoạn | Kiểm soát cần thiết |
+| Stage | Required Controls |
 |---|---|
-| **Key generation** | CSPRNG, thuật toán/key size phù hợp chuẩn và security requirements |
-| **Private key custody** | KMS/HSM, least privilege, non-exportable nếu khả thi |
-| **Signing authorization** | Chỉ AS/workload được duyệt có quyền sign, audit usage |
-| **Public JWKS publication** | Chỉ public members, ký duyệt/pipeline có kiểm soát |
+| **Key generation** | CSPRNG, algorithms/key sizes meeting standards and security requirements |
+| **Private key custody** | KMS/HSM, least privilege, non-exportable when feasible |
+| **Signing authorization** | Only approved AS/workloads have Sign permission, usage audited |
+| **Public JWKS publication** | Public members only, approved/controlled publishing pipeline |
 | **Distribution** | HTTPS, metadata/issuer pinning, cache/availability |
 | **Verification** | `kid`/alg/kty/use, signature, token profile, issuer/audience |
-| **Rotation** | Prepublish, switch signer, overlap, retire đúng thời điểm |
-| **Emergency distrust** | Revoke signing ability, purge key caches, deny forged tokens |
-| **Retirement/destruction** | Bỏ trusted key khi không cần, quản lý bản sao/backups theo policy |
+| **Rotation** | Pre-publish, switch signer, overlap, timely retirement |
+| **Emergency distrust** | Revoke signing capability, purge key caches, deny forged tokens |
+| **Retirement/destruction** | Drop trusted key when unneeded, manage copies/backups per policy |
 
-### Cẩn thận khi một khóa phục vụ nhiều mục đích
+### Caution when one key serves multiple purposes
 
-Nếu cùng signing key được dùng cho access tokens, ID tokens và hệ thống webhook riêng, sự cố khóa có thể ảnh hưởng **nhiều trust domains**. **Purpose/key separation** (ít nhất ở policy và khi phù hợp bằng các key riêng) giúp giới hạn phạm vi sự cố và giảm khả năng chấp nhận token sai mục đích.
+If the same signing key is used for access tokens, ID tokens, and an internal webhook system, a key compromise hits **multiple trust domains**. **Purpose/key separation** (at least in policy and with separate keys where appropriate) bounds incident blast radius and reduces token misuse.
 
-Mỗi key nên có **owner, issuer, algorithm, purpose, creation/activation/retirement dates, next rotation plan, emergency contact và audit trail**. JWKS thường không công bố toàn bộ thông tin quản trị này; nó là dữ liệu vận hành nội bộ.
+Each key should have an **owner, issuer, algorithm, purpose, creation/activation/retirement dates, next rotation plan, emergency contact, and audit trail**. JWKS normally omits most of this governance metadata; it belongs in internal operations.
 
 ### Signing service authorization
 
-Không chỉ “không export private key”; nếu bất kỳ workload nào có thể gọi API `Sign` của KMS/HSM với payload tùy ý, attacker có thể **nhờ KMS ký JWT giả dù không lấy được key bytes**. Vì vậy cần:
+Non-exportable private keys are not enough; if any workload can invoke the KMS/HSM `Sign` API with an arbitrary payload, an attacker can **get the KMS to sign forged JWTs without extracting key bytes**. Therefore you need:
 
-- Least privilege và workload identity rõ ràng cho ký token.
-- Audit mỗi hoạt động ký theo issuer/key/purpose và điều tra bất thường.
-- Kiểm policy issuance **trước** khi gọi sign: subject, client, grant, scope, audience, TTL.
-- Quota/rate limit và giám sát bất thường, nhất là khi key là shared signing infrastructure.
+- Least privilege and explicit workload identity for token signing.
+- Auditing every signing operation by issuer/key/purpose and investigating anomalies.
+- Enforcing issuance policy **before** calling sign: subject, client, grant, scope, audience, TTL.
+- Quotas/rate limits and anomaly monitoring, especially on shared signing infrastructure.
 
-**KMS/HSM bảo vệ key material nhưng không tự bảo vệ logic phát hành token sai quyền.**
+**KMS/HSM protects key material, not flawed token-issuance authorization logic.**
 
-## 24. Quan sát, cảnh báo và SLO cho JWKS distribution
+## 24. Observability, alerting, and SLOs for JWKS distribution
 
-Các metrics hữu ích:
+Useful metrics:
 
-| Metric | Mục đích | Cảnh báo khi nào? |
+| Metric | Purpose | When to Alert |
 |---|---|---|
-| **jwks_fetch_success_rate** | Tỷ lệ tải JWKS từ AS/CDN | Giảm mạnh hoặc lỗi TLS/5xx |
-| **jwks_fetch_latency** | Độ trễ phân phối khóa | p95/p99 tăng ảnh hưởng cold start |
-| **unknown_kid_rate** | Mức JWT mang `kid` chưa biết | Tăng sau rotation hoặc bị abuse |
-| **signature_validation_failure_rate** | Thất bại verify JWS | Sau deploy/rotation, cảnh báo khi có spike |
-| **active_signer_kid** | AS đang ký bằng key nào | Ký bằng B trước khi publish B |
-| **published_key_set_revision** | Phiên bản representation JWKS | Các nodes/CDN phục vụ khác revision |
-| **last_successful_jwks_refresh_age** | Tuổi lần đồng bộ tin cậy gần nhất | Vượt hard cache policy |
-| **key_distrust_propagation_latency** | Thời gian RS ngừng tin key compromised | Vượt incident response SLO |
-| **alg_rejection_count** | Token yêu cầu alg bị cấm | Misconfiguration hoặc tấn công |
-| **unexpected_key_count/type** | Public JWKS thay đổi ngoài kế hoạch | Lộ khóa/quy trình publish sai |
+| **jwks_fetch_success_rate** | Rate of JWKS fetches from AS/CDN | Sharp drop or TLS/5xx errors |
+| **jwks_fetch_latency** | Key distribution latency | p95/p99 spikes impacting cold starts |
+| **unknown_kid_rate** | Rate of JWTs bearing unknown `kid`s | Rises after rotation or under abuse |
+| **signature_validation_failure_rate** | JWS verification failures | Spikes after deploy/rotation |
+| **active_signer_kid** | Which key the AS is signing with | Signing with B before B is published |
+| **published_key_set_revision** | JWKS representation revision | Nodes/CDNs serving mismatched revisions |
+| **last_successful_jwks_refresh_age** | Age since last trusted sync | Exceeds hard cache policy |
+| **key_distrust_propagation_latency** | Time for RSs to stop trusting compromised key | Exceeds incident response SLO |
+| **alg_rejection_count** | Tokens requesting disallowed algs | Misconfiguration or attack |
+| **unexpected_key_count/type** | Unplanned changes in public JWKS | Key exposure/broken publishing flow |
 
-### Audit an toàn
+### Safe auditing
 
 ~~~json
 {
@@ -973,50 +973,50 @@ Các metrics hữu ích:
 }
 ~~~
 
-Không log **full JWT, access token, refresh token, Authorization header, secret key hoặc JWK private members**. `kid` là untrusted input, nên cần limit/sanitize khi log hoặc dùng metric labels để tránh log injection và cardinality explosion. Với phân tích sự cố, dùng **issuer reference**, **reason code**, **token fingerprint HMAC** khi thật sự cần và có chính sách truy cập riêng.
+Never log **full JWTs, access tokens, refresh tokens, Authorization headers, secret keys, or private JWK members**. `kid` is untrusted input, so bound/sanitize it in logs or metric labels to prevent log injection and cardinality explosion. For incident analysis, use **issuer references**, **reason codes**, and **HMAC token fingerprints** only when genuinely needed under dedicated access controls.
 
-### SLO nào đáng theo dõi?
+### SLOs worth tracking
 
-- Sau **planned rotation**, mọi RS phải biết key mới **trước khi AS ký bằng key ấy**.
-- Sau **emergency distrust**, thời gian để mọi RS ngừng tin key compromised phải có **mục tiêu/giới hạn được đo**, không chỉ thông báo “đã cập nhật JWKS”.
-- Với **JWKS outage**, RS duy trì availability chỉ khi có cached trusted key hợp lệ theo policy; tuyệt đối không **bypass signature**.
+- After **planned rotation**, every RS must know the new key **before the AS signs with it**.
+- After **emergency distrust**, the time for all RSs to stop trusting the compromised key must have a **measured target/limit**, not just an announcement that “JWKS was updated”.
+- During a **JWKS outage**, RSs maintain availability only when valid cached trusted keys remain within policy; never **bypass signatures**.
 
-## 25. Sự cố thực tế: planned rotation khiến API trả 401
+## 25. Real-world incident: planned rotation causes APIs to return 401
 
-Giả sử:
+Suppose:
 
 ~~~text
 AS:
   09:00 JWKS = [A]
-  09:05 ký JWT bằng B (kid=B)
-  09:10 JWKS mới chuyển thành [A, B]
+  09:05 signs JWT with B (kid=B)
+  09:10 JWKS updated to [A, B]
 
 RS:
-  cache JWKS [A] đến 09:08
-  nhận JWT kid=B tại 09:06
+  JWKS cache [A] until 09:08
+  receives JWT kid=B at 09:06
 ~~~
 
-### Tại sao lỗi?
+### Why did it fail?
 
-RS có đúng **issuer**, đúng thuật toán và đúng access token `aud`, nhưng thiếu **public key B** để kiểm chữ ký. Từ chối tại 09:06 là **hành vi bảo mật đúng**; sai ở trình tự rotation của AS.
+The RS had the right **issuer**, right algorithm, and right access token `aud`, yet lacked **public key B** to verify the signature. Rejecting at 09:06 is the **right security behavior**; the bug was in the AS rotation ordering.
 
-### Không nên chữa lỗi bằng cách nào?
+### How NOT to fix it
 
-- Không tắt signature validation.
-- Không tin payload JWT chỉ vì `iss` trông giống issuer thật.
-- Không lấy `jku` trong header làm thay trusted JWKS.
-- Không dùng public key A để “thử ký” JWT có `kid=B` nếu key selection không cho phép.
-- Không tự tăng clock leeway để bỏ qua lỗi key không tồn tại.
+- Never disable signature validation.
+- Never trust the JWT payload just because `iss` looks like the real issuer.
+- Never load `jku` from the header instead of trusted JWKS.
+- Never use public key A to “try verifying” a `kid=B` JWT if key selection disallows it.
+- Never inflate clock leeway to bypass a missing-key error.
 
-### Phương án khắc phục
+### Proper remediation
 
-Quay về signer A nếu A vẫn tin cậy và policy cho phép, **publish B trước**; đảm bảo mọi RS/caches đã nhận B qua kiểm thử distribution, rồi mới switch signer. Có thể dùng rollout theo stage, canary verifier và metric `unknown_kid`.
+Revert to signer A if A remains trusted and policy permits, **publish B first**; verify all RSs/caches receive B via distribution checks, then switch the signer. Use staged rollouts, canary verifiers, and `unknown_kid` metrics; never “fix” by disabling signature checks.
 
-**Rotation availability failure khác compromise.** Nếu A chưa bị lộ, overlap thường là mục tiêu đúng. Nếu A bị lộ, phải ưu tiên distrust A ngay cả khi làm một số token cũ bị từ chối.
+**A rotation availability failure differs from a compromise.** If A is not compromised, overlap is usually the right goal. If A is compromised, prioritize distrusting A even if some old tokens fail.
 
-## 26. Sự cố thực tế: khóa RSA ký JWT bị lộ
+## 26. Real-world incident: RSA JWT signing key leaked
 
-Một AS sử dụng private key A ký access tokens. Sau một sự cố quản lý secret, private key A bị lộ. Kẻ tấn công có thể tự tạo một JWT với:
+An AS uses private key A to sign access tokens. Following a secret-management incident, private key A leaks. Attackers can now craft a JWT with:
 
 ~~~json
 {
@@ -1028,226 +1028,226 @@ Một AS sử dụng private key A ký access tokens. Sau một sự cố quản
 }
 ~~~
 
-Nếu kẻ tấn công thật sự có private key A, JWT giả có thể **vượt qua chữ ký bằng key A**. Kiểm `iss`, `aud`, `exp` và scope theo token **không đủ** để phân biệt token giả với token issuer thật đã ký, vì attacker kiểm payload trước khi ký.
+If an attacker truly possesses private key A, the forged JWT **passes signature verification under key A**. Checking `iss`, `aud`, `exp`, and `scope` inside the token **cannot distinguish** forged tokens from real issuer-signed tokens, since the attacker controlled the payload before signing.
 
-**Hướng ứng cứu:** vô hiệu ký A, cấp key B, phát lệnh **distrust A** cho mọi RS, xóa cache JWKS/deny key A theo chính sách, buộc phát lại token hợp lệ khi cần, điều tra token giả và đánh giá độ trễ phân phối. Resource Server vẫn phải áp dụng object-level policy, nhưng không được xem đó là lý do để trì hoãn khôi phục trust key.
+**Response:** disable A signing, issue key B, push **distrust A** to all RSs, purge JWKS caches/deny key A per policy, force reissuance of legitimate tokens as needed, hunt for forged tokens, and measure distribution lag. Resource Servers must still enforce object-level policies, never treating that as an excuse to delay restoring key trust.
 
-### Thứ tự ưu tiên
+### Order of priority
 
-1. Không cấp thêm token bằng A.
-2. Ngăn mọi verifier tiếp tục tin A theo incident policy.
-3. Bảo đảm B đủ tin cậy để khôi phục dịch vụ.
-4. Đánh giá phạm vi token/issuer và cấp phát lại theo quy trình.
-5. Chứng minh mọi node, cache/CDN, DR region và khách hàng tích hợp đã cập nhật trust state.
+1. Issue zero additional tokens with A.
+2. Prevent every verifier from continuing to trust A per incident policy.
+3. Ensure B is sufficiently trusted to restore service.
+4. Assess token/issuer impact and re-issue per procedure.
+5. Prove every node, cache/CDN, DR region, and integrated consumer updated its trust state.
 
-Một public JWKS không chứa private key vẫn **không tự chống được private key bị lộ ở nơi khác**. Chính sách thu hồi tin cậy ở RS mới quyết định giảm hậu quả nhanh đến đâu.
+A public JWKS without private keys **cannot prevent a private key leaked elsewhere from being abused**. Trust revocation policy at RSs determines how fast the blast radius shrinks.
 
-## 27. Ma trận kiểm thử JWKS và public key distribution
+## 27. JWKS and public key distribution test matrix
 
-Kiểm thử nên bao phủ **AS publish**, **RS fetch/cache**, **JWS verify**, **claims validation**, **rotation**, **emergency distrust** và API authorization. Chỉ kiểm “JWT giải mã được payload” không có giá trị xác minh chữ ký.
+Testing should cover **AS publishing**, **RS fetch/cache**, **JWS verification**, **claims validation**, **rotation**, **emergency distrust**, and API authorization. Asserting only “JWT payload decodes” has zero signature-verification value.
 
-| ID | Loại | Tình huống | Kết quả mong đợi |
+| ID | Category | Scenario | Expected Outcome |
 |---|---|---|---|
-| **S01** | JWKS | Endpoint HTTPS trả public RSA JWK đúng `n/e/kid` | RS parse và dùng key để verify đúng profile |
-| **S02** | JWKS | `keys` chứa A và B trong planned rotation | RS verify token hợp lệ ký bằng A hoặc B theo policy |
-| **S03** | HTTP cache | JWKS có `ETag`, conditional GET trả 304 | RS giữ last-known-good representation đúng contract |
-| **S04** | JWT | Token RS256 ký bởi private key được tin | Signature verification thành công |
-| **S05** | JWT | Token có `iss`, `aud`, `exp`, type, scope hợp lệ | Có thể tiếp tục policy evaluation |
-| **S06** | Rotation | Public key B publish trước khi AS ký bằng B | RS nhận biết B trước switch signer |
-| **S07** | Multi issuer | A và B có cùng `kid` nhưng key khác | RS dùng key đúng issuer/trust namespace |
-| **S08** | Availability | JWKS tạm lỗi, cache trusted key vẫn trong hard TTL | RS có thể verify token cũ nếu policy cho phép |
-| **F01** | Disclosure | Public JWKS chứa `d` của RSA/EC/OKP | Kiểm publish thất bại; báo sự cố lộ private key |
-| **F02** | Disclosure | Public JWKS chứa `kty=oct` kèm `k` | Từ chối publish/khẩn cấp xử lý lộ HMAC secret |
-| **F03** | Trust | JWT có `iss` của attacker và tự quảng bá JWKS | RS từ chối issuer không nằm allowlist |
-| **F04** | Trust | JWT header `jku` trỏ tới attacker.example | Không fetch/chấp nhận key attacker |
-| **F05** | SSRF | `jku` trỏ link-local/loopback/private IP | Không truy cập địa chỉ attacker chỉ định |
-| **F06** | Trust | Header có embedded `jwk` do attacker tạo | Không coi embedded key là AS signing key |
-| **F07** | Certificate | `x5c` certificate không khớp JWK public key | Từ chối theo profile/key validation |
-| **F08** | Certificate | `x5u` dẫn đến redirect chain ngoài allowlist | Không tải certificate từ URL không tin |
-| **F09** | Algorithm | JWT `alg=none` | Từ chối signed access-token requirement |
-| **F10** | Algorithm | JWT `alg=HS256` nhưng RS chỉ cho RS256 | Từ chối; không dùng RSA public key làm HMAC secret |
-| **F11** | Algorithm | Header `alg=RS256` nhưng key `kty=EC` | Từ chối key-type mismatch |
-| **F12** | Usage | JWT định verify bằng JWK `use=enc` | Từ chối key dùng sai purpose |
-| **F13** | Usage | `key_ops` xung đột `use` hoặc profile | Từ chối ambiguous/invalid key metadata |
-| **F14** | Key ID | `kid` không tồn tại trong trusted JWKS | Bounded refresh rồi từ chối nếu vẫn unknown |
-| **F15** | DoS | 10.000 JWT có `kid` ngẫu nhiên | RS rate limit/single-flight JWKS fetch, không quá tải AS |
-| **F16** | Injection | `kid=../../secrets/private.pem` | Không được truy file local |
-| **F17** | Injection | `kid` quá dài hoặc chứa ký tự điều khiển | Parser giới hạn, log sanitized |
-| **F18** | Ambiguity | Một trusted JWKS có hai key trùng `kid`, metadata xung đột | Không chọn key tùy tiện; xử lý an toàn |
-| **F19** | Ordering | RS chọn `keys[0]` thay vì chọn đúng key | Test phát hiện key-selection bug |
-| **F20** | Signature | Payload JWT bị sửa sau khi ký | Signature validation thất bại |
-| **F21** | Signature | Token ký bằng private key không thuộc trusted issuer | RS từ chối |
-| **F22** | Issuer | Token có chữ ký hợp lệ ở AS-B nhưng `iss` yêu cầu AS-A | Từ chối issuer/key binding sai |
-| **F23** | Audience | JWT ký hợp lệ nhưng `aud=payments-api` gửi Orders API | Từ chối |
-| **F24** | Expiration | Token ký hợp lệ nhưng hết `exp` hoặc chưa tới `nbf` | Từ chối |
-| **F25** | Token type | ID token dùng làm access token ở RS | Từ chối theo type/profile/audience |
-| **F26** | Scope | Token hợp lệ nhưng thiếu `orders:write` | Từ chối API ghi |
-| **F27** | Tenant | Token đúng audience/scope, truy order của tenant khác | Từ chối theo object-level authorization |
-| **F28** | Revocation | JWT bị AS revoke nhưng RS chỉ verify offline | Test chỉ rõ giới hạn; không khẳng định revoke tức thì |
-| **F29** | Rotation | AS ký bằng B trước khi publish B | Canary/RS từ chối token, phát hiện availability regression |
-| **F30** | Rotation | AS xóa A quá sớm khi còn JWT A hợp lệ | Test phát hiện khách hàng bị 401 trái rollout plan |
-| **F31** | Rotation | `kid=A` bị tái sử dụng cho public key B trong overlap | Test phát hiện key ID reuse/ambiguity |
-| **F32** | Rotation | CDN phục vụ JWKS thiếu B sau khi signer chuyển sang B | Test phát hiện stale publication ở edge |
-| **F33** | Compromise | Private key A lộ, RS vẫn giữ cache A qua incident SLO | Test thất bại, yêu cầu emergency distrust/purge |
-| **F34** | Compromise | AS chỉ revoke RT nhưng JWT giả bằng key A còn được nhận | Phát hiện key-trust incident chưa xử lý |
-| **F35** | Cache | Token issuer A được xác minh bằng cache key B do `kid` giống | Từ chối cross-issuer key confusion |
-| **F36** | Cache | JWKS fetch TLS certificate invalid | Fail closed, không bỏ TLS verification |
-| **F37** | Availability | Không có trusted public key và JWKS timeout | Không bypass signature, trả lỗi phù hợp |
-| **F38** | Availability | Last-known-good cache đã vượt hard trust TTL | Không tiếp tục tin vô hạn |
-| **F39** | Metadata | Discovery trả issuer khác expected issuer | Từ chối metadata/key endpoint |
-| **F40** | Privacy | API log full bearer JWT khi verify lỗi | Test phát hiện token leakage |
-| **F41** | Multi-tenant | Tenant chưa đăng ký gửi `iss` tùy ý | Không tự tạo trusted decoder qua unverified issuer |
-| **F42** | Sender constraint | DPoP-bound access token ký bởi AS nhưng thiếu DPoP proof | Từ chối theo sender-constrained profile |
-| **F43** | Token purpose | JWT logout token dùng làm API access token | Từ chối token confusion |
-| **F44** | Access | JWT hợp lệ nhưng current resource policy đã cấm quyền | Từ chối theo policy, độc lập chữ ký |
+| **S01** | JWKS | HTTPS endpoint returns public RSA JWK with valid `n/e/kid` | RS parses and uses key to verify per profile |
+| **S02** | JWKS | `keys` contains A and B during planned rotation | RS verifies valid tokens signed by A or B per policy |
+| **S03** | HTTP cache | JWKS has `ETag`, conditional GET returns 304 | RS retains last-known-good representation per contract |
+| **S04** | JWT | RS256 token signed by trusted private key | Signature verification passes |
+| **S05** | JWT | Token has valid `iss`, `aud`, `exp`, type, scope | Proceeds to policy evaluation |
+| **S06** | Rotation | Public key B published before AS signs with B | RS learns B before signer switch |
+| **S07** | Multi-issuer | A and B share `kid` with different keys | RS picks key for the right issuer/trust namespace |
+| **S08** | Availability | Temporary JWKS outage while cached trusted key within hard TTL | RS verifies old tokens if policy permits |
+| **F01** | Disclosure | Public JWKS contains `d` of RSA/EC/OKP | Publish check fails; private key exposure incident |
+| **F02** | Disclosure | Public JWKS contains `kty=oct` with `k` | Reject publish/emergency HMAC secret leak |
+| **F03** | Trust | JWT has attacker `iss` self-advertising a JWKS | RS rejects issuer outside allowlist |
+| **F04** | Trust | JWT header `jku` points to attacker.example | Does not fetch/accept attacker key |
+| **F05** | SSRF | `jku` points to link-local/loopback/private IP | Never accesses attacker-specified address |
+| **F06** | Trust | Header has attacker-created embedded `jwk` | Does not treat embedded key as AS signing key |
+| **F07** | Certificate | `x5c` certificate mismatches JWK public key | Reject per profile/key validation |
+| **F08** | Certificate | `x5u` triggers redirect chain outside allowlist | Does not fetch cert from untrusted URL |
+| **F09** | Algorithm | JWT `alg=none` | Rejected under signed access-token requirement |
+| **F10** | Algorithm | JWT `alg=HS256` when RS only allows RS256 | Rejected; never use RSA public key as HMAC secret |
+| **F11** | Algorithm | Header `alg=RS256` with `kty=EC` key | Reject key-type mismatch |
+| **F12** | Usage | JWT verified against JWK `use=enc` | Reject key used for wrong purpose |
+| **F13** | Usage | `key_ops` conflicts with `use` or profile | Reject ambiguous/invalid key metadata |
+| **F14** | Key ID | `kid` missing from trusted JWKS | Bounded refresh then reject if still unknown |
+| **F15** | DoS | 10,000 JWTs with random `kid`s | RS rate-limits/single-flights JWKS fetches; AS not overloaded |
+| **F16** | Injection | `kid=../../secrets/private.pem` | Never accesses local files |
+| **F17** | Injection | Overly long `kid` or control characters | Parser bounds input, logs sanitized |
+| **F18** | Ambiguity | Trusted JWKS has two keys sharing `kid` with conflicting metadata | Never pick arbitrarily; handle safely |
+| **F19** | Ordering | RS picks `keys[0]` instead of selecting proper key | Test catches key-selection bug |
+| **F20** | Signature | JWT payload modified after signing | Signature validation fails |
+| **F21** | Signature | Token signed by private key not belonging to trusted issuer | RS rejects |
+| **F22** | Issuer | Token validly signed by AS-B while `iss` requires AS-A | Reject wrong issuer/key binding |
+| **F23** | Audience | Validly signed JWT with `aud=payments-api` sent to Orders API | Reject |
+| **F24** | Expiration | Validly signed token past `exp` or before `nbf` | Reject |
+| **F25** | Token type | ID token presented as access token at RS | Reject per type/profile/audience |
+| **F26** | Scope | Valid token lacking `orders:write` | Deny write API |
+| **F27** | Tenant | Token with right audience/scope accesses another tenant's order | Deny per object-level authorization |
+| **F28** | Revocation | JWT revoked at AS while RS only verifies offline | Test highlights limit; do not claim instant revocation |
+| **F29** | Rotation | AS signs with B before publishing B | Canary/RS rejects token, catches availability regression |
+| **F30** | Rotation | AS removes A too early while valid A JWTs remain | Test catches customer 401s violating rollout plan |
+| **F31** | Rotation | `kid=A` reused for public key B during overlap | Test catches key ID reuse/ambiguity |
+| **F32** | Rotation | CDN serves JWKS missing B after signer switched to B | Test catches stale edge publication |
+| **F33** | Compromise | Private key A leaked, RS keeps cached A past incident SLO | Test fails, requires emergency distrust/purge |
+| **F34** | Compromise | AS revokes only RT while forged JWTs using key A still accepted | Detects unaddressed key-trust incident |
+| **F35** | Cache | Issuer A token verified with Issuer B cached key due to matching `kid` | Reject cross-issuer key confusion |
+| **F36** | Cache | JWKS fetch TLS certificate invalid | Fail closed, never disable TLS verification |
+| **F37** | Availability | No trusted public key and JWKS times out | Never bypass signature, return proper error |
+| **F38** | Availability | Last-known-good cache exceeds hard trust TTL | Stop trusting indefinitely |
+| **F39** | Metadata | Discovery returns issuer differing from expected issuer | Reject metadata/key endpoint |
+| **F40** | Privacy | API logs full bearer JWT on verification failure | Test catches token leakage |
+| **F41** | Multi-tenant | Unregistered tenant sends arbitrary `iss` | Never auto-create trusted decoder from unverified issuer |
+| **F42** | Sender constraint | DPoP-bound access token signed by AS yet missing DPoP proof | Reject per sender-constrained profile |
+| **F43** | Token purpose | JWT logout token presented as API access token | Reject token confusion |
+| **F44** | Access | Valid JWT while current resource policy denies permission | Deny per policy, independent of signature |
 
-**Đánh giá phải quan sát cả hành vi thực**: key nào đã được publish, key nào AS đang ký, cache tại từng RS/CDN, JWT verification result và quyết định API. Chỉ assert HTTP 200 của JWKS endpoint không đủ; endpoint có thể trả **sai public key** hoặc **private material** dù vẫn có status 200.
+**Evaluation must observe actual behavior**: which keys are published, which key the AS signs with, caches at each RS/CDN, JWT verification results, and API decisions. Simply asserting HTTP 200 on the JWKS endpoint is insufficient; the endpoint can return the **wrong public key** or **private material** with a 200 status.
 
-## 28. Integration tests: ba ranh giới bắt buộc
+## 28. Integration tests: three mandatory boundaries
 
-### Test A — Planned rotation với cache thật
-
-~~~text
-Given:
-  AS dùng private key A để ký JWT.
-  RS có cached trusted JWKS [A] và TTL policy cố định.
-  Token A còn thời hạn và đúng issuer/audience.
-When:
-  AS publish JWKS [A,B] nhưng vẫn ký A.
-  RS refresh JWKS theo TTL hoặc controlled refresh.
-  AS chuyển signer sang B sau khi RS có B.
-Then:
-  JWT A vẫn được verify trong overlap.
-  JWT B được verify ngay khi AS bắt đầu ký B.
-  RS không hạ cấp signature verification.
-  Sau khi mọi JWT A cần hỗ trợ đã hết hạn, AS bỏ A
-  và RS bỏ A theo retirement policy.
-~~~
-
-**Test biến thể:** để một CDN/RS node vẫn chỉ có JWKS `[A]`, rồi signer chuyển B. Hệ thống phải báo động/nhìn thấy `unknown_kid`, không âm thầm cho qua token B.
-
-### Test B — Unknown `kid` và JWKS fetch storm
+### Test A — Planned rotation with a real cache
 
 ~~~text
 Given:
-  Trusted issuer và trusted JWKS URI đã pin.
-  RS cache bộ key hợp lệ [A].
+  AS uses private key A to sign JWTs.
+  RS has cached trusted JWKS [A] with a fixed TTL policy.
+  Token A is unexpired with right issuer/audience.
 When:
-  Attacker gửi hàng nghìn JWT với kid=random-X.
+  AS publishes JWKS [A,B] while still signing A.
+  RS refreshes JWKS per TTL or controlled refresh.
+  AS switches signer to B after RS has B.
 Then:
-  RS giới hạn tổng lần refetch JWKS trên mỗi issuer.
-  Không fetch URL trong header jku/x5u.
-  Không dùng candidate key từ token để tự xác minh.
-  Mọi JWT không verify được đều bị từ chối.
-  AS/JWKS không bị tạo hàng nghìn HTTP GET đồng thời.
+  JWT A still verifies during overlap.
+  JWT B verifies immediately once AS starts signing B.
+  RS never downgrades signature verification.
+  After all supported A JWTs expire, AS removes A
+  and RS removes A per retirement policy.
 ~~~
 
-**Test biến thể:** AS thật sự publish B giữa lúc có unknown-key traffic. Negative caching/rate limit phải tránh **chặn B quá lâu**; kỹ thuật backoff cần đáp ứng rotation availability SLO.
+**Test variant:** leave one CDN/RS node holding only JWKS `[A]`, then switch signer to B. The system must alert/surface `unknown_kid`, never silently let token B through.
+
+### Test B — Unknown `kid` and JWKS fetch storm
+
+~~~text
+Given:
+  Trusted issuer and trusted JWKS URI are pinned.
+  RS caches valid key set [A].
+When:
+  Attacker sends thousands of JWTs with kid=random-X.
+Then:
+  RS caps total JWKS refetches per issuer.
+  Does not fetch URLs in jku/x5u headers.
+  Does not use token-supplied candidate keys to self-verify.
+  All unverifiable JWTs are rejected.
+  AS/JWKS is not hit with thousands of concurrent HTTP GETs.
+~~~
+
+**Test variant:** AS genuinely publishes B amidst unknown-key traffic. Negative caching/rate limits must avoid **blocking B too long**; backoff tuning must satisfy the rotation availability SLO.
 
 ### Test C — Emergency signing-key compromise
 
 ~~~text
 Given:
-  RS đã cache public key A.
-  AS đã phát JWT hợp lệ bằng A.
-  Incident xác nhận private key A bị compromise.
+  RS cached public key A.
+  AS issued valid JWTs with A.
+  Incident confirms private key A is compromised.
 When:
-  AS ngừng ký A và xuất bản B.
-  Vận hành gửi lệnh distrust A theo incident policy.
+  AS stops signing A and publishes B.
+  Operations pushes distrust A command per incident policy.
 Then:
-  Các RS từ chối token ký A trong thời gian SLO đã cam kết,
-    kể cả cache JWKS cũ vẫn chứa A.
-  Các token ký B có issuer/audience/type/scope đúng được
-    chấp nhận sau khi rollout tin cậy hoàn tất.
-  Không dùng AS outage hoặc cache stale để bỏ bước distrust.
-  Audit cho thấy thời gian từ incident decision tới
-    trạng thái verifier đã ngừng tin A ở mọi node.
+  RSs reject A-signed tokens within the committed SLO,
+    even if stale JWKS caches still contain A.
+  B-signed tokens with valid issuer/audience/type/scope are
+    accepted once trust rollout completes.
+  Never use AS outage or stale cache to skip distrust.
+  Audit shows elapsed time from incident decision until
+    verifiers stopped trusting A on every node.
 ~~~
 
-**Đây là kiểm thử khác planned rotation**: việc token A bị từ chối sớm là quyết định an ninh có chủ đích khi key bị xâm phạm, không phải regression cần sửa bằng cách kéo overlap.
+**This test differs from planned rotation**: early rejection of A tokens is an intentional security decision upon key compromise, not a regression to fix by extending overlap.
 
-## 29. Checklist trước khi đưa JWKS vào production
+## 29. Pre-production JWKS checklist
 
-1. **Issuer trust:** RS có danh sách issuer cố định/được phê duyệt, xác minh `iss` sau chữ ký?
-2. **JWKS discovery:** `jwks_uri` đến từ trusted discovery/configuration và metadata issuer exact match?
-3. **TLS/egress:** TLS verification bật, hạn chế redirect, SSRF và private IP access?
-4. **Public-only:** JWKS không bao giờ xuất `d`, `k` hoặc private key parameters?
-5. **Key custody:** Private signing keys nằm trong KMS/HSM/secret store, least-privilege signer identity?
-6. **Key purpose:** `use`, `key_ops`, `kty` và `alg` được kiểm phù hợp token profile?
-7. **Algorithms:** Có allowlist rõ; không nhận `none`, không RS/HS confusion?
-8. **JOSE header:** `kid`, `jku`, `jwk`, `x5u` chỉ được xử lý theo trust contract; không fetch URL tùy ý?
-9. **Key IDs:** `kid` unique trong key set được dùng, không reuse trong overlap; xử lý ambiguous IDs?
-10. **Cache namespace:** Cách ly key cache theo issuer, environment và trust policy, không cache global chỉ theo `kid`?
-11. **Cache TTL:** Có ETag/Cache-Control/hard bounds, last-known-good policy và emergency purge?
-12. **Unknown key:** Có bounded refresh, single-flight, backoff, negative cache hợp lý, chống fetch storm?
-13. **Rotation:** Key mới được publish và kiểm propagation trước khi signer dùng nó?
-14. **Overlap:** Key cũ giữ đủ thời gian cho token còn hiệu lực **khi không có compromise**?
-15. **Compromise:** Có lệnh distrust signing key và quy trình đo propagation tới từng RS, kể cả CDN/DR?
-16. **Signature:** Dùng JOSE library kiểm chữ ký thật; không chỉ Base64URL decode payload?
-17. **Claims:** Kiểm `iss`, `aud`, `exp`, `nbf`, token type/profile và `jti` theo policy?
-18. **Authorization:** Scope, tenant, client/grant và object permissions vẫn được kiểm độc lập?
-19. **Token types:** API không chấp nhận ID token, refresh token, logout token hoặc DPoP proof như access token?
-20. **Sender constraint:** Nếu token có `cnf`/DPoP/mTLS binding, RS kiểm bằng chứng sender đúng?
-21. **Revocation:** JWT offline validation có giới hạn thu hồi sớm đã được thỏa thuận; RS không tự tuyên bố revoke tức thì?
-22. **Privacy:** Không log bearer JWT, secret, full Authorization header; `kid` và claims được sanitize/limit?
-23. **Monitoring:** Có unknown-kid, signature-failure, JWKS cache-age, key-set revision và emergency distrust SLO?
-24. **Tests:** Có positive, malformed JWK, alg confusion, issuer swap, audience, rotation overlap, CDN stale, key compromise và SSRF tests?
-25. **Governance:** Có key owners, activation/retirement schedule, access reviews, recovery/rollback và incident contacts?
+1. **Issuer trust:** Does the RS have a fixed/approved issuer list and verify `iss` after signature?
+2. **JWKS discovery:** Does `jwks_uri` come from trusted discovery/config with an exact metadata issuer match?
+3. **TLS/egress:** Is TLS verification enabled, with redirects, SSRF, and private IP access restricted?
+4. **Public-only:** Does JWKS never expose `d`, `k`, or private key parameters?
+5. **Key custody:** Are private signing keys inside KMS/HSM/secret store with least-privilege signer identity?
+6. **Key purpose:** Are `use`, `key_ops`, `kty`, and `alg` verified against the token profile?
+7. **Algorithms:** Is there an explicit allowlist rejecting `none` and RS/HS confusion?
+8. **JOSE headers:** Are `kid`, `jku`, `jwk`, `x5u` handled strictly per trust contract without fetching arbitrary URLs?
+9. **Key IDs:** Are `kid`s unique within the active key set, never reused during overlap, with ambiguous IDs handled?
+10. **Cache namespace:** Are key caches isolated by issuer, environment, and trust policy rather than global by `kid`?
+11. **Cache TTL:** Are ETag/Cache-Control/hard bounds, last-known-good policies, and emergency purges in place?
+12. **Unknown key:** Are bounded refresh, single-flight, backoff, and sane negative caching implemented against fetch storms?
+13. **Rotation:** Is the new key published and propagation verified before the signer uses it?
+14. **Overlap:** Is the old key kept long enough for valid unexpired tokens **when no compromise occurred**?
+15. **Compromise:** Is there a distrust command and process measuring propagation to every RS, including CDNs/DR?
+16. **Signature:** Does a JOSE library verify real signatures rather than merely Base64URL-decoding payloads?
+17. **Claims:** Are `iss`, `aud`, `exp`, `nbf`, token type/profile, and `jti` checked per policy?
+18. **Authorization:** Are scope, tenant, client/grant, and object permissions still enforced independently?
+19. **Token types:** Do APIs reject ID tokens, refresh tokens, logout tokens, or DPoP proofs as access tokens?
+20. **Sender constraints:** When tokens carry `cnf`/DPoP/mTLS binding, does the RS verify the sender proof?
+21. **Revocation:** Are early-revocation limits of offline JWT validation agreed upon without claiming instant revocation?
+22. **Privacy:** Are bearer JWTs, secrets, and full Authorization headers kept out of logs, with `kid`/claims sanitized/bounded?
+23. **Monitoring:** Are `unknown-kid`, signature failures, JWKS cache age, key-set revisions, and emergency distrust SLOs tracked?
+24. **Tests:** Do tests cover positive, malformed JWK, alg confusion, issuer swap, audience, rotation overlap, stale CDN, key compromise, and SSRF?
+25. **Governance:** Are key owners, activation/retirement schedules, access reviews, recovery/rollback, and incident contacts defined?
 
-## 30. Câu hỏi tự đánh giá
+## 30. Self-assessment questions
 
-**1. JWKS dùng để làm gì?** Công bố một tập **JWK** để verifier nhận public keys theo nguồn tin cậy; phổ biến nhất là kiểm chữ ký JWT do AS/OP phát hành.
+**1. What is JWKS used for?** Publishing a set of **JWKs** so verifiers fetch public keys from a trusted source; most commonly verifying JWT signatures issued by an AS/OP.
 
-**2. Tại sao private key không có trong JWKS công khai?** Vì bên có private key có thể ký token giả mạo issuer. Public JWKS chỉ được chứa key material không bí mật phù hợp mục đích phân phối.
+**2. Why are private keys absent from a public JWKS?** Because anyone possessing the private key can mint tokens impersonating the issuer. A public JWKS must contain only non-secret key material appropriate for distribution.
 
-**3. `kid` có chứng minh một key thuộc AS không?** Không. Nó chỉ hỗ trợ tìm key **trong trust set đã được cấu hình**.
+**3. Does `kid` prove a key belongs to the AS?** No. It only assists in finding a key **within an already-configured trust set**.
 
-**4. Một JWT có `jku=https://attacker.example/jwks` và chữ ký khớp key ở đó có được chấp nhận không?** Không nếu URL ấy không được issuer/profile tin cậy. HTTPS không thay thế trust anchor.
+**4. Should a JWT with `jku=https://attacker.example/jwks` whose signature matches a key there be accepted?** No, if that URL is not trusted by the issuer/profile. HTTPS does not replace a trust anchor.
 
-**5. Khác nhau giữa JWKS và introspection là gì?** JWKS phân phối **public verification keys**; introspection có thể cung cấp **trạng thái token active/metadata** từ AS cho caller có quyền.
+**5. What is the difference between JWKS and introspection?** JWKS distributes **public verification keys**; introspection supplies **active status/metadata of a token** from the AS to authorized callers.
 
-**6. Vì sao cùng `kid` ở hai issuers không đồng nghĩa cùng một key?** `kid` không phải định danh toàn cục; cache và verifier phải cô lập theo issuer.
+**6. Why doesn't the same `kid` across two issuers mean the same key?** `kid` is not a global identifier; caches and verifiers must isolate by issuer.
 
-**7. Public JWK `use=enc` có nên dùng để kiểm JWS signature không?** Không tự động. Phải tuân theo key purpose/algorithm và policy; thường cần key dùng `sig`.
+**7. Should a public JWK with `use=enc` be used to verify a JWS signature?** Not automatically. Follow key purpose/algorithm and policy; typically a `sig` key is required.
 
-**8. JWT có chữ ký RS256 đúng nhưng `aud` sai thì sao?** Resource Server vẫn phải từ chối vì token không dành cho API đó.
+**8. What if a JWT has a valid RS256 signature yet the wrong `aud`?** The Resource Server must still reject it because the token is not intended for that API.
 
-**9. Vì sao không chọn key đầu tiên trong mảng JWKS?** Trong rotation, JWKS có nhiều keys; thứ tự không đại diện khóa cần verify token đang nhận.
+**9. Why not select the first key in the JWKS array?** During rotation, JWKS contains multiple keys; array order does not identify the key needed for the incoming token.
 
-**10. Khi có `kid` mới chưa cache, RS nên làm gì?** Refresh **trusted JWKS** có giới hạn và kiểm lại, nhưng không fetch theo URL do token tự chỉ; từ chối nếu không verify được.
+**10. When an uncached new `kid` arrives, what should the RS do?** Perform a bounded refresh of the **trusted JWKS** and re-check, never fetching from a token-declared URL; reject if still unverifiable.
 
-**11. Tại sao publish public key B trước rồi mới chuyển sang ký bằng B?** Để các RS đang cache JWKS có thể lấy B trước khi gặp token mới, tránh lỗi xác minh diện rộng.
+**11. Why publish public key B before switching signing to B?** So RSs caching JWKS can retrieve B before encountering new tokens, avoiding widespread verification failures.
 
-**12. Khi nào có thể bỏ public key A sau rotation bình thường?** Khi những token hợp lệ A ký không còn cần được chấp nhận, sau khi xét TTL, clock leeway và propagation/consumers theo policy.
+**12. When can public key A be removed after a normal rotation?** When valid A-signed tokens no longer need to be accepted, accounting for TTL, clock leeway, and propagation/consumers per policy.
 
-**13. Nếu private key A bị lộ có nên giữ A đến hết thời gian token cũ?** Không mặc định. Phải ưu tiên emergency distrust A để chặn JWT giả; có thể cần từ chối token cũ và phát lại.
+**13. If private key A leaks, should A be kept until old tokens expire?** Not by default. Prioritize emergency distrust of A to stop forged JWTs; old tokens may need rejection and reissuance.
 
-**14. Chỉ xóa key A khỏi JWKS endpoint có đủ khi key bị lộ không?** Không chắc. RS có thể cache JWKS chứa A; cần revoke trust tại verifier và đo propagation.
+**14. Is removing key A from the JWKS endpoint enough when A leaks?** Not necessarily. RSs may hold cached JWKS containing A; revoke trust at verifiers and measure propagation.
 
-**15. Dùng JWKS có khiến refresh token hoặc opaque token được xác minh bằng chữ ký không?** Không mặc định. Các token ấy theo mô hình riêng của AS/introspection/token endpoint, không suy từ việc có JWKS.
+**15. Does using JWKS mean refresh tokens or opaque tokens are verified by signature?** Not by default. Those tokens follow separate AS/introspection/token-endpoint models, independent of JWKS presence.
 
-**16. DPoP key trong JWT proof có phải khóa issuer JWKS không?** Không. DPoP liên quan sender proof; issuer key ký access token là trust domain khác.
+**16. Is a DPoP key in a JWT proof an issuer JWKS key?** No. DPoP pertains to sender proof; the issuer key signing access tokens is a separate trust domain.
 
-**17. Nếu JWKS endpoint lỗi, có được tắt signature verification để giữ uptime không?** Không. Chỉ có thể dùng cached trusted key còn được phép theo policy hoặc từ chối khi thiếu bằng chứng.
+**17. If the JWKS endpoint goes down, may signature verification be disabled to preserve uptime?** No. Use only policy-permitted cached trusted keys or reject when evidence is missing.
 
-**18. Một JWT verify được chữ ký có chứng minh user được đọc mọi đối tượng không?** Không. RS còn phải kiểm tenant, resource ownership, scope và authorization policy.
+**18. Does a JWT whose signature verifies prove the user can read every object?** No. The RS must still verify tenant, resource ownership, scope, and authorization policy.
 
-## 31. Tài liệu chuẩn và tổng kết
+## 31. Standard references and summary
 
-Các tài liệu nền tảng để đối chiếu khi triển khai thực tế:
+Foundational references for real-world implementation:
 
-- **RFC 7517 — JSON Web Key (JWK):** định dạng JWK/JWKS và các trường key.
-- **RFC 7518 — JSON Web Algorithms (JWA):** biểu diễn khóa và thuật toán JOSE.
-- **RFC 7515 — JSON Web Signature (JWS):** cấu trúc và xác minh chữ ký/MAC.
-- **RFC 7516 — JSON Web Encryption (JWE):** mã hóa và ranh giới key purpose.
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc claims của JWT.
-- **RFC 7638 — JSON Web Key (JWK) Thumbprint:** cách tính thumbprint từ các public key members được chuẩn hóa.
-- **RFC 8725 — JSON Web Token Best Current Practices:** kiểm thuật toán, tránh nhầm token/key/issuer và trust boundary.
-- **RFC 8414 — OAuth 2.0 Authorization Server Metadata** và **OIDC Discovery 1.0:** nhận diện issuer và `jwks_uri`.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** validation requirements cho JWT access tokens theo profile.
-- **RFC 6749 — OAuth 2.0**, **RFC 7009 — Token Revocation**, **RFC 7662 — Token Introspection:** vai trò phát hành, thu hồi và kiểm trạng thái token.
-- **Java JCA/JCE, Spring Security Resource Server, Nimbus JOSE + JWT:** tài liệu API và thư viện cần kiểm theo phiên bản triển khai.
+- **RFC 7517 — JSON Web Key (JWK):** JWK/JWKS format and key fields.
+- **RFC 7518 — JSON Web Algorithms (JWA):** key representations and JOSE algorithms.
+- **RFC 7515 — JSON Web Signature (JWS):** structure and signature/MAC verification.
+- **RFC 7516 — JSON Web Encryption (JWE):** encryption and key-purpose boundaries.
+- **RFC 7519 — JSON Web Token (JWT):** JWT claim structure.
+- **RFC 7638 — JSON Web Key (JWK) Thumbprint:** computing thumbprints from canonicalized public key members.
+- **RFC 8725 — JSON Web Token Best Current Practices:** algorithm checks, avoiding token/key/issuer confusion, and trust boundaries.
+- **RFC 8414 — OAuth 2.0 Authorization Server Metadata** and **OIDC Discovery 1.0:** issuer identification and `jwks_uri`.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** profile-specific validation requirements for JWT access tokens.
+- **RFC 6749 — OAuth 2.0**, **RFC 7009 — Token Revocation**, **RFC 7662 — Token Introspection:** roles of issuance, revocation, and token status checks.
+- **Java JCA/JCE, Spring Security Resource Server, Nimbus JOSE + JWT:** API and library docs to check against your exact deployment versions.
 
-Không phải mọi AS/OP sử dụng cùng thuật toán, cung cấp cùng profile JWKS, hỗ trợ JWK fields hoặc có cùng chiến lược cache/rotation. **Chỉ dùng ví dụ minh họa sau khi kiểm hợp đồng cụ thể và kiểm thử với provider thực tế**; đừng tự coi một `jwks_uri` tìm thấy qua mạng là đáng tin.
+Not every AS/OP uses the same algorithms, exposes the same JWKS profile, supports the same JWK fields, or follows the same caching/rotation strategy. **Only apply illustrative examples after checking the exact contract and testing against the real provider**; never assume any `jwks_uri` found on the network is trustworthy.
 
-**Ghi nhớ:** **JWKS phân phối public keys, không phân phối niềm tin một cách tự động.** Resource Server phải bắt đầu từ **issuer và metadata/JWKS URI đã được tin cậy**, chọn **đúng khóa theo `kid`, `kty`, thuật toán và mục đích**, kiểm **chữ ký JWS thực sự**, rồi vẫn kiểm **issuer, audience, thời hạn, token type, scope và quyền tài nguyên**. Khi rotation bình thường, **publish khóa mới trước khi ký bằng nó và giữ overlap có kiểm soát**; khi private signing key bị xâm phạm, **phải ngừng tin key cũ tại mọi verifier**, kể cả cache. Bảo vệ private key, chống URL/key injection, quản lý cache và xử lý thu hồi đúng cách mới giúp vòng đời token bảo mật từ phát hành tới hết hiệu lực.
+**Remember:** **JWKS distributes public keys, not automatic trust.** The Resource Server must start from a **trusted issuer and metadata/JWKS URI**, choose the **right key by `kid`, `kty`, algorithm, and purpose**, verify the **actual JWS signature**, and still validate **issuer, audience, expiration, token type, scope, and resource permissions**. During normal rotation, **publish the new key before signing with it and maintain a controlled overlap**; when a private signing key is compromised, **stop trusting the old key at every verifier**, including caches. Only by protecting private keys, blocking URL/key injection, managing caches, and handling revocation properly can the token lifecycle stay secure from issuance to expiration.

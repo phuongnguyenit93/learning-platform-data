@@ -1,97 +1,97 @@
-# XML entity limit — giới hạn mở rộng thực thể XML để phòng chống DoS và injection
+# XML entity limit — limiting XML entity expansion to prevent DoS and injection
 
-> **Chương:** Performance và DoS  
-> **Bài học:** XML entity limit  
-> **Mô-đun:** SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION  
-> **Phạm vi:** Tấn công làm cạn tài nguyên khi XML parser xử lý entity và DTD; phòng ngừa XML Entity Expansion (XEE), các rủi ro liên quan XXE, parser configuration, giới hạn bytes/ký tự/độ sâu/thời gian, kiểm thử và vận hành an toàn. Nội dung nằm trong bảo mật ứng dụng phòng chống injection: dữ liệu đầu vào không được tự quyết định cú pháp, tài nguyên và hành vi có quyền của interpreter.
+> **Chapter:** Performance and DoS  
+> **Lesson:** XML entity limit  
+> **Module:** SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION  
+> **Scope:** Resource-exhaustion attacks when XML parsers process entities and DTDs; preventing XML Entity Expansion (XEE), related XXE risks, parser configuration, byte/character/depth/time limits, testing, and safe operations. This sits within application security for injection prevention: untrusted input must not decide the syntax, resources, or privileged actions of an interpreter.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **XML entity**, **entity declaration**, **entity reference**, **DTD** và các nhóm general, parameter, internal, external entity.
-2. Mô tả cơ chế **entity expansion**, tại sao một XML nhỏ có thể tạo kết quả trung gian lớn và gây **CPU/memory exhaustion**.
-3. Phân biệt XML Entity Expansion DoS với **XML External Entity (XXE)**, SSRF, đọc tệp, quadratic expansion, input-size DoS và depth DoS.
-4. Xác định những **giới hạn theo từng tầng**: raw request bytes, decompressed bytes, entity count, số ký tự được mở rộng, maximum entity size, document chars, tree depth, node count, thời gian và concurrency.
-5. Ưu tiên **không cho xử lý DTD/custom entities** khi nghiệp vụ không cần; áp dụng resolver policy và safe parsing APIs.
-6. Nhận biết khác biệt giữa **entity expansion limit** và **document-size limit**, hiểu vì sao chỉ một giới hạn không đủ.
-7. Review cấu hình Java/JAXP, .NET XmlReader, Python/defusedxml, lxml, Go encoding/xml, Node XML libraries và libxml2/PHP theo đúng phiên bản.
-8. Thiết kế tests không gây DoS thật, gồm valid predefined entities, rejected DTD, boundary inputs, nested XML, compressed payloads và parser concurrency.
-9. Đo performance/DoS effects an toàn, tích hợp telemetry, cảnh báo và regression vào CI/CD.
-10. Chuẩn bị playbook xử lý sự cố khi XML parser bị khai thác hoặc cấu hình bảo vệ bị thay đổi.
+1. Explain **XML entities**, **entity declarations**, **entity references**, **DTDs**, and general, parameter, internal, and external entities.
+2. Describe how **entity expansion** works and why a small XML payload can generate massive intermediate output and cause **CPU/memory exhaustion**.
+3. Distinguish XML Entity Expansion DoS from **XML External Entity (XXE)**, SSRF, file disclosure, quadratic expansion, input-size DoS, and depth DoS.
+4. Identify **layered limits**: raw request bytes, decompressed bytes, entity count, expanded character count, max entity size, document chars, tree depth, node count, time, and concurrency.
+5. Prefer **disabling DTD/custom entity processing** when unneeded; enforce resolver policies and safe parsing APIs.
+6. Recognize the difference between **entity expansion limits** and **document-size limits**, and why one limit alone is insufficient.
+7. Review version-specific configuration across Java/JAXP, .NET `XmlReader`, Python/`defusedxml`, `lxml`, Go `encoding/xml`, Node XML libraries, and libxml2/PHP.
+8. Design non-destructive tests covering valid predefined entities, rejected DTDs, boundary inputs, nested XML, compressed payloads, and parser concurrency.
+9. Measure performance/DoS effects safely and integrate telemetry, alerting, and regressions into CI/CD.
+10. Prepare an incident-response playbook when an XML parser is abused or protective settings regress.
 
-## 1. XML entity là gì?
+## 1. What is an XML entity?
 
-XML cho phép dùng **entity references** để biểu diễn ký tự hoặc đoạn nội dung trong tài liệu. Năm **predefined entities** quen thuộc:
+XML supports **entity references** to represent characters or text fragments within a document. Five familiar **predefined entities**:
 
-| Reference | Giá trị khi giải mã | Ví dụ |
+| Reference | Decoded value | Example |
 | --- | --- | --- |
 | `&amp;` | `&` | `A &amp; B` |
 | `&lt;` | `<` | `&lt;tag&gt;` |
-| `&gt;` | `>` | Text chứa dấu đóng |
-| `&quot;` | Dấu nháy kép | Quoted XML attribute |
-| `&apos;` | Dấu nháy đơn | Quoted XML attribute |
+| `&gt;` | `>` | Text containing closing brackets |
+| `&quot;` | Double quote | Quoted XML attribute |
+| `&apos;` | Single quote | Quoted XML attribute |
 
-Ngoài các entity định nghĩa sẵn, một XML document có thể có **DTD** khai báo entity riêng. Chẳng hạn:
+Beyond predefined entities, an XML document can contain a **DTD** declaring custom entities. For example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE greeting [
-  <!ENTITY team "Nhóm kỹ thuật">
+  <!ENTITY team "Engineering Team">
 ]>
-<greeting>Xin chào, &team;!</greeting>
+<greeting>Hello, &team;!</greeting>
 ```
 
-Trong parser hỗ trợ DTD/entity expansion, `&team;` có thể được thay bằng `Nhóm kỹ thuật`. Đó là một khả năng có chủ đích của XML, không tự là tấn công.
+In a parser supporting DTD/entity expansion, `&team;` can be replaced with `Engineering Team`. That is an intentional XML feature, not an attack by itself.
 
-**Vấn đề bảo mật** xuất hiện khi nguồn chưa tin cậy được quyền định nghĩa hoặc tham chiếu các entity làm tăng công việc của parser hoặc hướng parser ra tài nguyên bên ngoài.
+**The security issue** arises when an untrusted source is allowed to define or reference entities that multiply parser work or direct the parser toward external resources.
 
-## 2. XML DTD giữ vai trò gì?
+## 2. What role does an XML DTD play?
 
-**Document Type Definition (DTD)** có thể định nghĩa cấu trúc, tên phần tử/thuộc tính và entities. DTD có thể nằm:
+A **Document Type Definition (DTD)** defines element/attribute structure and entities. A DTD can reside in:
 
-- **Internal subset:** ngay trong `<!DOCTYPE ... [ ... ]>`.
-- **External subset:** tài liệu tham chiếu một nguồn DTD ngoài.
-- **Kết hợp:** internal subset và external subset.
-- **Parameter entities:** được dùng trong quá trình xử lý DTD, khác general entities dùng trong document content.
+- **Internal subset:** directly inside `<!DOCTYPE ... [ ... ]>`.
+- **External subset:** the document references an external DTD source.
+- **Combined:** both internal and external subsets.
+- **Parameter entities:** used inside DTD processing itself, distinct from general entities used in document content.
 
-Một hệ thống chỉ nhận XML để lưu trữ hóa đơn, webhook, cấu hình hoặc SOAP payload **thường không cần cho người gọi tự khai báo DTD**. Nếu không có yêu cầu nghiệp vụ rõ ràng, **từ chối DTD là điểm xuất phát mạnh**: giảm cả nguy cơ entity expansion và nhiều đường XXE.
+Systems accepting XML for invoices, webhooks, configurations, or SOAP payloads **rarely need callers to supply custom DTDs**. Without a clear business requirement, **rejecting DTDs is a strong starting point**: it eliminates both entity expansion bombs and many XXE paths.
 
-**Không phải mọi XML parser đều hỗ trợ DTD như nhau.** Có parser bỏ qua DTD, parser xử lý một phần, parser load external DTD theo cấu hình. Review tài liệu chính thức của **phiên bản và API cụ thể**, không chỉ ngôn ngữ lập trình.
+**Not all XML parsers support DTDs identically.** Some ignore DTDs, some partially process them, and some fetch external DTDs depending on configuration. Consult official documentation for your **exact library version and API**, not just the programming language.
 
-## 3. General, parameter, internal và external entities
+## 3. General, parameter, internal, and external entities
 
-| Phân loại | Mô tả | Rủi ro nếu parser cho phép không kiểm soát |
+| Category | Description | Risk if parser allows unchecked |
 | --- | --- | --- |
-| General entity | Tham chiếu trong document content | Tăng text/nodes sau expansion |
-| Parameter entity | Tham chiếu trong DTD | Có thể tăng công việc khi parse DTD |
-| Internal entity | Giá trị khai báo trong tài liệu/DTD | Expansion lồng nhau, CPU/memory |
-| External entity | Giá trị tham chiếu URI/tài nguyên ngoài | XXE, SSRF, đọc file, network chậm |
-| Predefined entity | Năm reference XML thông dụng | Cần hỗ trợ cơ bản, nhưng document chars vẫn phải có limit |
-| Numeric character reference | `&#65;`, `&#x41;` | Mỗi reference giải mã thành ký tự, ảnh hưởng kích thước decoded text |
+| General entity | Referenced in document content | Inflates text/nodes after expansion |
+| Parameter entity | Referenced inside the DTD | Can amplify work during DTD parsing |
+| Internal entity | Value declared inside the document/DTD | Nested expansion, CPU/memory exhaustion |
+| External entity | Value references a URI/external resource | XXE, SSRF, local file read, slow network |
+| Predefined entity | The five standard XML references | Needed for basics, yet decoded document chars still need limits |
+| Numeric character reference | `&#65;`, `&#x41;` | Each reference decodes to a character, affecting decoded text size |
 
-Các nhóm trên **không loại trừ nhau**: một general entity có thể internal hoặc external. Parameter entities có thể nằm trong internal/external DTD.
+These categories **are not mutually exclusive**: a general entity can be internal or external, and parameter entities can live in internal or external DTDs.
 
-Phòng vệ **“chặn external entities” chưa đủ** nếu internal entities vẫn được phép mở rộng quá mức. Ngược lại, cấm expansion nhưng cho external DTD resolve cũng có thể tạo rủi ro network/file access khác.
+A defense that only **"blocks external entities" is not enough** if internal entities can still expand excessively. Conversely, disabling expansion while allowing external DTD resolution can still create network/file access risks.
 
-## 4. XML entity expansion hoạt động thế nào?
+## 4. How does XML entity expansion work?
 
-Từ một entity đơn:
+Starting from a single entity:
 
 ```xml
 <!DOCTYPE note [
-  <!ENTITY topic "Bảo mật">
+  <!ENTITY topic "Security">
 ]>
-<note>Chủ đề: &topic;</note>
+<note>Topic: &topic;</note>
 ```
 
-Parser có thể chuyển document text thành:
+The parser transforms the document text into:
 
 ```text
-Chủ đề: Bảo mật
+Topic: Security
 ```
 
-Một entity có thể tham chiếu entity khác:
+An entity can reference another entity:
 
 ```xml
 <!DOCTYPE sample [
@@ -101,100 +101,100 @@ Một entity có thể tham chiếu entity khác:
 <sample>&b;</sample>
 ```
 
-Đây chỉ là ví dụ **kích thước rất nhỏ** để giải thích cơ chế. Khi nested references tăng theo nhiều tầng, lượng ký tự sinh ra có thể lớn **hơn rất nhiều** so với bytes đầu vào.
+This is a **tiny illustrative example** showing the mechanism. When nested references span multiple levels, generated characters can become **orders of magnitude larger** than the raw input bytes.
 
-### Hệ quả về tài nguyên
+### Resource consequences
 
-- Parser phải xử lý references/declarations.
-- Nội dung sau mở rộng có thể rất lớn.
-- DOM/tree builders có thể cấp phát objects/buffers.
-- Validators, XPath, transformers và serializers có thể xử lý lại expanded text.
-- Ứng dụng còn có thể ghi logs/cache/database với output phình to.
+- The parser must resolve references and declarations.
+- Expanded content can grow huge.
+- DOM/tree builders allocate objects and buffers.
+- Validators, XPath, transformers, and serializers re-process expanded text.
+- Applications may write bloated output into logs, caches, or databases.
 
-**Một giới hạn 64 KiB trên HTTP request không bảo đảm chỉ có 64 KiB dữ liệu sau XML expansion.**
+**A 64 KiB cap on the HTTP request does not guarantee only 64 KiB of data after XML expansion.**
 
-## 5. Tấn công XML Entity Expansion (XEE)
+## 5. XML Entity Expansion (XEE) attacks
 
-**XML Entity Expansion (XEE)** là việc lợi dụng xử lý entity để làm tăng số operations hoặc lượng text vượt xa kích thước payload đầu vào. Khi vượt budget CPU/memory, ứng dụng có thể chậm, bị hủy request, mất khả dụng hoặc ảnh hưởng tới những người dùng khác.
+**XML Entity Expansion (XEE)** abuses entity resolution to multiply operations or text far beyond the input payload size. Once CPU/memory budgets are exceeded, the application slows down, aborts requests, loses availability, or degrades neighboring users.
 
-Một nhóm ví dụ kinh điển được gọi bằng tên **“Billion Laughs”** để mô tả expansion lồng nhau có thể tạo kích thước tăng rất nhanh. Bài học này **không cung cấp payload phình nở quy mô lớn**; điều cần hiểu là cơ chế tăng theo cấp số nhân và cách chặn tại parser boundary.
+A classic family of examples is called **"Billion Laughs"** to illustrate how nested expansion can grow output rapidly. This lesson **does not provide large-scale expansion payloads**; the key is understanding exponential growth and stopping it at the parser boundary.
 
-Điều kiện tấn công thường cần:
+Attack conditions typically require:
 
-1. Hệ thống nhận XML từ caller có mức tin cậy thấp.
-2. Parser xử lý DTD/khai báo internal entities.
-3. Entity references được giải mã/expand mà không có giới hạn phù hợp.
-4. Người gửi có thể yêu cầu parse đủ lâu hoặc đủ đồng thời để vượt budget.
+1. The system accepts XML from a low-trust caller.
+2. The parser processes DTDs and internal entity declarations.
+3. Entity references are decoded/expanded without effective bounds.
+4. The sender can trigger enough parse duration or concurrency to exceed budgets.
 
-**Không phải cứ xuất hiện `<!DOCTYPE` là đã khai thác thành công**: parser có thể từ chối DTD trước khi expansion, hoặc có giới hạn hữu hiệu.
+**The mere presence of `<!DOCTYPE` does not mean exploitation succeeded**: the parser may reject DTDs before expansion or enforce effective caps.
 
-## 6. Cấp số nhân: tại sao XML ngắn thành dữ liệu dài?
+## 6. Exponential growth: why short XML becomes huge data
 
-Giả sử một entity ở cấp \(k\) tham chiếu **\(r\)** lần tới entity cấp \(k-1\). Với độ dài cơ sở \(L_0\):
+Suppose an entity at level \(k\) references an entity at level \(k-1\) **\(r\)** times. With base length \(L_0\):
 
 \[
 L_k=r \times L_{k-1}=r^k L_0
 \]
 
-Nếu \(r=4\) và \(k=5\), một entity có thể tạo \(4^5=1.024\) bản sao của nội dung cơ sở, chưa kể overhead. Tăng thêm vài cấp khiến output lớn nhanh hơn số dòng DTD.
+If \(r=4\) and \(k=5\), one entity produces \(4^5=1,024\) copies of the base string before overhead. Adding just a few more levels expands output far faster than DTD lines grow.
 
-### Hai điều cần phân biệt
+### Two things to separate
 
-- **Kích thước file gốc** tăng tương đối ít khi thêm một tầng declarations.
-- **Công việc/memory sau expansion** có thể tăng theo số lượng references được giải nghĩa.
+- **Original file size** grows slightly per added declaration level.
+- **Post-expansion work/memory** can grow with the total resolved references.
 
-Trong thực tế, giới hạn của parser, lazy expansion, cơ chế caching hoặc không hỗ trợ entities có thể làm ứng dụng **reject sớm**. Vì thế công thức là mô hình hiểu nguy cơ, không phải dự đoán chính xác mức sử dụng memory của một parser cụ thể.
+In practice, parser caps, lazy expansion, caching, or lack of entity support may cause the app to **reject early**. Thus the formula models the risk rather than predicting exact memory usage of a particular parser.
 
 ```mermaid
 flowchart TD
-  A[Entity gốc: L0 ký tự] --> B[Mỗi cấp tham chiếu lặp r lần]
-  B --> C[Tầng k: r^k x L0 ký tự]
-  C --> D[CPU, heap và downstream output tăng]
-  E[DTD disabled] --> F[Reject trước expansion]
-  G[Entity count/total character quota] --> H[Reject trong parser trước resource exhaustion]
-  F -. ngăn .-> D
-  H -. giới hạn .-> D
+  A[Base entity: L0 chars] --> B[Each level references previous r times]
+  B --> C[Level k: r^k x L0 chars]
+  C --> D[CPU, heap, and downstream output grow]
+  E[DTD disabled] --> F[Rejected before expansion]
+  G[Entity count/total character quota] --> H[Rejected inside parser before resource exhaustion]
+  F -. prevents .-> D
+  H -. bounds .-> D
 ```
 
-## 7. Quadratic blowup khác expansion lồng nhau thế nào?
+## 7. How quadratic blowup differs from nested expansion
 
-Một biến thể không cần nhiều tầng nested: khai báo **một entity chứa text tương đối dài**, rồi tham chiếu nó nhiều lần.
+A variant needs no deep nesting: declare **one entity containing relatively long text**, then reference it repeatedly.
 
-Mô hình:
+Model:
 
 \[
 \text{expanded chars} \approx \text{entity size} \times \text{reference count}
 \]
 
-Khi có cả entity lớn và số lần tham chiếu lớn, chi phí có thể tăng mạnh dù **entity nesting depth thấp**. Do đó chỉ giới hạn **độ sâu entity** chưa bảo vệ đầy đủ.
+With both a large entity and many references, cost grows steeply even though **entity nesting depth is low**. Hence limiting **entity depth alone** is incomplete protection.
 
-Các knobs hữu ích:
+Useful knobs:
 
 - Maximum individual entity size.
 - Maximum number of entity expansions/references.
 - Maximum total expanded characters.
 - Maximum document characters.
 - CPU/time/resource limits.
-- DTD disabled nếu không cần.
+- DTD disabled altogether when unneeded.
 
-**Không nên chỉ chặn một mẫu nested entity đã biết**. Cần kiểm soát lượng công việc tối đa, bất kể payload chọn cấu trúc expansion nào.
+**Do not block only one known nested entity pattern.** Cap total work regardless of which expansion topology a payload picks.
 
-## 8. XML Entity Expansion khác XML External Entity (XXE)
+## 8. XML Entity Expansion vs XML External Entity (XXE)
 
-| Chủ đề | XEE/entity expansion DoS | XXE/external entity |
+| Topic | XEE / entity expansion DoS | XXE / external entity |
 | --- | --- | --- |
-| Điểm nguy hiểm | Khuếch đại lượng text/công việc | Parser tải hoặc đưa nội dung tài nguyên ngoài vào |
-| Nguồn có thể chỉ internal DTD? | Có | External resource là yếu tố cốt lõi |
-| Nguy cơ chính | CPU/memory/availability | Đọc tệp, SSRF, dữ liệu nội bộ, đôi khi DoS |
-| Phòng vệ đầu tiên | Không cho DTD/entity expansion khi không cần | Không cho external DTD/entities/resolvers |
-| Giới hạn bổ sung | Total expansions/chars/size/depth/time | Network/file resolver policy, egress controls |
-| Một giải pháp chung? | Từ chối DTD thường chặn nhiều paths | Từ chối DTD thường chặn nhiều paths |
+| Mechanism | Amplifies text/work | Parser loads or includes external resources |
+| Can source be internal DTD only? | Yes | External resource is central |
+| Primary impact | CPU/memory/availability | File disclosure, SSRF, internal data, sometimes DoS |
+| First defense | Disable DTD/entity expansion when unneeded | Disable external DTD/entities/resolvers |
+| Additional limits | Total expansions/chars/size/depth/time | Network/file resolver policy, egress controls |
+| One shared fix? | Rejecting DTD blocks many paths of both | Rejecting DTD blocks many paths of both |
 
-XXE đôi khi **cũng** gây DoS, ví dụ truy cập network chậm hoặc tài nguyên lớn. Nhưng **chặn network access** không ngăn nội bộ DTD tạo entity expansion bomb.
+XXE can **also** cause DoS—for instance, fetching slow network endpoints or huge files. However, **blocking network access** does not stop an internal DTD from triggering an entity expansion bomb.
 
-**Bảo vệ phải bao trùm cả internal entity limits lẫn external resource resolution**.
+**Protection must cover both internal entity limits and external resource resolution.**
 
-## 9. Ranh giới tin cậy điển hình
+## 9. Typical trust boundaries
 
 ```mermaid
 flowchart TD
@@ -212,162 +212,162 @@ flowchart TD
   L[AuthN/AuthZ + monitoring] --> I
 ```
 
-**Source:** XML có thể đến từ HTTP, SOAP, file upload, message queue, webhook, database đã lưu hoặc kết quả tool.
+**Source:** XML can arrive via HTTP, SOAP, file uploads, message queues, webhooks, stored database text, or tool outputs.
 
-**Sink:** XML parser chỉ là một interpreter. Kết quả sau parse còn có thể đi vào XPath/XSLT/HTML/SQL/process/AI tool; các ranh giới sau vẫn cần binding, encoding và authorization tương ứng.
+**Sink:** An XML parser is only one interpreter. Parsed results may flow into XPath/XSLT/HTML/SQL/processes/AI tools; downstream boundaries still require binding, encoding, and authorization.
 
-## 10. Chọn chính sách: có thật sự cần DTD không?
+## 10. Choosing a policy: do you really need DTDs?
 
-Trước khi cấu hình limit, hỏi:
+Before tuning limits, ask:
 
-1. Protocol/schema hiện tại có yêu cầu `DOCTYPE` không?
-2. Bên gửi cần **custom entities** hay chỉ dùng `&amp;`/`&lt;` và numeric references?
-3. Ứng dụng có đang dựa vào external DTD để validate không?
-4. Có thể dùng XML Schema/XSD local, đóng gói cùng application thay external fetch không?
-5. Có trusted supplier và document profile/version cố định không?
-6. Có thể normalize/convert tài liệu sang format không cần DTD trước khi đưa vào parser khác không?
-7. Có phần nào của pipeline tự bật XInclude/XSLT external documents không?
-8. Điều gì xảy ra khi parser **từ chối** tài liệu từng được chấp nhận?
+1. Does the protocol or schema actually require `DOCTYPE`?
+2. Do senders need **custom entities**, or only `&amp;`/`&lt;` and numeric references?
+3. Is the app relying on an external DTD for validation?
+4. Can local XML Schema/XSD packaged with the application replace external fetches?
+5. Is there a trusted supplier with a fixed document profile/version?
+6. Can documents be normalized/converted to a DTD-free format before reaching downstream parsers?
+7. Does any pipeline stage automatically enable XInclude or external XSLT documents?
+8. What happens when the parser **rejects** a previously accepted document?
 
-**Khuyến nghị mặc định:** Nếu nghiệp vụ không yêu cầu, **reject DTD**, vô hiệu hóa external entities/resolvers và áp input/runtime quotas. Việc cấm DTD không cấm năm predefined entities hoặc numeric character references của XML.
+**Default recommendation:** When business logic does not require it, **reject DTDs**, disable external entities/resolvers, and apply input/runtime quotas. Disabling DTDs does not break XML's five predefined entities or numeric character references.
 
-Nếu business yêu cầu DTD, phải thiết kế **exception có giới hạn** và test chính xác runtime.
+If business workflows genuinely require DTDs, design a **bounded exception profile** and test it on the exact runtime.
 
-## 11. Parser an toàn không thể dựa vào một flag
+## 11. Safe parser configuration cannot rely on a single flag
 
-Một số flags có vẻ tương đương nhưng thực chất kiểm soát điều khác:
+Several flags sound equivalent yet control different behaviors:
 
-- `resolve_entities`: entity references có được thay bằng nội dung không?
-- `load_dtd`: có tải/đọc DTD không?
-- `no_network`: có chặn network access không?
-- `external_general_entities`: có xử lý external general entities không?
-- `external_parameter_entities`: có xử lý external parameter entities không?
-- `secure_processing`: có áp những giới hạn implementation-specific nào?
-- `huge_tree` hoặc tương tự: có nới các giới hạn parser không?
-- `expandEntityReferences`: cách DOM đại diện entity references, **không tự là bảo vệ đủ**.
+- `resolve_entities`: are entity references replaced with content?
+- `load_dtd`: is an external DTD fetched/loaded?
+- `no_network`: is network access blocked?
+- `external_general_entities`: are external general entities processed?
+- `external_parameter_entities`: are external parameter entities processed?
+- `secure_processing`: which implementation-specific limits does it apply?
+- `huge_tree` or similar: does it relax parser safety limits?
+- `expandEntityReferences`: how DOM represents entity references—**not sufficient protection on its own**.
 
-Mỗi parser/phiên bản có semantics riêng. **Một cấu hình an toàn cần policy mục tiêu, APIs cụ thể và regression tests**, không copy một danh sách flags rồi mặc định mọi thư viện đều hỗ trợ.
+Each parser and version has distinct semantics. **Safe configuration requires a target policy, exact APIs, and regression tests**—never copy a list of flags assuming every library honors them identically.
 
-## 12. Các đơn vị đo limit phải xác định rõ
+## 12. Limit measurement units must be defined explicitly
 
-| Limit | Đơn vị thường dùng | Vấn đề nếu nhầm |
+| Limit | Common unit | Pitfall if confused |
 | --- | --- | --- |
-| Raw request limit | Bytes | Không đo output expansion |
-| Decompressed body limit | Bytes sau giải nén | HTTP compression bomb |
-| Entity expansion count | Số lần mở rộng/tham chiếu | Một entity đơn vẫn có thể rất lớn |
-| Individual entity limit | Characters/bytes theo parser | Một declaration khổng lồ |
-| Total entity size | Tổng characters/bytes expanded | Cần biết giới hạn đếm gì |
-| Document character limit | Characters đã parser đọc/sinh | Không đồng nghĩa UTF-8 bytes |
-| XML element depth | Số tầng nested elements | Khác entity reference depth |
-| Nodes/attributes count | Số phần tử/thuộc tính | DOM memory |
-| Parse timeout | Thời gian | Synchronous parser có thể khó cancel ngay |
-| CPU/memory quota | CPU time, memory bytes | Hạn chế ảnh hưởng process/tenant |
-| Concurrency | Requests/parsers đồng thời | Aggregate DoS |
-| Downstream output | Bytes/nodes của XML transform | Phình sau parsing |
+| Raw request limit | Bytes | Does not measure output expansion |
+| Decompressed body limit | Post-decompression bytes | HTTP compression bomb |
+| Entity expansion count | Number of expansions/references | A single entity can still be huge |
+| Individual entity limit | Characters/bytes per parser | One giant declaration |
+| Total entity size | Total expanded chars/bytes | Must know what the limit actually counts |
+| Document character limit | Characters read/produced by parser | Not identical to UTF-8 bytes |
+| XML element depth | Nested element levels | Differs from entity reference depth |
+| Nodes/attributes count | Element/attribute counts | DOM memory consumption |
+| Parse timeout | Time | Synchronous parsers may be hard to cancel immediately |
+| CPU/memory quota | CPU time, memory bytes | Caps per-process/tenant impact |
+| Concurrency | Simultaneous requests/parsers | Aggregate DoS |
+| Downstream output | Transformed XML bytes/nodes | Post-parse inflation |
 
-**Giới hạn do thư viện đặt có thể đếm UTF-16 code units, codepoints, bytes hoặc “replacement nodes”**. Phải xác minh tài liệu và test ở biên.
+**Library-enforced limits may count UTF-16 code units, code points, bytes, or "replacement nodes."** Verify the documentation and test at boundaries.
 
-## 13. Size cap trên file XML chưa đủ
+## 13. A size cap on the XML file alone is not enough
 
-Ví dụ một hệ thống giới hạn request body là 1 MiB:
+Suppose a system caps request bodies at 1 MiB:
 
 ```text
 Raw XML request bytes   <= 1 MiB
-XML entity-expanded text >> 1 MiB (nếu không bị giới hạn)
-DOM / XPath / serializer  có thể còn tốn nhiều memory hơn
+XML entity-expanded text >> 1 MiB (if unbounded)
+DOM / XPath / serializer  can consume even more memory
 ```
 
-Do đó cần ít nhất:
+Therefore you need at least:
 
-- **Tầng ingress:** reject body quá lớn trước buffer không giới hạn.
-- **Tầng decompression:** giới hạn bytes sau inflate và ratio nếu có.
-- **Tầng XML parser:** DTD/entity policy và expanded document limits.
-- **Tầng application:** schema, node/depth limits, timeouts.
-- **Tầng worker/process:** memory/CPU/concurrency budgets.
-- **Tầng output:** giới hạn result size, logs và cached representations.
+- **Ingress layer:** reject oversized bodies before unbounded buffering.
+- **Decompression layer:** cap inflated bytes and ratios where applicable.
+- **XML parser layer:** DTD/entity policy and expanded document limits.
+- **Application layer:** schema, node/depth limits, timeouts.
+- **Worker/process layer:** memory/CPU/concurrency budgets.
+- **Output layer:** cap result sizes, logs, and cached representations.
 
-**Các tầng bổ sung nhau**, không làm giới hạn tầng khác trở nên thừa.
+**Layers reinforce one another**; one layer's limit does not make another redundant.
 
-## 14. Expansion ratio không phải chỉ số đủ để chặn
+## 14. Expansion ratio is not a sufficient blocking metric
 
-Một rule chỉ kiểm:
+A rule checking only:
 
 ```text
 expanded_size / raw_size < threshold
 ```
 
-có hai vấn đề:
+has two flaws:
 
-1. **Input lớn hợp lệ** có thể tiêu thụ nhiều memory dù ratio thấp.
-2. Để biết expanded size, parser có thể đã phải làm công việc lớn hoặc đã bị cạn tài nguyên.
+1. **Large valid inputs** can consume excessive memory even at low ratios.
+2. To learn the expanded size, the parser may already have done heavy work or exhausted memory.
 
-Nên ưu tiên **absolute budgets áp trước/trong parsing**, kèm tỷ lệ như một tín hiệu telemetry khi đo được an toàn. Đừng bắt parser mở rộng toàn bộ entity rồi mới quyết định reject.
+Prefer **absolute budgets enforced before/during parsing**, using ratios as telemetry signals when measured safely. Never make the parser expand every entity before deciding to reject.
 
-## 15. Entity depth và element depth là hai chỉ số khác nhau
+## 15. Entity depth and element depth are two different metrics
 
-Một tài liệu có thể:
+A document can have:
 
-- **Entity graph sâu** nhưng document element tree nông.
-- **Element tree sâu** mà không dùng DTD/entity.
-- Số lượng siblings rất lớn nhưng depth nhỏ.
-- Một element có quá nhiều attributes hoặc namespaces.
-- Các text nodes có kích thước cực lớn.
+- A **deep entity graph** with a shallow element tree.
+- A **deep element tree** with no DTD or entities.
+- Huge sibling counts at shallow depth.
+- One element with excessive attributes or namespaces.
+- Massive text nodes.
 
-Kiểm soát entity expansion giúp chống XEE nhưng **không thay** các giới hạn tài nguyên XML tổng quát. Một parser từ chối DTD vẫn có thể gặp XML document với hàng triệu phần tử nếu body/stream không được giới hạn.
+Controlling entity expansion stops XEE, but **does not replace general XML resource limits**. A parser rejecting DTDs can still receive an XML document with millions of elements if the body/stream lacks bounds.
 
-**Thiết kế performance budget theo nhiều chiều** thay vì một tham số “maxDepth” mơ hồ.
+**Design multi-dimensional performance budgets** rather than one vague `maxDepth` knob.
 
-## 16. Chuỗi ký tự sau expansion mới là tài nguyên quan trọng
+## 16. Post-expansion character strings are the critical resource
 
-XML có nhiều biểu diễn của text:
+XML supports multiple representations of text:
 
 ```xml
 <message>A &amp; B &#65; &#x41;</message>
 ```
 
-Các reference sẽ được parser giải mã thành text ứng dụng sử dụng. Độ dài theo:
+References decode into text consumed by the application. Lengths measured in:
 
-- **UTF-8 bytes** của payload.
-- **Unicode code points** sau decoding.
-- **UTF-16 code units** của một số runtime.
-- **Characters counted by XML parser**.
-- **String/DOM memory** của implementation.
+- **UTF-8 bytes** of the payload.
+- **Unicode code points** after decoding.
+- **UTF-16 code units** in some runtimes.
+- **Characters counted by the XML parser**.
+- **String/DOM memory** in the implementation.
 
-có thể khác nhau. Nếu quy tắc là “giới hạn tối đa 4.096 ký tự”, phải xác định **ký tự theo định nghĩa nào và kiểm ở đâu**.
+can all differ. If a rule specifies "max 4,096 characters," define **which character unit applies and where it is checked**.
 
-### Tình huống dễ sai
+### Easy-to-miss mistake
 
-Một validator chỉ kiểm `rawXml.length` trước parse, nhưng XML có character references hoặc custom entities. Sau parse, một text node có thể vượt business field limit. Ngược lại, validate sau parse không thay parser expansion budget: **quá muộn để chặn parser DoS**.
+A validator checks only `rawXml.length` before parsing, while the XML contains character references or custom entities. After parsing, a text node can exceed business field limits. Conversely, post-parse validation does not replace parser expansion budgets: **it is too late to stop parse-time DoS**.
 
-## 17. Attribute values cũng có thể chịu entity expansion
+## 17. Attribute values can also undergo entity expansion
 
-Không chỉ text giữa các thẻ:
+Not only text between tags expands:
 
 ```xml
 <!DOCTYPE item [
-  <!ENTITY note "Nội dung mẫu">
+  <!ENTITY note "Sample content">
 ]>
 <item description="&note;" />
 ```
 
-Tùy XML rules/parser, **general entity references trong attribute values** có thể được giải nghĩa. Vì vậy quota không thể chỉ đo `textContent` của các elements.
+Depending on XML rules/parser, **general entity references inside attribute values** may be expanded. Quotas therefore cannot measure only element `textContent`.
 
-Cần kiểm:
+Check:
 
-- Total expanded chars trong **document**, bao gồm attribute values.
+- Total expanded chars across the **entire document**, including attribute values.
 - Attribute count per element.
 - Maximum attribute value length.
 - Attribute name/value normalization.
-- Parser rules đối với external entity references trong attribute (XML có hạn chế khác document content).
-- Business schema constraints sau parse.
+- Parser rules for external entity references inside attributes (XML imposes stricter rules than in element content).
+- Post-parse business schema constraints.
 
-**Chỉ giới hạn số element không đủ** nếu một attribute có thể chứa text phình to.
+**Limiting element counts alone is insufficient** if an attribute can hold bloated expanded text.
 
-## 18. Entity count khác declaration count
+## 18. Entity count differs from declaration count
 
-Một DTD có rất ít `<!ENTITY ...>` nhưng document có thể tham chiếu entity đó rất nhiều lần. Ngược lại, một DTD chứa rất nhiều declarations cũng tạo parser overhead dù ít references được thực thi.
+A DTD may have very few `<!ENTITY ...>` declarations while the document references them thousands of times. Conversely, a DTD with huge numbers of declarations creates parser overhead even if few references execute.
 
-Do đó có các giới hạn độc lập:
+Hence consider independent limits:
 
 - Maximum declarations.
 - Maximum references/expansions.
@@ -377,11 +377,11 @@ Do đó có các giới hạn độc lập:
 - Maximum internal/external DTD bytes.
 - Maximum overall parse complexity/time.
 
-Những tên cấu hình này là khái niệm; **không phải parser nào cũng cung cấp từng knob**. Nếu API không cho đặt quota, giảm attack surface bằng reject DTD hoặc chọn parser có resource guarantees phù hợp.
+These configuration names are conceptual; **not every parser exposes every knob**. If an API lacks quotas, shrink the attack surface by rejecting DTDs or switching to a parser with stronger resource guarantees.
 
-## 19. Fail closed khi cấu hình parser không được hỗ trợ
+## 19. Fail closed when parser settings are unsupported
 
-Một lỗi vận hành thường gặp:
+A common operational bug:
 
 ```text
 Try set secure parser option
@@ -390,20 +390,20 @@ Try set secure parser option
   → XML processed with unsafe defaults
 ```
 
-Đối với tính năng bắt buộc như **disallow DTD/external entities**, không được bỏ qua exception rồi tiếp tục parse. Hãy:
+For mandatory controls like **disallowing DTDs/external entities**, never swallow an exception and continue parsing. Instead:
 
-1. Áp cấu hình khi khởi tạo parser.
-2. Nếu không hỗ trợ, **không khởi chạy XML feature** hoặc chọn parser khác.
-3. Chạy known-negative fixture tại startup/CI.
-4. Ghi sanitized error về unsupported configuration.
-5. Gắn parser/library/runtime version vào release evidence.
-6. Không auto-fallback sang parser “permissive” để tăng compatibility.
+1. Apply settings when initializing the parser.
+2. If unsupported, **refuse to start the XML feature** or select a compliant parser.
+3. Run known-negative fixtures at startup/CI.
+4. Emit sanitized errors for unsupported configurations.
+5. Record parser/library/runtime versions in release evidence.
+6. Never auto-fallback to a "permissive" parser for compatibility.
 
-**Bảo mật cấu hình chỉ có ý nghĩa khi parser thực sự áp dụng nó.**
+**Configuration security only holds when the parser actually enforces it.**
 
-## 20. Java JAXP DOM: từ chối DTD và external entities
+## 20. Java JAXP DOM: rejecting DTDs and external entities
 
-Ví dụ với các Java runtime/JAXP implementations **hỗ trợ những feature names bên dưới**:
+Example for Java runtimes/JAXP implementations that **support the feature names below**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -460,66 +460,66 @@ public final class SafeXmlDom {
 }
 ```
 
-### Giải thích
+### Explanation
 
-- `disallow-doctype-decl` là **hành động chính** nếu tài liệu không cần DTD.
-- Các flags external-entity và resolver rỗng là defense-in-depth.
-- `setXIncludeAware(false)` không để XInclude tự trở thành đường lấy external resource.
-- `FEATURE_SECURE_PROCESSING` có thể áp các giới hạn phụ thuộc implementation; **không dùng nó làm chứng minh duy nhất**.
-- `ACCESS_EXTERNAL_DTD/SCHEMA` giới hạn truy cập bên ngoài theo JAXP.
-- `setExpandEntityReferences(false)` chủ yếu tác động đến cách DOM representation; **không phải bảo đảm chặn mọi DTD-based attack nếu dùng một mình**.
-- Bước kiểm raw bytes là một cap phụ, không thay entity restrictions.
+- `disallow-doctype-decl` is the **primary control** when documents need no DTD.
+- External-entity flags and a deny-all `EntityResolver` provide defense in depth.
+- `setXIncludeAware(false)` prevents XInclude from acting as an external fetch path.
+- `FEATURE_SECURE_PROCESSING` applies implementation-dependent limits; **never treat it as standalone proof**.
+- `ACCESS_EXTERNAL_DTD/SCHEMA` restricts external access per JAXP.
+- `setExpandEntityReferences(false)` mainly controls DOM representation; **it is not a complete guarantee against all DTD-based attacks on its own**.
+- The raw byte check is an additional cap, not a replacement for entity restrictions.
 
-**Không bắt rồi bỏ qua** `ParserConfigurationException`, `SAXNotRecognizedException` hoặc exception khi set feature: nếu parser không support cấu hình bắt buộc, phải fail closed. Một số features có thể được hỗ trợ khác nhau giữa JDK và XML providers; test trên **đúng build/runtime**.
+**Never catch and ignore** `ParserConfigurationException`, `SAXNotRecognizedException`, or exceptions thrown while setting features: if the parser does not support a required setting, fail closed. Feature support varies across JDKs and XML providers; test on your **exact build/runtime**.
 
-## 21. Java: các giới hạn JAXP khi thực sự cần internal DTD
+## 21. Java: JAXP limits when internal DTDs are genuinely required
 
-Một số ứng dụng legacy dùng internal DTD hoặc XML profile có entity expansion hợp lệ. Lúc đó không thể chỉ đặt “no network” rồi để expansion vô hạn.
+Some legacy systems rely on internal DTDs or XML profiles with legitimate entity expansion. You cannot merely set "no network" and allow infinite internal expansion.
 
-JAXP implementations thường có những **XML processing limits** với tên tương tự:
+JAXP implementations often provide **XML processing limits** under similar property names:
 
-| Nhóm | Ví dụ tên thuộc hệ sinh thái JAXP | Ý nghĩa |
+| Group | Example JAXP-ecosystem property | Meaning |
 | --- | --- | --- |
-| Entity count | `jdk.xml.entityExpansionLimit` | Giới hạn số entity expansions |
-| Total size | `jdk.xml.totalEntitySizeLimit` | Giới hạn tổng replacement text |
-| General entity size | `jdk.xml.maxGeneralEntitySizeLimit` | Giới hạn entity riêng lẻ |
-| Parameter entity size | `jdk.xml.maxParameterEntitySizeLimit` | Giới hạn parameter entities |
-| Replacement node budget | `jdk.xml.entityReplacementLimit` | Giới hạn replacement nodes theo implementation |
-| Element nesting | `jdk.xml.maxElementDepth` | Bảo vệ nesting sâu |
-| Attribute count | `jdk.xml.elementAttributeLimit` | Giới hạn attributes |
-| XML name length | `jdk.xml.maxXMLNameLimit` | Giới hạn tên XML |
+| Entity count | `jdk.xml.entityExpansionLimit` | Caps entity expansion count |
+| Total size | `jdk.xml.totalEntitySizeLimit` | Caps total replacement text |
+| General entity size | `jdk.xml.maxGeneralEntitySizeLimit` | Caps individual general entities |
+| Parameter entity size | `jdk.xml.maxParameterEntitySizeLimit` | Caps parameter entities |
+| Replacement node budget | `jdk.xml.entityReplacementLimit` | Caps replacement nodes per implementation |
+| Element nesting | `jdk.xml.maxElementDepth` | Protects against deep element nesting |
+| Attribute count | `jdk.xml.elementAttributeLimit` | Caps attributes per element |
+| XML name length | `jdk.xml.maxXMLNameLimit` | Caps XML name lengths |
 
-**Những tên trên là ví dụ về họ cấu hình JAXP; version, support, default, đơn vị, scope và API set có thể khác giữa JDK/XML providers.** Không tự assume mỗi property được mọi parser công nhận hoặc được set bằng một cách giống nhau. Cần:
+**These names are examples from the JAXP ecosystem; support, defaults, units, scopes, and setter APIs vary across JDKs and XML providers.** Never assume every parser recognizes every property or sets them identically. Always:
 
-1. Ghi rõ JDK version/vendor, parser provider.
-2. Xác định tài liệu framework cho **property names và default values** thực.
-3. Đặt **positive numeric limits** theo workload/baseline; tránh giá trị mang ý nghĩa unlimited.
-4. Chặn external DTD/entities bằng resolver/policy ngay cả khi internal DTD được dùng.
-5. Test known-small internal DTD accepted và nested/multi-reference inputs bị từ chối có kiểm soát.
-6. Xác minh memory/CPU budgets độc lập.
+1. Document exact JDK version/vendor and parser provider.
+2. Check framework documentation for **actual property names and default values**.
+3. Set **positive numeric limits** aligned with workload/baseline; avoid values meaning unlimited.
+4. Still block external DTDs/entities via resolvers and policies even when internal DTDs are allowed.
+5. Test that small legitimate internal DTDs succeed while nested/multi-reference inputs fail cleanly.
+6. Verify memory and CPU budgets independently.
 
-**Nếu business không cần DTD, không cần cố tuning tất cả knobs này: hãy từ chối DTD.**
+**If business logic does not need DTDs, do not tune all these knobs—simply forbid DTDs.**
 
-## 22. Java SAX: streaming không tự ngăn entity bombs
+## 22. Java SAX: streaming does not stop entity bombs on its own
 
-SAX phát ra events thay vì xây toàn bộ DOM tree, nên có thể tiết kiệm memory. Nhưng một SAX parser vẫn phải **đọc, phân tích và có thể expand entities** trước khi gọi callbacks.
+SAX emits events instead of building an in-memory DOM tree, saving memory. Still, a SAX parser must **read, parse, and potentially expand entities** before invoking callbacks.
 
-Policy tối thiểu:
+Minimum policy:
 
-- `SAXParserFactory` hoặc `XMLReader` được cấu hình không cho DTD nếu không cần.
-- External general/parameter entities disabled.
-- External DTD loading disabled.
-- Entity resolver deny-by-default.
-- XML processing limits theo implementation.
-- Handler giữ bounded text/attributes/element depth.
-- Parse duration/CPU/concurrency budgets.
-- Không gom toàn bộ `characters()` events vào một `StringBuilder` vô hạn.
+- Configure `SAXParserFactory` or `XMLReader` to forbid DTDs if unneeded.
+- Disable external general and parameter entities.
+- Disable external DTD loading.
+- Use a deny-by-default `EntityResolver`.
+- Enforce implementation XML processing limits.
+- Keep handler text, attributes, and element depth bounded.
+- Enforce parse duration, CPU, and concurrency budgets.
+- Never accumulate unbounded `characters()` events into a `StringBuilder`.
 
-**“Dùng SAX” không phải fix cho XEE** nếu entity expansion vẫn được bật hoặc consumer tích lũy text không giới hạn.
+**"Using SAX" is not a fix for XEE** if entity expansion stays enabled or consumers accumulate unbounded text.
 
-## 23. Java StAX: kiểm entity-replacement behavior theo provider
+## 23. Java StAX: verify entity-replacement behavior by provider
 
-Với StAX (`XMLInputFactory`), các thuộc tính thường gặp gồm:
+With StAX (`XMLInputFactory`), common properties include:
 
 ```java
 import javax.xml.stream.XMLInputFactory;
@@ -527,7 +527,7 @@ import javax.xml.stream.XMLStreamException;
 
 XMLInputFactory factory = XMLInputFactory.newFactory();
 
-// Những thuộc tính này cần được provider thực tế hỗ trợ.
+// Verify the actual provider supports these properties.
 factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
 factory.setProperty(
     "javax.xml.stream.isSupportingExternalEntities",
@@ -543,43 +543,43 @@ factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ```
 
-Chưa có phần tạo `XMLStreamReader`/loop vì snippet chỉ minh họa **điểm cấu hình**. Khi tích hợp:
+Creation of `XMLStreamReader` and the event loop are omitted because this snippet focuses on **configuration points**. When integrating:
 
-- Không nuốt `IllegalArgumentException`/unsupported property rồi parse tiếp.
-- Với parser support khác nhau, test DTD rejection ở runtime.
-- Đặt raw/decompressed byte limits trước khi reader.
-- Đặt caps cho loop events, depth, text buffers.
-- Kiểm XML namespace và attribute counts.
-- Kiểm code ở JAXB/Jakarta XML Binding hoặc thư viện wrapper có **dùng reader đã hardened** không.
+- Never swallow `IllegalArgumentException`/unsupported property errors and keep parsing.
+- Because provider support varies, test DTD rejection at runtime.
+- Enforce raw/decompressed byte limits before the reader.
+- Enforce caps on loop events, depth, and text buffers.
+- Check XML namespace and attribute counts.
+- Verify wrappers such as JAXB/Jakarta XML Binding **actually use the hardened reader**.
 
-**Không suy StAX “không xây DOM” nên CPU expansion tự an toàn.**
+**Do not assume StAX "builds no DOM" so CPU expansion is automatically safe.**
 
-## 24. Java: XSLT, SchemaFactory và external imports là các interpreter khác
+## 24. Java: XSLT, SchemaFactory, and external imports are separate interpreters
 
-Một chương trình có thể parse XML an toàn, sau đó:
+A program may parse XML safely, then pass it to:
 
-- Validate XSD bằng `SchemaFactory`.
-- Thực hiện XSLT bằng `TransformerFactory`.
-- Dùng XPath expression.
-- Thực thi XInclude.
-- Load imported/included schemas/stylesheets.
+- XSD validation via `SchemaFactory`.
+- XSLT transforms via `TransformerFactory`.
+- XPath expression evaluation.
+- XInclude processing.
+- Loading imported/included schemas or stylesheets.
 
-Các thành phần này có **external resource rules riêng**, ví dụ JAXP `ACCESS_EXTERNAL_SCHEMA`/`ACCESS_EXTERNAL_STYLESHEET` và resolver configuration.
+Each component has its **own external resource controls**, such as JAXP `ACCESS_EXTERNAL_SCHEMA`/`ACCESS_EXTERNAL_STYLESHEET` and custom resolvers.
 
-Cần kiểm:
+Verify:
 
-- Không cho user cung cấp arbitrary stylesheet/expression source nếu không được phép.
-- XSLT `document()` hoặc import/include không tự truy cập network/file tùy ý.
-- External schema access theo trusted catalog/allowlist.
-- XPath expression dùng variables/binding cho data, không nối raw user text.
-- Limits về output nodes, recursion, transformation time và memory.
-- Exceptions không expose file paths, URI tokens hoặc raw XML.
+- Users cannot supply arbitrary stylesheet or expression sources unless explicitly authorized.
+- XSLT `document()` or import/include cannot fetch arbitrary network/local files.
+- External schema loading uses a trusted catalog/allowlist.
+- XPath expressions bind data via variables instead of concatenating raw user text.
+- Output nodes, recursion, transformation time, and memory are bounded.
+- Exceptions never expose file paths, URI tokens, or raw XML.
 
-**XML entity limits chỉ bảo vệ một giai đoạn.** Tài liệu hợp lệ về entity vẫn có thể gây DoS qua transformation/recursion nếu giai đoạn tiếp theo không có quota.
+**XML entity limits protect only one stage.** An entity-safe document can still cause DoS during transformation/recursion if the next stage lacks quotas.
 
-## 25. .NET XmlReader: DTD mặc định phải được quyết định rõ
+## 25. .NET XmlReader: DTD defaults must be decided explicitly
 
-Trong .NET, `XmlReaderSettings` cho phép thiết lập chính sách:
+In .NET, `XmlReaderSettings` configures parsing policy:
 
 ```csharp
 using System;
@@ -627,60 +627,60 @@ public static class SecureXmlReader
 }
 ```
 
-### Giải thích và caveats
+### Explanation and caveats
 
-- `DtdProcessing.Prohibit` là control chủ đạo khi không cần DTD.
-- `XmlResolver = null` ngăn resolution ngoài theo API này.
-- `MaxCharactersInDocument` là **document character limit**.
-- `MaxCharactersFromEntities` ràng buộc entity expansion **nếu parser xử lý entities**.
-- **Giá trị `0` của một số giới hạn `XmlReaderSettings` thường mang nghĩa “không giới hạn”, không phải “cấm tất cả”**. Khi cho phép DTD, hãy dùng một **positive, tested limit**, đừng đặt 0 theo suy đoán.
-- `reader.Depth` khác nested entity depth; `elements` là application quota.
-- `using` bảo đảm dispose reader/stream.
+- `DtdProcessing.Prohibit` is the primary control when DTDs are unneeded.
+- `XmlResolver = null` disables external resolution in this API.
+- `MaxCharactersInDocument` caps **total document characters**.
+- `MaxCharactersFromEntities` caps entity expansion **when the parser processes entities**.
+- **A value of `0` on several `XmlReaderSettings` limits means "unlimited," not "forbid all."** Whenever DTDs are permitted, set a **positive, tested limit**, never `0` by guesswork.
+- `reader.Depth` tracks element nesting (distinct from nested entity depth); `elements` is an application quota.
+- `using` ensures the reader and stream dispose properly.
 
-Snippet chỉ đọc stream đã bounded. Một API thực cần AuthN/AuthZ, cancellation/timeout chiến lược, CORS/errors, collection limits và xác minh .NET runtime version.
+This snippet reads only a bounded byte array. A real API also requires AuthN/AuthZ, cancellation/timeouts, error mapping, collection bounds, and verification on your target .NET runtime version.
 
-## 26. .NET khi có DTD hợp lệ: Parse không đồng nghĩa tự an toàn
+## 26. .NET when DTDs are legitimate: `Parse` is not automatically safe
 
-Nếu business yêu cầu internal DTD, có thể cân nhắc:
+If business logic requires internal DTDs:
 
 ```csharp
 var settings = new XmlReaderSettings
 {
     DtdProcessing = DtdProcessing.Parse,
-    XmlResolver = null,                  // Không fetch external resources
+    XmlResolver = null,                  // Never fetch external resources
     MaxCharactersFromEntities = 4_096,  // Positive expansion quota
     MaxCharactersInDocument = 65_536
 };
 ```
 
-Nhưng **đây là một profile nới quyền** so với `Prohibit`, không phải khuyến nghị chung. Cần test:
+However, **this is a relaxed profile** compared to `Prohibit`, not a general recommendation. Test:
 
-1. Internal DTD/entity references được phép đúng mức.
-2. External DTD/entities không load được.
-3. Entity amplification vượt quota bị từ chối.
-4. Kết hợp predefined/numeric references vẫn đúng nghiệp vụ.
-5. Parser limits hoạt động trên đúng .NET version.
-6. Source XML có độ sâu/nodes/text fields vẫn trong budget.
-7. Downstream XML processing không tạo expansion lần hai.
+1. Legitimate internal DTD/entity references work within limits.
+2. External DTDs/entities cannot be loaded.
+3. Entity amplification past the quota is rejected.
+4. Combined predefined and numeric references match business behavior.
+5. Parser limits take effect on the exact .NET version.
+6. Source XML depth, node counts, and text fields stay within budget.
+7. Downstream XML processing does not trigger a second expansion.
 
-Trong ứng dụng mới, thường đơn giản và an toàn hơn nếu **đổi data contract để không yêu cầu DTD**.
+For new applications, it is almost always simpler and safer to **redesign the data contract so DTDs are unnecessary**.
 
-## 27. .NET XmlDocument, LINQ to XML và XML serializer
+## 27. .NET `XmlDocument`, LINQ to XML, and `XmlSerializer`
 
-Lưu ý: Nếu wrapper tải XML **trước** khi kiểm quota, cấu hình đúng ở lớp gọi sau có thể đã quá muộn.
+Note: If a wrapper loads XML **before** quotas are attached, configuring a hardened reader later is too late.
 
-- Với `XmlDocument`, dùng `Load(XmlReader)` đã được hardened, không dựa vào default resolver.
-- Với `XDocument`/LINQ to XML, cân nhắc `XDocument.Load(XmlReader)` khi cần áp reader settings.
-- Với `XmlSerializer`, cung cấp reader/stream đã được giới hạn theo semantics phiên bản.
-- Với `XPathDocument`, `XslCompiledTransform` và resolver, cấu hình external access và transformation budget riêng.
-- Với ASP.NET Core, request size limit nên nằm **trước parser**; reverse proxy cũng có cap.
-- Đo memory allocation của DOM builders, không chỉ `MaxCharactersFromEntities`.
+- For `XmlDocument`, use `Load(XmlReader)` with a hardened reader rather than relying on default resolvers.
+- For `XDocument`/LINQ to XML, use `XDocument.Load(XmlReader)` when reader settings must be enforced.
+- For `XmlSerializer`, supply a bounded reader/stream per version semantics.
+- For `XPathDocument`, `XslCompiledTransform`, and resolvers, restrict external access and transformation budgets independently.
+- In ASP.NET Core, request size limits belong **before the parser**; reverse proxies also impose caps.
+- Measure DOM builder allocations, not just `MaxCharactersFromEntities`.
 
-**Một hardened reader là boundary hữu ích nếu tất cả code paths đều sử dụng đúng reader đó.**
+**A hardened reader helps only if every code path actually uses that reader.**
 
-## 28. Python: defusedxml cho dữ liệu XML chưa tin cậy
+## 28. Python: `defusedxml` for untrusted XML data
 
-Với Python, `defusedxml` cung cấp các wrappers nhằm chặn những rủi ro XML entity/DTD/external references. Ví dụ:
+In Python, `defusedxml` provides wrappers designed to block XML entity/DTD/external-reference risks. Example:
 
 ```python
 from defusedxml import ElementTree as SafeET
@@ -710,40 +710,40 @@ def parse_untrusted_xml(raw: bytes):
         DTDForbidden, EntitiesForbidden,
         ExternalReferenceForbidden, ParseError
     ) as exc:
-        # Giữ message client trung tính; log class/route ID.
+        # Keep client error neutral; log class/route ID internally.
         raise ValueError("INVALID_XML") from exc
 ```
 
-### Ý nghĩa
+### Meaning
 
-- `forbid_dtd=True`: policy không chấp nhận DOCTYPE/DTD.
-- `forbid_entities=True`: không chấp nhận custom entity declarations.
-- `forbid_external=True`: không cho external references.
-- Raw size cap: budget riêng trước parsing.
-- Exception handling: không trả raw parser error details cho client.
+- `forbid_dtd=True`: policy rejects DOCTYPE/DTD.
+- `forbid_entities=True`: rejects custom entity declarations.
+- `forbid_external=True`: blocks external references.
+- Raw size cap: independent budget before parsing.
+- Exception handling: avoids exposing raw parser details to clients.
 
-**Không nhầm `defusedxml` với giới hạn mọi loại XML DoS**. Vẫn cần depth/nodes, upstream decompression budgets, timeout/concurrency và memory isolation; bảo vệ tùy module/API/version cụ thể.
+**Do not mistake `defusedxml` for protection against every XML DoS.** You still need depth/node caps, upstream decompression budgets, timeouts/concurrency caps, and memory isolation; protections vary by specific module, API, and version.
 
-## 29. Python standard library: không suy mọi XML API tương đương
+## 29. Python standard library: do not assume all XML APIs behave identically
 
-Các module như `xml.etree.ElementTree`, `xml.dom.minidom`, `xml.sax`, `xml.parsers.expat` và các thư viện ngoài có cách xử lý DTD/entity khác nhau theo phiên bản Python, Expat và cấu hình.
+`xml.etree.ElementTree`, `xml.dom.minidom`, `xml.sax`, `xml.parsers.expat`, and third-party libraries handle DTDs and entities differently across Python, Expat, and configuration versions.
 
-Những nguyên tắc cần giữ:
+Rules to uphold:
 
-- Chọn parser **explicitly phù hợp untrusted input**; không dựa vào một phát biểu chung “Python XML an toàn”.
-- Không bật external entity callbacks/resolvers tùy tiện.
-- Không nhận custom entities hoặc arbitrary DTD nếu nghiệp vụ không cần.
-- Giới hạn bytes trước parse.
-- Giới hạn document depth/nodes/text và concurrency.
-- Không parse lại cùng raw XML qua parser khác thiếu protection.
-- Không gọi `eval`/dynamic template/SQL code trên giá trị trích từ XML.
-- Re-test khi nâng Python, Expat, XML libraries.
+- Choose a parser **explicitly suited for untrusted input**; never rely on a blanket claim that "Python XML is safe."
+- Never enable arbitrary external entity callbacks or resolvers.
+- Reject custom entities and arbitrary DTDs unless required by business logic.
+- Cap raw bytes before parsing.
+- Cap document depth, nodes, text, and concurrency.
+- Never re-parse the same raw XML through a second unprotected parser.
+- Never pass extracted XML values to `eval`, dynamic templates, or raw SQL.
+- Re-test whenever upgrading Python, Expat, or XML libraries.
 
-**Sử dụng wrapper an toàn được kiểm chứng cho các API cần thiết**, không thêm một regex chặn từ khóa rồi coi là đủ.
+**Use verified safe wrappers for required APIs**, rather than writing keyword regex filters and calling it done.
 
-## 30. Python lxml/libxml2: kiểm options theo đúng ngữ nghĩa
+## 30. Python `lxml`/libxml2: verify options by exact semantics
 
-Ví dụ cấu hình lxml ở một đường xử lý **không có nhu cầu DTD/entity resolution**:
+Example `lxml` configuration for a path **requiring no DTD/entity resolution**:
 
 ```python
 from io import BytesIO
@@ -762,41 +762,41 @@ def parse_lxml_limited(raw: bytes):
     )
     root = etree.parse(BytesIO(raw), parser)
 
-    # Reject tài liệu khai báo DOCTYPE theo policy ứng dụng.
+    # Reject documents declaring DOCTYPE per application policy.
     if root.docinfo.doctype:
         raise ValueError("DTD_NOT_ALLOWED")
 
     return root
 ```
 
-**Giới hạn quan trọng:** `root.docinfo.doctype` chỉ được kiểm **sau khi parser đã đọc XML**. Vì thế đoạn này **không phải chứng minh rằng mọi DTD/parameter entity được từ chối trước processing**. Với untrusted XML cần policy tuyệt đối “no DTD before parse”, nên dùng một API/implementation có khả năng **forbid DTD trong parsing** (ví dụ defusedxml) hoặc một pre-validator/streaming parser đã được kiểm và bounded. Không xem `no_network=True` là đủ chống internal entity amplification.
+**Critical limitation:** `root.docinfo.doctype` is checked **after the parser has already read the XML**. Thus this snippet **does not prove every DTD/parameter entity is rejected prior to processing**. For untrusted XML requiring strict "no DTD before parse," use an API/implementation able to **forbid DTDs during parsing** (such as `defusedxml`) or a tested, bounded pre-validator/streaming parser. Never rely on `no_network=True` as sufficient against internal entity amplification.
 
-### Các options cần chú ý
+### Options to pay attention to
 
-- `resolve_entities=False` ngăn thay thế entity references theo cấu hình đó, nhưng không phải mọi xử lý DTD đều biến mất.
-- `load_dtd=False` không chủ động load DTD bên ngoài; cần test external resolution behavior theo version.
-- `no_network=True` chặn network loading theo libxml2 path, **không đồng nghĩa cấm local files ở mọi trường hợp**.
-- `huge_tree=False` giữ các parser safety limits mà large-tree mode có thể nới.
-- `recover=False` không biến malformed XML thành cây “đã sửa” không được kiểm.
+- `resolve_entities=False` disables entity reference substitution under that config, but does not eliminate all DTD parsing.
+- `load_dtd=False` avoids actively loading external DTDs; verify exact external resolution behavior for your version.
+- `no_network=True` blocks network fetching in libxml2 paths, **not necessarily all local file accesses**.
+- `huge_tree=False` retains parser safety limits that large-tree mode relaxes.
+- `recover=False` prevents turning malformed XML into a "repaired" unvalidated tree.
 
-**Đối chiếu với bài test gồm internal/external entity cases và môi trường lxml/libxml2 đúng phiên bản.**
+**Validate with tests covering internal/external entity cases on your exact `lxml`/libxml2 version.**
 
-## 31. Go `encoding/xml`: không tự triển khai DTD-based entities
+## 31. Go `encoding/xml`: do not build custom DTD-based entity resolution
 
-Trong Go standard library, `encoding/xml` không hoạt động như XML DTD-capable general-entity processor đầy đủ. `xml.Decoder` có một bảng predefined entities và có thể được cấu hình thêm entity mappings bằng `Decoder.Entity`. Vì thế:
+In Go's standard library, `encoding/xml` is not a full DTD-capable general-entity processor. `xml.Decoder` holds a predefined entity table and accepts custom mappings via `Decoder.Entity`. Therefore:
 
-- Không tự đưa entity declarations từ untrusted document vào `Decoder.Entity`.
-- Giữ `Strict` phù hợp với XML input yêu cầu.
-- Xem entity declarations/DTD là unsupported hoặc explicitly rejected theo application policy.
-- Giới hạn raw bytes, element depth, node count, attribute count và total character data.
-- Không dựa vào việc thư viện mặc định không expand custom DTD để bỏ qua DoS từ XML rất lớn.
-- Kiểm parser khác được gọi sau `encoding/xml`, như SOAP adapters, libxml wrappers hoặc XSLT processors.
+- Never populate `Decoder.Entity` from untrusted documents.
+- Keep `Strict` appropriate for required XML syntax.
+- Treat entity declarations/DTDs as unsupported or explicitly rejected per application policy.
+- Cap raw bytes, element depth, node counts, attribute counts, and total character data.
+- Never rely on default non-expansion of custom DTDs as an excuse to ignore DoS from huge XML payloads.
+- Inspect downstream XML consumers called after `encoding/xml`, such as SOAP adapters, libxml wrappers, or XSLT processors.
 
-**Nói “Go không bị XML entity expansion” là quá rộng** nếu hệ thống còn dùng thư viện khác, tự xây entity resolver hoặc xử lý XML qua tool ngoài.
+**Saying "Go is immune to XML entity expansion" is too broad** if your system invokes other libraries, implements custom entity resolvers, or delegates XML to external tools.
 
-## 32. Go: một parser loop có raw bytes/depth/node budgets
+## 32. Go: a parser loop enforcing raw byte, depth, and node budgets
 
-Ví dụ dưới đây không xử lý business schema; nó minh họa các hạn mức áp **trong lúc đọc tokens**.
+The example below omits business schema logic to highlight limits enforced **while streaming tokens**.
 
 ```go
 package xmlsafe
@@ -830,7 +830,7 @@ func ValidateXML(r io.Reader) error {
 
     decoder := xml.NewDecoder(bytes.NewReader(raw))
     decoder.Strict = true
-    // Không định nghĩa decoder.Entity từ untrusted input.
+    // Never define decoder.Entity from untrusted input.
 
     depth, elements, textBytes := 0, 0, 0
     for {
@@ -844,8 +844,8 @@ func ValidateXML(r io.Reader) error {
 
         switch x := token.(type) {
         case xml.Directive:
-            // Không chấp nhận DOCTYPE/DTD; ở policy này
-            // cũng từ chối mọi Directive khác.
+            // Disallow DOCTYPE/DTD; this policy also
+            // rejects any other xml.Directive.
             return ErrDTD
         case xml.StartElement:
             depth++
@@ -873,57 +873,57 @@ func ValidateXML(r io.Reader) error {
 }
 ```
 
-### Ý nghĩa và giới hạn
+### Meaning and limitations
 
-- `LimitReader` + `ReadAll` giới hạn số bytes được đưa vào parser; đây là ví dụ input nhỏ, không dành cho huge documents.
-- Reject `xml.Directive` khi xuất hiện, kể cả DOCTYPE; policy có thể nghiêm hơn yêu cầu nghiệp vụ.
-- Counts elements, attributes và text chunks trong token stream.
-- `MaxTextBytes` ở đây đếm **UTF-8 byte representation của decoded character data** được `encoding/xml` trả trong `xml.CharData`, không phải quota entity của một DTD-enabled parser.
-- Chuỗi tên/attribute values và memory allocation vẫn có thể cần budgets riêng; đặc biệt nếu nguồn XML lớn hoặc schema phức tạp.
-- Runtime memory/CPU/concurrency limits là lớp phòng vệ tiếp theo.
+- `LimitReader` + `ReadAll` caps bytes fed to the parser; this example is for small inputs, not huge documents.
+- Rejecting `xml.Directive` blocks `DOCTYPE` (and other directives, which may be stricter than some business schemas require).
+- Counts elements, attributes, and text chunks across the token stream.
+- Here `MaxTextBytes` counts **UTF-8 bytes of decoded character data** returned in `xml.CharData`, not an entity quota of a DTD-enabled parser.
+- Element/attribute names, attribute values, and memory allocations may still need dedicated budgets, especially for larger XML or complex schemas.
+- Runtime memory/CPU/concurrency limits provide the next defense layer.
 
-**Không gọi đây là bộ lọc XML tổng quát hoàn chỉnh**. Chọn streaming decoder, strict business schema và review mọi XML consumer downstream.
+**Do not call this a complete universal XML filter.** Pair streaming decoding with strict business schemas and audit all downstream XML consumers.
 
-## 33. Go XML streaming không có nghĩa memory usage bằng không
+## 33. Go XML streaming does not mean zero memory usage
 
-Một chương trình dùng `xml.Decoder.Token()` có thể vẫn:
+A program using `xml.Decoder.Token()` can still:
 
-- `io.ReadAll` toàn bộ request.
-- Tích lũy `CharData` vào `strings.Builder` vô hạn.
-- Xây map/slice mọi element.
-- Cấp phát object/struct cho mỗi record mà không bound.
-- Gửi dữ liệu đã parse vào parser khác hỗ trợ DTD.
-- Serialize kết quả đầu ra lớn.
-- Chạy hàng nghìn decoders đồng thời.
+- `io.ReadAll` the entire request first.
+- Accumulate `CharData` into an unbounded `strings.Builder`.
+- Append every element into an unbounded map or slice.
+- Allocate structs for every record without caps.
+- Pass parsed data into a second DTD-enabled parser.
+- Serialize huge output responses.
+- Run thousands of decoders concurrently.
 
-Nếu tài liệu nghiệp vụ lớn, dùng **bounded streaming source**, kiểm message size ở HTTP server/proxy và xây giới hạn ngay trong event consumer. Không mở stream với "unlimited body" chỉ vì không dùng DOM.
+For legitimately large documents, read from a **bounded streaming source**, enforce message caps at the HTTP server/proxy, and enforce limits inside the event consumer. Never open an "unlimited body" stream just because you avoided DOM.
 
-## 34. Node.js: không có một cài đặt XML entity chung cho mọi package
+## 34. Node.js: no single XML entity setting applies to every package
 
-Một ứng dụng Node có thể dùng các XML libraries/serializers rất khác nhau: SAX-style parsers, DOM parsers, JSON-to-XML converters, SOAP clients và native libxml bindings.
+Node applications use widely differing XML packages: SAX parsers, DOM parsers, JSON-to-XML converters, SOAP clients, and native libxml bindings.
 
-Không thể nói “Node.js mặc định chặn entity expansion” cho tất cả.
+You cannot claim "Node.js blocks entity expansion by default" across all packages.
 
-Quy trình lựa chọn parser:
+Parser selection process:
 
-1. Ghi package name, version, dependency tree và native library nếu có.
-2. Xem package **có hỗ trợ DTD/custom entities/external resolver** không.
-3. Nếu có, tìm cách **forbid DTD before expansion**.
-4. Nếu package không có knob đó, cân nhắc parser khác thay vì regex-only defense.
-5. Có request raw/decompressed byte cap tại web server.
-6. Có business schema/element/attribute/depth limits.
-7. Test small internal DTD, external reference và malformed XML trên cùng version.
-8. Đảm bảo parser không tự load network/file từ code path khác.
-9. Kiểm lỗi/parser exception không echo raw XML vào response/log.
-10. Theo dõi upstream parser/library security updates.
+1. Record package name, version, transitive dependencies, and native bindings.
+2. Check whether the package **supports DTDs, custom entities, or external resolvers**.
+3. If so, find how to **forbid DTDs before expansion**.
+4. If the package lacks such controls, switch parsers instead of relying on regex guards.
+5. Enforce raw/decompressed byte caps at the web server.
+6. Enforce business schema, element, attribute, and depth limits.
+7. Test small internal DTDs, external references, and malformed XML on the exact version.
+8. Verify no secondary code path fetches network/file resources.
+9. Ensure parser exceptions never echo raw XML into responses or logs.
+10. Track upstream parser/library security updates.
 
-Các tùy chọn mang tên `processEntities` hoặc `resolveEntities` ở một thư viện **không bảo đảm semantics giống thư viện khác**. Phải test thực tế.
+Options named `processEntities` or `resolveEntities` in one library **do not guarantee identical semantics in another**. Test actual behavior.
 
-## 35. Node/Express: body limits phải xảy ra trước parser
+## 35. Node/Express: body limits must execute before the parser
 
-Một route XML chỉ nên nhận bytes đã bounded, không auto-parse XML bằng middleware không rõ cấu hình.
+An XML route should accept only bounded bytes rather than auto-parsing XML via unconfigured middleware.
 
-Ví dụ architectural skeleton:
+Architectural skeleton example:
 
 ```javascript
 import express from "express";
@@ -947,13 +947,13 @@ export function makeXmlApp(secureXmlParser) {
       }
 
       try {
-        // secureXmlParser phải có policy no-DTD/XXE và
-        // XML complexity limits được chứng minh riêng.
+        // secureXmlParser must enforce no-DTD/XXE policy and
+        // independently verified XML complexity limits.
         const record = secureXmlParser(raw);
         return res.json({ code: "OK", recordId: record.id });
       } catch (error) {
-        // Parser thật phải cung cấp typed, server-owned error codes.
-        // Không phân loại lỗi lập trình/IO bất ngờ thành input 400.
+        // Real parser must emit typed, server-owned error codes.
+        // Never map unexpected programming/IO bugs to client 400.
         const clientErrors = new Set([
           "INVALID_XML", "DTD_NOT_ALLOWED", "XML_LIMIT_EXCEEDED"
         ]);
@@ -982,23 +982,23 @@ export function makeXmlApp(secureXmlParser) {
 }
 ```
 
-### Mẫu này cố tình không gán tên parser package
+### This pattern intentionally leaves the parser package unnamed
 
-Điểm quan trọng là **interface** `secureXmlParser`:
+What matters is the `secureXmlParser` **interface**:
 
-- Nhận only bounded bytes.
-- Từ chối DOCTYPE/DTD theo policy.
-- Không resolve external resources.
-- Từ chối XML quá depth/nodes/text budgets.
-- Trả object có schema đã validate.
-- Không trả/ghi raw parser error details.
-- Không gọi arbitrary network/filesystem/tool theo nội dung XML.
+- Accepts only bounded bytes.
+- Rejects DOCTYPE/DTD per policy.
+- Never resolves external resources.
+- Rejects XML exceeding depth, node, or text budgets.
+- Returns an object validated against schema.
+- Never returns or logs raw parser error details.
+- Never triggers arbitrary network, filesystem, or tool calls from XML content.
 
-**Express raw parser không có trách nhiệm phòng chống entity expansion**; ứng dụng phải kiểm parser riêng. `inflate:false` làm từ chối compressed request theo middleware semantics, nhưng edge/proxy vẫn có thể decompress trước; cấu hình nhiều tầng phải được test.
+**Express's raw parser is not responsible for stopping entity expansion**; the app must test the XML parser directly. `inflate: false` rejects compressed requests per middleware semantics, though edge/proxies might decompress upstream; test across all layers.
 
-## 36. Node: có nên tự tìm `<!DOCTYPE` bằng regex?
+## 36. Node: should you scan for `<!DOCTYPE` with regex?
 
-Một pattern thường thấy:
+A common pattern:
 
 ```javascript
 if (xmlText.includes("<!DOCTYPE")) {
@@ -1006,52 +1006,52 @@ if (xmlText.includes("<!DOCTYPE")) {
 }
 ```
 
-Nó có thể hữu ích như **tín hiệu sớm trong một profile xác định**, nhưng không nên là **kiểm soát duy nhất** vì:
+It can serve as an **early signal in a narrow profile**, but must never be the **sole control** because:
 
-- Parser có thể áp encoding khác.
-- Case/whitespace/byte representation có thể gây sai lệch.
-- Comment/CDATA có thể chứa text giống DOCTYPE nhưng không có DTD.
-- XML declaration và XML parsing rules có ngữ nghĩa riêng.
-- Có thể có dữ liệu bị decode/normalize lại sau check.
-- Chính công đoạn chuyển bytes sang string có thể tăng memory.
-- Parser downstream vẫn có thể bật external resolution.
+- Parsers can interpret different character encodings.
+- Case, whitespace, or byte representations can evade simple checks.
+- Comments or CDATA blocks can contain `<!DOCTYPE`-like text without a DTD.
+- XML declarations and parsing rules have specialized grammar semantics.
+- Downstream layers may decode or normalize again after the check.
+- Converting bytes to strings just to scan can itself spike memory.
+- Downstream parsers could still enable external resolution.
 
-**Chính XML parser phải enforce DTD policy**; nếu chưa thể chứng minh, chọn parser cho phép kiểm soát hoặc từ chối XML feature.
+**The XML parser itself must enforce the DTD policy**; if that cannot be proven, pick a parser with explicit controls or disable the XML feature.
 
-## 37. libxml2: tránh các tùy chọn mở rộng quyền xử lý entity
+## 37. libxml2: avoid flags that expand entity handling privileges
 
-Trong hệ sinh thái libxml2, có các options ảnh hưởng đến resource usage và entity behavior:
+In the libxml2 ecosystem, flags directly impact resource usage and entity behavior:
 
-- `XML_PARSE_NOENT`: yêu cầu **thay thế entity references**, có thể mở rộng attack surface với untrusted XML.
-- `XML_PARSE_DTDLOAD`: yêu cầu load external DTD.
-- `XML_PARSE_DTDVALID`: liên quan validation DTD và có thể load resources.
-- `XML_PARSE_NONET`: chặn network fetching ở những đường hỗ trợ; **không phải policy chống mọi local file access**.
-- `XML_PARSE_HUGE`: nới các safety limits dành cho văn bản/cấu trúc rất lớn.
+- `XML_PARSE_NOENT`: instructs the parser to **substitute entity references**, expanding attack surface on untrusted XML.
+- `XML_PARSE_DTDLOAD`: loads external DTDs.
+- `XML_PARSE_DTDVALID`: validates against the DTD and can load external resources.
+- `XML_PARSE_NONET`: blocks network fetching on supported paths; **not a complete policy against all local file access**.
+- `XML_PARSE_HUGE`: relaxes safety caps meant for huge documents/trees.
 
-**Không bật `NOENT`, `DTDLOAD` hoặc `HUGE` chỉ để parse được tệp chưa tin cậy**, và không coi `NONET` là một giải pháp độc lập cho internal entity bombs.
+**Never enable `NOENT`, `DTDLOAD`, or `HUGE` just to parse untrusted files**, and never treat `NONET` as a standalone defense against internal entity bombs.
 
-Parser defaults, network callbacks, catalogs và options có thể đổi theo phiên bản libxml2. Nếu business cần DTD, phải tạo resource policy nghiêm, hạn source URI, budgets và test.
+Parser defaults, network callbacks, catalogs, and flags change across libxml2 versions. If business logic needs DTDs, build strict resource policies, URI allowlists, and budgets, and test them.
 
-## 38. PHP DOMDocument/XMLReader: không dùng mẹo deprecated làm lá chắn
+## 38. PHP DOMDocument/XMLReader: do not rely on deprecated tricks as shields
 
-Trong PHP, DOM/XMLReader thường dựa vào libxml. Các điểm cần review:
+In PHP, DOM/XMLReader typically wraps libxml. Review:
 
-- `DOMDocument::loadXML`/`load` options.
-- `DOMDocument::resolveExternals` và `substituteEntities`.
-- `XMLReader` parser properties cho DTD loading/entity substitution/validation.
-- `LIBXML_NONET`, `LIBXML_NOENT`, `LIBXML_DTDLOAD`, `LIBXML_PARSEHUGE` và version-specific behavior.
-- External resource load qua XSLT/XInclude/other library.
-- HTTP upload/decompressed byte cap.
-- Parser error handling, memory/time limits.
-- Output serialization và document node budgets.
+- `DOMDocument::loadXML`/`load` flags.
+- `DOMDocument::resolveExternals` and `substituteEntities`.
+- `XMLReader` parser properties for DTD loading, entity substitution, and validation.
+- `LIBXML_NONET`, `LIBXML_NOENT`, `LIBXML_DTDLOAD`, `LIBXML_PARSEHUGE`, and version-specific behavior.
+- External resource loads through XSLT, XInclude, or other libraries.
+- HTTP upload and decompressed byte caps.
+- Parser error handling, memory limits, and execution time limits.
+- Output serialization and document node budgets.
 
-**Không xây giải pháp mới dựa trên `libxml_disable_entity_loader` như một “magic switch”**; API này đã bị deprecate trong PHP 8+ và behavior khác nhau giữa phiên bản. Dùng parser-level configuration/secure library được kiểm trên runtime thật.
+**Never build new defenses around `libxml_disable_entity_loader` as a "magic switch"**; it was deprecated in PHP 8+ and behavior varies across versions. Use explicit parser configuration/safe libraries verified on the live runtime.
 
-Một XML parser chỉ có `LIBXML_NONET` **không được mặc định xem là chặn DTD/internal expansion**.
+An XML parser configured with only `LIBXML_NONET` **must not be assumed to block DTDs or internal expansion**.
 
-## 39. SOAP và XML web services: kiểm cả transport lẫn XML stack
+## 39. SOAP and XML web services: check both transport and XML stacks
 
-SOAP/WS-* có thể cần XML nhiều layers:
+SOAP/WS-* stacks often parse XML across multiple layers:
 
 ```text
 HTTP/SOAP request
@@ -1063,50 +1063,50 @@ HTTP/SOAP request
   → SOAP response serializer
 ```
 
-Có thể có nhiều parser/deserializers, không chỉ một.
+Multiple parsers/deserializers may run, not just one.
 
-Tối thiểu:
+Minimum safeguards:
 
-- Giới hạn HTTP bytes/decompressed bytes.
-- Chặn custom DTD/external entities nếu protocol không yêu cầu.
-- Strict SOAP schema và envelope size.
-- Bound header count, body depth, attachment size, MIME parts.
-- Không auto-resolve external schemas/imports.
-- Timeouts và concurrency quotas cho endpoint.
-- Không log raw envelope có credentials/PII.
-- Kiểm parser ở **cả inbound/outbound transformations**.
-- Đánh giá XML signature/canonicalization cost nếu dịch vụ dùng WS-Security.
+- Cap HTTP bytes and decompressed bytes.
+- Disable custom DTDs/external entities unless required by protocol.
+- Enforce strict SOAP schemas and envelope sizes.
+- Cap header counts, body depth, attachment sizes, and MIME parts.
+- Never auto-resolve external schemas or imports.
+- Enforce timeouts and concurrency quotas on endpoints.
+- Never log raw envelopes containing credentials or PII.
+- Inspect parsers on **both inbound and outbound transformations**.
+- Assess XML signature/canonicalization cost if using WS-Security.
 
-**Một SOAP library “thường an toàn” vẫn cần xác minh defaults và các tùy chọn triển khai theo version**.
+**Even a "normally safe" SOAP library must have its version-specific defaults and options verified.**
 
-## 40. SAML và XML signatures: giữ an toàn mà không phá giao thức
+## 40. SAML and XML signatures: stay safe without breaking protocols
 
-SAML hoặc các giao thức ký XML có yêu cầu canonicalization/signature verification phức tạp. Đừng sửa tài liệu đã ký tùy tiện trước khi verify:
+SAML and signed XML protocols rely on complex canonicalization and signature verification. Never alter signed documents carelessly before verification:
 
-- DTD có cần trong profile thực không?
-- Signature verification đang diễn ra ở đâu?
-- Có dùng canonicalization transforms hoặc external references không?
-- Signed assertion có bị attacker wrap/đổi object được dùng sau verify không?
-- Parser và signature library có kiểm cùng một cây/document scope không?
-- Giới hạn signature transforms, references, nodes và processing time?
-- Có object-level validation của audience/issuer/recipient/time?
-- Metadata fetch/cert trust có policy và caching bounded?
+- Does the actual profile require DTDs?
+- Where does signature verification occur?
+- Are canonicalization transforms or external references allowed?
+- Can an attacker wrap or substitute the signed assertion object used after verification?
+- Do the parser and signature library inspect the exact same document/tree scope?
+- Are signature transforms, references, nodes, and processing time bounded?
+- Is object-level validation enforced on audience, issuer, recipient, and timestamps?
+- Are metadata fetches and certificate trust governed by policies and bounded caches?
 
-**XML entity limit là cần thiết nhưng không đủ** cho authentication protocols có XML signatures. Việc chặn DTD phải kết hợp thử nghiệm tương thích với giao thức; không tự nới toàn bộ entity budget để “sửa” lỗi integration.
+**XML entity limits are necessary but insufficient** for XML-signed authentication protocols. Test DTD rejection against protocol compatibility; never loosen entity budgets globally to "fix" an integration error.
 
-## 41. XInclude và XSLT không phải XML entity, nhưng dễ bị bỏ sót
+## 41. XInclude and XSLT are not XML entities, yet are easily missed
 
-Ngay cả khi custom entities bị cấm:
+Even when custom entities are prohibited:
 
-- XInclude có thể đưa nội dung từ tài nguyên khác vào XML document.
-- XSLT có thể import/include stylesheet và trong một số engines gọi đến external documents.
-- XPath selectors có thể gây tốn CPU trên tree lớn.
-- XML Schema imports có thể đòi resolve external URIs.
-- Application custom code có thể đọc `href` rồi fetch URL.
+- XInclude can pull external content into an XML document.
+- XSLT can import/include stylesheets and in some engines fetch external documents.
+- XPath selectors can burn CPU across large trees.
+- XML Schema imports can trigger external URI resolution.
+- Application code might read an `href` attribute and fetch a URL.
 
-**Đừng gọi những rủi ro này đều là XEE**. Chúng là **related interpreter/resource-boundary risks** cần guardrails riêng.
+**Do not lump all these under XEE.** They are **related interpreter/resource-boundary risks** requiring their own guardrails.
 
-Bộ kiểm tổng hợp:
+Combined control stack:
 
 ```text
 XML input:
@@ -1124,60 +1124,60 @@ Application sinks:
   HTML contextual encoding
 ```
 
-## 42. XML Schema validation cũng có thể tốn tài nguyên
+## 42. XML Schema validation can also consume heavy resources
 
-Một sai lầm là “sau parser tôi sẽ validate XSD nên XML xấu không nguy hiểm”. XML parser thường phải xử lý nhiều nội dung **trước khi schema validation**.
+A common fallacy is "I validate with XSD after parsing, so bad XML is harmless." XML parsers must already process significant content **before schema validation begins**.
 
-Ngoài ra:
+Furthermore:
 
-- XSD imports/includes có external resolution rules.
-- Schema compilation có cost lớn và nên dùng trusted/cached schema khi thích hợp.
-- Validation trên DOM lớn có thể tăng memory.
-- Repeated invalid requests có thể gây CPU amplification.
-- Detailed validation errors có thể tạo logs lớn hoặc echo PII.
-- Recursive schema/content models cần parser/validator limits riêng.
+- XSD imports/includes involve external resolution rules.
+- Schema compilation is expensive and should use trusted/cached schemas where appropriate.
+- Validating over a large DOM spikes memory.
+- Repeated invalid requests cause CPU amplification.
+- Detailed validation error lists can bloat logs or echo PII.
+- Recursive schema content models need parser/validator limits.
 
-**Giới hạn input và parser phải áp trước hoặc trong quá trình xử lý**, không đợi XSD quyết định nội dung hợp lệ.
+**Enforce input and parser limits before or during parsing**, never waiting for XSD to reject invalid content.
 
-## 43. DTD catalog/allowlist trong hệ thống legacy
+## 43. DTD catalogs/allowlists in legacy systems
 
-Một số legacy systems không thể bỏ DTD ngay. Có thể dùng **trusted local catalog** để ánh xạ known public/system identifiers sang tài nguyên đã đóng gói, thay vì cho fetch arbitrary URL.
+Legacy systems that cannot drop DTDs immediately can use a **trusted local catalog** mapping known public/system identifiers to packaged local assets instead of fetching arbitrary URLs.
 
-Cần ràng buộc:
+Constraints required:
 
-1. Danh sách DTD IDs cố định do server sở hữu.
-2. Không nhận tùy ý `SYSTEM "file://..."` hoặc network URIs.
-3. External resolver chỉ cấp resources trong allowlist.
-4. DTD files có version/hash và review.
-5. Entity expansion count/size budgets vẫn áp.
-6. Cả parameter và general entity handling được test.
-7. Tối đa số lần include/import, độ sâu và thời gian.
-8. Không cấp quyền filesystem rộng cho parser.
-9. Có regression tests và migration plan để giảm DTD dependence.
+1. Server-owned fixed list of allowed DTD IDs.
+2. Reject arbitrary `SYSTEM "file://..."` or network URIs.
+3. External resolvers serve only allowlisted local resources.
+4. DTD files are versioned, hashed, and reviewed.
+5. Entity expansion count and size budgets still apply.
+6. Both parameter and general entity handling are tested.
+7. Cap max includes/imports, depth, and parse time.
+8. Never grant broad filesystem permissions to the parser.
+9. Maintain regression tests and a migration plan to retire DTD dependency.
 
-**Local catalog hạn chế external resolution, không tự bảo đảm nội dung DTD an toàn hay entity expansion bounded**.
+**A local catalog restricts external resolution; it does not automatically guarantee safe DTD content or bounded entity expansion.**
 
-## 44. Kết quả XML đã parse vẫn phải được validate nghiệp vụ
+## 44. Parsed XML results still require business validation
 
-Một XML document hoàn toàn hợp lệ và không có DTD vẫn có thể chứa:
+A completely valid XML document with zero DTDs can still contain:
 
-- Quá nhiều invoice lines.
-- Tên file/path không hợp lệ.
-- URL tới private network.
-- Query filter hoặc XPath fragments.
-- HTML-rich text sẽ được render trên web.
-- Tên người dùng/tenant ID ngoài quyền.
-- Giá trị quá dài cho database field.
-- Metadata ảnh hưởng logging/CSV.
-- Text chứa prompt injection hướng agent.
+- Too many invoice line items.
+- Invalid file names or paths.
+- Private-network URLs.
+- Query filters or XPath fragments.
+- Rich HTML destined for web rendering.
+- Unauthorized user IDs or tenant IDs.
+- Strings too long for database columns.
+- Metadata affecting logging or CSV exports.
+- Prompt injection text targeting an AI agent.
 
-Do đó **XML entity limit** là một kiểm soát **availability của parser**, không thay input validation, AuthZ, output encoding và safe interpreter APIs ở downstream.
+Thus **XML entity limits protect parser availability**, not replacing input validation, AuthZ, output encoding, or safe downstream interpreter APIs.
 
-## 45. Kết hợp parser và service-level resource budgets
+## 45. Combining parser limits with service-level resource budgets
 
-Một request có thể chỉ dùng 50 MiB peak memory, nhưng 100 requests đồng thời có thể tiêu tốn nhiều GiB.
+One request may peak at 50 MiB, while 100 concurrent requests consume multiple GiB.
 
-Tư duy budget:
+Budget thinking:
 
 \[
 \text{aggregate peak memory}
@@ -1185,73 +1185,73 @@ Tư duy budget:
 +\text{baseline service memory}
 \]
 
-Mô hình chỉ để ước lượng; memory có thể dùng chung/cached hoặc tăng khác nhau, cần đo bằng profiling thực.
+This model is only an estimate; shared/cached memory and runtime overhead vary, so verify with actual profiling.
 
-Cơ chế:
+Mechanisms:
 
 - Per-user/per-tenant rate limits.
-- Request size limit và reject sớm.
+- Request size limits with early rejection.
 - Bounded XML parser pool/concurrency.
-- Timeout/deadline từ gateway tới worker.
-- Memory/CPU quotas ở container/process.
-- Queue length/age limits và backpressure.
-- Cost-based admission nếu XML workload nặng.
-- Fail fast dưới overload thay vì queue vô hạn.
-- Mức ưu tiên cho critical internal traffic theo policy.
+- Timeouts/deadlines from gateway to worker.
+- Container/process memory and CPU quotas.
+- Queue length/age limits and backpressure.
+- Cost-based admission for heavy XML workloads.
+- Failing fast under overload instead of unbounded queueing.
+- Priority lanes for critical internal traffic per policy.
 
-**Một parser có entity limit đúng vẫn có thể bị DoS tổng hợp** khi đối tượng tấn công gửi nhiều tài liệu hợp lệ nhưng đắt.
+**A parser with proper entity limits can still suffer aggregate DoS** when attackers send many valid but costly documents.
 
-## 46. Timeout của HTTP không nhất thiết dừng parser đang chạy
+## 46. HTTP timeouts do not necessarily stop a running parser
 
-Một HTTP client hoặc reverse proxy trả 504 không bảo đảm backend đã **dừng parse XML**. Nếu parser là synchronous CPU-bound operation:
+An HTTP client or reverse proxy returning 504 does not guarantee the backend **stopped parsing XML**. When the parser is synchronous and CPU-bound:
 
-- Deadline ở caller có thể hết, nhưng worker vẫn xử lý.
-- Request connection bị đóng không nhất thiết cancel parser.
-- Worker thread bị chiếm lâu, queue requests mới tăng.
-- Retry tự động có thể tạo nhiều bản xử lý cùng nội dung.
-- Timer callback không chạy khi event loop bị block.
-- Thread interruption/cancellation support phụ thuộc parser/runtime.
+- The caller deadline expires while the worker keeps parsing.
+- Closing the request socket does not automatically cancel the parser.
+- Worker threads stay tied up while new requests queue up.
+- Automatic retries spawn duplicate parsing of the same payload.
+- Timer callbacks fail to run if the event loop is blocked.
+- Thread interruption/cancellation depends on parser and runtime support.
 
-Phòng vệ:
+Defenses:
 
-1. **Reject DTD/unsafe entities** trước tiên.
-2. Đặt parser complexity budget có khả năng fail sớm.
-3. Dùng dedicated bounded worker/process pool nếu workload có rủi ro.
-4. Có CPU/memory/process limits và terminate worker khi quá hạn theo runbook.
-5. Truyền cancellation token/deadline nơi parser API hỗ trợ thực sự.
-6. Ngăn retries vô hạn và duplicate work bằng idempotency.
-7. Monitor “active parses after client disconnect”.
+1. **Reject DTDs/unsafe entities** first.
+2. Set parser complexity budgets capable of failing early.
+3. Use dedicated bounded worker/process pools for risky workloads.
+4. Enforce CPU/memory/process limits and terminate workers past budget per runbook.
+5. Propagate cancellation tokens/deadlines where parser APIs genuinely support them.
+6. Prevent infinite retries and duplicate work via idempotency.
+7. Monitor "active parses after client disconnect."
 
-**Timeout chỉ giới hạn thời gian chờ quan sát của caller nếu không có cơ chế cancel workload thật.**
+**Timeouts only bound caller wait time unless actual workload cancellation exists.**
 
-## 47. Memory isolation, OOM và blast radius
+## 47. Memory isolation, OOMs, and blast radius
 
-Khi XML expansion làm cạn heap, những phản ứng có thể xảy ra:
+When XML expansion exhausts the heap, consequences include:
 
-- GC pressure và latency tăng mạnh.
-- Parser throw allocation/limit exception.
-- Worker OOM hoặc process crash.
-- Pod bị OOMKilled/restarted.
-- Requests khác chung instance bị ảnh hưởng.
-- Background tasks mất state tạm thời.
+- Severe GC pressure and latency spikes.
+- Allocation or limit exceptions in the parser.
+- Worker OOM or process crashes.
+- Pods getting OOMKilled and restarted.
+- Co-located requests on the same instance failing.
+- Background tasks losing transient state.
 
-Một triển khai cần xem:
+A deployment should evaluate:
 
-| Lớp | Cơ chế | Mục tiêu |
+| Layer | Mechanism | Goal |
 | --- | --- | --- |
-| Parser | Entity/depth/char limits | Chặn amplification trước OOM |
-| Worker | Bounded queue/concurrency | Tránh cộng dồn requests |
-| Process/container | Memory/CPU limits | Giới hạn blast radius |
-| Gateway | Rate/body caps | Giảm lưu lượng độc hại |
-| Service | Graceful overload shedding | Bảo vệ người dùng khác |
-| Orchestrator | Autoscale/restart safeguards | Không tạo restart storm |
-| Monitoring | Memory/GC/CPU/queue alerts | Phát hiện trước sự cố diện rộng |
+| Parser | Entity/depth/char limits | Stop amplification before OOM |
+| Worker | Bounded queues/concurrency | Avoid piling up requests |
+| Process/container | Memory/CPU limits | Contain blast radius |
+| Gateway | Rate/body caps | Reduce malicious volume |
+| Service | Graceful overload shedding | Protect other users |
+| Orchestrator | Autoscale/restart safeguards | Avoid restart storms |
+| Monitoring | Memory/GC/CPU/queue alerts | Detect before wide outages |
 
-**Tăng RAM hoặc autoscale không sửa root cause parser.** Nếu per-request work không bounded, autoscale có thể chỉ làm tăng chi phí và bề mặt chịu tải.
+**Adding RAM or autoscaling does not fix parser root causes.** Without per-request work bounds, autoscaling only increases cost and attack surface.
 
-## 48. HTTP compression và double-decode: hai tầng khuếch đại
+## 48. HTTP compression and double-decode: two amplification layers
 
-Một request có thể được nén qua `Content-Encoding: gzip` hoặc được nhận từ một file archive. Có thể xảy ra:
+A request may be compressed via `Content-Encoding: gzip` or uploaded inside an archive. This can chain:
 
 ```text
 Compressed transfer bytes
@@ -1260,74 +1260,74 @@ Compressed transfer bytes
   → downstream DOM / transform builds more objects
 ```
 
-Do đó kiểm ba điều:
+Therefore verify three caps:
 
-1. **Compressed bytes:** mạng/gateway phải có cap.
-2. **Inflated bytes:** body sau decompression phải có cap tuyệt đối.
-3. **Expanded XML:** parser cần entity/document budgets.
+1. **Compressed bytes:** network/gateway cap.
+2. **Inflated bytes:** absolute cap on decompressed body.
+3. **Expanded XML:** parser entity/document budgets.
 
-Nếu một proxy đã decompress trước app, app-level raw-body cap đang đo **representation sau proxy**. Ghi rõ limit ở tầng nào.
+If a proxy decompresses before the app, the app-level raw-body cap measures the **post-proxy representation**. Document which layer enforces which limit.
 
-Không kiểm entity safety bằng cách **tự inflate không giới hạn rồi mới đo size**; decompression cũng có thể bị khai thác.
+Never verify entity safety by **inflating unboundedly first and measuring afterward**; decompression itself can be abused.
 
-## 49. Content-Encoding, Content-Type và parser selection
+## 49. Content-Encoding, Content-Type, and parser selection
 
-Một API nhận XML cần contract rõ:
+An XML API needs a clear contract:
 
-- `application/xml` và `text/xml` có được hỗ trợ không?
-- `application/soap+xml` hoặc `+xml` suffix formats có được phép?
-- `Content-Encoding` nào được hỗ trợ?
-- Parser nào được chọn cho từng route/media type?
-- Có fallback sniff XML từ `text/plain` hoặc attachment không?
-- Response status/media type khi reject thế nào?
-- Có nhiều parser theo Accept/feature flag/client version không?
+- Are `application/xml` and `text/xml` supported?
+- Are `application/soap+xml` or `+xml` suffixes permitted?
+- Which `Content-Encoding` values are supported?
+- Which parser handles each route/media type?
+- Is there fallback sniffing of XML from `text/plain` or attachments?
+- What status/media type is returned on rejection?
+- Do different Accept headers, feature flags, or client versions select different parsers?
 
-Một lỗi:
+A dangerous failure mode:
 
 ```text
 JSON-only endpoint → unsupported XML body
   → fallback parser tries XML with permissive defaults
 ```
 
-Đây là một đường bất ngờ. **Không auto-parse XML ở các routes không cần XML**. Format negotiation cũng cần giới hạn quyền tải external resources.
+This is an unexpected path. **Never auto-parse XML on routes that do not require XML.** Content negotiation must also restrict external resource resolution.
 
-## 50. Đường lỗi của parser phải ít tốn tài nguyên
+## 50. Parser error paths must be cheap
 
-Nếu parser reject XML:
+When a parser rejects XML:
 
-- Không cố pretty-print toàn bộ XML đã bị từ chối.
-- Không echo raw DTD/entity declarations ra HTML error page.
-- Không capture nguyên request body trong mọi warning log.
-- Không serialize huge exception cause chains.
-- Không retry parsing với một thư viện permissive khác.
-- Không tải tài nguyên ngoài để “giải thích lỗi”.
-- Không tự tạo incident ticket chứa raw payload lớn.
-- Dùng server-owned error code và bounded request ID.
+- Never pretty-print the entire rejected XML.
+- Never echo raw DTD/entity declarations into an HTML error page.
+- Never capture the whole request body in every warning log.
+- Never serialize huge exception cause chains.
+- Never retry parsing with a more permissive fallback library.
+- Never fetch external resources to "explain the error."
+- Never create incident tickets containing giant raw payloads.
+- Return server-owned error codes and bounded request IDs.
 
-Một API response:
+Example API response:
 
 ```json
 {
   "code": "INVALID_XML",
-  "message": "Tài liệu XML không đáp ứng định dạng hoặc giới hạn cho phép.",
+  "message": "XML document does not conform to allowed format or limits.",
   "requestId": "req-test-017"
 }
 ```
 
-### Status
+### Statuses
 
-- `400` có thể hợp với malformed XML/forbidden DTD.
-- `413` có thể hợp với body quá lớn ở HTTP boundary.
-- `415` có thể hợp với Content-Type/Content-Encoding không hỗ trợ.
-- `422` có thể hợp với XML hợp lệ nhưng không đạt business schema.
-- `429` nếu vượt rate/quota.
-- `500` chỉ cho unexpected internal faults.
+- `400` fits malformed XML or forbidden DTDs.
+- `413` fits bodies exceeding HTTP byte limits.
+- `415` fits unsupported `Content-Type` or `Content-Encoding`.
+- `422` fits well-formed XML violating business schemas.
+- `429` fits rate/quota breaches.
+- `500` only for unexpected internal faults.
 
-**Ánh xạ cụ thể theo API contract**, không ép parser libraries tự quyết public body bằng `exception.message`.
+**Map explicitly per API contract** rather than letting parser libraries set public responses via `exception.message`.
 
-## 51. Logging và privacy khi phát hiện XML entity abuse
+## 51. Logging and privacy when detecting XML entity abuse
 
-Dữ liệu log nên hữu ích mà không bị khuếch đại:
+Logs should be informative without amplifying volume:
 
 ```json
 {
@@ -1342,130 +1342,130 @@ Dữ liệu log nên hữu ích mà không bị khuếch đại:
 }
 ```
 
-Tránh log:
+Avoid logging:
 
-- Raw XML có token/PII.
+- Raw XML containing tokens or PII.
 - Full entity declarations.
-- External URIs có credentials.
-- Internal path từ parser exceptions.
-- Serialized DOM hoặc expanded text.
-- Unlimited stack/error payloads.
-- Per-request raw text làm metrics label.
+- External URIs containing credentials.
+- Internal paths leaked by parser exceptions.
+- Serialized DOMs or expanded text.
+- Unbounded stacks or error payloads.
+- Per-request raw text as metric labels.
 
-**Structured log giúp tách fields, nhưng viewer/export vẫn phải coi text chưa tin cậy là dữ liệu**, không compile thành HTML/CSV formula/AI instruction.
+**Structured logs separate fields, yet viewers/exports must still treat untrusted text as data**, never compiling it into HTML, CSV formulas, or AI instructions.
 
-## 52. Metrics an toàn để phát hiện DoS
+## 52. Safe metrics for detecting DoS
 
-Một số chỉ số:
+Key indicators:
 
-| Metric | Ý nghĩa | Cardinality policy |
+| Metric | Meaning | Cardinality policy |
 | --- | --- | --- |
-| `xml_parse_requests_total` | Số requests XML | Bounded route/status |
-| `xml_parse_rejected_total` | Số reject theo reason | Reason enum |
-| `xml_parse_duration_seconds` | Latency parser | Histogram |
-| `xml_raw_bytes` | Bytes XML vào parser | Histogram |
-| `xml_inflated_bytes` | Bytes sau decompress | Histogram |
-| `xml_active_parses` | Concurrency hiện tại | Gauge |
-| `xml_parser_queue_depth` | Backpressure | Gauge |
+| `xml_parse_requests_total` | XML request volume | Bounded route/status |
+| `xml_parse_rejected_total` | Rejections by reason | Reason enum |
+| `xml_parse_duration_seconds` | Parser latency | Histogram |
+| `xml_raw_bytes` | Raw XML bytes entering parser | Histogram |
+| `xml_inflated_bytes` | Post-decompression bytes | Histogram |
+| `xml_active_parses` | Current concurrency | Gauge |
+| `xml_parser_queue_depth` | Backpressure indicator | Gauge |
 | `xml_parser_worker_restarts_total` | Availability signal | Bounded reason |
-| `xml_entity_budget_exceeded_total` | Reject do entity policy | Label theo profile/rule |
-| `xml_cpu_seconds` | CPU tiêu thụ nếu đo được | Aggregate |
-| `xml_dom_nodes` | Nodes tạo trong bounded parse | Histogram |
-| `xml_parsed_text_chars` | Text size sau parse khi an toàn | Histogram |
+| `xml_entity_budget_exceeded_total` | Rejections from entity policy | Profile/rule label |
+| `xml_cpu_seconds` | CPU consumed where measurable | Aggregate |
+| `xml_dom_nodes` | Nodes built in bounded parses | Histogram |
+| `xml_parsed_text_chars` | Post-parse text size when safe | Histogram |
 
-**Không thêm raw XML, arbitrary URL hay request ID làm metric labels** vì high cardinality và privacy. Request ID có thể nằm trong restricted trace/log events với retention phù hợp.
+**Never add raw XML, arbitrary URLs, or request IDs as metric labels** due to high cardinality and privacy. Request IDs belong in access-controlled traces/logs with defined retention.
 
-## 53. Cảnh báo và tín hiệu cần kết hợp
+## 53. Alerting and combining signals
 
-Một alert “INVALID_XML tăng” chưa chắc có tấn công:
+An alert on "INVALID_XML spike" does not automatically mean an attack:
 
-- Client deploy sai schema cũng gây 400 spike.
-- DTD legitimate cũ bị từ chối sau upgrade.
-- Bot gửi malformed XML.
-- Parser library thay default behavior.
-- Gateway/body limit vừa giảm.
-- Một integration mới gửi gzip không hỗ trợ.
+- A client deploying a broken schema causes a 400 spike.
+- Legacy valid DTDs get rejected after an upgrade.
+- Bots send malformed XML.
+- A parser library changes default behavior.
+- A gateway/body limit was tightened.
+- A new integration sends unsupported gzip.
 
-Kết hợp signals:
+Correlate signals:
 
-1. Rejection ratio tăng và phân bố routes/tenants.
-2. P95/P99 parse time, CPU và heap.
-3. Worker pool saturation/queue depth.
-4. Gateway 413/415/429 và parser 400.
-5. Tỷ lệ inbound compressed/inflated bytes.
-6. Agent/parser version thay đổi gần đây.
-7. Người dùng hợp lệ bị ảnh hưởng.
-8. Số lượng requests từ một principal hoặc network (theo privacy policy).
+1. Rising rejection ratio and distribution across routes/tenants.
+2. P95/P99 parse latency, CPU, and heap.
+3. Worker pool saturation and queue depth.
+4. Gateway 413/415/429 vs parser 400 counts.
+5. Ratio of inbound compressed vs inflated bytes.
+6. Recent agent/parser version changes.
+7. Impact on legitimate users.
+8. Request volume from a given principal or network (per privacy policy).
 9. Memory/OOM/restart events.
-10. Tình trạng canary/known-safe XML tests.
+10. Status of canary/known-safe XML probes.
 
-**Giữ phân biệt “suspicious inputs” với “confirmed resource exhaustion”** trong incident report.
+**Keep "suspicious inputs" distinct from "confirmed resource exhaustion"** in incident reports.
 
-## 54. XML input profile theo từng endpoint
+## 54. Per-endpoint XML input profiles
 
-Thay vì một global XML cap mơ hồ, định nghĩa profile:
+Instead of one vague global XML cap, define profiles:
 
-| Profile | Ví dụ nhiệm vụ | DTD | Hạn chế chính |
+| Profile | Example workload | DTD | Key constraints |
 | --- | --- | --- | --- |
-| Minimal notification | Webhook thông báo nhỏ | Cấm | Raw bytes nhỏ, depth/node thấp |
-| Order payload | SOAP/XML nghiệp vụ | Cấm nếu không cần | Schema, fields/arrays, body cap |
-| Document metadata | XML metadata | Cấm | Attributes, text lengths, no external |
-| Legacy internal DTD | Trusted profile có kiểm soát | Hạn chế | Explicit entities, positive quotas, resolver deny |
-| Bulk import | File XML lớn được phép | Cấm/explicit | Streaming, quotas, worker isolation |
-| SAML assertion | XML authentication protocol | Theo profile | Trusted parser/signature verification, limits |
-| XSLT workflow | Transform đã duyệt | XML input DTD policy | Stylesheet trusted, external resolver off, output cap |
+| Minimal notification | Small notification webhook | Prohibited | Small raw bytes, low depth/nodes |
+| Order payload | Business SOAP/XML | Prohibited if unneeded | Schema, fields/arrays, body cap |
+| Document metadata | XML metadata | Prohibited | Attributes, text lengths, no externals |
+| Legacy internal DTD | Controlled trusted profile | Restricted | Explicit entities, positive quotas, resolver denied |
+| Bulk import | Permitted large XML file | Prohibited/explicit | Streaming, quotas, worker isolation |
+| SAML assertion | XML authentication protocol | Per profile | Trusted parser/signature verification, limits |
+| XSLT workflow | Approved transformation | XML input DTD policy | Trusted stylesheet, external resolver off, output cap |
 
-**Bảng không đưa số cap cố định** vì mỗi app có workload và resources khác nhau. Các giá trị phải xuất phát từ contract, profiling, worst-case legitimate inputs và risk appetite.
+**This table gives no fixed cap numbers** because workloads and capacity vary per app. Derive numbers from contracts, profiling, worst-case valid inputs, and risk appetite.
 
-## 55. Chọn limit: từ baseline tới ngưỡng có kiểm chứng
+## 55. Selecting limits: from baseline to verified thresholds
 
-Quy trình:
+Process:
 
-1. Thống kê **legitimate XML shapes** (sizes, depth, node count, attributes), không lưu raw PII ngoài policy.
-2. Xác định “mức lớn hợp lệ” theo schema/business.
-3. Tính headroom được phê duyệt, không mặc định gấp 100 lần.
-4. Chọn cap để parser reject trước khi chạm SLO/memory budget.
-5. Thử max−1/max/max+1 trên từng đơn vị mà parser dùng.
-6. Test concurrency ở mức kiểm soát với synthetic inputs.
-7. Test compressed content/decompression nếu được hỗ trợ.
-8. Test XML DTD nhỏ hợp lệ hoặc explicitly reject nếu policy cấm.
-9. Ghi version/profiles cho từng service và route.
-10. Theo dõi legitimate rejection rate sau rollout, điều chỉnh có review.
+1. Profile **legitimate XML shapes** (sizes, depth, node counts, attributes) without storing raw PII beyond policy.
+2. Define the "largest valid input" per schema/business logic.
+3. Add approved headroom—never blindly multiply by 100x.
+4. Pick caps so parsers reject before hitting SLO/memory budgets.
+5. Test `max−1`, `max`, and `max+1` in the exact unit the parser uses.
+6. Test controlled concurrency with synthetic inputs.
+7. Test compressed content/decompression if supported.
+8. Test small valid DTDs or explicit DTD rejection per policy.
+9. Version and record profiles per service and route.
+10. Monitor legitimate rejection rates post-rollout and tune under review.
 
-**Đừng coi “default limit” là con số chuẩn cho mọi ứng dụng.** Nếu tăng limit sau khi thấy lỗi, phải xác minh vì sao input đó cần được chấp nhận và tác động tài nguyên.
+**Never treat a "default limit" as universal for every app.** When raising a limit after errors, verify why the input should be accepted and its resource cost.
 
-## 56. Security budgets theo ba thời điểm
+## 56. Security budgets across three phases
 
-Một tài liệu có thể tiêu tốn tài nguyên tại:
+A document consumes resources at:
 
-### Trước parser
+### Before the parser
 
 - HTTP body buffering.
-- TLS termination, decompression.
+- TLS termination and decompression.
 - Multipart/form upload parsing.
 - MIME/content-type sniffing.
-- Queue/materialization.
+- Queueing and materialization.
 
-### Trong parser
+### Inside the parser
 
-- DTD/entity declarations và expansions.
-- Charset decoding, Unicode normalization.
-- Namespace/attribute processing.
-- DOM allocation hoặc SAX/stream callbacks.
+- DTD/entity declarations and expansions.
+- Charset decoding and Unicode normalization.
+- Namespace and attribute processing.
+- DOM allocation or SAX/stream callbacks.
 
-### Sau parser
+### After the parser
 
 - XSD validation, XPath/XSLT.
 - Schema-to-object deserialization.
-- DB writes, HTML rendering.
+- DB writes and HTML rendering.
 - JSON/XML output serialization.
-- Search indexing, caching, logging.
+- Search indexing, caching, and logging.
 
-**Một entity limit đúng chỉ kiểm một phần giai đoạn giữa**. Khi đánh giá DoS, profiler phải cho thấy chi phí ở cả ba.
+**A proper entity limit covers only part of the middle stage.** When evaluating DoS, profiling must inspect costs across all three stages.
 
-## 57. Backpressure: hạn chế số parser chạy cùng lúc
+## 57. Backpressure: capping concurrent parsers
 
-Một ví dụ policy conceptual:
+Conceptual policy example:
 
 ```text
 Per-process:
@@ -1482,92 +1482,92 @@ Overload response:
   no unbounded queue or body buffering
 ```
 
-Không nên bọc request trong semaphore sau khi **đã đọc/decompress nguyên body không giới hạn**. Hãy áp caps càng sớm càng tốt và chống tích lũy chờ slot.
+Never wrap a request in a semaphore **after reading/decompressing an unbounded body**. Enforce caps as early as possible and prevent unbounded waiter buildup.
 
-Nếu app chạy nhiều replicas, global/tenant quotas có thể cần lớp shared gateway; local semaphore không tự giới hạn toàn cluster.
+Across multiple replicas, global/tenant quotas may need a shared gateway layer; local semaphores do not bound cluster-wide concurrency.
 
-## 58. Retry amplification: lỗi XML không nên được thử mãi
+## 58. Retry amplification: XML errors must not be retried forever
 
-Một client có thể retry khi nhận 400/413 mà không sửa payload. Một job queue có thể retry parser exception nhiều lần.
+A client may retry 400/413 without fixing its payload. A job queue may retry parser exceptions repeatedly.
 
-Phân biệt:
+Distinguish:
 
-- **Permanent input error:** DTD forbidden, XML malformed, schema reject → không retry vô hạn.
-- **Transient infrastructure error:** Worker unavailable, temporary storage issue → retry có backoff/idempotency.
-- **Resource budget exceeded:** Không tăng cap tự động cho cùng payload; cần policy quyết định có xử lý qua profile khác không.
-- **Timeout after side effects:** Kiểm commit outcome trước retry.
+- **Permanent input error:** forbidden DTD, malformed XML, schema reject → never retry indefinitely.
+- **Transient infrastructure error:** unavailable worker, temporary storage glitch → retry with backoff and idempotency.
+- **Resource budget exceeded:** never auto-raise caps for the same payload; route via explicit policy if another profile applies.
+- **Timeout after side effects:** reconcile commit outcome before retrying.
 
-Thiết kế dead-letter queue giữ **minimal metadata và restricted evidence link**, không copy raw XML lớn sang mọi alert/ticket.
+Design dead-letter queues to store **minimal metadata and restricted evidence links**, never copying huge raw XML into every alert or ticket.
 
-**Retry policy là một phần của DoS defense** vì có thể biến một input từ chối thành nhiều lần parse tốn tài nguyên.
+**Retry policy is part of DoS defense** because uncontrolled retries multiply expensive parses of a rejected payload.
 
-## 59. Kiểm soát ngay ở file upload và XML archives
+## 59. Enforcing controls on file uploads and XML archives
 
-Không phải XML nào cũng đến từ HTTP body trực tiếp:
+XML does not arrive only in direct HTTP bodies:
 
-- `.xml` file upload.
-- ZIP chứa nhiều XML records.
-- Office file formats dựa trên XML trong ZIP.
-- SAML/document attachments.
-- Batch import từ object storage.
-- Worker nhận URL rồi tải XML.
+- `.xml` file uploads.
+- ZIP files containing multiple XML records.
+- Office file formats built on XML inside ZIPs.
+- SAML or document attachments.
+- Batch imports from object storage.
+- Workers downloading XML from URLs.
 
-Cần các giới hạn độc lập:
+Enforce independent limits:
 
 1. Upload/remote download bytes.
-2. Compression ratio và total extracted bytes.
-3. Archive entry count/depth và path traversal.
+2. Compression ratio and total extracted bytes.
+3. Archive entry counts/depth and path traversal.
 4. Per-entry XML bytes.
-5. DTD/entity parser policy.
-6. Nodes, text fields, arrays và document depth.
-7. Aggregate batch cost/concurrency.
-8. Storage/IO quotas và cleanup.
-9. Output/transformation budgets.
-10. Access control cho file IDs/tenants.
+5. Parser DTD/entity policies.
+6. Nodes, text fields, arrays, and document depth.
+7. Aggregate batch cost and concurrency.
+8. Storage/IO quotas and cleanup.
+9. Output and transformation budgets.
+10. Access controls on file IDs and tenants.
 
-**Chặn XML DTD không giải quyết ZIP bomb**, và giới hạn ZIP không ngăn XML entity expansion trong file XML nhỏ được giải nén.
+**Blocking XML DTDs does not stop ZIP bombs**, and ZIP limits do not stop XML entity expansion inside a small extracted XML file.
 
-## 60. DOM hay streaming? Quyết định theo nhu cầu và giới hạn
+## 60. DOM vs streaming: deciding by requirements and limits
 
-| Cách xử lý | Ưu điểm | Rủi ro/caveat |
+| Approach | Advantages | Risks / caveats |
 | --- | --- | --- |
-| DOM/tree | Dễ truy cập ngẫu nhiên, XPath | Memory thường tăng theo document tree |
-| SAX/event | Không cần materialize toàn tree | Handler có thể tự buffer vô hạn |
-| Pull streaming | Kiểm soát loop/cancellation dễ hơn | Business logic phức tạp, vẫn cần quotas |
-| Model binding | API thuận tiện cho schema/object | Có thể materialize large graphs |
-| Full XML-to-JSON conversion | Dễ tích hợp JS/data pipeline | Có thể tạo objects/arrays cực lớn |
-| XSLT transform | Powerful document transformation | Recursion/output/external references có cost riêng |
+| DOM/tree | Easy random access, XPath | Memory typically scales with document tree |
+| SAX/event | Avoids materializing full tree | Handlers may still buffer unboundedly |
+| Pull streaming | Easier loop/cancellation control | More complex business logic, still needs quotas |
+| Model binding | Convenient schema/object APIs | Can materialize large object graphs |
+| Full XML-to-JSON conversion | Easy JS/data pipeline integration | Can generate huge objects/arrays |
+| XSLT transform | Powerful document transforms | Recursion, output, and external refs carry separate costs |
 
-**Không có parser style nào tự chống XEE/DoS**. Chọn cách phù hợp nghiệp vụ và implement DTD/entity/resource policies ở đúng chỗ.
+**No parser style inherently prevents XEE/DoS.** Pick what fits business needs and enforce DTD/entity/resource policies at the right layers.
 
-## 61. Test matrix cho XML entity limits
+## 61. Test matrix for XML entity limits
 
-| Case | Input dạng nào | Kỳ vọng |
+| Case | Input shape | Expectation |
 | --- | --- | --- |
-| Basic XML | Một element + text ngắn | Parse thành công |
-| Predefined entities | `&amp;`, `&lt;` trong text | Được hiểu như ký tự |
-| Numeric references | `&#65;`, `&#x41;` | Trả ký tự theo XML |
-| Internal DTD nhỏ | Entity khai báo một lần | **Reject** với no-DTD profile |
-| External DTD | `DOCTYPE` có system ID | Reject, không fetch |
-| Parameter entity nhỏ | Trong DTD | Reject với no-DTD profile |
+| Basic XML | One element + short text | Parses successfully |
+| Predefined entities | `&amp;`, `&lt;` in text | Decoded as characters |
+| Numeric references | `&#65;`, `&#x41;` | Returns characters per XML spec |
+| Small internal DTD | Single entity declaration | **Rejected** under no-DTD profile |
+| External DTD | `DOCTYPE` with system ID | Rejected, zero fetch |
+| Small parameter entity | Inside DTD | Rejected under no-DTD profile |
 | Unknown entity | `&notdeclared;` | Parse error |
-| Invalid XML | Thiếu closing tag | 400/contract |
-| Raw byte cap | Size vượt 1 byte so với limit | Reject trước parser |
-| Max depth | XML nested max+1 | Reject theo depth budget |
-| Attribute count | Một element có quá nhiều attrs | Reject theo schema/parser |
-| Many sibling nodes | Tổng nodes vượt cap | Reject bounded |
-| Very long text | Text length vượt field cap | Reject |
-| Compressed body | Encoding unsupported hoặc inflated >cap | Reject an toàn |
-| Concurrency | Nhiều XML hợp lệ nhỏ | Resource quota/rate đúng |
-| Unsupported feature | Parser không hỗ trợ no-DTD option | Fail closed |
-| Transformation | XML hợp lệ nhưng XSLT/Schema đắt | Downstream budgets |
-| Logging path | Parser error chứa test canary | Không echo/raw log payload |
+| Invalid XML | Missing closing tag | 400 / per contract |
+| Raw byte cap | Size 1 byte above limit | Rejected before parser |
+| Max depth | Nested XML at max+1 | Rejected by depth budget |
+| Attribute count | Element with excess attributes | Rejected by schema/parser |
+| Many sibling nodes | Total nodes above cap | Rejected boundedly |
+| Very long text | Text exceeds field cap | Rejected |
+| Compressed body | Unsupported encoding or inflated > cap | Rejected safely |
+| Concurrency | Many small valid XMLs | Resource quotas/rates enforced |
+| Unsupported feature | Parser lacks no-DTD option | Fails closed |
+| Transformation | Valid XML with costly XSLT/Schema | Downstream budgets enforce |
+| Logging path | Parser error with test canary | No raw payload echoed/logged |
 
-**Dùng fixtures nhỏ và giới hạn tài nguyên của test process.** Một “Billion Laughs” payload đầy đủ không cần thiết để kiểm việc reject DTD; nó có thể làm hỏng CI hoặc máy người phát triển.
+**Use small fixtures and resource-capped test processes.** A full-scale "Billion Laughs" payload is unnecessary to verify DTD rejection and can disrupt CI or developer machines.
 
-## 62. Python/Pytest: kiểm parser từ chối DTD nhỏ
+## 62. Python/Pytest: testing that the parser rejects a small DTD
 
-Giả sử `parse_untrusted_xml` là hàm ở mục 28:
+Assuming `parse_untrusted_xml` from section 28:
 
 ```python
 import pytest
@@ -1606,19 +1606,19 @@ def test_input_above_raw_limit_is_rejected():
         parse_untrusted_xml(b"x" * (64 * 1024 + 1))
 ```
 
-### Vì sao test này có giá trị?
+### Why are these tests valuable?
 
-- XML bình thường không bị chặn quá tay.
-- XML predefined/numeric references vẫn hợp lệ.
-- Chỉ **DTD nhỏ** cũng bị reject: đủ kiểm chính sách no-DTD.
-- Không cần sinh dữ liệu phình nở hoặc gọi HTTP destination thật.
-- Raw bytes cap được kiểm độc lập với parser.
+- Ordinary XML is not over-blocked.
+- XML predefined and numeric references still work.
+- Even a **small DTD** is rejected: sufficient to verify the no-DTD policy.
+- No need to generate massive blowup payloads or call real HTTP endpoints.
+- The raw byte cap is verified independently of the parser.
 
-**Test này không tự chứng minh memory/depth/concurrency limits**; cần bổ sung kiểm riêng và chạy với version `defusedxml`/Python/Expat mục tiêu.
+**These tests do not prove memory/depth/concurrency limits on their own**; add targeted tests and run against the exact target `defusedxml`/Python/Expat versions.
 
-## 63. Java JUnit: test chính sách no-DTD
+## 63. Java JUnit: testing the no-DTD policy
 
-Với `SafeXmlDom.parse` ở mục 20:
+Using `SafeXmlDom.parse` from section 20:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1656,16 +1656,16 @@ class SafeXmlDomTest {
 }
 ```
 
-### Lưu ý
+### Notes
 
-- `assertThrows(Exception.class)` rộng ở test DTD để minh họa policy rejection; trong production tests nên assert **exception class/code cụ thể** của parser/provider đang dùng và chắc chắn không phải lỗi startup ngoài ý muốn.
-- Nếu JAXP feature không được hỗ trợ trên runtime, parse phải fail closed; đó là **configuration failure cần sửa**, không nên coi là rejection security test đã pass.
-- Chạy suite trên cùng JDK/parser provider của deployment.
-- Không cung cấp external system ID trỏ tới endpoint có secret khi test.
+- `assertThrows(Exception.class)` is broad in the DTD test to illustrate policy rejection; in production tests, assert the **specific exception class/code** of your parser/provider and verify it is not an accidental startup error.
+- If a JAXP feature is unsupported on the runtime, parsing must fail closed; that is a **configuration failure to fix**, not a passing security rejection test.
+- Run the suite on the exact deployment JDK and parser provider.
+- Never point external system IDs at real secret-bearing endpoints in tests.
 
-## 64. .NET xUnit: XML có DTD phải bị từ chối
+## 64. .NET xUnit: XML with DTD must be rejected
 
-Với `SecureXmlReader.CountElements` mục 25:
+Using `SecureXmlReader.CountElements` from section 25:
 
 ```csharp
 using System;
@@ -1708,13 +1708,13 @@ public class SecureXmlReaderTests
 }
 ```
 
-Test này thể hiện một app không có nhu cầu DTD. Nếu business dùng `DtdProcessing.Parse`, cần test positive entity limits theo **số ký tự thực** và kiểm external entity resolution vẫn bị cấm.
+This test represents an app requiring no DTDs. If business logic uses `DtdProcessing.Parse`, test positive entity limits in **actual character counts** and verify external entity resolution stays prohibited.
 
-**Đừng đặt `MaxCharactersFromEntities=0` với ý tưởng rằng 0 nghĩa “không cho entity nào”.** Trong ngữ cảnh reader settings, 0 có thể đồng nghĩa **không có hạn mức**, nên hãy dùng no-DTD policy hoặc positive quota đã test.
+**Never set `MaxCharactersFromEntities=0` thinking 0 means "allow zero entities."** In reader settings, `0` can mean **unlimited**, so use a no-DTD policy or a tested positive quota.
 
-## 65. Go tests: DTD, bytes và độ sâu đều phải bị kiểm
+## 65. Go tests: DTD, bytes, and depth must all be checked
 
-Dựa trên `ValidateXML` ở mục 32:
+Based on `ValidateXML` in section 32:
 
 ```go
 package xmlsafe
@@ -1760,13 +1760,13 @@ func TestElementDepthLimit(t *testing.T) {
 }
 ```
 
-Tests này không sử dụng entity amplification lớn; kiểm policy bằng DTD nhỏ và structural bounds.
+These tests avoid large entity amplification; they verify policy using a tiny DTD and structural bounds.
 
-**Test process có thể bị treo nếu parser implementation hoặc ứng dụng được thay đổi sai**; chạy trong CI sandbox với timeout/resource limits theo quy trình.
+**Test processes can still hang if parser implementations or app code regress badly**; run inside CI sandboxes with timeouts and resource caps.
 
-## 66. Node/Supertest: kiểm HTTP boundary riêng khỏi XML parser
+## 66. Node/Supertest: testing the HTTP boundary separately from the XML parser
 
-Với `makeXmlApp(secureXmlParser)` mục 35, tạo một test double chỉ để kiểm **Express route và raw body limit**:
+For `makeXmlApp(secureXmlParser)` in section 35, create a test double strictly to verify the **Express route and raw body limit**:
 
 ```javascript
 import request from "supertest";
@@ -1775,7 +1775,7 @@ import { makeXmlApp } from "./xml-app.js";
 
 const mockParser = raw => {
   if (raw.includes(Buffer.from("<!DOCTYPE"))) {
-    // Đây là mock để kiểm route, KHÔNG phải XML security parser.
+    // This is a mock for route testing, NOT a secure XML parser.
     const error = new Error("DTD_NOT_ALLOWED");
     error.code = "DTD_NOT_ALLOWED";
     throw error;
@@ -1784,7 +1784,7 @@ const mockParser = raw => {
 };
 
 describe("XML HTTP contract", () => {
-  it("cho phép XML nhỏ ở content type đúng", async () => {
+  it("allows small XML with valid content type", async () => {
     const app = makeXmlApp(mockParser);
     const response = await request(app)
       .post("/api/xml")
@@ -1795,7 +1795,7 @@ describe("XML HTTP contract", () => {
     expect(response.body.code).toBe("OK");
   });
 
-  it("rejected DTD không echo raw input", async () => {
+  it("rejected DTD does not echo raw input", async () => {
     const app = makeXmlApp(mockParser);
     const body = '<!DOCTYPE r [<!ENTITY a "ok">]><r>&a;</r>';
     const response = await request(app)
@@ -1808,7 +1808,7 @@ describe("XML HTTP contract", () => {
     expect(response.text).not.toContain("<!ENTITY");
   });
 
-  it("chặn raw payload vượt cap", async () => {
+  it("blocks raw payload exceeding cap", async () => {
     const app = makeXmlApp(mockParser);
     const response = await request(app)
       .post("/api/xml")
@@ -1821,13 +1821,13 @@ describe("XML HTTP contract", () => {
 });
 ```
 
-### Giới hạn test
+### Test limitations
 
-`mockParser` chỉ tìm một substring và **không an toàn để dùng thật**. Test trên chứng minh route contract và error handling. Để chứng minh XML parser, phải dùng **implementation thực đã harden** và test DTD rejection, external resolution, entity/resource budgets ở cùng dependency version.
+`mockParser` only searches a substring and **is unsafe for real use**. These tests verify the route contract and error handling. To verify the XML parser itself, run tests against the **real hardened implementation** covering DTD rejection, external resolution, and entity/resource budgets on the exact pinned dependency version.
 
-## 67. Boundary tests: max−1, max, max+1
+## 67. Boundary tests: `max−1`, `max`, `max+1`
 
-Giả sử profile có:
+Suppose a profile defines:
 
 ```text
 Max raw XML bytes: B
@@ -1837,9 +1837,9 @@ Max character data: T
 Max allowed concurrent parses: C
 ```
 
-Cần test tối thiểu:
+Test at minimum:
 
-| Dimension | Bên dưới limit | Tại limit | Vượt limit |
+| Dimension | Below limit | At limit | Over limit |
 | --- | --- | --- | --- |
 | Bytes | B−1 | B | B+1 |
 | Element depth | D−1 | D | D+1 |
@@ -1847,13 +1847,13 @@ Cần test tối thiểu:
 | Text characters | T−1 | T | T+1 |
 | Concurrency | C−1 | C | C+1 |
 
-Nhưng phải xác minh XML fixtures **vẫn hợp lệ** ở mỗi điểm: Ví dụ một payload toàn ký tự `x` dài B+1 sẽ bị body cap chặn, nhưng không kiểm parser depth. Với body-limit test, điều đó là chủ đích.
+Verify XML fixtures **remain valid** at each boundary: a payload of `B+1` `'x'` characters exercises the byte cap, not parser depth. For body-limit tests, that is intentional.
 
-**Không nhầm test limit với test syntax**. Muốn kiểm depth, sử dụng XML well-formed có số tầng định trước và vẫn trong raw byte cap.
+**Do not confuse limit testing with syntax testing.** To verify depth, build well-formed XML at the target nesting depth within the raw byte cap.
 
-## 68. Test đối chiếu khi DTD bị cấm
+## 68. Contrast testing when DTDs are prohibited
 
-Một test suite tốt cần cả positive lẫn negative cases:
+A solid suite needs both positive and negative cases:
 
 ### Positive
 
@@ -1864,7 +1864,7 @@ Một test suite tốt cần cả positive lẫn negative cases:
 </invoice>
 ```
 
-### Negative: DTD nhỏ, không gây khuếch đại
+### Negative: tiny non-amplifying DTD
 
 ```xml
 <!DOCTYPE invoice [
@@ -1875,61 +1875,61 @@ Một test suite tốt cần cả positive lẫn negative cases:
 </invoice>
 ```
 
-Nếu policy là no-DTD:
+Under a no-DTD policy:
 
-- Positive XML phải parse thành công.
-- Negative XML phải reject **ở parser policy**, không vì test runner network down.
-- Không có external resolver invocation.
-- Public response không chứa raw DTD.
-- Logger không chứa raw test body.
-- Parser resource metrics trong budget.
+- The positive XML must parse cleanly.
+- The negative XML must reject **due to parser policy**, not because the test runner lacks network.
+- Zero external resolver invocations occur.
+- Public responses contain no raw DTD text.
+- Logs contain no raw test body.
+- Parser resource metrics remain within budget.
 
-Nếu business có legacy DTD hợp lệ, thay negative policy bằng **positive tiny-DTD acceptance + safely bounded reject tests**, vẫn không cần một actual expansion bomb.
+If business logic legitimately requires legacy DTDs, replace the negative case with **positive tiny-DTD acceptance + safely bounded rejection tests**, still avoiding actual expansion bombs.
 
-## 69. Test external references không cần một HTTP server thật
+## 69. Testing external references without a real HTTP server
 
-Một test có thể dùng **dummy system identifier**:
+Tests can use a **dummy system identifier**:
 
 ```xml
 <!DOCTYPE invoice SYSTEM "https://example.invalid/not-used.dtd">
 <invoice id="42"/>
 ```
 
-Đối với no-DTD profile, parser phải reject **trước khi external resolution**.
+Under a no-DTD profile, the parser must reject **before external resolution**.
 
-Để chứng minh không có network/file access:
+To prove zero network or file access:
 
-- Fake resolver đếm số invocation.
-- Instrumented HTTP client/network sandbox không cho egress.
-- Assert parser reject trước fetch.
-- Không dùng metadata endpoints, cloud internal addresses hoặc secrets thật trong fixtures.
-- Không có outbound attempt được dispatch qua resolver trong test case.
-- Nếu test cho phép internal DTD, ensure external DTD still denied.
+- A fake resolver counts invocations (must remain 0).
+- Instrumented HTTP client/network sandbox blocks egress.
+- Assert the parser rejects prior to fetching.
+- Never place metadata endpoints, internal cloud addresses, or real secrets in fixtures.
+- Confirm zero outbound attempts were dispatched by the resolver in that test case.
+- If internal DTDs are permitted, ensure external DTDs remain denied.
 
-**Một URL `example.invalid` trong fixture chỉ là placeholder**; kết quả bảo mật đến từ cấu hình parser/resolver và event evidence, không dựa vào domain không resolve được.
+**An `example.invalid` URL in a fixture is only a placeholder**; security proof comes from parser/resolver settings and event evidence, not from an unresolvable domain.
 
-## 70. Fuzzing XML: tăng tính đa dạng, không tăng sức phá hoại
+## 70. Fuzzing XML: increase diversity, not destructiveness
 
-Các nhóm fuzzing thích hợp trong isolated test:
+Safe fuzzing targets in isolated tests:
 
-- XML well-formed nhỏ với tên/attributes khác nhau.
-- Unicode và character references.
-- Whitespace, comments, CDATA.
-- XML declaration/encoding variants.
-- Namespace prefixes và attribute counts.
-- Nested elements vừa đủ để test limits.
-- DTD nhỏ có entity đơn và parameter entity.
+- Small well-formed XML with varying names and attributes.
+- Unicode and character references.
+- Whitespace, comments, and CDATA.
+- XML declaration and encoding variants.
+- Namespace prefixes and attribute counts.
+- Moderately nested elements testing boundary limits.
+- Small DTDs with single general and parameter entities.
 - Unknown entity references.
-- Malformed closing tags/quotes.
+- Malformed closing tags and quotes.
 - Boundary byte sizes.
-- MIME types và compressed input variants.
-- Interleaved requests với bounded concurrency.
+- MIME types and compressed input variants.
+- Interleaved requests under bounded concurrency.
 
-**Không tạo payload thực sự khuếch đại theo cấp số nhân tới hàng GiB** hoặc chạy fuzzing không giới hạn thời gian trên hệ thống thật. Có timeout, memory cap, per-case budget và cleanup.
+**Never generate multi-GiB exponential expansion payloads** or run unbounded fuzzers against live systems. Enforce timeouts, memory caps, per-case budgets, and cleanup.
 
-### Oracle cần rõ
+### Clear oracles
 
-Một phép thử không chỉ hỏi “parser có crash không?”, mà phải kiểm:
+A fuzz test does not merely ask "did it crash?"—it checks:
 
 ```text
 Expected:
@@ -1941,27 +1941,27 @@ Expected:
   process remains healthy after rejection
 ```
 
-## 71. Measuring resource usage mà không gây DoS
+## 71. Measuring resource usage without causing DoS
 
-Một benchmark hợp lệ sử dụng **các documents nhỏ và vừa**, tăng kích thước có kiểm soát:
+A legitimate benchmark uses **small and medium documents** scaled in controlled increments:
 
-- Đo cold/warm parser startup.
-- Record peak RSS/heap allocation trong process sandbox.
-- Ghi P50/P95/P99 parse latency ở load thấp.
-- Theo dõi CPU per parse khi có instrumentation.
-- Đo parsed node/text counts.
-- Theo dõi GC frequency và collection pause.
-- Cân bằng concurrency đủ để tìm queue threshold, không vượt test SLO.
-- So cùng build/cấu hình khi đổi parser options.
-- Không gửi raw payloads/PII vào telemetry.
-- Ghi parser/runtime versions và container limits.
+- Measure cold/warm parser startup.
+- Record peak RSS/heap allocation inside a process sandbox.
+- Record P50/P95/P99 parse latency under low load.
+- Track CPU per parse where instrumented.
+- Measure parsed node and text counts.
+- Monitor GC frequency and pause durations.
+- Scale concurrency enough to locate queue thresholds without exceeding test SLOs.
+- Compare identical builds/configs when changing parser flags.
+- Never send raw payloads/PII to telemetry.
+- Record parser/runtime versions and container limits.
 
-**Không cần chạy một entity bomb cỡ lớn để biết reject DTD hay entity budget đã được áp**. Test tiny DTD rejection và quan sát tài nguyên trong các profile hợp lệ.
+**You do not need a giant entity bomb to prove DTD rejection or entity budgets are enforced.** Test tiny DTD rejection and measure resources across valid profiles.
 
 ```mermaid
 flowchart LR
-  A[Input nhỏ/giả lập hợp lệ] --> B[Sandbox test runner]
-  B --> C[Parser và quotas]
+  A[Small/synthetic valid input] --> B[Sandbox test runner]
+  B --> C[Parser and quotas]
   C --> D[Assert status/DTD rejection]
   C --> E[Observe CPU/memory/latency]
   D --> F[Regression evidence]
@@ -1969,173 +1969,173 @@ flowchart LR
   G[No production traffic or real secrets] --> B
 ```
 
-## 72. Property-based testing cho parser contract
+## 72. Property-based testing for parser contracts
 
-Một invariant:
+An invariant:
 
-> Với mọi XML có body bytes trong cap, không khai báo DTD, schema hợp lệ và element depth/number trong budget, parser phải xử lý thành công hoặc báo lỗi cú pháp/semantic có giới hạn; không tạo dữ liệu ngoài policy hay thao tác network.
+> For any XML within body byte caps, without DTD declarations, matching schema, and within element depth/count budgets, the parser either succeeds or returns a bounded syntax/semantic error, without producing out-of-policy data or initiating network calls.
 
-Một số properties:
+Example properties:
 
-1. Dữ liệu không chứa `DOCTYPE`/unsupported feature được parse nhất quán.
-2. Custom entity declarations bị reject.
-3. Predefined XML entities giữ đúng text value.
-4. Input vượt raw cap bị reject **trước parser**.
-5. Nested elements vượt depth bị reject an toàn.
-6. XML document không gây outbound requests.
-7. Unknown fields không được chuyển tiếp thành SQL/XPath source.
-8. Error response không phản chiếu raw XML.
-9. Parser recover không tiếp tục bằng unsafe fallback.
-10. Mọi test hoàn tất trong time/memory budget.
+1. Data without `DOCTYPE` or unsupported features parses consistently.
+2. Custom entity declarations are rejected.
+3. Predefined XML entities preserve exact text values.
+4. Inputs exceeding raw caps are rejected **before parsing**.
+5. Nested elements exceeding depth are rejected safely.
+6. XML documents trigger zero outbound requests.
+7. Unknown fields never flow into SQL/XPath source.
+8. Error responses never echo raw XML.
+9. Parser recovery never falls back to an unsafe permissive mode.
+10. Every test finishes within time and memory budgets.
 
-**Property generator cần phát sinh dữ liệu bounded**, không để generator tự tăng độ sâu/size ngoài memory của CI.
+**Property generators must emit bounded data** so the generator itself does not exhaust CI memory.
 
-## 73. Test parser sau upgrade và cấu hình thay đổi
+## 73. Testing parsers after upgrades and config changes
 
-Khi nâng JDK/.NET/Python/Expat/libxml2/Node package/Go runtime:
+Whenever upgrading JDK, .NET, Python, Expat, libxml2, Node packages, or Go runtimes:
 
-- Re-run known-small DTD rejection.
+- Re-run known-small DTD rejection tests.
 - Re-run external resolver deny tests.
-- Verify no-DTD configuration still supported.
-- Check positive numeric limit semantics, kể cả giá trị `0`.
-- Re-run body/decompression caps.
-- Re-run element/attribute/text limits.
-- Re-run parser error mapping và log redaction.
-- Re-run streaming/XSLT/XSD code paths.
-- Compare performance baseline và memory.
-- Check security advisories/known incompatibilities for actual versions.
-- Review code paths dùng parser mặc định ở library mới.
+- Verify no-DTD options remain supported.
+- Check positive numeric limit semantics, including `0`.
+- Re-run body and decompression caps.
+- Re-run element, attribute, and text limits.
+- Re-run parser error mapping and log redaction.
+- Re-run streaming, XSLT, and XSD paths.
+- Compare performance and memory baselines.
+- Check security advisories and incompatibilities for exact versions.
+- Audit code paths using default parsers in new libraries.
 
-**Một parser “đã an toàn ở bản trước” không tự chứng minh cấu hình bản mới giữ nguyên**, đặc biệt khi app thay providers/adapters hoặc bật tùy chọn tương thích dữ liệu cũ.
+**A parser "safe in an earlier release" does not guarantee the new release keeps the same behavior**, especially when switching providers/adapters or enabling legacy compatibility flags.
 
-## 74. Incident response khi XML parsing gây DoS
+## 74. Incident response when XML parsing causes DoS
 
-Nếu có spike CPU/heap hoặc lỗi parsing liên quan XML:
+When facing XML-related CPU/heap spikes or parsing errors:
 
-1. **Triage:** Phân biệt parser CPU amplification, OOM, queue backlog, network timeout hay client gửi file lớn hợp lệ.
-2. **Xác định ingress:** Route, media type, source/tenant và time window dựa trên logs đáng tin.
-3. **Preserve evidence:** App build, parser/runtime version, route config, reject reasons, request IDs, metrics, truncated/safe samples theo policy.
-4. **Đánh giá containment:** Giảm XML concurrency/rate, tắt feature/DTD support hoặc cô lập worker theo runbook.
-5. **Không re-run payload trên production:** Dùng fixtures nhỏ/lab nếu cần xác minh.
-6. **Kiểm hệ thống liên quan:** Proxy decompression, XML validator, XSLT, DB/queue, file import.
-7. **Fix root cause:** Disable DTD hoặc enforce parser-level positive quotas/external-resolution deny.
-8. **Kiểm negative/positive tests:** No-DTD rejection và legitimate XML vẫn hoạt động.
-9. **Rollout có đo SLO:** Monitoring CPU/memory/rejections, rollback policy nếu false rejects quá lớn.
-10. **Postmortem:** Ghi detection gap, phiên bản, limits, affected users và hành động cải thiện.
+1. **Triage:** Distinguish parser CPU amplification, OOM, queue backlogs, network timeouts, and legitimate large client files.
+2. **Identify ingress:** Route, media type, source/tenant, and time window from trusted logs.
+3. **Preserve evidence:** App build, parser/runtime versions, route config, reject reasons, request IDs, metrics, and redacted/safe samples per policy.
+4. **Assess containment:** Lower XML concurrency/rate, disable DTD/feature support, or isolate workers per runbook.
+5. **Never replay suspicious payloads on production:** Use small/lab fixtures if reproduction is needed.
+6. **Check adjacent systems:** Proxy decompression, XML validators, XSLT, DB/queues, file imports.
+7. **Fix root cause:** Disable DTDs or enforce parser-level positive quotas and external-resolution denial.
+8. **Verify negative/positive tests:** Confirm no-DTD rejection while legitimate XML succeeds.
+9. **Roll out monitoring SLOs:** Watch CPU, memory, and rejections with rollback criteria if false rejections spike.
+10. **Postmortem:** Document detection gaps, versions, limits, affected users, and follow-up actions.
 
-**Cảnh báo có payload trông giống XEE không tự chứng minh nó đã gây DoS**; cần hiệu ứng thực trên parser/process và bằng chứng tương quan.
+**Alerts showing XEE-like payloads do not prove DoS occurred**; correlate with actual parser/process impact.
 
-## 75. Case study 1 — body nhỏ nhưng DOM memory tăng bất thường
+## 75. Case study 1 — small body yet abnormal DOM memory growth
 
-### Bối cảnh
+### Context
 
-Một endpoint import XML chấp nhận DTD. Raw body vài chục KiB nhưng heap usage tăng mạnh và latency cao ở nhánh DOM builder.
+An XML import endpoint accepts DTDs. Raw bodies are tens of KiB, yet heap usage climbs steeply and latency spikes in the DOM builder branch.
 
-### Giả thuyết
+### Hypothesis
 
-Internal general entities được mở rộng lặp lại, tạo nhiều text hơn nhiều so với raw bytes.
+Internal general entities are expanding repeatedly, generating far more text than raw input bytes.
 
-### Cần xác minh
+### What to verify
 
-- DTD/entity policy ở parser thực tế.
+- Actual parser DTD/entity settings.
 - Parser framework/library version.
-- Trace CPU/heap trong môi trường đo hợp pháp.
+- CPU/heap traces in an authorized measurement environment.
 - Request size vs expanded text limits.
-- DOM builder có allocate toàn bộ nodes không.
-- Có simultaneous requests làm aggregate memory tăng thêm không.
-- Stack/log có chứa customer content và secret không.
+- Whether the DOM builder allocates all nodes upfront.
+- Whether concurrent requests multiply aggregate memory.
+- Whether stacks/logs leaked customer content or secrets.
 
 ### Remediation
 
-- Nếu không cần DTD: `DOCTYPE` phải được reject.
-- Enforce body/decompressed bytes và parser quotas.
-- Bounded XML worker pool và memory cap.
-- Bổ sung test DTD nhỏ + no-DTD positive.
-- Không chỉ tăng heap memory và giữ parser permissive.
+- If DTDs are unneeded: reject `DOCTYPE`.
+- Enforce body/decompressed bytes and parser quotas.
+- Bound the XML worker pool and memory caps.
+- Add small-DTD rejection and no-DTD positive tests.
+- Never merely increase heap size while leaving the parser permissive.
 
-**Bài học:** Body size limit không kiểm soát lượng dữ liệu sinh từ entity expansion.
+**Lesson:** Body size limits do not control data volume generated by entity expansion.
 
-## 76. Case study 2 — chặn external entities nhưng internal XEE vẫn còn
+## 76. Case study 2 — external entities blocked, yet internal XEE remains
 
-### Bối cảnh
+### Context
 
-Một nhóm bật `no_network` và vô hiệu external resolver; security check XXE gửi external URL không thấy outbound request, nên đánh dấu “XML safe”. Tuy nhiên parser vẫn expand internal entities.
-
-### Root cause
-
-Hai nhóm bảo vệ bị đánh đồng:
-
-- **External resource access** đã chặn.
-- **Internal entity expansion budget** chưa được kiểm.
-
-### Xác minh và sửa
-
-1. Đọc chính xác parser option/version.
-2. Kiểm no-DTD policy có thực thi hay không.
-3. Dùng DTD nhỏ để chứng minh reject, không cần bomb payload.
-4. Nếu phải cho internal DTD, kiểm positive count/size limits.
-5. Kiểm parser error trên public API không lộ DTD.
-6. Ghi cả XXE test và XEE test trong regression.
-
-**Bài học:** `no_network` không tự thay `disallow DTD` hoặc entity expansion limits.
-
-## 77. Case study 3 — legacy DTD cần thiết nhưng quota đặt 0
-
-### Bối cảnh
-
-Một hệ thống XML legacy thật sự cần internal entity ngắn. Team đặt `MaxCharactersFromEntities=0` với ý nghĩa mong muốn là “không được mở rộng”, nhưng trong API/config cụ thể giá trị 0 lại thể hiện **unlimited**.
+A team enables `no_network` and disables external resolvers; an XXE check sending an external URL shows zero outbound requests, so the endpoint is marked "XML safe." However, the parser still expands internal entities.
 
 ### Root cause
 
-- Không đọc semantics của config property.
-- Không có boundary tests cho positive quota.
-- Chỉ test valid XML bình thường.
-- Không test entity expansion counter và resource usage.
+Two separate controls were conflated:
+
+- **External resource access** was blocked.
+- **Internal entity expansion budgets** were never checked.
+
+### Verification and fix
+
+1. Inspect exact parser flags and version.
+2. Verify whether a no-DTD policy is enforced.
+3. Use a small DTD test to verify rejection without sending a bomb payload.
+4. If internal DTDs must stay allowed, verify positive count/size quotas.
+5. Check public API errors do not echo DTD fragments.
+6. Keep both XXE and XEE tests in the regression suite.
+
+**Lesson:** `no_network` does not substitute for `disallow DTD` or entity expansion caps.
+
+## 77. Case study 3 — legacy DTD required, but quota set to 0
+
+### Context
+
+A legacy XML integration genuinely needs short internal entities. The team sets `MaxCharactersFromEntities=0` intending "no expansion," but in that specific API/config `0` means **unlimited**.
+
+### Root cause
+
+- Semantics of the config property were not verified.
+- Positive-quota boundary tests were missing.
+- Only normal valid XML was tested.
+- Entity expansion counters and resource usage went unmonitored.
 
 ### Fix
 
-- Xác định runtime/parser version và định nghĩa units/defaults.
-- Chọn positive limit phù hợp cùng document character cap.
-- External resolver vẫn phải deny.
-- Test tiny valid DTD và over-limit fixture bounded.
-- Theo dõi rejection ratio/latency sau rollout.
-- Có kế hoạch loại bỏ DTD khi dữ liệu legacy được migrate.
+- Verify runtime/parser version and unit/default definitions.
+- Set a positive entity limit paired with a document character cap.
+- Keep external resolvers denied.
+- Test both a tiny valid DTD and a bounded over-limit fixture.
+- Monitor rejection ratios and latency after rollout.
+- Plan migration away from legacy DTD formats.
 
-**Bài học:** **Tên setting và số 0 không có ý nghĩa thống nhất giữa thư viện**; test hành vi thực tế là bắt buộc.
+**Lesson:** **Setting names and `0` semantics vary across libraries**; testing actual runtime behavior is mandatory.
 
-## 78. Case study 4 — Node XML library upgrade đổi cách xử lý entity
+## 78. Case study 4 — Node XML library upgrade alters entity handling
 
-### Bối cảnh
+### Context
 
-Ứng dụng Node dùng một XML package được nâng phiên bản. Một option trước đây xử lý entities theo một cách, phiên bản mới thay semantics hoặc XML adapter.
+A Node app upgrades an XML package. An option that previously handled entities one way changes semantics or switches underlying XML adapters in the new release.
 
-### Dấu hiệu
+### Symptoms
 
-- Input từng reject nay được parse.
-- DOM/output text khác sau decode.
-- Parser health tests không có.
-- HTTP route vẫn pass happy-path tests.
-- Một fallback parser mới bị bật khi parse lỗi.
+- Previously rejected inputs now parse.
+- Decoded DOM/text output changes.
+- Parser security regression tests are absent.
+- HTTP happy-path tests still pass.
+- A new fallback parser activates on parse errors.
 
-### Cách làm
+### Approach
 
-1. Pin package + transitive/native dependencies.
-2. Chạy no-DTD and external resolver regression trên actual package.
-3. Kiểm generated objects/arrays budget.
-4. So runtime/resource metrics trước/sau.
-5. Không tự revert sang parser cũ có vulnerabilities khác mà thiếu đánh giá.
-6. Có test ở API route thật qua gateway/Express middleware.
-7. Đưa XML parsing policy thành contract trong security tests.
+1. Pin the package and its transitive/native dependencies.
+2. Run no-DTD and external-resolver regressions against the actual package.
+3. Verify generated object/array budgets.
+4. Compare runtime/resource metrics before and after.
+5. Do not blindly downgrade to an older parser with other known vulnerabilities without assessment.
+6. Test via real API routes through gateway/Express middleware.
+7. Codify XML parsing policies in security tests.
 
-**Bài học:** Một upgrade không chỉ là thay API syntax; nó có thể thay security behavior của interpreter.
+**Lesson:** Upgrades can change interpreter security behavior, not just API syntax.
 
-## 79. Case study 5 — import ZIP chứa XML tạo khuếch đại hai tầng
+## 79. Case study 5 — ZIP import containing XML triggers two-stage amplification
 
-### Bối cảnh
+### Context
 
-Worker tải ZIP từ object storage. Archive nén rất tốt, trong đó có nhiều XML documents. Worker kiểm compressed file size nhưng không giới hạn extracted bytes hoặc entity budget.
+A worker pulls ZIP archives from object storage. Compressed archives contain multiple XML documents. The worker caps compressed file size but omits extracted-byte and entity budgets.
 
-### Hai tầng khuếch đại
+### Two-stage amplification
 
 ```text
 ZIP compressed bytes
@@ -2146,201 +2146,201 @@ ZIP compressed bytes
 
 ### Fix
 
-- Giới hạn archive entry count, extracted size, directory depth/path.
-- Reject zip-slip/path traversal, symlinks theo policy.
-- Giới hạn per-XML raw size.
-- Cấm DTD/custom entities nếu không cần.
-- Đặt aggregate batch CPU/memory/time budget.
-- Quota theo tenant và bounded queue.
-- Theo dõi output/indexing size và cleanup.
-- Dùng synthetic ZIP fixtures nhỏ để kiểm từng cap.
+- Cap archive entry counts, extracted bytes, and directory depth/paths.
+- Reject zip-slip/path traversal and symlinks per policy.
+- Cap raw bytes per extracted XML file.
+- Forbid DTDs/custom entities when unneeded.
+- Enforce aggregate batch CPU/memory/time budgets.
+- Enforce per-tenant quotas and bounded queues.
+- Monitor output/indexing size and cleanup.
+- Test every cap with small synthetic ZIP fixtures.
 
-**Bài học:** Một “file size” không đủ vì dữ liệu có thể phình nhiều lần ở các tầng độc lập.
+**Lesson:** A single "file size" check fails when data can inflate across independent stages.
 
-## 80. Case study 6 — SOAP service có nhiều parser với chính sách khác nhau
+## 80. Case study 6 — SOAP service uses multiple parsers with mismatched policies
 
-### Bối cảnh
+### Context
 
-API gateway kiểm SOAP payload và từ chối DTD. Nhưng một downstream worker lấy XML string từ message queue rồi parse lại bằng thư viện khác có DTD enabled.
+The API gateway validates SOAP payloads and rejects DTDs. A downstream worker later pulls the XML string from a message queue and re-parses it with a different library where DTDs are enabled.
 
-### Sai lầm
+### Mistakes
 
-- Chỉ test parser đầu vào gateway.
-- Tin rằng message từ queue là trusted.
-- Dữ liệu vẫn có thể do client kiểm soát sau serialization.
-- Không giữ source provenance qua queue.
-- Worker account có quyền và tài nguyên khác.
+- Testing only the gateway parser.
+- Treating queued messages as trusted.
+- Client-controlled content surviving serialization.
+- Dropping source provenance across the queue.
+- Worker running with different privileges and resources.
 
 ### Remediation
 
-1. Chính sách XML an toàn áp cho **mọi parser boundary**.
-2. Không cho DTD trong API contract và worker contract.
-3. Bảo toàn source/tenant/request ID cho audit.
-4. Áp queue payload size/dead-letter retry limits.
-5. Test worker parser trên dữ liệu synthetic riêng.
-6. Kiểm XSD/XSLT/XInclude stages.
-7. Enforce resource quotas theo worker pool.
+1. Enforce safe XML policies at **every parser boundary**.
+2. Forbid DTDs in both API and worker contracts.
+3. Preserve source/tenant/request IDs for auditing.
+4. Enforce queue payload size and dead-letter retry caps.
+5. Test the worker parser independently with synthetic fixtures.
+6. Audit XSD/XSLT/XInclude stages.
+7. Enforce worker-pool resource quotas.
 
-**Bài học:** Việc dữ liệu đi qua gateway/queue không tự nâng nó thành dữ liệu đáng tin cho parser khác.
+**Lesson:** Passing through a gateway or queue never upgrades untrusted data into trusted input for another parser.
 
-## 81. Case study 7 — SAX stream parser nhưng handler tích lũy text vô hạn
+## 81. Case study 7 — SAX stream parser whose handler accumulates text unboundedly
 
-### Bối cảnh
+### Context
 
-Team chuyển từ DOM sang SAX để giảm memory nhưng handler gom mọi `characters()` events vào một chuỗi lớn để tạo báo cáo.
+A team migrates from DOM to SAX to save memory, yet the handler appends all `characters()` events into one giant string to build a report.
 
-### Nguyên nhân
+### Causes
 
-- Streaming parser không xây tree, nhưng consumer tự buffer.
-- Input có thể chứa nhiều text/nodes hợp lệ.
-- Không có total decoded text limit.
-- Concurrent requests làm memory tăng.
-- Chỉ test documents nhỏ.
+- Streaming parsers build no tree, yet consumers buffer manually.
+- Inputs can contain huge numbers of valid nodes/text.
+- No total decoded text cap exists.
+- Concurrent requests multiply memory consumption.
+- Tests used only tiny documents.
 
 ### Fix
 
-- Đặt quota tại consumer handler cho tổng text/nodes.
-- Flush/batch output bounded hoặc reject khi vượt business cap.
-- Nếu không cần DTD, reject ngay trong SAX parser.
-- Kiểm resource usage với synthetic documents có nhiều nodes/text.
-- Thêm deadline/worker pool và metrics.
+- Enforce total text/node quotas inside the consumer handler.
+- Flush/batch bounded output or reject when business caps are exceeded.
+- Reject DTDs directly in the SAX parser if unneeded.
+- Test resource usage with synthetic multi-node/text documents.
+- Add deadlines, bounded worker pools, and metrics.
 
-**Bài học:** Streaming là kỹ thuật quản lý memory, không thay resource policy cho dữ liệu sau parse.
+**Lesson:** Streaming is a memory-management technique, not a substitute for post-parse data resource policies.
 
-## 82. Case study 8 — browser/XML khác server parser
+## 82. Case study 8 — browser XML handling differs from the server parser
 
-### Bối cảnh
+### Context
 
-Frontend nhận XML response và hiển thị bằng browser DOM, còn backend kiểm input bằng một XML parser riêng.
+The frontend receives XML responses and renders them via browser DOM APIs while the backend uses a separate XML parser.
 
-### Rủi ro
+### Risks
 
-- Browser `DOMParser`, XSLT hoặc XML serializer có behavior khác server.
-- Client có thể nhận XML ngoài ý định qua API/media type.
-- XML text có thể được chuyển sang HTML bằng unsafe sink.
-- Content-Type sniffing hoặc MIME conversion có thể dẫn tới behavior khác.
-- Raw XML có thể chứa text/URL sẽ được xử lý ở bước khác.
+- Browser `DOMParser`, XSLT, or XML serializers behave differently from server parsers.
+- Clients may receive unexpected XML via media-type or API mismatches.
+- XML text can flow into HTML via unsafe sinks.
+- Content-Type sniffing or MIME confusion can alter interpretation.
+- Raw XML may embed URLs or text processed by later steps.
 
-### Phòng vệ
+### Defenses
 
-- Chỉ parse XML ở client khi nghiệp vụ yêu cầu.
-- Giới hạn response/input bytes, document depth và UI rendering cost.
-- Không convert XML text thành raw `innerHTML`.
-- Nếu dùng XSLT client, đánh giá stylesheet/source và output.
-- Server không tin rằng một client guard sẽ bảo vệ endpoints.
-- Test chính xác browser phiên bản mục tiêu với fixtures nhỏ.
+- Parse XML client-side only when required by functionality.
+- Cap response/input bytes, document depth, and UI rendering cost.
+- Never inject XML text into raw `innerHTML`.
+- If using client-side XSLT, audit stylesheets, sources, and outputs.
+- Servers must never rely on client guards to protect endpoints.
+- Test target browser versions with small synthetic fixtures.
 
-**Bài học:** XML entity limits ở server không đồng nghĩa mọi XML parsing/output context ở browser an toàn.
+**Lesson:** Server-side XML entity limits do not automatically secure browser-side XML parsing or rendering contexts.
 
-## 83. Case study 9 — 413 tại proxy nhưng backend vẫn tiêu tốn CPU
+## 83. Case study 9 — 413 at the proxy, yet backend CPU keeps climbing
 
-### Bối cảnh
+### Context
 
-Gateway có body cap nhưng một integration nội bộ gửi trực tiếp XML tới backend trên port không đi qua gateway. Backend không có input/parser quotas tương đương.
+The gateway enforces a body cap, yet an internal integration posts XML directly to a backend port bypassing the gateway. The backend lacks matching input/parser quotas.
 
 ### Root cause
 
-- Có alternative ingress route.
-- Không có app-level byte cap.
-- Assumption “gateway luôn ở trước tất cả requests” sai.
-- Liveness/restart không phân biệt parser resource abuse.
-- Logging gây flood khi request lỗi.
+- An alternate ingress path exists.
+- No app-level byte cap is enforced.
+- False assumption that "the gateway sits in front of all requests."
+- Liveness restarts mask parser resource abuse.
+- Error logging floods disk when rejecting.
 
 ### Fix
 
-1. Khóa network exposure chỉ qua ingress được phép.
-2. Enforce app-level byte/DTD/resource limits độc lập.
-3. Scope mTLS/service identity cho internal callers nếu cần.
-4. Test public và direct internal paths trong môi trường được phép.
-5. Align 413/415/error mapping.
-6. Ghi service-level overload metrics, không chỉ gateway 4xx.
-7. Có network policy/ingress topology evidence.
+1. Restrict network exposure to authorized ingress paths only.
+2. Enforce app-level byte, DTD, and resource limits independently.
+3. Require mTLS/service identity for internal callers where appropriate.
+4. Test both public and direct internal paths in authorized environments.
+5. Align 413/415 error mappings.
+6. Record service-level overload metrics, not only gateway 4xx counts.
+7. Maintain network-policy/ingress topology evidence.
 
-**Bài học:** Không dựa một tầng edge duy nhất để bảo vệ một interpreter backend có thể được gọi qua đường khác.
+**Lesson:** Never rely on a single edge layer to protect a backend interpreter reachable via alternate paths.
 
-## 84. Case study 10 — timeout không hủy đồng bộ XML parser
+## 84. Case study 10 — timeouts fail to halt synchronous XML parsers
 
-### Bối cảnh
+### Context
 
-Một server dùng parser đồng bộ; client timeout sau vài giây, nhưng worker tiếp tục parse, chiếm CPU. Nhiều retries làm tình hình nặng hơn.
+A server runs a synchronous parser; clients time out after a few seconds while workers keep parsing and burning CPU. Retries worsen saturation.
 
 ### Root cause
 
-- Timeout chỉ áp tới HTTP response/caller.
-- Không có parser-level entity limit.
-- Worker không có CPU deadline isolation.
-- Retry coi lỗi client timeout là transient.
-- Queue không bounded.
+- Timeouts applied only to HTTP responses/callers.
+- No parser-level entity limits exist.
+- Workers lack CPU deadline isolation.
+- Retries treat client timeouts as transient errors.
+- Queues are unbounded.
 
 ### Fix
 
-- Chặn DTD hoặc giới hạn entity expansions tại parser.
-- Bounded worker pool/process và memory/CPU quotas.
-- Cancellation hỗ trợ thật tại parser hoặc process isolation có cơ chế kill.
-- Không retry malformed/forbidden DTD như lỗi transient.
-- Alert active parses after client disconnect.
-- Test bằng synthetic documents nhỏ với controlled time budgets, không chạy bomb.
+- Disable DTDs or bound entity expansions at the parser.
+- Use bounded worker pools/processes with memory and CPU quotas.
+- Use true parser cancellation or process isolation with kill support.
+- Never retry malformed or forbidden-DTD errors as transient.
+- Alert on active parses persisting after client disconnect.
+- Test with small synthetic documents and controlled time budgets without running bombs.
 
-**Bài học:** Một timeout đẹp trên dashboard không chứng minh workload đã kết thúc.
+**Lesson:** A clean timeout graph on a dashboard does not prove the workload actually terminated.
 
-## 85. Case study 11 — WAF cảnh báo “Billion Laughs” nhưng parser đã từ chối DTD
+## 85. Case study 11 — WAF alerts "Billion Laughs," yet the parser already rejected DTDs
 
-### Bối cảnh
+### Context
 
-Một WAF rule phát hiện chữ `<!ENTITY` trong request và đánh dấu mức độ cao. Application log ghi `DTD_NOT_ALLOWED`, không có tăng CPU/memory đáng kể.
+A WAF rule detects `<!ENTITY` in a request and flags high severity. Application logs record `DTD_NOT_ALLOWED`, with no notable CPU or memory spike.
 
-### Phân biệt evidence
+### Separating evidence
 
-- WAF event: **suspicious input observed**, có thể đúng hoặc false positive.
-- App parser event: **DTD rejected**, nếu test chứng minh config thật.
-- Entity expansion: **không quan sát thấy**, khi parser từ chối trước xử lý và instrumentation đầy đủ.
-- DoS impact: **không chứng minh được** nếu latency/resources không bị ảnh hưởng.
-- Bảo vệ đang hoạt động: Có bằng chứng từ parser policy và tests.
+- WAF event: **suspicious input observed** (could be real or a false positive).
+- App parser event: **DTD rejected**, provided tests confirm actual config enforcement.
+- Entity expansion: **not observed**, when the parser rejects upfront and instrumentation is complete.
+- DoS impact: **unconfirmed** if latency and resources stayed flat.
+- Protection working: supported by parser policy and test evidence.
 
-### Hành động
+### Actions
 
-1. Giữ relevant request metadata và app build/parser version.
-2. Kiểm sự trùng khớp request ID/time windows.
-3. Đánh giá false-positive signature nếu request chỉ đang **trích dẫn** XML DTD như tài liệu học.
-4. Không tự giảm cảnh giác nếu traffic/rejections tăng tới mức log flood.
-5. Thêm rate limits/low-cardinality telemetry.
-6. Báo cáo rõ “attempt rejected” thay vì “DoS exploited”.
+1. Preserve relevant metadata plus app build and parser version.
+2. Correlate request IDs and time windows.
+3. Check for false-positive signatures if a request merely **quotes** XML DTD syntax (e.g., documentation/learning content).
+4. Stay alert if rejection traffic spikes enough to flood logs.
+5. Enforce rate limits and low-cardinality telemetry.
+6. Report accurately as "attempt rejected" rather than "DoS exploited."
 
-**Bài học:** Mức độ nghiêm trọng của input pattern khác với mức độ ảnh hưởng thực tế.
+**Lesson:** The severity of an input pattern differs from actual realized impact.
 
-## 86. Case study 12 — nâng giới hạn để “chữa” lỗi document legacy
+## 86. Case study 12 — raising limits to "fix" a legacy document error
 
-### Bối cảnh
+### Context
 
-Một đối tác gửi XML lớn, parser trả lỗi quota. Team tăng entityExpansionLimit hoặc bật large-tree mode để giao dịch thành công.
+A partner sends a large XML document that hits a quota error. The team raises `entityExpansionLimit` or enables large-tree mode to make the transaction succeed.
 
-### Rủi ro
+### Risks
 
-- Có thể nới cả attack surface cho mọi client.
-- Không rõ dữ liệu legitimate thực sự cần DTD.
-- Không biết đơn vị quota là expansions/characters/nodes.
-- Không có test concurrency hay memory headroom.
-- Có thể vô tình bật external entity resolution.
-- Không có rollback hoặc profile-specific quota.
+- Widens attack surface for every client.
+- Unclear whether the legitimate payload needed DTDs or was simply large XML.
+- Unclear whether the quota counts expansions, characters, or nodes.
+- Missing concurrency and memory headroom testing.
+- Risk of accidentally enabling external entity resolution.
+- No rollback plan or profile-scoped quota.
 
-### Quy trình an toàn hơn
+### Safer process
 
-1. Thu metadata thống kê input trong data-privacy policy.
-2. Xác định input chứa DTD thực hay chỉ một XML document lớn.
-3. Thử parser không DTD với positive user flow.
-4. Nếu DTD legacy là bắt buộc, tạo profile riêng theo caller/format.
-5. Đặt positive quotas đúng đơn vị, external resolver deny.
-6. Đo memory/CPU ở staging với synthetic data.
-7. Scope by route/tenant/resource budget, không global unlimited.
-8. Rollout theo canary và monitor reject/latency.
-9. Ghi owner/expiry của exception DTD.
-10. Lên kế hoạch migration khỏi format không cần thiết.
+1. Collect input statistics under data-privacy policies.
+2. Determine whether the input uses real DTDs or is simply a large DTD-free XML document.
+3. Test parsing without DTDs on positive user flows.
+4. If legacy DTDs are mandatory, create an isolated profile scoped by caller/format.
+5. Set positive unit-verified quotas with external resolvers denied.
+6. Measure memory and CPU in staging using synthetic data.
+7. Scope by route/tenant/resource budget rather than global unlimited settings.
+8. Canary roll out while monitoring rejections and latency.
+9. Record owner and expiration for the DTD exception.
+10. Schedule migration off unnecessary DTD formats.
 
-**Bài học:** Không sửa lỗi tương thích bằng cách nới vô hạn các bảo vệ parser mà chưa hiểu root cause.
+**Lesson:** Never fix compatibility issues by infinitely loosening parser safeguards before understanding root causes.
 
-## 87. Quy trình review code: truy từ XML input đến mọi parser
+## 87. Code review workflow: tracing from XML input to every parser
 
-Một reviewer có thể dùng mô hình:
+Reviewers can trace:
 
 ```text
 HTTP/queue/file input
@@ -2352,206 +2352,195 @@ HTTP/queue/file input
   → business sinks and output
 ```
 
-Tại **mỗi parse boundary**, kiểm:
+At **every parse boundary**, ask:
 
-- Ai kiểm soát input?
-- Có DTD/custom entity support không?
-- External entities/schema/stylesheet resolution có bị cấm?
-- Entity count/size/document limits nào đang áp?
-- Raw/decompressed bytes đã bounded chưa?
-- Parser có materialize DOM/object graph quá lớn không?
-- Code có chuyển sang fallback parser khi gặp lỗi không?
-- Async/queue retry có khuếch đại cost không?
-- Có instrumentation/metrics về parse workload không?
-- Error handling có leak raw XML hoặc tạo log flood không?
+- Who controls the input?
+- Are DTDs or custom entities supported?
+- Is external entity/schema/stylesheet resolution disabled?
+- What entity count, size, and document limits apply?
+- Are raw and decompressed bytes bounded?
+- Does the parser materialize an oversized DOM/object graph?
+- Does error handling fall back to a permissive parser?
+- Can async/queue retries amplify parse cost?
+- Are parse workloads instrumented with metrics?
+- Does error handling avoid leaking raw XML or flooding logs?
 
-**Một API wrapper tên `SafeXmlParser` không đủ chứng minh an toàn**; cần đọc implementation/config và quan sát regression tests.
+**A wrapper named `SafeXmlParser` does not prove safety**; read its implementation/config and check regression tests.
 
-## 88. Những hiểu lầm phổ biến
+## 88. Common misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Bình thường XML chỉ có vài KB nên không DoS được.” | Entity expansion có thể khuếch đại dữ liệu rất mạnh |
-| “Có 64 KiB body cap là xong.” | Expanded text và DOM memory còn lớn hơn |
-| “Giới hạn entity depth là đủ.” | Quadratic blowup còn phụ thuộc số refs và entity size |
-| “Chỉ có external entity mới nguy hiểm.” | Internal entities có thể gây XEE |
-| “Chặn XXE là đã chặn XEE.” | Phải kiểm DTD/internal expansion budgets |
-| “Chặn network là đã an toàn.” | `no_network` không chặn internal XEE |
-| “Cấm DTD sẽ chặn luôn `&amp;`.” | Predefined entities và numeric refs vẫn có thể hợp lệ |
-| “Entity reference nào cũng là injection.” | Reference hợp lệ không tự là tấn công |
-| “SAX streaming không thể OOM.” | Application handler có thể tự buffer vô hạn |
-| “Node/Go/Python XML default như nhau.” | Phụ thuộc parser/library/version và options |
-| “`huge_tree=True` cải thiện an toàn.” | Có thể nới safety limits |
-| “`XML_PARSE_NOENT` vô hại vì XML hợp lệ.” | Đây là option thay entity references, cần hạn chế |
-| “`NONET` cấm mọi local file access.” | Chỉ là network-related control ở những đường nhất định |
-| “`MaxCharactersFromEntities=0` cấm entity.” | Giá trị 0 có thể mang nghĩa unlimited |
-| “Một sanitizer chung bảo vệ mọi interpreter.” | Cần context-specific controls |
-| “Parser reject sau expansion cũng tốt.” | Có thể đã bị cạn tài nguyên trước khi reject |
-| “XSD validation sẽ chặn parser DoS.” | Parser làm việc trước/during schema validation |
-| “XML hợp lệ về cú pháp luôn an toàn.” | Vẫn có thể quá depth/nodes, XSLT hoặc business sinks |
-| “Tăng RAM/autoscale sửa entity bombs.” | Không thay parser-level budget |
-| “HTTP timeout dừng luôn parser CPU-bound.” | Backend có thể tiếp tục thực thi |
-| “Có no-DTD ở gateway là đủ.” | Worker/alternate ingress có thể dùng parser khác |
-| “Không có WAF alert là không có XEE.” | Detection signature có blind spots |
-| “Có WAF alert nghĩa DoS thành công.” | Cần chứng cứ CPU/memory/availability |
-| “Làm test phải gửi bomb XML cỡ lớn.” | Tiny DTD và boundary fixtures thường đủ |
-| “Một parser test pass thì mọi route đã an toàn.” | Các paths khác có thể dùng parser khác |
-| “Một JDK update không ảnh hưởng XML security.” | Provider/default/config có thể thay |
-| “Không có DTD thì không có XML DoS.” | Còn huge documents, depth, attributes, concurrency |
-| “XML parser an toàn là downstream luôn an toàn.” | XPath/XSLT/SQL/HTML/tool sinks vẫn cần controls |
-| “Log toàn bộ XML giúp security hơn.” | Có nguy cơ PII/secret leakage và log amplification |
-| “0 parser errors là metric hoàn hảo.” | Có thể logging/agent không hoạt động |
-| “Parser limit đạt là có thể bỏ AuthZ.” | Parser availability khác business authorization |
+| "Normally XML is a few KB so it cannot DoS." | Entity expansion can amplify data dramatically |
+| "A 64 KiB body cap is enough." | Expanded text and DOM memory can be far larger |
+| "Limiting entity depth is sufficient." | Quadratic blowup depends on reference counts and entity sizes |
+| "Only external entities are dangerous." | Internal entities cause XEE DoS |
+| "Blocking XXE blocks XEE." | Internal DTD/expansion budgets are also needed |
+| "Blocking network makes it safe." | `no_network` does not stop internal XEE |
+| "Forbidding DTD blocks `&amp;` too." | Predefined entities and numeric refs still work |
+| "Every entity reference is injection." | Valid references are not attacks by themselves |
+| "SAX streaming cannot OOM." | Application handlers can buffer unboundedly |
+| "Node/Go/Python XML defaults are the same." | Behavior varies by parser, library, version, and flags |
+| "`huge_tree=True` improves safety." | It relaxes parser safety limits |
+| "`XML_PARSE_NOENT` is harmless for valid XML." | It substitutes entity references and widens attack surface |
+| "`NONET` blocks all local file access." | It is only a network control on specific paths |
+| "`MaxCharactersFromEntities=0` bans entities." | `0` often means unlimited |
+| "One generic sanitizer protects every interpreter." | Context-specific controls are needed |
+| "Rejecting after expansion is fine." | Resources may already be exhausted before rejection |
+| "XSD validation stops parser DoS." | Parsers work before/during schema validation |
+| "Syntactically valid XML is always safe." | Depth, nodes, XSLT, or business sinks can still fail |
+| "Adding RAM/autoscaling fixes entity bombs." | Does not replace parser-level budgets |
+| "HTTP timeouts stop CPU-bound parsers." | Backend parsers can keep running |
+| "No-DTD at the gateway is enough." | Workers or alternate ingress paths may use different parsers |
+| "No WAF alerts means no XEE." | Signature detection has blind spots |
+| "A WAF alert means DoS succeeded." | Requires CPU/memory/availability evidence |
+| "Testing requires sending giant XML bombs." | Tiny DTDs and boundary fixtures usually suffice |
+| "One parser test passing secures every route." | Other routes may invoke different parsers |
+| "A JDK update cannot alter XML security." | Providers, defaults, and configs can shift |
+| "No DTD means no XML DoS." | Huge documents, depth, attributes, and concurrency remain risks |
+| "A safe XML parser makes downstream safe." | XPath/XSLT/SQL/HTML/tool sinks still need protection |
+| "Logging full XML helps security." | Risks PII/secret leaks and log amplification |
+| "Zero parser errors is a perfect metric." | Logging or telemetry agents may simply be broken |
+| "Once parser limits pass, AuthZ can be skipped." | Parser availability differs from business authorization |
 
-## 89. Checklist XML entity limit trước release
+## 89. Pre-release XML entity limit checklist
 
-### Chính sách dữ liệu và DTD
+### Data and DTD policy
 
-- [ ] Endpoint nào chấp nhận XML được liệt kê rõ?
-- [ ] Business contract có thực sự cần DTD/custom entities?
-- [ ] Nếu không: DOCTYPE/DTD được từ chối **tại parser**?
-- [ ] External general và parameter entities được disable/deny?
-- [ ] External DTD/schema/stylesheet resolution bị chặn hoặc allowlist nghiêm?
-- [ ] XInclude/XSLT/XPath xử lý external resources theo policy riêng?
-- [ ] Predefined entities và numeric character references được xử lý đúng?
-- [ ] Có tránh fallback parser permissive khi parser an toàn reject?
-- [ ] Legacy DTD exceptions có scope/owner/expiry và positive quotas?
-- [ ] App không tự tạo entity map từ untrusted document?
+- [ ] Are all endpoints accepting XML explicitly inventoried?
+- [ ] Does the business contract genuinely require DTDs/custom entities?
+- [ ] If not: are DOCTYPE/DTD declarations rejected **at the parser**?
+- [ ] Are external general and parameter entities disabled/denied?
+- [ ] Is external DTD/schema/stylesheet resolution blocked or strictly allowlisted?
+- [ ] Do XInclude/XSLT/XPath handle external resources under their own policies?
+- [ ] Are predefined entities and numeric character references handled properly?
+- [ ] Are permissive parser fallbacks avoided when the safe parser rejects?
+- [ ] Do legacy DTD exceptions carry scope, owner, expiry, and positive quotas?
+- [ ] Does the app avoid building custom entity maps from untrusted documents?
 
-### Giới hạn tài nguyên
+### Resource limits
 
-- [ ] Raw HTTP bytes có cap tại edge và app?
-- [ ] Compressed body/inflated bytes có cap riêng?
-- [ ] Parser có quota entity expansion count/size/total chars nếu DTD được phép?
-- [ ] Các giới hạn không bị đặt 0/unlimited do hiểu sai semantics?
-- [ ] XML document characters, depth, nodes và attributes có giới hạn?
-- [ ] Long text/attribute fields có business limits?
-- [ ] DOM/object conversion/XSD/XSLT có output/memory/time budgets?
-- [ ] CPU/heap quotas được đo cho parser workload thực?
-- [ ] Bounded concurrency/queue và per-tenant quotas?
-- [ ] Cơ chế cancel/terminate parser CPU-bound đã được kiểm thử?
-- [ ] Retry policy không tự thử lại malformed/forbidden DTD vô hạn?
-- [ ] XML trong ZIP, SOAP, queue, file upload hoặc tool output có cap đồng bộ?
-- [ ] Không có direct internal route né toàn bộ edge protection?
+- [ ] Are raw HTTP bytes capped at both edge and app?
+- [ ] Are compressed bodies and inflated bytes capped separately?
+- [ ] Does the parser enforce entity expansion count/size/total-char quotas if DTDs are allowed?
+- [ ] Are limits verified not to be set to `0`/unlimited through misunderstood semantics?
+- [ ] Are XML document characters, depth, nodes, and attributes bounded?
+- [ ] Do long text and attribute fields have business caps?
+- [ ] Do DOM conversion, object binding, XSD, and XSLT have output/memory/time budgets?
+- [ ] Are CPU and heap quotas measured on realistic parser workloads?
+- [ ] Are concurrency, queues, and per-tenant quotas bounded?
+- [ ] Is cancellation/termination of CPU-bound parsers tested?
+- [ ] Does retry policy avoid infinitely retrying malformed or forbidden-DTD payloads?
+- [ ] Are XML payloads in ZIPs, SOAP, queues, file uploads, and tool outputs capped consistently?
+- [ ] Are there zero direct internal routes bypassing edge protections?
 
-### Framework và implementation
+### Framework and implementation
 
-- [ ] Parser/library/JDK/.NET/Python/Expat/libxml2/Node/Go versions đã ghi?
-- [ ] Feature flags no-DTD/external-disabled áp dụng thành công, unsupported = fail closed?
-- [ ] `FEATURE_SECURE_PROCESSING` không được dùng làm bằng chứng duy nhất?
-- [ ] Java DOM/SAX/StAX và downstream JAXB/XSLT sử dụng hardened config?
-- [ ] .NET `XmlReaderSettings` có DTD policy, null resolver, positive budgets khi cần?
-- [ ] Python dùng API phù hợp untrusted XML, không assume stdlib uniformly safe?
-- [ ] lxml/libxml2 không bật `NOENT`/`DTDLOAD`/`HUGE` vô cớ?
-- [ ] Node XML package đã được review theo actual version/semantics?
-- [ ] Go `encoding/xml` không bị kết hợp custom unsafe entity mapping?
-- [ ] SOAP/SAML/XML-signature parsers đã có security regression?
-- [ ] File/XML reader không tự tải URL/file ngoài policy?
-- [ ] XML parser không trả raw exception/stack cho client?
+- [ ] Are parser, library, JDK, .NET, Python, Expat, libxml2, Node, and Go versions documented?
+- [ ] Are no-DTD/external-disabled flags verified active, failing closed if unsupported?
+- [ ] Is `FEATURE_SECURE_PROCESSING` not relied on as standalone proof?
+- [ ] Do Java DOM/SAX/StAX and downstream JAXB/XSLT use hardened configurations?
+- [ ] Does .NET `XmlReaderSettings` enforce DTD policy, null resolver, and positive budgets when needed?
+- [ ] Does Python use APIs suited to untrusted XML rather than assuming stdlib is uniformly safe?
+- [ ] Do `lxml`/libxml2 avoid enabling `NOENT`/`DTDLOAD`/`HUGE` without justification?
+- [ ] Are Node XML packages reviewed by exact version and semantics?
+- [ ] Does Go `encoding/xml` avoid unsafe custom entity mappings?
+- [ ] Do SOAP/SAML/XML-signature parsers have security regression tests?
+- [ ] Do file/XML readers avoid fetching unapproved URLs/files?
+- [ ] Do XML parsers avoid returning raw exceptions or stack traces to clients?
 
-### Kiểm thử
+### Testing
 
-- [ ] XML bình thường và predefined entities vẫn pass?
-- [ ] DTD nội bộ nhỏ bị reject trong no-DTD profile?
-- [ ] External DTD bị reject mà không có resolver/network request?
-- [ ] Parameter entity nhỏ và unknown entities được test đúng contract?
-- [ ] Max−1/max/max+1 cho bytes, depth, nodes, chars?
-- [ ] XML malformed và invalid encoding bị reject có giới hạn?
-- [ ] Compressed payloads và multipart/archive XML có tests?
-- [ ] Parser configuration unsupported tạo failure, không silently ignore?
-- [ ] Safe tests không tạo actual exponential blowup cỡ lớn?
-- [ ] Concurrency tests có resource sandbox, timeout và cleanup?
-- [ ] Regression chạy trên actual framework/parser versions?
-- [ ] Client error response đúng status/code/content type?
-- [ ] Logs/APM/alert không chứa raw XML với secret canary?
-- [ ] Parser vẫn khỏe sau nhiều rejected requests?
-- [ ] Downstream XSD/XSLT/XPath/DOM/DB paths được kiểm riêng?
+- [ ] Do ordinary XML and predefined entities still pass?
+- [ ] Is a small internal DTD rejected under the no-DTD profile?
+- [ ] Is an external DTD rejected without resolver or network calls?
+- [ ] Are small parameter entities and unknown entities tested per contract?
+- [ ] Are `max−1`, `max`, and `max+1` tested for bytes, depth, nodes, and chars?
+- [ ] Are malformed XML and invalid encodings rejected cleanly?
+- [ ] Are compressed payloads and multipart/archive XML covered by tests?
+- [ ] Do unsupported parser settings fail cleanly rather than silently ignoring?
+- [ ] Do safe tests avoid triggering massive real exponential blowups?
+- [ ] Do concurrency tests include resource sandboxes, timeouts, and cleanup?
+- [ ] Do regressions run against exact deployed framework/parser versions?
+- [ ] Do client error responses match expected status, code, and content type?
+- [ ] Are logs, APM, and alerts verified free of raw XML containing secret canaries?
+- [ ] Does the parser stay healthy after bursts of rejected requests?
+- [ ] Are downstream XSD, XSLT, XPath, DOM, and DB paths tested independently?
 
-### Observability và vận hành
+### Observability and operations
 
-- [ ] Metric parse duration/CPU/memory/queue/reject reason có cardinality hữu hạn?
-- [ ] Không lấy raw XML làm metric label?
-- [ ] Collector/logging failure được theo dõi?
-- [ ] Có phân biệt WAF attempt với parser reject và confirmed DoS?
-- [ ] Có owner cho parser/library security updates?
-- [ ] Có SLO/rollback threshold khi đổi parser budgets?
-- [ ] Có playbook cô lập XML endpoint/worker khi bị DoS?
-- [ ] Incident evidence có version/config/time/resource metrics?
-- [ ] Có giới hạn dữ liệu nhạy cảm trong telemetry/forensics?
-- [ ] Không trì hoãn containment cấp bách chỉ để tái hiện payload?
-- [ ] Có quy trình nâng quota được review, không auto-increase?
+- [ ] Do metrics for parse duration, CPU, memory, queue depth, and reject reasons have bounded cardinality?
+- [ ] Are raw XML strings kept out of metric labels?
+- [ ] Are collector and logging failures monitored?
+- [ ] Are WAF attempts distinguished from parser rejections and confirmed DoS?
+- [ ] Is there an assigned owner for parser/library security updates?
+- [ ] Are SLOs and rollback thresholds defined before changing parser budgets?
+- [ ] Is there a playbook to isolate XML endpoints or workers during DoS?
+- [ ] Does incident evidence capture versions, configs, timestamps, and resource metrics?
+- [ ] Is sensitive data restricted in telemetry and forensics?
+- [ ] Is urgent containment never delayed solely to capture a full reproduction payload?
+- [ ] Do quota increases go through formal review rather than automatic inflation?
 
-## 90. Từ điển thuật ngữ
+## 90. Glossary
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **XML** | Extensible Markup Language, định dạng dữ liệu phân cấp |
-| **DTD** | Document Type Definition, mô tả cấu trúc và khai báo entity |
-| **Entity** | Thực thể đại diện ký tự hoặc đoạn nội dung |
-| **Entity declaration** | Khai báo giá trị và loại entity |
-| **Entity reference** | Cú pháp tham chiếu entity, ví dụ `&name;` |
-| **General entity** | Entity được dùng trong nội dung XML |
-| **Parameter entity** | Entity dùng trong quá trình xử lý DTD |
-| **Internal entity** | Entity có giá trị nội bộ trong DTD |
-| **External entity** | Entity tham chiếu tài nguyên ngoài |
-| **Predefined entity** | Năm entity XML thông dụng như `&amp;` và `&lt;` |
-| **Numeric character reference** | Cách biểu diễn ký tự bằng mã số |
-| **XEE** | XML Entity Expansion, mở rộng entity có thể gây DoS |
-| **XXE** | XML External Entity, xử lý external entity trái ý định |
-| **Billion Laughs** | Tên phổ biến của họ XML entity expansion bomb |
-| **Quadratic blowup** | Khuếch đại do entity lớn được tham chiếu nhiều lần |
-| **Parser** | Bộ đọc/diễn giải cú pháp XML |
-| **Resolver** | Thành phần tìm và mở tài nguyên tham chiếu |
-| **DOM** | Document Object Model, cây dữ liệu XML/HTML |
+| **XML** | Extensible Markup Language, a hierarchical data format |
+| **DTD** | Document Type Definition, describing structure and entity declarations |
+| **Entity** | Construct representing a character or text fragment |
+| **Entity declaration** | Declaration of an entity's value and type |
+| **Entity reference** | Syntax invoking an entity, such as `&name;` |
+| **General entity** | Entity referenced inside XML document content |
+| **Parameter entity** | Entity used within DTD processing |
+| **Internal entity** | Entity whose value is declared inline in the DTD |
+| **External entity** | Entity referencing an external URI or resource |
+| **Predefined entity** | The five built-in XML entities such as `&amp;` and `&lt;` |
+| **Numeric character reference** | Character encoded by numeric code point |
+| **XEE** | XML Entity Expansion, expansion that can cause DoS |
+| **XXE** | XML External Entity, unintended processing of external entities |
+| **Billion Laughs** | Common name for nested XML entity expansion bombs |
+| **Quadratic blowup** | Amplification via referencing a large entity many times |
+| **Parser** | Component reading and interpreting XML syntax |
+| **Resolver** | Component locating and opening referenced resources |
+| **DOM** | Document Object Model, an XML/HTML node tree |
 | **SAX** | Event-driven XML parsing |
-| **StAX** | Streaming API for XML trong Java |
+| **StAX** | Streaming API for XML in Java |
 | **JAXP** | Java API for XML Processing |
-| **libxml2** | Thư viện xử lý XML phổ biến |
-| **XmlReader** | XML reader API trong .NET |
-| **defusedxml** | Gói Python giúp harden một số XML parsers |
-| **XInclude** | Cơ chế đưa tài liệu khác vào XML |
+| **libxml2** | Widely used C XML parsing library |
+| **XmlReader** | Streaming XML reader API in .NET |
+| **defusedxml** | Python package hardening standard XML parsers |
+| **XInclude** | Mechanism for merging external documents into XML |
 | **XSLT** | XML Stylesheet Language Transformations |
-| **XPath/XQuery** | Ngôn ngữ truy vấn/đường dẫn XML |
+| **XPath/XQuery** | XML query/path selection languages |
 | **XSD** | XML Schema Definition |
-| **Expansion count** | Số lần tham chiếu/mở rộng entity theo parser |
-| **Expanded characters** | Số ký tự tạo ra sau xử lý entity |
-| **Byte cap** | Giới hạn raw/decompressed input bytes |
-| **Depth limit** | Giới hạn độ sâu elements hoặc entity nesting |
-| **Concurrency budget** | Số parses đồng thời tối đa |
-| **Backpressure** | Cơ chế ngăn hàng đợi tăng vô hạn |
-| **Fail closed** | Không cho phép xử lý khi không áp được control bắt buộc |
-| **Resource exhaustion** | Cạn CPU/RAM/IO hoặc năng lực phục vụ |
-| **DoS** | Denial of Service, làm gián đoạn khả năng phục vụ |
-| **SSRF** | Server-Side Request Forgery, yêu cầu server gọi URL trái ý định |
-| **Taint source/sink** | Nguồn dữ liệu chưa tin cậy và điểm diễn giải nhạy cảm |
-| **Synthetic fixture** | Dữ liệu giả để test không gây tác động thật |
+| **Expansion count** | Number of entity references/expansions counted by a parser |
+| **Expanded characters** | Number of characters generated after entity resolution |
+| **Byte cap** | Limit on raw or decompressed input bytes |
+| **Depth limit** | Limit on element nesting or entity nesting depth |
+| **Concurrency budget** | Maximum simultaneous parses allowed |
+| **Backpressure** | Mechanism preventing unbounded queue growth |
+| **Fail closed** | Refusing to process when a mandatory control cannot apply |
+| **Resource exhaustion** | Depletion of CPU, RAM, IO, or service capacity |
+| **DoS** | Denial of Service, disruption of system availability |
+| **SSRF** | Server-Side Request Forgery, forcing the server to request unintended URLs |
+| **Taint source/sink** | Untrusted data origin and sensitive interpretation point |
+| **Synthetic fixture** | Safe mock data for testing without real-world impact |
 
-## 91. Ghi nhớ
+## 91. Takeaways
 
-**XML entity limit** là một tập hợp các kiểm soát nhằm ngăn XML parser biến tài liệu đầu vào nhỏ thành lượng text/công việc lớn, gây cạn CPU, RAM hoặc làm gián đoạn dịch vụ. Nó là một phần của phòng chống injection và DoS, nhưng **không thay** bảo vệ các interpreter hoặc nghiệp vụ tiếp theo.
+**XML entity limits** are a suite of controls preventing XML parsers from turning small inputs into massive text or computation that exhausts CPU, RAM, or availability. They support injection and DoS prevention, yet **do not replace** protecting downstream interpreters or business logic.
 
-Mười nguyên tắc cần nhớ:
+Ten core principles:
 
-1. **Không cần DTD thì cấm DTD.** Đây thường là lựa chọn đơn giản nhất để loại nhiều đường entity expansion và XXE.
-2. **Phân biệt XEE và XXE.** Internal entity amplification vẫn nguy hiểm dù đã chặn network/external entities.
-3. **Đặt nhiều hạn mức.** Raw/inflated bytes, entity count/total size, document chars, nodes, depth, CPU/time và concurrency bổ sung nhau.
-4. **Hiểu semantics của từng parser.** Flags, mặc định, đơn vị và giá trị “0” thay đổi theo implementation/version.
-5. **Chặn sớm.** Đừng parse/expand hết rồi mới kiểm kích thước.
-6. **Không trông chờ streaming hay timeout đơn lẻ.** SAX/Go/token readers vẫn có thể buffer, backend parser có thể tiếp tục sau client timeout.
-7. **Phòng vệ mọi parse boundary.** Gateway, app, worker, SOAP, XSD/XSLT, archive/XML-to-JSON pipelines đều cần review.
-8. **Test an toàn và có oracle rõ.** DTD nhỏ, boundary fixtures, positive/negative tests và sandbox đủ cho nhiều security invariants.
-9. **Vận hành bằng metrics và budgets.** Theo dõi parser CPU/memory/queue/rejection, không log raw payload hay tự nới limit vô hạn.
-10. **Giữ ranh giới dữ liệu sau parse.** XML text có thể đi tiếp tới SQL/NoSQL, command, LDAP/XPath, template, HTML/DOM, URL hay LLM tool; các sink vẫn cần safe APIs/encoding/AuthZ.
+1. **Forbid DTDs when unneeded.** This is usually the simplest way to eliminate both entity expansion and XXE paths.
+2. **Distinguish XEE from XXE.** Internal entity amplification remains dangerous even when network access and external entities are blocked.
+3. **Layer multiple bounds.** Raw/inflated bytes, entity count/total size, document chars, nodes, depth, CPU/time, and concurrency complement one another.
+4. **Understand exact parser semantics.** Flags, defaults, units, and `0` meanings vary by implementation and version.
+5. **Reject early.** Never parse or expand everything before checking size.
+6. **Do not rely on streaming or timeouts alone.** SAX/Go/token readers can still buffer, and backend parsers can keep running after client timeouts.
+7. **Protect every parse boundary.** Audit gateways, apps, workers, SOAP, XSD/XSLT, and archive/XML-to-JSON pipelines.
+8. **Test safely with explicit oracles.** Small DTDs, boundary fixtures, positive/negative tests, and sandboxes verify key security invariants.
+9. **Operate with metrics and budgets.** Monitor parser CPU, memory, queues, and rejections without logging raw payloads or raising limits blindly.
+10. **Keep post-parse boundaries safe.** Extracted XML text may flow to SQL/NoSQL, commands, LDAP/XPath, templates, HTML/DOM, URLs, or LLM tools; sinks still need safe APIs, encoding, and AuthZ.
 
-**Bất biến quan trọng nhất:** **Một tài liệu XML từ nguồn chưa tin cậy không được tự quyết định mức tài nguyên mà parser sẽ tiêu thụ hoặc tài nguyên bên ngoài mà parser sẽ truy cập. Nếu nghiệp vụ không cần DTD, từ chối nó; nếu có, áp giới hạn dương đã được kiểm chứng cho entity expansion và cô lập mọi external resource access. Mỗi tầng xử lý còn phải có ngân sách CPU, bộ nhớ, thời gian, độ sâu và concurrency phù hợp để tránh DoS ngay cả với XML hợp lệ.**
-
-
-
-
-
-
-
-
-
-
-
+**Most important invariant:** **An untrusted XML document must never dictate how many resources a parser consumes or which external resources it accesses. If business logic does not need DTDs, reject them; if it does, enforce verified positive limits on entity expansion and isolate all external resource access. Every processing stage must also carry CPU, memory, time, depth, and concurrency budgets to prevent DoS even on valid XML.**

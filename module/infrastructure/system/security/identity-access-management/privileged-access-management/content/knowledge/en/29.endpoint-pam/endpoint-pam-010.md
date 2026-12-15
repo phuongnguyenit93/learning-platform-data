@@ -1,163 +1,163 @@
 # Endpoint admin session
 
-## 1. Phiên quản trị trên endpoint là gì?
+## 1. What is an administrative session on an endpoint?
 
-**Endpoint admin session** là một khoảng hoạt động quản trị có thể quy trách nhiệm trên máy trạm hoặc máy chủ thuộc phạm vi endpoint PAM. Phiên gắn người thực hiện với thiết bị đích, mục đích công việc, quyền được cấp, thời gian cho phép và bằng chứng về những hành động đã thực hiện.
+An **endpoint admin session** is an accountable period of administrative activity on a workstation or server within Endpoint PAM scope. The session binds the operator to the target device, business purpose, granted privileges, permitted duration, and evidence of actions performed.
 
-Ví dụ, kỹ thuật viên cần sửa một dịch vụ trên máy trạm tài chính. Yêu cầu thực tế không phải là “cho người này làm local administrator”, mà là:
+For example, a technician needs to repair a service on a finance workstation. The actual requirement is not "make this person a local administrator," but:
 
-> Cho kỹ thuật viên có danh tính xác định sửa đúng dịch vụ trên đúng máy, trong khoảng thời gian đã duyệt; ghi nhận việc cấp quyền, các hành động có thể quan sát và kết quả thu hồi.
+> Allow an identified technician to repair the exact service on the exact machine within an approved time window; record privilege issuance, observable actions, and revocation outcomes.
 
-Một phiên có thể là tiến trình được nâng quyền tại chỗ, công cụ hỗ trợ từ xa, kết nối vào terminal hoặc một phiên desktop phục vụ bảo trì. Khả năng kiểm soát và quan sát phụ thuộc hệ điều hành, agent endpoint, đường kết nối và sản phẩm triển khai. Không phải mọi hệ thống đều có một đối tượng “admin session” giống nhau hoặc hỗ trợ đầy đủ mọi biện pháp trong bài.
+A session can be a locally elevated process, a remote support tool, a terminal connection, or a desktop session for maintenance. Control and visibility capabilities depend on the operating system, endpoint agent, connection path, and deployed product. Not every system has an identical "admin session" object or supports every control in this lesson.
 
-Trong module Privileged Access Management, phiên endpoint là điểm nối giữa:
+In the Privileged Access Management module, an endpoint session is the junction connecting:
 
-- **Least privilege:** giới hạn quyền theo tác vụ, ứng dụng và thiết bị.
-- **JIT/JEA:** cấp quyền đúng lúc và giới hạn hành động khi nền tảng hỗ trợ.
-- **Vault và credential management:** sử dụng, bảo vệ và luân chuyển thông tin xác thực quản trị.
-- **Session monitoring:** theo dõi hoạt động đặc quyền với mức độ quan sát đã công bố.
-- **Audit và ứng phó sự cố:** dựng lại ai đã làm gì, ở đâu, trong khoảng thời gian nào.
+- **Least privilege:** restricting privileges by task, application, and device.
+- **JIT/JEA:** granting privileges just in time and restricting actions when supported by the platform.
+- **Vault and credential management:** using, protecting, and rotating administrative credentials.
+- **Session monitoring:** tracking privileged activity at a published observability level.
+- **Audit and incident response:** reconstructing who did what, where, and during which timeframe.
 
-Không nên hiểu “có PAM” đồng nghĩa với “mọi hoạt động admin đều được kiểm soát”. Một công cụ có thể kiểm soát tốt tiến trình do agent khởi chạy nhưng không kiểm soát được phiên đã mở trước đó hoặc đường quản trị khác chưa tích hợp.
+Do not interpret "having PAM" as "all admin activity is controlled." A tool may control agent-launched processes well while failing to control previously opened sessions or unintegrated administrative paths.
 
-## 2. Mục tiêu học tập và phạm vi
+## 2. Learning objectives and scope
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả vòng đời phiên quản trị endpoint từ yêu cầu đến đóng phiên.
-2. Phân biệt danh tính người thao tác, tài khoản đặc quyền, phiên đăng nhập và tiến trình mang quyền.
-3. Chọn phạm vi cấp quyền phù hợp với một nhiệm vụ hỗ trợ.
-4. Giải thích vì sao hết thời gian phê duyệt chưa bảo đảm mọi quyền đang hoạt động đã biến mất.
-5. Xác định bằng chứng cần có để kết luận phiên được đóng và quyền được thu hồi.
-6. Xử lý tình huống agent mất kết nối, phiên vượt phạm vi hoặc bản ghi bị thiếu.
+1. Describe the endpoint admin session lifecycle from request to session closure.
+2. Distinguish human operator identity, privileged account, logon session, and privilege-bearing process.
+3. Choose a privilege grant scope matching a support task.
+4. Explain why approval expiration does not guarantee all active privileges have vanished.
+5. Identify evidence required to conclude a session is closed and privileges are revoked.
+6. Handle disconnected agents, out-of-scope sessions, or missing records.
 
-Bài tập trung vào việc tổ chức và kiểm soát phiên. Cấu hình policy theo publisher, hash, ticket hay cơ chế cấp token tạm thời là những công cụ có thể tham gia vòng đời này, không thay thế cho quản lý toàn bộ phiên.
+This lesson focuses on organizing and controlling sessions. Publisher, hash, ticket policies, or temporary token issuance are tools participating in this lifecycle, not substitutes for managing the entire session.
 
-Ví dụ trong bài dùng dữ liệu giả và mô hình trung lập với nhà cung cấp. Các khối YAML, JSON và giả mã minh họa thiết kế; không phải cấu hình có thể đưa trực tiếp vào một sản phẩm.
+Examples use mock data and vendor-neutral models. YAML, JSON, and pseudocode blocks illustrate design; they are not configurations importable directly into a product.
 
-## 3. Bốn lớp cần phân biệt
+## 3. Four layers to distinguish
 
-Nhầm lẫn giữa tài khoản, phiên và tiến trình thường dẫn đến kết luận sai về khả năng thu hồi.
+Confusing account, session, and process often leads to false conclusions about revocation capability.
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to answer | Example |
 | --- | --- | --- |
-| Danh tính con người | Ai chịu trách nhiệm cho công việc? | Kỹ thuật viên `tech-an` đã xác thực |
-| Tài khoản hoặc danh tính thực thi | Hệ điều hành thấy tác vụ chạy dưới danh tính nào? | Tài khoản admin riêng hoặc cơ chế elevation được quản lý |
-| Phiên tương tác | Người đó làm việc qua kênh nào, bắt đầu và kết thúc lúc nào? | Phiên hỗ trợ từ xa có mã liên kết |
-| Tiến trình và quyền hiệu lực | Tiến trình nào thực sự có quyền gì? | Một trình cài đặt hoặc công cụ quản trị chạy với quyền cao |
+| Human identity | Who is accountable for the work? | Authenticated technician `tech-an` |
+| Account or execution identity | Under which identity does the OS see the task run? | Separate admin account or managed elevation mechanism |
+| Interactive session | Through which channel did they work, starting and ending when? | Remote support session with correlation ID |
+| Process and effective privileges | Which process actually holds what privileges? | An installer or admin tool running elevated |
 
-Một người có thể có nhiều phiên trên cùng thiết bị. Một phiên có thể tạo nhiều tiến trình. Tiến trình đặc quyền có thể tạo tiến trình con, thay đổi cấu hình hoặc khởi động dịch vụ tồn tại lâu hơn cửa sổ tương tác.
+One person can have multiple sessions on the same device. One session can spawn multiple processes. Privileged processes can create child processes, modify configurations, or start services outliving the interactive window.
 
-Do đó:
+Therefore:
 
-- Đóng cửa sổ không tự chứng minh mọi tác vụ con đã kết thúc.
-- Rút người dùng khỏi nhóm đặc quyền không tự chứng minh token hoặc tiến trình hiện có đã mất quyền.
-- Kết thúc phiên mạng không tự chứng minh không còn thay đổi bền vững trên máy.
-- Xác thực MFA ở đầu phiên không chứng minh mọi hành động tiếp theo đều đúng mục đích.
+- Closing a window does not automatically prove all child tasks ended.
+- Removing a user from a privileged group does not automatically prove existing tokens or processes lost privileges.
+- Ending a network session does not automatically prove no persistent changes remain on the machine.
+- MFA authentication at session start does not prove all subsequent actions align with intent.
 
-### 3.1. Ví dụ về quyền còn hiệu lực
+### 3.1. Example of persisting effective privileges
 
-Giả sử một phiên được duyệt từ 09:00 đến 09:20. Lúc 09:19, người thao tác mở một shell đặc quyền. Đến 09:20, PAM ngăn yêu cầu nâng quyền mới.
+Suppose a session is approved from 09:00 to 09:20. At 09:19, the operator opens an elevated shell. At 09:20, PAM blocks new elevation requests.
 
-Câu hỏi còn lại là shell đang chạy sẽ thế nào. Câu trả lời phụ thuộc cơ chế thực thi: hệ thống có thể chấm dứt tiến trình, đóng phiên, yêu cầu đăng xuất hoặc chỉ ngăn cấp quyền lần tiếp theo. Không được mặc định rằng thời hạn phê duyệt sẽ tự sửa quyền của mọi tiến trình đang tồn tại.
+The remaining question is what happens to the running shell. The answer depends on enforcement mechanisms: the system may kill the process, close the session, require sign-out, or merely block subsequent grants. Do not assume approval expiration automatically alters privileges of all existing processes.
 
-Trên Windows, quyền hiệu lực của tiến trình liên quan đến access token; thay đổi membership không đồng nghĩa với việc token đã cấp được thay thế ngay. Trên Linux, việc không cho phép gọi `sudo` lần tiếp theo cũng không tự làm một shell root đang chạy trở thành shell thường.
+On Windows, a process's effective privileges relate to access tokens; membership changes do not mean already-issued tokens are replaced immediately. On Linux, disallowing subsequent `sudo` calls also does not turn an already-running root shell into a regular shell.
 
-Đây là lý do thiết kế phiên cần mô tả riêng **thời hạn cấp quyền** và **cách xử lý quyền đã được sử dụng**.
+This is why session design must specify **grant duration** separately from **handling of already-used privileges**.
 
-## 4. Khi nào cần một phiên quản trị?
+## 4. When is an administrative session needed?
 
-Trước khi cấp phiên, hãy xác định tác vụ có thực sự cần quyền quản trị hay không.
+Before granting a session, determine whether the task genuinely requires administrative privileges.
 
-| Nhu cầu | Hướng xử lý phù hợp |
+| Need | Appropriate handling |
 | --- | --- |
-| Đọc thông tin chẩn đoán thông thường | Dùng quyền người dùng hoặc kênh thu thập đã giới hạn |
-| Khởi động lại một dịch vụ được phép | Ưu tiên công cụ hoặc tác vụ giới hạn đúng dịch vụ |
-| Cài gói phần mềm đã chuẩn hóa | Ưu tiên kênh phân phối phần mềm có quản trị |
-| Sửa lỗi chưa biết rõ nguyên nhân | Có thể cần phiên admin tương tác, kèm phạm vi và giám sát phù hợp |
-| Ứng phó sự cố nghiêm trọng | Dùng quy trình khẩn cấp được định nghĩa trước và rà soát sau |
-| Bảo trì lặp lại trên nhiều máy | Cân nhắc tự động hóa có kiểm soát thay vì mở hàng loạt phiên thủ công |
+| Reading routine diagnostic info | Use user privileges or a restricted collection channel |
+| Restarting a permitted service | Prefer a tool or task scoped strictly to that service |
+| Installing standardized software packages | Prefer a managed software distribution channel |
+| Troubleshooting unknown root cause | May need interactive admin session with appropriate scope and monitoring |
+| Major incident response | Use predefined emergency workflow with post-review |
+| Repetitive maintenance across many machines | Consider controlled automation instead of opening many manual sessions |
 
-Mục tiêu không phải tạo thật nhiều phiên được ghi hình. Mục tiêu là hoàn thành công việc với quyền đủ dùng, giảm thời gian đặc quyền và giữ được bằng chứng.
+The goal is not creating lots of recorded sessions. The goal is completing work with just enough privilege, shrinking privileged time, and retaining evidence.
 
-Ví dụ, nếu một script được phê duyệt chỉ cần thu thập log của một ứng dụng, việc cấp desktop admin đầy đủ có thể mở thêm khả năng ngoài nhu cầu. Ngược lại, cố giới hạn một sự cố phức tạp vào một công cụ thiếu chức năng có thể khiến nhân sự tìm đường vòng. Phạm vi cần khả thi và được xem xét theo rủi ro.
+For example, if an approved script only needs to gather logs of one app, granting a full admin desktop opens extra capabilities beyond need. Conversely, forcing a complex outage into an under-featured tool can push staff toward workarounds. Scope must be practical and risk-reviewed.
 
-## 5. Mô hình kiểm soát một phiên
+## 5. Control model for a session
 
-Một triển khai thường có các thành phần sau:
+A deployment typically has these components:
 
-- **Người yêu cầu:** mô tả công việc, thiết bị và thời gian.
-- **Bộ phận phê duyệt hoặc policy tự động:** quyết định dựa trên tác vụ, vai trò và rủi ro.
-- **Dịch vụ PAM:** lưu quyết định, điều phối cấp quyền và nhận sự kiện.
-- **Agent hoặc cơ chế thực thi trên endpoint:** kiểm tra điều kiện, áp dụng policy và gửi telemetry.
-- **Kênh hỗ trợ hoặc proxy:** ràng buộc đường truy cập nếu có.
-- **Kho bằng chứng:** lưu sự kiện và bản ghi theo chính sách bảo vệ dữ liệu.
+- **Requester:** describes task, device, and duration.
+- **Approver or auto-policy:** decides based on task, role, and risk.
+- **PAM service:** stores decisions, orchestrates grants, and receives events.
+- **Endpoint agent or enforcement mechanism:** checks conditions, enforces policy, and sends telemetry.
+- **Support channel or proxy:** binds access paths if applicable.
+- **Evidence store:** retains events and recordings per data protection policies.
 
-Agent endpoint không nhất thiết trực tiếp cung cấp công cụ điều khiển từ xa. Nếu dùng hai sản phẩm riêng, cần liên kết mã phiên, danh tính và thời gian giữa chúng.
+The endpoint agent does not necessarily provide remote-control tooling directly. If two separate products are used, correlate session IDs, identities, and timestamps between them.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người quản trị
-    participant P as PAM và phê duyệt
+    participant U as Administrator
+    participant P as PAM and approval
     participant E as Endpoint
-    participant L as Kho bằng chứng
-    U->>P: Yêu cầu tác vụ, thiết bị và thời hạn
-    P->>P: Kiểm tra danh tính, policy và phê duyệt
-    P->>E: Cấp quyền có phạm vi
-    E-->>P: Xác nhận điều kiện và hiệu lực
-    U->>E: Bắt đầu công việc
-    E->>L: Sự kiện và bằng chứng khả dụng
-    P->>E: Yêu cầu kết thúc và thu hồi
-    E-->>P: Kết quả xử lý quyền, phiên và tiến trình
-    P->>L: Đối soát và đóng hồ sơ
+    participant L as Evidence store
+    U->>P: Request task, device, and duration
+    P->>P: Verify identity, policy, and approval
+    P->>E: Grant scoped privileges
+    E-->>P: Confirm conditions and validity
+    U->>E: Begin work
+    E->>L: Available events and evidence
+    P->>E: Request termination and revocation
+    E-->>P: Handling outcomes for privileges, session, and processes
+    P->>L: Reconcile and close record
 ```
 
-Sơ đồ thể hiện luồng mong muốn, không bảo đảm mọi thông điệp luôn đến được đích. Thiết kế phải bao gồm trường hợp endpoint mất mạng, agent lỗi hoặc lệnh thu hồi chưa được xác nhận.
+The diagram shows the ideal flow; it does not guarantee every message always arrives. Design must cover endpoint network loss, agent errors, or unacknowledged revocation commands.
 
-## 6. Xác định phạm vi trước khi mở phiên
+## 6. Defining scope before opening a session
 
-Một yêu cầu tốt giúp người duyệt hiểu được quyền sắp cấp và tiêu chí hoàn thành.
+A good request helps approvers understand upcoming privileges and completion criteria.
 
-### 6.1. Các trường tối thiểu
+### 6.1. Minimum fields
 
-| Nhóm thông tin | Nội dung cần ghi |
+| Information group | Content to record |
 | --- | --- |
-| Danh tính | Người yêu cầu, người thực hiện thực tế, vai trò |
-| Thiết bị | Định danh endpoint ổn định, chủ sở hữu nghiệp vụ, môi trường |
-| Mục đích | Lỗi hoặc thay đổi cần xử lý, ticket liên quan |
-| Quyền | Công cụ, tài khoản, dịch vụ hoặc chức năng cần dùng |
-| Thời gian | Thời điểm được bắt đầu, thời lượng tối đa, quy tắc gia hạn |
-| Giám sát | Loại sự kiện thu được, có hay không bản ghi phiên |
-| Kết thúc | Cách thu hồi, kiểm tra tiến trình và xác nhận kết quả |
-| Ngoại lệ | Ai xử lý khi endpoint offline hoặc tác vụ chưa thể dừng |
+| Identity | Requester, actual operator, role |
+| Device | Stable endpoint ID, business owner, environment |
+| Purpose | Error or change to address, linked ticket |
+| Privileges | Tools, accounts, services, or functions needed |
+| Timing | Permitted start time, maximum duration, extension rules |
+| Monitoring | Types of events captured, whether session recording applies |
+| Closure | How to revoke, check processes, and confirm results |
+| Exceptions | Who handles when endpoint is offline or task cannot stop yet |
 
-Không dùng tên hiển thị của máy làm khóa duy nhất nếu tên có thể thay đổi hoặc trùng. Định danh cần gắn với bản ghi quản lý thiết bị mà tổ chức có thể đối chiếu.
+Do not use machine display names as the sole key if names can change or collide. Identifiers must tie to a device management record the organization can reconcile.
 
-### 6.2. Ví dụ yêu cầu có phạm vi
+### 6.2. Scoped request example
 
 ```yaml
-# Minh họa dữ liệu yêu cầu, không phải policy của sản phẩm.
+# Illustrative request data, not a product policy.
 request:
   id: PAM-REQ-0042
   operator: tech-an
   endpoint_id: ep-lab-017
   ticket: INC-LAB-238
-  purpose: "Khôi phục dịch vụ in trong môi trường thực hành"
+  purpose: "Restore print service in lab environment"
   requested_start: "2026-11-27T09:00:00+07:00"
   max_duration_minutes: 20
-  allowed_task: "Chẩn đoán và khởi động lại dịch vụ đã được duyệt"
-  access_mode: "Phiên hỗ trợ được quản lý"
+  allowed_task: "Diagnose and restart approved service"
+  access_mode: "Managed support session"
   closure:
     prevent_new_elevation: true
-    handle_active_privileged_processes: "Theo chính sách đã kiểm thử"
+    handle_active_privileged_processes: "Per tested policy"
     verify_endpoint_response: true
 ```
 
-Các trường mô tả ý định cần được ánh xạ sang biện pháp thực thi. Viết `allowed_task` trong hồ sơ không tự ngăn người dùng chạy một lệnh khác. Nếu hệ thống không thực thi được hạn chế tác vụ, hồ sơ phải nói rõ mức quyền thực cấp và biện pháp bù đắp.
+Intent-describing fields must map to enforcement measures. Writing `allowed_task` in a record does not stop users from running another command. If the system cannot enforce task restrictions, the record must state actual granted privilege levels and compensating controls.
 
-## 7. Vòng đời phiên: từ yêu cầu đến đóng
+## 7. Session lifecycle: from request to closure
 
-Một mô hình trạng thái rõ ràng giúp tránh coi một thao tác trên giao diện là bằng chứng hoàn thành.
+A clear state model avoids treating a UI click as proof of completion.
 
 ```text
 REQUESTED -> APPROVED -> READY -> ACTIVE -> ENDING -> CLOSED
@@ -165,114 +165,114 @@ REQUESTED -> APPROVED -> READY -> ACTIVE -> ENDING -> CLOSED
      +-> DENIED  +-> EXPIRED +-> FAILED         +-> RECONCILIATION_REQUIRED
 ```
 
-Đây là mô hình minh họa. Tổ chức có thể dùng tên khác, nhưng cần phân biệt yêu cầu được chấp thuận, quyền đã có hiệu lực, phiên đang hoạt động và việc thu hồi đã được xác nhận.
+This is an illustrative model. Organizations may use different names, but must separate an accepted request, active privilege, active session, and verified revocation.
 
-### 7.1. REQUESTED: ghi nhận yêu cầu
+### 7.1. REQUESTED: recording the request
 
-Lưu danh tính, phạm vi công việc và thiết bị. Một ticket có thể chứa nhiều tác vụ, nhưng mỗi lần cấp phiên nên có mã liên kết riêng để phân biệt lần thử, gia hạn và chuyển người thực hiện.
+Store identity, work scope, and device. One ticket may contain multiple tasks, yet each session grant should have its own correlation ID to distinguish attempts, extensions, and handoffs.
 
-### 7.2. APPROVED: có quyết định cho phép
+### 7.2. APPROVED: authorization decision exists
 
-Phê duyệt không đồng nghĩa với quyền đã được cấp. Quyết định cần có hạn dùng và điều kiện. Nếu thiết bị hoặc mục tiêu công việc đổi đáng kể, hệ thống phải đánh giá lại thay vì tái sử dụng phê duyệt một cách máy móc.
+Approval does not mean privileges are already granted. Decisions need expirations and conditions. If the device or work objective shifts significantly, the system must re-evaluate rather than mechanically reusing approvals.
 
-Với tác vụ nhạy cảm, có thể cần người duyệt độc lập hoặc hai bên kiểm soát. Những yêu cầu này phải theo chính sách của tổ chức; không phải mọi phiên đều cần cùng một mức phê duyệt.
+For sensitive tasks, independent approvers or dual control may be needed. These requirements follow organizational policy; not every session needs the same approval tier.
 
-### 7.3. READY: đủ điều kiện bắt đầu
+### 7.3. READY: eligible to begin
 
-Kiểm tra endpoint đúng đích, agent hoạt động, policy đã áp dụng và kênh bằng chứng đáp ứng yêu cầu. Nếu policy chỉ mới nằm trong hàng chờ, chưa nên mô tả quyền là đang được kiểm soát đầy đủ trên máy.
+Verify target endpoint, healthy agent, applied policy, and working evidence channels. If policy is merely queued, do not describe privileges as fully controlled on the machine yet.
 
-### 7.4. ACTIVE: đang thực hiện công việc
+### 7.4. ACTIVE: performing work
 
-Đưa người thao tác vào đúng kênh quản trị. Ghi nhận thời điểm bắt đầu thực tế, quyền đã sử dụng và các sự kiện quan sát được. Đánh giá lại khi có dấu hiệu vượt phạm vi hoặc thay đổi trạng thái thiết bị.
+Route the operator into the right management channel. Record actual start time, used privileges, and observable events. Re-evaluate if signs of scope creep or device state changes appear.
 
-### 7.5. ENDING: đang kết thúc
+### 7.5. ENDING: terminating
 
-Ngăn cấp quyền mới, xử lý phiên và tiến trình theo chính sách, thu hồi credential hoặc quyền tạm thời cần thu hồi. Đây có thể là một quá trình gồm nhiều bước, không phải một cờ bật/tắt.
+Prevent new privilege grants, handle sessions and processes per policy, and revoke temporary credentials or privileges requiring revocation. This can be a multi-step process, not a boolean toggle.
 
-### 7.6. CLOSED: đã đối soát kết quả
+### 7.6. CLOSED: results reconciled
 
-Chỉ ghi đóng khi các điều kiện bắt buộc được xác nhận hoặc ngoại lệ được ghi nhận theo quy trình có người chịu trách nhiệm. Nếu thiếu xác nhận thu hồi, dùng trạng thái phản ánh việc cần đối soát, thay vì đưa ra kết luận an toàn không có bằng chứng.
+Mark closed only when mandatory conditions are confirmed or exceptions are recorded under an owned workflow. If revocation confirmation is missing, use a state reflecting needed reconciliation instead of stating safe conclusions without evidence.
 
-## 8. Điều kiện bắt đầu phiên
+## 8. Conditions to start a session
 
-Một quyết định mở phiên nên kiểm tra cả con người và thiết bị.
+Decisions to open a session should check both human and device.
 
-### 8.1. Danh tính và xác thực
+### 8.1. Identity and authentication
 
-- Người thao tác dùng danh tính cá nhân để truy vết trách nhiệm.
-- Áp dụng xác thực mạnh phù hợp chính sách.
-- Nếu dùng tài khoản đặc quyền dùng chung ở phía hệ điều hành, phải có ánh xạ đáng tin cậy từ người thực hiện đến lần sử dụng tài khoản đó.
-- Thay người điều khiển cần tạo sự kiện bàn giao hoặc phiên mới theo quy trình; không chuyển thông tin xác thực qua chat.
+- Operators use personal identities for accountability.
+- Apply strong authentication aligned to policy.
+- If a shared privileged OS account is used, maintain reliable mapping from the operator to that account usage.
+- Changing operators requires a handoff event or new session per workflow; never pass credentials via chat.
 
-Một phiên hỗ trợ mà nhiều kỹ thuật viên thay nhau điều khiển nhưng chỉ ghi tên người mở đầu sẽ làm yếu khả năng quy trách nhiệm.
+A support session where multiple technicians swap control while logging only the opener's name weakens accountability.
 
-### 8.2. Thiết bị và đường truy cập
+### 8.2. Device and access path
 
-Kiểm tra thiết bị có đúng phạm vi quản lý, còn nhận policy và có trạng thái phù hợp hay không. Nếu có nhiều đường truy cập như console, RDP, SSH hoặc công cụ hỗ trợ riêng, cần xác định đường nào thuộc phạm vi kiểm soát của phiên.
+Check whether the device is in management scope, receiving policy, and in suitable state. If multiple access paths exist like console, RDP, SSH, or dedicated support tools, identify which paths sit inside session control scope.
 
-Không được kết luận “chỉ có một phiên admin” chỉ vì bảng điều khiển của một công cụ hiển thị một phiên. Những kênh ngoài công cụ đó có thể cần nguồn dữ liệu khác để kiểm tra.
+Do not conclude "there is only one admin session" merely because one tool's console displays one session. Channels outside that tool may need separate data sources to inspect.
 
-### 8.3. Thời gian và giám sát
+### 8.3. Timing and monitoring
 
-Thời điểm phê duyệt, cấp quyền và mở tương tác cần được ghi riêng. Đối với hệ thống phân tán, nên lưu thời gian sự kiện tại nguồn, thời gian nhận sự kiện và thông tin về chất lượng đồng bộ giờ.
+Approval, issuance, and interactive open timestamps must be logged separately. For distributed systems, retain source event time, ingestion time, and clock-sync quality info.
 
-Quy định về ghi hình, nội dung lệnh và dữ liệu nhạy cảm cần được thiết lập trước khi phiên bắt đầu. Nếu bản ghi là điều kiện bắt buộc mà thành phần ghi không hoạt động, phải áp dụng nhánh xử lý đã định nghĩa.
+Rules for screen recording, command capture, and sensitive data must be established before the session begins. If recording is mandatory and the recorder fails, apply the predefined handling branch.
 
-## 9. Kiểm soát trong khi phiên hoạt động
+## 9. Controls while the session is active
 
-### 9.1. Giới hạn công cụ và hành động
+### 9.1. Restricting tools and actions
 
-Ưu tiên cơ chế có khả năng giới hạn đúng nhu cầu: tác vụ được môi giới, công cụ chuyên dụng hoặc tiến trình được nâng quyền có ràng buộc. Mở shell admin tổng quát thường mở rộng khả năng vượt xa một tác vụ đơn lẻ.
+Prefer mechanisms able to restrict to the exact need: brokered tasks, specialized tools, or constrained elevated processes. Opening a general admin shell usually expands capabilities far beyond a single task.
 
-Khi xét một công cụ, cần nhìn cả khả năng gọi chương trình khác, nạp phần mở rộng, chạy script hoặc ghi vào vị trí có thể ảnh hưởng tiến trình đặc quyền. Tên ứng dụng quen thuộc không tự bảo đảm phạm vi an toàn.
+When reviewing a tool, examine its ability to invoke other programs, load extensions, run scripts, or write to locations affecting privileged processes. A familiar app name does not guarantee safe scope.
 
-### 9.2. Thời gian hoạt động và nhàn rỗi
+### 9.2. Active duration and idle timeout
 
-Phân biệt:
+Distinguish:
 
-- **Thời hạn cấp quyền:** khoảng được phép yêu cầu hoặc bắt đầu tác vụ đặc quyền.
-- **Thời lượng phiên tối đa:** giới hạn tổng thời gian của một phiên.
-- **Thời gian nhàn rỗi:** khoảng không có hoạt động tương tác theo tiêu chí của hệ thống.
-- **Thời gian chờ kết thúc:** khoảng cho phép tác vụ đang chạy hoàn tất an toàn.
+- **Grant window:** period permitted to request or initiate privileged tasks.
+- **Maximum session duration:** limit on total time of a session.
+- **Idle time:** period without interactive activity per system criteria.
+- **Grace period for closure:** interval allowing running tasks to finish safely.
 
-Một tiến trình nền có thể còn hoạt động dù người dùng không tương tác. Tiêu chí nhàn rỗi cần có ý nghĩa với loại phiên, không chỉ dựa trên việc cửa sổ hỗ trợ có đang mở.
+A background process may keep running even when the user is idle. Idle criteria must make sense for the session type, not rely solely on whether a support window remains open.
 
-### 9.3. Gia hạn
+### 9.3. Extensions
 
-Gia hạn là một quyết định có bằng chứng, không phải thao tác kéo dài vô hạn. Cần ghi lý do, thời lượng thêm và người hoặc policy chấp thuận. Khi thay đổi phạm vi, có thể cần yêu cầu mới thay vì gia hạn phiên cũ.
+Extensions are evidenced decisions, not endless stretching. Record reason, added time, and approving person or policy. When scope changes, a new request may be required instead of extending the old session.
 
-Cảnh báo sắp hết hạn giúp người thực hiện lưu công việc và tránh để tác vụ dở dang. Mức cảnh báo và khả năng trì hoãn kết thúc phải được thiết kế theo rủi ro vận hành.
+Expiration warnings help operators save work and avoid leaving tasks half-done. Warning levels and termination deferral capabilities must match operational risk.
 
-### 9.4. Phát hiện vượt phạm vi
+### 9.4. Detecting out-of-scope activity
 
-Một số tín hiệu cần xem xét:
+Signals to watch:
 
-- Mở công cụ hoặc tài nguyên không thuộc nhiệm vụ.
-- Tạo tài khoản hay cơ chế tự khởi động không có trong thay đổi đã duyệt.
-- Truy cập nhiều endpoint trong khi chỉ được duyệt một thiết bị.
-- Tắt hoặc làm suy yếu thành phần ghi nhận.
-- Tạo tiến trình đặc quyền tồn tại ngoài thời hạn dự kiến.
-- Thay đổi mạng hoặc cấu hình khiến kênh quản lý bị mất.
+- Opening tools or resources outside the assignment.
+- Creating accounts or auto-start mechanisms absent from the approved change.
+- Accessing multiple endpoints when approved for only one device.
+- Disabling or weakening logging components.
+- Spawning privileged processes outliving expected durations.
+- Network or config changes severing management channels.
 
-Tín hiệu không tự chứng minh hành vi độc hại. Phản ứng có thể gồm yêu cầu giải thích, giữ bằng chứng, hạn chế quyền mới hoặc kết thúc phiên theo mức độ và quy trình.
+A signal does not automatically prove malicious behavior. Responses may include requesting explanation, preserving evidence, restricting new privileges, or terminating the session per severity and workflow.
 
-## 10. Bằng chứng: quan sát được gì và còn thiếu gì?
+## 10. Evidence: what is observed and what is missing?
 
-Không nên dùng một từ “recording” để mô tả mọi loại bằng chứng. Các nguồn dữ liệu có giới hạn khác nhau.
+Do not use one word `"recording"` to describe all evidence types. Different data sources have different limitations.
 
-| Nguồn | Có thể giúp biết | Giới hạn cần công bố |
+| Source | Helps reveal | Limitations to disclose |
 | --- | --- | --- |
-| Sự kiện phê duyệt | Ai cho phép quyền nào, khi nào | Không chứng minh hành động thực tế |
-| Sự kiện cấp hoặc thu hồi quyền | Cơ chế PAM đã xử lý điều gì | Cần phân biệt yêu cầu với xác nhận từ endpoint |
-| Log đăng nhập và phiên | Danh tính thực thi, thời gian, kênh vào | Có thể thiếu chi tiết tác vụ |
-| Telemetry tiến trình | Tiến trình, người tạo, quan hệ cha con nếu có | Chất lượng phụ thuộc nguồn và cấu hình |
-| Ghi lệnh hoặc terminal | Một phần hoạt động dòng lệnh | Không bao quát mọi thao tác GUI hoặc hành vi nội bộ |
-| Ghi hình | Ngữ cảnh thao tác trên màn hình được ghi | Không chứng minh mọi tiến trình nền hay thay đổi hệ thống |
-| Nhật ký thay đổi cấu hình | Một số thay đổi trên tài nguyên | Có thể cần kết hợp nhiều nguồn để quy trách nhiệm |
+| Approval events | Who permitted which privileges, when | Does not prove actual actions |
+| Grant or revocation events | What PAM processed | Separate requests from endpoint confirmations |
+| Logon and session logs | Execution identity, timing, entry channel | May miss task-level details |
+| Process telemetry | Processes, creator, parent-child links if any | Quality depends on source and config |
+| Command or terminal logs | Partial command-line activity | Does not cover all GUI actions or internal behavior |
+| Video recording | Context of on-screen actions captured | Does not prove all background processes or system changes |
+| Config change logs | Certain changes to resources | May require combining sources for attribution |
 
-Bản ghi có video nhưng không có danh tính đáng tin cậy vẫn khó quy trách nhiệm. Log có danh tính nhưng mất đoạn giữa phiên vẫn cần được đánh dấu thiếu.
+A recording with video but no reliable identity still resists attribution. Logs with identity yet missing the middle of a session still must be flagged incomplete.
 
-### 10.1. Bộ trường liên kết gợi ý
+### 10.1. Suggested correlation field set
 
 ```json
 {
@@ -293,220 +293,220 @@ Bản ghi có video nhưng không có danh tính đáng tin cậy vẫn khó quy
 }
 ```
 
-Định danh instance tiến trình nên phân biệt được các lần tái sử dụng PID; chỉ dùng PID có thể gây nhầm khi đối soát lịch sử.
+Process instance identifiers should distinguish PID reuse; relying solely on PID can cause confusion when reconciling history.
 
-### 10.2. Bảo vệ dữ liệu thu thập
+### 10.2. Protecting collected data
 
-Bản ghi có thể chứa dữ liệu người dùng, đường dẫn nội bộ hoặc thông tin nhạy cảm. Cần giới hạn người được xem, ghi nhận việc xem hoặc xuất, đặt thời hạn lưu giữ phù hợp và bảo vệ dữ liệu khi lưu, truyền.
+Recordings can contain user data, internal paths, or sensitive info. Restrict viewers, log viewing or exports, set appropriate retention, and protect data in transit and at rest.
 
-Không mặc định thu toàn bộ clipboard, nội dung bàn phím hoặc mọi bí mật để tăng khả năng kiểm toán. Chọn mức thu thập có mục đích, áp dụng che dữ liệu khi phù hợp và nêu rõ phần không được quan sát.
+Do not capture entire clipboards, all keystrokes, or all secrets by default to boost auditability. Choose purposeful collection levels, apply masking where fitting, and state what goes unobserved.
 
-Checksum có thể giúp kiểm tra dữ liệu không đổi so với một giá trị tin cậy, nhưng tự nó không chứng minh nguồn gốc hay ngăn người có quyền sửa cả dữ liệu lẫn checksum. Cần kết hợp kiểm soát truy cập và cơ chế lưu trữ đáp ứng yêu cầu bảo toàn bằng chứng.
+Checksums can verify data hasn't changed against a trusted value, yet by themselves neither prove origin nor stop someone privileged from altering both data and checksum. Combine access controls with storage mechanisms meeting evidence-preservation needs.
 
-## 11. Kết thúc và thu hồi: bước thường bị đánh giá thiếu
+## 11. Termination and revocation: the most under-assessed step
 
-Một quy trình kết thúc có thể gồm các lớp sau:
+A closure process can include these layers:
 
-1. Ngăn mở phiên hoặc yêu cầu elevation mới từ quyền cấp tạm.
-2. Thu hồi membership, entitlement hoặc credential lease theo cơ chế đã chọn.
-3. Đóng kênh tương tác hoặc yêu cầu đăng xuất nếu cần.
-4. Xác định các tiến trình đặc quyền thuộc phiên và xử lý theo chính sách.
-5. Xác minh kết quả từ endpoint.
-6. Đối soát thay đổi, bằng chứng và ngoại lệ còn lại.
+1. Block opening new sessions or elevation requests from the temporary grant.
+2. Revoke membership, entitlement, or credential leases per chosen mechanism.
+3. Close interactive channels or require sign-out if needed.
+4. Identify privileged processes belonging to the session and handle per policy.
+5. Verify outcomes from the endpoint.
+6. Reconcile changes, evidence, and remaining exceptions.
 
-Thứ tự cụ thể phụ thuộc tác vụ. Ví dụ, dừng một tiến trình đang cập nhật thành phần hệ thống có thể gây lỗi; thiết kế cần có bước kết thúc có kiểm soát và đường xử lý nếu tác vụ không hoàn tất trong thời gian cho phép.
+Exact order depends on the task. For example, killing a process updating system components can cause errors; designs need controlled termination steps and handling paths when tasks fail to finish within allowed time.
 
-Không được kéo dài vô hạn chỉ vì “đang có việc”. Nếu cần thời gian bổ sung, phải dùng cơ chế gia hạn hoặc ngoại lệ đã định nghĩa.
+Do not extend indefinitely simply because "work is happening." If extra time is needed, use defined extension or exception mechanisms.
 
-### 11.1. Tiêu chí đóng có thể kiểm chứng
+### 11.1. Verifiable closure criteria
 
-| Điều kiện | Ví dụ bằng chứng |
+| Condition | Example evidence |
 | --- | --- |
-| Không còn được mở quyền mới từ grant cũ | Kết quả từ chối yêu cầu mới hoặc trạng thái grant đã thu hồi |
-| Đã xử lý phiên tương tác | Xác nhận đóng hoặc đăng xuất từ thành phần kiểm soát |
-| Đã xử lý tiến trình liên quan | Kết quả kiểm tra hoặc hành động xử lý có mã tham chiếu |
-| Đã thu hồi quyền tạm trên máy | Xác nhận áp dụng thay đổi từ endpoint |
-| Bằng chứng đã được tiếp nhận | Danh mục sự kiện hoặc bản ghi, khoảng thời gian và khoảng trống |
-| Thay đổi có người chịu trách nhiệm | Ghi chú kết quả và liên kết ticket |
-| Ngoại lệ được xử lý | Hồ sơ có chủ sở hữu, hạn xử lý và trạng thái rõ ràng |
+| No new privileges openable from old grant | Denial result on new request or revoked grant status |
+| Interactive session handled | Close or sign-out confirmation from control component |
+| Related processes handled | Inspection results or handling actions with reference IDs |
+| Temporary privileges removed on machine | Endpoint confirmation of applied changes |
+| Evidence ingested | List of events or recordings, timeframe, and gaps |
+| Changes have accountable owner | Outcome notes and linked ticket |
+| Exceptions handled | Record with clear owner, deadline, and status |
 
-Không phải hệ thống nào cũng tự xác nhận được từng điều kiện. Khi thiếu khả năng kỹ thuật, cần nêu rõ bằng chứng thay thế và mức chắc chắn; không biến một trường “CLOSED” thành khẳng định mạnh hơn dữ liệu.
+Not every system auto-confirms every condition. When technical capability is lacking, cite substitute evidence and confidence level; do not let a `"CLOSED"` field make stronger claims than the data supports.
 
-### 11.2. Thu hồi không phải hoàn tác
+### 11.2. Revocation is not rollback
 
-Thu hồi quyền ngăn hoặc giảm khả năng tiếp tục thao tác đặc quyền. Nó không tự:
+Revoking privileges prevents or reduces continued privileged operations. It does not automatically:
 
-- Gỡ một tài khoản đã được tạo.
-- Xóa một tác vụ tự khởi động hoặc dịch vụ đã cài.
-- Hoàn nguyên cấu hình đã thay đổi.
-- Khôi phục dữ liệu đã bị sửa hoặc sao chép.
-- Hủy bỏ bí mật đã bị lộ trong phiên.
+- Remove a created account.
+- Delete an installed auto-start task or service.
+- Revert altered configurations.
+- Restore modified or copied data.
+- Invalidate secrets exposed during the session.
 
-Các thay đổi cần được đối chiếu với phạm vi đã duyệt. Nếu có nghi vấn xâm nhập, chuyển sang quy trình ứng phó sự cố; việc kết thúc phiên chỉ là một phần của xử lý.
+Changes must be reconciled against the approved scope. If compromise is suspected, escalate to incident response; ending the session is only part of remediation.
 
-### 11.3. Thông tin xác thực đã được sử dụng
+### 11.3. Credentials already used
 
-Nếu phiên sử dụng credential được cấp từ vault, cần xác định credential có từng được tiết lộ cho người dùng hay chỉ được hệ thống chèn vào kênh kết nối.
+If the session used vault-issued credentials, determine whether credentials were ever revealed to the user or only injected by the system into the connection channel.
 
-Dù không hiển thị bí mật trên giao diện, không nên tự suy luận rằng mọi rủi ro trên endpoint đã được loại bỏ. Áp dụng luân chuyển hoặc vô hiệu hóa theo loại credential, cơ chế lease và chính sách. Không luân chuyển máy móc một credential dùng chung cho dịch vụ mà chưa đánh giá phụ thuộc vận hành.
+Even if secrets were hidden in the UI, do not assume all endpoint risk is gone. Rotate or invalidate according to credential type, lease mechanism, and policy. Do not mechanically rotate a shared service credential without assessing operational dependencies.
 
-## 12. Endpoint offline và các nhánh lỗi
+## 12. Offline endpoints and failure branches
 
-### 12.1. Mất kết nối với trung tâm
+### 12.1. Losing connection to central control
 
-Phân biệt hai câu hỏi: endpoint còn thực thi được thời hạn và policy đã có ở cục bộ hay không; trung tâm còn quan sát và ra lệnh mới được hay không.
+Separate two questions: can the endpoint still enforce local expirations and policies; and can central control still observe and issue new commands?
 
-Một thiết kế có thể dùng lease cục bộ có hạn. Khi mạng mất, agent tiếp tục thi hành những điều kiện đã nhận. Tuy nhiên, khả năng này phải được kiểm thử trên triển khai thực tế; không được giả định agent nào cũng làm vậy.
+A design may use bounded local leases. When network drops, the agent continues enforcing received conditions. However, test this capability on actual deployments; never assume every agent behaves this way.
 
-Nếu lệnh thu hồi chỉ nằm ở hàng chờ trung tâm, trạng thái chính xác là “đã yêu cầu, chưa xác nhận”. Cần có người chịu trách nhiệm theo dõi đến khi endpoint kết nối lại hoặc xử lý theo kênh được phê duyệt.
+If a revocation command sits queued centrally, the accurate state is "requested, unconfirmed." Assign an accountable person to follow up until the endpoint reconnects or handles via an approved channel.
 
-### 12.2. Agent dừng hoặc không đáng tin cậy
+### 12.2. Agent stopped or untrusted
 
-Khi người có quyền cao trên máy có thể tác động agent, phải coi dữ liệu vắng mặt là khoảng trống quan sát, không phải bằng chứng không có hoạt động.
+When someone with high privileges on the machine can affect the agent, treat missing data as an observation gap, not proof of inactivity.
 
-Biện pháp bảo vệ agent, giám sát từ nguồn khác và xử lý thiết bị nghi bị can thiệp cần nằm trong thiết kế tổng thể. Mức kiểm soát còn lại phải được ghi rõ.
+Agent hardening, monitoring from independent sources, and handling suspected tampered devices belong in the overall design. Remaining control coverage must be explicitly stated.
 
-### 12.3. Hỏng thành phần ghi phiên
+### 12.3. Broken session recorder
 
-Nếu recording là điều kiện bắt buộc, có thể cần ngăn bắt đầu hoặc kết thúc phiên khi bản ghi mất. Nếu công việc khẩn cấp cho phép tiếp tục, ngoại lệ phải có lý do, người chịu trách nhiệm, thời hạn và nguồn bằng chứng thay thế.
+If recording is mandatory, prevent starting or terminate the session when recording fails. If urgent work permits continuing, exceptions need justification, accountable owner, deadline, and substitute evidence sources.
 
-Không tạo hồ sơ “recording hoàn chỉnh” từ một tệp chỉ chứa vài phút đầu. Cần thể hiện thời gian bao phủ và đoạn bị thiếu.
+Do not create a "complete recording" record from a file holding only the first few minutes. Reflect coverage duration and missing segments.
 
-### 12.4. Người dùng ngắt cửa sổ
+### 12.4. User closes the window
 
-Ngắt kết nối có thể chỉ làm phiên chuyển sang trạng thái disconnected. Tùy công nghệ, phiên đăng nhập và tiến trình vẫn tồn tại. Quy trình phải phân biệt disconnect, logoff và termination.
+Disconnecting may merely transition the session to a disconnected state. Depending on technology, logon sessions and processes persist. Procedures must distinguish disconnect, logoff, and termination.
 
-### 12.5. Thu hồi một phần
+### 12.5. Partial revocation
 
-Ví dụ: membership đã gỡ, nhưng shell đặc quyền còn chạy và endpoint không trả lời lệnh kết thúc. Đây là kết quả thu hồi một phần. Cần giữ trạng thái cần xử lý, giới hạn quyền mới và chuyển cấp theo quy trình; không đóng thành công chỉ vì một bước đã hoàn tất.
+Example: membership removed, yet an elevated shell keeps running and the endpoint ignores kill commands. This is partial revocation. Keep an action-needed status, restrict new privileges, and escalate per workflow; do not close as success simply because one step finished.
 
-## 13. Tình huống thực hành: hỗ trợ một máy trạm
+## 13. Practical scenario: supporting a workstation
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Máy `ep-lab-017` trong phòng thực hành gặp lỗi dịch vụ in. Người dùng thường không có local admin. Kỹ thuật viên `tech-an` cần chẩn đoán trong tối đa 20 phút.
+Machine `ep-lab-017` in the lab has a print service error. Regular users lack local admin. Technician `tech-an` needs to diagnose for at most 20 minutes.
 
-Phạm vi được duyệt gồm xem trạng thái dịch vụ, đọc log liên quan và thực hiện thao tác khôi phục đã thống nhất. Việc tạo tài khoản, tắt thành phần bảo vệ hoặc truy cập dữ liệu nghiệp vụ không nằm trong nhiệm vụ.
+Approved scope includes viewing service status, reading related logs, and performing the agreed recovery operation. Creating accounts, disabling protection tools, or accessing business data falls outside the assignment.
 
-### 13.2. Chuẩn bị
+### 13.2. Preparation
 
-Dùng máy thử nghiệm có khả năng khôi phục. Xác định trước cách thu hồi quyền và kênh dự phòng nếu agent mất kết nối. Không thực hành thay đổi quyền trên máy sản xuất khi chưa có quy trình phù hợp.
+Use a recoverable test machine. Define privilege revocation methods and fallback channels ahead of time if the agent disconnects. Do not practice privilege changes on production machines without proper workflows.
 
-Lập một hồ sơ phiên gồm yêu cầu, người duyệt, thiết bị, hạn dùng, policy và nguồn bằng chứng. Chọn công cụ có phạm vi đủ cho tác vụ. Nếu phải dùng phiên admin tổng quát, ghi rõ mức quyền thực tế và áp dụng giám sát tương ứng.
+Create a session dossier listing requester, approver, device, validity, policy, and evidence sources. Pick tools scoped enough for the task. If a general admin session must be used, note actual privilege levels and apply matching monitoring.
 
-### 13.3. Thực hiện phiên bình thường
+### 13.3. Executing a normal session
 
-1. Đăng nhập bằng danh tính người dùng thông thường.
-2. Gửi yêu cầu gắn ticket và thiết bị.
-3. Hoàn tất phê duyệt và kiểm tra điều kiện endpoint.
-4. Bắt đầu phiên qua kênh đã chỉ định.
-5. Thực hiện tác vụ được duyệt, ghi nhận kết quả.
-6. Kết thúc sớm khi công việc hoàn tất.
-7. Đối chiếu việc ngăn quyền mới, đóng phiên, xử lý quyền hiện có và thu thập bằng chứng.
+1. Sign in with regular user identity.
+2. Submit request linking ticket and device.
+3. Complete approval and check endpoint conditions.
+4. Start session through designated channel.
+5. Perform approved tasks and record outcomes.
+6. End early once work completes.
+7. Reconcile preventing new privileges, closing session, handling active privileges, and collecting evidence.
 
-Kết quả mong muốn không chỉ là dịch vụ hoạt động trở lại. Hồ sơ phải giải thích được quyền đã cấp khi nào, ai dùng, làm trên máy nào, và điều kiện đóng nào đã được xác nhận.
+The desired outcome is not just the service working again. The record must explain when privileges were granted, who used them, on which machine, and which closure criteria were verified.
 
-### 13.4. Thử thời hạn và tiến trình đang chạy
+### 13.4. Testing expiration and running processes
 
-Trong môi trường lab, chuẩn bị một tiến trình quản trị vô hại được phép theo policy. Giữ nó chạy qua thời điểm hết hạn và quan sát:
+In the lab environment, prepare a benign administrative process permitted by policy. Keep it running past expiration and observe:
 
-- Có mở thêm tác vụ đặc quyền được không?
-- Tiến trình đang tồn tại có còn quyền không?
-- PAM nhận được sự kiện hết hạn hay chỉ có thay đổi trạng thái ở trung tâm?
-- Cơ chế đóng có thực thi trên endpoint không?
-- Kết quả có khớp mô tả của policy không?
+- Can new privileged tasks open?
+- Does the existing process retain privileges?
+- Does PAM receive an expiration event, or only change state centrally?
+- Does closure enforcement execute on the endpoint?
+- Does the outcome match policy descriptions?
 
-Nếu tiến trình vẫn có quyền, ghi đúng hành vi đó và điều chỉnh thiết kế kết thúc. Không coi thử nghiệm là đạt chỉ vì đồng hồ trên giao diện đã về không.
+If the process retains privileges, record that exact behavior and adjust closure design. Do not mark the test passed merely because the UI countdown hit zero.
 
-### 13.5. Thử mất kết nối
+### 13.5. Testing connectivity loss
 
-Tạo một lần thử riêng để tránh trộn kết quả. Mô phỏng mất kênh quản lý trong điều kiện có đường khôi phục an toàn.
+Create a separate run to avoid mixing results. Simulate losing the management channel under safe recovery conditions.
 
-Quan sát hiệu lực của policy cục bộ, thời hạn quyền, cách lưu sự kiện tạm thời và trạng thái trung tâm. Khi kết nối lại, kiểm tra sự kiện có được gửi bù, có trùng lặp và có thể phân biệt thời gian xảy ra với thời gian tiếp nhận hay không.
+Observe local policy enforcement, privilege duration, temporary event caching, and central status. When reconnecting, verify whether events backfill, whether duplicates appear, and whether occurrence time stays distinct from ingestion time.
 
-### 13.6. Hồ sơ nộp sau thực hành
+### 13.6. Post-exercise submission
 
-Hồ sơ gồm sơ đồ vòng đời thực tế, bảng quyền được cấp, timeline sự kiện, kết quả kiểm tra thu hồi và danh sách khoảng trống quan sát. Không chèn mật khẩu, token hay dữ liệu người dùng vào báo cáo.
+The dossier contains an actual lifecycle diagram, table of granted privileges, event timeline, revocation test outcomes, and a list of observed gaps. Do not insert passwords, tokens, or user data into the report.
 
-Một kết quả “không đáp ứng” có giá trị nếu chỉ rõ bước nào chưa có biện pháp hoặc bằng chứng. Mục tiêu là hiểu mức bảo đảm thực tế của triển khai.
+A "non-compliant" result has value if it pinpoints which step lacks controls or evidence. The objective is understanding the deployment's real assurance level.
 
-## 14. Timeline đối soát mẫu
+## 14. Sample reconciliation timeline
 
-| Thời điểm | Sự kiện | Cách diễn giải |
+| Timestamp | Event | Interpretation |
 | --- | --- | --- |
-| 09:00 | Yêu cầu được duyệt 20 phút | Có quyết định cho phép, chưa chứng minh quyền đã hoạt động |
-| 09:01 | Endpoint xác nhận policy | Thiết bị đã nhận điều kiện cần áp dụng |
-| 09:03 | Phiên tương tác bắt đầu | Bắt đầu khoảng hoạt động quan sát được |
-| 09:04 | Công cụ quản trị chạy | Quyền đã được sử dụng cho tiến trình xác định |
-| 09:12 | Tác vụ hoàn tất | Có thể bắt đầu đóng sớm |
-| 09:13 | PAM yêu cầu thu hồi | Mới là ý định thu hồi |
-| 09:13:02 | Endpoint xác nhận xử lý quyền | Có bằng chứng thực thi tương ứng với nội dung xác nhận |
-| 09:14 | Đối soát bản ghi và thay đổi | Kiểm tra độ bao phủ, kết quả và ngoại lệ |
-| 09:15 | Đóng hồ sơ | Đạt tiêu chí đóng đã định nghĩa |
+| 09:00 | Request approved for 20 minutes | Allow decision exists; does not prove privileges active yet |
+| 09:01 | Endpoint confirms policy | Device received conditions to enforce |
+| 09:03 | Interactive session starts | Observable activity window starts |
+| 09:04 | Admin tool runs | Privileges used for identified process |
+| 09:12 | Task finishes | Early closure can begin |
+| 09:13 | PAM requests revocation | Revocation intent only |
+| 09:13:02 | Endpoint confirms privilege handling | Execution evidence matching confirmation content |
+| 09:14 | Reconcile logs and changes | Verify coverage, outcomes, and exceptions |
+| 09:15 | Close record | Defined closure criteria met |
 
-Nếu thiếu sự kiện lúc 09:13:02, không tự điền nó bằng thời điểm gửi lệnh. Nếu bằng chứng đến muộn, giữ cả thời gian tại nguồn và thời gian nhận để tránh dựng sai thứ tự.
+If the 09:13:02 event is missing, do not fill it in with the send timestamp. If evidence arrives late, keep both source time and receipt time to avoid reconstructing wrong sequences.
 
-## 15. Các lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-### 15.1. Cấp local admin rồi gọi đó là phiên có kiểm soát
+### 15.1. Granting local admin and calling it a controlled session
 
-Nếu chỉ thêm người dùng vào nhóm và không quản lý quyền hiện có, đường vào, thời hạn hay bằng chứng thì mức kiểm soát còn hạn chế.
+If you only add a user to a group without managing active privileges, entry paths, durations, or evidence, control strength remains limited.
 
-Cần mô tả chính xác biện pháp thực thi và các phần chưa quản lý được. Một giải pháp tạm thời vẫn cần chủ sở hữu và kế hoạch xử lý khoảng trống.
+State exact enforcement measures and unmanaged portions accurately. A workaround still needs an owner and a gap-remediation plan.
 
-### 15.2. Gộp hết hạn quyền với kết thúc hoạt động
+### 15.2. Conflating privilege expiration with activity termination
 
-Thời hạn có thể chặn lần cấp quyền mới nhưng không dừng tiến trình đã có. Khắc phục bằng cách kiểm thử cả hai hướng và định nghĩa điều kiện đóng tương ứng.
+Expiration can block new grants without stopping existing processes. Fix by testing both aspects and defining closure conditions accordingly.
 
-### 15.3. Dùng tài khoản chung mà không ánh xạ người thực hiện
+### 15.3. Using shared accounts without mapping operators
 
-Log hệ điều hành chỉ ghi tài khoản chung sẽ không đủ để phân biệt người thao tác. Cần liên kết tin cậy với phiên và sự kiện xác thực cá nhân.
+OS logs recording only a shared account cannot distinguish individual operators. Maintain reliable links to personal sessions and authentication events.
 
-### 15.4. Dựa hoàn toàn vào video
+### 15.4. Relying entirely on video
 
-Video hỗ trợ điều tra nhưng không tự cho biết mọi thay đổi hệ thống. Kết hợp các nguồn phù hợp và đánh dấu nguồn nào thiếu.
+Video aids investigation but does not automatically reveal every system change. Combine appropriate sources and flag missing sources.
 
-### 15.5. Tự động đóng khi endpoint im lặng
+### 15.5. Auto-closing when the endpoint goes silent
 
-Im lặng có thể do mất mạng, lỗi agent hoặc can thiệp. Cần trạng thái chưa đối soát và quy trình theo dõi, không suy ra “đã thu hồi”.
+Silence can stem from network loss, agent errors, or tampering. Require a pending-reconciliation status and follow-up process; never infer `"revoked"`.
 
-### 15.6. Dừng toàn bộ tiến trình đặc quyền một cách thiếu chọn lọc
+### 15.6. Indiscriminately killing all privileged processes
 
-Tiến trình hệ thống có thể không thuộc phiên đang xử lý. Cần liên kết đáng tin cậy, đánh giá tác động và chính sách kết thúc phù hợp. Không dùng một tiêu chí rộng như “mọi tiến trình admin trên máy” cho tất cả tình huống.
+System processes may not belong to the session being handled. Require reliable correlation, impact checks, and fitting termination policies. Never use broad criteria like "all admin processes on machine" for all situations.
 
-### 15.7. Quên thay đổi bền vững
+### 15.7. Forgetting persistent changes
 
-Một phiên có thể kết thúc đúng mà máy vẫn còn cấu hình ngoài phạm vi. Kết quả phiên cần được đối chiếu với ticket và quy trình quản lý thay đổi.
+A session can close properly while out-of-scope configurations remain on the machine. Reconcile session outcomes with tickets and change management.
 
-## 16. Chỉ số vận hành và cách đọc
+## 16. Operational metrics and how to read them
 
-Các chỉ số nên giúp phát hiện vấn đề, không tạo động lực đóng phiên nhanh bằng mọi giá.
+Metrics should help detect issues, not incentivize closing sessions fast at any cost.
 
-| Chỉ số | Câu hỏi vận hành |
+| Metric | Operational question |
 | --- | --- |
-| Thời gian từ yêu cầu đến quyền có hiệu lực | Quy trình có gây chậm công việc và tạo nhu cầu đi đường vòng không? |
-| Thời lượng quyền thực tế | Có nhiều thời gian đặc quyền sau khi công việc đã xong không? |
-| Tỷ lệ gia hạn | Phạm vi ban đầu hoặc thời hạn có thường không sát thực tế không? |
-| Độ trễ thu hồi được xác nhận | Từ lúc yêu cầu đến lúc có bằng chứng thực thi mất bao lâu? |
-| Số phiên chưa đối soát | Có tồn đọng do endpoint offline hoặc dữ liệu thiếu không? |
-| Độ bao phủ bằng chứng | Những loại phiên nào thường thiếu nguồn quan sát bắt buộc? |
-| Tỷ lệ sử dụng đường ngoại lệ | Quy trình chuẩn có đáp ứng nhu cầu hỗ trợ thực tế không? |
-| Số lần phát hiện quyền còn tồn tại | Cơ chế thu hồi có khoảng trống nào cần xử lý? |
+| Time from request to active privilege | Does the workflow slow work and drive workarounds? |
+| Actual privilege duration | Is there excess privileged time after tasks finish? |
+| Extension rate | Are initial scopes or durations frequently unrealistic? |
+| Confirmed revocation latency | How long from request until enforcement evidence arrives? |
+| Unreconciled sessions count | Are backlogs forming due to offline endpoints or missing data? |
+| Evidence coverage | Which session types frequently miss mandatory observation sources? |
+| Exception path usage rate | Do standard workflows meet real support needs? |
+| Incidents of leftover privileges | Does the revocation mechanism have gaps to address? |
 
-Khi đo thời lượng, phải nêu rõ điểm bắt đầu và kết thúc. “Thời gian từ phê duyệt đến hết hạn” khác với “thời gian tiến trình đặc quyền thực sự tồn tại”.
+When measuring duration, state start and end points. "Time from approval to expiration" differs from "time a privileged process actually existed."
 
-Đặt ngưỡng theo loại thiết bị, tác vụ và khả năng kỹ thuật. Không lấy một con số trung bình để che đi những phiên có thời gian thu hồi rất dài.
+Set thresholds by device type, task, and technical capability. Never use a single average to hide sessions with very long revocation times.
 
-## 17. Mẫu ghi nhận kết quả phiên
+## 17. Session outcome record template
 
 ```yaml
-# Mẫu báo cáo minh họa, cần điều chỉnh theo triển khai.
+# Illustrative report template, adapt to deployment.
 session_review:
   session_id: pam-session-lab-0042
   endpoint_id: ep-lab-017
   operator_id: tech-an
   ticket_id: INC-LAB-238
-  outcome: "Dịch vụ trong lab đã hoạt động trở lại"
+  outcome: "Lab service functioning again"
   authorization:
     scope_matched: true
     extension_used: false
@@ -515,27 +515,27 @@ session_review:
     temporary_entitlement_removed: confirmed
     interactive_channel_closed: confirmed
     related_privileged_processes: checked_and_handled
-    credential_follow_up: "Theo cơ chế credential sử dụng trong lab"
+    credential_follow_up: "Per credential mechanism used in lab"
   evidence:
     approval_event: present
     endpoint_events: present
-    recording: "Theo policy của lần thử"
+    recording: "Per test policy"
     gaps: []
   changes:
     matched_ticket: true
-    unexpected_persistence: "Không phát hiện trong phạm vi kiểm tra"
+    unexpected_persistence: "None detected within inspection scope"
   remaining_actions: []
   final_state: closed
 ```
 
-Các giá trị “confirmed” phải dẫn tới bằng chứng có thể truy xuất trong hệ thống thực tế. Câu “không phát hiện trong phạm vi kiểm tra” cũng cần được hiểu đúng: nó không khẳng định đã chứng minh mọi khả năng ngoài phạm vi đó.
+`"confirmed"` values must point to traceable evidence in the real system. The phrase `"None detected within inspection scope"` also needs proper understanding: it does not claim every possibility outside that scope was disproven.
 
-Nếu còn hành động chưa xong, ghi rõ người phụ trách và hạn xử lý. Trạng thái cuối phải phản ánh tiêu chí đóng của tổ chức, không chỉ dựa trên việc người thao tác bấm nút kết thúc.
+If actions remain undone, record owner and deadline. Final state must reflect organizational closure criteria, not merely the operator clicking an end button.
 
-## 18. Điểm cần ghi nhớ
+## 18. Key takeaways
 
-Một endpoint admin session được quản lý tốt có phạm vi rõ, danh tính có thể quy trách nhiệm, quyền thực cấp phù hợp với tác vụ và điều kiện kết thúc có thể kiểm chứng.
+A well-managed endpoint admin session has clear scope, accountable identity, granted privileges fitting the task, and verifiable closure criteria.
 
-Cần quản lý cả quyết định cấp quyền lẫn những gì đã được tạo ra khi quyền có hiệu lực: phiên đăng nhập, tiến trình, credential và thay đổi trên thiết bị. Hết thời hạn, ngắt cửa sổ và thu hồi membership là các sự kiện khác nhau.
+Manage both the authorization decision and everything created while privileges were active: logon sessions, processes, credentials, and device changes. Expiration, window disconnect, and membership revocation are distinct events.
 
-Bằng chứng phải mô tả mức quan sát thực tế. Khi endpoint chưa xác nhận hoặc dữ liệu bị thiếu, hãy giữ trạng thái phản ánh khoảng trống đó và tiếp tục đối soát. Giá trị của PAM nằm ở khả năng giải thích và kiểm soát vòng đời quyền trên thiết bị, từ lúc có nhu cầu đến khi công việc cùng các quyền liên quan đã được xử lý.
+Evidence must describe actual observability. When endpoints have not confirmed or data is missing, preserve states reflecting those gaps and keep reconciling. PAM's value lies in explaining and controlling privilege lifecycles on devices, from initial need until work and associated privileges are fully resolved.

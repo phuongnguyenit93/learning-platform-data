@@ -1,49 +1,49 @@
-# Service discovery: tìm dịch vụ an toàn trong distributed system
+# Service Discovery: Securely Locating Services in Distributed Systems
 
-> **Chương:** Authentication trong distributed system  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào service discovery: cách một service tìm endpoint của service khác trong môi trường động, cách giữ danh tính dịch vụ ổn định khi địa chỉ thay đổi, và cách ngăn discovery trở thành đường giả mạo, chuyển hướng hoặc vượt qua ranh giới tin cậy.
+> **Chapter:** Authentication in Distributed Systems  
+> **Scope:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. This lesson focuses on service discovery: how one service finds another service's endpoint in dynamic environments, how to keep service identity stable when addresses change, and how to prevent discovery from becoming an avenue for spoofing, redirection, or bypassing trust boundaries.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích service discovery và phân biệt logical service identity với network endpoint.
-2. Mô tả các mô hình discovery qua DNS, registry, orchestrator và service mesh.
-3. Xác định control plane, data plane, registry, resolver, workload và relying service trong trust model.
-4. Thiết kế xác thực service-to-service độc lập với vị trí IP/hostname được discovery trả về.
-5. Dùng TLS/mTLS, certificate identity, workload identity và token audience đúng cách.
-6. Bảo vệ đăng ký, cập nhật, health check, cache và deregistration của service.
-7. Nhận diện DNS spoofing, poisoning, rebinding, registry tampering, endpoint substitution và SSRF.
-8. Thiết kế authorization sau khi xác thực service, gồm tenant, scope, action và resource.
-9. Triển khai client/service discovery trong Java/Spring và xây dựng ma trận kiểm thử.
+1. Explain service discovery and distinguish logical service identity from network endpoints.
+2. Describe discovery models via DNS, registries, orchestrators, and service meshes.
+3. Identify the control plane, data plane, registry, resolver, workload, and relying service within a trust model.
+4. Design service-to-service authentication independent of the IP/hostname returned by discovery.
+5. Properly use TLS/mTLS, certificate identities, workload identities, and token audiences.
+6. Secure service registration, updates, health checks, caching, and deregistration.
+7. Recognize DNS spoofing, poisoning, rebinding, registry tampering, endpoint substitution, and SSRF.
+8. Design authorization after service authentication, including tenant, scope, action, and resource.
+9. Implement client/service discovery in Java/Spring and build a test matrix.
 
-## 2. Service discovery là gì?
+## 2. What is Service Discovery?
 
-**Service discovery** là cơ chế giúp một thành phần tìm được địa chỉ mạng và thông tin kết nối của một dịch vụ khác trong hệ thống phân tán.
+**Service discovery** is the mechanism that helps a component find the network address and connection details of another service in a distributed system.
 
-Trong môi trường hiện đại, instance có thể được tạo, thay thế, scale, di chuyển hoặc kết thúc liên tục. Client không nên phải biết trước IP của từng instance. Thay vào đó, client dùng một tên logic như:
+In modern environments, instances may be created, replaced, scaled, moved, or terminated continuously. Clients should not have to know individual instance IPs in advance. Instead, clients use a logical name such as:
 
-- identity-service
-- payment-api
-- inventory-service
-- orders.internal
-- spiffe://example.org/prod/ns/payments/sa/payment-api
+- `identity-service`
+- `payment-api`
+- `inventory-service`
+- `orders.internal`
+- `spiffe://example.org/prod/ns/payments/sa/payment-api`
 
-Discovery resolver ánh xạ tên logic hoặc service identifier sang endpoint có thể kết nối, ví dụ hostname, IP, port, protocol, zone và metadata.
+A discovery resolver maps a logical name or service identifier to connectable endpoints, such as hostname, IP, port, protocol, zone, and metadata.
 
-Điểm quan trọng: discovery trả lời **kết nối tới đâu**. Nó không tự chứng minh **bên đang trả lời là ai**, và cũng không quyết định **bên đó được phép làm gì**.
+Key point: discovery answers **where to connect**. It does not itself prove **who is answering**, nor does it decide **what that party is allowed to do**.
 
-Ví dụ, service orders tìm thấy một endpoint có IP 10.20.4.18 cho payment-api. Địa chỉ đó chỉ là thông tin định tuyến. Trước khi gửi dữ liệu nhạy cảm, orders vẫn phải xác minh endpoint có danh tính payment-api thuộc trust domain mong đợi, certificate hợp lệ, và request có được authorization cho operation cụ thể hay không.
+For example, the `orders` service discovers an endpoint with IP `10.20.4.18` for `payment-api`. That address is merely routing information. Before sending sensitive data, `orders` must still verify that the endpoint holds the `payment-api` identity within the expected trust domain, has a valid certificate, and that the request is authorized for the specific operation.
 
-## 3. Ba khái niệm cần tách biệt
+## 3. Three Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Service discovery** | Endpoint nào hiện có thể nhận kết nối? | payment-api -> 10.20.4.18:8443 |
-| **Service authentication** | Peer đang kết nối có đúng là payment-api không? | mTLS certificate/SPIFFE ID hợp lệ |
-| **Service authorization** | payment-api hoặc caller được phép thực hiện hành động nào? | orders-service được gọi payment:authorize cho tenant đã xác định |
+| **Service discovery** | Which endpoint can currently accept connections? | `payment-api` -> `10.20.4.18:8443` |
+| **Service authentication** | Is the connected peer truly `payment-api`? | Valid mTLS certificate/SPIFFE ID |
+| **Service authorization** | Which actions is `payment-api` or the caller permitted to perform? | `orders-service` may call `payment:authorize` for the identified tenant |
 
-Không được suy ra danh tính từ IP, hostname, DNS record hoặc việc endpoint xuất hiện trong registry. Không được suy ra quyền từ việc TLS handshake thành công. Mỗi lớp có mục tiêu và policy riêng.
+Identity must never be inferred from IP addresses, hostnames, DNS records, or an endpoint's presence in a registry. Permissions must never be inferred from a successful TLS handshake. Each layer has its own purpose and policy.
 
 ~~~mermaid
 flowchart TD
@@ -59,11 +59,11 @@ flowchart TD
     H -->|"Yes"| I["Process request"]
 ~~~
 
-## 4. Logical service identity và endpoint
+## 4. Logical Service Identity and Endpoints
 
-Một dịch vụ có thể có nhiều instance và endpoint thay đổi theo thời gian. Danh tính logic cần ổn định hơn địa chỉ mạng.
+A service may have many instances and endpoints that change over time. Logical identity must be more stable than network addresses.
 
-Ví dụ:
+Example:
 
 ~~~text
 Logical identity:
@@ -77,83 +77,83 @@ Discovered endpoints:
   payment-7f8c.internal:8443
 ~~~
 
-Các endpoint có thể thay đổi sau deploy hoặc autoscaling, nhưng danh tính workload mà client chấp nhận vẫn phải tuân theo policy. Client không nên đổi expected identity chỉ vì DNS trả về một IP mới.
+Endpoints may change after deployments or autoscaling, yet the workload identity a client accepts must continue adhering to policy. Clients should not alter the expected identity simply because DNS returns a new IP.
 
-Một identity tốt thường có namespace và authority rõ:
+A strong identity typically has an explicit namespace and authority:
 
-- Trust domain hoặc issuer.
+- Trust domain or issuer.
 - Environment/cluster.
 - Namespace/team.
-- Service account hoặc workload name.
-- Mục đích hoặc audience nếu cần phân biệt.
+- Service account or workload name.
+- Purpose or audience when differentiation is needed.
 
-Tên service chung chung như api hoặc worker có thể bị trùng giữa dev, staging và production. Namespace giúp tránh nhầm lẫn và giảm nguy cơ một service ở môi trường thấp giả mạo service production.
+Generic service names such as `api` or `worker` can collide across dev, staging, and production. Namespaces prevent confusion and reduce the risk of a service in a lower environment impersonating a production service.
 
-## 5. Các mô hình service discovery
+## 5. Service Discovery Models
 
-### 5.1. DNS-based discovery
+### 5.1. DNS-Based Discovery
 
-Client tra cứu tên DNS để lấy A/AAAA, SRV hoặc record phù hợp. DNS đơn giản, phổ biến và có thể tích hợp với load balancer, container platform hoặc service catalog.
+Clients query DNS names to retrieve A/AAAA, SRV, or appropriate records. DNS is simple, ubiquitous, and integrates with load balancers, container platforms, and service catalogs.
 
-Ưu điểm:
+Advantages:
 
-- Dựa trên hạ tầng tiêu chuẩn.
-- Tương thích với nhiều runtime và client.
-- Có cache và TTL để giảm tải resolver.
-- Hỗ trợ tên logic thay cho IP cố định.
+- Built on standard infrastructure.
+- Compatible with many runtimes and clients.
+- Caching and TTLs reduce resolver load.
+- Supports logical names instead of fixed IPs.
 
-Giới hạn:
+Limitations:
 
-- DNS trả lời định tuyến, không tự xác minh service identity.
-- Cache có thể giữ endpoint cũ sau khi instance bị thay thế.
-- Resolver hoặc DNS zone bị compromise có thể chuyển client tới endpoint giả.
-- Search suffix và hostname normalization có thể tạo nhầm tên.
-- DNSSEC bảo vệ tính xác thực/toàn vẹn của dữ liệu DNS trong phạm vi chain of trust, nhưng không thay mTLS hoặc authorization ở application.
+- DNS answers routing, not service identity verification.
+- Caches may retain stale endpoints after instances are replaced.
+- A compromised resolver or DNS zone can redirect clients to fake endpoints.
+- Search suffixes and hostname normalization can cause name confusion.
+- DNSSEC protects authenticity/integrity of DNS data within the chain of trust, but does not replace mTLS or application-layer authorization.
 
-### 5.2. Service registry
+### 5.2. Service Registry
 
-Service instance đăng ký với registry; client hoặc load balancer truy vấn danh sách instance.
+Service instances register with a registry; clients or load balancers query the instance list.
 
-Thông tin có thể gồm:
+Information may include:
 
-- Service name và instance ID.
-- Endpoint, port và protocol.
+- Service name and instance ID.
+- Endpoint, port, and protocol.
 - Zone/region/cluster.
 - Health/readiness status.
-- Version hoặc deployment metadata.
+- Version or deployment metadata.
 - Workload identity reference.
-- Thời gian lease/heartbeat.
+- Lease/heartbeat timestamps.
 
-Registry là một thành phần control plane nhạy cảm. Nếu attacker có thể đăng ký instance giả, sửa endpoint hoặc thay metadata, client có thể bị định tuyến tới dịch vụ độc hại.
+The registry is a sensitive control plane component. If an attacker can register fake instances, alter endpoints, or modify metadata, clients can be routed to malicious services.
 
-### 5.3. Orchestrator-based discovery
+### 5.3. Orchestrator-Based Discovery
 
-Container orchestrator có thể cung cấp service name, virtual IP, internal DNS hoặc endpoint slices. Platform quản lý vòng đời instance và cập nhật endpoint khi pod/container thay đổi.
+Container orchestrators can provide service names, virtual IPs, internal DNS, or endpoint slices. The platform manages instance lifecycles and updates endpoints when pods/containers change.
 
-Không nên mặc định mọi workload trong cùng cluster đều đáng tin. Namespace, service account, network policy, admission policy và workload identity vẫn cần được cấu hình.
+Do not assume every workload in the same cluster is trustworthy by default. Namespaces, service accounts, network policies, admission policies, and workload identities still must be configured.
 
-### 5.4. Service mesh
+### 5.4. Service Mesh
 
-Service mesh có thể cung cấp control plane để phân phối identity/certificate và data plane proxy để thực hiện mTLS, routing, retries và telemetry.
+A service mesh can provide a control plane to distribute identities/certificates and data plane proxies to enforce mTLS, routing, retries, and telemetry.
 
-Mesh giúp chuẩn hóa một số control, nhưng không tự bảo đảm application authorization đúng. Nếu policy mesh chỉ xác minh source/destination service mà bỏ qua tenant, user delegation hoặc business action, service vẫn có thể truy cập dữ liệu quá rộng.
+A mesh helps standardize certain controls, but does not automatically guarantee correct application authorization. If mesh policies only verify source/destination services while omitting tenants, user delegation, or business actions, services can still access overly broad data.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Mô hình | Nguồn endpoint | Thành phần cần bảo vệ |
+| Model | Endpoint Source | Components to Protect |
 |---|---|---|
-| DNS | DNS records/resolver | DNS zone, resolver, cache, trust anchors |
-| Registry | Service catalog | Registration API, registry database, ACL, lease |
-| Orchestrator | Cluster control plane | API server, service account, namespace, endpoint controller |
+| DNS | DNS records/resolver | DNS zones, resolvers, caches, trust anchors |
+| Registry | Service catalog | Registration API, registry database, ACLs, leases |
+| Orchestrator | Cluster control plane | API server, service accounts, namespaces, endpoint controllers |
 | Service mesh | Mesh control plane/data plane | CA, workload identity, proxy config, policy distribution |
 
-Một hệ thống có thể kết hợp nhiều mô hình, ví dụ DNS đưa tới gateway, gateway dùng registry để chọn instance, mesh proxy xác thực peer bằng mTLS.
+A system may combine multiple models — for instance, DNS directs to a gateway, the gateway uses a registry to pick instances, and mesh proxies authenticate peers via mTLS.
 
-## 6. Trust model: control plane và data plane
+## 6. Trust Model: Control Plane and Data Plane
 
-**Control plane** quản lý trạng thái mong muốn và metadata: service registration, endpoint, identity issuance, certificate distribution, route và policy.
+The **control plane** manages desired state and metadata: service registration, endpoints, identity issuance, certificate distribution, routes, and policies.
 
-**Data plane** xử lý kết nối và request thực tế: DNS resolution, load balancing, TLS handshake, token validation và API call.
+The **data plane** handles live connections and requests: DNS resolution, load balancing, TLS handshakes, token validation, and API calls.
 
 ~~~mermaid
 flowchart LR
@@ -176,61 +176,61 @@ flowchart LR
     M <--> P
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-1. Chỉ workload hoặc controller được xác thực mới được đăng ký/cập nhật service record.
-2. Quyền ghi registry phải tách theo namespace/service ownership.
-3. CA chỉ cấp identity cho workload đã được xác minh.
-4. Data plane xác minh peer identity dù endpoint đến từ registry đáng tin.
-5. Policy được phân phối có integrity, version và rollback control.
-6. Compromise control plane được xem là sự cố nghiêm trọng vì có thể ảnh hưởng nhiều workload.
+1. Only authenticated workloads or controllers may register/update service records.
+2. Registry write permissions must be segregated by namespace/service ownership.
+3. The CA issues identities only to verified workloads.
+4. The data plane verifies peer identity even when endpoints come from a trusted registry.
+5. Policies are distributed with integrity, versioning, and rollback controls.
+6. Control plane compromise is treated as a critical incident because it can impact many workloads.
 
-Không dùng quyền quản trị cluster hoặc registry làm credential runtime cho mọi application.
+Do not use cluster or registry administrative privileges as runtime credentials for arbitrary applications.
 
-## 7. Đăng ký và deregistration an toàn
+## 7. Secure Registration and Deregistration
 
-Một flow registration nên kiểm tra:
+A registration flow should check:
 
-- Workload requester có identity hợp lệ không?
-- Workload có quyền đăng ký service name/namespace đó không?
-- Endpoint có thuộc network/cluster/zone được phép không?
-- Port và protocol có nằm trong profile cho phép không?
-- Metadata có bị dùng để nâng quyền hoặc thay trust domain không?
-- Registration có lease/expiry và heartbeat không?
-- Khi workload kết thúc, record có được deregister hoặc tự hết hạn không?
+- Does the requesting workload hold a valid identity?
+- Is the workload authorized to register that service name/namespace?
+- Does the endpoint belong to an allowed network/cluster/zone?
+- Are the port and protocol within the allowed profile?
+- Could metadata be abused to escalate privileges or alter trust domains?
+- Does registration include lease/expiry and heartbeats?
+- When the workload terminates, is the record deregistered or automatically expired?
 
-Không cho requester tự đăng ký service identity của một workload khác. Ví dụ, service inventory không được tự đăng ký endpoint dưới tên payment-api.
+Never allow a requester to register the service identity of another workload. For example, the `inventory` service must not be able to register endpoints under `payment-api`.
 
-### Lease và heartbeat
+### Leases and Heartbeats
 
-Registry có thể dùng lease có thời hạn. Instance phải gia hạn định kỳ; nếu heartbeat hết hạn, endpoint bị loại khỏi danh sách discovery.
+A registry can use time-limited leases. Instances must renew periodically; if heartbeats expire, the endpoint is removed from discovery lists.
 
-Lease không thay health check. Một process có thể vẫn heartbeat nhưng application không sẵn sàng xử lý request. Cần phân biệt:
+Leases do not replace health checks. A process may still send heartbeats while the application is not ready to handle requests. Distinguish:
 
-- Liveness: process còn sống.
-- Readiness: instance có thể nhận traffic.
-- Health: các dependency và chức năng cần thiết đang ở trạng thái chấp nhận được.
+- Liveness: the process is alive.
+- Readiness: the instance can receive traffic.
+- Health: required dependencies and functions are in an acceptable state.
 
-Không để health check không xác thực trở thành API quản trị có thể thay đổi state.
+Never allow unauthenticated health checks to become administrative APIs capable of mutating state.
 
-## 8. Service identity với TLS và mTLS
+## 8. Service Identity with TLS and mTLS
 
-TLS cung cấp kênh được mã hóa và xác minh server identity theo certificate validation. Trong mTLS, client và server đều trình certificate và chứng minh possession của private key.
+TLS provides an encrypted channel and verifies server identity via certificate validation. In mTLS, both client and server present certificates and prove possession of their private keys.
 
-Đối với service-to-service:
+For service-to-service communication:
 
-- Client xác minh certificate chain tới trust anchor được cấu hình.
-- Client kiểm tra SAN/identity mong đợi, không chỉ certificate có chữ ký CA.
-- Server xác minh client certificate và ánh xạ sang workload principal.
-- Hai bên kiểm tra validity, key usage/EKU và policy.
-- Private key được bảo vệ trong keystore/HSM/secret provider phù hợp.
-- Certificate được rotate trước expiry và revoke khi compromise.
+- The client verifies the certificate chain up to a configured trust anchor.
+- The client checks the expected SAN/identity, not merely that the certificate is signed by a CA.
+- The server verifies the client certificate and maps it to a workload principal.
+- Both sides check validity, key usage/EKU, and policy.
+- Private keys are protected in appropriate keystores/HSMs/secret providers.
+- Certificates are rotated before expiry and revoked upon compromise.
 
-### Hostname verification và workload identity
+### Hostname Verification and Workload Identity
 
-TLS hostname verification thường kiểm tra tên host mà client kết nối có khớp SAN của certificate không. Với workload identity, hệ thống có thể cần kiểm tra một URI SAN hoặc identity identifier theo profile, thay vì chỉ hostname.
+TLS hostname verification typically checks whether the host the client connects to matches a certificate SAN. With workload identities, systems may need to check a URI SAN or identity identifier per profile rather than solely a hostname.
 
-Ví dụ:
+Example:
 
 ~~~text
 Expected peer identity:
@@ -246,159 +246,159 @@ Connection acceptance:
   AND key usage permits client/server authentication
 ~~~
 
-IP address hoặc DNS record chỉ giúp tìm endpoint. Identity được kiểm tra qua certificate và trust policy.
+An IP address or DNS record only locates an endpoint. Identity is verified via certificates and trust policy.
 
-## 9. Workload identity và SPIFFE/SPIRE
+## 9. Workload Identity and SPIFFE/SPIRE
 
-Một workload identity framework có thể cấp identity cho service/process mà không cần hard-code long-lived secret trong application.
+A workload identity framework can issue identities to services/processes without hard-coding long-lived secrets in applications.
 
-SPIFFE định nghĩa workload identity dưới dạng SPIFFE ID, thường biểu diễn bằng URI. SPIRE có thể attestation workload theo node/runtime attributes và cấp SVID, chẳng hạn X.509-SVID hoặc JWT-SVID.
+SPIFFE defines workload identities as SPIFFE IDs, typically represented as URIs. SPIRE can attest workloads based on node/runtime attributes and issue SVIDs, such as X.509-SVIDs or JWT-SVIDs.
 
-Ví dụ identity:
+Identity examples:
 
 ~~~text
 spiffe://corp.example/prod/ns/orders/sa/orders-api
 spiffe://corp.example/prod/ns/payments/sa/payment-api
 ~~~
 
-Một X.509-SVID có thể được dùng cho mTLS; verifier kiểm tra trust bundle và SPIFFE ID theo policy. JWT-SVID là token mang workload identity, cần kiểm tra issuer, audience, expiry và signature theo profile.
+An X.509-SVID can be used for mTLS; verifiers check the trust bundle and SPIFFE ID against policy. A JWT-SVID is a token carrying workload identity, requiring issuer, audience, expiry, and signature checks per profile.
 
-Lợi ích:
+Benefits:
 
-- Identity gắn với workload thay vì IP.
-- Credential có lifetime giới hạn.
-- Rotation có thể tự động.
-- Trust domain và namespace hỗ trợ phân tách môi trường.
-- Có thể cấp quyền theo workload identity cụ thể.
+- Identity is bound to the workload rather than an IP.
+- Credentials have bounded lifetimes.
+- Rotation can be automated.
+- Trust domains and namespaces support environment isolation.
+- Permissions can be granted per specific workload identity.
 
-Giới hạn:
+Limitations:
 
-- Node/runtime attestation phải đáng tin.
-- Workload bị compromise có thể sử dụng credential trong thời gian còn hiệu lực.
-- Trust bundle và CA distribution là thành phần trọng yếu.
-- SPIFFE ID hợp lệ không tự động cấp quyền nghiệp vụ trên mọi resource.
+- Node/runtime attestation must be trustworthy.
+- A compromised workload can use its credential while it remains valid.
+- Trust bundle and CA distribution are critical components.
+- A valid SPIFFE ID does not automatically grant business permissions on arbitrary resources.
 
-## 10. DNS security và endpoint substitution
+## 10. DNS Security and Endpoint Substitution
 
-Nếu client tin endpoint discovery mà không xác minh peer identity, attacker có thể tìm cách thay đổi câu trả lời hoặc đăng ký endpoint giả.
+If clients trust endpoint discovery without verifying peer identity, attackers may try to alter lookup answers or register fake endpoints.
 
-Các rủi ro:
+Risks:
 
-- DNS spoofing hoặc cache poisoning.
+- DNS spoofing or cache poisoning.
 - DNS zone/registrar compromise.
-- Resolver bị cấu hình sai hoặc bị kiểm soát.
-- Search suffix khiến short name được phân giải sang domain ngoài dự kiến.
-- DNS rebinding làm hostname trỏ tới địa chỉ khác theo thời gian.
-- Endpoint record cũ còn trong cache sau khi instance bị thu hồi.
-- Service registry bị ghi bởi workload không có quyền.
+- Misconfigured or attacker-controlled resolvers.
+- Search suffixes causing short names to resolve to unintended domains.
+- DNS rebinding pointing a hostname to different addresses over time.
+- Stale endpoint records remaining cached after an instance is retired.
+- Service registry written by unauthorized workloads.
 
-Kiểm soát:
+Controls:
 
-- Dùng DNS resolver/zone được quản lý và hạn chế quyền ghi.
-- Dùng FQDN/namespace rõ thay vì short name mơ hồ.
-- Cấu hình TTL và cache phù hợp với vòng đời instance.
-- Kiểm tra peer certificate identity sau khi kết nối.
-- Không tắt hostname verification khi dùng TLS.
-- Không cho discovery metadata ghi đè trust anchor hoặc expected identity.
-- Theo dõi thay đổi bất thường của record, owner và endpoint.
-- Dùng DNSSEC khi phù hợp, nhưng vẫn giữ TLS/mTLS identity validation.
+- Use managed DNS resolvers/zones with restricted write permissions.
+- Use explicit FQDNs/namespaces instead of ambiguous short names.
+- Configure TTLs and caches aligned with instance lifecycles.
+- Verify peer certificate identity after connecting.
+- Never disable hostname verification when using TLS.
+- Never let discovery metadata override trust anchors or expected identities.
+- Monitor anomalous changes to records, owners, and endpoints.
+- Use DNSSEC where appropriate, while maintaining TLS/mTLS identity validation.
 
-### DNS rebinding và SSRF
+### DNS Rebinding and SSRF
 
-Service discovery có thể bị lợi dụng khi một API nhận hostname/URL do user cung cấp rồi tự phân giải và kết nối. Attacker có thể làm hostname trỏ tới IP nội bộ hoặc thay đổi câu trả lời giữa lúc kiểm tra và kết nối.
+Service discovery can be abused when an API accepts a user-supplied hostname/URL, resolves it, and connects to it. An attacker can point a hostname to an internal IP or change the resolution answer between check time and connection time.
 
-Biện pháp:
+Mitigations:
 
-- Không cho user tùy ý chỉ định upstream service URL nếu không cần.
-- Dùng allowlist logical service ID thay cho URL tự do.
-- Chặn loopback, link-local, private metadata và địa chỉ nội bộ không được phép theo policy egress.
-- Kiểm tra mọi địa chỉ sau resolution và sau redirect.
-- Ghim expected service identity ở TLS layer.
-- Giới hạn redirect, scheme, port và protocol.
-- Thực hiện kiểm tra ở network egress policy như defense-in-depth.
+- Do not let users arbitrarily specify upstream service URLs unless necessary.
+- Use an allowlist of logical service IDs instead of free-form URLs.
+- Block loopback, link-local, private metadata, and disallowed internal addresses via egress policy.
+- Inspect every address after resolution and after redirects.
+- Pin expected service identity at the TLS layer.
+- Restrict redirects, schemes, ports, and protocols.
+- Enforce checks in network egress policies as defense in depth.
 
-Một lần resolve rồi kiểm tra IP chưa đủ nếu HTTP client resolve lại khi kết nối hoặc hostname có thể đổi giữa các bước. Kiểm soát cần gắn với endpoint thực tế được sử dụng và peer identity.
+Resolving once and checking the IP is insufficient if the HTTP client resolves again on connect or the hostname changes between steps. Controls must bind to the actual endpoint connected and the peer identity.
 
-## 11. Registry poisoning và service impersonation
+## 11. Registry Poisoning and Service Impersonation
 
-Registry poisoning xảy ra khi attacker thêm hoặc sửa service record để caller chọn endpoint do attacker kiểm soát.
+Registry poisoning occurs when an attacker adds or modifies service records so callers select attacker-controlled endpoints.
 
-Các con đường:
+Avenues:
 
-- Credential registry bị lộ.
-- Workload có quyền đăng ký tên service tùy ý.
-- API registration thiếu authorization theo namespace.
-- Metadata hoặc health status có thể bị sửa bởi caller không tin cậy.
-- Controller/agent có quyền quá rộng.
-- Secret bootstrap của node bị compromise.
+- Leaked registry credentials.
+- Workloads permitted to register arbitrary service names.
+- Registration APIs lacking namespace-based authorization.
+- Metadata or health status modifiable by untrusted callers.
+- Overly privileged controllers/agents.
+- Compromised node bootstrap secrets.
 
-Kiểm soát:
+Controls:
 
-- Xác thực workload trước khi registration.
-- Authorize quyền register theo service identity và namespace.
-- Dùng owner-bound registration và lease.
-- Audit create/update/delete record.
-- Tách quyền read/write/admin.
-- Không cho registry metadata tự quyết định certificate identity hoặc trust anchor.
-- Cảnh báo khi endpoint/service owner thay đổi ngoài deployment workflow.
+- Authenticate workloads prior to registration.
+- Authorize registration rights by service identity and namespace.
+- Use owner-bound registration and leases.
+- Audit record creation/updates/deletions.
+- Separate read/write/admin privileges.
+- Never allow registry metadata to dictate certificate identity or trust anchors.
+- Alert when endpoints/service owners change outside deployment workflows.
 
-Ngay cả khi registry bị poisoning, mTLS peer identity validation có thể chặn endpoint giả nếu attacker không có credential hợp lệ cho service đích. Đây là lý do discovery và authentication phải độc lập.
+Even if a registry is poisoned, mTLS peer identity validation can block fake endpoints if the attacker lacks valid credentials for the target service. This is why discovery and authentication must remain independent.
 
-## 12. Service discovery và OAuth token audience
+## 12. Service Discovery and OAuth Token Audience
 
-Một service client có thể lấy access token trước khi gọi service đích. Token cần được phát hành cho resource/audience đúng theo authorization server contract.
+A service client may obtain an access token before calling a target service. The token must be issued for the exact resource/audience per the authorization server contract.
 
-Không nên:
+Avoid:
 
-- Dùng một token audience chung cho toàn bộ microservices nếu mỗi service cần trust boundary riêng.
-- Chấp nhận token chỉ vì chữ ký hợp lệ mà không kiểm tra issuer/audience.
-- Lấy audience từ endpoint DNS tùy ý do discovery trả về.
-- Forward user access token tới mọi downstream service không có lý do.
+- Using a single shared token audience across all microservices when services require separate trust boundaries.
+- Accepting a token merely because its signature is valid without checking issuer/audience.
+- Deriving the audience from an arbitrary DNS endpoint returned by discovery.
+- Forwarding user access tokens to every downstream service without justification.
 
-Thiết kế:
+Design:
 
-1. Client xác định logical target service đã được cấu hình.
-2. Authorization server cấp token cho audience/resource tương ứng.
-3. Discovery chọn endpoint instance thuộc logical target.
-4. TLS/mTLS xác minh endpoint có identity tương ứng logical target.
-5. Resource server xác minh token issuer, audience, expiry, scope và client/subject.
-6. Authorization kiểm tra action, tenant và resource.
+1. The client identifies the configured logical target service.
+2. The authorization server issues a token for the corresponding audience/resource.
+3. Discovery selects an endpoint instance belonging to that logical target.
+4. TLS/mTLS verifies the endpoint holds the identity matching the logical target.
+5. The resource server validates the token's issuer, audience, expiry, scope, and client/subject.
+6. Authorization checks action, tenant, and resource.
 
-Endpoint có thể đổi nhưng audience/service identity vẫn giữ ổn định theo contract. Không lấy IP hoặc hostname động làm identity duy nhất của token.
+Endpoints may change, yet the audience/service identity remains stable per contract. Never treat a dynamic IP or hostname as the sole identity of a token.
 
-## 13. Service mesh: ích lợi và giới hạn
+## 13. Service Mesh: Benefits and Limits
 
-Service mesh thường triển khai sidecar hoặc node proxy để xử lý:
+A service mesh typically deploys sidecar or node proxies to handle:
 
 - Service discovery/load balancing.
-- mTLS và certificate rotation.
-- Retry, timeout và circuit breaking.
-- Telemetry và trace.
-- Authorization policy ở mức service/workload.
+- mTLS and certificate rotation.
+- Retries, timeouts, and circuit breaking.
+- Telemetry and tracing.
+- Service/workload-level authorization policies.
 
-Mesh có thể giảm việc mỗi ứng dụng tự triển khai TLS và credential rotation. Tuy nhiên:
+A mesh removes the burden of each application implementing TLS and credential rotation individually. However:
 
-- Application vẫn cần xác thực end-user token khi request đại diện user.
-- Mesh identity thường xác định workload peer, không phải end-user.
-- Policy mesh cần phối hợp với policy nghiệp vụ.
-- Sidecar/proxy compromise có thể ảnh hưởng nhiều traffic.
-- Traffic đi vòng ngoài mesh có thể bỏ qua policy nếu network không khóa.
-- Egress traffic cần policy riêng, không mặc định được trust.
+- Applications still must authenticate end-user tokens when requests represent users.
+- Mesh identity typically identifies the workload peer, not the end user.
+- Mesh policies must coordinate with business policies.
+- Sidecar/proxy compromise can impact broad traffic.
+- Traffic bypassing the mesh can evade policies if the network is not locked down.
+- Egress traffic needs dedicated policies and is not trusted by default.
 
-Không nhầm mTLS giữa hai sidecar với authorization của user cuối. Có thể cần cả workload identity và end-user identity trong cùng một request.
+Do not confuse mTLS between two sidecars with end-user authorization. Both workload identity and end-user identity may be needed within the same request.
 
-## 14. Identity propagation qua nhiều service
+## 14. Identity Propagation Across Services
 
-Trong microservices, một request có thể đi qua API gateway, orders, payment và ledger. Mỗi hop cần xác định danh tính nào đang được truyền.
+In microservices, a request may traverse an API gateway, orders, payment, and ledger. Each hop must clarify which identities are being propagated.
 
-Có hai loại identity thường gặp:
+There are two common identity types:
 
-- **Workload identity:** service nào đang kết nối tới service tiếp theo.
-- **End-user/delegated identity:** người dùng nào là chủ thể được đại diện và quyền nào được ủy quyền.
+- **Workload identity:** which service is connecting to the next service.
+- **End-user/delegated identity:** which user is the represented subject and which permissions are delegated.
 
-Không forward raw user token tới mọi downstream service một cách mặc định. Có thể dùng token exchange/on-behalf-of theo authorization server, với audience và scope giới hạn cho downstream.
+Do not forward raw user tokens to every downstream service by default. Token exchange/on-behalf-of with an authorization server can be used, with audience and scope narrowed for downstream.
 
-Một context có thể bao gồm:
+A context might include:
 
 ~~~text
 transport_peer:
@@ -416,73 +416,73 @@ request:
   correlation_id = internal-correlation-id
 ~~~
 
-Service nhận phải xác minh từng phần theo nguồn phát hành. Không tin header X-User-Id hoặc X-Role từ kết nối không xác thực. Nếu gateway tạo header nội bộ, cần xóa header do client gửi trước đó và chỉ tin header qua channel/identity đã được bảo vệ.
+The receiving service must verify each piece according to its issuing authority. Never trust `X-User-Id` or `X-Role` headers over unauthenticated connections. If the gateway generates internal headers, it must strip client-sent headers first and trust headers only over protected channels/identities.
 
-## 15. Health check, readiness và trust
+## 15. Health Checks, Readiness, and Trust
 
-Health check giúp load balancer/registry biết instance có nên nhận traffic hay không. Nhưng health không phải identity proof.
+Health checks inform load balancers/registries whether an instance should receive traffic. However, health is not proof of identity.
 
-Phân biệt:
+Distinguish:
 
-- Liveness: process có còn chạy?
-- Readiness: instance đã sẵn sàng nhận request?
-- Dependency health: database, queue hoặc dependency có đáp ứng?
-- Security posture: certificate còn hạn, workload identity hợp lệ, policy/configuration đúng?
+- Liveness: is the process still running?
+- Readiness: is the instance ready to accept requests?
+- Dependency health: are databases, queues, or dependencies responsive?
+- Security posture: is the certificate valid, workload identity valid, and policy/config accurate?
 
-Không nên để endpoint health công khai tiết lộ chi tiết version, dependency, topology hoặc secret. Health endpoint không nên có quyền thay đổi registration hoặc cấp credential.
+Public health endpoints should not leak version details, dependencies, topology, or secrets. Health endpoints must not hold permissions to alter registration or issue credentials.
 
-Một instance healthy vẫn có thể là workload giả nếu registry bị thao túng. Một certificate hợp lệ cũng không có nghĩa instance đang healthy. Cần kết hợp discovery state, health và cryptographic identity.
+A healthy instance can still be a rogue workload if the registry was tampered with. Conversely, a valid certificate does not mean an instance is healthy. Combine discovery state, health, and cryptographic identity.
 
-## 16. Cache, TTL và stale endpoint
+## 16. Caching, TTL, and Stale Endpoints
 
-Discovery thường dùng cache để giảm latency và tải registry/DNS. Nhưng cache tạo khoảng thời gian endpoint cũ còn được sử dụng sau khi instance bị thu hồi.
+Discovery typically uses caching to reduce latency and registry/DNS load. However, caching creates a window during which retired endpoints may still be used after an instance is revoked.
 
-Các câu hỏi:
+Questions to answer:
 
-- TTL bao lâu?
-- Resolver có refresh khi connection fail không?
-- Endpoint bị revoke có thể bị dùng thêm bao lâu?
-- Client connection pool giữ connection tới instance đã deregister không?
-- Certificate hết hạn hoặc identity bị revoke có được phát hiện trên connection đang mở không?
-- Có cần đóng connection khi policy hoặc trust bundle thay đổi không?
+- How long is the TTL?
+- Does the resolver refresh when a connection fails?
+- How long can a revoked endpoint still be used?
+- Do client connection pools hold connections to deregistered instances?
+- Are expired certificates or revoked identities detected on open connections?
+- Must connections be closed when policies or trust bundles change?
 
-Kiểm soát:
+Controls:
 
-- TTL phù hợp với tốc độ thay đổi và SLA.
-- Có bounded stale window.
-- Evict cache khi có invalidation event.
-- Connection pool có max lifetime và health validation.
-- TLS session resumption/connection reuse phải phù hợp với certificate rotation và revocation policy.
-- Không dùng stale endpoint nếu identity validation thất bại.
-- Theo dõi thời gian từ revoke tới khi mọi caller ngừng sử dụng endpoint.
+- TTLs aligned with rate of change and SLAs.
+- Bounded stale windows.
+- Evict caches on invalidation events.
+- Connection pools with max lifetimes and health validation.
+- TLS session resumption/connection reuse must align with certificate rotation and revocation policies.
+- Never use a stale endpoint if identity validation fails.
+- Track time from revocation until all callers stop using the endpoint.
 
-DNS TTL bằng 0 hoặc TTL rất ngắn không tự bảo đảm thu hồi tức thời; resolver, OS, runtime và connection pool có thể có cache riêng.
+A DNS TTL of 0 or a very short TTL does not automatically guarantee instant revocation; resolvers, OSes, runtimes, and connection pools may maintain their own caches.
 
-## 17. Load balancing và retry không được làm mất identity
+## 17. Load Balancing and Retries Must Not Lose Identity
 
-Client có thể chọn một endpoint từ danh sách, hoặc dùng load balancer/gateway. Khi retry sang instance khác:
+Clients may pick an endpoint from a list or use a load balancer/gateway. When retrying another instance:
 
-- Expected service identity vẫn phải là cùng logical service.
-- mTLS phải xác minh từng peer.
-- Token audience và scope vẫn phải đúng target service.
-- Retry không được biến POST không idempotent thành side effect trùng.
-- Không retry tự động khi lỗi chứng minh identity/certificate không hợp lệ.
-- Không gửi credential tới endpoint ngoài allowlist.
+- Expected service identity must still remain the same logical service.
+- mTLS must verify each peer.
+- Token audience and scope must still match the target service.
+- Retries must not turn non-idempotent POSTs into duplicate side effects.
+- Do not automatically retry when identity/certificate validation fails.
+- Do not send credentials to endpoints outside the allowlist.
 
-Nếu một endpoint có certificate sai, client nên từ chối endpoint đó và tạo security telemetry. Không tự hạ TLS verification để retry endpoint khác.
+If an endpoint presents the wrong certificate, the client should reject that endpoint and emit security telemetry. Never downgrade TLS verification to retry another endpoint.
 
-## 18. Service discovery và authorization
+## 18. Service Discovery and Authorization
 
-Sau khi kết nối và xác thực peer thành công, service vẫn cần authorization:
+After connecting and authenticating the peer successfully, the service still needs authorization:
 
-- Caller workload có được gọi operation này không?
-- Caller có quyền trên tenant nào?
-- Token có đúng audience và scope không?
-- Request có end-user delegation hợp lệ không?
-- Resource có thuộc tenant/owner của subject không?
-- Có yêu cầu step-up hoặc transaction approval không?
+- Is the calling workload allowed to invoke this operation?
+- For which tenants is the caller authorized?
+- Does the token have the right audience and scope?
+- Does the request carry valid end-user delegation?
+- Does the resource belong to the subject's tenant/owner?
+- Is step-up authentication or transaction approval required?
 
-Ví dụ:
+Example:
 
 ~~~text
 Authenticated workload:
@@ -508,11 +508,11 @@ Decision:
   ALLOW only when every required condition passes
 ~~~
 
-mTLS chỉ chứng minh peer sở hữu private key tương ứng certificate identity. Nó không tự cấp quyền chuyển tiền, đọc dữ liệu khách hàng hoặc quản trị service.
+mTLS proves only that the peer possesses the private key corresponding to the certificate identity. It does not automatically grant permission to transfer funds, read customer data, or administer the service.
 
-## 19. Java/Spring: gọi service qua logical identity
+## 19. Java/Spring: Calling Services via Logical Identity
 
-Ví dụ dưới đây minh họa client gọi logical service name thay vì hard-code IP. Cấu hình TLS/mTLS và hostname/peer identity verification cần được thiết lập trong HTTP client/mesh theo trust policy của hệ thống.
+The example below illustrates a client calling a logical service name instead of hard-coding an IP. TLS/mTLS configuration and hostname/peer identity verification must be configured in the HTTP client/mesh per system trust policy.
 
 ~~~java
 @Service
@@ -540,19 +540,19 @@ class PaymentClient {
 }
 ~~~
 
-Tên base URL là logical DNS/service name trong ví dụ. Production cần:
+The base URL is a logical DNS/service name in this example. Production requires:
 
-- Resolver chỉ sử dụng DNS/registry được phê duyệt.
-- TLS certificate chain được xác minh.
-- Hostname hoặc workload identity/SAN được kiểm tra đúng profile.
-- Nếu dùng mTLS, client certificate được cấp cho đúng workload.
-- Access token có audience payment-api và scope tối thiểu.
-- Không log bearer token.
-- Timeout/retry có giới hạn; POST chỉ retry với idempotency contract.
+- Resolvers using only approved DNS/registries.
+- TLS certificate chain verification.
+- Hostname or workload identity/SAN verification per profile.
+- When using mTLS, client certificates issued for the exact workload.
+- Access tokens with `payment-api` audience and minimal scope.
+- Never logging bearer tokens.
+- Bounded timeouts/retries; POSTs retried only with an idempotency contract.
 
-Không tắt certificate validation hoặc hostname verification để “sửa” lỗi service discovery.
+Never disable certificate validation or hostname verification to "fix" service discovery errors.
 
-### Ánh xạ peer identity sang principal
+### Mapping Peer Identity to a Principal
 
 ~~~java
 record WorkloadPrincipal(
@@ -577,11 +577,11 @@ WorkloadPrincipal authenticatePeer(PeerCertificate certificate) {
 }
 ~~~
 
-Đây là pseudocode minh họa. PeerCertificate phải được tạo từ TLS stack đã xác minh chain và proof-of-possession; không parse SAN từ một header do caller tự gửi. Registry lookup cần authoritative source, trạng thái active và policy namespace.
+This is illustrative pseudocode. `PeerCertificate` must come from a TLS stack that verified the chain and proof-of-possession; never parse a SAN from a caller-sent header. Registry lookups require an authoritative source, active status, and policy namespace.
 
-## 20. Java/Spring: giới hạn outbound destination
+## 20. Java/Spring: Restricting Outbound Destinations
 
-Khi service cần gọi upstream động, ưu tiên chọn từ danh sách logical service đã cấu hình. Không nhận URL tùy ý từ user rồi gọi trực tiếp.
+When a service needs to call upstream dynamically, prefer selecting from a configured list of logical services. Never accept an arbitrary URL from a user and call it directly.
 
 ~~~java
 enum InternalService {
@@ -599,125 +599,125 @@ URI resolveAllowedService(InternalService service) {
 }
 ~~~
 
-Đây chỉ là allowlist tối giản. Hệ thống thực tế có thể dùng registry/client-side load balancer, nhưng logical service ID phải được map qua resolver đáng tin và giữ expected peer identity cố định. Không cho input bên ngoài tạo tùy ý service enum, hostname, port hoặc scheme.
+This is only a minimal allowlist. Real systems may use a registry/client-side load balancer, but logical service IDs must be mapped through a trusted resolver while keeping expected peer identity fixed. Never allow external input to arbitrarily construct service enums, hostnames, ports, or schemes.
 
-## 21. Các lỗi thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi IP là service identity | Endpoint giả có thể được tin | Xác minh certificate/workload identity |
-| Coi DNS record là bằng chứng danh tính | DNS tampering dẫn tới impersonation | TLS/mTLS và expected SAN validation |
-| Tắt hostname verification | Kết nối tới peer sai identity | Sửa certificate/SAN/trust config |
-| Mọi workload được đăng ký mọi service name | Registry poisoning | Owner-bound registration và namespace ACL |
-| Registry metadata tự quyết định trust anchor | Attacker có thể đổi trust policy | Tách registry data khỏi CA/trust configuration |
-| Dùng chung identity giữa dev và production | Lateral movement qua môi trường | Trust domain/namespace riêng |
-| Chỉ mTLS mà không authorization | Service hợp lệ gọi action ngoài quyền | Policy theo workload, user, resource và action |
-| Forward mọi user token downstream | Token exposure và audience confusion | Token exchange/audience-specific token |
-| Tin header X-User-Id từ client | Impersonation | Chỉ tin context được xác thực qua trusted proxy |
-| Health check được coi là identity proof | Instance giả có thể vượt kiểm tra | Tách health khỏi cryptographic authentication |
-| Cache endpoint vô hạn | Tiếp tục dùng instance đã revoke | TTL, invalidation và connection lifetime |
-| Retry mọi lỗi TLS | Gửi credential tới endpoint không tin cậy | Fail closed với identity validation error |
-| URL do user nhập được resolver nội bộ gọi | SSRF tới internal metadata/service | Logical service allowlist và egress controls |
-| Service mesh được coi là thay mọi authorization | Business-level access bị bỏ qua | Enforce AuthZ ở application/domain |
-| Short DNS name không có namespace | Resolve nhầm service ở domain khác | FQDN và canonical service identity |
+| Treating IP as service identity | Fake endpoints can be trusted | Verify certificate/workload identity |
+| Treating DNS records as identity proof | DNS tampering leads to impersonation | TLS/mTLS and expected SAN validation |
+| Disabling hostname verification | Connects to peer with wrong identity | Fix certificate/SAN/trust configuration |
+| Any workload can register any service name | Registry poisoning | Owner-bound registration and namespace ACLs |
+| Registry metadata dictates trust anchors | Attackers can alter trust policy | Separate registry data from CA/trust config |
+| Sharing identities across dev and production | Lateral movement across environments | Separate trust domains/namespaces |
+| mTLS alone without authorization | Valid service calls unauthorized actions | Policies by workload, user, resource, and action |
+| Forwarding all user tokens downstream | Token exposure and audience confusion | Token exchange/audience-specific tokens |
+| Trusting client `X-User-Id` headers | Impersonation | Trust only context verified via trusted proxies |
+| Treating health checks as identity proof | Rogue instances bypass checks | Separate health from cryptographic authentication |
+| Infinite endpoint caching | Continues using revoked instances | TTLs, invalidation, and connection lifetimes |
+| Retrying all TLS errors | Sends credentials to untrusted endpoints | Fail closed on identity validation errors |
+| User-supplied URLs fetched by internal resolver | SSRF to internal metadata/services | Logical service allowlists and egress controls |
+| Treating service mesh as replacing all authorization | Business-level access bypassed | Enforce AuthZ in application/domain layer |
+| Unnamespaced short DNS names | Resolves to wrong service in another domain | FQDNs and canonical service identities |
 
-## 22. Ma trận kiểm thử service discovery và authentication
+## 22. Service Discovery and Authentication Test Matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 |---|---|
-| DNS trả endpoint đúng và certificate identity đúng | Kết nối được phép |
-| DNS trả IP khác nhưng certificate đúng logical identity | Có thể chấp nhận nếu endpoint thuộc policy/discovery hợp lệ |
-| DNS trả endpoint giả, certificate SAN sai | Từ chối kết nối |
-| Certificate chain không trusted | Từ chối |
-| Certificate hết hạn hoặc bị revoke theo policy | Từ chối |
-| Certificate hợp lệ nhưng EKU không phù hợp | Từ chối cho mục đích đó |
-| Workload đăng ký service name không thuộc namespace | Registry từ chối |
-| Registration lease hết hạn | Endpoint bị loại khỏi discovery |
-| Instance unhealthy/not-ready | Không nhận traffic theo policy |
-| Registry record bị thay endpoint ngoài deployment workflow | Audit/alert; peer identity vẫn được xác minh |
-| Service ở staging giả danh production service | Trust domain/identity check từ chối |
-| Token audience không khớp target service | Resource server từ chối |
-| mTLS thành công nhưng token thiếu scope | Authorization từ chối |
-| mTLS thành công nhưng user không có quyền resource | Authorization từ chối |
-| User gửi X-User-Id giả | Header bị bỏ qua/ghi đè bằng trusted context |
-| DNS rebinding tới loopback/private metadata | Outbound policy chặn |
-| Redirect trỏ tới hostname ngoài allowlist | Client từ chối |
-| Resolver trả stale endpoint đã revoke | Identity/policy check chặn; cache được invalidated |
-| Connection pool giữ connection quá lâu sau revoke | Rotation/revocation policy đóng hoặc giới hạn connection |
-| Service registry unavailable | Hành vi fallback có giới hạn; không dùng endpoint không xác minh |
-| Workload certificate rotation | Kết nối mới dùng cert mới; cert cũ hết hiệu lực theo overlap policy |
-| Trust bundle thay đổi | Client nhận policy mới có integrity/version |
-| Service mesh bypass path | Network policy chặn hoặc audit phát hiện |
-| Discovery metadata chứa URL/port độc hại | Validation/allowlist từ chối |
-| Caller retry POST sau endpoint failover | Cùng idempotency key; không tạo side effect trùng |
+| DNS returns valid endpoint and valid certificate identity | Connection permitted |
+| DNS returns different IP with valid logical identity certificate | Acceptable if endpoint belongs to valid policy/discovery |
+| DNS returns rogue endpoint, wrong certificate SAN | Connection rejected |
+| Untrusted certificate chain | Rejected |
+| Expired or revoked certificate per policy | Rejected |
+| Valid certificate with wrong EKU | Rejected for that purpose |
+| Workload registers service name outside its namespace | Registry rejects |
+| Registration lease expires | Endpoint removed from discovery |
+| Unhealthy/not-ready instance | Receives no traffic per policy |
+| Registry endpoint altered outside deployment workflow | Audit/alert; peer identity still verified |
+| Staging service impersonates production service | Trust domain/identity check rejects |
+| Token audience mismatches target service | Resource server rejects |
+| mTLS succeeds but token lacks scope | Authorization denies |
+| mTLS succeeds but user lacks resource permission | Authorization denies |
+| User sends fake `X-User-Id` | Header ignored/overwritten with trusted context |
+| DNS rebinding to loopback/private metadata | Outbound policy blocks |
+| Redirect points to hostname outside allowlist | Client rejects |
+| Resolver returns stale revoked endpoint | Identity/policy check blocks; cache invalidated |
+| Connection pool holds connection too long after revocation | Rotation/revocation policy closes or caps connections |
+| Service registry unavailable | Bounded fallback behavior; never use unverified endpoints |
+| Workload certificate rotation | New connections use new cert; old cert expires per overlap policy |
+| Trust bundle updated | Clients receive new policy with integrity/versioning |
+| Service mesh bypass path | Network policy blocks or audit detects |
+| Discovery metadata contains malicious URL/port | Validation/allowlist rejects |
+| Caller retries POST after endpoint failover | Same idempotency key; no duplicate side effects |
 
-Kiểm thử cả positive và negative cases ở DNS/registry, TLS handshake, token validation, authorization và application side effect. Một kết nối thành công chưa chứng minh toàn bộ request được phép.
+Test both positive and negative cases across DNS/registry, TLS handshakes, token validation, authorization, and application side effects. A successful connection does not prove the entire request is permitted.
 
-## 23. Tình huống phân tích
+## 23. Analysis Scenarios
 
-### Tình huống A: DNS trỏ tới endpoint giả
+### Scenario A: DNS Points to a Fake Endpoint
 
-Orders tra cứu payment-api và nhận IP của một workload không thuộc payment team. Client gửi request chứa dữ liệu thanh toán vì chỉ kiểm tra DNS resolve thành công.
+Orders looks up `payment-api` and receives the IP of a workload outside the payment team. The client sends a request containing payment data because it only checked that DNS resolution succeeded.
 
-**Phân tích:** discovery chỉ trả endpoint. Client phải xác minh TLS chain và expected workload identity. Nếu SAN không khớp payment-api trong trust domain production, kết nối bị từ chối.
+**Analysis:** discovery only returns an endpoint. The client must verify the TLS chain and expected workload identity. If the SAN does not match `payment-api` in the production trust domain, the connection is rejected.
 
-### Tình huống B: workload đăng ký nhầm service name
+### Scenario B: Workload Registers the Wrong Service Name
 
-Một pod thuộc namespace thử nghiệm có quyền ghi registry toàn cluster và đăng ký dưới tên identity-service.
+A pod in an experimental namespace has cluster-wide registry write permissions and registers under `identity-service`.
 
-**Phân tích:** lỗi ở control plane authorization. Giới hạn registration theo workload identity, namespace và service ownership; audit mọi thay đổi record.
+**Analysis:** control plane authorization flaw. Restrict registration by workload identity, namespace, and service ownership; audit all record changes.
 
-### Tình huống C: mTLS hợp lệ nhưng request không được phép
+### Scenario C: Valid mTLS Yet Unauthorized Request
 
-Orders-api có certificate hợp lệ và kết nối được payment-api. Tuy nhiên token không có scope payment:authorize.
+`orders-api` holds a valid certificate and connects to `payment-api`. However, the token lacks the `payment:authorize` scope.
 
-**Phân tích:** mTLS xác thực workload peer, không cấp quyền nghiệp vụ. Payment-api phải kiểm tra token audience, scope, delegated user và transaction policy.
+**Analysis:** mTLS authenticates the workload peer; it does not grant business permissions. `payment-api` must check token audience, scope, delegated user, and transaction policies.
 
-### Tình huống D: stale endpoint sau rollout
+### Scenario D: Stale Endpoint After Rollout
 
-Instance cũ bị terminate nhưng một client vẫn giữ địa chỉ trong cache/connection pool. Instance mới đã được triển khai với certificate mới.
+An old instance is terminated, yet a client retains the address in cache/connection pools. A new instance has deployed with a new certificate.
 
-**Phân tích:** thiết kế TTL, lease, invalidation, max connection lifetime và certificate rotation. Client không được bỏ identity validation để kết nối lại.
+**Analysis:** design TTLs, leases, invalidation, max connection lifetimes, and certificate rotation. Clients must never skip identity validation to reconnect.
 
-### Tình huống E: URL do người dùng cung cấp
+### Scenario E: User-Supplied URL
 
-Một endpoint preview nhận URL từ user rồi dùng internal resolver để tải nội dung. Attacker gửi hostname có thể phân giải tới metadata service.
+A preview endpoint accepts a URL from a user and uses an internal resolver to fetch content. An attacker submits a hostname resolving to the metadata service.
 
-**Phân tích:** đây là SSRF kết hợp service discovery. Dùng logical destination allowlist, kiểm tra scheme/port/address sau resolution, chặn private/metadata ranges theo policy và xác minh peer identity.
+**Analysis:** this is SSRF combined with service discovery. Use logical destination allowlists, validate schemes/ports/addresses after resolution, block private/metadata ranges per policy, and verify peer identities.
 
-## 24. Quy trình thiết kế và vận hành
+## 24. Design and Operational Workflow
 
-Trước khi đưa service discovery vào production, hãy xác định:
+Before deploying service discovery into production, determine:
 
-1. Logical service identity và namespace/trust domain là gì?
-2. Discovery source là DNS, registry, orchestrator hay mesh?
-3. Ai có quyền register, update, deregister và đọc service record?
-4. Registration có owner, lease, heartbeat và audit không?
-5. Endpoint thay đổi thì expected peer identity được giữ ổn định ra sao?
-6. TLS/mTLS certificate được cấp từ authority nào và SAN được kiểm tra thế nào?
-7. Trust bundle, certificate rotation và revocation propagation hoạt động ra sao?
-8. Workload identity có tách dev/staging/production không?
-9. OAuth token có audience và scope đúng service không?
-10. End-user/delegated identity được truyền qua downstream bằng cơ chế nào?
-11. Authorization kiểm tra workload, subject, tenant, action và resource ở đâu?
-12. DNS/registry cache, TTL, connection pool và stale endpoint được quản lý thế nào?
-13. SSRF, DNS rebinding, endpoint substitution và registry poisoning được ngăn ra sao?
-14. Health/readiness có tách khỏi identity và authorization không?
-15. Khi registry, DNS, CA hoặc mesh control plane lỗi, fallback có an toàn không?
-16. Có telemetry cho registration changes, TLS identity failures, stale endpoints và revoke delay không?
-17. Có diễn tập control-plane compromise, cert rotation, endpoint failover và service impersonation không?
+1. What are the logical service identities and namespaces/trust domains?
+2. Is the discovery source DNS, a registry, an orchestrator, or a mesh?
+3. Who has permissions to register, update, deregister, and read service records?
+4. Do registrations have owners, leases, heartbeats, and audits?
+5. How is expected peer identity kept stable when endpoints change?
+6. Which authority issues TLS/mTLS certificates and how are SANs validated?
+7. How do trust bundles, certificate rotation, and revocation propagation operate?
+8. Are workload identities separated across dev/staging/production?
+9. Do OAuth tokens have the exact service audience and scope?
+10. By what mechanism are end-user/delegated identities propagated downstream?
+11. Where does authorization check workload, subject, tenant, action, and resource?
+12. How are DNS/registry caches, TTLs, connection pools, and stale endpoints managed?
+13. How are SSRF, DNS rebinding, endpoint substitution, and registry poisoning prevented?
+14. Are health/readiness separated from identity and authorization?
+15. When the registry, DNS, CA, or mesh control plane fails, is fallback safe?
+16. Is telemetry collected for registration changes, TLS identity failures, stale endpoints, and revocation delays?
+17. Are control-plane compromises, cert rotations, endpoint failovers, and service impersonations rehearsed?
 
-## 25. Ghi nhớ trọng tâm
+## 25. Key Takeaways
 
-- **Service discovery tìm endpoint, không xác minh danh tính.** IP, DNS record và registry entry không thay peer authentication.
-- **Logical service identity ổn định hơn endpoint.** Instance có thể thay IP nhưng vẫn phải chứng minh cùng identity được mong đợi.
-- **Control plane là tài sản trọng yếu.** Registry, orchestrator, CA và policy distribution cần authentication, authorization và audit riêng.
-- **TLS/mTLS xác minh peer theo certificate và trust policy.** Kiểm tra chain, SAN/identity, validity và key usage; không tắt hostname verification.
-- **Workload identity không tự cấp quyền nghiệp vụ.** Sau mTLS vẫn cần authorization theo scope, tenant, action và resource.
-- **DNSSEC không thay mTLS.** Bảo vệ DNS data và xác minh peer là hai lớp khác nhau.
-- **Service mesh không thay authorization ở application.** Mesh identity thường là workload identity, không phải end-user permission.
-- **Discovery cache có thể giữ endpoint cũ.** Quản lý TTL, lease, invalidation và connection lifetime.
-- **URL động tạo rủi ro SSRF và DNS rebinding.** Ưu tiên logical service allowlist và egress controls.
-- **Identity propagation phải rõ actor và subject.** Không tin header do client tự khai hoặc forward token không đúng audience.
+- **Service discovery locates endpoints; it does not verify identity.** IPs, DNS records, and registry entries never replace peer authentication.
+- **Logical service identity is more stable than endpoints.** Instances may change IPs while still having to prove the same expected identity.
+- **The control plane is a critical asset.** Registries, orchestrators, CAs, and policy distribution need independent authentication, authorization, and auditing.
+- **TLS/mTLS verifies peers via certificates and trust policies.** Check chains, SAN/identity, validity, and key usage; never disable hostname verification.
+- **Workload identity does not automatically grant business permissions.** After mTLS, authorization by scope, tenant, action, and resource is still required.
+- **DNSSEC does not replace mTLS.** Protecting DNS data and authenticating peers are two distinct layers.
+- **Service meshes do not replace application authorization.** Mesh identities are typically workload identities, not end-user permissions.
+- **Discovery caches can retain stale endpoints.** Manage TTLs, leases, invalidation, and connection lifetimes.
+- **Dynamic URLs create SSRF and DNS rebinding risks.** Prefer logical service allowlists and egress controls.
+- **Identity propagation must keep actor and subject explicit.** Never trust self-asserted client headers or forward tokens with the wrong audience.
 
-Service discovery an toàn kết hợp định tuyến động với danh tính workload ổn định. Resolver có thể tìm endpoint mới, nhưng caller vẫn xác minh peer bằng trust policy; sau đó resource server kiểm tra token, delegation và quyền trên action/resource. Khi control plane được bảo vệ và discovery không bị nhầm với authentication, hệ thống có thể scale và thay instance mà không mở rộng ranh giới tin cậy ngoài ý muốn.
+Secure service discovery combines dynamic routing with stable workload identities. Resolvers may locate new endpoints, yet callers still verify peers via trust policies; resource servers then check tokens, delegation, and permissions on actions/resources. When the control plane is protected and discovery is never confused with authentication, systems can scale and replace instances without unintentionally widening trust boundaries.

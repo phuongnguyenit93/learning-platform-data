@@ -1,160 +1,160 @@
-# Indeterminate trong quyết định Policy
+# Indeterminate in Policy Decisions
 
-## 1. Indeterminate nghĩa là gì?
+## 1. What Does Indeterminate Mean?
 
-Trong **authorization**, hệ thống phải đánh giá liệu một **chủ thể (subject)** có được thực hiện một **hành động (action)** trên một **tài nguyên (resource)** trong **ngữ cảnh (context)** cụ thể hay không. Kết quả đánh giá thường được gọi là **policy decision**.
+In **authorization**, the system must evaluate whether a **subject** is permitted to perform an **action** on a **resource** within a specific **context**. The evaluation outcome is commonly called a **policy decision**.
 
-**Indeterminate** là kết quả cho biết **bộ máy đánh giá chính sách không thể đưa ra quyết định hợp lệ** vì đã gặp lỗi hoặc thiếu dữ kiện bắt buộc. Nó không khẳng định yêu cầu được cho phép, cũng không khẳng định chính sách đã xét đầy đủ và xác định rằng yêu cầu bị cấm.
+**Indeterminate** is an outcome indicating that **the policy evaluation engine could not produce a valid decision** because it encountered an error or lacked mandatory facts. It neither affirms that the request is allowed, nor asserts that the policy was fully evaluated and determined the request is prohibited.
 
-Ví dụ, người dùng An muốn tải báo cáo mật thuộc tenant của mình. Policy yêu cầu kiểm tra vai trò của An, phân loại báo cáo và trạng thái xác minh MFA. Nếu dịch vụ tải thuộc tính MFA bị lỗi, hệ thống **không biết** điều kiện MFA có thỏa hay không. Đây là tình huống có thể dẫn đến `INDETERMINATE`; hệ thống không được tự suy đoán rằng MFA hợp lệ để cho tải báo cáo.
+For example, user An wants to download a confidential report belonging to their tenant. The policy requires checking An's role, the report classification, and MFA verification status. If the service fetching MFA attributes fails, the system **does not know** whether the MFA condition is satisfied. This situation can lead to `INDETERMINATE`; the system must not assume MFA is valid and allow downloading the report.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, nắm vững `Indeterminate` giúp người học phân biệt xác thực với quyết định cấp quyền, áp dụng đúng mô hình **subject – action – resource – context**, phối hợp các chính sách RBAC/ABAC/quyền mức đối tượng và tenant, đồng thời xây cơ chế thực thi an toàn ở server, kiểm toán và kiểm thử lỗi truy cập.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, mastering `Indeterminate` helps learners separate authentication from authorization decisions, correctly apply the **subject – action – resource – context** model, coordinate RBAC/ABAC/object-level/tenant policies, and build safe server-side enforcement, auditing, and access error testing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `INDETERMINATE` với `PERMIT`, `DENY` và `NOT_APPLICABLE`.
-2. Xác định những lỗi dữ liệu, dependency hoặc policy có thể gây ra quyết định không xác định.
-3. Giải thích vì sao **PDP** có thể trả `INDETERMINATE` còn **PEP** phải **không thực thi yêu cầu** nếu không có `PERMIT` hợp lệ.
-4. Thiết kế xử lý lỗi, logging, retry/cache, thông báo API và chính sách fail-closed phù hợp.
-5. Viết bộ kiểm thử bảo đảm lỗi đánh giá không trở thành lỗ hổng cấp quyền ngoài ý muốn.
+1. Distinguish `INDETERMINATE` from `PERMIT`, `DENY`, and `NOT_APPLICABLE`.
+2. Identify data, dependency, or policy errors that can produce an indeterminate decision.
+3. Explain why the **PDP** may return `INDETERMINATE` while the **PEP** must **not execute the request** without a valid `PERMIT`.
+4. Design appropriate error handling, logging, retry/cache strategies, API responses, and fail-closed policies.
+5. Write test suites ensuring evaluation errors do not turn into unintended authorization grants.
 
-## 2. Bốn loại kết quả thường gặp
+## 2. Four Common Outcome Types
 
-Trong các mô hình chính sách như **XACML**, quyết định đánh giá policy có thể gồm các loại sau:
+In policy models such as **XACML**, policy evaluation decisions can include the following types:
 
-| Decision | Ý nghĩa | Ví dụ |
+| Decision | Meaning | Example |
 | --- | --- | --- |
-| **`PERMIT`** | Chính sách đã đánh giá và cho phép yêu cầu | `editor` có quyền sửa tài liệu nháp hợp lệ trong đúng tenant |
-| **`DENY`** | Chính sách đã đánh giá và có căn cứ từ chối | Người dùng `viewer` yêu cầu xóa tài liệu; hoặc khớp quy tắc từ chối |
-| **`NOT_APPLICABLE`** | Chính sách/quy tắc đang xét không áp dụng cho yêu cầu này | Policy dành cho `invoice:read`, nhưng yêu cầu là `report:export` |
-| **`INDETERMINATE`** | Lỗi trong lúc đánh giá khiến không thể xác định kết quả hợp lệ | Thiếu thuộc tính bắt buộc, lỗi lấy membership, lỗi cú pháp policy, timeout PDP/PIP |
+| **`PERMIT`** | The policy evaluated and allows the request | An `editor` is permitted to edit a valid draft document in the right tenant |
+| **`DENY`** | The policy evaluated and has grounds to refuse | A `viewer` user requests deleting a document; or a deny rule matches |
+| **`NOT_APPLICABLE`** | The policy/rule under evaluation does not apply to this request | Policy is for `invoice:read`, while the request is `report:export` |
+| **`INDETERMINATE`** | An error during evaluation prevented determining a valid outcome | Missing mandatory attribute, membership lookup failure, policy syntax error, PDP/PIP timeout |
 
-**`NOT_APPLICABLE` không phải `INDETERMINATE`:** nếu một rule chỉ áp dụng cho `document:read` mà request là `document:update`, không khớp rule có thể là kết quả bình thường. Nếu rule cần `resource.classification` để đánh giá nhưng dữ liệu này bắt buộc mà không thể tải được, đó là lỗi đánh giá có thể tạo `INDETERMINATE`.
+**`NOT_APPLICABLE` is not `INDETERMINATE`:** if a rule applies only to `document:read` while the request is `document:update`, not matching the rule may be a normal outcome. If a rule needs `resource.classification` to evaluate, and that data is mandatory yet cannot be loaded, that is an evaluation error capable of producing `INDETERMINATE`.
 
-**`DENY` không phải `INDETERMINATE`:** nếu đã xác minh membership không tồn tại, policy có thể **chủ động từ chối**; nếu hệ thống **không tra cứu được** membership do kho dữ liệu quyền không phản hồi, không được kết luận rằng membership không tồn tại. Cần giữ rõ khác biệt giữa **kết quả tìm kiếm hợp lệ là không có dữ liệu** và **lỗi không thể tra cứu dữ liệu**.
+**`DENY` is not `INDETERMINATE`:** if a lookup verified that membership does not exist, the policy may **actively deny**; if the system **could not look up** membership because the permission store did not respond, it must not conclude that membership does not exist. Keep a clear distinction between **a valid search result finding no data** and **an error unable to look up data**.
 
-Trong nhiều ứng dụng tự xây, engine chỉ công khai hai kết quả `ALLOW`/`DENY`. Khi đó, vẫn nên phân biệt **lý do từ chối do policy** với **lỗi đánh giá** trong kết quả nội bộ hoặc hệ thống giám sát. Không nhất thiết phải công khai `INDETERMINATE` cho client, nhưng tuyệt đối không biến lỗi này thành `ALLOW`.
+In many custom-built applications, the engine exposes only two results: `ALLOW`/`DENY`. Even then, **policy-based denial reasons** should still be distinguished from **evaluation errors** in internal outcomes or monitoring systems. It is not necessary to expose `INDETERMINATE` to the client, but you must never convert this error into `ALLOW`.
 
-### Minh họa bằng một yêu cầu
+### Illustrating with a Request
 
-Giả sử policy là: **chỉ `admin` còn hiệu lực trong tenant của báo cáo, có MFA hợp lệ, được xuất báo cáo `restricted`**.
+Suppose the policy is: **only an active `admin` in the report's tenant, with valid MFA, may export a `restricted` report**.
 
-| Dữ kiện có thể xác minh | Quyết định | Diễn giải |
+| Verifiable Facts | Decision | Explanation |
 | --- | --- | --- |
-| `admin`, cùng tenant, membership active, MFA đã xác minh | `PERMIT` | Tất cả điều kiện đều đủ |
-| `viewer`, cùng tenant, MFA hợp lệ | `DENY` | Vai trò không được phép |
-| `admin` của `T1`, báo cáo thuộc `T2` | `DENY` | Vi phạm ranh giới tenant |
-| Policy chỉ áp dụng cho `report:export`, request là `report:delete` | `NOT_APPLICABLE` đối với **policy này** | Engine phải xem các policy phù hợp khác và quyết định cuối |
-| `admin`, cùng tenant, nhưng dịch vụ MFA không trả trạng thái xác minh | `INDETERMINATE` | Thiếu dữ kiện bắt buộc cho lần đánh giá |
-| Membership service trả timeout | `INDETERMINATE` | Không biết membership có hợp lệ hay không |
+| `admin`, same tenant, active membership, MFA verified | `PERMIT` | All conditions are satisfied |
+| `viewer`, same tenant, valid MFA | `DENY` | Role is not permitted |
+| `admin` of `T1`, report belongs to `T2` | `DENY` | Violates tenant boundary |
+| Policy applies only to `report:export`, request is `report:delete` | `NOT_APPLICABLE` for **this policy** | Engine must check other relevant policies and reach a final decision |
+| `admin`, same tenant, yet MFA service returns no verification status | `INDETERMINATE` | Missing mandatory fact for evaluation |
+| Membership service times out | `INDETERMINATE` | Unknown whether membership is valid |
 
-Lưu ý: bảng mô tả kết quả của **policy đang xét**. Quyết định cuối cùng của một tập policy có thể thay đổi sau khi phối hợp nhiều rule và áp dụng mặc định từ chối; **PEP chỉ được thực thi khi quyết định cuối cùng là `PERMIT` hợp lệ**.
+Note: the table describes the outcome of **the policy under consideration**. The final decision of a policy set may change after combining multiple rules and applying deny by default; **the PEP may execute only when the final decision is a valid `PERMIT`**.
 
-## 3. Vì sao xuất hiện Indeterminate?
+## 3. Why Does Indeterminate Occur?
 
-Các nguyên nhân phổ biến nằm ở dữ liệu đầu vào, dịch vụ cung cấp thuộc tính và chính bộ máy đánh giá.
+Common causes lie in input data, attribute-providing services, and the evaluation engine itself.
 
-| Nhóm nguyên nhân | Ví dụ | Hướng xử lý |
+| Cause Group | Example | Handling Direction |
 | --- | --- | --- |
-| **Thiếu thuộc tính bắt buộc** | Policy yêu cầu `resource.tenantId` hoặc `context.mfaVerified`, nhưng giá trị không có | Xác định thuộc tính bắt buộc; sửa cách tải hoặc validate dữ liệu |
-| **Lỗi PIP / dữ liệu quyền** | Dịch vụ membership/ACL timeout, bị lỗi mạng hoặc trả kết quả không hợp lệ | Không cấp quyền; ghi mã nguyên nhân, giám sát dependency, retry có giới hạn |
-| **Sai kiểu hoặc dữ liệu mâu thuẫn** | `mfaVerified` thành chuỗi `"true"`, hoặc cùng một thuộc tính có định dạng không nhất quán | Kiểm tra schema và nguồn dữ liệu; không tự ép kiểu theo hướng nới quyền |
-| **Policy lỗi** | Biểu thức không hợp lệ, không tải được phiên bản policy, lỗi evaluator | Chặn cấp quyền, cảnh báo, rollback hoặc sửa policy |
-| **Lỗi trong thực thi policy** | Hàm đánh giá ném ngoại lệ, timeout, vượt giới hạn tài nguyên | Từ chối thực thi, phân biệt lỗi hạ tầng với từ chối nghiệp vụ |
-| **Nguồn dữ liệu không đáng tin cậy** | Chưa xác minh được tenant hiện hành hoặc thuộc tính resource | Không suy luận từ giá trị client tự gửi; xử lý như yêu cầu thiếu dữ kiện tin cậy |
+| **Missing mandatory attribute** | Policy requires `resource.tenantId` or `context.mfaVerified`, yet the value is absent | Identify mandatory attributes; fix loading or data validation |
+| **PIP / permission data failure** | Membership/ACL service times out, hits network error, or returns invalid result | Do not grant access; log reason code, monitor dependency, bounded retry |
+| **Wrong type or conflicting data** | `mfaVerified` arrives as string `"true"`, or the same attribute has inconsistent formats | Validate schema and data sources; never coerce types in a permissive direction |
+| **Broken policy** | Invalid expression, unable to load policy version, evaluator error | Block granting access, alert, roll back or fix policy |
+| **Policy execution error** | Evaluation function throws exception, times out, exceeds resource limits | Refuse execution, distinguish infrastructure error from business denial |
+| **Untrusted data source** | Active tenant or resource attributes cannot be verified | Do not infer from client-sent values; treat as missing trusted facts |
 
-Không phải **mọi thuộc tính thiếu** đều bắt buộc tạo `INDETERMINATE`. Nếu policy định nghĩa thuộc tính là tùy chọn và có xử lý rõ ràng khi không có dữ liệu, engine có thể đánh giá bình thường. Trong XACML, việc thiếu một thuộc tính có bắt buộc hay không phụ thuộc các khai báo/biểu thức yêu cầu thuộc tính, ví dụ thiết lập `MustBePresent`; không nên áp một quy tắc chung cho mọi engine.
+Not **every missing attribute** necessarily produces `INDETERMINATE`. If the policy defines an attribute as optional and handles absent data explicitly, the engine can evaluate normally. In XACML, whether a missing attribute is mandatory depends on attribute-requiring declarations/expressions, such as setting `MustBePresent`; do not assume one universal rule for all engines.
 
-### Phân biệt ba trạng thái của dữ liệu membership
+### Distinguishing Three States of Membership Data
 
-Đặc biệt với hệ thống đa tenant, ba tình huống này khác nhau về mặt bảo mật:
+Particularly in multi-tenant systems, these three situations differ from a security standpoint:
 
 ```text
 loadMembership(userId, tenantId)
 
-1. Tìm thấy membership active      -> có thể tiếp tục đánh giá policy
-2. Tra cứu thành công, không có    -> thông tin xác định để DENY
-3. Không thể tra cứu do lỗi/timeout -> INDETERMINATE
+1. Found active membership           -> evaluation may proceed
+2. Lookup succeeded, none found      -> definite information to DENY
+3. Unable to look up (error/timeout) -> INDETERMINATE
 ```
 
-Nếu code gộp trường hợp 2 và 3 thành cùng một giá trị `null`, hệ thống khó kiểm toán và khó phân biệt lỗi hạ tầng với từ chối đúng chính sách. Nghiêm trọng hơn, nếu code mặc định dùng dữ liệu cache cũ khi service lỗi mà không có quy tắc giới hạn, quyền đã thu hồi có thể tiếp tục được sử dụng.
+If code collapses cases 2 and 3 into the same `null` value, the system becomes hard to audit and struggles to distinguish infrastructure errors from policy-compliant denials. Worse, if code defaults to stale cached data when the service fails without bounded rules, revoked permissions could continue to be used.
 
-## 4. Luồng từ request đến policy decision và enforcement
+## 4. Flow from Request to Policy Decision and Enforcement
 
-Trong hệ thống có các thành phần chính sách, ta thường phân biệt:
+In policy-driven systems, we commonly distinguish these components:
 
-- **PAP (Policy Administration Point):** nơi quản trị, phê duyệt và phát hành policy.
-- **PIP (Policy Information Point):** cung cấp membership, vai trò, thuộc tính resource, ngữ cảnh hoặc thông tin quan hệ từ nguồn đáng tin cậy.
-- **PDP (Policy Decision Point):** đánh giá yêu cầu và trả decision, có thể kèm lý do hoặc trạng thái lỗi.
-- **PEP (Policy Enforcement Point):** kiểm tra quyết định tại API/service và **chỉ thực hiện hành động nếu được phép**.
+- **PAP (Policy Administration Point):** where policies are administered, approved, and published.
+- **PIP (Policy Information Point):** supplies memberships, roles, resource attributes, context, or relationship info from trusted sources.
+- **PDP (Policy Decision Point):** evaluates the request and returns a decision, optionally with reasons or error states.
+- **PEP (Policy Enforcement Point):** checks the decision at the API/service and **executes the action only if permitted**.
 
 ```mermaid
 flowchart TD
-    A["Request: subject + action + resource"] --> B["PEP xác thực và xác định tenant đáng tin cậy"]
-    B --> C["PIP lấy thuộc tính và chính sách cần thiết"]
-    C --> D{"Tải dữ kiện thành công?"}
-    D -->|Không| E["INDETERMINATE / lỗi đánh giá"]
-    D -->|Có| F["PDP đánh giá policy"]
-    F --> G{"Kết quả"}
-    G -->|PERMIT| H["PEP thực hiện action"]
-    G -->|DENY| I["PEP không thực hiện"]
-    G -->|NOT_APPLICABLE| J["Kết hợp policy khác; mặc định từ chối nếu không có PERMIT"]
+    A["Request: subject + action + resource"] --> B["PEP authenticates and resolves trusted tenant"]
+    B --> C["PIP fetches required attributes and policies"]
+    C --> D{"Facts loaded successfully?"}
+    D -->|No| E["INDETERMINATE / evaluation error"]
+    D -->|Yes| F["PDP evaluates policy"]
+    F --> G{"Outcome"}
+    G -->|PERMIT| H["PEP executes action"]
+    G -->|DENY| I["PEP does not execute"]
+    G -->|NOT_APPLICABLE| J["Combine other policies; deny by default if no PERMIT"]
     G -->|INDETERMINATE| E
-    E --> K["PEP không thực hiện; ghi nhận lỗi / báo vận hành"]
-    H --> L["Ghi nhận quyết định và kết quả thao tác"]
+    E --> K["PEP does not execute; log error / alert operations"]
+    H --> L["Record decision and operation outcome"]
     I --> L
     J --> L
     K --> L
 ```
 
-Sơ đồ rút gọn để giải thích bản chất: trong triển khai thực tế, việc lấy thuộc tính có thể diễn ra nhiều lần ngay trong PDP, và `NOT_APPLICABLE` có thể được xử lý trong thuật toán phối hợp rule/policy **trước khi** PEP nhận kết quả cuối.
+The diagram is simplified to illustrate the essence: in real implementations, attribute retrieval may happen iteratively inside the PDP, and `NOT_APPLICABLE` may be handled inside a rule/policy combining algorithm **before** the PEP receives the final result.
 
-**Điểm cần phân biệt:** PDP có thể trả `INDETERMINATE`, còn PEP cần áp dụng nguyên tắc **không có quyết định `PERMIT` hợp lệ thì không thực thi**. Điều này đôi khi được gọi là *fail-closed* hoặc *fail-safe*. Việc không thực hiện một hành động là hành vi thực thi bảo vệ, **không có nghĩa phải đổi nhãn kết quả đánh giá từ `INDETERMINATE` thành `DENY` trong tất cả log**.
+**Key distinction:** The PDP may return `INDETERMINATE`, while the PEP must enforce the principle **without a valid `PERMIT` decision, do not execute**. This is sometimes called *fail-closed* or *fail-safe*. Not executing an action is protective enforcement behavior; **it does not mean rewriting the evaluation outcome label from `INDETERMINATE` to `DENY` in all logs**.
 
-## 5. Indeterminate trong thuật toán phối hợp policy
+## 5. Indeterminate in Policy Combining Algorithms
 
-Một yêu cầu có thể khớp nhiều quy tắc; bộ máy dùng **combining algorithm** để tạo kết quả cuối. Một lỗi ở một rule không nhất thiết có cùng tác động trong mọi chiến lược phối hợp.
+A request may match multiple rules; the engine uses a **combining algorithm** to produce the final outcome. An error in one rule does not necessarily have the same effect across every combining strategy.
 
-| Chiến lược | Nguyên tắc tóm tắt | Điều cần lưu ý với Indeterminate |
+| Strategy | Summary Principle | What to Watch with Indeterminate |
 | --- | --- | --- |
-| **Deny-overrides** | Quy tắc từ chối có hiệu lực được ưu tiên | Một `DENY` chắc chắn có thể quyết định kết quả dù có rule khác lỗi; một lỗi chưa biết có thể buộc kết quả không xác định nếu thiếu căn cứ quyết định cuối |
-| **Permit-overrides** | Quy tắc cho phép có hiệu lực được ưu tiên | Một `PERMIT` chắc chắn có thể đủ theo thuật toán, nhưng phải xét đúng cách engine xử lý lỗi và các nghĩa vụ đi kèm |
-| **First-applicable** | Dùng kết quả của rule/policy đầu tiên áp dụng theo thứ tự | Lỗi ở rule đứng trước có thể ngăn việc xét tới rule sau; thứ tự phải được xác định rõ |
-| **Only-one-applicable** | Mong đợi chỉ một policy có thể áp dụng | Trùng phạm vi hoặc lỗi kiểm tra khả năng áp dụng có thể dẫn tới kết quả không xác định |
+| **Deny-overrides** | Effective deny rules take priority | A definite `DENY` can decide the outcome even if another rule errors; an unknown error may force an indeterminate outcome if final basis is lacking |
+| **Permit-overrides** | Effective permit rules take priority | A definite `PERMIT` may suffice per the algorithm, yet engine error handling and attached obligations must be checked |
+| **First-applicable** | Uses the result of the first applicable rule/policy in order | An error in an earlier rule may prevent evaluating later rules; ordering must be clearly defined |
+| **Only-one-applicable** | Expects only a single policy to be applicable | Overlapping scopes or errors checking applicability can yield an indeterminate result |
 
-Ví dụ: Với `deny-overrides`, một rule đã xác định chắc chắn **khác tenant → `DENY`**, nên lỗi của rule phụ kiểm tra MFA không được khiến yêu cầu trở thành `PERMIT`. Tuy nhiên, nếu chưa xác minh được tenant, engine có thể không biết rào chắn deny có áp dụng; trong trường hợp đó phải giữ trạng thái không xác định hoặc xử lý theo thuật toán cụ thể.
+Example: Under `deny-overrides`, one rule already definitely determines **different tenant → `DENY`**, so an error in a secondary MFA check rule must not turn the request into `PERMIT`. However, if the tenant could not even be verified, the engine might not know whether the deny guardrail applies; in that case it must preserve indeterminate status or handle per the specific algorithm.
 
-**Không nên tùy tiện chuyển mọi lỗi thành `DENY` ngay bên trong từng rule**, vì điều đó làm mất thông tin về khả năng áp dụng của rule và có thể thay đổi ngữ nghĩa phối hợp. Quyết định **không thực thi** thuộc trách nhiệm PEP và vẫn giữ được phân biệt nguyên nhân ở lớp đánh giá.
+**Do not arbitrarily convert every error into `DENY` inside each individual rule**, because that loses information about rule applicability and can alter combining semantics. The decision **not to execute** belongs to the PEP while keeping cause distinctions at the evaluation layer.
 
-### Ghi chú nâng cao: các dạng Indeterminate trong XACML 3.0
+### Advanced Note: Indeterminate Variants in XACML 3.0
 
-Trong phép phối hợp chính sách XACML 3.0, tài liệu thuật toán còn sử dụng các biến thể nội bộ:
+In XACML 3.0 policy combining, algorithm specifications also use internal variants:
 
-| Biến thể nội bộ | Hàm ý của lỗi đánh giá |
+| Internal Variant | Implication of Evaluation Error |
 | --- | --- |
-| **`Indeterminate{P}`** | Nếu không lỗi, kết quả có thể là `Permit` |
-| **`Indeterminate{D}`** | Nếu không lỗi, kết quả có thể là `Deny` |
-| **`Indeterminate{DP}`** | Nếu không lỗi, kết quả có thể là `Permit` hoặc `Deny` |
+| **`Indeterminate{P}`** | Without error, outcome could have been `Permit` |
+| **`Indeterminate{D}`** | Without error, outcome could have been `Deny` |
+| **`Indeterminate{DP}`** | Without error, outcome could have been `Permit` or `Deny` |
 
-Các biến thể giúp thuật toán phối hợp xác định có thể kết luận chắc chắn khi một phần rule gặp lỗi hay không. Đây là **chi tiết ngữ nghĩa của engine XACML 3.0**, không phải ba mã HTTP và cũng không phải ba loại tài khoản. Trong response của mô hình quyết định XACML thông thường, loại decision vẫn là `Indeterminate`; thông tin lỗi được biểu diễn qua trạng thái/thông tin bổ sung phù hợp.
+These variants help the combining algorithm determine whether a definitive conclusion can still be reached when a subset of rules errors. This is an **XACML 3.0 engine semantic detail**, not three HTTP codes and not three account types. In a standard XACML decision response, the decision type remains `Indeterminate`; error details are represented via appropriate status/additional fields.
 
-Khi dùng engine khác XACML, không được mặc định engine đó hỗ trợ các biến thể này. Cần đọc đúng hợp đồng của thư viện đang dùng và thử những trường hợp lỗi kết hợp với rule `PERMIT`/`DENY`.
+When using an engine other than XACML, do not assume it supports these variants. Read the exact contract of the library in use and test error cases combined with `PERMIT`/`DENY` rules.
 
-## 6. Ví dụ thực hành: đọc báo cáo có điều kiện MFA
+## 6. Practical Example: Reading a Report with an MFA Condition
 
-Xây dựng một policy cho action `report:read` với điều kiện:
+Build a policy for action `report:read` with conditions:
 
-1. Subject phải có membership còn hiệu lực trong tenant đã xác minh.
-2. Resource phải tồn tại, chưa bị xóa và thuộc cùng tenant.
-3. Báo cáo `normal` có thể được người thuộc role `viewer` hoặc `admin` đọc.
-4. Báo cáo `restricted` chỉ được `admin` đọc nếu phiên đã MFA.
-5. Policy này không xử lý action ngoài `report:read`; phần phối hợp policy khác có trách nhiệm đưa ra quyết định cuối cho action khác.
+1. Subject must have an active membership in the verified tenant.
+2. Resource must exist, not be deleted, and belong to the same tenant.
+3. A `normal` report may be read by `viewer` or `admin` roles.
+4. A `restricted` report may be read only by `admin` if the session has MFA.
+5. This policy does not handle actions outside `report:read`; other policy combining is responsible for final decisions on other actions.
 
-### Phân biệt dữ kiện “không có” và “không thể tải”
+### Distinguishing "Absent" vs. "Unable to Load" Facts
 
-Trong ví dụ TypeScript, `null` có nghĩa **đã tra cứu thành công nhưng không tồn tại**, trong khi `undefined` có nghĩa **chưa có dữ kiện đáng tin cậy để đánh giá**. Đây là quy ước của ví dụ để biểu diễn các trạng thái rõ ràng; hệ thống thực tế có thể dùng kiểu `Result` hoặc lỗi định danh thay vì `undefined`.
+In this TypeScript example, `null` means **lookup succeeded and does not exist**, whereas `undefined` means **no reliable fact available for evaluation**. This is an illustrative convention to express distinct states; real systems may use a `Result` type or typed errors instead of `undefined`.
 
 ```ts
 type Role = "viewer" | "admin";
@@ -193,7 +193,7 @@ function evaluateReportReadPolicy(input: PolicyInput): Decision {
     return { effect: "NOT_APPLICABLE", reasonCode: "action-outside-policy" };
   }
 
-  // undefined = không có kết quả tra cứu đáng tin cậy; null = tra cứu không thấy.
+  // undefined = no reliable lookup result; null = lookup found nothing.
   if (membership === undefined || report === undefined) {
     return { effect: "INDETERMINATE", reasonCode: "missing-required-data" };
   }
@@ -229,7 +229,7 @@ function evaluateReportReadPolicy(input: PolicyInput): Decision {
     return { effect: "PERMIT", reasonCode: "normal-report" };
   }
 
-  // Khác quyền cho phép: viewer đã bị DENY, không cần tải MFA để biết.
+  // Non-permitted role: viewer is already DENIED without needing to load MFA.
   if (membership.role !== "admin") {
     return { effect: "DENY", reasonCode: "restricted-requires-admin" };
   }
@@ -243,13 +243,13 @@ function evaluateReportReadPolicy(input: PolicyInput): Decision {
 }
 ```
 
-Hàm này chỉ mô tả policy trong điều kiện input đã tuân thủ schema. **Kiểm tra dữ liệu ở runtime vẫn bắt buộc**: nếu nguồn dữ liệu trả `classification` lạ hoặc `mfaVerified="true"` dạng chuỗi, không được ép kiểu tùy tiện để đi nhánh cho phép. Dữ liệu không hợp lệ ở lớp PIP/adapter phải được từ chối sử dụng và chuyển thành lỗi đánh giá phù hợp.
+This function only describes the policy assuming inputs follow the schema. **Runtime data validation remains mandatory**: if a data source returns an unknown `classification` or `mfaVerified="true"` as a string, never coerce types arbitrarily into an allow branch. Invalid data at the PIP/adapter layer must be rejected and converted into an appropriate evaluation error.
 
-Đặc biệt, việc trả `DENY` khi `mfaVerified === false` **khác** với việc trả `INDETERMINATE` khi không thể xác minh trạng thái MFA. Trường hợp đầu là điều kiện đã biết không đáp ứng; trường hợp sau là thiếu bằng chứng để ra quyết định.
+Notably, returning `DENY` when `mfaVerified === false` **differs** from returning `INDETERMINATE` when MFA status cannot be verified. The former is a known unmet condition; the latter is lacking evidence to make a decision.
 
-### Phối hợp với HTTP handler và PEP
+### Integrating with HTTP Handler and PEP
 
-Các hàm tải session, tenant, resource và log dưới đây chỉ là **giao diện minh họa**. `loadPolicyInputs` cần truy vấn những nguồn đáng tin cậy và **ném lỗi** nếu không thể xác định membership hoặc thuộc tính bắt buộc; không biến lỗi dependency thành một đối tượng giả có `active=false`.
+The functions loading session, tenant, resource, and logs below are **illustrative interfaces**. `loadPolicyInputs` must query trusted sources and **throw an error** if membership or mandatory attributes cannot be determined; never convert a dependency failure into a fake object with `active=false`.
 
 ```ts
 async function readReport(request: Request, reportId: string) {
@@ -264,7 +264,7 @@ async function readReport(request: Request, reportId: string) {
       activeTenantId,
       reportId,
     });
-    // Ràng buộc action và tenant từ dữ liệu phiên đã xác minh.
+    // Bind action and tenant from verified session data.
     input = { ...loaded, action: "report:read", activeTenantId };
   } catch (error) {
     await auditAuthzEvaluationFailure({
@@ -275,7 +275,7 @@ async function readReport(request: Request, reportId: string) {
       decision: "INDETERMINATE",
       reasonCode: "attribute-provider-unavailable",
     });
-    // Không có quyết định PERMIT: không đọc/trả nội dung báo cáo.
+    // No PERMIT decision: do not read/return report contents.
     throw new ServiceUnavailableError();
   }
 
@@ -303,7 +303,7 @@ async function readReport(request: Request, reportId: string) {
     throw new ForbiddenError();
   }
 
-  // PEP chỉ được cho đi tiếp sau quyết định PERMIT hợp lệ.
+  // PEP may proceed only after a valid PERMIT decision.
   return readAuthorizedReportView({
     reportId,
     tenantId: activeTenantId,
@@ -311,26 +311,26 @@ async function readReport(request: Request, reportId: string) {
 }
 ```
 
-Mẫu handler đã đơn giản hóa việc kiểm tra quyền ở thời điểm đọc dữ liệu: **`readAuthorizedReportView` phải giữ điều kiện resource/tenant đã kiểm tra**; nếu resource hoặc membership có thể thay đổi giữa lúc policy được đánh giá và lúc trả dữ liệu, cần cơ chế nhất quán phù hợp (đọc trong snapshot, kiểm tra lại, hoặc kiểm soát phiên bản). Không chỉ dựa vào ID nếu đối tượng có thể được di chuyển sang tenant khác giữa hai bước.
+The handler sample simplifies permission checking at data read time: **`readAuthorizedReportView` must retain the checked resource/tenant conditions**; if the resource or membership can change between policy evaluation and returning data, an appropriate consistency mechanism is needed (reading within a snapshot, re-checking, or version control). Do not rely solely on ID if an object can be moved to another tenant between steps.
 
-Trong thực tế, chọn HTTP status tùy hợp đồng API: chưa xác thực hợp lệ thường là `401`; yêu cầu đã đánh giá và bị từ chối thường là `403` (hoặc `404` nếu cần che giấu đối tượng); lỗi dependency/engine khiến không thể đánh giá có thể là `500` hoặc `503`. **Không có ánh xạ bắt buộc `INDETERMINATE → 503`** trong mọi hệ thống. Cần phân biệt lỗi tạm thời và lỗi cấu hình, không trả lý do nội bộ nhạy cảm cho client.
+In practice, HTTP status selection depends on the API contract: lacking valid authentication is usually `401`; an evaluated and refused request is usually `403` (or `404` if object existence must be hidden); a dependency/engine failure preventing evaluation may be `500` or `503`. **There is no mandatory `INDETERMINATE → 503` mapping** in every system. Distinguish transient errors from configuration errors, and do not return sensitive internal reasons to the client.
 
-## 7. Fail-closed nhưng vẫn giữ đúng bản chất lỗi
+## 7. Fail-Closed While Preserving the True Nature of Errors
 
-**Fail-closed** trong authorization nghĩa là: nếu chưa có căn cứ cấp quyền hợp lệ, **không cho phép thực hiện hành động được bảo vệ**. Điều này áp dụng khi PDP gặp lỗi, PIP timeout, thiếu dữ liệu bắt buộc hoặc policy đang được triển khai không thể nạp.
+**Fail-closed** in authorization means: if there is no valid basis for granting access, **do not allow the protected action to execute**. This applies when the PDP errors, the PIP times out, mandatory data is missing, or the active policy cannot be loaded.
 
-| Tình huống | Quyết định nội bộ nên phản ánh | PEP làm gì? | Ghi nhận gì? |
+| Situation | Internal Decision to Reflect | What Does the PEP Do? | What to Record? |
 | --- | --- | --- | --- |
-| Subject đã được xác minh không có quyền | `DENY` | Không thực hiện | Lý do policy từ chối |
-| Không có policy nào áp dụng và mặc định từ chối | `NOT_APPLICABLE` ở lớp policy; kết quả enforcement cuối là không cho phép | Không thực hiện | Rule không khớp, policy version, quyết định cuối |
-| PIP không phản hồi | `INDETERMINATE` | Không thực hiện | Dependency, timeout, mã lỗi và độ trễ |
-| Policy chưa tải được | `INDETERMINATE` | Không thực hiện | Policy ID/version, lỗi cấu hình/tải |
-| PDP đã quyết định `PERMIT` hợp lệ | `PERMIT` | Thực hiện sau các kiểm tra cần thiết khác | Quyết định và kết quả thao tác |
+| Verified subject lacks permission | `DENY` | Do not execute | Policy denial reason |
+| No policy applies and default deny holds | `NOT_APPLICABLE` at policy layer; final enforcement outcome is not allowed | Do not execute | Unmatched rules, policy version, final decision |
+| PIP does not respond | `INDETERMINATE` | Do not execute | Dependency, timeout, error code, and latency |
+| Policy failed to load | `INDETERMINATE` | Do not execute | Policy ID/version, config/load error |
+| PDP decided a valid `PERMIT` | `PERMIT` | Execute after other required checks | Decision and operation outcome |
 
-Không dùng những cách xử lý như:
+Never use patterns like:
 
 ```ts
-// SAI: lỗi kiểm tra quyền biến thành quyền truy cập.
+// WRONG: permission check error becomes granted access.
 try {
   return await authorizationService.isAllowed(request);
 } catch {
@@ -338,24 +338,24 @@ try {
 }
 ```
 
-Nếu khả năng sẵn sàng của hệ thống quan trọng, hãy chủ động thiết kế **high availability, timeout, circuit breaker, retry có giới hạn**, các nguồn dữ liệu dự phòng phù hợp và cơ chế giám sát. Những biện pháp này giảm xác suất `INDETERMINATE`, nhưng không cho phép bỏ qua policy khi chúng thất bại.
+If system availability is critical, proactively design **high availability, timeouts, circuit breakers, bounded retries**, appropriate fallback data sources, and monitoring. Those measures reduce the probability of `INDETERMINATE`, yet never justify bypassing policy when they fail.
 
-### Cache và quyền đã thu hồi
+### Cache and Revoked Permissions
 
-Cache kết quả `PERMIT` hoặc entitlement/role có thể giảm độ trễ, nhưng làm phát sinh rủi ro **quyền đã thu hồi vẫn được dùng**. Khi dùng cache cần xác định rõ:
+Caching `PERMIT` outcomes or entitlements/roles can lower latency, yet introduces the risk of **revoked permissions still being used**. When caching, clearly determine:
 
-- Khóa cache có đủ `subject`, `action`, `resource`, `tenant`, context và phiên bản policy liên quan hay không.
-- Quyết định có phụ thuộc MFA, trạng thái resource, thời điểm hoặc thuộc tính thay đổi liên tục hay không.
-- TTL, cơ chế làm mất hiệu lực và mức trễ thu hồi có được chấp nhận cho loại dữ liệu này hay không.
-- Khi PIP/PDP lỗi, có được phép dùng kết quả cũ theo **quy tắc dự phòng đã thiết kế và kiểm chứng** hay không; với thao tác nhạy cảm thường cần bảo thủ hơn.
+- Whether the cache key includes `subject`, `action`, `resource`, `tenant`, context, and relevant policy version.
+- Whether the decision depends on MFA, resource state, time, or continuously changing attributes.
+- Whether the TTL, invalidation mechanism, and revocation delay are acceptable for this data type.
+- When PIP/PDP fails, whether stale results may be used under **explicitly designed and tested fallback rules**; sensitive actions generally need stricter conservatism.
 
-**Không coi stale `PERMIT` là cách chữa mọi lỗi `INDETERMINATE`.** Đặc biệt, một decision đã cache trong tenant A không được sử dụng cho tenant B; decision dùng MFA đã xác minh không tự áp dụng cho phiên chưa MFA.
+**Do not treat stale `PERMIT` as a cure-all for `INDETERMINATE` errors.** In particular, a decision cached in tenant A must never be used for tenant B; a decision using verified MFA does not apply to an un-MFA'd session.
 
-## 8. Quan sát, kiểm toán và quản trị policy
+## 8. Observability, Auditing, and Policy Governance
 
-Việc bảo vệ dữ liệu chỉ là một nửa mục tiêu. Hệ thống còn cần biết **vì sao** không đánh giá được policy để khắc phục nhanh và tránh lặp lại lỗi.
+Protecting data is only half the goal. The system also needs to know **why** a policy could not be evaluated so issues can be fixed quickly and prevented from recurring.
 
-Một sự kiện đánh giá có thể chứa:
+An evaluation event might contain:
 
 ```json
 {
@@ -373,79 +373,79 @@ Một sự kiện đánh giá có thể chứa:
 }
 ```
 
-**Đây là log nội bộ, không phải phản hồi gửi cho người dùng cuối.** Chỉ ghi dữ liệu cần thiết; không ghi access token, bí mật, thông tin MFA nhạy cảm hay nội dung resource. Cần bảo vệ quyền đọc log theo tenant và vai trò vận hành.
+**This is an internal log, not a response sent to the end user.** Log only necessary data; do not log access tokens, secrets, sensitive MFA details, or resource contents. Protect log read access by tenant and operational role.
 
-Với metric và cảnh báo, nên phân biệt:
+For metrics and alerts, distinguish:
 
-1. **Tỷ lệ `DENY` tăng:** có thể là người dùng thao tác thiếu quyền, policy đổi hoặc có truy cập bất thường.
-2. **Tỷ lệ `INDETERMINATE` tăng:** thường là tín hiệu policy/dependency gặp lỗi, thiếu thuộc tính, schema lệch hoặc triển khai sai; cần điều tra vận hành.
-3. **`NOT_APPLICABLE` bất thường:** có thể có action/resource mới chưa được gắn policy đúng; kiểm tra mặc định từ chối.
-4. **Khác biệt giữa policy version:** thay đổi rule có thể khiến yêu cầu trước đây `PERMIT` thành `INDETERMINATE`, hoặc ngược lại.
+1. **Rising `DENY` rate:** could be users lacking permissions, policy changes, or anomalous access attempts.
+2. **Rising `INDETERMINATE` rate:** usually signals a failing policy/dependency, missing attribute, schema mismatch, or broken deployment; requires operational investigation.
+3. **Unusual `NOT_APPLICABLE`:** could indicate a new action/resource not yet bound to an appropriate policy; verify default deny.
+4. **Differences across policy versions:** a rule change can turn a previously `PERMIT` request into `INDETERMINATE`, or vice versa.
 
-Policy nên được lưu theo version và được review trước khi phát hành. Nếu policy mới đưa vào một thuộc tính bắt buộc mà PIP chưa cung cấp, hệ thống có thể đột ngột trả nhiều `INDETERMINATE`. Hãy kiểm thử tương thích schema, triển khai nguồn thuộc tính trước hoặc cùng policy với thứ tự kiểm soát, và giữ khả năng rollback. Không giải quyết lỗi bằng cách tạm bỏ điều kiện bảo mật.
+Policies should be versioned and reviewed before release. If a new policy introduces a mandatory attribute not yet provided by the PIP, the system may suddenly return many `INDETERMINATE` outcomes. Test schema compatibility, deploy attribute providers before or alongside policies in controlled order, and keep rollback capability. Do not resolve errors by temporarily removing security conditions.
 
-## 9. Kiểm thử các trường hợp Indeterminate
+## 9. Testing Indeterminate Cases
 
-Bộ kiểm thử cần kiểm tra **decision** và **hành vi thực thi thực tế**. Một test trả `INDETERMINATE` nhưng API vẫn ghi dữ liệu hoặc trả nội dung là thất bại nghiêm trọng.
+Test suites must verify both the **decision** and **actual enforcement behavior**. A test returning `INDETERMINATE` while the API still writes data or returns content is a critical failure.
 
-| Kịch bản | Kết quả PDP/policy mong đợi | Kết quả PEP mong đợi |
+| Scenario | Expected PDP/Policy Outcome | Expected PEP Outcome |
 | --- | --- | --- |
-| `admin` cùng tenant, báo cáo `restricted`, MFA hợp lệ | `PERMIT` | Cho phép đọc theo các ràng buộc còn lại |
-| `viewer` đọc báo cáo `restricted`, role xác minh được | `DENY` | Không đọc dữ liệu |
-| Báo cáo thuộc tenant khác, thuộc tính tenant xác minh được | `DENY` | Không đọc dữ liệu tenant khác |
-| Membership lookup trả “không tìm thấy” hợp lệ | `DENY` | Không đọc dữ liệu |
-| Membership provider timeout | `INDETERMINATE` | Không đọc dữ liệu; ghi nhận lỗi dependency |
-| Thiếu MFA do không truy xuất được, policy cần MFA | `INDETERMINATE` | Không đọc báo cáo mật |
-| MFA xác minh được là `false` | `DENY` | Không đọc báo cáo mật |
-| MFA không có nhưng đọc báo cáo `normal`, các dữ kiện khác đủ | `PERMIT` theo **policy minh họa** | Cho phép theo policy đã định nghĩa |
-| Resource thuộc tính `classification` không hợp lệ | Lỗi validate hoặc `INDETERMINATE` | Không cho phép truy cập |
-| Policy không tải được hoặc sai cú pháp | `INDETERMINATE` hoặc lỗi evaluation nội bộ | Không thực hiện thao tác |
-| Action ngoài phạm vi policy đọc báo cáo | `NOT_APPLICABLE` cho policy này | Chỉ thực hiện nếu policy khác cấp `PERMIT` cuối cùng |
-| Rule `PERMIT` và rule `DENY` cùng khớp | Theo combining algorithm đã khai báo | Không thực hiện nếu kết quả cuối không phải `PERMIT` |
-| PIP trả kết quả sau timeout đã hết hiệu lực | Không dùng kết quả không được phép tái sử dụng | Không thực hiện khi chưa có quyết định hợp lệ |
-| Cache chứa `PERMIT` cũ sau thu hồi quyền | Theo hợp đồng nhất quán/thu hồi thiết kế | Không cấp quyền ngoài khoảng trễ đã được chấp thuận |
+| `admin` in same tenant, `restricted` report, valid MFA | `PERMIT` | Allow reading per remaining constraints |
+| `viewer` reads `restricted` report, role verified | `DENY` | Do not read data |
+| Report belongs to another tenant, tenant attribute verified | `DENY` | Do not read another tenant's data |
+| Membership lookup legitimately returns "not found" | `DENY` | Do not read data |
+| Membership provider times out | `INDETERMINATE` | Do not read data; log dependency failure |
+| MFA missing because unavailable, policy requires MFA | `INDETERMINATE` | Do not read confidential report |
+| MFA verified as `false` | `DENY` | Do not read confidential report |
+| MFA absent when reading `normal` report, other facts sufficient | `PERMIT` under **illustrative policy** | Allow per defined policy |
+| Resource `classification` attribute invalid | Validation error or `INDETERMINATE` | Do not grant access |
+| Policy fails to load or has syntax error | `INDETERMINATE` or internal evaluation error | Do not execute operation |
+| Action outside report-read policy scope | `NOT_APPLICABLE` for this policy | Execute only if another policy grants final `PERMIT` |
+| Both `PERMIT` and `DENY` rules match | Per declared combining algorithm | Do not execute unless final outcome is `PERMIT` |
+| PIP responds after timeout expired | Do not reuse disallowed result | Do not execute without valid decision |
+| Cache holds stale `PERMIT` after permission revocation | Per designed consistency/revocation contract | Do not grant access beyond accepted latency window |
 
-Ngoài unit test cho evaluator, cần **integration test** với PIP/PDP thật hoặc adapter mô phỏng lỗi; cố tình cho timeout, trả `undefined`, trả JSON sai kiểu, ném exception và ngắt dịch vụ. Xác minh API không có side effect và không rò rỉ dữ liệu ở mọi trường hợp không có `PERMIT`.
+In addition to unit tests for the evaluator, run **integration tests** with real PIPs/PDPs or fault-injecting adapters; intentionally trigger timeouts, return `undefined`, return mistyped JSON, throw exceptions, and shut down services. Verify the API produces no side effects and leaks no data whenever `PERMIT` is absent.
 
-Một bất biến có thể kiểm tra bằng property-based testing:
+An invariant testable via property-based testing:
 
 ```text
-Nếu quyết định cuối cùng KHÁC PERMIT,
-thì không được thực hiện hành động bảo vệ.
+If the final decision IS NOT PERMIT,
+then the protected action must not execute.
 
-Nếu thiếu bằng chứng tin cậy cho điều kiện bắt buộc,
-thì không có nhánh fallback nào được tạo PERMIT.
+If trusted evidence for a mandatory condition is missing,
+then no fallback branch may produce PERMIT.
 ```
 
-Với SaaS đa tenant, cần thêm bất biến: **dù membership/PIP/MFA service lỗi, request của tenant T1 không thể đọc hoặc sửa resource chỉ thuộc T2**. Cần thử đường API thông thường, GraphQL resolver, tải file, export hàng loạt và job nền, vì các điểm thực thi khác nhau có thể xử lý lỗi không nhất quán.
+For multi-tenant SaaS, add another invariant: **even when the membership/PIP/MFA service fails, a request from tenant T1 can never read or modify a resource belonging solely to T2**. Test standard API paths, GraphQL resolvers, file downloads, bulk exports, and background jobs, because different enforcement points may handle errors inconsistently.
 
-## 10. Bài tập vận dụng: hệ thống quản lý hóa đơn
+## 10. Practice Exercise: Invoice Management System
 
-Một hệ thống có policy cho `invoice:approve`:
+A system has a policy for `invoice:approve`:
 
 ```text
-PERMIT khi và chỉ khi:
-  subject có membership active trong tenant hiện hành
+PERMIT if and only if:
+  subject has active membership in current tenant
   AND role == finance_approver
-  AND invoice.tenantId == tenant hiện hành
+  AND invoice.tenantId == current tenant
   AND invoice.status == pending
   AND invoice.amount <= subject.approvalLimit
   AND context.mfaVerified == true
 ```
 
-Hãy cho biết kết quả đánh giá phù hợp và hành vi PEP cho các yêu cầu sau:
+Determine the appropriate evaluation outcome and PEP behavior for each request:
 
-1. Hóa đơn thuộc tenant khác, đã tra cứu thành công, nhưng role là `finance_approver`.
-2. Hóa đơn cùng tenant, role đúng, `amount` lớn hơn giới hạn đã xác minh.
-3. Mọi dữ kiện hợp lệ, nhưng dịch vụ cung cấp `approvalLimit` timeout.
-4. `approvalLimit` trả về chuỗi không hợp lệ thay vì số.
-5. Hệ thống xác minh được rằng người dùng chưa MFA.
-6. Role không có membership tại tenant hiện hành, nhưng hệ thống tra cứu thành công.
-7. Policy này nhận action `invoice:delete`.
-8. Policy engine trả lỗi trong khi xử lý yêu cầu `invoice:approve`.
+1. Invoice belongs to another tenant, lookup succeeded, yet role is `finance_approver`.
+2. Invoice is in the same tenant, role matches, `amount` exceeds the verified limit.
+3. All facts are valid, yet the service supplying `approvalLimit` times out.
+4. `approvalLimit` returns an invalid string instead of a number.
+5. The system verified that the user has not completed MFA.
+6. The role lacks membership in the current tenant, and the lookup succeeded.
+7. This policy receives the `invoice:delete` action.
+8. The policy engine throws an error while processing `invoice:approve`.
 
-**Gợi ý đối chiếu:** (1), (2), (5), (6) là những tình huống có dữ kiện xác định để từ chối; (3), (4), (8) là trường hợp lỗi/thiếu dữ kiện có thể tạo `INDETERMINATE`; (7) là `NOT_APPLICABLE` cho policy đang xét. **Trong mọi tình huống không có `PERMIT` hợp lệ, PEP không phê duyệt hóa đơn.** Nếu nhiều rule cùng áp dụng, kết quả cuối phải theo combining algorithm của hệ thống, không tự suy diễn thứ tự.
+**Reference Hints:** (1), (2), (5), (6) are cases with definite facts to deny; (3), (4), (8) are error/missing-fact cases that can produce `INDETERMINATE`; (7) is `NOT_APPLICABLE` for the policy under evaluation. **In every case without a valid `PERMIT`, the PEP does not approve the invoice.** If multiple rules apply, the final outcome must follow the system's combining algorithm rather than guessing an order.
 
-## 11. Ghi nhớ
+## 11. Key Takeaway
 
-`INDETERMINATE` có nghĩa là **chưa thể xác định quyết định policy một cách hợp lệ vì lỗi đánh giá hoặc thiếu dữ kiện cần thiết**. Nó khác `DENY` (có căn cứ từ chối) và `NOT_APPLICABLE` (rule/policy không thuộc phạm vi yêu cầu). Trong kiến trúc authorization an toàn, PDP phải báo rõ trạng thái không xác định khi thích hợp, PEP **chỉ thực thi khi có `PERMIT` hợp lệ**, và hệ thống phải kiểm toán/giám sát nguyên nhân để sửa đúng nguồn lỗi. Phân biệt rõ bốn kết quả giúp chính sách RBAC, ABAC, quyền cấp đối tượng và ranh giới tenant giữ được tính đúng đắn ngay cả khi dependency hoặc policy gặp sự cố.
+`INDETERMINATE` means **a valid policy decision could not be determined because of an evaluation error or missing required facts**. It differs from `DENY` (grounded refusal) and `NOT_APPLICABLE` (rule/policy outside the request's scope). In a secure authorization architecture, the PDP must clearly report indeterminate status when appropriate, the PEP **executes only on a valid `PERMIT`**, and the system must audit/monitor causes to fix the underlying source of failure. Clearly distinguishing all four outcomes keeps RBAC, ABAC, object-level permissions, and tenant boundaries sound even when dependencies or policies fail.

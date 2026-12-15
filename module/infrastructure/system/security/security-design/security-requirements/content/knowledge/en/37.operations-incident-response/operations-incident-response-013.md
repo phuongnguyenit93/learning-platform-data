@@ -1,602 +1,602 @@
-# Cập nhật requirement sau incident
+# Updating requirements after an incident
 
-## 1. Mục tiêu: biến bài học sự cố thành nghĩa vụ có thể kiểm chứng
+## 1. Objective: turning incident lessons into verifiable obligations
 
-Một incident có thể được khoanh vùng và dịch vụ đã hoạt động trở lại, nhưng những giả định hoặc khoảng trống khiến sự cố xảy ra vẫn còn trong đặc tả. Nếu kết quả chỉ là “cần cẩn thận hơn” hoặc “bổ sung bảo mật”, nhóm phát triển chưa có cơ sở rõ để thay đổi hành vi hệ thống.
+An incident may be contained and the service returned to operation, yet assumptions or gaps that enabled the incident remain in specifications. If the outcome is only "be more careful" or "add security," developers lack clear grounds to alter system behavior.
 
-**Cập nhật yêu cầu sau sự cố** là quá trình dùng bằng chứng và phân tích để quyết định yêu cầu nào cần được thêm, sửa, giữ nguyên hoặc thay thế; sau đó đưa thay đổi qua thiết kế, triển khai, kiểm thử và vận hành.
+**Updating requirements after an incident** is the process of using evidence and analysis to decide which requirements need adding, revising, keeping, or replacing; then driving changes through design, implementation, testing, and operations.
 
-Đầu ra cần trả lời:
+Outputs need to answer:
 
-- Quan sát nào cho thấy cần thay đổi?
-- Mục tiêu bảo vệ và rủi ro nào liên quan?
-- Đây là thiếu yêu cầu hay hệ thống chưa thực hiện đúng yêu cầu đã có?
-- Nghĩa vụ mới áp dụng cho phiên bản, dữ liệu và đường xử lý nào?
-- Ai xác nhận nội dung và ai thực hiện?
-- Bằng chứng nào đủ để xác nhận thay đổi đã có hiệu lực?
+- Which observations indicate a change is needed?
+- Which protection objectives and risks are involved?
+- Was this a missing requirement or did the system fail to meet an existing requirement?
+- To which versions, data, and processing paths do new obligations apply?
+- Who confirms content and who implements?
+- Which evidence suffices to verify changes took effect?
 
-[NIST SP 800-61 Rev. 3](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf) đặt cải tiến từ vận hành, ứng phó và phục hồi trong nhóm ID.IM. Bài học có thể được chia sẻ và sử dụng ngay khi đủ cơ sở, không cần đợi mọi hoạt động phục hồi kết thúc.
+[NIST SP 800-61 Rev. 3](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf) places improvements from operations, response, and recovery under ID.IM. Lessons can be shared and used immediately once sufficient basis exists, without waiting for all recovery activities to end.
 
-Trong module này, vòng phản hồi cần nối được:
+In this module, the feedback loop must connect:
 
-**Sự cố → bằng chứng → nguyên nhân và khoảng trống → rủi ro → yêu cầu → kiến trúc → kiểm thử → bằng chứng vận hành.**
+**Incident → evidence → causes and gaps → risks → requirements → architecture → testing → operational evidence.**
 
-Mục tiêu không phải tạo nhiều yêu cầu hơn sau mỗi incident. Mục tiêu là sửa đúng khoảng trống bảo vệ và chứng minh thay đổi hữu ích.
+The goal is not creating more requirements after every incident. The goal is fixing the exact protection gaps and proving changes help.
 
-## 2. Những việc cần phân biệt
+## 2. Activities to distinguish
 
-| Việc | Mục tiêu | Ví dụ |
+| Activity | Goal | Example |
 | --- | --- | --- |
-| Containment | Hạn chế thiệt hại tiếp diễn | Giữ luồng xuất dữ liệu trong phạm vi bị ảnh hưởng |
-| Khắc phục kỹ thuật | Loại bỏ lỗi hoặc điểm yếu cụ thể | Sửa worker dùng quyền đã lỗi thời |
-| Phục hồi | Đưa hoạt động trở lại trạng thái được chấp nhận | Mở lại dịch vụ bằng cấu hình đã xác minh |
-| Báo cáo sau sự cố | Ghi điều đã xảy ra, hành động và hiệu quả | Timeline, phạm vi, bằng chứng và bài học |
-| Cập nhật requirement | Thay đổi nghĩa vụ cần được hệ thống hoặc quy trình đáp ứng | Yêu cầu kiểm tra quyền tại thời điểm bàn giao bản xuất |
-| Kiểm chứng cải tiến | Xác nhận thay đổi đáp ứng yêu cầu | Kiểm thử thu hồi quyền khi tác vụ đang chạy |
+| Containment | Limit ongoing harm | Hold data export flow in affected scope |
+| Technical remediation | Remove specific bug or weakness | Fix worker using stale permissions |
+| Recovery | Return operations to acceptable state | Reopen service with verified configuration |
+| Post-incident report | Record what happened, actions, and effectiveness | Timeline, scope, evidence, and lessons |
+| Requirement update | Change obligations the system or process must meet | Require checking permissions at export delivery time |
+| Improvement verification | Confirm changes meet requirements | Test permission revocation while tasks are running |
 
-Một hotfix có thể cần được triển khai trước khi hoàn tất đặc tả dài hạn. Vẫn phải lưu lý do, phạm vi và hạn chế của quyết định, rồi đối chiếu nó với yêu cầu và rủi ro liên quan.
+A hotfix may need deployment before long-term specs finish. Still record rationale, scope, and limitations of the decision, then reconcile it against related requirements and risks.
 
-Ngược lại, sửa tài liệu không có nghĩa hệ thống đã được sửa. Cần phân biệt ít nhất ba trạng thái:
+Conversely, editing documents does not mean the system is fixed. Separate at least three states:
 
-- Nội dung yêu cầu đã được xác nhận.
-- Cơ chế đáp ứng đã được triển khai trong phạm vi.
-- Bằng chứng đánh giá và vận hành đã đủ theo tiêu chí.
+- Requirement content confirmed.
+- Satisfying mechanisms deployed in scope.
+- Evaluation and operational evidence sufficient per criteria.
 
-Đóng incident về mặt điều phối cũng không tự đóng các công việc cải tiến. Các công việc đó phải có nơi theo dõi, người chịu trách nhiệm và điều kiện hoàn tất riêng.
+Closing an incident in coordination terms also does not close improvement tasks. Those tasks must have separate tracking, owners, and completion criteria.
 
-## 3. Chuẩn bị đầu vào đáng tin cậy
+## 3. Preparing reliable inputs
 
-### 3.1. Thu thập điều cần cho quyết định
+### 3.1. Gathering what is needed for decisions
 
-Các đầu vào có thể gồm:
+Inputs may include:
 
-- Timeline phát hiện, truy cập, thay đổi quyền, containment và phục hồi.
-- Log xác thực, phân quyền và hành động nghiệp vụ.
-- Dữ liệu về tác vụ, hàng đợi, tệp và đường bàn giao.
-- Phiên bản mã, cấu hình, policy và feature flag khi sự cố xảy ra.
-- Yêu cầu, thiết kế và tiêu chí kiểm thử từng có hiệu lực.
-- Kết quả điều tra và phạm vi chưa xác minh.
-- Quyết định ngoại lệ, giả định hoặc rủi ro đã được chấp nhận.
-- Hạn chế quan sát làm ảnh hưởng kết luận.
+- Timelines of detection, access, permission changes, containment, and recovery.
+- Authentication, authorization, and business action logs.
+- Data on tasks, queues, files, and delivery paths.
+- Code versions, configs, policies, and feature flags at incident time.
+- Requirements, designs, and test criteria then in effect.
+- Investigation results and unverified scopes.
+- Exception, assumption, or risk acceptance decisions.
+- Observability limits affecting conclusions.
 
-Không cần sao chép toàn bộ dữ liệu sự cố vào tài liệu yêu cầu. Tham chiếu đến hiện vật được bảo vệ và nêu phần kết luận cần thiết.
+Do not copy all incident data into requirements docs. Reference protected artifacts and state necessary conclusions.
 
-### 3.2. Tách sự kiện, suy luận và điều chưa biết
+### 3.2. Separating facts, inferences, and unknowns
 
-| Loại thông tin | Ví dụ | Cách ghi |
+| Information type | Example | How to record |
 | --- | --- | --- |
-| Quan sát có bằng chứng | Sau khi quyền bị thu hồi, hệ thống vẫn bàn giao một bản xuất cho cùng người dùng | Dẫn hiện vật, thời điểm và phạm vi xác nhận |
-| Suy luận đã được kiểm tra | Worker không xét lại quyền tại thời điểm bàn giao | Nêu cơ sở phân tích hoặc tái hiện |
-| Giả thuyết | Có thể còn đường tải khác bỏ qua quyền | Giao người xác minh, không ghi như sự thật |
-| Khoảng trống bằng chứng | Log không đủ nối một tệp với người nhận | Nêu giới hạn của kết luận phạm vi |
-| Đề xuất | Thêm điểm kiểm soát quyền trước khi bàn giao | Đưa vào thay đổi cần đánh giá và xác nhận |
+| Evidence-backed observation | Post-revocation, system still delivered an export to the same user | Cite artifact, timestamp, and confirmed scope |
+| Tested inference | Worker did not re-check permissions at delivery time | State analysis or reproduction basis |
+| Hypothesis | Other download paths might bypass permissions | Assign verifier, do not record as fact |
+| Evidence gap | Logs insufficient to link a file to recipient | State limits on scope conclusions |
+| Proposal | Add permission check point before delivery | Enter into changes needing assessment and confirmation |
 
-Không có log truy cập không chứng minh không có truy cập. Một thao tác sai được xác nhận cũng chưa chứng minh mọi dữ liệu cùng loại đều đã bị lộ.
+Absence of access logs does not prove absence of access. One confirmed wrong operation also does not prove all data of that type was exposed.
 
-Kết luận cần có mức chắc chắn và giới hạn phù hợp. Nếu thông tin mới xuất hiện, sửa kết luận theo phiên bản thay vì âm thầm thay bản ghi cũ.
+Conclusions need appropriate certainty and bounds. When new info emerges, revise conclusions with versions rather than silently altering old records.
 
-### 3.3. Xem xét baseline đúng thời điểm
+### 3.3. Checking baseline at the right point in time
 
-Phải biết khi sự cố xảy ra:
+Know when the incident occurred:
 
-- Yêu cầu nào đã có hiệu lực?
-- Phiên bản nào đã được triển khai?
-- Điều kiện ngoại lệ nào đang áp dụng?
-- Có bằng chứng đánh giá nào và phạm vi của bằng chứng là gì?
+- Which requirements were active?
+- Which version was deployed?
+- Which exception conditions applied?
+- Which evaluation evidence existed and what was its scope?
 
-Không dùng yêu cầu vừa bổ sung để viết lại kết luận rằng bản cũ từng đáp ứng nó. Có thể kết luận bản cũ đáp ứng một yêu cầu hẹp nhưng không bảo vệ đủ mục tiêu rộng hơn.
+Do not use newly added requirements to rewrite conclusions that the old build had met them. One can conclude the old build met a narrow requirement yet lacked sufficient protection for a broader objective.
 
-## 4. Phân tích nguyên nhân và phân loại khoảng trống
+## 4. Analyzing causes and classifying gaps
 
-### 4.1. Không dừng ở nhãn “lỗi con người”
+### 4.1. Do not stop at "human error"
 
-Một phát biểu như “nhân viên quên khóa quyền” chưa giải thích:
+A statement like "staff forgot to lock permissions" fails to explain:
 
-- Hệ thống có phản ánh đúng thay đổi quyền không?
-- Thao tác có kết quả quan sát được không?
-- Có đường nào dùng cache hoặc quyền đã chụp trước đó không?
-- Quy trình có người chịu trách nhiệm và công cụ phù hợp không?
-- Kiểm thử trước đây đã bao phủ điều kiện đó chưa?
+- Did the system reflect permission changes accurately?
+- Did the operation have observable results?
+- Did any path use caches or previously captured permissions?
+- Did the process have accountable owners and suitable tools?
+- Did prior testing cover that condition?
 
-Có thể có nhiều yếu tố đóng góp: giả định thiết kế, dữ liệu, cấu hình, quy trình và khả năng giám sát. Cần đủ phân tích để chọn thay đổi có tác dụng, không cần ép mọi sự cố vào đúng một nguyên nhân.
+Multiple factors may contribute: design assumptions, data, configs, processes, and monitoring capability. Analyze enough to choose impactful changes, without forcing every incident into a single cause.
 
-[NIST SSDF 1.1, nhóm RV.3](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf) đề cập phân tích nguyên nhân, tìm điểm yếu tương tự và cập nhật quy trình phát triển để giảm tái diễn. Điều này giúp mở rộng từ một lỗi cụ thể sang lớp vấn đề cần phòng ngừa.
+[NIST SSDF 1.1, group RV.3](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf) covers analyzing root causes, finding similar weaknesses, and updating development processes to reduce recurrence. This extends from one specific bug to the class of problems needing prevention.
 
-### 4.2. Chọn đúng loại thay đổi
+### 4.2. Choosing the right change type
 
-| Khoảng trống | Ví dụ | Hướng xử lý |
+| Gap | Example | Handling direction |
 | --- | --- | --- |
-| Đã có yêu cầu rõ nhưng triển khai vi phạm | API bỏ kiểm tra tenant dù đặc tả đã yêu cầu | Giữ nghĩa vụ, sửa triển khai và bổ sung bằng chứng/hồi quy |
-| Yêu cầu thiếu phạm vi | Chỉ nói kiểm tra quyền lúc nhận tác vụ | Mở rõ phạm vi đến thời điểm xử lý hoặc bàn giao cần bảo vệ |
-| Yêu cầu mơ hồ | “Thu hồi quyền nhanh” | Xác định sự kiện bắt đầu, đường xử lý, giới hạn và cách đo |
-| Thiếu yêu cầu | Chưa có nghĩa vụ kiểm soát đường tải bản xuất | Thêm yêu cầu có nguồn và lý do |
-| Thiết kế không đáp ứng yêu cầu | Cơ chế tải không hỗ trợ giới hạn quyền đã đặc tả | Thay thiết kế hoặc xem xét thay đổi yêu cầu đúng thẩm quyền |
-| Quy trình không được thực hiện | Thay đổi quyền chưa được lưu thành công | Sửa quy trình, công cụ phản hồi và trách nhiệm |
-| Đánh giá chưa đủ | Test chỉ kiểm tra tạo tác vụ, không kiểm tra tải kết quả | Mở rộng tiêu chí và kế hoạch đánh giá |
-| Rủi ro đã được chấp nhận nhưng bối cảnh đổi | Giới hạn trước đây không còn đủ khi tăng loại dữ liệu | Xem xét lại quyết định và biện pháp |
-| Nguồn nghĩa vụ cần làm rõ | Hợp đồng có điều kiện chưa được ánh xạ | Xác nhận phạm vi với người có trách nhiệm |
+| Clear requirement violated by implementation | API skipped tenant check despite spec requiring it | Keep obligation, fix implementation, and add evidence/regression |
+| Requirement lacks scope | Stated permission check only at task intake | Expand scope clearly to processing or delivery times needing protection |
+| Ambiguous requirement | "Revoke permissions fast" | Define start event, processing paths, limits, and measurement |
+| Missing requirement | No obligation controlling export download paths | Add requirement with source and rationale |
+| Design fails requirement | Download mechanism cannot support specified permission limits | Change design or review requirement change under proper authority |
+| Process not executed | Permission change never persisted cleanly | Fix process, feedback tools, and accountability |
+| Insufficient evaluation | Tests checked task creation, not result downloads | Expand criteria and evaluation plans |
+| Risk accepted yet context changed | Past limits insufficient after adding sensitive data types | Re-evaluate decision and measures |
+| Obligation source needs clarification | Contractual condition unmapped | Confirm scope with accountable role |
 
-Một phát hiện có thể cần nhiều loại hành động. Tuy nhiên, không cần viết lại mọi yêu cầu chức năng nếu lỗi nằm ở việc triển khai nghĩa vụ vốn đã rõ.
+One finding may need multiple action types. Still, do not rewrite all functional requirements if the flaw lies in implementing an already-clear obligation.
 
-### 4.3. Tìm các nơi có cùng giả định
+### 4.3. Finding places with the same assumption
 
-Nếu lỗi do dùng quyền tại thời điểm xếp hàng, cần xem xét các luồng khác có cùng giả định: gửi email, xuất báo cáo, đồng bộ đối tác hoặc tác vụ xử lý tệp.
+If the bug came from using queue-time permissions, examine other flows sharing that assumption: sending emails, exporting reports, partner syncs, or file-processing tasks.
 
-Đây là phạm vi cần phân tích, không phải kết luận rằng mọi luồng đó đều có lỗi. Mỗi kết luận phải được xác nhận bằng bằng chứng phù hợp.
+This is a scope to analyze, not a conclusion that all those flows have bugs. Each conclusion must be confirmed by suitable evidence.
 
-## 5. Quyết định thêm, sửa, giữ hay thay thế yêu cầu
+## 5. Deciding to add, revise, keep, or replace requirements
 
-### Giữ nguyên
+### Keep unchanged
 
-Chọn khi nghĩa vụ đã đúng, đủ phạm vi và vẫn phù hợp. Cập nhật việc triển khai, kiểm thử hoặc vận hành, đồng thời liên kết sự cố với yêu cầu hiện có.
+Choose when the obligation is accurate, sufficiently scoped, and still fits. Update implementation, testing, or operations while linking the incident to the existing requirement.
 
-### Sửa một yêu cầu
+### Revise a requirement
 
-Chọn khi cần làm rõ phạm vi, điều kiện, thời điểm, tham số hoặc tiêu chí. Giữ mã nếu quy tắc quản lý của tổ chức cho phép, nhưng phải có phiên bản và lịch sử rõ.
+Choose when needing to clarify scope, conditions, timing, parameters, or criteria. Keep IDs if organizational management rules permit, yet maintain clear versioning and history.
 
-### Thêm yêu cầu mới
+### Add a new requirement
 
-Chọn khi có một nghĩa vụ độc lập chưa được mô tả, như giới hạn đường tải đã cấp hoặc khả năng audit một quyết định bàn giao.
+Choose when an independent obligation was unstated, such as bounding pre-issued download paths or auditing delivery decisions.
 
-### Tách hoặc hợp nhất
+### Split or merge
 
-Có thể tách một câu quá rộng thành các nghĩa vụ riêng để đánh giá từng phần. Có thể hợp nhất mục trùng nếu không làm mất điều kiện hoặc mức bảo vệ.
+Split an overly broad sentence into separate obligations to evaluate individually. Merge duplicates if doing so preserves conditions and protection levels.
 
-### Thay thế hoặc retire theo phạm vi
+### Replace or retire by scope
 
-Chỉ thực hiện khi lý do áp dụng đã hết hoặc nghĩa vụ được chuyển giao có kiểm soát. Không retire một yêu cầu chỉ vì nó làm xuất hiện phát hiện khó xử lý.
+Execute only when applicability grounds end or obligations transfer cleanly. Never retire a requirement solely because it produces hard-to-fix findings.
 
-Các lựa chọn cần giữ truy vết từ nguồn, mục tiêu và rủi ro đến yêu cầu hiện hành. Không để thay đổi mã hoặc cấu trúc tài liệu làm mất nghĩa vụ từng cần bảo vệ.
+Choices must preserve traceability from sources, objectives, and risks to current requirements. Do not let code or doc refactoring drop obligations that still need protection.
 
-## 6. Ví dụ: quyền bị thu hồi nhưng bản xuất vẫn được bàn giao
+## 6. Example: permissions revoked yet export still delivered
 
-### 6.1. Bối cảnh và bằng chứng
+### 6.1. Context and evidence
 
-Giả sử một nền tảng hồ sơ dự án có chức năng xuất dữ liệu bất đồng bộ. Người dùng phải thuộc tenant và có quyền Reader trên dự án để yêu cầu xuất.
+Suppose a project records platform has asynchronous data exports. Users must belong to the tenant and hold Reader permission on the project to request exports.
 
-Yêu cầu hiện hành:
+Current requirement:
 
-**SR-EXP-CREATE-01 v1.0:** API tạo tác vụ xuất phải kiểm tra danh tính, tenant và quyền đọc dự án của người yêu cầu tại thời điểm tiếp nhận.
+**SR-EXP-CREATE-01 v1.0:** Export task creation API must verify requester identity, tenant, and project read permission at intake time.
 
-Mục tiêu bảo vệ là giới hạn bàn giao dữ liệu cho người còn quyền phù hợp. Tuy nhiên, thời gian thu hồi có hiệu lực và hành vi của tác vụ đang chạy chưa được đặc tả đủ.
+The protection goal is limiting data delivery to users retaining proper permissions. However, revocation effectiveness time and running task behavior were under-specified.
 
-Các dữ kiện giả định đã được xác nhận:
+Hypothetical confirmed facts:
 
-| Mã | Quan sát | Cơ sở |
+| Code | Observation | Basis |
 | --- | --- | --- |
-| F-01 | 09:59, người dùng U có quyền và tạo tác vụ J cho dự án P | Audit tiếp nhận và trạng thái quyền |
-| F-02 | 10:03, thao tác thu hồi Reader của U trên P được xác nhận thành công | Bản ghi thay đổi quyền từ nguồn có thẩm quyền |
-| F-03 | 10:10, worker tạo tệp cho J từ ngữ cảnh đã lưu | Trace tác vụ và thông tin kết quả |
-| F-04 | 10:11, U vẫn nhận được dữ liệu xuất của P | Bằng chứng bàn giao và đối chiếu dữ liệu mẫu |
-| F-05 | Worker và đường bàn giao không xét lại quyền theo trạng thái đã thu hồi | Phân tích triển khai và tái hiện có kiểm soát |
+| F-01 | 09:59, user U holds permission and creates task J for project P | Intake audit and permission state |
+| F-02 | 10:03, revoking U's Reader on P confirmed successful | Permission change record from authoritative source |
+| F-03 | 10:10, worker creates file for J from saved context | Task trace and output info |
+| F-04 | 10:11, U still receives P's export data | Delivery evidence and sample data reconciliation |
+| F-05 | Worker and delivery path did not re-check revoked status | Implementation analysis and controlled reproduction |
 
-Những điều chưa được xác nhận, như mọi tệp cũ có cùng vấn đề hay có thêm người khác tải được, phải được ghi riêng để điều tra.
+Unconfirmed items, such as whether all old files share the issue or others downloaded, must be recorded separately for investigation.
 
-### 6.2. Điều gì thực sự cần thay đổi?
+### 6.2. What actually needs to change?
 
-SR-EXP-CREATE-01 có thể đã được thực hiện đúng tại 09:59. Chỉ sửa API tạo tác vụ sẽ không giải quyết việc bàn giao lúc 10:11.
+SR-EXP-CREATE-01 may have been executed accurately at 09:59. Fixing only the task creation API will not stop delivery at 10:11.
 
-Khoảng trống gồm:
+Gaps include:
 
-- Đặc tả chưa bao phủ thời điểm bàn giao.
-- Chưa có giới hạn rõ cho hiệu lực thu hồi trên luồng xuất.
-- Chưa đưa đường tải đã phát hành vào phạm vi quyền cần duy trì.
-- Kiểm thử chỉ dùng quyền không đổi trong suốt tác vụ.
-- Bằng chứng vận hành cần nối rõ hơn thay đổi quyền với quyết định bàn giao.
+- Spec did not cover delivery time.
+- No clear limit for revocation effectiveness across the export flow.
+- Issued download paths omitted from permission-maintenance scope.
+- Testing used unchanging permissions throughout tasks.
+- Operational evidence needs clearer links between permission changes and delivery decisions.
 
-Không nên kết luận rằng cần thay toàn bộ cơ chế xác thực. Trong tình huống này, U có thể vẫn là người dùng hợp lệ cho các dự án khác. Vấn đề là quyền với P, không nhất thiết là danh tính toàn tài khoản.
+Do not conclude the entire authentication mechanism needs replacing. Here, U may remain a valid user for other projects. The issue is permission on P, not necessarily account-wide identity.
 
-Mã hóa dữ liệu lưu trữ cũng không tự ngăn ứng dụng bàn giao dữ liệu cho một người đã mất quyền. Thay đổi phải tác động đúng đường gây hại.
+Encryption at rest also does not stop the app from delivering data to someone who lost permission. Changes must target the exact harm path.
 
-## 7. Viết yêu cầu sau sự cố có thể kiểm chứng
+## 7. Writing verifiable post-incident requirements
 
-Các yêu cầu sau là đề xuất minh họa. Các ngưỡng chỉ có hiệu lực khi được xác nhận theo quy trình của tổ chức.
+The following requirements are illustrative proposals. Thresholds take effect only when confirmed via organizational processes.
 
-### 7.1. Giữ nghĩa vụ đúng tại thời điểm tiếp nhận
+### 7.1. Keeping accurate obligations at intake time
 
-**SR-EXP-CREATE-01 v1.0** tiếp tục có hiệu lực vì vẫn cần kiểm tra quyền khi tạo tác vụ. Không cần sửa nó chỉ để tăng số lượng yêu cầu được cập nhật.
+**SR-EXP-CREATE-01 v1.0** remains active because permission checks at task creation are still needed. Do not edit it merely to inflate updated-requirement counts.
 
-Bổ sung liên kết sự cố và các ca kiểm thử liên quan vào hồ sơ truy vết nếu cần.
+Add incident links and related test cases to traceability records if needed.
 
-### 7.2. Làm rõ hiệu lực thu hồi
+### 7.2. Clarifying revocation effectiveness
 
-**SR-REV-01 v1.1:** Không muộn hơn 60 giây từ khi thao tác thu hồi quyền Reader trên dự án được nguồn quản lý quyền xác nhận thành công, các yêu cầu bàn giao mới của chủ thể đối với dữ liệu dự án đó phải bị từ chối khi quyền chưa được cấp lại hợp lệ.
+**SR-REV-01 v1.1:** No later than 60 seconds from when revoking Reader permission on a project is confirmed successful by the permission management source, new delivery requests by that principal for that project's data must be denied unless permission is validly re-granted.
 
-Ngưỡng 60 giây là giả định của bài học, không phải ngưỡng mặc định từ NIST. Chủ nghiệp vụ, chủ dữ liệu và người quản lý rủi ro cần cân nhắc mức phơi nhiễm trong khoảng chuyển tiếp trước khi xác nhận.
+The 60-second threshold is a lesson assumption, not a default NIST threshold. Business owners, data owners, and risk managers must weigh transition-window exposure before confirming.
 
-Đặc tả cần nêu:
+Specification must state:
 
-- Nguồn có thẩm quyền xác nhận thay đổi quyền.
-- Mốc bắt đầu và loại yêu cầu bàn giao thuộc phạm vi.
-- Các nút, cache và đường tải liên quan.
-- Cách quản lý sai lệch thời gian.
-- Hành vi với truyền dữ liệu đã bắt đầu trước đó.
-- Cách xử lý cấp lại quyền để tránh dùng trạng thái thu hồi cũ.
-- Điều kiện không đạt và cách quan sát.
+- Authoritative source confirming permission changes.
+- Start milestone and in-scope delivery request types.
+- Relevant nodes, caches, and download paths.
+- How time skew is managed.
+- Behavior for data transfers already underway.
+- How permission re-grants are handled to avoid applying stale revocation states.
+- Failure conditions and observability methods.
 
-Không dùng thời gian trung bình thay cho giới hạn tối đa nếu yêu cầu là tối đa 60 giây.
+Do not substitute mean duration for maximum limit when the requirement is at most 60 seconds.
 
-### 7.3. Kiểm tra quyền trước bàn giao
+### 7.3. Checking permissions before delivery
 
-**SR-EXP-DELIVERY-02 v1.0:** Trước mỗi yêu cầu bàn giao mới của bản xuất, hệ thống phải xác định quyền đọc có hiệu lực của người nhận đối với các tài nguyên trong tệp theo SR-REV-01. Nếu có tài nguyên ngoài quyền, hệ thống phải từ chối bàn giao toàn bộ tệp và không cấp liên kết tải có hiệu lực cho yêu cầu đó.
+**SR-EXP-DELIVERY-02 v1.0:** Before every new export delivery request, the system must determine the recipient's effective read permission for resources inside the file per SR-REV-01. If any resource lies outside permission, the system must deny delivery of the entire file and issue no valid download link for that request.
 
-Ví dụ chọn chính sách từ chối toàn bộ tệp; hệ thống thực tế có thể chọn cấu trúc khác nếu được đặc tả và xác nhận phù hợp.
+The example chooses a whole-file denial policy; real systems may pick different structures if properly specified and confirmed.
 
-Phạm vi bao gồm:
+Scope covers:
 
-- API tải kết quả.
-- Đường tải được cấp trước khi quyền thay đổi.
-- Bản xuất được tạo trước hoặc sau thời điểm thu hồi.
-- Các điểm cung cấp dữ liệu thuộc hợp đồng của chức năng xuất.
+- Output download APIs.
+- Download paths issued prior to permission changes.
+- Exports generated before or after revocation time.
+- Data serving points under the export function's contract.
 
-Việc một URL còn hạn không được coi là lý do bỏ qua nghĩa vụ trong phạm vi này. Nếu kiến trúc hiện tại không đáp ứng được, cần thay thiết kế hoặc xử lý quyết định yêu cầu đúng thẩm quyền.
+An unexpired URL must not excuse bypassing this obligation within scope. If current architecture cannot meet it, change design or handle requirement decisions under proper authority.
 
-Đây là nghĩa vụ về kết quả bảo vệ, không bắt buộc một công nghệ cụ thể.
+This is a protective-outcome obligation, not mandating a specific technology.
 
-### 7.4. Bổ sung quan sát quyết định
+### 7.4. Adding decision observability
 
-**SR-EXP-AUDIT-03 v1.0:** Các sự kiện tạo tác vụ và quyết định bàn giao phải cho phép liên kết người yêu cầu, tenant, dự án hoặc manifest tài nguyên, mã tác vụ, thời điểm, kết quả và phiên bản chính sách được sử dụng.
+**SR-EXP-AUDIT-03 v1.0:** Task creation events and delivery decisions must allow linking requester, tenant, project or resource manifest, task ID, timestamp, outcome, and applied policy version.
 
-Đồng thời, lược đồ phải loại các loại dữ liệu bị cấm như token, cookie phiên và nội dung hồ sơ khỏi trường audit thông thường.
+At the same time, schemas must exclude forbidden data classes such as tokens, session cookies, and record contents from standard audit fields.
 
-Yêu cầu cần làm rõ người được đọc log, thời hạn lưu theo nguồn áp dụng và cách xử lý gián đoạn. Không suy từ một incident thành yêu cầu “ghi mọi request body vô thời hạn”.
+Requirements must clarify who may read logs, retention per applicable sources, and outage handling. Do not jump from one incident to "log every request body forever."
 
-### 7.5. Phân biệt thay đổi được xác nhận với đề xuất phòng ngừa
+### 7.5. Distinguishing confirmed changes from preventive proposals
 
-Nhóm nhận thấy phục hồi dữ liệu quyền cũ có thể làm tái xuất hiện vấn đề. Nếu incident chưa cung cấp bằng chứng về kịch bản đó, ghi đây là ứng viên cần phân tích:
+The team notices restoring old permission data could resurface the issue. If the incident provided no evidence of that scenario yet, record it as a candidate needing analysis:
 
-**Ứng viên SR-RESTORE-04:** Trước khi mở lại chức năng bàn giao sau phục hồi, trạng thái quyền phải được đối chiếu với nguồn có thẩm quyền theo phạm vi đã xác định.
+**Candidate SR-RESTORE-04:** Before reopening delivery functions post-recovery, permission states must be reconciled against authoritative sources within defined scope.
 
-Cần tiếp tục làm rõ tính khả thi, phụ thuộc và ảnh hưởng RTO/RPO. Không trình bày nó như một nguyên nhân đã được xác nhận của incident.
+Continue clarifying feasibility, dependencies, and RTO/RPO impact. Never present it as a confirmed cause of the incident.
 
-## 8. Liên kết thay đổi với thiết kế và tiêu chí đánh giá
+## 8. Linking changes to design and evaluation criteria
 
-### 8.1. Ma trận truy vết
+### 8.1. Traceability matrix
 
-| Bằng chứng hoặc bài học | Khoảng trống | Quyết định yêu cầu | Bằng chứng cần tạo |
+| Evidence or lesson | Gap | Requirement decision | Evidence to produce |
 | --- | --- | --- | --- |
-| F-01 | Kiểm tra lúc nhận vẫn cần thiết | Giữ SR-EXP-CREATE-01 | Ca đúng quyền và thiếu quyền lúc tạo |
-| F-02, F-04 | Thu hồi không có giới hạn rõ ở luồng xuất | Làm rõ SR-REV-01 | Kiểm tra thời gian và quyền trước/sau |
-| F-03 đến F-05 | Dùng ngữ cảnh cũ khi bàn giao | Thêm SR-EXP-DELIVERY-02 | Ca đổi quyền khi tác vụ chờ, chạy và đã có tệp |
-| Khó nối sự kiện khi điều tra | Thiếu thông tin quan sát cần thiết | Thêm hoặc mở rõ SR-EXP-AUDIT-03 | Đối chiếu sự kiện, lược đồ và quyền log |
-| Phân tích kiến trúc sau incident | Phục hồi có thể đưa quyền cũ trở lại | Tạo ứng viên SR-RESTORE-04 | Phân tích và diễn tập nếu yêu cầu được xác nhận |
+| F-01 | Intake check remains needed | Keep SR-EXP-CREATE-01 | Authorized and unauthorized cases at creation |
+| F-02, F-04 | Revocation lacked clear bound in export flow | Clarify SR-REV-01 | Timing and before/after permission checks |
+| F-03 to F-05 | Used stale context at delivery | Add SR-EXP-DELIVERY-02 | Permission change cases while queued, running, and file exists |
+| Hard to correlate events during investigation | Missing needed observability info | Add or clarify SR-EXP-AUDIT-03 | Event reconciliation, schema, and log permissions |
+| Post-incident architecture analysis | Recovery could reintroduce old permissions | Create candidate SR-RESTORE-04 | Analysis and drill if requirement confirmed |
 
-Ma trận phải giữ được lý do, không chỉ liên kết số ticket với mã yêu cầu.
+The matrix must retain rationale, not just link ticket numbers to requirement IDs.
 
-### 8.2. Tác động kiến trúc
+### 8.2. Architectural impacts
 
-Những vùng có thể cần thay đổi:
+Areas potentially needing changes:
 
-- Nguồn quyền và cơ chế phân phối trạng thái.
-- Điểm quyết định trước bàn giao.
-- Cache quyền và giới hạn độ cũ.
-- Nội dung lưu trong thông điệp hàng đợi.
-- Đường truy cập tệp và liên kết tải.
-- Manifest tài nguyên để đánh giá quyền cho tệp tổng hợp.
-- Audit và quan sát thời gian.
-- Quy trình phục hồi và đồng bộ quyền.
+- Permission source and state distribution mechanisms.
+- Pre-delivery decision points.
+- Permission caches and staleness bounds.
+- Contents stored inside queue messages.
+- File access paths and download links.
+- Resource manifests to assess permissions for bundled files.
+- Audits and timing observability.
+- Recovery and permission synchronization procedures.
 
-Không thể chọn giải pháp chỉ từ tên lỗi. Ví dụ, rút ngắn hạn URL có thể giảm một phần phơi nhiễm nhưng chưa chắc đáp ứng giới hạn thu hồi và mọi đường tải của yêu cầu.
+Solutions cannot be chosen solely from bug names. For instance, shortening URL lifetimes reduces some exposure yet may fail revocation limits and all download paths in the requirement.
 
-Thiết kế cần chứng minh cách đáp ứng yêu cầu trong các trường hợp được hỗ trợ, kể cả lỗi phụ thuộc và trạng thái không đủ để xác định quyền.
+Designs must prove how requirements are met across supported cases, including dependency failures and insufficient state to determine permissions.
 
-### 8.3. Tiêu chí kiểm chứng cho ví dụ
+### 8.3. Verification criteria for the example
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| U có quyền suốt quá trình | Tạo và nhận bản xuất đúng phạm vi |
-| U không có quyền lúc tạo | Không tạo tác vụ xuất trái quyền |
-| Quyền bị thu hồi khi tác vụ đang chờ | Yêu cầu bàn giao sau giới hạn bị từ chối |
-| Quyền bị thu hồi khi tác vụ đang chạy | Không dùng quyền đã chụp trước đó để bỏ qua nghĩa vụ bàn giao |
-| Tệp đã tạo trước khi thu hồi | Đường tải vẫn áp dụng giới hạn quyền có hiệu lực |
-| URL đã cấp trước thu hồi | Không trở thành đường bỏ qua SR-EXP-DELIVERY-02 |
-| Tệp chứa tài nguyên không còn đủ quyền | Từ chối toàn bộ theo chính sách của ví dụ |
-| U vẫn có quyền với dự án khác | Không bị khóa ngoài phạm vi thay đổi |
-| Quyền được cấp lại hợp lệ | Áp dụng đúng trạng thái mới theo chính sách |
-| Không xác định được quyền hoặc nguồn quyền lỗi | Không tự mặc định cho phép; hành vi cụ thể theo hợp đồng |
-| Audit được tạo | Đủ liên kết quyết định, không có dữ liệu bị cấm |
+| U holds permission throughout | Creates and receives export within scope |
+| U lacks permission at creation | No unauthorized export task created |
+| Permission revoked while task queued | Delivery request after limit denied |
+| Permission revoked while task running | Previously captured permissions do not bypass delivery obligation |
+| File created before revocation | Download path still enforces active permission limits |
+| URL issued before revocation | Does not become bypass around SR-EXP-DELIVERY-02 |
+| File contains resource lacking permission | Denied in full per example policy |
+| U retains permission on other projects | Not locked out beyond change scope |
+| Permission validly re-granted | Applies new state accurately per policy |
+| Permission undetermined or source fails | Never defaults to allow; concrete behavior per contract |
+| Audit generated | Links decision sufficiently, contains no forbidden data |
 
-Mỗi ca cần fixture, danh tính hợp lệ, tài nguyên tồn tại và điểm quan sát rõ. Một lỗi token hoặc lỗi route không được tính là bằng chứng đã từ chối đúng quyền.
+Each case needs fixtures, valid identities, existing resources, and clear observation points. A token error or route error does not count as evidence of proper permission denial.
 
-## 9. Ưu tiên và quản lý biện pháp tạm
+## 9. Prioritizing and managing temporary measures
 
-### 9.1. Không xếp hạng chỉ theo mức độ nổi bật của incident
+### 9.1. Do not rank solely by incident visibility
 
-Xem xét:
+Consider:
 
-- Tác động với tài sản và nhóm người dùng.
-- Đường gây hại còn mở hay đã được hạn chế.
-- Phạm vi dùng chung của thành phần.
-- Khả năng tái diễn và điều kiện khai thác.
-- Độ tin cậy của phân tích.
-- Nghĩa vụ đã được xác nhận là áp dụng.
-- Thời gian và phụ thuộc để tạo bảo vệ bền vững.
+- Impact on assets and user groups.
+- Whether harm path remains open or is restricted.
+- Shared scope of the component.
+- Recurrence likelihood and exploitation conditions.
+- Reliability of analysis.
+- Obligations confirmed applicable.
+- Time and dependencies to build durable protection.
 
-Một lỗi nhỏ trong thành phần dùng chung có thể cần xử lý rộng. Một đề xuất lớn sau sự cố cũng có thể cần thu hẹp nếu không giải quyết đúng nguyên nhân.
+A minor bug in a shared component may need broad handling. A major post-incident proposal might also need narrowing if it fails to address the true cause.
 
-### 9.2. Giữ biện pháp tạm với trách nhiệm rõ
+### 9.2. Maintaining temporary measures with clear accountability
 
-Ví dụ, tổ chức đang giữ chức năng xuất của dự án P. Bản ghi cần nêu:
+For example, the organization holds project P's export function. Records need:
 
-- Biện pháp đang có hiệu lực và phạm vi.
-- Rủi ro còn lại.
-- Người chịu trách nhiệm duy trì.
-- Điều kiện và thẩm quyền mở lại.
-- Hạn xem xét.
-- Thay đổi lâu dài đang thay thế nó.
+- Active measure and scope.
+- Residual risk.
+- Person accountable for maintaining it.
+- Reopening conditions and authority.
+- Review deadline.
+- Long-term change replacing it.
 
-Không tự gỡ biện pháp chỉ vì requirement đã được phê duyệt hoặc code đã merge. Cần bằng chứng cơ chế đích đã có hiệu lực theo điều kiện mở lại.
+Never automatically lift measures solely because requirements were approved or code merged. Evidence is needed that target mechanisms took effect per reopening criteria.
 
-[NIST SSDF 1.1, RV.2.2](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf) đề cập lập kế hoạch ứng phó rủi ro và biện pháp tạm khi chưa có xử lý lâu dài. Trong quản lý yêu cầu, cần giữ liên kết giữa quyết định tạm, nghĩa vụ hiện hành và việc hoàn tất thay đổi.
+[NIST SSDF 1.1, RV.2.2](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf) covers planning risk responses and temporary measures when long-term fixes are unavailable. In requirements management, preserve links among temporary decisions, active obligations, and change completion.
 
-### 9.3. Chấp nhận rủi ro không phải kết quả kiểm thử đạt
+### 9.3. Risk acceptance is not a passing test result
 
-Nếu quyết định triển khai với hạn chế hoặc ngoại lệ, giữ nguyên phát hiện và trạng thái bằng chứng. Ghi riêng người có thẩm quyền, phạm vi, điều kiện và thời hạn.
+If deciding to deploy with limits or exceptions, preserve original findings and evidence statuses. Record authorized party, scope, conditions, and expiration separately.
 
-Một chữ ký không làm hệ thống đáp ứng một giới hạn mà nó chưa đạt. Nó ghi nhận quyết định về cách xử lý rủi ro theo cơ chế được phép.
+A signature does not make the system meet a limit it failed. It documents a decision on how risk is handled under permitted mechanisms.
 
-## 10. Kiểm soát phiên bản và đưa vào baseline
+## 10. Controlling versions and entering the baseline
 
-Mỗi thay đổi nên có:
+Each change needs:
 
-- Yêu cầu và phiên bản trước/sau.
-- Lý do và tham chiếu incident.
-- Nguồn bằng chứng.
-- Nội dung thay đổi và phần giữ nguyên.
-- Phạm vi hiệu lực.
-- Tác động tới thiết kế, dữ liệu, nhà cung cấp và vận hành.
-- Tiêu chí kiểm chứng.
-- Người xác nhận và quyết định.
-- Phiên bản triển khai dự kiến hoặc thực tế.
+- Requirement and before/after versions.
+- Rationale and incident reference.
+- Evidence sources.
+- Changed content and unchanged parts.
+- Effective scope.
+- Impact on design, data, vendors, and operations.
+- Verification criteria.
+- Confirmer and decision.
+- Planned or actual deployment version.
 
-Không sửa nội dung cũ rồi làm mất khả năng biết khi incident xảy ra hệ thống từng phải đáp ứng điều gì.
+Do not edit old content in ways destroying the ability to know what the system had to satisfy when the incident happened.
 
-### Bản ghi thay đổi minh họa
+### Illustrative change record
 
 ~~~text
-Thay đổi: CR-REQ-EXPORT-07
-Nguồn: Incident về bàn giao bản xuất sau thu hồi quyền
+Change: CR-REQ-EXPORT-07
+Source: Incident regarding export delivery after permission revocation
 
-Quyết định:
-- Giữ SR-EXP-CREATE-01 v1.0.
-- Làm rõ SR-REV-01 ở v1.1.
-- Thêm SR-EXP-DELIVERY-02 v1.0.
-- Thêm hoặc mở rõ audit theo SR-EXP-AUDIT-03.
-- Phân tích tiếp ứng viên SR-RESTORE-04.
+Decisions:
+- Keep SR-EXP-CREATE-01 v1.0.
+- Clarify SR-REV-01 at v1.1.
+- Add SR-EXP-DELIVERY-02 v1.0.
+- Add or clarify audit per SR-EXP-AUDIT-03.
+- Analyze candidate SR-RESTORE-04 further.
 
-Phạm vi:
-Các đường tạo và bàn giao bản xuất thuộc sản phẩm,
-gồm đường tải đã phát hành được chức năng này hỗ trợ.
+Scope:
+Product export creation and delivery paths,
+including pre-issued download paths supported by this function.
 
-Cơ sở:
-Các dữ kiện F-01 đến F-05 và phân tích tác động liên quan.
+Basis:
+Facts F-01 through F-05 and related impact analysis.
 
-Điều kiện triển khai:
-Thiết kế đáp ứng quyền có hiệu lực, giới hạn thu hồi,
-phạm vi URL và chính sách lỗi đã được xác nhận.
+Deployment conditions:
+Design satisfying effective permissions, revocation limits,
+URL scope, and failure policy confirmed.
 
-Hoàn tất:
-Có bằng chứng đánh giá của bản triển khai tương ứng
-và cập nhật tài liệu, vận hành, truy vết.
+Completion:
+Evaluation evidence exists for the corresponding deployment
+plus updated docs, ops, and traceability.
 
-Người phụ trách:
-Chủ yêu cầu, chủ hệ thống, nhóm triển khai và người đánh giá
-theo phân công của tổ chức.
+Owners:
+Requirement owner, system owner, implementation team, and evaluator
+per organizational assignment.
 ~~~
 
-Mẫu phải được bổ sung định danh, phạm vi cụ thể, thời điểm và tham chiếu xác nhận trước khi dùng để điều phối công việc thực tế.
+The template must be filled with identifiers, concrete scope, timestamps, and confirmation references before coordinating real work.
 
-## 11. Triển khai, kiểm thử và xác nhận thay đổi
+## 11. Implementing, testing, and confirming changes
 
-### 11.1. Chứng minh đúng lỗi đã được xử lý
+### 11.1. Proving the exact bug was handled
 
-Với ví dụ, cần tái hiện được điều kiện cốt lõi: quyền hợp lệ lúc tạo, bị thu hồi trước lúc bàn giao, sau đó người dùng thử nhận kết quả.
+For the example, reproduce the core condition: valid permission at creation, revoked prior to delivery, then user tries receiving output.
 
-Ca kiểm chứng phải quan sát dữ liệu hoặc khả năng tải thực tế. Chỉ kiểm tra worker có gọi một hàm mới không chứng minh quyết định từ chối đã được thực thi.
+Verification cases must observe actual data or download capability. Checking only that a worker called a new function does not prove denial decisions were enforced.
 
-Nếu phù hợp trong môi trường thử có kiểm soát, có thể xác nhận ca phát hiện hành vi sai trước bản sửa và đạt sau bản sửa. Kết quả phải thất bại hoặc đạt vì thuộc tính bảo mật đang xét, không phải vì fixture lỗi.
+Where appropriate in controlled test environments, verify the test detects faulty behavior before the fix and passes after the fix. Failure or pass must occur because of the examined security property, not broken fixtures.
 
-### 11.2. Mở rộng theo nguyên nhân
+### 11.2. Expanding by root cause
 
-Bổ sung kiểm tra các đường có cùng cơ chế:
+Add checks for paths sharing the same mechanism:
 
-- Xuất đồng bộ và bất đồng bộ.
-- Tệp đã có và tệp mới tạo.
-- Các loại phiên hoặc token được hỗ trợ.
-- Cache quyền và nhiều nút xử lý.
-- Bản xuất có nhiều tài nguyên.
-- Các phiên bản và môi trường đang phục vụ phạm vi liên quan.
-- Đường tải trực tiếp hoặc tích hợp bên ngoài được chức năng hỗ trợ.
+- Synchronous and asynchronous exports.
+- Pre-existing files and newly generated files.
+- Supported session or token types.
+- Permission caches and multiple processing nodes.
+- Multi-resource exports.
+- Versions and environments serving relevant scope.
+- Direct download paths or external integrations supported by the function.
 
-Không tự kết luận mọi sản phẩm dùng hàng đợi đều có cùng lỗi. Phân tích thành phần dùng chung để quyết định nơi cần đánh giá.
+Do not automatically conclude every product using queues shares the same bug. Analyze shared components to decide where assessment is needed.
 
-### 11.3. Giữ kiểm thử hồi quy
+### 11.3. Retaining regression tests
 
-Một lỗi đã xử lý cần có ca hồi quy phù hợp để thay đổi sau không tái tạo cùng đường gây hại.
+A resolved flaw needs suitable regression cases so later changes do not recreate the same harm path.
 
-Ví dụ ca REG-EXPORT-REVOKE-01 liên kết tới SR-REV-01 và SR-EXP-DELIVERY-02, giữ rõ:
+For example, case REG-EXPORT-REVOKE-01 links to SR-REV-01 and SR-EXP-DELIVERY-02, keeping clear:
 
-- Danh tính và quyền ban đầu.
-- Tài nguyên và tenant.
-- Mốc tạo tác vụ.
-- Mốc thu hồi được xác nhận.
-- Mốc yêu cầu bàn giao.
-- Kết quả mong đợi.
-- Các dữ liệu hoặc liên kết không được trả.
+- Initial identity and permissions.
+- Resource and tenant.
+- Task creation milestone.
+- Confirmed revocation milestone.
+- Delivery request milestone.
+- Expected outcome.
+- Data or links that must not be returned.
 
-Không dùng lại bí mật hoặc dữ liệu khách hàng từ incident làm fixture nếu không cần thiết. Có thể dùng dữ liệu mẫu mang cùng quan hệ và trạng thái.
+Do not reuse incident secrets or customer data as fixtures unnecessarily. Use sample data carrying the same relationships and states.
 
-### 11.4. Đánh giá yêu cầu thời gian và audit
+### 11.4. Evaluating timing and audit requirements
 
-Đối với giới hạn 60 giây, phải đo từ mốc đúng và biết yêu cầu bàn giao bắt đầu lúc nào. Kiểm tra token hoặc phiên cũ để tránh bỏ sót trạng thái đã được cấp trước thu hồi.
+For the 60-second limit, measure from the exact milestone and know when delivery requests start. Check old tokens or sessions to avoid missing state issued pre-revocation.
 
-Đối với audit, đối chiếu các quyết định tạo, thu hồi và bàn giao bằng mã liên kết phù hợp. Kiểm tra nhánh thành công, bị từ chối và lỗi; không chỉ kiểm tra một dòng log mẫu.
+For audits, reconcile creation, revocation, and delivery decisions via suitable correlation IDs. Test success, denied, and error branches; do not check only one sample log line.
 
-Không thêm khoảng ngủ dài tùy ý rồi coi đó là bằng chứng đã đáp ứng ngưỡng tối đa. Tầng thành phần có thể dùng đồng hồ điều khiển được; tầng tích hợp vẫn phải đánh giá các cơ chế thực tế có ảnh hưởng.
+Do not add arbitrary long sleeps and treat them as proof of meeting maximum thresholds. Component layers can use controllable clocks; integration layers must still assess real affecting mechanisms.
 
-### 11.5. Xác minh bản triển khai và cấu hình
+### 11.5. Verifying deployed builds and configurations
 
-Bằng chứng cần gắn với bản phần mềm, policy, cấu hình và môi trường cụ thể. Nếu thay đổi chưa được bật ở một tenant hoặc phiên bản, không báo toàn bộ phạm vi đã được xử lý.
+Evidence must tie to specific software builds, policies, configs, and environments. If a change is not yet enabled for a tenant or version, do not report full scope handled.
 
-Một rollout có thể diễn ra theo từng phần, nhưng phần chưa đạt cần tiếp tục có quyết định và biện pháp tương ứng. Rollback cũng phải xét nguy cơ khôi phục cơ chế đã được xác nhận gây lỗi.
+Rollouts can proceed in parts, yet unmet parts still require corresponding decisions and measures. Rollbacks must also consider risking restoration of confirmed faulty mechanisms.
 
-## 12. Trách nhiệm và phối hợp
+## 12. Responsibilities and coordination
 
-| Vai trò | Trách nhiệm trong cập nhật requirement |
+| Role | Responsibility in updating requirements |
 | --- | --- |
-| Người điều phối incident | Giữ liên kết với bằng chứng, phạm vi và quyết định ứng phó |
-| Chủ nghiệp vụ | Xác nhận hành vi được phép và tác động của giới hạn mới |
-| Chủ dữ liệu | Xác nhận phạm vi dữ liệu và hậu quả cần ngăn |
-| Chủ yêu cầu | Quản lý phát biểu, phiên bản và nguồn thay đổi |
-| Nhóm bảo mật | Phân tích rủi ro, giả định và khoảng trống bảo vệ |
-| Kiến trúc và phát triển | Đánh giá tính khả thi, phụ thuộc và cách thực hiện |
-| QA hoặc người đánh giá | Xây dựng tiêu chí, ca thử và bằng chứng |
-| Vận hành | Cập nhật runbook, cảnh báo, cấu hình và kiểm chứng triển khai |
-| Người phụ trách nghĩa vụ áp dụng | Làm rõ yêu cầu chính sách, hợp đồng hoặc nghĩa vụ liên quan |
-| Nhà cung cấp | Cung cấp khả năng kỹ thuật và bằng chứng trong phần trách nhiệm |
-| Người có thẩm quyền quyết định | Xác nhận thay đổi, phạm vi và quyết định rủi ro phù hợp |
+| Incident coordinator | Maintain links to evidence, scope, and response decisions |
+| Business owner | Confirm permitted behaviors and impact of new limits |
+| Data owner | Confirm data scope and harm to prevent |
+| Requirement owner | Manage statements, versions, and change sources |
+| Security team | Analyze risks, assumptions, and protection gaps |
+| Architecture and development | Assess feasibility, dependencies, and implementation methods |
+| QA or evaluator | Build criteria, test cases, and evidence |
+| Operations | Update runbooks, alerts, configs, and deployment verification |
+| Applicable obligations lead | Clarify policy, contract, or related obligation requirements |
+| Vendor | Provide technical capabilities and evidence within their responsibility |
+| Authorized decision maker | Confirm changes, scope, and appropriate risk decisions |
 
-Một người có thể giữ nhiều vai trò. Dù vậy, phải biết ai quyết định nội dung, ai triển khai và ai xác minh, thay vì gán toàn bộ cho một nhóm “security” chung chung.
+One person may hold multiple roles. Even so, it must be clear who decides content, who implements, and who verifies, rather than assigning everything to a generic "security" group.
 
-### 12.1. Truyền đạt đúng mức thông tin
+### 12.1. Communicating the right level of information
 
-Nhóm triển khai cần biết yêu cầu và điều kiện kiểm chứng. Nhóm vận hành cần biết trạng thái mới, cảnh báo và điều kiện mở lại. Người quyết định cần biết rủi ro, bằng chứng và giới hạn.
+Implementers need requirements and verification criteria. Operations needs new states, alerts, and reopening conditions. Decision makers need risks, evidence, and limits.
 
-Thông tin mô tả chi tiết đường khai thác, dữ liệu hoặc bí mật phải được giới hạn theo nhu cầu. Tài liệu yêu cầu có thể dẫn đến hiện vật điều tra được bảo vệ thay vì sao chép mọi chi tiết.
+Detailed descriptions of exploit paths, data, or secrets must be restricted by need. Requirements docs can point to protected investigative artifacts instead of copying every detail.
 
-### 12.2. Không nhầm cải tiến với nghĩa vụ thông báo
+### 12.2. Do not confuse improvements with notification obligations
 
-Một incident có thể có nghĩa vụ thông báo, lưu giữ hoặc phối hợp riêng. Việc cập nhật requirement không thay thế các hoạt động đó.
+An incident may carry separate notification, retention, or coordination obligations. Updating requirements does not replace those activities.
 
-Nếu cần thay đổi yêu cầu liên quan thông báo hoặc xử lý dữ liệu, người phụ trách phải xác nhận nguồn, phạm vi và điều kiện áp dụng. Không tự lấy một thời hạn quen thuộc rồi coi nó bắt buộc cho mọi sản phẩm.
+If requirements around notifications or data handling need changes, responsible roles must confirm sources, scope, and applicability conditions. Never grab a familiar deadline and treat it as mandatory for every product.
 
-### 12.3. Đồng bộ kế hoạch vận hành
+### 12.3. Synchronizing operational plans
 
-[NIST SP 800-61 Rev. 3, ID.IM-04](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf) đề cập duy trì và cải tiến các kế hoạch liên quan, cùng sự phối hợp với hoạt động liên tục nghiệp vụ.
+[NIST SP 800-61 Rev. 3, ID.IM-04](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf) addresses maintaining and improving related plans alongside coordination with business continuity operations.
 
-Khi yêu cầu mới làm thay đổi quyền, giới hạn thu hồi hoặc đường bàn giao, cần xem lại:
+When new requirements alter permissions, revocation limits, or delivery paths, review:
 
-- Hướng dẫn xử lý sự cố và containment.
-- Tài liệu hỗ trợ người dùng.
-- Quy trình thay đổi quyền.
-- Điều kiện phục hồi.
-- Cam kết hoặc phụ thuộc nhà cung cấp.
-- Công cụ quan sát và cách diễn tập.
+- Incident handling and containment guides.
+- User support documentation.
+- Permission-change procedures.
+- Recovery criteria.
+- Vendor commitments or dependencies.
+- Observability tools and drill methods.
 
-Không để requirement mới đúng trên tài liệu nhưng đội trực vẫn làm theo runbook cũ.
+Do not let new requirements sit accurate in docs while on-call teams still follow old runbooks.
 
-## 13. Tiêu chí đóng một việc cải tiến
+## 13. Criteria for closing an improvement item
 
-Một việc cập nhật yêu cầu không nên đóng chỉ bằng “đã họp”, “đã viết tài liệu” hoặc “đã merge”.
+A requirement update work item should not close solely with "met," "wrote doc," or "merged."
 
-Tùy phạm vi, điều kiện đóng có thể gồm:
+Depending on scope, closure conditions may include:
 
-1. Kết luận và nguồn bằng chứng đủ để giải thích thay đổi.
-2. Yêu cầu có phát biểu, phạm vi và phiên bản đã xác nhận.
-3. Thiết kế và trách nhiệm được cập nhật.
-4. Cơ chế được triển khai trong phạm vi đã cam kết.
-5. Các ca kiểm chứng và hồi quy liên quan đạt.
-6. Các ca bị chặn hoặc chưa chạy được xử lý minh bạch.
-7. Cấu hình vận hành và khả năng quan sát được xác minh.
-8. Runbook, đào tạo hoặc phối hợp nhà cung cấp được cập nhật khi cần.
-9. Rủi ro còn lại và quyết định ngoại lệ được ghi riêng.
-10. Người có trách nhiệm chấp nhận kết quả theo tiêu chí đã định.
+1. Conclusions and evidence sources suffice to explain the change.
+2. Requirement has confirmed phrasing, scope, and version.
+3. Design and responsibilities are updated.
+4. Mechanisms are deployed across committed scope.
+5. Related verification and regression cases pass.
+6. Blocked or unrun cases are handled transparently.
+7. Operational configs and observability are verified.
+8. Runbooks, training, or vendor coordination are updated when needed.
+9. Residual risks and exception decisions are recorded separately.
+10. Accountable owners accept results per defined criteria.
 
-Có thể đóng từng phần công việc, như hoàn tất đặc tả, trước khi hoàn tất rollout. Nhưng tên trạng thái và báo cáo phải phản ánh đúng phần đã làm.
+Parts of work, like completing specifications, can close prior to finishing rollout. Yet status names and reports must accurately reflect what was done.
 
-### Kiểm tra hiệu quả sau triển khai
+### Checking effectiveness post-deployment
 
-Một thời gian quan sát phù hợp có thể giúp xác định:
+An appropriate observation period helps determine:
 
-- Có yêu cầu bàn giao bị từ chối sau thu hồi như thiết kế không?
-- Người còn quyền có bị chặn ngoài ý định không?
-- Các điểm thực thi có độ trễ vượt giới hạn không?
-- Audit có đủ để điều tra và có chứa dữ liệu bị cấm không?
-- Có đường tải hoặc phiên bản nào chưa đi qua cơ chế mới không?
+- Are delivery requests denied post-revocation as designed?
+- Are authorized users unintentionally blocked?
+- Do enforcement points exceed latency limits?
+- Are audits sufficient for investigation and free of forbidden data?
+- Do any download paths or versions bypass the new mechanism?
 
-Không có incident tương tự trong một thời gian chưa tự chứng minh thay đổi đã hiệu quả. Có thể hệ thống chưa gặp lại điều kiện đó hoặc khả năng phát hiện còn hạn chế. Cần đọc quan sát cùng bằng chứng kiểm thử.
+Having no similar incidents for a while does not by itself prove changes worked. The system may simply not have encountered that condition yet or detection remains limited. Read observations alongside test evidence.
 
-## 14. Theo dõi danh mục cải tiến sau nhiều incident
+## 14. Tracking improvement portfolios across multiple incidents
 
-### 14.1. Tìm mẫu lặp
+### 14.1. Finding recurring patterns
 
-Khi có nhiều sự cố, có thể thấy các mẫu:
+Across multiple incidents, patterns may emerge:
 
-- Yêu cầu chỉ bao phủ request trực tiếp, bỏ tác vụ nền.
-- Thời điểm quyền có hiệu lực không được đặc tả.
-- Các sản phẩm cùng bỏ qua đường tải đã cấp.
-- Audit thiếu quan hệ giữa quyết định và dữ liệu.
-- Quy trình phục hồi dùng cấu hình hoặc dữ liệu quyền lỗi thời.
-- Kiểm thử chỉ có luồng thành công.
+- Requirements cover only direct requests, omitting background tasks.
+- Time when permissions take effect goes unspecified.
+- Products uniformly overlook pre-issued download paths.
+- Audits lack links between decisions and data.
+- Recovery workflows use stale configs or permission data.
+- Tests include only success flows.
 
-Nếu cùng một mẫu xuất hiện ở nhiều nơi, có thể cần sửa hướng dẫn đặc tả, thành phần dùng chung hoặc tiêu chí thiết kế. Không chỉ tạo nhiều ticket có cùng nguyên nhân mà không thay đổi cách phòng ngừa.
+If the same pattern appears across many places, shared specification guides, shared components, or design criteria may need updates. Do not merely spawn tickets with the same root cause without changing prevention methods.
 
-[NIST SSDF 1.1, RV.3.2 đến RV.3.4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf) liên hệ phân tích mẫu nguyên nhân với phát hiện điểm yếu tương tự và cập nhật SDLC.
+[NIST SSDF 1.1, RV.3.2 to RV.3.4](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf) links root-cause pattern analysis to finding similar weaknesses and updating the SDLC.
 
-### 14.2. Số liệu có ý nghĩa
+### 14.2. Meaningful metrics
 
-Có thể theo dõi:
+Track:
 
-- Các việc cải tiến có nguồn, người phụ trách và tiêu chí đóng.
-- Các mục quá hạn hoặc rủi ro chưa được xử lý.
-- Thời gian từ xác định khoảng trống đến triển khai có bằng chứng.
-- Tỷ lệ phạm vi triển khai đã được xác minh.
-- Các lỗi đã xử lý nhưng tái xuất hiện.
-- Những ứng viên yêu cầu còn thiếu thông tin quyết định.
-- Tác động ngoài ý định sau khi mở cơ chế mới.
+- Improvement items with sources, owners, and closure criteria.
+- Overdue items or unaddressed risks.
+- Time from gap identification to evidence-backed deployment.
+- Percentage of deployment scope verified.
+- Resolved bugs recurring.
+- Candidate requirements still lacking decision info.
+- Unintended side effects after enabling new mechanisms.
 
-Số requirement được thêm không phải thước đo trực tiếp của mức an toàn. Tốc độ đóng ticket cũng không có ý nghĩa nếu không có bằng chứng đáp ứng.
+Number of added requirements is not a direct measure of security posture. Ticket closure speed also lacks meaning without compliance evidence.
 
-### 14.3. Không tự động áp một bài học cho mọi hệ thống
+### 14.3. Do not blindly apply one lesson to every system
 
-Một mẫu yêu cầu có thể được đưa vào thư viện dùng chung, nhưng từng dự án vẫn phải xác định phạm vi, dữ liệu, chủ thể và ngưỡng phù hợp.
+A requirement template can enter shared libraries, yet each project must still define suitable scope, data, principals, and thresholds.
 
-Ví dụ, chính sách từ chối toàn bộ bản xuất khi mất quyền một tài nguyên có thể phù hợp với sản phẩm này; sản phẩm khác có thể tái tạo bản xuất từ tập tài nguyên còn được phép. Cả hai cần đặc tả rõ và được xác nhận theo rủi ro, không sao chép máy móc.
+For example, a policy denying the whole export when permission on one resource is lost may fit this product; another product may regenerate exports from remaining permitted resources. Both need clear specs and risk confirmation, never mechanical copy-pasting.
 
-## 15. Các lỗi thường gặp
+## 15. Common mistakes
 
-| Sai sót | Hệ quả | Cách cải thiện |
+| Error | Consequence | Improvement |
 | --- | --- | --- |
-| Mọi incident đều dẫn đến thêm requirement | Đặc tả phình to, không giải quyết đúng nguyên nhân | Phân loại thiếu yêu cầu, lỗi triển khai và lỗi đánh giá |
-| Viết “tăng cường bảo mật” | Không biết triển khai hoặc kiểm chứng gì | Nêu chủ thể, phạm vi, điều kiện và kết quả |
-| Dùng giả thuyết như dữ kiện | Đầu tư sai hoặc bỏ sót nguyên nhân thật | Ghi độ chắc chắn và người xác minh |
-| Chỉ sửa đường tái hiện đầu tiên | Cùng lỗi còn ở luồng hoặc sản phẩm khác | Phân tích nguyên nhân và phụ thuộc dùng chung |
-| Chọn công nghệ trước khi xác định nghĩa vụ | Giải pháp có thể không chặn đường gây hại | Xác định kết quả bảo vệ trước |
-| Chốt thời hạn không có căn cứ | Yêu cầu thiếu khả thi hoặc chấp nhận phơi nhiễm ngoài ý muốn | Xác nhận ngưỡng cùng tác động và cách đo |
-| Yêu cầu ghi mọi dữ liệu để điều tra | Tạo thêm rủi ro dữ liệu và chi phí | Đặc tả sự kiện, trường, quyền và thời hạn phù hợp |
-| Sửa lại baseline cũ | Mất khả năng giải thích sự cố theo thời điểm | Giữ lịch sử và hiệu lực phiên bản |
-| Đóng việc khi merge | Chưa chứng minh cấu hình thật đã đáp ứng | Gắn tiêu chí đóng với triển khai và bằng chứng |
-| Xóa ca thất bại hoặc đổi kỳ vọng cho xanh | Che khoảng trống còn tồn tại | Đối chiếu yêu cầu và quyết định đúng thẩm quyền |
-| Gỡ containment vì đã có tài liệu mới | Đường gây hại có thể còn mở | Gỡ theo điều kiện kỹ thuật và quyết định phục hồi |
-| Áp chính sách mới cho mọi sản phẩm không phân tích | Tạo gián đoạn hoặc sai phạm vi | Đánh giá khả năng dùng lại theo ngữ cảnh |
+| Every incident leads to adding requirements | Bloated specs, fails to fix real cause | Separate missing requirements, implementation bugs, and evaluation gaps |
+| Writing "strengthen security" | Unclear what to implement or verify | State principal, scope, conditions, and outcome |
+| Treating hypotheses as facts | Misdirected investment or missed real cause | Record certainty level and verifier |
+| Fixing only the first repro path | Same bug remains in other flows or products | Analyze root cause and shared dependencies |
+| Picking technology before defining obligations | Solution may fail to block harm path | Define protection outcomes first |
+| Fixing ungrounded deadlines | Unfeasible requirements or unintended exposure | Confirm thresholds with impact and measurement |
+| Requiring logging all data for investigation | Creates added data risk and cost | Specify events, fields, permissions, and retention |
+| Editing old baselines | Loses ability to explain incidents by point in time | Preserve history and version effectivity |
+| Closing work on merge | Real configuration compliance unproven | Bind closure criteria to deployment and evidence |
+| Deleting failed cases or flipping expectations to green | Hides persisting gaps | Reconcile requirements and decisions under proper authority |
+| Lifting containment because new docs exist | Harm path may remain open | Lift per technical criteria and recovery decisions |
+| Applying new policy to all products unanalyzed | Causes disruption or wrong scope | Assess reusability in context |
 
-## 16. Tiêu chí sẵn sàng của thay đổi requirement sau incident
+## 16. Readiness criteria for post-incident requirement changes
 
-Đây là kiểm tra tính đầy đủ của vòng phản hồi, không phải kết luận hệ thống đã loại bỏ mọi rủi ro.
+This checks feedback-loop completeness, not a conclusion that the system eliminated all risks.
 
-- [ ] Có mã incident và nguồn bằng chứng được bảo vệ.
-- [ ] Phân biệt quan sát, suy luận, giả thuyết và điều chưa biết.
-- [ ] Xác định đúng yêu cầu và cấu hình từng có hiệu lực.
-- [ ] Có phân tích nguyên nhân và các yếu tố đóng góp.
-- [ ] Phân loại đúng yêu cầu mới, yêu cầu cần sửa và lỗi triển khai.
-- [ ] Giữ liên kết với tài sản, rủi ro và mục tiêu bảo vệ.
-- [ ] Phạm vi gồm các đường xử lý và thời điểm quan trọng.
-- [ ] Các ngưỡng có căn cứ, người xác nhận và cách đo.
-- [ ] Xác thực, phân quyền, dữ liệu, logging và phục hồi được xem xét theo tác động.
-- [ ] Không chọn giải pháp chỉ vì quen thuộc hoặc nổi bật.
-- [ ] Có phân tích tác động đến kiến trúc, dữ liệu và nhà cung cấp.
-- [ ] Có phiên bản, lịch sử và phạm vi baseline mới.
-- [ ] Công việc có người phụ trách, thứ tự ưu tiên và điều kiện đóng.
-- [ ] Biện pháp tạm và rủi ro còn lại được quản lý riêng.
-- [ ] Kiểm chứng có ca dương, ca âm và tình huống tái hiện liên quan.
-- [ ] Có kiểm thử hồi quy phù hợp cho lỗi đã được xử lý.
-- [ ] Bằng chứng gắn với đúng bản triển khai và cấu hình.
-- [ ] Runbook và trách nhiệm vận hành được đồng bộ.
-- [ ] Phần bị chặn, chưa chạy hoặc chưa xác nhận không bị coi là đã hoàn tất.
-- [ ] Có cách theo dõi hiệu quả và mở lại việc khi giả định thay đổi.
+- [ ] Incident ID and protected evidence sources exist.
+- [ ] Observations, inferences, hypotheses, and unknowns are distinguished.
+- [ ] Active requirements and configs at the time are accurately identified.
+- [ ] Root cause and contributing-factor analysis exists.
+- [ ] New requirements, revised requirements, and implementation bugs are classified accurately.
+- [ ] Links to assets, risks, and protection objectives are maintained.
+- [ ] Scope covers key processing paths and points in time.
+- [ ] Thresholds have grounds, confirmers, and measurement methods.
+- [ ] Authentication, authorization, data, logging, and recovery are reviewed per impact.
+- [ ] Solutions are not chosen merely for familiarity or prominence.
+- [ ] Impact analysis covers architecture, data, and vendors.
+- [ ] New versions, history, and baseline scope exist.
+- [ ] Work items have owners, priorities, and closure criteria.
+- [ ] Temporary measures and residual risks are managed separately.
+- [ ] Verification includes positive, negative, and relevant reproduction cases.
+- [ ] Suitable regression tests exist for resolved flaws.
+- [ ] Evidence binds to exact deployed builds and configs.
+- [ ] Runbooks and operational responsibilities are synchronized.
+- [ ] Blocked, unrun, or unconfirmed items are not treated as complete.
+- [ ] Effectiveness tracking and re-opening triggers exist when assumptions change.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [NIST SP 800-61 Rev. 3 — trang công bố chính thức](https://csrc.nist.gov/pubs/sp/800/61/r3/final): ứng phó sự cố gắn với quản lý rủi ro theo CSF 2.0.
-- [NIST SP 800-61 Rev. 3 — toàn văn](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf): ID.IM-03 về cải tiến từ vận hành, ứng phó và phục hồi; ID.IM-04 về duy trì các kế hoạch; RC.RP-06 về báo cáo sau hoạt động phục hồi.
-- [NIST SP 800-218 — SSDF Version 1.1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf): RV.2.2 về ứng phó rủi ro và RV.3 về nguyên nhân, điểm yếu tương tự và cải tiến SDLC.
+- [NIST SP 800-61 Rev. 3 — official publication page](https://csrc.nist.gov/pubs/sp/800/61/r3/final): incident response tied to risk management per CSF 2.0.
+- [NIST SP 800-61 Rev. 3 — full text](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r3.pdf): ID.IM-03 on improvement from operations, response, and recovery; ID.IM-04 on maintaining plans; RC.RP-06 on post-recovery reporting.
+- [NIST SP 800-218 — SSDF Version 1.1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf): RV.2.2 on risk response and RV.3 on root causes, similar weaknesses, and SDLC improvement.

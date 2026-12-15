@@ -1,107 +1,107 @@
-# Masking identifier trong log
+# Masking identifiers in logs
 
-> **Chương:** Nhật ký và giám sát  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, thực hiện quyền của chủ thể dữ liệu, Privacy by Design, chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Logging and Monitoring  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — privacy protection across the entire personal data lifecycle: purpose specification, collection minimization, transparent notice, fulfilling data subject rights, Privacy by Design, sharing, retention, data deletion, and privacy impact assessment.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện các **identifier** (mã định danh) trong application log, audit log, trace, metrics, log truy cập và log của bên thứ ba.
-2. Phân biệt **không ghi log**, **masking/redaction**, **token hóa**, **bút danh hóa bằng HMAC** và **ẩn danh hóa thực sự**; chọn cách phù hợp cho mục tiêu vận hành.
-3. Thiết kế log có cấu trúc theo danh sách trường cho phép, bảo vệ dữ liệu từ lúc phát sinh đến khi xóa.
-4. Giữ khả năng điều tra sự cố, đối soát và truy vết yêu cầu mà không thu thập tràn lan dữ liệu cá nhân.
-5. Kiểm thử để phát hiện identifier bị lộ qua thông điệp tự do, exception, URL, header, metadata của trace và các đường xuất log.
+1. Identify **identifiers** in application logs, audit logs, traces, metrics, access logs, and third-party logs.
+2. Distinguish between **omitting from logs**, **masking/redaction**, **tokenization**, **HMAC-based pseudonymization**, and **true anonymization**; choose the right approach for operational goals.
+3. Design structured logs using an allowlist of fields, protecting data from generation to deletion.
+4. Preserve incident investigation, reconciliation, and request tracing capabilities without indiscriminate collection of personal data.
+5. Test to detect identifiers leaking via free-form messages, exceptions, URLs, headers, trace metadata, and log export paths.
 
-## 1. Vấn đề: nhật ký có thể trở thành kho dữ liệu cá nhân thứ hai
+## 1. Problem: logs can become a secondary personal data store
 
-Để chẩn đoán một lỗi, lập trình viên có thể ghi:
+To diagnose a failure, a developer might log:
 
 ~~~text
 Login failed for email=mai.nguyen@example.test, userId=938127,
 ip=203.0.113.42, url=/login?email=mai.nguyen%40example.test
 ~~~
 
-Dòng log này có ích cho việc tra cứu nhưng tiết lộ email, mã tài khoản, địa chỉ IP và nội dung URL. Khi log được gửi tới bộ tập trung, nền tảng giám sát, dashboard, công cụ cảnh báo hoặc nhà cung cấp dịch vụ, dữ liệu có thể tiếp tục bị sao chép, lập chỉ mục và giữ lâu hơn cơ sở dữ liệu nghiệp vụ.
+This log line is useful for lookup but exposes email, account ID, IP address, and URL content. When logs are shipped to aggregators, monitoring platforms, dashboards, alerting tools, or service providers, the data can be further copied, indexed, and retained longer than in the business database.
 
-**Masking identifier trong log** là biện pháp giảm khả năng nhận diện cá nhân hoặc lộ mã định danh nhạy cảm qua nhật ký. Điểm bắt đầu đúng là **xem lại dữ liệu nào thực sự phải ghi**. Nếu một trường không cần cho mục đích giám sát, hãy bỏ trường đó thay vì ghi rồi mới che.
+**Masking identifiers in logs** is a measure to reduce the ability to identify individuals or expose sensitive identifiers through logs. The right starting point is **reviewing which data truly must be logged**. If a field is not needed for the monitoring purpose, drop it rather than logging it and masking it afterward.
 
-Trong chương **Nhật ký và giám sát**, yêu cầu vừa đủ là: biết sự kiện gì xảy ra, ở thành phần nào, lúc nào, kết quả ra sao và cách liên hệ các sự kiện kỹ thuật khi cần; đồng thời chỉ dùng thông tin nhận diện cá nhân nếu đã có mục đích cụ thể, quyền truy cập và thời hạn lưu phù hợp.
+In the **Logging and Monitoring** chapter, the sufficient requirement is: know what event occurred, in which component, when, with what outcome, and how to correlate technical events when needed; while using personally identifiable information only when there is a specific purpose, appropriate access controls, and a suitable retention period.
 
-### 1.1. Identifier nào cần chú ý?
+### 1.1. Which identifiers require attention?
 
-Một identifier là giá trị có thể xác định, phân biệt hoặc liên kết bản ghi với một người, thiết bị, phiên hoặc tài khoản. Giá trị không hiển thị tên thật vẫn có thể trở thành **dữ liệu cá nhân** nếu tổ chức kết hợp được với bảng ánh xạ hay các thông tin khác.
+An identifier is any value that can identify, distinguish, or link a record to a person, device, session, or account. A value that does not display a real name can still become **personal data** if the organization can combine it with a mapping table or other information.
 
-| Nhóm | Ví dụ | Rủi ro trong log | Hướng xử lý mặc định |
+| Category | Examples | Risk in logs | Default handling |
 | --- | --- | --- | --- |
-| Định danh trực tiếp | Họ tên, email, số điện thoại, số giấy tờ tùy thân, số hộ chiếu | Chỉ một dòng log có thể nhận diện một người | **Không ghi** nếu không cần; nếu cần hiển thị, che theo ngữ cảnh và giới hạn người xem |
-| Định danh tài khoản | `userId`, `customerId`, `employeeId`, mã hồ sơ | Liên kết lịch sử hành vi với cá nhân qua các hệ thống | Dùng mã bút danh có khóa theo phạm vi; cân nhắc bỏ hẳn nếu chỉ cần kiểm đếm |
-| Định danh thiết bị, mạng | IP, cookie ID, advertising ID, device ID, fingerprint | Theo dõi thiết bị, vị trí gần đúng và hành vi | Chỉ ghi thông tin mạng/thiết bị cần cho an ninh; giảm độ chi tiết hoặc token hóa theo chính sách |
-| Định danh phiên, giao dịch | Session ID, reset token, magic link, mã giao dịch, URL có token | Bị lợi dụng để truy cập, liên kết nhiều phiên hoặc lộ bí mật | Không ghi token xác thực; giao dịch chỉ ghi mã tham chiếu an toàn khi thật sự cần |
-| Bí mật xác thực | Mật khẩu, API key, Bearer token, cookie phiên, private key | Có thể bị dùng để chiếm quyền ngay lập tức | **Redact hoàn toàn trước khi ghi**; không chỉ che vài ký tự |
-| Dữ liệu gián tiếp trong nội dung | Địa chỉ giao hàng, free-text, stack trace chứa payload, thông tin trong query string | Định danh bị lộ dù không có trường `userId` rõ ràng | Không log payload mặc định; kiểm soát exception, URL, header, metadata tự động |
+| Direct identifiers | Full name, email, phone number, national ID, passport number | A single log line can identify a person | **Do not log** if unnecessary; if display is needed, mask by context and restrict viewers |
+| Account identifiers | `userId`, `customerId`, `employeeId`, record ID | Links behavioral history to an individual across systems | Use scoped keyed pseudonyms; consider omitting entirely if only counts are needed |
+| Device and network identifiers | IP, cookie ID, advertising ID, device ID, fingerprint | Tracks devices, approximate location, and behavior | Log only network/device info needed for security; coarsen or tokenize per policy |
+| Session and transaction identifiers | Session ID, reset token, magic link, transaction ID, tokenized URL | Exploited for unauthorized access, cross-session linkage, or secret leaks | Never log auth tokens; for transactions, log safe reference IDs only when truly needed |
+| Authentication secrets | Passwords, API keys, Bearer tokens, session cookies, private keys | Can be used immediately for privilege takeover | **Fully redact before writing**; do not mask only a few characters |
+| Indirect data in content | Delivery address, free-text, stack traces containing payloads, query string data | Identifiers leak even without an explicit `userId` field | Do not log payloads by default; control exceptions, URLs, headers, and automatic metadata |
 
-Lưu ý: chuỗi `requestId` sinh ngẫu nhiên để lần theo **một yêu cầu** thường hữu ích hơn nhiều so với việc ghi email hay số điện thoại. Tuy nhiên, nếu ghép được `requestId` với dữ liệu nhận diện qua hệ thống khác, nó vẫn cần quản trị truy cập và vòng đời phù hợp.
+Note: a randomly generated `requestId` to trace **a single request** is usually far more useful than logging an email or phone number. However, if `requestId` can be joined with identifying data across another system, it still requires proper access governance and lifecycle management.
 
-## 2. Phân biệt các kỹ thuật bảo vệ identifier
+## 2. Distinguishing identifier protection techniques
 
-Không nên dùng từ “masking” để chỉ mọi biến đổi dữ liệu. Mỗi cách tạo ra mức bảo vệ và khả năng vận hành khác nhau.
+Do not use the word "masking" to refer to every data transformation. Each approach yields a different level of protection and operational capability.
 
-| Kỹ thuật | Minh họa trên giá trị giả lập | Có khôi phục/liên kết được không? | Khi nên dùng |
+| Technique | Illustration on synthetic value | Reversible / linkable? | When to use |
 | --- | --- | --- | --- |
-| **Không ghi (data minimization)** | Không có trường `email` | Không có dữ liệu gốc trong log | Mặc định ưu tiên cho identifier không cần thiết |
-| **Redaction** | `"authorization": "[REDACTED]"` | Không thể khôi phục từ trường đã redact | Token xác thực, cookie phiên, mật khẩu, bí mật truy cập |
-| **Masking một phần** | `"email": "m***@e***.test"` | Có thể còn nhận diện khi kết hợp thông tin khác | Màn hình hỗ trợ có lý do cần xác minh một phần giá trị |
-| **Token hóa có bảng ánh xạ** | `"subjectRef": "sub_tok_7K..."` | Bên có quyền truy cập kho ánh xạ có thể khôi phục hoặc tra cứu | Cần nối sự kiện với danh tính nhưng muốn cách ly định danh gốc |
-| **Bút danh hóa bằng HMAC** | `"subjectRef": "sub_hmac_v3_5c..."` | Có thể liên kết sự kiện cùng phạm vi/khóa; người giữ khóa có thể tính lại giá trị từ ứng viên | Cần nhóm sự kiện theo cùng chủ thể mà không ghi `userId` gốc |
-| **Ẩn danh hóa tổng hợp** | `"loginFailureCount": 27` | Chỉ khi không còn khả năng nhận diện hợp lý từ dữ liệu và bối cảnh | Dashboard tổng hợp, thống kê xu hướng |
+| **Omission (data minimization)** | No `email` field present | No raw data in logs | Default priority for unnecessary identifiers |
+| **Redaction** | `"authorization": "[REDACTED]"` | Cannot be recovered from redacted field | Authentication tokens, session cookies, passwords, access secrets |
+| **Partial masking** | `"email": "m***@e***.test"` | May still be identifiable when combined with other info | Support screens with a justified need to partially verify a value |
+| **Tokenization with mapping table** | `"subjectRef": "sub_tok_7K..."` | Parties with mapping store access can recover or look up | Need to tie events to identity while isolating the original identifier |
+| **HMAC pseudonymization** | `"subjectRef": "sub_hmac_v3_5c..."` | Links events under same scope/key; key holders can recompute from candidates | Need to group events by the same subject without logging raw `userId` |
+| **Aggregated anonymization** | `"loginFailureCount": 27` | Only when reasonable identifiability is eliminated from data and context | Summary dashboards, trend statistics |
 
-**Masking một phần không đồng nghĩa ẩn danh hóa.** Email dạng `m***@e***.test` có thể vẫn đủ để người có kiến thức nền nhận diện người dùng. Một `userId` đã băm, token hóa hoặc HMAC cũng có thể còn là dữ liệu cá nhân nếu vẫn có thể liên kết với người thật.
+**Partial masking does not equal anonymization.** An email formatted as `m***@e***.test` may still suffice for someone with background knowledge to identify the user. A hashed, tokenized, or HMAC-derived `userId` may also remain personal data if it can still be linked to a real person.
 
-### 2.1. Không ghi, redact hay che một phần?
+### 2.1. Omit, redact, or partially mask?
 
-Chọn mức bảo vệ theo mục đích:
+Choose the protection level based on purpose:
 
-- **Mục tiêu chỉ là đếm lỗi:** ghi `errorCode`, `service`, `timestamp`, `status`, số đếm; không ghi identifier.
-- **Mục tiêu lần theo một yêu cầu giữa nhiều dịch vụ:** dùng `requestId`/`traceId` được sinh an toàn; không cần email.
-- **Mục tiêu xem nhiều sự kiện thuộc cùng một chủ thể trong thời gian giới hạn:** cân nhắc `subjectRef` được bút danh hóa bằng khóa/không gian tên riêng, lưu ngắn hạn, cấp quyền tra cứu có kiểm soát.
-- **Mục tiêu hỗ trợ xác minh cho người dùng:** có thể hiển thị một phần thông tin trên giao diện có phân quyền; **không suy ra rằng cần lưu phần thông tin đó trong mọi log**.
-- **Mục tiêu điều tra gian lận/an ninh có yêu cầu cụ thể:** có thể cần dữ liệu chi tiết hơn ở một kho giám sát chuyên dụng với quyền, mục đích, thời hạn và kiểm toán chặt hơn; tránh đổ chung vào log ứng dụng phổ thông.
+- **Goal is merely counting errors:** log `errorCode`, `service`, `timestamp`, `status`, and counts; omit identifiers.
+- **Goal is tracing a single request across multiple services:** use a securely generated `requestId`/`traceId`; no email needed.
+- **Goal is viewing multiple events for the same subject over a limited timeframe:** consider a pseudonymized `subjectRef` using a dedicated key/namespace, stored short-term with controlled lookup permissions.
+- **Goal is assisting user verification:** partial info may be displayed on a role-restricted UI; **do not conclude that this partial info must be stored in every log**.
+- **Goal is fraud/security investigation with specific requirements:** more detailed data may be needed in a dedicated monitoring store with stricter permissions, purpose, retention, and auditing; avoid dumping it into general application logs.
 
-### 2.2. Vì sao không nên dùng `SHA-256(email)` trực tiếp?
+### 2.2. Why not use `SHA-256(email)` directly?
 
-Email, số điện thoại, mã định danh có định dạng dễ đoán hoặc các giá trị thuộc không gian nhỏ có thể bị thử theo từ điển. Nếu log công khai một hash thông thường của email, kẻ tấn công có thể băm danh sách email dự đoán rồi đối chiếu. Hash không có khóa cũng tạo cùng một kết quả tại nhiều hệ thống, làm tăng khả năng liên kết ngoài ý muốn.
+Emails, phone numbers, identifiers with predictable formats, or values from a small space can be tested via dictionary attacks. If logs expose a plain hash of an email, an attacker can hash candidate email lists and match them. Unkeyed hashes also produce the same output across multiple systems, increasing unintended linkability.
 
-**HMAC** với khóa bí mật do tổ chức quản lý phù hợp hơn khi thực sự cần một giá trị liên kết có tính xác định:
+**HMAC** with an organization-managed secret key is better suited when a deterministic linkage value is genuinely needed:
 
 ~~~text
 subjectRef = HMAC-SHA256(secret_key, purpose || tenant_scope || canonical_identifier)
 ~~~
 
-Trong đó `purpose` và `tenant_scope` là ngữ cảnh phân tách nhằm tránh dùng chung token giữa các mục đích hoặc tenant; cần quy định rõ cách chuẩn hóa identifier trước khi tính. Chỉ hệ thống có quyền dùng khóa mới tính được cùng giá trị từ một ứng viên. HMAC **không tự biến dữ liệu thành vô danh**: cùng token vẫn liên kết được các hoạt động trong phạm vi của nó, và tổ chức có khóa vẫn có thể nhận ra cá nhân.
+Here `purpose` and `tenant_scope` provide domain separation to prevent sharing tokens across purposes or tenants; identifier canonicalization rules must be clearly defined before computation. Only systems authorized to use the key can compute the same value from a candidate. HMAC **does not automatically make data anonymous**: the same token still links activities within its scope, and the organization holding the key can still identify the individual.
 
-Khóa HMAC nên do KMS hoặc hệ thống quản lý bí mật được chấp thuận kiểm soát. Không viết khóa vào source, không đưa vào log, không dùng chung khóa với chữ ký JWT hoặc các mục đích mật mã khác. Định nghĩa phiên bản khóa, phạm vi áp dụng và kế hoạch luân chuyển; khi đổi khóa, khả năng liên kết dữ liệu cũ với mới sẽ thay đổi, cần cân nhắc từ đầu.
+HMAC keys should be managed by KMS or an approved secret management system. Never hardcode keys in source, write them to logs, or share keys with JWT signing or other cryptographic purposes. Define key versions, applicability scope, and a rotation plan; rotating keys changes linkability between old and new data, which must be accounted for upfront.
 
-## 3. Thiết kế log có cấu trúc theo Privacy by Design
+## 3. Designing structured logs under Privacy by Design
 
-**Privacy by Design** yêu cầu giảm rủi ro từ lúc thiết kế schema nhật ký. Cách hiệu quả là chỉ đưa vào log các trường đã được phê duyệt và tạo trường bút danh ngay tại điểm phát sinh sự kiện.
+**Privacy by Design** requires reducing risk when designing the log schema. An effective approach is to include only approved fields in logs and generate pseudonymized fields right at event emission.
 
-### 3.1. Schema gợi ý
+### 3.1. Recommended schema
 
-Một sự kiện vận hành an toàn có thể gồm:
+A safe operational event might include:
 
-| Trường | Vai trò | Lưu ý |
+| Field | Role | Notes |
 | --- | --- | --- |
-| `timestamp` | Xác định thứ tự sự kiện | Tránh làm lộ dữ liệu cá nhân qua nội dung trường |
-| `eventName` | Tên sự kiện chuẩn hóa, ví dụ `profile.update` | Dùng mã sự kiện định nghĩa trước, không ghép dữ liệu người dùng vào tên |
-| `severity` | `INFO`, `WARN`, `ERROR` | Giữ nhất quán để dễ phân tích |
-| `service`, `environment` | Thành phần và môi trường phát sinh | Không đặt secret vào tên môi trường hoặc nhãn |
-| `requestId`/`traceId` | Theo dõi luồng xử lý | Sinh ngẫu nhiên, quản lý cách truyền và validation; không dùng session token thay thế |
-| `result`, `errorCode` | Kết quả, phân loại lỗi | Dùng mã lỗi cố định, tránh message chứa request body |
-| `subjectRef` (tùy chọn) | Nối các sự kiện của cùng đối tượng khi có nhu cầu chính đáng | HMAC/token với phạm vi và khóa được bảo vệ; không cho phép mọi dashboard mặc nhiên xem |
-| `durationMs` | Đo hiệu năng | Dùng số liệu, không gắn trực tiếp thông tin nhận diện cá nhân |
+| `timestamp` | Establish event order | Avoid leaking personal data via field content |
+| `eventName` | Standardized event name, e.g. `profile.update` | Use predefined event codes; never concatenate user data into names |
+| `severity` | `INFO`, `WARN`, `ERROR` | Keep consistent for easier analysis |
+| `service`, `environment` | Originating component and environment | Do not put secrets in environment names or labels |
+| `requestId`/`traceId` | Trace execution flow | Generate randomly, manage propagation and validation; never substitute session tokens |
+| `result`, `errorCode` | Outcome, error classification | Use fixed error codes; avoid messages containing request bodies |
+| `subjectRef` (optional) | Correlate events for the same subject when legitimately needed | Scoped HMAC/token with protected key; do not allow all dashboards to view by default |
+| `durationMs` | Measure performance | Use metrics without attaching personally identifiable info directly |
 
-**Ví dụ không nên ghi** (giá trị dưới đây hoàn toàn là dữ liệu giả lập):
+**Example of what not to log** (values below are purely synthetic data):
 
 ~~~json
 {
@@ -115,7 +115,7 @@ Một sự kiện vận hành an toàn có thể gồm:
 }
 ~~~
 
-**Ví dụ thay thế cho log ứng dụng phổ thông:**
+**Alternative example for standard application logs:**
 
 ~~~json
 {
@@ -130,28 +130,28 @@ Một sự kiện vận hành an toàn có thể gồm:
 }
 ~~~
 
-Nếu thật sự phải liên kết các sự kiện theo chủ thể, thêm `subjectRef` theo chính sách riêng và hạn chế những người có thể tra cứu; không tự động thêm vào mọi dòng log. Với trường hợp **đăng nhập thất bại trước khi xác thực**, identifier nhập vào là dữ liệu chưa đáng tin; tránh tự ý tạo nhật ký theo email nhập sai vì có thể giúp theo dõi bên thứ ba hoặc làm lộ tài khoản.
+If correlating events by subject is genuinely required, add `subjectRef` under a separate policy and restrict who can query it; do not automatically add it to every log line. For **failed logins prior to authentication**, the submitted identifier is untrusted input; avoid arbitrarily creating logs indexed by mistyped emails, as this can enable third-party tracking or account enumeration leaks.
 
-### 3.2. Chọn đúng vị trí xử lý
+### 3.2. Choosing the right processing point
 
 ~~~mermaid
 flowchart LR
-    A["HTTP / Event / Job"] --> B["Xử lý nghiệp vụ"]
-    B --> C["Tạo log có cấu trúc<br/>theo allowlist"]
-    C --> D["Bộ lọc an toàn<br/>độc lập"]
+    A["HTTP / Event / Job"] --> B["Business processing"]
+    B --> C["Construct structured log<br/>via allowlist"]
+    C --> D["Independent safety<br/>filter"]
     D --> E["Collector / Queue"]
-    E --> F["Lưu trữ / Index"]
+    E --> F["Storage / Index"]
     F --> G["Dashboard / Alert"]
-    F --> H["Xuất báo cáo / Chia sẻ"]
+    F --> H["Report export / Sharing"]
 ~~~
 
-Nên loại bỏ identifier **ngay khi tạo log** để giảm số nơi từng thấy bản rõ. Bộ lọc tại logging SDK hoặc collector là **lớp phòng vệ bổ sung** cho dữ liệu lọt qua từ thư viện/framework hoặc quy trình cũ. Chỉ làm masking sau khi index vào hệ thống tập trung là quá muộn: bản rõ đã được tiếp nhận, lưu và có thể sao chép.
+Remove identifiers **right at log creation** to minimize the number of places that ever see plaintext. Filters at the logging SDK or collector serve as a **supplementary defense layer** for data slipping through from libraries/frameworks or legacy flows. Masking only after indexing into a centralized system is too late: plaintext has already been ingested, stored, and potentially replicated.
 
-Các nguồn phát sinh log cần cùng áp dụng chính sách: ứng dụng, reverse proxy, gateway, worker, message broker, database audit, hệ thống truy vết phân tán, agent giám sát và SDK của nhà cung cấp. Một cấu hình `logger.info` an toàn không bảo đảm access log của web server hay APM cũng an toàn.
+All log sources must apply the policy consistently: applications, reverse proxies, gateways, workers, message brokers, database audits, distributed tracing systems, monitoring agents, and vendor SDKs. A safe `logger.info` setup does not guarantee that web server access logs or APM are also safe.
 
-## 4. Ví dụ triển khai: tạo sự kiện theo danh sách trường cho phép
+## 4. Implementation example: building events with an allowlist
 
-Ví dụ TypeScript/Node.js dưới đây minh họa cách không đưa giá trị gốc vào logger. Hàm nhận khóa HMAC đã được cấp theo cơ chế quản lý bí mật của môi trường thực tế. Tên người dùng, email và dữ liệu request không được truyền trực tiếp vào object log.
+The TypeScript/Node.js example below demonstrates how to keep raw values out of the logger. The function receives an HMAC key provisioned via the real environment's secret management mechanism. Username, email, and request data are never passed directly into the log object.
 
 ~~~typescript
 import { createHmac, randomUUID } from "node:crypto";
@@ -167,15 +167,15 @@ type SafeAuditEvent = {
   subjectRef: string;
 };
 
-// Key phải đến từ hệ thống quản lý bí mật/KMS và chỉ được dùng cho mục đích này.
-// Quy trình chuẩn hóa userId phải được quy định thống nhất ở các dịch vụ.
+// Key must originate from a secret manager/KMS and be dedicated solely to this purpose.
+// userId canonicalization must be standardized consistently across services.
 function makeSubjectRef(userId: string, hmacKey: Buffer): string {
   const digest = createHmac("sha256", hmacKey)
     .update("privacy-log-subject:v3\u0000", "utf8")
     .update(userId, "utf8")
     .digest("hex");
 
-  // Minh họa mã tham chiếu 128 bit từ HMAC; không dùng chuỗi gốc.
+  // Illustrative 128-bit reference derived from HMAC; never uses the raw string.
   return `sub_hmac_v3_${digest.slice(0, 32)}`;
 }
 
@@ -194,160 +194,160 @@ function createProfileAuditEvent(
   };
 }
 
-// Ví dụ sử dụng:
+// Usage example:
 // const event = createProfileAuditEvent(userId, scopedHmacKey, "success");
-// structuredLogger.info(event); // logger chỉ được nhận object đã qua allowlist
+// structuredLogger.info(event); // logger must accept only allowlisted objects
 ~~~
 
-**Giới hạn và điều kiện để dùng mẫu này:**
+**Limitations and prerequisites for using this pattern:**
 
-1. Đoạn mã chỉ minh họa cấu trúc sự kiện, **chưa phải giải pháp quản lý khóa hoặc audit hoàn chỉnh**. Với nhiều dịch vụ, `requestId` nên được tạo tại ranh giới đầu vào đáng tin và truyền xuyên suốt yêu cầu; không sinh lại ở mỗi bước nếu mục tiêu là theo dõi cùng một request.
-2. Mã `subjectRef` là bút danh cố định trong một phạm vi, có thể dùng để liên kết hành vi; chỉ tạo khi cần, có quyền kiểm soát và thời hạn lưu. Việc rút gọn HMAC cần chọn độ dài đủ để hạn chế va chạm theo quy mô hệ thống.
-3. Cách chuẩn hóa `userId`, prefix mục đích, tenant và phiên bản khóa phải được thống nhất; nếu mã định danh có thể trùng giữa tenant, đưa tenant vào miền HMAC theo cách có cấu trúc, không nối chuỗi mơ hồ.
-4. Tránh truyền trực tiếp object `request`, `response`, `user`, `headers` hoặc exception đầy đủ vào logger. Không cho phép SDK tự serialize các trường không thuộc allowlist.
-5. Kiểm thử toàn bộ đường log thực tế, bao gồm tầng logger, transport, formatter, collector và công cụ xem log. Cấu hình thực tế có thể cần bộ lọc an toàn độc lập ngay cả khi ứng dụng đã chuẩn hóa trường.
+1. The snippet only illustrates event structure and **is not a complete key management or audit solution**. Across multiple services, `requestId` should be created at the trusted ingress boundary and propagated throughout the request; do not regenerate it at each step if the goal is to trace the same request.
+2. `subjectRef` is a fixed pseudonym within a scope that can link behavior; generate it only when needed, with controlled permissions and retention limits. HMAC truncation length must be chosen to keep collisions negligible at system scale.
+3. `userId` normalization, purpose prefixes, tenant identifiers, and key versions must be standardized; if IDs can collide across tenants, include the tenant in the HMAC domain in a structured manner without ambiguous concatenation.
+4. Avoid passing raw `request`, `response`, `user`, `headers`, or full exception objects directly into the logger. Do not let SDKs auto-serialize fields outside the allowlist.
+5. Test the entire real log path, including logger layer, transport, formatter, collector, and log viewers. Production setups may need an independent safety filter even when the application already normalizes fields.
 
-### 4.1. Vì sao allowlist an toàn hơn chỉ dùng regex?
+### 4.1. Why is an allowlist safer than regex alone?
 
-Giả sử bộ lọc thay chuỗi trông giống email bằng `[MASKED]`. Nó có thể bỏ sót email được URL-encode, viết hoa khác quy tắc, nằm trong JSON lồng nhau, trong exception đã escape hoặc được chia thành nhiều đoạn. Tương tự, số điện thoại có nhiều định dạng và identifier nội bộ có thể không giống dữ liệu công khai.
+Suppose a filter replaces strings resembling an email with `[MASKED]`. It can miss URL-encoded emails, non-standard casing, values inside nested JSON, escaped exceptions, or split substrings. Likewise, phone numbers have many formats and internal identifiers may not look like public data.
 
-Chính sách tốt hơn là:
+A better policy is:
 
-1. **Chỉ cho phép** log các trường, kiểu dữ liệu và mã sự kiện đã định nghĩa.
-2. Không cho phép message tự do chứa nội dung đến từ người dùng; dùng template cố định và mã lỗi.
-3. Redact những trường cấm theo tên trường/nguồn dữ liệu tại điểm phát sinh và collector.
-4. Dùng nhận diện theo mẫu (regex, DLP scanner) như lớp kiểm thử, giám sát để phát hiện rò rỉ, không xem là biện pháp duy nhất.
-5. Mặc định từ chối trường lạ thay vì tự serialize rồi hy vọng regex sẽ phát hiện.
+1. **Allow only** predefined fields, data types, and event codes in logs.
+2. Disallow free-form messages containing user-supplied content; use fixed templates and error codes.
+3. Redact forbidden fields by field name/data source at both emission points and collectors.
+4. Use pattern detection (regex, DLP scanners) as a testing and monitoring layer to spot leaks, not as the sole control.
+5. Reject unknown fields by default instead of auto-serializing and hoping regexes catch them.
 
-## 5. Những đường rò rỉ phổ biến
+## 5. Common leak paths
 
-### 5.1. URL, query string và đường dẫn động
+### 5.1. URLs, query strings, and dynamic paths
 
-Đường dẫn `/users/938127/orders` hoặc URL `/search?email=mai%40example.test` có thể lọt vào access log, trace span, APM, metric label hoặc reverse proxy. Ngay cả khi ứng dụng không ghi email, hệ thống mạng vẫn có thể tự thu thập `http.target`, `url.full`, header hoặc body.
+Paths like `/users/938127/orders` or URLs like `/search?email=mai%40example.test` can leak into access logs, trace spans, APM, metric labels, or reverse proxies. Even if the application does not log emails, networking layers may automatically capture `http.target`, `url.full`, headers, or bodies.
 
-Ưu tiên log **route template** như `/users/{userId}/orders`, `http.method`, `statusCode`, thời gian đáp ứng và requestId. Tránh ghi raw URL và query string. Dữ liệu nhạy cảm không nên đặt trong query string ngay từ thiết kế API, vì URL còn có thể xuất hiện ở lịch sử trình duyệt hoặc các hệ thống trung gian.
+Prefer logging **route templates** like `/users/{userId}/orders`, `http.method`, `statusCode`, response duration, and requestId. Avoid logging raw URLs and query strings. Sensitive data should not be placed in query strings from the API design stage, because URLs can also appear in browser history or intermediate systems.
 
-### 5.2. Headers, cookies và token xác thực
+### 5.2. Headers, cookies, and authentication tokens
 
-Không ghi `Authorization`, `Cookie`, `Set-Cookie`, API key, secret, OTP, reset token hoặc session ID. Khi debug lỗi xác thực, dùng `errorCode` và thông tin trạng thái được phép thay vì in token để so sánh. Che kiểu `eyJ...abc` vẫn có thể để lộ dấu vết hoặc một phần bí mật; đối với credential, **redact toàn bộ** là mặc định.
+Never log `Authorization`, `Cookie`, `Set-Cookie`, API keys, secrets, OTPs, reset tokens, or session IDs. When debugging authentication failures, use `errorCode` and permitted status metadata instead of printing tokens to compare. Partial masking like `eyJ...abc` can still leak metadata or part of a secret; for credentials, **full redaction** is the default.
 
-### 5.3. Exception, stack trace và payload
+### 5.3. Exceptions, stack traces, and payloads
 
-Các thao tác như `logger.error(err)` có thể khiến thư viện ghi lại request body, câu truy vấn SQL có literal, dữ liệu biểu mẫu, tham số URL hoặc thông tin người dùng. Nên chuẩn hóa sự kiện lỗi thành `errorClass`, `errorCode`, vị trí mã nguồn và traceId; nếu cần stack trace, kiểm tra cơ chế sanitize và quyền truy cập trước khi chuyển tiếp.
+Calls like `logger.error(err)` can cause libraries to record request bodies, SQL queries with literals, form data, URL parameters, or user details. Normalize error events into `errorClass`, `errorCode`, source location, and traceId; if stack traces are required, verify sanitization and access controls before forwarding.
 
-Không ghi nguyên yêu cầu HTTP, đối tượng domain, payload thất bại, raw SQL có dữ liệu khách hàng hoặc ảnh/tệp đính kèm vào log vận hành. Với lỗi chỉ có thể tái hiện bằng dữ liệu cụ thể, hãy dùng môi trường kiểm thử và dữ liệu giả hoặc cơ chế điều tra đặc biệt được phê duyệt.
+Never write raw HTTP requests, domain objects, failed payloads, raw SQL containing customer data, or images/attachments into operational logs. For bugs reproducible only with specific data, use test environments with synthetic data or an approved special investigation mechanism.
 
-### 5.4. Trace, metrics, alert và công cụ bên thứ ba
+### 5.4. Traces, metrics, alerts, and third-party tools
 
-Một trace có thể chứa `span attributes`, `baggage`, tên operation hoặc message sự kiện. Metrics có thể bị gắn `userId` vào label, làm vừa lộ danh tính vừa tăng số lượng chuỗi thời gian. Alert gửi qua email/chat có thể sao chép bản rõ đến người không được cấp quyền xem log gốc.
+A trace may contain `span attributes`, `baggage`, operation names, or event messages. Metrics may have `userId` attached to labels, both leaking identity and exploding time-series cardinality. Alerts sent via email/chat may copy plaintext to people not authorized to view raw logs.
 
-Chỉ đưa các nhãn tổng quát như route template, service và loại lỗi vào metrics; tránh identifier có số lượng giá trị lớn. Kiểm tra pipeline của OpenTelemetry/APM hoặc công cụ tương đương, chính sách export, quyền bên nhận và nội dung alert. Chụp màn hình dashboard, gửi log cho nhà cung cấp và tải CSV cũng là hoạt động **chia sẻ dữ liệu** cần kiểm soát.
+Include only general labels such as route template, service, and error category in metrics; avoid high-cardinality identifiers. Inspect OpenTelemetry/APM pipelines or equivalent tools, export policies, recipient permissions, and alert payloads. Taking dashboard screenshots, sending logs to vendors, and downloading CSVs are also **data sharing** activities that must be controlled.
 
-## 6. Vận hành log đã che identifier trong toàn bộ vòng đời dữ liệu
+## 6. Operating identifier-masked logs across the data lifecycle
 
-Masking chỉ giải quyết một phần rủi ro. Log sau khi bút danh hóa vẫn có thể cho thấy lịch sử truy cập, hành vi đăng nhập hoặc trạng thái sức khỏe/tài chính nếu event và bối cảnh tiết lộ nội dung đó. Cần quản trị cả hệ thống log theo mục đích và vòng đời dữ liệu cá nhân.
+Masking solves only part of the risk. Pseudonymized logs can still reveal access history, login behavior, or health/financial status if events and context disclose such details. The entire logging system must be governed by purpose and the personal data lifecycle.
 
-| Giai đoạn | Câu hỏi cần giải quyết | Kiểm soát khuyến nghị |
+| Stage | Questions to resolve | Recommended controls |
 | --- | --- | --- |
-| **Xác định mục đích** | Cần sự kiện này để vận hành, kiểm toán hay an ninh? Có cách đạt mục tiêu bằng số liệu tổng hợp không? | Danh mục sự kiện và trường được phê duyệt; chỉ thu đúng mức cần thiết |
-| **Thông báo minh bạch** | Người dùng có được giải thích phù hợp về việc xử lý dữ liệu phục vụ bảo mật, vận hành hay giám sát không? | Phối hợp chính sách quyền riêng tư, tài liệu nội bộ và căn cứ xử lý áp dụng |
-| **Phát sinh và truyền log** | Trường nhạy cảm có bị đưa vào log trước khi sanitize không? Kết nối tới collector có được bảo vệ không? | Allowlist ở nguồn, bộ lọc bổ sung, kênh mã hóa và xác thực dịch vụ |
-| **Lưu và phân tích** | Ai được tìm kiếm theo `subjectRef`, xuất dữ liệu và truy vấn diện rộng? | RBAC/ABAC, quyền tối thiểu, kiểm toán truy cập, bảo vệ khóa, mã hóa khi lưu |
-| **Chia sẻ** | Nhà cung cấp APM/SIEM hoặc đội hỗ trợ thực sự cần những trường nào? | Giảm dữ liệu trước export, phân quyền, thỏa thuận và giới hạn mục đích |
-| **Lưu giữ** | Có cần giữ toàn bộ log trong một năm hay chỉ 30 ngày cho mục tiêu cụ thể? | Phân loại log, thời hạn phù hợp mục đích/nghĩa vụ, tự động xóa/rotate và kiểm soát bản sao |
-| **Quyền chủ thể dữ liệu** | Có xác định được dữ liệu liên quan khi có yêu cầu hợp lệ không? | Quy trình tra cứu bút danh có kiểm soát, phân biệt dữ liệu còn cần giữ theo nghĩa vụ |
-| **Xóa và kết thúc vòng đời** | Log, index, archive, backup và dữ liệu chia sẻ đã hết hạn xử lý thế nào? | TTL, xóa theo vòng đời, chính sách backup, xử lý sự kiện sau restore và kiểm tra xóa |
-| **Đánh giá tác động quyền riêng tư** | Khả năng liên kết hành vi, re-identification và lộ dữ liệu qua công cụ giám sát còn lại ra sao? | Ghi nhận luồng dữ liệu, rủi ro, biện pháp giảm thiểu và quyết định chấp nhận |
+| **Purpose specification** | Is this event needed for operations, audit, or security? Can aggregated metrics meet the goal? | Approved catalog of events and fields; collect only what is strictly needed |
+| **Transparent notice** | Are users adequately informed about data processing for security, operations, or monitoring? | Align privacy notices, internal documentation, and applicable legal bases |
+| **Log generation & transport** | Can sensitive fields enter logs before sanitization? Are connections to collectors protected? | Source allowlists, supplementary filters, encrypted channels, and service authentication |
+| **Storage & analysis** | Who can search by `subjectRef`, export data, and run broad queries? | RBAC/ABAC, least privilege, access auditing, key protection, encryption at rest |
+| **Sharing** | Which fields do APM/SIEM vendors or support teams genuinely need? | Minimize data before export, access control, agreements, and purpose limitation |
+| **Retention** | Is keeping all logs for one year needed, or only 30 days for a specific goal? | Log classification, purpose/obligation-aligned retention, auto-delete/rotate, replica controls |
+| **Data subject rights** | Can relevant data be located upon a valid request? | Controlled pseudonym lookup process, distinguishing data still required under obligations |
+| **Deletion & end of lifecycle** | How are expired logs, indexes, archives, backups, and shared data handled? | TTL, lifecycle deletion, backup policy, post-restore event handling, deletion verification |
+| **Privacy impact assessment** | What residual risks remain for behavioral linkage, re-identification, and leaks via monitoring tools? | Document data flows, risks, mitigations, and acceptance decisions |
 
-**Thời hạn lưu log không nên được quyết định chỉ bởi khả năng lưu trữ rẻ.** Log ứng dụng, log an ninh, audit log có thể có mục đích và thời hạn khác nhau. Nếu luật hoặc nghĩa vụ kiểm toán yêu cầu giữ một số log, quy trình thực hiện quyền xóa phải nhận diện những ngoại lệ hợp lệ thay vì hứa hẹn xóa ngay tất cả dữ liệu trong mọi hoàn cảnh.
+**Log retention periods should not be decided simply because storage is cheap.** Application logs, security logs, and audit logs can have different purposes and durations. If laws or audit obligations require keeping certain logs, deletion-rights processes must recognize valid exceptions rather than promising immediate deletion of all data in every circumstance.
 
-### 6.1. Tổ chức điều tra khi cần nhận diện một chủ thể
+### 6.1. Structuring investigations when a subject must be identified
 
-Trong đa số sự cố kỹ thuật, `requestId` đủ để tìm chuỗi sự kiện. Với sự cố cần nối nhiều lần tương tác của cùng tài khoản, `subjectRef` có thể được dùng sau khi ghi nhận lý do chính đáng. Trường hợp phải chuyển từ `subjectRef` về danh tính người dùng, hoạt động ánh xạ hoặc tính lại HMAC cần được giới hạn theo vai trò, có cấp quyền và kiểm toán.
+In most technical incidents, `requestId` suffices to trace the event sequence. For incidents requiring correlation of multiple interactions by the same account, `subjectRef` can be used after documenting a valid reason. Where mapping from `subjectRef` back to user identity is required, lookup or HMAC recomputation must be role-restricted, authorized, and audited.
 
-Không biến khóa HMAC thành “mật khẩu chung” cho mọi nhân viên muốn tra cứu. Người xem dashboard thường chỉ cần xem các mã bút danh; dịch vụ có quyền tính lại token hoặc kho ánh xạ cần nằm trong ranh giới bảo vệ cao hơn. Khi xây dựng dashboard, hạn chế truy vấn tùy ý có thể suy ra hành vi riêng tư chỉ bằng cách nối các token.
+Do not turn the HMAC key into a "master password" for any employee wanting to run lookups. Dashboard viewers usually only need to see pseudonymized IDs; services authorized to recompute tokens or access mapping tables must sit inside a stricter security boundary. When building dashboards, restrict arbitrary queries capable of inferring private behavior solely by joining tokens.
 
-### 6.2. Đánh đổi giữa truy vết và quyền riêng tư
+### 6.2. Trade-offs between traceability and privacy
 
-| Lựa chọn | Lợi ích vận hành | Rủi ro và cách bù đắp |
+| Option | Operational benefit | Risks and compensations |
 | --- | --- | --- |
-| Không ghi identifier | Giảm mạnh dữ liệu có thể nhận diện, đơn giản hóa lưu giữ | Khó truy tìm sự kiện của một người; dùng requestId, traceId hoặc điều tra theo khoảng thời gian |
-| Masking một phần | Hữu ích khi cần xác minh bằng mắt | Có thể suy ra danh tính; giới hạn phạm vi hiển thị, không xem là vô danh |
-| HMAC ổn định theo người dùng | Dễ nối sự kiện cùng chủ thể | Tạo hồ sơ hành vi qua thời gian; phân tách khóa/phạm vi, thời hạn và quyền tra cứu |
-| Token có kho ánh xạ | Có thể tra cứu ngược theo quy trình có quyền | Kho ánh xạ trở thành tài sản nhạy cảm; mã hóa, phân quyền và kiểm toán nghiêm ngặt |
-| Log an ninh chi tiết trong kho tách biệt | Hỗ trợ điều tra hành vi đáng ngờ | Cần mục đích rõ, giới hạn người xem, lưu giữ riêng, rà soát định kỳ |
+| Omit identifiers | Sharply reduces identifiable data, simplifies retention | Harder to trace a specific user's events; use requestId, traceId, or time-window investigation |
+| Partial masking | Useful when visual verification is needed | Identity may be inferred; limit display scope, never treat as anonymous |
+| Stable per-user HMAC | Easy to correlate events for same subject | Builds behavioral profiles over time; separate keys/scopes, set retention and lookup permissions |
+| Token with mapping table | Enables reverse lookup under authorized workflows | Mapping table becomes a sensitive asset; enforce strict encryption, access control, and auditing |
+| Detailed security logs in isolated store | Supports investigation of suspicious behavior | Requires clear purpose, restricted viewers, separate retention, periodic review |
 
-## 7. Kiểm thử masking và giám sát dữ liệu rò rỉ
+## 7. Testing masking and monitoring for data leaks
 
-Không chỉ kiểm tra hàm `maskEmail()`. Cần chứng minh **đầu ra thực tế** của hệ thống log không còn chứa giá trị bị cấm trên từng đường truyền và nơi lưu.
+Do not test only the `maskEmail()` function. You must prove that the **actual output** of the logging system contains no forbidden values across every transmission path and storage destination.
 
-### 7.1. Ma trận kiểm thử
+### 7.1. Testing matrix
 
-| Tình huống | Dữ liệu thử nghiệm | Kỳ vọng |
+| Scenario | Test data | Expectation |
 | --- | --- | --- |
-| Đăng nhập thất bại | Email, số điện thoại giả lập, mật khẩu giả lập | Không có email, số điện thoại, mật khẩu hay token trong log ứng dụng, proxy và APM |
-| API bị lỗi validation | JSON lồng nhau chứa `customerId`, `address`, `notes` | Chỉ có mã lỗi và tên trường được phê duyệt, không có giá trị người dùng |
-| Exception từ thư viện | Error object có URL, header, query string | Sanitizer lọc cả message/metadata hoặc từ chối ghi toàn bộ object |
-| Truy vấn theo user | ID tài khoản xuất hiện trong route | Chỉ có route template và requestId, không có ID trên URL log |
-| Truy vết nhiều dịch vụ | Cùng request đi qua gateway, worker và API | requestId nhất quán; không truyền token/PII qua trace baggage |
-| HMAC theo mục đích | Cùng ID ở hai phạm vi hoặc phiên bản khóa khác nhau | Token khác nhau khi chính sách yêu cầu cách ly; cùng phạm vi có kết quả đúng dự kiến |
-| Luân chuyển khóa | HMAC khóa cũ và khóa mới | Không hỏng khả năng điều tra được phê duyệt; lịch sử token được xử lý theo chính sách |
-| Export và cảnh báo | Cảnh báo lỗi, file CSV, gửi sự kiện tới nhà cung cấp | Không tái đưa identifier gốc vào thông báo hoặc nơi chia sẻ |
-| Lưu giữ và khôi phục | TTL của index, object archive, restore từ backup | Log hết hạn được xử lý đúng chính sách và không bị tái xuất hiện ngoài dự kiến |
+| Failed login | Synthetic email, synthetic phone, synthetic password | No email, phone, password, or token in app, proxy, or APM logs |
+| API validation error | Nested JSON containing `customerId`, `address`, `notes` | Only approved error code and field name, no user values |
+| Library exception | Error object containing URL, header, query string | Sanitizer filters both message/metadata or rejects logging the full object |
+| User-scoped query | Account ID appearing in route | Only route template and requestId, no ID in URL logs |
+| Cross-service tracing | Same request traversing gateway, worker, and API | Consistent requestId; no tokens/PII passed via trace baggage |
+| Purpose-scoped HMAC | Same ID across two scopes or key versions | Different tokens when policy requires isolation; expected match within same scope |
+| Key rotation | Old-key and new-key HMACs | Does not break authorized investigations; token history handled per policy |
+| Export and alerting | Error alerts, CSV files, events sent to vendor | Raw identifiers are never reintroduced into notifications or shared destinations |
+| Retention and recovery | Index TTL, object archive, backup restore | Expired logs are handled per policy and do not unexpectedly reappear |
 
-### 7.2. Cách tổ chức test thực tế
+### 7.2. Organizing practical tests
 
-Sử dụng **sentinel values** không thuộc người dùng thật, ví dụ `privacy.test.user@example.test`, `PII_CANARY_PHONE_001`, `SECRET_CANARY_TOKEN_001`. Tạo các tình huống API, request lỗi, tác vụ nền và event để bảo đảm dữ liệu đó đi qua những con đường có thể bị ghi log.
+Use **sentinel values** that do not belong to real users, such as `privacy.test.user@example.test`, `PII_CANARY_PHONE_001`, `SECRET_CANARY_TOKEN_001`. Trigger API scenarios, error requests, background jobs, and events to ensure those values pass through code paths that may be logged.
 
-Sau đó kiểm tra bản ghi **đã đi qua collector, index và alert**, chứ không chỉ output của logger trong unit test. Tìm cả dạng raw, URL-encoded, escape JSON và các dạng biến đổi thường gặp. Cần xác nhận canary bị loại bỏ hoặc xử lý đúng chính sách; **không** đưa dữ liệu cá nhân thật hay secret thật vào hệ thống test.
+Then inspect records **after they pass through collectors, indexes, and alerts**, not merely logger output in unit tests. Search for raw, URL-encoded, JSON-escaped, and commonly transformed variants. Verify canaries are stripped or handled per policy; **never** put real personal data or real secrets into test systems.
 
-Với HMAC, dùng khóa thử nghiệm riêng và các vector kiểm thử cố định cho tính ổn định; không kiểm tra tính “an toàn” chỉ bằng việc output trông khó đọc. Kiểm thử phân quyền truy cập index, dashboard, API tra cứu, khóa HMAC và quyền export cũng là phần thiết yếu.
+For HMAC, use dedicated test keys and fixed test vectors for determinism; do not judge "safety" merely because output looks unreadable. Testing access permissions on indexes, dashboards, lookup APIs, HMAC keys, and export permissions is also essential.
 
-### 7.3. Theo dõi sau triển khai
+### 7.3. Post-deployment monitoring
 
-Những tín hiệu vận hành đáng theo dõi gồm:
+Operational signals worth tracking include:
 
-- Số lượng hoặc tỷ lệ sự kiện bị chặn do chứa trường ngoài allowlist.
-- Phát hiện dấu hiệu identifier, credential hoặc dữ liệu bất thường trong luồng log đã lọc bằng công cụ DLP phù hợp.
-- Thay đổi schema từ SDK, gateway, APM, thư viện logger hoặc bản phát hành mới.
-- Số lần truy cập bất thường vào log nhạy cảm, truy vấn diện rộng và hành động export.
-- Mức độ hoàn thành xóa theo TTL ở index, archive, bản sao và hệ thống của bên nhận.
-- Bất thường khi dùng khóa hoặc dịch vụ tạo `subjectRef`, cũng như lỗi luân chuyển khóa.
+- Count or rate of events blocked for containing fields outside the allowlist.
+- Detection of identifier patterns, credentials, or anomalous data in filtered log streams using appropriate DLP tooling.
+- Schema changes introduced by SDKs, gateways, APM, logger libraries, or new releases.
+- Anomalous access counts to sensitive logs, broad queries, and export actions.
+- TTL deletion completion rates across indexes, archives, replicas, and recipient systems.
+- Anomalies in key usage or `subjectRef` generation services, as well as key rotation errors.
 
-Đối với sự cố lộ PII trong log, nên chặn nguồn phát sinh trước, xác định những nơi đã nhận bản ghi, giới hạn quyền truy cập, đánh giá tác động và xử lý bản sao theo quy trình ứng phó sự cố. **Chỉ sửa regex cho log mới không xóa được dữ liệu đã lưu ở index, archive, dashboard hay alert.**
+For incidents where PII leaks into logs, stop the emission source first, identify every destination that received records, restrict access, assess impact, and remediate copies under incident response procedures. **Fixing a regex for new logs alone will not remove data already stored in indexes, archives, dashboards, or alerts.**
 
-## 8. Tình huống thực hành
+## 8. Practical scenario
 
-Một nhóm phát triển hỗ trợ dịch vụ chăm sóc khách hàng. Khi cập nhật hồ sơ, họ ghi `customerId`, email, số điện thoại và request body để tiện debug. Dữ liệu được gửi từ service tới một nhà cung cấp APM trong 90 ngày, và toàn bộ đội kỹ thuật đều có quyền xuất CSV.
+A development team supports a customer care service. When updating profiles, they log `customerId`, email, phone number, and the request body for debugging convenience. Data is sent from the service to an APM vendor for 90 days, and the entire engineering team has CSV export permissions.
 
-Yêu cầu mới: vẫn phải tra cứu được lỗi cập nhật hồ sơ của một yêu cầu cụ thể và điều tra các lần lỗi lặp của cùng một tài khoản trong phạm vi được phê duyệt.
+New requirement: they must still be able to look up profile update errors for a specific request and investigate repeated failures for the same account within an approved scope.
 
-**Phương án triển khai:**
+**Implementation plan:**
 
-1. Chuyển message tự do sang sự kiện `profile.update`, `result`, `errorCode`, `service`, `timestamp`, `requestId`; bỏ email, số điện thoại và request body.
-2. Dùng `requestId` để liên kết các bước xử lý của một yêu cầu. Chỉ thêm `subjectRef` HMAC theo phạm vi khi việc điều tra nhiều yêu cầu cần tới danh tính liên kết và có căn cứ xử lý phù hợp.
-3. Cấu hình sanitizer ở logger và collector; kiểm tra APM không tự lấy URL, request body, header hoặc span attribute có dữ liệu cá nhân.
-4. Thu hẹp quyền tìm kiếm `subjectRef` và quyền xuất dữ liệu; phân quyền riêng cho thao tác ánh xạ về tài khoản thực.
-5. Xem lại việc giữ 90 ngày có phù hợp mục đích, nghĩa vụ và mức rủi ro hay không; áp dụng TTL cho index, dữ liệu xuất và backup theo chính sách.
-6. Kiểm thử bằng canary và rà soát log đã tồn tại, vì việc đổi code chỉ bảo vệ sự kiện phát sinh từ thời điểm triển khai trở đi.
+1. Switch free-form messages to structured events: `profile.update`, `result`, `errorCode`, `service`, `timestamp`, `requestId`; drop email, phone number, and request body.
+2. Use `requestId` to link processing steps of a single request. Add a scoped HMAC `subjectRef` only when multi-request investigation requires a linked identity and has an appropriate processing basis.
+3. Configure sanitizers at the logger and collector; verify APM does not automatically capture URLs, request bodies, headers, or span attributes containing personal data.
+4. Restrict `subjectRef` search permissions and data export permissions; enforce separate authorization for mapping back to real accounts.
+5. Re-evaluate whether 90-day retention aligns with purpose, obligations, and risk level; apply policy-based TTLs to indexes, exports, and backups.
+6. Test with canaries and audit existing logs, since code changes protect only events emitted from deployment onward.
 
-Sau thay đổi, nhóm vẫn lần theo request và phân loại lỗi nhờ mã sự kiện, mã lỗi, trace và định danh có kiểm soát; đồng thời giảm cơ hội lộ thông tin cá nhân khi log bị truy cập, chia sẻ hoặc giữ quá lâu.
+After the changes, the team can still trace requests and classify errors using event codes, error codes, traces, and controlled identifiers while reducing the chance of exposing personal information when logs are accessed, shared, or retained too long.
 
-## 9. Checklist áp dụng cho một dịch vụ
+## 9. Service implementation checklist
 
-- [ ] Mỗi sự kiện và trường log có mục đích vận hành/an ninh rõ ràng; các identifier không cần thiết đã bị loại bỏ.
-- [ ] Có quy tắc phân loại định danh trực tiếp, gián tiếp, credential và dữ liệu nhạy cảm trong nội dung tự do.
-- [ ] Log có cấu trúc sử dụng allowlist; không serialize tùy ý `request`, `response`, `user`, body, headers hoặc exception.
-- [ ] Mật khẩu, token xác thực, khóa, cookie phiên và mã khôi phục được redact hoàn toàn.
-- [ ] URL được xử lý bằng route template; query string, dynamic path, trace baggage và metric label không làm lộ identifier.
-- [ ] Nếu dùng `subjectRef`, đã nêu rõ mục đích, phạm vi, thuật toán, phiên bản khóa, quyền tra cứu, thời hạn và chiến lược rotation.
-- [ ] Kênh chuyển tiếp log và nơi lưu được bảo vệ; dashboard, alert và export tuân thủ quyền tối thiểu.
-- [ ] Dữ liệu được giữ đúng thời hạn; quy trình xóa, archive, backup, yêu cầu của chủ thể dữ liệu và đánh giá tác động đã được xem xét.
-- [ ] Canary test bao phủ logger, gateway, collector, index, APM và thông báo cảnh báo.
-- [ ] Có quy trình xử lý khi phát hiện log cũ hoặc log mới chứa dữ liệu cá nhân ngoài mục đích.
+- [ ] Every log event and field has a clear operational/security purpose; unnecessary identifiers have been removed.
+- [ ] Rules exist classifying direct identifiers, indirect identifiers, credentials, and sensitive data in free-form content.
+- [ ] Structured logs enforce an allowlist; `request`, `response`, `user`, bodies, headers, or exceptions are never arbitrarily serialized.
+- [ ] Passwords, authentication tokens, keys, session cookies, and recovery codes are completely redacted.
+- [ ] URLs are handled using route templates; query strings, dynamic paths, trace baggage, and metric labels do not leak identifiers.
+- [ ] If `subjectRef` is used, purpose, scope, algorithm, key version, lookup permissions, retention, and rotation strategy are documented.
+- [ ] Log forwarding channels and storage destinations are protected; dashboards, alerts, and exports adhere to least privilege.
+- [ ] Data is retained strictly for the defined period; deletion procedures, archives, backups, data subject requests, and impact assessments have been addressed.
+- [ ] Canary tests cover loggers, gateways, collectors, indexes, APM, and alert notifications.
+- [ ] Procedures exist for handling discoveries of historical or new logs containing personal data outside intended purpose.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-**Masking identifier trong log bắt đầu bằng quyết định không ghi dữ liệu không cần thiết.** Khi vẫn cần liên kết sự kiện, ưu tiên requestId cho từng yêu cầu; chỉ dùng token/HMAC có khóa để liên kết theo chủ thể khi có mục đích cụ thể và bảo vệ được khóa, phạm vi và quyền truy cập. Masking một phần hoặc băm identifier không tự làm dữ liệu trở thành vô danh.
+**Masking identifiers in logs begins with the decision not to record unnecessary data.** When events still must be correlated, prefer `requestId` for individual requests; use keyed tokens/HMAC for subject-level correlation only when there is a specific purpose and keys, scope, and access permissions can be protected. Partial masking or hashing identifiers does not automatically render data anonymous.
 
-Một thiết kế nhật ký tôn trọng quyền riêng tư phải được kiểm soát **từ lúc sinh sự kiện, qua collector, nơi lưu, dashboard, cảnh báo, chia sẻ đến khi xóa**. Cách tiếp cận này nối trực tiếp hoạt động giám sát với mục tiêu của học phần SECURITY_DATA_PROTECTION_PRIVACY: thu thập tối thiểu, minh bạch, quản lý chia sẻ, lưu giữ và thực hiện quyền của chủ thể dữ liệu trong toàn bộ vòng đời.
+A privacy-respecting log design must be controlled **from event generation, through collectors, storage, dashboards, alerts, and sharing, to deletion**. This approach directly connects monitoring operations to the goals of the SECURITY_DATA_PROTECTION_PRIVACY module: minimal collection, transparency, sharing governance, retention, and fulfilling data subject rights across the entire lifecycle.

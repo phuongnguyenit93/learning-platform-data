@@ -1,313 +1,313 @@
-# Control effectiveness: Đánh giá hiệu quả của security control
+# Control Effectiveness: Evaluating the Effectiveness of Security Controls
 
-## 1. Control effectiveness là gì?
+## 1. What Is Control Effectiveness?
 
-**Control effectiveness** (hiệu quả của biện pháp kiểm soát bảo mật) là mức độ một **security control** thực sự đạt được mục tiêu bảo mật và góp phần giảm rủi ro đã xác định, **trong phạm vi, môi trường và khoảng thời gian cụ thể**.
+**Control effectiveness** is the degree to which a **security control** actually achieves its security objective and contributes to reducing identified risk **within a specific scope, environment, and timeframe**.
 
-Một control có thể là cơ chế kỹ thuật, quy trình, hoạt động quản trị hoặc biện pháp vật lý. Ví dụ:
+A control may be a technical mechanism, process, administrative activity, or physical measure. Examples:
 
-- **Phòng ngừa:** kiểm tra phân quyền khi truy cập dữ liệu; MFA cho tài khoản quản trị; hạn chế đặc quyền của service.
-- **Phát hiện:** cảnh báo truy cập bất thường; giám sát thay đổi cấu hình; kiểm tra integrity của artifact.
-- **Khắc phục và phục hồi:** thu hồi thông tin xác thực; rollback cấu hình; khôi phục dữ liệu từ backup đã kiểm thử.
-- **Tổ chức/quy trình:** phê duyệt quyền truy cập, tách nhiệm vụ, đánh giá nhà cung cấp và xử lý ngoại lệ.
+- **Preventive:** authorization checks on data access; MFA for admin accounts; least-privilege limits on services.
+- **Detective:** alerts for anomalous access; configuration change monitoring; artifact integrity checks.
+- **Corrective and recovery:** revoking credentials; rolling back configurations; restoring data from tested backups.
+- **Organizational/procedural:** access approvals, separation of duties, vendor assessments, and exception handling.
 
-Điều cần nhấn mạnh là **có control** khác với **control có hiệu quả**. Tài liệu ghi “ứng dụng sử dụng Spring Security” không chứng minh rằng người dùng không đọc được dữ liệu của tài khoản khác. Một chính sách yêu cầu sao lưu định kỳ không chứng minh bản sao lưu có thể khôi phục. Một hệ thống giám sát đang chạy không chứng minh mọi sự kiện quan trọng đều được phát hiện và xử lý.
+It is vital to emphasize that **having a control** differs from **an effective control**. Documentation saying "the application uses Spring Security" does not prove users cannot read another account's data. A policy mandating periodic backups does not prove backups can restore. A running monitoring system does not prove all critical events are detected and handled.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, đánh giá hiệu quả control là hoạt động trung tâm để tạo **kết luận assurance có bằng chứng**: từ phân tích rủi ro, xác định yêu cầu và control, thiết kế kiểm thử, kiểm tra vận hành, audit cho đến theo dõi phát hiện và kiểm thử lại sau khắc phục.
+In the **SECURITY_SECURITY_ASSURANCE** module, assessing control effectiveness is central to producing **evidence-backed assurance conclusions**: spanning risk analysis, defining requirements and controls, designing tests, operational verification, auditing, finding tracking, and post-remediation retesting.
 
-> **Định nghĩa thực hành:** một control được xem là hiệu quả **đối với một security claim đã xác định** khi thiết kế phù hợp với rủi ro, được triển khai đúng phạm vi, vận hành nhất quán theo tiêu chí chấp nhận và có **bằng chứng đủ tin cậy** hỗ trợ kết luận. Kết luận ấy phải kèm điều kiện và giới hạn, không phải lời khẳng định hệ thống an toàn tuyệt đối.
+> **Working definition:** a control is deemed effective **for a defined security claim** when its design fits the risk, it is implemented across the right scope, it operates consistently against acceptance criteria, and **sufficiently reliable evidence** supports the conclusion. That conclusion must state conditions and limitations, never claiming absolute system safety.
 
-## 2. Phân biệt hiệu quả, sự tồn tại, tuân thủ và hiệu suất
+## 2. Distinguishing Effectiveness, Existence, Compliance, and Efficiency
 
-Những khái niệm dưới đây dễ bị đánh đồng:
+These concepts are easily conflated:
 
-| Khái niệm | Câu hỏi chính | Minh họa với phân quyền API |
+| Concept | Key Question | API Authorization Illustration |
 | --- | --- | --- |
-| **Control existence** – sự tồn tại | Có cơ chế hoặc quy trình được khai báo hay không? | Có Spring Security và lớp kiểm tra quyền |
-| **Control implementation** – triển khai | Cơ chế đã được cấu hình, tích hợp đúng phạm vi chưa? | Mọi đường đọc hóa đơn thực sự đi qua kiểm tra quyền |
-| **Control effectiveness** – hiệu quả | Cơ chế có đạt security objective trong điều kiện thực tế không? | Người dùng tenant A không nhận hóa đơn tenant B |
-| **Control compliance** – tuân thủ | Có đáp ứng yêu cầu policy/standard cụ thể không? | Các test và cấu hình đáp ứng điều khoản phân quyền đang hiệu lực |
-| **Control efficiency** – hiệu suất | Chi phí, nguồn lực hoặc độ trễ để vận hành control có hợp lý không? | Kiểm tra quyền không làm tăng độ trễ vượt giới hạn đã thống nhất |
-| **Assurance** – sự bảo đảm có căn cứ | Bằng chứng cho kết luận hiệu quả/tuân thủ có đủ, đáng tin và được kiểm tra phù hợp không? | Có test run, phiên bản, môi trường, coverage và reviewer |
+| **Control existence** | Is a mechanism or process declared? | Spring Security and permission-check classes exist |
+| **Control implementation** | Is the mechanism configured and integrated across the right scope? | Every invoice-read path actually invokes permission checks |
+| **Control effectiveness** | Does the mechanism meet the security objective under real conditions? | Tenant A users cannot obtain tenant B invoices |
+| **Control compliance** | Does it satisfy a specific policy/standard clause? | Tests and configs satisfy active authorization requirements |
+| **Control efficiency** | Are cost, resources, or latency to operate the control reasonable? | Permission checks do not push latency past agreed limits |
+| **Assurance** | Is evidence for effectiveness/compliance sufficient, trustworthy, and properly examined? | Test runs, versions, environments, coverage, and reviewers exist |
 
-Một control có thể **hiệu quả nhưng tốn kém**; cũng có thể **rất nhanh và rẻ nhưng không chặn được threat**. Hiệu suất không thể thay thế hiệu quả.
+A control can be **effective yet costly**; or **very fast and cheap yet fail to block the threat**. Efficiency cannot substitute for effectiveness.
 
-Tương tự, **tuân thủ một checklist** không tự bảo đảm đã giảm đầy đủ rủi ro. Nếu checklist chỉ yêu cầu “API có authentication”, ứng dụng có thể đạt điều khoản đó nhưng vẫn tồn tại lỗi **authorization cấp đối tượng**. Ngược lại, control có thể bảo vệ tốt về mặt kỹ thuật nhưng chưa được ghi nhận đúng bằng chứng mà quy định bắt buộc; khi đó cần phân biệt khoảng trống bằng chứng và khoảng trống thực thi.
+Similarly, **complying with a checklist** does not automatically guarantee sufficient risk reduction. If a checklist merely requires "APIs have authentication," an application can pass that item while still harboring **object-level authorization** flaws. Conversely, a control may protect well technically yet lack the exact evidence mandated by regulations; distinguish an evidence gap from an execution gap.
 
-## 3. Ba lớp đánh giá hiệu quả control
+## 3. Three Layers of Control Effectiveness Assessment
 
-### 3.1. Design effectiveness – hiệu quả về thiết kế
+### 3.1. Design Effectiveness
 
-Câu hỏi: **Nếu control được triển khai và vận hành đúng như thiết kế, nó có giải quyết được kịch bản rủi ro đã nêu không?**
+Question: **If the control is implemented and operated strictly as designed, will it resolve the stated risk scenario?**
 
-Cần xác minh:
+Must verify:
 
-1. **Mục tiêu:** rủi ro và tài sản cần bảo vệ đã được mô tả đủ cụ thể?
-2. **Cơ chế:** control tác động vào nguyên nhân, đường tấn công hoặc hậu quả như thế nào?
-3. **Điều kiện kích hoạt:** control xuất hiện ở đâu, khi nào; điều gì khiến nó bị bỏ qua?
-4. **Độ bao phủ dự kiến:** những người dùng, role, API, tenant, môi trường và luồng dữ liệu nào nằm trong phạm vi?
-5. **Failure mode:** khi identity provider, database, log sink hay cấu hình gặp lỗi thì control hành xử ra sao?
-6. **Phụ thuộc:** hiệu quả có đòi hỏi một control khác hoạt động trước?
-7. **Tiêu chí kiểm chứng:** có thể viết một bài kiểm tra cho security claim hay không?
+1. **Objective:** are the risk and protected assets specified concretely enough?
+2. **Mechanism:** how does the control act on root causes, attack paths, or consequences?
+3. **Activation conditions:** where and when does the control appear; what causes it to be skipped?
+4. **Intended coverage:** which users, roles, APIs, tenants, environments, and data flows lie in scope?
+5. **Failure mode:** when the identity provider, database, log sink, or config fails, how does the control behave?
+6. **Dependencies:** does effectiveness require another control to operate upstream?
+7. **Verification criteria:** can a test be written for the security claim?
 
-Ví dụ: thiết kế chỉ kiểm tra token đăng nhập chưa đủ để ngăn người dùng đọc hóa đơn của tenant khác. Cần **kiểm tra quyền trên tài nguyên**, không chỉ kiểm tra người gọi đã xác thực.
+Example: a design checking only login tokens cannot prevent users from reading another tenant's invoices. **Resource-level authorization** is needed, not merely checking whether the caller is authenticated.
 
-Bằng chứng về design effectiveness có thể gồm threat model, security requirements, sơ đồ luồng dữ liệu, design review và lý do lựa chọn control. **Chúng chưa chứng minh** code hoặc production thực thi đúng.
+Design effectiveness evidence may include threat models, security requirements, data-flow diagrams, design reviews, and control selection rationale. **They do not prove** code or production executes properly.
 
-### 3.2. Implementation effectiveness – triển khai đúng thiết kế
+### 3.2. Implementation Effectiveness
 
-Câu hỏi: **Control có thực sự được đưa vào từng điểm cần bảo vệ, với cấu hình và dữ liệu đầu vào đáng tin?**
+Question: **Has the control actually been placed at every point needing protection, with trusted configs and inputs?**
 
-Cần kiểm tra:
+Must inspect:
 
-- Mã nguồn, cấu hình và infrastructure-as-code tương ứng với bản build nào.
-- Control được kích hoạt trên đúng endpoint, job, message consumer, kênh quản trị và môi trường nào.
-- Dữ liệu dùng ra quyết định quyền lấy từ nguồn tin cậy hay từ tham số do client tự khai.
-- Có ngoại lệ, bypass, feature flag, tài khoản đặc biệt hoặc cấu hình fail-open không.
-- Quyền truy cập vào bản thân control có bị giới hạn không.
-- Thành phần dùng chung có trách nhiệm gì; từng ứng dụng phải tích hợp thêm những gì.
+- Which build corresponds to the source code, configs, and infrastructure-as-code.
+- On which endpoints, jobs, message consumers, admin channels, and environments the control is active.
+- Whether decision inputs come from trusted sources or client-asserted parameters.
+- Whether exceptions, bypasses, feature flags, special accounts, or fail-open configs exist.
+- Whether access to the control itself is restricted.
+- What shared components handle versus what each application must integrate.
 
-Ví dụ, nhóm đã có hàm **checkPermission()**, nhưng một endpoint export dùng truy vấn riêng không gọi hàm đó. Đây là **implementation gap**: thiết kế đúng chưa được áp dụng đầy đủ.
+Example: the team built **checkPermission()**, yet an export endpoint runs a separate query skipping it. This is an **implementation gap**: sound design was not applied completely.
 
-Bằng chứng thường gồm code review, test tích hợp, cấu hình triển khai, policy-as-code result, deployment record và inventory phạm vi. Một pull request đã merge **không tự chứng minh** bản sửa có mặt trong production.
+Evidence typically includes code reviews, integration tests, deployment configs, policy-as-code outputs, deployment records, and scope inventories. A merged pull request **does not prove** the fix is live in production.
 
-### 3.3. Operating effectiveness – vận hành có hiệu quả
+### 3.3. Operating Effectiveness
 
-Câu hỏi: **Khi chạy trong thực tế, control có hoạt động ổn định và đáp ứng mục tiêu qua khoảng thời gian đánh giá không?**
+Question: **When running in practice, does the control operate stably and meet objectives across the assessment period?**
 
-Cần xem:
+Must examine:
 
-- Có hoạt động mỗi khi điều kiện áp dụng xuất hiện không, hay chỉ trong một số trường hợp?
-- Có những lần control bị tắt, lỗi, cấu hình trôi lệch hoặc bị vượt qua?
-- Cảnh báo có được tiếp nhận và xử lý trong thời gian phù hợp không?
-- Bản sao lưu có khôi phục được, không chỉ tạo file thành công?
-- Những bằng chứng vận hành có còn phản ánh build/cấu hình hiện tại?
-- Control đã được kiểm tra lại sau thay đổi quan trọng chưa?
+- Does it operate every time applicable conditions occur, or only intermittently?
+- Were there periods where the control was disabled, broken, drifted, or bypassed?
+- Are alerts received and handled within target timeframes?
+- Can backups actually restore, beyond merely creating files?
+- Does operational evidence still reflect the current build/configuration?
+- Was the control re-verified after major changes?
 
-Ví dụ, một job quét quyền chạy đúng vào tuần trước nhưng bị tắt từ hôm qua. Kết quả tuần trước không đủ để kết luận control **đang vận hành** tại thời điểm hiện tại.
+Example: a permission-scanning job ran fine last week, yet was turned off yesterday. Last week's outcome cannot conclude the control **is operating** today.
 
-### 3.4. Không bỏ qua kết quả rủi ro
+### 3.4. Do Not Overlook Risk Outcomes
 
-Ba lớp trên trả lời các câu hỏi bổ sung nhau. Ngay cả khi control được thiết kế, triển khai và vận hành đúng, tổ chức vẫn cần hỏi: **control này có giảm rủi ro đến mức cần thiết, với những threat scenario và tài sản đã xác định không?**
+These three layers answer complementary questions. Even when a control is designed, implemented, and operated properly, ask: **does this control reduce risk to the required level against the defined threat scenarios and assets?**
 
-Một cơ chế giới hạn tốc độ có thể hoạt động đúng theo cấu hình, nhưng ngưỡng quá cao khiến nó không giảm đáng kể nguy cơ dò mật khẩu. Đây là ví dụ **control hoạt động đúng cấu hình nhưng thiết kế hoặc tiêu chí bảo vệ chưa đủ**.
+A rate limiter may run strictly as configured, yet a threshold set too high leaves password-guessing risk barely lowered. This is an example of **a control operating as configured while design or protection criteria fall short**.
 
-## 4. Chuẩn bị một đánh giá effectiveness có thể kiểm chứng
+## 4. Preparing a Verifiable Effectiveness Assessment
 
-### 4.1. Bắt đầu bằng risk scenario, không bắt đầu bằng tên công cụ
+### 4.1. Start from Risk Scenarios, Not Tool Names
 
-Một đánh giá hiệu quả cần làm rõ:
+An effectiveness evaluation must clarify:
 
-- **Asset:** hóa đơn, tài khoản, dữ liệu cá nhân, khóa ký, dịch vụ cốt lõi...
-- **Threat event:** hành vi hoặc sự kiện nào có thể gây hại?
-- **Exposure và vulnerability:** điều kiện nào khiến sự kiện có thể ảnh hưởng tài sản?
-- **Security objective:** control cần ngăn, phát hiện, giới hạn hay phục hồi điều gì?
-- **Control ID / owner:** ai chịu trách nhiệm hiệu quả trong phạm vi xác định?
-- **Requirement:** policy/standard phiên bản nào xác lập điều bắt buộc?
-- **Assessment scope:** service, endpoint, user role, tenant, environment, build và thời gian nào?
-- **Evidence:** kết quả nào có thể hỗ trợ hoặc bác bỏ security claim?
+- **Asset:** invoices, accounts, personal data, signing keys, core services, etc.
+- **Threat event:** which behavior or event could cause harm?
+- **Exposure and vulnerability:** what conditions let the event affect the asset?
+- **Security objective:** what must the control prevent, detect, limit, or recover?
+- **Control ID / owner:** who is accountable for effectiveness within defined scope?
+- **Requirement:** which policy/standard version sets mandatory rules?
+- **Assessment scope:** which service, endpoint, user role, tenant, environment, build, and timeframe?
+- **Evidence:** what results can support or refute the security claim?
 
-Ví dụ, **“Chúng ta có RBAC”** không đủ làm security claim. Tuyên bố kiểm chứng được là:
+For instance, **"We have RBAC"** is not a sufficient security claim. A verifiable statement is:
 
-> “Trong production, mọi yêu cầu đọc hóa đơn của tenant khác phải bị từ chối hoặc không trả nội dung ngoài quyền; cùng quy tắc áp dụng cho đường đọc từng hóa đơn, liệt kê và xuất dữ liệu.”
+> "In production, any request to read another tenant's invoice must be denied or return no unauthorized contents; the same rule applies across single-invoice reads, list views, and data exports."
 
-Đây là claim cụ thể hơn, cho phép thiết kế kiểm thử dương, kiểm thử âm và kiểm tra độ bao phủ.
+This is a concrete claim enabling positive testing, negative testing, and coverage verification.
 
-### 4.2. Định nghĩa tiêu chí thành công trước khi chạy kiểm tra
+### 4.2. Define Success Criteria Before Running Checks
 
-Một control nên có **acceptance criteria** và các điều kiện thất bại tương ứng. Ví dụ:
+A control should carry **acceptance criteria** and matching failure conditions. Example:
 
-| Nhóm tiêu chí | Ví dụ đối với object authorization |
+| Criterion Group | Object Authorization Example |
 | --- | --- |
-| **Functional positive** | Chủ thể có quyền được truy cập đúng tài nguyên |
-| **Functional negative** | Chủ thể không có quyền không nhận nội dung tài nguyên |
-| **Boundary coverage** | Mọi đường API, export, batch và service-to-service thuộc phạm vi đều được bảo vệ |
-| **Failure behavior** | Khi không xác định được danh tính/quyền đáng tin, mặc định từ chối theo chính sách |
-| **Configuration** | Không tồn tại bypass không được phê duyệt |
-| **Operational** | Phát hiện quyền sai được ghi nhận, xử lý và retest |
-| **Evidence quality** | Kết quả có build, môi trường, kịch bản, timestamp, reviewer và liên kết requirement |
+| **Functional positive** | Authorized subject accesses exact target resource |
+| **Functional negative** | Unauthorized subject receives no resource content |
+| **Boundary coverage** | All in-scope API, export, batch, and service-to-service paths are protected |
+| **Failure behavior** | When trusted identity/permissions cannot be determined, deny by default per policy |
+| **Configuration** | No unapproved bypasses exist |
+| **Operational** | Wrong-permission findings are logged, remediated, and retested |
+| **Evidence quality** | Results record build, environment, scenario, timestamp, reviewer, and requirement links |
 
-Đối với control phát hiện, tiêu chí khác: sự kiện phải được thu nhận, cảnh báo đủ chính xác, định tuyến đúng người, và hành động phản ứng phải diễn ra trong khung thời gian đã xác định.
+For detective controls, criteria differ: events must be captured, alerts sufficiently accurate, routed to the right people, and response actions executed within defined timeframes.
 
-Đối với control phục hồi, tiêu chí có thể gồm **RTO** (thời gian phục hồi mục tiêu), **RPO** (điểm phục hồi mục tiêu), độ toàn vẹn dữ liệu sau restore và khả năng thực hiện diễn tập bằng tài liệu hiện hành.
+For recovery controls, criteria may include **RTO** (recovery time objective), **RPO** (recovery point objective), post-restore data integrity, and ability to execute drills using current docs.
 
-Tiêu chí phải được phê duyệt theo chuẩn và mức rủi ro của tổ chức; **không tự chọn những ngưỡng dễ đạt rồi kết luận control hiệu quả**.
+Criteria must be approved per organizational standards and risk levels; **never pick easy-to-pass thresholds just to conclude effectiveness**.
 
-## 5. Quy trình đánh giá control effectiveness từ đầu đến cuối
+## 5. End-to-End Control Effectiveness Assessment Process
 
-### Bước 1. Xác định phạm vi và điều kiện áp dụng
+### Step 1. Define Scope and Applicability Conditions
 
-Ghi rõ **control ID, phiên bản requirement/standard, tài sản, dịch vụ, môi trường và kỳ đánh giá**.
+Specify **control ID, requirement/standard version, assets, services, environments, and assessment period**.
 
-Ví dụ:
+Example:
 
-- Control: **AUTHZ-INVOICE-01** – phân quyền truy cập hóa đơn.
-- Requirement: mỗi yêu cầu phải kiểm tra quyền trên hóa đơn được truy cập.
-- Phạm vi: **Billing API**, phiên bản build được đánh giá, production và pre-production tương ứng.
-- Đường vào: **GET /api/invoices/{id}**, các truy vấn danh sách, endpoint export, tác vụ nền liên quan.
-- Chủ sở hữu: control owner của Billing API; risk owner của sản phẩm nhận kết luận rủi ro.
+- Control: **AUTHZ-INVOICE-01** – invoice access authorization.
+- Requirement: every request must verify permissions on the accessed invoice.
+- Scope: **Billing API**, target build under review, production and matching pre-production.
+- Entry points: **GET /api/invoices/{id}**, list queries, export endpoints, related background tasks.
+- Ownership: Billing API control owner; product risk owner receiving risk conclusions.
 
-Nếu chỉ thử endpoint GET, cần ghi rõ những đường chưa thử; không báo cáo “toàn bộ Billing API đạt”.
+If only the GET endpoint was tested, explicitly note untested paths; never report "entire Billing API passes."
 
-### Bước 2. Rà soát hiệu quả thiết kế
+### Step 2. Review Design Effectiveness
 
-Dùng threat modeling, yêu cầu, sơ đồ dữ liệu và review thiết kế để hỏi **cơ chế có đủ giảm đúng rủi ro không**.
+Use threat modeling, requirements, data diagrams, and design reviews to ask **whether the mechanism sufficiently reduces the exact risk**.
 
-Ví dụ với hóa đơn:
+Invoice example:
 
-- Có kiểm tra danh tính và phạm vi tenant ở tầng nghiệp vụ/dữ liệu không?
-- Có hỗ trợ trường hợp được ủy quyền hợp lệ theo policy không?
-- Khi không lấy được quyền, có trả dữ liệu không?
-- Có điểm nào dùng tài khoản service chung với đặc quyền rộng hơn cần thiết?
-- Có luồng export/worker bỏ qua chính sách quyền của API không?
+- Are identity and tenant scope checked at the business/data layer?
+- Are valid delegated authorizations supported per policy?
+- When permissions cannot be fetched, is data withheld?
+- Do any points use shared service accounts with broader privileges than needed?
+- Do export/worker flows bypass API permission policies?
 
-Ghi những giả định chưa xác minh. Đặc biệt, **authentication** và **authorization** là hai vấn đề khác nhau: token đúng chữ ký không chứng minh quyền trên hóa đơn.
+Record unverified assumptions. Specifically, **authentication** and **authorization** are separate problems: a validly signed token does not prove permission on an invoice.
 
-### Bước 3. Kiểm tra triển khai và độ bao phủ
+### Step 3. Verify Implementation and Coverage
 
-Đối chiếu thiết kế với code, cấu hình, endpoint inventory, bản triển khai và quyền runtime. Có thể sử dụng review và test tự động, nhưng phải kiểm tra:
+Compare design against code, configs, endpoint inventories, deployments, and runtime privileges. Automated reviews and tests help, yet inspect:
 
-1. Control có được gọi ở từng điểm cần bảo vệ?
-2. Danh tính/quyền dùng để quyết định có nguồn đáng tin?
-3. Có bypass, route không được bảo vệ, cấu hình khác giữa môi trường?
-4. Nhóm có kiểm tra trường hợp bị từ chối, chứ không chỉ trường hợp được phép?
-5. Có test cho dữ liệu hỗn hợp và các trường hợp ngoại lệ theo policy?
+1. Is the control invoked at every point needing protection?
+2. Do identities/permissions driving decisions come from trusted sources?
+3. Are there bypasses, unprotected routes, or cross-environment config differences?
+4. Did the team test denial cases, not just permitted cases?
+5. Are there tests for mixed data and policy-defined exceptions?
 
-Một tiêu chí về **coverage** cần có **mẫu số rõ**. Ví dụ “18/20 đường truy cập hóa đơn được xác minh” cho biết còn hai đường chưa chứng minh; nó không có nghĩa control hiệu quả 90% theo mọi nghĩa.
+A **coverage** criterion needs an **explicit denominator**. Saying "18/20 invoice access paths verified" flags two unproven paths; it does not mean the control is 90% effective in every sense.
 
-### Bước 4. Kiểm thử hành vi và kịch bản thất bại
+### Step 4. Test Behavior and Failure Scenarios
 
-Kết hợp một hoặc nhiều cách kiểm tra phù hợp:
+Combine one or more suitable testing techniques:
 
-| Kỹ thuật | Phù hợp để chứng minh | Điều cần giới hạn |
+| Technique | Suitable to Prove | Limitations to Note |
 | --- | --- | --- |
-| Review thiết kế | Tính phù hợp của logic control với threat | Không khẳng định phiên bản chạy đúng |
-| Unit/integration test | Quyết định của control ở các tình huống đã mô phỏng | Fixture/mock có thể khác tích hợp thực tế |
-| End-to-end/security test | Hành vi qua các thành phần đã triển khai trong môi trường kiểm thử | Cấu hình production có thể khác |
-| Penetration test được phép | Khả năng khai thác những đường cụ thể trong phạm vi | Không bảo đảm tìm mọi đường tấn công |
-| Configuration/policy-as-code check | Sự hiện diện và độ đúng của cấu hình kiểm soát | Rule có thể chưa kiểm tra hiệu quả nghiệp vụ |
-| Failover/restore exercise | Khả năng phục hồi thực tế theo kịch bản | Không bao phủ mọi loại lỗi/hạ tầng |
-| Alert simulation/tabletop | Cảnh báo, phân luồng và phối hợp xử lý | Diễn tập không đồng nghĩa đáp ứng mọi sự cố thật |
-| Audit độc lập | Kiểm tra căn cứ và kết luận trong phạm vi được giao | Không tự mở rộng sang hệ thống/kỳ chưa đánh giá |
+| Design review | Alignment of control logic with threats | Does not confirm the running build works |
+| Unit/integration tests | Control decisions in simulated scenarios | Fixtures/mocks may diverge from real integrations |
+| End-to-end/security tests | Behavior across deployed components in test environment | Production config may differ |
+| Authorized penetration tests | Exploitability of specific paths in scope | Does not guarantee finding all attack paths |
+| Configuration/policy-as-code checks | Presence and accuracy of control configs | Rules may miss business-logic effectiveness |
+| Failover/restore exercises | Real recovery capability per scenario | Does not cover every infrastructure fault type |
+| Alert simulations/tabletops | Alerting, routing, and response coordination | Drills do not guarantee handling all real incidents |
+| Independent audits | Verifying basis and conclusions in assigned scope | Does not extend to unassessed systems/periods |
 
-Nên có **negative tests** và **failure-mode tests**, ví dụ truy cập sai quyền, token sai phạm vi, nguồn nhận diện lỗi, cấu hình thiếu rule, log sink không sẵn sàng hoặc backup hỏng. Kiểm tra thất bại phải được thiết kế để tránh ảnh hưởng đến dữ liệu và người dùng thật.
+Include **negative tests** and **failure-mode tests**, such as wrong-permission access, out-of-scope tokens, failed identity sources, missing config rules, unavailable log sinks, or corrupted backups. Fault tests must be designed to protect real data and users.
 
-### Bước 5. Kiểm tra operating effectiveness trong một khoảng thời gian
+### Step 5. Examine Operating Effectiveness Over Time
 
-Đánh giá bằng chứng vận hành như:
+Evaluate operational evidence such as:
 
-- Nhật ký thay đổi, cấu hình runtime, dấu hiệu drift, uptime của công cụ.
-- Kết quả chạy định kỳ của test/check và tần suất lỗi.
-- Các cảnh báo được nhận, phân loại, phản ứng và xử lý.
-- Danh sách quyền, tài khoản đặc quyền, ngoại lệ và phê duyệt phát sinh.
-- Kết quả diễn tập khôi phục và khả năng đáp ứng RTO/RPO.
-- Sự cố/near-miss và hành động khắc phục nguyên nhân gốc.
-- Các thay đổi code/role/dependency buộc control phải đánh giá lại.
+- Change logs, runtime configurations, drift indicators, tool uptime.
+- Periodic test/check runs and error rates.
+- Received, triaged, responded-to, and resolved alerts.
+- Permission lists, privileged accounts, exceptions, and granted approvals.
+- Recovery drill results and RTO/RPO attainment.
+- Incidents/near-misses and root-cause corrective actions.
+- Code/role/dependency changes requiring control reassessment.
 
-Thời gian quan sát phải đủ theo **cách control hoạt động**. Một control chạy mỗi ngày cần xem tính nhất quán trong kỳ; control hoạt động theo sự kiện cần có bằng chứng cho những lần kích hoạt trong mẫu. Nếu **chưa có sự kiện thật**, có thể dùng kiểm thử/diễn tập trong giới hạn phù hợp và nêu rõ điều chưa quan sát được.
+Observation windows must match **how the control operates**. A daily control needs consistency checks over the period; event-driven controls need evidence for sampled triggers. If **no real events occurred**, controlled tests/drills may be used while clearly stating unobserved gaps.
 
-### Bước 6. Đánh giá chất lượng bằng chứng và lấy mẫu
+### Step 6. Evaluate Evidence Quality and Sampling
 
-Không chỉ nhìn PASS/FAIL. Đánh giá:
+Look beyond PASS/FAIL. Evaluate:
 
-- **Relevance:** bằng chứng có trả lời đúng security claim?
-- **Completeness/coverage:** những system, role, luồng dữ liệu và trường hợp quan trọng được bao phủ?
-- **Accuracy/integrity:** dữ liệu và báo cáo có chính xác, bị sửa hoặc thiếu không?
-- **Freshness:** có còn đúng phiên bản, môi trường và khoảng thời gian đang xét?
-- **Repeatability:** có thể xác minh hoặc tái chạy theo điều kiện được ghi?
-- **Independence:** người đánh giá có đủ độc lập theo độ trọng yếu của control?
-- **Security of evidence:** có bảo vệ dữ liệu nhạy cảm và phân quyền truy cập hồ sơ?
+- **Relevance:** does evidence answer the exact security claim?
+- **Completeness/coverage:** are critical systems, roles, data flows, and edge cases covered?
+- **Accuracy/integrity:** are data and reports accurate, untampered, and complete?
+- **Freshness:** do they still reflect the exact version, environment, and timeframe?
+- **Repeatability:** can they be verified or re-run under recorded conditions?
+- **Independence:** is the evaluator sufficiently independent given control criticality?
+- **Security of evidence:** are sensitive data and record-access permissions protected?
 
-Nếu dùng **sampling (lấy mẫu)**, phải nêu rõ **population** (tổng thể), quy tắc chọn mẫu, số mẫu, kỳ quan sát, trường hợp bị loại trừ và lỗi tìm thấy. Ví dụ, kiểm tra 20/200 lần cấp quyền không chứng minh 180 lần còn lại đều đúng. Có thể sử dụng mẫu theo rủi ro, ngoại lệ, hệ thống thay đổi và trường hợp bất thường; không tự gọi kết quả của mẫu nhỏ là đại diện thống kê nếu chưa có thiết kế lấy mẫu thích hợp.
+When using **sampling**, specify **population**, selection rules, sample count, observation window, exclusions, and errors found. For instance, inspecting 20/200 privilege grants does not prove the remaining 180 are right. Sampling may target risks, exceptions, changed systems, and anomalies; never label a small sample statistically representative without proper sampling design.
 
-### Bước 7. Đưa ra kết luận theo phạm vi
+### Step 7. Conclude Within Scope
 
-Một thang trạng thái hữu ích:
+A useful status scale:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| **Effective in assessed scope** | Thiết kế và hoạt động đáp ứng tiêu chí trong phạm vi/kỳ được đánh giá, bằng chứng đủ phù hợp |
-| **Partially effective** | Một phần đạt; còn đường, điều kiện hoặc thời gian không được bảo vệ/kiểm chứng đầy đủ |
-| **Ineffective** | Có bằng chứng control không đạt mục tiêu hoặc thất bại ở kịch bản quan trọng |
-| **Not assessed / Insufficient evidence** | Chưa có đủ cơ sở kết luận, cần đánh giá bổ sung |
-| **Not applicable** | Có căn cứ về việc control không áp dụng trong phạm vi xác định |
+| **Effective in assessed scope** | Design and operation meet criteria within assessed scope/period, backed by adequate evidence |
+| **Partially effective** | Partially met; remaining paths, conditions, or timeframes lack full protection/verification |
+| **Ineffective** | Evidence shows the control fails its objective or breaks on critical scenarios |
+| **Not assessed / Insufficient evidence** | Insufficient basis to conclude; additional assessment needed |
+| **Not applicable** | Justified basis that the control does not apply within defined scope |
 
-**Insufficient evidence không đồng nghĩa Ineffective hoặc Effective**. Một control có thể đang hoạt động nhưng chưa được kiểm tra đủ; ngược lại, nhiều test PASS vẫn có thể bỏ sót failure mode nghiêm trọng.
+**Insufficient evidence does not mean Ineffective or Effective.** A control might be working yet undertested; conversely, many passing tests can still overlook severe failure modes.
 
-Kết luận cần đi kèm **confidence** và các giả định: “Đạt với mức tin cậy phù hợp trên các endpoint và build được kiểm tra; các đường export và job nền chưa được đánh giá” là cách diễn đạt trung thực hơn “Đã an toàn”.
+Conclusions must include **confidence** and assumptions: "Effective with appropriate confidence across tested endpoints and builds; export paths and background jobs remain unassessed" is far more honest than "Secure."
 
-### Bước 8. Ghi phát hiện, khắc phục và retest
+### Step 8. Record Findings, Remediate, and Retest
 
-Khi có gap:
+When gaps appear:
 
-1. Xác nhận **điểm sai** và phân loại **design gap, implementation gap, operating gap hay evidence gap**.
-2. Đánh giá mức phơi nhiễm, tác động và rủi ro với risk owner.
-3. Giao action owner, hạn, tiêu chí đóng và người review.
-4. Áp dụng control bù trừ/giảm thiểu tạm thời nếu cần và trong thẩm quyền.
-5. Triển khai sửa, bổ sung kiểm thử và bảo đảm đúng phiên bản/môi trường.
-6. **Retest:** xác minh kịch bản sai đã được xử lý, kiểm tra hồi quy và các đường tương tự.
-7. Cập nhật control register, risk register, hồ sơ assurance và bằng chứng liên quan.
+1. Confirm the **defect** and classify **design gap, implementation gap, operating gap, or evidence gap**.
+2. Assess exposure, impact, and risk with the risk owner.
+3. Assign action owner, due date, closure criteria, and reviewer.
+4. Apply temporary compensating/mitigating controls if needed and authorized.
+5. Deploy fixes, add tests, and confirm exact version/environment.
+6. **Retest:** confirm the flawed scenario is fixed, check regressions and similar paths.
+7. Update control registers, risk registers, assurance records, and linked evidence.
 
-Một PR đã merge, ticket đổi trạng thái “Done” hoặc một lần restart hệ thống **không đủ bằng chứng** rằng control đã hoạt động hiệu quả sau sửa.
+A merged PR, a ticket moved to "Done," or a system restart **is insufficient evidence** that a control works effectively post-fix.
 
-### Bước 9. Tái đánh giá khi thay đổi hoặc đến kỳ
+### Step 9. Reassess on Change or Schedule
 
-Kết quả effectiveness **có thời hạn và điều kiện**. Kích hoạt đánh giá lại khi:
+Effectiveness outcomes carry **expiration and conditions**. Trigger reassessment when:
 
-- Thêm endpoint, role, tenant, quyền truy cập hoặc luồng dữ liệu.
-- Nâng cấp framework, thư viện, cấu hình gateway, IdP hay hạ tầng.
-- Thay đổi standard/policy hoặc mức chấp nhận rủi ro.
-- Có phát hiện audit, pentest, incident hoặc threat intelligence liên quan.
-- Control owner/nhà cung cấp thay đổi hoặc xuất hiện cấu hình drift.
-- Đến kỳ kiểm tra dựa trên rủi ro.
+- Adding endpoints, roles, tenants, permissions, or data flows.
+- Upgrading frameworks, libraries, gateway configs, IdPs, or infrastructure.
+- Changing standards/policies or risk acceptance levels.
+- Relevant audit, pentest, incident, or threat-intel findings emerge.
+- Control owners/vendors change or config drift occurs.
+- Risk-based periodic reviews come due.
 
-Không mặc định kết quả từ một lần đánh giá có giá trị vĩnh viễn.
+Never assume a single assessment remains valid forever.
 
-## 6. Chuỗi assurance: từ yêu cầu đến kết luận hiệu quả
+## 6. Assurance Chain: From Requirement to Effectiveness Conclusion
 
 ~~~mermaid
 flowchart TD
-    A["Risk scenario và security objective"] --> B["Requirement và security claim"]
-    B --> C["Thiết kế security control có owner"]
+    A["Risk scenario and security objective"] --> B["Requirement and security claim"]
+    B --> C["Design security control with owner"]
     C --> D["Review design effectiveness"]
-    D --> E["Xác minh implementation và coverage"]
-    E --> F["Kiểm thử hành vi và theo dõi vận hành"]
-    F --> G["Đánh giá chất lượng evidence"]
-    G --> H{"Có đủ bằng chứng và đạt tiêu chí?"}
-    H -- "Thiếu bằng chứng" --> I["Bổ sung kiểm tra; nêu giới hạn"]
+    D --> E["Verify implementation and coverage"]
+    E --> F["Test behavior and monitor operations"]
+    F --> G["Evaluate evidence quality"]
+    G --> H{"Sufficient evidence and criteria met?"}
+    H -- "Missing evidence" --> I["Add checks; state limitations"]
     I --> F
-    H -- "Không đạt" --> J["Ghi finding, đánh giá risk, khắc phục"]
-    J --> K["Retest trên bản và môi trường phù hợp"]
+    H -- "Failed" --> J["Log finding, assess risk, remediate"]
+    J --> K["Retest on right build and environment"]
     K --> F
-    H -- "Đạt trong phạm vi" --> L["Kết luận effectiveness + confidence"]
-    L --> M["Đánh giá residual risk; theo dõi thay đổi"]
+    H -- "Met in scope" --> L["Conclude effectiveness + confidence"]
+    L --> M["Assess residual risk; monitor changes"]
     M --> A
 ~~~
 
-Với nguy cơ nghiêm trọng đang hiện diện, nhánh **thiếu bằng chứng** không có nghĩa chờ yên; cần xem xét giảm thiểu hoặc chuyển cấp phù hợp trong khi tiếp tục xác minh.
+When severe active hazards exist, taking the **missing evidence** branch does not mean waiting idly; consider exposure reduction or escalation while verification continues.
 
-## 7. Ví dụ chuyên sâu: đo hiệu quả phân quyền đa tenant ở Java/Spring Boot
+## 7. Deep Dive Example: Measuring Multi-Tenant Authorization Effectiveness in Java/Spring Boot
 
-### 7.1. Bối cảnh và threat scenario
+### 7.1. Context and Threat Scenario
 
-Giả sử một ứng dụng SaaS có **Billing API** viết bằng **Java/Spring Boot**. Mỗi hóa đơn thuộc một tenant. User của tenant A không được đọc hóa đơn của tenant B, trừ trường hợp ủy quyền đặc biệt đã được định nghĩa và kiểm soát theo policy.
+Suppose a SaaS application features a **Billing API** written in **Java/Spring Boot**. Each invoice belongs to one tenant. Tenant A users must not read tenant B invoices unless explicitly authorized and controlled under delegation policy.
 
-Endpoint minh họa:
+Illustrative endpoint:
 
 ~~~http
 GET /api/invoices/8b21...
-Authorization: Bearer <token-cua-tenant-A>
+Authorization: Bearer <tenant-A-token>
 ~~~
 
-**Threat scenario:** một người dùng có token hợp lệ thay ID hóa đơn để thử đọc hóa đơn tenant khác. Nếu API chỉ xác thực token mà không kiểm tra quyền cấp tài nguyên, dữ liệu nhạy cảm có thể bị tiết lộ.
+**Threat scenario:** a user with a valid token swaps invoice IDs to try reading another tenant's invoices. If the API checks token validity without checking resource-level permissions, sensitive data can leak.
 
-**Control objective:** chỉ trả dữ liệu hóa đơn cho danh tính có quyền hợp lệ trên hóa đơn đó.
+**Control objective:** return invoice data only to identities holding valid permission on that invoice.
 
-**Security claim:** yêu cầu từ tenant A tới hóa đơn của B không tiết lộ nội dung hóa đơn B trên mọi đường đọc thuộc phạm vi, kể cả endpoint chi tiết, danh sách và export.
+**Security claim:** requests from tenant A for tenant B invoices disclose no B invoice content across all in-scope read paths, including detail, list, and export endpoints.
 
-### 7.2. Thiết kế control
+### 7.2. Control Design
 
-Một cách minh họa ở tầng dữ liệu là truy vấn đồng thời theo **invoice ID và tenant ID đã được xác minh**:
+One illustrative approach at the data layer queries simultaneously by **invoice ID and verified tenant ID**:
 
 ~~~java
 @Service
@@ -323,8 +323,8 @@ public class InvoiceReadService {
 
     @Transactional(readOnly = true)
     public InvoiceView read(UUID invoiceId) {
-        // Tenant ID phai duoc suy ra tu security context da xac minh,
-        // khong doc tu tham so request do client tu cung cap.
+        // Tenant ID must be derived from a verified security context,
+        // never read from client-supplied request parameters.
         UUID tenantId = currentTenant.requireVerifiedTenantId();
 
         return repository.findByIdAndTenantId(invoiceId, tenantId)
@@ -335,27 +335,27 @@ public class InvoiceReadService {
 }
 ~~~
 
-Đây là **trích đoạn thiết kế**, không phải ứng dụng có thể chạy độc lập. Các kiểu **InvoiceRepository**, **CurrentTenant** và **InvoiceView** cần được triển khai. **CurrentTenant** phải lấy tenant đã được xác thực và kiểm tra quan hệ của principal với tenant; không tin tenant ID do client tự gửi qua URL/header. Nếu có đa vai trò, delegation hoặc support admin, chính sách đặc biệt cần được thiết kế và thử riêng.
+This is a **design excerpt**, not a standalone runnable app. Types **InvoiceRepository**, **CurrentTenant**, and **InvoiceView** must be implemented. **CurrentTenant** must obtain the authenticated tenant and verify the principal's relationship to it; never trust client-sent tenant IDs in URLs/headers. If multi-role, delegation, or support admin exists, special policies must be designed and tested separately.
 
-Trong ví dụ, trả **404** có thể tránh tiết lộ sự tồn tại của hóa đơn; **403 hay 404** tùy chính sách API. Dù dùng mã nào, dữ liệu trái quyền không được trả về.
+In the example, returning **404** avoids revealing an invoice's existence; **403 vs. 404** depends on API policy. Either way, unauthorized data must never be returned.
 
-### 7.3. Kiểm thử hiệu quả: không chỉ kiểm tra trường hợp đúng
+### 7.3. Effectiveness Testing: Beyond Testing the Happy Path
 
-Ma trận đánh giá có thể bao gồm:
+An evaluation matrix may cover:
 
-| Test case | Kết quả kỳ vọng | Điều được chứng minh/giới hạn |
+| Test Case | Expected Outcome | What Is Proven / Limitations |
 | --- | --- | --- |
-| A đọc hóa đơn A | Trả đúng hóa đơn, đúng quyền | Control không chặn nhầm sử dụng hợp lệ |
-| A đọc hóa đơn B | Từ chối và không trả nội dung B | Kiểm tra âm về cô lập tenant |
-| Request thiếu/sai token | Từ chối theo chính sách xác thực | Kiểm tra đường chưa xác thực |
-| Principal không có tenant hợp lệ | Không cấp quyền hoặc tự chọn tenant tùy tiện | Kiểm tra fail-closed khi thiếu context |
-| A thay ID, page, filter | Không trả bất kỳ hóa đơn trái quyền nào | Giảm nguy cơ bypass qua biến thể request |
-| A export tập kết quả chứa dữ liệu A và B | Chỉ xuất hóa đơn được phép | Kiểm tra luồng tổng hợp/batch riêng |
-| Role admin được ủy quyền | Chỉ truy cập theo phạm vi ủy quyền | Kiểm tra chính sách quyền đặc biệt |
-| Role hoặc quyền bị thu hồi | Không tiếp tục cấp quyền sai sau mốc hiệu lực theo chính sách | Kiểm tra thay đổi quyền |
-| Endpoint API mới | Cùng quy tắc phân quyền được áp dụng | Kiểm tra độ bao phủ khi thay đổi |
+| A reads invoice A | Returns exact invoice, right rights | Control does not wrongly block valid usage |
+| A reads invoice B | Denied and returns no B content | Negative test for tenant isolation |
+| Missing/invalid token request | Denied per auth policy | Tests unauthenticated path |
+| Principal lacks valid tenant | Does not grant access or pick arbitrary tenant | Tests fail-closed when context missing |
+| A modifies IDs, pagination, filters | Returns zero unauthorized invoices | Reduces bypass via request variations |
+| A exports dataset holding A and B data | Exports only permitted invoices | Separately tests aggregation/batch flows |
+| Delegated admin role | Accesses only within delegated scope | Tests special-privilege policy |
+| Role or permission revoked | Stops granting access past effective policy cutoff | Tests permission changes |
+| New API endpoint | Identical authorization rules applied | Tests coverage on change |
 
-Một integration test với Spring Security Test có thể mô phỏng request mang claim tenant A:
+An integration test with Spring Security Test can simulate a request carrying a tenant A claim:
 
 ~~~java
 @Test
@@ -369,118 +369,118 @@ void tenantACannotReadTenantBInvoice() throws Exception {
 }
 ~~~
 
-Test này **chỉ minh họa ý định**. Dự án cần cấu hình **MockMvc**, Spring Security Test, fixture **invoiceOwnedByB**, **tenantAId** và cơ chế mapping giữa token đã xác thực và CurrentTenant. Kiểm thử với token giả lập trong MockMvc **không thay thế** kiểm chứng chữ ký, issuer, audience và quy trình xác thực JWT trong môi trường tích hợp thực tế. Cần kiểm tra thêm **body không rò rỉ dữ liệu**, các đường truy cập tương tự, và chính sách 403/404 được phê duyệt.
+This test **illustrates intent only**. The project needs **MockMvc**, Spring Security Test, fixtures **invoiceOwnedByB** and **tenantAId**, and mapping between verified tokens and `CurrentTenant`. Testing with mocked tokens in MockMvc **does not replace** verifying JWT signatures, issuers, audiences, and real integration authentication flows. Also verify **the body leaks no data**, similar access paths, and approved 403/404 policies.
 
-### 7.4. Từ kết quả test đến bằng chứng assurance
+### 7.4. From Test Outcomes to Assurance Evidence
 
-Giả sử test trên build trước phát hành đã PASS. Control owner cần bảo đảm báo cáo có:
+Suppose tests on the pre-release build PASS. The control owner must ensure reports contain:
 
-- Control ID và requirement version.
-- Build/commit, cấu hình, môi trường và ngày chạy.
-- Scenario: A đọc A, A đọc B, export A/B, role và trạng thái thiếu identity.
-- Kết quả, log/test report có thể tái kiểm tra, đã bảo vệ dữ liệu thử nghiệm.
-- Người/công cụ thực hiện, reviewer, độ bao phủ và giới hạn.
-- Liên kết phát hiện/retest nếu từng có lỗi.
+- Control ID and requirement version.
+- Build/commit, configuration, environment, and run date.
+- Scenarios: A reads A, A reads B, A/B exports, roles, and missing-identity states.
+- Re-verifiable results, logs/test reports with sanitized test data.
+- Executing person/tool, reviewer, coverage, and limitations.
+- Links to findings/retests if bugs existed previously.
 
-Nếu chỉ có test cho **GET /api/invoices/{id}**, kết luận phù hợp là:
+If tests cover only **GET /api/invoices/{id}**, an appropriate conclusion is:
 
-> “Control phân quyền cấp hóa đơn hoạt động đạt các ca được kiểm tra trên endpoint chi tiết và build tương ứng; chưa đủ bằng chứng cho endpoint export và batch job.”
+> "Invoice-level authorization control operates satisfactorily across tested cases on the detail endpoint and matching build; insufficient evidence exists for export endpoints and batch jobs."
 
-**Không được ghi** “phân quyền của toàn bộ Billing API đã đạt” khi còn các đường truy cập chưa đánh giá.
+**Never state** "authorization across the entire Billing API passed" while unassessed access paths remain.
 
-### 7.5. Một control đang chạy có thể mất hiệu quả sau thay đổi
+### 7.5. A Running Control Can Lose Effectiveness After Changes
 
-Giả sử nhóm bổ sung **GET /api/invoices/export** với truy vấn riêng. Control ở read() vẫn đúng, nhưng endpoint export không lọc tenant. Hậu quả:
+Suppose the team adds **GET /api/invoices/export** with a custom query. The control in `read()` remains right, yet the export endpoint omits tenant filtering. Consequences:
 
-- **Design effectiveness của control tổng thể:** thiết kế phạm vi chưa bao phủ tất cả đường đọc, nếu export bị bỏ sót trong security requirement.
-- **Implementation effectiveness:** có implementation gap nếu yêu cầu đã bao gồm export nhưng code chưa thực thi.
-- **Operating effectiveness:** có bằng chứng thất bại nếu test hoặc quan sát cho thấy export trả dữ liệu trái quyền.
-- **Assurance conclusion:** không được dùng kết quả PASS của read() để khẳng định toàn bộ phạm vi đã đạt.
+- **Overall control design effectiveness:** scope design failed to cover all read paths if export was missed in security requirements.
+- **Implementation effectiveness:** implementation gap exists if requirements covered export yet code skipped it.
+- **Operating effectiveness:** failure evidence exists if tests or observations show export returning unauthorized data.
+- **Assurance conclusion:** passing results on `read()` cannot assert the full scope passes.
 
-Action owner sửa export, thêm test tập dữ liệu hỗn hợp, kiểm tra các đường tương đương, triển khai và **retest**. Risk owner xử lý residual risk theo quyền; control owner điều phối bằng chứng và giám sát.
+The action owner fixes export, adds mixed-dataset tests, checks equivalent paths, deploys, and **retests**. The risk owner treats residual risk per authority; the control owner coordinates evidence and monitoring.
 
-## 8. Một ví dụ khác: hiệu quả của control phát hiện
+## 8. Another Example: Effectiveness of a Detective Control
 
-Giả sử mục tiêu là **phát hiện hành vi thử đăng nhập sai lặp lại trên tài khoản quản trị**. Tổ chức đã triển khai một rule cảnh báo khi có nhiều lần xác thực thất bại. Để đánh giá hiệu quả cần xét nhiều lớp:
+Suppose the objective is **detecting repeated failed login attempts on admin accounts**. The organization deployed an alert rule on bursts of failed authentications. Evaluating effectiveness requires checking multiple layers:
 
-| Lớp | Câu hỏi | Bằng chứng |
+| Layer | Question | Evidence |
 | --- | --- | --- |
-| Thiết kế | Rule có phát hiện mô hình lạm dụng đáng quan tâm mà không dựa vào log thiếu trường quan trọng? | Threat scenario, logic detection, data requirements |
-| Triển khai | Mọi nguồn log trong scope có đưa sự kiện về hệ thống giám sát đúng định dạng? | Collector configuration, log coverage |
-| Vận hành | Khi diễn tập một kịch bản được phép, cảnh báo có xuất hiện và đến đúng nhóm? | Kết quả simulation, alert IDs, routing logs |
-| Phản ứng | Cảnh báo có được phân loại và xử lý trong khoảng thời gian mục tiêu? | Incident/ticket timeline, runbook, biên bản diễn tập |
-| Độ chính xác | Rule có bỏ sót kịch bản trọng yếu hoặc gây quá nhiều cảnh báo không? | Kết quả gán nhãn từ tập thử, phân tích false positive/false negative |
-| Độ bền | Đổi nguồn log hoặc phiên bản IdP có khiến rule ngừng hoạt động? | Change review, health check, retest |
+| Design | Does the rule detect abuse patterns of concern without relying on missing log fields? | Threat scenarios, detection logic, data requirements |
+| Implementation | Do all in-scope log sources forward events to monitoring in the right format? | Collector configurations, log coverage |
+| Operation | During an authorized drill, does the alert appear and reach the right team? | Simulation results, alert IDs, routing logs |
+| Response | Are alerts triaged and handled within target timeframes? | Incident/ticket timelines, runbooks, drill minutes |
+| Accuracy | Does the rule miss critical scenarios or produce alert fatigue? | Labeled test-set outcomes, FP/FN analysis |
+| Durability | Do changing log sources or IdP versions break the rule? | Change reviews, health checks, retests |
 
-Các chỉ số hữu ích có thể gồm **tỷ lệ phát hiện trong tập kịch bản được kiểm tra**, **độ trễ cảnh báo**, **tỷ lệ phân luồng thành công** và **thời gian phản ứng**. Nhưng một rule có 100% detection trên ba kịch bản giả lập **không chứng minh** nó phát hiện mọi cách tấn công thật.
+Useful metrics may include **detection rate across tested scenarios**, **alert latency**, **triage completion rate**, and **response time**. Yet 100% detection across three simulated scenarios **does not prove** it catches every real attack technique.
 
-**Đối với control phát hiện**, tính hiệu quả không chỉ dừng ở việc alert xuất hiện. Nếu không ai nhận hoặc hành động, khả năng giảm hậu quả có thể rất hạn chế. Vì vậy phải đánh giá cả chuỗi **phát hiện → phân loại → chuyển tiếp → phản ứng**.
+**For detective controls**, effectiveness does not stop at alert generation. If nobody acknowledges or acts, impact reduction may be minimal. Thus, evaluate the entire chain **detection → triage → escalation → response**.
 
-## 9. Đo lường hiệu quả control bằng KPI/KRI
+## 9. Measuring Control Effectiveness with KPIs/KRIs
 
-Không có một con số đơn lẻ phù hợp với mọi control. Chỉ số phải đi từ **mục tiêu**, **phạm vi**, **dữ liệu đo** và **ngưỡng chấp nhận**.
+No single number fits every control. Metrics must derive from **objectives**, **scope**, **measured data**, and **acceptance thresholds**.
 
-| Chỉ số tham khảo | Cách tính/ý nghĩa | Rủi ro khi diễn giải |
+| Reference Metric | Formula / Meaning | Interpretation Risks |
 | --- | --- | --- |
-| **Verified coverage** | Số đối tượng/đường thuộc phạm vi đã được kiểm chứng / tổng đối tượng/đường phải bảo vệ | Không bảo đảm các đối tượng có mức rủi ro ngang nhau |
-| **Control test pass rate** | Số ca kiểm thử đạt / tổng ca kiểm thử đã thực thi | Thiếu ca âm hoặc test không sát thực tế làm tỷ lệ đẹp giả |
-| **Control availability** | Thời gian control thực sự hoạt động đúng / khoảng thời gian áp dụng | “Process up” không chứng minh logic đạt |
-| **Configuration drift** | Số control instance lệch baseline, tần suất và thời gian lệch | Một sai lệch quan trọng hơn nhiều sai lệch nhỏ |
-| **Finding recurrence** | Phát hiện lặp sau khi đã được xác minh sửa | Cần phân biệt tái phát với kịch bản mới |
-| **Remediation verified time** | Từ xác nhận finding đến khi retest đạt | Không dừng đồng hồ lúc merge PR |
-| **Detection rate in evaluated scenarios** | Kịch bản thử bị phát hiện / tổng kịch bản đã thử | Không phải xác suất phát hiện mọi hành vi thật |
-| **Alert response latency** | Thời gian từ sự kiện/alert tới hành động theo quy trình | Phải thống nhất nguồn timestamp |
-| **Exception exposure** | Số ngoại lệ còn hiệu lực/quá hạn và mức rủi ro tương ứng | Ngoại lệ không tự được tính là control đạt |
-| **Recovery objective achievement** | Các cuộc diễn tập đạt tiêu chí khôi phục / số lần kiểm tra phù hợp | Bài diễn tập giới hạn không chứng minh mọi sự cố |
+| **Verified coverage** | Verified in-scope objects/paths / total objects/paths needing protection | Does not ensure equal risk across objects |
+| **Control test pass rate** | Passing test cases / total executed test cases | Missing negative or realistic tests inflate percentages falsely |
+| **Control availability** | Time control truly operates properly / applicable time | "Process up" does not prove logic passes |
+| **Configuration drift** | Control instances off baseline, frequency, and duration | One critical drift outweighs many minor ones |
+| **Finding recurrence** | Findings recurring after verified remediation | Separate recurrences from novel scenarios |
+| **Remediation verified time** | From confirmed finding to passing retest | Never stop the clock at PR merge |
+| **Detection rate in evaluated scenarios** | Detected test scenarios / total tested scenarios | Not the probability of catching all real attacks |
+| **Alert response latency** | Time from event/alert to procedural action | Standardize timestamp sources |
+| **Exception exposure** | Active/overdue exceptions and matching risk levels | Exceptions never count as passing controls |
+| **Recovery objective achievement** | Drills meeting recovery criteria / appropriate test runs | Bounded drills do not prove all incidents |
 
-**Ví dụ:** ứng dụng có 25 endpoint phải có kiểm tra quyền, nhưng mới có bằng chứng test hợp lệ cho 20 endpoint. **Verified coverage = 20/25 = 80%**. Con số này nói **80% endpoint trong mẫu số đã có bằng chứng phù hợp**, không có nghĩa control bảo vệ **80% dữ liệu** hoặc hệ thống **an toàn 80%**. Năm endpoint chưa kiểm tra có thể bao gồm các endpoint xuất dữ liệu nhạy cảm nhất.
+**Example:** an app has 25 endpoints requiring authorization checks, yet valid test evidence exists for only 20. **Verified coverage = 20/25 = 80%**. This states **80% of denominator endpoints have adequate evidence**, not that the control protects **80% of data** or the system is **80% secure**. The 5 untested endpoints might hold the most sensitive exports.
 
-Với control phát hiện, hãy phân biệt:
+For detective controls, distinguish:
 
-- **False positive:** cảnh báo khi tình huống không thuộc hành vi cần phát hiện.
-- **False negative:** tình huống cần phát hiện nhưng không tạo cảnh báo.
-- **Precision/recall:** có thể hữu ích khi đã có tập dữ liệu gán nhãn đủ phù hợp; không tự suy ra từ vài alert thực tế thiếu ground truth.
+- **False positive:** alerting when the situation is not target behavior.
+- **False negative:** target behavior occurs without generating an alert.
+- **Precision/recall:** useful once an adequate labeled dataset exists; never infer from a handful of live alerts lacking ground truth.
 
-Khi số lần quan sát quá ít, nên báo **độ bất định và mẫu thử**, không công bố phần trăm có vẻ chính xác.
+When observations are too few, report **uncertainty and tested samples**, rather than publishing deceptive percentages.
 
-### 9.1. Đặt ngưỡng và xử lý ngoại lệ
+### 9.1. Setting Thresholds and Handling Exceptions
 
-Ngưỡng effectiveness phải theo risk appetite, chính sách và mục tiêu kỹ thuật. Ví dụ, các hành vi đọc dữ liệu trái quyền có thể yêu cầu **không chấp nhận kết quả trả dữ liệu trái quyền trong những trường hợp kiểm thử bắt buộc**; với control phát hiện, ngưỡng thời gian có thể tùy mức độ sự kiện và năng lực phản ứng.
+Effectiveness thresholds must reflect risk appetite, policies, and technical goals. For instance, unauthorized data reads may mandate **zero tolerance for unauthorized data return across mandatory test cases**; for detective controls, latency thresholds depend on event severity and response capacity.
 
-Không nên sử dụng một điểm trung bình để che một trường hợp **nghiêm trọng không đạt**. Nếu 99 ca PASS nhưng một ca cho phép tenant A đọc dữ liệu tenant B, nhóm phải xử lý finding theo tác động, không tự xếp control “99% hiệu quả” rồi đóng rủi ro.
+Never use an average score to mask a **critical failure**. If 99 cases PASS yet one lets tenant A read tenant B data, treat the finding by impact—never rate the control "99% effective" and close the risk.
 
-## 10. Control effectiveness và residual risk
+## 10. Control Effectiveness and Residual Risk
 
-Đánh giá effectiveness giúp xác định liệu control đã làm giảm **likelihood**, **impact** hoặc cải thiện khả năng phát hiện/phục hồi ở mức nào.
+Effectiveness assessment determines how much controls reduced **likelihood**, **impact**, or improved detection/recovery.
 
-- **Inherent risk:** mức rủi ro theo kịch bản trước khi xét những control mà phương pháp đánh giá quy định, với giả định được nêu rõ.
-- **Residual risk:** mức rủi ro sau khi xem xét các control thực tế và **hiệu quả đã được hỗ trợ bằng bằng chứng**.
-- **Target residual risk:** mức mong muốn sau khi hoàn tất các hành động dự kiến, **chưa phải** trạng thái đã được xác nhận.
+- **Inherent risk:** scenario risk before controls specified by the assessment method, under explicit assumptions.
+- **Residual risk:** remaining risk after considering actual controls and **evidence-backed effectiveness**.
+- **Target residual risk:** desired level once planned actions finish, **not yet** a confirmed state.
 
-Ví dụ, rule phân quyền có thể giảm **khả năng** lộ hóa đơn qua đọc trái phép; khả năng thiệt hại nếu toàn bộ kiểm soát thất bại vẫn có thể cao vì dữ liệu nhạy cảm. Control sao lưu có thể giảm **hậu quả mất dữ liệu**, nhưng không ngăn tất cả hành vi lộ thông tin.
+For example, authorization rules reduce **likelihood** of invoice leaks via unauthorized reads; harm if all controls fail may stay high due to data sensitivity. Backup controls reduce **data-loss impact**, yet do not stop information leaks.
 
-### 10.1. Không cộng trừ tác dụng control một cách cơ học
+### 10.1. Do Not Mechanically Add or Subtract Control Effects
 
-Nếu một kịch bản có hai control, không mặc định mức giảm rủi ro bằng tổng hai “điểm hiệu quả”:
+If a scenario has two controls, never assume total risk reduction equals the sum of two "effectiveness scores":
 
-- Hai control có thể phụ thuộc vào **cùng một IdP** và cùng thất bại khi IdP cấu hình sai.
-- Control thứ hai có thể chỉ phát hiện sau khi dữ liệu đã bị lộ.
-- Một WAF có thể giảm một số payload nhưng không sửa lỗi authorization theo nghiệp vụ.
-- Control bù trừ chỉ có ý nghĩa nếu **đã xác minh** nó bao phủ kịch bản và giới hạn rủi ro cụ thể.
+- Both controls may depend on **the same IdP** and fail together if it is misconfigured.
+- The second control may only detect after data has leaked.
+- A WAF may block certain payloads without fixing business-logic authorization bugs.
+- Compensating controls count only when **verified** to cover the specific scenario and risk limits.
 
-Cần đánh giá **tính độc lập, phụ thuộc, độ bao phủ và failure modes** của các lớp phòng vệ.
+Assess **independence, dependencies, coverage, and failure modes** across defense layers.
 
-### 10.2. Ai có thẩm quyền về residual risk?
+### 10.2. Who Holds Authority Over Residual Risk?
 
-**Control owner** chịu trách nhiệm điều phối thiết kế, vận hành, bằng chứng và khắc phục control. **Risk owner** hoặc cấp có thẩm quyền quyết định phương án xử lý/chấp nhận residual risk theo điều lệ. Người đánh giá assurance cung cấp kết luận và giới hạn của bằng chứng; **không tự động có quyền chấp nhận rủi ro**.
+The **Control owner** coordinates control design, operation, evidence, and remediation. The **Risk owner** or delegated authority decides treatment/acceptance of residual risk per charter. Assurance assessors provide conclusions and evidence limits; **they do not automatically hold risk-acceptance authority**.
 
-Nếu bằng chứng thiếu hoặc control không đạt, có thể cần hạn chế tính năng, áp dụng biện pháp bù trừ, nâng giám sát hoặc chuyển cấp. Quyết định phải được ghi lại với **phạm vi, thời hạn, điều kiện và người phê duyệt đúng quyền**.
+If evidence is missing or controls fail, feature restrictions, compensating measures, heightened monitoring, or escalation may be required. Decisions must record **scope, expiration, conditions, and authorized approver**.
 
-## 11. Hồ sơ đánh giá Control Effectiveness
+## 11. Control Effectiveness Assessment Records
 
-Một **control effectiveness assessment record** nên cho phép người khác tái dựng **đã đánh giá gì, bằng cách nào, trên phiên bản nào, kết quả gì và còn thiếu điều gì**.
+A **control effectiveness assessment record** should let others reconstruct **what was assessed, how, on which version, with what outcomes, and what remains missing**.
 
-Mẫu YAML **giả định** dưới đây không phải kết quả của hệ thống thật:
+The **hypothetical** YAML sample below is not a real system result:
 
 ~~~yaml
 assessment_id: "CEA-DEMO-009"
@@ -488,7 +488,7 @@ control_id: "AUTHZ-INVOICE-01"
 control_name: "Tenant object authorization"
 control_owner: "Billing API Tech Lead"
 risk_owner: "Billing Product Owner"
-security_claim: "Khong tra hoa don ngoai quyen cua tenant"
+security_claim: "Does not return invoices outside tenant permissions"
 requirement:
   id: "STD-AUTHZ-OBJECT-01"
   version: "2.0"
@@ -498,7 +498,7 @@ scope:
   environment: "integration"
   endpoints:
     - "GET /api/invoices/{id}"
-  period: "mot_dot_kiem_tra_minh_hoa"
+  period: "illustrative_assessment_cycle"
 design_assessment:
   state: "REVIEW_REQUIRED"
   evidence_refs: []
@@ -512,132 +512,132 @@ coverage:
   assessed_endpoints: 1
   total_in_scope: null
 evidence_plan:
-  - "Code va architecture review"
-  - "Integration tests cho tenant A/B"
-  - "Kiem tra config va build duoc trien khai"
-  - "Review export, batch va admin flows"
+  - "Code and architecture review"
+  - "Integration tests for tenant A/B"
+  - "Verify deployed config and build"
+  - "Review export, batch and admin flows"
 overall_conclusion: "INSUFFICIENT_EVIDENCE"
 confidence: "LOW"
 findings: []
-next_action: "Xac minh pham vi va chay test tren build muc tieu"
+next_action: "Verify scope and run tests on target build"
 reviewer: null
 risk_decision:
   approved: false
   approver: null
 ~~~
 
-Trạng thái **INSUFFICIENT_EVIDENCE** là có chủ đích: khi chưa có test run hoặc review thực tế, hồ sơ không được tuyên bố đạt. Trong hồ sơ thật cần lưu **ngày giờ, liên kết evidence, phiên bản, kỳ vận hành, tiêu chí chấp nhận, ngoại lệ, phát hiện, reviewer và quyết định rủi ro**.
+The **INSUFFICIENT_EVIDENCE** status is deliberate: without actual test runs or reviews, records must never claim pass. Real records must store **timestamps, evidence links, versions, operational periods, acceptance criteria, exceptions, findings, reviewers, and risk decisions**.
 
-### 11.1. Một báo cáo kết luận tốt trông như thế nào?
+### 11.1. What Does a Good Conclusion Report Look Like?
 
-Ví dụ câu kết luận **minh họa, không phải kết quả thực tế**:
+An **illustrative conclusion statement, not real results**:
 
-> “Control AUTHZ-INVOICE-01 có thiết kế phù hợp với yêu cầu cô lập tenant cho API đọc hóa đơn. Các test đã chạy trên build X trong môi trường tích hợp cho kết quả đạt với truy cập cùng tenant và bị từ chối ở truy cập chéo tenant. Chưa có bằng chứng đủ cho đường export và trạng thái production; do đó chỉ có thể kết luận **đạt trong phạm vi các ca đã kiểm tra**, chưa đủ căn cứ xác nhận toàn bộ control hiệu quả. Chủ sở hữu phải bổ sung test export và kiểm tra bản triển khai trước khi đánh giá residual risk.”
+> "Control AUTHZ-INVOICE-01 has a design suited to tenant-isolation requirements for the invoice-read API. Tests run on build X in the integration environment passed for same-tenant access and denied cross-tenant access. Sufficient evidence is lacking for export paths and production state; thus it can only be concluded **effective within tested case scope**, with insufficient basis to confirm whole-control effectiveness. The owner must add export tests and verify the deployed release before assessing residual risk."
 
-Câu này xác định **claim, bằng chứng, giới hạn, trạng thái và hành động**, hữu ích hơn một ô checkbox “Effective: Yes”.
+This states **claim, evidence, limitations, status, and actions**—far more useful than a checkbox saying "Effective: Yes."
 
-## 12. Phân công trách nhiệm trong chương trình assurance
+## 12. Role Assignments in an Assurance Program
 
-| Vai trò | Trách nhiệm chính | Điểm cần phân biệt |
+| Role | Primary Responsibilities | Distinctions to Maintain |
 | --- | --- | --- |
-| **Risk owner** | Quyết định phương án xử lý và residual risk theo thẩm quyền | Không thay thế đánh giá kỹ thuật control |
-| **Control owner** | Duy trì control, phạm vi, tiêu chí và bằng chứng; điều phối sửa | Không mặc định được tự chấp nhận rủi ro |
-| **Developer / operator / SRE** | Triển khai, chạy test, vận hành và cung cấp dữ liệu thực tế | Kết quả tự kiểm tra có thể cần review chéo |
-| **Security architect / analyst** | Threat model, control design, phương pháp kiểm thử | Phải nêu giả định và điều kiện thành công |
-| **Assurance reviewer / audit** | Đánh giá bằng chứng, thử nghiệm hoặc kiểm tra độc lập trong phạm vi được giao | Giữ độc lập khi mức rủi ro đòi hỏi |
-| **Policy/standard owner** | Bảo đảm tiêu chí bắt buộc rõ và cập nhật | Không suy control đã đạt chỉ vì standard ban hành |
-| **Lãnh đạo/hội đồng bảo mật** | Giám sát các khoảng trống quan trọng và quyết định chuyển cấp | Không bỏ qua nghĩa vụ bắt buộc |
+| **Risk owner** | Decides treatment and residual risk within authority | Does not replace technical control assessment |
+| **Control owner** | Maintains control, scope, criteria, and evidence; coordinates fixes | Cannot automatically self-accept risk |
+| **Developer / operator / SRE** | Implements, runs tests, operates, and supplies real data | Self-test results may require peer review |
+| **Security architect / analyst** | Threat models, control designs, testing methods | Must state assumptions and success conditions |
+| **Assurance reviewer / audit** | Evaluates evidence, tests, or inspects independently per charter | Preserves independence when risk demands |
+| **Policy/standard owner** | Keeps mandatory criteria clear and current | Never infers controls pass just because a standard exists |
+| **Leadership / security council** | Oversees major gaps and escalation decisions | Never waives mandatory obligations |
 
-Một nhiệm vụ đánh giá cần ghi **ai thiết kế/chạy test, ai review và ai phê duyệt quyết định rủi ro**, đặc biệt khi những người này có thể là cùng một cá nhân trong tổ chức nhỏ.
+Each assessment task should record **who designed/ran tests, who reviewed, and who approved risk decisions**, especially when roles may overlap on small teams.
 
-### 12.1. Ma trận RACI minh họa
+### 12.1. Illustrative RACI Matrix
 
-*R = Responsible (thực hiện); A = Accountable (chịu trách nhiệm cuối cùng); C = Consulted (tham vấn); I = Informed (thông báo).*
+*R = Responsible (executes); A = Accountable (ultimately accountable); C = Consulted; I = Informed.*
 
-| Hoạt động | Control owner | Developer/Operator | Security reviewer | Risk owner | Audit độc lập |
+| Activity | Control owner | Developer/Operator | Security reviewer | Risk owner | Independent audit |
 | --- | --- | --- | --- | --- | --- |
-| Định nghĩa control objective và criteria | **A** | R | C | C | I |
-| Cài đặt và vận hành control | **A** | R | C | I | I |
-| Thiết kế test và thu thập evidence thường kỳ | **A** | R | C | I | I |
-| Đánh giá assurance độc lập khi được yêu cầu | C | C | C | I | **A/R** |
-| Điều phối sửa và retest finding | **A** | R | C | C | I |
-| Chấp nhận residual risk thuộc quyền risk owner | C | C | C | **A/R** | I |
+| Define control objectives and criteria | **A** | R | C | C | I |
+| Install and operate controls | **A** | R | C | I | I |
+| Design tests and collect routine evidence | **A** | R | C | I | I |
+| Independent assurance assessment when requested | C | C | C | I | **A/R** |
+| Coordinate finding fixes and retests | **A** | R | C | C | I |
+| Accept residual risk under risk owner authority | C | C | C | **A/R** | I |
 
-Ma trận cần điều chỉnh theo cơ cấu thực tế. Không dùng nó để cấp quyền thay thế những quy định phê duyệt của tổ chức.
+Tailor the matrix to real structure. Never use it to override formal organizational approval rules.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-### 13.1. Dùng sự tồn tại của công cụ để chứng minh hiệu quả
+### 13.1. Using Tool Existence to Prove Effectiveness
 
-“Đã mua WAF”, “đã bật MFA”, “đã có backup” chỉ là thông tin về thành phần. **Cần** kiểm tra độ bao phủ, cấu hình, failure mode và kết quả trong môi trường có liên quan.
+"Bought WAF," "enabled MFA," "have backups" are merely component facts. **Must** check coverage, configs, failure modes, and outcomes in relevant environments.
 
-### 13.2. Chỉ kiểm thử đường thành công
+### 13.2. Testing Only the Success Path
 
-Một API có thể cho chủ tài nguyên đọc đúng dữ liệu mà vẫn trả dữ liệu cho người không có quyền. **Cần** negative tests, boundary tests, lỗi phụ thuộc và đường truy cập thay thế.
+An API can serve the resource owner accurately yet still return data to unauthorized callers. **Need** negative tests, boundary tests, dependency faults, and alternate access paths.
 
-### 13.3. Trộn design effectiveness và operating effectiveness
+### 13.3. Mixing Design Effectiveness and Operating Effectiveness
 
-Một sơ đồ đẹp hoặc PR đã merge không chứng minh control hoạt động ở production. **Cần** bằng chứng về đúng build/môi trường/kỳ vận hành.
+A clean diagram or merged PR does not prove a control works in production. **Need** evidence on exact builds, environments, and operational periods.
 
-### 13.4. Tin mọi tỷ lệ PASS mà không xem mẫu số
+### 13.4. Trusting PASS Rates Without Checking the Denominator
 
-100% test PASS có thể chỉ là 2/2 test dương, bỏ qua 18 endpoint khác. **Cần** nêu population, coverage, kịch bản và mức rủi ro của những phần chưa kiểm tra.
+100% test PASS could be just 2/2 positive tests ignoring 18 other endpoints. **Must** state population, coverage, scenarios, and risk levels of untested parts.
 
-### 13.5. Hiểu “không có cảnh báo” là “không có threat”
+### 13.5. Interpreting "No Alerts" as "No Threats"
 
-Có thể vì rule hỏng, log thiếu, dữ liệu không đến hoặc chưa có khả năng phát hiện. **Cần** thử phát hiện và kiểm tra toàn bộ đường phát sinh → thu nhận → cảnh báo → phản ứng.
+It may stem from broken rules, missing logs, undelivered data, or missing detection capability. **Must** test detection and verify the full chain emit → ingest → alert → respond.
 
-### 13.6. Coi tài liệu compliance là bằng chứng vận hành
+### 13.6. Treating Compliance Documents as Operational Evidence
 
-Một policy yêu cầu kiểm tra quyền hoặc một báo cáo audit cũ không tự chứng minh control hiện tại hiệu quả. **Cần** đối chiếu điều khoản, phạm vi, phiên bản và kết quả mới.
+A policy mandating access checks or an old audit report does not prove current control effectiveness. **Must** verify clauses, scope, versions, and current results.
 
-### 13.7. Đóng phát hiện khi code vừa được sửa
+### 13.7. Closing Findings Right When Code Is Fixed
 
-Nếu bản sửa chưa đến môi trường mục tiêu hoặc chưa retest, finding chưa đủ điều kiện đóng. **Cần** bằng chứng về triển khai, test hồi quy và reviewer.
+If the fix has not reached the target environment or been retested, the finding is unready to close. **Need** deployment, regression test, and reviewer evidence.
 
-### 13.8. Hạ residual risk khi chưa xác minh control bù trừ
+### 13.8. Lowering Residual Risk Before Verifying Compensating Controls
 
-Một biện pháp bù trừ có thể không bao phủ cùng threat hoặc cùng thất bại với control chính. **Cần** đánh giá độc lập các giả định và bằng chứng hiệu quả thực tế.
+A compensating measure might not cover the exact threat or might fail alongside the primary control. **Must** independently evaluate assumptions and real effectiveness evidence.
 
-### 13.9. Không đánh giá lại khi kiến trúc đổi
+### 13.9. Failing to Reassess When Architecture Changes
 
-Thêm endpoint export, tenant, message consumer hoặc quyền dịch vụ có thể tạo đường bypass. **Cần** trigger đánh giá lại trong quá trình phát triển và vận hành.
+Adding export endpoints, tenants, message consumers, or service permissions can introduce bypasses. **Need** reassessment triggers across development and operations.
 
-## 14. Checklist trước khi kết luận control hiệu quả
+## 14. Checklist Before Concluding a Control Is Effective
 
-- [ ] Control có ID, mục tiêu, risk/requirement rõ, owner và phạm vi xác định.
-- [ ] Có security claim đủ cụ thể để viết test hoặc tiêu chí đánh giá.
-- [ ] Đã review **design effectiveness** và failure modes quan trọng.
-- [ ] Đã xác minh control được triển khai trên đúng hệ thống, bản và môi trường.
-- [ ] Có test **được phép, bị từ chối, các trường hợp biên và đường bypass** theo rủi ro.
-- [ ] Có kiểm tra độ bao phủ trên API/role/tenant/luồng dữ liệu quan trọng.
-- [ ] Đã xem trạng thái vận hành trong kỳ phù hợp, gồm log, alerts và cấu hình drift.
-- [ ] Evidence ghi nguồn, thời điểm, phiên bản, môi trường, kết quả và reviewer.
-- [ ] Nếu lấy mẫu, đã nêu tổng thể, quy tắc chọn, số mẫu và giới hạn suy luận.
-- [ ] Các khoảng trống được phân loại design/implementation/operation/evidence.
-- [ ] Có action owner, mức ưu tiên, thời hạn và **tiêu chí retest** cho từng finding.
-- [ ] Không đóng finding chỉ vì ticket/PR hoàn thành.
-- [ ] Có thông tin về **confidence**, phần chưa đánh giá và các giả định quan trọng.
-- [ ] Residual risk được xem xét theo bằng chứng và phê duyệt đúng thẩm quyền.
-- [ ] Có lịch/trigger đánh giá lại theo thay đổi code, cấu hình, dữ liệu, role hoặc nhà cung cấp.
+- [ ] Control has ID, objective, clear risk/requirement links, owner, and defined scope.
+- [ ] Security claim is specific enough to write tests or evaluation criteria.
+- [ ] **Design effectiveness** and critical failure modes have been reviewed.
+- [ ] Control deployment is verified on the exact system, build, and environment.
+- [ ] Risk-based tests exist for **allowed, denied, boundary, and bypass paths**.
+- [ ] Coverage across critical APIs/roles/tenants/data flows has been verified.
+- [ ] Operational state over an appropriate period was inspected, including logs, alerts, and drift configs.
+- [ ] Evidence records source, timestamp, version, environment, outcomes, and reviewer.
+- [ ] If sampling was used, population, selection rules, sample count, and inference limits are stated.
+- [ ] Gaps are classified as design/implementation/operation/evidence.
+- [ ] Every finding has an action owner, priority, deadline, and **retest criteria**.
+- [ ] Findings are never closed solely because a ticket/PR finished.
+- [ ] **Confidence**, unassessed areas, and key assumptions are documented.
+- [ ] Residual risk is reviewed against evidence and approved under proper authority.
+- [ ] Reassessment schedules/triggers cover code, config, data, role, or vendor changes.
 
-Checklist giúp tổ chức công việc; bản thân một checklist đã đánh dấu **không phải** bằng chứng hiệu quả của mọi control.
+Checklists help organize work; a checked checklist **is not** effectiveness evidence for any control.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao “ứng dụng đã dùng Spring Security” không đủ để kết luận phân quyền API hiệu quả?
-2. **Design effectiveness**, **implementation effectiveness** và **operating effectiveness** khác nhau ở đối tượng kiểm tra và bằng chứng nào?
-3. Việc tenant A đọc được hóa đơn B phản ánh loại gap nào? Có thể đồng thời tồn tại nhiều loại gap không?
-4. Nếu test 20/25 endpoint đã PASS, có thể nói control bảo vệ 80% hệ thống hoặc 80% dữ liệu không? Vì sao?
-5. Khi nào nên dùng integration test, khi nào cần review cấu hình, diễn tập restore hoặc kiểm tra bằng chứng vận hành?
-6. Một rule alert tạo cảnh báo thành công nhưng không có ai tiếp nhận. Nó đã hoàn toàn hiệu quả chưa?
-7. Bằng chứng đạt trên staging có thể dùng để kết luận production không? Cần kiểm tra điều kiện nào?
-8. Kiểm thử đã PASS trên bản trước khi thêm endpoint export. Kết luận hiệu quả cần thay đổi ra sao?
-9. Vì sao control bù trừ không thể được cộng điểm tùy ý vào mức giảm residual risk?
-10. Vai trò control owner, risk owner và reviewer khác nhau thế nào khi phát hiện control quan trọng không đạt?
-11. Nếu không có sự kiện thật để đánh giá một control phát hiện, có thể làm gì và phải nêu giới hạn nào?
-12. Một hồ sơ chỉ ghi **effective=true** thiếu những thông tin gì để trở thành bằng chứng assurance có thể tái kiểm tra?
+1. Why is "the app uses Spring Security" insufficient to conclude API authorization is effective?
+2. How do **design effectiveness**, **implementation effectiveness**, and **operating effectiveness** differ in inspection targets and evidence?
+3. Tenant A reading tenant B's invoice reflects which gap type? Can multiple gap types exist simultaneously?
+4. If 20/25 endpoint tests PASS, can we say the control protects 80% of the system or 80% of data? Why?
+5. When should we use integration tests, configuration reviews, restore drills, or operational evidence checks?
+6. An alert rule successfully fires alerts, yet nobody acknowledges them. Is it fully effective?
+7. Can staging PASS evidence conclude production passes? What conditions must be checked?
+8. Tests PASSED on a release before an export endpoint was added. How must the effectiveness conclusion change?
+9. Why can compensating controls not receive arbitrary points subtracted from residual risk?
+10. How do control owner, risk owner, and reviewer roles differ when a critical control fails?
+11. If no real events exist to evaluate a detective control, what can be done and what limits must be stated?
+12. A record stating only **effective=true** lacks what details to serve as re-verifiable assurance evidence?
 
-## 16. Tổng kết
+## 16. Summary
 
-**Control effectiveness** là mức độ security control **thực sự đạt mục tiêu bảo vệ tài sản và giảm rủi ro trong phạm vi xác định**. Đánh giá đúng phải xem **thiết kế có phù hợp, triển khai có đầy đủ, vận hành có nhất quán và bằng chứng có đủ tin cậy**; không đánh đồng việc có công cụ, có chính sách hay có test PASS với hiệu quả toàn hệ thống. Trong chương trình **SECURITY_SECURITY_ASSURANCE**, kết quả effectiveness phải có thể truy vết từ **risk scenario → requirement → control → evidence → kết luận → finding → khắc phục và retest**, đồng thời ghi giới hạn và được cập nhật khi hệ thống phát triển hoặc môi trường vận hành thay đổi.
+**Control effectiveness** is the degree to which a security control **truly meets asset-protection and risk-reduction goals within a defined scope**. Proper assessment examines whether **design fits, implementation is complete, operation is consistent, and evidence is trustworthy**—never equating tool ownership, policy existence, or test PASSes with whole-system effectiveness. In **SECURITY_SECURITY_ASSURANCE**, effectiveness outcomes must be traceable from **risk scenario → requirement → control → evidence → conclusion → finding → remediation and retest**, stating limits and updating as systems evolve or operational environments change.

@@ -1,147 +1,147 @@
-# Ghi log thay đổi chính sách trong PAM
+# Policy Change Logging in PAM
 
-## 1. Vì sao thay đổi policy phải có audit trail riêng?
+## 1. Why Must Policy Changes Have a Dedicated Audit Trail?
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), một thay đổi chính sách có thể ảnh hưởng đến nhiều tài khoản, tài nguyên và phiên quản trị cùng lúc. Sửa thời hạn JIT từ 30 phút lên 8 giờ, bỏ yêu cầu phê duyệt hoặc cho phép xuất credential đều có thể mở rộng quyền mà không cần tạo một tài khoản quản trị mới.
+In a Privileged Access Management (PAM) system, a single policy change can affect many accounts, resources, and administrative sessions simultaneously. Increasing JIT duration from 30 minutes to 8 hours, removing an approval requirement, or allowing credential export can all expand privileges without creating a new administrative account.
 
-Log đăng nhập hoặc bản ghi phiên chưa trả lời đầy đủ câu hỏi: **vì sao tại thời điểm đó hệ thống lại cho phép hành động này?** Muốn trả lời, cần biết phiên bản chính sách nào đã được áp dụng và ai đã làm thay đổi nó.
+Login logs or session recordings do not fully answer the question: **why did the system permit this action at that moment?** To answer, you must know which policy version was active and who modified it.
 
-Ví dụ, một phiên quản trị cơ sở dữ liệu được mở lúc 10:15:
+For example, a database administrative session opens at 10:15:
 
-- Nhật ký phiên cho biết người dùng và tài nguyên được truy cập.
-- Nhật ký cấp quyền cho biết yêu cầu JIT đã được chấp thuận.
-- Nhật ký thay đổi chính sách cho biết lúc 10:05, yêu cầu hai người phê duyệt đã bị giảm xuống một người.
-- Nhật ký triển khai cho biết chính sách mới đã thực sự có hiệu lực trên gateway xử lý phiên.
+- Session logs show the user and accessed resource.
+- Privilege grant logs show the JIT request was approved.
+- Policy change logs show at 10:05 the two-approver requirement was lowered to one person.
+- Deployment logs show the new policy actually took effect on the gateway handling the session.
 
-Bốn loại bằng chứng liên quan với nhau nhưng không thay thế nhau. Một dòng “policy updated successfully” chỉ cho biết đã có thao tác cập nhật; nó chưa chứng minh phạm vi thay đổi, thẩm quyền, quá trình phê duyệt hay thời điểm hiệu lực.
+The four evidence types relate to each other without replacing one another. A line reading “policy updated successfully” only indicates an update operation occurred; it does not prove change scope, authority, approval process, or effective time.
 
-Bài học này tập trung vào **ghi nhận thay đổi chính sách kiểm soát đặc quyền**. Thay đổi cấu hình audit logging cũng được coi là một nhóm thay đổi chính sách nhạy cảm, vì nó quyết định hệ thống còn nhìn thấy và giữ lại được những bằng chứng nào.
+This lesson focuses on **logging changes to privileged control policies**. Changes to audit logging configuration are also treated as a sensitive policy change category, because they govern what evidence the system can still see and retain.
 
-Sau bài học, người học có thể thiết kế sự kiện audit cho vòng đời thay đổi policy, phân biệt ý định với kết quả thực tế, liên kết sự kiện với phiên đặc quyền và kiểm tra khả năng phát hiện việc nới lỏng kiểm soát.
+After this lesson, learners will be able to design audit events for the policy change lifecycle, separate intent from actual outcome, link events to privileged sessions, and verify detection of control relaxation.
 
-## 2. Xác định đối tượng cần theo dõi
+## 2. Identifying Objects to Monitor
 
-Policy không chỉ là một file cấu hình. Nó có thể được lưu trong cơ sở dữ liệu, Git, một dịch vụ điều khiển hoặc nhiều rule phân tán trên các thành phần PAM. Điều quan trọng là xác định đúng đối tượng kiểm soát và mọi đường có thể thay đổi nó.
+A policy is not merely a configuration file. It may reside in a database, Git, a control service, or multiple rules distributed across PAM components. What matters is identifying the exact control objects and every path capable of modifying them.
 
-| Nhóm chính sách | Ví dụ thay đổi | Tác động cần thể hiện trong log |
+| Policy Group | Example Change | Impact to Represent in Logs |
 | --- | --- | --- |
-| Phạm vi quyền | Thêm nhóm quản trị vào một safe/vault hoặc nhóm tài nguyên | Chủ thể nào được thêm quyền, tài nguyên nào bị ảnh hưởng |
-| Phê duyệt | Bỏ bước phê duyệt độc lập, thêm người có quyền duyệt | Mức kiểm soát trước/sau và danh tính người phê duyệt |
-| JIT/JEA | Tăng TTL, mở thêm tập lệnh hoặc tác vụ cho phép | Thời gian tồn tại quyền và phạm vi thao tác mới |
-| Xác thực | Bỏ điều kiện xác thực mạnh cho đường truy cập đặc quyền | Điều kiện nào bị giảm và phạm vi ngoại lệ |
-| Credential | Cho phép xem secret, đổi cơ chế checkout hoặc luân chuyển | Cách sử dụng credential thay đổi, không ghi giá trị secret |
-| Phiên quản trị | Tắt ghi hình phiên hoặc giảm phạm vi ghi lệnh | Phạm vi mất khả năng quan sát |
-| Break-glass | Thêm tài khoản khẩn cấp, kéo dài ngoại lệ | Điều kiện kích hoạt, thời hạn và quy trình rà soát sau sử dụng |
-| Audit logging | Tắt một nguồn log, đổi bộ lọc, đích nhận hoặc thời gian lưu | Mức giảm bằng chứng, đích cũ/mới và kết quả áp dụng |
-| Quản trị PAM | Thay role có quyền sửa policy hoặc cấu hình collector | Ai có thể thay kiểm soát và ai có thể che giấu thay đổi |
+| Privilege scope | Add admin group to a safe/vault or resource group | Which subjects gained privilege, which resources are affected |
+| Approval | Remove independent approval step, add eligible approvers | Before/after control level and approver identities |
+| JIT/JEA | Increase TTL, open additional allowed scripts or tasks | Privilege lifetime and new operation scope |
+| Authentication | Drop strong authentication condition for privileged paths | Which condition was relaxed and exception scope |
+| Credential | Enable viewing secrets, alter checkout or rotation mechanism | How credential usage changed, without logging secret values |
+| Admin session | Disable session recording or reduce command logging scope | Scope of observability loss |
+| Break-glass | Add emergency account, extend exception | Trigger conditions, duration, and post-use review procedure |
+| Audit logging | Disable a log source, alter filter, destination, or retention | Extent of evidence reduction, old/new target, and application result |
+| PAM administration | Change role permitted to edit policies or collector config | Who can alter controls and who could conceal changes |
 
-Ngoài thao tác tạo/sửa/xóa trực tiếp, cần theo dõi:
+Beyond direct create/modify/delete operations, monitor:
 
-- Gắn hoặc tháo policy khỏi nhóm người dùng, môi trường hay tập tài nguyên.
-- Thay đổi độ ưu tiên hoặc thứ tự rule làm kết quả đánh giá quyền khác đi.
-- Kích hoạt, vô hiệu hóa, rollback, nhập hàng loạt và khôi phục cấu hình.
-- Sửa policy cha hoặc đối tượng dùng chung làm nhiều policy con bị ảnh hưởng.
-- Thay giá trị tham chiếu như nhóm danh tính, lịch truy cập hoặc danh sách đích.
-- Sửa trực tiếp cấu hình trên node khiến trạng thái chạy lệch khỏi nguồn quản lý.
+- Attaching or detaching policies from user groups, environments, or resource sets.
+- Changing priority or rule ordering that alters privilege evaluation outcomes.
+- Enabling, disabling, rolling back, bulk importing, and restoring configurations.
+- Modifying parent policies or shared objects affecting multiple child policies.
+- Changing referenced values such as identity groups, access schedules, or target lists.
+- Editing configuration directly on a node causing runtime state to drift from the source of truth.
 
-Một policy không đổi nội dung nhưng được gắn vào nhóm “toàn bộ máy chủ production” vẫn là thay đổi có ý nghĩa bảo mật. Chỉ theo dõi hash của file policy sẽ bỏ sót thay đổi phạm vi áp dụng này.
+A policy whose content stays unchanged yet gets attached to the “all production servers” group is still a security-relevant change. Monitoring only policy file hashes would miss this application-scope change.
 
-## 3. Phân biệt các trạng thái của một thay đổi
+## 3. Distinguishing the States of a Change
 
-Không nên gom toàn bộ vòng đời vào một trạng thái `SUCCESS`. Trong môi trường phân tán, một thay đổi có thể được lưu thành công nhưng chưa được gateway nào nạp; cũng có thể được áp dụng một phần rồi bị rollback.
+Do not collapse the entire lifecycle into a single `SUCCESS` state. In distributed environments, a change may be saved successfully yet loaded by no gateway; or it may apply partially and then roll back.
 
-Một mô hình sự kiện có thể gồm:
+An event model can include:
 
-| Sự kiện minh họa | Điều đã xảy ra | Điều chưa thể kết luận |
+| Illustrative Event | What Happened | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| `policy.change.requested` | Hệ thống nhận yêu cầu có thể nhận diện và kiểm tra | Yêu cầu được phép hoặc cấu hình đã đổi |
-| `policy.change.denied` | Yêu cầu bị từ chối tại một bước kiểm soát | Không có đường thay đổi khác ngoài luồng này |
-| `policy.change.approved` | Một người hoặc cơ chế có thẩm quyền đã phê duyệt | Bản đã duyệt chính là bản được triển khai |
-| `policy.change.committed` | Phiên bản mới được lưu vào nguồn cấu hình chuẩn | Mọi điểm thực thi đã chạy phiên bản mới |
-| `policy.activation.succeeded` | Một điểm thực thi xác nhận đã kích hoạt phiên bản | Toàn bộ phạm vi triển khai đều thành công |
-| `policy.activation.failed` | Việc kích hoạt tại một điểm thực thi thất bại | Những điểm khác cũng thất bại |
-| `policy.rollback.committed` | Nguồn cấu hình đã nhận một thay đổi phục hồi | Cấu hình phục hồi đã có hiệu lực ở mọi nơi |
-| `policy.drift.detected` | Trạng thái quan sát khác trạng thái được mong đợi | Nguyên nhân chắc chắn là hành vi tấn công |
+| `policy.change.requested` | System received an identifiable, inspectable request | Request was allowed or configuration changed |
+| `policy.change.denied` | Request was rejected at a control step | No other change path exists outside this flow |
+| `policy.change.approved` | An authorized person or mechanism approved | Approved version is the one deployed |
+| `policy.change.committed` | New version was saved to authoritative config store | All enforcement points run the new version |
+| `policy.activation.succeeded` | An enforcement point confirmed activating the version | Entire deployment scope succeeded |
+| `policy.activation.failed` | Activation at one enforcement point failed | Other points also failed |
+| `policy.rollback.committed` | Config store received a restorative change | Restored config is active everywhere |
+| `policy.drift.detected` | Observed state differs from expected state | Cause is definitely malicious attack |
 
-Tên sự kiện là quy ước thiết kế trong bài, không phải API của một sản phẩm cụ thể. Hệ thống có thể dùng tên khác nhưng phải giữ rõ nghĩa.
+Event names are lesson design conventions, not a specific product API. Systems may use different names while keeping clear meanings.
 
-Một thay đổi cần được theo dõi qua ít nhất ba mốc thời gian:
+A change should be tracked across at least three timestamps:
 
-1. Thời điểm hành động xảy ra tại nguồn.
-2. Thời điểm sự kiện được collector tiếp nhận.
-3. Thời điểm phiên bản có hiệu lực tại điểm thực thi.
+1. Time the action occurred at the source.
+2. Time the event was received by the collector.
+3. Time the version took effect at the enforcement point.
 
-Thêm `scheduled_effective_at` khi thay đổi được hẹn giờ. Không coi thời điểm dự kiến là bằng chứng đã kích hoạt. Khi đồng hồ giữa các hệ thống lệch nhau, dùng thêm phiên bản cấu hình, số thứ tự theo đối tượng và định danh tương quan để dựng lại diễn biến; không chỉ sắp xếp theo timestamp.
+Add `scheduled_effective_at` when a change is scheduled. Do not treat the scheduled time as proof of activation. When clocks across systems skew, also use config versions, per-object sequence numbers, and correlation IDs to reconstruct sequence rather than sorting by timestamp alone.
 
-## 4. Sự kiện audit phải trả lời những câu hỏi nào?
+## 4. What Questions Must Audit Events Answer?
 
-### 4.1. Ai thực hiện và nhân danh ai?
+### 4.1. Who Executed It and on Whose Behalf?
 
-Cần ghi danh tính đã được xác thực bởi hệ thống, không lấy tên người dùng từ một trường tùy ý trong request.
+Record the system-authenticated identity rather than pulling a username from an arbitrary request field.
 
-Các trường hữu ích gồm:
+Useful fields include:
 
-- `actor.principal_id`: định danh ổn định của người hoặc workload gọi thao tác.
-- `actor.principal_type`: người dùng, service account hoặc workload.
-- `actor.auth_session_id`: liên kết với phiên xác thực phù hợp.
-- `actor.delegated_by`: danh tính gốc khi có cơ chế ủy quyền được xác minh.
-- `actor.authentication_context`: tham chiếu hoặc mô tả đã chuẩn hóa về ngữ cảnh xác thực.
-- `source.channel`: giao diện quản trị, API, pipeline hoặc thao tác khẩn cấp.
-- `source.workload_id`, `source.pipeline_run_id`: nguồn tự động hóa nếu có.
-- `source.address`: địa chỉ quan sát được tại thành phần tin cậy.
+- `actor.principal_id`: stable identifier of the human or workload invoking the operation.
+- `actor.principal_type`: human, service account, or workload.
+- `actor.auth_session_id`: link to the relevant authentication session.
+- `actor.delegated_by`: originating identity when a verified delegation mechanism exists.
+- `actor.authentication_context`: normalized reference or description of authentication context.
+- `source.channel`: admin UI, API, pipeline, or emergency procedure.
+- `source.workload_id`, `source.pipeline_run_id`: automation source if applicable.
+- `source.address`: address observed at a trusted component.
 
-Địa chỉ mạng hỗ trợ điều tra nhưng không chứng minh danh tính con người. Một service account dùng chung cho nhiều pipeline cũng không đủ để quy trách nhiệm nếu thiếu run ID và chuỗi liên kết đến người khởi tạo.
+Network addresses aid investigation without proving human identity. A service account shared across pipelines is also insufficient for accountability without a run ID and chain linking back to the initiator.
 
-Không ghi access token, cookie phiên hay private key để “làm bằng chứng xác thực”. Chỉ giữ định danh tham chiếu không dùng lại được làm credential.
+Do not log access tokens, session cookies, or private keys as “authentication proof.” Retain only reference identifiers unusable as credentials.
 
-### 4.2. Đối tượng và phạm vi nào bị thay đổi?
+### 4.2. Which Object and Scope Were Modified?
 
-Cần định danh ổn định của policy, loại policy, môi trường, đơn vị quản lý và phạm vi gắn policy. Tên hiển thị có thể đổi; một ID ổn định giúp theo dõi lịch sử qua nhiều lần đổi tên.
+Include stable identifier of the policy, policy type, environment, owning unit, and attachment scope. Display names can change; stable IDs track history across renames.
 
-Nếu log được thu từ nhiều tenant, `tenant_id` là thành phần phân vùng và kiểm soát truy cập, không chỉ là nhãn tìm kiếm. Cùng một `policy_id` trong hai tenant khác nhau không được coi là cùng một đối tượng.
+When logs come from multiple tenants, `tenant_id` is a partitioning and access-control boundary, not just a search tag. The same `policy_id` in two different tenants must never be treated as the same object.
 
-Với thay đổi hàng loạt, ghi sự kiện cha để mô tả lô và sự kiện con cho từng đối tượng, kèm kết quả riêng. “Bulk update completed” không đủ khi 3 trong 100 policy không cập nhật được.
+For bulk changes, log a parent event describing the batch and child events per object with individual outcomes. “Bulk update completed” is insufficient when 3 out of 100 policies failed to update.
 
-### 4.3. Nội dung trước và sau là gì?
+### 4.3. What Were the Before and After Contents?
 
-Một bản ghi có ích thường có:
+A useful record typically contains:
 
-- Phiên bản trước và phiên bản sau.
-- Danh sách đường dẫn trường thay đổi.
-- Giá trị trước/sau của các trường an toàn.
-- Tham chiếu đến snapshot cấu hình đã được bảo vệ.
-- Thông tin phạm vi áp dụng trước/sau nếu phạm vi thay đổi.
-- Tóm tắt tác động được tính theo quy tắc có thể giải thích.
+- Previous version and new version.
+- List of changed field paths.
+- Before/after values of safe fields.
+- Reference to a protected configuration snapshot.
+- Before/after scope details if attachment scope changed.
+- Impact summary computed using explainable rules.
 
-Hash giúp đối chiếu cấu hình nhưng không thay thế snapshot hoặc diff. Từ một hash đơn lẻ, điều tra viên không thể biết TTL đã tăng hay ghi hình phiên đã bị tắt.
+Hashes help compare configurations without replacing snapshots or diffs. From a single hash alone, investigators cannot tell whether TTL increased or session recording was turned off.
 
-Nếu dùng hash để so sánh đối tượng có cấu trúc, cần xác định cách chuẩn hóa và phiên bản chuẩn hóa. Cùng một JSON có thứ tự key khác nhau có thể tạo byte khác nhau. Hash của snapshot cũng không chứng minh mọi node đã nạp snapshot đó.
+If hashing structured objects for comparison, define canonicalization rules and version. Identical JSON with different key orderings can produce different bytes. A snapshot hash also does not prove every node loaded that snapshot.
 
-### 4.4. Vì sao và dựa trên thẩm quyền nào?
+### 4.4. Why and Under What Authority?
 
-Ghi change request, ticket, lý do, người phê duyệt, thời điểm phê duyệt và phiên bản hoặc hash của nội dung được duyệt.
+Record change request, ticket, reason, approver, approval time, and version or hash of the approved content.
 
-Một chuỗi `ticket_id` được nhập trong form không tự chứng minh ticket hợp lệ. Hệ thống phải xác minh trạng thái và phạm vi cho phép nếu quy trình dựa vào ticket. Cần phân biệt “tham chiếu do người dùng khai báo” với “phê duyệt đã được hệ thống xác minh”.
+A `ticket_id` string typed into a form does not by itself prove the ticket is valid. The system must verify ticket status and allowed scope if the process relies on tickets. Distinguish “user-declared reference” from “system-verified approval.”
 
-Phê duyệt phải gắn với đúng nội dung. Nếu người dùng sửa TTL sau khi đã được duyệt, phiên bản mới cần được đánh giá lại theo quy trình; không mang nguyên phê duyệt của phiên bản cũ sang một cách ngầm định.
+Approvals must bind to exact content. If a user alters TTL after approval, the new version must be re-evaluated per procedure rather than implicitly carrying over the old version's approval.
 
-### 4.5. Kết quả thực tế ra sao?
+### 4.5. What Was the Actual Outcome?
 
-Ghi trạng thái và mã nguyên nhân có cấu trúc: từ chối vì thiếu quyền, xung đột phiên bản, lỗi lưu trữ, lỗi triển khai hoặc hết thời hạn phê duyệt.
+Record structured status and reason codes: denied for lack of permission, version conflict, storage error, deployment failure, or expired approval.
 
-Thông báo lỗi nên đủ để điều tra nhưng không đổ toàn bộ request, stack trace chứa secret hay thông tin kết nối nhạy cảm vào audit stream.
+Error messages should be sufficient for investigation without dumping entire requests, stack traces containing secrets, or sensitive connection details into the audit stream.
 
-Cần phân biệt:
+Distinguish:
 
-- `operation_result`: kết quả của hành động được ghi nhận.
-- `activation_state`: trạng thái áp dụng tại điểm thực thi.
-- `delivery_state`: trạng thái chuyển sự kiện đến hệ thống log.
+- `operation_result`: outcome of the recorded action.
+- `activation_state`: application status at enforcement points.
+- `delivery_state`: event delivery status to the log system.
 
-Đã gửi log thành công không có nghĩa thay đổi policy thành công, và thay đổi policy thành công cũng không có nghĩa log đã đến kho tập trung.
+Successfully shipping a log does not mean the policy change succeeded, and a successful policy change does not mean the log reached the central store.
 
-## 5. Ví dụ sự kiện có cấu trúc
+## 5. Structured Event Example
 
-Giả sử một quản trị viên tăng thời hạn JIT tối đa của nhóm cơ sở dữ liệu production từ 30 phút lên 120 phút. Dưới đây là sự kiện minh họa tại thời điểm commit cấu hình:
+Suppose an administrator increases the maximum JIT duration for the production database group from 30 minutes to 120 minutes. Below is an illustrative event at configuration commit time:
 
 ```json
 {
@@ -195,11 +195,11 @@ Giả sử một quản trị viên tăng thời hạn JIT tối đa của nhóm
 }
 ```
 
-Đây là schema minh họa, không yêu cầu sao chép nguyên vào mọi hệ thống. Một triển khai cần quy định rõ kiểu dữ liệu, trường bắt buộc, giới hạn độ dài, trường nhạy cảm và cơ chế nâng phiên bản schema.
+This is an illustrative schema, not a requirement to copy verbatim into every system. An implementation must explicitly define data types, required fields, length limits, sensitive fields, and schema versioning rules.
 
-Địa chỉ trong ví dụ chỉ phục vụ tài liệu. Khi triển khai, địa chỉ nguồn phải được lấy từ đường truyền hoặc proxy tin cậy theo kiến trúc thực tế; không tin mọi header do client tự gửi.
+The address in the example is for documentation only. In deployment, source addresses must be taken from trusted transport or proxies per actual architecture; never blindly trust client-supplied headers.
 
-Khi gateway nạp thành công phiên bản 18, phát sự kiện khác:
+When a gateway successfully loads version 18, emit another event:
 
 ```json
 {
@@ -217,48 +217,48 @@ Khi gateway nạp thành công phiên bản 18, phát sự kiện khác:
 }
 ```
 
-Nếu có ba gateway, một sự kiện từ `gateway-db-01` chỉ chứng minh kết quả của gateway đó. Một bộ điều phối triển khai có thể tổng hợp trạng thái toàn phạm vi từ các xác nhận riêng, nhưng phải biết tập điểm thực thi mong đợi và thời hạn chờ.
+If there are three gateways, an event from `gateway-db-01` only proves that gateway's outcome. A deployment orchestrator can aggregate scope-wide state from individual confirmations, provided it knows the expected enforcement points and timeout thresholds.
 
-## 6. Thu thập đầy đủ các đường thay đổi
+## 6. Capturing All Change Paths
 
-Một lỗi thiết kế phổ biến là chỉ ghi log ở giao diện quản trị. Người dùng qua API hoặc pipeline vẫn sửa được policy nhưng không xuất hiện trong audit trail.
+A common design mistake is logging only in the admin UI. Users can still modify policies via APIs or pipelines without appearing in the audit trail.
 
-Nên đặt việc phát sự kiện ở lớp thực hiện thay đổi có thẩm quyền, nơi các đường gọi hợp lệ cùng đi qua. Sau đó bổ sung bằng chứng ở các thành phần khác để kiểm tra chéo.
+Place event emission at the authoritative change-execution layer through which all valid call paths pass. Then supplement with evidence from other components for cross-checking.
 
-| Đường thay đổi | Bằng chứng cần liên kết |
+| Change Path | Evidence to Link |
 | --- | --- |
-| Giao diện quản trị | Phiên xác thực, request ID, quyết định kiểm soát, phiên bản policy |
-| API | Danh tính gọi API, quyền được dùng, request ID, kết quả thay đổi |
-| Pipeline | Commit, run ID, workload identity, artifact cấu hình, phê duyệt |
-| Break-glass | Người kích hoạt, lý do, thời hạn, phạm vi và rà soát sau sự kiện |
-| Khôi phục backup | Người hoặc workload khôi phục, phiên bản nguồn, phạm vi phục hồi |
-| Thay trực tiếp trên node | Bằng chứng hệ điều hành/nền tảng và sự kiện phát hiện drift |
+| Admin UI | Auth session, request ID, control decision, policy version |
+| API | API-calling identity, used permission, request ID, change result |
+| Pipeline | Commit, run ID, workload identity, config artifact, approval |
+| Break-glass | Triggering person, reason, duration, scope, and post-event review |
+| Backup restore | Person or workload restoring, source version, restore scope |
+| Direct edit on node | OS/platform evidence and drift detection event |
 
-Commit Git cho biết nội dung nguồn đã đổi. Nó không chứng minh cấu hình đã được triển khai, cũng không tự xác định phiên bản đang chạy trên gateway.
+A Git commit shows source content changed. It does not prove the config was deployed, nor does it identify the version currently running on the gateway.
 
-Nếu pipeline dùng một workload identity để triển khai, sự kiện thay đổi phải ghi đúng workload đó là actor trực tiếp. Người tạo pull request hoặc bấm chạy pipeline là danh tính liên quan trong chuỗi nguồn gốc, không nên bị gán sai thành người trực tiếp gọi API.
+If a pipeline uses a workload identity to deploy, the change event must record that exact workload as the direct actor. The person who opened the pull request or clicked run is a related identity in the provenance chain and should not be misattributed as directly calling the API.
 
-Thay đổi trực tiếp cơ sở dữ liệu hoặc filesystem có thể bỏ qua lớp phát sự kiện thông thường. Cần hạn chế đường này bằng quyền truy cập, giám sát nền tảng và so sánh trạng thái thực tế với nguồn chuẩn. Phát hiện drift là lớp kiểm tra bù, không bảo đảm khôi phục được danh tính tác nhân nếu đường sửa trực tiếp không có log.
+Direct database or filesystem edits can bypass normal event-emission layers. Restrict such paths via access controls, platform monitoring, and comparing actual state against the authoritative source. Drift detection is a compensating check and cannot guarantee recovering the actor's identity if direct edit paths lack logs.
 
-## 7. Tránh trạng thái “policy đã đổi nhưng log không có”
+## 7. Avoiding the “Policy Changed Without a Log” State
 
-### 7.1. Khoảng trống giữa hai thao tác ghi
+### 7.1. The Gap Between Two Write Operations
 
-Thiết kế sau tạo ra khoảng trống:
+The following design creates a gap:
 
 ```text
-1. Lưu phiên bản policy mới.
-2. Gửi audit event qua mạng.
-3. Trả kết quả.
+1. Save new policy version.
+2. Send audit event over the network.
+3. Return result.
 ```
 
-Nếu tiến trình dừng giữa bước 1 và bước 2, policy đã thay đổi nhưng sự kiện chưa được gửi. Nếu gửi log trước rồi mới lưu policy, sự kiện có thể tồn tại dù thao tác lưu thất bại.
+If the process stops between step 1 and step 2, the policy changed yet no event was sent. If the log is sent first before saving the policy, an event may exist even though the save failed.
 
-Vì vậy, cần xác định chính xác điều kiện nào được gọi là “đã ghi audit”. Nó có thể là đã ghi vào hàng đợi bền vững cục bộ, đã commit bản ghi outbox hay đã được kho tập trung xác nhận. Ba điều kiện này khác nhau.
+Therefore, define precisely what qualifies as “audit recorded.” It might mean written to a durable local queue, committed as an outbox record, or acknowledged by the central store. These three conditions differ.
 
-### 7.2. Transactional outbox khi cùng ranh giới giao dịch
+### 7.2. Transactional Outbox Within the Same Transaction Boundary
 
-Khi cấu hình policy và outbox nằm trong cùng một hệ thống hỗ trợ giao dịch, có thể lưu phiên bản mới và sự kiện commit trong cùng giao dịch:
+When policy config and the outbox reside in the same transaction-capable system, save the new version and commit event in the same transaction:
 
 ```text
 begin transaction
@@ -283,151 +283,151 @@ dispatcher:
   mark_delivery_after_acknowledgement()
 ```
 
-Đây là mã giả mô tả ranh giới giao dịch, không phải triển khai đầy đủ. Nó bảo đảm thay đổi cấu hình và bản ghi outbox cùng commit hoặc cùng rollback **trong ranh giới giao dịch đã nêu**. Nó chưa bảo đảm sự kiện đã đến kho tập trung và chưa bảo đảm policy đã có hiệu lực trên mọi node.
+This is pseudocode illustrating transaction boundaries, not a full implementation. It guarantees the config change and outbox record commit or roll back together **within the stated transaction boundary**. It does not yet guarantee the event reached the central store or that the policy took effect on all nodes.
 
-Yêu cầu bị từ chối không làm thay đổi policy và không có bản ghi commit trong giao dịch này. Các yêu cầu bị từ chối vẫn cần được ghi qua luồng audit phù hợp; tránh tạo sự kiện từ chối trong một giao dịch sau đó bị rollback làm mất luôn bằng chứng.
+Denied requests do not modify the policy and have no commit record in this transaction. Denied requests still must be logged via an appropriate audit flow; avoid creating a denial event inside a transaction that subsequently rolls back and erases the evidence.
 
-### 7.3. Retry và trùng lặp là trạng thái cần dự kiến
+### 7.3. Retries and Duplicates Are Expected States
 
-Dispatcher có thể gửi thành công nhưng không nhận được phản hồi, sau đó gửi lại. Vì vậy:
+The dispatcher may send successfully without receiving an acknowledgment, and then resend. Therefore:
 
-- Gán `event_id` ổn định cho cùng một sự kiện.
-- Cho phép consumer xử lý trùng theo định danh sự kiện.
-- Không loại trùng bằng cách chỉ so sánh actor, timestamp và policy.
-- Theo dõi số bản ghi chưa chuyển, tuổi bản ghi cũ nhất và lỗi đích nhận.
-- Bảo vệ hàng đợi lỗi; sự kiện không được coi là đã xử lý chỉ vì bị chuyển sang hàng đợi này.
-- Duy trì thứ tự phiên bản theo policy khi cần; không giả định có một thứ tự toàn cục cho mọi đối tượng.
+- Assign a stable `event_id` for the same event.
+- Allow consumers to handle duplicates by event identifier.
+- Never deduplicate solely by comparing actor, timestamp, and policy.
+- Monitor undelivered record count, oldest record age, and sink errors.
+- Protect dead-letter queues; an event must not be considered handled merely because it moved to this queue.
+- Maintain per-policy version ordering when needed; do not assume a single global ordering across all objects.
 
-Hai lần người dùng gửi cùng nội dung vẫn có thể là hai lần thử riêng, cần hai request ID. Nếu API hỗ trợ idempotency, phải định nghĩa một request được thực hiện một lần thế nào và các lần retry được liên kết ra sao.
+Two user submissions of identical content can still be two distinct attempts requiring two request IDs. If the API supports idempotency, define how a request executes once and how retries link together.
 
-### 7.4. Chính sách khi audit pipeline hỏng
+### 7.4. Policy When the Audit Pipeline Fails
 
-Đối với việc nới lỏng kiểm soát đặc quyền, một thiết kế có thể yêu cầu không cho commit nếu không ghi được bằng chứng bền vững. Điều kiện cần rõ: không ghi được outbox khác với kho tập trung tạm thời chưa nhận log.
+For relaxing privileged controls, a design may disallow commits if durable evidence cannot be written. Conditions must be clear: failing to write to the outbox differs from the central store temporarily not receiving logs.
 
-Không mặc định mọi lỗi chuyển log đều phải làm dừng mọi hoạt động PAM. Cần thiết kế theo mức rủi ro và yêu cầu sẵn sàng:
+Do not assume every log delivery error must halt all PAM operations. Design according to risk level and availability requirements:
 
-- Có cho phép thay đổi khi đã ghi bền vững cục bộ nhưng chưa chuyển ra ngoài không?
-- Hàng đợi được phép tồn tại bao lâu và lớn đến mức nào?
-- Khi dung lượng dự phòng gần hết, loại thay đổi nào bị chặn?
-- Break-glass dùng đường ghi bằng chứng độc lập nào?
-- Ai được quyền bật ngoại lệ và ngoại lệ tự hết hạn ra sao?
+- Are changes allowed when durably persisted locally yet not shipped externally?
+- How long and how large may the queue grow?
+- When reserve capacity nears exhaustion, which change types are blocked?
+- Which independent evidence channel does break-glass use?
+- Who is permitted to enable exceptions and how do exceptions auto-expire?
 
-Ngoại lệ không nên trở thành một nút “bỏ qua audit” không có kiểm soát. Nếu có cơ chế khẩn cấp, chính việc sử dụng cơ chế đó phải tạo bằng chứng và cảnh báo ngoài thành phần đang gặp sự cố.
+Exceptions must not become an uncontrolled “skip audit” button. If an emergency mechanism exists, invoking it must itself generate evidence and alerts outside the failing component.
 
-## 8. Ghi diff có ích mà không làm lộ secret
+## 8. Logging Useful Diffs Without Exposing Secrets
 
-Không dump toàn bộ request hoặc toàn bộ cấu hình vào audit log. Cấu hình PAM có thể chứa thông tin nhạy cảm ngay cả khi người thiết kế nghĩ nó chỉ là policy.
+Do not dump entire requests or full configurations into audit logs. PAM configuration can contain sensitive details even when designers view it merely as policy.
 
-Một cách an toàn hơn là phân loại trường:
+A safer approach classifies fields:
 
-| Loại dữ liệu | Cách ghi minh họa |
+| Data Type | Illustrative Logging Method |
 | --- | --- |
-| TTL, số người duyệt, bật/tắt ghi phiên | Giá trị trước/sau có cấu trúc |
-| ID nhóm, role, tài nguyên | ID ổn định, có kiểm soát quyền đọc log |
-| Tham chiếu secret | ID tham chiếu hoặc phiên bản nếu phù hợp, không ghi giá trị secret |
-| Password, token, private key | Không thu thập vào audit event |
-| Lý do thay đổi do người dùng nhập | Giới hạn độ dài, xử lý ký tự điều khiển, không cho làm hỏng bản ghi |
-| Snapshot cấu hình đầy đủ | Lưu ở kho riêng được bảo vệ; log giữ tham chiếu và thông tin đối chiếu |
+| TTL, approver count, session recording toggle | Structured before/after values |
+| Group IDs, roles, resources | Stable IDs with log read access controls |
+| Secret references | Reference ID or version if appropriate, never log secret values |
+| Passwords, tokens, private keys | Do not collect into audit events |
+| User-entered change reason | Length-limited, control characters sanitized, prevent record corruption |
+| Full configuration snapshot | Stored in separate protected store; log holds reference and comparison info |
 
-Nên có danh sách trường được phép ghi cho từng loại policy. Chỉ dùng blacklist tên như `password` thường không đủ vì secret có thể nằm trong trường khác hoặc cấu trúc lồng nhau.
+Maintain an allowlist of loggable fields per policy type. Relying solely on a blacklist of names like `password` often misses secrets located in URLs, headers, or differently named fields.
 
-Thay một giá trị secret bằng hash cũng không tự làm nó an toàn. Dữ liệu bí mật có miền giá trị nhỏ có thể bị dò; hash không nên trở thành cách lách quy tắc cấm ghi credential.
+Replacing a secret value with its hash also does not make it safe by default. Secrets from small domains can be guessed; hashing must not become a workaround for rules banning credential logging.
 
-Khi secret bị thay đổi, log có thể ghi “tham chiếu credential chuyển từ phiên bản A sang B” hoặc “credential đã luân chuyển”, tùy mô hình. Không cần biết giá trị credential để chứng minh policy điều khiển credential đã thay đổi.
+When a secret changes, logs can state “credential reference changed from version A to B” or “credential rotated,” depending on the model. Knowing the credential value is unnecessary to prove credential-controlling policy changed.
 
-Đối với dữ liệu tự do, dùng bộ tuần tự hóa có cấu trúc thay vì nối chuỗi thành một dòng log. Ký tự xuống dòng trong lý do thay đổi không được phép tạo ra một sự kiện giả trên màn hình phân tích. Bảo vệ cả khâu hiển thị để dữ liệu không bị diễn giải như mã hoặc markup hoạt động.
+For free-form data, use structured serializers instead of concatenating strings into a single log line. Newline characters in a change reason must never forge an extra event on an analysis screen. Also protect the rendering layer so data is not interpreted as active code or markup.
 
-## 9. Bảo vệ bằng chứng khỏi chính người có đặc quyền
+## 9. Protecting Evidence from Privileged Actors Themselves
 
-PAM quản lý người có quyền cao, nên không thể giả định actor bị giám sát không có khả năng tác động đến collector hoặc kho log.
+PAM manages highly privileged users, so you cannot assume monitored actors lack the ability to affect collectors or log stores.
 
-Thiết kế kiểm soát nên phân tách:
+Control design should separate:
 
-- Quyền sửa policy.
-- Quyền cấu hình bộ thu và bộ lọc audit.
-- Quyền đọc bằng chứng.
-- Quyền thay thời gian lưu.
-- Quyền xóa hoặc quản lý cơ chế bảo vệ lưu trữ.
+- Permission to edit policies.
+- Permission to configure audit collectors and filters.
+- Permission to read evidence.
+- Permission to alter retention periods.
+- Permission to delete or manage storage protection mechanisms.
 
-Không để một quản trị viên có thể tự nới policy, tắt ghi nhận, xóa dấu vết rồi tự xác nhận là thay đổi hợp lệ.
+Prevent a single administrator from relaxing a policy, disabling logging, erasing traces, and self-confirming the change as valid.
 
-Một số biện pháp hỗ trợ gồm chuyển log sang miền quản trị độc lập, hạn chế quyền sửa/xóa, dùng khả năng lưu trữ chống sửa theo nhu cầu và giữ bằng chứng kiểm tra tính toàn vẹn. Cấu hình lưu trữ bất biến vẫn cần kiểm tra phạm vi áp dụng và quyền quản trị; tên tính năng không thay cho việc xác minh.
+Supporting measures include shipping logs to an independent administrative domain, restricting modify/delete rights, using tamper-resistant storage per requirements, and retaining integrity verification evidence. Immutable storage configurations still require verifying scope and administrative permissions; feature names do not replace verification.
 
-Chuỗi hash có thể giúp phát hiện thay đổi hoặc thiếu mắt xích khi có điểm neo và vật liệu kiểm chứng được bảo vệ. Nếu cùng một actor kiểm soát toàn bộ lịch sử và điểm neo, họ có thể dựng lại chuỗi. Vì vậy, không coi “có hash” là đồng nghĩa với không thể giả mạo.
+Hash chains can help detect alterations or missing links when trust anchors and verification materials are protected. If the same actor controls all history and anchors, they can rebuild the chain. Therefore, do not equate “has hashes” with unforgeable.
 
-Bản thân thao tác tìm kiếm, xuất và quản lý audit log cũng cần được theo dõi phù hợp. Bằng chứng có thể chứa danh tính, cấu trúc tài nguyên và thông tin vận hành nhạy cảm; quyền xem log không nên tự động cấp cho mọi người có quyền quản trị PAM.
+Searching, exporting, and managing audit logs must also be appropriately monitored. Evidence can reveal identities, resource topology, and sensitive operational details; log viewing rights should not be granted automatically to everyone with PAM admin privileges.
 
-## 10. Thay đổi chính sách logging cần giám sát đặc biệt
+## 10. Logging Policy Changes Require Special Monitoring
 
-Một sự kiện nguy hiểm là “tắt log thay đổi policy”. Nếu chỉ hệ thống bị tắt mới ghi sự kiện này, có thể mất luôn dấu vết cần thiết để phát hiện hành động.
+A dangerous event is “disable policy change logging.” If only the disabled system logs this event, the exact trail needed to detect the action can be lost.
 
-Cần giám sát riêng các thay đổi:
+Monitor these changes specifically:
 
-- Tắt hoặc giảm nguồn sự kiện.
-- Thêm bộ lọc loại bỏ actor, resource hoặc loại hành động.
-- Đổi đích nhận sang hệ thống ngoài phạm vi quản lý.
-- Giảm thời gian lưu hoặc tăng quyền xóa log.
-- Giảm khả năng ghi chi tiết, làm mất before/after hoặc danh tính nguồn.
-- Tắt kiểm tra toàn vẹn, heartbeat hoặc cảnh báo mất nguồn.
-- Thay quyền truy cập credential của collector.
+- Disabling or reducing event sources.
+- Adding filters dropping actors, resources, or action types.
+- Redirecting log destinations outside managed scope.
+- Reducing retention or expanding log deletion rights.
+- Reducing logging granularity, losing before/after details or source identity.
+- Disabling integrity checks, heartbeats, or missing-source alerts.
+- Changing collector credential permissions.
 
-Một đường điều khiển độc lập có thể ghi nhận yêu cầu cấu hình trước khi thay đổi được kích hoạt, cùng kết quả kiểm tra sau đó. Kết hợp heartbeat, số thứ tự nguồn, đối chiếu phiên bản cấu hình và sự kiện thử nghiệm để kiểm tra kênh audit còn hoạt động.
+An independent control path can record configuration requests before changes activate, alongside subsequent check results. Combine heartbeats, source sequence numbers, config version reconciliation, and test events to verify the audit channel remains functional.
 
-Không có log trong một khoảng thời gian không tự chứng minh bị tắt audit: hệ thống có thể không có hoạt động, đường mạng bị lỗi hoặc collector chậm. Cảnh báo nên dựa trên tín hiệu có ngữ cảnh, ví dụ nguồn thường gửi heartbeat nhưng đã vượt ngưỡng trễ, đồng thời cấu hình filter vừa đổi.
+Absence of logs over a period does not by itself prove auditing was disabled: the system may have had no activity, the network may have failed, or the collector may be lagging. Alerts should rely on contextual signals—for example, a source that normally sends heartbeats exceeding its latency threshold right after a filter config change.
 
-Đích nhận log mới cần được kiểm soát như một thay đổi luồng dữ liệu. Việc đổi endpoint có thể vừa làm mất bằng chứng tại kho cũ vừa làm rò rỉ thông tin sang nơi không được phép.
+New log destinations must be governed as data-flow changes. Changing an endpoint can both cause evidence loss in the old store and leak data to unauthorized locations.
 
-## 11. Liên kết policy với phiên đặc quyền và quyết định cấp quyền
+## 11. Linking Policies to Privileged Sessions and Grant Decisions
 
-Để điều tra một phiên truy cập, chỉ biết “policy hiện tại là gì” không đủ. Policy hiện tại có thể đã khác thời điểm phiên được mở.
+When investigating yesterday's access session, the current policy does not necessarily match the policy active when the session opened.
 
-Mỗi quyết định cấp quyền hoặc mở phiên nên giữ được tham chiếu đến:
+Each grant decision or session initiation should retain references to:
 
-- Policy và phiên bản đã được dùng để đánh giá.
-- Điểm thực thi đưa ra quyết định.
-- Yêu cầu truy cập hoặc entitlement liên quan.
-- Danh tính người dùng và tài nguyên đích.
-- Thời điểm đánh giá và thời hạn của quyền được cấp.
+- Policy and version used for evaluation.
+- Enforcement point that made the decision.
+- Related access request or entitlement.
+- User identity and target resource.
+- Evaluation timestamp and duration of the granted privilege.
 
-Nếu hệ thống đánh giá lại policy trong khi phiên đang chạy, ghi sự kiện đánh giá lại hoặc thu hồi riêng. Không mặc định thay đổi policy sẽ tự động cập nhật mọi phiên đang tồn tại.
+If the system re-evaluates policy while a session is running, emit separate re-evaluation or revocation events. Do not assume policy changes automatically update all existing sessions.
 
-Tương tự, tăng TTL tối đa trong policy có thể chỉ ảnh hưởng đến yêu cầu mới. Thu hồi policy có thể hoặc không chấm dứt phiên đã mở, tùy cơ chế thực thi. Log cần cho biết hành vi thực tế, thay vì để điều tra viên đoán từ tên policy.
+Likewise, increasing max TTL in a policy may affect only new requests. Revoking a policy may or may not terminate already-open sessions depending on enforcement mechanics. Logs must reflect actual behavior rather than leaving investigators guessing from policy names.
 
-Ví dụ timeline:
+Timeline example:
 
 ```text
-03:05:12  Policy v18 được commit; max JIT TTL: 30 -> 120 phút
-03:05:19  gateway-db-01 xác nhận kích hoạt v18
-03:06:02  Yêu cầu JIT req-access-77 được đánh giá theo v18
-03:06:05  Phiên pam-session-88 được mở trên gateway-db-01
-03:20:00  Policy v19 phục hồi max JIT TTL về 30 phút
-03:20:08  gateway-db-01 xác nhận kích hoạt v19
-03:20:10  Hệ thống rà soát riêng quyền và phiên đã cấp dưới v18
+03:05:12  Policy v18 committed; max JIT TTL: 30 -> 120 minutes
+03:05:19  gateway-db-01 confirmed v18 activation
+03:06:02  JIT request req-access-77 evaluated under v18
+03:06:05  Session pam-session-88 opened on gateway-db-01
+03:20:00  Policy v19 restored max JIT TTL to 30 minutes
+03:20:08  gateway-db-01 confirmed v19 activation
+03:20:10  System separately reviewed grants and sessions issued under v18
 ```
 
-Dòng cuối là một hoạt động cần thực hiện và ghi nhận theo thiết kế; không được suy ra là đã xảy ra chỉ vì v19 đã kích hoạt.
+The last line is an activity that must be executed and logged per design; never infer it happened solely because v19 activated.
 
-## 12. Phát hiện thay đổi rủi ro và cấu hình lệch
+## 12. Detecting Risky Changes and Configuration Drift
 
-### 12.1. Phát hiện theo ý nghĩa thay đổi
+### 12.1. Detecting by Change Semantics
 
-Các rule phát hiện nên nhìn vào cấu trúc before/after thay vì chỉ tìm từ khóa trong thông báo.
+Detection rules should inspect structured before/after fields rather than merely searching message text for keywords.
 
-Ví dụ các điều kiện cần chú ý:
+Examples of notable conditions:
 
-| Điều kiện | Vì sao đáng chú ý | Ngữ cảnh cần bổ sung |
+| Condition | Why Notable | Context to Add |
 | --- | --- | --- |
-| Số người phê duyệt giảm | Giảm kiểm soát độc lập | Chính sách ngoại lệ và phạm vi production |
-| TTL tăng vượt ngưỡng nội bộ | Kéo dài cửa sổ sử dụng quyền | Thời hạn cho phép, ticket, phạm vi áp dụng |
-| Bật xem hoặc xuất credential | Tăng khả năng sử dụng secret ngoài kênh quản lý | Actor, tài nguyên và thời điểm hết hiệu lực |
-| Tắt ghi phiên hoặc giảm audit | Giảm bằng chứng quan sát | Kênh thu độc lập, heartbeat, thay đổi liên quan |
-| Thêm nhóm quá rộng | Mở rộng số người hưởng quyền | Thành viên nhóm, policy binding và môi trường |
-| Sửa rồi rollback trong thời gian ngắn | Có thể tạo cửa sổ quyền ngắn | Hoạt động đặc quyền trong cửa sổ đó |
-| Đổi policy ngoài pipeline chuẩn | Có khả năng bypass quy trình | Break-glass đã xác minh hoặc cấu hình drift |
+| Approver count decreased | Reduces independent control | Exception policy and production scope |
+| TTL raised above internal threshold | Extends privilege usage window | Approved duration, ticket, target scope |
+| Secret view or export enabled | Increases secret usage outside managed channels | Actor, resource, and expiration time |
+| Session recording disabled or auditing reduced | Reduces observation evidence | Independent collection path, heartbeat, related changes |
+| Overly broad group added | Expands number of privilege holders | Group members, policy binding, and environment |
+| Edited and quickly rolled back | May create a brief privilege window | Privileged activity during that window |
+| Policy changed outside standard pipeline | Potential process bypass | Verified break-glass or configuration drift |
 
-Đây là tín hiệu cần đánh giá, không phải bằng chứng chắc chắn có tấn công. Một thay đổi khẩn cấp hợp lệ vẫn có thể cần cảnh báo và rà soát.
+These are signals needing evaluation, not conclusive proof of attack. A valid emergency change may still warrant alerts and review.
 
-### 12.2. Ví dụ logic phát hiện
+### 12.2. Example Detection Logic
 
 ```text
 when event.type == "policy.change.committed"
@@ -447,102 +447,102 @@ when event.type == "policy.change.committed"
     )
 ```
 
-Logic minh họa chỉ xét một trường đơn giản. Trong thực tế, policy có thể có kế thừa, ngoại lệ và nhiều điều kiện kết hợp. Một rule trông có vẻ siết quyền ở cấp con vẫn có thể mở quyền nếu đồng thời đổi policy cha hoặc thứ tự ưu tiên.
+This illustrative logic checks only one simple field. In practice, policies can involve inheritance, exceptions, and combined conditions. A rule that appears to tighten a child policy can still open privileges if parent policy or rule precedence changes simultaneously.
 
-Cần kiểm soát cả dữ liệu thiếu: sự kiện “committed” không có actor, phiên bản hoặc diff bắt buộc là lỗi chất lượng audit cần xử lý, không nên lặng lẽ bỏ qua vì rule không khớp.
+Missing data must also be handled: a “committed” event lacking actor, version, or required diffs is an audit quality error requiring attention, not something to silently skip because a rule failed to match.
 
-### 12.3. Phát hiện drift
+### 12.3. Detecting Drift
 
-Định kỳ so sánh phiên bản hoặc cấu hình quan sát tại điểm thực thi với trạng thái mong đợi. Cần phân biệt:
+Periodically compare versions or configurations observed at enforcement points against expected state. Distinguish:
 
-- Độ trễ triển khai trong giới hạn cho phép.
-- Triển khai thất bại hoặc node bị bỏ sót.
-- Thay đổi ngoài luồng.
-- Lỗi thu thập hoặc sai khác do chuẩn hóa cấu hình.
+- Deployment latency within allowed limits.
+- Failed deployments or missed nodes.
+- Out-of-band modifications.
+- Collection errors or normalization discrepancies.
 
-Sự kiện drift nên ghi trạng thái mong đợi, trạng thái quan sát, nguồn quan sát và thời điểm kiểm tra. Không gán actor khi chưa có bằng chứng; dùng trạng thái “chưa xác định” và liên kết với log nền tảng để điều tra.
+Drift events should record expected state, observed state, observation source, and check timestamp. Do not assign an actor without evidence; use “unknown” state and correlate with platform logs to investigate.
 
-## 13. Tình huống thực hành: tắt ghi phiên rồi phục hồi
+## 13. Practice Scenario: Disabling Session Recording and Restoring It
 
-Một nhóm vận hành phát hiện sự cố hiệu năng trên gateway. Quản trị viên dùng tài khoản khẩn cấp để tắt ghi phiên trong 20 phút, sau đó bật lại.
+An operations team detects a performance incident on a gateway. An administrator uses an emergency account to disable session recording for 20 minutes, then re-enables it.
 
-Nếu chỉ nhìn trạng thái cuối cùng, policy vẫn là “bật ghi phiên”. Thay đổi tạm thời biến mất khỏi cách nhìn hiện tại nhưng có thể đã ảnh hưởng đến nhiều phiên.
+Looking only at final state, the policy still reads “session recording enabled.” The temporary change vanished from current view yet may have impacted many sessions.
 
-### 13.1. Những bằng chứng cần dựng lại
+### 13.1. Evidence to Reconstruct
 
-1. Danh tính thật liên quan đến việc sử dụng tài khoản khẩn cấp và cách xác thực.
-2. Yêu cầu thay đổi, lý do, phạm vi, thời hạn ngoại lệ và thẩm quyền cho phép.
-3. Policy trước/sau, phiên bản và diff của lần tắt.
-4. Thời điểm từng gateway thực sự tắt ghi phiên.
-5. Các phiên mở mới hoặc đang tồn tại trong khoảng bị ảnh hưởng.
-6. Kết quả bật lại trên từng gateway, không chỉ trạng thái trên control plane.
-7. Tín hiệu độc lập cho biết collector và hệ thống audit vẫn hoạt động.
-8. Người rà soát hậu kiểm và các hành động xử lý phần bằng chứng bị thiếu.
+1. Real identity associated with emergency account usage and how it authenticated.
+2. Change request, justification, scope, exception duration, and authorizing authority.
+3. Before/after policy, version, and diff of the disablement.
+4. Exact timestamp each gateway actually disabled session recording.
+5. Sessions newly opened or existing during the affected window.
+6. Re-enablement outcome on each gateway, not just control plane status.
+7. Independent signals showing collectors and audit systems stayed operational.
+8. Post-event reviewer and remediation actions for missing evidence.
 
-### 13.2. Cách xử lý dựa trên bằng chứng
+### 13.2. Evidence-Based Handling
 
-Trước hết xác định cửa sổ ảnh hưởng tại từng điểm thực thi. Nếu gateway A tắt lúc 09:00 nhưng gateway B chỉ tắt lúc 09:04, không dùng một mốc chung tùy tiện cho mọi phiên.
+First determine the impact window at each enforcement point. If gateway A disabled recording at 09:00 while gateway B disabled it at 09:04, do not apply an arbitrary single timestamp to all sessions.
 
-Sau đó liên kết log cấp quyền, log mở/đóng phiên, log ứng dụng đích và bằng chứng nền tảng còn lại. Những nguồn này có thể giúp dựng lại hoạt động nhưng không tạo ra bản ghi phiên vốn chưa được thu.
+Next link privilege grant logs, session start/stop logs, target application logs, and remaining platform evidence. Those sources help reconstruct activity but cannot recreate session recordings that were never captured.
 
-Việc bật lại ghi phiên không phục hồi được dữ liệu đã không ghi trong 20 phút. Báo cáo phải nêu rõ khoảng trống và độ chắc chắn của kết luận.
+Re-enabling recording does not recover data unrecorded during those 20 minutes. Reports must explicitly disclose gaps and the confidence bounds of conclusions.
 
-Cuối cùng, kiểm tra việc tự hết hạn hoặc phục hồi ngoại lệ có thực sự áp dụng. Nếu công việc chỉ dừng ở “ticket đã đóng”, vẫn chưa chứng minh điểm thực thi đã trở về trạng thái yêu cầu.
+Finally, verify whether exception auto-expiration or restoration actually applied. Stopping at “ticket closed” does not prove enforcement points returned to required state.
 
-### 13.3. Cải thiện thiết kế
+### 13.3. Improving the Design
 
-Một thiết kế có thể thay thao tác tắt rộng bằng ngoại lệ có phạm vi nhỏ, thời hạn rõ và cơ chế phục hồi được giám sát. Nếu có giải pháp vận hành phù hợp, duy trì các loại bằng chứng khác trong thời gian giảm ghi phiên.
+A better design can replace broad disablement with a narrow-scoped exception having an explicit expiration and monitored restoration. Where operationally feasible, maintain other evidence types while session recording is reduced.
 
-Mỗi ngoại lệ vẫn cần sự kiện tạo, kích hoạt, hết hạn, phục hồi và rà soát. Cơ chế tự động cũng có thể thất bại nên phải theo dõi kết quả, không chỉ cấu hình thời hạn.
+Every exception still requires creation, activation, expiration, restoration, and review events. Automated mechanisms can also fail, so monitor actual outcomes rather than just configuring timers.
 
-## 14. Kiểm tra kỹ thuật cho luồng audit policy change
+## 14. Technical Testing for Policy Change Audit Pipelines
 
-Mục tiêu kiểm tra là chứng minh sự kiện đúng, đủ, liên kết được và không làm lộ dữ liệu. Không chỉ kiểm tra “có một dòng log”.
+Testing aims to prove events are accurate, complete, linkable, and free of data leaks—not merely checking that “a log line exists.”
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Sửa policy hợp lệ qua UI | Actor, request, diff, phiên bản, phê duyệt và kết quả liên kết được |
-| Cùng thao tác qua API/pipeline | Không mất dấu đường thay đổi; nhận diện đúng workload và nguồn gốc |
-| Yêu cầu không có quyền | Có sự kiện từ chối phù hợp; policy không đổi |
-| Gửi version cũ khi policy đã đổi | Phát hiện xung đột; không ghi nhầm before/after của phiên bản khác |
-| Thay nội dung sau phê duyệt | Không tái sử dụng phê duyệt cho nội dung khác |
-| Commit thành công, một gateway lỗi | Log thể hiện áp dụng một phần, có điểm thực thi thất bại |
-| Tiến trình dừng sau commit outbox | Sự kiện còn bền vững và có thể được chuyển tiếp |
-| Dispatcher gửi lại | Consumer không đếm thành hai thay đổi thực tế |
-| Kho log tập trung không khả dụng | Có buffering/cảnh báo/giới hạn đúng chính sách đã thiết kế |
-| Outbox hoặc vùng đệm không ghi được | Thay đổi được xử lý đúng chính sách lỗi audit đã định nghĩa |
-| Request có secret trong trường lồng nhau | Secret không xuất hiện trong event, lỗi hoặc hàng đợi phụ |
-| Lý do chứa xuống dòng và ký tự đặc biệt | Không chèn được sự kiện giả; cấu trúc log giữ nguyên |
-| Tắt filter hoặc đổi đích log | Có bằng chứng và cảnh báo qua đường kiểm soát phù hợp |
-| Thay đổi rồi rollback nhanh | Cả hai thay đổi được giữ và liên kết; không mất cửa sổ ảnh hưởng |
-| Sửa trực tiếp trên node | Cơ chế đối chiếu phát hiện drift trong điều kiện thử nghiệm |
-| Tìm phiên cũ sau nhiều lần đổi policy | Truy hồi được phiên bản đã dùng lúc quyết định cấp quyền |
+| Valid policy edit via UI | Actor, request, diff, version, approval, and outcome are linked |
+| Same operation via API/pipeline | Change path remains traceable; workload and origin properly identified |
+| Unauthorized request | Appropriate denial event exists; policy unchanged |
+| Submitting old version after policy changed | Conflict detected; no wrong before/after recorded from another version |
+| Modifying content after approval | Approval is not reused for modified content |
+| Commit succeeds, one gateway fails | Log shows partial application with the failed enforcement point |
+| Process stops after outbox commit | Event remains durable and can be forwarded |
+| Dispatcher resends | Consumer does not count it as two actual changes |
+| Central log store unavailable | Buffering/alerting/limits behave per designed policy |
+| Outbox or buffer cannot write | Change handled per defined audit-failure policy |
+| Request has secret in nested field | Secret does not appear in events, errors, or secondary queues |
+| Reason contains newlines and special chars | Cannot inject fake events; log structure remains intact |
+| Filter disabled or log destination changed | Evidence and alerts generated via appropriate control path |
+| Quick change followed by rollback | Both changes preserved and linked; impact window not lost |
+| Direct edit on node | Reconciliation mechanism detects drift under test conditions |
+| Searching old session after many policy edits | Version used at grant decision time remains retrievable |
 
-Với bài thử phục hồi, kiểm tra cả trạng thái policy và bằng chứng audit. Một hệ thống khôi phục cấu hình đúng nhưng làm mất lịch sử thay đổi vẫn chưa đáp ứng mục tiêu điều tra.
+For recovery tests, verify both policy state and audit evidence. A system that restores configuration accurately while losing change history still fails investigative goals.
 
-Đặt thêm chỉ số vận hành cho luồng audit: tỷ lệ lỗi schema, độ trễ tiếp nhận, backlog, nguồn ngừng gửi, sự kiện thiếu trường bắt buộc và tỷ lệ đối chiếu thành công giữa phiên bản mong đợi với phiên bản đang chạy. Ngưỡng cụ thể do yêu cầu vận hành quyết định, không sao chép một con số cố định cho mọi hệ thống.
+Define operational metrics for the audit stream: schema error rate, ingestion latency, backlog, silent sources, events missing required fields, and reconciliation success rate between expected and running versions. Concrete thresholds depend on operational requirements—do not copy a fixed number across all systems.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**“Đã có Git history nên không cần log thay đổi policy.”** Git history mô tả nguồn cấu hình, còn audit trail cần nối được người hoặc workload thực hiện, quyết định kiểm soát và kết quả áp dụng thực tế.
+**“We have Git history so we don't need policy change logs.”** Git history describes configuration source, whereas an audit trail must connect the executing person or workload, control decision, and actual deployment outcome.
 
-**“Có người phê duyệt trong payload là đủ.”** Danh tính do người gửi khai báo khác với phê duyệt được hệ thống xác minh và gắn với đúng phiên bản.
+**“Having an approver field in the payload is enough.”** A sender-declared identity differs from a system-verified approval bound to the exact version.
 
-**“Log success chứng minh mọi gateway đã cập nhật.”** Thành công tại control plane cần tách khỏi xác nhận kích hoạt tại từng điểm thực thi.
+**“A success log proves every gateway updated.”** Control plane success must remain separate from activation confirmation at each enforcement point.
 
-**“Ghi thật nhiều dữ liệu sẽ dễ điều tra hơn.”** Đổ toàn bộ cấu hình có thể lộ secret và làm bằng chứng khó dùng. Nên giữ diff có cấu trúc, tham chiếu snapshot và định danh tương quan.
+**“Logging more data makes investigation easier.”** Dumping full configs can expose secrets and make evidence unwieldy. Retain structured diffs, snapshot references, and correlation IDs.
 
-**“Rollback nghĩa là thay đổi chưa từng xảy ra.”** Trong cửa sổ trước rollback có thể đã cấp quyền hoặc mở phiên. Rollback là một thay đổi mới cần được ghi và đánh giá tác động riêng.
+**“Rollback means the change never happened.”** Grants or sessions may have been issued in the pre-rollback window. A rollback is a new change requiring separate logging and impact assessment.
 
-**“Audit log tồn tại thì không thể bị sửa.”** Cần cơ chế bảo vệ lưu trữ, tách quyền, kiểm chứng và giám sát. Sự tồn tại của một file log không bảo đảm tính toàn vẹn.
+**“If an audit log exists, it cannot be altered.”** Storage protections, privilege separation, verification, and monitoring are required. The mere existence of a log file does not guarantee integrity.
 
-**“Không thấy log là không có thay đổi.”** Cần loại trừ mất nguồn, cấu hình filter, backlog và các đường thay đổi ngoài luồng.
+**“No logs means no changes.”** You must rule out silent sources, filter configurations, backlogs, and out-of-band change paths.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài tập 1 — Sửa bản ghi thiếu bằng chứng
+### Exercise 1 — Fix a Record Lacking Evidence
 
-Bạn nhận được sự kiện:
+You receive the event:
 
 ```json
 {
@@ -551,20 +551,20 @@ Bạn nhận được sự kiện:
 }
 ```
 
-Hãy xác định các câu hỏi không thể trả lời từ bản ghi này, rồi thiết kế lại thành sự kiện có cấu trúc. Tối thiểu phải xác định được actor ổn định, policy và phạm vi, before/after hoặc phiên bản có thể truy hồi, thời điểm, kết quả và liên kết tới thẩm quyền thay đổi.
+Identify the questions unanswerable from this record, then redesign it into a structured event. At minimum, identify stable actor, policy and scope, retrievable before/after or versions, timestamps, outcome, and link to change authority.
 
-Không thêm password, token hoặc toàn bộ HTTP header vào sự kiện.
+Do not add passwords, tokens, or full HTTP headers to the event.
 
-### Bài tập 2 — Phân tích kích hoạt một phần
+### Exercise 2 — Analyzing Partial Activation
 
-Policy v22 đã commit. Hai gateway chạy v22, một gateway vẫn chạy v21. Một phiên được mở trong lúc triển khai.
+Policy v22 was committed. Two gateways run v22; one gateway still runs v21. A session opened during rollout.
 
-Hãy mô tả bằng chứng cần có để xác định policy đã dùng cho phiên đó. Câu trả lời phải dựa vào điểm thực thi và phiên bản quyết định, không chỉ vào thời điểm commit v22.
+Describe the evidence needed to determine which policy governed that session. Answers must rely on the enforcement point and decision version, not solely on v22's commit timestamp.
 
-### Bài tập 3 — Điều tra thay đổi ngắn hạn
+### Exercise 3 — Investigating a Short-Lived Change
 
-Một service account bỏ yêu cầu phê duyệt lúc 14:00 và khôi phục lúc 14:03. Ticket ghi “kiểm tra tích hợp”.
+A service account removed an approval requirement at 14:00 and restored it at 14:03. The ticket reads “integration testing.”
 
-Hãy lập kế hoạch kiểm tra tính hợp lệ của thay đổi, nguồn pipeline, quyền và phiên được tạo trong cửa sổ đó, cùng trạng thái phục hồi. Việc có ticket là một tham chiếu cần xác minh, chưa phải kết luận thay đổi hợp lệ.
+Outline a plan to verify change validity, pipeline origin, grants and sessions created in that window, and restoration status. Having a ticket is a reference to verify, not a conclusion that the change was valid.
 
-Khi thiết kế hoàn tất, hãy thử trả lời từ bằng chứng: **ai đã thay đổi kiểm soát nào, dựa trên thẩm quyền nào, từ trạng thái nào sang trạng thái nào, có hiệu lực ở đâu, và những hoạt động đặc quyền nào đã chịu ảnh hưởng?**
+Once design is complete, test answering from evidence: **who changed which control, under what authority, from which state to which state, where did it take effect, and which privileged activities were impacted?**

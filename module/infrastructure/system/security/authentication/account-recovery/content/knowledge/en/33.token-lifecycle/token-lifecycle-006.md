@@ -1,99 +1,99 @@
-# Token replacement event — Sự kiện thay thế token khôi phục
+# Token replacement event
 
-## 1. Thay thế token là thay đổi quyền sử dụng
+## 1. Replacing a token is changing usage authorization
 
-Trong luồng khôi phục tài khoản, **token replacement event** ghi nhận việc hệ thống đưa một token mới vào sử dụng để thay cho token trước đó trong một phạm vi đã xác định. Sự kiện này phải phản ánh một thay đổi trạng thái đã được chốt ở máy chủ. Việc tạo một chuỗi ngẫu nhiên hoặc gửi thêm email chưa đủ để kết luận token đã được thay thế.
+In an account recovery flow, a **token replacement event** records that the system has put a new token into active use in place of a previous token within a defined scope. This event must reflect a state change finalized on the server. Generating a random string or sending another email is not sufficient to conclude that a token has been replaced.
 
-Ví dụ, người dùng đang có liên kết khôi phục chứa token T1. Họ yêu cầu cấp liên kết mới và hệ thống chấp nhận thay T1 bằng T2. Với chính sách chỉ cho phép một token hiện hành trong luồng, sau khi giao dịch thay thế hoàn tất:
+For example, a user holds a recovery link containing token T1. They request a new link and the system accepts replacing T1 with T2. Under a policy allowing only one active token in the flow, once the replacement transaction completes:
 
-- T1 không còn được dùng để nhận quyền khôi phục, dù thời hạn ghi trên T1 chưa hết.
-- T2 có bí mật mới, thời hạn riêng và cùng phạm vi quyền đã được cho phép.
-- Máy chủ lưu được quan hệ T1 → T2 phục vụ điều tra mà không ghi bí mật của hai token vào nhật ký.
-- Một yêu cầu gửi lặp do mất kết nối không tự tạo thêm T3.
+- T1 can no longer be used to obtain recovery permissions, even if the deadline originally associated with T1 has not elapsed.
+- T2 has a new secret, its own lifetime, and the same authorized permission scope.
+- The server stores the relationship T1 → T2 for investigation without writing either token's secret into logs.
+- A duplicate request caused by connection loss does not automatically create T3.
 
-Điều cần bảo vệ là quyền đặt lại mật khẩu hoặc tiếp tục một bước xác minh cụ thể. Thay token không tự chứng minh người yêu cầu là chủ tài khoản, không tự cấp quyền bỏ MFA và không tự cho phép đăng ký passkey mới.
+What must be protected is the permission to reset a password or continue a specific verification step. Replacing a token does not by itself prove the requester is the account owner, grant permission to bypass MFA, or allow registering a new passkey.
 
-OWASP yêu cầu token đặt lại mật khẩu được sinh bằng nguồn ngẫu nhiên mật mã, lưu an toàn, có thời hạn, dùng một lần và có biện pháp chống yêu cầu tự động quá mức. Đây là các thuộc tính nền để thiết kế vòng đời token. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP requires password reset tokens to be generated from a cryptographic random source, stored securely, time-limited, single-use, and protected against excessive automated requests. These are the foundational properties for designing token lifecycles. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Mô hình sự kiện, trạng thái và giao dịch dưới đây là một thiết kế minh họa cho khôi phục tài khoản; không phải schema bắt buộc do OWASP quy định.
+The event, state, and transaction model below is an illustrative design for account recovery; it is not a mandatory schema prescribed by OWASP.
 
-## 2. Phân biệt những thao tác dễ bị gọi chung là “gửi lại”
+## 2. Distinguishing operations commonly lumped together as "resend"
 
-| Thao tác | Bí mật token thay đổi? | Trạng thái token trước | Ý nghĩa |
+| Operation | Does the token secret change? | Previous token state | Meaning |
 | --- | --- | --- | --- |
-| Thử gửi lại cùng thông điệp | Không | Giữ nguyên nếu còn hợp lệ | Khắc phục lỗi chuyển phát của một lần cấp đã có |
-| Thay token đang hiện hành | Có | Chuyển sang không được sử dụng | Cấp bí mật mới trong phạm vi được phép |
-| Gia hạn thời hạn token | Có thể không | Có thể vẫn hiện hành | Tăng thời gian tồn tại của quyền cũ; cần chính sách riêng |
-| Bắt đầu một luồng khôi phục mới | Thường có | Theo chính sách giữa các luồng | Tạo ngữ cảnh mới, không chỉ đổi token |
-| Tiêu thụ token | Không tạo token thay thế theo mặc định | Đã dùng | Đổi bằng chứng sở hữu token thành hành động hoặc quyền hạn chế |
-| Thu hồi do nghi lộ bí mật | Không nhất thiết có token mới | Bị thu hồi | Chặn quyền cũ; chỉ cấp tiếp nếu điều kiện phục hồi còn phù hợp |
+| Retry sending the same message | No | Unchanged if still valid | Recover from delivery failure of an existing issuance |
+| Replace the active token | Yes | Transitions to unusable | Issue a new secret within the authorized scope |
+| Extend token expiration | Possibly not | May remain active | Extend lifetime of old permission; requires separate policy |
+| Start a new recovery flow | Usually yes | Follows cross-flow policy | Create a new context, not merely swap a token |
+| Consume token | Does not create a replacement token by default | Used | Exchange proof of token possession for an action or limited permission |
+| Revoke due to suspected secret exposure | Not necessarily a new token | Revoked | Block old permission; re-issue only if recovery conditions still hold |
 
-Một nút “Gửi lại” trên giao diện phải được ánh xạ rõ sang hành vi ở máy chủ. Nếu nó chỉ thử lại tác vụ gửi, không nên ghi sự kiện token đã được thay thế. Nếu nó cấp bí mật mới, người dùng cần hiểu liên kết cũ có thể mất hiệu lực.
+A "Resend" button in the UI must map clearly to server behavior. If it only retries the delivery task, do not record a token-replaced event. If it issues a new secret, the user needs to understand that the old link may stop working.
 
-Khi máy chủ chỉ lưu giá trị kiểm chứng một chiều, nó không thể lấy lại token gốc từ giá trị đó để gửi lại. Khả năng thử lại chuyển phát phải được thiết kế ngay từ lúc cấp token, hoặc hệ thống phải thực hiện một lần cấp mới có kiểm soát.
+When the server stores only a one-way verification value, it cannot recover the original token from that value to resend it. Delivery retry capability must be designed at token issuance time, or the system must perform a controlled new issuance.
 
-## 3. Xác định chính xác phạm vi thay thế
+## 3. Defining the exact replacement scope
 
-Một tài khoản có thể đồng thời có nhiều công việc liên quan đến khôi phục. Ví dụ:
+An account may simultaneously have multiple recovery-related activities. For example:
 
-- Luồng đặt lại mật khẩu.
-- Luồng xác minh bổ sung khi mất ứng dụng MFA.
-- Luồng xử lý mất thiết bị chứa passkey.
-- Một yêu cầu hỗ trợ đang được xem xét thủ công.
+- A password reset flow.
+- An additional verification flow for a lost MFA app.
+- A workflow for a lost device holding passkeys.
+- A support request under manual review.
 
-Token của các luồng này không được tự chuyển đổi quyền cho nhau. Trước khi thay token, máy chủ cần xác định phạm vi từ dữ liệu tin cậy, chẳng hạn:
+Tokens from these flows must not implicitly transfer permissions to one another. Before replacing a token, the server must determine the scope from trusted data, such as:
 
 ~~~text
 scope = tenant_id + account_id + purpose + recovery_flow_id
 ~~~
 
-Trong đó:
+Where:
 
-- `tenant_id` giữ ranh giới giữa các tổ chức nếu hệ thống có nhiều tenant.
-- `account_id` là tài khoản đích do máy chủ xác định.
-- `purpose` là hành động hoặc bước xác minh được phép.
-- `recovery_flow_id` phân biệt những yêu cầu khôi phục khác nhau.
+- `tenant_id` preserves boundaries between organizations in multi-tenant systems.
+- `account_id` is the target account resolved by the server.
+- `purpose` is the permitted action or verification step.
+- `recovery_flow_id` distinguishes different recovery requests.
 
-Một định danh luồng khó đoán giúp giảm khả năng dò tìm, nhưng bản thân nó không thay thế quyết định cho phép thay token. Hệ thống vẫn phải xét tuyến khôi phục, bằng chứng hiện có và chính sách chống lạm dụng.
+An unguessable flow identifier reduces enumeration risk, but by itself does not replace the decision permitting token replacement. The system must still evaluate the recovery route, existing evidence, and anti-abuse policies.
 
-Cần công bố thêm chính sách **giữa các luồng**. Chỉ bảo đảm một token trong từng luồng chưa đồng nghĩa tài khoản chỉ có một token đặt lại mật khẩu trên toàn hệ thống. Nếu muốn “token mới nhất cho tài khoản và mục đích này là token duy nhất hợp lệ”, ranh giới đồng bộ phải bao trùm tất cả luồng thuộc phạm vi đó.
+A **cross-flow** policy must also be declared explicitly. Enforcing one token per flow does not mean the account has only one password reset token across the entire system. If the requirement is "the latest token for this account and purpose is the only valid one," the synchronization boundary must span all flows within that scope.
 
-Không dùng câu lệnh “vô hiệu hóa tất cả token của account” cho mọi lần gửi lại nếu yêu cầu thực tế chỉ thay một token của một luồng. Ngược lại, cũng không chỉ thay token trong một luồng khi một sự cố yêu cầu thu hồi toàn bộ quyền khôi phục của tài khoản.
+Do not run an "invalidate all tokens for the account" statement for every resend if the actual request only replaces one token in one flow. Conversely, do not replace only one flow's token when an incident requires revoking all recovery permissions for the account.
 
-## 4. Các bất biến của mô hình minh họa
+## 4. Invariants of the illustrative model
 
-Bài này dùng chính sách: **mỗi luồng đang mở có tối đa một token hiện hành và không có thời gian chồng lấn sau khi thay thế**.
+This lesson uses the policy: **each open flow has at most one active token, with no overlap window after replacement**.
 
-Các bất biến cần giữ gồm:
+Invariants to preserve include:
 
-1. Một lần thay thành công làm token cũ mất quyền và đưa token mới vào trạng thái hiện hành trong cùng một giao dịch.
-2. Token mới có bí mật độc lập, không lấy từ token cũ bằng phép biến đổi có thể đoán.
-3. Token mới không được mở rộng mục đích, tài khoản, kênh nhận hoặc mức quyền của luồng.
-4. Token đã thay thế không quay lại trạng thái hiện hành vì gửi email thất bại.
-5. Yêu cầu retry có cùng danh tính thao tác không làm tăng thế hệ token lần nữa.
-6. Mọi lần đổi token vẫn chịu thời hạn tổng và ngân sách chống lạm dụng của luồng.
-7. Việc chấp nhận token dựa trên trạng thái hiện hành ở máy chủ, không chỉ dựa vào thông báo sự kiện hoặc dữ liệu cache.
+1. A successful replacement invalidates the old token and activates the new token in the same transaction.
+2. The new token has an independent secret, not derived from the old token via a predictable transformation.
+3. The new token must not broaden the flow's purpose, account, delivery channel, or permission level.
+4. A replaced token does not return to active status because email delivery fails.
+5. A retry carrying the same operation identity does not increment the token generation again.
+6. Every token swap remains subject to the flow's overall deadline and anti-abuse budget.
+7. Token acceptance relies on current server state, not solely on event notifications or cached data.
 
-Một hệ thống có thể chọn cho phép nhiều token đồng thời trong một phạm vi được giới hạn. Khi đó, nó phải định nghĩa rõ số lượng, thời gian chồng lấn và cách tiêu thụ hoặc thu hồi cả nhóm. Không được tuyên bố “token cũ đã bị thay thế ngay” trong khi vẫn âm thầm chấp nhận nó.
+A system may choose to allow multiple concurrent tokens within a bounded scope. In that case, it must clearly define the maximum count, overlap window, and how the group is consumed or revoked. Never claim "the old token is replaced immediately" while silently continuing to accept it.
 
-Nếu lý do thay là nghi token cũ bị lộ, giữ token đó hợp lệ trong một khoảng chồng lấn có thể làm mất mục tiêu của thao tác thay thế.
+If the reason for replacement is suspected exposure of the old token, keeping that token valid during an overlap window can defeat the purpose of replacing it.
 
-## 5. Trạng thái token và trạng thái luồng
+## 5. Token state and flow state
 
-Một mô hình token tối giản có thể sử dụng:
+A minimal token model can use:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Cấp và chốt thành công
-    ACTIVE --> REPLACED: Chốt token kế tiếp
-    ACTIVE --> CONSUMED: Đổi lấy quyền hoặc hành động
-    ACTIVE --> REVOKED: Thu hồi theo chính sách
-    ACTIVE --> EXPIRED: Hết thời hạn
+    [*] --> ACTIVE: Issued and finalized successfully
+    ACTIVE --> REPLACED: Next token finalized
+    ACTIVE --> CONSUMED: Exchanged for permission or action
+    ACTIVE --> REVOKED: Revoked per policy
+    ACTIVE --> EXPIRED: Lifetime elapsed
 ~~~
 
-`REPLACED`, `CONSUMED`, `REVOKED` và `EXPIRED` đều không được chấp nhận để khôi phục, nhưng nguyên nhân khác nhau. Phân biệt chúng giúp điều tra đúng sự cố thay vì gom mọi trường hợp vào “mã sai”.
+`REPLACED`, `CONSUMED`, `REVOKED`, and `EXPIRED` are all rejected for recovery, but for different reasons. Distinguishing them helps investigate incidents properly instead of lumping every case into "invalid code."
 
-Không cần đợi một tác vụ nền đổi trạng thái thành `EXPIRED` mới từ chối token hết hạn. Điều kiện thời gian phải được kiểm tra trực tiếp lúc chấp nhận:
+Do not wait for a background job to change status to `EXPIRED` before rejecting expired tokens. Time conditions must be checked directly upon acceptance:
 
 ~~~text
 token.state == ACTIVE
@@ -104,21 +104,21 @@ and flow.state == OPEN
 and scope_and_policy_still_allow_the_action
 ~~~
 
-Trạng thái luồng cần được quản lý riêng. Ví dụ:
+Flow state must be managed separately. For example:
 
-| Trạng thái luồng | Có thay token bằng lệnh thông thường? |
+| Flow state | Can a token be replaced via a normal command? |
 | --- | --- |
-| OPEN, token hiện hành còn hiệu lực | Có thể, nếu chính sách cho phép |
-| OPEN nhưng token đã hết hạn | Đi theo nhánh cấp tiếp hoặc bắt đầu lại đã định nghĩa |
-| REDEEMED, đã tạo quyền khôi phục hạn chế | Không tự mở lại bằng thao tác gửi lại |
-| COMPLETED | Không |
-| CANCELLED hoặc bị chặn vì rủi ro | Không, cho đến khi có quyết định hợp lệ khác |
+| OPEN, active token still valid | Yes, if policy permits |
+| OPEN, but token has expired | Follow the defined reissuance or restart branch |
+| REDEEMED, limited recovery permission created | Do not automatically reopen via a resend operation |
+| COMPLETED | No |
+| CANCELLED or blocked due to risk | No, until another valid decision is made |
 
-Trong ví dụ của bài, lệnh thay thế chỉ áp dụng cho token hiện hành còn hiệu lực trong luồng `OPEN`. Token đã hết hạn được xử lý bằng nhánh cấp tiếp hoặc luồng mới, thay vì sửa lịch sử để làm như token cũ chưa hết hạn.
+In this lesson's example, the replacement command applies only to a still-valid active token in an `OPEN` flow. Expired tokens are handled by a reissuance branch or new flow rather than rewriting history to pretend the old token never expired.
 
-## 6. Lưu dữ liệu đủ để giải thích sự thay thế
+## 6. Storing enough data to explain replacements
 
-Bản ghi token có thể chứa:
+A token record can contain:
 
 ~~~yaml
 token_id: tok_b
@@ -126,16 +126,16 @@ flow_id: flow_42
 generation: 8
 purpose: PASSWORD_RESET
 state: ACTIVE
-verifier: "<gia-tri-kiem-chung; khong-phai-token-goc>"
+verifier: "<verification-value; not-the-raw-token>"
 issued_at: "2026-11-23T03:00:00Z"
 expires_at: "2026-11-23T03:10:00Z"
 replaces_token_id: tok_a
 replaced_by_token_id: null
 ~~~
 
-Các định danh và thời hạn trên chỉ để minh họa. Chúng không phải cấu hình thời hạn phù hợp cho mọi hệ thống.
+The identifiers and lifetimes above are illustrative only. They do not represent a lifetime configuration suitable for every system.
 
-Luồng tương ứng giữ ít nhất:
+The corresponding flow stores at least:
 
 ~~~yaml
 flow_id: flow_42
@@ -146,18 +146,18 @@ revision: 19
 absolute_deadline: "2026-11-23T03:20:00Z"
 ~~~
 
-Hai bộ đếm có vai trò khác nhau:
+The two counters have distinct roles:
 
-- `generation` tăng khi đổi token hiện hành.
-- `revision` tăng khi aggregate luồng có thay đổi trạng thái liên quan, bao gồm thay token, tiêu thụ hoặc hủy.
+- `generation` increments when changing the active token.
+- `revision` increments whenever the flow aggregate undergoes a relevant state change, including replacement, consumption, or cancellation.
 
-Không dùng `generation` như phiên bản duy nhất cho mọi sự kiện. Một luồng có thể bị hủy sau khi cấp thế hệ 8 mà không có thế hệ 9; consumer vẫn cần nhận ra trạng thái hủy mới hơn.
+Do not use `generation` as the sole version across all events. A flow can be cancelled after issuing generation 8 without creating generation 9; consumers still need to recognize the newer cancelled state.
 
-Phạm vi tài khoản, tenant, mục đích, phương thức xác minh và kênh nhận cần được ràng buộc trong dữ liệu máy chủ. Nếu client gửi thêm những trường này, chúng phải được đối chiếu; không lấy chúng làm nguồn chuẩn thay cho bản ghi.
+Account scope, tenant, purpose, verification method, and delivery channel must be bound in server-side data. If the client also sends these fields, they must be cross-checked; never use them as the source of truth over the stored record.
 
-## 7. Sự kiện phải mô tả một thay đổi đã commit
+## 7. Events must describe a committed change
 
-Một sự kiện không chứa bí mật có thể có dạng:
+A secret-free event might look like:
 
 ~~~json
 {
@@ -177,26 +177,26 @@ Một sự kiện không chứa bí mật có thể có dạng:
 }
 ~~~
 
-Các trường trả lời những câu hỏi khác nhau:
+The fields answer distinct questions:
 
-| Trường | Câu hỏi được giải đáp |
+| Field | Question answered |
 | --- | --- |
-| `event_id` | Đây có phải thông điệp đã xử lý rồi không? |
-| `command_id` | Lần thay này xuất phát từ thao tác nào? |
-| `flow_id` | Thay đổi thuộc luồng nào? |
-| `flow_revision` | Thay đổi này đứng trước hay sau trạng thái đã biết? |
-| Cặp token ID | Token nào thay cho token nào? |
-| Cặp generation | Phiên bản token tăng như thế nào? |
-| `reason` | Vì sao chính sách đã chấp nhận thay? |
-| `occurred_at` | Thời điểm thay đổi được ghi nhận theo đồng hồ máy chủ |
+| `event_id` | Has this message already been processed? |
+| `command_id` | Which operation triggered this replacement? |
+| `flow_id` | Which flow does the change belong to? |
+| `flow_revision` | Does this change come before or after a known state? |
+| Token ID pair | Which token replaced which token? |
+| Generation pair | How did the token version increment? |
+| `reason` | Why did policy approve the replacement? |
+| `occurred_at` | Server-clock time the change was recorded |
 
-Không đưa token gốc, URL đầy đủ chứa token, giá trị kiểm chứng hoặc dữ liệu xác minh danh tính vào sự kiện này. Ngay cả ID nội bộ không phải bí mật token vẫn cần được giới hạn quyền truy cập và thời gian lưu.
+Do not include raw tokens, full URLs containing tokens, verification values, or identity verification data in this event. Even internal IDs that are not token secrets still require restricted access permissions and retention periods.
 
-Đặc biệt, `RecoveryTokenReplaced` không phải lệnh cho một dịch vụ khác “hãy bắt đầu vô hiệu hóa token cũ khi nhận được”. Theo mô hình đang xét, việc vô hiệu hóa đã hoàn tất trong kho trạng thái chuẩn trước khi sự kiện được phát ra. Consumer có thể cập nhật lịch sử, gửi thông báo hoặc làm mới projection, nhưng độ trễ của chúng không được kéo dài quyền của T1.
+Specifically, `RecoveryTokenReplaced` is not a command telling another service "start invalidating the old token upon receipt." Under this model, invalidation already completed in the authoritative state store before the event was emitted. Consumers may update history, send notifications, or refresh projections, but their lag must never extend T1's permissions.
 
-## 8. Chốt thay thế bằng giao dịch nguyên tử
+## 8. Finalizing replacement with an atomic transaction
 
-Một cách triển khai là dùng bản ghi luồng làm điểm đồng bộ chung cho các thao tác thay, tiêu thụ và hủy. Mã giả dưới đây chỉ mô tả ranh giới nghiệp vụ; nó chưa phải mã dịch vụ hoàn chỉnh.
+One implementation uses the flow record as the shared synchronization point for replacement, consumption, and cancellation operations. The pseudocode below illustrates business boundaries only; it is not production-ready service code.
 
 ~~~text
 replaceCurrentToken(serverContext, command):
@@ -257,162 +257,162 @@ replaceCurrentToken(serverContext, command):
     return nonSecretAcceptedOutcome()
 ~~~
 
-Những điểm cần chú ý:
+Key points to note:
 
-- Lưu token mới, đánh dấu token cũ, đổi con trỏ hiện hành, ghi receipt và outbox nằm trong cùng ranh giới commit.
-- Việc cho phép thay phải được kiểm tra lại với trạng thái hiện hành bên trong giao dịch; kết quả kiểm tra trước đó có thể đã cũ.
-- Hai thao tác cùng nhắm vào một thế hệ phải cạnh tranh ở cùng điểm đồng bộ. Với `expectedGeneration`, chỉ thao tác phù hợp với phiên bản hiện tại được chốt.
-- Bí mật được tạo trước nhưng giao dịch thất bại thì không được gửi hoặc chấp nhận như token đã cấp.
-- Không thực hiện cuộc gọi đến nhà cung cấp email trong khi giữ khóa cơ sở dữ liệu.
+- Persisting the new token, marking the old token, updating the active pointer, saving the receipt, and writing the outbox all sit within the same commit boundary.
+- Permission to replace must be re-checked against current state inside the transaction; prior check results may already be stale.
+- Two operations targeting the same generation must contend at the same synchronization point. With `expectedGeneration`, only the operation matching the current version is finalized.
+- A secret generated beforehand for a transaction that fails must never be sent or accepted as an issued token.
+- Never call an email provider while holding database locks.
 
-Receipt cho idempotency cần gắn với đúng ngữ cảnh được cho phép, luồng, loại thao tác và nội dung yêu cầu. Một `command_id` do client gửi không phải quyền truy cập receipt của người khác.
+Idempotency receipts must be bound to the exact authorized context, flow, operation type, and request content. A client-supplied `command_id` is not permission to access someone else's receipt.
 
-Khi nhận lại cùng yêu cầu, trả kết quả không bí mật đã lưu hoặc trạng thái phù hợp; không tạo token mới chỉ vì ứng dụng không còn giữ token gốc trong bộ nhớ. Nếu token của thao tác đó đã bị thay tiếp, phản hồi retry cũng không được tuyên bố token cũ hiện vẫn hợp lệ.
+When receiving the same request again, return the stored non-secret outcome or appropriate status; do not create a new token simply because the application no longer holds the original token in memory. If that operation's token was subsequently replaced again, the retry response also must not claim the old token is still valid.
 
-Nếu phạm vi duy nhất là “một token trên toàn bộ account và purpose”, khóa một flow riêng lẻ là chưa đủ. Cần một bản ghi điều phối hoặc ràng buộc tương ứng cho chính phạm vi rộng hơn đó.
+If the uniqueness scope is "one token across the entire account and purpose," locking a single flow is insufficient. A coordinating record or constraint covering that broader scope is required.
 
-## 9. Cuộc đua giữa thay thế và tiêu thụ token
+## 9. Race condition between token replacement and consumption
 
-Giả sử T1 là token hiện hành và hai yêu cầu đến gần như cùng lúc:
+Suppose T1 is the active token and two requests arrive nearly simultaneously:
 
-- A muốn dùng T1 để nhận quyền đặt lại mật khẩu.
-- B muốn thay T1 bằng T2.
+- A wants to use T1 to receive password reset permission.
+- B wants to replace T1 with T2.
 
-Nếu A chỉ kiểm tra T1 trước giao dịch, còn B chỉ sửa trạng thái token mà không phối hợp với A, cả hai có thể dựa vào một snapshot đã lỗi thời.
+If A only checks T1 before the transaction while B mutates token state without coordinating with A, both can act on a stale snapshot.
 
-Với điểm đồng bộ chung, có hai kết quả rõ ràng:
+With a shared synchronization point, there are two clean outcomes:
 
-### A tiêu thụ trước
+### A consumes first
 
-A khóa trạng thái hiện hành, kiểm chứng bí mật và các điều kiện, tiêu thụ T1 rồi chuyển luồng sang trạng thái đã đổi token lấy quyền hạn chế. B sau đó thấy luồng không còn `OPEN` và không được tự mở lại để cấp T2.
+A locks current state, verifies the secret and conditions, consumes T1, and transitions the flow to having exchanged the token for a limited permission. B then sees the flow is no longer `OPEN` and cannot automatically reopen it to issue T2.
 
-Nếu quy trình cần bắt đầu lại, nó phải đi qua thao tác được thiết kế riêng với chính sách cho quyền đã cấp trước đó.
+If the workflow needs to restart, it must go through a dedicated operation designed with policy for previously granted permissions.
 
-### B thay thế trước
+### B replaces first
 
-B chốt T1 thành `REPLACED` và T2 thành token hiện hành. A kiểm tra trạng thái dưới cùng cơ chế đồng bộ rồi thấy T1 không còn hợp lệ, nên không cấp quyền.
+B finalizes T1 as `REPLACED` and T2 as the active token. A checks state under the same synchronization mechanism, sees T1 is no longer valid, and grants no permission.
 
-Việc A đã tính ra digest đúng của T1 trước đó không làm T1 còn quyền sử dụng. Biết đúng bí mật và được phép tiêu thụ tại thời điểm hiện tại là hai điều kiện riêng.
+That A computed the correct digest for T1 earlier does not keep T1 usable. Knowing the right secret and being permitted to consume at the current moment are two separate conditions.
 
 ~~~text
-Biết đúng bí mật T1
+Knowing T1's exact secret
         +
-T1 vẫn hiện hành và được phép sử dụng lúc chốt
+T1 is still active and permitted for use when finalized
         +
-Tiêu thụ thành công theo điều kiện đồng thời
+Successful consumption under concurrency constraints
         =
-Có thể cấp quyền khôi phục trong phạm vi đã duyệt
+Recovery permission may be granted within approved scope
 ~~~
 
-Ràng buộc tương tự phải áp dụng cho thao tác hủy luồng hoặc thu hồi vì rủi ro. Chỉ đồng bộ “thay với thay” mà bỏ qua “thay với tiêu thụ” vẫn để lại khe hở.
+The same constraint must apply to flow cancellation or risk-based revocation. Synchronizing only "replace vs. replace" while ignoring "replace vs. consume" still leaves a gap.
 
-## 10. Gửi token mới mà không làm sai trạng thái đã chốt
+## 10. Sending the new token without corrupting committed state
 
-Gửi email hoặc SMS là tác vụ ngoài giao dịch cơ sở dữ liệu. Nó có thể lỗi, bị lặp hoặc đến sai thứ tự. Outbox giúp lưu ý định gửi cùng với thay đổi nghiệp vụ để tác vụ có thể được thử lại sau commit.
+Sending email or SMS happens outside the database transaction. It can fail, repeat, or arrive out of order. The outbox persists the send intent alongside business changes so delivery can be retried after commit.
 
-Có một vấn đề phải giải quyết rõ: dịch vụ chuyển phát cần token gốc, trong khi bản ghi xác minh chỉ nên giữ giá trị kiểm chứng.
+One issue must be resolved explicitly: the delivery service needs the raw token, while the verification record should store only a verification value.
 
-Một phương án là giữ token trong **delivery envelope được mã hóa**, có quyền đọc hẹp và thời gian sống ngắn. Outbox chỉ chứa tham chiếu đến envelope. Khóa giải mã không nằm chung với dữ liệu mã hóa theo cách khiến việc đọc một bảng tự đủ để lấy bí mật.
+One option is keeping the token in an **encrypted delivery envelope** with narrow read access and a short lifetime. The outbox holds only a reference to the envelope. Decryption keys are not stored alongside encrypted data in a way where reading one table suffices to obtain the secret.
 
-Envelope cần gắn với token ID, thời hạn và bản chụp kênh nhận đã được cho phép. Không để worker gửi chọn một email mới từ nội dung tùy ý do client cung cấp. Sau khi không còn cần thử gửi, hoặc khi hết thời hạn, dữ liệu bí mật phục vụ chuyển phát phải được xóa theo chính sách.
+The envelope must be bound to the token ID, expiration, and an approved destination snapshot. Never let a delivery worker pick a new email from arbitrary client-supplied content. Once delivery retries are no longer needed, or upon expiration, secret delivery data must be purged per policy.
 
-Đây vẫn là nơi lưu một bearer secret dưới dạng có thể khôi phục. Mã hóa không biến nó thành dữ liệu được tự do đưa vào log, trace hoặc hàng đợi lỗi.
+This remains a storage location for a recoverable bearer secret. Encryption does not turn it into data safe to freely place in logs, traces, or dead-letter queues.
 
-Worker gửi có thể kiểm tra token còn hiện hành trước khi gửi để giảm email lỗi thời. Tuy nhiên, token có thể bị thay ngay sau phép kiểm tra đó. Vì vậy:
+The delivery worker can check whether the token is still active before sending to reduce stale emails. However, the token can be replaced immediately after that check. Therefore:
 
-- Không thể coi kiểm tra trước khi gửi là bảo đảm email sẽ luôn chứa token mới nhất lúc tới hộp thư.
-- Một email cũ tới muộn không được làm token cũ sống lại.
-- Thông điệp trên giao diện cần giúp người dùng hiểu vì sao liên kết đã bị thay không còn dùng được.
-- Nếu gửi T2 thất bại, hệ thống thử lại tác vụ được phép hoặc hướng người dùng qua tuyến tiếp tục phù hợp; không khôi phục hiệu lực T1.
+- Pre-send checks cannot guarantee the email will still hold the latest token when it reaches the inbox.
+- An old email arriving late must never bring an old token back to life.
+- UI messages should help users understand why a replaced link is no longer usable.
+- If sending T2 fails, the system retries the authorized task or guides the user through an appropriate continuation path; never restore T1's validity.
 
-Nếu tiến trình mất kết nối sau commit nhưng trước khi phản hồi HTTP, receipt và outbox đã lưu phải đủ để tiếp tục cùng thao tác. Không suy luận rằng “client chưa nhận phản hồi” có nghĩa giao dịch chưa xảy ra.
+If the process loses connectivity after commit but before returning the HTTP response, the saved receipt and outbox must suffice to continue the same operation. Never infer from "the client did not receive a response" that the transaction never happened.
 
-## 11. Sự kiện trùng lặp, lệch thứ tự và cache
+## 11. Duplicate events, out-of-order events, and caches
 
-Hệ thống sự kiện có thể giao cùng một thông điệp nhiều lần. Consumer cần xử lý lặp theo `event_id` hoặc cơ chế tương đương, và các tác vụ tạo tác dụng phụ phải có idempotency riêng phù hợp.
+Event systems can deliver the same message multiple times. Consumers must deduplicate by `event_id` or an equivalent mechanism, and tasks creating side effects need appropriate dedicated idempotency.
 
-Ví dụ:
+Example:
 
 ~~~text
-Luồng ở revision 19: T1 được thay bằng T2
-Luồng ở revision 20: T2 được thay bằng T3
+Flow at revision 19: T1 replaced by T2
+Flow at revision 20: T2 replaced by T3
 
-Consumer nhận revision 20 trước, rồi mới nhận revision 19.
+Consumer receives revision 20 first, then revision 19.
 ~~~
 
-Projection hiện hành không được bị kéo lùi về T2. Nếu consumer cần một ảnh chụp đầy đủ, nó có thể đọc lại trạng thái chuẩn khi phát hiện thiếu revision. Nếu consumer cần thực hiện mọi tác dụng phụ theo thứ tự, chỉ bỏ sự kiện cũ bằng một phép so sánh revision là chưa đủ; nó còn cần cơ chế theo dõi và xử lý khoảng trống.
+The active projection must not roll back to T2. If a consumer needs a complete snapshot, it can re-read authoritative state when detecting a missing revision. If a consumer must execute every side effect in order, merely dropping old events by comparing revisions is not enough; it also needs gap tracking and handling.
 
-Lịch sử audit có thể lưu cả hai sự kiện theo định danh riêng trong khi projection chỉ phản ánh trạng thái mới nhất. Hai nhu cầu này không nên bị trộn vào một phép cập nhật “last write wins” dựa trên thời gian nhận thông điệp.
+Audit history can store both events under their own identifiers while the projection reflects only the latest state. These two needs should not be collapsed into a "last write wins" update based on message arrival time.
 
-Đặc biệt, cache chưa nhận thông báo vô hiệu hóa không được tiếp tục cấp quyền cho T1. Với mô hình của bài, thao tác tiêu thụ đọc và chốt điều kiện trong kho trạng thái chuẩn. Sự kiện chỉ giúp đồng bộ các bản sao phục vụ đọc hoặc vận hành.
+In particular, a cache that has not yet received an invalidation notice must not keep granting permission for T1. In this lesson's model, consumption reads and finalizes conditions in the authoritative state store. Events serve only to synchronize read replicas or operational views.
 
-Token tự chứa có chữ ký cũng không tự biết rằng nó đã bị thay. Chữ ký và thời hạn có thể vẫn hợp lệ về mặt mật mã. Nếu muốn vô hiệu hóa ngay trước khi hết hạn, cần kiểm tra trạng thái, phiên bản hoặc cơ chế thu hồi có thẩm quyền tương ứng.
+A signed self-contained token also does not inherently know it has been replaced. Its signature and expiration may remain cryptographically valid. If immediate invalidation before expiration is required, authoritative state, version, or revocation checks are needed.
 
-## 12. Không để thay token trở thành công cụ khóa đường khôi phục
+## 12. Never let token replacement become a recovery-blocking tool
 
-Một thiết kế “ai biết email cũng có thể liên tục cấp token mới và vô hiệu hóa token trước” cho phép kẻ khác làm liên kết của người dùng mất hiệu lực trước khi họ kịp mở.
+A design where "anyone knowing an email can keep issuing new tokens and invalidating prior ones" lets someone else invalidate a user's link before they can open it.
 
-Vì vậy, yêu cầu công khai chưa được xác minh không nên mặc nhiên có quyền hủy mọi tiến trình khôi phục hiện có. Quyết định thay cần kết hợp chính sách của tuyến khôi phục, kiểm soát tần suất và bằng chứng ràng buộc với luồng.
+Therefore, unverified public requests should not automatically have authority to cancel all existing recovery workflows. Replacement decisions must combine route policy, rate controls, and flow-bound evidence.
 
-Các biện pháp có thể phối hợp gồm:
+Measures that can work together include:
 
-- Giới hạn yêu cầu theo tài khoản đích, luồng, nguồn và phạm vi rủi ro thích hợp.
-- Khoảng chờ giữa các lần cấp, có giới hạn số lần thay trong một luồng.
-- Nhận diện yêu cầu gửi lặp do thao tác hoặc mạng thay vì cấp thêm token.
-- Bằng chứng tiếp tục luồng được bảo vệ phù hợp với mức quyền, khi tuyến khôi phục có khả năng cung cấp.
-- Xử lý rủi ro bổ sung khi đổi thiết bị, kênh nhận hoặc phương thức xác minh.
-- Phản hồi công khai tránh tiết lộ sự tồn tại của tài khoản hoặc chi tiết token đang có.
+- Rate limiting by target account, flow, origin, and relevant risk scope.
+- Cooldowns between issuances, with a cap on replacements per flow.
+- Identifying duplicate requests caused by user clicks or network retries instead of issuing extra tokens.
+- Protected flow-continuation evidence matching the permission level, when the recovery route can provide it.
+- Additional risk handling when changing devices, delivery channels, or verification methods.
+- Public responses avoiding disclosing account existence or details of active tokens.
 
-Bằng chứng tiếp tục luồng không nhất thiết là một phiên đăng nhập đầy đủ, vì người dùng có thể đang mất khả năng đăng nhập. Nó phải được định nghĩa phù hợp với tuyến khôi phục, không được tự biến một ID luồng thành bằng chứng sở hữu tài khoản.
+Flow-continuation evidence need not be a full login session, since the user may have lost login capability. It must be defined appropriately for the recovery route and never turn a flow ID alone into proof of account ownership.
 
-Không đặt lại bộ đếm thử sai về không chỉ vì generation tăng. Nếu không, kẻ thử mã ngắn có thể dùng thao tác thay để nhận lại ngân sách đoán không giới hạn.
+Do not reset failed-attempt counters to zero merely because generation incremented. Otherwise, an attacker guessing short codes could use replacement to obtain an unlimited guessing budget.
 
-Tương tự, token mới không nên kéo dài vô hạn cùng một luồng:
+Similarly, a new token must not extend the same flow indefinitely:
 
 ~~~text
 new_token.expires_at =
     min(server_now + token_lifetime, flow.absolute_deadline)
 ~~~
 
-Hết thời hạn tổng thì luồng phải đi theo nhánh kết thúc hoặc bắt đầu lại đã định nghĩa. Việc bắt đầu luồng mới vẫn cần chịu kiểm soát lạm dụng ở phạm vi tài khoản và các phạm vi liên quan; nó không được tự xóa lịch sử rủi ro trước đó.
+Once the overall deadline expires, the flow must follow the defined termination or restart branch. Starting a new flow must still remain subject to abuse controls at account and related scopes; it must not wipe prior risk history.
 
-## 13. Quan hệ với session, MFA và passkey
+## 13. Relationship to sessions, MFA, and passkeys
 
-Thay token khôi phục không tự thay đổi trạng thái của mọi session đăng nhập. Cũng không tự hủy một quyền hạn chế đã được cấp trước đó nếu quyền đó tồn tại trong một bản ghi riêng.
+Replacing a recovery token does not automatically alter the state of login sessions. Nor does it automatically revoke a previously granted limited permission if that permission lives in a separate record.
 
-Cần quyết định rõ hai phạm vi:
+Two scopes must be decided explicitly:
 
-| Thay đổi | Chính sách cần xác định |
+| Change | Policy to define |
 | --- | --- |
-| Chỉ thay bí mật chưa được tiêu thụ | Token cũ mất hiệu lực; quyền đăng nhập hiện có xử lý riêng |
-| Khởi động lại hoặc thay toàn bộ tiến trình khôi phục | Các bằng chứng và quyền hạn chế cũ có còn được dùng không? |
-| Thu hồi do nghi chiếm đoạt tài khoản | Có cần tăng phiên bản an ninh, hủy session hoặc yêu cầu xác minh bổ sung không? |
-| Đã đặt lại mật khẩu thành công | Token và session liên quan được xử lý theo chính sách kết thúc khôi phục |
-| Chuẩn bị thay MFA hoặc đăng ký passkey | Bằng chứng đã thu thập có đủ cho hành động này không? |
+| Replacing only an unconsumed secret | Old token becomes invalid; existing login permissions handled separately |
+| Restarting or replacing an entire recovery process | Can old evidence and limited permissions still be used? |
+| Revocation due to suspected account compromise | Should security version be incremented, sessions terminated, or additional verification required? |
+| Password reset succeeded | Related tokens and sessions handled per recovery-completion policy |
+| Preparing to replace MFA or register a passkey | Is collected evidence sufficient for this action? |
 
-Nếu chính sách yêu cầu vô hiệu hóa cả quyền khôi phục đã cấp, quyền đó phải gắn với một phiên bản hoặc trạng thái có thể kiểm tra lại tại hành động nhạy cảm. Chỉ đổi `flow.current_token_id` trong khi vẫn chấp nhận session khôi phục cũ sẽ không đạt mục tiêu này.
+If policy requires invalidating already-granted recovery permissions as well, those permissions must be tied to a version or state that can be re-checked at sensitive actions. Updating only `flow.current_token_id` while continuing to accept old recovery sessions will miss that goal.
 
-Ngược lại, không nên để một yêu cầu gửi lại chưa được xác minh tự gây đăng xuất toàn bộ tài khoản. Đó là một tác dụng phụ rộng hơn nhiều so với cấp lại liên kết.
+Conversely, an unverified resend request must not automatically sign out the entire account. That is a far broader side effect than reissuing a link.
 
-Trong luồng mất MFA hoặc mất thiết bị chứa passkey, email mới chứa T2 chỉ tiếp tục bước mà kênh email được phép chứng minh. Nó không tự nâng mức xác minh lên đủ để gỡ mọi yếu tố bảo vệ. Mục đích và mức quyền phải được giữ qua cả lần thay token lẫn lần tạo session hạn chế.
+In lost-MFA or lost-passkey-device flows, a new email containing T2 only continues the step that the email channel is authorized to prove. It does not elevate assurance high enough to remove all protective factors. Purpose and permission levels must be preserved across both token replacement and limited-session creation.
 
-## 14. Những kết quả vận hành cần giải thích được
+## 14. Operational outcomes that must be explainable
 
-| Tình huống | Hành vi phù hợp với mô hình |
+| Scenario | Behavior aligned with the model |
 | --- | --- |
-| Người dùng yêu cầu thay một token hiện hành | Chốt token mới và trạng thái không hợp lệ của token cũ cùng nhau |
-| Cùng yêu cầu được gửi lại sau timeout | Dùng receipt đã ràng buộc; không tự sinh thế hệ tiếp theo |
-| Hai yêu cầu khác nhau cùng nhắm vào generation 7 | Chỉ yêu cầu phù hợp phiên bản hiện hành được chốt; yêu cầu còn lại xử lý xung đột |
-| T1 được tiêu thụ trước lệnh thay | Không tự mở lại luồng đã đổi token lấy quyền |
-| T1 được thay trước yêu cầu tiêu thụ | Từ chối T1 dù bí mật đúng và thời hạn chưa hết |
-| Email T1 đến sau email T2 | T1 vẫn không hợp lệ; không suy trạng thái từ thứ tự email đến |
-| Gửi T2 thất bại sau commit | Thử lại chuyển phát được phép; không phục hồi T1 |
-| Outbox được giao lặp | Consumer không tạo tác dụng phụ trùng ngoài chính sách |
-| Consumer nhận sự kiện cũ muộn | Không kéo lùi projection hiện hành |
-| Kho trạng thái chuẩn không khả dụng lúc tiêu thụ | Không cấp quyền dựa trên cache có thể còn T1 |
-| Token mới vẫn trong luồng cũ | Giữ giới hạn thời hạn tổng và lịch sử lạm dụng |
-| Token email được thay trong luồng mất MFA | Giữ nguyên phạm vi bằng chứng của kênh email |
+| User requests replacing an active token | Commit the new token and invalidation of the old token together |
+| Same request resent after timeout | Use bound receipt; do not auto-create the next generation |
+| Two different requests both target generation 7 | Commit only the request matching current version; handle the other as conflict |
+| T1 consumed before replacement command | Do not automatically reopen a flow that already exchanged the token |
+| T1 replaced before consumption request | Reject T1 even with valid secret and unexpired time |
+| T1 email arrives after T2 email | T1 remains invalid; do not infer state from email arrival order |
+| Sending T2 fails after commit | Retry authorized delivery; never restore T1 |
+| Outbox redelivered | Consumers do not produce duplicate out-of-policy side effects |
+| Consumer receives stale event late | Do not roll back active projection |
+| Authoritative state store unavailable at consumption | Do not grant permission from cache that may still hold T1 |
+| New token remains within old flow | Retain overall deadline and abuse history |
+| Email token replaced in lost-MFA flow | Preserve the email channel's evidence scope |
 
-Nhật ký phục vụ điều tra nên cho phép truy từ command tới giao dịch, token ID, generation, revision và tác vụ chuyển phát. Mã lý do như `VERSION_CONFLICT`, `FLOW_CLOSED` hoặc `DELIVERY_FAILED` có thể hữu ích trong hồ sơ nội bộ; không nhất thiết hiển thị nguyên trạng cho người chưa được xác minh.
+Investigative logs should allow tracing from command to transaction, token ID, generation, revision, and delivery task. Reason codes such as `VERSION_CONFLICT`, `FLOW_CLOSED`, or `DELIVERY_FAILED` are useful in internal records; they need not be exposed verbatim to unverified callers.
 
-Một sự kiện thay token có ý nghĩa khi hệ thống trả lời được đồng thời: token nào đã mất quyền, token nào đang hiện hành, việc thay diễn ra trong phạm vi nào, và trạng thái nào quyết định lần sử dụng tiếp theo. Token mới chỉ hoàn thành vai trò của nó khi các câu trả lời đó vẫn đúng trong cả trường hợp retry, gửi chậm và yêu cầu đồng thời.
+A token replacement event is meaningful when the system can simultaneously answer: which token lost permission, which token is currently active, in which scope replacement occurred, and which state governs the next usage attempt. A new token fulfills its role only when those answers stay accurate across retries, delayed delivery, and concurrent requests.

@@ -1,90 +1,90 @@
-# Risk Trend: phân tích xu hướng rủi ro bảo mật từ bằng chứng theo thời gian
+# Risk Trend: Analyzing Security Risk Trends from Evidence Over Time
 
-## 1. Risk Trend là gì?
+## 1. What Is a Risk Trend?
 
-**Risk trend (xu hướng rủi ro)** là cách quan sát và giải thích **rủi ro thay đổi như thế nào qua các thời điểm hoặc các giai đoạn**, dựa trên những phép đo, giả định và bằng chứng có thể truy vết. Mục đích không chỉ là phát hiện đường biểu đồ tăng hoặc giảm, mà là trả lời: **rủi ro nào đang thay đổi, đối với tài sản/nghiệp vụ nào, vì nguyên nhân gì, độ tin cậy của số liệu ra sao và ai phải hành động?**
+A **risk trend** is how we observe and explain **how risk changes across points in time or periods**, based on traceable measurements, assumptions, and evidence. The goal is not merely spotting an upward or downward line on a chart, but answering: **which risk is changing, for which assets/business processes, why, how reliable are the figures, and who must act?**
 
-Trong chương **Metrics và reporting** của module **SECURITY_SECURITY_ASSURANCE**, Risk Trend hỗ trợ xây dựng đánh giá **có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật: từ risk assessment, security requirements và controls đến kiểm thử, audit, remediation và chương trình Security Assurance liên tục trong phát triển và vận hành.
+In the **Metrics and Reporting** chapter of the **SECURITY_SECURITY_ASSURANCE** module, Risk Trend supports building an **evidence-based** evaluation that systems meet security objectives: from risk assessment, security requirements, and controls to testing, auditing, remediation, and continuous Security Assurance across development and operations.
 
-Ví dụ nhóm vận hành báo:
+For example, an operations team reports:
 
-> “Số lỗ hổng nghiêm trọng còn mở giảm từ 80 xuống 40, tức rủi ro bảo mật giảm 50%.”
+> "Open critical vulnerabilities dropped from 80 to 40, meaning security risk fell 50%."
 
-Kết luận này **chưa đủ căn cứ**. Có thể 40 findings đã được khắc phục thực sự; nhưng cũng có thể scanner mất quyền truy cập, 30 máy bị bỏ khỏi inventory hoặc mức severity bị đổi. Ngay cả khi số findings giảm đúng, mức **rủi ro nghiệp vụ** không nhất thiết giảm cùng tỷ lệ vì độ phơi nhiễm, tài sản bị ảnh hưởng và khả năng khai thác có thể khác.
+This conclusion **lacks sufficient grounding**. Perhaps 40 findings were genuinely remediated; or perhaps the scanner lost permissions, 30 servers were dropped from inventory, or severity levels were altered. Even if finding counts truly dropped, **business risk** does not necessarily fall by the same proportion because exposure, affected assets, and exploitability may differ.
 
-Một kết luận chặt chẽ hơn:
+A more rigorous conclusion:
 
-> “Trên cùng tập 120 workloads production và cùng bộ tiêu chí đánh giá, số findings critical đã được xác minh còn mở giảm từ 80 xuống 40 trong quý. Trong đó 35 findings được kiểm chứng khắc phục, 5 findings được phân loại lại có evidence; không ghi nhận missing scan trên cohort này. Mức exposure giảm trên cohort được kiểm, nhưng còn ba internet-facing services có findings quá hạn và cần xử lý ưu tiên.”
+> "Across the same 120 production workloads and the same evaluation criteria, verified open critical findings dropped from 80 to 40 during the quarter. Of those, 35 findings have verified remediation and 5 were reclassified with evidence; zero missing scans occurred on this cohort. Exposure dropped within the inspected cohort, yet three internet-facing services still carry overdue findings requiring priority action."
 
-Đây là tình huống **giả lập**. Risk Trend tốt luôn giữ liên kết **giữa số liệu, tính đầy đủ của nguồn, bối cảnh rủi ro và hành động**.
+This is a **simulated** scenario. Sound Risk Trend analysis always preserves the link **among figures, source completeness, risk context, and actions**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **risk level, risk trend, risk velocity, exposure, inherent/residual risk**, security metric và KRI.
-2. Xây dựng chuỗi thời gian có **baseline, đơn vị đo, population, thời điểm, phiên bản tiêu chí và evidence lineage**.
-3. Phân tích các chỉ báo **leading/lagging** về vulnerabilities, identities, data exposure, detection, incidents, DR và exceptions.
-4. Phân biệt xu hướng do **rủi ro thực sự đổi** với thay đổi do **coverage, measurement, policy hoặc scope**.
-5. So sánh các cohort và phân tầng theo **business criticality, Internet exposure, asset owner và control domain**.
-6. Thiết kế threshold, escalation và governance cho xu hướng xấu hoặc độ tin cậy của số liệu giảm.
-7. Tạo dashboard và báo cáo Risk Trend không suy rộng quá bằng chứng, kèm risk register và remediation tracking.
-8. Thực hành tính chỉ số theo tháng, giải thích bất thường và đề xuất hành động kiểm chứng được.
+1. Distinguish **risk level, risk trend, risk velocity, exposure, inherent/residual risk**, security metrics, and KRIs.
+2. Build time series with **baselines, units of measurement, populations, timestamps, criteria versions, and evidence lineage**.
+3. Analyze **leading/lagging** indicators covering vulnerabilities, identities, data exposure, detection, incidents, DR, and exceptions.
+4. Separate trends caused by **real risk changes** from shifts caused by **coverage, measurement, policy, or scope**.
+5. Compare cohorts and stratify by **business criticality, Internet exposure, asset owner, and control domain**.
+6. Design thresholds, escalations, and governance for worsening trends or degrading data reliability.
+7. Build Risk Trend dashboards and reports that never extrapolate beyond evidence, paired with risk registers and remediation tracking.
+8. Practice calculating monthly metrics, explaining anomalies, and proposing verifiable actions.
 
-**Phạm vi:** bài này trình bày phương pháp theo dõi Risk Trend trong Security Assurance, không đưa ra xác suất bị tấn công hay mô hình định lượng tài chính như một chân lý khi không có dữ liệu hiệu chỉnh. Mọi con số và ngưỡng bên dưới đều dùng để học tập; tổ chức cần phê duyệt phương pháp và ranh giới riêng.
+**Scope:** this lesson presents the methodology for tracking Risk Trends in Security Assurance; it does not present attack probabilities or financial quantification models as absolute truth without calibrated data. All numbers and thresholds below are for learning; organizations must approve their own methods and boundaries.
 
-## 2. Risk, Exposure, Finding, Metric và Trend khác nhau thế nào?
+## 2. How Do Risk, Exposure, Finding, Metric, and Trend Differ?
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Risk scenario** | Một chuỗi tình huống có thể gây tác động lên mục tiêu nghiệp vụ | Token CI/CD bị chiếm dụng dẫn tới thay image production |
-| **Risk level/assessment** | Đánh giá mức rủi ro tại thời điểm/kỳ theo phương pháp đã duyệt | “High residual risk” sau khi xét controls |
-| **Exposure** | Điều kiện tạo cơ hội hoặc đường tác động của một đe dọa | API public thiếu rate limiting; role có quyền quá mức |
-| **Finding** | Một sai lệch/quan sát so với yêu cầu hoặc control | IAM grant thiếu approval, bucket public ngoài policy |
-| **Security metric** | Đại lượng được định nghĩa để đo trạng thái/hiệu lực/coverage | % privileged grants có review đúng hạn |
-| **KRI — Key Risk Indicator** | Metric dùng để phát cảnh báo hoặc theo dõi một rủi ro trọng yếu | Số critical internet-facing exposure quá hạn |
-| **Risk trend** | Diễn tiến theo thời gian của risk level hoặc các chỉ báo liên quan | Exposure days tăng ba kỳ liên tiếp dù số findings giảm |
-| **Risk velocity** | Mức độ hoặc tốc độ thay đổi của một chỉ báo rủi ro theo thời gian | Số assets exposed mới tăng 12 mỗi tuần |
-| **Assurance confidence** | Mức tin cậy của kết luận do scope/evidence/method | KRI có số đẹp nhưng scanner chỉ bao phủ 60% assets |
+| **Risk scenario** | A sequence of events that can impact business objectives | Compromised CI/CD token leads to altering production images |
+| **Risk level/assessment** | Assessed risk rating at a point/period per approved method | "High residual risk" after evaluating controls |
+| **Exposure** | Conditions creating opportunity or impact paths for a threat | Public API lacking rate limiting; overprivileged role |
+| **Finding** | A deviation/observation against a requirement or control | IAM grant lacking approval; out-of-policy public bucket |
+| **Security metric** | Defined quantity measuring status, effectiveness, or coverage | % privileged grants reviewed on time |
+| **KRI — Key Risk Indicator** | Metric used to alert or track a material risk | Overdue critical internet-facing exposures |
+| **Risk trend** | Progression over time of risk levels or related indicators | Exposure-days rise three straight periods even as finding counts fall |
+| **Risk velocity** | Rate or speed of change of a risk indicator over time | Newly exposed assets growing by 12 per week |
+| **Assurance confidence** | Trustworthiness of conclusions given scope/evidence/methods | KRI looks good while scanner covers only 60% of assets |
 
-**Số findings không bằng số risk scenarios.** Một risk scenario có thể liên quan nhiều CVEs, IAM grants, nhà cung cấp và business controls; một finding có thể ảnh hưởng nhiều scenarios. Cần xác định **đơn vị đo** trước khi so sánh hoặc cộng số.
+**Finding counts do not equal risk scenario counts.** One risk scenario can span multiple CVEs, IAM grants, vendors, and business controls; one finding can affect multiple scenarios. Define the **unit of measurement** before comparing or summing numbers.
 
-### 2.1. Risk Trend là xu hướng của cái gì?
+### 2.1. A Risk Trend of What?
 
-Có ít nhất ba nhóm giá trị:
+At least three distinct groups exist:
 
-1. **Trend của mức đánh giá rủi ro:** sự thay đổi rating của từng risk scenario (ví dụ High → Medium), với phương pháp đánh giá không thay đổi hoặc đã được giải thích.
-2. **Trend của exposure/control indicators:** độ phơi nhiễm, gaps, kiểm soát hiệu lực, thời gian tồn đọng, evidence coverage; thường dễ đo thường xuyên hơn.
-3. **Trend của kết quả/tác động thực:** incident, data-loss events, downtime, tổn thất được xác minh; những chỉ báo *lagging* có thể hiếm và phụ thuộc khả năng phát hiện.
+1. **Trend of risk assessment levels:** changes in ratings per risk scenario (e.g., High → Medium), with unchanged or explained assessment methodology.
+2. **Trend of exposure/control indicators:** exposure, gaps, control effectiveness, backlog duration, evidence coverage; typically easier to measure frequently.
+3. **Trend of actual outcomes/impacts:** incidents, data-loss events, downtime, verified losses; *lagging* indicators may be rare and depend on detection capability.
 
-Không được coi ba nhóm trên là một đường số duy nhất nếu chưa có **mô hình liên kết và giới hạn suy luận**.
+Never collapse these three groups into a single line without an explicit **linkage model and inference limits**.
 
-### 2.2. Risk appetite, tolerance và threshold
+### 2.2. Risk Appetite, Tolerance, and Thresholds
 
-- **Risk appetite:** mức/range rủi ro tổ chức sẵn sàng theo đuổi hoặc chấp nhận để đạt mục tiêu, do cấp có thẩm quyền xác định.
-- **Risk tolerance:** giới hạn cụ thể của mức lệch chấp nhận được đối với một rủi ro hoặc mục tiêu.
-- **KRI threshold:** giá trị quan sát tạo điều kiện điều tra/escalation; không tự đồng nghĩa với ngưỡng rủi ro pháp lý.
+- **Risk appetite:** level/range of risk an organization is willing to pursue or accept to achieve objectives, set by authorized governance.
+- **Risk tolerance:** concrete boundaries of acceptable deviation around a risk or objective.
+- **KRI threshold:** observed value triggering investigation/escalation; not automatically identical to legal risk limits.
 
-Ví dụ một KRI vượt ngưỡng **10 critical exposure-days/tuần** có thể yêu cầu review ngay. Ngưỡng này phải được xác định theo business impact, kiểm soát và quyết định governance, **không phải con số khuyến nghị chung**.
+For example, a KRI exceeding **10 critical exposure-days/week** may mandate immediate review. That threshold must derive from business impact, controls, and governance decisions—**not a generic recommended constant**.
 
-## 3. Mục tiêu thật: hỗ trợ quyết định chứ không vẽ đường cong
+## 3. True Objective: Supporting Decisions, Not Drawing Curves
 
-Risk Trend hữu ích khi kết quả ảnh hưởng đến **quản trị rủi ro và đầu tư security controls**:
+Risk Trends are valuable when outcomes shape **risk governance and security control investments**:
 
-- **Ưu tiên remediation:** risk scenario nào xấu đi dù tổng số lỗi giảm?
-- **Xác nhận hiệu quả control:** sau khi bật MFA/segmentation, các chỉ báo liên quan đã cải thiện đáng tin chưa?
-- **Phát hiện drift:** quyền rộng, exception quá hạn hay audit logging thiếu đang tăng?
-- **Đánh giá thay đổi kiến trúc:** cloud migration làm exposure tăng hay chỉ làm inventory lớn hơn?
-- **Kiểm tra rủi ro còn lại:** accepted risk vẫn trong giới hạn, có hết hạn hoặc đổi bối cảnh không?
-- **Kiểm toán và assurance:** xu hướng có bằng chứng lịch sử, người review và hành động tiếp theo không?
+- **Prioritize remediation:** which risk scenario is worsening even while total bugs fall?
+- **Confirm control effectiveness:** after enabling MFA/segmentation, did related indicators reliably improve?
+- **Spot drift:** are broad permissions, overdue exceptions, or missing audit logs climbing?
+- **Evaluate architecture changes:** did cloud migration raise exposure, or merely expand inventory?
+- **Check residual risk:** do accepted risks remain bounded, or have expiries lapsed or contexts shifted?
+- **Audit and assurance:** does the trend have historical evidence, reviewers, and follow-up actions?
 
 ### 3.1. Goal–Question–Trend
 
 ```text
 Goal:
-  Giảm khả năng truy cập ngoài quyền vào dữ liệu khách hàng.
+  Reduce unauthorized access to customer data.
 Question:
-  Các đường privileged/data-access exposure đang tăng hay giảm?
+  Are privileged/data-access exposure paths increasing or decreasing?
 Trend unit:
   Risk scenario + affected asset group + calendar month.
 Indicators:
@@ -92,205 +92,205 @@ Indicators:
 Data confidence:
   IAM history, effective permissions, negative authorization tests, inventory.
 Decision:
-  Escalate newly exposed Tier-1 path; retest authorization after remediation.
+  Escalate newly exposed Tier-1 paths; retest authorization post-remediation.
 ```
 
-Chọn câu hỏi trước giúp tránh sử dụng metric dễ thu nhưng **không phản ánh rủi ro cần quyết định**. Số lần chạy scanner có thể tăng mà những đường dữ liệu nguy hiểm vẫn tồn tại.
+Picking the question first prevents relying on metrics that are easy to collect yet **fail to reflect the risk requiring a decision**. Scanner run counts may rise while dangerous data paths remain open.
 
-### 3.2. Phân biệt trạng thái, mức thay đổi và tác động
+### 3.2. Distinguishing Level, Direction, and Impact
 
-Một KRI có thể:
+A KRI can be:
 
-| Mức hiện tại | Chiều thay đổi | Ý nghĩa cần hành động |
+| Current Level | Direction of Change | Required Action Interpretation |
 |---|---|---|
-| Cao | Giảm | Cải thiện nhưng vẫn vượt tolerance; chưa thể đóng risk |
-| Thấp | Tăng nhanh | Cảnh báo sớm trước khi chạm ngưỡng |
-| Cao | Ổn định | Rủi ro dai dẳng, không được coi là tốt chỉ vì “không tăng” |
-| Thấp | Ổn định | Có thể đạt mục tiêu, cần kiểm chứng evidence và duy trì |
-| Không rõ | Không thể kết luận | Khắc phục telemetry/data quality trước khi báo trend |
+| High | Decreasing | Improving yet still above tolerance; cannot close risk |
+| Low | Rapidly rising | Early warning before breaching thresholds |
+| High | Stable | Persistent risk; never treat as good simply because "not rising" |
+| Low | Stable | May meet goals; verify evidence and sustain |
+| Unknown | Inconclusive | Fix telemetry/data quality before reporting trends |
 
-Một biểu đồ xu hướng chỉ hữu ích khi **đọc đồng thời level, direction, velocity, criticality và confidence**.
+A trend chart is useful only when **reading level, direction, velocity, criticality, and confidence together**.
 
-## 4. Khung nguyên nhân: rủi ro thay đổi từ đâu?
+## 4. Causal Framework: Where Do Risk Changes Come From?
 
-Rủi ro an ninh thường được xem xét qua **threat scenario, likelihood và impact** cùng hiệu quả của controls. Một kết quả đánh giá có thể thay đổi do nhiều nguyên nhân:
+Security risk is typically examined via **threat scenario, likelihood, and impact** alongside control effectiveness. An assessment may shift due to multiple causes:
 
-1. **Tài sản hoặc dữ liệu thay đổi:** số khách hàng, độ nhạy cảm, lưu lượng, số account, public endpoints.
-2. **Threat environment thay đổi:** kỹ thuật khai thác, chiến dịch tấn công hoặc điều kiện truy cập của attacker.
-3. **Control effectiveness thay đổi:** MFA, segmentation, patching, detection, backup, response.
-4. **Control coverage thay đổi:** scanner/EDR/logging/backup chưa bao phủ tài sản mới.
-5. **Business impact thay đổi:** hệ thống trước đây ít quan trọng nay là luồng doanh thu chính.
-6. **Measurement thay đổi:** rule, severity taxonomy, inventory source, data retention, detection logic.
-7. **Risk treatment thay đổi:** mitigate/transfer/accept/avoid, hết hạn exception hoặc thay chủ sở hữu.
+1. **Assets or data changed:** customer counts, sensitivity, traffic, accounts, public endpoints.
+2. **Threat environment changed:** exploit techniques, attack campaigns, or attacker reachability.
+3. **Control effectiveness changed:** MFA, segmentation, patching, detection, backups, response.
+4. **Control coverage changed:** scanners/EDR/logging/backups missing new assets.
+5. **Business impact changed:** a formerly minor system became a core revenue flow.
+6. **Measurement changed:** rules, severity taxonomies, inventory sources, data retention, detection logic.
+7. **Risk treatment changed:** mitigate/transfer/accept/avoid, expired exceptions, or owner changes.
 
-### 4.1. Inherent risk và residual risk
+### 4.1. Inherent Risk and Residual Risk
 
-**Inherent risk** là mức rủi ro xét theo phương pháp tổ chức **trước khi tính các controls đang áp dụng**; **residual risk** là phần rủi ro còn lại sau khi xem xét sự hiện diện và hiệu quả của các controls. Hai mức có thể được đánh giá bằng qualitative categories hoặc phương pháp định lượng có dữ liệu.
+**Inherent risk** is the risk level under the organization's method **prior to accounting for applied controls**; **residual risk** is the remaining risk after accounting for control presence and effectiveness. Both may be evaluated via qualitative categories or data-backed quantitative methods.
 
-Ví dụ:
+Example:
 
-| Thời kỳ | Inherent risk (minh họa) | Controls được xác minh | Residual assessment |
+| Period | Inherent Risk (Illustrative) | Verified Controls | Residual Assessment |
 |---|---|---|---|
-| T1 | High | MFA chưa enforce ở admin; audit logs thiếu | High |
-| T2 | High | MFA enforce trên admin, nhưng service roles chưa review | Medium hoặc High tùy phương pháp |
-| T3 | High | Effective privilege review + negative tests PASS, logs tốt | Medium theo risk owner nếu điều kiện phù hợp |
+| T1 | High | MFA unenforced on admins; audit logs missing | High |
+| T2 | High | MFA enforced on admins, yet service roles unreviewed | Medium or High per methodology |
+| T3 | High | Effective privilege reviews + negative tests PASS, strong logs | Medium per risk owner if conditions fit |
 
-**Không tự chuyển High → Medium chỉ vì control “đã triển khai”.** Phải xem kiểm soát có hoạt động, đầy đủ và đúng phạm vi, bên cạnh những thay đổi threat/impact. Nếu data/controls thay đổi đáng kể, ghi lại giả định và confidence.
+**Never automatically flip High → Medium merely because a control was "deployed."** Inspect whether controls operate properly, cover full scope, and weigh threat/impact changes. When data/controls shift substantially, record assumptions and confidence.
 
-### 4.2. Cảnh giác khi tính điểm rủi ro
+### 4.2. Caution When Scoring Risk
 
-Một số risk register dùng bảng likelihood × impact, thang 1–5. Kết quả nhân thường mang tính **xếp loại/ưu tiên** do tổ chức thiết kế; các mức 1–5 thường là **ordinal**, không phải xác suất hoặc tiền tệ. Vì vậy:
+Some risk registers multiply likelihood × impact on a 1–5 scale. The product is typically an **internal ranking/prioritization** mechanism; 1–5 levels are usually **ordinal**, not probabilities or currency. Therefore:
 
-- “Score 20 giảm còn 10” **không tự có nghĩa xác suất hoặc tổn thất giảm 50%**.
-- Tổng các điểm 1–5 trên 100 risks không nhất thiết là “total enterprise risk”.
-- Đổi thang, trọng số, impact definitions hoặc assessor sẽ làm trend kém so sánh.
-- Nếu có mô hình định lượng ước tính tần suất/tổn thất, cần nguồn dữ liệu, assumptions, uncertainty và validation riêng.
+- "Score dropped from 20 to 10" **does not automatically mean probability or loss fell 50%**.
+- Summing 1–5 scores across 100 risks is not necessarily "total enterprise risk."
+- Changing scales, weights, impact definitions, or assessors breaks trend comparability.
+- If using quantitative frequency/loss models, separate sources, assumptions, uncertainty, and validation are required.
 
-Để theo dõi trend dạng qualitative, có thể báo **số risk scenarios theo tier, những scenario đổi tier, thời gian ở mức High và các căn cứ thay đổi**, thay vì giả định cộng các ordinal scores như đại lượng vật lý.
+To track qualitative trends, report **risk scenario counts by tier, scenarios changing tiers, time spent at High, and change rationales**, rather than adding ordinal scores as physical quantities.
 
-## 5. Phạm vi, thời gian và baseline: điều kiện để trend có nghĩa
+## 5. Scope, Time, and Baseline: Conditions for a Meaningful Trend
 
-Một chuỗi thời gian cần có **những quan sát có thể so sánh được**. Phép tính đúng chưa đủ nếu mỗi kỳ có population hoặc tool khác.
+A time series requires **comparable observations**. Accurate arithmetic fails if each period alters population or tooling.
 
-### 5.1. Ranh giới bắt buộc
+### 5.1. Mandatory Boundaries
 
-| Chiều | Câu hỏi cần chốt |
+| Dimension | Question to Lock |
 |---|---|
-| **Business scope** | Dịch vụ/quy trình, tier và data classes nào? |
-| **Technical scope** | Accounts, clusters, endpoints, identities và environments nào? |
-| **Risk scope** | Threat scenarios, risk register IDs và control domains nào? |
-| **Unit** | Risk scenario, finding, asset, risk–asset pair hay exposure-day? |
-| **Time** | Theo ngày/tuần/tháng, event time, UTC, timezone và cutoff? |
-| **Inventory** | Snapshot cuối kỳ, active-during-period hay cohort cố định? |
-| **Method revision** | Công thức, severity/risk criteria, scanning/detection rule phiên bản nào? |
-| **Missing data** | Kỳ nào thiếu nguồn, asset nào không quan sát được? |
-| **Baseline** | Mốc tham chiếu được chọn trước hay sau khi thấy kết quả? |
-| **Decision** | Ngưỡng/điều kiện nào dẫn đến triage, escalation hoặc re-assessment? |
+| **Business scope** | Which services/processes, tiers, and data classes? |
+| **Technical scope** | Which accounts, clusters, endpoints, identities, and environments? |
+| **Risk scope** | Which threat scenarios, risk register IDs, and control domains? |
+| **Unit** | Risk scenario, finding, asset, risk–asset pair, or exposure-day? |
+| **Time** | Daily/weekly/monthly, event time, UTC, timezone, and cutoff? |
+| **Inventory** | End-of-period snapshot, active-during-period, or fixed cohort? |
+| **Method revision** | Which formula, severity/risk criteria, scanning/detection rule versions? |
+| **Missing data** | Which periods lost sources, and which assets were unobservable? |
+| **Baseline** | Was the reference chosen before or after seeing results? |
+| **Decision** | Which thresholds/conditions trigger triage, escalation, or reassessment? |
 
-### 5.2. “Current population” và “like-for-like cohort”
+### 5.2. "Current Population" vs "Like-for-Like Cohort"
 
-Giả sử Q1 có 100 workloads, Q2 có 150 workloads sau một cloud migration:
+Suppose Q1 has 100 workloads and Q2 has 150 workloads after cloud migration:
 
-- Q1: 90/100 có EDR hợp lệ = **90%**.
-- Q2: 120/150 có EDR hợp lệ = **80%**.
+- Q1: 90/100 have valid EDR = **90%**.
+- Q2: 120/150 have valid EDR = **80%**.
 
-Có thể tổng coverage giảm vì **50 workloads mới chưa onboarding**, không hẳn 30 workloads cũ mất EDR. Để kết luận:
+Overall coverage may drop because **50 new workloads are not yet onboarded**, not because 30 legacy workloads lost EDR. To conclude:
 
-1. Đo **like-for-like** trên 100 workloads Q1 còn tồn tại.
-2. Đo **new cohort** 50 workloads.
-3. Báo coverage trên **current scope** 150 workloads.
-4. Ghi rủi ro của những tài sản chưa bảo vệ và timeline onboarding.
+1. Measure **like-for-like** on the 100 Q1 workloads still active.
+2. Measure the **new cohort** of 50 workloads.
+3. Report coverage across the **current scope** of 150 workloads.
+4. Document the risk of unprotected assets and onboarding timelines.
 
-Nếu chỉ cố giữ 100 workloads cũ trong mẫu số, lại có nguy cơ **che exposure mới**. Do đó cần báo đồng thời trend của cohort cố định và **mức phơi nhiễm thực tế toàn phạm vi hiện tại**.
+Conversely, keeping only the 100 legacy workloads in the denominator risks **hiding new exposure**. Report fixed-cohort trends alongside **actual exposure across the full current scope**.
 
-### 5.3. Các loại baseline
+### 5.3. Baseline Types
 
-- **Historical baseline:** giá trị kỳ trước hoặc trung bình giai đoạn có dữ liệu tin cậy.
-- **Target/risk-tolerance baseline:** ngưỡng được phê duyệt, không phải trạng thái cũ.
-- **Peer/group baseline:** hệ thống tương đồng có định nghĩa và exposure gần nhau.
-- **Post-change baseline:** giai đoạn sau thay đổi công cụ/policy được chốt có phương pháp.
-- **Scenario baseline:** mức ban đầu trước control rollout hoặc exercise.
+- **Historical baseline:** prior period value or average over a reliable data window.
+- **Target/risk-tolerance baseline:** approved threshold, not historical status quo.
+- **Peer/group baseline:** comparable systems with similar definitions and exposure.
+- **Post-change baseline:** period following a methodologically locked tool/policy change.
+- **Scenario baseline:** initial state prior to control rollout or exercise.
 
-Không nên chọn giai đoạn tốt nhất từ dữ liệu lịch sử làm “baseline” sau khi đã nhìn thấy trend để tuyên bố mức tăng giảm thuận lợi. Ghi **lý do chọn mốc, dữ liệu nguồn và phiên bản**.
+Never cherry-pick the best historical window as a "baseline" after seeing the trend to advertise favorable deltas. Document **baseline rationale, source data, and version**.
 
-### 5.4. Snapshot và event-flow
+### 5.4. Snapshots vs Event Flows
 
-Một số metrics đo tại **một mốc** (open critical exposure lúc 23:59 UTC cuối tháng), số khác đo **dòng sự kiện trong kỳ** (new high-risk findings/tháng), và số khác đo **thời lượng tồn tại** (exposure-days).
+Some metrics measure at **a point in time** (open critical exposure at 23:59 UTC month-end), others measure **event flows in a period** (new high-risk findings/month), and others measure **persistence duration** (exposure-days).
 
-Một asset bị public 23 giờ rồi sửa trước cuối tháng sẽ **không xuất hiện trong end-of-month open exposure snapshot**, nhưng vẫn tạo rủi ro trong kỳ. Kết hợp snapshot, new events và duration metrics có thể diễn giải đúng hơn.
+An asset left public for 23 hours and fixed before month-end **vanishes from the end-of-month open exposure snapshot**, yet created real in-period risk. Combining snapshots, new-event flows, and duration metrics gives clearer interpretation.
 
-## 6. Time Series: level, direction, velocity, volatility, duration
+## 6. Time Series: Level, Direction, Velocity, Volatility, Duration
 
-### 6.1. Một bộ khái niệm
+### 6.1. Core Concepts
 
-Với một metric được đo ở các thời điểm cách nhau đều, ký hiệu \(x_t\):
+For a metric measured at evenly spaced timestamps, denoted \(x_t\):
 
-- **Level:** giá trị \(x_t\) hiện tại.
+- **Level:** current value \(x_t\).
 - **Absolute change:** \(\Delta x_t = x_t-x_{t-1}\).
-- **Relative change:** \((x_t-x_{t-1})/x_{t-1}\) khi \(x_{t-1}\ne 0\).
-- **Rate of change:** mức thay đổi chia theo khoảng thời gian đo khi các kỳ không đều.
-- **Volatility:** độ dao động của series theo một quy ước thống kê được định nghĩa.
-- **Duration/persistence:** giá trị ở trạng thái xấu hoặc vượt tolerance bao lâu.
-- **Trend direction:** tăng/giảm/ổn định có căn cứ qua nhiều quan sát.
+- **Relative change:** \((x_t-x_{t-1})/x_{t-1}\) when \(x_{t-1}\ne 0\).
+- **Rate of change:** delta divided by elapsed time when periods are uneven.
+- **Volatility:** dispersion/fluctuation of a series under a defined statistical convention.
+- **Duration/persistence:** how long a value stays bad or breaches tolerance.
+- **Trend direction:** grounded upward/downward/stable direction across multiple observations.
 
-Không thể tự nói một điểm tăng giữa hai ngày là “xu hướng dài hạn”. Có thể đó là **seasonality, thay đổi volume, hoặc phát hiện mới nhờ công cụ tốt hơn**.
+One jump between two days does not make a "long-term trend." It may reflect **seasonality, traffic shifts, or new discoveries from better tooling**.
 
-### 6.2. Ví dụ risk exposure count
+### 6.2. Exposure Count Example
 
-| Tuần | Confirmed high-risk exposed assets |
+| Week | Confirmed High-Risk Exposed Assets |
 |---|---:|
 | W1 | 10 |
 | W2 | 12 |
 | W3 | 15 |
 | W4 | 18 |
 
-Thay đổi từ W1 tới W4 là **+8 assets**, tương đương **+80% so với mốc 10** nếu definition/scope không đổi. Nhưng không có nghĩa rủi ro tăng 80%: những assets có thể khác nhau về impact và exposure duration. Phải phân tích **new vs persistent vs remediated** và những tier bị ảnh hưởng.
+Change from W1 to W4 is **+8 assets**, or **+80% relative to 10** assuming unchanged definitions/scope. Yet that does not mean risk rose 80%: assets may differ in impact and exposure duration. Analyze **new vs persistent vs remediated** and affected tiers.
 
-### 6.3. Từ count sang exposure-days
+### 6.3. From Counts to Exposure-Days
 
-**Exposure-day** là một cách tính duration có định nghĩa, ví dụ:
+**Exposure-days** is a defined duration measure, e.g.:
 
 \[
 \text{Exposure-days in period}
-= \sum_i \text{Số ngày phơi nhiễm được xác minh của đơn vị }i\text{ trong kỳ}.
+= \sum_i \text{Verified days of exposure of unit }i\text{ in period}.
 \]
 
-Giả sử hai internet-facing assets cùng có lỗi nghiêm trọng: asset A exposed 20 ngày, B exposed 2 ngày. **Số assets exposed = 2**, còn **exposure-days = 22**. Metric duration giữ lại thông tin về **thời gian rủi ro tồn tại**, nhưng vẫn không phải trực tiếp là xác suất khai thác hoặc tổn thất tiền tệ.
+Suppose two internet-facing assets both carry a critical flaw: asset A exposed 20 days, B exposed 2 days. **Exposed asset count = 2**, while **exposure-days = 22**. Duration metrics preserve **how long risk persisted**, though still not directly equal to exploitation probability or dollar loss.
 
-Nếu các exposures chồng lấn và một asset có nhiều findings, cần định nghĩa **unit = asset–exposure, unique asset, hoặc risk scenario–asset** để không double-count. Tách thời gian không có log/scan khỏi trạng thái “không exposed”.
+When exposures overlap and one asset has multiple findings, define **unit = asset–exposure, unique asset, or risk scenario–asset** to prevent double counting. Separate periods lacking logs/scans from "unexposed."
 
-### 6.4. Rolling average không thay raw values
+### 6.4. Rolling Averages Do Not Replace Raw Values
 
-Một rolling average có thể giảm nhiễu trong chuỗi nhiều ngày, nhưng **làm mờ spike ngắn hạn** rất quan trọng (như public data exposure tồn tại 3 giờ). Trên dashboard, nên giữ **raw events, peak, threshold breaches và duration**, bên cạnh đường xu hướng mượt.
+A rolling average smooths multi-day noise, yet **blurs brief spikes** that matter (like a 3-hour public data exposure). Dashboards should keep **raw events, peaks, threshold breaches, and durations** alongside smoothed lines.
 
-## 7. Dữ liệu và bằng chứng để tạo Risk Trend
+## 7. Data and Evidence for Building Risk Trends
 
-Risk Trend được xây từ **các phép quan sát có giới hạn**, không phải một phép đọc trực tiếp “mức rủi ro thật” từ hệ thống. Số liệu cần đối chiếu giữa các nguồn để giảm sai lệch.
+Risk Trends rest on **bounded observations**, never a direct meter of "true risk." Reconcile across sources to reduce bias.
 
-### 7.1. Nguồn dữ liệu và rủi ro chất lượng
+### 7.1. Data Sources and Quality Risks
 
-| Nguồn | Dữ liệu hữu ích | Điều có thể làm lệch trend |
+| Source | Useful Data | What Can Distort Trends |
 |---|---|---|
-| **Risk register** | Scenario IDs, ratings, owners, inherent/residual, treatment history | Ratings chủ quan, criteria thay đổi, các risks chưa được review |
-| **Asset inventory/CMDB/cloud API** | Workloads, accounts, owners, criticality, lifecycle | Thiếu transient assets, duplicate resource IDs, shadow IT |
-| **Vulnerability/SBOM/scanners** | CVEs, validated findings, affected packages, first/last seen | Scan coverage/agent failure, reclassification, rescans trùng |
-| **IAM/IdP** | Effective grants, privilege events, reviews, credential state | Snapshot bỏ historical grants, identity mapping sai |
-| **SIEM/EDR/telemetry** | Detections, source health, actor/action/resource, event time | Logging gaps, parser drift, rule disabled, missing labels |
-| **Security testing** | SAST/DAST/pentest, negative controls, red/purple-team results | Test scope khác production, false positives, sample bias |
-| **Ticket/change management** | Finding lifecycle, approvals, due dates, deployment histories | Ticket đóng chưa verified fix, đổi owner hoặc SLA start |
-| **IR/postmortem** | Incidents, impact, detection/containment times, root causes | Under-reporting, đổi severity taxonomy, mốc không chắc |
-| **DR exercises** | RTO/RPO/MBCO, backup recovery, clean restore tests | Lab khác production, kịch bản dễ, thiếu security gates |
-| **Third-party assurance** | Provider controls, exposure, contract exceptions | Scope, services, time periods hoặc assumptions khác |
+| **Risk register** | Scenario IDs, ratings, owners, inherent/residual, treatment history | Subjective ratings, shifting criteria, unreviewed risks |
+| **Asset inventory/CMDB/cloud API** | Workloads, accounts, owners, criticality, lifecycle | Missing transient assets, duplicate resource IDs, shadow IT |
+| **Vulnerability/SBOM/scanners** | CVEs, validated findings, affected packages, first/last seen | Scan coverage/agent failures, reclassifications, duplicate rescans |
+| **IAM/IdP** | Effective grants, privilege events, reviews, credential states | Snapshots missing historical grants, wrong identity mappings |
+| **SIEM/EDR/telemetry** | Detections, source health, actor/action/resource, event time | Logging gaps, parser drift, disabled rules, missing labels |
+| **Security testing** | SAST/DAST/pentests, negative controls, red/purple-team results | Test scope ≠ production, false positives, sample bias |
+| **Ticketing/change management** | Finding lifecycle, approvals, due dates, deployment histories | Tickets closed without verified fix, owner/SLA-start shifts |
+| **IR/postmortems** | Incidents, impact, detection/containment times, root causes | Under-reporting, severity taxonomy shifts, uncertain milestones |
+| **DR exercises** | RTO/RPO/MBCO, backup recovery, clean restore tests | Lab ≠ production, easy scenarios, missing security gates |
+| **Third-party assurance** | Provider controls, exposures, contract exceptions | Differing scopes, services, periods, or assumptions |
 
-**Một nguồn không đủ** cho mọi mục đích. Ví dụ số incident “0” từ ticketing có thể do không có incident, hoặc do alerts không đến SOC. Vì vậy cần bổ sung **telemetry source health và detection validation** trước khi diễn giải trend.
+**One source never suffices** for all goals. Zero incidents in ticketing may mean zero incidents—or broken alert routing to SOC. Always pair with **telemetry source health and detection validation** before interpreting trends.
 
-### 7.2. Các kiểm tra chất lượng cơ bản
+### 7.2. Fundamental Quality Checks
 
-1. **Completeness:** có bao nhiêu accounts, assets, events ngoài khả năng thu?
-2. **Accuracy:** asset ID, identity, severity, owner và timestamps có chính xác?
-3. **Uniqueness:** một vấn đề ở nhiều tools có bị double-count?
-4. **Freshness:** scan, risk assessment, review và evidence còn hiệu lực?
-5. **Consistency:** criteria, scope, time window và status semantics giữa các kỳ có khớp?
-6. **Provenance:** biết nguồn, query, extraction time, rule version, người review?
-7. **Representativeness:** cohort đo có phản ánh business process/risk đang báo?
-8. **Security/privacy:** evidence có PII, token, secrets hoặc chi tiết attack surface nhạy cảm?
+1. **Completeness:** how many accounts, assets, or events sit beyond collection?
+2. **Accuracy:** are asset IDs, identities, severities, owners, and timestamps right?
+3. **Uniqueness:** is one issue across multiple tools double-counted?
+4. **Freshness:** are scans, risk assessments, reviews, and evidence still valid?
+5. **Consistency:** do criteria, scope, windows, and status semantics align across periods?
+6. **Provenance:** are sources, queries, extraction times, rule versions, and reviewers known?
+7. **Representativeness:** does the measured cohort reflect the reported business process/risk?
+8. **Security/privacy:** does evidence contain PII, tokens, secrets, or sensitive attack-surface details?
 
-Một “risk score = 5” tính từ dữ liệu thiếu nguồn **không mạnh hơn** việc ghi “UNKNOWN”. Để bảo đảm tin cậy, dashboard nên có trạng thái **VALID, DEGRADED, INCOMPLETE hoặc NOT COMPARABLE** và nêu nguyên nhân.
+A "risk score = 5" calculated from missing sources **is no stronger** than stating "UNKNOWN." Dashboards should carry states **VALID, DEGRADED, INCOMPLETE, or NOT COMPARABLE** with explicit causes.
 
-### 7.3. Event time, ingestion time và cutoff
+### 7.3. Event Time, Ingestion Time, and Cutoff
 
-Đối với kỳ Q3:
+For Q3:
 
-- **Event time:** khi thay đổi quyền hoặc phát hiện thực sự xảy ra.
-- **First-seen time:** khi scanner/monitoring quan sát lần đầu, có thể muộn hơn sự kiện thật.
-- **Ingested time:** khi pipeline nhận dữ liệu.
-- **Reported/closed time:** khi dữ liệu được snapshot hoặc freeze trong báo cáo.
+- **Event time:** when the permission change or flaw actually occurred.
+- **First-seen time:** when the scanner/monitor first observed it, potentially later than the real event.
+- **Ingested time:** when the pipeline received the data.
+- **Reported/closed time:** when data was snapshotted or frozen in the report.
 
-Nếu events của 30/09 tới ngày 02/10, cần quy định **grace period**, ngày khóa sổ và cách bổ sung dữ liệu trễ. Không ngầm thay số liệu Q3 sau khi báo cáo được phê duyệt; có thể phát hành bản revision/addendum theo governance.
+If September 30 events arrive on October 2, define a **grace period**, closing date, and how late data is incorporated. Never silently alter Q3 figures post-approval; issue a governed revision/addendum instead.
 
-### 7.4. Missing data không phải 0 risk
+### 7.4. Missing Data Is Not Zero Risk
 
-Ví dụ một tháng:
+Example month:
 
 ```text
 Assets applicable: 100
@@ -300,40 +300,40 @@ No agent / not onboarded: 10
 Critical findings among 78: 0
 ```
 
-Không được kết luận “0 critical exposures trên 100 assets”. Kết luận hỗ trợ được là: **không có critical findings từ 78 assets đã được scan hợp lệ bằng bộ check đó**, còn 22 assets chưa được đánh giá; cần báo **validated scan coverage 78%** và kiểm rủi ro của 22 assets.
+Never conclude "0 critical exposures across 100 assets." The defensible conclusion is: **zero critical findings across the 78 assets validly scanned by this check set**, while 22 assets remain unevaluated; report **78% validated scan coverage** and inspect risk on the 22 assets.
 
-### 7.5. Độ tin cậy của Risk Trend
+### 7.5. Risk Trend Confidence
 
-Nên trình bày **evidence-confidence assessment** riêng, ví dụ:
+Present a separate **evidence-confidence assessment**, e.g.:
 
-| Mức tin cậy | Điều kiện minh họa | Cách dùng |
+| Confidence Level | Illustrative Conditions | Usage |
 |---|---|---|
-| **High** | Population đầy đủ, tiêu chí và công cụ ổn định, test có review và raw evidence | So trend có giới hạn, ưu tiên theo risk |
-| **Moderate** | Một số sai lệch/thiếu nguồn không trọng yếu, được công bố và kiểm bù | So trend thận trọng, theo dõi gaps |
-| **Low/Incomplete** | Data gaps trọng yếu, phương pháp đổi, không biết population | Không phát biểu xu hướng chắc chắn; ưu tiên khôi phục measurement |
+| **High** | Complete population, stable criteria/tools, reviewed tests, raw evidence | Compare bounded trends, prioritize by risk |
+| **Moderate** | Minor disclosed source gaps/biases with compensating checks | Compare trends cautiously, track gaps |
+| **Low/Incomplete** | Material data gaps, changed methods, unknown population | Avoid firm trend claims; prioritize restoring measurement |
 
-Bảng phân loại là **hướng dẫn tư duy**, không phải thang chuẩn. Một số metric có thể cần confidence intervals hoặc sensitivity analysis nếu dựa trên mẫu thống kê; **không áp interval của random sample lên judgmental sample**.
+This classification is a **thinking guide**, not a universal scale. Some metrics may require confidence intervals or sensitivity analysis when statistically sampled; **never apply random-sample intervals to judgmental samples**.
 
-## 8. Risk Trend của Vulnerability và Technical Exposure
+## 8. Vulnerability and Technical Exposure Risk Trends
 
-Theo dõi vulnerability không chỉ là đếm CVEs còn mở: cần phân biệt **new, fixed, reopened, risk accepted, reclassified, disappeared do mất scan** và exposure duration.
+Tracking vulnerabilities is more than counting open CVEs: distinguish **new, fixed, reopened, risk accepted, reclassified, disappeared due to lost scans**, and exposure duration.
 
-### 8.1. Các metric quan trọng
+### 8.1. Key Metrics
 
-| Metric | Đơn vị/cách đo | Câu hỏi |
+| Metric | Unit/Measurement | Question |
 |---|---|---|
-| **Verified high-risk open backlog** | Findings confirmed còn mở tại snapshot | Exposure hiện tại ở đâu? |
-| **New high-risk findings** | Findings lần đầu được xác minh trong kỳ | Exposure mới phát sinh hay phát hiện tốt hơn? |
-| **Verified remediation count** | Findings có fix được kiểm lại | Có thực sự giảm exposure? |
-| **Reopened/recurrence count** | Findings quay lại sau fix theo định nghĩa | Fix có bền vững không? |
-| **Overdue critical exposures** | Findings vượt SLA trên assets relevant | Rủi ro nào đang kéo dài quá tolerance? |
-| **Exposure-days** | Tổng thời lượng exposure trong cửa sổ | Số ngày có nguy cơ thay vì snapshot count |
-| **Remediation time quantiles** | Median, P90/P95 theo cohort đã fixed | Những cases kéo dài là gì? |
-| **Validated scan coverage** | Valid scans / applicable assets | Có thể tin open backlog đủ đại diện? |
+| **Verified high-risk open backlog** | Confirmed open findings at snapshot | Where is current exposure? |
+| **New high-risk findings** | Findings first verified in period | New exposure arising or better detection? |
+| **Verified remediation count** | Findings with retested fixes | Is exposure actually falling? |
+| **Reopened/recurrence count** | Findings returning post-fix per definition | Are fixes durable? |
+| **Overdue critical exposures** | Findings past SLA on relevant assets | Which risks exceed tolerance? |
+| **Exposure-days** | Total exposure duration in window | Days at risk rather than snapshot counts |
+| **Remediation time quantiles** | Median, P90/P95 across fixed cohort | What are the long-tail cases? |
+| **Validated scan coverage** | Valid scans / applicable assets | Can open backlog be trusted as representative? |
 
-### 8.2. Backlog flow và conservation
+### 8.2. Backlog Flow and Conservation
 
-Để giải thích xu hướng **open backlog**, có thể dùng sổ cái:
+To explain **open backlog** trends, maintain a ledger:
 
 \[
 \text{Open}_{end}=
@@ -341,9 +341,9 @@ Theo dõi vulnerability không chỉ là đếm CVEs còn mở: cần phân bi�
 \text{Verified fixed}-\text{Approved out-of-scope transitions}-\text{Validated reclassifications}.
 \]
 
-Công thức chỉ đúng với **định nghĩa state transitions độc lập, không đếm trùng**. Accepted risk thường **không làm kỹ thuật exposure biến mất**; nên lưu ở trạng thái risk treatment riêng, không tự trừ khỏi open backlog.
+This identity holds only with **mutually exclusive, non-double-counted state transitions**. Accepted risk generally **does not remove technical exposure**; track it in a separate risk-treatment state rather than subtracting it from technical open backlog.
 
-Ví dụ:
+Example:
 
 ```text
 Open start:                   60
@@ -355,375 +355,375 @@ False-positive reclass:      -3
 Open end:                    60
 ```
 
-Kết quả: backlog đầu và cuối **đều bằng 60**, nhưng trong kỳ có 20 new exposures, 3 reopened và 18 verified fixes. Chỉ nhìn đường backlog phẳng sẽ che **churn và exposure pressure**. Đồng thời phải ghi lý do và bằng chứng cho 5 đơn vị được loại qua transition; nếu là scanner error thì không được âm thầm xóa.
+Outcome: starting and ending backlog **both equal 60**, yet the period saw 20 new exposures, 3 reopens, and 18 verified fixes. Watching only a flat backlog line hides **churn and exposure pressure**. Also document rationales and evidence for the 5 exited items; scanner errors must never silently delete findings.
 
-### 8.3. Discovery tăng có thể là tín hiệu tốt
+### 8.3. Rising Discovery Can Be a Good Sign
 
-Tháng 1 scanner chỉ bao phủ 60 assets và tìm thấy 10 critical findings; tháng 2 mở rộng tới 120 assets và tìm 30. Số findings tăng **không tự chứng minh posture xấu đi**: phát hiện tốt hơn là một khả năng. Nên phân tích:
+In Month 1, a scanner covers 60 assets and finds 10 critical findings; in Month 2, it expands to 120 assets and finds 30. Rising findings **do not prove posture worsened**: improved discovery is plausible. Analyze:
 
-- **Like-for-like** trên 60 assets cũ: số valid findings và tuổi exposure thay đổi thế nào?
-- **New cohort** 60 assets: có findings mới do previously unobserved?
-- Lỗ hổng được introduced sau khi mở scope hay đã tồn tại từ trước?
-- Mức business criticality và Internet exposure của hai nhóm?
+- **Like-for-like** on the 60 legacy assets: how did valid findings and exposure age change?
+- **New cohort** of 60 assets: are findings newly introduced or previously unobserved?
+- Were vulnerabilities introduced post-expansion or pre-existing?
+- Business criticality and Internet exposure of both groups?
 
-Không lấy số findings/asset làm “xác suất bị khai thác” nếu không có mô hình và dữ liệu phù hợp.
+Never treat findings/asset as "exploitation probability" without calibrated models and data.
 
-### 8.4. Độ trễ remediation và findings chưa sửa
+### 8.4. Remediation Lag and Unfixed Findings
 
-Chỉ tính mean time-to-remediate của những findings đã đóng có thể tạo **survivorship bias**: các vấn đề tồn đọng lâu chưa đóng bị bỏ ra. Cần hiển thị:
+Computing mean time-to-remediate solely on closed findings introduces **survivorship bias**: old unfixed items get excluded. Show:
 
-- Distribution time-to-verified-fix của cohort đã sửa.
-- **Age của open backlog**, nhất là critical vượt hạn.
-- SLA attainment của **findings đã đến hạn**, kể cả vẫn mở.
-- Risk acceptance/exception tuổi bao lâu, còn hiệu lực không.
+- Distribution of time-to-verified-fix for the fixed cohort.
+- **Age of open backlog**, especially overdue criticals.
+- SLA attainment on **due findings**, including those still open.
+- Age and validity of risk acceptances/exceptions.
 
-Ví dụ 20 critical findings đến hạn, 15 verified fix đúng hạn, 3 fix trễ và 2 chưa fix: **on-time rate = 15/20 = 75%**. Không báo 15/18 bằng cách bỏ hai findings khó nhất.
+For example, out of 20 due critical findings, 15 are verified fixed on time, 3 fixed late, and 2 remain unfixed: **on-time rate = 15/20 = 75%**. Never report 15/18 by dropping the two hardest findings.
 
-### 8.5. Quyền ưu tiên theo threat context
+### 8.5. Prioritizing by Threat Context
 
-Sự giảm CVE count không đủ để kết luận giảm business risk nếu các CVEs còn lại nằm trên **authentication gateway**, **payment workflow**, **CI/CD token** hoặc **confidential database**. Có thể lập trend riêng cho **Internet-facing Tier-1 overdue findings**, asset criticality và exploitability evidence.
+Falling CVE counts cannot prove lower business risk if remaining CVEs sit on **authentication gateways**, **payment workflows**, **CI/CD tokens**, or **confidential databases**. Track dedicated trends for **Internet-facing Tier-1 overdue findings**, asset criticality, and exploitability evidence.
 
-## 9. Risk Trend của Identity và Access Control
+## 9. Identity and Access Control Risk Trends
 
-Identity là đường tấn công quan trọng nhưng rất khó đánh giá chỉ qua “số tài khoản có MFA” hoặc “số quyền đã cấp”. Nên theo dõi **effective privileges, control operation và ngoại lệ**.
+Identity is a prime attack path yet hard to assess from "accounts with MFA" or "grants issued" alone. Track **effective privileges, control operation, and exceptions**.
 
-### 9.1. Những chỉ báo rủi ro
+### 9.1. Risk Indicators
 
-| KRI/KCI | Cách dùng | Kiểm tra dữ liệu |
+| KRI/KCI | Purpose | Data Check |
 |---|---|---|
-| **Unreviewed privileged assignments** | Theo dõi grants không có review hợp lệ | Reconcile IAM effective access và review records |
-| **Orphaned privileged identities** | Phát hiện human/service roles không có owner | So HR, vendor register, service catalogue |
-| **Excessive effective permissions** | Quyền vượt least-privilege baseline | Policy evaluation, paths/transitive access |
-| **Stale break-glass exceptions** | Quyền khẩn cấp không bị thu hồi/review đúng | Event, approval, expiry và post-use review |
-| **Time to revoke after trigger** | Mức kéo dài quyền sau offboarding/compromise | Trigger time tới effective denial, không chỉ ticket closure |
-| **Privileged credential age** | Các credentials cần rotate theo policy | Secret ownership, age, revocation evidence |
-| **Effective MFA/strong auth coverage** | Các access flows required được bảo vệ | Positive/negative tests, bypass conditions |
+| **Unreviewed privileged assignments** | Tracks grants lacking valid reviews | Reconcile IAM effective access and review records |
+| **Orphaned privileged identities** | Detects ownerless human/service roles | Check HR, vendor register, service catalogue |
+| **Excessive effective permissions** | Privileges exceeding least-privilege baseline | Policy evaluation, transitive access paths |
+| **Stale break-glass exceptions** | Emergency access unrevoked/unreviewed | Events, approvals, expiry, post-use reviews |
+| **Time to revoke after trigger** | Access persistence post-offboarding/compromise | Trigger to effective denial, not just ticket close |
+| **Privileged credential age** | Credentials requiring policy rotation | Secret ownership, age, revocation evidence |
+| **Effective MFA/strong auth coverage** | Required access flows protected | Positive/negative tests, bypass conditions |
 
-### 9.2. Ví dụ xu hướng IAM
+### 9.2. IAM Trend Example
 
-| Tháng | Privileged assignments | Unreviewed | Tỷ lệ unreviewed |
+| Month | Privileged Assignments | Unreviewed | Unreviewed Rate |
 |---|---:|---:|---:|
-| T7 | 100 | 8 | 8% |
-| T8 | 120 | 12 | 10% |
-| T9 | 150 | 15 | 10% |
+| Jul | 100 | 8 | 8% |
+| Aug | 120 | 12 | 10% |
+| Sep | 150 | 15 | 10% |
 
-**Tỷ lệ** đi từ 8% tới 10% rồi ổn định; **số trường hợp chưa review** tăng 8 → 15. Không nên nói “không xấu thêm trong T9” mà bỏ mức exposure tuyệt đối lớn hơn. Cần xem:
+The **rate** moved 8% → 10% and stabilized; **unreviewed count** climbed 8 → 15. Never say "nothing worsened in September" while ignoring larger absolute exposure. Check:
 
-- Bao nhiêu assignments mới do business mở rộng?
-- Những unreviewed grants có liên quan Tier-1 hay production admin?
-- Có grants cùng tồn tại từ T7 không được review suốt ba kỳ?
-- Có chính sách review khác nhau theo identity type không?
+- How many new assignments stemmed from business growth?
+- Do unreviewed grants touch Tier-1 or production admin?
+- Have the same grants sat unreviewed across all three periods since July?
+- Do review policies differ by identity type?
 
-Kết hợp **stock count, age, repeat offenders và risk tier** có ích hơn một % đơn lẻ.
+Combining **stock count, age, repeat offenders, and risk tier** beats a lone percentage.
 
-### 9.3. Không nhầm MFA enrollment với effective protection
+### 9.3. Do Not Confuse MFA Enrollment with Effective Protection
 
-Enrollment 100% không chứng minh MFA enforced trên mọi access path: legacy auth, service tokens, emergency access và delegated roles có thể đi qua cơ chế khác. Khi tracking trend, cần giữ **định nghĩa “applicable flows” và test method**, báo alternatives/exceptions rõ ràng.
+100% enrollment does not prove MFA is enforced across every path: legacy auth, service tokens, emergency access, and delegated roles may bypass it. When tracking trends, preserve **definitions of "applicable flows" and test methods**, clearly reporting alternatives/exceptions.
 
-### 9.4. Positive và negative assurance
+### 9.4. Positive and Negative Assurance
 
-Kết quả một policy có thể được xác minh qua:
+Verify policies via:
 
-1. **Positive control:** principal có phép đọc/ghi canary đúng quyền.
-2. **Negative control:** principal ngoài quyền bị chặn trên cùng tài nguyên còn tồn tại.
-3. **Source evidence:** effective IAM role, policy, event/correlation ID và thời điểm.
+1. **Positive control:** authorized principal reads/writes a canary as permitted.
+2. **Negative control:** unauthorized principal is denied on the same existing resource.
+3. **Source evidence:** effective IAM role, policy, event/correlation ID, timestamp.
 
-Không tính negative authorization test là PASS nếu request trả 404 chỉ vì tài nguyên không tồn tại; đó có thể là **invalid test**.
+Never mark a negative authorization test PASS if it returned 404 simply because the resource did not exist; that is an **invalid test**.
 
-## 10. Risk Trend của Logging, Detection và Monitoring
+## 10. Logging, Detection, and Monitoring Risk Trends
 
-**Detection trend** rất dễ diễn giải ngược: số alerts giảm có thể do rủi ro giảm, hoặc do nguồn sự kiện ngừng hoạt động. Cần theo dõi song song **telemetry health, validated detection coverage, latency và chất lượng alerts**.
+**Detection trends** are easily misread backwards: falling alert counts may reflect falling risk, or stopped event sources. Track **telemetry health, validated detection coverage, latency, and alert quality** in parallel.
 
-### 10.1. Các chuỗi bổ trợ
+### 10.1. Complementary Series
 
-| Nhóm | Ví dụ trend | Cần công bố |
+| Group | Example Trend | Must Disclose |
 |---|---|---|
-| **Logging source health** | % required sources có canary PASS qua từng kỳ | Denominator, event categories, ingestion lag |
-| **Detection coverage** | Số scenario–asset pairs có end-to-end test PASS | Scenario inventory, test revisions, unknown/untested |
+| **Logging source health** | % required sources passing canary per period | Denominator, event categories, ingestion lag |
+| **Detection coverage** | Scenario–asset pairs passing end-to-end tests | Scenario inventory, test revisions, unknown/untested |
 | **Detection delay** | P50/P90 event-to-alert latency | Event-time quality, sample count, test vs production |
-| **Actionability** | % alerts được triage có giá trị theo taxonomy | Label process, review sample, operational workload |
-| **Missed detections** | Confirmed misses qua purple team/incidents | Kịch bản, scope, những nơi chưa kiểm |
-| **Suppression/disabled rules** | Rule suppression exceptions và expiry | Owner, rationale, false-negative risk |
+| **Actionability** | % triaged alerts valuable per taxonomy | Labeling process, review sampling, workload |
+| **Missed detections** | Confirmed misses via purple team/incidents | Scenarios, scope, untested gaps |
+| **Suppression/disabled rules** | Rule suppression exceptions and expiries | Owners, rationales, false-negative risks |
 
-### 10.2. Độ tăng giảm alert không tự phản ánh threat trend
+### 10.2. Alert Swings Do Not Automatically Reflect Threat Trends
 
-Giả sử số alerts tuần T3 giảm từ 100 xuống 20. Cùng lúc:
+Suppose alerts in week W3 drop from 100 to 20. Simultaneously:
 
-- Số required event sources online giảm từ 50 xuống 30.
-- Pipeline ingestion delay tăng từ 2 phút lên 45 phút.
-- Một detector critical chuyển sang trạng thái disabled.
+- Online required event sources fell from 50 to 30.
+- Pipeline ingestion lag rose from 2 minutes to 45 minutes.
+- A critical detector flipped to disabled.
 
-**Đây có thể là suy giảm khả năng quan sát**, không phải tình hình an ninh cải thiện. Báo một **telemetry health degradation** với cùng mức ưu tiên phân tích; không gộp 20 alerts thành “80% risk reduction”.
+**This is observability degradation**, not improved security. Raise a **telemetry health degradation** alert with equal priority; never spin 20 alerts as an "80% risk reduction."
 
-### 10.3. Precision, recall và giới hạn labels
+### 10.3. Precision, Recall, and Label Limitations
 
-Trong bộ test có ground truth:
+In ground-truth test sets:
 
 \[
 \mathrm{Precision}=\frac{TP}{TP+FP},\qquad
 \mathrm{Recall}=\frac{TP}{TP+FN}.
 \]
 
-Trong production thường không biết đầy đủ các false negatives, nên **không thể tính recall của mọi tấn công thật chỉ từ alerts đã triage**. Một số “false positive rate” trên tickets thực chất là **fraction alerts bị đóng benign**, khác \(FP/(FP+TN)\).
+In production, false negatives are largely unknown, so **you cannot compute recall across all real attacks from triaged alerts alone**. Many ticket "false positive rates" are actually **fractions of alerts closed benign**, distinct from \(FP/(FP+TN)\).
 
-Risk Trend của detection nên tập trung vào **khả năng đã kiểm chứng trong những threat scenarios cụ thể**, nhất là các tình huống critical, và báo những nguồn chưa có chứng cứ.
+Detection Risk Trends should focus on **verified capability across specific threat scenarios**, especially critical ones, while reporting unverified sources.
 
-### 10.4. Data gap là một rủi ro riêng
+### 10.4. Data Gaps Are a Separate Risk
 
-Nếu log source có lỗ hổng 10 ngày, có thể không phục hồi được những event bị mất. Một số cách xử lý:
+If a log source drops data for 10 days, lost events may be unrecoverable. Handling:
 
-- Ghi khoảng thời gian thiếu và affected event categories/asset scope.
-- Phân biệt **source event absent**, **collector failure**, **parser failure**, **query access limitation**.
-- Khắc phục đường ghi/thu và thử một canary mới với event/correlation ID.
-- Xem tác động tới những điều tra/assurance claims trong kỳ.
-- Không giả lập bằng chứng lịch sử mà hệ thống chưa từng lưu.
+- Record the missing window and affected event categories/asset scope.
+- Distinguish **source event absent**, **collector failure**, **parser failure**, and **query access limitation**.
+- Fix logging/collection and run a new canary with event/correlation ID.
+- Assess impact on investigations/assurance claims during the period.
+- Never fabricate historical evidence the system never stored.
 
-Sự cố mất log có thể đồng thời tăng **rủi ro detection** và làm **độ tin cậy của các risk trends khác giảm**.
+Logging loss simultaneously raises **detection risk** and lowers **confidence in other risk trends**.
 
-## 11. Risk Trend của Incidents và Business Impact
+## 11. Incident and Business Impact Risk Trends
 
-Incident count là chỉ báo *lagging* nhưng chịu ảnh hưởng mạnh bởi **khả năng phát hiện, định nghĩa incident, policy khai báo, reporting culture và business exposure**.
+Incident counts are *lagging* indicators heavily shaped by **detection capability, incident definitions, reporting policies, reporting culture, and business exposure**.
 
-### 11.1. Các metric nên theo dõi
+### 11.1. Metrics to Track
 
-- **Confirmed incidents theo severity/risk scenario** và phạm vi business bị ảnh hưởng.
-- **Time to detect, contain và recover**, với mốc thời gian có định nghĩa.
-- **Dữ liệu/tài sản/khách hàng bị tác động** theo bằng chứng đã xác minh, nếu đo được.
-- **Repeat incidents do cùng root cause** và mức hiệu lực của remediation.
-- **Unresolved post-incident actions** đã quá hạn, nhất là biện pháp kiểm soát trọng yếu.
-- **Detection coverage** để tránh diễn giải sai biến động số incident.
-- **Near misses/test discoveries** nếu có taxonomy ổn định, không trộn với confirmed incidents.
+- **Confirmed incidents by severity/risk scenario** and affected business scope.
+- **Time to detect, contain, and recover**, with defined milestones.
+- **Impacted data/assets/customers** per verified evidence, where measurable.
+- **Repeat incidents from the same root cause** and remediation durability.
+- **Overdue unresolved post-incident actions**, especially for critical controls.
+- **Detection coverage** to prevent misinterpreting incident count swings.
+- **Near misses/test discoveries** if taxonomy is stable, kept separate from confirmed incidents.
 
-### 11.2. Một ví dụ nghịch lý
+### 11.2. A Paradox Example
 
-Tháng 7 có 2 confirmed incidents và hệ thống logging chỉ bao phủ 50% critical services. Tháng 8 tăng coverage lên 95%, có 6 confirmed incidents. Đồ thị count tăng **không đủ chứng minh threat landscape xấu đi**; có thể đã phát hiện tốt hơn. Cần phân tích:
+July sees 2 confirmed incidents with logging covering 50% of critical services. August raises coverage to 95% and sees 6 confirmed incidents. A rising count chart **does not prove the threat landscape worsened**: detection improved. Analyze:
 
-1. Những incidents mới thuộc các critical services trước đây chưa được giám sát?
-2. Severity/tác động thực tế có tăng?
-3. Root cause/exposure tồn tại từ trước hay vừa phát sinh?
-4. Business/traffic hoặc policy incident declaration có thay đổi?
-5. Detection latency, coverage và test validity đã được cải thiện thế nào?
+1. Did the new incidents occur on critical services previously unmonitored?
+2. Did real severity/impact rise?
+3. Were root causes/exposures pre-existing or newly introduced?
+4. Did business traffic or incident declaration policy change?
+5. How did detection latency, coverage, and test validity improve?
 
-Một chương trình risk reporting trung thực không dùng **số incidents thấp** làm phần thưởng khuyến khích che giấu hoặc giảm detection.
+An honest risk reporting program never uses **low incident counts** as a reward that encourages hiding incidents or weakening detection.
 
-### 11.3. Mốc thời gian cho response trend
+### 11.3. Milestones for Response Trends
 
 ```text
-t0 = Incident start, được xác minh hoặc ước lượng có uncertainty
+t0 = Incident start, verified or estimated with uncertainty
 t1 = First detection signal
 t2 = Incident formally declared
-t3 = Containment effective, có kiểm tra
+t3 = Containment effective, verified
 t4 = Business recovery accepted
 t5 = Remediation retest verified
 ```
 
-Không gộp tất cả thành nhãn “MTTR” vì thuật ngữ này có thể là *Mean Time to Respond, Repair, Resolve hoặc Recover*. Khi so sánh qua quý, phải giữ **cùng mốc, same case cohort/segmentation và xử lý incidents chưa giải quyết**.
+Never lump everything under "MTTR" since it can mean *Mean Time to Respond, Repair, Resolve, or Recover*. Cross-quarter comparisons require **identical milestones, matching case cohorts/segments, and handling unresolved incidents**.
 
-### 11.4. Tail risk quan trọng
+### 11.4. Tail Risk Matters
 
-Một tháng xử lý 20 incidents nhỏ trong 5 phút và 1 incident critical kéo dài 6 giờ có thể có **mean detection/response time đẹp**. Dashboard cần phân tầng theo severity/business criticality, thể hiện P90/P95 khi sample đủ, maximum, số cases đo được và các incidents thiếu timeline.
+A month handling 20 minor incidents in 5 minutes and 1 critical incident dragging 6 hours yields a **pretty mean detection/response time**. Stratify by severity/business criticality, showing P90/P95 when samples suffice, maximums, measured counts, and timeline-missing cases.
 
-Trong các biến cố hiếm, không nên dùng một percentile thiếu ổn định để khẳng định mức xác suất rủi ro. Có thể dùng **case review, scenario exercise và impact-specific lessons**.
+For rare events, avoid using an unstable percentile to claim exact risk probabilities. Rely on **case reviews, scenario exercises, and impact-specific lessons**.
 
-## 12. Risk Trend của Disaster Recovery và Business Continuity
+## 12. Disaster Recovery and Business Continuity Risk Trends
 
-Rủi ro gián đoạn dịch vụ không được đo đầy đủ bằng số lần backup thành công. Cần xem **business recovery capability** và bằng chứng diễn tập.
+Service disruption risk cannot be measured adequately by backup success counts. Examine **business recovery capability** and exercise evidence.
 
-| KRI/KCI | Cách theo dõi | Giới hạn |
+| KRI/KCI | How to Track | Limitation |
 |---|---|---|
-| **Critical-process DR validation coverage** | Cặp (business process, scenario) có bài exercise PASS còn hiệu lực / cặp required | Một failover AZ không đại diện mất region hoặc ransomware |
-| **RTO attainment trend** | Tỷ lệ exercises đạt RTO theo business-ready gate | Lab và production khác nhau; phải giữ cùng tiêu chí |
-| **RPO validation trend** | Các bài test có dữ liệu nhất quán trong RPO | Replica lag không đủ chứng minh consistency |
-| **MBCO attainment** | Throughput/chức năng nghiệp vụ đạt mức tối thiểu tại DR | Health check thành công không đủ |
-| **Backup restore failure trend** | Restore attempts FAIL và nguyên nhân đã xác minh | Backup job PASS không đồng nghĩa restore PASS |
-| **Failback readiness** | Scenario có failback test và fencing/reconciliation evidence | Chuyển DNS đơn lẻ không chứng minh an toàn |
-| **Cyber recovery trust gaps** | Backup/identity/artifact chưa có clean recovery validation | Mất dữ liệu/tài khoản do attacker không giống hỏng máy chủ |
+| **Critical-process DR validation coverage** | (Business process, scenario) pairs with valid PASS exercise / required pairs | An AZ failover does not represent region loss or ransomware |
+| **RTO attainment trend** | % exercises meeting RTO per business-ready gates | Lab differs from production; keep criteria consistent |
+| **RPO validation trend** | Tests with consistent data within RPO | Replica lag does not prove consistency |
+| **MBCO attainment** | Business throughput/functions reaching minimum levels at DR | Basic health checks are insufficient |
+| **Backup restore failure trend** | Failed restore attempts and verified root causes | Backup job PASS ≠ restore PASS |
+| **Failback readiness** | Scenarios with failback tests and fencing/reconciliation evidence | DNS flip alone does not prove safety |
+| **Cyber recovery trust gaps** | Backups/identities/artifacts lacking clean recovery validation | Attacker tampering differs from hardware failure |
 
-### 12.1. Ví dụ RTO qua ba lần diễn tập
+### 12.1. RTO Example Across Three Drills
 
-| Bài thử (cùng scenario và MBCO) | Observed RTO | Target |
+| Test (Same Scenario & MBCO) | Observed RTO | Target |
 |---|---:|---:|
-| T7 | 95 phút | 120 phút |
-| T8 | 82 phút | 120 phút |
-| T9 | 115 phút | 120 phút |
+| Jul | 95 min | 120 min |
+| Aug | 82 min | 120 min |
+| Sep | 115 min | 120 min |
 
-Cả ba đạt mục tiêu trong **scope đã kiểm** nhưng T9 chỉ còn 5 phút biên an toàn. **Trend T7→T8 cải thiện, T8→T9 xấu đi**; không nên chỉ báo “3/3 PASS”. Cần tìm nguyên nhân: dữ liệu tăng, scale-up chậm, quyền DR lỗi, approval kéo dài, DNS hoặc thiếu nhân lực.
+All three met targets within **tested scope**, yet September leaves only a 5-minute safety margin. **Trend Jul→Aug improved, Aug→Sep worsened**; never report merely "3/3 PASS." Investigate causes: data growth, slow scale-up, broken DR permissions, long approvals, DNS, or staffing gaps.
 
-### 12.2. Kịch bản thay đổi làm mất tính so sánh
+### 12.2. Scenario Changes Break Comparability
 
-Nếu T7 chỉ thử restore database 5 GB, còn T9 thử toàn ứng dụng trên dataset 1 TB, **RTO numbers không thể so trực tiếp** như cùng một experiment. Ghi scenario, scope, data volume, recovery point, failover/failback, load, test tools và runbook revision; có thể so sánh riêng các bước chung.
+If July tested restoring a 5 GB database while September tested the full application on a 1 TB dataset, **RTO numbers are not directly comparable** as the same experiment. Record scenarios, scope, data volumes, recovery points, failover/failback, load, test tools, and runbook revisions; compare shared steps separately if appropriate.
 
-### 12.3. Rủi ro tăng dù RTO ngắn
+### 12.3. Risk Rising Despite Short RTO
 
-Một hệ thống có thể đạt RTO nhanh vì bypass authentication hoặc bỏ audit logging tại DR. Khi đó **availability metric tốt lên** nhưng **security residual risk tăng**. Recovery trend cần đi cùng positive/negative authorization tests, key management, log canary và data integrity.
+A system may achieve fast RTO by bypassing authentication or dropping audit logging in DR. Then **availability metrics improve** while **security residual risk rises**. Pair recovery trends with positive/negative authorization tests, key management, log canaries, and data integrity.
 
-## 13. Risk Acceptance, Exceptions và Treatment Trends
+## 13. Risk Acceptance, Exceptions, and Treatment Trends
 
-**Risk acceptance** là quyết định của risk owner có thẩm quyền khi rủi ro còn lại được chấp nhận theo điều kiện, không phải trạng thái kỹ thuật “đã sửa”. Tình trạng exception qua thời gian có thể phản ánh **risk debt** tích lũy.
+**Risk acceptance** is an authorized risk-owner decision accepting conditional residual risk, not a technical "fixed" state. Exceptions over time can reveal accumulating **risk debt**.
 
-### 13.1. Các chỉ báo hữu ích
+### 13.1. Useful Indicators
 
-- Số **open accepted risks** theo severity/owner/business service.
-- **Exception-days**: tổng thời gian ngoại lệ có hiệu lực hoặc quá hạn trong kỳ.
-- **Expired exceptions** chưa review/đóng, đặc biệt trên critical controls.
-- Tỷ lệ accepted risks có **compensating controls được kiểm định**.
-- Số risks được **reassessed khi threat, impact, asset hoặc control thay đổi**.
-- Số technical findings được **verified remediated** sau một thời gian acceptance.
-- Những risk scenarios chuyển từ mitigated sang accepted hoặc ngược lại, có lý do.
+- Count of **open accepted risks** by severity/owner/business service.
+- **Exception-days:** total active or overdue exception duration in period.
+- **Expired exceptions** unreviewed/unclosed, especially on critical controls.
+- % accepted risks with **tested compensating controls**.
+- Risks **reassessed when threats, impacts, assets, or controls changed**.
+- Technical findings **verified remediated** after an acceptance window.
+- Risk scenarios transitioning from mitigated to accepted or vice versa, with rationale.
 
-### 13.2. Ví dụ ngoại lệ
+### 13.2. Exception Example
 
-Tháng 7 có 8 exceptions còn hiệu lực, tháng 8 có 12, tháng 9 có 14; trong 14 của tháng 9 có 5 đã quá hạn review. Đường **8 → 12 → 14** cho thấy outstanding exceptions tăng, nhưng để đánh giá rủi ro phải hỏi:
+July had 8 active exceptions, August 12, September 14; 5 of September's 14 were overdue for review. **8 → 12 → 14** shows rising outstanding exceptions, yet assessing risk requires asking:
 
-1. Số exceptions mới do kiểm soát được phát hiện tốt hơn hay policy rộng hơn?
-2. Có exceptions nào là cùng một asset/control được renew nhiều lần?
-3. Những exceptions quá hạn thuộc Tier-1/data-critical systems nào?
-4. Cơ chế giảm thiểu có được **kiểm bằng evidence** không?
-5. Có risk owner và hạn phê duyệt hợp lệ không?
+1. Did new exceptions stem from better control detection or broader policies?
+2. Are any exceptions the same asset/control renewed repeatedly?
+3. Which overdue exceptions belong to Tier-1/data-critical systems?
+4. Are mitigating controls **tested with evidence**?
+5. Do valid risk owners and approval expiries exist?
 
-**Đừng coi accepted risks là zero exposure.** Một metric “technical control PASS rate” không nên cộng accepted risks vào tử số PASS nếu criterion chưa đạt. Báo **acceptance status** song song với **residual technical risk**.
+**Never treat accepted risks as zero exposure.** A "technical control PASS rate" metric must not put accepted risks in the PASS numerator if criteria remain unmet. Report **acceptance status** alongside **residual technical risk**.
 
-### 13.3. Treatment efficiency
+### 13.3. Treatment Efficiency
 
-Kết quả xử lý có thể được theo dõi như:
+Track treatment transitions:
 
-| Transition | Điều kiện chứng minh |
+| Transition | Proof Conditions |
 |---|---|
-| Open → Mitigated | Control được triển khai và behavior/test evidence phù hợp |
-| Open → Accepted | Risk owner có thẩm quyền, scope, lý do, expiry, compensating actions |
-| Accepted → Expired | Hết hạn mà chưa có quyết định mới; phải escalate |
-| Mitigated → Reopened | New evidence/control regression theo criterion |
-| High → Medium | Risk re-assessment có phương pháp, threat/impact/control evidence |
+| Open → Mitigated | Control deployed with fitting behavior/test evidence |
+| Open → Accepted | Authorized risk owner, scope, rationale, expiry, compensating actions |
+| Accepted → Expired | Expired without new decision; must escalate |
+| Mitigated → Reopened | New evidence/control regression per criteria |
+| High → Medium | Methodological risk reassessment with threat/impact/control evidence |
 
-Chuyển trạng thái trong risk register **không tự là bằng chứng giảm rủi ro thực tế** nếu không có test hoặc nguồn xác minh phù hợp.
+Flipping statuses in a risk register **is not proof of real risk reduction** without fitting tests or verification sources.
 
-## 14. Tổng hợp nhiều rủi ro và phân tầng
+## 14. Aggregating Multiple Risks and Stratification
 
-Một danh mục rủi ro (risk portfolio) có thể gồm nhiều scenarios không đồng nhất. **Cộng tất cả severity scores** thường gây hiểu lầm nếu thang ordinal hoặc cùng exposure được tính nhiều lần.
+A risk portfolio mixes heterogeneous scenarios. **Summing severity scores** misleads when scales are ordinal or shared exposures get counted multiple times.
 
-### 14.1. Ba mức nên báo
+### 14.1. Three Levels to Report
 
-1. **Risk scenario level:** rủi ro gì, asset/process nào, inherent/residual rating, owner, trend và evidence.
-2. **Control/exposure level:** tỷ lệ control PASS, overdue exposure, duration, coverage/quality, exception.
-3. **Portfolio level:** nhóm risks theo tier/business criticality, material changes, risk appetite breaches và top decisions.
+1. **Risk scenario level:** which risk, assets/processes, inherent/residual ratings, owner, trend, and evidence.
+2. **Control/exposure level:** control PASS rates, overdue exposures, durations, coverage/quality, exceptions.
+3. **Portfolio level:** risks grouped by tier/business criticality, material changes, risk appetite breaches, and top decisions.
 
-### 14.2. Ma trận phân tầng
+### 14.2. Stratification Matrix
 
-| Phân tầng | Vì sao cần |
+| Stratification | Why Needed |
 |---|---|
-| **Business Tier 1 / 2 / 3** | Rủi ro tài sản trọng yếu có thể bị che bởi khối lượng tài sản thấp rủi ro |
-| **Data sensitivity** | Confidential/regulated data có impact khác dữ liệu công khai |
-| **Internet-facing vs internal** | Attack surface và exploitability khác nhau |
-| **Human admin vs workload identity** | Paths kiểm soát quyền và rotation khác nhau |
-| **Cloud account/region/provider** | Common-mode failures, vendor boundaries và coverage gaps |
-| **Risk domain** | IAM, vulnerability, detection, DR, supply chain, privacy |
-| **Control owner/service owner** | Có người chịu trách nhiệm hành động |
-| **Scenario/technique** | Nhìn risk concentration theo threat mechanism |
+| **Business Tier 1 / 2 / 3** | Critical asset risks get masked by high volumes of low-risk assets |
+| **Data sensitivity** | Confidential/regulated data carries different impact from public data |
+| **Internet-facing vs internal** | Attack surfaces and exploitability differ |
+| **Human admin vs workload identity** | Access control paths and rotation mechanisms differ |
+| **Cloud account/region/provider** | Common-mode failures, vendor boundaries, coverage gaps |
+| **Risk domain** | IAM, vulnerabilities, detection, DR, supply chain, privacy |
+| **Control owner/service owner** | Assigns concrete action accountability |
+| **Scenario/technique** | Exposes risk concentration by threat mechanism |
 
-Nếu 90% toàn bộ assets có kiểm soát tốt nhưng chỉ 50% Tier-1 đạt, báo **cả hai**. Trung bình toàn bộ không đủ để kết luận những hệ thống trọng yếu được bảo vệ.
+If 90% of total assets are well controlled while only 50% of Tier-1 pass, report **both**. An overall average never justifies claiming critical systems are protected.
 
-### 14.3. Tránh double-count một nguyên nhân
+### 14.3. Avoid Double-Counting One Root Cause
 
-Một CI/CD token bị lộ có thể đồng thời xuất hiện trong:
+One leaked CI/CD token can appear simultaneously in:
 
-- Finding secret-scanning.
-- IAM overly broad grants.
+- Secret-scanning finding.
+- Overly broad IAM grant.
 - Software supply-chain risk scenario.
 - Incident/near-miss ticket.
 
-Đây có thể là **một chuỗi nguyên nhân có nhiều facets**, không nhất thiết bốn sự kiện độc lập. Risk register cần có canonical scenario IDs, relationship IDs và cách tính để không cộng các observations như những rủi ro độc lập.
+This may be **one causal chain with multiple facets**, not four independent risks. Risk registers need canonical scenario IDs, relationship IDs, and counting rules to avoid summing observations as independent risks.
 
-### 14.4. Heatmap có ích nhưng dễ gây ngộ nhận
+### 14.4. Heatmaps Help Yet Easily Mislead
 
-Một risk heatmap likelihood × impact hữu ích để **ưu tiên thảo luận**, nhưng:
+A likelihood × impact risk heatmap aids **discussion prioritization**, yet:
 
-- Màu hoặc ô “High” phụ thuộc cách định nghĩa thang.
-- Hai scenarios cùng ô có thể khác exposure duration và control confidence.
-- Di chuyển ô do thay đổi scoring criteria khác di chuyển do remediation.
-- Không biến số ô High thành xác suất tổn thất của toàn danh mục.
+- Colors or "High" cells depend on scale definitions.
+- Two scenarios in the same cell may differ in exposure duration and control confidence.
+- Cell shifts from changing scoring criteria differ from shifts via remediation.
+- Never turn counts of High cells into portfolio-wide loss probabilities.
 
-Nên bổ sung **scenario change log**, risk owner, evidence confidence và ngưỡng đã được phê duyệt.
+Include a **scenario change log**, risk owners, evidence confidence, and approved thresholds.
 
-## 15. Trend Analysis: seasonality, volatility, change points và bias
+## 15. Trend Analysis: Seasonality, Volatility, Change Points, and Bias
 
-Một đường tăng/giảm có thể do **tình hình hệ thống**, **mùa vụ**, **công cụ đo**, hoặc **biến động ngẫu nhiên**. Không nên kết luận “đang xấu đi” chỉ từ hai điểm.
+An upward/downward line can stem from **system reality**, **seasonality**, **measurement tools**, or **random noise**. Never conclude "things are worsening" from two points alone.
 
-### 15.1. Các yếu tố tạo biến động
+### 15.1. Drivers of Fluctuation
 
-| Hiện tượng | Ví dụ | Cách xử lý |
+| Phenomenon | Example | Handling |
 |---|---|---|
-| **Seasonality** | Traffic và fraud attempts tăng mùa sale | So với giai đoạn tương tự, chuẩn hóa theo volume nếu phù hợp |
-| **Scope expansion** | Thêm 50 workloads từ M&A/migration | Like-for-like và new cohort riêng |
-| **Tool revision** | Scanner thay rule/CVE feed | Chốt method version, kiểm ảnh hưởng trước/sau |
-| **Policy change** | SLA critical giảm từ 30 xuống 7 ngày | Không so raw overdue count như cùng tiêu chí |
-| **Data gap** | SIEM thiếu 10 ngày | Mark DEGRADED; không báo số 0 là cải thiện |
-| **Case reclassification** | Incidents đổi severity theo taxonomy mới | Giữ history, mapping/version nếu so sánh |
-| **True control change** | Enforce MFA và retest effective access | Đối chiếu evidence, xem những paths còn ngoại lệ |
-| **External threat shift** | Exploit active trên software exposed | Reassess risk scenario, không chỉ đợi KRI trung bình |
+| **Seasonality** | Traffic and fraud attempts spike during sales | Compare matching seasons; normalize by volume if apt |
+| **Scope expansion** | Adding 50 workloads from M&A/migration | Separate like-for-like and new cohorts |
+| **Tool revision** | Scanner updates rules/CVE feeds | Lock method versions; check before/after impact |
+| **Policy change** | Critical SLA tightens from 30 to 7 days | Never compare raw overdue counts as equal criteria |
+| **Data gap** | SIEM drops 10 days | Mark DEGRADED; never treat 0 as improvement |
+| **Case reclassification** | Incidents change severity under new taxonomy | Preserve history and version mappings for comparison |
+| **True control change** | MFA enforced and effective access retested | Cross-check evidence; inspect remaining exception paths |
+| **External threat shift** | Active exploit targeting exposed software | Reassess risk scenario; do not wait for average KRI |
 
-### 15.2. Rolling averages, percentiles và thay đổi thật
+### 15.2. Rolling Averages, Percentiles, and Real Changes
 
-Để giảm nhiễu, có thể dùng rolling 4-week average hoặc các percentile của latency/remediation ages. Tuy nhiên:
+To smooth noise, 4-week rolling averages or latency/remediation-age percentiles can help. However:
 
-- Rolling average **làm trễ/che spike**; giữ raw values và critical threshold alerts.
-- Một percentile từ **rất ít observations** có thể không ổn định.
-- Mean TTR trên các tickets đã đóng che những cases đang mở.
-- Kỳ khác population/method làm trend thống kê thiếu cơ sở so sánh.
+- Rolling averages **delay/blur spikes**; retain raw values and critical threshold alerts.
+- Percentiles from **tiny observation counts** are unstable.
+- Mean TTR on closed tickets hides still-open cases.
+- Changing populations/methods destroys statistical comparability.
 
-Không mặc định dùng biểu đồ càng phức tạp thì insight càng mạnh. Với vài critical risk scenarios, **case-by-case evidence review** có thể đáng tin hơn một fitted line.
+Never assume complex charts yield stronger insights. For a few critical risk scenarios, **case-by-case evidence review** beats a fitted trend line.
 
-### 15.3. Trend break / change point
+### 15.3. Trend Breaks / Change Points
 
-Ví dụ high-risk findings tăng từ 30 lên 60 đúng ngày triển khai scanner mới. Cần:
+Suppose high-risk findings jump from 30 to 60 on the exact day a new scanner deploys. You should:
 
-1. Ghi **thời điểm phát hành rule** và tập assets mới.
-2. Chạy song song hoặc đối chiếu một cohort ổn định nếu được phép.
-3. Tách findings **mới thực sự** khỏi findings **mới được quan sát**.
-4. Gắn annotation/change point lên dashboard.
-5. Không vẽ trend liền như thể không có thay đổi phương pháp.
+1. Record **rule release timestamps** and newly added assets.
+2. Run in parallel or compare on a stable cohort where permitted.
+3. Separate **genuinely new** findings from **newly observed** findings.
+4. Annotate change points on dashboards.
+5. Never draw a continuous line as if methodology stayed constant.
 
-### 15.4. Causal impact không tự suy ra từ tương quan
+### 15.4. Causal Impact Does Not Follow from Correlation
 
-Sau khi triển khai security training, số incidents có thể giảm. Điều đó có thể tương quan, nhưng muốn khẳng định training gây giảm cần xem **thay đổi đồng thời** (logging, risk exposure, seasonality, reporting) và có phương pháp đánh giá phù hợp.
+After rolling out security training, incidents may fall. That is correlation, yet claiming training caused the drop requires checking **concurrent changes** (logging, risk exposure, seasonality, reporting) using suitable evaluation methods.
 
-Không nên khẳng định “MFA làm risk score giảm 40%” khi cơ sở chỉ là điểm ordinal trước/sau, khác assessor và chưa kiểm security behavior. Có thể kết luận thận trọng hơn: **MFA enforce được kiểm chứng trên các flows trong scope, privileged access exposure theo định nghĩa đã giảm**, còn phần risk-level cần reassessment.
+Never claim "MFA cut risk scores 40%" based solely on ordinal before/after scores by different assessors without testing security behavior. A more rigorous statement: **MFA enforcement was verified on in-scope flows and defined privileged access exposure fell**, while risk-level ratings require formal reassessment.
 
-### 15.5. Forecast và uncertainty
+### 15.5. Forecasts and Uncertainty
 
-Có thể dự báo trend để **lập năng lực remediation** (ví dụ số findings backlog nếu inflow/outflow giữ nguyên), nhưng forecast không phải tiên tri rủi ro. Cần:
+Trends can be forecast for **remediation capacity planning** (e.g., backlog trajectory if inflow/outflow hold steady), yet forecasts are not prophecies of risk. Require:
 
-- Đủ dữ liệu qua nhiều chu kỳ và không có thay đổi measurement không kiểm soát.
-- Ghi assumptions về inflow, capacity, threat shifts, asset growth.
-- Cung cấp scenario/range, không chỉ một số chính xác giả tạo.
-- So sánh dự báo với số liệu sau đó để hiệu chỉnh.
-- Tách **operational capacity forecast** khỏi xác suất cyber loss nếu không có dữ liệu thống kê chuyên biệt.
+- Sufficient multi-cycle data without uncontrolled measurement shifts.
+- Documented assumptions on inflow, capacity, threat shifts, and asset growth.
+- Scenarios/ranges rather than false single-point precision.
+- Back-checking forecasts against actuals to calibrate.
+- Separating **operational capacity forecasts** from cyber loss probabilities lacking specialized data.
 
-## 16. Thresholds, Risk Appetite và Escalation
+## 16. Thresholds, Risk Appetite, and Escalation
 
-Một biểu đồ tăng cần chuyển thành **quy tắc ra quyết định**. Quy tắc nên do risk/business owner phê duyệt, dựa trên materiality và criticality, không chọn số đẹp sau khi xem kết quả.
+A rising chart must trigger **decision rules**. Rules should be approved by risk/business owners based on materiality and criticality, never picked to look pretty after seeing results.
 
-### 16.1. Các kiểu điều kiện kích hoạt
+### 16.1. Trigger Condition Types
 
-| Kiểu trigger | Ví dụ minh họa | Hành động |
+| Trigger Type | Illustrative Example | Action |
 |---|---|---|
-| **Absolute threshold** | Bất kỳ confirmed public exposure của confidential data | Immediate triage/contain theo policy |
-| **Ratio threshold** | Validated control coverage dưới ngưỡng được duyệt | Investigate gaps, assign owners |
-| **Velocity threshold** | Overdue critical findings tăng liên tiếp trong ba tuần | Review remediation capacity và root causes |
-| **Duration threshold** | Một Tier-1 accepted exception quá hạn 7 ngày | Escalate risk owner; review compensating controls |
-| **Data health trigger** | Inventory hoặc log source thiếu quá giới hạn cho phép | Không phát hành trend như VALID; khôi phục telemetry |
-| **Change trigger** | Thêm region, CI identity có đặc quyền hoặc third party mới | Reassess scope, threat model và metrics |
-| **Tail-risk trigger** | Một incident critical kéo dài vượt containment target | Incident review và control redesign |
+| **Absolute threshold** | Any confirmed public exposure of confidential data | Immediate triage/containment per policy |
+| **Ratio threshold** | Validated control coverage falls below approved floor | Investigate gaps, assign owners |
+| **Velocity threshold** | Overdue critical findings rise three consecutive weeks | Review remediation capacity and root causes |
+| **Duration threshold** | Tier-1 accepted exception overdue by 7 days | Escalate risk owner; review compensating controls |
+| **Data health trigger** | Inventory or log source missing beyond allowed limit | Do not publish trend as VALID; restore telemetry |
+| **Change trigger** | New region, privileged CI identity, or third party added | Reassess scope, threat model, and metrics |
+| **Tail-risk trigger** | One critical incident exceeds containment target | Incident review and control redesign |
 
-Các giá trị như “ba tuần”, “7 ngày” là **ví dụ cấu trúc**; thực tế phải theo yêu cầu và risk appetite được phê duyệt.
+Numbers like "three weeks" or "7 days" are **structural examples**; actual thresholds must follow approved obligations and risk appetite.
 
-### 16.2. Đường xử lý có bằng chứng
+### 16.2. Evidenced Handling Flow
 
 ```mermaid
 flowchart TD
     A["Metric threshold / material risk change"] --> B["Check data health and comparability"]
     B --> C{"Data valid?"}
-    C -->|Không| D["Mark INCOMPLETE, fix source, remeasure"]
-    C -->|Có| E["Triage risk scenario, impact and affected assets"]
+    C -->|No| D["Mark INCOMPLETE, fix source, remeasure"]
+    C -->|Yes| E["Triage risk scenario, impact and affected assets"]
     E --> F["Control owner and risk owner decide treatment"]
     F --> G["Remediate / compensate / accept within authority"]
     G --> H["Verify control with tests and evidence"]
@@ -731,113 +731,113 @@ flowchart TD
     D --> I
 ```
 
-**Risk acceptance không biến một control FAIL thành PASS.** Giữ original observation, decision, compensating controls, expiration và retest plan. Nếu giá trị risk trend giảm chỉ vì exception được loại khỏi mẫu số, đây là một vấn đề reporting cần sửa.
+**Risk acceptance never turns a control FAIL into PASS.** Keep original observations, decisions, compensating controls, expirations, and retest plans. If a risk trend drops solely because exceptions left the denominator, fix that reporting defect.
 
-### 16.3. Phân biệt breach của KRI và breach của policy
+### 16.3. Distinguishing KRI Breaches from Policy Breaches
 
-KRI vượt cảnh báo là **tín hiệu cần điều tra**. Nó không tự động chứng minh vi phạm pháp luật hoặc hợp đồng. Ngược lại, một vi phạm rõ ràng đối với critical control có thể phải escalation **ngay cả khi tỷ lệ tổng thể chưa vượt KRI threshold**.
+A KRI breach is an **investigation trigger**. It does not automatically prove legal or contractual non-compliance. Conversely, a clear breach of a critical control may demand escalation **even if overall rates have not yet breached a KRI threshold**.
 
-### 16.4. Ai ra quyết định?
+### 16.4. Who Decides?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Business/risk owner** | Risk appetite, treatment priorities và chấp nhận rủi ro thuộc thẩm quyền |
-| **Control owner** | Kiểm soát thực tế, remediation và verification |
-| **Security Assurance/GRC** | Định nghĩa/đánh giá bằng chứng, consistency, kết luận và limitations |
-| **Data/analytics owner** | Inventory, source health, lineage, metric quality, revision |
-| **Incident response/SRE** | Hành động khi có phát hiện active threat/critical outage |
-| **Audit/reviewer** | Đánh giá tính độc lập của conclusions, sampling và change logs |
+| **Business/risk owner** | Risk appetite, treatment priorities, and authorized risk acceptances |
+| **Control owner** | Practical controls, remediation, and verification |
+| **Security Assurance/GRC** | Definitions/evidence review, consistency, conclusions, and limitations |
+| **Data/analytics owner** | Inventories, source health, lineage, metric quality, revisions |
+| **Incident response/SRE** | Action upon active threats/critical outages |
+| **Audit/reviewer** | Independent assessment of conclusions, sampling, and change logs |
 
-Không cho người chịu áp lực phải giữ KPI xanh có quyền **đơn phương thay denominator hoặc loại incidents** mà không có audit trail và review.
+Never grant someone pressured to keep KPIs green the ability to **unilaterally alter denominators or drop incidents** without audit trails and reviews.
 
-## 17. Case study: Risk Trend cho nền tảng Order Service
+## 17. Case Study: Risk Trend for the Order Service Platform
 
-### 17.1. Business context và security objectives
+### 17.1. Business Context and Security Objectives
 
-Giả sử một nền tảng **Order Service** có API nhận đơn, database giao dịch, object storage và CI/CD triển khai container lên cloud. Sản phẩm tăng trưởng nhanh trong Q3/2026, mở rộng production workloads, tài khoản IAM và threat detection use cases.
+Suppose an **Order Service** platform has an order API, transactional database, object storage, and CI/CD deploying containers to cloud. The product grows rapidly in Q3/2026, expanding production workloads, IAM accounts, and threat detection use cases.
 
-Ba mục tiêu trọng tâm:
+Three core objectives:
 
-1. **Confidentiality:** ngăn principal ngoài quyền đọc hồ sơ khách hàng và attachment.
-2. **Integrity:** ngăn CI/CD, admin hoặc service identity trái quyền sửa dữ liệu và artifacts.
-3. **Availability:** duy trì khả năng xử lý đơn, phát hiện và phục hồi khi có sự cố.
+1. **Confidentiality:** prevent unauthorized principals from reading customer records and attachments.
+2. **Integrity:** prevent unauthorized CI/CD, admin, or service identities from altering data and artifacts.
+3. **Availability:** sustain order processing, detection, and incident recovery.
 
-Nhóm Security Assurance xem ba nhóm bằng chứng: **vulnerability/asset exposure**, **detection control coverage**, **risk register/residual assessment**. Kỳ đánh giá theo tháng và mọi số liệu đều **giả lập**.
+Security Assurance examines three evidence streams: **vulnerability/asset exposure**, **detection control coverage**, and **risk register/residual assessments**. Assessments run monthly and all numbers are **simulated**.
 
-### 17.2. Bảng số liệu theo kỳ
+### 17.2. Period Data Table
 
-| Chỉ báo / tháng 2026 | T7 | T8 | T9 |
+| Indicator / 2026 Month | Jul | Aug | Sep |
 |---|---:|---:|---:|
-| Workloads production applicable | 100 | 120 | 150 |
-| Workloads có scan hợp lệ | 90 | 105 | 132 |
-| **Validated scan coverage** | **90%** | **87,5%** | **88%** |
-| Tier-1 workloads applicable | 20 | 25 | 30 |
-| Tier-1 workloads có scan hợp lệ | 16 | 18 | 21 |
+| Applicable production workloads | 100 | 120 | 150 |
+| Workloads with valid scans | 90 | 105 | 132 |
+| **Validated scan coverage** | **90%** | **87.5%** | **88%** |
+| Applicable Tier-1 workloads | 20 | 25 | 30 |
+| Tier-1 workloads with valid scans | 16 | 18 | 21 |
 | **Tier-1 scan coverage** | **80%** | **72%** | **70%** |
-| Confirmed critical findings còn mở cuối kỳ | 40 | 52 | 55 |
-| Critical findings mới được xác minh trong kỳ | 15 | 30 | 25 |
-| Critical findings verified fixed trong kỳ | 10 | 14 | 22 |
-| Critical findings quá hạn trên assets priority | 6 | 10 | 13 |
+| Confirmed critical findings open at period end | 40 | 52 | 55 |
+| New critical findings verified in period | 15 | 30 | 25 |
+| Critical findings verified fixed in period | 10 | 14 | 22 |
+| Overdue critical findings on priority assets | 6 | 10 | 13 |
 | Required detection scenario–asset units | 20 | 20 | 22 |
-| Detection units có end-to-end test PASS | 10 | 13 | 14 |
-| **Validated detection coverage** | **50%** | **65%** | **63,64%** |
-| Risk scenarios trong register đã review | 12 | 12 | 14 |
-| Residual risks được đánh giá High | 6 | 7 | 9 |
+| Detection units with passing end-to-end tests | 10 | 13 | 14 |
+| **Validated detection coverage** | **50%** | **65%** | **63.64%** |
+| Risk scenarios reviewed in register | 12 | 12 | 14 |
+| Residual risks rated High | 6 | 7 | 9 |
 
-**Tất cả là dữ liệu bài học**, không phải kết quả một tổ chức thật. Các denominators thay đổi do growth, vì vậy không dùng chênh lệch raw count để kết luận xác suất rủi ro tăng tương ứng.
+**All figures are learning data**, not results from a real organization. Denominators grow over time, so never use raw count deltas to claim proportional risk probability shifts.
 
-### 17.3. Phân tích thứ nhất: scan coverage giảm vì phạm vi tăng?
+### 17.3. Analysis 1: Did Scan Coverage Drop Because Scope Grew?
 
-Tổng scan coverage T7 → T9: 90% → 88%, giảm **2 điểm phần trăm** (không phải “giảm 2%” theo nghĩa tương đối). Trong khi số workloads có scan tăng từ 90 → 132. Cần hỏi:
+Overall scan coverage Jul → Sep: 90% → 88%, a drop of **2 percentage points** (not a relative "2% drop"). Meanwhile scanned workloads climbed 90 → 132. Ask:
 
-- 100 workloads T7 còn hoạt động trong T9 có bao nhiêu được scan hợp lệ?
-- Workloads mới T8/T9 có mức onboarding nào?
-- Tier-1 growth và production Internet exposure thay đổi ra sao?
-- Có scanner permission failures hoặc agent rollout gaps?
+- Among the 100 July workloads still running in September, how many have valid scans?
+- What is onboarding coverage on new August/September workloads?
+- How did Tier-1 growth and public Internet exposure change?
+- Were there scanner permission failures or agent rollout gaps?
 
-Giả sử trên **cohort 100 workloads của T7** còn nguyên trong T9, valid scan tăng 90 → 96. Còn trên **50 workloads mới**, 36 có scan. Tổng T9:
+Suppose on the **100 July workload cohort** still active in September, valid scans rose 90 → 96. On the **50 new workloads**, 36 have scans. September total:
 
 \[
 96+36=132,\qquad \frac{132}{150}=88\%.
 \]
 
-Vậy một phần hiệu quả trên cohort cũ **tăng** (90% → 96%), nhưng tổng coverage giảm do cohort mới chỉ **36/50 = 72%**. Đây là bằng chứng cho một **onboarding risk gap**, không nhất thiết là regression của các scanner agents cũ.
+Thus performance on the legacy cohort **improved** (90% → 96%), while total coverage fell because the new cohort sits at **36/50 = 72%**. This evidences an **onboarding risk gap**, not necessarily regression of legacy scanner agents.
 
-### 17.4. Phân tích thứ hai: Tier-1 đang xấu đi
+### 17.4. Analysis 2: Tier-1 Is Deteriorating
 
-Tier-1 scan coverage giảm liên tục **80% → 72% → 70%**. Số Tier-1 thiếu scan:
+Tier-1 scan coverage fell continuously **80% → 72% → 70%**. Tier-1 workloads lacking scans:
 
 \[
 20-16=4,\quad 25-18=7,\quad 30-21=9.
 \]
 
-Đến T9 có **9 Tier-1 workloads chưa được kiểm đủ** theo định nghĩa, tăng từ 4 ở T7. Dù total scan coverage T9 88%, không thể kết luận rủi ro Tier-1 ổn định. Ưu tiên là xác định **9 IDs**, owners, loại dữ liệu, public exposure và kiểm biện pháp giám sát/kiểm tra thay thế nếu scanner không hỗ trợ.
+By September, **9 Tier-1 workloads lack sufficient scanning** per definition, up from 4 in July. Despite 88% overall scan coverage in September, Tier-1 risk is not stable. Priority is identifying the **9 IDs**, owners, data types, public exposure, and alternative monitoring/checks if scanners are unsupported.
 
-### 17.5. Phân tích thứ ba: vulnerability backlog có áp lực
+### 17.5. Analysis 3: Vulnerability Backlog Under Pressure
 
-Giả sử open backlog đầu T7 là 35. Trong T7 có 15 new findings và 10 verified fixes:
+Suppose starting open backlog in July was 35. July saw 15 new findings and 10 verified fixes:
 
 \[
 35+15-10=40.
 \]
 
-Trong T8 có 30 new, 14 verified fixes và **4 findings được phân loại lại không còn là valid findings** theo bằng chứng được duyệt:
+August saw 30 new, 14 verified fixes, and **4 findings validly reclassified as no longer valid findings** with approved evidence:
 
 \[
 40+30-14-4=52.
 \]
 
-Trong T9 có 25 new, 22 verified fixes, không có transition khác:
+September saw 25 new, 22 verified fixes, and zero other transitions:
 
 \[
 52+25-22=55.
 \]
 
-Sổ cái reconciles đúng các **snapshot 40 → 52 → 55**. Nhưng T9 **verified fixes tăng từ 14 lên 22** trong khi backlog vẫn tăng: inflow 25 còn cao hơn outflow 22. Đồng thời **overdue critical findings tăng 6 → 10 → 13**, nên chưa thể kết luận remediation program đã giảm rủi ro đến mức chấp nhận.
+The ledger reconciles **snapshots 40 → 52 → 55** cleanly. Yet in September **verified fixes rose from 14 to 22** while backlog still grew: inflow 25 still exceeds outflow 22. Simultaneously, **overdue critical findings rose 6 → 10 → 13**, so the remediation program has not yet brought risk within acceptable bounds.
 
-Cần xác minh 4 reclassifications T8 dựa trên test/evidence; **không loại accepted-risk findings khỏi backlog** chỉ để cân bằng.
+Verify the 4 August reclassifications against tests/evidence; **never drop accepted-risk findings from backlog** merely to balance numbers.
 
-### 17.6. Phân tích thứ tư: detection coverage cần cùng denominator
+### 17.6. Analysis 4: Detection Coverage Needs Consistent Denominators
 
 Detection coverage:
 
@@ -847,51 +847,51 @@ Detection coverage:
 \frac{14}{22}\approx63.64\%.
 \]
 
-T9 thêm hai required scenario–asset units. Giả sử 14 PASS T9 đều thuộc 20 units cũ, còn hai units mới chưa PASS:
+September added two required scenario–asset units. Suppose the 14 September PASSes sit in the original 20 units, while the two new units have not yet passed:
 
-- **Like-for-like T8 → T9:** 13/20 = 65% → 14/20 = 70%.
-- **Current-scope T9:** 14/22 = 63,64%.
+- **Like-for-like Aug → Sep:** 13/20 = 65% → 14/20 = 70%.
+- **Current-scope Sep:** 14/22 = 63.64%.
 
-Vì vậy **coverage trên cohort cũ cải thiện**, nhưng độ bao phủ tổng **giảm 1,36 điểm phần trăm** do mở rộng scope. Cần ưu tiên kiểm các scenario mới, không chỉ báo “detection xấu đi”.
+Thus **legacy cohort coverage improved**, while total coverage **dipped 1.36 percentage points** due to scope expansion. Prioritize testing the new scenarios rather than claiming "detection worsened."
 
-### 17.7. Phân tích thứ năm: residual risk register
+### 17.7. Analysis 5: Residual Risk Register
 
-High-rated residual risk scenarios tăng từ 6/12 lên 9/14. Những câu hỏi cần review:
+High-rated residual risk scenarios rose from 6/12 to 9/14. Review questions:
 
-1. Hai scenarios mới T9 có ở mức High vì mới phát hiện risk hay mới phát sinh?
-2. Những scenario cũ nào chuyển Medium → High, có evidence gì?
-3. Control test quality và asset criticality có đổi không?
-4. Phương pháp đánh rating có giữ nguyên? Risk owner có phê duyệt?
-5. Một risk scenario có được đổi tên/đếm thành hai IDs hay không?
+1. Were the two new September scenarios rated High due to newly discovered risk or newly introduced risk?
+2. Which existing scenarios shifted Medium → High, and with what evidence?
+3. Did control test quality or asset criticality change?
+4. Did the rating methodology stay constant? Did the risk owner approve?
+5. Was one risk scenario renamed/split into two IDs?
 
-**Không suy ra “rủi ro tăng 50%” từ 6 High → 9 High**: vừa có thay đổi universe, vừa có thể thay đổi loại rủi ro; đây là sự tăng **số scenarios được đánh giá High**, cần phân tích theo scenario và impact.
+**Never infer "risk jumped 50%" from 6 High → 9 High**: the universe changed and risk types may differ; this is an increase in **High-rated scenario counts**, needing scenario-level impact analysis.
 
-### 17.8. Kết luận case study có căn cứ
+### 17.8. Grounded Case Study Conclusion
 
-> “Trong Q3, trên phạm vi Order Service đang tăng trưởng, validated scan coverage tổng duy trì quanh 88–90% nhưng Tier-1 giảm từ 80% xuống 70%; số critical findings quá hạn tăng 6 lên 13. Detection coverage trên cohort cũ cải thiện, nhưng xuất hiện hai scenario–asset units mới chưa có test PASS. Risk register ghi thêm High-rated scenarios, cần review nguyên nhân riêng. Các ưu tiên là hoàn thiện Tier-1 onboarding, xử lý exposure quá hạn và bảo đảm các detection scenarios mới có bằng chứng kiểm thử.”
+> "In Q3, across a growing Order Service scope, overall validated scan coverage held near 88–90% while Tier-1 fell from 80% to 70%; overdue critical findings climbed from 6 to 13. Detection coverage improved on the legacy cohort, yet two new scenario–asset units lack passing tests. The risk register added High-rated scenarios requiring root-cause review. Priorities are completing Tier-1 onboarding, remediating overdue exposures, and securing test evidence for the new detection scenarios."
 
-Đây là kết luận **có giới hạn**. Không thể định lượng xác suất compromise, financial loss hoặc mức bảo mật “giảm X%” chỉ từ bảng.
+This conclusion is **properly bounded**. Compromise probability, financial loss, or "X% risk reduction" cannot be inferred from this table alone.
 
-## 18. Dashboard Risk Trend: hiển thị level, trend, confidence và hành động
+## 18. Risk Trend Dashboards: Showing Level, Trend, Confidence, and Action
 
-Một dashboard Risk Trend nên giúp người đọc nhận ra **cái gì xấu, tại sao có thể xấu, có đáng tin không, ai phải làm gì**.
+A Risk Trend dashboard should help readers spot **what is bad, why it may be bad, whether it is trustworthy, and who must act**.
 
-### 18.1. Cấu trúc được khuyến nghị
+### 18.1. Recommended Structure
 
-| Khối | Thành phần |
+| Block | Components |
 |---|---|
-| **Top risks** | Top 3–5 risk scenarios theo business impact, chủ sở hữu, residual assessment |
+| **Top risks** | Top 3–5 risk scenarios by business impact, owner, residual assessment |
 | **KRI snapshot** | Level, delta vs baseline, trend, threshold, denominator, time cutoff |
 | **Risk concentration** | Tier-1, Internet-facing, confidential data, new assets |
 | **Evidence health** | Inventory/scanner/logging coverage, stale results, missing sources |
-| **Changes & drivers** | New assets, exploit alert, policy/rule change, control rollout |
-| **Treatment progress** | Verified fixes, overdue backlog, exception expiry, reopen |
+| **Changes & drivers** | New assets, exploit alerts, policy/rule changes, control rollouts |
+| **Treatment progress** | Verified fixes, overdue backlog, exception expiries, reopens |
 | **Decision log** | Escalations, owners, target dates, validation/acceptance |
 | **Scope and version** | Population, risk method, metric definitions, comparison caveats |
 
-### 18.2. Không chỉ dùng màu và mũi tên
+### 18.2. Do Not Rely Only on Colors and Arrows
 
-Ví dụ hàng dashboard:
+Example dashboard row:
 
 ```text
 KRI: Tier-1 validated vulnerability scan coverage
@@ -908,53 +908,53 @@ Action: asset-level triage, onboarding, validate scanning
 Evidence: inventory snapshot and scan-run IDs
 ```
 
-Nếu thông tin không đủ để kết luận, hiển thị **NOT COMPARABLE / INCOMPLETE**, không ép một mũi tên đỏ/xanh. Màu có thể hỗ trợ triage nhưng phải đi kèm số liệu và bối cảnh.
+When data cannot support a comparison, display **NOT COMPARABLE / INCOMPLETE** instead of forcing a red/green arrow. Color aids triage only alongside concrete counts and context.
 
-### 18.3. Tránh một “Risk Index” bí ẩn
+### 18.3. Avoid Mysterious "Risk Indices"
 
-Một composite index dễ báo cáo nhưng có rủi ro:
+Composite indices are convenient yet hazardous:
 
-- Trộn % coverage, counts, duration và ordinal ratings.
-- Dùng weights không được duyệt, thay sau khi thấy kết quả.
-- Cho phép nhiều low-risk PASS che một critical FAIL.
-- Double-count những findings cùng một root cause.
-- Bỏ missing evidence để điểm số tăng.
+- Mixing % coverage, counts, durations, and ordinal ratings.
+- Using unapproved weights adjusted after viewing outcomes.
+- Letting many low-risk PASSes mask one critical FAIL.
+- Double-counting findings sharing a root cause.
+- Dropping missing evidence to raise the index.
 
-Nếu tổ chức dùng index, cần công bố **công thức, component metrics, weights, missing-data behavior, critical override, sensitivity và intended decisions**. Không mô tả index là “xác suất bị tấn công” nếu không có mô hình chuyên biệt.
+If an organization uses an index, publish **formulas, component metrics, weights, missing-data behavior, critical overrides, sensitivity, and intended decisions**. Never describe an index as "probability of attack" without a dedicated calibrated model.
 
-### 18.4. Báo cáo cho ba nhóm người đọc
+### 18.4. Reporting for Three Audience Tiers
 
-| Người đọc | Cần biết | Định dạng |
+| Audience | What They Need | Format |
 |---|---|---|
-| **Executive/risk committee** | Top material risks, trend, confidence, owner và quyết định cần đưa ra | 1 trang tổng hợp, ít metrics nhưng có rủi ro cụ thể |
-| **Security Assurance/GRC** | Control mapping, scope, evidence, trend breaks, exceptions và test status | Risk-to-evidence matrix, coverage, limitations |
-| **Engineering/operations** | Asset IDs, failing controls, scan/log errors và bước fix | Drill-down theo owner, tickets, verification run |
+| **Executive/risk committee** | Top material risks, trends, confidence, owners, and decisions required | 1-page summary, few metrics tied to concrete risks |
+| **Security Assurance/GRC** | Control mapping, scope, evidence, trend breaks, exceptions, test status | Risk-to-evidence matrices, coverage, limitations |
+| **Engineering/operations** | Asset IDs, failing controls, scan/log errors, fix steps | Drill-downs by owner, tickets, verification runs |
 
-Một executive chart có thể bỏ chi tiết nhạy cảm nhưng **không được xóa các caveats ảnh hưởng kết luận**. Các bản cùng kỳ phải tham chiếu chung scope/metric revisions.
+An executive chart may omit sensitive technical details, yet **must never delete caveats that alter conclusions**. Reports in the same period must reference shared scope/metric revisions.
 
-## 19. Evidence Package: từ đường trend về raw observations
+## 19. Evidence Package: From Trend Lines Back to Raw Observations
 
-Risk Trend phục vụ audit chỉ đáng tin khi mỗi điểm dữ liệu được truy vết. Một ảnh chụp dashboard màu đẹp **không đủ để tái kiểm kết luận**.
+Audit-ready Risk Trends are credible only when every data point is traceable. A colorful dashboard screenshot **cannot re-verify conclusions**.
 
-### 19.1. Các thành phần tối thiểu
+### 19.1. Minimum Components
 
-| Artifact | Vai trò |
+| Artifact | Role |
 |---|---|
-| **Risk register snapshot** | Scenario IDs, owner, ratings, phương pháp và revision |
-| **Metric catalogue/definition** | Công thức, unit, scope, thresholds và phiên bản |
-| **Population snapshot** | Assets/identities/scenarios thuộc kỳ, reconciliation method |
-| **Raw/normalized source records** | Event, vulnerability, IAM, test runs, timestamps |
+| **Risk register snapshot** | Scenario IDs, owners, ratings, methodology, and revision |
+| **Metric catalogue/definitions** | Formulas, units, scopes, thresholds, and versions |
+| **Population snapshot** | In-period assets/identities/scenarios, reconciliation method |
+| **Raw/normalized source records** | Events, vulnerabilities, IAM, test runs, timestamps |
 | **Data quality report** | Missing sources, stale data, duplicate resolution, coverage |
-| **Trend calculation** | Query/rule version, aggregation, cutoff, cohort handling |
-| **Change annotation** | Policy/scanner/architecture changes ảnh hưởng tính so sánh |
-| **Risk decision log** | Triage, escalation, risk acceptance và owner |
-| **Remediation + retest** | Findings, fix evidence, verified control behavior |
-| **Reviewer approval** | Ngày, scope, report version và phạm vi kết luận |
+| **Trend calculation** | Query/rule versions, aggregations, cutoffs, cohort handling |
+| **Change annotations** | Policy/scanner/architecture changes affecting comparability |
+| **Risk decision log** | Triage, escalations, risk acceptances, and owners |
+| **Remediation + retest** | Findings, fix evidence, verified control behaviors |
+| **Reviewer approval** | Date, scope, report version, and conclusion bounds |
 
-### 19.2. Evidence manifest minh họa
+### 19.2. Illustrative Evidence Manifest
 
 ```yaml
-# Ví dụ mô tả bằng chứng; không có file/tài nguyên thật được tạo
+# Illustrative evidence descriptor; no real files/resources created
 trend_report_id: RISK-TREND-EXAMPLE-Q3-2026
 service: SECURITY_SECURITY_ASSURANCE
 title: Order Service Risk Trend
@@ -1003,9 +1003,9 @@ risk_decision_status: awaiting_owner_review
 report_reviewer: example-security-assurance-reviewer
 ```
 
-**Đây là YAML giả lập**, không phải kết quả đã xác minh hoặc một schema chứng nhận. Các đường `example/...` là references minh họa, **không phải files thực được tạo**. Trong báo cáo thật phải có source IDs, run IDs, công thức, người review và raw evidence có quyền truy cập đúng.
+**This is simulated YAML**, not verified results or a certification schema. `example/...` paths are illustrative references, **not actual created files**. Real reports require source IDs, run IDs, formulas, reviewers, and properly access-controlled raw evidence.
 
-### 19.3. Từ metric result đến risk decision
+### 19.3. From Metric Result to Risk Decision
 
 ```text
 Risk scenario: RISK-ORDER-CI-001
@@ -1022,70 +1022,70 @@ Risk scenario: RISK-ORDER-CI-001
   → Report: changed trend with limitations and result
 ```
 
-Một trend report không cần chứa toàn bộ raw logs; nó cần **truy vết tới nơi lưu được phân quyền**. Nếu evidence chứa credentials, PII hoặc attack paths nhạy cảm, nên tách raw/restricted và redacted/summary.
+A trend report does not need to embed all raw logs; it needs **traceability to access-controlled storage**. Where evidence holds credentials, PII, or sensitive attack paths, separate raw/restricted data from redacted summaries.
 
-### 19.4. Checksum và dữ liệu nhạy cảm
+### 19.4. Checksums and Sensitive Data
 
-Hash giúp phát hiện file bị sửa so với bản tham chiếu **nếu checksum/manifest được bảo vệ**, nhưng không tự chứng minh dữ liệu xuất phát từ hệ thống đáng tin. Cần ghi source, collection actor/method, tool version, timestamp và audit trail. Với raw/redacted artifacts, dùng references và hashes riêng; giữ theo retention/privacy policy và không đưa secrets vào dashboard.
+Hashes detect file tampering relative to a reference **if checksums/manifests are protected**, yet never prove data originated from a trustworthy system. Log sources, collection actors/methods, tool versions, timestamps, and audit trails. Use separate references and hashes for raw vs redacted artifacts; enforce retention/privacy policies and keep secrets out of dashboards.
 
-## 20. Quy trình quản trị và trách nhiệm Risk Trend
+## 20. Governance Process and Risk Trend Accountabilities
 
-### 20.1. RACI ở mức ý nghĩa
+### 20.1. Meaningful RACI
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Business/risk owner** | Xác định scenario impact, appetite/tolerance, treatment và quyết định rủi ro |
-| **Security Assurance** | Đảm bảo metric đúng định nghĩa, evidence đủ, conclusion không vượt scope |
-| **Control owner (IAM/Vuln/IR/DR...)** | Theo dõi control hiệu lực, phân tích bất thường, sửa và retest |
+| **Business/risk owner** | Defines scenario impacts, appetite/tolerance, treatments, and risk decisions |
+| **Security Assurance** | Ensures accurate metric definitions, sufficient evidence, and scoped conclusions |
+| **Control owner (IAM/Vuln/IR/DR...)** | Tracks control effectiveness, investigates anomalies, fixes, and retests |
 | **Data/analytics owner** | Inventory, lineage, data quality, reproducibility, report generation |
-| **Threat/Incident team** | Bổ sung threat context, incident evidence, detection gaps |
-| **Compliance/audit reviewer** | Kiểm scope, period, method và independent review khi cần |
-| **Executive sponsor** | Ưu tiên nguồn lực, chấp thuận action/risk trong phạm vi thẩm quyền |
+| **Threat/Incident team** | Adds threat context, incident evidence, detection gaps |
+| **Compliance/audit reviewer** | Verifies scope, period, methods, and independent reviews as needed |
+| **Executive sponsor** | Prioritizes resources, approves actions/risks within authority |
 
-Nhiều vai trò có thể do một người kiêm nhiệm ở nhóm nhỏ, nhưng **người chấm metric**, **người vận hành control** và **người phê duyệt thay đổi risk treatment** cần có review/ủy quyền rõ ràng để hạn chế thiên lệch.
+In small teams one person may wear multiple hats, yet **metric scorer**, **control operator**, and **risk-treatment approver** require clear review/authority boundaries to curb bias.
 
-### 20.2. Vòng đời
+### 20.2. Lifecycle
 
-1. Định nghĩa risk scenarios và security objectives theo risk assessment.
-2. Chọn KRIs/control metrics và unit/population/time phù hợp.
-3. Phê duyệt công thức, baseline, thresholds, targets, owner và rule versions.
-4. Thu data/evidence, reconcile inventory và kiểm source health.
-5. Tính kết quả, so cohort, phân tầng và kiểm bất thường.
-6. Review causes, confidence, control changes và threat context.
-7. Ra quyết định mitigate/accept/transfer/avoid theo thẩm quyền.
-8. Thực hiện remediation, retest và đo lại bằng cách tương đương.
-9. Cập nhật risk register/report, giữ history và phiên bản.
+1. Define risk scenarios and security objectives from risk assessment.
+2. Choose KRIs/control metrics and matching units/populations/periods.
+3. Approve formulas, baselines, thresholds, targets, owners, and rule versions.
+4. Collect data/evidence, reconcile inventory, and check source health.
+5. Compute results, compare cohorts, stratify, and inspect anomalies.
+6. Review drivers, confidence, control changes, and threat context.
+7. Decide mitigate/accept/transfer/avoid per authority.
+8. Execute remediation, retest, and re-measure under equivalent rules.
+9. Update risk registers/reports, retaining history and versions.
 
-### 20.3. Khi nào cần rebaseline hoặc đánh giá lại?
+### 20.3. When to Rebaseline or Reassess?
 
-Trigger gồm: thêm cloud account/region, migration, thay risk appetite hoặc security policy, thay scanner/detection methodology, thay scope identities/data, mất telemetry, quan sát major incident, critical vulnerability exploit announcement, hoặc đợt diễn tập phát hiện dependency mới.
+Triggers include: adding cloud accounts/regions, migrations, changing risk appetite or security policies, updating scanner/detection methodologies, shifting identity/data scopes, losing telemetry, major incidents, critical exploit advisories, or exercises exposing new dependencies.
 
-Đổi baseline có thể cần thiết nhưng **không được xóa các kết quả lịch sử bất lợi**. Có thể hiển thị series tách giai đoạn với chú thích, hoặc backfill bằng dữ liệu nguồn phù hợp và lưu cả thuật toán cũ/mới.
+Rebaselining may be necessary, yet **never erase unfavorable historical data**. Display split-phase series with annotations, or backfill from compatible source data while retaining both old and new algorithms.
 
-## 21. Chất lượng tính toán và phát hành Risk Trend Report
+## 21. Calculation Quality and Publishing a Risk Trend Report
 
-Việc viết SQL, tạo biểu đồ và tự động gửi báo cáo chưa bảo đảm số liệu đúng. Một quy trình nên có **data contract, quality gates, sanity checks và review** để tránh tính sai mẫu số, double-count hoặc đánh mất các đơn vị không đủ bằng chứng.
+Writing SQL, drawing charts, and auto-sending reports do not guarantee accuracy. Pipelines need **data contracts, quality gates, sanity checks, and reviews** to avoid wrong denominators, double counting, or dropping unverified units.
 
-### 21.1. Model dữ liệu chuẩn hóa
+### 21.1. Normalized Data Model
 
-Một hệ thống có thể quản trị các loại bản ghi:
+A system can govern record entities:
 
-| Entity | Khóa/quan hệ quan trọng | Ý nghĩa |
+| Entity | Key/Important Relations | Meaning |
 |---|---|---|
-| `risk_scenario` | `risk_id`, category, business owner | Đối tượng đánh giá rủi ro, không phải CVE |
+| `risk_scenario` | `risk_id`, category, business owner | Risk evaluation subject, not a CVE |
 | `risk_assessment` | `risk_id` + `assessment_at` + method revision | Inherent/residual, criteria, assumptions, reviewer |
-| `asset` | Canonical `asset_id` + lifecycle + criticality | Đối tượng chịu tác động, dùng reconciliation |
-| `control_test` | `test_id` + control + asset/scenario + time | PASS/FAIL/INCOMPLETE và test evidence |
+| `asset` | Canonical `asset_id` + lifecycle + criticality | Impacted subject, used for reconciliation |
+| `control_test` | `test_id` + control + asset/scenario + time | PASS/FAIL/INCOMPLETE and test evidence |
 | `finding` | `finding_id` + issue identity + asset | Observed deviation, severity, first/last seen |
-| `finding_transition` | `finding_id` + `event_at` + status | New/fixed/reopened/reclass/out-of-scope có lý do |
+| `finding_transition` | `finding_id` + `event_at` + status | New/fixed/reopened/reclass/out-of-scope with rationale |
 | `metric_definition` | `metric_id` + version | Unit, scope, time, formula, missing semantics |
 | `metric_result` | `metric_id` + period + snapshot | Numerator, denominator, quality, evidence |
 | `risk_decision` | `risk_id` + decision time + approver | Treatment, expiry, compensating controls |
-| `evidence_record` | Source ID/run ID/time/hash/classification | Truy vết quan sát và quyền truy cập |
+| `evidence_record` | Source ID/run ID/time/hash/classification | Observation traceability and access control |
 
-Không cần áp đúng schema này; đây là ví dụ cách tránh để các loại **findings, risks, controls và assets** bị lẫn thành một số.
+This exact schema is not mandatory; it illustrates keeping **findings, risks, controls, and assets** from collapsing into one number.
 
-### 21.2. Pseudocode đối soát mỗi kỳ
+### 21.2. Per-Period Reconciliation Pseudocode
 
 ```text
 INPUT:
@@ -1121,11 +1121,11 @@ BEFORE PUBLISH:
   review raw/redacted access and approvals
 ```
 
-Đây là pseudocode để thiết kế pipeline, **không phải chương trình có thể chạy trực tiếp**. Kết quả PASS của validator chỉ chứng minh các invariant đã mã hóa, không chứng minh toàn bộ risk assessment đúng.
+This pseudocode aids pipeline design, **not a directly runnable program**. Passing validator checks proves only the encoded invariants hold, not that the entire risk assessment is right.
 
-### 21.3. Quy tắc kiểm consistency cho một metric tỷ lệ
+### 21.3. Consistency Rules for a Ratio Metric
 
-Nếu metric có bốn trạng thái:
+If a metric has four states:
 
 ```text
 applicable_units = pass + fail + incomplete + untested
@@ -1134,114 +1134,114 @@ conclusive_coverage = (pass + fail) / applicable_units
 pass_rate_on_conclusive = pass / (pass + fail)
 ```
 
-Chỉ tính các tỷ lệ khi mẫu số khác 0; nếu `pass + fail = 0`, pass rate on conclusive là **không xác định**, không tự ghi 100%. Với các states khác (waived, partial, excluded), cần quy tắc phân loại hợp lệ và mẫu số có thẩm quyền.
+Compute ratios only when the denominator is nonzero; if `pass + fail = 0`, pass rate on conclusive is **undefined**, never 100%. For other states (waived, partial, excluded), define valid classification rules and authoritative denominators.
 
-### 21.4. Quy tắc kiểm time-series
+### 21.4. Time-Series Checks
 
-Trước khi đưa hai điểm lên cùng đường trend:
+Before plotting two points on the same trend line:
 
-- **Same semantic definition?** Unit và formula có cùng nghĩa?
-- **Same or comparable scope?** Population đã đổi như thế nào?
-- **Same effective criteria?** Risk severity/likelihood/impact/scanner rules có thay?
-- **Same measurement quality?** Tỷ lệ source missing và freshness có thay?
-- **Same time basis?** UTC/event time, cutoff, frequency và aggregation giống nhau?
-- **Same lifecycle semantics?** Reclassified, retired, fixed, accepted statuses có tính nhất quán?
+- **Same semantic definition?** Do unit and formula mean the same thing?
+- **Same or comparable scope?** How did the population change?
+- **Same effective criteria?** Did risk severity/likelihood/impact/scanner rules change?
+- **Same measurement quality?** Did missing-source rates or freshness shift?
+- **Same time basis?** Are UTC/event time, cutoff, cadence, and aggregation identical?
+- **Same lifecycle semantics?** Are reclassified, retired, fixed, and accepted statuses handled consistently?
 
-Nếu không, phải **annotate, phân tích cohort hoặc đánh NOT COMPARABLE**, không chỉ nối các điểm số.
+If not, **annotate, run cohort analysis, or mark NOT COMPARABLE** instead of connecting the dots.
 
-### 21.5. Ví dụ kiểm lỗi đếm trùng
+### 21.5. Duplicate-Counting Check Example
 
-Giả sử một vulnerability bị hai scanners ghi hai `finding IDs` khác nhau trên cùng workload/image/package/CVE. Nếu metric theo đơn vị **unique vulnerable asset–component–issue**, cần mapping về một canonical issue để tránh báo “2 exposures”. Nhưng nếu hai paths có impact khác nhau hoặc asset có nhiều phiên bản chạy, quy tắc dedup phải phù hợp threat scenario và dữ liệu. Không xóa findings chỉ vì trùng CVE string; cần xem **asset, package version, runtime exposure và fix state**.
+Suppose one vulnerability is logged under two different `finding IDs` by two scanners on the same workload/image/package/CVE. If the unit is **unique vulnerable asset–component–issue**, map to one canonical issue to avoid reporting "2 exposures." Yet if two paths carry distinct impacts or an asset runs multiple versions, deduplication must fit the threat scenario and data. Never delete findings solely on matching CVE strings; verify **asset, package version, runtime exposure, and fix state**.
 
-### 21.6. Quy tắc review và phát hành
+### 21.6. Review and Publication Rules
 
-1. Data owner xác nhận nguồn, chất lượng và completeness.
-2. Control owner kiểm observed facts và remediation progress.
-3. Risk owner kiểm impact, appetite/tolerance, treatment, acceptance và top priorities.
-4. Security Assurance/reviewer kiểm logic so sánh, coverage, limitations và evidence traceability.
-5. Authorized approver ký vào **bản report/snapshot cụ thể**, không phải dashboard thay đổi liên tục.
-6. Khi có facts xuất hiện sau cutoff, dùng revision/addendum; giữ lịch sử theo retention.
+1. Data owner confirms sources, quality, and completeness.
+2. Control owner verifies observed facts and remediation progress.
+3. Risk owner reviews impact, appetite/tolerance, treatments, acceptances, and top priorities.
+4. Security Assurance/reviewer verifies comparison logic, coverage, limitations, and evidence traceability.
+5. Authorized approver signs off on a **specific frozen report/snapshot**, not a continuously mutating dashboard.
+6. When post-cutoff facts emerge, issue a versioned revision/addendum preserving retention history.
 
-Mục tiêu là **tái tạo được kết quả từ nguồn có kiểm soát**, không có nghĩa cần công bố raw PII, secret, exploit details hoặc internal topology cho mọi người đọc.
+The goal is **reproducible results from controlled sources**, not exposing raw PII, secrets, exploit details, or internal topologies to every reader.
 
-## 22. Bài thực hành: đọc xu hướng, tìm sai lệch và đưa ra quyết định
+## 22. Hands-On Exercise: Reading Trends, Spotting Biases, and Making Decisions
 
-### 22.1. Tình huống
+### 22.1. Scenario
 
-Bạn làm Security Assurance cho một nền tảng cloud đa dịch vụ có 2 production accounts, Kubernetes, CI/CD, IAM, vulnerability scanner, SIEM và risk register. Chủ nghiệp vụ quan tâm **phơi nhiễm trên các hệ thống Tier-1** và **khả năng phát hiện hành vi vượt quyền**.
+You serve in Security Assurance for a multi-service cloud platform with 2 production accounts, Kubernetes, CI/CD, IAM, vulnerability scanners, SIEM, and a risk register. Business owners care about **exposure on Tier-1 systems** and **detecting privilege-escalation behavior**.
 
-Các kết quả **giả lập** sau đây được thu theo tháng, nhưng có hai thay đổi quan trọng:
+The following **simulated** monthly results were collected, alongside two major changes:
 
-- T8 đưa thêm **20 workloads** vào inventory.
-- T9 triển khai **scanner/rule version mới**, phát hiện thêm loại issues trước đây không được thu.
+- August added **20 workloads** to inventory.
+- September deployed a **new scanner/rule version**, detecting issue types previously uncaptured.
 
-| Chỉ báo | T7 | T8 | T9 |
+| Indicator | Jul | Aug | Sep |
 |---|---:|---:|---:|
 | Production workloads (applicable) | 80 | 100 | 100 |
-| Workloads có scan hợp lệ | 72 | 84 | 95 |
+| Workloads with valid scans | 72 | 84 | 95 |
 | Tier-1 workloads | 16 | 20 | 20 |
-| Tier-1 có scan hợp lệ | 14 | 15 | 17 |
-| Confirmed critical findings còn mở | 24 | 35 | 48 |
-| Critical findings quá hạn trên Tier-1 | 3 | 6 | 9 |
+| Tier-1 with valid scans | 14 | 15 | 17 |
+| Confirmed critical findings open | 24 | 35 | 48 |
+| Overdue critical findings on Tier-1 | 3 | 6 | 9 |
 | Required detection scenario–asset units | 12 | 12 | 15 |
 | Validated detection PASS | 8 | 9 | 10 |
 | Missing logging sources | 0 | 2 | 3 |
 | Open accepted-risk exceptions | 4 | 5 | 7 |
 
-### 22.2. Nhiệm vụ A — Định nghĩa metric
+### 22.2. Task A — Define Metrics
 
-Hãy lập ít nhất **5 metric definition records**, mỗi record có:
+Create at least **5 metric definition records**, each with:
 
-1. Risk objective và intended decision.
+1. Risk objective and intended decision.
 2. Unit (asset, finding, asset–issue, scenario–asset).
-3. Population và inventory snapshot, inclusion/exclusion.
-4. Numerator/denominator và time window.
-5. Source, method/scanner revision, freshness threshold và quality rule.
-6. Risk owner, control/data owner, threshold/action và evidence refs.
+3. Population and inventory snapshot, inclusions/exclusions.
+4. Numerator/denominator and time window.
+5. Sources, method/scanner revision, freshness threshold, and quality rules.
+6. Risk owner, control/data owner, threshold/action, and evidence refs.
 
-Không dùng một metric “Risk Score chung” nếu chưa có mô hình/weight được duyệt.
+Do not invent an overall "Risk Score" without an approved model and weights.
 
-### 22.3. Nhiệm vụ B — Tính đúng và diễn giải
+### 22.3. Task B — Calculate Accurately and Interpret
 
-Tính:
+Compute:
 
-| Metric | T7 | T8 | T9 |
+| Metric | Jul | Aug | Sep |
 |---|---:|---:|---:|
 | Validated scan coverage | 72/80 = **90%** | 84/100 = **84%** | 95/100 = **95%** |
-| Tier-1 scan coverage | 14/16 = **87,5%** | 15/20 = **75%** | 17/20 = **85%** |
-| Detection coverage | 8/12 = **66,67%** | 9/12 = **75%** | 10/15 = **66,67%** |
+| Tier-1 scan coverage | 14/16 = **87.5%** | 15/20 = **75%** | 17/20 = **85%** |
+| Detection coverage | 8/12 = **66.67%** | 9/12 = **75%** | 10/15 = **66.67%** |
 
-Phân tích bằng lời:
+Verbal analysis:
 
-- T7→T8, tổng scan coverage giảm từ 90% xuống 84% dù số scan hợp lệ tăng. **Cohort growth** có thể góp phần; cần phân tích 80 assets cũ và 20 assets mới.
-- T8→T9, scan coverage tăng lên 95% nhưng findings critical cũng tăng 35 → 48 đúng lúc scanner version đổi. Cần kiểm **detection expansion** và **new issues** trước khi kết luận risk tăng.
-- Detection coverage T8→T9 giảm 75% → 66,67% khi có ba scenario units mới. Cần **like-for-like** và xác định các scenarios chưa test.
-- Missing logging sources 0 → 2 → 3 làm **độ tin cậy risk trend của detection/incidents giảm**; cần tìm source gaps.
-- Tier-1 overdue critical findings tăng 3 → 6 → 9 là tín hiệu nghiêm trọng cần review ngay, dù một số coverage rates cải thiện.
+- Jul→Aug: overall scan coverage dropped 90% → 84% even as valid scans rose. **Cohort growth** may explain it; separate the 80 legacy assets from the 20 new ones.
+- Aug→Sep: scan coverage jumped to 95%, yet critical findings also rose 35 → 48 right as scanner versions changed. Distinguish **detection expansion** from **new issues** before claiming risk rose.
+- Detection coverage Aug→Sep fell 75% → 66.67% with three new scenario units. Run **like-for-like** checks and identify untested scenarios.
+- Missing logging sources 0 → 2 → 3 **degrades confidence in detection/incident risk trends**; locate source gaps.
+- Tier-1 overdue critical findings rising 3 → 6 → 9 is a severe signal needing immediate review even as some coverage rates improved.
 
-### 22.4. Nhiệm vụ C — Tìm nguyên nhân và lập kế hoạch kiểm chứng
+### 22.4. Task C — Identify Causes and Plan Verification
 
-Với sự tăng critical backlog tháng T9, liệt kê:
+For the September critical backlog jump, list:
 
-1. Những findings mới **thực sự introduced** trong T9.
-2. Những findings cũ nhưng **lần đầu được quan sát** nhờ scanner/rule mới.
-3. Findings đã verified fixed, reopened, reclassified hoặc retired.
-4. Những assets thuộc cohort mới so với T7.
-5. Những Tier-1/Internet-facing assets có critical exposures quá hạn.
-6. Data gaps: scan errors, source missing, policy revision, duplicate issue IDs.
+1. Findings **genuinely introduced** in September.
+2. Existing findings **observed for the first time** due to the new scanner/rules.
+3. Findings verified fixed, reopened, reclassified, or retired.
+4. Assets belonging to the new cohort relative to July.
+5. Tier-1/Internet-facing assets carrying overdue critical exposures.
+6. Data gaps: scan errors, missing sources, policy revisions, duplicate issue IDs.
 
-Sau đó đề xuất **ba hành động ưu tiên**. Ví dụ: triage 9 overdue Tier-1 findings, khôi phục 3 logging sources, làm detection validation trên các scenario–asset units chưa PASS. Mỗi hành động phải có owner, trigger, dữ liệu cần thu và tiêu chí retest.
+Then propose **three priority actions**—for example, triaging the 9 overdue Tier-1 findings, restoring the 3 missing logging sources, and validating detections on non-PASS scenario–asset units. Every action requires an owner, trigger, data to collect, and retest criteria.
 
-### 22.5. Nhiệm vụ D — Báo cáo theo đối tượng
+### 22.5. Task D — Audience-Tailored Reporting
 
-Hãy viết:
+Write:
 
-- Một **executive update 150–200 từ** cho risk committee: material changes, confidence, decisions.
-- Một bảng **control-level evidence** cho Security Assurance: source IDs, metric definitions, test status, data gaps.
-- Một **remediation tracker** cho engineering: assets, controls, owner, due date, retest.
-- Một nhận định về **tại sao không được báo “critical risk tăng 100%”** chỉ vì overdue critical findings 3 → 6 trong T7→T8.
+- A **150–200 word executive update** for the risk committee: material changes, confidence, decisions.
+- A **control-level evidence** table for Security Assurance: source IDs, metric definitions, test statuses, data gaps.
+- A **remediation tracker** for engineering: assets, controls, owners, due dates, retests.
+- A statement explaining **why you must not report "critical risk jumped 100%"** solely because overdue Tier-1 critical findings moved 3 → 6 from Jul→Aug.
 
-### 22.6. Worksheet nộp bài
+### 22.6. Submission Worksheet
 
 ```markdown
 # Risk Trend Assurance Worksheet
@@ -1280,78 +1280,78 @@ Report review / change-log / approval:
 Residual risks / next remeasurement trigger:
 ```
 
-### 22.7. Rubric chấm bài
+### 22.7. Grading Rubric
 
-| Tiêu chí | Đạt | Chưa đạt |
+| Criterion | Pass | Fail |
 |---|---|---|
-| **Risk relevance** | Nêu scenario và objective, rủi ro/tác động liên quan | Chỉ vẽ số findings mà không có risk context |
-| **Comparability** | Phân biệt cohort và tool revision, có trend break | Nối số T8/T9 rồi kết luận nguyên nhân chắc chắn |
-| **Denominator** | Có full applicable scope, missing và asset lifecycle | Chỉ lấy tài sản công cụ tìm thấy |
-| **Data quality** | Source health, freshness và review được báo | 0 log/alert được hiểu là 0 risk |
-| **Aggregation** | Nêu count, duration, tier và avoid double count | Cộng ordinal scores rồi gọi loss probability |
-| **Treatment** | Ghi accepted risk riêng technical status | Risk accepted được tính fixed |
-| **Actionability** | Owner, threshold, remediation và retest | Chỉ nói “cần tăng cường bảo mật” |
-| **Evidence** | Có lineage, snapshot, reviewer và scope-limited conclusion | Screenshot màu đỏ/xanh không nguồn |
+| **Risk relevance** | States scenarios, objectives, and related risks/impacts | Plots finding counts without risk context |
+| **Comparability** | Separates cohorts and tool revisions with trend breaks | Connects Aug/Sep numbers and asserts firm causes |
+| **Denominator** | Full applicable scope, missing items, and asset lifecycle | Uses only tool-discovered assets |
+| **Data quality** | Reports source health, freshness, and reviews | Treats 0 logs/alerts as 0 risk |
+| **Aggregation** | Shows counts, durations, tiers, and avoids double counting | Sums ordinal scores and calls it loss probability |
+| **Treatment** | Separates accepted risks from technical statuses | Counts risk accepted as fixed |
+| **Actionability** | Owners, thresholds, remediation, and retests | Vague advice like "strengthen security" |
+| **Evidence** | Lineage, snapshots, reviewers, scoped conclusions | Red/green screenshots lacking sources |
 
-### 22.8. Câu hỏi kiểm tra hiểu biết
+### 22.8. Comprehension Check Questions
 
-**Câu 1.** “Số incidents giảm 50%” có chứng minh risk giảm không nếu logging coverage từ 95% xuống 60%?
+**Question 1.** Does "incidents dropped 50%" prove risk fell if logging coverage dropped from 95% to 60%?
 
-**Đáp án hướng dẫn:** Chưa thể. Khả năng quan sát suy giảm có thể làm số incidents được phát hiện giảm; cần khôi phục source và phân tích cùng scope.
+**Guidance:** Not yet. Degraded observability can shrink detected incidents; restore sources and analyze the same scope.
 
-**Câu 2.** “High residual risk score = 20” giảm còn 10 có thể gọi “risk giảm 50%” không?
+**Question 2.** Can "High residual risk score = 20" dropping to 10 be called "50% risk reduction"?
 
-**Đáp án hướng dẫn:** Không nếu score chỉ là ordinal matrix likelihood × impact. Có thể nói **risk rating/score được đánh lại theo phương pháp X**, nêu lý do và controls, không suy từ số đó thành xác suất/tổn thất.
+**Guidance:** Not if the score is merely an ordinal likelihood × impact matrix. State **risk rating/score was reassessed under method X** with rationale and controls, without converting the number into probability or loss.
 
-**Câu 3.** Khi công cụ scan mới tìm thêm 30 critical issues, điều gì cần làm đầu tiên?
+**Question 3.** When a new scanning tool finds 30 additional critical issues, what must happen first?
 
-**Đáp án hướng dẫn:** Phân biệt **newly introduced vs newly discovered**, xác minh validity, cohort, tool change và affected critical assets; xử lý exposures thật theo rủi ro, không đợi kết luận trend tổng.
+**Guidance:** Separate **newly introduced vs newly discovered**, verify validity, cohort, tool changes, and affected critical assets; remediate real exposures by risk without waiting for overall trend conclusions.
 
-**Câu 4.** Một finding có risk acceptance hiệu lực và chưa fix. Nó có được trừ khỏi technical open backlog?
+**Question 4.** A finding has an active risk acceptance and remains unfixed. Should it be subtracted from the technical open backlog?
 
-**Đáp án hướng dẫn:** Thông thường không nếu backlog định nghĩa là **unremediated technical findings**. Risk treatment được ghi riêng; nếu dashboard có “actionable backlog excluding accepted”, phải báo cả tổng technical open và phần loại ra với rationale.
+**Guidance:** Typically no if backlog is defined as **unremediated technical findings**. Risk treatment is recorded separately; if a dashboard shows an "actionable backlog excluding accepted," report both total technical open and excluded items with rationale.
 
-**Câu 5.** Đường risk trend giữ nguyên nhưng số Tier-1 assets bị ảnh hưởng tăng gấp đôi, báo cáo nên làm gì?
+**Question 5.** The overall risk trend stays flat while affected Tier-1 assets double; what should the report do?
 
-**Đáp án hướng dẫn:** Phân tầng theo Tier-1, xem absolute count, exposure duration và mức tác động; không kết luận “ổn định” chỉ từ tỷ lệ chung.
+**Guidance:** Stratify by Tier-1, examine absolute counts, exposure durations, and impact levels; never conclude "stable" from an aggregate rate alone.
 
-## 23. Những sai lầm phổ biến khi phân tích Risk Trend
+## 23. Common Pitfalls in Risk Trend Analysis
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm tốt hơn |
+| Pitfall | Why Dangerous | Better Practice |
 |---|---|---|
-| Dùng số findings như xác suất rủi ro | Khác impact/exposure; tool coverage thay đổi | Risk scenario và control-context mapping |
-| Coi risk score ordinal giảm 50% là tổn thất giảm 50% | Thang điểm không phải đại lượng tỷ lệ | Báo rating change, method và assumptions |
-| Không định nghĩa baseline | Dễ lựa mốc thuận lợi | Baseline có nguồn, version và phê duyệt |
-| So hai thời kỳ khác scope mà không chú thích | Tạo trend ảo | Like-for-like và current population song song |
-| Bỏ assets mới/đã ngừng hoạt động | Mẫu số không phản ánh exposure thực | Lifecycle-aware population |
-| Tính zero findings khi scanner mất quyền | Missing evidence biến thành “an toàn” | Data DEGRADED/INCOMPLETE và coverage gap |
-| Coi 0 incidents là bảo mật tốt | Under-detection và reporting bias | Detection/telemetry validation cùng lagging data |
-| Không phân biệt introduced với discovered | Tool tốt hơn bị báo là risk xấu đi | Cohort, method version và finding first-seen review |
-| Không kiểm false-positive reclassification | Có thể xóa finding để đẹp số | Evidence và approval cho transitions |
-| Trừ accepted risk khỏi technical backlog | Che exposure chưa được khắc phục | Technical status và risk-treatment riêng |
-| Chỉ báo open backlog, bỏ inflow/outflow | Không thấy churn hoặc công suất remediation | Reconciled ledger và new/fixed/reopened |
-| Chỉ nhìn % coverage tổng | Tier-1 gaps bị che | Segments, absolute critical gaps |
-| Chỉ dùng mean TTR của tickets đã đóng | Survivorship bias, bỏ các vấn đề tồn đọng | Open-age, overdue, percentiles và cohort |
-| Trộn nhiều tool findings không dedup | Double-count cùng issue | Canonical issue/asset identity |
-| Đếm risk scenarios như findings | Một scenario nhiều findings, và ngược lại | Quan hệ nhiều-nhiều và scenario IDs |
-| Tùy ý thay severity để hạ trend | Không so sánh được và tăng reporting bias | Criteria revision và independent review |
-| Bỏ qua incident severity/tác động | 10 sự cố nhỏ có thể che một sự cố nặng | Impact-specific segments, case reviews |
-| Chỉ báo rolling average | Spike/ngày phơi nhiễm ngắn bị che | Raw max, duration và threshold incidents |
-| Forecast một con số chắc chắn | Không thể dự báo threat shifts chính xác như vậy | Assumptions, ranges, validation |
-| Không ghi source/ingest time | Trend trễ hoặc gộp sai kỳ | UTC, cutoff, event time, late data policy |
-| Dashboard chỉ có màu hoặc score tổng | Không biết nguyên nhân và evidence | Numerator/denominator, scope, owner, evidence |
-| Không nêu uncertainty | Người đọc tưởng dữ liệu đủ tuyệt đối | Confidence và limitations ngay cạnh trend |
-| Dùng threshold không có risk owner | Không rõ hành động và mức độ ưu tiên | Risk appetite/tolerance và escalation |
-| Mở remediation ticket rồi coi là mitigated | Control chưa được xác minh | Verified fix, negative/positive retest |
-| Kết luận từ correlation như causal fact | Có thể do tool/scope/traffic đổi | Counter-explanations và validation |
-| Tự sửa bản đã ký để thêm dữ liệu mới | Mất khả năng audit history | Frozen snapshot, versioned addendum |
-| Chia sẻ raw data chứa secrets/PII | Tạo rủi ro mới từ báo cáo | Redacted summaries, least privilege, retention |
+| Using finding counts as risk probability | Ignores impact/exposure; tool coverage shifts | Risk scenario and control-context mapping |
+| Treating a 50% drop in ordinal risk scores as 50% loss drop | Rating scales are not ratio quantities | Report rating changes, methods, and assumptions |
+| Failing to define baselines | Easy to cherry-pick favorable starts | Sourced, versioned, approved baselines |
+| Comparing periods of differing scope unannotated | Fabricates trends | Parallel like-for-like and current populations |
+| Omitting new/retired assets | Denominator misses real exposure | Lifecycle-aware populations |
+| Reporting zero findings when scanner loses permissions | Missing evidence becomes "safe" | DEGRADED/INCOMPLETE data and coverage gaps |
+| Treating 0 incidents as strong security | Under-detection and reporting bias | Detection/telemetry validation alongside lagging data |
+| Conflating introduced with discovered | Better tooling looks like worsening risk | Cohort, method version, and first-seen review |
+| Unchecked false-positive reclassifications | Findings erased to polish numbers | Evidence and approvals for transitions |
+| Subtracting accepted risks from technical backlog | Hides unremediated exposure | Separate technical status and risk treatment |
+| Reporting open backlog without inflow/outflow | Hides churn or remediation capacity | Reconciled ledger and new/fixed/reopened |
+| Looking only at overall % coverage | Tier-1 gaps stay hidden | Segments and absolute critical gaps |
+| Using mean TTR of closed tickets only | Survivorship bias hides lingering issues | Open-age, overdue, percentiles, and cohorts |
+| Mixing multi-tool findings without dedup | Double-counts the same issue | Canonical issue/asset identities |
+| Counting risk scenarios like findings | One scenario spans many findings, and vice versa | Many-to-many links and scenario IDs |
+| Arbitrarily shifting severity to lower trends | Breaks comparability, adds reporting bias | Criteria revisions and independent reviews |
+| Ignoring incident severity/impact | 10 minor incidents mask 1 severe one | Impact-specific segments, case reviews |
+| Reporting rolling averages only | Spikes and brief exposures disappear | Raw max, duration, and threshold breaches |
+| Forecasting one exact number | Threat shifts cannot be predicted that tightly | Assumptions, ranges, validation |
+| Omitting source/ingest times | Trends lag or mix periods | UTC, cutoffs, event times, late-data policy |
+| Color-only or single-score dashboards | Hides causes and evidence | Numerators/denominators, scope, owners, evidence |
+| Omitting uncertainty | Readers assume data is absolute | Confidence and limitations right beside trends |
+| Thresholds without risk owners | Unclear actions and priorities | Risk appetite/tolerance and escalation |
+| Opening a remediation ticket and marking mitigated | Control unverified | Verified fixes, negative/positive retests |
+| Concluding causation from correlation alone | Tools/scope/traffic may have shifted | Counter-explanations and validation |
+| Silently editing signed reports with new data | Breaks audit history | Frozen snapshots, versioned addenda |
+| Sharing raw data with secrets/PII | Creates new risk from reporting | Redacted summaries, least privilege, retention |
 
-## 24. Tổng kết
+## 24. Summary
 
-**Risk Trend** là cách theo dõi sự thay đổi của **risk scenarios, exposure và các chỉ báo hiệu lực controls** theo thời gian, để hỗ trợ quyết định dựa trên bằng chứng. Điều khó nhất không phải vẽ đường tăng/giảm mà là xác định **đang đo cái gì, mẫu số và đối tượng có giống nhau không, nguồn dữ liệu đáng tin đến đâu, thay đổi có thực sự phản ánh rủi ro hay chỉ phản ánh khả năng quan sát**.
+**Risk Trend** tracks changes in **risk scenarios, exposure, and control-effectiveness indicators** over time to support evidence-based decisions. The hardest part is not drawing an upward or downward line, but verifying **what is being measured, whether denominators and subjects match, how trustworthy the sources are, and whether shifts reflect real risk or merely observability**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, nên truy vết:
+In the **SECURITY_SECURITY_ASSURANCE** module, maintain traceability:
 
 ```text
 Business impact / risk scenario
@@ -1366,12 +1366,12 @@ Business impact / risk scenario
   → Risk register, reporting and continuous assurance
 ```
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. **Không nhầm lượng quan sát được với mức rủi ro tuyệt đối.** Số CVEs, alerts, incidents hoặc ordinal scores không tự quy đổi thành xác suất bị khai thác/tổn thất.
-2. **Luôn kiểm khả năng so sánh.** Thay asset population, tool, criteria, label taxonomy hoặc kỳ quan sát phải được công bố và phân tích bằng cohorts/annotations.
-3. **Nêu rõ những điều chưa biết.** Thiếu log, scanner errors, mẫu chưa đại diện hoặc control chưa kiểm không được tính thành PASS hay risk reduction.
-4. **Giữ rủi ro trọng yếu hiện rõ.** Tier-1 overdue exposures, unreviewed privileged access và material control failures không được che trong tỷ lệ trung bình.
-5. **Biến trend thành hành động có evidence.** Threshold, risk owner, decision log, remediation và retest là phần không thể thiếu của reporting.
+1. **Never confuse observed volume with absolute risk.** Counts of CVEs, alerts, incidents, or ordinal scores do not automatically convert into exploitation/loss probabilities.
+2. **Always check comparability.** Shifts in asset populations, tools, criteria, label taxonomies, or observation windows must be disclosed and analyzed via cohorts/annotations.
+3. **Expose unknowns clearly.** Missing logs, scanner errors, unrepresentative samples, or unchecked controls must never count as PASS or risk reduction.
+4. **Keep material risks visible.** Tier-1 overdue exposures, unreviewed privileged access, and material control failures must never vanish into averages.
+5. **Turn trends into evidenced action.** Thresholds, risk owners, decision logs, remediation, and retests are integral to reporting.
 
-Một chương trình Risk Trend trưởng thành giúp tổ chức **nhận ra nơi exposure đang tăng, kiểm được control có thực sự cải thiện, giải thích nguyên nhân thay đổi và ra quyết định kịp thời**, đồng thời duy trì sự **trung thực, khả năng audit và cải tiến Security Assurance liên tục** trong phát triển và vận hành.
+A mature Risk Trend program helps the organization **spot where exposure is growing, verify whether controls genuinely improved, explain why numbers moved, and decide in time**, while sustaining **honesty, auditability, and continuous Security Assurance** across development and operations.

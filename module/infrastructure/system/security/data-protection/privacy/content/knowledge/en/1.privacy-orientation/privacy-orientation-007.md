@@ -1,178 +1,178 @@
-# Lộ trình học Data Protection Privacy
+# Data Protection Privacy Learning Roadmap
 
-> **Chương:** Định hướng quyền riêng tư  
-> **Chủ đề:** `SECURITY_DATA_PROTECTION_PRIVACY`  
-> **Đối tượng:** Người phát triển phần mềm, quản lý sản phẩm, vận hành hệ thống, phân tích dữ liệu và người tham gia quản trị rủi ro.  
-> **Lộ trình gợi ý:** 8 tuần, khoảng 3–5 giờ/tuần; có thể điều chỉnh theo kinh nghiệm và quy mô hệ thống.
+> **Chapter:** Privacy Orientation  
+> **Topic:** `SECURITY_DATA_PROTECTION_PRIVACY`  
+> **Audience:** Software developers, product managers, system operators, data analysts, and risk governance practitioners.  
+> **Suggested pace:** 8 weeks, roughly 3–5 hours/week; adjustable based on experience and system scale.
 
-## 1. Vì sao cần một lộ trình học quyền riêng tư?
+## 1. Why Do We Need a Privacy Learning Roadmap?
 
-Bảo vệ quyền riêng tư không bắt đầu khi viết chính sách và cũng không kết thúc khi mã hóa cơ sở dữ liệu. Nó là chuỗi quyết định xuyên suốt **vòng đời dữ liệu cá nhân**: tại sao cần dữ liệu, thu thập bao nhiêu, sử dụng vào việc gì, ai được truy cập, có chia sẻ cho ai, lưu trong bao lâu, xử lý yêu cầu của cá nhân như thế nào và xóa ra sao khi không còn lý do chính đáng để giữ.
+Protecting privacy does not start when writing a policy and does not end when encrypting a database. It is a chain of decisions running across the **personal data lifecycle**: why data is needed, how much is collected, what it is used for, who can access it, whether it is shared, how long it is kept, how individual requests are handled, and how it is deleted when no valid reason remains to keep it.
 
-Chẳng hạn, một ứng dụng đăng ký hội thảo cần địa chỉ email để gửi vé tham dự. Nếu ứng dụng tự động lấy thêm ngày sinh, dùng email để gửi quảng cáo, chuyển danh sách sang một nhà cung cấp khác và giữ thông tin vô thời hạn, rủi ro quyền riêng tư xuất hiện ở nhiều điểm dù hệ thống chưa từng bị tấn công.
+For example, a conference registration app needs an email address to send an attendee's ticket. If the app automatically collects date of birth as well, uses the email to send promotions, passes the list to another vendor, and keeps information indefinitely, privacy risks arise at multiple points even if the system is never attacked.
 
-Lộ trình này hướng đến năng lực **thiết kế và vận hành xử lý dữ liệu có trách nhiệm**: xác định mục đích cụ thể, giảm thu thập, thông báo minh bạch, hỗ trợ quyền của chủ thể dữ liệu, áp dụng *Privacy by Design*, kiểm soát chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư (*Privacy Impact Assessment*, thường gọi là PIA; *Data Protection Impact Assessment*, DPIA, trong những bối cảnh pháp lý tương ứng).
+This roadmap targets the capability to **design and operate responsible data processing**: defining specific purposes, minimizing collection, giving transparent notices, supporting data subject rights, applying *Privacy by Design*, controlling sharing, retention, deletion, and conducting privacy impact assessments (*Privacy Impact Assessment*, commonly PIA; *Data Protection Impact Assessment*, DPIA, in corresponding legal contexts).
 
-Sau khi học, bạn có thể:
+After completing this roadmap, you will be able to:
 
-1. Phân biệt dữ liệu cá nhân, hoạt động xử lý, mục đích sử dụng, dữ liệu cần thiết và dữ liệu thu thập theo thói quen.
-2. Vẽ được luồng dữ liệu qua giao diện, API, cơ sở dữ liệu, nhật ký, dịch vụ bên thứ ba, bản sao lưu và quy trình xóa.
-3. Nêu được mục đích và căn cứ xử lý cần xác minh cho từng nhóm dữ liệu; nhận ra khi một mục đích mới đòi hỏi đánh giá lại.
-4. Soạn thông báo quyền riêng tư dễ hiểu và mô tả quy trình tiếp nhận, xác minh, xử lý yêu cầu của chủ thể dữ liệu.
-5. Chuyển nguyên tắc *Privacy by Design* thành yêu cầu sản phẩm, cấu hình mặc định, kiểm thử và kiểm soát truy cập cụ thể.
-6. Đề xuất kiểm soát cho việc chia sẻ, lưu giữ, xóa và quản lý nhà cung cấp xử lý dữ liệu.
-7. Thực hiện đánh giá tác động ở mức cơ bản, ghi nhận rủi ro còn lại và lập kế hoạch giảm thiểu.
-8. Tập hợp được một bộ bằng chứng có thể dùng để thảo luận thiết kế với nhóm sản phẩm, kỹ thuật, an toàn thông tin và pháp chế/tuân thủ.
+1. Distinguish personal data, processing activities, usage purposes, necessary data, and data collected out of habit.
+2. Map data flows through UI, APIs, databases, logs, third-party services, backups, and deletion workflows.
+3. Articulate the purposes and processing bases requiring verification per data category; recognize when a new purpose requires re-evaluation.
+4. Draft understandable privacy notices and describe intake, verification, and resolution workflows for data subject requests.
+5. Translate *Privacy by Design* principles into concrete product requirements, default configs, tests, and access controls.
+6. Propose controls for sharing, retention, deletion, and governing data processors.
+7. Conduct a foundational impact assessment, document residual risks, and establish mitigation plans.
+8. Assemble an evidence package usable in design reviews with product, engineering, information security, and legal/compliance teams.
 
-### Phạm vi và cách sử dụng
+### Scope and Usage
 
-Đây là **lộ trình học và thực hành**, không phải kết luận về nghĩa vụ pháp lý của một tổ chức cụ thể. Khái niệm về căn cứ xử lý, quyền của chủ thể, thời hạn phản hồi, chuyển dữ liệu xuyên biên giới, đánh giá tác động và lưu giữ có thể khác nhau theo quốc gia, loại dữ liệu và vai trò của từng bên. Trong công việc thực tế, cần đối chiếu quy định áp dụng và tham vấn người phụ trách pháp chế/tuân thủ khi đưa ra quyết định.
+This is a **learning and practice roadmap**, not a determination of legal obligations for a specific organization. Concepts of processing bases, subject rights, response timelines, cross-border transfers, impact assessments, and retention may vary by country, data type, and each party's role. In real work, verify applicable regulations and consult legal/compliance leads when making decisions.
 
-Không cần biết trước toàn bộ luật bảo vệ dữ liệu. Nên có kiến thức cơ bản về cách một ứng dụng web hoặc dịch vụ nội bộ lưu, truyền và phân quyền truy cập dữ liệu. Nếu chưa quen hệ thống phần mềm, hãy dùng sơ đồ và bảng theo ví dụ xuyên suốt thay cho chi tiết kỹ thuật.
+Prior knowledge of all data protection laws is not required. Basic familiarity with how a web application or internal service stores, transmits, and restricts access to data is helpful. If less familiar with software internals, follow the diagrams and tables via the running example instead of deep technical details.
 
-## 2. Bản đồ tư duy: đi theo vòng đời dữ liệu
+## 2. Mind Map: Following the Data Lifecycle
 
 ```mermaid
 flowchart LR
-    A["Xác định mục đích<br/>và căn cứ xử lý"] --> B["Thiết kế và<br/>thu thập tối thiểu"]
-    B --> C["Sử dụng và<br/>phân quyền"]
-    C --> D["Chia sẻ /<br/>chuyển giao"]
-    D --> E["Lưu giữ và<br/>rà soát"]
-    E --> F["Xóa hoặc<br/>ẩn danh phù hợp"]
-    G["Minh bạch, quyền của cá nhân,<br/>đánh giá tác động và giám sát"] -.-> A
+    A["Define purpose<br/>and processing basis"] --> B["Design and<br/>minimal collection"]
+    B --> C["Usage and<br/>access control"]
+    C --> D["Sharing /<br/>transfer"]
+    D --> E["Retention and<br/>review"]
+    E --> F["Appropriate deletion<br/>or anonymization"]
+    G["Transparency, individual rights,<br/>impact assessment, and monitoring"] -.-> A
     G -.-> C
     G -.-> E
-    F -.-> H["Kiểm tra bản sao,<br/>nhật ký và bên nhận dữ liệu"]
+    F -.-> H["Inspect copies,<br/>logs, and data recipients"]
 ```
 
-Mỗi mũi tên là một câu hỏi cần trả lời. Dữ liệu nào đi qua bước này? Ai chịu trách nhiệm? Mục đích có thay đổi không? Có cơ chế kiểm soát và dấu vết chứng minh không? Khi luồng thay đổi, phải rà soát lại giả định ban đầu; vòng đời dữ liệu không phải quy trình chỉ thực hiện một lần.
+Every arrow represents a question to answer. What data passes through this step? Who is accountable? Has the purpose changed? Are there controls and audit evidence? When flows change, re-examine initial assumptions; the data lifecycle is not a one-time checklist.
 
-### Các khái niệm nền tảng
+### Foundational Concepts
 
-| Khái niệm | Ý nghĩa thực hành | Câu hỏi kiểm tra |
+| Concept | Practical meaning | Check question |
 | --- | --- | --- |
-| **Dữ liệu cá nhân** | Thông tin liên quan đến một người đã xác định hoặc có thể xác định, trực tiếp hay gián tiếp theo bối cảnh áp dụng. | Kết hợp mã thiết bị, lịch sử giao dịch và tài khoản có nhận ra một người không? |
-| **Hoạt động xử lý** | Các thao tác như thu thập, ghi, lưu, phân tích, xem, chuyển, chỉnh sửa và xóa. | Dữ liệu được xử lý tại những hệ thống nào? |
-| **Mục đích xử lý** (*purpose limitation*) | Lý do cụ thể, có thể giải thích và kiểm chứng cho một hoạt động xử lý. | Việc dùng email để gửi vé có đồng nghĩa được gửi quảng cáo không? |
-| **Giảm thiểu dữ liệu** (*data minimization*) | Chỉ lấy và dùng dữ liệu phù hợp, cần thiết cho mục đích đã xác định. | Có thể hoàn thành chức năng mà không thu ngày sinh không? |
-| **Minh bạch** (*transparency*) | Giải thích dễ hiểu về dữ liệu, mục đích, cách xử lý, bên nhận và quyền liên quan. | Người dùng có biết điều gì xảy ra trước khi cung cấp dữ liệu không? |
-| **Căn cứ xử lý** | Lý do cho phép xử lý theo quy định áp dụng; **đồng ý chỉ là một khả năng**, không mặc định là căn cứ cho mọi tình huống. | Căn cứ nào áp dụng cho từng mục đích? Đã được người có thẩm quyền xác nhận chưa? |
-| **Ẩn danh / bút danh** | Ẩn danh nhằm loại khả năng nhận dạng một cách phù hợp; bút danh thay định danh trực tiếp nhưng vẫn có thể liên kết lại khi có thông tin bổ sung. | Có còn bảng ánh xạ, khóa hoặc tập dữ liệu khác cho phép tái nhận dạng không? |
-| **Bên quyết định / bên xử lý** | Các vai trò liên quan đến việc quyết định mục đích, phương tiện xử lý hoặc xử lý thay mặt bên khác; tên gọi và nghĩa vụ cụ thể phụ thuộc luật áp dụng. | Ai quyết định dùng dữ liệu để làm gì, và ai chỉ thực hiện theo chỉ dẫn? |
+| **Personal data** | Information relating to an identified or identifiable person, directly or indirectly depending on context. | Can combining device ID, transaction history, and account identify a person? |
+| **Processing activity** | Operations such as collecting, recording, storing, analyzing, viewing, transferring, modifying, and deleting. | In which systems is data processed? |
+| **Purpose limitation** | A specific, explainable, and verifiable reason for a processing activity. | Does using email to send tickets imply permission to send ads? |
+| **Data minimization** | Collecting and using only data relevant and necessary for the defined purpose. | Can the feature work without collecting date of birth? |
+| **Transparency** | Understandable explanations of data, purposes, processing methods, recipients, and related rights. | Do users know what happens before providing data? |
+| **Processing basis** | Grounds permitting processing under applicable rules; **consent is only one possibility**, not the default for all scenarios. | Which basis applies to each purpose? Confirmed by an authorized owner? |
+| **Anonymization / pseudonymization** | Anonymization aims to eliminate identifiability appropriately; pseudonymization replaces direct identifiers yet remains linkable with additional info. | Do mapping tables, keys, or auxiliary datasets permitting re-identification still exist? |
+| **Controller / processor roles** | Roles concerning deciding purposes/means of processing or processing on behalf of another; exact names and duties depend on applicable law. | Who decides what data is used for, and who merely executes instructions? |
 
-## 3. Lộ trình tám tuần với sản phẩm đầu ra rõ ràng
+## 3. Eight-Week Roadmap with Clear Deliverables
 
-Học theo chu kỳ **đọc nguyên tắc → áp vào một sản phẩm → viết bằng chứng → tự kiểm tra**. Chọn một dịch vụ quen thuộc để sử dụng xuyên suốt; ví dụ dưới đây lấy **ứng dụng đăng ký hội thảo trực tuyến** làm mẫu.
+Follow the cycle **read principles → apply to a product → write evidence → self-check**. Pick a familiar service to use throughout; examples below use an **online conference registration app**.
 
-| Tuần | Trọng tâm | Bài thực hành | Sản phẩm cần có |
+| Week | Focus | Practice exercise | Deliverable |
 | --- | --- | --- | --- |
-| **1** | Nhận diện dữ liệu và mục đích | Phân loại trường dữ liệu; đặt câu hỏi “vì sao cần?” | Bảng mục đích và mức độ cần thiết |
-| **2** | Kiểm kê và lập bản đồ luồng dữ liệu | Theo dấu dữ liệu từ biểu mẫu đến hệ thống phụ trợ | Sơ đồ luồng dữ liệu và danh mục nơi lưu |
-| **3** | Minh bạch, căn cứ xử lý và quyền chủ thể | Soạn thông báo ngắn; mô phỏng yêu cầu xem/sửa/xóa | Bản thông báo và quy trình xử lý yêu cầu |
-| **4** | *Privacy by Design* và mặc định bảo vệ quyền riêng tư | Rà soát form, API, quyền truy cập và tracking | Bộ yêu cầu thiết kế và ca kiểm thử |
-| **5** | Chia sẻ, nhà cung cấp và bảo vệ dữ liệu | Đánh giá luồng gửi sang dịch vụ email và đo lường | Ma trận bên nhận và biện pháp kiểm soát |
-| **6** | Lưu giữ, xóa và vòng đời dữ liệu | Thiết kế chính sách hết hạn và kiểm thử xóa | Bảng retention/deletion và biên bản kiểm thử |
-| **7** | Đánh giá tác động quyền riêng tư | Chấm rủi ro, chọn biện pháp và ghi nhận quyết định | Bản PIA/DPIA mô phỏng và sổ rủi ro |
-| **8** | Tích hợp và trình bày | Rà soát toàn bộ hành trình một người dùng | Hồ sơ quyền riêng tư đầu-cuối và buổi review |
+| **1** | Identify data and purposes | Classify fields; ask "why is this needed?" | Purpose and necessity table |
+| **2** | Inventory and map data flows | Trace data from forms to backend systems | Data-flow diagram and storage catalog |
+| **3** | Transparency, basis, and subject rights | Draft short notice; simulate view/edit/delete requests | Notice draft and request workflow |
+| **4** | *Privacy by Design* and privacy defaults | Review forms, APIs, permissions, and tracking | Design requirements and test cases |
+| **5** | Sharing, vendors, and data protection | Assess flows to email service and analytics | Recipient matrix and controls |
+| **6** | Retention, deletion, and lifecycle | Design expiration rules and test deletion | Retention/deletion table and test log |
+| **7** | Privacy impact assessment | Score risks, select controls, and record decisions | Mock PIA/DPIA and risk register |
+| **8** | Integrate and present | Review the full journey of a single user | End-to-end privacy dossier and review session |
 
-**Mốc tiến độ:** Sau tuần 2 phải trả lời được “dữ liệu đi đâu?”; sau tuần 4 trả lời được “thiết kế nào hạn chế việc xử lý không cần thiết?”; sau tuần 6 chứng minh được “khi hết nhu cầu, dữ liệu được xử lý thế nào?”; sau tuần 8 trình bày được “rủi ro còn lại là gì và ai chấp nhận?”.
+**Progress milestones:** After Week 2, be able to answer "where does data go?"; after Week 4, "what design curbs unnecessary processing?"; after Week 6, prove "how is data handled when no longer needed?"; after Week 8, present "what are residual risks and who accepts them?"
 
-### Tuần 1 — Xác định dữ liệu, mục đích và mức độ cần thiết
+### Week 1 — Identify Data, Purposes, and Necessity
 
-Bắt đầu từ **chức năng**, không bắt đầu từ những trường đã tồn tại trong database. Viết một câu mục đích cho từng tác vụ: “Gửi xác nhận đăng ký đến người tham dự”, “Ngăn đăng ký tự động”, “Đo số lượt tham gia đã tổng hợp”. Tránh mục đích quá rộng như “nâng cao trải nghiệm” khi không giải thích được hành động cụ thể.
+Start from **functionality**, not from fields already sitting in a database. Write one purpose sentence per task: "Send registration confirmation to attendees," "Prevent automated bot sign-ups," "Measure aggregated attendance counts." Avoid broad purposes like "improve experience" when concrete actions cannot be explained.
 
-Với mỗi trường dữ liệu, ghi rõ: dữ liệu có phải của cá nhân không; có nhạy cảm trong ngữ cảnh này không; dữ liệu bắt buộc hay tùy chọn; có phương án ít dữ liệu hơn không; ai phê duyệt mục đích và căn cứ xử lý. Phân biệt dữ liệu cần thiết cho vận hành dịch vụ và dữ liệu chỉ hữu ích cho mục tiêu phụ như tiếp thị.
+For each field, record: whether it is personal data; whether it is sensitive in this context; whether mandatory or optional; whether lower-data alternatives exist; who approves the purpose and processing basis. Separate data needed to operate the service from data merely useful for secondary goals like marketing.
 
-**Tự kiểm tra:** Có thể giải thích bằng một câu vì sao cần từng trường bắt buộc không? Nếu bỏ một trường thì chức năng nào thực sự không chạy được? Có mục đích nào đã bị gộp khiến người dùng khó hiểu không?
+**Self-check:** Can you explain in one sentence why each mandatory field is needed? If one field is removed, which feature genuinely breaks? Are any purposes bundled together in a way that confuses users?
 
-### Tuần 2 — Kiểm kê và vẽ luồng dữ liệu thực tế
+### Week 2 — Inventory and Draw Real Data Flows
 
-Theo dấu một bản ghi từ trình duyệt, API, hàng đợi, cơ sở dữ liệu, công cụ phân tích, nhà cung cấp gửi email, dashboard, file xuất thủ công đến bản sao lưu. Đừng quên **log, trace, bộ nhớ đệm, môi trường thử nghiệm và tệp CSV**: dữ liệu có thể tiếp tục tồn tại ở đây sau khi người dùng đã xóa bản ghi chính.
+Trace one record from browser, API, queue, database, analytics tool, email provider, dashboard, and manual export file through to backups. Do not overlook **logs, traces, caches, test environments, and CSV files**: data can linger there after a user deletes the primary record.
 
-Cho mỗi điểm trên sơ đồ, ghi **nguồn → đích → mục đích → loại dữ liệu → bên chịu trách nhiệm → nơi lưu → ai truy cập → thời gian giữ dự kiến**. Đánh dấu dữ liệu gửi ra ngoài tổ chức hoặc qua khu vực pháp lý khác để kiểm tra thêm về hợp đồng, căn cứ và nghĩa vụ chuyển giao nếu có.
+For each point on the diagram, log **source → destination → purpose → data category → accountable party → storage location → accessors → planned retention**. Flag data sent outside the organization or across other jurisdictions for additional checks on contracts, bases, and transfer obligations if applicable.
 
-**Tự kiểm tra:** Lấy bất kỳ một trường trong biểu mẫu, chỉ được tất cả nơi nhận và bản sao của nó. Nếu chưa rõ dịch vụ thứ ba có lưu dữ liệu không, ghi “chưa xác minh” cùng người phụ trách thay vì đoán.
+**Self-check:** Pick any field in the form and point to all its destinations and copies. If unsure whether a third-party service stores data, record "unverified" with an owner instead of guessing.
 
-### Tuần 3 — Minh bạch và thực thi quyền của chủ thể dữ liệu
+### Week 3 — Transparency and Executing Data Subject Rights
 
-Luyện viết một thông báo quyền riêng tư với ngôn ngữ mà người dùng bình thường hiểu được: tổ chức liên quan, các nhóm dữ liệu, mục đích, căn cứ theo quy định áp dụng, bên nhận, khoảng thời gian lưu hoặc cách xác định thời hạn, kênh liên hệ, các quyền và cách thực hiện quyền. Nơi thu thập dữ liệu nên dẫn tới thông tin phù hợp, đúng thời điểm.
+Practice writing a privacy notice in language an ordinary user understands: involved organization, data categories, purposes, bases under applicable rules, recipients, retention timeframes or determination criteria, contact channels, rights, and how to exercise them. Collection points should link to timely, relevant info.
 
-Thiết kế quy trình xử lý yêu cầu gồm: **tiếp nhận → xác minh danh tính phù hợp với rủi ro → xác định phạm vi và điều kiện áp dụng → thực hiện trên các hệ thống liên quan → phản hồi → lưu bằng chứng**. Thử các tình huống xem dữ liệu, sửa dữ liệu sai, rút lại đồng ý (nếu đồng ý là căn cứ đang sử dụng), yêu cầu xóa hoặc hạn chế xử lý. Quyền và ngoại lệ cụ thể cần được xác minh theo luật áp dụng; không hứa xóa tất cả ngay lập tức khi có nghĩa vụ lưu giữ khác.
+Design a request handling flow: **intake → risk-proportionate identity verification → scope and condition determination → execution across relevant systems → response → evidence logging**. Practice cases for viewing data, correcting errors, withdrawing consent (if consent is the active basis), and requesting deletion or restriction. Specific rights and exceptions must be verified under applicable law; never promise deleting everything instantly when other retention duties exist.
 
-**Tự kiểm tra:** Người dùng tìm được kênh yêu cầu không? Quy trình có tránh tiết lộ dữ liệu cho người mạo danh không? Có cách kiểm tra việc thực hiện ở hệ thống phụ và nhà cung cấp liên quan không?
+**Self-check:** Can users find the request channel? Does the flow prevent disclosing data to impersonators? Is there a way to verify execution across secondary systems and relevant vendors?
 
-### Tuần 4 — Đưa Privacy by Design vào sản phẩm
+### Week 4 — Embedding Privacy by Design in the Product
 
-*Privacy by Design* nghĩa là xem xét quyền riêng tư ngay từ lúc xác định yêu cầu, thiết kế luồng và lựa chọn kiến trúc; *Privacy by Default* nghĩa là cấu hình mặc định giới hạn dữ liệu và mức độ chia sẻ phù hợp với chức năng cần thiết.
+*Privacy by Design* means factoring privacy into requirements, flow design, and architectural choices from the start; *Privacy by Default* means default settings limit data and sharing to what is appropriate for the essential function.
 
-Hãy chuyển nguyên tắc thành yêu cầu kiểm chứng được:
+Convert principles into verifiable requirements:
 
-- **Thu thập ít:** Trường không cần thiết không có trong API, biểu mẫu hoặc sự kiện phân tích; trường tùy chọn được ghi nhãn rõ.
-- **Tách mục đích:** Đăng ký hội thảo không tự động bật đăng ký nhận tin; lựa chọn cho mục đích phụ được thiết kế theo yêu cầu pháp lý áp dụng.
-- **Quyền truy cập tối thiểu:** Nhân viên hỗ trợ chỉ xem dữ liệu phục vụ hỗ trợ; quyền xuất toàn bộ danh sách được giới hạn và có ghi nhận.
-- **Bảo vệ dữ liệu:** Kiểm soát xác thực, phân quyền, truyền/lưu an toàn, hạn chế đưa dữ liệu cá nhân vào log và quản lý khóa/bí mật phù hợp.
-- **Chủ động với quyền cá nhân:** Có đường dẫn thao tác hoặc kênh hỗ trợ rõ ràng; giao diện tránh gây hiểu lầm về lựa chọn.
-- **Kiểm soát thay đổi:** Một trường mới, SDK mới, mục đích mới hoặc đối tác mới phải kích hoạt rà soát quyền riêng tư trước khi phát hành.
+- **Minimal collection:** unneeded fields do not exist in APIs, forms, or analytics events; optional fields are clearly labeled.
+- **Purpose separation:** conference registration does not auto-enable newsletter subscriptions; choices for secondary purposes follow applicable legal rules.
+- **Least-privilege access:** support staff view only support-relevant data; full-roster export rights are restricted and logged.
+- **Data protection:** enforce authentication, authorization, secure transit/storage, limit personal data in logs, and manage keys/secrets properly.
+- **Proactive support for rights:** provide clear action links or support channels; UI avoids misleading choice design.
+- **Change control:** any new field, SDK, purpose, or partner triggers a privacy review prior to release.
 
-**Tự kiểm tra:** Viết ít nhất năm ca kiểm thử, ví dụ “khi không chọn nhận bản tin, email không đi vào danh sách marketing” hoặc “nhân viên không có quyền không thể xuất toàn bộ dữ liệu người tham dự”.
+**Self-check:** Write at least five test cases, e.g., "when newsletter opt-in is unchecked, email does not enter marketing lists" or "unauthorized staff cannot export full attendee rosters."
 
-### Tuần 5 — Quản lý chia sẻ và nhà cung cấp
+### Week 5 — Managing Sharing and Vendors
 
-Phân biệt **truy cập nội bộ, xử lý thuê ngoài, chia sẻ cho bên thứ ba, công bố công khai** và việc chuyển dữ liệu qua biên giới. Với mỗi bên nhận, xác định lý do, trường dữ liệu tối thiểu, vai trò, quyền truy cập, cơ chế bảo vệ, thời hạn giữ, cách trả/xóa dữ liệu sau khi kết thúc dịch vụ và đường liên hệ khi có sự cố hoặc yêu cầu từ cá nhân.
+Distinguish **internal access, outsourced processing, third-party sharing, public disclosure**, and cross-border transfers. For each recipient, define rationale, minimal fields, role, access permissions, safeguards, retention period, data return/deletion upon offboarding, and contact paths for incidents or individual requests.
 
-Một nhà cung cấp gửi email thường chỉ cần địa chỉ email, mẫu thư và mã vé; không đương nhiên cần danh sách đầy đủ bao gồm lịch sử hoạt động. Việc ký hợp đồng, cơ chế kiểm tra nhà cung cấp và các điều kiện chuyển giao phải phản ánh rủi ro cũng như luật áp dụng. **Mã hóa đường truyền không thay thế việc xác định đúng mục đích và quyền của bên nhận.**
+An email provider typically needs only email address, template, and ticket ID; it does not automatically need full rosters including activity history. Contract signing, vendor vetting, and transfer conditions must reflect risk and applicable laws. **Transport encryption does not replace defining the recipient's proper purpose and authority.**
 
-**Tự kiểm tra:** Có thể trả lời “đơn vị nào đang giữ bản sao dữ liệu của tôi?” không? Đã nêu được cách xử lý khi nhà cung cấp thay đổi hoặc chấm dứt hợp đồng chưa?
+**Self-check:** Can you answer "which entities currently hold copies of my data?" Have you specified how vendor changes or contract terminations are handled?
 
-### Tuần 6 — Thiết kế thời hạn lưu giữ và xóa dữ liệu
+### Week 6 — Designing Retention Periods and Deletion
 
-Thời hạn giữ dữ liệu phải đi cùng **mục đích, điều kiện bắt đầu đếm, căn cứ duy trì và hành động khi hết hạn**. Có thể là xóa, ẩn danh theo cách phù hợp, hoặc tiếp tục lưu có giới hạn khi còn nghĩa vụ hợp lệ. Không nên đặt một thời hạn chung cho tất cả dữ liệu mà không giải thích sự khác biệt.
+Retention duration must pair with **purpose, counting trigger, maintenance basis, and expiration action**. Actions may be deletion, appropriate anonymization, or continued restricted retention while valid obligations remain. Never apply one blanket timeframe to all data without explaining differences.
 
-Quy trình cần xét đến database chính, bản sao chỉ mục, cache, file xuất, kho phân tích, log, backup và nhà cung cấp. Với backup không thể sửa từng bản ghi ngay, mô tả thời gian quay vòng, hạn chế truy cập và cơ chế **ngăn bản ghi bị khôi phục trở lại hệ thống hoạt động**. Đối với lệnh xóa bất đồng bộ, cần có trạng thái, thử lại khi lỗi, quan sát vận hành và bằng chứng hoàn tất.
+Workflows must cover primary databases, replica indexes, caches, export files, analytics stores, logs, backups, and vendors. For backups that cannot edit individual records immediately, document rotation schedules, access limits, and mechanisms **preventing deleted records from returning to active systems upon restore**. For async deletion jobs, implement status tracking, retries on failure, operational observability, and completion evidence.
 
-**Tự kiểm tra:** Chọn một tài khoản giả lập, yêu cầu xóa theo tình huống được phép, theo dấu đến mọi nơi lưu và kiểm chứng cả tình huống job thất bại hoặc dữ liệu được khôi phục từ backup.
+**Self-check:** Take a synthetic account, request deletion under an allowed scenario, trace every storage location, and verify both job failure scenarios and backup restoration scenarios.
 
-### Tuần 7 — Đánh giá tác động và rủi ro còn lại
+### Week 7 — Impact Assessment and Residual Risk
 
-Một đánh giá tác động tốt không chỉ là biểu mẫu đã điền. Nó cho thấy **mục đích và mức độ cần thiết của xử lý, nhóm người bị ảnh hưởng, luồng dữ liệu, nguy cơ đối với cá nhân, biện pháp giảm thiểu, người chịu trách nhiệm và quyết định còn tồn đọng**.
+A solid impact assessment is not just a filled form. It demonstrates **purpose and processing necessity, affected groups, data flows, harms to individuals, mitigations, accountable owners, and outstanding decisions**.
 
-Thực hành đánh giá một thay đổi giả định: nhóm sản phẩm muốn dùng dữ liệu tham dự kết hợp với dữ liệu hành vi trên website để dự đoán sở thích. Hỏi liệu mục đích mới có phù hợp với thông báo và căn cứ hiện tại không; có cách sử dụng dữ liệu tổng hợp/ít định danh hơn không; có cần thông tin, lựa chọn, kiểm soát hoặc đánh giá theo yêu cầu pháp lý khác không. Ghi rủi ro trước và sau biện pháp, cùng người chấp nhận rủi ro còn lại.
+Practice assessing a hypothetical change: the product team wants to combine attendance data with website behavior data to predict interests. Ask whether the new purpose fits current notices and bases; whether aggregated/less identifying data can work; whether additional info, choices, controls, or legal assessments are needed. Record pre- and post-mitigation risks, along with who accepts residual risk.
 
-PIA/DPIA có thể là yêu cầu pháp lý bắt buộc đối với một số hoạt động theo quy định liên quan; mức độ, mẫu biểu và thủ tục phải được xác định theo bối cảnh. **Không mặc định mọi hoạt động xử lý đều phải lập cùng một loại DPIA.**
+PIA/DPIA may be legally mandatory for certain activities under relevant rules; depth, templates, and procedures must match context. **Never assume every processing activity requires the exact same DPIA format.**
 
-**Tự kiểm tra:** Một người chưa tham gia dự án có hiểu được nguy cơ đối với cá nhân và lý do chấp nhận hoặc hoãn thay đổi không?
+**Self-check:** Can someone outside the project understand the risks to individuals and why the change was accepted or deferred?
 
-### Tuần 8 — Tổng hợp và bảo vệ quyết định thiết kế
+### Week 8 — Synthesize and Defend Design Decisions
 
-Tổ chức một buổi review mô phỏng với bốn góc nhìn: sản phẩm hỏi về trải nghiệm; kỹ thuật hỏi luồng dữ liệu và khả năng triển khai; an toàn thông tin hỏi truy cập, rò rỉ và dấu vết; pháp chế/tuân thủ hỏi mục đích, quyền cá nhân và điều kiện áp dụng. Chuẩn bị hồ sơ gồm:
+Run a simulated review from four angles: product asks about UX; engineering asks about data flows and feasibility; info security asks about access, leaks, and audit trails; legal/compliance asks about purposes, individual rights, and applicable conditions. Prepare a dossier containing:
 
-1. Danh mục dữ liệu và mục đích xử lý, kèm căn cứ cần xác minh.
-2. Sơ đồ dữ liệu từ thu thập đến xóa, bao gồm bên thứ ba và bản sao.
-3. Thông báo quyền riêng tư mẫu và quy trình yêu cầu của chủ thể dữ liệu.
-4. Danh sách yêu cầu *Privacy by Design*, người phụ trách và ca kiểm thử.
-5. Ma trận chia sẻ với nhà cung cấp, chính sách lưu giữ và phương án xóa.
-6. Bản đánh giá tác động, sổ rủi ro, quyết định và các việc chưa hoàn tất.
+1. Data inventory and processing purposes, with bases requiring verification.
+2. Data diagram from collection to deletion, including third parties and copies.
+3. Sample privacy notice and data subject request workflow.
+4. *Privacy by Design* requirements list, owners, and test cases.
+5. Vendor sharing matrix, retention policy, and deletion plan.
+6. Impact assessment, risk register, decisions, and open action items.
 
-**Tiêu chí hoàn thành:** Người đánh giá có thể chọn một dữ liệu bất kỳ, lần theo mục đích, căn cứ, luồng xử lý, quyền truy cập, bên nhận, thời hạn và cách xử lý yêu cầu liên quan; các chỗ chưa xác minh được nêu rõ, có chủ sở hữu và bước tiếp theo.
+**Completion criterion:** Reviewers can pick any piece of data and trace its purpose, basis, flow, access rights, recipients, duration, and rights handling; unverified items are flagged with owners and next steps.
 
-## 4. Ví dụ xuyên suốt: ứng dụng đăng ký hội thảo
+## 4. End-to-End Example: Conference Registration App
 
-Giả sử hệ thống cho phép người dùng đăng ký tham dự, nhận vé qua email và xem thông tin sự kiện. Bảng dưới đây là **quyết định thiết kế mẫu**, không phải thời hạn lưu giữ bắt buộc theo pháp luật.
+Suppose the system lets users register, receive tickets by email, and view event info. The table below presents **sample design decisions**, not legally mandated retention limits.
 
-| Dữ liệu / hoạt động | Mục đích dự kiến | Quyết định giảm thiểu | Lưu giữ minh họa và kiểm soát |
+| Data / activity | Intended purpose | Minimization decision | Illustrative retention and control |
 | --- | --- | --- | --- |
-| Họ tên hiển thị | Xác nhận người đăng ký tại sự kiện | Chỉ yêu cầu tên cần cho kiểm tra vé; xem xét cho phép tên gọi | Xem xét xóa sau 90 ngày kể từ khi sự kiện kết thúc, trừ khi có lý do hợp lệ khác |
-| Email | Gửi vé, thông báo thay đổi sự kiện | Không dùng mặc định để gửi tiếp thị | Tách danh sách đăng ký sự kiện khỏi danh sách bản tin; áp dụng thời hạn theo từng mục đích |
-| Số điện thoại | Không cần cho quy trình đăng ký mẫu | **Không thu thập** | Không tạo cột, trường API hoặc sự kiện analytics chứa số điện thoại |
-| Dấu thời gian và mã vé | Kiểm soát trùng đăng ký, kiểm tra vé | Dùng mã ngẫu nhiên thay vì đưa email vào URL | Hạn chế quyền truy cập; hết hạn theo vòng đời vé |
-| Log an ninh | Phát hiện truy cập bất thường | Không ghi toàn bộ payload đăng ký hay token | Giữ 30 ngày trong ví dụ, đánh giá lại theo nhu cầu vận hành và nghĩa vụ liên quan |
-| Danh sách gửi thư qua nhà cung cấp | Chuyển thông báo giao dịch | Chỉ truyền dữ liệu cần gửi; giới hạn sử dụng tiếp | Xác minh chính sách lưu/xóa, quyền truy cập, hợp đồng và cách xử lý yêu cầu |
+| Display name | Verify registrant at event | Ask only for name needed for ticket check; consider allowing preferred name | Review for deletion 90 days post-event, unless other valid grounds exist |
+| Email | Deliver tickets, event updates | Do not use for marketing by default | Separate event registration list from newsletter list; apply per-purpose duration |
+| Phone number | Not needed for sample flow | **Do not collect** | No DB column, API field, or analytics event containing phone numbers |
+| Timestamps and ticket ID | Prevent duplicate sign-ups, check tickets | Use random codes instead of placing email in URLs | Restrict access; expire per ticket lifecycle |
+| Security logs | Detect abnormal access | Do not log full registration payloads or tokens | Keep 30 days in example; re-evaluate per operational needs and relevant duties |
+| Mailing list via vendor | Send transactional notices | Transmit only needed fields; restrict onward use | Verify vendor retention/deletion policy, access, contract, and request handling |
 
-Trong ví dụ, **90 ngày** và **30 ngày** là giả định luyện tập để học cách thiết kế chính sách, hoàn toàn không phải đề xuất thời hạn mặc định cho mọi hệ thống. Một thời hạn đúng phải xuất phát từ mục đích, yêu cầu vận hành có căn cứ và quy định áp dụng; đồng thời được phê duyệt và triển khai nhất quán.
+In this example, **90 days** and **30 days** are practice assumptions for learning policy design, certainly not default recommendations for every system. An accurate duration must stem from purpose, grounded operational needs, and applicable regulations; and must be approved and enforced consistently.
 
-### Một cấu hình lưu giữ tối giản
+### A Minimal Retention Configuration
 
-Ví dụ giả mã YAML minh họa cách biểu diễn quyết định lưu giữ trước khi tự động hóa:
+YAML pseudocode illustrating how retention decisions can be expressed before automation:
 
 ```yaml
 dataset: event_registration
@@ -180,7 +180,7 @@ purpose: event_registration_and_ticket_delivery
 owner: event_operations
 retention:
   starts_at: event_end
-  days: 90 # Chi la gia dinh bai tap, khong phai yeu cau phap ly
+  days: 90 # Practice assumption only, not a legal requirement
 on_expiry:
   primary_store: delete
   search_index: remove_related_records
@@ -192,92 +192,92 @@ verification:
   prevent_restored_data_from_becoming_active: true
 ```
 
-Chưa có chính sách nào hoàn thiện nếu không làm rõ điều kiện ngoại lệ, dữ liệu ở bản sao lưu và quy trình xử lý lỗi. Mục `owner` chỉ người chịu trách nhiệm ra quyết định và theo dõi vận hành; nó không thể thay thế phê duyệt về pháp lý hoặc tuân thủ khi cần.
+No policy is complete without clarifying exception conditions, backup data, and error-handling workflows. The `owner` field denotes operational decision and tracking responsibility; it cannot replace legal or compliance sign-off when required.
 
-### Minh họa một yêu cầu từ chủ thể dữ liệu
+### Illustrating a Data Subject Request
 
-Người tham dự gửi yêu cầu: “Tôi không còn tham gia, hãy xóa thông tin đăng ký của tôi”. Quy trình thực hành:
+An attendee submits a request: "I am no longer attending, please delete my registration info." Practical workflow:
 
-1. Ghi nhận yêu cầu theo kênh công bố, cấp mã theo dõi và xác minh danh tính ở mức phù hợp mà không thu thêm dữ liệu quá mức.
-2. Tìm những dữ liệu liên quan trong hệ thống đăng ký, hệ thống gửi thư, tệp xuất và các nơi đã xác định trong bản đồ luồng.
-3. Xác định phạm vi có thể xóa và những dữ liệu phải hoặc có thể tiếp tục giữ theo căn cứ hợp lệ; chuyển trường hợp chưa rõ cho người phụ trách.
-4. Thực hiện thao tác tương ứng, gửi chỉ dẫn đến bên nhận khi cần, theo dõi tác vụ xóa bất đồng bộ và ngăn tái tạo bản ghi từ bản sao cũ.
-5. Phản hồi trong thời hạn theo quy định áp dụng, mô tả rõ đã thực hiện gì và bất kỳ giới hạn hợp lệ nào; lưu tối thiểu bằng chứng để chứng minh đã xử lý yêu cầu.
+1. Log the request through the published channel, issue a tracking ID, and verify identity appropriately without over-collecting extra data.
+2. Locate linked data across the registration system, mailing system, exports, and places identified in the data-flow map.
+3. Determine deletable scope vs. data that must or may be retained under valid grounds; escalate unclear cases to the accountable owner.
+4. Execute corresponding actions, instruct recipients when required, track async deletion jobs, and prevent resurrecting records from old copies.
+5. Respond within timelines under applicable regulations, clearly describing actions taken and valid limits; retain minimal evidence proving request resolution.
 
-Điểm học quan trọng: **yêu cầu xóa là một quy trình xuyên hệ thống**, không đơn thuần là câu lệnh `DELETE` trong một bảng.
+Key learning point: **a deletion request is a cross-system workflow**, not simply a `DELETE` statement on one table.
 
-## 5. Khung đánh giá tác động quyền riêng tư thực hành
+## 5. Practical Privacy Impact Assessment Framework
 
-Khi một chức năng mới được đề xuất, dùng bảy câu hỏi dưới đây trước khi phê duyệt thiết kế:
+When a new feature is proposed, walk through these seven questions before approving the design:
 
-| Câu hỏi | Bằng chứng nên thu thập | Dấu hiệu cần rà soát sâu |
+| Question | Evidence to collect | Signal requiring deep review |
 | --- | --- | --- |
-| **1. Đang xử lý gì, vì sao?** | Mô tả chức năng, danh mục dữ liệu, mục đích và căn cứ cần xác minh | Mục đích mơ hồ, tái sử dụng ngoài dự kiến |
-| **2. Ai có thể bị ảnh hưởng?** | Nhóm người dùng, bối cảnh, khả năng có dữ liệu nhạy cảm | Người dễ bị tổn thương, quy mô lớn, hệ quả nghiêm trọng |
-| **3. Cần thiết và tương xứng không?** | Phương án dùng ít dữ liệu hơn, lý do chọn thiết kế | Thu thập thêm chỉ vì “có thể hữu ích” |
-| **4. Dữ liệu đi đâu và ai tiếp cận?** | Sơ đồ luồng, bên nhận, phân quyền, hợp đồng | SDK không rõ đích, xuất file thủ công, chuyển giao chưa xác minh |
-| **5. Cá nhân biết và kiểm soát được gì?** | Thông báo, lựa chọn phù hợp, quy trình quyền chủ thể | Không biết đang bị theo dõi, không có kênh yêu cầu |
-| **6. Rủi ro và biện pháp là gì?** | Kịch bản rủi ro, khả năng, tác động, kiểm soát dự kiến | Tái nhận dạng, lộ dữ liệu, suy luận gây bất lợi, xử lý vượt mục đích |
-| **7. Ai quyết định và theo dõi?** | Người phụ trách, rủi ro còn lại, ngày rà soát, kế hoạch kiểm thử | Không ai sở hữu quyết định hoặc kiểm soát chưa được kiểm chứng |
+| **1. What is processed, and why?** | Feature description, data inventory, purpose, and bases to verify | Vague purpose, unexpected reuse |
+| **2. Who might be affected?** | User cohorts, context, potential sensitive data | Vulnerable groups, large scale, severe consequences |
+| **3. Is it necessary and proportionate?** | Lower-data alternatives, rationale for chosen design | Extra collection just because "it might be useful" |
+| **4. Where does data go and who accesses it?** | Flow diagram, recipients, access controls, contracts | SDKs with unclear destinations, manual file exports, unverified transfers |
+| **5. What do individuals know and control?** | Notices, appropriate choices, subject rights workflow | Unaware of tracking, no request channel |
+| **6. What are the risks and controls?** | Risk scenarios, likelihood, impact, planned controls | Re-identification, data leaks, adverse inferences, out-of-purpose processing |
+| **7. Who decides and monitors?** | Owner, residual risk, review date, test plan | Nobody owns decisions or controls are untested |
 
-Có thể dùng thang **1–3** cho khả năng xảy ra và mức độ tác động đối với cá nhân, rồi tính điểm tham khảo `khả năng × tác động`. Đây chỉ là công cụ ưu tiên thảo luận; điểm thấp không tự chứng minh tuân thủ và điểm cao không tự quyết định hoạt động bị cấm. Cần nêu rõ giả định, đánh giá tác động thực tế lên người bị ảnh hưởng và xác định ai có quyền chấp nhận rủi ro theo quy trình tổ chức.
+A **1–3** scale can rate likelihood and impact severity on individuals, yielding a reference score `likelihood × impact`. This is purely a discussion-prioritization tool; low scores do not prove compliance and high scores do not automatically ban activities. Explicitly state assumptions, evaluate real impacts on affected people, and identify who holds authority to accept risk per organizational governance.
 
-Một bản đánh giá cần lưu cả **phương án không thu dữ liệu**, biện pháp đã chọn, bằng chứng kiểm thử và quyết định cuối cùng. Nếu xuất hiện mục đích xử lý mới, quy mô tăng mạnh, loại dữ liệu mới hoặc nhà cung cấp mới, đánh giá lại thay vì dùng nguyên kết luận cũ.
+An assessment should preserve **non-collection options**, chosen controls, test evidence, and final decisions. When new processing purposes, sharp scale increases, new data types, or new vendors emerge, re-assess instead of reusing stale conclusions.
 
-## 6. Áp dụng theo vai trò công việc
+## 6. Applying by Job Role
 
-| Vai trò | Ưu tiên đào sâu | Dấu hiệu đã thực hành được |
+| Role | Priority focus areas | Signs of practical mastery |
 | --- | --- | --- |
-| **Product / Business Analyst** | Mục đích, biểu mẫu tối thiểu, trải nghiệm minh bạch, quy trình quyền cá nhân | Mỗi yêu cầu tính năng có mục đích, loại dữ liệu, rủi ro và tiêu chí chấp nhận |
-| **Backend / Data Engineer** | Phân quyền, API contract, log, data lineage, retention job, hệ thống phụ | Theo dấu và xóa hoặc hạn chế xử lý đúng phạm vi trên các kho dữ liệu liên quan |
-| **Frontend / UX** | Thu thập tối thiểu, lựa chọn rõ ràng, mặc định bảo vệ, hỗ trợ quyền cá nhân | Không có trường hoặc tracking vượt nhu cầu; giao diện nói đúng cách dữ liệu được dùng |
-| **Security / SRE / Operations** | Least privilege, giám sát truy cập, cấu hình dịch vụ, backup, phát hiện và xử lý sự cố | Kiểm soát và kiểm thử được truy cập, xuất dữ liệu, khôi phục và xóa |
-| **Legal / Compliance / DPO hoặc đầu mối quyền riêng tư** | Luật áp dụng, căn cứ xử lý, vai trò của các bên, hợp đồng, DPIA và yêu cầu chủ thể | Quyết định được lập luận, ghi nhận và truyền đạt rõ để đội triển khai thực hiện |
-| **QA / Tester** | Test case về mặc định, phạm vi chia sẻ, quyền truy cập và xóa | Bắt được lỗi ngay khi dữ liệu vượt mục đích, còn sót hoặc xuất hiện ở nơi không dự kiến |
+| **Product / Business Analyst** | Purpose, minimal forms, transparent UX, individual rights workflows | Every feature spec includes purpose, data categories, risks, and acceptance criteria |
+| **Backend / Data Engineer** | Access control, API contracts, logs, data lineage, retention jobs, secondary stores | Can trace and delete or restrict processing accurately across relevant datastores |
+| **Frontend / UX** | Minimal collection, clear choices, privacy defaults, rights support | No unnecessary fields or tracking; UI accurately describes data usage |
+| **Security / SRE / Operations** | Least privilege, access monitoring, service configs, backups, incident detection/response | Controls and tests access, exports, restores, and deletions |
+| **Legal / Compliance / DPO or privacy lead** | Applicable laws, processing bases, party roles, contracts, DPIA, and subject requests | Decisions are reasoned, documented, and clearly communicated for engineering execution |
+| **QA / Tester** | Test cases for defaults, sharing scope, access rights, and deletion | Catches bugs whenever data exceeds purpose, lingers, or lands unexpectedly |
 
-Các vai trò này cần trao đổi với nhau. Một kỹ sư có thể triển khai cơ chế xóa chính xác nhưng không tự quyết định dữ liệu nào được phép xóa khi còn nghĩa vụ lưu giữ; người làm tuân thủ có thể xác định điều kiện nhưng cần người vận hành chứng minh hệ thống thực hiện được.
+These roles must collaborate. An engineer can implement precise deletion yet cannot unilaterally decide which data is eligible for deletion under retention duties; compliance can specify conditions yet needs operations to prove systems execute them.
 
-## 7. Những sai lầm nên nhận ra từ sớm
+## 7. Mistakes to Spot Early
 
-| Hiểu lầm | Điều cần ghi nhớ |
+| Misconception | What to remember |
 | --- | --- |
-| “Mã hóa là đủ để bảo vệ quyền riêng tư.” | Mã hóa hỗ trợ an toàn thông tin, nhưng không giải quyết mục đích sai, thu thập quá mức hay chia sẻ không phù hợp. |
-| “Đã có checkbox đồng ý thì dùng dữ liệu vào mọi mục đích.” | Phải xác định căn cứ và điều kiện áp dụng cho từng mục đích; cách xin ý kiến phải phù hợp với quy định liên quan. |
-| “Bỏ tên và email là dữ liệu đã ẩn danh.” | Mã thiết bị, định danh bút danh và dữ liệu kết hợp vẫn có thể cho phép nhận dạng. |
-| “Xóa tài khoản là dữ liệu biến mất ở tất cả hệ thống.” | Cần tính đến log, cache, công cụ phân tích, nhà cung cấp, backup và cơ chế khôi phục. |
-| “Đã ký hợp đồng thì bên nhận dùng dữ liệu thế nào cũng được.” | Cần kiểm tra mục đích, phạm vi, bảo mật, thời hạn và giám sát thực tế. |
-| “DPIA là tài liệu điền một lần trước khi phát hành.” | Đánh giá phải phản ánh xử lý thực tế và được cập nhật khi rủi ro hoặc thiết kế thay đổi. |
-| “Chỉ dữ liệu nhạy cảm mới cần bảo vệ.” | Dữ liệu liên hệ, lịch sử hoạt động và siêu dữ liệu vẫn có thể ảnh hưởng đáng kể đến cá nhân tùy ngữ cảnh. |
+| "Encryption is enough to protect privacy." | Encryption supports security, yet does not fix invalid purposes, over-collection, or improper sharing. |
+| "Having a consent checkbox allows using data for anything." | Determine bases and applicable conditions per purpose; consent collection must satisfy relevant regulations. |
+| "Stripping name and email anonymizes data." | Device IDs, pseudonymous identifiers, and combined data may still allow identification. |
+| "Deleting an account wipes data from all systems." | Account for logs, caches, analytics tools, vendors, backups, and restore mechanisms. |
+| "Once a contract is signed, the recipient can use data freely." | Verify purpose, scope, security, retention limits, and actual monitoring. |
+| "DPIA is a one-time pre-release form." | Assessments must reflect real processing and update when risks or designs change. |
+| "Only sensitive data needs protection." | Contact info, activity history, and metadata can still significantly impact individuals depending on context. |
 
-## 8. Tự đánh giá sau lộ trình
+## 8. Post-Roadmap Self-Assessment
 
-Chấm từng năng lực **0 = chưa làm được, 1 = làm được khi có hướng dẫn, 2 = tự làm và giải thích được**:
+Score each capability **0 = cannot do yet, 1 = can do with guidance, 2 = can do independently and explain**:
 
-| Năng lực | Minh chứng đạt mức 2 |
+| Capability | Evidence of Level 2 |
 | --- | --- |
-| Xác định mục đích, giảm thiểu | Tự loại bỏ được trường không cần, nêu hệ quả của mục đích phụ |
-| Kiểm kê luồng dữ liệu | Sơ đồ bao quát nơi lưu chính, log, bản sao và bên thứ ba |
-| Minh bạch và quyền cá nhân | Viết thông báo dễ hiểu, diễn tập yêu cầu với tình huống ngoại lệ |
-| Privacy by Design | Có yêu cầu mặc định, phân quyền và ca kiểm thử có thể thực thi |
-| Chia sẻ và nhà cung cấp | Lập ma trận bên nhận, mục đích, giới hạn và người phụ trách |
-| Lưu giữ và xóa | Có điều kiện hết hạn, quy trình xóa, giám sát lỗi và kiểm tra khôi phục |
-| Đánh giá tác động | Nhận diện nguy cơ đối với cá nhân và biện pháp giảm thiểu cụ thể |
-| Quản trị bằng chứng | Tập hợp hồ sơ, ghi nhận quyết định và việc còn phải xác minh |
+| Purpose definition & minimization | Independently removes unnecessary fields, explains secondary-purpose consequences |
+| Data-flow inventory | Diagram covers primary stores, logs, copies, and third parties |
+| Transparency and individual rights | Writes clear notices, rehearses requests including exception cases |
+| Privacy by Design | Produces enforceable defaults, access controls, and test cases |
+| Sharing and vendors | Builds matrix of recipients, purposes, limits, and owners |
+| Retention and deletion | Defines expiration conditions, deletion workflow, error monitoring, and restore checks |
+| Impact assessment | Identifies harms to individuals and concrete mitigations |
+| Evidence governance | Assembles dossier, documents decisions, and logs open verifications |
 
-Điểm tối đa **16**. Có thể đặt mục tiêu học tập **từ 12/16 trở lên**, đồng thời không còn lỗ hổng chưa được giải thích ở ba phần cốt lõi: **mục đích xử lý, quyền của chủ thể và phương án lưu giữ/xóa**. Đây là ngưỡng tự học tham khảo, không phải chứng chỉ hoặc tiêu chuẩn chứng minh tuân thủ.
+Maximum score **16**. Set a learning target of **12/16 or higher**, with zero unexplained gaps in the three core areas: **processing purpose, subject rights, and retention/deletion plan**. This is a self-study reference benchmark, not a certification or compliance standard.
 
-### Năm câu hỏi cuối khóa
+### Five Capstone Questions
 
-1. Một tính năng đang lưu ngày sinh dù chỉ cần xác nhận đăng ký. Bạn hỏi gì và đề xuất thay đổi nào?
-2. Đội marketing muốn dùng email đăng ký hội thảo để gửi thông tin sản phẩm. Vì sao cần đánh giá riêng mục đích và căn cứ xử lý?
-3. Khi người dùng yêu cầu xóa, ngoài database chính cần tìm ở những nơi nào?
-4. Nhà cung cấp gửi email thông báo cần nhận những dữ liệu nào và phải được ràng buộc/kiểm soát ra sao?
-5. Một SDK phân tích mới được thêm vào ứng dụng. Những thay đổi nào khiến bạn phải cập nhật bản đồ dữ liệu, thông báo hoặc đánh giá tác động?
+1. A feature stores date of birth even though it only needs to confirm registration. What do you ask and what change do you propose?
+2. Marketing wants to use conference registration emails to send product promotions. Why must purpose and processing basis be assessed separately?
+3. When a user requests deletion, where beyond the primary database must you look?
+4. Which data should a notification email provider receive, and how must it be bound/controlled?
+5. A new analytics SDK is added to the app. Which changes compel updating your data map, notice, or impact assessment?
 
-**Gợi ý tự đối chiếu:** Câu 1 kiểm tra giảm thiểu; câu 2 kiểm tra giới hạn mục đích và căn cứ; câu 3 kiểm tra vòng đời; câu 4 kiểm tra chia sẻ; câu 5 kiểm tra *Privacy by Design* và giám sát thay đổi. Nếu chưa thể trả lời bằng bằng chứng của một hệ thống cụ thể, hãy quay lại tuần tương ứng và làm lại bài thực hành.
+**Self-check hints:** Question 1 tests minimization; Question 2 tests purpose limitation and basis; Question 3 tests lifecycle; Question 4 tests sharing; Question 5 tests *Privacy by Design* and change governance. If you cannot answer using evidence from a concrete system, revisit the corresponding week and redo the exercise.
 
-## 9. Bước tiếp theo sau khi hoàn thành
+## 9. Next Steps Upon Completion
 
-Chọn một quy trình thật trong phạm vi được phép, ví dụ đăng ký người dùng, tạo tài khoản nhân viên, tiếp nhận yêu cầu hỗ trợ hoặc xuất báo cáo vận hành. Áp dụng lại hồ sơ tám tuần vào quy trình này, **khử dữ liệu cá nhân khỏi tài liệu luyện tập** và chỉ sử dụng dữ liệu mô phỏng khi chia sẻ bài làm. Mời các nhóm sản phẩm, kỹ thuật, an toàn thông tin và phụ trách quyền riêng tư phản biện bản đồ dữ liệu, thời hạn lưu và rủi ro còn tồn đọng.
+Pick a real workflow within your authorized scope—such as user registration, employee onboarding, support ticket intake, or operational report exports. Re-apply the eight-week dossier to that workflow, **strip personal data from practice artifacts**, and use only synthetic data when sharing your work. Invite product, engineering, information security, and privacy leads to challenge your data map, retention periods, and remaining risks.
 
-Kết quả học tập có giá trị nhất là khả năng trả lời bằng **thiết kế và bằng chứng kiểm chứng được**: dữ liệu nào cần, vì sao được xử lý, ai được dùng, người có dữ liệu được thông tin và thực hiện quyền thế nào, khi nào xử lý kết thúc, và điều gì được cải thiện sau đánh giá tác động.
+The most valuable learning outcome is answering with **verifiable design and evidence**: what data is needed, why it is processed, who uses it, how individuals are informed and exercise rights, when processing ends, and what improved after impact assessment.

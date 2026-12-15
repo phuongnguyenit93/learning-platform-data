@@ -1,29 +1,29 @@
-# API xác minh chữ ký, issuer, audience và thời hạn
+# API Verification of Signature, Issuer, Audience, and Expiration
 
-## 1. Token hợp lệ phải đúng cả nguồn phát hành lẫn đích sử dụng
+## 1. A Valid Token Must Match Both Issuing Source and Intended Target
 
-Một API nhận được JWT không thể chỉ giải mã payload rồi đọc role. Caller có thể tự tạo một chuỗi có cấu trúc tương tự, dùng token từ realm khác, gửi ID token thay access token hoặc gửi một access token hợp lệ nhưng dành cho API khác.
+An API receiving a JWT cannot simply decode the payload and read roles. A caller could forge a similarly structured string, present a token from another realm, send an ID token instead of an access token, or send a valid access token intended for a different API.
 
-Với API tích hợp Keycloak, việc xác thực access token cần trả lời tối thiểu bốn câu hỏi:
+For an API integrating with Keycloak, access token validation must answer at least four questions:
 
-1. Token có chữ ký hợp lệ bằng khóa được tin cậy không?
-2. `iss` có đúng authorization server hoặc realm được chấp nhận không?
-3. `aud` có cho phép dùng token tại API này không?
-4. Token có nằm trong khoảng thời gian được chấp nhận không?
+1. Does the token carry a valid signature from a trusted key?
+2. Does `iss` match an accepted authorization server or realm?
+3. Does `aud` permit using the token at this API?
+4. Is the token within the accepted time window?
 
-Bốn nhóm kiểm tra phải đi cùng nhau. Chữ ký đúng không bù cho sai audience; audience đúng trong một token chưa được xác minh cũng không có giá trị bảo mật.
+All four check groups must go together. A valid signature does not compensate for a wrong audience; a matching audience inside an unverified token carries zero security value.
 
-Sau xác thực token, API vẫn phải kiểm tra quyền trên hành động và dữ liệu cụ thể. Một token hợp lệ chưa tự cấp quyền xóa mọi tài nguyên.
+After token validation, the API must still check permissions on specific actions and data. A valid token does not automatically grant permission to delete all resources.
 
-## 2. JWT có cấu trúc, nhưng giải mã chưa phải xác minh
+## 2. JWTs Have Structure, Yet Decoding Is Not Verification
 
-JWT ký thường có ba phần, ngăn bằng dấu chấm:
+A signed JWT typically has three dot-separated parts:
 
 ```text
 base64url(header).base64url(payload).base64url(signature)
 ```
 
-Ví dụ header:
+Example header:
 
 ```json
 {
@@ -33,7 +33,7 @@ Ví dụ header:
 }
 ```
 
-Ví dụ payload rút gọn:
+Example abbreviated payload:
 
 ```json
 {
@@ -52,17 +52,17 @@ Ví dụ payload rút gọn:
 }
 ```
 
-Các mốc thời gian chỉ để minh họa cấu trúc NumericDate, không phải token thực để kiểm thử hiện tại. Token thật phải được xác minh theo thời gian của máy chủ.
+Timestamps only illustrate the NumericDate structure, not real tokens for live testing. Real tokens must be verified against the server's clock.
 
-Trước khi xác minh, header và payload đều là dữ liệu do bên gửi cung cấp. Việc nhìn thấy `alg`, `iss` hoặc `roles` trong JSON chưa chứng minh chúng đáng tin.
+Before verification, both header and payload are sender-supplied data. Seeing `alg`, `iss`, or `roles` in JSON does not prove they are trustworthy.
 
-Chữ ký bảo vệ tính toàn vẹn và nguồn phát hành theo mô hình khóa được tin cậy. Nó không mã hóa nội dung JWT. Không đặt dữ liệu mà mọi người giữ token đều không được phép nhìn vào một JWT chỉ vì token có chữ ký.
+Signatures protect integrity and issuing origin under a trusted-key model. They do not encrypt JWT contents. Never place data that any token holder is forbidden to see inside a JWT solely because the token is signed.
 
-Nếu token có định dạng khác, như token opaque hoặc token mã hóa trong một thiết kế được hỗ trợ, API phải dùng cách xử lý đã thống nhất. Không cố tách mọi access token thành ba phần rồi bỏ qua kiểm tra khi không đọc được.
+If tokens use another format, such as opaque tokens or encrypted tokens in a supported design, the API must use an agreed processing method. Do not attempt to split every access token into three parts and skip checks when parsing fails.
 
-## 3. Xác định cấu hình tin cậy trước khi nhận request
+## 3. Defining Trust Configuration Before Accepting Requests
 
-API nên có một hợp đồng rõ ràng, ví dụ về mặt ý tưởng:
+An API should have an explicit contract, conceptually illustrated as:
 
 ```yaml
 trustedIssuer: https://sso.example.com/realms/company
@@ -73,131 +73,131 @@ requireExpiration: true
 clockToleranceSeconds: 30
 ```
 
-Đây là cấu hình minh họa, không phải tên tham số của một thư viện cụ thể. Thuật toán và độ lệch thời gian phải phù hợp với triển khai thực tế. Nếu Keycloak được cấu hình dùng thuật toán khác, cần thống nhất và kiểm chứng thay vì mở mọi thuật toán.
+This is an illustrative configuration, not exact parameter names of a specific library. Algorithms and clock tolerance must match the actual deployment. If Keycloak is configured to use another algorithm, align and verify explicitly rather than permitting all algorithms.
 
-Những dữ liệu không được lấy tùy ý từ request gồm:
+Data that must never be taken arbitrarily from requests includes:
 
-- Danh sách issuer được tin cậy.
-- URL tải khóa.
-- Audience mà API sẽ chấp nhận.
-- Danh sách thuật toán cho phép.
-- Quy tắc bỏ qua thời hạn hoặc chữ ký.
+- List of trusted issuers.
+- Key-fetching URLs.
+- Audiences the API will accept.
+- List of allowed algorithms.
+- Rules bypassing expiration or signature checks.
 
-Trong hệ thống nhiều realm, có thể chọn một cấu hình trong tập đã đăng ký dựa trên ngữ cảnh được kiểm soát. Không dùng `iss` do token khai để tự động tải metadata từ bất kỳ hostname nào trên Internet hoặc mạng nội bộ.
+In multi-realm systems, a configuration from a pre-registered set can be selected based on controlled context. Never use an unverified `iss` claimed by a token to automatically fetch metadata from arbitrary hostnames on the Internet or internal network.
 
-Nếu cùng một API nhận token từ nhiều issuer, cache khóa và ánh xạ danh tính phải giữ ngữ cảnh issuer. `kid` hoặc `sub` giống nhau ở hai realm không tự có cùng ý nghĩa.
+If the same API accepts tokens from multiple issuers, key caches and identity mappings must preserve issuer context. Identical `kid` or `sub` values across two realms do not automatically share the same meaning.
 
-## 4. Kiểm tra chữ ký bằng JWKS tin cậy
+## 4. Signature Verification Using Trusted JWKS
 
-Keycloak cung cấp metadata OIDC ở đường dẫn realm phù hợp:
+Keycloak publishes OIDC metadata at the appropriate realm path:
 
 ```http
 GET /realms/company/.well-known/openid-configuration HTTP/1.1
 Host: sso.example.com
 ```
 
-Metadata có `jwks_uri` để tải tập khóa công khai. Trong cấu trúc Keycloak thông thường, endpoint khóa có thể có dạng:
+Metadata includes `jwks_uri` to fetch the public key set. In typical Keycloak setups, the key endpoint looks like:
 
 ```text
 https://sso.example.com/realms/company/protocol/openid-connect/certs
 ```
 
-Hostname hoặc tiền tố đường dẫn có thể khác theo triển khai. Khám phá phải bắt đầu từ issuer đã tin cậy và metadata phải phù hợp với cấu hình đó.
+Hostnames or path prefixes may vary per deployment. Discovery must start from a trusted issuer, and metadata must match that configuration.
 
-Quy trình khái quát:
+High-level workflow:
 
 ```mermaid
 flowchart LR
-    T[Access token] --> H[Đọc header như dữ liệu chưa tin cậy]
-    H --> K[Chọn khóa từ JWKS của issuer đã tin cậy]
-    K --> A[Kiểm tra thuật toán và tính phù hợp của khóa]
-    A --> S[Xác minh chữ ký bằng thư viện]
-    S --> C[Kiểm tra issuer, audience, thời gian và loại token]
-    C --> P[Principal đã xác thực]
+    T[Access token] --> H[Read header as untrusted data]
+    H --> K[Select key from trusted issuer JWKS]
+    K --> A[Verify algorithm and key suitability]
+    A --> S[Verify signature via library]
+    S --> C[Validate issuer, audience, timing, and token type]
+    C --> P[Authenticated principal]
 ```
 
-### `kid` chỉ là gợi ý chọn khóa
+### `kid` Is Only a Key-Lookup Hint
 
-`kid` giúp tìm khóa trong tập khóa được tin cậy. Nó không cấp quyền tải một khóa tùy ý, không làm khóa đó đáng tin chỉ vì trùng tên và không được dùng như đường dẫn file.
+`kid` helps locate a key within a trusted key set. It does not authorize fetching an arbitrary key, does not make a key trustworthy merely by matching a name, and must never be used as a file path.
 
-Không tin một `jku`, `x5u` hoặc địa chỉ khóa khác do token tự khai nếu chúng nằm ngoài hợp đồng tin cậy. Không để thư viện tự mở rộng nguồn khóa mà chưa kiểm soát.
+Do not trust a `jku`, `x5u`, or other key address self-declared by a token if outside the trust contract. Do not allow a library to dynamically expand key sources without explicit control.
 
-Nếu không xác định được khóa phù hợp theo cấu hình, không bỏ qua chữ ký. Thư viện cần xử lý việc chọn khóa và kiểm tra tương thích giữa thuật toán, loại khóa và mục đích sử dụng khóa.
+If no suitable key is found per configuration, do not skip signature verification. The library should handle key selection and compatibility checks across algorithm, key type, and key usage.
 
-### Thuật toán phải nằm trong allowlist
+### Algorithms Must Be Allowlisted
 
-Không lấy `alg` của token làm quyết định duy nhất về cách xác minh. API phải giới hạn những thuật toán được chấp nhận và dùng đúng loại khóa.
+Do not treat the token's `alg` as the sole determinant of how verification runs. The API must restrict accepted algorithms and enforce matching key types.
 
-Không chấp nhận token không ký như một access token hợp lệ trong cấu hình yêu cầu chữ ký. Cũng không chuyển sang dùng khóa hoặc secret khác chỉ để một thuật toán do caller chọn có thể chạy.
+Never accept unsigned tokens as valid access tokens in a configuration requiring signatures. Nor fall back to a different key or secret simply so a caller-selected algorithm can execute.
 
-Dùng thư viện JWT/OIDC phù hợp, đã xử lý các quy tắc mật mã và lỗi định dạng. Không tự so sánh chuỗi chữ ký hoặc tự ghép lại dữ liệu bằng mã xử lý JSON thông thường.
+Use an appropriate JWT/OIDC library that handles cryptographic rules and formatting edge cases. Do not compare signature strings manually or reassemble payloads using generic JSON code.
 
-## 5. Xoay khóa và cache JWKS
+## 5. Key Rotation and JWKS Caching
 
-Xác minh cục bộ thường cần cache khóa để tránh gọi Keycloak cho mọi request. Cache phải hỗ trợ xoay khóa và có chính sách làm mới rõ ràng.
+Local verification typically requires caching keys to avoid calling Keycloak on every request. The cache must support key rotation and have a clear refresh policy.
 
-Một mô hình điển hình:
+A typical pattern:
 
-1. Dùng khóa phù hợp trong cache còn được chấp nhận.
-2. Khi gặp `kid` chưa biết, làm mới từ JWKS tin cậy theo giới hạn đã cấu hình.
-3. Kiểm tra lại một lần theo cơ chế của thư viện.
-4. Nếu vẫn không có khóa phù hợp hoặc xác minh thất bại, từ chối token.
+1. Use an acceptable matching key from the cache.
+2. Upon encountering an unknown `kid`, refresh from the trusted JWKS within configured limits.
+3. Retry verification once per the library's mechanism.
+4. If still no suitable key exists or verification fails, reject the token.
 
-Không tải JWKS không giới hạn cho từng token có `kid` ngẫu nhiên. Cần timeout, giới hạn tần suất hoặc cơ chế chống nhiều request cùng làm mới để tránh tạo tải ngoài ý muốn.
+Do not fetch JWKS without rate limits for every token bearing a random `kid`. Timeouts, rate limits, or single-flight refresh coordination are needed to prevent unintended load.
 
-Khi xoay khóa, authorization server có thể cần duy trì khóa công khai cũ đủ lâu để xác minh token chưa hết hạn, theo chính sách triển khai. Kiểm thử cả token được ký trước và sau lần xoay.
+During rotation, the authorization server may need to retain old public keys long enough to verify unexpired tokens, depending on deployment policy. Test tokens signed both before and after rotation.
 
-Nếu JWKS tạm thời không truy cập được, khóa cache còn hợp lệ có thể tiếp tục được dùng theo chính sách. Không biến lỗi mạng thành chấp nhận token không xác minh được, và cũng không giữ mọi khóa cache vô thời hạn mà không có quy trình quản lý.
+If JWKS is temporarily unreachable, valid cached keys may continue being used per policy. Never turn network errors into accepting unverified tokens, nor retain cached keys indefinitely without lifecycle management.
 
-Khóa cũ bị loại bỏ khẩn cấp có thể làm token còn hạn không xác minh được; đây là khác biệt giữa vận hành xoay khóa thông thường với ứng phó khi khóa bị nghi ngờ lộ. API cần hành vi đã được kiểm chứng cho cả hai tình huống.
+Emergency removal of an old key may render unexpired tokens unverifiable; this distinguishes routine key rotation from incident response when key compromise is suspected. The API needs verified behavior for both scenarios.
 
-## 6. `iss`: realm nào đã phát hành token?
+## 6. `iss`: Which Realm Issued the Token?
 
-Issuer của một realm có thể có dạng:
+A realm's issuer may look like:
 
 ```text
 https://sso.example.com/realms/company
 ```
 
-API phải kiểm tra issuer đúng theo cấu hình và quy tắc của thư viện. Không dùng phép kiểm tra chứa chuỗi như:
+The API must validate the issuer strictly per configuration and library rules. Never use substring checks such as:
 
 ```text
 iss contains "example.com"
 ```
 
-Một hostname có chứa chuỗi đó hoặc một realm khác trên cùng máy chủ không tự trở thành nguồn phát hành được tin cậy.
+A hostname containing that string or another realm on the same server does not automatically become a trusted issuing source.
 
-Sai issuer có thể xuất hiện khi:
+Issuer mismatches can arise when:
 
-- Dùng token của môi trường phát triển gọi API sản xuất.
-- Dùng realm khác trên cùng Keycloak.
-- Cấu hình URL công khai không nhất quán sau reverse proxy.
-- Nhầm URL nội bộ của node với issuer mà token thật sự sử dụng.
+- Calling a production API with a development environment token.
+- Using another realm on the same Keycloak server.
+- Public URL configuration is inconsistent behind a reverse proxy.
+- Confusing an internal node URL with the issuer the token actually uses.
 
-Không tắt issuer validation để sửa một cấu hình hostname chưa đúng. Cần thống nhất issuer được công bố, metadata và cấu hình các thành phần nhận token.
+Do not disable issuer validation to paper over a misconfigured hostname. Align the published issuer, metadata, and token-receiving component configurations.
 
-Với nhiều issuer hợp lệ, mỗi issuer phải có cấu hình khóa và quy tắc ánh xạ được kiểm soát. Không chỉ kiểm tra chữ ký bằng một kho khóa chung rồi bỏ qua nguồn phát hành.
+With multiple valid issuers, each issuer must have controlled key configurations and mapping rules. Never verify signatures against a shared key pool while ignoring the issuing source.
 
-## 7. `aud`: API nào được dùng token này?
+## 7. `aud`: Which API Is Permitted to Use This Token?
 
-Audience xác định đích mà token được phát hành để sử dụng. Một token hợp lệ cho `profile-api` không tự có giá trị tại `invoice-api`, dù cùng issuer và cùng người dùng.
+Audience identifies the target for which the token was issued. A valid token for `profile-api` is not automatically valid at `invoice-api`, even with the same issuer and user.
 
-`aud` có thể là một chuỗi hoặc một danh sách theo hợp đồng token. API cần kiểm tra có đúng audience được chấp nhận, bằng phép so khớp chính xác phù hợp với thư viện.
+`aud` may be a single string or a list per the token contract. The API must verify the exact accepted audience using exact matching per the library.
 
 ```text
-API mong đợi: invoice-api
+Expected API: invoice-api
 
-Token aud = [invoice-api]               -> đáp ứng kiểm tra audience
-Token aud = [profile-api, invoice-api]  -> có thể đáp ứng theo hợp đồng
-Token aud = [profile-api]               -> không đáp ứng
-Token không có aud cần thiết           -> không đáp ứng
+Token aud = [invoice-api]               -> passes audience check
+Token aud = [profile-api, invoice-api]  -> may pass per contract
+Token aud = [profile-api]               -> fails
+Token missing required aud              -> fails
 ```
 
-Không kiểm tra tiền tố hoặc chuỗi con. `invoice-api-admin` không tự bằng `invoice-api`.
+Do not perform prefix or substring matching. `invoice-api-admin` does not equal `invoice-api`.
 
-### `azp` không thay `aud`
+### `azp` Does Not Replace `aud`
 
-Một token có thể có:
+A token might contain:
 
 ```json
 {
@@ -206,72 +206,72 @@ Một token có thể có:
 }
 ```
 
-`azp` giúp nhận diện authorized party trong định dạng token này; nó không có cùng vai trò với đích nhận của token. API không nên dùng điều kiện `azp=portal-web` để bỏ qua việc thiếu audience của chính nó.
+`azp` identifies the authorized party in this token format; it does not serve the same role as the token's target recipient. An API should not use `azp=portal-web` to waive the absence of its own audience.
 
-Nếu chính sách còn giới hạn những client nào được phép gọi, đó là một kiểm tra bổ sung theo hợp đồng đã thống nhất. Nó không thay thế audience validation.
+If policy further restricts which clients may call the API, that is an additional check per the agreed contract. It does not replace audience validation.
 
-### Cấu hình audience tại Keycloak
+### Configuring Audience in Keycloak
 
-Không giả định client ID đã xin token luôn tự xuất hiện dưới dạng audience của API mong muốn. Audience phụ thuộc mapper, client scope, role và cấu hình liên quan.
+Do not assume the client ID that requested the token automatically appears as the desired API audience. Audience depends on mappers, client scopes, roles, and related configuration.
 
-Có thể cần cấu hình audience mapper hoặc cơ chế tương ứng để token có đích nhận `invoice-api`. Nếu dùng client scope tùy chọn, phải kiểm tra luồng yêu cầu scope và token thực tế.
+An audience mapper or equivalent mechanism may be needed so the token carries the `invoice-api` target. If using optional client scopes, verify the scope-request flow and actual resulting tokens.
 
-Không giải quyết lỗi thiếu audience bằng cách để API chấp nhận mọi token trong realm. Cũng không thêm hàng loạt audience không cần thiết chỉ để mọi tích hợp đều gọi được mọi API.
+Do not resolve missing-audience errors by letting the API accept every token in the realm. Nor add a laundry list of unnecessary audiences just so every integration can call every API.
 
-## 8. `exp`, `nbf`, `iat` và đồng hồ máy chủ
+## 8. `exp`, `nbf`, `iat`, and the Server Clock
 
-Các claim thời gian JWT thường dùng NumericDate: số giây kể từ Unix epoch theo UTC.
+JWT time claims typically use NumericDate: seconds since the Unix epoch in UTC.
 
-| Claim | Ý nghĩa | Điều API cần làm |
+| Claim | Meaning | What the API Must Do |
 | --- | --- | --- |
-| `exp` | Thời điểm token hết hạn | Từ chối khi vượt giới hạn được chấp nhận; hợp đồng access token nên yêu cầu claim này |
-| `nbf` | Thời điểm token bắt đầu được dùng | Nếu có, chưa được chấp nhận trước thời điểm này ngoài dung sai đã chọn |
-| `iat` | Thời điểm token được phát hành | Kiểm tra theo profile hoặc chính sách; không tự thay cho `exp` |
+| `exp` | Time when token expires | Reject once past accepted limits; the access token contract should require this claim |
+| `nbf` | Time when token becomes usable | If present, reject before this time beyond chosen tolerance |
+| `iat` | Time when token was issued | Validate per profile or policy; does not replace `exp` |
 
-JWT nói chung không bắt buộc mọi claim trong mọi trường hợp. API phải đặt rõ yêu cầu của profile token nó chấp nhận, ví dụ yêu cầu `exp` và từ chối token thiếu nó.
+JWT specifications generally do not mandate every claim in every case. The API must explicitly enforce requirements of its accepted token profile, such as requiring `exp` and rejecting tokens missing it.
 
-Không lấy `iat + một khoảng tự đoán` để thay thế một `exp` bị thiếu mà hợp đồng không cho phép. Nếu có giới hạn tuổi token riêng, đó là chính sách bổ sung cần được cấu hình rõ.
+Do not compute `iat + an assumed interval` to substitute for a missing `exp` forbidden by the contract. If a separate maximum token age exists, that is an additional policy that must be configured explicitly.
 
-### Clock tolerance phải nhỏ và có lý do
+### Clock Tolerance Must Be Small and Justified
 
-Hai máy chủ có thể lệch đồng hồ. Một dung sai nhỏ giúp tránh lỗi biên không cần thiết, nhưng cũng làm rộng khoảng chấp nhận token.
+Two servers may experience clock skew. A small tolerance avoids unnecessary boundary failures, while also widening the token acceptance window.
 
-Về mặt khái niệm, với dung sai `L`:
+Conceptually, with tolerance `L`:
 
 ```text
-Token chưa quá hạn nếu thời điểm hiện tại vẫn trước exp + L
-Token không quá sớm nếu thời điểm hiện tại + L đạt nbf
+Token is not expired if current time is still before exp + L
+Token is not premature if current time + L reaches nbf
 ```
 
-Thư viện có thể quy định cách xử lý biên cụ thể; cần dùng nhất quán và kiểm thử. Ví dụ dung sai 30 giây không phải yêu cầu bắt buộc hay giá trị phù hợp với mọi hệ thống.
+Libraries may define exact boundary comparison rules; apply consistently and test. An example 30-second tolerance is neither a mandatory requirement nor suitable for every system.
 
-Không đặt dung sai hàng giờ để che lỗi NTP hoặc nhầm mili giây với giây. Đồng bộ thời gian trên các node API, Keycloak và hạ tầng liên quan.
+Do not configure hours of tolerance to mask broken NTP or confuse milliseconds with seconds. Synchronize clocks across API nodes, Keycloak, and related infrastructure.
 
-Không dùng giờ do trình duyệt hoặc thiết bị caller báo để quyết định token có hết hạn hay không. Cũng không so sánh chuỗi giờ địa phương theo múi giờ của giao diện.
+Never use browser- or caller-device-reported time to decide whether a token has expired. Nor compare local time strings formatted in a UI timezone.
 
-`iat` không chứng minh người dùng vừa nhập mật khẩu. Nếu nghiệp vụ yêu cầu xác thực mới, cần cơ chế OIDC và dữ liệu phù hợp như ngữ cảnh hoặc thời điểm xác thực đã được xác minh theo thiết kế.
+`iat` does not prove the user just entered a password. If business logic requires fresh authentication, use appropriate OIDC mechanisms and data such as verified authentication context or authentication time per the design.
 
-## 9. Ngăn dùng nhầm loại token
+## 9. Preventing Token Type Confusion
 
-Cùng một issuer có thể phát hành nhiều loại token với mục đích khác nhau. API cần chấp nhận đúng access token theo profile tích hợp.
+The same issuer may mint multiple token types for different purposes. The API must accept strictly the right access token per the integration profile.
 
-| Bằng chứng | Mục đích chính | Có dùng thay access token API không? |
+| Artifact | Primary Purpose | Usable as API Access Token? |
 | --- | --- | --- |
-| Authorization code | Đổi lấy token trong giao dịch đăng nhập | Không |
-| ID token | Truyền kết quả xác thực cho OIDC client | Không |
-| Refresh token | Xin access token mới theo quyền được cấp | Không |
-| Access token phù hợp | Truy cập resource server | Có, sau khi xác minh và kiểm tra quyền |
-| Logout token | Thông điệp logout theo giao thức | Không |
+| Authorization code | Exchanged for tokens during login transaction | No |
+| ID token | Conveys authentication result to an OIDC client | No |
+| Refresh token | Obtains new access tokens per granted authorization | No |
+| Matching access token | Accesses a resource server | Yes, after verification and authorization checks |
+| Logout token | Protocol logout message | No |
 
-Header `typ=JWT` chỉ mô tả dạng token, không tự chứng minh đây là access token dành cho API. Những giá trị type hoặc claim phân loại có thể phụ thuộc phiên bản và cấu hình; không yêu cầu một giá trị cụ thể mà chưa đối chiếu token profile.
+A `typ=JWT` header merely describes the token encoding, not proof that it is an API access token. Type values or classifying claims may depend on version and configuration; do not require a specific value without checking the token profile.
 
-Cách phòng vệ gồm tách rõ luồng, kiểm tra issuer, audience, loại token theo thư viện và profile, đồng thời kiểm tra các claim bắt buộc. Không chấp nhận một token chỉ vì chữ ký đúng và có `sub`.
+Defenses include separating flows, checking issuer, audience, token type per library and profile, and verifying mandatory claims. Never accept a token solely because its signature is valid and `sub` is present.
 
-Nếu một ứng dụng vừa là OIDC client vừa cung cấp API, vẫn phải tách xử lý ID token của callback khỏi xác thực access token của endpoint nghiệp vụ.
+If an application acts as both an OIDC client and an API provider, still separate callback ID token processing from business endpoint access token validation.
 
-## 10. Mẫu quy trình xác thực tại API
+## 10. Pattern for API Validation Flow
 
-Mã giả sau thể hiện trách nhiệm, không phải API của một thư viện cụ thể:
+The pseudocode below expresses responsibilities, not a specific library's API:
 
 ```text
 function authenticateRequest(request):
@@ -300,7 +300,7 @@ function authenticateRequest(request):
     )
 ```
 
-Sau bước này, endpoint tiếp tục phân quyền:
+After this step, the endpoint proceeds to authorization:
 
 ```text
 identity = authenticateRequest(request)
@@ -309,45 +309,45 @@ require identity is allowed to perform required action on resource
 perform operation
 ```
 
-Không xây principal từ claim chưa xác minh rồi chỉ đặt một cờ “sẽ kiểm tra chữ ký sau”. Không để một nhánh xử lý exception trả lại token đã giải mã như danh tính hợp lệ.
+Do not build a principal from unverified claims and merely set a flag "verify signature later." Never let an exception branch return a decoded token as a valid identity.
 
-Thư viện và middleware cần được cấu hình để thực hiện đủ các kiểm tra, thay vì giả định một lệnh tên `verify` luôn tự bật issuer và audience validation theo ý muốn.
+Libraries and middleware must be configured to perform full validation rather than assuming a function named `verify` automatically enables desired issuer and audience checks.
 
-## 11. Xác thực token không phải đánh giá quyền mới nhất
+## 11. Token Validation Is Not Real-Time Permission Evaluation
 
-Xác minh JWT cục bộ trả lời rằng token hợp lệ theo chữ ký, claim và thời hạn được kiểm tra. Nó không tự hỏi Keycloak ở mỗi request rằng người dùng vừa bị khóa, role vừa bị xóa hay phiên vừa bị logout hay chưa.
+Local JWT verification answers whether the token is valid according to the checked signature, claims, and timestamps. It does not ask Keycloak on every request whether the user was just locked, a role was just removed, or the session was just logged out.
 
-Ví dụ:
+Example:
 
 ```text
-10:00 -> Access token được cấp, exp ở 10:05
-10:01 -> Quản trị viên thay đổi quyền người dùng
-10:02 -> API nhận lại token đã cấp lúc 10:00
+10:00 -> Access token issued, exp at 10:05
+10:01 -> Administrator changes user permissions
+10:02 -> API receives the token issued at 10:00 again
 ```
 
-Nếu API chỉ xác minh token cục bộ, các claim có thể vẫn phản ánh thời điểm 10:00. Hiệu lực thực tế phụ thuộc cơ chế thu hồi, not-before, kiểm tra bổ sung và thiết kế của bên nhận token.
+If the API only validates tokens locally, claims may still reflect 10:00. Effective validity depends on revocation mechanisms, not-before policies, supplementary checks, and the receiver's design.
 
-Cần xác định mức trễ chấp nhận được và biện pháp phù hợp, chẳng hạn thời hạn token, đánh giá quyền trực tuyến, introspection hoặc kiểm tra trạng thái nghiệp vụ. Không mô tả introspection như một bảo đảm tự động rằng mọi policy nghiệp vụ được đánh giá lại.
+Define acceptable latency and appropriate measures, such as short token lifetimes, online permission evaluation, introspection, or business-state checks. Do not portray introspection as an automatic guarantee that all business policies are re-evaluated.
 
-Đồng thời, token bearer hợp lệ có thể bị sử dụng bởi người đã lấy được token. Chữ ký không chứng minh người đang gửi request là người duy nhất từng sở hữu token. Bảo vệ kênh HTTPS, lưu trữ và logging vẫn cần thiết.
+At the same time, a valid bearer token can be used by anyone who obtains it. A signature does not prove the request sender is the sole party who ever held the token. HTTPS transport, storage protection, and logging hygiene remain necessary.
 
-## 12. Introspection và những token không xác minh JWT cục bộ
+## 12. Introspection and Non-Local-JWT Tokens
 
-Nếu hợp đồng dùng introspection, API gọi endpoint tin cậy của authorization server bằng cơ chế xác thực được cấu hình. Không nhận một JSON `active=true` do caller gửi rồi coi đó là phản hồi của Keycloak.
+If the contract uses introspection, the API calls the authorization server's trusted endpoint using configured authentication. Never accept a caller-sent `active=true` JSON payload and treat it as Keycloak's response.
 
-Cần kiểm tra trạng thái token và các thông tin cần thiết theo hợp đồng, gồm đích sử dụng, thời hạn, chủ thể và quyền liên quan. `active=true` không tự cấp mọi scope, role hoặc quyền trên mọi resource.
+Verify token status and required details per contract, including target usage, expiration, subject, and associated permissions. `active=true` does not automatically grant all scopes, roles, or access across every resource.
 
-Nếu endpoint hoặc profile không cung cấp thông tin cần thiết cho một quyết định, phải giải quyết trong thiết kế tích hợp; không tự bỏ yêu cầu audience hoặc ranh giới tài nguyên.
+If the endpoint or profile lacks information required for a decision, resolve that in the integration design; do not drop audience checks or resource boundaries.
 
-Không dùng introspection làm nhánh dự phòng tùy tiện để một JWT đã sai chữ ký vẫn được chấp nhận bằng quy tắc dễ dãi hơn. Mỗi loại token và cách xác thực phải có hợp đồng rõ ràng.
+Do not use introspection as an ad-hoc fallback so a JWT with an invalid signature can still pass under looser rules. Each token type and validation path must have an explicit contract.
 
-Lỗi mạng khi cần một kết quả mới không được tự chuyển thành cho phép. Nếu có cache kết quả introspection, thời hạn và điều kiện sử dụng cache phải phù hợp với yêu cầu thu hồi.
+Network errors when a fresh result is needed must never automatically convert into allowance. If introspection results are cached, cache lifetimes and usage conditions must align with revocation requirements.
 
-## 13. Phản hồi lỗi và thông tin quan sát
+## 13. Error Responses and Observability
 
-Các lỗi thiếu hoặc không hợp lệ về thông tin xác thực thường dẫn tới `401`; một danh tính hợp lệ nhưng không đủ quyền thường dẫn tới `403`, theo hợp đồng API và cơ chế xác thực đang dùng.
+Missing or invalid authentication credentials typically lead to `401`; a valid identity lacking permissions typically leads to `403`, per the API contract and authentication mechanism in use.
 
-Không trả chi tiết khóa, token hoặc toàn bộ claim trong phản hồi lỗi. Có thể ghi lý do nội bộ như:
+Do not return key details, tokens, or full claims in error responses. Internal reason codes may be logged, such as:
 
 ```text
 signature_validation_failed
@@ -358,35 +358,35 @@ token_not_yet_valid
 required_claim_missing
 ```
 
-Log nên có mã liên kết request và thông tin chẩn đoán tối thiểu đã được giới hạn. Không ghi raw token, Authorization header hoặc dữ liệu người dùng không cần thiết.
+Logs should include request correlation IDs and constrained diagnostic context. Do not log raw tokens, Authorization headers, or unnecessary user data.
 
-Các giá trị lấy từ token chưa xác minh vẫn là dữ liệu không tin cậy, kể cả khi dùng để ghi log. Tránh biến chúng thành danh tính đã xác thực trong báo cáo hoặc cho phép chèn nội dung tùy ý vào log.
+Values read from an unverified token remain untrusted data, even when logging. Avoid turning them into authenticated identities in reports or enabling arbitrary log injection.
 
-Không nhận token trong query string để tiện gọi API nếu hợp đồng không thiết kế cách đó. URL dễ xuất hiện trong lịch sử, access log và công cụ theo dõi. Dùng cơ chế truyền bearer token phù hợp qua HTTPS.
+Do not accept tokens in query strings for API convenience unless explicitly designed into the contract. URLs readily appear in browser history, access logs, and monitoring tools. Use proper bearer token transmission over HTTPS.
 
-## 14. Ma trận kiểm thử xác thực access token
+## 14. Access Token Validation Testing Matrix
 
-| Ca thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Token hợp lệ đúng issuer, audience và thời gian | Vượt qua xác thực, tiếp tục phân quyền |
-| Sửa một claim nhưng giữ chữ ký cũ | Bị từ chối |
-| Token không ký hoặc thuật toán ngoài allowlist | Bị từ chối |
-| Khóa của issuer khác nhưng có `kid` trùng | Không được tin chỉ vì trùng `kid` |
-| `kid` chưa biết, JWKS làm mới vẫn không có khóa | Bị từ chối |
-| Khóa xoay thông thường | Token trước và sau xoay được xử lý đúng chính sách |
-| Token của realm hoặc môi trường khác | Bị từ chối nếu ngoài cấu hình tin cậy |
-| Token đúng chữ ký nhưng audience chỉ có API khác | Bị từ chối |
-| `azp` đúng nhưng thiếu audience API | Bị từ chối |
-| Audience dạng danh sách chứa đúng API | Được xử lý theo hợp đồng đã chọn |
-| Token hết hạn, trước `nbf` hoặc thiếu `exp` bắt buộc | Bị từ chối theo quy tắc thời gian |
-| Đồng hồ lệch quanh biên dung sai | Kết quả đúng và nhất quán giữa các node |
-| ID token, refresh token hoặc logout token gửi vào API | Không được chấp nhận như access token |
-| JWT lỗi định dạng hoặc kích thước vượt giới hạn | Bị từ chối có kiểm soát |
-| JWKS hoặc introspection không sẵn sàng | Không bỏ kiểm tra; cache chỉ được dùng theo chính sách |
-| Token xác thực hợp lệ nhưng thiếu quyền nghiệp vụ | Không được thực hiện hành động ngoài quyền |
+| Valid token with right issuer, audience, and timing | Passes validation, proceeds to authorization |
+| Modified claim retaining old signature | Rejected |
+| Unsigned token or algorithm outside allowlist | Rejected |
+| Key from another issuer sharing the same `kid` | Not trusted merely because `kid` matches |
+| Unknown `kid`, refreshed JWKS still lacks key | Rejected |
+| Routine key rotation | Pre- and post-rotation tokens handled per policy |
+| Token from another realm or environment | Rejected if outside trusted configuration |
+| Valid signature but audience lists only another API | Rejected |
+| Correct `azp` but missing API audience | Rejected |
+| List-form audience containing exact API | Handled per chosen contract |
+| Expired token, before `nbf`, or missing mandatory `exp` | Rejected per time rules |
+| Clock skew near tolerance boundary | Correct and consistent results across nodes |
+| ID token, refresh token, or logout token sent to API | Not accepted as an access token |
+| Malformed JWT or oversized token | Rejected cleanly |
+| JWKS or introspection unavailable | Does not bypass checks; cache used only per policy |
+| Valid authenticated token lacking business permission | Disallowed from performing unauthorized actions |
 
-Dùng token và khóa kiểm thử phù hợp cho các ca mật mã, cùng issuer thử nghiệm đã kiểm soát. Không sửa một token rồi đổi cấu hình sản xuất để nó được chấp nhận.
+Use appropriate test tokens and keys for cryptographic cases along with a controlled test issuer. Never modify a token and alter production configuration just to make it pass.
 
-Khi thay mapper, client scope, audience, thuật toán ký, hostname hoặc cấu hình proxy của Keycloak, chạy lại các ca liên quan. Những thay đổi này có thể ảnh hưởng trực tiếp tới hợp đồng giữa bên phát hành và API.
+Whenever changing Keycloak mappers, client scopes, audiences, signing algorithms, hostnames, or proxy configurations, re-run relevant tests. Such changes can directly impact the contract between issuer and API.
 
-Một API xác thực đúng không chỉ chứng minh token có chữ ký. Nó chứng minh token đến từ nguồn được tin cậy, được phát hành để sử dụng tại chính API đó, còn trong khoảng thời gian cho phép và thuộc đúng loại bằng chứng mà endpoint chấp nhận. Chỉ sau bước đó, claim mới trở thành đầu vào đáng tin cho phân quyền.
+A properly validating API proves more than that a token carries a signature. It proves the token came from a trusted source, was issued for use at that exact API, remains within its permitted time window, and is the exact credential type accepted by the endpoint. Only after that step do claims become trustworthy inputs for authorization.

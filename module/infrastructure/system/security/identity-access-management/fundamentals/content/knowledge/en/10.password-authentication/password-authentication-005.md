@@ -1,14 +1,14 @@
 # Password salt
 
-Trong xác thực bằng mật khẩu, **salt** là dữ liệu được đưa vào hàm băm mật khẩu để mỗi bản ghi thông tin xác thực có một phép tính riêng. Salt thường được sinh ngẫu nhiên khi tạo bản ghi và lưu cùng kết quả băm. Hai người chọn cùng mật khẩu vẫn có thể có hai kết quả băm khác nhau nhờ hai salt khác nhau.
+In password-based authentication, a **salt** is data fed into the password hashing function so that each credential record has its own distinct computation. The salt is typically generated randomly when the record is created and stored alongside the hash output. Two people choosing the same password can still have two different hash outputs thanks to two different salts.
 
-Trong nền tảng IAM, salt thuộc lớp bảo vệ thông tin xác thực được lưu trữ. Nó hỗ trợ bảo vệ tài khoản khi dữ liệu bị đánh cắp, nhưng quyết định cấp quyền vẫn thuộc RBAC, ABAC hoặc chính sách truy cập. Xác minh mật khẩu thành công cũng chưa đồng nghĩa đã hoàn thành MFA hay được phép thực hiện mọi hành động.
+In an IAM platform, salt belongs to the storage protection layer for credentials. It helps protect accounts when data is stolen, yet authorization decisions still belong to RBAC, ABAC, or access policies. Successful password verification also does not mean MFA is complete or that all actions are permitted.
 
-Sau bài này, người học có thể giải thích tác dụng của salt, nhận ra cách dùng salt sai, mô tả dữ liệu cần lưu để xác minh mật khẩu và theo dõi vòng đời salt trong một dịch vụ đăng nhập Java.
+After this lesson, learners will be able to explain the effect of salt, recognize incorrect salt usage, describe the data needed to verify passwords, and trace the salt lifecycle in a Java sign-in service.
 
-## 1. Salt tham gia vào phép tính nào?
+## 1. Which Computation Does Salt Participate In?
 
-Mô hình khái niệm của một bản ghi mật khẩu là:
+The conceptual model of a password record is:
 
 ```text
 verifier = PasswordKDF(password, salt, parameters)
@@ -22,29 +22,29 @@ storedRecord = {
 }
 ```
 
-Trong đó:
+Where:
 
-- `password` là mật khẩu người dùng cung cấp, chỉ cần tồn tại trong phạm vi xử lý cần thiết.
-- `salt` là đầu vào riêng cho bản ghi đang được tạo.
-- `parameters` quy định chi phí tính toán của thuật toán, chẳng hạn bộ nhớ, số lượt xử lý hoặc số vòng lặp.
-- `verifier` là kết quả dùng để đối chiếu khi đăng nhập, không phải bản mã để giải mã lấy lại mật khẩu.
+- `password` is the user-supplied password, which only needs to exist within the necessary processing scope.
+- `salt` is a unique input for the record being created.
+- `parameters` specify the algorithm's computational cost, such as memory, number of passes, or iteration count.
+- `verifier` is the result used for comparison at sign-in, not ciphertext to be decrypted to recover the password.
 
-`PasswordKDF` ở đây chỉ hàm dẫn xuất dành cho mật khẩu hoặc hàm băm mật khẩu chuyên dụng. Nó không đại diện cho phép gọi `SHA-256` một lần. Khi triển khai mới, có thể dùng một thư viện hỗ trợ Argon2id và quản lý định dạng bản ghi; cần lựa chọn tham số theo hướng dẫn hiện hành và năng lực máy chủ. OWASP phân biệt rõ các hàm băm mật khẩu có chi phí với hàm băm nhanh dùng cho mục đích khác. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+`PasswordKDF` here denotes a password-specific key derivation function or dedicated password-hashing function. It does not stand for calling `SHA-256` once. For new implementations, a library supporting Argon2id and managing record formats may be used; parameters must be selected according to current guidance and server capacity. OWASP clearly distinguishes costly password-hashing functions from fast hash functions used for other purposes. [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 
-Công thức `H(password || salt)` đôi khi được dùng để minh họa vai trò của salt. Công thức đó không phải hướng dẫn tự thiết kế thuật toán lưu mật khẩu bằng cách nối chuỗi. API mật mã nhận các đầu vào theo quy tắc riêng; ứng dụng nên truyền salt vào đúng tham số mà thư viện yêu cầu.
+The formula `H(password || salt)` is sometimes used to illustrate the role of salt. That formula is not an instruction to design your own password-storage algorithm by concatenating strings. Cryptographic APIs take inputs according to their own rules; applications should pass the salt into the exact parameter required by the library.
 
-## 2. Vấn đề khi nhiều tài khoản dùng cùng mật khẩu
+## 2. The Problem When Multiple Accounts Use the Same Password
 
-Giả sử hệ thống có hai tài khoản:
+Suppose the system has two accounts:
 
-| Tài khoản | Mật khẩu minh họa | Bản ghi không có salt riêng |
+| Account | Illustrative Password | Record Without a Unique Salt |
 |---|---|---|
 | An | `mat-khau-minh-hoa` | `H(mat-khau-minh-hoa)` |
 | Bình | `mat-khau-minh-hoa` | `H(mat-khau-minh-hoa)` |
 
-Nếu cùng thuật toán và tham số được dùng, hai đầu ra giống nhau. Người có bản sao dữ liệu có thể nhận ra các nhóm tài khoản trùng verifier. Họ cũng có thể tính kết quả cho một mật khẩu ứng viên rồi đối chiếu kết quả đó với nhiều tài khoản.
+If the same algorithm and parameters are used, the two outputs are identical. Someone with a copy of the data can identify groups of accounts sharing the same verifier. They can also compute the result for a candidate password and compare that result across many accounts.
 
-Với salt riêng:
+With unique salts:
 
 ```text
 An:
@@ -56,122 +56,122 @@ Bình:
     verifier_B = PasswordKDF(password, salt_B, parameters)
 ```
 
-Khi hai salt khác nhau, đầu vào của hai phép tính khác nhau. Với hàm mật mã phù hợp, hai verifier sẽ khác nhau với xác suất rất cao. Không nên diễn đạt thành một bảo đảm toán học rằng đầu ra hữu hạn tuyệt đối không thể va chạm.
+When the two salts differ, the inputs to the two computations differ. With a suitable cryptographic function, the two verifiers will differ with very high probability. One should not phrase this as a mathematical guarantee that finite outputs can never collide.
 
-Người tấn công biết cả hai salt vẫn phải tính với `salt_A` để kiểm tra bản ghi của An và tính với `salt_B` để kiểm tra bản ghi của Bình. Kết quả đã tính cho bản ghi này không trực tiếp dùng để đối chiếu bản ghi kia.
+An attacker who knows both salts must still compute with `salt_A` to check An's record and compute with `salt_B` to check Bình's record. The result computed for one record is not directly usable to match the other record.
 
-Đây cũng là lý do salt làm giảm giá trị của bảng băm tính sẵn, bao gồm rainbow table: bảng tạo cho một tập đầu vào không salt hoặc một salt cố định không áp dụng trực tiếp cho mọi salt ngẫu nhiên. Salt không làm những mật khẩu phổ biến biến mất khỏi danh sách mà kẻ tấn công sẽ thử.
+This is also why salt reduces the value of precomputed hash tables, including rainbow tables: tables built for unsalted inputs or a single fixed salt do not apply directly to every random salt. Salt does not make common passwords disappear from the lists an attacker will try.
 
-## 3. Mô hình đe dọa: đọc được database vẫn đọc được salt
+## 3. Threat Model: Reading the Database Still Reads the Salt
 
-Một mô hình thiết kế hữu ích là giả định kẻ tấn công đã lấy được bản sao bảng thông tin xác thực, bao gồm thuật toán, tham số, salt và verifier.
+A useful design model assumes the attacker has obtained a copy of the credential table, including algorithm, parameters, salt, and verifier.
 
-Đối với một tài khoản cụ thể, họ có thể thực hiện:
+For a specific account, they can perform:
 
 ```text
 for candidate in passwordCandidates:
     value = PasswordKDF(candidate, stolenSalt, stolenParameters)
     if value matches stolenVerifier:
-        candidate có thể là mật khẩu của tài khoản
+        candidate may be the account's password
 ```
 
-Đây là thử đoán ngoại tuyến: mỗi lần thử không cần gửi yêu cầu tới API đăng nhập. Vì vậy, giới hạn tốc độ của API không trực tiếp chặn vòng lặp này trên máy của kẻ tấn công.
+This is offline guessing: each attempt does not need to send a request to the sign-in API. Thus, API rate limits do not directly block this loop on the attacker's machine.
 
-Salt tạo sự khác biệt giữa các bản ghi; chi phí của hàm băm làm từng lần thử đắt hơn; mật khẩu khó đoán làm tăng số ứng viên cần kiểm tra. Ba yếu tố đóng vai trò khác nhau.
+Salt creates differentiation across records; the hash function's cost makes each trial more expensive; hard-to-guess passwords increase the number of candidates that must be checked. The three factors play different roles.
 
-Ví dụ suy luận: nếu danh sách chứa `D` mật khẩu ứng viên và có `U` bản ghi với salt độc lập, việc kiểm tra đầy đủ mọi ứng viên trên mọi bản ghi cần xấp xỉ `D × U` lần gọi KDF. Đây là mô hình đơn giản để thấy khả năng tái sử dụng kết quả bị hạn chế, không phải dự báo thời gian phá mật khẩu. Kẻ tấn công có thể chọn một số tài khoản, dừng sớm, dùng phần cứng song song và ưu tiên mật khẩu thường gặp.
+Reasoning example: if a list contains `D` candidate passwords and there are `U` records with independent salts, exhaustively checking every candidate against every record requires roughly `D × U` KDF invocations. This is a simplified model to show how result reuse is limited, not a prediction of password-cracking time. An attacker can target a few accounts, stop early, use parallel hardware, and prioritize common passwords.
 
-Salt không ngăn được các tình huống sau:
+Salt does not prevent the following scenarios:
 
-| Tình huống | Vì sao vẫn cần biện pháp khác? |
+| Scenario | Why Are Other Measures Still Needed? |
 |---|---|
-| Phishing lấy mật khẩu | Kẻ tấn công có mật khẩu thật và có thể thử đăng nhập |
-| Credential stuffing | Cặp tài khoản và mật khẩu từ dịch vụ khác được gửi tới API |
-| Mã độc ghi lại phím bấm | Mật khẩu bị lấy trước khi đến bước băm |
-| Chiếm phiên đăng nhập | Session hoặc token bị đánh cắp có vòng đời riêng |
-| Chiếm quyền thực thi trong dịch vụ xác thực | Kẻ tấn công có thể quan sát dữ liệu trong quá trình xử lý |
+| Phishing for passwords | The attacker has the real password and can try signing in |
+| Credential stuffing | Account and password pairs from another service are sent to the API |
+| Keylogging malware | The password is captured before reaching the hashing step |
+| Session hijacking | Stolen sessions or tokens have their own lifecycle |
+| Execution compromise within the authentication service | The attacker can observe data during processing |
 
-Vì vậy, một dịch vụ IAM vẫn cần bảo vệ kênh truyền, kiểm soát thử đăng nhập, MFA phù hợp và quản lý phiên. Không dùng salt như bằng chứng rằng toàn bộ cơ chế đăng nhập đã an toàn.
+Therefore, an IAM service still needs transport protection, sign-in attempt controls, appropriate MFA, and session management. Never use salt as proof that the entire sign-in mechanism is secure.
 
-## 4. Những thuộc tính cần có của salt
+## 4. Required Properties of Salt
 
-### 4.1. Sinh bằng nguồn ngẫu nhiên dành cho mật mã
+### 4.1. Generated from a Cryptographic Random Source
 
-Trong Java, dùng `SecureRandom` để lấy byte ngẫu nhiên. API này cung cấp bộ sinh ngẫu nhiên mạnh về mật mã và có cơ chế lấy seed từ nguồn entropy của triển khai khi được dùng theo cách thông thường. Không tự đặt seed bằng giờ hệ thống hoặc một hằng số. [Java SE 21 — SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html)
+In Java, use `SecureRandom` to obtain random bytes. This API provides a cryptographically strong random generator and mechanisms to seed from the implementation's entropy source when used normally. Do not manually seed with the system clock or a constant. [Java SE 21 — SecureRandom](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html)
 
-Tránh dùng các giá trị thuận tiện nhưng có cấu trúc dễ đoán làm salt, chẳng hạn số tăng dần, timestamp, email hoặc mã tenant. Email còn có thể thay đổi trong vòng đời tài khoản. Việc lấy salt trực tiếp từ email khiến quy trình đổi email dễ tác động nhầm vào xác minh mật khẩu.
+Avoid using convenient yet predictable values as salts, such as sequential numbers, timestamps, emails, or tenant IDs. Email addresses can also change during an account's lifecycle. Deriving salt directly from email makes email-change workflows prone to inadvertently breaking password verification.
 
-### 4.2. Đủ dài để xác suất trùng nhỏ
+### 4.2. Long Enough for Low Collision Probability
 
-Một lựa chọn cụ thể cho ví dụ trong bài là **16 byte ngẫu nhiên, tương đương 128 bit**. RFC 9106 khuyến nghị salt dài 16 byte cho ứng dụng băm mật khẩu với Argon2 và nêu yêu cầu salt nên riêng cho từng mật khẩu. Đây là độ dài của dữ liệu byte, không phải số ký tự hiển thị. [RFC 9106, mục 3.1](https://www.rfc-editor.org/rfc/rfc9106.html#section-3.1)
+A concrete choice for the example in this lesson is **16 random bytes, equivalent to 128 bits**. RFC 9106 recommends a 16-byte salt for password hashing with Argon2 and states that the salt should be unique per password. This is the length of the byte data, not the number of displayed characters. [RFC 9106, section 3.1](https://www.rfc-editor.org/rfc/rfc9106.html#section-3.1)
 
-Nếu sinh đều trong không gian `2^b` giá trị, xác suất có ít nhất một cặp trùng giữa `n` salt có thể được ước lượng khi xác suất còn nhỏ:
+If generated uniformly in a space of `2^b` values, the probability of at least one duplicate pair among `n` salts can be approximated when the probability is small:
 
 ```text
 P(collision) ≈ n × (n - 1) / (2 × 2^b)
 ```
 
-Ví dụ toán học với `n = 1.000.000.000` và `b = 128` cho kết quả khoảng `1,47 × 10^-21`. Con số này phụ thuộc giả thiết các lần sinh độc lập và phân bố tốt; nó không cứu được chương trình luôn trả về cùng một mảng byte vì lỗi khởi tạo.
+Mathematical example with `n = 1,000,000,000` and `b = 128` yields roughly `1.47 × 10^-21`. This number depends on the assumption of independent draws and good distribution; it does not rescue a program that always returns the same byte array due to an initialization bug.
 
-Không cần quét toàn bộ bảng tài khoản để chọn salt chưa từng xuất hiện nếu đã dùng bộ sinh phù hợp và không gian đủ lớn. Ngược lại, nhiều bản ghi có salt giống hệt nhau là tín hiệu cần điều tra lỗi sinh hoặc sao chép dữ liệu.
+There is no need to scan the entire account table to pick an unused salt if a suitable generator and a sufficiently large space are used. Conversely, multiple records having identical salts is a signal to investigate generation bugs or data copying.
 
-### 4.3. Riêng cho mỗi lần tạo bản ghi mật khẩu
+### 4.3. Unique for Every Password Record Creation
 
-Sinh salt mới khi đăng ký, khi đặt lại mật khẩu, khi đổi mật khẩu và khi chủ động tạo bản ghi hash thay thế. Hai tài khoản cùng tenant hoặc hai môi trường triển khai không nên dùng chung một salt cấu hình.
+Generate a new salt during registration, password reset, password change, and when proactively creating a replacement hash record. Two accounts in the same tenant or two deployment environments should not share a single configured salt.
 
-Khi xác minh một bản ghi đã lưu, phải dùng lại salt thuộc bản ghi đó. Nếu sinh salt mới cho mỗi lần thử đăng nhập rồi so sánh với verifier cũ, phép tính sẽ dùng sai đầu vào.
+When verifying a stored record, the salt belonging to that record must be reused. If a new salt is generated on every sign-in attempt and compared with the old verifier, the computation uses the wrong input.
 
-Salt cũng không cần đổi chỉ vì thời gian trôi qua. Mọi lần thay salt phải đi cùng việc tạo verifier tương ứng; không thể đổi riêng cột salt và giữ verifier nguyên vẹn.
+Salt also does not need to be changed merely because time passes. Every salt change must accompany creating the corresponding verifier; one cannot change the salt column alone and leave the verifier intact.
 
-### 4.4. Không cần giữ bí mật, nhưng cần giữ đúng
+### 4.4. Need Not Be Secret, Yet Must Be Kept Accurate
 
-Salt có thể nằm trong cùng bảng hoặc cùng chuỗi mã hóa với verifier. Tách salt sang một bảng khác trong cùng cơ sở dữ liệu không tự tạo ra một bí mật độc lập.
+Salt can reside in the same table or encoded string as the verifier. Moving salt to a separate table in the same database does not by itself create an independent secret.
 
-Dữ liệu không bí mật vẫn cần kiểm soát tính toàn vẹn. Nếu salt bị sửa, mật khẩu đúng có thể không xác minh được. Nếu kẻ tấn công được thay cả salt lẫn verifier, họ có thể thay thông tin xác thực của tài khoản. Quyền ghi bảng credential vì thế phải được giới hạn cho thành phần có trách nhiệm.
+Non-secret data still requires integrity controls. If the salt is altered, a valid password may fail verification. If an attacker can replace both salt and verifier, they can replace the account's credential. Write permissions to the credential table must therefore be restricted to responsible components.
 
-## 5. Vòng đời từ đăng ký đến đăng nhập
+## 5. Lifecycle from Registration to Sign-In
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant I as Dịch vụ IAM
-    participant K as Thư viện băm mật khẩu
-    participant D as Kho credential
-    U->>I: Đăng ký hoặc đặt mật khẩu mới
-    I->>K: Tạo bản ghi từ mật khẩu
-    Note over K: Sinh salt mới và dùng chính sách hiện tại
-    K-->>I: Bản ghi gồm thuật toán, tham số, salt, verifier
-    I->>D: Lưu bản ghi trong giao dịch
-    U->>I: Đăng nhập bằng mật khẩu
-    I->>D: Đọc bản ghi của tài khoản
-    D-->>I: Bản ghi đã lưu
-    I->>K: Xác minh mật khẩu với bản ghi
-    Note over K: Dùng salt và tham số đã lưu
-    K-->>I: Khớp hoặc không khớp
-    Note over I: Tiếp tục MFA và chính sách nếu cần
+    participant U as User
+    participant I as IAM Service
+    participant K as Password Hashing Library
+    participant D as Credential Store
+    U->>I: Register or set new password
+    I->>K: Create record from password
+    Note over K: Generate new salt and use current policy
+    K-->>I: Record with algorithm, parameters, salt, verifier
+    I->>D: Store record in transaction
+    U->>I: Sign in with password
+    I->>D: Read account record
+    D-->>I: Stored record
+    I->>K: Verify password against record
+    Note over K: Use stored salt and parameters
+    K-->>I: Match or mismatch
+    Note over I: Continue MFA and policies if required
 ```
 
-### Khi tạo thông tin xác thực
+### When Creating a Credential
 
-1. Dịch vụ nhận mật khẩu qua kênh bảo vệ và áp dụng chính sách đầu vào.
-2. Thư viện sinh salt mới hoặc nhận salt mới từ thành phần được chỉ định rõ.
-3. Thư viện tính verifier với thuật toán và tham số hiện tại.
-4. Ứng dụng lưu đủ dữ liệu để tái lập phép xác minh trong một lần cập nhật nhất quán.
-5. Luồng xử lý kết thúc mà không ghi mật khẩu vào log, trace hoặc sự kiện nghiệp vụ.
+1. The service receives the password over a protected channel and applies input policy.
+2. The library generates a new salt or receives a new salt from a clearly designated component.
+3. The library computes the verifier using the current algorithm and parameters.
+4. The application saves sufficient data to reproduce verification in one consistent update.
+5. The flow concludes without logging the password in logs, traces, or business events.
 
-### Khi xác minh
+### When Verifying
 
-1. Tìm bản ghi credential của tài khoản.
-2. Đọc thuật toán, phiên bản, tham số và salt từ bản ghi đó.
-3. Dùng thư viện để xác minh mật khẩu ứng viên.
-4. Nếu không khớp, trả kết quả thất bại theo chính sách xác thực.
-5. Nếu khớp, đánh giá có cần nâng cấp bản ghi hay không rồi tiếp tục các bước xác thực còn lại.
+1. Locate the account's credential record.
+2. Read the algorithm, version, parameters, and salt from that record.
+3. Use the library to verify the candidate password.
+4. If it does not match, return a failure outcome per the authentication policy.
+5. If it matches, evaluate whether the record needs an upgrade and then proceed with remaining authentication steps.
 
-NIST mô tả việc lưu mật khẩu ở dạng có salt và được băm bằng cơ chế phù hợp, đồng thời lưu salt và kết quả để xác minh. Việc quản lý thông tin thuật toán và chi phí cũng giúp hệ thống chuyển đổi phương án bảo vệ theo thời gian. [NIST SP 800-63B-4 — Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
+NIST describes storing passwords in a salted form hashed by a suitable mechanism, while storing the salt and result for verification. Managing algorithm and cost information also helps systems transition protection schemes over time. [NIST SP 800-63B-4 — Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 
-## 6. Lưu salt và định dạng bản ghi
+## 6. Storing Salt and Record Formats
 
-Một thiết kế có thể tách các trường:
+One design may separate the fields:
 
 ```text
 credential_id
@@ -184,29 +184,29 @@ verifier_bytes
 credential_version
 ```
 
-Một thiết kế khác lưu một chuỗi do thư viện xuất ra, trong đó đã có định danh thuật toán, phiên bản, tham số, salt và verifier. Khi dùng định dạng này, API xác minh đọc lại các thành phần từ chuỗi. Không tự tách rồi ghép lại bằng một định dạng không tương thích.
+Another design stores a single string output by the library, which already contains the algorithm identifier, version, parameters, salt, and verifier. When using this format, the verification API reads the components back from the string. Do not split and reassemble them in an incompatible format.
 
-Ví dụ cấu trúc khái niệm của chuỗi Argon2, **không phải giá trị hợp lệ để nhập vào thư viện**:
+Conceptual structure example of an Argon2 string, **not a valid value to feed into a library**:
 
 ```text
 $argon2id$v=19$m=<memory>,t=<passes>,p=<parallelism>$<salt>$<verifier>
 ```
 
-Những điểm cần phân biệt:
+Points to distinguish:
 
-- `credential_version` là phiên bản bản ghi của ứng dụng để kiểm soát cập nhật đồng thời, khác với phiên bản thuật toán.
-- Salt và verifier có thể lưu dạng nhị phân hoặc được mã hóa thành văn bản; phải giải mã về đúng byte khi API yêu cầu byte.
-- Base64 và hex chỉ biểu diễn dữ liệu, không bổ sung entropy hay che giấu salt.
-- Salt 16 byte có 32 ký tự hex; Base64 chuẩn có padding thường có 24 ký tự, còn Base64 URL không padding có 22 ký tự.
-- Phải tính độ dài cột theo toàn bộ định dạng bản ghi và khả năng thay thuật toán, không chỉ theo độ dài verifier hiện tại.
+- `credential_version` is the application's record version for controlling concurrent updates, distinct from the algorithm version.
+- Salt and verifier may be stored in binary form or encoded as text; they must be decoded back to exact bytes when the API expects bytes.
+- Base64 and hex merely represent data; they add no entropy and do not conceal the salt.
+- A 16-byte salt has 32 hex characters; standard Base64 with padding normally has 24 characters, while unpadded Base64 URL has 22 characters.
+- Column length must account for the entire record format and potential algorithm changes, not only the current verifier length.
 
-Mất salt khiến hệ thống mất một đầu vào cần thiết cho xác minh. Bản sao lưu phải giữ salt, verifier và tham số tương ứng. Sao lưu chỉ verifier rồi sinh salt mới lúc khôi phục sẽ làm bản ghi không dùng được.
+Losing the salt causes the system to lose a necessary input for verification. Backups must preserve the corresponding salt, verifier, and parameters. Backing up only the verifier and generating a new salt upon restore renders records unusable.
 
-Salt không phải dữ liệu đăng nhập cần gửi riêng cho trình duyệt trong mô hình thông thường này. Giao thức xác thực có challenge hoặc cơ chế dẫn xuất ở phía khách là thiết kế khác và cần được phân tích theo chính giao thức đó.
+Salt is not login data that needs to be sent separately to the browser in this standard model. Challenge-based authentication protocols or client-side derivation mechanisms are different designs and must be analyzed according to those specific protocols.
 
-## 7. Ví dụ Java: sinh salt và bảo toàn dữ liệu byte
+## 7. Java Example: Generating Salt and Preserving Byte Data
 
-Đoạn mã sau chỉ minh họa việc sinh salt và biểu diễn nó bằng Base64. Nó không triển khai hàm băm mật khẩu hay một dịch vụ xác thực hoàn chỉnh.
+The following snippet illustrates only generating a salt and representing it in Base64. It does not implement a password-hashing function or a complete authentication service.
 
 ```java
 import java.security.SecureRandom;
@@ -242,25 +242,25 @@ public final class PasswordSaltExample {
 }
 ```
 
-Kết quả độ dài của ví dụ là 16 byte và 24 ký tự Base64. `Arrays.equals` ở đây kiểm tra việc mã hóa rồi giải mã **salt không bí mật**. Không suy từ ví dụ này rằng nên tự thay cơ chế so sánh verifier của thư viện bằng phép so sánh tùy ý.
+The example output lengths are 16 bytes and 24 Base64 characters. `Arrays.equals` here checks encoding and decoding of a **non-secret salt**. Do not infer from this example that you should replace a library's verifier comparison mechanism with an arbitrary comparison.
 
-Lỗi triển khai thường gặp là bỏ quên `RANDOM.nextBytes(salt)`. Lệnh `new byte[16]` chỉ tạo 16 byte bằng không. Nó có độ dài đúng nhưng không có tính ngẫu nhiên cần thiết.
+A common implementation mistake is forgetting `RANDOM.nextBytes(salt)`. The statement `new byte[16]` only creates 16 zero bytes. It has the right length without the required randomness.
 
-Một lỗi khác là lấy byte của chuỗi Base64 làm salt khi đăng nhập:
+Another mistake is taking the bytes of the Base64 string as the salt at sign-in:
 
 ```text
-Sai luồng dữ liệu:
-    salt gốc -> Base64 text -> byte của chính văn bản Base64
+Wrong data flow:
+    original salt -> Base64 text -> bytes of the Base64 text itself
 
-Đúng luồng dữ liệu:
-    salt gốc -> Base64 text -> Base64 decode -> salt gốc
+Correct data flow:
+    original salt -> Base64 text -> Base64 decode -> original salt
 ```
 
-Nếu thư viện đã tự sinh và đóng gói salt, ứng dụng gọi API tạo bản ghi của thư viện. Không nối thêm salt thủ công vào mật khẩu rồi giả định rằng quy trình vẫn tương đương với cấu hình chuẩn.
+If the library already generates and packages the salt itself, the application calls the library's record-creation API. Do not manually concatenate salt onto the password and assume the process remains equivalent to a standard configuration.
 
-## 8. Tích hợp bằng API của thư viện
+## 8. Integrating via the Library API
 
-Mã giả dưới đây dùng các thao tác khái niệm. Tên hàm không đại diện cho API của một thư viện Java cụ thể:
+The pseudocode below uses conceptual operations. Function names do not represent the API of a specific Java library:
 
 ```text
 createCredential(accountId, password):
@@ -269,15 +269,15 @@ createCredential(accountId, password):
 
 verifyPassword(accountId, candidate):
     record = credentialStore.find(accountId)
-    nếu không có record:
-        xử lý theo chính sách chống dò tài khoản của dịch vụ
-        trả thất bại
+    if no record:
+        handle per the service's account-enumeration policy
+        return failure
 
     matched = passwordLibrary.verify(candidate, record.encodedRecord)
-    nếu không matched:
-        trả thất bại
+    if not matched:
+        return failure
 
-    nếu passwordLibrary.needsUpgrade(record.encodedRecord, currentPolicy):
+    if passwordLibrary.needsUpgrade(record.encodedRecord, currentPolicy):
         replacement = passwordLibrary.create(candidate, currentPolicy)
         credentialStore.replaceIfVersionMatches(
             accountId,
@@ -285,83 +285,83 @@ verifyPassword(accountId, candidate):
             replacement
         )
 
-    trả mật khẩu hợp lệ; tiếp tục kiểm tra MFA nếu được yêu cầu
+    return valid password; continue MFA checks if required
 ```
 
-Ở bước xác minh, thư viện lấy salt cũ từ `encodedRecord`. Ở bước tạo `replacement`, thư viện tạo bản ghi mới với salt mới.
+At the verification step, the library extracts the old salt from `encodedRecord`. At the `replacement` creation step, the library creates a new record with a new salt.
 
-Điều kiện phiên bản tránh ghi đè một mật khẩu vừa được người dùng thay ở yêu cầu khác. Nếu cập nhật có điều kiện thất bại, dịch vụ phải xử lý xung đột theo chính sách xác thực; không ghi đè bản ghi mới bằng bản thay thế được tạo từ mật khẩu cũ. Đây là vấn đề đồng thời của ứng dụng, không phải thuộc tính mà salt tự cung cấp.
+The version condition prevents overwriting a password just changed by the user in another request. If the conditional update fails, the service must handle the conflict per authentication policy; do not overwrite the new record with a replacement created from the old password. This is an application concurrency issue, not a property salt provides on its own.
 
-Các tham số được đọc từ bản ghi cũng cần được thư viện kiểm tra hợp lệ và nằm trong giới hạn vận hành mà dịch vụ chấp nhận. Một bản ghi hỏng hoặc bị thay đổi không nên khiến dịch vụ cấp phát bộ nhớ hay chạy số vòng lặp không giới hạn.
+Parameters read from the record must also be validated by the library and lie within operational limits accepted by the service. A corrupt or altered record must not cause the service to allocate unbounded memory or run an unbounded number of iterations.
 
-## 9. Salt khác pepper và khóa mã hóa thế nào?
+## 9. How Does Salt Differ from Pepper and Encryption Keys?
 
-| Thành phần | Vai trò | Có cần bí mật? | Phạm vi và nơi quản lý |
+| Component | Role | Must Be Secret? | Scope and Management Location |
 |---|---|---|---|
-| Salt | Tạo đầu vào riêng cho bản ghi mật khẩu | Không | Riêng từng bản ghi, thường lưu cùng verifier |
-| Pepper | Bổ sung một bí mật vào thiết kế bảo vệ mật khẩu | Có | Có thể dùng cho nhiều bản ghi, quản lý tách khỏi kho verifier |
-| Khóa mã hóa | Cho phép mã hóa và giải mã theo một thuật toán | Có | Quản lý bằng cơ chế quản lý khóa phù hợp |
-| Tham số chi phí | Quy định tài nguyên cần cho mỗi phép tính | Không | Lưu cùng bản ghi để xác minh và nâng cấp |
+| Salt | Creates unique input per password record | No | Unique per record, usually stored with the verifier |
+| Pepper | Adds a secret to the password protection design | Yes | May span multiple records, managed separately from verifier store |
+| Encryption key | Enables encryption and decryption per an algorithm | Yes | Managed with an appropriate key-management mechanism |
+| Cost parameter | Specifies resources required for each computation | No | Stored with record for verification and upgrades |
 
-Một chuỗi cấu hình cố định dùng chung cho mọi tài khoản không phải salt riêng, dù biến trong mã nguồn mang tên `salt`. Nếu chuỗi đó là bí mật dùng trong một thiết kế pepper, vẫn cần salt riêng cho từng bản ghi và cơ chế quản lý bí mật đúng cách.
+A fixed configuration string shared across all accounts is not a per-record salt, even if the variable in source code is named `salt`. If that string is a secret used in a pepper design, a unique salt per record and proper secret management are still required.
 
-Pepper có vòng đời khóa riêng. Trong thiết kế mà việc tính lại verifier cần cả mật khẩu và pepper, không thể đổi pepper bằng cách sửa mỗi một trường cấu hình rồi mong mọi bản ghi cũ tiếp tục xác minh được. Phải thiết kế khả năng chuyển tiếp hoặc đặt lại mật khẩu tương ứng.
+Pepper has its own key lifecycle. In designs where recomputing the verifier requires both the password and the pepper, you cannot rotate the pepper by editing a single config field and expect all old records to keep verifying. Transition capability or corresponding password resets must be designed.
 
-Salt trong băm mật khẩu cũng không được xem như một IV hoặc nonce có thể thay thế tùy ý trong thuật toán mã hóa. Mỗi thuật toán quy định đầu vào và điều kiện sử dụng riêng. RFC 8018 trình bày salt như một tham số trong cơ chế dẫn xuất từ mật khẩu; không có một phép nối chuỗi chung áp dụng cho mọi giao thức. [RFC 8018, mục 4.1](https://www.rfc-editor.org/rfc/rfc8018.html#section-4.1)
+Salt in password hashing must also not be treated as an IV or nonce that can be substituted arbitrarily in encryption algorithms. Each algorithm defines its own inputs and usage conditions. RFC 8018 presents salt as a parameter in password-based derivation mechanisms; there is no universal string-concatenation rule applicable to every protocol. [RFC 8018, section 4.1](https://www.rfc-editor.org/rfc/rfc8018.html#section-4.1)
 
-## 10. Đổi mật khẩu, nâng cấp hash và phục hồi dữ liệu
+## 10. Password Change, Hash Upgrades, and Data Recovery
 
-### Đổi hoặc đặt lại mật khẩu
+### Changing or Resetting a Password
 
-Khi người dùng đặt mật khẩu mới, tạo một bản ghi mới hoàn chỉnh. Ngay cả khi mật khẩu mới tình cờ giống mật khẩu trước đó, quy trình tạo bản ghi vẫn sinh salt mới. Việc cấm dùng lại mật khẩu, nếu có, là chính sách riêng; không thể suy ra bằng cách so sánh trực tiếp hai verifier có salt khác nhau.
+When a user sets a new password, create a complete new record. Even if the new password happens to match the previous one, the record-creation process still generates a new salt. Prohibiting password reuse, if present, is a separate policy; it cannot be inferred by directly comparing two verifiers with different salts.
 
-Không thay salt vào đầu mỗi lần người dùng đăng nhập. Một lần đăng nhập thông thường chỉ đọc salt đã lưu. Chỉ khi tạo bản ghi nâng cấp sau xác minh thành công mới cần salt mới.
+Do not change the salt at the start of every user sign-in. A normal sign-in only reads the stored salt. A new salt is only needed when creating an upgraded record after successful verification.
 
-### Nâng cấp thuật toán hoặc chi phí
+### Upgrading Algorithms or Cost
 
-Một dịch vụ có thể xác minh bản ghi cũ bằng thuật toán và tham số đã ghi lại, sau đó dùng mật khẩu vừa xác minh để tạo bản ghi theo chính sách mới. Cách này đòi hỏi ứng dụng phân biệt được định dạng cũ và mới.
+A service can verify an old record using the recorded algorithm and parameters, then use the just-verified password to create a record under the new policy. This requires the application to distinguish old and new formats.
 
-Không thể chuyển mọi bản ghi `SHA-256(password)` sang `Argon2id(password, newSalt)` chỉ từ các giá trị SHA-256 đã lưu. Hệ thống không có `password` để làm đầu vào. Cần luồng đăng nhập thành công để nâng cấp hoặc quy trình đặt lại mật khẩu. Bọc thêm một hàm bên ngoài verifier cũ tạo ra một cấu trúc khác, không tương đương phép tính trên mật khẩu gốc.
+One cannot convert all `SHA-256(password)` records to `Argon2id(password, newSalt)` solely from stored SHA-256 values. The system lacks `password` as input. A successful sign-in flow is required for upgrading, or a password-reset flow. Wrapping an outer function around the old verifier produces a different construct, not equivalent to computing on the original password.
 
-### Khôi phục hoặc chuyển hệ thống
+### Recovery or System Migration
 
-Khi chuyển credential sang dịch vụ khác, phải bảo toàn thuật toán, phiên bản, tham số, salt, verifier và quy tắc chuyển đổi đầu vào. Đổi encoding của salt, làm mất padding khi bộ giải mã không hỗ trợ, cắt ngắn chuỗi hoặc nhầm đơn vị tham số đều có thể làm đăng nhập thất bại.
+When migrating credentials to another service, preserve the algorithm, version, parameters, salt, verifier, and input-transformation rules. Changing salt encoding, dropping padding when the decoder does not support it, truncating strings, or confusing parameter units can all cause sign-in failures.
 
-Một dịch vụ SSO dựa trên IdP cũng cần xác định nơi nào thực sự sở hữu mật khẩu. Nếu ứng dụng chỉ là relying party nhận kết quả OIDC, không tạo thêm bảng mật khẩu cục bộ chỉ để có chỗ lưu salt. Mật khẩu, phiên đăng nhập và token liên kết danh tính có chủ thể quản lý và quy trình bảo vệ khác nhau.
+An IdP-based SSO service must also determine who actually owns passwords. If the application is merely a relying party receiving OIDC results, do not create an extra local password table just to have somewhere to store salts. Passwords, login sessions, and federated identity tokens have different managing authorities and protection workflows.
 
-## 11. Phân tích ba tình huống triển khai
+## 11. Analyzing Three Implementation Scenarios
 
-### Tình huống A: có cột salt nhưng mọi tài khoản đều giống nhau
+### Scenario A: A Salt Column Exists Yet Every Account Is Identical
 
-Nhóm phát triển đặt `PASSWORD_SALT` trong cấu hình triển khai rồi dùng giá trị này cho toàn bộ tài khoản. Hai tài khoản chọn cùng mật khẩu và dùng cùng tham số sẽ có cùng verifier. Thiết kế này không tạo đầu vào riêng cho từng bản ghi.
+The development team put `PASSWORD_SALT` in deployment config and used that value for all accounts. Two accounts choosing the same password and using the same parameters will have identical verifiers. This design does not create unique input per record.
 
-Hướng sửa là dùng cơ chế tạo salt cho từng bản ghi và lưu salt tương ứng. Với tài khoản cũ, cần chiến lược xác minh định dạng cũ rồi nâng cấp hoặc đặt lại mật khẩu. Không sửa hàng loạt cột salt mà bỏ qua việc tính lại verifier.
+The fix is to use a per-record salt generation mechanism and store the corresponding salt. For legacy accounts, a strategy to verify the old format and then upgrade or reset passwords is needed. Do not bulk-edit the salt column while skipping verifier recomputation.
 
-### Tình huống B: đăng ký thành công nhưng đăng nhập luôn thất bại
+### Scenario B: Registration Succeeds Yet Sign-In Always Fails
 
-Khi đăng ký, ứng dụng sinh `salt_1`; khi đăng nhập, ứng dụng sinh `salt_2` rồi tính lại. Dù mật khẩu nhập đúng, hai phép tính dùng hai đầu vào salt khác nhau.
+At registration, the application generates `salt_1`; at sign-in, it generates `salt_2` and recomputes. Even when the password is entered correctly, the two computations use different salt inputs.
 
-Hướng sửa là lấy salt từ bản ghi đã lưu khi xác minh. Nếu thư viện lưu salt bên trong chuỗi hash, truyền cả chuỗi đó vào API xác minh thay vì tự bóc tách theo suy đoán.
+The fix is to retrieve the salt from the stored record during verification. If the library embeds the salt inside the hash string, pass that entire string into the verification API instead of parsing it out by guesswork.
 
-### Tình huống C: salt đúng nhưng tài khoản vẫn bị chiếm
+### Scenario C: Salt Is Correct Yet Accounts Are Still Compromised
 
-Hệ thống sinh salt riêng, dùng hàm băm mật khẩu có chi phí, nhưng mật khẩu thật bị lấy qua trang phishing và tài khoản không có bước xác thực bổ sung. Kẻ tấn công đăng nhập qua luồng hợp lệ, nên không cần phá verifier ngoại tuyến.
+The system generates unique salts and uses a costly password-hashing function, yet real passwords are stolen via a phishing page and accounts lack an additional authentication step. Attackers sign in through the legitimate flow, so they have no need to crack verifiers offline.
 
-Kết luận của tình huống là phải xác định đúng điểm bị tấn công. Cải thiện salt không thay thế việc bảo vệ người dùng khỏi phishing, quản lý MFA, kiểm tra rủi ro đăng nhập và thu hồi phiên khi cần.
+The takeaway from this scenario is that the exact point of attack must be identified. Improving salt does not replace protecting users from phishing, managing MFA, checking sign-in risk, and revoking sessions when needed.
 
-## 12. Kiểm tra hiểu biết bằng các bất biến
+## 12. Checking Understanding with Invariants
 
-Khi đọc thiết kế hoặc mã của dịch vụ xác thực, có thể tự kiểm tra các bất biến sau:
+When reviewing the design or code of an authentication service, you can check the following invariants:
 
-1. Mỗi lần tạo một bản ghi mật khẩu mới đều có salt mới từ nguồn phù hợp.
-2. Xác minh một bản ghi dùng đúng salt, thuật toán và tham số của bản ghi đó.
-3. Salt được mã hóa rồi giải mã phải giữ nguyên dữ liệu byte.
-4. Đổi salt luôn đi cùng tạo verifier tương ứng.
-5. Hai lần tạo bản ghi cho cùng mật khẩu thường cho kết quả khác nhau, nhưng cả hai phải xác minh được mật khẩu đó.
-6. Mật khẩu sai phải bị từ chối, kể cả khi bản ghi có cấu trúc hợp lệ.
-7. Bản ghi sao lưu có đủ dữ liệu để xác minh sau khôi phục.
-8. Việc nâng cấp không ghi đè một thay đổi credential mới hơn.
+1. Every creation of a new password record gets a fresh salt from a suitable source.
+2. Verifying a record uses that exact record's salt, algorithm, and parameters.
+3. Encoding and decoding the salt must preserve the exact byte data.
+4. Changing a salt always accompanies creating the corresponding verifier.
+5. Creating a record twice for the same password typically yields different outputs, yet both must verify that password.
+6. Incorrect passwords must be rejected, even when the record has a valid structure.
+7. Backup records retain sufficient data to verify after restoration.
+8. Upgrades do not overwrite a newer credential change.
 
-Ví dụ thứ năm kiểm tra đồng thời hai đặc điểm: quá trình tạo bản ghi có đầu vào ngẫu nhiên, còn quá trình xác minh có thể tái lập phép tính từ dữ liệu đã lưu. Không so sánh hai chuỗi hash để quyết định hai mật khẩu có bằng nhau; hãy dùng API xác minh của thư viện đối với bản ghi cần kiểm tra.
+The fifth point checks two properties simultaneously: record creation has random input, while verification can reproduce the computation from stored data. Never compare two hash strings to decide whether two passwords are equal; use the library's verification API against the record being checked.
 
-Trong vận hành IAM, sự kiện kiểm toán có thể ghi nhận tài khoản, thời điểm đổi credential, phiên bản chính sách và kết quả thao tác. Không đưa mật khẩu hoặc toàn bộ bản ghi verifier vào log chỉ để xác nhận salt đã được tạo. Kho credential và luồng kiểm toán cần có quyền truy cập phù hợp với chức năng của từng thành phần.
+In IAM operations, audit events can record the account, time of credential change, policy version, and operation outcome. Do not put the password or full verifier record in logs merely to confirm a salt was generated. The credential store and audit stream must have access permissions aligned with each component's function.

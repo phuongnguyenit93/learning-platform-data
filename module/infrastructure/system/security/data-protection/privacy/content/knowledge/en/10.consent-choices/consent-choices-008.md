@@ -1,22 +1,22 @@
-# Quản lý trạng thái đồng ý
+# Consent State Management
 
-> **Chương:** Đồng ý và lựa chọn  
-> **Phạm vi:** Quản lý đồng ý của chủ thể dữ liệu như một quá trình xuyên suốt vòng đời xử lý: yêu cầu lựa chọn minh bạch, ghi nhận và chứng minh trạng thái, cập nhật/rút lại, đồng bộ tới bên nhận, giới hạn mục đích, lưu giữ và xóa, xử lý các quyền liên quan và đánh giá tác động quyền riêng tư (PIA/DPIA).
+> **Chapter:** Consent and Choices  
+> **Scope:** Managing data subject consent as an end-to-end process across the processing lifecycle: transparent choice requests, recording and demonstrating states, updating/withdrawing, syncing to recipients, purpose limitation, retention and deletion, handling related rights, and privacy impact assessments (PIA/DPIA).
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích sự khác nhau giữa **sự đồng ý hợp lệ**, **trạng thái đồng ý hiện hành**, **sự kiện lịch sử** và **bằng chứng ghi nhận lựa chọn**.
-2. Thiết kế **state machine** để quản lý chưa lựa chọn, chờ xác nhận, đã đồng ý, từ chối, đã rút lại, hết hiệu lực và bị vô hiệu hóa mà không nhầm lẫn các trạng thái.
-3. Mô hình hóa đồng ý theo **chủ thể + mục đích + ngữ cảnh xử lý**, gắn phiên bản thông báo, thời điểm, kênh và phạm vi sử dụng.
-4. Phân biệt những hoạt động dựa trên **đồng ý** với các hoạt động có thể dựa trên **căn cứ xử lý khác** và tránh dùng đồng ý làm giấy phép xử lý chung.
-5. Triển khai nguyên tắc **privacy by default**, cập nhật đồng thời an toàn, kiểm tra trạng thái trước khi gửi và đồng bộ thay đổi tới queue, SDK hoặc nhà cung cấp.
-6. Thiết kế kiểm thử, audit trail, thời hạn lưu giữ bằng chứng và quy trình thực thi quyền của chủ thể phù hợp với pháp luật áp dụng.
+1. Explain the differences among **valid consent**, **current consent state**, **historical events**, and **choice-recording evidence**.
+2. Design a **state machine** to manage unasked, pending confirmation, granted, declined, withdrawn, expired, and invalidated states without conflating them.
+3. Model consent by **subject + purpose + processing context**, bound to notice version, timestamp, channel, and usage scope.
+4. Distinguish activities based on **consent** from activities potentially resting on **other processing bases**, avoiding using consent as a blanket processing license.
+5. Implement **privacy by default**, safe concurrent updates, pre-send state checks, and propagating changes to queues, SDKs, or vendors.
+6. Design tests, audit trails, evidence retention limits, and subject-rights fulfillment workflows aligned with applicable law.
 
-## 1. Vì sao `consent = true` là chưa đủ?
+## 1. Why Is `consent = true` Insufficient?
 
-Giả sử người dùng đăng ký một hội thảo và điền email để nhận vé. Trên biểu mẫu còn có tùy chọn nhận bản tin sự kiện. Hệ thống chỉ lưu:
+Suppose a user registers for a webinar and enters an email to receive a ticket. The form also offers an option to receive event newsletters. The system stores only:
 
 ```json
 {
@@ -26,225 +26,225 @@ Giả sử người dùng đăng ký một hội thảo và điền email để 
 }
 ```
 
-Bản ghi này không cho biết:
+This record cannot tell you:
 
-- Người dùng đồng ý **nhận bản tin**, **nhận tin nhắn SMS**, **theo dõi cookie quảng cáo** hay điều gì khác?
-- Họ đã đọc **nội dung thông báo/phiên bản** nào?
-- Lựa chọn được ghi nhận vào **thời điểm nào**, từ kênh nào và theo thao tác gì?
-- Sự đồng ý có đang còn hiệu lực không; đã bị **rút lại** ở kênh khác chưa?
-- Quyền lựa chọn có thực sự tự do không, hay ô đồng ý được bật sẵn?
-- Có điều kiện riêng cho loại dữ liệu, nhóm tuổi, bên nhận hoặc quốc gia áp dụng không?
-- Hệ thống nào đã nhận dữ liệu và cần ngừng xử lý khi trạng thái thay đổi?
+- Did the user agree to **newsletters**, **SMS messages**, **ad cookie tracking**, or something else?
+- Which **notice content/version** did they read?
+- **When**, via which channel, and by what action was the choice recorded?
+- Is the consent still active, or was it **withdrawn** on another channel?
+- Was the choice truly free, or was the consent box pre-ticked?
+- Are there special conditions for data categories, age groups, recipients, or applicable countries?
+- Which systems received the data and must stop processing when state changes?
 
-Một boolean không thể trả lời các câu hỏi trên. Nếu cùng giá trị này được dùng để mở toàn bộ hoạt động tiếp thị, phân tích hành vi và quảng cáo, tổ chức rất dễ xử lý ngoài phạm vi người dùng đã lựa chọn.
+A boolean cannot answer these questions. If the same value unlocks all marketing, behavioral analytics, and advertising, the organization easily processes outside what the user chose.
 
-**Quản lý trạng thái đồng ý (consent state management)** là thiết kế và vận hành cơ chế xác định liệu một hoạt động xử lý **dựa vào sự đồng ý** có được thực hiện **tại thời điểm hiện tại và trong phạm vi cụ thể** hay không, đồng thời lưu được bằng chứng và truyền thay đổi đến các nơi liên quan.
+**Consent state management** is the design and operation of mechanisms determining whether a **consent-based** processing activity may run **at the current time and within a specific scope**, while storing proof and propagating changes to relevant systems.
 
-Điểm then chốt: **trạng thái hiện hành trả lời có được xử lý bây giờ không; lịch sử sự kiện trả lời vì sao hệ thống tin trạng thái đó là đúng.**
+Key insight: **current state answers whether processing is allowed right now; event history answers why the system trusts that state is accurate.**
 
-## 2. Đồng ý, lựa chọn và căn cứ xử lý không phải một khái niệm
+## 2. Consent, Choices, and Processing Bases Are Distinct Concepts
 
-Trong nhiều khung pháp luật về bảo vệ dữ liệu, đồng ý chỉ là **một** cơ sở xử lý có thể áp dụng. Các cơ sở khác, nếu được pháp luật áp dụng cho phép trong ngữ cảnh tương ứng, có thể liên quan việc thực hiện hợp đồng, nghĩa vụ pháp lý, nhiệm vụ công hoặc những điều kiện khác.
+In many data protection frameworks, consent is only **one** potential processing basis. Other bases, if permitted by applicable law in context, may relate to contract performance, legal obligations, public tasks, or other conditions.
 
-| Khái niệm | Nội dung | Ví dụ |
+| Concept | Content | Example |
 | --- | --- | --- |
-| **Mục đích xử lý** | Vì sao dữ liệu được dùng | Gửi vé hội thảo; gửi bản tin; đo lượt truy cập |
-| **Căn cứ xử lý** | Điều kiện/cơ sở pháp lý cho hoạt động xử lý | Đồng ý trong hoạt động bản tin nếu phù hợp |
-| **Sự đồng ý** | Lựa chọn có ý nghĩa của chủ thể cho một hoạt động và phạm vi xác định khi cơ sở này được dùng | Chọn nhận bản tin qua email |
-| **Preference** | Sở thích/cấu hình dịch vụ; có thể trùng hoặc không trùng với đồng ý pháp lý | Chọn ngôn ngữ giao diện, tần suất nhận thư |
-| **Trạng thái đồng ý** | Kết luận hiện hành về lựa chọn đối với mục đích/hoạt động | `GRANTED`, `WITHDRAWN`, `DENIED` |
-| **Bằng chứng đồng ý** | Dữ liệu chứng minh cách một lựa chọn được thu và quản lý | Phiên bản thông báo, timestamp, phương thức, sự kiện xác nhận |
+| **Processing purpose** | Why data is used | Sending webinar tickets; sending newsletters; counting visits |
+| **Processing basis** | Legal condition/ground for processing | Consent for newsletter activities if appropriate |
+| **Consent** | Meaningful choice by subject for a defined activity and scope when this basis applies | Opting in to email newsletters |
+| **Preference** | Service preferences/settings; may or may not coincide with legal consent | Choosing UI language, email frequency |
+| **Consent state** | Current conclusion on choice for a purpose/activity | `GRANTED`, `WITHDRAWN`, `DENIED` |
+| **Consent evidence** | Data proving how a choice was captured and governed | Notice version, timestamp, method, confirmation event |
 
-**Ví dụ:** Email dùng để gửi vé cho người đã đăng ký không mặc nhiên phải dựa vào đồng ý tiếp thị; cần xác định căn cứ phù hợp cho chức năng giao dịch theo luật và hợp đồng áp dụng. Khi người dùng rút đồng ý bản tin, hệ thống phải ngừng **hoạt động dựa vào đồng ý đã rút**, nhưng không tự động ngừng gửi những thông tin giao dịch còn có căn cứ độc lập.
+**Example:** Using an email to send tickets to registrants need not default to marketing consent; determine the appropriate basis for transactional functionality under applicable law and contracts. When a user withdraws newsletter consent, the system must stop **activities relying on the withdrawn consent**, without automatically halting transactional messages backed by an independent basis.
 
-Ngược lại, không được lấy sự tồn tại của một căn cứ giao dịch làm lý do đưa email vào chiến dịch tiếp thị mới khi chưa đánh giá mục đích, căn cứ, thông báo và quyền.
+Conversely, never use the existence of a transactional basis as an excuse to drop an email into new marketing campaigns without evaluating purpose, basis, notice, and rights.
 
-### 2.1. Điều kiện của sự đồng ý cần được xem xét
+### 2.1. Consent Conditions Requiring Examination
 
-Trong các khuôn khổ yêu cầu đồng ý tự nguyện, cụ thể, được thông tin và thể hiện bằng hành động xác nhận rõ ràng, cần đánh giá:
+In frameworks requiring freely given, specific, informed consent expressed via unambiguous affirmative action, evaluate:
 
-- **Tự nguyện:** có lựa chọn thực tế, không bị ép trong một dịch vụ mà mục đích phụ không cần thiết.
-- **Cụ thể:** lựa chọn phân biệt được các mục đích độc lập, tránh gộp mọi xử lý vào một nút.
-- **Được thông tin:** chủ thể được giải thích phù hợp về mục đích, bên xử lý, phạm vi và các thông tin cần thiết.
-- **Rõ ràng:** thao tác cho thấy chủ thể thực sự lựa chọn; không mặc định ô đánh dấu sẵn là đồng ý hợp lệ.
-- **Có thể rút lại khi áp dụng:** cơ chế rút lại đủ dễ tiếp cận và được thực thi hiệu quả; không gây khó khăn phi lý.
-- **Có thể chứng minh:** lưu bằng chứng phù hợp để giải trình, không chỉ dựa vào suy đoán.
+- **Freely given:** genuine choice, no coercion inside a service where secondary purposes are unnecessary.
+- **Specific:** choices distinguish independent purposes, avoiding bundling all processing into one button.
+- **Informed:** subjects receive clear explanations of purpose, processors, scope, and required details.
+- **Unambiguous:** actions show genuine subject choice; never treat pre-ticked boxes as valid consent by default.
+- **Withdrawable when applicable:** withdrawal mechanisms are accessible and enforced effectively without unreasonable hardship.
+- **Demonstrable:** store appropriate proof for accountability rather than relying on assumptions.
 
-Điều kiện cụ thể, hình thức, yêu cầu với dữ liệu nhạy cảm và trường hợp trẻ em phụ thuộc **quy định đang áp dụng**. Không suy ra rằng một mẫu checkbox thỏa mãn tự động mọi quốc gia hoặc ngành.
+Exact conditions, form requirements, sensitive-data rules, and children's rules depend on **applicable regulations**. Never infer that one checkbox pattern automatically satisfies every country or sector.
 
-## 3. Mô hình quản lý đồng ý theo mục đích
+## 3. Purpose-Based Consent Management Model
 
-Một tổ chức có thể dùng email cho gửi vé, bản tin, khảo sát và tiếp thị qua đối tác. Không nên có một khóa `globalConsent` bao phủ tất cả.
+An organization may use email for ticket delivery, newsletters, surveys, and partner marketing. Avoid one `globalConsent` key covering everything.
 
-### 3.1. Khóa định danh hoạt động xử lý
+### 3.1. Processing Activity Identifier Key
 
-Một khóa quản trị phù hợp có thể gồm:
+A suitable governance key may look like:
 
 ```text
 (subject_id, purpose_id, processing_context)
 ```
 
-Trong đó:
+Where:
 
-- `subject_id`: mã tham chiếu chủ thể; bản thân mã có thể là dữ liệu cá nhân vì hệ thống có thể liên kết về người.
-- `purpose_id`: mục đích cụ thể, ổn định và được phê duyệt, ví dụ `event_newsletter_email`.
-- `processing_context`: ngữ cảnh cần tách nếu có, như thương hiệu, tài khoản, đối tác, kênh hoặc phạm vi sản phẩm. Không phải mọi ứng dụng đều cần trường này.
+- `subject_id`: subject reference identifier; the ID itself can be personal data since systems can link it back to a person.
+- `purpose_id`: specific, stable, approved purpose, e.g. `event_newsletter_email`.
+- `processing_context`: context needing separation if any, such as brand, account, partner, channel, or product scope. Not every application needs this field.
 
-**Phiên bản thông báo (`notice_version`)** nên gắn với **lần lựa chọn/bằng chứng**, không tự động trở thành một người dùng mới mỗi khi văn bản được cập nhật. Nếu phạm vi xử lý thay đổi đáng kể, phải đánh giá xem cần lựa chọn mới, thông báo bổ sung hay biện pháp khác theo quy định.
+**Notice version (`notice_version`)** should bind to the **choice/evidence record**, rather than turning a user into a new entity whenever text updates. If processing scope changes significantly, assess whether a new choice, supplemental notice, or other measure is needed under rules.
 
-Không để client tự tạo `purpose_id` hoặc `notice_version` bất kỳ rồi coi đó là bản ghi hợp lệ; danh mục mục đích và phiên bản được xác nhận phải do hệ thống quản trị phía server xác định.
+Never allow clients to invent arbitrary `purpose_id` or `notice_version` values and treat them as valid records; approved purpose catalogs and versions must be defined by server-side governance.
 
-### 3.2. Bảng mục đích minh họa
+### 3.2. Illustrative Purpose Table
 
-| `purpose_id` | Dữ liệu có thể dùng | Người/bên nhận | Phạm vi lựa chọn |
+| `purpose_id` | Data Potentially Used | Recipients | Choice Scope |
 | --- | --- | --- | --- |
-| `event_ticket_delivery` | Email, mã sự kiện, mã đăng ký | Dịch vụ gửi vé được phê duyệt | Luồng giao dịch; cơ sở xử lý phải đánh giá riêng, không phụ thuộc checkbox bản tin |
-| `event_newsletter_email` | Email và metadata lựa chọn cần thiết | Đơn vị gửi bản tin | Lựa chọn nhận email sự kiện trong phạm vi thông báo |
-| `event_sms_reminder` | Số điện thoại, mã sự kiện | Nhà cung cấp SMS được duyệt | Lựa chọn nhận SMS nếu chức năng có sẵn |
-| `analytics_optional` | Các định danh/sự kiện được duyệt cho mục đích phân tích tùy chọn | Hệ thống phân tích được phép | Chỉ sau khi điều kiện xử lý phù hợp được đáp ứng |
-| `advertising_tracking` | Cookie/ID thiết bị theo phạm vi được đánh giá | SDK/bên quảng cáo được duyệt | Mục đích quảng cáo riêng, không gộp với phân tích cần thiết |
+| `event_ticket_delivery` | Email, event ID, registration ID | Approved ticket-delivery service | Transactional flow; processing basis assessed separately, independent of newsletter box |
+| `event_newsletter_email` | Email and needed choice metadata | Newsletter sender | Choice to receive event emails within notice scope |
+| `event_sms_reminder` | Phone number, event ID | Approved SMS provider | Choice to receive SMS if feature exists |
+| `analytics_optional` | Approved IDs/events for optional analytics | Permitted analytics system | Only after appropriate processing conditions are met |
+| `advertising_tracking` | Cookies/device IDs per assessed scope | Approved SDKs/ad parties | Dedicated advertising purpose; do not bundle with essential analytics |
 
-Tên mục đích trong bảng chỉ minh họa. Không có quy tắc chung rằng mọi loại phân tích đều dựa vào đồng ý; tổ chức phải đánh giá căn cứ và nghĩa vụ theo hoạt động, bối cảnh và pháp luật áp dụng.
+Purpose names in the table are illustrative only. There is no universal rule that all analytics rely on consent; organizations must evaluate bases and obligations by activity, context, and applicable law.
 
-## 4. Thiết kế state machine thay vì một ô boolean
+## 4. Designing a State Machine Instead of a Boolean Field
 
-Trạng thái phải đủ rõ để tránh nhầm lẫn giữa **chưa hề lựa chọn**, **đã chủ động từ chối**, **đã đồng ý rồi rút lại** và **không còn đủ điều kiện hiệu lực**.
+States must be clear enough to avoid confusing **never chosen**, **actively refused**, **consented then withdrawn**, and **no longer meeting validity conditions**.
 
-### 4.1. Bộ trạng thái tham khảo
+### 4.1. Reference State Set
 
-| Trạng thái | Ý nghĩa | Có cho phép xử lý dựa vào đồng ý? |
+| State | Meaning | Allow Consent-Based Processing? |
 | --- | --- | --- |
-| `NOT_ASKED` | Chưa có bản ghi lựa chọn, không có bằng chứng đồng ý | **Không** |
-| `PENDING_CONFIRMATION` | Đã bắt đầu quy trình nhưng chưa hoàn tất bước xác minh được thiết kế | **Không** |
-| `GRANTED` | Có sự đồng ý được ghi nhận hợp lệ, còn trong phạm vi và hiệu lực | **Có**, nếu mọi điều kiện khác đều đáp ứng |
-| `DENIED` | Chủ thể chủ động từ chối cho mục đích này | **Không** |
-| `WITHDRAWN` | Trước đây đã đồng ý, sau đó rút lại | **Không** cho xử lý trong tương lai dựa vào đồng ý đó |
-| `EXPIRED` | Đồng ý không còn hiệu lực theo một quy tắc/thời điểm được xác định hợp lệ | **Không** |
-| `INVALIDATED` | Bằng chứng hoặc điều kiện không còn đủ, ví dụ phát hiện thu đồng ý không hợp lệ | **Không** |
+| `NOT_ASKED` | No choice record, no consent evidence | **No** |
+| `PENDING_CONFIRMATION` | Flow started yet designed verification step incomplete | **No** |
+| `GRANTED` | Validly recorded consent, still within scope and validity | **Yes**, if all other conditions are met |
+| `DENIED` | Subject actively refused this purpose | **No** |
+| `WITHDRAWN` | Previously consented, later withdrawn | **No** for future processing relying on that consent |
+| `EXPIRED` | Consent no longer valid under a properly defined rule/time | **No** |
+| `INVALIDATED` | Evidence or conditions no longer sufficient, e.g., invalid capture detected | **No** |
 
-`NOT_ASKED` thường được biểu diễn bằng **không có current state record**, không nhất thiết tạo hàng cho mọi người–mọi mục đích. `PENDING_CONFIRMATION` là một trạng thái công nghệ cho quy trình có xác nhận bổ sung, **không phải quy tắc rằng pháp luật luôn bắt buộc double opt-in**.
+`NOT_ASKED` is often represented by **the absence of a current state row**, avoiding creating rows for every user–purpose pair. `PENDING_CONFIRMATION` is a technical state for flows with extra confirmation, **not a rule that law always mandates double opt-in**.
 
-`EXPIRED` chỉ nên có khi có quy tắc hết hiệu lực được xác định phù hợp (ví dụ giới hạn thời gian hoặc thay đổi phạm vi xử lý); **không tự áp một ngày hết hạn cho mọi sự đồng ý**. `INVALIDATED` dùng khi bằng chứng/điều kiện bị đánh giá không hợp lệ, không phải cách xóa lịch sử để che lỗi.
+`EXPIRED` should exist only when a valid expiration rule is defined (e.g., time limit or processing scope shift); **never arbitrarily set a fixed expiry on every consent**. `INVALIDATED` applies when evidence/conditions are judged invalid, never as a way to wipe history to hide bugs.
 
-### 4.2. Sơ đồ chuyển trạng thái
+### 4.2. State Transition Diagram
 
 ```mermaid
 stateDiagram-v2
     [*] --> NOT_ASKED
-    NOT_ASKED --> PENDING_CONFIRMATION: Bắt đầu xác minh nếu cần
-    NOT_ASKED --> GRANTED: Chọn đồng ý hợp lệ
-    NOT_ASKED --> DENIED: Chủ động từ chối
-    PENDING_CONFIRMATION --> GRANTED: Hoàn tất xác minh
-    PENDING_CONFIRMATION --> DENIED: Từ chối / không tiếp tục
-    GRANTED --> WITHDRAWN: Rút lại đồng ý
-    GRANTED --> EXPIRED: Quy tắc hiệu lực áp dụng
-    GRANTED --> INVALIDATED: Bằng chứng không hợp lệ
-    DENIED --> GRANTED: Đồng ý mới hợp lệ
-    WITHDRAWN --> GRANTED: Đồng ý lại với bằng chứng mới
-    EXPIRED --> GRANTED: Được thu đồng ý mới
-    INVALIDATED --> GRANTED: Thu lại hợp lệ sau đánh giá
+    NOT_ASKED --> PENDING_CONFIRMATION: Start verification if needed
+    NOT_ASKED --> GRANTED: Valid consent selection
+    NOT_ASKED --> DENIED: Active refusal
+    PENDING_CONFIRMATION --> GRANTED: Verification completed
+    PENDING_CONFIRMATION --> DENIED: Refusal / discontinued
+    GRANTED --> WITHDRAWN: Withdraw consent
+    GRANTED --> EXPIRED: Validity rule applies
+    GRANTED --> INVALIDATED: Invalid evidence
+    DENIED --> GRANTED: Valid new consent
+    WITHDRAWN --> GRANTED: Re-consent with new evidence
+    EXPIRED --> GRANTED: Fresh consent collected
+    INVALIDATED --> GRANTED: Validly re-collected after review
 ```
 
-Sơ đồ là mô hình tham khảo, **không khẳng định mọi chuyển trạng thái đều hợp lệ theo tất cả quy định**. Với quy trình có yêu cầu xác minh, trạng thái `GRANTED` chỉ được đặt sau khi đủ điều kiện. Việc từ chối hay rút lại có thể được biểu diễn như một sự kiện ghi đè trạng thái hiện hành.
+This diagram is a reference model, **not a claim that every transition is valid under all regulations**. For flows requiring verification, `GRANTED` may only be set after meeting conditions. Refusal or withdrawal can be represented as events superseding current state.
 
-### 4.3. Những nguyên tắc chuyển trạng thái quan trọng
+### 4.3. Key State-Transition Principles
 
-1. **Mặc định không cho xử lý dựa vào đồng ý khi trạng thái chưa biết.** Mất kết nối tới preference service không được hiểu là `GRANTED`.
-2. **Rút lại không phải “chưa từng đồng ý”.** Cần giữ dấu vết tối thiểu về thay đổi để giải trình trong phạm vi phù hợp.
-3. **Đồng ý lại là một sự kiện mới.** Không sửa sự kiện rút lại cũ thành `true`.
-4. **Đổi mục đích hoặc phạm vi không tự động chuyển lựa chọn.** Cần đánh giá mức thay đổi và điều kiện lựa chọn/thông báo mới.
-5. **Không suy ra đồng ý từ im lặng hoặc hành vi không thể xác minh**, trừ khi một cơ chế cụ thể thực sự đáp ứng yêu cầu pháp lý áp dụng.
-6. **Từ chối và rút lại không được tiếp tục mở các SDK/pipeline dùng đồng ý cũ.**
-7. **Thời điểm sự kiện khác thời điểm đồng bộ.** Consumer nhận thông điệp muộn không được làm sống lại trạng thái cũ.
+1. **Default to disallowing consent-based processing when state is unknown.** Disconnection from the preference service must never mean `GRANTED`.
+2. **Withdrawal is not "never consented."** Keep minimal change traces for accountability within appropriate scope.
+3. **Re-consenting is a new event.** Never mutate an old withdrawal event to `true`.
+4. **Changing purpose or scope does not auto-migrate choices.** Assess change severity and new choice/notice requirements.
+5. **Never infer consent from silence or unverifiable behavior**, unless a specific mechanism genuinely meets applicable legal mandates.
+6. **Refusal and withdrawal must not keep running SDKs/pipelines using old consent.**
+7. **Event time differs from sync time.** Consumers receiving delayed messages must never resurrect stale states.
 
-## 5. Luồng quản lý trạng thái từ lựa chọn đến thực thi
+## 5. State Management Flow from Choice to Enforcement
 
 ```mermaid
 flowchart LR
-    PERSON[Chủ thể dữ liệu] --> UI[Form / Preference Center]
+    PERSON[Data Subject] --> UI[Form / Preference Center]
     UI --> API[Consent API]
-    API --> POLICY[Kiểm tra purpose, notice và điều kiện]
+    API --> POLICY[Check purpose, notice, and conditions]
     POLICY --> STATE[(Current Consent State)]
     POLICY --> HISTORY[(Consent Event History)]
     POLICY --> OUTBOX[(Transactional Outbox)]
     OUTBOX --> BUS[Event Bus]
     BUS --> EMAIL[Email/SMS Sender]
     BUS --> SDK[Analytics / Tag Manager]
-    BUS --> PARTNER[Đối tác xử lý đã phê duyệt]
-    EMAIL --> CHECK[Kiểm tra lại quyền xử lý tại thời điểm dùng]
-    CHECK --> SEND[Chỉ gửi nếu đủ điều kiện]
-    HISTORY --> AUDIT[Giải trình, xử lý yêu cầu quyền]
+    BUS --> PARTNER[Approved Processing Partner]
+    EMAIL --> CHECK[Re-check processing rights at time of use]
+    CHECK --> SEND[Send only if conditions met]
+    HISTORY --> AUDIT[Accountability, rights request handling]
 ```
 
-**Current state** giúp ra quyết định nhanh, **event history** giúp truy nguồn quyết định, **outbox/event bus** truyền thay đổi, và **consumer** phải có kiểm soát riêng. Chỉ cập nhật database mà không xử lý hàng đợi gửi bản tin hoặc SDK đã tải từ trước sẽ không thực hiện đầy đủ quyết định rút lại.
+**Current state** enables fast decisions, **event history** traces decision origins, **outbox/event bus** propagates updates, and **consumers** must enforce independent checks. Updating only a database without handling newsletter queues or already-loaded SDKs fails to fully enforce withdrawal.
 
-## 6. Thu đồng ý tại giao diện: thiết kế không đánh lừa
+## 6. Capturing Consent in the UI: Non-Deceptive Design
 
-### 6.1. Tách dịch vụ chính và mục đích tùy chọn
+### 6.1. Separating Core Service from Optional Purposes
 
-Ví dụ form đăng ký hội thảo nên tách:
+For instance, a webinar registration form should separate:
 
-- **Email để gửi vé**: trình bày lý do và căn cứ xử lý phù hợp cho dịch vụ đăng ký.
-- **Chọn nhận bản tin**: một lựa chọn riêng nếu xử lý dựa vào đồng ý và đáp ứng điều kiện tương ứng.
-- **Chọn SMS**: chỉ yêu cầu số điện thoại nếu người dùng thực sự bật chức năng này.
-- **Cookie phân tích/quảng cáo**: cơ chế lựa chọn theo yêu cầu của luật áp dụng và vai trò của các công nghệ.
+- **Email for ticket delivery:** present reason and appropriate processing basis for registration service.
+- **Opt-in to newsletters:** separate option if processing relies on consent and meets corresponding conditions.
+- **Opt-in to SMS:** request phone number only if the user genuinely enables this feature.
+- **Analytics/ad cookies:** choice mechanism per applicable law and technology roles.
 
-Không coi việc điền email để gửi vé là lựa chọn nhận tiếp thị. Nếu người dùng không chọn bản tin, quy trình gửi vé vẫn nên hoạt động bình thường khi các điều kiện nghiệp vụ khác được đáp ứng.
+Do not treat filling in an email for ticket delivery as choosing to receive marketing. If the user skips newsletters, ticket delivery should proceed normally when other business conditions are met.
 
-### 6.2. Những dark patterns cần tránh
+### 6.2. Dark Patterns to Avoid
 
-| Cách thiết kế | Vì sao có vấn đề? | Cách sửa |
+| Design Choice | Why Problematic? | Fix |
 | --- | --- | --- |
-| Checkbox nhận tiếp thị bật sẵn | Người dùng không thật sự xác nhận lựa chọn | Mặc định tắt khi cần đồng ý chủ động |
-| “Đồng ý tất cả” bắt buộc để hoàn tất giao dịch không liên quan | Có nguy cơ thiếu tự nguyện, gộp mục đích | Tách dịch vụ cần thiết khỏi xử lý tùy chọn |
-| Nút chấp thuận lớn, từ chối bị giấu sâu | Gây lệch lựa chọn, cản trở từ chối | Giao diện cân bằng và dễ hiểu |
-| Dùng hai phủ định trong nhãn | Khiến lựa chọn khó nhận biết | Câu chữ ngắn, khẳng định, rõ hậu quả |
-| Gộp email, SMS, quảng cáo vào một ô | Không phân biệt các mục đích độc lập | Cho phép lựa chọn đủ chi tiết theo phạm vi |
-| Không có đường rút lại | Không phản ánh quyền và kỳ vọng kiểm soát | Preference center/unsubscribe và workflow đồng bộ |
-| Thay đổi nội dung thông báo nhưng giữ nguyên nhãn “đã đồng ý mọi thứ” | Lịch sử bằng chứng không còn khớp phạm vi | Đánh giá thay đổi, cập nhật thông báo/lựa chọn phù hợp |
+| Pre-checked marketing box | User did not genuinely confirm choice | Default off when active consent required |
+| "Agree all" mandatory for unrelated transaction | Risks lack of voluntariness, purpose bundling | Separate essential service from optional processing |
+| Huge accept button, deeply buried refuse | Skews choice, obstructs refusal | Balanced, understandable UI |
+| Double negatives in labels | Makes choices hard to grasp | Short, positive phrasing, clear effects |
+| Bundling email, SMS, ads into one box | Fails to separate independent purposes | Allow sufficiently granular choices by scope |
+| No withdrawal path | Fails rights and control expectations | Preference center/unsubscribe and sync workflows |
+| Changing notice text while keeping "agreed to everything" | Evidence history no longer matches scope | Assess change, update notices/choices appropriately |
 
-**Không có quy tắc giao diện duy nhất cho mọi quốc gia.** Việc có bắt buộc nút “Từ chối tất cả” hoặc hình thức riêng cho từng cookie phụ thuộc yêu cầu pháp luật và bối cảnh. Nguyên tắc bền vững là người dùng có quyền kiểm soát thực chất đối với hoạt động dựa trên đồng ý.
+**No single UI rule fits every country.** Whether a "Reject All" button or per-cookie controls are mandatory depends on legal requirements and context. The enduring principle is giving users substantive control over consent-based activities.
 
-### 6.3. Lựa chọn rút lại phải được thực thi
+### 6.3. Withdrawal Choices Must Be Enforced
 
-Một đường dẫn `Unsubscribe` thực chất phải làm thay đổi **trạng thái hiệu lực của mục đích bản tin**, không chỉ hiển thị “chúng tôi ghi nhận yêu cầu”. Nếu thao tác là bất đồng bộ, phải cung cấp trạng thái trung thực và thiết kế cơ chế **chặn xử lý tiếp theo** trong lúc truyền thông điệp.
+A genuine `Unsubscribe` link must alter the **effective state of the newsletter purpose**, not merely display "we received your request." If asynchronous, show honest status and **block subsequent processing** during message propagation.
 
-Với khách hàng chưa có tài khoản, có thể dùng liên kết/token giới hạn phạm vi để truy cập chức năng rút lại. Token cần chống đoán, hết hạn phù hợp, không làm lộ email hoặc tài khoản của người khác; tránh dùng URL query chứa dữ liệu cá nhân hoặc secret có thể lọt vào log.
+For users without accounts, scoped links/tokens can grant access to withdrawal controls. Tokens must resist guessing, expire appropriately, and never leak others' emails or accounts; avoid URL query strings containing personal data or secrets that might leak into logs.
 
-## 7. Bằng chứng đồng ý: lưu gì, tránh lưu gì?
+## 7. Consent Evidence: What to Store, What to Avoid?
 
-Một thiết kế có thể cần chứng minh **ai hoặc chủ thể nào, lựa chọn gì, mục đích nào, nội dung nào được trình bày, lúc nào và qua cơ chế nào**.
+A design may need to prove **who or which subject, what choice, which purpose, what content was shown, when, and via what mechanism**.
 
-| Trường bằng chứng | Ý nghĩa | Lưu ý tối thiểu hóa |
+| Evidence Field | Meaning | Minimization Note |
 | --- | --- | --- |
-| `subject_reference` | Liên kết quyết định tới đúng chủ thể | Dùng ID nội bộ có quyền tra cứu, không mặc định lưu email ở mọi event |
-| `purpose_id` | Phạm vi hoạt động được phép/không được phép | Chỉ nhận từ catalog mục đích đã phê duyệt |
-| `decision` | `GRANTED`, `DENIED`, `WITHDRAWN`... | Không gộp các trạng thái khác nhau |
-| `notice_version` | Nội dung thông báo/choice wording đã hiển thị | Lưu tham chiếu tới bản nội dung có thể kiểm chứng |
-| `notice_content_hash` nếu cần | Giúp kiểm tra bản nội dung không bị thay đổi ngoài dự kiến | Hash không tự chứng minh người dùng đã nhìn thấy và hiểu |
-| `recorded_at` | Khi quyết định được hệ thống ghi nhận | Đồng bộ thời gian, thời điểm xử lý sự kiện |
-| `source_channel` | Web, app, điểm giao dịch, API theo cơ chế hợp lệ | Không lưu toàn bộ request chỉ để chứng minh kênh |
-| `collection_method` | Checkbox chủ động, xác nhận hai bước nếu có, rút lại | Cần phản ánh thao tác thật |
-| `scope_or_context` | Thương hiệu, kênh, sản phẩm hoặc bên nhận nếu cần phân biệt | Không tạo nhãn quá rộng |
-| `actor_reference` | Chủ thể hoặc người đại diện được xác minh hợp lệ khi áp dụng | Xem yêu cầu với trẻ em/người đại diện |
-| `policy_reference` | Quy tắc đang áp dụng, người phê duyệt | Không thay căn cứ pháp lý bằng nhãn máy móc |
+| `subject_reference` | Binds decision to exact subject | Use authorized internal ID; avoid storing email in every event by default |
+| `purpose_id` | Scope of permitted/disallowed activity | Accept only from approved purpose catalog |
+| `decision` | `GRANTED`, `DENIED`, `WITHDRAWN`... | Never merge distinct states |
+| `notice_version` | Notice/choice wording displayed | Save reference to verifiable copy |
+| `notice_content_hash` if needed | Helps verify stored text was not unexpectedly altered | Hash alone does not prove users saw or understood it |
+| `recorded_at` | When system recorded decision | Sync clocks, event processing timestamps |
+| `source_channel` | Web, app, touchpoint, API via valid flow | Do not log full request just to prove channel |
+| `collection_method` | Active checkbox, two-step confirm if any, withdrawal | Must reflect real interaction |
+| `scope_or_context` | Brand, channel, product, or recipient if distinguishable | Avoid overly broad labels |
+| `actor_reference` | Subject or validly verified representative where applicable | Review rules for children/representatives |
+| `policy_reference` | Applicable rule, approver | Never substitute mechanical labels for legal basis |
 
-**Dữ liệu nhạy cảm cũng có thể nằm trong bằng chứng.** IP, user agent, GPS, ảnh chụp màn hình hoặc toàn bộ request body không mặc định cần thiết; chúng có thể tăng rủi ro tái nhận diện và tạo thêm nghĩa vụ lưu giữ. Nếu cần lưu một số metadata để chứng minh lựa chọn, phải giải trình nhu cầu, giới hạn quyền và hạn lưu.
+**Sensitive data can also end up in evidence.** IPs, user agents, GPS, screenshots, or full request bodies are not needed by default; they increase re-identification risk and create extra retention duties. If proving choice validity requires specific metadata, Legal/Privacy and Security must justify minimal data, restrict access, and set retention limits.
 
-### 7.1. Bản ghi đồng ý không chỉ là “chứng minh đã nhấn nút”
+### 7.1. Consent Records Are Not Just "Proving a Button Was Clicked"
 
-Một sự kiện click không chứng minh hợp lệ nếu UI đã bật sẵn checkbox, thông báo không đúng hoặc người dùng bị ép lựa chọn. **Bằng chứng kỹ thuật** cần kết hợp với quyết định về **nội dung, cách trình bày, điều kiện pháp lý và hành vi thực tế**.
+A click event proves no validity if the UI pre-ticked boxes, showed wrong notices, or coerced choice. **Technical evidence** must combine with decisions on **content, presentation, legal conditions, and real behavior**.
 
-Tương tự, ghi nhận `acceptedTerms=true` cho điều khoản dịch vụ không tự động chứng minh một sự đồng ý riêng cho tiếp thị.
+Likewise, logging `acceptedTerms=true` for terms of service does not automatically prove separate marketing consent.
 
-## 8. Thiết kế dữ liệu: trạng thái hiện hành và lịch sử bất biến
+## 8. Data Design: Current State and Immutable History
 
-Một kiến trúc thường dùng hai loại dữ liệu:
+Architectures commonly use two data tables:
 
-- **Bảng trạng thái hiện hành:** trả lời nhanh có được xử lý dựa trên đồng ý cho `subject + purpose + context` không.
-- **Nhật ký sự kiện:** ghi những quyết định làm thay đổi trạng thái, theo thứ tự và phiên bản; dùng để tra cứu/xác minh khi cần.
+- **Current state table:** answers quickly whether consent-based processing is allowed for `subject + purpose + context`.
+- **Event log:** records state-changing decisions in sequence and version; used for lookup/verification when needed.
 
-Có thể dùng PostgreSQL như sau (SQL minh họa để học thiết kế; không phải toàn bộ schema production):
+PostgreSQL can be used as follows (illustrative SQL for design learning; not a complete production schema):
 
 ```sql
 CREATE TABLE consent_purpose (
@@ -284,45 +284,45 @@ CREATE TABLE consent_event (
 );
 ```
 
-**Giải thích những lựa chọn:**
+**Design rationale:**
 
-- Không có hàng trong `consent_current` là trạng thái **chưa có bằng chứng cấp đồng ý**, không được suy ra `GRANTED`.
-- `version` và ràng buộc phiên bản hỗ trợ kiểm soát cập nhật đồng thời, ngăn sự kiện cũ ghi đè trạng thái mới.
-- `accepted_notice_version` phải tham chiếu nội dung đã thực sự được trình bày cho hành động tương ứng, không chỉ lấy phiên bản mới nhất mà server có.
-- `consent_event` là lịch sử phục vụ giải trình. Quy tắc truy cập và hạn lưu của lịch sử phải được xác định, không coi “append-only” đồng nghĩa được giữ vô thời hạn.
-- Lược đồ chưa mô tả đầy đủ thời hạn, xác minh đại diện, retention, deletion/legal hold, outbox, phân vùng dữ liệu, chính sách cập nhật và đối soát với hệ thống ngoài.
+- Absence of a row in `consent_current` means **no consent grant evidence**, never infer `GRANTED`.
+- `version` and uniqueness constraints support concurrency control, preventing old events from overwriting new states.
+- `accepted_notice_version` must reference content actually shown for that action, not merely grab the server's newest version.
+- `consent_event` serves accountability history. Access rules and retention limits must be defined; never treat "append-only" as permission to keep indefinitely.
+- This schema omits retention deadlines, representative verification, deletion/legal hold, outbox, data partitioning, update policies, and external reconciliation.
 
-### 8.1. Tránh thao tác xóa lịch sử khi rút lại
+### 8.1. Avoid Deleting History on Withdrawal
 
-Một triển khai dễ gây nhầm:
+Error-prone implementation:
 
 ```sql
--- Phản ví dụ: xóa hàng rồi không còn biết đã từng đồng ý/rút lại.
+-- Anti-example: deleting the row loses knowledge of prior consent/withdrawal.
 DELETE FROM consent_current
 WHERE subject_id = :subject_id
   AND purpose_id = 'event_newsletter_email';
 ```
 
-Việc chỉ xóa bản ghi hiện hành khiến hệ thống không biết chủ thể **chưa từng được hỏi** hay **đã chủ động rút lại**. Tùy thiết kế có thể dùng một bảng `suppression` hoặc `WITHDRAWN` và event history đủ tối thiểu để ngăn gửi lại. Đừng biến các bản ghi này thành cơ chế giữ danh tính vô hạn; cần thời hạn, lý do và cách xử lý khi có yêu cầu xóa phù hợp.
+Merely deleting the current record leaves the system unable to distinguish **never asked** from **actively withdrawn**. Depending on design, use a `suppression` table or `WITHDRAWN` plus minimal event history to prevent re-sending. Never turn these records into permanent identity stores; define retention, justification, and handling for valid deletion requests.
 
-### 8.2. Ghi lịch sử và cập nhật trạng thái cùng một giao dịch
+### 8.2. Writing History and Updating State in One Transaction
 
-Logic ghi nên đảm bảo:
+Write logic should ensure:
 
-1. Kiểm tra mục đích và thông báo có được duyệt và phù hợp.
-2. Xác minh chủ thể hoặc cơ chế token đã được thiết kế cho thao tác đó.
-3. Áp dụng luật chuyển trạng thái và hạn chế cập nhật đồng thời.
-4. Ghi **sự kiện**, **trạng thái hiện hành** và **outbox** trong một giao dịch logic.
-5. Chỉ xác nhận thành công sau khi thay đổi đã được lưu bền vững; phân biệt việc cập nhật nguồn với việc downstream đã ngừng xử lý.
-6. Có cơ chế retry, đối soát và xử lý sự kiện quá thứ tự ở consumer.
+1. Verify purpose and notice are approved and suitable.
+2. Verify subject or scoped token mechanism designed for the operation.
+3. Enforce state transition rules and concurrency control.
+4. Write **event**, **current state**, and **outbox** in one logical transaction.
+5. Confirm success only once changes are durably persisted; distinguish updating source from downstream stopping processing.
+6. Provide retries, reconciliation, and out-of-order handling on consumers.
 
-Nếu không dùng cơ sở dữ liệu giao dịch, cần một cơ chế khác đảm bảo tương đương về tính nhất quán và xử lý lỗi; không phải cứ có message broker là trạng thái đồng ý tự đồng bộ đúng.
+Without a transactional database, equivalent consistency and error-handling mechanisms are needed; having a message broker alone does not auto-sync consent states safely.
 
-## 9. Ví dụ Java 17 và Spring Boot: thay đổi trạng thái đồng ý
+## 9. Java 17 and Spring Boot Example: Changing Consent State
 
-Mã sau thể hiện các quy tắc nghiệp vụ cốt lõi, **chưa phải hệ thống production hoàn chỉnh**. Các repository, principal, catalog và outbox là thành phần ứng dụng tự triển khai.
+The code below demonstrates core business rules, **not a complete production system**. Repositories, principals, catalogs, and outbox are application-defined components.
 
-### 9.1. Enum có ý nghĩa rõ ràng
+### 9.1. Clear Enum Definitions
 
 ```java
 public enum ConsentState {
@@ -341,9 +341,9 @@ public enum ConsentAction {
 }
 ```
 
-Trạng thái `NOT_ASKED` có thể được biểu diễn bằng **`Optional.empty()` khi tra cứu**, không cần phải đặt trong enum có hàng dữ liệu. `EXPIRED` và `INVALIDATED` thường do một quy trình quản trị/hệ thống có phê duyệt tạo ra, không nên cho client tự gửi tùy ý.
+`NOT_ASKED` can be represented by **`Optional.empty()` on lookup** without needing a persisted row enum. `EXPIRED` and `INVALIDATED` usually come from approved governance/system processes; never let clients submit them arbitrarily.
 
-### 9.2. Kiểm tra chuyển trạng thái và phạm vi
+### 9.2. Validating State Transitions and Scope
 
 ```java
 public final class ConsentTransitions {
@@ -363,7 +363,7 @@ public final class ConsentTransitions {
             }
             case DENY -> ConsentState.DENIED;
             case WITHDRAW -> {
-                // Có thể cần hỗ trợ yêu cầu rút lại lặp (idempotent).
+                // May need to support idempotent repeat withdrawals.
                 if (current == ConsentState.GRANTED
                         || current == ConsentState.WITHDRAWN) {
                     yield ConsentState.WITHDRAWN;
@@ -378,9 +378,9 @@ public final class ConsentTransitions {
 }
 ```
 
-Đây là ví dụ đơn giản hóa: nếu mục đích có xác nhận hai bước thì `GRANT` ban đầu phải vào `PENDING_CONFIRMATION`, chứ không được `GRANTED` trước khi xác minh. Khi nhận yêu cầu “dừng gửi” mà không có bản ghi trước đó, **không nên gây thất bại khiến thông điệp tiếp thị tiếp tục được gửi**. Có thể xử lý từ chối/danh sách suppression một cách phù hợp để bảo đảm an toàn và đúng kỳ vọng. Quy tắc chuyển trạng thái cần được review theo nghĩa nghiệp vụ và pháp lý.
+This is a simplified example: if a purpose uses two-step confirmation, an initial `GRANT` must enter `PENDING_CONFIRMATION`, never `GRANTED` prior to verification. When receiving a "stop sending" request with no prior record, **do not fail in a way that lets marketing messages keep sending**. Refusals/suppression lists can be handled appropriately to guarantee safety and expected behavior. Transition rules must be reviewed for business and legal meaning.
 
-### 9.3. Service ghi trạng thái và event theo chủ thể xác thực
+### 9.3. Service Persisting State and Events for Authenticated Subjects
 
 ```java
 import java.time.Clock;
@@ -396,7 +396,7 @@ public class ConsentService {
     private final ConsentPolicyCatalog catalog;
     private final Clock clock;
 
-    // Constructor được lược bớt.
+    // Constructor omitted.
 
     @Transactional
     public ConsentState changeChoice(
@@ -442,18 +442,18 @@ public class ConsentService {
 }
 ```
 
-**Giới hạn và điều kiện triển khai:**
+**Implementation limits and prerequisites:**
 
-- `ConsentRepository`, `ConsentEventRepository`, `ConsentOutbox`, `ConsentPolicyCatalog`, `ConsentRecord` chỉ là **giao diện/kiểu minh họa**; không có sẵn trong Spring.
-- `authenticatedSubjectId` phải lấy từ nguồn xác thực hoặc cơ chế token được xác minh, **không tin vào ID do client tùy ý nhập**.
-- `serverVerifiedNoticeVersion` phải được ràng buộc với nội dung/lần hiển thị thực tế bằng một cơ chế tin cậy; **không để client tự khai một phiên bản tùy ý rồi coi là bằng chứng**.
-- `validGrantEvidence` ở đây **chỉ kiểm tra một phần điều kiện kỹ thuật**; còn phải kiểm tra tính tự nguyện, rõ ràng, cách thu, quyền người đại diện và các điều kiện khác khi áp dụng.
-- `lockForUpdate` phải dùng cơ chế khóa/atomic upsert và ràng buộc duy nhất thực tế, kể cả khi **hàng chưa tồn tại**; không thể chỉ dựa trên một lệnh `SELECT FOR UPDATE` của hàng rỗng. Có thể dùng optimistic concurrency, khóa theo khóa nghiệp vụ hoặc upsert có điều kiện phù hợp.
-- Quy trình hiện chưa xử lý idempotency key, thay đổi `PENDING_CONFIRMATION`, sự kiện từ hệ thống khác, hạn lưu hay rollback khi outbox không ghi được. Chúng cần có trong thiết kế sản xuất.
+- `ConsentRepository`, `ConsentEventRepository`, `ConsentOutbox`, `ConsentPolicyCatalog`, and `ConsentRecord` are **illustrative interfaces/types only**; they do not ship with Spring.
+- `authenticatedSubjectId` must come from an authenticated principal or verified token flow; **never trust client-supplied IDs**.
+- `serverVerifiedNoticeVersion` must bind to actual displayed content/renders via a trusted mechanism; **never let clients declare an arbitrary version as proof**.
+- `validGrantEvidence` here **checks only part of technical conditions**; voluntariness, clarity, capture method, representative authority, and other rules still need verification where applicable.
+- `lockForUpdate` must use real locking/atomic upsert and uniqueness constraints even when **no row exists yet**; a lone `SELECT FOR UPDATE` on an empty row cannot lock it. Use optimistic concurrency, business-key locks, or conditional upserts appropriately.
+- This snippet omits idempotency keys, `PENDING_CONFIRMATION` flows, cross-system events, retention limits, and rollback if outbox writes fail. Production designs need all of these.
 
-### 9.4. Chặn sử dụng dữ liệu nếu không có đồng ý có hiệu lực
+### 9.4. Blocking Data Usage Without Effective Consent
 
-Ví dụ hàm gác cổng trước một hoạt động **đã được đánh giá phải dựa vào đồng ý**:
+Example gate before an activity **assessed as relying on consent**:
 
 ```java
 import java.util.UUID;
@@ -486,27 +486,27 @@ public final class ConsentGate {
 }
 ```
 
-**Quan trọng:** `mayProcess` kiểm tra một lớp điều kiện đồng ý; ứng dụng vẫn cần **phân quyền, giới hạn mục đích, dữ liệu tối thiểu, chính sách bên nhận và các điều kiện xử lý khác**. Nếu hệ thống lưu lựa chọn rút lại ở một nơi nhưng sender đọc cache quá cũ, thao tác gửi có thể vẫn sai. Cần cơ chế nhất quán đủ mạnh và chặn tại thời điểm sử dụng.
+**Important:** `mayProcess` checks one consent layer; applications still require **authorization, purpose limitation, minimal data, recipient policies, and other processing rules**. If withdrawals save in one place while senders read stale caches, sends can still misfire. Strong consistency and point-of-use checks are essential.
 
-### 9.5. Không được dùng consent gate cho hoạt động có căn cứ khác
+### 9.5. Never Use a Consent Gate for Activities with Another Basis
 
-Ví dụ gửi mã vé theo một giao dịch và gửi bản tin là hai hoạt động riêng. Nếu cổng giao dịch có căn cứ hợp lệ độc lập, hệ thống không nên gắn quy tắc “không nhận bản tin thì không gửi vé” hoặc cố thay căn cứ sau khi người dùng rút đồng ý.
+For example, sending a transaction ticket code and sending newsletters are separate activities. If the transaction path has a valid independent basis, never enforce "no newsletter, no ticket" or try swapping bases after withdrawal.
 
-Ngược lại, khi việc gửi bản tin **thực sự dựa vào đồng ý**, sender phải kiểm tra trạng thái tại lúc gửi; `hasEmailAddress=true` không thay thế `ConsentGate`.
+Conversely, when newsletter delivery **genuinely relies on consent**, senders must check state at send time; `hasEmailAddress=true` never replaces `ConsentGate`.
 
-## 10. Đồng bộ rút lại đồng ý tới queue, SDK và bên nhận
+## 10. Syncing Consent Withdrawal to Queues, SDKs, and Recipients
 
-Nơi cập nhật lựa chọn không phải lúc nào cũng là nơi đang xử lý dữ liệu:
+Where choices update is not always where data is being processed:
 
-- Một chiến dịch email đã được lập lịch từ hôm trước.
-- Dữ liệu tiếp thị đã đi qua event bus.
-- Client trình duyệt đã tải SDK phân tích/quảng cáo.
-- Nhà cung cấp gửi SMS đang giữ bản danh sách.
-- Kho phân tích có bản sao ID đã liên kết.
+- An email campaign scheduled yesterday.
+- Marketing data already moving on an event bus.
+- Browser clients running pre-loaded analytics/ad SDKs.
+- SMS vendors holding exported lists.
+- Analytics warehouses storing linked ID copies.
 
-Nếu chỉ cập nhật `consent_current` mà không xử lý các đường này, **trạng thái nghiệp vụ và hành vi thực tế lệch nhau**.
+Updating only `consent_current` without addressing these paths causes **business state and actual behavior to diverge**.
 
-### 10.1. Sự kiện đồng ý nên tối thiểu hóa payload
+### 10.1. Consent Events Should Minimize Payloads
 
 ```json
 {
@@ -519,37 +519,37 @@ Nếu chỉ cập nhật `consent_current` mà không xử lý các đường n�
 }
 ```
 
-Payload trên **không có email, tên hoặc số điện thoại** nếu downstream có thể sử dụng mã tham chiếu được cấp quyền để tìm đúng người. Tuy vậy, mã tham chiếu vẫn có thể là dữ liệu cá nhân; phải kiểm soát quyền, luồng truyền, log và retention.
+This payload **omits email, name, or phone number** if downstream can resolve authorized reference keys to the right person. Even so, reference keys may still be personal data; control permissions, transit, logs, and retention.
 
-### 10.2. Transactional outbox và consumer idempotent
+### 10.2. Transactional Outbox and Idempotent Consumers
 
-Một quy trình thường gồm:
+A typical workflow includes:
 
-1. Service ghi trạng thái `WITHDRAWN` và outbox trong **một giao dịch**.
-2. Worker đọc outbox, gửi event tới broker.
-3. Consumer nhận event, kiểm tra `eventId`/phiên bản và cập nhật trạng thái mục đích trong hệ thống của mình.
-4. Nếu event bị gửi trùng, consumer xử lý **idempotent**.
-5. Nếu event đến sai thứ tự, consumer không cho phiên bản cũ ghi đè phiên bản mới.
-6. Khi thông điệp thất bại, có retry, DLQ, cảnh báo và đối soát cho đến khi phạm vi yêu cầu được xử lý.
-7. Sender kiểm tra điều kiện tại **thời điểm sắp thực hiện thao tác**, không chỉ tại thời điểm lập lịch chiến dịch.
+1. Service writes `WITHDRAWN` state and outbox in **one transaction**.
+2. Worker reads outbox, publishes event to broker.
+3. Consumer receives event, checks `eventId`/version, and updates purpose state in its own system.
+4. On duplicate delivery, consumer executes **idempotently**.
+5. On out-of-order delivery, consumer prevents older versions from overwriting newer versions.
+6. On message failures, retries, DLQs, alerts, and reconciliation run until required scope is processed.
+7. Senders verify conditions **right before executing the action**, not only at campaign scheduling time.
 
-**Ví dụ đua trạng thái:**
+**Race condition example:**
 
 ```text
-10:00  Chủ thể đồng ý bản tin, version=8
-10:01  Hệ thống lập lịch gửi bản tin
-10:03  Chủ thể rút đồng ý, version=9
-10:04  Worker lấy chiến dịch đã lập lịch
-10:04  Worker phải kiểm tra trạng thái hiệu lực mới nhất trước khi gửi
+10:00  Subject consents to newsletter, version=8
+10:01  System schedules newsletter send
+10:03  Subject withdraws consent, version=9
+10:04  Worker picks up scheduled campaign
+10:04  Worker must check latest effective state prior to sending
 ```
 
-Không gửi chỉ vì chiến dịch có snapshot `GRANTED` từ 10:01. Đồng bộ bất đồng bộ không cho phép bên xử lý mặc nhiên tiếp tục sử dụng trạng thái cũ khi đã biết việc rút lại. Cần xác định yêu cầu nhất quán, cơ chế chặn phù hợp, SLA và cách xử lý thao tác đang diễn ra theo nghĩa vụ thực tế.
+Never send merely because the campaign held a `GRANTED` snapshot from 10:01. Asynchronous sync does not permit processors to keep relying on old states once withdrawal is known. Define consistency targets, blocking gates, SLAs, and handling of in-flight actions per real obligations.
 
-### 10.3. Tránh sự kiện đến trễ làm sống lại đồng ý
+### 10.3. Preventing Late Events from Resurrecting Consent
 
-Giả sử consumer nhận `WITHDRAWN version=12` rồi mới nhận `GRANTED version=11`. Nếu chỉ áp dụng event theo thứ tự nhận, hệ thống sẽ gửi lại quảng cáo sai.
+Suppose a consumer receives `WITHDRAWN version=12` and then receives `GRANTED version=11`. Applying events purely in arrival order would wrongly resume ads.
 
-Một consumer đúng cần:
+A proper consumer enforces:
 
 ```text
 if incoming.aggregateVersion <= stored.aggregateVersion:
@@ -558,142 +558,142 @@ else:
     apply_new_state_if_sequence_is_valid()
 ```
 
-Trong production, phải xử lý **khoảng trống phiên bản**: nếu nhận `version=14` khi mới có `version=12`, có thể cần đồng bộ lại authoritative state trước khi tiếp tục; không tự coi event thiếu là không quan trọng.
+In production, handle **version gaps**: receiving `version=14` while holding `version=12` may require re-syncing authoritative state before proceeding; never assume missing events are unimportant.
 
-### 10.4. Cookie banner, SDK và client-side consent
+### 10.4. Cookie Banners, SDKs, and Client-Side Consent
 
-Nếu một script quảng cáo chỉ được phép tải sau khi người dùng đồng ý trong bối cảnh pháp luật áp dụng, không được:
+If an ad script is permitted to load only after consent under applicable law, never:
 
-- Tải script trước rồi chỉ ẩn giao diện sau khi người dùng từ chối.
-- Dùng localStorage `consent=true` như nguồn quyền duy nhất không kiểm chứng.
-- Tiếp tục gửi event sau khi người dùng rút lại.
-- Tự chuyển đồng ý của mục đích phân tích sang quảng cáo hoặc ngược lại.
+- Load the script early and merely hide UI after refusal.
+- Use unverified `localStorage` `consent=true` as sole authority.
+- Keep sending events after withdrawal.
+- Cross-apply analytics consent to advertising or vice versa.
 
-Các giải pháp tag manager và CMP (consent management platform) có thể hỗ trợ truyền lựa chọn, nhưng **cấu hình thực tế và kết quả kiểm thử mạng** mới chứng minh được SDK có thực hiện giới hạn mục đích.
+Tag managers and CMPs (consent management platforms) help propagate choices, yet **actual configurations and network-test results** are what prove SDKs honor purpose limits.
 
-## 11. Đồng ý nhiều thiết bị, nhiều kênh và người không đăng nhập
+## 11. Multi-Device, Multi-Channel, and Unauthenticated Consent
 
-Người dùng có thể đăng ký bản tin qua web, rút lại qua email, cập nhật trong ứng dụng di động, hoặc sử dụng nhiều tài khoản. Các kênh cần tham chiếu **cùng chủ thể và phạm vi mục đích** khi có cơ sở liên kết đáng tin.
+Users may subscribe on web, withdraw via email, update in mobile apps, or hold multiple accounts. Channels must reference **the same subject and purpose scope** when a trustworthy linking basis exists.
 
-### 11.1. Thứ tự và nguồn tin cậy của sự kiện
+### 11.1. Event Ordering and Authoritative Sources
 
-| Tình huống | Vấn đề | Cách quản trị |
+| Scenario | Issue | Governance Approach |
 | --- | --- | --- |
-| Từ chối ở web, đồng ý trong app sau đó | Cần biết thao tác sau có hợp lệ và đúng chủ thể không | Ghi sự kiện, thời điểm, nguồn, thứ tự và bằng chứng |
-| Rút lại qua link email | Không có phiên đăng nhập | Token có phạm vi, xác thực nguồn và idempotency |
-| Người dùng không có account | Không thể dùng `userId` | Định danh theo ngữ cảnh liên hệ được quản lý hợp lệ, chống trộn người |
-| Nhiều nhãn hàng | Không biết một lựa chọn áp dụng cho tất cả hay một nhãn | `context_key` và thông báo rõ phạm vi |
-| Thay địa chỉ email | Đồng ý gắn với người hay địa chỉ liên hệ? | Quy định mô hình danh tính, xác minh địa chỉ mới và vòng đời mapping |
-| Thiết bị offline đồng bộ muộn | Sự kiện có thể đến sau rút lại | Phiên bản, thời gian nguồn tin cậy và đối soát khi xung đột |
+| Refused on web, consented in app later | Need to verify later action is valid and belongs to right subject | Log event, time, source, ordering, and evidence |
+| Withdrew via email link | No active login session | Scoped tokens, source authentication, and idempotency |
+| Unauthenticated users | Cannot use `userId` | Identify by validly managed contact context; avoid mixing people |
+| Multiple brands | Unclear whether choice covers all or one brand | `context_key` and clear scope notices |
+| Email address changed | Does consent bind to person or contact address? | Define identity model, verify new address, manage mapping lifecycle |
+| Offline device syncs late | Events may arrive after withdrawal | Versioning, trusted-source time, conflict reconciliation |
 
-**Không tự động hợp nhất lựa chọn của hai cá nhân chỉ vì dùng chung thiết bị, số điện thoại hoặc địa chỉ email nhóm.** Các quy trình nhận dạng, liên kết và thay đổi liên hệ cũng phải tôn trọng quyền riêng tư và yêu cầu bảo mật.
+**Never automatically merge two individuals' choices merely because they share a device, phone number, or group email.** Identification, linking, and contact-change flows must also respect privacy and security requirements.
 
-### 11.2. Re-consent khi phạm vi thay đổi
+### 11.2. Re-Consent When Scope Changes
 
-Nếu tổ chức thêm một đối tác quảng cáo mới hoặc dùng dữ liệu cho một mục đích mới khác đáng kể, cần xem xét **liệu lựa chọn trước có bao phủ hoạt động mới hay không**. Không tự gắn đồng ý cũ sang mục đích mới chỉ bằng cách sửa `purpose_description` trong database.
+If the organization adds a new ad partner or uses data for a substantially different new purpose, review **whether prior choices cover the new activity**. Never re-point old consent to new purposes merely by editing `purpose_description` in the database.
 
-Đồng thời, không phải mọi sửa lỗi chính tả hoặc đổi bố cục thông báo đều đòi hỏi xin đồng ý lại. Cần quản lý phiên bản và **đánh giá thay đổi thực chất** theo luật, phạm vi mục đích và kỳ vọng của chủ thể.
+At the same time, not every typo fix or layout tweak demands re-consent. Manage versions and **evaluate substantive changes** against law, purpose scope, and subject expectations.
 
-## 12. Rút lại đồng ý, xóa dữ liệu và bằng chứng lưu giữ
+## 12. Withdrawal, Data Deletion, and Retaining Evidence
 
-Ba việc sau không nên bị gộp:
+Three distinct tasks must not be conflated:
 
-1. **Rút lại đồng ý:** chấm dứt hoặc điều chỉnh xử lý **trong tương lai** dựa trên sự đồng ý đó theo pháp luật áp dụng.
-2. **Xóa dữ liệu:** một quy trình khác cần xét mục đích/căn cứ còn hiệu lực, nghĩa vụ lưu giữ và phạm vi dữ liệu tại các hệ thống.
-3. **Lưu bằng chứng đồng ý:** có thể còn mục đích giải trình hoặc yêu cầu pháp lý phù hợp sau khi rút lại, nhưng phải giới hạn thông tin và thời hạn cần thiết.
+1. **Consent withdrawal:** terminating or adjusting **future** processing relying on that consent under applicable law.
+2. **Data deletion:** a separate workflow examining remaining valid purposes/bases, retention obligations, and data locations across systems.
+3. **Retaining consent proof:** may retain accountability or valid legal-requirement purposes post-withdrawal, yet must limit info and duration to what is needed.
 
-Ví dụ, người dùng rút đồng ý nhận bản tin nhưng vẫn có vé đang hiệu lực. Hệ thống phải dừng **bản tin** trong phạm vi bị rút lại, còn dữ liệu để cung cấp vé được xem xét theo căn cứ riêng. Tập bằng chứng rút lại có thể cần đủ thông tin để ngăn gửi lại nhầm; không nên lưu toàn bộ hồ sơ tiếp thị mãi mãi vì lý do này.
+For example, a user withdraws newsletter consent yet still holds an active ticket. The system must stop **newsletters** within withdrawn scope, while ticket-delivery data is evaluated under its own basis. Withdrawal proof may need enough info to prevent accidental re-sending; never keep full marketing profiles forever for this reason.
 
-### 12.1. Ma trận vòng đời
+### 12.1. Lifecycle Matrix
 
-| Tập dữ liệu | Mục đích | Khi rút đồng ý bản tin | Khi có yêu cầu xóa |
+| Dataset | Purpose | Upon Newsletter Withdrawal | Upon Deletion Request |
 | --- | --- | --- | --- |
-| `consent_current` | Gác cổng hoạt động bản tin | Chuyển sang `WITHDRAWN` hoặc trạng thái tương ứng | Xác định cần giữ trạng thái chặn trong phạm vi/lý do phù hợp |
-| `consent_event` | Giải trình các lựa chọn | Ghi event rút lại mới | Đánh giá hạn lưu bằng chứng, hạn chế truy cập và loại dữ liệu không cần |
-| Danh sách người nhận bản tin | Thực hiện chiến dịch | Loại khỏi tập eligible, hủy job chờ khi phù hợp | Xóa hoặc ngừng xử lý theo kết quả quyền và nghĩa vụ |
-| Dữ liệu phục vụ giao dịch | Cung cấp vé/dịch vụ khác | Không mặc nhiên thay đổi | Đánh giá theo mục đích và căn cứ riêng |
-| Hàng đợi gửi email | Vận chuyển thông điệp | Chặn ở bước gửi hoặc cập nhật job | Xử lý payload, retry và DLQ theo phạm vi |
-| Dữ liệu tại đối tác | Gửi/đo theo hợp đồng | Chuyển trạng thái dừng và xác minh | Yêu cầu thích hợp và đối soát |
-| Backup | Phục hồi sự cố | Không dùng bản sao cũ để phát sinh gửi lại | Chính sách vòng đời, tái áp dụng yêu cầu sau restore |
+| `consent_current` | Gate newsletter activity | Transition to `WITHDRAWN` or equivalent | Determine need to retain blocking state within appropriate scope/reason |
+| `consent_event` | Choice accountability | Append new withdrawal event | Assess proof retention, restrict access, drop unneeded fields |
+| Newsletter recipient list | Run campaigns | Exclude from eligible set; cancel pending jobs where suitable | Delete or stop processing per rights outcome and obligations |
+| Transaction data | Deliver tickets/other services | No automatic change | Assess per separate purpose and basis |
+| Email send queue | Transport messages | Block at send step or update jobs | Handle payloads, retries, and DLQs per scope |
+| Partner data | Send/measure per contract | Propagate stop state and verify | Appropriate requests and reconciliation |
+| Backups | Incident recovery | Never use old backups to trigger re-sends | Lifecycle policy; re-apply requests post-restore |
 
-Không thể hứa “rút đồng ý = mọi bản sao dữ liệu bị xóa tức thì” nếu còn căn cứ/ngoại lệ hợp lệ hoặc kiến trúc lưu trữ không cho phép thao tác đó. Nhưng tổ chức cũng **không được lợi dụng ngoại lệ để tiếp tục hoạt động đã dựa trên đồng ý bị rút**.
+Never promise "withdrawal = every copy deleted instantly" if valid bases/exceptions remain or storage architecture precludes that operation. Yet neither may organizations **exploit exceptions to continue activities previously reliant on withdrawn consent**.
 
-### 12.2. Quyền của chủ thể dữ liệu
+### 12.2. Data Subject Rights
 
-Tùy luật áp dụng, người dùng có thể có quyền được thông tin, truy cập, sửa, xóa, phản đối, hạn chế xử lý, rút đồng ý hoặc các quyền khác. Khi đáp ứng yêu cầu, cần:
+Depending on applicable law, users may hold rights to information, access, rectification, erasure, objection, restriction of processing, withdrawal, or others. When fulfilling requests:
 
-- Xác minh người yêu cầu theo phương pháp tương xứng.
-- Tra cứu các mục đích và trạng thái liên quan, kể cả kênh ngoài tài khoản.
-- Phân biệt xử lý dựa vào đồng ý và xử lý có căn cứ khác.
-- Ngừng hoặc điều chỉnh các luồng và bên nhận theo quyết định thực tế.
-- Phản hồi trung thực trạng thái tiếp nhận/đã thực hiện/ngoại lệ hợp lệ.
-- Theo dõi việc xóa/giảm dữ liệu và bằng chứng cần giữ theo nghĩa vụ, với owner rõ ràng.
+- Verify the requester via proportionate methods.
+- Look up relevant purposes and states, including off-account channels.
+- Separate consent-based processing from processing having other bases.
+- Stop or adjust flows and recipients per actual decisions.
+- Respond honestly on intake/completion status and valid exceptions.
+- Track data deletion/minimization and required proof retention with clear owners.
 
-**Không thay thế xử lý quyền bằng nút “xóa tất cả consent record”**, vì có thể làm mất cơ chế chặn gửi và dấu vết cần thiết, dẫn đến tái xử lý ngoài ý muốn.
+**Never replace rights handling with a "delete all consent records" button**, as that destroys send-blocking safeguards and required trails, risking unintended re-processing.
 
-## 13. Retention của dữ liệu đồng ý: bao lâu là đủ?
+## 13. Consent Data Retention: How Long Is Enough?
 
-Không có một thời hạn cố định áp dụng cho mọi tổ chức và mọi loại sự đồng ý. Thời hạn nên xác định theo **mục đích quản lý lựa chọn, nghĩa vụ chứng minh, thời hiệu hoặc nghĩa vụ liên quan, mức rủi ro và luật áp dụng**.
+No single fixed period fits every organization and consent type. Determine retention by **choice management purpose, accountability obligations, statutes of limitation or related duties, risk level, and applicable law**.
 
-Nên phân biệt:
+Distinguish:
 
-- **Current state:** cần trong thời gian hệ thống còn có thể xử lý cho mục đích liên quan hoặc cần chặn xử lý sau từ chối/rút lại.
-- **Historical events:** chỉ giữ số lượng và mức chi tiết đủ để giải trình, có thời hạn/tiêu chí xóa riêng và quyền truy cập chặt.
-- **Snapshot notice/wording:** bản nội dung đã công bố cần được bảo toàn có kiểm soát trong phạm vi cần chứng minh.
-- **Log vận hành:** thường không cần chứa dữ liệu cá nhân trực tiếp và không nên giữ cùng thời hạn với chứng cứ consent.
-- **Backup:** có vòng đời riêng và quy trình khôi phục không làm sống lại trạng thái đồng ý cũ.
+- **Current state:** needed while the system may still process for the purpose or must block processing after refusal/withdrawal.
+- **Historical events:** retain only volume and granularity needed for accountability, with separate expiry/deletion criteria and tight access controls.
+- **Notice/wording snapshots:** published texts must be preserved under control within the scope needed for proof.
+- **Operational logs:** typically do not need direct personal data and should not share retention periods with consent proof.
+- **Backups:** have their own lifecycle and restore procedures preventing resurrection of old consent states.
 
-Khi một chủ thể rút đồng ý và sau đó muốn xóa tài khoản, retention policy phải giải thích **điều gì còn phải giữ để ngăn xử lý sai và giải trình hợp lệ**, và thời điểm tiêu hủy. Không dùng tính “append-only” để giữ vĩnh viễn bản ghi có danh tính.
+When a subject withdraws consent and then requests account deletion, retention policy must explain **what remains retained to prevent improper processing and for valid accountability**, and when it will be destroyed. Never use "append-only" to retain identifiable records forever.
 
-## 14. Bảo mật trạng thái đồng ý và chống lạm dụng
+## 14. Securing Consent State and Preventing Abuse
 
-Preference center và consent API có thể trở thành mục tiêu tấn công:
+Preference centers and consent APIs can become attack targets:
 
-- Người khác gửi request rút lại/đồng ý thay chủ thể.
-- Kẻ tấn công dùng token email cũ để thay lựa chọn.
-- Một service nội bộ sửa `consent_current` trực tiếp bỏ qua event history.
-- Quản trị viên mở tất cả trạng thái `GRANTED` bằng script.
-- Hệ thống đa tenant cho phép tài khoản A đọc lịch sử đồng ý của B.
-- API lộ toàn bộ email/IP/UA trong log bằng chứng.
+- Others sending withdrawal/grant requests on a subject's behalf.
+- Attackers abusing stale email tokens to alter choices.
+- Internal services mutating `consent_current` directly, bypassing event history.
+- Admins flipping all states to `GRANTED` via scripts.
+- Multi-tenant systems letting account A read B's consent history.
+- APIs leaking full emails/IPs/user-agents into proof logs.
 
-Các kiểm soát nên xem xét:
+Controls to consider:
 
-1. **Xác thực và ràng buộc chủ thể:** lấy subject từ principal tin cậy hoặc token chức năng có phạm vi, chống đoán/hết hạn hợp lý.
-2. **Phân quyền:** chỉ người/chủ thể hoặc bên có nhiệm vụ được truy cập và thay đổi những mục đích tương ứng.
-3. **Bảo vệ thao tác trên trình duyệt:** quản lý session, CSRF khi dùng cookie-based auth, chống replay theo bối cảnh.
-4. **Idempotency và kiểm soát đồng thời:** tránh double-submit hoặc event cũ mở lại trạng thái.
-5. **Giới hạn quyền ghi DB:** không để consumer tùy ý chỉnh current state; dùng API/flow được kiểm soát.
-6. **Giám sát thay đổi bất thường:** nhiều thay đổi trạng thái hoặc bulk update đáng ngờ cần được điều tra.
-7. **Bảo vệ bằng chứng:** audit log, quyền đọc, giới hạn xuất, mã hóa khi phù hợp và retention.
-8. **Kiểm thử nhiều tenant:** một tổ chức/nhãn hàng không tự truy cập lựa chọn của tổ chức khác nếu không được phép.
+1. **Authentication and subject binding:** derive subject from trusted principals or scoped functional tokens with guessing resistance and reasonable expiry.
+2. **Authorization:** only the person/subject or authorized roles may view and modify corresponding purposes.
+3. **Browser operation protection:** session management, CSRF for cookie-based auth, contextual anti-replay.
+4. **Idempotency and concurrency control:** prevent double-submits or old events reopening states.
+5. **Restrict DB write rights:** prevent consumers from arbitrarily editing current state; enforce controlled APIs/flows.
+6. **Monitor anomalous changes:** investigate spikes in state flips or suspicious bulk updates.
+7. **Protect evidence:** audit logs, read permissions, export limits, encryption where appropriate, and retention.
+8. **Multi-tenant testing:** one org/brand cannot access another's choices without authorization.
 
-Mã `subjectId`, `purposeId` hoặc event ID có thể giúp giảm truyền email, nhưng **không phải dữ liệu vô danh mặc định**.
+`subjectId`, `purposeId`, or event IDs reduce transmitting emails, yet **are not anonymous data by default**.
 
-## 15. Kiểm thử trạng thái đồng ý
+## 15. Testing Consent States
 
-Một hệ thống đúng cần kiểm tra cả **trạng thái nội bộ** và **hành vi downstream**. Chỉ unit test `consent=true` không phát hiện được những lỗi phân tán.
+A sound system verifies both **internal state** and **downstream behavior**. Unit-testing `consent=true` alone misses distributed bugs.
 
-### 15.1. Bảng kịch bản kiểm thử
+### 15.1. Test Scenario Matrix
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| Người dùng chưa từng được hỏi | Hoạt động dựa vào đồng ý không được chạy |
-| Người dùng chủ động từ chối | State `DENIED`; không tạo dữ liệu hoặc job cho mục đích bị từ chối |
-| Người dùng cấp đồng ý hợp lệ | State `GRANTED` kèm đúng purpose, nội dung và bằng chứng |
-| Cần xác nhận hai bước | `PENDING_CONFIRMATION` chưa được phép xử lý; sau xác nhận hợp lệ mới `GRANTED` |
-| Người dùng rút lại | State `WITHDRAWN`; những thao tác tương lai dựa vào đồng ý phải dừng |
-| Người dùng rút lại nhiều lần | Kết quả an toàn/idempotent; không mở lại trạng thái |
-| Sau rút lại người dùng đồng ý lại | Có sự kiện mới, bằng chứng mới và version cao hơn |
-| Thông báo đổi mục đích đáng kể | Không tự chuyển `GRANTED` sang phạm vi xử lý mới |
-| Sender có job cũ | Trước khi gửi kiểm tra nguồn trạng thái hiệu lực, không dùng snapshot cũ |
-| Event đến sai thứ tự | Event cũ không ghi đè trạng thái mới |
-| Event thất bại ở consumer | Retry/alert/đối soát, không tuyên bố đã đồng bộ khi chưa |
-| API consent không đọc được | Với hoạt động bắt buộc có consent: fail closed hoặc cơ chế chặn được thiết kế |
-| Khách A yêu cầu đổi trạng thái khách B | Không đổi được dữ liệu của B |
-| Dịch vụ giao dịch không dựa trên consent bản tin | Vẫn thực hiện trong phạm vi và căn cứ xử lý độc lập |
-| Xóa tài khoản và khôi phục backup | Không hồi sinh lựa chọn `GRANTED` đã rút trước khi restore |
+| User never asked | Consent-based activities do not execute |
+| User actively declines | State `DENIED`; no data or jobs created for declined purpose |
+| User gives valid consent | State `GRANTED` with exact purpose, notice, and evidence |
+| Two-step confirmation required | `PENDING_CONFIRMATION` disallowed from processing; `GRANTED` only after valid confirmation |
+| User withdraws | State `WITHDRAWN`; future consent-based operations must stop |
+| User withdraws repeatedly | Safe/idempotent outcome; does not reopen state |
+| User re-consents after withdrawal | New event, new evidence, and higher version |
+| Notice materially changes purpose | Does not auto-transition `GRANTED` to new processing scope |
+| Sender holds old job | Pre-send check queries effective state source rather than stale snapshot |
+| Out-of-order events | Older event does not overwrite newer state |
+| Consumer fails event | Retries/alerts/reconciliation; never marks synced prematurely |
+| Consent API unreadable | For consent-mandatory activities: fail closed or trigger designed block |
+| Customer A tries editing customer B | Cannot alter B's data |
+| Transactional service independent of newsletter consent | Still runs within its independent scope and basis |
+| Account deletion and backup restore | Does not resurrect `GRANTED` choices withdrawn prior to restore |
 
-### 15.2. Unit test Java cho quy tắc chuyển trạng thái
+### 15.2. Java Unit Tests for State Transition Rules
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -733,115 +733,115 @@ class ConsentTransitionsTest {
 }
 ```
 
-Unit test này kiểm tra riêng một hàm chuyển trạng thái. Chưa kiểm tra cơ chế chứng minh consent, phân quyền, giao dịch, đồng bộ queue, cache, SDK hoặc hạn lưu. Cần thêm integration/e2e test và kiểm thử giao diện/network theo công nghệ triển khai.
+This unit test checks a single transition function in isolation. It does not test proof mechanisms, authorization, transactions, queue sync, caches, SDKs, or retention limits. Add integration/e2e tests and UI/network checks matching your stack.
 
-### 15.3. Kiểm thử quyền riêng tư ở trình duyệt và bên ngoài
+### 15.3. Browser and External Privacy Testing
 
-Một thử nghiệm thực tế cần hỏi:
+Practical tests should ask:
 
-- Khi mặc định chưa lựa chọn, SDK quảng cáo hoặc script theo dõi không được phép có **tải hay truyền dữ liệu** không?
-- Khi từ chối, có cookie/ID tiếp thị được tạo hoặc gửi tiếp không?
-- Khi rút lại ở app, web và preference center có cùng trạng thái sau khi đồng bộ không?
-- Khi rút lại ngay trước lúc chiến dịch gửi, sender có chặn đúng không?
-- Nhà cung cấp có xác nhận xử lý lệnh dừng hoặc xóa trong phạm vi thích hợp không?
-- Metadata về thao tác đồng ý có bị log/đưa sang analytics ngoài mục đích không?
-- Người chưa đăng nhập có thể rút lại an toàn mà không làm lộ tài khoản người khác không?
+- When no choice is made by default, do unpermitted ad SDKs or trackers **load or transmit data**?
+- When declined, are marketing cookies/IDs created or sent?
+- After withdrawing in the app, do web and preference center reflect the same state post-sync?
+- When withdrawing right before a campaign sends, does the sender block properly?
+- Do vendors confirm stopping or deleting within appropriate scope?
+- Is choice-action metadata logged/sent to analytics out of purpose?
+- Can unauthenticated users withdraw safely without exposing other accounts?
 
-## 16. Đo lường chất lượng và xử lý sự cố
+## 16. Quality Metrics and Incident Handling
 
-Các chỉ số quản trị nên tập trung vào **độ chính xác và khả năng thực thi lựa chọn**, không chỉ tỷ lệ người dùng đồng ý.
+Governance metrics should focus on **accuracy and choice enforceability**, not merely user consent rates.
 
-| Chỉ số | Điều muốn biết | Cảnh báo |
+| Metric | What You Want to Know | Warning |
 | --- | --- | --- |
-| Tỷ lệ hoạt động dựa vào consent có `purpose_id` rõ | Phạm vi lựa chọn có được quản trị không | Purpose quá rộng vẫn có thể sai |
-| Tỷ lệ `GRANTED` có bằng chứng hợp lệ | Có thể giải trình nguồn trạng thái | Có timestamp không chứng minh UI hợp lệ |
-| Độ trễ lan truyền rút lại | Bao lâu downstream nhận thay đổi | Giá trị trung bình có thể che lỗi nghiêm trọng |
-| Số event mất/trùng/sai thứ tự chưa xử lý | Độ tin cậy của hệ thống sự kiện | Phải có retry/đối soát và không phát tán thêm |
-| Số job gửi bị chặn vì consent không hợp lệ | Kiểm soát tại thời điểm dùng có hoạt động | Không xem chặn là lỗi cần bỏ qua |
-| Số nguồn dữ liệu có quyền cập nhật trực tiếp | Có lối đi vòng consent service không | Quyền quá rộng tạo rủi ro |
-| Số yêu cầu quyền chưa xử lý tại đối tác | Có thiếu liên kết hoặc workflow không | Không tuyên bố hoàn thành dựa vào nguồn nội bộ |
-| Số mục đích/notice quá hạn rà soát | Catalog có còn đúng thực tế không | Rà soát theo thay đổi và rủi ro |
+| Share of consent-based activities with clear `purpose_id` | Is choice scope governed? | Overly broad purposes can still be wrong |
+| Share of `GRANTED` with valid evidence | Can state origin be accounted for? | Having timestamps does not prove valid UI |
+| Withdrawal propagation latency | How fast downstream receives updates | Averages can hide severe outliers |
+| Unresolved lost/duplicate/out-of-order events | Event system reliability | Needs retries/reconciliation without extra broadcast |
+| Send jobs blocked due to invalid consent | Are point-of-use checks working? | Do not treat blocks as errors to bypass |
+| Sources with direct write access | Are there bypasses around consent service? | Overly broad permissions create risk |
+| Open rights requests at partners | Missing links or workflows? | Never declare done based solely on internal state |
+| Overdue purpose/notice reviews | Does catalog still match reality? | Review upon changes and risk |
 
-**Không dùng tỷ lệ consent cao làm mục tiêu để biện minh giao diện ép buộc.** Một hệ thống có nhiều người từ chối nhưng phản ánh đúng quyết định có thể bảo vệ quyền riêng tư tốt hơn hệ thống “tỷ lệ chấp thuận 99%” do dark patterns.
+**Never target high consent rates to justify coercive UIs.** A system with many refusals that faithfully honors decisions protects privacy far better than a "99% opt-in" system built on dark patterns.
 
-### 16.1. Khi phát hiện đã gửi sau khi người dùng rút lại
+### 16.1. When Sends Occur After Withdrawal
 
-Một cách ứng phó gồm:
+A response workflow includes:
 
-1. Dừng hoặc giới hạn ngay luồng bị ảnh hưởng khi có thể.
-2. Xác định thời điểm lựa chọn thay đổi, các event đã nhận, job đã gửi và người bị ảnh hưởng.
-3. Khôi phục trạng thái nguồn đúng, đối soát consumer và giảm rủi ro gửi tiếp.
-4. Đánh giá tính chất sự cố và nghĩa vụ xử lý/thông báo theo quy định áp dụng cùng các bên có trách nhiệm.
-5. Khắc phục nguyên nhân (cache cũ, không kiểm tra trước khi gửi, event sai thứ tự, mapping sai purpose).
-6. Kiểm thử lại và duy trì bằng chứng tối thiểu, không sao chép toàn bộ danh sách người dùng không cần thiết vào báo cáo sự cố.
+1. Immediately stop or limit affected flows where possible.
+2. Determine when the choice changed, events received, jobs sent, and affected individuals.
+3. Restore accurate source state, reconcile consumers, and mitigate further sends.
+4. Assess incident nature and handling/notification obligations under applicable rules with accountable teams.
+5. Fix root cause (stale cache, missing pre-send check, out-of-order events, wrong purpose mapping).
+6. Re-test and retain minimal evidence without copying entire unnecessary user lists into incident reports.
 
-## 17. Privacy by Design và PIA/DPIA cho hệ thống consent
+## 17. Privacy by Design and PIA/DPIA for Consent Systems
 
-Consent management bản thân cũng xử lý dữ liệu về hành vi lựa chọn của người dùng, do đó cần Privacy by Design:
+Consent management itself processes data about user choice behavior, and thus requires Privacy by Design:
 
-- **Mục đích riêng:** consent platform dùng dữ liệu chủ yếu để quản lý lựa chọn và giải trình, không tự dùng lịch sử consent để lập hồ sơ quảng cáo.
-- **Tối thiểu hóa:** chỉ ghi bằng chứng đủ cần, giới hạn IP/UA và giảm chi tiết định danh trong event bus.
-- **Tách quyền:** người vận hành marketing không được tự chỉnh trạng thái đã từ chối/rút lại.
-- **Minh bạch:** giao diện giải thích trạng thái và khả năng thay đổi dễ hiểu.
-- **Vòng đời:** có retention cho lựa chọn, bằng chứng, logs, backups và đối tác.
-- **Rủi ro:** đánh giá việc thu đồng ý qua nhiều thiết bị, dùng công cụ tự động, profiling, theo dõi và liên kết định danh.
+- **Dedicated purpose:** consent platforms use data primarily to govern choices and accountability, never to build ad profiles from consent history.
+- **Minimization:** log only needed proof, limit IP/UA, and minimize identifiers on event buses.
+- **Privilege separation:** marketing operators must never arbitrarily edit declined/withdrawn states.
+- **Transparency:** UI explains states and change options clearly.
+- **Lifecycle:** retention schedules cover choices, evidence, logs, backups, and partners.
+- **Risks:** evaluate multi-device collection, automated tooling, profiling, tracking, and identity linking.
 
-Một PIA/DPIA hoặc đánh giá tương ứng, khi được yêu cầu bởi pháp luật hoặc mức rủi ro, nên xem:
+A PIA/DPIA or equivalent assessment, when required by law or risk level, should examine:
 
-1. Loại mục đích, nhóm chủ thể, loại dữ liệu được mở/khóa bằng consent.
-2. Cách thu lựa chọn và rủi ro thiếu tự nguyện/thiếu thông tin.
-3. Data flow từ UI đến preference service, queue, tag manager, nhà cung cấp và backup.
-4. Các tình huống rút lại muộn, cache cũ, race condition, định danh nhầm và event lỗi.
-5. Cách xử lý dữ liệu trẻ em/nhóm dễ bị tổn thương hoặc dữ liệu đặc biệt nếu áp dụng.
-6. Biện pháp kỹ thuật, chính sách, kiểm thử, chủ sở hữu và rủi ro còn lại.
+1. Purpose types, subject groups, and data categories gated by consent.
+2. Collection methods and risks of lacking voluntariness/information.
+3. Data flows from UI to preference service, queues, tag managers, vendors, and backups.
+4. Edge cases: late withdrawals, stale caches, race conditions, misidentification, and failed events.
+5. Handling children's/vulnerable groups' data or special categories if applicable.
+6. Technical safeguards, policies, tests, owners, and residual risks.
 
-**Có hệ thống consent không đồng nghĩa mọi hoạt động sử dụng dữ liệu là hợp lệ.** Việc thiết kế mục đích và chọn cơ sở xử lý phải được đánh giá trước; công nghệ chỉ giúp thực hiện và chứng minh các lựa chọn đó.
+**Having a consent system does not make every data use valid.** Designing purposes and choosing processing bases come first; technology merely executes and proves those choices.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Một `consent=true` cho mọi mục đích | Không biết phạm vi đã đồng ý | Quản lý theo purpose và context, có notice riêng |
-| Không phân biệt chưa hỏi, từ chối và rút lại | Dễ diễn giải sai trạng thái | State machine và event history rõ |
-| Mặc định true khi mất kết nối | Tiếp tục xử lý khi không đủ chứng cứ | Fail closed với hoạt động dựa vào đồng ý |
-| Coi click là bằng chứng hợp lệ duy nhất | Bỏ qua UI ép buộc, thiếu thông báo | Kiểm tra cả nội dung và điều kiện thu lựa chọn |
-| Dùng consent để hợp thức hóa mọi mục đích | Nhầm lẫn căn cứ, mục đích và điều kiện | Mapping từng processing activity và cơ sở |
-| Chỉ cập nhật DB khi rút lại | Queue, SDK và nhà cung cấp vẫn xử lý | Outbox, đồng bộ consumer, kiểm tra lúc dùng |
-| Chỉ kiểm tra consent lúc lập lịch | Job vẫn gửi sau khi rút lại | Kiểm tra trạng thái mới nhất trước thao tác |
-| Event cũ ghi đè event mới | Rút lại bị “mở lại” | Version, idempotency và đối soát gap |
-| Thay mục đích nhưng giữ nguyên consent cũ | Người dùng chưa chọn phạm vi mới | Đánh giá thay đổi, lựa chọn mới nếu cần |
-| Xóa toàn bộ lịch sử ngay lúc rút lại | Mất bằng chứng và cơ chế chặn gửi | Retention tối thiểu, audit và suppression phù hợp |
-| Giữ IP/UA và lịch sử mãi mãi | Tạo kho dữ liệu theo dõi ngoài mục đích | Giới hạn bằng chứng, thời hạn và quyền truy cập |
-| Bắt đồng ý bản tin mới được mua vé | Có nguy cơ ép buộc mục đích phụ | Tách giao dịch và bản tin tùy chọn |
-| Đồng ý một nhãn hàng tự động dùng cho tất cả | Phạm vi và người nhận không rõ | Context và giải thích phạm vi rõ ràng |
-| Tin `noticeVersion` do client tự khai | Có thể giả mạo bằng chứng | Server xác minh phiên bản/nonce/lần hiển thị |
-| Chỉ kiểm thử unit state | Không phát hiện gửi mail sai, SDK tải sớm | Integration, e2e và network tests |
+| One `consent=true` for all purposes | Unknown consented scope | Manage by purpose and context with separate notices |
+| Conflating unasked, declined, and withdrawn | Easy to misinterpret state | Clear state machine and event history |
+| Defaulting true on disconnect | Continues processing without sufficient proof | Fail closed for consent-based activities |
+| Treating click as sole valid proof | Ignores coercive UI, missing notices | Check both content and capture conditions |
+| Using consent to legitimize every purpose | Confuses basis, purpose, and conditions | Map each processing activity and basis |
+| Updating only DB on withdrawal | Queues, SDKs, and vendors keep processing | Outbox, consumer sync, check at point of use |
+| Checking consent only at scheduling | Jobs still send after withdrawal | Check latest state right before action |
+| Old event overwrites new event | Withdrawal gets "reopened" | Versioning, idempotency, and gap reconciliation |
+| Changing purpose while keeping old consent | Users never chose new scope | Review changes, gather new choices if needed |
+| Wiping all history on withdrawal | Loses proof and send-blocking controls | Minimal retention, audits, and appropriate suppression |
+| Keeping IPs/UAs and history forever | Creates out-of-purpose tracking store | Bound proof, retention, and access permissions |
+| Requiring newsletter consent to buy tickets | Risks coercing secondary purposes | Separate transactions and optional newsletters |
+| Consenting to one brand applies to all | Unclear scope and recipients | Clear context and scope explanations |
+| Trusting client-supplied `noticeVersion` | Proof can be forged | Server verifies version/nonce/render events |
+| Testing only state unit tests | Misses mis-sent emails, early SDK loads | Integration, e2e, and network tests |
 
-## 19. Checklist triển khai quản lý đồng ý
+## 19. Consent Management Deployment Checklist
 
-- [ ] Mỗi hoạt động dựa vào đồng ý có mục đích rõ, owner và căn cứ xử lý được đánh giá.
-- [ ] Tách consent khỏi preference đơn thuần và các hoạt động có căn cứ độc lập.
-- [ ] Lựa chọn rõ ràng, không mặc định bật và không gộp các mục đích độc lập khi không phù hợp.
-- [ ] Có trạng thái phân biệt chưa hỏi, chờ xác nhận, đồng ý, từ chối, rút lại và trường hợp hết/không còn hiệu lực.
-- [ ] Chỉ `GRANTED` hợp lệ trong phạm vi mới cho phép hoạt động dựa vào consent.
-- [ ] Bằng chứng lưu purpose, notice, thời điểm, cách thu, ngữ cảnh và chủ thể ở mức cần thiết.
-- [ ] Notice/version gắn với nội dung thực sự được trình bày; không tin đầu vào client tùy ý.
-- [ ] Preference center và kênh rút lại dễ tiếp cận, có xử lý trạng thái trung thực.
-- [ ] Cập nhật current state, event history và outbox nhất quán; có version và idempotency.
-- [ ] Consumer không cho event cũ ghi đè trạng thái rút lại mới; có đối soát và cảnh báo.
-- [ ] Sender/SDK kiểm tra điều kiện ngay lúc xử lý và chặn khi trạng thái thiếu hoặc không hợp lệ.
-- [ ] Đã kiểm kê queue, DLQ, cache, client SDK, bản sao analytics, nhà cung cấp và backup.
-- [ ] Có quy trình xử lý quyền truy cập, sửa, xóa và rút lại theo pháp luật áp dụng.
-- [ ] Có hạn lưu cho trạng thái, event evidence, log và backup; không giữ vô thời hạn chỉ vì giải trình.
-- [ ] Quyền đọc/ghi được giới hạn, có kiểm tra identity và tenant, chống CSRF/replay khi thích hợp.
-- [ ] Có kiểm thử trạng thái, phân quyền, race condition, mất kết nối, restore và rút lại nhiều kênh.
-- [ ] Các thay đổi mục đích/notice/bên nhận hoặc xử lý rủi ro cao được rà soát và PIA/DPIA khi cần.
+- [ ] Every consent-based activity has a clear purpose, owner, and evaluated processing basis.
+- [ ] Consent separated from pure preferences and independently based activities.
+- [ ] Choices clear, not enabled by default, and independent purposes unbundled where appropriate.
+- [ ] States distinguish unasked, pending confirmation, granted, declined, withdrawn, and expired/invalidated.
+- [ ] Only valid in-scope `GRANTED` permits consent-based activities.
+- [ ] Evidence stores purpose, notice, timestamp, capture method, context, and subject as needed.
+- [ ] Notices/versions bind to actually presented content; untrusted client input rejected.
+- [ ] Preference center and withdrawal channels easy to reach with honest status feedback.
+- [ ] Current state, event history, and outbox update consistently with versions and idempotency.
+- [ ] Consumers prevent old events from overwriting new withdrawals; reconciliation and alerts exist.
+- [ ] Senders/SDKs check conditions right at processing time and block on missing/invalid state.
+- [ ] Inventoried queues, DLQs, caches, client SDKs, analytics copies, vendors, and backups.
+- [ ] Workflows handle access, rectification, erasure, and withdrawal rights under applicable law.
+- [ ] Retention limits defined for states, event evidence, logs, and backups; never kept forever solely for accountability.
+- [ ] Read/write permissions restricted; identity and tenant checks plus CSRF/replay protections where suitable.
+- [ ] Tests cover states, authorization, race conditions, disconnects, restores, and multi-channel withdrawals.
+- [ ] Purpose/notice/recipient changes or high-risk processing reviewed and PIA/DPIA run when needed.
 
-## 20. Bài tập thực hành
+## 20. Practical Exercises
 
-### Bài tập 1 — Tìm lỗi trong một bản ghi
+### Exercise 1 — Spot Errors in a Record
 
-Hệ thống lưu:
+A system stores:
 
 ```json
 {
@@ -851,56 +851,56 @@ Hệ thống lưu:
 }
 ```
 
-**Yêu cầu:** Chỉ ra ít nhất sáu thông tin hoặc điều kiện còn thiếu nếu giá trị này được dùng để cho phép gửi bản tin và quảng cáo hành vi.
+**Task:** Identify at least six missing details or conditions if this value is used to permit sending newsletters and behavioral ads.
 
-*Gợi ý:* thiếu purpose cụ thể, kênh/phạm vi, notice/wording, cách thu, bằng chứng hành động chủ động, trạng thái rút lại, thời điểm có vùng giờ, kiểm tra điều kiện pháp lý và bên nhận. Không thể suy ra đồng ý quảng cáo từ một boolean chung.
+*Hint:* missing specific purpose, channel/scope, notice/wording, capture method, affirmative-action proof, withdrawal state, timezone-aware timestamps, legal condition checks, and recipients. Ad consent cannot be inferred from a generic boolean.
 
-### Bài tập 2 — Viết bảng chuyển trạng thái
+### Exercise 2 — Write a State Transition Table
 
-**Bối cảnh:** Người dùng chưa được hỏi, sau đó chọn nhận bản tin, rút lại, rồi đăng ký nhận lại qua web. Một request đồng ý cũ gửi từ điện thoại offline đến server sau khi người dùng rút lại.
+**Context:** A user is unasked, then opts in to newsletters, withdraws, then re-subscribes via web. An old consent request from an offline phone reaches the server after the user withdrew.
 
-**Yêu cầu:** Viết trình tự event có `purposeId`, `state`, `version`, `occurredAt`; mô tả cơ chế không cho sự kiện cũ ghi đè trạng thái mới.
+**Task:** Write the event sequence with `purposeId`, `state`, `version`, `occurredAt`; describe how to stop the stale event from overwriting the newer state.
 
-*Gợi ý:* dùng server-authoritative version, xác minh source và bằng chứng mỗi lần grant, idempotency; nếu sự kiện đến từ nguồn offline không đảm bảo thứ tự và tính mới, xử lý xung đột theo quy tắc đã duyệt thay vì mặc định thời gian client là đáng tin.
+*Hint:* use server-authoritative versions, verify source and evidence on every grant, idempotency; if events arrive from offline sources lacking ordering/freshness guarantees, resolve conflicts via approved rules instead of trusting client time by default.
 
-### Bài tập 3 — Rút lại ngay trước khi gửi
+### Exercise 3 — Withdrawal Right Before Send
 
-**Bối cảnh:** 09:00 người dùng đồng ý nhận bản tin. 10:00 hệ thống lên lịch email. 10:01 người dùng rút lại. 10:02 worker bắt đầu gửi.
+**Context:** 09:00 user consents to newsletters. 10:00 system schedules email. 10:01 user withdraws. 10:02 worker starts sending.
 
-**Yêu cầu:** Xác định nơi phải kiểm tra trạng thái và các hành động cần thực hiện với queue, sender, nhà cung cấp và nhật ký.
+**Task:** Identify where state must be checked and actions required for queues, senders, vendors, and logs.
 
-*Gợi ý:* sender phải kiểm tra nguồn trạng thái đủ mới trước thao tác gửi, chặn job không hợp lệ; đồng bộ event thay đổi, xử lý retry/DLQ và báo cáo trạng thái. Không chỉ dựa trên snapshot khi job được tạo.
+*Hint:* sender must check a sufficiently fresh state source prior to sending, blocking invalid jobs; sync change events, handle retries/DLQs, and report statuses. Do not rely only on snapshots from job creation time.
 
-### Bài tập 4 — Giao diện đồng ý không tự nguyện
+### Exercise 4 — Non-Voluntary Consent UI
 
-**Bối cảnh:** Form đăng ký nhận vé yêu cầu đánh dấu “Tôi đồng ý nhận mọi ưu đãi và chia sẻ dữ liệu với các đối tác” mới cho gửi vé.
+**Context:** A ticket-delivery registration form requires ticking "I agree to receive all offers and share data with partners" before sending the ticket.
 
-**Yêu cầu:** Phân tách mục đích, nêu điểm có thể thiếu tự nguyện và đề xuất giao diện sửa.
+**Task:** Separate purposes, pinpoint where voluntariness may fail, and propose a fixed UI.
 
-*Gợi ý:* tách dữ liệu cần cho giao dịch và phần tiếp thị tùy chọn; cho phép hoàn tất nhận vé khi không chọn quảng cáo; thông báo rõ phạm vi, không đánh dấu sẵn, cung cấp cơ chế thay đổi/rút lại.
+*Hint:* separate transaction-needed data from optional marketing; allow completing ticket receipt without choosing ads; disclose scope clearly, avoid pre-ticking, and provide change/withdrawal controls.
 
-### Bài tập 5 — Quyền xóa và bằng chứng đồng ý
+### Exercise 5 — Deletion Rights and Consent Evidence
 
-**Bối cảnh:** Một người đã rút đồng ý, yêu cầu xóa tài khoản. Công ty muốn xóa mọi bản ghi; nhóm pháp lý nói có thể cần giữ bằng chứng giới hạn để giải trình.
+**Context:** Someone withdrew consent and requests account deletion. The company wants to delete all records; Legal says limited proof may need keeping for accountability.
 
-**Yêu cầu:** Đề xuất retention cho `consent_current`, `consent_event`, dữ liệu tiếp thị, queue và backup; giải thích vì sao không nên giữ vô thời hạn.
+**Task:** Propose retention for `consent_current`, `consent_event`, marketing data, queues, and backups; explain why retention cannot be indefinite.
 
-*Gợi ý:* phân biệt nhu cầu dừng xử lý với yêu cầu xóa, xem căn cứ và nghĩa vụ lưu hợp lệ; giữ bằng chứng tối thiểu trong thời hạn cần thiết, giảm danh tính trực tiếp, hạn chế truy cập, cập nhật đối tác và kiểm tra khi phục hồi backup.
+*Hint:* distinguish stopping processing from deletion requests, check valid bases and retention duties; retain minimal proof for needed duration, reduce direct identifiability, restrict access, update partners, and verify upon backup restores.
 
-### Bài tập 6 — Kiểm thử đa thiết bị và đối tác
+### Exercise 6 — Multi-Device and Partner Testing
 
-**Bối cảnh:** Web, mobile và đối tác SMS đọc trạng thái từ các cache khác nhau; một thiết bị vừa rút đồng ý nhưng hệ thống mobile vẫn hiển thị đã đồng ý và đối tác SMS vẫn gửi thông báo tiếp thị.
+**Context:** Web, mobile, and an SMS partner read state from separate caches; one device just withdrew consent yet mobile still displays consented and the SMS partner keeps sending promo texts.
 
-**Yêu cầu:** Thiết kế tối thiểu năm ca kiểm thử tích hợp, nêu kết quả phải xác nhận.
+**Task:** Design at least five integration tests specifying outcomes to verify.
 
-*Gợi ý:* rút lại tại web và đối soát trạng thái mobile; event sai thứ tự; worker gửi khi cache không truy cập được; đối tác trả ACK muộn; restore cache cũ; kiểm thử quyền của hai tài khoản dùng chung thiết bị. Cần đo độ trễ lan truyền và bảo đảm các thao tác thực tế tuân thủ trạng thái hiệu lực.
+*Hint:* withdraw on web and reconcile mobile state; out-of-order events; worker sending when cache is unreachable; late partner ACK; stale cache restore; permission tests for two accounts sharing one device. Measure propagation latency and verify real operations obey effective states.
 
-## 21. Ghi nhớ
+## 21. Remember
 
-1. **Đồng ý có phạm vi cụ thể**: cần xác định chủ thể, mục đích, ngữ cảnh, thông báo và hành động lựa chọn; không dùng một boolean chung.
-2. **Current state và event history có vai trò khác nhau**: hệ thống phải biết được phép xử lý bây giờ không, đồng thời giải trình vì sao và khi nào trạng thái thay đổi.
-3. **Rút lại phải có hiệu lực trên các luồng thực tế**, không chỉ thay đổi một dòng database; sender, queue, SDK và bên nhận cần kiểm soát và đối soát.
-4. **Không có consent hợp lệ thì không thực hiện hoạt động dựa vào consent**; cũng không lạm dụng consent để thay thế việc xác định căn cứ xử lý khác.
-5. **Quyền riêng tư tiếp tục sau khi rút lại**: bảo vệ bằng chứng tối thiểu, thực thi yêu cầu quyền, quản lý lưu giữ, xóa, chia sẻ và đánh giá tác động.
+1. **Consent has a specific scope:** define subject, purpose, context, notice, and choice action; never use one shared boolean.
+2. **Current state and event history play distinct roles:** systems must know whether processing is allowed now, while explaining why and when state changed.
+3. **Withdrawals must take effect across live flows**, not just mutate one database row; senders, queues, SDKs, and recipients need controls and reconciliation.
+4. **Without valid consent, never execute consent-based activities**; nor abuse consent to replace identifying other processing bases.
+5. **Privacy continues after withdrawal:** safeguard minimal evidence, fulfill rights requests, govern retention, deletion, sharing, and impact assessments.
 
-> **Câu hỏi code review:** “Tại thời điểm một service sắp dùng dữ liệu cho mục đích này, hệ thống lấy đâu ra bằng chứng rằng sự đồng ý *đúng chủ thể, đúng mục đích, đúng phạm vi, còn hiệu lực và chưa bị rút lại*—và nếu trạng thái thay đổi giữa lúc lập lịch với lúc thực thi, service sẽ làm gì?”
+> **Code review question:** "At the moment a service is about to use data for this purpose, where does the system get proof that consent is *for the right subject, right purpose, right scope, still valid, and not withdrawn*—and if state changes between scheduling and execution, what will the service do?"

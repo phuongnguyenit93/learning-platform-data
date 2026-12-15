@@ -1,29 +1,29 @@
-# Thay header, payload hoặc chữ ký và xác minh kết quả từ chối
+# Mutating Header, Payload, or Signature and Verifying Rejection
 
-## 1. Mục tiêu của kiểm thử mutation JWT
+## 1. Objective of JWT Mutation Testing
 
-JSON Web Token (JWT) thường được truyền dưới dạng compact serialization. Với JWT ký bằng JSON Web Signature (JWS), nội dung header và payload được bảo vệ bởi chữ ký. Nếu một thành phần bị thay đổi sau khi token được ký, chữ ký phải không còn hợp lệ và verifier phải từ chối token.
+JSON Web Tokens (JWT) are typically transmitted in compact serialization form. For a JWT signed with JSON Web Signature (JWS), the header and payload contents are protected by the signature. If any component is modified after the token is signed, the signature must become invalid and the verifier must reject the token.
 
-Kiểm thử mutation (thay đổi có chủ đích) tạo ra các token dựa trên một fixture hợp lệ, sau đó sửa một phần của token để xác minh hệ thống có phát hiện và từ chối hay không. Các nhóm mutation chính:
+Mutation testing (deliberate modification) generates tokens based on a valid fixture and alters one part of the token to verify whether the system detects and rejects it. The main mutation categories are:
 
-- **Header mutation:** sửa thuật toán, key ID, token type hoặc tham số JOSE.
-- **Payload mutation:** sửa issuer, audience, thời gian, subject, scope hoặc claims nghiệp vụ.
-- **Signature mutation:** thay, cắt cụt hoặc làm hỏng chữ ký.
-- **Serialization mutation:** sửa dấu phân tách, Base64URL, JSON hoặc cấu trúc compact token.
+- **Header mutation:** modifying the algorithm, key ID, token type, or JOSE parameters.
+- **Payload mutation:** modifying the issuer, audience, timestamps, subject, scope, or business claims.
+- **Signature mutation:** replacing, truncating, or corrupting the signature.
+- **Serialization mutation:** altering separators, Base64URL encoding, JSON syntax, or compact token structure.
 
-Mục tiêu không chỉ là nhận một HTTP error. Test phải chứng minh token bị từ chối trước khi hệ thống tạo principal đã xác thực, cấp quyền, trả dữ liệu được bảo vệ hoặc thực hiện side effect.
+The goal is not merely to receive an HTTP error. Tests must prove that the token is rejected before the system creates an authenticated principal, grants permissions, returns protected data, or performs any side effect.
 
-Nguyên tắc cốt lõi:
+Core principle:
 
-> **Với JWS, mọi thay đổi đối với protected header hoặc payload đều làm thay đổi signing input. Nếu chữ ký cũ được giữ nguyên, verifier phải từ chối token.**
+> **With JWS, any modification to the protected header or payload alters the signing input. If the original signature is kept, the verifier must reject the token.**
 
-Bài này thuộc phạm vi Security chung của JSON Web Token (JWT). Ví dụ tập trung vào JWS access token, nhưng phương pháp kiểm thử có thể áp dụng cho mọi hệ thống dùng JWT. Nếu hệ thống hỗ trợ JWT mã hóa (JWE), cần kiểm thử authentication tag và quy trình giải mã theo profile riêng.
+This lesson falls under general JSON Web Token (JWT) Security. Examples focus on JWS access tokens, but the testing methodology applies to any system using JWT. If the system supports encrypted JWTs (JWE), the authentication tag and decryption workflow must also be tested according to their dedicated profile.
 
-## 2. Hiểu đúng cấu trúc JWT trước khi mutation
+## 2. Understanding JWT Structure Before Mutation
 
-### 2.1. Compact JWS có ba segment
+### 2.1. Compact JWS Has Three Segments
 
-Một signed JWT theo JWS Compact Serialization có dạng:
+A signed JWT using JWS Compact Serialization has the form:
 
 ~~~text
 BASE64URL(protected-header)
@@ -33,7 +33,7 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-Ví dụ token minh họa:
+Illustrative token example:
 
 ~~~text
 eyJhbGciOiJSUzI1NiIsImtpZCI6ImtleS0wMSIsInR5cCI6ImF0K2p3dCJ9
@@ -43,43 +43,43 @@ eyJpc3MiOiJodHRwczovL2lkZW50aXR5LmV4YW1wbGUudGVzdCIsInN1YiI6InVzZXItNTE0IiwiYXVk
 <signature-bytes>
 ~~~
 
-Ví dụ chỉ minh họa hình dạng token; segment chữ ký không phải chữ ký thật.
+This example only illustrates the token shape; the signature segment is not a real signature.
 
-### 2.2. Signing input là gì?
+### 2.2. What Is the Signing Input?
 
-Với JWS Compact Serialization thông thường, signing input được tạo từ hai segment đã mã hóa:
+In standard JWS Compact Serialization, the signing input is constructed from the two encoded segments:
 
 \[
 M = BASE64URL(UTF8(protected\ header)) \; || \; "." \; || \; BASE64URL(payload)
 \]
 
-Chữ ký được tính trên chính chuỗi byte M theo thuật toán và khóa tương ứng. Verifier không đơn giản parse JSON rồi so sánh nội dung đã giải mã.
+The signature is computed over this exact byte string M using the corresponding algorithm and key. The verifier does not simply parse JSON and compare the decoded contents.
 
-Hệ quả quan trọng:
+Important consequences:
 
-- Sửa một ký tự trong protected header segment làm signing input thay đổi.
-- Sửa một ký tự trong payload segment làm signing input thay đổi.
-- Đổi thứ tự JSON member, khoảng trắng hoặc cách biểu diễn JSON cũng có thể làm byte segment thay đổi.
-- Giữ nguyên chữ ký cũ sau các thay đổi trên phải dẫn tới signature verification failure.
+- Changing a single character in the protected header segment alters the signing input.
+- Changing a single character in the payload segment alters the signing input.
+- Changing JSON member order, whitespace, or JSON representation can also alter the segment bytes.
+- Keeping the original signature after any of these changes must result in signature verification failure.
 
-Không được tái serialize JSON rồi xác minh chữ ký trên một biểu diễn khác với signing input của compact token.
+Do not re-serialize JSON and verify the signature against a different representation than the compact token's signing input.
 
-### 2.3. Mutation không giống tạo token mới hợp lệ
+### 2.3. Mutation Is Not the Same as Issuing a New Valid Token
 
-Có hai loại test cần tách biệt:
+Two types of tests must be separated:
 
-1. **Tamper test:** sửa token đã ký nhưng giữ chữ ký cũ. Test xác minh integrity check có phát hiện thay đổi không.
-2. **Policy test:** tạo một token mới có chữ ký hợp lệ bằng test key nhưng chứa alg, issuer, audience, typ hoặc claims không được policy cho phép. Test xác minh verifier có thực thi policy sau khi chữ ký hợp lệ không.
+1. **Tamper test:** modify a signed token while keeping the old signature. This tests whether integrity checks detect tampering.
+2. **Policy test:** create a newly signed valid token using a test key that contains an alg, issuer, audience, typ, or claims disallowed by policy. This tests whether the verifier enforces policy after the signature succeeds.
 
-Ví dụ, đổi aud trong payload mà giữ signature cũ là tamper test. Tạo một token được ký hợp lệ với aud trỏ tới API khác là audience policy test. Cả hai đều cần thiết; chỉ làm tamper test không chứng minh audience validation hoạt động.
+For example, changing aud in the payload while keeping the old signature is a tamper test. Creating a validly signed token with aud pointing to another API is an audience policy test. Both are required; running only tamper tests does not prove audience validation works.
 
-## 3. Chuẩn bị test fixture an toàn
+## 3. Preparing Safe Test Fixtures
 
-Trước khi tạo mutation, cần có một token chuẩn đã được xác minh là hợp lệ với đúng endpoint và môi trường kiểm thử.
+Before generating mutations, a baseline token verified as valid for the exact endpoint and test environment is required.
 
-### 3.1. Fixture hợp lệ
+### 3.1. Valid Fixture
 
-Một fixture cho Billing API có thể có:
+A fixture for a Billing API might contain:
 
 ~~~json
 {
@@ -101,61 +101,61 @@ Một fixture cho Billing API có thể có:
 }
 ~~~
 
-Đây là cấu trúc dữ liệu minh họa, không phải một token đã ký. Fixture thật phải được tạo bằng khóa test chuyên dụng và phải vượt qua validator trong môi trường test.
+This is an illustrative data structure, not a signed token. Real fixtures must be created with dedicated test keys and must pass the validator in the test environment.
 
-### 3.2. Điều kiện của fixture
+### 3.2. Fixture Requirements
 
-- Issuer nằm trong trust registry của môi trường test.
-- Khóa công khai tương ứng đã được cấu hình hoặc công bố trong JWKS test.
-- Thuật toán nằm trong allowlist.
-- Audience đúng endpoint đang kiểm thử.
-- Token type và claims đáp ứng profile.
-- Thời hạn còn hiệu lực tại thời điểm test.
-- Scope đủ cho một thao tác kiểm thử có thể quan sát kết quả.
-- Dữ liệu không chứa thông tin hoặc credential production.
+- Issuer is in the test environment's trust registry.
+- Corresponding public key is configured or published in the test JWKS.
+- Algorithm is in the allowlist.
+- Audience matches the endpoint under test.
+- Token type and claims satisfy the profile.
+- Lifetime is valid at test execution time.
+- Scope is sufficient for a test operation whose outcome can be observed.
+- Data contains no production information or production credentials.
 
-### 3.3. Positive control
+### 3.3. Positive Control
 
-Luôn gửi fixture gốc trước khi chạy mutation:
+Always send the baseline fixture before running mutations:
 
 ~~~text
 Valid fixture
     -> signature valid
     -> issuer/audience/type valid
     -> required claims valid
-    -> request được xử lý theo authorization policy
+    -> request processed per authorization policy
 ~~~
 
-Nếu fixture gốc không được chấp nhận, các mutation test không có giá trị vì test có thể đang đo một cấu hình sai hoặc token đã hết hạn.
+If the baseline fixture is not accepted, the mutation tests are meaningless because the suite might be measuring a misconfiguration or an expired token.
 
-### 3.4. Dùng khóa test riêng
+### 3.4. Using Dedicated Test Keys
 
-Không dùng private signing key production để tạo token test hoặc token lỗi. Dùng issuer/test key riêng, dữ liệu giả và resource test có thể reset. Bảo vệ private test key phù hợp với môi trường; không commit secret vào repository.
+Never use production private signing keys to generate test or malformed tokens. Use dedicated test issuers/keys, synthetic data, and resettable test resources. Protect test private keys appropriately for the environment; never commit secrets to the repository.
 
-## 4. Quy tắc đánh giá kết quả từ chối
+## 4. Rules for Evaluating Rejection Outcomes
 
-Khi token bị sửa, kết quả mong đợi thường là authentication failure. Với OAuth Bearer token, RFC 6750 mô tả phản hồi 401 Unauthorized cùng challenge error invalid_token trong trường hợp token không hợp lệ. API có thể có response contract riêng, nhưng phải bảo đảm không biến credential sai thành request được xác thực.
+When a token is modified, the expected outcome is typically an authentication failure. For OAuth Bearer tokens, RFC 6750 describes a 401 Unauthorized response with the error challenge invalid_token when a token is invalid. APIs may define their own response contract, but must ensure invalid credentials never turn into authenticated requests.
 
-Không chỉ kiểm tra status code. Cần xác minh:
+Do not check only the status code. Verify:
 
-- Request không được gắn principal đã xác thực.
-- Authorization layer không nhận claims chưa xác minh.
-- Không trả dữ liệu được bảo vệ.
-- Không tạo hoặc cập nhật dữ liệu nghiệp vụ.
-- Không phát event hoặc gọi downstream với danh tính giả.
-- Không ghi token nguyên vẹn hoặc secret vào log.
-- Không cache kết quả xác thực thành công cho token đã bị sửa.
-- Không fallback sang validator yếu hơn khi verifier báo lỗi.
+- The request is not attached to an authenticated principal.
+- The authorization layer never receives unverified claims.
+- No protected data is returned.
+- No business records are created or updated.
+- No events are emitted or downstream calls made with a forged identity.
+- No full tokens or secrets are written to logs.
+- Successful authentication results are not cached for modified tokens.
+- No fallback to a weaker validator occurs when the verifier raises an error.
 
-Nếu API trả 401, response body hoặc WWW-Authenticate nên tuân theo contract của hệ thống. Không phụ thuộc vào thông báo lỗi chi tiết; thông tin nội bộ có thể được ghi bằng reason code an toàn.
+If the API returns 401, the response body or WWW-Authenticate header should follow the system's contract. Do not rely on verbose error messages; internal diagnostics may be logged via safe reason codes.
 
-## 5. Header mutation: thay protected header
+## 5. Header Mutation: Modifying the Protected Header
 
-Protected header là phần đầu tiên của JWS compact token. Các giá trị ở đây ảnh hưởng đến cách verifier chọn thuật toán, khóa và profile.
+The protected header is the first part of a JWS compact token. Values here influence how the verifier selects the algorithm, key, and profile.
 
-### 5.1. Thay alg nhưng giữ nguyên signature
+### 5.1. Changing alg While Keeping the Signature
 
-Token gốc:
+Original token:
 
 ~~~json
 {
@@ -165,7 +165,7 @@ Token gốc:
 }
 ~~~
 
-Header bị sửa:
+Mutated header:
 
 ~~~json
 {
@@ -175,77 +175,77 @@ Header bị sửa:
 }
 ~~~
 
-Giữ nguyên payload và signature của token gốc.
+Keep the original payload and signature.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Verifier từ chối vì HS256 không thuộc allowlist nếu profile chỉ cho RS256.
-- Dù thư viện có hỗ trợ HS256, không được tự chuyển public key RSA thành HMAC secret.
-- Không được thử nhiều thuật toán tùy ý cho đến khi có một cách xác minh thành công.
-- Không tạo principal hoặc thực hiện request.
+- The verifier rejects because HS256 is not in the allowlist if the profile permits only RS256.
+- Even if the library supports HS256, the RSA public key must never be treated as an HMAC secret.
+- Multiple algorithms must not be tried sequentially until one succeeds.
+- No principal is created and the request is not executed.
 
-Test này có thể bị từ chối ngay ở algorithm allowlist trước khi kiểm tra chữ ký. Để kiểm tra riêng integrity, cũng cần mutation khác không thay alg, chẳng hạn đổi một bit của header segment nhưng vẫn giữ alg hợp lệ.
+This test may be rejected early at the algorithm allowlist before signature checking. To test integrity specifically, another mutation that does not alter alg—such as flipping a bit in the header segment while preserving a valid alg—is also needed.
 
-### 5.2. Đổi alg thành none
+### 5.2. Changing alg to none
 
-Thay alg bằng none và giữ nguyên signature cũ phải bị từ chối. Tuy nhiên, test này chưa đủ để chứng minh verifier cấm unsecured JWT, vì chữ ký cũ vốn không phù hợp với header đã sửa.
+Changing alg to none while keeping the old signature must be rejected. However, this test alone is insufficient to prove the verifier forbids unsecured JWTs, because the old signature already fails to match the modified header.
 
-Tạo thêm một test fixture unsigned theo cấu trúc JWS phù hợp với alg none, rồi gửi tới endpoint yêu cầu signed access token. Kết quả bắt buộc là từ chối theo policy, kể cả khi parser có thể đọc được payload.
+Create an additional unsigned test fixture conforming to the JWS structure for alg none, and send it to an endpoint requiring signed access tokens. Rejection by policy is mandatory, even if the parser can read the payload.
 
-Không bật chế độ unsecured JWT trong validator access token production.
+Never enable unsecured JWT mode in a production access-token validator.
 
-### 5.3. Thay kid
+### 5.3. Changing kid
 
-Đổi kid từ test-signing-key-01 thành unknown-key-99 nhưng giữ nguyên signature.
+Change kid from test-signing-key-01 to unknown-key-99 while keeping the signature.
 
-Các kết quả có thể xảy ra:
+Possible outcomes:
 
-- Verifier không tìm thấy key và từ chối.
-- Verifier refresh JWKS theo cơ chế có giới hạn rồi vẫn từ chối.
-- Verifier từ chối signature vì key được chọn không đúng.
+- The verifier does not find the key and rejects.
+- The verifier performs a bounded JWKS refresh and still rejects.
+- The verifier rejects the signature because the selected key does not match.
 
-Test cần xác minh không có key fallback tùy tiện, không fetch URL từ token và không chấp nhận key thuộc issuer khác. Không yêu cầu mọi implementation phải trả cùng một error reason nếu contract chỉ quy định từ chối.
+Tests must verify there is no arbitrary key fallback, no fetching of URLs from the token, and no acceptance of keys from other issuers. Do not require every implementation to return the identical error reason if the contract specifies only rejection.
 
-### 5.4. Thay typ
+### 5.4. Changing typ
 
-Đổi typ từ at+jwt sang một loại khác, ví dụ dpop+jwt hoặc JWT profile không được endpoint chấp nhận.
+Change typ from at+jwt to another value, such as dpop+jwt or a JWT profile not accepted by the endpoint.
 
-Khi giữ signature cũ, token phải bị từ chối do chữ ký không còn khớp hoặc do profile validation. Để kiểm tra riêng typ policy, tạo token test được ký hợp lệ nhưng typ sai.
+When keeping the old signature, the token must be rejected due to signature mismatch or profile validation. To test typ policy specifically, create a validly signed test token with the wrong typ.
 
-Endpoint nhận access token không được nhầm DPoP proof, ID Token hoặc JWT nghiệp vụ thành access token.
+An endpoint accepting access tokens must never mistake a DPoP proof, ID Token, or business JWT for an access token.
 
-### 5.5. Thêm hoặc sửa crit
+### 5.5. Adding or Modifying crit
 
-JOSE header có thể chứa crit để đánh dấu extension quan trọng. Test các trường hợp:
+A JOSE header may contain crit to mark critical extensions. Test these cases:
 
-- Thêm crit với extension verifier không hỗ trợ.
-- Khai báo crit nhưng thiếu extension tương ứng.
-- Thay đổi extension được khai báo.
-- Đưa một member không hợp lệ vào crit.
+- Adding crit with an extension unsupported by the verifier.
+- Declaring crit while omitting the corresponding extension.
+- Modifying the declared extension.
+- Putting an invalid member into crit.
 
-Token có chữ ký cũ sẽ fail integrity. Token được ký hợp lệ nhưng chứa critical extension không được hỗ trợ vẫn phải bị từ chối. Verifier không được bỏ qua extension mà crit yêu cầu xử lý.
+A token with the old signature will fail integrity. A validly signed token containing an unsupported critical extension must still be rejected. The verifier must not ignore extensions that crit requires processing.
 
-### 5.6. Thêm jku hoặc x5u
+### 5.6. Adding jku or x5u
 
-Thêm URL khóa vào header, ví dụ URL trỏ tới host không được tin cậy hoặc địa chỉ private. Khi signature cũ được giữ nguyên, token phải bị từ chối. Quan trọng hơn, xác minh rằng server không tạo outbound request tới URL đó.
+Add a key URL to the header, such as a URL pointing to an untrusted host or private address. When the original signature is kept, the token must be rejected. More importantly, verify that the server makes no outbound request to that URL.
 
-Test riêng token được ký hợp lệ nhưng chứa jku/x5u ngoài policy. Verifier phải từ chối hoặc xử lý đúng profile đã phê duyệt; không tự động fetch URL do token cung cấp.
+Separately test a validly signed token containing an out-of-policy jku/x5u. The verifier must reject or enforce the approved profile; never automatically fetch URLs supplied by the token.
 
-### 5.7. Thay đổi thứ tự member hoặc cách biểu diễn header
+### 5.7. Changing Member Ordering or Header Representation
 
-Đổi thứ tự JSON member hoặc khoảng trắng trong header, sau đó Base64URL-encode lại nhưng giữ nguyên signature cũ.
+Change the JSON member ordering or whitespace in the header, then Base64URL-encode it again while keeping the old signature.
 
-Ngay cả khi JSON sau giải mã có ý nghĩa tương đương, encoded protected header đã thay đổi nên signing input khác. Verifier phải từ chối signature cũ.
+Even if the decoded JSON is semantically equivalent, the encoded protected header changed, so the signing input differs. The verifier must reject the old signature.
 
-Không canonicalize header rồi xác minh trên một chuỗi khác với signing input thực tế của JWS.
+Do not canonicalize the header and verify against a string different from the actual JWS signing input.
 
-## 6. Payload mutation: thay claims
+## 6. Payload Mutation: Modifying Claims
 
-Payload chứa claims được ứng dụng sử dụng sau khi xác minh chữ ký. Mọi thay đổi payload segment trong một JWS đã ký đều phải làm signature cũ mất hiệu lực.
+The payload carries claims used by the application after signature verification. Any modification to the payload segment of a signed JWS must invalidate the original signature.
 
-### 6.1. Thay issuer
+### 6.1. Changing Issuer
 
-Payload gốc:
+Original payload:
 
 ~~~json
 {
@@ -254,7 +254,7 @@ Payload gốc:
 }
 ~~~
 
-Payload bị sửa:
+Mutated payload:
 
 ~~~json
 {
@@ -263,27 +263,27 @@ Payload bị sửa:
 }
 ~~~
 
-Giữ nguyên signature cũ. Token phải bị từ chối.
+Keep the original signature. The token must be rejected.
 
-Để kiểm tra issuer policy riêng, tạo một token có chữ ký hợp lệ từ test issuer B rồi gửi tới endpoint chỉ tin issuer A. API phải từ chối vì issuer không được cấu hình, kể cả khi chữ ký của issuer B hợp lệ theo key riêng của B.
+To test issuer policy specifically, create a token validly signed by test issuer B and send it to an endpoint trusting only issuer A. The API must reject because the issuer is not configured, even though issuer B's signature is valid under B's own key.
 
-### 6.2. Thay audience
+### 6.2. Changing Audience
 
-Đổi aud từ Billing API sang Documents API nhưng giữ signature cũ. Token phải bị từ chối.
+Change aud from Billing API to Documents API while keeping the old signature. The token must be rejected.
 
-Sau đó tạo một token ký hợp lệ với audience chỉ dành cho Documents API và gửi tới Billing API. Billing API phải từ chối vì recipient không khớp.
+Then create a validly signed token whose audience is solely Documents API and send it to Billing API. Billing API must reject due to recipient mismatch.
 
-Đừng chỉ dùng token có chữ ký sai để kết luận audience check hoạt động. Signature failure có thể khiến validator dừng trước bước audience.
+Do not use an invalidly signed token alone to conclude that audience checks work. Signature failure may stop the validator before the audience check runs.
 
-### 6.3. Thay subject
+### 6.3. Changing Subject
 
-Đổi sub từ user-514 sang admin hoặc một user khác. Với signature cũ, token phải bị từ chối. Test signed-valid riêng có thể xác minh API chỉ chấp nhận subject do issuer phát hành và ánh xạ đúng principal.
+Change sub from user-514 to admin or another user. With the old signature, the token must be rejected. Separate signed-valid tests can verify that the API accepts only subjects issued by the issuer and maps principals accurately.
 
-Không kiểm tra bằng cách chỉ quan sát tên user trong log. Cần xác minh không có dữ liệu hoặc hành động được thực hiện dưới subject đã bị sửa.
+Do not verify merely by observing the username in logs. Verify that no data is returned or actions executed under the modified subject.
 
-### 6.4. Thay scope, role hoặc permission
+### 6.4. Changing Scope, Role, or Permission
 
-Ví dụ payload gốc:
+Example original payload:
 
 ~~~json
 {
@@ -293,7 +293,7 @@ Ví dụ payload gốc:
 }
 ~~~
 
-Payload bị sửa:
+Mutated payload:
 
 ~~~json
 {
@@ -303,128 +303,128 @@ Payload bị sửa:
 }
 ~~~
 
-Giữ signature cũ; token phải bị từ chối. Không được dùng claims đã decode để cấp thêm quyền trước khi signature verification thành công.
+Keep the old signature; the token must be rejected. Never use decoded claims to elevate permissions before signature verification succeeds.
 
-Tạo thêm token được ký hợp lệ nhưng scope/role vượt grant hoặc sai policy để kiểm tra authorization riêng. Chữ ký hợp lệ không tự làm permission được cấp.
+Also create validly signed tokens with over-privileged or out-of-policy scopes/roles to test authorization separately. A valid signature does not automatically grant permissions.
 
-### 6.5. Thay exp, nbf hoặc iat
+### 6.5. Changing exp, nbf, or iat
 
-Các test mutation có thể:
+Mutation tests can:
 
-- Đẩy exp về tương lai xa.
-- Đổi exp thành giá trị đã hết hạn.
-- Đẩy nbf về quá khứ hoặc tương lai.
-- Thay iat thành thời điểm tương lai.
-- Thay kiểu NumericDate thành string hoặc object.
+- Push exp far into the future.
+- Change exp to an expired value.
+- Shift nbf into the past or future.
+- Change iat to a future timestamp.
+- Change the NumericDate type to string or object.
 
-Giữ signature cũ thì token phải fail integrity. Với token test được ký hợp lệ, verifier còn phải áp dụng time policy và từ chối các giá trị sai hoặc ngoài cửa sổ clock skew.
+Keeping the old signature must fail integrity. With validly signed test tokens, the verifier must still enforce time policies and reject invalid values or timestamps outside the clock skew window.
 
-Không chỉ test một giá trị hết hạn; cần test cả kiểu dữ liệu và biên thời gian.
+Do not test only a single expired value; test both data types and time boundaries.
 
-### 6.6. Thêm claim quyền hoặc tenant
+### 6.6. Adding Privilege or Tenant Claims
 
-Thử thêm tenant_id, owner_id, account_status, authz_version hoặc claim tùy chỉnh có thể làm tăng quyền. Giữ signature cũ phải bị từ chối.
+Try adding tenant_id, owner_id, account_status, authz_version, or custom claims that could elevate privileges. Keeping the old signature must be rejected.
 
-Token signed-valid riêng cần được đánh giá theo schema và source-of-truth policy. Claim tùy chỉnh không được tự trở thành quyền nếu issuer/profile không định nghĩa nó hoặc resource server không có quy tắc sử dụng rõ.
+Separate signed-valid tokens must be evaluated against the schema and source-of-truth policy. Custom claims must not automatically confer privileges if the issuer/profile does not define them or the resource server lacks explicit rules for them.
 
-### 6.7. Xóa claim bắt buộc
+### 6.7. Removing Required Claims
 
-Xóa iss, aud, exp, sub hoặc claim bắt buộc theo profile. Với signature cũ, token fail integrity. Với token được ký hợp lệ nhưng thiếu claim, verifier phải từ chối ở bước required-claim validation.
+Remove iss, aud, exp, sub, or profile-required claims. With the old signature, the token fails integrity. With a validly signed token missing a claim, the verifier must reject at required-claim validation.
 
-Test này xác minh cả hai lớp: integrity và profile completeness.
+This tests both layers: integrity and profile completeness.
 
-## 7. Signature mutation: thay chữ ký
+## 7. Signature Mutation: Modifying the Signature
 
-Để kiểm tra signature verification trực tiếp, giữ nguyên protected header và payload, chỉ sửa signature segment.
+To test signature verification directly, keep the protected header and payload untouched and modify only the signature segment.
 
-### 7.1. Flip một bit
+### 7.1. Flipping a Single Bit
 
-Giải mã signature segment thành bytes, thay đổi một bit rồi Base64URL-encode lại. Giữ header và payload nguyên vẹn.
+Decode the signature segment into bytes, flip one bit, and Base64URL-encode it back. Keep the header and payload unchanged.
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Chữ ký không còn khớp signing input.
-- Verifier từ chối token.
-- Không tạo principal hoặc chạy authorization.
+- The signature no longer matches the signing input.
+- The verifier rejects the token.
+- No principal is created and authorization does not run.
 
-Đây là test cơ bản nhất cho việc verifier thật sự kiểm tra chữ ký.
+This is the most fundamental test confirming the verifier actually verifies the signature.
 
-### 7.2. Thay bằng chữ ký của token khác
+### 7.2. Replacing with Another Token's Signature
 
-Tạo token A và token B bằng cùng issuer/key/algorithm nhưng payload khác nhau. Lấy signature của B ghép với header/payload của A.
+Generate token A and token B using the same issuer/key/algorithm but different payloads. Attach B's signature to A's header and payload.
 
-Verifier phải từ chối. Chữ ký hợp lệ cho message B không hợp lệ cho message A.
+The verifier must reject. A valid signature for message B is invalid for message A.
 
-Test này giúp phát hiện lỗi ghép nhầm segment hoặc verifier chỉ kiểm tra rằng signature có cấu trúc hợp lệ mà không xác minh đúng signing input.
+This test helps catch segment-mixing bugs or verifiers that only check whether the signature looks structurally valid without verifying against the exact signing input.
 
-### 7.3. Dùng chữ ký từ key khác
+### 7.3. Using a Signature from Another Key
 
-Tạo token bằng một key test khác nhưng cùng thuật toán. Thay signature của token gốc bằng signature từ key khác.
+Generate a token with another test key using the same algorithm. Replace the original token's signature with the signature from that other key.
 
-Verifier chỉ được chấp nhận key nằm trong trust store đúng issuer/profile. Signature từ key không được tin phải bị từ chối.
+The verifier must accept only keys in the trust store for the right issuer/profile. Signatures from untrusted keys must be rejected.
 
-### 7.4. Cắt cụt hoặc làm rỗng signature
+### 7.4. Truncating or Emptying the Signature
 
-Các trường hợp:
+Cases:
 
-- Signature segment rỗng.
-- Signature bị cắt giữa chừng.
-- Signature thiếu byte.
-- Signature chỉ có ký tự Base64URL hợp lệ nhưng độ dài không hợp lệ với thuật toán.
-- Signature chứa ký tự ngoài Base64URL alphabet.
+- Empty signature segment.
+- Signature truncated mid-way.
+- Signature missing bytes.
+- Signature containing only valid Base64URL characters but with an invalid length for the algorithm.
+- Signature containing characters outside the Base64URL alphabet.
 
-Verifier phải từ chối token malformed hoặc signature invalid. Không được diễn giải signature rỗng như token không cần chữ ký nếu profile yêu cầu signed JWT.
+The verifier must reject malformed tokens or invalid signatures. An empty signature must never be interpreted as an unsigned token if the profile requires a signed JWT.
 
-### 7.5. Thay toàn bộ signature bằng dữ liệu ngẫu nhiên
+### 7.5. Replacing the Entire Signature with Random Data
 
-Dùng bytes ngẫu nhiên có độ dài tương tự chữ ký thật. Điều này kiểm tra verifier không chỉ kiểm tra độ dài hoặc định dạng mà thực sự xác minh mật mã.
+Use random bytes of similar length to a real signature. This verifies that the verifier performs real cryptographic verification rather than just checking length or formatting.
 
-Không sử dụng signature giả tạo có thể vô tình hợp lệ; fixture nên được tạo có kiểm soát và có seed/test vector được quản lý.
+Do not use ad-hoc forged signatures that might accidentally pass; fixtures should be generated in a controlled manner with managed seeds/test vectors.
 
-## 8. Serialization mutation: làm hỏng compact token
+## 8. Serialization Mutation: Corrupting the Compact Token
 
-Ngoài việc sửa JSON hoặc chữ ký, cần kiểm tra parser đối với cấu trúc compact serialization.
+Beyond modifying JSON or signatures, test the parser against compact serialization structure.
 
-### 8.1. Thay dấu phân tách
+### 8.1. Altering Separators
 
-JWS compact cần đúng số segment và dấu chấm phân tách. Test:
+Compact JWS requires the exact number of segments and dot separators. Test:
 
-- Bỏ dấu chấm giữa header và payload.
-- Bỏ dấu chấm giữa payload và signature.
-- Thêm segment thứ tư.
-- Thêm dấu chấm ở đầu hoặc cuối.
-- Ghép hai token thành một chuỗi.
+- Removing the dot between header and payload.
+- Removing the dot between payload and signature.
+- Adding a fourth segment.
+- Adding a leading or trailing dot.
+- Concatenating two tokens into one string.
 
-Token phải bị từ chối như malformed input.
+Tokens must be rejected as malformed input.
 
-### 8.2. Base64URL không hợp lệ
+### 8.2. Invalid Base64URL
 
 Test:
 
-- Ký tự ngoài alphabet Base64URL.
-- Padding hoặc cách mã hóa không được profile/parser chấp nhận.
-- Segment rỗng ngoài trường hợp profile cho phép.
-- Encoding bị cắt giữa chừng.
-- Nhiều biểu diễn không canonical nếu parser có quy tắc canonical.
+- Characters outside the Base64URL alphabet.
+- Padding or encoding variants disallowed by the profile/parser.
+- Empty segments outside cases permitted by the profile.
+- Truncated encoding.
+- Non-canonical representations if the parser enforces canonical rules.
 
-Verifier phải có hành vi nhất quán và không để các thành phần khác nhau parse cùng một token theo cách khác nhau.
+The verifier must behave consistently and prevent different components from parsing the same token differently.
 
-### 8.3. JSON malformed
+### 8.3. Malformed JSON
 
 Test header/payload:
 
-- JSON thiếu dấu ngoặc hoặc dấu nháy.
-- Member có kiểu không hợp lệ.
-- JSON lồng quá sâu.
-- Số quá lớn hoặc không thể biểu diễn an toàn.
-- Member trùng lặp như iss hoặc alg.
-- Unicode escape hoặc UTF-8 malformed.
+- JSON missing braces or quotes.
+- Members with invalid types.
+- Deeply nested JSON.
+- Numbers too large or unrepresentable safely.
+- Duplicate members such as iss or alg.
+- Malformed Unicode escapes or UTF-8.
 
-Parser nên từ chối JSON nhập nhằng hoặc malformed. Không để một parser xác minh chữ ký và parser khác đọc claims theo cách khác.
+The parser should reject ambiguous or malformed JSON. Never allow one parser to verify the signature while another parser reads claims differently.
 
-### 8.4. Duplicate JSON member
+### 8.4. Duplicate JSON Members
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -434,163 +434,163 @@ Ví dụ payload:
 }
 ~~~
 
-Các parser có thể khác nhau trong việc chọn giá trị đầu tiên hay cuối cùng. Test cần xác minh hệ thống từ chối member trùng hoặc áp dụng một quy tắc thống nhất được profile cho phép.
+Parsers may differ on whether they keep the first or last value. Tests must verify that the system rejects duplicate members or enforces a single consistent rule permitted by the profile.
 
-Với JWS đã ký, mutation này cũng làm signature cũ mất hiệu lực. Để kiểm tra parser behavior riêng, cần token test được ký hợp lệ chứa duplicate member, nếu thư viện cho phép tạo fixture như vậy.
+For an already-signed JWS, this mutation also invalidates the old signature. To test parser behavior specifically, a validly signed test token containing duplicate members is needed, if the library permits generating such a fixture.
 
-## 9. Phân biệt tamper tests và policy tests
+## 9. Separating Tamper Tests and Policy Tests
 
-Đây là điểm quan trọng để kết quả test có ý nghĩa.
+This distinction is essential for test results to be meaningful.
 
-| Mục tiêu | Cách tạo token | Kết quả mong đợi |
+| Objective | How to Construct the Token | Expected Result |
 | --- | --- | --- |
-| Phát hiện header bị sửa | Sửa header segment, giữ signature cũ | Reject do integrity hoặc policy. |
-| Phát hiện payload bị sửa | Sửa payload segment, giữ signature cũ | Reject do integrity. |
-| Phát hiện signature bị sửa | Giữ header/payload, sửa signature | Reject do signature verification. |
-| Cấm thuật toán ngoài allowlist | Tạo token test ký hợp lệ bằng thuật toán không được phép | Reject do algorithm policy. |
-| Cấm issuer khác | Tạo token ký hợp lệ bởi issuer test khác | Reject do issuer trust. |
-| Cấm audience khác | Tạo token ký hợp lệ nhưng aud dành cho API khác | Reject do audience policy. |
-| Cấm token type khác | Tạo token ký hợp lệ với typ/profile khác | Reject do token profile. |
-| Bắt buộc claim | Tạo token ký hợp lệ nhưng thiếu claim | Reject do required-claim policy. |
-| Kiểm tra NumericDate | Tạo token ký hợp lệ nhưng exp/nbf/iat sai | Reject do time/type validation. |
-| Bảo vệ parser | Tạo compact serialization malformed | Reject trước khi dùng claims. |
+| Detect modified header | Modify header segment, keep old signature | Reject due to integrity or policy. |
+| Detect modified payload | Modify payload segment, keep old signature | Reject due to integrity. |
+| Detect modified signature | Keep header/payload, modify signature | Reject due to signature verification. |
+| Reject disallowed algorithm | Create test token validly signed with disallowed algorithm | Reject due to algorithm policy. |
+| Reject different issuer | Create token validly signed by another test issuer | Reject due to issuer trust. |
+| Reject different audience | Create validly signed token with aud for another API | Reject due to audience policy. |
+| Reject different token type | Create validly signed token with another typ/profile | Reject due to token profile. |
+| Enforce required claims | Create validly signed token missing a claim | Reject due to required-claim policy. |
+| Validate NumericDate | Create validly signed token with invalid exp/nbf/iat | Reject due to time/type validation. |
+| Protect parser | Create malformed compact serialization | Reject before using claims. |
 
-Nếu mọi test chỉ sửa payload và giữ signature cũ, chúng có thể đều bị từ chối tại bước signature. Khi đó không thể kết luận issuer, audience, scope hoặc required-claim validation đã hoạt động.
+If every test merely alters the payload while keeping the old signature, all of them may be rejected at signature verification. In that case, you cannot conclude that issuer, audience, scope, or required-claim validation actually executed.
 
-## 10. Test matrix cho header, payload và signature
+## 10. Test Matrix for Header, Payload, and Signature
 
-### 10.1. Header mutation matrix
+### 10.1. Header Mutation Matrix
 
-| ID | Mutation | Cách tạo | Kết quả mong đợi |
+| ID | Mutation | Construction | Expected Result |
 | --- | --- | --- | --- |
-| H-01 | Sửa alg | Thay RS256 thành HS256, giữ signature | Reject; không fallback thuật toán. |
-| H-02 | alg = none | Thay header hoặc tạo unsigned fixture | Reject theo signed-token policy. |
-| H-03 | Sửa kid | Đổi sang key ID không tồn tại | Reject; không chọn key tùy tiện. |
-| H-04 | kid của issuer khác | Chọn key ID trùng ở issuer khác | Không dùng chéo key; reject. |
-| H-05 | Sửa typ | at+jwt thành dpop+jwt | Reject sai profile. |
-| H-06 | Unknown crit | Thêm extension critical không hỗ trợ | Reject. |
-| H-07 | jku ngoài trust | Thêm URL attacker-controlled | Reject; không fetch URL. |
-| H-08 | x5u ngoài trust | Thêm URL private/không tin cậy | Reject; không fetch URL. |
-| H-09 | Private JWK material | Thêm tham số private vào jwk | Reject theo header/key policy. |
-| H-10 | Header JSON reorder | Encode lại JSON với thứ tự khác | Signature cũ phải fail. |
+| H-01 | Modify alg | Replace RS256 with HS256, keep signature | Reject; no algorithm fallback. |
+| H-02 | alg = none | Modify header or create unsigned fixture | Reject per signed-token policy. |
+| H-03 | Modify kid | Change to non-existent key ID | Reject; no arbitrary key selection. |
+| H-04 | kid from another issuer | Use colliding key ID from another issuer | No cross-issuer key use; reject. |
+| H-05 | Modify typ | at+jwt to dpop+jwt | Reject for profile mismatch. |
+| H-06 | Unknown crit | Add unsupported critical extension | Reject. |
+| H-07 | Untrusted jku | Add attacker-controlled URL | Reject; do not fetch URL. |
+| H-08 | Untrusted x5u | Add private/untrusted URL | Reject; do not fetch URL. |
+| H-09 | Private JWK material | Add private parameters into jwk | Reject per header/key policy. |
+| H-10 | Header JSON reorder | Re-encode JSON in different order | Old signature must fail. |
 
-### 10.2. Payload mutation matrix
+### 10.2. Payload Mutation Matrix
 
-| ID | Mutation | Cách tạo | Kết quả mong đợi |
+| ID | Mutation | Construction | Expected Result |
 | --- | --- | --- | --- |
-| P-01 | Sửa iss | Thay issuer | Reject. |
-| P-02 | Sửa aud | Thay resource server | Reject. |
-| P-03 | Sửa sub | Thay subject | Reject. |
-| P-04 | Thêm scope | Thêm invoice:delete | Reject với signature cũ; signed-valid policy test cũng phải kiểm tra grant. |
-| P-05 | Nâng role | viewer thành administrator | Reject với signature cũ; signed-valid token phải tuân policy role. |
-| P-06 | Thay tenant | company-a thành company-b | Reject. |
-| P-07 | Kéo dài exp | Đẩy expiration ra xa | Reject với signature cũ; signed-valid token phải theo lifetime policy. |
-| P-08 | Thay nbf/iat | Giá trị tương lai hoặc sai kiểu | Reject. |
-| P-09 | Xóa required claim | Bỏ aud/sub/exp | Reject. |
-| P-10 | Sai kiểu claim | exp là string, aud là object | Reject. |
-| P-11 | Duplicate member | Lặp iss hoặc aud | Reject cấu trúc nhập nhằng. |
-| P-12 | JSON reorder/whitespace | Encode lại payload | Signature cũ phải fail. |
+| P-01 | Modify iss | Change issuer | Reject. |
+| P-02 | Modify aud | Change resource server | Reject. |
+| P-03 | Modify sub | Change subject | Reject. |
+| P-04 | Add scope | Add invoice:delete | Reject with old signature; signed-valid policy test must also check grant. |
+| P-05 | Elevate role | viewer to administrator | Reject with old signature; signed-valid token must obey role policy. |
+| P-06 | Change tenant | company-a to company-b | Reject. |
+| P-07 | Extend exp | Push expiration far ahead | Reject with old signature; signed-valid token must obey lifetime policy. |
+| P-08 | Modify nbf/iat | Future value or wrong type | Reject. |
+| P-09 | Remove required claim | Drop aud/sub/exp | Reject. |
+| P-10 | Wrong claim type | exp as string, aud as object | Reject. |
+| P-11 | Duplicate member | Repeat iss or aud | Reject ambiguous structure. |
+| P-12 | JSON reorder/whitespace | Re-encode payload | Old signature must fail. |
 
-### 10.3. Signature mutation matrix
+### 10.3. Signature Mutation Matrix
 
-| ID | Mutation | Cách tạo | Kết quả mong đợi |
+| ID | Mutation | Construction | Expected Result |
 | --- | --- | --- | --- |
-| S-01 | Flip bit | Đổi một bit của signature bytes | Reject. |
-| S-02 | Random signature | Thay bằng bytes ngẫu nhiên | Reject. |
-| S-03 | Signature token khác | Ghép signature từ token B vào token A | Reject. |
-| S-04 | Wrong key | Dùng signature từ key không tin cậy | Reject. |
-| S-05 | Truncated | Cắt ngắn signature | Reject. |
-| S-06 | Empty | Xóa signature segment | Reject. |
-| S-07 | Invalid Base64URL | Đưa ký tự không hợp lệ vào signature | Reject malformed. |
-| S-08 | Wrong algorithm/key pairing | Signature/key không tương thích | Reject. |
+| S-01 | Flip bit | Flip one bit in signature bytes | Reject. |
+| S-02 | Random signature | Replace with random bytes | Reject. |
+| S-03 | Another token's signature | Attach signature from token B to token A | Reject. |
+| S-04 | Wrong key | Use signature from untrusted key | Reject. |
+| S-05 | Truncated | Truncate signature | Reject. |
+| S-06 | Empty | Clear signature segment | Reject. |
+| S-07 | Invalid Base64URL | Insert invalid characters into signature | Reject malformed. |
+| S-08 | Wrong algorithm/key pairing | Incompatible signature/key | Reject. |
 
-## 11. Kiểm tra side effect và ranh giới xác thực
+## 11. Verifying Side Effects and Authentication Boundaries
 
-Một token sai phải bị từ chối trước khi nó có thể ảnh hưởng đến nghiệp vụ.
+An invalid token must be rejected before it can affect business state.
 
-### 11.1. Không tạo principal từ claims chưa xác minh
+### 11.1. Never Create a Principal from Unverified Claims
 
-Test có thể quan sát:
+Tests can observe that:
 
-- Request context không có authenticated principal.
-- Không có user/role/permission được lấy từ payload đã sửa.
-- Không có tenant context được thiết lập từ claims giả.
-- Không có audit event ghi nhận hành động thành công dưới subject đã sửa.
+- The request context contains no authenticated principal.
+- No user/role/permission is derived from the modified payload.
+- No tenant context is established from forged claims.
+- No audit event records a successful action under the modified subject.
 
-### 11.2. Không thực hiện side effect
+### 11.2. Perform No Side Effects
 
-Chọn một endpoint test có thể quan sát, ví dụ tạo một bản ghi thử nghiệm. Gửi token bị mutation và xác minh:
+Choose an observable test endpoint, such as creating a test record. Send a mutated token and verify:
 
-- Không có bản ghi mới.
-- Không có thay đổi trạng thái.
-- Không có message được publish.
-- Không có job hoặc downstream request được kích hoạt.
-- Không có file/object được tạo hoặc xóa.
+- No new record is created.
+- No state change occurs.
+- No message is published.
+- No background job or downstream request is triggered.
+- No file/object is created or deleted.
 
-Không chỉ kiểm tra response; phải kiểm tra trạng thái sau request.
+Do not inspect only the response; inspect system state after the request.
 
-### 11.3. Không dùng fallback yếu
+### 11.3. Never Use Weak Fallbacks
 
-Kiểm tra các đường xử lý:
+Verify execution paths:
 
-- JWT validation failure không fallback sang decode-only.
-- JWKS lookup failure không dùng key tùy ý.
-- Signature failure không tiếp tục bằng claims cache cũ.
-- Token type mismatch không thử validator của profile khác.
-- Exception không bị bắt rồi bỏ qua.
+- JWT validation failure does not fall back to decode-only.
+- JWKS lookup failure does not select an arbitrary key.
+- Signature failure does not continue using stale cached claims.
+- Token type mismatch does not retry another profile's validator.
+- Exceptions are not caught and silently ignored.
 
-### 11.4. Không ghi credential vào log
+### 11.4. Never Log Credentials
 
-Log có thể ghi reason code, endpoint, issuer profile dự kiến, correlation ID và kết quả validation. Không ghi raw JWT, refresh token, private key hoặc toàn bộ Authorization header.
+Logs may record reason codes, endpoint, expected issuer profile, correlation ID, and validation outcome. Never log raw JWTs, refresh tokens, private keys, or full Authorization headers.
 
-## 12. Test với nhiều verifier và nhiều instance
+## 12. Testing Across Multiple Verifiers and Instances
 
-Một hệ thống có thể có API Gateway, nhiều resource server, nhiều region và nhiều phiên bản thư viện. Mutation tests nên xác minh mọi verifier áp dụng cùng hợp đồng.
+A system may include an API Gateway, multiple resource servers, multiple regions, and multiple library versions. Mutation tests should confirm every verifier enforces the same contract.
 
-### 12.1. So sánh kết quả giữa các thành phần
+### 12.1. Comparing Results Across Components
 
-Gửi cùng một bộ fixture tới:
+Send the same fixture set to:
 
-- API Gateway nếu nó thực hiện token validation.
-- Resource server trực tiếp.
-- Các phiên bản đang chạy song song trong quá trình rollout.
-- Các region/instance có cache JWKS riêng.
+- The API Gateway if it performs token validation.
+- Resource servers directly.
+- Versions running side-by-side during rollouts.
+- Regions/instances with independent JWKS caches.
 
-Token bị sửa phải bị từ chối ở mọi điểm xác minh. Nếu Gateway từ chối nhưng backend chấp nhận khi được gọi trực tiếp, trust boundary đang có lỗ hổng.
+Mutated tokens must be rejected at every verification point. If the Gateway rejects a token while the backend accepts it when called directly, the trust boundary has a vulnerability.
 
-### 12.2. Không dựa vào Gateway như lớp bảo vệ duy nhất
+### 12.2. Do Not Rely on the Gateway as the Sole Protection Layer
 
-Nếu backend có thể được gọi trực tiếp hoặc nhận request từ một mạng khác, backend cần tự xác minh token hoặc chỉ tin một assertion nội bộ được bảo vệ bằng cơ chế service identity và network policy rõ ràng.
+If the backend can be called directly or receives requests from another network, the backend must verify tokens itself or trust only internal assertions protected by explicit service identity and network policies.
 
-### 12.3. Kiểm thử cache và key rotation
+### 12.3. Testing Cache and Key Rotation
 
-- Token được ký bằng key hiện tại.
-- Token được ký bằng key cũ còn trong overlap.
-- Token dùng kid lạ.
-- JWKS vừa thay đổi.
-- Một instance có cache cũ trong khi instance khác đã refresh.
-- Key bị thu hồi khẩn cấp.
+- Token signed with the current key.
+- Token signed with an old key still within the overlap window.
+- Token using an unknown kid.
+- JWKS recently updated.
+- One instance holding a stale cache while another has refreshed.
+- Emergency key revocation.
 
-Token bị mutation không được chấp nhận chỉ vì một instance đang giữ trạng thái cache sai hoặc fallback không an toàn.
+Mutated tokens must never be accepted simply because an instance holds stale cache state or performs unsafe fallbacks.
 
-## 13. Fuzzing và property-based testing
+## 13. Fuzzing and Property-Based Testing
 
-Mutation thủ công kiểm tra các trường hợp đã biết. Fuzzing tạo nhiều biến thể để tìm lỗi parser, lỗi ranh giới hoặc khác biệt giữa các thư viện.
+Manual mutations test known cases. Fuzzing generates many variants to uncover parser bugs, boundary bugs, or discrepancies between libraries.
 
-### 13.1. Fuzz từng segment
+### 13.1. Fuzzing Each Segment
 
-Đối với compact JWS:
+For compact JWS:
 
-- Header segment: thay byte, thêm/bớt ký tự, JSON malformed, member trùng.
-- Payload segment: thay byte, thay encoding, JSON sâu, số lớn, claim sai kiểu.
-- Signature segment: cắt cụt, đổi byte, độ dài sai, Base64URL malformed.
-- Separators: thêm/bớt dấu chấm hoặc thay vị trí segment.
+- Header segment: flip bytes, add/remove characters, malformed JSON, duplicate members.
+- Payload segment: flip bytes, alter encoding, deep JSON, huge numbers, wrong-type claims.
+- Signature segment: truncate, flip bytes, wrong length, malformed Base64URL.
+- Separators: add/remove dots or shift segment positions.
 
-Giới hạn số lượng, kích thước và thời gian chạy để tránh làm quá tải môi trường test.
+Bound iteration counts, sizes, and execution duration to avoid overloading the test environment.
 
-### 13.2. Property-based assertions
+### 13.2. Property-Based Assertions
 
-Một số thuộc tính có thể kiểm tra:
+Properties that can be asserted:
 
 ~~~text
 For every valid signed fixture T:
@@ -604,11 +604,11 @@ For every rejected token:
     businessSideEffectCount == unchanged
 ~~~
 
-Thuộc tính này giả định mutation thật sự thay đổi byte signing input hoặc signature và không vô tình tạo ra một token khác được ký hợp lệ. Nếu mutation chỉ đổi cách biểu diễn mà parser chuẩn hóa trước khi verify, cần kiểm tra lại harness để bảo đảm đang sửa compact serialization thực tế.
+This property assumes the mutation genuinely modifies bytes of the signing input or signature and does not accidentally produce another validly signed token. If a mutation only changes a representation that the parser normalizes before verification, inspect the harness to ensure it is mutating the actual compact serialization.
 
-### 13.3. Differential testing
+### 13.3. Differential Testing
 
-Nếu hệ thống có nhiều thư viện hoặc phiên bản verifier, chạy cùng bộ token trên từng implementation và so sánh:
+If the system uses multiple libraries or verifier versions, run the same token corpus through each implementation and compare:
 
 - Accept/reject.
 - Issuer/audience/type interpretation.
@@ -617,81 +617,81 @@ Nếu hệ thống có nhiều thư viện hoặc phiên bản verifier, chạy 
 - Base64URL behavior.
 - Critical header handling.
 
-Khác biệt kết quả phải được điều tra. Không tự chọn kết quả permissive nhất.
+Divergent outcomes must be investigated. Never automatically pick the most permissive behavior.
 
-## 14. Test JWE riêng với JWS
+## 14. Testing JWE Separately from JWS
 
-JWT có thể được bảo vệ bằng JWS, JWE hoặc cấu trúc nested JWT. Không áp dụng nguyên xi test signature cho mọi loại compact token.
+JWTs can be protected by JWS, JWE, or a nested JWT structure. Do not apply signature tests verbatim to every compact token type.
 
 ### 14.1. JWS
 
-JWS Compact Serialization thường có ba segment:
+JWS Compact Serialization normally has three segments:
 
 ~~~text
 protected-header.payload.signature
 ~~~
 
-Mutation protected header hoặc payload làm signing input thay đổi. Mutation signature làm chữ ký không hợp lệ.
+Mutating the protected header or payload alters the signing input. Mutating the signature invalidates the signature.
 
 ### 14.2. JWE
 
-JWE Compact Serialization có năm segment:
+JWE Compact Serialization has five segments:
 
 ~~~text
 protected-header.encrypted-key.iv.ciphertext.authentication-tag
 ~~~
 
-JWE sử dụng authenticated encryption theo cấu hình. Mutation protected header, encrypted key, IV, ciphertext hoặc authentication tag phải dẫn tới lỗi giải mã/xác thực theo thuật toán và profile.
+JWE uses authenticated encryption per configuration. Mutating the protected header, encrypted key, IV, ciphertext, or authentication tag must cause decryption/authentication failure according to the algorithm and profile.
 
-Không gọi lỗi JWE là signature verification failure nếu token chỉ được mã hóa và không có JWS bên trong.
+Do not label a JWE failure as a signature verification failure if the token is only encrypted and has no inner JWS.
 
 ### 14.3. Nested JWT
 
-Nếu JWE chứa JWS:
+If a JWE wraps a JWS:
 
-1. Xác minh cấu trúc và giải mã lớp JWE theo policy.
-2. Xác minh JWS bên trong.
-3. Áp dụng token profile, issuer, audience và claims.
+1. Verify structure and decrypt the JWE layer per policy.
+2. Verify the inner JWS.
+3. Enforce token profile, issuer, audience, and claims.
 
-Test mutation từng lớp riêng và test kết hợp. Không bỏ qua chữ ký lớp trong chỉ vì lớp ngoài giải mã thành công.
+Test mutations on each layer individually and in combination. Do not skip inner signature verification simply because outer decryption succeeded.
 
-## 15. Xây dựng test harness
+## 15. Building a Test Harness
 
-Test harness nên tạo token, mutation segment và gửi request theo một cách lặp lại được.
+The test harness should generate tokens, mutate segments, and send requests reproducibly.
 
-### 15.1. Các thành phần
+### 15.1. Components
 
-- **Fixture builder:** tạo token hợp lệ bằng test issuer/key.
-- **Segment parser:** tách compact serialization đúng định dạng.
-- **Mutation operators:** sửa header, payload, signature hoặc separator.
-- **Policy fixture builder:** tạo token được ký hợp lệ nhưng sai một policy cụ thể.
-- **HTTP client:** gửi request tới endpoint test.
-- **State observer:** kiểm tra principal, database, event và downstream side effects.
-- **Result reporter:** ghi test ID, mutation, status và reason code an toàn.
+- **Fixture builder:** creates valid tokens using a test issuer/key.
+- **Segment parser:** splits compact serialization properly.
+- **Mutation operators:** modify header, payload, signature, or separators.
+- **Policy fixture builder:** creates validly signed tokens violating a specific policy.
+- **HTTP client:** sends requests to test endpoints.
+- **State observer:** inspects principals, databases, events, and downstream side effects.
+- **Result reporter:** records test ID, mutation, status, and safe reason codes.
 
-### 15.2. Tách mutation operator và policy fixture builder
+### 15.2. Separating Mutation Operators and Policy Fixture Builders
 
-Mutation operator giữ signature cũ để kiểm tra integrity. Policy fixture builder ký lại token bằng test key để kiểm tra các bước validation phía sau signature.
+Mutation operators preserve the old signature to test integrity. Policy fixture builders re-sign tokens with a test key to test validation stages after signature verification.
 
-Không dùng một hàm mutation vừa sửa payload vừa ký lại mà gọi kết quả đó là tamper test. Khi ký lại, test đã thay đổi mục tiêu: nó đang kiểm tra policy của issuer/token profile.
+Never use a mutation function that both alters the payload and re-signs it and call the result a tamper test. Re-signing changes the test's objective: it now tests issuer/token profile policy.
 
-### 15.3. Giữ test deterministic
+### 15.3. Keeping Tests Deterministic
 
-- Dùng fixture và test key có version.
-- Dùng clock cố định hoặc controllable clock.
-- Dùng resource test có trạng thái xác định.
-- Đặt tên mutation ID ổn định.
-- Reset state giữa các test.
-- Tránh dùng token đã hết hạn trước khi test bắt đầu.
-- Ghi lại issuer, audience và profile dự kiến của fixture, không ghi secret.
+- Use versioned fixtures and test keys.
+- Use a fixed or controllable clock.
+- Use test resources with deterministic state.
+- Assign stable mutation IDs.
+- Reset state between tests.
+- Avoid using tokens already expired before the test begins.
+- Record expected issuer, audience, and profile of fixtures without logging secrets.
 
-### 15.4. Kiểm soát retry và rate limit
+### 15.4. Controlling Retries and Rate Limits
 
-Mutation tests có thể tạo nhiều token lỗi. Dùng môi trường test riêng, giới hạn tốc độ và tránh kích hoạt hệ thống khóa tài khoản hoặc cảnh báo production. Nếu test reuse/replay, reset family/session sau mỗi case.
+Mutation tests can generate many invalid tokens. Use a dedicated test environment, throttle request rates, and avoid triggering account lockouts or production alerts. If testing reuse/replay, reset token families/sessions after each case.
 
-## 16. Pseudocode: tạo mutation và xác minh từ chối
+## 16. Pseudocode: Generating Mutations and Verifying Rejection
 
-Ví dụ logic ở mức khái niệm:
+Conceptual logic example:
 
 ~~~text
 function runTamperSuite(validToken, endpoint):
@@ -721,7 +721,7 @@ function runTamperSuite(validToken, endpoint):
     return PASS
 ~~~
 
-Ví dụ policy test riêng:
+Separate policy test example:
 
 ~~~text
 function runSignedPolicySuite(testIssuer, endpoint):
@@ -744,85 +744,85 @@ function runSignedPolicySuite(testIssuer, endpoint):
     return PASS
 ~~~
 
-Đây là pseudocode minh họa. Trong triển khai thực tế, test harness cần phân biệt malformed token, signature failure và policy rejection để biết đúng lớp nào đã được kiểm tra.
+This is illustrative pseudocode. In real implementations, the test harness should distinguish malformed tokens, signature failures, and policy rejections to confirm exactly which layer was exercised.
 
-## 17. Phân loại lỗi và quan sát kết quả
+## 17. Error Classification and Outcome Observation
 
-Không phải mọi token bị từ chối đều có cùng nguyên nhân. Có thể phân loại nội bộ:
+Not all rejected tokens fail for the same reason. Internal classification can distinguish:
 
-| Nhóm | Ví dụ | Điều cần xác minh |
+| Category | Example | What to Verify |
 | --- | --- | --- |
-| MALFORMED | Sai số segment, Base64URL lỗi, JSON malformed | Parser từ chối trước khi dùng claims. |
-| UNSUPPORTED_ALGORITHM | alg ngoài allowlist hoặc none | Không fallback sang thuật toán khác. |
-| KEY_SELECTION_FAILURE | kid không tồn tại, key sai issuer | Không lấy key ngoài trust store. |
-| SIGNATURE_INVALID | Signature bị sửa hoặc ghép sai | Không tạo principal. |
-| INVALID_ISSUER | iss không khớp | Exact issuer validation hoạt động. |
-| INVALID_AUDIENCE | aud không dành cho API | Recipient validation hoạt động. |
-| INVALID_TYPE | typ/profile không đúng | Validator chuyên biệt hoạt động. |
-| MISSING_CLAIM | Claim bắt buộc không có | Required-claim policy hoạt động. |
-| INVALID_CLAIM_TYPE | NumericDate hoặc claim sai kiểu | Schema validation hoạt động. |
-| EXPIRED/NOT_YET_VALID | exp/nbf không hợp lệ | Time validation hoạt động. |
-| UNSUPPORTED_CRITICAL_HEADER | crit chứa extension không hỗ trợ | Critical header không bị bỏ qua. |
+| MALFORMED | Wrong segment count, invalid Base64URL, malformed JSON | Parser rejects before using claims. |
+| UNSUPPORTED_ALGORITHM | alg outside allowlist or none | No fallback to another algorithm. |
+| KEY_SELECTION_FAILURE | Non-existent kid, key from wrong issuer | No key fetched outside trust store. |
+| SIGNATURE_INVALID | Modified or mismatched signature | No principal created. |
+| INVALID_ISSUER | iss mismatch | Exact issuer validation works. |
+| INVALID_AUDIENCE | aud not intended for API | Recipient validation works. |
+| INVALID_TYPE | Wrong typ/profile | Dedicated validator works. |
+| MISSING_CLAIM | Required claim absent | Required-claim policy works. |
+| INVALID_CLAIM_TYPE | NumericDate or claim wrong type | Schema validation works. |
+| EXPIRED/NOT_YET_VALID | Invalid exp/nbf | Time validation works. |
+| UNSUPPORTED_CRITICAL_HEADER | crit contains unsupported extension | Critical headers are not ignored. |
 
-### 17.1. Public response và internal reason code
+### 17.1. Public Responses vs. Internal Reason Codes
 
-Caller chỉ cần biết credential không hợp lệ theo contract. Log nội bộ có thể ghi nhóm lỗi, test ID, endpoint profile và correlation ID. Không phản hồi raw parser exception hoặc thông tin key store cho caller.
+Callers only need to know the credential is invalid per contract. Internal logs can record the failure category, test ID, endpoint profile, and correlation ID. Never return raw parser exceptions or key store details to callers.
 
-### 17.2. Không khẳng định nguyên nhân từ status code đơn lẻ
+### 17.2. Never Infer Root Cause from Status Code Alone
 
-Một token sửa payload nhưng giữ signature cũ có thể bị từ chối ở signature verification trước khi verifier kiểm tra aud. Nếu test chỉ nhìn 401, không thể kết luận audience check đã chạy.
+A token with a modified payload and old signature may be rejected at signature verification before the verifier ever checks aud. If the test checks only 401, it cannot conclude that the audience check ran.
 
-Để kiểm tra một policy cụ thể, tạo token có chữ ký hợp lệ nhưng vi phạm đúng policy đó, hoặc dùng instrumentation/test hook chỉ trong môi trường kiểm thử để quan sát validation stage.
+To test a specific policy, generate a validly signed token violating that exact policy, or use test-only instrumentation/hooks in the test environment to observe the validation stage.
 
-## 18. Những lỗi thường gặp khi viết mutation tests
+## 18. Common Mistakes When Writing Mutation Tests
 
-| Sai lầm | Vì sao test không đủ | Cách khắc phục |
+| Mistake | Why the Test Is Insufficient | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra HTTP 401 | Không biết request có tạo side effect trước khi bị từ chối không. | Kiểm tra principal, response data và trạng thái nghiệp vụ. |
-| Dùng fixture gốc đã hết hạn | Test luôn fail dù mutation không được phát hiện. | Positive control và clock cố định. |
-| Chỉ dùng token có chữ ký sai để test mọi policy | Signature failure có thể dừng pipeline trước issuer/audience/type checks. | Thêm signed-valid policy fixtures. |
-| Sửa JSON sau khi decode nhưng không thay compact segment | Token gửi đi có thể vẫn là token gốc. | Mutation encoded segment thật. |
-| Canonicalize JSON trước khi verify | Có thể xác minh sai signing input. | Verify đúng byte compact serialization. |
-| Dùng production key trong test | Tăng nguy cơ lộ private signing key. | Test issuer và key riêng. |
-| Chỉ test một byte signature | Không bao phủ malformed, wrong-key và segment confusion. | Dùng matrix đa dạng. |
-| Chỉ test một instance | Replay/cache hoặc verifier khác có thể hành xử khác. | Test các instance/region và đường gọi trực tiếp. |
-| Bỏ qua JWE/nested JWT đang hỗ trợ | Có thể còn lỗ hổng ở lớp mã hóa hoặc chữ ký bên trong. | Tách test theo từng serialization/profile. |
-| Không kiểm tra log | Token có thể bị ghi vào log trong lúc test lỗi. | Kiểm tra log không chứa raw credential. |
-| Dùng response error chi tiết làm contract | Thư viện nâng cấp có thể đổi thông báo. | Assert nhóm kết quả và security invariant. |
+| Checking only HTTP 401 | Unknown whether request caused side effects before rejection. | Verify principal, response data, and business state. |
+| Using an already-expired baseline fixture | Tests always fail even if mutations go undetected. | Positive control and fixed clock. |
+| Using invalidly signed tokens to test every policy | Signature failure may halt pipeline before issuer/audience/type checks. | Add signed-valid policy fixtures. |
+| Mutating decoded JSON without replacing compact segment | Sent token may still be the original token. | Mutate the actual encoded segment. |
+| Canonicalizing JSON before verifying | May verify against the wrong signing input. | Verify exact compact serialization bytes. |
+| Using production keys in tests | Increases risk of private signing key exposure. | Dedicated test issuer and keys. |
+| Testing only single-byte signature changes | Misses malformed, wrong-key, and segment confusion cases. | Use a diverse matrix. |
+| Testing only one instance | Replay/caches or other verifiers may behave differently. | Test all instances/regions and direct call paths. |
+| Ignoring supported JWE/nested JWT | Vulnerabilities may remain in encryption or inner signature layers. | Separate tests per serialization/profile. |
+| Not inspecting logs | Tokens may be written into logs during error tests. | Verify logs contain no raw credentials. |
+| Treating detailed error messages as a contract | Library upgrades may alter wording. | Assert outcome categories and security invariants. |
 
-## 19. Checklist kiểm thử
+## 19. Testing Checklist
 
-Trước khi kết luận JWT mutation testing đạt yêu cầu, hãy xác nhận:
+Before concluding JWT mutation testing is complete, confirm:
 
-1. **Positive control:** fixture hợp lệ được endpoint chấp nhận trước khi mutation.
-2. **Header integrity:** sửa protected header và giữ signature cũ dẫn tới từ chối.
-3. **Payload integrity:** sửa payload và giữ signature cũ dẫn tới từ chối.
-4. **Signature verification:** flip bit, randomize, truncate và thay signature đều bị từ chối.
-5. **Algorithm policy:** token ký hợp lệ bằng thuật toán ngoài allowlist bị từ chối.
-6. **Key selection:** unknown kid hoặc key issuer khác không được fallback.
-7. **Issuer/audience:** token ký hợp lệ nhưng sai iss/aud bị từ chối.
-8. **Token profile:** typ sai hoặc token thuộc profile khác bị từ chối.
-9. **Required claims:** thiếu claim hoặc sai kiểu bị từ chối.
-10. **JOSE header:** crit không hỗ trợ và URL khóa không tin cậy bị xử lý đúng.
-11. **Serialization:** sai segment, Base64URL, JSON và duplicate member bị từ chối.
-12. **No side effect:** token sai không tạo principal, trả dữ liệu hoặc thay đổi trạng thái.
-13. **No fallback:** verifier không decode-only hoặc fail-open khi lỗi.
-14. **Multi-instance:** các verifier và region có hành vi thống nhất.
-15. **JWE/nested JWT:** nếu hỗ trợ, từng lớp được kiểm thử theo đúng cơ chế.
-16. **Logging:** không ghi raw JWT, Authorization header hoặc secret.
-17. **Repeatability:** test có thể chạy lại với fixture, clock và state xác định.
+1. **Positive control:** baseline valid fixture is accepted by the endpoint prior to mutation.
+2. **Header integrity:** modifying the protected header while keeping the old signature results in rejection.
+3. **Payload integrity:** modifying the payload while keeping the old signature results in rejection.
+4. **Signature verification:** bit flips, randomization, truncation, and signature swapping are all rejected.
+5. **Algorithm policy:** tokens validly signed with algorithms outside the allowlist are rejected.
+6. **Key selection:** unknown kid or keys from other issuers do not trigger fallbacks.
+7. **Issuer/audience:** validly signed tokens with wrong iss/aud are rejected.
+8. **Token profile:** wrong typ or tokens belonging to other profiles are rejected.
+9. **Required claims:** missing claims or wrong types are rejected.
+10. **JOSE headers:** unsupported crit and untrusted key URLs are handled properly.
+11. **Serialization:** wrong segments, Base64URL errors, malformed JSON, and duplicate members are rejected.
+12. **No side effects:** invalid tokens create no principal, return no data, and cause no state changes.
+13. **No fallback:** the verifier never falls back to decode-only or fails open on errors.
+14. **Multi-instance:** all verifiers and regions exhibit consistent behavior.
+15. **JWE/nested JWT:** if supported, each layer is tested with its proper mechanism.
+16. **Logging:** no raw JWTs, Authorization headers, or secrets are logged.
+17. **Repeatability:** tests are reproducible with deterministic fixtures, clocks, and state.
 
-## 20. Ghi nhớ trọng tâm
+## 20. Key Takeaways
 
-- JWS compact có ba segment; signing input là encoded protected header, dấu chấm và encoded payload.
-- Sửa protected header hoặc payload nhưng giữ signature cũ phải làm chữ ký không hợp lệ.
-- Sửa signature segment phải bị phát hiện bằng xác minh mật mã, không chỉ bằng kiểm tra định dạng.
-- Tamper tests và signed-valid policy tests là hai nhóm khác nhau; cần cả hai để chứng minh integrity lẫn issuer/audience/type/claims policy.
-- Header tests nên bao gồm alg, kid, typ, crit, jku/x5u và thay đổi JSON representation.
-- Payload tests nên bao gồm iss, aud, sub, scope, roles, tenant, exp, nbf, iat và required claims.
-- Serialization tests cần bao phủ số segment, Base64URL, JSON malformed và duplicate member.
-- Một token bị từ chối phải không tạo principal, trả dữ liệu được bảo vệ hoặc tạo side effect.
-- Kiểm tra các verifier, instance, region và đường gọi trực tiếp; không chỉ test API Gateway.
-- JWE dùng authentication tag và quy trình giải mã riêng; không nhầm với signature verification của JWS.
+- Compact JWS has three segments; the signing input is the encoded protected header, a dot, and the encoded payload.
+- Modifying the protected header or payload while keeping the old signature must invalidate the signature.
+- Modifying the signature segment must be detected by cryptographic verification, not merely format checks.
+- Tamper tests and signed-valid policy tests are two distinct categories; both are required to prove integrity and issuer/audience/type/claims policies.
+- Header tests should cover alg, kid, typ, crit, jku/x5u, and altered JSON representations.
+- Payload tests should cover iss, aud, sub, scope, roles, tenant, exp, nbf, iat, and required claims.
+- Serialization tests must cover segment count, Base64URL, malformed JSON, and duplicate members.
+- A rejected token must never create a principal, return protected data, or cause side effects.
+- Test across verifiers, instances, regions, and direct call paths; do not test only the API Gateway.
+- JWE uses authentication tags and its own decryption workflow; do not confuse it with JWS signature verification.
 
-**Tài liệu tham khảo kỹ thuật:** RFC 7515 (JSON Web Signature); RFC 7516 (JSON Web Encryption); RFC 7517 (JSON Web Key); RFC 7518 (JSON Web Algorithms); RFC 7519 (JSON Web Token); RFC 8725 (JSON Web Token Best Current Practices); RFC 6750 (The OAuth 2.0 Authorization Framework: Bearer Token Usage). Các chuẩn này xác định serialization, chữ ký, mã hóa và cách xử lý token; test harness cần xác minh đúng byte signing input và các security invariant của ứng dụng.
+**Technical references:** RFC 7515 (JSON Web Signature); RFC 7516 (JSON Web Encryption); RFC 7517 (JSON Web Key); RFC 7518 (JSON Web Algorithms); RFC 7519 (JSON Web Token); RFC 8725 (JSON Web Token Best Current Practices); RFC 6750 (The OAuth 2.0 Authorization Framework: Bearer Token Usage). These standards define serialization, signatures, encryption, and token processing; the test harness must verify the exact signing input bytes and application security invariants.

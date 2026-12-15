@@ -1,273 +1,273 @@
-# Virtual host discovery: khám phá máy chủ ảo có kiểm soát
+# Virtual host discovery: controlled virtual host discovery
 
-**Virtual host discovery** là quá trình xác định những website, ứng dụng hoặc dịch vụ web được phục vụ từ cùng một địa chỉ IP hay cùng một cụm hạ tầng nhưng được phân biệt bằng tên máy chủ. Một web server, reverse proxy, load balancer, CDN hoặc ingress controller có thể nhận yêu cầu đến cùng địa chỉ mạng rồi định tuyến đến ứng dụng khác nhau dựa trên tên miền được gửi trong yêu cầu.
+**Virtual host discovery** is the process of identifying websites, applications, or web services served from the same IP address or infrastructure cluster yet distinguished by hostname. A web server, reverse proxy, load balancer, CDN, or ingress controller can receive requests arriving at the same network address and route them to different applications based on the domain name sent in the request.
 
-Trong quản lý bề mặt tấn công, chỉ kiểm kê IP và cổng thường chưa đủ. Một IP có thể phục vụ nhiều virtual host như www.example.com, api.example.com, admin.example.com và staging.example.com. Mỗi tên có thể dẫn đến một ứng dụng, môi trường, chính sách xác thực hoặc tập dữ liệu khác nhau. Nếu một host bị bỏ sót, nhóm bảo mật có thể đánh giá thiếu điểm vào hoặc bỏ qua một dịch vụ cũ vẫn còn được công bố.
+In attack surface management, inventorying only IPs and ports is often insufficient. One IP can serve multiple virtual hosts such as www.example.com, api.example.com, admin.example.com, and staging.example.com. Each name can lead to a different application, environment, authentication policy, or dataset. If a host is overlooked, security teams may undercount entry points or miss a legacy service that remains published.
 
-Khám phá virtual host cần được thực hiện trong phạm vi được phép, với danh sách tên miền và địa chỉ mục tiêu rõ ràng, tốc độ yêu cầu phù hợp và phương pháp xác minh có thể lặp lại. Mục tiêu là lập danh mục chính xác và phát hiện cấu hình không mong muốn, đồng thời tránh gây gián đoạn dịch vụ hoặc mở rộng kiểm thử sang hạ tầng không thuộc phạm vi.
+Virtual host discovery must be performed within an authorized scope, with a clear list of domain names and target addresses, appropriate request rates, and a repeatable verification method. The goal is to build an accurate catalog and detect unintended configurations, while avoiding service disruption or expanding tests to out-of-scope infrastructure.
 
-## Virtual host hoạt động như thế nào?
+## How do virtual hosts work?
 
-Một máy chủ có thể nhận nhiều yêu cầu web trên cùng địa chỉ IP và cổng. Máy chủ hoặc lớp proxy cần biết tên dịch vụ mà client muốn truy cập để chọn cấu hình phù hợp.
+A server can receive multiple web requests on the same IP address and port. The server or proxy layer needs to know which service name the client wants to access in order to select the appropriate configuration.
 
-Với HTTP/1.1, client thường gửi tên host trong header Host. Với HTTP/2, thông tin tương ứng được biểu diễn qua pseudo-header :authority. Với HTTPS, TLS diễn ra trước khi máy chủ có thể đọc header HTTP; client thường gửi tên máy chủ trong phần mở rộng **Server Name Indication (SNI)** của quá trình bắt tay TLS. SNI giúp máy chủ chọn chứng thư và cấu hình TLS phù hợp trước khi xử lý yêu cầu HTTP.
+With HTTP/1.1, clients typically send the host name in the Host header. With HTTP/2, the corresponding information is represented via the :authority pseudo-header. With HTTPS, TLS occurs before the server can read HTTP headers; clients typically send the server name in the **Server Name Indication (SNI)** extension of the TLS handshake. SNI helps the server select the appropriate certificate and TLS configuration before processing the HTTP request.
 
-Do đó, cần phân biệt hai thông tin:
+Therefore, two pieces of information must be distinguished:
 
-- **SNI:** tên máy chủ được client khai báo trong quá trình bắt tay TLS; ảnh hưởng đến việc chọn chứng thư và cấu hình TLS.
-- **Host / :authority:** tên host trong yêu cầu HTTP; thường được dùng để chọn virtual host hoặc route ứng dụng.
+- **SNI:** server name declared by the client during the TLS handshake; affects certificate and TLS configuration selection.
+- **Host / :authority:** host name in the HTTP request; typically used to select the virtual host or application route.
 
-Trong nhiều hệ thống, hai giá trị này phải khớp nhau. Nếu SNI và Host khác nhau, proxy có thể từ chối yêu cầu, trả về virtual host mặc định hoặc xử lý theo chính sách riêng. Không nên kết luận một host không tồn tại chỉ từ một lần thử với cặp giá trị không phù hợp.
+In many systems, these two values must match. If SNI and Host differ, the proxy may reject the request, return a default virtual host, or process it under separate rules. Do not conclude a host does not exist from a single attempt with mismatched values.
 
 ~~~mermaid
 flowchart TD
-    CLIENT[Trình duyệt hoặc client] --> IP[Địa chỉ IP và cổng 443]
+    CLIENT[Browser or client] --> IP[IP address and port 443]
     IP --> TLS[TLS handshake: SNI]
-    TLS --> CERT[Chọn chứng thư và cấu hình TLS]
-    CERT --> HTTP[Yêu cầu HTTP: Host / :authority]
+    TLS --> CERT[Select certificate and TLS configuration]
+    CERT --> HTTP[HTTP request: Host / :authority]
     HTTP --> ROUTER[Web server / reverse proxy / ingress]
     ROUTER --> A[Virtual host: www.example.com]
     ROUTER --> B[Virtual host: api.example.com]
     ROUTER --> C[Virtual host: admin.example.com]
 ~~~
 
-Ví dụ, ba tên miền có thể cùng phân giải về một địa chỉ IP nhưng được định tuyến đến ba backend khác nhau. Ngược lại, một tên miền có thể được phân giải qua CDN hoặc load balancer đến nhiều máy chủ phía sau. Vì vậy, quan hệ giữa tên miền, IP và ứng dụng không nhất thiết là một-một.
+For example, three domains may resolve to the same IP address yet route to three different backends. Conversely, one domain may resolve via CDN or load balancer to multiple backend servers. Thus, the relationship between domain names, IPs, and applications is not necessarily one-to-one.
 
-## Phân biệt DNS discovery và virtual host discovery
+## Distinguishing DNS discovery and virtual host discovery
 
-DNS discovery tìm các tên và bản ghi có thể phân giải. Virtual host discovery tìm hiểu máy chủ web phản hồi như thế nào khi nhận một tên host cụ thể. Hai hoạt động bổ sung cho nhau nhưng không tạo ra cùng một tập kết quả.
+DNS discovery finds resolvable names and records. Virtual host discovery examines how a web server responds when receiving a specific host name. The two activities complement each other but do not produce the same result set.
 
-| Khía cạnh | DNS discovery | Virtual host discovery |
+| Aspect | DNS discovery | Virtual host discovery |
 |---|---|---|
-| Đối tượng quan sát | Tên miền, subdomain, bản ghi và nameserver | Hostname được web server hoặc proxy nhận và định tuyến |
-| Nguồn dữ liệu | DNS zone, API DNS, hồ sơ tên miền, dữ liệu chứng thư | Cấu hình web/proxy/ingress, log, yêu cầu HTTP/TLS có kiểm soát |
-| Kết quả | Tên có bản ghi hoặc dấu vết DNS | Host được phục vụ, route hoặc phản hồi trên IP/port cụ thể |
-| Giới hạn | Host nội bộ hoặc không có bản ghi công khai có thể bị bỏ sót | Host có thể được cấu hình nhưng không thể truy cập từ vị trí kiểm tra |
-| Sai lệch thường gặp | Wildcard DNS hoặc bản ghi cũ tạo cảm giác có nhiều host hoạt động | Default vhost, catch-all hoặc trang lỗi chung tạo false positive |
+| Observed target | Domains, subdomains, records, and nameservers | Hostnames accepted and routed by a web server or proxy |
+| Data sources | DNS zones, DNS APIs, domain records, certificate data | Web/proxy/ingress configurations, logs, controlled HTTP/TLS requests |
+| Output | Names with DNS records or footprints | Hosts served, routes, or responses on specific IPs/ports |
+| Limitations | Internal hosts or those without public records may be missed | A host may be configured yet unreachable from the testing location |
+| Common pitfalls | Wildcard DNS or stale records create the illusion of many active hosts | Default vhosts, catch-all routes, or generic error pages create false positives |
 
-Một hostname không phân giải công khai vẫn có thể được cấu hình trong reverse proxy và truy cập qua mạng nội bộ. Một tên có bản ghi DNS cũng không chứng minh ứng dụng đích còn hoạt động. Cần đối chiếu DNS, cấu hình định tuyến và phản hồi thực tế.
+A hostname that does not resolve publicly may still be configured in a reverse proxy and accessed over an internal network. A name with a DNS record also does not prove the target application is still running. Reconcile DNS, routing configuration, and actual responses.
 
-## Vì sao cần khám phá virtual host?
+## Why discover virtual hosts?
 
-Virtual host discovery hỗ trợ:
+Virtual host discovery supports:
 
-- Bổ sung các điểm vào web và API còn thiếu trong attack surface inventory.
-- Nhận diện môi trường staging, test, demo hoặc cổng quản trị vô tình được công bố.
-- Phát hiện host cũ, host không rõ chủ sở hữu hoặc host trỏ đến backend không còn được quản lý.
-- Đối chiếu tên miền với ứng dụng, nhóm sở hữu, môi trường và dữ liệu được xử lý.
-- Kiểm tra cấu hình default virtual host, catch-all route và hành vi khi Host không hợp lệ.
-- Xác định sự khác nhau giữa cấu hình dự kiến và những host đang thực sự được phục vụ.
-- Hỗ trợ đánh giá thay đổi khi thêm hostname, chuyển backend, thay CDN hoặc tái cấu trúc ingress.
+- Filling in missing web and API entry points in the attack surface inventory.
+- Identifying accidentally exposed staging, test, demo, or administrative portals.
+- Detecting legacy hosts, hosts with unknown owners, or hosts pointing to unmanaged backends.
+- Reconciling domain names with applications, owning teams, environments, and processed data.
+- Checking default virtual host configurations, catch-all routes, and behavior when Host is invalid.
+- Identifying differences between intended configuration and hosts actually being served.
+- Supporting change reviews when adding hostnames, switching backends, changing CDNs, or restructuring ingress.
 
-Một host được phát hiện không tự động là lỗ hổng. Cần xác minh chủ sở hữu, mục đích, môi trường, mức độ tiếp cận, cơ chế xác thực và dữ liệu trước khi xếp hạng rủi ro.
+A discovered host is not automatically a vulnerability. Verify owner, purpose, environment, reachability, authentication mechanisms, and data before ranking risk.
 
-## Nguồn dữ liệu để tìm virtual host
+## Data sources for finding virtual hosts
 
-Nên bắt đầu bằng dữ liệu có thẩm quyền và các nguồn quan sát thụ động. Chúng thường cung cấp danh sách ứng viên tốt mà không cần tạo nhiều lưu lượng đến dịch vụ.
+Start with authoritative data and passive observation sources. They usually provide strong candidate lists without generating heavy traffic to services.
 
-| Nguồn | Thông tin có thể thu thập | Điều cần xác minh |
+| Source | Collectible information | What to verify |
 |---|---|---|
-| DNS zone và DNS provider | A/AAAA, CNAME, wildcard, alias và các tên đang được quản lý | Bản ghi còn hiệu lực và trỏ đến tài nguyên nào |
-| Registrar và danh mục domain | Tên miền đăng ký, subdomain đã khai báo, chủ sở hữu | Quyền sở hữu và mục đích sử dụng hiện tại |
-| Certificate inventory và Certificate Transparency | Tên trong Subject Alternative Name (SAN), wildcard certificate | Chứng thư có thuộc phạm vi tổ chức và host còn hoạt động không |
-| Web server và reverse proxy | Server block, virtual host, route theo hostname và default host | Cấu hình đang được triển khai ở môi trường nào |
-| Load balancer, CDN và WAF | Listener, host rule, origin và route | Host được công bố qua lớp nào, backend nào nhận yêu cầu |
-| Kubernetes ingress và service mesh | Host rule, ingress, gateway và service đích | Namespace, workload và nhóm chịu trách nhiệm |
-| IaC và repository cấu hình | Cấu hình dự kiến, lịch sử thay đổi và review | Trạng thái cấu hình trong repository có khớp môi trường đang chạy không |
-| Log DNS, HTTP và TLS | Tên host được truy cập, SNI, mã phản hồi và thời điểm | Log có đủ phạm vi, thời hạn và ngữ cảnh để xác minh không |
-| CMDB và service catalog | Tên dịch vụ, chủ sở hữu, môi trường và phụ thuộc | Tài sản khai báo có khớp cấu hình thực tế không |
+| DNS zones and DNS providers | A/AAAA, CNAME, wildcards, aliases, and managed names | Whether records remain valid and which resource they point to |
+| Registrars and domain catalogs | Registered domains, declared subdomains, owners | Ownership and current usage purpose |
+| Certificate inventory and Certificate Transparency | Names in Subject Alternative Name (SAN), wildcard certificates | Whether certificates fall within org scope and hosts remain active |
+| Web servers and reverse proxies | Server blocks, virtual hosts, hostname-based routes, and default hosts | Which environment the configuration is deployed in |
+| Load balancers, CDNs, and WAFs | Listeners, host rules, origins, and routes | Through which layer the host is exposed, and which backend receives requests |
+| Kubernetes ingress and service mesh | Host rules, ingress, gateways, and target services | Namespace, workload, and accountable team |
+| IaC and configuration repositories | Intended configuration, change history, and reviews | Whether repo configuration matches the running environment |
+| DNS, HTTP, and TLS logs | Accessed host names, SNI, response codes, and timestamps | Whether logs have sufficient scope, retention, and context to verify |
+| CMDB and service catalog | Service name, owner, environment, and dependencies | Whether declared assets match actual configuration |
 
-Certificate Transparency có thể gợi ý hostname từng được đưa vào chứng thư công khai, nhưng không chứng minh host còn hoạt động, tổ chức còn sở hữu nó hoặc dịch vụ vẫn nằm trong phạm vi kiểm thử. Tương tự, một tên trong repository cấu hình có thể là cấu hình cũ chưa được triển khai. Ghi lại nguồn và mức độ tin cậy của từng phát hiện.
+Certificate Transparency can suggest hostnames previously included in public certificates, but does not prove the host is still active, the organization still owns it, or the service remains within testing scope. Similarly, a name in a configuration repository may be old configuration not yet deployed. Record the source and confidence level of each finding.
 
-## Quy trình virtual host discovery có kiểm soát
+## Controlled virtual host discovery workflow
 
-### 1. Xác định phạm vi và quyền thực hiện
+### 1. Define scope and execution authorization
 
-Trước khi gửi yêu cầu, xác nhận bằng văn bản:
+Before sending requests, confirm in writing:
 
-- Tên miền, subdomain, IP, hostname và cổng được phép kiểm tra.
-- Môi trường được phép: production, staging, test hay môi trường riêng.
-- Địa chỉ nguồn hoặc máy kiểm thử được sử dụng.
-- Khoảng thời gian, tốc độ yêu cầu và giới hạn tổng số yêu cầu.
-- Loại phương thức được phép, chẳng hạn chỉ GET hoặc HEAD đến đường dẫn gốc.
-- Người liên hệ vận hành và cách dừng kiểm tra nếu có dấu hiệu ảnh hưởng.
-- Hệ thống của bên thứ ba hoặc CDN có nằm trong phạm vi hay cần phê duyệt riêng.
+- Domains, subdomains, IPs, hostnames, and ports authorized for testing.
+- Permitted environments: production, staging, test, or isolated environments.
+- Source addresses or testing hosts to be used.
+- Timeframe, request rate, and total request-count limits.
+- Permitted method types, e.g., only GET or HEAD to the root path.
+- Operational contacts and how to halt testing if signs of impact appear.
+- Whether third-party systems or CDNs are in scope or require separate approval.
 
-Không suy rộng phạm vi từ một IP dùng chung. Một địa chỉ IP của CDN, cloud hoặc nhà cung cấp hosting có thể phục vụ nhiều khách hàng. Chỉ kiểm tra hostname và tài nguyên đã được xác nhận thuộc phạm vi.
+Do not extrapolate scope from a shared IP. An IP address belonging to a CDN, cloud, or hosting provider can serve many customers. Test only hostnames and resources confirmed to be in scope.
 
-### 2. Thu thập danh sách hostname ứng viên
+### 2. Compile candidate hostname list
 
-Tổng hợp tên từ DNS zone, danh mục domain, chứng thư, cấu hình proxy/ingress, repository, log và chủ sở hữu dịch vụ. Chuẩn hóa chữ thường, dấu chấm cuối tên DNS và quan hệ giữa subdomain với registered domain. Gắn nguồn phát hiện, thời điểm và trạng thái xác minh.
+Aggregate names from DNS zones, domain catalogs, certificates, proxy/ingress configurations, repositories, logs, and service owners. Normalize lowercase, trailing DNS dots, and relationships between subdomains and registered domains. Tag discovery source, timestamp, and verification status.
 
-Ưu tiên danh sách được khai báo hoặc quan sát từ hệ thống của tổ chức. Nếu có hostname suy luận từ dữ liệu thụ động, đánh dấu là ứng viên để xác minh; không mặc định đó là tài sản được phép kiểm thử.
+Prioritize lists declared or observed from the organization's own systems. If hostnames are inferred from passive data, mark them as candidates for verification; do not assume they are authorized for testing.
 
-### 3. Lập baseline cho IP và dịch vụ
+### 3. Establish a baseline for the IP and service
 
-Với từng IP/port đã được cho phép, ghi nhận:
+For each authorized IP/port, record:
 
-- Kết nối có thành công không và giao thức đang sử dụng.
-- Phản hồi khi gửi yêu cầu với hostname hợp lệ đã biết.
-- Phản hồi khi không gửi Host hoặc dùng tên mặc định theo quy trình được phê duyệt.
-- Chứng thư TLS, SAN, issuer, thời hạn và tên được máy chủ chọn theo SNI.
-- Header, mã trạng thái, redirect và đặc điểm nội dung phản hồi.
+- Whether connection succeeds and which protocol is in use.
+- Response when sending requests with a known valid hostname.
+- Response when omitting Host or using an approved test name per authorized procedure.
+- TLS certificate, SAN, issuer, validity, and the name selected by the server via SNI.
+- Headers, status codes, redirects, and response content characteristics.
 
-Baseline giúp nhận ra host mới khác với default site hoặc trang lỗi chung. Nếu IP nằm sau CDN hoặc load balancer, ghi rõ lớp trung gian và không suy ra backend chỉ từ IP quan sát được.
+Establishing a baseline helps distinguish a new host from the default site or generic error pages. If the IP sits behind a CDN or load balancer, clearly note the intermediary layer and do not infer the backend solely from the observed IP.
 
-### 4. Xác minh từng hostname trong allowlist
+### 4. Verify each hostname in the allowlist
 
-Gửi yêu cầu giới hạn đến từng hostname đã được xác nhận thuộc phạm vi. Với HTTP, Host header cho phép kiểm tra route theo tên. Với HTTPS, cần giữ hostname trong URL và ánh xạ kết nối đến IP mục tiêu để client gửi đúng SNI và Host.
+Send bounded requests to each hostname confirmed to be within scope. With HTTP, the Host header allows testing routing by name. With HTTPS, keep the hostname in the URL and map the connection to the target IP so the client sends the correct SNI and Host.
 
-Ví dụ minh họa với IP tài liệu 192.0.2.10 và hostname thuộc môi trường thử nghiệm portal.example.com:
+Illustrative example with documentation IP 192.0.2.10 and a test-environment hostname portal.example.com:
 
 ~~~bash
-# HTTP: gửi Host header đến IP đã được cho phép
+# HTTP: send Host header to an authorized IP
 curl --head --max-time 5 -H "Host: portal.example.com" http://192.0.2.10/
 
-# HTTPS: giữ hostname cho SNI và Host, nhưng kết nối đến IP chỉ định
+# HTTPS: preserve hostname for SNI and Host, while connecting to designated IP
 curl --head --max-time 5 --resolve portal.example.com:443:192.0.2.10 https://portal.example.com/
 
-# Kiểm tra TLS certificate được chọn theo SNI
+# Check TLS certificate selected via SNI
 openssl s_client -connect 192.0.2.10:443 -servername portal.example.com
 ~~~
 
-Các lệnh trên chỉ là ví dụ kiểm tra kết nối và phản hồi cơ bản; thay hostname và IP bằng mục tiêu cụ thể đã được phê duyệt. Phương thức HEAD có thể không được ứng dụng hỗ trợ. Nếu nhận 405 hoặc phản hồi không đại diện, chỉ chuyển sang một GET đến đường dẫn gốc khi điều đó nằm trong phạm vi đã duyệt. Không gửi payload thử khai thác hoặc dò đường dẫn không được phê duyệt.
+These commands are merely basic connectivity and response checks; replace hostnames and IPs with specific approved targets. The HEAD method may not be supported by the application. If receiving 405 or an unrepresentative response, switch to a single GET to the root path only when that is within approved scope. Do not send exploit payloads or probe unapproved paths.
 
-### 5. So sánh phản hồi và phân loại kết quả
+### 5. Compare responses and classify results
 
-Không kết luận chỉ từ mã trạng thái HTTP. Ghi nhận nhiều dấu hiệu:
+Do not draw conclusions solely from the HTTP status code. Record multiple signals:
 
-- Mã trạng thái, header và chuỗi redirect.
-- Chứng thư TLS được chọn, SAN và tên trên chứng thư.
-- Tiêu đề trang, loại nội dung và kích thước phản hồi.
-- Dấu hiệu nhận diện ứng dụng hoặc trang lỗi.
-- Sự khác biệt so với hostname hợp lệ đã biết và default vhost.
-- Khả năng lặp lại kết quả ở cùng điều kiện.
+- Status codes, headers, and redirect chains.
+- Selected TLS certificate, SANs, and names on the certificate.
+- Page title, content type, and response size.
+- Application or error-page fingerprints.
+- Differences compared to known valid hostnames and the default vhost.
+- Reproducibility under identical conditions.
 
-Nếu nhiều hostname trả về cùng một nội dung, có thể đó là default site, wildcard route, trang lỗi chung hoặc ứng dụng dùng chung. Nếu chỉ một số tên trả về nội dung khác biệt ổn định, đó là dấu hiệu cần đối chiếu với cấu hình và chủ sở hữu. Nội dung khác biệt vẫn chưa đủ để khẳng định host thuộc tổ chức hoặc có lỗ hổng.
+If multiple hostnames return identical content, it may be the default site, wildcard route, generic error page, or shared application. If only certain names return consistently distinct content, that is a signal to reconcile against configuration and owners. Distinct content alone is still insufficient to confirm the host belongs to the organization or contains vulnerabilities.
 
-### 6. Xác minh với cấu hình và chủ sở hữu
+### 6. Verify with configuration and owner
 
-Đối chiếu hostname phát hiện được với server block, virtual host, listener rule, ingress, CDN host rule và cấu hình ứng dụng. Hỏi chủ sở hữu:
+Reconcile discovered hostnames against server blocks, virtual hosts, listener rules, ingress, CDN host rules, and application configs. Ask the owner:
 
-- Host này phục vụ ứng dụng hoặc môi trường nào?
-- Có cần công khai hay chỉ dùng nội bộ?
-- Backend và dữ liệu đích là gì?
-- Ai phê duyệt việc tạo và thay đổi hostname?
-- Có phụ thuộc DNS, chứng thư, CDN hoặc nhà cung cấp nào không?
-- Khi ngừng dịch vụ, ai chịu trách nhiệm thu hồi host và tài nguyên?
+- Which application or environment does this host serve?
+- Does it need to be public or internal-only?
+- What are the target backend and data?
+- Who approves creating and modifying hostnames?
+- Are there DNS, certificate, CDN, or vendor dependencies?
+- When retiring the service, who is responsible for deprovisioning the host and resources?
 
-### 7. Cập nhật inventory và xử lý phát hiện
+### 7. Update inventory and handle findings
 
-Với mỗi hostname đã xác minh, ghi tên, IP/đích, cổng, giao thức, SNI, ứng dụng, môi trường, mức tiếp cận, chủ sở hữu, nguồn phát hiện và ngày xác minh. Nếu host không rõ mục đích, gắn trạng thái chờ xác minh cùng người xử lý và thời hạn. Chỉ thay đổi DNS hoặc cấu hình route theo quy trình change management và sau khi đánh giá phụ thuộc.
+For each verified hostname, record name, IP/target, port, protocol, SNI, application, environment, exposure level, owner, discovery source, and verification date. If a host's purpose is unclear, attach a pending-verification status with an assignee and deadline. Modify DNS or route configuration only through the change management process and after assessing dependencies.
 
-### 8. Lưu bằng chứng và đóng hoạt động
+### 8. Store evidence and close activity
 
-Lưu thời gian kiểm tra, nguồn thực hiện, mục tiêu, cấu hình yêu cầu, mã phản hồi, chứng thư và kết luận. Ghi rõ hostname đã xác minh, ứng viên chưa xác minh, false positive và phần không kiểm tra được. Thông báo kết quả cho chủ sở hữu và cập nhật inventory trước khi đóng hoạt động.
+Store test timestamp, execution source, targets, request configuration, response codes, certificates, and conclusions. Clearly list verified hostnames, unverified candidates, false positives, and untested portions. Notify the owner of results and update the inventory before closing the activity.
 
-## Cách nhận diện default virtual host và false positive
+## How to identify default virtual hosts and false positives
 
-Một IP có thể trả lời cho mọi Host header bằng cùng một trang mặc định. Điều này không chứng minh mọi hostname đều được cấu hình riêng. Các nguyên nhân thường gặp:
+An IP may answer every Host header with the same default page. This does not prove every hostname is individually configured. Common causes:
 
-- **Default virtual host:** server trả về một website mặc định khi Host không khớp cấu hình.
-- **Catch-all route:** proxy hoặc ứng dụng nhận mọi hostname và chuyển đến cùng một backend.
-- **Wildcard DNS:** nhiều tên chưa được khai báo riêng vẫn phân giải về cùng một IP.
-- **Trang lỗi dùng chung:** reverse proxy trả cùng một 404 hoặc trang từ chối cho nhiều hostname.
-- **CDN hoặc shared hosting:** nhiều khách hàng dùng chung IP; hostname mới chỉ có thể được định tuyến nếu đã đăng ký trong cấu hình của nhà cung cấp.
-- **Redirect chuẩn hóa:** nhiều host chuyển về một hostname chính, khiến phản hồi trông giống nhau.
-- **WAF hoặc rate limiting:** phản hồi 403, 429 hoặc trang kiểm tra có thể che khuất ứng dụng thực tế.
+- **Default virtual host:** server returns a default website when Host matches no configuration.
+- **Catch-all route:** proxy or application accepts any hostname and forwards to the same backend.
+- **Wildcard DNS:** many individually undeclared names still resolve to the same IP.
+- **Shared error page:** reverse proxy returns the same 404 or denial page for multiple hostnames.
+- **CDN or shared hosting:** multiple customers share an IP; a new hostname can only be routed if registered in the provider's configuration.
+- **Canonical redirect:** multiple hosts redirect to one primary hostname, making responses look alike.
+- **WAF or rate limiting:** 403, 429, or challenge pages may obscure the real application.
 
-Để giảm false positive:
+To reduce false positives:
 
-1. So sánh với hostname hợp lệ đã biết trên cùng IP và cổng.
-2. So sánh với phản hồi mặc định khi không có Host hoặc dùng host kiểm tra đã được phê duyệt.
-3. Giữ SNI và Host đúng hostname khi kiểm tra HTTPS.
-4. Ghi lại redirect và hostname cuối cùng sau redirect.
-5. Lặp lại một số phép kiểm tra ở điều kiện ổn định, với số lượng yêu cầu thấp.
-6. Đối chiếu với cấu hình định tuyến hoặc xác nhận của chủ sở hữu.
+1. Compare against known valid hostnames on the same IP and port.
+2. Compare against the default response when omitting Host or using an approved test host.
+3. Keep SNI and Host matched to the hostname when testing HTTPS.
+4. Record redirects and the final hostname after redirects.
+5. Repeat a small number of checks under stable conditions at low request volume.
+6. Reconcile against routing configurations or owner confirmation.
 
-Không dùng một dấu hiệu đơn lẻ như status 200, chứng thư wildcard hoặc cùng IP để khẳng định hostname là một virtual host đang hoạt động.
+Do not use a single indicator such as status 200, a wildcard certificate, or a shared IP to assert a hostname is an active virtual host.
 
-## Phân tích kết quả và ưu tiên rủi ro
+## Analyzing results and prioritizing risks
 
-Sau khi xác minh, phân loại kết quả theo trạng thái và mức độ quan trọng:
+After verification, classify results by status and criticality:
 
-| Trạng thái | Ý nghĩa | Hành động tiếp theo |
+| Status | Meaning | Next action |
 |---|---|---|
-| Đã xác minh và được phê duyệt | Host thuộc phạm vi, có mục đích và chủ sở hữu | Bổ sung hoặc cập nhật inventory, duy trì giám sát |
-| Đã xác minh nhưng không rõ nhu cầu | Host tồn tại nhưng chưa có mục đích hiện hành | Yêu cầu chủ sở hữu xác nhận và lập kế hoạch giữ hoặc ngừng |
-| Host thử nghiệm công khai | Host thuộc môi trường test/staging nhưng có thể tiếp cận từ Internet | Đánh giá dữ liệu, xác thực, debug và giới hạn truy cập |
-| Default/catch-all | Phản hồi không chứng minh có virtual host riêng | Ghi nhận hành vi mặc định, không tính thành host đã xác minh |
-| Ứng viên chưa xác minh | Có dấu vết từ DNS, chứng thư hoặc log nhưng chưa xác nhận quyền sở hữu | Tìm nguồn có thẩm quyền và người chịu trách nhiệm |
-| Ngoài phạm vi hoặc của bên thứ ba | Tên hoặc IP thuộc bên khác hoặc chưa có phê duyệt | Dừng kiểm tra chủ động, chuyển thông tin cho đầu mối phù hợp |
+| Verified and approved | Host is in scope, has purpose and owner | Add to or update inventory, maintain monitoring |
+| Verified but unclear need | Host exists without current purpose | Request owner confirmation and plan to retain or retire |
+| Public test host | Host belongs to test/staging yet is reachable from Internet | Assess data, authentication, debug settings, and restrict access |
+| Default/catch-all | Response does not prove a dedicated virtual host | Record default behavior; do not count as a verified host |
+| Unverified candidate | Trace exists from DNS, certificates, or logs without confirmed ownership | Find authoritative source and accountable party |
+| Out-of-scope or third-party | Name or IP belongs to another party or lacks approval | Stop active testing; route details to appropriate contact |
 
-Mức ưu tiên nên xét khả năng tiếp cận, mức nhạy dữ liệu, quyền quản trị, mức quan trọng nghiệp vụ, tình trạng xác thực, trạng thái hỗ trợ và độ chắc chắn của bằng chứng. Một host quản trị công khai hoặc một môi trường thử nghiệm chứa dữ liệu thật thường cần được xem xét sớm hơn một host tài liệu công khai đã được thiết kế và kiểm soát đúng mục đích.
+Prioritization should consider reachability, data sensitivity, administrative privileges, business criticality, authentication posture, support status, and evidence certainty. An exposed admin host or a test environment containing real data generally warrants earlier review than a public documentation host designed and controlled for its purpose.
 
-## Ví dụ: phát hiện hostname staging trên IP dùng chung
+## Example: discovering a staging hostname on a shared IP
 
-Một nhóm vận hành có IP của load balancer production và danh sách hai hostname đã được phê duyệt: www.example.com và api.example.com. Khi đối chiếu cấu hình ingress, nhóm thấy một hostname cũ staging.example.com trong một file cấu hình lịch sử. DNS hiện tại không còn bản ghi cho tên này.
+An operations team has the IP of a production load balancer and a list of two approved hostnames: www.example.com and api.example.com. While reconciling ingress configurations, the team sees an old hostname staging.example.com in a historical configuration file. Current DNS no longer has a record for this name.
 
-Nhóm cần xác minh theo các bước:
+The team should verify through these steps:
 
-1. Kiểm tra repository cấu hình hiện tại và lịch sử triển khai để xác định hostname còn được cấu hình không.
-2. Hỏi nhóm ứng dụng xem staging đã chuyển môi trường hoặc ngừng hoạt động chưa.
-3. Nếu được phê duyệt, gửi một yêu cầu HTTPS giới hạn đến IP load balancer với SNI và Host là staging.example.com.
-4. So sánh chứng thư, redirect, status và nội dung với hai hostname đã biết cùng default response.
-5. Nếu nhận phản hồi giống default vhost, ghi nhận đây là hành vi mặc định; chưa kết luận staging còn hoạt động.
-6. Nếu có route riêng, đối chiếu backend, quyền truy cập và chủ sở hữu trước khi xác định rủi ro.
-7. Nếu staging đã ngừng, lập change request để loại bỏ cấu hình còn sót, kiểm tra phụ thuộc rồi cập nhật inventory.
+1. Check current configuration repositories and deployment history to determine whether the hostname is still configured.
+2. Ask the application team whether staging moved environments or was decommissioned.
+3. If approved, send a bounded HTTPS request to the load balancer IP with SNI and Host set to staging.example.com.
+4. Compare certificates, redirects, status, and content against the two known hostnames and the default response.
+5. If receiving a response identical to the default vhost, record this as default behavior; do not conclude staging is still active.
+6. If a distinct route exists, reconcile backend, access controls, and owner before determining risk.
+7. If staging is retired, submit a change request to remove leftover configuration, check dependencies, and update the inventory.
 
-Ví dụ cho thấy một tên trong cấu hình cũ không đủ chứng minh host đang hoạt động; DNS không còn bản ghi cũng không chứng minh cấu hình route đã được gỡ. Cần phối hợp dữ liệu cấu hình, kiểm tra có kiểm soát và xác nhận của chủ sở hữu.
+This example illustrates that a name in an old config is insufficient to prove a host is active; missing DNS records also do not prove the route configuration was removed. Coordinate configuration data, controlled testing, and owner confirmation.
 
-## An toàn vận hành khi discovery
+## Operational safety during discovery
 
-Virtual host discovery có thể tạo tải hoặc kích hoạt cơ chế bảo vệ nếu thực hiện quá nhanh hay ngoài phạm vi. Cần duy trì các giới hạn:
+Virtual host discovery can generate load or trigger protective mechanisms if executed too fast or out of scope. Maintain these limits:
 
-- Dùng allowlist hostname, IP và cổng đã được duyệt; không tự mở rộng sang IP lân cận hoặc tenant dùng chung.
-- Giới hạn tốc độ, số lần thử và thời gian kiểm tra; bắt đầu với một yêu cầu nhẹ cho mỗi hostname.
-- Ưu tiên HEAD hoặc GET đến đường dẫn gốc; không gửi payload khai thác, tải lên tệp hoặc thực hiện hành động làm thay đổi dữ liệu.
-- Tránh brute force hostname quy mô lớn, fuzzing hoặc quét cổng ngoài phạm vi đã duyệt.
-- Không cố vượt WAF, CAPTCHA, cơ chế xác thực hoặc biện pháp giới hạn truy cập.
-- Theo dõi 429, 5xx, độ trễ bất thường và cảnh báo vận hành; dừng kiểm tra nếu có dấu hiệu ảnh hưởng.
-- Tôn trọng giới hạn và điều khoản của CDN, cloud, shared hosting và nhà cung cấp bên thứ ba.
-- Lưu bằng chứng tối thiểu cần thiết, không thu thập nội dung người dùng hoặc dữ liệu nhạy cảm không liên quan.
+- Use an allowlist of approved hostnames, IPs, and ports; do not unilaterally expand to adjacent IPs or shared tenants.
+- Limit rate, retry counts, and testing duration; start with one lightweight request per hostname.
+- Prefer HEAD or GET to the root path; do not send exploit payloads, upload files, or perform data-mutating actions.
+- Avoid large-scale hostname brute-forcing, fuzzing, or port scanning outside approved scope.
+- Do not attempt to bypass WAFs, CAPTCHAs, authentication mechanisms, or rate-limiting controls.
+- Monitor 429s, 5xx errors, abnormal latency, and operational alerts; stop testing if signs of impact appear.
+- Respect limits and terms of CDNs, cloud providers, shared hosting, and third-party providers.
+- Store minimal necessary evidence; avoid collecting user content or unrelated sensitive data.
 
-Nếu phát hiện dấu hiệu lộ dữ liệu hoặc truy cập trái phép trong quá trình kiểm tra, dừng thao tác và chuyển sang quy trình báo cáo/ứng phó sự cố của tổ chức. Không tiếp tục khám phá để xác định mức độ khai thác nếu chưa có phê duyệt riêng.
+If signs of data exposure or unauthorized access are discovered during testing, stop operations and escalate to the organization's incident reporting/response process. Do not continue exploring to determine exploitability without separate approval.
 
-## Duy trì virtual host inventory theo thay đổi
+## Maintaining the virtual host inventory across changes
 
-Virtual host có thể được thêm hoặc gỡ khi triển khai ứng dụng, đổi CDN, thay ingress, hợp nhất domain hoặc kết thúc chiến dịch. Nên kích hoạt cập nhật inventory khi:
+Virtual hosts may be added or removed during application deployments, CDN switches, ingress changes, domain consolidations, or campaign completions. Trigger inventory updates when:
 
-- DNS record, chứng thư hoặc nameserver thay đổi.
-- Có listener, host rule, ingress hoặc virtual host mới.
-- Ứng dụng chuyển backend hoặc môi trường.
-- Dịch vụ SaaS, CDN hoặc nhà cung cấp được thêm, thay hoặc ngừng.
-- Có thay đổi về mức công khai, xác thực hoặc quyền quản trị.
-- Phát hiện hostname không rõ chủ sở hữu hoặc phản hồi khác với baseline.
+- DNS records, certificates, or nameservers change.
+- New listeners, host rules, ingress, or virtual hosts appear.
+- Applications switch backends or environments.
+- SaaS, CDN, or provider services are added, changed, or retired.
+- Public exposure, authentication, or administrative privileges change.
+- A hostname with an unknown owner or responses diverging from baseline are detected.
 
-Mỗi bản ghi nên có ngày xác minh gần nhất và nguồn bằng chứng. Host quan trọng hoặc công khai nên được rà soát thường xuyên hơn host nội bộ ít thay đổi. Khi ngừng host, xác nhận cả DNS, route, chứng thư, backend, tài khoản tích hợp và phụ thuộc của ứng dụng.
+Each record should carry its most recent verification date and evidence source. Critical or public hosts should be reviewed more frequently than stable internal hosts. When retiring a host, confirm DNS, routes, certificates, backends, integration accounts, and application dependencies.
 
-Các chỉ số hữu ích gồm số hostname đã xác minh, số host chưa có chủ sở hữu, số host thử nghiệm đang công khai, số host chỉ xuất hiện trong nguồn lịch sử, tỷ lệ host có baseline và thời gian xử lý host mồ côi. Chỉ số cần tách hostname đã xác minh khỏi ứng viên hoặc phản hồi mặc định để không làm sai lệch quy mô bề mặt tấn công.
+Useful metrics include count of verified hostnames, count of hosts without owners, count of public test hosts, count of hosts appearing only in historical sources, percentage of hosts with baselines, and resolution time for orphaned hosts. Metrics must separate verified hostnames from candidates or default responses to avoid distorting attack surface size.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **Một IP chỉ có một website.** Reverse proxy, web server và CDN có thể phục vụ nhiều hostname trên cùng IP.
-- **Tên có DNS record nghĩa là virtual host đang hoạt động.** DNS chỉ cho biết cách phân giải tên; cần xác minh route và phản hồi dịch vụ.
-- **Tên xuất hiện trong chứng thư nghĩa là host còn hoạt động.** Chứng thư có thể cũ, được cấp cho nhiều tên hoặc do bên thứ ba quản lý.
-- **HTTP Host và TLS SNI là một thông tin.** Chúng xuất hiện ở các lớp khác nhau và có thể được xử lý độc lập.
-- **Status 200 chứng minh host hợp lệ.** Default site hoặc catch-all route cũng có thể trả 200 cho mọi hostname.
-- **Không có DNS công khai nghĩa là không có virtual host.** Host nội bộ hoặc host được truy cập qua proxy có thể không có bản ghi công khai.
-- **Có thể kiểm tra mọi hostname tìm thấy trên một IP.** IP dùng chung có thể phục vụ bên thứ ba; cần xác nhận phạm vi trước khi gửi yêu cầu.
-- **Discovery cần gửi thật nhiều hostname để chắc chắn.** Danh sách ứng viên có nguồn và phép kiểm tra giới hạn thường tạo kết quả đáng tin cậy hơn lưu lượng lớn không có kiểm soát.
+- **One IP has only one website.** Reverse proxies, web servers, and CDNs can serve multiple hostnames on the same IP.
+- **A name with a DNS record means the virtual host is active.** DNS only indicates name resolution; route and service responses must be verified.
+- **A name appearing in a certificate means the host is still active.** Certificates may be old, multi-domain, or third-party managed.
+- **HTTP Host and TLS SNI are the same information.** They appear at different layers and can be processed independently.
+- **Status 200 proves a valid host.** Default sites or catch-all routes can also return 200 for any hostname.
+- **No public DNS means no virtual host.** Internal hosts or proxy-accessed hosts may lack public records.
+- **Every hostname found on an IP can be tested.** Shared IPs may serve third parties; confirm scope before sending requests.
+- **Discovery must send huge volumes of hostnames to be sure.** Sourced candidate lists and bounded verification checks typically yield more reliable results than uncontrolled high-volume traffic.
 
-## Tự kiểm tra
+## Self-check
 
-1. Virtual host được phân biệt như thế nào khi nhiều hostname dùng chung một địa chỉ IP?
-2. SNI khác Host header ở thời điểm và chức năng nào trong quá trình kết nối HTTPS?
-3. Vì sao DNS discovery và virtual host discovery cần được đối chiếu với nhau?
-4. Những dấu hiệu nào giúp phân biệt một virtual host riêng với default site hoặc catch-all route?
-5. Vì sao cần giữ đúng hostname trong URL khi dùng curl --resolve để kiểm tra HTTPS?
-6. Những giới hạn nào cần được xác nhận trước khi thực hiện discovery trên IP của CDN hoặc shared hosting?
+1. How are virtual hosts distinguished when multiple hostnames share one IP address?
+2. At what stage and in what function does SNI differ from the Host header during an HTTPS connection?
+3. Why do DNS discovery and virtual host discovery need to be reconciled with each other?
+4. What signals help distinguish a dedicated virtual host from a default site or catch-all route?
+5. Why is it necessary to keep the exact hostname in the URL when using curl --resolve to test HTTPS?
+6. What limits must be confirmed before performing discovery on a CDN or shared hosting IP?
 
-## Kết luận
+## Conclusion
 
-Virtual host discovery giúp phát hiện các website và dịch vụ web được định tuyến theo hostname trên cùng một IP hoặc cụm hạ tầng. Quy trình đáng tin cậy kết hợp nguồn DNS, chứng thư, cấu hình proxy/ingress và log với các phép kiểm tra HTTP/TLS giới hạn trong allowlist. Việc phân biệt SNI với Host, thiết lập baseline, nhận diện default/catch-all, xác minh chủ sở hữu và lưu bằng chứng giúp inventory phản ánh đúng những điểm vào đang hoạt động, đồng thời hạn chế false positive và rủi ro vận hành.
+Virtual host discovery helps detect websites and web services routed by hostname on the same IP or infrastructure cluster. A reliable workflow combines DNS, certificates, proxy/ingress configurations, and logs with bounded HTTP/TLS checks within an allowlist. Distinguishing SNI from Host, establishing baselines, recognizing default/catch-all behavior, verifying owners, and storing evidence ensures the inventory accurately reflects active entry points while minimizing false positives and operational risk.

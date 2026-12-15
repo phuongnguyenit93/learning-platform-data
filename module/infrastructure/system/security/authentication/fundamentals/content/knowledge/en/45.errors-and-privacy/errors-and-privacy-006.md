@@ -1,138 +1,138 @@
-# Privacy của login
+# Login privacy
 
-## 1. Privacy trong đăng nhập là gì?
+## 1. What is privacy in login?
 
-**Privacy của login** là cách thiết kế quy trình đăng nhập để chỉ thu thập, xử lý, chia sẻ và lưu giữ dữ liệu cá nhân cần thiết cho mục đích xác thực và bảo vệ tài khoản. Quy trình này phải bảo vệ bí mật credential, hạn chế khả năng suy luận danh tính hoặc trạng thái tài khoản, kiểm soát telemetry và cung cấp cách xử lý dữ liệu minh bạch trong toàn bộ vòng đời tài khoản.
+**Login privacy** is the practice of designing the sign-in flow so that only personal data necessary for authentication and account protection is collected, processed, shared, and retained. The flow must protect credential secrets, limit inference of identity or account state, control telemetry, and handle data transparently throughout the account lifecycle.
 
-Đăng nhập thường được xem là một thao tác kỹ thuật: người dùng nhập identifier và credential, hệ thống xác minh rồi tạo session. Trên thực tế, mỗi bước có thể tạo hoặc xử lý dữ liệu nhạy cảm: email, số điện thoại, địa chỉ IP, device identifier, vị trí ước lượng, dấu vân tay trình duyệt, thời gian đăng nhập, phương thức MFA, kết quả thất bại, token, session ID và lịch sử khôi phục. Nếu thu thập quá mức hoặc lưu không đúng cách, hệ thống có thể biến chức năng bảo vệ tài khoản thành nguồn rò rỉ dữ liệu.
+Login is often treated as a purely technical transaction: a user supplies an identifier and credential, the system verifies them, and a session is created. In reality, each step handles or generates sensitive data: email addresses, phone numbers, IP addresses, device identifiers, approximate locations, browser fingerprints, login timestamps, MFA methods, failure outcomes, tokens, session IDs, and recovery history. Over-collecting or mishandling this information turns an account-protection feature into a data-leakage source.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, privacy của login liên quan trực tiếp đến credential, password, MFA, passkey, certificate, token, session, identity proofing và account recovery. Mục tiêu là bảo đảm hệ thống xác minh đúng principal nhưng không thu thập thêm thông tin, không tiết lộ account state cho người không có quyền và không giữ dữ liệu xác thực lâu hơn nhu cầu hợp lệ.
+Within the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, login privacy directly ties into credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity proofing, and account recovery. The objective is ensuring the system accurately verifies principals without collecting superfluous data, revealing account state to unauthorized parties, or retaining authentication data longer than justified.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Xác định dữ liệu cá nhân và dữ liệu xác thực phát sinh trong login flow.
-- Áp dụng data minimization và purpose limitation.
-- Phân biệt secret, personal data, security telemetry và public identifier.
-- Thiết kế thông báo lỗi giảm account enumeration.
-- Bảo vệ password, OTP, passkey metadata, token và session khỏi log/analytics.
-- Đặt retention, access control và deletion policy cho login data.
-- Đánh giá rủi ro từ third-party SDK, analytics, crash reporting và support tooling.
-- Xử lý privacy trong MFA, device recognition, risk scoring và account recovery.
-- Thiết kế audit có ích mà không ghi credential hoặc dữ liệu dư thừa.
-- Kiểm thử privacy leakage trong response, URL, log, trace, backup và data export.
+- Identify personal data and authentication data generated during a login flow.
+- Apply data minimization and purpose limitation.
+- Distinguish secrets, personal data, security telemetry, and public identifiers.
+- Design error messages that mitigate account enumeration.
+- Protect passwords, OTPs, passkey metadata, tokens, and sessions from logs and analytics.
+- Define retention, access control, and deletion policies for login data.
+- Assess risks introduced by third-party SDKs, analytics, crash reporting, and support tooling.
+- Address privacy across MFA, device recognition, risk scoring, and account recovery.
+- Design useful audits without recording credentials or superfluous data.
+- Test for privacy leakage across responses, URLs, logs, traces, backups, and data exports.
 
-## 2. Login tạo ra những loại dữ liệu nào?
+## 2. What types of data does login generate?
 
-Một login flow có thể xử lý nhiều loại dữ liệu khác nhau. Không phải dữ liệu nào cũng nhạy cảm như nhau, nhưng cần xác định mục đích, nguồn, người nhận và thời hạn lưu cho từng loại.
+A login flow processes several distinct categories of data. Sensitivity varies, so purpose, source, recipients, and retention must be defined for each category.
 
-| Nhóm dữ liệu | Ví dụ | Rủi ro privacy |
+| Data category | Examples | Privacy risks |
 | --- | --- | --- |
-| Account identifier | Email, username, số điện thoại, customer ID | Có thể liên kết hoạt động với một người hoặc tiết lộ họ có tài khoản |
-| Authentication secret | Password, OTP, recovery code, client secret | Cho phép chiếm quyền nếu bị lộ |
-| Cryptographic material | Private key, signing key, token secret | Có thể giả mạo principal hoặc client |
-| Session/token | Session cookie, access token, refresh token, ID token | Có thể bị replay hoặc chiếm phiên |
-| Device data | Device ID, model, OS version, app instance ID | Theo dõi thiết bị hoặc liên kết hoạt động |
-| Network data | IP, ASN, proxy/VPN signal | Suy luận vị trí, tổ chức hoặc hành vi |
-| Behavioral data | Tần suất đăng nhập, thời gian, pattern nhập liệu | Có thể tạo hồ sơ hành vi |
-| Biometric data | Face/fingerprint template hoặc kết quả xác minh | Dữ liệu nhạy cảm, khó thay đổi nếu bị lộ |
-| Security events | Login success/failure, MFA challenge, recovery event | Có thể tiết lộ trạng thái tài khoản và thói quen |
-| Support/audit data | Ticket, admin action, correlation ID | Có thể chứa dữ liệu nhận diện hoặc lịch sử bảo mật |
+| Account identifier | Email, username, phone number, customer ID | Links activity to a person or reveals account ownership |
+| Authentication secret | Password, OTP, recovery code, client secret | Enables account takeover if exposed |
+| Cryptographic material | Private key, signing key, token secret | Enables impersonation of principals or clients |
+| Session/token | Session cookie, access token, refresh token, ID token | Enables replay or session hijacking |
+| Device data | Device ID, model, OS version, app instance ID | Enables device tracking or cross-activity linkage |
+| Network data | IP, ASN, proxy/VPN signals | Enables inference of location, organization, or behavior |
+| Behavioral data | Login frequency, timestamps, input patterns | Enables behavioral profiling |
+| Biometric data | Face/fingerprint template or verification outcome | Highly sensitive; difficult to revoke if leaked |
+| Security events | Login success/failure, MFA challenge, recovery event | Reveals account state and habits |
+| Support/audit data | Tickets, admin actions, correlation IDs | May expose identifying data or security history |
 
-### 2.1. Phân loại theo mức độ nhạy cảm
+### 2.1. Classifying by sensitivity level
 
-Một mô hình thực dụng:
-- **Credential secret:** password, OTP, recovery code, private key, refresh token. Không được log hoặc chia sẻ ngoài cơ chế bảo vệ được thiết kế.
-- **Session bearer material:** session cookie, access token hoặc token có thể dùng lại. Phải xử lý như credential.
-- **Personal identifiers:** email, phone, user ID có thể liên kết với một người. Chỉ dùng ở nơi cần thiết và hạn chế hiển thị.
-- **Security telemetry:** thời gian, kết quả, risk signal, IP hoặc device metadata. Cần giới hạn mục đích và retention.
-- **Aggregated metrics:** số lượng thất bại theo thời gian hoặc tỷ lệ MFA. Có thể giảm khả năng nhận diện nếu aggregation và ngưỡng đủ tốt.
-- **Public protocol metadata:** issuer, audience, algorithm hoặc key ID theo thiết kế. Dù không phải secret, vẫn có thể tiết lộ cấu trúc hệ thống.
+A practical classification:
+- **Credential secrets:** passwords, OTPs, recovery codes, private keys, refresh tokens. Never log or share outside designated protective controls.
+- **Session bearer material:** session cookies, access tokens, or reusable tokens. Treat identically to credentials.
+- **Personal identifiers:** emails, phone numbers, linkable user IDs. Use only where required and limit visibility.
+- **Security telemetry:** timestamps, outcomes, risk signals, IP or device metadata. Restrict purpose and retention.
+- **Aggregated metrics:** failure counts over time or MFA adoption rates. Can reduce identifiability with proper aggregation and thresholds.
+- **Public protocol metadata:** issuer, audience, algorithm, or key ID by design. Though non-secret, they can still reveal system architecture.
 
-Không gọi mọi thứ là “dữ liệu kỹ thuật” để bỏ qua privacy review. IP, device identifier và lịch sử đăng nhập có thể là dữ liệu cá nhân theo bối cảnh và luật áp dụng.
+Never dismiss items as "purely technical data" to skip privacy review. IP addresses, device identifiers, and login histories can qualify as personal data depending on context and applicable law.
 
-### 2.2. Data inventory và data flow
+### 2.2. Data inventory and data flows
 
-Với mỗi endpoint login, ghi rõ:
-- Dữ liệu đầu vào.
-- Nguồn dữ liệu.
-- Mục đích xử lý.
-- Thành phần nhận dữ liệu.
-- Dữ liệu lưu bền vững và dữ liệu chỉ tồn tại trong bộ nhớ.
-- Dữ liệu được gửi tới nhà cung cấp hoặc SDK nào.
-- Retention và quy trình xóa.
-- Vai trò/nhóm có quyền truy cập.
+For each login endpoint, document:
+- Input fields.
+- Data sources.
+- Processing purposes.
+- Receiving components.
+- Persisted data versus in-memory data.
+- Vendors or SDKs receiving the data.
+- Retention periods and deletion procedures.
+- Roles/teams authorized for access.
 
-Data flow giúp phát hiện trường hợp password đi qua analytics, email xuất hiện trong URL, token lọt vào crash report hoặc IP được lưu vô thời hạn dù không còn mục đích.
+Data flow mapping uncovers cases where passwords pass through analytics, emails appear in URLs, tokens land in crash reports, or IPs are stored indefinitely after their purpose ends.
 
-## 3. Data minimization và purpose limitation
+## 3. Data minimization and purpose limitation
 
-**Data minimization** yêu cầu chỉ thu thập dữ liệu cần thiết để đạt mục đích đã xác định. **Purpose limitation** yêu cầu sử dụng dữ liệu cho mục đích phù hợp, có thông báo và cơ sở xử lý thích hợp.
+**Data minimization** requires collecting only data needed for a specified purpose. **Purpose limitation** requires using data strictly for compatible, disclosed, and authorized purposes.
 
-Ví dụ:
-- Nếu email đủ để định danh account, không bắt buộc thu thêm ngày sinh chỉ để login.
-- Nếu cần phát hiện credential stuffing, có thể lưu counter và tín hiệu abuse với retention giới hạn thay vì lưu toàn bộ nội dung request.
-- Nếu cần nhận biết thiết bị đã đăng ký, dùng device credential reference hoặc key ID thay vì fingerprint phần cứng không cần thiết.
-- Nếu cần thống kê MFA adoption, dùng số liệu tổng hợp thay vì giữ danh sách chi tiết từng prompt lâu dài.
-- Nếu cần gửi cảnh báo đăng nhập, chỉ dùng địa chỉ liên hệ đã đăng ký và không chia sẻ lịch sử đăng nhập với analytics vendor.
+Examples:
+- If email suffices to identify an account, do not require date of birth just to log in.
+- To detect credential stuffing, store bounded-retention counters and abuse signals rather than entire request payloads.
+- To recognize registered devices, use a device credential reference or key ID instead of unneeded hardware fingerprinting.
+- To measure MFA adoption, use aggregated statistics rather than retaining detailed per-prompt logs long term.
+- To send sign-in alerts, use only verified contact channels and do not share login history with analytics vendors.
 
-### 3.1. Thu thập theo từng bước
+### 3.1. Progressive collection
 
-Không nên yêu cầu tất cả dữ liệu ngay ở màn hình đăng nhập. Thu thập khi có nhu cầu thực tế:
-- Login cơ bản cần identifier và credential hoặc authorization response.
-- Risk-based authentication có thể cần một số tín hiệu thiết bị/network, nhưng phải có purpose và retention.
-- Recovery có thể cần proofing bổ sung; chỉ yêu cầu khi recovery được kích hoạt.
-- Enrollment MFA cần thông tin authenticator phù hợp, không cần lưu dữ liệu sinh trắc học.
-- Audit cần actor, action, result và correlation reference, không cần raw credential.
+Do not demand every data point upfront on the login screen. Collect data only when genuinely needed:
+- Basic login needs an identifier and credential or authorization response.
+- Risk-based authentication may examine certain device/network signals, governed by clear purpose and retention.
+- Recovery may require additional proofing; request it only when recovery is invoked.
+- MFA enrollment needs authenticator parameters, never stored biometric templates.
+- Audits need actor, action, result, and correlation references, never raw credentials.
 
-Nếu một trường dữ liệu không ảnh hưởng đến authentication, security, support hoặc nghĩa vụ hợp lệ đã xác định, cân nhắc bỏ nó.
+If a data field has no bearing on authentication, security, support, or defined valid obligations, consider dropping it.
 
-### 3.2. Không tái sử dụng dữ liệu ngoài mục đích
+### 3.2. Do not repurpose data beyond its scope
 
-Dữ liệu thu thập để chống fraud không tự động được phép dùng để quảng cáo, phân tích hành vi hoặc profiling cho mục đích khác. Trước khi tái sử dụng, đánh giá mục đích, tính tương thích, thông báo, cơ sở xử lý và quyền của người dùng.
+Data collected for fraud defense is not automatically permitted for advertising, behavioral analytics, or unrelated profiling. Before reusing data, evaluate purpose compatibility, transparency notices, processing bases, and user rights.
 
-Không gắn login telemetry với marketing profile chỉ vì cả hai hệ thống cùng có customer ID.
+Never link login telemetry to marketing profiles solely because both systems share a customer ID.
 
-## 4. Identifier và account enumeration
+## 4. Identifiers and account enumeration
 
-Login endpoint có thể tiết lộ email hoặc username có tồn tại hay không. Attacker có thể gửi nhiều identifier rồi so sánh response, timing hoặc hành vi UI để xây dựng danh sách account.
+Login endpoints can expose whether an email or username exists. Attackers submit batches of identifiers and compare responses, timings, or UI behavior to harvest account lists.
 
-Ví dụ response không an toàn:
-- “Email này chưa được đăng ký.”
-- “Password của tài khoản tồn tại không đúng.”
-- “Tài khoản đã bị khóa do có quá nhiều lần thử.”
-- “Người dùng này đã bật MFA bằng số điện thoại kết thúc 1234.”
+Unsafe response examples:
+- "This email is not registered."
+- "Wrong password for this existing account."
+- "Account locked due to too many attempts."
+- "This user has MFA enabled on phone ending in 1234."
 
-Các thông báo này có thể giúp attacker xác nhận danh tính, trạng thái hoặc phương thức bảo vệ của account.
+These messages help attackers confirm account identities, states, and protective factors.
 
 ### 4.1. Response normalization
 
-Với login thất bại, dùng thông báo bên ngoài nhất quán, ví dụ: “Không thể đăng nhập bằng thông tin đã cung cấp.” Cùng một cấu trúc status/body cho identifier không tồn tại và credential sai, trừ khi có lý do UX và threat model đã đánh giá.
+For failed logins, use a consistent external message such as "Unable to sign in with the provided credentials." Keep status and body structures identical for non-existent identifiers and wrong credentials unless an evaluated UX and threat model dictates otherwise.
 
-Không tiết lộ:
-- Account có tồn tại hay không.
-- Account đang active, suspended hay pending.
-- Có bao nhiêu factor đã đăng ký.
-- Email/phone recovery đầy đủ.
-- Số lần thất bại chính xác hoặc ngưỡng lockout.
-- Provider đăng nhập nào đã được liên kết.
+Do not disclose:
+- Whether the account exists.
+- Whether the account is active, suspended, or pending.
+- How many factors are registered.
+- Full recovery emails/phone numbers.
+- Exact failure counts or lockout thresholds.
+- Which identity providers are linked.
 
-Thông tin chi tiết có thể được cung cấp sau khi người dùng chứng minh quyền kiểm soát account hoặc qua support workflow đã xác minh.
+Specific guidance can be shown once the user proves account control or through verified support workflows.
 
-### 4.2. Timing và side channel
+### 4.2. Timing and side channels
 
-Ngay cả khi message giống nhau, thời gian phản hồi có thể khác. Ví dụ:
-- Account không tồn tại bị từ chối ngay.
-- Account tồn tại thực hiện password hash verification tốn thời gian.
-- Account bị disabled đi qua nhánh code khác.
-- Account có MFA tạo thêm lookup hoặc network call.
+Even with identical messages, latency can differ. For instance:
+- Non-existent accounts reject immediately.
+- Existing accounts run expensive password hash verification.
+- Disabled accounts take an early-return branch.
+- MFA-enabled accounts trigger extra lookups or network calls.
 
-Có thể giảm khác biệt dễ khai thác bằng fake password verifier, response path tương đương và giới hạn request. Không cần làm mọi request có timing giống tuyệt đối, nhưng cần đánh giá side channel trong threat model.
+Exploitable differences can be reduced via fake/dummy password verifiers, comparable execution paths, and rate limits. Strict microsecond parity is unnecessary, but side channels must be evaluated in your threat model.
 
-Không dùng một fake verifier yếu hơn nhiều so với password hashing thật; mục tiêu là tránh khác biệt quá rõ mà không làm endpoint dễ bị CPU exhaustion.
+Never use a dummy verifier significantly weaker than real password hashing; aim to avoid obvious gaps without exposing the endpoint to CPU exhaustion.
 
-### 4.3. Recovery và registration cũng có enumeration risk
+### 4.3. Recovery and registration also carry enumeration risks
 
-Các endpoint sau cũng có thể tiết lộ account existence:
+These endpoints can also disclose account existence:
 - Forgot password.
 - Resend verification.
 - MFA recovery.
@@ -141,499 +141,499 @@ Các endpoint sau cũng có thể tiết lộ account existence:
 - Username availability.
 - SSO discovery.
 
-Dùng response chung, cooldown và gửi thông báo qua kênh đã đăng ký. Không gửi thông báo tới email do attacker vừa nhập nếu chưa xác minh quan hệ với account.
+Use generic responses, cooldowns, and notifications sent strictly to registered channels. Never send notifications to an attacker-supplied address without a verified relationship to the account.
 
-## 5. Bảo vệ password và credential input
+## 5. Protecting passwords and credential inputs
 
-Password là secret người dùng cung cấp. Hệ thống cần bảo vệ nó trong toàn bộ đường đi từ browser/app tới verifier.
+Passwords are user-supplied secrets that must be protected end-to-end from browser/app to verifier.
 
-Nguyên tắc:
-- Chỉ truyền qua TLS.
-- Không ghi password vào access log, application log, trace hoặc analytics.
-- Không đưa password vào URL, query string hoặc redirect parameter.
-- Không lưu plaintext hoặc mã hóa có thể giải ngược để xác minh.
-- Dùng password hashing chuyên dụng với salt riêng và cost phù hợp.
-- Giới hạn quyền đọc password verifier database.
-- Tránh gửi password sang third-party SDK.
-- Không hiển thị password trong crash report hoặc support bundle.
-- Không lưu password trong client persistent storage để tự điền ngoài cơ chế password manager của nền tảng.
+Principles:
+- Transmit exclusively over TLS.
+- Never log passwords in access logs, application logs, traces, or analytics.
+- Never place passwords in URLs, query strings, or redirect parameters.
+- Never store plaintext or reversibly encrypted passwords for verification.
+- Use dedicated password hashing with unique salts and appropriate cost parameters.
+- Restrict read access to the password verifier database.
+- Prevent passwords from reaching third-party SDKs.
+- Exclude passwords from crash reports and support bundles.
+- Never persist passwords in client storage for custom autofill outside platform password managers.
 
-### 5.1. Password hashing và privacy
+### 5.1. Password hashing and privacy
 
-Password verifier thường chứa salt và hash từ password, cùng tham số thuật toán. Hash không phải password plaintext, nhưng vẫn là dữ liệu bảo mật có giá trị cao vì attacker có thể thực hiện offline guessing nếu database bị lộ.
+Password verifiers typically contain a salt, a hash derived from the password, and algorithm parameters. Although hashes are not plaintext passwords, they remain high-value security assets because attackers can perform offline guessing if the database leaks.
 
-Dùng thuật toán password hashing phù hợp như Argon2id, scrypt, bcrypt hoặc PBKDF2 theo môi trường và chuẩn áp dụng. Chọn tham số đủ tốn kém, có benchmark và kế hoạch nâng cấp. Không dùng SHA-256 đơn lẻ làm password hash.
+Use appropriate password hashing algorithms such as Argon2id, scrypt, bcrypt, or PBKDF2 based on environment and standards. Choose sufficiently costly parameters backed by benchmarks and an upgrade plan. Never use unsalted or plain SHA-256 as a password hash.
 
-Salt không cần giữ bí mật nhưng phải duy nhất/ngẫu nhiên theo yêu cầu thuật toán. Pepper nếu dùng phải lưu riêng trong secret manager/HSM và có rotation/recovery plan.
+Salts are not secret, but must be unique/random per algorithm requirements. If using a pepper, store it separately in a secret manager or HSM with rotation and recovery plans.
 
-### 5.2. Không log request body login
+### 5.2. Never log login request bodies
 
-Một middleware ghi toàn bộ request body có thể vô tình lưu:
-- Password.
-- OTP.
-- Recovery code.
-- New password trong reset flow.
-- Client secret.
-- Assertion hoặc authorization code.
+Middleware that logs full request bodies can inadvertently capture:
+- Passwords.
+- OTPs.
+- Recovery codes.
+- New passwords during reset flows.
+- Client secrets.
+- Assertions or authorization codes.
 
-Đánh dấu field nhạy cảm và redact ở lớp logging/tracing trước khi serialize. Tốt hơn là allowlist field an toàn cần ghi thay vì denylist một vài tên field dễ bị bỏ sót.
+Mark sensitive fields and redact them in the logging/tracing layer before serialization. Maintaining an allowlist of safe fields to log is far safer than maintaining a denylist of field names that can easily miss new inputs.
 
-### 5.3. Password manager và autofill
+### 5.3. Password managers and autofill
 
-Ứng dụng nên hỗ trợ password manager và autofill của hệ điều hành/browser. Không ép người dùng copy password vào clipboard hoặc vô hiệu hóa paste. Clipboard có thể bị đọc bởi ứng dụng khác hoặc sync qua cloud tùy nền tảng; tránh tự động copy credential.
+Applications should support OS and browser password managers and autofill. Never force users to copy passwords via the clipboard or block pasting. Clipboards can be read by other apps or synced across devices; avoid copying credentials programmatically.
 
-Không ghi giá trị autofill vào analytics hoặc event tracking. Không dùng password field như một input thông thường được đo thời gian gõ hoặc ghi lại keystroke.
+Do not capture autofilled values into analytics or event tracking. Never instrument password fields as ordinary inputs that record keystrokes or typing timings.
 
-## 6. OTP, MFA và recovery code
+## 6. OTPs, MFA, and recovery codes
 
-OTP, TOTP, push approval và recovery code đều là dữ liệu xác thực nhạy cảm.
+OTPs, TOTP, push approvals, and recovery codes are all sensitive authentication data.
 
-Không log:
-- OTP gửi qua SMS/email.
-- TOTP code.
-- TOTP seed hoặc provisioning URI.
-- Push approval secret hoặc challenge material.
-- Recovery code.
-- Backup code set.
-- QR code enrollment có chứa secret.
+Never log:
+- OTPs sent via SMS or email.
+- TOTP codes.
+- TOTP seeds or provisioning URIs.
+- Push approval secrets or challenge material.
+- Recovery codes.
+- Backup code sets.
+- Enrollment QR codes containing secrets.
 
-Có thể ghi sự kiện như “MFA verification succeeded” cùng factor type và correlation ID nếu cần audit, nhưng không ghi giá trị mã.
+Audit logs may record events like "MFA verification succeeded" with factor type and correlation ID, but never the code values.
 
 ### 6.1. TOTP enrollment
 
-TOTP secret cần được hiển thị trong quá trình enrollment theo cách có kiểm soát. QR code chứa secret; ai chụp được QR có thể tạo mã trong tương lai. Không đưa QR vào screenshot support, crash report hoặc telemetry.
+TOTP secrets must be displayed during enrollment under strict controls. A QR code encodes the secret; anyone capturing it can generate future codes. Keep QR codes out of support screenshots, crash reports, and telemetry.
 
-Sau enrollment:
-- Lưu secret mã hóa và hạn chế quyền truy cập.
-- Không gửi secret tới analytics.
-- Cung cấp recovery codes một lần và chỉ hiển thị theo cách an toàn.
-- Thông báo khi factor được thêm/xóa.
-- Không cho phép support agent xem seed.
+Post-enrollment:
+- Store secrets encrypted with restricted access.
+- Never send secrets to analytics.
+- Issue one-time recovery codes and display them securely.
+- Alert users when factors are added or removed.
+- Never let support agents view TOTP seeds.
 
 ### 6.2. Push MFA privacy
 
-Push notification có thể tiết lộ người dùng đang đăng nhập, thời gian hoặc thiết bị. Nội dung notification trên lock screen nên tối thiểu, tránh hiển thị dữ liệu giao dịch hoặc thông tin cá nhân quá mức.
+Push notifications can reveal that a user is signing in, when, and on what device. Lock-screen notification content should stay minimal, avoiding excessive transaction or personal details.
 
-Audit cần phân biệt approve, deny, timeout và user-reported prompt. Không coi push delivered là proof người dùng đã chấp thuận.
+Audits must distinguish approve, deny, timeout, and user-reported prompts. Never treat push delivery as proof of user approval.
 
 ### 6.3. Recovery codes
 
-Recovery code là credential một lần. Chỉ hiển thị khi tạo/rotate, lưu verifier/hash phù hợp, consume atomically và không gửi lại qua support. Nếu người dùng mất bộ code, cần recovery flow xác minh danh tính theo policy.
+Recovery codes are single-use credentials. Display them only at generation/rotation, store proper verifiers/hashes, consume them atomically, and never resend them via support. If a user loses their code set, require an identity-verified recovery flow per policy.
 
-Không ghi recovery code vào clipboard hoặc log mặc định. Hướng dẫn người dùng lưu ở password manager hoặc nơi an toàn phù hợp.
+Avoid copying recovery codes into clipboards or default logs. Guide users to store them in a password manager or secure vault.
 
-## 7. Passkey và biometric privacy
+## 7. Passkey and biometric privacy
 
-Passkey/WebAuthn cho phép server xác minh chữ ký từ authenticator. Server thường lưu credential ID, public key, sign counter/metadata phù hợp và trạng thái credential; không cần lưu fingerprint hoặc face template.
+Passkeys/WebAuthn let servers verify signatures from authenticators. Servers typically store credential IDs, public keys, sign counters/metadata as needed, and credential state; servers never need fingerprint or face templates.
 
-Biometric matching trên thiết bị được OS/authenticator quản lý. App không nên:
-- Upload ảnh khuôn mặt hoặc vân tay để xác minh passkey.
-- Lưu template sinh trắc học.
-- Log kết quả sensor chi tiết.
-- Dùng biometric template như account identifier.
-- Chia sẻ biometric data với analytics vendor.
+On-device biometric matching is handled locally by the OS or authenticator. Apps must never:
+- Upload face or fingerprint images to verify passkeys.
+- Store biometric templates.
+- Log detailed sensor outcomes.
+- Use biometric templates as account identifiers.
+- Share biometric data with analytics vendors.
 
-### 7.1. Những metadata passkey có thể nhạy cảm
+### 7.1. Potentially sensitive passkey metadata
 
-Credential ID, authenticator type, AAGUID/attestation metadata, transports, backup eligibility/state và thời điểm đăng ký có thể tiết lộ loại thiết bị hoặc hệ sinh thái người dùng. Chỉ thu thập và giữ trường cần thiết cho security/compatibility.
+Credential IDs, authenticator types, AAGUID/attestation metadata, transports, backup eligibility/state, and registration timestamps can disclose device models or ecosystems. Collect and retain only fields needed for security and compatibility.
 
-Nếu không cần attestation để đáp ứng policy, cân nhắc không yêu cầu hoặc không lưu attestation data dư thừa. Attestation có thể tạo dấu vết thiết bị; cần đánh giá privacy và purpose trước khi dùng.
+If policy does not require attestation, consider omitting it or discarding unnecessary attestation payloads. Attestation can act as a device-tracking vector; evaluate privacy and purpose before enabling it.
 
-### 7.2. User verification không phải biometric disclosure
+### 7.2. User verification is not biometric disclosure
 
-WebAuthn user verification flag cho biết authenticator đã thực hiện user verification theo cơ chế hỗ trợ. Nó không tiết lộ dấu vân tay, khuôn mặt hay PIN cụ thể. Server không cần biết phương thức cục bộ nào đã được dùng nếu policy chỉ yêu cầu UV.
+The WebAuthn User Verification (UV) flag indicates that the authenticator verified the user locally using a supported mechanism. It does not expose specific fingerprints, faces, or PINs. Servers do not need to know which local method satisfied UV when policy merely requires UV.
 
-Không suy luận danh tính sinh trắc học từ cờ UV.
+Never infer biometric identity attributes from the UV flag.
 
-## 8. Token và session privacy
+## 8. Token and session privacy
 
-Access token, refresh token, ID token và session cookie là dữ liệu bảo mật. Token có thể chứa personal claims hoặc metadata về user, client, tenant, scope, authentication context và thời hạn.
+Access tokens, refresh tokens, ID tokens, and session cookies are security-sensitive artifacts. Tokens can contain personal claims or metadata about users, clients, tenants, scopes, authentication context, and expiration.
 
-Nguyên tắc:
-- Không log token thô hoặc Authorization header.
-- Không đưa token vào URL query hoặc fragment nếu flow không yêu cầu.
-- Không gửi token tới analytics, crash reporting hoặc support tool.
-- Dùng audience và scope tối thiểu.
-- Hạn chế claims cá nhân trong token.
-- Dùng opaque identifier thay email nếu API không cần email.
-- Đặt expiry và refresh policy phù hợp.
-- Bảo vệ token tại rest và in transit.
-- Thu hồi hoặc xử lý session khi có compromise.
+Principles:
+- Never log raw tokens or `Authorization` headers.
+- Keep tokens out of URL query strings or fragments unless explicitly required by a flow.
+- Never send tokens to analytics, crash reporting, or support tools.
+- Enforce minimal audiences and scopes.
+- Limit personal claims inside tokens.
+- Use opaque identifiers instead of emails if APIs do not need emails.
+- Set appropriate expiration and refresh policies.
+- Protect tokens at rest and in transit.
+- Revoke or invalidate sessions upon compromise.
 
-### 8.1. Token claims và data minimization
+### 8.1. Token claims and data minimization
 
-Không đưa toàn bộ hồ sơ user vào access token chỉ vì tiện cho microservice. Claims thường cần thiết gồm subject, issuer, audience, expiry, scope và một số context theo profile. Các dữ liệu như địa chỉ nhà, ngày sinh, số điện thoại hoặc thông tin nhân sự không nên được thêm nếu resource server không cần.
+Do not embed complete user profiles in access tokens merely for microservice convenience. Essential claims typically include subject, issuer, audience, expiry, scope, and profile-specific context. Data such as home address, date of birth, phone number, or HR records should be omitted if resource servers do not need them.
 
-JWT có thể được decode bởi bên sở hữu token nếu không được mã hóa. Chữ ký bảo vệ integrity, không che nội dung. Không đưa secret hoặc personal data không cần thiết vào JWT.
+Unencrypted JWTs can be decoded by anyone holding them. Signatures protect integrity, not confidentiality. Keep secrets and unnecessary personal data out of JWTs.
 
-### 8.2. Session identifier
+### 8.2. Session identifiers
 
-Session ID nên là giá trị ngẫu nhiên khó đoán, không mã hóa user ID hoặc email theo dạng có thể đọc. Server lưu mapping session-principal ở phía tin cậy. Khi session bị lộ, attacker có thể impersonate user, do đó cookie cần Secure/HttpOnly/SameSite và session lifecycle rõ.
+Session IDs should be unpredictable random values, never readable encodings of user IDs or emails. Servers store session-to-principal mappings on the trusted backend. Because a leaked session enables impersonation, cookies require `Secure`, `HttpOnly`, `SameSite`, and an explicit lifecycle.
 
-Không ghi session ID đầy đủ vào log. Nếu cần correlation, dùng keyed hash hoặc reference không thể dùng như bearer credential.
+Never log full session IDs. For correlation, use a keyed hash or non-bearer reference.
 
-## 9. Device recognition và fingerprinting
+## 9. Device recognition and fingerprinting
 
-Hệ thống có thể dùng device recognition để phát hiện login bất thường hoặc giảm friction. Nhưng fingerprinting có thể tạo khả năng theo dõi người dùng qua thời gian và dịch vụ.
+Systems may use device recognition to spot anomalous logins or reduce friction. However, fingerprinting enables tracking users across time and services.
 
-Các tín hiệu có thể gồm:
-- Device model và OS version.
+Signals may include:
+- Device model and OS version.
 - App instance ID.
-- Browser version và user-agent.
+- Browser version and user-agent.
 - IP/ASN.
-- Cookie hoặc device-bound key.
+- Cookies or device-bound keys.
 - Locale/timezone.
-- Sensor hoặc hardware characteristics.
+- Sensor or hardware characteristics.
 
-Không phải tín hiệu nào cũng cần thu thập. Browser fingerprint có thể thay đổi, bị giả mạo và không phải identity proof. Không dùng fingerprint như một yếu tố xác thực duy nhất.
+Not every signal needs collection. Browser fingerprints drift, can be spoofed, and are not identity proofs. Never rely on fingerprints as a sole authentication factor.
 
-### 9.1. Ưu tiên device-bound credential
+### 9.1. Prefer device-bound credentials
 
-Nếu cần nhận biết thiết bị đã đăng ký, cân nhắc key pair hoặc credential do nền tảng bảo vệ thay vì thu thập nhiều thuộc tính fingerprint. Server có thể nhận proof-of-possession từ key đã đăng ký mà không cần tạo profile phần cứng chi tiết.
+When recognizing registered devices is required, prefer platform-protected key pairs or credentials over broad hardware fingerprinting. Servers verify proof-of-possession from the registered key without building detailed hardware profiles.
 
-Device key cũng có lifecycle: enrollment, rotation, revoke và recovery. Public key không phải secret nhưng mapping tới user/device vẫn là dữ liệu cần kiểm soát.
+Device keys also carry lifecycles: enrollment, rotation, revocation, and recovery. Public keys are not secret, yet mappings to users/devices still require access control.
 
-### 9.2. IP và vị trí ước lượng
+### 9.2. IP addresses and approximate location
 
-IP có thể hỗ trợ phát hiện abuse nhưng không phải vị trí chính xác hay bằng chứng danh tính. VPN, NAT, mobile carrier và corporate proxy có thể làm sai lệch suy luận. Tránh hiển thị cảnh báo “đăng nhập từ thành phố X” như một sự thật chắc chắn nếu dữ liệu chỉ là geolocation ước lượng.
+IPs assist abuse detection, yet neither prove exact physical location nor establish identity. VPNs, NATs, mobile carriers, and corporate proxies skew geolocation. Avoid asserting "Signed in from City X" as guaranteed fact when relying on approximate IP geolocation.
 
-Chỉ lưu IP đầy đủ khi có mục đích security hợp lệ và retention phù hợp. Có thể dùng prefix, keyed hash hoặc aggregate khi không cần địa chỉ đầy đủ. Cân nhắc rằng hashing IP không tự động biến nó thành dữ liệu không thể nhận diện.
+Store full IP addresses only with a valid security purpose and bounded retention. Use prefixes, keyed hashes, or aggregates when full addresses are unneeded. Keep in mind that hashing an IP does not automatically render it non-identifiable.
 
-## 10. Risk scoring và behavioral analytics
+## 10. Risk scoring and behavioral analytics
 
-Risk engine có thể phân tích:
-- Số lần thất bại.
-- Tốc độ thử identifier.
+Risk engines may analyze:
+- Failure counts.
+- Identifier probing velocity.
 - Device familiarity.
 - IP/ASN reputation.
-- Thời gian và pattern login.
-- Thay đổi credential gần đây.
-- Recovery event.
-- Token/session anomaly.
+- Login timing and patterns.
+- Recent credential changes.
+- Recovery events.
+- Token/session anomalies.
 
-Những tín hiệu này có thể cải thiện bảo mật nhưng cũng tạo hồ sơ hành vi. Policy cần xác định:
-- Mục đích security cụ thể.
-- Tín hiệu nào thực sự cần.
-- Dữ liệu nào được lưu và trong bao lâu.
-- Ai có thể xem risk score.
-- Có dùng automated decision ảnh hưởng đáng kể tới người dùng không.
-- Cách xử lý false positive và khiếu nại.
-- Cách xóa hoặc giảm dữ liệu sau khi hết mục đích.
+While these signals strengthen security, they also build behavioral profiles. Policy must specify:
+- Exact security purposes.
+- Which signals are genuinely required.
+- Which data is stored and for how long.
+- Who can view risk scores.
+- Whether automated decisions significantly affect users.
+- How false positives and appeals are handled.
+- How data is deleted or minimized once its purpose ends.
 
-Không dùng risk score làm lý do duy nhất để đưa ra quyết định tác động lớn mà không có kiểm soát, giải thích và cơ chế review phù hợp.
+Never rely on an opaque risk score alone for high-impact actions without proper controls, explainability, and review mechanisms.
 
-### 10.1. Không tạo fingerprint không giới hạn
+### 10.1. Avoid unbounded fingerprinting
 
-Kết hợp nhiều tín hiệu nhỏ có thể tạo fingerprint rất riêng. Không thêm canvas, font, sensor hoặc hardware signal chỉ vì có thể thu thập. Mỗi tín hiệu cần có purpose, necessity, retention và privacy review.
+Combining many minor signals can create a uniquely identifying fingerprint. Never collect canvas, font, sensor, or hardware signals just because they are accessible. Every signal requires a defined purpose, necessity check, retention limit, and privacy review.
 
-### 10.2. False positive và fairness
+### 10.2. False positives and fairness
 
-Người dùng đi du lịch, đổi thiết bị, dùng mạng di động hoặc công cụ hỗ trợ có thể bị đánh giá rủi ro cao. Hệ thống nên cung cấp phương thức step-up/recovery công bằng, tránh khóa account tự động chỉ vì một tín hiệu network/device.
+Users traveling, switching devices, using mobile networks, or using assistive technologies may trigger elevated risk scores. Provide fair step-up and recovery paths, and avoid auto-locking accounts solely on a single network or device signal.
 
-Theo dõi tỷ lệ challenge/deny theo nhóm thiết bị, khu vực hoặc điều kiện mạng để phát hiện tác động bất cân xứng, đồng thời giới hạn việc suy luận thuộc tính nhạy cảm.
+Monitor challenge/denial rates across device cohorts, regions, and network conditions to spot disparate impacts while limiting inference of sensitive attributes.
 
-## 11. Error message và privacy
+## 11. Error messages and privacy
 
-Error message là một phần của privacy boundary. Nó có thể tiết lộ account existence, credential state, MFA enrollment hoặc recovery contact.
+Error messages are part of the privacy boundary. They can disclose account existence, credential state, MFA enrollment, or recovery contacts.
 
-Ví dụ thông báo an toàn hơn:
-- Login: “Không thể đăng nhập bằng thông tin đã cung cấp.”
-- Password reset: “Nếu thông tin phù hợp với một tài khoản, hướng dẫn sẽ được gửi qua kênh đã đăng ký.”
-- MFA: “Không thể hoàn tất xác minh. Hãy thử lại hoặc dùng phương thức khôi phục được cung cấp.”
-- Account recovery: “Yêu cầu đã được tiếp nhận. Chúng tôi sẽ hướng dẫn qua kênh phù hợp nếu có thể xác minh.”
+Safer message examples:
+- Login: "Unable to sign in with the provided credentials."
+- Password reset: "If the information matches an account, instructions will be sent to the registered channel."
+- MFA: "Unable to complete verification. Please try again or use an available recovery method."
+- Account recovery: "Request received. We will send guidance via an appropriate channel if verification succeeds."
 
-Thông báo phải trung thực, không hứa gửi khi hệ thống không thực hiện. Nội dung ngoài không nên phân biệt account không tồn tại với account tồn tại nhưng bị từ chối.
+Messages must remain truthful and never claim an alert was sent when none was dispatched. External wording should not distinguish non-existent accounts from existing rejected accounts.
 
-### 11.1. Support channel
+### 11.1. Support channels
 
-Support agent có thể cần thông tin để hỗ trợ login, nhưng không nên xem password, OTP, private key hoặc token. Quy trình support cần:
-- Xác minh người yêu cầu qua kênh phù hợp.
-- Không hỏi người dùng đọc OTP/password cho agent.
-- Không gửi credential qua email/chat.
-- Dùng công cụ reset/revoke có audit.
-- Hạn chế dữ liệu account hiển thị theo role.
-- Ghi nhận admin action và reason.
-- Có quy trình xử lý yêu cầu khẩn cấp và escalation.
+Support agents may need context to assist with sign-in issues, yet should never view passwords, OTPs, private keys, or tokens. Support workflows must:
+- Verify the requester through an appropriate channel.
+- Never ask users to read OTPs or passwords to agents.
+- Never transmit credentials over email or chat.
+- Use audited reset/revocation tools.
+- Restrict displayed account data by role.
+- Log admin actions and reasons.
+- Maintain emergency escalation workflows.
 
-Không dùng câu hỏi bảo mật có câu trả lời dễ đoán hoặc dễ tìm trên mạng làm bằng chứng recovery.
+Never use easily guessed or publicly searchable security questions as recovery proof.
 
-## 12. Logging và telemetry privacy
+## 12. Logging and telemetry privacy
 
-Log rất cần để phát hiện credential stuffing, brute force, token misuse và account takeover. Nhưng log cũng là nơi dễ làm lộ credential và personal data.
+Logs are essential for spotting credential stuffing, brute force, token misuse, and account takeover, yet are frequent leak points for credentials and personal data.
 
-### 12.1. Những gì không được log
+### 12.1. What must never be logged
 
-Không log:
-- Password hoặc password confirmation.
-- OTP/TOTP code và seed.
-- Recovery code.
-- Session cookie.
-- Authorization header hoặc bearer token thô.
-- Refresh token và ID token thô.
-- Client secret, HMAC secret, private key.
-- Full WebAuthn assertion nếu chứa dữ liệu không cần thiết.
-- QR enrollment secret.
-- Raw biometric image/template.
-- Full reset/activation link chứa token.
-- Request body nhạy cảm không được redact.
+Never log:
+- Passwords or password confirmations.
+- OTP/TOTP codes and seeds.
+- Recovery codes.
+- Session cookies.
+- `Authorization` headers or raw bearer tokens.
+- Raw refresh tokens and ID tokens.
+- Client secrets, HMAC secrets, or private keys.
+- Full WebAuthn assertions containing unneeded data.
+- QR enrollment secrets.
+- Raw biometric images or templates.
+- Full reset/activation links containing tokens.
+- Unredacted sensitive request bodies.
 
-### 12.2. Những gì có thể log có kiểm soát
+### 12.2. What may be logged under controls
 
-Có thể ghi:
+You may log:
 - Event type: login success/failure, MFA challenge, recovery requested.
 - Timestamp.
-- Principal reference đã pseudonymize.
+- Pseudonymized principal reference.
 - Client/service reference.
 - Authentication method category.
-- Result/reason code tổng quát.
+- Coarse result/reason code.
 - Correlation ID.
 - Risk decision category.
-- Source network signal đã giảm nhạy cảm.
-- Token ID hoặc session reference không thể dùng làm credential.
+- Desensitized source network signals.
+- Non-bearer token IDs or session references.
 
-Không ghi thêm identifier raw nếu correlation ID hoặc keyed reference đã đủ. Nếu cần email để support, lưu ở hệ thống có quyền riêng và retention rõ thay vì copy vào mọi log pipeline.
+Avoid logging extra raw identifiers when correlation IDs or keyed references suffice. If support needs emails, store them in a dedicated, access-controlled system with clear retention rather than duplicating them across every log pipeline.
 
-### 12.3. Redaction tại nguồn
+### 12.3. Redaction at the source
 
-Redact trước khi dữ liệu rời process hoặc trước khi middleware serialize. Redact ở dashboard cuối pipeline là quá muộn nếu raw event đã được gửi tới log vendor, queue hoặc archive.
+Redact before data leaves the process or before middleware serializes events. Redacting at a downstream dashboard is too late once raw events have flowed to log vendors, queues, or archives.
 
-Dùng allowlist field an toàn. Test log output bằng các giá trị canary giả lập password, OTP và token để xác nhận không có secret lọt qua.
+Use safe field allowlists. Test log outputs with synthetic canary passwords, OTPs, and tokens to verify zero secret leakage.
 
-## 13. Third-party SDK và data sharing
+## 13. Third-party SDKs and data sharing
 
-Login screen có thể chứa analytics SDK, crash reporting, advertising SDK, session replay hoặc customer support widget. Những thành phần này có thể quan sát input, URL, DOM, network metadata hoặc screen recording.
+Login screens often include analytics SDKs, crash reporters, advertising SDKs, session replay tools, or support widgets. These components can observe inputs, URLs, DOM state, network metadata, or screen recordings.
 
-Rủi ro:
-- SDK ghi password field hoặc OTP.
-- Session replay chụp màn hình chứa email/phone.
-- Crash report chứa token trong exception hoặc memory snapshot.
-- Analytics nhận URL có reset token.
-- Third-party script đọc CSRF token hoặc form value.
-- Vendor nhận IP/device identifier ngoài mục đích cần thiết.
-- SDK cập nhật thay đổi hành vi sau khi tích hợp.
+Risks:
+- SDKs capture password or OTP fields.
+- Session replay records screens displaying emails or phone numbers.
+- Crash reports include tokens inside exceptions or memory snapshots.
+- Analytics receive URLs containing reset tokens.
+- Third-party scripts read CSRF tokens or form values.
+- Vendors receive IP/device identifiers beyond necessary purposes.
+- SDK updates alter collection behavior post-integration.
 
-Biện pháp:
-- Không chạy session replay trên login, recovery hoặc MFA screen nếu không thể mask đáng tin cậy.
-- Mask input nhạy cảm ở cả DOM và network capture.
-- Tắt auto-capture cho authentication route.
-- Không đưa credential vào event property.
-- Hạn chế script bên thứ ba và dùng CSP/SRI khi phù hợp.
-- Review vendor, subprocessor, retention và data transfer.
-- Quản lý SDK version và quyền truy cập.
-- Kiểm thử bằng network inspection và synthetic secrets.
-- Dùng privacy notice/consent theo yêu cầu pháp lý và mục đích.
+Mitigations:
+- Disable session replay on login, recovery, and MFA screens unless masking is thoroughly reliable.
+- Mask sensitive inputs across both DOM and network capture.
+- Disable auto-capture on authentication routes.
+- Never attach credentials to event properties.
+- Minimize third-party scripts and enforce CSP/SRI where appropriate.
+- Review vendors, subprocessors, retention, and data transfers.
+- Pin SDK versions and restrict permissions.
+- Test using network inspection and synthetic secrets.
+- Provide privacy notices and obtain consent per legal requirements and purpose.
 
-Không cho rằng SDK “chỉ thu analytics” nên không cần review. Bất kỳ code chạy trong login origin hoặc process đều có thể tiếp cận dữ liệu theo quyền của nó.
+Never assume an SDK "only collects analytics" and needs no review. Any code executing in the login origin or process can access data matching its privileges.
 
-## 14. Retention, deletion và data lifecycle
+## 14. Retention, deletion, and data lifecycle
 
-Dữ liệu login nên có thời hạn lưu theo mục đích. Không giữ toàn bộ login event vô hạn chỉ vì storage rẻ.
+Login data should carry purpose-bound retention. Never retain all login events forever merely because storage is inexpensive.
 
-Một ma trận retention cần chỉ rõ:
-- Loại dữ liệu.
-- Mục đích.
-- Cơ sở lưu giữ.
+A retention matrix should specify:
+- Data category.
+- Purpose.
+- Retention basis.
 - Retention period.
 - Owner.
-- Cách xóa/ẩn danh hóa.
-- Backup/archive behavior.
-- Legal hold hoặc incident exception nếu có.
+- Deletion/anonymization method.
+- Backup/archive handling.
+- Any legal holds or incident exceptions.
 
-| Dữ liệu | Mục đích có thể có | Cách quản lý |
+| Data | Possible purpose | Management approach |
 | --- | --- | --- |
-| Password verifier | Xác minh password | Giữ khi credential active; xóa/thay khi credential được đổi hoặc account bị xóa theo policy |
-| Active session | Duy trì phiên | Expiry, revoke và cleanup |
-| Access/refresh token | Truy cập API/lấy token mới | TTL, revoke, rotation và xóa theo lifecycle |
-| Login audit event | Security investigation | Retention theo risk/legal policy, access giới hạn |
-| IP/device signal | Abuse detection | Retention ngắn nhất đáp ứng mục đích; aggregate khi có thể |
-| Recovery request | Xử lý account recovery | Xóa hoặc giảm định danh sau khi hoàn tất và hết thời gian cần thiết |
-| Biometric template | OS quản lý local | Không lưu trong backend ứng dụng |
-| Support ticket | Hỗ trợ người dùng | Retention theo support/legal purpose, redact secret |
+| Password verifier | Verify password | Retain while credential is active; replace/delete on credential change or account deletion per policy |
+| Active session | Maintain session | Expiry, revocation, and cleanup |
+| Access/refresh token | API access / token refresh | TTL, revocation, rotation, and lifecycle deletion |
+| Login audit event | Security investigation | Retention per risk/legal policy with restricted access |
+| IP/device signal | Abuse detection | Shortest retention fulfilling purpose; aggregate when possible |
+| Recovery request | Process account recovery | Delete or de-identify after completion and needed window |
+| Biometric template | Managed locally by OS | Never store on application backend |
+| Support ticket | User support | Retention per support/legal purpose; redact secrets |
 
-### 14.1. Xóa không chỉ là DELETE một row
+### 14.1. Deletion is more than DELETE on one row
 
-Dữ liệu có thể tồn tại trong:
-- Primary database.
-- Read replica.
-- Search index.
-- Data warehouse.
-- Log aggregation.
-- Queue/dead-letter queue.
-- Backup.
-- Crash report vendor.
-- Support ticket.
-- Analytics export.
+Data can persist across:
+- Primary databases.
+- Read replicas.
+- Search indexes.
+- Data warehouses.
+- Log aggregators.
+- Queues and dead-letter queues.
+- Backups.
+- Crash-reporting vendors.
+- Support tickets.
+- Analytics exports.
 
-Cần có deletion workflow và retention policy cho từng nơi. Với backup bất biến, có thể không xóa từng record ngay; cần bảo đảm dữ liệu không được phục hồi vào hệ thống hoạt động sau khi đã xử lý deletion và hết thời hạn backup.
+Maintain deletion workflows and retention policies for every store. For immutable backups where per-record deletion is impractical, ensure deleted records are not restored into production systems and that backups expire on schedule.
 
-### 14.2. Pseudonymization và anonymization
+### 14.2. Pseudonymization and anonymization
 
-Pseudonymization thay identifier trực tiếp bằng mã/reference; vẫn có thể liên kết lại nếu giữ mapping hoặc key. Anonymization cần giảm khả năng nhận diện thực tế, không chỉ hash email.
+Pseudonymization swaps direct identifiers for codes/references; data remains re-linkable while mappings or keys exist. Anonymization requires genuinely minimizing re-identification risk—not merely hashing an email.
 
-Ví dụ, hash email không salt có thể bị dò từ danh sách email phổ biến. Keyed HMAC với key được bảo vệ có thể tạo reference ổn định cho correlation mà khó đảo ngược hơn, nhưng vẫn cần xem như pseudonymous data nếu tổ chức còn khả năng liên kết.
+For example, unsalted email hashes can be reversed against common email lists. A keyed HMAC with a protected secret key yields a stable correlation reference that is harder to reverse, yet still counts as pseudonymous data as long as the organization can re-link it.
 
-Aggregation cần ngưỡng đủ lớn để tránh lộ một cá nhân trong nhóm quá nhỏ. Không công bố metric “một nhân viên vừa login thất bại” theo dimension quá chi tiết.
+Aggregations require sufficiently large thresholds to prevent singling out individuals in small cohorts. Never publish granular metrics like "one employee failed login" across overly narrow dimensions.
 
-## 15. Access control và separation of duties
+## 15. Access control and separation of duties
 
-Không phải mọi người vận hành đều cần xem mọi login data. Phân quyền theo nhiệm vụ:
-- Authentication service đọc verifier cần thiết.
-- Security operations xem event đã giảm nhạy cảm.
-- Support xem trạng thái account ở mức tối thiểu.
-- Data analyst chỉ nhận aggregate hoặc pseudonymous dataset.
-- Platform admin quản lý hạ tầng nhưng không mặc định đọc secret.
-- Privacy/legal team xử lý yêu cầu dữ liệu theo quy trình được phê duyệt.
+Not all operators need access to all login data. Scope permissions by duty:
+- Authentication services read required verifiers.
+- Security operations view desensitized events.
+- Support views minimal account state.
+- Data analysts receive only aggregated or pseudonymous datasets.
+- Platform admins manage infrastructure without default access to secrets.
+- Privacy/legal teams handle data requests under approved workflows.
 
-Tách quyền:
-- Quản trị policy.
-- Truy cập secret.
-- Truy cập log.
-- Thay đổi account state.
-- Export dữ liệu.
-- Xem support ticket.
+Separate privileges across:
+- Policy administration.
+- Secret access.
+- Log access.
+- Account state changes.
+- Data exports.
+- Support ticket access.
 
-Admin action cần audit, reason và approval cho hành động có tác động lớn. Không cho support agent lấy OTP hoặc reset MFA mà không có quy trình xác minh độc lập.
+High-impact admin actions require auditing, justification, and approvals. Never permit support agents to retrieve OTPs or reset MFA without independent verification.
 
 ### 15.1. Break-glass access
 
-Quyền khẩn cấp có thể cần trong incident, nhưng phải:
-- Có lý do và thời hạn.
-- Được phê duyệt hoặc ghi nhận theo emergency process.
-- Giới hạn phạm vi dữ liệu.
-- Ghi audit bất biến phù hợp.
-- Review sau sự kiện.
-- Thu hồi ngay khi hết nhu cầu.
+Emergency access may be required during incidents, but must include:
+- A documented reason and expiration window.
+- Approval or recording per emergency process.
+- Narrow data scope.
+- Immutable auditing.
+- Post-incident review.
+- Immediate revocation once no longer needed.
 
-Không dùng break-glass như quyền truy cập thường xuyên.
+Never treat break-glass privileges as routine access.
 
-## 16. Privacy trong account recovery
+## 16. Privacy in account recovery
 
-Recovery thường yêu cầu thêm dữ liệu để chứng minh người yêu cầu có quyền kiểm soát account. Đây là nơi dễ thu thập quá mức hoặc vô tình tiết lộ thông tin.
+Recovery often requests extra data to verify account ownership, making it prone to over-collection or accidental disclosure.
 
-Nguyên tắc:
-- Chỉ hỏi thông tin cần thiết cho proofing cụ thể.
-- Không yêu cầu password cũ nếu đã có phương thức an toàn hơn và policy không cần.
-- Không hỏi OTP qua support chat.
-- Không tiết lộ email/phone recovery đầy đủ.
-- Dùng masked destination khi hiển thị.
-- Gửi thông báo qua kênh đã xác minh.
-- Hạn chế lưu ảnh giấy tờ hoặc video nếu không cần.
-- Nếu cần identity document, đặt retention, access và deletion policy riêng.
-- Ghi audit về người thực hiện và quyết định.
-- Cho phép người dùng biết cách khôi phục và khi nào dữ liệu bị xóa theo chính sách.
+Principles:
+- Ask only for information required for the specific proofing step.
+- Do not ask for old passwords when safer alternatives exist and policy does not require them.
+- Never ask for OTPs over support chat.
+- Never disclose full recovery emails or phone numbers.
+- Use masked destinations when displaying hints.
+- Send alerts to previously verified channels.
+- Avoid storing document photos or videos unnecessarily.
+- Where identity documents are required, enforce dedicated retention, access, and deletion policies.
+- Audit actors and decisions.
+- Inform users how recovery works and when proofing data is deleted per policy.
 
 ### 16.1. Recovery request enumeration
 
-Response cho email không tồn tại và email có account nên tương tự. Có thể trả “Nếu có tài khoản phù hợp, hướng dẫn sẽ được gửi qua kênh đã đăng ký.” Không xác nhận email hoặc phone nào đang gắn với account.
+Responses for non-existent and existing emails must be indistinguishable. Return "If a matching account exists, instructions will be sent to the registered channel" without confirming which email or phone is bound to the account.
 
 ### 16.2. Support-assisted recovery
 
-Support không nên yêu cầu người dùng cung cấp secret. Dùng workflow xác minh độc lập, approval, delay hoặc notification theo risk. Ghi lại action nhưng tránh lưu bản sao giấy tờ hoặc credential trong ticket nếu hệ thống proofing chuyên dụng đã quản lý.
+Support must never request secrets from users. Enforce independent proofing workflows, approvals, delays, or notifications scaled to risk. Log actions while keeping document copies and credentials out of tickets when a dedicated proofing system manages them.
 
-## 17. Privacy trong SSO và federation
+## 17. Privacy in SSO and federation
 
-SSO có thể chia sẻ identity attributes giữa identity provider (IdP), relying party (RP) và service provider. Cần giới hạn attribute release theo nhu cầu của ứng dụng.
+SSO exchanges identity attributes among identity providers (IdPs), relying parties (RPs), and service providers. Limit attribute release strictly to application requirements.
 
-Ví dụ:
-- Ứng dụng chỉ cần subject identifier ổn định, không cần email.
-- Partner cần biết user thuộc tổ chức, không cần toàn bộ profile.
-- API cần role/scope, không cần ngày sinh hoặc địa chỉ.
-- Pairwise pseudonymous identifier có thể giảm khả năng liên kết người dùng giữa nhiều RP.
+Examples:
+- An app needing only a stable subject identifier does not need email.
+- A partner needing only org membership does not need a full user profile.
+- An API needing roles/scopes does not need date of birth or home address.
+- Pairwise pseudonymous identifiers reduce cross-RP user tracking.
 
-### 17.1. Pairwise subject
+### 17.1. Pairwise subjects
 
-Một IdP có thể phát subject identifier khác nhau cho từng relying party hoặc sector. Điều này hạn chế các dịch vụ liên kết hoạt động của cùng một người bằng một identifier toàn cục.
+An IdP can issue distinct subject identifiers per relying party or sector, preventing services from correlating one user's activity via a shared global identifier.
 
-Nếu ứng dụng cần account linking, phải có quy trình rõ ràng và không tự động liên kết chỉ vì email giống nhau. Email có thể thay đổi hoặc được tái cấp; liên kết cần proof và consent phù hợp.
+If an application needs account linking, implement an explicit workflow and never auto-link accounts merely because emails match. Emails can change or be recycled; linking requires proper proof and consent.
 
 ### 17.2. Attribute minimization
 
-Chỉ yêu cầu claim/attribute cần cho chức năng:
-- subject.
-- tenant/organization membership nếu cần.
-- email verified nếu cần gửi thông báo.
-- role/scope nếu authorization cần.
-- authentication context nếu policy cần.
+Request only claims/attributes required for functionality:
+- Subject.
+- Tenant/organization membership if needed.
+- Verified email if notifications must be sent.
+- Role/scope if authorization requires them.
+- Authentication context if policy requires it.
 
-Không yêu cầu profile đầy đủ từ IdP chỉ vì metadata hỗ trợ.
+Never request a full profile from the IdP merely because metadata lists it as supported.
 
-## 18. Privacy trong device binding và certificate authentication
+## 18. Privacy in device binding and certificate authentication
 
-Device-bound key, client certificate và workload identity giúp xác thực mà không cần password, nhưng metadata vẫn có thể liên kết với người hoặc thiết bị.
+Device-bound keys, client certificates, and workload identities authenticate without passwords, yet their metadata can still identify people or devices.
 
-Cần:
-- Lưu public key/certificate reference thay private key.
-- Không thu thập hardware serial nếu không cần.
-- Giới hạn certificate subject/SAN metadata trong log.
-- Có rotation và revoke.
-- Xóa device association khi account unlink/retire theo policy.
-- Không dùng device identifier để theo dõi ngoài mục đích security.
-- Kiểm soát attestation metadata và vendor-specific identifier.
+Requirements:
+- Store public keys/certificate references rather than private keys.
+- Avoid collecting hardware serial numbers unless needed.
+- Limit certificate subject/SAN metadata in logs.
+- Support rotation and revocation.
+- Remove device associations when accounts unlink or retire per policy.
+- Never use device identifiers for tracking outside security purposes.
+- Control attestation metadata and vendor-specific identifiers.
 
-Certificate serial hoặc public key fingerprint có thể được dùng làm correlation ID, nhưng mapping tới user/device vẫn cần quyền truy cập và retention.
+Certificate serials or public key fingerprints can serve as correlation IDs, though mappings to users/devices still require access controls and retention bounds.
 
-## 19. Error handling và privacy by design
+## 19. Error handling and privacy by design
 
-Error response cần cân bằng giữa usability và privacy. Người dùng cần biết cách tiếp tục; attacker không cần biết chi tiết account hoặc policy.
+Error responses must balance usability and privacy. Users need to know how to proceed; attackers must not learn account or policy internals.
 
-| Tình huống | Thông báo bên ngoài có thể dùng | Thông tin nội bộ |
+| Scenario | Safe external message | Internal record |
 | --- | --- | --- |
-| Identifier không tồn tại/password sai | Không thể đăng nhập bằng thông tin đã cung cấp | Unknown principal / password mismatch |
-| Recovery request | Nếu có tài khoản phù hợp, hướng dẫn sẽ được gửi | Account lookup và delivery status |
-| MFA thất bại | Không thể hoàn tất xác minh | Factor failure reason |
-| Account bị risk hold | Không thể hoàn tất đăng nhập ngay lúc này | Risk rule và investigation reference |
-| Token invalid | Yêu cầu xác thực lại | Signature/issuer/audience/expiry reason |
-| Session hết hạn | Phiên đã hết hạn, vui lòng đăng nhập lại | Session expiry event |
+| Non-existent identifier / wrong password | Unable to sign in with the provided credentials | Unknown principal / password mismatch |
+| Recovery request | If a matching account exists, instructions will be sent | Account lookup and delivery status |
+| MFA failure | Unable to complete verification | Factor failure reason |
+| Account on risk hold | Unable to complete sign-in right now | Risk rule and investigation reference |
+| Invalid token | Re-authentication required | Signature/issuer/audience/expiry reason |
+| Expired session | Session expired; please sign in again | Session expiry event |
 
-Không trả stack trace, database key, user status, factor enrollment hoặc chi tiết risk score. Internal reason code cần đủ để điều tra nhưng không đưa ra client.
+Never return stack traces, database keys, user statuses, factor enrollment lists, or risk score details. Internal reason codes must support investigation without reaching clients.
 
 ### 19.1. Error timing
 
-Nếu account tồn tại và password sai thì server có thể chạy password hash; account không tồn tại có thể dùng fake hash để giảm timing oracle. Rate limit trước bước tốn CPU để chống DoS. Không tạo phản hồi khác nhau về kích thước hoặc header một cách không cần thiết.
+If an existing account with a wrong password executes password hashing, non-existent accounts can execute a dummy hash to reduce timing oracles. Enforce rate limits prior to CPU-intensive steps to prevent DoS. Avoid differing response sizes or headers unnecessarily.
 
-### 19.2. Accessibility và privacy
+### 19.2. Accessibility and privacy
 
-Challenge bảo mật cần có phương án tiếp cận cho người dùng khuyết tật. Không ép dùng camera hoặc biometric nếu có phương thức khác phù hợp. Tránh thu thập thêm dữ liệu sức khỏe hoặc thiết bị hỗ trợ chỉ để hoàn thành login nếu không cần thiết.
+Security challenges must provide accessible alternatives for users with disabilities. Never force camera or biometric usage when suitable alternatives exist. Avoid collecting extra health or assistive-device data merely to complete sign-in unless genuinely needed.
 
-## 20. Threat model cho privacy của login
+## 20. Threat model for login privacy
 
-| Mối đe dọa | Cách xảy ra | Kiểm soát |
+| Threat | How it occurs | Controls |
 | --- | --- | --- |
-| **Credential leakage** | Password/OTP/token lọt vào log hoặc analytics | Redaction tại nguồn, allowlist logging và synthetic-secret tests |
-| **Account enumeration** | Response hoặc timing tiết lộ account existence | Generic response, fake verifier, rate limit |
-| **Excessive collection** | Thu thập device/location/behavior không cần | Data inventory, minimization và purpose review |
-| **Session replay** | Session cookie/access token bị lộ | Secure storage, TLS, expiry, revoke và sender constraint |
-| **Biometric privacy breach** | SDK upload ảnh/template | OS-managed biometric, no-template policy và SDK review |
-| **Third-party tracking** | Analytics/session replay quan sát login screen | Disable auto-capture, masking, CSP và vendor review |
-| **Support misuse** | Agent xem secret hoặc reset factor trái phép | Separation of duties, verified workflow và audit |
-| **Long retention** | Login event/IP/device data lưu vô thời hạn | Retention schedule, deletion automation và review |
-| **Cross-service correlation** | Identifier toàn cục liên kết hoạt động nhiều dịch vụ | Pairwise subject, pseudonymization và minimization |
-| **Risk profiling** | Device/behavior signals tạo hồ sơ rộng | Purpose, transparency, fairness và limited retention |
-| **Recovery disclosure** | Response lộ email/phone hoặc account status | Masking và generic response |
-| **Backup persistence** | Dữ liệu đã xóa còn trong archive/warehouse | End-to-end deletion workflow và backup expiry |
-| **Insider access** | Người nội bộ xem login data không cần thiết | RBAC, audit, approval và break-glass controls |
-| **Token claim overexposure** | JWT chứa profile cá nhân dư thừa | Claim minimization và audience-specific token |
-| **URL leakage** | Reset/activation token nằm trong query hoặc Referer | One-time token handling, no third-party content và redaction |
+| **Credential leakage** | Passwords/OTPs/tokens enter logs or analytics | Source redaction, allowlist logging, synthetic-secret tests |
+| **Account enumeration** | Responses or timing expose account existence | Generic responses, dummy verifiers, rate limits |
+| **Excessive collection** | Unneeded device/location/behavioral collection | Data inventory, minimization, purpose reviews |
+| **Session replay** | Session cookies/access tokens exposed | Secure storage, TLS, expiry, revocation, sender constraint |
+| **Biometric privacy breach** | SDK uploads face/fingerprint images or templates | OS-managed biometrics, no-template policy, SDK reviews |
+| **Third-party tracking** | Analytics/session replay observes login screens | Disable auto-capture, masking, CSP, vendor reviews |
+| **Support misuse** | Agents view secrets or reset factors improperly | Separation of duties, verified workflows, auditing |
+| **Long retention** | Login events/IP/device data kept indefinitely | Retention schedules, automated deletion, reviews |
+| **Cross-service correlation** | Global identifiers link activity across services | Pairwise subjects, pseudonymization, minimization |
+| **Risk profiling** | Device/behavioral signals build broad profiles | Purpose limits, transparency, fairness, bounded retention |
+| **Recovery disclosure** | Responses leak email/phone or account status | Masking and generic responses |
+| **Backup persistence** | Deleted data persists in archives/warehouses | End-to-end deletion workflows and backup expiration |
+| **Insider access** | Insiders inspect unneeded login data | RBAC, auditing, approvals, break-glass controls |
+| **Token claim overexposure** | JWTs carry unneeded personal profiles | Claim minimization and audience-scoped tokens |
+| **URL leakage** | Reset/activation tokens appear in queries or `Referer` | One-time token handling, no third-party scripts, redaction |
 
-## 21. Ví dụ: thiết kế privacy cho login của ứng dụng tài chính
+## 21. Example: designing login privacy for a financial app
 
-Một ứng dụng tài chính cần xác thực người dùng, hỗ trợ passkey/MFA và phát hiện credential stuffing.
+A financial application authenticates users, supports passkeys/MFA, and detects credential stuffing.
 
-Thiết kế:
-1. Login chỉ thu identifier và credential cần cho flow; không yêu cầu ngày sinh hoặc địa chỉ.
-2. TLS bảo vệ request.
-3. Password được xác minh bằng password hash; request body bị loại khỏi log.
-4. Response lỗi dùng thông báo chung để giảm account enumeration.
-5. Risk engine nhận account reference đã keyed, source signal và event type cần thiết.
-6. IP/device data có retention ngắn và purpose chống abuse được ghi rõ.
-7. MFA event ghi factor type và result, không ghi OTP hoặc seed.
-8. Passkey server lưu credential ID/public key/metadata cần thiết; biometric template do OS quản lý.
-9. Access token chỉ chứa subject, audience, expiry, scope và authentication context cần thiết.
-10. Session cookie được bảo vệ và không ghi vào log.
-11. Analytics không chạy auto-capture trên login, MFA hoặc recovery screen.
-12. Support chỉ xem masked contact và trạng thái recovery; không xem secret.
-13. Login audit được giữ theo retention security/legal policy và quyền đọc giới hạn.
-14. Account deletion/recovery có workflow xử lý session, token, device key, log và backup theo policy.
+Design:
+1. Login collects only the identifier and credential needed for the flow; it does not ask for birth date or address.
+2. TLS protects all requests.
+3. Passwords are verified via password hashing; request bodies are excluded from logs.
+4. Error responses use generic messages to mitigate account enumeration.
+5. The risk engine receives keyed account references, source signals, and required event types.
+6. IP/device data carries short retention and a documented anti-abuse purpose.
+7. MFA events log factor type and outcome, never OTPs or seeds.
+8. The passkey server stores credential IDs, public keys, and required metadata; biometric templates stay managed by the OS.
+9. Access tokens carry only subject, audience, expiry, scope, and required authentication context.
+10. Session cookies are protected and never logged.
+11. Analytics auto-capture is disabled across login, MFA, and recovery screens.
+12. Support sees only masked contacts and recovery states, never secrets.
+13. Login audits follow security/legal retention policies with restricted read access.
+14. Account deletion/recovery workflows handle sessions, tokens, device keys, logs, and backups per policy.
 
 ~~~mermaid
 flowchart TD
@@ -652,103 +652,103 @@ flowchart TD
     K --> L[Retention / deletion / access review]
 ~~~
 
-Không phải mọi event đều cần cùng retention. Fraud investigation có thể cần dữ liệu chi tiết trong thời hạn ngắn; dashboard vận hành có thể dùng aggregate. Phân tách các dataset giúp giảm quyền truy cập và giảm rủi ro.
+Not every event needs the same retention. Fraud investigation may need detailed data briefly, while operational dashboards can rely on aggregates. Separating datasets limits access scope and risk.
 
-## 22. Kiểm thử privacy của login
+## 22. Testing login privacy
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Password sai | Không xuất hiện trong log, trace hoặc response |
-| OTP/TOTP sai | Giá trị code không được log |
-| Recovery code dùng | Chỉ ghi event/reference, không ghi code |
-| Token hợp lệ | Không có bearer token thô trong log |
-| Session cookie | Không xuất hiện trong telemetry hoặc error report |
-| Unknown account vs wrong password | Response bên ngoài tương đương |
-| Timing account enumeration | Khác biệt không tạo oracle dễ khai thác |
-| Password reset unknown email | Không xác nhận account existence |
-| MFA enrollment | QR/seed không vào analytics hoặc crash report |
-| Passkey enrollment | Không thu thập biometric template |
-| Device fingerprinting | Chỉ thu tín hiệu có purpose và retention |
-| IP retention | Có TTL và access control |
-| Third-party session replay | Login/recovery input được mask hoặc capture disabled |
-| URL inspection | Không có reset token, OTP hoặc secret trong URL |
-| Error page | Không lộ stack trace, database ID hoặc factor details |
-| Support access | Agent không xem password/OTP/private key |
-| Admin reset MFA | Có verification, approval/audit và notification |
-| JWT inspection | Không chứa personal claim dư thừa |
-| Data export | Chỉ xuất dữ liệu phù hợp quyền và mục đích |
-| Account deletion | Có quy trình cho DB, index, analytics, logs và backup |
-| Backup restore | Dữ liệu đã hết retention không quay lại hệ thống hoạt động |
-| Log access review | Chỉ role cần thiết được đọc |
-| Synthetic secret test | Canary password/token không xuất hiện ở pipeline |
-| Aggregate metric | Nhóm nhỏ không làm lộ một cá nhân |
-| Third-party SDK update | Không bật lại auto-capture hoặc gửi input nhạy cảm |
+| Wrong password | Does not appear in logs, traces, or responses |
+| Wrong OTP/TOTP | Code value is never logged |
+| Recovery code used | Only event/reference logged, never code value |
+| Valid token | No raw bearer token in logs |
+| Session cookie | Absent from telemetry and error reports |
+| Unknown account vs. wrong password | Equivalent external responses |
+| Account enumeration timing | Differences do not form an easily exploitable oracle |
+| Password reset for unknown email | Does not confirm account existence |
+| MFA enrollment | QR/seed absent from analytics and crash reports |
+| Passkey enrollment | No biometric templates collected |
+| Device fingerprinting | Collects only signals with defined purpose and retention |
+| IP retention | TTL and access controls enforced |
+| Third-party session replay | Login/recovery inputs masked or capture disabled |
+| URL inspection | No reset tokens, OTPs, or secrets in URLs |
+| Error page | No stack traces, database IDs, or factor details exposed |
+| Support access | Agents cannot view passwords, OTPs, or private keys |
+| Admin MFA reset | Requires verification, approval/audit, and notification |
+| JWT inspection | Contains no unnecessary personal claims |
+| Data export | Exports only data matching permissions and purpose |
+| Account deletion | Covers DB, indexes, analytics, logs, and backups |
+| Backup restore | Expired-retention data is not restored to production |
+| Log access review | Only authorized roles can read logs |
+| Synthetic secret test | Canary passwords/tokens absent across pipelines |
+| Aggregate metrics | Small cohorts do not single out individuals |
+| Third-party SDK update | Does not re-enable auto-capture or capture sensitive inputs |
 
-### 22.1. Privacy test trong CI/CD
+### 22.1. Privacy tests in CI/CD
 
-Có thể dùng giá trị canary giả lập như TEST_PASSWORD_DO_NOT_LOG hoặc TEST_TOKEN_DO_NOT_LOG trong test environment. Gửi request qua login, MFA, recovery và exception path; sau đó quét output log, trace, event, crash report và network payload để xác nhận canary không xuất hiện.
+Use synthetic canary values such as `TEST_PASSWORD_DO_NOT_LOG` or `TEST_TOKEN_DO_NOT_LOG` in test environments. Exercise login, MFA, recovery, and exception paths, then scan logs, traces, events, crash reports, and network payloads to verify zero canary leakage.
 
-Không dùng credential thật hoặc dữ liệu cá nhân thật trong test. Test data cần được tạo tổng hợp và xóa theo pipeline.
+Never use real credentials or real personal data in tests. Generate test data synthetically and purge it per pipeline rules.
 
-## 23. Checklist review
+## 23. Review checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of a sound design |
 | --- | --- |
-| Có data inventory cho login? | Mỗi field có nguồn, purpose, recipient và retention |
-| Có minimization? | Chỉ thu dữ liệu cần cho authentication/security |
-| Identifier có được bảo vệ? | Mask/pseudonymize ở nơi không cần raw value |
-| Error có chống enumeration? | Generic response và timing review |
-| Password/OTP có bị log? | Redaction tại nguồn và synthetic tests |
-| Token/session có được bảo vệ? | Không URL/log, expiry và revoke |
-| Biometric privacy được bảo đảm? | OS matching, không upload template |
-| Device fingerprint có purpose? | Tín hiệu tối thiểu và retention giới hạn |
-| Risk scoring có governance? | Owner, transparency, false-positive review |
-| Third-party SDK được review? | Masking, no auto-capture và vendor controls |
-| Recovery có minimization? | Không lộ contact, không hỏi secret qua support |
-| Retention có rõ? | TTL, owner, deletion và backup policy |
-| Access control có phân tách? | Support, analyst, admin và security có quyền riêng |
-| Audit có hữu ích? | Actor, action, result và correlation không có secret |
-| SSO có attribute minimization? | Pairwise subject và claim cần thiết |
-| JWT claims có tối thiểu? | Không đưa profile dư thừa vào token |
-| Có deletion end-to-end? | DB, index, logs, warehouse, vendor và backup |
-| Có privacy regression tests? | Canary secret, enumeration, URL và SDK capture |
+| Is there a login data inventory? | Each field has a source, purpose, recipient, and retention |
+| Is minimization enforced? | Only data needed for auth/security is collected |
+| Are identifiers protected? | Masked/pseudonymized where raw values are unneeded |
+| Do errors resist enumeration? | Generic responses and timing reviews |
+| Are passwords/OTPs kept out of logs? | Source redaction and synthetic canary tests |
+| Are tokens/sessions protected? | Absent from URLs/logs, with expiry and revocation |
+| Is biometric privacy ensured? | OS-side matching, zero uploaded templates |
+| Is device fingerprinting purposeful? | Minimal signals and bounded retention |
+| Is risk scoring governed? | Owner, transparency, and false-positive reviews |
+| Are third-party SDKs reviewed? | Masking, no auto-capture, and vendor controls |
+| Is recovery minimized? | Contacts hidden, support never asks for secrets |
+| Is retention clear? | TTL, owner, deletion, and backup policies defined |
+| Is access control separated? | Distinct privileges for support, analysts, admins, and security |
+| Are audits useful? | Actor, action, result, and correlation without secrets |
+| Does SSO minimize attributes? | Pairwise subjects and strictly needed claims |
+| Are JWT claims minimal? | No superfluous profile attributes inside tokens |
+| Is deletion end-to-end? | Covers DB, indexes, logs, warehouses, vendors, and backups |
+| Are privacy regression tests automated? | Covers canary secrets, enumeration, URLs, and SDK capture |
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống 1:** Login API ghi toàn bộ request body để debug. Có an toàn nếu log chỉ được lưu nội bộ?
+**Scenario 1:** A login API logs full request bodies for debugging. Is this safe if logs are stored strictly internally?
 
-**Trả lời:** Không. Log nội bộ vẫn có thể bị truy cập, sao chép hoặc lưu lâu. Password, OTP và token phải được loại khỏi log ngay tại nguồn.
+**Answer:** No. Internal logs can still be accessed, copied, or retained long term. Passwords, OTPs, and tokens must be excluded at the source.
 
-**Tình huống 2:** Hệ thống hash email trong log. Có thể coi dữ liệu đó hoàn toàn anonymous không?
+**Scenario 2:** A system hashes emails in logs. Can that data be considered fully anonymous?
 
-**Trả lời:** Không. Email có entropy thấp và có thể bị dò; hash ổn định vẫn có thể liên kết hoạt động. Cân nhắc keyed HMAC, access control và retention.
+**Answer:** No. Emails have low entropy and can be brute-forced; stable hashes still link activity. Consider keyed HMACs, access controls, and retention limits.
 
-**Tình huống 3:** Passkey sử dụng Face ID. Server có cần lưu ảnh khuôn mặt không?
+**Scenario 3:** Passkeys use Face ID. Does the server need to store facial images?
 
-**Trả lời:** Không. Authenticator/OS xử lý biometric cục bộ. Server xác minh assertion và lưu public key/credential metadata cần thiết.
+**Answer:** No. The authenticator/OS handles biometrics locally. The server verifies assertions and stores only public keys and needed credential metadata.
 
-**Tình huống 4:** Login response không tiết lộ account existence nhưng thời gian phản hồi khác rõ rệt. Đã chống enumeration chưa?
+**Scenario 4:** Login responses do not disclose account existence, yet response times differ sharply. Is enumeration fully mitigated?
 
-**Trả lời:** Chưa đầy đủ. Cần đánh giá timing side channel và có thể dùng fake verifier hoặc response path tương đương.
+**Answer:** Not yet. Timing side channels must be evaluated, using dummy verifiers or equivalent execution paths where appropriate.
 
-**Tình huống 5:** Analytics SDK không thu password field theo cấu hình hiện tại. Có cần review sau khi SDK update không?
+**Scenario 5:** An analytics SDK does not capture password fields under its current configuration. Does it need re-review after an SDK update?
 
-**Trả lời:** Có. SDK có thể thay đổi auto-capture, network collection hoặc crash behavior. Cần version governance và regression tests.
+**Answer:** Yes. Updates can alter auto-capture, network capture, or crash reporting behavior. Maintain version governance and regression tests.
 
-**Tình huống 6:** Một IP được lưu trong log security. Hash IP có tự động loại bỏ privacy risk không?
+**Scenario 6:** IPs are stored in security logs. Does hashing IPs automatically remove privacy risks?
 
-**Trả lời:** Không. Hash có thể ổn định và liên kết hoạt động; cần đánh giá khả năng tái nhận diện, purpose và retention.
+**Answer:** No. Hashes can stay stable and link activity; evaluate re-identification risk, purpose, and retention.
 
-**Tình huống 7:** Người dùng xóa account. Chỉ xóa row trong database chính có đủ không?
+**Scenario 7:** A user deletes their account. Is deleting the row in the primary database sufficient?
 
-**Trả lời:** Không. Cần xét replica, search index, warehouse, log, vendor, support ticket và backup theo deletion/retention policy.
+**Answer:** No. Replicas, search indexes, data warehouses, logs, vendors, support tickets, and backups must all follow deletion/retention policies.
 
-**Tình huống 8:** Support agent cần giúp người dùng khôi phục MFA. Có nên yêu cầu người dùng đọc OTP qua điện thoại không?
+**Scenario 8:** A support agent is helping a user recover MFA. Should the agent ask the user to read an OTP over the phone?
 
-**Trả lời:** Không. Dùng recovery workflow đã xác minh, công cụ reset có audit và thông báo qua kênh đáng tin; support không cần biết OTP.
+**Answer:** No. Use a verified recovery workflow, audited reset tools, and alerts to trusted channels; support never needs the OTP.
 
-## 24. Ghi nhớ
+## 24. Key takeaways
 
-**Privacy của login là bảo vệ dữ liệu phát sinh khi xác minh danh tính, từ lúc người dùng nhập credential đến khi session hết hạn hoặc account được khôi phục/xóa.** Hệ thống cần data inventory, minimization, purpose limitation, response normalization và retention rõ ràng. Password, OTP, recovery code, private key, token và session cookie không được đưa vào log, URL hoặc analytics.
+**Login privacy means safeguarding data generated during identity verification—from credential entry through session expiration or account recovery/deletion.** Systems need clear data inventories, minimization, purpose limitation, response normalization, and retention limits. Passwords, OTPs, recovery codes, private keys, tokens, and session cookies must never appear in logs, URLs, or analytics.
 
-Passkey/biometric nên để OS quản lý template; server chỉ lưu public key và metadata cần thiết. Device fingerprint, IP và risk telemetry cần mục đích cụ thể, giới hạn truy cập và thời hạn. Third-party SDK, support tooling, backup và data warehouse đều nằm trong data flow cần review. Audit nên ghi actor, action, result và correlation reference mà không lưu secret. Kiểm thử privacy bằng synthetic data, canary secret và review toàn bộ pipeline để tránh dữ liệu xác thực rò rỉ ngoài ý muốn.
+Passkey/biometric templates should remain OS-managed, with servers storing only public keys and needed metadata. Device fingerprints, IPs, and risk telemetry require defined purposes, restricted access, and bounded lifetimes. Third-party SDKs, support tooling, backups, and data warehouses all fall inside the data flow requiring review. Audits should capture actor, action, outcome, and correlation references without storing secrets. Test privacy using synthetic data, canary secrets, and full-pipeline reviews to prevent unintended authentication data leaks.

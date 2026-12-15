@@ -1,187 +1,187 @@
 # Recovery completion guidance
 
-## 1. Vì sao cần hướng dẫn sau khi khôi phục?
+## 1. Why is post-recovery guidance needed?
 
-Recovery completion guidance là phần hướng dẫn giúp người dùng hiểu kết quả của luồng khôi phục tài khoản và biết hành động tiếp theo. Một màn hình có dấu tích xanh cùng câu “Thành công” thường chưa trả lời được các câu hỏi quan trọng: điều gì đã thay đổi, còn bước nào phải làm và thiết bị bị mất có tiếp tục truy cập được hay không?
+Recovery completion guidance is the guidance that helps users understand the outcome of the account recovery flow and know their next actions. A screen with a green checkmark and the word “Success” usually fails to answer key questions: what changed, what steps remain, and whether a lost device can still access the account.
 
-Khôi phục có thể liên quan đến mật khẩu, MFA, passkey hoặc thiết bị xác thực. Những thao tác này có phạm vi khác nhau. Đặt lại mật khẩu không tự chứng minh rằng mọi passkey cũ đã bị thu hồi; đăng ký MFA mới cũng không tự chứng minh mọi phiên đăng nhập cũ đã kết thúc.
+Recovery can involve passwords, MFA, passkeys, or authentication devices. These operations have different scopes. Resetting a password does not by itself prove that all old passkeys have been revoked; enrolling new MFA also does not by itself prove all old sign-in sessions have ended.
 
-Phần hoàn tất cần trả lời bốn câu hỏi:
+The completion section needs to answer four questions:
 
-- Hệ thống đã xác nhận thay đổi nào?
-- Người dùng có thể truy cập bằng cách nào từ thời điểm này?
-- Những phiên và phương thức cũ đã được xử lý đến đâu?
-- Nếu đây không phải thao tác của người dùng, họ cần làm gì?
+- Which change has the system confirmed?
+- How can the user access the account from this point forward?
+- To what extent have old sessions and methods been handled?
+- If this was not the user's own action, what do they need to do?
 
-Hướng dẫn phải dựa trên kết quả máy chủ. Một trang hoàn tất có thể trình bày kết quả, nhưng bản thân trang đó không tạo ra quyền đăng nhập hoặc quyền quản trị tài khoản.
+Guidance must be based on server results. A completion page can present the outcome, but the page itself does not create sign-in privileges or account administration privileges.
 
-## 2. Xác định đúng thời điểm được nói “hoàn tất”
+## 2. Determining the exact moment to say “completed”
 
-Cần phân biệt hoàn thành một bước với hoàn thành toàn bộ hành trình.
+Distinguish completing one step from completing the entire journey.
 
-| Trạng thái thực tế | Cách diễn đạt phù hợp | Điều chưa thể khẳng định |
+| Actual state | Appropriate wording | What cannot yet be claimed |
 | --- | --- | --- |
-| Yêu cầu được tiếp nhận | “Yêu cầu của bạn đã được tiếp nhận.” | Đã xác minh danh tính |
-| Một bằng chứng được chấp nhận | “Bạn có thể tiếp tục bước tiếp theo.” | Đã khôi phục đầy đủ quyền truy cập |
-| Mật khẩu mới đã được lưu | “Mật khẩu đã được đặt lại.” | MFA, passkey và mọi phiên cũ đều đã bị thu hồi |
-| Phương thức mới đã được đăng ký thành công | “Phương thức xác thực mới đã được thiết lập.” | Thiết bị cũ đã bị xóa dữ liệu |
-| Những điều kiện bắt buộc của luồng đã đạt | “Khôi phục đã hoàn tất”, kèm phạm vi cụ thể | Mọi nguy cơ liên quan đến tài khoản đều đã biến mất |
+| Request accepted | “Your request has been received.” | Identity has been verified |
+| One piece of evidence accepted | “You can proceed to the next step.” | Full access has been restored |
+| New password saved | “Password has been reset.” | MFA, passkeys, and all old sessions have been revoked |
+| New method registered successfully | “New authentication method has been set up.” | Old device has had its data wiped |
+| Mandatory conditions of the flow met | “Recovery completed”, with specific scope | All risks related to the account have disappeared |
 
-Nếu chính sách yêu cầu đăng ký một phương thức mới trước khi kết thúc khôi phục MFA, bước đó phải được trình bày như phần bắt buộc của luồng. Không báo hoàn tất rồi mới tiết lộ người dùng vẫn chưa đủ điều kiện đăng nhập.
+If policy requires registering a new method before finishing MFA recovery, that step must be presented as a mandatory part of the flow. Do not report completion and only afterward reveal that the user still does not meet sign-in requirements.
 
-Một số việc có thể tiếp tục ở nền, như gửi thông báo. Điều này không nhất thiết làm mất hiệu lực thay đổi đã được xác nhận. Tuy nhiên, giao diện cần phân biệt việc đã hoàn thành với việc đang xử lý, đặc biệt khi phần còn lại ảnh hưởng trực tiếp đến an toàn truy cập.
+Some tasks may continue in the background, such as sending notifications. This does not necessarily invalidate a confirmed change. However, the UI needs to distinguish completed work from work still in progress, especially when the remainder directly affects access security.
 
-Mất phản hồi sau khi gửi không đủ để kết luận thành công hoặc thất bại. Nếu chưa xác nhận được kết quả, hiển thị trạng thái chưa rõ và cung cấp lối đối chiếu phù hợp; không dựng màn hình thành công chỉ vì người dùng đã bấm nút cuối.
+A lost response after submission is not enough to conclude success or failure. If the outcome has not been confirmed, display an undetermined state and provide an appropriate reconciliation path; do not render a success screen merely because the user clicked the final button.
 
-## 3. Bố cục một màn hình hoàn tất dễ hiểu
+## 3. Layout of an understandable completion screen
 
-Một cấu trúc hữu ích gồm bốn phần, theo thứ tự người dùng cần biết:
+A useful structure includes four parts, in the order users need to know:
 
-1. **Kết quả chính:** nêu thay đổi đã được xác nhận.
-2. **Ảnh hưởng đến truy cập:** nói phương thức nào dùng tiếp được và các phiên cũ đã được xử lý ra sao.
-3. **Hành động chính:** một nút đưa đến bước tiếp theo.
-4. **Trợ giúp và củng cố bảo vệ:** đường xử lý thao tác không nhận ra, cùng việc cần làm thêm khi phù hợp.
+1. **Primary result:** state the confirmed change.
+2. **Impact on access:** state which methods can be used next and how old sessions were handled.
+3. **Primary action:** one button leading to the next step.
+4. **Help and protection reinforcement:** path to handle unrecognized actions, along with follow-up steps when appropriate.
 
-Ví dụ cho một luồng đặt lại mật khẩu có thu hồi các phiên đăng nhập khác:
+Example for a password reset flow that revokes other sign-in sessions:
 
 ```text
-Mật khẩu đã được đặt lại
+Password has been reset
 
-Hãy đăng nhập bằng mật khẩu mới.
-Các phiên đăng nhập khác đã được thu hồi.
+Please sign in with your new password.
+Other sign-in sessions have been revoked.
 
-[Đến trang đăng nhập]
+[Go to sign-in page]
 
-Bạn không thực hiện thay đổi này?
-Mở hướng dẫn bảo vệ tài khoản và liên hệ hỗ trợ chính thức.
+Did you not make this change?
+Open the account protection guide and contact official support.
 ```
 
-Chỉ dùng câu về thu hồi phiên khi máy chủ đã xác nhận đúng phạm vi đó. Nếu không có dữ liệu xác nhận, không thêm câu để làm người dùng yên tâm.
+Only use the sentence about session revocation when the server has confirmed that exact scope. If there is no confirmation data, do not add reassuring sentences without basis.
 
-Hành động chính nên cụ thể, chẳng hạn “Đến trang đăng nhập”, “Thiết lập phương thức mới” hoặc “Xem cài đặt bảo mật”. Một nút chỉ ghi “Tiếp tục” có thể khiến người dùng không biết mình sắp đăng nhập, chuyển bước hay rời quy trình.
+The primary action should be specific, such as “Go to sign-in page”, “Set up new method”, or “View security settings”. A button labeled only “Continue” can leave users unsure whether they are about to sign in, move to another step, or exit the workflow.
 
-Không đặt quá nhiều lựa chọn ngang nhau trên màn hình cuối. Các việc bổ sung như xem lại thiết bị hoặc cập nhật kênh dự phòng có thể được hướng dẫn sau khi đăng nhập, trừ khi chúng là điều kiện bắt buộc của chính sách khôi phục.
+Do not place too many equal-weight choices on the final screen. Additional tasks like reviewing devices or updating backup channels can be guided after signing in, unless they are mandatory conditions of the recovery policy.
 
-## 4. Hướng dẫn theo từng loại thay đổi
+## 4. Guidance by type of change
 
-Thông báo cần nói đúng phạm vi của thao tác thay vì dùng một câu chung cho mọi trường hợp.
+Messages need to reflect the exact scope of the operation rather than using one generic sentence for every case.
 
-### 4.1. Đặt lại mật khẩu
+### 4.1. Password reset
 
-Nêu rõ mật khẩu mới đã có hiệu lực và người dùng cần đăng nhập theo luồng thông thường. Không hiển thị lại mật khẩu trên trang xác nhận hoặc gửi mật khẩu trong thông báo.
+Clearly state that the new password is active and the user needs to sign in through the normal flow. Do not display the password again on the confirmation page or send the password in notifications.
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) khuyến nghị thông báo việc đặt lại mật khẩu, không gửi mật khẩu trong email và để người dùng đăng nhập qua cơ chế thông thường thay vì tự động đăng nhập sau bước đặt lại.
+[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) recommends notifying about the password reset, not sending passwords in email, and letting the user sign in via the normal mechanism instead of automatically signing them in after the reset step.
 
-Nếu sản phẩm còn yêu cầu MFA khi đăng nhập, hướng dẫn cần phản ánh điều đó. Người dùng mất cả mật khẩu và MFA có thể chưa hoàn thành toàn bộ hành trình chỉ bằng việc đặt mật khẩu mới.
+If the product also requires MFA at sign-in, guidance must reflect that. A user who lost both password and MFA may not have finished the entire journey just by setting a new password.
 
-### 4.2. Khôi phục MFA
+### 4.2. MFA recovery
 
-Nêu phương thức mới đã được thiết lập hay người dùng vẫn cần đăng ký phương thức đó. Nếu phương thức trên thiết bị mất đã bị thu hồi, mô tả phạm vi thu hồi ở phía dịch vụ.
+State whether the new method has been set up or whether the user still needs to register it. If the method on a lost device was revoked, describe the revocation scope on the service side.
 
-Ví dụ khi các điều kiện tương ứng đã được xác nhận:
+Example when the corresponding conditions are confirmed:
 
 ```text
-Phương thức xác thực mới đã được thiết lập.
-Phương thức gắn với điện thoại đã báo mất không còn được
-chấp nhận để đăng nhập vào dịch vụ này.
+New authentication method has been set up.
+The method linked to the reported-lost phone is no longer
+accepted to sign in to this service.
 
-[Đến trang đăng nhập]
+[Go to sign-in page]
 ```
 
-Không diễn đạt rằng hệ thống đã xóa ứng dụng hoặc dữ liệu trên điện thoại mất nếu nó chỉ thay đổi trạng thái xác thực của tài khoản.
+Do not phrase it as though the system deleted apps or data on the lost phone if it only changed the account's authentication state.
 
-### 4.3. Khôi phục passkey hoặc thiết bị
+### 4.3. Passkey or device recovery
 
-Phân biệt passkey mới được đăng ký với passkey cũ bị thu hồi. Việc thu hồi phía dịch vụ không đồng nghĩa xóa bản lưu passkey trên thiết bị hoặc trong dịch vụ đồng bộ của người dùng.
+Distinguish newly registered passkeys from revoked old passkeys. Service-side revocation does not mean deleting the passkey copy stored on the device or in the user's sync service.
 
-Nếu còn bước đăng ký passkey mới, giao diện cần giúp người dùng hoàn thành bước đó bằng ngữ cảnh và quyền được cho phép. Không chuyển họ đến một trang chỉ dành cho phiên đăng nhập đầy đủ khi phiên khôi phục hiện tại chưa có quyền tương ứng.
+If there is still a step to register a new passkey, the UI needs to help the user complete that step using the permitted context and authorization. Do not send them to a page reserved for a full login session when the current recovery session does not yet have corresponding privileges.
 
-## 5. Giải thích session và đường truy cập tiếp theo
+## 5. Explaining sessions and the next access path
 
-Người dùng thường nghĩ đổi mật khẩu sẽ tự đăng xuất mọi thiết bị. Hệ thống cần nói chính xác điều đã thực hiện thay vì dựa vào giả định đó.
+Users often assume changing a password automatically signs out all devices. The system needs to state accurately what was done instead of relying on that assumption.
 
-Có thể phân biệt:
+It can distinguish:
 
-| Loại ngữ cảnh | Vai trò | Điều cần làm rõ khi hoàn tất |
+| Context type | Role | What needs clarification upon completion |
 | --- | --- | --- |
-| Phiên khôi phục | Thực hiện các bước khôi phục được cho phép | Đã kết thúc hay chỉ còn quyền xem kết quả giới hạn |
-| Phiên đăng nhập hiện tại | Truy cập ứng dụng sau xác thực | Có tiếp tục dùng được hay cần đăng nhập lại |
-| Những phiên đăng nhập khác | Truy cập từ trình duyệt hoặc ứng dụng khác | Đã bị thu hồi trong phạm vi nào |
-| Phiên của dịch vụ liên kết | Truy cập qua hệ thống khác | Có chịu tác động hay cần xử lý riêng |
+| Recovery session | Perform permitted recovery steps | Whether ended or only retains limited result-viewing rights |
+| Current sign-in session | Access application after authentication | Whether still usable or requires signing in again |
+| Other sign-in sessions | Access from other browsers or apps | Within what scope they were revoked |
+| Linked service sessions | Access via other systems | Whether affected or needing separate handling |
 
-Không hứa “đã đăng xuất khỏi mọi nơi” khi phạm vi chỉ gồm một ứng dụng. Nếu một tác vụ thu hồi còn đang chờ, dùng thông báo phù hợp với trạng thái đó và có lối tiếp tục được thiết kế trước. Nếu chính sách yêu cầu thu hồi xong mới hoàn tất khôi phục, không được bỏ qua điều kiện này để chuyển sang trang thành công.
+Do not promise “signed out everywhere” when the scope covers only one application. If a revocation task is still pending, use a message matching that state and provide a pre-designed continuation path. If policy requires revocation to finish before recovery completes, do not skip this condition to jump to a success page.
 
-Token khôi phục dùng một lần phải được tiêu thụ theo quy trình máy chủ. Nút Back, tải lại trang hoặc mở lại liên kết không được cho phép thực hiện lại thay đổi. Một thông tin xác nhận kết quả, nếu có, cần được giới hạn quyền và thời hạn; nó không trở thành bằng chứng thay thế cho đăng nhập.
+Single-use recovery tokens must be consumed by the server workflow. Back button, page reload, or reopening the link must not allow re-executing the change. Result confirmation info, if any, must be limited in permissions and lifetime; it must not become a substitute proof for sign-in.
 
-Hướng dẫn truy cập tiếp theo cũng không nên yêu cầu người dùng cung cấp lại bí mật đã bị thu hồi. Sau khi báo mất thiết bị, bắt họ dùng chính thiết bị đó để đóng hành trình có thể tạo vòng lặp không thể hoàn thành.
+Next access guidance also should not ask the user to provide a secret that was just revoked. After reporting a lost device, forcing them to use that exact device to close the journey can create an uncompletable loop.
 
-## 6. Thông báo độc lập và tình huống “không phải tôi”
+## 6. Independent notifications and the “not me” scenario
 
-Màn hình hoàn tất chỉ được nhìn thấy bởi người đang thao tác. Nếu người đó là kẻ chiếm đoạt, chủ tài khoản có thể không nhìn thấy màn hình này. Vì vậy, hướng dẫn hoàn tất cần đi cùng cơ chế thông báo độc lập của sản phẩm.
+The completion screen is only seen by the person performing the action. If that person is an attacker, the account owner may never see this screen. Therefore, completion guidance needs to pair with the product's independent notification mechanism.
 
-[NIST SP 800-63B trong bộ Digital Identity Guidelines 800-63-4](https://pages.nist.gov/800-63-4/sp800-63b.html) quy định thông báo cho sự kiện khôi phục và yêu cầu chỉ dẫn rõ ràng khi người nhận không công nhận sự kiện. Đây là căn cứ để thiết kế thông báo giúp phát hiện khôi phục trái phép, theo phạm vi áp dụng của hệ thống.
+[NIST SP 800-63B in Digital Identity Guidelines 800-63-4](https://pages.nist.gov/800-63-4/sp800-63b.html) specifies notifications for recovery events and requires clear instructions when the recipient does not recognize the event. This is the basis for designing notifications that help detect unauthorized recovery, within the system's applicable scope.
 
-Một thông báo hữu ích có thể chứa:
+A helpful notification can contain:
 
-- Tên dịch vụ và loại thay đổi đã xảy ra.
-- Thời gian sự kiện với cách hiển thị múi giờ rõ ràng.
-- Thông tin tài khoản đã được giảm thiểu theo chính sách.
-- Hướng dẫn nếu người nhận không thực hiện thay đổi.
-- Đường đến kênh hỗ trợ chính thức.
+- Service name and type of change that occurred.
+- Event timestamp with clear time zone formatting.
+- Account information minimized per policy.
+- Instructions if the recipient did not perform the change.
+- Link or path to official support channels.
 
-Không gửi mật khẩu, OTP, token khôi phục hoặc mã dự phòng trong thông báo chỉ để chứng minh sự kiện có thật. Cũng không khẳng định người nhận chắc chắn đã đọc thông báo chỉ vì hệ thống đã tiếp nhận tác vụ gửi.
+Do not send passwords, OTPs, recovery tokens, or backup codes in the notification just to prove the event is real. Also do not assert that the recipient definitely read the notification just because the system queued the send task.
 
-Địa chỉ mới vừa xuất hiện trong một yêu cầu chưa được xác minh không tự trở thành đích thông báo đáng tin cậy. Việc chọn kênh nhận cần tuân theo chính sách và nguồn liên hệ đã được thiết lập phù hợp.
+A new address that just appeared in an unverified request does not automatically become a trusted notification destination. Channel selection must follow policy and properly established contact sources.
 
-Đường “Không phải tôi” cần dễ tìm nhưng không được biến một lần mở email thành lệnh hoàn tác nhạy cảm. Email có thể được quét tự động hoặc chuyển tiếp. Việc báo cáo, xác minh người báo và quyết định hạn chế truy cập là các bước cần thiết kế rõ; một GET từ liên kết không nên tự đổi mật khẩu hoặc khôi phục phương thức đã bị loại bỏ.
+The “Not me” path needs to be easy to find, but must not turn opening an email into a sensitive undo command. Emails can be scanned automatically or forwarded. Reporting, verifying the reporter, and deciding to restrict access are steps that must be designed clearly; a GET from a link should not automatically change the password or restore a removed method.
 
-Hướng dẫn có thể khuyến khích người nhận mở ứng dụng hoặc truy cập dịch vụ theo cách họ đã biết để tìm trợ giúp. Nhân viên hỗ trợ không cần yêu cầu người dùng đọc lại mật khẩu, OTP hoặc token.
+Guidance can encourage recipients to open the app or access the service the way they already know to seek help. Support staff do not need to ask users to read back passwords, OTPs, or tokens.
 
-## 7. Giúp người dùng tránh bị mắc kẹt lần sau
+## 7. Helping users avoid getting locked out next time
 
-Sau khi kết quả chính đã rõ, cung cấp một số việc bảo vệ phù hợp với tình huống. Tránh đặt một danh sách dài khiến người dùng không phân biệt được điều bắt buộc và điều có thể làm sau.
+Once the main outcome is clear, provide a few protection actions tailored to the situation. Avoid placing a long list that makes it hard for users to tell what is mandatory from what can be done later.
 
-Ví dụ:
+Example:
 
-| Tình huống | Việc nên hướng dẫn | Điều cần giữ |
+| Situation | Action to guide | What to preserve |
 | --- | --- | --- |
-| Đã dùng một mã dự phòng | Xem cách cấp hoặc lưu mã dự phòng thay thế theo chính sách | Không làm người dùng nghĩ mã đã dùng vẫn còn hiệu lực |
-| Mất thiết bị xác thực | Đăng ký phương thức dự phòng phù hợp | Không yêu cầu thiết bị đã mất |
-| Nghi ngờ bị chiếm đoạt | Xem lại phương thức xác thực, kênh liên hệ và phiên còn hiệu lực | Không coi đổi mật khẩu là xử lý xong mọi thay đổi trái phép |
-| Chỉ quên mật khẩu | Lưu mật khẩu mới bằng công cụ quản lý phù hợp | Không yêu cầu lưu dưới dạng văn bản thiếu bảo vệ |
+| Used a backup code | View how to issue or store replacement backup codes per policy | Do not make users think the used code is still valid |
+| Lost authentication device | Register an appropriate backup method | Do not require the lost device |
+| Suspected takeover | Review authentication methods, contact channels, and active sessions | Do not treat password change as resolving all unauthorized changes |
+| Simply forgot password | Save new password using an appropriate manager | Do not require saving in unprotected plaintext |
 
-Nếu có mã dự phòng mới, phần hiển thị hoặc tải mã là thao tác xử lý bí mật riêng, cần được bảo vệ. Không nhúng mã vào URL trang hoàn tất hoặc nội dung thông báo sự kiện. Giải thích cách lưu giữ an toàn và điều kiện xem lại theo chính sách sản phẩm.
+If new backup codes are provided, displaying or downloading the codes is a separate secret-handling operation that needs protection. Do not embed codes in completion page URLs or event notification content. Explain safe storage and re-viewing conditions per product policy.
 
-Các hành động tùy chọn có thể để sau khi đăng nhập. Những bước bắt buộc, như thiết lập phương thức đủ điều kiện trước khi cấp lại quyền truy cập, phải được đặt đúng trong hành trình và chưa được coi là hoàn tất khi còn thiếu.
+Optional actions can wait until after sign-in. Mandatory steps, such as setting up a qualifying method before re-granting access, must be placed properly in the journey and not considered complete while missing.
 
-## 8. Khả năng tiếp cận và quyền riêng tư của trang kết quả
+## 8. Accessibility and privacy of the result page
 
-[W3C WAI về phản hồi biểu mẫu](https://www.w3.org/WAI/tutorials/forms/notifications/) nhấn mạnh việc thông báo kết quả rõ ràng; tiêu đề trang và heading có thể giúp người dùng nhận biết kết quả sau khi gửi biểu mẫu.
+[W3C WAI on form notifications](https://www.w3.org/WAI/tutorials/forms/notifications/) emphasizes clear outcome notification; the page title and heading can help users recognize the result after submitting a form.
 
-Ở màn hình hoàn tất, nên:
+On the completion screen, you should:
 
-- Có heading mô tả kết quả bằng chữ, không chỉ dùng màu xanh hoặc biểu tượng.
-- Với SPA, cập nhật tiêu đề trang và quản lý focus khi chuyển sang bước kết quả.
-- Giữ thông báo đủ lâu để người dùng đọc và thao tác bằng bàn phím.
-- Dùng nhãn hành động nói rõ đích đến.
-- Giữ ý nghĩa nhất quán giữa các bản dịch và các kênh thông báo.
+- Have a heading describing the outcome in text, not just green color or an icon.
+- For SPAs, update the page title and manage focus when moving to the result step.
+- Keep the message visible long enough for users to read and operate by keyboard.
+- Use action labels that clearly state the destination.
+- Keep consistent meaning across translations and notification channels.
 
-Tránh tự chuyển trang quá nhanh khiến người dùng chưa đọc xong hướng dẫn. Nếu có chuyển tiếp tự động, cần có cách hiểu và kiểm soát phù hợp; hành động chủ động thường dễ dự đoán hơn ở bước này.
+Avoid redirecting too quickly before users finish reading instructions. If there is an automatic transition, there must be a way to understand and control it appropriately; intentional user action is usually more predictable at this step.
 
-Trang kết quả không cần công bố toàn bộ hồ sơ tài khoản. Không đưa token hoặc mật khẩu vào URL, lịch sử trình duyệt hay mã phân tích. Chính sách cache và hiển thị dữ liệu cần phù hợp với tính nhạy cảm của trang, nhất là khi người dùng khôi phục trên máy mượn.
+The result page does not need to expose the entire account profile. Do not put tokens or passwords into URLs, browser history, or analytics code. Cache and data display policies must fit the sensitivity of the page, especially when the user recovers on a borrowed computer.
 
-Nếu trang có thể được mở lại, kết quả hiển thị vẫn phải dựa trên quyền và trạng thái hiện tại. Một trang cũ còn trong lịch sử không được cấp lại quyền, mở lại token đã dùng hoặc làm xuất hiện bí mật đã kết thúc vòng đời.
+If the page can be reopened, the displayed outcome must still rely on current authorization and state. An old page left in history must not re-grant authorization, reopen a used token, or expose secrets whose lifecycle has ended.
 
-## 9. Tình huống minh họa
+## 9. Illustrative scenario
 
-Linh mất điện thoại chứa phương thức MFA và thực hiện khôi phục bằng bằng chứng dự phòng được chấp nhận. Sau xác minh, hệ thống yêu cầu thiết lập phương thức mới trước khi hoàn tất.
+Linh lost the phone containing her MFA method and performs recovery using accepted backup evidence. After verification, the system requires setting up a new method before completion.
 
-Khi Linh mới vượt qua bước bằng chứng, giao diện nói “Bạn có thể thiết lập phương thức mới”. Nó chưa dùng thông báo hoàn tất khôi phục.
+When Linh has only passed the evidence step, the UI says “You can set up a new method”. It does not yet show a recovery completion notice.
 
-Sau khi phương thức mới được đăng ký và các điều kiện bắt buộc đã đạt, trang cuối mô tả đúng kết quả: phương thức mới đã sẵn sàng, phương thức trên điện thoại báo mất đã bị thu hồi trong dịch vụ và Linh cần đăng nhập lại. Các phiên cũ chỉ được nói là đã thu hồi khi trạng thái máy chủ xác nhận.
+Once the new method is registered and mandatory conditions are met, the final page describes the exact result: the new method is ready, the method on the reported-lost phone has been revoked in the service, and Linh needs to sign in again. Old sessions are only stated as revoked when server state confirms it.
 
-Linh nhận thông báo độc lập với hướng dẫn “không phải tôi”. Trang cuối cung cấp một hành động chính rõ ràng là đến trang đăng nhập, còn hướng dẫn lưu phương thức dự phòng được đặt ở phần bổ sung thích hợp.
+Linh receives an independent notification with “not me” instructions. The final page provides one clear primary action to go to the sign-in page, while instructions for saving backup methods are placed in an appropriate supplemental area.
 
-Nếu Linh quay lại trang khôi phục cũ, hệ thống không cho dùng lại token để thay đổi tiếp. Nếu phản hồi cuối bị mất, giao diện cung cấp lối xác định kết quả trong phạm vi quyền cho phép thay vì tự khẳng định thất bại rồi thực hiện lại.
+If Linh navigates back to the old recovery page, the system does not allow reusing the token to make further changes. If the final response was lost, the UI provides a way to determine the outcome within permitted scope rather than asserting failure and executing again.
 
-Hướng dẫn hoàn tất giúp người dùng hiểu quyền truy cập đã được khôi phục đến đâu và cần làm gì tiếp theo. Sự rõ ràng đó phải đi cùng trạng thái đáng tin cậy, giới hạn phiên và thông báo độc lập để giảm nguy cơ chiếm đoạt tài khoản.
+Completion guidance helps users understand how far access has been restored and what to do next. That clarity must be paired with trustworthy state, session limits, and independent notifications to reduce account takeover risk.

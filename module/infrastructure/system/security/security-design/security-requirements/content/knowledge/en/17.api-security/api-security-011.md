@@ -1,62 +1,62 @@
 # Idempotency key
 
-## 1. Khi client không biết request trước đã thành công hay chưa
+## 1. When the client does not know whether the previous request succeeded
 
-Một học viên bấm đăng ký khóa học. Server ghi nhận đăng ký, tạo yêu cầu gửi thông báo rồi trả phản hồi. Kết nối bị ngắt trước khi client nhận được phản hồi. Nếu client gửi lại một lệnh mới, hệ thống có thể tạo đăng ký, giảm chỗ trống hoặc phát thông báo thêm lần nữa.
+A learner clicks to enroll in a course. The server records the enrollment, creates a notification request, and sends a response. The connection drops before the client receives the response. If the client sends a fresh command, the system might create another enrollment, decrement seat capacity, or emit another notification.
 
-Vấn đề không chỉ là người dùng bấm hai lần. Timeout, mất kết nối, client khởi động lại, proxy retry và tác vụ nền đều có thể khiến cùng một ý định nghiệp vụ được gửi nhiều lần. Client thường không thể suy ra từ lỗi kết nối rằng server chưa thực hiện hành động.
+The issue is not just users double-clicking. Timeouts, network drops, client restarts, proxy retries, and background tasks can all cause the same business intent to be transmitted multiple times. Clients usually cannot infer from a connection error that the server never executed the action.
 
-Idempotency key là một định danh do giao thức ứng dụng sử dụng để liên kết các lần gửi lại với cùng một ý định thao tác. Server nhận diện các request trong cùng phạm vi, kiểm tra chúng có thực sự đại diện cùng nội dung và tránh thực hiện lại tác dụng phụ đã được chấp nhận theo hợp đồng.
+An idempotency key is an identifier used by the application protocol to link retransmissions to the same operation intent. The server identifies requests within the same scope, verifies they truly represent the same content, and avoids re-executing side effects already accepted under the contract.
 
-Trong thiết kế yêu cầu bảo mật, mục tiêu là bảo vệ tính toàn vẹn và khả năng phục hồi của thao tác: retry không được tùy tiện tạo hiệu ứng lặp, nhưng key cũng không được trở thành cách đọc kết quả của người khác hoặc bỏ qua phân quyền.
+In security requirements design, the goal is to protect operation integrity and recoverability: retries must not arbitrarily create duplicate effects, yet keys must also not become a way to read someone else's results or bypass authorization.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt idempotency của thao tác, deduplication và cam kết xử lý đúng một lần.
-- Đặc tả phạm vi key, fingerprint của request và thời hạn bảo đảm.
-- Thiết kế hành vi cho request hoàn tất, đang chạy, khác payload và có kết quả chưa xác định.
-- Xác định các yêu cầu transaction, đồng thời và xử lý tác dụng phụ bên ngoài.
-- Viết tiêu chí nghiệm thu cho retry, lỗi mạng, đổi quyền và giới hạn tài nguyên.
+- Distinguish operation idempotency, deduplication, and exactly-once processing promises.
+- Specify key scope, request fingerprinting, and guarantee lifetime.
+- Design behavior for completed, in-progress, mismatched-payload, and unknown-outcome requests.
+- Define transaction, concurrency, and external side-effect handling requirements.
+- Write acceptance criteria for retries, network errors, permission changes, and resource limits.
 
-## 2. Key giải quyết vấn đề gì và không giải quyết vấn đề gì?
+## 2. What does a key solve and what does it not solve?
 
-### 2.1. Một ý định, nhiều lần truyền
+### 2.1. One intent, multiple transmissions
 
-Phải phân biệt:
+Distinguish:
 
-- **Ý định nghiệp vụ:** học viên đăng ký một khóa học trong một đợt cụ thể.
-- **Lần truyền request:** lần gửi ban đầu và những lần retry để nhận kết quả của ý định đó.
-- **Thao tác mới:** một yêu cầu khác, dù trông giống yêu cầu trước về dữ liệu.
+- **Business intent:** a learner enrolling in a course during a specific cycle.
+- **Request transmission:** the initial attempt and retries to obtain the outcome of that intent.
+- **New operation:** a different request, even if similar to the prior request in data.
 
-Client tạo key khi hình thành một ý định mới và giữ key đó cho các lần retry. Nếu tạo key mới mỗi lần nhận timeout, server sẽ thấy các ý định khác nhau và không thể dựa vào key để chống thực hiện lặp.
+The client generates a key when forming a new intent and retains that key across retries. Generating a new key after each timeout makes the server see distinct intents and prevents using keys to deduplicate.
 
-Ngược lại, dùng một key cố định cho mọi hành động của người dùng làm các thao tác độc lập bị gộp hoặc xung đột với nhau.
+Conversely, reusing one fixed key across all of a user's actions merges or conflicts independent operations.
 
-### 2.2. Idempotency không yêu cầu mọi phản hồi giống nhau ở mức byte
+### 2.2. Idempotency does not require byte-identical responses
 
-Một thao tác có tính idempotent khi việc thực hiện lặp lại có hiệu ứng dự kiến tương đương với việc thực hiện một lần theo hợp đồng. Điều này không tự yêu cầu mọi header, dấu thời gian hoặc mã tương quan của các phản hồi giống nhau.
+An operation is idempotent when repeated execution produces an expected effect equivalent to executing once under the contract. This does not automatically require every header, timestamp, or correlation ID across responses to match.
 
-Với cơ chế key, API có thể cam kết trả lại kết quả nghiệp vụ đã lưu, hoặc trả một tham chiếu ổn định để truy vấn kết quả. Hợp đồng phải chỉ rõ phần nào được lặp lại và phần nào có thể được tạo mới cho mỗi lần truyền.
+With a key mechanism, the API may commit to returning the stored business outcome, or returning a stable reference to query the outcome. The contract must specify which parts are replayed and which parts may be generated fresh per transmission.
 
-Không nên hứa “trả nguyên mọi thứ” nếu phản hồi chứa cookie, liên kết ngắn hạn hoặc dữ liệu chỉ được đọc khi quyền hiện tại còn hiệu lực.
+Do not promise "replay everything verbatim" if the response contains cookies, short-lived links, or data readable only while current permissions remain valid.
 
-### 2.3. Không phải bảo đảm exactly-once cho toàn bộ hệ thống
+### 2.3. Not a system-wide exactly-once guarantee
 
-Một kho key có thể giúp tránh lặp tác dụng phụ trong phạm vi được thiết kế. Nó không tự tạo transaction chung giữa cơ sở dữ liệu, hàng đợi và một dịch vụ bên ngoài.
+A key store can help avoid duplicating side effects within its designed scope. It does not automatically create a distributed transaction spanning the database, queue, and an external service.
 
-Nếu server gọi dịch vụ thông báo, dịch vụ đó đã nhận việc nhưng phản hồi bị mất, server vẫn cần cơ chế xác định hoặc giới hạn lặp ở phía tích hợp. Cũng không thể suy ra “chưa thực hiện” chỉ vì tiến trình xử lý đã dừng.
+If the server calls a notification service, that service accepts the work, and the response is lost, the server still needs an identification or duplicate-bounding mechanism on the integration side. Nor can "never executed" be inferred simply because a processing worker stopped.
 
-Yêu cầu cần nói rõ hiệu ứng nào được bảo đảm, ở đâu, trong khoảng thời gian nào và dựa trên cơ chế nào. Cụm từ “xử lý đúng một lần” không đủ nếu chưa xác định ranh giới và điều kiện thất bại.
+Requirements must state which effects are guaranteed, where, over what duration, and by which mechanism. The phrase "processed exactly once" is insufficient without defining boundaries and failure conditions.
 
-### 2.4. Không thay xác thực, phân quyền hay ràng buộc nghiệp vụ
+### 2.4. Does not replace authentication, authorization, or business constraints
 
-Key không phải mật khẩu, quyền truy cập hoặc bằng chứng người gọi được phép thực hiện chức năng. Mỗi request, kể cả retry chỉ để đọc kết quả cũ, vẫn cần xác thực và phân quyền phù hợp.
+A key is not a password, access permission, or proof that the caller is permitted to perform the function. Every request, even a retry solely to read an old result, still requires proper authentication and authorization.
 
-Key cũng không thay thế ràng buộc nghiệp vụ. Hai request dùng hai key khác nhau vẫn có thể cố tạo hai đăng ký trái với quy tắc chỉ có một đăng ký trong cùng đợt. Ràng buộc duy nhất hoặc cơ chế nhất quán của nghiệp vụ phải ngăn trường hợp đó nếu chính sách yêu cầu.
+Keys also do not replace business constraints. Two requests carrying two different keys could still try creating two enrollments in violation of a rule allowing only one enrollment per cycle. Uniqueness constraints or business consistency mechanisms must prevent that if policy requires.
 
-## 3. Ví dụ hợp đồng API
+## 3. API contract example
 
-Giả sử nền tảng cung cấp thao tác đăng ký khóa học:
+Suppose the platform provides a course enrollment operation:
 
 ```http
 POST /api/enrollments
@@ -71,18 +71,18 @@ Idempotency-Key: 8bdca4c3d9624bbd9b90f2da789a64c72
 }
 ```
 
-Tên header và cấu trúc trên là một profile minh họa của ứng dụng. Không giả định mọi API hoặc mọi hạ tầng đều hỗ trợ cùng hành vi chỉ vì dùng cùng tên header.
+The header name and structure above are an illustrative application profile. Do not assume every API or infrastructure supports identical behavior merely for sharing the header name.
 
-Profile này có thể quy định:
+This profile might specify:
 
-1. Key bắt buộc cho thao tác tạo đăng ký.
-2. Các lần truyền cùng ý định phải dùng cùng key và cùng nội dung theo quy tắc fingerprint đã công bố.
-3. Key có hiệu lực trong phạm vi danh tính ổn định, tenant đã xác minh và thao tác nghiệp vụ.
-4. Cùng phạm vi, cùng key, cùng fingerprint: không tạo lại tác dụng phụ đã hoàn tất trong thời hạn bảo đảm.
-5. Cùng phạm vi, cùng key, khác fingerprint: trả lỗi xung đột; không thực hiện nội dung mới.
-6. Mọi lần gọi đều kiểm tra quyền hiện tại theo chính sách trước khi trả dữ liệu kết quả.
+1. Key is mandatory for the enrollment creation operation.
+2. Transmissions of the same intent must use the same key and same content per the published fingerprint rule.
+3. Keys are scoped to a stable identity, verified tenant, and business operation.
+4. Same scope, same key, same fingerprint: do not recreate completed side effects within the guarantee window.
+5. Same scope, same key, different fingerprint: return a conflict error; do not execute the new content.
+6. Every call verifies current permissions per policy before returning result data.
 
-Phản hồi lần đầu có thể là:
+The initial response might be:
 
 ```http
 HTTP/1.1 201 Created
@@ -94,15 +94,15 @@ Content-Type: application/json
 }
 ```
 
-Lần retry hợp lệ nhận lại cùng kết quả nghiệp vụ theo profile, thay vì tạo `enrollmentId` mới. Nếu quyền đã bị thu hồi hoặc kết quả không còn được phép đọc, API phải thực hiện chính sách truy cập hiện tại; key không buộc hệ thống phát lại dữ liệu trái quyền.
+Valid retries receive the same business result per profile, rather than creating a new `enrollmentId`. If permissions were revoked or the result is no longer readable, the API must enforce current access policy; the key does not force the system to replay unauthorized data.
 
-## 4. Thiết kế phạm vi key
+## 4. Designing key scope
 
-### 4.1. Không dùng key trần làm không gian dùng chung toàn hệ thống
+### 4.1. Never use bare keys in a system-wide shared namespace
 
-Nếu tra cứu chỉ theo key do client gửi, hai người dùng vô tình dùng cùng giá trị có thể xung đột hoặc đọc nhầm kết quả. Một người biết key cũng có thể tác động đến thao tác của người khác nếu hệ thống thiếu ranh giới.
+If lookups use only the client-sent key, two users accidentally picking the same value can collide or read each other's results. Someone who learns a key could also interfere with another user's operation if boundaries are absent.
 
-Một khóa định danh logic có thể là:
+A logical identifier key could be:
 
 ```text
 (
@@ -113,29 +113,29 @@ Một khóa định danh logic có thể là:
 )
 ```
 
-Đây là một lựa chọn thiết kế, không phải cấu trúc bắt buộc cho mọi hệ thống. API tích hợp có thể cần thêm định danh ứng dụng hoặc phạm vi ủy quyền. Phạm vi phải phù hợp với việc ai có thể retry và ai được phép đọc kết quả.
+This is a design choice, not a mandatory structure for every system. Integration APIs may need to add an application identifier or delegation scope. Scope must match who is allowed to retry and who is allowed to read the outcome.
 
-### 4.2. Dùng danh tính ổn định, không dùng chuỗi token làm danh tính
+### 4.2. Use stable identity, not raw token strings as identity
 
-Access token có thể được làm mới trong khi ý định nghiệp vụ vẫn còn. Nếu phạm vi phụ thuộc vào nguyên chuỗi token, lần retry sau làm mới token có thể trở thành một thao tác mới ngoài dự kiến.
+Access tokens can be refreshed while a business intent remains active. If scope depends on the raw token string, a retry after token refresh may unexpectedly turn into a new operation.
 
-Ngược lại, dùng một tài khoản dịch vụ chung mà không phân biệt phạm vi đại diện có thể gộp yêu cầu của nhiều bên. Hợp đồng cần xác định chủ thể ổn định và ngữ cảnh ủy quyền từ nguồn đã xác minh.
+Conversely, using a shared service account without distinguishing represented scope can merge requests from multiple parties. Contracts must derive stable principal and delegation context from verified sources.
 
-Tenant từ body hoặc header chỉ là một đầu vào lựa chọn phạm vi. Server phải xác minh quyền trong tenant và dùng dữ liệu đáng tin cậy để hình thành phạm vi thực thi.
+Tenant from body or header is merely a scope selection input. The server must verify permission in that tenant and use trustworthy data to construct the execution scope.
 
-### 4.3. Operation ID cần có ngữ nghĩa rõ
+### 4.3. Operation ID must have clear semantics
 
-Một key dùng cho `enrollment.create` không nên vô tình khóa luôn `enrollment.cancel`. Việc dùng lại key giữa các thao tác được xử lý theo phạm vi đã công bố.
+A key used for `enrollment.create` should not accidentally lock `enrollment.cancel`. Reusing keys across operations is governed by the published scope.
 
-Nếu nhiều phiên bản hoặc alias thực hiện cùng một ý định, cần quyết định chúng dùng chung operation ID hay tách riêng. Không để một lần đổi URL làm retry vượt qua cơ chế chống lặp mà không có quyết định thiết kế.
+If multiple versions or aliases perform the same intent, decide whether they share an operation ID or stay separate. Do not let a URL change allow retries to bypass deduplication without an intentional design decision.
 
-Nếu thay đổi phiên bản làm nội dung hoặc ngữ nghĩa không còn tương thích, quy tắc fingerprint và phạm vi cũng phải phản ánh sự thay đổi đó.
+If a version change makes payloads or semantics incompatible, fingerprint rules and scopes must reflect that change.
 
-### 4.4. Key khó đoán vẫn không thay phân quyền
+### 4.4. Unpredictable keys still do not replace authorization
 
-Key nên có xác suất trùng thấp và được tạo theo cơ chế phù hợp, chẳng hạn một giá trị ngẫu nhiên đủ dài cho quy mô sử dụng. Không đặt dữ liệu cá nhân, bí mật hoặc thông tin nghiệp vụ không cần thiết trực tiếp vào key.
+Keys should have low collision probability and be generated appropriately, such as a random value of sufficient length for usage scale. Do not put personal data, secrets, or unnecessary business info directly inside the key.
 
-Ví dụ tạo 16 byte ngẫu nhiên rồi biểu diễn bằng hex trong môi trường trình duyệt có API tương ứng:
+Example generating 16 random bytes and hex-encoding them in a browser environment with the corresponding API:
 
 ```javascript
 function newIdempotencyKey() {
@@ -146,19 +146,19 @@ function newIdempotencyKey() {
 }
 ```
 
-Đây chỉ là phần tạo key. Client còn cần gắn key với ý định và giữ nó đủ lâu để retry, kể cả khi ứng dụng khởi động lại nếu hợp đồng yêu cầu. Không dùng độ khó đoán của key làm điều kiện duy nhất để cho phép xem kết quả.
+This is only key generation. Clients also need to bind the key to the intent and persist it long enough for retries, including across app restarts if required by the contract. Never use key unpredictability as the sole condition for allowing result reads.
 
-## 5. Fingerprint: cùng key có thật sự là cùng request?
+## 5. Fingerprint: does the same key really mean the same request?
 
-### 5.1. Vì sao chỉ nhận diện key chưa đủ?
+### 5.1. Why identifying the key alone is insufficient
 
-Giả sử lần đầu key K dùng để đăng ký `course-27`, lần sau cùng key lại gửi `course-91`. Nếu server bỏ qua nội dung mới và trả kết quả cũ mà không báo xung đột, client có thể hiểu sai rằng yêu cầu mới đã được thực hiện. Nếu server thực hiện nội dung mới, key lại mất tác dụng chống lặp.
+Suppose key K is first used to enroll in `course-27`, and later the same key is sent with `course-91`. If the server ignores the new content and returns the old result without reporting a conflict, the client may wrongly believe the new request succeeded. If the server executes the new content, the key loses its deduplication purpose.
 
-Vì vậy, server cần quy tắc so sánh request. Fingerprint là biểu diễn hoặc dấu vết xác định những phần làm nên ý định nghiệp vụ theo hợp đồng.
+Therefore, the server needs a request comparison rule. A fingerprint is a representation or digest identifying the parts that constitute the business intent per contract.
 
-### 5.2. Xác định những phần có ý nghĩa
+### 5.2. Identify meaningful parts
 
-Với ví dụ đăng ký, fingerprint có thể dựa trên:
+For the enrollment example, the fingerprint might derive from:
 
 ```text
 operationId
@@ -168,103 +168,103 @@ enrollmentCycle
 requestSchemaVersion
 ```
 
-`effectiveLearnerId` là đối tượng thực sự được yêu cầu theo quy tắc API. Nếu API tự lấy học viên từ danh tính đã xác thực, không dùng một trường giả do client gửi làm nguồn quyền.
+`effectiveLearnerId` is the actual requested target per API rules. If the API derives the learner from authenticated identity, do not use a fake client-sent field as an authority source.
 
-Những giá trị thay đổi theo lần truyền như trace ID hoặc thời điểm gửi thường không thuộc ý định. Ngược lại, bỏ sót một trường có thể thay đổi hiệu ứng nghiệp vụ làm hai request khác nhau bị coi là giống nhau.
+Values varying per transmission such as trace IDs or send timestamps generally do not belong to the intent. Conversely, omitting a field that alters business effects makes two distinct requests look identical.
 
-### 5.3. So sánh byte và so sánh ngữ nghĩa là hai profile khác nhau
+### 5.3. Byte comparison and semantic comparison are different profiles
 
-Một profile có thể băm nguyên body và yêu cầu retry giữ nguyên byte. Khi đó, khác khoảng trắng hoặc thứ tự thuộc tính JSON cũng có thể bị coi là khác request. Đây có thể là lựa chọn hợp lệ nếu được công bố và client giữ nguyên body.
+One profile hashes raw body bytes and requires retries to remain byte-identical. Under that rule, whitespace or JSON property order changes can be treated as different requests. This is valid if published and clients preserve the body.
 
-Profile khác phân tích request, kiểm tra schema rồi tạo biểu diễn chuẩn hóa của các trường có ý nghĩa. Cách này phải định nghĩa cẩn thận thứ tự mảng, giá trị mặc định, trường vắng mặt, `null`, kiểu số và phiên bản schema.
+Another profile parses the request, validates the schema, and builds a canonical representation of meaningful fields. This approach must carefully define array ordering, default values, omitted fields, `null`, numeric types, and schema versions.
 
-Không gọi một lần `stringify` bất kỳ là chuẩn hóa ngữ nghĩa cho mọi hệ thống. Quy tắc phải xác định được và được áp dụng thống nhất trong các instance xử lý cùng phạm vi.
+Do not call any arbitrary `stringify` call semantic canonicalization for every system. Rules must be deterministic and enforced uniformly across instances serving the same scope.
 
-### 5.4. Fingerprint không phải cơ chế giữ bí mật
+### 5.4. Fingerprints are not a confidentiality mechanism
 
-Băm nội dung không tự làm dữ liệu nhạy cảm trở nên vô hại. Những giá trị có miền nhỏ vẫn có thể bị suy đoán nếu dấu vết bị lộ. Kho fingerprint, key và kết quả cần được bảo vệ như dữ liệu vận hành có thể gắn với hành động của người dùng.
+Hashing content does not automatically make sensitive data harmless. Values from small domains can still be guessed if the digest leaks. Key, fingerprint, and result stores must be protected like operational data linked to user actions.
 
-Có thể sử dụng dấu vết được bảo vệ bằng cơ chế phù hợp với mô hình đe dọa, nhưng việc đó không thay thế kiểm soát truy cập, giới hạn lưu trữ và tránh ghi nguyên dữ liệu nhạy cảm vào log.
+Digests protected by mechanisms suited to the threat model can be used, yet that does not replace access control, retention limits, and avoiding logging raw sensitive data.
 
-## 6. Trạng thái xử lý và hành vi retry
+## 6. Processing states and retry behavior
 
-### 6.1. Không mô hình hóa bằng một cờ đã thấy
+### 6.1. Do not model with a single "seen" flag
 
-Một tập hợp chỉ ghi “key này đã xuất hiện” không đủ. Nó không cho biết request đang chạy, đã hoàn tất, đã thất bại chắc chắn hay có tác dụng phụ chưa xác định.
+A set recording only "this key has been seen" is insufficient. It does not distinguish whether a request is running, completed, definitively failed, or has unknown side effects.
 
-Có thể dùng mô hình khái niệm:
+A conceptual model can be used:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ABSENT
-    ABSENT --> IN_PROGRESS: giành quyền xử lý nguyên tử
-    IN_PROGRESS --> COMPLETED: kết quả thành công được lưu bền vững
-    IN_PROGRESS --> REJECTED_FINAL: từ chối nghiệp vụ được chốt
-    IN_PROGRESS --> UNKNOWN: chưa xác định được hiệu ứng bên ngoài
-    UNKNOWN --> COMPLETED: đối soát xác nhận thành công
-    UNKNOWN --> REJECTED_FINAL: đối soát chốt kết quả không thực hiện
+    ABSENT --> IN_PROGRESS: atomically acquire processing lock
+    IN_PROGRESS --> COMPLETED: success outcome persisted durably
+    IN_PROGRESS --> REJECTED_FINAL: business rejection finalized
+    IN_PROGRESS --> UNKNOWN: external effect not yet confirmed
+    UNKNOWN --> COMPLETED: reconciliation confirms success
+    UNKNOWN --> REJECTED_FINAL: reconciliation confirms non-execution
 ```
 
-`UNKNOWN` biểu diễn trạng thái cần đối soát, không phải giấy phép cho một tiến trình khác thực hiện lại. Trong một thiết kế hoàn toàn dựa trên một transaction cơ sở dữ liệu, một số trạng thái có thể không cần lưu tách riêng. Mô hình phải phù hợp với cơ chế thực tế, không thêm trạng thái chỉ để làm sơ đồ đẹp.
+`UNKNOWN` represents a state needing reconciliation, not permission for another worker to re-execute. In a design built entirely on a single database transaction, some states may not need separate storage. The model must match the actual mechanism rather than adding states just to make a diagram look thorough.
 
-### 6.2. Bảng quyết định minh họa
+### 6.2. Illustrative decision table
 
-| Tình trạng trong cùng phạm vi | Fingerprint | Hành vi |
+| State within same scope | Fingerprint | Behavior |
 | --- | --- | --- |
-| Chưa có bản ghi | Hợp lệ | Giành quyền xử lý bằng cơ chế nguyên tử |
-| Đã hoàn tất | Trùng | Kiểm tra quyền hiện tại và trả kết quả theo hợp đồng |
-| Đã hoàn tất | Khác | Trả lỗi xung đột; không thực hiện nội dung mới |
-| Đang chạy | Trùng | Chờ có giới hạn hoặc trả trạng thái đang xử lý theo profile |
-| Đang chạy | Khác | Từ chối xung đột; không thay nội dung đang xử lý |
-| Kết quả chưa xác định | Trùng | Đối soát hoặc trả trạng thái chưa xác định; không chạy lại mù quáng |
-| Đã từ chối nghiệp vụ cuối cùng | Trùng | Trả lại kết quả đã chốt nếu profile lưu loại kết quả này |
+| No record yet | Valid | Atomically acquire processing right |
+| Completed | Matches | Check current permissions and return result per contract |
+| Completed | Differs | Return conflict error; do not execute new content |
+| In progress | Matches | Wait within bounds or return in-progress status per profile |
+| In progress | Differs | Reject conflict; do not alter in-flight content |
+| Unknown outcome | Matches | Reconcile or return unknown status; do not blindly re-run |
+| Final business rejection | Matches | Replay finalized rejection if profile stores this outcome type |
 
-Ví dụ profile có thể dùng `409` với mã lỗi `KEY_PAYLOAD_MISMATCH` cho khác fingerprint, và `409` với mã khác `REQUEST_IN_PROGRESS` cho request đang chạy. Một profile bất đồng bộ có thể dùng phản hồi chấp nhận kèm URL trạng thái. Các lựa chọn này phải được công bố; không giả định một mã HTTP tự mô tả toàn bộ hành vi idempotency.
+For instance, a profile might return `409` with error code `KEY_PAYLOAD_MISMATCH` for differing fingerprints, and `409` with a distinct code `REQUEST_IN_PROGRESS` for in-progress requests. An asynchronous profile might return an accepted response with a status URL. These choices must be published; never assume an HTTP status code by itself conveys complete idempotency semantics.
 
-### 6.3. Phân biệt từ chối nghiệp vụ và sự cố kỹ thuật
+### 6.3. Distinguish business rejections from technical failures
 
-Một lỗi kiểm tra schema trước khi nhận thao tác có thể không tạo bản ghi key. Một từ chối nghiệp vụ sau khi server đã chấp nhận ý định có thể được lưu như kết quả cuối cùng, tùy profile.
+A schema validation error prior to accepting the operation might not create a key record. A business rejection after the server accepted the intent may be saved as a final outcome, depending on the profile.
 
-Ví dụ, yêu cầu đăng ký bị từ chối vì không đạt điều kiện khóa học. Nếu profile chốt kết quả này, retry cùng key vẫn nhận kết quả đó ngay cả khi điều kiện sau này thay đổi. Muốn tạo một ý định mới sau khi đã thay đổi điều kiện, client thực hiện theo hợp đồng thao tác mới.
+For example, an enrollment request is rejected because course prerequisites are unmet. If the profile finalizes that outcome, retries with the same key still receive that result even if prerequisites later change. To submit a new intent after changing conditions, the client follows the new-operation contract.
 
-Không suy ra từ một mã lỗi kỹ thuật rằng không có hiệu ứng. Một phản hồi lỗi hoặc kết nối đứt sau commit vẫn có thể đi kèm hành động đã hoàn tất. Quyết định cho retry phải dựa trên trạng thái bền vững và cơ chế đối soát, không chỉ dựa trên nhóm mã phản hồi.
+Do not infer from a technical error code that zero effects occurred. An error response or connection drop after commit can still accompany a completed action. Retry decisions must rest on durable state and reconciliation mechanisms, not solely on response status code ranges.
 
-## 7. Xử lý đồng thời và tính nguyên tử
+## 7. Concurrency handling and atomicity
 
-### 7.1. Check rồi insert có thể tạo hai người thắng
+### 7.1. Check-then-insert can produce two winners
 
-Thiết kế sau không an toàn khi nhiều instance xử lý đồng thời:
+The following design is unsafe under concurrent multi-instance processing:
 
 ```text
-Nếu chưa tìm thấy key:
-    thực hiện thao tác
-    lưu kết quả key
+If key not found:
+    execute operation
+    save key outcome
 ```
 
-Hai request có thể cùng đọc “chưa có”, rồi cùng thực hiện tác dụng phụ trước khi một bản ghi được lưu. Khóa trong bộ nhớ của một instance cũng không bao phủ instance khác.
+Two requests can both read "absent" and both trigger side effects before either record persists. In-memory locks on one instance also do not cover other instances.
 
-Cần một điểm phân xử nguyên tử trong phạm vi chia sẻ thực sự: ràng buộc duy nhất, thao tác so sánh và ghi phù hợp hoặc cơ chế tương đương có bảo đảm được xác định. Ràng buộc phải bao phủ toàn bộ phạm vi logic của key.
+An atomic arbitration point across the real shared scope is required: a unique constraint, an appropriate compare-and-set operation, or an equivalent mechanism with defined guarantees. The constraint must span the key's full logical scope.
 
-### 7.2. Thiết kế với một cơ sở dữ liệu cho hiệu ứng cục bộ
+### 7.2. Single-database design for local effects
 
-Nếu đăng ký, điều chỉnh chỗ trống, outbox và kết quả key nằm trong cùng một cơ sở dữ liệu có transaction phù hợp, có thể chọn thiết kế:
+If enrollment, seat adjustments, outbox, and key outcome live in the same database with suitable transactions, you can design:
 
-1. Xác thực, kiểm tra quyền chức năng và kiểm tra cấu trúc request.
-2. Bắt đầu transaction.
-3. Giành quyền tạo hoặc đọc bản ghi key bằng cơ chế dựa trên ràng buộc duy nhất và xử lý xung đột nhất quán.
-4. Nếu đã có, kiểm tra fingerprint và xử lý theo trạng thái; không thực hiện lại thao tác hoàn tất.
-5. Nếu là người xử lý mới, kiểm tra quyền đối tượng và điều kiện nghiệp vụ cần thiết.
-6. Tạo đăng ký, điều chỉnh dữ liệu liên quan và ghi outbox trong transaction.
-7. Lưu kết quả nghiệp vụ hoặc tham chiếu kết quả vào bản ghi key trong cùng transaction.
-8. Commit trước khi trả thành công.
+1. Authenticate, check function permissions, and validate request structure.
+2. Begin transaction.
+3. Acquire or read the key record using a mechanism based on unique constraints and consistent conflict handling.
+4. If already present, check fingerprint and handle per state; do not re-execute completed operations.
+5. If this is the new processor, verify object permissions and required business conditions.
+6. Create enrollment, adjust related data, and write outbox inside the transaction.
+7. Persist business outcome or outcome reference in the key record within the same transaction.
+8. Commit before returning success.
 
-Trong cách này, bản ghi xử lý mới có thể chưa hiển thị cho transaction khác cho tới commit. Request cạnh tranh có thể phải chờ ràng buộc duy nhất hoặc khóa, rồi đọc kết quả. Không được giả định mọi request khác đều nhìn thấy `IN_PROGRESS` chỉ vì sơ đồ logic có trạng thái đó.
+In this approach, an in-flight record may remain invisible to other transactions until commit. Competing requests may wait on the unique constraint or lock, then read the result. Do not assume every competing request observes `IN_PROGRESS` merely because the logical diagram includes that state.
 
-Nếu chờ vượt giới hạn, API phải trả hành vi đã đặc tả và client giữ nguyên key khi tiếp tục theo dõi. Giới hạn chờ giúp tránh giữ kết nối và tài nguyên vô hạn.
+If waiting exceeds bounds, the API must return specified behavior and the client retains the same key while polling. Bounded waits prevent holding connections and resources indefinitely.
 
-### 7.3. Mã giả cho ranh giới transaction
+### 7.3. Pseudocode for transaction boundaries
 
-Đoạn sau mô tả nghĩa vụ của thiết kế, không phải API của một thư viện cụ thể:
+The snippet below states design obligations, not a specific library's API:
 
 ```text
 principal = authenticate(request)
@@ -291,54 +291,54 @@ result = transaction:
 return permittedRepresentation(result)
 ```
 
-`acquireOrReadAtomically` cần một triển khai thực sự xử lý cạnh tranh; tên hàm không tạo ra bảo đảm. `applyLocalBusinessCommand` ở đây chỉ bao gồm các thay đổi thuộc ranh giới transaction đã chọn. Không âm thầm gọi hệ thống bên ngoài rồi coi nó sẽ rollback cùng cơ sở dữ liệu.
+`acquireOrReadAtomically` requires an implementation that truly handles concurrency; a function name creates no guarantee. `applyLocalBusinessCommand` here includes only mutations inside the chosen transaction boundary. Do not silently call an external system and assume it rolls back with the database.
 
-Nếu một kết quả từ chối nghiệp vụ được lưu, cách biểu diễn lỗi và transaction phải cho phép lưu kết quả đó có chủ đích. Một exception làm rollback toàn bộ không tự để lại bản ghi từ chối như thiết kế mong đợi.
+If a business rejection outcome is persisted, error handling and transactions must intentionally allow saving that record. An exception rolling back the entire transaction will not leave behind the rejection record expected by the design.
 
-### 7.4. Claim riêng, lease và tiến trình cũ
+### 7.4. Separate claims, leases, and stale workers
 
-Một thiết kế khác commit bản ghi claim trước, rồi xử lý công việc trong một transaction hoặc tiến trình khác. Khi đó cần quy tắc phục hồi khi người giữ claim dừng hoạt động.
+Another design commits a claim record first, then executes work in another transaction or worker. This requires recovery rules when the claim holder stops working.
 
-Hết lease chỉ chứng minh quyền giữ claim đã hết theo cơ chế đó, không chứng minh tác dụng phụ chưa xảy ra. Nếu cho người mới tiếp tục, phải ngăn tiến trình cũ quay lại commit trái với quyền sở hữu hiện tại, chẳng hạn bằng phiên bản sở hữu hoặc fencing token được kiểm tra tại nơi ghi hiệu ứng.
+Lease expiration proves only that the lease expired under that mechanism, not that side effects never occurred. If letting a new worker take over, prevent the stale worker from returning and committing against current ownership, such as via ownership version or fencing tokens verified at the write target.
 
-Với hiệu ứng bên ngoài không chấp nhận fencing, cần thêm cơ chế ở phía tích hợp hoặc đối soát. Không dùng mỗi một khóa phân tán có thời hạn rồi tuyên bố mọi trường hợp đều được xử lý đúng một lần.
+For external effects that do not support fencing, add mechanisms on the integration or reconciliation side. Never rely solely on a timed distributed lock and declare every case processed exactly once.
 
-### 7.5. Không được mất liên kết giữa hiệu ứng và kết quả
+### 7.5. Never lose the link between effects and outcomes
 
-Hai khoảng trống nguy hiểm là:
+Two dangerous gaps are:
 
-- Hiệu ứng đã commit nhưng bản ghi key chưa được lưu: retry có thể thực hiện lại.
-- Bản ghi key ghi thành công nhưng hiệu ứng chưa commit: retry có thể trả thành công giả.
+- Side effects committed yet key record unsaved: retries can re-execute.
+- Key record saved yet side effects uncommitted: retries can return false success.
 
-Thiết kế phải loại bỏ hoặc xử lý rõ hai khoảng trống đó trong phạm vi cam kết. Cùng một transaction là một cách cho dữ liệu cục bộ; những hiệu ứng ngoài transaction cần một chiến lược khác.
+The design must eliminate or explicitly handle both gaps within the committed scope. Sharing one transaction is one option for local data; effects outside the transaction require a different strategy.
 
-## 8. Outbox và tác dụng phụ bên ngoài
+## 8. Outbox and external side effects
 
-### 8.1. Transaction cơ sở dữ liệu không rollback một request mạng
+### 8.1. Database transactions do not roll back network requests
 
-Nếu sau khi tạo đăng ký, ứng dụng gửi thông báo tới dịch vụ khác ngay trong transaction, dịch vụ ngoài có thể đã nhận yêu cầu dù transaction cục bộ sau đó thất bại. Giữ transaction mở trong lúc gọi mạng không tạo tính nguyên tử liên hệ thống.
+If after creating an enrollment the application immediately calls an external notification service inside the transaction, the external service may receive the request even if the local transaction later rolls back. Keeping transactions open during network calls does not create cross-system atomicity.
 
-Một mẫu thiết kế là ghi sự kiện outbox trong cùng transaction với đăng ký. Sau commit, worker gửi sự kiện tới hệ thống nhận. Cách này giúp không phát hành sự kiện cho một thay đổi cục bộ đã rollback nếu được triển khai đúng.
+One design pattern writes an outbox event in the same transaction as the enrollment. Post-commit, a worker delivers the event to the receiving system. When implemented correctly, this prevents publishing events for rolled-back local changes.
 
-Tuy nhiên, worker có thể gửi cùng sự kiện nhiều lần khi không biết hệ thống nhận đã xử lý hay chưa. Outbox không tự loại bỏ việc giao lặp.
+However, the worker may deliver the same event multiple times if uncertain whether the receiver processed it. An outbox does not by itself eliminate duplicate delivery.
 
-### 8.2. Dùng định danh ổn định qua các lần giao
+### 8.2. Use stable identifiers across delivery attempts
 
-Nếu hệ thống nhận hỗ trợ idempotency hoặc deduplication, worker dùng một định danh ổn định của cùng sự kiện hoặc lệnh, không tạo định danh mới cho mỗi lần gửi.
+If the receiving system supports idempotency or deduplication, the worker uses a stable identifier for the same event or command rather than generating a fresh ID on each delivery attempt.
 
-Nếu hệ thống nhận không có cơ chế đó, yêu cầu cần xác định mức lặp có thể chấp nhận, cách phát hiện và đối soát hoặc cách thay đổi quy trình. Không hứa không gửi lặp chỉ dựa vào kho key của API đầu vào.
+If the receiving system lacks such support, requirements must define acceptable duplication levels, detection and reconciliation methods, or workflow adjustments. Do not promise zero duplicate deliveries based solely on the inbound API's key store.
 
-### 8.3. Kết quả chưa xác định cần có đường phục hồi
+### 8.3. Unknown outcomes need a recovery path
 
-Giả sử worker đã gửi yêu cầu, kết nối mất trước phản hồi. Lúc này có thể cần truy vấn theo định danh ổn định hoặc đối chiếu trạng thái phía nhận. Nếu không xác định được, giữ trạng thái cần xử lý theo quy trình thay vì tự tạo một ý định mới.
+Suppose the worker sent a request and the connection dropped before the response. It may need to query by stable identifier or reconcile receiver state. If still uncertain, retain a state requiring workflow resolution instead of minting a new intent.
 
-Điểm cần bảo vệ là sự thật nghiệp vụ, không phải làm cho bảng key nhanh chóng chuyển sang trạng thái đẹp. Công cụ vận hành phục hồi phải có phân quyền, audit và cơ chế tránh tạo thêm hiệu ứng lặp.
+The goal is protecting business truth, not forcing the key table quickly into a tidy status. Operational recovery tools must have authorization, audits, and safeguards against causing additional duplicate effects.
 
-## 9. Client phải giữ ý định qua các lần retry
+## 9. Clients must preserve intent across retries
 
-### 9.1. Tạo key và body một lần cho một ý định
+### 9.1. Generate key and body once per intent
 
-Ví dụ minh họa client:
+Illustrative client example:
 
 ```javascript
 const intent = {
@@ -362,279 +362,279 @@ async function sendEnrollmentIntent(intent) {
 }
 ```
 
-Thông tin xác thực và cơ chế bảo vệ request phải được bổ sung theo kiến trúc ứng dụng. Ví dụ chỉ nhấn mạnh key và nội dung được giữ ổn định; nó không phải một client hoàn chỉnh.
+Authentication and request protection must follow application architecture. The example highlights keeping the key and body stable; it is not a complete client.
 
-Nếu lần gọi bị timeout ở client, điều đó không tự hủy transaction server hoặc chứng minh không có đăng ký. Client tiếp tục với cùng ý định theo hợp đồng, hoặc truy vấn trạng thái nếu API hỗ trợ.
+If a call times out client-side, that neither cancels the server transaction nor proves no enrollment occurred. The client continues with the same intent per contract, or queries status if supported by the API.
 
-### 9.2. Retry có giới hạn
+### 9.2. Bounded retries
 
-Client cần phân biệt xung đột payload với trạng thái đang xử lý, lỗi tạm thời và lỗi quyền. Không retry vô hạn mọi lỗi.
+Clients need to distinguish payload conflicts from in-progress states, transient errors, and permission errors. Do not retry every error indefinitely.
 
-Chính sách có thể gồm giới hạn số lần, deadline tổng, khoảng chờ tăng dần có dao động và việc tôn trọng hướng dẫn chờ của API. Những giới hạn cụ thể thuộc hợp đồng vận hành của sản phẩm.
+Policies may set retry caps, total deadlines, exponential backoff with jitter, and adherence to API retry guidance. Specific limits belong to the product's operational contract.
 
-Khi đã thay đổi nội dung có ý nghĩa nghiệp vụ, client không tiếp tục dùng key cũ như một retry. Đồng thời, trước khi tạo ý định mới sau lỗi không rõ kết quả, cần xác định kết quả ý định trước để tránh vô tình yêu cầu hai hành động độc lập.
+Once meaningful business content changes, the client must not reuse the old key as a retry. At the same time, before creating a fresh intent after an unclear failure, resolve the previous intent's outcome to avoid accidentally requesting two independent actions.
 
-### 9.3. Giữ key sau khi ứng dụng khởi động lại
+### 9.3. Persist keys across application restarts
 
-Nếu sản phẩm yêu cầu tiếp tục retry sau khi đóng ứng dụng, client cần lưu liên kết giữa key, nội dung và trạng thái ý định bằng cơ chế phù hợp. Chỉ giữ trong một biến bộ nhớ không đáp ứng yêu cầu này.
+If the product requires retrying after app restarts, clients must persist the link between key, payload, and intent state appropriately. Holding it only in an in-memory variable fails that requirement.
 
-Dữ liệu lưu phía client cũng phải được bảo vệ theo độ nhạy và thời hạn cần thiết. Không cần lưu token hoặc bí mật cùng key chỉ để hỗ trợ retry.
+Client-persisted data must also be protected per sensitivity and needed lifetime. Do not persist tokens or secrets alongside the key merely to support retries.
 
-## 10. Thời hạn và vòng đời dữ liệu
+## 10. Lifetimes and data lifecycle
 
-### 10.1. Nêu rõ cửa sổ bảo đảm
+### 10.1. State the guarantee window explicitly
 
-Kho key không thể tăng vô hạn. API cần công bố thời hạn giữ kết quả và điều kiện mà retry còn được bảo đảm nhận diện.
+Key stores cannot grow indefinitely. APIs must publish outcome retention durations and conditions under which retries remain recognized.
 
-Ví dụ profile chọn một khoảng T kể từ khi có kết quả cuối cùng. Retry đọc kết quả không tự gia hạn T vô hạn. Giá trị T phải được chọn theo thời gian retry thực tế, khả năng gián đoạn và yêu cầu vận hành; không có một con số chung đúng cho mọi hệ thống.
+For instance, a profile selects a duration T after reaching a final outcome. Retries reading the outcome do not extend T indefinitely. Choose T based on real retry windows, outage tolerance, and operational needs; no single number fits every system.
 
-Bản ghi đang xử lý hoặc chưa xác định hiệu ứng cần quy tắc khác. Không xóa chúng như kết quả cuối cùng chỉ vì TTL thông thường đã hết, rồi cho phép một request mới chạy khi công việc cũ vẫn có thể tiếp tục.
+In-progress or unknown-outcome records require different rules. Never delete them like final outcomes merely because a normal TTL expired, allowing a new request to run while old work might still proceed.
 
-### 10.2. Sau khi hết hạn
+### 10.2. After expiration
 
-Nếu server đã xóa bản ghi, cùng key có thể không còn được nhận diện như thao tác trước. Hợp đồng phải chỉ rõ điều này và hướng dẫn client xử lý các ý định quá cũ.
+Once the server purges a record, the same key may no longer be recognized as the prior operation. Contracts must clarify this and guide clients on overly stale intents.
 
-Với hiệu ứng không được phép lặp ngay cả sau thời hạn key, cần ràng buộc nghiệp vụ hoặc định danh lệnh lâu bền phù hợp. Ví dụ, quy tắc duy nhất cho đăng ký phải phản ánh đúng tenant, học viên, khóa học và chu kỳ mà nghiệp vụ định nghĩa, không mặc định cấm mọi lần đăng ký lại trong tương lai.
+For effects that must never duplicate even past key expiration, use business constraints or durable command identifiers. For instance, an enrollment uniqueness rule must reflect the exact tenant, learner, course, and cycle defined by business logic rather than blindly forbidding all future re-enrollments.
 
-### 10.3. Dữ liệu kết quả tối thiểu
+### 10.3. Minimal outcome data
 
-Có thể lưu mã kết quả, định danh tài nguyên và các trường cần thiết để tạo phản hồi theo hợp đồng, thay vì lưu toàn bộ phản hồi có dữ liệu nhạy cảm.
+Store outcome codes, resource identifiers, and fields needed to build contract responses rather than storing full responses containing sensitive data.
 
-Không phát lại mù quáng `Set-Cookie`, token hoặc liên kết tải ngắn hạn từ một snapshot cũ. Nếu phản hồi cần liên kết mới, việc tạo lại biểu diễn phải tuân thủ quyền hiện tại và không thực hiện lại hành động nghiệp vụ.
+Never blindly replay `Set-Cookie`, tokens, or short-lived download links from an old snapshot. If responses need fresh links, regenerating the representation must obey current permissions without re-executing the business action.
 
-Quyền truy cập, mã hóa theo chính sách, thời hạn lưu và cleanup của kho key cần được thiết kế như với dữ liệu vận hành khác. Xóa dữ liệu kết quả vì yêu cầu vòng đời không đồng nghĩa được phép thực hiện lại lệnh trong thời hạn chống lặp đã cam kết; có thể cần giữ một dấu vết tối thiểu theo chính sách đã chọn.
+Access permissions, policy-appropriate encryption, retention periods, and cleanup of key stores need design just like other operational data. Purging outcome data for lifecycle reasons does not mean allowing re-execution within a committed deduplication window; keeping a minimal trace may be required per chosen policy.
 
-## 11. Các yêu cầu bảo mật quanh kho key
+## 11. Security requirements around the key store
 
-### 11.1. Không biến replay kết quả thành đường bỏ qua quyền
+### 11.1. Never turn outcome replay into an authorization bypass
 
-Mỗi lần retry phải kiểm tra danh tính và quyền thích hợp trước khi trả dữ liệu. Nếu người dùng đã mất quyền xem đăng ký, tệp kết quả hoặc thao tác quản trị, việc biết key cũ không cho phép tiếp tục đọc dữ liệu đó.
+Every retry must check identity and appropriate permissions before returning data. If a user lost permission to view enrollments, output files, or admin actions, knowing an old key must not permit continued reading of that data.
 
-Bản ghi phải được tra cứu trong phạm vi đã xác minh. Nếu người khác gửi cùng chuỗi key, phản hồi không được tiết lộ bản ghi, payload hoặc trạng thái công việc của chủ thể ban đầu.
+Records must be looked up within the verified scope. If another person sends the same key string, responses must not disclose the original principal's record, payload, or job status.
 
-Các lỗi khác fingerprint cũng không nên trở thành cơ chế dò xem key của người khác đã tồn tại. Việc tách phạm vi và thực thi quyền phải xảy ra trước khi đưa thông tin kết quả ra ngoài.
+Fingerprint mismatch errors must also not serve as an oracle to probe whether someone else's key exists. Scope isolation and permission enforcement must occur before exposing outcome details.
 
-### 11.2. Key không phải cơ chế chống mọi hình thức replay
+### 11.2. Keys are not a defense against all forms of replay
 
-Idempotency key giúp nhận diện lặp trong hợp đồng đã định nghĩa. Nó không tự chứng minh request còn mới, không phải chữ ký chống sửa đổi và không ngăn một chủ thể được xác thực gửi nhiều key khác nhau.
+Idempotency keys recognize duplicates within a defined contract. They do not by themselves prove freshness, act as tamper-proof signatures, or stop an authenticated principal from sending many distinct keys.
 
-Nếu hệ thống cần chống phát lại theo thời gian hoặc chứng minh nguồn request, cần cơ chế và yêu cầu riêng phù hợp với mô hình đe dọa. Không gọi key là token bảo mật rồi dựa vào nó để thay xác thực hoặc kiểm tra tính toàn vẹn.
+If the system needs time-based replay protection or request-origin proof, add mechanisms and requirements matching that threat model. Never call a key a security token and rely on it instead of authentication or integrity checks.
 
-### 11.3. Giới hạn đầu vào của key
+### 11.3. Key input constraints
 
-Profile cần quy định độ dài tối đa, tập ký tự, tính phân biệt hoa thường và cách xử lý header trùng hoặc không hợp lệ. Mục tiêu là tránh khóa quá lớn, khác cách hiểu giữa các tầng và chi phí lưu trữ không có giới hạn.
+Profiles need to specify maximum length, allowed character set, case sensitivity, and handling of duplicate or invalid headers. The goal is preventing oversized keys, cross-layer mismatches, and unbounded storage costs.
 
-Nếu profile coi key là một chuỗi phân biệt hoa thường, không để một tầng tự chuyển về chữ thường trong khi tầng khác giữ nguyên. Không cắt ngắn im lặng vì có thể làm hai key khác nhau trở thành cùng giá trị.
+If a profile treats keys as case-sensitive strings, do not let one layer lowercase them while another preserves case. Never truncate silently, as two distinct keys could collide into one value.
 
-Phạm vi nên được biểu diễn bằng các trường có cấu trúc hoặc cơ chế ghép không mơ hồ. Nối các chuỗi không có quy tắc phân tách rõ có thể làm những tổ hợp khác nhau trùng nhau ngoài ý muốn.
+Scopes should be represented with structured fields or unambiguous encoding. Concatenating strings without clear delimiters can cause distinct combinations to collide unintentionally.
 
-### 11.4. Giới hạn tài nguyên và hành vi khi kho key lỗi
+### 11.4. Resource limits and behavior when the key store fails
 
-Một người dùng có thể gửi nhiều key mới hợp lệ để làm đầy kho trạng thái hoặc tạo nhiều công việc đang chạy. Cần có giới hạn theo danh tính hoặc tenant, giới hạn số thao tác đồng thời và chính sách dọn dẹp phù hợp.
+A user could send many valid new keys to fill the state store or spawn many concurrent tasks. Enforce per-identity or per-tenant quotas, concurrency caps, and suitable cleanup policies.
 
-Xác thực, kiểm tra schema và các giới hạn thích hợp nên được thực hiện trước khi tạo bản ghi không cần thiết. Tuy nhiên, người dùng hợp lệ vẫn có thể tiêu thụ nhiều tài nguyên, nên các bước đó không thay thế quota.
+Authentication, schema validation, and relevant limits should run before creating unnecessary records. Yet legitimate users can still consume heavy resources, so those checks do not replace quotas.
 
-Với thao tác bắt buộc idempotency, khi không thể ghi hoặc kiểm chứng trạng thái một cách đáng tin cậy, không được tự chuyển sang xử lý không có theo dõi. Hành vi có thể là trả lỗi tạm thời theo hợp đồng và không tạo tác dụng phụ.
+For operations requiring idempotency, when state cannot be durably written or verified, never fall back to untracked execution. Behavior may be returning a temporary error per contract with zero side effects.
 
-### 11.5. Nhiều instance và nhiều vùng triển khai
+### 11.5. Multiple instances and multiple regions
 
-Kho key phải tạo ra điểm phân xử chung cho mọi nơi có thể thực hiện cùng thao tác. Nếu hai vùng ghi độc lập mà không có cơ chế bảo đảm phù hợp, chúng có thể cùng coi một key là mới.
+The key store must provide a shared arbitration point across every place capable of executing the same operation. If two regions accept writes independently without proper guarantees, both could treat the same key as new.
 
-Đọc từ bản sao chậm rồi quyết định thực hiện không thay thế kiểm tra nguyên tử tại nguồn có thẩm quyền. Thiết kế có thể chọn một miền xử lý cho mỗi phạm vi, cơ chế nhất quán chia sẻ hoặc phương án khác, nhưng phải nêu hành vi khi phân vùng mạng.
+Reading from a lagging replica before deciding to execute does not replace atomic checks at the authoritative source. Designs may pick a home region per scope, shared consistency mechanisms, or another approach, yet must specify behavior under network partitions.
 
-Không cam kết chống lặp liên vùng chỉ vì mỗi vùng đều có một bảng mang tên idempotency.
+Do not promise cross-region deduplication merely because every region has a table named idempotency.
 
-### 11.6. Tách kho idempotency khỏi HTTP cache
+### 11.6. Separate the idempotency store from HTTP caches
 
-Kết quả lưu để điều phối thao tác và cache phản hồi HTTP phục vụ mục tiêu khác nhau. Một cache dùng chung chỉ theo URL có thể phát dữ liệu của người này cho người khác nếu bỏ qua danh tính hoặc chính sách cache.
+Stored outcomes for coordinating operations and HTTP response caches serve different goals. A shared cache keyed only on URL can serve one user's data to another if ignoring identity or cache policy.
 
-Phản hồi nhạy cảm cần chính sách cache HTTP phù hợp. Việc vận hành kho idempotency ở server không phải lý do cho phép intermediary lưu và phát lại mọi phản hồi. Cũng không dùng cache HTTP như nơi duy nhất chứng minh một hành động đã được thực hiện.
+Sensitive responses require appropriate HTTP cache policies. Operating a server-side idempotency store is no reason to let intermediaries store and replay every response. Nor should HTTP caches serve as the sole proof an action executed.
 
-## 12. Chuyển thành yêu cầu có thể kiểm chứng
+## 12. Turning into verifiable requirements
 
-### 12.1. Từ câu chung sang hợp đồng cụ thể
+### 12.1. From general phrasing to concrete contracts
 
-Yêu cầu yếu:
+Weak requirement:
 
-> API phải hỗ trợ idempotency để không bị trùng.
+> The API must support idempotency to avoid duplicates.
 
-Câu này chưa cho biết key thuộc ai, giữ bao lâu, cùng key khác dữ liệu thì sao và hiệu ứng nào được bảo vệ.
+This leaves unspecified who owns a key, how long it persists, what happens with differing payloads for the same key, and which effects are protected.
 
-Yêu cầu rõ hơn:
+Clearer requirement:
 
-> Thao tác tạo đăng ký phải nhận diện cùng ý định trong phạm vi tenant đã xác minh, chủ thể ổn định và thao tác nghiệp vụ. Trong thời hạn được công bố, các request có cùng key và fingerprint không được tạo thêm đăng ký hoặc outbox cho cùng ý định đã hoàn tất. Cùng key khác fingerprint phải bị từ chối. Việc trả kết quả vẫn chịu quyền hiện tại.
+> The enrollment creation operation must recognize identical intents within verified tenant, stable principal, and business operation scope. Within the published window, requests with the same key and fingerprint must not create extra enrollments or outbox events for an already-completed intent. Same key with a differing fingerprint must be rejected. Returning results remains subject to current permissions.
 
-Yêu cầu này còn cần được hoàn thiện bằng quy tắc fingerprint, thời hạn, cơ chế đồng thời và hành vi lỗi cụ thể của sản phẩm.
+This requirement still needs completion with the product's exact fingerprint rules, lifetime, concurrency mechanism, and error behavior.
 
-### 12.2. Bộ yêu cầu minh họa
+### 12.2. Illustrative requirement set
 
-| Mã | Yêu cầu | Bằng chứng nghiệm thu dự kiến |
+| ID | Requirement | Expected acceptance evidence |
 | --- | --- | --- |
-| IDEM-01 | Mỗi thao tác yêu cầu key phải công bố phạm vi, cú pháp và trường hợp bắt buộc | Hợp đồng API và kiểm thử key thiếu hoặc không hợp lệ |
-| IDEM-02 | Key phải được ràng buộc với danh tính, phạm vi và operation đã xác minh theo thiết kế | Ca cùng key giữa các chủ thể và tenant |
-| IDEM-03 | Cùng key khác fingerprint phải bị từ chối mà không thực hiện nội dung mới | Ca đổi từng trường có ý nghĩa |
-| IDEM-04 | Quyền xử lý phải được giành bằng cơ chế nguyên tử dùng chung giữa các instance liên quan | Kiểm thử cạnh tranh đa instance và ràng buộc lưu trữ |
-| IDEM-05 | Hiệu ứng cục bộ và kết quả key phải có tính nguyên tử hoặc cơ chế phục hồi tương đương đã xác định | Ca dừng tiến trình ở các ranh giới commit |
-| IDEM-06 | Trạng thái đang xử lý hoặc chưa xác định không được tự động coi là chưa thực hiện | Ca timeout, hết lease và tiến trình cũ quay lại |
-| IDEM-07 | Mỗi retry và lần đọc kết quả phải chịu xác thực, phân quyền hiện tại theo chính sách | Ca đổi hoặc thu hồi quyền sau lần đầu |
-| IDEM-08 | Tác dụng phụ bên ngoài phải có cơ chế xử lý giao lặp hoặc đối soát riêng | Ca mất phản hồi phía nhận và giao lại outbox |
-| IDEM-09 | Thời hạn lưu và hành vi sau hết hạn phải được công bố; retry không gia hạn vô hạn ngoài chính sách | Kiểm thử vòng đời và cleanup |
-| IDEM-10 | Kết quả lưu phải tối thiểu và không phát lại bí mật hoặc dữ liệu trái quyền | Kiểm tra schema lưu và cách tạo phản hồi replay |
-| IDEM-11 | Phải giới hạn số key mới, dung lượng, công việc đồng thời và thời gian chờ theo phạm vi | Kiểm thử quota và tải trong môi trường có kiểm soát |
-| IDEM-12 | Khi kho trạng thái không bảo đảm quyết định, thao tác bắt buộc key không được tự chạy thiếu bảo vệ | Ca lỗi kho dữ liệu và phân vùng mạng theo thiết kế |
+| IDEM-01 | Each operation requiring a key publishes scope, syntax, and mandatory cases | API contract and tests for missing or invalid keys |
+| IDEM-02 | Keys must bind to verified identity, scope, and operation per design | Same-key cases across different principals and tenants |
+| IDEM-03 | Same key with differing fingerprint must be rejected without executing new content | Cases varying each meaningful field |
+| IDEM-04 | Processing right must be acquired via a shared atomic mechanism across involved instances | Multi-instance concurrency tests and storage constraints |
+| IDEM-05 | Local effects and key outcomes must be atomic or have defined equivalent recovery | Process crash tests at commit boundaries |
+| IDEM-06 | In-progress or unknown states must never automatically be treated as unexecuted | Timeouts, lease expirations, and stale worker return cases |
+| IDEM-07 | Every retry and outcome read undergoes current authentication and authorization per policy | Cases changing or revoking permissions after the initial call |
+| IDEM-08 | External side effects must have dedicated duplicate-handling or reconciliation mechanisms | Lost receiver responses and outbox redeliveries |
+| IDEM-09 | Retention lifetime and post-expiration behavior must be published; retries never extend infinitely outside policy | Lifecycle and cleanup testing |
+| IDEM-10 | Stored outcomes must be minimal and never replay secrets or unauthorized data | Inspect storage schemas and replay response construction |
+| IDEM-11 | Limit new keys, storage size, concurrent jobs, and wait times per scope | Quota and load testing in controlled environments |
+| IDEM-12 | When the state store cannot guarantee a decision, key-mandatory operations never run unprotected | Storage outages and network partition tests per design |
 
-Các mã là ví dụ để tổ chức đặc tả, không phải mã tiêu chuẩn. Mỗi yêu cầu cần gắn với owner và giới hạn phạm vi thật của hệ thống.
+Identifiers are examples for structuring specifications, not standard codes. Every requirement needs an owner and real system scope bounds.
 
-### 12.3. Truy vết từ rủi ro tới kiểm soát
+### 12.3. Traceability from risk to control
 
 ```text
-Tài sản: số đăng ký, chỗ trống và sự kiện thông báo
+Asset: enrollment count, seat capacity, and notification events
     ↓
-Mối đe dọa hoặc lỗi: request bị truyền lại sau timeout
+Threat or fault: request retransmitted after timeout
     ↓
-Yêu cầu: cùng ý định không tạo lại hiệu ứng trong cửa sổ cam kết
+Requirement: identical intent creates no duplicate effects within committed window
     ↓
-Thiết kế: scope + fingerprint + phân xử nguyên tử + transaction/outbox
+Design: scope + fingerprint + atomic arbitration + transaction/outbox
     ↓
-Bằng chứng: nhiều request cùng key, lỗi trước/sau commit,
-kiểm tra trạng thái nghiệp vụ và số sự kiện được ghi
+Evidence: multiple same-key requests, pre/post-commit faults,
+inspecting business state and emitted event counts
 ```
 
-Một bảng key tồn tại trong cơ sở dữ liệu chưa chứng minh yêu cầu đã đạt. Bằng chứng phải quan sát chính hiệu ứng mà người dùng hoặc hệ thống cần bảo vệ.
+An idempotency table existing in a database does not prove the requirement is met. Evidence must observe the exact effects the user or system needs protected.
 
-## 13. Tiêu chí nghiệm thu và điểm tiêm lỗi
+## 13. Acceptance criteria and fault-injection points
 
-Phần này mô tả kiểm thử cần thực hiện khi triển khai, không tuyên bố đã chạy kiểm thử trên một sản phẩm cụ thể.
+This section describes tests to run during implementation; it does not claim tests were executed on a specific product.
 
-### 13.1. Ma trận hành vi
+### 13.1. Behavior matrix
 
-| Trường hợp | Thiết lập | Kết quả cần chứng minh |
+| Case | Setup | Outcome to prove |
 | --- | --- | --- |
-| Request đầu tiên | Key mới, quyền hợp lệ, dữ liệu hợp lệ | Tạo đúng kết quả và lưu liên kết key với ý định |
-| Retry sau thành công | Cùng scope, key và fingerprint | Không tạo lại hiệu ứng; trả kết quả theo profile |
-| Mất phản hồi sau commit | Chặn phản hồi nhưng cho commit hoàn tất | Retry cùng key tìm được kết quả đã có |
-| Khác payload | Cùng key, đổi khóa học hoặc học viên | Xung đột; không thực hiện nội dung mới |
-| Request đồng thời | Nhiều instance nhận cùng key | Chỉ một hiệu ứng nghiệp vụ trong phạm vi cam kết |
-| Cùng key, người khác | Hai danh tính ổn định khác nhau | Không đọc nhầm kết quả hoặc khóa thao tác của nhau ngoài hợp đồng |
-| Cùng key, tenant khác | Hai phạm vi đã được xác minh | Quyết định đúng theo scope, không rò rỉ chéo tenant |
-| Token được làm mới | Cùng danh tính ổn định và ý định | Không vô tình tạo thao tác mới chỉ vì token đổi |
-| Quyền bị thu hồi | Sau lần đầu, trước retry | Không dùng kết quả cũ để vượt quyền hiện tại |
-| Tiến trình dừng trước commit | Dừng trong transaction cục bộ | Không để lại hiệu ứng một phần trái với thiết kế |
-| Lease hết, tiến trình cũ trở lại | Có khả năng tiếp quản claim | Không có hai người ghi hiệu ứng trái cơ chế sở hữu |
-| Giao lại outbox | Phía nhận đã xử lý nhưng phản hồi bị mất | Xử lý theo cơ chế chống lặp hoặc đối soát đã đặc tả |
-| Key hết hạn | Sau cửa sổ bảo đảm | Hành vi đúng hợp đồng; ràng buộc nghiệp vụ vẫn được duy trì |
-| Quota hoặc kho key lỗi | Không thể chấp nhận an toàn | Không fallback sang xử lý không có kiểm soát |
+| Initial request | New key, valid permissions, valid data | Creates exact outcome and persists key–intent link |
+| Retry after success | Same scope, key, and fingerprint | No duplicate effects; returns outcome per profile |
+| Lost response after commit | Drop response while allowing commit to complete | Retry with same key finds existing outcome |
+| Differing payload | Same key, changed course or learner | Conflict; new content is not executed |
+| Concurrent requests | Multiple instances receive same key | Exactly one business effect within committed scope |
+| Same key, different user | Two distinct stable identities | Neither reads the other's outcome nor locks their operation outside contract |
+| Same key, different tenant | Two verified scopes | Scoped decision, zero cross-tenant leakage |
+| Refreshed token | Same stable identity and intent | Does not accidentally create a new operation merely because token changed |
+| Permission revoked | After initial call, before retry | Cannot use old outcome to bypass current permissions |
+| Process stops pre-commit | Halt inside local transaction | Leaves no partial effects violating design |
+| Lease expires, stale worker returns | Claim takeover possible | Never two workers writing effects violating ownership mechanism |
+| Outbox redelivery | Receiver processed yet response lost | Handled per specified deduplication or reconciliation mechanism |
+| Expired key | Past guarantee window | Contract-compliant behavior; business constraints still hold |
+| Quota or key store failure | Unable to safely accept | No fallback to unprotected execution |
 
-Đối với profile băm byte, thay đổi khoảng trắng có thể phải bị coi là khác request. Đối với profile chuẩn hóa ngữ nghĩa, cần các ca chứng minh những thay đổi được xem là tương đương thật sự có cùng fingerprint. Không trộn hai kỳ vọng trong cùng bộ nghiệm thu.
+For byte-hashing profiles, whitespace changes may need to count as different requests. For semantic canonicalization profiles, include cases proving equivalent variations share the same fingerprint. Never mix both expectations in the same acceptance suite.
 
-### 13.2. Quan sát hiệu ứng, không chỉ response
+### 13.2. Observe effects, not just responses
 
-Với đăng ký khóa học, bằng chứng có thể cần kiểm tra:
+For course enrollment, evidence may need to verify:
 
-- Số bản ghi đăng ký theo ý định và ràng buộc nghiệp vụ.
-- Số lần điều chỉnh chỗ trống hoặc dữ liệu liên quan.
-- Số outbox được tạo cho cùng kết quả đã commit.
-- Trạng thái và fingerprint của bản ghi key.
-- Số lần giao sang hệ thống ngoài và cách phía nhận xử lý lặp.
-- Phản hồi và dữ liệu mà từng danh tính được phép đọc.
+- Number of enrollment records per intent and business constraints.
+- Number of seat capacity adjustments or related data mutations.
+- Number of outbox events created for the same committed outcome.
+- State and fingerprint of the key record.
+- Delivery count to external systems and how receivers handle duplicates.
+- Responses and data each identity is permitted to read.
 
-Hai response giống nhau không chứng minh chỉ có một hiệu ứng. Ngược lại, hai trace ID khác nhau không chứng minh đã có hai thao tác nghiệp vụ; chúng có thể là hai lần truyền của cùng ý định.
+Two identical responses do not prove only one effect occurred. Conversely, two different trace IDs do not prove two business operations occurred; they may be two transmissions of the same intent.
 
-### 13.3. Các ranh giới lỗi cần phân biệt
+### 13.3. Fault boundaries to distinguish
 
 ```text
-Trước khi giành quyền xử lý
+Before acquiring processing right
     ↓
-Sau khi giành quyền, trước thay đổi nghiệp vụ
+After acquiring right, before business mutation
     ↓
-Sau thay đổi, trước commit cục bộ
+After mutation, before local commit
     ↓
-Sau commit, trước khi gửi phản hồi
+After commit, before sending response
     ↓
-Sau khi gửi tác dụng phụ ngoài, trước khi biết kết quả
+After sending external side effect, before learning outcome
 ```
 
-Mỗi điểm có trạng thái phục hồi khác nhau. Tiêm lỗi chỉ ở đầu request bỏ sót những khoảng trống quan trọng nhất. Việc thử nghiệm phải được thực hiện trong môi trường kiểm soát và có dữ liệu quan sát phù hợp.
+Each boundary has a different recovery state. Fault injection only at request start misses the most critical gaps. Testing must occur in controlled environments with suitable observability.
 
-### 13.4. Bằng chứng chưa đủ
+### 13.4. Insufficient evidence
 
-- Chỉ gửi hai request tuần tự không chứng minh an toàn khi đồng thời.
-- Một instance chạy đúng không chứng minh kho key có hiệu lực trên mọi instance.
-- Một khóa có TTL không chứng minh tiến trình cũ đã dừng tạo hiệu ứng.
-- Một bản ghi `COMPLETED` không chứng minh hiệu ứng và kết quả đã commit cùng nhau.
-- Không thấy bản ghi key ở một replica không chứng minh key chưa tồn tại ở nguồn có thẩm quyền.
-- Outbox được ghi đúng một lần không chứng minh hệ thống ngoài chỉ xử lý một lần.
+- Sending two sequential requests does not prove concurrency safety.
+- One instance working does not prove the key store holds across all instances.
+- A lock with a TTL does not prove a stale worker stopped producing effects.
+- A `COMPLETED` record does not prove effects and outcome committed together.
+- Not seeing a key record on a replica does not prove the key is absent at the authoritative source.
+- An outbox written once does not prove external systems processed only once.
 
-## 14. Vận hành, audit và phục hồi
+## 14. Operations, auditing, and recovery
 
-### 14.1. Sự kiện cần quan sát
+### 14.1. Events to observe
 
-Có thể ghi nhận các sự kiện tạo ý định, replay kết quả, xung đột fingerprint, chờ xử lý, hết giới hạn và cần đối soát. Trường quan sát có thể gồm operation, phạm vi đã được rút gọn theo chính sách, request correlation ID, command ID, trạng thái và phiên bản profile.
+Record intent creation, outcome replay, fingerprint conflict, processing wait, limit exceedance, and reconciliation-needed events. Observable fields can include operation, policy-minimized scope, request correlation ID, command ID, state, and profile version.
 
-Không nhất thiết ghi nguyên key, body hoặc kết quả nhạy cảm vào log. Nếu cần liên kết các lần truyền, dùng định danh hoặc dấu vết phù hợp với chính sách dữ liệu và quyền truy cập.
+Do not necessarily log raw keys, bodies, or sensitive outcomes. When transmissions must be linked, use identifiers or digests matching data policies and access permissions.
 
-### 14.2. Chỉ số có ý nghĩa
+### 14.2. Meaningful metrics
 
-Các chỉ số hữu ích gồm tỷ lệ retry được replay, xung đột payload, thời gian chờ của request cạnh tranh, số bản ghi chưa xác định, độ tuổi của công việc đang xử lý và lỗi kho trạng thái.
+Useful metrics include replayed retry rate, payload conflict rate, waiting duration for competing requests, unknown-record counts, age of in-progress tasks, and state-store errors.
 
-Một lượng replay tăng có thể phản ánh lỗi mạng hoặc client retry sai, không nhất thiết là tấn công. Một lượng key mới tăng mạnh có thể phản ánh tải hợp lệ hoặc lạm dụng tài nguyên. Cảnh báo cần gắn với ngữ cảnh và giới hạn đã thiết kế.
+Rising replays can reflect network issues or buggy client retries rather than an attack. A surge in new keys can reflect legitimate traffic or resource abuse. Alerts need context and designed bounds.
 
-### 14.3. Công cụ phục hồi không được tạo đường lặp mới
+### 14.3. Recovery tools must not create new duplication paths
 
-Khi hỗ trợ viên xử lý một ý định chưa rõ kết quả, công cụ phải hiển thị thông tin đã xác minh và giới hạn hành động. Không nên có nút “chạy lại” chỉ đơn giản xóa key rồi gửi lệnh mới mà không kiểm tra hiệu ứng trước đó.
+When support staff handle an intent with an unknown outcome, tools must show verified facts and restrict actions. Avoid a "rerun" button that simply deletes the key and submits a new command without checking prior effects.
 
-Nếu cần can thiệp thủ công, phải có quyền, audit, định danh hành động phục hồi và quy trình đối soát. Mục tiêu là xác nhận hoặc hoàn thiện cùng ý định theo chính sách, không làm mất dấu vết khiến lần retry tiếp theo thực hiện lại.
+When manual intervention is required, enforce permissions, audits, recovery action IDs, and reconciliation procedures. The goal is confirming or completing the same intent per policy, never erasing traces so the next retry runs again.
 
-## 15. Mẫu đặc tả ngắn
+## 15. Concise specification template
 
 ```text
 ID: SEC-API-ENROLLMENT-IDEMPOTENCY
 
-Mục tiêu:
-Các lần truyền lại của cùng ý định tạo đăng ký không tạo thêm hiệu ứng
-nghiệp vụ trong phạm vi và thời hạn được cam kết.
+Objective:
+Retransmissions of the same enrollment creation intent create no extra business
+effects within the committed scope and duration.
 
-Phạm vi key:
-Tenant đã xác minh + chủ thể ổn định + enrollment.create + client key.
-Không dùng nguyên token xác thực làm định danh ổn định.
+Key scope:
+Verified tenant + stable principal + enrollment.create + client key.
+Never use raw authentication tokens as stable identity.
 
 Fingerprint:
-Bao gồm khóa học, học viên thực tế, chu kỳ và phiên bản schema theo
-quy tắc chuẩn hóa hoặc so sánh byte đã được lựa chọn, công bố.
+Includes course, actual learner, cycle, and schema version per
+the chosen and published canonicalization or byte-comparison rule.
 
-Hành vi:
-Cùng key và fingerprint: đọc hoặc chờ kết quả theo trạng thái.
-Cùng key khác fingerprint: từ chối xung đột, không thực hiện nội dung mới.
-Kết quả chưa xác định: đối soát, không tự chạy lại vì timeout.
+Behavior:
+Same key and fingerprint: read or wait for outcome per state.
+Same key, differing fingerprint: reject conflict, do not execute new content.
+Unknown outcome: reconcile, never auto-rerun on timeout.
 
-Tính nguyên tử:
-Giành quyền xử lý dựa trên cơ chế chung giữa các instance.
-Các hiệu ứng cục bộ, outbox và kết quả key nằm trong ranh giới
-transaction hoặc cơ chế phục hồi đã được chứng minh tương đương.
+Atomicity:
+Acquire processing right via a shared cross-instance mechanism.
+Local effects, outbox, and key outcome reside in a transaction boundary
+or proven equivalent recovery mechanism.
 
-Quyền truy cập:
-Mỗi lần gọi và trả kết quả đều kiểm tra danh tính, quyền và phạm vi.
-Key không cấp quyền đọc dữ liệu hoặc thực hiện chức năng.
+Access rights:
+Every call and outcome return checks identity, permissions, and scope.
+Keys do not grant permission to read data or invoke functions.
 
-Tích hợp bên ngoài:
-Định danh giao lặp phải ổn định; phía nhận có cơ chế xử lý lặp hoặc
-quy trình đối soát. Không suy ra exactly-once từ outbox đơn thuần.
+External integration:
+Delivery IDs must be stable; receivers support deduplication or
+reconciliation procedures. Do not infer exactly-once from outbox alone.
 
-Vòng đời và giới hạn:
-Nêu rõ thời hạn kết quả, hành vi sau hết hạn, cách xử lý bản ghi đang
-chạy hoặc chưa xác định, quota và thời gian chờ tối đa.
+Lifecycle and limits:
+Specify outcome retention, post-expiration behavior, handling of in-progress
+or unknown records, quotas, and maximum wait times.
 
-Hành vi khi lỗi:
-Không xử lý thiếu bảo vệ khi kho trạng thái không thể đưa ra quyết định.
-Không phát lại bí mật hoặc dữ liệu đã mất quyền truy cập.
+Failure behavior:
+Never run unprotected when the state store cannot make a decision.
+Never replay secrets or data for which access was revoked.
 
-Bằng chứng:
-Retry, request cạnh tranh đa instance, mất phản hồi sau commit,
-khác payload, thu hồi quyền, lỗi tích hợp, cleanup và phục hồi.
+Evidence:
+Retries, multi-instance concurrent requests, lost post-commit responses,
+payload mismatches, permission revocation, integration faults, cleanup, recovery.
 
-Chủ sở hữu:
-Nhóm API quản lý profile và phạm vi; nhóm dữ liệu bảo đảm nguyên tử;
-nhóm tích hợp xử lý giao lặp; nhóm vận hành quản lý đối soát và vòng đời.
+Owners:
+API team manages profile and scope; data team ensures atomicity;
+integration team handles duplicate delivery; operations manages reconciliation and lifecycle.
 ```
 
-Idempotency key có giá trị khi nó gắn các lần truyền với cùng ý định, được thực thi bằng trạng thái bền vững và cơ chế phân xử nhất quán. Yêu cầu bảo mật cần đi xa hơn một header: bảo vệ quyền truy cập kết quả, ràng buộc payload, xác định hiệu ứng được cam kết và chuẩn bị cách phục hồi khi hệ thống chưa biết một hành động đã xảy ra hay chưa.
+Idempotency keys provide value when they tie retransmissions to the same intent and are enforced with durable state and consistent arbitration. Security requirements must go beyond a header: protecting result access, binding payloads, defining committed effects, and preparing recovery when the system does not yet know whether an action occurred.

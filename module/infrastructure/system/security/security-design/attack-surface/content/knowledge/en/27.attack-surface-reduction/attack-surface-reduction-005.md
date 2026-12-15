@@ -1,121 +1,121 @@
 # Close unused management path
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích management path và phân biệt đường quản trị với data plane phục vụ nghiệp vụ.
-- Inventory endpoint, port, protocol, account, route và công cụ có khả năng quản trị hệ thống.
-- Nhận diện đường quản trị không còn owner, không còn mục đích hoặc không còn được sử dụng.
-- Đánh giá dependency và rủi ro vận hành trước khi đóng một management path.
-- Lập kế hoạch disable/decommission an toàn theo từng lớp network, identity, DNS, certificate, secret và application.
-- Thu hồi quyền, credential, trust relationship và access grant liên quan.
-- Duy trì break-glass và khả năng phục hồi mà không giữ lại đường quản trị thường trực quá rộng.
-- Xác minh không còn route thay thế, listener, account hoặc automation sử dụng đường đã đóng.
-- Theo dõi configuration drift, shadow management path và thay đổi làm đường cũ xuất hiện trở lại.
-- Ghi evidence, rollback condition và owner cho quá trình đóng management path.
+- Explain management paths and distinguish the management plane from the business data plane.
+- Inventory endpoints, ports, protocols, accounts, routes, and tools capable of administering the system.
+- Identify management paths that lack an owner, lack a purpose, or are no longer used.
+- Assess dependencies and operational risks before closing a management path.
+- Plan safe disablement/decommissioning across network, identity, DNS, certificate, secret, and application layers.
+- Revoke associated permissions, credentials, trust relationships, and access grants.
+- Maintain break-glass and recovery capabilities without leaving overly broad permanent management paths.
+- Verify no alternate routes, listeners, accounts, or automation continue using closed paths.
+- Monitor for configuration drift, shadow management paths, and changes that cause old paths to reappear.
+- Record evidence, rollback conditions, and owners for closing management paths.
 
-## 1. Management path là gì?
+## 1. What is a management path?
 
-**Management path** là đường truy cập cho phép người hoặc workload quản trị, cấu hình, giám sát, triển khai, khôi phục hoặc thay đổi trạng thái của hệ thống. Đường này có thể đi qua admin API, remote shell, VPN, bastion, cloud console, Kubernetes API, hypervisor console, database management interface, CI/CD controller, backup console hoặc out-of-band management network.
+A **management path** is an access path that allows a human or workload to administer, configure, monitor, deploy, recover, or alter the state of a system. This path may traverse an admin API, remote shell, VPN, bastion, cloud console, Kubernetes API, hypervisor console, database management interface, CI/CD controller, backup console, or out-of-band management network.
 
-Management path thường có quyền cao hơn data plane. Nếu bị lộ hoặc bị sử dụng trái phép, attacker có thể thay đổi cấu hình, tạo credential, triển khai code, tắt logging, đọc dữ liệu hoặc chiếm quyền trên nhiều workload.
+Management paths typically hold higher privileges than the data plane. If exposed or abused, an attacker can alter configurations, create credentials, deploy code, disable logging, read data, or take control across multiple workloads.
 
-**Close unused management path** là quá trình xác định và vô hiệu hóa đường quản trị không còn cần thiết, sau khi xác minh dependency và bảo đảm vẫn có phương án vận hành/khôi phục được phê duyệt. Đóng đường không dùng giúp giảm attack surface, loại bỏ điểm truy cập khó giám sát và giảm khả năng attacker sử dụng một interface cũ làm bước pivot.
+**Close unused management path** is the process of identifying and disabling management paths that are no longer needed, after verifying dependencies and ensuring an approved operational/recovery alternative remains available. Closing unused paths reduces the attack surface, removes hard-to-monitor entry points, and reduces the chance of attackers using an old interface as a pivot point.
 
-### 1.1. Vì sao management path đặc biệt nhạy cảm?
+### 1.1. Why are management paths especially sensitive?
 
-- Có thể cấp quyền thay đổi cấu hình hoặc identity.
-- Có thể truy cập nhiều asset cùng lúc.
-- Thường có credential, certificate hoặc role đặc quyền.
-- Có thể bypass một số kiểm soát dành cho user-facing application.
-- Đôi khi ít được sử dụng nên thiếu monitoring.
-- Có thể tồn tại lâu sau khi dự án hoặc vendor kết thúc.
-- Có thể được mở tạm thời rồi bị quên đóng.
+- Can grant permissions to modify configurations or identities.
+- Can access multiple assets simultaneously.
+- Often hold privileged credentials, certificates, or roles.
+- May bypass certain controls intended for user-facing applications.
+- Sometimes receive low usage and therefore lack monitoring.
+- Can persist long after a project or vendor engagement ends.
+- Can be opened temporarily and forgotten.
 
-### 1.2. Unused không đồng nghĩa với an toàn
+### 1.2. Unused does not mean safe
 
-Một endpoint ít được sử dụng vẫn có thể bị attacker phát hiện và gọi. Một account không có login gần đây vẫn có thể có token hoặc key còn hiệu lực. Một port không có traffic trong một tuần có thể chỉ được dùng cho maintenance hàng tháng. Cần xác minh purpose, owner, dependency và lifecycle trước khi kết luận unused.
+A rarely used endpoint can still be discovered and called by an attacker. An account without recent logins may still hold valid tokens or keys. A port with no traffic for a week might only be used for monthly maintenance. Verify purpose, owner, dependencies, and lifecycle before concluding a path is unused.
 
-## 2. Management plane và data plane
+## 2. Management plane vs. data plane
 
-Phân biệt management plane với data plane giúp nhận diện đúng phạm vi cần đóng.
+Distinguishing the management plane from the data plane helps identify the proper scope to close.
 
-| Plane | Mục đích | Ví dụ |
+| Plane | Purpose | Examples |
 |---|---|---|
-| Management plane | Quản trị, cấu hình và điều khiển | Admin API, SSH, cloud console, K8s API |
-| Data plane | Xử lý lưu lượng nghiệp vụ | Public API, application service, database query |
-| Control/automation plane | Tự động hóa thay đổi và triển khai | CI/CD, IaC runner, deployment controller |
-| Observability plane | Thu thập và điều tra telemetry | Monitoring console, log search, tracing UI |
-| Recovery plane | Backup, restore và emergency access | Backup console, DR interface, break-glass |
+| Management plane | Administration, configuration, and control | Admin API, SSH, cloud console, K8s API |
+| Data plane | Processing business traffic | Public API, application service, database queries |
+| Control/automation plane | Automating changes and deployments | CI/CD, IaC runner, deployment controller |
+| Observability plane | Collecting and investigating telemetry | Monitoring console, log search, tracing UI |
+| Recovery plane | Backup, restore, and emergency access | Backup console, DR interface, break-glass |
 
-Một thành phần có thể đảm nhiệm nhiều vai trò. Ví dụ monitoring agent vừa gửi telemetry vừa có remote management interface. Inventory cần tách các chức năng và quyền tương ứng.
+A single component may serve multiple roles. For example, a monitoring agent might both ship telemetry and expose a remote management interface. Inventories must separate these functions and their respective permissions.
 
-### 2.1. Management path không chỉ là port quản trị
+### 2.1. Management paths are more than administrative ports
 
-Đường quản trị có thể là:
+A management path can be:
 
-- HTTPS admin endpoint.
-- SSH/RDP hoặc remote desktop gateway.
-- VPN, bastion hoặc zero-trust access proxy.
-- Cloud provider console và API.
-- Kubernetes API, dashboard và admission controller.
-- Database admin endpoint.
-- Hypervisor/BMC/IPMI/serial console.
-- CI/CD runner, artifact registry và deployment API.
-- Backup, storage và key management console.
-- Vendor support tunnel hoặc remote agent.
+- HTTPS admin endpoints.
+- SSH/RDP or remote desktop gateways.
+- VPNs, bastions, or zero-trust access proxies.
+- Cloud provider consoles and APIs.
+- Kubernetes APIs, dashboards, and admission controllers.
+- Database admin endpoints.
+- Hypervisor/BMC/IPMI/serial consoles.
+- CI/CD runners, artifact registries, and deployment APIs.
+- Backup, storage, and key management consoles.
+- Vendor support tunnels or remote agents.
 
-### 2.2. Internal không đồng nghĩa với cần thiết
+### 2.2. Internal does not mean necessary
 
-Một endpoint chỉ truy cập được từ private network vẫn là attack surface. Nếu không còn owner hoặc purpose, việc giữ endpoint có thể tạo đường pivot sau khi một workload nội bộ bị compromise.
+An endpoint reachable only from a private network is still part of the attack surface. If it lacks an owner or purpose, keeping it can create a pivot path once an internal workload is compromised.
 
-### 2.3. Management path và service identity
+### 2.3. Management paths and service identities
 
-Một automation service có thể không có giao diện người dùng nhưng vẫn có quyền quản trị. Scheduled job, service principal, deployment bot và integration credential cũng cần được inventory như management path.
+An automation service may have no UI yet still hold administrative privileges. Scheduled jobs, service principals, deployment bots, and integration credentials must also be inventoried as management paths.
 
-## 3. Inventory management path
+## 3. Inventorying management paths
 
-Không thể đóng đường quản trị nếu không biết nó tồn tại ở đâu và ai sử dụng.
+You cannot close a management path if you do not know where it exists and who uses it.
 
-### 3.1. Nguồn inventory
+### 3.1. Inventory sources
 
-- Network scan và port/service inventory được phê duyệt.
-- Cloud asset/configuration inventory.
-- API gateway và load balancer route.
-- Firewall, security group, network ACL và VPN policy.
-- DNS zone, certificate inventory và service discovery.
-- Identity provider, IAM role, service principal và local account.
-- Kubernetes ingress, service, API server và RBAC.
-- CI/CD workflow, runner, deployment controller.
-- Monitoring, backup, hypervisor và out-of-band console.
-- Vendor integration, support tunnel và remote access agent.
+- Approved network scans and port/service inventories.
+- Cloud asset/configuration inventories.
+- API gateway and load balancer routes.
+- Firewalls, security groups, network ACLs, and VPN policies.
+- DNS zones, certificate inventories, and service discovery.
+- Identity providers, IAM roles, service principals, and local accounts.
+- Kubernetes ingresses, services, API servers, and RBAC.
+- CI/CD workflows, runners, and deployment controllers.
+- Monitoring, backup, hypervisor, and out-of-band consoles.
+- Vendor integrations, support tunnels, and remote access agents.
 
-### 3.2. Trường thông tin tối thiểu
+### 3.2. Minimum required fields
 
-Với mỗi management path, ghi:
+For each management path, record:
 
-- Path ID và owner.
-- Asset, environment, account, region và network zone.
-- Endpoint, IP/DNS, port, protocol và route.
-- Principal, authentication method và privilege.
+- Path ID and owner.
+- Asset, environment, account, region, and network zone.
+- Endpoint, IP/DNS, port, protocol, and route.
+- Principal, authentication method, and privileges.
 - Business/operational purpose.
-- User, team, automation và vendor consumer.
-- Last successful use và expected schedule.
-- Dependency, monitoring và incident runbook.
-- Approval, expiry và decommission status.
+- Users, teams, automation, and vendor consumers.
+- Last successful use and expected schedule.
+- Dependencies, monitoring, and incident runbooks.
+- Approval, expiry, and decommission status.
 
 ### 3.3. Runtime discovery
 
-Đối chiếu IaC/source với trạng thái runtime. Một firewall rule có thể được tạo thủ công; một endpoint có thể được bật bởi feature flag; một vendor tunnel có thể được cấu hình ngoài repository. Không dựa duy nhất vào code search hoặc sơ đồ kiến trúc.
+Reconcile IaC/source code with runtime state. A firewall rule may be created manually; an endpoint may be toggled by a feature flag; a vendor tunnel may be configured outside the repository. Do not rely solely on code searches or architecture diagrams.
 
-### 3.4. Shadow management path
+### 3.4. Shadow management paths
 
-Tìm interface do team tự tạo, temporary bastion, debug port, legacy VPN, local admin account, unmanaged agent và vendor tool. Shadow path thường thiếu owner, logging và quy trình review.
+Look for team-created interfaces, temporary bastions, debug ports, legacy VPNs, local admin accounts, unmanaged agents, and vendor tools. Shadow paths typically lack owners, logging, and review processes.
 
-## 4. Phân loại exposure và mức đặc quyền
+## 4. Classifying exposure and privilege levels
 
-Không phải management path nào cũng có cùng rủi ro.
+Not all management paths carry the same risk.
 
 ### 4.1. Exposure
 
@@ -124,72 +124,72 @@ Không phải management path nào cũng có cùng rủi ro.
 - Corporate network.
 - Private application subnet.
 - Dedicated management network.
-- Local console hoặc out-of-band network.
+- Local console or out-of-band network.
 - Workload-to-workload management API.
 
 ### 4.2. Privilege
 
 - Read-only status.
 - Operational restart/scale.
-- Configuration change.
+- Configuration changes.
 - Deployment/release.
 - Identity and access administration.
 - Network/security policy administration.
 - Key/secret management.
-- Backup/restore và data export.
+- Backup/restore and data export.
 - Hypervisor/host/root access.
 
 ### 4.3. Risk context
 
-Đánh giá asset criticality, privilege, public exposure, authentication strength, monitoring, frequency of use và blast radius. Một đường quản trị ít dùng nhưng có quyền root trên production vẫn cần được ưu tiên rà soát.
+Evaluate asset criticality, privilege, public exposure, authentication strength, monitoring, usage frequency, and blast radius. A rarely used management path with root privileges on production still requires priority review.
 
 ### 4.4. Risk classification
 
-Có thể xếp mức khẩn cấp, cao, trung bình hoặc thấp theo policy. Đường public có quyền cao, không có owner và không có MFA thường cần xử lý sớm. Không dùng tần suất truy cập thấp làm tiêu chí duy nhất để đóng.
+Paths can be ranked critical, high, medium, or low per policy. Public paths with high privilege, no owner, and no MFA usually require prompt handling. Do not use low access frequency as the sole criterion for closure.
 
-## 5. Xác định một path có thực sự unused không
+## 5. Determining whether a path is truly unused
 
-Việc xác định cần kết hợp owner confirmation và telemetry.
+Determination requires combining owner confirmation and telemetry.
 
-### 5.1. Dấu hiệu unused
+### 5.1. Signs of being unused
 
-- Không còn service hoặc team owner.
-- Dự án, vendor hoặc môi trường đã ngừng.
-- DNS/route trỏ tới asset đã decommission.
-- Credential không còn consumer hợp lệ.
-- Không có traffic trong nhiều chu kỳ vận hành.
-- Automation đã được thay thế.
-- Endpoint đã được migrate sang control plane khác.
-- Contract/support agreement đã kết thúc.
+- No remaining service or team owner.
+- Project, vendor, or environment has been retired.
+- DNS/routes point to decommissioned assets.
+- Credentials have no remaining valid consumers.
+- No traffic across multiple operational cycles.
+- Automation has been replaced.
+- Endpoint has migrated to another control plane.
+- Contract/support agreement has ended.
 
-### 5.2. Kiểm tra chu kỳ dài
+### 5.2. Checking long cycles
 
-Một đường có thể chỉ được dùng khi patch, DR test, quarterly maintenance hoặc emergency. Quan sát cần bao phủ đủ chu kỳ và lịch vận hành. Hỏi owner về use case hiếm trước khi disable.
+A path may be used only during patching, DR tests, quarterly maintenance, or emergencies. Observation must span full operational cycles and schedules. Consult the owner about rare use cases before disabling.
 
-### 5.3. Xác minh consumer
+### 5.3. Verifying consumers
 
-Kiểm tra log, connection, authentication event, scheduled job, script, monitoring probe và vendor access. Consumer có thể không xuất hiện trong dashboard traffic nếu sử dụng private path hoặc credential được gọi gián tiếp.
+Inspect logs, connections, authentication events, scheduled jobs, scripts, monitoring probes, and vendor access. Consumers may not show up in traffic dashboards if they use private paths or indirectly invoked credentials.
 
-### 5.4. Không có telemetry không chứng minh không sử dụng
+### 5.4. Absence of telemetry does not prove non-use
 
-Nếu log bị thiếu, flow chưa được instrument hoặc clock không đồng bộ, absence of evidence không phải evidence of absence. Cần bổ sung monitoring hoặc xác nhận từ owner và dependency trước khi đóng.
+If logs are missing, flows are uninstrumented, or clocks are unsynchronized, absence of evidence is not evidence of absence. Add monitoring or confirm with owners and dependencies before closing.
 
-## 6. Dependency mapping trước khi decommission
+## 6. Dependency mapping before decommissioning
 
-Một management path có thể phục vụ nhiều quy trình hợp lệ.
+A single management path may serve multiple valid workflows.
 
-### 6.1. Dependency cần kiểm tra
+### 6.1. Dependencies to check
 
-- Deployment và rollback.
-- Monitoring/health check.
-- Backup và restore.
-- Patch/update và vulnerability remediation.
-- Incident response và forensic access.
+- Deployment and rollback.
+- Monitoring/health checks.
+- Backup and restore.
+- Patching/updates and vulnerability remediation.
+- Incident response and forensic access.
 - Database maintenance.
 - Certificate/key rotation.
-- Vendor support và license management.
-- Disaster recovery và business continuity.
-- Compliance evidence và audit.
+- Vendor support and license management.
+- Disaster recovery and business continuity.
+- Compliance evidence and auditing.
 
 ### 6.2. Dependency graph
 
@@ -211,382 +211,382 @@ Config API   Deployment controller
 Production assets / workloads
 ~~~
 
-Nếu một đường được dùng bởi nhiều consumer, cần xác định từng consumer và phương án thay thế trước khi disable.
+If a path is used by multiple consumers, identify every consumer and replacement option before disabling.
 
-### 6.3. Alternate path
+### 6.3. Alternate paths
 
-Xác minh đường thay thế có được phê duyệt, có owner và đủ kiểm soát không. Không tạo một management path mới rộng hơn chỉ để thay thế đường cũ.
+Verify replacement paths are approved, have owners, and enforce adequate controls. Do not create a new, broader management path merely to replace an old one.
 
-### 6.4. Dependency owner
+### 6.4. Dependency owners
 
-Mỗi consumer cần xác nhận migration hoặc ngừng sử dụng. Nếu không có owner, escalates tới service owner hoặc risk owner theo quy trình.
+Each consumer must confirm migration or retirement. If no owner exists, escalate to the service owner or risk owner per policy.
 
-## 7. Ownership, approval và decommission record
+## 7. Ownership, approval, and decommission records
 
-Đóng management path là một thay đổi vận hành có thể ảnh hưởng availability và recovery.
+Closing a management path is an operational change that can impact availability and recovery.
 
-### 7.1. Owner
+### 7.1. Owners
 
-Xác định technical owner, service owner, security reviewer và operations owner. Với vendor path, xác định cả internal sponsor và contact phía vendor.
+Identify the technical owner, service owner, security reviewer, and operations owner. For vendor paths, identify both the internal sponsor and vendor contact.
 
-### 7.2. Approval
+### 7.2. Approvals
 
-Approval nên ghi:
+Approvals should record:
 
-- Path ID và asset.
-- Lý do đóng.
-- Consumer và dependency đã kiểm tra.
-- Thời điểm disable.
+- Path ID and asset.
+- Reason for closure.
+- Consumers and dependencies checked.
+- Disablement timestamp.
 - Expected impact.
-- Rollback condition.
-- Emergency access còn lại.
-- Approver và change reference.
+- Rollback conditions.
+- Remaining emergency access.
+- Approver and change reference.
 
-### 7.3. Change window
+### 7.3. Change windows
 
-Chọn thời điểm ít ảnh hưởng, tránh trùng deployment, maintenance hoặc DR test. Với production, có thể cần canary disable hoặc staged rollout.
+Select low-impact timing avoiding overlaps with deployments, maintenance, or DR tests. In production, canary disablement or staged rollouts may be required.
 
 ### 7.4. Decommission evidence
 
-Lưu cấu hình trước/sau, firewall diff, IAM change, DNS/certificate update, test result và owner confirmation. Evidence cần đủ để chứng minh đường đã đóng và không có consumer hợp lệ bị gián đoạn.
+Save before/after configurations, firewall diffs, IAM changes, DNS/certificate updates, test results, and owner confirmations. Evidence must be sufficient to prove the path is closed and no valid consumers were disrupted.
 
-## 8. Quy trình đóng management path
+## 8. Process for closing a management path
 
-Một quy trình có kiểm soát giúp tránh đóng nhầm hoặc để lại credential.
+A controlled process helps avoid accidental closures or leftover credentials.
 
-### 8.1. Các bước
+### 8.1. Steps
 
-1. Xác định path và asset chính xác.
-2. Xác minh owner, purpose và consumer.
-3. Kiểm tra usage qua đủ chu kỳ vận hành.
-4. Lập dependency map và alternate access plan.
-5. Xác định credential, role, certificate và secret liên quan.
-6. Chuẩn bị change, approval và rollback condition.
-7. Disable path ở lớp phù hợp theo từng bước.
-8. Thu hồi access grant và credential không còn cần.
-9. Xóa route/DNS/port/agent/configuration cũ.
-10. Kiểm tra consumer hợp lệ và business workflow.
-11. Xác minh không còn listener hoặc alternate path.
-12. Theo dõi telemetry sau decommission.
-13. Cập nhật inventory và decommission record.
+1. Identify the exact path and asset.
+2. Verify owner, purpose, and consumers.
+3. Check usage across full operational cycles.
+4. Build the dependency map and alternate access plan.
+5. Identify associated credentials, roles, certificates, and secrets.
+6. Prepare change record, approvals, and rollback conditions.
+7. Disable the path at the appropriate layers step-by-step.
+8. Revoke unnecessary access grants and credentials.
+9. Remove old routes/DNS/ports/agents/configurations.
+10. Verify valid consumers and business workflows.
+11. Verify no listeners or alternate paths remain.
+12. Monitor telemetry post-decommission.
+13. Update the inventory and decommission record.
 
-### 8.2. Disable trước, delete sau
+### 8.2. Disable first, delete later
 
-Khi có thể, disable hoặc deny path trước để quan sát tác động. Sau thời gian xác nhận ổn định, xóa cấu hình, credential và resource không còn cần. Một số secret cần revoke ngay nếu có nguy cơ compromise.
+When possible, disable or deny the path first to observe impact. After confirming stability, delete unneeded configurations, credentials, and resources. Some secrets must be revoked immediately if compromise is suspected.
 
-### 8.3. Atomicity và sequencing
+### 8.3. Atomicity and sequencing
 
-Không xóa DNS trước khi xác định dependency; không revoke certificate dùng chung khi chưa tách consumer. Lập thứ tự theo dependency và dùng change plan để tránh trạng thái nửa đóng nửa mở.
+Do not delete DNS before checking dependencies; do not revoke shared certificates before splitting consumers. Sequence steps according to dependencies and use a change plan to avoid half-closed, half-open states.
 
 ### 8.4. Close all layers
 
-Một path có thể gồm DNS, gateway, firewall, IAM, service listener và credential. Chỉ đóng một lớp có thể để lại đường truy cập qua IP trực tiếp hoặc account khác. Xác minh tất cả lớp có liên quan.
+A path may span DNS, gateways, firewalls, IAM, service listeners, and credentials. Closing only one layer can leave access open via direct IP or another account. Verify every related layer.
 
-## 9. Đóng network route, port và listener
+## 9. Closing network routes, ports, and listeners
 
-Network control thường là lớp đầu tiên nhìn thấy được nhưng không phải lớp duy nhất.
+Network controls are often the first visible layer, though not the only layer.
 
-### 9.1. Firewall và security group
+### 9.1. Firewalls and security groups
 
-Xóa hoặc thu hẹp rule chỉ sau khi xác định source/destination/port và consumer. Tránh rule wildcard hoặc rule tạm không có expiry. Kiểm tra ingress lẫn egress.
+Delete or narrow rules only after confirming source/destination/port and consumers. Avoid wildcard rules or temporary rules without expiries. Check both ingress and egress.
 
-### 9.2. VPN và bastion
+### 9.2. VPNs and bastions
 
-Gỡ route, group membership, peer, client profile và access policy không còn cần. Xác minh tunnel hoặc bastion khác không cung cấp cùng quyền.
+Remove unneeded routes, group memberships, peers, client profiles, and access policies. Verify other tunnels or bastions do not grant equivalent access.
 
-### 9.3. Listener và service
+### 9.3. Listeners and services
 
-Tắt service, port, admin console hoặc management interface ở host/container. Kiểm tra process supervisor, sidecar, host network và port mapping để chắc chắn listener không tự bật lại.
+Shut down unneeded services, ports, admin consoles, or management interfaces on hosts/containers. Check process supervisors, sidecars, host networks, and port mappings to ensure listeners do not restart automatically.
 
-### 9.4. Load balancer và gateway
+### 9.4. Load balancers and gateways
 
-Gỡ route, target group, listener, health check và backend mapping. Xác minh không còn direct backend access bỏ qua gateway.
+Remove routes, target groups, listeners, health checks, and backend mappings. Verify no direct backend access bypasses the gateway.
 
 ### 9.5. Network verification
 
-Dùng cấu hình và test kết nối được phê duyệt để xác nhận source không còn truy cập được. Kiểm tra từ các network zone liên quan, không chỉ từ máy quản trị.
+Use approved configuration reviews and connectivity tests to confirm sources can no longer connect. Test from relevant network zones, not only from an administrator's workstation.
 
-## 10. Thu hồi identity, role và credential
+## 10. Revoking identities, roles, and credentials
 
-Đóng network path nhưng để credential sống có thể giữ lại một đường truy cập khác.
+Closing a network path while leaving credentials active can preserve another access route.
 
 ### 10.1. Identity inventory
 
-Tìm user, local account, service principal, API key, SSH key, certificate, robot account, token và vendor identity liên quan.
+Locate related users, local accounts, service principals, API keys, SSH keys, certificates, robot accounts, tokens, and vendor identities.
 
-### 10.2. Access grant
+### 10.2. Access grants
 
-Gỡ group membership, IAM role, RBAC binding, database grant, sudo rule, resource policy và delegated permission không còn cần.
+Remove unneeded group memberships, IAM roles, RBAC bindings, database grants, sudo rules, resource policies, and delegated permissions.
 
 ### 10.3. Credential revocation
 
-Revoke token, API key, SSH certificate, client certificate và password theo lifecycle. Nếu credential dùng chung với consumer khác, rotate và migrate consumer trước khi revoke.
+Revoke tokens, API keys, SSH certificates, client certificates, and passwords per lifecycle policy. If a credential is shared with other consumers, rotate and migrate consumers before revoking.
 
-### 10.4. Federation và trust
+### 10.4. Federation and trust
 
-Xóa trust relationship, OIDC/SAML integration, cross-account role trust hoặc client registration đã ngừng. Kiểm tra audience, subject và redirect URI còn được chấp nhận ở nơi khác không.
+Remove retired trust relationships, OIDC/SAML integrations, cross-account role trusts, or client registrations. Verify whether audiences, subjects, and redirect URIs remain accepted elsewhere.
 
-### 10.5. Session và cache
+### 10.5. Sessions and caches
 
-Thu hồi session/refresh token, clear credential cache và kiểm tra token lifetime. Một access grant bị xóa không nhất thiết vô hiệu hóa token đã phát hành ngay lập tức.
+Revoke sessions/refresh tokens, clear credential caches, and check token lifetimes. Removing an access grant does not necessarily invalidate already-issued tokens immediately.
 
-## 11. DNS, certificate, secret và configuration cleanup
+## 11. DNS, certificate, secret, and configuration cleanup
 
-Các tham chiếu cũ có thể tiếp tục duy trì management path.
+Old references can keep a management path alive.
 
 ### 11.1. DNS
 
-Xóa hoặc cập nhật record, alias, private zone và service discovery entry. Kiểm tra TTL, cache và split-horizon DNS. Không để hostname cũ trỏ tới resource tái sử dụng bởi bên khác.
+Delete or update records, aliases, private zones, and service discovery entries. Check TTLs, caches, and split-horizon DNS. Never leave old hostnames pointing to resources reusable by external parties.
 
-### 11.2. Certificate
+### 11.2. Certificates
 
-Thu hồi hoặc hết hạn certificate không còn dùng theo policy. Xóa trust anchor, client certificate mapping và certificate automation. Tránh revoke certificate dùng chung khi chưa xác định consumer.
+Revoke or expire unused certificates per policy. Remove trust anchors, client certificate mappings, and certificate automation. Avoid revoking shared certificates before identifying all consumers.
 
-### 11.3. Secret và key
+### 11.3. Secrets and keys
 
-Xóa secret reference, rotate shared credential và thu hồi key không còn cần. Kiểm tra secret manager version, CI variable, local config và backup.
+Remove secret references, rotate shared credentials, and revoke unneeded keys. Check secret manager versions, CI variables, local configs, and backups.
 
 ### 11.4. Configuration
 
-Xóa feature flag, environment variable, IaC resource, deployment manifest và automation script cũ. Không chỉ disable thủ công nếu IaC sẽ tạo lại ở lần deploy tiếp theo.
+Remove feature flags, environment variables, IaC resources, deployment manifests, and legacy automation scripts. Do not disable manually only if IaC will recreate them on the next deploy.
 
 ### 11.5. Certificate/secret reuse
 
-Một credential có thể được dùng ở nhiều path. Trước khi xóa, xác định toàn bộ consumer. Nếu credential bị lộ, ưu tiên revoke/rotate và xử lý consumer theo incident process.
+One credential may serve multiple paths. Before deleting, identify all consumers. If the credential was exposed, prioritize revoking/rotating and handling consumers per incident procedures.
 
-## 12. Cloud, container và Kubernetes management path
+## 12. Cloud, container, and Kubernetes management paths
 
-Management interface trong cloud-native environment có thể phân tán qua nhiều control plane.
+Management interfaces in cloud-native environments can be distributed across multiple control planes.
 
 ### 12.1. Cloud console/API
 
-Rà soát account, role, access key, federation, service principal, support access và management endpoint. Gỡ quyền không còn owner và hạn chế root/admin access.
+Review accounts, roles, access keys, federation, service principals, support access, and management endpoints. Remove unowned permissions and restrict root/admin access.
 
 ### 12.2. Kubernetes
 
-Kiểm tra API server exposure, dashboard, kubeconfig, service account, RBAC binding, admission webhook, node SSH và management port. Xóa binding hoặc endpoint không còn dùng; xác minh automation và operator đã chuyển sang đường được phê duyệt.
+Check API server exposure, dashboards, kubeconfigs, service accounts, RBAC bindings, admission webhooks, node SSH, and management ports. Remove unused bindings or endpoints; verify automation and operators have migrated to approved paths.
 
-### 12.3. Container platform
+### 12.3. Container platforms
 
-Tắt debug endpoint, remote shell, Docker/container runtime socket và management port không cần. Không mount host socket vào workload chỉ để tiện thao tác.
+Disable unnecessary debug endpoints, remote shells, Docker/container runtime sockets, and management ports. Never mount the host socket into workloads merely for convenience.
 
-### 12.4. IaC và GitOps
+### 12.4. IaC and GitOps
 
-Sửa nguồn cấu hình để resource không được tạo lại. Review plan/diff trước khi apply. Xác minh drift sau deployment và ghi change evidence.
+Update configuration sources so resources are not recreated. Review plans/diffs before applying. Check for post-deployment drift and record change evidence.
 
-### 12.5. Cloud resource policy
+### 12.5. Cloud resource policies
 
-Kiểm tra resource-based policy, bucket policy, KMS key policy, peering, private endpoint và cross-account trust. Gỡ principal hoặc route cũ ở cả source và destination.
+Inspect resource-based policies, bucket policies, KMS key policies, peering, private endpoints, and cross-account trusts. Remove old principals or routes at both source and destination.
 
-## 13. Legacy, debug và vendor management path
+## 13. Legacy, debug, and vendor management paths
 
-Đường cũ thường tồn tại ngoài quy trình chuẩn.
+Legacy paths frequently exist outside standard processes.
 
-### 13.1. Legacy interface
+### 13.1. Legacy interfaces
 
-Tìm protocol, API version, admin console và remote access method đã được thay thế. Xác minh client còn sử dụng trước khi disable.
+Identify superseded protocols, API versions, admin consoles, and remote access methods. Verify active clients before disabling.
 
-### 13.2. Debug và diagnostics
+### 13.2. Debug and diagnostics
 
-Tắt debug port, profiler, actuator endpoint, test console, verbose diagnostics và temporary support interface trong production. Nếu cần, giới hạn theo private access và thời gian.
+Disable debug ports, profilers, actuator endpoints, test consoles, verbose diagnostics, and temporary support interfaces in production. If needed, restrict to private access and time-bound windows.
 
-### 13.3. Vendor support tunnel
+### 13.3. Vendor support tunnels
 
-Xác định vendor account, remote agent, VPN tunnel, support token và maintenance window. Thu hồi sau khi ticket/contract kết thúc; yêu cầu reapproval cho lần hỗ trợ tiếp theo.
+Identify vendor accounts, remote agents, VPN tunnels, support tokens, and maintenance windows. Revoke once tickets/contracts conclude; require re-approval for future support sessions.
 
 ### 13.4. Out-of-band management
 
-BMC, IPMI, serial console và hypervisor console có thể độc lập với network data plane. Kiểm tra network riêng, local account, firmware và credential. Không bỏ qua chỉ vì không được route qua application network.
+BMC, IPMI, serial consoles, and hypervisor consoles can operate independently of the data-plane network. Inspect dedicated networks, local accounts, firmware, and credentials. Do not skip them simply because they are not routed over the application network.
 
 ### 13.5. Shadow IT
 
-Tìm tool do team tự triển khai, unmanaged remote access và shared administrator account. Đưa vào inventory và xác định owner trước khi đóng.
+Locate team-deployed tools, unmanaged remote access, and shared administrator accounts. Bring them into inventory and assign owners before closing.
 
-## 14. Duy trì break-glass và business continuity
+## 14. Maintaining break-glass and business continuity
 
-Đóng đường quản trị cũ không có nghĩa loại bỏ mọi khả năng emergency access.
+Closing legacy management paths does not mean eliminating all emergency access capabilities.
 
-### 14.1. Emergency access path
+### 14.1. Emergency access paths
 
-Duy trì một phương án break-glass được phê duyệt, có identity riêng, MFA, scope hẹp, expiry, alert và post-review. Không giữ nhiều đường emergency không có owner.
+Maintain an approved break-glass option with dedicated identities, MFA, narrow scope, expiry, alerts, and post-use review. Do not keep multiple unowned emergency paths.
 
 ### 14.2. Separation
 
-Tách emergency credential khỏi credential vận hành thường ngày. Bảo vệ lưu trữ, custody, rotation và quy trình sử dụng.
+Separate emergency credentials from daily operational credentials. Protect storage, custody, rotation, and usage procedures.
 
-### 14.3. Recovery test
+### 14.3. Recovery testing
 
-Kiểm tra operator có thể khôi phục hệ thống qua đường được duyệt. DR/restore test phải xác minh cả identity, network và dependency.
+Verify operators can recover systems via the approved path. DR/restore tests must validate identity, network, and dependencies.
 
-### 14.4. No hidden bypass
+### 14.4. No hidden bypasses
 
-Break-glass không được trở thành một route bí mật thiếu audit. Mọi lần sử dụng phải có incident/change reference và review sau sự kiện.
+Break-glass must never become an unaudited secret route. Every usage requires an incident/change reference and post-event review.
 
-### 14.5. Continuity plan
+### 14.5. Continuity plans
 
-Xác định ai có thể truy cập khi VPN, IdP hoặc management gateway chính unavailable. Có phương án độc lập nhưng được bảo vệ và kiểm thử định kỳ.
+Determine who can access systems when the primary VPN, IdP, or management gateway is unavailable. Maintain an independent yet protected and periodically tested fallback.
 
-## 15. Logging, backup và evidence sau khi đóng
+## 15. Logging, backups, and post-closure evidence
 
-Đóng một path có thể ảnh hưởng khả năng điều tra và khôi phục.
+Closing a path can affect investigative and recovery capabilities.
 
 ### 15.1. Preserve evidence
 
-Lưu configuration snapshot, access log, owner approval, identity grant và test result trước/sau. Không giữ secret plaintext trong change record.
+Save before/after configuration snapshots, access logs, owner approvals, identity grants, and test results. Do not store plaintext secrets in change records.
 
-### 15.2. Backup và restore
+### 15.2. Backup and restore
 
-Kiểm tra backup console, restore role và snapshot access. Đường quản trị không còn dùng trong production có thể vẫn cần trong recovery; nếu vậy, giữ đường riêng có kiểm soát thay vì giữ route thường trực.
+Check backup consoles, restore roles, and snapshot access. A management path unused in normal production may still be needed during recovery; if so, keep a dedicated controlled path rather than an always-open route.
 
 ### 15.3. Log access
 
-Gỡ quyền truy cập log/monitoring console không còn cần. Giữ retention và integrity của log phục vụ audit hoặc incident response.
+Remove unnecessary access permissions to log/monitoring consoles. Preserve log retention and integrity for auditing or incident response.
 
-### 15.4. Deletion và retention
+### 15.4. Deletion and retention
 
-Xóa configuration/credential theo policy, nhưng giữ evidence cần thiết theo legal hold và retention. Ghi rõ resource đã delete, disabled hay retained cho recovery.
+Delete configurations/credentials per policy while retaining required evidence under legal hold and retention rules. Document whether resources were deleted, disabled, or retained for recovery.
 
-## 16. Monitoring và phát hiện management path quay lại
+## 16. Monitoring and detecting management paths returning
 
-Một đường đã đóng có thể xuất hiện lại qua IaC, vendor change hoặc credential cũ.
+Closed paths can reappear via IaC, vendor changes, or old credentials.
 
 ### 16.1. Signals
 
-- Port/listener hoặc route cũ xuất hiện lại.
-- DNS record hoặc certificate được tạo lại.
-- Role, group hoặc service principal cũ được cấp quyền.
-- VPN peer, bastion host hoặc remote agent mới.
-- Cloud security group mở lại management port.
-- Kubernetes service/ingress hoặc RBAC binding mới.
-- Access attempt tới endpoint đã decommission.
-- Vendor tunnel hoặc support account được kích hoạt.
+- Old ports/listeners or routes reappearing.
+- DNS records or certificates recreated.
+- Old roles, groups, or service principals granted permissions.
+- New VPN peers, bastion hosts, or remote agents.
+- Cloud security groups reopening management ports.
+- New Kubernetes services/ingresses or RBAC bindings.
+- Access attempts to decommissioned endpoints.
+- Vendor tunnels or support accounts activated.
 
 ### 16.2. Drift detection
 
-So sánh runtime với baseline và IaC. Alert khi route, role, listener hoặc trust relationship vượt policy. Mỗi exception cần owner và expiry.
+Compare runtime state against baselines and IaC. Alert when routes, roles, listeners, or trust relationships exceed policy. Every exception requires an owner and expiry.
 
-### 16.3. Usage review
+### 16.3. Usage reviews
 
-Định kỳ kiểm tra management path đang còn được phê duyệt. Xác nhận owner, purpose, consumer, privilege và last-use evidence.
+Periodically review remaining approved management paths. Confirm owner, purpose, consumers, privileges, and last-use evidence.
 
 ### 16.4. Alert quality
 
-Kết hợp network, identity và configuration event. Một port mở mới cùng role assignment có thể quan trọng hơn từng alert riêng lẻ.
+Correlate network, identity, and configuration events. A newly opened port combined with a role assignment may be more significant than either alert alone.
 
-## 17. Kiểm thử và xác minh decommission
+## 17. Decommission testing and verification
 
-Một path chỉ được coi là đóng khi evidence cho thấy các đường truy cập đã bị loại bỏ và consumer hợp lệ vẫn hoạt động.
+A path is considered closed only when evidence shows access paths are removed and valid consumers continue working.
 
-### 17.1. Kiểm tra kỹ thuật
+### 17.1. Technical checks
 
-- Route, listener và port đã disable/remove.
-- Gateway/load balancer không còn backend route.
-- Firewall/security group/ACL đã cập nhật.
-- DNS/service discovery không còn endpoint cũ.
-- Identity, role, token và certificate đã revoke hoặc migrate.
-- IaC/GitOps không tái tạo resource.
-- Vendor tunnel/agent đã tắt.
-- Break-glass và recovery path vẫn hoạt động theo policy.
+- Routes, listeners, and ports are disabled/removed.
+- Gateways/load balancers have no remaining backend routes.
+- Firewalls/security groups/ACLs are updated.
+- DNS/service discovery no longer holds old endpoints.
+- Identities, roles, tokens, and certificates are revoked or migrated.
+- IaC/GitOps does not recreate resources.
+- Vendor tunnels/agents are shut down.
+- Break-glass and recovery paths continue functioning per policy.
 
-### 17.2. Kiểm tra consumer
+### 17.2. Consumer checks
 
-Xác minh deployment, monitoring, backup, patching, incident response và vendor support không bị gián đoạn. Quan sát đủ chu kỳ vận hành cần thiết.
+Verify deployments, monitoring, backups, patching, incident response, and vendor support are uninterrupted. Observe across sufficient operational cycles.
 
-### 17.3. Test từ đúng boundary
+### 17.3. Testing from proper boundaries
 
-Kiểm tra từ network zone, principal và environment liên quan. Test không truy cập được từ một máy không có route không chứng minh mọi principal khác đều bị chặn.
+Test from relevant network zones, principals, and environments. Confirming unreachability from a host lacking a route does not prove all other principals are blocked.
 
 ### 17.4. Evidence
 
-Lưu test case, timestamp, source principal, destination, expected/actual result, configuration diff và owner sign-off. Không dùng ảnh chụp một màn hình làm bằng chứng duy nhất nếu cần xác minh nhiều lớp.
+Save test cases, timestamps, source principals, destinations, expected/actual results, configuration diffs, and owner sign-offs. Do not use a single screenshot as sole proof when multi-layer verification is needed.
 
-## 18. Rollback và xử lý sự cố do decommission
+## 18. Rollback and handling decommission incidents
 
-Một management path có thể bị đóng nhầm hoặc dependency bị bỏ sót.
+A management path might be closed mistakenly or a dependency missed.
 
-### 18.1. Rollback condition
+### 18.1. Rollback conditions
 
-Định nghĩa trước điều kiện rollback như monitoring mất, backup/restore thất bại, deployment bị chặn hoặc incident response không thể truy cập. Không rollback chỉ vì một client cũ chưa được migrate nếu không xác minh owner và necessity.
+Predefine rollback conditions such as lost monitoring, failed backup/restore, blocked deployments, or inaccessible incident response. Do not roll back merely because a legacy client has not migrated without verifying owner and necessity.
 
 ### 18.2. Controlled rollback
 
-Khôi phục tối thiểu route hoặc permission cần thiết, giới hạn source, principal và thời gian. Ghi approval, alert và expiry. Không bật lại toàn bộ rule rộng cũ.
+Restore the minimum required route or permission, restricting source, principal, and duration. Record approval, alerts, and expiry. Never re-enable the entire broad legacy rule.
 
 ### 18.3. Troubleshooting
 
-Kiểm tra DNS cache, stale token, certificate chain, proxy route, service discovery và policy propagation trước khi mở lại path. Lỗi có thể do client chưa cập nhật chứ không phải cần khôi phục management access rộng.
+Check DNS caches, stale tokens, certificate chains, proxy routes, service discovery, and policy propagation before reopening a path. Failures may stem from un-updated clients rather than a need to restore broad management access.
 
 ### 18.4. Post-change review
 
-Xác định dependency bị bỏ sót, cập nhật inventory, sửa migration plan và lên lịch decommission lại. Không để rollback trở thành trạng thái cuối không có expiry.
+Identify missed dependencies, update the inventory, revise the migration plan, and reschedule decommissioning. Never allow a rollback to become a permanent state without an expiry.
 
-## 19. Kiểm thử Close unused management path có phạm vi
+## 19. Scoped testing for closing unused management paths
 
-Kiểm thử cần xác định path ID, asset, environment, source zone, principal, consumer và change window. Không quét hoặc thử truy cập hệ thống ngoài phạm vi được phê duyệt.
+Testing must specify the path ID, asset, environment, source zone, principal, consumers, and change window. Do not scan or attempt access against systems outside the approved scope.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Case to verify | Expected outcome |
 |---|---|---|
-| Inventory | Management interface không có trong source map | Được phát hiện và gán owner |
-| Usage | Không có traffic trong chu kỳ ngắn | Chưa kết luận unused khi chưa đủ chu kỳ |
-| Dependency | Backup/deploy dùng path cũ | Có migration hoặc recovery path thay thế |
-| Network | Port/route đã đóng | Source ngoài scope không kết nối được |
-| Gateway | Direct backend access | Không bypass gateway |
-| Identity | Role/account cũ | Quyền đã revoke hoặc migrate |
-| Token | Token cũ còn hiệu lực | Bị từ chối theo revocation/lifetime policy |
-| DNS | Hostname cũ | Không còn trỏ tới management endpoint |
-| Certificate | Certificate cũ | Không còn được trust nếu đã retire |
-| IaC | Deploy lại stack | Path không được tái tạo |
-| Kubernetes | RBAC/service/ingress cũ | Đã gỡ hoặc giới hạn theo policy |
-| Vendor | Support tunnel hết hạn | Không còn kết nối |
-| Break-glass | Emergency access | Hoạt động có audit và scope hẹp |
-| Recovery | DR/restore workflow | Vẫn thực hiện được qua path được duyệt |
-| Monitoring | Path cũ xuất hiện lại | Drift alert hoạt động |
-| Rollback | Consumer hợp lệ bị ảnh hưởng | Khôi phục tối thiểu có expiry và audit |
+| Inventory | Management interface absent from source map | Discovered and assigned an owner |
+| Usage | Zero traffic over a short period | Not concluded unused before sufficient cycles |
+| Dependencies | Backups/deploys using old path | Migration or replacement recovery path exists |
+| Network | Port/route closed | Out-of-scope sources cannot connect |
+| Gateway | Direct backend access | Cannot bypass gateway |
+| Identity | Legacy roles/accounts | Permissions revoked or migrated |
+| Tokens | Old tokens still valid | Rejected per revocation/lifetime policy |
+| DNS | Legacy hostnames | No longer point to management endpoints |
+| Certificates | Legacy certificates | No longer trusted if retired |
+| IaC | Stack redeployed | Path is not recreated |
+| Kubernetes | Legacy RBAC/service/ingress | Removed or restricted per policy |
+| Vendor | Expired support tunnel | Can no longer connect |
+| Break-glass | Emergency access | Functions with auditing and narrow scope |
+| Recovery | DR/restore workflows | Executable via approved paths |
+| Monitoring | Old path reappears | Drift alert triggers |
+| Rollback | Valid consumer impacted | Minimal restoration with expiry and audit |
 
-### 19.1. Kiểm thử sau thay đổi
+### 19.1. Post-change testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thay VPN, bastion, gateway hoặc remote access provider.
-- Thay cloud account, network zone hoặc management subnet.
-- Thay IAM/RBAC, federation hoặc break-glass.
-- Thay CI/CD, backup, monitoring hoặc DR tooling.
-- Thêm vendor hoặc support integration.
-- Thay DNS, certificate hoặc secret.
-- Thay IaC/GitOps module hoặc policy.
-- Có incident hoặc management path mới được phát hiện.
+- Changing VPN, bastion, gateway, or remote access providers.
+- Changing cloud accounts, network zones, or management subnets.
+- Changing IAM/RBAC, federation, or break-glass setups.
+- Changing CI/CD, backup, monitoring, or DR tooling.
+- Adding vendors or support integrations.
+- Changing DNS, certificates, or secrets.
+- Changing IaC/GitOps modules or policies.
+- Incidents occur or new management paths are discovered.
 
-Mỗi finding cần gắn path ID, asset, owner, consumer, configuration evidence, test result và trạng thái decommission.
+Attach path ID, asset, owner, consumers, configuration evidence, test results, and decommission status to every finding.
 
-## 20. Ví dụ: đóng SSH management path cũ sau khi chuyển sang access gateway
+## 20. Example: closing legacy SSH management paths after migrating to an access gateway
 
-Một nhóm vận hành trước đây dùng SSH trực tiếp tới nhiều VM qua VPN. Tổ chức chuyển sang access gateway có MFA, session recording và identity-based authorization. Một số firewall rule, SSH key và local account cũ vẫn tồn tại.
+An operations team previously used direct SSH over VPN to multiple VMs. The organization migrated to an access gateway with MFA, session recording, and identity-based authorization. Legacy firewall rules, SSH keys, and local accounts still remained.
 
-### 20.1. Thiết kế có rủi ro
+### 20.1. Risky design
 
-- SSH port vẫn mở từ toàn bộ corporate VPN.
-- Local admin account dùng chung.
-- Public/private DNS còn record cũ.
-- SSH key tồn tại trong home directory và automation.
-- Backup agent và monitoring probe còn dùng SSH.
-- IaC vẫn khai báo firewall rule cũ.
-- Không có alert cho direct SSH.
+- SSH port remains open from the entire corporate VPN.
+- Shared local admin accounts.
+- Public/private DNS retains old records.
+- SSH keys present in home directories and automation.
+- Backup agents and monitoring probes still use SSH.
+- IaC still declares legacy firewall rules.
+- No alerts for direct SSH.
 
-### 20.2. Kế hoạch decommission
+### 20.2. Decommission plan
 
-1. Inventory VM, SSH route, account, key và consumer.
-2. Xác nhận monitoring, backup, patching và incident response đã hỗ trợ gateway.
-3. Migrate automation sang workload identity/agent được phê duyệt.
-4. Kiểm thử access gateway với operator và emergency workflow.
-5. Disable direct SSH rule theo nhóm canary.
-6. Theo dõi failed connection và business/operations signal.
-7. Revoke shared key/local account không còn cần.
-8. Xóa DNS/route và cập nhật IaC.
-9. Retest từ VPN, application subnet và external zone.
-10. Giữ break-glass console riêng có approval, MFA và audit.
-11. Cập nhật inventory, runbook và decommission evidence.
+1. Inventory VMs, SSH routes, accounts, keys, and consumers.
+2. Confirm monitoring, backups, patching, and incident response support the gateway.
+3. Migrate automation to approved workload identities/agents.
+4. Test the access gateway with operators and emergency workflows.
+5. Disable direct SSH rules in canary groups.
+6. Monitor failed connections and business/operations signals.
+7. Revoke unneeded shared keys/local accounts.
+8. Delete DNS/routes and update IaC.
+9. Retest from VPN, application subnets, and external zones.
+10. Keep a dedicated break-glass console with approvals, MFA, and auditing.
+11. Update inventory, runbooks, and decommission evidence.
 
-### 20.3. Luồng tham khảo
+### 20.3. Reference flow
 
 ~~~text
 Operator
@@ -604,62 +604,61 @@ Scoped session / target authorization
 Managed VM
 ~~~
 
-Direct SSH route cũ được disable sau khi xác minh tất cả consumer đã chuyển. Emergency console được giữ riêng theo policy.
+Legacy direct SSH routes are disabled after verifying all consumers have migrated. An emergency console is retained separately per policy.
 
-### 20.4. Xác minh sau khi đóng
+### 20.4. Post-closure verification
 
-- Không còn firewall rule cho direct SSH từ VPN rộng.
-- Không còn local/shared credential không cần.
-- IaC không tạo lại rule cũ.
-- Monitoring và backup hoạt động qua đường mới.
-- Gateway ghi actor, target, session và result.
-- Break-glass access được test và audit.
+- No firewall rules remain for direct SSH from the broad VPN.
+- No unnecessary local/shared credentials remain.
+- IaC does not recreate legacy rules.
+- Monitoring and backups operate through new paths.
+- Gateway logs actor, target, session, and result.
+- Break-glass access is tested and audited.
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-- **Đóng dựa trên traffic ngắn hạn:** bỏ sót maintenance hoặc DR path dùng theo chu kỳ dài.
-- **Chỉ đóng firewall:** credential, DNS, listener hoặc route khác vẫn còn.
-- **Không kiểm tra IaC:** deployment sau có thể tạo lại đường cũ.
-- **Giữ shared admin credential:** path mạng đã đóng nhưng credential còn dùng ở nơi khác.
-- **Không inventory vendor access:** support tunnel và remote agent bị bỏ sót.
-- **Xóa DNS trước khi kiểm tra consumer:** automation có thể lỗi hoặc hostname bị tái sử dụng.
-- **Revoke certificate dùng chung:** làm gián đoạn service không liên quan.
-- **Không giữ break-glass:** incident response hoặc recovery không thể thực hiện.
-- **Break-glass không audit:** tạo đường quản trị bí mật.
-- **Không kiểm tra direct backend access:** gateway đã bảo vệ nhưng backend vẫn reachable.
-- **Không kiểm tra out-of-band interface:** BMC/console vẫn mở.
-- **Không theo dõi drift:** rule hoặc role cũ xuất hiện lại.
-- **Không có rollback condition:** sự cố vận hành dẫn tới mở lại rule rộng.
-- **Không lưu evidence:** không chứng minh được path đã đóng.
-- **Không cập nhật inventory:** team khác tiếp tục dùng hoặc tái tạo đường cũ.
+- **Closing based on short-term traffic:** misses long-cycle maintenance or DR paths.
+- **Only closing the firewall:** credentials, DNS, listeners, or other routes remain.
+- **Ignoring IaC:** subsequent deployments recreate old paths.
+- **Retaining shared admin credentials:** the network path is closed while credentials remain usable elsewhere.
+- **Failing to inventory vendor access:** support tunnels and remote agents are overlooked.
+- **Deleting DNS before checking consumers:** automation breaks or hostnames get reused.
+- **Revoking shared certificates:** disrupts unrelated services.
+- **Lacking break-glass:** incident response or recovery becomes impossible.
+- **Unaudited break-glass:** creates a secret administrative path.
+- **Ignoring direct backend access:** the gateway is protected yet backends remain reachable.
+- **Ignoring out-of-band interfaces:** BMCs/consoles remain open.
+- **Not monitoring drift:** old rules or roles reappear.
+- **No rollback conditions:** operational incidents lead to reopening broad rules.
+- **Not saving evidence:** inability to prove the path was closed.
+- **Not updating inventory:** other teams continue using or recreating old paths.
 
-## 22. Checklist rà soát Close unused management path
+## 22. Checklist for reviewing closed unused management paths
 
-- [ ] Management path được inventory theo endpoint, port, protocol, asset và owner.
-- [ ] Management plane, data plane, automation và recovery plane được phân biệt.
-- [ ] Exposure, privilege và business criticality được đánh giá.
-- [ ] Usage được quan sát đủ chu kỳ vận hành.
-- [ ] Consumer, dependency và vendor access được xác định.
-- [ ] Alternate path được phê duyệt và kiểm thử.
-- [ ] Decommission có owner, approval, change window và rollback condition.
-- [ ] Network route, firewall, listener, gateway và direct backend access được xử lý.
-- [ ] VPN, bastion, peering và out-of-band path được rà soát.
-- [ ] User, service principal, local account, role và RBAC binding được thu hồi/migrate.
-- [ ] Token, key, certificate và federation trust được xử lý.
-- [ ] DNS, service discovery, secret và configuration cũ được cập nhật.
-- [ ] IaC/GitOps không tái tạo management path đã đóng.
-- [ ] Cloud/Kubernetes/vendor/debug interface được kiểm tra.
-- [ ] Break-glass và recovery path vẫn tồn tại theo policy.
-- [ ] Backup, monitoring, patching và incident response không bị gián đoạn.
-- [ ] Log, evidence và decommission record được lưu.
-- [ ] Test từ đúng network zone và principal xác nhận path không còn reachable.
-- [ ] Không có credential hoặc route thay thế không được inventory.
-- [ ] Drift detection cảnh báo khi path cũ xuất hiện lại.
-- [ ] Rollback chỉ mở lại scope tối thiểu, có expiry và audit.
-- [ ] Inventory và runbook được cập nhật sau decommission.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Management paths are inventoried by endpoint, port, protocol, asset, and owner.
+- [ ] Management plane, data plane, automation, and recovery planes are distinguished.
+- [ ] Exposure, privilege, and business criticality are assessed.
+- [ ] Usage is observed across full operational cycles.
+- [ ] Consumers, dependencies, and vendor access are identified.
+- [ ] Alternate paths are approved and tested.
+- [ ] Decommissioning has owner, approval, change window, and rollback conditions.
+- [ ] Network routes, firewalls, listeners, gateways, and direct backend access are addressed.
+- [ ] VPNs, bastions, peering, and out-of-band paths are reviewed.
+- [ ] Users, service principals, local accounts, roles, and RBAC bindings are revoked/migrated.
+- [ ] Tokens, keys, certificates, and federation trusts are handled.
+- [ ] Legacy DNS, service discovery, secrets, and configurations are updated.
+- [ ] IaC/GitOps does not recreate closed management paths.
+- [ ] Cloud/Kubernetes/vendor/debug interfaces are inspected.
+- [ ] Break-glass and recovery paths remain available per policy.
+- [ ] Backups, monitoring, patching, and incident response are uninterrupted.
+- [ ] Logs, evidence, and decommission records are saved.
+- [ ] Tests from proper network zones and principals confirm the path is unreachable.
+- [ ] No uninventoried alternate credentials or routes exist.
+- [ ] Drift detection alerts if closed paths reappear.
+- [ ] Rollback reopens minimal scope only, with expiry and audit.
+- [ ] Inventory and runbooks are updated post-decommission.
+- [ ] Testing is performed within approved scope and post-change.
 
-## Kết luận
+## Conclusion
 
-Đóng management path không còn cần là cách giảm attack surface trực tiếp vì nó loại bỏ những đường có quyền quản trị cao nhưng không còn mục đích rõ ràng. Quy trình cần bắt đầu từ inventory và usage evidence, xác minh dependency, owner và recovery requirement, sau đó đóng đồng bộ network route, listener, identity, credential, DNS, certificate và cấu hình IaC. Break-glass phải được duy trì riêng, có scope, expiry và audit. Sau decommission, cần kiểm thử từ đúng boundary, xác minh automation hợp lệ vẫn hoạt động và theo dõi drift để đường cũ không xuất hiện trở lại. Khi evidence và ownership được duy trì, tổ chức giảm được điểm truy cập không cần thiết mà vẫn giữ khả năng vận hành và khôi phục.
-
+Closing unneeded management paths directly reduces the attack surface by eliminating high-privilege routes that no longer serve a clear purpose. The process must start with inventory and usage evidence, verify dependencies, owners, and recovery requirements, and then synchronously close network routes, listeners, identities, credentials, DNS, certificates, and IaC configurations. Break-glass access must be maintained separately with defined scope, expiry, and auditing. Post-decommission, test from proper boundaries, confirm valid automation continues running, and monitor for drift so old paths do not return. Maintaining evidence and ownership removes unnecessary entry points while preserving operational and recovery capabilities.

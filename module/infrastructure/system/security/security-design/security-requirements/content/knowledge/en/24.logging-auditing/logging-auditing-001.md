@@ -1,109 +1,109 @@
 # Security logging requirement
 
-## 1. Yêu cầu security logging phải chứng minh điều gì?
+## 1. What must a security logging requirement prove?
 
-**Security logging requirement** là đặc tả về những sự kiện liên quan đến an toàn thông tin phải được ghi nhận, dữ liệu cần có, cách thu thập và bảo vệ, khả năng sử dụng cùng hành vi khi không duy trì được bảo đảm.
+A **security logging requirement** is a specification of which information-security-related events must be recorded, what data must be included, how they are collected and protected, how they can be used, and how the system behaves when those guarantees cannot be maintained.
 
-Câu “hệ thống phải có log bảo mật” chưa đủ. Nó không chỉ ra hành động nào cần ghi, ghi khi nào, ai được đọc, làm sao biết log bị thiếu và điều gì xảy ra nếu kho log không hoạt động.
+The statement "the system must have security logs" is not sufficient. It does not specify which actions need to be logged, when to log them, who is allowed to read them, how to detect missing logs, or what happens if the log store is unavailable.
 
-Ví dụ, một quản trị viên đổi quyền của tài khoản học viên. Khi cần điều tra, tổ chức muốn trả lời:
+For example, an administrator changes the permissions of a student account. When investigating, the organization needs to answer:
 
-- Danh tính nào đã yêu cầu và danh tính nào được phép thực thi thay mặt người khác?
-- Quyền nào đã được thay đổi, trên tài nguyên và tenant nào?
-- Đó là một yêu cầu, quyết định cho phép hay thay đổi đã commit?
-- Sự kiện xảy ra lúc nào, được thu nhận lúc nào và liên quan request/workflow nào?
-- Dữ liệu bằng chứng có còn đầy đủ, có bị sửa hoặc bị đọc trái phép không?
+- Which identity requested the action, and which identity was authorized to execute on behalf of another?
+- Which permissions were changed, on which resource, and in which tenant?
+- Was it a request, an authorization decision, or a committed change?
+- When did the event occur, when was it ingested, and which request/workflow does it relate to?
+- Is the evidence complete, and has it been tampered with or read without authorization?
 
-Bài học thuộc chương Logging và audit của module yêu cầu bảo mật. Trọng tâm là biến mục tiêu phát hiện, điều tra và truy vết thành yêu cầu cụ thể, đo được và kiểm chứng được trong vòng đời phát triển.
+This lesson belongs to the Logging and Auditing chapter of the security requirements module. The focus is on turning detection, investigation, and traceability goals into concrete, measurable, and verifiable requirements throughout the development lifecycle.
 
-[NIST SP 800-92](https://csrc.nist.gov/pubs/sp/800/92/final) tiếp cận quản lý log như một hoạt động có quy trình và hạ tầng, bao gồm tạo, truyền, lưu, phân tích và xử lý vòng đời. Vì vậy, nghiệm thu không nên dừng ở việc một câu lệnh logger đã chạy.
+[NIST SP 800-92](https://csrc.nist.gov/pubs/sp/800/92/final) approaches log management as a process and infrastructure activity covering generation, transmission, storage, analysis, and lifecycle handling. Therefore, acceptance should not stop at verifying that a logger statement executed.
 
-Mọi tên sự kiện, định danh, ngưỡng thời gian và retention trong bài là lựa chọn của hệ thống giả định, không phải ngưỡng bắt buộc áp dụng chung.
+All event names, identifiers, time thresholds, and retention periods in this lesson are choices for a hypothetical system, not mandatory thresholds applicable everywhere.
 
-## 2. Phân biệt log vận hành, security log và audit trail
+## 2. Distinguishing operational logs, security logs, and audit trails
 
-| Loại | Câu hỏi thường phục vụ | Ví dụ |
+| Type | Questions typically served | Examples |
 |---|---|---|
-| Log vận hành | Thành phần có khỏe không, tại sao chậm hoặc lỗi? | Timeout, lỗi kết nối, khởi động dịch vụ |
-| Security log | Có sự kiện hoặc dấu hiệu liên quan kiểm soát an toàn nào? | Xác thực thất bại, từ chối quyền, token bị dùng lại |
-| Audit trail | Ai thực hiện thay đổi/hành động quan trọng nào và kết quả ra sao? | Cấp quyền, xuất dữ liệu, thay policy, dùng quyền khẩn cấp |
-| Trace/metric | Những bước nào liên quan và tải/tỷ lệ thay đổi thế nào? | Luồng request phân tán, số lần từ chối, độ trễ |
+| Operational log | Is the component healthy, and why is it slow or failing? | Timeouts, connection errors, service startup |
+| Security log | Are there any events or indicators related to security controls? | Failed authentication, authorization denial, token reuse |
+| Audit trail | Who performed which significant change/action, and what was the outcome? | Permission grants, data exports, policy changes, emergency privilege use |
+| Trace/metric | Which steps were involved, and what are the load/change rates? | Distributed request flows, denial counts, latency |
 
-Các loại có thể dùng chung hạ tầng hoặc liên kết với nhau. Tuy nhiên, log vận hành có stack trace không tự thay thế được bằng chứng thay đổi quyền; metric tổng số cũng không cho biết tài nguyên nào đã bị tác động.
+These types may share infrastructure or be linked together. However, an operational log with a stack trace does not automatically replace evidence of a permission change; aggregate metrics also do not indicate which resource was affected.
 
-Security logging rộng hơn việc ghi tất cả lỗi HTTP 500. Một lần cấp quyền thành công hoặc tạo credential thành công có thể quan trọng hơn một lỗi validation thông thường.
+Security logging is broader than logging all HTTP 500 errors. A successful permission grant or successful credential creation can be more critical than a routine validation error.
 
-Cũng không phải mọi sự kiện bảo mật đều là tấn công. Một lần bị từ chối quyền có thể là hệ thống hoạt động đúng. Yêu cầu cần tách sự kiện, severity, quyết định phát hiện và hành động ứng phó.
+Nor is every security event an attack. A permission denial may simply mean the system is functioning properly. Requirements must separate events, severity, detection decisions, and response actions.
 
-## 3. Từ rủi ro tới danh mục sự kiện bắt buộc
+## 3. From risks to a mandatory event catalog
 
-### 3.1. Xây event catalog theo tài sản và luồng
+### 3.1. Building an event catalog by asset and flow
 
-Một event catalog nên định nghĩa tên, ý nghĩa, điểm phát sinh, trường bắt buộc, mức dữ liệu, độ tin cậy cần thiết, owner và mục đích sử dụng của từng sự kiện.
+An event catalog should define each event's name, meaning, emission point, required fields, data classification level, required reliability, owner, and intended use.
 
-| Nhóm | Sự kiện cần xem xét | Mục đích minh họa |
+| Category | Events to consider | Illustrative purpose |
 |---|---|---|
-| Xác thực | Đăng nhập thành công/thất bại, thay phương thức xác thực, khôi phục tài khoản | Điều tra chiếm tài khoản và sử dụng bất thường |
-| Phân quyền | Từ chối quyền, cấp/thu hồi role, thay policy, thay tenant context | Truy vết thay đổi đặc quyền và truy cập trái scope |
-| Vòng đời credential | Tạo, thu hồi, rotation, phát hiện reuse | Xác định thời điểm và phạm vi credential bị ảnh hưởng |
-| Dữ liệu nhạy cảm | Truy xuất được phân loại quan trọng, export, tải gói dữ liệu | Điều tra tiết lộ hoặc lấy dữ liệu hàng loạt |
-| Quản trị | Đổi cấu hình an toàn, dùng quyền khẩn cấp, đổi tích hợp | Truy vết việc mở rộng bề mặt và đặc quyền |
-| Kiểm soát bảo mật | Từ chối input theo quy tắc, vi phạm giới hạn, kiểm tra toàn vẹn thất bại | Hỗ trợ phát hiện và giải thích quyết định bảo vệ |
-| Hệ thống logging | Mất nguồn, schema lỗi, buffer đầy, thay retention, xóa/export log | Phát hiện điểm mù và lạm dụng chính hệ thống log |
+| Authentication | Successful/failed login, authentication method changes, account recovery | Investigating account takeover and anomalous usage |
+| Authorization | Permission denials, role grants/revocations, policy changes, tenant context switches | Tracing privilege changes and cross-scope access |
+| Credential lifecycle | Creation, revocation, rotation, reuse detection | Determining the timing and scope of affected credentials |
+| Sensitive data | Access classified as critical, exports, data package downloads | Investigating data disclosure or bulk extraction |
+| Administration | Security configuration changes, emergency privilege use, integration changes | Tracing expansion of attack surface and privileges |
+| Security controls | Rule-based input rejections, rate-limit violations, integrity check failures | Supporting detection and explaining protective decisions |
+| Logging system | Source loss, schema errors, buffer full, retention changes, log deletion/export | Detecting blind spots and abuse of the logging system itself |
 
-Danh sách trên cần được tinh chỉnh theo mô hình đe dọa của service. Không bắt mọi endpoint ghi toàn bộ request/response chỉ để tăng số lượng log.
+The list above must be refined according to the service's threat model. Do not force every endpoint to log full requests/responses just to increase log volume.
 
-Các thành phần tự động, tài khoản dịch vụ và quản trị viên vẫn thuộc phạm vi. Không bỏ ghi một sự kiện bắt buộc chỉ vì nguồn là hệ thống được tin cậy hoặc tài khoản có quyền cao.
+Automated components, service accounts, and administrators remain within scope. Do not omit logging a mandatory event simply because the source is a trusted system or a highly privileged account.
 
-### 3.2. Phân biệt ý định, quyết định và kết quả
+### 3.2. Distinguishing intent, decision, and outcome
 
-Ví dụ thay quyền có thể có ba mốc:
+For example, a permission change may have three milestones:
 
 ```text
-ROLE_ASSIGNMENT_REQUESTED   -> đã nhận yêu cầu
-AUTHORIZATION_DECISION     -> cho phép hoặc từ chối theo policy
-ROLE_ASSIGNMENT_COMMITTED  -> thay đổi đã được xác nhận bền vững
+ROLE_ASSIGNMENT_REQUESTED   -> request received
+AUTHORIZATION_DECISION     -> allowed or denied by policy
+ROLE_ASSIGNMENT_COMMITTED  -> change durably confirmed
 ```
 
-Một log “assign role requested” không chứng minh quyền đã được thay đổi. Một quyết định `ALLOW` cũng không chứng minh database đã commit. Nếu mất xác nhận, cần giữ trạng thái chưa xác định hoặc đối soát thay vì ghi thành công theo suy đoán.
+A log entry saying "assign role requested" does not prove that permissions were changed. An `ALLOW` decision also does not prove the database committed. If confirmation is lost, the system should preserve an indeterminate state or reconcile rather than logging success by assumption.
 
-Event catalog phải quy định rõ điều kiện phát sinh. Đặt tên `SUCCESS` nhưng ghi trước tác động thực tế sẽ tạo bằng chứng sai.
+The event catalog must clearly specify emission conditions. Naming an event `SUCCESS` while emitting it before the actual side effect occurs creates false evidence.
 
-### 3.3. Liên kết với rủi ro
+### 3.3. Mapping to risks
 
-| Mã | Rủi ro | Điều yêu cầu logging cần giải quyết |
+| Code | Risk | What the logging requirement must address |
 |---|---|---|
-| R1 | Không tái dựng được hành động quan trọng | Bao phủ sự kiện, danh tính, tài nguyên và kết quả |
-| R2 | Log chứa secret hoặc dữ liệu vượt nhu cầu | Allowlist, giảm dữ liệu và kiểm soát nơi xuất |
-| R3 | Client giả mạo actor, tenant, thời điểm hoặc dòng log | Nguồn context tin cậy, xác minh producer và encode |
-| R4 | Sự kiện bị mất, bị ghi đè hoặc đến chậm mà không biết | Độ bền, phát hiện khoảng trống, đo độ trễ |
-| R5 | Người có quyền ứng dụng sửa/xóa hoặc đọc log vượt scope | Tách quyền, bảo vệ toàn vẹn và audit truy cập log |
-| R6 | Flood log làm đầy đĩa hoặc kéo sập dịch vụ | Giới hạn tài nguyên, ưu tiên và hành vi khi quá tải |
-| R7 | Có log nhưng không truy vấn, cảnh báo hoặc điều tra được | Schema, thời gian, index, detection và owner |
-| R8 | Retention hoặc thay cấu hình làm mất bằng chứng/quá giữ dữ liệu | Vòng đời, quản lý thay đổi và dọn dữ liệu có kiểm soát |
+| R1 | Inability to reconstruct critical actions | Event coverage, identity, resource, and outcome |
+| R2 | Logs containing secrets or excessive data | Allowlisting, data minimization, and output controls |
+| R3 | Client spoofing actor, tenant, timestamp, or log lines | Trusted context sources, producer verification, and encoding |
+| R4 | Events lost, overwritten, or delayed without detection | Durability, gap detection, and latency measurement |
+| R5 | Application-privileged users modifying/deleting or reading logs out of scope | Separation of duties, integrity protection, and log access auditing |
+| R6 | Log flooding filling disks or crashing services | Resource limits, prioritization, and overload behavior |
+| R7 | Logs exist but cannot be queried, alerted on, or investigated | Schema, timestamps, indexing, detection, and ownership |
+| R8 | Retention or configuration changes causing evidence loss/over-retention | Lifecycle, change management, and controlled data disposal |
 
-## 4. Đặc tả nội dung một security event
+## 4. Specifying the content of a security event
 
-### 4.1. Bộ trường tối thiểu theo mục đích
+### 4.1. Minimum field set by purpose
 
-[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) đề cập thông tin về thời điểm, nơi phát sinh, chủ thể và hành động. Với một service, cần chuyển các nhóm đó thành schema cụ thể và nguồn gốc giá trị.
+The [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) covers information about when, where, who, and what happened. For a service, these groups must be translated into a concrete schema and value provenance.
 
-| Nhóm | Trường minh họa | Nguồn cần tin cậy |
+| Group | Illustrative fields | Trusted source |
 |---|---|---|
-| Nhận diện | Event ID, loại sự kiện, schema version | Producer hoặc cơ chế cấp ID đã kiểm soát |
-| Thời gian | Thời điểm xảy ra, thời điểm thu nhận | Đồng hồ nguồn và collector, có đánh giá sai lệch |
-| Nguồn | Service, deployment, workload, environment | Identity/cấu hình triển khai, xác minh khi ingest |
-| Chủ thể | Actor type, subject reference, delegate nếu có | Security context đã xác thực |
-| Phạm vi | Tenant, tài nguyên, loại tài nguyên | Kết quả phân giải scope và đối tượng đáng tin cậy |
-| Hành động | Action, outcome, reason code | Quyết định hoặc kết quả thực tế theo catalog |
-| Liên kết | Request, trace, workflow, operation reference | Context được tạo hoặc xác nhận theo contract |
-| Policy | Policy/rule version khi cần giải thích quyết định | Phiên bản thực sự được dùng |
+| Identification | Event ID, event type, schema version | Producer or controlled ID-issuance mechanism |
+| Time | Occurrence time, ingestion time | Source and collector clocks, with skew evaluation |
+| Source | Service, deployment, workload, environment | Deployment identity/configuration, verified on ingest |
+| Subject | Actor type, subject reference, delegate if applicable | Authenticated security context |
+| Scope | Tenant, resource, resource type | Trusted scope and object resolution results |
+| Action | Action, outcome, reason code | Actual decision or outcome per the catalog |
+| Correlation | Request, trace, workflow, operation reference | Context generated or validated per contract |
+| Policy | Policy/rule version when needed to explain a decision | The version actually evaluated |
 
-Không phải event nào cũng biết actor. Với một yêu cầu chưa xác thực, cần biểu diễn chưa xác định, không gắn một username do client khai thành danh tính đã được xác minh.
+Not every event knows the actor. For an unauthenticated request, it must be represented as undetermined—do not bind a client-supplied username as a verified identity.
 
-Tương tự, một target chưa được phân giải phải được phân biệt với target đã tồn tại trong scope. Log có thể cần tham chiếu yêu cầu theo cách giảm dữ liệu, nhưng không được tự biến input thành một xác nhận sự tồn tại tài nguyên.
+Similarly, an unresolved target must be distinguished from a target confirmed to exist within scope. A log may need to reference the request in a data-minimized way, but must not turn raw input into a confirmation that a resource exists.
 
-### 4.2. Sự kiện minh họa
+### 4.2. Illustrative event
 
 ```json
 {
@@ -134,118 +134,118 @@ Tương tự, một target chưa được phân giải phải được phân bi�
 }
 ```
 
-Đây là schema riêng của ví dụ, không phải bản triển khai đầy đủ một chuẩn telemetry. `observedAt` được bổ sung tại điểm thu nhận đã xác định. `roleCode` chỉ được giữ nếu cần cho mục tiêu kiểm toán và kho log được phép xử lý mức dữ liệu đó.
+This is an example-specific schema, not a full implementation of a telemetry standard. `observedAt` is added at a defined ingestion point. `roleCode` is retained only if required for audit goals and the log store is authorized to handle that data classification level.
 
-`reasonCode` đến từ tập giá trị hữu hạn. Không chép nguyên comment người dùng hoặc exception message vào field này. Các tham chiếu không phải raw credential và không cấp quyền truy cập tài nguyên.
+`reasonCode` comes from a finite set of values. Do not copy raw user comments or exception messages into this field. References are not raw credentials and do not grant access to resources.
 
-### 4.3. Quyền thay mặt và danh tính máy
+### 4.3. Delegation and machine identities
 
-Nếu một workload thực hiện thay người dùng, cần phân biệt actor thực thi, người khởi tạo và phạm vi ủy quyền theo luồng. Chỉ ghi một trường `user` có thể che mất ai thật sự thao tác bằng đặc quyền nào.
+If a workload acts on behalf of a user, distinguish the executing actor, the initiator, and the delegation scope per flow. Recording only a single `user` field can obscure who actually operated with which privileges.
 
-Collector cũng cần kiểm danh tính producer. Một trường `serviceId` tự khai trong JSON không đủ chứng minh sự kiện tới từ dịch vụ đó. Source identity do kênh thu nhận xác minh phải được giữ và xử lý khi không khớp metadata.
+The collector must also verify the producer's identity. A self-declared `serviceId` field in JSON is insufficient to prove the event originated from that service. Source identity verified by the ingestion channel must be preserved and handled when it does not match metadata.
 
-## 5. Thời gian, tương quan và tính đúng đắn của ngữ cảnh
+## 5. Time, correlation, and context correctness
 
-### 5.1. Thời điểm xảy ra khác thời điểm nhận
+### 5.1. Occurrence time differs from ingestion time
 
-Một sự kiện có thể bị giữ trong buffer rồi đến collector sau vài phút. Chỉ giữ thời điểm ingest sẽ làm mất trình tự nguồn; chỉ giữ thời điểm nguồn lại khó phát hiện chậm trễ hoặc đồng hồ sai.
+An event may be buffered and reach the collector minutes later. Keeping only the ingestion time loses source ordering; keeping only the source time makes delays or clock skew hard to detect.
 
-[OpenTelemetry Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/) phân biệt `Timestamp` với `ObservedTimestamp` và có các trường liên kết trace. Một schema ứng dụng có thể ánh xạ theo ý nghĩa đó, nhưng vẫn phải công bố rõ điểm nào đặt thời gian và mức tin cậy.
+The [OpenTelemetry Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/) distinguishes `Timestamp` from `ObservedTimestamp` and provides trace-linking fields. An application schema may map to those semantics, but must still explicitly declare where timestamps are set and their trust level.
 
-Yêu cầu cần nêu định dạng thời gian, timezone, độ chính xác, nguồn đồng bộ và hành vi khi sai lệch. Dùng UTC giúp so sánh biểu diễn, nhưng không tự bảo đảm hai đồng hồ đã đồng bộ.
+Requirements must specify time format, timezone, precision, synchronization source, and behavior upon skew. Using UTC standardizes representation, but does not automatically guarantee two clocks are synchronized.
 
-Không giả định có thứ tự toàn cục tuyệt đối giữa mọi service. Với workflow quan trọng, cần operation reference, số thứ tự trong phạm vi producer hoặc quan hệ nhân quả phù hợp, cùng cách biểu diễn bất định về thời gian.
+Do not assume an absolute global ordering across all services. For critical workflows, use an operation reference, producer-scoped sequence numbers, or appropriate causal relationships, along with a way to represent temporal uncertainty.
 
-### 5.2. Correlation ID không phải bằng chứng quyền
+### 5.2. A correlation ID is not authorization evidence
 
-Request/trace ID giúp nối các sự kiện, nhưng có thể do client hoặc hệ thống ngoài mang tới. Cần quy tắc tạo, kiểm ký tự/độ dài và giữ liên kết qua queue hoặc callback.
+Request/trace IDs help connect events, but may originate from a client or external system. Generation rules, character/length validation, and propagation across queues or callbacks are required.
 
-Biết một trace ID không được tự tạo quyền xem trace, log hoặc dữ liệu liên quan. Endpoint tìm log theo request ID vẫn phải phân quyền theo vai trò và tenant.
+Knowing a trace ID must not automatically grant permission to view traces, logs, or related data. An endpoint that queries logs by request ID must still enforce role- and tenant-based authorization.
 
-IP, User-Agent hoặc tên thiết bị có thể là tín hiệu hỗ trợ, không mặc định là danh tính đã được xác minh. Header địa chỉ chuyển tiếp chỉ đáng tin trong chuỗi proxy đã được cấu hình; không nhận nguyên `X-Forwarded-For` của client làm bằng chứng nguồn.
+IP addresses, User-Agents, or device names can be supporting signals, not verified identities by default. Forwarding address headers are trustworthy only within a configured proxy chain; do not accept raw client `X-Forwarded-For` headers as source proof.
 
-### 5.3. Không nhầm độ đầy đủ với vẻ ngoài chi tiết
+### 5.3. Do not confuse completeness with superficial verbosity
 
-Một event dài có raw payload chưa chắc trả lời được outcome. Một event ngắn nhưng có actor, action, target, policy và kết quả bền vững có thể có giá trị điều tra cao hơn.
+A long event with a raw payload does not necessarily answer what the outcome was. A concise event with actor, action, target, policy, and durable outcome can have much higher investigative value.
 
-Cần chọn dữ liệu để trả lời mục tiêu đã định, thay vì ghi thêm mọi thứ rồi mong truy vấn sau sẽ tìm ra ý nghĩa.
+Select data to answer defined goals rather than logging everything and hoping future queries will make sense of it.
 
-## 6. Dữ liệu không được ghi và chống log injection
+## 6. Prohibited data and log injection prevention
 
-### 6.1. Allowlist trước khi xuất
+### 6.1. Allowlist before emission
 
-Thông thường không ghi trực tiếp mật khẩu, access/refresh token, session secret, private key, connection string có secret hoặc toàn bộ request/response. Dữ liệu cá nhân và nội dung nghiệp vụ cũng phải được đánh giá theo mục đích và quyền của kho log. Tham khảo phần dữ liệu cần loại trừ của [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+Normally, do not log passwords, access/refresh tokens, session secrets, private keys, connection strings with secrets, or full requests/responses directly. Personal data and business content must also be evaluated against the log store's purpose and permissions. Refer to the excluded data section of the [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
 
-Không log một header xác thực chỉ vì cần giải thích tại sao xác thực thất bại. Có thể ghi loại thất bại, credential reference không có khả năng sử dụng lại và policy liên quan nếu phù hợp.
+Do not log an authentication header merely to explain why authentication failed. You may log the failure type, a non-reusable credential reference, and the relevant policy if appropriate.
 
-Cần kiểm cả instrumentation tự động, driver/ORM, reverse proxy, APM, file crash, queue lỗi và bản sao được chuyển tới nhà cung cấp. Lọc ở dashboard không loại dữ liệu thô đã được lưu trước đó.
+Check automatic instrumentation, drivers/ORMs, reverse proxies, APMs, crash files, dead-letter queues, and copies forwarded to vendors. Filtering at the dashboard does not remove raw data already stored upstream.
 
-Hash một email hoặc ID không tự làm dữ liệu vô danh. Nếu cần pseudonym để liên kết, phải định nghĩa scope, quyền sử dụng và khả năng tái định danh theo thiết kế.
+Hashing an email or ID does not automatically make data anonymous. If a pseudonym is needed for correlation, define its scope, usage permissions, and re-identification capability by design.
 
-### 6.2. Xử lý input không tin cậy
+### 6.2. Handling untrusted input
 
-Một field do client gửi có thể chứa CR/LF, delimiter, chuỗi giống JSON, markup hoặc dữ liệu rất dài. Cần encode theo định dạng đầu ra, giới hạn kiểu/kích thước và xử lý đúng khi hiển thị.
+A client-supplied field may contain CR/LF, delimiters, JSON-like strings, markup, or very long data. Encode according to output format, enforce type/size limits, and handle safely upon display.
 
-Structured logging hỗ trợ parser, nhưng không có nghĩa được phép ghép chuỗi tùy ý vào JSON hoặc tin mọi field. Một giá trị được encode đúng vẫn có thể là secret không nên ghi.
+Structured logging helps parsers, but does not mean arbitrary string concatenation into JSON or trusting every field is allowed. A properly encoded value can still be a secret that should not be logged.
 
-Nếu một trường phụ bị sai định dạng, policy có thể loại hoặc thay bằng giá trị an toàn có cờ validation, đồng thời giữ sự kiện bảo mật cốt lõi. Không tự bỏ toàn bộ sự kiện từ chối quyền chỉ vì User-Agent chứa ký tự không hợp lệ.
+If a secondary field is malformed, policy may drop or replace it with a safe value plus a validation flag while preserving the core security event. Do not silently drop an entire authorization-denial event simply because the User-Agent contains invalid characters.
 
-### 6.3. Schema và giới hạn kích thước
+### 6.3. Schema and size limits
 
-Schema cần có type, danh sách trường được phép, trường bắt buộc và giới hạn. Catalog phải chỉ rõ field nào có thể bị cắt ngắn mà không làm mất bằng chứng thiết yếu, field nào không được cắt âm thầm.
+The schema must specify types, allowed fields, required fields, and limits. The catalog must clarify which fields may be truncated without losing essential evidence and which fields must never be silently truncated.
 
-Tách giới hạn một field, một event, một batch và buffer toàn nguồn. Không coi giới hạn số ký tự của message là đã giới hạn tổng dung lượng sau encode và mọi attachment.
+Separate limits for a single field, a single event, a batch, and the source-wide buffer. Do not treat a character limit on a message as a bound on total encoded size and all attachments.
 
-Dashboard hoặc công cụ tìm kiếm log cũng cần escape và phân quyền. Không để log injection biến thành dữ liệu điều khiển giao diện hoặc tạo một sự kiện giả có vẻ do hệ thống phát sinh.
+Dashboards or log search tools must also escape output and enforce authorization. Do not allow log injection to become UI control data or forge an event that appears system-generated.
 
-## 7. Độ bền và tính đầy đủ phải được đặc tả theo từng chặng
+## 7. Durability and completeness must be specified per stage
 
-### 7.1. Một câu lệnh logger chưa có nghĩa đã có bằng chứng
+### 7.1. A logger statement does not mean evidence exists
 
-Các mốc có thể gồm:
+Stages may include:
 
 ```mermaid
 flowchart LR
-    E[Điểm phát sinh sự kiện] --> B[Buffer hoặc outbox tại nguồn]
-    B --> C[Collector xác minh nguồn và schema]
-    C --> S[Kho lưu được bảo vệ]
-    S --> Q[Index và giao diện truy vấn]
-    S --> R[Phân tích và phát hiện]
-    R --> A[Cảnh báo và xử lý]
+    E[Event emission point] --> B[Source buffer or outbox]
+    B --> C[Collector verifying source and schema]
+    C --> S[Protected storage]
+    S --> Q[Index and query interface]
+    S --> R[Analysis and detection]
+    R --> A[Alerting and handling]
 ```
 
-Sự kiện có thể đã nằm trong bộ nhớ nhưng mất khi process chết; đã tới collector nhưng chưa được lưu bền; đã được lưu nhưng index lỗi nên không tìm thấy. Contract cần định nghĩa “đã ghi nhận”, “đã lưu bền”, “đã truy vấn được” và “đã được đánh giá bởi rule”.
+An event may sit in memory and be lost if the process crashes; reach the collector without durable storage; or be stored but fail indexing and become unsearchable. The contract must define "recorded," "durably stored," "queryable," and "evaluated by rules."
 
-Không xóa buffer chỉ vì một thao tác gửi đã được gọi. Acknowledgment phải phản ánh đúng mốc mà bên gửi dựa vào để xóa hoặc đánh dấu hoàn tất.
+Do not clear the buffer simply because a send operation was invoked. Acknowledgments must reflect the actual milestone the sender relies on to delete or mark completion.
 
-### 7.2. Chọn bảo đảm trong một phạm vi có giới hạn
+### 7.2. Choosing guarantees within bounded scope
 
-Yêu cầu cần nêu tải thiết kế, kích thước event, thời gian phụ thuộc có thể gián đoạn và dung lượng dự phòng. Không cam kết không mất sự kiện trong mọi mức tải và mọi thời gian outage với một buffer hữu hạn.
+Requirements must state design load, event size, tolerable dependency outage duration, and reserve capacity. Do not promise zero event loss under all load levels and arbitrary outage durations with a finite buffer.
 
-Ví dụ profile minh họa:
+Illustrative profile example:
 
-- Hoạt động thay quyền phải có record bền vững tại nguồn theo cơ chế đã định trước khi được coi là đã hoàn tất.
-- Trong tải thiết kế và gián đoạn collector tối đa 10 phút, sự kiện bắt buộc được giữ trong vùng buffer được bảo vệ, đủ dung lượng và có kiểm soát đầy.
-- Ở điều kiện vận hành bình thường đã xác định, 99% sự kiện thuộc profile có thể truy vấn trong 60 giây sau mốc phát sinh đo được.
-- Các sự kiện vượt ngân sách độ trễ hoặc chưa được xác nhận phải có trạng thái và cảnh báo, không âm thầm biến mất.
+- A permission-change operation must have a durable record at the source via the defined mechanism before being considered complete.
+- Under design load and a collector outage of up to 10 minutes, mandatory events are retained in a protected buffer area with sufficient capacity and full-buffer controls.
+- Under defined normal operating conditions, 99% of events in the profile are queryable within 60 seconds after the measured emission milestone.
+- Events exceeding the latency budget or remaining unconfirmed must have observable status and alerting rather than disappearing silently.
 
-Mục tiêu p99 không chứng minh mọi sự kiện đều tới trong 60 giây. Nếu một luồng cần thời hạn tối đa, phải có yêu cầu riêng và hành vi khi không bảo toàn được thời hạn đó.
+A p99 target does not prove every event arrives within 60 seconds. If a flow requires a hard maximum deadline, it needs a dedicated requirement and behavior when that deadline cannot be preserved.
 
-### 7.3. Duplicate, thứ tự và khoảng trống
+### 7.3. Duplicates, ordering, and gaps
 
-Retry có thể tạo sự kiện trùng ở downstream. Cần Event ID ổn định cho cùng một sự kiện và quy tắc dedup để một lần cấp quyền không bị đếm thành nhiều lần chỉ vì gửi lại.
+Retries can create duplicate events downstream. Use a stable Event ID for the same event and deduplication rules so a single permission grant is not counted multiple times due to retransmission.
 
-Không tạo timestamp mới như thể sự kiện vừa xảy ra khi replay một record cũ. Có thể bổ sung thời điểm replay/ingest theo schema nhưng phải giữ ý nghĩa thời điểm nguồn.
+Do not generate a new timestamp as if an event just occurred when replaying an old record. Replay/ingest timestamps may be added per schema, but the original source timestamp semantics must be preserved.
 
-Nếu dùng sequence, cần nói rõ phạm vi producer, partition, thế hệ sau restart và điều kiện phát hiện gap. Không suy từ một dãy ID liên tục trên một node rằng đã đủ dữ liệu toàn cụm.
+If using sequences, specify producer scope, partitioning, post-restart generations, and gap-detection conditions. Do not infer from a contiguous ID series on one node that cluster-wide data is complete.
 
-Có thể đối soát số sự kiện với nguồn bền vững, outbox hoặc các chỉ báo độc lập. Một dashboard không hiển thị lỗi gửi chưa chứng minh không có sự kiện bị bỏ qua trước khi gọi logger.
+Event counts can be reconciled against durable sources, outboxes, or independent indicators. A dashboard showing no send errors does not prove no events were skipped before calling the logger.
 
-## 8. Gắn bằng chứng với kết quả của hành động quan trọng
+## 8. Binding evidence to the outcome of critical actions
 
-### 8.1. Tránh ghi thành công trước commit
+### 8.1. Avoiding logging success before commit
 
-Luồng không đạt yêu cầu:
+Non-compliant flow:
 
 ```text
 log("role change succeeded")
@@ -253,9 +253,9 @@ update role assignment
 commit
 ```
 
-Nếu commit thất bại, log đã khẳng định một kết quả không xảy ra. Đảo thứ tự cũng có vấn đề: nếu commit thành công rồi process chết trước câu logger, thay đổi đã xảy ra nhưng thiếu event.
+If the commit fails, the log has asserted an outcome that never happened. Reversing the order also has issues: if commit succeeds and the process crashes before the logger call, the change occurred without an event.
 
-Một thiết kế có thể dùng transaction/outbox khi dữ liệu nghiệp vụ và outbox nằm trong cùng phạm vi transaction:
+One design uses a transaction/outbox when business data and the outbox reside within the same transaction scope:
 
 ```text
 begin transaction
@@ -269,145 +269,145 @@ publisher sends each event with its stable Event ID
 publisher marks delivery only after the required acknowledgment
 ```
 
-Mã giả minh họa tính nhất quán của record nguồn, không phải bảo đảm tự động cho mọi chặng downstream. Publisher vẫn cần retry, phát hiện lỗi và xử lý duplicate.
+This pseudocode illustrates consistency of the source record, not an automatic guarantee for every downstream stage. The publisher still requires retries, error detection, and duplicate handling.
 
-Yêu cầu ghi nhận attempt hoặc decision có thể tồn tại riêng. Không đổi một event `REQUESTED` thành `COMMITTED` chỉ vì chúng có cùng request ID.
+Requirements for recording attempts or decisions may exist separately. Do not mutate a `REQUESTED` event into `COMMITTED` simply because they share the same request ID.
 
-### 8.2. Tác động nằm ngoài transaction
+### 8.2. Side effects outside the transaction
 
-Một thay đổi trong hệ thống khác, email hoặc API bên ngoài không tự được bao phủ bởi transaction cục bộ. Cần correlation, trạng thái workflow, xác nhận và đối soát thích hợp.
+A change in another system, an email, or an external API is not automatically covered by a local transaction. Appropriate correlation, workflow state, confirmation, and reconciliation are needed.
 
-Khi chưa biết tác động đã xảy ra hay chưa, audit cần biểu diễn trạng thái chưa xác định hoặc mốc đã quan sát được. Không tạo bằng chứng thành công hoặc thất bại chắc chắn chỉ từ một timeout.
+When it is unknown whether the side effect occurred, audit records must represent an indeterminate state or the observed milestone. Do not fabricate definitive success or failure evidence from a timeout alone.
 
-Với batch, cần xác định bằng chứng từng phần thay vì ghi một `SUCCESS` tổng nếu chỉ một số tài nguyên được xử lý.
+For batches, specify per-item evidence rather than logging a single overall `SUCCESS` if only some resources were processed.
 
-## 9. Bảo vệ tính bí mật, toàn vẹn và quyền truy cập log
+## 9. Protecting confidentiality, integrity, and log access rights
 
-### 9.1. Tách quyền producer, reader và quản trị
+### 9.1. Separating producer, reader, and administrator permissions
 
-| Vai trò | Quyền minh họa |
+| Role | Illustrative permissions |
 |---|---|
-| Workload ứng dụng | Gửi loại sự kiện và scope được cấp; không mặc định sửa/xóa lịch sử |
-| Collector | Xác minh nguồn, chuẩn hóa và ghi theo policy; không tự cấp quyền tùy ý |
-| Người trực vận hành | Xem phần dữ liệu cần cho nhiệm vụ, theo môi trường và tenant |
-| Nhóm điều tra được cấp | Truy vấn/export trong phạm vi case, có audit |
-| Quản trị kho log | Thao tác hạ tầng theo nhiệm vụ, có kiểm soát thay retention/xóa |
+| Application workload | Emit assigned event types and scopes; cannot modify/delete history by default |
+| Collector | Verify sources, normalize, and write per policy; cannot grant arbitrary permissions |
+| On-call operator | View data subsets needed for duties, scoped by environment and tenant |
+| Authorized investigation team | Query/export within case scope, with auditing |
+| Log store administrator | Perform infrastructure tasks per duties, with controls on retention changes/deletion |
 
-Tách vai trò phải được thực thi bằng IAM, tài khoản dịch vụ, quyền kho dữ liệu và đường API. Không đủ nếu chỉ đặt tên nhóm khác nhau nhưng một người có thể tự cấp mọi quyền mà không có kiểm soát.
+Separation of roles must be enforced via IAM, service accounts, data-store permissions, and API routes. Naming distinct groups is insufficient if one person can grant themselves all permissions without control.
 
-Dashboard, API truy vấn, export, archive và snapshot đều thuộc bề mặt truy cập. Che một field trên giao diện không đủ nếu endpoint export vẫn trả giá trị nguyên.
+Dashboards, query APIs, exports, archives, and snapshots are all part of the access surface. Masking a field in the UI is insufficient if the export endpoint still returns raw values.
 
-Bản ghi có tenant cần tránh rò rỉ giữa tenant khi truy vấn. Metadata tenant từ nguồn phải được kiểm tra theo quyền producer; nếu không, một nguồn có thể tự gắn scope khác rồi gây nhầm lẫn hoặc vượt phân quyền của kho log.
+Tenant-scoped records must prevent cross-tenant leakage during queries. Tenant metadata from sources must be validated against producer permissions; otherwise, a source could attach another scope and cause confusion or bypass log-store authorization.
 
-### 9.2. Chống sửa/xóa và giới hạn của bằng chứng
+### 9.2. Tamper resistance and limits of evidence
 
-Có thể phối hợp quyền ghi bổ sung, lưu trữ bất biến phù hợp, chữ ký/hash hoặc checkpoint để phát hiện sửa trái phép. Cần xác định người nào có thể quản lý policy lưu, khóa và cơ chế xác minh.
+Append-only permissions, suitable immutable storage, signatures/hashes, or checkpoints can be combined to detect unauthorized modification. Specify who can manage retention policies, keys, and verification mechanisms.
 
-Một chuỗi hash không tự phát hiện mọi event chưa bao giờ được tạo. Chữ ký cũng không tự chứng minh actor là con người cụ thể nếu credential đã bị chiếm hoặc được dùng chung. Bằng chứng chỉ có mức tin cậy tương ứng với nguồn, khóa và đường xử lý được bảo vệ.
+A hash chain does not automatically detect events that were never created. A signature also does not prove the actor was a specific human if credentials were compromised or shared. Evidence carries only the trust level corresponding to the protected sources, keys, and processing paths.
 
-Do đó, cần phân biệt:
+Therefore, distinguish among:
 
-- Ngăn hoặc phát hiện sửa record đã lưu.
-- Phát hiện thiếu record, nguồn im lặng hoặc sai ngữ nghĩa event.
-- Hạn chế giả mạo producer và metadata.
-- Hạn chế việc che giấu bằng chứng bằng thay cấu hình hoặc xóa bản sao.
+- Preventing or detecting modification of stored records.
+- Detecting missing records, silent sources, or incorrect event semantics.
+- Limiting spoofing of producers and metadata.
+- Limiting concealment of evidence via configuration changes or copy deletion.
 
-### 9.3. Mã hóa và bảo vệ bản sao
+### 9.3. Encryption and protecting copies
 
-Bảo vệ kênh truyền và danh tính đầu cuối phù hợp; mã hóa dữ liệu lưu theo profile. Quản lý khóa, quyền giải mã và việc export là một phần của yêu cầu, không chỉ một checkbox “encrypted”.
+Protect transport channels and endpoint identities appropriately; encrypt stored data according to profile. Key management, decryption permissions, and exports are part of the requirement, not merely an "encrypted" checkbox.
 
-Mã hóa ổ đĩa không ngăn người có quyền truy vấn đọc dữ liệu khi hệ thống đang chạy. Backup, archive, bản tải về và vùng tạm cũng cần mức bảo vệ tương ứng.
+Disk encryption does not prevent authorized query users from reading data while the system is running. Backups, archives, downloads, and temporary storage also require commensurate protection.
 
-Log có thể chứa dữ liệu cá nhân hoặc thông tin nhạy cảm về vận hành. Nếu sử dụng dịch vụ bên ngoài hoặc nhiều địa điểm, phải đưa luồng telemetry vào phạm vi quản trị dữ liệu liên quan thay vì coi nó là ngoại lệ mặc định.
+Logs may contain personal data or sensitive operational information. If using external services or multiple locations, bring telemetry flows into the relevant data-governance scope rather than treating them as a default exception.
 
-## 10. Khi logging không hoạt động, hệ thống phải làm gì?
+## 10. What must the system do when logging fails?
 
-### 10.1. Không dùng một quy tắc duy nhất cho mọi hành động
+### 10.1. Do not apply a single rule to all actions
 
-| Tình huống | Hành vi minh họa cần đặc tả |
+| Situation | Illustrative behavior to specify |
 |---|---|
-| Hành động đặc quyền yêu cầu audit bền vững nhưng không tạo được record nguồn | Từ chối hoặc chưa xác nhận hoàn tất trước khi giữ được bất biến |
-| Kho tập trung gián đoạn nhưng outbox nguồn còn bảo đảm | Có thể tiếp tục trong giới hạn profile, giữ record và theo dõi backlog |
-| Nhiều lần đăng nhập sai tạo flood | Giữ bằng chứng theo policy ưu tiên, giới hạn tài nguyên và công bố mức chi tiết được giữ |
-| Field phụ từ client không hợp lệ | Loại/encode field đó theo quy tắc, giữ event cốt lõi nếu có thể |
-| Buffer gần đầy hoặc đầy | Cảnh báo, ưu tiên, chặn/suy giảm chức năng theo mức rủi ro đã định |
-| Cấu hình ghi sự kiện bắt buộc bị tắt | Phát hiện và xử lý như thay đổi kiểm soát quan trọng |
+| Privileged action requiring durable audit cannot create source record | Deny or withhold completion confirmation until the invariant holds |
+| Central store interrupted while source outbox remains guaranteed | May continue within profile limits, retaining records and monitoring backlog |
+| Repeated failed logins causing a flood | Retain evidence per priority policy, enforce resource limits, and declare retained detail level |
+| Secondary client field invalid | Drop/encode that field per rule, preserving the core event if possible |
+| Buffer near capacity or full | Alert, prioritize, and block/degrade functionality per defined risk level |
+| Mandatory event logging configuration disabled | Detect and handle as a critical control change |
 
-Một failure ở logging không được biến kết quả từ chối xác thực/phân quyền thành cho phép. Đồng thời, không tùy tiện kéo sập toàn bộ dịch vụ chỉ vì một log chẩn đoán tùy chọn không gửi được.
+A logging failure must not turn an authentication/authorization denial into an allow. At the same time, do not arbitrarily take down the entire service simply because an optional diagnostic log failed to send.
 
-### 10.2. Sampling và aggregation phải rõ ràng
+### 10.2. Sampling and aggregation must be explicit
 
-Không mặc định áp sampling của trace hoặc debug log cho audit bắt buộc. Nếu cần giảm sự kiện lặp, catalog phải nêu event nào được tổng hợp, thông tin gì còn giữ và hạn chế điều tra phát sinh.
+Do not apply trace or debug log sampling by default to mandatory audit events. If repeated events must be reduced, the catalog must state which events are aggregated, what information is preserved, and the resulting investigative limitations.
 
-Một record “có 100 lần từ chối” không thay thế được 100 record chi tiết nếu contract yêu cầu truy vết từng hành động. Ngược lại, không đặt yêu cầu ghi chi tiết vô hạn ở mọi mức flood mà không có chiến lược tài nguyên và hành vi suy giảm.
+A single record stating "100 denials occurred" does not replace 100 detailed records if the contract requires tracing individual actions. Conversely, do not require unbounded detailed logging at all flood levels without resource strategies and degradation behavior.
 
-Mọi lần drop hoặc tổng hợp có chủ đích cần chỉ báo thích hợp; không coi việc thiếu event là trạng thái bình thường không cần quan sát. Các lớp bảo vệ tài nguyên phải giữ được mức bằng chứng đã công bố trong phạm vi tải thiết kế.
+Every intentional drop or aggregation requires appropriate indicators; do not treat missing events as a normal state requiring no observation. Resource-protection layers must maintain the declared evidence level within design load.
 
-### 10.3. Giám sát đường log bằng đường phù hợp
+### 10.3. Monitoring the log path via an appropriate path
 
-Cần theo dõi tình trạng producer, queue, collector, storage, index và detection. Đường cảnh báo về mất log không nên chỉ phụ thuộc vào chính thành phần đang mất khả năng nhận log.
+Monitor producer, queue, collector, storage, index, and detection health. The alert path for log loss should not depend solely on the very component losing the ability to receive logs.
 
-Kiểm thử thiếu dung lượng, hết quyền ghi, lỗi chứng nhận, mất kết nối, schema không tương thích và restart. Không chỉ thử gửi một event khi mọi thành phần đều khỏe.
+Test out-of-disk, write-permission exhaustion, certificate errors, connection loss, schema incompatibilities, and restarts. Do not test only sending a single event when every component is healthy.
 
-## 11. Khả năng sử dụng: truy vấn, phát hiện và phản ứng
+## 11. Usability: querying, detection, and response
 
-### 11.1. Từ use case tới truy vấn hoặc rule
+### 11.1. From use case to query or rule
 
-Với mỗi mục tiêu, cần chỉ rõ dữ liệu và người sử dụng. Ví dụ:
+For each objective, specify the data and its users. For example:
 
-| Use case | Dữ liệu tối thiểu cần nối | Kết quả mong muốn |
+| Use case | Minimum data to correlate | Expected outcome |
 |---|---|---|
-| Điều tra đổi quyền | Actor, target, action, policy, outcome, request/workflow | Tái dựng ai đã làm gì và thay đổi đã có hiệu lực chưa |
-| Nhiều xác thực thất bại | Tham chiếu phù hợp, nguồn, thời gian, kết quả, phạm vi | Phát hiện mẫu bất thường theo tiêu chí đã định |
-| Export nhạy cảm | Người yêu cầu, scope, thời điểm tạo/tải, số lượng hoặc nhóm dữ liệu phù hợp | Đánh giá việc công bố dữ liệu và đường truy cập |
-| Kho log mất sự kiện | Source health, backlog, sequence/counter, acknowledgment | Nhận biết điểm mù và lượng dữ liệu còn chờ |
+| Permission change investigation | Actor, target, action, policy, outcome, request/workflow | Reconstruct who did what and whether the change took effect |
+| Repeated failed authentications | Appropriate reference, source, time, outcome, scope | Detect anomalous patterns per defined criteria |
+| Sensitive export | Requester, scope, creation/download time, appropriate count or data group | Assess data disclosure and access path |
+| Log store losing events | Source health, backlog, sequence/counter, acknowledgment | Identify blind spots and pending data volume |
 
-Rule phát hiện cần owner, điều kiện, phạm vi, ngưỡng, xử lý trùng lặp và cách phản ứng. Không biến mọi log mức `ERROR` thành cảnh báo an ninh hoặc ngược lại, bỏ qua sự kiện mức `INFO` liên quan đặc quyền.
+Detection rules require an owner, conditions, scope, thresholds, deduplication handling, and response procedures. Do not turn every `ERROR`-level log into a security alert, or conversely ignore `INFO`-level events involving privileges.
 
-### 11.2. Đo riêng các khoảng thời gian
+### 11.2. Measuring intervals separately
 
-Cần tách thời gian phát sinh tới lưu bền, tới truy vấn được, tới rule đánh giá, tới cảnh báo và tới người xử lý. Một pipeline ingest nhanh nhưng rule bị tắt không đạt mục tiêu phát hiện.
+Separate time from emission to durable storage, to queryability, to rule evaluation, to alert, and to responder. A fast ingest pipeline with a disabled rule fails the detection objective.
 
-Phép đo phải xét độ tin cậy đồng hồ. Synthetic event hoặc điểm đo được kiểm soát có thể giúp kiểm tra toàn pipeline mà không giả định timestamp client hoàn toàn chính xác.
+Measurements must account for clock reliability. Synthetic events or controlled measurement points can help test the full pipeline without assuming client timestamps are completely accurate.
 
-### 11.3. Diễn tập bằng chứng
+### 11.3. Evidence drills
 
-Một use case điều tra nên có bài diễn tập: tạo hành động có kiểm soát, tìm event, nối với kết quả ở nguồn, truy xuất bản lưu và kiểm quyền của người điều tra.
+An investigation use case should have a drill: trigger a controlled action, locate the event, correlate with source state, retrieve the stored record, and verify the investigator's permissions.
 
-Nếu người dùng được cấp quyền không thể tìm một event đã biết do schema hoặc retention sai, hệ thống có log nhưng chưa đáp ứng mục đích sử dụng. Ngược lại, việc truy vấn được quá nhiều tenant là lỗi bảo mật dù query rất nhanh.
+If an authorized user cannot find a known event due to schema or retention errors, the system has logs but fails usability. Conversely, being able to query across too many tenants is a security bug even if queries are fast.
 
-## 12. Retention, archive và xử lý dữ liệu hết hạn
+## 12. Retention, archiving, and expired data handling
 
-Retention phải được chọn theo mục tiêu điều tra, rủi ro, nghĩa vụ áp dụng và mức nhạy cảm. Không mặc định giữ tất cả vĩnh viễn để phòng khi cần.
+Retention must be chosen based on investigation goals, risk, applicable obligations, and sensitivity. Do not default to keeping everything forever "just in case."
 
-Một profile minh họa có thể yêu cầu tra cứu trực tiếp 30 ngày và tổng thời gian giữ 180 ngày cho một nhóm event. Tổng 180 ngày đã bao gồm 30 ngày đầu, không phải tự cộng thành 210 ngày. Nhóm event khác có thể có profile khác.
+An illustrative profile might require 30 days of direct lookup and 180 days total retention for an event group. The 180-day total includes the first 30 days—do not add them to get 210 days. Other event groups may have different profiles.
 
-Yêu cầu cần bao phủ bản online, archive, snapshot, buffer, export và file tạm. Xóa index không tự chứng minh archive hoặc bản tải về cũng biến mất.
+Requirements must cover online copies, archives, snapshots, buffers, exports, and temporary files. Deleting an index does not automatically prove archives or downloaded copies disappeared.
 
-Nếu cần bảo toàn dữ liệu cho một vụ việc, phải có phạm vi, thẩm quyền và thời điểm xem xét lại. Không biến một yêu cầu giữ dữ liệu có giới hạn thành việc khóa xóa toàn bộ log vô thời hạn.
+If data must be preserved for an incident, specify scope, authority, and review schedule. Do not turn a scoped hold request into indefinitely locking deletion across all logs.
 
-Phải kiểm khả năng đọc archive, schema cũ, khóa giải mã và thời gian khôi phục. Giữ file nhưng mất khóa hoặc công cụ đọc có thể làm bằng chứng không còn sử dụng được.
+Verify readability of archives, legacy schemas, decryption keys, and restoration times. Retaining files while losing keys or reader tools can render evidence unusable.
 
-Thao tác thay retention, xóa dữ liệu, export và khôi phục cần được ghi nhận phù hợp. Tránh tạo vòng lặp logging không giới hạn khi hệ thống ghi chính mọi bước nội bộ của việc ghi log; catalog phải xác định sự kiện nào có ý nghĩa kiểm soát.
+Retention changes, data deletion, exports, and restorations must be appropriately recorded. Avoid creating infinite logging loops when the system logs every internal step of logging itself; the catalog must specify which events carry control significance.
 
-## 13. Bộ yêu cầu security logging mẫu có thể nghiệm thu
+## 13. Sample acceptable security logging requirements
 
-| ID | Yêu cầu | Rủi ro và bằng chứng |
+| ID | Requirement | Risks and evidence |
 |---|---|---|
-| SLOG-01 | Có event catalog theo tài sản/rủi ro; mỗi sự kiện bắt buộc có điểm phát sinh, owner và mục đích | R1, R7; catalog liên kết mô hình đe dọa và route/workflow |
-| SLOG-02 | Mỗi event có schema, ngữ nghĩa actor/action/target/outcome và nguồn context tin cậy | R1, R3; schema test, giả mạo identity/tenant và đối chiếu nguồn |
-| SLOG-03 | Catalog phân biệt attempt, decision và kết quả đã commit; không ghi thành công trước bằng chứng | R1, R4; lỗi trước/sau commit và đối soát nguồn |
-| SLOG-04 | Payload theo allowlist; secret, raw credential và dữ liệu vượt mục đích không được xuất vào telemetry | R2; canary trên app, proxy, driver/APM và downstream |
-| SLOG-05 | Input được encode/giới hạn đúng định dạng; field phụ lỗi không âm thầm làm mất event cốt lõi | R3, R6; CR/LF, markup, delimiter và event quá kích thước |
-| SLOG-06 | Độ bền, ack, retry, dedup và phát hiện thiếu sự kiện có contract theo tải/outage đã xác định | R4; restart, replay, mất collector và đối soát số record |
-| SLOG-07 | Thời điểm nguồn, thu nhận và quan hệ tương quan có ngữ nghĩa; sai lệch đồng hồ được xử lý | R1, R7; clock skew, sự kiện trễ và luồng bất đồng bộ |
-| SLOG-08 | Producer không tùy ý giả nguồn hoặc sửa/xóa lịch sử; reader/export/admin được tách quyền theo scope | R3, R5; kiểm IAM, API trực tiếp, archive và tenant |
-| SLOG-09 | Log và bản sao có biện pháp bảo vệ bí mật/toàn vẹn phù hợp; giới hạn của bằng chứng được công bố | R2, R5; kiểm quyền, key, tamper test và source verification |
-| SLOG-10 | Mất logging/buffer đầy có hành vi theo mức rủi ro; không fail-open hoặc drop âm thầm sự kiện bắt buộc | R4, R6; fault injection, tải và cảnh báo độc lập |
-| SLOG-11 | Use case điều tra/phát hiện có query/rule, owner và mục tiêu thời gian đo được | R7; synthetic event, kiểm rule và diễn tập phản ứng |
-| SLOG-12 | Retention, archive, xóa và thay cấu hình có vòng đời cùng bằng chứng; schema thay đổi có kiểm tra tương thích | R2, R8; diễn tập hết hạn, restore và rollout/rollback |
+| SLOG-01 | An asset/risk-based event catalog exists; every mandatory event has an emission point, owner, and purpose | R1, R7; catalog linked to threat model and routes/workflows |
+| SLOG-02 | Every event has a schema, actor/action/target/outcome semantics, and trusted context sources | R1, R3; schema tests, identity/tenant spoofing, and source reconciliation |
+| SLOG-03 | Catalog distinguishes attempt, decision, and committed outcome; success is never logged before evidence | R1, R4; pre-/post-commit failures and source reconciliation |
+| SLOG-04 | Payloads follow an allowlist; secrets, raw credentials, and out-of-purpose data are excluded from telemetry | R2; canaries across app, proxy, driver/APM, and downstream |
+| SLOG-05 | Inputs are properly encoded/bounded; malformed secondary fields do not silently drop core events | R3, R6; CR/LF, markup, delimiters, and oversized events |
+| SLOG-06 | Durability, acks, retries, dedup, and missing-event detection have contracts under defined load/outage | R4; restarts, replays, collector loss, and record-count reconciliation |
+| SLOG-07 | Source time, ingest time, and correlation relationships have clear semantics; clock skew is handled | R1, R7; clock skew, late events, and asynchronous flows |
+| SLOG-08 | Producers cannot arbitrarily spoof sources or modify/delete history; reader/export/admin permissions are scoped | R3, R5; IAM checks, direct APIs, archives, and tenant isolation |
+| SLOG-09 | Logs and copies have appropriate confidentiality/integrity protections; evidence limits are declared | R2, R5; permission checks, keys, tamper tests, and source verification |
+| SLOG-10 | Logging loss/buffer full has risk-based behavior; mandatory events never fail-open or drop silently | R4, R6; fault injection, load tests, and independent alerting |
+| SLOG-11 | Investigation/detection use cases have queries/rules, owners, and measurable latency targets | R7; synthetic events, rule checks, and response drills |
+| SLOG-12 | Retention, archiving, deletion, and config changes have lifecycles and evidence; schema changes undergo compatibility checks | R2, R8; expiration drills, restores, and rollout/rollback |
 
-Ví dụ đặc tả chi tiết:
+Detailed specification example:
 
 ```yaml
 id: SLOG-03
@@ -429,57 +429,57 @@ evidence:
 owner: identity-platform
 ```
 
-Thước đo này chỉ được nghiệm thu khi xác định đúng nguồn có thẩm quyền, phạm vi transaction và điểm đo. Đếm số câu logger trong code không chứng minh có bằng chứng tương ứng với từng thay đổi đã commit.
+This metric is accepted only when the authoritative source, transaction scope, and measurement point are accurately identified. Counting logger statements in code does not prove corresponding evidence exists for each committed change.
 
-## 14. Ma trận kiểm thử theo thuộc tính
+## 14. Property-based test matrix
 
-Đây là tiêu chí thiết kế kiểm thử, chưa phải kết quả QA của một triển khai cụ thể. Dùng tài khoản, sự kiện và canary tổng hợp trong môi trường được phép.
+These are test design criteria, not QA results of a specific implementation. Use synthetic accounts, events, and canaries in an authorized environment.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Một hành động bắt buộc thành công, thất bại hoặc bị từ chối | Có event đúng loại/mốc, không suy diễn outcome |
-| Actor là người, workload hoặc bên được ủy quyền | Danh tính và phạm vi được biểu diễn đúng |
-| Client giả user, tenant, IP hoặc service ID trong payload/header | Không biến dữ liệu tự khai thành context đã xác minh |
-| Event từ producer không được cấp hoặc khai sai scope | Bị xử lý theo policy, không nhập như nguồn tin cậy |
-| Client đưa CR/LF, delimiter, markup hoặc chuỗi quá dài | Không tạo dòng/event giả hoặc điều khiển giao diện; vẫn giữ bằng chứng cốt lõi |
-| Canary secret nằm trong header, input, exception hoặc bind value | Không xuất hiện ở vùng telemetry ngoài policy |
-| Transaction lỗi trước commit | Không có event thành công giả |
-| Process chết sau commit trước lúc publisher gửi | Record bắt buộc còn và được phát lại đúng contract |
-| Mất acknowledgment rồi retry | Không đếm trùng hành động; giữ Event ID và thời gian nguồn |
-| Collector/storage/index mất kết nối hoặc hết quyền ghi | Phân biệt từng chặng, giữ dữ liệu hoặc suy giảm đúng policy |
-| Buffer đầy và flood vượt ngưỡng thiết kế | Cảnh báo và hành vi ưu tiên/chặn theo contract, không fail-open |
-| Một nguồn im lặng hoặc sequence có gap | Có cơ chế phát hiện và điều tra khoảng trống |
-| Đồng hồ nguồn lệch, sự kiện đến trễ hoặc đảo thứ tự | Giữ thời gian và mức tin cậy, không dựng timeline chắc chắn sai |
-| Reader tenant A tìm/export dữ liệu tenant B | Bị chặn trên UI và API/đường trực tiếp |
-| Workload ứng dụng thử sửa/xóa log lịch sử | Bị chặn hoặc phát hiện theo mô hình quyền |
-| Một record đã lưu bị sửa trong test | Cơ chế toàn vẹn phát hiện trong phạm vi đã công bố |
-| Rule bị tắt hoặc parser schema mới không tương thích | Health/kiểm thử phát hiện; không chỉ báo ingest vẫn khỏe |
-| Synthetic event đi qua hệ thống | Đo được mốc lưu, truy vấn, phát hiện và cảnh báo tương ứng |
-| Dữ liệu tới hạn hoặc có quyết định bảo toàn theo case | Retention/xóa/giữ đúng scope và có bằng chứng |
-| Archive được restore bằng schema/key tương ứng | Đọc được, kiểm quyền đúng, không mở lại dữ liệu trái policy |
-| Rollback ứng dụng hoặc cấu hình logging | Không tắt sự kiện bắt buộc hoặc mở raw payload ngoài dự kiến |
+| A mandatory action succeeds, fails, or is denied | Event has the right type/milestone without outcome inference |
+| Actor is a human, workload, or delegated party | Identity and scope are accurately represented |
+| Client spoofs user, tenant, IP, or service ID in payload/header | Self-declared data is not turned into verified context |
+| Event from unauthorized producer or declaring wrong scope | Handled per policy, not ingested as a trusted source |
+| Client supplies CR/LF, delimiters, markup, or oversized strings | Does not forge lines/events or control UI; core evidence preserved |
+| Canary secret placed in header, input, exception, or bind value | Does not appear in telemetry areas outside policy |
+| Transaction fails before commit | No false success event |
+| Process crashes after commit before publisher sends | Mandatory record remains and is replayed per contract |
+| Lost acknowledgment followed by retry | Action not double-counted; Event ID and source timestamp preserved |
+| Collector/storage/index loses connection or write permissions | Stages distinguished; data retained or degraded per policy |
+| Buffer full and flood exceeding design threshold | Alerting and prioritization/blocking behavior per contract, no fail-open |
+| Silent source or sequence gap | Detection and gap investigation mechanism triggers |
+| Source clock skewed, events arrive late, or out of order | Timestamps and trust level preserved without building a false certain timeline |
+| Tenant A reader searches/exports Tenant B data | Blocked on UI and API/direct paths |
+| Application workload attempts to modify/delete historical logs | Blocked or detected per permission model |
+| Stored record modified in test | Integrity mechanism detects tampering within declared scope |
+| Rule disabled or parser incompatible with new schema | Health/test detects it; does not report only that ingest is healthy |
+| Synthetic event traverses the system | Storage, query, detection, and alert milestones are measurable |
+| Data reaches expiration or has a case-based hold decision | Retention/deletion/hold matches scope with evidence |
+| Archive restored with corresponding schema/keys | Readable, permissions enforced, does not reopen data against policy |
+| Rollback of application or logging configuration | Does not disable mandatory events or expose unexpected raw payloads |
 
-Kiểm thử cần so với hành động và trạng thái nguồn, không chỉ kiểm một file log có chữ `SUCCESS`. Với pipeline bất đồng bộ, phải kiểm sau restart, retry và mất ack; với bảo mật dữ liệu, phải kiểm các bản sao và đường export.
+Testing must compare against source actions and state, not merely check a log file for the word `SUCCESS`. For asynchronous pipelines, test across restarts, retries, and lost acks; for data security, check copies and export paths.
 
-Một canary không bị lộ chỉ chứng minh ca thử đó. Cần kết hợp schema, kiểm nguồn giá trị, cấu hình instrumentation và các đường lỗi đại diện theo rủi ro.
+A single unexposed canary proves only that test case. Combine schema checks, field provenance checks, instrumentation configuration, and representative risk-based failure paths.
 
-## 15. Quản trị yêu cầu trong vòng đời phát triển
+## 15. Requirement governance in the development lifecycle
 
-Event catalog, schema, rule phát hiện và profile retention cần có phiên bản. Một thay đổi field có thể phá parser, dashboard hoặc điều kiện cảnh báo dù log vẫn được gửi thành công.
+Event catalogs, schemas, detection rules, and retention profiles require versioning. A field change can break parsers, dashboards, or alert conditions even when logs are still sent successfully.
 
-Khi thêm tính năng như cấp quyền mới, export hoặc credential mới, cần xác định sự kiện tương ứng trước khi coi chức năng hoàn tất. Khi bỏ một event, phải đánh giá use case điều tra và nghĩa vụ bằng chứng đang dựa vào nó.
+When adding features such as new permission grants, exports, or credentials, define the corresponding events before considering the feature complete. When removing an event, evaluate dependent investigation use cases and evidence obligations.
 
-Nghiệm thu nên bao gồm cả người sẽ sử dụng log: vận hành, an ninh, owner nghiệp vụ và nhóm quản trị dữ liệu theo phạm vi. Một schema kỹ thuật hợp lệ nhưng không giải thích được thao tác thực tế chưa đạt mục tiêu.
+Acceptance should include log consumers: operations, security, business owners, and scoped data governance teams. A technically valid schema that fails to explain real operations has not met its goal.
 
-Những lỗi đặc tả thường gặp:
+Common specification pitfalls:
 
-- **“Ghi mọi request/response cho đủ.”** Tăng rò rỉ dữ liệu và chi phí mà chưa chắc tạo bằng chứng có ý nghĩa.
-- **“Có stdout là có audit.”** Chưa có bảo đảm lưu bền, quyền, retention hoặc liên kết với commit.
-- **“Log mức ERROR mới là security event.”** Bỏ sót hành động đặc quyền thành công và nhiễu hóa lỗi vận hành.
-- **“Tài khoản nội bộ không cần ghi.”** Tạo điểm mù cho quyền cao và workload tự động.
-- **“Event đã gửi thì có thể xóa buffer.”** Không xác định ack và điểm lưu bền cần thiết.
-- **“Hash hoặc mã hóa là log không thể bị làm sai.”** Bỏ qua omission, nguồn bị chiếm và quyền quản lý key/policy.
-- **“Giữ mãi để điều tra.”** Không quản lý rủi ro của chính kho log và các bản sao.
-- **“Dashboard xanh chứng minh không mất log.”** Chưa đo nguồn, khoảng trống, parser, detection và đường cảnh báo.
+- **"Log every request/response for completeness."** Increases data leakage and cost without necessarily creating meaningful evidence.
+- **"Having stdout means having an audit."** Lacks durability, access control, retention, or commit binding guarantees.
+- **"Only ERROR-level logs are security events."** Misses successful privileged actions and turns operational errors into noise.
+- **"Internal accounts do not need logging."** Creates blind spots for high privileges and automated workloads.
+- **"Once sent, the buffer can be cleared."** Fails to define required acknowledgments and durability points.
+- **"Hashing or encryption makes logs tamper-proof."** Ignores omissions, compromised sources, and key/policy management permissions.
+- **"Keep forever for investigations."** Fails to manage risks of the log store itself and its copies.
+- **"A green dashboard proves no logs are lost."** Fails to measure sources, gaps, parsers, detection, and alert paths.
 
-Một yêu cầu security logging tốt xác định rõ bằng chứng cần tạo, ranh giới tin cậy, mức dữ liệu được phép và bảo đảm của từng chặng. Khi gắn catalog với trạng thái nghiệp vụ, hành vi khi lỗi và kiểm thử từ nguồn tới người sử dụng, log mới trở thành năng lực phát hiện và điều tra có thể kiểm chứng.
+A sound security logging requirement clearly specifies the evidence to produce, trust boundaries, permitted data levels, and per-stage guarantees. Only when the catalog is tied to business state, failure behavior, and end-to-end testing from source to consumer do logs become verifiable detection and investigation capabilities.

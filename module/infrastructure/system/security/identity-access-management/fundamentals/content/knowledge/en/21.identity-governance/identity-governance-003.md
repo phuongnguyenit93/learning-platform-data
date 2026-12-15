@@ -1,177 +1,177 @@
-# Access approval
+# Access Approval
 
-## 1. Phê duyệt truy cập quyết định điều gì?
+## 1. What does access approval decide?
 
-**Access approval**, hay phê duyệt truy cập, là quá trình người hoặc cơ chế được trao thẩm quyền đánh giá một yêu cầu cấp quyền, sau đó chấp thuận hoặc từ chối theo chính sách. Một quyết định có ý nghĩa phải chỉ rõ **ai được truy cập tài nguyên nào, được làm gì, trong phạm vi nào, vì lý do gì và đến khi nào**.
+**Access approval** is the process by which an authorized person or mechanism evaluates an access request and then grants or denies it according to policy. A meaningful decision must specify **who is allowed to access which resource, what they can do, within what scope, for what reason, and until when**.
 
-Trong identity governance, phê duyệt truy cập gắn nhu cầu công việc với trách nhiệm của người quyết định. Quy trình này giúp tránh tình trạng quyền được cấp chỉ vì người yêu cầu quen quản trị viên, giữ chức vụ cao hoặc từng có quyền tương tự.
+In identity governance, access approval connects business need to the accountability of the decision-maker. This workflow prevents permissions from being granted merely because the requester knows an administrator, holds a senior title, or previously held similar access.
 
-Ví dụ, một kỹ sư cần xem log của dịch vụ thanh toán để điều tra sự cố. Nhu cầu đó có thể phù hợp với quyền đọc log của đúng dịch vụ trong vài giờ. Nó không tự động chứng minh kỹ sư cần quyền quản trị toàn bộ môi trường production hoặc quyền tải mọi dữ liệu khách hàng.
+For example, an engineer needs to view logs of the payment service to investigate an incident. That need may justify read access to logs of that exact service for a few hours. It does not automatically justify granting the engineer administrative rights to the entire production environment or permission to download all customer data.
 
-Kết quả phê duyệt vì vậy không nên chỉ là một từ “đồng ý”. Đó là một quyết định có đối tượng, giới hạn, điều kiện, thời hạn và bằng chứng. Các giới hạn ấy phải được chuyển thành cấu hình quyền thực tế, rồi được thu hồi hoặc đánh giá lại khi điều kiện thay đổi.
+The approval outcome should therefore not be just a word "yes." It is a decision with subjects, limits, conditions, validity periods, and evidence. Those boundaries must be translated into actual permission configurations, then revoked or re-evaluated when conditions change.
 
-## 2. Phân biệt phê duyệt với các cơ chế IAM khác
+## 2. Distinguishing approval from other IAM mechanisms
 
-| Cơ chế | Câu hỏi chính | Ví dụ |
+| Mechanism | Primary question | Example |
 |---|---|---|
-| Xác thực | Chủ thể đang đăng nhập là ai? | Kiểm tra mật khẩu và MFA |
-| Phê duyệt truy cập | Nhu cầu cấp quyền này có được chấp thuận không? | Chủ dữ liệu đồng ý quyền đọc cho dự án cụ thể |
-| Provisioning | Làm thế nào tạo hoặc cập nhật quyền ở hệ thống đích? | Thêm tài khoản vào nhóm được ánh xạ với vai trò đọc |
-| Kiểm tra quyền khi sử dụng | Yêu cầu thao tác hiện tại có được phép không? | API kiểm tra người gọi có quyền xem hồ sơ đang yêu cầu |
-| Access review | Quyền đang có còn cần thiết và hợp lệ không? | Chủ ứng dụng định kỳ xem lại quyền của nhóm nhà thầu |
-| Reconciliation | Quyền thực tế có phù hợp với trạng thái được phép không? | Phát hiện vai trò thừa được thêm trực tiếp tại ứng dụng |
+| Authentication | Who is logging in? | Verifying password and MFA |
+| Access approval | Is this access request approved? | Data owner approves read access for a specific project |
+| Provisioning | How are permissions created or updated on the target system? | Adding an account to a group mapped to a read role |
+| Runtime authorization | Is the current operation request allowed? | API checks whether the caller has permission to view the requested record |
+| Access review | Is existing access still needed and valid? | Application owner periodically reviews contractor group permissions |
+| Reconciliation | Does actual access match the authorized state? | Detecting an extra role added directly inside an application |
 
-Phê duyệt không thay thế xác thực, và xác thực thành công không chứng minh người dùng được cấp mọi quyền họ yêu cầu. Tương tự, một yêu cầu đã duyệt chưa có nghĩa connector đã cấp quyền thành công.
+Approval does not replace authentication, and successful authentication does not prove a user is granted every permission they request. Likewise, an approved request does not mean the connector has successfully provisioned the permission.
 
-Ứng dụng vẫn phải kiểm tra quyền khi người dùng thực hiện thao tác. OWASP nêu các nguyên tắc ít quyền nhất, từ chối theo mặc định và kiểm tra quyền cho từng yêu cầu; một bản ghi phê duyệt trong cổng IAM không thay thế các kiểm tra đó ở hệ thống thực thi. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+Applications must still check permissions when users perform operations. OWASP outlines principles of least privilege, deny by default, and checking permissions on every request; an approval record in an IAM portal does not replace those checks in the enforcing system. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 3. Một yêu cầu truy cập cần đủ thông tin
+## 3. An access request needs sufficient information
 
-### 3.1. Người gửi và người được hưởng quyền
+### 3.1. Requester and beneficiary
 
-**Requester** là người gửi yêu cầu. **Beneficiary** là danh tính được cấp quyền. Hai bên có thể là cùng người, nhưng cũng có thể khác nhau khi quản lý yêu cầu cho nhân viên mới hoặc người phụ trách yêu cầu quyền cho tài khoản dịch vụ.
+The **requester** is the person submitting the request. The **beneficiary** is the identity receiving the permission. Both may be the same person, or they may differ when a manager submits requests for new hires or a service owner requests permissions for a service account.
 
-Hệ thống cần ghi nhận cả hai, dùng định danh ổn định và xác minh người gửi có quyền yêu cầu thay hay không. Không chỉ lưu tên hiển thị hoặc nội dung email vì chúng không đủ để ràng buộc quyết định với đúng danh tính.
+Systems must record both using stable identifiers and verify whether the requester is authorized to request on behalf of another. Do not store only display names or email text, as they are insufficient to bind decisions to the exact identity.
 
-Với đối tác hoặc nhà thầu, cần xác định người bảo trợ và ngày kết thúc quan hệ. Với workload, cần biết chủ sở hữu nghiệp vụ hoặc kỹ thuật, mục đích tích hợp và cách quản lý thông tin xác thực; một chương trình không thể tự cung cấp trách nhiệm quản trị như một người có thẩm quyền.
+For partners or contractors, identify the sponsor and relationship end date. For workloads, know the business or technical owner, integration purpose, and how credentials are managed; a program cannot inherently supply governance accountability like an authorized person.
 
-### 3.2. Tài nguyên, quyền và phạm vi
+### 3.2. Resource, permission, and scope
 
-“Xin quyền vào hệ thống báo cáo” là mô tả quá rộng. Một yêu cầu có thể cần xác định:
+"Requesting access to the reporting system" is too broad. A request may need to specify:
 
-- Ứng dụng, tài nguyên và đơn vị hoặc tenant có liên quan.
-- Môi trường development, staging hay production.
-- Vai trò hoặc hành động cụ thể: xem, chỉnh sửa, xuất dữ liệu, duyệt giao dịch.
-- Phạm vi dữ liệu: một dự án, một khu vực, một tập khách hàng hoặc toàn hệ thống.
-- Các quyền đi kèm khi gán vai trò hoặc nhóm được yêu cầu.
+- Relevant application, resource, and business unit or tenant.
+- Development, staging, or production environment.
+- Specific role or actions: view, edit, export data, approve transactions.
+- Data scope: a project, a region, a customer set, or the whole system.
+- Bundled permissions included when assigning the requested role or group.
 
-Tên vai trò nên có mô tả nghiệp vụ dễ hiểu. Nếu gói “Analyst” thực tế bao gồm cả tải dữ liệu ra ngoài, người duyệt phải biết điều đó. Một gói quyền quá rộng không trở thành ít rủi ro chỉ vì tên của nó nghe thông thường.
+Role names should have understandable business descriptions. If the "Analyst" package actually includes external data downloads, approvers must know that. An overly broad permission package does not become low risk simply because its name sounds ordinary.
 
-### 3.3. Lý do và thời hạn
+### 3.3. Justification and validity period
 
-Lý do cần gắn với nhiệm vụ cụ thể, chẳng hạn dự án, ticket sự cố hoặc trách nhiệm công việc. Các câu như “cần gấp”, “để làm việc” hoặc “đồng nghiệp đều có” chưa giải thích đủ vì sao cần đúng quyền đang xin.
+Justification must tie to a specific task, such as a project, incident ticket, or job responsibility. Phrases like "urgent," "for work," or "colleagues all have it" do not adequately explain why the exact requested permission is needed.
 
-Cũng cần tách ba loại thời gian:
+Three types of time must also be separated:
 
-1. **Hạn ra quyết định:** yêu cầu được chờ duyệt đến khi nào.
-2. **Hiệu lực của quyết định:** quyết định còn có thể được dùng để bắt đầu cấp quyền trong điều kiện nào, đến thời điểm nào.
-3. **Khoảng hiệu lực của quyền:** quyền được hoạt động từ lúc nào đến lúc nào.
+1. **Decision deadline:** how long the request may wait for approval.
+2. **Decision validity:** under what conditions and until when the decision can still be used to initiate provisioning.
+3. **Access validity window:** from when to when the permission is active.
 
-Một yêu cầu chờ duyệt tối đa hai ngày không đồng nghĩa quyền được cấp tồn tại hai ngày. Ngược lại, yêu cầu quyền cho ngày mai không cho phép hệ thống cấp quyền ngay hôm nay chỉ vì đã được duyệt sớm.
+A request waiting up to two days for approval does not mean the granted permission lasts two days. Conversely, requesting access for tomorrow does not allow the system to grant the permission today merely because it was approved early.
 
-## 4. Căn cứ ra quyết định
+## 4. Basis for making a decision
 
-### 4.1. Nhu cầu nghiệp vụ và ít quyền nhất
+### 4.1. Business need and least privilege
 
-Người duyệt cần xác định công việc có thật, danh tính có liên quan và quyền được xin có phù hợp với công việc đó không. Sau đó, xem xét có phạm vi hẹp hơn hoặc thời hạn ngắn hơn đáp ứng được nhu cầu hay không.
+Approvers must determine that the work is real, the identity is relevant, and the requested permission fits that work. Then, evaluate whether a narrower scope or shorter duration can meet the need.
 
-Ví dụ, nhiệm vụ điều tra một báo cáo sai có thể chỉ cần đọc dữ liệu tổng hợp. Nếu yêu cầu xin cả quyền sửa dữ liệu gốc và tải thông tin cá nhân, người duyệt cần yêu cầu làm rõ hoặc đề nghị yêu cầu mới với phạm vi phù hợp.
+For example, investigating an incorrect report may require only reading aggregated data. If the request asks for both modifying source data and downloading personal information, the approver must ask for clarification or suggest a new request with an appropriate scope.
 
-Nếu công cụ cho phép phê duyệt một phần, nội dung được chấp thuận phải được ghi rõ và bên cấp quyền phải dùng đúng phần đó. Nếu công cụ chỉ hỗ trợ chấp thuận hoặc từ chối toàn bộ, không duyệt một yêu cầu rộng rồi ghi trong bình luận rằng “chỉ được dùng quyền đọc”. Bình luận không tự giới hạn quyền kỹ thuật.
+If the tool allows partial approval, the approved content must be recorded explicitly and the provisioning party must apply that exact subset. If the tool only supports full approval or denial, do not approve a broad request while writing in comments "only allowed to use read permission." Comments do not automatically restrict technical permissions.
 
-### 4.2. Điều kiện đủ và giới hạn bắt buộc
+### 4.2. Eligibility conditions and mandatory limits
 
-Trước hoặc trong quá trình duyệt, chính sách có thể kiểm tra trạng thái danh tính, loại hợp đồng, yêu cầu đào tạo, người bảo trợ, quyền hiện có và các xung đột. Điều kiện nào là bắt buộc, điều kiện nào có quy trình ngoại lệ phải được định nghĩa rõ.
+Before or during approval, policy may check identity status, contract type, training requirements, sponsor, existing permissions, and conflicts. Which conditions are mandatory and which have an exception workflow must be clearly defined.
 
-Người quản lý đồng ý không mặc nhiên có quyền bỏ qua một giới hạn bắt buộc. Nếu chính sách cho phép ngoại lệ, ngoại lệ cần có thẩm quyền riêng, lý do, thời hạn và biện pháp kiểm soát; không nên ẩn trong một bình luận phê duyệt thông thường.
+A manager saying yes does not implicitly grant authority to bypass a mandatory restriction. If policy allows exceptions, the exception requires separate authority, justification, duration, and controls; it should not be hidden inside an ordinary approval comment.
 
-### 4.3. Phân tách nhiệm vụ
+### 4.3. Separation of duties
 
-**Separation of duties**, hay phân tách nhiệm vụ, giúp hạn chế một người có khả năng tự thực hiện toàn bộ một chuỗi hành động có rủi ro. Ví dụ, cùng một người không nên vừa tạo nhà cung cấp vừa duyệt thanh toán cho nhà cung cấp đó nếu chính sách quy định hai nhiệm vụ phải độc lập.
+**Separation of duties** helps prevent one person from having the ability to execute an entire risky sequence of actions alone. For example, the same person should not both create a vendor and approve payments to that vendor if policy requires the two tasks to be independent.
 
-Khi đánh giá yêu cầu, cần xét quyền hiện có cùng quyền mới, kể cả những quyền đi qua nhóm hoặc vai trò kế thừa trong phạm vi có thể quan sát. Từng quyền riêng lẻ có thể hợp lệ, nhưng tổ hợp của chúng có thể tạo xung đột.
+When evaluating a request, examine existing permissions alongside new permissions, including permissions flowing through groups or inherited roles within observable scope. Each permission alone may be valid, yet their combination can create a conflict.
 
-Phân tách nhiệm vụ còn áp dụng cho chính quy trình phê duyệt. Không cho người dùng tự duyệt yêu cầu của mình hoặc dùng cơ chế yêu cầu thay để biến người hưởng quyền thành người duyệt độc lập. Các chính sách có thể cần cấm cả người gửi lẫn người hưởng quyền tham gia một số bước quyết định.
+Separation of duties also applies to the approval workflow itself. Do not allow users to self-approve their own requests or use on-behalf-of mechanisms to turn the beneficiary into an independent approver. Policies may need to prohibit both the requester and the beneficiary from participating in certain decision steps.
 
-## 5. Chọn người duyệt theo trách nhiệm
+## 5. Selecting approvers by responsibility
 
-| Vai trò | Trọng tâm đánh giá | Giới hạn cần hiểu |
+| Role | Evaluation focus | Limits to understand |
 |---|---|---|
-| Quản lý trực tiếp | Nhiệm vụ có cần thiết, người dùng có thuộc nhóm thực hiện không? | Có thể chưa hiểu toàn bộ rủi ro dữ liệu hoặc quyền kỹ thuật |
-| Chủ ứng dụng hoặc chủ dữ liệu | Quyền và phạm vi có phù hợp với tài nguyên do mình quản lý không? | Không thay thế các giới hạn an ninh bắt buộc |
-| Bộ phận an ninh hoặc quản trị đặc quyền | Rủi ro cao, quyền quản trị, xung đột và ngoại lệ | Không nhất thiết cần tham gia mọi yêu cầu ít rủi ro |
-| Người bảo trợ đối tác | Mục đích hợp tác và thời hạn của người ngoài tổ chức | Cần có thẩm quyền bảo trợ đúng tài nguyên và phạm vi |
-| Đội IAM hoặc cơ chế tự động | Định tuyến, kiểm tra chính sách, thực thi và ghi bằng chứng | Có khả năng kỹ thuật cấp quyền không đồng nghĩa được quyết định nhu cầu nghiệp vụ |
+| Direct manager | Is the task necessary, and does the user belong to the executing team? | May not understand all data risks or technical permissions |
+| Application or data owner | Are the permission and scope appropriate for the resources they manage? | Does not replace mandatory security restrictions |
+| Security or privileged governance team | High risk, administrative permissions, conflicts, and exceptions | Does not necessarily need to join every low-risk request |
+| Partner sponsor | Collaboration purpose and timeframe of external personnel | Must have sponsorship authority for the right resource and scope |
+| IAM team or automated mechanism | Routing, policy checks, execution, and evidence recording | Having technical ability to grant permissions does not mean deciding business need |
 
-Người duyệt phải được chỉ định theo phạm vi. Chủ ứng dụng A không tự động có thẩm quyền duyệt quyền của ứng dụng B. Tương tự, quyền thay mặt một người duyệt phải có thời hạn và phạm vi ủy quyền phù hợp.
+Approvers must be assigned by scope. The owner of application A does not automatically have authority to approve permissions for application B. Similarly, the right to act on behalf of an approver must have an appropriate duration and delegation scope.
 
-Danh sách người duyệt cần được quản lý như dữ liệu nhạy cảm về quyền. Nếu người dùng có thể tự sửa người quản lý hoặc tự thêm mình vào nhóm chủ tài nguyên mà không có kiểm soát phù hợp, họ có thể tác động đến đường đi của chính yêu cầu truy cập.
+Approver lists must be managed as sensitive authorization data. If users can modify their own manager or add themselves to a resource owner group without proper controls, they can manipulate the routing of their own access requests.
 
-Không nên mặc định quản trị viên IAM là người duyệt cuối cho mọi tài nguyên chỉ vì họ vận hành công cụ. Chủ sở hữu tài nguyên phải rõ ràng; tài nguyên chưa có người chịu trách nhiệm cần được xử lý về quản trị trước khi mở luồng cấp quyền thông thường.
+IAM administrators should not be defaulted as final approvers for every resource just because they operate the tool. Resource owners must be clear; resources lacking an accountable party must be addressed through governance before opening standard provisioning flows.
 
-## 6. Phê duyệt một bước, nhiều bước và biểu quyết
+## 6. Single-step, multi-step, and quorum approvals
 
-**Một bước** phù hợp khi một vai trò duyệt có đủ thẩm quyền và thông tin cho mức rủi ro của yêu cầu. Trong một bước có thể có nhiều người được chỉ định để giảm phụ thuộc vào một cá nhân.
+**Single-step** works when one approval role has sufficient authority and information for the request's risk level. Multiple people may be assigned within one step to reduce reliance on a single individual.
 
-**Nhiều bước** có thể tách các câu hỏi khác nhau: quản lý xác nhận nhu cầu, chủ dữ liệu xác nhận phạm vi, rồi bộ phận có thẩm quyền xử lý phần đặc quyền hoặc ngoại lệ. Các bước có thể tuần tự hoặc song song, tùy công cụ và chính sách.
+**Multi-step** can separate distinct questions: the manager confirms business need, the data owner confirms scope, and an authorized team handles privileges or exceptions. Steps can be sequential or parallel depending on tools and policy.
 
-Cần quy định chính xác ý nghĩa của việc có nhiều người duyệt:
+The exact meaning of multiple approvers must be defined:
 
-- **Bất kỳ một người trong nhóm đồng ý:** một quyết định hợp lệ có thể hoàn tất bước.
-- **Tất cả vai trò bắt buộc đồng ý:** mỗi vai trò phải có quyết định đáp ứng điều kiện.
-- **Đủ số phiếu:** cần một số lượng quyết định từ những người khác nhau theo quy tắc đã định.
+- **Any one person in the group approves:** one valid decision can complete the step.
+- **All required roles approve:** each role must provide a qualifying decision.
+- **Quorum:** a specified number of decisions from distinct individuals per defined rules.
 
-Ba cơ chế này không tương đương. Thêm năm người vào cùng một danh sách không tự tạo ra yêu cầu năm người cùng duyệt. Nếu cần hai người độc lập, phải xác minh hai quyết định đến từ hai danh tính phù hợp, không chỉ đếm hai nút đã được bấm hoặc hai tài khoản của cùng người.
+These three mechanisms are not equivalent. Adding five people to the same list does not automatically require five people to approve. If two independent people are needed, it must be verified that two decisions come from two qualifying identities, not simply counting two button clicks or two accounts belonging to the same person.
 
-Microsoft Entra minh họa sự khác biệt này: với nhiều người duyệt trong cùng một bước, chỉ cần một người ra quyết định cho bước đó; sản phẩm cũng có cấu hình phê duyệt nhiều bước và lý do yêu cầu hoặc quyết định. Đây là hành vi của sản phẩm cần hiểu khi thiết kế chính sách, không phải quy tắc chung cho mọi nền tảng. [Tài liệu phê duyệt yêu cầu](https://learn.microsoft.com/en-us/entra/id-governance/entitlement-management-request-approve), [tài liệu cấu hình phê duyệt](https://learn.microsoft.com/en-us/entra/id-governance/entitlement-management-access-package-approval-policy).
+Microsoft Entra illustrates this distinction: with multiple approvers in the same stage, only one person needs to make a decision for that stage; the product also supports multi-stage approval configurations and request or decision justifications. This is product behavior to understand when designing policies, not a universal rule across platforms. [Request and approve documentation](https://learn.microsoft.com/en-us/entra/id-governance/entitlement-management-request-approve), [approval policy configuration documentation](https://learn.microsoft.com/en-us/entra/id-governance/entitlement-management-access-package-approval-policy).
 
-Chính sách cũng phải nêu cách xử lý quyết định mâu thuẫn, chẳng hạn một người đồng ý và người khác từ chối. Không để thứ tự đến của các thông báo vô tình quyết định ý nghĩa nghiệp vụ. Nếu công cụ chỉ hỗ trợ một kiểu xử lý, thiết kế luồng phải phản ánh đúng khả năng đó.
+Policy must also specify how conflicting decisions are handled, such as one person approving and another denying. Do not let the arrival order of notifications accidentally dictate business meaning. If the tool supports only one handling pattern, the workflow design must accurately reflect that capability.
 
-## 7. Luồng xử lý từ yêu cầu đến quyền thực tế
+## 7. Processing flow from request to actual permission
 
 ```mermaid
 flowchart TD
-    A[Gửi yêu cầu với phạm vi và thời hạn] --> B[Kiểm tra danh tính và điều kiện chính sách]
-    B --> C{Đủ điều kiện tiếp tục?}
-    C -->|Không| D[Từ chối hoặc yêu cầu bổ sung]
-    C -->|Có| E[Định tuyến đến đúng người duyệt]
-    E --> F{Đủ quyết định hợp lệ?}
-    F -->|Chưa| G[Chờ, nhắc hoặc chuyển người duyệt theo chính sách]
+    A[Submit request with scope and duration] --> B[Validate identity and policy conditions]
+    B --> C{Eligible to continue?}
+    C -->|No| D[Reject or request additional info]
+    C -->|Yes| E[Route to appropriate approvers]
+    E --> F{Sufficient valid decisions?}
+    F -->|Not yet| G[Wait, remind, or escalate per policy]
     G --> F
-    F -->|Bị từ chối hoặc hết hạn| H[Đóng yêu cầu, không cấp quyền]
-    F -->|Có| I[Kiểm tra lại trước khi cấp]
-    I --> J{Điều kiện còn hợp lệ?}
-    J -->|Không| K[Dừng và đánh giá lại]
-    J -->|Có| L[Provisioning đúng quyết định]
-    L --> M[Đọc lại và xác minh quyền ở đích]
-    M --> N[Theo dõi thời hạn, thay đổi và thu hồi]
+    F -->|Denied or expired| H[Close request, do not grant]
+    F -->|Yes| I[Re-validate before provisioning]
+    I --> J{Conditions still valid?}
+    J -->|No| K[Stop and re-evaluate]
+    J -->|Yes| L[Provision per decision]
+    L --> M[Read back and verify target permissions]
+    M --> N[Monitor duration, changes, and revocation]
 ```
 
-Các nhãn trong sơ đồ là mô tả nghiệp vụ, không phải tên trạng thái bắt buộc của một phần mềm. Một triển khai có thể dùng các trạng thái như `SUBMITTED`, `PENDING_APPROVAL`, `APPROVED`, `PROVISIONING`, `ACTIVE`, `DENIED`, `EXPIRED`, `CANCELLED` và `FAILED`.
+Labels in the diagram are business descriptions, not mandatory software state names. An implementation might use states such as `SUBMITTED`, `PENDING_APPROVAL`, `APPROVED`, `PROVISIONING`, `ACTIVE`, `DENIED`, `EXPIRED`, `CANCELLED`, and `FAILED`.
 
-Điều quan trọng là không nhập nhằng giữa **đã duyệt**, **đã gửi lệnh cấp**, **đã cấp một phần** và **đã xác minh đủ quyền được phép**. Nếu một gói gồm ba tài nguyên mà mới cấp được hai, thông báo cho người dùng và báo cáo vận hành phải thể hiện phần còn thiếu.
+It is crucial not to conflate **approved**, **provisioning command sent**, **partially provisioned**, and **verified full authorized permissions**. If a package contains three resources and only two have been provisioned, user notifications and operational reports must reflect the missing part.
 
-Không cấp từng phần chỉ vì một bước đầu đã đồng ý khi chính sách yêu cầu toàn bộ các bước hoàn thành trước khi cấp. Nếu nghiệp vụ thực sự cho phép chia thành nhiều phần được duyệt độc lập, cần mô hình hóa từng phần rõ ràng và có bằng chứng tương ứng.
+Do not partially provision merely because an initial stage approved when policy requires all stages to complete before granting. If the business genuinely permits splitting into independently approved parts, model each part explicitly with corresponding evidence.
 
-## 8. Ràng buộc quyết định với đúng nội dung yêu cầu
+## 8. Binding decisions to exact request content
 
-### 8.1. Không thay nội dung sau khi đã duyệt
+### 8.1. No content modification after approval
 
-Giả sử người duyệt chấp thuận quyền đọc của dự án A trong một ngày. Nếu sau đó yêu cầu bị sửa thành quyền quản trị toàn bộ ứng dụng trong một tháng, quyết định cũ không còn là căn cứ cho nội dung mới.
+Suppose an approver grants read permission for project A for one day. If the request is later edited to application-wide administrative permission for one month, the old decision is no longer a valid basis for the new content.
 
-Một thiết kế phù hợp là gắn quyết định với phiên bản nội dung yêu cầu. Các trường ảnh hưởng quyền — danh tính hưởng quyền, tài nguyên, môi trường, vai trò, phạm vi và thời hạn — phải được kiểm soát thay đổi. Khi thay đổi đáng kể, tạo phiên bản hoặc yêu cầu mới và thực hiện lại những bước duyệt bị ảnh hưởng.
+A sound design binds the decision to a specific version of the request content. Fields affecting access—beneficiary identity, resource, environment, role, scope, and duration—must be under change control. On significant changes, create a new revision or request and re-run affected approval steps.
 
-Bình luận bổ sung không nhất thiết thay đổi quyền, nhưng nếu nó chứa một điều kiện nghiệp vụ mới thì điều kiện cần được thể hiện ở dữ liệu có thể thực thi. Chỉ kiểm tra một mã yêu cầu tồn tại trong cơ sở dữ liệu chưa chứng minh quyền sắp cấp là quyền đã được duyệt.
+Additional comments do not necessarily change permissions, but if a comment introduces a new business condition, that condition must be represented in enforceable data. Checking merely that a request ID exists in the database does not prove the permission about to be granted is the one approved.
 
-### 8.2. Kiểm tra lại trước khi cấp
+### 8.2. Re-validation before provisioning
 
-Giữa thời điểm gửi, duyệt và provisioning, danh tính có thể nghỉ việc, hết hợp đồng, chuyển bộ phận hoặc được cấp thêm một quyền tạo xung đột. Chủ tài nguyên và chính sách cũng có thể thay đổi.
+Between submission, approval, and provisioning, an identity may leave the company, finish a contract, change departments, or receive another permission that creates a conflict. Resource owners and policies can also change.
 
-Trước khi cấp, cần đánh giá lại các điều kiện cần thiết theo chính sách hiện hành, xác định quyết định còn hiệu lực và không có yêu cầu hủy hoặc thu hồi mới hơn. Một quyết định hợp lệ lúc trước không phải giấy phép vượt qua mọi thay đổi sau đó.
+Before provisioning, re-evaluate necessary conditions against current policy, confirm the decision remains valid, and verify no newer cancellation or revocation exists. A previously valid decision is not a license to override subsequent changes.
 
-Nếu công việc cấp quyền phải thử lại sau lỗi, lần thử lại vẫn phải kiểm tra hiệu lực. Không để một công việc cũ cấp lại quyền sau khi người dùng đã rời tổ chức hoặc yêu cầu đã bị hủy.
+If a provisioning job must retry after an error, the retry must still check validity. Do not let an old job re-provision permissions after the user has left the organization or the request was canceled.
 
-### 8.3. Giới hạn quyền của API phê duyệt
+### 8.3. Restricting approval API permissions
 
-Ẩn nút “Approve” khỏi giao diện của người không có quyền là chưa đủ. API phải xác thực người gọi, kiểm tra thẩm quyền của họ đối với đúng yêu cầu, trạng thái hiện tại, phiên bản và các ràng buộc chống tự duyệt.
+Hiding the "Approve" button from unauthorized users in the UI is not enough. The API must authenticate the caller, verify their authority for the specific request, current state, revision, and anti-self-approval constraints.
 
-Luồng quyết định cần xử lý được thao tác trùng và cạnh tranh, chẳng hạn người dùng bấm hai lần hoặc hai người duyệt cùng gửi kết quả. Việc chuyển trạng thái phải nhất quán với quy tắc biểu quyết. Không nhận danh tính người duyệt chỉ từ một trường do trình duyệt tự gửi lên mà bỏ qua phiên đã xác thực.
+The decision workflow must handle duplicate and concurrent operations, such as a user double-clicking or two approvers submitting results simultaneously. State transitions must remain consistent with quorum rules. Do not accept an approver identity solely from a client-supplied field while ignoring the authenticated session.
 
-## 9. Ví dụ: yêu cầu đọc báo cáo production
+## 9. Example: production report read request
 
-Mai là nhà phân tích đang điều tra chênh lệch doanh số của dự án `sales-q4`. Mai cần xem báo cáo tổng hợp trong hai ngày, không cần sửa dữ liệu hoặc xuất dữ liệu chi tiết.
+Mai is an analyst investigating a sales discrepancy for project `sales-q4`. Mai needs to view summary reports for two days, without modifying data or exporting detailed data.
 
-Một nội dung yêu cầu minh họa có thể là:
+An illustrative request payload could be:
 
 ```yaml
 requestId: access-4721
@@ -184,89 +184,89 @@ role: report-reader
 scope:
   project: sales-q4
 requestedDurationHours: 48
-businessJustification: Đối chiếu báo cáo doanh số theo ticket ANALYTICS-729
+businessJustification: Reconcile sales reports per ticket ANALYTICS-729
 ```
 
-Đây là cấu trúc minh họa để giải thích nội dung, không phải schema cấu hình của một sản phẩm. Trong triển khai thật, thời điểm bắt đầu và kết thúc phải được xác định rõ, có múi giờ, và người duyệt cần thấy được khoảng thời gian họ chấp thuận.
+This is an illustrative structure to explain the contents, not a product configuration schema. In real implementations, start and end times must be explicitly specified with time zones, and approvers must see the time window they are approving.
 
-Giả sử chính sách của tổ chức yêu cầu quản lý trực tiếp xác nhận nhiệm vụ và chủ dữ liệu xác nhận phạm vi production. Trình tự có thể là:
+Suppose organizational policy requires the direct manager to confirm the task and the data owner to confirm the production scope. The sequence could be:
 
-1. Hệ thống kiểm tra Mai còn hoạt động, đủ điều kiện yêu cầu và vai trò `report-reader` thực sự chỉ cho phép đọc trong phạm vi dự án.
-2. Quản lý xác nhận ticket có thật và Mai được phân công xử lý.
-3. Chủ dữ liệu xác nhận báo cáo tổng hợp đáp ứng nhu cầu, thời hạn phù hợp và không kèm quyền tải dữ liệu chi tiết.
-4. Hệ thống ghi hai quyết định gắn với phiên bản 1, kiểm tra lại điều kiện trước khi cấp.
-5. Connector cấp đúng vai trò và phạm vi; quy trình xác minh quyền tại ứng dụng đích.
-6. Khi hết thời hạn, hệ thống thực hiện thu hồi và xác minh kết quả theo cơ chế của ứng dụng.
+1. The system verifies Mai is active, eligible to request, and the `report-reader` role truly only allows reading within the project scope.
+2. The manager confirms the ticket is real and Mai is assigned to handle it.
+3. The data owner confirms summary reports satisfy the need, the duration is appropriate, and detailed data download is not included.
+4. The system records both decisions bound to revision 1 and re-validates conditions before provisioning.
+5. The connector grants the exact role and scope; the workflow verifies permissions on the target application.
+6. Upon expiration, the system executes revocation and verifies the outcome per the application's mechanism.
 
-Nếu ứng dụng chỉ có vai trò đọc toàn bộ dự án và không thể giới hạn ở `sales-q4`, quy trình không nên báo rằng quyền thực tế đã đúng phạm vi vừa duyệt. Cần chọn cách đáp ứng hẹp hơn, thay đổi yêu cầu và duyệt lại, hoặc xử lý theo quy trình ngoại lệ có thẩm quyền.
+If the application only has a role for reading all projects and cannot restrict to `sales-q4`, the workflow must not report that actual access matches the approved scope. A narrower fulfillment method must be chosen, the request modified and re-approved, or the case handled via an authorized exception workflow.
 
-Nếu Mai vốn đã có quyền đọc qua một vai trò khác, việc hết hạn yêu cầu này không có nghĩa chắc chắn Mai mất mọi quyền đọc. Hệ thống cần theo dõi nguồn cấp và quyền hiệu lực để thu hồi đúng quan hệ, đồng thời phát hiện quyền khác không còn hợp lệ nếu có.
+If Mai already had read access via another role, expiration of this request does not guarantee Mai loses all read access. The system must track grant sources and effective permissions to revoke the right relationship, while detecting if other permissions are no longer valid.
 
-## 10. Quá hạn, ủy quyền, tự động hóa và khẩn cấp
+## 10. Expiration, delegation, automation, and emergencies
 
-### 10.1. Không có phản hồi không phải đồng ý
+### 10.1. No response is not consent
 
-Yêu cầu cần có thời hạn xử lý, nhắc việc và đường chuyển người duyệt theo chính sách. Nếu hết hạn mà chưa có đủ quyết định, yêu cầu không được tự biến thành đã duyệt chỉ để tránh chậm tiến độ.
+Requests need processing deadlines, reminders, and escalation routes per policy. If the deadline expires without sufficient decisions, the request must not automatically become approved merely to avoid delays.
 
-Chuyển cho người duyệt dự phòng phải giữ nguyên phạm vi và điều kiện. Người dự phòng phải có thẩm quyền, đáp ứng yêu cầu độc lập và được ghi vào lịch sử. Nếu không tìm được người phù hợp, đó là vấn đề cần xử lý về ownership; không mặc định chuyển cho chính người xin quyền.
+Escalating to a fallback approver must preserve scope and conditions. The fallback person must have authority, satisfy independence requirements, and be recorded in history. If no suitable person is found, that is an ownership issue to resolve; do not default to the requester.
 
-Ủy quyền cần nêu ai ủy quyền, cho ai, phạm vi, thời hạn và điều kiện thu hồi. Một ủy quyền chung chung hoặc hết hạn không đủ làm căn cứ cho quyết định mới.
+Delegation must specify who delegates, to whom, scope, duration, and revocation conditions. A generic or expired delegation is insufficient basis for a new decision.
 
-### 10.2. Không phải quyền nào cũng cần duyệt thủ công từng lần
+### 10.2. Not every permission needs per-instance manual approval
 
-Tổ chức có thể cấp tự động quyền cơ bản cho những đối tượng đáp ứng chính sách đã được phê duyệt. Ví dụ, nhân viên đang hoạt động thuộc một đơn vị được cấp quyền sử dụng cổng thông tin nội bộ.
+An organization may automatically grant basic permissions to subjects who meet an approved policy. For example, active employees in a unit are granted access to use the internal portal.
 
-Trong trường hợp đó, quyết định nằm ở chính sách và điều kiện đủ, thay vì một người bấm đồng ý cho từng trường hợp. Cần có người chịu trách nhiệm cho chính sách, quản lý thay đổi và khả năng giải thích vì sao một lần cấp tự động được cho phép. Không ghi rằng có người duyệt thủ công khi thực tế không có.
+In that case, the decision resides in the policy and eligibility rules rather than a person clicking approve for each instance. There must be accountability for the policy, change management, and the ability to explain why an automatic grant was allowed. Do not record that a manual approver existed when none actually did.
 
-Các quyền nhạy cảm, ngoại lệ hoặc truy cập ngoài vai trò thường cần kiểm soát phù hợp với rủi ro. Số bước duyệt nên gắn với câu hỏi cần giải quyết; thêm nhiều bước không có thông tin mới có thể làm người duyệt chỉ bấm cho xong.
+Sensitive permissions, exceptions, or out-of-role access typically need risk-aligned controls. The number of approval steps should tie to the questions needing resolution; adding steps without new information causes approvers to click through blindly.
 
-### 10.3. Quyền đặc quyền và truy cập khẩn cấp
+### 10.3. Privileged access and emergency access
 
-Với đặc quyền, có thể phân biệt **đủ điều kiện được kích hoạt** và **đang có quyền hoạt động**. Được duyệt đủ điều kiện không nhất thiết cho phép dùng quyền liên tục; lần kích hoạt có thể còn yêu cầu MFA, lý do, thời hạn ngắn và bước duyệt riêng theo chính sách.
+For privileges, **eligible for activation** and **currently active** can be separated. Being approved as eligible does not necessarily permit continuous permission use; activation may still require MFA, justification, a short duration, and a separate approval step per policy.
 
-Truy cập khẩn cấp cần quy trình được xác định trước: ai được kích hoạt, quyền nào, trong bao lâu, thông báo cho ai và đánh giá lại thế nào sau sự kiện. Không giả định rằng mọi tình huống khẩn cấp đều phải chờ cùng một chuỗi duyệt, nhưng cũng không dùng từ “khẩn cấp” để bỏ qua kiểm soát mà không có thẩm quyền.
+Emergency access needs a pre-defined workflow: who can activate, which permissions, for how long, who is notified, and how post-incident review occurs. Do not assume every emergency must wait through the same approval chain, yet do not use the word "emergency" to bypass controls without authority.
 
-Nếu quy trình cho phép truy cập trước và xem xét sau trong một điều kiện đặc biệt, bằng chứng phải phản ánh đúng điều đó. Một cuộc xem xét sau sự kiện không được ghi lại như thể đã có phê duyệt trước khi cấp quyền.
+If a workflow permits access first and review afterward under a special condition, evidence must reflect that accurately. A post-event review must not be recorded as if pre-provisioning approval had occurred.
 
-## 11. Bằng chứng, thu hồi và đo lường
+## 11. Evidence, revocation, and measurement
 
-Một hồ sơ phê duyệt có thể cần lưu các thông tin sau theo yêu cầu quản trị:
+An approval record may need to store the following per governance requirements:
 
-- Người gửi, người hưởng quyền, tài nguyên, vai trò, phạm vi và thời hạn đã yêu cầu.
-- Phiên bản yêu cầu và căn cứ chính sách tại các thời điểm liên quan.
-- Danh tính người duyệt, vai trò hoặc ủy quyền làm căn cứ thẩm quyền, quyết định và lý do.
-- Thời điểm ra quyết định, bổ sung, từ chối, hủy và hết hạn.
-- Kết quả kiểm tra trước cấp, các thao tác provisioning và bằng chứng xác minh ở đích.
-- Kết quả gia hạn, thu hồi và các ngoại lệ còn hiệu lực.
+- Requester, beneficiary, resource, role, scope, and requested duration.
+- Request revision and policy basis at relevant points in time.
+- Approver identity, role or delegation establishing authority, decision, and justification.
+- Timestamps for decisions, updates, denials, cancellations, and expirations.
+- Pre-provisioning check results, provisioning operations, and target verification evidence.
+- Renewal, revocation results, and active exceptions.
 
-Log và lịch sử quyết định cần được bảo vệ khỏi sửa trái phép, giới hạn người xem và lưu theo chính sách phù hợp. Không đưa mật khẩu, token hoặc dữ liệu nghiệp vụ nhạy cảm không cần thiết vào ô lý do. Người duyệt cần đủ thông tin đánh giá, nhưng không phải vì vậy mà mọi người trong chuỗi được xem toàn bộ dữ liệu khách hàng.
+Logs and decision history must be protected against unauthorized modification, restricted in view access, and retained per appropriate policy. Do not put passwords, tokens, or unnecessary sensitive business data into justification fields. Approvers need enough information to evaluate, but that does not mean everyone in the chain gets to view all customer data.
 
-Quy trình phê duyệt phải kết nối với thu hồi khi hết hạn, chuyển vị trí, nghỉ việc hoặc khi căn cứ nghiệp vụ không còn. Gia hạn là một quyết định cần đánh giá lại theo chính sách; không đơn giản sao chép lần duyệt cũ mãi mãi.
+Approval workflows must connect to revocation upon expiration, role transfer, termination, or when business basis ends. Renewal is a decision requiring re-evaluation per policy; do not simply copy the old approval forever.
 
-Một số chỉ số có ích gồm thời gian chờ theo mức rủi ro, số yêu cầu quá hạn, số yêu cầu trả về vì thiếu thông tin, số trường hợp tự duyệt bị chặn, số quyền cấp không khớp quyết định và số lần thu hồi quá hạn. Tỷ lệ phê duyệt nhanh không tự chứng minh chất lượng nếu phần lớn quyết định không có căn cứ hoặc quyền được cấp quá rộng.
+Useful metrics include wait times by risk level, overdue requests, requests returned for missing info, blocked self-approvals, provisioned permissions mismatching decisions, and overdue revocations. Fast approval rates alone do not prove quality if most decisions lack justification or granted permissions are overly broad.
 
-Cũng nên theo dõi sự phụ thuộc vào một người duyệt và những tài nguyên chưa có chủ sở hữu. Những điểm này thường giải thích vì sao người dùng tìm cách xin quyền ngoài quy trình chính thức.
+Dependency on a single approver and resources lacking owners should also be tracked. These points often explain why users seek access outside official processes.
 
-## 12. Tình huống tự kiểm tra
+## 12. Self-check scenarios
 
-**Quản lý nói “đồng ý”, nhưng chủ dữ liệu từ chối. Có được cấp quyền không?**
+**The manager says "approve," but the data owner denies. Should access be granted?**
 
-Phụ thuộc quy tắc đã xác định, nhưng nếu cả hai bước đều bắt buộc đồng ý thì chưa đủ điều kiện cấp. Người vận hành không được tự bỏ bước từ chối. Nếu cần xem xét lại, dùng luồng giải trình, yêu cầu mới hoặc quy trình ngoại lệ phù hợp.
+It depends on defined rules, but if both steps require approval, the conditions for granting are not met. Operators must not manually skip the denied step. If reconsideration is needed, use an appeal flow, a new request, or an appropriate exception process.
 
-**Thêm ba người vào một nhóm duyệt có bảo đảm ba người cùng đồng ý không?**
+**Does adding three people to an approval group ensure all three approve?**
 
-Không. Có công cụ chỉ cần một người trong nhóm ra quyết định. Muốn có nhiều quyết định độc lập phải cấu hình đúng các bước hoặc điều kiện biểu quyết và xác minh danh tính của từng người.
+No. Some tools only require one person in the group to make a decision. To get multiple independent decisions, configure appropriate steps or quorum rules and verify each person's identity.
 
-**Yêu cầu đã duyệt nhưng người hưởng quyền nghỉ việc trước khi connector xử lý. Có tiếp tục cấp không?**
+**A request was approved, but the beneficiary leaves the company before the connector processes it. Continue provisioning?**
 
-Không tiếp tục dựa riêng vào quyết định cũ. Cần kiểm tra lại trạng thái có thẩm quyền, hiệu lực và chính sách tại thời điểm cấp; thay đổi vòng đời có thể làm yêu cầu không còn hợp lệ.
+Do not continue based solely on the old decision. Re-validate authoritative status, eligibility, and policy at provisioning time; lifecycle changes can invalidate the request.
 
-**Người duyệt đồng ý quyền đọc nhưng chỉ có thể cấp vai trò quản trị. Có thể cấp rồi nhắc người dùng chỉ đọc không?**
+**The approver agreed to read access, but only an admin role can be provisioned. Can it be provisioned and the user reminded to only read?**
 
-Không thể coi đó là thực thi đúng quyết định. Cần tìm giải pháp quyền phù hợp hoặc đưa phạm vi thực tế vào một yêu cầu được đánh giá lại. Cam kết trong bình luận không thay thế giới hạn quyền ở ứng dụng.
+That cannot be considered faithful execution of the decision. Either find an appropriate permission solution or place the actual scope into a request to be re-evaluated. Promises in comments do not substitute for permission limits in the application.
 
-**Có vé phê duyệt là đủ chứng minh người dùng không còn truy cập sau ngày hết hạn?**
+**Is an approval ticket enough to prove the user no longer has access after the expiration date?**
 
-Chưa. Vé cho biết quyết định và thời hạn, còn việc thu hồi cần có bằng chứng thực thi và xác minh ở các hệ thống liên quan. Quyền có thể còn qua nhóm khác, phiên làm việc hoặc cơ chế truy cập khác tùy ứng dụng; báo cáo phải nêu rõ phạm vi đã kiểm chứng.
+Not yet. The ticket shows the decision and validity period, whereas revocation requires execution and verification evidence across relevant systems. Permissions may persist via other groups, active sessions, or other access mechanisms depending on the application; reports must clearly state the verified scope.
 
-Một luồng phê duyệt có trách nhiệm phải nối được ba điều: quyết định có căn cứ, quyền được thực thi đúng giới hạn và quyền được kết thúc khi căn cứ đó hết hiệu lực.
+An accountable approval flow must connect three things: a justified decision, permissions enforced within the right bounds, and termination of access when that justification expires.

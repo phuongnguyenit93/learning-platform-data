@@ -1,89 +1,89 @@
-# Credential masking
+# Credential Masking
 
-## 1. Credential masking giải quyết vấn đề gì?
+## 1. What Problem Does Credential Masking Solve?
 
-Credential masking là cách che hoặc thay thế biểu diễn của thông tin xác thực trong một ngữ cảnh hiển thị hay xử lý dữ liệu. Ví dụ, giao diện báo tài khoản đã có mật khẩu nhưng không hiện giá trị; log ghi `[REDACTED]` thay cho access token; bản ghi phiên không hiển thị trường nhập bí mật đã được nhận diện.
+Credential masking is the practice of hiding or replacing the representation of authentication information in a display or data-processing context. For example, a UI indicates an account has a password configured without showing the value; logs record `[REDACTED]` in place of an access token; a session recording omits recognized secret input fields.
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management, PAM), credential có thể là mật khẩu quản trị, private key SSH, passphrase, API key, token hoặc bí mật dùng để cấp quyền cho dịch vụ. Những giá trị này có thể đi qua vault, broker, connector, ứng dụng khách và hệ thống quan sát. Masking giúp giảm việc tiết lộ không cần thiết trên các đường đó.
+In Privileged Access Management (PAM), credentials may include administrative passwords, SSH private keys, passphrases, API keys, tokens, or secrets used to grant service privileges. These values may traverse vaults, brokers, connectors, client applications, and observability systems. Masking helps reduce unnecessary exposure along those paths.
 
-Điểm cốt lõi là **không hiển thị một giá trị khác với không cấp quyền đọc giá trị đó**. Một ô mật khẩu hiện dấu chấm nhưng vẫn chứa secret trong trang web chỉ che khỏi người nhìn màn hình. Nếu API đã gửi secret về trình duyệt, người có quyền điều khiển trình duyệt có thể lấy giá trị qua dữ liệu phản hồi, trạng thái ứng dụng hoặc công cụ kiểm tra.
+The core point is that **not displaying a value is different from not granting permission to read that value**. A password input showing dots while still holding the secret in the web page only hides it from someone looking at the screen. If an API already sent the secret to the browser, anyone controlling the browser can obtain the value via response data, application state, or inspection tools.
 
-Ví dụ, kỹ sư vận hành cần mở phiên chẩn đoán production qua PAM nhưng không cần biết mật khẩu tài khoản đích. Thiết kế phù hợp có thể cho broker sử dụng credential trong vault để mở phiên, còn trình duyệt chỉ nhận thông tin phiên và metadata được phép. Việc tải mật khẩu về rồi che bằng dấu sao tạo ra một bề mặt tiếp xúc lớn hơn nhu cầu nghiệp vụ.
+For example, an operations engineer needs to open a production diagnostic session via PAM without needing to know the target account's password. An appropriate design lets the broker use the credential in the vault to open the session, while the browser receives only session info and permitted metadata. Fetching the password to the client and masking it with asterisks creates a larger exposure surface than the business need requires.
 
-Bài học thuộc chương Credential management, tập trung vào tài khoản quản trị, danh tính dịch vụ và hạ tầng nhạy cảm. Mục tiêu là kết hợp masking với least privilege, quyền sử dụng có thời hạn, giới hạn tác vụ, vault, rotation, giám sát phiên và bằng chứng kiểm toán.
+This lesson belongs to the Credential management chapter, focusing on administrative accounts, service identities, and sensitive infrastructure. The goal is to combine masking with least privilege, time-bound usage rights, task limits, vaults, rotation, session monitoring, and audit evidence.
 
-## 2. Phân biệt masking với các cơ chế bảo vệ khác
+## 2. Distinguishing Masking from Other Protection Mechanisms
 
-| Cơ chế | Mục đích | Giới hạn cần hiểu |
+| Mechanism | Purpose | Limits to understand |
 |---|---|---|
-| Che hiển thị | Giảm người nhìn thấy giá trị trên màn hình | Giá trị có thể vẫn ở trong client, DOM hoặc bộ nhớ |
-| Redaction | Loại bỏ hoặc thay phần nhạy cảm khỏi dữ liệu được xuất ra | Không bảo vệ các bản gốc hoặc bản sao đã đi đường khác |
-| Kiểm soát truy cập | Quyết định ai được đọc, sử dụng hoặc thay credential | Cần thực thi phía máy chủ và ở các đường thay thế |
-| Mã hóa | Bảo vệ tính bí mật theo mô hình khóa khi lưu hoặc truyền | Thành phần được phép giải mã vẫn có thể thấy plaintext |
-| Tokenization hoặc tham chiếu đối tượng | Thay giá trị bằng một định danh dùng trong luồng cho phép | Định danh không tự cấp quyền; dịch vụ phân giải vẫn cần kiểm tra |
-| Hash | Tạo biểu diễn một chiều cho mục đích phù hợp | Không thay vault cho credential cần được dùng lại để xác thực với đích |
-| Rotation và thu hồi | Thay hoặc làm mất hiệu lực credential | Không tự xóa giá trị khỏi log, clipboard hay bản ghi cũ |
+| Display masking | Reduce who sees the value on screen | The value may still reside in the client, DOM, or memory |
+| Redaction | Remove or replace sensitive parts from exported/emitted data | Does not protect original sources or copies sent along other paths |
+| Access control | Decide who may read, use, or change credentials | Must be enforced server-side and across alternative paths |
+| Encryption | Protect confidentiality under a key model at rest or in transit | Components authorized to decrypt can still see plaintext |
+| Tokenization or object reference | Replace value with an identifier used within authorized flows | The identifier does not grant access itself; the resolving service must still verify |
+| Hashing | Produce a one-way representation for suitable purposes | Does not replace a vault for credentials that must be reused to authenticate to targets |
+| Rotation and revocation | Change or invalidate credentials | Does not automatically remove values from logs, clipboards, or old recordings |
 
-Base64 hoặc một dạng encoding khác không phải masking hay mã hóa bảo mật. Người nhận có thể chuyển nó về biểu diễn ban đầu. Cũng không nên coi việc chỉ hiện vài ký tự cuối là luôn an toàn: credential ngắn, cấu trúc dễ đoán hoặc nhiều phần hiển thị ở các nơi khác nhau có thể làm lộ quá nhiều thông tin.
+Base64 or another encoding format is neither masking nor secure encryption. Recipients can convert it back to its original representation. Likewise, showing only the last few characters should not be assumed always safe: short credentials, predictable structures, or multiple fragments shown in different places can leak too much information.
 
-Với mật khẩu của người dùng đăng nhập vào chính một dịch vụ, hệ thống thường dùng cơ chế kiểm tra mật khẩu phù hợp thay vì lưu dạng có thể đọc lại. Với credential PAM phải trình cho hệ thống khác, kiến trúc có thể cần truy xuất hoặc sử dụng bí mật. Hai bài toán này khác nhau; masking không giải quyết việc chọn mô hình lưu trữ.
+For user passwords authenticating to a service itself, systems typically use appropriate password verification mechanisms rather than storing readable values. For PAM credentials that must be presented to other systems, architectures may need to retrieve or use the secret. These are two different problems; masking does not solve storage-model selection.
 
-## 3. Xác định bề mặt có thể lộ credential
+## 3. Identifying Potential Credential Exposure Surfaces
 
-Trước khi chọn cách che, cần biết secret có thể xuất hiện ở đâu và ai có thể tiếp cận từng nơi.
+Before choosing how to mask, you must know where secrets can appear and who can reach each location.
 
-| Bề mặt | Ví dụ rò rỉ | Hướng kiểm soát |
+| Surface | Leak example | Control direction |
 |---|---|---|
-| Giao diện | Ô password, tooltip, thuộc tính HTML, nội dung bị CSS che | Không gửi giá trị nếu không có quyền và nhu cầu đọc |
-| API | JSON, header, query string, nội dung lỗi | Hợp đồng phản hồi phân loại dữ liệu, kiểm tra quyền và giới hạn nội dung |
-| Log và trace | Request body, lỗi SDK, biến debug, connection string | Redact trước khi xuất, ưu tiên schema cho phép trường cụ thể |
-| Clipboard | Sao chép ngầm, lịch sử clipboard, đồng bộ thiết bị | Sao chép có chủ đích, hiểu giới hạn của việc xóa sau đó |
-| Tự động hóa | Echo, shell tracing, tham số tiến trình, artifact | Tránh đưa secret qua đường dễ ghi nhận, kiểm soát đầu ra |
-| Phiên quản trị | Terminal, ứng dụng đích, truyền file, bản ghi màn hình | Credential injection và kiểm soát theo giao thức khi phù hợp |
-| Bộ nhớ và dữ liệu tạm | Client state, cache, crash dump, file tạm | Giảm thời gian giữ, bảo vệ quyền truy cập và đường chẩn đoán |
-| Hệ thống quan sát | Session replay của web, analytics, thông báo lỗi | Không thu thập vùng dữ liệu nhạy cảm hoặc loại bỏ từ nguồn |
+| UI | Password fields, tooltips, HTML attributes, CSS-hidden content | Do not send the value without read permission and business need |
+| API | JSON, headers, query strings, error payloads | Data-classified response contracts, permission checks, and content limits |
+| Logs and traces | Request bodies, SDK errors, debug variables, connection strings | Redact before emission; prefer allowlisted field schemas |
+| Clipboard | Silent copying, clipboard history, device sync | Intentional copying; understand limits of subsequent clearing |
+| Automation | Echo, shell tracing, process arguments, artifacts | Avoid passing secrets via easily recorded paths; control output |
+| Administrative sessions | Terminals, target apps, file transfers, screen recordings | Credential injection and protocol-level controls where appropriate |
+| Memory and temp data | Client state, caches, crash dumps, temporary files | Reduce retention time; protect access permissions and diagnostic paths |
+| Observability systems | Web session replay, analytics, error reports | Exclude sensitive regions or strip at the source |
 
-Cần phân biệt người nhìn màn hình, người dùng có quyền điều khiển client, quản trị viên broker, quản trị viên hệ thống đích và người đọc kho log. Masking có thể giảm một kiểu tiết lộ nhưng không chống được mọi chủ thể trong số đó.
+Distinguish between someone looking at the screen, a user controlling the client, a broker administrator, a target system administrator, and a log-store reader. Masking may mitigate one type of disclosure without defending against all of those actors.
 
-Nếu một thành phần phải giải mã và trình credential cho đích, thành phần đó nằm trong ranh giới tin cậy. Việc người dùng không thấy mật khẩu không chứng minh quản trị viên của thành phần đó không thể tiếp cận nó. Thiết kế cần nêu rõ ai có khả năng đọc hoặc sử dụng secret và cách kiểm soát quyền tương ứng.
+If a component must decrypt and present the credential to a target, that component lies inside the trust boundary. The fact that users cannot see the password does not prove administrators of that component cannot access it. Designs must state clearly who can read or use secrets and how corresponding permissions are controlled.
 
-## 4. Tách quyền xem metadata, sử dụng và đọc secret
+## 4. Separating Metadata Viewing, Usage, and Secret Reading Permissions
 
-Không nên gom mọi thao tác vào một quyền chung tên là “access credential”. Các nhu cầu khác nhau cần quyền có phạm vi khác nhau.
+Do not bundle all operations into a single generic `"access credential"` permission. Different needs require differently scoped privileges.
 
-| Năng lực | Ví dụ | Dữ liệu cần nhận |
+| Capability | Example | Data that must be received |
 |---|---|---|
-| Xem metadata | Biết tài khoản đã cấu hình credential và lần kiểm tra gần nhất | Metadata được phép, không nhất thiết có giá trị secret |
-| Sử dụng qua broker | Mở phiên đã được duyệt | Tham chiếu phiên; broker nhận khả năng dùng credential |
-| Đọc hoặc reveal | Lấy giá trị khi nghiệp vụ thực sự cần | Secret trong một phản hồi được bảo vệ, có kiểm tra quyền riêng |
-| Thay thế | Nhập hoặc rotation credential | Kết quả thao tác và version reference, không cần phản hồi lại giá trị |
-| Đọc lịch sử | Điều tra hoặc khôi phục phiên bản cũ | Chỉ nội dung lịch sử được ủy quyền |
-| Export | Bàn giao hoặc khôi phục trong quy trình đặc biệt | Dữ liệu và phạm vi đã được phê duyệt |
+| View metadata | Know an account has a configured credential and last check time | Permitted metadata; does not necessarily include secret value |
+| Use via broker | Open an approved session | Session reference; broker receives capability to use credential |
+| Read or reveal | Fetch value when genuinely required by business | Secret in a protected response with separate permission check |
+| Replace | Enter or rotate credential | Operation outcome and version reference; no need to echo value back |
+| Read history | Investigate or restore an older version | Only authorized historical content |
+| Export | Handover or recovery in a special workflow | Approved data and scope |
 
-Một người được mở phiên không đương nhiên được đọc private key. Một người được thay credential cũng không nhất thiết phải xem credential cũ. Quyền sửa policy hoặc cấp quyền reveal cũng cần được quản lý, tránh tự nâng quyền mà thiếu kiểm soát.
+Someone allowed to open a session is not automatically allowed to read the private key. Someone allowed to replace a credential does not necessarily need to view the old credential. Permissions to edit policies or grant reveal rights must also be governed to avoid uncontrolled self-escalation.
 
 ```mermaid
 flowchart LR
-    U[Người dùng hoặc workload] --> A[Xác thực và kiểm tra tenant]
-    A --> P[Policy theo đối tượng và hành động]
-    P --> M[Phản hồi metadata]
-    P --> B[Broker sử dụng credential]
-    P --> R[Reveal riêng khi được phép]
+    U[User or workload] --> A[Authentication and tenant check]
+    A --> P[Per-object and per-action policy]
+    P --> M[Metadata response]
+    P --> B[Broker uses credential]
+    P --> R[Separate reveal when permitted]
     B --> V[Vault]
     R --> V
-    B --> T[Hệ thống đích]
-    P --> E[Audit không chứa secret]
+    B --> T[Target system]
+    P --> E[Secret-free audit]
     B --> E
     R --> E
 ```
 
-Mỗi nhánh phải kiểm tra đúng tenant, đối tượng, phiên bản nếu có, hành động và ngữ cảnh. Một cờ `can_reveal` trên giao diện chỉ giúp trình bày chức năng; máy chủ vẫn phải kiểm tra ở thời điểm nhận yêu cầu reveal.
+Each branch must check the right tenant, object, version if applicable, action, and context. A `can_reveal` flag in the UI only helps present functionality; the server must still enforce checks when receiving a reveal request.
 
-## 5. Thiết kế API và biểu mẫu không làm lộ secret
+## 5. Designing APIs and Forms Without Leaking Secrets
 
-### 5.1. Trả metadata thay vì secret đã được che ở client
+### 5.1. Return Metadata Instead of Client-Masked Secrets
 
-Một API cho màn hình tổng quan có thể trả dữ liệu như sau. Đây là hợp đồng minh họa, không phải API của một sản phẩm cụ thể:
+An API for an overview screen might return data as follows. This is an illustrative contract, not the API of a specific product:
 
 ```json
 {
@@ -98,31 +98,31 @@ Một API cho màn hình tổng quan có thể trả dữ liệu như sau. Đây
 }
 ```
 
-Phản hồi không chứa giá trị credential. Client có thể hiển thị “Đã cấu hình” hoặc một dấu che cố định theo thiết kế. Không cần gửi secret xuống rồi dùng JavaScript thay nội dung hiển thị thành dấu sao.
+The response contains no credential value. The client can display "Configured" or a fixed mask per design. There is no need to send the secret down and use JavaScript to replace the displayed content with asterisks.
 
-Trường `credential_present` và metadata chỉ được trả cho người có quyền biết thông tin đó. Không để endpoint này trở thành cách dò xem tài khoản hoặc tenant khác có secret hay không. Các cờ hành động là gợi ý giao diện, không thay kiểm tra quyền khi gọi API thực hiện hành động.
+The `credential_present` field and metadata may only be returned to users authorized to know that information. Do not let this endpoint become an enumeration vector for whether other accounts or tenants hold secrets. Action flags are UI hints, not substitutes for permission checks when calling APIs to execute actions.
 
-Nếu dùng dấu che, không để độ dài dấu che tiết lộ độ dài thực tế khi không có nhu cầu. Với credential đặc biệt ngắn, không tự áp dụng quy tắc hiện đầu hoặc cuối. Nếu cần phân biệt các API key, có thể dùng key ID hoặc version reference được phép hiển thị thay vì lấy một phần giá trị secret làm nhãn.
+If using mask characters, do not let the mask length reveal actual secret length unnecessarily. For particularly short credentials, do not blindly apply prefix/suffix reveal rules. If API keys must be distinguished, use display-permitted key IDs or version references instead of taking a portion of the secret value as a label.
 
-### 5.2. Không lưu secret ẩn trong trang
+### 5.2. Do Not Store Hidden Secrets in the Page
 
-`input type="password"`, CSS làm mờ hoặc một trường HTML ẩn không ngăn người dùng có quyền điều khiển client đọc dữ liệu đã nhận. Không đặt secret trong thuộc tính, state được tuần tự hóa, source map, biến toàn cục hoặc dữ liệu khởi tạo trang để tiện thao tác về sau.
+`input type="password"`, CSS blurring, or a hidden HTML field does not stop a user controlling the client from reading already received data. Do not place secrets in attributes, serialized state, source maps, global variables, or page initialization data for later convenience.
 
-Luồng metadata nên dùng dữ liệu metadata ngay từ nguồn phù hợp, không truy xuất secret rồi mới bỏ đi ở bước serialize cuối. Cách sau mở thêm khả năng lộ qua debug, exception hoặc middleware. Nếu kiến trúc buộc đi qua một dịch vụ có khả năng giải mã, vẫn cần giới hạn đường sử dụng và tránh lấy giá trị khi không cần.
+Metadata flows should read from an appropriate metadata source directly, rather than fetching the secret and stripping it at the final serialization step. The latter opens extra exposure avenues via debuggers, exceptions, or middleware. If architecture forces traversal through a decryption-capable service, still restrict usage paths and avoid fetching values unnecessarily.
 
-### 5.3. Phân biệt giữ nguyên, thay thế và xóa
+### 5.3. Distinguishing Keep, Replace, and Delete
 
-Một lỗi phổ biến là biểu mẫu nhận giá trị `********` từ API, sau đó gửi lại chuỗi đó khi người dùng chỉ sửa tên tài khoản. Nếu máy chủ coi đây là mật khẩu mới, credential thật có thể bị ghi đè bằng dấu che.
+A common bug is a form receiving `********` from the API, then submitting that string back when the user only edits an account name. If the server treats it as a new password, the real credential may be overwritten by mask characters.
 
-Hợp đồng cập nhật cần phân biệt rõ ba ý định:
+Update contracts must clearly distinguish three intents:
 
-| Ý định | Dữ liệu cần gửi | Tác động mong muốn |
+| Intent | Data to send | Desired effect |
 |---|---|---|
-| Giữ nguyên | Hành động giữ nguyên hoặc bỏ trường theo quy tắc đã định nghĩa | Không thay credential |
-| Thay thế | Hành động thay thế và dữ liệu bí mật qua kênh nhập được bảo vệ | Tạo thay đổi theo quy trình và quyền phù hợp |
-| Xóa hoặc ngừng sử dụng | Hành động rõ ràng, có quyền và kiểm tra ảnh hưởng | Xử lý theo vòng đời, không nhầm với ô nhập trống |
+| Keep | Explicit keep action or omitted field per defined rules | Do not modify credential |
+| Replace | Replace action and secret data over protected input channel | Create change per appropriate workflow and permissions |
+| Delete or retire | Explicit action with permissions and impact checks | Handle per lifecycle; do not confuse with empty input field |
 
-Ví dụ yêu cầu giữ nguyên có thể là:
+An example keep request might be:
 
 ```json
 {
@@ -131,55 +131,55 @@ Ví dụ yêu cầu giữ nguyên có thể là:
 }
 ```
 
-Đây là một lựa chọn thiết kế, không phải ngữ nghĩa chung của mọi PATCH API. Máy chủ phải xác định rõ trường bị thiếu, giá trị rỗng và `null` nghĩa là gì. Không dựa vào việc một chuỗi trông giống dấu sao để đoán ý định; dấu che là dữ liệu trình bày, không phải một sentinel bí mật trong nội dung credential.
+This is one design option, not universal semantics for every PATCH API. The server must define clearly what an omitted field, empty value, and `null` mean. Do not guess intent based on whether a string looks like asterisks; a mask is presentation data, not a secret sentinel inside credential content.
 
-Thay credential còn cần đối soát với hệ thống đích, consumer và versioning. Một màn hình che tốt không làm việc thay mật khẩu trên đích trở thành giao dịch an toàn một cách tự động.
+Replacing credentials also requires reconciliation with target systems, consumers, and versioning. A well-masked UI screen does not automatically make changing the password on the target an atomic or safe transaction.
 
-## 6. Luồng reveal khi thực sự cần đọc giá trị
+## 6. Reveal Flows When Reading the Value Is Truly Needed
 
-### 6.1. Quyết định đọc phải diễn ra riêng
+### 6.1. The Read Decision Must Occur Separately
 
-Một luồng reveal có thể yêu cầu xác thực còn hiệu lực, tenant và đối tượng đúng, quyền đọc hiện hành, mục đích và mức bảo đảm bổ sung theo chính sách. Với credential nhạy cảm, có thể cần xác thực tăng cường hoặc phê duyệt trước khi đọc.
+A reveal flow may require valid authentication, correct tenant and object, active read permission, purpose, and additional assurance per policy. For sensitive credentials, step-up authentication or prior approval may be required before reading.
 
-Grant hoặc quyết định reveal nên gắn với chủ thể, tenant, object, phiên bản nếu có, hành động và thời hạn. Không dùng một lần phê duyệt chung để cho người dùng đọc mọi secret hoặc mọi phiên bản lịch sử. Khi yêu cầu thực sự tới máy chủ, kiểm tra lại điều kiện cần thiết; không chỉ tin rằng nút reveal đã được bật vài phút trước.
+Reveal grants or decisions should bind to the principal, tenant, object, version if applicable, action, and duration. Do not use a single broad approval to let a user read every secret or every historical version. When the request actually arrives at the server, re-verify required conditions; do not merely trust that the reveal button was enabled minutes earlier.
 
-Không để một liên kết thông báo, thao tác xem trước hoặc chức năng tải trước của client vô tình lấy secret. Luồng đọc phải có hành động có chủ đích và cơ chế bảo vệ yêu cầu phù hợp với cách xác thực, gồm chống yêu cầu giả mạo khi áp dụng. Secret không nằm trong URL vì URL có thể đi vào lịch sử, log, referrer hoặc công cụ quan sát.
+Do not let a notification link, preview action, or client prefetch feature accidentally retrieve a secret. Reading flows must require an intentional action and request protections suited to the authentication method, including CSRF protections where applicable. Secrets must not reside in URLs because URLs can enter history, logs, referrers, or observability tools.
 
-### 6.2. Giảm lưu giữ trên client và đường truyền
+### 6.2. Reducing Client and Transit Retention
 
-Sau khi cho phép đọc, phản hồi cần đi qua kênh được bảo vệ và có chính sách cache phù hợp, chẳng hạn không cho HTTP cache lưu phản hồi nhạy cảm bằng `Cache-Control: no-store`. Đồng thời cần kiểm tra proxy, gateway, CDN, logger và middleware không ghi nội dung.
+Once reading is authorized, the response must travel over a protected channel with appropriate caching policies, such as preventing HTTP caches from storing sensitive responses via `Cache-Control: no-store`. Also verify that proxies, gateways, CDNs, loggers, and middleware do not log payloads.
 
-Chỉ thị cache không xóa dữ liệu khỏi mọi nơi. Khi secret đã tới client được phép đọc, nó có thể nằm trong bộ nhớ, công cụ kiểm tra hoặc đã được người dùng sao chép. Cần tránh lưu vào local storage, persistent state, analytics, session replay của web và báo cáo lỗi. Thu hẹp thời gian tồn tại trong state ứng dụng, nhưng không hứa đã xóa tuyệt đối khỏi bộ nhớ của một môi trường do người khác kiểm soát.
+Cache directives do not erase data everywhere. Once a secret reaches an authorized client, it may reside in memory, inspection tools, or have been copied by the user. Avoid storing in local storage, persistent state, analytics, web session replay, and crash reports. Shrink its lifetime in application state, but do not promise absolute erasure from memory in an environment controlled by someone else.
 
-Lỗ hổng script trong trang hoặc quyền của thành phần client có thể làm lộ secret đã reveal. Các biện pháp bảo vệ ứng dụng và giới hạn thu thập dữ liệu cần được áp dụng cùng việc giảm số lần và số nơi nhận plaintext.
+Page script vulnerabilities or client component privileges can leak revealed secrets. Application security controls and data-collection limits must be applied alongside reducing the frequency and number of places receiving plaintext.
 
-### 6.3. Thời gian hiển thị, quyền đọc và hiệu lực credential
+### 6.3. Display Duration, Read Rights, and Credential Validity
 
-| Khoảng thời gian | Kiểm soát điều gì? | Không tự thực hiện điều gì? |
+| Interval | What does it control? | What does it not do by itself? |
 |---|---|---|
-| Thời gian ô reveal mở | Cách trình bày trên giao diện | Xóa bản sao người dùng đã lấy |
-| Thời hạn quyền reveal | Cho phép yêu cầu đọc mới | Làm credential đã đọc hết hiệu lực trên đích |
-| Hạn credential hoặc lease | Khả năng xác thực theo cơ chế đích | Bảo đảm mọi phiên đang chạy đã kết thúc |
+| Reveal box open duration | UI presentation | Delete copies the user already took |
+| Reveal permission lifetime | Permitting new read requests | Expire an already-read credential on the target |
+| Credential or lease lifetime | Authentication capability per target mechanism | Guarantee all active sessions have terminated |
 
-Khi hết thời gian hiển thị, giao diện có thể đóng vùng secret và bỏ state liên quan. Đây là giảm tiếp xúc, không phải thu hồi một giá trị đã lộ. Nếu nghiệp vụ yêu cầu credential không thể tiếp tục dùng sau thời hạn, cần cơ chế cấp ngắn hạn, rotation hoặc thu hồi ở đích và xử lý phiên theo thiết kế.
+When the display timer expires, the UI can close the secret pane and clear related state. This is exposure reduction, not revocation of a disclosed value. If the business requires that the credential cannot continue being used after expiration, short-lived issuance, rotation, or target revocation and session handling per design are required.
 
-### 6.4. Clipboard và bằng chứng
+### 6.4. Clipboard and Evidence
 
-Không tự sao chép secret chỉ vì người dùng mở trang hoặc reveal. Nếu cho phép copy, đó là một quyền hoặc hành động có chủ đích theo thiết kế. Không ghi nội dung clipboard vào audit hay analytics.
+Do not auto-copy a secret merely because the user opened a page or triggered reveal. If copying is allowed, make it an explicit permission or intentional action by design. Do not log clipboard contents to audit or analytics.
 
-Tự xóa clipboard sau một khoảng thời gian có giới hạn: lịch sử clipboard hoặc công cụ đồng bộ có thể đã lưu giá trị, và việc xóa mù có thể ghi đè nội dung mới người dùng vừa sao chép. Nếu triển khai, cần hành vi phù hợp khả năng nền tảng; không coi đây là bằng chứng mọi bản sao đã bị xóa.
+Auto-clearing the clipboard after a set time has limits: clipboard history or sync tools may have already saved the value, and blind clearing may overwrite new content the user just copied. If implemented, ensure behavior suits platform capabilities; do not treat it as proof that all copies were deleted.
 
-Audit có thể ghi đã yêu cầu đọc, quyết định cho phép hoặc từ chối, phản hồi đã được cấp và hành động copy được client báo. Các sự kiện này không chứng minh secret chưa được sao chép bằng cách khác hoặc đã được dùng đúng mục đích. Bằng chứng sử dụng cần nguồn ở broker hoặc hệ thống đích khi có.
+Audits may record that reading was requested, the allow/deny decision, that the response was issued, and client-reported copy actions. These events do not prove the secret was not copied another way or used only for intended purposes. Usage evidence requires broker or target-system sources where available.
 
-## 7. Redaction trong log, trace và lỗi
+## 7. Redaction in Logs, Traces, and Errors
 
-### 7.1. Không thu thập trước, che sau như đường duy nhất
+### 7.1. Do Not Collect First and Redact Later as the Only Path
 
-Ưu tiên schema log chỉ cho phép những trường đã biết an toàn thay vì ghi toàn bộ request rồi hy vọng bộ lọc tìm được mọi secret. Header xác thực, cookie, nội dung nhập secret, connection string, query có chữ ký và private key đều có thể xuất hiện dưới nhiều định dạng.
+Prefer log schemas that allowlist known-safe fields rather than logging entire requests and hoping filters catch every secret. Authentication headers, cookies, secret input payloads, connection strings, signed queries, and private keys can appear in many formats.
 
-Redaction cần diễn ra trước khi dữ liệu rời thành phần tạo log, được xếp hàng, buffer, gửi tới exporter hoặc lưu trữ. Nếu chỉ che ở màn hình xem log, bản gốc và index có thể vẫn chứa plaintext.
+Redaction must happen before data leaves the log-emitting component, is queued, buffered, sent to exporters, or persisted. Masking only in the log viewer leaves originals and indexes containing plaintext.
 
-Ví dụ một sự kiện được xây dựng từ metadata đã kiểm tra:
+Example of an event constructed from validated metadata:
 
 ```text
 event = {
@@ -195,168 +195,167 @@ event = {
 emit_audit(event)
 ```
 
-Không thêm toàn bộ object, request body hoặc nội dung exception vào sự kiện đó để tiện debug. Reason code có cấu trúc thường an toàn và dễ tổng hợp hơn một chuỗi lỗi tự do có thể chứa credential.
+Do not attach whole objects, request bodies, or raw exception messages to that event for debugging convenience. Structured reason codes are usually safer and easier to aggregate than free-form error strings that might contain credentials.
 
-### 7.2. Bộ lọc bổ sung phải xử lý nhiều dạng dữ liệu
+### 7.2. Supplementary Filters Must Handle Diverse Data Shapes
 
-Bộ lọc nên hiểu cấu trúc trường nhạy cảm, tên header không phân biệt hoa thường, dữ liệu lồng nhau và định dạng đã được hệ thống chấp nhận. Regex có thể hỗ trợ phát hiện thứ cấp, nhưng không bảo đảm nhận diện mọi password hoặc token tùy ý.
+Filters should understand sensitive field structures, case-insensitive header names, nested data, and system-accepted formats. Regexes can assist secondary detection, but do not guarantee recognizing every arbitrary password or token.
 
-Một secret có thể bị chia thành nhiều đoạn, đổi encoding hoặc ghép vào câu lỗi. Việc đăng ký một giá trị để che theo exact match không đồng nghĩa mọi biến thể đều được che. Cũng không nên cố giải mã tùy ý mọi dữ liệu log như giải pháp chính; giảm thu thập và phân loại ngay tại nguồn là cơ sở quan trọng hơn.
+A secret may be split into segments, re-encoded, or interpolated into error sentences. Registering a value for exact-match redaction does not mean every variant is masked. Likewise, do not try to arbitrarily decode all log data as a primary solution; minimizing collection and classifying at the source are more fundamental.
 
-Nếu cơ chế xử lý trường nhạy cảm gặp lỗi, không chuyển sang ghi nguyên nội dung để tránh mất log. Có thể bỏ phần nhạy cảm hoặc toàn bộ payload đó, giữ metadata và mã lỗi an toàn theo thiết kế. Việc mất khả năng redact phải được quan sát mà không tự tạo một sự kiện làm lộ dữ liệu.
+If the sensitive-field handler fails, do not fall back to logging raw contents to avoid losing logs. Drop the sensitive portion or the entire payload while keeping safe metadata and error codes per design. Loss of redaction capability must be observable without creating an event that leaks data.
 
-## 8. Masking trong workload và tự động hóa
+## 8. Masking in Workloads and Automation
 
-### 8.1. Chương trình cần giá trị thật hoặc một năng lực sử dụng tương đương
+### 8.1. Programs Need the Real Value or an Equivalent Usage Capability
 
-Nếu ứng dụng phải xác thực bằng mật khẩu, thay mật khẩu bằng `[REDACTED]` trong phản hồi dành cho ứng dụng sẽ làm xác thực thất bại. Masking không thể thay thế credential trong giao thức cần giá trị thật.
+If an application must authenticate with a password, replacing the password with `[REDACTED]` in the application's response will break authentication. Masking cannot substitute for credentials in protocols requiring real values.
 
-Thiết kế cần phân biệt kênh metadata, kênh sử dụng và kênh đọc secret. Một workload có thể nhận credential qua cơ chế được bảo vệ, hoặc gọi thành phần thực hiện thao tác thay nó khi giao thức và nền tảng hỗ trợ. Ví dụ, bộ ký có thể thực hiện ký mà không xuất private key; broker có thể mở phiên mà không gửi mật khẩu cho trình duyệt.
+Designs must distinguish metadata channels, usage channels, and secret-read channels. A workload can receive credentials over a protected mechanism, or call a component that executes operations on its behalf when protocol and platform support it. For example, a signer can sign without exporting the private key; a broker can open a session without sending the password to the browser.
 
-Danh tính workload phải được xác thực và chỉ có quyền với đúng tenant, credential, phiên bản hoặc loại cấp phát cần thiết. Không dùng token quản trị vault chung để đổi lấy mọi secret rồi dựa vào masking trong log để coi rủi ro đã được kiểm soát.
+Workload identities must be authenticated and authorized only for the exact tenant, credential, version, or issuance type needed. Do not use a shared vault admin token to fetch every secret and rely on log masking to consider the risk controlled.
 
-### 8.2. Giảm đường xuất hiện plaintext
+### 8.2. Reducing Plaintext Exposure Paths
 
-Secret trong tham số dòng lệnh có thể bị ghi vào lịch sử, log tác vụ hoặc thông tin tiến trình theo khả năng nền tảng và quyền quan sát. Biến môi trường cũng có thể xuất hiện trong dump, chẩn đoán hoặc dữ liệu tiến trình; nó không tự là một kho secret an toàn.
+Secrets in command-line arguments can be written to history, task logs, or process listings depending on platform capabilities and observation rights. Environment variables can also appear in dumps, diagnostics, or process info; they are not inherently a secure secret store.
 
-Cần dùng cách nhận credential được ứng dụng và nền tảng hỗ trợ, bảo vệ quyền truy cập và hạn chế dữ liệu tạm. Nếu phải ghi file tạm, phải có chính sách quyền, thời gian tồn tại và dọn dẹp tương ứng; không giả định một file có tên kín đáo là đã được bảo vệ. Không in secret để xác nhận rằng công cụ đã lấy đúng giá trị.
+Use credential-intake methods supported by the application and platform, protect access permissions, and limit temporary data. If temporary files must be written, apply corresponding permissions, lifetime, and cleanup policies; do not assume a file with an obscure name is protected. Never print a secret to confirm that a tool fetched the right value.
 
-Trong pipeline, các chế độ echo, shell tracing, debug HTTP và in toàn bộ cấu hình có thể lộ credential. Ngoài log chính, cần xét artifact, báo cáo lỗi, file cấu hình xuất ra và thông báo gửi tới hệ thống khác. Một bộ lọc chỉ áp dụng cho console không bảo vệ các đầu ra đó.
+In pipelines, echo modes, shell tracing, HTTP debug logging, and full-config dumps can expose credentials. Beyond primary logs, examine artifacts, failure reports, generated config files, and messages sent to other systems. A filter applied only to console output does not protect those outputs.
 
-Một số cơ chế che log dựa trên giá trị đã đăng ký. Khi secret bị cắt đoạn, thêm ký tự, xuống dòng hoặc đổi encoding, exact match có thể không còn nhận diện. Vì vậy, consumer cần tránh tạo các biểu diễn đó trong đầu ra, thay vì cố chứng minh bộ lọc sẽ bắt được mọi cách biến đổi.
+Some log-masking mechanisms rely on registered values. When a secret is split, appended with characters, wrapped across lines, or re-encoded, exact matching may fail to recognize it. Thus, consumers should avoid producing those representations in outputs rather than trying to prove a filter catches every transformation.
 
-### 8.3. Lỗi thư viện và thời gian lưu
+### 8.3. Library Errors and Retention Duration
 
-Driver cơ sở dữ liệu, SDK hoặc công cụ hệ thống có thể trả lỗi chứa connection string hoặc nội dung phản hồi nhạy cảm. Trước khi đưa lỗi vào log và hệ thống hỗ trợ, cần ánh xạ sang thông tin an toàn, giữ mã lỗi có ích nhưng bỏ dữ liệu bí mật.
+Database drivers, SDKs, or system tools can return errors containing connection strings or sensitive response bodies. Before passing errors to logs and support systems, map them to safe info, preserving useful error codes while stripping secret data.
 
-Giới hạn thời gian giữ plaintext trong bộ nhớ theo khả năng triển khai, nhưng không khẳng định đã xóa tuyệt đối các bản sao trong một runtime có garbage collection hoặc trong mọi crash dump. Bảo vệ quyền debug, dump và hệ thống báo lỗi là phần của ranh giới tin cậy.
+Limit how long plaintext remains in memory per implementation capabilities, without claiming absolute erasure of copies in garbage-collected runtimes or across all crash dumps. Protecting debugging, dump, and crash-reporting permissions is part of the trust boundary.
 
-Nếu dùng cache credential, cần hạn, quyền đọc và cách xử lý khi secret đổi hoặc bị thu hồi. Masking một màn hình quản trị không làm credential đã cache hết hiệu lực. Phép thử sau rotation phải có xác thực mới trên đích, không chỉ dựa vào kết nối cũ vẫn hoạt động.
+If credential caching is used, define expiration, read permissions, and behavior when secrets change or are revoked. Masking an admin screen does not invalidate cached credentials. Post-rotation testing must include fresh authentication against the target, not merely relying on existing connections continuing to work.
 
-## 9. Masking trong phiên PAM và bản ghi phiên
+## 9. Masking in PAM Sessions and Session Recordings
 
-### 9.1. Ưu tiên giảm việc người dùng nhận secret khi không cần
+### 9.1. Prefer Reducing Unnecessary User Receipt of Secrets
 
-Một broker có thể lấy credential từ vault, trình nó cho hệ thống đích qua cơ chế tích hợp và mở phiên cho người được phép. Trình duyệt không cần nhận private key hoặc mật khẩu chỉ để hiển thị một phiên đã mở.
+A broker can fetch a credential from the vault, present it to the target system via integration, and open the session for the authorized user. The browser does not need to receive the private key or password just to display an opened session.
 
-Dù vậy, broker, connector và hệ thống đích vẫn có thể tiếp xúc với plaintext hoặc khả năng sử dụng credential. Quyền vận hành các thành phần đó, dữ liệu tạm và khả năng debug cần được kiểm soát. “Không hiển thị cho người dùng” không đồng nghĩa secret không tồn tại ở bất kỳ đâu.
+Even so, the broker, connector, and target system may still handle plaintext or credential-usage capabilities. Operational permissions for those components, temporary data, and debugging capabilities must be controlled. "Not displayed to the user" does not mean the secret exists nowhere.
 
-Việc inject credential phải theo khả năng giao thức. Không đưa mật khẩu vào một câu lệnh rồi cho rằng cửa sổ phiên đã che nên nó sẽ không xuất hiện trong danh sách tiến trình, lịch sử hoặc log đích.
+Credential injection must follow protocol capabilities. Do not put a password into a command string and assume that because the session window hid it, it will not appear in process lists, history, or target logs.
 
-### 9.2. Che màn hình khác với che dữ liệu ghi nhận
+### 9.2. Screen Masking Differs from Recorded Data Masking
 
-Trong terminal, chế độ không echo có thể ngăn ký tự nhập xuất hiện trên màn hình, nhưng một hệ thống ghi nhận đầu vào có thể đã thu các ký tự đó trước khi hiển thị. Tương tự, che vùng màn hình ở trình xem bản ghi không chứng minh stream gốc hoặc video lưu trữ đã được loại bỏ dữ liệu nhạy cảm.
+In terminals, no-echo mode can stop typed characters from appearing on screen, yet an input-recording system may capture those characters before display. Similarly, blurring a screen region in a recording viewer does not prove the underlying stream or stored video had sensitive data removed.
 
-Cần xác định điểm thu thập và điểm redaction: dữ liệu phím nhập, đầu ra terminal, khung hình, sự kiện giao thức hoặc file truyền qua phiên. Nếu nền tảng hỗ trợ nhận diện trường bí mật, kiểm tra redaction ở đúng luồng trước các đích lưu và export liên quan. Không giả định mọi giao thức, ứng dụng và giao diện tự vẽ đều được nhận diện như nhau.
+Identify collection points and redaction points: keystroke data, terminal output, video frames, protocol events, or files transferred over sessions. If the platform supports secret-field detection, verify redaction in the exact pipeline before relevant storage and export destinations. Do not assume all protocols, applications, and custom-drawn UIs are detected identically.
 
-Giữ bằng chứng cần thiết về xác thực, quyết định cấp quyền và hành động đặc quyền, nhưng không lưu giá trị secret chỉ để phục vụ audit. Việc che trường nhạy cảm nên có metadata phù hợp để giải thích khoảng đã được xử lý, tránh tắt toàn bộ giám sát một cách không kiểm soát.
+Retain necessary evidence of authentication, authorization decisions, and privileged actions, without storing secret values solely for audit purposes. Redacting sensitive fields should include appropriate metadata explaining processed intervals rather than disabling monitoring altogether in an uncontrolled way.
 
-### 9.3. Masking không giới hạn quyền thực thi
+### 9.3. Masking Does Not Restrict Execution Privileges
 
-Một tài khoản có shell quản trị rộng có thể đọc file cấu hình, trích xuất secret khác hoặc tạo credential mới. Che mật khẩu dùng để vào phiên không tự ngăn các hành động đó.
+An account with a broad administrative shell can read configuration files, extract other secrets, or create new credentials. Masking the password used to enter the session does not stop those actions.
 
-Least privilege và JEA cần thực thi ở tài khoản, lệnh được phép, quyền nâng quyền và điểm kiểm soát phù hợp. Một phiên chẩn đoán chỉ đọc phải được giới hạn bằng cơ chế thật, không chỉ gắn nhãn “readonly” trong giao diện PAM.
+Least privilege and JEA must be enforced on accounts, allowed commands, escalation rights, and appropriate control points. A read-only diagnostic session must be restricted by real mechanisms, not merely labeled `"readonly"` in the PAM UI.
 
-Giám sát và phát hiện secret trong đầu ra có thể hỗ trợ giảm rủi ro, nhưng không bảo đảm nhận diện mọi giá trị tùy ý mà một người có quyền cao cố tình xuất ra. Ranh giới quyền và đường sử dụng vẫn là nền tảng của kiểm soát.
+Monitoring and secret detection in outputs can help reduce risk, but do not guarantee catching every arbitrary value that a highly privileged user intentionally outputs. Permission boundaries and usage paths remain the foundation of control.
 
-## 10. Khi phát hiện credential đã lộ
+## 10. When a Credential Leak Is Discovered
 
-Lộ secret trong response cho người không có quyền, log, artifact hoặc bản ghi phiên là vấn đề cần xử lý theo phạm vi tiếp xúc thực tế. Sửa giao diện thành dấu sao chỉ xử lý một biểu hiện, không làm giá trị đã phát tán mất hiệu lực.
+A secret leaked in responses to unauthorized users, logs, artifacts, or session recordings must be handled according to actual exposure scope. Changing the UI to asterisks fixes only one symptom; it does not invalidate an already distributed value.
 
-Một quy trình ứng phó có thể gồm:
+An incident response procedure may include:
 
-1. Xác định credential, phiên bản, tài nguyên, consumer và khoảng thời gian bị ảnh hưởng bằng tham chiếu và bằng chứng phù hợp.
-2. Hạn chế đường tiếp tục phát tán: log, export, thông báo, công cụ hỗ trợ hoặc endpoint trả thừa dữ liệu.
-3. Đánh giá nơi đã nhận bản sao, ai có thể truy cập và các phiên hoặc token có thể đã được tạo từ credential đó.
-4. Rotation hoặc thu hồi trên hệ thống đích theo loại credential và kế hoạch vận hành; cập nhật consumer, kiểm tra bằng kết nối mới.
-5. Xử lý phiên, public key được tin, API key, token dẫn xuất hoặc quyền khác theo cơ chế thực thi liên quan.
-6. Bảo vệ bằng chứng và xử lý dữ liệu đã ghi ở index, export, artifact và backup theo quyền cùng chính sách lưu giữ.
-7. Sửa nguồn rò rỉ, kiểm tra các đường thay thế và ghi rõ giới hạn của việc dọn dữ liệu đã phát tán.
+1. Identify the affected credential, version, resource, consumers, and timeframe using appropriate references and evidence.
+2. Curb ongoing dissemination paths: logs, exports, notifications, support tools, or over-sharing endpoints.
+3. Assess where copies landed, who could access them, and what sessions or tokens may have been created from that credential.
+4. Rotate or revoke on the target system per credential type and operational plan; update consumers and verify with new connections.
+5. Handle sessions, trusted public keys, API keys, derived tokens, or other privileges via relevant enforcement mechanisms.
+6. Protect evidence and handle recorded data in indexes, exports, artifacts, and backups per permissions and retention policies.
+7. Fix the leak source, check alternative paths, and document the limits of cleaning up already distributed data.
 
-Không tự xóa toàn bộ bằng chứng hoặc backup để làm biến mất dấu vết. Việc giữ bằng chứng và giảm tiếp xúc cần được phối hợp theo quy trình; quyền truy cập có thể cần thu hẹp trong khi vẫn bảo toàn dữ liệu điều tra.
+Do not unilaterally delete all evidence or backups to erase traces. Evidence preservation and exposure reduction must be coordinated per procedure; access rights may need narrowing while preserving investigative data.
 
-Lịch sử vault cũng cần kiểm soát. Nếu đã tạo phiên bản mới nhưng người dùng vẫn được đọc phiên bản cũ bị lộ, đường truy cập đó còn tồn tại. Ngược lại, khóa quyền đọc phiên bản cũ không thu hồi các bản sao đã có; phải xử lý hiệu lực trên đích và các phiên liên quan.
+Vault history must also be controlled. If a new version was created yet users can still read the exposed old version, that access path remains open. Conversely, locking read access to the old version does not revoke existing copies; target validity and related sessions must be handled.
 
-## 11. Ví dụ: phiên chẩn đoán production không cần reveal
+## 11. Example: Production Diagnostic Session Without Reveal
 
-Giả sử kỹ sư trực cần mở phiên chẩn đoán trong 20 phút vào một tài nguyên production. Tài khoản đích được giới hạn đúng tác vụ và credential do vault quản lý. Nghiệp vụ không yêu cầu kỹ sư xem hoặc sao chép giá trị.
+Suppose an on-call engineer needs a 20-minute diagnostic session on a production resource. The target account is scoped strictly to the task and its credential is vault-managed. The business flow does not require the engineer to view or copy the value.
 
-| Bước | Hành vi thiết kế | Dữ liệu có thể xuất hiện ở client hoặc audit |
+| Step | Design behavior | Data that may appear at client or audit |
 |---|---|---|
-| Xem tài nguyên | API trả metadata đã được cấp quyền | Tên hiển thị được phép, trạng thái credential, action được phép |
-| Xin quyền | Kiểm tra chủ thể, tenant, tài nguyên, tác vụ và thời hạn | Request reference và trạng thái quyết định |
-| Mở phiên | Broker kiểm tra grant và dùng đúng credential trong vault | Session reference; không gửi credential cho trình duyệt |
-| Thực hiện tác vụ | Đích hoặc điểm kiểm soát thực thi giới hạn quyền | Bằng chứng phiên được thu theo chính sách và khả năng giao thức |
-| Kết thúc | Chấm dứt quyền hoặc phiên theo thiết kế, xử lý lease hay rotation khi cần | Kết quả kết thúc, các thao tác thu hồi và lỗi cần xử lý |
+| View resource | API returns authorized metadata | Permitted display name, credential state, allowed actions |
+| Request access | Check principal, tenant, resource, task, and duration | Request reference and decision status |
+| Open session | Broker verifies grant and uses exact vault credential | Session reference; no credential sent to browser |
+| Execute task | Target or control point enforces privilege limits | Session evidence collected per policy and protocol capabilities |
+| Termination | End privileges or session per design; handle lease or rotation as needed | Termination outcome, revocation operations, and errors requiring handling |
 
-Nếu người dùng tự gọi API reveal hoặc đổi version reference, máy chủ phải đánh giá quyền riêng và từ chối khi không được phép. Che hoặc ẩn nút reveal không đủ để đáp ứng yêu cầu này.
+If the user manually calls the reveal API or swaps the version reference, the server must evaluate separate permissions and deny when unauthorized. Hiding or disabling the reveal button is insufficient to satisfy this requirement.
 
-Nếu phiên lỗi, broker trả mã lỗi và correlation ID phù hợp; không đưa connection string kèm mật khẩu vào thông báo cho kỹ sư. Đường log nội bộ, trace của connector và báo cáo hỗ trợ cũng cần áp dụng cùng nguyên tắc dữ liệu tối thiểu.
+If the session fails, the broker returns an error code and appropriate correlation ID; do not put a password-bearing connection string into messages to the engineer. Internal logs, connector traces, and support reports must apply the same minimal-data principle.
 
-Đối với một job thực sự cần credential để xác thực trực tiếp, có thể có một kênh nhận secret được cấp riêng cho workload. Không thay giá trị bằng dấu che trong kênh đó; thay vào đó kiểm soát danh tính, phạm vi, thời hạn, cách sử dụng và đầu ra của job.
+For a job that genuinely needs a credential to authenticate directly, there can be a dedicated secret-delivery channel issued to the workload. Do not replace the value with a mask on that channel; instead control the job's identity, scope, duration, usage, and outputs.
 
-## 12. Ma trận kiểm tra masking
+## 12. Masking Verification Matrix
 
-Thực hiện các phép thử trong môi trường được phép với credential giả, dễ nhận biết và không dùng ở hệ thống thật. Mục tiêu là kiểm tra dữ liệu thực sự đi qua từng đường, không chỉ quan sát màn hình.
+Perform tests in an authorized environment using fake, easily recognizable credentials not used in real systems. The goal is to inspect actual data traversing each path, not just view the screen.
 
-| Tình huống | Kết quả cần đạt | Bằng chứng cần xem |
+| Scenario | Required outcome | Evidence to inspect |
 |---|---|---|
-| Người chỉ có quyền metadata mở trang | Không có giá trị secret trong response, DOM hoặc dữ liệu khởi tạo | Phản hồi API và state client liên quan |
-| Người không có quyền reveal gọi API trực tiếp | Bị từ chối phía máy chủ | Quyết định quyền và phản hồi không chứa secret |
-| Người A thay tenant, object hoặc version sang B | Không đọc được secret hoặc lịch sử của B | Kiểm tra phạm vi và phản hồi không tiết lộ thừa |
-| Quyền reveal hết hạn hoặc bị thu hồi | Yêu cầu đọc mới tuân thủ policy hiện hành | Thời điểm quyết định và trạng thái grant |
-| Người dùng chỉ sửa metadata của biểu mẫu | Credential không bị thay bằng dấu che | Revision, version reference và lịch sử thay đổi |
-| Gửi trường rỗng, thiếu trường hoặc `null` | Hành vi đúng hợp đồng đã công bố | Quyết định giữ nguyên, thay hoặc xóa rõ ràng |
-| Reveal hợp lệ | Chỉ cấp đúng giá trị được phép qua luồng bảo vệ | Tenant, object, phiên bản, quyền và cấu hình cache |
-| Đóng vùng reveal hoặc rời trang | Không giữ trong persistent state ngoài thiết kế | State, storage và các hệ thống thu thập phía client |
-| Copy credential | Chỉ khi có hành động và quyền phù hợp; không log nội dung | Sự kiện metadata, không có giá trị clipboard |
-| Lỗi có header hoặc body nhạy cảm | Log và trace không chứa credential | Dữ liệu tại nguồn, collector, index và export |
-| Trường nhạy cảm lồng nhau hoặc header đổi hoa thường | Cơ chế phân loại và lọc xử lý đúng cấu trúc | Sự kiện đã xử lý qua đường thực tế |
-| Bộ lọc redaction gặp lỗi | Không ghi nguyên payload như một cơ chế fallback | Metadata lỗi an toàn và không có raw secret |
-| Pipeline bật chế độ chẩn đoán được phép thử | Không phát tán secret qua log hoặc artifact | Console, file đầu ra, báo cáo và thông báo |
-| Ứng dụng đích không echo mật khẩu | Không suy ra bản ghi đầu vào đã an toàn chỉ từ màn hình | Stream hoặc dữ liệu ghi nhận theo khả năng giao thức |
-| Masking ở trình xem bản ghi | Đã kiểm tra dữ liệu gốc và export theo yêu cầu bảo vệ | Bản lưu, index và đường tải xuống, không chỉ giao diện xem |
-| Workload hợp lệ cần xác thực trực tiếp | Nhận và dùng credential theo kênh được cấp; đầu ra không lộ | Kết quả xác thực mới và metadata phiên bản |
-| Credential giả bị đưa vào log để thử quy trình sự cố | Phát hiện và xử lý theo phạm vi, không chỉ đổi UI | Bằng chứng chặn nguồn, rotation hoặc thu hồi và đối soát |
+| User with metadata-only permission opens page | No secret value in response, DOM, or init data | Relevant API responses and client state |
+| User without reveal permission calls API directly | Denied server-side | Permission decision and secret-free response |
+| User A changes tenant, object, or version to B | Cannot read B's secrets or history | Scope check and non-leaking responses |
+| Reveal permission expires or is revoked | New read requests obey current policy | Decision timestamp and grant state |
+| User edits only form metadata | Credential is not overwritten with mask characters | Revision, version reference, and change history |
+| Sending empty field, missing field, or `null` | Matches published contract behavior | Clear keep, replace, or delete decision |
+| Valid reveal | Issues only permitted value via protected flow | Tenant, object, version, permissions, and cache headers |
+| Close reveal pane or leave page | Not retained in persistent state outside design | Client-side state, storage, and telemetry collectors |
+| Copy credential | Only with explicit action and appropriate permission; content not logged | Metadata event, no clipboard value |
+| Errors with sensitive headers or bodies | Logs and traces contain no credentials | Data at source, collectors, indexes, and exports |
+| Nested sensitive fields or mixed-case headers | Classification and filters handle structure properly | Events processed through real pipeline |
+| Redaction filter fails | Does not log raw payload as a fallback | Safe error metadata and no raw secret |
+| Pipeline enables allowed diagnostic modes for testing | Does not leak secrets via logs or artifacts | Console, output files, reports, and notifications |
+| Target app does not echo passwords | Do not infer input recording is safe solely from screen | Captured stream or input data per protocol capabilities |
+| Masking in recording viewer | Underlying stored data and exports checked per protection requirements | Storage, indexes, and download paths, not just viewer UI |
+| Valid workload needing direct authentication | Receives and uses credential via granted channel; outputs do not leak | New authentication result and version metadata |
+| Fake credential injected into logs to test incident workflow | Detected and handled per scope, not just UI change | Evidence of source block, rotation/revocation, and reconciliation |
 
-Với giá trị thử được chia đoạn hoặc đổi encoding, cần đánh giá giới hạn bộ lọc và sửa đường thu thập dữ liệu thay vì chỉ thêm một regex cho từng mẫu. Với giao thức hoặc ứng dụng chưa hỗ trợ redaction đáng tin cậy, ghi rõ giới hạn và cân nhắc thay đường sử dụng hoặc cách ghi nhận.
+For test values split into chunks or re-encoded, evaluate filter limits and fix data collection paths rather than adding a regex per sample. For protocols or apps not yet supporting reliable redaction, document limits clearly and consider changing usage paths or recording methods.
 
-Không yêu cầu mọi phản hồi đều chỉ có dấu che: một phản hồi reveal hợp lệ hoặc kênh cấp credential cho workload có thể cần chứa giá trị thật. Điều cần chứng minh là đúng chủ thể, đúng quyền, đúng phạm vi và không có bản sao ngoài thiết kế. Ngược lại, mọi endpoint chỉ phục vụ metadata phải không nhận hoặc trả secret một cách không cần thiết.
+Do not demand that every response contain only masks: a valid reveal response or workload credential-delivery channel may need to carry the real value. What must be proven is the right principal, right permissions, right scope, and no unintended copies. Conversely, any metadata-only endpoint must not needlessly receive or return secrets.
 
-## 13. Tiêu chí nghiệm thu
+## 13. Acceptance Criteria
 
-Có thể dùng checklist sau để đánh giá một luồng credential masking:
+The following checklist can evaluate a credential masking flow:
 
-- [ ] Đã phân loại giá trị secret, metadata nhạy cảm và dữ liệu được phép hiển thị; không mặc định mọi tên tài khoản đều công khai.
-- [ ] Quyền xem metadata, sử dụng qua broker, reveal, thay thế, lịch sử và export có phạm vi rõ theo tenant và đối tượng.
-- [ ] API metadata không gửi secret xuống client để che bằng CSS hoặc trường password.
-- [ ] Giao diện dùng dấu che hoặc trạng thái mà không tiết lộ độ dài hay phần giá trị không cần thiết.
-- [ ] Hợp đồng cập nhật phân biệt giữ nguyên, thay thế và xóa; dấu che không bị dùng như giá trị credential.
-- [ ] Reveal có hành động có chủ đích, kiểm tra quyền hiện hành, bảo vệ yêu cầu và audit phù hợp.
-- [ ] Đường phản hồi nhạy cảm hạn chế cache, log, trace, analytics, session replay và lưu trữ phía client.
-- [ ] Copy, thời gian hiển thị và xóa state có hành vi rõ; không hứa đã thu hồi hoặc xóa mọi bản sao.
-- [ ] Redaction diễn ra trước các điểm xuất dữ liệu cần bảo vệ; khi lỗi không ghi raw payload như fallback.
-- [ ] Tự động hóa và connector không đưa secret vào dòng lệnh, debug, lỗi hoặc artifact ngoài mô hình đã được kiểm soát.
-- [ ] Bản ghi phiên được đánh giá ở điểm thu thập và lưu trữ, không chỉ ở trình xem; giới hạn giao thức được ghi nhận.
-- [ ] Credential injection, least privilege và JEA được thực thi bằng cơ chế phù hợp, không dựa vào tên policy hay trạng thái masked.
-- [ ] Có quy trình xử lý rò rỉ gồm hiệu lực credential trên đích, consumer, phiên và dữ liệu đã phát tán.
-- [ ] Bằng chứng nối được yêu cầu, quyết định và sử dụng mà không chứa giá trị secret.
+- [ ] Secret values, sensitive metadata, and displayable data are classified; do not assume all account names are public.
+- [ ] Permissions to view metadata, use via broker, reveal, replace, view history, and export are clearly scoped by tenant and object.
+- [ ] Metadata APIs do not send secrets to the client to be masked with CSS or password fields.
+- [ ] UI uses masks or status indicators without unnecessarily revealing length or value fragments.
+- [ ] Update contracts distinguish keep, replace, and delete; mask characters are not used as credential values.
+- [ ] Reveal requires intentional action, active permission verification, request protection, and appropriate auditing.
+- [ ] Sensitive response paths restrict caching, logs, traces, analytics, session replay, and client-side storage.
+- [ ] Copy, display duration, and state clearing have defined behavior; do not promise all copies are revoked or erased.
+- [ ] Redaction occurs before protected data export points; failures do not log raw payloads as fallback.
+- [ ] Automation and connectors do not place secrets into command lines, debug output, errors, or artifacts outside controlled models.
+- [ ] Session recordings are evaluated at collection and storage points, not just in the viewer; protocol limits are documented.
+- [ ] Credential injection, least privilege, and JEA are enforced by proper mechanisms, not policy names or masked statuses.
+- [ ] Leak-response workflows cover credential validity on targets, consumers, sessions, and already disseminated data.
+- [ ] Evidence links requests, decisions, and usage without containing secret values.
 
-Mỗi điểm cần có thành phần chịu trách nhiệm và bằng chứng tương ứng. Chẳng hạn, API chịu trách nhiệm không trả thừa dữ liệu, client chịu trách nhiệm không lưu vào persistent state ngoài thiết kế, logger chịu trách nhiệm loại nội dung nhạy cảm và hệ thống đích chịu trách nhiệm thực thi thu hồi credential.
+Each item needs an accountable component and corresponding evidence. For example, the API is responsible for not over-returning data, the client for not writing to unintended persistent state, the logger for stripping sensitive content, and the target system for enforcing credential revocation.
 
-Nếu một kiểm soát chưa được hỗ trợ, ghi rõ phạm vi còn tiếp xúc và cách giảm rủi ro được chấp thuận. Không ghi “đã masked” như một kết quả chung cho cả UI, log, bộ nhớ và bản ghi phiên khi thực tế chỉ kiểm tra một màn hình.
+If a control is not yet supported, document the remaining exposure scope and approved risk mitigations. Do not record `"masked"` as a blanket outcome covering UI, logs, memory, and session recordings when only a single screen was tested.
 
-## 14. Bài thực hành thiết kế
+## 14. Design Exercise
 
-Thiết kế một luồng PAM cho hai nhu cầu: kỹ sư mở phiên chẩn đoán mà không đọc mật khẩu và một workload cần nhận credential để xác thực trực tiếp. Dùng dữ liệu giả, không đưa credential production vào tài liệu hay công cụ thử.
+Design a PAM flow for two needs: an engineer opening a diagnostic session without reading the password, and a workload needing a credential for direct authentication. Use fake data; do not put production credentials into documentation or test tools.
 
-1. Vẽ đường dữ liệu của mỗi nhu cầu và chỉ ra thành phần nào nhận plaintext, tham chiếu hoặc khả năng sử dụng credential.
-2. Lập bảng quyền cho metadata, use, reveal, replace và history. Xác định đối tượng, tenant, thời hạn và bằng chứng cần có.
-3. Viết một phản hồi metadata không chứa secret và mô tả hợp đồng giữ nguyên, thay thế, xóa khi sửa biểu mẫu.
-4. Thiết kế luồng reveal có kiểm tra quyền riêng. Phân biệt hạn hiển thị, hạn quyền đọc và hiệu lực credential trên đích.
-5. Liệt kê các điểm thu log, trace, replay và artifact; chọn dữ liệu được phép ghi và hành vi khi bộ lọc lỗi.
-6. Chọn phép thử chứng minh client không nhận secret khi chỉ có quyền metadata, và phép thử chứng minh workload hợp lệ vẫn xác thực được.
-7. Mô tả xử lý khi một private key hoặc mật khẩu đã xuất hiện trong bản ghi. Chỉ ra việc cần làm ngoài sửa dấu che ở giao diện.
+1. Diagram the data path for each need and indicate which components receive plaintext, references, or credential-usage capability.
+2. Build a permission table for metadata, use, reveal, replace, and history. Define objects, tenants, durations, and required evidence.
+3. Write a secret-free metadata response and describe the keep, replace, and delete contract when editing forms.
+4. Design a reveal flow with separate permission verification. Distinguish display duration, read-permission duration, and credential validity at the target.
+5. List collection points for logs, traces, replay, and artifacts; select allowed data to log and behavior when filters fail.
+6. Select tests proving the client receives no secret when holding only metadata permission, and tests proving valid workloads can still authenticate.
+7. Describe response steps when a private key or password appears in a recording. Show what must be done beyond fixing UI masks.
 
-Kết quả cần cho thấy masking làm giảm tiết lộ ở từng bề mặt cụ thể, còn quyền đọc, sử dụng và thu hồi credential được thực thi ở đúng nơi. Đó là cơ sở để quản lý credential trong PAM với phạm vi tiếp xúc có thể hiểu và kiểm tra được.
-
+The outcome should demonstrate that masking reduces disclosure at specific surfaces while reading, using, and revoking credentials are enforced at the right layers. That is the basis for managing credentials in PAM with understandable, verifiable exposure boundaries.

@@ -1,60 +1,60 @@
 # Binding token to channel
 
-## 1. Ràng buộc token với kênh khôi phục là gì?
+## 1. What is binding a token to a recovery channel?
 
-Một tài khoản có email khôi phục đã xác minh và số điện thoại dự phòng. Hệ thống gửi liên kết đặt lại mật khẩu qua email. Khi nhận token, API lại đọc trường `channel` do client gửi để quyết định bước tiếp theo. Nếu chỉ đổi `channel` từ `EMAIL` sang `SMS` mà token vẫn được chấp nhận như bằng chứng đã kiểm soát số điện thoại, hệ thống đã để bằng chứng của một kênh được sử dụng dưới danh nghĩa kênh khác.
+An account has a verified recovery email and a backup phone number. The system sends a password reset link via email. Upon receiving the token, the API reads a client-sent `channel` field to decide the next step. If merely changing `channel` from `EMAIL` to `SMS` causes the token to be accepted as proof of controlling the phone number, the system has allowed proof from one channel to be used under the name of another channel.
 
-**Ràng buộc token với kênh khôi phục** là việc máy chủ gắn token với một kênh và đích nhận cụ thể, rồi kiểm tra ràng buộc đó khi sử dụng token. Trong ví dụ của bài, token còn gắn với tài khoản, yêu cầu khôi phục, mục đích và phiên bản cấu hình kênh. Client không được tự thay đổi ý nghĩa của những giá trị này.
+**Binding a token to a recovery channel** means the server associates the token with a specific channel and destination, and checks that binding when the token is used. In this article's examples, the token is also bound to the account, recovery request, purpose, and channel configuration version. Clients must not unilaterally alter the meaning of these values.
 
-Có thể diễn đạt điều kiện chấp nhận như sau:
+The acceptance condition can be expressed as:
 
 ```text
-Token đúng bí mật
-AND đúng yêu cầu khôi phục và tài khoản
-AND đúng mục đích của bước đang thực hiện
-AND đúng kênh và phiên bản đích nhận đã gắn khi cấp
-AND kênh đó vẫn được chính sách hiện hành cho phép sử dụng
-AND token còn hạn, chưa bị dùng, chưa bị thu hồi
-AND chưa vượt giới hạn thử
+Token has valid secret
+AND matches recovery request and account
+AND matches purpose of the current step
+AND matches channel and destination version bound at issuance
+AND that channel is still permitted by current policy
+AND token is unexpired, unused, and unrevoked
+AND attempt limit has not been exceeded
 ```
 
-Ràng buộc này ngăn việc sử dụng sai ngữ cảnh và hỗ trợ vô hiệu hóa token khi thông tin khôi phục thay đổi. Nó không tự ngăn người đã đánh cắp token sử dụng token trong đúng ngữ cảnh đó. Muốn chống tình huống này cần thêm cơ chế chứng minh quyền sở hữu hoặc bằng chứng độc lập phù hợp với mức rủi ro.
+This binding prevents cross-context misuse and helps invalidate tokens when recovery contact details change. It does not by itself prevent someone who stole the token from using it within that exact context. Mitigating that scenario requires additional proof-of-possession mechanisms or independent evidence commensurate with the risk level.
 
-Các cấu trúc dữ liệu và quy tắc dưới đây là một thiết kế minh họa cho hệ thống khôi phục tài khoản, không phải một chuẩn giao thức áp dụng nguyên xi cho mọi sản phẩm.
+The data structures and rules below form an illustrative design for an account recovery system, not a literal protocol specification for every product.
 
-## 2. Phân biệt những nghĩa khác nhau của “channel”
+## 2. Distinguishing different meanings of "channel"
 
-| Khái niệm | Ví dụ | Điều được ràng buộc |
+| Concept | Example | What is bound |
 | --- | --- | --- |
-| Kênh phân phối và đích nhận | Email khôi phục A, số điện thoại B, ứng dụng đã đăng ký C | Token thuộc bằng chứng của đúng kênh và đích nhận đó |
-| Ngữ cảnh nghiệp vụ | Đặt lại mật khẩu, xác minh kênh mới, khôi phục MFA | Token chỉ được dùng cho mục đích đã cấp |
-| Ngữ cảnh trình duyệt hoặc thiết bị | Một recovery session có bí mật riêng | Quyền tiếp tục luồng có thể yêu cầu thêm bí mật hoặc khóa của ngữ cảnh đó |
-| Channel binding mật mã ở tầng giao thức | Một giao thức xác thực dùng dữ liệu gắn với kết nối TLS | Bằng chứng xác thực được liên hệ với kênh bảo mật theo giao thức cụ thể |
+| Delivery channel and destination | Recovery email A, phone number B, registered app C | Token belongs to proof of that exact channel and destination |
+| Business context | Password reset, new channel verification, MFA recovery | Token may only be used for the issued purpose |
+| Browser or device context | A recovery session with its own secret | Continuing the flow may require an additional secret or key from that context |
+| Protocol-layer cryptographic channel binding | An authentication protocol using data tied to a TLS connection | Authentication proof is linked to the secure channel per a specific protocol |
 
-Gửi token qua email là lựa chọn kênh phân phối. Lưu `channel_kind = EMAIL` là metadata và một phần điều kiện kiểm tra phía máy chủ. Hai việc này không tạo ra channel binding mật mã.
+Sending a token via email is a delivery-channel choice. Storing `channel_kind = EMAIL` is metadata and part of server-side checks. Neither of these creates cryptographic channel binding.
 
-Tương tự, token đi qua HTTPS được bảo vệ khi truyền giữa các đầu cuối TLS tương ứng, nhưng không mặc nhiên bị ràng buộc với cùng một thiết bị hay cùng một kết nối khi sử dụng lại. Người dùng có thể mở email trên điện thoại rồi bấm liên kết trên máy tính; đó là hành vi hợp lệ nếu chính sách khôi phục cho phép.
+Similarly, a token traveling over HTTPS is protected in transit between the corresponding TLS endpoints, but is not implicitly bound to the same device or same connection upon reuse. A user might open email on their phone and click the link on a computer; that is valid behavior if recovery policy permits it.
 
-Trong phần lớn ví dụ của bài, “kênh” có nghĩa là **kênh khôi phục cùng đích nhận đã được máy chủ xác lập**. Phần về TLS ở cuối bài giải thích giới hạn của việc đồng nhất hai khái niệm này.
+Throughout most of this article's examples, "channel" means **the recovery channel and destination established by the server**. The section on TLS near the end explains the pitfalls of conflating these two concepts.
 
-## 3. Bảo vệ điều gì và còn giới hạn nào?
+## 3. What does it protect, and what limits remain?
 
-| Tình huống | Cách ràng buộc giúp xử lý | Giới hạn còn lại |
+| Scenario | How binding helps | Remaining limitations |
 | --- | --- | --- |
-| Client đổi nhãn `EMAIL` thành `SMS` | Máy chủ lấy kênh từ bản ghi challenge, không từ nhãn do client tự khai | Token bị lộ vẫn có thể bị dùng như token email nếu không có bằng chứng bổ sung |
-| Đích email được thay đổi sau khi gửi token | Phiên bản kênh trong token không còn khớp cấu hình hiện tại | Phải kiểm tra phiên bản tại thời điểm thực hiện thao tác |
-| Cùng một mã ngắn xuất hiện ở hai challenge | Tra cứu đúng challenge và so sánh trong ngữ cảnh riêng | Mã ngắn vẫn cần giới hạn thử và chống đoán |
-| Token đặt lại mật khẩu bị gửi sang API đổi MFA | Kiểm tra `purpose` và trạng thái flow dự kiến | Bản thân việc sở hữu email chưa chắc đủ để khôi phục MFA |
-| Hộp thư khôi phục bị chiếm quyền | Ràng buộc vẫn xác định đây là bằng chứng email | Không chứng minh người đang thao tác là chủ tài khoản hợp pháp |
-| Nhà cung cấp SMS báo đã gửi thành công | Trạng thái gửi được lưu tách khỏi trạng thái xác minh | “Đã gửi” hoặc “đã giao” không đồng nghĩa người dùng đã chứng minh quyền kiểm soát |
+| Client changes label `EMAIL` to `SMS` | Server reads channel from the challenge record, not client-declared labels | A leaked token can still be used as an email token without extra proof |
+| Email destination changes after token dispatch | Channel version in token no longer matches current configuration | Version must be checked at execution time |
+| Same short code appears in two challenges | Looks up exact challenge and compares in its isolated context | Short codes still need attempt limits and anti-guessing |
+| Password reset token sent to MFA change API | Checks `purpose` and expected flow state | Owning email alone may be insufficient for MFA recovery |
+| Recovery mailbox is compromised | Binding still identifies this as email proof | Does not prove the actor is the legitimate account owner |
+| SMS provider reports delivery success | Delivery status is stored separately from verification status | "Sent" or "delivered" does not mean the user proved control |
 
-OWASP khuyến nghị trao đổi thông tin đặt lại mật khẩu qua kênh phụ, dùng token ngẫu nhiên an toàn, có thời hạn và dùng một lần. Với khôi phục sau nghi ngờ chiếm đoạt, không nên chỉ dựa vào thông tin khôi phục vừa được thêm hoặc thay đổi. Các nguyên tắc này là nền tảng; chính sách ràng buộc cụ thể vẫn cần được thiết kế cho từng luồng. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP recommends exchanging password reset info over a side channel using cryptographically random, time-limited, single-use tokens. For recovery after suspected compromise, one should not rely solely on recently added or modified recovery info. These principles are foundational; specific binding policies must still be designed per flow. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-## 4. Mô hình dữ liệu: ràng buộc với một đích nhận cụ thể
+## 4. Data model: binding to a specific destination
 
-Chỉ lưu loại kênh `EMAIL` là chưa đủ. Một tài khoản có thể có nhiều email, và cùng một email có thể được thay thế, vô hiệu hóa hoặc đăng ký lại trong vòng đời tài khoản.
+Storing only channel type `EMAIL` is insufficient. An account may have multiple emails, and the same email may be replaced, disabled, or re-registered over the account's lifecycle.
 
-Ví dụ tách hai loại bản ghi:
+Example separating two record types:
 
 ```text
 RecoveryChannelBinding
@@ -86,57 +86,57 @@ RecoveryChallenge
     state
 ```
 
-`destination_reference` trỏ tới đích nhận trong kho dữ liệu được bảo vệ, thay vì đưa email hoặc số điện thoại đầy đủ vào mọi payload. `binding_id` là định danh nội bộ ổn định của bản ràng buộc; biết định danh này không phải bằng chứng sở hữu kênh.
+`destination_reference` points to the destination in a protected store rather than placing full emails or phone numbers in every payload. `binding_id` is a stable internal identifier for the binding record; knowing this identifier is not proof of channel ownership.
 
-`version` thay đổi khi có thay đổi ảnh hưởng đến quyền sử dụng kênh: đổi đích nhận, thu hồi hoặc thay đổi trạng thái bảo mật liên quan. `generation` phục vụ phân biệt các lần cấp challenge trong cùng luồng theo chính sách gửi lại. Hai giá trị giải quyết hai loại thay đổi khác nhau.
+`version` increments when changes affect channel usage rights: changing destination, revocation, or security-status changes. `generation` distinguishes challenge issuances within the same flow under resend policy. These two values address two distinct kinds of change.
 
-Các điểm quan trọng của mô hình:
+Key points of the model:
 
-- `tenant_id`, `subject_id` và `binding_id` phải thuộc cùng một quan hệ đã được máy chủ kiểm tra. Không chỉ kiểm tra rằng `binding_id` tồn tại.
-- `channel_kind` được lấy từ binding. Client không được ghi loại kênh vào challenge như một thuộc tính có thẩm quyền.
-- `binding_version` là ảnh chụp của phiên bản kênh khi cấp token. Khi kiểm tra, phải đối chiếu với trạng thái hiện tại.
-- `purpose` phân biệt đặt lại mật khẩu, xác minh email mới, khôi phục MFA hoặc hủy một yêu cầu. Không dùng một token cho mọi hành động.
-- `policy_attributes` có thể chứa mức tin cậy hoặc điều kiện sử dụng kênh. Một cờ `verified = true` đơn lẻ chưa mô tả đủ việc kênh có được phép dùng cho thao tác rủi ro cao hay không.
+- `tenant_id`, `subject_id`, and `binding_id` must belong to the same server-verified relationship. Do not merely check that `binding_id` exists.
+- `channel_kind` is derived from the binding. Clients must not write the channel kind into the challenge as an authoritative attribute.
+- `binding_version` snapshots the channel version at token issuance. During verification, it must be checked against the current state.
+- `purpose` separates password reset, new email verification, MFA recovery, or request cancellation. Do not use one token for every action.
+- `policy_attributes` can hold trust level or channel usage constraints. A single `verified = true` flag does not adequately describe whether a channel is permitted for high-risk operations.
 
-Nếu đích nhận thay đổi từ A sang B, lựa chọn của ví dụ là tăng phiên bản và vô hiệu hóa những challenge gắn với phiên bản A. Không sửa bản ghi token cũ để nó đột nhiên có nghĩa là đã được gửi và xác minh tại B.
+If the destination changes from A to B, the example's choice is to increment the version and invalidate challenges tied to version A. Do not mutate an old token record so it suddenly means it was sent to and verified at B.
 
-Đối với email hoặc số điện thoại, việc chuẩn hóa đích nhận phải theo quy tắc đã xác định của hệ thống. Không tự bỏ dấu chấm, bỏ phần mở rộng hay thay đổi địa chỉ theo giả định áp dụng cho mọi nhà cung cấp. Ràng buộc nên tham chiếu binding nội bộ đã xác lập, thay vì so sánh những chuỗi do client liên tục gửi lại.
+For emails or phone numbers, destination normalization must follow system-defined rules. Do not arbitrarily strip dots, remove subaddressing, or alter addresses assuming universal provider behavior. Bindings should reference an established internal binding rather than comparing strings repeatedly submitted by clients.
 
-## 5. Cấp token: máy chủ quyết định ngữ cảnh
+## 5. Issuing tokens: the server decides context
 
-Một lần cấp challenge có thể đi theo các bước sau:
+A challenge issuance can follow these steps:
 
-1. Nhận yêu cầu bắt đầu khôi phục và áp dụng giới hạn lạm dụng phù hợp.
-2. Xác định tài khoản và những kênh hiện được chính sách cho phép dùng trong luồng này.
-3. Nếu cho chọn kênh, client chỉ chọn một handle được giới hạn trong tập lựa chọn của flow. Máy chủ kiểm tra lại quyền sử dụng, không nhận một địa chỉ mới tùy ý làm đích khôi phục.
-4. Chụp `binding_id`, `binding_version`, loại kênh, mục đích và thế hệ challenge.
-5. Sinh bí mật ngẫu nhiên, lưu verifier và hạn dùng; liên kết challenge với flow.
-6. Gửi bí mật tới đích nhận đã lấy từ binding. Ghi nhận trạng thái gửi tách khỏi trạng thái xác minh.
+1. Receive recovery initiation request and apply appropriate abuse limits.
+2. Identify the account and channels currently permitted by policy for this flow.
+3. If channel selection is offered, the client picks only a handle scoped to the flow's choices. The server re-checks usage rights and does not accept an arbitrary new address as a recovery destination.
+4. Snapshot `binding_id`, `binding_version`, channel type, purpose, and challenge generation.
+5. Generate a random secret, store the verifier and expiration, and link the challenge to the flow.
+6. Dispatch the secret to the destination fetched from the binding. Record delivery status separately from verification status.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant R as Recovery Service
-    participant D as Kho trạng thái khôi phục
-    participant P as Dịch vụ gửi
-    U->>R: Yêu cầu khôi phục, chọn handle kênh
-    R->>D: Kiểm tra binding thuộc tài khoản và được phép dùng
-    D-->>R: binding_id, version, đích nhận
-    R->>D: Lưu challenge gắn với binding và purpose
-    R->>P: Gửi bí mật tới đích nhận đã xác lập
-    P-->>U: Liên kết hoặc mã khôi phục
-    U->>R: challenge_id và bí mật nhận được
-    R->>D: Kiểm tra token, binding hiện tại và trạng thái flow
-    R->>D: Tiêu thụ challenge và ghi bằng chứng đúng kênh
+    participant D as Recovery State Store
+    participant P as Delivery Service
+    U->>R: Request recovery, select channel handle
+    R->>D: Verify binding belongs to account and is allowed
+    D-->>R: binding_id, version, destination
+    R->>D: Store challenge bound to binding and purpose
+    R->>P: Send secret to established destination
+    P-->>U: Recovery link or code
+    U->>R: Submit challenge_id and received secret
+    R->>D: Verify token, current binding, and flow state
+    R->>D: Consume challenge and record channel-accurate proof
 ```
 
-Phản hồi công khai không nên cung cấp toàn bộ danh sách email hoặc số điện thoại của một tài khoản chưa được xác thực. Nếu sản phẩm hiển thị đích nhận đã che một phần, cần đánh giá mức thông tin được phép lộ trong ngữ cảnh đó. API không được trở thành công cụ liệt kê kênh khôi phục của người khác.
+Public responses should not expose the full list of emails or phone numbers for an unauthenticated account. If a product displays partially masked destinations, evaluate how much information is safe to reveal in that context. The API must not become an enumeration tool for other users' recovery channels.
 
-### Token dài và mã ngắn
+### Long tokens and short codes
 
-Một token ngẫu nhiên dài có thể lưu verifier bằng hàm băm mật mã phù hợp. Với mã ngắn như OTP, băm không khóa vẫn cho phép người có dữ liệu verifier thử hết không gian mã nhỏ. Thiết kế minh họa dùng HMAC với khóa phía máy chủ được quản lý riêng cho loại mã này.
+A long random token can store its verifier using an appropriate cryptographic hash function. For short codes like OTPs, an unkeyed hash still lets anyone possessing the verifier exhaustively search the small code space. The illustrative design uses HMAC with a server-side key managed specifically for this code type.
 
-Ngữ cảnh có thể được đưa vào dữ liệu tính verifier:
+Context can be included in the verifier input:
 
 ```text
 context = encodeLengthPrefixed(
@@ -153,51 +153,51 @@ context = encodeLengthPrefixed(
 verifier = HMAC(server_key, context || secret_code)
 ```
 
-Đây là mã giả thể hiện việc phân tách ngữ cảnh, không phải một định dạng giao thức chuẩn. Hàm mã hóa phải không gây nhập nhằng giữa các trường. Khóa HMAC không được lưu cùng dữ liệu challenge; cần định danh khóa để xử lý vòng đời khóa và thời hạn tồn tại của các challenge liên quan.
+This is pseudocode demonstrating context separation, not a standard protocol format. The encoding function must have no ambiguity between fields. The HMAC key must not be stored alongside challenge data; a key identifier is needed to manage key lifecycle and the lifetime of associated challenges.
 
-Đưa ngữ cảnh vào HMAC không làm tăng số giá trị mà OTP có thể nhận và không ngăn đoán trực tuyến. Ví dụ một mã gồm sáu chữ số chỉ có một triệu khả năng nếu phân phối đều. Số lần thử, thời hạn, tốc độ gửi lại và giới hạn theo tài khoản, flow, kênh cùng nguồn truy cập vẫn cần được kiểm soát. So sánh verifier phải dùng phép so sánh phù hợp để tránh rò rỉ qua thời gian thực hiện.
+Including context in the HMAC does not enlarge the space of possible OTP values and does not stop online guessing. For example, a six-digit code has only one million possibilities if uniformly distributed. Attempt limits, expiration, resend rates, and limits per account, flow, channel, and source must still be enforced. Verifier comparisons must use an appropriate comparison method to avoid timing leaks.
 
-## 6. Sử dụng token: ràng buộc phải được kiểm tra tại máy chủ
+## 6. Using tokens: bindings must be checked on the server
 
-Một request xác minh đơn giản có thể chỉ chứa:
+A simple verification request might contain only:
 
 ```json
 {
   "challenge_id": "challenge_demo_1",
-  "proof": "<bi-mat-nguoi-dung-nhan-duoc>"
+  "proof": "<secret-received-by-user>"
 }
 ```
 
-Các giá trị trên là minh họa. `challenge_id` là bộ chọn bản ghi, không phải bí mật xác thực. Máy chủ nạp tài khoản, flow, kênh và mục đích từ trạng thái đã lưu. Nếu một endpoint nhận thêm `channel` hoặc `destination` để phục vụ giao diện, các trường đó không được thay thế ràng buộc hiện có.
+These values are illustrative. `challenge_id` is a record selector, not an authentication secret. The server loads the account, flow, channel, and purpose from stored state. If an endpoint also accepts `channel` or `destination` for UI convenience, those fields must not override the existing binding.
 
-Quy trình kiểm tra có thể biểu diễn bằng mã giả:
+The verification procedure can be expressed in pseudocode:
 
 ```text
 verifyRecoveryChallenge(challengeId, proof, expectedPurpose):
-    áp dụng giới hạn tốc độ cho request
-    tìm challenge và flow theo bộ chọn, không tìm trên mọi OTP
-    mở giao dịch với thứ tự khóa thống nhất:
-        khóa trạng thái bảo mật, binding, flow và challenge liên quan
-        kiểm tra cùng tenant, cùng tài khoản và đúng quan hệ binding
-        kiểm tra flow đang ở bước cho phép nhận loại bằng chứng này
-        kiểm tra purpose = expectedPurpose lấy từ logic endpoint
-        kiểm tra binding còn được phép sử dụng theo chính sách
-        kiểm tra binding.version = challenge.binding_version
-        kiểm tra generation và trạng thái challenge hiện hành
-        kiểm tra hạn dùng và ngân sách số lần thử
-        đối chiếu proof với verifier của đúng challenge
-        nếu hợp lệ:
-            chuyển challenge ACTIVE -> CONSUMED có điều kiện
-            ghi bằng chứng của đúng kênh vào flow
-            chỉ tạo quyền tiếp tục phù hợp với bước vừa hoàn tất
-    commit trạng thái tương ứng
+    apply rate limits to the request
+    look up challenge and flow by selector, not across all OTPs
+    open transaction with consistent lock ordering:
+        lock relevant security state, binding, flow, and challenge
+        verify same tenant, same account, and valid binding relation
+        verify flow is at a step accepting this proof type
+        verify purpose == expectedPurpose from endpoint logic
+        verify binding is still permitted by policy
+        verify binding.version == challenge.binding_version
+        verify generation and active challenge status
+        verify expiration and attempt budget
+        compare proof against the exact challenge's verifier
+        if valid:
+            conditionally transition challenge ACTIVE -> CONSUMED
+            record proof of exact channel on the flow
+            grant continuation authority strictly for the completed step
+    commit appropriate state
 ```
 
-Các nhánh sai mã phải ghi tăng số lần thử theo cách không bị rollback cùng nhánh thất bại nghiệp vụ. Nếu hệ thống ném lỗi và hoàn nguyên cả bộ đếm mỗi lần sai, giới hạn thử trên giao diện không còn giá trị thực tế.
+Wrong-code branches must increment attempt counts in a way that is not rolled back alongside the business-failure branch. If the system throws an error and rolls back the counter on every mismatch, UI attempt limits lose practical effect.
 
-Việc tiêu thụ challenge và ghi nhận bằng chứng cần nhất quán. Không ghi `email_verified_for_recovery` trước rồi thất bại khi tiêu thụ token, hoặc tiêu thụ token xong nhưng không có trạng thái để phục hồi phần còn lại của flow.
+Challenge consumption and evidence recording must be consistent. Do not record `email_verified_for_recovery` first and then fail while consuming the token, or consume the token without persisting the state needed to resume the rest of the flow.
 
-Ví dụ bằng chứng được máy chủ ghi lại:
+Example server-recorded evidence:
 
 ```json
 {
@@ -211,139 +211,139 @@ Ví dụ bằng chứng được máy chủ ghi lại:
 }
 ```
 
-Bằng chứng này chỉ nói rằng challenge của email tương ứng đã được hoàn tất theo quy tắc của flow. Nó không phải bằng chứng đã kiểm soát một số điện thoại, đã xuất trình MFA cũ hoặc đã đủ điều kiện để đăng ký passkey mới. Thành phần đánh giá chính sách phải quyết định tổng bằng chứng hiện có cho phép bước tiếp theo nào.
+This evidence only states that the corresponding email challenge was completed under the flow's rules. It is not proof of controlling a phone number, presenting legacy MFA, or qualifying to enroll a new passkey. The policy evaluation component must decide which next steps the aggregate current evidence authorizes.
 
-Nếu cấp recovery grant sau bước này, grant cần phạm vi hẹp, thời hạn ngắn theo chính sách và liên kết với flow cùng bằng chứng đã chấp nhận. Không đổi recovery token thành một phiên đăng nhập đầy đủ chỉ vì token đã được nhập đúng.
+If issuing a recovery grant after this step, the grant needs a narrow scope, a policy-governed short lifetime, and binding to the flow and accepted evidence. Do not turn a recovery token into a full login session merely because the token was entered correctly.
 
-## 7. Gửi lại, đổi kênh và thay đích nhận
+## 7. Resending, switching channels, and changing destinations
 
-### Gửi lại cùng kênh
+### Resending on the same channel
 
-Trong ví dụ, mỗi lần gửi lại challenge của cùng flow và binding sẽ tăng `generation` và làm challenge trước đó không còn được chấp nhận. Cấp mới và kiểm tra thế hệ phải được phối hợp để hai request đồng thời không cùng tạo các thế hệ được coi là hiện hành.
+In the example, each challenge resend for the same flow and binding increments `generation` and renders the prior challenge unacceptable. Issuance and generation checking must be coordinated so two concurrent requests do not both create generations considered current.
 
-Nếu người dùng nhận email chậm và bấm liên kết cũ, hệ thống có thể giải thích cách dùng thông báo mới nhất mà không công khai trạng thái chi tiết cho người không có quyền. Có thể thiết kế cho nhiều token cùng tồn tại, nhưng khi đó phải quy định rõ việc một token được dùng sẽ ảnh hưởng thế nào tới các token còn lại; không để hành vi phụ thuộc ngẫu nhiên vào thứ tự gửi.
+If a user receives a delayed email and clicks an older link, the system can explain how to use the latest message without exposing detailed state to unauthorized callers. Multiple coexisting tokens can be designed, provided the rules clearly define how using one token affects the remaining ones; never let behavior depend arbitrarily on delivery order.
 
-Chính sách gửi lại cũng phải chống lạm dụng. Một người chưa chứng minh quyền với tài khoản không nên có thể liên tục làm mất hiệu lực mọi luồng hợp lệ của nạn nhân chỉ bằng nút “gửi lại”. Giới hạn thay thế trong đúng flow, kiểm soát tần suất và điều kiện tạo flow là những lựa chọn cần được thiết kế cùng nhau.
+Resend policies must also prevent abuse. Someone who has not proven account ownership must not be able to continuously invalidate all of a victim's legitimate flows just via the "resend" button. Replacement limits within the flow, rate controls, and flow-creation conditions are options that should be designed together.
 
-### Chuyển từ email sang SMS
+### Switching from email to SMS
 
-Chuyển kênh là một quyết định mới của máy chủ:
+Switching channels is a fresh server decision:
 
 ```text
 Challenge E1: EMAIL, binding B-email, version 4
-Người dùng yêu cầu chuyển kênh
-Máy chủ đánh giá SMS có được phép dùng cho flow này hay không
-Nếu được phép: cấp challenge S1 cho B-sms, version 2
-Token E1 không trở thành bằng chứng SMS
+User requests channel switch
+Server evaluates whether SMS is permitted for this flow
+If permitted: issue challenge S1 for B-sms, version 2
+Token E1 does not become SMS proof
 ```
 
-Tùy chính sách, E1 có thể bị thu hồi hoặc vẫn tồn tại như một challenge email độc lập. Điều bắt buộc là máy chủ không đổi nhãn của E1 rồi coi nó như đã được gửi tới số điện thoại. Nếu bước khôi phục MFA đòi hỏi bằng chứng mạnh hơn SMS, việc người dùng không nhận được email không phải lý do tự động hạ yêu cầu bằng chứng.
+Depending on policy, E1 may be revoked or remain as an independent email challenge. What is mandatory is that the server does not relabel E1 and treat it as sent to the phone number. If an MFA recovery step requires stronger proof than SMS, the user failing to receive an email is not a reason to automatically downgrade proof requirements.
 
-### Thay địa chỉ hoặc số điện thoại
+### Changing address or phone number
 
-Một địa chỉ mới do người đang khôi phục nhập chưa phải kênh khôi phục đáng tin của tài khoản. Gửi mã đến địa chỉ đó chỉ có thể chứng minh khả năng nhận tại đích mới theo quy trình xác minh tương ứng; nó không tự chứng minh quyền với tài khoản cũ.
+A new address entered by someone undergoing recovery is not yet a trusted recovery channel for the account. Sending a code to that address can only prove deliverability at the new destination per the corresponding verification workflow; it does not by itself prove authority over the old account.
 
-Luồng đổi kênh cần phân biệt quyền đề nghị thay đổi, bằng chứng kiểm soát đích mới và quyết định đưa đích mới vào sử dụng. Token để xác minh kênh mới phải có mục đích riêng. Những token đã gắn với phiên bản kênh cũ cần được xử lý theo chính sách thu hồi đã chọn, không tự động tái gắn sang đích mới.
+A channel-change flow must distinguish permission to propose a change, proof of controlling the new destination, and the decision to activate the new destination. Tokens verifying a new channel must have a distinct purpose. Tokens bound to the old channel version must be handled per chosen revocation policy, not automatically rebound to the new destination.
 
-Nếu đã cấp recovery grant dựa trên một kênh sau đó bị thu hồi, không chỉ kiểm tra phiên bản ở bước nhập OTP. Grant phải được kiểm tra lại khi thực hiện thao tác cuối, hoặc được vô hiệu hóa theo sự thay đổi đó. Nếu không, token cũ có thể đã đổi thành quyền trung gian còn sống lâu hơn ràng buộc mà hệ thống muốn loại bỏ.
+If a recovery grant was issued based on a channel that is later revoked, do not check the version only at the OTP entry step. The grant must be re-checked at the final operation, or invalidated upon that change. Otherwise, an old token may have already been exchanged for an intermediate grant that outlives the binding the system intended to terminate.
 
-## 8. Cuộc đua giữa xác minh và thay đổi kênh
+## 8. Race conditions between verification and channel changes
 
-Giả sử challenge C được cấp cho binding phiên bản 4. Hai thao tác chạy gần nhau:
+Suppose challenge C was issued for binding version 4. Two operations run close together:
 
 ```text
-Request A: xác minh challenge C
-Request B: vô hiệu hóa binding hoặc đổi sang phiên bản 5
+Request A: verify challenge C
+Request B: invalidate binding or move to version 5
 ```
 
-Nếu A đọc phiên bản 4, B commit phiên bản 5 rồi A tiếp tục cấp quyền dựa trên dữ liệu cũ, việc kiểm tra phiên bản chỉ có tính hình thức.
+If A reads version 4, B commits version 5, and A proceeds to grant authority based on stale data, version checking becomes purely cosmetic.
 
-Một cách xử lý trong thiết kế minh họa là yêu cầu cả hai đường thay đổi dùng cùng cơ chế khóa bản ghi bảo mật hoặc cùng điều kiện phiên bản tại ranh giới commit. Khi B đã hoàn tất trước, A phải thấy thay đổi và từ chối bằng chứng cũ. Khi A hoàn tất trước, quyền trung gian mà A vừa tạo vẫn phải chịu quy tắc thu hồi liên quan khi B hoàn tất sau.
+One way to address this in the illustrative design is requiring both mutation paths to use the same security-record locking mechanism or the same version condition at the commit boundary. When B finishes first, A must observe the change and reject the old proof. When A finishes first, the intermediate grant A just created must still be subject to the relevant revocation rules when B completes afterward.
 
-Thứ tự khóa phải thống nhất giữa cấp token, gửi lại, xác minh và cập nhật kênh để tránh các đường xử lý có cách nhìn khác nhau về trạng thái hiện hành. Nếu các dữ liệu thuộc nhiều dịch vụ, cần hợp đồng phối hợp và mức nhất quán rõ ràng; một sự kiện thay đổi kênh phân phối chậm không đủ để bảo đảm mọi thao tác nhạy cảm lập tức ngừng dùng phiên bản cũ.
+Lock ordering must stay consistent across token issuance, resends, verification, and channel updates so execution paths do not hold conflicting views of current state. If data spans multiple services, explicit coordination contracts and consistency guarantees are required; a slow channel-change event is insufficient to ensure sensitive operations immediately stop using the old version.
 
-### Người dùng đổi trình duyệt hoặc mạng
+### User changes browser or network
 
-Binding tới kênh nhận không đồng nghĩa binding tới IP hay User-Agent. Người dùng mất thiết bị thường phải chuyển sang thiết bị khác; mạng di động cũng có thể đổi địa chỉ trong cùng một flow.
+Binding to a delivery channel is not synonymous with binding to IP or User-Agent. Users who lost a device often must switch devices; mobile networks can also change addresses mid-flow.
 
-IP và dấu hiệu thiết bị có thể phục vụ đánh giá rủi ro. Chúng không phải bằng chứng mật mã về quyền kiểm soát email hoặc số điện thoại. Nếu sản phẩm yêu cầu một bí mật recovery session hay khóa thiết bị bổ sung, cần xác định đây là điều kiện riêng, xử lý rõ trải nghiệm mở liên kết trên thiết bị khác và có đường khôi phục khi thiết bị ban đầu đã mất.
+IP and device signals can inform risk evaluation. They are not cryptographic proof of controlling an email or phone number. If a product requires a recovery session secret or an extra device key, treat that as a distinct condition, cleanly handle opening links on another device, and provide a recovery path when the original device is lost.
 
-Không âm thầm bỏ điều kiện binding khi thiếu cookie, nhưng cũng không thêm điều kiện “phải cùng IP” rồi coi đó là một kênh khôi phục an toàn hơn.
+Do not silently drop binding requirements when cookies are missing, yet do not add a "must match IP" rule and assume it makes a recovery channel safer.
 
-## 9. Ràng buộc mật mã với kênh TLS khác ở đâu?
+## 9. How does cryptographic TLS channel binding differ?
 
-RFC 9266 định nghĩa kiểu channel binding `tls-exporter`, tương thích với TLS 1.3. Dữ liệu này được lấy từ kết nối TLS để giao thức xác thực sử dụng theo quy tắc channel binding; nó không phải bí mật có thể tùy tiện dùng như khóa mã hóa hoặc khóa HMAC cho recovery token. [RFC 9266, mục 2 và 4](https://www.rfc-editor.org/rfc/rfc9266.html#section-2)
+RFC 9266 defines the `tls-exporter` channel binding type, compatible with TLS 1.3. This data is derived from the TLS connection for use by authentication protocols per channel-binding rules; it is not a secret to be arbitrarily used as an encryption or HMAC key for recovery tokens. [RFC 9266, Sections 2 and 4](https://www.rfc-editor.org/rfc/rfc9266.html#section-2)
 
-Với luồng email phổ thông, lần yêu cầu gửi email và lần bấm liên kết thường diễn ra trên hai kết nối TLS khác nhau. Gắn token cứng vào kết nối đầu tiên sẽ không tự phù hợp với nhu cầu người dùng mở liên kết sau đó. JavaScript trên trang web thông thường cũng không có một API chuẩn phổ dụng để ứng dụng tự lấy TLS exporter của kết nối HTTPS rồi hoàn thành một giao thức channel binding tùy ý.
+In typical email flows, the email-request step and the link-click step occur over two different TLS connections. Hard-binding a token to the first connection does not naturally fit the user's need to open the link later. Standard web JavaScript also lacks a universal standard API for applications to extract the HTTPS connection's TLS exporter and complete a custom channel-binding protocol.
 
-Vì vậy, không thể triển khai channel binding thật bằng những cách sau:
+Therefore, real channel binding cannot be implemented by:
 
-- Thêm `channel = HTTPS` vào JWT rồi chỉ kiểm tra chữ ký.
-- Băm địa chỉ IP hoặc User-Agent và gọi kết quả là TLS binding.
-- Tin một header `X-TLS-Channel` từ request công khai mà không xác thực nguồn và ý nghĩa của nó.
-- Coi kết nối TLS từ reverse proxy tới backend là kết nối bảo mật trực tiếp của người dùng cuối.
+- Adding `channel = HTTPS` to a JWT and checking only the signature.
+- Hashing an IP address or User-Agent and calling the result TLS binding.
+- Trusting an `X-TLS-Channel` header from a public request without authenticating its origin and semantics.
+- Treating a TLS connection from a reverse proxy to the backend as the end user's direct secure connection.
 
-Nếu TLS kết thúc tại gateway, backend nhìn thấy một ranh giới khác. Một thiết kế dựa vào bằng chứng từ tầng TLS cần xác định nơi xác minh bằng chứng, cách truyền kết quả đáng tin tới backend và cách ngăn client giả mạo metadata. Chỉ chuyển tiếp một chuỗi header không tạo ra sự liên hệ mật mã từ đầu đến cuối.
+If TLS terminates at a gateway, the backend sees a different boundary. A design relying on TLS-layer evidence must define where evidence is verified, how trusted results reach the backend, and how clients are prevented from spoofing metadata. Merely forwarding a header string does not create an end-to-end cryptographic link.
 
-### Certificate binding và proof of possession
+### Certificate binding and proof of possession
 
-Có những cơ chế ràng buộc token với bên trình token nhưng không phải với một kết nối email khôi phục:
+There are mechanisms that bind a token to the presenter rather than to a recovery email connection:
 
-| Cơ chế | Ràng buộc chính | Điều không nên suy ra |
+| Mechanism | Primary binding | What should not be inferred |
 | --- | --- | --- |
-| OAuth mutual-TLS certificate-bound token | Chứng thư và quyền sở hữu khóa riêng tương ứng | Token bắt buộc chỉ dùng được trên đúng một kết nối TLS ban đầu |
-| OAuth DPoP | Khóa proof of possession và bằng chứng ở tầng ứng dụng | Người dùng đã kiểm soát một email, số điện thoại hoặc đã qua quy trình định danh |
-| Token khôi phục gắn với email | Binding và đích nhận mà hệ thống đã chọn để gửi challenge | Người trình token bắt buộc đang dùng thiết bị đã nhận email |
+| OAuth mutual-TLS certificate-bound token | Certificate and possession of corresponding private key | Token is restricted strictly to the exact initial TLS connection |
+| OAuth DPoP | Proof-of-possession key and application-layer proof | User controls an email, phone number, or passed an identity workflow |
+| Email-bound recovery token | Binding and destination selected by the system to send the challenge | Token presenter is necessarily using the device that received the email |
 
-RFC 8705 mô tả OAuth token gắn với chứng thư, trong đó bên sử dụng phải chứng minh quyền sở hữu khóa riêng tương ứng qua mutual TLS. RFC 9449 mô tả DPoP ở tầng ứng dụng. Đây là những hợp đồng giao thức cần triển khai đầy đủ, không phải đặc tính xuất hiện khi thêm một trường `binding` vào recovery token. [RFC 8705](https://www.rfc-editor.org/rfc/rfc8705.html#section-3), [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html#section-3)
+RFC 8705 describes certificate-bound OAuth tokens, where the caller must prove possession of the corresponding private key via mutual TLS. RFC 9449 describes application-layer DPoP. These are protocol contracts requiring complete implementation, not properties achieved by adding a `binding` field to a recovery token. [RFC 8705](https://www.rfc-editor.org/rfc/rfc8705.html#section-3), [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html#section-3)
 
-Khi người dùng đang khôi phục vì mất thiết bị hoặc khóa, bắt buộc xuất trình chính khóa đã mất có thể làm đường khôi phục không sử dụng được. Sản phẩm cần tách quy trình chứng minh bằng chứng thay thế khỏi quy trình thu hồi khóa cũ và đăng ký khóa mới; không bỏ qua yêu cầu xác minh danh tính chỉ để vượt lỗi binding.
+When a user is recovering because they lost a device or key, forcing presentation of that exact lost key can render the recovery path unusable. Products should separate proving alternative evidence from revoking old keys and enrolling new ones; do not waive identity verification requirements just to bypass a binding failure.
 
-## 10. Phối hợp nhiều kênh và mục đích khôi phục
+## 10. Coordinating multiple channels and recovery purposes
 
-Giả sử chính sách yêu cầu hai bằng chứng cho việc đặt lại MFA: một bằng chứng từ kênh khôi phục đã xác lập và một bằng chứng độc lập khác. Hệ thống phải ghi rõ loại bằng chứng nào đã được hoàn tất, thay vì chỉ cộng số lượng challenge thành công.
+Suppose policy requires two proofs for an MFA reset: one proof from an established recovery channel and another independent proof. The system must explicitly record which evidence types were completed, rather than merely summing successful challenge counts.
 
-Hai token khác nhau gửi đến cùng một hộp thư không tạo thành hai kênh độc lập. Email và SMS cùng phụ thuộc vào một thiết bị đang bị chiếm quyền cũng có thể có rủi ro chung. Sự độc lập cần được đánh giá theo nguồn kiểm soát và mô hình đe dọa, không chỉ theo tên nhãn `EMAIL` hoặc `SMS`.
+Two different tokens sent to the same mailbox do not constitute two independent channels. Email and SMS tied to the same compromised device can also share a common risk. Independence must be evaluated by control boundaries and threat models, not merely by `EMAIL` or `SMS` labels.
 
-Tương tự, xác minh đích email mới không cho phép tự động đặt lại mật khẩu của một tài khoản chỉ vì người dùng khai rằng tài khoản đó thuộc về mình. Một bằng chứng chỉ có giá trị khi được liên kết với đúng flow và vai trò nghiệp vụ mà nó được cấp.
+Similarly, verifying a new email destination does not automatically authorize resetting an account's password just because the user claims that account belongs to them. A piece of evidence is only valid when linked to the exact flow and business role for which it was issued.
 
-Có thể hình dung ba mục đích khác nhau:
+Three distinct purposes can be pictured:
 
 ```text
-VERIFY_NEW_RECOVERY_EMAIL -> chứng minh nhận tại email mới
-PASSWORD_RESET           -> hoàn tất một bước đặt lại mật khẩu
-MFA_RECOVERY             -> cung cấp bằng chứng cho quy trình khôi phục MFA
+VERIFY_NEW_RECOVERY_EMAIL -> prove delivery at new email
+PASSWORD_RESET            -> complete a password reset step
+MFA_RECOVERY              -> provide evidence for an MFA recovery workflow
 ```
 
-Việc chuyển từ bằng chứng này sang quyền thực hiện hành động khác phải qua đánh giá chính sách phía máy chủ. Nếu có bước trao đổi token, token mới cần phản ánh đúng phạm vi được phép, mục đích, thời hạn và những ràng buộc vẫn phải giữ.
+Transitioning from one proof to permission for another action must go through server-side policy evaluation. If a token exchange step exists, the new token must reflect the exact permitted scope, purpose, lifetime, and bindings that must remain enforced.
 
-Với passkey, một token được gửi qua email không tự chứng minh quyền sở hữu khóa riêng của passkey cũ. Nó có thể là một thành phần trong luồng khôi phục đã được thiết kế, nhưng quyết định thu hồi authenticator cũ hoặc đăng ký authenticator mới vẫn cần được kiểm soát riêng.
+For passkeys, a token sent via email does not prove possession of the old passkey's private key. It can be one component in a designed recovery flow, yet decisions to revoke old authenticators or enroll new authenticators still need separate control.
 
-## 11. Một diễn tiến cụ thể
+## 11. A concrete progression
 
-Tài khoản A có binding email B với phiên bản 4. Hệ thống cấp challenge C1 cho flow F1, mục đích `PASSWORD_RESET`, gắn với B phiên bản 4.
+Account A has email binding B at version 4. The system issues challenge C1 for flow F1, purpose `PASSWORD_RESET`, bound to B version 4.
 
-| Hành động sau đó | Quyết định của thiết kế minh họa |
+| Subsequent action | Illustrative design decision |
 | --- | --- |
-| Người dùng nhập đúng bí mật của C1 tại bước đặt lại mật khẩu của F1, binding B vẫn hợp lệ | Tiêu thụ C1 và ghi bằng chứng email cho F1; chỉ tiếp tục trong quyền chính sách cho phép |
-| Client gửi C1 cùng `channel = SMS` | Không coi là bằng chứng SMS; dùng binding lưu tại máy chủ và xử lý sai ngữ cảnh theo hợp đồng endpoint |
-| Client gửi C1 cho flow F2 | Từ chối do không khớp flow; không tự chuyển challenge sang F2 |
-| C1 được gửi tới endpoint khôi phục MFA | Từ chối do mục đích không phù hợp |
-| Binding B đã bị thu hồi hoặc chuyển sang phiên bản 5 | Từ chối C1 dù bí mật và hạn dùng vẫn đúng |
-| C1 đã được dùng thành công một lần | Từ chối lần dùng tiếp theo; không tạo thêm grant |
-| Người dùng mở C1 trên trình duyệt khác, chính sách không yêu cầu browser binding | Không từ chối chỉ vì đổi trình duyệt; vẫn kiểm tra đủ điều kiện còn lại |
-| Kẻ tấn công lấy được C1 trước khi dùng và trình đúng ngữ cảnh | Ràng buộc với email đơn thuần chưa phân biệt được với người dùng hợp lệ |
+| User enters valid C1 secret at password reset step of F1; binding B still valid | Consume C1 and record email proof for F1; proceed only within policy-permitted rights |
+| Client sends C1 with `channel = SMS` | Do not treat as SMS proof; use server-stored binding and handle context mismatch per endpoint contract |
+| Client sends C1 for flow F2 | Reject due to flow mismatch; do not reassign challenge to F2 |
+| C1 is sent to MFA recovery endpoint | Reject due to unsuitable purpose |
+| Binding B was revoked or moved to version 5 | Reject C1 even if secret and expiry remain valid |
+| C1 was already used successfully once | Reject subsequent uses; do not issue another grant |
+| User opens C1 in another browser; policy does not require browser binding | Do not reject solely for browser change; still verify all remaining conditions |
+| Attacker intercepts C1 before use and presents it in valid context | Email binding alone does not distinguish attacker from legitimate user |
 
-Tình huống cuối cho thấy cần mô tả đúng mức bảo đảm: token được gửi tới kênh nào và gắn với kênh đó là một điều kiện quan trọng, nhưng việc sở hữu token vẫn có thể là bằng chứng dạng bearer nếu không có cơ chế bổ sung.
+The last scenario highlights the need to accurately state assurance levels: which channel a token was delivered to and bound to is an important condition, yet possessing the token can still amount to bearer proof without supplementary mechanisms.
 
-## 12. Vận hành mà không làm rò rỉ token hoặc đích nhận
+## 12. Operating without leaking tokens or destinations
 
-Log nội bộ có thể ghi `challenge_id`, `recovery_flow_id`, loại kênh, ID binding, phiên bản và mã nguyên nhân như `BINDING_VERSION_MISMATCH`. Không ghi bí mật token, OTP, liên kết khôi phục nguyên vẹn hoặc địa chỉ nhận đầy đủ khi không cần thiết.
+Internal logs can record `challenge_id`, `recovery_flow_id`, channel kind, binding ID, version, and reason codes like `BINDING_VERSION_MISMATCH`. Do not log token secrets, OTPs, intact recovery links, or full destination addresses when unnecessary.
 
-Các ID nội bộ vẫn có khả năng liên kết hoạt động của người dùng, nên quyền truy cập log và thời hạn giữ dữ liệu cần được kiểm soát. Thông báo lỗi công khai không nên giúp người lạ phân biệt chính xác tài khoản có tồn tại, đang có kênh nào hoặc vừa thay số điện thoại lúc nào.
+Internal IDs can still correlate user activity, so log access permissions and retention windows must be controlled. Public error messages should not let outsiders accurately distinguish whether an account exists, which channels it has, or when a phone number was just changed.
 
-Đối với liên kết email, máy chủ tạo URL từ cấu hình origin đáng tin cậy; không lấy tùy ý `Host` hoặc một `redirect_uri` của client làm nơi gửi token. Trang xử lý token cần hạn chế rò rỉ URL qua log, tài nguyên bên thứ ba và thông tin referrer. Một lần tải trang bằng GET, kể cả từ công cụ xem trước email, không nên tự thực hiện thao tác nhạy cảm như đặt lại mật khẩu hoặc đăng ký authenticator.
+For email links, the server constructs URLs from trusted origin configuration; do not arbitrarily take `Host` or a client `redirect_uri` as where to send tokens. Token-handling pages should minimize URL leakage via logs, third-party resources, and referrer headers. A GET page load—including from an email previewer—should not automatically execute sensitive operations like resetting a password or enrolling an authenticator.
 
-Những số liệu hữu ích cho việc quan sát gồm số lần sai phiên bản binding, token bị dùng sai mục đích, tần suất chuyển kênh, gửi lại quá mức và số challenge bị thu hồi khi cập nhật kênh. Không diễn giải mọi sai lệch là tấn công: email chậm, người dùng bấm thông báo cũ và thay đổi thiết bị cũng có thể tạo ra các dấu hiệu này.
+Useful observability metrics include binding version mismatch rates, wrong-purpose token usage, channel-switch frequency, excessive resends, and challenges revoked upon channel updates. Do not interpret every anomaly as an attack: delayed emails, users clicking old notifications, and device changes can also produce these signals.
 
-Một ràng buộc kênh có giá trị khi nó được máy chủ thiết lập từ nguồn đáng tin, được giữ nguyên ý nghĩa trong suốt flow và được kiểm tra tại thời điểm cấp quyền thực tế. Mọi bước đổi kênh, đổi đích nhận hoặc trao đổi token đều phải duy trì mối liên hệ giữa **tài khoản, yêu cầu khôi phục, mục đích và bằng chứng của đúng kênh**.
+A channel binding is valuable when established by the server from a trusted source, preserved in meaning throughout the flow, and checked at the actual authorization moment. Every channel switch, destination change, or token exchange must preserve the link between **account, recovery request, purpose, and proof of the exact channel**.

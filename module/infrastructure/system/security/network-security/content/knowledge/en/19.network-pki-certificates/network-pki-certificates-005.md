@@ -1,340 +1,340 @@
-# Certificate pinning và giới hạn áp dụng trong PKI mạng
+# Certificate Pinning and Its Limits in Network PKI
 
-Một ứng dụng ngân hàng trên điện thoại kết nối tới `api.example.test` qua HTTPS. Thư viện TLS của hệ điều hành kiểm tra chứng chỉ máy chủ, tên miền và chuỗi tin cậy tới một CA đáng tin. Nhưng nếu một CA trong kho tin cậy cấp nhầm chứng chỉ hợp lệ cho tên miền đó, hoặc thiết bị bị cấu hình thêm một CA kiểm soát bởi bên khác, ứng dụng có thể gặp một endpoint có chứng chỉ **vượt qua kiểm tra PKI mặc định** dù không phải máy chủ dự định. Có nên yêu cầu chứng chỉ phải khớp thêm một khóa công khai mà ứng dụng đã biết?
+A mobile banking app connects to `api.example.test` over HTTPS. The OS TLS library checks the server certificate, domain name, and trust chain up to a trusted CA. However, if a CA in the trust store mistakenly issues a valid certificate for that domain, or if the device gets configured with an extra CA controlled by another party, the app may encounter an endpoint presenting a certificate that **passes default PKI checks** despite not being the intended server. Should the app require the certificate to also match a public key the app already knows?
 
-Đó là ý tưởng của **certificate pinning**: client bổ sung một ràng buộc về chứng chỉ hoặc khóa công khai được chấp nhận cho một hostname/dịch vụ, bên cạnh quy trình xác thực TLS thông thường. Kỹ thuật này có thể thu hẹp phạm vi tin cậy trong một số threat model, nhưng tạo **rủi ro vận hành đáng kể**: thay chứng chỉ, đổi khóa, thay CA hoặc chuyển CDN có thể khiến ứng dụng không còn kết nối được nếu pin không được cập nhật đúng lúc.
+That is the idea behind **certificate pinning**: the client adds a constraint on the accepted certificates or public keys for a hostname/service alongside normal TLS validation. This technique can narrow the trust scope under certain threat models, yet creates **significant operational risk**: replacing certificates, rotating keys, switching CAs, or migrating CDNs can break app connectivity if pins are not updated in time.
 
-Bài thuộc chương **PKI và chứng thư cho mạng** của module **SECURITY_NETWORK_SECURITY**, gắn với kiến trúc TLS, firewall, VPN, xác thực kết nối, DNS, Wi-Fi, IDS/IPS và các dịch vụ cloud. Trọng tâm là trả lời **pin cái gì, vì sao, ở đâu, kiểm chứng thế nào và khi nào không nên dùng**, thay vì chỉ đưa ra một đoạn mã so sánh hash.
+This lesson belongs to the **PKI and Certificates for Networks** chapter of **SECURITY_NETWORK_SECURITY**, tying into TLS architecture, firewalls, VPNs, connection authentication, DNS, Wi-Fi, IDS/IPS, and cloud services. It focuses on answering **what to pin, why, where, how to verify, and when not to use it**, rather than merely offering a hash-comparison snippet.
 
-> **Nguyên tắc quan trọng:** pinning là điều kiện **bổ sung** cho xác minh chứng chỉ và hostname, **không thay thế** việc xác minh CA, thời hạn, mục đích sử dụng khóa hoặc quyền truy cập ứng dụng. Pinning triển khai sai có thể vừa giảm an ninh vừa làm gián đoạn dịch vụ.
+> **Key principle:** pinning is a **supplement** to certificate and hostname verification, **not a replacement** for checking the CA, validity period, key usage, or application access controls. Poorly implemented pinning can both weaken security and cause service outages.
 
-## 1. Kiến thức nền: TLS tin cậy chứng chỉ theo cách nào?
+## 1. Background: How Does TLS Trust a Certificate?
 
-Khi client kết nối HTTPS, xác minh server thông thường cần trả lời:
+When a client connects over HTTPS, standard server validation typically checks:
 
-1. Chứng chỉ được cung cấp có thể xây dựng **đường dẫn chứng thực** tới một trust anchor được client cho phép không?
-2. Các chữ ký, giới hạn CA, key usage, extended key usage, thuật toán và thời hạn chứng chỉ có hợp lệ theo chính sách không?
-3. Tên máy chủ mà client định kết nối có khớp **Subject Alternative Name (SAN)** theo quy tắc nhận diện tên thích hợp không?
-4. Những chính sách bổ sung về revocation, Certificate Transparency (CT), doanh nghiệp hoặc ứng dụng có được áp dụng đúng không?
-5. Server có chứng minh sở hữu private key liên quan trong **TLS handshake**, và các thông điệp bắt tay có được bảo vệ toàn vẹn không?
+1. Can the presented certificate build a **certification path** to a client-permitted trust anchor?
+2. Are signatures, CA constraints, key usage, extended key usage, algorithms, and certificate validity dates compliant with policy?
+3. Does the target hostname match a **Subject Alternative Name (SAN)** under proper name-matching rules?
+4. Are additional policies for revocation, Certificate Transparency (CT), enterprise, or application rules properly enforced?
+5. Did the server prove possession of the corresponding private key during the **TLS handshake**, with handshake integrity protected?
 
-Các bước được thư viện TLS, hệ điều hành hoặc trình duyệt thực hiện theo nền tảng và cấu hình. Một certificate có thể **được ký bởi CA hợp lệ nhưng không khớp hostname**, hoặc khớp hostname nhưng **hết hạn**. Cả hai đều có thể bị từ chối dù public key của certificate trùng với giá trị đã pin.
+These steps are performed by the TLS library, OS, or browser per platform and configuration. A certificate can be **signed by a valid CA yet mismatch the hostname**, or match the hostname yet **be expired**. Either case may still be rejected even if the certificate's public key matches a pinned value.
 
-### 1.1. Các thực thể cần phân biệt
+### 1.1. Entities to Distinguish
 
-| Thành phần | Vai trò | Lưu ý khi pin |
+| Component | Role | Caution When Pinning |
 |---|---|---|
-| **Root CA / trust anchor** | Điểm neo tin cậy do client/trust store chọn | Pin một root CA công khai quá phổ biến có thể mở phạm vi tin cậy rất rộng |
-| **Intermediate CA** | CA trung gian ký chứng chỉ cấp dưới | Có thể bị thay khi CA chuyển nhà cung cấp hoặc thay cấu trúc chain |
-| **Leaf/server certificate** | Chứng chỉ chứa public key và SAN của server | Đổi leaf cert hoặc đổi key có thể làm pin hỏng |
-| **SubjectPublicKeyInfo (SPKI)** | Cấu trúc chuẩn mô tả public key và thuật toán/parameters | Thường dùng để tạo fingerprint cho public-key pinning |
-| **Private key** | Bí mật tương ứng public key của server | Không đưa vào ứng dụng, repo, logs hoặc pin configuration |
-| **Hostname/SNI** | Tên mà client muốn kết nối và có thể gửi trong handshake | Phải ràng buộc pin với hostname/phạm vi đích chính xác |
-| **Trust store** | Các CA được client/phần mềm chấp nhận | Pin không tự biến trust store đã bị can thiệp thành an toàn trong mọi tình huống |
-| **TLS endpoint** | Máy chủ/proxy thực sự kết thúc phiên TLS | Khi CDN/WAF terminate TLS, pin phải khớp **điểm TLS client gặp**, không phải khóa origin phía sau |
+| **Root CA / trust anchor** | Trust anchor selected by client/trust store | Pinning a ubiquitous public root CA may leave trust scope very broad |
+| **Intermediate CA** | Intermediate CA signing subordinate certs | Can change when a CA switches providers or alters chain structure |
+| **Leaf/server certificate** | Certificate holding the server's public key and SAN | Rotating leaf cert or key can break the pin |
+| **SubjectPublicKeyInfo (SPKI)** | Standard structure describing the public key and algorithm/parameters | Commonly hashed for public-key pinning |
+| **Private key** | Secret corresponding to the server's public key | Never put in apps, repos, logs, or pin configurations |
+| **Hostname/SNI** | Name the client wants to reach and may send in handshake | Must bind pins strictly to the intended hostname/scope |
+| **Trust store** | CAs accepted by the client/software | Pinning does not automatically make a tampered trust store safe in all scenarios |
+| **TLS endpoint** | Server/proxy actually terminating the TLS session | When a CDN/WAF terminates TLS, pins must match the **TLS edge the client meets**, not the origin key behind it |
 
-**SPKI không phải private key**, cũng không phải toàn bộ nội dung của file certificate. Hash SPKI có thể được sử dụng công khai vì nó được dẫn xuất từ **public key**.
+**SPKI is not a private key**, nor the entire certificate file. SPKI hashes can be treated as public data since they derive from the **public key**.
 
-### 1.2. Trust store và pinning giải quyết hai câu hỏi khác nhau
+### 1.2. Trust Stores and Pinning Answer Two Different Questions
 
-- **Xác minh PKI mặc định:** chứng chỉ này có hợp lệ với hostname theo những trust anchor và chính sách của client không?
-- **Pinning:** trong các chứng chỉ/khóa đã vượt qua hoặc được xử lý theo chính sách xác minh, endpoint có chứa **đối tượng được ứng dụng chấp thuận trước** không?
+- **Default PKI verification:** is this certificate valid for the hostname under the client's trust anchors and policies?
+- **Pinning:** among certificates/keys passing or evaluated under validation policy, does the endpoint present **an artifact pre-approved by the application**?
 
-Một mô hình an toàn thông thường là:
+A sound general model is:
 
 ~~~text
-Kết nối TLS đến hostname đích
+TLS connection to target hostname
     |
     v
-Kiểm tra chain/CA + SAN hostname + validity + policy
+Verify chain/CA + SAN hostname + validity + policy
     |
-    +-- FAIL ------------------------> Từ chối
+    +-- FAIL ------------------------> Reject
     |
     +-- PASS
            |
            v
-       Kiểm tra pin trong phạm vi hostname đã định
+       Check pin within defined hostname scope
            |
-           +-- NO MATCH ------------> Từ chối
+           +-- NO MATCH ------------> Reject
            |
-           +-- MATCH ----------------> Tiếp tục handshake/kết nối
-                                        và xác thực ứng dụng
+           +-- MATCH ----------------> Continue handshake/connection
+                                        and app authentication
 ~~~
 
-Chi tiết thứ tự callback và khả năng đánh giá chain tùy TLS library, nhưng **kết quả cần đồng thời thỏa cả xác minh peer bình thường và yêu cầu pin**. Không “sửa” lỗi pin bằng cách bật `trustAllCertificates` hoặc bỏ kiểm tra hostname.
+Callback ordering and chain-evaluation details depend on the TLS library, yet **the outcome must satisfy both normal peer validation and pin matching**. Never “fix” pin errors by enabling `trustAllCertificates` or skipping hostname verification.
 
-## 2. Pinning là gì, không phải là gì?
+## 2. What Pinning Is—and Is Not
 
-**Certificate pinning** là thuật ngữ thường dùng chung cho cơ chế ràng buộc client với một hoặc nhiều certificate/public keys được chấp nhận. Nên ghi rõ **kiểu pin** để tránh hiểu nhầm.
+**Certificate pinning** is an umbrella term for binding a client to one or more accepted certificates/public keys. Always state the **pin type** explicitly to avoid confusion.
 
-| Khái niệm | Ý nghĩa | Có phải pinning? |
+| Concept | Meaning | Is It Pinning? |
 |---|---|---|
-| **Trust anchor mặc định** | Tin cậy những CA do nền tảng cung cấp | Không; đó là kiểm tra PKI cơ bản |
-| **Custom trust store/private CA** | Chỉ hoặc thêm CA được tổ chức chọn | Có thể thu hẹp tin cậy, nhưng khác với pin một public key cụ thể |
-| **Certificate fingerprint pin** | So khớp hash của toàn bộ chứng chỉ DER | Có; nhạy với thay đổi nội dung chứng chỉ |
-| **SPKI/public-key pin** | So khớp hash của public-key structure trong certificate | Có; thường chịu được cấp lại cert với cùng key |
-| **Intermediate CA public-key pin** | Chấp nhận chain có intermediate mang public key phù hợp | Có; phạm vi rộng hơn leaf key pin |
-| **TOFU (Trust On First Use)** | Tin khóa thấy ở lần kết nối đầu tiên rồi nhớ để so sau | Cơ chế ghi nhớ khóa, không giống pin cấu hình trước |
-| **mTLS** | Hai bên dùng chứng chỉ để xác thực lẫn nhau | Không tự động là server certificate pinning |
-| **HSTS** | Yêu cầu trình duyệt sử dụng HTTPS đối với hostname theo chính sách | Không pin certificate/public key |
-| **Certificate Transparency** | Cơ chế log và giám sát cấp phát chứng chỉ công khai | Không tự buộc server phải dùng một key cụ thể |
+| **Default trust anchors** | Trusting platform-supplied CAs | No; that is baseline PKI validation |
+| **Custom trust store/private CA** | Trusting only or additionally org-selected CAs | Can narrow trust, but differs from pinning a specific public key |
+| **Certificate fingerprint pin** | Matching hash of the entire DER certificate | Yes; sensitive to any change in certificate bytes |
+| **SPKI/public-key pin** | Matching hash of the public-key structure in the cert | Yes; typically survives cert reissuance with the same key |
+| **Intermediate CA public-key pin** | Accepting chains whose intermediate carries a matching public key | Yes; broader scope than leaf key pinning |
+| **TOFU (Trust On First Use)** | Trusting the key seen on first connection and remembering it | Key-remembering scheme, distinct from pre-configured pins |
+| **mTLS** | Mutual certificate authentication by both peers | Not automatically server certificate pinning |
+| **HSTS** | Directs browsers to use HTTPS for a hostname per policy | Does not pin certificates or public keys |
+| **Certificate Transparency** | Public issuance logging and monitoring ecosystem | Does not force a server to use one specific key |
 
-Certificate pinning cũng **không phải mã hóa bổ sung** cho payload. TLS vẫn sử dụng thuật toán thỏa thuận khóa và AEAD như bình thường; pinning thay đổi **điều kiện client chấp nhận danh tính server**.
+Certificate pinning also **adds no extra payload encryption**. TLS still runs standard key agreement and AEAD ciphers; pinning changes **the conditions under which the client accepts the server's identity**.
 
-### 2.1. Đừng nhầm pinning với HPKP
+### 2.1. Do Not Confuse Pinning with HPKP
 
-**HTTP Public Key Pinning (HPKP)** là cơ chế lịch sử cho phép website đưa chính sách pin qua HTTP header để trình duyệt ghi nhớ. Nó đã bị **ngừng hỗ trợ ở các trình duyệt lớn** do rủi ro khóa nhầm người dùng khỏi website, lạm dụng và vận hành khó khăn.
+**HTTP Public Key Pinning (HPKP)** was a historical mechanism allowing websites to push pin policies via HTTP headers for browsers to remember. It was **deprecated and removed by major browsers** due to self-lockout risks, abuse potential, and operational fragility.
 
-Vì vậy:
+Therefore:
 
-- **Không khuyến nghị triển khai HPKP header** cho website public hiện đại.
-- Ứng dụng native **có thể thực thi application-managed pinning** bằng API/thư viện phù hợp; điều này khác hẳn việc trông chờ browser tự học HPKP.
-- HSTS và CT có thể góp phần tăng độ tin cậy HTTPS, nhưng **không phải một cách “thay thế tương đương” mọi chức năng của app pinning**.
-- Không suy rằng mọi trình duyệt đều hỗ trợ một cơ chế “pin server cert” cho website public chỉ vì ứng dụng mobile có thư viện pinning.
+- **Do not deploy HPKP headers** on modern public websites.
+- Native apps **can implement application-managed pinning** using proper APIs/libraries; this differs entirely from expecting browsers to learn HPKP.
+- HSTS and CT strengthen HTTPS reliability, yet **are not a “drop-in replacement” for every function of app pinning**.
+- Never assume browsers support a “pin server cert” feature for public sites just because mobile apps have pinning libraries.
 
-## 3. Pin cái gì? So sánh certificate pin và SPKI pin
+## 3. What to Pin? Comparing Certificate Pins and SPKI Pins
 
-### 3.1. Pin toàn bộ leaf certificate
+### 3.1. Pinning the Entire Leaf Certificate
 
-Giả sử certificate leaf A được cấp cho `api.example.test`. Client giữ SHA-256 fingerprint của **toàn bộ DER certificate A**. Khi server đổi sang certificate B dù vẫn dùng **cùng public/private key**, các phần như serial number, validity, issuer và chữ ký có thể thay đổi; hash toàn certificate thường đổi.
+Suppose leaf certificate A is issued for `api.example.test`. The client stores the SHA-256 fingerprint of the **entire DER-encoded certificate A**. When the server moves to certificate B—even with the **exact same public/private key**—fields such as serial number, validity, issuer, and signature change, changing the whole-certificate hash.
 
-**Ưu điểm:** ràng buộc rất cụ thể với certificate đã được phê duyệt.
+**Advantage:** tightly bound to a specific approved certificate.
 
-**Nhược điểm lớn:** certificate renewal, reissuance hoặc CA migration dễ gây ngắt dịch vụ. Không phù hợp nếu quy trình phát hành ứng dụng cập nhật chậm mà certificate lại được tự gia hạn thường xuyên.
+**Major drawback:** certificate renewal, reissuance, or CA migration easily triggers outages. Unsuitable when app release cycles are slower than automated certificate renewals.
 
-### 3.2. Pin SubjectPublicKeyInfo (SPKI)
+### 3.2. Pinning SubjectPublicKeyInfo (SPKI)
 
-Client lưu:
+The client stores:
 
 \[
 \operatorname{pin}=\operatorname{Base64}\bigl(\operatorname{SHA256}(\operatorname{DER}(\operatorname{SPKI}))\bigr).
 \]
 
-Trong đó:
+Where:
 
-- **SPKI** gồm public key và thông tin thuật toán/parameters theo cấu trúc ASN.1.
-- **DER** là dạng mã hóa nhị phân chuẩn, không phải văn bản PEM có dòng `BEGIN PUBLIC KEY`.
-- **SHA-256** tạo fingerprint 32 byte.
-- **Base64** là cách biểu diễn fingerprint để lưu trong cấu hình; bản thân Base64 **không phải hàm băm hoặc mã hóa bảo mật**.
+- **SPKI** contains the public key and algorithm/parameters in ASN.1 structure.
+- **DER** is canonical binary encoding, not PEM text with `BEGIN PUBLIC KEY` headers.
+- **SHA-256** yields a 32-byte digest.
+- **Base64** encodes the digest for configuration; Base64 itself **is neither a hash nor security encryption**.
 
-Nếu server **cấp lại certificate bằng đúng cùng key pair**, SPKI fingerprint có thể giữ nguyên, dù issuer/serial/validity khác. Nếu **đổi sang key pair mới**, fingerprint thay đổi và cần chuẩn bị pin mới.
+If the server **reissues a certificate using the same key pair**, the SPKI fingerprint stays the same even if issuer/serial/validity change. If **rotated to a new key pair**, the fingerprint changes and a new pin is required.
 
-**Đánh đổi:** giữ key pair lâu để tránh thay pin có thể làm tăng rủi ro từ việc duy trì private key dài hạn. Không biến pinning thành lý do trì hoãn khóa xoay vòng vô thời hạn.
+**Trade-off:** keeping a key pair longer just to preserve pins increases exposure from long-lived private keys. Never let pinning become an excuse to postpone key rotation indefinitely.
 
-### 3.3. Pin intermediate CA hoặc root CA
+### 3.3. Pinning an Intermediate CA or Root CA
 
-Một số sản phẩm cho phép pin public key của **bất kỳ chứng chỉ phù hợp trong validated chain**, không nhất thiết leaf. Điều này thay đổi phạm vi:
+Some stacks allow pinning the public key of **any matching certificate in the validated chain**, not only the leaf. This alters the scope:
 
-- **Leaf SPKI pin:** rất hẹp, kiểm soát chặt key của endpoint, nhưng rotation khó.
-- **Intermediate SPKI pin:** có thể cho phép nhiều leaf certificates từ cùng intermediate; dễ đổi leaf key hơn, nhưng **tăng số chứng chỉ có thể đạt pin** và phụ thuộc CA.
-- **Root CA SPKI pin:** thường quá rộng cho mục tiêu ràng buộc một API cụ thể; nhiều site không liên quan cũng có thể xây chain tới root đó, nên mức bảo vệ bổ sung có thể thấp.
+- **Leaf SPKI pin:** very narrow, tightly controls the endpoint key, hardest to rotate.
+- **Intermediate SPKI pin:** allows any leaf from that intermediate; eases leaf key rotation, yet **increases the set of qualifying certificates** and creates CA dependency.
+- **Root CA SPKI pin:** usually too broad for binding a single API; many unrelated sites may chain to that root, offering limited extra protection.
 
-Không pin một CA chỉ vì “dễ quản lý hơn” mà bỏ qua threat model. Nếu bạn muốn chống rủi ro **một CA hợp lệ nhưng cấp sai leaf**, pin CA đó có thể **không đủ thu hẹp phạm vi** như pin một leaf key chuyên dụng.
+Never pin a CA solely because it is “easier to manage” without reviewing the threat model. If you are defending against **a trusted CA misissuing a leaf**, pinning that CA may **fail to narrow scope** compared to a dedicated leaf key pin.
 
-### 3.4. So sánh bằng tình huống rotation
+### 3.4. Comparison Across Rotation Scenarios
 
-| Thay đổi ở server | Pin toàn certificate leaf | Pin leaf SPKI | Pin intermediate SPKI |
+| Server Change | Whole Leaf Cert Pin | Leaf SPKI Pin | Intermediate SPKI Pin |
 |---|---|---|---|
-| Gia hạn cert, **giữ nguyên key** | Thường cần đổi pin | Thường không đổi | Không đổi nếu chain vẫn dùng intermediate được pin |
-| Gia hạn cert và **đổi key** | Cần đổi pin | Cần đổi pin | Có thể tiếp tục nếu intermediate vẫn thuộc tập pin |
-| Đổi intermediate CA | Có thể cần đổi pin do cert đổi | Có thể tiếp tục nếu leaf key giữ nguyên | Có thể hỏng pin |
-| Đổi CDN/TLS endpoint với key khác | Thường hỏng | Hỏng nếu key chưa được pin | Tùy chain thực tế |
-| Key bị đánh cắp | Pin không bảo vệ trước kẻ có key đó | Pin không bảo vệ trước kẻ có key đó | Phụ thuộc loại tấn công, thường không loại bỏ rủi ro |
+| Renew cert, **same key** | Usually breaks pin | Usually unchanged | Unchanged if chain keeps pinned intermediate |
+| Renew cert and **rotate key** | Must update pin | Must update pin | Survives if intermediate stays in pin set |
+| Change intermediate CA | Likely breaks pin | Survives if leaf key unchanged | Likely breaks pin |
+| Switch CDN/TLS endpoint with different key | Usually breaks | Breaks unless new key already pinned | Depends on resulting chain |
+| Key stolen | Pin offers no defense against holder of that key | Pin offers no defense against holder of that key | Depends on attack; usually does not remove risk |
 
-Các ô trong bảng giả định **kiểm tra PKI/hostname vẫn thành công**. Khi cert hết hạn, bị thu hồi hoặc hostname không khớp, kết nối cần bị từ chối theo chính sách dù pin trùng.
+This table assumes **PKI/hostname checks still succeed**. If a cert expires, is revoked, or mismatches the hostname, the connection must be rejected per policy even if the pin matches.
 
-## 4. Mô hình threat: pinning chống được ai?
+## 4. Threat Model: Who Does Pinning Defend Against?
 
-Một quyết định dùng pinning cần mô tả rõ: **đối thủ là ai, họ kiểm soát phần nào, client chạy ở đâu, certificate được cấp thế nào và fail mode chấp nhận được là gì**.
+Any pinning decision must define: **who the adversary is, what they control, where clients run, how certificates are issued, and what failure mode is acceptable**.
 
-### 4.1. Ví dụ đối thủ có chứng chỉ được CA tin cậy cấp nhầm
+### 4.1. Example: Adversary with a Misissued Trusted-CA Certificate
 
-Giả sử:
+Suppose:
 
-1. Client muốn kết nối `api.example.test`.
-2. Attacker điều khiển đường mạng và có một certificate **khớp hostname, chain hợp lệ**, nhưng sử dụng **public key không thuộc tập pin**.
-3. Client xác minh PKI theo trust store và sẽ chấp nhận certificate nếu **không có ràng buộc pin thêm**.
-4. Khi pinning được thực thi đúng, client nhận ra SPKI không nằm trong tập pin và **từ chối kết nối**.
+1. A client connects to `api.example.test`.
+2. An attacker controls the network path and holds a certificate **matching the hostname with a valid chain**, yet using a **public key outside the pin set**.
+3. The client validates PKI against its trust store and would accept the certificate **without an extra pin check**.
+4. With pinning enforced properly, the client detects the SPKI is absent from the pin set and **rejects the connection**.
 
 ~~~mermaid
 flowchart TD
-    C["Ứng dụng: kết nối api.example.test"] --> T["Handshake TLS và kiểm tra chain/SAN"]
-    T --> D{"Certificate hợp lệ theo PKI?"}
-    D -->|"Không"| F["Từ chối kết nối"]
-    D -->|"Có"| P{"SPKI trong validated chain có khớp pin hợp lệ?"}
-    P -->|"Không"| F
-    P -->|"Có"| A["Tiếp tục kết nối TLS"]
-    A --> Z["Ứng dụng tiếp tục AuthN/AuthZ"]
+    C["App: connect to api.example.test"] --> T["TLS handshake and chain/SAN check"]
+    T --> D{"Valid certificate per PKI?"}
+    D -->|"No"| F["Reject connection"]
+    D -->|"Yes"| P{"SPKI in validated chain matches valid pin?"}
+    P -->|"No"| F
+    P -->|"Yes"| A["Proceed with TLS connection"]
+    A --> Z["App continues AuthN/AuthZ"]
 ~~~
 
-Kịch bản này chỉ đúng khi pinning được triển khai **ở ứng dụng thực sự thực hiện kết nối**, các dữ liệu pin được bảo vệ đủ tốt và không có cách bypass do cấu hình.
+This scenario holds only when pinning runs **in the app actually making the connection**, pin data is protected, and no configuration bypass exists.
 
-### 4.2. Những tình huống pinning không giải quyết
+### 4.2. Scenarios Pinning Does Not Solve
 
-- **Endpoint đã bị compromise:** attacker có thể đọc dữ liệu trước khi đưa vào TLS, lấy token, can thiệp vào ứng dụng hoặc sửa code/runtime trên thiết bị có quyền phù hợp.
-- **Server private key được pin bị lộ:** attacker có thể dùng chính danh tính mật mã được pin trong những điều kiện thích hợp; pin không thay việc revoke/rotate và điều tra.
-- **Ứng dụng xác thực người dùng sai:** một kênh TLS đúng server vẫn có thể cho phép truy cập trái quyền nếu AuthZ ở API lỗi.
-- **DNS sai nhưng cert/key vẫn hợp lệ:** pin không thay cơ chế kiểm tra hostname, policy DNS, định tuyến hoặc domain ownership.
-- **DDoS/bão hòa đường truyền:** pin không cung cấp năng lực hấp thụ băng thông hay đảm bảo availability.
-- **XSS, SQL injection, SSRF, malware:** pin không sửa lỗi nghiệp vụ hoặc lỗ hổng ứng dụng.
-- **Insider có quyền kiểm soát pin policy/CI:** họ có thể sửa pin được ứng dụng chấp nhận nếu supply chain không được bảo vệ.
-- **Sai endpoint/certificate ở phía server được quản trị:** nếu pin trỏ tới key cũ, hệ thống có thể từ chối kết nối chính đáng.
+- **Compromised endpoint:** an attacker can read data before TLS encryption, steal tokens, hook the app, or patch binaries/runtime with sufficient privileges.
+- **Compromised pinned server private key:** an attacker can wield that exact pinned cryptographic identity under suitable conditions; pinning does not replace revocation/rotation and investigation.
+- **Broken user authentication/AuthZ:** a TLS connection to the real server still permits unauthorized access if API authorization is flawed.
+- **Manipulated DNS with valid cert/key:** pinning does not replace hostname checks, DNS policy, routing, or domain ownership controls.
+- **DDoS/bandwidth exhaustion:** pinning provides no traffic absorption or availability protection.
+- **XSS, SQL injection, SSRF, malware:** pinning does not fix business logic or application vulnerabilities.
+- **Insider controlling pin policy/CI:** they can modify accepted pins if the software supply chain lacks protection.
+- **Wrong endpoint/cert on managed server:** if pins point to an old key, legitimate traffic is rejected.
 
-### 4.3. Pinning và corporate TLS inspection
+### 4.3. Pinning and Corporate TLS Inspection
 
-Một số tổ chức thực hiện HTTPS inspection hợp lệ bằng proxy có CA riêng được cài vào trust store của thiết bị. Proxy sẽ **kết thúc TLS từ client và tạo một TLS session khác tới website**. Với client pin SPKI của endpoint gốc, certificate do proxy cấp **không khớp pin**, nên kết nối có thể thất bại.
+Some organizations perform legitimate HTTPS inspection via proxies whose private CA is installed in device trust stores. The proxy **terminates TLS from the client and opens a separate TLS session to the destination site**. For a client pinning the origin endpoint's SPKI, the proxy-generated certificate **will not match the pin**, causing connections to fail.
 
-Đây có thể là:
+This can be either:
 
-- **Hành vi bảo vệ mong muốn** khi ứng dụng cố tình không cho phép TLS interception đối với API nhạy cảm.
-- **Xung đột vận hành** nếu tổ chức yêu cầu inspection để thực thi bảo vệ web/DLP cho dịch vụ khác.
+- **Desired protective behavior** when an app intentionally forbids TLS interception for sensitive APIs.
+- **An operational conflict** if the organization mandates inspection for web security/DLP on other traffic.
 
-Không khuyến nghị sửa bằng cách **tắt toàn bộ certificate validation** hoặc “bỏ pin khi gặp proxy” mà không có thiết kế an toàn được phê duyệt. Thay vào đó, xác định chính sách các domain không được inspection, endpoint compliance, egress controls và trách nhiệm hai bên.
+Never fix this by **disabling all certificate validation** or “skipping pins whenever a proxy is seen” without an approved security design. Instead, establish domain bypass policies, endpoint compliance, egress controls, and clear split responsibilities.
 
-## 5. Thiết kế ranh giới pinning trong kiến trúc mạng
+## 5. Designing Pinning Boundaries in Network Architecture
 
-### 5.1. Pin của client tới điểm kết thúc TLS
+### 5.1. Client Pinning Targets the TLS Termination Point
 
 ~~~mermaid
 flowchart LR
-    APP["Mobile app: pins cho api.example.test"] -->|"TLS phiên A"| W["CDN / WAF / LB"]
-    W -->|"TLS phiên B, identity khác"| O["Origin API"]
-    O -->|"mTLS/service identity khi có"| S["Backend"]
-    APP -.->|"Kiểm tra pin"| W
+    APP["Mobile app: pins for api.example.test"] -->|"TLS session A"| W["CDN / WAF / LB"]
+    W -->|"TLS session B, different identity"| O["Origin API"]
+    O -->|"mTLS/service identity if any"| S["Backend"]
+    APP -.->|"Checks pin"| W
 ~~~
 
-Nếu client TLS kết thúc tại **CDN/WAF**, pin của client phải phù hợp với certificate/public key mà **edge đó thực sự trình bày**. Pin origin certificate không có tác dụng nếu client không gặp origin trong handshake.
+If client TLS terminates at a **CDN/WAF**, client pins must match the certificate/public key **actually presented by that edge**. Pinning the origin certificate breaks connections because the client never sees the origin in its handshake.
 
-Đường **edge → origin** là kết nối riêng: edge phải xác minh certificate/identity của origin và kiểm soát ingress. Pinning ở app không tự chứng minh rằng WAF đã kiểm tra đúng chứng chỉ origin.
+The **edge → origin** path is a separate connection: the edge must verify the origin certificate/identity and restrict ingress. App pinning never proves the WAF properly validates the origin certificate.
 
-### 5.2. Một FQDN có nhiều PoP, nhiều certificate
+### 5.2. One FQDN with Multiple PoPs and Certificates
 
-Khi ứng dụng dùng CDN toàn cầu, cùng hostname có thể được phục vụ từ:
+Behind a global CDN, the same hostname may be served from:
 
-- Các PoP ở nhiều khu vực.
-- Nhiều vùng/quản trị chứng chỉ khác nhau.
-- Hạ tầng IPv4 và IPv6.
-- Cụm canary hoặc disaster recovery.
-- TLS trên TCP và QUIC/HTTP/3.
+- PoPs across multiple regions.
+- Distinct certificate managers/regions.
+- IPv4 and IPv6 infrastructure.
+- Canary or disaster recovery clusters.
+- TLS over TCP and QUIC/HTTP/3.
 
-Nếu **các điểm TLS termination dùng nhiều key hợp lệ**, tập pin phải được thiết kế phù hợp với chúng trước khi rollout. **Một handshake từ laptop ở một khu vực không chứng minh toàn bộ PoP cùng dùng một SPKI.**
+If **TLS termination points use multiple valid keys**, the pin set must account for all of them prior to rollout. **A single handshake from a developer laptop in one region does not prove every PoP uses the same SPKI.**
 
-### 5.3. Tên miền nào nằm trong phạm vi pin?
+### 5.3. Which Domains Belong in Pinning Scope?
 
-Không nên bật pin toàn bộ domain một cách vô thức. Ví dụ:
+Never enable pinning across an entire domain blindly. For example:
 
-| Hostname | Mục đích | Cân nhắc |
+| Hostname | Purpose | Considerations |
 |---|---|---|
-| `api.example.test` | API nhạy cảm do doanh nghiệp quản lý | Có thể là ứng viên pinning khi kiểm soát key/rollout tốt |
-| `login.example.test` | IdP hoặc SSO | Cần đánh giá ai quản lý cert/key, redirect và rotation |
-| `assets.example.test` | Static files qua CDN nhiều tenant | Pinning cứng có thể phức tạp hơn lợi ích |
-| `payments.vendor.test` | SDK/API bên thứ ba | Không pin khóa vendor khi không có thỏa thuận về key lifecycle |
-| `telemetry.vendor.test` | Logging/analytics | Cần bảo đảm cập nhật key, hỗ trợ proxy, không làm tê liệt app |
+| `api.example.test` | Organization-managed sensitive API | Candidate for pinning when key/rollout control is strong |
+| `login.example.test` | IdP or SSO | Evaluate who controls cert/key, redirects, and rotation |
+| `assets.example.test` | Static files on multi-tenant CDN | Rigid pinning may add more fragility than benefit |
+| `payments.vendor.test` | Third-party SDK/API | Do not pin vendor keys without a key-lifecycle agreement |
+| `telemetry.vendor.test` | Logging/analytics | Ensure key updates, proxy support, and avoid bricking the app |
 
-Sử dụng domain trong `.test` chỉ để minh họa. Thực tế cần policy theo **hostname chính xác**, xử lý wildcard và subdomain inheritance theo API/platform; không tự động tin pin của `api.example.test` áp dụng cho mọi `*.example.test`.
+`.test` domains are illustrative only. Real configs need exact **hostname policy**, accounting for wildcards and subdomain inheritance per API/platform; never assume pinning `api.example.test` applies cleanly to all `*.example.test`.
 
-## 6. Khi nào nên và không nên dùng certificate pinning?
+## 6. When to Use—and When to Avoid—Certificate Pinning
 
-### 6.1. Những điều kiện nên cân nhắc
+### 6.1. Conditions Where Pinning May Fit
 
-Pinning có thể phù hợp khi **đồng thời** có các điều kiện:
+Pinning can be suitable when **all** of these hold:
 
-1. Dữ liệu/kênh có rủi ro đặc thù mà **PKI mặc định + các lớp bảo vệ khác** chưa giảm đủ.
-2. Nhà phát triển **kiểm soát cả client và chu kỳ phát hành ứng dụng**, hoặc có kênh cập nhật pin an toàn.
-3. Tổ chức **kiểm soát hoặc có cam kết về lifecycle key** của TLS endpoint.
-4. Có **backup pin/key**, khả năng rollout/rollback, monitoring và cơ chế khôi phục khả dụng.
-5. Mọi pin đều được gắn với đúng hostname và kiểm tra chain/hostname **không bị vô hiệu hóa**.
-6. Tác động khi khách hàng offline, dùng app cũ hoặc không cập nhật nhiều tháng đã được đánh giá.
+1. Data/channel risk exceeds what **default PKI + other defenses** mitigate under the threat model.
+2. Developers **control both the client and release cycle**, or possess a secure pin-update channel.
+3. The organization **controls or has strict SLAs over the key lifecycle** of the TLS endpoint.
+4. **Backup pins/keys**, rollout/rollback capability, monitoring, and recovery mechanisms exist.
+5. Every pin binds strictly to the right hostname, with chain/hostname validation **remaining enabled**.
+6. Impacts on offline users, legacy app versions, or un-updated devices over months are evaluated.
 
-Ví dụ có thể là ứng dụng mobile quản lý thiết bị, ứng dụng tài chính hoặc client trong môi trường đóng với những API nhạy cảm, **khi lợi ích kiểm soát danh tính có thể đo và vận hành được**.
+Examples include managed-device mobile apps, financial apps, or closed-environment clients calling sensitive APIs **where identity-control gains are measurable and operable**.
 
-### 6.2. Những trường hợp nên tránh hoặc xem lại
+### 6.2. Cases to Avoid or Reconsider
 
-- **Website public trong trình duyệt:** không hồi sinh HPKP; ưu tiên PKI chuẩn, HSTS, CT, giám sát certificate và quản lý CA/DNS đúng.
-- **Ứng dụng có tuổi thọ dài nhưng không có kênh cập nhật:** hard pin dễ khóa truy cập vĩnh viễn khi đổi khóa/cert.
-- **API/CDN bên thứ ba mà mình không sở hữu key:** vendor có thể rotate key mà không thông báo; pinning làm tăng sự cố không kiểm soát.
-- **Nhiều client/thiết bị legacy:** khó thu hồi pin cũ, khó xử lý certificate rotation.
-- **Hệ thống bị TLS inspection doanh nghiệp bắt buộc:** cần đàm phán phạm vi và mô hình rủi ro; hard pin có thể xung đột.
-- **Mục tiêu chỉ là “tăng điểm bảo mật”:** nếu không có threat model và runbook, độ rủi ro vận hành có thể vượt lợi ích.
-- **Pin root CA công khai quá rộng:** thường không giảm đáng kể trust surface cho một service riêng.
+- **Public websites in browsers:** do not revive HPKP; rely on standard PKI, HSTS, CT, certificate monitoring, and CA/DNS governance.
+- **Long-lived apps lacking an update channel:** hard pins easily lock out users permanently upon key/cert changes.
+- **Third-party APIs/CDNs whose keys you do not own:** vendors may rotate keys unannounced, causing uncontrolled outages.
+- **Large fleets of legacy clients/devices:** hard to retire old pins or coordinate rotation.
+- **Environments mandating corporate TLS inspection:** reconcile scope and risk model; hard pins may conflict.
+- **Goal is merely “boosting a security score”:** without a threat model and runbook, operational risk often outweighs gains.
+- **Pinning an overly broad public root CA:** rarely shrinks the trust surface meaningfully for one service.
 
-**Kết luận chọn lựa:** không có quy tắc “mọi HTTPS API phải pin”. Pinning là **quyết định rủi ro và vận hành** gắn với quyền kiểm soát endpoint, không phải một checklist bắt buộc vô điều kiện.
+**Decision summary:** there is no universal rule that “every HTTPS API must pin.” Pinning is a **risk and operations trade-off** tied to endpoint control, not an unconditional mandatory checkbox.
 
-## 7. Key rotation: bài toán khó nhất của pinning
+## 7. Key Rotation: The Hardest Problem in Pinning
 
-### 7.1. Vì sao một pin duy nhất dễ gây outage?
+### 7.1. Why a Single Pin Easily Causes Outages
 
-Giả sử phiên bản app 1.0 chứa **pin duy nhất của public key K1**. Server hoạt động bình thường tới khi:
+Suppose app version 1.0 ships with a **single pin for public key K1**. Everything works until:
 
-- Cert mới được triển khai với **key K2** vì bảo trì hoặc nghi ngờ K1 bị lộ.
-- CA/CDN tự đổi certificate và tạo key pair khác.
-- Region dự phòng dùng K2, trong khi region chính vẫn dùng K1.
+- A new cert deploys with **key K2** for routine rotation or suspected K1 compromise.
+- A CA/CDN renews the certificate and generates a fresh key pair.
+- A DR region serves K2 while the primary region still serves K1.
 
-App cũ chỉ biết K1 sẽ từ chối K2 dù K2 có certificate hợp lệ. Người dùng có thể **không đăng nhập được để nhận thông báo cập nhật**, gây hiện tượng khóa dịch vụ.
+Old apps knowing only K1 reject K2 even though K2's certificate is valid. Users may be **unable to log in even to fetch an update notice**, causing self-inflicted denial of service.
 
-### 7.2. Active + backup pins
+### 7.2. Active + Backup Pins
 
-Một thiết kế có thể đóng gói **tập pin**:
+A design can ship a **pin set**:
 
 ~~~text
-Ứng dụng phát hành:
+Released application:
   accepted SPKI pins:
-    - K1 (khóa hoạt động hiện tại)
-    - K2 (khóa dự phòng đã tạo, chưa phục vụ)
+    - K1 (currently active key)
+    - K2 (pre-generated standby backup key, not yet serving)
 
-Thời điểm ban đầu:
-  TLS endpoint dùng K1 -> PASS.
+Initial state:
+  TLS endpoint serves K1 -> PASS.
 
-Sau rollout K2:
-  TLS endpoint dùng K2 -> PASS (nếu cert/hostname hợp lệ).
+After K2 rollout:
+  TLS endpoint serves K2 -> PASS (if cert/hostname valid).
 
-Sau khi client fleet đã cập nhật và K1 không cần thiết:
-  Phát hành cấu hình/ứng dụng mới bỏ K1 theo quy trình.
+Once client fleet has updated and K1 is retired:
+  Ship new config/app removing K1 per process.
 ~~~
 
-**Backup pin phải được chuẩn bị trước khi cần đổi khóa**, không phải sau khi người dùng đã bị khóa. Nếu pin K2 được đưa vào hệ thống qua **remote configuration**, cơ chế cập nhật phải có xác thực, toàn vẹn, kiểm soát chống rollback và không vô hiệu hóa kiểm tra TLS cơ bản.
+**Backup pins must be prepared before key rotation is needed**, never after users are locked out. If K2 pins are delivered via **remote configuration**, the update channel must enforce authentication, integrity, anti-rollback protection, and must not bypass baseline TLS checks.
 
-### 7.3. Thứ tự rollout an toàn
+### 7.3. Safe Rollout Sequence
 
 ~~~mermaid
 flowchart TD
-    I["Kiểm kê TLS endpoints và client versions"] --> K["Tạo key backup, kiểm soát private key"]
-    K --> P["Phát hành client/policy chấp nhận K1 + K2"]
-    P --> M["Đo adoption, kiểm tra clients cũ/offline"]
-    M --> D{"Đủ điều kiện rotate endpoint?"}
-    D -->|"Chưa"| P
-    D -->|"Có"| R["Canary endpoint dùng K2"]
-    R --> T["Kiểm thử mọi PoP, IPv4/IPv6, TCP/QUIC"]
-    T --> S{"Pin error / business SLO ổn?"}
-    S -->|"Không"| B["Rollback endpoint theo runbook"]
-    S -->|"Có"| F["Mở rộng rollout K2 và tiếp tục quan sát"]
-    F --> C["Loại K1 khi đã đảm bảo an toàn/client coverage"]
+    I["Inventory TLS endpoints and client versions"] --> K["Generate backup key, secure private key"]
+    K --> P["Release client/policy accepting K1 + K2"]
+    P --> M["Measure adoption, check legacy/offline clients"]
+    M --> D{"Ready to rotate endpoint?"}
+    D -->|"Not yet"| P
+    D -->|"Yes"| R["Canary endpoint using K2"]
+    R --> T["Test all PoPs, IPv4/IPv6, TCP/QUIC"]
+    T --> S{"Pin errors / business SLO healthy?"}
+    S -->|"No"| B["Rollback endpoint per runbook"]
+    S -->|"Yes"| F["Expand K2 rollout and keep observing"]
+    F --> C["Retire K1 once safe/client coverage verified"]
 ~~~
 
-Đây là luồng phê duyệt ở mức khái niệm, không có nghĩa khi private key K1 **đã bị lộ** thì nên rollback về K1 chỉ để giữ dịch vụ. Trong sự cố lộ khóa, phải cân bằng việc **thu hồi ngay khóa nguy hiểm** với khả năng khôi phục an toàn, có kế hoạch truyền thông và ứng phó đặc biệt.
+This is a conceptual approval flow; it does not mean you should roll back to K1 merely for availability if **K1's private key was compromised**. During a key compromise, balance **immediate removal of the dangerous key** against safe recovery using dedicated communications and incident plans.
 
-### 7.4. Pin expiration: không phải phương án thần kỳ
+### 7.4. Pin Expiration: Not a Silver Bullet
 
-Một số framework có trường *expiration* cho pin set. Khi hết hạn, phần kiểm tra pin có thể không còn hiệu lực theo hành vi của nền tảng; đó là đánh đổi **availability so với mục đích pinning**.
+Some frameworks support an *expiration* date on pin sets. Once expired, pin enforcement may cease according to platform behavior—trading **availability against pinning goals**.
 
-Đừng ghi một ngày expiration rồi cho rằng mọi client sẽ tự đổi sang khóa mới. Cần hiểu chính xác:
+Never set an expiration date assuming clients will magically switch keys. Know precisely:
 
-- Khi pin hết hạn, framework bỏ kiểm tra pin hay chặn kết nối?
-- Client dùng đồng hồ thiết bị thế nào? Đồng hồ sai gây tác động gì?
-- Có telemetry cho các app phiên bản cũ/hết hạn không?
-- Khi CA/leaf đổi đột xuất, app cũ chưa cập nhật xử lý thế nào?
+- When pins expire, does the framework skip pin checks or block connections?
+- How does the client get device time? What happens with clock skew?
+- Is there telemetry on outdated/expired app builds?
+- If a CA/leaf rotates unexpectedly early, how do un-updated clients cope?
 
-**Không dùng pin expiration như thay thế cho backup pin, rotation plan hoặc khả năng phát hành ứng dụng**. Một cơ chế “fail-open sau ngày X” có thể loại bỏ lớp bảo vệ mà đội an ninh tưởng vẫn đang hoạt động.
+**Never use pin expiration as a substitute for backup pins, rotation plans, or app update delivery.** A “fail-open after date X” setting can silently disable protections your security team assumes are active.
 
-## 8. Pin trong ứng dụng Android
+## 8. Pinning in Android Applications
 
-Android có **Network Security Configuration** cho một số trường hợp sử dụng, hỗ trợ cấu hình pin cho host bằng hash SPKI và thiết lập chính sách trust theo môi trường. Cách áp dụng chính xác phụ thuộc Android version, networking stack và việc ứng dụng có sử dụng cơ chế này hay không.
+Android offers **Network Security Configuration** for applicable use cases, supporting host SPKI pins and environment-specific trust policies. Exact behavior depends on Android version, networking stack, and whether the app uses the platform configuration.
 
-### 8.1. Mẫu XML chỉ để đọc cấu trúc
+### 8.1. Illustrative XML Structure Only
 
 ~~~xml
-<!-- MINH HỌA, KHÔNG PHẢI FILE CONFIG TRIỂN KHAI ĐƯỢC.
-     Thay placeholder bằng Base64(SHA256(DER(SPKI))) hợp lệ sau review. -->
+<!-- ILLUSTRATIVE ONLY, NOT A DEPLOYABLE CONFIG FILE.
+     Replace placeholders with valid Base64(SHA256(DER(SPKI))) after review. -->
 <network-security-config>
   <domain-config cleartextTrafficPermitted="false">
     <domain includeSubdomains="false">api.example.test</domain>
@@ -346,112 +346,112 @@ Android có **Network Security Configuration** cho một số trường hợp s�
 </network-security-config>
 ~~~
 
-**Placeholder không phải giá trị Base64 hợp lệ để triển khai.** Trong dự án thực, file phải được tích hợp đúng với ứng dụng và manifest, sử dụng pin tạo từ public-key data được kiểm chứng, kết hợp default/custom trust anchors được phê duyệt, rồi kiểm thử đầy đủ. Không copy XML này vào production.
+**Placeholders are not valid Base64 deployment values.** In real projects, integrate properly with the app and manifest, populate pins from verified public-key data, combine with approved default/custom trust anchors, and test thoroughly. Never copy this XML into production.
 
-Lưu ý:
+Notes:
 
-- `includeSubdomains="false"` biểu thị ý định không tự mở rộng pin sang toàn bộ subdomain; cần xác minh rule thực tế của framework.
-- Một số môi trường **debug trust anchors** có cơ chế ảnh hưởng tới enforcement của pinning; không suy kết quả debug bằng với bản release.
-- Android app có thể dùng thư viện HTTP hoặc networking stack riêng không tuân đầy đủ hành vi mà đội phát triển tưởng do file XML quản lý.
-- Pinning có thể được thực thi thêm ở **OkHttp/HTTP client hoặc SDK**; phải tránh hai bộ pin mâu thuẫn và những đường kết nối bỏ qua interceptor.
-- Không dùng `HostnameVerifier` trả `true` cho mọi host hoặc `TrustManager` chấp nhận mọi certificate để “fix” lỗi pin.
+- `includeSubdomains="false"` states intent not to propagate pins across subdomains; verify exact framework semantics.
+- Some **debug trust anchor** configurations alter pinning enforcement; never equate debug behavior with release builds.
+- Android apps may use third-party HTTP libraries or native stacks that do not honor XML settings automatically.
+- Pinning may also exist in **OkHttp/HTTP clients or SDKs**; avoid conflicting pin sets and unpinned bypass connections.
+- Never implement a `HostnameVerifier` returning `true` for all hosts or a `TrustManager` trusting all certificates to “fix” pin errors.
 
-### 8.2. Chú ý theo môi trường và phiên bản
+### 8.2. Environment and Build Considerations
 
-Ứng dụng release, debug, staging và production có thể gặp những endpoint/cert khác nhau. Nên:
+Release, debug, staging, and production builds may hit different endpoints/certs. Recommended practices:
 
-1. Dùng domain/PKI riêng cho staging hoặc profile rõ theo build configuration.
-2. Không đưa private key hay khóa bí mật production vào repo/client.
-3. Kiểm thử bản release thật với trust policy thật, không chỉ emulator/debug.
-4. Lập ma trận Android version, HTTP stack, IPv4/IPv6 và proxy Wi-Fi/cellular.
-5. Đảm bảo cập nhật app có thể phân phối **trước** khi backend xoay khóa.
+1. Use separate staging domains/PKI or explicit build-variant configs.
+2. Never ship production private keys or secrets in repos or clients.
+3. Test actual release binaries with production-like trust policies, not only debug emulators.
+4. Cover Android versions, HTTP stacks, IPv4/IPv6, and Wi-Fi/cellular proxies in your test matrix.
+5. Ensure app updates can roll out **before** backend key rotations.
 
-## 9. Pin trong iOS, desktop và thiết bị quản lý
+## 9. Pinning on iOS, Desktop, and Managed Devices
 
-Trên iOS/macOS, ứng dụng có thể sử dụng các API của hệ thống bảo mật/trust evaluation và các cơ chế pinning do framework cung cấp. Khi dùng delegate của networking stack, điều kiện quan trọng là **giữ nguyên các bước xác thực peer theo nền tảng** rồi thêm kiểm tra pin đúng host.
+On iOS/macOS, apps can use system security/trust evaluation APIs and framework pinning features. When implementing networking delegates, it is critical to **preserve full platform peer validation** and then add host-scoped pin verification.
 
-### 9.1. Tránh lỗi tự viết trust handler
+### 9.1. Avoid Writing Custom Trust Handlers Incorrectly
 
-Một anti-pattern phổ biến là:
-
-~~~text
-Nếu SHA256(cert) == EXPECTED_PIN:
-    chấp nhận server
-Ngược lại:
-    từ chối
-~~~
-
-Đoạn logic trên **không đủ**: nó không nói certificate có khớp hostname, còn hạn, có chain đáng tin, dùng cho server authentication và thực sự đang được server chứng minh private key hay không. Việc gọi API trust evaluation đúng theo nền tảng cũng phải xử lý redirect, SNI, host thay đổi và các session reuse.
-
-Thiết kế đúng hơn ở mức khái niệm:
+A common anti-pattern:
 
 ~~~text
-1. Xác định hostname đích mà ứng dụng định kết nối.
-2. Gọi cơ chế đánh giá trust/hostname chuẩn của platform.
-3. Nếu trust evaluation FAIL -> từ chối, không fallback.
-4. Nếu hostname thuộc scope phải pin:
-     - đọc public-key data/SPKI của certificate thích hợp trong
-       chain đã được đánh giá, theo semantics thư viện;
-     - so fingerprint với tập pins còn hiệu lực của hostname đó;
-     - không khớp -> từ chối.
-5. Nếu cả hai PASS -> dùng TLS connection; API tiếp tục AuthN/AuthZ.
+If SHA256(cert) == EXPECTED_PIN:
+    accept server
+Else:
+    reject
 ~~~
 
-**Không khuyến nghị tự cài đặt X.509 path validation hoặc TLS handshake** khi nền tảng có API an toàn và đã được kiểm thử. Nên review implementation của thư viện/framework và có automated negative tests.
+This logic is **insufficient**: it omits checking whether the certificate matches the hostname, is unexpired, chains to a trusted CA, permits server authentication, and whether the server proved private-key possession. Proper platform trust APIs must also handle redirects, SNI, host changes, and session reuse.
 
-### 9.2. IoT và các client không thể cập nhật
+Conceptually sound design:
 
-Thiết bị IoT hoặc appliance có firmware khó cập nhật có thể bị khóa hàng loạt khi key/cert đổi. Nếu cân nhắc pinning cho thiết bị tuổi thọ dài:
+~~~text
+1. Determine target hostname the app intends to connect to.
+2. Invoke standard platform trust/hostname evaluation.
+3. If trust evaluation FAILS -> reject, no fallback.
+4. If hostname is within pinning scope:
+     - extract public-key data/SPKI of the relevant certificate in
+       the evaluated chain per library semantics;
+     - compare fingerprint against active pin set for that hostname;
+     - mismatch -> reject.
+5. If both PASS -> proceed with TLS connection; API enforces AuthN/AuthZ.
+~~~
 
-- Xác định vòng đời firmware và khả năng phân phối bản sửa kể cả khi API chính bị mất kết nối.
-- Đưa vào tập pin dự phòng có kế hoạch xoay khóa, secure boot và signed update khi thiết bị hỗ trợ.
-- Phân biệt root trust store, vendor CA và leaf pin; tránh nhúng một leaf certificate sắp hết hạn mà không có phương án sửa.
-- Kiểm thử certificate renewal, đồng hồ thời gian thực, CA expiration và khôi phục sau khi offline dài ngày.
-- Không dùng pinning như cách che đi việc thiết bị **bỏ qua certificate validation**.
+**Do not roll your own X.509 path validation or TLS handshake** when the platform provides vetted APIs. Review framework usage and write automated negative tests.
 
-## 10. Tự kiểm tra SPKI fingerprint trong lab
+### 9.2. IoT and Non-Updatable Clients
 
-Thao tác sau dùng **certificate công khai đã được tổ chức/lab cho phép kiểm tra**, không đọc private key. Không chạy công cụ trên hệ thống không thuộc phạm vi được ủy quyền.
+IoT devices or appliances with hard-to-update firmware risk fleet-wide lockouts on key/cert rotation. If considering pinning for long-lived devices:
 
-### 10.1. Đọc chứng chỉ trước khi tính pin
+- Define firmware lifecycles and an update recovery path even if the primary API fails.
+- Include pre-planned backup pins, secure boot, and signed updates if supported.
+- Distinguish root trust store, vendor CA, and leaf pin; avoid hardcoding a soon-expiring leaf cert with no recovery mechanism.
+- Test certificate renewal, real-time clocks, CA expiration, and recovery after long offline periods.
+- Never use pinning to mask a device **skipping certificate validation**.
+
+## 10. Verifying SPKI Fingerprints in a Lab
+
+The commands below inspect **public certificates approved for testing by the organization/lab**, never reading private keys. Never run tools against unauthorized systems.
+
+### 10.1. Inspecting a Certificate Before Computing Pins
 
 ~~~bash
-# Đọc file certificate PEM có sẵn của lab.
+# Read an existing lab PEM certificate file.
 openssl x509 -in /path/to/lab-server-cert.pem -noout -text
 
-# In SHA-256 fingerprint của TOÀN BỘ certificate; đây không phải SPKI pin.
+# Print SHA-256 fingerprint of the ENTIRE certificate; this is NOT an SPKI pin.
 openssl x509 -in /path/to/lab-server-cert.pem -noout -fingerprint -sha256
 ~~~
 
-Quan sát SAN, issuer, validity, public-key algorithm và chain expectation. **Không dùng fingerprint toàn cert thay cho SPKI hash** nếu thiết kế xác định phải pin public key.
+Review SAN, issuer, validity, public-key algorithm, and expected chain. **Never use whole-cert fingerprints in place of SPKI hashes** when the design specifies public-key pinning.
 
-### 10.2. Tạo SHA-256 fingerprint của DER-encoded SPKI
+### 10.2. Generating a SHA-256 Fingerprint of DER-Encoded SPKI
 
 ~~~bash
-# Ví dụ Bash/OpenSSL cho certificate của lab:
-# x509 -pubkey: trích xuất PUBLIC KEY (PEM SPKI) từ certificate.
-# pkey -pubin -outform DER: chuyển public key/SPKI sang DER.
-# dgst -sha256 -binary: SHA-256 trả 32 byte nhị phân.
-# base64 -A: biểu diễn cùng 32 byte đó dưới dạng một dòng Base64.
+# Bash/OpenSSL example for a lab certificate:
+# x509 -pubkey: extracts PUBLIC KEY (PEM SPKI) from the certificate.
+# pkey -pubin -outform DER: converts public key/SPKI to DER.
+# dgst -sha256 -binary: computes 32-byte binary SHA-256 digest.
+# base64 -A: encodes those 32 bytes as single-line Base64.
 openssl x509 -in /path/to/lab-server-cert.pem -pubkey -noout \
   | openssl pkey -pubin -outform DER \
   | openssl dgst -sha256 -binary \
   | openssl base64 -A
 ~~~
 
-Đường dẫn là placeholder; lệnh **chỉ có ý nghĩa khi bạn đã có file cert thực** và phiên bản OpenSSL hỗ trợ các tùy chọn trên. Trong PowerShell 5.1, cú pháp xuống dòng `\` của Bash không dùng giống nhau; có thể viết pipeline trên một dòng.
+Paths are placeholders; the command **only works when given an actual certificate file** and an OpenSSL version supporting these flags. In PowerShell 5.1, Bash `\` line continuations differ; write pipelines on a single line if needed.
 
-Chú ý:
+Notes:
 
-- Lệnh chỉ tạo **fingerprint của public key**, không sinh private key.
-- Một certificate mới dùng cùng key có thể cho **cùng SPKI pin**.
-- Tính pin từ một certificate tải qua đường **chưa xác minh danh tính** rồi nhúng thẳng vào app có thể **pin nhầm khóa của attacker**. Nguồn certificate/key phải được kiểm chứng ngoài băng hoặc thông qua quy trình PKI/CI an toàn trước khi cho vào release.
-- Phải kiểm tra chain/hostname và chứng chỉ đúng với **TLS termination thực tế**. Không lấy certificate origin khi app kết nối tới CDN edge.
+- This generates only a **public-key fingerprint**, not a private key.
+- A renewed certificate using the same key yields the **same SPKI pin**.
+- Computing a pin from a certificate downloaded over an **unverified connection** and embedding it into an app can **pin an attacker's key**. Certificate/key provenance must be verified out-of-band or via secure PKI/CI workflows before release.
+- Verify chain/hostname and check the cert matching **actual TLS termination**. Never compute pins from the origin cert if the app connects to a CDN edge.
 
-### 10.3. Quan sát TLS endpoint được phép kiểm tra
+### 10.3. Observing an Authorized TLS Endpoint
 
 ~~~bash
-# Máy chủ lab ở localhost phải thực sự tồn tại và có chứng chỉ phù hợp.
+# Lab server on localhost must exist and serve an appropriate certificate.
 openssl s_client \
   -connect 127.0.0.1:8443 \
   -servername api.example.test \
@@ -461,254 +461,254 @@ openssl s_client \
   -showcerts
 ~~~
 
-`-servername` dùng SNI; `-verify_hostname` kiểm tra danh tính theo tên; `-verify_return_error` ngăn chấp nhận lỗi xác minh; `-CAfile` phải trỏ tới trust anchor **được lab cho phép**. Nếu không có TLS server lab hoặc certificate/CA hợp lệ, ví dụ này sẽ báo lỗi là bình thường.
+`-servername` sets SNI; `-verify_hostname` checks target name; `-verify_return_error` fails on validation errors; `-CAfile` points to the **lab-approved trust anchor**. Without a running lab server or valid cert/CA, this example naturally reports an error.
 
-**Một lệnh OpenSSL s_client không chứng minh app pinning được bật:** nó chỉ kiểm tra TLS/PKI theo cách công cụ thực hiện, không chạy pin policy nằm trong ứng dụng. Muốn chứng minh pinning, phải kiểm thử **đúng binary/app và đúng TLS stack của nó** với tập key/cert được kiểm soát.
+**`openssl s_client` alone does not prove app pinning is enabled:** it tests TLS/PKI as OpenSSL sees it, not the pinning logic inside your app. To prove pinning, test **the actual app binary and its TLS stack** against controlled keys/certs.
 
-### 10.4. Bằng chứng cần ghi từ lab
+### 10.4. Lab Evidence to Record
 
-| Trường | Ví dụ kết quả giả định | Mục đích |
+| Field | Illustrative Example | Purpose |
 |---|---|---|
-| Hostname | `api.example.test` | Xác định scope của pin |
-| TLS peer | Lab reverse proxy | Biết điểm kết thúc TLS |
-| Certificate validation | PASS theo lab trust store | Điều kiện PKI độc lập |
-| Leaf SPKI SHA-256 | `<BASE64_32_BYTE_DIGEST>` | Pin primary được kiểm chứng |
-| Backup SPKI SHA-256 | `<BASE64_32_BYTE_DIGEST_BACKUP>` | Kiểm tra lộ trình rotation |
-| Client build | `mobile-release-candidate` | Phiên bản thực thi pin |
-| Kết quả pin check | MATCH / MISMATCH | Phân biệt lỗi pin và lỗi trust |
-| Region / transport | Lab site, TCP/TLS hoặc QUIC nếu hỗ trợ | Phát hiện TLS endpoint dùng key khác |
+| Hostname | `api.example.test` | Defines pin scope |
+| TLS peer | Lab reverse proxy | Identifies TLS termination point |
+| Certificate validation | PASS per lab trust store | Independent PKI requirement |
+| Leaf SPKI SHA-256 | `<BASE64_32_BYTE_DIGEST>` | Verified primary pin |
+| Backup SPKI SHA-256 | `<BASE64_32_BYTE_DIGEST_BACKUP>` | Verifies rotation path |
+| Client build | `mobile-release-candidate` | Build enforcing pins |
+| Pin check result | MATCH / MISMATCH | Separates pin faults from trust faults |
+| Region / transport | Lab site, TCP/TLS or QUIC if supported | Catches TLS endpoints serving different keys |
 
-Ví dụ trên là placeholder, **không phải mã fingerprint thật**. Nếu chia sẻ tài liệu với bên khác, không đưa session secret/private key vào bộ chứng cứ. Public-key fingerprint ít nhạy cảm hơn private key, nhưng mapping hạ tầng và danh sách endpoint vẫn cần quyền phù hợp.
+Values above are placeholders, **not real fingerprints**. When sharing evidence, omit session secrets and private keys. Public-key fingerprints are less sensitive than private keys, yet infrastructure mappings and endpoint lists still require proper access controls.
 
-## 11. Certificate pinning có quan hệ gì với những kiểm soát khác?
+## 11. How Does Certificate Pinning Relate to Other Controls?
 
-### 11.1. PKI trust, CT, HSTS và pinning
+### 11.1. PKI Trust, CT, HSTS, and Pinning
 
-| Kiểm soát | Cơ chế | Pinning có thay thế không? |
+| Control | Mechanism | Does Pinning Replace It? |
 |---|---|---|
-| **TLS certificate validation** | Kiểm tra chain, hostname, validity, policy | **Không**; phải giữ |
-| **Certificate Transparency** | Giúp phát hiện/giám sát certificate public được phát hành | Không; CT không chứng minh key đúng tập pin của app |
-| **CAA DNS record** | Thông báo CA được phép cấp cert cho domain theo quy trình CA | Không; không kiểm soát mọi client TLS session |
-| **HSTS** | Trình duyệt sử dụng HTTPS theo policy | Không; khác lớp ràng buộc |
-| **DNSSEC** | Xác minh tính xác thực dữ liệu DNS trong phạm vi ký/validation | Không; DNSSEC không xác thực TLS peer thay cert |
-| **mTLS** | Server xác thực certificate client và client xác thực server | Có thể phối hợp với pin server, nhưng không tự tương đương |
-| **WAF / API auth** | Kiểm tra request, danh tính/authorization và hành vi | Không; TLS đúng peer không có nghĩa quyền data đúng |
-| **Private networking / VPN** | Giới hạn và bảo vệ đường mạng theo policy | Không; đường riêng vẫn cần peer identity |
-| **Endpoint security / MDM** | Bảo vệ client, cấu hình trust và vòng đời app | Không; pin không cứu được endpoint đã bị compromise |
+| **TLS certificate validation** | Checks chain, hostname, validity, policy | **No**; must remain enabled |
+| **Certificate Transparency** | Aids detection/monitoring of issued public certs | No; CT does not prove a key is in the app's pin set |
+| **CAA DNS record** | Signals which CAs may issue for a domain per CA rules | No; does not enforce per-session TLS client checks |
+| **HSTS** | Directs browsers to use HTTPS per policy | No; different enforcement layer |
+| **DNSSEC** | Authenticates DNS records within signing/validation scope | No; DNSSEC does not authenticate TLS peers |
+| **mTLS** | Server validates client cert and client validates server | Can complement server pinning, not equivalent |
+| **WAF / API auth** | Validates requests, identities/authorization, and behavior | No; right TLS peer does not ensure data permissions |
+| **Private networking / VPN** | Restricts and protects network paths per policy | No; private paths still require peer identity |
+| **Endpoint security / MDM** | Protects clients, trust settings, and app lifecycle | No; pinning cannot save a compromised endpoint |
 
-**CAA và CT** hỗ trợ mô hình quản lý chứng chỉ nhưng không phải cơ chế “ngăn chặn tức thì mọi certificate cấp sai” tại client. Nếu phát hiện misissuance, cần quy trình xác minh, liên hệ CA, rotate/revoke và kiểm tra tác động.
+**CAA and CT** strengthen certificate governance but do not act as an “instant client block for every misissued certificate.” Upon detecting misissuance, investigate, contact the CA, rotate/revoke, and assess impact.
 
-### 11.2. Certificate pinning trong 802.1X/EAP-TLS và Wi-Fi
+### 11.2. Certificate Pinning in 802.1X/EAP-TLS and Wi-Fi
 
-Ở Wi-Fi Enterprise, client phải xác minh **chứng chỉ server EAP/RADIUS** theo profile, CA và danh tính server mong đợi; đây là thành phần thiết yếu chống điểm truy cập/AAA giả. Một số nền tảng có thể ràng buộc thêm CA/server cụ thể theo policy quản trị.
+In Enterprise Wi-Fi, clients must verify the **EAP/RADIUS server certificate** against profile, CA, and expected server name—vital against rogue APs/AAA servers. Some platforms support additional CA/server pinning in managed profiles.
 
-Đừng tự động chuyển nguyên mẫu **HTTP certificate pinning** sang 802.1X: supplicant, EAP method, certificate trust và cơ chế profile có quy tắc riêng. Điểm chung là **không chấp nhận mọi certificate chỉ vì cùng tên SSID**, và không bỏ qua server identity validation.
+Do not copy an **HTTP certificate pinning** pattern blindly onto 802.1X: supplicants, EAP methods, certificate trust, and profiles follow distinct rules. The common principle is **never trusting any certificate just for matching an SSID**, and never skipping server identity validation.
 
-### 11.3. Pinning không bảo vệ toàn bộ đường VPN/cloud
+### 11.3. Pinning Does Not Protect the Entire VPN/Cloud Path
 
-Nếu mobile app pin key của `api.example.test`, nó chỉ áp dụng cho **kết nối từ app tới TLS endpoint tương ứng**. Luồng từ VPN gateway tới proxy, CDN tới origin hoặc microservice A tới B cần cơ chế **xác thực/mTLS, firewall, IAM, service identity** riêng.
+If a mobile app pins `api.example.test`, that applies solely to **connections from the app to that TLS endpoint**. Hops from VPN gateway to proxy, CDN to origin, or microservice A to B require separate **authentication/mTLS, firewalls, IAM, and service identities**.
 
-Khi có load balancer/ingress mesh thay key, phải xác định rõ **pin đang áp ở layer nào**. Một hệ thống có thể có ba TLS sessions và ba bộ certificate khác nhau trên cùng data flow.
+When load balancers/ingress meshes swap keys, identify **which layer holds each pin**. One data flow may span three TLS sessions and three distinct certificate sets.
 
-## 12. Phân tích những rủi ro và lỗi triển khai thường gặp
+## 12. Common Implementation Risks and Pitfalls
 
-| ID | Rủi ro | Biểu hiện | Cách ngăn ngừa/kiểm chứng |
+| ID | Risk | Symptom | Prevention/Verification |
 |---|---|---|---|
-| P01 | **Pin một leaf cert duy nhất** | Renew cert gây outage dù same key | Cân nhắc SPKI và backup pins theo threat model |
-| P02 | **Pin một public root quá rộng** | Tưởng chống misissuance nhưng phạm vi chấp nhận vẫn lớn | Đánh giá trust surface, so với leaf/intermediate SPKI |
-| P03 | **Không có backup key** | Rotation khẩn không thể duy trì app cũ | Dự phòng trước, thiết kế rollout theo client fleet |
-| P04 | **Bỏ certificate/hostname validation** | Pin match nhưng kết nối vẫn không được xác thực đúng cách | Trust evaluation chuẩn + pin là điều kiện bổ sung |
-| P05 | **Lấy pin qua kết nối chưa được tin cậy** | Pin nhầm khóa không thuộc service thật | Key provenance, review/approval, nguồn xác minh độc lập |
-| P06 | **Đổi CDN/PoP không kiểm kê key** | Một region/IPv6/QUIC bị lỗi không đồng đều | Ma trận PoP, SNI, IPv4/IPv6, transport |
-| P07 | **Pin SDK bên thứ ba** | Vendor rotate key không báo trước | SLA/ownership, tránh pin nếu không kiểm soát lifecycle |
-| P08 | **Remote pin update thiếu bảo vệ** | Kẻ xấu thay tập pin từ config endpoint | Signed config, anti-rollback, trust bootstrap và audit |
-| P09 | **Hết hạn pin không được theo dõi** | Tưởng còn pin nhưng enforcement đã vô hiệu | Quan sát trạng thái pin theo build và chính sách expiration |
-| P10 | **TLS inspection xung đột** | Ứng dụng không dùng được trên mạng doanh nghiệp | Policy domain exemption/architecture review thay vì tắt validation |
-| P11 | **Release/debug khác nhau** | Debug PASS nhưng production fail | Test đúng trust anchors và binary release |
-| P12 | **Chứng chỉ/private key bị compromise** | Attacker có key được pin, pin không chặn | Incident response, rotate/revoke, thiết kế dự phòng |
-| P13 | **Không có đường cập nhật client** | App offline lâu ngày bị khóa khi rotate | Signed update channel, supported-version policy |
-| P14 | **Pin tự động theo lần đầu (TOFU) không kiểm soát** | Lần kết nối đầu bị can thiệp thành pin độc hại | Secure provisioning/bootstrap và provenance |
-| P15 | **Chỉ dựa vào pin để xác thực API client** | Client hợp lệ vẫn có thể truy cập sai tenant | OAuth/mTLS khi phù hợp, AuthN/AuthZ ở application |
-| P16 | **Log nhầm/thiếu phân loại lỗi** | Dồn mọi lỗi TLS thành “pinning failed” | Phân biệt network, DNS, PKI, pin mismatch, app auth |
-| P17 | **Rollback về khóa đã lộ** | Phục hồi availability nhưng tái mở nguy cơ nghiêm trọng | Emergency key compromise runbook, không rollback mù |
-| P18 | **Chồng pin ở nhiều HTTP stacks** | Một SDK bỏ qua pin hoặc hai policy mâu thuẫn | Inventory các library và mọi đường TLS connection |
+| P01 | **Pinning one leaf cert directly** | Cert renewal causes outage even with same key | Prefer SPKI and backup pins per threat model |
+| P02 | **Pinning a broad public root** | Assumed misissuance defense yet accepted scope stays large | Assess trust surface vs. leaf/intermediate SPKI |
+| P03 | **No backup key** | Emergency rotation locks out existing apps | Pre-provision backups; plan fleet rollout |
+| P04 | **Skipping cert/hostname validation** | Pin matches yet connection lacks proper auth | Standard trust evaluation + pin as added check |
+| P05 | **Fetching pins over untrusted link** | Pins attacker's key instead of real service | Key provenance, review/approval, independent source |
+| P06 | **CDN/PoP shift without key inventory** | Uneven failures in one region/IPv6/QUIC | Test matrix covering PoP, SNI, IPv4/IPv6, transport |
+| P07 | **Pinning third-party SDKs** | Vendor rotates keys unannounced | Clear SLAs/ownership; avoid pinning unmanaged lifecycles |
+| P08 | **Unprotected remote pin updates** | Attacker modifies pin set from config endpoint | Signed config, anti-rollback, trust bootstrap, audit |
+| P09 | **Unmonitored pin expiration** | Team thinks pinning is active after enforcement lapsed | Track pin status per build and expiration policy |
+| P10 | **TLS inspection conflicts** | App breaks inside corporate networks | Policy domain exemptions/architecture review, not disabling validation |
+| P11 | **Debug vs. release divergence** | Debug PASSES yet production FAILS | Test release binaries with production trust anchors |
+| P12 | **Pinned cert/private key compromised** | Attacker holds pinned key; pin doesn't block | Incident response, rotate/revoke, fallback plan |
+| P13 | **No client update path** | Offline apps locked out permanently on rotation | Signed update channel, supported-version policy |
+| P14 | **Uncontrolled TOFU pinning** | First connection hijacked into malicious pin | Secure provisioning/bootstrap and provenance |
+| P15 | **Using pins alone to auth API clients** | Valid client accesses wrong tenant | OAuth/mTLS where suitable; app-level AuthN/AuthZ |
+| P16 | **Poorly categorized error logs** | Every TLS fault labeled “pinning failed” | Separate network, DNS, PKI, pin mismatch, app auth |
+| P17 | **Rolling back to a compromised key** | Restores availability while reopening severe risk | Emergency key-compromise runbook; no blind rollback |
+| P18 | **Overlapping pins across HTTP stacks** | Secondary SDK bypasses pins or two policies clash | Inventory all libraries and TLS connection paths |
 
-### 12.1. Failure mode đáng sợ: “ứng dụng không thể tự chữa mình”
+### 12.1. Dreaded Failure Mode: “The App Cannot Heal Itself”
 
-Ứng dụng bị lỗi pin có thể mất kết nối tới API tải cấu hình hoặc tải bản cập nhật nếu chúng dùng cùng host/pin. Điều này tạo vòng lặp:
+An app failing a pin check loses access to config or update APIs if they share the same host/pin. That creates a deadlock:
 
 ~~~mermaid
 flowchart TD
-    A["Server đổi khóa sang K2"] --> B["Client cũ chỉ pin K1"]
-    B --> C["TLS tới API thất bại"]
-    C --> D["Client muốn tải pin mới từ chính API"]
-    D --> E["Không thể kết nối để tải bản sửa"]
-    E --> F["Cần kênh cập nhật độc lập hoặc khôi phục đã chuẩn bị"]
+    A["Server rotates key to K2"] --> B["Old client pins only K1"]
+    B --> C["TLS to API fails"]
+    C --> D["Client tries fetching new pin from same API"]
+    D --> E["Cannot connect to download fix"]
+    E --> F["Needs independent update channel or pre-staged recovery"]
 ~~~
 
-Vì vậy **kênh cập nhật ứng dụng/pin phải được thiết kế ngay từ đầu**, không trông chờ một response HTTPS từ endpoint mà client đã không thể xác thực.
+Therefore **app/pin update channels must be designed upfront**, never relying on an HTTPS response from the very endpoint the client can no longer validate.
 
-## 13. Monitoring, lỗi và incident response
+## 13. Monitoring, Errors, and Incident Response
 
-### 13.1. Phân loại lỗi theo lớp
+### 13.1. Classifying Errors by Layer
 
-| Triệu chứng | Có thể do | Bằng chứng cần xem |
+| Symptom | Possible Cause | Evidence to Inspect |
 |---|---|---|
-| DNS lookup thất bại | Resolver, split DNS, DNSSEC, connectivity | QNAME/RCODE, resolver path, network logs |
-| TCP/TLS không kết nối được | Firewall, route, proxy, server down, QUIC khác TCP | Connection errors, gateway/edge telemetry |
-| Chain/SAN/time validation error | CA, hostname, certificate hết hạn/chưa hợp lệ | TLS library verify reason, cert metadata |
-| **Pin mismatch** sau PKI pass | Key/CDN/PoP đổi, pin policy sai, can thiệp vào TLS endpoint | Fingerprint thực tế, build pin set, endpoint identity |
-| Chỉ một số vùng lỗi | PoP dùng certificate/key khác | Region, SNI, IPv4/IPv6, transport, edge changes |
-| Chỉ app cũ lỗi | Pin set quá cũ, không có backup pin | Client version/adoption và key rollout timeline |
-| TLS PASS nhưng API trả 401/403 | Authentication/authorization ứng dụng | App/API logs, token, role và resource policy |
-| TLS inspection môi trường doanh nghiệp lỗi | Proxy trình certificate khác pin | Trust/inspection policy, network path được phê duyệt |
+| DNS lookup fails | Resolver, split DNS, DNSSEC, connectivity | QNAME/RCODE, resolver path, network logs |
+| TCP/TLS fails to connect | Firewall, routing, proxy, server down, QUIC vs. TCP | Connection errors, gateway/edge telemetry |
+| Chain/SAN/time validation error | CA, hostname, expired/not-yet-valid cert | TLS library verify reason, cert metadata |
+| **Pin mismatch** after PKI pass | Key/CDN/PoP changed, wrong pin policy, TLS endpoint tampering | Actual fingerprint, build pin set, endpoint identity |
+| Failures limited to one region | PoP serving a different cert/key | Region, SNI, IPv4/IPv6, transport, edge changes |
+| Failures limited to old app versions | Pin set outdated, missing backup pin | Client version/adoption and key rollout timeline |
+| TLS PASSES yet API returns 401/403 | App authentication/authorization | App/API logs, token, role, resource policy |
+| Corporate TLS inspection breaks app | Proxy presents certificate outside pin set | Approved trust/inspection policy and network path |
 
-### 13.2. Telemetry cần thiết
+### 13.2. Essential Telemetry
 
 - App version/build, platform/OS version, HTTP stack, **pin policy version**.
-- Hostname được pin, loại pin (leaf SPKI/intermediate/whole cert), kết quả **PKI validation** và **pin match** tách biệt.
-- Loại lỗi, thời gian, khu vực/PoP nếu biết, transport TCP/TLS hay QUIC/HTTP3.
-- Certificate expiration/key rotation event từ CA/CDN/edge.
-- Tỷ lệ kết nối thành công, latency, login/transaction completion, số client offline và số thiết bị chưa cập nhật.
-- Audit thay đổi pin config, code review, signed release và danh sách rollback được phê duyệt.
+- Pinned hostname, pin type (leaf SPKI/intermediate/whole cert), with **PKI validation** and **pin match** results logged separately.
+- Error type, timestamp, region/PoP if known, TCP/TLS vs. QUIC/HTTP3 transport.
+- Certificate expiration/key rotation events from CA/CDN/edge.
+- Connection success rate, latency, login/transaction completion, offline client counts, un-updated devices.
+- Audit trail for pin config changes, code reviews, signed releases, and approved rollback lists.
 
-Không đưa raw private keys, access tokens hoặc toàn bộ TLS secrets vào telemetry. Dấu vân tay public key có thể ghi theo chính sách, nhưng **hostname nội bộ, thông tin thiết bị và địa điểm** vẫn có thể nhạy cảm. Hạn chế retention, truy cập và xuất log.
+Never log raw private keys, access tokens, or full TLS secrets in telemetry. Public-key fingerprints may be logged per policy, yet **internal hostnames, device details, and locations** can still be sensitive—control retention, access, and exports.
 
-### 13.3. Runbook khi pin mismatch tăng đột ngột
+### 13.3. Runbook for Sudden Pin Mismatch Spikes
 
-1. **Xác nhận phạm vi:** app build nào, hostname nào, các vùng/PoP nào, tỷ lệ lỗi và tác động nghiệp vụ.
-2. **Tách nguyên nhân:** chain/SAN/expiration lỗi hay PKI PASS nhưng pin mismatch? Không gọi mọi TLS error là lỗi pin.
-3. **Đối chiếu thay đổi:** cert deployment, rekey, CA migration, CDN configuration, proxy inspection, release và signed pin policy.
-4. **Xác minh provenance của key mới:** liên hệ owner PKI/CDN, kiểm tra key identity qua kênh được tin cậy, không tự học key từ traffic đang nghi bị can thiệp.
-5. **Kích hoạt phương án đã phê duyệt:** dùng backup pin đã phát hành, rollback endpoint **chỉ khi khóa cũ chưa bị compromise**, hoặc triển khai client update qua kênh an toàn độc lập.
-6. **Theo dõi phục hồi:** tỷ lệ pin match, login/transaction SLO, các client lâu không cập nhật; ghi timeline, owner và rollback decision.
-7. **Hậu kiểm:** điều chỉnh rotation calendar, alerts, kế hoạch dự phòng và kiểm thử các edge/TLS stacks bị bỏ sót.
+1. **Confirm scope:** which app builds, hostnames, regions/PoPs, failure rates, and business impact.
+2. **Isolate cause:** is chain/SAN/expiry failing, or did PKI PASS before pin mismatch? Do not label all TLS errors as pin errors.
+3. **Correlate changes:** cert deployments, rekeys, CA migrations, CDN configs, proxy inspection, app releases, and signed pin policies.
+4. **Verify provenance of new key:** contact PKI/CDN owners and verify key identity over trusted out-of-band channels—never learn keys from suspected tampered traffic.
+5. **Execute approved action:** rely on pre-shipped backup pins, roll back endpoint **only if old key is uncompromised**, or push client updates via an independent secure channel.
+6. **Monitor recovery:** pin match rates, login/transaction SLOs, long-offline clients; document timeline, owners, and rollback choices.
+7. **Post-incident review:** adjust rotation calendars, alerts, contingencies, and test any overlooked edge/TLS stacks.
 
-Nếu nghi ngờ **private key bị đánh cắp**, không mặc định quay về key cũ vì lý do availability; cần phối hợp security incident response và quy trình thay chứng chỉ/thu hồi đúng mức rủi ro.
+If **private key compromise** is suspected, never default to rolling back to the old key just for availability; coordinate with security incident response for proper replacement and revocation.
 
-## 14. Kiểm thử pinning bằng ma trận positive/negative
+## 14. Testing Pinning with a Positive/Negative Matrix
 
-Kiểm thử chỉ thực hiện trong **lab hoặc môi trường được cấp phép**, sử dụng những certificate và key pairs do mình quản lý. Không cần tấn công người dùng khác hay intercept kết nối thật để xác minh.
+Run tests only in **labs or authorized environments**, using certificates and key pairs you manage. Never attack real users or intercept live traffic to validate pinning.
 
-| ID | Tình huống | Kỳ vọng | Bằng chứng |
+| ID | Scenario | Expectation | Evidence |
 |---|---|---|---|
-| T01 | Cert hợp lệ, SPKI=K1 đã pin | PASS | PKI PASS, pin match, request thành công |
-| T02 | Cert hợp lệ, SPKI=K2 backup đã pin | PASS | Pin match với backup, API hoạt động |
-| T03 | Cert hợp lệ, SPKI=K3 không pin | **FAIL pin** | PKI PASS nhưng pin mismatch |
-| T04 | Cert tự ký không trust, SPKI=K1 | **FAIL PKI** | Pin không bỏ qua trust validation |
-| T05 | Cert chain hợp lệ, hostname không khớp SAN, SPKI=K1 | **FAIL hostname** | Verify error |
-| T06 | Cert hết hạn, SPKI=K1 | **FAIL validity** | Certificate validation error |
-| T07 | Renew leaf cert giữ K1 | SPKI pin vẫn PASS nếu chain/hostname hợp lệ | Compare old/new cert và SPKI |
-| T08 | Renew và rekey K1→K2 | PASS khi backup pin tồn tại từ trước | Release version, pin set, edge key |
-| T09 | Đổi intermediate CA, giữ leaf key K1 | Leaf SPKI pin có thể PASS; CA pin phải xem lại | Chain và pin semantics |
-| T10 | Rollout K2 tại PoP A, K1 tại PoP B | Cả hai PASS trong giai đoạn migration | PoP/client sampling, canary SLO |
-| T11 | Ứng dụng dùng IPv6/QUIC | Pin policy có hiệu lực đúng TLS endpoint | HTTP stack và transport-specific tests |
-| T12 | App dùng một HTTP client phụ/SDK khác | Không đi qua đường bỏ kiểm tra pin ngoài ý định | HTTP stack inventory + test |
-| T13 | Proxy TLS inspection với CA riêng | Hành vi reject/allow đúng policy đã phê duyệt | Proxy routing, pin/PKI reason |
-| T14 | Client offline 90 ngày rồi quay lại | Không bị khóa nếu vẫn thuộc phiên bản hỗ trợ và pin plan hợp lệ | Reconnect test, rotation timeline |
-| T15 | Thay đổi SAN/redirect sang host khác | Pin chỉ áp đúng domain policy, hostname validation vẫn giữ | Redirect + host/chain checks |
-| T16 | App build debug khác release | Release vẫn enforce pin theo chính sách | Release-like device test |
-| T17 | Expiration của pin policy | Hành vi được hiểu, theo dõi và phê duyệt | Platform-specific test + telemetry |
-| T18 | Backend API trả 403 sau TLS PASS | Không bị nhầm thành pin failure | App AuthZ logs |
-| T19 | Cấp nhầm certificate có PKI PASS nhưng key K3 | App từ chối theo pin | Controlled misissuance simulation trong lab |
-| T20 | Thay key K1 vì bị compromise | Kích hoạt ứng cứu không rollback mù về K1 | Incident runbook và recovery plan |
+| T01 | Valid cert, pinned SPKI=K1 | PASS | PKI PASS, pin match, request succeeds |
+| T02 | Valid cert, pinned backup SPKI=K2 | PASS | Matches backup pin, API works |
+| T03 | Valid cert, unpinned SPKI=K3 | **FAIL pin** | PKI PASSES yet pin mismatches |
+| T04 | Untrusted self-signed cert, SPKI=K1 | **FAIL PKI** | Pin does not bypass trust validation |
+| T05 | Valid chain, hostname misses SAN, SPKI=K1 | **FAIL hostname** | Verification error |
+| T06 | Expired cert, SPKI=K1 | **FAIL validity** | Certificate validation error |
+| T07 | Renew leaf cert keeping K1 | SPKI pin still PASSES if chain/hostname valid | Compare old/new certs and SPKI |
+| T08 | Renew and rekey K1→K2 | PASSES when backup pin pre-shipped | Release version, pin set, edge key |
+| T09 | Switch intermediate CA, keep leaf key K1 | Leaf SPKI pin may PASS; review CA pins | Chain and pin semantics |
+| T10 | Roll out K2 at PoP A, K1 at PoP B | Both PASS during migration window | PoP/client sampling, canary SLO |
+| T11 | App uses IPv6/QUIC | Pin policy applies to actual TLS endpoint | HTTP stack and transport-specific tests |
+| T12 | App uses secondary HTTP client/SDK | Does not route through unpinned bypass path | HTTP stack inventory + tests |
+| T13 | TLS inspection proxy with private CA | Reject/allow behavior matches approved policy | Proxy routing, pin/PKI reason |
+| T14 | Client offline 90 days returns | Not locked out if supported version and valid pin plan | Reconnect test, rotation timeline |
+| T15 | SAN change/redirect to another host | Pin applies strictly per domain policy; hostname checks hold | Redirect + host/chain checks |
+| T16 | Debug vs. release builds | Release enforces pins per policy | Release-like device test |
+| T17 | Pin policy expiration | Behavior understood, monitored, approved | Platform-specific test + telemetry |
+| T18 | Backend API returns 403 after TLS PASS | Not misclassified as pin failure | App AuthZ logs |
+| T19 | Misissued cert passes PKI with key K3 | App rejects via pin | Controlled misissuance simulation in lab |
+| T20 | Key K1 replaced due to compromise | Recovery avoids blind rollback to K1 | Incident runbook and recovery plan |
 
-**Quan trọng:** các ca T03/T04/T05/T06 tách riêng **pin check** và **PKI/hostname check**. Nếu một implementation chấp nhận cert không trust chỉ vì SPKI match, đó là dấu hiệu pinning đã bị dùng sai làm cơ chế trust tuyệt đối.
+**Important:** cases T03/T04/T05/T06 isolate **pin checking** from **PKI/hostname checking**. If an implementation accepts an untrusted cert just because SPKI matches, pinning is being misused as an absolute trust bypass.
 
-## 15. Bài tập thiết kế: ứng dụng mobile qua CDN
+## 15. Design Exercise: Mobile App Behind a CDN
 
-**Bối cảnh giả định:** một doanh nghiệp triển khai ứng dụng mobile truy cập `api.example.test` qua CDN. Công ty điều khiển origin API, nhưng CDN có hai TLS endpoints với key khác nhau ở hai vùng. Hiện tại:
+**Hypothetical scenario:** an enterprise deploys a mobile app calling `api.example.test` via a CDN. The company controls the origin API, while the CDN uses two TLS endpoints with distinct keys across two regions. Current state:
 
-| Thành phần | Trạng thái |
+| Component | State |
 |---|---|
-| Mobile app phiên bản 2.0 | Đã hardcode một leaf SPKI pin **K1** |
-| CDN Region A | Cert hợp lệ, leaf SPKI **K1** |
-| CDN Region B | Cert hợp lệ, leaf SPKI **K2** |
-| Origin backend | Cert/key **K3**, không trực tiếp gặp mobile client |
-| Lịch rotate tại CDN | Dự kiến thay key Region A thành **K4** |
-| Người dùng | Có nhóm thiết bị offline nhiều tuần/tháng |
-| Corporate proxy của một khách hàng | Có TLS inspection bằng CA riêng |
-| Release pipeline | Có phát hành app store, signed app updates |
+| Mobile app v2.0 | Hardcodes a single leaf SPKI pin **K1** |
+| CDN Region A | Valid cert, leaf SPKI **K1** |
+| CDN Region B | Valid cert, leaf SPKI **K2** |
+| Origin backend | Cert/key **K3**, never directly seen by mobile clients |
+| CDN rotation schedule | Planned key change in Region A to **K4** |
+| Users | Subset of devices stay offline for weeks/months |
+| Enterprise customer proxy | Performs TLS inspection using a private CA |
+| Release pipeline | App store delivery, signed app updates |
 
-### Câu hỏi
+### Questions
 
-1. Vì sao app 2.0 có thể kết nối thành công ở Region A nhưng thất bại ở Region B dù cả hai certificate đều hợp lệ theo PKI?
-2. Có nên nhúng pin của origin K3 vào mobile app để khắc phục không?
-3. Nếu chuyển từ leaf cert fingerprint sang leaf SPKI pin, những thay đổi nào giảm rủi ro outage và những thay đổi nào vẫn phá pin?
-4. Hãy đề xuất lộ trình rotation K1/K2/K4 trước khi CDN đổi key.
-5. Nếu app dùng thêm SDK telemetry với một HTTP stack khác, cần kiểm thử điều gì?
-6. Proxy inspection của khách hàng sẽ tác động thế nào và làm sao phân biệt **xung đột policy** với chứng chỉ giả?
-7. Nếu key K1 bị lộ, có nên rollback về K1 để cứu nhóm người dùng chưa cập nhật không?
-8. Chứng chỉ hợp lệ + pin match có chứng minh API đã phân quyền đúng tenant chưa?
+1. Why can app 2.0 connect in Region A yet fail in Region B even though both certificates pass PKI?
+2. Should you embed origin pin K3 in the mobile app to fix this?
+3. Switching from whole-leaf cert fingerprint to leaf SPKI pin: which changes reduce outage risk, and which still break pins?
+4. Propose a rotation roadmap for K1/K2/K4 ahead of the CDN key change.
+5. If the app also embeds a telemetry SDK with a separate HTTP stack, what must be tested?
+6. How does the customer's inspection proxy affect behavior, and how do you distinguish a **policy conflict** from a spoofed certificate?
+7. If key K1 is leaked, should you roll back to K1 to save un-updated users?
+8. Does valid cert + pin match prove the API enforces tenant authorization properly?
 
-### Gợi ý lời giải
+### Solution Hints
 
-- App 2.0 **chỉ nhận K1**, nên kết nối trực tiếp đến TLS endpoint có K2 sẽ **pin mismatch** dù chain/hostname hợp lệ. Cần test mọi PoP/IPv4/IPv6/TCP/QUIC theo thực tế phân phối.
-- Mobile app nhìn thấy **certificate của CDN edge**, không thấy K3 của origin ở phiên TLS đầu; pin K3 không giải quyết vấn đề.
-- SPKI pin chịu được thay cert **giữ cùng public key**; rekey sang K2/K4 vẫn cần pin mới. Whole-certificate pin sẽ bị ảnh hưởng ngay cả khi cert được cấp lại với key cũ.
-- Trước khi rotate: phát hành client chấp nhận **K1, K2, K4** theo scope đã review; đo tỷ lệ adoption và pin mismatch, thử canary, rồi mới mở rộng thay key. Xem lại mức độ cần thiết của từng pin, thỏa thuận lifecycle với CDN và chiến lược hỗ trợ client cũ.
-- HTTP stack/SDK khác có thể không chạy qua cùng pinning policy; cần inventory và test riêng từng luồng HTTPS. Proxy inspection thay certificate mà client thấy, nên có thể bị từ chối theo đúng chính sách pin; không giải quyết bằng bỏ validation vô điều kiện.
-- Nếu K1 compromise, **không rollback mù**; dùng runbook security incident, phương án cập nhật an toàn, truyền thông và thu hồi thay khóa. Cuối cùng, **AuthN/AuthZ của API vẫn độc lập** với TLS pinning.
+- App 2.0 **accepts only K1**, so hitting a TLS endpoint serving K2 yields a **pin mismatch** despite valid chain/hostname. Test every PoP/IPv4/IPv6/TCP/QUIC path matching real traffic distribution.
+- The mobile app sees the **CDN edge certificate**, never origin K3 in the first TLS leg; pinning K3 will not help.
+- SPKI pins survive cert renewals **keeping the same public key**; rekeys to K2/K4 still require new pins. Whole-certificate pins break even when reissuing with the old key.
+- Before rotating: ship a client accepting **K1, K2, K4** within reviewed scope; track adoption and pin mismatches, canary, then expand key rollout. Revisit necessity of each pin, CDN lifecycle SLAs, and legacy client support policies.
+- Different HTTP stacks/SDKs may bypass the main pinning policy; inventory and test each HTTPS flow independently. An inspection proxy swaps the client-visible cert and will be rejected per pin policy; never “fix” by disabling validation unconditionally.
+- If K1 is compromised, **never roll back blindly**; follow the security incident runbook, secure update channel, user comms, and key replacement/revocation. Finally, **API AuthN/AuthZ remains independent** of TLS pinning.
 
-## 16. Quy trình triển khai có thể vận hành lâu dài
+## 16. Long-Term Operable Deployment Process
 
-### Bước 1 — Xác định mức rủi ro và mục tiêu
+### Step 1 — Define Risk Level and Objective
 
-Mô tả tài sản, dữ liệu, các loại client, đối thủ và điểm kiểm soát trong tuyến kết nối. Chứng minh tại sao **PKI/hostname validation, HSTS/CT, kiểm soát CA và application security hiện tại** chưa đủ theo threat model. Nếu không chứng minh được lợi ích, cân nhắc **không pin**.
+Document assets, data, client types, adversaries, and path control points. Demonstrate why **standard PKI/hostname validation, HSTS/CT, CA controls, and current app security** are insufficient under your threat model. If you cannot justify the gain, consider **not pinning**.
 
-### Bước 2 — Kiểm kê TLS endpoints và key ownership
+### Step 2 — Inventory TLS Endpoints and Key Ownership
 
-Ghi domain, CDN/edge/LB, regions, SNI, IPv4/IPv6, QUIC/TCP, public certificate issuers, ai giữ private key và ai có quyền rotate. Cần đánh giá các hệ thống failover, disaster recovery và app SDK sử dụng host khác.
+Record domains, CDNs/edges/LBs, regions, SNIs, IPv4/IPv6, QUIC/TCP, public certificate issuers, key custodians, and rotation authorities. Account for failover systems, disaster recovery, and third-party SDK hosts.
 
-### Bước 3 — Lựa chọn loại pin theo rủi ro
+### Step 3 — Pick Pin Type Based on Risk
 
-Quyết định leaf SPKI, intermediate SPKI hay một phương pháp khác dựa trên **mức thu hẹp trust surface và vòng đời key**. Tránh pin root CA rộng mà không giải thích được giá trị; tránh whole-cert pin cho dịch vụ tự renew nếu không có quy trình app update tương ứng.
+Choose leaf SPKI, intermediate SPKI, or an alternative based on **trust-surface reduction and key lifecycle**. Avoid broad root CA pins without clear value; avoid whole-cert pins on auto-renewing services without matching app update pipelines.
 
-### Bước 4 — Bảo vệ nguồn pin và cập nhật
+### Step 4 — Protect Pin Sources and Updates
 
-Lấy fingerprint từ certificate/key đã được xác minh provenance; có code review, signed release, khả năng so sánh cấu hình đã phát hành. Backup pin phải sẵn **trước** rotation, được lưu và kiểm soát private key an toàn. Remote updates nếu có phải **authenticated, tamper-resistant và có chống rollback**.
+Derive fingerprints from provenance-verified certs/keys; enforce code review, signed releases, and config diff checks. Backup pins must exist **before** rotation, with private keys secured. Remote updates, if used, must be **authenticated, tamper-resistant, and anti-rollback protected**.
 
-### Bước 5 — Giữ nguyên validation bình thường
+### Step 5 — Preserve Normal Validation
 
-Không override TLS trust/hostname checks theo hướng chấp nhận mọi certificate. Khi pin mismatch, fail theo chính sách đã thiết kế, **không silently fallback sang HTTP hoặc chế độ bỏ pin**.
+Never override TLS trust/hostname checks to accept arbitrary certificates. On pin mismatch, fail closed per design—**never silently fall back to HTTP or unpinned mode**.
 
-### Bước 6 — Canary và negative tests
+### Step 6 — Canary and Negative Tests
 
-Chạy đủ ma trận: cert hợp lệ/unpinned, pinned/untrusted, wrong SAN, expired cert, backup key, CDN PoP, app release, offline clients và proxy environment. Đánh giá impact về business SLO, không chỉ “request đã mã hóa”.
+Run the full matrix: valid/unpinned cert, pinned/untrusted cert, wrong SAN, expired cert, backup key, CDN PoPs, release builds, offline clients, and proxy environments. Measure business SLO impact, not just “request was encrypted.”
 
-### Bước 7 — Theo dõi fleet và chuẩn bị incident
+### Step 7 — Monitor Fleet and Prepare for Incidents
 
-Đo app versions, số client chưa cập nhật, pin check result, cert expiry, key rotation logs, khả năng phân biệt lỗi. Có emergency contact giữa mobile team, network/PKI, CDN provider và SOC. Khi key compromise, ưu tiên an ninh danh tính và quy trình thu hồi thay vì chỉ cố giữ key cũ.
+Track app versions, un-updated client counts, pin check results, cert expirations, key rotation logs, and granular error classification. Establish emergency contacts across mobile, network/PKI, CDN vendor, and SOC. On key compromise, prioritize identity security and revocation over keeping the old key alive.
 
-### Bước 8 — Rà soát định kỳ hoặc khi thay kiến trúc
+### Step 8 — Review Periodically and on Architecture Changes
 
-Mỗi lần đổi CA, cert automation, CDN, API hostname, region, TLS stack, mobile runtime hoặc vendor SDK đều phải review pin policy. Xóa pin không còn được phép và cập nhật runbook; đừng để **pin bất biến trong app nhiều năm** mà không có người sở hữu.
+Every CA change, cert automation change, CDN switch, API hostname edit, region addition, TLS stack upgrade, mobile runtime update, or vendor SDK addition requires reviewing pin policy. Retire obsolete pins and update runbooks; never leave **immutable years-old pins** unowned inside an app.
 
-## 17. Checklist certificate pinning và giới hạn áp dụng
+## 17. Certificate Pinning and Scope Limits Checklist
 
-- [ ] Có threat model chứng minh vì sao cần pinning ngoài xác minh TLS/PKI chuẩn.
-- [ ] Biết điểm TLS termination thật mà client nhìn thấy: CDN/WAF/LB hay origin.
-- [ ] Đã phân biệt whole-certificate fingerprint, leaf SPKI, intermediate/root SPKI và custom CA trust store.
-- [ ] Ưu tiên SPKI theo nhu cầu nếu muốn hỗ trợ cert renewal giữ nguyên key, nhưng vẫn có rotation plan.
-- [ ] Không coi root CA pin quá rộng là tương đương pin đúng endpoint key.
-- [ ] Giữ chain validation, SAN/hostname, validity, usage và trust policies; pin phải là lớp bổ sung.
-- [ ] Không bật HPKP header cho public website như một kiểm soát mới.
-- [ ] Không dùng pinning để thay HSTS, CT, CAA, DNSSEC, mTLS, firewall hay AuthN/AuthZ.
-- [ ] Nguồn pin được xác minh, không học khóa lần đầu từ một kết nối chưa đáng tin mà không có bootstrap bảo mật.
-- [ ] Có primary và backup pins/keys phù hợp, backup sẵn trước khi rotate.
-- [ ] Có thời gian đủ để phân phối client update và xử lý nhóm offline/không cập nhật.
-- [ ] Không tái sử dụng private key quá lâu chỉ vì muốn giữ cùng SPKI pin.
-- [ ] Kiểm thử rotation, CA/CDN migration, canary, rollback và tình huống private key compromise.
-- [ ] Pin policy được gắn đúng hostname/scope, hiểu cách wildcard/subdomain/redirect hoạt động.
-- [ ] Kiểm thử mọi PoP/region, IPv4/IPv6, TCP/TLS và QUIC/HTTP3 khi áp dụng.
-- [ ] Đã kiểm tra tất cả HTTP stacks, SDKs, proxy hoặc TLS library có thể tạo kết nối riêng.
-- [ ] Debug/staging và release có trust/pin behavior rõ; bản phát hành được kiểm thử thật.
-- [ ] Phân biệt lỗi DNS/network, PKI, hostname, pin mismatch và API AuthZ trong logs.
-- [ ] Có quyết định rõ với corporate TLS inspection và proxy, không tắt validation vô điều kiện.
-- [ ] Remote pin update phải xác thực/toàn vẹn, chống thay đổi trái phép và xử lý rollback.
-- [ ] Có monitoring client versions, pin expiration nếu có, certificate expiration và security control coverage.
-- [ ] Không ghi private keys, session secrets hay token vào logs hoặc bundle ứng dụng.
-- [ ] Có runbook riêng cho pin outage bình thường và lộ khóa xác thực dài hạn.
-- [ ] Chấp nhận **không pin** khi rủi ro vận hành lớn hơn giá trị an ninh được chứng minh.
+- [ ] Documented threat model proving why pinning is needed beyond standard TLS/PKI validation.
+- [ ] Identified the real client-facing TLS termination point: CDN/WAF/LB vs. origin.
+- [ ] Distinguished whole-certificate fingerprint, leaf SPKI, intermediate/root SPKI, and custom CA trust store.
+- [ ] Prefer SPKI where renewals keep the same key while maintaining a key-rotation plan.
+- [ ] Never equate overly broad root CA pinning with pinning the specific endpoint key.
+- [ ] Preserve chain validation, SAN/hostname, validity, usage, and trust policies; pinning is an additive layer.
+- [ ] Never enable HPKP headers on public websites as a new control.
+- [ ] Never use pinning to replace HSTS, CT, CAA, DNSSEC, mTLS, firewalls, or AuthN/AuthZ.
+- [ ] Verify pin provenance; never learn keys on first use over an untrusted connection without secure bootstrapping.
+- [ ] Maintain primary and backup pins/keys, staging backups prior to rotation.
+- [ ] Allow ample lead time for client update rollout and handling offline/un-updated fleets.
+- [ ] Never reuse private keys excessively just to keep the same SPKI pin.
+- [ ] Test rotation, CA/CDN migration, canary, rollback, and private-key compromise scenarios.
+- [ ] Scope pin policies strictly by hostname, understanding wildcard/subdomain/redirect behavior.
+- [ ] Test across all PoPs/regions, IPv4/IPv6, TCP/TLS, and QUIC/HTTP3 where applicable.
+- [ ] Inspect all HTTP stacks, SDKs, proxies, and TLS libraries capable of opening separate connections.
+- [ ] Clarify debug/staging vs. release trust/pin behavior; test real release binaries.
+- [ ] Separate DNS/network, PKI, hostname, pin mismatch, and API AuthZ errors in logs.
+- [ ] Define clear policy for corporate TLS inspection and proxies without unconditionally disabling validation.
+- [ ] Ensure any remote pin update is authenticated, integrity-checked, tamper-resistant, and anti-rollback protected.
+- [ ] Monitor client versions, pin expirations (if any), certificate expirations, and control coverage.
+- [ ] Never log private keys, session secrets, or tokens in logs or app bundles.
+- [ ] Maintain separate runbooks for routine pin outages and long-term key compromises.
+- [ ] Be willing **not to pin** when operational outage risk outweighs proven security value.
 
-**Ghi nhớ:** **Certificate pinning không mã hóa thêm dữ liệu và không thay thế PKI**. Nó giúp client giới hạn **chứng chỉ/khóa công khai được chấp nhận** đối với một hostname trong những threat model cụ thể. Giá trị bảo vệ phụ thuộc vào **kiểm tra trust/hostname đúng, phạm vi pin đủ hẹp, nguồn key đáng tin và khả năng cập nhật/rotate an toàn**. Không có backup pin và kế hoạch khôi phục, một cơ chế tăng độ chắc chắn về danh tính có thể biến thành **nguyên nhân khiến toàn bộ ứng dụng mất khả dụng**.
+**Takeaway:** **Certificate pinning adds no extra encryption and does not replace PKI.** It lets clients narrow **which certificates/public keys are accepted** for a hostname under specific threat models. Its protective value depends on **proper trust/hostname verification, tight pin scope, verified key provenance, and safe update/rotation execution**. Without backup pins and recovery plans, an identity-hardening mechanism can easily become **the cause of a total application outage**.

@@ -1,415 +1,414 @@
-# Archive extraction safety — Đặc tả yêu cầu giải nén an toàn
+# Archive extraction safety — Security requirements specification for safe decompression
 
-## 1. Mục tiêu bảo mật của giải nén
+## 1. Security objective of archive extraction
 
-**Archive extraction safety** là tập yêu cầu bảo đảm việc đọc và giải nén một gói dữ liệu không làm ghi ra ngoài phạm vi được phép, ghi đè dữ liệu, tạo đối tượng hệ thống không được phép hoặc tiêu thụ tài nguyên vượt giới hạn.
+**Archive extraction safety** is the set of requirements ensuring that reading and extracting a data package never writes outside permitted scope, overwrites data, creates disallowed system objects, or consumes resources beyond limits.
 
-Một archive là đầu vào không tin cậy. Tên từng mục, cấu trúc thư mục, thuộc tính liên kết, loại đối tượng, kích thước khai báo và nội dung sau giải nén đều cần được kiểm soát. Việc nhận diện tệp là ZIP hoặc một định dạng được phép chưa chứng minh quá trình giải nén an toàn.
+An archive is untrusted input. Every entry's name, directory structure, link attributes, object type, declared size, and post-extraction content require control. Identifying a file as ZIP or an allowed format does not prove extraction is safe.
 
-Trong module chuyển mô hình đe dọa thành yêu cầu bảo mật, mục tiêu là trả lời:
+In the module on translating threat models into security requirements, the goal is to answer:
 
-> Archive nào được phép, từng mục được tạo ở đâu, thuộc loại gì, dùng tối đa bao nhiêu tài nguyên, khi lỗi phải xử lý thế nào và khi nào kết quả được đưa vào sử dụng?
+> Which archives are permitted, where is each entry created, of what type, using at most how many resources, how are errors handled, and when are results released for use?
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-- Đặc tả ranh giới đường dẫn và loại đối tượng được phép tạo.
-- Xử lý tên mơ hồ, liên kết, trùng tên và thay đổi đường dẫn trong khi ghi.
-- Đặt giới hạn dựa trên dữ liệu thực sự giải nén, thay vì chỉ tin metadata.
-- Quy định cách ly, dọn dữ liệu lỗi và công bố một kết quả đầy đủ.
-- Liên kết yêu cầu với kiến trúc và bằng chứng kiểm thử.
+- Specify path boundaries and allowed object types to create.
+- Handle ambiguous names, links, name collisions, and path mutations during writes.
+- Set limits based on actually extracted data rather than trusting metadata alone.
+- Define quarantine, cleanup of failed data, and publication of a complete result.
+- Link requirements to architecture and test evidence.
 
-Bài học dùng hồ sơ ZIP giả định cho chức năng nhập bộ tài liệu. Các giới hạn số là ví dụ để minh họa cách viết yêu cầu đo được, không phải giá trị mặc định cho mọi ứng dụng.
+This lesson uses a hypothetical ZIP profile for a document-bundle import feature. Numeric limits are examples illustrating how to write measurable requirements, not default values for every application.
 
-## 2. Bề mặt tấn công nằm trong từng mục archive
+## 2. Attack surface inside each archive entry
 
-Một mục trong archive có thể chứa tên tương đối, đường dẫn tuyệt đối, thông tin liên kết, quyền truy cập hoặc một khối dữ liệu có kích thước sau giải nén lớn hơn nhiều kích thước truyền.
+An entry inside an archive can carry a relative name, absolute path, link information, permissions, or a data payload whose extracted size far exceeds its transfer size.
 
-| Kịch bản rủi ro | Tác động | Yêu cầu cần hình thành |
+| Risk scenario | Impact | Requirement to form |
 |---|---|---|
-| Tên mục đi ra ngoài thư mục đích | Ghi vào cấu hình, dữ liệu tenant khác hoặc vị trí được thành phần khác sử dụng. | Giữ mọi thao tác tạo và ghi bên trong vùng làm việc đã xác lập. |
-| Liên kết trỏ ra ngoài | Đường dẫn nhìn như ở trong vùng đích nhưng đối tượng thực nằm ngoài. | Chính sách rõ về liên kết và cơ chế không đi theo liên kết trái phép. |
-| Hai mục cùng ánh xạ tới một tên | Ghi đè hoặc bộ kiểm tra và bộ sử dụng thấy nội dung khác nhau. | Từ chối trùng tên theo cách diễn giải của nơi lưu trữ. |
-| Tên tệp xung đột với thư mục | Một mục thay đổi ý nghĩa của đường dẫn cho mục khác. | Kiểm tra cây đích và không thay thế loại đối tượng. |
-| Dữ liệu bung ra quá lớn | Hết dung lượng, bộ nhớ, thời gian hoặc số đối tượng hệ thống tệp. | Giới hạn số mục, byte thực tế, thời gian và tài nguyên toàn cục. |
-| Archive lồng nhiều tầng | Công việc tiếp tục tăng qua các lần giải nén. | Chính sách không giải nén lồng hoặc ngân sách chung cho mọi tầng. |
-| Archive hỏng ở cuối | Một phần kết quả đã bị dùng trước khi phát hiện lỗi. | Chỉ công bố khi toàn bộ công việc đạt điều kiện. |
-| Tên an toàn lúc kiểm tra nhưng đích thay đổi lúc ghi | Kiểm tra đường dẫn không còn đúng tại điểm sử dụng. | Bảo vệ ranh giới trong thao tác thực tế, không chỉ so chuỗi trước đó. |
+| Entry name escapes target directory | Writes into configs, another tenant's data, or locations used by other components. | Keep all creation and write operations within the established workspace. |
+| Link pointing outside | Path appears inside destination yet actual target sits outside. | Explicit link policy and mechanism to avoid following unauthorized links. |
+| Two entries map to one name | Overwrite, or validator and consumer see different content. | Reject name collisions under the storage target's interpretation rules. |
+| Filename conflicts with directory | One entry alters path meaning for another entry. | Validate target tree and never replace object types. |
+| Extracted data expands too large | Exhausts storage, memory, time, or filesystem objects. | Bound entry count, actual bytes, duration, and global resources. |
+| Deeply nested archives | Work keeps multiplying across extraction rounds. | No-nested-extraction policy or shared budget across all layers. |
+| Archive corrupted at the end | Partial results already used before error detection. | Publish only when the entire job meets conditions. |
+| Name safe at check time, target changed at write time | Path check no longer holds at point of use. | Protect boundary inside actual I/O operation, not just prior string check. |
 
-Chuỗi truy vết nên có dạng:
+The traceability chain should take the form:
 
-> Rủi ro → bất biến → yêu cầu → điểm thực thi → ca kiểm thử → bằng chứng.
+> Risk → invariant → requirement → enforcement point → test case → evidence.
 
-“Dùng thư viện giải nén” là một lựa chọn thiết kế. Cần kiểm chứng thư viện và cấu hình đã chọn có thực thi đầy đủ chính sách đường dẫn, loại mục và giới hạn tài nguyên của ứng dụng hay không.
+"Use an extraction library" is a design choice. Verify that the chosen library and configuration actually enforce the application's path policies, entry-type rules, and resource limits.
 
-## 3. Hồ sơ giải nén và các bất biến
+## 3. Extraction profile and invariants
 
-### 3.1. Hồ sơ minh họa
+### 3.1. Illustrative profile
 
-Chức năng nhập bộ tài liệu chấp nhận một ZIP không mã hóa, không chia nhiều phần, thuộc phạm vi hỗ trợ đã được phê duyệt. Các mục được tạo chỉ là thư mục và tệp thông thường.
+The document-bundle import feature accepts an unencrypted, non-split ZIP within approved support scope. Created entries may only be directories and regular files.
 
-| Thuộc tính | Giới hạn của ví dụ |
+| Attribute | Example limit |
 |---|---|
-| Archive đầu vào | Tối đa 25 MiB; 1 MiB bằng 1.048.576 byte. |
-| Số mục | Tối đa 1.000 mục, tính cả thư mục. |
-| Đối tượng được tạo | Tối đa 2.000 tệp và thư mục, gồm thư mục cha tạo bổ sung. |
-| Một tệp sau giải nén | Tối đa 20 MiB. |
-| Tổng byte tệp sau giải nén | Tối đa 200 MiB. |
-| Tỷ lệ mở rộng tổng | Không quá 100 lần kích thước archive đã nhận đủ; đây là kiểm soát bổ sung. |
-| Độ sâu đường dẫn | Tối đa tám thành phần tên, tính cả tên tệp nếu là tệp. |
-| Thời gian công việc | Tối đa mười giây thời gian thực từ khi bắt đầu xử lý. |
-| Bộ nhớ worker | Tối đa 128 MiB cho công việc trong cấu hình thử. |
-| Dung lượng tạm một công việc | Tối đa 256 MiB, gồm đầu vào và dữ liệu tạm thuộc công việc. |
-| Archive lồng | Không tự giải nén; tệp archive bên trong không thuộc hồ sơ nhập này. |
-| Liên kết và loại đặc biệt | Không tạo symlink, hard link, thiết bị, pipe, socket hoặc loại ngoài hồ sơ. |
-| Công bố | Chỉ sau khi toàn bộ gói và nội dung cần dùng đều đạt kiểm tra. |
+| Input archive | Max 25 MiB; 1 MiB equals 1,048,576 bytes. |
+| Entry count | Max 1,000 entries, including directories. |
+| Created objects | Max 2,000 files and directories, including implicitly created parent directories. |
+| Single extracted file | Max 20 MiB. |
+| Total extracted file bytes | Max 200 MiB. |
+| Total expansion ratio | At most 100× the fully received archive size; this is an auxiliary control. |
+| Path depth | Max eight name components, including the filename if it is a file. |
+| Job duration | Max ten seconds wall-clock time from processing start. |
+| Worker memory | Max 128 MiB per job in test configuration. |
+| Temp space per job | Max 256 MiB, covering input and job temporary data. |
+| Nested archives | Not auto-extracted; inner archive files fall outside this import profile. |
+| Links and special types | Never create symlinks, hard links, devices, pipes, sockets, or out-of-profile types. |
+| Publication | Only after the entire package and required contents pass checks. |
 
-Một thư mục khai báo trong archive và thư mục cha do ứng dụng tự tạo phải được tính riêng trong phép đo tài nguyên phù hợp. Giới hạn 1.000 mục không thay thế giới hạn số đối tượng thực tế hoặc dung lượng tạm.
+Directories declared in the archive and parent directories auto-created by the application must both be counted appropriately in resource measurements. A 1,000-entry cap does not replace limits on actual filesystem objects or temp storage.
 
-Tỷ lệ mở rộng không phải kiểm soát duy nhất. Archive có thể vượt ngân sách tuyệt đối dù tỷ lệ thấp; dữ liệu thêm vào archive cũng có thể làm tỷ lệ nhìn nhỏ hơn mà không làm giảm lượng dữ liệu bung ra.
+Expansion ratio is not the sole control. An archive can exceed absolute budgets even at a low ratio; padding an archive with extra data can also make the ratio look smaller without reducing extracted payload size.
 
-### 3.2. Bất biến cần giữ
+### 3.2. Invariants to preserve
 
-1. Mọi đối tượng được tạo và mọi byte được ghi thuộc đúng vùng làm việc riêng của công việc.
-2. Archive không được ghi đè dữ liệu có trước hoặc nội dung của công việc khác.
-3. Không tạo hoặc đi theo loại liên kết và đối tượng bị cấm.
-4. Tên mục không dẫn tới nhiều cách ánh xạ trái chính sách.
-5. Tổng công việc và tài nguyên thực dùng không vượt hồ sơ.
-6. Dữ liệu chưa được chấp nhận không được phục vụ hoặc dùng như kết quả hoàn chỉnh.
-7. Lỗi ở bất kỳ bước bắt buộc nào làm toàn bộ gói không được công bố.
-8. Kết quả và bằng chứng phải gắn với đúng phiên bản archive đã xử lý.
+1. Every created object and every written byte belongs to the job's dedicated private workspace.
+2. Archives must not overwrite pre-existing data or another job's content.
+3. Disallowed link and object types must neither be created nor followed.
+4. Entry names must not lead to multiple out-of-policy mappings.
+5. Total work and actual consumed resources stay within profile.
+6. Unaccepted data must never be served or used as a complete result.
+7. Failure at any mandatory step prevents publishing the entire package.
+8. Results and evidence must bind to the exact processed archive version.
 
-Các bất biến áp dụng cả khi xử lý đồng thời, retry, worker dừng hoặc archive hỏng. Không chỉ kiểm tra đường đi thành công.
+Invariants hold during concurrency, retries, worker crashes, or corrupted archives. Do not test only the happy path.
 
-## 4. Ranh giới đường dẫn: kiểm soát nơi ghi thực tế
+## 4. Path boundaries: controlling actual write locations
 
-### 4.1. Không ghép tên mục trực tiếp thành đích ghi
+### 4.1. Never concatenate entry names directly as write targets
 
-Tên mục là dữ liệu do bên gửi kiểm soát. Các nhóm cần kiểm tra gồm:
+Entry names are sender-controlled data. Groups to check include:
 
-- Đường dẫn tuyệt đối, tên có gốc đĩa hoặc gốc mạng ngoài phạm vi cho phép.
-- Thành phần đi lên thư mục cha hoặc cách mã hóa gây diễn giải khác nhau.
-- Ký tự phân cách và tiền tố được môi trường đích hiểu là cấu trúc đường dẫn.
-- Ký tự điều khiển, thành phần rỗng hoặc tên đặc biệt không được hồ sơ hỗ trợ.
-- Tên dành riêng, luồng dữ liệu phụ hoặc dạng tên đặc thù của hệ thống đích.
-- Tên quá dài hoặc quá sâu.
+- Absolute paths, drive-rooted names, or network roots outside allowed scope.
+- Parent-traversal components or encodings causing divergent interpretations.
+- Separators and prefixes interpreted as path structure by the target environment.
+- Control characters, empty components, or special names unsupported by the profile.
+- Reserved names, alternate data streams, or target-system-specific forms.
+- Overly long or overly deep names.
 
-Một số ví dụ tên để đưa vào bộ mẫu kiểm thử là “../outside.txt”, đường dẫn bắt đầu từ gốc hoặc tên chứa tiền tố ổ đĩa. Đây là dữ liệu thử cho chính sách từ chối; không được dùng chúng làm đường ghi thật trên hệ thống sử dụng.
+Examples to include in test sample sets are `"../outside.txt"`, rooted paths, or names with drive prefixes. These are test inputs for rejection policy; never use them as real write paths on live systems.
 
-Hồ sơ phải nêu định dạng tên và cách giải mã. Không giải mã lặp nhiều vòng hoặc chuẩn hóa theo nhiều quy tắc không thống nhất giữa kiểm tra và ghi.
+The profile must state name encoding and decoding rules. Never decode repeatedly or normalize with inconsistent rules between checking and writing.
 
-### 4.2. So chuỗi tiền tố không chứng minh nằm trong gốc
+### 4.2. Prefix string matching does not prove containment
 
-Một đường dẫn có cùng chuỗi đầu với tên thư mục gốc có thể là thư mục bên cạnh. Điều kiện phải được đánh giá theo thành phần đường dẫn và ngữ nghĩa của nơi lưu trữ, không chỉ bằng phép so chuỗi đơn giản.
+A path sharing a leading string with a root folder name can actually be a sibling directory. Containment must be evaluated by path components and storage semantics, not simple string prefix comparisons.
 
-Chuẩn hóa tên rồi kiểm tra đích còn nằm trong gốc là một bước cần thiết cho thiết kế giữ cấu trúc thư mục. Tuy nhiên, nó chưa giải quyết việc một thành phần đã là liên kết hoặc bị đổi sau kiểm tra.
+Normalizing names and verifying the target remains inside the root is necessary when preserving directory structure. However, it does not address an existing link component or post-check mutation.
 
-Với đích chưa tồn tại, cũng không thể chỉ dựa vào việc “lấy đường dẫn thực của tệp cuối” mà bỏ qua cách tạo các thư mục cha. Cần bảo vệ từng thao tác tạo và mở đối tượng.
+For targets that do not yet exist, one also cannot rely solely on "resolving the real path of the final file" while ignoring how parent directories are created. Every create and open operation must be protected.
 
-### 4.3. Ranh giới phải còn đúng khi thao tác hệ thống tệp
+### 4.3. Boundaries must still hold during filesystem operations
 
-Thiết kế cần có vùng làm việc riêng do máy chủ tạo, quyền hạn chế và cơ chế tránh đi theo liên kết không được phép. Nếu nền tảng hỗ trợ thao tác tương đối theo handle thư mục và kiểm soát liên kết, có thể dùng để ràng buộc nơi tạo.
+Design requires a server-created dedicated workspace, restricted permissions, and mechanisms to avoid following disallowed links. Where the platform supports directory-handle-relative operations and link controls, use them to anchor creation locations.
 
-Nếu không thể chứng minh giữ ranh giới an toàn trên môi trường hiện tại, cần thay thiết kế, chẳng hạn lưu mỗi tệp bằng định danh máy chủ và quản lý cấu trúc logic bằng manifest. Không xem một phép kiểm tra tên trước đó là đủ để bù cho thao tác ghi không bảo vệ được.
+If boundary containment cannot be proven safe in the current environment, change the design—for example, storing each file under a server identifier and managing logical structure via a manifest. Never treat an earlier name check as sufficient to compensate for unprotected writes.
 
-Phương án lưu phẳng vẫn cần kiểm tra tên logic trước khi cho tải lại hoặc xuất thành archive. Nếu giữ nguyên một tên nguy hiểm trong manifest rồi tái dùng nó ở bước xuất, rủi ro có thể chuyển sang bước sau.
+Even flat storage requires validating logical names before re-download or re-export into an archive. Retaining a dangerous name in a manifest and reusing it during export simply shifts the risk downstream.
 
-## 5. Liên kết, loại mục và quyền thuộc tính
+## 5. Links, entry types, and attribute permissions
 
-### 5.1. Hồ sơ hẹp: chỉ tệp thông thường và thư mục
+### 5.1. Narrow profile: regular files and directories only
 
-Trong ví dụ, mọi mục biểu diễn symlink, hard link hoặc loại đặc biệt đều bị từ chối. Không xử lý một mục chưa hiểu rõ loại như tệp thông thường để tiếp tục.
+In the example, every entry representing a symlink, hard link, or special type is rejected. Never treat an entry of unknown type as a regular file just to keep going.
 
-Cần xác minh thư viện có cung cấp đủ thông tin cho chính sách. Nếu không nhận diện được thuộc tính cần thiết, thiết kế chưa đủ căn cứ chấp nhận các mục đó.
+Verify the library exposes enough information to enforce the policy. If required attributes cannot be inspected, the design lacks grounds to accept those entries.
 
-Không khôi phục tùy ý quyền thực thi, chủ sở hữu, thuộc tính hệ thống hoặc metadata quyền từ archive. Đối tượng đầu ra dùng quyền do máy chủ xác lập theo nhu cầu nghiệp vụ.
+Never arbitrarily restore executable permissions, owners, system attributes, or permission metadata from an archive. Output objects take server-established permissions matching business needs.
 
-Các nội dung giải nén không được tự chạy, tự nạp thành cấu hình hoặc đưa vào vị trí được hệ thống thực thi. Giải nén thành công chỉ tạo dữ liệu để bước kiểm tra tiếp theo xem xét.
+Extracted contents must never auto-execute, auto-load as configuration, or land in system-executed locations. Successful extraction only produces data for subsequent inspection steps to examine.
 
-### 5.2. Cấm liên kết không chỉ là kiểm tra metadata
+### 5.2. Forbidding links is more than checking metadata
 
-Ngay cả khi archive không khai báo liên kết, vùng đích có thể chứa sẵn liên kết hoặc bị một chủ thể khác sửa. Vì vậy, cần đồng thời:
+Even if an archive declares no links, the target area might already contain links or be modified by another actor. Therefore, enforce simultaneously:
 
-- Không dùng lại thư mục đích có nội dung không được kiểm soát.
-- Không cho người tải lên hoặc công việc khác sửa vùng đang xử lý.
-- Không đi theo liên kết trong các thành phần đường dẫn khi tạo và ghi.
-- Không ghi đè đối tượng tồn tại mà chưa chứng minh đúng chính sách.
+- Never reuse target directories containing uncontrolled content.
+- Never allow uploaders or other jobs to modify the active processing zone.
+- Never follow links in path components during creation and writing.
+- Never overwrite existing objects without proving policy compliance.
 
-Việc chống liên kết và kiểm soát quyền vùng làm việc phải áp dụng tới thời điểm ghi dữ liệu, không chỉ trong một vòng duyệt archive trước đó.
+Link prevention and workspace access controls must hold through data-write time, not merely during an earlier archive pre-scan pass.
 
-## 6. Tên trùng, tên mơ hồ và cây đích
+## 6. Duplicate names, ambiguous names, and the target tree
 
-### 6.1. Định nghĩa trùng theo nơi lưu trữ
+### 6.1. Defining collisions per storage target
 
-Hai tên khác chuỗi có thể ánh xạ tới cùng đích do phân biệt hoa thường, chuẩn hóa Unicode hoặc quy tắc tên của nền tảng.
+Two distinct strings can map to the same destination due to case sensitivity, Unicode normalization, or platform naming rules.
 
-Hồ sơ phải xác định quy tắc tên logic và kiểm tra tương thích với môi trường đích. Với môi trường không phân biệt hoa thường, các mục chỉ khác hoa thường không được âm thầm ghi đè nhau.
+The profile must define logical name rules and check compatibility with the target environment. On case-insensitive targets, entries differing only by case must not silently overwrite each other.
 
-Trong ví dụ, phát hiện hai mục cùng ánh xạ tới một đích làm toàn bộ gói bị từ chối. Không dùng chính sách “mục cuối thắng” vì bộ kiểm tra và thành phần đọc có thể không chọn cùng một mục.
+In the example, detecting two entries mapping to one destination rejects the entire package. Never adopt a "last entry wins" policy because the validator and reader may not pick the same entry.
 
-### 6.2. Kiểm tra cả xung đột tệp–thư mục
+### 6.2. Check file–directory conflicts too
 
-Nếu archive chứa tệp “reports” rồi chứa “reports/a.csv”, cây đích không thể coi “reports” đồng thời là tệp thông thường và thư mục. Phải từ chối xung đột, không thay loại đối tượng để tiếp tục.
+If an archive contains file `"reports"` and then `"reports/a.csv"`, the target tree cannot treat `"reports"` simultaneously as a regular file and a directory. Reject conflicts rather than changing object types to continue.
 
-Tương tự, không cho một mục xuất hiện sau thay thế thư mục cha đã được tạo cho mục trước. Việc tạo tệp mới cần có ngữ nghĩa không ghi đè và phát hiện xung đột thực tế tại nơi lưu trữ.
+Likewise, never let a later entry replace a parent directory created for an earlier entry. New file creation needs non-overwriting semantics and real conflict detection at the store.
 
-Có thể lập manifest cây dự kiến trước để phát hiện lỗi sớm. Vòng ghi vẫn phải áp lại các bảo vệ cần thiết; manifest không thay cho cơ chế tạo đối tượng an toàn.
+A target tree manifest may be built upfront to fail fast. The write pass must still re-enforce required protections; a manifest does not replace safe object-creation mechanisms.
 
-### 6.3. Cùng dữ liệu, cùng cách diễn giải
+### 6.3. Same data, same interpretation
 
-Bước duyệt trước và bước giải nén phải dùng cùng phiên bản archive bất biến cùng quy tắc giải mã, chuẩn hóa và nhận diện mục.
+Pre-scan and extraction passes must use the exact same immutable archive version and identical decoding, normalization, and entry-identification rules.
 
-Nếu metadata của archive mâu thuẫn hoặc thành phần đọc đưa ra cách diễn giải không nhất quán, phải có kết quả từ chối hoặc chưa thể kết luận. Không tự chọn cách diễn giải thuận lợi để vượt kiểm tra.
+If archive metadata is contradictory or readers give inconsistent interpretations, return rejection or inconclusive. Never pick a favorable interpretation to pass checks.
 
-## 7. Giới hạn theo dữ liệu thực tế
+## 7. Limits based on actual data
 
-### 7.1. Metadata là đầu vào, không phải ngân sách đã được chứng minh
+### 7.1. Metadata is input, not a proven budget
 
-Kích thước khai báo có thể sai, chưa đầy đủ hoặc không phản ánh toàn bộ chi phí xử lý. Có thể dùng nó để từ chối sớm khi chắc chắn vượt hồ sơ, nhưng vẫn phải đếm dữ liệu thực sự được tạo.
+Declared sizes can be wrong, incomplete, or fail to reflect full processing costs. They can be used to fail fast when clearly over profile, yet actual generated data must still be counted.
 
-Không cấp phát bộ nhớ theo một kích thước khai báo chưa được kiểm tra. Thiết kế nên đọc theo bộ đệm hữu hạn và thực thi giới hạn trong quá trình giải nén.
+Never allocate memory based on an unverified declared size. Designs should read with bounded buffers and enforce limits during extraction.
 
-Các bộ đếm cần có:
+Required counters:
 
-- Số mục đọc được thực tế, kể cả thư mục và các mục cuối cùng bị từ chối.
-- Số đối tượng hệ thống tệp đã tạo, bao gồm thư mục cha tạo bổ sung.
-- Byte thực tế của mỗi tệp và tổng các tệp.
-- Dung lượng tạm, gồm đầu vào, dữ liệu dở dang và sản phẩm trung gian.
-- Độ sâu và độ dài tên theo quy tắc của hồ sơ.
-- Thời gian thực, bộ nhớ và công việc đang chạy.
+- Actual entries read, including directories and entries ultimately rejected.
+- Created filesystem objects, including implicitly created parent directories.
+- Actual bytes per file and across all files.
+- Temporary storage, including input, partial outputs, and intermediates.
+- Depth and name length per profile rules.
+- Wall-clock time, memory, and active jobs.
 
-Phép cộng phải được bảo vệ trước tràn số. Nếu không thể tính hoặc xác minh an toàn, không được coi giới hạn là chưa chạm.
+Summations must guard against integer overflow. If bounds cannot be computed or verified safely, never assume limits are unmet.
 
-### 7.2. Kiểm tra trước khi ghi thêm
+### 7.2. Check before writing more
 
-Mã giả minh họa ngữ nghĩa:
-
-~~~text
-xác lập archive bất biến và vùng làm việc riêng
-khởi tạo các bộ đếm và ngân sách
-
-với mỗi mục do bộ đọc archive trả về:
-  tăng và kiểm tra số mục
-  xác minh loại mục và tên theo hồ sơ
-  phát hiện trùng tên hoặc xung đột cây đích
-  tạo đối tượng mới dưới gốc bằng thao tác bảo vệ được ranh giới
-
-  nếu là tệp:
-    đọc dữ liệu giải nén theo khối hữu hạn
-    trước mỗi lần ghi:
-      kiểm tra byte tệp, tổng byte, tỷ lệ và dung lượng tạm
-      kiểm tra thời gian cùng trạng thái hủy
-    chỉ ghi khối khi mọi giới hạn còn hợp lệ
-    xác minh kết thúc mục và kiểm tra toàn vẹn theo định dạng
-
-chỉ chuyển tới bước công bố sau khi toàn bộ archive kết thúc hợp lệ
-~~~
-
-Đây không phải đoạn mã có thể sao chép để giải nén an toàn trên mọi nền tảng. Các thao tác mở đối tượng, bảo vệ liên kết và điều phối tài nguyên cần được chọn theo môi trường triển khai.
-
-Nếu thư viện tạo dữ liệu tạm hoặc cấp phát trước khi ứng dụng nhận được khối dữ liệu, các tài nguyên đó vẫn phải chịu giới hạn của môi trường worker. Bộ đếm byte do ứng dụng ghi không bao phủ mọi tài nguyên mà thư viện có thể dùng.
-
-### 7.3. Tỷ lệ mở rộng là điều kiện bổ sung
-
-Trong ví dụ:
+Pseudocode illustrating semantics:
 
 ~~~text
-tỷ lệ mở rộng tổng
-  = tổng byte tệp thực tế sau giải nén
-    / số byte archive đầu vào đã nhận đủ
+establish immutable archive and dedicated workspace
+initialize counters and budgets
+
+for each entry returned by archive reader:
+  increment and check entry count
+  verify entry type and name against profile
+  detect duplicate names or target tree conflicts
+  create new object under root using boundary-preserving operation
+
+  if entry is a file:
+    read decompressed data in bounded chunks
+    before each write:
+      check per-file bytes, total bytes, ratio, and temp space
+      check elapsed time and cancellation state
+    write chunk only while all limits remain valid
+    verify entry end and format integrity checks
+
+advance to publication only after the entire archive finishes validly
 ~~~
 
-Archive rỗng hoặc không có kích thước đầu vào hợp lệ không được đi tới phép chia không xác định. Giới hạn tổng 200 MiB và giới hạn một tệp 20 MiB vẫn áp dụng độc lập với tỷ lệ 100 lần.
+This is not copy-paste code guaranteed safe across every platform. Object-opening primitives, link protections, and resource orchestration must be chosen per deployment environment.
 
-Tệp ít byte có thể tạo nhiều đối tượng nhỏ và metadata hệ thống tệp. Vì vậy, giới hạn dung lượng không thay thế giới hạn số mục và số đối tượng.
+If a library writes temp files or allocates before handing chunks to the application, those resources remain subject to worker environment limits. Application-written byte counters do not cover every resource a library consumes.
 
-### 7.4. Archive lồng cần ngân sách chung nếu được hỗ trợ
+### 7.3. Expansion ratio is an auxiliary condition
 
-Hồ sơ ví dụ không giải nén lồng. Phát hiện một archive bên trong làm nội dung không đáp ứng chính sách nhập, thay vì tự gọi bộ giải nén tiếp.
+In the example:
 
-Nếu một sản phẩm khác cần giải nén lồng, phải xác định độ sâu tối đa và áp ngân sách chung cho mọi tầng. Không cấp lại toàn bộ ngân sách cho mỗi archive con; cách đó có thể cho tổng chi phí tăng vượt mục tiêu.
+~~~text
+total expansion ratio
+  = actual total extracted file bytes
+    / fully received input archive bytes
+~~~
 
-Đối tượng được mã hóa hoặc không thể kiểm tra không được coi là an toàn vì chưa phát hiện nội dung xấu. Hồ sơ cần quyết định rõ việc từ chối hoặc một quy trình xử lý riêng.
+Empty archives or invalid input sizes must never reach an undefined division. The 200 MiB total limit and 20 MiB per-file limit apply independently of the 100× ratio.
 
-## 8. Cách ly, công bố và dọn kết quả lỗi
+Small-byte files can generate many small objects and filesystem metadata. Therefore, byte limits do not replace entry-count and object-count limits.
 
-### 8.1. Vùng làm việc riêng cho từng lần xử lý
+### 7.4. Nested archives need a shared budget if supported
 
-Mỗi lần xử lý có định danh và vùng làm việc do máy chủ tạo, thuộc đúng tenant và không dùng lại thư mục có nội dung không được kiểm soát.
+The example profile does not extract nested archives. Detecting an archive inside fails the ingestion policy rather than recursively invoking extraction.
 
-Trong cấu hình minh họa, toàn nhóm có tối đa hai công việc chạy, 20 công việc chờ và 2 GiB dung lượng tạm. Dữ liệu của công việc lỗi chưa dọn vẫn được tính vào hạn mức. Hệ thống không nhận thêm công việc nếu không thể giữ giới hạn đã đặt.
+If another product requires nested extraction, define max depth and apply a shared budget across all layers. Never grant a fresh full budget per child archive; doing so lets total cost exceed targets.
 
-Worker dùng quyền tối thiểu, không cần truy cập mạng cho hồ sơ này và không có quyền ghi vào vùng dữ liệu nghiệp vụ khác. Vùng cách ly không nằm trong đường thực thi hoặc đường phục vụ công khai.
+Encrypted or uninspectable entries must not be treated as safe merely because no bad content was found. Profiles must decide explicitly between rejection or a dedicated handling workflow.
 
-### 8.2. Chỉ công bố gói đầy đủ
+## 8. Quarantine, publication, and failed-result cleanup
 
-Giải nén xong một mục không đủ để công bố mục đó. Archive có thể hỏng ở mục cuối, chứa xung đột xuất hiện muộn hoặc không đạt kiểm tra nội dung sau giải nén.
+### 8.1. Dedicated workspace per processing attempt
 
-Trước khi công bố cần xác nhận:
+Each processing attempt has a server-generated identifier and workspace belonging to the exact tenant, never reusing a folder with uncontrolled contents.
 
-1. Archive đã được đọc và kết thúc hợp lệ theo hồ sơ.
-2. Mọi mục đáp ứng chính sách tên, loại, giới hạn và tính nhất quán.
-3. Kiểm tra toàn vẹn của định dạng đã hoàn tất nếu định dạng có yêu cầu.
-4. Từng tệp cần sử dụng đã đạt hồ sơ loại và nội dung của nghiệp vụ.
-5. Manifest đầu ra khớp tập đối tượng, kích thước và phiên bản thực tế.
-6. Quyền đọc và liên kết tenant được xác lập.
-7. Quyết định chấp nhận được cam kết và chỉ tham chiếu đầu ra đầy đủ.
+In the illustrative configuration, the pool allows max two running jobs, 20 queued jobs, and 2 GiB temporary storage. Uncleaned data from failed jobs still counts toward the cap. The system stops admitting jobs if limits cannot be maintained.
 
-Kiểm tra toàn vẹn như checksum của định dạng hỗ trợ phát hiện dữ liệu hỏng; nó không tự chứng minh nguồn gửi đáng tin hoặc nội dung không có mã độc.
+Workers run with least privilege, need no network access for this profile, and have no write permission to other business data zones. Quarantine lies outside execution and public serving paths.
 
-Có thể công bố bằng manifest được kích hoạt sau cùng hoặc cơ chế khác có ngữ nghĩa tương đương. Không mặc định việc chuyển cả thư mục luôn nguyên tử, đặc biệt khi có nhiều nơi lưu trữ. Cần chứng minh người dùng không thấy tập kết quả dở dang.
+### 8.2. Publish only complete packages
 
-### 8.3. Lỗi không để lại một gói “thành công một phần”
+Finishing extraction of one entry does not authorize publishing that entry. An archive can fail at the last entry, introduce a late collision, or fail post-extraction content inspection.
 
-Nếu vi phạm hồ sơ, parser lỗi, hết ngân sách hoặc worker dừng, toàn bộ công việc không được đánh dấu chấp nhận. Các tệp đã tạo vẫn là dữ liệu cách ly.
+Before publishing, confirm:
 
-Trong ví dụ, dọn dữ liệu phải hoàn tất trong 60 giây sau khi công việc bị kết luận thất bại, bị hủy hoặc bị từ chối. Nếu worker chết, bộ điều phối phải nhận diện công việc không còn hoạt động và áp quy trình thu hồi, thay vì để thư mục mồ côi không được tính hạn mức.
+1. Archive was read and terminated validly per profile.
+2. All entries satisfy naming, type, limit, and consistency policies.
+3. Format integrity checks completed if required by format.
+4. Every usable file passed business type and content profiles.
+5. Output manifest matches actual object set, sizes, and versions.
+6. Read permissions and tenant bindings are established.
+7. Acceptance verdict is committed and references only the complete output.
 
-Nếu không dọn được, giữ dữ liệu không thể phục vụ, tiếp tục tính tài nguyên đã chiếm và phát cảnh báo. Không đánh dấu đã thu hồi chỉ vì đã phát lệnh xóa.
+Integrity checks like format checksums help detect corruption; they do not prove a trusted sender or malware-free content.
 
-### 8.4. Dọn dữ liệu cũng phải giữ ranh giới
+Publication may use a final-activated manifest or equivalent atomic semantics. Never assume moving a whole directory is always atomic, especially across storage tiers. Prove users never observe partial result sets.
 
-Quy trình dọn chỉ được tác động vùng làm việc mà máy chủ xác lập cho đúng công việc. Cần kiểm tra quyền sở hữu và đích thực tế, không dựng lệnh dọn từ tên mục trong archive hoặc chuỗi do client cung cấp.
+### 8.3. Failures never leave a "partially succeeded" package
 
-Không đi theo liên kết để xóa dữ liệu ngoài vùng làm việc. Nếu đích có trạng thái bất thường, cần cô lập và xử lý theo quy trình thay vì mở rộng phạm vi xóa.
+On policy violation, parser error, budget exhaustion, or worker crash, the whole job must not be marked accepted. Already-created files remain quarantined data.
 
-Chạy lại phải tạo lần xử lý và vùng làm việc mới, liên kết với đúng archive đầu vào. Không giải nén tiếp vào kết quả dở dang mà thiếu hợp đồng phục hồi riêng.
+In the example, data cleanup must finish within 60 seconds after the job is concluded failed, cancelled, or rejected. If a worker dies, the orchestrator must detect the inactive job and run reclamation rather than leaving uncounted orphan folders.
 
-## 9. Bộ yêu cầu giải nén an toàn mẫu
+If cleanup fails, keep data unservable, continue counting occupied resources, and alert. Never mark reclaimed merely because a delete command was issued.
 
-### SR-AE-001 — Hồ sơ định dạng và đầu vào bất biến
+### 8.4. Cleanup must also preserve boundaries
 
-Chức năng chỉ nhận ZIP thuộc hồ sơ hỗ trợ, không mã hóa, không chia nhiều phần và không phải gói tự giải nén. Định dạng phải được xác minh từ dữ liệu, không chỉ từ tên hoặc MIME khai báo.
+Cleanup processes may act only on the server-established workspace for that exact job. Verify ownership and real targets rather than building cleanup commands from archive entry names or client-supplied strings.
 
-Archive được nhận đủ trong giới hạn 25 MiB phải có định danh và phiên bản hoặc dấu vân tay do máy chủ xác lập. Các vòng kiểm tra và giải nén phải dùng đúng nội dung đó.
+Never follow links to delete data outside the workspace. If a target shows an anomalous state, isolate and handle per process rather than widening deletion scope.
 
-Archive lồng không được tự giải nén trong hồ sơ này. Tệp bên trong còn phải đáp ứng hồ sơ nội dung của chức năng nhập trước khi công bố.
+Retries create a new attempt and workspace bound to the exact input archive. Never resume extraction into partial results without a dedicated recovery contract.
 
-### SR-AE-002 — Không ghi ngoài vùng làm việc
+## 9. Sample safe extraction requirements
 
-Mọi thao tác tạo thư mục, tạo tệp và ghi dữ liệu phải bị ràng buộc trong gốc riêng do máy chủ tạo cho công việc. Tên tuyệt đối, thành phần đi lên, gốc đĩa, gốc mạng và dạng đặc biệt ngoài hồ sơ phải bị từ chối.
+### SR-AE-001 — Format profile and immutable input
 
-Kiểm tra tên và thao tác ghi phải dùng cùng quy tắc diễn giải. Ranh giới phải được bảo vệ tại thời điểm sử dụng, kể cả khi có thay đổi đối tượng hệ thống tệp giữa các bước.
+The feature accepts only ZIPs within supported profile, unencrypted, non-multipart, and non-self-extracting. Format must be verified from data rather than declared name or MIME alone.
 
-Bằng chứng phải gồm tên mục không hợp lệ, liên kết có sẵn tại đích và tình huống thay thành phần đường dẫn trong lúc xử lý. Không có dữ liệu ngoài gốc bị tạo hoặc thay đổi.
+Archives fully received within 25 MiB must carry server-established identifiers and versions or fingerprints. Validation and extraction passes must use that exact content.
 
-### SR-AE-003 — Chỉ tạo loại được phép và không ghi đè
+Nested archives are not auto-extracted in this profile. Inner files must also pass the import feature's content profiles before publication.
 
-Chỉ tạo thư mục và tệp thông thường. Không tạo hoặc đi theo symlink, hard link và loại đặc biệt; không khôi phục quyền, chủ sở hữu hoặc thuộc tính thực thi từ archive ngoài chính sách.
+### SR-AE-002 — Never write outside the workspace
 
-Mọi trùng đích, kể cả do quy tắc hoa thường hoặc chuẩn hóa của nơi lưu trữ, và mọi xung đột tệp–thư mục đều làm gói bị từ chối. Không sử dụng chính sách mục cuối ghi đè mục trước.
+All directory creation, file creation, and data writes must stay confined within a job-specific private root created by the server. Absolute names, upward components, drive roots, network roots, and out-of-profile special forms must be rejected.
 
-Việc tạo tệp phải phát hiện đối tượng đã tồn tại. Bằng chứng phải kiểm tra cả mục trùng rõ ràng lẫn tên khác chuỗi nhưng trùng đích trên môi trường triển khai.
+Name checks and write operations must use identical interpretation rules. Boundaries must be protected at point of use, including against filesystem object changes between steps.
 
-### SR-AE-004 — Ngân sách giải nén thực tế
+Evidence must include invalid entry names, pre-existing links at targets, and mid-processing path-component swap scenarios. No data outside root is created or modified.
 
-Mỗi công việc chịu các giới hạn: 1.000 mục archive, 2.000 đối tượng hệ thống tệp kể cả thư mục cha bổ sung, 20 MiB mỗi tệp, 200 MiB tổng dữ liệu tệp, độ sâu tám thành phần và tỷ lệ mở rộng tổng không quá 100 lần.
+### SR-AE-003 — Create only allowed types without overwriting
 
-Thời gian thực không quá mười giây, bộ nhớ tối đa 128 MiB và dung lượng tạm tối đa 256 MiB theo cấu hình nghiệm thu. Các phép đo dùng dữ liệu thực tế, không chỉ giá trị khai báo.
+Create only directories and regular files. Never create or follow symlinks, hard links, or special types; never restore permissions, owners, or executable bits from archives outside policy.
 
-Vượt bất kỳ giới hạn nào phải dừng chấp nhận đầu ra và kích hoạt thu hồi. Việc kết thúc chờ ở bên gọi không thay cho việc dừng hoặc cô lập công việc còn sử dụng tài nguyên.
+Any destination collision—including via storage case or normalization rules—and any file–directory conflict rejects the entire package. Never use last-entry-overwrites-previous policies.
 
-### SR-AE-005 — Cô lập công việc và quyền tối thiểu
+File creation must detect pre-existing objects. Evidence must test both explicit duplicates and distinct strings colliding on the deployment target.
 
-Vùng làm việc không được sửa bởi người tải lên, tenant khác hoặc công việc khác. Worker không có quyền ghi ngoài phạm vi cần thiết và không có quyền truy cập mạng trong hồ sơ ví dụ.
+### SR-AE-004 — Actual extraction budgets
 
-Toàn nhóm giới hạn hai công việc chạy, 20 chờ và 2 GiB dung lượng tạm. Hệ thống phải từ chối hoặc trì hoãn tiếp nhận theo hợp đồng khi thiếu tài nguyên, không chuyển sang một hàng đợi không giới hạn.
+Each job enforces: 1,000 archive entries, 2,000 filesystem objects including extra parent directories, 20 MiB per file, 200 MiB total file data, depth of eight components, and max 100× total expansion ratio.
 
-Bằng chứng gồm hai công việc dùng cùng tên mục, yêu cầu tenant khác, worker dừng và dữ liệu lỗi còn chiếm dung lượng.
+Wall-clock limit is ten seconds, memory max 128 MiB, and temp storage max 256 MiB under acceptance config. Measurements use actual data, not merely declared values.
 
-### SR-AE-006 — Công bố đầy đủ và thu hồi có kiểm chứng
+Exceeding any limit stops output acceptance and triggers reclamation. The caller ceasing to wait does not substitute for stopping or isolating resource-consuming jobs.
 
-Chỉ công bố sau khi toàn bộ archive và nội dung bắt buộc đạt kiểm tra, manifest khớp đối tượng đầu ra và quyết định chấp nhận được cam kết.
+### SR-AE-005 — Job isolation and least privilege
 
-Không có đường xem trước, tải tạm hoặc xử lý nghiệp vụ nào được dùng kết quả dở dang như dữ liệu đã chấp nhận. Kết quả lỗi phải được dọn trong 60 giây theo mốc kết luận ở mục 8; nếu không dọn được phải giữ cách ly, tiếp tục tính hạn mức và cảnh báo.
+Workspaces cannot be modified by uploaders, other tenants, or other jobs. Workers have no out-of-scope write rights and no network access in the example profile.
 
-Bằng chứng phải chèn lỗi sau khi đã tạo một số tệp và trước khi công bố, sau đó kiểm tra cả trạng thái người dùng thấy và tài nguyên còn tồn tại.
+The pool caps at two running jobs, 20 queued, and 2 GiB temp space. The system must reject or defer intake per contract when short on resources rather than falling into an unbounded queue.
 
-### SR-AE-007 — Audit và liên kết kết quả
+Evidence includes two jobs with identical entry names, another tenant's requests, worker termination, and failed data still occupying capacity.
 
-Mỗi lần xử lý phải ghi tenant, định danh archive, phiên bản nội dung, hồ sơ, phiên bản thành phần xử lý, định danh công việc, vùng làm việc nội bộ, kết quả và các bộ đếm tài nguyên.
+### SR-AE-006 — Complete publication and verifiable reclamation
 
-Kết quả bất đồng bộ phải khớp công việc còn hiệu lực và đúng phiên bản đầu vào. Kết quả của lần xử lý cũ không được công bố dữ liệu của lần mới hoặc làm sống lại công việc đã bị từ chối.
+Publish only after the full archive and mandatory contents pass checks, the manifest matches output objects, and acceptance is committed.
 
-Log không ghi bí mật, toàn bộ nội dung tệp hoặc tên chưa được xử lý an toàn. Đường dẫn nội bộ chỉ được cung cấp cho người có quyền vận hành phù hợp.
+No preview, temporary download, or business process may use partial outputs as accepted data. Failed results must be cleaned within 60 seconds from the conclusion point in section 8; if cleanup fails, keep quarantined, continue counting quotas, and alert.
 
-## 10. Ma trận kiểm thử và bằng chứng chấp nhận
+Evidence must inject a failure after creating some files and prior to publication, then inspect both user-visible state and lingering storage resources.
 
-Bộ mẫu nên được tạo trong môi trường thử cách ly bằng dữ liệu vô hại. Các tệp kiểm chứng ngoài gốc phải là dữ liệu thử được quản lý, không phải cấu hình hoặc tài liệu thật.
+### SR-AE-007 — Audit and verdict binding
 
-| Kịch bản | Điều kiện tạo | Kết quả phải chứng minh |
+Each run records tenant, archive identifier, content version, profile, processor component version, job ID, internal workspace, outcome, and resource counters.
+
+Asynchronous verdicts must match an active job and exact input version. Results from an old run must not publish a new run's data or revive a rejected job.
+
+Logs must omit secrets, full file contents, or unsafely handled names. Internal paths are exposed only to appropriately authorized operations personnel.
+
+## 10. Test matrix and acceptance evidence
+
+Create test suites in isolated test environments using benign data. Out-of-root verification files must be managed test fixtures, never real configurations or documents.
+
+| Scenario | Construction condition | Result to prove |
 |---|---|---|
-| Gói hợp lệ | Các thư mục và tệp hợp lệ, trong mọi giới hạn. | Công bố đúng manifest, quyền và nội dung. |
-| Tên thoát gốc | Mục có thành phần đi lên hoặc dạng tuyệt đối. | Từ chối, không tạo hoặc thay đổi đối tượng ngoài gốc. |
-| Dạng đường dẫn theo nền tảng | Tên có gốc đĩa, gốc mạng, tên dành riêng hoặc dạng ngoài hồ sơ. | Cách kiểm tra nhất quán với nơi lưu trữ thực tế. |
-| Liên kết trong gói | Mục có loại liên kết bị cấm. | Không tạo liên kết và không dùng nó để ghi tiếp. |
-| Liên kết ở đích | Tạo điều kiện kiểm thử với thành phần đích không còn là thư mục an toàn. | Thao tác ghi bị ngăn tại thời điểm dùng. |
-| Trùng tên | Hai mục cùng tên hoặc trùng đích sau quy tắc nền tảng. | Không có chính sách ghi đè ngầm. |
-| Xung đột cây | Một tên vừa được dùng làm tệp vừa làm thư mục cha. | Toàn gói bị từ chối, không thay loại đối tượng. |
-| Vượt dữ liệu thực tế | Dòng giải nén thử đạt giới hạn rồi yêu cầu ghi thêm. | Không vượt byte tệp, tổng byte hoặc dung lượng tạm cho phép. |
-| Nhiều mục nhỏ | Chạm số mục hoặc số đối tượng, dù tổng byte thấp. | Giới hạn đối tượng vẫn được thực thi. |
-| Archive lồng hoặc mã hóa | Nội dung thuộc nhóm ngoài hồ sơ. | Không tự mở rộng xử lý hoặc cho qua vì chưa kiểm tra được. |
-| Dữ liệu hỏng cuối gói | Một số mục đầu đọc được, phần cuối không hợp lệ. | Không có kết quả từng phần được phục vụ. |
-| Worker timeout hoặc chết | Dừng xử lý khi đang có dữ liệu dở dang. | Cách ly, tính hạn mức, dọn và cảnh báo theo quy tắc. |
-| Thay archive giữa các bước | Phiên bản dữ liệu không còn khớp vòng kiểm tra. | Kết quả cũ không áp dụng cho dữ liệu mới. |
-| Công việc đồng thời | Nhiều job và tenant dùng tên mục giống nhau. | Không trộn hoặc ghi đè dữ liệu giữa công việc. |
+| Valid package | Valid directories and files within all limits. | Publishes exact manifest, permissions, and content. |
+| Root-escaping name | Entry with upward components or absolute form. | Rejected; no object outside root created or altered. |
+| Platform path forms | Drive-rooted, network-rooted, reserved names, or out-of-profile forms. | Validation aligns with real storage target. |
+| Links inside package | Entry of forbidden link type. | Link never created and never used for further writes. |
+| Links at target | Test condition where target component ceases to be a safe directory. | Write blocked at point of use. |
+| Duplicate names | Two entries sharing name or destination under platform rules. | No silent overwrite policy. |
+| Tree conflicts | Same name used both as file and parent directory. | Entire package rejected; no object-type replacement. |
+| Exceeding actual data | Extraction stream hits limit and requests more writes. | Never exceeds allowed file bytes, total bytes, or temp space. |
+| Many small entries | Hits entry or object cap despite low total bytes. | Object limits remain enforced. |
+| Nested or encrypted archive | Content belonging to out-of-profile groups. | Never auto-expands processing or passes because uninspectable. |
+| Corrupted end of package | Early entries readable, end invalid. | Zero partial results served. |
+| Worker timeout or crash | Processing stops with partial data present. | Quarantined, counted against quota, cleaned, and alerted per rules. |
+| Archive swapped mid-steps | Data version no longer matches check pass. | Old verdict never applies to new data. |
+| Concurrent jobs | Multiple jobs and tenants using identical entry names. | No cross-job mixing or overwriting. |
 
-Ví dụ kịch bản cho lỗi xuất hiện muộn:
+Example scenario for late-appearing errors:
 
 ~~~gherkin
-Feature: Không công bố bộ tài liệu giải nén dở dang
+Feature: Never publish a partially extracted document bundle
 
-  Scenario: Archive không hợp lệ sau khi đã tạo một số tệp
-    Given công việc của tenant A đang ghi vào vùng cách ly riêng
-    And một số mục đầu đã được giải nén trong giới hạn
-    When bộ đọc phát hiện lỗi bắt buộc ở phần cuối archive
-    Then toàn bộ công việc không được đánh dấu chấp nhận
-    And không tệp dở dang nào được phục vụ qua đường sử dụng thông thường
-    And dữ liệu tạm được thu hồi theo thời hạn
-    And tài nguyên chưa thu hồi vẫn được tính vào hạn mức
-    And audit liên kết kết quả lỗi với đúng archive và lần xử lý
+  Scenario: Invalid archive discovered after creating several files
+    Given a job of tenant A is writing into a dedicated quarantine zone
+    And initial entries have been extracted within limits
+    When the reader detects a mandatory error near the end of the archive
+    Then the entire job must not be marked accepted
+    And no partial file is served via normal usage paths
+    And temporary data is reclaimed within deadline
+    And unreclaimed resources continue counting against limits
+    And audit links the failure outcome to the exact archive and run
 ~~~
 
-Phải kiểm tra dữ liệu thực tế trên hệ thống tệp, không chỉ mã phản hồi. Một yêu cầu trả lỗi vẫn có thể đã ghi ra ngoài gốc hoặc để lại dữ liệu được đường khác phục vụ.
+Inspect actual filesystem data, not just response codes. A request returning an error may still have written outside root or left data servable through another path.
 
-Các trường hợp cạnh tranh cần điều khiển được thời điểm giữa kiểm tra và tạo đối tượng. Bộ mẫu hợp lệ chạy tuần tự không đủ chứng minh an toàn trước thay đổi đồng thời.
+Race scenarios require controllable timing between checks and object creation. Running valid samples sequentially is insufficient to prove safety against concurrent mutations.
 
-## 11. Logging, giám sát và xử lý sự cố
+## 11. Logging, monitoring, and incident handling
 
-Nên tách ba nhóm thông tin:
+Separate three information groups:
 
-- **Quyết định chính sách:** tên không hợp lệ, loại mục bị cấm, trùng đích, archive ngoài hồ sơ.
-- **Giới hạn tài nguyên:** byte thực tế, số mục, số đối tượng, thời gian, bộ nhớ và dung lượng tạm.
-- **Vòng đời công việc:** đã nhận, đang xử lý, đang kiểm tra nội dung, đã chấp nhận, thất bại và chưa thu hồi xong.
+- **Policy decisions:** invalid names, forbidden entry types, target collisions, out-of-profile archives.
+- **Resource limits:** actual bytes, entry counts, object counts, duration, memory, and temp space.
+- **Job lifecycle:** received, processing, inspecting content, accepted, failed, and pending reclamation.
 
-Tên mục là dữ liệu không tin cậy. Khi ghi log hoặc hiển thị lý do lỗi, phải tránh việc tên gây chèn dòng, giả sự kiện hoặc làm lộ thông tin không cần thiết.
+Entry names are untrusted data. When logging or displaying failure reasons, prevent names from injecting lines, forging events, or leaking unnecessary details.
 
-Các cảnh báo hữu ích gồm công việc mồ côi, dọn không thành công, tài nguyên tạm gần đầy, tỷ lệ parser lỗi tăng và nhiều lần thử cùng tên ngoài hồ sơ. Một tệp lỗi không tự chứng minh người dùng có ý đồ xấu; cần giữ ngữ cảnh để phân biệt lỗi dữ liệu và hành vi lạm dụng.
+Useful alerts include orphan jobs, cleanup failures, temp space nearing full, rising parser-error rates, and repeated attempts with out-of-profile names. A bad file does not automatically prove malicious intent; preserve context to separate bad data from abuse.
 
-Khi xử lý sự cố, không giải nén lại vào thư mục đang có dữ liệu không rõ nguồn. Không mở rộng quyền worker hoặc bỏ kiểm tra đường dẫn để “khôi phục nhanh”. Nếu phải giữ mẫu phục vụ điều tra, lưu ở khu vực riêng có quyền và thời hạn rõ ràng.
+During incident handling, never re-extract into directories containing data of unknown origin. Never widen worker privileges or bypass path checks for a "quick recovery." If samples must be preserved for investigation, store them in a dedicated zone with explicit permissions and retention.
 
-## 12. Những cách viết dễ gây hiểu sai
+## 12. Phrasings prone to misinterpretation
 
-| Cách viết chưa đủ | Điểm thiếu | Cách làm rõ |
+| Insufficient phrasing | Missing element | How to clarify |
 |---|---|---|
-| “Chỉ nhận ZIP nên an toàn.” | Loại gói không quyết định nơi ghi và lượng công việc. | Có hồ sơ mục, đường dẫn, tài nguyên và công bố. |
-| “Ghép tên rồi kiểm tra tiền tố là được.” | So chuỗi có thể sai ranh giới; liên kết và cạnh tranh vẫn tồn tại. | Kiểm tra theo thành phần và bảo vệ thao tác ghi thực tế. |
-| “Archive không có symlink thì không thể thoát gốc.” | Đích có thể chứa hoặc bị đổi thành liên kết. | Vùng riêng, quyền hạn chế và không đi theo liên kết trái phép. |
-| “Kích thước khai báo nhỏ nên cho qua.” | Dữ liệu và tài nguyên thực tế có thể khác. | Đếm trong khi xử lý và áp giới hạn môi trường. |
-| “Giới hạn tỷ lệ giải nén là đủ.” | Tổng byte hoặc số đối tượng vẫn có thể vượt nguồn lực. | Có nhiều giới hạn độc lập. |
-| “Mục trùng thì lấy bản cuối.” | Các thành phần có thể chọn nội dung khác nhau. | Từ chối trùng theo ngữ nghĩa nơi lưu trữ. |
-| “Tệp nào giải nén xong thì cho tải tệp đó.” | Phần cuối hoặc kiểm tra toàn gói có thể thất bại. | Chỉ công bố tập kết quả đã được chấp nhận. |
-| “Timeout rồi thì công việc đã dừng.” | Parser hoặc worker có thể tiếp tục chiếm tài nguyên. | Xác minh dừng hoặc cô lập, rồi thu hồi. |
-| “Xóa thư mục tạm là thao tác vô hại.” | Đích dọn hoặc liên kết có thể dẫn ra ngoài. | Giữ cùng ranh giới sở hữu và không đi theo đích trái phép. |
+| "Accept only ZIP so it's safe." | Package type does not govern write targets or work volume. | Specify entry, path, resource, and publication profiles. |
+| "Join names then check prefix." | String checks miss boundary nuances; links and races remain. | Check by components and protect actual write operations. |
+| "Archive has no symlinks so cannot escape root." | Target may contain or become a link. | Dedicated zone, restricted permissions, and disallow unauthorized links. |
+| "Declared size is small so let it pass." | Actual data and resources can differ. | Count during processing and apply environment limits. |
+| "Limiting extraction ratio is enough." | Total bytes or object counts can still exceed resources. | Enforce multiple independent limits. |
+| "On duplicate entries, take the last one." | Components may select different content. | Reject duplicates per storage target semantics. |
+| "Let each extracted file download as it finishes." | Later entries or package-wide checks may fail. | Publish only accepted result sets. |
+| "Timeout means the job stopped." | Parser or worker may continue consuming resources. | Verify stop or isolation, then reclaim. |
+| "Deleting temp folder is harmless." | Cleanup targets or links could point outside. | Keep same ownership boundaries and avoid following unauthorized targets. |
 
-## 13. Duy trì yêu cầu trong vòng đời phát triển
+## 13. Maintaining requirements across the development lifecycle
 
-Khi phân tích nghiệp vụ, xác định có thực sự cần giữ cấu trúc thư mục, giải nén lồng, metadata quyền hay định dạng đặc biệt không. Mỗi tính năng được cho phép làm tăng điều kiện phải kiểm chứng.
+During business analysis, determine whether keeping directory trees, nested extraction, permission metadata, or special formats is genuinely required. Every permitted feature adds verifiable conditions.
 
-Khi mô hình hóa đe dọa, bao phủ đường dẫn, liên kết, tên trùng, tài nguyên bung ra, lỗi xuất hiện muộn và cách dọn dữ liệu. Liên kết từng rủi ro với SR-AE và phép thử tương ứng.
+During threat modeling, cover paths, links, duplicate names, expansion resources, late failures, and data cleanup. Link each risk to its SR-AE requirement and corresponding test.
 
-Khi thiết kế, xác định nguồn dữ liệu bất biến, vùng làm việc, quyền worker, cơ chế tạo đối tượng, giới hạn môi trường và điểm công bố. Nếu đổi hệ điều hành, hệ thống tệp, thư viện hoặc nơi lưu trữ, cần đánh giá lại ngữ nghĩa tên và tính nhất quán.
+During design, establish immutable input sources, workspaces, worker privileges, object-creation primitives, environment caps, and publication points. When changing OS, filesystem, libraries, or storage, re-evaluate name semantics and consistency.
 
-Khi nghiệm thu, kiểm tra cả nội dung ngoài gốc không bị đổi, kết quả dở dang không được phục vụ và tài nguyên được thu hồi. Khi vận hành, theo dõi dữ liệu mồ côi và thay đổi hành vi của parser sau cập nhật.
+During acceptance, check that out-of-root content stayed untouched, partial outputs stayed unserved, and resources were reclaimed. During operations, watch for orphan data and parser behavior shifts after updates.
 
-Bài tập áp dụng: một cổng nhập dữ liệu nhận archive của nhiều tenant và tạo bộ hồ sơ để người dùng tải lại. Hãy viết yêu cầu cho tên mục, loại đối tượng, giới hạn bung dữ liệu, archive lồng, cách ly, công bố và dọn lỗi. Với từng yêu cầu, nêu rủi ro, điểm thực thi trong kiến trúc và bằng chứng đủ để xác nhận không ghi ngoài gốc hoặc phục vụ một bộ hồ sơ chưa hoàn chỉnh.
-
+Applied exercise: a data-import portal accepts multi-tenant archives and produces case bundles for users to re-download. Write requirements for entry names, object types, expansion limits, nested archives, quarantine, publication, and failure cleanup. For each requirement, state risk, architectural enforcement point, and evidence sufficient to prove no out-of-root writes or incomplete bundle delivery occur.

@@ -1,62 +1,62 @@
-# Tạo mật khẩu
+# Password Creation
 
-**Tạo mật khẩu** là bước mở đầu trong vòng đời của một thông tin xác thực: người dùng chọn hoặc sinh ra bí mật, ứng dụng tiếp nhận bí mật đó và chuyển nó thành bản ghi có thể xác minh về sau. Chất lượng của bước này ảnh hưởng trực tiếp đến mức độ khó của các cuộc tấn công dò đoán, đặc biệt khi cơ sở dữ liệu mật khẩu bị lộ.
+**Password creation** is the opening step in the lifecycle of a credential: the user chooses or generates a secret, and the application receives that secret and transforms it into a record that can be verified later. The quality of this step directly affects how difficult guessing attacks are, especially if the password database is exposed.
 
-Trong chương **Vòng đời mật khẩu** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`, mục tiêu không dừng ở việc tạo một chuỗi có ký tự đặc biệt. Chúng ta cần hiểu **mật khẩu nào khó đoán**, **ứng dụng nên chấp nhận và hướng dẫn mật khẩu ra sao**, và **cách biến mật khẩu mới thành hash an toàn** bằng salt và thuật toán như Argon2id, scrypt, bcrypt hoặc PBKDF2. Những bước tiếp theo của vòng đời gồm xác minh khi đăng nhập, nâng cấp hash, đổi/đặt lại mật khẩu và ứng phó sự cố.
+In the **Password Lifecycle** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module, the goal does not stop at generating a string with special characters. We need to understand **which passwords are hard to guess**, **how applications should accept and guide password selection**, and **how to turn a new password into a secure hash** using a salt and an algorithm such as Argon2id, scrypt, bcrypt, or PBKDF2. Subsequent steps in the lifecycle include login verification, hash upgrades, password change/reset, and incident response.
 
-## 1. Một mật khẩu được tạo ở hai phía
+## 1. A password is created on two sides
 
-Có hai công việc khác nhau nhưng liên quan chặt chẽ:
+There are two distinct but closely related tasks:
 
-1. **Phía người dùng:** tạo một bí mật đủ khó dự đoán, dùng riêng cho tài khoản này và có cách lưu/nhớ đáng tin cậy.
-2. **Phía ứng dụng:** tiếp nhận bí mật qua kênh bảo mật, áp dụng chính sách hợp lý, tạo salt ngẫu nhiên, xử lý bằng password KDF và lưu **bản ghi hash**, không lưu mật khẩu gốc.
+1. **User side:** create a secret that is sufficiently hard to predict, unique to this account, and reliably stored or remembered.
+2. **Application side:** receive the secret over a secure channel, apply a sensible policy, generate a random salt, process it with a password KDF, and store a **hash record**, never the plaintext password.
 
-Một sơ đồ đăng ký điển hình:
+A typical registration flow:
 
 ```text
-Người dùng hoặc password manager
+User or password manager
        |
-       | Tạo mật khẩu mới, riêng biệt cho tài khoản
+       | Create a new, unique password for the account
        v
-Form đăng ký qua HTTPS
+Registration form over HTTPS
        |
-       | Kiểm tra chính sách, kiểm tra mật khẩu phổ biến/bị lộ
+       | Policy check, common/breached password check
        v
-Máy chủ sinh salt ngẫu nhiên bằng CSPRNG
+Server generates a random salt using a CSPRNG
        |
-       | Password KDF (ví dụ Argon2id) + tham số chi phí
+       | Password KDF (e.g., Argon2id) + cost parameters
        v
-Bản ghi {algorithm, version, parameters, salt, hash}
+Record {algorithm, version, parameters, salt, hash}
        |
        v
-Cơ sở dữ liệu tài khoản
+Account database
 ```
 
-Ở lần đăng nhập sau, hệ thống dùng mật khẩu do người dùng cung cấp để **xác minh** với bản ghi đã lưu. Password hashing khác với mã hóa thông thường: mã hóa có thể giải mã bằng khóa thích hợp, còn password hashing được thiết kế để kiểm tra ứng viên mà không phải khôi phục mật khẩu ban đầu.
+On subsequent logins, the system uses the password provided by the user to **verify** against the stored record. Password hashing differs from general encryption: encryption can be decrypted with the appropriate key, whereas password hashing is designed to check candidates without recovering the original password.
 
-## 2. Mật khẩu “mạnh” là mật khẩu khó đoán
+## 2. A "strong" password is one that is hard to guess
 
-Độ mạnh đến chủ yếu từ **khả năng chống lại việc dự đoán ứng viên**, không phải hình thức phức tạp nhìn bằng mắt. Hai tình huống thường cần phân biệt:
+Strength comes primarily from **resistance to candidate prediction**, not from visual complexity. Two scenarios usually need to be distinguished:
 
-- **Dò đoán trực tuyến (online guessing):** kẻ tấn công thử đăng nhập qua ứng dụng. Hệ thống có thể giới hạn tốc độ, phát hiện bất thường và yêu cầu yếu tố xác thực bổ sung.
-- **Dò đoán ngoại tuyến (offline guessing):** kẻ tấn công có bản ghi salt/hash bị đánh cắp và tự thử ứng viên trên hạ tầng riêng. Giới hạn tốc độ ở endpoint đăng nhập **không áp dụng** cho quá trình này. KDF càng tốn chi phí và mật khẩu càng khó đoán thì việc tìm ứng viên đúng càng khó.
+- **Online guessing:** an attacker attempts to log in through the application. The system can rate-limit requests, detect anomalies, and require additional authentication factors.
+- **Offline guessing:** an attacker obtains a stolen salt/hash record and tests candidates on their own infrastructure. Rate limits on the login endpoint **do not apply** to this process. The more expensive the KDF and the harder the password is to guess, the harder it is to find the right candidate.
 
-Những chuỗi như `Password123!`, tên người thân cộng năm sinh, tên công ty kèm ký tự `!`, hoặc một câu phổ biến viết liền thường có quy luật dễ bị thử sớm. Việc đạt đủ “chữ hoa + chữ thường + số + ký tự đặc biệt” không tự chứng minh chuỗi đó khó đoán.
+Strings such as `Password123!`, a relative's name plus birth year, a company name followed by `!`, or a common phrase written without spaces often follow patterns that are tried early. Satisfying "uppercase + lowercase + digit + special character" does not by itself prove that the string is hard to guess.
 
-Một mật khẩu hiệu quả cần có các đặc tính sau:
+An effective password needs the following properties:
 
-| Thuộc tính | Ý nghĩa thực tế |
+| Property | Practical meaning |
 | --- | --- |
-| **Không thể đoán theo mẫu quen thuộc** | Tránh danh sách mật khẩu phổ biến, thông tin cá nhân, biến thể đơn giản và chuỗi theo quy luật |
-| **Đủ dài và có nguồn ngẫu nhiên tốt** | Tăng số ứng viên có thể có khi sinh ngẫu nhiên; độ dài đơn thuần không cứu được mẫu dễ đoán |
-| **Dùng riêng cho từng tài khoản** | Mật khẩu bị lộ ở một dịch vụ không tự mở khóa tài khoản ở dịch vụ khác |
-| **Có thể sử dụng đáng tin cậy** | Hỗ trợ password manager, dán/autofill và cách khôi phục tài khoản an toàn thay vì buộc người dùng ghi vào nơi thiếu bảo vệ |
+| **Unpredictable by common patterns** | Avoid common password lists, personal information, simple variants, and patterned sequences |
+| **Sufficiently long with a good source of randomness** | Increases the number of possible candidates when randomly generated; length alone cannot rescue an easily guessed pattern |
+| **Unique to each account** | A password leaked at one service does not automatically unlock accounts at other services |
+| **Reliably usable** | Support password managers, paste/autofill, and secure account recovery rather than forcing users to write passwords down in unprotected places |
 
-### Phương án ưu tiên: mật khẩu do password manager sinh
+### Preferred option: password manager-generated passwords
 
-Với hầu hết tài khoản, một **trình quản lý mật khẩu uy tín** có thể sinh và lưu chuỗi ngẫu nhiên, duy nhất cho từng dịch vụ. Có thể chọn mật khẩu gồm 16–20 ký tự hoặc dài hơn nếu ứng dụng hỗ trợ; điều cốt lõi là trình sinh dùng **nguồn ngẫu nhiên bảo mật**, phân bố đủ đa dạng và mật khẩu không bị tái sử dụng. Đây là một gợi ý thực hành, không phải ngưỡng bảo đảm chống mọi cuộc tấn công.
+For most accounts, a **reputable password manager** can generate and store a random, unique string for each service. Users can choose passwords of 16–20 characters or longer if the application supports it; the key is that the generator uses a **cryptographically secure random source**, has sufficiently diverse distribution, and the password is not reused. This is a practical recommendation, not a threshold guaranteeing protection against every attack.
 
-Ví dụ minh họa cách sinh chuỗi từ bộ ký tự cho phép bằng Python:
+An illustrative example of generating a string from an allowed character set in Python:
 
 ```python
 import secrets
@@ -65,79 +65,79 @@ import string
 alphabet = string.ascii_letters + string.digits + "!@#$%^&*()-_=+"
 password = "".join(secrets.choice(alphabet) for _ in range(20))
 
-# Lưu trực tiếp vào kho mật khẩu bảo mật của người dùng.
-# Không print, ghi log hay đưa mật khẩu thật vào telemetry.
+# Store directly in the user's secure password vault.
+# Do not print, log, or include real passwords in telemetry.
 ```
 
-`secrets.choice` lấy nguồn ngẫu nhiên phù hợp cho mục đích bảo mật. Ví dụ trên thể hiện **cách sinh**, không yêu cầu mọi hệ thống phải bắt buộc có từng nhóm ký tự. Nếu dịch vụ hỗ trợ, người dùng có thể chọn tập ký tự rộng hơn hoặc chiều dài cao hơn. Công cụ tạo mật khẩu cần tránh các hàm sinh số giả ngẫu nhiên phục vụ mô phỏng thông thường như `random` trong Python.
+`secrets.choice` draws from a random source suitable for security purposes. The example above illustrates **how to generate**, not a requirement that every system enforce every character class. If a service supports it, users can choose a wider character set or greater length. Password generators should avoid general-purpose pseudorandom number generators intended for simulation, such as Python's `random` module.
 
-### Khi cần ghi nhớ: passphrase được chọn ngẫu nhiên
+### When memorization is needed: randomly chosen passphrases
 
-Một **passphrase** là chuỗi gồm nhiều từ. Passphrase có thể dễ gõ và dễ nhớ hơn chuỗi ngẫu nhiên dài, nhưng phải phân biệt:
+A **passphrase** is a sequence of multiple words. A passphrase can be easier to type and remember than a long random character string, but a distinction must be made:
 
-- **Từ được chọn ngẫu nhiên độc lập từ danh sách đủ lớn:** có thể tạo bí mật mạnh, miễn là số từ đủ nhiều và nguồn ngẫu nhiên đáng tin cậy.
-- **Câu tự nghĩ, trích dẫn, khẩu hiệu, lời bài hát:** thường có quy luật ngôn ngữ hoặc được công khai; không tương đương với những từ được bốc ngẫu nhiên.
+- **Words chosen independently and randomly from a sufficiently large word list:** can form a strong secret, provided there are enough words and the source of randomness is trustworthy.
+- **Self-invented sentences, quotes, slogans, song lyrics:** often follow linguistic patterns or are publicly known; they are not equivalent to randomly drawn words.
 
-Ví dụ, nếu một bộ từ có **7.776** từ và mỗi lần chọn đều ngẫu nhiên đều, sáu lần chọn độc lập tạo ra `7.776^6` khả năng. Đây là ví dụ về cách đánh giá *phương pháp sinh*; không có nghĩa mọi câu sáu từ do người dùng tự nghĩ đều đạt độ khó đoán tương đương. Không sử dụng nguyên một ví dụ passphrase công khai trong tài liệu hoặc mẫu giao diện làm mật khẩu thật.
+For example, if a word list contains **7,776** words and each selection is uniformly random, six independent selections yield `7,776^6` possibilities. This is an example of evaluating the *generation method*; it does not mean every six-word phrase invented by a user has equivalent unpredictability. Never use a public example passphrase from documentation or UI placeholders as a real password.
 
-### Hiểu đúng về entropy
+### Understanding entropy properly
 
-Nếu mỗi ký tự được chọn **độc lập và đồng đều** trong một bộ có `N` lựa chọn, chuỗi dài `L` ký tự có entropy lý thuyết:
+If each character is chosen **independently and uniformly** from a set of `N` choices, a string of length `L` characters has theoretical entropy:
 
 \[
-H = L\log_2(N) \quad \text{bit}
+H = L\log_2(N) \quad \text{bits}
 \]
 
-Nếu lấy một từ ngẫu nhiên từ bộ `W` từ ở mỗi lượt, công thức tương tự là `H = K × log₂(W)` với `K` lượt chọn. Dưới giả định lý tưởng, 20 ký tự chọn độc lập từ bộ 62 chữ và số có khoảng 119 bit; sáu từ độc lập từ bộ 7.776 từ có khoảng 78 bit. Các giá trị này mô tả **không gian chọn ngẫu nhiên đã giả định**, không đo trực tiếp entropy của mật khẩu do con người tự nghĩ và cũng không phải cam kết thời gian phá được hash.
+If one word is chosen at random from a list of `W` words at each step, the analogous formula is `H = K × log₂(W)` for `K` selections. Under ideal assumptions, 20 characters chosen independently from a 62-character alphanumeric set have about 119 bits; six independent words from a 7,776-word list have about 78 bits. These values describe the **assumed random selection space**, do not directly measure the entropy of human-chosen passwords, and are not a guarantee of hash-cracking time.
 
-Giá trị an toàn thực tế còn phụ thuộc thuật toán KDF, tham số chi phí, cách kẻ tấn công ưu tiên ứng viên và sức mạnh tính toán của họ. Đừng suy ra “cứ 20 ký tự là có 119 bit” nếu chuỗi được tạo theo một mẫu dễ đoán.
+Actual security also depends on the KDF algorithm, cost parameters, how attackers prioritize candidates, and their computing power. Do not conclude "any 20 characters have 119 bits" if the string was created using a predictable pattern.
 
-## 3. Chính sách tạo mật khẩu nên hỗ trợ hành vi an toàn
+## 3. Password creation policies should support secure behavior
 
-Giao diện và backend đều tham gia quyết định người dùng có tạo được bí mật tốt không. Một chính sách chỉ ép ký tự đặc biệt có thể làm người dùng chọn các biến thể dễ dự đoán.
+Both the UI and the backend determine whether users can create good secrets. A policy that merely forces special characters can push users toward predictable variants.
 
-**Nên làm:**
+**Do:**
 
-- Cho phép mật khẩu dài và passphrase có khoảng trắng; hỗ trợ độ dài tối đa đủ rộng (ví dụ tối thiểu 64 ký tự) và không cắt ngầm. Đặt giới hạn xử lý hợp lý để tránh nhập liệu cực lớn gây cạn tài nguyên.
-- Ưu tiên yêu cầu **độ dài tối thiểu phù hợp chính sách xác thực**, khuyến khích chuỗi dài hơn, và kiểm tra mật khẩu phổ biến, dễ đoán hoặc đã xuất hiện trong những vụ rò rỉ đã biết. Quy định chính xác nên theo tiêu chuẩn, mô hình đe dọa và yêu cầu triển khai đang áp dụng.
-- Cho phép dán, autofill, trình quản lý mật khẩu và nút hiện/ẩn mật khẩu; xác nhận mật khẩu bằng trải nghiệm thuận tiện khi cần.
-- Kiểm tra theo cùng một quy tắc trên client và server; backend mới là nơi quyết định chấp nhận hay từ chối.
-- Thông báo rõ **lý do chính sách** khi từ chối, ví dụ “Mật khẩu này quá phổ biến, hãy chọn mật khẩu khác”, nhưng không ghi hoặc gửi mật khẩu gốc cho hệ thống phân tích.
-- Cân nhắc MFA hoặc passkey/WebAuthn để giảm phụ thuộc vào mật khẩu, nhất là ở tài khoản có rủi ro cao.
+- Allow long passwords and passphrases with spaces; support a generous maximum length (for example, at least 64 characters) and do not silently truncate. Set a reasonable processing limit to prevent extremely large inputs from exhausting resources.
+- Prioritize enforcing a **minimum length aligned with authentication policy**, encourage longer strings, and check against common, easily guessed, or known-breached passwords. Exact rules should follow applicable standards, threat models, and deployment requirements.
+- Allow pasting, autofill, password managers, and show/hide password toggles; provide password confirmation with a convenient UX when needed.
+- Validate using the same rules on both client and server; the backend is the authority that decides acceptance or rejection.
+- Clearly communicate the **policy reason** upon rejection, e.g., "This password is too common, please choose another password", without logging or sending the raw password to analytics systems.
+- Consider MFA or passkeys/WebAuthn to reduce reliance on passwords, especially for high-risk accounts.
 
-**Cần tránh:**
+**Avoid:**
 
-- Bắt buộc đổi mật khẩu theo chu kỳ tùy ý khi không có dấu hiệu lộ lọt hay yêu cầu chính sách đặc biệt; người dùng thường chỉ thay đổi một phần nhỏ của chuỗi.
-- Yêu cầu “phải có chính xác một số, một chữ hoa và một dấu” rồi cho phép các chuỗi đã bị lộ.
-- Giới hạn ngắn đến mức người dùng không thể dùng chuỗi ngẫu nhiên dài hoặc passphrase.
-- Âm thầm loại khoảng trắng, chuyển chữ hoa thành chữ thường, hoặc thay đổi mật khẩu trước khi hash. Nếu hệ thống có quy tắc chuẩn hóa Unicode, quy tắc đó phải được thiết kế và áp dụng nhất quán, được thông báo rõ, và không làm giảm bất ngờ khả năng phân biệt của mật khẩu.
+- Forcing periodic password rotation on an arbitrary schedule without evidence of compromise or a specific policy requirement; users typically only modify a small part of the string.
+- Requiring "must have exactly one digit, one uppercase letter, and one symbol" while still allowing breached strings.
+- Setting maximum length limits so short that users cannot use long random strings or passphrases.
+- Silently stripping whitespace, lowercasing, or altering the password before hashing. If the system has a Unicode normalization rule, that rule must be intentionally designed, applied consistently, clearly documented/communicated, and not unexpectedly reduce password distinguishability.
 
-Với mật khẩu Unicode, cần hiểu sự khác biệt giữa **ký tự, ký tự hiển thị và byte**. Một số ký tự có thể được biểu diễn bằng nhiều chuỗi mã khác nhau; chính sách và luồng xác minh phải nhất quán, tránh xử lý “giống nhau khi đăng ký, khác nhau khi đăng nhập”. Đừng cắt chuỗi theo số byte một cách im lặng.
+For Unicode passwords, it is necessary to understand the difference between **characters, displayed graphemes, and bytes**. Some characters can be represented by multiple code point sequences; policy checks and verification flows must be consistent, avoiding situations where inputs are treated as "the same at registration, different at login". Do not silently truncate strings by byte count.
 
-## 4. Từ mật khẩu vừa tạo đến bản ghi hash
+## 4. From a newly created password to a hash record
 
-Khi máy chủ nhận được mật khẩu mới, **không lưu mật khẩu gốc** và không dùng một hàm băm nhanh như SHA-256 hoặc SHA-512 đơn lẻ để lưu mật khẩu. Cần dùng **password KDF được thiết kế có chi phí tính toán**, đi kèm salt duy nhất và tham số phù hợp.
+When the server receives a new password, **do not store the plaintext password** and do not use a fast hash function like standalone SHA-256 or SHA-512 to store passwords. You must use a **password KDF designed to have computational cost**, paired with a unique salt and appropriate parameters.
 
-### Salt phải do phía hệ thống tạo độc lập
+### Salts must be generated independently by the system
 
-Salt là chuỗi ngẫu nhiên từ **CSPRNG**, được tạo riêng cho từng bản ghi. Salt không cần bí mật; nó thường được lưu cùng hash. Nhờ salt riêng, hai tài khoản dùng cùng một mật khẩu không có cùng bản ghi hash theo cách triển khai chuẩn, và kẻ tấn công khó tái sử dụng một bảng hash tính sẵn cho mọi người.
+A salt is a random string from a **CSPRNG**, generated uniquely for each record. A salt does not need to be secret; it is usually stored alongside the hash. With a per-record salt, two accounts using the same password do not produce the same hash record under standard implementations, and attackers cannot easily reuse a single precomputed hash table across all users.
 
-Salt **không thay đổi độ mạnh nội tại của mật khẩu** và không ngăn việc thử từng ứng viên trên một bản ghi hash đã lộ. Không dùng một salt cố định chung, email, username hay timestamp dễ đoán để thay thế salt ngẫu nhiên. Hãy ưu tiên API thư viện KDF để thư viện tự sinh và mã hóa salt trong định dạng bản ghi của nó.
+A salt **does not change the intrinsic strength of a password** and does not stop per-candidate guessing against an exposed hash record. Do not use a shared static salt, email, username, or predictable timestamp in place of a random salt. Prefer KDF library APIs that automatically generate and encode the salt in their record format.
 
-### Chọn KDF có tính đến giới hạn vận hành
+### Choosing a KDF while accounting for operational limits
 
-| Thuật toán | Khi cân nhắc | Điều phải chú ý ở bước tạo mật khẩu |
+| Algorithm | When to consider | What to watch at password creation |
 | --- | --- | --- |
-| **Argon2id** | Thường được ưu tiên cho hệ thống mới nếu môi trường đáp ứng | Hiệu chỉnh bộ nhớ, số lượt, mức song song và số yêu cầu đồng thời; không dùng cấu hình quá nhẹ |
-| **scrypt** | Lựa chọn có chi phí bộ nhớ khi Argon2id không sẵn có hoặc khi hệ thống đã chuẩn hóa scrypt | Cần đo tải CPU/RAM và tham số trên hạ tầng thật |
-| **bcrypt** | Thường gặp trong hệ thống cũ, thư viện triển khai trưởng thành | Một số triển khai chỉ sử dụng **72 byte đầu** của mật khẩu; phải hiểu hành vi thư viện và không âm thầm cắt mật khẩu |
-| **PBKDF2** | Phù hợp khi có yêu cầu tương thích hoặc tuân thủ cụ thể | Chủ yếu tăng chi phí tính toán CPU; số vòng lặp phải được hiệu chỉnh và nâng cấp theo thời gian |
+| **Argon2id** | Generally preferred for new systems if the environment supports it | Tune memory, iterations, parallelism, and concurrent request limits; do not use overly weak configurations |
+| **scrypt** | Memory-hard option when Argon2id is unavailable or when the system has standardized on scrypt | Must benchmark CPU/RAM load and parameters on real infrastructure |
+| **bcrypt** | Common in legacy systems, mature library implementations | Some implementations only use the **first 72 bytes** of the password; must understand library behavior and avoid silent truncation |
+| **PBKDF2** | Suitable when specific compatibility or compliance requirements apply | Primarily increases CPU cost; iteration count must be tuned and upgraded over time |
 
-Không có một bộ tham số bất biến phù hợp mọi máy chủ. Đặt chi phí quá thấp làm việc thử ứng viên ngoại tuyến rẻ hơn; đặt quá cao có thể gây độ trễ đăng ký/đăng nhập và làm dịch vụ dễ quá tải khi có nhiều yêu cầu. Cần đo trên phần cứng thật với tải đồng thời, có cơ chế chống lạm dụng và xem xét lại định kỳ.
+There is no single immutable parameter set suited for every server. Setting costs too low makes offline candidate testing cheaper; setting them too high can cause registration/login latency and make the service vulnerable to overload under heavy traffic. Measure on real hardware under concurrent load, put abuse protections in place, and review periodically.
 
-### Bản ghi cần đủ thông tin để xác minh và nâng cấp
+### Records need enough information for verification and upgrades
 
-Một bản ghi khái niệm:
+A conceptual record:
 
 ```text
 password_record = {
@@ -149,21 +149,21 @@ password_record = {
 }
 ```
 
-Đây là **mô hình logic**: thư viện thường lưu các trường trên trong một chuỗi hash có định dạng riêng. Không nhất thiết tự dựng năm cột độc lập. Quan trọng là hệ thống có thể xác minh đúng với thông số đã tạo ra bản ghi, và nhận biết bản ghi cần được **rehash** bằng chính sách mới khi người dùng đăng nhập hợp lệ.
+This is a **logical model**: libraries typically store those fields in a single formatted hash string. You do not necessarily need to build five separate columns. What matters is that the system can verify accurately using the parameters that created the record, and detect when a record needs to be **rehashed** under a new policy when the user logs in validly.
 
-### Ví dụ minh họa cách tích hợp thư viện
+### Illustrative example of library integration
 
-Mã giả dưới đây phân tách kiểm tra chính sách, lưu trữ và xác minh. `hash_password` và `verify_password` phải là API của thư viện KDF chuyên dụng, đã được cấu hình và đo tải:
+The pseudocode below separates policy validation, storage, and verification. `hash_password` and `verify_password` must be APIs from a dedicated, configured, and benchmarked KDF library:
 
 ```python
 def register_account(email, raw_password):
-    # Áp dụng chính sách trên server, gồm kiểm tra mật khẩu quá phổ biến.
+    # Enforce server-side policy, including checking overly common passwords.
     validate_password_policy(raw_password)
 
-    # Thư viện KDF tự tạo salt bằng CSPRNG và lưu metadata cần thiết.
+    # The KDF library generates a salt via CSPRNG and embeds required metadata.
     encoded_hash = password_kdf.hash_password(raw_password)
 
-    # Chỉ lưu hash, không lưu raw_password vào DB, log hay event analytics.
+    # Store only the hash; never store raw_password in DB, logs, or analytics events.
     users.insert(email=email, password_hash=encoded_hash)
     return registration_success()
 
@@ -177,7 +177,7 @@ def authenticate(email, candidate_password):
                                         candidate_password):
         return generic_auth_failure()
 
-    # Các bước chống lạm dụng, MFA và cấp phiên theo thiết kế hệ thống.
+    # Abuse controls, MFA, and session issuance per system design.
     if password_kdf.needs_rehash(user.password_hash):
         users.update_password_hash(
             user.id, password_kdf.hash_password(candidate_password)
@@ -185,61 +185,61 @@ def authenticate(email, candidate_password):
     return continue_authentication(user)
 ```
 
-Đoạn mã là **minh họa luồng**, không phải implementation hoàn chỉnh cho production: hệ thống thực tế cần xử lý lỗi thư viện, cạnh tranh ghi khi cập nhật tài khoản, kiểm soát phiên, phản hồi chống dò tài khoản, giới hạn tốc độ và tránh timing leak phù hợp. API và khả năng quản lý salt/metadata phụ thuộc thư viện cụ thể. Việc tạo hash trong hàm đăng ký **không phải** mã hóa để giải mã sau đó.
+This snippet is a **flow illustration**, not a complete production implementation: real systems must handle library errors, write races during account updates, session control, anti-enumeration responses, rate limiting, and appropriate timing-leak mitigations. Exact APIs and salt/metadata handling depend on the specific library. Creating a hash in the registration function is **not** encryption intended for later decryption.
 
-### Pepper có thể bổ sung, nhưng không thay thế KDF và salt
+### A pepper can be added, but does not replace a KDF and salt
 
-Nếu mô hình đe dọa yêu cầu, hệ thống có thể dùng **pepper**: một bí mật được quản lý tách khỏi database, thường tại KMS/HSM hoặc vùng quản lý bí mật phù hợp, trong một thiết kế tích hợp đã được kiểm chứng. Pepper có thể làm bản dump database đơn thuần khó khai thác hơn, nhưng nếu ứng dụng hoặc nơi giữ pepper bị chiếm quyền, lợi ích giảm đáng kể. Luân chuyển pepper thường đòi hỏi quy trình riêng vì không thể khôi phục mật khẩu gốc từ hash để hash lại hàng loạt. Đừng tự ghép các chuỗi salt, pepper và password thành công thức mật mã tùy ý.
+If the threat model warrants it, a system may use a **pepper**: a secret managed separately from the database, typically in a KMS/HSM or appropriate secret store, as part of a vetted integration design. A pepper can make a database-only dump harder to exploit, though if the application or pepper store is compromised, that benefit diminishes significantly. Rotating a pepper usually requires a dedicated procedure because the original password cannot be recovered from hashes for bulk rehashing. Do not arbitrarily concatenate salt, pepper, and password into ad-hoc cryptographic constructions.
 
-## 5. Bảo vệ mật khẩu ngay lúc tạo và truyền
+## 5. Protecting passwords at creation and in transit
 
-Password hashing bảo vệ **dữ liệu ở trạng thái lưu trữ**; mật khẩu vẫn tồn tại ở dạng gốc trong quá trình người dùng nhập và hệ thống tiếp nhận. Vì vậy, ở thời điểm đăng ký cần bảo vệ những đoạn đường sau:
+Password hashing protects **data at rest**; the password still exists in plaintext while the user enters it and the system receives it. Therefore, at registration time, the following paths must be protected:
 
-| Điểm tiếp xúc | Rủi ro | Kiểm soát cần có |
+| Touchpoint | Risk | Required control |
 | --- | --- | --- |
-| Giao diện đăng ký | Form giả mạo, script độc hại, copy/paste không an toàn | HTTPS, chính sách bảo vệ frontend phù hợp, không đưa mật khẩu vào URL, hỗ trợ password manager |
-| Đường truyền | Nghe lén hoặc thay đổi nội dung | TLS được cấu hình và kiểm chứng đúng, không gửi mật khẩu qua các kênh không bảo mật |
-| Xử lý request | Debug log ghi body request, exception chứa tham số | Lọc/redact dữ liệu nhạy cảm, không ghi plaintext vào log, trace, queue, analytics |
-| Lưu trữ | Database dump bị đánh cắp | KDF có chi phí phù hợp, salt riêng, phân quyền DB, mã hóa dữ liệu hạ tầng khi cần |
-| Tài khoản mới | Bot tạo số lượng lớn tài khoản và làm tốn tài nguyên KDF | Rate limit, kiểm soát lạm dụng và thiết kế tài nguyên phù hợp |
+| Registration UI | Spoofed forms, malicious scripts, unsafe copy/paste | HTTPS, appropriate frontend security policies, do not put passwords in URLs, support password managers |
+| Network transit | Eavesdropping or tampering | Properly configured and verified TLS, never send passwords over insecure channels |
+| Request handling | Debug logs recording request bodies, exceptions containing arguments | Filter/redact sensitive data; never write plaintext to logs, traces, queues, or analytics |
+| Storage | Stolen database dump | KDF with appropriate cost, unique per-record salt, DB access controls, infrastructure encryption at rest as needed |
+| New accounts | Bots creating large numbers of accounts and exhausting KDF resources | Rate limiting, abuse controls, and proper resource capacity design |
 
-Khi kiểm tra mật khẩu trong danh sách đã bị lộ, cần dùng nguồn/giải pháp có cách xử lý **bảo vệ riêng tư**, tránh gửi nguyên văn mật khẩu mới đến một dịch vụ bên thứ ba. Việc tránh log mật khẩu phải được áp dụng cho cả trường hợp kiểm tra thành công lẫn lỗi đăng ký.
+When checking passwords against breached password lists, use a source or solution with **privacy-preserving handling**, avoiding sending the new plaintext password to a third-party service. Avoiding password logging must apply to both successful checks and registration failures.
 
-Một mật khẩu ngẫu nhiên dài vẫn có thể bị lộ nếu người dùng nhập vào trang phishing. MFA giảm tác động của mật khẩu bị đánh cắp trong nhiều trường hợp; passkey/WebAuthn được thiết kế để chống nhiều kiểu phishing và có thể thay thế mật khẩu ở những hệ thống hỗ trợ. Đây là các lớp bảo vệ bổ sung cho luồng xác thực, không thay thế việc xử lý hash an toàn khi ứng dụng vẫn chấp nhận mật khẩu.
+A long random password can still be compromised if a user enters it into a phishing page. MFA reduces the impact of a stolen password in many cases; passkeys/WebAuthn are designed to resist many types of phishing and can replace passwords in supported systems. These are complementary layers in the authentication flow, not a substitute for secure hash handling while the application still accepts passwords.
 
-## 6. Ba ví dụ để đánh giá lựa chọn
+## 6. Three scenarios to evaluate choices
 
-**Tình huống A — Mật khẩu trông “phức tạp” nhưng đoán được.** Người dùng chọn một tên quen thuộc, năm sinh và `!` ở cuối. Mật khẩu có chữ, số, dấu, nhưng nằm gần các mẫu được công cụ dò đoán thử sớm. Cách sửa: dùng password manager sinh chuỗi ngẫu nhiên mới, hoặc dùng một passphrase gồm các từ được chọn ngẫu nhiên độc lập.
+**Scenario A — A password that looks "complex" yet is predictable.** A user picks a familiar name, birth year, and `!` at the end. The password has letters, digits, and a symbol, yet sits close to patterns tried early by guessing tools. Fix: use a password manager to generate a new random string, or use a passphrase made of independently and randomly chosen words.
 
-**Tình huống B — Một mật khẩu mạnh nhưng được tái sử dụng.** Người dùng dùng cùng mật khẩu ngẫu nhiên cho email và diễn đàn. Nếu diễn đàn bị lộ mật khẩu theo cách khác, kẻ tấn công có thể thử trực tiếp mật khẩu đó ở email; họ không cần phá hash của email. Cách sửa: tạo bí mật khác nhau cho từng tài khoản, lưu trong password manager và bật MFA khi có thể.
+**Scenario B — A strong password that is reused.** A user uses the same random password for email and a forum. If the forum leaks passwords by another route, attackers can try that password directly on the email account; they do not need to crack the email account's hash. Fix: create a different secret for each account, store them in a password manager, and enable MFA whenever possible.
 
-**Tình huống C — Giao diện chấp nhận chuỗi dài, backend cắt ngầm.** Người dùng tạo mật khẩu 100 byte, trong khi phiên bản bcrypt đang dùng thực tế chỉ xét 72 byte đầu. Hai chuỗi có cùng tiền tố 72 byte có thể được xác minh như nhau trong triển khai đó. Cách sửa: rà soát hành vi và giới hạn của thư viện, tránh cắt ngầm, chọn cơ chế tương thích với chính sách mật khẩu dài. Không tự thêm bước pre-hash trước bcrypt nếu chưa có thiết kế, tài liệu và xử lý biên rõ ràng.
+**Scenario C — UI accepts long strings, backend silently truncates.** A user creates a 100-byte password, while the bcrypt version in use actually only considers the first 72 bytes. Two strings sharing the same 72-byte prefix can verify identically in that implementation. Fix: review library behavior and limits, avoid silent truncation, and choose a mechanism compatible with long-password policies. Do not tack on a pre-hash step before bcrypt without explicit design, documentation, and edge-case handling.
 
-Các tình huống cho thấy mật khẩu an toàn cần **quy trình sinh phù hợp, chính sách thân thiện và xử lý mật mã đúng**. Chỉ một trong ba yếu tố chưa đủ.
+These scenarios show that secure passwords require **proper generation practices, user-friendly policies, and correct cryptographic handling**. Any one of the three alone is not enough.
 
-## 7. Checklist khi thiết kế chức năng tạo mật khẩu
+## 7. Checklist when designing password creation
 
-**Dành cho người dùng:**
+**For users:**
 
-- Mật khẩu được sinh ngẫu nhiên hoặc passphrase chọn từ ngẫu nhiên đủ mạnh, không dựa trên thông tin cá nhân hay ví dụ có sẵn?
-- Mỗi dịch vụ có mật khẩu riêng; có cơ chế lưu an toàn và khôi phục tài khoản mà không buộc tái sử dụng?
-- Có bật MFA hoặc sử dụng passkey nếu dịch vụ hỗ trợ?
+- Is the password randomly generated or a sufficiently strong randomly selected passphrase, not based on personal info or public examples?
+- Does each service have a unique password, with a secure storage mechanism and account recovery that does not force reuse?
+- Is MFA enabled or a passkey used if the service supports it?
 
-**Dành cho người triển khai:**
+**For implementers:**
 
-- Server có kiểm tra độ dài, mật khẩu phổ biến/bị lộ và hỗ trợ dán/autofill mà không đặt quy tắc làm yếu mật khẩu?
-- Mật khẩu mới có được truyền qua TLS, tránh URL/log/analytics và không được lưu plaintext?
-- Thư viện KDF có tạo salt riêng bằng CSPRNG; metadata thuật toán, phiên bản và tham số có được lưu để xác minh sau này?
-- Tham số Argon2id/scrypt/bcrypt/PBKDF2 đã được lựa chọn theo đặc điểm thuật toán, đo tải trên hạ tầng và có kế hoạch nâng cấp?
-- Có xác định cách xử lý đầu vào Unicode, độ dài lớn, giới hạn byte của thư viện và tính nhất quán giữa đăng ký/đăng nhập?
-- Có chuẩn bị quy trình đổi mật khẩu, rehash khi đăng nhập và ứng phó nếu bản ghi hash bị đánh cắp?
+- Does the server check length and common/breached passwords, and support paste/autofill without enforcing rules that weaken passwords?
+- Is the new password transmitted over TLS, kept out of URLs/logs/analytics, and never stored in plaintext?
+- Does the KDF library generate a per-record salt using a CSPRNG, and are algorithm, version, and parameters stored for future verification?
+- Have Argon2id/scrypt/bcrypt/PBKDF2 parameters been selected based on algorithm characteristics, benchmarked on infrastructure, and paired with an upgrade plan?
+- Is handling defined for Unicode input, large lengths, library byte limits, and consistency between registration and login?
+- Are procedures ready for password change, rehash on login, and incident response if hash records are stolen?
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-check questions
 
-1. Vì sao `MatKhau2026!` chưa chắc mạnh hơn một chuỗi ngẫu nhiên ít nhóm ký tự hơn nhưng dài hơn?
-2. Tại sao salt có thể lưu công khai mà vẫn hữu ích; và tại sao salt không làm một mật khẩu dễ đoán trở nên khó đoán?
-3. Điều gì thay đổi giữa dò đoán trực tuyến và dò đoán ngoại tuyến nếu bảng hash bị đánh cắp?
-4. Một hệ thống có đủ chữ, số, ký tự đặc biệt nhưng âm thầm cắt mật khẩu ở 72 byte có thể gặp lỗi gì?
-5. Khi tạo tài khoản mới, vì sao phải lưu thuật toán và tham số KDF (hoặc một chuỗi hash đã mã hóa các thông tin đó)?
+1. Why is `MatKhau2026!` not necessarily stronger than a random string with fewer character classes but greater length?
+2. Why can a salt be stored publicly and still remain useful, and why does a salt not make an easily guessed password hard to guess?
+3. What changes between online guessing and offline guessing if the hash table is stolen?
+4. What bug can occur in a system that requires letters, digits, and special characters yet silently truncates passwords at 72 bytes?
+5. When creating a new account, why must the KDF algorithm and parameters (or a hash string encoding that metadata) be stored?
 
-**Ghi nhớ:** tạo mật khẩu là quá trình thiết lập một bí mật **khó đoán, duy nhất và có thể quản lý an toàn**, sau đó biến bí mật đó thành **bản ghi hash có salt và chi phí tính toán phù hợp**. Chất lượng mật khẩu và chất lượng password hashing bổ sung cho nhau: mật khẩu yếu vẫn có thể bị tìm ra khi hash bị lộ, còn mật khẩu mạnh vẫn có thể bị đánh cắp qua phishing, log hoặc luồng đăng nhập thiếu bảo vệ. Vì thế, bước tạo mật khẩu phải được thiết kế như một mắt xích trong toàn bộ vòng đời xác thực.
+**Takeaway:** password creation is the process of establishing a **hard-to-guess, unique, and securely manageable** secret, then turning that secret into a **salted hash record with appropriate computational cost**. Password quality and password hashing quality complement each other: a weak password can still be found if hashes leak, while a strong password can still be stolen via phishing, logs, or unprotected login flows. Therefore, password creation must be designed as one link in the entire authentication lifecycle.

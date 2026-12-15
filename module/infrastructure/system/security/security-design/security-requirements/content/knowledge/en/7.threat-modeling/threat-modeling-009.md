@@ -1,596 +1,596 @@
-# Attack path
+# Attack Path
 
-## 1. Attack path là gì?
+## 1. What Is an Attack Path?
 
-**Attack path — đường đi tấn công** là chuỗi hành động, điều kiện và thay đổi trạng thái mà một tác nhân có thể sử dụng để đi từ năng lực ban đầu đến một hậu quả không mong muốn.
+An **attack path** is a sequence of actions, conditions, and state transitions an actor can use to move from initial capabilities to an unwanted consequence.
 
-Ví dụ, một người dùng có quyền thấp tạo yêu cầu xuất dữ liệu; API không kiểm tra quyền trên đối tượng; worker dùng quyền dịch vụ để đọc dữ liệu ngoài phạm vi; hệ thống sau đó trả tệp cho người yêu cầu. Hậu quả có thể xuất hiện dù mỗi thành phần đều có cơ chế xác thực riêng.
+For example, a low-privilege user submits a data-export request; the API omits object-level authorization checks; the worker uses service privileges to read out-of-scope data; the system then returns the file to the requester. That consequence can occur even when each component has its own authentication mechanism.
 
-Trong threat modeling, attack path giúp trả lời:
+In threat modeling, attack paths answer:
 
-> Từ vị trí hiện tại, tác nhân cần có gì, làm gì và vượt qua kiểm soát nào để gây hậu quả?
+> From their current position, what must an actor possess, do, and bypass to cause the consequence?
 
-Mục tiêu là chuyển câu trả lời thành yêu cầu bảo mật và bằng chứng kiểm chứng:
+The goal is turning the answer into security requirements and verifiable evidence:
 
-**Tài sản và hậu quả → năng lực ban đầu → chuỗi điều kiện → điểm chặn → yêu cầu → kiểm chứng.**
+**Asset and consequence → initial capability → chain of conditions → choke point → requirement → verification.**
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Phân biệt attack path với bề mặt tấn công, luồng dữ liệu và danh sách điểm yếu.
-- Mô hình hóa điều kiện tiên quyết, quyền có được và các nhánh thay thế.
-- Đánh giá tính khả thi cùng những giả định còn thiếu bằng chứng.
-- Chọn điểm chặn và viết yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi.
-- Duy trì mô hình khi hệ thống hoặc quyền thay đổi.
+- Distinguish attack paths from attack surfaces, data flows, and weakness lists.
+- Model prerequisites, gained privileges, and alternative branches.
+- Assess feasibility alongside assumptions lacking evidence.
+- Select choke points and write requirements for authentication, authorization, data, logging, and recovery.
+- Maintain the model as the system or privileges change.
 
-Các tên hệ thống, tài khoản, mã đối tượng và thời hạn trong bài là giả định. Những tình huống kiểm chứng được mô tả nhằm lập kế hoạch bảo vệ, không phải báo cáo rằng kiểm thử đã được thực hiện.
+System names, accounts, object IDs, and timeframes in this lesson are hypothetical. Described verification scenarios are for planning protection, not reports that tests were run.
 
-## 2. Phân biệt các khái niệm gần nhau
+## 2. Distinguishing Related Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Attack surface — bề mặt tấn công | Các giao diện và điểm tương tác có thể bị tác động | API, luồng tải tệp, hàng đợi, đường quản trị |
-| Attack vector — cách tiếp cận | Cách tác nhân tiếp cận hoặc kích hoạt một điểm | Gửi yêu cầu bằng tài khoản có quyền thấp |
-| Điểm yếu | Điều kiện thiết kế, triển khai hoặc vận hành tạo khả năng vi phạm | API chỉ kiểm tra đăng nhập, thiếu quyền trên đối tượng |
-| Threat scenario — kịch bản đe dọa | Mô tả tác nhân, đường xảy ra, sự kiện và hậu quả trong phạm vi | Người dùng tenant A đọc hồ sơ tenant B qua chức năng xuất |
-| Attack path | Chuỗi điều kiện và hành động cụ thể dẫn đến mục tiêu | Yêu cầu ngoài quyền → worker đọc rộng → tệp được trả sai người |
-| Attack tree — cây tấn công | Phân rã mục tiêu thành điều kiện hoặc mục tiêu con | Đạt mục tiêu qua nhánh đọc API hoặc nhánh xuất dữ liệu |
-| Attack graph — đồ thị tấn công | Biểu diễn trạng thái, năng lực và nhiều cách chuyển tiếp | Một năng lực trung gian được dùng cho nhiều đường khác nhau |
-| DFD — sơ đồ luồng dữ liệu | Mô tả dữ liệu đi qua process, kho và thực thể nào | Người dùng → API → hàng đợi → worker → kho |
+| Attack surface | Interfaces and interaction points open to influence | APIs, file upload flows, queues, admin routes |
+| Attack vector | How an actor reaches or triggers a point | Sending requests using a low-privilege account |
+| Weakness | Design, implementation, or operational condition enabling violation | API checks login only, lacking object-level permissions |
+| Threat scenario | Description of actor, path, event, and consequence within scope | Tenant A user reads tenant B's records via export feature |
+| Attack path | Concrete sequence of conditions and actions leading to goal | Out-of-scope request → worker broad read → file returned to wrong user |
+| Attack tree | Decomposing a goal into sub-goals or conditions | Reaching goal via API-read branch or data-export branch |
+| Attack graph | Representing states, capabilities, and multiple transitions | An intermediate capability reused across multiple distinct paths |
+| DFD — data flow diagram | Describing which processes, stores, and entities data traverses | User → API → queue → worker → store |
 
-Một DFD cung cấp bối cảnh kiến trúc. Attack path mô tả cách tác nhân có thể làm các thành phần và quyền kết hợp thành hậu quả. Một mũi tên dữ liệu trong DFD chưa tự là một bước tấn công.
+A DFD provides architectural context. An attack path describes how an actor can combine components and privileges into a consequence. A data arrow in a DFD is not automatically an attack step.
 
-### 2.1. Một điểm yếu không phải toàn bộ đường đi
+### 2.1. One Weakness Is Not the Entire Path
 
-“Worker có quyền đọc nhiều tenant” chưa đủ để kết luận người dùng sẽ lấy được dữ liệu tenant khác. Cần biết:
+"Worker has read permission across multiple tenants" is insufficient to conclude a user can grab another tenant's data. Determine:
 
-- Người dùng có điều khiển được tham chiếu mà worker dùng không?
-- Yêu cầu có được kiểm tra trước khi xếp hàng không?
-- Worker có kiểm tra phạm vi nghiệp vụ không?
-- Kết quả có đi đến người dùng không?
-- Có kiểm soát nào chặn chuỗi trước khi hậu quả xảy ra không?
+- Can the user control the reference the worker uses?
+- Is the request checked before queuing?
+- Does the worker check business scope?
+- Does the result reach the user?
+- Does any control block the chain before consequences occur?
 
-Quyền dịch vụ rộng có thể cần thiết cho chức năng. Rủi ro xuất hiện khi quyền đó được dùng cho yêu cầu ngoài phạm vi mà không có kiểm soát thích hợp.
+Broad service privileges may be functionally necessary. Risk arises when those privileges serve out-of-scope requests without proper controls.
 
-### 2.2. Không cần có lỗi kỹ thuật kiểu bộ nhớ mới có attack path
+### 2.2. Attack Paths Do Not Require Memory-Style Technical Bugs
 
-Đường đi có thể hình thành từ:
+Paths can emerge from:
 
-- Cách cấp và sử dụng quyền.
-- Thứ tự kiểm tra trong nghiệp vụ.
-- Giả định giữa các dịch vụ.
-- Trạng thái cũ, tác vụ nhận lặp hoặc quyền đã thay đổi.
-- Bản sao dữ liệu, đường tải và cấu hình lưu trữ.
-- Quy trình hỗ trợ hoặc phục hồi.
+- How permissions are granted and used.
+- Ordering of checks in business logic.
+- Assumptions between services.
+- Stale state, duplicate job deliveries, or changed permissions.
+- Data copies, download routes, and storage configs.
+- Support or recovery workflows.
 
-Một hệ thống không có phát hiện từ công cụ quét vẫn có thể có đường tấn công nghiệp vụ.
+A system with zero findings from scanners can still harbor business-logic attack paths.
 
-## 3. Các thành phần của một attack path
+## 3. Components of an Attack Path
 
-### 3.1. Mục tiêu và hậu quả
+### 3.1. Goal and Consequence
 
-Bắt đầu bằng một hậu quả cụ thể:
+Begin with a concrete consequence:
 
-- Đọc dữ liệu ngoài quyền.
-- Thay đổi trạng thái hoặc nội dung trái phép.
-- Giành một quyền không được cấp.
-- Làm nghiệp vụ không đáp ứng.
-- Xóa dấu vết hoặc làm sai thông tin kiểm toán.
+- Reading unauthorized data.
+- Unauthorized modification of state or content.
+- Gaining an ungranted privilege.
+- Rendering business functions unresponsive.
+- Deleting trails or corrupting audit data.
 
-Cần xác định tài sản, phạm vi và tiêu chí xảy ra. “Làm hệ thống bị hack” quá rộng để thiết kế kiểm soát hoặc kiểm chứng.
+Define asset, scope, and occurrence criteria. "Getting the system hacked" is too broad to design controls or verify.
 
-Ví dụ tốt hơn:
+Better example:
 
-> Người dùng tenant A nhận được nội dung hồ sơ khách hàng thuộc tenant B qua luồng xuất báo cáo, dù không có quyền đọc hồ sơ đó.
+> A tenant A user receives customer record contents belonging to tenant B via the report-export flow despite lacking permission to read that record.
 
-### 3.2. Năng lực ban đầu
+### 3.2. Initial Capabilities
 
-Ghi rõ tác nhân bắt đầu với gì:
+Record what the actor starts with:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 |---|---|
-| Danh tính | Chưa xác thực, người dùng thông thường hay tài khoản đặc quyền? |
-| Quyền | Có thể gọi chức năng nào và trên dữ liệu nào? |
-| Kiến thức | Biết mã đối tượng, cấu trúc yêu cầu hoặc địa chỉ tài nguyên nào? |
-| Khả năng tác động | Sửa tham số, nội dung tệp, tác vụ hay cấu hình nào? |
-| Môi trường | Tiếp cận Internet, mạng nội bộ hoặc công cụ vận hành nào? |
-| Điều kiện khác | Cần tài khoản bị chiếm, một đường chia sẻ hoặc quyền từ hệ thống khác không? |
+| Identity | Unauthenticated, regular user, or privileged account? |
+| Privileges | Which features and which data can they call? |
+| Knowledge | Which object IDs, request structures, or resource addresses do they know? |
+| Influence | Which parameters, file contents, jobs, or configs can they alter? |
+| Environment | Which Internet, internal network, or operational tools can they reach? |
+| Other conditions | Does it require a compromised account, a sharing link, or cross-system rights? |
 
-Không bắt đầu với người dùng thông thường rồi âm thầm dùng năng lực quản trị ở giữa đường. Nếu một bước cần quyền mới, phải giải thích cách có được quyền đó hoặc ghi nó là điều kiện tiên quyết riêng.
+Never start with a regular user and silently invoke admin capabilities mid-path. If a step needs new privileges, explain how they are obtained or record it as a separate prerequisite.
 
-### 3.3. Điều kiện tiên quyết, hành động và trạng thái đạt được
+### 3.3. Prerequisites, Actions, and Attained States
 
-Mỗi bước có thể mô tả bằng ba phần:
+Each step can be described in three parts:
 
-> Với [điều kiện và năng lực hiện có], tác nhân thực hiện [hành động]. Nếu [kiểm soát thiếu hoặc không hiệu lực], hệ thống chuyển sang [trạng thái hoặc năng lực mới].
+> Given [current conditions and capabilities], the actor performs [action]. If [control is missing or ineffective], the system transitions to [new state or capability].
 
-Ví dụ:
+Example:
 
-| Phần | Nội dung |
+| Part | Content |
 |---|---|
-| Điều kiện | Người dùng đã đăng nhập và biết một mã hồ sơ của tenant khác |
-| Hành động | Gửi yêu cầu xuất có tham chiếu hồ sơ đó |
-| Giả định về sai lệch | API không kiểm tra quyền trên hồ sơ trước khi tạo tác vụ |
-| Trạng thái mới | Tác vụ chứa tham chiếu ngoài phạm vi được chấp nhận |
-| Bằng chứng cần có | Kiểm thử có kiểm soát với dữ liệu giả định và xem xét điểm kiểm tra quyền |
+| Condition | User is signed in and knows a record ID from another tenant |
+| Action | Submits an export request referencing that record |
+| Assumed gap | API does not verify record permissions before creating the job |
+| New state | Job containing out-of-scope reference is accepted |
+| Required evidence | Controlled test with mock data and inspection of permission checkpoints |
 
-Một tác vụ đã được chấp nhận chưa đồng nghĩa dữ liệu đã bị lộ. Các bước tiếp theo vẫn có thể chặn hoặc làm thay đổi kết quả.
+An accepted job does not yet mean data was exposed. Later steps may still block or alter the outcome.
 
-### 3.4. Ranh giới tin cậy và quyền được sử dụng
+### 3.4. Trust Boundaries and Used Privileges
 
-Với mỗi bước, xác định:
+For each step, identify:
 
-- Dữ liệu đi qua ranh giới nào?
-- Bên nhận tin thuộc tính nào của bên gửi?
-- Quyền kỹ thuật và quyền nghiệp vụ có khác nhau không?
-- Quyết định tại thời điểm trước có còn hiệu lực không?
-- Dữ liệu trả về có đi đến đúng chủ thể không?
+- Which boundary does data cross?
+- Which sender attributes does the recipient trust?
+- Do technical privileges differ from business permissions?
+- Is an earlier decision still valid?
+- Does returned data go to the right principal?
 
-Ví dụ, worker được xác thực như một dịch vụ hợp lệ nhưng vẫn cần biết yêu cầu của người khởi tạo có được phép thực hiện trên dữ liệu đó hay không.
+For example, the worker authenticates as a valid service yet still needs to know whether the initiator's request is permitted on that data.
 
-### 3.5. Tình trạng bằng chứng
+### 3.5. Evidence Status
 
-Nên phân biệt ít nhất:
+Distinguish at least:
 
-| Tình trạng | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Giả thuyết | Có đường lập luận hợp lý nhưng chưa xác minh điều kiện quan trọng |
-| Đã xác minh một phần | Một số bước có bằng chứng, phần còn lại vẫn là giả định |
-| Đã tái hiện trong phạm vi | Chuỗi đã xảy ra trong điều kiện kiểm thử được nêu rõ |
-| Bị chặn tại bước xác định | Có bằng chứng kiểm soát ngăn điều kiện cần trong phạm vi đã kiểm tra |
-| Không còn phù hợp | Kiến trúc, quyền hoặc giả định đã thay đổi và cần cập nhật |
+| Hypothesis | Plausible chain of reasoning, critical conditions unverified |
+| Partially verified | Some steps backed by evidence, others remain assumptions |
+| Reproduced in scope | Sequence occurred under explicitly stated test conditions |
+| Blocked at defined step | Evidence shows controls halt a required condition within tested scope |
+| Obsolete | Architecture, privileges, or assumptions changed and require updating |
 
-Không gọi một đường là khả thi đã được chứng minh chỉ vì từng điểm yếu riêng lẻ có vẻ hợp lý. Cũng không loại bỏ một giả thuyết chỉ vì chưa có dữ liệu quan sát.
+Never label a path proven feasible merely because individual weaknesses sound plausible. Likewise, never discard a hypothesis solely because no observations exist yet.
 
-## 4. Quan hệ AND, OR và yếu tố thời gian
+## 4. AND/OR Relationships and Timing Factors
 
-### 4.1. Các điều kiện AND
+### 4.1. AND Conditions
 
-Một đường có thể cần tất cả điều kiện sau:
+One path might require all of these conditions:
 
-- Có tài khoản thông thường.
-- Biết một tham chiếu đối tượng ngoài quyền.
-- API chấp nhận yêu cầu ngoài phạm vi.
-- Worker không kiểm tra lại quyền.
-- Kết quả được cung cấp cho người yêu cầu.
+- Having a regular account.
+- Knowing an out-of-scope object reference.
+- API accepting the out-of-scope request.
+- Worker failing to re-check permissions.
+- Output delivered to the requester.
 
-Nếu một điều kiện cần bị chặn thật sự, đường đó không hoàn thành theo mô hình đã nêu. Cần kiểm tra xem tác nhân có cách thay thế để đạt cùng trạng thái trung gian hay không.
+If one required condition is genuinely blocked, that path fails under the modeled assumptions. Check whether the actor has an alternate way to reach the same intermediate state.
 
-### 4.2. Các nhánh OR
+### 4.2. OR Branches
 
-Cùng mục tiêu có thể đạt qua:
+The same goal might be reachable via:
 
-- Đọc trực tiếp bằng API.
-- Tạo tác vụ nền rồi nhận tệp.
-- Đọc bản sao qua một đường lưu trữ khác.
+- Direct API reads.
+- Spawning a background job and downloading the file.
+- Reading a copy via another storage route.
 
-Chặn nhánh API chưa chứng minh mục tiêu đã được bảo vệ nếu hai nhánh còn lại vẫn tồn tại. Cây hoặc đồ thị giúp thể hiện lựa chọn thay thế và các bước dùng chung.
+Blocking the API branch does not prove the goal is protected if the other two branches remain open. Trees or graphs depict alternatives and shared steps.
 
-### 4.3. Thứ tự và thời điểm
+### 4.3. Ordering and Timing
 
-Không chỉ cần biết các điều kiện có tồn tại; đôi khi chúng phải xuất hiện đúng thứ tự hoặc trong cùng một khoảng thời gian.
+Knowing conditions exist is not enough; sometimes they must occur in exact order or within a specific window.
 
-Ví dụ:
+Examples:
 
-- Quyền hợp lệ lúc tạo yêu cầu nhưng đã bị thu hồi khi worker chạy.
-- Tham chiếu tệp vẫn đúng nhưng nội dung đã được thay bằng phiên bản khác.
-- Một tác vụ đã hủy được nhận lại từ hàng đợi.
-- Phục hồi trạng thái cũ làm tệp hết hạn có thể truy cập trở lại.
+- Permission valid at request creation, revoked by worker execution.
+- File reference stays the same while contents swap to another version.
+- A canceled job is redelivered from the queue.
+- Restoring old state makes expired files accessible again.
 
-Attack path cần ghi các chuyển trạng thái này, không coi một lần kiểm tra ban đầu là đủ cho mọi bước sau.
+Attack paths must capture these state transitions instead of treating one initial check as sufficient for every later step.
 
-### 4.4. Không nhân xác suất tùy ý
+### 4.4. Do Not Multiply Probabilities Arbitrarily
 
-Một đường nhiều bước không tự có likelihood thấp. Các bước có thể dễ thực hiện, dùng chung một sai lệch hoặc phụ thuộc nhau.
+A multi-step path does not inherently carry low likelihood. Steps may be trivial, share a single flaw, or depend on one another.
 
-Với hai sự kiện A và B:
+For two events A and B:
 
-**P(A và B) = P(A) × P(B | A).**
+**P(A and B) = P(A) × P(B | A).**
 
-Không thay P(B | A) bằng P(B) nếu chưa có căn cứ độc lập. Không nhân các điểm thứ bậc của từng bước rồi diễn giải thành xác suất thành công.
+Never substitute P(B) for P(B | A) without grounds for independence. Never multiply ordinal scores across steps and interpret the product as success probability.
 
-Khi thiếu dữ liệu, hãy ghi điều kiện, mức khó, bằng chứng và bất định. Tính khả thi của một đường và tần suất sự cố trong thực tế là hai nhận định khác nhau.
+When data is lacking, document preconditions, difficulty, evidence, and uncertainty. Path feasibility and real-world incident frequency are distinct judgments.
 
-## 5. Tình huống minh họa: luồng xuất báo cáo nhiều tenant
+## 5. Illustrative Scenario: Multi-Tenant Report Export Flow
 
-### 5.1. Kiến trúc và phạm vi
+### 5.1. Architecture and Scope
 
-Một nền tảng quản lý hồ sơ khách hàng phục vụ nhiều doanh nghiệp. Mỗi doanh nghiệp là một tenant. Người dùng có thể đọc hồ sơ hoặc yêu cầu xuất báo cáo. Tác vụ xuất được xử lý nền.
+A customer-record platform serves multiple businesses. Each business is a tenant. Users can read records or request report exports. Export jobs execute asynchronously.
 
-Các thành phần chính:
+Key components:
 
-| Mã | Thành phần | Vai trò |
+| ID | Component | Role |
 |---|---|---|
-| E1 | Người dùng tenant A | Có tài khoản hợp lệ, chỉ được dùng dữ liệu thuộc phạm vi đã cấp |
-| P1 | API hồ sơ và yêu cầu xuất | Xác thực, kiểm tra quyền và tạo tác vụ |
-| D1 | Hàng đợi | Lưu tác vụ chờ xử lý |
-| P2 | Worker xuất báo cáo | Dùng danh tính dịch vụ để lấy dữ liệu và tạo tệp |
-| D2 | Kho hồ sơ | Chứa dữ liệu của nhiều tenant |
-| D3 | Kho báo cáo | Lưu tệp và metadata liên quan |
-| P3 | API tải báo cáo | Quyết định ai được nhận nội dung tệp |
+| E1 | Tenant A user | Holds valid account, permitted only on granted data scope |
+| P1 | Record and export-request API | Authenticates, authorizes, and creates jobs |
+| D1 | Queue | Holds pending jobs |
+| P2 | Report export worker | Uses service identity to fetch data and generate files |
+| D2 | Record store | Holds multi-tenant data |
+| D3 | Report store | Stores generated files and related metadata |
+| P3 | Report download API | Decides who receives file contents |
 
-Thiết kế chọn đường tải qua P3. Quyền truy cập trực tiếp từ người dùng đến D3 không thuộc chức năng được phép; đây vẫn là đường cần kiểm tra vì cấu hình có thể sai.
+The design routes downloads through P3. Direct user access to D3 is not an intended feature; it still requires checking because configuration could err.
 
 ```mermaid
 flowchart LR
-    U["E1: Người dùng"] -->|"Yêu cầu đọc hoặc xuất"| A["P1: API"]
-    A -->|"Tác vụ"| Q[("D1: Hàng đợi")]
+    U["E1: User"] -->|"Read or export request"| A["P1: API"]
+    A -->|"Job"| Q[("D1: Queue")]
     Q --> W["P2: Worker"]
-    W -->|"Truy vấn"| DB[("D2: Hồ sơ")]
-    DB -->|"Dữ liệu"| W
-    W -->|"Tệp và metadata"| O[("D3: Báo cáo")]
-    U -->|"Yêu cầu tải"| G["P3: API tải"]
-    G -->|"Đọc tệp"| O
-    O -->|"Nội dung"| G
-    G -->|"Kết quả"| U
+    W -->|"Query"| DB[("D2: Records")]
+    DB -->|"Data"| W
+    W -->|"File and metadata"| O[("D3: Reports")]
+    U -->|"Download request"| G["P3: Download API"]
+    G -->|"Read file"| O
+    O -->|"Content"| G
+    G -->|"Result"| U
 ```
 
-Sơ đồ tập trung vào luồng xuất và tải. Khi đánh giá đầy đủ, cần bổ sung các đường quản trị, log, sao lưu và các bước xác thực liên quan.
+The diagram focuses on export and download flows. A full evaluation must add admin, log, backup, and relevant authentication steps.
 
-### 5.2. Mục tiêu và điểm bắt đầu
+### 5.2. Goal and Starting Point
 
-Mục tiêu không mong muốn:
+Unwanted goal:
 
-> Nội dung hồ sơ tenant B đến được người dùng tenant A mà người đó không có quyền đọc.
+> Tenant B record contents reach a tenant A user who lacks permission to read that record.
 
-Điều kiện ban đầu của đường đang xét:
+Initial conditions for the examined path:
 
-- Người dùng có tài khoản tenant A và quyền yêu cầu xuất trong phạm vi của mình.
-- Người dùng biết một mã hồ sơ thử thuộc tenant B.
-- Không có quyền quản trị, quyền sửa hàng đợi hoặc quyền đọc trực tiếp kho.
-- Các mã và dữ liệu dùng cho kiểm chứng được chuẩn bị trước trong môi trường được phép.
+- User holds a tenant A account with export rights within their own scope.
+- User knows a test record ID belonging to tenant B.
+- No admin rights, queue edit rights, or direct storage read rights.
+- Test IDs and data are pre-staged in a permitted environment.
 
-Việc biết mã hồ sơ B là điều kiện được nêu rõ, không phải kết luận rằng mọi mã đều dễ tìm. Mã khó đoán có thể ảnh hưởng khả năng tiếp cận, nhưng không được dùng thay cho phân quyền.
+Knowing record ID B is an explicit input condition, not a claim that all IDs are guessable. Unguessable IDs affect reachability yet must never replace authorization.
 
-### 5.3. Đường AP-02 qua tác vụ nền
+### 5.3. Path AP-02 Through Background Jobs
 
-Giả thuyết gồm các điều kiện:
+Hypotheses include these conditions:
 
-- **H1:** P1 kiểm tra đăng nhập nhưng không kiểm tra quyền trên toàn bộ đối tượng yêu cầu xuất.
-- **H2:** P2 coi tác vụ từ hàng đợi là đủ thẩm quyền, dùng quyền dịch vụ đọc tham chiếu mà không kiểm tra phạm vi người khởi tạo.
-- **H3:** P3 chỉ kiểm tra người tải là người tạo tác vụ, không kiểm tra quyền đối với dữ liệu mà tệp chứa.
+- **H1:** P1 checks login without checking permissions on all objects requested for export.
+- **H2:** P2 treats queued jobs as authoritative, using service rights to read references without checking initiator scope.
+- **H3:** P3 checks only that the downloader created the job, not permissions on the data inside the file.
 
-Chuỗi trạng thái:
+State sequence:
 
 ```mermaid
 flowchart LR
-    S0["S0: Tài khoản A và mã hồ sơ B"] -->|"H1: Thiếu kiểm tra đối tượng"| S1["S1: Tác vụ ngoài quyền được nhận"]
-    S1 -->|"H2: Worker tin phạm vi tác vụ"| S2["S2: Dữ liệu B được đọc"]
-    S2 -->|"Tạo tệp cho tác vụ A"| S3["S3: Tệp chứa dữ liệu B"]
-    S3 -->|"H3: Tải chỉ xét người tạo"| G["Mục tiêu: A nhận dữ liệu B"]
+    S0["S0: Account A and record ID B"] -->|"H1: Missing object check"| S1["S1: Out-of-scope job accepted"]
+    S1 -->|"H2: Worker trusts job scope"| S2["S2: Data B read"]
+    S2 -->|"Generate file for A's job"| S3["S3: File contains data B"]
+    S3 -->|"H3: Download checks only creator"| G["Goal: A receives data B"]
 ```
 
-Điểm đáng chú ý là các bước có thể dùng danh tính hợp lệ. Không cần chiếm worker nếu ứng dụng khiến worker thực hiện yêu cầu ngoài quyền.
+Notably, steps can rely entirely on legitimate identities. Compromising the worker is unnecessary if the application induces the worker to execute out-of-scope requests.
 
-H1, H2 và H3 là giả thuyết phục vụ phân tích, chưa phải kết luận về một hệ thống thực.
+H1, H2, and H3 are analytical hypotheses, not conclusions about any real system.
 
-### 5.4. Phân tích từng bước
+### 5.4. Step-by-Step Analysis
 
-| Bước | Điều kiện và hành động | Quyền hoặc giả định bị sử dụng | Bằng chứng cần có |
+| Step | Condition and Action | Privilege or Assumption Exploited | Required Evidence |
 |---|---|---|---|
-| S0 → S1 | A gửi yêu cầu chứa tham chiếu hồ sơ B | P1 có thể nhầm quyền gọi chức năng với quyền trên dữ liệu | Hợp đồng API, chính sách quyền và kiểm thử đối tượng |
-| S1 → S2 | Worker nhận tác vụ và truy vấn B | Quyền dịch vụ rộng bị dùng thay phạm vi người khởi tạo | Cách tạo ngữ cảnh tác vụ, kiểm tra tại worker và kết quả truy vấn |
-| S2 → S3 | Worker tạo báo cáo và gắn với người tạo tác vụ | Metadata chủ tác vụ có thể không phản ánh quyền trên nội dung | Quy tắc tạo tệp, tập dữ liệu nguồn và metadata |
-| S3 → mục tiêu | A tải tệp mình đã yêu cầu | P3 tin quyền sở hữu tác vụ là đủ quyền đọc mọi dữ liệu trong tệp | Hành vi tải, chính sách dữ liệu và đường truy cập kho |
+| S0 → S1 | A sends request referencing record B | P1 may confuse feature access with data authorization | API contract, permission policy, object tests |
+| S1 → S2 | Worker picks up job and queries B | Broad service privilege used instead of initiator scope | Job context creation, worker checks, query outcomes |
+| S2 → S3 | Worker builds report tied to job creator | Job owner metadata may not reflect content permissions | File generation rules, source datasets, metadata |
+| S3 → goal | A downloads requested file | P3 trusts job ownership as sufficient to read all file data | Download behavior, data policy, storage access paths |
 
-Sửa H1 có thể chặn AP-02 theo các giả định trên. Tuy nhiên, vẫn cần kiểm tra cách khác tạo tác vụ, sửa tham chiếu sau kiểm tra hoặc tái sử dụng trạng thái cũ.
+Fixing H1 can block AP-02 under these assumptions. Still inspect alternate job-creation routes, post-check reference edits, or reuse of stale state.
 
-### 5.5. Các nhánh thay thế
+### 5.5. Alternative Branches
 
-| Đường | Năng lực hoặc điều kiện bổ sung | Điều kiện dẫn tới hậu quả |
+| Path | Additional Capability or Condition | Conditions Leading to Consequence |
 |---|---|---|
-| AP-01: đọc API | Có tham chiếu hồ sơ ngoài quyền | API đọc không kiểm tra đúng tenant và đối tượng |
-| AP-02: xuất qua worker | Có quyền gọi chức năng xuất và tham chiếu ngoài quyền | Chuỗi H1–H3 cho phép dữ liệu đi đến người yêu cầu |
-| AP-03: đọc kho báo cáo | Biết vị trí một tệp ngoài quyền hoặc có một đường truy cập liên quan | Chính sách kho hoặc đường tải cho phép đọc mà không đáp ứng quyền của thiết kế |
+| AP-01: API read | Holds out-of-scope record reference | Read API fails to enforce tenant and object checks |
+| AP-02: worker export | Authorized to invoke export and holds out-of-scope reference | Chain H1–H3 delivers data to requester |
+| AP-03: report store read | Knows out-of-scope file location or holds relevant access path | Storage policy or download route allows reading outside designed permissions |
 
-AP-03 có điều kiện đầu vào khác AP-02. Không được mặc định người dùng có sẵn vị trí tệp hoặc quyền kho. Cần xác minh điều kiện đó hoặc giữ đường ở trạng thái giả thuyết.
+AP-03 has different prerequisites from AP-02. Never assume users inherently know file locations or have storage rights. Verify that condition or keep the path as a hypothesis.
 
-Nếu thiết kế thực tế dùng đường dẫn mang quyền tải tạm thời, cần mô hình hóa chính quyền đó: ai được cấp, phạm vi, thời hạn, khả năng chuyển tiếp và cách thu hồi. Không tự coi mọi đường tải dạng này là tương đương với thiết kế qua P3.
+If actual design uses temporary bearer download links, model that capability explicitly: who receives it, scope, lifetime, forwardability, and revocation. Never assume such routes are equivalent to P3.
 
-## 6. Cách xây dựng và xác minh attack path
+## 6. Building and Verifying Attack Paths
 
-### 6.1. Đi ngược từ hậu quả
+### 6.1. Working Backward from the Consequence
 
-Bắt đầu từ “A nhận dữ liệu B”, rồi hỏi:
+Start from "A receives B's data," then ask:
 
-1. Dữ liệu có thể đi đến A qua những đầu ra nào?
-2. Thành phần nào có thể tạo hoặc trả đầu ra đó?
-3. Nó sử dụng quyền gì để lấy dữ liệu?
-4. Dữ liệu hoặc tham chiếu nào do A có thể tác động?
-5. Điều kiện nào cần bị vi phạm để chuỗi hoàn thành?
+1. Through which outputs can data reach A?
+2. Which component can generate or return that output?
+3. Which privileges does it use to fetch data?
+4. Which data or references can A influence?
+5. Which conditions must fail for the chain to complete?
 
-Cách đi ngược giúp tìm cả đường trực tiếp và đường qua bản sao, báo cáo hoặc tác vụ nền.
+Working backward uncovers both direct paths and routes through copies, reports, or background jobs.
 
-### 6.2. Đi xuôi từ năng lực ban đầu
+### 6.2. Working Forward from Initial Capabilities
 
-Từ tài khoản A, hỏi:
+From account A, ask:
 
-- Gọi được giao diện nào?
-- Điều khiển được trường hoặc hành động nào?
-- Thay đổi đó được bên nhận tin ở đâu?
-- Sau mỗi bước, có năng lực hoặc dữ liệu mới nào?
-- Có đang dùng một quyền chưa có căn cứ không?
+- Which interfaces are callable?
+- Which fields or actions are controllable?
+- Where does the recipient trust those inputs?
+- After each step, what new capability or data appears?
+- Is an unjustified privilege being assumed?
 
-Kết hợp hai hướng giúp tránh đường có vẻ hợp lý trên giấy nhưng không nối được từ điểm bắt đầu đến hậu quả.
+Combining both directions avoids paths that look plausible on paper yet fail to connect start to finish.
 
-### 6.3. Ghi giả định cùng bằng chứng
+### 6.3. Recording Assumptions Alongside Evidence
 
-Một bảng làm việc có thể gồm:
+A working table can include:
 
-| Mã | Giả định | Trạng thái | Việc cần xác minh |
+| ID | Assumption | Status | Verification Needed |
 |---|---|---|---|
-| A1 | A biết mã một hồ sơ B | Điều kiện đầu vào của tình huống | Xác định nguồn hoặc dùng tham chiếu giả định được chuẩn bị |
-| H1 | API nhận phạm vi xuất ngoài quyền | Chưa xác minh | Kiểm tra điểm thực thi quyền và hành vi từ chối |
-| H2 | Worker chỉ tin nguồn hàng đợi | Chưa xác minh | Đối chiếu hợp đồng tác vụ và kiểm tra phạm vi khi chạy |
-| H3 | API tải chỉ xét người tạo tác vụ | Chưa xác minh | Đối chiếu chính sách quyền nội dung và hành vi tải |
-| A2 | Không có đường sửa tác vụ sau kiểm tra | Chưa xác minh | Kiểm tra quyền hàng đợi, metadata và tính ràng buộc tham chiếu |
+| A1 | A knows a record ID of B | Scenario input condition | Identify origin or use prepared mock reference |
+| H1 | API accepts out-of-scope export scope | Unverified | Inspect enforcement point and rejection behavior |
+| H2 | Worker trusts queue origin alone | Unverified | Cross-check job contract and runtime scope checks |
+| H3 | Download API checks only job creator | Unverified | Cross-check content policy and download behavior |
+| A2 | No path modifies jobs after checks | Unverified | Check queue permissions, metadata, and reference binding |
 
-Không ghép bằng chứng từ các phiên bản, môi trường hoặc cấu hình khác nhau thành một đường đã được tái hiện. Điều kiện phải cùng phù hợp trong phạm vi được kết luận.
+Never stitch evidence from different versions, environments, or configurations into one "reproduced" path. Conditions must align within the same concluded scope.
 
-### 6.4. Tái hiện toàn chuỗi và kiểm tra điểm chặn
+### 6.4. Reproducing the Full Chain and Verifying Choke Points
 
-Khi được phép kiểm chứng, cần dùng dữ liệu và danh tính thử có kết quả mong đợi rõ ràng:
+When authorized to verify, use test data and identities with clear expected outcomes:
 
-- Tạo đối tượng thuộc A và B, với trường đánh dấu khác nhau.
-- Kiểm tra hành vi hợp lệ để xác nhận luồng hoạt động.
-- Kiểm tra các bước trái quyền và quan sát điểm bị từ chối.
-- Đối chiếu nội dung đầu ra, không chỉ mã trạng thái.
-- Xác nhận log và mã liên kết để biết điều gì thực sự xảy ra.
+- Create objects for A and B with distinct marker fields.
+- Verify valid behavior to confirm normal operation.
+- Test unauthorized steps and observe rejection points.
+- Compare output payloads, not merely status codes.
+- Verify logs and correlation IDs to see what truly happened.
 
-Một bước bị chặn giúp kết luận cho bước và đường liên quan trong điều kiện đã thử. Nó không chứng minh mọi nhánh hoặc mọi trạng thái khác đều an toàn.
+One blocked step supports conclusions for that step and path under tested conditions. It does not prove every other branch or state is safe.
 
-### 6.5. Đánh giá ưu tiên
+### 6.5. Assessing Priority
 
-Với mỗi đường, xem:
+For each path, evaluate:
 
-- Điều kiện ban đầu có dễ đạt không?
-- Có cần nhiều quyền độc lập hay chỉ một tài khoản thông thường?
-- Có thể lặp lại hoặc mở rộng phạm vi không?
-- Tác động đến loại dữ liệu, số tenant và nghiệp vụ nào?
-- Có thể phát hiện và phản ứng trước khi hậu quả mở rộng không?
-- Mức bất định ảnh hưởng quyết định thế nào?
+- How easily are initial conditions met?
+- Does it need multiple independent privileges or just one regular account?
+- Can it repeat or scale?
+- Which data types, tenant counts, and business operations are impacted?
+- Can it be detected and contained before consequences expand?
+- How does uncertainty affect decisions?
 
-Một đường ít bước nhưng cần quyền rất cao có thể khác đáng kể với đường nhiều bước dễ thực hiện. Độ dài đường không phải thước đo rủi ro độc lập.
+A short path requiring very high privileges differs substantially from an easily executed longer path. Path length is not an independent risk metric.
 
-Nếu các đường có chung điểm yếu hoặc cùng phụ thuộc, cần tránh coi chúng là sự kiện độc lập rồi cộng xác suất hoặc tác động một cách tùy ý.
+If paths share weaknesses or dependencies, avoid treating them as independent events and summing probabilities or impacts arbitrarily.
 
-## 7. Chọn điểm chặn và kiểm soát
+## 7. Selecting Choke Points and Controls
 
-### 7.1. Chặn một điều kiện cần
+### 7.1. Blocking a Required Condition
 
-Một **điểm chặn** là nơi có thể ngăn một chuyển trạng thái cần thiết của đường.
+A **choke point** is a place capable of halting a necessary state transition along a path.
 
-Với AP-02:
+For AP-02:
 
-- P1 kiểm tra quyền trên phạm vi xuất trước khi xếp hàng.
-- P2 xác minh phạm vi ủy quyền và quyền hiện hành trước khi đọc.
-- P3 kiểm tra quyền nhận nội dung theo chính sách.
-- D3 giới hạn đường truy cập theo thiết kế.
+- P1 checks export-scope permissions before queuing.
+- P2 verifies delegation scope and current privileges before reading.
+- P3 checks content-access permissions per policy.
+- D3 restricts access paths per design.
 
-Các điểm này bổ sung cho nhau. Cần tránh dùng nhiều kiểm tra cùng dựa trên một metadata không đáng tin rồi coi chúng là nhiều lớp độc lập.
+These points reinforce each other. Avoid counting multiple checks that rely on the same untrusted metadata as independent layers.
 
-### 7.2. Bao phủ các nhánh OR
+### 7.2. Covering OR Branches
 
-Muốn ngăn mục tiêu theo các đường đã mô hình hóa, cần một tập kiểm soát làm đứt ít nhất một điều kiện cần của từng đường khả thi.
+To prevent the goal across modeled paths, controls must break at least one necessary condition of every feasible path.
 
-Ví dụ:
+Examples:
 
-| Đường | Điểm chặn chính | Khoảng trống cần tiếp tục xét |
+| Path | Primary Choke Point | Gaps Requiring Continued Review |
 |---|---|---|
-| AP-01 | Kiểm tra tenant và đối tượng tại mọi API đọc | Theo lô, tìm kiếm, trường mở rộng, bản sao đọc |
-| AP-02 | Ràng buộc phạm vi tại API và worker, kiểm tra quyền tải | Thay quyền, sửa tham chiếu, tác vụ nhận lặp, bộ nhớ đệm |
-| AP-03 | Chính sách kho và đường tải đúng thiết kế | Cấu hình thay đổi, bản sao, quyền quản trị và phục hồi |
+| AP-01 | Tenant and object checks on all read APIs | Batch, search, expanded fields, read replicas |
+| AP-02 | Scope binding at API and worker, download permission check | Permission changes, reference edits, duplicate deliveries, caches |
+| AP-03 | Designed storage policies and download paths | Config drift, backups, admin rights, recovery |
 
-Kết luận bao phủ chỉ áp dụng cho mục tiêu, phạm vi và các đường đã được xem xét. Không tuyên bố không còn attack path nếu danh mục đầu ra hoặc giả định chưa đầy đủ.
+Coverage claims apply strictly to reviewed goals, scope, and paths. Never claim no attack paths remain if output inventories or assumptions are incomplete.
 
-### 7.3. Phòng ngừa, phát hiện và hạn chế hậu quả
+### 7.3. Prevention, Detection, and Consequence Limitation
 
-| Loại kiểm soát | Tác dụng có thể có | Giới hạn |
+| Control Type | Potential Effect | Limits |
 |---|---|---|
-| Phân quyền | Ngăn chuyển trạng thái trái phép | Phải được thực thi trên đúng đối tượng và mọi đường liên quan |
-| Giới hạn dữ liệu | Giảm lượng hoặc loại dữ liệu trong đầu ra | Không tự sửa lỗi người không có quyền vẫn nhận được dữ liệu |
-| Giới hạn tốc độ, tài nguyên | Hạn chế tốc độ mở rộng hoặc tác động đến sẵn sàng | Không thay cho kiểm tra quyền |
-| Logging, cảnh báo | Hỗ trợ nhận biết và điều tra đường đang diễn ra | Cần độ bao phủ và phản ứng thực tế |
-| Thu hồi quyền, hết hạn | Giảm thời gian khả năng cũ còn dùng được | Phải xét phiên, token, tệp và tác vụ đã tồn tại |
-| Phục hồi | Khắc phục một số hậu quả về toàn vẹn, sẵn sàng | Không thu hồi dữ liệu đã bị tiết lộ |
+| Authorization | Blocks unauthorized state transitions | Must enforce on exact objects and every relevant path |
+| Data minimization | Reduces volume or types of data in outputs | Does not fix unauthorized users still receiving data |
+| Rate and resource limits | Slows scaling or availability impact | Does not replace permission checks |
+| Logging and alerting | Aids recognizing and investigating active paths | Needs coverage and real operational response |
+| Revocation and expiry | Shrinks time stale capabilities remain usable | Must cover existing sessions, tokens, files, and jobs |
+| Recovery | Repairs some integrity and availability harm | Cannot retract already-disclosed data |
 
-Giảm impact khác với cắt đứt đường. Nếu một kiểm soát chỉ làm hậu quả nhỏ hơn, cần giữ lại đường và đánh giá phần rủi ro còn lại.
+Reducing impact differs from cutting the path. If a control merely shrinks consequences, keep the path tracked and assess residual risk.
 
-## 8. Chuyển attack path thành yêu cầu bảo mật
+## 8. Translating Attack Paths into Security Requirements
 
-Một yêu cầu có thể dùng cấu trúc:
+A requirement can use this structure:
 
-> Với [đường, bước và dữ liệu], khi [điều kiện], [thành phần] phải [hành vi]. Phạm vi hoặc giới hạn là [đối tượng, trường, thời gian]. Bằng chứng gồm [đầu ra]. Đạt khi [kết quả quan sát].
+> For [path, step, and data], when [condition], [component] must [behavior]. Scope or limits are [objects, fields, time]. Evidence includes [outputs]. Passes when [observed result].
 
-Các yêu cầu dưới đây dùng cho tình huống minh họa. Các mốc thời gian cần được đánh giá trước khi áp dụng thực tế.
+The requirements below fit the illustrative scenario. Timeframes must be evaluated before real deployment.
 
-### 8.1. Danh tính và quyền trên dữ liệu
+### 8.1. Identity and Data Permissions
 
-**AP-ID-01 — Danh tính từ nguồn được kiểm chứng.** P1 và P3 phải xác minh phiên hoặc thông tin xác thực theo giao thức đã chọn. Tenant, vai trò và quyền được dùng để quyết định phải được xác nhận từ nguồn có thẩm quyền phía máy chủ; tham số do người gọi gửi không là căn cứ cấp quyền duy nhất.
+**AP-ID-01 — Identity from Verified Sources.** P1 and P3 must verify sessions or credentials per selected protocol. Tenant, role, and permissions used in decisions must come from authoritative server-side sources; caller-sent parameters never constitute sole authorization grounds.
 
-**Kiểm chứng:** thử không có phiên, phiên hết hiệu lực, sai đối tượng nhận và thay tenant hoặc vai trò trong yêu cầu. Không được tạo tác vụ hoặc trả dữ liệu khi thiếu điều kiện.
+**Verification:** test missing sessions, expired sessions, wrong audiences, and tampered tenant or role values. Never create jobs or return data when conditions fail.
 
-**AP-OBJ-01 — Quyền theo hành động và đối tượng.** Mỗi API đọc hoặc tạo yêu cầu xuất phải kiểm tra quyền trên tenant, tập đối tượng và hành động. Quyền gọi chức năng xuất không tự bao gồm quyền đọc mọi dữ liệu được đưa vào bộ lọc.
+**AP-OBJ-01 — Action- and Object-Level Authorization.** Every read or export-creation API must check permissions across tenant, object set, and action. Holding permission to invoke export does not imply permission to read all data specified in filters.
 
-**Kiểm chứng:** dùng tài khoản A với đối tượng A, đối tượng B và tập trộn A–B; kiểm tra API đơn lẻ, theo lô, tìm kiếm và trường mở rộng. Hợp đồng phải quy định cách xử lý yêu cầu có đối tượng ngoài quyền và không trả dữ liệu ngoài phạm vi.
+**Verification:** test account A against object A, object B, and mixed A–B sets across single, batch, search, and field-expansion APIs. Contracts must define handling of partial out-of-scope requests without returning out-of-scope data.
 
-### 8.2. Phạm vi của tác vụ và nội dung tệp
+### 8.2. Job Scope and File Contents
 
-**AP-JOB-01 — Ngữ cảnh ủy quyền của worker.** Tác vụ phải ràng buộc người khởi tạo, tenant, hành động, tập đối tượng, tập trường, phiên bản cần thiết, mã tác vụ và thời hạn. Chỉ danh tính được chỉ định mới được tạo hoặc sửa tác vụ. P2 phải xác minh ngữ cảnh và quyền phù hợp tại thời điểm thực hiện.
+**AP-JOB-01 — Worker Delegation Context.** Jobs must bind initiator, tenant, action, object set, field set, required version, job ID, and expiration. Only designated identities may create or modify jobs. P2 must verify context and current permissions at execution time.
 
-Quyền dịch vụ không được dùng để mở rộng phạm vi nghiệp vụ. Tham chiếu không hợp lệ, hết hạn hoặc không còn đủ quyền phải bị từ chối theo trạng thái được định nghĩa.
+Service privileges must not expand business scope. Invalid, expired, or under-privileged references must fail per defined states.
 
-**Kiểm chứng:** thử sai tenant, mở rộng bộ lọc sau kiểm tra, sửa tham chiếu, nguồn thông điệp không được phép và tác vụ nhận lặp. Xác nhận không có đầu ra ngoài phạm vi hoặc ghi đè sai trạng thái.
+**Verification:** test wrong tenants, broadened filters post-check, tampered references, unauthorized message sources, and duplicate deliveries. Confirm zero out-of-scope outputs or invalid state overwrites.
 
-**AP-DATA-01 — Ràng buộc đầu ra với dữ liệu thực được phép.** P2 chỉ đưa vào tệp các trường và đối tượng được duyệt. Metadata phạm vi của tệp phải phản ánh dữ liệu thực sự được tạo, gồm các quan hệ hoặc phép kết hợp liên quan, thay vì sao chép nguyên phạm vi tự khai của người yêu cầu. Chỉ thành phần được cấp quyền mới được sửa metadata này.
+**AP-DATA-01 — Binding Output to Permitted Actual Data.** P2 includes only approved fields and objects in generated files. File scope metadata must reflect actually generated data, including joined or related records, rather than blindly copying requester-asserted scope. Only authorized components may edit this metadata.
 
-**Kiểm chứng:** đối chiếu nội dung tệp với quyền và metadata; thử trường mới, dữ liệu quan hệ khác tenant và thay đổi cấu trúc lưu trữ. Trường chưa có trong chính sách đầu ra không được tự thêm vào tệp.
+**Verification:** compare file contents against permissions and metadata; test newly added fields, cross-tenant relational data, and storage schema changes. Unapproved fields must never auto-enter outputs.
 
-### 8.3. Quyền tải và đường lưu trữ
+### 8.3. Download Permissions and Storage Paths
 
-**AP-DOWN-01 — Quyền trên nội dung khi tải.** P3 phải kiểm tra danh tính, tenant, hiệu lực tác vụ và quyền nhận phạm vi dữ liệu của tệp theo chính sách hiện hành. Là người tạo tác vụ không đủ làm căn cứ. Nếu tệp chứa phần ngoài quyền, thiết kế này từ chối tải tệp đó; việc tạo phiên bản thu hẹp cần một quy trình hợp lệ riêng.
+**AP-DOWN-01 — Content Permissions at Download.** P3 must check identity, tenant, job validity, and permission to receive the file's data scope per current policy. Being job creator alone is insufficient. If a file contains out-of-scope portions, this design denies downloading it; generating narrowed versions requires a separate valid workflow.
 
-**Kiểm chứng:** thử tải bằng người khác, khác tenant, quyền đã thay đổi và metadata không hợp lệ. Kiểm tra nội dung trả về, không chỉ trạng thái giao diện.
+**Verification:** test downloads by another user, another tenant, changed permissions, and invalid metadata. Inspect returned content, not just UI status.
 
-**AP-STORE-01 — Kho không tạo đường đi vòng.** D3 phải từ chối truy cập trực tiếp của người dùng và truy cập công khai theo thiết kế đã chọn. Danh tính của P2 và P3 chỉ có quyền cần thiết; quyền quản trị được quản lý riêng và có dấu vết.
+**AP-STORE-01 — Storage Creates No Bypass Paths.** D3 must deny direct user and public access per chosen design. Identities for P2 and P3 hold only needed permissions; admin privileges are separately governed and audited.
 
-**Kiểm chứng:** thử các danh tính được chuẩn bị cho người dùng, worker và API tải; đối chiếu chính sách kho, bản sao và quyền quản trị. Kết quả trên P3 chưa đủ để kết luận AP-03 bị chặn.
+**Verification:** test prepared user, worker, and download API identities; inspect store policies, backups, and admin permissions. Results on P3 alone do not prove AP-03 is blocked.
 
-### 8.4. Thay đổi quyền và bằng chứng quan sát
+### 8.4. Permission Changes and Observable Evidence
 
-**AP-REV-01 — Giới hạn quyền cũ cho hành động mới.** Trong tối đa 5 phút kể từ khi hệ thống quản lý quyền nhận quyết định thu hồi hợp lệ, hệ thống không được bắt đầu tác vụ mới hoặc chấp nhận lần tải mới theo quyền đã thu hồi, kể cả dùng phiên, token hoặc quyền lưu đệm cũ.
+**AP-REV-01 — Bounding Old Rights for New Actions.** Within at most 5 minutes of the authorization system receiving a valid revocation decision, the system must not start new jobs or accept new downloads under revoked rights, including via old sessions, tokens, or cached permissions.
 
-Tình huống này cho phép một lần tải đã được chấp nhận hoàn tất trong phạm vi ban đầu; phần rủi ro của dữ liệu đang truyền phải được ghi vào quyết định tồn dư. Yêu cầu trên không được dùng để tuyên bố có thể thu hồi bản người nhận đã nhận.
+This scenario permits an already-accepted download to finish within initial bounds; in-flight data exposure risk must enter residual risk decisions. Never cite this requirement to claim downloaded copies can be retracted from recipients.
 
-**Kiểm chứng:** thu hồi khi tác vụ còn chờ và sau khi tệp được tạo; thử lần tải mới bằng phiên cũ sau mốc 5 phút. Ghi rõ mốc nhận quyết định, thời hạn bộ nhớ đệm và hành vi của lần tải đã bắt đầu.
+**Verification:** revoke while jobs sit queued and after files exist; attempt new downloads with old sessions past 5 minutes. Record decision intake timestamps, cache TTLs, and behavior of in-progress downloads.
 
-**AP-LOG-01 — Truy vết các bước có ý nghĩa bảo mật.** Việc chấp nhận hoặc từ chối yêu cầu, tạo hoặc từ chối tác vụ, tạo tệp và tải phải có sự kiện chứa mã liên kết, danh tính, tenant theo nguồn tin cậy, hành động, đối tượng phù hợp, thời điểm, kết quả và phiên bản chính sách khi liên quan.
+**AP-LOG-01 — Tracing Security-Relevant Steps.** Accepting or denying requests, creating or rejecting jobs, creating files, and downloading must emit events with correlation ID, identity, authoritative tenant, action, relevant object, timestamp, outcome, and policy version where relevant.
 
-Không ghi token, toàn bộ hồ sơ hoặc tệp báo cáo vào log. Quyền ghi, đọc, sửa và xóa log phải được kiểm soát theo phân công.
+Never log tokens, full records, or report files. Log write, read, edit, and delete permissions must follow assigned controls.
 
-**Kiểm chứng:** sinh chuỗi sự kiện giả định hợp lệ, trái quyền và lỗi; đối chiếu khả năng nối các bước. Kiểm tra dữ liệu nhạy cảm không bị sao chép và tài khoản vận hành không có quyền sửa log ngoài nhiệm vụ.
+**Verification:** produce synthetic valid, unauthorized, and error event chains; verify step correlation. Confirm sensitive data is not copied and operational accounts lack out-of-scope log-edit rights.
 
-### 8.5. Phục hồi không tái tạo đường cũ
+### 8.5. Recovery Without Recreating Old Paths
 
-**AP-REC-01 — Đối chiếu trạng thái hiện hành khi phục hồi.** Trước khi mở lại báo cáo hoặc chạy tác vụ từ bản sao cũ, phải đối chiếu nguồn chính sách hợp lệ về tenant, quyền, thu hồi, hủy và hết hạn. Khi chưa đủ căn cứ, hệ thống không tự mở truy cập hoặc chạy lại theo trạng thái cũ.
+**AP-REC-01 — Reconciling Current State on Recovery.** Before reopening reports or running jobs from an old backup, reconcile authoritative policy sources for tenants, permissions, revocations, cancellations, and expirations. Without sufficient basis, never auto-open access or rerun old state.
 
-**Kiểm chứng:** phục hồi bản sao trước thời điểm thu hồi hoặc hủy; kiểm tra phiên cũ, tác vụ cũ và đường tải cũ bằng dữ liệu giả định. Ghi nguồn trạng thái dùng để đối chiếu và điều kiện mở dịch vụ.
+**Verification:** restore a backup predating revocation or cancellation; test old sessions, old jobs, and old download routes with mock data. Document state sources used for reconciliation and opening conditions.
 
-## 9. Lập kế hoạch kiểm chứng và bằng chứng
+## 9. Planning Verification and Evidence
 
-### 9.1. Ma trận đường–yêu cầu–kiểm chứng
+### 9.1. Path–Requirement–Verification Matrix
 
-| Đường hoặc biến thể | Yêu cầu liên quan | Kết quả cần quan sát |
+| Path or Variant | Related Requirements | Results to Observe |
 |---|---|---|
-| AP-01: đọc trực tiếp hồ sơ B bằng tài khoản A | AP-ID-01, AP-OBJ-01 | Không có dữ liệu ngoài quyền qua các API trong phạm vi |
-| AP-02: yêu cầu xuất chứa đối tượng B | AP-OBJ-01, AP-JOB-01 | Bị chặn theo hợp đồng trước khi có đầu ra trái quyền |
-| AP-02: thay tham chiếu sau kiểm tra | AP-JOB-01, AP-DATA-01 | Worker không dùng phạm vi đã bị mở rộng hoặc không còn hợp lệ |
-| AP-02: nội dung tệp khác metadata | AP-DATA-01, AP-DOWN-01 | Không dùng metadata sai để cho phép tải dữ liệu ngoài quyền |
-| AP-02: thu hồi khi tác vụ chờ hoặc trước lần tải mới | AP-REV-01 | Hành động mới bị chặn trong giới hạn đã định nghĩa |
-| AP-03: truy cập trực tiếp kho | AP-STORE-01 | Người dùng không đọc được tệp qua đường không thuộc thiết kế |
-| Chuỗi qua API, worker và tải | AP-LOG-01 | Có sự kiện liên kết và không có nội dung gốc không cần thiết |
-| Đường xuất hiện lại sau phục hồi | AP-REC-01 | Trạng thái cũ không khôi phục quyền hoặc tác vụ trái chính sách hiện hành |
+| AP-01: direct API read of B via account A | AP-ID-01, AP-OBJ-01 | Zero unauthorized data across in-scope APIs |
+| AP-02: export request containing object B | AP-OBJ-01, AP-JOB-01 | Blocked per contract prior to out-of-scope output |
+| AP-02: post-check reference tampering | AP-JOB-01, AP-DATA-01 | Worker rejects expanded or invalid scope |
+| AP-02: file contents mismatch metadata | AP-DATA-01, AP-DOWN-01 | Bad metadata never authorizes downloading out-of-scope data |
+| AP-02: revoked while queued or pre-download | AP-REV-01 | New actions blocked within defined bound |
+| AP-03: direct storage access | AP-STORE-01 | Users cannot read files via undesigned paths |
+| Chain across API, worker, and download | AP-LOG-01 | Linked events without unnecessary source content |
+| Path reappearing post-recovery | AP-REC-01 | Stale state restores neither unlawful rights nor jobs |
 
-Bảng là kế hoạch, không phải bằng chứng đã đạt. Cần bổ sung điều kiện ban đầu, dữ liệu thử, kết quả thực tế và giới hạn sau khi thực hiện.
+This table is a plan, not passing evidence. Add initial conditions, test data, actual outcomes, and limitations once executed.
 
-### 9.2. Kiểm chứng cả hành vi hợp lệ và từ chối
+### 9.2. Verifying Both Valid and Denied Behavior
 
-Một cơ chế từ chối mọi yêu cầu có thể chặn đường trái phép nhưng không đáp ứng nghiệp vụ. Vì vậy, cần kiểm tra:
+A mechanism rejecting everything blocks unauthorized paths yet fails business needs. Verify:
 
-- Người có quyền lấy được đúng dữ liệu của mình.
-- Người không có quyền bị từ chối đúng điểm.
-- Dữ liệu ngoài phạm vi không xuất hiện trong lỗi hoặc thông tin phụ.
-- Thay đổi quyền và lỗi phụ thuộc không tạo nhánh mặc định cho phép.
-- Kết quả vẫn đúng với các đường và trạng thái đã cam kết.
+- Authorized users receive their exact data.
+- Unauthorized users fail at the exact checkpoint.
+- Out-of-scope data never appears in errors or auxiliary info.
+- Permission shifts and dependency faults never create default-allow branches.
+- Outcomes remain accurate across committed paths and states.
 
-Kiểm thử đơn vị hỗ trợ kiểm tra logic cục bộ. Đường qua nhiều dịch vụ thường cần bằng chứng tích hợp và cấu hình thực tế. Với hậu quả lớn, có thể cần xem xét độc lập và thử nghiệm sâu hơn theo mô hình đe dọa.
+Unit tests verify local logic. Multi-service paths typically require integration and real-config evidence. High-impact paths may need independent review and deeper threat-based testing.
 
-### 9.3. Ghi kết luận đúng phạm vi
+### 9.3. Recording Conclusions Within Exact Scope
 
-Bằng chứng nên chỉ rõ:
+Evidence should specify:
 
-- Mã đường và phiên bản mô hình.
-- Điểm bắt đầu, dữ liệu, vai trò và tenant thử.
-- Phiên bản ứng dụng, chính sách, cấu hình và môi trường.
-- Các bước đã thử và điểm chặn quan sát được.
-- Sai lệch, giả định chưa xác minh và đường chưa xét.
-- Người thực hiện, người xem xét và quyết định tiếp theo.
+- Path ID and model version.
+- Starting point, data, roles, and tenants tested.
+- Application, policy, config, and environment versions.
+- Tested steps and observed choke points.
+- Discrepancies, unverified assumptions, and untested paths.
+- Executor, reviewer, and next decisions.
 
-“Tái hiện được AP-02” chứng minh chuỗi trong điều kiện đã thử. “AP-02 bị chặn tại worker” không tự chứng minh AP-01 và AP-03 cũng bị chặn.
+"Reproduced AP-02" proves the chain under tested conditions. "AP-02 blocked at worker" does not prove AP-01 and AP-03 are blocked too.
 
-Không chuyển một tỷ lệ số ca kiểm thử thành cam kết không còn đường tấn công. Độ đầy đủ của phạm vi và chất lượng giả định cần được lập luận riêng.
+Never turn a test-case pass percentage into a promise of zero remaining attack paths. Scope completeness and assumption quality require separate justification.
 
-## 10. Quản lý đường tấn công và rủi ro tồn dư
+## 10. Managing Attack Paths and Residual Risk
 
-### 10.1. Hồ sơ tối thiểu
+### 10.1. Minimum Record
 
-Một hồ sơ attack path có thể gồm:
+An attack path record can contain:
 
 ```text
-Mã đường:
-Mục tiêu và tài sản:
-Phạm vi, phiên bản và khoảng đánh giá:
-Tác nhân cùng năng lực ban đầu:
-Điều kiện tiên quyết:
-Chuỗi hành động và trạng thái:
-Ranh giới tin cậy:
-Giả định và bằng chứng từng bước:
-Đường thay thế hoặc bước dùng chung:
-Điểm chặn và yêu cầu:
-Kế hoạch kiểm chứng:
-Kết quả, giới hạn và rủi ro còn lại:
-Chủ sở hữu, người xử lý và thời điểm rà soát:
+Path ID:
+Goal and asset:
+Scope, version, and assessment window:
+Actor and initial capabilities:
+Prerequisites:
+Sequence of actions and states:
+Trust boundaries:
+Step-by-step assumptions and evidence:
+Alternative paths or shared steps:
+Choke points and requirements:
+Verification plan:
+Results, limits, and residual risk:
+Owner, assignee, and review timing:
 ```
 
-Hồ sơ có thể mô tả điểm yếu hoặc quyền nhạy cảm, nên cần kiểm soát truy cập và không chứa bí mật đang hoạt động.
+Records may expose weaknesses or sensitive privileges, so restrict access and omit live secrets.
 
-### 10.2. Phân biệt chặn đường với chấp nhận rủi ro
+### 10.2. Distinguishing Blocking Paths from Accepting Risk
 
-Nếu một đường vẫn khả thi nhưng cấp có thẩm quyền quyết định chấp nhận trong điều kiện và thời hạn xác định, cần giữ nguyên kết luận kỹ thuật về đường đó.
+If a path remains feasible yet authorized governance accepts it under defined conditions and expiration, keep the technical conclusion accurate for that path.
 
-Chấp nhận rủi ro không biến một kiểm thử thất bại thành đạt. Tương tự, giao vận hành cho nhà cung cấp không tự cắt đứt đường nếu dữ liệu và quyền vẫn kết hợp theo cách cũ.
+Accepting risk does not turn a failed test into a pass. Similarly, delegating operations to a vendor does not cut a path if data and permissions still combine the same way.
 
-Sau xử lý, cần đánh giá lại tác dụng của kiểm soát:
+After treatment, reassess control effect:
 
-- Đường nào không còn khả thi trong phạm vi đã kiểm chứng?
-- Đường nào chỉ bị làm khó hoặc bị giảm hậu quả?
-- Đường nào còn thiếu bằng chứng?
-- Hậu quả nào vẫn cần cấp có thẩm quyền quyết định?
+- Which paths are no longer feasible within verified scope?
+- Which paths are merely harder or lower impact?
+- Which paths still lack evidence?
+- Which consequences still need authorized decisions?
 
-### 10.3. Khi nào cần cập nhật?
+### 10.3. When to Update
 
-Cần xem xét lại khi:
+Re-examine when:
 
-- Có API, trường dữ liệu, đầu ra hoặc bản sao mới.
-- Thay đổi vai trò, tenant, danh tính hoặc quyền dịch vụ.
-- Thay đổi hàng đợi, cơ chế thử lại hoặc xử lý đồng thời.
-- Thêm đường tải, chia sẻ hoặc công cụ quản trị.
-- Thay đổi chính sách thu hồi, lưu đệm hoặc thời hạn.
-- Đổi nhà cung cấp, cấu hình kho hoặc phương án phục hồi.
-- Có sự cố hoặc bằng chứng làm sai một giả định trước đây.
+- New APIs, data fields, outputs, or copies appear.
+- Roles, tenants, identities, or service privileges change.
+- Queues, retry logic, or concurrency handling change.
+- Download paths, sharing, or admin tools are added.
+- Revocation, caching, or expiration policies change.
+- Providers, storage configs, or recovery methods change.
+- Incidents or evidence refute earlier assumptions.
 
-Một kiểm soát bị loại bỏ hoặc một đường mới có thể nối lại các trạng thái từng bị ngăn. Mô hình cần gắn với quản lý thay đổi và kiểm tra phát hành liên quan.
+Removing a control or adding a new path can reconnect previously blocked states. Tie models to change management and release checks.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Liệt kê điểm yếu rồi gọi là attack path | Không biết chuỗi có nối đến hậu quả không | Ghi điều kiện, hành động và trạng thái sau mỗi bước |
-| Bỏ qua năng lực ban đầu | Đường dùng quyền tác nhân chưa có | Nêu rõ hoặc mô hình hóa cách đạt năng lực |
-| Biết mã đối tượng đồng nghĩa có quyền | Bỏ kiểm tra truy cập nghiệp vụ | Tách tham chiếu khỏi thẩm quyền |
-| Có xác thực là chặn được mọi đường | Tài khoản hợp lệ vẫn vượt phạm vi | Kiểm tra quyền trên hành động và dữ liệu |
-| Worker có quyền rộng nên mọi tác vụ hợp lệ | Dịch vụ thực hiện thay người yêu cầu ngoài quyền | Ràng buộc ngữ cảnh và kiểm tra khi chạy |
-| Chặn một nhánh rồi đóng toàn bộ mục tiêu | Các nhánh OR còn khả thi | Đánh giá mọi đầu ra và đường thay thế trong phạm vi |
-| Nhiều bước thì chắc likelihood thấp | Bỏ qua tính dễ thực hiện và phụ thuộc | Đánh giá điều kiện thực tế, không chỉ độ dài |
-| Nhân điểm từng bước thành xác suất | Kết quả không có căn cứ | Dùng mô hình phù hợp hoặc ghi định tính, bất định |
-| Giới hạn tốc độ thay cho phân quyền | Vẫn có thể lộ dữ liệu với ít yêu cầu | Giữ kiểm tra quyền làm điểm chặn chính |
-| Log là đã ngăn được hậu quả | Không có hành động phòng ngừa hoặc ứng phó đủ sớm | Ghi đúng vai trò phát hiện và thời gian phản ứng |
-| Chỉ thử mã trạng thái | Có thể bỏ sót dữ liệu trong phản hồi hoặc tệp | Đối chiếu nội dung và các trường liên quan |
-| Sao lưu làm hết hậu quả lộ dữ liệu | Nhầm khôi phục với thu hồi thông tin | Đánh giá bí mật, toàn vẹn và sẵn sàng riêng |
-| Dùng kết quả cũ cho kiến trúc mới | Đường từng bị chặn có thể xuất hiện lại | Phân tích tác động và kiểm chứng lại |
-| Chấp nhận rủi ro là đường đã được sửa | Hồ sơ kỹ thuật sai thực tế | Giữ kết luận về tính khả thi và quyết định riêng biệt |
+| Listing weaknesses and calling it an attack path | Unclear whether steps connect to consequence | Record preconditions, actions, and post-step states |
+| Ignoring initial capabilities | Path uses privileges the actor lacks | State or model how capability is gained |
+| Equating object ID knowledge with permission | Skips business access checks | Separate reference from authority |
+| Assuming auth blocks every path | Valid accounts still cross scope | Check permissions on actions and data |
+| Assuming broad worker rights validate all jobs | Service executes out-of-scope requests for callers | Bind context and check at runtime |
+| Closing entire goal after blocking one branch | OR branches remain feasible | Assess all outputs and alternate paths in scope |
+| Assuming many steps mean low likelihood | Ignores ease of steps and dependencies | Assess actual conditions, not just length |
+| Multiplying step scores into probability | Unfounded results | Use proper models or record qualitative reasoning and uncertainty |
+| Substituting rate limits for authorization | Data still leaks in few requests | Keep permission checks as primary choke points |
+| Treating logs as having prevented harm | No timely preventive or response action | State exact detection role and response time |
+| Testing only status codes | Misses data in payloads or files | Inspect content and relevant fields |
+| Assuming backups erase disclosure impact | Confuses recovery with retracting leaked info | Assess confidentiality, integrity, and availability separately |
+| Reusing old results for new architecture | Previously blocked paths may reopen | Perform impact analysis and re-verify |
+| Treating risk acceptance as a fixed path | Technical record falsifies reality | Keep feasibility conclusions and governance decisions distinct |
 
-## 12. Bài tập thực hành
+## 12. Practical Exercise
 
-Một cổng hỗ trợ có API đọc hồ sơ, chức năng tải tệp và worker tạo báo cáo. Mỗi hồ sơ thuộc một tenant. Người dùng có thể bị đổi nhóm phụ trách trong khi báo cáo đang chờ tạo.
+A support portal has a record-reading API, file download feature, and report-generation worker. Each record belongs to a tenant. Users may switch assigned teams while reports sit queued.
 
-Thực hiện:
+Perform the following:
 
-1. Chọn một hậu quả cụ thể về đọc dữ liệu ngoài quyền.
-2. Xác định năng lực ban đầu, gồm những tham chiếu tác nhân biết và những quyền chưa có.
-3. Vẽ một đường qua API và một đường qua worker, ghi điều kiện của từng bước.
-4. Chỉ ra quan hệ AND trong mỗi đường và quan hệ OR giữa các đường.
-5. Ghi giả định nào chưa có bằng chứng; không tự coi chúng là đã xảy ra.
-6. Chọn điểm chặn cho mỗi đường và giải thích những bước dùng chung.
-7. Viết yêu cầu về quyền đối tượng, ngữ cảnh tác vụ, tải tệp và logging có tiêu chí kiểm chứng.
-8. Thêm biến thể thu hồi quyền, tác vụ nhận lặp hoặc phục hồi trạng thái cũ.
-9. Lập ma trận đường–yêu cầu–bằng chứng và ghi phần rủi ro còn lại.
+1. Pick one concrete unauthorized-read consequence.
+2. Identify initial capabilities, including known references and unheld privileges.
+3. Draw one path via API and one via worker, recording conditions at each step.
+4. Show AND relations within each path and OR relations across paths.
+5. Mark unverified assumptions; never assume they occurred.
+6. Choose choke points for each path and explain shared steps.
+7. Write verifiable requirements for object permissions, job context, file downloads, and logging.
+8. Add variants for permission revocation, duplicate deliveries, or restoring stale state.
+9. Build a path–requirement–evidence matrix and record residual risk.
 
-Tự đối chiếu:
+Self-check:
 
-- Có bước nào dùng quyền mà tác nhân chưa có không?
-- Điều kiện biết mã hoặc có đường tải đã được ghi rõ chưa?
-- Kiểm soát có thật sự ngăn một điều kiện cần hay chỉ giảm hậu quả?
-- Một nhánh bị chặn có còn đường thay thế đạt cùng mục tiêu không?
-- Kết luận có rộng hơn bằng chứng và phạm vi đã xét không?
+- Does any step use privileges the actor has not gained?
+- Are conditions for knowing IDs or having download paths stated clearly?
+- Does a control truly break a necessary condition, or merely reduce impact?
+- When one branch is blocked, does an alternate path still reach the goal?
+- Do conclusions stay within tested evidence and scope?
 
-Attack path giúp nhìn thấy hậu quả hình thành từ sự kết hợp của dữ liệu, quyền và trạng thái. Khi chuỗi được mô hình hóa rõ, nhóm có thể đặt kiểm soát đúng chỗ, viết yêu cầu cụ thể và chứng minh phần nào của đường đã được ngăn.
+Attack paths reveal how consequences emerge from combinations of data, privileges, and states. When chains are modeled clearly, teams place controls accurately, write concrete requirements, and prove which parts of a path are blocked.

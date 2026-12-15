@@ -1,10 +1,10 @@
-# URL parsing trong HMAC request authentication
+# URL Parsing in HMAC Request Authentication
 
-## 1. Vì sao URL parsing là vấn đề bảo mật của HMAC?
+## 1. Why Is URL Parsing a Security Issue for HMAC?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server chia sẻ secret để ký và xác minh HTTP request bằng HMAC. Hai bên phải biến request thành cùng một dãy **canonical bytes**, thường bao gồm HTTP method, URI, header đã chọn và/hoặc digest của raw body. Khi tài nguyên được xác định qua URL/path/query, **cách parse URL** trở thành một phần của hợp đồng bảo mật, không chỉ là việc gọi một API tiện ích.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client and server share a secret to sign and verify HTTP requests using HMAC. Both parties must transform the request into the same sequence of **canonical bytes**, typically including the HTTP method, URI, selected headers, and/or raw body digest. When resources are identified via URL/path/query, **how the URL is parsed** becomes part of the security contract, not just a matter of calling a utility API.
 
-Xét hai request:
+Consider two requests:
 
 ```http
 GET /v1/files/a%2Fb?view=raw HTTP/1.1
@@ -16,123 +16,123 @@ GET /v1/files/a/b?view=raw HTTP/1.1
 Host: api.example.test
 ```
 
-Chuỗi request target **khác byte** (`%2F` so với `/`), nhưng một số thành phần trung gian hoặc router có thể diễn giải chúng theo cùng một đường dẫn sau khi decode. Nếu client ký request target nguyên bản, còn gateway hoặc backend normalize trước khi xác minh, chữ ký có thể sai. Nguy hiểm hơn, nếu **verifier và authorizer/router hiểu đường dẫn khác nhau**, request có thể được xác minh theo một resource nhưng được thực thi trên resource khác.
+The request target strings **differ at the byte level** (`%2F` versus `/`), yet some intermediaries or routers may interpret them as the same path after decoding. If the client signs the original request target, while the gateway or backend normalizes it before verification, the signature can fail. More dangerously, if the **verifier and authorizer/router interpret the path differently**, a request may be verified for one resource but executed on another.
 
-**Ý chính:** HMAC bảo vệ các byte được ký. Nó **không tự giải quyết** sự nhập nhằng giữa nhiều cách biểu diễn URL có cùng (hoặc khác) ý nghĩa đối với các parser trong chuỗi client → gateway → backend. Thiết kế phải quy định **URL nào được chấp nhận, parse ở đâu, có normalize hay không, và dùng đúng kết quả nào cho xác minh lẫn phân quyền**.
+**Key takeaway:** HMAC protects the bytes that are signed. It **does not automatically resolve** ambiguity among multiple URL representations that carry the same (or different) meaning for parsers across the client → gateway → backend chain. The design must specify **which URLs are accepted, where they are parsed, whether normalization occurs, and exactly which result is used for both verification and authorization**.
 
-Bài **“URL parsing”** thuộc chương **“URL và path”** tập trung vào những điểm này trong HMAC request authentication. Timestamp, nonce, key rotation và authorization được nhắc tới ở nơi chúng liên quan trực tiếp đến ranh giới xử lý URL.
+This lesson, **"URL parsing"**, belongs to the **"URLs and paths"** chapter and focuses on these points in HMAC request authentication. Timestamps, nonces, key rotation, and authorization are discussed where they directly relate to URL processing boundaries.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **URL đầy đủ**, **HTTP request target**, **path**, **query**, **authority**, **fragment** và **decoded value**.
-2. Giải thích các cặp dễ nhầm: `%2F`/`/`, `%2e`/`.`, `+`/`%20`, duplicate query key, query rỗng và query không có.
-3. Định nghĩa hợp đồng HMAC ký **raw origin-form request target** hoặc một dạng canonical target được version rõ ràng.
-4. Viết parser Java 17+ cho một tập URL được hỗ trợ, tránh dùng `URLDecoder` sai ngữ cảnh.
-5. Kiểm thử qua reverse proxy, API gateway, HTTP/1.1 và HTTP/2; không để signature verifier, router và authorizer diễn giải resource khác nhau.
+1. Distinguish among a **full URL**, **HTTP request target**, **path**, **query**, **authority**, **fragment**, and **decoded value**.
+2. Explain commonly confused pairs: `%2F`/`/`, `%2e`/`.`, `+`/`%20`, duplicate query keys, empty query, and absent query.
+3. Define an HMAC contract that signs the **raw origin-form request target** or an explicitly versioned canonical target form.
+4. Write a Java 17+ parser for a supported set of URLs, avoiding misusing `URLDecoder` out of context.
+5. Test across reverse proxies, API gateways, HTTP/1.1, and HTTP/2; prevent signature verifiers, routers, and authorizers from interpreting resources differently.
 
-## 2. Bản đồ các thành phần URL và request target
+## 2. Map of URL Components and the Request Target
 
-Ví dụ một URL đầy đủ:
+Example of a full URL:
 
 ```text
 https://api.example.test:8443/v1/tenants/t-42/orders/o-7?expand=items&tag=a%2Bb#summary
 |-----scheme-----|--------authority--------|-----------path-----------|-------query--------|fragment
 ```
 
-Các thành phần:
+The components:
 
-| Thành phần | Ví dụ | Vai trò trong hệ thống |
+| Component | Example | Role in the system |
 | --- | --- | --- |
-| Scheme | `https` | Chỉ giao thức kết nối; khi qua TLS terminator, backend có thể thấy scheme khác client nếu dùng metadata không tin cậy. |
-| Authority | `api.example.test:8443` | Host/port của đích; dùng phân biệt dịch vụ/audience nếu hợp đồng yêu cầu. |
-| Path | `/v1/tenants/t-42/orders/o-7` | Thường quyết định route, tenant ID và resource ID. |
-| Query | `expand=items&tag=a%2Bb` | Các tham số lọc, hành động hoặc lựa chọn trả về; có thể ảnh hưởng đến quyền. |
-| Fragment | `summary` | Được xử lý phía user agent; **không** nằm trong HTTP request target thông thường, không thể ký như một phần URL gửi đến server. |
+| Scheme | `https` | Connection protocol; behind a TLS terminator, the backend may see a different scheme from the client if relying on untrusted metadata. |
+| Authority | `api.example.test:8443` | Target host/port; used to distinguish services/audiences if required by the contract. |
+| Path | `/v1/tenants/t-42/orders/o-7` | Usually determines the route, tenant ID, and resource ID. |
+| Query | `expand=items&tag=a%2Bb` | Filtering, action, or response-selection parameters; may affect permissions. |
+| Fragment | `summary` | Handled on the user-agent side; **not** included in a standard HTTP request target and cannot be signed as part of the URL sent to the server. |
 
-Trong HTTP/1.1, client trực tiếp gọi origin server thường gửi **origin-form request target**:
+In HTTP/1.1, a client calling an origin server directly typically sends an **origin-form request target**:
 
 ```http
 GET /v1/tenants/t-42/orders/o-7?expand=items&tag=a%2Bb HTTP/1.1
 Host: api.example.test:8443
 ```
 
-Ở đây, request target là **`/v1/tenants/t-42/orders/o-7?expand=items&tag=a%2Bb`**, **không** gồm scheme, host hoặc fragment. Nếu client ký full URL nhưng server ký origin-form path/query, hai bên sẽ tính HMAC khác nhau.
+Here, the request target is **`/v1/tenants/t-42/orders/o-7?expand=items&tag=a%2Bb`**, **excluding** the scheme, host, or fragment. If the client signs the full URL while the server signs the origin-form path/query, both sides will compute different HMACs.
 
-### 2.1 Các dạng HTTP request target cần phân biệt
+### 2.1 HTTP Request Target Forms to Distinguish
 
-| Dạng | Ví dụ | Ghi chú đối với HMAC |
+| Form | Example | Notes for HMAC |
 | --- | --- | --- |
-| **Origin-form** | `/v1/orders?limit=10` | Thường gặp khi gọi origin API. Có thể chọn làm hợp đồng duy nhất cho endpoint thông thường. |
-| **Absolute-form** | `http://api.example.test/v1/orders?limit=10` | Có thể xuất hiện khi client gửi tới forward proxy HTTP/1.1; cần quy tắc riêng nếu hỗ trợ, không tự cắt chuỗi đoán path. |
-| **Authority-form** | `api.example.test:443` | Dùng với `CONNECT` trong HTTP/1.1; không phải route API thông thường. |
-| **Asterisk-form** | `*` | Dùng với `OPTIONS *`; phải có hợp đồng riêng nếu API hỗ trợ. |
-| **HTTP/2 `:path`** | `/v1/orders?limit=10` | Pseudo-header mang path và query, nhưng qua gateway có thể được biến đổi trước khi vào framework. |
+| **Origin-form** | `/v1/orders?limit=10` | Common when calling origin APIs. Can be chosen as the sole contract for standard endpoints. |
+| **Absolute-form** | `http://api.example.test/v1/orders?limit=10` | May appear when a client sends to an HTTP/1.1 forward proxy; requires dedicated rules if supported, rather than guessing by slicing strings for a path. |
+| **Authority-form** | `api.example.test:443` | Used with `CONNECT` in HTTP/1.1; not a typical API route. |
+| **Asterisk-form** | `*` | Used with `OPTIONS *`; must have a separate contract if supported by the API. |
+| **HTTP/2 `:path`** | `/v1/orders?limit=10` | Pseudo-header carrying path and query, though a gateway may transform it before it reaches the framework. |
 
-Trong bài này, hợp đồng mẫu chỉ chấp nhận **origin-form bắt đầu bằng `/`** cho những endpoint API thông thường. Các dạng khác bị từ chối bởi verifier theo hợp đồng mẫu, hoặc phải được xử lý bằng **version riêng đã đặc tả**. Đây là **quyết định của API**, không phải nhận định rằng các dạng request target khác vốn không hợp lệ trong HTTP.
+In this lesson, the sample contract accepts only **origin-form starting with `/`** for regular API endpoints. Other forms are rejected by the verifier under the sample contract, or must be handled under a **separately specified version**. This is an **API design decision**, not a claim that other request target forms are inherently invalid in HTTP.
 
-**HTTP/2/HTTP/3** có pseudo-header `:scheme`, `:authority` và `:path`. Không thể mặc nhiên lấy một biến backend tên `requestURL` rồi cho rằng đó là raw target client đã ký; gateway có thể đã chuyển đổi hoặc normalize trước đó.
+**HTTP/2/HTTP/3** have the pseudo-headers `:scheme`, `:authority`, and `:path`. You cannot blindly grab a backend variable named `requestURL` and assume it is the raw target signed by the client; a gateway may have converted or normalized it earlier.
 
-### 2.2 Authority, Host và audience
+### 2.2 Authority, Host, and Audience
 
-Nếu hai dịch vụ dùng cùng secret hoặc cùng quy tắc ký, một request đã ký cho dịch vụ A có thể bị chuyển sang dịch vụ B nếu hợp đồng **không ràng buộc đích nhận**. Có hai cách thiết kế phù hợp:
+If two services share the same secret or the same signing rules, a request signed for service A can be replayed to service B if the contract **does not bind the intended destination**. There are two appropriate design approaches:
 
-- **Ràng buộc audience phía server:** metadata key định nghĩa key chỉ dành cho `orders-api/prod`; canonical request có dòng cố định `audience:orders-api/prod` và verifier kiểm tra key có đúng audience thực tế.
-- **Ký authority đã canonical hóa:** nếu thực sự cần ký host/port, quy định xử lý host viết hoa/thường, port mặc định, IPv6 literal, IDN/punycode, `Host` ở HTTP/1.1 và `:authority` ở HTTP/2. Không tin `X-Forwarded-Host` do client tự gửi.
+- **Server-side audience binding:** key metadata defines that the key is strictly for `orders-api/prod`; the canonical request contains a fixed line `audience:orders-api/prod`, and the verifier checks that the key matches the actual audience.
+- **Signing a canonicalized authority:** if host/port truly must be signed, specify rules for host casing, default ports, IPv6 literals, IDN/punycode, `Host` in HTTP/1.1, and `:authority` in HTTP/2. Do not trust client-supplied `X-Forwarded-Host`.
 
-Bài dùng cách **audience phía server** để tránh phụ thuộc việc gateway rewrite `Host`. Dù chọn cách nào, chỉ ký target mà bỏ qua bài toán audience khi dùng chung key có thể tạo khả năng **cross-service replay**. Secret nên được phân tách giữa các dịch vụ/môi trường nếu phù hợp.
+This lesson uses **server-side audience** to avoid depending on gateway `Host` rewriting. Whichever approach is chosen, signing only the target while ignoring audience binding when sharing keys creates the risk of **cross-service replay**. Secrets should be isolated across services and environments where appropriate.
 
-## 3. Raw path khác decoded path như thế nào?
+## 3. How Does a Raw Path Differ from a Decoded Path?
 
-### 3.1 Percent-encoding là biểu diễn byte, không phải chuỗi trang trí
+### 3.1 Percent-Encoding Is a Byte Representation, Not Decorative Text
 
-Trong URL, ký tự `%` mở đầu percent-encoding của một byte bằng hai chữ số hex. Ví dụ:
+In a URL, the `%` character introduces the percent-encoding of a single byte using two hexadecimal digits. For example:
 
 ```text
 raw path:        /v1/files/a%2Fb
-decoded path:    /v1/files/a/b       // nếu bộ xử lý decode %2F thành slash
+decoded path:    /v1/files/a/b       // if the processor decodes %2F to a slash
 ```
 
-Dấu `/` là **ký tự phân tách segment** trong path, còn `%2F` là biểu diễn percent-encoded của byte slash. Một router có thể cho phép encoded slash trong một segment, router khác giải mã rồi tách thành nhiều segment; một số gateway từ chối encoded slash vì lý do an toàn.
+The `/` character is a **segment delimiter** in a path, whereas `%2F` is the percent-encoded representation of the slash byte. One router might allow an encoded slash inside a single segment, another decodes and splits it into multiple segments, and some gateways reject encoded slashes for security reasons.
 
-| Hai raw value | Có thể khác ý nghĩa? | Điều quan trọng với HMAC |
+| Two raw values | Can their meanings differ? | Why it matters for HMAC |
 | --- | --- | --- |
-| `/files/a%2Fb` và `/files/a/b` | Có: một resource ID chứa slash so với hai segment. | Chữ ký theo raw bytes phải khác; router và authorizer không được suy diễn khác điểm verify. |
-| `/files/%2e%2e/admin` và `/admin` | Có thể trùng sau percent decode và xử lý `..`. | Không được giả định nguyên raw path đã an toàn; xem xét dot-segment normalization. |
-| `/files/%252F` và `/files/%2F` | Có thể trùng sau **double decode**. | Chỉ decode theo một quy tắc rõ, không để tầng sau tự decode thêm lần nữa. |
-| `/files/a//b` và `/files/a/b` | Tùy router có gộp slash trùng hay không. | Quyết định reject hay preserve rõ ràng. |
-| `/FILES` và `/files` | Tùy hệ thống/router có phân biệt hoa/thường. | Raw bytes khác; tránh routing khác với authorization. |
-| `/%41` và `/A` | Cùng ký tự decoded khi giải mã escape. | Nếu hợp đồng ký raw target thì hai chữ ký khác; nếu normalize phải quy định phiên bản chính xác. |
-| `/%2f` và `/%2F` | Thường giải mã thành cùng byte slash. | **Hex case khác ở raw bytes**; không tự viết hoa/lowercase escape ngoài hợp đồng. |
+| `/files/a%2Fb` and `/files/a/b` | Yes: one resource ID containing a slash versus two segments. | Signatures over raw bytes must differ; router and authorizer must not interpret differently from the verification point. |
+| `/files/%2e%2e/admin` and `/admin` | May coincide after percent-decoding and `..` resolution. | Never assume a raw path is safe as-is; evaluate dot-segment normalization. |
+| `/files/%252F` and `/files/%2F` | May coincide after **double decoding**. | Decode only once under a clear rule; never let downstream layers decode again. |
+| `/files/a//b` and `/files/a/b` | Depends on whether the router collapses duplicate slashes. | Decide explicitly whether to reject or preserve. |
+| `/FILES` and `/files` | Depends on whether the system/router is case-sensitive. | Raw bytes differ; avoid mismatch between routing and authorization. |
+| `/%41` and `/A` | Same decoded character once unescaped. | If the contract signs the raw target, the two signatures differ; if normalizing, specify the exact version. |
+| `/%2f` and `/%2F` | Usually decode to the same slash byte. | **Hex case differs in raw bytes**; do not silently uppercase/lowercase escapes outside the contract. |
 
-Với hợp đồng ký **raw target**, `%2f` và `%2F` là hai byte sequence văn bản khác nhau, dù cùng biểu diễn byte `0x2F` sau giải mã. HMAC sẽ khác. Nếu muốn canonicalize percent-encoding để coi chúng tương đương, đó là **quyết định thay đổi giao thức** và cần version/test vector đầy đủ.
+Under a contract signing the **raw target**, `%2f` and `%2F` are two distinct textual byte sequences, even though both represent byte `0x2F` when decoded. Their HMACs will differ. If you want to canonicalize percent-encoding to treat them as equivalent, that is a **protocol-changing decision** requiring full versioning and test vectors.
 
-### 3.2 Dot segments và path traversal
+### 3.2 Dot Segments and Path Traversal
 
-Các segment đặc biệt `.` và `..` có ngữ nghĩa liên quan đến đường dẫn tương đối. Các biến thể percent-encoded `%2e`, `%2e%2e`, ký tự backslash `\` (khi proxy hoặc framework coi như slash) và chuỗi double-encoded có thể tạo kết quả khác nhau giữa các lớp.
+Special segments `.` and `..` carry relative-path semantics. Percent-encoded variants `%2e`, `%2e%2e`, the backslash character `\` (when proxies or frameworks treat it as a slash), and double-encoded sequences can produce different outcomes across layers.
 
-Một lựa chọn **phòng thủ đơn giản** cho API không cần các biểu diễn nhập nhằng là **từ chối**:
+A **simple defensive** option for APIs that do not need ambiguous representations is to **reject**:
 
-- Path có segment chính xác `.` hoặc `..`.
-- Encoded dot (`%2e` với mọi kiểu hoa/thường) ở path.
-- Encoded slash `%2f`, encoded backslash `%5c` hoặc backslash trực tiếp.
-- Encoded percent `%25` trong path nếu hệ thống chưa chứng minh các tầng chỉ decode đúng một lần.
-- Hai slash liên tiếp trong path nếu router có khả năng gộp chúng.
+- Paths containing an exact `.` or `..` segment.
+- Encoded dots (`%2e` in any case) in the path.
+- Encoded slashes `%2f`, encoded backslashes `%5c`, or literal backslashes.
+- Encoded percent `%25` in the path unless the system proves every layer decodes strictly once.
+- Two consecutive slashes in the path if the router might collapse them.
 
-Chính sách trên khá nghiêm ngặt và **không bắt buộc cho mọi API**. Ví dụ một ứng dụng lưu trữ object key có thể cần encoded slash; khi đó phải thiết kế parser/router/authorization nhất quán hơn, định nghĩa canonical version và kiểm thử kỹ. Không được đơn giản thêm `URI.normalize()` rồi coi mọi trường hợp là an toàn: normalization có thể đổi resource mà client đã ký.
+This policy is quite strict and is **not mandatory for every API**. For example, an object-storage application might need encoded slashes in object keys; in that case, you must design consistent parsing/routing/authorization, define a canonical version, and test thoroughly. Never just slap on `URI.normalize()` and assume every case is safe: normalization can alter the resource the client signed.
 
-### 3.3 Unicode và IRI
+### 3.3 Unicode and IRIs
 
-Người dùng có thể nhìn thấy URL chứa tiếng Việt, nhưng trên wire, URI thường dùng **percent-encoding của các byte UTF-8** cho những ký tự không thuộc ASCII. Các biến thể Unicode normalization (NFC/NFD), chữ hoa/thường và encoder khác nhau có thể tạo byte khác dù giao diện hiển thị tương đương.
+Users may see URLs containing Vietnamese characters, but on the wire, URIs typically use **percent-encoding of UTF-8 bytes** for non-ASCII characters. Different Unicode normalization forms (NFC/NFD), casing, and encoders can produce different bytes even if they look identical in the UI.
 
-Hợp đồng mẫu trong bài yêu cầu raw origin-form target là **ASCII in được** với escape hợp lệ; ký nguyên byte ASCII đó. Nếu API cho phép ký URI Unicode thô hoặc một dạng IRI, cần quy định rõ **UTF-8/percent-encoding/Unicode normalization** và chứng minh proxy/backend tạo cùng byte. Tránh để Java `URI`, JavaScript `URL` và reverse proxy tự quyết định khác nhau.
+The sample contract in this lesson requires the raw origin-form target to be **printable ASCII** with valid escapes; those exact ASCII bytes are signed. If an API allows signing raw Unicode URIs or some IRI form, it must clearly specify **UTF-8/percent-encoding/Unicode normalization** and prove that proxies and the backend produce identical bytes. Avoid letting Java `URI`, JavaScript `URL`, and reverse proxies make conflicting decisions on their own.
 
-## 4. Query string: dấu cộng, tham số trùng và dấu phân cách
+## 4. Query Strings: Plus Signs, Duplicate Parameters, and Delimiters
 
-### 4.1 Query không phải luôn là form data
+### 4.1 A Query String Is Not Always Form Data
 
-Trong URI syntax, `+` là một ký tự có thể xuất hiện trong query. Khi xử lý dữ liệu theo **`application/x-www-form-urlencoded`**, nhiều decoder diễn giải `+` thành khoảng trắng. Hai ngữ cảnh **không giống nhau**.
+In URI syntax, `+` is a character that can appear in a query. When processing **`application/x-www-form-urlencoded`** data, many decoders interpret `+` as a space. These two contexts are **not the same**.
 
 ```text
 raw query A: name=a+b
@@ -140,82 +140,82 @@ raw query B: name=a%20b
 raw query C: name=a%2Bb
 ```
 
-Nếu client ký **raw query**:
+If the client signs the **raw query**:
 
-- A, B, C có **ba dãy byte khác nhau**, nên MAC khác.
-- Một bộ parser kiểu form có thể hiểu A và B là cùng `name = "a b"`, C là `name = "a+b"`.
-- Nếu verifier dùng raw query còn backend dùng form decoder thì cần policy nhất quán về quyền, nhất là khi query chứa tenant/resource/action.
+- A, B, and C have **three different byte sequences**, so their MACs differ.
+- A form-style parser may interpret both A and B as `name = "a b"`, and C as `name = "a+b"`.
+- If the verifier uses the raw query while the backend uses a form decoder, a consistent permission policy is needed, especially when the query contains tenant/resource/action parameters.
 
-**Không dùng `java.net.URLDecoder` để “lấy raw query” hoặc normalize mọi URL path.** `URLDecoder` được thiết kế cho form encoding và diễn giải dấu `+` theo quy tắc form. Có thể dùng nó **ở lớp xử lý giá trị form** nếu API chọn chuẩn đó, nhưng không dùng làm canonicalizer ngầm của target HMAC.
+**Do not use `java.net.URLDecoder` to "extract a raw query" or normalize arbitrary URL paths.** `URLDecoder` is designed for form encoding and interprets `+` according to form rules. It may be used **at the form-value processing layer** if the API adopts that standard, but never as an implicit canonicalizer for the HMAC target.
 
-### 4.2 Duplicate query keys: first-wins hay last-wins?
+### 4.2 Duplicate Query Keys: First-Wins or Last-Wins?
 
 ```http
 GET /v1/orders?tenant=t-42&tenant=t-99 HTTP/1.1
 ```
 
-Một thư viện có thể giữ giá trị đầu `t-42`, thư viện khác giữ giá trị cuối `t-99` hoặc trả về danh sách. HMAC trên nguyên raw query chỉ chứng minh client đã ký **cả chuỗi đó**; nó không khiến hai parser tự đồng ý về tenant nào sẽ được dùng.
+One library might keep the first value `t-42`, another keeps the last value `t-99` or returns a list. An HMAC over the entire raw query only proves the client signed **that entire string**; it does not make two parsers agree on which tenant will be used.
 
-Với query parameter **có ý nghĩa bảo mật** (`tenant`, `resourceId`, `scope`, `redirectUri`, `action`), nên:
+For **security-sensitive** query parameters (`tenant`, `resourceId`, `scope`, `redirectUri`, `action`), you should:
 
-1. Reject các key trùng khi endpoint không định nghĩa ý nghĩa của việc lặp.
-2. Hoặc dùng một parser chung trả về **multimap** và policy rõ ràng về tham số lặp (không được ngầm lấy đầu/cuối khác nhau).
-3. Giữ quy tắc này **giống nhau** ở ingress/verifier/router/authorization và service layer.
-4. Nếu chọn normalize/sort query trước khi ký, đặc tả rõ cách sắp xếp duplicate, percent-encoding, các key rỗng và ký tự phân cách; đưa vào canonical format version.
+1. Reject duplicate keys when the endpoint defines no semantics for repetition.
+2. Or use a shared parser returning a **multimap** with an explicit policy for repeated parameters (never silently picking first vs. last differently).
+3. Keep this rule **identical** across ingress/verifier/router/authorization and the service layer.
+4. If choosing to normalize/sort queries before signing, explicitly specify how duplicates, percent-encoding, empty keys, and delimiters are ordered, and include this in the canonical format version.
 
-### 4.3 Thứ tự, dấu `=` và query rỗng
+### 4.3 Ordering, the `=` Sign, and Empty Queries
 
-| Raw target | Khác biệt quan sát được |
+| Raw target | Observable difference |
 | --- | --- |
-| `/orders?x=1&y=2` | Key `x` trước `y`. |
-| `/orders?y=2&x=1` | Cùng cặp key/value nhưng **thứ tự raw query khác**. |
-| `/orders?x` | Key `x` không có dấu `=`. |
-| `/orders?x=` | Key `x` có giá trị rỗng sau dấu `=`. |
-| `/orders` | **Không có** dấu `?`. |
-| `/orders?` | Có dấu `?` nhưng query rỗng. |
+| `/orders?x=1&y=2` | Key `x` before `y`. |
+| `/orders?y=2&x=1` | Same key/value pairs, but **different raw query ordering**. |
+| `/orders?x` | Key `x` without an `=` sign. |
+| `/orders?x=` | Key `x` with an empty value after `=`. |
+| `/orders` | **No** `?` character. |
+| `/orders?` | Has `?` but an empty query. |
 
-Với hợp đồng ký raw target, những chuỗi đó **khác nhau**. Backend không được parse query thành map rồi nối lại vì map có thể mất thứ tự, mất duplicate và làm mất phân biệt `x`/`x=`, query rỗng/query không tồn tại.
+Under a raw-target signing contract, all of those strings are **different**. The backend must not parse the query into a map and re-join it, because a map can lose ordering, drop duplicates, and erase the distinction between `x`/`x=` or empty/absent queries.
 
-Trong các API nhạy cảm, có thể **từ chối** query rỗng, value thiếu dấu `=`, key trùng hoặc dấu `;` nếu không thuộc contract. Quan trọng là **reject sớm và nhất quán**, thay vì mỗi tầng đoán một kiểu.
+In sensitive APIs, you can **reject** empty queries, values missing `=`, duplicate keys, or `;` if they are outside the contract. What matters is **failing early and consistently**, rather than letting each layer guess differently.
 
-## 5. Chọn chiến lược URL canonicalization cho hợp đồng HMAC
+## 5. Choosing a URL Canonicalization Strategy for the HMAC Contract
 
-Có hai hướng chính; không có một quy tắc tự động đúng cho mọi hệ thống.
+There are two main approaches; no single rule automatically fits every system.
 
-### Cách A — Ký raw origin-form request target
+### Approach A — Sign the Raw Origin-Form Request Target
 
 ```text
 canonicalTarget = originalRawPathAndQuery
 ```
 
-**Ưu điểm:** không làm mất byte gốc, không cần đoán query order hay percent-escape case; rất dễ có test vector byte-for-byte. **Điều kiện:** server phải nhận được chính raw target ở điểm verify, và phải **từ chối hoặc xử lý thống nhất** những cách viết URL gây nhập nhằng ở router/authorizer.
+**Advantages:** preserves original bytes, requires no guessing of query ordering or percent-escape casing, and makes byte-for-byte test vectors straightforward. **Requirements:** the server must receive the exact raw target at the verification point, and must **reject or uniformly handle** ambiguous URL forms at the router/authorizer.
 
-Với API REST có URL tương đối đơn giản, đây là lựa chọn tốt nếu gateway có thể preserve raw request target hoặc xác minh ngay tại ingress.
+For REST APIs with relatively simple URLs, this is a solid choice if the gateway can preserve the raw request target or verify directly at ingress.
 
-### Cách B — Ký một dạng normalized target theo phiên bản
+### Approach B — Sign a Versioned Normalized Target
 
-Ví dụ protocol có thể quy định normalize percent escapes của ký tự unreserved, sort query bằng byte UTF-8 theo quy tắc xác định, bắt buộc một charset, ràng buộc host. **Không nên tự triển khai normalization tùy ý** vì:
+For instance, a protocol may specify normalizing percent escapes of unreserved characters, sorting queries deterministically by UTF-8 bytes, enforcing a charset, and binding the host. **Avoid ad-hoc normalization** because:
 
-- Duplicate key, order-sensitive query và dấu `+` có thể đổi ý nghĩa.
-- `%2F`, dot segments và double decoding có thể thay path segment.
-- Một thay đổi nhỏ trong phiên bản normalization có thể khiến client cũ không tương thích.
-- Nếu router/authorizer dùng cách parse khác, việc HMAC khớp vẫn không giải quyết quyền resource.
+- Duplicate keys, order-sensitive queries, and `+` signs can change meaning.
+- `%2F`, dot segments, and double decoding can alter path segments.
+- A minor change in normalization rules can break older clients.
+- If the router/authorizer parses differently, an HMAC match still fails to protect resource access.
 
-Chỉ chọn cách B khi đặc tả đủ chính xác để **hai implementation độc lập** tạo đúng byte đã thống nhất, và đã có test vector với mọi edge case. Version phải cố định trong canonical string hoặc được ghim qua metadata key; không cho client hạ cấp phiên bản tùy ý.
+Choose Approach B only when the specification is precise enough that **two independent implementations** produce the exact agreed bytes, backed by test vectors for all edge cases. The version must be fixed in the canonical string or pinned via key metadata; do not allow clients to downgrade versions arbitrarily.
 
-### Bảng quyết định
+### Decision Table
 
-| Vấn đề | Chọn raw target | Chọn normalized target |
+| Aspect | Choose raw target | Choose normalized target |
 | --- | --- | --- |
-| Tái tạo byte HMAC | Giữ đúng raw path/query. | Phải thực thi cùng thuật toán normalize từng byte. |
-| Gateway rewrite | Phải verify trước rewrite hoặc preserve raw target qua kênh tin cậy. | Chỉ an toàn khi gateway/backend cùng normalize như contract. |
-| Duplicate query | Ký nguyên chuỗi; vẫn phải thống nhất semantics hoặc reject. | Cần quy tắc xác định thứ tự/lặp, có thể reject. |
-| Encoded slash/dot | Có thể reject sớm trong chính sách URL. | Phải xử lý rất chặt để tránh resource mismatch. |
-| Thay đổi quy tắc | Chỉ cần đổi contract khi tập URL hoặc cách ký thực sự đổi. | Mỗi thay đổi canonicalization cần version/test vector. |
+| Reproducing HMAC bytes | Preserves exact raw path/query. | Must execute the identical byte-for-byte normalization algorithm. |
+| Gateway rewrite | Must verify before rewrite or preserve raw target over a trusted channel. | Safe only when gateway and backend normalize identically per contract. |
+| Duplicate query | Signs raw string; still must unify semantics or reject. | Needs deterministic ordering/duplicate rules, or rejection. |
+| Encoded slash/dot | Can be rejected early in the URL policy. | Must be handled strictly to avoid resource mismatch. |
+| Rule changes | Contract changes only if supported URLs or signing fields change. | Any canonicalization change requires a new version/test vectors. |
 
-## 6. Hợp đồng mẫu: URL parsing trong HMAC canonical request
+## 6. Sample Contract: URL Parsing in an HMAC Canonical Request
 
-Giả sử API `orders-api` có endpoint:
+Suppose the `orders-api` has an endpoint:
 
 ```http
 GET /v1/tenants/t-42/orders/o-7?mode=full&tag=a%2Bb HTTP/1.1
@@ -227,23 +227,23 @@ X-HMAC-Nonce: 9fc41749ac56ccfd4589b032779f6aee
 X-HMAC-Signature: <base64-tag>
 ```
 
-Đây là request minh họa; timestamp và tag placeholder **không phải chữ ký hợp lệ có thể dùng ngay**.
+This is an illustrative request; the timestamp and placeholder tag **are not ready-to-use valid signatures**.
 
-Hợp đồng `HMAC-REQUEST/URL-V1` trong bài quy định:
+The `HMAC-REQUEST/URL-V1` contract in this lesson specifies:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
-| HTTP method | `GET` (trong ví dụ); method thực tế từ HTTP request line hoặc pseudo-header tương ứng. |
-| Target | Chỉ **origin-form**, raw path + raw query, không có fragment/authority; không decode để ký. |
-| Audience | `orders-api/prod`, đến từ server-side key metadata và cấu hình endpoint. |
-| Signed header | `Accept` là `application/json`, thêm key ID, timestamp, nonce; mỗi header duy nhất. |
-| Body digest | SHA-256 của **raw body bytes**; với GET không có body là SHA-256 của mảng byte rỗng. |
-| Canonical bytes | UTF-8, **10 dòng** ngăn bởi `LF`, không có LF cuối. |
-| MAC | HMAC-SHA256, full tag 32 byte; Base64 chuẩn có padding, 44 ký tự. |
-| Replay | Timestamp epoch seconds và nonce được ký; server kiểm tra time window và reserve nonce nguyên tử. |
-| URL policy | Origin-form ASCII; đối với ví dụ có thể reject encoded slash/dot/backslash, dot segment, duplicate query keys. |
+| HTTP method | `GET` (in the example); actual method from the HTTP request line or corresponding pseudo-header. |
+| Target | **Origin-form** only, raw path + raw query, no fragment/authority; do not decode for signing. |
+| Audience | `orders-api/prod`, sourced from server-side key metadata and endpoint configuration. |
+| Signed headers | `Accept` as `application/json`, plus key ID, timestamp, nonce; each header single-valued. |
+| Body digest | SHA-256 of **raw body bytes**; for GET with no body, SHA-256 of an empty byte array. |
+| Canonical bytes | UTF-8, **10 lines** separated by `LF`, no trailing LF. |
+| MAC | HMAC-SHA256, full 32-byte tag; standard Base64 with padding, 44 characters. |
+| Replay | Epoch-seconds timestamp and nonce are signed; server checks time window and reserves nonce atomically. |
+| URL policy | ASCII origin-form; for this example, reject encoded slash/dot/backslash, dot segments, and duplicate query keys. |
 
-Canonical string chính xác của request mẫu, với raw body rỗng:
+Exact canonical string for the sample request with an empty raw body:
 
 ```text
 HMAC-REQUEST/URL-V1
@@ -258,27 +258,27 @@ x-hmac-nonce:9fc41749ac56ccfd4589b032779f6aee
 body-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Digest `e3b0c442...b855` là **SHA-256 của mảng byte rỗng**, không phải chữ ký HMAC. Chữ ký cần key secret, nên không có giá trị tag cụ thể trong ví dụ. Với POST/PATCH có body, hash trên **raw body bytes tại điểm ký**, không hash JSON parse/serialize lại.
+The digest `e3b0c442...b855` is the **SHA-256 of an empty byte array**, not an HMAC signature. Computing the signature requires a secret key, so no specific tag value is given in the example. For POST/PATCH requests with a body, hash the **raw body bytes at the signing point**, not re-serialized parsed JSON.
 
-Chú ý: **một server có key và HMAC hợp lệ không tự cho client quyền đọc tenant `t-42`**. Sau authentication và chống replay, authorization vẫn phải đối chiếu principal `partner-17` với tenant/resource và operation thực tế.
+Note: **having a key and a valid HMAC does not automatically grant a client permission to read tenant `t-42`**. After authentication and replay protection, authorization must still check the principal `partner-17` against the tenant/resource and actual operation.
 
-## 7. Java 17+: parse raw origin-form target mà không làm mất byte ký
+## 7. Java 17+: Parsing an Origin-Form Target Without Losing Signed Bytes
 
-Java có `java.net.URI` hỗ trợ phân biệt **raw** và **decoded** components:
+Java's `java.net.URI` distinguishes between **raw** and **decoded** components:
 
-| API `URI` | Kết quả |
+| `URI` API | Result |
 | --- | --- |
-| `getRawPath()` | Path ở dạng percent-encoded chưa decode. |
-| `getPath()` | Path đã decode percent-encoding. |
-| `getRawQuery()` | Query ở dạng raw percent-encoded hoặc `null` nếu không có query. |
-| `getQuery()` | Query đã decode percent-encoding. |
-| `normalize()` | Có thể thay path khi xử lý dot segments; **không dùng ngầm trên input cần ký raw**. |
+| `getRawPath()` | Path in percent-encoded form, not decoded. |
+| `getPath()` | Path with percent-encoding decoded. |
+| `getRawQuery()` | Query in raw percent-encoded form, or `null` if absent. |
+| `getQuery()` | Query with percent-encoding decoded. |
+| `normalize()` | Can alter the path when resolving dot segments; **do not call implicitly on inputs requiring raw signing**. |
 
-**Quan trọng:** `URI.create(...)` chỉ parse **chuỗi đã được ứng dụng cung cấp**. Nó **không khôi phục byte gốc trên wire** nếu reverse proxy hoặc HTTP framework đã rewrite URL trước khi gọi. Phải lấy raw request target từ tầng ingress đáng tin cậy, hoặc xác minh HMAC ngay tại nơi còn giữ được các byte đó.
+**Important:** `URI.create(...)` only parses **the string supplied by the application**. It **does not recover the original wire bytes** if a reverse proxy or HTTP framework already rewrote the URL before the call. You must obtain the raw request target from a trusted ingress layer, or verify HMAC right where those bytes are still intact.
 
-### 7.1 Parser mẫu có chính sách bảo thủ
+### 7.1 Sample Parser with a Conservative Policy
 
-Ví dụ Java này **cố tình chỉ hỗ trợ một tập origin-form URL**: ASCII in được, path bắt đầu bằng slash, không có fragment, không có encoded slash/dot/backslash/percent trong path, không có dot segments/slash trùng; query key chỉ gồm ASCII dễ kiểm soát và không được lặp. API cần URL phong phú hơn phải **thay đổi chính sách có chủ đích**, không tự bỏ kiểm tra.
+This Java example **intentionally supports only a restricted subset of origin-form URLs**: printable ASCII, path starting with a slash, no fragment, no encoded slash/dot/backslash/percent in the path, no dot segments or duplicate slashes, and query keys restricted to well-controlled non-duplicate ASCII names. APIs requiring richer URLs must **modify the policy intentionally**, rather than blindly removing checks.
 
 ```java
 import java.net.URI;
@@ -298,7 +298,7 @@ record RawTarget(String original, String rawPath, String rawQuery) {
             throw new IllegalArgumentException("Unsupported request target");
         }
 
-        // Để ký raw target dễ liên thông: cho phép ASCII hiển thị.
+        // For interoperable raw-target signing: allow printable ASCII.
         for (int i = 0; i < wireTarget.length(); i++) {
             char c = wireTarget.charAt(i);
             if (c < 0x21 || c > 0x7e || c == '#' || c == '\\') {
@@ -308,7 +308,7 @@ record RawTarget(String original, String rawPath, String rawQuery) {
 
         final URI uri;
         try {
-            uri = URI.create(wireTarget); // kiểm tra escape % hợp lệ
+            uri = URI.create(wireTarget); // validates % escapes
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("Malformed target", ex);
         }
@@ -324,7 +324,7 @@ record RawTarget(String original, String rawPath, String rawQuery) {
         String rawPath = uri.getRawPath();
         String rawQuery = uri.getRawQuery();
 
-        // Không âm thầm bỏ dấu '?' hay thay đổi raw target.
+        // Do not silently drop '?' or alter the raw target.
         String reconstructed = rawPath
                 + (rawQuery == null ? "" : "?" + rawQuery);
         if (!wireTarget.equals(reconstructed)) {
@@ -348,7 +348,7 @@ record RawTarget(String original, String rawPath, String rawQuery) {
         if (rawQuery != null && !rawQuery.isEmpty()) {
             Set<String> names = new HashSet<>();
             for (String pair : rawQuery.split("&", -1)) {
-                // Không form-decode query; value được giữ nguyên raw.
+                // Do not form-decode the query; values remain raw.
                 String name = pair.split("=", 2)[0];
                 if (!QUERY_NAME.matcher(name).matches()
                         || !names.add(name)) {
@@ -362,13 +362,13 @@ record RawTarget(String original, String rawPath, String rawQuery) {
 }
 ```
 
-Chính sách này **bắt duplicate query names**, kể cả các tham số lặp có thể hợp lệ ở hệ thống khác. Với API thật, có thể cho một số query key lặp nếu **verifier, router và authorizer** thống nhất semantics. Ở ví dụ này, key tên `tenant` và `Tenant` vẫn được coi là khác theo ASCII case-sensitive; nếu tầng nghiệp vụ không phân biệt case thì **phải từ chối/chuẩn hóa theo một chính sách chung** thay vì dùng trực tiếp bộ parser mẫu.
+This policy **catches duplicate query names**, including repeated parameters that might be valid in other systems. In a real API, certain query keys may repeat if the **verifier, router, and authorizer** agree on their semantics. In this example, keys named `tenant` and `Tenant` are still treated as distinct (ASCII case-sensitive); if the business layer is case-insensitive, it **must reject or normalize under one shared policy** instead of using the sample parser directly.
 
-Đoạn code cũng cho phép query value dạng raw `a%2Bb`, nhưng **không decode giá trị**. Ở service layer, cần parser được kiểm soát (decode chính xác một lần, charset/quy tắc `+` đã định) và phải dùng **cùng mô hình giá trị** cho authorization và business logic. Các trường hợp `?x` và `?x=` trong parser này vẫn giữ raw khác nhau; endpoint phải định nghĩa có cho phép cả hai và xử lý ra sao.
+The code also permits raw query values like `a%2Bb`, but **does not decode values**. At the service layer, a controlled parser is needed (decoding strictly once with the defined charset and `+` rules) and **the same value model** must be used for authorization and business logic. Cases like `?x` and `?x=` remain raw-distinct in this parser; endpoints must define whether both are allowed and how they are handled.
 
-### 7.2 Tạo canonical request từ target đã validate
+### 7.2 Building the Canonical Request from a Validated Target
 
-Đoạn dưới minh họa cách ghép các dòng; adapter HTTP phải kiểm tra signed headers **chính xác một giá trị**, body được đọc nguyên bản và key/algorithm đến từ metadata phía server.
+The snippet below illustrates joining the lines; the HTTP adapter must verify that signed headers are **strictly single-valued**, the body is read verbatim, and the key/algorithm come from server-side metadata.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -404,7 +404,7 @@ final class UrlCanonicalV1 {
             throw new IllegalArgumentException("Invalid signed fields");
         }
         if (rawBody.length != 0) {
-            // Hợp đồng GET mẫu không cho body.
+            // Sample GET contract forbids a body.
             throw new IllegalArgumentException("Unexpected GET body");
         }
 
@@ -421,7 +421,7 @@ final class UrlCanonicalV1 {
                 "HMAC-REQUEST/URL-V1",
                 "HMAC-SHA256",
                 method,
-                target.original(), // raw path + query, không decode/sort
+                target.original(), // raw path + query, no decode/sort
                 "audience:" + audience,
                 "accept:" + accept,
                 "x-hmac-key-id:" + keyId,
@@ -434,11 +434,11 @@ final class UrlCanonicalV1 {
 }
 ```
 
-Phần HMAC-SHA256 phía server dùng `Mac.getInstance("HmacSHA256")` với secret tra từ key store, đối chiếu tag full 32 byte bằng `MessageDigest.isEqual` sau khi decode signature theo Base64 chuẩn. **Không lấy algorithm từ header do client tự chọn**, cũng không thử một loạt URI normalization rồi chấp nhận phương án đầu khớp.
+Server-side HMAC-SHA256 verification uses `Mac.getInstance("HmacSHA256")` with the secret retrieved from the key store, comparing the full 32-byte tag via `MessageDigest.isEqual` after decoding the standard Base64 signature. **Do not take the algorithm from a client-chosen header**, and never try a sequence of URI normalizations and accept the first one that matches.
 
-### 7.3 Kiểm thử raw target và canonical bytes bằng `Clock.fixed`
+### 7.3 Testing Raw Targets and Canonical Bytes with `Clock.fixed`
 
-Ví dụ kiểm tra parser mà không phụ thuộc HTTP framework:
+Example of testing the parser independently of any HTTP framework:
 
 ```java
 RawTarget target = RawTarget.parseOriginForm(
@@ -472,32 +472,32 @@ if (!text.startsWith("HMAC-REQUEST/URL-V1\nHMAC-SHA256\nGET\n")
 }
 ```
 
-Test này kiểm tra một phần golden vector nhưng **không thay thế byte-for-byte golden test hoàn chỉnh**. Test đầy đủ nên so toàn bộ `canonical` và expected tag với implementation độc lập có shared test key. Timestamp trong fixture chỉ là dữ liệu ký; khi chạy authentication end-to-end còn phải dùng đồng hồ test phù hợp, ví dụ `Clock.fixed`, để tránh bị từ chối vì đã quá hạn.
+This test checks part of a golden vector, but **does not replace a complete byte-for-byte golden test**. A complete test should compare the entire `canonical` output and expected tag against an independent implementation with a shared test key. The timestamp in a fixture is just signed data; when running end-to-end authentication tests, also inject an appropriate test clock such as `Clock.fixed` to avoid rejections due to expiration.
 
-## 8. Ranh giới tin cậy: gateway, HTTP framework, router và authorizer
+## 8. Trust Boundaries: Gateway, HTTP Framework, Router, and Authorizer
 
 ```mermaid
 flowchart LR
-    C[Client ký raw request target] --> G[Ingress / gateway<br/>Có thể rewrite]
-    G --> V[HMAC verifier<br/>Cần raw target đúng hợp đồng]
-    V --> R[Router / request parser<br/>Xác định action và resource]
-    R --> A[Authorization<br/>Kiểm tra principal + resource]
-    A --> D[DB / nghiệp vụ]
+    C[Client signs raw request target] --> G[Ingress / gateway<br/>May rewrite]
+    G --> V[HMAC verifier<br/>Needs raw target matching contract]
+    V --> R[Router / request parser<br/>Determines action and resource]
+    R --> A[Authorization<br/>Checks principal + resource]
+    A --> D[DB / business logic]
 ```
 
-Tất cả những thành phần trên phải đồng ý request nhắm vào **cùng resource**. Chỉ cần một chỗ decode khác, có thể tạo ra **parser differential**: verifier cho rằng path `/files/a%2Fb` là một resource ID, nhưng backend router hiểu thành `/files/a/b` và gọi action khác.
+All of these components must agree that the request targets the **same resource**. Even a single component decoding differently can introduce a **parser differential**: the verifier treats `/files/a%2Fb` as one resource ID, whereas the backend router interprets it as `/files/a/b` and invokes a different action.
 
-### 8.1 Verify ở gateway hay backend?
+### 8.1 Verify at the Gateway or at the Backend?
 
-**Xác minh tại gateway:** gateway lấy request target từ nguồn ingress đáng tin (trước rewrite) và xác minh HMAC, timestamp, nonce. Sau đó nó tạo **trusted principal context** cho backend qua kết nối xác thực như mTLS hoặc assertion nội bộ an toàn. Gateway phải xóa/ghi đè header `X-Verified-Client` do người ngoài tự gửi. Backend vẫn kiểm tra **authorization mức resource** và phải biết URI/resource thực sự đã được gateway cho phép.
+**Verify at the gateway:** the gateway obtains the request target from a trusted ingress source (before rewriting) and verifies the HMAC, timestamp, and nonce. It then passes a **trusted principal context** to the backend over an authenticated connection such as mTLS or a secure internal assertion. The gateway must strip/overwrite any external `X-Verified-Client` headers sent by callers. The backend still performs **resource-level authorization** and must know the actual URI/resource approved by the gateway.
 
-**Xác minh tại backend:** gateway phải giữ nguyên target đã ký, hoặc truyền **bản gốc qua kênh nội bộ được bảo vệ** và đồng thời bảo đảm thông tin này tương ứng với route/resource backend thực thi. Đừng tin `X-Original-URI` hay `X-Forwarded-Host` từ Internet: chúng có thể được client giả mạo nếu không được gateway thiết lập và bảo vệ.
+**Verify at the backend:** the gateway must preserve the signed target verbatim, or pass the **original via a protected internal channel** while also ensuring this metadata corresponds to the route/resource the backend executes. Never trust `X-Original-URI` or `X-Forwarded-Host` from the Internet: clients can spoof them unless set and protected by the gateway.
 
-Tại JVM servlet container, `getRequestURI()` và các API route thông dụng có thể đã được container xử lý theo cấu hình; không mặc định chúng trả chính xác byte request target ở ingress. Với Spring, Netty hoặc gateway cụ thể, phải kiểm thử API lấy **raw target** ở tầng được chọn, bao gồm URL chứa encoded slash, duplicate query, Unicode và HTTP/2.
+In a JVM servlet container, `getRequestURI()` and common routing APIs may already have been processed by the container depending on configuration; do not assume they return the exact ingress request-target bytes. For Spring, Netty, or a specific gateway, test the API used to obtain the **raw target** at the chosen layer, including URLs with encoded slashes, duplicate queries, Unicode, and HTTP/2.
 
-### 8.2 Signature đúng nhưng resource sai: vì sao vẫn cần authorization?
+### 8.2 Valid Signature, Wrong Resource: Why Authorization Is Still Needed
 
-Một client hợp lệ có thể tự ký request tới **tenant/resource khác** bằng secret của chính mình:
+A legitimate client can sign a request targeting **another tenant/resource** using its own secret:
 
 ```http
 GET /v1/tenants/t-99/orders/o-7?mode=full HTTP/1.1
@@ -507,92 +507,92 @@ X-HMAC-Nonce: <new-nonce>
 X-HMAC-Signature: <valid-hmac>
 ```
 
-Nếu key `partner-17` được cấp cho `tenant=t-42`, HMAC có thể đúng và nonce vẫn mới. Server **phải chặn** việc truy cập `t-99` bằng authorization theo principal và resource. HMAC chứng minh bên gửi biết secret; nó không có nghĩa người gửi được phép chọn mọi tenant ID.
+If key `partner-17` was issued for `tenant=t-42`, the HMAC can be valid and the nonce fresh. The server **must block** access to `t-99` by authorizing against the principal and resource. HMAC proves the sender knows the secret; it does not mean the sender is allowed to pick any tenant ID.
 
-Với URL phức tạp, authorization không nên chỉ so chuỗi path từ một parser trong khi controller dùng một parser khác. Quy tắc tốt là định tuyến và trích xuất resource từ **một biểu diễn đã validate nhất quán**, kiểm tra quyền theo resource ID thực sự dùng để truy vấn DB, và ràng buộc tenant/ownership trong transaction hoặc query.
+For complex URLs, authorization must not inspect the path string from one parser while the controller uses another. Good practice is to route and extract the resource from **one consistently validated representation**, enforce permissions on the actual resource ID used in the DB query, and bind tenant/ownership inside the transaction or query.
 
-## 9. URL parsing, replay và vòng đời key
+## 9. URL Parsing, Replay, and Key Lifecycle
 
-### 9.1 Chống replay vẫn độc lập với URL parsing
+### 9.1 Replay Protection Remains Independent of URL Parsing
 
-Dù URL được parse đúng và HMAC hợp lệ, kẻ tấn công vẫn có thể phát lại **nguyên request** trong cửa sổ timestamp. Hợp đồng phải đưa `X-HMAC-Timestamp` và `X-HMAC-Nonce` vào canonical request. Server kiểm tra thời gian theo clock đáng tin, rồi reserve nonce **nguyên tử** tại kho dùng chung giữa các replica:
+Even when a URL is parsed accurately and the HMAC is valid, an attacker can replay the **exact request** within the timestamp window. The contract must include `X-HMAC-Timestamp` and `X-HMAC-Nonce` in the canonical request. The server checks the time against a trusted clock, then reserves the nonce **atomically** in a store shared across replicas:
 
 ```redis
 SET hmac:nonce:partner-17:v3:9fc41749ac56ccfd4589b032779f6aee 1 NX EX 630
 ```
 
-`NX` chặn nonce đã dùng, `EX` gắn TTL đồng thời. Với cửa sổ timestamp đối xứng ±300 giây, tổng khoảng thời gian một timestamp có thể hợp lệ dài tới 600 giây; TTL 630 giây chỉ là ví dụ có dự phòng cho lệch đồng hồ/độ trễ nhỏ. Hệ thống phải tính TTL theo ràng buộc thực tế, đồng bộ clock và **fail-closed** khi nonce store không sẵn sàng. Không dùng `GET` rồi `SET` rời vì race condition.
+`NX` blocks already-used nonces, and `EX` sets the TTL atomically. With a symmetric ±300-second timestamp window, the total span during which a timestamp can be valid is up to 600 seconds; a 630-second TTL is only an example providing a small margin for clock skew/latency. The system must calculate TTL based on actual constraints, synchronize clocks, and **fail closed** when the nonce store is unavailable. Never use separate `GET` then `SET` calls due to race conditions.
 
-Nonce là kiểm soát phát lại **cùng signed request**. Với nghiệp vụ có side effect, vẫn cần **idempotency key** để hai request mới khác nonce nhưng cùng ý định không tạo giao dịch trùng. Nếu idempotency key nằm trong header, nên đưa vào canonical contract khi có ý nghĩa bảo mật.
+A nonce controls replay of the **same signed request**. For operations with side effects, an **idempotency key** is still required so two fresh requests with different nonces but the same business intent do not create duplicate transactions. If the idempotency key is passed in a header, include it in the canonical contract whenever it is security-relevant.
 
-### 9.2 Key rotation và canonical format version
+### 9.2 Key Rotation and Canonical Format Version
 
-Khi chuyển key `partner-17:v3` sang `partner-17:v4`, key mới có thể vẫn dùng cùng quy tắc `URL-V1`. Hệ thống tra metadata key để xác định **secret, HMAC algorithm, canonical format version, audience, principal và trạng thái verify**. Không thử lần lượt `URL-V1`, phiên bản “sort query” và phiên bản “decode URL” đến khi MAC khớp.
+When rotating key `partner-17:v3` to `partner-17:v4`, the new key can continue using the same `URL-V1` rules. The system looks up key metadata to determine the **secret, HMAC algorithm, canonical format version, audience, principal, and verification status**. Never try `URL-V1`, a "sorted query" variant, and a "URL-decoded" variant in sequence until a MAC matches.
 
-Khi thật sự đổi canonicalization (ví dụ chuyển từ ký raw query sang ký query sorted), phải ban hành **version mới**, golden vectors đa ngôn ngữ, migration có thời hạn và key metadata ràng buộc version. Khi key bị revoke, request có timestamp cũ còn hợp lệ cũng không được “phục hồi” quyền verify.
+When genuinely changing canonicalization (e.g., switching from signing raw queries to sorted queries), you must publish a **new version**, multi-language golden vectors, a time-bounded migration, and key metadata pinned to the version. When a key is revoked, requests carrying an older still-valid timestamp must not "regain" verification rights.
 
-## 10. Ma trận kiểm thử URL parsing qua toàn hệ thống
+## 10. System-Wide URL Parsing Test Matrix
 
-Đặt luồng integration test **client → gateway/proxy → HMAC verifier → router → authorization → nghiệp vụ**, vì test đơn lẻ với `java.net.URI` không tái hiện được mọi rewrite của HTTP server.
+Run an integration test flow across **client → gateway/proxy → HMAC verifier → router → authorization → business logic**, because unit tests on `java.net.URI` alone cannot reproduce all HTTP server rewrites.
 
-| Case | Input/thao tác | Kỳ vọng |
+| Case | Input / Action | Expected Outcome |
 | --- | --- | --- |
-| U01 | `/v1/orders?x=1&y=2`, ký raw target đúng. | Parser giữ nguyên byte; HMAC pass khi key/nonce/timestamp hợp lệ. |
-| U02 | Đảo `x=1&y=2` thành `y=2&x=1` sau khi ký. | HMAC fail vì raw query khác. |
-| U03 | `/files/a%2Fb` và `/files/a/b`. | URL policy bảo thủ reject encoded slash; không route sang tài nguyên bất ngờ. |
-| U04 | `%2f` so với `%2F` trong path. | Không tự coi cùng raw bytes; policy mẫu reject cả hai. |
-| U05 | `/%2e%2e/admin` hoặc `/../admin`. | Reject theo policy chống dot segments. |
-| U06 | `/%252F` trong path và tầng ứng dụng double decode. | Policy mẫu reject `%25`; không cho các tầng tự decode tiếp. |
-| U07 | Path có `//` hoặc backslash `\`. | Reject nếu không được contract hỗ trợ. |
-| U08 | Query `name=a+b`, `name=a%20b`, `name=a%2Bb`. | Raw query khác nhau; không dùng `URLDecoder` khi ký raw target. |
-| U09 | `?tenant=t-42&tenant=t-99`. | Reject duplicate key theo policy mẫu; không để first/last-wins khác nhau. |
-| U10 | Query param name percent-encoded hoặc không phù hợp whitelist của ví dụ. | Reject nếu tên không thuộc định dạng đã chọn. |
-| U11 | `?x` khác `?x=`. | Raw bytes khác; endpoint định nghĩa rõ semantics. |
-| U12 | `/orders` khác `/orders?`. | Phân biệt absent query và empty query, không âm thầm bỏ `?`. |
-| U13 | `POST http://api.example.test/v1/orders` gửi vào verifier chỉ hỗ trợ origin-form. | Reject absolute-form; không tự cắt và ký lại. |
-| U14 | `CONNECT api.example.test:443` hoặc `OPTIONS *`. | Không đi qua canonicalizer origin-form; cần hợp đồng riêng nếu hỗ trợ. |
-| U15 | URL chứa `#fragment` ở raw request target. | Reject; fragment không thuộc request target thông thường. |
-| U16 | URL chứa escape `%G0` hoặc dấu `%` không đủ hai hex. | Reject input sai percent-encoding. |
-| U17 | URI Unicode thô so với percent-encoded UTF-8. | Policy ASCII mẫu từ chối non-ASCII thô; signed bytes nhất quán. |
-| U18 | HTTP/2 `:path` đi qua gateway đổi sang HTTP/1.1. | Raw target dùng để verify đúng hợp đồng; quan sát và reject mismatch. |
-| U19 | Gateway normalize `%2F` hoặc đổi thứ tự query sau client ký. | MAC fail hoặc ingress từ chối theo policy; không fallback nhiều normalization. |
-| U20 | Hai header `Host`/`:authority` mâu thuẫn khi đổi phiên bản HTTP. | Quy tắc authority/audience nhất quán; không tin forward headers không xác thực. |
-| U21 | Rewrite route đến tenant khác sau khi gateway xác minh. | Backend không thực thi resource trái với context và authorization; reject mismatch. |
-| U22 | HMAC/key đúng, request trùng nonce trên hai replica. | Chỉ một atomic nonce reserve thành công. |
-| U23 | Clock server sai hoặc nonce store mất kết nối. | Fail-closed, không bỏ qua anti-replay. |
-| U24 | Key bị revoke nhưng URL và HMAC cũ vẫn đúng. | Từ chối authentication theo key status hiện tại. |
-| U25 | Client có HMAC hợp lệ cho `t-42` nhưng tự ký path `t-99`. | Authentication pass; authorization từ chối resource ngoài grant. |
-| U26 | Hai request cùng business intent, nonce khác nhau, URL hợp lệ. | Idempotency ngăn side effect trùng. |
-| U27 | `/orders` với body rỗng, hash SHA-256 chuẩn. | Canonical vector chứa digest rỗng chính xác, không biến thành chuỗi rỗng. |
-| U28 | Java, Go và Node/Python ký cùng raw target và body fixture. | Canonical bytes, HMAC raw tag và Base64 chữ ký giống nhau. |
+| U01 | `/v1/orders?x=1&y=2`, raw target signed properly. | Parser preserves bytes; HMAC passes when key/nonce/timestamp are valid. |
+| U02 | Reorder `x=1&y=2` to `y=2&x=1` after signing. | HMAC fails because the raw query differs. |
+| U03 | `/files/a%2Fb` and `/files/a/b`. | Conservative URL policy rejects encoded slash; does not route to an unexpected resource. |
+| U04 | `%2f` vs. `%2F` in path. | Not treated as identical raw bytes; sample policy rejects both. |
+| U05 | `/%2e%2e/admin` or `/../admin`. | Rejected by dot-segment prevention policy. |
+| U06 | `/%252F` in path with an application layer that double-decodes. | Sample policy rejects `%25`; downstream layers never decode further. |
+| U07 | Path with `//` or backslash `\`. | Rejected if unsupported by the contract. |
+| U08 | Queries `name=a+b`, `name=a%20b`, `name=a%2Bb`. | Raw queries differ; do not use `URLDecoder` when signing raw targets. |
+| U09 | `?tenant=t-42&tenant=t-99`. | Duplicate keys rejected under sample policy; no divergent first/last-wins behavior. |
+| U10 | Query param name is percent-encoded or outside the example's allowlist. | Rejected if the name does not match the chosen format. |
+| U11 | `?x` vs. `?x=`. | Raw bytes differ; endpoint defines explicit semantics. |
+| U12 | `/orders` vs. `/orders?`. | Distinguish absent query from empty query; do not silently drop `?`. |
+| U13 | `POST http://api.example.test/v1/orders` sent to an origin-form-only verifier. | Reject absolute-form; do not auto-strip and re-sign. |
+| U14 | `CONNECT api.example.test:443` or `OPTIONS *`. | Must not enter the origin-form canonicalizer; needs a separate contract if supported. |
+| U15 | URL containing `#fragment` in the raw request target. | Rejected; fragments do not belong in a standard request target. |
+| U16 | URL containing `%G0` or incomplete `%` without two hex digits. | Rejected as malformed percent-encoding. |
+| U17 | Raw Unicode URI vs. percent-encoded UTF-8. | Sample ASCII policy rejects raw non-ASCII; signed bytes are consistent. |
+| U18 | HTTP/2 `:path` translated by gateway to HTTP/1.1. | Raw target used for verification matches the contract; observe and reject mismatches. |
+| U19 | Gateway normalizes `%2F` or reorders query after client signs. | MAC fails or ingress rejects per policy; no multi-normalization fallback. |
+| U20 | Conflicting `Host`/`:authority` headers during HTTP version translation. | Consistent authority/audience rule; do not trust unauthenticated forward headers. |
+| U21 | Route rewritten to another tenant after gateway verification. | Backend does not execute a resource conflicting with verified context and authorization; reject mismatch. |
+| U22 | Valid HMAC/key, duplicate nonce across two replicas. | At most one atomic nonce reservation succeeds. |
+| U23 | Server clock skewed or nonce store unreachable. | Fail-closed; never bypass anti-replay. |
+| U24 | Key revoked while old URL and HMAC still match. | Authentication rejected per current key status. |
+| U25 | Client has valid HMAC for `t-42` but signs path for `t-99`. | Authentication passes; authorization denies out-of-grant resource. |
+| U26 | Two requests with identical business intent, different nonces, valid URLs. | Idempotency prevents duplicate side effects. |
+| U27 | `/orders` with empty body, standard SHA-256 hash. | Canonical vector contains exact empty digest, not converted to empty string. |
+| U28 | Java, Go, and Node/Python sign identical raw target and body fixture. | Canonical bytes, raw HMAC tag, and Base64 signature match identically. |
 
-### Kiểm thử về “ý nghĩa resource”, không chỉ kiểm tra MAC
+### Testing for "Resource Meaning", Not Just MAC Verification
 
-Với mỗi input có thể nhập nhằng, ghi lại **ba kết quả** trong môi trường test:
+For every potentially ambiguous input, record **three outcomes** in the test environment:
 
-1. **Verifier đã ký/đối chiếu byte nào?** Từ điểm ingress nào?
-2. **Router đã chọn route/resource nào?** Query/path được decode và đối chiếu như thế nào?
-3. **Authorizer đã quyết định trên resource nào?** Có đúng resource mà DB/controller thực thi không?
+1. **Which bytes did the verifier sign/compare?** From which ingress point?
+2. **Which route/resource did the router select?** How were the path and query decoded and matched?
+3. **Which resource did the authorizer decide on?** Is it the exact resource executed by the DB/controller?
 
-Một test chỉ kiểm tra `401` hay `200` chưa đủ để phát hiện truy cập tài nguyên ngoài tenant. Với request có side effect, phải xác nhận không có update/create sai dù parser mơ hồ hoặc authentication từ chối.
+A test checking only `401` vs. `200` is insufficient to detect cross-tenant resource access. For requests with side effects, confirm no unintended update/creation occurred even when parsing is ambiguous or authentication fails.
 
-## 11. Triển khai và vận hành: checklist ngắn
+## 11. Deployment and Operations: Brief Checklist
 
-Trước khi phát hành một HMAC API có URL/path/query trong chữ ký:
+Before releasing an HMAC API that includes URL/path/query in its signature:
 
-- **Chốt phạm vi URL**: origin-form hay dạng khác; giữ raw target hay normalized target; version nào.
-- **Chốt phép parse**: percent encoding, case, slash/dot segments, duplicate query, `+`, key không có `=`, query rỗng, charset và giới hạn kích thước.
-- **Chốt trust boundary**: xác minh tại ingress hay backend; nơi lấy raw target; cách bảo vệ metadata qua gateway.
-- **Chốt signed fields**: method, URL, audience/authority, header/body, key ID, timestamp, nonce và phiên bản canonical.
-- **Chốt bảo mật phía server**: key status/rotation, clock skew, atomic nonce TTL đủ dài, principal và authorization theo resource.
-- **Chốt test vector**: byte canonical chính xác và HMAC kỳ vọng từ client độc lập; cases HTTP/1.1/HTTP/2 và proxy.
-- **Chốt telemetry**: thống kê lỗi `malformed_target`, `ambiguous_query`, `canonical_mismatch`, `invalid_hmac`, `timestamp_out_of_window`, `nonce_replay` và authorization denial mà không ghi secret hoặc toàn bộ signed request nhạy cảm.
+- **Lock down URL scope:** origin-form or another form; raw target or normalized target; which version.
+- **Lock down parsing rules:** percent-encoding, casing, slash/dot segments, duplicate queries, `+`, keys without `=`, empty queries, charset, and size limits.
+- **Lock down trust boundaries:** verify at ingress or backend; where raw target is sourced; how metadata is protected across gateways.
+- **Lock down signed fields:** method, URL, audience/authority, headers/body, key ID, timestamp, nonce, and canonical version.
+- **Lock down server-side security:** key status/rotation, clock skew, sufficiently long atomic nonce TTL, principal, and resource-level authorization.
+- **Lock down test vectors:** exact canonical bytes and expected HMAC from independent clients; HTTP/1.1/HTTP/2 and proxy test cases.
+- **Lock down telemetry:** count `malformed_target`, `ambiguous_query`, `canonical_mismatch`, `invalid_hmac`, `timestamp_out_of_window`, `nonce_replay`, and authorization denials without logging secrets or full sensitive signed requests.
 
-**Không log secret, chữ ký đầy đủ hoặc payload nhạy cảm**. Với lỗi canonical mismatch, có thể ghi correlation ID, key/version, loại thành phần khác nhau và digest/chỉ số chẩn đoán phù hợp chính sách dữ liệu; tránh ghi raw URI chứa thông tin cá nhân/token. Bảo vệ URL log vì query thường bị thu thập trong access log và telemetry.
+**Never log secrets, full signatures, or sensitive payloads.** For canonical mismatch errors, log a correlation ID, key/version, mismatching component category, and digests/diagnostics compliant with data policy; avoid logging raw URIs containing PII or tokens. Protect URL logs because query strings are frequently captured in access logs and telemetry.
 
-## 12. Bài tập tình huống: cùng request, ba cách hiểu
+## 12. Case Study: One Request, Three Interpretations
 
-**Đề bài:** Client có key HMAC hợp lệ cho tenant `t-42` gửi:
+**Scenario:** A client with a valid HMAC key for tenant `t-42` sends:
 
 ```http
 GET /v1/tenants/t-42/orders?tenant=t-42&tenant=t-99&tag=a%2Bb HTTP/1.1
@@ -602,30 +602,29 @@ X-HMAC-Nonce: <new-nonce>
 X-HMAC-Signature: <valid-hmac-over-raw-target>
 ```
 
-Gateway giữ raw target và xác minh chữ ký thành công. Một lớp ứng dụng lấy tham số `tenant` **đầu tiên** (`t-42`) để kiểm tra quyền, nhưng lớp repository lấy `tenant` **cuối cùng** (`t-99`) để truy vấn dữ liệu.
+The gateway preserves the raw target and verifies the signature successfully. One application layer reads the **first** `tenant` parameter (`t-42`) for authorization, while the repository layer reads the **last** `tenant` (`t-99`) to query data.
 
-**Phân tích:**
+**Analysis:**
 
-1. **Đây là parser differential và lỗ hổng phân quyền**, không phải HMAC-SHA256 yếu. MAC có thể hợp lệ vì client hợp pháp tự ký nguyên raw target.
-2. Với policy bảo thủ của bài, verifier/router phải **từ chối duplicate query key `tenant`** trước khi vào nghiệp vụ. Nếu API thực sự cho phép repeated key, các lớp phải dùng cùng một cấu trúc dữ liệu và quy tắc trích xuất quyền/resource không mơ hồ.
-3. Không được chỉ xác minh rằng query đã được ký: **quyền phải kiểm tra trên chính tenant/resource mà backend dùng để đọc hoặc ghi**.
-4. `tag=a%2Bb` giữ raw bytes để ký; decoder ở tầng nghiệp vụ phải xử lý nó đúng theo hợp đồng, không dùng decoder form cho toàn request một cách ngầm định.
-5. Timestamp và nonce đã ký, key rotation và idempotency vẫn là các kiểm soát độc lập: không có bước nào tự sửa lỗi parser đang hiểu resource khác nhau.
+1. **This is a parser differential and authorization vulnerability**, not weak HMAC-SHA256. The MAC can be valid because a legitimate client signed the raw target itself.
+2. Under this lesson's conservative policy, the verifier/router must **reject the duplicate query key `tenant`** before reaching business logic. If an API genuinely allows repeated keys, all layers must use the exact same data structure and unambiguous rules for extracting permissions/resources.
+3. Verifying that the query was signed is not enough: **permissions must be checked on the exact tenant/resource that the backend uses to read or write**.
+4. `tag=a%2Bb` keeps raw bytes for signing; the decoder at the business layer must handle it per contract without implicitly applying a form decoder to the entire request.
+5. Signed timestamp and nonce, key rotation, and idempotency remain independent controls: none of them automatically fixes layers interpreting the same request as different resources.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. URL đầy đủ và HTTP origin-form request target khác nhau ở thành phần nào?
-2. Vì sao fragment `#...` không nên có mặt trong canonical HTTP request target?
-3. `URI.getRawPath()` khác `URI.getPath()` như thế nào?
-4. Vì sao `/a%2Fb` và `/a/b` là tình huống cần test cả verifier, router và authorization?
-5. Vì sao `URLDecoder` không được dùng như một canonical URL parser tổng quát?
-6. Với raw query `?x=1&x=2`, điều gì xảy ra nếu verifier lấy giá trị đầu nhưng backend dùng giá trị cuối?
-7. Tại sao ký raw target không đồng nghĩa parser/resource semantics của các tầng đã thống nhất?
-8. Nếu HTTP/2 gateway đổi `:path` trước backend, nên xác minh HMAC ở đâu hoặc phải bảo toàn thông tin nào?
-9. Key ID và thuật toán đúng có tự cấp quyền đọc tenant khác không?
-10. Khi thay chiến lược từ raw target sang query sorting, phải làm gì để không phá phiên bản client cũ?
-11. Timestamp/nonce đã ký bảo vệ loại replay nào và vì sao vẫn cần idempotency nghiệp vụ?
-12. Bạn sẽ thiết kế test vector nào để phát hiện sự khác biệt giữa hai parser Java và Node?
+1. How do a full URL and an HTTP origin-form request target differ in their components?
+2. Why should a `#...` fragment not appear in a canonical HTTP request target?
+3. How does `URI.getRawPath()` differ from `URI.getPath()`?
+4. Why do `/a%2Fb` and `/a/b` need to be tested across the verifier, router, and authorizer?
+5. Why must `URLDecoder` not be used as a general-purpose canonical URL parser?
+6. Given the raw query `?x=1&x=2`, what happens if the verifier picks the first value while the backend uses the last?
+7. Why does signing the raw target not guarantee that all layers agree on parser/resource semantics?
+8. If an HTTP/2 gateway modifies `:path` before the backend, where should HMAC be verified or what information must be preserved?
+9. Do a valid key ID and algorithm automatically grant permission to read another tenant?
+10. When switching strategy from raw target to query sorting, what must be done to avoid breaking older client versions?
+11. What type of replay do signed timestamps/nonces prevent, and why is business idempotency still needed?
+12. What test vector would you design to catch differences between a Java parser and a Node parser?
 
-**Ghi nhớ:** **URL parsing là một phần của hợp đồng chữ ký HMAC.** Hãy xác định đúng request target, bảo toàn byte đã ký hoặc dùng **canonicalization được version rõ ràng**, xử lý nhất quán percent-encoding, query và proxy rewrite. Sau khi HMAC + timestamp/nonce hợp lệ, server vẫn phải **phân quyền theo tài nguyên thực tế**. Một chữ ký mạnh không thể bù cho hai lớp hiểu cùng một URL thành hai resource khác nhau.
-
+**Key takeaway:** **URL parsing is part of the HMAC signature contract.** Identify the request target accurately, preserve the signed bytes or use an **explicitly versioned canonicalization**, and handle percent-encoding, queries, and proxy rewrites consistently. Even after HMAC + timestamp/nonce succeed, the server must still **authorize against the actual resource**. A strong signature cannot compensate for two layers interpreting the same URL as two different resources.

@@ -1,89 +1,89 @@
-# Least privilege cho kết nối nội bộ trong Zero Trust Network Access
+# Least Privilege for Internal Connectivity in Zero Trust Network Access
 
-**Least privilege cho kết nối nội bộ** là nguyên tắc chỉ cấp cho một người dùng, thiết bị hoặc workload **đúng khả năng truy cập tài nguyên cần thiết để thực hiện một nhiệm vụ hợp lệ**, ở **phạm vi, điều kiện và thời hạn** phù hợp. Trong thiết kế mạng truyền thống, truy cập vào VPN hoặc cùng subnet đôi khi đồng nghĩa có khả năng kết nối rất nhiều máy chủ. Trong **Zero Trust Network Access (ZTNA)**, sự hiện diện trên mạng nội bộ, sở hữu IP riêng hoặc kết nối qua VPN **không tự làm một chủ thể trở nên đáng tin**.
+**Least privilege for internal connectivity** is the principle of granting a user, device, or workload **only the resource access capabilities required to perform a valid task**, with the appropriate **scope, conditions, and lifetime**. In traditional network designs, accessing a VPN or residing on the same subnet sometimes implied the ability to connect to many servers. In **Zero Trust Network Access (ZTNA)**, presence on the internal network, possessing a private IP, or connecting over a VPN **does not automatically make a principal trustworthy**.
 
-Bảo vệ đúng không đơn thuần là chặn tất cả cổng ngoại trừ TCP/443. Nó yêu cầu kết hợp **danh tính chủ thể, danh tính tài nguyên, sức khỏe thiết bị, bối cảnh yêu cầu, phân đoạn mạng, chứng thực kênh, phân quyền nghiệp vụ, thời gian hiệu lực và bằng chứng vận hành**. Một kỹ sư có thể được mở một phiên đến giao diện quản trị đã phê duyệt nhưng không được quét cả dải mạng; một service được gọi inventory-api nhưng không có quyền đọc payroll-db; một pipeline CI được triển khai đúng namespace nhưng không thể tạo policy cho toàn cluster.
+Proper protection is not simply blocking all ports except TCP/443. It requires combining **subject identity, resource identity, device health, request context, network segmentation, channel authentication, business authorization, validity duration, and operational evidence**. An engineer may open a session to an approved administrative interface without scanning the entire network range; a service may call inventory-api without permission to read payroll-db; a CI pipeline may deploy to its designated namespace without creating cluster-wide policies.
 
-Bài học thuộc chương **Zero Trust Network Access** của mô-đun **SECURITY_NETWORK_SECURITY**, liên hệ trực tiếp với **network segmentation, firewall/NGFW, VPN, IDS/IPS, TLS/PKI, DNS security, hạ tầng cloud, mạng container/Kubernetes, phân tích lưu lượng và mô hình hóa mối đe dọa**. Mục tiêu là thiết kế **internal connectivity có thể giải thích và kiểm chứng**, chứ không chỉ đặt một sản phẩm có chữ Zero Trust trước hệ thống.
+This lesson belongs to the **Zero Trust Network Access** chapter of the **SECURITY_NETWORK_SECURITY** module and connects directly to **network segmentation, firewall/NGFW, VPN, IDS/IPS, TLS/PKI, DNS security, cloud infrastructure, container/Kubernetes networking, traffic analysis, and threat modeling**. The goal is to design **explainable and verifiable internal connectivity**, rather than merely placing a product labeled Zero Trust in front of the system.
 
-Ví dụ sử dụng tài nguyên giả định **finance-portal**, **orders-api**, **inventory-api**, **payroll-db**, **bastion-admin** và các namespace **orders/inventory**. Các dải **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24**, **2001:db8::/32** chỉ dùng trong tài liệu. Chính sách mẫu không phải cấu hình có thể triển khai nguyên trạng lên mọi nhà cung cấp; các thuộc tính và chính sách cần kiểm chứng theo sản phẩm/phiên bản thực tế.
+Examples use the hypothetical resources **finance-portal**, **orders-api**, **inventory-api**, **payroll-db**, **bastion-admin**, and the **orders/inventory** namespaces. The ranges **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24**, and **2001:db8::/32** are used strictly for documentation. Sample policies are not configurations that can be deployed verbatim to every vendor; attributes and policies must be verified against the actual product/version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **least privilege**, **default deny**, **explicit allow**, **continuous evaluation** và khác biệt với perimeter-based trust.
-2. Xác định **principal, resource, action, context, session và enforcement point** của một kết nối nội bộ.
-3. Phân biệt **network reachability, authentication, authorization, application business permission và dữ liệu được phép truy cập**.
-4. Thiết kế **mô hình ZTNA** gồm policy engine/decision, policy administrator, policy enforcement point và nguồn identity/device signals.
-5. Áp quy tắc tối thiểu cho **người dùng, máy tính, service account, CI job, cloud workload và đối tác**.
-6. Xây dựng **dependency graph** để quy đổi nhu cầu nghiệp vụ thành kết nối **source → destination → protocol/port → identity → time**.
-7. Sử dụng **MFA, device posture, conditional access, short-lived credential, Just-in-Time (JIT) và Just-Enough-Administration (JEA)** có giới hạn.
-8. Kết hợp **ZTNA gateway/proxy, VPN, VPC/VNet firewall, Kubernetes NetworkPolicy, mTLS/service mesh và API RBAC/ABAC**.
-9. Nhận diện điểm yếu từ **IP allowlist quá rộng, wildcard FQDN, shared credentials, stale entitlement, IPv6 bypass, hostNetwork và đường đi ngoài PEP**.
-10. Thiết kế **thu hồi phiên và chính sách thay đổi** mà không ngầm giả định mọi session đang mở lập tức bị đóng.
-11. Xây dựng **telemetry, decision log, alert, policy test, exception workflow và runbook** để kiểm chứng allow/deny.
-12. Phân tích tình huống xâm nhập một laptop hoặc Pod nhưng kẻ tấn công không thể di chuyển ngang ngoài các quyền thật sự được cấp.
+1. Explain **least privilege**, **default deny**, **explicit allow**, **continuous evaluation**, and how they differ from perimeter-based trust.
+2. Identify the **principal, resource, action, context, session, and enforcement point** of an internal connection.
+3. Distinguish between **network reachability, authentication, authorization, application business permission, and permitted data scope**.
+4. Design a **ZTNA model** consisting of policy engine/decision, policy administrator, policy enforcement point, and identity/device signal sources.
+5. Apply least-privilege rules to **users, endpoints, service accounts, CI jobs, cloud workloads, and partners**.
+6. Build a **dependency graph** to translate business requirements into **source → destination → protocol/port → identity → time** connections.
+7. Apply **MFA, device posture, conditional access, short-lived credentials, Just-in-Time (JIT), and Just-Enough-Administration (JEA)** with bounded scope.
+8. Combine **ZTNA gateway/proxy, VPN, VPC/VNet firewall, Kubernetes NetworkPolicy, mTLS/service mesh, and API RBAC/ABAC**.
+9. Identify weaknesses from **overly broad IP allowlists, wildcard FQDNs, shared credentials, stale entitlements, IPv6 bypasses, hostNetwork, and paths bypassing the PEP**.
+10. Design **session revocation and policy updates** without implicitly assuming all open sessions terminate instantaneously.
+11. Establish **telemetry, decision logs, alerts, policy tests, exception workflows, and runbooks** to verify allow/deny behavior.
+12. Analyze a scenario where a laptop or Pod is compromised, yet the attacker cannot move laterally beyond the genuinely granted permissions.
 
-## 2. Least privilege trong mạng có nghĩa gì?
+## 2. What Does Least Privilege Mean in Networking?
 
-Ở tầng hệ thống, least privilege thường được mô tả là **chỉ cấp đủ quyền**. Đối với kết nối mạng, phải cụ thể hóa **đủ để làm gì**.
+At the system layer, least privilege is often described as **granting only enough permissions**. For network connectivity, it must be specified as **enough to do what**.
 
-Ví dụ:
+Examples:
 
-- **User Alice**, thành viên nhóm finance, có thể mở **finance-portal** qua ZTNA ở HTTPS với MFA và thiết bị đạt chính sách; Alice **không** được kết nối trực tiếp đến database port.
-- **orders-api** có thể gọi **inventory-api TCP/8080** bằng workload identity cụ thể; nó không được gọi **payroll-db TCP/5432**.
-- **CI job** có thể triển khai một ứng dụng trong namespace đã duyệt; nó không được dùng chung cluster-admin credential.
-- **SRE trực ca** có thể mở phiên quản trị có phê duyệt tới một nhóm node trong cửa sổ xử lý sự cố, không tự có permanent SSH vào toàn bộ production.
+- **User Alice**, a member of the finance group, can open **finance-portal** over ZTNA via HTTPS with MFA and a compliant device; Alice **is not** permitted to connect directly to the database port.
+- **orders-api** can call **inventory-api TCP/8080** using a specific workload identity; it cannot call **payroll-db TCP/5432**.
+- A **CI job** can deploy an application in an approved namespace; it must not share a cluster-admin credential.
+- An **on-call SRE** can open an approved administrative session to a specific group of nodes during an incident window, rather than permanently holding SSH access to all of production.
 
-### 2.1. Sáu chiều của một quyền kết nối
+### 2.1. Six Dimensions of a Connection Permission
 
-| Chiều | Câu hỏi | Ví dụ mức quyền hẹp |
+| Dimension | Question | Narrow Permission Example |
 | --- | --- | --- |
-| **Chủ thể** | Ai hoặc workload nào đang yêu cầu? | user/alice; serviceaccount/orders-api |
-| **Tài nguyên** | Muốn truy cập dịch vụ cụ thể nào? | finance-portal, không phải toàn 10.0.0.0/8 |
-| **Hành động** | Kết nối đến port, API method hay resource nào? | HTTPS GET /reports, không DELETE /users |
-| **Bối cảnh** | Có xác thực mạnh và thiết bị đạt yêu cầu? | Managed device, MFA, risk acceptable |
-| **Thời hạn** | Quyền có hiệu lực bao lâu? | 30 phút hoặc theo on-call assignment |
-| **Ranh giới dữ liệu** | Được truy cập dữ liệu thuộc tenant/vùng nào? | Chỉ department=finance, tenant đã gán |
+| **Principal** | Which user or workload is making the request? | user/alice; serviceaccount/orders-api |
+| **Resource** | Which specific service is being accessed? | finance-portal, not all of 10.0.0.0/8 |
+| **Action** | Which port, API method, or resource is targeted? | HTTPS GET /reports, not DELETE /users |
+| **Context** | Is authentication strong and does the device meet policy? | Managed device, MFA, acceptable risk |
+| **Duration** | How long is the permission valid? | 30 minutes or tied to an on-call assignment |
+| **Data boundary** | Which tenant/region data is permitted? | Only department=finance, assigned tenant |
 
-Một firewall L3/L4 có thể biểu đạt source/destination/port; **không tự hiểu** MFA, vai trò user hoặc quyền trên từng báo cáo. Vì vậy cần nhiều điểm kiểm soát.
+An L3/L4 firewall can express source/destination/port; it **cannot natively understand** MFA, user roles, or per-report permissions. Therefore, multiple control points are required.
 
-### 2.2. Least privilege không phải “mọi kết nối phải qua một proxy”
+### 2.2. Least Privilege Does Not Mean “Every Connection Must Traverse One Proxy”
 
-Tổ chức có thể dùng ZTNA broker, identity-aware proxy, microsegmentation firewall, cloud security groups, service mesh hoặc cơ chế khác. Quan trọng là **mỗi yêu cầu có quyết định truy cập được xác thực và thực thi tại đúng trust boundary**. Không nhất thiết mọi packet phải quay về một điểm mạng tập trung nếu điều đó phá availability hoặc tạo một single point of failure.
+Organizations can use a ZTNA broker, identity-aware proxy, microsegmentation firewall, cloud security groups, service mesh, or other mechanisms. What matters is that **each request has an access decision authenticated and enforced at the proper trust boundary**. Not every packet must hairpin through a centralized network choke point if doing so harms availability or creates a single point of failure.
 
-## 3. Từ perimeter trust sang Zero Trust
+## 3. From Perimeter Trust to Zero Trust
 
-Trong mô hình cũ, một VPN user sau khi vào mạng nội bộ có thể nhận route đến cả subnet. Firewall đôi khi chỉ chặn ở ranh giới Internet, trong khi **east–west traffic** nội bộ được cho phép rộng.
+In legacy models, a VPN user entering the internal network might receive routes to an entire subnet. Firewalls sometimes filtered only at the Internet edge, while internal **east–west traffic** was broadly permitted.
 
-Zero Trust thay câu hỏi:
+Zero Trust replaces the question:
 
-> “Thiết bị đã vào mạng công ty chưa?”
+> “Is the device already inside the corporate network?”
 
-bằng:
+with:
 
-> “Danh tính hiện tại có được dùng đúng ứng dụng/tài nguyên này, cho hành động này, trong điều kiện hiện tại và khoảng thời gian này không?”
+> “Is the current identity permitted to use this specific application/resource, for this action, under current conditions and within this time window?”
 
-### 3.1. So sánh
+### 3.1. Comparison
 
-| Vấn đề | Cách tiếp cận perimeter-based thường gặp | Mục tiêu Zero Trust/least privilege |
+| Aspect | Common Perimeter-Based Approach | Zero Trust / Least-Privilege Goal |
 | --- | --- | --- |
-| **Trust signal** | Mạng/VPN/subnet nội bộ | Identity, device/workload posture, policy, context |
-| **Phạm vi sau kết nối** | Nhiều host/port theo route | Ứng dụng/resource cụ thể |
-| **Quyền quản trị** | VPN + shared admin credential | JIT, per-user identity, audited session |
-| **Service-to-service** | IP/namespace được coi là trusted | Workload identity, mTLS, API AuthZ |
-| **Chặn lateral movement** | Segment lớn hoặc firewall perimeter | Microsegmentation, default deny east–west |
-| **Thu hồi** | Cắt VPN hoặc xóa tài khoản | Revocation theo resource/session/credential |
+| **Trust signal** | Internal network/VPN/subnet | Identity, device/workload posture, policy, context |
+| **Post-connection scope** | Broad hosts/ports by route | Specific application/resource |
+| **Administrative access** | VPN + shared admin credential | JIT, per-user identity, audited session |
+| **Service-to-service** | IP/namespace assumed trusted | Workload identity, mTLS, API AuthZ |
+| **Lateral movement prevention** | Large segments or perimeter firewall | Microsegmentation, default deny east–west |
+| **Revocation** | Disconnect VPN or delete account | Revocation per resource/session/credential |
 | **Logging** | VPN connected/disconnected | Access decision, identity, resource, policy, result |
 
-Không phải mọi VPN đều “sai”; **VPN là một cơ chế truyền kết nối có thể được cấu hình giới hạn rất chặt**. Sai lầm là coi **VPN connected** đồng nghĩa **được truy cập mọi tài nguyên**.
+Not every VPN is “wrong”; **a VPN is a connectivity transport mechanism that can be configured with very tight restrictions**. The mistake is treating **VPN connected** as equivalent to **authorized to access every resource**.
 
-## 4. Trust boundaries và luồng kết nối nội bộ
+## 4. Trust Boundaries and Internal Connection Flows
 
 ```mermaid
 flowchart LR
-    User["Nhân viên\nManaged device + MFA"]
+    User["Employee\nManaged device + MFA"]
     Z["ZTNA / Identity-aware PEP"]
     F["finance-portal\nPrivate application"]
     DB["finance-db\nPrivate datastore"]
@@ -99,19 +99,19 @@ flowchart LR
     O -. "Denied: no dependency" .- Pay
 ```
 
-Một ranh giới có thể có nhiều policy cùng lúc:
+A single boundary may enforce multiple policies concurrently:
 
 1. **User → ZTNA gateway:** user identity, MFA, device posture, session policy.
-2. **Gateway → finance-portal:** route, TLS, allowlist nguồn, resource identity.
+2. **Gateway → finance-portal:** route, TLS, source allowlist, resource identity.
 3. **finance-portal → finance-db:** service identity, network segmentation, database role.
 4. **orders-api → inventory-api:** NetworkPolicy, mTLS, workload AuthZ.
-5. **Chủ thể → control plane:** IAM/RBAC/admin access policy, audit.
+5. **Principal → control plane:** IAM/RBAC/admin access policy, audit.
 
-**Không tin vào header identity được proxy thêm nếu backend vẫn có đường direct public/internal bypass** cho phép caller giả mạo header. Backend cần giới hạn trusted proxy paths hoặc tự kiểm tra signed identity token/mTLS theo thiết kế.
+**Do not trust identity headers added by a proxy if the backend still has a direct public/internal bypass path** allowing a caller to spoof headers. The backend must restrict traffic to trusted proxy paths or independently verify signed identity tokens/mTLS as designed.
 
-## 5. Thành phần kiến trúc Zero Trust Access
+## 5. Zero Trust Access Architecture Components
 
-Một mô hình Zero Trust tham chiếu có các chức năng **Policy Decision Point (PDP)**, thường phân chia **Policy Engine (PE)** và **Policy Administrator (PA)**, cùng **Policy Enforcement Point (PEP)**.
+A Zero Trust reference architecture includes **Policy Decision Point (PDP)** functions—often split into **Policy Engine (PE)** and **Policy Administrator (PA)**—alongside the **Policy Enforcement Point (PEP)**.
 
 ```mermaid
 flowchart TD
@@ -134,46 +134,46 @@ flowchart TD
     PEP -. "Audit + events" .-> Tele
 ```
 
-### 5.1. Vai trò từng thành phần
+### 5.1. Role of Each Component
 
-| Thành phần | Vai trò | Điều cần bảo vệ |
+| Component | Role | What Must Be Protected |
 | --- | --- | --- |
-| **PE/PDP** | Quyết định cho phép hay từ chối theo policy/context | Chính sách, tín hiệu rủi ro, tính khả dụng, integrity |
-| **PA** | Thiết lập/ngắt/điều chỉnh đường kết nối theo quyết định | Credentials, session lifecycle, control-plane privileges |
-| **PEP** | Thực thi allow/deny trên traffic hoặc requests | Không có bypass, bảo vệ dataplane và logs |
-| **IdP** | Chứng thực user/group/MFA, vòng đời identities | Token/key/issuer, account lifecycle, MFA anti-phishing |
-| **Device posture** | Đánh giá sức khỏe và mức quản lý thiết bị | Freshness, telemetry integrity, spoof resistance |
-| **Workload identity issuer** | Cấp/luân chuyển credentials cho máy/service | Trust root, certificate/token issuance và rotation |
-| **Policy repository** | Ai được truy cập resource nào và tại sao | Approval, least privilege, change audit |
-| **Telemetry/SIEM** | Tín hiệu truy cập, anomaly và sự cố | Confidentiality, retention và integrity |
+| **PE/PDP** | Decides allow or deny based on policy/context | Policies, risk signals, availability, integrity |
+| **PA** | Establishes/tears down/adjusts connection paths per decision | Credentials, session lifecycle, control-plane privileges |
+| **PEP** | Enforces allow/deny on traffic or requests | No bypasses, protect data plane and logs |
+| **IdP** | Authenticates users/groups/MFA, manages identity lifecycle | Tokens/keys/issuer, account lifecycle, phishing-resistant MFA |
+| **Device posture** | Evaluates device health and management level | Freshness, telemetry integrity, spoof resistance |
+| **Workload identity issuer** | Issues/rotates credentials for machines/services | Trust root, certificate/token issuance and rotation |
+| **Policy repository** | Defines who can access which resource and why | Approval, least privilege, change audit |
+| **Telemetry/SIEM** | Captures access signals, anomalies, and incidents | Confidentiality, retention, and integrity |
 
-**Vị trí PDP và PEP là chức năng**, không nhất thiết là hai máy chủ riêng. Cloud IAM/identity-aware proxy, endpoint agent và mesh có thể phân tán vai trò theo implementation.
+**PDP and PEP positions are logical functions**, not necessarily separate physical servers. Cloud IAM/identity-aware proxies, endpoint agents, and service meshes distribute these roles according to implementation.
 
-### 5.2. “Continuous verification” không phải mọi packet gọi IdP
+### 5.2. “Continuous Verification” Does Not Mean Calling the IdP on Every Packet
 
-Một hệ thống có thể kiểm tra policy **khi tạo session, khi token hết hạn, khi đổi thiết bị/risk score hoặc ở từng API request**, tùy thiết kế. Không nên hứa một session TCP đang chạy sẽ bị cắt ngay trong mili-giây khi user đổi nhóm. Cần **session TTL, re-authentication, revocation propagation và kill-session capability** được kiểm thử.
+A system can evaluate policy **at session creation, on token expiration, when device/risk scores change, or per API request**, depending on design. You should not promise that an active TCP session will close within milliseconds when a user changes groups. **Session TTL, re-authentication, revocation propagation, and kill-session capability** must be explicitly tested.
 
-## 6. Tài sản nội bộ: private IP không tự là tài nguyên đáng tin
+## 6. Internal Assets: A Private IP Does Not Make a Resource Inherently Trusted
 
-Một ứng dụng có địa chỉ **10.20.10.12** không vì thế mà chỉ có “người nội bộ” truy cập. Đường tới nó có thể đến từ:
+An application at **10.20.10.12** is not restricted solely to “trusted insiders” by virtue of its address. Reachability to it may come from:
 
-- User sau VPN/ZTNA.
-- Pod cùng cluster hoặc workload ở VPC khác.
-- Hybrid data center qua private interconnect.
-- CI job dùng cloud-hosted runner.
-- Đối tác qua B2B private connectivity.
-- VM bị chiếm trong subnet khác.
-- Public load balancer chuyển tiếp đến backend.
-- Operator qua bastion/managed session.
+- Users behind VPN/ZTNA.
+- Pods in the same cluster or workloads in another VPC.
+- Hybrid data centers over private interconnect.
+- CI jobs using cloud-hosted runners.
+- Partners via B2B private connectivity.
+- A compromised VM in another subnet.
+- A public load balancer forwarding to the backend.
+- Operators via a bastion/managed session.
 
-### 6.1. Inventory cần chứa nhiều hơn IP
+### 6.1. Inventory Needs More Than IP Addresses
 
-Một protected resource nên được mô tả bằng:
+A protected resource should be described using:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Resource ID | service/finance-portal-prod |
-| Owner và dữ liệu | Finance, confidential |
+| Owner and data class | Finance, confidential |
 | Hostname/service identity | finance.internal.example; svc/finance |
 | Network placement | VPC app subnet, private LB |
 | Allowed principals | group/finance-readers |
@@ -181,94 +181,94 @@ Một protected resource nên được mô tả bằng:
 | Allowed environment | corporate-managed device, production |
 | Authentication | OIDC + MFA / mTLS |
 | Enforcement points | ZTNA gateway + app AuthZ |
-| Connection ports | HTTPS 443 tới gateway; backend 8443 |
-| Session TTL/expiry | 30 phút (chỉ ví dụ) |
+| Connection ports | HTTPS 443 to gateway; backend 8443 |
+| Session TTL/expiry | 30 minutes (example only) |
 | Log/alert owner | IAM + SOC |
 | Exception/change record | Access request ID, approval date |
 
-**Một dải CIDR chưa xác định owner/resource** không đủ làm policy resource-centric.
+**A CIDR block without a defined owner/resource** is insufficient for a resource-centric policy.
 
-## 7. Principal: user, device, workload và delegated identity
+## 7. Principals: User, Device, Workload, and Delegated Identity
 
-Một request nội bộ có thể mang nhiều danh tính:
+An internal request may carry multiple identities:
 
-- **Human user**: người được xác thực với IdP.
-- **Device identity**: máy tính có đăng ký, certificate, posture và risk status.
-- **Workload identity**: service account, certificate, cloud managed identity.
-- **Delegated end-user identity**: token được cấp cho downstream để thực hiện hành động on-behalf-of.
-- **Gateway/proxy identity**: hạ tầng chuyển request, không tự đại diện cho end-user.
-- **Partner organization identity**: tổ chức đối tác, B2B trust và scope cụ thể.
+- **Human user**: a person authenticated with an IdP.
+- **Device identity**: an enrolled machine with certificate, posture, and risk status.
+- **Workload identity**: service account, certificate, or cloud managed identity.
+- **Delegated end-user identity**: a token issued downstream to perform on-behalf-of actions.
+- **Gateway/proxy identity**: infrastructure forwarding the request, not inherently representing the end user.
+- **Partner organization identity**: partner organization, B2B trust, and specific scope.
 
-### 7.1. Không đồng nhất identity của gateway với người dùng
+### 7.1. Do Not Equate Gateway Identity with User Identity
 
-Nếu finance-portal luôn nhận connection từ **ZTNA gateway IP**, firewall có thể chỉ thấy gateway. Backend cần xác định **Alice hay Bob**, group/claims nào và quyền với resource nào, thông qua cơ chế identity tin cậy. Không trao quyền “admin toàn hệ thống” cho mọi request đến từ IP của gateway.
+If finance-portal always receives connections from the **ZTNA gateway IP**, the firewall may only see the gateway. The backend must determine **whether the caller is Alice or Bob**, which groups/claims apply, and which resources are permitted via a trusted identity mechanism. Never grant “system-wide admin” to all requests originating from the gateway IP.
 
-### 7.2. Không tin user-supplied headers
+### 7.2. Do Not Trust User-Supplied Headers
 
-Header như **X-User, X-Email, X-Forwarded-User** có thể bị giả nếu caller được trực tiếp gửi HTTP tới backend. Chỉ tin khi:
+Headers such as **X-User, X-Email, X-Forwarded-User** can be forged if callers can send HTTP directly to the backend. Trust them only when:
 
-1. Đường **gateway → app** được giới hạn.
-2. Gateway xóa/ghi đè headers từ client theo cấu hình.
-3. App xác thực nguồn của identity assertion bằng **mTLS hoặc token ký** phù hợp.
-4. App vẫn kiểm tra **resource-level authorization**.
+1. The **gateway → app** path is restricted.
+2. The gateway strips/overwrites client-supplied headers per configuration.
+3. The app verifies the source of the identity assertion using **mTLS or signed tokens** appropriately.
+4. The app still enforces **resource-level authorization**.
 
-## 8. MFA và mức đảm bảo danh tính
+## 8. MFA and Identity Assurance Levels
 
-**Multi-factor authentication (MFA)** làm giảm rủi ro credential bị lộ, nhưng sức mạnh tùy phương thức và cách chống phishing.
+**Multi-factor authentication (MFA)** reduces credential compromise risk, though strength depends on the factor method and phishing resistance.
 
-### 8.1. Thiết kế MFA cho internal access
+### 8.1. Designing MFA for Internal Access
 
-- Ưu tiên **phishing-resistant authentication** cho admin và ứng dụng dữ liệu nhạy cảm theo khả năng IdP.
-- Dùng **step-up authentication** khi quyền thao tác nhạy cảm hơn phiên xem thông thường.
-- Không chia sẻ admin accounts; liên kết user với identity cá nhân và audit.
-- Định nghĩa **session freshness** cho quyền cao, không chỉ “đã MFA cách đây vài tháng”.
-- Có phương án fallback/break-glass an toàn khi IdP gặp sự cố, không bật anonymous.
-- Giảm quyền/thu hồi khi nhân sự chuyển nhóm hoặc nghỉ việc.
+- Prefer **phishing-resistant authentication** for admins and sensitive data applications where supported by the IdP.
+- Use **step-up authentication** when operations are more sensitive than standard viewing sessions.
+- Do not share admin accounts; bind users to individual identities with audit logging.
+- Define **session freshness** for high privileges, not merely “performed MFA months ago”.
+- Maintain secure fallback/break-glass procedures for IdP outages without enabling anonymous access.
+- Reduce privileges/revoke access when personnel transfer teams or leave.
 
-### 8.2. MFA không thay API permissions
+### 8.2. MFA Does Not Replace API Permissions
 
-Một user xác thực mạnh vẫn chỉ được **đọc báo cáo thuộc đơn vị của mình** nếu policy nói vậy. MFA nâng độ tin cậy của danh tính; nó **không tự cấp quyền CRUD hay truy cập database**.
+A strongly authenticated user should still only **read reports belonging to their own department** if policy dictates so. MFA increases identity assurance; it **does not automatically grant CRUD privileges or database access**.
 
-### 8.3. Service account không dùng MFA như human
+### 8.3. Service Accounts Do Not Use Human MFA
 
-Một workload tự động không thể nhập OTP theo mỗi request. Cần **workload identity, mTLS, managed credentials, short-lived tokens và machine-to-machine authorization**, không nhúng MFA bypass hoặc shared human account cho service.
+An automated workload cannot enter an OTP for every request. Use **workload identity, mTLS, managed credentials, short-lived tokens, and machine-to-machine authorization**, never MFA bypasses or shared human accounts for services.
 
-## 9. Device posture và context-aware access
+## 9. Device Posture and Context-Aware Access
 
-ZTNA dành cho người dùng thường kết hợp **user authentication** với **device compliance/posture**. Posture có thể gồm:
+User-facing ZTNA commonly pairs **user authentication** with **device compliance/posture**. Posture may include:
 
-- Thiết bị do tổ chức quản lý/đăng ký.
-- Tình trạng cập nhật OS, disk encryption và firewall.
-- Endpoint protection/EDR signal.
-- Chứng chỉ thiết bị và binding vào user session.
-- Mức rủi ro/hành vi đăng nhập bất thường.
-- Trạng thái jailbreak/root hoặc security controls bị vô hiệu.
-- Thời điểm telemetry cuối cùng còn đáng tin.
+- Organizationally managed/enrolled devices.
+- OS patch status, disk encryption, and host firewall status.
+- Endpoint protection/EDR signals.
+- Device certificates bound to the user session.
+- Risk levels / anomalous login behavior.
+- Jailbreak/root detection or disabled security controls.
+- Timestamp indicating telemetry freshness.
 
-### 9.1. Posture là một tín hiệu, không phải proof tuyệt đối
+### 9.1. Posture Is a Signal, Not Absolute Proof
 
-Một thiết bị “compliant” vẫn có thể bị chiếm quyền trong session. Các tín hiệu có thể chậm cập nhật, thiếu dữ liệu hoặc bị thao túng. Bởi vậy vẫn cần **phân quyền theo ứng dụng, giới hạn thao tác, logs, session TTL và kiểm tra liên tục ở mức phù hợp**.
+A “compliant” device can still be compromised mid-session. Signals may lag, miss telemetry, or be tampered with. Therefore, **application-level authorization, operation limits, logging, session TTLs, and appropriate continuous checks** remain essential.
 
-### 9.2. Rủi ro khi dùng IP địa lý làm proxy trust
+### 9.2. Risk of Using Geo-IP as a Proxy for Trust
 
-Nguồn request đến từ IP văn phòng hoặc quốc gia quen thuộc **không tự chứng minh** user/thiết bị đáng tin. Địa chỉ có thể đổi do proxy/VPN/CGNAT. Có thể dùng location/risk như **một yếu tố bổ sung**, không dùng làm duy nhất.
+Requests coming from an office IP or familiar country **do not prove** that the user or device is trustworthy. Addresses change due to proxies, VPNs, or CGNAT. Location/risk may serve as **an additional factor**, never the sole basis for trust.
 
-### 9.3. Thiết bị không quản lý
+### 9.3. Unmanaged Devices
 
-Đối với contractor/BYOD, chính sách có thể:
+For contractors/BYOD, policies can:
 
-- Chỉ cho **browser-based isolated session** hoặc app ít nhạy cảm.
-- Yêu cầu MFA mạnh và hạn chế file transfer nếu sản phẩm hỗ trợ.
-- Không cho SSH/RDP trực tiếp hoặc truy cập dữ liệu nhạy cảm.
-- Cấp quyền có thời hạn theo hợp đồng, sponsor/owner và audit.
+- Allow only **browser-based isolated sessions** or low-sensitivity apps.
+- Require strong MFA and restrict file transfers if supported by the product.
+- Disallow direct SSH/RDP or access to sensitive data.
+- Grant time-bounded access tied to contract terms, sponsor/owner, and audit.
 
-Không tuyên bố browser isolation có thể loại bỏ hoàn toàn rủi ro sao chép dữ liệu; cần đánh giá capability thực tế.
+Do not claim browser isolation eliminates all data exfiltration risk; evaluate actual capabilities.
 
-## 10. Session và quyền tạm thời: JIT, JEA, PAM
+## 10. Sessions and Temporary Privileges: JIT, JEA, and PAM
 
-**Just-in-Time access (JIT)** cấp quyền chỉ khi có nhu cầu và giới hạn thời gian. **Just-Enough-Administration (JEA)** giới hạn đúng thao tác quản trị. **Privileged Access Management (PAM)** quản lý credential/session/approval cho đặc quyền theo chính sách.
+**Just-in-Time access (JIT)** grants privileges only when needed and for a bounded time. **Just-Enough-Administration (JEA)** limits access strictly to allowed administrative operations. **Privileged Access Management (PAM)** governs privileged credentials, sessions, and approvals under policy.
 
-### 10.1. Mẫu yêu cầu truy cập
+### 10.1. Sample Access Request
 
 ```text
 Requester: sre/oncall-17
@@ -281,33 +281,33 @@ Controls:  phishing-resistant MFA, device posture, audit
 Result:    permission auto-expires, session reviewed
 ```
 
-### 10.2. Network permission chưa đủ cho admin
+### 10.2. Network Permission Is Not Enough for Admins
 
-Cho SRE kết nối TCP/5432 tới database nhưng dùng chung **superuser password** vẫn là quá quyền. Cần **database role read-only**, session identity, audit và truy cập qua đường private. Tương tự, có quyền truy cập TCP/22 tới node không có nghĩa được chạy mọi command với root.
+Allowing an SRE to reach TCP/5432 on a database while sharing a **superuser password** remains over-privileged. Require a **read-only database role**, per-user session identity, audit logging, and private path access. Likewise, reaching TCP/22 on a node should not mean running arbitrary commands as root.
 
-### 10.3. Quản trị khẩn cấp
+### 10.3. Emergency Administration
 
-Break-glass cần được thiết kế trước:
+Break-glass access must be designed in advance:
 
-- Principal riêng, credentials được bảo quản chặt.
-- Điều kiện kích hoạt/owner rõ và log đầy đủ.
-- Quyền tối thiểu để phục hồi hệ thống quan trọng.
-- Có thông báo và review sau sự cố.
-- Không trở thành tài khoản admin chung dùng mỗi ngày.
+- Dedicated principals with tightly protected credentials.
+- Clear activation criteria/owners and comprehensive logging.
+- Minimum privileges required to restore critical systems.
+- Alerting and post-incident review.
+- Never used as a shared everyday administrative account.
 
-## 11. Workload identity: least privilege cho máy gọi máy
+## 11. Workload Identity: Least Privilege for Machine-to-Machine Calls
 
-Đường **orders-api → inventory-api** có thể cần kết nối nội bộ không qua user login. Quyết định phải dựa trên **workload identity** chứ không chỉ Pod IP.
+The **orders-api → inventory-api** path requires internal connectivity without human login. Decisions must rely on **workload identity** rather than Pod IP alone.
 
-### 11.1. Lớp danh tính
+### 11.1. Identity Layers
 
-- **Kubernetes ServiceAccount** mô tả danh tính workloads trong cluster, nhưng quyền Kubernetes API khác quyền ứng dụng.
-- **SPIFFE ID/X.509-SVID** hoặc identity tương tự có thể ràng buộc workload với certificate do issuer tin cậy cấp.
-- **mTLS** cho phép hai proxy/services xác minh danh tính peer trên transport.
-- **Service-to-service authorization policy** giới hạn principal nào được gọi service/route.
-- **OAuth 2.0 client credentials / token exchange** có thể dùng khi resource server yêu cầu token với audience/scope.
+- **Kubernetes ServiceAccount** represents workload identity in-cluster, though Kubernetes API permissions differ from application permissions.
+- **SPIFFE ID/X.509-SVID** or equivalent binds workloads to certificates issued by a trusted authority.
+- **mTLS** enables two proxies/services to verify peer identity at the transport layer.
+- **Service-to-service authorization policy** restricts which principals may call which services/routes.
+- **OAuth 2.0 client credentials / token exchange** can be used when resource servers require tokens with specific audience/scope claims.
 
-### 11.2. Ví dụ principal
+### 11.2. Principal Example
 
 ```text
 source identity:
@@ -323,41 +323,41 @@ service authorization:
   deny payroll API; deny unrelated inventory admin actions
 ```
 
-Chuỗi SPIFFE trên là **ví dụ trust domain**. Một mesh cụ thể có thể dùng định dạng identity/trust domain khác; phải xác minh issuer và cách mapping từ ServiceAccount/workload.
+The SPIFFE string above uses a **sample trust domain**. A specific mesh may use different identity formats or trust domains; verify the issuer and ServiceAccount/workload mapping.
 
-### 11.3. Certificate có hạn sử dụng không tự tạo least privilege
+### 11.3. Expiring Certificates Do Not Automatically Create Least Privilege
 
-Khi mọi workload dùng certificate hợp lệ từ cùng CA, một policy **allow all from any authenticated service** vẫn rất rộng. Cần kiểm tra **expected peer identity**, route/action và namespace/environment để không biến “có cert” thành “được gọi mọi API”.
+When every workload holds a valid certificate from the same CA, a policy allowing **all authenticated services** remains overly broad. Check **expected peer identity**, route/action, and namespace/environment so “having a cert” does not turn into “calling every API”.
 
-## 12. mTLS, TLS và application authorization
+## 12. mTLS, TLS, and Application Authorization
 
-### 12.1. Ba câu hỏi khác nhau
+### 12.1. Three Distinct Questions
 
-| Lớp | Câu hỏi | Công cụ |
+| Layer | Question | Tools |
 | --- | --- | --- |
-| **Network access** | Có đường kết nối từ source đến destination không? | Firewall, SG/NSG, NetworkPolicy, PEP |
-| **Transport identity** | Có đúng service/peer và kênh an toàn không? | TLS/mTLS, CA/SAN, trust domain |
-| **Resource authorization** | Caller có được làm hành động này với dữ liệu này không? | RBAC/ABAC/ReBAC, OAuth scopes, app rules |
+| **Network access** | Is there a connectivity path from source to destination? | Firewall, SG/NSG, NetworkPolicy, PEP |
+| **Transport identity** | Is this the right peer service over a secure channel? | TLS/mTLS, CA/SAN, trust domain |
+| **Resource authorization** | Is the caller allowed to perform this action on this data? | RBAC/ABAC/ReBAC, OAuth scopes, app rules |
 
-**Có TCP connection và TLS handshake thành công chưa chứng minh API request được phép**. Một ứng dụng có thể trả HTTP **403** sau khi transport thành công; việc mở thêm firewall không sửa điều đó.
+**A successful TCP connection and TLS handshake do not prove the API request is authorized.** An application can return HTTP **403** after transport succeeds; opening more firewall ports will not fix that.
 
-### 12.2. mTLS ở mỗi hop
+### 12.2. mTLS at Every Hop
 
-Khi service mesh hoặc gateway chấm dứt TLS, backend có thể nhận traffic trên chặng khác. Phải xác định:
+When a service mesh or gateway terminates TLS, the backend may receive traffic over another hop. Verify:
 
-- TLS kết thúc ở đâu?
-- Đoạn **gateway → app** có mã hóa/xác thực không?
-- Origin/backend có cho phép đường bypass?
-- Identity end-user truyền đến backend bằng cơ chế có thể xác minh?
-- Certificate rotation có ảnh hưởng kết nối lâu dài và sidecars không?
+- Where does TLS terminate?
+- Is the **gateway → app** hop encrypted and authenticated?
+- Does the origin/backend allow any bypass paths?
+- Is end-user identity propagated to the backend via a verifiable mechanism?
+- Does certificate rotation disrupt long-lived connections or sidecars?
 
-Không coi **TLS tại public ingress** là bằng chứng mọi east–west hop đã có mTLS.
+Do not treat **TLS at the public ingress** as proof that all east–west hops enforce mTLS.
 
-## 13. Dependency graph: từ nhu cầu nghiệp vụ tới quyền mạng
+## 13. Dependency Graph: Translating Business Needs into Network Permissions
 
-Một policy least privilege tốt phải bắt đầu từ **application dependency graph**, thay vì viết allow rules theo sơ đồ mạng tĩnh.
+A sound least-privilege policy must start from an **application dependency graph**, rather than writing allow rules based on static network diagrams.
 
-### 13.1. Luồng mẫu
+### 13.1. Sample Flow
 
 ```mermaid
 flowchart LR
@@ -378,7 +378,7 @@ flowchart LR
     Orders -. "No business dependency" .- Payroll
 ```
 
-### 13.2. Ma trận quyền kết nối
+### 13.2. Connection Permission Matrix
 
 | Caller | Destination | Port/protocol | Operation | Required controls |
 | --- | --- | --- | --- | --- |
@@ -393,45 +393,45 @@ flowchart LR
 | contractor device | production database | Any | None | **Deny** |
 | SRE on-call | target admin API | HTTPS/443 | Time-bounded diagnostics | JIT + PAM + audit |
 
-### 13.3. Một luồng cần owner và lý do
+### 13.3. Every Flow Needs an Owner and Justification
 
-Mỗi rule nên có **source principal**, **destination resource ID**, **operations/ports**, **business owner**, **ticket/approval**, **expiry/review date**, **enforcement point** và **evidence test**. Nếu không thể giải thích tại sao một allow rule tồn tại, đó là tín hiệu cần review.
+Each rule should record **source principal**, **destination resource ID**, **operations/ports**, **business owner**, **ticket/approval**, **expiry/review date**, **enforcement point**, and **evidence test**. If you cannot explain why an allow rule exists, it is a signal for review.
 
-## 14. Default deny và microsegmentation
+## 14. Default Deny and Microsegmentation
 
-**Default deny** nghĩa kết nối không được phê duyệt rõ ràng thì không được phép, theo phạm vi enforcement. **Microsegmentation** chia quyền mạng thành các nhóm nhỏ quanh workload/service thay vì cho mọi máy trong subnet giao tiếp tùy ý.
+**Default deny** means connections not explicitly approved are denied within the enforcement scope. **Microsegmentation** divides network access into granular groups around workloads/services rather than allowing arbitrary host communication across an entire subnet.
 
-### 14.1. Ba loại phân đoạn
+### 14.1. Three Types of Segmentation
 
 1. **Macrosegmentation:** dev vs prod, partner vs internal, office vs data center, VPC/VNet.
-2. **Microsegmentation L3/L4:** specific workload → specific service, port/protocol.
+2. **L3/L4 Microsegmentation:** specific workload → specific service, port/protocol.
 3. **Identity-/application-aware segmentation:** authenticated principal → API/resource/action.
 
-Một kiến trúc tốt thường dùng **cả ba**, không cố biến một SG CIDR thành hệ thống phân quyền data-level.
+Good architectures typically combine **all three**, rather than trying to turn a security-group CIDR into a data-level authorization system.
 
-### 14.2. Stateful và stateless policy
+### 14.2. Stateful vs. Stateless Policies
 
-Một firewall **stateful** có thể cho phép response thuộc kết nối đã được cho phép. Một network ACL **stateless** phải có rule cho cả chiều phản hồi và ephemeral ports theo topology. Đừng mở toàn bộ inbound/outbound chỉ vì request timeout; hãy phân biệt **flow direction, conntrack, NAT, return path**.
+A **stateful** firewall allows return traffic belonging to an already-permitted connection. A **stateless** network ACL requires explicit rules for both return traffic and ephemeral ports according to topology. Do not open all inbound/outbound traffic simply because requests time out; analyze **flow direction, conntrack, NAT, and return paths**.
 
-### 14.3. Default deny không có nghĩa chặn dependency thiết yếu
+### 14.3. Default Deny Must Not Break Essential Dependencies
 
-Một policy quá hẹp có thể làm hỏng DNS, certificate issuance/rotation, identity provider, logging, time sync, health checks hoặc backup. Phải có **inventory dependency riêng cho control plane** và kiểm thử trước khi áp production.
+An overly restrictive policy can break DNS, certificate issuance/rotation, identity providers, logging, time synchronization, health checks, or backups. Maintain a **dedicated control-plane dependency inventory** and test before deploying to production.
 
-## 15. ZTNA theo ứng dụng khác VPN cấp mạng
+## 15. Application-Specific ZTNA vs. Network-Level VPN
 
-### 15.1. VPN truyền thống
+### 15.1. Traditional VPN
 
-VPN tạo đường mạng riêng có mã hóa hoặc kết nối tin cậy theo cấu hình. Sau khi xác thực, client có thể có route đến một hoặc nhiều subnet, tùy split-tunnel/full-tunnel và firewall rules.
+A VPN establishes a private encrypted tunnel or trusted connection per configuration. After authentication, clients may receive routes to one or more subnets depending on split-tunnel/full-tunnel settings and firewall rules.
 
-### 15.2. ZTNA theo ứng dụng
+### 15.2. Application-Specific ZTNA
 
-ZTNA hướng tới **tài nguyên cụ thể**: finance-portal, wiki hoặc admin endpoint. PEP chỉ cho phép connection/application session khi danh tính, điều kiện và entitlement phù hợp, thay vì tự route đến toàn CIDR.
+ZTNA targets **specific resources**: finance-portal, wiki, or admin endpoints. The PEP allows the connection/application session only when identity, posture, and entitlement align, rather than routing to an entire CIDR.
 
-### 15.3. Không phủ nhận vai trò VPN
+### 15.3. Do Not Dismiss the Role of VPNs
 
-VPN có thể vẫn phù hợp cho **routing private, site-to-site, legacy protocol hoặc backend connectivity**, và hoàn toàn có thể kết hợp MFA, segmentation và per-resource controls. Zero Trust không bắt buộc mọi tổ chức bỏ VPN; điều cần tránh là **VPN session được coi như quyền mặc định để truy cập mọi host**.
+VPNs can remain appropriate for **private routing, site-to-site links, legacy protocols, or backend connectivity**, and can be paired with MFA, segmentation, and per-resource controls. Zero Trust does not mandate eliminating every VPN; what must be avoided is treating a **VPN session as default permission to reach every host**.
 
-### 15.4. Tình huống khác biệt
+### 15.4. Contrasting Scenarios
 
 ```text
 Legacy broad network access:
@@ -444,31 +444,31 @@ Least-privilege application access:
   Other internal hosts: not reachable through that access path
 ```
 
-Trong triển khai thực tế, một thiết bị có thể vẫn có mạng văn phòng hoặc route khác tới tài nguyên; phải **kiểm tra đường bypass** thay vì chỉ nhìn ZTNA console.
+In practice, a device might still sit on an office LAN or have alternate routes to resources; always **verify bypass paths** rather than looking only at the ZTNA console.
 
-## 16. Policy-based access: RBAC, ABAC và ReBAC
+## 16. Policy-Based Access: RBAC, ABAC, and ReBAC
 
-**RBAC** dùng role/group, **ABAC** dùng thuộc tính chủ thể/tài nguyên/bối cảnh, **ReBAC** dùng mối quan hệ (ví dụ owner/member) để quyết định quyền.
+**RBAC** evaluates roles/groups, **ABAC** evaluates subject/resource/context attributes, and **ReBAC** evaluates relationships (such as owner/member) to reach access decisions.
 
-### 16.1. Khi nào dùng cái gì?
+### 16.1. When to Use Which Model?
 
-| Mô hình | Hợp với | Giới hạn |
+| Model | Best Suited For | Limitations |
 | --- | --- | --- |
-| **RBAC** | Quyền ổn định theo job role/team | Role explosion, group quá rộng |
-| **ABAC** | Context như department, environment, risk, device | Attribute freshness, policy khó debug |
-| **ReBAC** | Người dùng thuộc team/project/tenant và quan hệ sở hữu | Graph quan hệ có thể phức tạp; cần consistency |
-| **JIT/PAM** | Quyền cao, ngắn hạn, có approval | Phải có quy trình khẩn cấp và thu hồi |
-| **Network ACL** | IP/subnet/port boundary | Không biết user/tenant/resource action |
+| **RBAC** | Stable permissions tied to job roles/teams | Role explosion, overly broad groups |
+| **ABAC** | Contextual attributes like department, environment, risk, device | Attribute freshness, harder policy debugging |
+| **ReBAC** | Users belonging to teams/projects/tenants and ownership links | Relationship graphs can get complex; consistency needs |
+| **JIT/PAM** | High-privilege, short-lived, approval-gated access | Requires emergency procedures and revocation handling |
+| **Network ACL** | IP/subnet/port boundaries | Unaware of user/tenant/resource actions |
 
-Nên tách **entitlement decision** khỏi cơ chế truyền kết nối: ZTNA cho Alice mở finance-portal, nhưng ứng dụng vẫn phải kiểm tra **báo cáo số X thuộc bộ phận được phép**.
+Decouple **entitlement decisions** from transport connectivity: ZTNA lets Alice open finance-portal, while the application still checks **whether report X belongs to an authorized department**.
 
-### 16.2. Không cấp quyền theo group “all employees” để cho nhanh
+### 16.2. Avoid Granting Access via an “All Employees” Group for Convenience
 
-Nếu mọi nhân viên đều truy cập được dashboard quản trị vì cùng nằm trong nhóm employee, đó là trust perimeter được tái tạo ở tầng identity. Cần nhóm/claim theo **nhiệm vụ và tài nguyên**.
+If every employee can access an administrative dashboard because everyone belongs to the employee group, the trust perimeter has simply been recreated at the identity layer. Scope groups/claims by **role and resource**.
 
-## 17. Mẫu chính sách độc lập nhà cung cấp
+## 17. Vendor-Neutral Policy Template
 
-Đây là **pseudo-policy mô tả ý định**, không phải cấu hình thực thi trực tiếp:
+This is an **intent-describing pseudo-policy**, not a directly executable configuration:
 
 ```yaml
 policy_id: ZTNA-FINANCE-REPORT-READ
@@ -514,18 +514,18 @@ exceptions:
   require_expiry: true
 ```
 
-### 17.1. Những điều không thể suy từ pseudo-policy
+### 17.1. What Cannot Be Inferred from a Pseudo-Policy
 
-- PEP có thực thi **max_posture_age_minutes** chính xác hay không phụ thuộc nhà cung cấp.
-- **Application-level reports:read** phải có enforcement tương ứng; một network proxy TCP thuần không thể tự kiểm tra nội dung báo cáo.
-- **Terminate-on-revocation** phải kiểm chứng theo session/protocol và đường truyền thực.
-- Data scope department cần được app/database kiểm tra, không dựa vào một header tự khai từ client.
+- Whether the PEP enforces **max_posture_age_minutes** accurately depends on the vendor.
+- **Application-level reports:read** requires corresponding enforcement; a pure TCP network proxy cannot inspect report semantics.
+- **Terminate-on-revocation** must be verified against actual session/protocol behavior and transport paths.
+- Department data scope must be enforced by the app/database, never trusted from client-asserted headers.
 
-## 18. Kubernetes NetworkPolicy: L3/L4 least privilege
+## 18. Kubernetes NetworkPolicy: L3/L4 Least Privilege
 
-Kubernetes NetworkPolicy chuẩn cho phép khai báo **ingress/egress** theo Pod/Namespace selectors, ports và IP blocks theo khả năng CNI. Đây là lớp hữu ích để giới hạn **east–west network reachability**, nhưng **không xác thực user hay phân quyền API**.
+Standard Kubernetes NetworkPolicy allows declaring **ingress/egress** rules by Pod/Namespace selectors, ports, and IP blocks according to CNI capabilities. It is useful for limiting **east–west network reachability**, though it **does not authenticate users or authorize API calls**.
 
-### 18.1. Default deny toàn bộ namespace orders
+### 18.1. Default Deny for the Entire orders Namespace
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -540,9 +540,9 @@ spec:
     - Egress
 ```
 
-Policy trên chọn tất cả Pods ở namespace orders và cô lập cả hai chiều **nếu CNI thực thi NetworkPolicy**. Nó có thể làm DNS và các dependencies không hoạt động cho đến khi thêm allow rules.
+This policy selects all Pods in the `orders` namespace and isolates both directions **if the CNI enforces NetworkPolicy**. It will break DNS and dependencies until allow rules are added.
 
-### 18.2. Chỉ cho inventory-api nhận request từ orders-api
+### 18.2. Allow inventory-api to Receive Requests Only from orders-api
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -569,9 +569,9 @@ spec:
           port: 8080
 ```
 
-**Cùng một peer item** chứa namespaceSelector **và** podSelector tạo điều kiện **AND**. Viết chúng ở **hai peer items** khác nhau tạo logic **OR**, có thể mở quyền rộng hơn dự kiến.
+**A single peer item** containing both `namespaceSelector` **and** `podSelector` forms an **AND** condition. Putting them in **two separate peer items** creates **OR** logic, which can open access wider than intended.
 
-### 18.3. Chỉ orders-api được phát request đến inventory-api
+### 18.3. Allow Only orders-api to Send Requests to inventory-api
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -598,23 +598,23 @@ spec:
           port: 8080
 ```
 
-Một flow được phép khi **egress nguồn và ingress đích** cùng cho phép theo isolation trạng thái hiện tại. **NetworkPolicy rules cộng gộp**, không có priority/explicit deny ở chuẩn core policy; một policy khác allow-all có thể làm kế hoạch hẹp trở nên vô hiệu.
+A flow is permitted when **source egress and destination ingress** both allow it under current isolation states. **NetworkPolicy rules are additive**, with no priority or explicit deny in core policy; another allow-all policy can negate a narrow policy.
 
-### 18.4. Giới hạn không được bỏ qua
+### 18.4. Limitations That Must Not Be Overlooked
 
-- Namespace riêng **không tự** là network isolation.
-- CNI không hỗ trợ NetworkPolicy → YAML tồn tại nhưng traffic có thể vẫn đi.
-- Policy chuẩn **không có FQDN/HTTP route selector**; tính năng mở rộng là vendor-specific.
-- **hostNetwork, NodePort, cloud LB, secondary interfaces và node-originated traffic** có đường thực thi khác.
-- **DNS/CoreDNS/NodeLocal** và control-plane dependencies cần allow đúng.
-- Labels phải được bảo vệ bằng RBAC/admission; một label **không là cryptographic identity**.
-- Kiểm thử **IPv4 và IPv6**, Service IP/Pod IP, NAT và các đường ngoài mesh.
+- Separate namespaces **do not automatically** create network isolation.
+- A CNI without NetworkPolicy support → the YAML exists, yet traffic still passes.
+- Core policy **lacks FQDN/HTTP route selectors**; extended capabilities are vendor-specific.
+- **hostNetwork, NodePort, cloud LBs, secondary interfaces, and node-originated traffic** follow different enforcement paths.
+- **DNS/CoreDNS/NodeLocal** and control-plane dependencies need accurate allow rules.
+- Labels must be protected with RBAC/admission control; a label **is not a cryptographic identity**.
+- Test **both IPv4 and IPv6**, Service IPs/Pod IPs, NAT, and out-of-mesh paths.
 
-## 19. Service mesh mTLS và authorization theo identity
+## 19. Service Mesh mTLS and Identity-Based Authorization
 
-NetworkPolicy L3/L4 có thể cho phép Pod orders gọi Pod inventory. **mTLS** bổ sung xác thực peer, còn **service mesh AuthorizationPolicy** (khi được hỗ trợ) có thể giới hạn method/path.
+L3/L4 NetworkPolicy can permit orders Pods to reach inventory Pods. **mTLS** adds peer authentication, while a **service mesh AuthorizationPolicy** (where supported) can restrict methods/paths.
 
-### 19.1. Ví dụ Istio PeerAuthentication STRICT
+### 19.1. Istio PeerAuthentication STRICT Example
 
 ```yaml
 apiVersion: security.istio.io/v1
@@ -627,9 +627,9 @@ spec:
     mode: STRICT
 ```
 
-Ví dụ có hình thức theo Istio CRD; cần kiểm tra **API version, data plane mode (sidecar/ambient), selectors và điểm thực thi**. Strict mTLS không thay backend resource authorization.
+This example follows Istio CRD syntax; verify **API version, data plane mode (sidecar/ambient), selectors, and enforcement points**. Strict mTLS does not replace backend resource authorization.
 
-### 19.2. Ví dụ cho đúng workload identity gọi đúng route
+### 19.2. Example Restricting the Exact Workload Identity to Specific Routes
 
 ```yaml
 apiVersion: security.istio.io/v1
@@ -654,20 +654,20 @@ spec:
             ports: ["8080"]
 ```
 
-**Chú ý kỹ khi triển khai:**
+**Important deployment considerations:**
 
-1. **cluster.local** chỉ là trust domain mẫu, không phải mọi mesh cùng dùng.
-2. L7 method/path cần **proxy/waypoint có khả năng HTTP authorization**, không mặc định áp trên mọi L4-only mode.
-3. Các policy khác có thể tác động tập allow/deny; cần xem **thứ tự và semantics của sản phẩm thực tế**.
-4. Nếu request đi thẳng backend không qua mesh hoặc Pod có alternate path, policy có thể bị bypass.
-5. App vẫn kiểm tra **tenant/SKU/resource-level authorization**.
-6. Identity phải được cấp phát/luân chuyển qua issuer tin cậy; không dùng label làm proof độc lập.
+1. **cluster.local** is only a sample trust domain and not universal across meshes.
+2. L7 method/path matching requires **proxies/waypoints capable of HTTP authorization**, not available by default in L4-only modes.
+3. Other policies may alter the resulting allow/deny set; verify **evaluation order and exact product semantics**.
+4. If requests reach the backend directly outside the mesh or via alternate Pod paths, policy can be bypassed.
+5. The app must still verify **tenant/SKU/resource-level authorization**.
+6. Identities must be issued/rotated via a trusted authority; never treat labels alone as proof.
 
-## 20. Cloud VPC/VNet: Security Groups, NSG và private endpoints
+## 20. Cloud VPC/VNet: Security Groups, NSGs, and Private Endpoints
 
-Trong cloud, internal application có thể nằm trong subnet/VPC/VNet riêng nhưng liên thông qua peering, transit hub hoặc private interconnect. Phải xét cả đường **trong cùng VPC** và **giữa các mạng**.
+In cloud environments, internal apps may reside in dedicated subnets/VPCs/VNets yet remain interconnected through peering, transit hubs, or private interconnects. Evaluate both **intra-VPC** and **cross-network** paths.
 
-### 20.1. Ma trận firewall theo ý định
+### 20.1. Intent-Based Firewall Matrix
 
 ```text
 SOURCE                       DESTINATION               ALLOW
@@ -680,281 +680,281 @@ internet-any                 internal-db:any           NO
 approved-admin-session       bastion-admin:443         JIT ONLY
 ```
 
-**Phải chuyển ma trận sang chính sách đúng nhà cung cấp**:
+**Translate the matrix into provider-specific policies**:
 
-- AWS: security groups, VPC routing, NACL, VPC endpoints, IAM, network firewall tùy use case.
-- Azure: NSG, Azure Firewall, VNet routes/peering, private endpoints, identity access.
-- Google Cloud: VPC firewall policies, routes, Cloud NAT/Private Service Connect và IAM theo triển khai.
+- AWS: security groups, VPC routing, NACLs, VPC endpoints, IAM, network firewall depending on use case.
+- Azure: NSGs, Azure Firewall, VNet routes/peering, private endpoints, identity access.
+- Google Cloud: VPC firewall policies, routes, Cloud NAT/Private Service Connect, and IAM per deployment.
 
-Các tính năng source identity/SG reference, stateful behavior, rule priority, private endpoint permissions và FQDN filtering **khác nhau theo provider**. Không áp nguyên rule syntax của cloud này vào cloud khác.
+Source identity/SG references, statefulness, rule priority, private endpoint permissions, and FQDN filtering **vary across providers**. Never copy one cloud's rule semantics blindly onto another.
 
-### 20.2. Private IP không là data authorization
+### 20.2. Private IP Is Not Data Authorization
 
-Một private endpoint tới object storage hoặc database chỉ tạo **đường truy cập private**. Dịch vụ vẫn cần **IAM/resource policies, TLS/hostname validation và least-privilege application role**.
+A private endpoint to object storage or a database only creates a **private network path**. The service still requires **IAM/resource policies, TLS/hostname validation, and least-privilege application roles**.
 
-## 21. On-premises, hybrid và đối tác
+## 21. On-Premises, Hybrid, and Partners
 
-ZTNA không chỉ dành cho cloud. Hệ thống on-prem có thể có VLAN/VRF, campus NAC, firewall giữa các zones, remote desktop gateways và Active Directory hoặc IdP liên kết.
+ZTNA is not limited to cloud environments. On-prem environments may include VLANs/VRFs, campus NAC, inter-zone firewalls, remote desktop gateways, and Active Directory or federated IdPs.
 
-### 21.1. Vấn đề mạng nội bộ phẳng
+### 21.1. The Flat Internal Network Problem
 
-Một laptop được kết nối vào VLAN employee rồi có đường TCP tới các server tài chính, domain controllers, backup hoặc hypervisor management có thể là cơ hội **lateral movement** sau khi bị chiếm.
+A laptop connected to an employee VLAN with TCP reachability to finance servers, domain controllers, backups, or hypervisor management creates an easy path for **lateral movement** once compromised.
 
-### 21.2. Kiến trúc hybrid phù hợp
+### 21.2. Appropriate Hybrid Architecture
 
-- Tách **employee, admin, app, database, domain services và backup management** zones.
-- ZTNA/PAM cho các quyền quản trị/ứng dụng cụ thể.
-- VPN/private interconnect chỉ là **transport path**, không tự được trusted.
-- Firewall/default deny giữa zones, policy có owner và logs.
-- Xác thực machine/service identity qua PKI/mTLS khi khả thi.
-- Giới hạn quyền domain/service accounts, không reuse credentials rộng.
-- Đối tác chỉ được vào **dịch vụ đã phê duyệt**, không entire internal address space.
+- Separate **employee, admin, app, database, domain services, and backup management** zones.
+- Apply ZTNA/PAM for specific administrative and application access.
+- Treat VPN/private interconnects purely as a **transport path**, not as inherently trusted.
+- Enforce default-deny firewalls between zones with documented policy owners and logs.
+- Authenticate machine/service identities via PKI/mTLS where feasible.
+- Restrict domain/service account privileges and avoid broad credential reuse.
+- Restrict partners to **approved services only**, never the entire internal address space.
 
-### 21.3. DNS và domain controllers là dependency nhạy cảm
+### 21.3. DNS and Domain Controllers Are Sensitive Dependencies
 
-Nếu policy chặn DNS/Kerberos/LDAP hoặc giao thức identity cần thiết, authentication có thể hỏng. Nhưng mở **mọi domain controller ports từ mọi host** lại tạo attack surface rộng. Cần **dependency matrix và nguồn/đích/port cụ thể theo hệ thống đang dùng**, không xem đây là lý do bỏ segmentation.
+Blocking required DNS/Kerberos/LDAP or identity protocols can break authentication. Conversely, opening **all domain controller ports from every host** creates a wide attack surface. Build a **dependency matrix specifying exact sources/destinations/ports per active system**, rather than using this as an excuse to abandon segmentation.
 
-## 22. DNS, service discovery và FQDN-based access
+## 22. DNS, Service Discovery, and FQDN-Based Access
 
-Một user thường gọi **finance.internal.example** còn service gọi **inventory-api.inventory.svc.cluster.local**. DNS hỗ trợ tìm đích, không tự cung cấp quyết định truy cập theo principal.
+Users commonly call **finance.internal.example** while services call **inventory-api.inventory.svc.cluster.local**. DNS resolves targets; it does not make principal-based access decisions.
 
-### 22.1. Các vấn đề phải kiểm tra
+### 22.1. Issues That Must Be Checked
 
-- **A/AAAA** có thể trả IPv4 hoặc IPv6; một address family có route khác.
-- DNS split-horizon/private zones tạo các kết quả khác theo mạng.
-- Một hostname có thể đổi IP vì load balancing/CDN.
-- **DNS rebinding/redirect** có thể gây vấn đề cho ứng dụng chấp nhận URL do user nhập.
-- Proxy có thể **tự resolve DNS**, không phải workload nguồn.
-- TLS hostname verification phải khớp danh tính service, không chỉ IP allowlist.
+- **A/AAAA** records may return IPv4 or IPv6 addresses, each potentially following different routes.
+- Split-horizon DNS/private zones return different results depending on the network.
+- A hostname may change IPs due to load balancing/CDN behavior.
+- **DNS rebinding/redirects** can pose risks to apps accepting user-supplied URLs.
+- A proxy may **perform DNS resolution itself**, separate from the source workload.
+- TLS hostname verification must match service identity, not merely an IP allowlist.
 
-### 22.2. IP allowlist khác FQDN policy
+### 22.2. IP Allowlists Differ from FQDN Policies
 
-Một firewall rule chỉ cho **10.20.0.0/16** không biết request thực sự hướng đến finance-portal hay bất kỳ host nào trong subnet. Một FQDN-based rule nếu được sản phẩm hỗ trợ có thể hữu ích, nhưng cần kiểm tra **DNS cache, IP reuse, direct-IP bypass, IPv6 và TLS identity**.
+A firewall rule allowing **10.20.0.0/16** cannot distinguish finance-portal from any other host in that subnet. An FQDN-based rule, when supported by the product, can help, provided you verify **DNS caching, IP reuse, direct-IP bypasses, IPv6, and TLS identity**.
 
-### 22.3. DNS egress vẫn phải tối thiểu
+### 22.3. DNS Egress Must Still Be Minimized
 
-Workload cần được phép dùng **resolver đúng** qua UDP/TCP 53 hoặc phương thức DNS do tổ chức phê duyệt, không mở bất kỳ DNS server Internet để tránh policy. Nếu dùng DoH/DoT hoặc node-local cache, các endpoint/port và telemetry phải được kiểm kê riêng.
+Workloads should only reach **approved resolvers** over UDP/TCP 53 or organizationally sanctioned DNS mechanisms, rather than arbitrary Internet DNS servers that bypass policy. If using DoH/DoT or node-local caches, inventory their endpoints, ports, and telemetry separately.
 
-## 23. Privileged management: SSH, RDP, Kubelet, database và control plane
+## 23. Privileged Management: SSH, RDP, Kubelet, Databases, and Control Plane
 
-Các cổng quản trị thường mang quyền cao hơn business API.
+Administrative ports typically carry higher privileges than business APIs.
 
-| Tài nguyên | Sai lầm phổ biến | Thiết kế least privilege |
+| Resource | Common Mistake | Least-Privilege Design |
 | --- | --- | --- |
-| **SSH/RDP** | VPN vào là SSH/RDP tất cả servers | Managed session/Bastion, JIT source, MFA, per-user credentials |
-| **Kubernetes API** | Shared cluster-admin kubeconfig | OIDC/RBAC namespace/verbs, audit, session expiry |
-| **Kubelet/etcd** | Mở 10250/2379 từ mọi worker/internal CIDR | Chỉ control-plane/collector đúng vai trò, mTLS, host firewall |
-| **Cloud IAM control plane** | Developer được sửa SG, route, public IP toàn account | IAM least privilege, review, policy-as-code |
-| **Database** | Shared superuser password | DB identity, read/write roles, connection policy, audit |
-| **Backup/hypervisor** | Trusted vì trong management VLAN | Dedicated admin identity, segmentation, access workflow |
-| **CI runners** | Permanent SSH private key vào tất cả nodes | Workload identity/JIT credential/namespace scope |
+| **SSH/RDP** | VPN grants SSH/RDP to all servers | Managed session/Bastion, JIT source, MFA, per-user credentials |
+| **Kubernetes API** | Shared cluster-admin kubeconfig | OIDC/RBAC scoped to namespace/verbs, audit, session expiry |
+| **Kubelet/etcd** | Opening 10250/2379 from all worker/internal CIDRs | Only designated control-plane/collectors, mTLS, host firewall |
+| **Cloud IAM control plane** | Developers can modify SGs, routes, public IPs account-wide | Least-privilege IAM, review, policy-as-code |
+| **Database** | Shared superuser password | Individual DB identities, read/write roles, connection policy, audit |
+| **Backup/hypervisor** | Trusted because it sits in the management VLAN | Dedicated admin identity, segmentation, access workflow |
+| **CI runners** | Permanent SSH private key to all nodes | Workload identity/JIT credential/namespace scope |
 
-**Quyền network và quyền thực hiện lệnh là hai lớp riêng.** Giới hạn TCP/22 là cần thiết nhưng không thay **OS sudo policy**, session recording hay approval.
+**Network permission and command execution permission are separate layers.** Restricting TCP/22 is necessary, yet it does not replace **OS sudo policies**, session recording, or approval workflows.
 
-## 24. Quản lý đặc quyền cho CI/CD và machine identities
+## 24. Privilege Management for CI/CD and Machine Identities
 
-Automation thường chạy cả ngày, không có người tương tác từng request. Nếu dùng token/khoá lâu hạn, service account có quyền rộng, đây là mục tiêu hấp dẫn cho attacker.
+Automation runs continuously without human interaction per request. Long-lived tokens/keys or over-privileged service accounts make prime targets for attackers.
 
-### 24.1. Quyền theo workflow
+### 24.1. Workflow-Scoped Permissions
 
-- Pipeline A chỉ có thể deploy **orders** ở staging.
-- Pipeline B được deploy **payments production** sau approval cụ thể.
-- Build job được đọc artifact registry, không được sửa firewall route.
-- Scheduler chỉ có quyền truy cập database/API phục vụ job của nó.
-- Monitoring agent chỉ được đọc metrics, không được exec containers.
+- Pipeline A can only deploy **orders** to staging.
+- Pipeline B can deploy **payments production** only after explicit approval.
+- Build jobs can read the artifact registry but cannot modify firewall routes.
+- Schedulers can access only the databases/APIs needed for their specific job.
+- Monitoring agents can only read metrics and cannot exec into containers.
 
-### 24.2. Credential lifecycle
+### 24.2. Credential Lifecycle
 
-- Ưu tiên **federated workload identity / short-lived credentials** thay static secrets khi có hỗ trợ.
-- Giới hạn audience/issuer, role, namespace, repository/ref và thời hạn token theo thiết kế.
-- Rotate keys/certificates, revoke khi pipeline bị xóa hoặc service retired.
-- Phân tách build-time và runtime privileges.
-- Không đặt secrets trong image, Git logs hoặc env dump công khai.
+- Prefer **federated workload identities / short-lived credentials** over static secrets where supported.
+- Restrict audience/issuer, role, namespace, repository/ref, and token lifetime by design.
+- Rotate keys/certificates and revoke them when pipelines are deleted or services retired.
+- Separate build-time and runtime privileges.
+- Never store secrets in container images, Git logs, or public environment dumps.
 
-### 24.3. Thiết bị người dùng và runner không có cùng policy
+### 24.3. User Devices and Runners Do Not Share the Same Policy
 
-Một CI runner được xác thực bằng workload identity **không cần MFA như user**; nó cần provenance/attestation và scope máy-máy. Ngược lại, admin người thật không nên đăng nhập bằng service account của pipeline.
+A CI runner authenticated via workload identity **does not use human MFA**; it needs provenance/attestation and machine-to-machine scoping. Conversely, human admins must not log in using pipeline service accounts.
 
-## 25. Thu hồi quyền và giới hạn phiên
+## 25. Permission Revocation and Session Boundaries
 
-Một thiết kế least privilege phải trả lời **khi nào quyền hết hiệu lực** và **phải làm gì với connection đang mở**.
+A least-privilege design must answer **when access expires** and **what happens to open connections**.
 
-### 25.1. Trường hợp thu hồi
+### 25.1. Revocation Triggers
 
-- Người dùng nghỉ việc/đổi nhóm.
-- Device bị mất hoặc EDR báo compromise.
-- Contractor hết hợp đồng.
-- Approval JIT hết hạn.
-- ServiceAccount/Pod/CI job bị xóa hoặc credential bị lộ.
-- Một resource chuyển owner/data classification.
-- Threat intelligence phát hiện session rủi ro cao.
+- An employee leaves or changes teams.
+- A device is lost or EDR alerts on compromise.
+- A contractor reaches contract end.
+- A JIT approval expires.
+- A ServiceAccount/Pod/CI job is deleted or a credential leaks.
+- A resource changes owner or data classification.
+- Threat intelligence flags a high-risk session.
 
-### 25.2. Các lớp thời gian khác nhau
+### 25.2. Different Time Layers
 
-| Lớp | Điều cần kiểm soát |
+| Layer | What Must Be Controlled |
 | --- | --- |
 | **IdP token/session** | Expiry, refresh, revocation, logout |
 | **PEP authorization cache** | TTL, invalidation, policy version |
-| **Transport session** | Re-auth/connection termination khả dụng? |
-| **mTLS certificate** | Validity, trust bundle, rotation và revocation model |
+| **Transport session** | Is re-auth/connection termination supported? |
+| **mTLS certificate** | Validity, trust bundle, rotation, and revocation model |
 | **Application session** | Cookie/session lifetime, AuthZ recheck |
-| **Database connection pool** | User/service role có thay khi connection còn mở? |
-| **JIT entitlement** | Approval window, automatic expiry và cleanup |
+| **Database connection pool** | Do user/service roles update while connections remain open? |
+| **JIT entitlement** | Approval window, automatic expiry, and cleanup |
 
-**Không giả định xóa RoleBinding hoặc gỡ group sẽ cắt ngay mọi TCP session hiện có.** Phải biết proxy/PEP kiểm tra policy khi mở session, theo mỗi request, theo chu kỳ hay theo event.
+**Do not assume deleting a RoleBinding or removing a group immediately drops every active TCP session.** Understand whether your proxy/PEP evaluates policy at session open, per request, periodically, or via events.
 
-### 25.3. Thiết kế kiểm chứng thu hồi
+### 25.3. Designing Revocation Verification
 
-1. Cho phép user hợp lệ vào tài nguyên.
-2. Thu hồi entitlement trong môi trường lab.
-3. Quan sát **new session** bị từ chối.
-4. Quan sát **existing session** xử lý thế nào.
-5. Đo thời gian propagation thực và so với SLO bảo mật.
-6. Kiểm tra logs nêu đúng policy version/decision.
-7. Xác minh không còn đường thay thế qua VPN/direct IP hoặc token còn hiệu lực ngoài ý định.
+1. Allow a valid user into the resource.
+2. Revoke the entitlement in a lab environment.
+3. Observe that **new sessions** are denied.
+4. Observe how **existing sessions** behave.
+5. Measure actual propagation latency against security SLOs.
+6. Verify logs accurately state the policy version/decision.
+7. Confirm no alternate paths remain via VPN/direct IP or unintentionally valid tokens.
 
-## 26. Access review, stale permissions và exceptions
+## 26. Access Reviews, Stale Permissions, and Exceptions
 
-Least privilege không thể là bài tập “cấu hình một lần”.
+Least privilege cannot be a “configure once” exercise.
 
-### 26.1. Quy trình review định kỳ
+### 26.1. Periodic Review Process
 
-- Tổng hợp **principal → resources → actions → last used → owner → reason**.
-- Phát hiện role/group không còn người sử dụng.
-- Kiểm tra quyền lâu hạn của admin, break-glass, service accounts.
-- Đối chiếu những kết nối allow nhưng không xuất hiện trong traffic đã đủ thời gian quan sát.
-- Đánh giá **owner và compliance** trước khi xóa dependency hiếm dùng.
-- Thu hồi ngoại lệ hết hạn hoặc không còn lý do.
-- Kiểm tra route/SG/API endpoint drift sau deployment.
+- Aggregate **principal → resources → actions → last used → owner → reason**.
+- Identify unused roles/groups.
+- Review long-standing permissions on admins, break-glass accounts, and service accounts.
+- Reconcile permitted connections against observed traffic over an adequate observation window.
+- Consult **owners and compliance** before removing rarely used dependencies.
+- Revoke expired or unjustified exceptions.
+- Check for route/SG/API endpoint drift after deployments.
 
-### 26.2. Không xóa rule chỉ vì không thấy traffic một ngày
+### 26.2. Do Not Delete a Rule Just Because No Traffic Appeared for One Day
 
-Một đường backup/DR hoặc tác vụ cuối tháng có thể chỉ hoạt động hiếm. Việc xóa không kiểm tra có thể gây outage vào lúc quan trọng. Cần xác định **business owner, dependency SLO và thử nghiệm diễn tập** trước khi thu hồi.
+Backup/DR paths or month-end jobs may run infrequently. Removing rules without checking can cause outages at critical moments. Identify **business owners, dependency SLOs, and drill schedules** before revoking.
 
-### 26.3. Exception có hạn
+### 26.3. Time-Bounded Exceptions
 
-Mọi ngoại lệ như “SRE cần toàn subnet để debug” phải có:
+Any exception such as “SRE needs full-subnet access to debug” must have:
 
-- Ticket/approval và chủ thể cụ thể.
-- Tài nguyên/cổng/hành động rõ.
-- Thời điểm bắt đầu và **expiry**.
+- Ticket/approval and specific principal.
+- Explicit resource/port/actions.
+- Start time and **expiry**.
 - Risk acceptance, compensating controls, session recording.
-- Kế hoạch thay bằng rule hẹp và tự thu hồi.
-- Audit xác nhận đã dọn ngoại lệ.
+- A plan to replace it with narrow rules and auto-revoke.
+- Audit verification that the exception was cleaned up.
 
-## 27. Identity và resource policy không được vượt trust boundary
+## 27. Identity and Resource Policies Must Not Cross Trust Boundaries Unchecked
 
-Một request có thể đi qua nhiều trust domains hoặc tenants. Ví dụ inventory-api được phép gọi storage, nhưng không được truyền **token của end-user** sang một API đối tác chỉ vì nó nằm trên đường mạng.
+A request may traverse multiple trust domains or tenants. For example, inventory-api may call storage, yet it must not forward an **end-user token** to a partner API merely because it sits on the network path.
 
-### 27.1. Audience và delegation
+### 27.1. Audience and Delegation
 
-- Token dành cho **service A** không tự hợp lệ ở **service B**.
-- Quyền của workload (service account) khác quyền do user ủy quyền.
-- Nếu có flow **on-behalf-of/token exchange**, cần issuer/audience/scope đúng và app AuthZ ở đích.
-- Service mesh proxy identity không phải bằng chứng user cuối đã được duyệt.
-- Chứng chỉ mTLS hợp lệ từ cùng trust CA không cấp mọi quyền dữ liệu.
+- A token issued for **service A** must not be accepted by **service B**.
+- Workload (service account) permissions differ from user-delegated permissions.
+- Any **on-behalf-of/token exchange** flow requires proper issuer/audience/scope validation and destination app AuthZ.
+- A service mesh proxy identity does not prove end-user authorization.
+- A valid mTLS certificate from the same trust CA does not grant unrestricted data access.
 
-### 27.2. Cross-tenant protection
+### 27.2. Cross-Tenant Protection
 
-Các dịch vụ đa tenant phải kiểm tra **tenant ID thuộc nguồn tin cậy** và ràng buộc vào resource lookup. Network segmentation theo namespace chỉ là một lớp; cùng một backend có thể phục vụ nhiều tenants, nên cần **row-/object-level authorization**.
+Multi-tenant services must validate **tenant IDs from trusted sources** and bind them to resource lookups. Namespace-level network segmentation is only one layer; the same backend may serve multiple tenants, requiring **row-/object-level authorization**.
 
-### 27.3. Lateral movement qua service đã được allow
+### 27.3. Lateral Movement Through an Allowed Service
 
-Giả sử orders-api chỉ được phép gọi inventory-api. Kẻ tấn công kiểm soát orders-api có thể lạm dụng **một endpoint inventory được phép** để truy vấn dữ liệu quá rộng. Do đó app phải áp **scope, request validation, rate limits và anomaly detection**, không coi traffic mesh allow là an toàn hoàn toàn.
+Suppose orders-api is allowed to call inventory-api. An attacker compromising orders-api may abuse an **allowed inventory endpoint** to query excessive data. Therefore, apps must enforce **scopes, request validation, rate limits, and anomaly detection**, rather than assuming mesh-allowed traffic is completely safe.
 
-## 28. Egress và data exfiltration: phạm vi least privilege không chỉ east–west
+## 28. Egress and Data Exfiltration: Least Privilege Is Not Only East–West
 
-Một internal workload vẫn có thể gửi dữ liệu ra SaaS/Internet qua NAT hoặc proxy. Nếu chỉ chặn lateral movement, attacker vẫn có thể **exfiltrate**.
+An internal workload can still transmit data to SaaS/Internet endpoints via NAT or proxies. Blocking lateral movement alone still leaves **exfiltration** possible.
 
-### 28.1. Kiểm soát cần thiết
+### 28.1. Required Controls
 
-- Chỉ cho workloads truy cập **external destinations** được phê duyệt.
-- Dùng **egress gateway, forward proxy hoặc network firewall** khi yêu cầu domain/URL-aware policy.
-- Bảo vệ **DNS/DoH/DoT**, direct IP, IPv6 và alternate routes theo topology.
-- Dùng **private endpoints** cho cloud services được hỗ trợ.
-- Gắn API credentials với đúng **audience và workload identity**.
-- Quan sát **destination, data volume, process/workload, policy verdict và app trace**.
-- Có cảnh báo outbound bất thường và response runbook.
+- Allow workloads to reach only approved **external destinations**.
+- Use an **egress gateway, forward proxy, or network firewall** when domain/URL-aware policies are needed.
+- Control **DNS/DoH/DoT**, direct IPs, IPv6, and alternate paths according to topology.
+- Use **private endpoints** for supported cloud services.
+- Bind API credentials to specific **audiences and workload identities**.
+- Observe **destinations, data volume, process/workload, policy verdicts, and app traces**.
+- Maintain anomalous outbound alerts and a response runbook.
 
-### 28.2. NAT không phải authorization
+### 28.2. NAT Is Not Authorization
 
-Một NAT gateway cho phép private host ra Internet bằng egress IP. Nó không tự kiểm tra user, data class, URL hay entitlement. **Shared public IP allowlist** ở đối tác cũng không phân biệt được service nào đứng sau NAT.
+A NAT gateway lets private hosts reach the Internet behind an egress IP. It does not check users, data classification, URLs, or entitlements. A **shared public IP allowlist** at a partner also cannot distinguish which internal service sits behind the NAT.
 
-### 28.3. SSRF và metadata
+### 28.3. SSRF and Metadata Services
 
-Một backend có lỗ hổng **Server-Side Request Forgery** có thể bị khiến gọi internal admin APIs, link-local metadata endpoint hoặc external callback. Network restrictions, application URL validation, cloud metadata hardening và IAM least privilege cần phối hợp. Không chắc mọi metadata traffic đều đi qua PEP ZTNA hoặc Internet NAT.
+A backend vulnerable to **Server-Side Request Forgery** can be tricked into calling internal admin APIs, link-local metadata endpoints, or external callbacks. Network restrictions, application URL validation, cloud metadata hardening, and least-privilege IAM must work together. Never assume metadata traffic traverses a ZTNA PEP or Internet NAT.
 
-## 29. Host, privileged workload và đường bypass
+## 29. Hosts, Privileged Workloads, and Bypass Paths
 
-Một thiết kế lý thuyết có thể đúng ở gateway nhưng **không áp được trên đường khác**:
+A design that looks solid at the gateway may **fail to enforce along alternate paths**:
 
-- Máy trong LAN kết nối **direct IP** tới backend bỏ qua ZTNA.
-- Một Pod dùng **hostNetwork: true** hoặc NodePort/LoadBalancer khác.
-- VM có **secondary network interface** hoặc route qua VPC peering.
-- CNI policy chỉ áp một interface, còn SR-IOV/VLAN khác thiếu policy.
-- Backend tin **X-Forwarded-User** từ mọi nguồn.
-- Service mesh ở **PERMISSIVE** hoặc unmanaged workloads còn đường plaintext.
-- IPv4 bị chặn nhưng IPv6 **::/0** còn mở.
-- Partner/VPN tunnel có quyền tới subnet rộng hơn app đang được công bố.
-- Dev/staging cluster có kết nối tới production qua transit hub.
+- LAN hosts connecting via **direct IP** to the backend, bypassing ZTNA.
+- A Pod configured with **hostNetwork: true** or an alternate NodePort/LoadBalancer.
+- A VM with a **secondary network interface** or VPC peering route.
+- CNI policy enforced only on one interface while SR-IOV/another VLAN lacks enforcement.
+- Backend trusting **X-Forwarded-User** from any source.
+- Service mesh running in **PERMISSIVE** mode or unmanaged workloads retaining plaintext paths.
+- IPv4 blocked while IPv6 **::/0** remains open.
+- Partner/VPN tunnels reaching subnets broader than the published application.
+- Dev/staging clusters connected to production through a transit hub.
 
-### 29.1. Kiểm chứng không chỉ bằng UI của sản phẩm
+### 29.1. Do Not Verify Through the Product UI Alone
 
-Cần test **source thật → destination thật → packet path → enforcement point → application decision**. Chỉ thấy policy trong dashboard không chứng minh dataplane không có bypass.
+Test **actual source → actual destination → packet path → enforcement point → application decision**. Seeing a policy in a dashboard does not prove the data plane lacks bypasses.
 
-### 29.2. Ranh giới kernel/node
+### 29.2. Kernel/Node Boundaries
 
-NetworkPolicy Pod-to-Pod không tự bảo vệ host kernel hoặc node credentials. Một **privileged container** bị chiếm có thể vượt khả năng cô lập của policies. Cần **runtime hardening, Pod Security, RBAC, host firewall, cloud SG và node isolation**.
+Pod-to-Pod NetworkPolicy does not inherently protect the host kernel or node credentials. A compromised **privileged container** can bypass policy isolation. Pair policies with **runtime hardening, Pod Security, RBAC, host firewalls, cloud SGs, and node isolation**.
 
-## 30. High availability và rủi ro PEP/PDP không sẵn sàng
+## 30. High Availability and PEP/PDP Unavailability Risks
 
-Nếu tất cả kết nối nội bộ phụ thuộc một broker/PDP, hệ thống có thể đối mặt với availability risk. Cần thiết kế để **không buộc phải nới quyền khi có sự cố**.
+If all internal connections depend on a single broker/PDP, the system faces availability risks. Design so that **incidents do not force operators to loosen permissions**.
 
-### 30.1. Các tình huống
+### 30.1. Failure Scenarios
 
-- **IdP outage:** user mới không xác thực được.
-- **PDP timeout:** PEP không nhận được quyết định mới.
-- **PEP failure:** đường tới app bị gián đoạn hoặc bypass nếu cấu hình sai.
-- **Certificate issuer outage:** credential rotation thất bại khi cert tới hạn.
-- **WAN failure:** chi nhánh không kết nối tới central policy service.
-- **Policy deployment bad:** tất cả tài nguyên bị từ chối hoặc cấp sai.
+- **IdP outage:** new users cannot authenticate.
+- **PDP timeout:** PEP cannot receive fresh decisions.
+- **PEP failure:** paths to apps break, or bypass occurs if misconfigured.
+- **Certificate issuer outage:** credential rotation fails upon cert expiry.
+- **WAN failure:** branch offices cannot reach the central policy service.
+- **Bad policy deployment:** all resources are denied or wrongly granted.
 
-### 30.2. Fail closed, fail open và cached authorization
+### 30.2. Fail Closed, Fail Open, and Cached Authorization
 
-**Fail closed** thường phù hợp khi không thể chứng minh quyền truy cập, nhất là dữ liệu nhạy cảm. Tuy nhiên có hệ thống yêu cầu availability đặc biệt: có thể dùng **cached allow decision có TTL ngắn, điều kiện rủi ro và phạm vi rõ**, với cơ chế đánh giá lại khi kết nối phục hồi.
+**Fail closed** is generally appropriate when access cannot be proven, especially for sensitive data. However, systems with strict availability needs may use **short-TTL cached allow decisions under explicit risk and scope constraints**, with re-evaluation once connectivity recovers.
 
-Không nên áp “fail open toàn subnet” một cách âm thầm. Mọi ngoại lệ availability phải **được threat model, có owner, giới hạn thời gian, compensating controls và kiểm thử**.
+Never silently fall back to “subnet-wide fail-open”. Every availability exception must be **threat-modeled, assigned an owner, time-bounded, paired with compensating controls, and tested**.
 
-### 30.3. Capacity planning
+### 30.3. Capacity Planning
 
-Đo:
+Measure:
 
 - IdP/PDP decision latency p95/p99.
-- Connection setup, TLS handshake và proxy throughput.
-- Session concurrency, active connections/streams.
-- Certificate renewal rate và trust bundle propagation.
-- Cache hit rate, policy update propagation lag.
-- PEP node/zone health và failover behavior.
-- Denials do policy thật khác lỗi connection/identity service.
+- Connection setup, TLS handshake, and proxy throughput.
+- Session concurrency and active connections/streams.
+- Certificate renewal rate and trust bundle propagation.
+- Cache hit rate and policy update propagation lag.
+- PEP node/zone health and failover behavior.
+- Genuine policy denials versus connection/identity service errors.
 
-## 31. Quan sát và bằng chứng quyết định truy cập
+## 31. Observability and Access Decision Evidence
 
-Một chính sách có thể bị hiểu sai nếu logs chỉ ghi “connection timed out”. Cần tách **network deny**, **TLS failure**, **authentication**, **authorization** và **application-level refusal**.
+A policy is easily misunderstood if logs only show “connection timed out”. Separate **network deny**, **TLS failure**, **authentication**, **authorization**, and **application-level refusal**.
 
-### 31.1. Mẫu trường log
+### 31.1. Sample Log Fields
 
-| Nhóm | Trường | Mục đích |
+| Category | Fields | Purpose |
 | --- | --- | --- |
-| **Who** | principal ID, group, device/workload ID | Danh tính được quyết định |
-| **What** | resource ID, action/route, tenant | Tài nguyên và hành động |
-| **Where** | source/destination IP:port, zone, PEP ID | Đường kết nối |
-| **How** | TLS/mTLS identity, authn method, device posture | Bằng chứng tin cậy |
-| **Why** | policy ID/version, condition, reason code | Giải thích allow/deny |
+| **Who** | principal ID, group, device/workload ID | Identity evaluated |
+| **What** | resource ID, action/route, tenant | Resource and operation |
+| **Where** | source/destination IP:port, zone, PEP ID | Connection path |
+| **How** | TLS/mTLS identity, authn method, device posture | Trust evidence |
+| **Why** | policy ID/version, condition, reason code | Explains allow/deny |
 | **When** | timestamp, session start/end, token expiry | Timeline |
-| **Outcome** | allow/deny, TCP result, HTTP status | Kết quả thực |
-| **Correlation** | request ID, session ID, trace ID | Ghép sự kiện nhiều lớp |
+| **Outcome** | allow/deny, TCP result, HTTP status | Actual result |
+| **Correlation** | request ID, session ID, trace ID | Links events across layers |
 
-### 31.2. Event mẫu tự dựng
+### 31.2. Synthetic Sample Event
 
 ```json
 {
@@ -977,141 +977,141 @@ Một chính sách có thể bị hiểu sai nếu logs chỉ ghi “connection 
 }
 ```
 
-Đây **không phải log format mặc định của một ZTNA vendor**. Những trường như posture/mfa chỉ được ghi “verified” nếu hệ thống có **bằng chứng tương ứng**, không tự suy từ IP nguồn.
+This is **not a default log format of any specific ZTNA vendor**. Fields such as posture/mfa should only be recorded as “verified” when the system holds **corresponding evidence**, never inferred from source IP.
 
-### 31.3. Privacy và bảo mật logs
+### 31.3. Log Privacy and Security
 
-- Không ghi access tokens, private keys, passwords hoặc full report contents.
-- Hạn chế truy cập logs vì identity/hostname/source IP có thể là thông tin nhạy cảm.
-- Có retention, integrity, clock synchronization và audit trail.
+- Never log access tokens, private keys, passwords, or full report contents.
+- Restrict log access because identities, hostnames, and source IPs can be sensitive.
+- Enforce retention, integrity protection, clock synchronization, and audit trails.
 - Correlate **PEP logs + IdP + device posture + cloud flow logs + app/AuthZ logs**.
-- Không đưa user IDs hoặc request IDs có cardinality cao vào mọi metric label.
+- Avoid putting high-cardinality user IDs or request IDs into every metric label.
 
-## 32. Threat modeling: least privilege thất bại ở đâu?
+## 32. Threat Modeling: Where Does Least Privilege Fail?
 
-| Threat | Đường khai thác | Kiểm soát cần thiết |
+| Threat | Exploitation Path | Required Controls |
 | --- | --- | --- |
-| **VPN user bị chiếm credential** | Truy cập nhiều subnet sau VPN | MFA, ZTNA per-app, network segmentation |
-| **Device compromised sau login** | Dùng session và privileges hợp lệ | Posture/risk recheck, limited sessions, anomaly detection |
-| **Nhóm IdP quá rộng** | “All employees” được truy cập finance | Entitlement review, resource-based policy |
-| **Shared admin identity** | Không phân biệt ai thao tác | Per-user identity, JIT/PAM, audit |
-| **ZTNA origin bypass** | Direct private IP/NodePort tới app | Firewall/NetworkPolicy, trusted proxy identity |
-| **Header spoofing** | Giả X-User qua đường trực tiếp | Signed assertion, trusted gateway, backend verification |
-| **CI token bị lộ** | Deploy hoặc sửa policy quá rộng | Workload federation, scoped IAM, token TTL |
-| **Service certificate bị lộ** | Mạo danh workload | Identity issuance security, rotation, narrow AuthZ |
-| **mTLS allow-all** | Peer có cert được gọi mọi service | Principal-specific AuthorizationPolicy |
-| **Kubernetes label spoofing** | Pod tự nhận app=trusted | RBAC/admission, workload identity |
-| **IPv6 bypass** | Direct ::/0 tránh firewall IPv4 | Dual-stack parity, route/firewall tests |
-| **SSRF tới metadata** | Lấy temporary credentials | Metadata hardening, app SSRF controls, IAM |
-| **PDP/PEP fail open** | Nối trực tiếp khi hệ thống lỗi | Fail policy có giới hạn, HA, test |
-| **Session chưa bị thu hồi** | Privilege còn qua connection cũ | Short TTL, re-evaluation, kill-session |
-| **Policy drift** | Route/SG thay ngoài IaC | Audit, detection, reconciliation |
-| **Excessive DB role** | Kết nối đúng nhưng truy xuất sai dữ liệu | DB role, row-level/app AuthZ, logging |
-| **DNS spoof/rebinding** | Hostname trỏ endpoint trái phép | Resolver controls, TLS identity, allowlist enforcement |
-| **Tenant crossing** | Một backend phục vụ dữ liệu nhiều tenant | Object/row-level authorization |
-| **JIT exception không hết hạn** | Quyền tạm trở thành lâu dài | Expiry/cleanup/review |
-| **Logging không đủ** | Không biết vì sao kết nối được phép | PEP decision + app/flow evidence |
+| **Compromised VPN user credential** | Accesses multiple subnets behind VPN | MFA, per-app ZTNA, network segmentation |
+| **Device compromised post-login** | Reuses valid session and privileges | Posture/risk recheck, bounded sessions, anomaly detection |
+| **Over-broad IdP group** | “All employees” can reach finance | Entitlement review, resource-based policy |
+| **Shared admin identity** | Cannot distinguish individual operators | Per-user identity, JIT/PAM, audit |
+| **ZTNA origin bypass** | Direct private IP/NodePort to app | Firewall/NetworkPolicy, trusted proxy identity |
+| **Header spoofing** | Spoofing X-User over direct path | Signed assertion, trusted gateway, backend verification |
+| **Leaked CI token** | Deploys or alters broad policies | Workload federation, scoped IAM, token TTL |
+| **Leaked service certificate** | Impersonates workload | Identity issuance security, rotation, narrow AuthZ |
+| **mTLS allow-all** | Any peer with a cert can call all services | Principal-specific AuthorizationPolicy |
+| **Kubernetes label spoofing** | Pod sets app=trusted itself | RBAC/admission control, workload identity |
+| **IPv6 bypass** | Direct ::/0 evades IPv4 firewall | Dual-stack parity, route/firewall tests |
+| **SSRF to metadata** | Obtains temporary credentials | Metadata hardening, app SSRF controls, IAM |
+| **PDP/PEP fail open** | Direct access allowed during outage | Bounded failure policy, HA, testing |
+| **Unrevoked session** | Privileges persist over old connection | Short TTL, re-evaluation, kill-session |
+| **Policy drift** | Routes/SGs changed outside IaC | Audit, detection, reconciliation |
+| **Excessive DB role** | Allowed connection accesses unauthorized data | DB roles, row-level/app AuthZ, logging |
+| **DNS spoof/rebinding** | Hostname resolves to unauthorized endpoint | Resolver controls, TLS identity, allowlist enforcement |
+| **Cross-tenant leak** | Shared backend serves multi-tenant data | Object/row-level authorization |
+| **Non-expiring JIT exception** | Temporary access becomes permanent | Expiry/cleanup/review |
+| **Insufficient logging** | Cannot explain why connection succeeded | PEP decision + app/flow evidence |
 
-### 32.1. Giả định an ninh quan trọng
+### 32.1. Critical Security Assumption
 
-Zero Trust không hứa **ngăn tuyệt đối** một attacker đã chiếm ứng dụng thực thi mọi hành động. Nó giảm các đường di chuyển ngang và buộc request tiếp tục bị kiểm tra ở **dịch vụ, danh tính và tài nguyên đích**.
+Zero Trust does not promise **absolute prevention** of every action by an attacker who has already compromised an application. It reduces lateral movement paths and forces subsequent requests to undergo checks at the **destination service, identity, and resource**.
 
-## 33. Chẩn đoán kết nối bị từ chối theo từng lớp
+## 33. Layer-by-Layer Troubleshooting of Denied Connections
 
 ```mermaid
 flowchart TD
-    Start["User/workload không truy cập được app"]
-    D{"DNS/Service discovery\ntrả endpoint đúng?"}
-    R{"Route/Firewall/PEP\ncho phép tạo đường?"}
-    T{"TLS/mTLS peer\nverification đúng?"}
-    I{"Authentication, token,\nposture đạt?"}
+    Start["User/workload cannot reach app"]
+    D{"DNS/Service discovery\nreturns right endpoint?"}
+    R{"Route/Firewall/PEP\nallows path setup?"}
+    T{"TLS/mTLS peer\nverification succeeds?"}
+    I{"Authentication, token,\nposture valid?"}
     A{"Policy entitlement +\nresource AuthZ allow?"}
     H["Health/Dependency/App status"]
-    X["Kiểm tra DNS, AAAA,\nprivate zone/service endpoint"]
-    Y["Xem SG/NP/PEP verdict,\nVPN, NAT, IPv6"]
-    Z["Kiểm tra CA/SAN,\ncert rotation và trust"]
-    P["Kiểm tra MFA/IdP,\ndevice posture, issuer/audience"]
-    Q["Kiểm tra policy ID,\ngroup, JIT expiry, app AuthZ"]
-    V["Correlate request ID\nvà positive/negative tests"]
+    X["Check DNS, AAAA,\nprivate zone/service endpoint"]
+    Y["Inspect SG/NP/PEP verdict,\nVPN, NAT, IPv6"]
+    Z["Check CA/SAN,\ncert rotation and trust"]
+    P["Check MFA/IdP,\ndevice posture, issuer/audience"]
+    Q["Check policy ID,\ngroup, JIT expiry, app AuthZ"]
+    V["Correlate request ID\nand positive/negative tests"]
     Start --> D
-    D -- Không --> X --> V
-    D -- Có --> R
-    R -- Không --> Y --> V
-    R -- Có --> T
-    T -- Không --> Z --> V
-    T -- Có --> I
-    I -- Không --> P --> V
-    I -- Có --> A
-    A -- Không --> Q --> V
-    A -- Có --> H --> V
+    D -- No --> X --> V
+    D -- Yes --> R
+    R -- No --> Y --> V
+    R -- Yes --> T
+    T -- No --> Z --> V
+    T -- Yes --> I
+    I -- No --> P --> V
+    I -- Yes --> A
+    A -- No --> Q --> V
+    A -- Yes --> H --> V
 ```
 
-### 33.1. Đừng chẩn đoán mọi 403 là firewall
+### 33.1. Do Not Diagnose Every 403 as a Firewall Block
 
-- **Timeout:** có thể là route, firewall drop, PEP, DNS sai, backend unavailable.
-- **Connection refused:** có thể không có listener hoặc một tầng trả reject.
-- **TLS unknown_ca/hostname mismatch:** lỗi trust, không phải lý do tắt TLS.
-- **401:** thiếu credential, token invalid/expired.
-- **403:** principal thiếu quyền theo ZTNA/API, hoặc rule ứng dụng từ chối.
+- **Timeout:** could be routing, firewall drop, PEP, wrong DNS, or unavailable backend.
+- **Connection refused:** no listener or an intermediate layer returning reset/reject.
+- **TLS unknown_ca/hostname mismatch:** trust configuration failure, not a reason to disable TLS.
+- **401:** missing credentials or invalid/expired token.
+- **403:** principal lacks ZTNA/API permission or an application rule rejected the request.
 - **429:** quota/rate limit.
-- **502/503/504:** gateway/dependency failures; không tự kết luận quyền đã bị chặn.
-- **Device posture failed:** cần xem tín hiệu nào chưa đạt và remediation flow.
-- **Existing session còn hoạt động sau revoke:** kiểm tra TTL/caching/PEP session semantics.
+- **502/503/504:** gateway/dependency failures; do not assume access was blocked by policy.
+- **Device posture failed:** check which signal failed and follow the remediation flow.
+- **Existing session works after revoke:** verify TTL/caching/PEP session semantics.
 
-### 33.2. Bằng chứng phải đến từ đường thật
+### 33.2. Evidence Must Come from the Real Data Path
 
-Không kết luận chỉ từ policy file hoặc một màn hình “compliant”. Cần xác minh **source và destination thực**, identity được issuer tin cậy chứng nhận, rule được PEP áp, response từ app và các đường thay thế.
+Do not conclude based solely on a policy YAML or a “compliant” badge. Verify **actual source and destination**, trusted-issuer identity verification, PEP enforcement, application responses, and alternate paths.
 
-## 34. Lệnh quan sát read-only trong môi trường được phép
+## 34. Read-Only Observation Commands in Authorized Environments
 
-Những lệnh này dành cho **môi trường quản trị/cluster có quyền**, không chỉnh policy, không dò quét diện rộng, không truy cập tài sản ngoài phạm vi.
+These commands are intended for **authorized administrative/cluster environments** without modifying policies, scanning broadly, or accessing out-of-scope assets.
 
-### 34.1. Kiểm tra mạng Linux tại workload/host được phép
+### 34.1. Linux Network Inspection on Authorized Hosts/Workloads
 
 ```bash
-# Địa chỉ IPv4/IPv6 và các tuyến đã được OS khai báo
+# IPv4/IPv6 addresses and OS-configured routes
 ip -br addr
 ip -4 route show
 ip -6 route show
 
-# Route được OS chọn cho một destination mẫu
+# Route chosen by OS for a sample destination
 ip -4 route get 203.0.113.10
 
-# Quan sát listener và TCP sessions
+# Inspect listeners and TCP sessions
 ss -lnt
 ss -tn
 ```
 
-**Lưu ý:** guest OS trong cloud có thể chỉ thấy route tới virtual router; effective route tới ZTNA PEP, firewall, NAT hoặc private endpoint phải được kiểm tra ở **cloud/network control plane** tương ứng.
+**Note:** A cloud guest OS may only show a route to the virtual router; effective routes toward ZTNA PEPs, firewalls, NAT, or private endpoints must be inspected in the corresponding **cloud/network control plane**.
 
-### 34.2. Quan sát Kubernetes/RBAC/NetworkPolicy
+### 34.2. Kubernetes/RBAC/NetworkPolicy Inspection
 
 ```bash
-# Kiểm tra network policies đã khai báo
+# Inspect declared network policies
 kubectl get networkpolicy --all-namespaces
 kubectl -n inventory get networkpolicy allow-orders-to-inventory -o yaml
 
-# Xác định labels, Services và endpoints
+# Check labels, Services, and endpoints
 kubectl get namespaces --show-labels
 kubectl -n orders get pods -o wide --show-labels
 kubectl -n inventory get services -o wide
 kubectl -n inventory get endpointslices
 
-# Kiểm tra quyền của principal Kubernetes hiện tại
+# Check permissions of the current Kubernetes principal
 kubectl auth can-i get pods -n orders
 kubectl auth can-i create pods/exec -n orders
 kubectl auth can-i get nodes/proxy
 ```
 
-**kubectl auth can-i** kiểm tra Kubernetes authorization, không tự chứng minh người dùng có quyền vào một API nghiệp vụ. NetworkPolicy API resource tồn tại cũng không chứng minh CNI đã thực thi dataplane; cần test packet/flows.
+**kubectl auth can-i** checks Kubernetes authorization, not whether a user can call a business API. The existence of a NetworkPolicy API object likewise does not prove the CNI enforces it in the data plane; test actual packets/flows.
 
-### 34.3. Kiểm tra TLS và HTTP có phép
+### 34.3. Inspecting TLS and Authorized HTTP Endpoints
 
 ```bash
-# Tên miền ví dụ; chỉ gọi endpoint đã phê duyệt.
+# Sample domain; call only approved endpoints.
 curl -I -v https://finance.internal.example/
 
-# Xem server cert/SNI; thêm CAfile phù hợp với private PKI.
+# Inspect server cert/SNI; add CAfile matching private PKI.
 openssl s_client \
   -connect finance.internal.example:443 \
   -servername finance.internal.example \
@@ -1119,342 +1119,342 @@ openssl s_client \
   -verify_return_error
 ```
 
-**curl -I** dùng HEAD, nên HTTP 405 có thể chỉ do app không hỗ trợ HEAD. Không dùng **curl -k** hoặc tắt certificate verification để chứng minh thiết kế an toàn. Một TLS handshake hợp lệ **không chứng minh AuthZ** đã cho phép thao tác.
+**curl -I** sends HEAD, so HTTP 405 may simply mean the app does not support HEAD. Never use **curl -k** or disable certificate verification to prove a secure design. A valid TLS handshake **does not prove AuthZ** allows the operation.
 
-### 34.4. Đối chiếu PEP/ZTNA logs
+### 34.4. Correlating PEP/ZTNA Logs
 
-Thông tin cần đọc từ hệ thống quản lý được cấp quyền:
+Fields to inspect from authorized management systems:
 
-- Principal và device/workload identity.
-- Tài nguyên và policy rule được match.
-- Phản hồi allow/deny, posture/MFA điều kiện nào pass/fail.
+- Principal and device/workload identity.
+- Resource and matched policy rule.
+- Allow/deny decision and which posture/MFA conditions passed or failed.
 - Session age, token expiry, revocation propagation.
-- Target backend, DNS resolution, IPv4/IPv6 và route path.
-- HTTP error/trace ID và application authorization result.
+- Target backend, DNS resolution, IPv4/IPv6, and route path.
+- HTTP error/trace ID and application authorization result.
 
-Không tạo file log chứa raw tokens hoặc client private keys để “tiện debug”.
+Never write log files containing raw tokens or client private keys “for debugging convenience”.
 
-## 35. Tình huống A — VPN cho phép lateral movement quá rộng
+## 35. Scenario A — VPN Allows Overly Broad Lateral Movement
 
-**Bối cảnh:** nhân viên cần finance-portal nhưng sau khi vào VPN có route tới toàn bộ **10.40.0.0/16**; firewall cho nhiều management/database ports.
+**Context:** Employees need finance-portal, yet after connecting to the VPN they receive routes to all of **10.40.0.0/16**; firewalls permit multiple management and database ports.
 
-**Rủi ro:** nếu laptop bị chiếm, attacker có cơ hội quét/tiếp cận các máy không liên quan. MFA VPN không ngăn tất cả tác động sau phiên đăng nhập.
+**Risk:** If a laptop is compromised, attackers can scan or reach unrelated hosts. VPN MFA alone does not prevent post-authentication impact.
 
-**Thiết kế lại:** bảo vệ finance-portal bằng **per-application ZTNA**, giới hạn backend chỉ nhận từ gateway; tách admin/database zones bằng firewall và IAM. Giữ VPN chỉ cho những luồng legacy không thể chuyển ngay.
+**Redesign:** Protect finance-portal with **per-application ZTNA**, restrict the backend to accept traffic only from the gateway, and isolate admin/database zones with firewalls and IAM. Retain VPN solely for legacy flows that cannot migrate immediately.
 
-**Xác minh:** Alice vào finance-portal được, nhưng từ cùng endpoint **không** truy cập trực tiếp payroll-db, node management hoặc dịch vụ chưa được phê duyệt.
+**Verification:** Alice can reach finance-portal, while from the same endpoint she **cannot** directly reach payroll-db, node management, or unapproved services.
 
-## 36. Tình huống B — Pod bị chiếm nhưng không được gọi payroll
+## 36. Scenario B — Compromised Pod Cannot Call Payroll
 
-**Bối cảnh:** một lỗi RCE trong orders-api khiến attacker có thể gửi request từ Pod, nhưng nhu cầu nghiệp vụ của Pod chỉ là inventory-api và payments-api.
+**Context:** An RCE vulnerability in orders-api lets an attacker issue requests from the Pod, though the Pod's business dependencies are solely inventory-api and payments-api.
 
-**Rủi ro nếu mạng phẳng:** Pod có thể gọi payroll-db hoặc nội bộ credential services.
+**Risk on a flat network:** The Pod could reach payroll-db or internal credential services.
 
-**Phòng vệ:** Kubernetes NetworkPolicy **default deny + explicit allow** chỉ cho dependencies; mTLS identity cụ thể ở inventory/payments; API AuthZ và egress firewall. Giới hạn ServiceAccount/Kubernetes API permissions.
+**Defense:** Kubernetes NetworkPolicy **default deny + explicit allow** solely for dependencies; specific mTLS identities at inventory/payments; API AuthZ and egress firewalls. Restrict ServiceAccount/Kubernetes API permissions.
 
-**Xác minh:** Pod hợp lệ gọi GET stock thành công; kết nối đến payroll-db và metadata ngoài quyền bị từ chối theo chính sách và được ghi telemetry. Không cố thực hiện exploit thật để kiểm thử.
+**Verification:** Legitimate Pods succeed on GET stock; connections to payroll-db and out-of-scope metadata endpoints are denied by policy and logged in telemetry. Do not run live exploits during testing.
 
-## 37. Tình huống C — Thiết bị được xác thực nhưng posture chuyển sang rủi ro
+## 37. Scenario C — Authenticated Device Transitions to Risky Posture
 
-**Bối cảnh:** nhân viên đã đăng nhập finance-portal từ managed laptop. Sau đó EDR báo thiết bị không còn compliant.
+**Context:** An employee signs into finance-portal from a managed laptop. Later, EDR reports the device is noncompliant.
 
-**Rủi ro:** session cũ có thể tiếp tục nếu PEP chỉ kiểm tra posture lúc đăng nhập.
+**Risk:** The existing session continues if the PEP evaluates posture only at login.
 
-**Thiết kế:** posture/risk events kích hoạt **re-evaluation**, session TTL hữu hạn, quyền cao yêu cầu step-up và khả năng terminate sessions khi hỗ trợ.
+**Design:** Posture/risk events trigger **re-evaluation**, bounded session TTLs, step-up for high privileges, and session termination where supported.
 
-**Xác minh:** new session bị deny sau policy update; existing session có hành vi phù hợp với **revocation SLO đã công bố**, không hứa thu hồi tức thời nếu sản phẩm không hỗ trợ.
+**Verification:** New sessions are denied after the policy update; existing sessions behave according to the **published revocation SLO**, without promising instant termination if unsupported by the product.
 
-## 38. Tình huống D — Gateway xác thực đúng nhưng backend bị bypass
+## 38. Scenario D — Gateway Authenticates Properly, Backend Has Bypass
 
-**Bối cảnh:** gateway chèn identity header và áp MFA, nhưng backend có private IP reachable từ mọi VPN client. Backend tin header **X-User** mà không xác minh nguồn.
+**Context:** The gateway injects an identity header and enforces MFA, yet the backend has a private IP reachable by all VPN clients. The backend trusts **X-User** without verifying its source.
 
-**Rủi ro:** caller đi direct IP có thể tự tạo header mạo danh admin.
+**Risk:** Callers using the direct IP can spoof admin headers.
 
-**Khắc phục:** host/cloud firewall chỉ cho trusted gateway; backend xác thực **signed assertion/mTLS**, xóa hoặc bỏ qua untrusted headers và kiểm tra resource AuthZ.
+**Remediation:** Host/cloud firewalls permit only the trusted gateway; the backend verifies **signed assertions/mTLS**, strips or ignores untrusted headers, and enforces resource AuthZ.
 
-**Xác minh:** request qua gateway thành công; request direct backend từ nguồn không có quyền bị chặn dù caller gửi identity header giả.
+**Verification:** Requests via the gateway succeed; direct backend requests from unauthorized sources are blocked even with forged identity headers.
 
-## 39. Tình huống E — CI pipeline có quyền quá rộng
+## 39. Scenario E — Over-Privileged CI Pipeline
 
-**Bối cảnh:** runner được phép triển khai service nhỏ nhưng giữ static token cluster-admin và có route đến nhiều production endpoints.
+**Context:** A runner deploys a small service yet holds a static `cluster-admin` token and has routes to many production endpoints.
 
-**Rủi ro:** repository hoặc runner bị chiếm có thể thay network policy, đọc Secrets hoặc triển khai workload độc hại.
+**Risk:** A compromised repository or runner could modify network policies, read Secrets, or deploy malicious workloads.
 
-**Khắc phục:** CI workload federation/short-lived token; RBAC namespace/verbs hẹp; hạn chế runtime network; deployment approval cho production; logs và token revocation.
+**Remediation:** Use CI workload federation/short-lived tokens; narrow namespace/verb RBAC; restrict runtime network access; enforce production deployment approvals; maintain logging and token revocation.
 
-**Xác minh:** runner được deploy đúng resource đã duyệt, nhưng **create ClusterRoleBinding, modify firewall, read unrelated Secrets** đều bị từ chối.
+**Verification:** The runner deploys only its approved resources, while **creating ClusterRoleBindings, modifying firewalls, and reading unrelated Secrets** are all denied.
 
-## 40. Tình huống F — Quyền JIT hết hạn nhưng phiên admin chưa đóng
+## 40. Scenario F — JIT Grant Expires While Admin Session Remains Open
 
-**Bối cảnh:** SRE có quyền vào database 30 phút. Sau khi hết thời hạn, entitlement bị thu hồi nhưng một session DB cũ còn mở.
+**Context:** An SRE receives 30-minute database access. After expiration, the entitlement is revoked, yet an existing DB session stays open.
 
-**Nguyên nhân:** PEP chỉ kiểm tra lúc kết nối, DB session giữ credential/role hoặc connection pool không có cơ chế termination phù hợp.
+**Root cause:** The PEP evaluates only at connection setup, the DB session retains credentials/roles, or the connection pool lacks active termination handling.
 
-**Khắc phục:** xác định **revocation semantics** và phối hợp quyền JIT, session lifetime, database identity và active-session termination khi cần; không giả định xóa role ở IdP sẽ đóng TCP ngay.
+**Remediation:** Define **revocation semantics** and align JIT privileges, session lifetimes, database identities, and active-session termination where needed; do not assume removing an IdP role drops TCP immediately.
 
-**Xác minh:** new connection bị deny và existing session được xử lý đúng runbook/security SLO.
+**Verification:** New connections are denied and existing sessions are handled per runbook/security SLO.
 
-## 41. Tình huống G — IPv6 hoặc secondary interface bypass
+## 41. Scenario G — IPv6 or Secondary Interface Bypass
 
-**Bối cảnh:** chính sách egress chặn IPv4 từ app subnet tới internal management, nhưng workload có global IPv6 route **::/0** hoặc interface phụ không qua cùng firewall.
+**Context:** Egress policy blocks IPv4 from the app subnet to internal management, yet the workload has a global IPv6 route **::/0** or a secondary interface bypassing the firewall.
 
-**Rủi ro:** một đường kết nối khác không được kiểm soát có thể tiếp cận tài nguyên trái phép.
+**Risk:** An unmonitored path enables unauthorized resource access.
 
-**Khắc phục:** inventory **tất cả interfaces/address families/route tables**, áp cloud/host firewall, kiểm chứng CNI/PEP trên secondary interfaces, chặn direct path.
+**Remediation:** Inventory **all interfaces, address families, and route tables**, enforce cloud/host firewalls, verify CNI/PEP coverage on secondary interfaces, and block direct paths.
 
-**Xác minh:** negative tests từ cả IPv4/IPv6 và mỗi interface đã được cấp phép thử; chính sách không phụ thuộc một đường eth0 duy nhất.
+**Verification:** Run negative tests over both IPv4/IPv6 and every authorized interface under test; policy must not depend solely on `eth0`.
 
-## 42. Tình huống H — Người dùng đổi phòng ban nhưng nhóm cũ còn quyền
+## 42. Scenario H — User Changes Department While Old Group Retains Access
 
-**Bối cảnh:** nhân viên chuyển khỏi bộ phận Finance, nhưng entitlement đến finance-portal chưa được gỡ khỏi group hoặc policy cache giữ quyền lâu.
+**Context:** An employee transfers out of Finance, yet the finance-portal group membership is not removed or policy caches retain old permissions too long.
 
-**Rủi ro:** stale access vượt nhiệm vụ hiện tại.
+**Risk:** Stale access exceeding current job duties.
 
-**Khắc phục:** kết nối **HR lifecycle/IdP provisioning**, periodic access review, group ownership, TTL và revocation propagation. Backend vẫn kiểm tra reports:read/department.
+**Remediation:** Integrate **HR lifecycle/IdP provisioning**, periodic access reviews, group ownership, TTLs, and revocation propagation. The backend continues enforcing `reports:read` and department scope.
 
-**Xác minh:** người dùng mới không có quyền không thể mở portal; tài khoản chuyển phòng ban bị thu hồi trong thời hạn cam kết và audit đầy đủ.
+**Verification:** Unentitled users cannot open the portal; transferred accounts lose access within the committed SLA with full audit logs.
 
-## 43. Tình huống I — PDP mất kết nối, hệ thống fail-open
+## 43. Scenario I — PDP Loses Connectivity and Fails Open
 
-**Bối cảnh:** policy decision service không sẵn sàng, gateway được cấu hình cho phép mọi traffic nội bộ để duy trì hoạt động.
+**Context:** The policy decision service becomes unavailable, and the gateway is configured to allow all internal traffic to preserve uptime.
 
-**Rủi ro:** authorization boundary bị loại bỏ đúng lúc hệ thống đang bất ổn, cho phép lateral movement và khó truy vết.
+**Risk:** The authorization boundary disappears precisely when the system is unstable, permitting lateral movement and complicating investigation.
 
-**Khắc phục:** đánh giá **fail closed với dữ liệu nhạy cảm**, HA PDP/PEP, cached decisions có TTL/phạm vi giới hạn khi được phê duyệt, policy change safety và break-glass có audit.
+**Remediation:** Evaluate **fail-closed for sensitive data**, deploy HA PDP/PEP, use bounded-TTL/scoped cached decisions only when approved, enforce policy change safety, and maintain audited break-glass.
 
-**Xác minh:** thử PDP outage trong lab: không phát sinh allow-all, các kết nối hợp lệ/không hợp lệ được xử lý theo failure-mode đã xác định.
+**Verification:** Simulate a PDP outage in the lab: no allow-all condition occurs, and valid/invalid connections behave according to defined failure modes.
 
-## 44. Tình huống J — Đối tác chỉ cần một API nhưng được cấp toàn subnet
+## 44. Scenario J — Partner Needs One API Yet Receives Whole-Subnet Access
 
-**Bối cảnh:** vendor được kết nối B2B VPN đến 10.70.0.0/16 dù chỉ cần gọi một API báo cáo.
+**Context:** A vendor receives a B2B VPN connection to `10.70.0.0/16` despite needing only one reporting API.
 
-**Rủi ro:** khi partner credential/endpoint bị chiếm, attacker có thể thấy các hệ thống nội bộ khác.
+**Risk:** If partner credentials or endpoints are compromised, attackers can discover other internal systems.
 
-**Khắc phục:** per-resource identity-aware API/connector, partner workload identity/mTLS/OAuth, firewall segmentation, time-limited approval và logs. Giới hạn dữ liệu theo tenant/project cụ thể.
+**Remediation:** Deploy per-resource identity-aware APIs/connectors, partner workload identities/mTLS/OAuth, firewall segmentation, time-bounded approvals, and logging. Restrict data to specific tenants/projects.
 
-**Xác minh:** partner được gọi report API đã cấp quyền; mọi management/database/other services không reachable và không được API AuthZ cấp quyền.
+**Verification:** The partner can invoke the granted reporting API; management, databases, and other services remain unreachable and unauthorized by API AuthZ.
 
-## 45. Ma trận kiểm thử least privilege cho kết nối nội bộ
+## 45. Least-Privilege Testing Matrix for Internal Connectivity
 
-| ID | Kiểm thử trong lab/phạm vi được phép | Kết quả mong đợi |
+| ID | Test in Lab / Authorized Scope | Expected Outcome |
 | --- | --- | --- |
-| **T01** | User đúng group + MFA + device compliant gọi finance-portal | Allow qua PEP, app AuthZ vẫn kiểm tra |
-| **T02** | User không thuộc group finance gọi cùng portal | Deny và ghi policy reason |
-| **T03** | User đã MFA nhưng thiết bị không compliant | Deny/step-up theo policy |
-| **T04** | User có group đúng nhưng MFA chưa đạt | Deny hoặc yêu cầu xác thực tăng cường |
-| **T05** | User từ IP văn phòng nhưng không có credential | Không tự được tin vì vị trí |
-| **T06** | Contractor dùng unmanaged device vào restricted app | Deny/limited session theo policy |
-| **T07** | Approved user truy cập report của tenant khác | Deny ở resource/app AuthZ |
-| **T08** | User cố direct backend bỏ qua gateway | Deny ở network/backend identity controls |
-| **T09** | Caller gửi X-User header tự khai tới origin | Không mạo danh được user |
-| **T10** | User đổi nhóm, tạo new session | Quyền mới được áp sau propagation |
-| **T11** | User đổi nhóm khi có existing session | Hành vi thu hồi đúng TTL/SLO |
-| **T12** | Break-glass admin đúng phê duyệt | Chỉ đúng resource/time/actions |
-| **T13** | Hết JIT window, thử tạo session mới | Deny |
-| **T14** | DB session còn mở sau JIT expiry | Phát hiện và xử lý theo runbook |
-| **T15** | Đăng nhập bằng shared admin identity ngoài policy | Bị ngăn hoặc cảnh báo |
-| **T16** | orders-api gọi inventory-api TCP/8080 | Allow L3/L4 + mTLS + app AuthZ |
-| **T17** | orders-api gọi inventory-api trên port khác | Deny nếu không có policy khác |
-| **T18** | Pod khác mang nhãn app=orders-api nhưng sai namespace | Không vượt điều kiện AND |
-| **T19** | orders-api gọi payroll-db | Deny và ghi được nguồn chính xác |
-| **T20** | inventory-api nhận peer có mTLS identity không khớp | Deny transport/mesh AuthZ |
-| **T21** | Workload có cert hợp lệ nhưng route không được phép | Deny resource-specific |
-| **T22** | Workload token sai audience/issuer | Resource server từ chối |
-| **T23** | Service có API permission nhưng network bị chặn | Không có route bypass dù token đúng |
-| **T24** | API network cho phép nhưng object-level permission sai | HTTP/AuthZ deny |
-| **T25** | CNI không thực thi NetworkPolicy | Preflight/test phát hiện không có enforcement |
-| **T26** | Một allow-all NetworkPolicy chồng lên policy hẹp | Phát hiện rule union ngoài ý định |
-| **T27** | DNS query tới approved resolver | Hoạt động khi có policy đúng |
-| **T28** | DNS qua alternate external resolver ngoài policy | Deny theo egress strategy |
-| **T29** | Workload gọi cloud metadata ngoài entitlement | Bị chặn qua phối hợp runtime/IAM/app controls |
-| **T30** | Direct Internet egress bỏ qua proxy | Deny theo network route/firewall |
-| **T31** | IPv4 route bị chặn nhưng IPv6 ::/0 tồn tại | Không có bypass trái policy |
-| **T32** | Pod có hostNetwork/secondary NIC | Host-level controls/compensating tests pass |
-| **T33** | User/VPN route tới subnet không thuộc entitlement | Không truy cập được resource ngoài scope |
-| **T34** | Partner mTLS được phép gọi một API | Chỉ đúng resource/tenant/action |
-| **T35** | Partner thử gọi node/database management | Deny |
-| **T36** | CI job deploy đúng namespace/resource | Allow với machine identity hẹp |
-| **T37** | CI job cố tạo ClusterRoleBinding hoặc sửa SG | Deny theo IAM/RBAC |
-| **T38** | Policy cập nhật ngoài IaC/approval | Audit/drift detection phát hiện |
-| **T39** | PEP không thể tới PDP | Không fail-open ngoài exception đã duyệt |
-| **T40** | IdP gặp sự cố theo kế hoạch lab | Failure policy đúng, không bật anonymous |
-| **T41** | Cert rotation của workload issuer | Service hợp lệ tiếp tục theo SLO, peer sai bị deny |
-| **T42** | App service failover qua zone/region | Không vượt trust/data residency policy |
-| **T43** | Policy mới deny một dependency quan trọng | Canary test phát hiện trước rollout rộng |
-| **T44** | API trả HTTP 403 sau network/TLS pass | Không chẩn đoán nhầm thành firewall error |
-| **T45** | PEP logs và app/flow logs có cùng trace ID | Tương quan được quyết định và kết quả |
-| **T46** | Thu hồi ngoại lệ hết hạn | Không còn access path và có evidence |
-| **T47** | Permission không sử dụng nhưng thuộc DR use case | Review có owner trước khi xóa |
-| **T48** | Policy rollback khi outage trong lab | Phục hồi dịch vụ mà không mở subnet all-access |
+| **T01** | User in right group + MFA + compliant device calls finance-portal | Allowed via PEP; app AuthZ still checks |
+| **T02** | User outside finance group calls same portal | Denied with logged policy reason |
+| **T03** | User completed MFA but device is noncompliant | Denied or step-up per policy |
+| **T04** | User in right group without sufficient MFA | Denied or prompted for stronger authentication |
+| **T05** | User on office IP without credentials | Not trusted automatically by location |
+| **T06** | Contractor on unmanaged device accesses restricted app | Denied or limited session per policy |
+| **T07** | Approved user requests report of another tenant | Denied at resource/app AuthZ |
+| **T08** | User attempts direct backend access bypassing gateway | Denied by network/backend identity controls |
+| **T09** | Caller sends self-asserted X-User header to origin | Cannot impersonate user |
+| **T10** | User changes group, opens new session | Updated permissions take effect after propagation |
+| **T11** | User changes group with an existing session | Revocation behavior matches TTL/SLO |
+| **T12** | Break-glass admin with proper approval | Scoped to exact resource/time/actions |
+| **T13** | After JIT window expires, attempt new session | Denied |
+| **T14** | DB session remains open after JIT expiry | Detected and handled per runbook |
+| **T15** | Login with shared admin identity outside policy | Prevented or alerted |
+| **T16** | orders-api calls inventory-api TCP/8080 | Allowed by L3/L4 + mTLS + app AuthZ |
+| **T17** | orders-api calls inventory-api on another port | Denied absent another policy |
+| **T18** | Pod labeled app=orders-api in wrong namespace | Does not satisfy AND condition |
+| **T19** | orders-api calls payroll-db | Denied and accurately attributes source |
+| **T20** | inventory-api receives peer with mismatched mTLS identity | Denied at transport/mesh AuthZ |
+| **T21** | Workload has valid cert but unauthorized route | Resource-specific deny |
+| **T22** | Workload token has wrong audience/issuer | Rejected by resource server |
+| **T23** | Service has API permission while network path is blocked | No route bypass despite valid token |
+| **T24** | Network permits API call while object-level permission fails | HTTP/AuthZ deny |
+| **T25** | CNI does not enforce NetworkPolicy | Preflight/tests catch missing enforcement |
+| **T26** | Allow-all NetworkPolicy overlaps narrow policy | Unintended rule union detected |
+| **T27** | DNS query to approved resolver | Works when proper policy exists |
+| **T28** | DNS via alternate unapproved external resolver | Denied per egress strategy |
+| **T29** | Workload calls cloud metadata outside entitlement | Blocked via combined runtime/IAM/app controls |
+| **T30** | Direct Internet egress bypassing proxy | Denied by network routing/firewall |
+| **T31** | IPv4 route blocked while IPv6 ::/0 exists | No out-of-policy bypass |
+| **T32** | Pod with hostNetwork/secondary NIC | Host-level controls/compensating tests pass |
+| **T33** | User/VPN routes toward out-of-entitlement subnet | Cannot reach out-of-scope resources |
+| **T34** | Partner mTLS authorized for one API | Limited strictly to target resource/tenant/action |
+| **T35** | Partner attempts node/database management | Denied |
+| **T36** | CI job deploys to authorized namespace/resource | Allowed with narrow machine identity |
+| **T37** | CI job attempts ClusterRoleBinding creation or SG edit | Denied by IAM/RBAC |
+| **T38** | Policy updated outside IaC/approval | Audit/drift detection flags change |
+| **T39** | PEP cannot reach PDP | Does not fail open outside approved exceptions |
+| **T40** | Planned lab IdP outage | Failure policy behaves properly; no anonymous fallback |
+| **T41** | Workload issuer cert rotation | Valid services continue within SLO; bad peers denied |
+| **T42** | App service failover across zones/regions | Does not violate trust/data residency policy |
+| **T43** | New policy denies a critical dependency | Canary test catches before wide rollout |
+| **T44** | API returns HTTP 403 after network/TLS pass | Not misdiagnosed as a firewall issue |
+| **T45** | PEP logs and app/flow logs share trace ID | Decision and outcome correlate cleanly |
+| **T46** | Expired exception revoked | Access path removed with supporting evidence |
+| **T47** | Unused permission belongs to DR use case | Owner review before removal |
+| **T48** | Policy rollback during lab outage | Service recovers without opening subnet-wide all-access |
 
-**Positive tests phải chứng minh kết nối hợp lệ còn hoạt động. Negative tests phải chứng minh đường không được phép bị chặn.** Các thử nghiệm chỉ dùng tài nguyên và identities được ủy quyền; không quét mạng của đối tác hoặc cố chiếm credential thật.
+**Positive tests must prove authorized connections continue working. Negative tests must prove prohibited paths are blocked.** Testing must use only authorized assets and identities; never scan partner networks or attempt real credential theft.
 
-## 46. Runbook khi một quyền mạng bị cấp rộng bất thường
+## 46. Runbook for Abnormally Broad Network Access Grants
 
-### Bước 1 — Nhận diện và khoanh vùng
+### Step 1 — Identify and Scope
 
-Thu thập:
+Collect:
 
-- Principal (user/device/workload) và resource IDs.
-- Quyền hiện tại, owner, expiry và ticket.
-- Route/PEP/policy version, network scope và alternate paths.
-- Thời gian quyền được cấp/sửa và actor từ IdP/cloud audit.
-- Flow/log chứng minh đã có traffic hay chỉ là cấu hình tiềm ẩn.
+- Principal (user/device/workload) and resource IDs.
+- Current permissions, owner, expiry, and ticket.
+- Route/PEP/policy version, network scope, and alternate paths.
+- Grant/modification timestamp and actor from IdP/cloud audit logs.
+- Flow/log evidence showing whether traffic occurred or only latent exposure existed.
 
-### Bước 2 — Đánh giá mức độ
+### Step 2 — Assess Severity
 
-Một firewall mở TCP/22 từ **0.0.0.0/0** vào node quản trị và một user có thêm group đọc wiki là hai rủi ro khác nhau. Đánh giá **data sensitivity, privilege, reachability, active sessions và exploitability**, tránh cả báo động giả lẫn bỏ qua lateral movement.
+A firewall opening TCP/22 from **0.0.0.0/0** to admin nodes and a user added to a wiki reader group pose very different risks. Evaluate **data sensitivity, privilege level, reachability, active sessions, and exploitability**, avoiding both false alarms and missed lateral movement.
 
-### Bước 3 — Cô lập đúng điểm rủi ro
+### Step 3 — Isolate at the Right Risk Point
 
-- Thu hồi **entitlement/JIT session** ngoài phạm vi.
-- Giới hạn route/firewall/PEP source theo policy.
-- Rotate/revoke credential nghi ngờ lộ.
-- Khóa direct backend bypass hoặc temporary admin tunnel.
-- Nếu tài sản bị compromise, theo IR playbook để bảo toàn evidence.
-- Không cắt toàn hệ thống trước khi hiểu dependencies/HA nếu không cần containment khẩn cấp.
+- Revoke out-of-scope **entitlements/JIT sessions**.
+- Restrict routes/firewalls/PEP sources per policy.
+- Rotate/revoke suspected exposed credentials.
+- Close direct backend bypasses or temporary admin tunnels.
+- If an asset is compromised, follow the IR playbook to preserve evidence.
+- Avoid cutting the entire system before understanding dependencies/HA unless emergency containment requires it.
 
-### Bước 4 — Kiểm chứng
+### Step 4 — Verify
 
-1. Chủ thể không có quyền **không** tạo được new session.
-2. Chủ thể hợp lệ vẫn truy cập được service cần thiết.
-3. Existing sessions đáp ứng **revocation semantics/SLO**.
-4. IPv4/IPv6, VPN, private routing, app gateway và secondary paths không bypass.
-5. TLS/identity và app resource-level authorization còn đúng.
-6. Telemetry có enough evidence để truy actor/decision/flow.
+1. Unauthorized principals **cannot** establish new sessions.
+2. Legitimate principals retain access to required services.
+3. Existing sessions meet **revocation semantics/SLOs**.
+4. IPv4/IPv6, VPN, private routing, app gateways, and secondary paths cannot bypass.
+5. TLS/identity and app resource-level authorization remain intact.
+6. Telemetry captures sufficient evidence of actor, decision, and flow.
 
-### Bước 5 — Ngăn lặp lại
+### Step 5 — Prevent Recurrence
 
-Cập nhật **policy-as-code**, IAM/role ownership, expiry automation, device posture checks, approval workflow và tests. Ghi quyết định, điều kiện exception và nguyên nhân gốc; không chỉ đóng ticket khi rule đã bị xóa.
+Update **policy-as-code**, IAM/role ownership, automated expiry, device posture checks, approval workflows, and tests. Record the decision, exception conditions, and root cause; do not simply close the ticket once the rule is deleted.
 
-## 47. Quy trình triển khai Zero Trust least privilege
+## 47. Zero Trust Least-Privilege Implementation Workflow
 
-### 47.1. Giai đoạn 1 — Discover và phân loại
+### 47.1. Phase 1 — Discover and Classify
 
-- Inventory **users, devices, workloads, applications, databases và management endpoints**.
-- Phân loại data/process criticality.
-- Vẽ **east–west traffic**, private access, hybrid VPN/peering.
-- Tập hợp app/API owners và authentication methods.
-- Xác định những quyền **không có owner hoặc không có lý do**.
-- Đo baseline p95 latency, auth failures, traffic flow and availability.
+- Inventory **users, devices, workloads, applications, databases, and management endpoints**.
+- Classify data and process criticality.
+- Map **east–west traffic**, private access, and hybrid VPN/peering links.
+- Collect app/API owners and authentication methods.
+- Identify permissions **lacking an owner or justification**.
+- Measure baseline p95 latency, auth failures, traffic flows, and availability.
 
-### 47.2. Giai đoạn 2 — Chọn enforcement points
+### 47.2. Phase 2 — Select Enforcement Points
 
-- ZTNA identity-aware PEP ở user-to-app.
-- Network firewall/SG/NSG giữa segments.
-- Kubernetes NetworkPolicy/CNI ở Pod traffic.
-- Mesh mTLS/AuthorizationPolicy cho service-to-service.
-- PAM/JIT/managed session cho quản trị.
-- Application RBAC/ABAC/tenant checks ở resource level.
+- Identity-aware ZTNA PEP for user-to-app flows.
+- Network firewalls/SGs/NSGs between segments.
+- Kubernetes NetworkPolicy/CNI for Pod traffic.
+- Mesh mTLS/AuthorizationPolicy for service-to-service traffic.
+- PAM/JIT/managed sessions for administrative tasks.
+- Application RBAC/ABAC/tenant checks at the resource level.
 
-Một PEP không nhất thiết áp được policy cho **mọi network interface/hostNetwork/workload**, nên phải xác minh coverage.
+A single PEP may not cover **every network interface, hostNetwork Pod, or workload**, so verify coverage explicitly.
 
-### 47.3. Giai đoạn 3 — Thiết kế policy theo resource
+### 47.3. Phase 3 — Design Resource-Centric Policies
 
-- Bắt đầu **default deny** cho các ranh giới được lựa chọn.
-- Thêm explicit allows từ dependency graph có owner.
-- Định nghĩa MFA/posture/identity freshness, session expiry.
-- Phân tách environment/tenant/admin actions.
-- Viết **positive/negative test** trước khi áp.
-- Có exception có hạn và rollback rõ.
+- Start with **default deny** at selected boundaries.
+- Add explicit allows derived from owner-backed dependency graphs.
+- Define MFA/posture/identity freshness and session expiration.
+- Separate environments, tenants, and administrative actions.
+- Write **positive and negative tests** before deployment.
+- Establish time-bounded exceptions and clear rollback plans.
 
-### 47.4. Giai đoạn 4 — Canary và xác minh
+### 47.4. Phase 4 — Canary and Verification
 
-- Kiểm thử ở staging với realistic identities.
-- Canary một ứng dụng/nhóm thiết bị/namespace.
-- Quan sát **denied flows, auth failures, latency và SLO**.
-- Kiểm tra control-plane dependencies, DNS/CA/telemetry.
-- Test revoke/expiry, failover, IP family/alternate routes.
-- Mở rộng rollout khi cả app owner và security đồng ý.
+- Test in staging using realistic identities.
+- Canary on a single application, device group, or namespace.
+- Monitor **denied flows, auth failures, latency, and SLOs**.
+- Verify control-plane dependencies: DNS, CA, and telemetry.
+- Test revocation/expiry, failover, IP families, and alternate routes.
+- Expand rollout once both the app owner and security sign off.
 
-### 47.5. Giai đoạn 5 — Continuous improvement
+### 47.5. Phase 5 — Continuous Improvement
 
-- Periodic access review và orphan entitlement cleanup.
-- IaC/policy-as-code + change approvals + drift detection.
-- Certificate/token lifecycle, incident response integration.
-- Threat modeling theo thay đổi kiến trúc.
-- Liên kết IAM/HR/CMDB hoặc asset inventory.
-- Diễn tập JIT, break-glass, IdP/PDP failures theo kỳ.
+- Conduct periodic access reviews and orphan entitlement cleanup.
+- Maintain IaC/policy-as-code, change approvals, and drift detection.
+- Manage certificate/token lifecycles and integrate with incident response.
+- Update threat models alongside architectural changes.
+- Connect IAM, HR, CMDB, or asset inventories.
+- Run periodic drills for JIT, break-glass, and IdP/PDP failures.
 
-## 48. Những sai lầm phổ biến
+## 48. Common Misconceptions
 
-| Hiểu lầm | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Accurate Understanding |
 | --- | --- | --- |
-| “VPN connected nghĩa trusted” | VPN là đường kết nối, không là entitlement | Per-resource authorization |
-| “IP private mặc định an toàn” | Workloads nội bộ cũng có thể bị chiếm | Identity + segmentation |
-| “Zero Trust nghĩa không bao giờ tin ai” | Chính sách vẫn cấp quyền theo bằng chứng | Verify explicitly, least privilege |
-| “ZTNA là một proxy sản phẩm duy nhất” | Có nhiều chức năng PDP/PEP/identity | Kiến trúc theo trust boundary |
-| “Chỉ cần MFA” | Device/session/resource AuthZ còn | MFA + posture + entitlement |
-| “Device compliant là không thể bị nhiễm mã độc” | Posture có thể bị trễ hoặc sai | Risk recheck và giảm blast radius |
-| “Source IP nội bộ là danh tính” | IP/NAT/CGNAT chia sẻ và thay đổi | Cryptographic/workload identity |
-| “Mọi user finance được đọc mọi dữ liệu finance” | Còn tenant/object/department scope | Resource-level permissions |
-| “Firewall TCP/443 đủ phân quyền API” | Không biết method/tenant/resource | App AuthZ và L7 policy |
-| “NetworkPolicy object là traffic đã bị chặn” | CNI có thể không thực thi | Dataplane tests |
-| “Namespace khác nghĩa mạng khác” | Namespace không tự deny Pod connectivity | Explicit network policy |
-| “mTLS nghĩa mọi workload được gọi nhau” | Cert valid không cấp quyền | Principal-specific AuthZ |
-| “Policy chỉ cần ở gateway” | Backend có thể có direct route | Lock down origin/bypass |
-| “Identity header từ client là đáng tin” | Có thể spoof | Signed assertion/trusted proxy |
-| “Thu hồi group là cắt ngay TCP session” | Session/cache/token có lifecycle khác | Test revocation semantics |
-| “JIT quyền mạng đủ cho admin” | DB/OS privileges vẫn rộng | JEA + PAM + audit |
-| “Shared CI token tiết kiệm công sức” | Blast radius rất lớn | Federated narrow credentials |
-| “Private endpoint tự cấp quyền dữ liệu” | Endpoint chỉ định đường mạng | IAM/resource AuthZ |
-| “NAT là DLP/firewall” | NAT chỉ chuyển đổi địa chỉ | Egress controls và logs |
-| “Chặn IPv4 là không còn đường Internet” | IPv6/alternate interfaces còn | Dual-stack route tests |
-| “PDP lỗi thì nên allow tất cả” | Mất ranh giới bảo mật | HA/fail-closed/limited cache policy |
-| “Không thấy traffic nghĩa rule thừa” | DR/periodic jobs hiếm dùng | Review owner trước thu hồi |
-| “Mọi 403 là sai route/PEP” | Có thể là app AuthZ | Correlate tầng khác nhau |
-| “Zero Trust bắt buộc bỏ mọi VPN” | VPN có thể là transport riêng | Giới hạn entitlement sau VPN |
-| “Có policy YAML là đã đạt least privilege” | Need coverage, identity, enforcement, audit | Verify actual flows/decisions |
-| “Chặn tất cả east–west là tốt nhất” | Service dependencies sẽ lỗi | Default deny + approved allows |
-| “Một principal có cert được đọc toàn DB” | Cert là xác thực, không là DB role | App/database least privilege |
-| “Compliance của mọi user cố định” | Roles/device risk đổi theo thời gian | Continuous review/session freshness |
-| “ZTNA thay bảo mật endpoint” | Workload/user device vẫn có thể bị chiếm | EDR/host security + least privilege |
-| “Bảo mật tốt không cần khả năng quan sát” | Không thể biết policy bypass và drift | Audit/flows/positive-negative tests |
+| “VPN connected means trusted” | VPN is a connectivity path, not an entitlement | Per-resource authorization |
+| “Private IPs are safe by default” | Internal workloads can still be compromised | Identity + segmentation |
+| “Zero Trust means trusting no one ever” | Policies still grant access based on evidence | Verify explicitly, least privilege |
+| “ZTNA is a single proxy product” | Involves multiple PDP/PEP/identity functions | Architect around trust boundaries |
+| “MFA alone is enough” | Device, session, and resource AuthZ still matter | MFA + posture + entitlement |
+| “Compliant devices cannot get malware” | Posture telemetry can lag or miss threats | Risk rechecks and blast-radius reduction |
+| “Internal source IP equals identity” | IPs/NAT/CGNAT are shared and reassigned | Cryptographic/workload identity |
+| “Every finance user can read all finance data” | Tenant, object, and department scopes remain | Resource-level permissions |
+| “Firewall TCP/443 suffices for API AuthZ” | Unaware of HTTP methods, tenants, or resources | App AuthZ and L7 policy |
+| “A NetworkPolicy object means traffic is blocked” | The CNI might not enforce it | Dataplane tests |
+| “Different namespace means isolated network” | Namespaces do not deny Pod connectivity automatically | Explicit network policy |
+| “mTLS lets every workload call every other” | Valid certs do not grant authorization | Principal-specific AuthZ |
+| “Policy is only needed at the gateway” | Backends may have direct paths | Lock down origin and bypasses |
+| “Client-supplied identity headers are trustworthy” | Can be spoofed directly | Signed assertions/trusted proxies |
+| “Removing a group drops TCP sessions instantly” | Sessions, caches, and tokens have independent lifecycles | Test revocation semantics |
+| “JIT network access suffices for admins” | DB/OS privileges can still be excessive | JEA + PAM + audit |
+| “Shared CI tokens save effort” | Blast radius becomes massive | Federated narrow credentials |
+| “Private endpoints grant data authorization” | Endpoints only establish private routing | IAM/resource AuthZ |
+| “NAT acts as DLP/firewall” | NAT only translates addresses | Egress controls and logs |
+| “Blocking IPv4 cuts off the Internet” | IPv6 and secondary interfaces remain | Dual-stack route tests |
+| “If PDP fails, fail open to allow all” | Eliminates security boundaries during instability | HA/fail-closed/bounded cache policies |
+| “Zero observed traffic means the rule is unused” | DR and periodic jobs run rarely | Owner review before removal |
+| “Every 403 is a routing/PEP issue” | Can stem from app AuthZ | Correlate across layers |
+| “Zero Trust bans all VPNs” | VPNs can serve as private transport | Constrain entitlements behind VPN |
+| “Having YAML policy achieves least privilege” | Requires coverage, identity, enforcement, and audit | Verify live flows and decisions |
+| “Blocking all east–west is best” | Breaks legitimate service dependencies | Default deny + approved allows |
+| “A principal with a cert can read the whole DB” | Certs verify identity, not DB roles | App/database least privilege |
+| “User compliance is static” | Roles and device risk change continuously | Continuous review/session freshness |
+| “ZTNA replaces endpoint security” | Workloads and user devices can still be breached | EDR/host security + least privilege |
+| “Strong security needs no observability” | Bypass and drift go unnoticed | Audit/flows/positive-negative tests |
 
-## 49. Checklist least privilege cho kết nối nội bộ
+## 49. Least-Privilege Checklist for Internal Connectivity
 
-- [ ] Có danh mục người dùng, thiết bị, workloads và tài nguyên nội bộ với owner.
-- [ ] Mỗi resource có business purpose, data classification và authorized operations.
-- [ ] Không dùng địa chỉ IP, subnet hoặc VPN presence làm nguồn tin cậy duy nhất.
-- [ ] User access được bảo vệ bằng IdP, MFA phù hợp và entitlement resource-specific.
-- [ ] Device posture được sử dụng theo risk policy, có freshness và revocation.
-- [ ] Có chính sách riêng cho contractor/BYOD và restricted applications.
-- [ ] Workloads dùng machine identity/short-lived credentials, không shared human accounts.
-- [ ] mTLS xác thực đúng peer/trust domain; issuer/certificate rotation được giám sát.
-- [ ] Network reachability và API/resource authorization được kiểm tra riêng.
-- [ ] PEP nằm trên mọi đường truy cập dự kiến, không còn direct backend bypass.
-- [ ] ZTNA gateway/proxy identity không thay end-user identity ở backend.
-- [ ] Identity headers được lọc/xác minh, không tin user-supplied headers.
-- [ ] Có dependency graph source → destination → port/protocol → operation → owner.
-- [ ] Default deny được áp ở ranh giới phù hợp, explicit allows theo nhu cầu.
-- [ ] Firewall, SG/NSG và Kubernetes NetworkPolicy không mở cả subnet rộng vô cớ.
-- [ ] Kubernetes CNI thực thi policy; selectors AND/OR và allow union được kiểm thử.
-- [ ] HostNetwork, NodePort, secondary NIC và IPv6 không tạo đường bypass.
-- [ ] DNS/CoreDNS, identity/CA, telemetry và health dependencies có policy tối thiểu.
-- [ ] Cloud/hybrid peering, VPN, transit hub, private endpoints được inventory.
-- [ ] Private endpoints còn có IAM/resource policies và TLS validation.
-- [ ] Có egress controls chống kết nối tới external/metadata destinations ngoài quyền.
-- [ ] Admin/SSH/RDP/DB sessions dùng PAM/JIT/JEA và audit, không cấp quyền thường trực rộng.
-- [ ] CI/CD jobs có scoped federated credentials, hạn chế production/control-plane privileges.
-- [ ] Role/group/permission owners được gắn rõ và access review định kỳ.
-- [ ] Exceptions có approval, owner, phạm vi, TTL/expiry và test thu hồi.
-- [ ] Revoke user/device/workload được kiểm tra với **new và existing sessions**.
-- [ ] Policy cache/PEP/PDP failure modes được xác định, không âm thầm fail-open.
-- [ ] IdP/PEP/CA có HA, lifecycle, monitoring và runbook.
-- [ ] Failover không chuyển traffic sang tenant, region hay trust domain không được phép.
-- [ ] Audit logs ghi principal, device, resource, action, decision, policy version, timestamp.
-- [ ] Network flow/mesh/app logs được correlate, không chứa raw credentials/payload nhạy cảm.
-- [ ] Có alert access ngoài giờ, admin entitlement drift, posture loss, service identity anomaly.
-- [ ] Có positive tests cho user/workload hợp lệ và negative tests cho mọi đường cấm.
-- [ ] Tests bao gồm IPv4/IPv6, direct IP, API method/tenant, JIT expiry, device posture.
-- [ ] Rollout theo canary với app owner, security và SRE, có rollback không mở all-access.
-- [ ] Threat model và policy-as-code được cập nhật sau thay đổi dịch vụ.
-- [ ] Mọi thử nghiệm chỉ dùng tài sản/identities được phép, không tạo tải gây hại.
+- [ ] Maintained inventory of users, devices, workloads, and internal resources with owners.
+- [ ] Every resource defines business purpose, data classification, and authorized operations.
+- [ ] IP addresses, subnets, or VPN presence are never used as the sole trust source.
+- [ ] User access is protected by IdP, appropriate MFA, and resource-specific entitlements.
+- [ ] Device posture aligns with risk policy, including freshness and revocation handling.
+- [ ] Dedicated policies exist for contractors/BYOD and restricted applications.
+- [ ] Workloads use machine identities/short-lived credentials rather than shared human accounts.
+- [ ] mTLS verifies peer identity and trust domain; issuer/cert rotation is monitored.
+- [ ] Network reachability and API/resource authorization are verified independently.
+- [ ] PEPs sit on all intended access paths with no direct backend bypasses remaining.
+- [ ] ZTNA gateway/proxy identity never substitutes for end-user identity at the backend.
+- [ ] Identity headers are stripped/verified; user-supplied headers are never trusted.
+- [ ] Dependency graph exists mapping source → destination → port/protocol → operation → owner.
+- [ ] Default deny is enforced at appropriate boundaries with explicit need-based allows.
+- [ ] Firewalls, SGs/NSGs, and Kubernetes NetworkPolicies avoid overly broad subnet opens.
+- [ ] Kubernetes CNI enforces policies; AND/OR selectors and additive rule unions are tested.
+- [ ] HostNetwork, NodePort, secondary NICs, and IPv6 do not create bypass paths.
+- [ ] DNS/CoreDNS, identity/CA, telemetry, and health dependencies have minimal allow rules.
+- [ ] Cloud/hybrid peering, VPN, transit hubs, and private endpoints are inventoried.
+- [ ] Private endpoints still enforce IAM/resource policies and TLS validation.
+- [ ] Egress controls block unauthorized external and metadata connections.
+- [ ] Admin/SSH/RDP/DB sessions use PAM/JIT/JEA and auditing instead of broad standing access.
+- [ ] CI/CD jobs use scoped federated credentials with limited production/control-plane rights.
+- [ ] Role/group/permission owners are assigned and periodic access reviews run on schedule.
+- [ ] Exceptions include approvals, owners, scope, TTL/expiry, and revocation tests.
+- [ ] User/device/workload revocation is tested for **both new and existing sessions**.
+- [ ] Policy cache and PEP/PDP failure modes are defined with no silent fail-open.
+- [ ] IdP/PEP/CA maintain HA, lifecycle tracking, monitoring, and runbooks.
+- [ ] Failover does not route traffic into unauthorized tenants, regions, or trust domains.
+- [ ] Audit logs record principal, device, resource, action, decision, policy version, and timestamp.
+- [ ] Network flow, mesh, and app logs correlate cleanly without leaking raw credentials/sensitive payloads.
+- [ ] Alerts exist for off-hours access, admin entitlement drift, posture loss, and service identity anomalies.
+- [ ] Positive tests cover legitimate users/workloads and negative tests cover prohibited paths.
+- [ ] Tests cover IPv4/IPv6, direct IP, API method/tenant, JIT expiry, and device posture.
+- [ ] Rollouts use canaries with app owner, security, and SRE sign-off plus safe non-all-access rollbacks.
+- [ ] Threat models and policy-as-code stay updated after service changes.
+- [ ] All tests target authorized assets/identities without generating harmful load.
 
-## 50. Tổng kết
+## 50. Summary
 
-**Least privilege cho kết nối nội bộ** là cách biến nguyên tắc Zero Trust thành quyết định truy cập cụ thể theo **chủ thể, tài nguyên, hành động, bối cảnh và thời hạn**, thay vì tin rằng có IP private, vào VPN hoặc thuộc cùng namespace là đủ. Truy cập đúng phải được giới hạn ở cả **đường mạng**, **danh tính kênh**, **quyền trên ứng dụng/dữ liệu** và **lifecycle của phiên**.
+**Least privilege for internal connectivity** turns Zero Trust principles into concrete access decisions based on **principal, resource, action, context, and duration**, rather than trusting private IPs, VPN membership, or shared namespaces. Proper access must be constrained across the **network path**, **channel identity**, **application/data permissions**, and **session lifecycle**.
 
-Một mô hình thành công dùng **ZTNA PEP/PDP, MFA/device posture, JIT/PAM, service identity/mTLS, microsegmentation, Kubernetes NetworkPolicy, cloud/on-prem firewall, IAM và resource-level authorization** theo nhu cầu thực. Hệ thống phải ghi nhận được **đúng ai đã được quyền gì, vì sao, trong bao lâu, qua đường nào và điều gì xảy ra khi quyền bị thu hồi hoặc enforcement point gặp lỗi**. Chỉ đọc cấu hình policy là chưa đủ; cần kiểm chứng **positive/negative traffic và policy decisions** trên đường đi thực.
+An effective model combines **ZTNA PEP/PDP, MFA/device posture, JIT/PAM, service identity/mTLS, microsegmentation, Kubernetes NetworkPolicy, cloud/on-prem firewalls, IAM, and resource-level authorization** aligned to real operational needs. The system must clearly answer **who received what permission, why, for how long, over which path, and what happens when access is revoked or an enforcement point fails**. Reading policy configs alone is never enough; **positive/negative traffic flows and policy decisions** must be verified on live paths.
 
-Trong **SECURITY_NETWORK_SECURITY**, least privilege giảm khả năng di chuyển ngang và lạm dụng quyền khi một thành phần bị chiếm, đồng thời giữ các luồng nghiệp vụ hợp lệ hoạt động. Tiêu chí đạt yêu cầu là **những kết nối được phê duyệt đi đúng nguồn–đích và quyền; kết nối không cần thiết bị chặn; người và máy không giữ đặc quyền quá hạn; và mỗi quyết định allow/deny đều có bằng chứng rõ ràng để điều tra, kiểm toán và cải tiến**.
+Within **SECURITY_NETWORK_SECURITY**, least privilege limits lateral movement and privilege abuse when a component is compromised while keeping valid business flows operational. Success means **approved connections follow intended source–destination paths and permissions; unnecessary paths remain blocked; humans and machines hold no expired privileges; and every allow/deny decision yields clear evidence for investigation, auditing, and continuous improvement**.

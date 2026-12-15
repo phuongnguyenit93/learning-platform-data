@@ -1,66 +1,66 @@
-# Fail closed: giữ ranh giới truy cập khi kiểm soát IAM gặp lỗi
+# Fail closed: preserving access boundaries when IAM controls fail
 
-## 1. Lỗi kiểm tra không được trở thành quyền truy cập
+## 1. Check failures must not turn into access permissions
 
-**Fail closed** là nguyên tắc giữ trạng thái không cho thực hiện một hành động được bảo vệ khi hệ thống không thể xác minh một điều kiện bảo mật bắt buộc để cho phép hành động đó.
+**Fail closed** is the principle of maintaining a state that refuses to execute a protected action when the system cannot verify a mandatory security condition required to allow that action.
 
-Trong IAM, lỗi có thể xuất hiện ở nhiều nơi: không truy cập được kho phiên, dịch vụ phân quyền hết thời gian chờ, dữ liệu thành viên bị thiếu, kết quả xác thực MFA không xác minh được hoặc bộ máy chính sách trả về dữ liệu không hợp lệ.
+In IAM, failures can occur in many places: unreachable session stores, authorization service timeouts, missing membership data, unverifiable MFA results, or a policy engine returning malformed data.
 
-Nguyên tắc quan trọng là:
+The key rule is:
 
 ```text
-Không xác minh được điều kiện bắt buộc
-    không đồng nghĩa
-Điều kiện đã được đáp ứng
+Unable to verify a mandatory condition
+    does not mean
+The condition has been satisfied
 ```
 
-Ví dụ, Lan yêu cầu xuất hợp đồng của An Bình. Chính sách yêu cầu Lan có quyền xuất còn hiệu lực và hoàn tất điều kiện xác thực tương ứng. Nếu dịch vụ quyền không phản hồi và hệ thống không có bằng chứng hợp lệ thay thế theo chính sách, request không được tự chạy chỉ để tránh gián đoạn công việc.
+For example, Lan requests to export An Binh's contracts. Policy requires Lan to hold valid export permission and satisfy corresponding authentication conditions. If the permission service fails to respond and the system has no policy-permitted substitute evidence, the request must not run automatically merely to avoid work disruption.
 
-Fail closed không nhất thiết làm ứng dụng dừng toàn bộ. Trang giới thiệu công khai có thể tiếp tục hoạt động, trong khi API xuất hợp đồng từ chối xử lý do chưa đủ bằng chứng. Phạm vi bị ảnh hưởng cần đi theo điều kiện kiểm soát của từng tài nguyên và hành động.
+Fail closed does not necessarily halt the entire application. Public landing pages can keep operating while the contract export API rejects processing due to insufficient evidence. Affected scope should follow the control requirements of each resource and action.
 
-## 2. Phân biệt fail closed, fail open và deny by default
+## 2. Distinguishing fail closed, fail open, and deny by default
 
-| Khái niệm | Tình huống chính | Ví dụ |
+| Concept | Primary situation | Example |
 | --- | --- | --- |
-| Deny by default | Không có một căn cứ cho phép áp dụng được | Người dùng không có grant đọc tài nguyên thì bị từ chối |
-| Fail closed | Không thể hoàn tất một kiểm tra bắt buộc | Không đọc được trạng thái thu hồi quyền thì không thực hiện thao tác cần trạng thái đó |
-| Fail open | Lỗi kiểm tra dẫn đến bỏ qua điều kiện hoặc cho phép | PDP timeout thì coi như có quyền |
-| Suy giảm có kiểm soát | Một chính sách đã định cho phép một khả năng hạn chế với bằng chứng còn hợp lệ | Chỉ cho đọc một loại dữ liệu đã được cấp khi đáp ứng đủ điều kiện của chế độ đó |
+| Deny by default | No applicable allow basis exists | A user without a resource read grant is denied |
+| Fail closed | A mandatory check cannot be completed | Unable to read permission revocation state, so operations needing that state do not run |
+| Fail open | A check failure causes conditions to be skipped or allowed | PDP times out, so access is treated as permitted |
+| Controlled degradation | A defined policy permits a bounded capability with still-valid evidence | Only allow reading a granted data type when all conditions of that mode are met |
 
-Fail closed và deny by default hỗ trợ nhau nhưng giải quyết hai câu hỏi khác nhau. Một hệ thống có thể mặc định từ chối khi không có quyền, nhưng lại cho qua mọi request khi dịch vụ quyền lỗi. Hệ thống đó vẫn có đường fail open.
+Fail closed and deny by default reinforce each other yet answer different questions. A system can deny by default when permissions are absent, yet let every request through when the permission service fails. That system still has a fail-open path.
 
-Cũng cần phân biệt lỗi vận hành với việc xác minh thất bại:
+Operational errors must also be distinguished from failed verifications:
 
-- Token có chữ ký sai là bằng chứng không được chấp nhận.
-- Dịch vụ cần thiết để kiểm tra token không truy cập được là một tình trạng chưa xác minh được.
-- Chủ thể có danh tính hợp lệ nhưng thiếu quyền là một quyết định từ chối nghiệp vụ.
+- A token with an invalid signature is unacceptable evidence.
+- A service needed to check tokens being unreachable is an unverifiable condition.
+- A subject with a valid identity lacking permission is a business denial decision.
 
-Cả ba có thể dẫn đến không thực hiện hành động, nhưng cần lý do nội bộ, phản hồi và cách khắc phục khác nhau.
+All three may result in not executing the action, yet require distinct internal reasons, responses, and remediation.
 
-## 3. Xác định điều kiện nào thực sự bắt buộc
+## 3. Identifying which conditions are truly mandatory
 
-Không thể áp dụng fail closed chính xác nếu hệ thống chưa định nghĩa rõ dữ liệu nào cần cho quyết định.
+Fail closed cannot be applied accurately if the system has not clearly defined which inputs a decision requires.
 
-Với một yêu cầu xuất hợp đồng, có thể cần:
+A contract export request might need:
 
-1. Danh tính của người yêu cầu đã được xác thực.
-2. Token hoặc phiên áp dụng đúng dịch vụ đang bảo vệ.
-3. Tài khoản và tư cách thành viên còn được chấp nhận.
-4. Quyền xuất dữ liệu đúng tenant và tài nguyên.
-5. Điều kiện xác thực tăng cường nếu chính sách yêu cầu.
-6. Các nghĩa vụ như giới hạn dữ liệu hoặc ghi nhận audit bắt buộc.
+1. Authenticated identity of the requester.
+2. Token or session valid for the exact service being protected.
+3. Account and membership still acceptable.
+4. Export permission for the right tenant and resource.
+5. Step-up authentication condition if policy requires it.
+6. Obligations such as data restrictions or mandatory audit recording.
 
-Không phải mọi request đều phải gọi tất cả dịch vụ này trực tuyến. Kiến trúc có thể cho phép sử dụng bằng chứng đã được kiểm chứng và còn hiệu lực trong một phạm vi thời gian rõ ràng.
+Not every request must call all of these services online. The architecture may allow using verified evidence that remains valid within an explicit time window.
 
-Điều cần hỏi là: “Theo hợp đồng bảo mật của hành động này, bằng chứng hiện có đã đủ chưa?”. Không nên biến câu hỏi thành “Mọi phụ thuộc có đang trực tuyến không?” hoặc “Có lỗi mạng nào thì cứ chặn hết ứng dụng”.
+The question to ask is: "Under this action's security contract, is currently available evidence sufficient?". Never turn the question into "Are all dependencies online?" or "Whenever any network error happens, block the whole application".
 
-Ví dụ, nếu API được thiết kế xác minh token bằng một khóa đã có trong tập khóa tin cậy còn hiệu lực, việc dịch vụ phân phối khóa tạm thời lỗi không nhất thiết làm bằng chứng đó mất giá trị ngay. Nhưng nếu token chỉ đến một khóa chưa được nhận diện, lỗi tải khóa không phải lý do bỏ qua kiểm tra chữ ký.
+For instance, if an API is designed to verify tokens using a valid key already in a trusted key set, a temporary outage of the key-distribution service does not necessarily invalidate that evidence immediately. However, if a token references an unrecognized key, a key-fetch failure is not a reason to skip signature verification.
 
-## 4. Những vị trí thường phát sinh fail open
+## 4. Common places where fail open arises
 
-### 4.1. Khối xử lý ngoại lệ trả về cho phép
+### 4.1. Exception handlers returning allow
 
-Mã giả nguy hiểm:
+Dangerous pseudocode:
 
 ```text
 function canExport(request):
@@ -70,18 +70,18 @@ function canExport(request):
         return true
 ```
 
-Bất kỳ lỗi kết nối, lỗi định dạng hoặc lỗi chương trình nào cũng có thể biến thành quyền xuất dữ liệu.
+Any connection failure, formatting error, or bug can turn into data export permission.
 
-Một nguyên tắc phù hợp hơn:
+A more appropriate rule:
 
 ```text
-Chỉ một quyết định ALLOW hợp lệ mới đi tiếp.
-Lỗi, kết quả thiếu hoặc kết quả không nhận diện được đều không chạy hành động.
+Only a valid ALLOW decision proceeds.
+Errors, missing results, or unrecognized results do not run the action.
 ```
 
-### 4.2. Dùng giá trị mặc định rộng
+### 4.2. Using broad default values
 
-Các giá trị mặc định có thể tạo đường vượt kiểm soát:
+Default values can create control bypasses:
 
 ```text
 roles = loadRoles() or ["admin"]
@@ -89,38 +89,38 @@ tenantId = verifiedTenantId or "all-tenants"
 mfaRequired = loadPolicy() or false
 ```
 
-Khi dữ liệu thiếu, những mặc định này làm quyền rộng hơn.
+When data is missing, these defaults widen permissions.
 
-Đối với dữ liệu bắt buộc, cần biểu diễn trạng thái thiếu hoặc lỗi rõ ràng. Không dùng `null`, danh sách rỗng hoặc một giá trị đặc biệt để vừa mang nghĩa “không có dữ liệu” vừa mang nghĩa “không giới hạn”.
+For mandatory inputs, represent missing or error states explicitly. Never use `null`, an empty list, or a sentinel value to mean both "no data" and "unrestricted".
 
-### 4.3. Chuyển sang một đường xác thực yếu hơn
+### 4.3. Falling back to a weaker authentication path
 
-Nếu kiểm tra SSO hoặc MFA lỗi, ứng dụng không nên tự mở một đường đăng nhập thay thế bỏ các điều kiện bắt buộc.
+If SSO or MFA checks fail, the application should not automatically open an alternative login path skipping mandatory conditions.
 
-Một đường dự phòng có thể hợp lệ nếu được thiết kế và bảo vệ bằng chính sách riêng. Nó không nên xuất hiện như một nhánh tiện lợi trong xử lý lỗi của luồng chính.
+A fallback path can be valid if designed and protected by its own dedicated policy. It must not appear as a convenient branch inside the primary flow's error handler.
 
-### 4.4. Cho phép dữ liệu đi qua trước khi kiểm tra xong
+### 4.4. Letting data pass before checks finish
 
-Trả dữ liệu rồi mới gọi PDP, bắt đầu xuất tệp trong khi chờ kiểm tra hoặc thực hiện một phần thao tác trước khi xác minh đầy đủ đều làm fail closed mất tác dụng.
+Returning data before calling the PDP, starting file export while awaiting checks, or executing part of an operation prior to full verification defeats fail closed.
 
-Một response từ chối sau khi side effect đã xảy ra không bảo vệ được tác động đã tạo.
+A denial response after side effects already occurred cannot undo the created impact.
 
-## 5. Luồng xử lý tại điểm thực thi
+## 5. Processing flow at the enforcement point
 
-Một điểm thực thi chính sách cần giữ request ở trạng thái chưa được phép cho đến khi có quyết định hợp lệ và các nghĩa vụ có thể được thực hiện.
+A policy enforcement point must hold the request in an unauthorized state until a valid decision arrives and obligations can be fulfilled.
 
 ```text
-Nhận request
-    -> xác minh danh tính và phạm vi
-    -> lấy bằng chứng bắt buộc
-    -> đánh giá chính sách
-    -> kiểm tra quyết định và nghĩa vụ
-    -> thực hiện hành động
+Receive request
+    -> verify identity and scope
+    -> fetch mandatory evidence
+    -> evaluate policy
+    -> validate decision and obligations
+    -> execute action
 ```
 
-Nếu một bước trước thực thi không hoàn tất, hành động được bảo vệ chưa được chạy.
+If any pre-execution step fails to complete, the protected action is not run.
 
-Mã giả minh họa:
+Illustrative pseudocode:
 
 ```text
 function exportContracts(request, credential):
@@ -155,63 +155,63 @@ function exportContracts(request, credential):
     return executeExportWithinDecision(decision)
 ```
 
-Một kết quả `ALLOW` cần đúng chủ thể, hành động, tài nguyên, phạm vi và hiệu lực. Không dùng kết quả cũ cho request khác hoặc bỏ qua nghĩa vụ chỉ vì đã thấy chữ cho phép.
+An `ALLOW` result must match the right subject, action, resource, scope, and validity. Never reuse an old result for a different request or drop obligations merely because an allow string appeared.
 
-Trong triển khai thực tế, các bước xác minh danh tính và phạm vi cũng phải có xử lý lỗi an toàn. Không đặt chúng ngoài thiết kế fail closed chỉ vì chúng nằm trước ví dụ về dịch vụ quyền.
+In real implementations, identity and scope verification steps must also handle errors safely. Never leave them outside fail-closed design merely because they sit before the permission service example.
 
-## 6. Áp dụng vào từng lớp IAM
+## 6. Applying across IAM layers
 
-### 6.1. Xác thực và kiểm tra token
+### 6.1. Authentication and token verification
 
-Nếu không xác minh được chữ ký, nguồn phát hành, đối tượng nhận hoặc điều kiện hiệu lực bắt buộc của token, không sử dụng danh tính tự khai trong token để mở quyền.
+If a token's signature, issuer, audience, or mandatory validity conditions cannot be verified, never use the self-asserted identity inside the token to open access.
 
-Không chuyển từ “không kiểm tra được chữ ký” sang “chỉ giải mã payload để lấy user ID”.
+Never fall back from "cannot verify signature" to "just decode payload to get user ID".
 
-Nếu một API bắt buộc truy vấn trạng thái token trực tuyến và không có cơ chế bằng chứng thay thế được chấp nhận, lỗi truy vấn không được hiểu là token đang hoạt động.
+If an API requires online token status checks and has no accepted substitute evidence mechanism, a lookup error must not be interpreted as the token being active.
 
-Với xác minh cục bộ, phải áp dụng đúng tập khóa và giới hạn tin cậy đã cấu hình. Không tải hoặc chấp nhận một khóa từ địa chỉ tùy ý mà token yêu cầu chỉ để vượt qua lỗi nhận diện khóa.
+For local verification, enforce the configured key set and trust boundaries. Never fetch or accept a key from an arbitrary URL requested by the token just to bypass key-lookup errors.
 
-### 6.2. Kho phiên
+### 6.2. Session stores
 
-Nếu ứng dụng cần đọc kho phiên để xác nhận phiên còn hiệu lực, lỗi đọc không được biến thành một phiên đã xác thực.
+If the application must read a session store to confirm a session remains valid, a read error must not turn into an authenticated session.
 
-Cũng không nên tạo một phiên mới đã đăng nhập chỉ vì bản ghi phiên cũ không đọc được.
+Nor should a new signed-in session be created merely because the old session record could not be read.
 
-Một đường đọc công khai có thể tiếp tục phục vụ như truy cập công khai nếu được thiết kế tường minh. Nó không được vô tình trả nội dung cá nhân hóa hoặc quyền của phiên chưa xác minh.
+A public read path can continue serving as public access if explicitly designed. It must not accidentally return personalized content or unverified-session permissions.
 
-### 6.3. Phân quyền và tenant context
+### 6.3. Authorization and tenant context
 
-Không lấy được quan hệ thành viên không có nghĩa người dùng được coi là thành viên mặc định.
+Failing to retrieve membership relationships does not mean the user is treated as a default member.
 
-Thiếu tenant context không có nghĩa bỏ bộ lọc tenant. Cần đặc biệt kiểm tra các hàm dựng truy vấn động: nếu chỉ thêm điều kiện khi `tenantId != null`, lỗi xác lập tenant có thể khiến truy vấn mở rộng sang toàn bộ dữ liệu.
+Missing tenant context does not mean dropping the tenant filter. Inspect dynamic query builders carefully: if a filter is added only when `tenantId != null`, a tenant-resolution failure can expand the query across all data.
 
-### 6.4. MFA và xác thực tăng cường
+### 6.4. MFA and step-up authentication
 
-Kết quả xác thực bổ sung cần được kiểm tra và ràng buộc với đúng chủ thể, luồng và mục đích.
+Additional authentication results must be verified and bound to the right subject, flow, and purpose.
 
-Nếu dịch vụ MFA lỗi, không tự sửa chính sách thành “MFA không bắt buộc”. Nếu callback thiếu dữ liệu xác minh, không đánh dấu hoàn tất dựa trên tham số do client tự gửi.
+If the MFA service fails, do not automatically alter policy to "MFA not required". If a callback lacks verification data, do not mark completion based on client-supplied parameters.
 
-Tình trạng lỗi cũng không chứng minh người dùng nhập sai mã. Cần phân loại đúng để tránh biến lỗi hạ tầng thành khóa tài khoản không cần thiết.
+An error state also does not prove the user entered a wrong code. Classify accurately to prevent infrastructure errors from turning into unnecessary account lockouts.
 
-### 6.5. Đăng ký và khôi phục tài khoản
+### 6.5. Account registration and recovery
 
-Nếu không xác minh được bằng chứng khôi phục, không đổi mật khẩu, thêm phương thức MFA hoặc cấp lại quyền quản trị.
+If recovery evidence cannot be verified, do not change passwords, add MFA methods, or re-grant admin permissions.
 
-Một luồng khôi phục yếu khi hệ thống chính lỗi có thể trở thành đường vượt toàn bộ các kiểm soát đăng nhập khác.
+A weak recovery flow during primary system outages can become a bypass across all other login controls.
 
-### 6.6. Workload và job nền
+### 6.6. Workloads and background jobs
 
-Danh tính dịch vụ hợp lệ chưa đủ để bỏ qua quyền của tác vụ.
+A valid service identity does not suffice to skip task-level permissions.
 
-Nếu job không có phạm vi hoặc quyền ủy nhiệm cần thiết, không thực hiện với toàn bộ quyền kỹ thuật của worker. Có thể đưa job vào trạng thái chờ hoặc thất bại có lý do để tiếp tục có kiểm soát khi phụ thuộc phục hồi.
+If a job lacks required scope or delegation permissions, do not execute with all technical privileges of the worker. The job can be placed in a waiting state or failed with a clear reason for controlled resumption once dependencies recover.
 
-Retry không được bỏ qua bước xác minh chỉ vì lần xử lý trước đã bị lỗi.
+Retries must not skip verification steps merely because the previous attempt failed.
 
-## 7. Cache còn hiệu lực không đồng nghĩa fail open
+## 7. Valid cache does not equal fail open
 
-Cache thường cần thiết để giảm độ trễ và phụ thuộc. Vấn đề không phải có dùng cache hay không, mà là bằng chứng cache có còn đáp ứng hợp đồng của quyết định không.
+Caches are often needed to reduce latency and dependency load. The issue is not whether caching is used, but whether cached evidence still satisfies the decision's contract.
 
-Ví dụ một bản ghi:
+Example record:
 
 ```text
 subject: user-lan
@@ -219,123 +219,123 @@ tenant: tenant-an-binh
 action: contract:export
 resourceScope: project-27
 policyVersion: policy-24
-validatedAt: thời điểm xác minh
-validUntil: giới hạn được chấp nhận
+validatedAt: verification timestamp
+validUntil: accepted bound
 decision: ALLOW
 ```
 
-Có thể tái sử dụng nếu toàn bộ điều kiện áp dụng vẫn được đáp ứng theo thiết kế. Không được dùng bản ghi này để xuất tenant khác hoặc một tập dữ liệu rộng hơn.
+It may be reused if all applicable conditions remain satisfied per design. Never use this record to export another tenant or a broader dataset.
 
-Một chính sách cache cần xác định:
+A cache policy must specify:
 
-- Những thành phần nào tạo nên khóa cache.
-- Thời điểm nào là mốc tính độ mới.
-- Phiên bản chính sách hoặc trạng thái nào làm mất hiệu lực.
-- Hành động nào cho phép bằng chứng cache, hành động nào cần dữ liệu mới.
-- Cách xử lý khi cache hết hiệu lực nhưng không thể làm mới.
+- Which components compose the cache key.
+- Which timestamp anchors freshness calculations.
+- Which policy version or state invalidates entries.
+- Which actions allow cached evidence vs. require fresh data.
+- How to handle expired cache entries that cannot be refreshed.
 
-Không làm mới tuổi của bằng chứng chỉ bằng cách đọc lại cache. Nếu mỗi lần đọc lại đặt thời hạn mới mà không xác minh lại nguồn cần thiết, một quyết định cũ có thể tồn tại không giới hạn.
+Never refresh evidence age merely by reading from the cache again. If every read resets the expiration without re-verifying required sources, a stale decision can persist indefinitely.
 
-Tương tự, một bản chính sách đã biết là hợp lệ có thể được dùng khi đáp ứng điều kiện phiên bản và hiệu lực của hệ thống. Không tự quay về một chính sách cũ, rộng hơn hoặc đã bị thu hồi chỉ vì bản hiện hành không tải được.
+Similarly, a known valid policy snapshot may be used when meeting the system's versioning and validity conditions. Never fall back to an older, broader, or revoked policy merely because the current version failed to load.
 
-## 8. Quyền thay đổi trong khi thao tác đang chạy
+## 8. Permissions changing while operations are in progress
 
-Fail closed cần được xét cả với kết nối dài hạn và công việc có nhiều bước.
+Fail closed must also account for long-lived connections and multi-step work.
 
-### 8.1. Khoảng cách giữa kiểm tra và thực thi
+### 8.1. Gap between checking and execution
 
-Một request có thể được cho phép lúc bắt đầu, nhưng tài nguyên hoặc quyền thay đổi trước khi ghi dữ liệu.
+A request may be permitted at the start, yet the resource or permissions change before writing data.
 
-Với hành động nhạy cảm, hệ thống cần xác định điều kiện nào phải còn đúng tại thời điểm thực thi. Có thể cần kiểm tra lại, ràng buộc phiên bản hoặc cơ chế giao dịch phù hợp.
+For sensitive actions, identify which conditions must remain true at execution time. Re-checking, version binding, or appropriate transactional mechanisms may be needed.
 
-Không có một cách duy nhất cho mọi nghiệp vụ, nhưng phải tránh giả định rằng quyết định ban đầu luôn áp dụng vô thời hạn.
+There is no single approach for every business workflow, but avoid assuming an initial decision applies indefinitely.
 
-### 8.2. Kết nối và luồng dữ liệu
+### 8.2. Connections and data streams
 
-Một kết nối đã được thiết lập có thể tiếp tục gửi dữ liệu sau lúc nguồn quyền gặp lỗi hoặc quyền bị thu hồi.
+An established connection might keep sending data after the permission source fails or permissions are revoked.
 
-Thiết kế cần quy định thời điểm đánh giá lại và cách dừng gửi dữ liệu hoặc đóng kết nối khi không còn đủ bằng chứng bắt buộc. Không để kết nối tồn tại mãi chỉ vì đã xác thực lúc mở.
+Design must specify re-evaluation intervals and how to halt data transmission or close connections when mandatory evidence is no longer sufficient. Do not let connections live forever merely because they authenticated on open.
 
-### 8.3. Công việc nhiều bước và hàng loạt
+### 8.3. Multi-step and bulk work
 
-Với xuất báo cáo hoặc xử lý hàng loạt, cần xác định đơn vị cấp quyền và đơn vị tạo tác động.
+For report exports or batch processing, define the unit of authorization and the unit of side effects.
 
-Nếu hợp đồng yêu cầu kiểm tra toàn bộ trước khi chạy, lỗi ở một điều kiện bắt buộc phải ngăn tác động chưa được cho phép. Nếu hỗ trợ từng phần, chỉ phần đã được xác lập quyền theo hợp đồng mới được xử lý.
+If the contract requires checking everything before running, a failure on one mandatory condition must prevent unauthorized side effects. If partial execution is supported, process only items whose permissions are established per contract.
 
-Khi một tác động không thể hoàn tác đã xảy ra, hệ thống không nên tuyên bố rằng việc từ chối cuối cùng đã xóa được hậu quả. Cần ghi nhận trạng thái thực tế để phục hồi và điều tra.
+Once an irreversible side effect has occurred, the system must not claim a final denial erased the impact. Record actual state for recovery and investigation.
 
-## 9. Audit bắt buộc và lỗi ghi nhật ký
+## 9. Mandatory auditing and logging failures
 
-Không phải mọi lỗi gửi telemetry đều có cùng ý nghĩa bảo mật.
+Not every telemetry failure carries the same security meaning.
 
-Nếu metrics phục vụ quan sát tạm thời lỗi nhưng kiểm soát truy cập và audit bắt buộc vẫn hoạt động, không nhất thiết phải chặn mọi request. Ngược lại, nếu một hành động đặc quyền yêu cầu có dấu vết audit bền vững trước khi hoàn tất, không ghi được dấu vết đó có thể là điều kiện ngăn hành động.
+If operational observability metrics fail temporarily while access controls and mandatory auditing remain functional, blocking all requests may not be necessary. Conversely, if a privileged action requires a durable audit trail before completion, failing to record that trail can be a condition blocking the action.
 
-Cần tách rõ:
+Separate clearly:
 
-| Loại dữ liệu | Mục đích | Hành vi khi lỗi cần được định nghĩa |
-| --- | --- | --- |
-| Metrics vận hành | Theo dõi tải và độ trễ | Có thể suy giảm quan sát theo chính sách |
-| Log chẩn đoán | Hỗ trợ xử lý lỗi | Không mặc định làm mất mọi khả năng truy cập |
-| Audit bắt buộc | Ghi nhận hành động nhạy cảm và trách nhiệm | Phải đáp ứng mức bền vững đã yêu cầu |
+| Data type | Purpose | Behavior on failure to define |
+|---|---|---|
+| Operational metrics | Track load and latency | Observability may degrade per policy |
+| Diagnostic logs | Assist troubleshooting | Should not by default cut off all access |
+| Mandatory audit | Record sensitive actions and accountability | Must meet required durability guarantees |
 
-Nếu audit được gửi bất đồng bộ, cần xác định thời điểm đã được coi là ghi nhận bền vững. Một bản ghi còn nằm trong bộ nhớ tiến trình có thể mất khi tiến trình dừng.
+If audits are sent asynchronously, define when recording is considered durable. A record sitting only in process memory can be lost if the process stops.
 
-Có thể cần cơ chế ghi bền vững hoặc phối hợp với giao dịch nghiệp vụ. Không chỉ bắt lỗi gửi log rồi tiếp tục một hành động mà chính sách yêu cầu audit phải thành công.
+Durable persistence or coordination with business transactions may be needed. Never merely catch a log-send error and proceed with an action whose policy requires auditing to succeed.
 
-Các bản ghi lỗi cũng không được chứa token, mật khẩu hoặc bí mật để “dễ điều tra”.
+Error records must also never contain tokens, passwords, or secrets for "easier investigation".
 
-## 10. Giảm gián đoạn mà vẫn giữ fail closed
+## 10. Reducing disruption while staying fail closed
 
-### 10.1. Giới hạn thời gian chờ
+### 10.1. Bounding timeouts
 
-Một kiểm soát không phản hồi có thể làm request bị treo và chiếm tài nguyên.
+An unresponsive control can leave requests hanging and tie up resources.
 
-Thời gian chờ cần có giới hạn phù hợp với luồng xử lý. Khi hết giới hạn, request không thực hiện hành động được bảo vệ và trả về trạng thái lỗi phù hợp.
+Timeouts need bounds suited to the processing flow. Upon timeout, requests must not execute the protected action and should return an appropriate error state.
 
-Không retry vô hạn hoặc làm nhiều lớp cùng retry đến mức sự cố phụ thuộc trở thành quá tải toàn hệ thống.
+Avoid unbounded retries or multi-layer cascading retries that turn a dependency outage into system-wide overload.
 
-### 10.2. Circuit breaker không cấp quyền
+### 10.2. Circuit breakers do not grant permissions
 
-Circuit breaker có thể giúp ngừng gọi dồn dập vào một dịch vụ đang lỗi. Khi ngắt mạch, hành vi thay thế vẫn phải giữ điều kiện bảo mật.
+Circuit breakers help stop hammering a failing service. When the circuit is open, fallback behavior must still uphold security conditions.
 
-Một kết quả “không gọi PDP vì mạch đang mở” không phải kết quả `ALLOW`.
+A "skipped calling PDP because circuit is open" outcome is not an `ALLOW` result.
 
-### 10.3. Dự phòng và thu hẹp phạm vi ảnh hưởng
+### 10.3. Redundancy and narrowing blast radius
 
-Có thể tăng độ sẵn sàng bằng nguồn dữ liệu dự phòng, sao chép chính sách hợp lệ và tách phụ thuộc giữa các nhóm chức năng.
+Availability can be improved using redundant data sources, valid policy replication, and separating dependencies across functional groups.
 
-Ví dụ, lỗi dịch vụ kiểm tra điều kiện đặc biệt cho xuất dữ liệu không nhất thiết ngăn mọi trang công khai. Nhưng nó vẫn phải ngăn thao tác xuất nếu điều kiện đó là bắt buộc.
+For example, failure of a special-condition service for data export need not block public pages. Yet it must still block exports if that condition is mandatory.
 
-Điểm cần bảo vệ là điều kiện của hành động, không phải mục tiêu làm tất cả tính năng cùng thành công hoặc cùng thất bại.
+What must be protected are each action's conditions, not a goal of making all features succeed or fail together.
 
-### 10.4. Suy giảm có kiểm soát phải được thiết kế trước
+### 10.4. Controlled degradation must be designed beforehand
 
-Một chế độ hạn chế chỉ hợp lệ nếu đã xác định chủ thể, dữ liệu, hành động, thời hạn và bằng chứng được chấp nhận.
+A degraded mode is valid only when subjects, data, actions, duration, and accepted evidence have been explicitly defined.
 
-Không thiết kế chế độ này bằng cách bắt ngoại lệ rồi bỏ điều kiện gây lỗi. Nếu một hành động yêu cầu trạng thái thu hồi hiện hành, việc nguồn trạng thái lỗi không tự tạo ra quyền dùng trạng thái cũ vô hạn.
+Never build this mode by catching exceptions and dropping the failing condition. If an action requires current revocation state, a failure in the state source does not create permission to rely on stale state indefinitely.
 
-## 11. Phục hồi và truy cập khẩn cấp
+## 11. Recovery and emergency access
 
-Một hệ thống fail closed vẫn cần có cách quản trị sự cố khi phụ thuộc IAM chính không hoạt động.
+A fail-closed system still needs incident management when primary IAM dependencies fail.
 
-Quy trình khẩn cấp có thể dùng danh tính hoặc đường quản trị được bảo vệ riêng, nhưng phải có:
+Emergency procedures may use separately protected identities or administrative paths, yet must include:
 
-- Điều kiện kích hoạt và người chịu trách nhiệm.
-- Danh tính người thực hiện được xác minh.
-- Phạm vi hành động và tài nguyên hạn chế.
-- Thời hạn sử dụng.
-- Cách ghi nhận hoạt động khi một số dịch vụ đang lỗi.
-- Cách thu hồi và rà soát sau khi phục hồi.
+- Activation criteria and accountable owners.
+- Verified identity of the executor.
+- Restricted action and resource scope.
+- Bounded usage duration.
+- How activities are recorded while some services are degraded.
+- How to revoke and review after recovery.
 
-Một tham số `skipAuthorization=true` do client gửi không phải quy trình khẩn cấp. Một mật khẩu chung để ở tài liệu công khai nội bộ cũng không phải nền tảng tin cậy thích hợp.
+A client-sent `skipAuthorization=true` parameter is not an emergency procedure. A shared password sitting in internal docs is not a proper trust foundation either.
 
-Đường phục hồi cần được kiểm thử trước khi có sự cố. Nếu chỉ phát hiện lúc IAM chính hỏng rằng mọi công cụ phục hồi đều phụ thuộc chính thành phần đó, nhóm vận hành dễ bị đẩy vào việc tắt kiểm soát ngoài kế hoạch.
+Recovery paths must be tested before an incident. Discovering only during a primary IAM outage that all recovery tools depend on that very component pushes operations toward disabling controls ad hoc.
 
-Sau phục hồi, cần xử lý các request hoặc job đang chờ theo quyền hiện hành. Không mặc định phát lại mọi tác vụ với kết quả cho phép đã có trước sự cố.
+After recovery, evaluate pending requests or jobs against current permissions. Never blindly replay all tasks using pre-outage allow decisions.
 
-## 12. Quan sát lỗi mà không nhầm thành truy cập trái phép
+## 12. Observing failures without mistaking them for unauthorized access
 
-Một bản ghi nội bộ có thể thể hiện:
+An internal record might look like:
 
 ```json
 {
@@ -350,53 +350,53 @@ Một bản ghi nội bộ có thể thể hiện:
 }
 ```
 
-Cần phân biệt ít nhất:
+Distinguish at least:
 
-- Từ chối vì chính sách không cấp quyền.
-- Không thể đánh giá do phụ thuộc lỗi.
-- Bằng chứng không hợp lệ.
-- Bằng chứng hết hiệu lực hoặc không đủ mới.
-- Nghĩa vụ của quyết định không thực hiện được.
+- Denied because policy does not grant permission.
+- Unable to evaluate due to dependency failure.
+- Invalid evidence.
+- Expired or insufficiently fresh evidence.
+- Decision obligations unable to be enforced.
 
-Thông tin này giúp vận hành sửa đúng vấn đề. Không nên tự khóa hàng loạt người dùng chỉ vì một dịch vụ xác minh đang timeout.
+This information helps operations fix the right problem. Do not lock users out en masse merely because a verification service is timing out.
 
-Phản hồi ra ngoài cần cho client biết yêu cầu chưa được thực hiện và cách xử lý phù hợp, nhưng không lộ dữ liệu nhạy cảm về tài nguyên hay chính sách.
+External responses should inform clients that the request was not executed and how to proceed appropriately, without disclosing sensitive details about resources or policies.
 
-Các chỉ số hữu ích gồm tỷ lệ lỗi kiểm tra bắt buộc, số request bị chặn do phụ thuộc, thời gian chờ, số quyết định cache hết hiệu lực và backlog công việc chưa được phép chạy.
+Useful metrics include mandatory check failure rates, requests blocked due to dependencies, wait latencies, expired cached decisions, and queued work awaiting authorization.
 
-## 13. Kiểm thử lỗi chủ động
+## 13. Proactive failure testing
 
-Fail closed không chỉ được kiểm tra bằng request của người thiếu quyền. Cần chủ động tạo lỗi ở những điểm kiểm soát có liên quan.
+Fail closed should not be tested solely with requests from unauthorized users. Actively inject faults at relevant control points.
 
-| Tình huống lỗi | Điều phải xác nhận |
-| --- | --- |
-| PDP hết thời gian chờ | Hành động được bảo vệ không chạy |
-| PDP trả kết quả rỗng hoặc sai định dạng | Không bị diễn giải thành cho phép |
-| Không đọc được kho phiên | Không tạo danh tính đã đăng nhập từ dữ liệu chưa xác minh |
-| Không tải được khóa chưa biết của token | Không bỏ qua kiểm tra chữ ký |
-| Có khóa tin cậy còn hiệu lực trong cache | Hành vi phù hợp với hợp đồng xác minh đã định |
-| Không đọc được quan hệ thành viên | Không cấp tư cách thành viên mặc định |
-| Thiếu tenant context | Không bỏ bộ lọc tenant hoặc xử lý toàn hệ thống |
-| Dịch vụ MFA không phản hồi | Không đánh dấu xác thực tăng cường đã hoàn tất |
-| Cache quyền hết hiệu lực | Không tự kéo dài thời hạn mà không đủ căn cứ |
-| Không ghi được audit bắt buộc | Áp dụng điều kiện thực thi đã định |
-| Circuit breaker đang mở | Không dùng nhánh dự phòng để cho phép vô điều kiện |
-| Một bước kiểm tra lỗi giữa tác vụ nhiều bước | Không tạo thêm tác động ngoài phạm vi đã được xác lập |
-| Nguồn IAM phục hồi sau sự cố | Tác vụ chờ được đánh giá đúng trước khi tiếp tục |
-| Endpoint công khai không phụ thuộc kiểm tra bị lỗi | Có thể tiếp tục theo đúng chính sách công khai |
+| Failure scenario | What must be confirmed |
+|---|---|
+| PDP times out | Protected action does not run |
+| PDP returns empty or malformed result | Not interpreted as allow |
+| Unable to read session store | Does not create signed-in identity from unverified data |
+| Unable to fetch unknown token key | Does not skip signature verification |
+| Valid trusted key exists in cache | Behavior aligns with defined verification contract |
+| Unable to read membership relationship | Does not grant default membership |
+| Missing tenant context | Does not drop tenant filter or process system-wide |
+| MFA service unresponsive | Does not mark step-up authentication complete |
+| Permission cache expires | Does not extend lifetime without sufficient basis |
+| Unable to record mandatory audit | Enforces defined execution condition |
+| Circuit breaker is open | Does not use fallback branch to allow unconditionally |
+| A check fails mid-way in a multi-step task | Creates no further side effects beyond established scope |
+| IAM source recovers after outage | Pending tasks are evaluated properly before resuming |
+| Public endpoint independent of failing check | Can continue per explicit public policy |
 
-Ngoài response, phải kiểm tra cơ sở dữ liệu, tệp xuất, thông báo, sự kiện và tác động bên ngoài. Nếu request trả lỗi nhưng tệp đã được gửi đi, kiểm soát chưa fail closed tại điểm cần thiết.
+Beyond responses, inspect databases, export files, notifications, events, and external side effects. If a request returns an error yet the file was already sent, the control did not fail closed at the required point.
 
-Cũng cần có trường hợp thành công sau phục hồi để xác nhận hệ thống trở lại hoạt động bằng chính sách hợp lệ, thay vì chỉ kiểm tra rằng mọi thao tác đều bị chặn.
+Include post-recovery success cases as well to verify the system returns to normal operation under valid policies, rather than only testing that everything is blocked.
 
-## 14. Áp dụng vào yêu cầu xuất hợp đồng của Lan
+## 14. Applying to Lan's contract export request
 
-Lan có một phiên hợp lệ và yêu cầu xuất hợp đồng của An Bình. API cần xác nhận quyền xuất còn phù hợp và các điều kiện bắt buộc khác trước khi tạo job.
+Lan has a valid session and requests to export An Binh's contracts. The API must confirm export permission remains appropriate alongside other mandatory conditions before creating the job.
 
-Nếu nguồn trạng thái thành viên không hoạt động, hệ thống xem bằng chứng hiện có có còn đáp ứng chính sách của thao tác xuất không. Nếu chưa đủ, API không tạo job và ghi nhận lỗi đánh giá.
+If the membership-state source is down, the system checks whether currently held evidence still satisfies the export operation's policy. If insufficient, the API does not create the job and records an evaluation failure.
 
-Nếu có một bằng chứng cache còn hợp lệ và được chính sách chấp nhận cho đúng request, việc dùng nó phải giữ nguyên phạm vi, thời hạn và điều kiện; không mở rộng sang mọi hợp đồng hoặc mọi tenant.
+If cached evidence remains valid and policy-accepted for that exact request, using it must preserve scope, duration, and conditions; never expand it to all contracts or all tenants.
 
-Khi dịch vụ phục hồi, Lan có thể gửi lại yêu cầu theo hợp đồng retry của ứng dụng. Hệ thống đánh giá lại và chỉ xuất dữ liệu khi có quyết định cho phép hợp lệ.
+Once the service recovers, Lan can resubmit the request per the application's retry contract. The system re-evaluates and exports data only when a valid allow decision is obtained.
 
-Fail closed giữ cho sự cố kiểm soát không tự biến thành cơ hội vượt quyền. Khả năng vận hành được duy trì bằng thiết kế phụ thuộc, bằng chứng có hiệu lực và quy trình phục hồi rõ ràng, thay vì bỏ kiểm tra khi hệ thống gặp khó khăn.
+Fail closed prevents control failures from turning into privilege bypass opportunities. Operability is maintained through dependency design, bounded valid evidence, and clear recovery procedures, rather than dropping checks whenever the system hits trouble.

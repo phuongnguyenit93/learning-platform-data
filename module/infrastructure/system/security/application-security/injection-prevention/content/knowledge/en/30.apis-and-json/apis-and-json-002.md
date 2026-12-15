@@ -1,41 +1,41 @@
-# Unknown field rejection: từ chối trường JSON ngoài hợp đồng API
+# Unknown field rejection: rejecting JSON fields outside the API contract
 
-Một API nhận JSON thường mô tả request bằng các trường như **itemCode**, **quantity** và **shippingAddress**. Nhưng điều gì xảy ra nếu client gửi thêm **approved**, **tenantId**, **isAdmin** hoặc một trường không hề được mô tả trong hợp đồng? Một số framework im lặng bỏ qua field lạ; một số tự động gán nó vào object; một số khác có thể báo lỗi. Sự khác biệt tưởng nhỏ này ảnh hưởng trực tiếp tới tính nhất quán dữ liệu, khả năng phát hiện request sai và đôi khi cả ranh giới bảo mật.
+An API accepting JSON typically describes a request with fields such as **itemCode**, **quantity**, and **shippingAddress**. But what happens if a client sends extra fields like **approved**, **tenantId**, **isAdmin**, or a field not documented in the contract at all? Some frameworks silently ignore unknown fields; some automatically bind them onto objects; others throw an error. This seemingly minor difference directly affects data consistency, the ability to catch malformed requests, and sometimes security boundaries.
 
-**Unknown field rejection** là chính sách **từ chối request khi JSON chứa property không được schema của chính endpoint và phiên bản API cho phép**. Đây là một dạng **positive validation/allowlist cho cấu trúc**: client được phép gửi đúng những trường đã công bố, không phải mọi trường mà ứng dụng hoặc ORM có khả năng xử lý.
+**Unknown field rejection** is the policy of **rejecting a request when JSON contains a property not permitted by the schema for that specific endpoint and API version**. It is a form of **positive validation / structural allowlist**: clients may send only declared fields, not every field the application or ORM happens to be capable of handling.
 
-Bài thuộc chương **API và JSON** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Chủ đề góp phần phòng injection bằng cách giữ dữ liệu không tin cậy trong một cấu trúc được mô tả trước, thay vì cho nó mở rộng đối tượng, override metadata hoặc kích hoạt code path không dự kiến. Tuy nhiên, **reject unknown fields không thay thế authorization, SQL parameterization, NoSQL filter validation, output encoding hoặc các phòng vệ riêng theo sink**.
+This lesson belongs to the **APIs and JSON** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The topic contributes to injection prevention by keeping untrusted data within a pre-defined structure rather than letting it expand objects, override metadata, or trigger unintended code paths. However, **rejecting unknown fields does not replace authorization, SQL parameterization, NoSQL filter validation, output encoding, or sink-specific defenses**.
 
-> **Nguyên tắc:** Xác định input contract từ phía server; reject unknown properties ở **mọi object thuộc contract**, không chỉ cấp root; không merge raw JSON vào entity/config/query; phân biệt property không được phép với property được phép nhưng giá trị sai; và bảo đảm parser, validator, deserializer, business logic cùng nhìn thấy **một biểu diễn dữ liệu nhất quán**.
+> **Principle:** Define the input contract on the server side; reject unknown properties on **every object in the contract**, not just at the root; never merge raw JSON into entities/configs/queries; distinguish disallowed properties from allowed properties with invalid values; and ensure the parser, validator, deserializer, and business logic all see **one consistent data representation**.
 
-Các payload minh họa trong bài chỉ là JSON fixture an toàn dùng cho unit/integration tests. Không cần gửi request tới dịch vụ ngoài phạm vi được cấp phép.
+All illustrative payloads in this lesson are harmless JSON fixtures intended for unit/integration tests. Never send requests to services outside authorized scope.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa chính xác **known field**, **unknown field**, **required field**, **optional field**, **nullable field**, **read-only field** và **extension field**.
-- Phân biệt chính sách **reject**, **ignore**, **strip** và **store extras** với trường chưa khai báo.
-- Giải thích vì sao unknown field rejection giúp phát hiện typo, schema drift và hạn chế bề mặt mass assignment.
-- Thiết kế schema đóng cho object lồng nhau, arrays và request cập nhật một phần.
-- Dùng JSON Schema **additionalProperties: false**, **properties**, **patternProperties** và hiểu **unevaluatedProperties** với các tổ hợp schema.
-- Áp dụng strict parsing với Node.js/Ajv, TypeScript/Zod, Python/Pydantic, Java/Jackson và .NET/System.Text.Json.
-- Nhận diện **duplicate JSON keys**, khác biệt case/Unicode, parser differential và nguy cơ prototype pollution từ object merge.
-- Không coi validation schema là cách cấp quyền sửa những trường nhạy cảm như **role**, **owner**, **tenant**, **approved** hoặc **price**.
-- Thiết kế response lỗi có mã ổn định, vị trí field an toàn và không phản chiếu payload nguy hiểm.
-- Quản lý tương thích phiên bản API khi thêm hoặc ngừng sử dụng field.
-- Kiểm thử request root/nested/array, optional/null, duplicate, media type, policy rollout và downstream injection.
+- Accurately define **known field**, **unknown field**, **required field**, **optional field**, **nullable field**, **read-only field**, and **extension field**.
+- Distinguish **reject**, **ignore**, **strip**, and **store extras** policies for undeclared fields.
+- Explain why unknown field rejection helps catch typos, detect schema drift, and shrink the mass assignment surface.
+- Design closed schemas for nested objects, arrays, and partial-update requests.
+- Use JSON Schema **additionalProperties: false**, **properties**, **patternProperties**, and understand **unevaluatedProperties** in schema compositions.
+- Apply strict parsing with Node.js/Ajv, TypeScript/Zod, Python/Pydantic, Java/Jackson, and .NET/System.Text.Json.
+- Identify **duplicate JSON keys**, casing/Unicode differences, parser differentials, and prototype pollution risks from object merges.
+- Avoid treating schema validation as permission to modify sensitive fields like **role**, **owner**, **tenant**, **approved**, or **price**.
+- Design error responses with stable codes, safe field locations, and without reflecting dangerous payloads.
+- Manage API version compatibility when adding or deprecating fields.
+- Test root/nested/array requests, optional/null fields, duplicates, media types, policy rollout, and downstream injection.
 
-## 2. Unknown field là gì?
+## 2. What is an unknown field?
 
-Giả sử endpoint:
+Suppose an endpoint:
 
 ~~~text
 POST /v1/orders
 Content-Type: application/json
 ~~~
 
-chỉ nhận:
+only accepts:
 
 ~~~json
 {
@@ -44,15 +44,15 @@ chỉ nhận:
 }
 ~~~
 
-Contract gồm:
+The contract consists of:
 
-| Property | Kiểu | Bắt buộc | Ràng buộc |
+| Property | Type | Required | Constraints |
 | --- | --- | --- | --- |
-| **itemCode** | string | Có | 1–32 ký tự, theo grammar item code |
-| **quantity** | integer | Có | 1–100 |
-| **note** | string | Không | Tối đa 300 ký tự |
+| **itemCode** | string | Yes | 1–32 chars, matching item code grammar |
+| **quantity** | integer | Yes | 1–100 |
+| **note** | string | No | Max 300 chars |
 
-Với contract này:
+Under this contract:
 
 ~~~json
 {
@@ -62,9 +62,9 @@ Với contract này:
 }
 ~~~
 
-thì **approved** là **unknown field**: chưa được định nghĩa như một property được phép trong request này. Endpoint nên **reject** payload nếu chính sách là strict.
+has **approved** as an **unknown field**: it is not defined as an allowed property in this request. The endpoint should **reject** the payload if the policy is strict.
 
-### 2.1. Unknown khác invalid value
+### 2.1. Unknown vs. invalid value
 
 ~~~json
 {
@@ -73,7 +73,7 @@ thì **approved** là **unknown field**: chưa được định nghĩa như mộ
 }
 ~~~
 
-Ở đây **quantity** là **known field**, nhưng có **giá trị sai kiểu**. Lý do phù hợp có thể là **field_type_invalid**, không phải **unknown_field**.
+Here **quantity** is a **known field**, but has a **wrong-type value**. An appropriate reason code would be **field_type_invalid**, not **unknown_field**.
 
 ~~~json
 {
@@ -81,7 +81,7 @@ thì **approved** là **unknown field**: chưa được định nghĩa như mộ
 }
 ~~~
 
-Ở đây **quantity** là **missing required field**, không phải unknown.
+Here **quantity** is a **missing required field**, not unknown.
 
 ~~~json
 {
@@ -91,11 +91,11 @@ thì **approved** là **unknown field**: chưa được định nghĩa như mộ
 }
 ~~~
 
-**note** vẫn là known field, nhưng **null** có được chấp nhận hay không là quyết định **nullability**, không phải unknown field rejection. Nếu contract yêu cầu string khi field hiện diện, **null** phải bị reject.
+**note** is still a known field, but whether **null** is accepted is a **nullability** decision, not unknown field rejection. If the contract requires a string when the field is present, **null** must be rejected.
 
-### 2.2. Known field không mặc nhiên được phép sửa
+### 2.2. A known field is not automatically writable
 
-Một database table có thể có các cột:
+A database table might have columns:
 
 ~~~text
 orderId
@@ -108,24 +108,24 @@ approved
 paymentStatus
 ~~~
 
-Nhưng **input contract của POST /orders** chỉ có itemCode, quantity, note. Các fields còn lại **không được phép client gán**, dù chúng “tồn tại” trong database entity.
+Yet the **input contract for POST /orders** includes only itemCode, quantity, and note. The remaining fields **must not be set by the client**, even though they "exist" on the database entity.
 
-Định nghĩa **known** phải phụ thuộc **endpoint + operation + version + quyền liên quan**, không phụ thuộc danh sách properties của ORM/entity hoặc serializer chung.
+The definition of **known** must depend on **endpoint + operation + version + applicable permissions**, not on the property list of an ORM/entity or shared serializer.
 
-### 2.3. Bốn chính sách cho field ngoài schema
+### 2.3. Four policies for out-of-schema fields
 
-| Chính sách | Hành vi | Hệ quả |
+| Policy | Behavior | Consequence |
 | --- | --- | --- |
-| **Reject** | Từ chối request | Phát hiện typo, schema drift, field không được phép |
-| **Ignore** | Tiếp tục, lặng lẽ không dùng field | Có thể che lỗi client/giả định sai |
-| **Strip** | Xóa field ngoài schema rồi xử lý | Có thể ổn với một số ingestion mềm, nhưng mất tín hiệu lỗi |
-| **Store extras** | Giữ field tùy ý trong map/object | Phù hợp extension có kiểm soát, tăng attack surface |
+| **Reject** | Refuse the request | Catches typos, schema drift, and disallowed fields |
+| **Ignore** | Continue, silently leaving the field unused | Can mask client bugs/wrong assumptions |
+| **Strip** | Remove out-of-schema fields then process | May fit some lenient ingestion, but loses error signals |
+| **Store extras** | Keep arbitrary fields in a map/object | Fits controlled extensions, increases attack surface |
 
-**Reject** thường hợp với API command nhạy cảm, thay đổi dữ liệu hoặc kiểm soát quyền. **Ignore/strip** có thể có chỗ đứng với một số luồng telemetry/ingestion hoặc tương thích legacy, nhưng phải là quyết định được ghi rõ; không nên phụ thuộc default vô tình của thư viện.
+**Reject** generally fits sensitive command APIs, data mutations, or permission-controlled operations. **Ignore/strip** may have a place in some telemetry/ingestion pipelines or legacy compatibility, but must be an explicitly documented decision rather than an accidental library default.
 
-## 3. Vì sao reject unknown fields liên quan injection?
+## 3. Why does rejecting unknown fields relate to injection?
 
-Một request có thể đi qua:
+A request may flow through:
 
 ~~~mermaid
 flowchart TD
@@ -136,36 +136,36 @@ flowchart TD
     E --> F["Business command<br/>trusted fields composed by server"]
     F --> G["DB / queue / templates / logs"]
     X["Unknown keys, nested extras,<br/>type confusion, prototype keys"] -.-> C
-    Y["Raw body merge / spread<br/>không kiểm soát"] -.-> E
-    Z["Parameterization / encoding<br/>theo từng sink"] -.-> G
+    Y["Uncontrolled raw body<br/>merge / spread"] -.-> E
+    Z["Sink-specific<br/>parameterization / encoding"] -.-> G
 ~~~
 
-Vấn đề xuất hiện khi ứng dụng để một property từ request **vượt ranh giới dữ liệu và trở thành quyền điều khiển**:
+Problems arise when the application allows a request property to **cross the data boundary and become control**:
 
-- Property **role** được gán lên user entity;
-- Property **tenantId** ghi đè authenticated tenant;
-- Property **approved** bật một trạng thái chỉ workflow nội bộ được đặt;
-- Một key tùy ý được dùng làm field của query NoSQL;
-- Object nhận các key đặc biệt rồi được deep-merge vào cấu hình;
-- Một key được dùng làm tên cột, tên log field, tên file hoặc template variable.
+- A **role** property gets assigned onto a user entity;
+- A **tenantId** property overrides the authenticated tenant;
+- An **approved** property enables a state meant to be set only by internal workflows;
+- An arbitrary key is used as a NoSQL query field;
+- An object receives special keys and is deep-merged into configuration;
+- A key is used as a column name, log field name, filename, or template variable.
 
-Unknown field rejection **giảm khả năng nhận những cấu trúc ngoài hợp đồng**, nhưng không sửa được bug khi một **known field** bị dùng sai ngữ cảnh. Ví dụ **itemCode** vẫn phải được dùng bằng SQL parameters và kiểm tra quyền truy cập.
+Unknown field rejection **reduces the likelihood of accepting out-of-contract structures**, but it cannot fix bugs where a **known field** is misused in context. For instance, **itemCode** must still be bound via SQL parameters and checked for access rights.
 
-### 3.1. Mass assignment/overposting
+### 3.1. Mass assignment / overposting
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~javascript
-// KHÔNG AN TOÀN: dùng raw request object làm dữ liệu ghi DB.
+// UNSAFE: using raw request object directly as DB write data.
 await orderRepository.create(req.body);
 ~~~
 
-Nếu entity/ORM có các fields đặc quyền, code có thể vô tình chấp nhận giá trị ngoài API contract.
+If the entity/ORM has privileged fields, the code may inadvertently accept values outside the API contract.
 
-Hướng đúng:
+The right approach:
 
 ~~~javascript
-// request đã được validate thành DTO của endpoint.
+// request has already been validated into the endpoint's DTO.
 const command = {
   itemCode: validated.itemCode,
   quantity: validated.quantity,
@@ -178,15 +178,15 @@ const command = {
 await orderService.create(command);
 ~~~
 
-Ở đây **tenantId**, **createdBy**, **approved** do server quyết định. Không merge **req.body** hoặc **validated** vào root entity nếu input DTO còn mang các key không mong muốn.
+Here **tenantId**, **createdBy**, and **approved** are determined by the server. Never merge **req.body** or **validated** into the root entity if an input DTO could still carry unwanted keys.
 
-### 3.2. Prototype pollution không giống mass assignment
+### 3.2. Prototype pollution is not the same as mass assignment
 
-Trong JavaScript, **JSON.parse** có thể tạo một own property mang tên **__proto__** như dữ liệu bình thường. Bản thân việc parse chuỗi JSON này **không đồng nghĩa prototype đã bị thay đổi**.
+In JavaScript, **JSON.parse** can create an own property named **__proto__** as ordinary data. Parsing that JSON string by itself **does not mean prototypes have been altered**.
 
-Rủi ro xuất hiện khi code sau đó dùng **unsafe deep merge**, setter hoặc thư viện có hành vi xử lý những tên như **__proto__**, **constructor**, **prototype** làm ảnh hưởng prototype chain hoặc logic cấu hình.
+Risk arises when subsequent code uses **unsafe deep merge**, setters, or libraries that process names like **__proto__**, **constructor**, or **prototype** in ways that affect the prototype chain or configuration logic.
 
-Một fixture:
+A fixture:
 
 ~~~json
 {
@@ -198,25 +198,25 @@ Một fixture:
 }
 ~~~
 
-Nếu API chỉ cho itemCode, quantity, note, property **__proto__** phải bị reject theo allowlist. Tuy nhiên **strict schema chỉ là một lớp**, không phải bảo đảm rằng một hàm merge ở nơi khác sẽ an toàn. Tránh merge raw objects; dùng object creation từ fields đã biết và thư viện đã vá.
+If the API only permits itemCode, quantity, and note, the **__proto__** property must be rejected by the allowlist. However, **a strict schema is only one layer**, not a guarantee that a merge helper elsewhere is safe. Avoid merging raw objects; construct objects from known fields and use patched libraries.
 
 ### 3.3. Parser differential
 
-Nếu validator và business consumer có cách hiểu JSON khác nhau, có thể xảy ra:
+If the validator and business consumer interpret JSON differently, the following can happen:
 
 ~~~text
 Raw JSON
-  -> parser A / validator thấy quantity=2
-  -> parser B / business dùng quantity=999
+  -> parser A / validator sees quantity=2
+  -> parser B / business uses quantity=999
 ~~~
 
-Một nguồn gây khác biệt là **duplicate keys**; nguồn khác gồm case sensitivity, unicode normalization, coercion và cách xử lý unknown fields.
+One source of discrepancy is **duplicate keys**; others include case sensitivity, Unicode normalization, coercion, and unknown-field handling.
 
-Giải pháp là parse **một lần** bằng một parser đã cấu hình rõ, validate trên chính representation sẽ được dùng và tránh chuyển raw JSON cho một consumer thứ hai với policy khác.
+The solution is to parse **once** with an explicitly configured parser, validate the exact representation that will be consumed, and avoid handing raw JSON to a second consumer with a different policy.
 
-## 4. Đóng schema bằng JSON Schema
+## 4. Closing the schema with JSON Schema
 
-JSON Schema là cách phổ biến để mô tả cấu trúc JSON. Ví dụ dưới dùng dialect **2020-12** cho endpoint tạo order:
+JSON Schema is a standard way to describe JSON structures. The example below uses the **2020-12** dialect for an order-creation endpoint:
 
 ~~~json
 {
@@ -244,13 +244,13 @@ JSON Schema là cách phổ biến để mô tả cấu trúc JSON. Ví dụ dư
 }
 ~~~
 
-**$id** trong ví dụ dùng domain **example.invalid** như một định danh minh họa; ứng dụng nên đóng gói schema đáng tin thay vì tự tải schema URL từ request.
+**$id** in the example uses the **example.invalid** domain as an illustrative identifier; applications should bundle trusted schemas rather than fetching schema URLs from requests.
 
-### 4.1. additionalProperties: false thực hiện gì?
+### 4.1. What does additionalProperties: false do?
 
-Trong object có **properties** và **patternProperties** được mô tả, **additionalProperties: false** cấm những property names không được các keyword cùng phạm vi nhận diện.
+In an object with declared **properties** and **patternProperties**, **additionalProperties: false** forbids property names not recognized by those same-scope keywords.
 
-Với schema mẫu, request:
+With the sample schema, the request:
 
 ~~~json
 {
@@ -260,23 +260,23 @@ Với schema mẫu, request:
 }
 ~~~
 
-bị reject vì **approved** không có trong tập properties của schema.
+is rejected because **approved** is not in the schema's properties set.
 
-Lưu ý: **additionalProperties** áp dụng cho **object schema chứa nó**. Nó **không tự lan xuống mọi object lồng nhau**.
+Note: **additionalProperties** applies only to the **object schema that contains it**. It **does not automatically propagate down to nested objects**.
 
-### 4.2. Required khác additionalProperties
+### 4.2. Required vs. additionalProperties
 
-- **required:** chỉ định field phải **hiện diện**;
-- **properties:** chỉ định rules cho field được mô tả;
-- **additionalProperties: false:** chặn field **ngoài tập mô tả**;
-- **type:** kiểm tra JSON type;
-- **minimum/maximum/pattern/maxLength:** kiểm tra miền giá trị.
+- **required:** specifies fields that must be **present**;
+- **properties:** specifies rules for described fields;
+- **additionalProperties: false:** blocks fields **outside the described set**;
+- **type:** checks the JSON type;
+- **minimum/maximum/pattern/maxLength:** checks the value domain.
 
-Một API cần đồng thời các rules. Chỉ có **additionalProperties: false** không bắt quantity phải tồn tại. Chỉ có **required** không ngăn approved xuất hiện.
+An API needs all of these rules together. Having only **additionalProperties: false** does not force quantity to exist. Having only **required** does not prevent approved from appearing.
 
-### 4.3. Strictness ở nested objects
+### 4.3. Strictness in nested objects
 
-Contract mở rộng:
+Extended contract:
 
 ~~~json
 {
@@ -289,7 +289,7 @@ Contract mở rộng:
 }
 ~~~
 
-Schema nested object cần khai báo **additionalProperties: false** riêng:
+The nested object schema needs its own **additionalProperties: false**:
 
 ~~~json
 {
@@ -315,9 +315,9 @@ Schema nested object cần khai báo **additionalProperties: false** riêng:
 }
 ~~~
 
-Một request thêm **shippingAddress.adminZone** phải bị reject. Nếu nested schema quên keyword strict, root validator có thể vẫn coi **shippingAddress** là known field rồi cho qua các nested keys lạ.
+A request adding **shippingAddress.adminZone** must be rejected. If the nested schema forgets the strict keyword, the root validator may consider **shippingAddress** a known field and let unknown nested keys pass through.
 
-### 4.4. Arrays có object elements
+### 4.4. Arrays with object elements
 
 ~~~json
 {
@@ -328,7 +328,7 @@ Một request thêm **shippingAddress.adminZone** phải bị reject. Nếu nest
 }
 ~~~
 
-Nếu **lines.items** là object schema, nó cũng cần additionalProperties false:
+If **lines.items** is an object schema, it also needs additionalProperties false:
 
 ~~~json
 {
@@ -361,11 +361,11 @@ Nếu **lines.items** là object schema, nó cũng cần additionalProperties fa
 }
 ~~~
 
-Một schema **chỉ strict ở root** không bảo vệ items trong arrays.
+A schema **strict only at the root** does not protect items inside arrays.
 
-### 4.5. Từ chối unknown properties trong map động
+### 4.5. Rejecting unknown properties in dynamic maps
 
-Không phải mọi object đều có tên key cố định. Ví dụ API cho phép **labels** từ một tập tên hữu hạn:
+Not every object has fixed key names. For instance, an API might allow **labels** from a finite set of names:
 
 ~~~json
 {
@@ -376,7 +376,7 @@ Không phải mọi object đều có tên key cố định. Ví dụ API cho ph
 }
 ~~~
 
-Có thể mô tả:
+It can be described as:
 
 ~~~json
 {
@@ -395,11 +395,11 @@ Có thể mô tả:
 }
 ~~~
 
-Nếu nghiệp vụ thực sự cần keys động, dùng **patternProperties** với một grammar/limit và cấm những keys ngoài grammar. Đừng để arbitrary key đi thẳng thành tên property của server configuration hoặc query DSL.
+If the business genuinely needs dynamic keys, use **patternProperties** with a grammar/limit and forbid keys outside that grammar. Never let arbitrary keys pass directly into server configuration property names or a query DSL.
 
-### 4.6. patternProperties là regex theo tên key, không cấp quyền tự động
+### 4.6. patternProperties is regex by key name, not automatic authorization
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -415,15 +415,15 @@ Ví dụ:
 }
 ~~~
 
-Lúc này các key như **x_region** hoặc **x_source** có thể được nhận, nhưng **approved** bị reject. **patternProperties** dùng regular expressions; không có dấu ^ và $ có thể match một phần tên key, nên hãy anchor grammar khi muốn match toàn bộ.
+Keys like **x_region** or **x_source** can be accepted, while **approved** is rejected. **patternProperties** uses regular expressions; without ^ and $, a pattern can partially match a key name, so anchor the grammar when full matching is intended.
 
-Đây là một **extension bag** có kiểm soát, không phải cho phép client sửa arbitrary server attributes. Những extension keys vẫn là dữ liệu, không được dùng làm class/property path/SQL column name tùy ý.
+This creates a controlled **extension bag**, not permission for the client to modify arbitrary server attributes. Extension keys remain data and must not be used as arbitrary class/property paths or SQL column names.
 
-### 4.7. additionalProperties và allOf/oneOf/anyOf
+### 4.7. additionalProperties with allOf/oneOf/anyOf
 
-Một cạm bẫy: **additionalProperties: false** không tự hiểu rằng property được khai báo ở một schema **khác trong allOf** là “known” trong phạm vi của nó.
+A pitfall: **additionalProperties: false** does not automatically treat properties declared in **another schema inside allOf** as "known" within its scope.
 
-Ví dụ concept:
+Conceptual example:
 
 ~~~json
 {
@@ -445,11 +445,11 @@ Ví dụ concept:
 }
 ~~~
 
-Keyword **additionalProperties** ở root không “đọc” property declarations bên trong hai subschemas giống trực giác một số người. Mẫu này có thể reject ngay cả các properties hợp lệ vì root không khai báo chúng cùng phạm vi.
+The **additionalProperties** keyword at the root does not "read" property declarations inside the two subschemas the way many developers intuitively assume. This pattern can end up rejecting even valid properties because the root did not declare them in the same scope.
 
-Với **JSON Schema 2019-09/2020-12**, keyword **unevaluatedProperties: false** có thể giúp đóng object sau khi các branches hợp lệ đã đánh giá properties, nhưng cần hiểu semantics và kiểm tra validator có hỗ trợ đúng dialect.
+With **JSON Schema 2019-09/2020-12**, **unevaluatedProperties: false** can help close the object after valid branches have evaluated properties, provided you understand its semantics and confirm the validator supports the dialect.
 
-Ví dụ nguyên lý:
+Conceptual example:
 
 ~~~json
 {
@@ -474,24 +474,24 @@ Ví dụ nguyên lý:
 }
 ~~~
 
-Không copy máy móc **unevaluatedProperties** vào validator dùng draft cũ. Test chính xác các cases ở nhiều branches của **oneOf**/**anyOf** và xem field nào thực sự được đánh giá.
+Do not mechanically copy **unevaluatedProperties** into a validator running an older draft. Explicitly test cases across multiple branches of **oneOf**/**anyOf** to see which fields are actually evaluated.
 
-### 4.8. JSON Schema không phải authorization schema
+### 4.8. JSON Schema is not an authorization schema
 
-Một JSON property có thể **được mô tả** nhưng không có nghĩa người gọi hiện tại có quyền sửa nó. Ví dụ:
+A JSON property may **be documented**, yet that does not mean the current caller is authorized to modify it. For example:
 
-- Customer được sửa **displayName**, không sửa **role**.
-- Partner được tạo order, nhưng không được đặt **approved**.
-- Operator được thay **status** của ticket trong một số transition.
-- Billing worker được đặt **paid**, không phải web client.
+- Customers can edit **displayName**, not **role**.
+- Partners can create orders, but cannot set **approved**.
+- Operators can change ticket **status** along specific transitions.
+- A billing worker sets **paid**, not the web client.
 
-Có thể tạo schema theo **operation/role** nếu hệ thống cần, nhưng quyền cuối cùng phải được kiểm tra bằng **authorization/business policy**. Schema chỉ ràng buộc hình dạng request.
+Separate schemas can be created per **operation/role** if needed, but final permissions must be enforced by **authorization/business policy**. The schema only constrains request shape.
 
-## 5. Node.js: Ajv và JSON Schema theo hướng không biến đổi đầu vào
+## 5. Node.js: Ajv and non-mutating JSON Schema validation
 
-**Ajv** là một JSON Schema validator phổ biến trong Node.js. Với một API strict, nên cấu hình để **kiểm tra và từ chối**, không tự xóa hoặc ép kiểu input trong quá trình validation nếu contract không dự kiến.
+**Ajv** is a popular JSON Schema validator in Node.js. For a strict API, configure it to **validate and reject**, without auto-removing or coercing input during validation when the contract does not intend it.
 
-Mẫu dùng API **Ajv 8 với dialect 2020-12**. Dependency và API import cần pin/test theo phiên bản triển khai.
+The sample uses the **Ajv 8 API with the 2020-12 dialect**. Dependencies and import APIs must be pinned/tested for your deployed version.
 
 ~~~javascript
 import Ajv2020 from "ajv/dist/2020.js";
@@ -547,26 +547,26 @@ export function validateCreateOrderBody(parsedJson) {
     };
   }
 
-  // validated data có contract được kiểm soát.
+  // validated data obeys the controlled contract.
   return { ok: true, value: parsedJson };
 }
 ~~~
 
-### 5.1. Các tùy chọn quan trọng
+### 5.1. Key options
 
-| Tùy chọn | Cách dùng trong ví dụ | Ý nghĩa |
+| Option | Usage in example | Meaning |
 | --- | --- | --- |
-| **strict: true** | Bật | Kiểm tra lỗi/cấu hình schema không rõ ràng khi compile |
-| **allErrors: true** | Bật | Thu thập nhiều validation errors; cần giới hạn phản hồi/log |
-| **removeAdditional: false** | Tắt xóa | Không âm thầm strip unknown fields |
-| **coerceTypes: false** | Tắt ép kiểu | String **"2"** không tự thành integer 2 |
-| **useDefaults: false** | Tắt auto defaults | Không tự gán dữ liệu vào request khi validate |
+| **strict: true** | Enabled | Checks for ambiguous schema/config mistakes at compile time |
+| **allErrors: true** | Enabled | Collects multiple validation errors; response/log size must be capped |
+| **removeAdditional: false** | Deletion disabled | Does not silently strip unknown fields |
+| **coerceTypes: false** | Coercion disabled | String **"2"** does not automatically become integer 2 |
+| **useDefaults: false** | Auto defaults disabled | Does not insert data into the request during validation |
 
-**strict: true** của Ajv là cơ chế kiểm tra **schema/configuration**, không đồng nghĩa mọi JSON object tự có **additionalProperties: false**. Cần khai báo closure ở từng object hoặc dùng chiến lược schema generation rõ ràng.
+Ajv's **strict: true** checks **schema/configuration**, and does not automatically put **additionalProperties: false** on every JSON object. Closure must be declared on each object or enforced via an explicit schema-generation strategy.
 
-### 5.2. Reject thay vì silently strip
+### 5.2. Reject instead of silently stripping
 
-Một cấu hình như:
+A configuration such as:
 
 ~~~javascript
 const ajv = new Ajv2020({
@@ -574,11 +574,11 @@ const ajv = new Ajv2020({
 });
 ~~~
 
-có thể làm ứng dụng **xóa các unknown fields** trong quá trình validation, tùy schema/options. Nếu mục tiêu học là **unknown field rejection**, đây không phải behavior mong muốn: request với **approved** có thể bị biến đổi thành request khác trước khi business logic nhìn thấy nó.
+can cause the application to **delete unknown fields** during validation, depending on schema/options. When the goal is **unknown field rejection**, this is not the desired behavior: a request containing **approved** could be mutated into a different request before business logic sees it.
 
-Với API có lịch sử tương thích cần strip, hãy gọi đó là chính sách **strip** và test riêng. Không gắn nhãn nó là reject.
+For APIs with legacy compatibility requiring stripping, explicitly call that the **strip** policy and test it separately. Do not label it as rejection.
 
-### 5.3. Ví dụ tạo command sau validation
+### 5.3. Building a command after validation
 
 ~~~javascript
 function toCreateOrderCommand(validated, auth) {
@@ -605,7 +605,7 @@ function handleCreateOrder(parsedJson, authContext) {
     };
   }
 
-  // Cần authorization thật trước khi gọi service/DB.
+  // Real authorization is needed before calling service/DB.
   if (!authContext.permissions.includes("order.create")) {
     return {
       status: 403,
@@ -623,37 +623,37 @@ function handleCreateOrder(parsedJson, authContext) {
 }
 ~~~
 
-Đây là ví dụ về **boundary mapping**, không phải một HTTP handler production hoàn chỉnh. Authentication, schema compilation lifecycle, request byte limit, duplicate key detection, DB transactions, API response format và error logging cần được triển khai ở các lớp tương ứng.
+This illustrates **boundary mapping**, not a complete production HTTP handler. Authentication, schema compilation lifecycle, request byte limits, duplicate key detection, DB transactions, API response formatting, and error logging must be implemented in their respective layers.
 
-### 5.4. Không để client chọn validator hoặc schema URL
+### 5.4. Do not let the client choose the validator or schema URL
 
-Không làm:
+Do not do this:
 
 ~~~javascript
-// KHÔNG NÊN: raw client input quyết định schema resource.
+// DO NOT: let raw client input decide the schema resource.
 const schema = await fetch(req.body.schemaUrl);
 const validate = ajv.compile(schema);
 ~~~
 
-Một client-controlled URL có thể mở bề mặt SSRF và schema execution/compilation workload không giới hạn. Validator/schema phải do server sở hữu và được pin theo API version, hoặc được lấy từ một allowlist đã được kiểm soát với những giới hạn riêng.
+A client-controlled URL opens an SSRF surface and unbounded schema execution/compilation workload. Validators/schemas must be server-owned and pinned per API version, or retrieved from a controlled allowlist with dedicated limits.
 
-### 5.5. Không tin allErrors vô hạn
+### 5.5. Do not trust unbounded allErrors
 
-Nếu request có một object chứa hàng nghìn fields lạ và **allErrors: true**, validator có thể sinh rất nhiều lỗi. Áp:
+If a request contains an object with thousands of unknown fields and **allErrors: true**, the validator may generate huge numbers of errors. Apply:
 
 - Max request bytes;
 - Max object keys/array items/depth;
-- Giới hạn số lỗi trả về;
-- Bounded log event;
+- Limit on number of errors returned;
+- Bounded log events;
 - Rate/concurrency limits.
 
-**allErrors** tốt cho developer experience trong một số API, nhưng không nên biến rejected payload thành công cụ khuếch đại CPU/response/log.
+**allErrors** helps developer experience in some APIs, but rejected payloads must not become a CPU/response/log amplification tool.
 
-## 6. TypeScript/Zod: strict object ở mọi cấp
+## 6. TypeScript/Zod: strict objects at every level
 
-**Zod** cho phép định nghĩa schema cùng kiểu TypeScript inference. Tùy phiên bản, các API tạo object có thể mặc định **strip unknown fields**; vì vậy, để yêu cầu reject, phải dùng strict mode tường minh.
+**Zod** lets you define schemas alongside TypeScript type inference. Depending on version, object-creation APIs may **strip unknown fields** by default; therefore, to require rejection, you must explicitly use strict mode.
 
-Mẫu dưới dùng cú pháp **Zod 4** với **z.strictObject**:
+The sample below uses **Zod 4** syntax with **z.strictObject**:
 
 ~~~typescript
 import * as z from "zod";
@@ -690,9 +690,9 @@ export function parseCreateOrder(input: unknown) {
 }
 ~~~
 
-### 6.1. Strict root và strict nested
+### 6.1. Strict root and strict nested
 
-Đoạn trên định nghĩa **strictObject** cho cả request root và shippingAddress. Nếu chỉ root strict, nested object có thể được xử lý theo policy khác (ví dụ stripping) tùy schema.
+The snippet defines **strictObject** for both the root request and shippingAddress. If only the root is strict, nested objects may be handled under a different policy (such as stripping) depending on the schema.
 
 Test:
 
@@ -721,7 +721,7 @@ console.assert(
 );
 ~~~
 
-### 6.2. Không tin TypeScript static type tại runtime
+### 6.2. Do not trust TypeScript static types at runtime
 
 TypeScript:
 
@@ -732,38 +732,38 @@ type CreateOrderRequestDto = {
 };
 ~~~
 
-chỉ giúp kiểm tra code **trong quá trình biên dịch**. Dữ liệu đến từ HTTP, queue, file hoặc JSON.parse là dữ liệu runtime, không bị runtime tự kiểm tra theo TypeScript type.
+only checks code **at compile time**. Data arriving from HTTP, queues, files, or JSON.parse is runtime data and is not automatically checked by TypeScript types at runtime.
 
-Một cast như:
+A cast like:
 
 ~~~typescript
-// KHÔNG AN TOÀN: cast không thực hiện runtime validation.
+// UNSAFE: casting performs no runtime validation.
 const dto = rawBody as CreateOrderRequestDto;
 ~~~
 
-không reject unknown fields. Cần **safeParse/parse hoặc validator runtime** ở ingress.
+does not reject unknown fields. You need **safeParse/parse or a runtime validator** at ingress.
 
-### 6.3. parse output và raw input
+### 6.3. Parse output vs. raw input
 
-Nếu schema có transforms/defaults/coercions, **result.data** có thể khác raw input. Business logic phải dùng **validated result.data**, không xác thực một object rồi lại dùng **rawBody**.
+If a schema includes transforms/defaults/coercions, **result.data** may differ from the raw input. Business logic must consume the **validated result.data**, rather than validating one object and still passing **rawBody** downstream.
 
-Với strict schema ở ví dụ, data không bị biến đổi theo chính sách mặc định của các fields đã khai báo. Nhưng nếu bạn thêm **transform** hoặc **coerce**, cần review semantics và kiểm thử riêng.
+With the strict schema in the example, data is not altered by default for the declared fields. However, if you add **transform** or **coerce**, review the semantics and test separately.
 
-### 6.4. Khi có schema mở theo phiên bản
+### 6.4. Evolving schemas across versions
 
-Đừng thay strictObject thành loose object chỉ để một client cũ hoạt động. Thay vào đó:
+Do not swap strictObject for a loose object just to keep an older client working. Instead:
 
-- Có versioned route/schema;
-- Có explicit extension field (khi cần);
-- Có migration plan;
-- Có chỉ số unknown fields để quyết định rollout;
-- Có test backward/forward compatibility.
+- Maintain versioned routes/schemas;
+- Use explicit extension fields (when needed);
+- Maintain a migration plan;
+- Track unknown-field metrics to guide rollout;
+- Write backward/forward compatibility tests.
 
-## 7. Duplicate JSON keys: thứ không thể phát hiện sau JSON.parse thông thường
+## 7. Duplicate JSON keys: undetectable after ordinary JSON.parse
 
-Theo JSON syntax, một object có thể được viết dưới dạng text với **cùng một member name xuất hiện nhiều lần**; tiêu chuẩn JSON kỳ vọng tên thành viên trong object là duy nhất để behavior giữa các implementation có thể tương tác nhất quán. Các parser có thể xử lý duplicate khác nhau.
+Per JSON syntax, an object can be written in text with **the same member name appearing multiple times**; the JSON standard expects object member names to be unique so implementations behave interoperably. Parsers can handle duplicates differently.
 
-Ví dụ fixture:
+Example fixture:
 
 ~~~json
 {
@@ -773,28 +773,28 @@ Ví dụ fixture:
 }
 ~~~
 
-Một số parser giữ **last value**, một số giữ **first value**, một số báo lỗi hoặc expose duplicates. Sau khi một parser đã tạo object và làm mất thông tin duplicate, **schema validator nhận object đó không thể khôi phục rằng raw JSON từng có hai quantity keys**.
+Some parsers keep the **last value**, some keep the **first value**, and some error or expose duplicates. Once a parser builds an object and discards duplicate information, **a schema validator receiving that object cannot recover that the raw JSON originally had two quantity keys**.
 
-### 7.1. Đây là vấn đề parser, không chỉ unknown field
+### 7.1. This is a parser issue, not just an unknown field issue
 
-Cả hai **quantity** đều là known field. **additionalProperties: false** không tự reject duplicate property names. Nếu một lớp validation thấy quantity=2, nhưng một consumer khác thấy quantity=999, kết quả có thể lệch.
+Both **quantity** entries are known fields. **additionalProperties: false** does not automatically reject duplicate property names. If a validation layer sees quantity=2 while another consumer sees quantity=999, outcomes can diverge.
 
-### 7.2. Chính sách đề xuất
+### 7.2. Recommended policy
 
-Với API command quan trọng:
+For critical command APIs:
 
-- **Reject duplicate member names ở JSON parsing boundary** nếu runtime hỗ trợ;
-- Không parse lại raw body bằng một JSON parser có behavior khác;
-- Không để gateway và app diễn giải duplicate không nhất quán nếu chúng dùng JSON để ra quyết định quyền;
-- Có test raw JSON duplicate keys, không chỉ test JS object đã parse;
-- Định nghĩa chính xác duplicate theo **decoded Unicode string member name**, không chỉ raw escaped bytes;
-- Không nhầm duplicate keys với hai object khác nhau trong một array.
+- **Reject duplicate member names at the JSON parsing boundary** when supported by the runtime;
+- Do not re-parse the raw body using a second JSON parser with different behavior;
+- Do not let the gateway and app interpret duplicates differently when making permission decisions from JSON;
+- Test raw JSON duplicate keys, not just already-parsed JS objects;
+- Define duplicates accurately by **decoded Unicode string member name**, not just raw escaped bytes;
+- Do not confuse duplicate keys with two distinct objects inside an array.
 
-**JSON.parse của JavaScript không cung cấp một chế độ bật reject duplicate keys tiêu chuẩn.** Nếu cần guarantee này, dùng một parser hỗ trợ kiểm tra duplicate trong lúc parse, hoặc một cơ chế streaming/lexical validation đã được kiểm chứng **trước khi dữ liệu bị rút về JS object**. Không cố phát hiện duplicates bằng cách quét regex raw JSON.
+**JavaScript's JSON.parse provides no standard flag to reject duplicate keys.** If that guarantee is required, use a parser supporting duplicate detection during parsing, or a verified streaming/lexical validation step **before data collapses into a JS object**. Do not attempt to detect duplicates by regex-scanning raw JSON.
 
-### 7.3. Cùng tên sau escaping
+### 7.3. Same name after escaping
 
-Hai JSON keys có thể trông khác ở raw bytes:
+Two JSON keys can look different in raw bytes:
 
 ~~~json
 {
@@ -803,17 +803,17 @@ Hai JSON keys có thể trông khác ở raw bytes:
 }
 ~~~
 
-Sau khi JSON escape được giải mã, cả hai là cùng string member name **role**. Một duplicate-aware parser đúng semantics cần xử lý trường hợp này.
+After JSON escapes are decoded, both are the exact same string member name **role**. A semantically accurate duplicate-aware parser must handle this case.
 
-Không regex-search raw bytes **"role"** rồi kết luận không có duplicates; parser phải hiểu JSON escaping.
+Do not regex-search raw bytes for **"role"** and conclude there are no duplicates; the parser must understand JSON escaping.
 
-## 8. Case, Unicode và field-name canonicalization
+## 8. Casing, Unicode, and field-name canonicalization
 
-JSON object member names là strings; khi so sánh bằng exact string equality, **role**, **Role** và **ROLE** là ba tên khác nhau. Các framework có thể cấu hình case-insensitive binding hoặc naming policies.
+JSON object member names are strings; under exact string equality, **role**, **Role**, and **ROLE** are three distinct names. Frameworks can be configured with case-insensitive binding or naming policies.
 
-### 8.1. Case-insensitive mapper tạo ambiguity nếu contract không rõ
+### 8.1. Case-insensitive mappers create ambiguity if contracts are unclear
 
-Giả sử API khai báo:
+Suppose an API declares:
 
 ~~~json
 {
@@ -821,7 +821,7 @@ Giả sử API khai báo:
 }
 ~~~
 
-Client gửi:
+Client sends:
 
 ~~~json
 {
@@ -830,38 +830,38 @@ Client gửi:
 }
 ~~~
 
-Nếu validation dùng case-sensitive schema nhưng mapper bind case-insensitive, một field ngoài schema có thể ảnh hưởng field hợp lệ.
+If validation uses a case-sensitive schema while the mapper binds case-insensitively, an out-of-schema field can affect a valid field.
 
-Để tránh parser/mapper differential:
+To avoid parser/mapper differentials:
 
-- Dùng một quy tắc tên field nhất quán;
-- Nếu API case-sensitive, reject **DisplayName** như unknown;
-- Không map lại sang DTO bằng một binder case-insensitive ngoài policy;
-- Nếu có legacy case-insensitive contract, detect collisions sau canonicalization và reject ambiguous values;
-- Test cùng key với các biến thể chữ hoa/thường.
+- Use one consistent field-naming rule;
+- If the API is case-sensitive, reject **DisplayName** as unknown;
+- Do not re-map to a DTO with an off-policy case-insensitive binder;
+- If supporting a legacy case-insensitive contract, detect collisions after canonicalization and reject ambiguous values;
+- Test the same key with casing variations.
 
 ### 8.2. Unicode normalization
 
-Tên property cũng là Unicode strings. JSON không bắt buộc các property names phải được Unicode-normalize. Nếu một service normalize field names trước binding nhưng validator không làm như vậy, các tên tương đương sau normalization có thể gây khác biệt.
+Property names are also Unicode strings. JSON does not require property names to be Unicode-normalized. If a service normalizes field names before binding while the validator does not, names that are equivalent after normalization can cause discrepancies.
 
-Hướng an toàn cho một API có tên fields ASCII cố định:
+Safe approach for an API with fixed ASCII field names:
 
-- Chỉ cho chính xác các tên được khai báo trong schema;
-- Không tự normalize unknown field name thành known field;
-- Nếu có bước canonicalization, thực hiện ở một boundary duy nhất trước validation và reject collisions;
-- Không để unknown field name trở thành arbitrary DB column name hoặc object property path;
-- Không nhầm việc normalize **field name** với chuẩn hóa **field value**.
+- Permit only the exact names declared in the schema;
+- Do not auto-normalize unknown field names into known fields;
+- If canonicalization is applied, run it at a single boundary before validation and reject collisions;
+- Never let an unknown field name become an arbitrary DB column name or object property path;
+- Do not confuse normalizing **field names** with normalizing **field values**.
 
-### 8.3. Unknown field name trong error messages
+### 8.3. Unknown field names in error messages
 
-Một tên property có thể chứa newline, control characters hoặc chuỗi HTML-like. Không nên ghép raw key vào log text:
+A property name can contain newlines, control characters, or HTML-like strings. Do not concatenate raw keys into log text:
 
 ~~~javascript
-// KHÔNG NÊN với untrusted property name:
+// DO NOT with untrusted property names:
 logger.warn("Rejected unknown field: " + unknownName);
 ~~~
 
-Nên ghi:
+Instead log:
 
 ~~~json
 {
@@ -873,11 +873,11 @@ Nên ghi:
 }
 ~~~
 
-Nếu thật sự cần trả đường dẫn field cho client, hãy dùng một **bounded, JSON-escaped representation** trong response đúng content-type; không diễn giải thành HTML, không thêm vào header và không dùng làm log field name. Với privacy-sensitive endpoints, có thể chỉ trả reason code mà không liệt kê key.
+If you truly must return the field path to the client, use a **bounded, JSON-escaped representation** in a response with the proper content type; do not interpret it as HTML, insert it into headers, or use it as a log field name. For privacy-sensitive endpoints, consider returning only the reason code without listing keys.
 
-## 9. Validation order: chặn dữ liệu nguy hiểm trước side effects
+## 9. Validation order: stopping dangerous data before side effects
 
-Một request nên đi theo một đường pipeline rõ:
+A request should follow a clear pipeline:
 
 ~~~mermaid
 flowchart LR
@@ -893,40 +893,40 @@ flowchart LR
     X["Reject + audit reason code<br/>without raw payload"] -.-> D
 ~~~
 
-**Thứ tự thực tế của authentication và parsing** tùy kiến trúc: gateway có thể xác thực trước body parsing, và một số endpoints xử lý auth trước khi parse dữ liệu. Bất biến quan trọng là **không thực hiện mutation hoặc side effects có quyền trước khi input contract, authentication và authorization phù hợp đều PASS**.
+**The exact ordering of authentication and parsing** depends on architecture: a gateway may authenticate before body parsing, and some endpoints check auth before parsing data. The critical invariant is **never performing privileged mutations or side effects before input contract, authentication, and appropriate authorization all PASS**.
 
-### 9.1. Content-Type và body shape
+### 9.1. Content-Type and body shape
 
-Nếu API nhận JSON, xác định content types được hỗ trợ, ví dụ **application/json** hoặc một vendor media type được công bố. Đừng mặc định:
+If an API expects JSON, specify supported content types, such as **application/json** or an advertised vendor media type. Do not assume:
 
-- Form-urlencoded body là JSON;
-- Text/plain chứa JSON cũng được chấp nhận;
-- Một JSON array được phép ở endpoint yêu cầu object;
-- Root **null** hoặc primitive là object hợp lệ;
-- Body parser chấp nhận comments/trailing commas ngoài contract.
+- A form-urlencoded body is JSON;
+- `text/plain` containing JSON is also accepted;
+- A JSON array is allowed on an endpoint expecting an object;
+- Root **null** or a primitive is a valid object;
+- The body parser accepts off-contract comments/trailing commas.
 
-Cần kiểm tra root type **object**, không chỉ gọi JSON.parse rồi sử dụng.
+Verify the root type is **object**, rather than merely calling JSON.parse and proceeding.
 
-### 9.2. Giới hạn tài nguyên trước strict schema
+### 9.2. Resource limits before strict schema validation
 
-Một payload có hàng chục nghìn unknown fields có thể làm parser và validator tốn CPU, RAM, response/log bytes. Áp:
+A payload with tens of thousands of unknown fields can cause the parser and validator to consume significant CPU, RAM, and response/log bytes. Enforce:
 
 - Request byte budget;
-- JSON depth/object-key/array-item limits nếu cần;
+- JSON depth/object-key/array-item limits if needed;
 - Parse/validation CPU/time budgets;
 - Max validation errors;
 - Bounded audit logs;
 - Rate/concurrency limits;
-- Không phản chiếu raw request body trong response lỗi.
+- No echoing of raw request bodies in error responses.
 
-### 9.3. Không validate raw rồi dùng một representation khác
+### 9.3. Do not validate raw input and then consume a different representation
 
 Anti-pattern:
 
 ~~~javascript
 const valid = validateCreateOrderBody(req.body);
 
-// Sau đó lại dùng req.rawBody đã parse bằng công cụ khác.
+// Later consumes req.rawBody parsed by another tool.
 if (valid.ok) {
   await orderRepository.create(
     anotherParser(req.rawBody)
@@ -934,17 +934,17 @@ if (valid.ok) {
 }
 ~~~
 
-Nếu hai parsers không đồng ý về duplicates, case hoặc numeric handling, security decision dựa trên dữ liệu khác với dữ liệu được dùng. **Validate và consume cùng một DTO đã được tạo có kiểm soát**.
+If the two parsers disagree on duplicates, casing, or numeric handling, security decisions rest on data different from what is actually used. **Validate and consume the exact same controlled DTO.**
 
-### 9.4. Unknown field rejection không được thay authorization
+### 9.4. Unknown field rejection must not replace authorization
 
-Ngay cả request hoàn toàn chỉ có known fields vẫn có thể không được phép. Ví dụ một **UpdateUserRequest** với **displayName** hợp lệ nhưng caller cố sửa user của tenant khác. Schema hợp lệ không tự cấp quyền.
+Even a request containing solely known fields can still be unauthorized. For example, an **UpdateUserRequest** with a valid **displayName** where the caller attempts to edit a user in another tenant. Schema validity does not grant permissions.
 
-Cần kiểm tra authenticated actor, tenant scope, resource ownership và per-field permissions tùy nghiệp vụ.
+You must check the authenticated actor, tenant scope, resource ownership, and per-field permissions per business rules.
 
-## 10. Python/Pydantic v2: extra="forbid" và kiểu dữ liệu nghiêm ngặt
+## 10. Python/Pydantic v2: extra="forbid" and strict data types
 
-Trong Python, một cách phổ biến để dựng input DTO là **Pydantic**. Ở Pydantic v2, tùy chọn **ConfigDict(extra="forbid")** yêu cầu reject extra fields. Phải áp nó vào các model lồng nhau, không chỉ model root.
+In Python, a common way to build input DTOs is **Pydantic**. In Pydantic v2, **ConfigDict(extra="forbid")** requires rejecting extra fields. It must be applied to nested models as well, not only the root model.
 
 ~~~python
 from pydantic import (
@@ -976,13 +976,13 @@ def validate_create_order(parsed_json: object):
     try:
         return CreateOrderRequest.model_validate(parsed_json)
     except ValidationError:
-        # Không phản chiếu raw error input hoặc toàn bộ JSON body.
+        # Do not reflect raw error input or full JSON body.
         return None
 ~~~
 
-### 10.1. Tại sao phải đặt extra="forbid" ở nested model?
+### 10.1. Why set extra="forbid" on nested models too?
 
-Nếu chỉ root model strict còn **ShippingAddress** cho phép extras, payload:
+If only the root model is strict while **ShippingAddress** allows extras, the payload:
 
 ~~~json
 {
@@ -996,11 +996,11 @@ Nếu chỉ root model strict còn **ShippingAddress** cho phép extras, payload
 }
 ~~~
 
-có thể được xử lý bằng policy khác ở nested object. **Root biết shippingAddress là known field**, nhưng cần validate cấu trúc con.
+may be handled under a different policy on the nested object. **The root knows shippingAddress is a known field**, yet the child structure still needs validation.
 
-### 10.2. StrictInt tránh một số ép kiểu ngoài ý muốn
+### 10.2. StrictInt prevents unintended coercions
 
-Python có một số tương tác giữa **bool** và **int** vì bool là subclass của int. Nếu contract thực sự cần JSON integer, **StrictInt** giúp giảm nguy cơ nhận bool hoặc string số như integer theo coercion mode không chặt.
+Python has interactions between **bool** and **int** because bool is a subclass of int. If the contract genuinely requires a JSON integer, **StrictInt** reduces the risk of accepting booleans or numeric strings as integers under loose coercion.
 
 ~~~python
 assert validate_create_order({
@@ -1014,19 +1014,19 @@ assert validate_create_order({
 }) is None
 ~~~
 
-Chọn **strict type** còn giúp validator và service hiểu cùng một giá trị. Nếu nghiệp vụ có lý do nhận numeric string từ client legacy, điều đó nên là conversion có kiểm soát và được công bố riêng, không tự động xảy ra không nhận biết.
+Choosing **strict types** also ensures validator and service see the same values. If business logic has a reason to accept numeric strings from legacy clients, that should be a controlled, explicitly documented conversion rather than happening silently unnoticed.
 
-### 10.3. Nullability cần rõ
+### 10.3. Nullability must be explicit
 
-Trong ví dụ Python, **shippingAddress: ShippingAddress | None = None** cho phép cả missing lẫn explicit **null**. Điều này **khác** JSON Schema mục 4 nếu mục 4 chỉ cho object khi field xuất hiện.
+In the Python example, **shippingAddress: ShippingAddress | None = None** allows both missing and explicit **null**. This **differs** from the JSON Schema in Section 4 if Section 4 only allows an object when present.
 
-Muốn giữ contract không cho explicit null, cần thêm validation phân biệt field **có mặt** với field **không có mặt**, hoặc định nghĩa một model/policy khác. Tính nhất quán giữa docs, schema và runtime validator phải được kiểm thử.
+To enforce a contract forbidding explicit null, add validation distinguishing **present** from **absent** fields, or define a different model/policy. Consistency across docs, schemas, and runtime validators must be tested.
 
-Cũng vậy, **note** ở mẫu Pydantic có default empty string khi missing. Điều này là quyết định của ứng dụng; không được ngầm coi một field default là dữ liệu client thực sự cung cấp.
+Likewise, **note** in the Pydantic sample defaults to an empty string when missing. That is an application choice; do not implicitly treat a defaulted field as data the client actually supplied.
 
-### 10.4. Duplicate keys phải kiểm tra trước Pydantic
+### 10.4. Duplicate keys must be checked before Pydantic
 
-Nếu code:
+If code runs:
 
 ~~~python
 import json
@@ -1035,7 +1035,7 @@ raw = b'{"itemCode":"BOOK-42","quantity":2,"quantity":999}'
 parsed = json.loads(raw)
 ~~~
 
-thì duplicate member names có thể đã bị mất thông tin trước khi gọi **model_validate**. Một hướng kiểm tra ở bước parsing bằng Python stdlib:
+duplicate member names may already have been lost before calling **model_validate**. One parsing-stage check using the Python stdlib:
 
 ~~~python
 import json
@@ -1078,19 +1078,19 @@ request_dict = parse_json_strict(
 dto = CreateOrderRequest.model_validate(request_dict)
 ~~~
 
-**object_pairs_hook** chạy cho mọi object JSON được parse, nên có thể phát hiện duplicate keys ở cả nested objects. Nó nhận **decoded keys** thay vì raw byte fragments, vì vậy cũng xử lý những cặp trùng nhau sau JSON escaping.
+**object_pairs_hook** runs for every parsed JSON object, so it detects duplicate keys in nested objects as well. It receives **decoded keys** rather than raw byte fragments, handling duplicates across JSON escaping too.
 
-**Lưu ý:** Ví dụ tập trung vào duplicate và size. Python JSON decoder mặc định có những đặc điểm riêng với số, recursion, Unicode và lỗi encoding. Với use case công khai hoặc high-risk, vẫn cần giới hạn depth/key counts/CPU/time và chính sách numeric ranges ở schema, không coi object_pairs_hook là universal JSON firewall.
+**Note:** This example focuses on duplicates and size. Python's default JSON decoder still has specific behaviors regarding numbers, recursion, Unicode, and encoding errors. For public or high-risk use cases, you still need depth/key-count/CPU/time limits and schema numeric range policies; do not treat object_pairs_hook as a universal JSON firewall.
 
-### 10.5. Không dùng model_dump rồi merge tùy tiện vào entity
+### 10.5. Do not call model_dump and merge indiscriminately into entities
 
-Ngay cả một validated DTO có field **note** hoặc **shippingAddress** hợp lệ vẫn không nên được spread trực tiếp vào ORM entity có fields đặc quyền.
+Even a validated DTO with valid **note** or **shippingAddress** fields should not be spread directly onto an ORM entity holding privileged fields.
 
 ~~~python
-# KHÔNG NÊN nếu entity có nhiều fields nội bộ:
+# DO NOT if the entity has internal fields:
 # entity.__dict__.update(dto.model_dump())
 
-# Đúng hướng: gán tường minh những fields nghiệp vụ cho phép.
+# Better: explicitly assign allowed business fields.
 entity.item_code = dto.itemCode
 entity.quantity = dto.quantity
 entity.note = dto.note
@@ -1100,13 +1100,13 @@ entity.tenant_id = auth_context.tenant_id
 entity.created_by = auth_context.principal_id
 ~~~
 
-Chặn unknown fields là tuyến đầu; explicit assignment và authorization là tuyến cuối trước mutation.
+Blocking unknown fields is the first line of defense; explicit assignment and authorization are the final line before mutation.
 
-## 11. Java/Jackson: reject unknown properties và duplicate keys
+## 11. Java/Jackson: rejecting unknown properties and duplicate keys
 
-Trong Java, **Jackson ObjectMapper** có cấu hình **FAIL_ON_UNKNOWN_PROPERTIES**. Hành vi mặc định có thể khác ở framework wrapper (ví dụ configuration do framework cung cấp), nên **đặt policy tường minh ở mapper được dùng cho request**.
+In Java, **Jackson ObjectMapper** provides **FAIL_ON_UNKNOWN_PROPERTIES**. Default behavior can vary under framework wrappers (such as framework-supplied configuration), so **set the policy explicitly on the mapper used for requests**.
 
-Ví dụ với Jackson 2.x và Java hỗ trợ records:
+Example with Jackson 2.x and Java records:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonParser;
@@ -1176,35 +1176,35 @@ public final class StrictJsonOrders {
 }
 ~~~
 
-### 11.1. Hai chính sách độc lập
+### 11.1. Two independent policies
 
-- **FAIL_ON_UNKNOWN_PROPERTIES:** xử lý fields không bind được vào DTO với các điều kiện của Jackson deserialization.
-- **STRICT_DUPLICATE_DETECTION:** phát hiện duplicate field names tại parser layer.
+- **FAIL_ON_UNKNOWN_PROPERTIES:** handles fields that cannot be bound to the DTO under Jackson deserialization rules.
+- **STRICT_DUPLICATE_DETECTION:** detects duplicate field names at the parser layer.
 
-**Một trong hai không thay thế cái còn lại.** Một object có quantity lặp lại có thể chỉ gồm known fields nhưng vẫn ambiguous.
+**Neither replaces the other.** An object with repeated `quantity` may contain only known fields yet remain ambiguous.
 
-### 11.2. Jackson có những cơ chế làm ngoại lệ
+### 11.2. Jackson mechanisms that create exceptions
 
 Review:
 
-- **@JsonIgnoreProperties(ignoreUnknown=true)** có thể khiến unknown fields được bỏ qua;
-- **@JsonAnySetter** có thể thu thập arbitrary unknown fields vào một map, thay vì coi chúng là unknown;
-- Mix-ins/custom deserializers có thể đổi mapping semantics;
-- Naming strategies và case-insensitive properties có thể đổi cách match names;
-- Polymorphic type handling có thể nhận discriminator ngoài business contract;
-- Null/default/primitive values có thể làm mất dấu hiệu field bị thiếu;
-- Một **Map<String,Object>** có thể chấp nhận mọi key theo cấu trúc của map.
+- **@JsonIgnoreProperties(ignoreUnknown=true)** can cause unknown fields to be ignored;
+- **@JsonAnySetter** can collect arbitrary unknown fields into a map instead of treating them as unknown;
+- Mix-ins/custom deserializers can alter mapping semantics;
+- Naming strategies and case-insensitive properties can alter name matching;
+- Polymorphic type handling can accept discriminators outside the business contract;
+- Null/default/primitive values can obscure missing-field signals;
+- A **Map<String,Object>** accepts arbitrary keys by the nature of a map.
 
-Vì vậy, **FAIL_ON_UNKNOWN_PROPERTIES=true không bảo đảm một DTO có @JsonAnySetter sẽ từ chối mọi field lạ**. Cần kiểm tra annotations, DTO types và behavior thực tế. Nếu dùng Map để giữ metadata mở rộng, hãy có explicit key/value policy.
+Thus, **FAIL_ON_UNKNOWN_PROPERTIES=true does not guarantee a DTO with @JsonAnySetter will reject every unknown field**. Check annotations, DTO types, and actual behavior. If a Map is used for extensible metadata, enforce explicit key/value policies.
 
-### 11.3. Không dùng domain entity làm request DTO
+### 11.3. Do not use domain entities as request DTOs
 
 ~~~java
-// KHÔNG NÊN: entity có approved, tenantId, paymentStatus...
+// DO NOT: entity contains approved, tenantId, paymentStatus...
 // OrderEntity entity = mapper.readValue(body, OrderEntity.class);
 ~~~
 
-Dùng request DTO riêng, rồi tạo domain command bằng trusted context:
+Use a dedicated request DTO, then build a domain command using trusted context:
 
 ~~~java
 public record CreateOrderCommand(
@@ -1218,7 +1218,7 @@ public CreateOrderCommand toCommand(
     StrictJsonOrders.CreateOrderRequest dto,
     AuthContext auth
 ) {
-    // AuthContext được tạo bởi authentication middleware.
+    // AuthContext is created by authentication middleware.
     return new CreateOrderCommand(
         dto.itemCode(),
         dto.quantity(),
@@ -1228,38 +1228,38 @@ public CreateOrderCommand toCommand(
 }
 ~~~
 
-### 11.4. Field presence và coercion
+### 11.4. Field presence and coercion
 
-Với Java class/record, một field kiểu **int** có thể có zero/default khi thiếu, hoặc mapper có các cơ chế coercion giữa strings/numbers. Ví dụ đã chọn **Integer** để nhận ra null/missing và validate range, nhưng nó vẫn có thể cần thêm policy nếu phải phân biệt **missing** với explicit **null**.
+With Java classes/records, a primitive **int** field can receive a zero/default when missing, or the mapper may apply string/number coercions. The example chose **Integer** to detect null/missing and validate range, though extra policy may still be needed to distinguish **missing** from explicit **null**.
 
-Để có contract thật chặt:
+For a truly tight contract:
 
-- Sử dụng Bean Validation sau binding và cấu hình mapper;
-- Kiểm tra coercion policies theo Jackson version;
-- Kiểm tra missing/null/default semantics;
-- Test **"quantity": "2"**, **"quantity": true** và **"quantity": null**;
-- Nếu phải phân biệt missing/null, dùng constructor/record presence checks, JSON Schema validation hoặc một DTO strategy phù hợp.
+- Use Bean Validation after binding alongside mapper configuration;
+- Check coercion policies for your Jackson version;
+- Check missing/null/default semantics;
+- Test **"quantity": "2"**, **"quantity": true**, and **"quantity": null**;
+- If missing vs. null must be distinguished, use constructor/record presence checks, JSON Schema validation, or an appropriate DTO strategy.
 
-**Unknown field rejection không phải type strictness**. Cả hai cần cùng được thiết lập.
+**Unknown field rejection is not type strictness.** Both must be configured.
 
-### 11.5. Spring Boot và framework configuration
+### 11.5. Spring Boot and framework configuration
 
-Một framework có thể cung cấp ObjectMapper riêng được tạo bởi auto-configuration, không phải mapper ví dụ bạn tự tạo. Do đó:
+A framework may provide its own auto-configured ObjectMapper rather than the mapper you instantiated in an example. Therefore:
 
-- Kiểm tra mapper thực tế của HTTP message converter;
-- Đặt unknown-field policy tại đúng boundary;
-- Review global vs per-endpoint effects;
-- Kiểm tra DTO annotations và custom deserializers;
-- Viết integration test gọi HTTP endpoint thật;
-- Không chỉ unit test một ObjectMapper không được framework dùng.
+- Inspect the actual mapper used by the HTTP message converter;
+- Enforce unknown-field policy at the right boundary;
+- Review global vs. per-endpoint effects;
+- Check DTO annotations and custom deserializers;
+- Write integration tests hitting the real HTTP endpoint;
+- Do not only unit test an ObjectMapper that the framework does not use.
 
-Đừng tuyên bố “Jackson luôn reject unknown fields” hoặc “Spring luôn ignore” mà không xác minh cấu hình/version đang triển khai.
+Never claim "Jackson always rejects unknown fields" or "Spring always ignores them" without verifying the deployed configuration/version.
 
 ## 12. .NET/System.Text.Json: UnmappedMemberHandling.Disallow
 
-Từ **.NET 8**, **System.Text.Json** hỗ trợ thiết lập **UnmappedMemberHandling.Disallow** để reject JSON properties không ánh xạ được vào .NET type. Chính sách có thể đặt trong serializer options hoặc attribute trên type.
+Starting in **.NET 8**, **System.Text.Json** supports **UnmappedMemberHandling.Disallow** to reject JSON properties that do not map onto the .NET type. The policy can be placed on serializer options or via type attributes.
 
-Ví dụ:
+Example:
 
 ~~~csharp
 using System;
@@ -1326,36 +1326,36 @@ public static class StrictOrderJson
 }
 ~~~
 
-### 12.1. Unmapped member không phải duplicate-key validator
+### 12.1. Unmapped member is not a duplicate-key validator
 
-Một JSON có **quantity** hai lần vẫn có thể bind tới cùng property. **UnmappedMemberHandling.Disallow** chỉ kiểm soát unmapped members; nó không được coi là chế độ phát hiện duplicate member names.
+JSON containing **quantity** twice can still bind to the same property. **UnmappedMemberHandling.Disallow** only governs unmapped members; it must not be treated as duplicate-member-name detection.
 
-Nếu API yêu cầu reject duplicates, cần bước đọc JSON có **duplicate-aware validation** theo version/API được sử dụng, trước khi deserialization làm mất thông tin. Với System.Text.Json, có thể viết một bước **Utf8JsonReader-based structural check** có theo dõi property names theo từng object scope, hoặc dùng thư viện đã được kiểm chứng; cần tránh cấp phát vô hạn khi theo dõi key sets.
+If the API must reject duplicates, add a **duplicate-aware validation** pass per the API/version used before deserialization discards duplicate information. With System.Text.Json, you can write a **Utf8JsonReader-based structural check** tracking property names per object scope, or use a vetted library; avoid unbounded allocations while tracking key sets.
 
-### 12.2. Naming policy và case sensitivity
+### 12.2. Naming policy and case sensitivity
 
-Kiểm tra:
+Check:
 
-- **PropertyNameCaseInsensitive** được đặt đúng policy;
-- **JsonPropertyName** khớp API contract;
-- **JsonNamingPolicy** không biến một field lạ thành property hợp lệ không dự kiến;
-- **JsonExtensionData** không gom tùy ý unknown fields nếu strictness là mục tiêu;
-- Nested DTO types cũng được cấu hình với strict policy;
-- Options dùng bởi MVC/minimal API thực tế có cùng settings với unit test.
+- **PropertyNameCaseInsensitive** is set according to policy;
+- **JsonPropertyName** matches the API contract;
+- **JsonNamingPolicy** does not unexpectedly map an unknown field onto a valid property;
+- **JsonExtensionData** does not arbitrarily collect unknown fields when strictness is the goal;
+- Nested DTO types are also configured with the strict policy;
+- The options used by MVC/minimal APIs match the unit test settings.
 
-Nếu ASP.NET Core binding sử dụng một options instance khác, code tạo một options mới trong helper không chứng minh request pipeline thật đang reject unknown fields.
+If ASP.NET Core binding uses a different options instance, helper code creating a fresh options instance does not prove the real request pipeline rejects unknown fields.
 
-### 12.3. Value validation và authorization vẫn ở bước riêng
+### 12.3. Value validation and authorization remain separate steps
 
-Kiểm tra **quantity** 1–100, nullability, string lengths và quyền sở hữu resource sau deserialization. Một field known có thể có giá trị không hợp lệ; một field hợp lệ có thể yêu cầu quyền mà caller không có.
+Check **quantity** 1–100, nullability, string lengths, and resource ownership after deserialization. A known field can have an invalid value; a valid field can require permissions the caller lacks.
 
-Không đưa **CreateOrderDto** thẳng vào database entity với kiểu reflection-based property copying. Tạo command từ trusted fields.
+Do not pass **CreateOrderDto** straight into a database entity via reflection-based property copying. Construct commands from trusted fields.
 
-## 13. Unknown fields trong nested arrays, maps và patch operations
+## 13. Unknown fields in nested arrays, maps, and patch operations
 
-### 13.1. Mọi object có một contract
+### 13.1. Every object has a contract
 
-Một API có thể nhận:
+An API may accept:
 
 ~~~json
 {
@@ -1368,17 +1368,17 @@ Một API có thể nhận:
 }
 ~~~
 
-Chính sách strict phải áp vào:
+Strictness must apply to:
 
 1. Root object;
 2. Customer object;
-3. Mỗi contact object trong contacts array.
+3. Each contact object inside the contacts array.
 
-Nếu schema chỉ strict root, **customer.role** hoặc **contacts[0].verified** có thể được bỏ qua hoặc lọt tới mapper tùy framework.
+If the schema is strict only at the root, **customer.role** or **contacts[0].verified** may be ignored or reach the mapper depending on the framework.
 
-### 13.2. Dynamic maps là một ngoại lệ có hợp đồng
+### 13.2. Dynamic maps are a contracted exception
 
-Một **metadata** map có thể chứa arbitrary names, nhưng điều đó phải là một **feature có chủ đích**:
+A **metadata** map may hold arbitrary names, but that must be an **intentional feature**:
 
 ~~~json
 {
@@ -1389,24 +1389,24 @@ Một **metadata** map có thể chứa arbitrary names, nhưng điều đó ph�
 }
 ~~~
 
-Nên áp:
+Enforce:
 
-- Pattern allowlist cho keys;
-- Cấm key có semantics đặc biệt như object prototype paths khi đi qua JS merge;
+- Pattern allowlist for keys;
+- Forbid keys with special semantics like object prototype paths when passing through JS merges;
 - MaxProperties;
 - Max key/value length;
-- Giới hạn nested objects hoặc chỉ nhận primitive strings;
-- Không dùng metadata keys làm DB column, config key hoặc log field tên tùy ý;
-- Authorization theo nơi metadata được dùng;
-- Output encoding theo từng sink.
+- Limit nested objects or accept only primitive strings;
+- Do not use metadata keys as arbitrary DB column names, config keys, or log field names;
+- Authorization wherever metadata is consumed;
+- Sink-specific output encoding.
 
-**“Cho extras vào metadata map” không tự an toàn nếu downstream code lại dùng map làm quyền điều khiển.**
+**"Putting extras into a metadata map" is not automatically safe if downstream code treats the map as control privileges.**
 
-### 13.3. PATCH khác POST
+### 13.3. PATCH differs from POST
 
-**PUT**, **PATCH** và **POST** có semantics khác nhau tùy API.
+**PUT**, **PATCH**, and **POST** carry different semantics depending on the API.
 
-Với JSON Merge Patch:
+With JSON Merge Patch:
 
 ~~~json
 {
@@ -1414,9 +1414,9 @@ Với JSON Merge Patch:
 }
 ~~~
 
-client có thể gửi một tập con fields. Nhưng **partial update** không có nghĩa **arbitrary field update**.
+clients may send a subset of fields. Yet **partial update** does not mean **arbitrary field update**.
 
-Với JSON Patch (RFC 6902), payload có các operation và **path**:
+With JSON Patch (RFC 6902), payloads contain operations and a **path**:
 
 ~~~json
 [
@@ -1424,48 +1424,48 @@ Với JSON Patch (RFC 6902), payload có các operation và **path**:
 ]
 ~~~
 
-Dạng này cần:
+This format requires:
 
 - Allowlist **op** values;
-- Allowlist **path**/target fields theo operation và quyền;
-- Validate **value** theo field được chọn;
-- Reject unknown top-level fields trong patch operation object;
-- Không cho path tùy ý sửa **/role**, **/tenantId**, **/approved**;
-- Giới hạn số operations và path depth;
-- Kiểm tra test/copy/move semantics và object state;
-- Atomic transaction hoặc rollback phù hợp.
+- Allowlist **path**/target fields by operation and permission;
+- Validate **value** against the selected field;
+- Reject unknown top-level fields in patch operation objects;
+- Prevent arbitrary paths from editing **/role**, **/tenantId**, or **/approved**;
+- Bound operation count and path depth;
+- Check test/copy/move semantics and object state;
+- Appropriate atomic transaction or rollback.
 
-**JSON Patch path là một ngôn ngữ điều hướng trong object**; kiểm tra unknown field ở body root không đủ bảo vệ các path strings.
+**A JSON Patch path is an object navigation language**; checking unknown fields at the body root does not protect path strings.
 
-### 13.4. Read-only và write-only fields
+### 13.4. Read-only and write-only fields
 
-Một API response có thể trả **createdAt**, **orderId** và **status**, nhưng request create/update không được phép đặt chúng. Đừng dùng cùng một DTO schema cho request và response chỉ vì hai phía đều là JSON.
+An API response may return **createdAt**, **orderId**, and **status**, yet create/update requests must not be allowed to set them. Do not reuse the same DTO schema for requests and responses simply because both are JSON.
 
-- **Response DTO** có thể chứa server-derived fields;
-- **Create DTO** chỉ gồm input fields được phép tạo;
-- **Update DTO** chỉ gồm fields được phép sửa;
-- **Admin update DTO** có thể khác với user update DTO;
-- **Internal event DTO** có thể có các fields không bao giờ thuộc public API.
+- **Response DTO** may include server-derived fields;
+- **Create DTO** contains only creatable input fields;
+- **Update DTO** contains only modifiable fields;
+- **Admin update DTO** may differ from user update DTO;
+- **Internal event DTO** may contain fields that never belong in public APIs.
 
-Các annotation **readOnly/writeOnly** trong OpenAPI có semantics ở documentation/schema context; đừng dựa hoàn toàn vào annotation nếu runtime validator không enforce đúng hướng request/response.
+**readOnly/writeOnly** annotations in OpenAPI carry semantics in documentation/schema contexts; do not rely solely on annotations if the runtime validator does not enforce request/response directionality.
 
-## 14. Unknown field rejection và các tuyến injection khác
+## 14. Unknown field rejection and other injection vectors
 
 ### 14.1. SQL injection
 
-JSON schema có thể cho string **searchTerm**, nhưng nếu code:
+JSON schema may allow a string **searchTerm**, but if code does:
 
 ~~~javascript
-// KHÔNG NÊN:
+// DO NOT:
 const sql = "SELECT * FROM items WHERE name = '" +
   validated.searchTerm + "'";
 ~~~
 
-thì một **known field** vẫn có thể gây SQL injection. Dùng prepared statements hoặc query builder với bound parameters.
+a **known field** can still cause SQL injection. Use prepared statements or query builders with bound parameters.
 
 ### 14.2. NoSQL injection
 
-Nếu API nhận object filter hoặc query DSL tự do:
+If the API accepts a free-form filter object or query DSL:
 
 ~~~json
 {
@@ -1475,44 +1475,44 @@ Nếu API nhận object filter hoặc query DSL tự do:
 }
 ~~~
 
-thì **filter** ở root là known field, nhưng object nested có thể chứa operator keys chưa được phép. Cần define filter grammar/typed fields, không đưa raw object vào database driver.
+**filter** at the root is a known field, yet the nested object could contain unapproved operator keys. Define a filter grammar/typed fields instead of passing raw objects to the database driver.
 
-Ví dụ chỉ cho:
+For example, allow only:
 
 ~~~text
 status == one of ["active", "inactive"]
 pageSize integer 1..100
 ~~~
 
-rồi tạo query từ các tham số đã validate, không nhận arbitrary nested query operators.
+and build the query from validated parameters without accepting arbitrary nested query operators.
 
 ### 14.3. OS command injection
 
-Nếu request có known field **filename**, điều đó không cho phép nội dung filename được ghép vào shell command. Dùng filesystem APIs an toàn, path containment, argument arrays và quyền tối thiểu.
+If a request has a known field **filename**, that does not make it safe to concatenate filename contents into a shell command. Use safe filesystem APIs, path containment, argument arrays, and least privilege.
 
-### 14.4. XSS, template và HTML injection
+### 14.4. XSS, template, and HTML injection
 
-Known field **displayName** có thể chứa ký tự HTML-like. Schema accept nó như data string, nhưng khi render phải dùng text encoding/HTML escaping theo context. Không compile user text như template source.
+A known field **displayName** may contain HTML-like characters. The schema accepts it as a data string, but rendering must apply context-appropriate text encoding/HTML escaping. Never compile user text as template source.
 
-### 14.5. XPath, LDAP và expression injection
+### 14.5. XPath, LDAP, and expression injection
 
-Các fields như **directoryQuery**, **searchPath** hoặc **filterExpression** có thể là known fields nhưng vẫn chứa syntax có quyền theo engine downstream. Không nối raw strings thành LDAP/XPath/DSL queries; dùng parameterization, variable binding hoặc grammar allowlist phù hợp.
+Fields like **directoryQuery**, **searchPath**, or **filterExpression** may be known fields while still carrying privileged syntax for downstream engines. Do not concatenate raw strings into LDAP/XPath/DSL queries; use parameterization, variable binding, or appropriate grammar allowlists.
 
 ### 14.6. Prompt injection
 
-Một known field **comment** hoặc **documentText** có thể chứa chỉ dẫn dành cho AI agent. Unknown field rejection giữ shape API, nhưng **không làm text bên trong một known field trở thành instruction có thẩm quyền**. Khi đưa cho LLM/tools, vẫn phải phân tách data và authority, hạn chế quyền tool và kiểm soát output/side effects.
+A known field **comment** or **documentText** can hold instructions aimed at an AI agent. Unknown field rejection preserves the API shape, **but does not make text inside a known field an authoritative instruction**. When passing to LLMs/tools, keep data and authority separated, restrict tool permissions, and control outputs/side effects.
 
-### 14.7. Log và CSV injection
+### 14.7. Log and CSV injection
 
-Không log nguyên rejected JSON để debug nếu body chứa token, PII hoặc control chars. Khi export dữ liệu có nguồn từ known fields sang spreadsheet, vẫn cần cell formula policy; unknown field rejection không bảo vệ CSV consumer.
+Do not log entire rejected JSON bodies for debugging if bodies contain tokens, PII, or control chars. When exporting known-field data to spreadsheets, still enforce cell formula policy; unknown field rejection does not protect CSV consumers.
 
-**Tóm lại:** Strict schema kiểm soát **cấu trúc**, còn injection defenses ở các sink kiểm soát **cách giá trị được diễn giải**.
+**In summary:** Strict schemas control **structure**, while sink injection defenses control **how values are interpreted**.
 
-## 15. Response lỗi khi có unknown field
+## 15. Error responses when an unknown field appears
 
-Một API strict cần trả lỗi đủ rõ cho developer nhưng không phản chiếu dữ liệu không tin cậy theo cách gây rò rỉ thông tin hoặc injection.
+A strict API should return errors clear enough for developers without reflecting untrusted data in ways that cause information disclosure or injection.
 
-Ví dụ một response theo định dạng problem details do hệ thống chọn:
+Example response in a system-chosen problem details style:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -1535,59 +1535,59 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Đây là **một contract minh họa**. Không phải mọi hệ thống phải dùng HTTP 422: **400 Bad Request** cũng thường được dùng cho request không hợp lệ về schema; chính sách cần thống nhất giữa endpoints và được mô tả trong API documentation. Mục đích chính là **không âm thầm nhận field lạ**.
+This is an **illustrative contract**. Not every system must use HTTP 422: **400 Bad Request** is also commonly used for schema-invalid requests; the policy should be consistent across endpoints and documented in API docs. The primary goal is **not silently accepting unknown fields**.
 
-### 15.1. Khi nào dùng 400 và 422?
+### 15.1. When to use 400 vs. 422?
 
-Một cách phân loại khả thi:
+One viable classification:
 
-| Trường hợp | Status có thể dùng | Giải thích |
+| Case | Possible status | Explanation |
 | --- | --- | --- |
-| JSON syntax lỗi | **400** | Không parse được request |
-| Duplicate JSON keys bị cấm | **400** | JSON representation ngoài parser policy |
-| Root không phải object | **400** hoặc **422** | Tùy contract phân loại body shape |
-| Unknown field | **400** hoặc **422** | Schema validation error |
-| Known field sai kiểu/range | **422** hoặc **400** | Type/semantic validation |
-| Không xác thực | **401** | Cần authentication, đúng challenge policy |
-| Không có quyền | **403** hoặc outcome phù hợp | Authorization |
-| Conflict với trạng thái resource | **409** khi thích hợp | Business conflict |
-| Body vượt size | **413** | Request entity/content quá lớn |
-| Content type không hỗ trợ | **415** | Unsupported Media Type |
+| Invalid JSON syntax | **400** | Request could not be parsed |
+| Forbidden duplicate JSON keys | **400** | JSON representation violates parser policy |
+| Root is not an object | **400** or **422** | Depends on how contract classifies body shape |
+| Unknown field | **400** or **422** | Schema validation error |
+| Known field wrong type/range | **422** or **400** | Type/semantic validation |
+| Unauthenticated | **401** | Authentication required, per challenge policy |
+| Unauthorized | **403** or appropriate outcome | Authorization |
+| Resource state conflict | **409** when appropriate | Business conflict |
+| Body exceeds size | **413** | Request entity/content too large |
+| Unsupported content type | **415** | Unsupported Media Type |
 
-Không để client chọn status code từ raw JSON body. Tạo response theo **server-defined error mapping**.
+Never let the client pick the status code from raw JSON body values. Generate responses via **server-defined error mapping**.
 
-### 15.2. Có nên trả tên field lạ cho client?
+### 15.2. Should the unknown field name be returned to the client?
 
-Ưu điểm:
+Advantages:
 
-- Developer phát hiện typo nhanh;
-- Client biết khác biệt schema/version;
-- Hỗ trợ sửa lỗi tích hợp.
+- Developers spot typos quickly;
+- Clients see schema/version discrepancies;
+- Helps troubleshoot integrations.
 
-Rủi ro:
+Risks:
 
-- Key do client chọn có thể chứa ký tự điều khiển hoặc HTML-like text;
-- Key có thể rất dài;
-- Log/monitor có thể bị flood;
-- Schema/field names được tiết lộ ngoài mức API public cần thiết;
-- Trả nhiều errors có thể tốn bandwidth/CPU.
+- Client-chosen keys can contain control characters or HTML-like text;
+- Keys can be very long;
+- Logs/monitors can be flooded;
+- Internal schema/field names may be exposed beyond what the public API needs;
+- Returning many errors consumes bandwidth/CPU.
 
-Chính sách có thể là:
+A balanced policy can:
 
-- Chỉ trả **bounded number of paths**;
-- Encode thành JSON string đúng;
-- Không đưa path raw vào HTTP response header;
-- Không ghi raw key trong plain-text log;
-- Không đưa paths từ client vào template HTML;
-- Có thể chỉ trả code **unknown_field** ở API nhạy cảm.
+- Return only a **bounded number of paths**;
+- Encode properly as JSON strings;
+- Never place raw paths into HTTP response headers;
+- Never write raw keys into plain-text logs;
+- Never place client-supplied paths into HTML templates;
+- Optionally return only the **unknown_field** code on sensitive APIs.
 
-### 15.3. JSON Pointer cần escaping đúng
+### 15.3. JSON Pointer requires proper escaping
 
-Trong một số API, lỗi được gắn vào path theo **JSON Pointer**. Trong JSON Pointer, token dùng **~0** biểu diễn ký tự **~** và **~1** biểu diễn ký tự **/**.
+In some APIs, errors attach paths using **JSON Pointer**. In JSON Pointer, tokens use **~0** to represent **~** and **~1** to represent **/**.
 
-Ví dụ field name thật là **a/b**, token pointer tương ứng là **a~1b**. Nếu tự nối raw key vào path bằng dấu **/**, ứng dụng sẽ tạo đường dẫn sai hoặc khó hiểu.
+For example, if the real field name is **a/b**, the corresponding pointer token is **a~1b**. Joining raw keys directly with **/** produces wrong or confusing paths.
 
-Một helper minh họa:
+An illustrative helper:
 
 ~~~javascript
 function pointerToken(rawKey) {
@@ -1597,7 +1597,7 @@ function pointerToken(rawKey) {
 }
 
 function pointerForProperty(rawKey) {
-  // Cần thêm giới hạn kích thước/field count ở call site.
+  // Size/field-count bounds are still needed at call sites.
   return "/" + pointerToken(rawKey);
 }
 
@@ -1605,25 +1605,25 @@ console.assert(pointerForProperty("a/b") === "/a~1b");
 console.assert(pointerForProperty("a~b") === "/a~0b");
 ~~~
 
-JSON Pointer escaping **chỉ bảo vệ cú pháp pointer**, không tự chống HTML/XSS/log/SQL injection. Nếu path được đưa sang nơi khác, vẫn encode theo sink đó.
+JSON Pointer escaping **only protects pointer syntax**; it does not stop HTML/XSS/log/SQL injection. If the path goes elsewhere, encode it for that sink.
 
-### 15.4. Không phản chiếu toàn bộ payload
+### 15.4. Do not echo the entire payload
 
 Anti-pattern:
 
 ~~~javascript
-// KHÔNG NÊN: response có thể chứa token/PII hoặc payload cực lớn.
+// DO NOT: response may expose tokens/PII or huge payloads.
 return {
   error: "Bad fields",
   receivedBody: req.body
 };
 ~~~
 
-Thay bằng code và bounded field path metadata. Nếu cần request correlation, dùng **server-generated requestId**; không echo Authorization header hoặc raw request dump.
+Replace with an error code and bounded field path metadata. For request correlation, use a **server-generated requestId**; never echo Authorization headers or raw request dumps.
 
 ### 15.5. Logging rejected fields
 
-Một event được khuyến nghị:
+A recommended event:
 
 ~~~json
 {
@@ -1638,31 +1638,31 @@ Một event được khuyến nghị:
 }
 ~~~
 
-Nếu cần diagnostic fields, hãy kiểm tra policy PII, size và output escaping. Không để raw unknown key trở thành:
+If diagnostic fields are needed, enforce PII, size, and output-escaping policies. Never let a raw unknown key become:
 
-- Tên log field ở root event;
-- Metric label có cardinality vô hạn;
-- Log eventType hoặc severity;
+- A root-level log event field name;
+- An unbounded-cardinality metric label;
+- A log eventType or severity;
 - SQL/SIEM query text;
-- Tên file hoặc object key.
+- A filename or object key.
 
-### 15.6. Lỗi validation cũng phải có giới hạn
+### 15.6. Validation errors must also be bounded
 
-Một request với 50.000 unknown properties không nên tạo 50.000 response errors hoặc log events. Nên:
+A request with 50,000 unknown properties should not produce 50,000 response errors or log events. Instead:
 
-- Giới hạn body size;
-- Giới hạn object keys/depth;
-- Dừng hoặc cap error collection;
-- Trả một **request_schema_invalid** summary;
-- Ghi **unknownFieldCount** có giới hạn/bounded;
-- Rate limit callers gây lỗi liên tục;
-- Không gán nhãn attacker chỉ dựa trên một typo.
+- Limit body size;
+- Limit object keys/depth;
+- Stop or cap error collection;
+- Return a **request_schema_invalid** summary;
+- Record a bounded **unknownFieldCount**;
+- Rate limit callers producing repeated errors;
+- Do not label a user an attacker based on a single typo.
 
-## 16. Chính sách API version và tương thích
+## 16. API versioning and compatibility policy
 
-**Strict unknown field rejection** giúp phát hiện sai contract, nhưng cũng tạo rủi ro tương thích nếu client gửi field mới trước khi server được nâng cấp. Đây là một trade-off cần thiết kế, không phải lý do bỏ strictness.
+**Strict unknown field rejection** catches contract mismatches, yet it also creates compatibility risks if clients send new fields before servers upgrade. This is a trade-off to design for, not a reason to abandon strictness.
 
-### 16.1. Ví dụ mở rộng contract
+### 16.1. Contract extension example
 
 **v1**:
 
@@ -1683,57 +1683,57 @@ Một request với 50.000 unknown properties không nên tạo 50.000 response 
 }
 ~~~
 
-Nếu server v1 strict, request v2 chứa **giftWrap** sẽ bị từ chối. Đó là hành vi đúng theo v1 contract, nhưng có thể gây lỗi khi client/server rollout lệch.
+If a strict v1 server receives a v2 request containing **giftWrap**, it rejects it. That is correct per the v1 contract, though it can cause errors when client/server rollouts are out of sync.
 
-### 16.2. Chiến lược triển khai
+### 16.2. Deployment strategies
 
-- Versioned routes/media types hoặc contract negotiation rõ;
-- Client chỉ gửi fields được version server hỗ trợ;
-- Server bổ sung field ở phiên bản mới với policy và test riêng;
-- Cập nhật OpenAPI/JSON Schema/Pydantic/Jackson DTO cùng nhau;
-- Dùng feature flags khi cần, nhưng flag không mở các fields ngoài quyền;
-- Có compatibility tests giữa client releases và server versions;
-- Có deprecation window/telemetry cho clients cũ.
+- Versioned routes/media types or explicit contract negotiation;
+- Clients send only fields supported by the server version;
+- Servers add fields in a new version with dedicated policies and tests;
+- Update OpenAPI/JSON Schema/Pydantic/Jackson DTOs together;
+- Use feature flags when needed, ensuring flags never expose unauthorized fields;
+- Run compatibility tests across client releases and server versions;
+- Maintain deprecation windows and telemetry for older clients.
 
 ### 16.3. Observe → warn → reject
 
-Nếu một hệ thống legacy đang ignore extras, chuyển ngay sang reject có thể ảnh hưởng người dùng thật. Một quá trình rollout có thể là:
+If a legacy system currently ignores extras, switching immediately to rejection could break real users. A phased rollout can look like:
 
-1. **Inventory:** Đếm các route dùng implicit ignore/strip;
-2. **Observe:** Ghi metric bounded **unknown_field_total** theo route/schema version, không chứa raw key;
-3. **Investigate:** Phân biệt typo, client gửi field mới, extensions hợp lệ và field đặc quyền;
-4. **Document:** Công bố schema và error contract;
-5. **Warn:** Trong giai đoạn chuyển tiếp, response có thể báo deprecated/invalid behavior theo hợp đồng;
-6. **Enforce:** Bật strict rejection theo endpoint/tenant cohort phù hợp;
-7. **Monitor:** Theo dõi tăng 4xx, support tickets, client version;
-8. **Remove legacy:** Đừng giữ ignore forever chỉ vì migration chưa có chủ sở hữu.
+1. **Inventory:** Count routes relying on implicit ignore/strip;
+2. **Observe:** Record a bounded **unknown_field_total** metric per route/schema version without raw keys;
+3. **Investigate:** Distinguish typos, new client fields, legitimate extensions, and privileged fields;
+4. **Document:** Publish schemas and error contracts;
+5. **Warn:** During transition, responses can warn about deprecated/invalid fields per contract;
+6. **Enforce:** Enable strict rejection per endpoint/tenant cohort as appropriate;
+7. **Monitor:** Watch 4xx spikes, support tickets, and client versions;
+8. **Remove legacy:** Do not leave ignore enabled indefinitely just because migration lacks an owner.
 
-**Không dùng chế độ observe-only cho những field có nguy cơ mass assignment nghiêm trọng.** Với những mutation paths nhạy cảm, cần giảm nguy cơ ngay bằng explicit mapping và authorization, dù rollout strict error semantics cần thận trọng.
+**Never use observe-only mode for fields posing serious mass assignment risks.** On sensitive mutation paths, mitigate immediately via explicit mapping and authorization even while rolling out strict error semantics carefully.
 
-### 16.4. Backward và forward compatibility
+### 16.4. Backward and forward compatibility
 
-- **Backward compatibility:** Client cũ vẫn hoạt động với server mới theo contract đã hứa.
-- **Forward compatibility:** Client mới gửi dữ liệu mà server cũ chưa hiểu có được chấp nhận hay không.
+- **Backward compatibility:** Old clients still work with new servers under the promised contract.
+- **Forward compatibility:** Whether data sent by new clients that old servers do not yet understand is accepted.
 
-Strict rejection thường **không forward-compatible với unknown new input fields**. Nhưng trong các API command thay đổi trạng thái, silently ignore một field mà client nghĩ server sẽ xử lý còn nguy hiểm: client có thể tưởng rằng **giftWrap=true** đã được thực hiện dù server bỏ qua.
+Strict rejection is generally **not forward-compatible with unknown new input fields**. Yet in state-mutating command APIs, silently ignoring a field the client expects the server to act on is dangerous: the client may assume **giftWrap=true** took effect when the server actually ignored it.
 
-Chính sách tốt cần rõ: **Nếu server không hiểu instruction của client, nên thông báo thay vì giả vờ thành công**.
+A clear policy states: **If the server does not understand a client instruction, report an error rather than pretending success**.
 
-### 16.5. JSON response khác JSON request
+### 16.5. JSON responses differ from JSON requests
 
-Một client khi đọc JSON response từ server có thể cần **tolerate unknown output fields** để tương thích với các trường mở rộng chỉ dành cho hiển thị. Đây là chính sách khác với **server nhận command input**.
+A client reading a JSON response from the server may need to **tolerate unknown output fields** for display-only extensions. That policy differs from a **server receiving command input**.
 
-Không khái quát rằng mọi JSON trong mọi hướng đều phải reject mọi unknown field. Phụ thuộc vào hướng dữ liệu, quyền và semantic contract.
+Do not generalize that all JSON in every direction must reject all unknown fields. It depends on data direction, permissions, and the semantic contract.
 
-### 16.6. Event schemas và API schemas
+### 16.6. Event schemas and API schemas
 
-Một internal event bus có thể tiến hóa schema theo quy tắc compatibility riêng (versioned event types, required fields, unknown-field tolerance), không nhất thiết giống public HTTP POST.
+An internal event bus may evolve schemas under its own compatibility rules (versioned event types, required fields, unknown-field tolerance) rather than matching public HTTP POST.
 
-Tuy nhiên, **một event nội bộ vẫn có thể tới từ nguồn không tin cậy** hoặc bị producer khác gửi ngoài hợp đồng. Cần producer authentication, schema registry, per-consumer validation và field ownership; không coi “internal” là quyền tự động.
+However, **an internal event can still originate from an untrusted source** or be sent out of contract by another producer. Enforce producer authentication, schema registries, per-consumer validation, and field ownership; never treat "internal" as automatic authorization.
 
-## 17. Schema drift, observability và ranh giới giữa các team
+## 17. Schema drift, observability, and cross-team boundaries
 
-Một API contract có thể hiện diện tại nhiều nơi:
+An API contract often lives in many places:
 
 ~~~text
 OpenAPI
@@ -1746,86 +1746,86 @@ OpenAPI
   -> API tests
 ~~~
 
-Nếu các lớp này khác nhau, unknown field rejection có thể chỉ tồn tại trên giấy.
+If these layers diverge, unknown field rejection may exist only on paper.
 
-### 17.1. Contract là nguồn nào?
+### 17.1. Where is the source of truth?
 
-Một kiến trúc có thể chọn:
+An architecture can choose:
 
-- Schema source-of-truth rồi generate DTO/OpenAPI;
-- Code-first DTO rồi generate schema;
-- OpenAPI-first rồi generate validators;
-- Contract tests xuyên client/server.
+- Schema as source of truth, generating DTOs/OpenAPI;
+- Code-first DTOs generating schemas;
+- OpenAPI-first generating validators;
+- Cross-client/server contract tests.
 
-Quan trọng không phải một công cụ cụ thể mà là:
+What matters is not a specific tool, but:
 
-- Một **owner** rõ;
-- Schema/version được pin;
-- Validator thật ở runtime;
-- Không xuất hiện các fields mới mà không qua review;
-- Test chính sách root/nested/array;
-- Không để framework request binder bypass validation.
+- One clear **owner**;
+- Pinned schemas/versions;
+- A real runtime validator;
+- No new fields introduced without review;
+- Policy tests covering root/nested/array;
+- No framework request binder bypassing validation.
 
-### 17.2. Những dạng drift thường gặp
+### 17.2. Common forms of drift
 
-| Drift | Kết quả |
+| Drift | Outcome |
 | --- | --- |
-| OpenAPI ghi additionalProperties=false, runtime ignore extras | API không thực thi contract |
-| Root strict, nested DTO loose | Field lạ ở nested lọt qua |
-| TypeScript type chặt, runtime không validate | JSON raw đi thẳng tới service |
-| Jackson unit mapper strict, Spring converter loose | HTTP endpoint vẫn nhận unknown |
-| Pydantic root forbid, nested model default ignore | Nested extras bị nuốt |
-| .NET DTO strict, minimal API options khác | Test helper pass, endpoint fail |
-| Backend schema mới, SDK cũ sinh field legacy | Tăng 4xx khi rollout |
-| Request DTO dùng lại response DTO | Client có thể ghi server-owned fields |
-| Parser A và B khác duplicate policy | Có dữ liệu mâu thuẫn |
-| Client gửi snake_case, server chờ camelCase | Unknown fields hoặc silent ignore |
+| OpenAPI says additionalProperties=false, runtime ignores extras | API fails to enforce contract |
+| Root strict, nested DTO loose | Nested unknown fields slip through |
+| Tight TypeScript types, no runtime validation | Raw JSON reaches the service |
+| Strict unit-test Jackson mapper, loose Spring converter | HTTP endpoint still accepts unknowns |
+| Pydantic root forbid, nested model defaults to ignore | Nested extras get swallowed |
+| Strict .NET DTO, different minimal API options | Helper test passes, endpoint fails |
+| New backend schema, old SDK emits legacy field | 4xx spikes during rollout |
+| Request DTO reuses response DTO | Clients can write server-owned fields |
+| Parser A and B differ on duplicate policy | Conflicting data |
+| Client sends snake_case, server expects camelCase | Unknown fields or silent ignores |
 
-### 17.3. Metrics hữu ích
+### 17.3. Useful metrics
 
-| Metric | Vai trò |
+| Metric | Role |
 | --- | --- |
-| **api_unknown_field_rejected_total** | Theo dõi số request bị reject vì unknown field |
-| **api_schema_validation_failed_total** | Tổng lỗi schema theo reason |
-| **api_request_body_too_large_total** | Quá byte limit |
+| **api_unknown_field_rejected_total** | Track requests rejected for unknown fields |
+| **api_schema_validation_failed_total** | Total schema errors by reason |
+| **api_request_body_too_large_total** | Exceeded byte limit |
 | **api_json_duplicate_key_rejected_total** | Duplicate member names |
-| **api_unsupported_media_type_total** | Content-Type sai |
-| **api_validation_error_truncated_total** | Bị giới hạn số lỗi trả về |
-| **api_schema_version_usage_total** | Mức độ sử dụng từng schema version |
-| **api_legacy_unknown_field_total** | Thống kê trong giai đoạn observe-only |
-| **api_authorization_denied_total** | Phân biệt denial với schema rejection |
-| **api_validation_latency_ms** | Chi phí parser/schema |
-| **api_validation_cpu_budget_exceeded_total** | Dấu hiệu abuse/performance issues |
+| **api_unsupported_media_type_total** | Wrong Content-Type |
+| **api_validation_error_truncated_total** | Returned error list was capped |
+| **api_schema_version_usage_total** | Adoption per schema version |
+| **api_legacy_unknown_field_total** | Counts during observe-only phase |
+| **api_authorization_denied_total** | Distinguish authz denials from schema rejections |
+| **api_validation_latency_ms** | Parser/schema overhead |
+| **api_validation_cpu_budget_exceeded_total** | Signals of abuse/performance issues |
 
-Metric labels nên low-cardinality: route template, schema version, reason code, client cohort đã phân loại. **Không dùng raw unknown key, email, URL, requestId hoặc raw body** làm metrics labels vì có thể gây cardinality explosion và lộ thông tin.
+Metric labels should stay low-cardinality: route template, schema version, reason code, classified client cohort. **Do not use raw unknown keys, emails, URLs, requestId, or raw bodies** as metric labels, as that causes cardinality explosion and data leaks.
 
-### 17.4. Phân biệt lỗi client và dấu hiệu lạm dụng
+### 17.4. Distinguishing client errors from abuse signals
 
-Một unknown field có thể đến từ:
+An unknown field may stem from:
 
-- Client dùng schema cũ;
-- SDK sinh field không còn được hỗ trợ;
-- Typo khi tích hợp;
-- Client đang thử feature mới;
-- Một request bất thường/cố ý probing.
+- Clients on an older schema;
+- SDKs emitting deprecated fields;
+- Integration typos;
+- Clients probing a new feature;
+- Unusual/intentional probing requests.
 
-**Một unknown field không tự chứng minh có tấn công.** Alert cần correlation, tần suất, hành động nhạy cảm, authentication context và evidence khác.
+**A single unknown field does not prove an attack.** Alerting needs correlation, frequency, sensitive actions, authentication context, and corroborating evidence.
 
-### 17.5. Audit rejection đúng cách
+### 17.5. Auditing rejections properly
 
-Ghi code như **unknown_field**, routeId, schemaVersion, timestamp do server tạo, requestId, principal class hoặc tenant reference theo privacy policy.
+Log codes like **unknown_field**, routeId, schemaVersion, server-generated timestamp, requestId, principal class, or tenant reference per privacy policy.
 
-Không cần ghi toàn bộ payload bị từ chối. Nếu điều tra buộc giữ raw body, dùng một evidence flow riêng có encryption, access controls, retention và phê duyệt rõ.
+Do not log entire rejected payloads. If an investigation requires preserving raw bodies, use a separate evidence pipeline with encryption, access controls, retention, and explicit approval.
 
-## 18. Thực hành thiết kế endpoint cập nhật người dùng
+## 18. Practice: designing a user-update endpoint
 
-Giả sử API có endpoint:
+Suppose an API has the endpoint:
 
 ~~~text
 PATCH /v1/users/{userId}/profile
 ~~~
 
-Người dùng được sửa:
+Users may edit:
 
 ~~~json
 {
@@ -1834,9 +1834,9 @@ Người dùng được sửa:
 }
 ~~~
 
-Nhưng không được sửa **role**, **tenantId**, **emailVerified**, **billingStatus**.
+But must not edit **role**, **tenantId**, **emailVerified**, or **billingStatus**.
 
-### 18.1. Một request vượt contract
+### 18.1. An out-of-contract request
 
 ~~~json
 {
@@ -1845,17 +1845,17 @@ Nhưng không được sửa **role**, **tenantId**, **emailVerified**, **billin
 }
 ~~~
 
-Kết quả kỳ vọng:
+Expected behavior:
 
-- API strict reject với reason **unknown_field** hoặc **field_not_writable** theo policy;
-- Không sửa role;
-- Không gọi ORM.update với raw request body;
-- Audit ghi decision/reason, không raw payload;
-- Không trả thông tin quyền nội bộ vượt mức cần thiết.
+- Strict API rejects with reason **unknown_field** or **field_not_writable** per policy;
+- Role is not modified;
+- ORM.update is not called with the raw request body;
+- Audit logs decision/reason without raw payload;
+- No excessive internal permission details are leaked.
 
-### 18.2. Validation và authorization tách biệt
+### 18.2. Separating validation and authorization
 
-Một request chỉ chứa:
+A request containing only:
 
 ~~~json
 {
@@ -1863,22 +1863,22 @@ Một request chỉ chứa:
 }
 ~~~
 
-vẫn cần:
+still requires:
 
 - Authentication;
-- Kiểm tra target userId có thuộc quyền caller;
-- Kiểm tra rate/quota;
-- Validate displayName length/characters theo use case;
-- Chống concurrent lost updates nếu cần;
-- Gán field tường minh;
-- Commit transaction;
-- Trả response được encode đúng.
+- Verifying target userId is owned/permitted by caller;
+- Rate/quota checks;
+- Validating displayName length/characters per use case;
+- Concurrent lost-update protection if needed;
+- Explicit field assignment;
+- Committing the transaction;
+- Returning a properly encoded response.
 
-**Schema hợp lệ không tương đương được phép cập nhật bất kỳ user nào**.
+**A valid schema does not equal permission to update any user.**
 
-### 18.3. Dùng field allowlist khi update
+### 18.3. Using a field allowlist on updates
 
-Một API PATCH có thể chấp nhận dynamic subset fields:
+A PATCH API may accept a dynamic subset of fields:
 
 ~~~python
 ALLOWED_PROFILE_FIELDS = {"displayName", "timezone"}
@@ -1899,30 +1899,30 @@ def update_profile(validated_data, target_user, auth_context):
     return target_user
 ~~~
 
-Đây là **ví dụ minh họa** về per-field write allowlist; hàm **authorize_profile_update** phải được ứng dụng cài đặt thực sự, không phải một hàm tự có trong Python. DTO/schema validation cần chạy trước hàm này và kiểm tra value types/ranges.
+This is an **illustrative example** of a per-field write allowlist; **authorize_profile_update** must be implemented by the application rather than being a Python built-in. DTO/schema validation must run beforehand to check value types/ranges.
 
-### 18.4. Vì sao không dùng database column allowlist làm API contract?
+### 18.4. Why not use a database column allowlist as the API contract?
 
-Cột **role** hoặc **tenantId** có thể tồn tại trong database nhưng không thuộc patch profile. Những cột này vẫn phải được thay đổi bởi một business action khác có authorization riêng, không bởi một endpoint profile thông thường.
+Columns like **role** or **tenantId** exist in the database but do not belong in profile patches. Those columns must be changed through separate business actions with dedicated authorization, not a routine profile endpoint.
 
-Tập **các cột DB hợp lệ** thường rộng hơn nhiều so với tập **các field client được sửa**. Đừng dùng metadata của ORM để tự mở API write surface.
+The set of **valid DB columns** is usually far broader than the set of **client-editable fields**. Never use ORM metadata to auto-expose an API write surface.
 
-## 19. Kiểm thử unknown field rejection một cách có hệ thống
+## 19. Testing unknown field rejection systematically
 
-Không chỉ thử một JSON có **approved** ở root. Một implementation có thể reject root extras nhưng lại ignore fields trong arrays, bind case-insensitive hoặc parse duplicate keys theo cách khác.
+Do not just test one JSON payload with **approved** at the root. An implementation might reject root extras yet ignore fields inside arrays, bind case-insensitively, or parse duplicate keys differently.
 
-Một bộ test tốt cần phân biệt:
+A good test suite separates:
 
-1. **Parser policy:** raw bytes, duplicate keys, JSON syntax, content type và size.
+1. **Parser policy:** raw bytes, duplicate keys, JSON syntax, content type, and size.
 2. **Schema policy:** known/unknown, required/optional/null, nested/array, validation combinators.
-3. **Mapper policy:** DTO, coercion, naming strategies, extras handling.
-4. **Authorization:** actor/tenant/resource và field-level permissions.
-5. **Downstream:** DB mapping, NoSQL filters, logs, report/HTML và queue.
-6. **Operations:** schema version, logging privacy, performance, rollout.
+3. **Mapper policy:** DTOs, coercion, naming strategies, extras handling.
+4. **Authorization:** actor/tenant/resource and field-level permissions.
+5. **Downstream:** DB mapping, NoSQL filters, logs, reports/HTML, and queues.
+6. **Operations:** schema versions, logging privacy, performance, rollout.
 
-### 19.1. Test oracle cơ bản
+### 19.1. Basic test oracle
 
-Với một API create-order strict, oracle:
+For a strict create-order API, the oracle is:
 
 ~~~text
 Input with allowed fields only:
@@ -1932,18 +1932,18 @@ Input with allowed fields only:
 
 Input with any undeclared property:
   -> schema FAIL
-  -> reasonCode = unknown_field hoặc request_schema_invalid
+  -> reasonCode = unknown_field or request_schema_invalid
   -> no business mutation
   -> no implicit strip-and-success
   -> no raw payload leak
   -> log/event count bounded
 ~~~
 
-Trường hợp hợp lệ vẫn phải qua authorization. Unknown field rejection là bước **trước business command**, không phải bằng chứng rằng mọi side effect đã được phép.
+Valid cases must still pass authorization. Unknown field rejection happens **before the business command**, not as proof that all side effects are permitted.
 
-### 19.2. Dùng raw JSON để kiểm tra duplicate
+### 19.2. Use raw JSON to test duplicates
 
-Không tạo fixture duplicate như:
+Do not write duplicate fixtures like:
 
 ~~~javascript
 const body = {
@@ -1952,16 +1952,16 @@ const body = {
 };
 ~~~
 
-vì JavaScript object literal đã bị xử lý trước khi test nhận được dữ liệu. Hãy gửi **raw JSON bytes/string** tới parser thực của ứng dụng:
+because the JavaScript object literal is already collapsed before the test receives data. Send **raw JSON bytes/strings** to the application's real parser:
 
 ~~~javascript
 const rawJson =
   '{"itemCode":"BOOK-42","quantity":2,"quantity":999}';
 ~~~
 
-Kỳ vọng **reject duplicate member** ở parse boundary nếu policy yêu cầu, không chỉ validate object sau khi JSON.parse.
+Expect **duplicate member rejection** at the parse boundary when required by policy, not just validation after JSON.parse.
 
-### 19.3. Test unknown field ở nhiều độ sâu
+### 19.3. Test unknown fields at multiple depths
 
 ~~~json
 {
@@ -1975,11 +1975,11 @@ Kỳ vọng **reject duplicate member** ở parse boundary nếu policy yêu c�
 }
 ~~~
 
-Nếu **adminZone** không thuộc shippingAddress schema, response phải reject. Với arrays, một element có extra property cũng phải làm request fail nếu contract yêu cầu tất cả items strict.
+If **adminZone** is outside the shippingAddress schema, the response must reject it. For arrays, a single element containing an extra property must also fail the request if the contract requires strict items.
 
-### 19.4. Test parser và business cùng một representation
+### 19.4. Test that parser and business logic share one representation
 
-Một integration test nên đi qua:
+An integration test should traverse:
 
 ~~~text
 Raw HTTP JSON body
@@ -1992,116 +1992,116 @@ Raw HTTP JSON body
   -> audit/response
 ~~~
 
-Khi test endpoint thật, cần assert **không có mutation** và **không có privileged field update**, không chỉ response HTTP 4xx.
+When testing real endpoints, assert **no mutation** and **no privileged field update**, not merely an HTTP 4xx status.
 
-## 20. Ma trận kiểm thử chi tiết
+## 20. Detailed test matrix
 
-| ID | Nhóm | Fixture/tình huống | Kết quả mong đợi |
+| ID | Category | Fixture/scenario | Expected outcome |
 | --- | --- | --- | --- |
-| UF-01 | Baseline | Chỉ itemCode, quantity hợp lệ | PASS schema |
-| UF-02 | Baseline | Có note tùy chọn hợp lệ | PASS schema |
-| UF-03 | Root extra | Có approved=true | Reject unknown |
-| UF-04 | Root extra | Có tenantId lạ | Reject unknown |
-| UF-05 | Root extra | Có isAdmin=true | Reject unknown |
-| UF-06 | Root extra | Có property rỗng tên "" | Reject nếu không khai báo |
-| UF-07 | Root extra | Có key rất dài | Reject, bounded error |
-| UF-08 | Root extra | Có 1000 unknown fields | Reject, không log flood |
-| UF-09 | Missing | Thiếu quantity | Required-field error |
-| UF-10 | Missing | Thiếu itemCode | Required-field error |
-| UF-11 | Optional | Không có note | Hợp lệ nếu optional |
-| UF-12 | Null | note=null | Theo nullability; schema mẫu reject |
+| UF-01 | Baseline | Only valid itemCode, quantity | Schema PASS |
+| UF-02 | Baseline | Valid optional note included | Schema PASS |
+| UF-03 | Root extra | Includes approved=true | Reject unknown |
+| UF-04 | Root extra | Includes unknown tenantId | Reject unknown |
+| UF-05 | Root extra | Includes isAdmin=true | Reject unknown |
+| UF-06 | Root extra | Includes empty property name "" | Reject if undeclared |
+| UF-07 | Root extra | Very long key name | Reject, bounded error |
+| UF-08 | Root extra | 1000 unknown fields | Reject, no log flood |
+| UF-09 | Missing | Missing quantity | Required-field error |
+| UF-10 | Missing | Missing itemCode | Required-field error |
+| UF-11 | Optional | Omitted note | Valid if optional |
+| UF-12 | Null | note=null | Per nullability; sample schema rejects |
 | UF-13 | Null | quantity=null | Reject type/required constraint |
-| UF-14 | Type | quantity="2" | Reject nếu không coercion |
-| UF-15 | Type | quantity=true | Reject, không nhầm boolean/integer |
+| UF-14 | Type | quantity="2" | Reject if no coercion |
+| UF-15 | Type | quantity=true | Reject, do not confuse boolean/integer |
 | UF-16 | Type | quantity=2.5 | Reject integer |
 | UF-17 | Range | quantity=0 | Reject minimum |
 | UF-18 | Range | quantity=101 | Reject maximum |
-| UF-19 | Type | itemCode là array | Reject |
-| UF-20 | String | itemCode vượt 32 ký tự | Reject |
-| UF-21 | String | itemCode chứa ký tự ngoài pattern | Reject |
-| UF-22 | Root type | JSON array ở root | Reject nếu root object |
-| UF-23 | Root type | JSON null ở root | Reject |
-| UF-24 | Root type | JSON number/string ở root | Reject |
-| UF-25 | Nested | shippingAddress có adminZone | Reject nested unknown |
-| UF-26 | Nested | shippingAddress thiếu city | Required-field error |
-| UF-27 | Nested | shippingAddress là string | Reject type |
-| UF-28 | Nested | shippingAddress có property case khác | Reject nếu case-sensitive |
-| UF-29 | Array | Một line item có extra approved | Reject nested array item |
-| UF-30 | Array | Một item thiếu required field | Reject |
-| UF-31 | Array | Array vượt maxItems | Reject quota |
-| UF-32 | Array | Array có null item ngoài contract | Reject |
-| UF-33 | Dynamic map | Key không khớp patternProperties | Reject |
-| UF-34 | Dynamic map | Đúng pattern nhưng value sai type | Reject |
-| UF-35 | Dynamic map | Vượt maxProperties | Reject |
-| UF-36 | Prototype | JSON key __proto__ ở root | Reject unknown |
-| UF-37 | Prototype | Key constructor ở nested metadata | Reject nếu ngoài grammar |
-| UF-38 | Prototype | Deep merge raw object | Không dùng unsafe merge |
-| UF-39 | Duplicate | quantity lặp trong raw JSON | Reject theo parser policy |
-| UF-40 | Duplicate | Cùng key sau \u escape | Reject duplicate |
-| UF-41 | Duplicate | Nested object có key lặp | Reject |
-| UF-42 | Duplicate | Same key trong hai object array khác nhau | Không coi là duplicate toàn cục |
+| UF-19 | Type | itemCode is array | Reject |
+| UF-20 | String | itemCode over 32 chars | Reject |
+| UF-21 | String | itemCode with off-pattern chars | Reject |
+| UF-22 | Root type | JSON array at root | Reject if root object required |
+| UF-23 | Root type | JSON null at root | Reject |
+| UF-24 | Root type | JSON number/string at root | Reject |
+| UF-25 | Nested | shippingAddress has adminZone | Reject nested unknown |
+| UF-26 | Nested | shippingAddress missing city | Required-field error |
+| UF-27 | Nested | shippingAddress is string | Reject type |
+| UF-28 | Nested | shippingAddress property with different casing | Reject if case-sensitive |
+| UF-29 | Array | One line item has extra approved | Reject nested array item |
+| UF-30 | Array | One item missing required field | Reject |
+| UF-31 | Array | Array exceeds maxItems | Reject quota |
+| UF-32 | Array | Array has null item outside contract | Reject |
+| UF-33 | Dynamic map | Key does not match patternProperties | Reject |
+| UF-34 | Dynamic map | Key matches pattern but wrong value type | Reject |
+| UF-35 | Dynamic map | Exceeds maxProperties | Reject |
+| UF-36 | Prototype | JSON key __proto__ at root | Reject unknown |
+| UF-37 | Prototype | Key constructor in nested metadata | Reject if outside grammar |
+| UF-38 | Prototype | Deep merge raw object | Never use unsafe merge |
+| UF-39 | Duplicate | Repeated quantity in raw JSON | Reject per parser policy |
+| UF-40 | Duplicate | Same key after \u escape | Reject duplicate |
+| UF-41 | Duplicate | Nested object with repeated key | Reject |
+| UF-42 | Duplicate | Same key in two distinct array objects | Not treated as global duplicate |
 | UF-43 | Case | itemCode + ItemCode | Reject extra/collision |
-| UF-44 | Case | ITEMCODE thay itemCode | Reject nếu case-sensitive |
-| UF-45 | Unicode | Key bị biến đổi sau normalization | Reject collision |
-| UF-46 | JSON syntax | Comment ngoài JSON spec | Reject theo parser strict |
-| UF-47 | JSON syntax | Trailing comma | Reject nếu contract không cho |
-| UF-48 | JSON syntax | Raw body malformed | 400, không gọi business service |
-| UF-49 | JSON number | NaN/Infinity theo extension parser | Reject ngoài standard JSON |
-| UF-50 | Body size | Vượt max request bytes | Reject trước expensive parse |
-| UF-51 | Resource | JSON nested quá sâu | Giới hạn depth/time |
-| UF-52 | Resource | Nhiều array items | Bounded |
-| UF-53 | Resource | allErrors tạo quá nhiều errors | Error cap, không log flood |
-| UF-54 | Content-Type | text/plain gửi JSON | 415 hoặc policy đã công bố |
-| UF-55 | Content-Type | application/json hợp lệ | Parser JSON đúng |
-| UF-56 | Encoding | UTF-8 malformed | Reject theo encoding policy |
-| UF-57 | Ajv | additionalProperties=false root | Reject root unknown |
-| UF-58 | Ajv | Nested schema thiếu closure | Test phát hiện gap |
-| UF-59 | Ajv | removeAdditional=true ngoài ý định | Test phát hiện silent stripping |
-| UF-60 | Ajv | coerceTypes=true ngoài ý định | Test phát hiện coercion |
-| UF-61 | Ajv | allOf + additionalProperties sai scope | Test phát hiện contract mismatch |
-| UF-62 | JSON Schema | unevaluatedProperties ở 2020-12 | Tính đúng evaluated properties |
-| UF-63 | Zod | strictObject ở root | Reject extra |
-| UF-64 | Zod | Nested object không strict | Test phát hiện strip/ignore |
-| UF-65 | TypeScript | Cast raw input as DTO | Không được coi là runtime validation |
-| UF-66 | Pydantic | extra="forbid" root | Reject unknown |
+| UF-44 | Case | ITEMCODE instead of itemCode | Reject if case-sensitive |
+| UF-45 | Unicode | Key transformed after normalization | Reject collision |
+| UF-46 | JSON syntax | Off-spec JSON comments | Reject per strict parser |
+| UF-47 | JSON syntax | Trailing comma | Reject if contract disallows |
+| UF-48 | JSON syntax | Malformed raw body | 400, business service not called |
+| UF-49 | JSON number | NaN/Infinity per parser extension | Reject outside standard JSON |
+| UF-50 | Body size | Exceeds max request bytes | Reject before expensive parse |
+| UF-51 | Resource | Deeply nested JSON | Depth/time limit |
+| UF-52 | Resource | Many array items | Bounded |
+| UF-53 | Resource | allErrors creates too many errors | Error cap, no log flood |
+| UF-54 | Content-Type | text/plain sending JSON | 415 or published policy |
+| UF-55 | Content-Type | Valid application/json | Correct JSON parser |
+| UF-56 | Encoding | Malformed UTF-8 | Reject per encoding policy |
+| UF-57 | Ajv | additionalProperties=false at root | Reject root unknown |
+| UF-58 | Ajv | Nested schema missing closure | Test catches gap |
+| UF-59 | Ajv | Unintended removeAdditional=true | Test catches silent stripping |
+| UF-60 | Ajv | Unintended coerceTypes=true | Test catches coercion |
+| UF-61 | Ajv | allOf + additionalProperties wrong scope | Test catches contract mismatch |
+| UF-62 | JSON Schema | unevaluatedProperties in 2020-12 | Correctly computes evaluated properties |
+| UF-63 | Zod | strictObject at root | Reject extra |
+| UF-64 | Zod | Non-strict nested object | Test catches strip/ignore |
+| UF-65 | TypeScript | Cast raw input as DTO | Must not be treated as runtime validation |
+| UF-66 | Pydantic | extra="forbid" at root | Reject unknown |
 | UF-67 | Pydantic | Nested model extra="forbid" | Reject nested unknown |
-| UF-68 | Pydantic | StrictInt nhận true hoặc "2" | Reject |
-| UF-69 | Pydantic | object_pairs_hook duplicate keys | Reject trước model_validate |
+| UF-68 | Pydantic | StrictInt receives true or "2" | Reject |
+| UF-69 | Pydantic | object_pairs_hook duplicate keys | Reject before model_validate |
 | UF-70 | Jackson | FAIL_ON_UNKNOWN_PROPERTIES true | Reject unmapped |
-| UF-71 | Jackson | @JsonAnySetter thu unknown | Review/reject theo policy |
-| UF-72 | Jackson | Ignore unknown annotation | Không vô tình bypass |
-| UF-73 | Jackson | STRICT_DUPLICATE_DETECTION | Reject raw duplicate |
-| UF-74 | Jackson | Framework ObjectMapper khác unit mapper | HTTP integration test PASS |
+| UF-71 | Jackson | @JsonAnySetter captures unknowns | Review/reject per policy |
+| UF-72 | Jackson | Ignore unknown annotation | Do not accidentally bypass |
+| UF-73 | Jackson | STRICT_DUPLICATE_DETECTION | Reject raw duplicates |
+| UF-74 | Jackson | Framework ObjectMapper differs from unit mapper | HTTP integration test PASS |
 | UF-75 | .NET | UnmappedMemberHandling.Disallow | Reject unknown |
-| UF-76 | .NET | JsonExtensionData trên DTO | Không phá strict policy |
-| UF-77 | .NET | PropertyNameCaseInsensitive ngoài contract | Không nhận alias ngoài ý định |
-| UF-78 | .NET | Raw duplicate keys | Có duplicate policy độc lập |
-| UF-79 | Mass assignment | raw body chứa approved | Entity không thay approved |
-| UF-80 | Authz | Request fields hợp lệ nhưng user không có quyền | 403/deny, không mutation |
-| UF-81 | Tenant | Request chứa tenantId khác | Không override auth tenant |
-| UF-82 | PATCH | Path /role ngoài allowlist | Reject |
-| UF-83 | PATCH | op ngoài allowed operations | Reject |
-| UF-84 | PATCH | Known field nhưng không writable | Reject theo field-level auth |
-| UF-85 | Versioning | v2 client gửi field mới tới v1 | Strict v1 reject đúng contract |
-| UF-86 | Versioning | Client cũ gửi field deprecated | Theo migration/version policy |
-| UF-87 | Logging | Key chứa CRLF | Không phá log record framing |
-| UF-88 | Logging | Raw input chứa credential | Không ghi token/password |
-| UF-89 | Response | Error path có slash hoặc tilde | JSON Pointer escape đúng |
-| UF-90 | Response | Key rất dài/HTML-like | Bounded, JSON-encoded, no HTML |
-| UF-91 | Metrics | Raw field name thay đổi liên tục | Không tạo cardinality vô hạn |
-| UF-92 | SQL | Known searchTerm chứa quote | Query dùng parameters |
-| UF-93 | NoSQL | Known filter object có operator lạ | Filter grammar reject |
-| UF-94 | HTML | Known displayName chứa markup | Encode theo HTML sink |
-| UF-95 | CSV | Known note bắt đầu = | Spreadsheet cell policy |
-| UF-96 | Queue | Request validation PASS nhưng queue consumer đọc raw body khác | Consume cùng typed representation |
-| UF-97 | Security | 1000 unknown requests | Rate limiting/telemetry ổn |
-| UF-98 | Rollout | Observe→reject theo route | Đo metric, không mất kiểm soát nhạy cảm |
-| UF-99 | Upgrade | Ajv/Zod/Jackson/.NET được nâng version | Regression về strictness PASS |
-| UF-100 | Privacy | Analyst export validation logs | Access controls/retention phù hợp |
+| UF-76 | .NET | JsonExtensionData on DTO | Must not break strict policy |
+| UF-77 | .NET | Out-of-contract PropertyNameCaseInsensitive | Do not accept unintended aliases |
+| UF-78 | .NET | Raw duplicate keys | Separate duplicate policy |
+| UF-79 | Mass assignment | Raw body contains approved | Entity does not change approved |
+| UF-80 | Authz | Valid request fields but unauthorized user | 403/deny, no mutation |
+| UF-81 | Tenant | Request contains another tenantId | Do not override auth tenant |
+| UF-82 | PATCH | Path /role outside allowlist | Reject |
+| UF-83 | PATCH | op outside allowed operations | Reject |
+| UF-84 | PATCH | Known field but not writable | Reject per field-level auth |
+| UF-85 | Versioning | v2 client sends new field to v1 | Strict v1 rejects per contract |
+| UF-86 | Versioning | Old client sends deprecated field | Per migration/version policy |
+| UF-87 | Logging | Key contains CRLF | Does not break log record framing |
+| UF-88 | Logging | Raw input contains credentials | Do not log tokens/passwords |
+| UF-89 | Response | Error path contains slash or tilde | Proper JSON Pointer escaping |
+| UF-90 | Response | Very long/HTML-like key | Bounded, JSON-encoded, no HTML |
+| UF-91 | Metrics | Continuously varying raw field names | Does not cause unbounded cardinality |
+| UF-92 | SQL | Known searchTerm contains quote | Query uses parameters |
+| UF-93 | NoSQL | Known filter object has unknown operator | Filter grammar rejects |
+| UF-94 | HTML | Known displayName contains markup | Encode for HTML sink |
+| UF-95 | CSV | Known note starts with = | Spreadsheet cell policy |
+| UF-96 | Queue | Validation PASS but queue consumer reads different raw body | Consume same typed representation |
+| UF-97 | Security | 1000 unknown requests | Rate limiting/telemetry remains stable |
+| UF-98 | Rollout | Observe→reject by route | Measure metrics, preserve sensitive controls |
+| UF-99 | Upgrade | Ajv/Zod/Jackson/.NET upgraded | Strictness regression PASS |
+| UF-100 | Privacy | Analyst exports validation logs | Appropriate access controls/retention |
 
-### 20.1. Cần có test cho “unknown at all levels”
+### 20.1. Test "unknown at all levels"
 
-Mẫu nguyên tắc:
+Principle pattern:
 
 ~~~text
 Given strict CreateOrder schema:
@@ -2112,11 +2112,11 @@ Given strict CreateOrder schema:
   JSON Patch path outside writable set -> reject
 ~~~
 
-Nếu một object intentional dynamic, nó cần **hợp đồng riêng** thay vì ngầm bỏ strictness.
+If an object is intentionally dynamic, it needs its **own contract** rather than implicitly dropping strictness.
 
-### 20.2. Cần test “false assurance” khi framework âm thầm strip
+### 20.2. Test for "false assurance" when a framework silently strips
 
-Một test rất hữu ích:
+A very useful test:
 
 ~~~json
 {
@@ -2126,276 +2126,270 @@ Một test rất hữu ích:
 }
 ~~~
 
-Nếu API trả 201 và tạo order như thể **approved** không tồn tại, thì policy đang là **ignore/strip**, không phải **unknown field rejection**, dù entity có thể vẫn an toàn do explicit mapping.
+If the API returns 201 and creates an order as though **approved** did not exist, the active policy is **ignore/strip**, not **unknown field rejection**, even if the entity stays safe via explicit mapping.
 
-Đó có thể là một compatibility choice, nhưng kết quả test phải gọi đúng tên chính sách. Nếu yêu cầu là reject, test phải FAIL.
+That may be a compatibility choice, but the test result must name the policy accurately. If the requirement is rejection, the test must FAIL.
 
-### 20.3. Cần test business side effects
+### 20.3. Test business side effects
 
-Với mọi invalid/unknown request:
+For any invalid/unknown request:
 
-- Không tạo order;
-- Không đổi trạng thái approved/paid;
-- Không ghi tài nguyên sang tenant khác;
-- Không gửi job ra queue;
-- Không cập nhật cache/session quyền cao;
-- Không tạo audit event giả;
-- Không trả 2xx thành công.
+- Do not create the order;
+- Do not flip approved/paid state;
+- Do not write resources to another tenant;
+- Do not enqueue background jobs;
+- Do not update privileged caches/sessions;
+- Do not emit fake audit events;
+- Do not return a 2xx success.
 
-Một response lỗi sau khi đã ghi dữ liệu là dấu hiệu validation/authorization chạy **quá muộn**.
+An error response returned after data has already been written indicates validation/authorization ran **too late**.
 
-### 20.4. Cần test API contract đúng phiên bản
+### 20.4. Test API contracts per version
 
-Một endpoint v1 có thể reject **giftWrap** là unknown, trong khi v2 cho phép. Test phải chỉ rõ version và schema của request. Không sửa v1 contract chỉ vì một SDK v2 đã ra mắt.
+A v1 endpoint may reject **giftWrap** as unknown while v2 permits it. Tests must specify the request version and schema. Do not alter the v1 contract just because a v2 SDK launched.
 
-### 20.5. Kiểm tra cả nguồn dữ liệu ngoài HTTP
+### 20.5. Test non-HTTP data sources too
 
-Cùng cấu trúc JSON có thể đến từ:
+The same JSON structure can arrive from:
 
 - API gateway;
 - Message queue;
 - Kafka/event bus;
 - Config import;
 - Webhook;
-- Stored JSON trong database;
+- Stored JSON in a database;
 - File upload;
 - Background task;
 - Partner API.
 
-Đừng giả định dữ liệu “internal” được miễn schema validation nếu producer có thể là một hệ thống khác hoặc object có thể bị lưu/đổi dạng trước khi consumer đọc.
+Do not assume "internal" data is exempt from schema validation if the producer may be another system or objects may be stored/transformed before the consumer reads them.
 
-## 21. Những sai lầm phổ biến
+## 21. Common mistakes
 
-### “TypeScript interface đã định nghĩa fields nên API không nhận extras”
+### "TypeScript interfaces already define fields, so the API won't accept extras"
 
-Sai. TypeScript kiểm tra tĩnh, không validate HTTP JSON ở runtime. Cần parser và runtime validator.
+False. TypeScript checks statically and does not validate HTTP JSON at runtime. A parser and runtime validator are required.
 
-### “additionalProperties: false ở root là strict toàn bộ JSON”
+### "additionalProperties: false at the root makes the entire JSON strict"
 
-Không. Nested objects và array item objects có schema riêng. Cần closure đúng từng cấp.
+No. Nested objects and array item objects have their own schemas. Closure is needed at every level.
 
-### “Schema chỉ cần required là đủ”
+### "Schemas only need required"
 
-Không. Required bắt fields phải hiện diện, không ngăn client gửi thêm role, tenantId hoặc key lạ.
+No. Required ensures fields are present, and does not stop clients from adding role, tenantId, or unknown keys.
 
-### “Ignore unknown fields có cùng nghĩa với reject”
+### "Ignoring unknown fields means the same thing as rejecting them"
 
-Không. Ignore/strip có thể dẫn tới 2xx và che lỗi. Reject phải báo request không hợp lệ và không thực hiện action.
+No. Ignore/strip can return 2xx and hide errors. Reject must report an invalid request and perform no action.
 
-### “Validation đã xóa extras nên không cần biết client gửi gì”
+### "Validation stripped extras, so it doesn't matter what the client sent"
 
-Đó là chính sách strip. Nó có thể là lựa chọn được phép cho một số ingestion, nhưng không đáp ứng yêu cầu strict rejection và có thể che sự khác biệt hợp đồng.
+That is the strip policy. It may be acceptable for some ingestion flows, but it does not satisfy strict rejection and can hide contract mismatches.
 
-### “Biết DB column nào tồn tại là biết API field nào được sửa”
+### "Knowing which DB columns exist tells us which API fields are writable"
 
-Không. Database entity có nhiều fields do server quản lý. Public API write allowlist phải hẹp theo operation và quyền.
+No. Database entities contain many server-managed fields. Public API write allowlists must be narrow per operation and permission.
 
-### “JSON.parse tự reject duplicate property names”
+### "JSON.parse automatically rejects duplicate property names"
 
-Không có guarantee như vậy. Duplicate cần chính sách ở parser boundary; sau parse có thể đã mất thông tin.
+There is no such guarantee. Duplicates require policy at the parser boundary; after parsing, that information may already be gone.
 
-### “AJV strict=true tự đóng mọi object”
+### "Ajv strict=true automatically closes every object"
 
-Không. Strict mode của Ajv chủ yếu liên quan kiểm tra schema/options. Phải khai báo additionalProperties/unevaluatedProperties đúng phạm vi.
+No. Ajv strict mode mainly validates schema/options. You must declare additionalProperties/unevaluatedProperties in the appropriate scopes.
 
-### “Một schema allOf với additionalProperties=false ở root tự hiểu các properties con”
+### "An allOf schema with additionalProperties=false at the root understands child properties"
 
-Không luôn đúng. Cần hiểu scope của keyword; 2020-12 unevaluatedProperties có semantics khác và cần validator hỗ trợ.
+Not always. You must understand keyword scoping; 2020-12 unevaluatedProperties has different semantics and requires validator support.
 
-### “Pydantic root extra=forbid làm nested model cũng strict”
+### "Pydantic root extra=forbid makes nested models strict too"
 
-Không tự động nếu nested model có policy khác. Cấu hình mỗi model hoặc tạo base model/convention có kiểm thử.
+Not automatically if nested models have a different policy. Configure each model or use a tested base model/convention.
 
-### “Jackson FAIL_ON_UNKNOWN_PROPERTIES bật thì @JsonAnySetter cũng không nhận extras”
+### "With Jackson FAIL_ON_UNKNOWN_PROPERTIES enabled, @JsonAnySetter won't capture extras either"
 
-Không nên giả định. Một custom setter/any setter có thể thu các properties, khiến chúng không bị xem là unmapped theo cách trực giác. Test DTO thực tế.
+Do not assume that. A custom setter or any-setter can capture properties so they are not treated as unmapped as intuitively expected. Test the actual DTO.
 
-### “.NET UnmappedMemberHandling.Disallow cũng reject duplicate keys”
+### ".NET UnmappedMemberHandling.Disallow also rejects duplicate keys"
 
-Không. Unknown/unmapped và duplicate keys là hai vấn đề riêng cần test/parse policy riêng.
+No. Unknown/unmapped members and duplicate keys are two separate issues requiring separate tests/parser policies.
 
-### “Đổi case/Unicode name thành known field giúp API dễ dùng mà không có rủi ro”
+### "Case/Unicode folding keys to known fields makes APIs friendlier without risk"
 
-Việc canonicalize không nhất quán giữa validator và mapper có thể gây collisions. Cần một naming policy rõ, reject ambiguities.
+Inconsistent canonicalization between validator and mapper can cause collisions. Maintain one clear naming policy and reject ambiguities.
 
-### “Một known field luôn an toàn khi chuyển sang SQL/HTML/XPath”
+### "A known field is always safe to pass into SQL/HTML/XPath"
 
-Không. Schema biết **tên/kiểu**, còn sink vẫn cần parameterization/encoding và validation theo ngữ cảnh.
+No. The schema knows **name/type**, while sinks still require parameterization/encoding and context-specific validation.
 
-### “Chỉ cần schema validation, không cần authorization”
+### "Schema validation alone is enough, authorization isn't needed"
 
-Không. Input có đúng shape vẫn có thể sửa resource sai tenant hoặc hành động vượt quyền.
+No. Well-shaped input can still target another tenant's resource or perform an unauthorized action.
 
-### “Client gửi field mới thì server cũ cứ ignore để tương thích”
+### "When clients send new fields, old servers should just ignore them for compatibility"
 
-Có thể khiến client tưởng server đã thực hiện một yêu cầu thực ra bị bỏ qua. Phải có version/compatibility policy rõ, nhất là API command.
+That can trick clients into thinking the server executed an instruction it actually skipped. Maintain explicit versioning/compatibility policies, especially for command APIs.
 
-### “Trả raw field name trong mọi error/log không sao”
+### "Returning raw field names in every error/log is harmless"
 
-Field name là input do client chọn và có thể dài/chứa controls hoặc HTML. Cần bounded encoding, JSON Pointer handling và privacy policy.
+Field names are client-chosen input and can be long or contain control characters or HTML. Apply bounded encoding, JSON Pointer handling, and privacy policies.
 
-### “Unknown field nghĩa là chắc chắn có tấn công”
+### "An unknown field guarantees an attack is underway"
 
-Không. Một typo hoặc lệch SDK version cũng có thể tạo unknown. Theo dõi trend/correlation thay vì quy kết từ một event.
+No. A typo or SDK version skew can also produce unknowns. Monitor trends/correlation rather than labeling a single event an attack.
 
-### “Chỉ cần unit test validator object, không cần HTTP integration test”
+### "Unit testing validator objects is enough, HTTP integration tests aren't needed"
 
-Framework có thể dùng parser, body binder hoặc serializer settings khác. Test phải chạy qua endpoint thực tế.
+Frameworks may use different parsers, body binders, or serializer settings. Tests must run through the real endpoint.
 
-### “Đã chuyển qua DTO thì có thể merge tất cả fields vào entity”
+### "Once mapped to a DTO, all fields can be merged into the entity"
 
-Một DTO vẫn có thể chứa metadata hoặc fields không dành cho entity mutation. Dùng explicit mapping và business authorization.
+A DTO may still hold metadata or fields not meant for entity mutation. Use explicit mapping and business authorization.
 
-## 22. Checklist review pull request
+## 22. Pull request review checklist
 
-- [ ] Xác định operation, version và chiều dữ liệu (request/response/event).
-- [ ] Có JSON input contract và một owner/source-of-truth rõ.
-- [ ] Định nghĩa unknown-field policy: reject, ignore, strip hay extension map.
-- [ ] Với API command nhạy cảm, unknown fields bị reject thay vì im lặng bỏ qua.
-- [ ] Runtime validator thực sự được gọi, không chỉ TypeScript interface.
-- [ ] Strictness áp ở root, nested object, arrays và patch operation objects.
-- [ ] additionalProperties/unevaluatedProperties đúng draft/scope của JSON Schema.
-- [ ] required, optional, nullability, default, type và range đều có test.
-- [ ] Khi dùng allOf/oneOf/anyOf, field closure có behavior đúng.
-- [ ] Dynamic metadata map chỉ có grammar/limits được công bố.
-- [ ] JSON parser có chính sách duplicate member names rõ.
-- [ ] Không parse lại raw JSON bằng consumer có duplicate/case semantics khác.
-- [ ] Không regex-search raw JSON để tự phát hiện duplicate keys.
-- [ ] Naming/case/Unicode normalization nhất quán giữa validation và binding.
-- [ ] Body size, depth, key count, array size và validation error count bị giới hạn.
-- [ ] Content-Type, encoding và root type được kiểm tra.
-- [ ] Ajv removeAdditional/coerceTypes/useDefaults phù hợp reject policy.
-- [ ] Zod dùng strict object ở tất cả các nested models cần strict.
-- [ ] Pydantic extra=forbid ở root và nested models.
-- [ ] Jackson FAIL_ON_UNKNOWN_PROPERTIES/duplicate detection được cấu hình ở HTTP converter thật.
-- [ ] Jackson AnySetter/IgnoreProperties/custom deserializers không vô tình bypass policy.
-- [ ] .NET UnmappedMemberHandling.Disallow áp vào đúng serializer options/DTO.
-- [ ] Các annotation extension data/naming policies đã được review.
-- [ ] Không dùng raw request JSON làm ORM entity hoặc config object.
-- [ ] Không merge raw objects vào security-sensitive settings.
-- [ ] Không cho client gán role, tenantId, approved, paid, createdBy hoặc server-generated ID.
-- [ ] DTO của create, update, admin và response được tách theo quyền.
-- [ ] Update/PATCH có allowlist fields/paths/ops và authorization.
-- [ ] Authentication và authorization chạy trước business mutation.
-- [ ] SQL/NoSQL/OS/HTML/XPath/template/CSV sinks vẫn được bảo vệ theo context.
-- [ ] Response lỗi dùng code ổn định, status theo hợp đồng API.
-- [ ] Không phản chiếu toàn bộ raw request body hoặc secrets.
-- [ ] Error paths được JSON Pointer escaped/size bounded khi trả cho client.
-- [ ] Logging không dùng raw unknown key làm event field/metric label.
-- [ ] Có telemetry phát hiện schema drift nhưng không làm nổ cardinality.
-- [ ] Rollout strictness có compatibility/deprecation plan khi cần.
-- [ ] Có unit tests raw duplicate JSON, key escapes và nested extras.
-- [ ] Có integration tests qua real HTTP parser, validation, service và DB.
-- [ ] Invalid/unknown request không tạo business side effects.
-- [ ] Khi nâng runtime/serializer/framework, regression strictness PASS.
-- [ ] Step 4 readback/status và QA nội dung Step 6 được phân biệt đúng quy trình.
+- [ ] Identify operation, version, and data direction (request/response/event).
+- [ ] Have a JSON input contract and a clear owner/source of truth.
+- [ ] Define the unknown-field policy: reject, ignore, strip, or extension map.
+- [ ] For sensitive command APIs, unknown fields are rejected rather than silently ignored.
+- [ ] A runtime validator is actually invoked, not just TypeScript interfaces.
+- [ ] Strictness applies at root, nested objects, arrays, and patch operation objects.
+- [ ] additionalProperties/unevaluatedProperties match the JSON Schema draft/scope.
+- [ ] required, optional, nullability, default, type, and range all have tests.
+- [ ] When using allOf/oneOf/anyOf, field closure behaves correctly.
+- [ ] Dynamic metadata maps enforce published grammar/limits.
+- [ ] The JSON parser has an explicit duplicate-member-names policy.
+- [ ] Raw JSON is not re-parsed by a consumer with differing duplicate/casing semantics.
+- [ ] Raw JSON is not regex-scanned to detect duplicate keys manually.
+- [ ] Naming/case/Unicode normalization is consistent between validation and binding.
+- [ ] Body size, depth, key count, array size, and validation error count are bounded.
+- [ ] Content-Type, encoding, and root type are checked.
+- [ ] Ajv removeAdditional/coerceTypes/useDefaults match the reject policy.
+- [ ] Zod uses strict objects on all nested models that require strictness.
+- [ ] Pydantic sets extra=forbid on root and nested models.
+- [ ] Jackson FAIL_ON_UNKNOWN_PROPERTIES/duplicate detection are configured on the real HTTP converter.
+- [ ] Jackson AnySetter/IgnoreProperties/custom deserializers do not accidentally bypass policy.
+- [ ] .NET UnmappedMemberHandling.Disallow is applied to the actual serializer options/DTOs.
+- [ ] Extension data annotations and naming policies have been reviewed.
+- [ ] Raw request JSON is not used as an ORM entity or config object.
+- [ ] Raw objects are not merged into security-sensitive settings.
+- [ ] Clients cannot set role, tenantId, approved, paid, createdBy, or server-generated IDs.
+- [ ] Create, update, admin, and response DTOs are separated by privilege.
+- [ ] Update/PATCH enforce field/path/op allowlists and authorization.
+- [ ] Authentication and authorization run before business mutations.
+- [ ] SQL/NoSQL/OS/HTML/XPath/template/CSV sinks remain protected per context.
+- [ ] Error responses use stable codes and statuses per API contract.
+- [ ] Full raw request bodies and secrets are not echoed.
+- [ ] Error paths are JSON Pointer escaped and size-bounded when returned to clients.
+- [ ] Logging does not use raw unknown keys as event fields or metric labels.
+- [ ] Telemetry detects schema drift without cardinality explosion.
+- [ ] Strictness rollout has a compatibility/deprecation plan when needed.
+- [ ] Unit tests cover raw duplicate JSON, key escapes, and nested extras.
+- [ ] Integration tests run through the real HTTP parser, validation, service, and DB.
+- [ ] Invalid/unknown requests produce zero business side effects.
+- [ ] Strictness regressions PASS after runtime/serializer/framework upgrades.
+- [ ] Step 4 readback/status and Step 6 content QA are properly distinguished in the workflow.
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-assessment questions
 
-**Câu 1.** Unknown field rejection là gì?
+**Question 1.** What is unknown field rejection?
 
-**Trả lời:** Chính sách từ chối JSON khi một object chứa property chưa được định nghĩa hoặc cho phép trong contract của endpoint và API version đó.
+**Answer:** The policy of rejecting JSON when an object contains a property not defined or permitted by the contract of that endpoint and API version.
 
-**Câu 2.** Unknown field khác invalid value như thế nào?
+**Question 2.** How does an unknown field differ from an invalid value?
 
-**Trả lời:** Unknown là tên property không thuộc schema; invalid value là field đã biết nhưng sai kiểu/miền giá trị. Cả hai cần validation nhưng có reason codes khác.
+**Answer:** Unknown means a property name not in the schema; invalid value means a known field with the wrong type or out-of-range value. Both require validation, with different reason codes.
 
-**Câu 3.** additionalProperties:false ở root có đóng toàn bộ nested objects không?
+**Question 3.** Does additionalProperties:false at the root close all nested objects?
 
-**Trả lời:** Không. Nó áp trong phạm vi object schema đó; nested object/array item schemas cần chính sách tương ứng.
+**Answer:** No. It applies within that object schema's scope; nested object and array item schemas need their own corresponding policy.
 
-**Câu 4.** Required và additionalProperties khác nhau thế nào?
+**Question 4.** How do required and additionalProperties differ?
 
-**Trả lời:** Required bắt fields phải hiện diện, additionalProperties kiểm soát fields ngoài tập được mô tả; chúng giải quyết hai chiều khác nhau.
+**Answer:** Required mandates that fields be present, while additionalProperties governs fields outside the declared set; they address two opposite dimensions.
 
-**Câu 5.** Vì sao ignore và strip không thỏa unknown field rejection?
+**Question 5.** Why do ignore and strip not satisfy unknown field rejection?
 
-**Trả lời:** Chúng tiếp tục xử lý request thay vì báo lỗi. Client có thể tưởng một instruction đã được thực thi dù server bỏ qua nó.
+**Answer:** They continue processing the request instead of failing. Clients may assume an instruction took effect even though the server discarded it.
 
-**Câu 6.** Vì sao input DTO không nên dùng lại domain entity?
+**Question 6.** Why shouldn't an input DTO reuse the domain entity?
 
-**Trả lời:** Domain entity thường có fields nội bộ như role, tenantId, approved, paymentStatus. Dùng DTO riêng giảm overposting và giúp phân biệt quyền của client với quyền server.
+**Answer:** Domain entities often contain internal fields like role, tenantId, approved, and paymentStatus. Separate DTOs reduce overposting and separate client permissions from server authority.
 
-**Câu 7.** Strict schema có thay SQL parameterization không?
+**Question 7.** Does a strict schema replace SQL parameterization?
 
-**Trả lời:** Không. Một known string field vẫn có thể chứa dấu nháy hoặc cú pháp query; phải parameterize/encode ở sink tương ứng.
+**Answer:** No. A known string field can still contain quotes or query syntax; sinks must still parameterize/encode accordingly.
 
-**Câu 8.** Ajv strict:true có tự ngăn mọi unknown field không?
+**Question 8.** Does Ajv strict:true automatically block all unknown fields?
 
-**Trả lời:** Không. Nó kiểm tra strictness của schema/config; cần khai báo additionalProperties/unevaluatedProperties đúng chỗ.
+**Answer:** No. It checks schema/config strictness; additionalProperties/unevaluatedProperties must still be declared in the right places.
 
-**Câu 9.** Tại sao không bật removeAdditional nếu yêu cầu reject?
+**Question 9.** Why avoid enabling removeAdditional when rejection is required?
 
-**Trả lời:** Nó có thể xóa unknown fields rồi tiếp tục, khiến request ngoài contract được chấp nhận sau biến đổi.
+**Answer:** It can delete unknown fields and continue, allowing out-of-contract requests to succeed after mutation.
 
-**Câu 10.** TypeScript type assertion có validate JSON không?
+**Question 10.** Do TypeScript type assertions validate JSON?
 
-**Trả lời:** Không. Nó chỉ tác động tới compiler; runtime vẫn phải dùng validator.
+**Answer:** No. They affect only the compiler; a runtime validator is still required.
 
-**Câu 11.** Duplicate JSON keys có được additionalProperties:false xử lý không?
+**Question 11.** Are duplicate JSON keys handled by additionalProperties:false?
 
-**Trả lời:** Không. Cả hai key cùng tên có thể đều là known. Phải phát hiện duplicate khi parse raw JSON trước khi mất thông tin.
+**Answer:** No. Both keys with the same name may be known fields. Duplicates must be caught while parsing raw JSON before information is lost.
 
-**Câu 12.** Vì sao raw JSON với hai quantity keys cần test riêng?
+**Question 12.** Why does raw JSON with two quantity keys require dedicated testing?
 
-**Trả lời:** Parser/validator/consumer có thể chọn first hoặc last value khác nhau, tạo parser differential và quyết định sai.
+**Answer:** Parsers, validators, and consumers may pick first vs. last values differently, creating parser differentials and wrong decisions.
 
-**Câu 13.** JSON.parse có làm prototype pollution ngay khi gặp __proto__ không?
+**Question 13.** Does JSON.parse immediately cause prototype pollution upon encountering __proto__?
 
-**Trả lời:** Không tự động. Rủi ro có thể xuất hiện khi một object chứa key đặc biệt được merge/assign vào object cấu hình qua code không an toàn.
+**Answer:** Not automatically. Risk arises when an object containing special keys is merged/assigned into configuration objects by unsafe code.
 
-**Câu 14.** Pydantic extra=forbid ở root có đủ cho ShippingAddress không?
+**Question 14.** Is Pydantic extra=forbid at the root sufficient for ShippingAddress?
 
-**Trả lời:** Không nếu nested model có policy khác. Phải cấu hình và test từng model thuộc contract.
+**Answer:** Not if nested models use a different policy. Each model in the contract must be configured and tested.
 
-**Câu 15.** Jackson FAIL_ON_UNKNOWN_PROPERTIES có thay duplicate detection không?
+**Question 15.** Does Jackson FAIL_ON_UNKNOWN_PROPERTIES replace duplicate detection?
 
-**Trả lời:** Không. Hai cơ chế giải quyết hai rủi ro khác nhau; còn phải kiểm tra AnySetter, annotations và mapper được framework thật dùng.
+**Answer:** No. The two mechanisms mitigate different risks; you must also check AnySetter, annotations, and the mapper actually used by the framework.
 
-**Câu 16.** .NET UnmappedMemberHandling.Disallow có ngăn duplicate member names không?
+**Question 16.** Does .NET UnmappedMemberHandling.Disallow prevent duplicate member names?
 
-**Trả lời:** Không nên coi đó là duplicate validator; cần một policy/parser check riêng nếu API yêu cầu reject duplicate.
+**Answer:** It should not be treated as a duplicate validator; a separate parser check/policy is needed if the API must reject duplicates.
 
-**Câu 17.** Vì sao JSON Patch phải kiểm tra path/op thay vì chỉ reject unknown root fields?
+**Question 17.** Why must JSON Patch validate path/op rather than only rejecting unknown root fields?
 
-**Trả lời:** Vì JSON Patch diễn tả thao tác qua op và path; client có thể chọn một path không được phép như /role dù object operation đúng schema root.
+**Answer:** Because JSON Patch expresses operations via op and path; clients can pick unauthorized paths like /role even when the operation object satisfies the root schema.
 
-**Câu 18.** Khi nào có thể có extension map?
+**Question 18.** When is an extension map appropriate?
 
-**Trả lời:** Khi nghiệp vụ thật sự cần metadata key động, với key/value grammar, count/size/depth limits và không cho key điều khiển quyền/cấu hình bên ngoài.
+**Answer:** When business requirements genuinely need dynamic metadata keys, accompanied by key/value grammars, count/size/depth limits, and preventing keys from controlling external permissions or configuration.
 
-**Câu 19.** Unknown field rejection có gây khó khăn khi server/client khác version không?
+**Question 19.** Can unknown field rejection cause issues when server and client versions differ?
 
-**Trả lời:** Có. Client mới gửi field mới tới server cũ strict sẽ bị reject. Cần version negotiation, compatibility tests và rollout plan, không âm thầm ignore nếu field mang ý nghĩa command.
+**Answer:** Yes. Newer clients sending new fields to strict older servers will be rejected. Version negotiation, compatibility tests, and rollout plans are required rather than silently ignoring command-bearing fields.
 
-**Câu 20.** Tại sao không nên log raw unknown key?
+**Question 20.** Why shouldn't raw unknown keys be logged?
 
-**Trả lời:** Key là untrusted, có thể chứa controls, HTML-like text, PII hoặc rất dài, gây log injection, rò rỉ dữ liệu hay metric cardinality cao.
+**Answer:** Keys are untrusted and may contain control chars, HTML-like text, PII, or extreme length, causing log injection, data leaks, or high metric cardinality.
 
-**Câu 21.** Một unknown-field error nên trả những gì?
+**Question 21.** What should an unknown-field error return?
 
-**Trả lời:** Status nhất quán (400/422 theo API), reason code, path bounded/escaped khi cần và server requestId; tránh phản chiếu raw body.
+**Answer:** Consistent HTTP status (400/422 per API), reason code, bounded/escaped path when needed, and a server requestId; avoid echoing raw bodies.
 
-**Câu 22.** Vì sao schema hợp lệ vẫn cần authorization?
+**Question 22.** Why does a valid schema still require authorization?
 
-**Trả lời:** Schema chỉ mô tả hình dạng dữ liệu. Một request đúng shape vẫn có thể nhắm resource/tenant mà caller không được phép thay đổi.
+**Answer:** Schemas only describe data shape. A well-shaped request can still target a resource or tenant the caller is not permitted to modify.
 
-**Câu 23.** Tại sao phải test endpoint thật thay vì chỉ model validator?
+**Question 23.** Why test the real endpoint rather than only the model validator?
 
-**Trả lời:** Middleware, serializer settings và body parser thực tế có thể khác unit-test helper, dẫn tới unknown fields lọt qua hoặc coercion không dự kiến.
+**Answer:** Middleware, body parsers, and serializer settings may differ from unit-test helpers, allowing unknown fields through or performing unintended coercion.
 
-**Câu 24.** Những bất biến cốt lõi của unknown field rejection là gì?
+**Question 24.** What are the core invariants of unknown field rejection?
 
-**Trả lời:** Mọi object được nhận theo contract; mọi field ngoài allowlist bị reject theo policy; duplicate/case ambiguity không làm thay đổi dữ liệu được dùng; không mutation trước validation/authorization; fields server-owned không thể bị client ghi đè; mọi downstream sink có phòng vệ riêng.
+**Answer:** Every object is accepted per contract; every field outside the allowlist is rejected per policy; duplicate/case ambiguities cannot alter consumed data; no mutations occur before validation/authorization; server-owned fields cannot be overwritten by clients; all downstream sinks maintain their own defenses.
 
-## Kết luận
+## Conclusion
 
-**Unknown field rejection biến JSON request contract thành một ranh giới được thực thi thay vì chỉ là tài liệu tham khảo.** Nó phát hiện typo và schema drift, giảm nguy cơ nhận những field ngoài ý định, đồng thời hỗ trợ chống mass assignment và một số kiểu object-mapping abuse. Nhưng nó chỉ có tác dụng khi parser, validator, deserializer và business code cùng hiểu và sử dụng **đúng một cấu trúc dữ liệu đã được kiểm soát**.
+**Unknown field rejection turns a JSON request contract into an enforced boundary rather than passive documentation.** It catches typos and schema drift, cuts the risk of accepting unintended fields, and defends against mass assignment and certain object-mapping abuses. Yet it works only when the parser, validator, deserializer, and business code all interpret and operate on **the exact same controlled data structure**.
 
-Một triển khai vững chắc phải **đóng schema ở root/nested/array, tách input DTO khỏi domain entity, reject duplicate/case ambiguities theo policy, giới hạn tài nguyên, trả lỗi bounded, quản lý API versions và chỉ thực hiện side effects sau authorization**. Đừng nhầm **additionalProperties:false** hoặc **extra=forbid** với một giải pháp chống mọi injection: các giá trị của known fields vẫn cần SQL/NoSQL parameterization, HTML encoding, path/URL safety và các biện pháp theo từng sink. Khi các lớp này phối hợp, JSON chỉ còn cung cấp **những trường dữ liệu mà endpoint đã cho phép**, không thể tự mở rộng quyền thay đổi hành vi ứng dụng.
-
-
-
-
-
-
+A solid implementation must **close schemas across root/nested/arrays, separate input DTOs from domain entities, reject duplicate/case ambiguities per policy, bound resources, return bounded errors, govern API versions, and execute side effects only after authorization**. Never mistake **additionalProperties:false** or **extra=forbid** for a silver bullet against all injections: known-field values still need SQL/NoSQL parameterization, HTML encoding, path/URL safety, and sink-specific controls. When these layers work together, JSON supplies **only the data fields the endpoint permitted**, unable to expand its own authority over application behavior.

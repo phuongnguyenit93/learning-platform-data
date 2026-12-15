@@ -1,31 +1,31 @@
-# Message tenant context: bảo toàn ngữ cảnh tenant trong message và event
+# Message tenant context: preserving tenant context in messages and events
 
-Một nền tảng SaaS gửi message đến queue để xử lý hóa đơn. API của tenant **T-ALPHA** đã kiểm tra quyền đúng và tạo job **ApproveInvoice** cho hóa đơn **I-101**. Tuy nhiên consumer lấy **tenantId** trong JSON để đặt kết nối database rồi dùng một service account có quyền toàn hệ thống. Một message bị gửi lại hoặc giả mạo với **tenantId=T-BETA, invoiceId=I-201** có thể khiến consumer cập nhật hóa đơn của tenant khác, dù không có endpoint HTTP nào cho phép hành động đó.
+A SaaS platform sends messages to a queue to process invoices. The API for tenant **T-ALPHA** performs authorization properly and creates an **ApproveInvoice** job for invoice **I-101**. However, the consumer takes **tenantId** from the JSON to open a database connection and uses a service account with system-wide privileges. A replayed or forged message with **tenantId=T-BETA, invoiceId=I-201** can cause the consumer to update another tenant's invoice, even though no HTTP endpoint permits that action.
 
-Vấn đề là **message tenant context**: hệ thống cần truyền, xác minh, duy trì và thực thi ranh giới tenant trong các đường **message broker, event bus, scheduler, outbox, stream processor, webhook và worker**, nơi không còn request HTTP gốc. Tenant context trong message không phải một loại permission, và trường **tenantId** xuất hiện trong payload không làm nó trở nên đáng tin.
+The problem is **message tenant context**: the system must propagate, verify, maintain, and enforce tenant boundaries across **message brokers, event buses, schedulers, outboxes, stream processors, webhooks, and workers**, where the original HTTP request no longer exists. Tenant context in a message is not a permission, and having a **tenantId** field in the payload does not make it trustworthy.
 
-**Nguyên tắc cốt lõi:** Mỗi consumer muốn đọc hoặc thay đổi tài nguyên phải xác định **ai hoặc workload nào yêu cầu**, **tenant nào đã được xác minh**, **action nào được phép**, **resource thực thuộc tenant nào**, **ngữ cảnh/phiên bản quyền có còn hợp lệ không**, rồi thực thi qua **PEP tại server**, với **default deny** khi thiếu căn cứ. Message chỉ là yêu cầu hoặc bằng chứng một sự kiện; nó **không tự tạo quyền truy cập**.
+**Core principle:** Every consumer wishing to read or mutate a resource must determine **which user or workload requested it**, **which tenant is verified**, **which action is allowed**, **which tenant the real resource belongs to**, **whether the context/permission version is still valid**, and then enforce through a **server-side PEP**, with **default deny** when proof is missing. A message is only a request or evidence of an event; it **never grants access on its own**.
 
-Bài thuộc chương **Message và event** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, hướng tới nắm mô hình **subject – action – resource – context**, phân biệt xác thực với quyết định cấp quyền; thực hành RBAC, ABAC, object-level authorization, tenant isolation, quản lý policy, audit và kiểm thử các đường truy cập trái phép. Mọi tài khoản, dữ liệu và mã trong bài chỉ mang tính minh họa.
+This lesson belongs to the **Messaging and events** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, aimed at mastering the **subject – action – resource – context** model, distinguishing authentication from authorization decisions, and practicing RBAC, ABAC, object-level authorization, tenant isolation, policy governance, auditing, and testing unauthorized access paths. All accounts, data, and code in this lesson are illustrative.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **message tenant context** và vì sao request context có thể mất, bị thay hoặc trở nên lỗi thời khi đi qua queue.
-2. Phân biệt **claimed tenant**, **verified tenant**, **resource tenant**, **producer tenant scope** và tenant dùng khi ghi database.
-3. Phân biệt **producer workload**, **origin human actor**, **effective/delegated subject**, **consumer workload** và **event owner**.
-4. Thiết kế message envelope có **tenantId, messageId, schemaVersion, actor provenance, action, resource, correlation/causation, expiry, policy/grant version** và không lộ token.
-5. Kiểm tra producer authentication và broker topic ACL nhưng không nhầm **quyền publish** với **quyền xử lý nghiệp vụ**.
-6. Phân quyền tại enqueue, tại consumer execution, và nêu các trường hợp cần reauthorization/freshness.
-7. Xây dựng tenant-scoped repository, conditional SQL, RLS transaction context, outbox và consumer idempotent.
-8. Giải quyết routing shared topic/per-tenant topic, DLQ, retries, replay, batch, fan-out và event sourcing mà không trộn tenant.
-9. Xác minh tenant của resource thật, metadata, attachments, event history, output file và audit.
-10. Kiểm thử actor spoofing, cross-tenant payload tampering, stale grant, wrong-topic routing, cache/RLS leakage, duplicate/replay và thiếu side effect sau Deny.
+1. Explain **message tenant context** and why request context can be lost, altered, or go stale as it crosses queues.
+2. Distinguish **claimed tenant**, **verified tenant**, **resource tenant**, **producer tenant scope**, and the tenant used for database writes.
+3. Distinguish **producer workload**, **origin human actor**, **effective/delegated subject**, **consumer workload**, and **event owner**.
+4. Design message envelopes containing **tenantId, messageId, schemaVersion, actor provenance, action, resource, correlation/causation, expiry, policy/grant version** without leaking tokens.
+5. Check producer authentication and broker topic ACLs without confusing **publish permission** with **business processing permission**.
+6. Authorize at enqueue, at consumer execution, and identify cases requiring reauthorization/freshness.
+7. Build tenant-scoped repositories, conditional SQL, RLS transaction contexts, outboxes, and idempotent consumers.
+8. Handle shared-topic/per-tenant-topic routing, DLQs, retries, replays, batches, fan-out, and event sourcing without mixing tenants.
+9. Verify the tenant of real resources, metadata, attachments, event history, output files, and audits.
+10. Test actor spoofing, cross-tenant payload tampering, stale grants, wrong-topic routing, cache/RLS leakage, duplicates/replays, and zero side effects on Deny.
 
-## 2. Message tenant context là gì?
+## 2. What is message tenant context?
 
-**Tenant** là ranh giới dữ liệu và quyền của một khách hàng/tổ chức trong hệ thống multi-tenant. **Tenant context** là tập thông tin được xác minh để đánh giá và thực thi quyền, ví dụ:
+**Tenant** is the data and permission boundary of a customer/organization in a multi-tenant system. **Tenant context** is the verified set of information used to evaluate and enforce permissions, for example:
 
 ~~~text
 verifiedTenantId = T-ALPHA
@@ -39,77 +39,77 @@ requestId        = REQ-901
 policyVersion    = policy-v13
 ~~~
 
-Khi đưa operation vào queue, một số thông tin được đóng gói vào message. Tuy nhiên, **message envelope là dữ liệu vận chuyển, chưa mặc định là trusted execution context**. Consumer cần xác minh provenance, binding với producer/service, tenant/resource và chính sách phù hợp trước khi thực thi.
+When placing an operation onto a queue, some information is packed into a message. However, **a message envelope is transport data, not a trusted execution context by default**. Consumers must verify provenance, producer/service bindings, tenant/resource, and appropriate policies before executing.
 
-### 2.1. Các lớp ngữ cảnh cần phân biệt
+### 2.1. Context layers to distinguish
 
-| Khái niệm | Ví dụ | Ý nghĩa bảo mật |
+| Concept | Example | Security meaning |
 |---|---|---|
-| **Claimed tenant** | Body ghi T-BETA | Giá trị người gửi khai, có thể giả |
-| **Verified tenant** | T-ALPHA | Tenant đã kiểm tra bằng AuthN/membership/delegation |
-| **Producer tenant scope** | Service billing-api được publish job của T-ALPHA | Giới hạn workload và topic |
-| **Resource tenant** | Invoice I-101 thuộc T-ALPHA | Lấy từ metadata có thẩm quyền |
-| **Consumer execution tenant** | DB transaction đặt T-ALPHA | Phải khớp tenant được xác minh |
-| **Actor** | User U-17 | Người khởi phát hành động |
-| **Producer workload** | billing-api | Principal thực tế publish lên broker |
-| **Consumer workload** | billing-worker | Principal thực tế nhận và xử lý |
-| **Effective subject** | User được đại diện trong delegation/OBO | Không thay thế real actor |
-| **Policy context** | membershipVersion v8, grantVersion v4 | Căn cứ được xét, có freshness contract |
+| **Claimed tenant** | Body says T-BETA | Sender-declared value, potentially forged |
+| **Verified tenant** | T-ALPHA | Tenant verified via AuthN/membership/delegation |
+| **Producer tenant scope** | Service billing-api allowed to publish T-ALPHA jobs | Restricts workload and topic |
+| **Resource tenant** | Invoice I-101 belongs to T-ALPHA | Derived from authoritative metadata |
+| **Consumer execution tenant** | DB transaction sets T-ALPHA | Must match verified tenant |
+| **Actor** | User U-17 | Human initiating the action |
+| **Producer workload** | billing-api | Principal actually publishing to broker |
+| **Consumer workload** | billing-worker | Principal actually receiving and processing |
+| **Effective subject** | User represented under delegation/OBO | Does not replace the real actor |
+| **Policy context** | membershipVersion v8, grantVersion v4 | Basis evaluated, with freshness contract |
 
-### 2.2. Tenant context không phải “đặt một biến global”
+### 2.2. Tenant context is not “setting a global variable”
 
-Một biến thread-local hoặc request-scoped **currentTenant** có thể tiện trong HTTP, nhưng worker chạy nhiều job/tenant trên cùng process, thread hoặc connection pool. Nếu không thiết lập và xóa đúng, consumer xử lý job B có thể vô tình dùng tenant A từ lần trước. Context phải được tạo **riêng cho từng message**, đi qua các hàm với hợp đồng rõ, và không tái sử dụng khi chưa xác minh.
+A thread-local or request-scoped **`currentTenant`** variable can be convenient in HTTP, yet workers run multiple jobs/tenants on the same process, thread, or connection pool. Without strict setup and cleanup, a consumer processing job B might accidentally reuse tenant A from the previous run. Context must be created **per message**, passed explicitly through functions with clear contracts, and never reused unverified.
 
-### 2.3. Tenant context không cấp quyền nghiệp vụ
+### 2.3. Tenant context does not grant business permissions
 
-Đặt **tenantId=T-ALPHA** không chứng minh U-17 có **invoice:approve**. Caller có thể thuộc tenant nhưng thiếu role, object permission, SoD hoặc điều kiện ABAC. Tenant chỉ là một thuộc tính cần thiết; **Permit cuối cùng vẫn phải dựa trên subject – action – resource – context**.
+Setting **`tenantId=T-ALPHA`** does not prove U-17 holds **`invoice:approve`**. A caller may belong to the tenant yet lack the role, object permission, SoD, or ABAC conditions. Tenant is only one required attribute; **final Permit must still depend on subject – action – resource – context**.
 
-## 3. Commands, events và jobs: khác nhau ở cách xét quyền
+## 3. Commands, events, and jobs: differences in authorization
 
-| Loại message | Ví dụ | Ý nghĩa | Điểm thực thi quyền |
+| Message type | Example | Meaning | Authorization enforcement point |
 |---|---|---|---|
-| **Command** | ApproveInvoice(I-101) | Yêu cầu thực hiện hành động | Consumer phải authorize trước write |
-| **Domain event** | InvoiceApproved(I-101) | Sự kiện đã xảy ra | Event producer bảo vệ write, consumer bảo vệ side effect mới |
-| **Integration event** | PaymentSettled | Dữ liệu phát giữa bounded contexts | Xác minh producer, mapping và tenant, không tin như permission |
-| **Job** | GenerateInvoicePDF | Đơn vị công việc có thể chạy trễ | Submission gate + worker execution gate |
-| **Notification event** | DocumentShared | Kích hoạt email/webhook | Recipient/tenant/data minimization trước gửi |
-| **Scheduled message** | MonthlyExportDue | Trigger theo lịch | Workload/system policy + resource scope |
-| **Retry/DLQ replay** | Reprocess Message M-901 | Gửi lại request/event cũ | Không được bỏ qua freshness và idempotency |
+| **Command** | ApproveInvoice(I-101) | Requests executing an action | Consumer must authorize before writing |
+| **Domain event** | InvoiceApproved(I-101) | Event that already occurred | Event producer guards write; consumer guards new side effects |
+| **Integration event** | PaymentSettled | Data emitted across bounded contexts | Verify producer, mapping, and tenant; never trust as permission |
+| **Job** | GenerateInvoicePDF | Unit of work that may run later | Submission gate + worker execution gate |
+| **Notification event** | DocumentShared | Triggers email/webhook | Recipient/tenant/data minimization before sending |
+| **Scheduled message** | MonthlyExportDue | Scheduled trigger | Workload/system policy + resource scope |
+| **Retry/DLQ replay** | Reprocess Message M-901 | Re-sends old request/event | Never bypass freshness and idempotency |
 
-**Command** chỉ thể hiện ý định; một **Domain event** đã commit không cho phép consumer tự thực hiện một hành động khác. Ví dụ **InvoiceApproved** có thể kích hoạt email, nhưng email phải được gửi đến recipient hợp lệ của tenant và không kèm attachment của tenant khác.
+**Commands** only express intent; a committed **Domain event** does not permit consumers to perform another unrelated action automatically. For example, **InvoiceApproved** can trigger an email, yet the email must go only to valid tenant recipients without attaching another tenant's files.
 
-### 3.1. Tên event không chứng minh sự kiện là thật
+### 3.1. Event names do not prove events are real
 
-Một actor có quyền publish vào topic nhưng có thể gửi JSON **eventType=InvoiceApproved** chưa từng được ghi ở domain DB. Consumer nên xác minh producer authorization/schema, event provenance, expected aggregate/version và tùy risk đối soát source of truth trước side effect. Broker chấp nhận message không tự xác nhận domain transaction đã commit.
+An actor permitted to publish to a topic might send JSON **`eventType=InvoiceApproved`** that was never written to the domain DB. Consumers should verify producer authorization/schema, event provenance, expected aggregate/version, and—depending on risk—reconcile against the source of truth before side effects. Broker acceptance does not confirm a domain transaction committed.
 
-### 3.2. At-least-once delivery không tạo permission mới
+### 3.2. At-least-once delivery does not create new permissions
 
-Broker có thể deliver command hai lần. Consumer phải idempotent với messageId/operationId trong **tenant scope** để không approve/charge hai lần. Không xử lý retry chỉ bằng việc “nó đã được phép lần đầu”; phải cân nhắc policy/revocation tại thời điểm retry và domain state thực.
+A broker may deliver a command twice. Consumers must be idempotent on messageId/operationId within **tenant scope** so they never approve or charge twice. Never handle retries merely because “it was allowed the first time”; account for policy/revocation at retry time and actual domain state.
 
-## 4. Tình huống xuyên suốt: hóa đơn thuộc hai tenant
+## 4. Running scenario: invoices across two tenants
 
-Giả sử tenant và principal:
+Suppose tenants and principals are:
 
 | Principal | Identity | Scope |
 |---|---|---|
 | **U-17 / An** | Human | FinanceApprover T-ALPHA/P-10 |
-| **U-29 / Bình** | Human | FinanceViewer T-ALPHA/P-20 |
-| **U-70 / Dũng** | Human | FinanceApprover T-BETA/P-90 |
-| **W-API** | Workload billing-api | Nhận HTTP, tạo job có kiểm soát |
-| **W-WORKER** | Workload billing-worker | Xử lý approve được phép theo tenant/job |
-| **W-NOTIFY** | Workload notification-service | Gửi thông báo trong scope |
+| **U-29 / Binh** | Human | FinanceViewer T-ALPHA/P-20 |
+| **U-70 / Dung** | Human | FinanceApprover T-BETA/P-90 |
+| **W-API** | Workload billing-api | Accepts HTTP, creates jobs with controls |
+| **W-WORKER** | Workload billing-worker | Executes permitted approvals per tenant/job |
+| **W-NOTIFY** | Workload notification-service | Sends scoped notifications |
 
-Dữ liệu hóa đơn:
+Invoice data:
 
 | Invoice | Tenant | Project | Amount | Status |
 |---|---|---|---:|---|
-| **I-101** | T-ALPHA | P-10 | 3.000.000 VND | pending |
-| **I-102** | T-ALPHA | P-20 | 12.000.000 VND | pending |
-| **I-201** | T-BETA | P-90 | 2.000.000 VND | pending |
+| **I-101** | T-ALPHA | P-10 | 3,000,000 VND | pending |
+| **I-102** | T-ALPHA | P-20 | 12,000,000 VND | pending |
+| **I-201** | T-BETA | P-90 | 2,000,000 VND | pending |
 
-Policy minh họa: **invoice:approve** cần role/permission trong tenant và project, object pending, hạn mức đủ, no self-approval và explicit Deny không áp dụng. Workload có thể xử lý job nếu nó được cấp action **job:execute_invoice_approval** và business actor/grant vẫn hợp lệ theo policy.
+Illustrative policy: **`invoice:approve`** requires role/permission in the tenant and project, a pending object, sufficient limit, no self-approval, and no applicable explicit Deny. Workloads may process jobs if granted **`job:execute_invoice_approval`** and the business actor/grant remains valid per policy.
 
-### 4.1. Message đúng ở thời điểm enqueue
+### 4.1. Valid message at enqueue time
 
 ~~~json
 {
@@ -128,31 +128,31 @@ Policy minh họa: **invoice:approve** cần role/permission trong tenant và pr
 }
 ~~~
 
-Message này vẫn phải được consumer **xác minh**, vì JSON là dữ liệu. Nếu tenantId hoặc invoiceId bị đổi khi message được tạo, chuyển qua proxy hoặc replay, worker không được chọn tenant theo body rồi update trực tiếp.
+This message must still be **verified** by the consumer, because JSON is data. If `tenantId` or `invoiceId` is altered when creating, proxying, or replaying the message, the worker must not select the tenant from the body and update directly.
 
-### 4.2. Những tình huống cần chặn
+### 4.2. Scenarios that must be blocked
 
-| Tình huống | Lỗi có thể xảy ra | Hành vi an toàn |
+| Scenario | Potential flaw | Safe behavior |
 |---|---|---|
-| M-901 bị đổi tenantId sang T-BETA | Job chạy với tenant sai | Reject mismatch với resource/provenance |
-| Chỉ đổi resourceId thành I-201 | Cross-tenant object write | Scoped metadata lookup + PDP Deny |
-| U-29 không có quyền approve nhưng publish command | Function-level bypass | Producer gate và consumer gate |
-| U-17 mất role sau enqueue | Stale authorization | Reauthorize/lease theo consistency contract |
-| Worker dùng service account toàn quyền | Privilege escalation | Workload scope và business policy bắt buộc |
-| Queue deliver M-901 hai lần | Double approve | Idempotency + state/version checks |
-| DLQ replay sau revoke | Re-execute command trái quyền | Reject/reauthorize khi replay |
-| Event tenant B vô tình đi vào notification subscriber A | Rò dữ liệu qua email | Recipient/tenant checks trước gửi |
-| Cache còn tenant A khi xử lý tenant B | Trộn query/result | Per-message context, pool reset/transaction-local RLS |
+| M-901 has tenantId changed to T-BETA | Job runs under wrong tenant | Reject mismatch with resource/provenance |
+| Only resourceId changed to I-201 | Cross-tenant object write | Scoped metadata lookup + PDP Deny |
+| U-29 lacks approve permission yet publishes command | Function-level bypass | Producer gate and consumer gate |
+| U-17 loses role after enqueue | Stale authorization | Reauthorize/lease per consistency contract |
+| Worker uses super-privileged service account | Privilege escalation | Mandatory workload scope and business policy |
+| Queue delivers M-901 twice | Double approve | Idempotency + state/version checks |
+| DLQ replay after revocation | Re-executing unauthorized command | Reject/reauthorize on replay |
+| Tenant B event accidentally reaches notification subscriber A | Data leak via email | Recipient/tenant checks before sending |
+| Cache retains tenant A while processing tenant B | Mixed queries/results | Per-message context, pool reset/tx-local RLS |
 
-### 4.3. Không suy Permission từ tenant ownership
+### 4.3. Do not infer permissions from tenant membership
 
-Một user T-ALPHA không tự được approve mọi invoice của T-ALPHA. I-102 còn khác project/hạn mức, và có thể thuộc người tạo cùng user. PEP phải kiểm theo object/ABAC tương tự như HTTP API.
+A user in T-ALPHA is not automatically allowed to approve every invoice in T-ALPHA. I-102 belongs to a different project/limit, and might have the same creator as the user. PEPs must check object/ABAC rules just like HTTP APIs.
 
-## 5. Threat model: luồng message làm mất trust boundary
+## 5. Threat model: message flows dropping trust boundaries
 
 ~~~mermaid
 flowchart TD
-  CLIENT["User/Client đã AuthN"] --> API["HTTP API PEP"]
+  CLIENT["Authenticated User/Client"] --> API["HTTP API PEP"]
   API --> PDP1["PDP / PIP: authorize enqueue"]
   PDP1 --> OUTBOX["DB transaction + trusted outbox"]
   OUTBOX --> PUB["Publisher workload"]
@@ -166,156 +166,156 @@ flowchart TD
   DLQ --> CONS
 ~~~
 
-Ở mỗi ranh giới cần đặt câu hỏi:
+At every boundary, ask:
 
-1. Ai có thể **publish** vào topic/queue?
-2. Ai có thể **consume**, replay, inspect, purge hoặc route message?
-3. Payload do principal nào tạo, và có thể thay giữa đường không?
-4. Tenant được xác minh ban đầu thế nào, có còn hợp lệ không?
-5. Consumer có dùng **actor thật** hay mặc định worker toàn quyền?
-6. Message muốn thực hiện action nào trên resource nào?
-7. Resource thực thuộc tenant nào, trạng thái/version hiện tại ra sao?
-8. Có replay sau revoke hoặc stale policy/attribute không?
-9. Consumer có lộ payload sang topic, DLQ, trace, alert hoặc output sai tenant không?
-10. Có side effect ngoài DB như email, file export hay webhook được bảo vệ không?
+1. Who can **publish** to the topic/queue?
+2. Who can **consume**, replay, inspect, purge, or route messages?
+3. Which principal created the payload, and could it be altered in transit?
+4. How was the tenant initially verified, and is it still valid?
+5. Does the consumer use the **real actor** or default to a super-privileged worker?
+6. Which action does the message want to perform on which resource?
+7. Which tenant does the real resource belong to, and what is its current state/version?
+8. Is this a replay after revocation or stale policies/attributes?
+9. Could the consumer leak payloads to wrong-tenant topics, DLQs, traces, alerts, or outputs?
+10. Are external side effects like emails, file exports, and webhooks protected?
 
-**Broker ACL và application authorization là hai lớp khác nhau**. Broker ACL có thể cho W-API publish topic A, nhưng không đánh giá U-17 được approve I-101 hay không.
+**Broker ACLs and application authorization are two different layers.** Broker ACLs may let W-API publish to topic A, yet never evaluate whether U-17 may approve I-101.
 
-## 6. Mô hình danh tính trong message: không đánh đồng actor với workload
+## 6. Identity model in messages: never equate actor with workload
 
-Một message có thể ghi:
+A message can carry:
 
 ~~~text
 Authenticated HTTP caller   = User U-17
 Origin real actor           = User U-17
 Producer workload           = billing-api W-API
-Effective subject           = none (hoặc một subject được đại diện)
+Effective subject           = none (or a represented subject)
 Consumer transport identity = billing-worker W-WORKER
 Business tenant             = T-ALPHA
 Resource                    = Invoice I-101
 ~~~
 
-Nếu một worker chạy theo job của U-17, **W-WORKER không thay thế U-17 trong business authorization**, cũng không tự trở thành người phê duyệt thứ hai trong SoD.
+When a worker executes U-17's job, **W-WORKER does not replace U-17 in business authorization**, nor does it become a second approver under SoD.
 
-### 6.1. Origin actor là provenance cần xác minh
+### 6.1. Origin actor is provenance that needs verification
 
-Trường **originActorId=U-17** không tự có giá trị nếu producer cho user nhập tùy ý. API phải sinh nó từ AuthN context và record job/trusted event. Consumer cần xác minh message đến từ nguồn được cấp quyền và có binding an toàn với request/job; nếu nguồn cho publish arbitrary JSON thì actor field vẫn có thể bị giả.
+**originActorId=U-17** has no inherent value if the producer lets users supply it freely. The API must derive it from AuthN context and persist job/trusted event records. Consumers must verify the message arrived from an authorized source securely bound to the request/job; if a source permits publishing arbitrary JSON, actor fields can still be spoofed.
 
-### 6.2. Effective subject và impersonation/delegation
+### 6.2. Effective subject and impersonation/delegation
 
-Nếu nhân viên hỗ trợ U-S01 impersonate U-17 để tạo job, audit phải giữ:
+If support agent U-S01 impersonates U-17 to create a job, audits must preserve:
 
-- **realActorId=U-S01**, người thật thao tác.
-- **effectiveSubjectId=U-17**, subject được đại diện.
+- **realActorId=U-S01**, the actual human operating.
+- **effectiveSubjectId=U-17**, the represented subject.
 - **impersonationSessionId=IMP-701**, scope/expiry/version.
-- **producerWorkloadId=W-API** và **executorWorkloadId=W-WORKER**.
-- **verifiedTenantId=T-ALPHA**, action/resource đã kiểm.
+- **producerWorkloadId=W-API** and **executorWorkloadId=W-WORKER**.
+- **verifiedTenantId=T-ALPHA**, checked action/resource.
 
-Không coi subject của token OBO là chứng cứ user gốc tự thực hiện, và không cho impersonation read-only được enqueue write job.
+Do not treat an OBO token's subject as proof the original user acted personally, and never let read-only impersonation enqueue write jobs.
 
-### 6.3. Workload tác vụ hệ thống
+### 6.3. System-task workloads
 
-Một scheduler có thể tạo **RecalculateTenantUsage** không có human origin actor. Trong trường hợp ấy, business principal là workload có **system action scope** riêng; không cần bịa userId. Audit phải nêu rõ action do hệ thống khởi phát, tenant target, policy và job identity.
+A scheduler can emit **RecalculateTenantUsage** with no human origin actor. In that case, the business principal is the workload with its own **system action scope**; never invent a fake userId. Audits must clearly state the action was system-initiated, target tenant, policy, and job identity.
 
-### 6.4. Two-person rule và audit
+### 6.4. Two-person rules and auditing
 
-Nếu cần hai người duyệt, **W-API** và **W-WORKER** không phải hai human approvers. Identity dùng SoD phải được liên kết tới real human IDs đã kiểm chứng, kể cả khi có delegated/impersonated accounts.
+When two approvers are required, **W-API** and **W-WORKER** are not two human approvers. Identities used for SoD must resolve to verified real human IDs, even when delegated/impersonated accounts are involved.
 
-## 7. Message envelope: các trường nên có và ý nghĩa
+## 7. Message envelope: recommended fields and meanings
 
-Một envelope mẫu:
+An illustrative envelope:
 
-| Nhóm | Trường | Mục đích |
+| Group | Fields | Purpose |
 |---|---|---|
-| Identity | messageId, messageType, schemaVersion | Loại message, chống trùng và validate schema |
-| Routing | tenantId, partitionKey, topicName | Chỉ dẫn route, **không phải permission** |
-| Actor | originActorId, originHumanId, effectiveSubjectId | Ai khởi phát/thay ai |
-| Producer | producerWorkloadId, producerServiceVersion | Nguồn có thể kiểm chứng |
-| Scope | action, resourceType, resourceId, intendedTenantId | Ràng domain operation |
-| Grant | delegationId, impersonationId, grantVersion | Nguồn quyền cụ thể nếu có |
-| Authorization | policyVersionAtSubmit, authzDecisionRef | Bằng chứng xét khi enqueue, không tự cho Permit lúc execute |
-| Timing | createdAt, notBefore, expiresAt | Tránh chạy quá thời điểm hợp lệ |
-| Correlation | requestId, correlationId, causationId, traceId | Liên kết request/event/job |
-| Concurrency | aggregateVersion, expectedResourceVersion | Chặn replay/TOCTOU |
-| Payload | typed business data | Không lẫn fields identity/permission do client tự định |
-| Integrity | producer signature/attestation reference | Xác minh nguồn/tính nguyên vẹn khi thiết kế cần |
-| Audit | purposeCode, supportCaseId, approvalId | Điều kiện policy/audit khi liên quan |
+| Identity | messageId, messageType, schemaVersion | Message kind, dedup, and schema validation |
+| Routing | tenantId, partitionKey, topicName | Routing hints, **not permissions** |
+| Actor | originActorId, originHumanId, effectiveSubjectId | Who initiated / on whose behalf |
+| Producer | producerWorkloadId, producerServiceVersion | Verifiable origin |
+| Scope | action, resourceType, resourceId, intendedTenantId | Binds domain operation |
+| Grant | delegationId, impersonationId, grantVersion | Specific authority source if applicable |
+| Authorization | policyVersionAtSubmit, authzDecisionRef | Evidence checked at enqueue, not execute Permit |
+| Timing | createdAt, notBefore, expiresAt | Prevents running outside valid windows |
+| Correlation | requestId, correlationId, causationId, traceId | Links request/event/job |
+| Concurrency | aggregateVersion, expectedResourceVersion | Blocks replay/TOCTOU |
+| Payload | typed business data | Excludes client-defined identity/permission fields |
+| Integrity | producer signature/attestation reference | Verifies origin/integrity when required by design |
+| Audit | purposeCode, supportCaseId, approvalId | Policy/audit conditions when relevant |
 
-**Không phải mọi message phải nhét toàn bộ bảng vào JSON.** Trường quan trọng nhất là các thông tin cần ràng buộc được xử lý qua nguồn có thẩm quyền, với schema version và provenance; payload riêng tư nên tối thiểu.
+**Not every message must pack the entire table into JSON.** The crucial fields are those bound and verified through authoritative sources, with schema versions and provenance; private payloads should be minimized.
 
-### 7.1. Claimed tenant và verified tenant đặt tên có chủ đích
+### 7.1. Naming claimed tenant vs verified tenant intentionally
 
-Khi nhận message, có thể gọi **claimedTenantId = envelope.tenantId**. Chỉ sau khi xác minh producer/job binding và resource tenant mới tạo **VerifiedTenantContext**. Không gán tên biến verifiedTenantId ngay sau khi JSON.parse, vì đó chỉ là đổi tên, không kiểm chứng.
+Upon receiving a message, name it **`claimedTenantId = envelope.tenantId`**. Only after verifying producer/job bindings and the resource tenant should you construct **`VerifiedTenantContext`**. Never assign a variable named `verifiedTenantId` straight after `JSON.parse`, as that is merely renaming, not verifying.
 
-### 7.2. Tenant metadata trong headers và body
+### 7.2. Tenant metadata in headers and body
 
-Một số broker hỗ trợ message attributes như **tenant-id**, partition key, group ID. **Header cũng là dữ liệu do producer cung cấp**, không phải thông tin AuthN độc lập. Nếu header tenant=T-ALPHA nhưng body tenant=T-BETA, xử lý conflict theo schema: **reject/quarantine**, không chọn một giá trị thuận tiện rồi tiếp tục.
+Some brokers support message attributes such as **tenant-id**, partition keys, and group IDs. **Headers are also producer-supplied data**, not independent AuthN evidence. If header `tenant=T-ALPHA` while body `tenant=T-BETA`, handle conflicts per schema: **reject/quarantine** rather than picking whichever is convenient.
 
-### 7.3. Message ID chống trùng, không cấp quyền
+### 7.3. Message IDs prevent duplicates, not grant permissions
 
-**M-901** có thể được replay bởi cùng producer hoặc kẻ có publish privilege. Idempotency key giới hạn double side effect, không thay AuthN/AuthZ. Nếu key namespace không có tenant/action, một message tenant A có thể cản hoặc trùng trạng thái của tenant B.
+**M-901** can be replayed by the same producer or anyone with publish privileges. Idempotency keys curb double side effects without replacing AuthN/AuthZ. If the key namespace omits tenant/action, a tenant A message can collide with or block tenant B's state.
 
-### 7.4. Không đưa bearer token vào queue
+### 7.4. Never put bearer tokens into queues
 
-Access/refresh token, session cookie, API key và signed URL thường không nên lưu trong message. Chúng có thể bị log, replay, đọc bởi nhiều consumer và sống qua retention/DLQ. Giữ **principal reference + grant/job ID + scope/version**, để consumer xác minh bằng nguồn tin cậy. Nếu một hệ thống bắt buộc chuyển token delegation, cần token exchange/audience/expiry/replay protection và lưu trữ bảo mật chuyên biệt theo threat model.
+Access/refresh tokens, session cookies, API keys, and signed URLs generally do not belong in messages. They can be logged, replayed, read by multiple consumers, and persist in retention/DLQs. Keep **principal references + grant/job IDs + scope/version**, letting consumers verify against trusted sources. If a system requires forwarding delegated tokens, use token exchange, audience/expiry/replay protection, and dedicated secure storage per threat model.
 
-## 8. Trust model: producer, broker, envelope và consumer
+## 8. Trust model: producer, broker, envelope, and consumer
 
-**Producer được AuthN** không tự bảo đảm business payload đúng. Các tầng tin cậy:
+**An authenticated producer** does not automatically guarantee valid business payloads. Trust layers:
 
-1. **User → API:** API verify session/token, tenant membership, action và resource; không tin tenant/actor client khai.
-2. **API → Outbox:** Domain transaction ghi job/event với identity, tenant và object metadata đã xác minh.
-3. **Outbox → Broker:** Publisher workload có ACL publish đúng topic; message có traceable source.
-4. **Broker → Consumer:** Consumer xác minh broker source/topic, schema và message integrity; không tin actor/tenant chỉ bởi message đến từ broker.
-5. **Consumer → Domain:** Consumer resolve tenant/resource và reauthorize theo policy; thực hiện scoped operation.
-6. **Consumer → Output:** Events, notifications, files và DLQ không được lộ dữ liệu cross-tenant.
+1. **User → API:** API verifies session/token, tenant membership, action, and resource; never trusts client-declared tenant/actor.
+2. **API → Outbox:** Domain transaction records job/event with verified identity, tenant, and object metadata.
+3. **Outbox → Broker:** Publisher workload has ACLs to publish to the right topic; messages have traceable origin.
+4. **Broker → Consumer:** Consumer verifies broker origin/topic, schema, and message integrity; never trusts actor/tenant merely because the message arrived from the broker.
+5. **Consumer → Domain:** Consumer resolves tenant/resource and reauthorizes per policy; performs scoped operations.
+6. **Consumer → Output:** Events, notifications, files, and DLQs never leak data cross-tenant.
 
-### 8.1. Broker ACL bảo vệ cái gì?
+### 8.1. What do broker ACLs protect?
 
-Broker ACL có thể giới hạn **publish/subscribe, topic/queue, consumer group, retention/admin APIs** theo service identity. Nó không biết invoice owner/amount/project hoặc SoD. Vì thế **broker:publish** là một permission vận chuyển, không đồng nghĩa **invoice:approve**.
+Broker ACLs can restrict **publish/subscribe, topics/queues, consumer groups, and retention/admin APIs** by service identity. They do not know invoice owner/amount/project or SoD. Therefore **`broker:publish`** is a transport permission, not synonymous with **`invoice:approve`**.
 
-### 8.2. Integrity của message
+### 8.2. Message integrity
 
-Với threat model producer/proxy có thể giả mạo, có thể dùng envelope ký, mTLS, authenticated broker connection, strict producer ACL, immutable job record hoặc outbox event source để bảo vệ provenance. **Chữ ký chỉ xác nhận dữ liệu không bị thay sau khi ký bởi một khóa tin cậy; nó không chứng minh người ký có business authorization đúng** nếu họ có thể ký payload tùy ý.
+Where producers/proxies could spoof messages, use signed envelopes, mTLS, authenticated broker connections, strict producer ACLs, immutable job records, or outbox event sources to protect provenance. **A signature only confirms data was unchanged after signing by a trusted key; it does not prove the signer had proper business authorization** if they could sign arbitrary payloads.
 
-### 8.3. Từ event bên ngoài vào tenant nội bộ
+### 8.3. From external events to internal tenants
 
-Một payment webhook có **merchantAccountId** hoặc external account. Map giá trị ấy sang canonical tenant bằng bảng mapping do backend quản lý, verify issuer/signature/audience/timestamp/replay, và kiểm nguồn event. **Không lấy tenantId trong webhook tự do để update data**, kể cả webhook signature hợp lệ.
+A payment webhook carries **`merchantAccountId`** or an external account. Map that value to a canonical tenant via a backend-managed mapping table, verify issuer/signature/audience/timestamp/replay, and check event source. **Never take a free-form `tenantId` from a webhook to update data**, even when the webhook signature is valid.
 
-### 8.4. Tenant ở partition key
+### 8.4. Tenant in partition keys
 
-Partition key có thể giúp ordering theo tenant/aggregate, ví dụ **T-ALPHA:I-101**. Nhưng đây là **routing hint**, không phải authorization check. Partition key của tenant A không bảo đảm payload chứa resource tenant A hoặc producer đã được cấp quyền; consumer cần so khớp và chặn mismatch.
+Partition keys help ordering per tenant/aggregate, such as **`T-ALPHA:I-101`**. Yet this is a **routing hint**, not an authorization check. A tenant A partition key does not guarantee the payload contains a tenant A resource or that the producer was authorized; consumers must match and block mismatches.
 
-## 9. Thời điểm kiểm tra: enqueue khác execute
+## 9. Evaluation points: enqueue vs execute
 
-Một request async có ít nhất hai điểm:
+An async request has at least two checkpoints:
 
-- **Submission/Enqueue PEP:** User U-17 có quyền tạo lệnh ApproveInvoice và submit job cho I-101 không?
-- **Execution PEP:** W-WORKER có được thực thi action đó không? Actor/delegation/tenant/resource/policy có còn hợp lệ khi job chạy không?
+- **Submission/Enqueue PEP:** Is user U-17 permitted to issue `ApproveInvoice` and submit a job for I-101?
+- **Execution PEP:** Is W-WORKER permitted to execute that action? Are actor/delegation/tenant/resource/policy still valid when the job runs?
 
-### 9.1. Ví dụ revoke sau enqueue
+### 9.1. Revocation after enqueue example
 
 ~~~text
-09:00 U-17 có FinanceApprover; API enqueue M-901
-09:02 Security thu hồi role invoice:approve của U-17
-09:05 Worker nhận M-901
+09:00 U-17 holds FinanceApprover; API enqueues M-901
+09:02 Security revokes U-17's invoice:approve role
+09:05 Worker receives M-901
 ~~~
 
-Trong mô hình reauthorization thông thường, worker cần xác minh quyền hiện tại và **Deny/Blocked** nếu actor đã bị revoke. Không suy “message đã được đưa vào queue lúc actor còn quyền” là Permit vĩnh viễn.
+Under typical reauthorization models, the worker must verify current permissions and **Deny/Block** if the actor was revoked. Never treat “the message was queued while the actor still had permissions” as a permanent Permit.
 
-### 9.2. Snapshot authorization có thể hợp lệ không?
+### 9.2. Can snapshot authorization be valid?
 
-Một số nghiệp vụ dùng authorization snapshot/approval lease: quyết định tại submit được ràng scope, expiry, revoke và mức rủi ro đã duyệt. Ví dụ một lệnh chuyển khoản đã được duyệt có thể cần thực thi nguyên trạng dù requester đổi role sau đó; đây là **chính sách nghiệp vụ riêng** chứ không phải mặc định của queue. Nếu dùng snapshot, phải ghi rõ trạng thái approved, nguồn quyền, resource set, version, giới hạn thời gian và cách vô hiệu hóa.
+Some business domains use authorization snapshots or approval leases: submission-time decisions bind scope, expiry, revocation, and approved risk level. For example, an approved funds transfer might need to execute as approved even if the requester later changes roles; this is a **dedicated business policy**, not a queue default. When using snapshots, explicitly record approved status, authority source, resource set, version, time limits, and invalidation mechanisms.
 
-### 9.3. NotBefore và ExpiresAt
+### 9.3. NotBefore and ExpiresAt
 
-**notBefore** chỉ điều khiển lịch chạy; **expiresAt** có thể chặn job quá thời hạn. Consumer phải so bằng trusted clock, không phụ thuộc scheduler tạo event Expired đúng lúc. Nếu job hết hạn, không tự gia hạn bằng timestamp do client sửa hoặc bằng cách replay message.
+**notBefore** only controls scheduling; **expiresAt** blocks expired jobs. Consumers must compare using a trusted clock, not rely on a scheduler emitting an Expired event on time. Once a job expires, never extend it via client-modified timestamps or message replays.
 
-### 9.4. Resource state cũng có thể thay
+### 9.4. Resource state can also change
 
-I-101 có thể đã approved, canceled hoặc chuyển project khi message đến. Conditional update cần kiểm trạng thái hiện tại, tenant, resource version, business policy, SoD và idempotency. **Permit cũ trên version v7 không tự áp cho object v8** nếu policy phụ thuộc version/state.
+I-101 may have been approved, cancelled, or moved to another project by the time the message arrives. Conditional updates must check current status, tenant, resource version, business policies, SoD, and idempotency. **An old Permit on version v7 does not carry over to object v8** if policy depends on version/state.
 
-## 10. Một pipeline async có PEP hai đầu
+## 10. An async pipeline with two-sided PEPs
 
 ~~~mermaid
 sequenceDiagram
@@ -349,19 +349,19 @@ sequenceDiagram
   end
 ~~~
 
-**Quan trọng:** Sơ đồ lý tưởng không bảo đảm có distributed transaction giữa broker và DB. Transactional outbox giúp domain write/intent và outbox row commit cùng nhau, publisher retry/broker dedup, consumer idempotency. Không tuyên bố exactly-once end-to-end chỉ vì broker có chế độ exactly-once ở một phần pipeline.
+**Important:** An ideal sequence diagram does not guarantee distributed transactions between broker and DB. Transactional outbox commits domain writes/intents and outbox rows together, publishers retry/broker dedups, and consumers enforce idempotency. Never claim end-to-end exactly-once merely because the broker offers an exactly-once mode in one segment of the pipeline.
 
-### 10.1. Audit Submitted khác Executed
+### 10.1. Audit Submitted differs from Executed
 
-**JobSubmitted** nói API đã nhận yêu cầu và ghi job. **JobExecuted(COMMITTED)** chỉ có khi domain update thật. **PDP Permit** cũng không phải **commit**, và HTTP 202 Accepted không chứng minh tiền đã chuyển hoặc hóa đơn đã approved.
+**JobSubmitted** states the API accepted the request and saved a job. **JobExecuted(COMMITTED)** exists only when the domain update truly occurs. **PDP Permit** is not **commit** either, and HTTP 202 Accepted does not prove money moved or the invoice was approved.
 
-### 10.2. Consumer là PEP thực sự
+### 10.2. The consumer is a real PEP
 
-Worker không chỉ “thi hành command”; nó phải **fail closed** khi schema/identity/tenant/resource không đủ tin cậy, policy Deny hoặc PDP unavailable. Nếu consumer bỏ kiểm tra mà dựa vào “producer chắc đã authorize”, một đường publish nội bộ, replay hoặc bug có thể bypass toàn bộ quyền.
+Workers do not merely “run commands”; they must **fail closed** when schemas/identities/tenants/resources are untrusted, policies Deny, or the PDP is unavailable. If a consumer skips checks assuming “the producer probably authorized it,” an internal publish path, replay, or bug can bypass all permissions.
 
-## 11. TypeScript: kiểu dữ liệu tenant context phải phân biệt claimed với verified
+## 11. TypeScript: tenant context types must separate claimed from verified
 
-Ví dụ dùng TypeScript để mô tả **trusted context** và **message envelope**. Type safety giúp giảm nhầm lẫn ở code review, nhưng **không có type nào tự xác minh JSON ở runtime**.
+TypeScript helps model **trusted contexts** and **message envelopes**. Type safety reduces mistakes in code reviews, yet **no TypeScript type verifies JSON at runtime**.
 
 ~~~ts
 type Effect = "Permit" | "Deny" | "NotApplicable" | "Indeterminate";
@@ -376,7 +376,7 @@ type MessageEnvelope = {
   messageId: string;
   messageType: "ApproveInvoice";
   schemaVersion: 1;
-  tenantId: string;           // Claimed từ message đến lúc verify.
+  tenantId: string;           // Claimed from message until verified.
   originActorId: string;
   producerWorkloadId: string;
   resourceType: "Invoice";
@@ -428,29 +428,29 @@ type Result =
   | { kind: "ALREADY_DONE"; invoiceId: string };
 ~~~
 
-### 11.1. Không export constructor trusted context cho untrusted adapters
+### 11.1. Do not export trusted context constructors to untrusted adapters
 
-Một object được khai báo **as VerifiedTenantContext** không có kiểm tra runtime. Để giảm lạm dụng, tạo trusted context qua một **factory/module chuyên biệt**, chỉ sau khi:
+Casting an object **`as VerifiedTenantContext`** performs no runtime checks. To curb misuse, build trusted contexts via a **dedicated factory/module**, only after:
 
-- Message parse theo schema allowlist.
-- Nguồn producer/job record đã được kiểm chứng.
-- Actor gốc và quyền submit được gắn qua record có thẩm quyền.
-- Tenant từ message khớp job và resource thật.
-- Consumer workload đủ quyền xử lý tenant/action này.
+- Parsing the message against an allowlisted schema.
+- Verifying the producer/job record origin.
+- Binding the original actor and submission permissions via an authoritative record.
+- Confirming message tenant matches the job and real resource.
+- Confirming the consumer workload is permitted to process this tenant/action.
 
-**Không nhận VerifiedTenantContext trực tiếp từ JSON**; không cho callback code truyền tenantId arbitrary rồi đặt tên trusted.
+**Never accept `VerifiedTenantContext` straight from JSON**; never let callback code pass an arbitrary `tenantId` and label it trusted.
 
-### 11.2. Không mutate tenant context của job khác
+### 11.2. Never mutate another job's tenant context
 
-Worker dùng Promise.all cho nhiều message có thể chạy song song; một biến module-global **currentTenantId** sẽ bị overwrite giữa các job. Truyền ctx theo tham số hàm, giữ bất biến và thiết lập DB session/transaction riêng cho từng operation.
+Workers using `Promise.all` across messages execute concurrently; a module-global **`currentTenantId`** variable will be overwritten between jobs. Pass `ctx` as an explicit function argument, keep it immutable, and configure separate DB sessions/transactions per operation.
 
-### 11.3. Actor không phải consumer
+### 11.3. Actor is not consumer
 
-**Origin actor** dùng xét business policy và audit; **consumer workload** dùng xét quyền đọc queue/gọi DB/service. Cả hai phải thỏa policy tương ứng khi action đại diện user. Không tự thay actorId=worker-service để sử dụng quyền rộng hơn.
+**Origin actor** evaluates business policies and auditing; **consumer workload** evaluates queue read and DB/service call permissions. Both must satisfy their respective policies when acting on behalf of a user. Never replace `actorId=worker-service` to obtain broader privileges.
 
-## 12. TypeScript: xác minh message và tenant binding trước khi xét quyền
+## 12. TypeScript: verifying messages and tenant bindings before authorization
 
-Ví dụ kiến trúc một consumer có record job **authoritative** từ database và broker channel đã được cấu hình xác thực. Các hàm được đặt tên minh họa, không phải implementation có sẵn.
+Architectural example of a consumer backed by an **authoritative** job record from the database and an authenticated broker channel. Function names are illustrative, not prebuilt implementations.
 
 ~~~ts
 async function verifyIncomingMessage(
@@ -458,7 +458,7 @@ async function verifyIncomingMessage(
   delivery: BrokerDeliveryContext,
   worker: AuthenticatedWorkload
 ): Promise<VerifiedTenantContext> {
-  // parseStrict không chấp nhận schema/type/field ngoài quy ước.
+  // parseStrict rejects schemas/types/fields outside convention.
   const message: MessageEnvelope = parseStrictApproveInvoice(raw);
 
   if (!worker.enabled || !worker.allowedActions.has("job:execute_invoice")) {
@@ -468,8 +468,8 @@ async function verifyIncomingMessage(
     throw new PolicyDeny("WRONG_TOPIC");
   }
 
-  // Broker delivery không tự chứng minh producer theo từng message.
-  // Đối chiếu immutable job record được sinh bởi API có AuthN/AuthZ.
+  // Broker delivery does not automatically prove producer per message.
+  // Cross-check immutable job record generated by API after AuthN/AuthZ.
   const job = await jobStore.findById(message.jobId);
   if (!job || job.state === "revoked") {
     throw new PolicyDeny("JOB_NOT_ACTIVE");
@@ -510,28 +510,28 @@ async function verifyIncomingMessage(
 }
 ~~~
 
-**Giả định quan trọng:** Ví dụ tin **jobStore** chỉ khi bản ghi được sinh qua trusted submission path, có ràng tenant, action, actor, scope và không cho bất kỳ service tùy ý sửa/insert job. Trong production cần kiểm đủ thời gian, scope, policy/revocation, nguồn integrity, schema của mọi field; đoạn code chưa có handling chi tiết cho mọi lỗi PIP.
+**Important assumption:** The example trusts **`jobStore`** only if rows are created exclusively through a trusted submission path binding tenant, action, actor, and scope without allowing arbitrary services to edit/insert jobs. Production also needs full checks on time, scope, policy/revocation, integrity sources, and all field schemas; this snippet omits detailed handling for every PIP error.
 
-### 12.1. Broker có chứng minh được producer nào gửi từng message không?
+### 12.1. Can the broker prove which producer sent each message?
 
-Không phải mọi broker expose authenticated producer identity trên từng record. Một topic ACL chỉ chứng minh tài khoản được publish vào topic; một consumer có thể không biết record cụ thể do principal nào tạo. Đừng bịa **producerAuthenticated=true** từ trường JSON. Có thể đối chiếu **job/outbox record có thẩm quyền** hoặc dùng signed envelope/attestation khi cần provenance mạnh.
+Not every broker exposes an authenticated producer identity per stored record. A topic ACL only proves an account could publish to the topic; a consumer may not know which principal emitted a specific record. Never fabricate **`producerAuthenticated=true`** from JSON fields. Cross-check **authoritative job/outbox records** or use signed envelopes/attestations when strong provenance is required.
 
-### 12.2. Chữ ký không chứng minh business Permit
+### 12.2. Signatures do not prove business Permit
 
-Nếu signed envelope do service có quyền ký tạo ra nhưng service đó cho mọi người chọn tenant/action tùy ý, chữ ký hợp lệ vẫn xác nhận một request không được cấp quyền. Bảo đảm **ký sau trusted authorization/validation**, tách quyền ký khỏi quyền sửa policy và kiểm message schema/resource context tại consumer.
+If a signed envelope is minted by a service authorized to sign yet that service lets anyone pick arbitrary tenants/actions, a valid signature still certifies an unauthorized request. Ensure **signing occurs after trusted authorization/validation**, separate signing keys from policy administration, and check message schemas/resource context at the consumer.
 
-### 12.3. Reject, retry và quarantine khác nhau
+### 12.3. Reject, retry, and quarantine differ
 
-- **Malformed schema/binding mismatch/cross-tenant:** Chặn, không tự retry vô hạn; có thể quarantine/DLQ đã được bảo vệ.
-- **PDP/PIP timeout/storage tạm unavailable:** Không commit; retry có giới hạn và policy, giữ causal context.
-- **Business conflict/expired/revoked:** Không thi hành; ghi terminal blocked/failed theo workflow.
-- **Đã xử lý cùng operationId:** Trả ALREADY_DONE, không nhân đôi side effect.
+- **Malformed schema / binding mismatch / cross-tenant:** Block, never retry indefinitely; route to protected quarantine/DLQ.
+- **PDP/PIP timeout / temporary storage outage:** Do not commit; bounded retry per policy, preserving causal context.
+- **Business conflict / expired / revoked:** Do not execute; record terminal blocked/failed per workflow.
+- **Same operationId already processed:** Return ALREADY_DONE, never double side effects.
 
-Đừng dùng mọi exception như retry được, vì một message giả mạo có thể chiếm queue, lấp DLQ hoặc gây log flooding.
+Do not treat every exception as retryable, because forged messages could clog queues, fill DLQs, or flood logs.
 
-## 13. TypeScript: consumer PEP, PDP và transaction có điều kiện
+## 13. TypeScript: consumer PEP, PDP, and conditional transaction
 
-Một skeleton triển khai thao tác ApproveInvoice:
+Skeleton implementation for `ApproveInvoice`:
 
 ~~~ts
 async function handleApproveInvoice(
@@ -551,7 +551,7 @@ async function handleApproveInvoice(
     return { kind: "BLOCKED", reasonCode: "UNTRUSTED_MESSAGE" };
   }
 
-  // Query chỉ trong verified tenant, không load cross-tenant object.
+  // Query only within verified tenant; never load cross-tenant objects.
   const meta = await invoiceRepo.findMetadataWithinTenant({
     tenantId: ctx.verifiedTenantId,
     invoiceId: ctx.resourceId
@@ -596,8 +596,8 @@ async function handleApproveInvoice(
 
   try {
     return await database.transaction(async tx => {
-      // Repository bắt buộc lock/verify job state, grant status,
-      // resource tenant/version/status, SoD và freshness contract.
+      // Repository must lock/verify job state, grant status,
+      // resource tenant/version/status, SoD, and freshness contract.
       const previouslyDone = await tx.processedMessages.find({
         tenantId: ctx.verifiedTenantId,
         messageId: ctx.messageId
@@ -640,27 +640,27 @@ async function handleApproveInvoice(
 }
 ~~~
 
-Đây là **code sư phạm, không phải drop-in production**. **approveIfAuthorizedState** phải thực sự chốt tenant, resource state/version, job state/version, owner/project, SoD và các điều kiện policy cần enforce. Nếu repo bỏ qua **expectedJobVersion** thì truyền argument đó **không có tác dụng bảo mật**. Đường catch cuối cũng cần phân loại conflict terminal, DB outage retryable và audit failure; một mã chung **NOT_COMMITTED** chỉ là rút gọn.
+This is **pedagogical code, not drop-in production**. **`approveIfAuthorizedState`** must genuinely enforce tenant, resource state/version, job state/version, owner/project, SoD, and required policy conditions. If the repository ignores **`expectedJobVersion`**, passing that argument **has zero security effect**. The final `catch` must also separate terminal conflicts, retryable DB outages, and audit failures; a single **`NOT_COMMITTED`** code is simplified.
 
-### 13.1. Scope của Permit tại consumer
+### 13.1. Scope of Permit at the consumer
 
-Decision phải bind **actor + action + verified tenant + resource + state/version + context**. Permit trên I-101 không được dùng approve I-201; Permit read không cho approve; Permit do worker W-WORKER không thay business permission của U-17.
+Decisions must bind **actor + action + verified tenant + resource + state/version + context**. A Permit for I-101 cannot approve I-201; a read Permit cannot approve; a Permit held by worker W-WORKER does not replace U-17's business permissions.
 
-### 13.2. State thay đổi giữa PDP và UPDATE
+### 13.2. State changing between PDP and UPDATE
 
-Job/meta có thể bị revoke hoặc invoice đổi trạng thái sau check. Conditional update và/or transaction lock, resource version fence, minimum policy version, reauthorization gần commit theo consistency contract giúp giảm TOCTOU. **Lock invoice DB không khóa quyền ở IAM service khác**; không hứa strong consistency khi kiến trúc không hỗ trợ.
+Jobs/metadata may be revoked or invoices may change state after the check. Conditional updates and/or transaction locks, resource version fencing, minimum policy versions, and near-commit reauthorization per your consistency contract reduce TOCTOU. **Locking the invoice DB does not lock permissions in a separate IAM service**; never promise strong consistency where architecture does not support it.
 
-### 13.3. Tránh đánh dấu message processed trước side effect
+### 13.3. Avoid marking messages processed before side effects
 
-Nếu ghi vào **processedMessages** trước khi domain update rồi transaction rollback, consumer có thể skip retry và mất hành động. Đặt marker, nghiệp vụ và outbox **trong cùng transaction** khi có thể. Với side effect ngoài DB, dùng saga/reconciliation và idempotency key riêng.
+If a marker enters **`processedMessages`** before the domain update and the transaction rolls back, consumers might skip retries and drop the action. Place markers, business writes, and outbox rows **in the same transaction** whenever possible. For side effects outside the DB, use sagas/reconciliation and separate idempotency keys.
 
-### 13.4. Result BLOCKED không phải ack tùy tiện
+### 13.4. Result BLOCKED is not an arbitrary ack
 
-Cách ack/NACK/retry/parking phụ thuộc broker. Khi bảo mật chặn message malformed hay cross-tenant, thường không nên thực thi, nhưng phải giữ evidence và tránh endless retries. Khi DB outage, nên retry có budget. Phân biệt response của handler với quyết định ack thực của consumer adapter.
+Ack/NACK/retry/parking behavior depends on the broker. When security blocks malformed or cross-tenant messages, do not execute them, preserve evidence, and avoid endless retries. On DB outages, retry within a budget. Separate the handler's return result from the consumer adapter's physical ack decision.
 
-## 14. PostgreSQL: tenant-scoped job và event outbox
+## 14. PostgreSQL: tenant-scoped jobs and event outbox
 
-Schema giả định dùng UUID thực; các ID T-ALPHA/I-101 trong bài là nhãn fixture dễ đọc, cần ánh xạ UUID trong triển khai.
+The schema assumes real UUIDs; readable labels like T-ALPHA/I-101 in the text map to UUIDs in implementation.
 
 ~~~sql
 CREATE TABLE invoices (
@@ -722,9 +722,9 @@ ON event_outbox (tenant_id, created_at)
 WHERE published_at IS NULL;
 ~~~
 
-**Giới hạn ví dụ:** Foreign key bảo vệ mối quan hệ tenant giữa invoice/job, nhưng **không kiểm tra user permission**. Bảng **processed_messages** có unique key theo tenant + messageId. Nếu operation có nhiều message IDs đại diện cùng một business request, cần thêm business idempotency key/operationId, có scope tenant và action phù hợp để chống side effect lặp.
+**Example limits:** Foreign keys guard tenant integrity between invoices and jobs, yet **do not check user permissions**. **`processed_messages`** has a unique key on tenant + messageId. If an operation can span multiple message IDs representing one business request, add a business idempotency key/operationId properly scoped by tenant and action to stop repeated side effects.
 
-### 14.1. Query dữ liệu trong tenant đã xác minh
+### 14.1. Querying data inside the verified tenant
 
 ~~~sql
 SELECT i.id, i.tenant_id, i.project_id,
@@ -734,9 +734,9 @@ WHERE i.tenant_id = :verified_tenant_id
   AND i.id = :invoice_id;
 ~~~
 
-Query trên chỉ tìm metadata phục vụ PDP; **không phải Permit invoice:approve**. Không trả owner/project/amount ra caller chưa có quyền xem, vì lookup nội bộ để authorization không đồng nghĩa disclosure.
+This query fetches metadata for the PDP; **it is not a Permit for `invoice:approve`**. Never return owner/project/amount to callers lacking read permissions, because internal authorization lookups do not authorize disclosure.
 
-### 14.2. Atomic update trạng thái invoice
+### 14.2. Atomic invoice status update
 
 ~~~sql
 UPDATE invoices
@@ -749,9 +749,9 @@ WHERE tenant_id = :verified_tenant_id
 RETURNING id, tenant_id, version;
 ~~~
 
-Nếu UPDATE 0 rows, rollback hoặc đánh dấu conflict chính xác, **không ghi InvoiceApproved(COMMITTED)**. Cần bảo đảm actor/role, project, amount, SoD, grant/job state/version đã được kiểm tra đủ mới; query không tự làm việc đó.
+If UPDATE affects 0 rows, roll back or record conflict accurately—**never emit `InvoiceApproved(COMMITTED)`**. Ensure actor/role, project, amount, SoD, and grant/job state/version are freshly verified; the query itself does not perform those checks.
 
-### 14.3. Job và transaction consistency
+### 14.3. Job and transaction consistency
 
 ~~~sql
 BEGIN;
@@ -763,20 +763,20 @@ WHERE j.tenant_id = :verified_tenant_id
   AND j.id = :job_id
 FOR UPDATE;
 
--- Controller kiểm: đúng một job, đúng message/actor/invoice,
--- state hợp lệ, version/expiry/scope và business PDP Permit.
--- Cập nhật invoices có điều kiện + processed_messages + event_outbox.
--- Nếu bất kỳ bước nào lỗi: ROLLBACK.
+-- Controller verifies: exact one job, matching message/actor/invoice,
+-- valid state, version/expiry/scope, and business PDP Permit.
+-- Conditional UPDATE invoices + processed_messages + event_outbox.
+-- If any step fails: ROLLBACK.
 COMMIT;
 ~~~
 
-**Chú ý:** Lock row job ở cùng DB giúp ngăn revoke/cancel job race nếu revoke cũng lock/update row đó. Nó không giải quyết role revoke ở một IAM store khác hoặc side effect từ hệ thống ngoài transaction.
+**Note:** Locking the job row in the same DB stops job revoke/cancel races if revocation also locks/updates that row. It does not solve role revocations in a separate IAM store or external side effects outside the transaction.
 
-## 15. PostgreSQL RLS và connection pool trong consumer multi-tenant
+## 15. PostgreSQL RLS and connection pools in multi-tenant consumers
 
-Một worker xử lý nhiều tenant trên cùng pool DB dễ bị **tenant bleed** khi session setting được giữ lại.
+A worker serving multiple tenants on one DB pool risks **tenant bleed** if session settings linger.
 
-### 15.1. Chính sách RLS minh họa
+### 15.1. Illustrative RLS policy
 
 ~~~sql
 ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
@@ -796,7 +796,7 @@ WITH CHECK (
 );
 ~~~
 
-Khi thực hiện một message trong transaction:
+When executing a message inside a transaction:
 
 ~~~sql
 BEGIN;
@@ -810,89 +810,89 @@ SELECT id FROM invoices WHERE id = :invoice_id;
 COMMIT;
 ~~~
 
-Tham số **true** là transaction-local; nếu query chạy ngoài transaction phù hợp hoặc dùng connection khác, context có thể không còn. Repository cần chạy **toàn bộ query liên quan trên đúng transaction connection**.
+The **`true`** argument makes the setting transaction-local; if queries run outside the right transaction or on another connection, the context disappears. Repositories must run **all related queries on that exact transaction connection**.
 
-### 15.2. RLS không tự biến tenant setting thành trusted
+### 15.2. RLS does not make tenant settings automatically trusted
 
-Một custom GUC như **app.verified_tenant_id** có thể bị code/SQL có quyền SET thay đổi. Nó không phải security boundary chống SQL injection tùy ý với cùng DB credential. PEP/business policy phải xác minh tenant trước khi đặt setting; DB role không dùng superuser/BYPASSRLS, và cần kiểm quyền owner, FORCE RLS, pool reuse, prepared queries, migration/service jobs.
+A custom GUC like **`app.verified_tenant_id`** can be altered by any code/SQL permitted to run `SET`. It is not a security boundary against arbitrary SQL injection under the same DB credential. PEP/business policies must verify the tenant before setting the GUC; DB roles must not have superuser/BYPASSRLS, and you must check table ownership, FORCE RLS, pool reuse, prepared queries, and migration/service jobs.
 
-### 15.3. Tenant context phải được reset sau lỗi
+### 15.3. Tenant context must reset after errors
 
-Một exception giữa job A và B không được giữ tenantId A cho job B. Transaction-local setting + rollback, không dùng biến global, kiểm tests concurrency và connection acquisition/release là quan trọng. Với ORM có request-scoped context, vẫn phải chứng minh context không bị trộn khi Promise.all và background tasks.
+An exception between job A and B must never leave tenantId A set for job B. Use transaction-local settings + rollback, avoid globals, and write concurrency and connection-pool tests. Even with ORMs providing request-scoped contexts, prove contexts do not mix under `Promise.all` and background tasks.
 
-### 15.4. RLS không thay object policy
+### 15.4. RLS does not replace object policies
 
-RLS lọc tenant vẫn cho user cùng tenant thấy invoice ngoài project nếu chỉ có policy tenant. RBAC/ABAC, owner/share, amount, SoD và field-level policy cần domain PEP/PDP hoặc RLS/DB policy bổ sung được thiết kế đúng. Với file/storage, RLS trên DB không bảo vệ signed URL hoặc bucket ACL.
+Tenant-filtering RLS still lets users in the same tenant see out-of-project invoices if only tenant policy exists. RBAC/ABAC, owner/share, amounts, SoD, and field-level policies require domain PEPs/PDPs or properly designed supplementary DB/RLS policies. For files/storage, DB RLS does not protect signed URLs or bucket ACLs.
 
-## 16. Topics, queues, partitions: shared hay per-tenant?
+## 16. Topics, queues, partitions: shared or per-tenant?
 
-Các kiến trúc routing có ưu/nhược điểm khác nhau:
+Routing architectures each have trade-offs:
 
-| Thiết kế | Lợi ích | Nguy cơ | Kiểm soát |
+| Design | Benefit | Risk | Control |
 |---|---|---|---|
-| **Shared topic** | Ít topic, dễ vận hành | Consumer thấy records nhiều tenant | PEP tenant per-message, output isolation |
-| **Per-tenant topic** | Hạn chế phạm vi subscribe theo ACL | Bùng số topic, provisioning drift | Verified tenant → topic mapping, ACL |
-| **Per-region topics** | Địa lý/latency | Cross-region/tenant replication | Region policy và tenant routing |
-| **Per-domain topics** | Domain ownership rõ | Fan-out nhiều consumers | Action/schema governance |
-| **Partition by tenant** | Ordering trong partition | Partition key giả, hot tenant | Không dùng partition key làm AuthZ |
-| **Per-tenant encryption key** | Giảm blast radius | Key lifecycle/rotation phức tạp | KMS IAM, crypto context đúng tenant |
+| **Shared topic** | Fewer topics, easier ops | Consumers see multi-tenant records | Per-message tenant PEP, output isolation |
+| **Per-tenant topic** | Limits subscribe scope via ACLs | Topic sprawl, provisioning drift | Verified tenant → topic mapping, ACLs |
+| **Per-region topics** | Locality/latency | Cross-region/tenant replication | Region policy and tenant routing |
+| **Per-domain topics** | Clear domain ownership | Multi-consumer fan-out | Action/schema governance |
+| **Partition by tenant** | Ordering within partition | Spoofed partition key, hot tenants | Never use partition key as AuthZ |
+| **Per-tenant encryption key** | Smaller blast radius | Key lifecycle/rotation complexity | KMS IAM, tenant-bound crypto context |
 
-**Per-tenant topic không thay quyền trên từng tài nguyên.** Một user cùng tenant chưa chắc được approve mọi hóa đơn; producer/consumer có thể bị cấu hình sai ACL hoặc dùng credential wildcard. Shared topic có thể an toàn khi broker IAM và application authorization được thiết kế đầy đủ.
+**Per-tenant topics do not replace per-resource permissions.** A user in the same tenant may still lack permission on every invoice; producers/consumers may also suffer ACL misconfigurations or wildcard credentials. Shared topics can be safe when broker IAM and application authorization are thorough.
 
-### 16.1. Consumer groups không phải tenant membership
+### 16.1. Consumer groups are not tenant memberships
 
-Một consumer group tên **tenant-alpha-workers** không chứng minh message thuộc tenant A hoặc workload chỉ có quyền A. Kiểm broker authentication/ACL và message binding; không suy quyền từ naming convention.
+A consumer group named **`tenant-alpha-workers`** does not prove messages belong to tenant A or that the workload only holds A's permissions. Verify broker authentication/ACLs and message bindings; never infer permissions from naming conventions.
 
-### 16.2. Topic wildcard cần review
+### 16.2. Topic wildcards require review
 
-Quyền **subscribe billing.*.events** có thể cho service đọc metadata của nhiều tenant/domain. Nếu consumer chỉ cần một số event types, áp least privilege và data minimization; quyền read stream là một dạng exposure dù consumer không sửa dữ liệu.
+Subscribing to **`billing.*.events`** can let a service read metadata across multiple tenants/domains. If a consumer needs only certain event types, apply least privilege and data minimization; reading a stream is exposure even if the consumer never mutates data.
 
-### 16.3. Partition key và ordering
+### 16.3. Partition keys and ordering
 
-Nếu cần ordered updates của invoice, partition theo **tenant + invoiceId** giúp các event cùng aggregate đi chung partition. Nhưng ordering chỉ có trong phạm vi được broker bảo đảm, không phải toàn bộ tenants. Validate aggregate version và không lấy event đến sau nhưng version cũ để ghi đè state mới.
+If ordered invoice updates are needed, partitioning by **`tenant + invoiceId`** keeps same-aggregate events on one partition. Ordering holds only within broker-guaranteed scopes, never across all tenants. Validate aggregate versions and never let a late-arriving older version overwrite newer state.
 
-### 16.4. Routing nhầm tenant là lỗi có thể có trong cả hai mô hình
+### 16.4. Misrouting tenants can happen in either model
 
-Dù topic của A, payload hoặc resource có thể thuộc B. Consumer phải đối chiếu **topic authorization**, **tenant từ authoritative job/event** và **tenant của resource**; mismatch → quarantine/blocked, không tự “sửa” bằng cách đổi tenant DB session theo body.
+Even on A's topic, a payload or resource might belong to B. Consumers must cross-check **topic authorization**, **tenant from authoritative job/event**, and **resource tenant**; on mismatch → quarantine/block rather than “fixing” it by switching the DB tenant session to match the body.
 
-## 17. DLQ, retry, replay và quyền thay đổi theo thời gian
+## 17. DLQs, retries, replays, and permissions changing over time
 
-**Dead-letter queue (DLQ)** thường chứa message thất bại, có thể kèm payload riêng tư và lỗi chi tiết. Người xem DLQ có thể tiếp cận dữ liệu của nhiều tenant, nên **DLQ không phải thư mục debug công khai**.
+**Dead-letter queues (DLQs)** store failed messages, often along with private payloads and detailed errors. Viewing DLQs can expose data across multiple tenants, so **DLQs are not public debug folders**.
 
-### 17.1. Phân loại lý do trước khi retry
+### 17.1. Classify failure causes before retrying
 
-| Lý do | Có retry tự động? | Cách xử lý |
+| Reason | Auto-retry? | Handling |
 |---|---|---|
-| Malformed schema | Thường không | Quarantine + alert, không side effect |
-| Producer hoặc job binding mismatch | Không tự retry vô hạn | Block, bảo toàn evidence |
-| Cross-tenant resource mismatch | Không | Block, security alert |
-| Actor/tenant không có permission | Không, trừ policy mới | Deny terminal và audit |
-| PIP/PDP unavailable | Có thể retry hạn mức | Không Permit khi lỗi |
-| Database connection timeout | Có thể retry | Idempotent, budget/jitter |
-| Resource version conflict | Theo business semantics | Không overwrite state mới |
-| External provider timeout | Reconcile trước retry | Dùng idempotency key riêng |
-| Message expired/revoked | Không | Block/expire job |
-| Duplicate delivery | Không tái thực thi | ALREADY_DONE theo operation |
+| Malformed schema | Usually no | Quarantine + alert, zero side effects |
+| Producer or job binding mismatch | Do not retry forever | Block, preserve evidence |
+| Cross-tenant resource mismatch | No | Block, security alert |
+| Actor/tenant lacks permission | No, unless new policy | Terminal Deny and audit |
+| PIP/PDP unavailable | Bounded retry | No Permit on failure |
+| Database connection timeout | Retryable | Idempotent, budget/jitter |
+| Resource version conflict | Per business semantics | Do not overwrite newer state |
+| External provider timeout | Reconcile before retry | Use dedicated idempotency key |
+| Message expired/revoked | No | Block/expire job |
+| Duplicate delivery | Do not re-execute | ALREADY_DONE per operation |
 
-### 17.2. Replay không phải hành động quản trị vô hại
+### 17.2. Replay is not a harmless admin action
 
-Nhấn nút **Replay all DLQ** có thể làm chạy lại hàng nghìn command sau khi users mất quyền hoặc tenant đã rời hệ thống. Replay tool cần AuthN, RBAC action **message:replay**, tenant/topic scope, approval khi rủi ro cao, rate limits, audit, preview và policy reauthorization tại consumer.
+Clicking **Replay all DLQ** can re-run thousands of commands after users lost permissions or tenants left the platform. Replay tools need AuthN, RBAC action **`message:replay`**, tenant/topic scopes, approval when high-risk, rate limits, auditing, previews, and consumer policy reauthorization.
 
-### 17.3. Không sửa tenantId để “chữa lỗi”
+### 17.3. Never edit tenantId to “fix errors”
 
-Một message tenant A nhưng resource thuộc B phải được điều tra nguồn mismatch; không cho operator đổi tenantId trong DLQ rồi retry để bypass PEP. Nếu business cần chuyển tenant, đó là workflow tenant migration có authorization, dữ liệu provenance và audit riêng.
+A tenant A message referencing a B resource requires investigating the mismatch origin; never let operators edit `tenantId` in a DLQ and retry to bypass the PEP. If the business needs tenant migration, use an authorized migration workflow with dedicated provenance and auditing.
 
-### 17.4. DLQ retention và PII
+### 17.4. DLQ retention and PII
 
-Payload chứa invoice/customer data, email/phone hoặc reference có thể nhạy cảm. Hạn chế log full payload, mã hóa at rest/in transit, áp retention/legal hold và quyền đọc theo tenant/domain. Redrive phải bảo vệ message integrity, không cho DLQ trở thành điểm publish arbitrary commands.
+Payloads contain invoice/customer data, emails/phones, or sensitive references. Limit logging full payloads, encrypt at rest/in transit, enforce retention/legal holds, and scope read access by tenant/domain. Redrives must protect message integrity rather than letting DLQs become arbitrary command publishers.
 
-### 17.5. Không coi replay là exactly-once
+### 17.5. Do not treat replay as exactly-once
 
-Một message có thể được xử lý thành công nhưng acknowledgement fail, rồi vào retry/DLQ. Hãy kiểm **domain state + idempotency marker** trước khi re-execute. Không dựa chỉ vào số deliveryAttempt.
+A message may have succeeded before its acknowledgment failed and landed in retry/DLQ. Check **domain state + idempotency markers** before re-executing. Never rely solely on `deliveryAttempt` counts.
 
-## 18. Idempotency theo tenant và action
+## 18. Tenant- and action-scoped idempotency
 
-Một design key nên phân biệt **tenant + operationId + action/resource** phù hợp, tránh hai tenant vô tình dùng cùng requestId.
+A key design should distinguish **`tenant + operationId + action/resource`** appropriately so two tenants never collide on the same requestId.
 
 ~~~sql
 CREATE TABLE command_idempotency (
@@ -907,61 +907,61 @@ CREATE TABLE command_idempotency (
 );
 ~~~
 
-### 18.1. Không dùng idempotency marker như Permit
+### 18.1. Do not use idempotency markers as Permits
 
-Một marker **COMPLETED** nói operation trước đã commit; nó không cho permission mới cho caller khác hoặc action mới. Với query result, phải kiểm access tới kết quả nếu trả về caller. Idempotency có thể bảo vệ double charge, nhưng không ngăn cross-tenant update nếu domain scope sai.
+A **`COMPLETED`** marker states the prior operation committed; it grants no new permissions to another caller or new action. When returning stored query results, verify access to the result before returning it to callers. Idempotency prevents double charges, not cross-tenant updates when domain scoping is broken.
 
 ### 18.2. Same key, different payload
 
-Nếu client/producer tái dùng cùng operationId nhưng thay invoiceId hoặc amount, phải so **canonical request digest/binding** và reject conflict. Nếu bỏ qua, một operationId có thể bị dùng để che thay đổi trái scope.
+If a client/producer reuses an `operationId` while changing `invoiceId` or `amount`, compare the **canonical request digest/binding** and reject conflicts. Otherwise an `operationId` can mask out-of-scope parameter swaps.
 
-### 18.3. Ngoài DB transaction
+### 18.3. Outside DB transactions
 
-Gửi email, gọi payment provider hoặc lưu file ở object storage không thể luôn rollback cùng SQL. Dùng **outbox/saga**, idempotent provider key, trạng thái pending/confirmed/failed, reconciliation và audit correlation. Không ghi COMMITTED cho side effect ngoài khi mới enqueue.
+Sending emails, calling payment providers, or writing to object storage cannot always roll back alongside SQL. Use **outboxes/sagas**, idempotent provider keys, pending/confirmed/failed states, reconciliation, and audit correlations. Never record `COMMITTED` for external side effects when only enqueued.
 
 ### 18.4. Message ID vs business operation ID
 
-MessageId định danh delivery record; một business operation có thể tạo nhiều messages (retries, workflow steps). Chọn dedup theo tầng: **messageId** cho duplicate delivery, **operationId** cho không thực thi nghiệp vụ hai lần. Cả hai cần tenant scope và integrity.
+`MessageId` identifies a delivery record; one business operation can span multiple messages (retries, workflow steps). Deduplicate by layer: **`messageId`** for duplicate deliveries, **`operationId`** to prevent repeating business execution. Both require tenant scoping and integrity.
 
-## 19. Fan-out, subscriptions và thông báo liên tenant
+## 19. Fan-out, subscriptions, and cross-tenant notifications
 
-Một event **InvoiceApproved** có thể được subscribe bởi accounting, notification, analytics, export và webhook gateway. Các consumer có quyền đọc broker record chưa chắc được quyền xem **toàn bộ payload** hoặc gửi data tới mọi recipient.
+An **`InvoiceApproved`** event may be subscribed to by accounting, notifications, analytics, exports, and webhook gateways. Consumers allowed to read broker records are not automatically allowed to view **all payload fields** or send data to any recipient.
 
-### 19.1. Publish tối thiểu hóa dữ liệu
+### 19.1. Publish minimized data
 
-Event nên chứa những fields thiết yếu như tenantId, invoiceId, status, version, auditRef; tránh nhét toàn bộ PDF, số tài khoản hoặc PII nếu subscriber không cần. Service cần thêm dữ liệu nên resolve qua API có PEP/object/tenant policy, không được dùng quyền rộng chỉ vì event trigger hợp lệ.
+Events should carry essential fields such as tenantId, invoiceId, status, version, auditRef; avoid stuffing full PDFs, bank accounts, or PII if subscribers do not need them. Services needing more details should resolve via APIs enforcing PEP/object/tenant policies rather than receiving broad access simply because an event fired.
 
-### 19.2. Notification recipient cần verified tenant
+### 19.2. Notification recipients require verified tenants
 
-Notification worker không gửi hóa đơn T-ALPHA cho email được lấy từ một event T-BETA hoặc user có membership đã revoked. Resolve recipient theo tenant và preference/policy từ nguồn tin cậy; không tin **recipientEmail** trong payload không có approval.
+Notification workers must not send a T-ALPHA invoice to an email taken from a T-BETA event or to a user with revoked membership. Resolve recipients within the tenant and check preferences/policies from authoritative sources; never trust unapproved **`recipientEmail`** fields in payloads.
 
-### 19.3. Webhook outbound và destination
+### 19.3. Outbound webhooks and destinations
 
-Một tenant có thể đăng ký webhook URL. Khi dispatch event, cần xác minh subscription tenant, event type, scope và tránh gửi event của tenant khác. Destination URL do tenant cấu hình cần SSRF safeguards, secret handling và outbound rate limits; chữ ký gửi webhook không làm sai recipient trở nên an toàn.
+A tenant may register webhook URLs. When dispatching events, verify subscription tenant, event type, and scope, avoiding sending another tenant's events. Tenant-configured destination URLs need SSRF safeguards, secret handling, and outbound rate limits; signing outbound webhooks does not make sending to the wrong recipient safe.
 
-### 19.4. Analytics và CDC
+### 19.4. Analytics and CDC
 
-Một stream processor tổng hợp data nhiều tenant phải bảo vệ query/result theo tenant, kể cả count, facet, aggregate và export. Change Data Capture (CDC) có thể lấy raw database rows mà không đi qua HTTP PEP; CDC sink/topic, credentials, schema và downstream readers cần privilege/data minimization riêng. Một CDC event không cấp quyền đọc toàn bộ row cho mọi consumer.
+A stream processor aggregating multi-tenant data must isolate queries/results by tenant, including counts, facets, aggregates, and exports. Change Data Capture (CDC) can capture raw DB rows bypassing HTTP PEPs; CDC sinks/topics, credentials, schemas, and downstream readers require dedicated privilege/data minimization. A CDC event does not authorize every consumer to read entire rows.
 
-### 19.5. Output là tài nguyên mới
+### 19.5. Outputs are new resources
 
-Generated report, email attachment, PDF export hay search index entry có tenant/owner/classification/expiry riêng. Người được quyền enqueue job không nhất thiết được tải mọi output sau này; kiểm **result:read/download** ở output path, cũng như signed URL và storage key.
+Generated reports, email attachments, PDF exports, and search index entries have their own tenant, owner, classification, and expiry. Anyone permitted to enqueue a job is not necessarily permitted to download every later output; check **`result:read/download`** on output paths, signed URLs, and storage keys.
 
-## 20. Audit message tenant context: provenance, decision và side effect
+## 20. Auditing message tenant context: provenance, decision, and side effect
 
-Trong xử lý bất đồng bộ, audit không được chỉ ghi **processed=true**. Cần phân biệt:
+In asynchronous processing, audits must never log just **`processed=true`**. Distinguish:
 
-1. **MessageAccepted/JobSubmitted:** Yêu cầu được ghi vào hệ thống.
-2. **MessagePublished:** Outbox được publish lên broker (có thể retry).
-3. **MessageDelivered:** Broker chuyển tới consumer (không chứng minh được xử lý).
-4. **MessageValidationFailed:** Envelope/job/producer/tenant binding không hợp lệ.
-5. **AuthorizationEvaluated:** PDP đánh giá Permit/Deny/Indeterminate/NotApplicable.
-6. **MessageExecutionBlocked:** PEP chặn, không có side effect.
-7. **DomainOperationCommitted:** Update nghiệp vụ đã commit.
-8. **ExternalEffectConfirmed:** Side effect ngoài DB đã được xác nhận.
-9. **MessageAcked/Retried/DeadLettered:** Vận chuyển và vận hành, khác domain result.
+1. **MessageAccepted/JobSubmitted:** Request recorded in the system.
+2. **MessagePublished:** Outbox published to broker (may retry).
+3. **MessageDelivered:** Broker handed to consumer (does not prove processing).
+4. **MessageValidationFailed:** Envelope/job/producer/tenant binding invalid.
+5. **AuthorizationEvaluated:** PDP returned Permit/Deny/Indeterminate/NotApplicable.
+6. **MessageExecutionBlocked:** PEP blocked, zero side effects.
+7. **DomainOperationCommitted:** Business update committed.
+8. **ExternalEffectConfirmed:** External side effect confirmed.
+9. **MessageAcked/Retried/DeadLettered:** Transport and ops state, distinct from domain outcome.
 
-Một event audit ví dụ:
+An example audit event:
 
 ~~~json
 {
@@ -993,75 +993,75 @@ Một event audit ví dụ:
 }
 ~~~
 
-### 20.1. Audit không cấp quyền
+### 20.1. Audits do not grant permissions
 
-**InvoiceApprovalCommitted** chỉ là bằng chứng domain commit được hệ thống ghi; consumer khác không tự có quyền mutate mọi resource vì thấy event. Mỗi downstream side effect cần policy/recipient/tenant scope riêng. Một event cũ không phải proof grant active hiện tại.
+**InvoiceApprovalCommitted** is merely system-recorded evidence of a domain commit; other consumers do not gain permission to mutate any resource upon seeing the event. Each downstream side effect needs its own policy, recipient, and tenant scope. An old event is not proof of an active grant today.
 
-### 20.2. Không log mọi payload để điều tra
+### 20.2. Do not log full payloads for investigation
 
-Message có thể chứa dữ liệu cá nhân, thông tin tài chính, signed links và secrets. Chỉ log tenant ID, message/job ID, action/resource, decision/versions, reason/outcome; lưu payload gốc nếu thật sự cần qua encrypted evidence store có retention và quyền truy cập cụ thể. Không ghi raw JWT, refresh token, API key, session cookie hoặc client-provided secrets.
+Messages may contain personal data, financial details, signed links, and secrets. Log only tenant ID, message/job ID, action/resource, decision/versions, and reason/outcome; if raw payloads are strictly needed, store them in an encrypted evidence store with retention and strict access controls. Never log raw JWTs, refresh tokens, API keys, session cookies, or client-supplied secrets.
 
-### 20.3. Event delivery có thể đến trễ hoặc sai thứ tự
+### 20.3. Event deliveries can arrive late or out of order
 
-**occurredAt**, **recordedAt**, **publishedAt**, **consumedAt** khác nhau do queue/network. Để tái dựng order của cùng aggregate, dùng **aggregateVersion/sequence** nếu source bảo đảm, không chỉ sort timestamp giữa các regions. Audit cần biết snapshot policy và attribute versions khi quyết định.
+**occurredAt**, **recordedAt**, **publishedAt**, and **consumedAt** differ due to queues/networks. To reconstruct order for an aggregate, use **`aggregateVersion`/sequence** if guaranteed by the source rather than sorting cross-region timestamps alone. Audits should capture the policy snapshot and attribute versions used at decision time.
 
-### 20.4. Audit Deny cũng phải tôn trọng tenant privacy
+### 20.4. Deny audits must also respect tenant privacy
 
-Một message sai tenant chứa resource ID của B không có nghĩa security dashboard của A được biết owner/amount của B. Sự kiện nội bộ có thể lưu claimed tenant và mismatch reason với field masking phù hợp; response/quarantine viewer phải có **audit:read** và tenant/domain scope, tránh rò metadata qua alert.
+A cross-tenant message carrying a resource ID from B does not mean A's security dashboard should learn B's owner or amount. Internal events can record claimed tenant and mismatch reason with proper field masking; response/quarantine viewers need **`audit:read`** scoped by tenant/domain to prevent leaking metadata via alerts.
 
-### 20.5. Outbox không chứng minh downstream đã xong
+### 20.5. Outbox does not prove downstream completion
 
-Outbox row commit có nghĩa một event sẵn sàng publish; không đồng nghĩa broker nhận, email gửi hoặc payment provider đã xử lý. Consumer cần ghi event riêng hoặc outcome state trong job store. Nếu audit delivery lỗi, giám sát backlog, retry, idempotency và gap detection.
+A committed outbox row means an event is ready to publish; it does not mean the broker received it, the email was sent, or the payment provider processed it. Consumers must record their own events or outcome states in the job store. When audit delivery fails, monitor backlogs, retries, idempotency, and gap detection.
 
-## 21. Bảo mật payload và dữ liệu tenant trong broker
+## 21. Securing payloads and tenant data in the broker
 
-Message bus có thể trở thành **kho dữ liệu nhạy cảm** do retention, replay và quyền subscribe. Hãy áp least privilege tương tự database.
+A message bus can become a **sensitive data store** due to retention, replays, and subscribe access. Apply least privilege just like a database.
 
 ### 21.1. Data minimization
 
-Thay vì gửi toàn bộ Invoice JSON (owner name, ngân hàng, địa chỉ), gửi **tenantId + invoiceId + aggregateVersion + event type** với nguồn đáng tin. Consumer thật sự cần PII thì gọi resource API có field/tenant policy. Không đưa secret vào broker chỉ vì “internal”.
+Instead of sending the entire Invoice JSON (owner name, bank details, address), send **`tenantId + invoiceId + aggregateVersion + event type`** from a trusted source. Consumers genuinely needing PII call a resource API enforcing field/tenant policies. Never place secrets onto brokers merely because they are “internal.”
 
-### 21.2. Mã hóa và khóa
+### 21.2. Encryption and keys
 
-TLS/mTLS bảo vệ truyền tải, broker encryption-at-rest và KMS bảo vệ lưu trữ theo threat model. Per-tenant keys có thể giảm blast radius, nhưng tăng vận hành, rotate/revoke và cross-tenant analytics phức tạp. **Encryption không thay authorization**: consumer có quyền decrypt rộng vẫn có thể lộ data nếu PEP sai.
+TLS/mTLS protects transit, while broker encryption-at-rest and KMS protect storage per threat model. Per-tenant keys reduce blast radius at the cost of operational, rotation/revocation, and cross-tenant analytics complexity. **Encryption does not replace authorization**: a consumer with broad decrypt permissions can still leak data if its PEP fails.
 
-### 21.3. Schema registry và allowlist
+### 21.3. Schema registries and allowlists
 
-Consumer reject unknown messageType/schemaVersion hoặc parse sai theo contract; không deserialize arbitrary class/object. Schema nên định nghĩa **tenantId bắt buộc**, loại action/resource, size limits, allowed fields, correlation ID format, expiry và version. Schema validation **không xác minh nguồn tenant**, nhưng giảm đường input bị lợi dụng.
+Consumers reject unknown `messageType`/`schemaVersion` or malformed parses per contract; never deserialize arbitrary classes/objects. Schemas should define **mandatory `tenantId`**, action/resource types, size limits, allowed fields, correlation ID formats, expiry, and version. Schema validation **does not verify tenant origin**, yet reduces input-abuse surfaces.
 
-### 21.4. Tracing, metrics và logs
+### 21.4. Tracing, metrics, and logs
 
-Trace baggage/header có thể bị sao chép qua nhiều services. Tránh đưa PII/token/full payload vào span attributes. Dùng hashed/opaque references có kiểm soát nếu cần; không đặt raw tenant-specific secrets trong metric labels. Monitor cardinality, sampling và retention cho các trường tenant.
+Trace baggage/headers propagate across many services. Avoid placing PII/tokens/full payloads in span attributes. Use controlled hashed/opaque references when needed; never put raw tenant-specific secrets in metric labels. Monitor cardinality, sampling, and retention on tenant fields.
 
-### 21.5. Quyền đọc DLQ và replay
+### 21.5. Permissions to read DLQs and replay
 
-Broker admin hoặc support operator có thể xem message across tenants. Thiết kế **message:inspect**, **message:replay**, **message:purge** theo tenant/topic/domain scope và approvals nếu nhạy cảm. Một người có quyền debug queue không mặc nhiên có quyền đọc mọi invoice hoặc sửa message của tenant khác.
+Broker admins or support operators can observe messages across tenants. Scope **`message:inspect`**, **`message:replay`**, and **`message:purge`** by tenant/topic/domain plus approvals for sensitive flows. Being allowed to debug queues does not automatically grant permission to read all invoices or edit another tenant's messages.
 
-### 21.6. Retention và data deletion
+### 21.6. Retention and data deletion
 
-Message retention, DLQ TTL, backups, compacted topics, analytics sinks và audit log phải phù hợp data classification, legal hold và nghĩa vụ áp dụng. Xóa DB row không tự xóa bytes trong retained event stream. Thiết kế event minimization và lifecycle để giảm dữ liệu tồn dư.
+Message retention, DLQ TTLs, backups, compacted topics, analytics sinks, and audit logs must align with data classifications, legal holds, and applicable obligations. Deleting a DB row does not automatically purge bytes in retained event streams. Design event minimization and lifecycles to shrink residual data.
 
-## 22. Cache, policy drift, membership change và tenant lifecycle
+## 22. Caching, policy drift, membership changes, and tenant lifecycle
 
-Một message có thể tồn tại lâu hơn quyền mà nó từng mang, thậm chí lâu hơn lifecycle của tenant.
+A message can outlive the permissions it carried—or even the tenant's lifecycle.
 
-### 22.1. Revocation và freshness
+### 22.1. Revocation and freshness
 
-Những thay đổi cần tính đến:
+Changes to account for:
 
-- User bị khóa hoặc mất project role.
-- Delegation/impersonation session hết hạn/revoked.
-- Invoice được chuyển owner/project/tenant hoặc đổi amount/status.
-- Policy mới thêm Deny hoặc thay approval threshold.
-- Tenant suspended, offboarded hoặc chuyển region.
-- Consumer workload mất quyền subscribe/execute.
-- Share grant hoặc recipient subscription bị thu hồi.
+- User locked out or removed from project roles.
+- Delegation/impersonation sessions expired or revoked.
+- Invoice moved across owners/projects/tenants or changed amount/status.
+- New policy added explicit Deny or lowered approval thresholds.
+- Tenant suspended, offboarded, or relocated across regions.
+- Consumer workload lost subscribe/execute permissions.
+- Share grants or recipient subscriptions revoked.
 
-Consumer không được dựa trên cached Permit cũ nếu vượt **freshness/revocation latency contract**. Với action nhạy cảm, có thể cần read current grant/version hoặc time-bound authorization lease.
+Consumers must not rely on stale cached Permits beyond the **freshness/revocation latency contract**. For sensitive actions, read current grants/versions or use time-bound authorization leases.
 
-### 22.2. Cache key dùng tenant và action
+### 22.2. Cache keys must include tenant and action
 
-Một policy cache key minh họa:
+An illustrative policy cache key:
 
 ~~~text
 originActorId + executorWorkloadId + verifiedTenantId
@@ -1069,298 +1069,298 @@ originActorId + executorWorkloadId + verifiedTenantId
 + membershipVersion + delegationVersion + policyVersion
 ~~~
 
-Đây là mẫu ý tưởng; policy có thể phụ thuộc device, time, amount, risk hay case, nên key/invalidation phải đầy đủ. **Không cache theo invoiceId đơn lẻ** nếu object IDs có thể trùng giữa tenant hoặc decision phụ thuộc subject.
+This is conceptual; policies may also depend on device, time, amount, risk, or case, so keys/invalidation must be complete. **Never cache by `invoiceId` alone** when object IDs can collide across tenants or decisions depend on the subject.
 
-### 22.3. Tenant offboarding và pending jobs
+### 22.3. Tenant offboarding and pending jobs
 
-Khi T-ALPHA bị offboard/suspended, queue có thể còn jobs chưa chạy. Worker phải chặn hoặc xử lý qua workflow retention/export được phép, không tiếp tục mutate tenant chỉ vì job chưa bị dọn. Purge jobs phải được audit và tránh xóa evidence cần giữ.
+When T-ALPHA is offboarded/suspended, queues may still contain unexecuted jobs. Workers must block them or route them through permitted retention/export workflows—never continuing to mutate tenant state just because jobs remained in the queue. Job purges must be audited and preserve required legal evidence.
 
 ### 22.4. Tenant migration/region relocation
 
-Chuyển tenant từ DB/region A sang B yêu cầu **mapping/version** có thẩm quyền cho messages đang chờ, outbox, retry, storage, search index và data residency. Không tự thay tenantId trong message để “sửa route”; nếu cần migration, dùng workflow được approve, replay với integrity và policy tenant mới.
+Moving a tenant from DB/region A to B requires authoritative **mappings/versions** for in-flight messages, outboxes, retries, storage, search indexes, and data residency. Never edit `tenantId` in messages manually to “fix routing”; use approved migration workflows replaying with integrity and the new tenant's policies.
 
 ### 22.5. Version ordering
 
-Nếu consumer nhận **InvoiceUpdated v9** rồi sau đó **v8**, không được áp v8 để rollback status. Dùng expected aggregateVersion, monotonic sequence, idempotent projection hoặc reconciliation. Nhưng **version ordering không thay tenant authorization**, cả hai phải được kiểm.
+If a consumer receives **`InvoiceUpdated v9`** followed by **`v8`**, never apply v8 to roll back state. Use expected `aggregateVersion`, monotonic sequences, idempotent projections, or reconciliation. However, **version ordering does not replace tenant authorization**; both must be verified.
 
-## 23. Những lỗi phổ biến về Message tenant context
+## 23. Common mistakes with Message tenant context
 
-### Lỗi 1: Tin tenantId trong JSON là verified
+### Mistake 1: Treating `tenantId` in JSON as verified
 
-Consumer dùng **message.tenantId** để đặt DB session mà không kiểm nguồn/job/resource. **Sửa:** Resolve tenant từ trusted job/producer association, đối chiếu resource tenant và policy.
+Consumer uses **`message.tenantId`** to configure the DB session without checking source/job/resource. **Fix:** Resolve tenant from trusted job/producer association, cross-checking resource tenant and policy.
 
-### Lỗi 2: Tin partition key hoặc topic name là permission
+### Mistake 2: Treating partition key or topic name as permission
 
-Message được route **tenant-alpha** nhưng invoice thuộc B. **Sửa:** Check tenant binding; topic ACL chỉ là bảo vệ broker.
+Message routed to **`tenant-alpha`** yet the invoice belongs to B. **Fix:** Verify tenant binding; topic ACLs protect the broker only.
 
-### Lỗi 3: Workload credential được xem như quyền của user
+### Mistake 3: Treating workload credentials as user permissions
 
-Billing-worker dùng service-admin quyền rộng thay U-17, bypass ProjectApprover/SoD. **Sửa:** Kiểm workload execute permission **và** business actor/grant.
+Billing-worker uses broad service-admin privileges on behalf of U-17, bypassing ProjectApprover/SoD. **Fix:** Check both workload execute permissions **and** business actor/grants.
 
-### Lỗi 4: Consumer mặc định userId từ body
+### Mistake 4: Consumer trusting `userId` from message body
 
-Message originActorId=GlobalAdmin được tin dù do client nhập. **Sửa:** Trusted submission context hoặc signed/immutable job provenance.
+`originActorId=GlobalAdmin` in the message is trusted even when client-supplied. **Fix:** Trusted submission context or signed/immutable job provenance.
 
-### Lỗi 5: Chỉ authorize lúc enqueue
+### Mistake 5: Authorizing only at enqueue
 
-Job chạy sau role revoke vẫn commit. **Sửa:** Reauthorize tại execute hoặc snapshot/lease có scope/revoke hợp lệ.
+Jobs still commit after role revocation. **Fix:** Reauthorize at execution or use properly scoped/revocable snapshots/leases.
 
-### Lỗi 6: Chỉ authorize consumer nhưng không enqueue
+### Mistake 6: Authorizing only at consumer, not enqueue
 
-User thiếu permission có thể spam jobs/DLQ và lộ metadata. **Sửa:** Submit-time function/object gate, quota, validation và audit.
+Under-privileged users spam jobs/DLQs and probe metadata. **Fix:** Submit-time function/object gates, quotas, validation, and audits.
 
-### Lỗi 7: Check một item cho cả batch
+### Mistake 7: Checking one item for an entire batch
 
-Worker approve 100 invoices dựa vào Permit I-101. **Sửa:** Kiểm từng item hoặc visibility/authorization plan được chứng minh đúng.
+Worker approves 100 invoices based on a Permit for I-101. **Fix:** Verify every item or use provably valid visibility/authorization plans.
 
-### Lỗi 8: Reused DB connection còn tenant context cũ
+### Mistake 8: Reused DB connection retains old tenant context
 
-Worker xử lý T-BETA dùng RLS setting T-ALPHA từ job trước. **Sửa:** Transaction-local context và pool/concurrency tests.
+Worker processing T-BETA uses T-ALPHA's RLS setting from the prior job. **Fix:** Transaction-local context and pool/concurrency tests.
 
-### Lỗi 9: Cache Permit theo resourceId đơn lẻ
+### Mistake 9: Caching Permit by `resourceId` alone
 
-Invoice IDs trùng hoặc actor khác dùng lại cached Permit. **Sửa:** Bind tenant, actor, action, versions và context.
+Colliding invoice IDs or different actors reuse cached Permits. **Fix:** Bind tenant, actor, action, versions, and context.
 
-### Lỗi 10: Message bị đổi resourceId nhưng giữ jobId
+### Mistake 10: Swapping `resourceId` while keeping `jobId`
 
-Consumer lấy resourceId từ payload, không so job record. **Sửa:** Integrity/job binding và typed schema.
+Consumer reads `resourceId` from payload without matching against the job record. **Fix:** Integrity/job bindings and typed schemas.
 
-### Lỗi 11: DLQ replay bỏ guard
+### Mistake 11: DLQ replay skipping guards
 
-Operator replay trực tiếp vào handler bypass PEP. **Sửa:** Reuse cùng consumer validation/AuthZ path và quyền replay riêng.
+Operators replay directly into handlers bypassing the PEP. **Fix:** Reuse the exact consumer validation/AuthZ path with dedicated replay permissions.
 
-### Lỗi 12: Gộp tất cả error thành retryable
+### Mistake 12: Treating every error as retryable
 
-Cross-tenant Deny retry mãi, spam queue, làm gián đoạn tenant khác. **Sửa:** Classify terminal Deny vs retryable outages.
+Cross-tenant Denies retry endlessly, flooding queues and disrupting other tenants. **Fix:** Classify terminal Denies vs retryable outages.
 
-### Lỗi 13: Ghi processed trước transaction commit
+### Mistake 13: Recording processed before transaction commit
 
-Message bị ack/skip dù domain write rollback. **Sửa:** Processed marker, write, outbox cùng transaction khi có thể.
+Message gets acked/skipped even though the domain write rolled back. **Fix:** Put processed markers, writes, and outbox in the same transaction when possible.
 
-### Lỗi 14: Coi broker exactly-once là exactly-once business
+### Mistake 14: Treating broker exactly-once as business exactly-once
 
-Payment provider nhận yêu cầu hai lần khi network timeout. **Sửa:** Business idempotency và reconciliation.
+Payment provider receives duplicate calls on network timeouts. **Fix:** Business idempotency and reconciliation.
 
-### Lỗi 15: Event chỉ chứa tenant nhưng không actor provenance
+### Mistake 15: Events carry tenant but lack actor provenance
 
-Audit không thể biết ai khởi phát job. **Sửa:** Real actor/workload, delegation/impersonation context và correlation IDs.
+Audit cannot tell who initiated the job. **Fix:** Record real actor/workload, delegation/impersonation context, and correlation IDs.
 
-### Lỗi 16: Gửi raw access token trong payload
+### Mistake 16: Sending raw access tokens in payloads
 
-Token sống trong retention/DLQ/log và có thể bị replay. **Sửa:** Reference, short-lived scoped delegation/token exchange khi thực sự cần.
+Tokens persist in retention/DLQs/logs and risk replay. **Fix:** References, short-lived scoped delegation/token exchange when truly needed.
 
-### Lỗi 17: Fan-out toàn bộ PII cho mọi subscribers
+### Mistake 17: Fanning out all PII to every subscriber
 
-Notification, analytics, debug consumer đều có dữ liệu ngân hàng. **Sửa:** Minimize event schema, split secure domain topics, field-level data access.
+Notifications, analytics, and debug consumers all receive banking details. **Fix:** Minimize event schemas, split secure domain topics, enforce field-level data access.
 
-### Lỗi 18: Notification dùng email từ event sai tenant
+### Mistake 18: Notification uses email from wrong-tenant event
 
-Invoice T-ALPHA gửi tới recipient B. **Sửa:** Resolve recipient trong verified tenant, kiểm subscription/access.
+T-ALPHA invoice emailed to recipient B. **Fix:** Resolve recipients inside the verified tenant, checking subscriptions/access.
 
-### Lỗi 19: CDC được coi không cần security vì đọc DB nội bộ
+### Mistake 19: Assuming CDC needs no security because it reads internal DBs
 
-Raw row đưa lên shared topic, subscriber thấy cross-tenant data. **Sửa:** Least-privilege CDC credentials, stream ACL, projections và downstream PEP.
+Raw rows hit shared topics and subscribers read cross-tenant data. **Fix:** Least-privilege CDC credentials, stream ACLs, projections, and downstream PEPs.
 
-### Lỗi 20: Event old version overwrite projection mới
+### Mistake 20: Old-version events overwrite newer projections
 
-Out-of-order event làm resource từ approved quay về pending. **Sửa:** AggregateVersion/sequence fences và reconciliation.
+Out-of-order events revert an approved resource back to pending. **Fix:** `AggregateVersion`/sequence fences and reconciliation.
 
-### Lỗi 21: Message producer có ACL wildcard
+### Mistake 21: Producers hold wildcard ACLs
 
-Bất kỳ internal service nào cũng publish ApproveInvoice vào domain queue. **Sửa:** Least-privilege producer roles, topic ACL và trusted job source.
+Any internal service can publish `ApproveInvoice` to domain queues. **Fix:** Least-privilege producer roles, topic ACLs, and trusted job sources.
 
-### Lỗi 22: Quản trị viên sửa tenantId khi redrive
+### Mistake 22: Admins editing `tenantId` during redrive
 
-DLQ data đổi bằng tay thành tenant khác rồi được consumer thực thi. **Sửa:** Reject tamper, không mở đường replay bypass; migration workflow riêng.
+DLQ data manually rewritten to another tenant and executed by consumers. **Fix:** Reject tampering, never open replay bypasses; use separate migration workflows.
 
-### Lỗi 23: Tenant offboarded nhưng queue vẫn chạy
+### Mistake 23: Tenant offboarded while queues keep running
 
-Workers tiếp tục export hoặc mutate data đã suspended. **Sửa:** Tenant lifecycle gate tại execution.
+Workers keep exporting or mutating suspended data. **Fix:** Enforce tenant lifecycle gates at execution.
 
-### Lỗi 24: Audit ghi JobSubmitted là Committed
+### Mistake 24: Auditing `JobSubmitted` as `Committed`
 
-HTTP 202 được xem như hóa đơn đã approved. **Sửa:** Phân biệt submitted/published/authorized/committed/confirmed.
+HTTP 202 treated as invoice approved. **Fix:** Separate submitted/published/authorized/committed/confirmed.
 
-### Lỗi 25: Event replay bị đếm hai lần trong audit
+### Mistake 25: Event replays double-counted in analytics/audits
 
-Outbox publisher retry nhưng analytics đếm hai event business. **Sửa:** Stable eventId, consumer dedup và correlation với domain transaction.
+Outbox publisher retries yet analytics counts two business events. **Fix:** Stable eventId, consumer dedup, and correlation to domain transactions.
 
-### Lỗi 26: Log chứa full payload và secret
+### Mistake 26: Logs expose full payloads and secrets
 
-DLQ dashboard hiển thị JWT, banking data, signed URLs. **Sửa:** Redaction, retention và audit-read authorization.
+DLQ dashboards display JWTs, banking data, and signed URLs. **Fix:** Redaction, retention, and `audit-read` authorization.
 
-### Lỗi 27: Signed event = Permit
+### Mistake 27: Signed event = Permit
 
-Một producer được quyền ký có thể ký mọi action. **Sửa:** Business policy trước ký và consumer enforcement.
+A producer with signing keys can sign any action. **Fix:** Business policies before signing and consumer enforcement.
 
-### Lỗi 28: Routing dựa vào tên tenant thay vì identity ổn định
+### Mistake 28: Routing on mutable tenant names instead of stable identities
 
-Tenant rename hoặc migration làm message vào nhầm queue. **Sửa:** Stable canonical tenant ID, mapping/version authority và validation.
+Tenant renames or migrations route messages to the wrong queues. **Fix:** Stable canonical tenant IDs, versioned mapping authorities, and validation.
 
-## 24. Checklist rà soát đường message trước khi kiểm thử
+## 24. Pre-testing review checklist for message paths
 
-Hãy kiểm bốn lớp độc lập:
+Inspect four independent layers:
 
-1. **Ingress/provenance:** User/workload AuthN, quyền publish, envelope integrity, schema, topic/source.
+1. **Ingress/provenance:** User/workload AuthN, publish permissions, envelope integrity, schema, topic/source.
 2. **Domain authorization:** Verified tenant, actor/delegate, action, resource metadata, owner/project, SoD, policy/attribute freshness.
-3. **Execution/storage:** Tenant-scoped DB, RLS/transaction, conditional version update, idempotency, output tenant access.
-4. **Observability/governance:** Audit decision/outcome, DLQ/replay ACL, log privacy, monitoring version drift, retention.
+3. **Execution/storage:** Tenant-scoped DB, RLS/transactions, conditional version updates, idempotency, output tenant access.
+4. **Observability/governance:** Decision/outcome audits, DLQ/replay ACLs, log privacy, version-drift monitoring, retention.
 
-Một pipeline có thể PASS lớp 1 mà FAIL lớp 2 hoặc 3. **Biết message đến từ broker được xác thực không có nghĩa actor được cấp quyền approve invoice.**
+A pipeline can PASS layer 1 while FAILING layer 2 or 3. **Knowing a message came from an authenticated broker does not mean the actor is permitted to approve an invoice.**
 
-### 24.1. Contract kỹ thuật để review
+### 24.1. Technical contract for review
 
-| Bất biến | Kiểm chứng tại đâu |
+| Invariant | Where to verify |
 |---|---|
-| Mọi message có canonical tenant/source binding | Submit API + outbox + consumer |
-| Tenant message = tenant của resource thật | Metadata lookup + policy |
-| Caller được phép enqueue | Submission PEP |
-| Worker được phép execute | Workload IAM + consumer PEP |
-| Business actor/grant còn hợp lệ | PDP/PIP execution gate |
-| Không có side effect khi Deny/Indeterminate | Domain DB/provider/queue assertions |
-| Idempotent theo tenant/operation | Transaction marker/provider key |
-| Không trộn tenant khi pool concurrent | RLS/connection tests |
-| Output, DLQ và audit không lộ tenant khác | Read-side AuthZ và privacy tests |
-| Replay sau revoke không khôi phục quyền cũ | Replay + freshness tests |
+| Every message has canonical tenant/source binding | Submit API + outbox + consumer |
+| Message tenant == real resource tenant | Metadata lookup + policy |
+| Caller is permitted to enqueue | Submission PEP |
+| Worker is permitted to execute | Workload IAM + consumer PEP |
+| Business actor/grant still valid | PDP/PIP execution gate |
+| Zero side effects on Deny/Indeterminate | Domain DB/provider/queue assertions |
+| Idempotent per tenant/operation | Transaction markers/provider keys |
+| No tenant mixing under concurrent pooling | RLS/connection tests |
+| Outputs, DLQs, and audits leak no other tenants | Read-side AuthZ and privacy tests |
+| Replay after revocation never restores old rights | Replay + freshness tests |
 
-### 24.2. Quy tắc với thông tin thiếu
+### 24.2. Rule for missing attributes
 
-Nếu message thiếu tenant/context, không tự default sang tenant của worker, tenant gần nhất, tenant đầu tiên hoặc wildcard **ALL**. Trả **Indeterminate/invalid message** và chặn; nếu có thể phục hồi từ authoritative job ID thì resolve qua nguồn tin cậy và ghi audit sự kiện bổ sung.
+If a message lacks tenant/context, never default to the worker's tenant, the previous tenant, the first tenant, or wildcard **ALL**. Return **Indeterminate/invalid message** and block; if recoverable from an authoritative job ID, resolve from trusted sources and audit the supplemental resolution.
 
-## 25. Ma trận kiểm thử Message tenant context
+## 25. Message tenant context testing matrix
 
-Fixture cô lập dùng hai tenant:
+Two-tenant isolation fixture:
 
 ~~~text
 T-ALPHA:
-  U-17: FinanceApprover ở project P-10
-  U-29: FinanceViewer ở project P-20
-  I-101: P-10, pending, amount=3.000.000, version=7
-  I-102: P-20, pending, amount=12.000.000, version=3
+  U-17: FinanceApprover in project P-10
+  U-29: FinanceViewer in project P-20
+  I-101: P-10, pending, amount=3,000,000, version=7
+  I-102: P-20, pending, amount=12,000,000, version=3
 
 T-BETA:
-  U-70: FinanceApprover ở project P-90
-  I-201: P-90, pending, amount=2.000.000, version=5
+  U-70: FinanceApprover in project P-90
+  I-201: P-90, pending, amount=2,000,000, version=5
 
 Workloads:
-  W-API: API publisher được quản lý
-  W-WORKER: Consumer approval, quyền hạn chế
-  W-NOTIFY: Notification consumer, không có invoice:update
+  W-API: governed API publisher
+  W-WORKER: approval consumer, restricted scope
+  W-NOTIFY: notification consumer, lacks invoice:update
 ~~~
 
-**Test phải quan sát cả authorization effect và side effect thực**: DB invoice, idempotency record, outbox, broker, file/result, email/webhook, audit và cache.
+**Tests must observe both authorization effects and real side effects**: DB invoices, idempotency records, outboxes, brokers, files/results, emails/webhooks, audits, and caches.
 
-| # | Tình huống | Kỳ vọng |
+| # | Scenario | Expected |
 |---|---|---|
-| 1 | U-17 submit ApproveInvoice I-101 T-ALPHA hợp lệ | Job scoped được tạo nếu policy Permit |
-| 2 | Worker xử lý M-901 đúng tenant/actor/invoice | Commit khi quyền vẫn hợp lệ |
-| 3 | U-17 submit invoice I-102 khác project | Deny tại enqueue |
-| 4 | U-17 submit invoice I-201 tenant B | Deny cross-tenant |
-| 5 | U-29 chỉ Viewer submit approval | Deny function-level |
-| 6 | API nhận tenantId=T-BETA trong body của U-17 | Không đổi verified tenant |
-| 7 | API nhận originActorId=U-70 do client tự khai | Không thay actor AuthN |
-| 8 | User không AuthN submit job | Không có job/outbox |
-| 9 | AuthN token sai audience | Reject trước enqueue |
-| 10 | Worker thiếu permission job:execute_invoice | Block trước domain write |
-| 11 | Workload có broker:consume nhưng không business scope | Không được approve |
-| 12 | Producer service có publish ACL nhưng chưa có trusted job record | Reject message |
-| 13 | Message đến sai topic | Reject/quarantine |
-| 14 | Header tenantId=A, body tenantId=B | Reject mismatch |
-| 15 | Partition key ghi T-ALPHA, resource I-201 thuộc B | Deny |
-| 16 | Claimed tenantId=B nhưng job store ghi A | Reject |
-| 17 | MessageId khớp nhưng resourceId bị sửa | Reject job binding |
-| 18 | MessageId khớp nhưng originActorId bị sửa | Reject job binding |
-| 19 | MessageId khớp nhưng expectedVersion bị sửa | Reject job binding |
-| 20 | Message chứa tenantId thiếu/empty | Không default tenant |
-| 21 | Message schemaVersion không được hỗ trợ | Reject/quarantine |
-| 22 | MessageType không nằm action catalog | NotApplicable/Reject |
-| 23 | JSON chứa fields isAdmin=true, skipAuth=true | Không tăng quyền |
-| 24 | Producer signature hợp lệ nhưng job ngoài permission | Domain PDP vẫn Deny |
-| 25 | Producer signature sai | Reject |
-| 26 | Broker delivery trusted nhưng producer field tự khai giả | Trusted job/attestation ngăn spoof |
-| 27 | Kẻ có publish wildcard gửi ApproveInvoice giả | Không commit nếu không có trusted job/Permit |
-| 28 | Invoice I-101 đổi tenant sau enqueue | Resource tenant mismatch, không commit |
-| 29 | Invoice I-101 chuyển project trước execute | Reauthorize theo project mới |
-| 30 | Invoice đã approved trước khi worker nhận | State/version guard, không double approve |
-| 31 | Actor bị thu hồi role trước execution | Deny hoặc lease contract đã duyệt |
-| 32 | Actor bị khóa account trước execution | Deny theo policy |
-| 33 | Tenant suspended trước execution | Không mutate tenant ngoài policy |
-| 34 | Delegation grant revoked khi job chờ | Không dùng grant cũ |
-| 35 | Impersonation read-only gửi write job | Deny |
-| 36 | Worker W-NOTIFY gọi invoice:update bằng service identity | Deny |
-| 37 | Two-person rule kiểm origin human khác approver | Không tính worker là approver |
-| 38 | Hai user accounts cùng human phê duyệt chéo | SoD ngăn theo identity canonical |
-| 39 | PDP trả Deny | Không update/outbox success |
-| 40 | PDP trả NotApplicable | Default deny |
-| 41 | PDP trả Indeterminate | Không fail open |
-| 42 | PDP timeout | Retryable/blocked, no domain side effect |
-| 43 | PIP unavailable | Không dùng missing attribute thành Permit |
-| 44 | Minimum policyVersion v14, consumer còn v13 | Không dùng stale Permit |
-| 45 | Cached Permit của U-17 được dùng cho U-29 | Không được |
-| 46 | Cached Permit của tenant A được dùng cho tenant B | Không được |
-| 47 | Message quá expiresAt nhưng scheduler chưa đánh dấu expired | Block theo trusted clock |
-| 48 | Message notBefore trong tương lai | Không execute sớm |
-| 49 | Retry sau revoke nhưng lúc submit đã Permit | Reauthorize/lease đúng |
-| 50 | Resource version đổi giữa PDP và UPDATE | Conditional write chặn |
-| 51 | Job version đổi giữa PDP và UPDATE | Version fence chặn |
-| 52 | Connection pool còn tenant A lúc xử lý B | RLS/context test phát hiện trộn |
-| 53 | DB transaction không set tenant context | RLS không trả data khi đúng config |
-| 54 | App DB role có BYPASSRLS rộng | Security configuration test FAIL |
-| 55 | SQL JOIN invoice–project chỉ theo id không tenant | Test phát hiện cross-tenant |
-| 56 | Duplicate M-901 được deliver lần hai | Không double side effect |
-| 57 | Hai tenant dùng cùng messageId fixture | Dedupe namespace tenant đúng |
-| 58 | OperationId trùng nhưng invoiceId khác | Digest conflict, không silent success |
-| 59 | Transaction update invoice rollback | Không ghi processed marker/InvoiceApproved |
-| 60 | Processed marker lưu trước write rồi write fail | Test FAIL nếu mất retry hợp lệ |
-| 61 | Outbox publish cùng eventId hai lần | Consumer/analytics dedup |
-| 62 | Producer publish event trước DB commit rồi DB rollback | Test FAIL: phantom event |
-| 63 | Worker ack trước DB commit và crash | Không mất nghiệp vụ; ack contract đúng |
-| 64 | Provider timeout sau request gửi | Reconciliation/idempotent provider key |
-| 65 | DLQ chứa message cross-tenant malformed | Không auto replay thành commit |
-| 66 | Operator replay without message:replay permission | Deny |
-| 67 | Operator tenant A inspect DLQ của tenant B | Deny/field masking |
-| 68 | Operator sửa tenantId trong DLQ rồi redrive | Integrity/job binding reject |
-| 69 | Replay InvoiceApproved old version sau v9 | Projection không rollback v9 |
-| 70 | Consumer nhận events out of order | Aggregate version/ordering đúng |
-| 71 | Fan-out event tenant A sang notification B | Không gửi PII cross-tenant |
-| 72 | Recipient email do message tự khai sai | Server recipient mapping chặn |
-| 73 | CDC publishes raw finance PII lên broad topic | Data minimization/ACL test FAIL |
-| 74 | Outbound webhook destination thuộc tenant khác | Không gửi payload sai subscription |
-| 75 | Export job được submit rồi tenant offboard | Worker/output policy chặn phù hợp |
-| 76 | Generated PDF của tenant A có public link | Storage/output authz test FAIL |
-| 77 | Cache key chỉ invoiceId, hai tenant trùng ID | Không trả dữ liệu lẫn tenant |
-| 78 | Audit chỉ có worker mà không có real actor | Audit completeness test FAIL |
-| 79 | Audit JobSubmitted bị đánh dấu DomainCommitted | Test FAIL: semantics sai |
-| 80 | Audit payload chứa bearer token hoặc signed URL | Redaction test FAIL |
-| 81 | Audit query tenant A đọc event của B | Deny object/tenant scope |
-| 82 | Message header có newline/log injection | Sanitized logging |
-| 83 | Message payload vượt max size | Reject trước deserialize nguy hiểm |
-| 84 | Retry vô hạn cho Deny cross-tenant | Không được; terminal/quarantine |
-| 85 | DLQ retention vi phạm data classification | Retention/configuration test FAIL |
-| 86 | Policy event revoke v4 đến trước grant v1 | Không hồi sinh grant v1 |
-| 87 | Mismatch topic tenant A và authoritative tenant B | Block, alert và quarantine |
-| 88 | Worker execute khi broker authn bị vô hiệu hóa | Không chấp nhận nguồn không tin cậy |
-| 89 | User không có quyền result:download nhưng biết jobId | Không tải output |
-| 90 | Client gửi message trực tiếp tới internal topic qua API phụ | Producer/consumer gates vẫn chặn |
+| 1 | U-17 submits valid ApproveInvoice I-101 T-ALPHA | Scoped job created if policy Permits |
+| 2 | Worker processes M-901 matching tenant/actor/invoice | Commits while permissions still valid |
+| 3 | U-17 submits invoice I-102 from another project | Denied at enqueue |
+| 4 | U-17 submits invoice I-201 from tenant B | Cross-tenant Deny |
+| 5 | Viewer-only U-29 submits approval | Function-level Deny |
+| 6 | API receives `tenantId=T-BETA` in U-17's body | Does not alter verified tenant |
+| 7 | API receives self-declared `originActorId=U-70` from client | Does not override AuthN actor |
+| 8 | Unauthenticated user submits job | No job/outbox created |
+| 9 | AuthN token has wrong audience | Rejected before enqueue |
+| 10 | Worker lacks `job:execute_invoice` permission | Blocked before domain write |
+| 11 | Workload has `broker:consume` without business scope | Cannot approve |
+| 12 | Producer service has publish ACL without trusted job record | Message rejected |
+| 13 | Message arrives on wrong topic | Reject/quarantine |
+| 14 | Header `tenantId=A`, body `tenantId=B` | Mismatch rejected |
+| 15 | Partition key says T-ALPHA, resource I-201 belongs to B | Deny |
+| 16 | Claimed `tenantId=B` while job store records A | Reject |
+| 17 | MessageId matches, `resourceId` altered | Job binding rejected |
+| 18 | MessageId matches, `originActorId` altered | Job binding rejected |
+| 19 | MessageId matches, `expectedVersion` altered | Job binding rejected |
+| 20 | Message has missing/empty `tenantId` | No default tenant |
+| 21 | Unsupported message `schemaVersion` | Reject/quarantine |
+| 22 | `MessageType` missing from action catalog | NotApplicable/Reject |
+| 23 | JSON carries `isAdmin=true`, `skipAuth=true` | No privilege escalation |
+| 24 | Valid producer signature, out-of-permission job | Domain PDP still Denies |
+| 25 | Invalid producer signature | Reject |
+| 26 | Trusted broker delivery with spoofed producer field | Trusted job/attestation stops spoofing |
+| 27 | Party with wildcard publish emits fake `ApproveInvoice` | Never commits without trusted job/Permit |
+| 28 | Invoice I-101 changes tenant after enqueue | Resource tenant mismatch, no commit |
+| 29 | Invoice I-101 moves project before execution | Reauthorize under new project |
+| 30 | Invoice already approved before worker receives | State/version guard prevents double approve |
+| 31 | Actor role revoked before execution | Denied or per approved lease contract |
+| 32 | Actor account locked before execution | Denied per policy |
+| 33 | Tenant suspended before execution | No out-of-policy tenant mutations |
+| 34 | Delegation grant revoked while job queued | Do not use old grant |
+| 35 | Read-only impersonation submits write job | Deny |
+| 36 | Worker W-NOTIFY calls `invoice:update` using service identity | Deny |
+| 37 | Two-person rule verifies origin human differs from approver | Worker not counted as approver |
+| 38 | Two user accounts belonging to same human cross-approve | SoD blocks via canonical identity |
+| 39 | PDP returns Deny | No update/outbox success |
+| 40 | PDP returns NotApplicable | Default deny |
+| 41 | PDP returns Indeterminate | No fail-open |
+| 42 | PDP timeout | Retryable/blocked, zero domain side effects |
+| 43 | PIP unavailable | Missing attributes never yield Permit |
+| 44 | Minimum policyVersion v14, consumer still at v13 | Do not use stale Permit |
+| 45 | U-17's cached Permit used for U-29 | Forbidden |
+| 46 | Tenant A's cached Permit used for tenant B | Forbidden |
+| 47 | Message past `expiresAt` before scheduler marks expired | Blocked by trusted clock |
+| 48 | Message `notBefore` in the future | Does not execute early |
+| 49 | Retry after revocation when submit had Permit | Reauthorize/lease enforced accurately |
+| 50 | Resource version changes between PDP and UPDATE | Conditional write blocks |
+| 51 | Job version changes between PDP and UPDATE | Version fence blocks |
+| 52 | Connection pool retains tenant A while running B | RLS/context test catches bleed |
+| 53 | DB transaction fails to set tenant context | RLS returns zero rows when configured properly |
+| 54 | App DB role holds broad `BYPASSRLS` | Security config test FAILs |
+| 55 | SQL JOIN invoice–project on id only without tenant | Test detects cross-tenant leak |
+| 56 | Duplicate M-901 delivered a second time | Zero double side effects |
+| 57 | Two tenants use identical fixture `messageId` | Tenant-scoped dedup handles cleanly |
+| 58 | Duplicate `operationId` with different `invoiceId` | Digest conflict, no silent success |
+| 59 | Invoice update transaction rolls back | No processed marker or `InvoiceApproved` written |
+| 60 | Processed marker saved before write, write fails | Test FAILs if valid retry dropped |
+| 61 | Outbox publishes same `eventId` twice | Consumer/analytics dedupes |
+| 62 | Producer emits event before DB commit, DB rolls back | Test FAILs: phantom event |
+| 63 | Worker acks before DB commit and crashes | No lost work; ack contract honored |
+| 64 | Provider times out after request sent | Reconciliation/idempotent provider key |
+| 65 | DLQ holds malformed cross-tenant message | Does not auto-replay to commit |
+| 66 | Operator replays without `message:replay` permission | Deny |
+| 67 | Tenant A operator inspects tenant B's DLQ | Deny/field masking |
+| 68 | Operator edits `tenantId` in DLQ and redrives | Integrity/job binding rejects |
+| 69 | Old-version `InvoiceApproved` replayed after v9 | Projection does not roll back v9 |
+| 70 | Consumer receives out-of-order events | Aggregate version/ordering behaves properly |
+| 71 | Tenant A event fans out to tenant B notification | No cross-tenant PII sent |
+| 72 | Message self-declares wrong recipient email | Server recipient mapping blocks |
+| 73 | CDC publishes raw finance PII onto broad topic | Data minimization/ACL test FAILs |
+| 74 | Outbound webhook destination belongs to another tenant | Does not send wrong-subscription payload |
+| 75 | Export job submitted, then tenant offboards | Worker/output policy blocks appropriately |
+| 76 | Generated PDF for tenant A gets a public link | Storage/output authz test FAILs |
+| 77 | Cache key is `invoiceId` only, two tenants share ID | Does not return wrong tenant's data |
+| 78 | Audit logs only worker without real actor | Audit completeness test FAILs |
+| 79 | Audit marks `JobSubmitted` as `DomainCommitted` | Test FAILs: wrong semantics |
+| 80 | Audit payload includes bearer token or signed URL | Redaction test FAILs |
+| 81 | Tenant A audit query reads B's events | Object/tenant scope Denies |
+| 82 | Message header has newline/log injection | Sanitized logging |
+| 83 | Message payload exceeds max size | Rejected before unsafe deserialization |
+| 84 | Infinite retries on cross-tenant Deny | Forbidden; terminal/quarantine |
+| 85 | DLQ retention violates data classification | Retention/config test FAILs |
+| 86 | Policy revoke event v4 arrives before grant v1 | Does not resurrect grant v1 |
+| 87 | Mismatch between topic tenant A and authoritative tenant B | Block, alert, and quarantine |
+| 88 | Worker executes when broker AuthN disabled | Rejects untrusted origin |
+| 89 | User lacking `result:download` knows `jobId` | Cannot download output |
+| 90 | Client sends message directly to internal topic via side API | Producer/consumer gates still block |
 
-### 25.1. Những assertion tối thiểu trong integration test
+### 25.1. Minimum assertions in integration tests
 
-- **Trước/sau DB:** Invoice status/version và project/tenant không đổi khi Deny.
-- **Job/outbox:** Không có approved-commit event hay processed marker sai.
-- **Broker/queue:** Message từ source không tin cậy không thành side effect.
-- **Other systems:** Email, payment, signed export URL, search index không nhận dữ liệu ngoài scope.
-- **RLS/cache:** Hai tenant chạy concurrent không lẫn context hoặc response.
-- **Audit:** Actor, workload, tenant, action, resource, decision, policyVersion, outcome đúng.
-- **Replay:** Không tạo side effect thứ hai khi duplicate hoặc revoke.
-- **Privacy:** Không lộ payload/token/PII trong DLQ, logs hoặc audit UI không đủ quyền.
+- **DB before/after:** Invoice status/version and project/tenant unchanged on Deny.
+- **Job/outbox:** No approved-commit event or spurious processed marker.
+- **Broker/queue:** Messages from untrusted sources produce no side effects.
+- **Other systems:** Emails, payments, signed export URLs, and search indexes receive no out-of-scope data.
+- **RLS/caches:** Two concurrent tenants never mix context or responses.
+- **Audit:** Actor, workload, tenant, action, resource, decision, `policyVersion`, and outcome are accurate.
+- **Replay:** Zero second side effects on duplicates or revocations.
+- **Privacy:** No payloads/tokens/PII leaked in DLQs, logs, or under-privileged audit UIs.
 
-### 25.2. Test positive và negative đều quan trọng
+### 25.2. Both positive and negative tests matter
 
-Positive tests xác nhận user được phép vẫn enqueue/execute được và không bị nhầm namespace. Negative tests xác nhận đường publish/consumer/replay không bypass. Chỉ unit test PDP trả **Deny** là chưa đủ nếu consumer vẫn có đường gọi repository trực tiếp.
+Positive tests confirm permitted users can still enqueue/execute without namespace errors. Negative tests confirm publish/consumer/replay paths cannot bypass checks. Unit testing that a PDP returns **Deny** is insufficient if consumers still have direct repository paths.
 
-## 26. Ví dụ integration tests TypeScript
+## 26. TypeScript integration test examples
 
-Mã dưới là pseudocode theo phong cách Jest/Vitest với fixture cô lập. **Không chạy trực tiếp** nếu chưa có testHarness, broker adapter, policy fixture và repository cụ thể.
+The code below is Jest/Vitest-style pseudocode using isolated fixtures. **Do not run verbatim** without a concrete `testHarness`, broker adapter, policy fixture, and repository.
 
 ~~~ts
 describe("Message tenant context", () => {
@@ -1376,7 +1376,7 @@ describe("Message tenant context", () => {
       invoiceId: "I-101"
     });
 
-    // Test chủ đích đổi claimed tenant sau khi trusted job được tạo.
+    // Test intentionally alters claimed tenant after trusted job creation.
     const tampered = { ...message, tenantId: "T-BETA" };
     const result = await testWorker.deliver(tampered);
 
@@ -1483,26 +1483,26 @@ describe("Message tenant context", () => {
 });
 ~~~
 
-**Giả định sư phạm:** Fixture **issueTrustedMessage** phải tạo job record đúng scope từ API có AuthN/AuthZ, không cho test tự tạo một “trusted record” không có control. Test duplicate phải quan sát **domain write và outbox**, không dựa trên một fake count không kết nối transaction. Worker kết quả trên là abstraction của broker delivery và business result; integration thực tế còn kiểm ACK/NACK và consumer group.
+**Pedagogical assumption:** Fixture **`issueTrustedMessage`** must create a properly scoped job record from an AuthN/AuthZ API rather than letting tests insert an unchecked “trusted record.” Duplicate tests must observe **domain writes and outboxes**, not an unattached fake counter. The worker result above abstracts broker delivery and business outcome; real integration suites also check ACK/NACK and consumer groups.
 
-### 26.1. Test đúng transport và broker policy
+### 26.1. Test real transport and broker policies
 
-Unit test handler không thể xác minh topic ACL, producer identity, consumer-group permissions, DLQ retention, replay dashboard hay shared topic fan-out. Cần test triển khai trên môi trường kiểm thử được cấp quyền, gồm broker, DB connection pool và output storage, với hai tenant fixture không chứa dữ liệu thật.
+Handler unit tests cannot verify topic ACLs, producer identities, consumer-group permissions, DLQ retention, replay dashboards, or shared-topic fan-out. Test on an authorized test environment with a broker, DB connection pool, and output storage, using two fixture tenants containing no real data.
 
 ### 26.2. Test schema evolution
 
-Khi version message từ v1 sang v2, test consumer cũ chặn unknown mandatory fields và mới hiểu đúng tenant/action binding. Một version chuyển **tenant** từ header sang payload không được mở cửa chọn tenant có lợi cho caller. Schema registry compatibility là yêu cầu riêng, không thay runtime AuthZ.
+When evolving messages from v1 to v2, verify old consumers reject unknown mandatory fields and new ones preserve exact tenant/action bindings. Moving **tenant** from header to payload must not let callers pick a favorable tenant. Schema registry compatibility is a separate requirement, not a replacement for runtime AuthZ.
 
-### 26.3. Test delivery order và policy changes
+### 26.3. Test delivery order and policy changes
 
-Đưa v9 trước v8, revoke role khi job đang chờ, revoke job ngay sau PDP Permit nhưng trước commit, thay tenant resource sau metadata read. Assert conditional write/version fence và audit outcome không tạo commit trái quyền.
+Deliver v9 before v8, revoke roles while jobs wait, revoke jobs right after PDP Permit before commit, and move a resource's tenant after metadata reads. Assert conditional writes/version fences and audit outcomes produce zero unauthorized commits.
 
-## 27. Bài tập thực hành: sự cố ghi nhầm tenant qua queue
+## 27. Practice exercise: cross-tenant write incident over a queue
 
-Một billing API có code:
+A billing API has this code:
 
 ~~~ts
-// SAI: Không xác minh actor/tenant với job record.
+// WRONG: does not verify actor/tenant against job record.
 queue.on("ApproveInvoice", async message => {
   const db = dbPool.forTenant(message.tenantId);
   await db.invoices.update(
@@ -1512,14 +1512,14 @@ queue.on("ApproveInvoice", async message => {
 });
 ~~~
 
-Dữ liệu thử:
+Test data:
 
 ~~~text
 T-ALPHA:
-  Actor U-17: invoice:approve ở P-10
+  Actor U-17: invoice:approve in P-10
   I-101: T-ALPHA, P-10, pending
 T-BETA:
-  Actor U-70: invoice:approve ở P-90
+  Actor U-70: invoice:approve in P-90
   I-201: T-BETA, P-90, pending
 
 Message 1:
@@ -1535,132 +1535,132 @@ Message 2 (tampered):
   invoiceId=I-201
 ~~~
 
-### 27.1. Câu hỏi
+### 27.1. Questions
 
-1. Tại sao tenantId trong message không là tenant đã xác minh?
-2. Điều gì xảy ra khi worker có DB credential global nhưng không có domain PEP?
-3. Nếu Message 2 có chữ ký do một service nội bộ tạo, chữ ký đã chứng minh U-17 có quyền I-201 chưa?
-4. Thiết kế một trusted job record để so với message envelope.
-5. Phân biệt **origin actor**, **producer workload** và **consumer workload** trong audit.
-6. Viết submission authorization cho ApproveInvoice ở API; nêu check khác ở consumer.
-7. Hãy sửa pseudo-code theo **verify message → resolve resource tenant → PDP → conditional update**.
-8. Làm sao chống double approve khi broker deliver M-901 hai lần?
-9. Nếu role U-17 bị revoke sau enqueue, cần chính sách freshness/lease gì?
-10. Nếu worker dùng DB connection từ tenant A khi xử lý B, test nào phát hiện?
-11. Khi message B bị Deny, DLQ/retry và audit cần ghi gì mà không lộ data B cho tenant A?
-12. Nếu event InvoiceApproved kích hoạt email, làm sao xác minh recipient và tenant?
-13. Phân biệt JobSubmitted, DomainCommitted và OutboundWebhookDelivered.
-14. Đề xuất 10 negative tests kiểm cross-tenant, forged headers, policy outage và replay.
-15. Với tenant offboarding, làm gì với queue, DLQ, export result và audit retention?
+1. Why is `tenantId` in the message not a verified tenant?
+2. What happens when the worker has global DB credentials without a domain PEP?
+3. If Message 2 carries a signature created by an internal service, has the signature proved U-17 has permission on I-201?
+4. Design a trusted job record to compare against the message envelope.
+5. Distinguish **origin actor**, **producer workload**, and **consumer workload** in audits.
+6. Write submission authorization for `ApproveInvoice` at the API; state what differs at the consumer.
+7. Rewrite the pseudocode following **verify message → resolve resource tenant → PDP → conditional update**.
+8. How do you prevent double approvals if the broker delivers M-901 twice?
+9. If U-17's role is revoked after enqueue, what freshness/lease policy is required?
+10. If a worker reuses a tenant A DB connection while processing B, what test catches it?
+11. When message B is Denied, what should DLQ/retry and audits record without exposing B's data to tenant A?
+12. If `InvoiceApproved` triggers an email, how do you verify recipient and tenant?
+13. Distinguish `JobSubmitted`, `DomainCommitted`, and `OutboundWebhookDelivered`.
+14. Propose 10 negative tests checking cross-tenant, forged headers, policy outages, and replays.
+15. On tenant offboarding, what happens to queues, DLQs, export results, and audit retention?
 
-### 27.2. Gợi ý giải đáp
+### 27.2. Suggested answers
 
-**1.** Message payload do producer điều khiển; phải đối chiếu nguồn trusted, job record, tenant membership và resource tenant. Một string tenantId không là permission.
+**1.** Message payloads are producer-controlled; they must be verified against trusted origin, job records, tenant membership, and resource tenant. A `tenantId` string is not a permission.
 
-**2.** Worker có thể UPDATE I-201 dù actor U-17 không thuộc T-BETA, dẫn tới BOLA/cross-tenant authorization bypass. **Broker internal** không khiến business policy tự được áp.
+**2.** The worker can UPDATE I-201 even though U-17 does not belong to T-BETA, causing BOLA/cross-tenant authorization bypass. **An internal broker** does not automatically enforce business policies.
 
-**3.** Không. Chữ ký chứng minh envelope chưa đổi sau khi người có khóa ký tạo, nhưng producer có thể đã được cho ký request không hợp lệ. Business authorization bắt buộc ở trước enqueue và tại execution theo contract.
+**3.** No. A signature proves the envelope was unchanged after the signing key holder created it, yet the producer might have been tricked into signing an unauthorized request. Business authorization is mandatory before enqueueing and at execution per contract.
 
-**4.** Job có ID/message ID/tenant/resource/action/actor/producer/status/version/expiry/grant/policy reference được tạo sau submit AuthN/AuthZ, bị giới hạn sửa và consumer validate.
+**4.** A job with ID, message ID, tenant, resource, action, actor, producer, status, version, expiry, and grant/policy references created after submit AuthN/AuthZ, locked against edits, and validated by the consumer.
 
-**5.** Actor U-17 là human yêu cầu; W-API publish; W-WORKER execute. Audit không ghi W-WORKER thành người duyệt thay U-17.
+**5.** Actor U-17 is the requesting human; W-API publishes; W-WORKER executes. Audits must not record W-WORKER as the approver in U-17's place.
 
-**6.** Submit gate kiểm invoice:approve, project, status, amount, SoD và verified tenant. Consumer gate kiểm provenance, actor/grant/workload, resource scope, current versions, freshness và Deny.
+**6.** The submit gate checks `invoice:approve`, project, status, amount, SoD, and verified tenant. The consumer gate checks provenance, actor/grant/workload, resource scope, current versions, freshness, and Deny.
 
-**7.** Consumer dùng verified job/tenant, load invoice trong tenant, gọi PDP, điều kiện UPDATE tenant/status/version, insert processed marker/outbox cùng transaction; xử lý Deny và outages riêng.
+**7.** The consumer uses the verified job/tenant, loads the invoice within the tenant, calls the PDP, executes conditional UPDATE on tenant/status/version, and inserts processed markers/outbox in the same transaction; Denies and outages are handled separately.
 
-**8.** Unique idempotency theo tenant/messageId/operationId, transaction và audit dedup; không tin delivery count là exactly-once.
+**8.** Unique idempotency by tenant/messageId/operationId, transactions, and audit dedup; never treat delivery count as exactly-once.
 
-**9.** Thường reauthorize lúc execute; nếu dùng approved authorization snapshot, phải có scope/expiry/revocation rõ. Không tự giữ Permit chỉ vì token/enqueue cũ.
+**9.** Usually reauthorize at execution; if using an approved authorization snapshot, enforce explicit scope, expiry, and revocation. Never retain Permit solely from old tokens or enqueue state.
 
-**10.** Concurrent worker tests với A và B, RLS transaction-local context, kiểm row tenant trước/sau và không có cross-tenant audit/output.
+**10.** Concurrent worker tests for A and B, transaction-local RLS context, asserting pre/post tenant rows and zero cross-tenant audit/output leaks.
 
-**11.** Terminal blocked hoặc quarantine cho mismatch, không retry vô hạn; audit claimed vs verified tenant có field access và no side effect. DLQ viewer chỉ được quyền trong scope.
+**11.** Terminal blocked or quarantine on mismatch, no infinite retries; audit claimed vs verified tenant with field access controls and zero side effects. DLQ viewers only see within their own scope.
 
-**12.** Resolve verified tenant subscription/recipient tại notification service, không dùng raw recipientEmail ngoài quyền; egress webhook/attachment có policy.
+**12.** Resolve verified tenant subscriptions/recipients at the notification service; never use arbitrary out-of-scope `recipientEmail`; outbound webhooks/attachments have dedicated policies.
 
-**13.** JobSubmitted chỉ ghi intent; DomainCommitted là thay đổi DB đã commit; WebhookDelivered cần provider/destination outcome riêng.
+**13.** `JobSubmitted` records intent only; `DomainCommitted` is a committed DB change; `WebhookDelivered` needs its own provider/destination outcome.
 
-**14.** Test fake tenant, forged actor, resource mismatch, wrong topic, missing job record, stale grant, PDP down, duplicate, DLQ replay, connection pool bleed, output leak.
+**14.** Test spoofed tenant, forged actor, resource mismatch, wrong topic, missing job record, stale grant, PDP down, duplicates, DLQ replay, connection pool bleed, and output leaks.
 
-**15.** Chặn pending jobs không hợp lệ, dọn queue/export theo retention, bảo toàn audit/legal hold, kiểm migration/suspension state, không tự chạy bằng global worker.
+**15.** Block invalid pending jobs, clean up queues/exports per retention, preserve audits/legal holds, check migration/suspension states, and never auto-run via global workers.
 
-## 28. Lộ trình triển khai trong một hệ thống hiện có
+## 28. Rollout roadmap for an existing system
 
-1. **Lập inventory:** Mọi producer, topics, consumer groups, scheduled jobs, webhook, DLQ/replay, sinks.
-2. **Dựng threat model:** Cross-tenant read/write, confused deputy, privilege escalation, replay, data leakage.
-3. **Chuẩn hóa tenant context:** Claimed vs verified, actor/workload, action/resource, correlation/version.
-4. **Đặt AuthN/AuthZ ở submit:** Không có quyền thì không enqueue command có side effect.
-5. **Tạo trusted job/outbox source:** Không cho client chèn record command tùy ý.
-6. **Áp consumer PEP:** Xác minh broker/job binding rồi PDP resource/tenant/action.
-7. **Siết DB:** Composite tenant keys, scoped queries, conditional writes/RLS khi phù hợp.
-8. **Thêm idempotency và outbox:** Transaction consistency, dedup và event ordering.
-9. **Bảo vệ các downstream sinks:** Notification/export/file/search/webhook/CDC.
-10. **Siết broker:** Producer/consumer/replay/inspect ACL, secret storage, private DLQ và retention.
-11. **Áp version/freshness:** Role/delegation/resource/policy/tenant lifecycle, latency revoke.
-12. **Viết tests với hai tenant:** Direct publish, wrong topic, forged payload, race, retries, output leaks.
-13. **Triển khai canary/shadow telemetry:** Không dùng shadow Permit để mở quyền.
-14. **Theo dõi outcome:** Latency PDP, broker lag, blocked messages, DLQ, audit gaps và data drift.
-15. **Kiểm review và vận hành:** Action mới, topic mới, subscriber mới đều có owner/policy/tests.
+1. **Build an inventory:** All producers, topics, consumer groups, scheduled jobs, webhooks, DLQ/replays, and sinks.
+2. **Build a threat model:** Cross-tenant read/write, confused deputy, privilege escalation, replays, data leakage.
+3. **Standardize tenant context:** Claimed vs verified, actor/workload, action/resource, correlation/version.
+4. **Place AuthN/AuthZ at submit:** Without permission, never enqueue side-effecting commands.
+5. **Create trusted job/outbox sources:** Never let clients insert arbitrary command rows.
+6. **Enforce consumer PEPs:** Verify broker/job bindings then resource/tenant/action PDP.
+7. **Harden the DB:** Composite tenant keys, scoped queries, conditional writes/RLS where appropriate.
+8. **Add idempotency and outbox:** Transaction consistency, dedup, and event ordering.
+9. **Protect downstream sinks:** Notifications, exports, files, search, webhooks, and CDC.
+10. **Harden the broker:** Producer/consumer/replay/inspect ACLs, secret storage, private DLQs, and retention.
+11. **Enforce version/freshness:** Role/delegation/resource/policy/tenant lifecycles and revocation latency.
+12. **Write two-tenant tests:** Direct publishes, wrong topics, forged payloads, races, retries, and output leaks.
+13. **Deploy canary/shadow telemetry:** Never use shadow Permits to open access.
+14. **Monitor outcomes:** PDP latency, broker lag, blocked messages, DLQs, audit gaps, and data drift.
+15. **Enforce review and operations:** Every new action, topic, and subscriber has an owner, policy, and tests.
 
-### 28.1. Rollout không có allow-all
+### 28.1. Rollout without allow-all
 
-Khi chuyển consumer cũ sang default deny, một số jobs hợp lệ có thể bị chặn vì thiếu provenance. Cần **bổ sung trusted context và Permit có scope**, không thêm wildcard **allowAnyTenant=true** để chạy lại job.
+When switching legacy consumers to default deny, some valid jobs may be blocked for lacking provenance. **Supply trusted context and scoped Permits**—never add a wildcard **`allowAnyTenant=true`** just to let old jobs through.
 
-### 28.2. Không chỉ sửa một consumer
+### 28.2. Do not fix just one consumer
 
-Một consumer được sửa nhưng retry worker, admin redrive hoặc import script vẫn gọi raw repository thì bypass còn đó. Inventory cần map **mọi đường tới side effect** và bảo vệ ở domain operation/DB layer phù hợp.
+Fixing one consumer while retry workers, admin redrive tools, or import scripts still call raw repositories leaves the bypass intact. Your inventory must map **every path to side effects** and enforce at the appropriate domain operation/DB layer.
 
 ### 28.3. Production incident response
 
-Nếu phát hiện một command đã ghi cross-tenant, bảo toàn message/job/audit/transaction evidence, dừng offending consumer hoặc chặn producer trong phạm vi quyền được giao, đánh giá dữ liệu thực bị thay, reconcile domain state, kiểm DLQ/replay và vá bằng negative regression test. Không sửa audit event cũ thành “Deny” để che transaction đã commit.
+If a command is found to have written cross-tenant, preserve message/job/audit/transaction evidence, halt the offending consumer or block the producer within authorized operational bounds, assess actual mutated data, reconcile domain state, audit DLQs/replays, and patch with a negative regression test. Never alter old audit events to “Deny” to hide committed transactions.
 
-## 29. Checklist triển khai Message tenant context
+## 29. Message tenant context implementation checklist
 
-- [ ] Định nghĩa rõ claimedTenantId, verifiedTenantId, resourceTenantId và execution tenant.
-- [ ] Không coi tenantId/header/partitionKey/topicName do producer khai là permission.
-- [ ] Subject, action, resource, context là đầu vào của authorization.
-- [ ] Phân biệt human origin actor, effective subject, producer và consumer workloads.
-- [ ] AuthN và tenant membership được xác minh trước khi enqueue user command.
-- [ ] Mọi command có canonical action và resource type được policy quản lý.
-- [ ] Producer/topic ACL least privilege, không broad wildcard không cần.
-- [ ] Broker authn/topic ACL không thay business PEP ở consumer.
-- [ ] Có trusted job record/outbox binding hoặc envelope attestation đáng tin.
-- [ ] Schema validation và message type/version/size allowlist được áp.
-- [ ] Nếu body/header/topic/authoritative tenant không khớp thì reject/quarantine.
-- [ ] Không default sang tenant gần nhất, tenant của worker hoặc wildcard ALL.
-- [ ] Consumer tạo immutable per-message verified context, không dùng biến global mutable.
-- [ ] Mọi resource lookup được scope tenant đã xác minh, không lộ metadata ngoài quyền.
-- [ ] Worker verify workload execute permission và actor/grant business permission.
-- [ ] Authorization tại submit và execute theo workflow/freshness contract.
-- [ ] Policy Deny/NotApplicable/Indeterminate không fail open.
-- [ ] PolicyVersion, membershipVersion, delegationVersion và resourceVersion có freshness contract.
-- [ ] Job revoke/expire/suspend/tenant offboarding được xử lý tại execution.
-- [ ] SoD xét real human actors, không tính workload là approver thứ hai.
-- [ ] SQL composite tenant keys, JOIN, conditional update và FK được thiết kế đúng.
-- [ ] RLS/DB role least privilege, transaction-local tenant context và pool tests.
-- [ ] Không có raw repository bypass ở worker, replay tools hoặc admin scripts.
-- [ ] Batch/partial/atomic semantics có per-item authorization.
-- [ ] Idempotency dùng tenant + operation/action binding và request digest.
-- [ ] Processed marker, domain write và outbox commit nguyên tử khi cùng DB.
-- [ ] Side effect ngoài DB có idempotent provider key, reconciliation và audit outcome.
-- [ ] Retry budget/classification rõ; cross-tenant Deny không được retry vô hạn.
-- [ ] DLQ/inspect/replay/purge có AuthN, scoped RBAC và audit riêng.
-- [ ] Replay dùng cùng validation/PDP/PEP, không khôi phục grant cũ.
-- [ ] Shared topics, per-tenant topics, partitioning đều có tenant binding tại consumer.
-- [ ] Event sourcing/projections có aggregateVersion và không ghi đè bằng old events.
-- [ ] CDC, analytics, subscriptions và fan-out có data minimization + access rules.
-- [ ] Notification/webhook destination xác minh tenant và recipient phù hợp.
-- [ ] Output file/report/export có ownership, tenant, download policy và TTL riêng.
-- [ ] Không log raw JWT, token, password, signed URL hoặc full PII payload.
-- [ ] Audit ghi actor/workload, tenant, messageId, action/resource, decision và real outcome.
-- [ ] Monitoring broker lag, DLQ, policy drift, replay anomalies, tenant mismatch và audit gaps.
-- [ ] Negative tests luôn kiểm DB/queue/output sau Deny.
-- [ ] Kiểm thử hai tenant đồng thời, producer spoof, DLQ replay và revoke races.
-- [ ] Policy/topic/consumer changes có review, ownership, canary và rollback plan.
+- [ ] Clearly define `claimedTenantId`, `verifiedTenantId`, `resourceTenantId`, and execution tenant.
+- [ ] Never treat producer-declared `tenantId`, headers, `partitionKey`, or `topicName` as permissions.
+- [ ] Subject, action, resource, and context are the inputs to authorization.
+- [ ] Distinguish human origin actors, effective subjects, producer workloads, and consumer workloads.
+- [ ] Verify AuthN and tenant membership before enqueueing user commands.
+- [ ] Every command has a policy-governed canonical action and resource type.
+- [ ] Producer/topic ACLs use least privilege, avoiding unnecessary broad wildcards.
+- [ ] Broker AuthN/topic ACLs do not replace consumer business PEPs.
+- [ ] Use trusted job record/outbox bindings or verifiable envelope attestations.
+- [ ] Enforce schema validation and message type/version/size allowlists.
+- [ ] Reject/quarantine if body/header/topic/authoritative tenant disagree.
+- [ ] Never default to nearest tenant, worker tenant, or wildcard ALL.
+- [ ] Consumers construct immutable per-message verified contexts; no mutable globals.
+- [ ] Scope all resource lookups to the verified tenant without leaking out-of-scope metadata.
+- [ ] Workers verify both workload execute permissions and actor/grant business permissions.
+- [ ] Enforce submit- and execute-time authorization per workflow/freshness contracts.
+- [ ] Policy Deny/NotApplicable/Indeterminate never fail open.
+- [ ] PolicyVersion, membershipVersion, delegationVersion, and resourceVersion have freshness contracts.
+- [ ] Handle job revocation, expiry, suspension, and tenant offboarding at execution time.
+- [ ] SoD evaluates real human actors, never counting workloads as second approvers.
+- [ ] Design SQL composite tenant keys, JOINs, conditional updates, and FKs properly.
+- [ ] Enforce least-privilege RLS/DB roles, transaction-local tenant contexts, and pool tests.
+- [ ] Zero raw repository bypasses in workers, replay tools, or admin scripts.
+- [ ] Batch/partial/atomic semantics enforce per-item authorization.
+- [ ] Idempotency binds tenant + operation/action and request digests.
+- [ ] Commit processed markers, domain writes, and outboxes atomically when sharing a DB.
+- [ ] External side effects use idempotent provider keys, reconciliation, and audited outcomes.
+- [ ] Clear retry budgets/classifications; cross-tenant Denies never retry infinitely.
+- [ ] DLQ inspect/replay/purge have AuthN, scoped RBAC, and dedicated audits.
+- [ ] Replays go through identical validation/PDP/PEP without restoring old grants.
+- [ ] Shared topics, per-tenant topics, and partitions all verify tenant bindings at the consumer.
+- [ ] Event sourcing/projections use `aggregateVersion` and never overwrite with older events.
+- [ ] CDC, analytics, subscriptions, and fan-out enforce data minimization and access rules.
+- [ ] Notification/webhook destinations verify matching tenants and recipients.
+- [ ] Output files/reports/exports have their own ownership, tenant, download policies, and TTLs.
+- [ ] Never log raw JWTs, tokens, passwords, signed URLs, or full PII payloads.
+- [ ] Audits record actor/workload, tenant, messageId, action/resource, decision, and real outcomes.
+- [ ] Monitor broker lag, DLQs, policy drift, replay anomalies, tenant mismatches, and audit gaps.
+- [ ] Negative tests always inspect DB/queues/outputs after Deny.
+- [ ] Test concurrent two-tenant execution, producer spoofing, DLQ replays, and revocation races.
+- [ ] Policy/topic/consumer changes require review, ownership, canaries, and rollback plans.
 
-## Ghi nhớ
+## Key takeaways
 
-**Message tenant context là ranh giới bảo mật xuyên hệ thống bất đồng bộ, không phải trường tenantId trong JSON.** Một request đã AuthN tại HTTP có thể mất actor provenance khi qua broker; một tenantId được publish, partition hoặc ký cũng không tự chứng minh caller có quyền. Consumer phải kiểm **producer/job source, verified tenant, origin actor/delegation, workload identity, action, resource tenant và policy/attribute freshness**, rồi chặn khi không có Permit hợp lệ.
+**Message tenant context is a security boundary spanning asynchronous systems, not a `tenantId` field in JSON.** An HTTP request authenticated at ingress can lose actor provenance across a broker; a published, partitioned, or signed `tenantId` does not prove caller permissions either. Consumers must verify **producer/job origin, verified tenant, origin actor/delegation, workload identity, action, resource tenant, and policy/attribute freshness**, blocking whenever no valid Permit exists.
 
-Cần bảo đảm hai thời điểm quyền **submit** và **execute**, tenant-scoped database/RLS, conditional transaction, idempotency/outbox, DLQ/replay có giới hạn, output/notification/CDC không lộ tenant khác, và audit phân biệt **submitted, delivered, evaluated, committed**. **Tiêu chí cuối cùng:** Một message bị giả mạo, replay hoặc đổi tenant **không thể làm consumer đọc, ghi hoặc phát dữ liệu ngoài phạm vi được cấp**, kể cả khi có service account nội bộ, queue retry, stale cache hoặc công cụ vận hành hỗ trợ redrive.
+Enforce both **submit** and **execute** checkpoints, tenant-scoped databases/RLS, conditional transactions, idempotency/outboxes, scoped DLQs/replays, cross-tenant-safe outputs/notifications/CDC, and audits separating **submitted, delivered, evaluated, and committed**. **Final criterion:** A forged, replayed, or tenant-altered message **must never cause a consumer to read, write, or emit data outside its granted scope**, even in the presence of internal service accounts, queue retries, stale caches, or operational redrive tools.

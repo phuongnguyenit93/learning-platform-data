@@ -1,31 +1,31 @@
-# Server-side session store
+# Server-Side Session Store
 
-Một ứng dụng SaaS dùng OAuth 2.0/OpenID Connect (OIDC) cho người dùng đăng nhập. Sau khi đăng nhập, trình duyệt cần gọi các endpoint như `/orders` và `/profile`. Có hai cách thiết kế thường gặp:
+A SaaS application uses OAuth 2.0/OpenID Connect (OIDC) for user login. Once logged in, the browser needs to call endpoints like `/orders` and `/profile`. Two common architectural designs exist:
 
-- Đưa access token và refresh token vào JavaScript/browser storage rồi để trình duyệt gửi access token tới API.
-- Dùng **server-side session store**: trình duyệt chỉ giữ **session cookie** chứa định danh phiên khó đoán; backend giữ trạng thái đăng nhập và, nếu kiến trúc cần, lưu access/refresh token trong kho phía server.
+- Deliver access tokens and refresh tokens into JavaScript/browser storage and have the browser send access tokens to APIs.
+- Use a **server-side session store**: the browser holds only a **session cookie** containing an unpredictable session identifier; the backend keeps login state and, if the architecture calls for it, stores access/refresh tokens in a server-side store.
 
-Trong cách thứ hai, khi người dùng mở đơn hàng, trình duyệt gửi cookie; backend tra phiên, kiểm quyền, rồi gọi Resource Server bằng access token được cất phía server. Điều này **giảm khả năng JavaScript hoặc mã bên thứ ba đọc trực tiếp OAuth token**, nhưng không biến cookie phiên thành vô hại. **Session ID cũng là bí mật kiểu bearer**: kẻ đánh cắp cookie hợp lệ vẫn có thể thử sử dụng phiên cho đến khi bị hết hạn hoặc thu hồi.
+In the second approach, when a user opens orders, the browser sends the cookie; the backend looks up the session, checks permissions, and then calls the Resource Server with the server-stored access token. This **reduces the ability of JavaScript or third-party code to directly read OAuth tokens**, though it does not render the session cookie harmless. **A session ID is also a bearer-style secret**: anyone who steals a valid cookie can attempt to use the session until it expires or is revoked.
 
-Bài thuộc chương **Token storage** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Chúng ta sẽ phân biệt JWT và opaque token, access token, refresh token và session ID; thiết kế nơi lưu, cách phát hành/kiểm `iss`, `aud`, `scope`, xử lý OAuth 2.0/OIDC, bảo vệ cookie, vòng đời phiên, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Token storage** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. We distinguish JWTs and opaque tokens, access tokens, refresh tokens, and session IDs; design storage, issuance/validation of `iss`, `aud`, and `scope`, OAuth 2.0/OIDC handling, cookie protections, session lifecycles, revocation, and defenses against stolen or replayed tokens.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **server-side session store** là gì và phân biệt phiên ứng dụng với OAuth access token, refresh token, ID token và phiên tại Identity Provider.
-2. Mô tả kiến trúc Backend-for-Frontend (BFF), nơi browser giữ session cookie còn backend nắm OAuth credentials.
-3. Thiết kế session ID không đoán được, cookie an toàn, dữ liệu phiên tối thiểu và thời hạn idle/absolute.
-4. So sánh Redis, JDBC/database và in-memory session store về phân tán, consistency, độ sẵn sàng và thu hồi.
-5. Xử lý session fixation, CSRF, XSS, session hijacking, logout và session rotation.
-6. Thiết kế lưu trữ/refresh token phía server an toàn, đặc biệt khi nhiều request đồng thời và refresh token rotation.
-7. Áp dụng Spring Security và Spring Session theo nguyên tắc bảo mật, kiểm thử các trường hợp âm tính và vận hành an toàn.
+1. Explain what a **server-side session store** is and distinguish application sessions from OAuth access tokens, refresh tokens, ID tokens, and Identity Provider sessions.
+2. Describe the Backend-for-Frontend (BFF) architecture, where the browser holds a session cookie while the backend holds OAuth credentials.
+3. Design unpredictable session IDs, secure cookies, minimal session payloads, and idle/absolute lifetimes.
+4. Compare Redis, JDBC/databases, and in-memory session stores in terms of distribution, consistency, availability, and revocation.
+5. Handle session fixation, CSRF, XSS, session hijacking, logout, and session rotation.
+6. Design safe server-side token storage and refresh, especially under concurrent requests and refresh token rotation.
+7. Apply Spring Security and Spring Session per security principles, write negative tests, and operate safely.
 
-## 2. Session store phía server là gì?
+## 2. What Is a Server-Side Session Store?
 
-**Server-side session store** là kho trạng thái mà backend quản lý, được tra cứu bằng một **session identifier** (session ID) do backend tạo và gửi cho client bằng cơ chế phù hợp, thường là cookie. Kho này có thể lưu liên kết tới người dùng, trạng thái xác thực, thời điểm hoạt động, CSRF context và thông tin khác mà backend cần.
+A **server-side session store** is a state store managed by the backend and looked up via a **session identifier** (session ID) generated by the backend and delivered to the client via a suitable mechanism, typically a cookie. This store can hold links to the user, authentication state, activity timestamps, CSRF context, and other data needed by the backend.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Browser
@@ -54,89 +54,89 @@ Token/authorized-client store (server-side, protected)
     token_expires_at: ...
 ~~~
 
-Đây là **mô hình dữ liệu minh họa**, không phải schema mặc định của Spring Session hay định dạng bắt buộc của OAuth. Có thể gộp hoặc tách session store và token store, nhưng phân quyền truy cập, thời hạn và khả năng thu hồi của hai loại dữ liệu phải rõ ràng.
+This is an **illustrative data model**, not the default Spring Session schema or a mandatory OAuth format. The session store and token store can be combined or separated, provided access permissions, lifetimes, and revocation capabilities for both datasets remain clear.
 
-### 2.1. Phân biệt năm loại trạng thái/dữ liệu
+### 2.1. Distinguishing Five Types of State/Data
 
-| Đối tượng | Ai sử dụng? | Dùng để làm gì? | Điều không nên nhầm |
+| Object | Who Uses It? | Purpose | What Not to Confuse It With |
 |---|---|---|---|
-| **Session ID của ứng dụng** | Browser gửi cho backend/BFF qua cookie | Tìm phiên ứng dụng phía server | **Không** phải OAuth access token có `aud`/`scope` cho API. |
-| **Server-side session record** | Backend/ứng dụng | Duy trì trạng thái xác thực và các ràng buộc phiên | Không tự là phiên tại Identity Provider. |
-| **OAuth access token** | Client được cấp token gửi tới Resource Server | Cấp quyền truy cập API trong audience/scope phù hợp | Không dùng thay session ID của browser trong kiến trúc BFF. |
-| **OAuth refresh token** | OAuth client gửi cho Authorization Server | Xin access token mới theo grant/policy | Không gửi đến Resource Server hoặc để browser đọc trực tiếp nếu BFF giữ token. |
-| **OIDC ID token / OP session** | ID token dành cho OIDC Client; OP session thuộc Identity Provider | Xác thực người dùng và duy trì phiên đăng nhập tại OP | Đăng xuất BFF không tự đảm bảo OP session hoặc mọi token đều bị thu hồi. |
+| **Application session ID** | Browser sends to backend/BFF via cookie | Look up server-side application session | **Not** an OAuth access token with `aud`/`scope` for APIs. |
+| **Server-side session record** | Backend/application | Maintain authentication state and session constraints | Not automatically the Identity Provider's session. |
+| **OAuth access token** | Token-holding client sends to Resource Server | Authorize API access within matching audience/scope | Not a substitute for the browser's session ID in a BFF architecture. |
+| **OAuth refresh token** | OAuth client sends to Authorization Server | Request fresh access tokens per grant/policy | Never send to Resource Servers or expose directly to browser JS in a BFF. |
+| **OIDC ID token / OP session** | ID token for OIDC Client; OP session belongs to Identity Provider | Authenticate user and maintain SSO session at OP | Logging out of BFF does not guarantee OP session or all tokens are revoked. |
 
-**Một access token opaque không đồng nghĩa với session ID.** Cả hai có thể là chuỗi ngẫu nhiên, nhưng nơi xác minh và ý nghĩa khác nhau: access token do Authorization Server cấp cho Resource Server; session ID do ứng dụng quản lý để tìm session state.
+**An opaque access token is not synonymous with a session ID.** Both may be random strings, yet their verifiers and semantics differ: access tokens are issued by the Authorization Server for Resource Servers; session IDs are managed by the application to look up session state.
 
-### 2.2. Stateful session không có nghĩa OAuth token phải là opaque
+### 2.2. Stateful Sessions Do Not Force OAuth Tokens to Be Opaque
 
-BFF có thể lưu **JWT access token** đã ký hoặc **opaque access token** do AS cấp. Session cookie vẫn có thể chỉ là chuỗi ngẫu nhiên. Resource Server xác minh JWT bằng chữ ký/claims hoặc opaque bằng introspection; kiểu dữ liệu trong session store **không quyết định** định dạng access token.
+A BFF can store a signed **JWT access token** or an **opaque access token** issued by the AS. Meanwhile, the session cookie can remain a simple random string. Resource Servers validate JWTs via signatures/claims or opaque tokens via introspection; the session store's data format **does not dictate** the access token format.
 
-Một ứng dụng cũng có thể dùng session store mà **không lưu OAuth token** nếu tất cả chức năng được thực hiện trực tiếp bởi backend dựa trên trạng thái riêng. Ngược lại, hệ thống dùng OAuth mà không có browser session cũng có thể phù hợp cho service-to-service.
+An application can also use a session store **without storing OAuth tokens** if all functionality runs directly inside the backend on its own state. Conversely, systems using OAuth without browser sessions fit service-to-service calls.
 
-## 3. Kiến trúc BFF: browser chỉ giữ session cookie
+## 3. BFF Architecture: Browser Holds Only a Session Cookie
 
-Một mô hình phổ biến là **Backend-for-Frontend (BFF)**. BFF là OAuth Client (thường confidential client), xử lý Authorization Code + PKCE, xác minh ID token theo OIDC nếu áp dụng, lưu OAuth token ở backend và tạo phiên ứng dụng cho browser.
+A common pattern is **Backend-for-Frontend (BFF)**. The BFF acts as an OAuth Client (typically a confidential client), executes Authorization Code + PKCE, verifies OIDC ID tokens when applicable, stores OAuth tokens on the backend, and issues an application session to the browser.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant B as Browser
     participant F as BFF / Web Backend
     participant AS as Authorization Server / OP
     participant S as Session and Token Store
     participant API as Orders Resource Server
 
-    U->>B: Chọn Đăng nhập
+    U->>B: Click Sign In
     B->>F: GET /login
-    F->>S: Tạo state, PKCE và nonce theo luồng
-    F-->>B: Redirect tới AS
+    F->>S: Generate state, PKCE, and nonce per flow
+    F-->>B: Redirect to AS
     B->>AS: Authorization request
-    AS->>AS: Xác thực, kiểm client/grant/consent
-    AS-->>B: Redirect với authorization code
-    B->>F: Callback mang code và state
-    F->>S: Kiểm state và lấy PKCE verifier
-    F->>AS: Đổi code + PKCE + client auth nếu áp dụng
-    AS-->>F: Access token, có thể refresh/ID token
-    F->>F: Xác minh ID token OIDC nếu được cấp
-    F->>S: Lưu authorized-client/token state; tạo session
-    F-->>B: Set-Cookie session ID an toàn
-    B->>F: GET /orders + Cookie session
-    F->>S: Tra phiên và kiểm session policy
-    S-->>F: Principal và token reference hợp lệ
-    F->>API: Bearer access token dành cho orders-api
-    API->>API: Kiểm issuer, audience, expiry, scope, resource policy
-    API-->>F: Danh sách đơn được phép
-    F-->>B: Response nghiệp vụ (không trả token)
+    AS->>AS: Authenticate, check client/grant/consent
+    AS-->>B: Redirect with authorization code
+    B->>F: Callback carrying code and state
+    F->>S: Verify state and retrieve PKCE verifier
+    F->>AS: Exchange code + PKCE + client auth if applicable
+    AS-->>F: Access token, optionally refresh/ID token
+    F->>F: Verify OIDC ID token if issued
+    F->>S: Persist authorized-client/token state; create session
+    F-->>B: Set-Cookie secure session ID
+    B->>F: GET /orders + session Cookie
+    F->>S: Look up session and check session policy
+    S-->>F: Valid principal and token reference
+    F->>API: Bearer access token intended for orders-api
+    API->>API: Check issuer, audience, expiry, scope, resource policy
+    API-->>F: Authorized orders list
+    F-->>B: Business response (no tokens returned)
 ~~~
 
-**Luồng có hai điểm xác minh khác nhau:**
+**The flow has two distinct verification points:**
 
-1. **BFF** xác minh **session cookie/session state** để xác định người đang sử dụng ứng dụng. Với OIDC, BFF đã kiểm ID token đúng `iss`/`aud`/`exp` và các điều kiện theo luồng trước khi tạo session.
-2. **Resource Server** xác minh **OAuth access token** mà BFF gửi, kiểm `iss`, `aud`, `scope`, thời hạn và quyền trên dữ liệu.
+1. **The BFF** verifies the **session cookie/session state** to identify who is using the application. With OIDC, the BFF already validated the ID token's `iss`/`aud`/`exp` and flow checks before creating the session.
+2. **The Resource Server** verifies the **OAuth access token** sent by the BFF, checking `iss`, `aud`, `scope`, expiration, and data permissions.
 
-BFF **không nên trả access token hoặc refresh token về JavaScript** chỉ vì nó có thể lấy token từ store. Nếu UI cần gọi API, thường cho UI gọi route BFF; BFF gọi API với token đúng audience.
+The BFF **should never return access tokens or refresh tokens to JavaScript** merely because it can fetch them from the store. When UI needs API calls, have UI call BFF routes; the BFF calls APIs with tokens matching the right audience.
 
-### 3.1. Vì sao BFF giảm rủi ro token theft?
+### 3.1. Why Does a BFF Reduce Token Theft Risk?
 
-Token không nằm trong `localStorage`, `sessionStorage` hoặc một biến JavaScript trên browser. Cookie `HttpOnly` khiến JavaScript thông thường không thể đọc giá trị cookie trực tiếp. Nhờ đó, một đoạn script độc hại trên trang không dễ sao chép access/refresh token để sử dụng tại API bên ngoài.
+Tokens do not reside in `localStorage`, `sessionStorage`, or browser JavaScript variables. An `HttpOnly` cookie prevents normal JavaScript from reading the cookie value directly. Consequently, a malicious script on the page cannot easily copy access/refresh tokens for external API use.
 
-Nhưng **XSS vẫn có thể gửi request đã xác thực** từ browser bằng cookie của người dùng; `HttpOnly` không phải giải pháp chống XSS toàn diện. Nếu session cookie bị lấy qua máy bị chiếm quyền, proxy sai cấu hình hoặc log, kẻ khác vẫn có thể thử sử dụng phiên. Backend cần CSRF defense, CSP, input/output encoding, session expiry/revocation và các kiểm soát còn lại.
+However, **XSS can still send authenticated requests** from the browser using the user's cookie; `HttpOnly` is not a comprehensive anti-XSS solution. If a session cookie is stolen via a compromised machine, misconfigured proxy, or logs, someone else can attempt to reuse the session. Backends still require CSRF defense, CSP, input/output encoding, session expiry/revocation, and other controls.
 
-### 3.2. Không tự đưa ID token vào Resource Server
+### 3.2. Never Send ID Tokens to Resource Servers
 
-OIDC ID token thường có `aud` là `client_id` của BFF, không phải `orders-api`. BFF dùng ID token để kiểm kết quả xác thực và xây ngữ cảnh phiên; khi gọi `orders-api`, BFF gửi **access token** dành cho Orders API.
+An OIDC ID token typically has `aud` set to the BFF's `client_id`, not `orders-api`. The BFF uses the ID token to verify authentication results and build session context; when calling `orders-api`, the BFF sends the **access token** intended for Orders API.
 
-**Chữ ký hợp lệ từ cùng issuer không biến ID token thành access token.** Cũng không được chuyển tiếp refresh token đến API nghiệp vụ.
+**A valid signature from the same issuer does not turn an ID token into an access token.** Refresh tokens must also never be forwarded to business APIs.
 
-## 4. Session ID là bearer secret
+## 4. Session IDs Are Bearer Secrets
 
-Một session ID nên là **chuỗi không đoán được**, sinh từ **CSPRNG** (bộ sinh số giả ngẫu nhiên an toàn mật mã). Không dùng user ID, timestamp, email, IP address, sequence number hay `java.util.Random` làm giá trị phiên.
+A session ID should be an **unpredictable string** generated from a **CSPRNG** (cryptographically secure pseudorandom number generator). Never use user IDs, timestamps, emails, IP addresses, sequence numbers, or `java.util.Random` as session values.
 
-Ví dụ thiết kế có biên an toàn rộng: sinh **32 byte ngẫu nhiên = 256 bit entropy** rồi mã hóa Base64URL không padding (thường 43 ký tự). Nhiều hệ thống dùng khoảng 128 bit entropy trở lên cho session ID tùy profile và threat model; điều quan trọng là nguồn ngẫu nhiên tốt, uniqueness và quản lý vòng đời đúng.
+A high-margin design example: generate **32 random bytes = 256 bits of entropy** and encode as unpadded Base64URL (typically 43 characters). Many systems target around 128 bits of entropy or higher depending on profile and threat model; what matters is a strong random source, uniqueness, and proper lifecycle management.
 
-### 4.1. Ví dụ Java sinh identifier
+### 4.1. Java Identifier Generation Example
 
 ~~~java
 import java.security.SecureRandom;
@@ -158,17 +158,17 @@ public final class SessionIdGenerator {
 }
 ~~~
 
-Đây **chỉ là ví dụ về CSPRNG/encoding**. Trong Spring ứng dụng thực tế, nên để **framework/session manager đáng tin** cấp, xoay vòng và quản lý session ID; không tự xây toàn bộ hệ thống session bằng đoạn code trên.
+This is **only an example of CSPRNG/encoding**. In real Spring applications, let a **trusted framework/session manager** issue, rotate, and manage session IDs rather than building a custom session system around this snippet.
 
-### 4.2. Opaque cookie không phải cookie được mã hóa
+### 4.2. Opaque Cookies Are Not Encrypted Cookies
 
-Một session cookie có thể chứa duy nhất session ID random. Nó **không cần mang toàn bộ principal/roles** vì server đã có session state. Nếu app đặt toàn bộ user profile, role hoặc token vào cookie rồi ký nó, đó là **client-side session/state token** với threat model khác; không phải mô hình server-side session store thuần túy.
+A session cookie can contain solely the random session ID. It **does not need to carry the full principal/roles** because the server holds session state. Placing the entire user profile, roles, or tokens into a cookie and signing it creates a **client-side session/state token** with a different threat model, not a pure server-side session store.
 
-**Cookie ký không có nghĩa cookie mã hóa**. Với cookie chứa dữ liệu nhạy cảm dù đã ký, browser/thiết bị vẫn có thể nhìn thấy payload nếu không mã hóa. Lựa chọn đơn giản hơn thường là **session ID random + state ở backend**.
+**Signed cookies are not encrypted cookies.** If a cookie contains sensitive data merely signed, browsers/devices can still read the payload unless encrypted. A simpler choice is usually **a random session ID + backend state**.
 
-### 4.3. Hash/HMAC làm lookup key
+### 4.3. Hash/HMAC as Lookup Keys
 
-Có thể lưu khóa tra cứu từ **hash hoặc HMAC** của session ID, thay vì lưu raw cookie ID trong store, nếu giải pháp/session framework hỗ trợ kiến trúc đó:
+You can store a lookup key derived from a **hash or HMAC** of the session ID instead of storing raw cookie IDs in the store, if your session framework supports that architecture:
 
 ~~~text
 cookie sent by browser:
@@ -179,90 +179,90 @@ backend:
   record = sessionStore.get(lookupKey)
 ~~~
 
-Nếu session ID sinh đủ entropy, digest phù hợp có thể giảm tác động của lộ index. HMAC cần khóa riêng, bảo vệ và rotation phù hợp. Không tự áp dụng HMAC vào một framework đã có cơ chế quản lý session mà không hiểu cách tương tác với storage, TTL, logout và distributed nodes.
+If the session ID has sufficient entropy, an appropriate digest can reduce the impact of exposed store indexes. HMAC requires a dedicated key, protection, and rotation. Never bolt custom HMAC logic onto a framework's session manager without understanding how it interacts with storage, TTL, logout, and distributed nodes.
 
-**Hash/HMAC session ID không sửa được lỗi sinh ID dễ đoán**. Nếu session ID chứa user ID hoặc timestamp, attacker có thể thử đoán dù store lưu digest.
+**Hashing/HMACing session IDs does not fix predictable ID generation.** If a session ID embeds a user ID or timestamp, attackers can still guess it even if the store holds digests.
 
-## 5. Lưu gì trong server-side session store?
+## 5. What Should Be Stored in a Server-Side Session Store?
 
-Một session record nên lưu **ít nhất những gì cần để kiểm trạng thái phiên và liên kết tới authorization context**.
+A session record should store **at minimum what is needed to verify session status and link to authorization context**.
 
-| Thuộc tính | Ví dụ | Ghi chú bảo mật |
+| Attribute | Example | Security Notes |
 |---|---|---|
-| `session_lookup_key` | Digest/HMAC hoặc key do framework quản lý | Định danh tra cứu, không ghi raw cookie secret vào log. |
-| `principal_id` | `user-742` | Từ kết quả xác thực đã kiểm, không lấy từ request body. |
-| `created_at` | Thời điểm bắt đầu phiên | Dùng để tính absolute lifetime. |
-| `last_activity_at` | Mốc hoạt động tin cậy gần nhất | Không cập nhật tùy ý từ request lỗi/không xác thực nếu policy không cho. |
-| `idle_expires_at` | Hết hạn do không hoạt động | Ngăn phiên tồn tại vô hạn khi bỏ quên. |
-| `absolute_expires_at` | Hết hạn tối đa từ lúc tạo | Không kéo dài mãi chỉ bằng hoạt động liên tục. |
-| `revoked_at`/`status` | `active` hoặc `revoked` | Hỗ trợ logout và quản trị phiên. |
-| `authentication_context` | Mốc đăng nhập/assurance đã kiểm | Dùng cho reauthentication/step-up nếu cần. |
-| `active_tenant_id` | `tenant-beta`, nếu có | Phải được kiểm membership/policy; không tự cấp quyền mọi tenant. |
-| `csrf_context` | Token/seed tùy cơ chế | Dùng với CSRF strategy server-side khi cần. |
-| `authorized_client_ref` | `grant-81f` | Tham chiếu tới OAuth token/authorized-client store được bảo vệ. |
+| `session_lookup_key` | Digest/HMAC or framework-managed key | Lookup identifier; never log raw cookie secrets. |
+| `principal_id` | `user-742` | From verified authentication result, never from request body. |
+| `created_at` | Session start timestamp | Used to calculate absolute lifetime. |
+| `last_activity_at` | Most recent trusted activity timestamp | Do not arbitrarily update on failed/unauthenticated requests unless policy allows. |
+| `idle_expires_at` | Inactivity expiration | Prevents abandoned sessions from living indefinitely. |
+| `absolute_expires_at` | Maximum lifetime from creation | Prevents infinite extension via continuous activity. |
+| `revoked_at`/`status` | `active` or `revoked` | Supports logout and session administration. |
+| `authentication_context` | Login timestamp/verified assurance level | Used for reauthentication/step-up when needed. |
+| `active_tenant_id` | `tenant-beta`, if applicable | Must check membership/policy; never auto-grant cross-tenant access. |
+| `csrf_context` | Token/seed per mechanism | Used with server-side CSRF strategy when required. |
+| `authorized_client_ref` | `grant-81f` | Reference to protected OAuth token/authorized-client store. |
 
-**Không lưu tùy tiện** nguyên đối tượng user lớn, mật khẩu, private key, raw request, access/refresh token đã giải mã thành loggable DTO hoặc dữ liệu nghiệp vụ không cần thiết. Dữ liệu phiên nên có schema rõ ràng, khả năng nâng cấp phiên bản và thời hạn.
+**Do not dump** huge user objects, passwords, private keys, raw requests, access/refresh tokens flattened into loggable DTOs, or unnecessary business data into sessions. Session data needs a clear schema, versioning support, and expiration.
 
-### 5.1. Có nên lưu access/refresh token trong session record?
+### 5.1. Should Access/Refresh Tokens Live Inside the Session Record?
 
-BFF cần giữ token ở server để gọi API. Có hai cách:
+A BFF must hold tokens server-side to call APIs. There are two options:
 
-- **Lưu token trong session state** được bảo vệ, nếu thư viện hỗ trợ và yêu cầu quy mô nhỏ/đơn giản; phải đánh giá serialization, quyền đọc store, TTL và cách rotate token.
-- **Tách OAuth authorized-client/token store**, giữ trong session một tham chiếu có kiểm soát. Dễ phân quyền độc lập, encryption/rotation/retention của refresh token, và xử lý concurrency riêng.
+- **Store tokens inside protected session state**, if supported by the library and suited to small/simple scale; evaluate serialization, store read permissions, TTLs, and rotation behavior.
+- **Separate OAuth authorized-client/token store**, keeping a controlled reference inside the session. Makes independent permissions, encryption/rotation/retention of refresh tokens, and isolated concurrency easier.
 
-Cả hai đều có thể dùng nếu bảo vệ đủ. **Server-side không tự đồng nghĩa an toàn**: nếu Redis/database bị lộ, token dạng rõ vẫn có thể bị dùng. Với refresh token, cân nhắc mã hóa ở tầng ứng dụng hoặc cơ chế secret store, TLS và giới hạn quyền. Quản lý key riêng, hạn chế dump/snapshot và không in token ra log.
+Both can work if adequately protected. **"Server-side" does not automatically mean safe**: if Redis or a database is breached, plaintext tokens remain usable. For refresh tokens, consider application-layer encryption or a secret store, TLS, and strict access boundaries. Manage keys separately, restrict dumps/snapshots, and never print tokens to logs.
 
-### 5.2. Session store và OAuth token store khác nhau ở vòng đời
+### 5.2. Session Stores and OAuth Token Stores Have Different Lifecycles
 
-- Session cookie có thể hết hạn do idle timeout hoặc người dùng đăng xuất.
-- Access token có `exp` riêng, thường ngắn hơn phiên.
-- Refresh token theo grant/AS, có thể bị rotate/revoke độc lập.
-- Đăng xuất phiên BFF **không tự chứng minh** OP session đã kết thúc hoặc access token cũ được mọi RS vô hiệu hóa.
-- Nếu mất session store, việc khôi phục token store không tự tạo lại một phiên được tin; phải có cơ chế phục hồi xác thực đúng chính sách.
+- Session cookies can expire due to idle timeouts or user logout.
+- Access tokens have their own `exp`, usually shorter than the session.
+- Refresh tokens follow grant/AS lifecycles and can be rotated/revoked independently.
+- Logging out of a BFF session **does not automatically prove** the OP session ended or old access tokens were invalidated across all RSs.
+- If the session store is lost, restoring the token store alone does not recreate a trusted session; authentication recovery must follow policy.
 
-Tránh dùng một trường `expiresAt` duy nhất để diễn giải đồng thời ba thời hạn khác nhau.
+Avoid using a single `expiresAt` field to represent all three distinct lifetimes simultaneously.
 
-## 6. Cookie an toàn cho session ID
+## 6. Secure Cookies for Session IDs
 
-Khi dùng HTTPS và cùng host phục vụ BFF, một lựa chọn cookie nghiêm ngặt:
+Over HTTPS on a single host serving the BFF, a strict cookie configuration looks like:
 
 ~~~http
 Set-Cookie: __Host-session=RANDOM_SESSION_ID; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ~~~
 
-Đây là giá trị minh họa, không phải credential thật. `__Host-` là prefix cookie có ràng buộc bổ sung ở các browser hỗ trợ: phải có `Secure`, `Path=/` và **không được có `Domain`**. Điều này giúp giới hạn khả năng một subdomain ghi đè cookie cho host khác.
+This is an illustrative value, not a real credential. `__Host-` is a cookie prefix enforcing extra rules in supporting browsers: it must have `Secure`, `Path=/`, and **no `Domain`**. This limits the ability of a subdomain to overwrite cookies for another host.
 
-| Thuộc tính | Tác dụng | Điều cần hiểu |
+| Attribute | Effect | What to Understand |
 |---|---|---|
-| `Secure` | Browser chỉ gửi cookie trên kết nối HTTPS phù hợp quy tắc. | Vẫn cần TLS đúng tại proxy/BFF; Secure không thay TLS. |
-| `HttpOnly` | JavaScript không thể đọc cookie trực tiếp qua `document.cookie`. | XSS vẫn có thể gửi request bằng session hiện tại. |
-| `SameSite=Lax` | Hạn chế gửi cookie trong nhiều tình huống cross-site. | Không thay CSRF token/Origin checks; lựa chọn phụ thuộc luồng điều hướng. |
-| `SameSite=Strict` | Hạn chế cross-site mạnh hơn. | Có thể ảnh hưởng đăng nhập/redirect từ IdP hoặc liên kết ngoài. |
-| `SameSite=None; Secure` | Cho phép các kịch bản cross-site khi browser/chính sách chấp nhận. | Tăng yêu cầu phòng CSRF và phụ thuộc chính sách third-party cookies. |
-| `Path=/` | Cookie dùng trong phạm vi path này. | Là ràng buộc gửi cookie, không phải phân quyền server. |
-| **Không có `Domain`** | Giữ cookie host-only. | Giảm bề mặt truy cập/ghi cookie từ subdomain. |
-| `Max-Age`/`Expires` | Điều khiển thời hạn lưu ở browser. | **Không thay** expiration phía server. |
+| `Secure` | Browser sends cookie only over HTTPS per rules. | Still requires valid TLS at proxy/BFF; Secure does not replace TLS. |
+| `HttpOnly` | JavaScript cannot read the cookie directly via `document.cookie`. | XSS can still issue requests using the active session. |
+| `SameSite=Lax` | Restricts cookie sending in many cross-site scenarios. | Does not replace CSRF tokens/Origin checks; choice depends on navigation flows. |
+| `SameSite=Strict` | Tighter cross-site restriction. | May disrupt IdP login redirects or external links. |
+| `SameSite=None; Secure` | Permits cross-site cases when browser/policies allow. | Increases CSRF requirements and depends on third-party cookie policies. |
+| `Path=/` | Cookie applies to this path scope. | Transmission constraint, not server authorization. |
+| **Omit `Domain`** | Keeps cookie host-only. | Reduces subdomain access/cookie-injection surface. |
+| `Max-Age`/`Expires` | Controls browser storage lifetime. | **Does not replace** server-side expiration. |
 
-Nếu dùng cookie tên khác như `SESSION` của một cấu hình Spring Session, prefix `__Host-` chỉ có hiệu lực nếu **thực sự đặt tên cookie có prefix và thỏa đầy đủ ràng buộc**. Đặt text `__Host-session` trong tài liệu không tự thay đổi cấu hình framework.
+If using another cookie name such as `SESSION` from a Spring Session setup, the `__Host-` prefix applies only if you **actually configure the prefixed name and satisfy all constraints**. Writing `__Host-session` in documentation does not alter framework configuration automatically.
 
-### 6.1. Cookie phiên và persistent session
+### 6.1. Session Cookies vs. Persistent Sessions
 
-Một session cookie không có `Max-Age`/`Expires` thường được coi là phiên của trình duyệt, nhưng hành vi khôi phục phiên/restore tabs phụ thuộc browser. Server **phải có idle và absolute expiry** bất kể browser giữ cookie bao lâu.
+A session cookie omitting `Max-Age`/`Expires` is treated as a browser-session cookie, yet tab/session-restore behavior depends on the browser. The server **must enforce idle and absolute expirations** regardless of how long the browser keeps the cookie.
 
-Chức năng **Remember me** nên được thiết kế riêng, có hạn sử dụng, rotation/revocation và xác thực lại phù hợp; không kéo dài session ID vô hạn chỉ vì người dùng chọn “giữ đăng nhập”.
+**Remember me** features must be designed separately with bounded lifetimes, rotation/revocation, and appropriate reauthentication; never make a session ID immortal just because the user checked "keep me signed in."
 
-### 6.2. Reverse proxy và TLS termination
+### 6.2. Reverse Proxies and TLS Termination
 
-Nếu HTTPS kết thúc tại proxy/gateway, backend phải cấu hình đúng thông tin request an toàn để phát cookie `Secure` và tạo redirect URL chính xác. Chỉ tin forwarded headers từ **proxy đã xác thực/được cấu hình**, không tin mọi `X-Forwarded-Proto` do Internet tự gửi.
+When HTTPS terminates at a proxy/gateway, the backend must be configured properly to recognize secure external requests so it sets `Secure` cookies and builds accurate redirect URLs. Trust forwarded headers only from **authenticated/configured proxies**, never arbitrary Internet-supplied `X-Forwarded-Proto` headers.
 
-**HSTS, TLS end-to-end phù hợp và bảo vệ proxy–app** là các phần của cùng threat model. Cookie `Secure` không bù được khi ứng dụng để lộ session ID trong log hoặc HTTP nội bộ không được bảo vệ.
+**HSTS, proper end-to-end TLS, and protecting proxy-to-app links** belong to the same threat model. A `Secure` cookie cannot compensate for leaking session IDs in logs or over unprotected internal HTTP.
 
-## 7. Session fixation và session rotation
+## 7. Session Fixation and Session Rotation
 
-**Session fixation** xảy ra khi attacker khiến nạn nhân sử dụng một session ID mà attacker đã biết, rồi chờ nạn nhân đăng nhập để chiếm phiên sau khi nó được nâng cấp thành authenticated.
+**Session fixation** occurs when an attacker forces a victim to use a session ID the attacker already knows, then waits for the victim to sign in so the attacker hijacks the newly authenticated session.
 
-**Quy tắc:** khi chuyển từ anonymous/pre-auth session sang authenticated session, phải **đổi session ID** hoặc tạo phiên mới và bảo đảm ID cũ không còn đại diện cho quyền đăng nhập.
+**Rule:** when transitioning from an anonymous/pre-auth session to an authenticated session, **rotate the session ID** or create a fresh session and ensure the old ID no longer grants authenticated access.
 
 ~~~mermaid
 sequenceDiagram
@@ -270,47 +270,47 @@ sequenceDiagram
     participant B as Browser
     participant A as Web Backend
     participant S as Session Store
-    B->>A: Có session ID cũ /anonymous
-    A->>A: Hoàn tất OAuth login và xác minh ID token
-    A->>S: Rotate/migrate session state an toàn
-    S-->>A: Session ID mới, ID cũ không còn quyền
-    A-->>B: Set-Cookie session ID mới
-    B->>A: Request tiếp theo với cookie mới
-    A->>S: Kiểm session ID mới, expiry và trạng thái
+    B->>A: Holds old/anonymous session ID
+    A->>A: Complete OAuth login and verify ID token
+    A->>S: Safely rotate/migrate session state
+    S-->>A: New session ID; old ID loses privilege
+    A-->>B: Set-Cookie new session ID
+    B->>A: Next request with new cookie
+    A->>S: Verify new session ID, expiry, and state
     S-->>A: Authenticated principal
 ~~~
 
-### 7.1. Khi nào nên đổi ID?
+### 7.1. When Should IDs Be Rotated?
 
-- **Sau login thành công** hoặc nâng session từ anonymous sang authenticated.
-- **Sau nâng quyền** hoặc reauthentication nhạy cảm, theo policy.
-- Khi phát hiện rủi ro session fixation hoặc compromise, có thể invalidate phiên cũ, yêu cầu xác thực lại.
-- Định kỳ rotate phiên nếu ứng dụng yêu cầu, nhưng phải xử lý concurrent requests và session mapping đúng.
+- **After successful login** or upgrading a session from anonymous to authenticated.
+- **After privilege escalation** or sensitive reauthentication, per policy.
+- Upon detecting session fixation or compromise risks—invalidate the old session and require reauthentication.
+- Periodically if required by app policy, provided concurrent requests and session mapping are handled cleanly.
 
-**Không nhất thiết rotate session ID mỗi request**; điều này có thể gây race, mất trạng thái, spam cookie và làm hệ thống phân tán khó vận hành. Phải đảm bảo ID cũ không tiếp tục có quyền theo yêu cầu security policy.
+**You do not necessarily need to rotate session IDs on every single request**; doing so can trigger races, lost state, cookie churn, and distributed operational headaches. Ensure the old ID ceases granting privileges per security policy.
 
-### 7.2. Không chỉ thay cookie trên browser
+### 7.2. Do Not Only Swap the Browser Cookie
 
-Nếu logout hoặc rotate mà **bản ghi phiên cũ vẫn active trên server**, attacker có cookie cũ vẫn có thể dùng. Cần invalidate/delete/mark revoked phía store và bảo đảm các node không nhận trạng thái cũ.
+If logout or rotation leaves the **old session record active on the server**, an attacker holding the old cookie can still use it. Invalidate/delete/mark revoked in the store and ensure nodes do not accept stale state.
 
-Nếu dùng middleware/session framework, dùng cơ chế **session fixation protection** được hỗ trợ thay vì tự viết thuật toán rotate cookie không đồng bộ với store.
+When using middleware/session frameworks, enable built-in **session fixation protection** rather than hand-rolling cookie rotation out of sync with the store.
 
-## 8. Thời hạn idle, absolute và kiểm tra mỗi request
+## 8. Idle Timeouts, Absolute Timeouts, and Per-Request Checks
 
-Server-side session nên có nhiều giới hạn:
+Server-side sessions should enforce multiple bounds:
 
-| Giới hạn | Ví dụ | Mục đích |
+| Limit | Example | Purpose |
 |---|---|---|
-| **Idle timeout** | 20–30 phút không hoạt động | Giảm cửa sổ phiên bỏ quên; con số là ví dụ tùy rủi ro. |
-| **Absolute timeout** | 8–12 giờ từ login | Không cho phiên sống vô hạn vì hoạt động liên tục. |
-| **Reauthentication freshness** | Yêu cầu đăng nhập/MFA lại khi thao tác tài chính | Không nhầm session còn hiệu lực với mức assurance còn đủ. |
-| **Access token TTL** | 5–15 phút | Giới hạn thời gian dùng bearer token ở Resource Server. |
-| **Refresh token lifetime** | Theo AS/grant/rotation policy | Giới hạn khả năng xin access token mới. |
-| **Revocation** | Logout, khóa user, bị gỡ tenant | Vô hiệu hóa phiên trước khi hết hạn thường lệ. |
+| **Idle timeout** | 20–30 minutes of inactivity | Shrinks exposure window of abandoned sessions; numbers are risk-dependent examples. |
+| **Absolute timeout** | 8–12 hours since login | Prevents sessions from living forever through constant activity. |
+| **Reauthentication freshness** | Require re-login/MFA for financial actions | Never confuse an active session with sufficient current assurance level. |
+| **Access token TTL** | 5–15 minutes | Bounds bearer token usability at Resource Servers. |
+| **Refresh token lifetime** | Per AS/grant/rotation policy | Bounds ability to mint new access tokens. |
+| **Revocation** | Logout, user disabled, tenant removal | Invalidates sessions before scheduled expiration. |
 
-Các số chỉ là ví dụ thiết kế, không phải chuẩn bắt buộc cho mọi hệ thống.
+These numbers are design examples, not universal mandates.
 
-### 8.1. Quy trình kiểm tra khi nhận cookie
+### 8.1. Verification Flow on Receiving a Cookie
 
 ~~~text
 function authenticateSession(sessionCookie):
@@ -338,59 +338,59 @@ function authenticateSession(sessionCookie):
     return trustedPrincipalAndSessionContext(record)
 ~~~
 
-Kiểm tra **cả idle và absolute** ở backend, ngay cả khi Redis/JDBC có TTL. Redis TTL giúp dọn key nhưng không tự biểu diễn mọi quy tắc authorization, session status và absolute lifetime. Nếu thiếu dữ liệu hoặc store không sẵn sàng, **fail closed**, không coi cookie tự thân là đủ quyền.
+Check **both idle and absolute expiration** in backend code, even when Redis/JDBC manages TTLs. Redis TTL cleans up expired keys, yet does not automatically express all authorization rules, session statuses, and absolute lifetime policies. If data is missing or the store is unavailable, **fail closed**—never treat a cookie alone as sufficient proof.
 
-### 8.2. Khi session hết hạn giữa request dài
+### 8.2. When a Session Expires Mid-Long Request
 
-Với upload, report hoặc giao dịch dài, cần xác định chính sách: kiểm phiên lúc bắt đầu đã đủ hay phải kiểm thêm trước commit/gửi kết quả? Với thao tác giá trị cao, cân nhắc **recheck authorization tại thời điểm thực thi**, transaction boundary và hạn chế race giữa quyền bị thu hồi với request đang chạy.
+For uploads, reports, or long transactions, define a clear policy: is checking the session at request start enough, or must you re-check before committing/returning results? For high-value actions, consider **rechecking authorization at execution time**, enforcing transaction boundaries, and guarding against races between revoked privileges and in-flight requests.
 
-### 8.3. Logout và session invalidation
+### 8.3. Logout and Session Invalidation
 
-Đăng xuất cần:
+Logout requires:
 
-1. Invalidate/delete/mark revoked bản ghi phiên trên server.
-2. Trả cookie bị xóa hoặc hết hạn, **đúng tên/path/domain/attributes** để browser không gửi lại.
-3. Xóa/liên kết lại authorized-client/token state theo chính sách; cân nhắc revoke refresh token và access token nếu AS hỗ trợ.
-4. Không giả định logout khỏi BFF tự làm OP session hoặc mọi JWT access token không còn hiệu lực.
+1. Invalidating/deleting/marking revoked the server-side session record.
+2. Returning a cleared or expired cookie **matching exact name/path/domain/attributes** so the browser stops sending it.
+3. Removing/unlinking authorized-client/token state per policy; consider revoking refresh tokens and access tokens if AS supports it.
+4. Never assuming BFF logout automatically terminates the OP session or invalidates every JWT access token.
 
-**Chỉ xóa cookie tại browser là chưa đủ** nếu session ID phía server còn active và đã bị attacker sao chép.
+**Clearing the cookie in the browser alone is insufficient** if the server-side session ID stays active and an attacker already copied it.
 
-## 9. Chọn nơi lưu session: Redis, JDBC hay bộ nhớ
+## 9. Choosing Where to Store Sessions: Redis, JDBC, or Memory
 
-| Kho | Ưu điểm | Rủi ro/vấn đề |
+| Store | Pros | Risks / Issues |
 |---|---|---|
-| **In-memory từng instance** | Đơn giản, nhanh, ít phụ thuộc ngoài | Mất phiên khi restart; nhiều node phải dùng sticky session hoặc chia sẻ store; khó invalidate toàn cụm. |
-| **Redis / distributed key-value** | Tra cứu nhanh, TTL, chia sẻ giữa các node, phù hợp nhiều ứng dụng web | Cần TLS, ACL, eviction policy, failover/replication, protection của snapshot và cache consistency. |
-| **JDBC/relational database** | Transaction/durability, vận hành cùng DB quen thuộc | Chi phí I/O, cleanup expired records, index/locking, quy mô cao cần tối ưu. |
-| **Dedicated session service** | Tách chính sách, có audit/thu hồi trung tâm | Tăng phụ thuộc mạng, latency, tính sẵn sàng và quyền API. |
+| **Per-instance in-memory** | Simple, fast, few external dependencies | Lost on restart; multi-node requires sticky sessions or shared store; hard to invalidate cluster-wide |
+| **Redis / distributed key-value** | Fast lookups, TTLs, shared across nodes, fits many web apps | Requires TLS, ACLs, proper eviction policy, failover/replication, snapshot protection, cache consistency |
+| **JDBC/relational database** | Transactions/durability, familiar DB operations | I/O overhead, expired-record cleanup, indexing/locking, high scale needs tuning |
+| **Dedicated session service** | Centralized policy, auditing, and revocation | Adds network dependency, latency, availability, and API authorization concerns |
 
-### 9.1. Redis không mặc định là kho secret an toàn
+### 9.1. Redis Is Not Automatically a Secure Secret Store
 
-Nếu Redis giữ session hoặc OAuth credentials:
+When Redis holds sessions or OAuth credentials:
 
-- Không public Redis endpoint; đặt trong mạng hạn chế và yêu cầu **TLS/authentication/ACL** phù hợp.
-- Tách credentials/roles của ứng dụng, giới hạn key patterns/commands khi có thể.
-- Không log raw session ID/refresh token trong key names hoặc value dump.
-- Đánh giá RDB/AOF snapshot, backup, replication và quyền admin vì chúng có thể chứa dữ liệu nhạy cảm.
-- Không dùng eviction policy khiến key active bị xóa tùy ý mà ứng dụng lại **fail open**.
-- Thiết lập session expiry ở store và kiểm absolute expiry tại app.
-- Giám sát saturation, latency, key eviction, failover và session creation rate.
+- Never expose Redis publicly; place it on a restricted network and enforce **TLS/authentication/ACLs**.
+- Separate application credentials/roles and restrict key patterns/commands where possible.
+- Never embed raw session IDs/refresh tokens in loggable key names or value dumps.
+- Evaluate RDB/AOF snapshots, backups, replication, and admin access since they may hold sensitive data.
+- Never use an eviction policy that arbitrarily evicts active keys while the application **fails open**.
+- Configure store TTLs and enforce absolute expiration in application logic.
+- Monitor saturation, latency, key evictions, failovers, and session creation rates.
 
-Nếu store tạm lỗi, ứng dụng có thể phải trả lỗi/đề nghị đăng nhập lại theo chính sách; **không nhận cookie chưa tra được** vì mục tiêu availability.
+If the store temporarily fails, the app may return errors or prompt re-login per policy; **never accept unverified cookies** for the sake of availability.
 
-### 9.2. JDBC cần schema, TTL và cleanup rõ
+### 9.2. JDBC Needs Clear Schema, TTL, and Cleanup
 
-Với database-backed session, cần index tra ID và expiration, transaction phù hợp, job xóa phiên hết hạn và công cụ invalidate theo user/device. Dùng connection/service account với **least privilege**; tránh cho một API đọc token/phiên của mọi ứng dụng nếu không cần.
+With database-backed sessions, maintain indexes on lookup IDs and expirations, proper transactions, cleanup jobs for expired records, and revocation tools per user/device. Use **least-privilege** connection/service accounts; avoid letting one API read every application's tokens/sessions unnecessarily.
 
-### 9.3. Java serialization và phiên bản dữ liệu
+### 9.3. Java Serialization and Data Versioning
 
-Session thường chứa đối tượng Java. **Không deserialise dữ liệu tùy ý từ nguồn không tin**, đặc biệt với Java native object serialization không được giới hạn. Ưu tiên định dạng schema rõ, danh sách kiểu được phép, giới hạn kích thước và versioning.
+Sessions often contain Java objects. **Never deserialize arbitrary data from untrusted sources**, especially unrestricted Java native object serialization. Prefer explicit schemas, type allowlists, size bounds, and versioning.
 
-Khi rolling deployment, node cũ và mới có thể đọc phiên do phiên bản khác ghi. Cần migration schema/backward compatibility hoặc kế hoạch invalidate có kiểm soát; **không vô tình biến lỗi deserialize thành phiên authenticated mặc định**.
+During rolling deployments, old and new nodes may read sessions written by different versions. Plan schema migrations/backward compatibility or controlled invalidation; **never accidentally let a deserialization error turn into a default authenticated session**.
 
-## 10. Lưu OAuth token và xử lý refresh đồng thời
+## 10. Storing OAuth Tokens and Handling Concurrent Refreshes
 
-Trong BFF, browser chỉ gửi session cookie. Backend dùng session để tìm **OAuth authorized-client/token state**, lấy access token dành cho API, và nếu cần thì dùng refresh token trao đổi với Authorization Server.
+In a BFF, the browser sends only the session cookie. The backend uses the session to look up **OAuth authorized-client/token state**, retrieve the API access token, and refresh via the Authorization Server when needed.
 
 ~~~text
 Browser --session cookie--> BFF
@@ -400,11 +400,11 @@ BFF --access token (aud=orders-api)--> Orders Resource Server
 BFF --refresh token--> Authorization Server token endpoint
 ~~~
 
-Access token phải có issuer, audience, scope và thời hạn phù hợp; **không đưa refresh token vào cookie hoặc JSON response cho browser**. Phải phân biệt vòng đời session, access token và refresh token: một token hết hạn không tự đồng nghĩa browser session đã hết hạn, và browser session hết hạn không làm mọi access token còn sống bị thu hồi.
+Access tokens must carry valid issuer, audience, scope, and lifetimes; **never put refresh tokens into cookies or JSON responses to the browser**. Separate session, access token, and refresh token lifecycles: an expired token does not automatically expire the browser session, and an expired browser session does not automatically revoke live access tokens.
 
-### 10.1. Đồng thời refresh với refresh token rotation
+### 10.1. Concurrent Refresh with Refresh Token Rotation
 
-Hai request đến cùng lúc có thể nhận thấy access token hết hạn trên hai BFF instance. Nếu cả hai cùng dùng một refresh token `R1`:
+Two concurrent requests can notice an expired access token on two BFF instances. If both present the same refresh token `R1`:
 
 ~~~mermaid
 sequenceDiagram
@@ -413,28 +413,28 @@ sequenceDiagram
     participant B as BFF instance B
     participant S as Token Store
     participant AS as Authorization Server
-    A->>S: Đọc refresh token R1
-    B->>S: Đọc refresh token R1
+    A->>S: Read refresh token R1
+    B->>S: Read refresh token R1
     A->>AS: Refresh R1
-    AS-->>A: Access A2 và Refresh R2
+    AS-->>A: Access A2 and Refresh R2
     B->>AS: Refresh R1
-    AS-->>B: invalid_grant hoặc reuse detected
-    A->>S: Ghi R2
-    B->>S: Có nguy cơ xử lý sai token family
+    AS-->>B: invalid_grant or reuse detected
+    A->>S: Write R2
+    B->>S: Risk of mishandling token family
 ~~~
 
-Với nhiều triển khai refresh token rotation, `R1` bị vô hiệu sau khi được AS sử dụng thành công. Lần dùng thứ hai có thể bị xem là token reuse, dẫn tới `invalid_grant` hoặc chính sách thu hồi cả token family.
+With many refresh token rotation implementations, `R1` is invalidated after successful use at the AS. The second attempt can be flagged as token reuse, triggering `invalid_grant` or revoking the entire token family.
 
-**Chiến lược phù hợp:**
+**Recommended strategy:**
 
-1. Chỉ một request/worker thực hiện refresh cho cùng grant tại một thời điểm (**single-flight hoặc lock phân tán**).
-2. Sau khi có lock, **đọc lại** token store; nếu request khác đã refresh, sử dụng bản mới.
-3. Ghi access/refresh token mới bằng **compare-and-set/version** hoặc cơ chế atomic tương đương; không để kết quả cũ ghi đè mới.
-4. Lock phải có timeout, xử lý crash, stale owner và chiến lược fail closed.
-5. Không retry vô hạn bằng refresh token cũ khi AS trả `invalid_grant`; xử lý theo token family/revoke/relogin policy.
-6. Nếu AS đã phát refresh token mới nhưng process crash trước khi lưu, có thể không khôi phục được grant; cần kế hoạch buộc xác thực lại khi cần.
+1. Allow only one request/worker to refresh a given grant at a time (**single-flight or distributed lock**).
+2. After acquiring the lock, **re-read** the token store; if another request already refreshed, use the updated token.
+3. Persist new access/refresh tokens via **compare-and-set/versioning** or equivalent atomic operation; never let stale results overwrite newer ones.
+4. Locks must have timeouts, crash/stale-owner handling, and fail-closed behavior.
+5. Never infinitely retry an old refresh token when the AS returns `invalid_grant`; follow token family/revocation/re-login policy.
+6. If the AS issued a new refresh token but the process crashed before saving it, grant recovery may be impossible; plan to force reauthentication when needed.
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~text
 function getAccessTokenForSession(session):
@@ -470,9 +470,9 @@ function getAccessTokenForSession(session):
         return result.accessToken
 ~~~
 
-Đây là **mô hình**, không phải triển khai distributed lock hoàn chỉnh. Cách AS xử lý concurrency, rotation, reuse và token family tùy provider/profile. Nếu framework đã có authorized-client manager phù hợp, nên dùng/kiểm kỹ nó thay vì tự viết vòng refresh.
+This is a **conceptual pattern**, not a complete distributed lock implementation. How the AS handles concurrency, rotation, reuse, and token families varies by provider/profile. If your framework provides a vetted authorized-client manager, use and verify it thoroughly instead of rolling custom refresh loops.
 
-### 10.2. Thời hạn độc lập
+### 10.2. Independent Lifetimes
 
 ~~~text
 session.idle_expires_at       != access_token.exp
@@ -480,65 +480,65 @@ session.absolute_expires_at   != refresh_token.expires_at
 OP_session_expiry             != BFF_session_expiry
 ~~~
 
-Không dùng một trường `expiresAt` duy nhất để đại diện cho tất cả. Khi access token hết hạn, BFF **có thể** refresh nếu session vẫn hợp lệ và grant cho phép. Khi session hết hạn, BFF phải từ chối cookie dù access token server-side còn hạn.
+Never overload a single `expiresAt` field for everything. When an access token expires, the BFF **can** refresh if the session remains valid and the grant permits. When the session expires, the BFF must reject the cookie even if server-side access tokens have not yet expired.
 
-## 11. CSRF, XSS và session cookie
+## 11. CSRF, XSS, and Session Cookies
 
-### 11.1. Cookie tự động được gửi tạo nguy cơ CSRF
+### 11.1. Auto-Sent Cookies Create CSRF Risk
 
-Browser gửi session cookie theo luật cookie; người dùng không cần tự thêm Authorization header. Nếu không có bảo vệ **Cross-Site Request Forgery (CSRF)**, trang độc hại có thể thử khiến browser đã đăng nhập gửi request thay đổi trạng thái tới BFF.
+Browsers send session cookies per cookie rules without requiring users or JS to attach an Authorization header manually. Without **Cross-Site Request Forgery (CSRF)** defense, malicious pages can try inducing logged-in browsers to send state-changing requests to the BFF.
 
-Với ứng dụng xác thực bằng cookie, nên áp dụng:
+For cookie-authenticated apps, apply:
 
-- **CSRF token** do framework tạo và xác minh cho các request thay đổi trạng thái, theo thiết kế synchronizer token hoặc cơ chế tương đương.
-- Kiểm **Origin/Referer** hoặc Fetch Metadata khi phù hợp, làm lớp phòng vệ bổ sung.
-- Cookie `SameSite=Lax`/`Strict` tùy luồng đăng nhập; `SameSite` là **defense in depth**, không thay CSRF strategy.
-- Không để GET gây thay đổi dữ liệu; bảo vệ endpoint POST/PUT/PATCH/DELETE phù hợp.
-- Cấu hình CORS chính xác nếu frontend khác origin; **CORS không phải giải pháp CSRF toàn diện**.
+- Framework-generated and -verified **CSRF tokens** on state-changing requests, using synchronizer tokens or an equivalent pattern.
+- **`Origin`/`Referer`** or Fetch Metadata checks where appropriate as an extra layer.
+- `SameSite=Lax`/`Strict` tailored to login flows; `SameSite` is **defense in depth**, not a replacement for a CSRF strategy.
+- Never allow GET to mutate state; protect POST/PUT/PATCH/DELETE endpoints appropriately.
+- Strict CORS if frontend runs on a different origin; **CORS is not a complete CSRF solution**.
 
-**`HttpOnly` không chặn CSRF.** Nó hạn chế JavaScript đọc cookie, nhưng browser vẫn gửi cookie theo chính sách.
+**`HttpOnly` does not stop CSRF.** It prevents JavaScript from reading cookies, while browsers still attach cookies per policy.
 
-### 11.2. BFF không loại bỏ XSS
+### 11.2. BFF Does Not Eliminate XSS
 
-BFF giữ access/refresh token ở server giúp JavaScript thông thường **khó sao chép OAuth token**, nhưng XSS vẫn có thể thực hiện hành động thay người dùng qua BFF trong browser của họ. Vì vậy vẫn phải dùng output encoding, CSP, kiểm dữ liệu đầu vào, hạn chế script bên thứ ba và authorization từng endpoint.
+Keeping access/refresh tokens on the server makes it **harder for normal JavaScript to steal raw OAuth tokens**, yet XSS can still perform actions on the user's behalf through the BFF in their browser. Therefore output encoding, CSP, input validation, third-party script restrictions, and per-endpoint authorization remain essential.
 
-Đối với thao tác nhạy cảm, có thể yêu cầu **reauthentication/step-up**, xác nhận giao dịch và kiểm authorization lại trước commit. `HttpOnly` không biến một trình duyệt đã bị XSS thành môi trường tin cậy.
+For sensitive actions, consider **reauthentication/step-up**, transaction confirmation, and re-checking authorization before commit. `HttpOnly` does not turn an XSS-compromised browser into a trusted environment.
 
-### 11.3. Login CSRF và authorization flow
+### 11.3. Login CSRF and Authorization Flows
 
-Trong Authorization Code + PKCE/OIDC:
+In Authorization Code + PKCE/OIDC:
 
-- `state` ràng buộc/củng cố luồng authorization và bảo vệ trước các biến thể CSRF/mix-up theo profile.
-- `code_challenge`/`code_verifier` ràng buộc việc đổi authorization code.
-- `nonce` trong các luồng OIDC cần thiết giúp kiểm ID token gắn với yêu cầu xác thực.
-- CSRF token của ứng dụng bảo vệ các **thao tác thay đổi trạng thái sau login**.
+- `state` binds/hardens the authorization flow and protects against CSRF/mix-up variants per profile.
+- `code_challenge`/`code_verifier` binds authorization code exchange.
+- `nonce` in applicable OIDC flows binds ID tokens to authentication requests.
+- Application CSRF tokens protect **post-login state-changing operations**.
 
-Không dùng một giá trị tùy ý để thay cả bốn vai trò. Nếu session trước login giữ `state`/PKCE verifier, cần chống session fixation và bảo vệ callback correlation.
+Never overload a single arbitrary value to fulfill all four roles. If pre-login sessions store `state`/PKCE verifiers, enforce session fixation protection and protect callback correlation.
 
-### 11.4. Trường hợp frontend khác origin
+### 11.4. When Frontend Has a Different Origin
 
-Cookie có thể phải dùng `SameSite=None; Secure` trong ngữ cảnh cross-site được browser chấp nhận, nhưng phải tính thêm chính sách third-party cookies, CSRF, CORS credentials và Origin allowlist. Không bật CORS wildcard cho request có credentials. Nếu có thể, bố trí frontend và BFF dưới cùng site/origin để đơn giản hóa threat model.
+Cookies may require `SameSite=None; Secure` in cross-site contexts permitted by browsers, requiring attention to third-party cookie policies, CSRF, CORS credentials, and origin allowlists. Never enable wildcard CORS for credentialed requests. Whenever feasible, host frontend and BFF under the same site/origin to simplify the threat model.
 
-## 12. Session store phân tán và khả năng thu hồi
+## 12. Distributed Session Stores and Revocation
 
-Ứng dụng production thường có nhiều BFF instance. Nếu phiên chỉ nằm trong bộ nhớ của một node, request tới node khác sẽ không tìm thấy phiên. Hai lựa chọn:
+Production apps typically run multiple BFF instances. If sessions live solely in one node's memory, requests hitting another node lose the session. Two options:
 
-1. **Sticky sessions:** load balancer ưu tiên cùng instance; đơn giản nhưng giảm khả năng failover và khó invalidate toàn cụm.
-2. **Distributed store:** Redis, JDBC hoặc session service; các instance cùng đọc trạng thái nhưng phải xử lý consistency, độ trễ, TTL và failover.
+1. **Sticky sessions:** load balancer routes users to the same instance; simple yet weakens failover and makes cluster-wide invalidation difficult.
+2. **Distributed store:** Redis, JDBC, or a session service; instances share state while handling consistency, latency, TTLs, and failover.
 
-### 12.1. Những điều kiện bất biến
+### 12.1. Required Invariants
 
-- Logout tại instance A → instance B **không được nhận cookie cũ** sau khi trạng thái revoke có hiệu lực theo cam kết.
-- Session ID được rotate khi login → ID cũ không được truy cập đặc quyền authenticated.
-- Khi user bị khóa hoặc bị gỡ khỏi tenant, policy phải có cơ chế kiểm lại/invalidate để không dùng quyền lỗi thời quá giới hạn.
-- Refresh token mới không bị node khác ghi đè bằng refresh token cũ.
-- Session store bị lỗi hoặc record không đọc/validate được → **fail closed**, không coi cookie có định dạng hợp lệ là một phiên authenticated.
+- Logout on instance A -> instance B **must reject the old cookie** once revocation takes effect per SLA.
+- Session ID rotated at login -> old ID must not grant authenticated privileges.
+- User locked or removed from tenant -> policy must recheck/invalidate so stale privileges do not persist beyond limits.
+- New refresh tokens must never be overwritten by stale refresh tokens from another node.
+- Session store down or record unreadable/unvalidated -> **fail closed**; never treat a syntactically valid cookie as an authenticated session.
 
-Cache local trước distributed store có thể khiến revocation bị chậm. Không quảng cáo “logout tức thì trên mọi node” nếu cấu hình cache làm token/phiên đã revoke vẫn được nhận trong một khoảng thời gian.
+Local caches sitting in front of a distributed store can delay revocation. Never claim "instant cluster-wide logout" if local caching keeps revoked tokens/sessions accepted for a window.
 
-### 12.2. Metrics và telemetry an toàn
+### 12.2. Safe Metrics and Telemetry
 
-Ví dụ chỉ số vận hành:
+Example operational metrics:
 
 ~~~text
 session_lookup_success_rate
@@ -552,19 +552,19 @@ refresh_rotation_failures_count
 csrf_rejected_requests_count
 ~~~
 
-**Không dùng raw session ID, bearer token, refresh token hoặc email làm metric label**. Những giá trị đó vừa có thể làm lộ credential, vừa tăng cardinality. Logs/traces nên giữ mã lỗi, route template, service, request/trace ID đã được kiểm, không ghi `Cookie`/`Authorization`.
+**Never use raw session IDs, bearer tokens, refresh tokens, or emails as metric labels.** Those both leak credentials and explode cardinality. Logs/traces should record error codes, route templates, service names, and verified request/trace IDs—never `Cookie`/`Authorization`.
 
-### 12.3. Redis outage không phải lý do fail open
+### 12.3. A Redis Outage Is Not a Reason to Fail Open
 
-Nếu Redis/JDBC không sẵn sàng, ứng dụng có thể trả lỗi dịch vụ tạm thời hoặc yêu cầu reauthentication theo chính sách. Tuy nhiên, **không cấp quyền dựa trên cookie khi chưa đọc được session record**. Nếu có cơ chế cache dự phòng, cần đánh giá TTL, invalidation và ranh giới thu hồi riêng.
+If Redis/JDBC is unreachable, the app can return temporary service errors or prompt reauthentication per policy. However, **never authorize requests from a cookie without reading a valid session record**. If fallback caching exists, evaluate its TTL, invalidation, and revocation boundaries separately.
 
-## 13. Spring Security và Spring Session: ví dụ triển khai
+## 13. Spring Security and Spring Session: Implementation Examples
 
-Đối với web application Java/Spring, nên tận dụng các thành phần đã được kiểm chứng thay vì tự viết session protocol. **Spring Security** xử lý authentication, session fixation và CSRF; **Spring Session** có thể thay session storage mặc định bằng Redis/JDBC để chia sẻ giữa các instance.
+For Java/Spring web applications, rely on vetted components instead of rolling custom session protocols. **Spring Security** handles authentication, session fixation, and CSRF; **Spring Session** can back HTTP sessions with Redis/JDBC for multi-instance sharing.
 
-Các ví dụ dưới đây mang tính **minh họa kiến trúc**. Cần kiểm tra API, dependency và hành vi mặc định theo phiên bản Spring Boot/Spring Security/Spring Session của dự án thực tế.
+The examples below illustrate **architecture**. Verify exact APIs, dependencies, and defaults for your Spring Boot/Spring Security/Spring Session version.
 
-### 13.1. SecurityFilterChain cho BFF dùng OAuth2 Login
+### 13.1. SecurityFilterChain for a BFF Using OAuth2 Login
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -601,17 +601,17 @@ public class WebSecurityConfiguration {
 }
 ~~~
 
-- `oauth2Login` kích hoạt luồng OAuth2/OIDC login khi đã cấu hình client registration, endpoints và redirect URI phù hợp.
-- `changeSessionId` là chiến lược bảo vệ **session fixation** khi authentication thành công; policy thực tế còn cần xử lý privilege escalation và session invalidation.
-- `csrf(Customizer.withDefaults())` giữ CSRF protection cho web session. Với SPA, cách lấy/gửi CSRF token có thể đòi cấu hình `CsrfTokenRepository`/handler cụ thể.
-- `invalidateHttpSession(true)` hủy phiên HTTP phía server; `deleteCookies("__Host-session")` chỉ đúng nếu ứng dụng thực sự dùng cookie tên đó.
-- **Logout phía Spring không tự revoke refresh token, access JWT hoặc OP session**. Cần flow revoke/cleanup được thiết kế riêng nếu yêu cầu.
+- `oauth2Login` enables OAuth2/OIDC login when client registrations, endpoints, and redirect URIs are properly configured.
+- `changeSessionId` protects against **session fixation** upon successful authentication; real policies must also cover privilege escalation and session invalidation.
+- `csrf(Customizer.withDefaults())` preserves CSRF protection for web sessions. For SPAs, fetching/submitting CSRF tokens may require specific `CsrfTokenRepository`/handler setup.
+- `invalidateHttpSession(true)` destroys the server-side HTTP session; `deleteCookies("__Host-session")` works only if that exact cookie name is used.
+- **Spring logout does not automatically revoke refresh tokens, access JWTs, or OP sessions.** Build explicit revocation/cleanup flows if required.
 
-Đừng tắt CSRF chỉ vì endpoint nhận JSON. Một BFF được xác thực bằng cookie có threat model khác API stateless chỉ dùng bearer Authorization header.
+Never disable CSRF just because endpoints accept JSON. A cookie-authenticated BFF has a different threat model from a stateless API using bearer Authorization headers.
 
-### 13.2. Spring Session Redis và cookie host-only
+### 13.2. Spring Session Redis and Host-Only Cookies
 
-Ví dụ khi đã cài dependency Spring Session Redis và kết nối Redis an toàn:
+Example assuming Spring Session Redis dependency and a secured Redis connection:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -635,46 +635,46 @@ public class RedisSessionConfiguration {
         serializer.setUseHttpOnlyCookie(true);
         serializer.setSameSite("Lax");
 
-        // Không đặt Domain: cần cookie host-only.
+        // Do not set Domain: requires a host-only cookie.
         return serializer;
     }
 }
 ~~~
 
-Ví dụ đặt **idle timeout 30 phút** và cookie `Secure`/`HttpOnly`/`SameSite=Lax`/`Path=/`. Cần kiểm `Set-Cookie` thật ở browser, đường đi qua HTTPS proxy, cookie name lúc logout và compatibility theo môi trường.
+This configures a **30-minute idle timeout** and `Secure`/`HttpOnly`/`SameSite=Lax`/`Path=/`. Verify the actual `Set-Cookie` header in browsers, HTTPS proxy paths, logout cookie names, and environment compatibility.
 
-**Các giới hạn của ví dụ:**
+**Limitations of this example:**
 
-1. Mã trên **không** tự cấu hình Redis TLS/ACL, encryption của token store hay kiểm absolute session timeout.
-2. `maxInactiveIntervalInSeconds` phản ánh thời gian **không hoạt động**, không thay policy hết hạn tuyệt đối.
-3. Spring Boot có thể auto-configure Spring Session nếu có dependency; tránh cấu hình nhiều session repositories xung đột.
-4. Cookie tên `__Host-session` phải có `Secure`, `Path=/`, không có `Domain`; nếu thực tế trả `Domain` hoặc dùng HTTP, không đáp ứng quy tắc prefix.
-5. Spring Session lưu **HTTP session attributes**. Nó không tự bảo đảm mọi OAuth refresh token được mã hóa, có refresh locking hoặc được revoke đúng.
+1. This code does **not** configure Redis TLS/ACLs, token store encryption, or absolute session timeout enforcement.
+2. `maxInactiveIntervalInSeconds` reflects **inactivity time**, not an absolute expiration policy.
+3. Spring Boot may auto-configure Spring Session when the dependency is present; avoid conflicting session repositories.
+4. A cookie named `__Host-session` must have `Secure`, `Path=/`, and no `Domain`; if a `Domain` is emitted or HTTP is used, the prefix rules fail.
+5. Spring Session stores **HTTP session attributes**. It does not automatically encrypt OAuth refresh tokens, enforce refresh locking, or revoke them properly.
 
-Nếu cấu hình vẫn dùng cookie `JSESSIONID` của servlet container hay `SESSION` theo một cấu hình Spring Session, cần thống nhất tên cookie trong serializer, logout handler và kiểm thử. Không chỉ đổi string trong Java rồi giả định cookie thực tế đã đổi.
+If your setup still uses the servlet container's `JSESSIONID` or Spring Session's default `SESSION`, keep cookie names consistent across serializer, logout handler, and tests. Do not change a string in Java and assume the emitted cookie changed without checking.
 
-### 13.3. OAuth2AuthorizedClientRepository và token custody
+### 13.3. OAuth2AuthorizedClientRepository and Token Custody
 
-Spring Security có abstraction như `OAuth2AuthorizedClient`, `OAuth2AuthorizedClientRepository` và `OAuth2AuthorizedClientService` để quản lý access/refresh token gắn client/principal. Nơi lưu thực tế phụ thuộc implementation và cấu hình.
+Spring Security offers abstractions like `OAuth2AuthorizedClient`, `OAuth2AuthorizedClientRepository`, and `OAuth2AuthorizedClientService` to manage access/refresh tokens per client/principal. Actual persistence depends on the chosen implementation and configuration.
 
-Đối với BFF:
+For a BFF:
 
-- Kiểm client registration là **confidential client** khi backend đủ khả năng bảo vệ credentials, cùng cấu hình PKCE theo chính sách.
-- Đảm bảo authorized client/tokens chỉ nằm ở **server-side**; không đưa token vào API JSON cho browser.
-- Kiểm implementation đang lưu token trong session, memory, JDBC hay custom store và cách bảo vệ dữ liệu lúc lưu.
-- Nếu dùng refresh token rotation, cần cơ chế concurrency/lost update đã nói ở mục 10.
-- Khi session logout hoặc revoked, xóa liên kết authorized client và cân nhắc gọi AS revocation endpoint.
-- Không log `OAuth2AuthorizedClient` hoặc token response bằng `toString()`/JSON serializer.
+- Configure the client registration as a **confidential client** when the backend can protect credentials, with PKCE enabled per policy.
+- Keep authorized clients/tokens **server-side**; never expose tokens in API JSON sent to the browser.
+- Inspect whether the configured implementation stores tokens in HTTP session, memory, JDBC, or a custom store, and how data at rest is protected.
+- With refresh token rotation, address concurrency/lost updates as covered in Section 10.
+- On session logout or revocation, remove authorized-client state and consider calling the AS revocation endpoint.
+- Never log `OAuth2AuthorizedClient` or token responses via `toString()`/JSON serializers.
 
-**Lưu session vào Redis không đồng nghĩa OAuth2AuthorizedClient luôn được lưu trong Redis**. Hai abstraction có thể có storage path khác nhau; phải xác minh cấu hình thực tế.
+**Storing sessions in Redis does not mean `OAuth2AuthorizedClient` is always stored in Redis.** Both abstractions can use separate storage paths; verify actual configuration.
 
-### 13.4. Cấu hình cookie không thay Resource Server validation
+### 13.4. Cookie Configuration Does Not Replace Resource Server Validation
 
-BFF dùng session cookie để nhận dạng browser, nhưng khi gọi downstream API vẫn gửi **OAuth access token** dành cho API. Orders Resource Server phải xác minh chữ ký/issuer/audience/expiry/scope hoặc introspection trước khi truy cập dữ liệu, dù BFF và API do cùng đội vận hành.
+The BFF uses the session cookie to identify the browser, yet sends an **OAuth access token** intended for the API when calling downstream services. Orders Resource Server must validate signature/issuer/audience/expiry/scope or introspection before granting data access, even when the same team runs both BFF and API.
 
-## 14. Ranh giới tin cậy giữa Browser, BFF, AS và Resource Server
+## 14. Trust Boundaries Between Browser, BFF, AS, and Resource Server
 
-Giả sử web app phục vụ người dùng `user-742` ở tenant Beta:
+Suppose the web app serves `user-742` in tenant Beta:
 
 ~~~text
 Browser -> BFF:
@@ -697,115 +697,115 @@ Orders API:
   return only permitted fields
 ~~~
 
-### 14.1. Tại sao phải kiểm hai lần?
+### 14.1. Why Validate Twice?
 
-- **BFF** xác minh session cookie, CSRF và trạng thái phiên để xác định browser request có được tiếp tục hay không.
-- **Resource Server** xác minh access token và quyền trên tài nguyên để bảo vệ API khỏi những caller không được phép, kể cả BFF bị cấu hình sai hoặc client khác.
-- **AS/OP** chịu trách nhiệm cấp token/đăng nhập và kiểm các grant; không nhất thiết biết mọi policy của đơn hàng tại thời điểm request.
+- **The BFF** checks the session cookie, CSRF, and session state to determine whether the browser request may proceed.
+- **The Resource Server** checks the access token and resource permissions to protect APIs from unauthorized callers, including misconfigured BFFs or other clients.
+- **The AS/OP** handles token issuance/login and grants; it does not necessarily know every order-level policy at request time.
 
-Không được gắn role toàn cục `admin` vào session rồi dùng quyền đó ở mọi tenant. Một user có thể admin ở tenant Anpha nhưng viewer ở Beta; quyết định phải theo **(principal, target tenant, action, resource)**.
+Never attach a global `admin` role to a session and apply it across all tenants. A user may be admin in tenant Alpha yet viewer in Beta; authorization decisions must check **(principal, target tenant, action, resource)**.
 
-### 14.2. Session ID không phải OAuth access token
+### 14.2. A Session ID Is Not an OAuth Access Token
 
-Session cookie là bí mật để BFF tra trạng thái nội bộ. API không nên nhận nguyên session ID của BFF như token OAuth, trừ khi có một mô hình xác thực session riêng đã được thiết kế và bảo vệ. Trong OAuth BFF thông thường:
+A session cookie is a secret for the BFF to look up internal state. Downstream APIs should not accept a raw BFF session ID as an OAuth token unless a dedicated session-verification model was explicitly designed and secured. In a standard OAuth BFF:
 
 ~~~text
-Browser <-> BFF         : session cookie
-BFF <-> Resource Server : OAuth access token
+Browser <-> BFF              : session cookie
+BFF <-> Resource Server      : OAuth access token
 BFF <-> Authorization Server : OAuth grant / refresh token
 ~~~
 
-Dù session ID và opaque access token đều là chuỗi khó đoán, **issuer, nơi xác minh, audience và mục đích sử dụng khác nhau**.
+Although both session IDs and opaque access tokens are unpredictable strings, **their issuers, verifiers, audiences, and purposes differ**.
 
-### 14.3. Session tồn tại không đồng nghĩa OAuth grant còn hợp lệ
+### 14.3. Session Existence Does Not Guarantee OAuth Grant Validity
 
-User có thể bị xóa membership, client bị disabled hoặc refresh grant bị thu hồi trong khi BFF session vẫn active. Khi gọi API, backend phải xử lý token validation/refresh failure đúng policy; với thao tác nhạy cảm, có thể cần tra quyền hiện tại/step-up.
+A user's membership may be removed, a client disabled, or a refresh grant revoked while the BFF session remains active. When calling APIs, the backend must handle token validation/refresh failures per policy; for sensitive actions, live permission/step-up checks may be needed.
 
-Không sử dụng session `authenticated=true` để bỏ qua `aud`, `scope` hoặc object-level authorization.
+Never use `session.authenticated=true` as an excuse to skip `aud`, `scope`, or object-level authorization.
 
-## 15. Session hijacking, replay và logout
+## 15. Session Hijacking, Replay, and Logout
 
-### 15.1. Nếu attacker lấy session cookie
+### 15.1. If an Attacker Obtains the Session Cookie
 
-Session ID sinh bằng CSPRNG khó đoán nhưng **một bản sao thật bị lộ** qua log, thiết bị nhiễm mã độc hoặc kết nối sai cấu hình vẫn có thể bị sử dụng lại trước khi phiên hết hiệu lực.
+CSPRNG session IDs are hard to guess, yet **an actual leaked copy** from logs, infected devices, or misconfigured connections can still be replayed until the session expires or is revoked.
 
-Các biện pháp:
+Mitigations:
 
-- HTTPS, cookie `Secure`/`HttpOnly`/`SameSite` và host-only khi phù hợp.
-- Không đặt session ID trong query string, logs, trace baggage, metric labels hoặc error response.
-- Session rotation sau login/privilege change; idle và absolute timeout.
-- Server-side invalidation khi logout, revoke account/session hoặc phát hiện dấu hiệu compromise.
-- CSRF, XSS, CSP và reauthentication/transaction confirmation cho thao tác nhạy cảm.
-- Giám sát hành vi bất thường và cung cấp tính năng xem/đăng xuất phiên theo thiết bị nếu sản phẩm yêu cầu.
+- HTTPS, `Secure`/`HttpOnly`/`SameSite` cookies, and host-only scoping when suitable.
+- Never place session IDs in query strings, logs, trace baggage, metric labels, or error responses.
+- Session rotation after login/privilege change; idle and absolute timeouts.
+- Server-side invalidation on logout, account/session revocation, or compromise signals.
+- CSRF, XSS, CSP, and reauthentication/transaction confirmation for sensitive operations.
+- Anomaly monitoring and per-device session viewing/sign-out features if product requires.
 
-IP/User-Agent có thể là **tín hiệu rủi ro**, nhưng khóa cứng session theo IP có thể gây false positive ở mạng di động/NAT/roaming, còn header client có thể bị giả mạo. Đánh giá bảo mật và quyền riêng tư trước khi đưa vào policy.
+IP/User-Agent can act as **risk signals**, yet hard-pinning sessions to IPs causes false positives on mobile networks/NAT/roaming, and client headers can be spoofed. Evaluate security and privacy trade-offs before enforcing them in policy.
 
-### 15.2. Nếu OAuth token bị lộ từ backend store
+### 15.2. If OAuth Tokens Leak from the Backend Store
 
-Cookie `HttpOnly` chỉ bảo vệ phía browser, **không ngăn việc đánh cắp token nếu server-side store hoặc backup bị chiếm**.
+`HttpOnly` cookies protect only the browser side; **they cannot stop token theft if the server-side store or backups are breached**.
 
-- Access JWT hợp lệ có thể bị phát lại ở RS đến `exp` nếu không có revocation/state check.
-- Opaque token có thể bị vô hiệu sớm qua AS/lookup/introspection, tùy cache.
-- Refresh token bị lộ có thể cho phép xin access token mới nếu đủ binding/điều kiện; rotation/reuse detection và client authentication giảm rủi ro.
-- DPoP/mTLS sender-bound token giúp hạn chế việc dùng bản sao thiếu proof sở hữu khóa/chứng chỉ, nhưng RS phải xác minh binding thật.
+- Valid access JWTs can be replayed at the RS until `exp` without revocation/state checks.
+- Opaque tokens can be invalidated early via AS/lookup/introspection, subject to caching.
+- Leaked refresh tokens may mint fresh access tokens if binding/conditions allow; rotation/reuse detection and client authentication reduce risk.
+- DPoP/mTLS sender-bound tokens limit replay of copied tokens lacking key/certificate proof, provided the RS truly verifies the binding.
 
-Phải bảo vệ Redis/JDBC/token store bằng network isolation, least privilege, TLS, encryption/secret management, backup policy và audit. Không coi “server-side” là đồng nghĩa không thể rò bí mật.
+Secure Redis/JDBC/token stores via network isolation, least privilege, TLS, encryption/secret management, backup policies, and auditing. Never treat "server-side" as synonymous with "impossible to leak secrets."
 
-### 15.3. Logout: ít nhất ba việc có thể cần tách riêng
+### 15.3. Logout: At Least Three Actions May Need Separation
 
-1. **BFF session logout:** invalidate/delete phiên trên server và trả cookie hết hiệu lực đúng tên/path/domain.
-2. **OAuth token/grant revocation:** xóa authorized-client state, cân nhắc gửi revocation đến AS (RFC 7009) hoặc theo cơ chế provider; không mặc định refresh token tự hết hạn khi xóa cookie.
-3. **OIDC provider/global logout:** nếu cần single logout giữa nhiều ứng dụng, dùng cơ chế OP/front-channel/back-channel tương ứng được hỗ trợ, với bảo vệ theo profile.
+1. **BFF session logout:** invalidate/delete the server session and return an expired cookie matching exact name/path/domain.
+2. **OAuth token/grant revocation:** clear authorized-client state and consider calling AS revocation (RFC 7009) or provider mechanisms; never assume clearing a cookie expires refresh tokens.
+3. **OIDC provider/global logout:** if single logout across apps is required, use supported OP front-channel/back-channel mechanisms with profile protections.
 
-**Xóa cookie browser không có nghĩa session cũ đã bị vô hiệu tại server.** Và việc revoke refresh token không mặc nhiên thu hồi mọi access JWT đã cấp mà RS vẫn kiểm cục bộ.
+**Clearing the browser cookie does not invalidate the server session.** Revoking the refresh token also does not automatically revoke issued access JWTs validated locally by RSs.
 
-## 16. Khi nào nên dùng server-side session store?
+## 16. When to Use a Server-Side Session Store?
 
-| Bối cảnh | Hướng cân nhắc | Trade-off |
+| Context | Direction to Consider | Trade-Offs |
 |---|---|---|
-| Web app có backend/BFF và cần giữ refresh token khỏi JavaScript | **Session cookie + server token store** | CSRF, session lifetime, Redis/JDBC và refresh concurrency |
-| SPA gọi trực tiếp API bằng access token | Kiến trúc OAuth browser client phù hợp, cân nhắc chuyển sang BFF | Token exposure cho JS, bảo vệ storage và XSS |
-| API stateless service-to-service | Thường không cần browser session; dùng access token đúng audience | Client credentials, secret management và API authorization |
-| Ứng dụng một node nhỏ trong môi trường hạn chế | In-memory session có thể chấp nhận theo yêu cầu | Restart mất session, không scale/failover tự nhiên |
-| Web nhiều instance cần logout toàn cụm | Redis/JDBC/distributed session store | Phụ thuộc store, latency, consistency và eviction/cleanup |
-| Hệ thống yêu cầu vô hiệu hóa quyền gần như tức thời | Stateful session + state/revocation checks cho token | Cache invalidation, hiệu suất và độ sẵn sàng |
-| Cross-site embedded app | Thiết kế cookie/CSRF/CORS/browser restrictions riêng | Third-party cookie policy và gia tăng bề mặt tấn công |
+| Web app with backend/BFF needing refresh tokens kept out of JS | **Session cookie + server token store** | CSRF, session lifetimes, Redis/JDBC, and refresh concurrency |
+| SPA calling APIs directly with access tokens | Appropriate OAuth browser-client architecture; consider migrating to BFF | Token exposure to JS, storage protection, and XSS |
+| Stateless service-to-service APIs | Usually no browser sessions needed; use right-audience access tokens | Client credentials, secret management, and API authorization |
+| Small single-node app in constrained environment | In-memory sessions may be acceptable per requirements | Restarts wipe sessions; does not scale/failover naturally |
+| Multi-instance web app needing cluster-wide logout | Redis/JDBC/distributed session store | Store dependency, latency, consistency, and eviction/cleanup |
+| System requiring near-instant privilege revocation | Stateful sessions + state/revocation checks for tokens | Cache invalidation, performance, and availability |
+| Cross-site embedded apps | Dedicated cookie/CSRF/CORS/browser-restriction design | Third-party cookie policies and wider attack surface |
 
-Không có thiết kế nào tự động an toàn tuyệt đối. **Lợi ích chính của BFF/session store là giảm OAuth token exposure ở browser**, đổi lại backend phải giữ và bảo vệ phiên/secret có trạng thái.
+No design is automatically bulletproof. **The main advantage of BFF/session stores is reducing OAuth token exposure in the browser**, in exchange for holding and protecting stateful sessions/secrets on the backend.
 
-## 17. Ma trận kiểm thử bảo mật
+## 17. Security Testing Matrix
 
-Một hệ thống session store nên được kiểm thử ở cả **HTTP layer**, **session repository**, **OAuth token store** và **Resource Server**.
+A session store system should be tested across the **HTTP layer**, **session repository**, **OAuth token store**, and **Resource Server**.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Cookie thiếu hoặc không hợp lệ | Không tạo authenticated session ngầm; chuyển login/trả `401` theo hợp đồng. |
-| Session ID có định dạng đúng nhưng không có trong store | Từ chối, không tự tạo bản ghi cho người dùng đã đăng nhập. |
-| Session bị revoke hoặc logout | Cookie cũ không còn được chấp nhận ở bất kỳ instance nào theo policy. |
-| Idle timeout đã hết | Từ chối dù cookie trình duyệt vẫn tồn tại. |
-| Absolute timeout đã hết nhưng request vừa hoạt động | Từ chối/yêu cầu reauthentication. |
-| Đăng nhập từ anonymous session có ID do attacker biết | ID mới sau login; ID cũ không có quyền authenticated. |
-| Cookie thiếu `Secure`, `HttpOnly` hoặc cấu hình `SameSite` sai | Integration test phát hiện `Set-Cookie` không đạt yêu cầu. |
-| Cookie tên `__Host-session` nhưng có `Domain` | Không thỏa ràng buộc prefix; phải sửa cấu hình. |
-| Request thay đổi trạng thái không có CSRF token | Bị chặn theo CSRF policy. |
-| Cross-site request có Origin không được phép | Không vượt qua kiểm Origin/CSRF/CORS. |
-| XSS thử đọc `HttpOnly` cookie | Không đọc trực tiếp được qua JS; các hành vi XSS khác vẫn cần phòng vệ. |
-| Redis/JDBC không sẵn sàng | Không fail open; trả lỗi/reauth hợp lệ và an toàn. |
-| Session bị xóa do eviction | Không chấp nhận cookie như phiên hợp lệ. |
-| Hai BFF request đồng thời refresh một token | Không lost update hoặc gây reuse do race nội bộ. |
-| Refresh token cũ đã rotate được dùng lại | Bị AS từ chối; BFF xử lý grant/session theo policy. |
-| User bị khóa hoặc bị gỡ khỏi tenant | Phiên/quyền bị vô hiệu hoặc rechecked trong giới hạn policy. |
-| JWT access token đúng chữ ký nhưng sai `aud` | Resource Server từ chối. |
-| Token đúng `aud` nhưng thiếu `scope` hoặc không có quyền với resource | Resource Server từ chối. |
-| ID token được đưa vào header Bearer của Resource Server | Từ chối token sai mục đích/đối tượng nhận. |
-| Session logout nhưng JWT access token còn hạn | Hành vi theo TTL/revocation cam kết, không giả định logout BFF thu hồi JWT. |
-| Session schema thay đổi khi rolling deployment | Phiên không được deserialize thành quyền sai hoặc authenticated mặc định. |
-| Session ID/refresh token xuất hiện trong logs/traces | Test thất bại; chặn thu thập và redact tại nguồn. |
-| Browser phục hồi cookie sau restart | Server vẫn kiểm idle/absolute/status trước khi công nhận phiên. |
+| Missing or malformed cookie | No implicit authenticated session created; redirects to login or returns `401` per contract. |
+| Well-formed session ID absent from store | Rejected; does not auto-provision an authenticated record. |
+| Revoked or logged-out session | Old cookie rejected across all instances per policy. |
+| Idle timeout elapsed | Rejected even though browser cookie still exists. |
+| Absolute timeout elapsed despite recent activity | Rejected / requires reauthentication. |
+| Login from anonymous session whose ID attacker knew | New ID after login; old ID holds no authenticated privileges. |
+| Cookie missing `Secure`, `HttpOnly`, or wrong `SameSite` | Integration test catches non-compliant `Set-Cookie`. |
+| Cookie named `__Host-session` with `Domain` set | Fails prefix constraints; configuration must be fixed. |
+| State-changing request without CSRF token | Blocked per CSRF policy. |
+| Cross-site request with disallowed Origin | Fails Origin/CSRF/CORS checks. |
+| XSS attempts reading `HttpOnly` cookie | Unreadable via JS; other XSS behaviors still require defenses. |
+| Redis/JDBC unavailable | Does not fail open; returns safe error/reauth prompt. |
+| Session removed by eviction | Cookie not accepted as valid session. |
+| Two BFF requests concurrently refresh same token | No lost update or internal-race reuse detection. |
+| Rotated old refresh token reused | Rejected by AS; BFF handles grant/session per policy. |
+| User locked or removed from tenant | Session/privileges invalidated or rechecked within policy bounds. |
+| Validly signed JWT access token with wrong `aud` | Rejected by Resource Server. |
+| Token with right `aud` but missing `scope` or resource access | Rejected by Resource Server. |
+| ID token passed in Bearer header to Resource Server | Rejected for wrong purpose/audience. |
+| Session logged out while JWT access token unexpired | Follows committed TTL/revocation SLA; does not claim BFF logout revokes JWT. |
+| Session schema changes during rolling deployment | Sessions never deserialize into wrong permissions or default authentication. |
+| Session ID/refresh token appears in logs/traces | Test fails; block capture and redact at source. |
+| Browser restores cookie after restart | Server checks idle/absolute/status before trusting session. |
 
-### 17.1. Canary credential để kiểm rò rỉ
+### 17.1. Canary Credentials for Leak Testing
 
-Sử dụng **giá trị giả** trong môi trường test; không dùng cookie hay OAuth token thật.
+Use **synthetic values** in test environments; never use real cookies or OAuth tokens.
 
 ~~~text
 CANARY_SESSION_ID_DO_NOT_LOG_007
@@ -813,11 +813,11 @@ CANARY_ACCESS_TOKEN_DO_NOT_LOG_007
 CANARY_REFRESH_TOKEN_DO_NOT_LOG_007
 ~~~
 
-Đưa chúng vào các luồng cookie, token refresh thử nghiệm và request lỗi; quét application logs, gateway logs, OpenTelemetry attributes/events, collector, APM và alert sinks.
+Send them through cookie flows, test token refreshes, and error requests; scan application logs, gateway logs, OpenTelemetry attributes/events, collectors, APM, and alert sinks.
 
-**Yêu cầu:** không có giá trị canary trong telemetry hoặc HTTP error response; vẫn có `trace_id`, `http.route`, HTTP status và error code an toàn.
+**Requirement:** zero canary values in telemetry or HTTP error responses, while retaining `trace_id`, `http.route`, HTTP status, and safe error codes.
 
-### 17.2. Kiểm thử session lifecycle với pseudocode
+### 17.2. Pseudocode for Session Lifecycle Testing
 
 ~~~text
 test "session fixation":
@@ -854,11 +854,11 @@ test "refresh single-flight":
     assert no unnecessary reuse-triggered grant revocation
 ~~~
 
-Các phép test là pseudocode; dùng clock test và mock AS phù hợp, không dựa vào `Thread.sleep` để chứng minh expiry. Với Redis/JDBC thật, thêm integration tests mô phỏng failover, eviction, network interruption và rollback deployment.
+These tests are pseudocode; use a controllable test clock and mock AS rather than `Thread.sleep` to test expirations. Against real Redis/JDBC, add integration tests simulating failover, eviction, network interruptions, and deployment rollbacks.
 
-## 18. Tình huống thực hành: SaaS nhiều tenant
+## 18. Practical Scenario: Multi-Tenant SaaS
 
-Hệ thống đặt:
+System configuration:
 
 ~~~text
 OIDC issuer:         https://login.example.com
@@ -883,90 +883,87 @@ OAuth access token:
   exp = within current session lifetime
 ~~~
 
-### Câu hỏi 1: đổi tenant bằng header?
+### Question 1: Switching Tenants via Header?
 
-Browser sửa `X-Tenant-Id: tenant-anpha` và muốn được dùng quyền admin Anpha ngay. Có được cho phép không?
+The browser edits `X-Tenant-Id: tenant-anpha` expecting immediate Alpha admin privileges. Is this allowed?
 
-**Không tự động.** BFF và RS phải kiểm tenant context đã xác thực, membership/role tại tenant mục tiêu và quyền trên resource. Nếu ứng dụng gắn một active tenant vào phiên/token, cần luồng chuyển tenant được kiểm soát và cập nhật state/token phù hợp. Header do client tự gửi không phải bằng chứng quyền.
+**Not automatically.** BFF and RS must verify the authenticated tenant context, membership/role in the target tenant, and resource permissions. If the app binds an active tenant to the session/token, tenant switching must go through a controlled flow updating state/tokens properly. Client-supplied headers are not proof of authorization.
 
-### Câu hỏi 2: phiên còn, access token hết hạn?
+### Question 2: Session Active, Access Token Expired?
 
-Session còn 5 giờ absolute lifetime nhưng access JWT vừa hết hạn. Người dùng bắt buộc đăng nhập lại ngay không?
+The session has 5 hours of absolute lifetime remaining, yet the access JWT just expired. Must the user log in again immediately?
 
-**Không nhất thiết.** BFF có thể dùng refresh token ở server theo grant hợp lệ để xin access token mới. Tuy nhiên, nếu refresh token đã bị thu hồi, client/grant bị vô hiệu hoặc policy yêu cầu reauthentication thì BFF phải xử lý tương ứng. Không lấy `exp` của access JWT làm hạn duy nhất của browser session.
+**Not necessarily.** The BFF can use the server-side refresh token under a valid grant to obtain a fresh access token. However, if the refresh token was revoked, the client/grant disabled, or policy demands reauthentication, the BFF must handle it accordingly. Never equate the access JWT's `exp` with the browser session's sole limit.
 
-### Câu hỏi 3: chỉ xóa cookie khi logout?
+### Question 3: Only Delete Cookie on Logout?
 
-Người dùng logout, BFF xóa cookie browser nhưng giữ session record active thêm 10 phút. Có an toàn không?
+The user logs out; the BFF deletes the browser cookie yet keeps the session record active for 10 more minutes. Is this safe?
 
-**Không phù hợp với kỳ vọng logout.** Nếu attacker đã sao chép cookie, session cũ vẫn có thể sử dụng. Logout phải invalidate/revoke phía server và bảo đảm các node không nhận cookie cũ theo chính sách.
+**Does not meet logout expectations.** If an attacker copied the cookie, the old session remains usable. Logout must invalidate/revoke server-side and ensure all nodes reject the old cookie per policy.
 
-### Câu hỏi 4: Redis mất kết nối?
+### Question 4: Redis Loses Connectivity?
 
-BFF không thể tra session store nhưng cookie có dạng hợp lệ. Backend có nên tự cho phép để tránh lỗi dịch vụ không?
+The BFF cannot query the session store, yet the cookie looks syntactically valid. Should the backend allow access to prevent downtime?
 
-**Không.** Không có bằng chứng phiên active đã được kiểm; phải fail closed. Có thể trả lỗi tạm thời hoặc yêu cầu login lại tùy trải nghiệm, nhưng không cấp quyền chỉ dựa vào cookie.
+**No.** There is no verified active session; fail closed. Return a temporary error or prompt re-login depending on UX, never granting access solely on cookie syntax.
 
-### Câu hỏi 5: đưa refresh token vào cookie HttpOnly cho đơn giản?
+### Question 5: Put Refresh Token in HttpOnly Cookie for Simplicity?
 
-Điều này có thể tồn tại trong các kiến trúc khác nhau, nhưng **thay đổi mục tiêu của BFF giữ OAuth token chỉ ở server**. Với mô hình ở đây, browser nên cầm session ID random, còn refresh token được bảo vệ trong server-side authorized-client/token store. `HttpOnly` không thay thế việc bảo vệ token, CSRF/XSS và server revocation.
+That pattern exists in some architectures, yet it **changes the BFF goal of keeping OAuth tokens server-only**. In this model, the browser should hold a random session ID while the refresh token stays in a protected server-side authorized-client/token store. `HttpOnly` does not replace token protection, CSRF/XSS defenses, or server revocation.
 
-### Câu hỏi 6: hai request đồng thời refresh R1?
+### Question 6: Two Requests Concurrently Refresh R1?
 
-BFF instance A dùng `R1` lấy `R2`; instance B vừa đọc `R1` từ trước và cũng refresh. Cần sửa gì?
+BFF instance A uses `R1` to get `R2`; instance B read `R1` earlier and also refreshes. What needs fixing?
 
-**Đồng bộ refresh theo grant/session**, đọc lại sau lock, ghi token mới atomically, xử lý lỗi rotation/reuse và trường hợp process crash. Không retry vô hạn token đã rotate và không để writer cũ ghi đè trạng thái mới.
+**Synchronize refreshes per grant/session**, re-read after locking, commit new tokens atomically, and handle rotation/reuse errors and process crashes. Never infinitely retry rotated tokens or let an older writer overwrite newer state.
 
-### Bài tập thiết kế
+### Design Exercise
 
-Hãy viết bản phác thảo cho session service gồm: `principal_id`, `created_at`, `last_seen_at`, `idle_expires_at`, `absolute_expires_at`, `status`, `active_tenant_id` (nếu có), `authorized_client_ref` và `session_version`. Sau đó trả lời:
+Draft a session service schema containing: `principal_id`, `created_at`, `last_seen_at`, `idle_expires_at`, `absolute_expires_at`, `status`, `active_tenant_id` (if applicable), `authorized_client_ref`, and `session_version`. Then answer:
 
-1. Tài khoản ứng dụng nào được đọc/ghi session store? Có cần phân quyền Redis ACL/schema riêng không?
-2. Raw session ID có xuất hiện trong DB key, debug log hoặc metrics không?
-3. Có cần tách token store để mã hóa và rotate refresh token độc lập không?
-4. Logout toàn cụm và revoke user/tenant membership được lan truyền ra sao?
-5. Khi store bị lỗi, request trả phản hồi nào mà không làm lộ token?
-6. Đã có test chứng minh session fixation protection, CSRF, expiration và refresh race chưa?
+1. Which application accounts may read/write the session store? Are separate Redis ACLs/schemas required?
+2. Does the raw session ID appear in DB keys, debug logs, or metrics?
+3. Should the token store be separated to encrypt and rotate refresh tokens independently?
+4. How do cluster-wide logouts and user/tenant membership revocations propagate?
+5. When the store fails, what response does the request return without leaking tokens?
+6. Are there tests proving session fixation protection, CSRF, expiration, and refresh races?
 
-## 19. Checklist triển khai cuối bài
+## 19. Final Implementation Checklist
 
-- [ ] Đã phân biệt browser session, OP/AS session, access token, refresh token và ID token.
-- [ ] Nếu dùng BFF, browser chỉ giữ session ID; OAuth token được giữ phía server và không trả về JavaScript.
-- [ ] Session ID được sinh từ CSPRNG/framework, đủ entropy, không chứa user ID hoặc timestamp dễ đoán.
-- [ ] Cookie có `Secure`, `HttpOnly`, `SameSite`, Path/Domain đúng; `__Host-` chỉ dùng khi thỏa mọi ràng buộc.
-- [ ] HTTPS/TLS và proxy trust được cấu hình an toàn, không tin forwarded headers tùy ý.
-- [ ] Có session rotation khi login/privilege transition để chống session fixation.
-- [ ] Session record có idle timeout, absolute timeout, revoke state và server-side validation mỗi request.
-- [ ] Logout invalidate session phía store và xóa cookie đúng tên/path/domain; không chỉ xóa cookie.
-- [ ] CSRF protection áp dụng cho web cookie-authenticated; XSS/CSP/output encoding cũng được xử lý.
-- [ ] Redis/JDBC session store có TLS, ACL, least privilege, backup protection, TTL, cleanup và fail-closed behavior.
-- [ ] Session serialization có schema/versioning, giới hạn kiểu dữ liệu và rollback/migration an toàn.
-- [ ] Authorized-client/token store bảo vệ refresh token, không log/trace raw secrets.
-- [ ] Refresh token rotation có concurrency control/single-flight/CAS thích hợp, không dùng lại token đã rotate.
-- [ ] Resource Server vẫn kiểm access token `iss`, `aud`, `exp`, `scope` và quyền trên tài nguyên/tenant.
-- [ ] Revocation BFF session, OAuth token/grant và OP logout có chính sách riêng, không giả định tác động dây chuyền.
-- [ ] Có negative tests cho session hijacking, fixation, CSRF, timeout, logout nhiều node, Redis failure và refresh race.
-- [ ] Không xuất raw session cookie, access/refresh token, authorization code hoặc OAuth secrets vào log/trace.
-- [ ] Khi thiếu bằng chứng phiên/authorization hợp lệ, hệ thống **fail closed**.
+- [ ] Distinguished browser session, OP/AS session, access token, refresh token, and ID token.
+- [ ] If using a BFF, browser holds only session ID; OAuth tokens stay server-side and never return to JavaScript.
+- [ ] Session IDs generated via CSPRNG/framework with adequate entropy, containing no predictable user IDs or timestamps.
+- [ ] Cookies configured with `Secure`, `HttpOnly`, `SameSite`, proper Path/Domain; `__Host-` used only when all constraints are met.
+- [ ] HTTPS/TLS and proxy trust configured securely without trusting arbitrary forwarded headers.
+- [ ] Session rotation applied on login/privilege transitions against session fixation.
+- [ ] Session records enforce idle timeout, absolute timeout, revocation state, and per-request server validation.
+- [ ] Logout invalidates store session and clears cookies with matching name/path/domain; never cookie deletion alone.
+- [ ] CSRF protection applied to cookie-authenticated web flows; XSS/CSP/output encoding also enforced.
+- [ ] Redis/JDBC session stores use TLS, ACLs, least privilege, backup protection, TTLs, cleanup, and fail-closed behavior.
+- [ ] Session serialization uses schemas/versioning, type restrictions, and safe rollback/migration paths.
+- [ ] Authorized-client/token store protects refresh tokens and never logs/traces raw secrets.
+- [ ] Refresh token rotation enforces concurrency control/single-flight/CAS and never reuses rotated tokens.
+- [ ] Resource Servers still validate access token `iss`, `aud`, `exp`, `scope`, and resource/tenant permissions.
+- [ ] BFF session revocation, OAuth token/grant revocation, and OP logout have distinct policies without assuming automatic cascade.
+- [ ] Negative tests cover session hijacking, fixation, CSRF, timeouts, multi-node logout, Redis failure, and refresh races.
+- [ ] Zero raw session cookies, access/refresh tokens, authorization codes, or OAuth secrets appear in logs/traces.
+- [ ] When valid session/authorization proof is missing, the system **fails closed**.
 
-**Ghi nhớ:** server-side session store giữ trạng thái đăng nhập ở backend, để browser cầm một **session ID ngẫu nhiên** thay vì trực tiếp giữ OAuth access/refresh token. BFF giảm nguy cơ OAuth token bị JavaScript đọc, nhưng session ID vẫn là bearer secret. Hãy bảo vệ cookie, chống CSRF/fixation/replay, kiểm thời hạn và revocation tại store, bảo vệ Redis/JDBC/token store và để Resource Server tiếp tục kiểm audience, scope và quyền thực tế.
+**Remember:** a server-side session store keeps login state on the backend so the browser carries a **random session ID** instead of holding OAuth access/refresh tokens directly. A BFF reduces JavaScript exposure to OAuth tokens, yet the session ID remains a bearer secret. Protect the cookie, defend against CSRF/fixation/replay, enforce timeouts and revocation in the store, secure Redis/JDBC/token stores, and ensure the Resource Server still verifies audience, scope, and real permissions.
 
-### Tài liệu chuẩn để tra cứu
+### Authoritative References
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** OAuth client, access token, refresh token và grant.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** bảo vệ bearer credential và giới hạn sử dụng.
-- **RFC 7636 — Proof Key for Code Exchange (PKCE):** bảo vệ authorization code flow.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** cơ chế thu hồi token tại AS.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** xác minh trạng thái opaque access token.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access token dành cho Resource Server.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** OAuth clients, access tokens, refresh tokens, and grants.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** protecting bearer credentials and limiting usage.
+- **RFC 7636 — Proof Key for Code Exchange (PKCE):** protecting the authorization code flow.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking tokens at the AS.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** verifying opaque access token state.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** JWT access tokens for Resource Servers.
 - **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-constrained tokens.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** quản lý token, refresh rotation và phòng chống lạm dụng.
-- **OpenID Connect Core 1.0:** ID token, nonce, audience và xác minh tại OIDC Client.
-- **OWASP Session Management Cheat Sheet:** session ID, cookie, session fixation, timeout và logout.
-- **OWASP Cross-Site Request Forgery Prevention Cheat Sheet:** CSRF token, Origin, SameSite.
-- **OWASP HTML5 Security Cheat Sheet / OAuth 2.0 Cheat Sheet:** browser storage và OAuth client security.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token management, refresh rotation, and abuse prevention.
+- **OpenID Connect Core 1.0:** ID tokens, nonce, audience, and validation at OIDC Clients.
+- **OWASP Session Management Cheat Sheet:** session IDs, cookies, session fixation, timeouts, and logout.
+- **OWASP Cross-Site Request Forgery Prevention Cheat Sheet:** CSRF tokens, Origin, SameSite.
+- **OWASP HTML5 Security Cheat Sheet / OAuth 2.0 Cheat Sheet:** browser storage and OAuth client security.
 - **Spring Security Reference / Spring Session Reference:** session management, OAuth2 Login, CSRF, Redis-backed sessions.
-- **Redis Security Documentation:** TLS, ACL, network isolation, persistence và backup.
-
-
-
+- **Redis Security Documentation:** TLS, ACLs, network isolation, persistence, and backups.

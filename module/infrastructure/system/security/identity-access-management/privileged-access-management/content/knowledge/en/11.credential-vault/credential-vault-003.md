@@ -1,120 +1,120 @@
-# Tách tenant trong vault
+# Tenant Separation in the Vault
 
-## 1. Tenant là ranh giới quản lý và tin cậy
+## 1. A Tenant Is a Management and Trust Boundary
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management, PAM), vault bảo vệ credential của tài khoản quản trị, danh tính dịch vụ và hạ tầng nhạy cảm. Khi nhiều đơn vị dùng chung nền tảng, cần xác định rõ ai được quản lý, sử dụng và nhìn thấy dữ liệu của từng bên. Tenant là một ranh giới giúp tổ chức các quyền và trách nhiệm đó.
+In a Privileged Access Management (PAM) system, a vault protects credentials for administrative accounts, service identities, and sensitive infrastructure. When multiple units share a platform, it must be clear who is allowed to manage, use, and view each party's data. A tenant is a boundary that helps organize those rights and responsibilities.
 
-Một tenant có thể đại diện cho khách hàng của nhà cung cấp dịch vụ, một đơn vị kinh doanh hoặc một miền quản trị có yêu cầu độc lập. Môi trường production và thử nghiệm cũng có thể là ranh giới riêng tùy mô hình. Không nên suy ra tenant chỉ từ tên thư mục, tiền tố secret hay một nhãn do người dùng tự sửa; ranh giới phải được định nghĩa trong mô hình bảo mật và thực thi ở các thành phần liên quan.
+A tenant may represent a service provider's customer, a business unit, or an administrative domain with independent requirements. Production and test environments may also form separate boundaries depending on the model. Never infer a tenant solely from a folder name, secret prefix, or user-editable label; boundaries must be defined in the security model and enforced across relevant components.
 
-Tách tenant trong vault nghĩa là bảo đảm một chủ thể chỉ thực hiện các thao tác được phép trong tenant được ủy quyền, đồng thời kiểm soát ảnh hưởng qua lại về dữ liệu, quản trị và tài nguyên vận hành. Việc chia giao diện thành hai thư mục chưa đủ nếu API, tác vụ rotation, kho sao lưu hoặc tài khoản trên hệ thống đích vẫn cho phép truy cập chéo.
+Tenant separation in the vault means ensuring a subject performs only permitted operations within its authorized tenant, while controlling cross-effects on data, administration, and operational resources. Dividing the UI into two folders is insufficient if APIs, rotation jobs, backup stores, or accounts on target systems still permit cross-access.
 
-Ví dụ, nhóm Payments và nhóm Analytics cùng dùng nền tảng PAM. Quản trị viên vault của Analytics không được đọc mật khẩu cơ sở dữ liệu Payments, cấp quyền đọc cho chính mình hoặc yêu cầu connector Payments reset tài khoản quản trị. Ngược lại, một sự kiện lỗi của Payments cũng không nên xuất secret hay thông tin tài nguyên của Payments vào nhật ký mà Analytics được xem.
+For example, the Payments team and Analytics team share a PAM platform. An Analytics vault administrator must not read Payments database passwords, grant themselves read access, or instruct a Payments connector to reset an administrative account. Conversely, a failure event in Payments should not leak Payments secrets or resource details into logs viewable by Analytics.
 
-Bài học thuộc phần Vault, tập trung vào least privilege, cấp quyền JIT/JEA, rotation, giám sát phiên và bằng chứng kiểm toán trong kiến trúc nhiều tenant. Mục tiêu là thiết kế ranh giới có thể kiểm tra, biết phần nào dùng chung và xác định rõ ai vẫn có quyền ở cấp nền tảng.
+This lesson belongs to the Vault section and focuses on least privilege, JIT/JEA provisioning, rotation, session monitoring, and audit evidence in multi-tenant architectures. The goal is to design verifiable boundaries, understand what remains shared, and identify explicitly who still holds platform-level privileges.
 
-## 2. Xác định mục tiêu cách ly
+## 2. Defining Isolation Objectives
 
-Cách ly tenant có nhiều chiều. Một thiết kế cần nêu rõ bảo đảm ở từng chiều thay vì chỉ dùng nhãn “multi-tenant”.
+Tenant isolation has multiple dimensions. A design must state guarantees along each dimension rather than relying merely on a "multi-tenant" label.
 
-| Chiều cách ly | Điều cần bảo vệ | Ví dụ thất bại |
+| Isolation Dimension | What Must Be Protected | Example Failure |
 |---|---|---|
-| Secret và metadata | Giá trị credential, phiên bản, tên tài nguyên, chủ sở hữu | Tenant A đoán ID và đọc secret của B |
-| Thẩm quyền quản trị | Chính sách, membership, cơ chế cấp quyền và cấu hình bảo mật | Admin A tự sửa policy của B |
-| Vòng đời credential | Verify, rotate, reconcile, cấp và thu hồi credential | Job A dùng connector B để reset tài khoản B |
-| Mã hóa và khóa | Quyền sử dụng khóa giải mã, dữ liệu mã hóa và bản sao | Một khóa hoặc vai trò quá rộng mở đường giải mã nhiều tenant |
-| Phiên và quyền thực tế | Tài khoản đích, grant, broker, phiên đang chạy | Credential của A cũng mở được tài nguyên của B |
-| Bằng chứng | Nhật ký, nội dung phiên, báo cáo, tìm kiếm và export | Bộ lọc giao diện đúng nhưng file export chứa dữ liệu B |
-| Khả dụng | Hạn mức API, rotation, kết nối và lưu trữ | Một tenant tạo tải lớn làm mọi tenant mất khả năng lấy credential |
-| Khôi phục và kết thúc | Backup, restore, di chuyển và offboarding | Restore bản sao A vào tenant B rồi kích hoạt quyền cũ |
+| Secrets and metadata | Credential values, versions, resource names, owners | Tenant A guesses an ID and reads Tenant B's secret |
+| Administrative authority | Policies, memberships, granting mechanisms, security configs | Admin A edits Tenant B's policy |
+| Credential lifecycle | Verify, rotate, reconcile, issue, and revoke credentials | Job A uses Connector B to reset Account B |
+| Encryption and keys | Decryption key usage rights, encrypted data, copies | An overly broad key or role permits decrypting multiple tenants |
+| Sessions and effective rights | Target accounts, grants, brokers, active sessions | Tenant A's credential can also open Tenant B's resource |
+| Evidence | Logs, session contents, reports, search, and exports | UI filters properly, but the exported file contains Tenant B's data |
+| Availability | API, rotation, connection, and storage quotas | One tenant generates heavy load, preventing all tenants from retrieving credentials |
+| Recovery and offboarding | Backups, restores, migrations, and offboarding | Restoring Tenant A's backup into Tenant B and reactivating old permissions |
 
-Cần xác định đối tượng đe dọa: người dùng của tenant khác, quản trị viên tenant khác, workload bị xâm nhập, connector bị lạm dụng hoặc quản trị viên nền tảng. Một kiến trúc chống được truy cập chéo từ người dùng thông thường chưa chắc chống được người có quyền sửa mã dịch vụ, đọc bộ nhớ hoặc thay chính sách KMS.
+Threat actors must be defined: users of another tenant, admins of another tenant, compromised workloads, abused connectors, or platform administrators. An architecture that blocks cross-access by ordinary users may not withstand someone authorized to modify service code, read memory, or alter KMS policies.
 
-Giới hạn bảo đảm phải được công khai trong thiết kế. Nếu quản trị viên nền tảng có khả năng truy cập dữ liệu nhiều tenant, quyền đó cần kiểm soát riêng bằng phân tách trách nhiệm, cấp quyền có thời hạn, phê duyệt và bằng chứng phù hợp.
+Guarantee limits must be declared openly in the design. If platform administrators can access data across multiple tenants, that privilege requires separate controls through separation of duties, time-bound grants, approvals, and appropriate evidence.
 
-## 3. Chọn mức tách tenant
+## 3. Choosing the Tenant Separation Level
 
-Có thể kết hợp nhiều mức tách khác nhau theo rủi ro và chi phí vận hành.
+Multiple separation levels can be combined based on risk and operational cost.
 
-| Mô hình | Cơ chế chính | Lợi ích | Điều vẫn phải kiểm soát |
+| Model | Primary Mechanism | Benefits | What Still Must Be Controlled |
 |---|---|---|---|
-| Một dịch vụ, tách logic bằng tenant và policy | Mỗi đối tượng và yêu cầu có tenant; kiểm tra quyền ở mọi thao tác | Dùng chung hạ tầng, vận hành tập trung | Lỗi phân quyền, cache, tác vụ nền và vai trò quản trị rộng |
-| Phân vùng hoặc namespace do nền tảng hỗ trợ | Tách miền dữ liệu và chính sách theo khả năng sản phẩm | Giảm nguy cơ nhầm phạm vi, thuận tiện quản trị | Quyền cấp cha, tính năng dùng chung, backup và giới hạn thực tế |
-| Tách dịch vụ hoặc cụm theo nhóm tenant | Hạ tầng dịch vụ và dữ liệu độc lập hơn | Giảm phạm vi ảnh hưởng của một số sự cố | IdP, KMS, mạng, pipeline triển khai và quyền quản trị có thể vẫn dùng chung |
-| Tách triển khai cho từng tenant | Tài nguyên vận hành riêng theo thiết kế | Ranh giới vận hành rõ, có thể đặt chính sách riêng | Chi phí, độ nhất quán cấu hình và quyền kiểm soát ở lớp dùng chung |
+| Single service, logical separation by tenant and policy | Every object and request carries a tenant; authorization checked on all operations | Shared infrastructure, centralized operations | Authorization bugs, caches, background tasks, and broad admin roles |
+| Platform-supported partitions or namespaces | Separates data and policy domains per product capabilities | Reduces scope-confusion risk, eases administration | Parent permissions, shared features, backups, and practical limits |
+| Separate services or clusters per tenant group | More independent service and data infrastructure | Reduces blast radius of certain incidents | IdP, KMS, networks, deployment pipelines, and admin rights may remain shared |
+| Dedicated deployment per tenant | Dedicated operational resources by design | Clear operational boundaries, custom policies possible | Cost, configuration consistency, and control over shared layers |
 
-Namespace hoặc đường dẫn không tự chứng minh cách ly mật mã. Hai namespace có thể vẫn dùng cùng tiến trình, hệ thống lưu trữ hoặc cơ chế giải mã. Tương tự, hai cụm riêng vẫn có thể bị một tài khoản quản trị hạ tầng có quyền rộng tác động đồng thời.
+A namespace or path does not prove cryptographic isolation. Two namespaces may still share the same process, storage system, or decryption mechanism. Similarly, two separate clusters can still be affected simultaneously by a broadly privileged infrastructure administrator account.
 
-Lựa chọn nên dựa trên mức nhạy cảm, yêu cầu độc lập về quản trị, phạm vi ảnh hưởng chấp nhận được, khả năng khôi phục và năng lực vận hành. Không có một mô hình duy nhất phù hợp cho mọi tenant.
+Choices should reflect sensitivity, administrative independence requirements, acceptable blast radius, recoverability, and operational capacity. No single model fits every tenant.
 
-## 4. Kiến trúc tham khảo và các điểm thực thi
+## 4. Reference Architecture and Enforcement Points
 
 ```mermaid
 flowchart TD
-    U[Người dùng hoặc workload] --> A[Xác thực danh tính]
-    A --> C[Xác lập tenant được phép]
-    C --> P[Điểm thực thi policy]
-    P --> V[Dịch vụ vault]
-    V --> D[(Dữ liệu có tenant và phiên bản)]
-    V --> K[KMS / cơ chế bảo vệ khóa]
-    V --> Q[Hàng đợi tác vụ theo tenant]
-    Q --> R[Worker / connector được ủy quyền]
-    R --> T[Tài khoản và tài nguyên đích]
+    U[User or workload] --> A[Identity authentication]
+    A --> C[Establish authorized tenant]
+    C --> P[Policy enforcement point]
+    P --> V[Vault service]
+    V --> D[(Tenant-scoped and versioned data)]
+    V --> K[KMS / key protection mechanism]
+    V --> Q[Tenant-scoped task queue]
+    Q --> R[Authorized worker / connector]
+    R --> T[Target account and resource]
     B[Session broker] --> P
     B --> T
-    V --> E[Audit có phạm vi tenant]
+    V --> E[Tenant-scoped audit]
     R --> E
     B --> E
 ```
 
-Ranh giới tenant phải đi cùng yêu cầu qua xác thực, phân quyền, lưu trữ, hàng đợi, connector và bằng chứng. Không đặt toàn bộ trách nhiệm vào một bộ lọc ở API gateway trong khi các đường nội bộ truy cập dữ liệu mà không kiểm tra phạm vi.
+Tenant boundaries must travel with the request through authentication, authorization, storage, queues, connectors, and evidence. Do not place all responsibility on an API gateway filter while internal paths access data without scope checks.
 
-Có thể dùng kiểm soát bổ sung ở lớp dữ liệu, chẳng hạn truy vấn có tenant bắt buộc hoặc cơ chế giới hạn hàng của cơ sở dữ liệu khi phù hợp. Cần hiểu vai trò đặc quyền nào có thể bỏ qua các giới hạn đó. Kiểm soát lớp dữ liệu hỗ trợ phòng vệ nhiều lớp; nó không thay thế phân quyền tác vụ tại dịch vụ.
+Additional controls at the data layer, such as mandatory tenant-scoped queries or database row-level restrictions, can be used where appropriate. Understand which privileged roles can bypass those restrictions. Data-layer controls support defense in depth; they do not replace operation-level authorization in the service.
 
-Một nguyên tắc cho các thao tác thông thường là:
+A principle for normal operations is:
 
 ```text
-Chủ thể đã được xác thực
-AND có quyền trong tenant đang hoạt động
-AND đối tượng thực sự thuộc tenant đó
-AND hành động được policy cho phép trên đối tượng
-AND ngữ cảnh sử dụng còn hợp lệ
+Subject is authenticated
+AND has rights in the active tenant
+AND the object genuinely belongs to that tenant
+AND the action is permitted by policy on that object
+AND the usage context remains valid
 ```
 
-Trường hợp sử dụng tài nguyên dùng chung hoặc quản trị liên tenant cần một quan hệ ủy quyền riêng, rõ phạm vi và được ghi nhận. Không nới lỏng nguyên tắc chung bằng một wildcard để mọi tenant đều truy cập được.
+Cases involving shared resources or cross-tenant administration require a separate, explicitly scoped, and recorded delegation relationship. Do not relax general rules with a wildcard allowing all tenants to access them.
 
-## 5. Xác lập tenant context từ danh tính đáng tin cậy
+## 5. Establishing Tenant Context from Trusted Identity
 
-### 5.1. Chọn tenant không đồng nghĩa được phép dùng tenant
+### 5.1. Selecting a Tenant Does Not Mean Being Authorized for It
 
-Người dùng có thể gửi tên tenant trong URL, header hoặc nội dung yêu cầu. Đây là thông tin chọn phạm vi, không phải bằng chứng ủy quyền. Dịch vụ phải kiểm tra tenant được chọn có nằm trong phạm vi của danh tính đã xác thực và quyền hiện hành hay không.
+Users may send a tenant name in a URL, header, or request body. This is scope-selection input, not proof of authorization. The service must verify that the selected tenant lies within the authenticated identity's scope and current entitlements.
 
-Nếu token có claim về tenant, vẫn cần xác minh chữ ký hoặc cơ chế bảo đảm tương ứng, bên phát hành, bên nhận dự kiến, thời hạn và ý nghĩa của claim theo cấu hình tin cậy. Một trường `tenant_id` trong token do ứng dụng khách tự tạo không có giá trị bảo mật.
+If a token includes a tenant claim, still verify its signature or equivalent integrity guarantee, issuer, intended audience, validity window, and claim semantics against trust configuration. A `tenant_id` field in a client-crafted token carries no security value.
 
-Không suy ra membership chỉ từ hậu tố email hoặc tên hiển thị. Các hệ thống danh tính khác nhau có thể có tên người dùng trùng nhau; định danh cần gắn với nguồn phát hành và subject phù hợp, rồi ánh xạ tới membership được quản lý.
+Do not infer membership solely from email suffixes or display names. Different identity systems may contain colliding usernames; identities must be bound to the appropriate issuer and subject, then mapped to managed memberships.
 
-### 5.2. Một người thuộc nhiều tenant
+### 5.2. A Single User Belonging to Multiple Tenants
 
-Một kỹ sư hỗ trợ có thể được phép làm việc ở cả Payments và Analytics. Mỗi thao tác vẫn cần tenant context cụ thể; không hợp nhất mọi quyền thành một tập rộng để tiện dùng.
+A support engineer may be authorized to work in both Payments and Analytics. Every operation still requires an explicit tenant context; do not merge all permissions into one broad set for convenience.
 
-Khi chuyển tenant trên giao diện, cần hiển thị rõ phạm vi đang hoạt động và xử lý lại các dữ liệu, grant hoặc yêu cầu đang mở. Việc đổi một ô chọn không được khiến credential đang cache của Payments xuất hiện trong màn hình Analytics. Quyết định bảo mật vẫn thuộc máy chủ, không dựa vào trạng thái giao diện.
+When switching tenants in the UI, clearly display the active scope and refresh or clear open data, grants, or requests. Changing a dropdown must not cause cached Payments credentials to appear in the Analytics view. Security decisions remain server-side, never reliant on UI state.
 
-Đối với tài khoản hỗ trợ liên tenant, có thể yêu cầu chọn tenant, tác vụ, thời hạn, lý do và phê duyệt theo mức rủi ro. Bằng chứng phải cho biết danh tính gốc và quyền được ủy quyền đã sử dụng, không thay người hỗ trợ bằng một tài khoản dùng chung không truy vết được.
+For cross-tenant support accounts, require selecting the tenant, task, duration, justification, and risk-appropriate approval. Evidence must show the original identity and delegated authority used, rather than replacing support staff with an untraceable shared account.
 
-### 5.3. Workload và service identity
+### 5.3. Workloads and Service Identity
 
-Workload cần danh tính và phạm vi tenant có thể xác minh. Nếu một runner phục vụ nhiều tenant, mỗi lần chạy phải được ràng buộc với đúng tenant và quyền của tác vụ đó. Không để biến môi trường do khách hàng nhập quyết định secret nào một token hệ thống toàn quyền sẽ đọc.
+Workloads need verifiable identities and tenant scopes. If a runner serves multiple tenants, each run must be bound to the exact tenant and permissions of that task. Do not let customer-supplied environment variables determine which secrets an all-powerful system token reads.
 
-Danh tính dịch vụ có quyền rộng có thể trở thành confused deputy: nó dùng quyền của mình để làm việc cho một bên không được phép. Để tránh điều này, xác minh cả quyền của bên yêu cầu lẫn phạm vi ủy quyền của dịch vụ, đồng thời gắn tenant vào đối tượng, tác vụ và bằng chứng.
+A broadly privileged service identity can become a confused deputy: using its own privileges on behalf of an unauthorized party. To prevent this, verify both the requester's permissions and the service's authorized scope, while binding tenant context to objects, tasks, and evidence.
 
-Tenant context cần đi cùng từng request và từng job. Không giữ nó trong một biến dùng chung giữa các yêu cầu hoặc dựa vào giá trị còn sót trên một luồng xử lý được tái sử dụng.
+Tenant context must accompany every request and job. Do not store it in a shared variable across requests or rely on leftover values on a reused execution thread.
 
-## 6. Phân quyền theo đối tượng và từng thao tác
+## 6. Authorizing by Object and Operation
 
-### 6.1. Kiểm tra phía máy chủ
+### 6.1. Server-Side Checks
 
-Mọi đường truy cập cần có kiểm tra tenant, bao gồm đọc secret, xem phiên bản cũ, liệt kê, tìm kiếm, tạo, sửa, xóa, export, rotation, reconcile, khôi phục và sửa policy. Chặn đọc giá trị hiện tại nhưng cho tải phiên bản cũ vẫn là rò rỉ credential.
+Every access path must enforce tenant checks, including reading secrets, viewing old versions, listing, searching, creating, modifying, deleting, exporting, rotating, reconciling, restoring, and editing policies. Blocking current-value reads while allowing old-version downloads still leaks credentials.
 
-Mã giả sau minh họa một thao tác đọc thông thường, không phải API của sản phẩm cụ thể:
+The following pseudocode illustrates a typical read operation, not the API of a specific product:
 
 ```text
 authorize_read(authenticated_principal, requested_tenant, object_id):
@@ -132,232 +132,231 @@ authorize_read(authenticated_principal, requested_tenant, object_id):
     return authorized_object_reference
 ```
 
-Đối tượng phải được tìm trong phạm vi tenant đã kiểm tra. Không lấy đối tượng toàn cục chỉ bằng ID rồi tin trường tenant do người dùng gửi để quyết định quyền. Với các phiên bản, attachment hoặc lease liên quan, phải kiểm tra chúng thực sự thuộc đối tượng và tenant đã được cho phép.
+Objects must be looked up within the verified tenant scope. Do not fetch an object globally by ID and then trust a user-supplied tenant field to make authorization decisions. For related versions, attachments, or leases, verify they genuinely belong to the authorized object and tenant.
 
-ID khó đoán giúp giảm khả năng dò tìm nhưng không thay thế kiểm tra quyền. Truy vấn có tham số và chuẩn hóa định danh cũng cần thiết; không ghép một chuỗi đường dẫn tùy ý vào policy rồi giả định tiền tố giống nhau là cùng phạm vi.
+Hard-to-guess IDs reduce enumeration risk but do not replace authorization checks. Parameterized queries and identifier normalization are also required; do not concatenate arbitrary path strings into policies and assume matching prefixes share the same scope.
 
-### 6.2. Tách vai trò quản trị tenant và nền tảng
+### 6.2. Separating Tenant and Platform Administration Roles
 
-| Vai trò minh họa | Phạm vi có thể cho phép | Quyền không nên ngầm có |
+| Illustrative Role | Potentially Permitted Scope | Privileges That Should Not Be Implied |
 |---|---|---|
-| Người sử dụng secret của A | Đọc hoặc sử dụng đối tượng được cấp trong A | Sửa policy, đọc mọi secret của A hoặc truy cập B |
-| Quản trị tenant A | Quản lý người dùng và policy trong phạm vi được giao của A | Đổi tenant sở hữu đối tượng, quản trị B hoặc nâng mình thành admin nền tảng |
-| Tác nhân rotation của A | Đổi và xác minh credential được ủy quyền của A | Đọc tùy ý secret B hoặc reset tài khoản ngoài phạm vi |
-| Người xem audit của A | Xem bằng chứng được cấp của A | Xem log, nội dung phiên hoặc export của B |
-| Quản trị nền tảng | Vận hành thành phần được giao, có quyền tăng cường khi cần | Quyền đọc secret mọi tenant mặc định chỉ vì có quyền vận hành |
+| Tenant A secret consumer | Read or use granted objects in A | Modify policies, read all of A's secrets, or access B |
+| Tenant A administrator | Manage users and policies within A's assigned scope | Change owning tenant of objects, administer B, or escalate to platform admin |
+| Tenant A rotation agent | Rotate and verify A's delegated credentials | Read arbitrary secrets of B or reset out-of-scope accounts |
+| Tenant A audit viewer | View granted evidence of A | View logs, session contents, or exports of B |
+| Platform administrator | Operate assigned components, with elevation when needed | Default permission to read all tenants' secrets merely from operational access |
 
-Một số kiến trúc không thể loại bỏ hoàn toàn khả năng truy cập của quản trị nền tảng. Khi đó, ghi rõ giới hạn, thu hẹp quyền thường trực và áp dụng cơ chế cấp quyền, giám sát tương ứng. Không hứa cách ly khỏi một chủ thể thực tế có thể sửa mã giải mã hoặc chính sách khóa.
+Some architectures cannot completely eliminate platform administrator access possibilities. When that is the case, document the limits, narrow standing privileges, and apply appropriate granting and monitoring controls. Do not promise isolation from an actor who can actually modify decryption code or key policies.
 
-### 6.3. Liệt kê, lỗi và cache
+### 6.3. Listing, Errors, and Caching
 
-Lọc tenant phải diễn ra trước khi phân trang, tổng hợp và export theo mô hình dữ liệu phù hợp. Nếu chỉ lọc trên giao diện, kết quả tổng số, gợi ý tìm kiếm hoặc file tải xuống vẫn có thể lộ thông tin tenant khác.
+Tenant filtering must occur before pagination, aggregation, and export according to the appropriate data model. If filtering occurs only in the UI, total counts, search suggestions, or downloaded files can still leak another tenant's information.
 
-Phản hồi cho đối tượng không tồn tại và đối tượng ngoài phạm vi cần tránh tiết lộ không cần thiết. Điều này không đồng nghĩa chỉ cần đổi thông báo lỗi là đã chống được mọi kênh suy luận; cần kiểm tra cả mã lỗi, dữ liệu bổ sung và hành vi API.
+Responses for nonexistent objects and out-of-scope objects must avoid unnecessary disclosure. This does not mean changing an error message alone prevents all inference channels; examine error codes, supplementary data, and API behavior as well.
 
-Cache dữ liệu và quyết định quyền phải có khóa chứa đủ phạm vi, chẳng hạn tenant, object reference, phiên bản, hành động và ngữ cảnh danh tính liên quan. Đừng dùng riêng tên `db-admin` làm cache key vì tên đó có thể xuất hiện ở nhiều tenant. Khi policy hoặc membership đổi, cần cơ chế vô hiệu hóa hoặc giới hạn độ cũ rõ ràng; thời gian sống của cache ảnh hưởng trực tiếp tới độ trễ thu hồi.
+Caches for data and authorization decisions must include sufficient scope in their keys, such as tenant, object reference, version, action, and relevant identity context. Never use `db-admin` alone as a cache key because that name can appear across multiple tenants. When policies or memberships change, define explicit invalidation or staleness bounds; cache TTL directly impacts revocation latency.
 
-## 7. Tách tenant ở lớp mã hóa
+## 7. Tenant Separation at the Encryption Layer
 
-### 7.1. Mã hóa không thay thế phân quyền
+### 7.1. Encryption Does Not Replace Authorization
 
-Mã hóa dữ liệu lưu trữ giúp bảo vệ khi mất đĩa hoặc bản sao dữ liệu theo mô hình khóa tương ứng. Nhưng nếu dịch vụ có thể giải mã rồi trả secret B cho người A vì lỗi phân quyền, mã hóa vẫn không ngăn được truy cập chéo đó.
+Encryption at rest helps protect against disk theft or data copies under the corresponding key model. However, if the service can decrypt and return Tenant B's secret to Tenant A's user due to an authorization flaw, encryption still does not stop that cross-access.
 
-Cần mô tả ai có thể yêu cầu giải mã, cơ chế xác thực với hệ thống khóa, điều kiện sử dụng và quyền quản trị khóa. Dữ liệu dùng khóa riêng nhưng mọi yêu cầu giải mã đều chạy dưới một danh tính có quyền toàn bộ vẫn còn một ranh giới dùng chung quan trọng.
+Document who can request decryption, how authentication to the key system works, usage conditions, and key management privileges. Data using separate keys where every decryption request runs under one identity with universal key access still leaves a significant shared boundary.
 
-### 7.2. Khóa theo tenant và envelope encryption
+### 7.2. Per-Tenant Keys and Envelope Encryption
 
-Một mô hình có thể dùng khóa mã hóa dữ liệu cho từng đối tượng hoặc nhóm dữ liệu, sau đó bảo vệ các khóa đó bằng khóa bao bọc theo tenant. Việc chọn granularity phụ thuộc kiến trúc và khả năng quản lý khóa; tên khóa khác nhau chưa đủ chứng minh quyền sử dụng đã tách.
+A model may use data encryption keys per object or data group, then protect those keys with per-tenant wrapping keys. Granularity choices depend on architecture and key-management capabilities; distinct key names alone do not prove usage permissions are separated.
 
-Nếu dùng dữ liệu liên kết được xác thực như tenant ID, object ID và phiên bản trong cơ chế mã hóa phù hợp, có thể giảm nguy cơ tráo ciphertext giữa ngữ cảnh. Tuy nhiên, dữ liệu liên kết không tự xác thực người dùng. Dịch vụ và chính sách khóa vẫn phải ngăn một chủ thể chọn ngữ cảnh của tenant khác để giải mã.
+Using authenticated associated data such as tenant ID, object ID, and version in an appropriate encryption scheme can reduce ciphertext swapping across contexts. However, associated data does not authenticate the user. Services and key policies must still prevent a subject from choosing another tenant's context for decryption.
 
-Khóa riêng theo tenant có thể hỗ trợ rotation, giới hạn phạm vi ảnh hưởng và quản lý vòng đời độc lập hơn. Nhưng quyền sửa chính sách KMS, quyền dùng mọi khóa hoặc quyền truy cập tiến trình giải mã vẫn có thể vượt qua ranh giới đó. Cần kiểm soát cả quyền sử dụng lẫn quyền quản trị.
+Per-tenant keys can support independent rotation, narrower blast radius, and independent lifecycle management. Yet permissions to modify KMS policies, use all keys, or access decryption processes can still cross that boundary. Control both usage and administrative privileges.
 
-### 7.3. Sao lưu khóa và hủy khóa
+### 7.3. Key Backup and Destruction
 
-Rotation khóa bảo vệ dữ liệu khác với rotation mật khẩu, SSH key hoặc API key trên hệ thống đích. Đổi khóa bao bọc không tự thu hồi một mật khẩu đã bị lộ.
+Rotating data-protection keys differs from rotating passwords, SSH keys, or API keys on target systems. Changing a wrapping key does not automatically revoke a compromised password.
 
-Khả năng khôi phục tenant phải bao gồm quyền và vật liệu khóa cần thiết, được bảo vệ và kiểm tra theo thiết kế. Ngược lại, không tuyên bố đã xóa dữ liệu chỉ vì xóa một bản ghi khóa trong giao diện: còn phải xét phiên bản khóa, bản sao, backup, dữ liệu đã xuất và khả năng khôi phục khóa. Nếu dùng hủy khóa như một biện pháp xóa bằng mật mã, phải xác định rõ phạm vi thực sự bị làm mất khả năng giải mã và tránh ảnh hưởng tenant khác.
+Tenant recoverability must include required key privileges and material, protected and tested by design. Conversely, do not claim data is deleted merely because a key record was deleted in the UI: also examine key versions, replicas, backups, exported data, and key recovery capabilities. If using key destruction as cryptographic erasure, specify the exact scope rendered undecryptable and avoid impacting other tenants.
 
-## 8. Giữ ranh giới qua hàng đợi và connector
+## 8. Preserving Boundaries Across Queues and Connectors
 
-Rotation, reconcile, cấp credential JIT và export thường là tác vụ nền. Đây là nơi dễ mất tenant context vì worker chạy bằng danh tính hệ thống có quyền rộng.
+Rotation, reconciliation, JIT credential issuance, and exports are often background tasks. This is where tenant context is easily lost because workers run under broadly privileged system identities.
 
-Một job cần gắn tenant, object reference, loại thao tác, phiên bản hoặc điều kiện phù hợp, danh tính yêu cầu và operation ID. Payload phải được bảo vệ tính toàn vẹn và nguồn gửi theo cơ chế hàng đợi; worker vẫn phải đối chiếu với dữ liệu có thẩm quyền và kiểm tra trạng thái, quyền ủy nhiệm khi thực hiện.
+A job must carry tenant, object reference, operation type, appropriate version or conditions, requesting identity, and operation ID. Payloads must have integrity and origin protection per queue mechanisms; workers must still verify against authoritative data and check current state and delegation when executing.
 
-Ví dụ, người của Analytics gửi job có tenant Analytics nhưng object ID thuộc Payments. Worker phải từ chối trước khi lấy credential hoặc gọi connector. Chỉ tin tenant trong payload vì nó đã qua gateway sẽ để lại lỗ hổng nếu có đường gửi nội bộ khác.
+For instance, an Analytics user submits a job with tenant Analytics but an object ID belonging to Payments. The worker must reject it before retrieving credentials or calling a connector. Trusting the tenant in the payload solely because it passed the gateway leaves a vulnerability if another internal submission path exists.
 
-Khóa chống trùng và trạng thái kết quả cần chứa phạm vi tenant để hai khách hàng dùng cùng request ID không nhận kết quả của nhau. Các thao tác trên cùng một tài khoản thực tế cũng cần cơ chế ngăn cạnh tranh phù hợp. Nếu hai tenant vô tình cùng quản lý một credential đích, chỉ tách khóa điều phối theo tenant sẽ chưa ngăn hai bộ điều khiển đổi qua đổi lại; cần sửa mô hình sở hữu và nơi quản lý vòng đời.
+Idempotency keys and result states must include tenant scope so two customers using the same request ID do not receive each other's results. Operations on the same real account also need appropriate concurrency control. If two tenants accidentally manage the same target credential, isolating orchestration locks per tenant will not prevent two controllers from overwriting each other; fix the ownership and lifecycle management model.
 
-Sự kiện có thể đến muộn hoặc lặp. Worker và broker cần ngăn một sự kiện cũ làm sống lại quyền đã thu hồi. Tùy tác vụ, phải kiểm tra lại membership, trạng thái tenant, policy và hạn grant tại thời điểm kích hoạt. Không dùng một sự kiện “approved” làm quyền đọc bất kỳ secret nào có cùng tên.
+Events may arrive late or duplicated. Workers and brokers must prevent stale events from reviving revoked permissions. Depending on the task, re-verify membership, tenant state, policies, and grant expiration at activation time. Do not treat an "approved" event as authorization to read any secret sharing the same name.
 
-## 9. Credential và tài khoản đích cũng phải có phạm vi
+## 9. Target Credentials and Accounts Must Also Be Scoped
 
-Vault chỉ là một phần của đường quyền. Nếu secret của tenant A và tenant B đều là mật khẩu của cùng một tài khoản quản trị toàn hệ thống, người lấy được một bản sao có thể tác động tới cả hai bên. Tách hai bản ghi vault không tạo ra hai phạm vi quyền trên đích.
+The vault is only one part of the privilege path. If Tenant A's and Tenant B's secrets both contain the password for the same system-wide admin account, anyone obtaining one copy can affect both tenants. Separating two vault records does not create two permission scopes on the target.
 
-Ưu tiên thiết kế danh tính, vai trò và tài nguyên đích có phạm vi phù hợp với tenant. Khi cần dùng một tài khoản nền tảng dùng chung, phải coi đó là tài nguyên chung có quy trình truy cập riêng, không mô tả nó như credential tenant thông thường đã được cách ly hoàn toàn.
+Prefer designing identities, roles, and target resources scoped appropriately to each tenant. When a shared platform account is necessary, treat it as a shared resource with its own access process, rather than describing it as a fully isolated standard tenant credential.
 
-Các điểm cần kiểm tra gồm:
+Items to verify include:
 
-- Tài khoản cơ sở dữ liệu có chỉ truy cập dữ liệu và thao tác của tenant tương ứng không?
-- SSH key, public key hoặc chứng thư có thể đăng nhập vào tài khoản ngoài danh sách tài nguyên đã duyệt không?
-- Danh tính reconcile của tenant A có thể reset tài khoản tenant B không?
-- Credential đám mây hoặc API key có quyền trên phạm vi nền tảng rộng hơn tenant không?
-- Endpoint mà connector gọi có được đối chiếu với tài nguyên đã đăng ký hay bị bên gọi tự thay bằng địa chỉ khác?
+- Does the database account only access the corresponding tenant's data and operations?
+- Can an SSH key, public key, or certificate log into accounts outside the approved resource list?
+- Can Tenant A's reconciliation identity reset Tenant B's account?
+- Do cloud credentials or API keys hold platform-wide permissions broader than the tenant?
+- Is the endpoint called by a connector verified against registered resources rather than arbitrarily overridden by the caller?
 
-Không để người dùng chọn một endpoint tùy ý rồi yêu cầu connector mang credential quản trị tới đó. Binding giữa tenant, credential, tài khoản và tài nguyên đích cần được kiểm tra từ nguồn có thẩm quyền, cùng xác minh danh tính máy chủ và kiểm soát mạng phù hợp.
+Never let users pick an arbitrary endpoint and instruct a connector to send administrative credentials there. The binding between tenant, credential, account, and target resource must be verified against an authoritative source, alongside host identity verification and appropriate network controls.
 
-Session broker cũng phải kiểm tra tenant của grant, người hưởng quyền, secret và đích. Phê duyệt phiên chẩn đoán cho Payments không cho phép đổi resource ID sang Analytics trong lúc mở phiên. Giới hạn JEA hoặc vai trò chỉ đọc phải được thực thi tại điểm phù hợp; tên policy trong vault không tự giới hạn hành động trên hệ thống đích.
+Session brokers must also verify the tenant of the grant, beneficiary, secret, and target. An approved diagnostic session for Payments must not allow switching the resource ID to Analytics when opening the session. JEA restrictions or read-only roles must be enforced at the appropriate point; a policy name in the vault does not by itself restrict actions on the target system.
 
-Khi credential hoặc quyền JIT hết hạn, cần thực thi ở nơi có thể chặn truy cập thật. Thu hồi token vault không tự làm mật khẩu đã đọc mất hiệu lực, thu hồi chứng thư đã cấp hoặc đóng mọi phiên đang chạy. Thiết kế phải nêu cơ chế, độ trễ và bằng chứng kết thúc quyền cho từng loại credential.
+When credentials or JIT rights expire, enforcement must occur where real access can be blocked. Revoking a vault token does not invalidate an already-read password, revoke issued certificates, or close all running sessions. Designs must specify the mechanism, latency, and termination evidence for each credential type.
 
-## 10. Audit, tìm kiếm và export theo tenant
+## 10. Tenant-Scoped Audit, Search, and Export
 
-Dữ liệu audit cũng có ranh giới tenant. Tên tài khoản, tài nguyên production, thời điểm vận hành và nội dung phiên có thể nhạy cảm ngay cả khi log không chứa mật khẩu.
+Audit data also has tenant boundaries. Account names, production resources, operation timestamps, and session contents can be sensitive even when logs contain no passwords.
 
-Sự kiện nên được gắn tenant từ ngữ cảnh đã xác minh phía máy chủ. Không cho bên gọi gửi một trường tenant tùy ý để quyết định sự kiện sẽ xuất hiện ở đâu. Với hoạt động liên tenant được cho phép, ghi rõ tenant của tài nguyên, danh tính thực hiện và phạm vi ủy quyền liên quan theo mô hình sự kiện đã định nghĩa.
+Events should be tagged with tenant from server-verified context. Never allow callers to supply an arbitrary tenant field that dictates where events appear. For permitted cross-tenant activities, record the resource's tenant, executing identity, and relevant delegation scope per the defined event model.
 
-| Dữ liệu | Cách giữ phạm vi | Nguy cơ nếu bỏ sót |
+| Data | How to Keep Scope | Risk If Omitted |
 |---|---|---|
-| Nhật ký quyết định quyền | Tenant, actor, object reference, hành động, kết quả | Không truy được ai đã truy cập chéo |
-| Nhật ký connector | Gắn đúng job và tenant, loại secret khỏi nội dung | Lỗi kỹ thuật làm lộ tài nguyên hoặc credential bên khác |
-| Nội dung phiên | Quyền xem theo tenant, tài nguyên và mục đích điều tra | Người có quyền xem một tenant tải phiên của tenant khác |
-| Tìm kiếm và báo cáo | Áp dụng quyền trước lọc, tổng hợp và export | Kết quả giao diện đúng nhưng số liệu hoặc file tải xuống sai |
-| Công cụ hỗ trợ | Cấp quyền tạm, có lý do và bằng chứng | Nhân viên hỗ trợ mặc định nhìn được mọi tenant |
+| Authorization decision logs | Tenant, actor, object reference, action, outcome | Cannot trace who performed cross-access |
+| Connector logs | Bind exact job and tenant; strip secrets from content | Technical errors expose another party's resources or credentials |
+| Session contents | Viewing permissions per tenant, resource, and investigation purpose | Viewer authorized for one tenant downloads another tenant's session |
+| Search and reporting | Enforce permissions before filtering, aggregation, and export | UI results look fine, but totals or exported files leak data |
+| Support tools | Grant temporary access with justification and evidence | Support staff can view all tenants by default |
 
-Kho tập trung có thể phục vụ nhiều tenant nếu kiểm soát đọc, truy vấn, lưu giữ và quyền quản trị được thiết kế phù hợp. Tách index hoặc bucket có thể hỗ trợ cách ly, nhưng vẫn phải kiểm tra quyền của dịch vụ tìm kiếm, tài khoản sao lưu và người quản trị hạ tầng.
+A centralized store can serve multiple tenants if read access, queries, retention, and administrative rights are properly designed. Separating indexes or buckets can support isolation, but you must still examine permissions of search services, backup accounts, and infrastructure administrators.
 
-Không lưu secret, token có thể sử dụng hoặc vật liệu khóa trong audit. Bằng chứng cần đủ để nối yêu cầu, quyết định, grant, lần kích hoạt, phiên và kết quả rotation mà không phải lưu giá trị credential. Với audit quản trị nền tảng, bảo vệ khỏi sửa hoặc xóa trái phép và tránh để chính người vừa cấp quyền có thể tự xóa mọi dấu vết.
+Do not store secrets, usable tokens, or key material in audit logs. Evidence must be sufficient to correlate requests, decisions, grants, activations, sessions, and rotation results without storing credential values. Protect platform admin audits against unauthorized modification or deletion, and avoid letting the person who granted access erase all traces.
 
-## 11. Backup, restore và vòng đời tenant
+## 11. Backup, Restore, and Tenant Lifecycle
 
-### 11.1. Tạo và kích hoạt tenant
+### 11.1. Creating and Activating a Tenant
 
-Một tenant mới nên có ID chuẩn, chủ sở hữu, cấu hình danh tính, policy mặc định, cơ chế khóa, connector, audit và hạn mức phù hợp trước khi được kích hoạt. Không mở quyền đọc secret trong khi phần phân quyền hoặc nguồn danh tính còn ở trạng thái tạm.
+A new tenant should have a canonical ID, owner, identity configuration, default policies, key mechanism, connectors, audit, and appropriate quotas before activation. Do not enable secret reads while authorization or identity sources remain in a provisional state.
 
-Có thể dùng vòng đời nghiệp vụ sau:
+An operational lifecycle may follow:
 
 ```text
 PROVISIONING -> VALIDATED -> ACTIVE -> SUSPENDED -> OFFBOARDING -> RETIRED
 ```
 
-Đây là mô hình tham khảo. Mỗi chuyển trạng thái phải có ý nghĩa thực thi. Chẳng hạn `SUSPENDED` cần xác định việc chặn cấp credential mới, xử lý token, lease và phiên hiện hữu; chỉ đổi nhãn trong cơ sở dữ liệu chưa đủ.
+This is a reference model. Each state transition must carry enforceable meaning. For example, `SUSPENDED` must define blocking new credential issuance and handling existing tokens, leases, and sessions; updating a database label alone is insufficient.
 
-### 11.2. Sao lưu và khôi phục
+### 11.2. Backup and Recovery
 
-Backup có thể chứa secret mã hóa, metadata, membership và policy của nhiều tenant. Quyền lấy backup và quyền dùng khóa khôi phục cần được kiểm soát tương ứng; không coi file backup là dữ liệu kỹ thuật vô hại.
+Backups may contain encrypted secrets, metadata, memberships, and policies for multiple tenants. Rights to take backups and use recovery keys require commensurate controls; do not treat backup files as harmless technical data.
 
-Khi restore, cần xác minh nguồn bản sao, tính toàn vẹn, phạm vi tenant, đích khôi phục và quyền thực hiện. Một bản sao tenant A không được tự được kích hoạt trong tenant B chỉ vì người vận hành chọn tên đích khác. Nếu khôi phục sang môi trường điều tra hoặc thử nghiệm, cần cơ chế cách ly và hạn chế giải mã, kết nối tới production theo mục đích đã được duyệt.
+When restoring, verify backup origin, integrity, tenant scope, restore destination, and authorization. A Tenant A backup must not automatically activate inside Tenant B simply because an operator picked a different target name. If restoring into an investigation or test environment, enforce isolation, decryption restrictions, and production connectivity blocks per approved purpose.
 
-Dữ liệu credential trong bản sao có thể cũ hơn hệ thống đích. Khôi phục mật khẩu cũ vào vault không làm mật khẩu đích quay về giá trị cũ. Cần giữ trạng thái cần đối soát, xác minh có kiểm soát và dùng quy trình rotation hoặc reconcile được cho phép.
+Credential data in a backup may be older than target systems. Restoring an old password into the vault does not revert the target password to that old value. Retain a needs-reconciliation state, verify in a controlled manner, and use authorized rotation or reconcile workflows.
 
-Policy, membership hoặc grant cũ cũng có thể làm sống lại quyền đã thu hồi. Thiết kế khôi phục phải xử lý độ cũ của dữ liệu ủy quyền và các token, lease hoặc phiên liên quan; không mặc định mọi trạng thái từ backup đều còn hợp lệ. Lịch sử audit cần được bảo toàn theo chính sách, tránh ghi đè hoặc mất dấu việc restore.
+Old policies, memberships, or grants can also revive revoked permissions. Recovery designs must handle authorization staleness and associated tokens, leases, or sessions; do not assume all states from a backup remain valid. Audit history must be preserved per policy, avoiding overwriting or losing track of the restore operation.
 
-### 11.3. Di chuyển đối tượng giữa tenant
+### 11.3. Moving Objects Between Tenants
 
-Di chuyển một tài khoản từ đơn vị này sang đơn vị khác là thay đổi ranh giới quản trị, không chỉ đổi đường dẫn. Cần xác minh chủ sở hữu mới, quyền cũ và mới, connector, khóa bảo vệ dữ liệu, consumer và bằng chứng cần giữ.
+Moving an account from one unit to another changes an administrative boundary, not merely a path. Verify the new owner, old and new permissions, connectors, data-protection keys, consumers, and evidence to retain.
 
-Có thể cần tạo đối tượng mới hoặc thực hiện một quy trình chuyển sở hữu có kiểm soát, tái mã hóa theo mô hình khóa, chuyển consumer và thu hồi quyền ở nguồn. Nếu người của tenant cũ từng biết credential, việc di chuyển bản ghi không xóa kiến thức đó; rotation hoặc thu hồi trên đích có thể cần thiết để thiết lập ranh giới mới.
+You may need to create a new object or execute a controlled ownership transfer, re-encrypt under the target key model, transition consumers, and revoke permissions at the source. If people in the old tenant previously knew the credential, moving the record does not erase that knowledge; rotation or revocation on the target may be needed to establish the new boundary.
 
-Không sửa lịch sử audit thành tenant mới để làm như đối tượng luôn thuộc bên đó. Giữ nguồn gốc sự kiện và xác định ai được truy cập bằng chứng trước, trong và sau chuyển đổi. Các cache, hàng đợi và tác vụ còn chờ phải được đối soát để không dùng quyền cũ sau khi đối tượng đã chuyển phạm vi.
+Do not rewrite audit history to the new tenant to make it appear the object always belonged there. Preserve event provenance and define who can access evidence before, during, and after the transfer. Caches, queues, and pending tasks must be reconciled so stale permissions are not used after the object changed scope.
 
-### 11.4. Ngừng sử dụng tenant
+### 11.4. Tenant Offboarding
 
-Offboarding cần xử lý membership, token, credential, tài khoản hoặc quyền trên đích, phiên đang hoạt động, connector, dữ liệu và backup trong phạm vi chính sách. Không chỉ xóa một namespace rồi kết luận mọi quyền đã biến mất.
+Offboarding must address memberships, tokens, credentials, target accounts or permissions, active sessions, connectors, data, and backups within policy scope. Do not merely delete a namespace and conclude all access has vanished.
 
-Phân biệt dữ liệu cần giữ làm bằng chứng với quyền truy cập vận hành cần chấm dứt. Việc hủy khóa cần xét phạm vi ảnh hưởng và các bản sao còn tồn tại; không được làm mất dữ liệu tenant khác do khóa hoặc bản sao dùng chung.
+Distinguish data retained as evidence from operational access that must be terminated. Key destruction must account for blast radius and remaining copies; do not destroy another tenant's data through shared keys or shared backups.
 
-## 12. Khả dụng và hạn mức
+## 12. Availability and Quotas
 
-Một tenant có thể ảnh hưởng tenant khác mà không đọc được secret: tạo nhiều yêu cầu, rotation, kết nối hoặc dữ liệu audit để chiếm tài nguyên dùng chung. Vì vậy, cách ly cần bao gồm giới hạn vận hành.
+One tenant can impact another without reading secrets: generating high request volumes, rotations, connections, or audit data to exhaust shared resources. Therefore, isolation must include operational limits.
 
-Các hạn mức có thể áp dụng theo tenant cho tốc độ API, số phiên đồng thời, số tác vụ rotation, số lần thử lại, kích thước export và dung lượng lưu trữ. Cần phối hợp với giới hạn toàn hệ thống để giữ khả năng bảo vệ nền tảng, đồng thời tránh để một hàng đợi dài chặn mọi tác vụ quan trọng của tenant khác.
+Quotas can be applied per tenant for API rates, concurrent sessions, rotation jobs, retries, export sizes, and storage capacity. Coordinate these with system-wide limits to protect the platform while preventing a single long queue from starving critical tasks of other tenants.
 
-Retry nên có giới hạn, khoảng lùi và cách cô lập lỗi. Ví dụ, connector của Analytics bị mất kết nối không nên dùng hết worker khiến Payments không thể thực hiện rotation đã lên lịch. Theo dõi độ trễ, tỷ lệ lỗi và tài nguyên theo tenant bằng nhãn đã chuẩn hóa, không đưa secret hoặc dữ liệu tùy ý vào metric.
+Retries should have bounds, backoff, and fault isolation. For instance, an Analytics connector losing connectivity should not exhaust all workers and prevent Payments from executing scheduled rotations. Monitor latency, error rates, and resource consumption per tenant using standardized labels, without putting secrets or arbitrary data into metrics.
 
-Nếu dịch vụ policy hoặc khóa không sẵn sàng, đường cấp quyền mới phải tuân thủ hành vi đã định nghĩa. Dùng cache, nếu được phép, cần hạn về độ cũ và phạm vi; không chuyển sang secret tenant khác hoặc bỏ kiểm tra tenant để duy trì khả dụng.
+If the policy or key service is unavailable, new grant paths must follow defined failure behavior. Caching, if permitted, must limit staleness and scope; never fall back to another tenant's secret or skip tenant checks to maintain availability.
 
-Break-glass cũng phải giữ phạm vi tenant, danh tính, lý do, thời hạn và bằng chứng. Nếu có quyền khẩn cấp ở cấp nền tảng, cần thể hiện đây là quyền có phạm vi rộng hơn với cơ chế quản trị riêng. Không dùng cùng một credential khẩn cấp được phát tự do cho mọi tenant rồi coi ranh giới vẫn còn nguyên.
+Break-glass access must also preserve tenant scope, identity, justification, duration, and evidence. If platform-level emergency rights exist, represent them clearly as broader-scope privileges with dedicated governance. Do not issue a shared emergency credential freely across all tenants and consider boundaries intact.
 
-## 13. Ví dụ: Payments và Analytics dùng chung nền tảng
+## 13. Example: Payments and Analytics Sharing a Platform
 
-Giả sử tổ chức chọn một dịch vụ vault dùng chung với tách tenant logic, kiểm tra quyền ở dịch vụ, ràng buộc dữ liệu và khóa bảo vệ theo mô hình đã định nghĩa. Hai tenant có ID chuẩn riêng, nhóm quản trị riêng, workload riêng và tài khoản cơ sở dữ liệu đích khác nhau.
+Suppose an organization chooses a shared vault service with logical tenant separation, service-layer authorization, data scoping, and protection keys per the defined model. The two tenants have distinct canonical IDs, admin teams, workloads, and target database accounts.
 
-| Thành phần | Payments | Analytics |
+| Component | Payments | Analytics |
 |---|---|---|
 | Tenant ID | `tenant-payments` | `tenant-analytics` |
 | Workload | `payments-reporting` | `analytics-reporting` |
 | Object reference | `cred-payments-reporting` | `cred-analytics-reporting` |
-| Tài khoản đích | Tài khoản chỉ có quyền báo cáo Payments | Tài khoản chỉ có quyền báo cáo Analytics |
-| Connector | Danh tính và binding trong phạm vi Payments | Danh tính và binding trong phạm vi Analytics |
-| Audit | Người được cấp quyền xem bằng chứng Payments | Người được cấp quyền xem bằng chứng Analytics |
+| Target account | Account with Payments reporting rights only | Account with Analytics reporting rights only |
+| Connector | Identity and bindings scoped to Payments | Identity and bindings scoped to Analytics |
+| Audit | Authorized viewers see Payments evidence | Authorized viewers see Analytics evidence |
 
-Các tên trong bảng là dữ liệu minh họa, không phải secret. Việc tách tenant cần được chứng minh bằng hành vi, chẳng hạn:
+Names in the table are illustrative data, not secrets. Tenant separation must be demonstrated by behavior, such as:
 
-1. Workload Payments được phép yêu cầu sử dụng đúng credential Payments cho tác vụ đã định nghĩa.
-2. Cùng workload đó đổi header sang Analytics hoặc gửi object reference Analytics thì bị từ chối; không lấy được giá trị, phiên bản cũ hay kết quả rotation.
-3. Quản trị viên Analytics chỉ sửa policy trong phạm vi được giao và không thể thay tenant sở hữu đối tượng Payments hoặc tự thêm mình vào membership Payments.
-4. Job rotation Payments gọi đúng connector, tài khoản và đích Payments; mọi dữ liệu liên kết được đối chiếu từ nguồn có thẩm quyền.
-5. Một người hỗ trợ chưa có ủy quyền cụ thể không được đọc secret chỉ vì có tài khoản vận hành nền tảng.
-6. Khi người hỗ trợ có quyền tạm cho một tác vụ Payments, grant vẫn bị giới hạn vào tác vụ, tài nguyên và thời gian đó; quyền Analytics không được suy ra từ grant này.
+1. The Payments workload is permitted to request use of the correct Payments credential for the defined task.
+2. The same workload switching a header to Analytics or submitting the Analytics object reference is denied; it obtains no values, old versions, or rotation results.
+3. An Analytics administrator can only edit policies within their assigned scope and cannot change the owning tenant of Payments objects or add themselves to Payments membership.
+4. A Payments rotation job invokes the correct Payments connector, account, and target; all binding data is verified against authoritative sources.
+5. A support engineer without specific authorization cannot read secrets merely by holding a platform operations account.
+6. When a support engineer holds temporary authorization for a Payments task, the grant remains limited to that task, resource, and duration; Analytics access is never inferred from this grant.
 
-Nếu tổ chức còn một tài khoản quản trị cơ sở dữ liệu toàn nền tảng có thể tác động cả hai tenant, cần một phạm vi quản trị dùng chung với chủ sở hữu và luồng sử dụng riêng. Không sao chép mật khẩu đó vào cả hai tenant rồi dùng bảng trên để khẳng định tài khoản đích đã cách ly.
+If the organization also has a platform-wide database admin account capable of affecting both tenants, it requires a shared administrative scope with its own owner and access workflow. Do not copy that password into both tenants and then use the table above to claim target accounts are isolated.
 
-Ví dụ cũng cần nêu giới hạn: dịch vụ dùng chung vẫn có quyền giải mã theo cơ chế tích hợp, quản trị viên hạ tầng có thể có khả năng tác động tới tiến trình và hai tenant còn chia sẻ một phần tài nguyên vận hành. Kiểm soát các quyền đó và mức rủi ro còn lại là một phần của thiết kế.
+The example must also state limitations: the shared service still holds decryption rights per integration design, infrastructure administrators may be able to affect processes, and both tenants still share some operational resources. Controlling those privileges and residual risk is part of the design.
 
-## 14. Ma trận kiểm tra ranh giới tenant
+## 14. Tenant Boundary Test Matrix
 
-Kiểm tra trong môi trường được phép với secret giả và các danh tính thử riêng. Cần có cả thao tác được phép để chứng minh hệ thống hoạt động, lẫn thao tác bị cấm để chứng minh ranh giới. Không chỉ kiểm tra rằng giao diện đã ẩn một nút.
+Test in an authorized environment using dummy secrets and separate test identities. Include both permitted operations to prove the system functions and prohibited operations to prove boundaries. Do not verify solely that the UI hid a button.
 
-| Tình huống | Kết quả mong đợi | Bằng chứng cần xem |
+| Scenario | Expected Outcome | Evidence to Inspect |
 |---|---|---|
-| Workload A sử dụng đúng object A theo policy | Thành công trong phạm vi đã cấp | Quyết định, object, tenant và kết quả tác vụ |
-| Workload A đổi tenant selector sang B | Bị từ chối nếu không có quyền B | Quyết định phía máy chủ, không chỉ lỗi giao diện |
-| Người A đoán object ID hoặc version ID của B | Không đọc được dữ liệu hoặc thông tin thừa | Phản hồi và log quyết định đã bảo vệ |
-| Người A liệt kê, tìm kiếm, tổng hợp và export | Chỉ có dữ liệu được phép | Trang kết quả, tổng số và file xuất |
-| Admin A sửa policy, membership hoặc khóa của B | Bị từ chối | Dữ liệu B giữ nguyên và có sự kiện phù hợp |
-| Hai tenant có cùng tên secret | Không lẫn dữ liệu trong cache hoặc API | Object reference và tenant của từng phản hồi |
-| Hai tenant dùng cùng idempotency key | Không nhận kết quả tác vụ của nhau | Bản ghi tác vụ có phạm vi đúng |
-| Job A mang object hoặc resource của B | Bị từ chối trước lấy secret hoặc đổi đích | Trạng thái job và bằng chứng không thực hiện thay đổi |
-| Grant A bị đưa cho broker để mở phiên B | Không mở phiên | Quyết định ở điểm kích hoạt và không có phiên ngoài phạm vi |
-| Membership bị thu hồi khi job còn chờ | Xử lý theo chính sách độ mới và ủy quyền, không tự tiếp tục bằng quyền cũ | Thời điểm thu hồi, quyết định khi chạy và giới hạn đã công bố |
-| Restore bản sao A vào B ngoài quy trình chuyển phạm vi | Không tự kích hoạt dữ liệu hoặc quyền A trong B | Quyết định restore và trạng thái đích |
-| Suspend tenant A | Ngăn cấp quyền mới và xử lý quyền hiện hữu theo thiết kế | Token, lease, phiên và tác vụ đã đối soát |
-| Tenant A tạo tải lớn trong giới hạn phép thử | Hạn mức và cơ chế cách ly hoạt động theo thiết kế | Độ trễ, hàng đợi, lỗi và tài nguyên của các tenant |
+| Workload A uses valid Object A per policy | Succeeds within granted scope | Decision, object, tenant, and task outcome |
+| Workload A switches tenant selector to B | Denied if lacking B permissions | Server-side decision, not just UI error |
+| User A guesses B's object ID or version ID | No data or excess info readable | Response and protected decision log |
+| User A lists, searches, aggregates, and exports | Contains only authorized data | Result pages, totals, and exported file |
+| Admin A modifies B's policies, memberships, or keys | Denied | B's data unchanged and appropriate event recorded |
+| Two tenants share the same secret name | No data mix-up in cache or API | Object reference and tenant of each response |
+| Two tenants use the same idempotency key | Do not receive each other's task results | Properly scoped task records |
+| Job A carries B's object or resource | Denied before secret fetch or target change | Job state and evidence of no modification |
+| Grant A passed to broker to open session B | Session does not open | Decision at activation point and no out-of-scope session |
+| Membership revoked while job is queued | Handled per freshness and authorization policy; does not continue on stale rights | Revocation timestamp, runtime decision, and published bounds |
+| Restore A's backup into B outside scope-transfer flow | Does not auto-activate A's data or rights in B | Restore decision and target state |
+| Suspend Tenant A | Blocks new grants and handles existing rights per design | Reconciled tokens, leases, sessions, and tasks |
+| Tenant A generates heavy load within test limits | Quotas and isolation mechanisms operate per design | Latency, queues, errors, and resources across tenants |
 
-Với lượt thử bị từ chối, bằng chứng cho người yêu cầu không được tiết lộ thông tin thực tế của tenant khác chỉ để giải thích lý do. Nhóm an ninh có thể cần dữ liệu điều tra rộng hơn, nhưng quyền đó phải được quản lý riêng.
+For denied attempts, evidence returned to the requester must not disclose real information about another tenant just to explain the reason. Security teams may require broader investigative data, but that access must be managed separately.
 
-Cần kiểm tra các đường thay thế như API nội bộ, phiên bản API khác, công cụ hỗ trợ, báo cáo định kỳ và tác vụ khôi phục. Một endpoint chính đã đúng không chứng minh mọi đường đọc và quản trị đều đúng. Với kiểm thử tải hoặc thay đổi quyền, dùng phạm vi và giới hạn đã được chấp thuận để kết quả có ý nghĩa vận hành.
+Check alternative paths such as internal APIs, other API versions, support tools, scheduled reports, and recovery tasks. A passing primary endpoint does not prove all read and admin paths are equally controlled. For load testing or privilege changes, operate within approved scopes and bounds so results are operationally meaningful.
 
-## 15. Tiêu chí nghiệm thu thiết kế
+## 15. Design Acceptance Criteria
 
-Có thể dùng checklist sau để bàn giao một cấu hình nhiều tenant:
+Use the following checklist when handing over a multi-tenant configuration:
 
-- [ ] Tenant có ID chuẩn, chủ sở hữu, vòng đời và mức bảo đảm cách ly được định nghĩa rõ.
-- [ ] Danh tính người dùng và workload được ánh xạ từ nguồn tin cậy; tenant selector không tự cấp quyền.
-- [ ] Dịch vụ kiểm tra tenant, đối tượng, phiên bản và hành động ở mọi đường truy cập cần thiết.
-- [ ] Admin tenant không thể vượt phạm vi được giao hoặc sửa nguồn thuộc tính bảo mật để tự nâng quyền.
-- [ ] Quản trị nền tảng, quyền hỗ trợ và break-glass có phạm vi, thời hạn, phê duyệt và bằng chứng phù hợp.
-- [ ] Cache, hàng đợi, idempotency, connector và tác vụ nền giữ đúng tenant context, có cách xử lý trạng thái cũ.
-- [ ] Credential, danh tính quản lý và tài khoản trên hệ thống đích đã được đối chiếu phạm vi; tài nguyên dùng chung được quản trị riêng.
-- [ ] Mô hình khóa mã hóa nêu rõ ai có thể giải mã, ai quản trị khóa và ranh giới nào vẫn dùng chung.
-- [ ] Audit, tìm kiếm, nội dung phiên và export áp dụng đúng quyền, không chứa secret.
-- [ ] Backup, restore, chuyển tenant và offboarding không làm sống lại quyền cũ hoặc tác động nhầm tenant.
-- [ ] Hạn mức, retry, cảnh báo và xử lý sự cố không để một tenant dễ dàng chiếm toàn bộ tài nguyên dùng chung.
-- [ ] Ma trận kiểm tra có bằng chứng cho cả thao tác được phép và truy cập chéo bị cấm, cùng các giới hạn chưa được chứng minh.
+- [ ] Tenants have canonical IDs, owners, lifecycles, and clearly defined isolation guarantee levels.
+- [ ] Human and workload identities map from trusted sources; tenant selectors do not grant permissions.
+- [ ] The service validates tenant, object, version, and action on every required access path.
+- [ ] Tenant admins cannot exceed assigned scope or alter security-attribute sources to self-escalate.
+- [ ] Platform admin, support privileges, and break-glass have appropriate scope, duration, approval, and evidence.
+- [ ] Caches, queues, idempotency, connectors, and background tasks preserve tenant context and handle stale states.
+- [ ] Credentials, managed identities, and target accounts are reconciled for scope; shared resources are governed separately.
+- [ ] Encryption key models state who can decrypt, who administers keys, and which boundaries remain shared.
+- [ ] Audit, search, session contents, and exports enforce permissions and contain no secrets.
+- [ ] Backups, restores, tenant transfers, and offboarding do not revive stale rights or impact the wrong tenant.
+- [ ] Quotas, retries, alerts, and incident handling prevent one tenant from easily exhausting shared resources.
+- [ ] The test matrix includes evidence for both permitted actions and blocked cross-access, plus unverified limits.
 
-Mỗi giới hạn quan trọng cần gắn với thành phần thực thi và bằng chứng tương ứng. Ví dụ, giới hạn đọc secret được kiểm tra ở dịch vụ vault, giới hạn giải mã ở cơ chế khóa, giới hạn phiên ở broker hoặc đích, còn quyền đã xuất ra cần cơ chế thu hồi trên hệ thống thực tế.
+Each critical boundary must tie to its enforcing component and corresponding evidence. For example, secret-read restrictions are verified at the vault service, decryption restrictions at the key mechanism, session limits at the broker or target, and exfiltrated credentials require revocation mechanisms on real systems.
 
-## 16. Bài thực hành thiết kế
+## 16. Design Practice Exercise
 
-Thiết kế một nền tảng PAM phục vụ Payments và Analytics bằng dữ liệu giả. Không cần truy cập vault thật; đầu ra là sơ đồ, bảng quyền và kế hoạch kiểm tra.
+Design a PAM platform serving Payments and Analytics using dummy data. No real vault access is required; deliverables are diagrams, permission tables, and a test plan.
 
-1. Chọn mô hình tách tenant, nêu phần hạ tầng dùng chung và đối tượng đe dọa mà mô hình có thể hoặc chưa thể chống lại.
-2. Vẽ đường một workload lấy hoặc sử dụng credential: xác thực, tenant context, policy, object, khóa giải mã, connector hoặc broker và đích.
-3. Lập bảng quyền cho người dùng, admin tenant, rotation worker, người xem audit và người hỗ trợ nền tảng. Chỉ ra khả năng nào cần ủy quyền riêng.
-4. Xử lý một job có tenant A nhưng object thuộc B; xác định nơi từ chối và dữ liệu audit có thể hiển thị cho từng bên.
-5. Thiết kế restore tenant A từ bản sao cũ, gồm kiểm tra credential đích, policy đã thu hồi, grant và quyền dùng khóa.
-6. Mô tả cách di chuyển một tài khoản từ A sang B khi người A từng biết mật khẩu. Nêu việc cần làm ngoài thao tác đổi tenant trong dữ liệu.
-7. Chọn các phép thử trong ma trận và chỉ rõ bằng chứng nào chứng minh ranh giới được thực thi.
+1. Select a tenant separation model, list shared infrastructure components, and state which threat actors the model can or cannot defend against.
+2. Diagram the path of a workload retrieving or using a credential: authentication, tenant context, policy, object, decryption key, connector or broker, and target.
+3. Build a permission matrix for users, tenant admins, rotation workers, audit viewers, and platform support. Indicate which capabilities require separate authorization.
+4. Handle a job carrying Tenant A with an object belonging to B; identify where it is rejected and what audit data is visible to each party.
+5. Design a restore of Tenant A from an older backup, including checks for target credentials, revoked policies, grants, and key usage rights.
+6. Describe migrating an account from A to B when Tenant A personnel previously knew the password. State required actions beyond changing tenant in data records.
+7. Select tests from the matrix and specify which evidence proves the boundary is enforced.
 
-Thiết kế hoàn chỉnh phải nối được tenant của danh tính với tenant của dữ liệu và phạm vi quyền thực tế. Mỗi thành phần dùng chung cần có cơ chế kiểm soát hoặc một giới hạn được ghi nhận rõ để tổ chức đánh giá được mức cách ly của vault.
-
+A complete design must connect identity tenant to data tenant and effective target privilege scope. Every shared component needs either a control mechanism or a clearly documented limitation so the organization can assess the vault's isolation level.
